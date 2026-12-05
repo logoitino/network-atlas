@@ -1,5 +1,8 @@
 import {useMemo,useState,type HTMLAttributes,type ReactElement} from 'react';
-import type {CableType,Kind} from '../board';
+import {make,type CableType,type Kind,type Device} from '../board';
+import {roleStyle} from '../roles';
+const itemRole=(it:LibraryItem)=>{const d={...make(it.kind,0),...(it.model.startsWith('reference:')?{reference:it.model.slice(10)}:{modelKey:it.model}),name:it.label} as Device;return roleStyle(d);};
+export function RoleDot({it}:{it:LibraryItem}){const r=itemRole(it);return <svg className="tile-role" width="18" height="18" viewBox="-9 -9 18 18" aria-label={r.label}><title>{r.label}</title><circle r="9" fill={r.color}/><g transform="translate(-6.5 -6.5) scale(.54)"><path d={r.icon} fill="none" stroke={r.ink} strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"/></g></svg>;}
 import {PanelPreview,libraryItems,type LibraryItem} from '../MapCards';
 import {CableGlyph,trayItems} from '../LiveGuideUI';
 
@@ -40,7 +43,7 @@ export function DeviceTray({autoArmed,onAuto,labs=[],open,onToggle,kinds,itemPro
    {view==='dc'&&!query&&cat!=='cables'&&<div className="tray-actions"><button className="tray-act" onClick={onRack}>+ Rack</button>{onOpenRack&&<button className="tray-act" onClick={onOpenRack} title="21-inch Open Rack V3, 48 mm OpenU">+ Open Rack</button>}{racks>0&&<button className="tray-act" onClick={onAutoRack}>Auto-rack</button>}</div>}
    {!query&&cat==='labs'&&labs.map(l=><button key={l.id} className="palette-tile dtray-tile dtray-lab" onClick={l.run} aria-label={`Load ${l.label}`} title={l.sub}><span className="tile-text"><strong>{l.label}</strong><small>{l.sub}</small></span></button>)}
    {(!query&&(cat==='cables'||cat==='labs')?[]:items).map(it=><button key={it.model} className="palette-tile dtray-tile" aria-label={`Add ${it.label}`} title={`${it.brand} ${it.label}${it.sub?' · '+it.sub:''}\nClick to add, or drag onto the ${view==='dc'?'rack':'map'}.`} {...itemProps(it)}>
-    <PanelPreview kind={it.kind} model={it.model}/><span className="tile-text"><strong>{it.label}</strong><small>{it.brand}</small></span>
+    <PanelPreview kind={it.kind} model={it.model}/><span className="tile-text"><strong><RoleDot it={it}/>{it.label}</strong><small>{it.brand}</small></span>
    </button>)}
    {!query&&cat==='cables'&&onAuto&&<button className={`palette-tile dtray-tile dtray-cable dtray-auto${autoArmed?' armed':''}`} aria-pressed={Boolean(autoArmed)} aria-label="Automatic connection" title="Automatically choose the connection type: click a port, then the far-end port" onClick={onAuto}><svg viewBox="0 0 44 18" className="cable-glyph" aria-hidden="true"><path d="M24 1 L14 10 H21 L18 17 L30 7 H23 Z" fill="#e0a400" stroke="#8a6400" strokeWidth=".8"/></svg><span className="tile-text"><strong>Automatic</strong><small>Picks the right cable</small></span></button>}
    {showCables&&cables.map(t=><button key={t.type} className={`palette-tile dtray-tile dtray-cable${armedCable===t.type?' armed':''}`} aria-pressed={armedCable===t.type} aria-label={`Cable ${t.label}`} title={`${t.label} · ${t.sub}\nDrag onto a port, or click then click two ports.`} {...cableProps(t.type)}>

@@ -738,3 +738,22 @@ kbd{display:inline-block;min-width:18px;padding:1px 5px;margin:0 2px;border:1px 
 .pl-tier{justify-self:start;padding:0 7px;border-radius:9px;background:#eef4ff;color:#264a8a;font-size:10px;font-weight:700}
 .full-canvas:has(.lab-guide) .planner{right:392px}
 .pl-build{background:#1d4fa8!important;color:#fff!important;border-color:#1d4fa8!important;font-weight:650}
+/* v22 role colours, icons, cable legend */
+.builder-diagram .role-accent{fill:none;stroke-width:2.5;opacity:.55;pointer-events:none}
+.builder-diagram .schematic-device:hover .role-accent,.builder-diagram .schematic-device:has([aria-pressed=true]) .role-accent{opacity:1;stroke-width:3.5}
+.builder-diagram .role-badge{pointer-events:auto}
+.builder-diagram .role-badge circle{stroke:#fff;stroke-width:1.6;filter:drop-shadow(0 1px 1.5px rgba(0,0,0,.3))}
+.builder-diagram .role-badge path{fill:none;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
+.cable-legend{position:absolute;z-index:5;left:60px;bottom:96px;max-width:min(560px,calc(100% - 420px));display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;padding:6px 26px 6px 8px;background:rgba(255,255,255,.95);border:1px solid #cfd9de;border-radius:10px;box-shadow:0 6px 16px rgba(15,30,38,.1);font-size:11px;color:#24363f}
+.cable-legend select{min-height:24px;padding:1px 5px;font-size:11px;border:1px solid #c8d3d8;border-radius:6px;background:#fff;color:#14232b}
+.cable-legend ul{display:flex;flex-wrap:wrap;gap:3px 10px;margin:0;padding:0;list-style:none}.cable-legend li{display:flex;align-items:center;gap:4px}
+.role-legend{display:flex;flex-wrap:wrap;gap:3px 9px;width:100%;padding-top:4px;border-top:1px solid #eef2f4}.role-legend span{display:flex;align-items:center;gap:4px}
+.legend-x{position:absolute;top:3px;right:3px;min-height:18px;min-width:18px;padding:0;font-size:11px;line-height:1;background:transparent!important;border:0!important;color:#5b6d76!important}
+.full-canvas:has(.traffic-panel) .cable-legend{display:none}
+@media (max-width:860px){.cable-legend{display:none}}
+.dtray-tile .tile-text strong{display:flex;align-items:center;gap:4px}.tile-role{flex:0 0 14px;width:14px;height:14px}
+.cable-legend{bottom:144px;max-height:120px;overflow:auto}
+.full-canvas:has(.device-tray) .live-guide{bottom:144px}
+.sim-panel{bottom:144px}
+.full-canvas:has(.device-tray.collapsed) .live-guide,.full-canvas:has(.device-tray.collapsed) .sim-panel,.full-canvas:has(.device-tray.collapsed) .cable-legend{bottom:96px}
+.traffic-panel{bottom:144px}

@@ -19,8 +19,8 @@ export const CABLE_TYPE_COLOR:Record<string,{color:string;label:string}>={
  'qsfp28-aoc':{color:'#f97316',label:'QSFP28 AOC (orange)'},
  copper:{color:'#2563eb',label:'Copper'},fiber:{color:'#06b6d4',label:'Fiber'},
 };
-const VLAN_PALETTE=['#2563eb','#16a34a','#dc2626','#9333ea','#ea580c','#0891b2','#ca8a04','#db2777','#4f46e5','#65a30d'];
-export const vlanColor=(v:number)=>v===1?'#64748b':VLAN_PALETTE[Math.abs(v*7919)%VLAN_PALETTE.length];
+/* Golden-angle hues: neighbouring VLAN numbers (10, 20, 30…) get clearly different colours. */
+export const vlanColor=(v:number)=>v===1?'#64748b':`hsl(${Math.round((v*137.508)%360)} 72% 42%)`;
 export const SPEED_COLOR:[number,string,string][]=[[1,'#94a3b8','≤1G'],[10,'#2563eb','10G'],[25,'#0891b2','25G'],[100,'#9333ea','100G'],[200,'#db2777','200G'],[400,'#ea580c','400G']];
 
 function cableVlan(b:Board,c:Cable):{vlan?:number;trunk:boolean}{
