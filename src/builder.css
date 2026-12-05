@@ -165,5 +165,5 @@
 .chassis-facts strong,.chassis-reference a{color:var(--mint)}
 
 @media(prefers-reduced-motion:reduce){
- .hover-palette,.builder-bar button{animation:none;transition:none}
+ .hover-palette.above,.hover-palette.below,.builder-bar button{animation:none;transition:none}
 }
