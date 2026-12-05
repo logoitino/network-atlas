@@ -32,7 +32,8 @@ def practice(page):
  button,click,step,select,snap,port,summary,status,errors,requests=run(page)
  expect(page.get_by_text('Add your first device')).to_be_visible()
  expect(page.get_by_role('navigation',name='Build steps').get_by_role('button')).to_have_count(4)
- expect(page.get_by_role('toolbar')).to_have_count(0)
+ expect(page.get_by_role('toolbar',name='Equipment palette')).to_be_visible()
+ expect(page.locator('.hover-palette')).to_have_count(0)
  click('Start wiring practice')
  assert len(snap()['devices'])==4 and snap()['cables']==[]
  expect(button('Create direct link')).to_be_disabled()
@@ -101,9 +102,9 @@ def practice(page):
  # When a physical change invalidates evidence the path no longer appears verified.
  port('practice-distribution','Fo1').press('Enter')
  click('Disable port')
- expect(page.locator('.workflow-hint').filter(has_text='Carrier down')).to_contain_text('administratively down')
+ expect(page.locator('.map-card-status')).to_contain_text('administratively down')
  expect(page.locator('.verified-cable')).to_have_count(0)
- click('Enable port')
+ click('Enable port');page.keyboard.press('Escape')
  select('Workspace view','3d')
  expect(page.locator('.network-webgl canvas')).to_be_visible()
  assert page.locator('.network-webgl canvas').evaluate('e => !!e.getContext("webgl2")')
@@ -139,7 +140,7 @@ def free_build(page):
  select('Selected device',z);select('Rack',r);page.get_by_label('Starting rack unit').fill('12');click('Apply rack placement')
  expect(status).to_contain_text('overlap')
  page.get_by_label('Starting rack unit').fill('6');click('Apply rack placement')
- expect(page.get_by_role('button',name='Dell PowerEdge R760 (2U) · Rack server 3',exact=True)).to_be_visible()
+ expect(page.get_by_role('button',name='Dell PowerEdge R760 (2U) · Rack server 1',exact=True)).to_be_visible()
  select('Workspace view','3d');expect(page.locator('.rack-webgl canvas')).to_be_visible()
  assert page.locator('.rack-webgl canvas').evaluate('e => !!e.getContext("webgl2")')
  summary('More tools');summary('Sample, save and import')
@@ -169,11 +170,53 @@ def dac_link(page):
  expect(page.locator('.cable-route.cable-dac')).to_be_visible()
  page.locator('g.direct-link').first.press('Enter')
  expect(page.locator('.inspect-result')).to_contain_text('SFP28 passive DAC twinax · Carrier up')
- port(a,'Fo1').press('Enter');select('Port optic','SR')
- expect(page.locator('.workflow-hint').filter(has_text='Carrier down')).to_contain_text('Select DAC at both ends')
+ port(a,'Fo1').press('Enter');select('Card port optic','SR')
+ expect(page.locator('.map-card-status')).to_contain_text('Select DAC at both ends')
  page.reload()
  assert snap()['cables'][0]['type']=='sfp28-dac'
  expect(page.locator('.cable-route.cable-dac.down-cable')).to_be_visible()
+ assert not errors,errors
+
+
+def direct_build(page):
+ button,click,step,select,snap,port,summary,status,errors,_=run(page)
+ svg=page.locator('svg.builder-diagram').bounding_box()
+ def drop(name,x,y):
+  tile=page.get_by_role('button',name=name,exact=True).bounding_box()
+  page.mouse.move(tile['x']+tile['width']/2,tile['y']+tile['height']/2);page.mouse.down()
+  page.mouse.move(svg['x']+x,svg['y']+y,steps=8)
+  expect(page.locator('.palette-ghost')).to_be_visible()
+  page.mouse.up()
+ drop('Add Switch',560,250);drop('Add Workstation',330,380)
+ sw,ws=[d['id'] for d in snap()['devices']]
+ assert abs(snap()['devices'][0]['x']-snap()['devices'][1]['x'])>150
+ def drag_cable(a,b):
+  s1=port(*a).locator('.port-hit').bounding_box();s2=port(*b).locator('.port-hit').bounding_box()
+  page.mouse.move(s1['x']+s1['width']/2,s1['y']+s1['height']/2);page.mouse.down()
+  page.mouse.move(s2['x']+s2['width']/2,s2['y']+s2['height']/2-25,steps=6)
+  return s2
+ s2=drag_cable((ws,'Cu1'),(sw,'Fo1'))
+ expect(page.locator('.wire-rubber')).to_be_visible()
+ expect(port(sw,'Cu1')).to_have_class('diagram-port port-copper port-match')
+ page.mouse.move(s2['x']+s2['width']/2,s2['y']+s2['height']/2,steps=3);page.mouse.up()
+ assert snap()['cables']==[];expect(status).to_contain_text('do not mate',ignore_case=True)
+ s2=drag_cable((ws,'Cu1'),(sw,'Cu1'));page.mouse.move(s2['x']+s2['width']/2,s2['y']+s2['height']/2,steps=3);page.mouse.up()
+ assert snap()['cables'][0]['type']=='cat6-ethernet'
+ card=page.get_by_role('dialog',name='Port settings')
+ expect(card).to_contain_text('Carrier up · Cat6 Ethernet');expect(card).to_contain_text('matches what this link needs')
+ page.screenshot(path=str(ART/'atlas-v13-direct.png'))
+ card.get_by_role('button',name='Back to Ethernet switch 1').click()
+ dev=page.get_by_role('dialog',name='Device settings');expect(dev).to_contain_text('Up → Workstation 1')
+ dev.get_by_role('button',name='Fo1',exact=False).first.click()
+ page.get_by_role('dialog',name='Port settings').get_by_label('Card port optic').select_option('LR')
+ assert snap()['devices'][0]['optics']['Fo1']=='LR'
+ page.keyboard.press('Escape');expect(page.get_by_role('dialog')).to_have_count(0)
+ port(sw,'Cu1').click();page.get_by_role('button',name='Unplug cable').click();assert snap()['cables']==[]
+ # a device drag must not open a card; a plain click does
+ body=page.get_by_role('button',name='Select Workstation 1',exact=True).bounding_box()
+ page.mouse.move(body['x']+20,body['y']+20);page.mouse.down();page.mouse.move(body['x']+80,body['y']+60,steps=5);page.mouse.up()
+ expect(page.get_by_role('dialog')).to_have_count(0)
+ page.get_by_role('button',name='Add Router',exact=True).click();assert len(snap()['devices'])==3
  assert not errors,errors
 
 
@@ -192,6 +235,7 @@ with sync_playwright() as p:
  b=p.chromium.launch(executable_path=os.environ['CHROMIUM_EXECUTABLE'],args=['--no-sandbox','--use-angle=swiftshader','--enable-unsafe-swiftshader'])
  practice(b.new_page(viewport={'width':1440,'height':900},reduced_motion='reduce'))
  free_build(b.new_page(viewport={'width':1440,'height':900},reduced_motion='reduce'))
+ direct_build(b.new_page(viewport={'width':1440,'height':900},reduced_motion='reduce'))
  dac_link(b.new_page(viewport={'width':1440,'height':900},reduced_motion='reduce'))
  mobile(b.new_page(viewport={'width':390,'height':844},is_mobile=True,has_touch=True,reduced_motion='reduce'))
  b.close()

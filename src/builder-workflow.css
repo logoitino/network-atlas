@@ -111,3 +111,55 @@
  .workflow-hud .hud-title{gap:4px 8px}
  .workspace-counter{font-size:10px}
 }
+
+/* v13 direct manipulation: palette, rubber-band wiring, in-place cards */
+.workflow-stage .map-stage{position:relative}
+.equipment-palette{position:absolute;z-index:3;left:12px;top:12px;display:flex;flex-direction:column;gap:4px;padding:6px;background:rgba(13,25,32,.93);border:1px solid #3c5b63;border-radius:10px;backdrop-filter:blur(10px);max-height:calc(100% - 80px);overflow:auto}
+.palette-title{font:600 10px ui-monospace,SFMono-Regular,monospace;letter-spacing:.06em;text-transform:uppercase;color:#a9c4c9;padding:2px 4px 3px}
+.palette-tile{display:flex;align-items:center;gap:8px;min-height:40px;width:132px;padding:4px 8px;font-size:12px;text-align:left;cursor:grab;touch-action:none;user-select:none;background:#1a2f39;border-color:#3f5a64}
+.palette-tile:active{cursor:grabbing}
+.palette-tile:hover:not([disabled]){background:#24414b;border-color:#8fd6c0}
+.palette-glyph{width:30px;height:19px;flex:0 0 30px;color:#bfe9dc}
+.palette-ghost{position:absolute;z-index:6;transform:translate(-50%,-50%);display:flex;align-items:center;gap:7px;padding:8px 11px;border:1px dashed #b1eed8;border-radius:8px;background:rgba(31,56,66,.94);color:#eafff8;font-size:12px;pointer-events:none;box-shadow:0 10px 24px rgba(0,0,0,.45)}
+.builder-diagram .wire-rubber{fill:none;stroke:#fff1a8;stroke-width:2.6;stroke-dasharray:6 5;pointer-events:none}
+.diagram-port.port-next .port-pin{fill:#ffe9a6;stroke:#ffd25e;stroke-width:2.6}
+@media (prefers-reduced-motion:no-preference){.diagram-port.port-next .port-pin{animation:portPulse 1.3s ease-in-out infinite}}
+@keyframes portPulse{50%{stroke-width:5;stroke-opacity:.55}}
+.map-card{position:absolute;z-index:5;max-height:calc(100% - 16px);overflow:auto;padding:11px 12px 12px;background:rgba(16,32,40,.97);border:1px solid #4f7680;border-radius:10px;box-shadow:0 16px 36px rgba(0,0,0,.5);font-size:12.5px;color:#e3eff1}
+.map-card label{display:block;margin-top:7px;font-size:12px;color:#d2e3e8}
+.map-card :is(input,select){display:block;width:100%;margin-top:3px;min-height:36px;padding:5px 8px;background:#142832;color:#e8f4f0;border:1px solid #567379;border-radius:6px;font-size:12.5px}
+.map-card button{min-height:34px;font-size:12px;padding:4px 9px}
+.map-card-head{display:flex;justify-content:space-between;align-items:flex-start;gap:8px}
+.map-card-head strong{display:block;font-size:14px;line-height:1.3;overflow-wrap:anywhere}
+.map-card-kicker{font:600 10px ui-monospace,monospace;letter-spacing:.06em;text-transform:uppercase;color:#a2eed3}
+.map-card-close{min-height:28px!important;padding:0 8px!important;font-size:15px!important;line-height:1}
+.map-card-back{min-height:24px!important;padding:0 6px!important;margin-bottom:4px;font-size:11px!important;background:transparent;border-color:#45626b}
+.map-card-sub{margin:8px 0 4px;color:#b3c9cf;font-size:11.5px}
+.map-card-sub.mono{font:11px/1.45 ui-monospace,monospace;margin-top:4px}
+.chip-slot{font:600 10px ui-monospace,monospace;color:#a2eed3;border:1px solid #3f6a63;border-radius:4px;padding:0 4px;margin-left:2px;white-space:nowrap}
+.map-card-ports{display:grid;grid-template-columns:1fr 1fr;gap:4px}
+.map-port-chip{display:grid;gap:1px;text-align:left;min-height:46px!important;padding:4px 7px!important;border-left-width:3px}
+.map-port-chip .chip-slot{justify-self:start;margin:0}
+.map-port-chip .chip-name{font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.map-port-chip small{font-size:10.5px;color:#a9c0c6}
+.map-port-chip.chip-up{border-left-color:#5fd3a4}
+.map-port-chip.chip-down{border-left-color:#ff9b9a}
+.map-port-chip.chip-free{border-left-color:#5c727a}
+.map-card-row{display:flex;flex-wrap:wrap;gap:5px;margin-top:9px}
+.map-card-status{margin:8px 0;padding:8px 9px;border-left:3px solid #6b8790;background:#172d36;border-radius:0 6px 6px 0}
+.map-card-status strong{display:block;font-size:12.5px}
+.map-card-status p{margin-top:3px;color:#cddde1;font-size:12px;overflow-wrap:anywhere}
+.map-card-status.is-up{border-left-color:#5fd3a4}
+.map-card-status.is-down{border-left-color:#ff9b9a;background:#2d2328}
+.map-card-rec{padding:8px 9px;background:#1b3a3b;border:1px solid #3f7a69;border-radius:7px;margin:6px 0}
+.map-card-rec p{font-size:12px;color:#dff3ec;margin-bottom:6px}
+.map-card-ok{color:#a2eed3;font-size:12px;margin:6px 0}
+.map-card-more{margin-top:6px;border-top:1px solid #34505a}
+.map-card-more summary{cursor:pointer;min-height:34px;padding:8px 0 4px;font-size:12px;font-weight:600}
+@media (max-width:860px){
+ .equipment-palette{flex-direction:row;left:6px;right:6px;top:6px;max-height:none;overflow-x:auto;padding:4px}
+ .palette-title{display:none}
+ .palette-tile{width:auto;flex:0 0 auto;min-height:40px;padding:3px 8px}
+ .palette-tile span{font-size:11px}
+ .map-card{left:6px!important;right:6px;width:auto!important;top:auto!important;bottom:6px;max-height:70%}
+}

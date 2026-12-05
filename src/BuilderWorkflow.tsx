@@ -32,7 +32,7 @@ export function WiringPanel({board,start,end,type,onStart,onEnd,onType,onConnect
  const matches=start.port?board.devices.flatMap(dev=>ports(dev).filter(p=>cableTypesForPair(board,start,{device:dev.id,port:p}).length>0)).length:0;
  return <>
   <h2>Connect two ports</h2>
-  <p className="workflow-copy">Select two port dots on the map or choose the exact endpoints here. The lab only enables cables that fit both ends.</p>
+  <p className="workflow-copy">Drag from one port dot to another on the map — compatible free ports light up and the right cable is chosen for you. Or pick exact endpoints here.</p>
   {board.devices.length<2?<div className="workflow-hint"><strong>Two devices are needed.</strong><p>Add another device before patching a link.</p><button onClick={onBuild}>Add equipment</button></div>:<>
    {practice&&<div className="workflow-hint"><strong>Next practice link</strong><p>{practice.purpose}</p><button onClick={()=>{onStart(practice.a);onEnd(practice.b);}}>Use this port pair</button></div>}
    <EndpointPicker board={board} side="A" end={start} other={end} onChange={onStart}/>

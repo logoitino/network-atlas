@@ -11,10 +11,10 @@ export const practiceVlan=20;
 export function wiringPractice():Board{
  const board=blank();
  board.devices=[
-  {...make('workstation',0),id:pc,name:'Workstation',x:147,y:310,vlan:practiceVlan},
-  {...make('switch',1),id:access,name:'Access switch',x:412,y:232},
-  {...make('switch',2),id:dist,name:'Distribution switch',x:677,y:232},
-  {...make('server',3),id:server,name:'Application server',x:942,y:310,vlan:practiceVlan},
+  {...make('workstation',0),id:pc,name:'Workstation',x:262,y:320,vlan:practiceVlan},
+  {...make('switch',1),id:access,name:'Access switch',x:500,y:232},
+  {...make('switch',2),id:dist,name:'Distribution switch',x:738,y:232},
+  {...make('server',3),id:server,name:'Application server',x:976,y:320,vlan:practiceVlan},
  ];
  return board;
 }
