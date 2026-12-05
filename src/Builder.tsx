@@ -79,7 +79,7 @@ export function Builder({view}:{view:'network'|'dc'}){
  type Ctx={x:number;y:number;kind:'device'|'port'|'cable'|'canvas';id?:string;port?:string;pt?:{x:number;y:number}};
  const [cableMode,setCableMode]=useState<CableColorMode>(()=>{const v=localStorage.getItem('network-atlas-cable-mode');return v==='vlan'||v==='speed'||v==='status'?v:'type';}),[showLegend,setShowLegend]=useState(true),[roleTint,setRoleTint]=useState(true);
  useEffect(()=>{try{localStorage.setItem('network-atlas-cable-mode',cableMode);}catch{/* */}},[cableMode]);
- const [exTask,setExTask]=useState<ExerciseTask|null>(null),[labels3d,setLabels3d]=useState(true),[xray,setXray]=useState(false);
+ const [exZoom,setExZoom]=useState(false),[exTask,setExTask]=useState<ExerciseTask|null>(null),[labels3d,setLabels3d]=useState(true),[xray,setXray]=useState(false);
  const [plannerOpen,setPlannerOpen]=useState(false),[guideHidden,setGuideHidden]=useState(false),[explain,setExplain]=useState<{kind:'port';e:Endpoint}|{kind:'cable';id:string}|null>(null);
  const [ctx,setCtx]=useState<Ctx|null>(null),[tipsHidden,setTipsHidden]=useState(false),fileRef=useRef<HTMLInputElement>(null);
  const [trafficOpen,setTrafficOpen]=useState(false),[flows,setFlows]=useState<Flow[]>(loadFlows),[trafficOn,setTrafficOn]=useState(false);
@@ -790,7 +790,7 @@ export function Builder({view}:{view:'network'|'dc'}){
       onInspect360={id=>showChassis(id)}
       onPort={(device,port)=>scenePort({device,port})}
       selectedPort={focus?.kind==='port'?{device:focus.device,port:focus.port}:null}
-      cableColorMode={cableMode} labels={labels3d} xray={xray} exerciseFocus={guideOpen&&exTask?.focus?{...exTask.focus,label:exTask.title}:null} ghostCable={guideOpen?exTask?.ghost??null:null}
+      cableColorMode={cableMode} labels={labels3d} xray={xray} exerciseFocus={guideOpen&&exTask?.focus?{...exTask.focus,label:exTask.title,zoom:exZoom}:null} ghostCable={guideOpen?exTask?.ghost??null:null}
      />:<RackScene
       board={board}
       highlight={highlight}
@@ -801,7 +801,7 @@ export function Builder({view}:{view:'network'|'dc'}){
       onInspect360={id=>showChassis(id)}
       onPort={(device,port)=>scenePort({device,port})}
       selectedPort={focus?.kind==='port'?{device:focus.device,port:focus.port}:null}
-      cableColorMode={cableMode} labels={labels3d} xray={xray} exerciseFocus={guideOpen&&exTask?.focus?{...exTask.focus,label:exTask.title}:null} ghostCable={guideOpen?exTask?.ghost??null:null}
+      cableColorMode={cableMode} labels={labels3d} xray={xray} exerciseFocus={guideOpen&&exTask?.focus?{...exTask.focus,label:exTask.title,zoom:exZoom}:null} ghostCable={guideOpen?exTask?.ghost??null:null}
      />):(
      <div className="stage-fill map-stage" ref={mapStage}>
       {multi.length>1&&view==='network'&&<div className="align-bar" role="toolbar" aria-label="Arrange selection">
@@ -985,7 +985,7 @@ export function Builder({view}:{view:'network'|'dc'}){
      {id:'help',label:'Keyboard shortcuts',key:'?',icon:'M12 18h.01M9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.7v.5',run:()=>setHelpOpen(true)},
     ]}/>}
     {simMode==='simulation'&&!chassisOpen?<SimPanel events={simEvents} names={id=>at(board,id)?.name??id} cursor={simCursor} setCursor={setSimCursor} playing={simPlaying} setPlaying={setSimPlaying} onClose={()=>setSimMode('realtime')} onReset={()=>setHighlight([])}/>:(guideOpen&&exState||guideHidden?null:guide)}
-    {guideOpen&&!chassisOpen&&<LabGuide board={board} rt={rt} state={exState} setState={s=>{setExState(s?{...s,open:true}:null);}} onStart={startExercise} onRunSolution={runSolution} onFocus={exerciseFocus} onApplyBoard={(nb,msg)=>update(nb,msg)} onTask={setExTask} in3D={!show2D} onShow3D={tk=>{setExTask(tk);if(view==='network')setNet3d(true);else setThree(true);note(`3D: ${tk.title}`);}} onClose={()=>{setGuideOpen(false);if(exState)setExState({...exState,open:false});}}/>}
+    {guideOpen&&!chassisOpen&&<LabGuide board={board} rt={rt} state={exState} setState={s=>{setExState(s?{...s,open:true}:null);}} onStart={startExercise} onRunSolution={runSolution} onFocus={exerciseFocus} onApplyBoard={(nb,msg)=>update(nb,msg)} onTask={setExTask} in3D={!show2D} onShow3D={tk=>{const again=!show2D&&exTask?.id===tk.id&&!exZoom;setExZoom(again);setExTask(tk);if(view==='network')setNet3d(true);else setThree(true);note(again?`3D close-up: ${tk.title} (click again to frame the whole device)`:`3D: ${tk.title} — click Focus in 3D again for a close-up`);}} onClose={()=>{setGuideOpen(false);if(exState)setExState({...exState,open:false});}}/>}
     {trafficOpen&&!chassisOpen&&<TrafficPanel board={board} flows={flows} setFlows={setFlows} running={trafficOn} setRunning={on=>{setTrafficOn(on);note(on?'Traffic running: cables show load (green → red) and every port counter reflects it.':'Traffic stopped.');}} result={traffic} onClose={()=>setTrafficOpen(false)} onShowPath={c=>setHighlight(c)}/>}
     {inspectId&&at(board,inspectId)&&<InspectPanel board={board} device={at(board,inspectId)!} rt={rt} onClose={()=>setInspectId('')}/>}
     {hoverSummary3d}

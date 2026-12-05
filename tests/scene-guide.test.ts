@@ -9,7 +9,7 @@ import {starter} from '../src/board.ts';
 
 test('label texture key is per (role, name); fade and ease helpers are bounded', ()=>{
  assert.equal(labelTextureKey('rsw','rsw001'),'rsw|rsw001');assert.notEqual(labelTextureKey('rsw','a'),labelTextureKey('server','a'));
- assert.equal(labelOpacity(1),1);assert.equal(labelOpacity(30),0);assert.ok(labelOpacity(10)<1&&labelOpacity(10)>0);
+ assert.equal(labelOpacity(1),1);assert.equal(labelOpacity(50),0);assert.ok(labelOpacity(20)<1&&labelOpacity(20)>0);
  assert.equal(ease(0),0);assert.equal(ease(1),1);assert.equal(ease(2),1);assert.ok(ease(.5)>.4&&ease(.5)<.6);
 });
 

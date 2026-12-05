@@ -221,7 +221,7 @@ function attachCameraPanKeys(cam:T.PerspectiveCamera,controls:OrbitControls){
 /** Push overlay props into the live guide layer without rebuilding the scene. */
 function useGuideProps(guideRef:{current:Guide|null},labels:boolean,focus:ExerciseFocus,ghost:GhostCable,xray:boolean){
  useEffect(()=>{guideRef.current?.setLabels(labels);},[labels]);
- useEffect(()=>{guideRef.current?.setFocus(focus??null);},[focus?.device,focus?.port,focus?.label]);
+ useEffect(()=>{guideRef.current?.setFocus(focus??null);},[focus?.device,focus?.port,focus?.label,focus?.zoom]);
  useEffect(()=>{guideRef.current?.setGhost(ghost??null);},[ghost?.a.device,ghost?.a.port,ghost?.b.device,ghost?.b.port,ghost?.type]);
  useEffect(()=>{guideRef.current?.setXray(xray);},[xray]);
 }
@@ -469,7 +469,7 @@ export function RackScene({
    if(rows.length>1){const zs=[...rowZ.values()];tray(Math.max(...zs)-Math.min(...zs)+.4,0,(Math.max(...zs)+Math.min(...zs))/2,true,'overhead spine tray');}
    for(const rw of rows)for(const k of rw.racks.keys()){const x=(k-(rw.racks.length-1)/2)*1.74;for(const z of [-.2,.2])box(.015,trayY-rackTop-.05,.015,x,rackTop+(trayY-rackTop)/2,rowZ.get(rw.row)!+z,0x6d777d,.5,.4,'tray hanger');}
   }
-  const guide=createGuide({scene,cam,controls,appliances,centers,reduced:()=>reduced.matches,racked:id=>rackSlots.has(id)});guideRef.current=guide;
+  const guide=createGuide({scene,cam,controls,appliances,centers,reduced:()=>reduced.matches,racked:id=>rackSlots.has(id),viewportH:()=>renderer.domElement.clientHeight||host.clientHeight});guideRef.current=guide;
   addPhysicalCables(scene,board,appliances,highlight,curves,.011,{racks:rackSlots,trayY},{mode:gp.current.cableColorMode,onDown:m=>guide.registerPulse(m)});
   guide.refresh(board);guide.setLabels(gp.current.labels!==false);guide.setXray(Boolean(gp.current.xray));guide.setGhost(gp.current.ghostCable??null);guide.setFocus(gp.current.exerciseFocus??null);
   guide.animateNew(scene,newCableIds(prevBoard.current,board));prevBoard.current=board;
@@ -672,7 +672,7 @@ export function NetworkScene({
   pulse.visible=false;scene.add(pulse);
   let ordered:T.Curve<T.Vector3>[]=[],renderedBoard:Board|undefined,renderedHighlight:string[]|undefined;
   const overlay=portOverlay(appliances,reduced.matches);overlayRef.current=overlay;
-  const guide=createGuide({scene,cam,controls,appliances,centers,reduced:()=>reduced.matches,racked:()=>false});guideRef.current=guide;let renderedMode:CableColorMode|undefined;
+  const guide=createGuide({scene,cam,controls,appliances,centers,reduced:()=>reduced.matches,racked:()=>false,viewportH:()=>renderer.domElement.clientHeight||host.clientHeight});guideRef.current=guide;let renderedMode:CableColorMode|undefined;
   const focusProbe=()=>guide.probe();(window as unknown as {__atlas3dFocus?:()=>unknown}).__atlas3dFocus=focusProbe;
   // Keep the canvas, pointer capture, camera and controls alive across selection and drag updates.
   syncContent.current=(next,lit,pick)=>{
@@ -724,6 +724,7 @@ export function NetworkScene({
     rearCenters.set(id,grp.localToWorld(new T.Vector3(0,centerY,-.48)));
    }
 
+   guide.fadeRemoved(wires,new Set(next.cables.map(c=>c.id)));
    disposeGroup(wires);wires.clear();
    const curves:CableCurves=new Map();
    for(const d of next.devices){

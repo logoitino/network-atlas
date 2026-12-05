@@ -9,9 +9,10 @@ import {deviceRole,ROLE_STYLE,type Role} from './roles.ts';
 import {cableColor} from './cableColors.ts';
 import {sceneCableCurve,worldSocket,type SceneAnchor,type SceneAppliance} from './sceneCableAnchors.ts';
 
-export type ExerciseFocus={device:string;port?:string;label?:string}|null;
+/** `zoom: true` = close-up on the port (second step); default frames the whole device with the port highlighted. */
+export type ExerciseFocus={device:string;port?:string;label?:string;zoom?:boolean}|null;
 export type GhostCable={a:Endpoint;b:Endpoint;type:CableType}|null;
-export type GuideContext={scene:T.Scene;cam:T.PerspectiveCamera;controls:OrbitControls;appliances:Map<string,SceneAppliance>;centers:Map<string,{pos:T.Vector3;halfH:number}>;reduced:()=>boolean;racked:(id:string)=>boolean};
+export type GuideContext={scene:T.Scene;cam:T.PerspectiveCamera;controls:OrbitControls;appliances:Map<string,SceneAppliance>;centers:Map<string,{pos:T.Vector3;halfH:number}>;reduced:()=>boolean;racked:(id:string)=>boolean;/** Canvas height in CSS px (for constant screen-size labels). */viewportH?:()=>number};
 
 /** One shared label texture per (role, name). */
 export const labelTextureKey=(role:Role,name:string)=>`${role}|${name}`;
@@ -23,7 +24,9 @@ export function ghostAnchors(appliances:ReadonlyMap<string,SceneAppliance>,g:Non
 /** Smoothstep ease used by the focus glide (0..1 → 0..1). */
 export const ease=(t:number)=>{const x=Math.min(1,Math.max(0,t));return x*x*(3-2*x);};
 /** Distance fade for labels: full within 3 world units, faint by 16, hidden beyond 24. */
-export const labelOpacity=(dist:number)=>dist>24?0:dist<=3?1:Math.max(.15,1-(dist-3)/13*.85);
+export const labelOpacity=(dist:number)=>dist>40?0:dist<=6?1:Math.max(.35,1-(dist-6)/34*.65);
+/** Sprite scale (sizeAttenuation off) that renders `px` CSS pixels tall on a canvas `viewH` px tall. */
+export const screenScale=(px:number,viewH:number,fovDeg:number)=>px/Math.max(1,viewH)*2*Math.tan(T.MathUtils.degToRad(fovDeg)/2);
 
 const hasDom=()=>typeof document!=='undefined';
 const TEX=new Map<string,T.CanvasTexture>();
@@ -39,9 +42,11 @@ function labelTexture(role:Role,name:string):T.CanvasTexture|undefined{
  t=new T.CanvasTexture(c);t.colorSpace=T.SRGBColorSpace;TEX.set(k,t);return t;
 }
 function captionTexture(text:string):T.CanvasTexture|undefined{
- if(!hasDom())return;const c=document.createElement('canvas');c.width=768;c.height=120;const g=c.getContext('2d');if(!g)return;
- g.fillStyle='rgba(17,24,39,.9)';g.beginPath();g.roundRect(4,4,760,112,28);g.fill();g.fillStyle='#fef08a';g.font='700 44px Arial, Helvetica, sans-serif';g.textAlign='center';g.textBaseline='middle';g.fillText(text.slice(0,40),384,62);
- const t=new T.CanvasTexture(c);t.colorSpace=T.SRGBColorSpace;return t;
+ if(!hasDom())return;const c=document.createElement('canvas');let g=c.getContext('2d');if(!g)return;
+ const font='700 40px Arial, Helvetica, sans-serif',t=text.length>52?text.slice(0,50)+'…':text;g.font=font;
+ c.width=Math.min(1400,Math.ceil(g.measureText(t).width)+64);c.height=72;g=c.getContext('2d')!;
+ g.fillStyle='rgba(17,24,39,.92)';g.beginPath();g.roundRect(2,2,c.width-4,68,20);g.fill();g.fillStyle='#fef08a';g.font=font;g.textAlign='center';g.textBaseline='middle';g.fillText(t,c.width/2,38);
+ const tex=new T.CanvasTexture(c);tex.colorSpace=T.SRGBColorSpace;return tex;
 }
 let dashTex:T.CanvasTexture|undefined;
 function dashTexture(){
@@ -70,8 +75,8 @@ export function createGuide(ctx:GuideContext){
    const c=ctx.centers.get(d.id),app=ctx.appliances.get(d.id);if(!c||!app)continue;
    const role=deviceRole(d,board),st=ROLE_STYLE[role];
    const tex=labelTexture(role,d.name);
-   const sp=tex?new T.Sprite(new T.SpriteMaterial({map:tex,transparent:true,depthWrite:false,depthTest:true})):undefined;
-   if(sp){sp.scale.set(.82,.18,1);sp.position.copy(c.pos).add(new T.Vector3(0,c.halfH+.16,0));sp.userData.label=d.id;sp.raycast=()=>{};sp.renderOrder=5;labels.add(sp);}
+   const sp=tex?new T.Sprite(new T.SpriteMaterial({map:tex,transparent:true,depthWrite:false,depthTest:true,sizeAttenuation:false})):undefined;
+   if(sp){sp.center.set(.5,0);sp.userData.px=26;sp.position.copy(c.pos).add(new T.Vector3(0,c.halfH+.05,0));sp.userData.label=d.id;sp.raycast=()=>{};sp.renderOrder=5;labels.add(sp);}
    if(ctx.racked(d.id)){
     // Role stripe on the rack ear (left front edge of the faceplate), in world space so rotated rows work.
     app.mesh.updateMatrixWorld(true);const box=new T.Box3().setFromObject(app.mesh),h=Math.max(.04,(box.max.y-box.min.y)*.8);
@@ -79,9 +84,9 @@ export function createGuide(ctx:GuideContext){
     const p=app.mesh.localToWorld(new T.Vector3(lb.min.x,(lb.min.y+lb.max.y)/2,lb.max.z));
     const s=new T.Mesh(STRIPE,roleMat(st.color,1));s.scale.set(1,h,1);s.position.copy(p);s.raycast=()=>{};s.name=`role stripe ${d.id}`;accents.add(s);
     // Racked gear: a compact label beside the rack ear instead of a tall stack of labels above the rack.
-    if(sp){sp.scale.set(.42,.092,1);sp.position.copy(app.mesh.localToWorld(new T.Vector3(lb.min.x,(lb.min.y+lb.max.y)/2,lb.max.z))).add(new T.Vector3(0,0,0)).addScaledVector(new T.Vector3(1,0,0).applyQuaternion(app.mesh.getWorldQuaternion(new T.Quaternion())),-.3);}
+    if(sp){sp.userData.px=20;sp.center.set(1,.5);sp.position.copy(app.mesh.localToWorld(new T.Vector3(lb.min.x,(lb.min.y+lb.max.y)/2,lb.max.z))).add(new T.Vector3(0,0,0)).addScaledVector(new T.Vector3(1,0,0).applyQuaternion(app.mesh.getWorldQuaternion(new T.Quaternion())),-.3);}
    }else{
-    const ring=new T.Mesh(RING,roleMat(st.color,.7));ring.position.set(c.pos.x,.006,c.pos.z);ring.raycast=()=>{};ring.name=`role halo ${d.id}`;accents.add(ring);
+    const ring=new T.Mesh(RING,roleMat(st.color,.4));ring.position.set(c.pos.x,.006,c.pos.z);ring.raycast=()=>{};ring.name=`role halo ${d.id}`;accents.add(ring);
    }
   }
   labels.visible=accents.visible=showLabels;
@@ -96,21 +101,36 @@ export function createGuide(ctx:GuideContext){
  function applyFocus(animate:boolean,moveCamera=true){
   clearFocus();if(!focus)return;const fp=focusPoint(focus);if(!fp)return;
   target=fp.p;normal=fp.n;
-  const beacon=new T.Mesh(TORUS,roleMat('#facc15',.95));beacon.position.copy(fp.p);beacon.lookAt(fp.p.clone().add(fp.n));beacon.userData.base=1;if(!fp.port){beacon.userData.base=3.2;beacon.scale.setScalar(3.2);beacon.rotation.set(-Math.PI/2,0,0);beacon.position.y=.01;}beacon.userData.beacon=true;beacon.raycast=()=>{};focusG.add(beacon);
+  const app=ctx.appliances.get(focus.device);if(app)app.mesh.updateMatrixWorld(true);
+  const dbox=app?new T.Box3().setFromObject(app.mesh):new T.Box3().setFromCenterAndSize(fp.p,new T.Vector3(.5,.3,.5)),dsize=dbox.getSize(new T.Vector3()),dcenter=dbox.getCenter(new T.Vector3());
+  // Port size from its socket (world), so beacon/arrow stay 1.5–3× the cage.
+  const sock=focus.port?app?.sockets.get(focus.port):undefined;const cage=sock?new T.Box3().setFromObject(sock.mesh).getSize(new T.Vector3()):new T.Vector3(.03,.02,.02);
+  const cw=Math.max(.012,Math.min(.08,Math.max(cage.x,cage.z))),ch=Math.max(.008,Math.min(.06,cage.y));
+  const beacon=new T.Mesh(TORUS,roleMat('#facc15',.95));beacon.position.copy(fp.p).addScaledVector(fp.n,.004);beacon.lookAt(fp.p.clone().add(fp.n));
+  const bs=fp.port?(cw*1.6)/.16:Math.max(dsize.x,dsize.z)*.7/.16;beacon.userData.base=bs;beacon.scale.setScalar(bs);
+  if(!fp.port){beacon.rotation.set(-Math.PI/2,0,0);beacon.position.set(dcenter.x,.01,dcenter.z);}
+  beacon.userData.beacon=true;beacon.raycast=()=>{};focusG.add(beacon);
   const arrow=new T.Group();arrow.name='focus arrow';
   const cone=new T.Mesh(CONE,roleMat('#f97316',1)),shaft=new T.Mesh(SHAFT,roleMat('#f97316',1));cone.position.y=-.07;shaft.position.y=.11;cone.rotation.x=Math.PI;arrow.add(cone,shaft);
-  // Arrow points along -normal at the port (or straight down at a device).
-  const dir=fp.port?fp.n.clone():new T.Vector3(0,1,0);arrow.quaternion.setFromUnitVectors(new T.Vector3(0,1,0),dir);arrow.userData.base=fp.p.clone().addScaledVector(dir,fp.port?.18:(ctx.centers.get(focus.device)?.halfH??.2)+.45);arrow.userData.dir=dir;arrow.position.copy(arrow.userData.base);focusG.add(arrow);
-  if(focus.label){const tex=captionTexture(focus.label);if(tex){const sp=new T.Sprite(new T.SpriteMaterial({map:tex,transparent:true,depthTest:false}));sp.scale.set(1.3,.2,1);sp.position.copy(fp.p).add(new T.Vector3(0,(fp.port?.42:(ctx.centers.get(focus.device)?.halfH??.2)+.85),0));sp.renderOrder=10;sp.raycast=()=>{};focusG.add(sp);}}
+  // Arrow hangs above the port pointing down (never covering it); ~2.5× the cage height long.
+  const as=fp.port?Math.max(.07,ch*5)/.36:Math.max(.25,dsize.y*.8)/.36;arrow.scale.setScalar(as);
+  const lift=fp.port?ch*.9+.36*as*.55:dsize.y/2+.36*as*.6+.05;
+  arrow.userData.base=(fp.port?fp.p.clone().addScaledVector(fp.n,cw*.5):dcenter.clone()).add(new T.Vector3(0,lift,0));arrow.userData.dir=new T.Vector3(0,1,0);arrow.userData.amp=.15*.36*as;arrow.position.copy(arrow.userData.base);focusG.add(arrow);
+  if(focus.label){const tex=captionTexture(focus.label);if(tex){const sp=new T.Sprite(new T.SpriteMaterial({map:tex,transparent:true,depthTest:false,sizeAttenuation:false}));sp.center.set(.92,0);sp.userData.px=24;sp.userData.caption=true;sp.position.copy(arrow.userData.base).add(new T.Vector3(0,.36*as*.75,0));sp.renderOrder=10;sp.raycast=()=>{};focusG.add(sp);}}
   // Dim the room, light the target.
-  ctx.scene.traverse(o=>{if((o instanceof T.AmbientLight||o instanceof T.HemisphereLight||o instanceof T.DirectionalLight)&&!o.userData.guide){dimmed.push({light:o,i:o.intensity});o.intensity*=.55;}});
-  spot=new T.PointLight(0xfff3c4,2.2,4,1.6);spot.userData.guide=true;spot.position.copy(fp.p).addScaledVector(fp.n,.6).add(new T.Vector3(0,.4,0));ctx.scene.add(spot);
+  ctx.scene.traverse(o=>{if((o instanceof T.AmbientLight||o instanceof T.HemisphereLight||o instanceof T.DirectionalLight)&&!o.userData.guide){dimmed.push({light:o,i:o.intensity});o.intensity*=.4;}});
+  spot=new T.PointLight(0xfff3c4,1,Math.max(1.2,dsize.length()),2);spot.userData.guide=true;spot.position.copy(fp.p).addScaledVector(fp.n,.6).add(new T.Vector3(0,.4,0));ctx.scene.add(spot);
   // Camera glide: port close-up along its normal, or keep the viewing direction and frame the device.
   if(!moveCamera)return;
+  // Frame the whole device (port off-centre and highlighted); `zoom` = close-up on the port.
+  const fov=T.MathUtils.degToRad(ctx.cam.fov),r=Math.max(.25,dsize.length()/2),dist=r/Math.sin(fov/2)*1.05;
   const view=ctx.cam.position.clone().sub(ctx.controls.target).normalize();
-  const to=fp.port?fp.p.clone().addScaledVector(fp.n,1.05).add(new T.Vector3(0,.32,0)):fp.p.clone().addScaledVector(view,3.1);
-  if(!animate||ctx.reduced()){ctx.cam.position.copy(to);ctx.controls.target.copy(fp.p);ctx.controls.update();glide=null;}
-  else glide={t0:performance.now(),from:ctx.cam.position.clone(),to,tf:ctx.controls.target.clone(),tt:fp.p.clone()};
+  const dir=fp.port?fp.n.clone().multiplyScalar(.85).add(new T.Vector3(0,.42,0)).add(view.clone().multiplyScalar(.25)).normalize():view;
+  const aim=fp.port&&!focus.zoom?dcenter.clone().lerp(fp.p,.8):fp.p.clone();
+  const to=focus.zoom&&fp.port?fp.p.clone().addScaledVector(dir,Math.max(.35,cw*14)):aim.clone().addScaledVector(dir,dist);
+  fp.p=aim;
+  if(!animate||ctx.reduced()){ctx.cam.position.copy(to);ctx.controls.target.copy(aim);ctx.controls.update();glide=null;}
+  else glide={t0:performance.now(),from:ctx.cam.position.clone(),to,tf:ctx.controls.target.clone(),tt:aim};
  }
 
  function applyGhost(){
@@ -149,6 +169,12 @@ export function createGuide(ctx:GuideContext){
    layer.traverse(o=>{if(!(o instanceof T.Mesh)||!newIds.has(o.userData.cableId))return;const idx=o.geometry.index;if(!idx)return;const pos=o.userData.curve as T.Curve<T.Vector3>|undefined;
     const g:Grow={mesh:o,count:idx.count,t0:performance.now(),a:pos?pos.getPointAt(0):new T.Vector3(),b:pos?pos.getPointAt(1):new T.Vector3()};o.geometry.setDrawRange(0,0);grows.push(g);});
   },
+  /** Fade out (≈250 ms) cable meshes that were unplugged; call before the cable layer is disposed. */
+  fadeRemoved(layer:T.Object3D,keep:ReadonlySet<string>){
+   const gone=layer.children.filter(o=>o instanceof T.Mesh&&typeof o.userData.cableId==='string'&&!keep.has(o.userData.cableId)) as T.Mesh[];
+   if(ctx.reduced())return;
+   for(const m of gone){layer.remove(m);const mat=(m.material as T.MeshStandardMaterial).clone();mat.transparent=true;m.material=mat;m.userData.ownGeo=true;m.userData.fadeT0=performance.now();fx.add(m);}
+  },
   /** Down links in status colour mode pulse. */
   registerPulse(m:T.Mesh){pulses.push(m);},
   tick(ts:number){
@@ -156,7 +182,7 @@ export function createGuide(ctx:GuideContext){
    const still=ctx.reduced();
    for(const o of focusG.children){
     if(o.userData.beacon&&!still){o.scale.setScalar((o.userData.base??1)*(1+.25*Math.sin(ts/180)));}
-    if(o.name==='focus arrow'&&!still){const b=o.userData.base as T.Vector3,d=o.userData.dir as T.Vector3;o.position.copy(b).addScaledVector(d,.05*(1+Math.sin(ts/160)));}
+    if(o.name==='focus arrow'&&!still){const b=o.userData.base as T.Vector3,d=o.userData.dir as T.Vector3;o.position.copy(b).addScaledVector(d,(o.userData.amp??.02)*(1+Math.sin(ts/160)));}
    }
    for(const o of ghostG.children){
     if(o.userData.ghostFlow&&!still){const m=(o as T.Mesh).material as T.MeshBasicMaterial;if(m.alphaMap)m.alphaMap.offset.x=-(ts/600)%1;}
@@ -168,8 +194,12 @@ export function createGuide(ctx:GuideContext){
     if(t>=1&&!g.flashB){g.flashB=new T.Mesh(FLASH,roleMat('#ffffff',.9));g.flashB.position.copy(g.b);fx.add(g.flashB);}
     if(t>=1&&ts-g.t0>800){fx.remove(g.flashA);if(g.flashB)fx.remove(g.flashB);grows.splice(i,1);}
    }
+   for(const o of [...fx.children]){const t0=o.userData.fadeT0;if(t0===undefined)continue;const m=o as T.Mesh,f=(ts-t0)/250;(m.material as T.MeshStandardMaterial).opacity=Math.max(0,1-f);if(f>=1){fx.remove(m);m.geometry.dispose();(m.material as T.Material).dispose();}}
    for(const m of pulses){const mat=m.material as T.MeshStandardMaterial;mat.opacity=still?.55:.35+.3*(1+Math.sin(ts/220))/2;}
-   if(showLabels)for(const s of labels.children){const sp=s as T.Sprite;const o=labelOpacity(ctx.cam.position.distanceTo(sp.position));sp.visible=o>0;(sp.material as T.SpriteMaterial).opacity=o;}
+   const vh=ctx.viewportH?.()??800,k=screenScale(1,vh,ctx.cam.fov);
+   const sizeSprite=(sp:T.Sprite)=>{const px=sp.userData.px??26,img=(sp.material as T.SpriteMaterial).map?.image as {width:number;height:number}|undefined,ar=img?img.width/img.height:4.5;sp.scale.set(px*k*ar,px*k,1);};
+   for(const s of focusG.children)if((s as T.Sprite).isSprite)sizeSprite(s as T.Sprite);
+   if(showLabels)for(const s of labels.children){const sp=s as T.Sprite;const o=labelOpacity(ctx.cam.position.distanceTo(sp.position));sp.visible=o>0&&!(focus&&sp.userData.label===focus.device&&focus.label);(sp.material as T.SpriteMaterial).opacity=o;sizeSprite(sp);}
   },
   /** For tests: what is focused and whether it is on screen. */
   probe():{device:string;port:string;visible:boolean}{
