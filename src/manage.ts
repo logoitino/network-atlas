@@ -14,6 +14,7 @@ import {runHostCommand,hostPrompt} from './hostShell.ts';
 import type {SimEvent} from './net/types.ts';
 import {hostLabel} from './cli/common.ts';
 import {coachTip,setCliTips,cliTipsOn,explainCommand,nextCommands,type NextCmd} from './cli/coach.ts';
+export {completions,cliContextHelp,highlightCli,configDiff,unsavedChanges,currentConfig,type Completion,type Seg,type DiffLine} from './cli/assist.ts';
 export {setCliTips,cliTipsOn,explainCommand,nextCommands,type NextCmd};
 
 export {cliName};

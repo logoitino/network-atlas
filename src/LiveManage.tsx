@@ -1,8 +1,8 @@
 import type {NetRuntime,SimEvent} from './net/types';
-import {useEffect,useRef,useState} from 'react';
+import {useEffect,useMemo,useRef,useState} from 'react';
 import {at,carrier,medium,ports,type Board,type Device} from './board';
 import {deviceOnline,hasDualPsu,portOptic,psuPair,transceivers,type OpticKind} from './hardware';
-import {autocompleteCli,cliName,cliPrompt,consoleBanner,consoleStartCli,initialCli,runLiveCli,explainCommand,nextCommands,type CliSession} from './manage';
+import {autocompleteCli,cliName,cliPrompt,consoleBanner,consoleStartCli,initialCli,runLiveCli,explainCommand,nextCommands,completions,highlightCli,type Completion,type CliSession} from './manage';
 import {poeBudget} from './portTelemetry';
 import {portProfile,type Hop} from './switching';
 import {deviceModelLabel} from './references';
@@ -120,6 +120,9 @@ export function LiveManageDrawer({
 }){
  const [session,setSession]=useState<CliSession>(()=>consoleStartCli(device));
  const [cmd,setCmd]=useState('');
+ const [sugOpen,setSugOpen]=useState(false),[sugIdx,setSugIdx]=useState(0);
+ const sugs=useMemo<Completion[]>(()=>{if(!sugOpen||!cmd)return [];try{return completions(device,session,cmd,board).filter(c=>c.word!=='<cr>');}catch{return [];}},[sugOpen,cmd,device,session,board]);
+ const acceptSug=(c?:Completion)=>{if(!c)return;setCmd(cur=>{const lead=/\s$/.test(cur)?cur:cur.replace(/\S+$/,'');return lead+c.insert+(/^</.test(c.insert)?'':' ');});setSugIdx(0);inRef.current?.focus();};
  const [history,setHistory]=useState<string[]>([]);
  const [histIdx,setHistIdx]=useState(-1);
  const [activePort,setActivePort]=useState<string>(ports(device)[0]||'Cu1');
@@ -229,15 +232,21 @@ export function LiveManageDrawer({
    {peers[0]&&<button onClick={()=>exec(`ping ${peers[0].name}`,initialCli)}>Ping {peers[0].name}</button>}
   </div>
 
-  <pre ref={outRef} className="live-cli-log" role="log" aria-label="Live console output">{log}</pre>
-  <form className="live-cli-form" onSubmit={e=>{e.preventDefault();exec(cmd);}}>
+  <pre ref={outRef} className="live-cli-log" role="log" aria-label="Live console output">{log.split('\n').map((ln,i)=><span key={i} className="hl-line">{(()=>{try{return highlightCli(ln,vendorOf(device)).map((sg,k)=><span key={k} className={`hl-${sg.cls}`}>{sg.text}</span>);}catch{return ln;}})()}{'\n'}</span>)}</pre>
+  <form className="live-cli-form" onSubmit={e=>{e.preventDefault();setSugOpen(false);exec(cmd);}}>
+   {sugOpen&&cmd.length>0&&sugs.length>0&&<ul className="cli-sugs" role="listbox" aria-label="Command suggestions">{sugs.slice(0,8).map((c,i)=><li key={c.word+i} role="option" aria-selected={i===sugIdx} className={i===sugIdx?'on':''} onMouseDown={ev=>{ev.preventDefault();acceptSug(c);}}><b className={`k-${c.kind}`}>{c.word}</b><span>{c.help}</span></li>)}<li className="cli-sugs-foot">↑↓ choose · Tab accept · Esc close</li></ul>}
    <label htmlFor="live-cli-input">{cliPrompt(device,session)}</label>
    <input
     ref={inRef}
     id="live-cli-input"
     value={cmd}
-    onChange={e=>setCmd(e.target.value)}
+    onChange={e=>{setCmd(e.target.value);setSugOpen(true);setSugIdx(0);}}
+    onBlur={()=>window.setTimeout(()=>setSugOpen(false),150)}
     onKeyDown={e=>{
+     const open=sugOpen&&sugs.length>0&&cmd.length>0;
+     if(open&&(e.key==='ArrowDown'||e.key==='ArrowUp')){e.preventDefault();setSugIdx(i=>(i+(e.key==='ArrowDown'?1:-1)+sugs.length)%sugs.length);return;}
+     if(e.key==='Tab'&&open){e.preventDefault();acceptSug(sugs[sugIdx]);return;}
+     if(e.key==='Escape'&&open){e.preventDefault();e.stopPropagation();setSugOpen(false);return;}
      if(e.key==='Tab'){e.preventDefault();setCmd(c=>autocompleteCli(device,session,c));}
      else if(e.key==='ArrowUp'&&history.length){e.preventDefault();const n=Math.min(history.length-1,histIdx+1);setHistIdx(n);setCmd(history[n]);}
      else if(e.key==='ArrowDown'){e.preventDefault();const n=histIdx-1;setHistIdx(n);setCmd(n>=0?history[n]:'');}
@@ -257,3 +266,5 @@ export function LiveManageDrawer({
 function xPortMatch(c:{a:{device:string;port:string};b:{device:string;port:string}},devId:string,port:string){
  return (c.a.device===devId&&c.a.port===port)||(c.b.device===devId&&c.b.port===port);
 }
+
+function vendorOf(d:Device):'ios'|'junos'|'nxos'|'fboss'{const k=`${d.modelKey??''} ${d.reference??''}`.toLowerCase();return /ex4|qfx|junos|srx|mx\d/.test(k)?'junos':/nexus|n9k|n3k|93180/.test(k)?'nxos':/wedge|minipack|backpack|fboss/.test(k)?'fboss':'ios';}

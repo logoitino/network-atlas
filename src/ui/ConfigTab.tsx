@@ -4,6 +4,7 @@ import {realPortName} from '../references';
 import {portProfile} from '../switching';
 import {ServicesForm} from './ServicesForm';
 import {InterfacesTable} from './InterfacesTable';
+import {TemplatesForm} from './TemplatesForm';
 import {cableAt} from '../builderGuide';
 import type {Acl,AclRule,DhcpPool,IfaceCfg,NetConfig,StaticRoute} from '../net/types';
 
@@ -19,7 +20,8 @@ type Section={id:string;label:string;group:string};
 /** Packet Tracer-style Config tab: GUI forms that write the same config the CLI does, with the equivalent IOS commands echoed. */
 export function ConfigTab({board,device,onNet,onPatch,note,initialPort,onRunCli}:{board:Board;device:Device;onNet:(net:NetConfig,cmds:string[])=>void;onPatch:(delta:Partial<Device>,msg:string)=>void;note:(m:string)=>void;initialPort?:string;onRunCli?:(lines:string[])=>void}){
  const d=device,net=d.net??{},sw=d.kind==='switch',rl=isRouterLike(d)||d.kind==='switch';
- const sections:Section[]=[{id:'global',label:'Settings',group:'Global'},...(d.kind!=='patch'&&(d.kind as string)!=='power'?[{id:'services',label:'Access, DNS, web, time & monitoring',group:'Services'}]:[]),
+ const [showAllPorts,setShowAllPorts]=useState(false);
+ const sections:Section[]=[{id:'templates',label:'Quick setup (templates)',group:'Global'},{id:'global',label:'Settings',group:'Global'},...(d.kind!=='patch'&&(d.kind as string)!=='power'?[{id:'services',label:'Access, DNS, web, time & monitoring',group:'Services'}]:[]),
   ...(rl?[{id:'static',label:'Static',group:'Routing'},{id:'ospf',label:'OSPF',group:'Routing'},{id:'dhcp',label:'DHCP pools',group:'Services'},{id:'acl',label:'Access lists',group:'Security'},{id:'nat',label:'NAT',group:'Security'}]:[]),
   ...(sw?[{id:'vlans',label:'VLAN database',group:'Switching'}]:[]),
   ...(ports(d).length>1?[{id:'interfaces',label:`All interfaces (${ports(d).length})`,group:'Interface'}]:[]),
@@ -27,7 +29,6 @@ export function ConfigTab({board,device,onNet,onPatch,note,initialPort,onRunCli}
   ...(sw?Object.keys(net.svis??{}).map(v=>({id:'svi:'+v,label:`Vlan${v}`,group:'Interface'})):[]),
  ];
  const [sec,setSec]=useState(initialPort?'if:'+initialPort:'global');
- const [showAllPorts,setShowAllPorts]=useState(false);
  const [log,setLog]=useState<string[]>([]);
  const logRef=useRef<HTMLPreElement>(null);
  useEffect(()=>{if(initialPort)setSec('if:'+initialPort);},[initialPort]);
@@ -39,6 +40,7 @@ export function ConfigTab({board,device,onNet,onPatch,note,initialPort,onRunCli}
   <nav className="cfg-nav" aria-label="Configuration sections">{sections.map(s=>{const h=s.group!==group?(group=s.group):'';return <div key={s.id}>{h&&<h5>{h}</h5>}<button aria-pressed={cur===s.id} onClick={()=>setSec(s.id)}>{s.label}</button></div>;})}{ports(d).length>12&&<button className="cfg-more" onClick={()=>setShowAllPorts(v=>!v)}>{showAllPorts?'Show used ports only':`Show all ${ports(d).length} ports`}</button>}</nav>
   <div className="cfg-pane">
    {cur==='global'&&<GlobalForm d={d} net={net} apply={apply} onPatch={onPatch} note={note}/>}
+   {cur==='templates'&&<TemplatesForm device={d} onRunCli={lines=>onRunCli?onRunCli(lines):note('Open the CLI to run these commands.')}/>}
    {cur==='interfaces'&&<InterfacesTable board={board} device={d} onOpen={p=>setSec('if:'+p)} onRunCli={lines=>onRunCli?onRunCli(lines):note('Open the CLI to run these commands.')}/>}
    {cur==='services'&&<ServicesForm device={d} apply={apply} note={note}/>}
    {cur==='static'&&<StaticForm net={net} apply={apply} note={note}/>}
