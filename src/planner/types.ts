@@ -6,7 +6,7 @@ export type NetworkTier='home'|'small-business'|'commercial'|'enterprise'|'data-
 export type PlanRequest={tier:NetworkTier;users:number;wiredDevices?:number;wifi:boolean;voip:boolean;cameras?:number;servers:number;guestWifi?:boolean;redundancy:'none'|'basic'|'high';sites?:number;internetMbps?:number;budget?:'low'|'medium'|'high';vendor?:'cisco'|'juniper'|'aruba'|'meta-ocp'|'mixed';racks?:number;serversPerRack?:number;east_west_gbps?:number};
 export type PlanQuestion={id:keyof PlanRequest;label:string;help:string;kind:'number'|'boolean'|'choice';choices?:{value:string;label:string}[];min?:number;max?:number;default:unknown;tiers:NetworkTier[]};
 export type PlanItem=BomLine;
-export type Plan={title:string;summary:string;topology:string;rationale:string[];bom:PlanItem[];vlans:{id:number;name:string;subnet:string;gateway:string;purpose:string}[];cabling:CableRow[];config:string[];warnings:string[];scale:{maxUsers:number;uplinkGbps:number;oversubscription:string};board:Board;checks:{label:string;ok:boolean}[]};
+export type Plan={title:string;summary:string;topology:string;rationale:string[];bom:PlanItem[];vlans:{id:number;name:string;subnet:string;gateway:string;purpose:string}[];cabling:CableRow[];config:string[];warnings:string[];scale:{maxUsers:number;uplinkGbps:number;oversubscription:string};board:Board;checks:{label:string;ok:boolean}[];/** 'rows' = 2D map laid out edge → core → distribution → access blocks; 'racks' = also mounted for the Data Center view. */layoutHint?:'rows'|'racks'};
 
 export const TIERS:{value:NetworkTier;label:string;blurb:string}[]=[
  {value:'home',label:'Home',blurb:'One flat LAN behind a gateway that does NAT, DHCP and firewalling; one PoE switch and one Wi-Fi AP.'},

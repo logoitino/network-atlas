@@ -5,6 +5,8 @@
 import {planHome,planSmall,planCampus,type Draft} from './campus.ts';
 import {planDataCenter} from './dc.ts';
 import {verify,type Check} from './verify.ts';
+import {layoutBoard} from './layout.ts';
+export {layoutBoard,overlaps} from './layout.ts';
 import {defaultRequest,PLAN_QUESTIONS,TIERS,type NetworkTier,type Plan,type PlanItem,type PlanQuestion,type PlanRequest} from './types.ts';
 import type {Board} from '../board.ts';
 
@@ -36,6 +38,6 @@ export function planNetwork(input:PlanRequest):Plan{
   case 'enterprise':dr=planCampus(req,true);break;
   case 'data-center':{const d=planDataCenter(req);dr=d;extra=d.extra;break;}
  }
- const v=verify(dr.k.b,dr.dhcp,dr.probes,extra);
- return {title:dr.title,summary:dr.summary,topology:dr.topology,rationale:dr.rationale,bom:[...dr.k.bom.values()],vlans:dr.vlans,cabling:[...dr.k.cabling.values()],config:dr.config,warnings:[...new Set(dr.warnings)],scale:dr.scale,board:v.board,checks:v.checks};
+ const v=verify(layoutBoard(dr.k.b),dr.dhcp,dr.probes,extra);
+ return {title:dr.title,summary:dr.summary,topology:dr.topology,rationale:dr.rationale,bom:[...dr.k.bom.values()],vlans:dr.vlans,cabling:[...dr.k.cabling.values()],config:dr.config,warnings:[...new Set(dr.warnings)],scale:dr.scale,board:v.board,checks:v.checks,layoutHint:req.tier==='data-center'?'racks':'rows'};
 }

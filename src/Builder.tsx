@@ -641,12 +641,13 @@ export function Builder({view}:{view:'network'|'dc'}){
  const hovered=hoverDev||hover3d?.id||'';
  const guideCtx=focus?{device:focusDevice?.id,port:focus.kind==='port'?focus.port:undefined}:hovered?{device:hovered}:{};
  const suggestion=liveSuggestion(board,guideCtx);
- const quiet=Boolean(dragId||dcDrag||wireDrag||marquee||ghost||cableGhost||tipsHidden||ctx);
+ const quiet=Boolean(dragId||dcDrag||wireDrag||marquee||ghost||cableGhost);
+ const quietTips=quiet||tipsHidden||Boolean(ctx);
  let hoverSummary2d=null,hoverSummary3d=null;
  let portTip=null;
- if(show2D&&hoverPort&&!quiet){const hd=at(board,hoverPort.device);if(hd&&ports(hd).includes(hoverPort.port)){const [px,py]=toScreen(...portCoords(hd,hoverPort.port));portTip=<PortTip board={board} device={hd} port={hoverPort.port} x={px} y={py<170?py+16:py-14}/>;}}
- if(show2D&&hoverDev&&!hoverPort&&!quiet&&!pendingCable&&!(focusDevice?.id===hoverDev)){const hd=at(board,hoverDev);if(hd){const [hx,hy]=toScreen(...nodeCoords(hd)),k=Math.min(mapSize.w/vw,mapSize.h/vh),top=hy-panelSpec(hd).h/2*k-22;hoverSummary2d=<DeviceSummary board={board} device={hd} x={hx} y={top<150?hy+panelSpec(hd).h/2*k+14:top} below={top<150}/>;}}
- if(!show2D&&hover3d&&!quiet&&!(focusDevice?.id===hover3d.id)){const hd=at(board,hover3d.id);if(hd){const below=hover3d.topEdge<150;hoverSummary3d=<DeviceSummary board={board} device={hd} x={hover3d.x} y={below?hover3d.bottomEdge+12:hover3d.topEdge-10} below={below}/>;}}
+ if(show2D&&hoverPort&&!quietTips){const hd=at(board,hoverPort.device);if(hd&&ports(hd).includes(hoverPort.port)){const [px,py]=toScreen(...portCoords(hd,hoverPort.port));portTip=<PortTip board={board} device={hd} port={hoverPort.port} x={px} y={py<170?py+16:py-14}/>;}}
+ if(show2D&&hoverDev&&!hoverPort&&!quietTips&&!pendingCable&&!(focusDevice?.id===hoverDev)){const hd=at(board,hoverDev);if(hd){const [hx,hy]=toScreen(...nodeCoords(hd)),k=Math.min(mapSize.w/vw,mapSize.h/vh),top=hy-panelSpec(hd).h/2*k-22;hoverSummary2d=<DeviceSummary board={board} device={hd} x={hx} y={top<150?hy+panelSpec(hd).h/2*k+14:top} below={top<150}/>;}}
+ if(!show2D&&hover3d&&!quietTips&&!(focusDevice?.id===hover3d.id)){const hd=at(board,hover3d.id);if(hd){const below=hover3d.topEdge<150;hoverSummary3d=<DeviceSummary board={board} device={hd} x={hover3d.x} y={below?hover3d.bottomEdge+12:hover3d.topEdge-10} below={below}/>;}}
  const paletteItems:PaletteItem[]=paletteOpen?[
   {id:'a-tidy',group:'Actions',label:'Tidy layout',hint:'arrange by role',run:tidyLayout},
   {id:'a-fit',group:'Actions',label:'Fit map',hint:'0',run:fitMap},
