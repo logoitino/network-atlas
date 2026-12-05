@@ -11,22 +11,22 @@ export function physicalPortPositions(d:D):PhysicalPort[]{
   return panelSpec(d).jacks.map((j,i):PhysicalPort=>({label:j.label,family:j.type==='qsfp'?'QSFP28':'SFP28',index:i+1,x:j.x/40,y:-j.y/40,connector:j.conn,...(j.slot?{slot:j.slot}:{}),...(j.conn==='SFP+'?{opticalRates:[10] as const}:j.conn==='SFP28'?{opticalRates:[10,25] as const}:{}),...(j.simulated?{simulated:true}:{})}));
  }
  const p:PhysicalPort[]=[];
- const add=(label:string,family:PhysicalPort['family'],index:number,x:number,y:number,connector:PhysicalPort['connector'],slot?:string,options?:Pick<PhysicalPort,'opticalRates'|'simulated'>)=>p.push({label,family,index,x,y,connector,...(slot?{slot}:{}),...(connector==='SFP+'?{opticalRates:[10] as const}:{}),...options});
+ const add=(label:string,family:PhysicalPort['family'],index:number,x:number,y:number,connector:PhysicalPort['connector'],slot?:string,options?:Pick<PhysicalPort,'opticalRates'|'simulated'>)=>p.push({label,family,index,x,y,connector,...(slot?{slot}:{}),...(connector==='SFP+'?{opticalRates:[10] as const}:connector==='SFP28'?{opticalRates:[10,25] as const}:{}),...options});
  if(d.kind==='switch'){
   const model=d.reference;
   if(model==='qfx5120-48y'){
    for(let i=1;i<=48;i++)add(`SFP28 access port ${i} · CLI name to verify`,'SFP28',i,-3.91+((i-1)%24)*.266,i<=24?.17:-.17,'SFP28',i<=4?`Cu${i}`:undefined);
-   for(let i=1;i<=8;i++)add(`QSFP uplink cage ${i} · numbering to verify`,'QSFP28',i,2.98+Math.floor((i-1)/2)*.478,i%2?.17:-.17,'QSFP',i<=2?`Fo${i}`:undefined);
+   for(let i=1;i<=8;i++)add(`QSFP uplink cage ${i} · numbering to verify`,'QSFP28',i,2.98+Math.floor((i-1)/2)*.478,i%2?.17:-.17,'QSFP28',i<=2?`Fo${i}`:undefined);
    return p;
   }
   if(model==='cx-8325-jl625a'){
    for(let i=1;i<=48;i++){const row=Math.floor((i-1)/24),x=-3.91+Math.floor((i-1)/2)*.266+row*.055,y=i%2?.17:-.17;add(`1/1/${i}`,'SFP28',i,x,y,'SFP28',i<=4?`Cu${i}`:undefined);}
-   for(let i=1;i<=8;i++)add(`1/1/${i+48}`,'QSFP28',i,2.98+Math.floor((i-1)/2)*.478,i%2?.17:-.17,'QSFP',i<=2?`Fo${i}`:undefined);
+   for(let i=1;i<=8;i++)add(`1/1/${i+48}`,'QSFP28',i,2.98+Math.floor((i-1)/2)*.478,i%2?.17:-.17,'QSFP28',i<=2?`Fo${i}`:undefined);
    return p;
   }
   if(model==='nexus-93180yc-fx3'){
    for(let i=1;i<=48;i++){const row=Math.floor((i-1)/24),x=-3.91+Math.floor((i-1)/2)*.266+row*.055,y=i%2?.17:-.17;add(`Ethernet1/${i}`,'SFP28',i,x,y,'SFP28',i<=4?`Cu${i}`:undefined);}
-   for(let i=49;i<=54;i++)add(`Ethernet1/${i}`,'QSFP28',i-48,2.98+Math.floor((i-49)/2)*.478,(i-49)%2===0?.17:-.17,'QSFP',i<=50?`Fo${i-48}`:undefined);
+   for(let i=49;i<=54;i++)add(`Ethernet1/${i}`,'QSFP28',i-48,2.98+Math.floor((i-49)/2)*.478,(i-49)%2===0?.17:-.17,'QSFP28',i<=50?`Fo${i-48}`:undefined);
    return p;
   }
   if(d.modelKey==='c9300-48p'){

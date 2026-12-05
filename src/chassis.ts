@@ -1,7 +1,7 @@
 import * as T from 'three';
 import {applianceModels,deviceModelLabel,internalAssemblies,realPortName,references,type InternalPartInfo,type Reference} from './references.ts';
 import type {Board,Device,Kind} from './board.ts';
-import {basePorts,carrier,deviceUnits,ports} from './board.ts';
+import {basePorts,carrier,deviceUnits,portMedium,ports} from './board.ts';
 import {panelSpec,usesPanelPorts,RACK_FACE_W,type Extra,type Jack,type PanelSpec} from './panels.ts';
 import {deviceOnline,hasDualPsu,portOptic,psuPair,transceivers} from './hardware.ts';
 import {physicalPortPositions} from './physicalPorts.ts';
@@ -17,7 +17,7 @@ export function liveFromBoard(b:Board,d:Device):ChassisLive{
  const map:Record<string,PortLive>={};
  for(const p of ports(d)){
   const c=b.cables.find(x=>(x.a.device===d.id&&x.a.port===p)||(x.b.device===d.id&&x.b.port===p));
-  map[p]={cabled:Boolean(c),up:c?carrier(b,c):false,disabled:d.disabled.includes(p),media:p.startsWith('Fo')?'fiber':'copper',optic:portOptic(d,p)};
+  map[p]={cabled:Boolean(c),up:c?carrier(b,c):false,disabled:d.disabled.includes(p),media:portMedium(d,p),optic:portOptic(d,p)};
  }
  return {online:deviceOnline(d),ports:map,psus:psuPair(d),pulledFan:d.pulledFan};
 }
@@ -507,7 +507,7 @@ function buildPlug(plug:T.Group,v:PortView){
   part(0,0,s*1.3,W*.56,H*.56,s*.9,sharedMat(PLUG_COLORS['sfp28-dac'],0,0,.15,.6),'DAC boot',true);
   return;
  }
- if(copperInCage){if(cab){part(0,0,s*.3,W*.86,H*.74,s*.7,sharedMat(0x8c9ca2,0,0,.5,.38),'copper SFP module');rj45(s*.65);}return;}
+ if(copperInCage&&(!v.cable||v.cable==='cat6-ethernet'||v.cable==='cat6a-ethernet')){if(cab){part(0,0,s*.3,W*.86,H*.74,s*.7,sharedMat(0x8c9ca2,0,0,.5,.38),'copper SFP module');rj45(s*.65);}return;}
  if(q){
   // QSFP-family module: longer metal body, colour-coded pull tab, then LC pair or a single MPO boot (AOC: fixed jacket).
   part(0,0,s*.35,W*.9,H*.8,s*.8,sharedMat(PLUG_COLORS.optic,0,0,.62,.28),`${q.short} module`);
@@ -539,7 +539,7 @@ const defaultCable=(c:Pick<Cable,'type'|'media'>):CableType=>c.type??(c.media===
 /** Per-slot views from the shared telemetry model (state, PoE, cable type, optic). */
 export function portViews(b:Board,d:Device):Map<string,PortView>{
  const pd=panelDevice(d),out=new Map<string,PortView>();
- for(const p of ports(d)){const st=portStat(b,pd,p);out.set(p,{state:st.state,poe:st.poe?.status==='delivering',cable:st.cable?defaultCable(st.cable):undefined,optic:p.startsWith('Fo')&&d.kind!=='patch'?portOptic(d,p):'none'});}
+ for(const p of ports(d)){const st=portStat(b,pd,p);out.set(p,{state:st.state,poe:st.poe?.status==='delivering',cable:st.cable?defaultCable(st.cable):undefined,optic:portMedium(d,p)==='fiber'&&d.kind!=='patch'?portOptic(d,p):'none'});}
  return out;
 }
 /** Views for callers that only hold a ChassisLive snapshot (no board): no PoE, cable type inferred from the optic. */

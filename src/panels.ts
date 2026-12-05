@@ -111,7 +111,7 @@ function baseSpec(d:D):PanelSpec{
  if(d.kind==='switch'&&d.reference){
   const r=REF[d.reference];
   const sfp=field(48,{x0:-128,y0:-9,pitch:8.6,rowGap:10,block:6,blockGap:3.4,w:7.4,h:7,type:'sfp',conn:'SFP28',name:n=>d.reference==='qfx5120-48y'?`xe-0/0/${n-1}`:d.reference==='cx-8325-jl625a'?`1/1/${n}`:`Ethernet1/${n}`,slot:cu4});
-  const q=cages(r.qsfp,{x0:96,y0:-10,pitch:13.5,rowGap:11,w:12,h:9,type:'qsfp',conn:'QSFP',name:i=>d.reference==='nexus-93180yc-fx3'?`Ethernet1/${48+i}`:d.reference==='qfx5120-48y'?`et-0/0/${47+i}`:`1/1/${48+i}`,slot:fo2});
+  const q=cages(r.qsfp,{x0:96,y0:-10,pitch:13.5,rowGap:11,w:12,h:9,type:'qsfp',conn:'QSFP28',name:i=>d.reference==='nexus-93180yc-fx3'?`Ethernet1/${48+i}`:d.reference==='qfx5120-48y'?`et-0/0/${47+i}`:`1/1/${48+i}`,slot:fo2});
   return rack({u:1,body:r.body,bezel:r.light?'#aeb5b1':'#454c53',ink:r.light?'#1f2a2f':'#e9eef0',brand:r.brand,model:r.model,view:'Front',jacks:[...sfp,...q],extras:leds(-158)});
  }
  switch(defaultPanelModel(d)){
@@ -122,7 +122,7 @@ function baseSpec(d:D):PanelSpec{
   }
   case 'c9500-48y4c':{
    const sfp=field(48,{x0:-128,y0:-9,pitch:8.6,rowGap:10,block:6,blockGap:3.4,w:7.4,h:7,type:'sfp',conn:'SFP28',name:n=>`TwentyFiveGigE1/0/${n}`,slot:n=>n<=4?`Cu${n}`:n===47?'Fo1':n===48?'Fo2':undefined});
-   const q=cages(4,{x0:100,y0:-10,pitch:13.5,rowGap:11,w:12,h:9,type:'qsfp',conn:'QSFP',name:i=>`HundredGigE1/0/${48+i}`,slot:()=>undefined});
+   const q=cages(4,{x0:100,y0:-10,pitch:13.5,rowGap:11,w:12,h:9,type:'qsfp',conn:'QSFP28',name:i=>`HundredGigE1/0/${48+i}`,slot:()=>undefined});
    return rack({u:1,body:'#1d2125',bezel:'#3d444a',ink:'#e9eef0',brand:'Cisco',model:'Catalyst C9500-48Y4C',view:'Front',jacks:[...sfp,...q],extras:leds(-158),note:'All data ports are SFP28/QSFP28 cages: use optics or DAC, not Cat6.'});
   }
   case 'ex4300-48p':{
@@ -136,7 +136,7 @@ function baseSpec(d:D):PanelSpec{
    return rack({u:1,body:'#d9dcd9',bezel:'#a9b0ac',ink:'#1f2a2f',brand:'HPE Aruba',model:'CX 6300M 48G · JL661A',view:'Front',jacks:[...rj,...up],extras:[{kind:'module',x:-138,y:-14,w:250,h:28,fill:'#2b2f33'},...leds(-158)],note:'SFP56 uplinks are modeled at 10/25 Gb/s.'});
   }
   case 'mx204':{
-   const q=cages(4,{x0:-60,y0:-10,pitch:15,rowGap:11,w:13,h:9,type:'qsfp',conn:'QSFP',name:i=>`et-0/0/${i-1}`,slot:i=>i<=2?`Cu${i}`:undefined});
+   const q=cages(4,{x0:-60,y0:-10,pitch:15,rowGap:11,w:13,h:9,type:'qsfp',conn:'QSFP28',name:i=>`et-0/0/${i-1}`,slot:i=>i<=2?`Cu${i}`:undefined});
    const x=cages(8,{x0:10,y0:-9,pitch:12,rowGap:10.5,w:10,h:6.6,type:'sfp',conn:'SFP+',name:i=>`xe-0/1/${i-1}`,slot:fo2});
    return rack({u:1,body:'#2a2d30',bezel:'#4a4f54',ink:'#e9eef0',brand:'Juniper',model:'MX204',view:'Front',jacks:[...q,...x,{x:-120,y:-4,w:10,h:8,type:'rj45',conn:'management',label:'em0 management'}],extras:[{kind:'vent',x:-160,y:-12,w:30,h:24},...leds(110)],note:'No RJ-45 data ports: cable it with optics or DAC.'});
   }
@@ -241,10 +241,10 @@ function assignSlots(jacks:Jack[],kind:D['kind']):Jack[]{
  return jacks.map(j=>j.slot||j.simulated||!isDataJack(j,kind)?j:{...j,slot:j.type==='rj45'?`Cu${++cu}`:`Fo${++fo}`});
 }
 const slotCache=new Map<string,readonly string[]>();
-/** Every simulated slot of a model: `base` slots first (legacy order), then the rest in panel order. */
+/** Every simulated slot of a model in faceplate order (slot ids stay stable; legacy-only slots not on the panel go last). */
 export function panelSlots(d:D,base:readonly string[]):readonly string[]{
  const k=`${d.kind}|${d.reference??''}|${d.modelKey??''}`;let hit=slotCache.get(k);
- if(!hit){const extra=panelSpec(d).jacks.map(j=>j.slot).filter((s):s is string=>Boolean(s)&&!base.includes(s!));hit=[...base,...new Set(extra)];slotCache.set(k,hit);}
+ if(!hit){const onPanel=[...new Set(panelSpec(d).jacks.map(j=>j.slot).filter((s):s is string=>Boolean(s)))];hit=[...onPanel,...base.filter(s=>!onPanel.includes(s))];slotCache.set(k,hit);}
  return hit;
 }
 /** Patch-panel through-run partner: LC adapters pair Fo1↔Fo2, Fo3↔Fo4 … (front jumper ↔ trunk side). */

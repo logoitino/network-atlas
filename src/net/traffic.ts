@@ -9,6 +9,7 @@ import {portStat} from '../portTelemetry.ts';
 import {buildCtx,deliver,hostAddressOf,isHostDev,isRouterDev,isL2Port,lookupRoute,flowHash,Rec,classify,type Ctx,type L3If,type Link} from './topology.ts';
 import {isIp,sameNet} from './ip.ts';
 import {portProfile} from '../switching.ts';
+import {aclCheck} from './features.ts';
 
 export type Flow={id:string;src:string;dst:string;proto:'icmp'|'tcp'|'udp';dport?:number;rateMbps:number;label?:string;dscp?:number;app?:'web'|'video'|'voice'|'backup'|'storage'|'custom'};
 export type FlowHop={device:string;inPort?:string;outPort?:string;cable?:string;vlan?:number};
@@ -54,12 +55,14 @@ function trace(c:Ctx,f:Flow,resOf:(l:Link,fromDev:string)=>Res,memo:Map<string,n
   if(!deviceOnline(cur))return {...fail(`${cur.name} is powered off`,path,res,routed),dstName};
   const mine=c.ifs.get(cur.id)??[];
   if(mine.some(i=>i.ip===dst&&(i.up||!inIf))){for(const h of path){const d=at(c.b,h.device);if(d?.kind!=='switch')continue;const p=[h.inPort,h.outPort].find(x=>x&&isL2Port(d,x));if(!p)continue;const pr=portProfile(d,p);if(pr.mode==='access')h.vlan=pr.vlan;}return {ok:true,path,res,routed,srcName:srcDev.name,dstName};}
+  if(inIf&&!isHostDev(cur)){const a=aclCheck(inIf,'in',{src:srcIp,dst,proto:f.proto,dport:f.dport});if(!a.permit)return {...fail(a.reason!,path,res,routed),dstName};}
   if(inIf){if(!isRouterDev(cur))return {...fail(`${cur.name} does not route (packet not addressed to it)`,path,res,routed),dstName};routed++;}
   let eg:L3If|undefined,nh:string;
   if(isHostDev(cur)){eg=mine[0];if(!eg?.ip)return {...fail(`${cur.name} has no IP address`,path,res,routed),dstName};if(!eg.up)return {...fail(`${cur.name} ${eg.name} link down`,path,res,routed),dstName};
    const gw=hostAddressOf(cur).gateway;if(sameNet(dst,eg.ip,eg.mask!))nh=dst;else if(isIp(gw))nh=gw;else return {...fail(`${cur.name} has no default gateway`,path,res,routed),dstName};}
   else{const r=lookupRoute(c,cur,dst,tuple);if(!r)return {...fail(`no route to ${dst} on ${cur.name}`,path,res,routed),dstName};eg=mine.find(i=>i.name===r.iface);
    if(!eg||!eg.up||eg.kind==='loop')return {...fail(`egress ${r.iface} on ${cur.name} is down`,path,res,routed),dstName};nh=r.nextHop??dst;}
+  if(!isHostDev(cur)){const a=aclCheck(eg,'out',{src:srcIp,dst,proto:f.proto,dport:f.dport});if(!a.permit)return {...fail(a.reason!,path,res,routed),dstName};}
   const tgt=ownerOf(c,nh);if(!tgt||!tgt.up)return {...fail(`next hop ${nh} from ${cur.name} is unreachable (no ARP reply)`,path,res,routed),dstName};
   const l2=l2Path(c,eg,tgt,memo as never);
   if(typeof l2==='string')return {...fail(`${cur.name} → ${nh}: ${l2}`,path,res,routed),dstName};

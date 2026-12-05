@@ -529,6 +529,25 @@ def pt_workflow(page):
  assert not errors,errors
 
 
+def exercises_flow(page):
+ button,click,step,select,snap,port,summary,status,errors,_=run(page)
+ page.get_by_role('navigation',name='Lab workspaces').get_by_role('button',name='Guided exercises').click()
+ cat=page.get_by_role('region',name='Guided exercise catalog');expect(cat).to_be_visible()
+ assert cat.locator('.ex-card').count()>=16
+ cat.get_by_role('button',name='Open VLANs and access ports in Network Builder').click()
+ panel=page.get_by_role('dialog',name='Exercise panel');expect(panel).to_contain_text('VLANs and access ports')
+ expect(panel.locator('.lg-progress')).to_contain_text('0%')
+ page.get_by_role('button',name='Hide tools').click() if page.get_by_role('button',name='Hide tools').count() else None
+ panel.get_by_role('button',name='Show answer').click();panel.get_by_role('button',name='Run it').first.click()
+ expect(panel.locator('.lg-tasks li.ok')).to_have_count(1,timeout=8000)
+ page.keyboard.press('Escape')
+ page.screenshot(path=str(ART/'atlas-v20-exercise.png'))
+ panel.get_by_role('button',name='Minimize exercise panel').click();expect(page.get_by_role('button',name='Open exercise panel')).to_contain_text('%')
+ page.get_by_role('button',name='Open exercise panel').click()
+ panel.get_by_role('button',name='All exercises').click();expect(panel.locator('.lg-catalog li').first).to_be_visible()
+ assert not errors,errors
+
+
 def mobile(page):
  button,click,step,select,snap,port,summary,status,errors,_=run(page)
  click('Start wiring practice');click('Use this port pair');click('Create direct link')
@@ -553,6 +572,7 @@ with sync_playwright() as p:
  if not ONLY or 'guide_and_tray' in ONLY: guide_and_tray(b.new_page(viewport={'width':1440,'height':900},reduced_motion='reduce'))
  if not ONLY or 'deep_ports' in ONLY: deep_ports(b.new_page(viewport={'width':1440,'height':900},reduced_motion='reduce'))
  if not ONLY or 'pt_workflow' in ONLY: pt_workflow(b.new_page(viewport={'width':1440,'height':900},reduced_motion='reduce'))
+ if not ONLY or 'exercises_flow' in ONLY: exercises_flow(b.new_page(viewport={'width':1440,'height':900},reduced_motion='reduce'))
  if not ONLY or 'library' in ONLY: library(b.new_page(viewport={'width':1440,'height':900},reduced_motion='reduce'))
  if not ONLY or 'mobile' in ONLY: mobile(b.new_page(viewport={'width':390,'height':844},is_mobile=True,has_touch=True,reduced_motion='reduce'))
  b.close()

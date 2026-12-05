@@ -1,7 +1,7 @@
-import {at,medium,ports,type Board,type Cable,type Device,type Endpoint} from './board.ts';
+import {at,medium,portMedium,ports,type Board,type Cable,type Device,type Endpoint} from './board.ts';
 import type {OpticKind} from './hardware.ts';
 import {endpointConnectorText,physicalPortForSlot,portSupportsSfp28Dac,type PhysicalPort} from './physicalPorts.ts';
-import {patchPartner} from './panels.ts';
+import {META_SLOTS,patchPartner} from './panels.ts';
 import {DEFAULT_CAGE_OPTIC,QSFP_ONLY_CABLES,QSFP_OPTICS,isCageClass,isQsfpOptic,opticFitsCage,qsfpChoices,type CageClass,type QsfpOptic} from './optics.ts';
 
 // `media` is the v1 slot lane. A DAC goes in a transceiver (Fo) slot but is copper.
@@ -40,7 +40,8 @@ export const CABLE_STYLE:Record<CableType,{color:string;connector:string;label:s
 };
 /** QSFP cage class of a slot (QSFP28 / QSFP56 / QSFP-DD), undefined for SFP/RJ-45/LC/legacy QSFP. */
 export function cageClass(d:Pick<Device,'kind'|'reference'|'modelKey'>,port:string):CageClass|undefined{const c=physicalPortForSlot(d,port)?.connector;return isCageClass(c)?c:undefined;}
-export const portOptic=(d:Device,port:string):OpticKind=>{const set=d.optics?.[port];if(set)return set;const cls=cageClass(d,port);return cls?DEFAULT_CAGE_OPTIC[cls]:'SR';};
+/** Seated optic; an unset QSFP cage on Meta/OCP gear holds its OCP duplex-LC default, older models keep the legacy 'SR' default so existing labs link as before. */
+export const portOptic=(d:Device,port:string):OpticKind=>{const set=d.optics?.[port];if(set)return set;const cls=cageClass(d,port);return cls&&d.modelKey&&Object.hasOwn(META_SLOTS,d.modelKey)?DEFAULT_CAGE_OPTIC[cls]:'SR';};
 /** Optics a tech could seat in this cage for this cable, the currently seated one first if it fits. */
 export function opticChoicesFor(d:Device,port:string,type:CableType):QsfpOptic[]{
  const cls=cageClass(d,port);if(!cls)return [];
@@ -59,12 +60,16 @@ function endpointProblem(b:Board,a:Endpoint,z:Endpoint):string{
 function takenProblem(b:Board,a:Endpoint,z:Endpoint):string{
  return installedAt(b,a)||installedAt(b,z)?'One of these ports already has a cable.':'';
 }
-function laneProblem(a:Endpoint,z:Endpoint,media:Cable['media']):string{
- return medium(a.port)!==media||medium(z.port)!==media?'Cable medium must match both simulator slot lanes.':'';
+/** Typed cables follow the physical port (portMedium); untyped legacy cables keep the v1 slot-lane rule. */
+function laneProblem(a:Endpoint,z:Endpoint,media:Cable['media'],b?:Board,typed=false):string{
+ // Lenient on purpose: either the v1 slot lane or the physical port medium may match (old saves keep loading;
+ // physical plug checks then decide carrier).
+ const ok=(e:Endpoint)=>{if(medium(e.port)===media)return true;const d=typed&&b?at(b,e.device):undefined;return Boolean(d&&portMedium(d,e.port)===media);};
+ return ok(a)&&ok(z)?'':'Cable medium must match both simulator slot lanes.';
 }
 /** Only the v1 save shape: model or optic changes may leave these endpoints incompatible at runtime. */
 export function cableIssue(b:Board,a:Endpoint,z:Endpoint,media:Cable['media'],type?:CableType):string{
- return endpointProblem(b,a,z)||laneProblem(a,z,media)||takenProblem(b,a,z)||(type?plugShapeProblem(b,a,z,type):'');
+ return endpointProblem(b,a,z)||laneProblem(a,z,media,b,Boolean(type))||takenProblem(b,a,z)||(type?plugShapeProblem(b,a,z,type):'');
 }
 /** Physically impossible plugs for QSFP-era hardware, rejected at import (same verdict as inspectCableCompatibility).
    Legacy SFP/RJ-45 combinations stay loadable as down links, as before. */
@@ -73,7 +78,8 @@ function plugShapeProblem(b:Board,a:Endpoint,z:Endpoint,type:CableType):string{
  if(QSFP_ONLY_CABLES.has(type))return qsfpEndProblem(x,a,type)||qsfpEndProblem(y,z,type)||qsfpPairProblem(x,a,y,z);
  for(const [d,e] of [[x,a],[y,z]] as const){
   const cls=cageClass(d,e.port);
-  if(!cls)continue;
+  // Older models' cages accept any legacy cable record at import (it loads as a down link); Meta/OCP gear and SFP28 DAC are strict.
+  if(!cls||(type!=='sfp28-dac'&&!(d.modelKey&&Object.hasOwn(META_SLOTS,d.modelKey))))continue;
   const why=type==='os2-lc-lc'?qsfpEndProblem(d,e,type):`${CABLE_TYPES[type].label} cannot plug into ${title(d,e)}: it is a ${CAGE_TXT[cls]} cage. Use a QSFP optic with LC OS2 or MPO-12, or a QSFP DAC.`;
   if(why)return why;
  }
@@ -145,7 +151,7 @@ type CableCheck={problem:string;ends:Endpoint[];material:Cable['media']};
 export function inspectCableCompatibility(b:Board,c:Cable,allowOpen=false):CableCheck{
  const ends=[c.a,c.b],material=cableMaterial(c);
  const result=(problem:string,active=ends,actualMaterial=material):CableCheck=>({problem,ends:active,material:actualMaterial});
- const invalid=endpointProblem(b,c.a,c.b)||laneProblem(c.a,c.b,c.media);
+ const invalid=endpointProblem(b,c.a,c.b)||laneProblem(c.a,c.b,c.media,b,Boolean(c.type));
  if(invalid)return result(invalid);
  const [x,y]=ends.map(e=>at(b,e.device)!);
  if(c.type&&CABLE_TYPES[c.type].media!==c.media)return result('Cable slot lane does not match the named cable type.');
@@ -203,7 +209,7 @@ export function inspectCableCompatibility(b:Board,c:Cable,allowOpen=false):Cable
 
 function namedPairProblem(b:Board,a:Endpoint,z:Endpoint,type:CableType):string{
  const media=CABLE_TYPES[type].media;
- if(laneProblem(a,z,media)){
+ if(laneProblem(a,z,media,b,true)){
   const x=at(b,a.device)!,y=at(b,z.device)!;
   return `Port types do not mate for ${CABLE_TYPES[type].label}: ${title(x,a)} (${endpointConnectorText(x,a.port)}) ↔ ${title(y,z)} (${endpointConnectorText(y,z.port)}).`;
  }

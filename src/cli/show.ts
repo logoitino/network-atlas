@@ -14,7 +14,7 @@ const isL3Port=(d:Device,p:string)=>d.kind!=='switch'||Boolean(extOf(d).ifaces?.
 
 export function computeBrief(b:Board,d:Device):IpBriefRow[]{
  const n=extOf(d),rows:IpBriefRow[]=[];
- for(const p of ports(d)){const st=portStat(b,d,p),c=n.ifaces?.[p];const status=st.state==='disabled'?'administratively down':st.state==='up'?'up':'down';
+ for(const p of ports(d)){const st=portStat(b,d,p),c=n.ifaces?.[p];const idle=routerIdle(b,d,p);const status=st.state==='disabled'||idle?'administratively down':st.state==='up'?'up':'down';
   rows.push({iface:p,ip:c?.ip??'unassigned',ok:c?.ip?'YES':'NO',method:c?.ip?'manual':'unset',status,protocol:st.state==='up'?'up':'down'});
   for(const [k,s] of Object.entries(c?.sub??{}))rows.push({iface:`${p}.${k}`,ip:s.ip||'unassigned',ok:s.ip?'YES':'NO',method:s.ip?'manual':'unset',status,protocol:st.state==='up'?'up':'down'});}
  for(const [k,l] of Object.entries(n.loopbacks??{}))rows.push({iface:`Loopback${k}`,ip:l.ip||'unassigned',ok:l.ip?'YES':'NO',method:l.ip?'manual':'unset',status:l.shutdown?'administratively down':'up',protocol:l.shutdown?'down':'up'});
@@ -28,7 +28,7 @@ export function showIpIntBrief(b:Board,d:Device,rt?:NetRuntime):string{
  const local=computeBrief(b,d);let rows=rt?[...rt.ipBrief(b,d.id)]:local;
  if(rt)for(const r of local)if(/^(Vlan|Loopback)/.test(r.iface)&&!rows.some(x=>x.iface.toLowerCase()===r.iface.toLowerCase()))rows.push(r);
  const order=(k:string)=>/^Vlan/.test(k)?2e6+Number(k.slice(4)):/^Loopback/.test(k)?1e6+Number(k.slice(8)):ports(d).indexOf(k.split('.')[0])*1000+Number(k.split('.')[1]??0);
- rows=rows.slice().sort((x,y)=>order(x.iface)-order(y.iface)).map(r=>r.ip==='unassigned'||!r.ip?{...r,ip:'unassigned',ok:'NO' as const,method:'unset' as const}:r);
+ rows=rows.slice().map(r=>ports(d).includes(r.iface)&&routerIdle(b,d,r.iface)?{...r,status:'administratively down' as const,protocol:'down' as const}:r).sort((x,y)=>order(x.iface)-order(y.iface)).map(r=>r.ip==='unassigned'||!r.ip?{...r,ip:'unassigned',ok:'NO' as const,method:'unset' as const}:r);
  if(flavorOf(d)==='nxos'){
   const l3=rows.filter(r=>r.ip!=='unassigned');
   return ['IP Interface Status for VRF "default"(1)','Interface            IP Address      Interface Status',...l3.map(r=>`${ifDisplay(d,r.iface,false).padEnd(20)} ${r.ip.padEnd(15)} protocol-${r.protocol}/link-${r.status==='up'?'up':'down'}/admin-${r.status==='administratively down'?'down':'up'}`)].join('\n');
@@ -75,13 +75,15 @@ export function showIpRoute(b:Board,d:Device,rt?:NetRuntime,filter?:(r:RouteEntr
  const line=(r:RouteEntry,indent:string)=>{const code=r.code.padEnd(2);const pfx=`${r.prefix}/${mask2len(r.mask)}`;
   if(r.code==='C'||r.code==='L')return `${code}${indent}${pfx} is directly connected, ${nm(r.iface)}`;
   return `${code}${indent}${pfx} [${r.ad}/${r.metric}] via ${r.nextHop}${r.code==='O'?', 00:01:12':''}${r.iface&&r.code!=='S'&&r.code!=='S*'?`, ${nm(r.iface)}`:''}`;};
+ const merge=(list:RouteEntry[])=>{const out:string[]=[];let prev='';for(const r of list){const key=`${r.code}${r.prefix}/${r.mask}`;if(key===prev&&r.nextHop){out.push(`[${r.ad}/${r.metric}] via ${r.nextHop}${r.code==='O'?', 00:01:12':''}${r.iface&&r.code!=='S'&&r.code!=='S*'?`, ${nm(r.iface)}`:''}`);}else out.push('');prev=key;}return out;};
  for(const [k,list] of groups){
-  if(k==='default'){for(const r of list)lines.push(line(r,'    '));continue;}
+  const emit=(ind:string)=>{const m=merge(list);list.forEach((r,i)=>{if(m[i]){const base=line(r,ind);lines.push(' '.repeat(base.indexOf('['))+m[i]);}else lines.push(line(r,ind));});};
+  if(k==='default'){emit('    ');continue;}
   const cl=Number(k.split('/')[1]);const allClassful=list.every(r=>mask2len(r.mask)===cl);
-  if(allClassful){for(const r of list)lines.push(line(r,'    '));continue;}
-  const masks=new Set(list.map(r=>r.mask)).size;
-  lines.push(`      ${k} is ${masks>1?`variably subnetted, ${list.length} subnets, ${masks} masks`:`subnetted, ${list.length} subnets`}`);
-  for(const r of list)lines.push(line(r,'       '));
+  if(allClassful){emit('    ');continue;}
+  const masks=new Set(list.map(r=>r.mask)).size,subnets=new Set(list.map(r=>r.prefix+'/'+r.mask)).size;
+  lines.push(`      ${k} is ${masks>1?`variably subnetted, ${subnets} subnets, ${masks} masks`:`subnetted, ${subnets} subnets`}`);
+  emit('       ');
  }
  return lines.join('\n');
 }
@@ -236,7 +238,7 @@ export type {NetExt};
 export function routeDetail(b:Board,d:Device,rt:NetRuntime|undefined,ip:string):string{
  const rs=(rt?rt.routes(b,d.id):computeRoutes(b,d)).filter(r=>inSubnet(ip,r.prefix,r.mask)).sort((x,y)=>mask2len(y.mask)-mask2len(x.mask));
  const r=rs[0];if(!r)return '% Network not in table';
- const src:Record<string,string>={C:'connected',L:'connected',S:'static','S*':'static',O:'"ospf 1"',B:'"bgp"'};
+ const src:Record<string,string>={C:'"connected"',L:'"connected"',S:'"static"','S*':'"static"',O:`"ospf ${extOf(d).ospf?.pid??1}"`,B:'"bgp"'};
  return [`Routing entry for ${r.prefix}/${mask2len(r.mask)}`,`  Known via ${src[r.code]}, distance ${r.ad}, metric ${r.metric}${r.code==='S*'?', candidate default path':''}`,'  Routing Descriptor Blocks:',`  * ${r.nextHop??`directly connected, via ${ifDisplay(d,r.iface??'')}`}${r.nextHop&&r.iface?`, via ${ifDisplay(d,r.iface)}`:''}`,`      Route metric is ${r.metric}, traffic share count is 1`].join('\n');
 }
 const ospfIfs=(d:Device)=>{const n=extOf(d),o=n.ospf;if(!o)return [];const out:{key:string;ip:string;mask:string;area:number;cost:number}[]=[];
@@ -258,3 +260,12 @@ export function stpRoot(b:Board,d:Device,rt?:NetRuntime):string{const res=rt?.st
 export function stpSummary(b:Board,d:Device):string{const n=extOf(d),mode=n.stp?.mode??(flavorOf(d)==='ios'?'rapid-pvst':'pvst');const vs=[...vlanMembers(b,d)];
  const pf=ports(d).filter(p=>n.ifaces?.[p]?.portfast).length,bg=ports(d).filter(p=>n.ifaces?.[p]?.bpduguard).length;
  return [`Switch is in ${mode} mode`,`Root bridge for: ${vs.map(([v])=>`VLAN${String(v).padStart(4,'0')}`).join(', ')||'none'}`,'Extended system ID                      is enabled',`Portfast Default                        is disabled`,`Portfast Edge BPDU Guard Default        is disabled`,`Portfast ports configured               : ${pf}`,`BPDU Guard ports configured             : ${bg}`,'Loopguard Default                       is disabled','EtherChannel misconfig guard            is enabled','UplinkFast                              is disabled','BackboneFast                            is disabled','Pathcost method used                    is short','','Name                   Blocking Listening Learning Forwarding STP Active','---------------------- -------- --------- -------- ---------- ----------',...vs.map(([v,ps])=>`VLAN${String(v).padStart(4,'0')}                      0         0        0 ${String(ps.length).padStart(10)} ${String(ps.length).padStart(10)}`)].join('\n');}
+
+/** IOS routers ship with interfaces shut: an unconfigured, uncabled router port reads administratively down until `no shutdown`. */
+export function routerIdle(b:Board,d:Device,p:string):boolean{if(d.kind!=='router'||flavorOf(d)!=='ios')return false;const c=extOf(d).ifaces?.[p] as {ip?:string;noShut?:boolean;sub?:object}|undefined;return !c?.ip&&!c?.noShut&&!c?.sub&&!cableOn(b,d.id,p);}
+export function transceiverTable(b:Board,d:Device):string|undefined{
+ const rows=ports(d).map(p=>({p,st:portStat(b,d,p)})).filter(x=>x.st.dom);
+ if(!rows.length)return;
+ return ['If device is externally calibrated, only calibrated values are printed.','++ : high alarm, +  : high warning, -  : low warning, -- : low alarm.','NA or N/A: not applicable, Tx: transmit, Rx: receive.','mA: milliamperes, dBm: decibels (milliwatts).','','                                           Optical   Optical','            Temperature  Voltage  Current   Tx Power  Rx Power','Port        (Celsius)    (Volts)  (mA)      (dBm)     (dBm)','---------   -----------  -------  --------  --------  --------',
+  ...rows.map(({p,st})=>{const D=st.dom!,rx=D.rx<=-30?-40:D.rx,fl=(v:number)=>v<=D.lowAlarm?' --':v<D.lowWarn?' -':v>D.highWarn?' +':'';return `${cliName(d,p).padEnd(11)} ${D.temp.toFixed(1).padStart(8)}     ${D.volt.toFixed(2).padStart(7)}  ${D.bias.toFixed(1).padStart(8)}  ${(D.tx.toFixed(1)+fl(D.tx)).padStart(8)}  ${(rx.toFixed(1)+fl(rx)).padStart(8)}`;})].join('\n');
+}

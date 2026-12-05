@@ -67,6 +67,6 @@ test('3D chassis mesh reflects unseated FRUs, empty optic cages, and JSON valida
  }finally{
   disposeGroup(mesh);
  }
- assert.throws(()=>parseBoard(JSON.stringify({...b,devices:[{...leafA,optics:{Cu1:'SR'}}]})),/Invalid port optic/);
+ assert.throws(()=>parseBoard(JSON.stringify({...b,devices:[{...leafA,optics:{Cu9:'SR'}}]})),/Invalid port optic/);
  assert.throws(()=>parseBoard(JSON.stringify({...b,devices:[{...leafA,pulledFan:9}]})),/Invalid fan tray/);
 });

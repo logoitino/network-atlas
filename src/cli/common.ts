@@ -18,17 +18,11 @@ export type NetExt=NetConfig&{
  enablePassword?:string;servicePwEnc?:boolean;noDomainLookup?:boolean;
  lines?:{con?:{password?:string;login?:boolean};vty?:{password?:string;login?:boolean;transport?:string}};
  stpVlan?:Record<string,number>;             // spanning-tree vlan N priority P
- acls?:Record<string,AclCfg>;                 // access-list N / ip access-list standard|extended NAME
- nat?:{rules:NatRule[]};                      // ip nat inside source …
  portChannels?:Record<string,{description?:string;shutdown?:boolean}>; // interface port-channel N
  junosCommits?:{at:string;set:string[]}[];
 };
-export type AclRule={seq:number;action:'permit'|'deny';proto:string;src:string;dst:string;text:string};
-export type AclCfg={kind:'standard'|'extended';numbered:boolean;rules:AclRule[]};
-export type NatRule={kind:'dynamic';list:string;iface?:string;pool?:string;overload:boolean}|{kind:'static';local:string;global:string};
 /** Per-interface fields the CLI writes beyond IfaceCfg (engine may adopt them). */
-export type IfExt={channelGroup?:{id:number;mode:'active'|'passive'|'on'|'desirable'|'auto'};aclIn?:string;aclOut?:string;nat?:'inside'|'outside';
- portSecurity?:{enabled:boolean;max?:number;violation?:'protect'|'restrict'|'shutdown';sticky?:boolean;macs?:string[]};ospfArea?:number;ospfPid?:number;mtu?:number};
+export type IfExt={ospfArea?:number;ospfPid?:number;mtu?:number;aclIn?:string;aclOut?:string;nat?:'inside'|'outside'};
 
 const modelKey=(d:Device)=>String(d.modelKey??'');
 export function flavorOf(d:Device):Flavor{
@@ -55,7 +49,7 @@ export const cliName=(d:Device,p:string):string=>{
   const i=Math.max(0,ports(d).indexOf(p));
   return d.kind==='workstation'?'Ethernet':d.kind==='ap'||d.kind==='phone'?'GigabitEthernet0':d.kind==='firewall'?`Ethernet1/${i+1}`:`Ethernet${i}`;
  }
- return n.replace('GigabitEthernet','Gi').replace('TenGigabitEthernet','Te').replace('TwentyFiveGigE','Twe').replace('HundredGigE','Hu');
+ return n.replace('TenGigabitEthernet','Te').replace(/^TenGi(?=\d)/,'Te').replace('GigabitEthernet','Gi').replace('TwentyFiveGigE','Twe').replace('HundredGigE','Hu');
 };
 /** IOS long form for show ip interface brief / running-config (GigabitEthernet1/0/1). */
 export function longIf(d:Device,p:string):string{

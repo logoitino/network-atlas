@@ -1,0 +1,63 @@
+/* Pure, board-derived feature views: ACL evaluation, NAT config lookup, EtherChannel, OSPF interface/LSDB
+   and BGP neighbor tables. The runtime (engine.ts) adds clocks, counters and logs on top. */
+import type {Board,Device} from '../board.ts';
+import {at} from '../board.ts';
+import type {Acl,AclRule} from './types.ts';
+import {buildCtx,ospfArea,isPassive,ospfCostOf,shortIf,ifName,type Ctx,type L3If} from './topology.ts';
+import {isIp,ip2n,netOf,wildcardMatch,maskLen} from './ip.ts';
+
+export type AclPkt={src:string;dst:string;proto:'icmp'|'tcp'|'udp';dport?:number};
+const addrMatch=(ip:string,spec:string|undefined,wild:string|undefined,standard:boolean)=>{
+ if(!spec||spec==='any')return true;const s=spec.trim();
+ if(s.startsWith('host '))return ip===s.slice(5).trim();
+ if(!isIp(s))return false;return wildcardMatch(ip,s,isIp(wild)?wild:standard?'0.0.0.0':'0.0.0.0');};
+/** First matching ACE wins; no match = implicit deny. */
+export function evalAcl(acl:Acl,p:AclPkt):{permit:boolean;seq:number|'implicit';rule?:AclRule}{
+ for(const r of [...acl.rules].sort((a,b)=>a.seq-b.seq)){
+  const std=acl.type==='standard';
+  if(!std&&r.proto&&r.proto!=='ip'&&r.proto!==p.proto)continue;
+  if(!addrMatch(p.src,r.src,r.srcWild,std))continue;
+  if(!std&&!addrMatch(p.dst,r.dst,r.dstWild,false))continue;
+  if(!std&&r.dport!==undefined&&r.dport!==p.dport)continue;
+  return {permit:r.action==='permit',seq:r.seq,rule:r};}
+ return {permit:false,seq:'implicit'};}
+type IfExtra={aclIn?:string;aclOut?:string;nat?:'inside'|'outside'};
+/** ACL/NAT settings of an L3 interface (physical, subinterface or SVI). */
+export function ifExtra(i:L3If):IfExtra{const n=i.dev.net;if(!n)return {};
+ if(i.kind==='svi')return (n.svis?.[String(i.vlan)] as IfExtra|undefined)??{};
+ if(i.kind==='sub'){const parent=n.ifaces?.[i.port!]??{};const sub=Object.values(parent.sub??{}).find(s=>s.vlan===i.vlan) as IfExtra|undefined;return {...(sub??{}),nat:sub?.nat??parent.nat};}
+ if(i.port)return n.ifaces?.[i.port]??{};return {};}
+export function aclCheck(i:L3If,dir:'in'|'out',p:AclPkt):{permit:boolean;acl?:string;seq?:number|'implicit';reason?:string}{
+ const name=dir==='in'?ifExtra(i).aclIn:ifExtra(i).aclOut;if(!name)return {permit:true};
+ const acl=i.dev.net?.acls?.[name];if(!acl)return {permit:true,acl:name};       // IOS: a missing ACL permits everything
+ const r=evalAcl(acl,p);
+ return {permit:r.permit,acl:name,seq:r.seq,...(r.permit?{}:{reason:`denied by ACL ${name} ${r.seq==='implicit'?'implicit deny':`line ${r.seq}`} on ${shortIf(i.name)} ${dir}`})};}
+
+export type EtherChannelRow={id:number;protocol:'LACP'|'PAgP'|'none';members:{port:string;name:string;state:'P'|'I'|'s'|'D'}[];layer:'L2'|'L3';up:boolean;peer?:string};
+export function etherChannels(board:Board,device:string):EtherChannelRow[]{const c=buildCtx(board),d=at(board,device);if(!d)return [];
+ return c.channels.filter(ch=>ch.dev===device).sort((a,b)=>a.id-b.id).map(ch=>({id:ch.id,protocol:ch.protocol,layer:ch.layer,up:ch.up,...(ch.peer?{peer:ch.peer}:{}),members:ch.members.map(m=>({...m,name:shortIf(ifName(d,m.port))}))}));}
+
+export type OspfIfRow={iface:string;area:number;ipCidr:string;cost:number;state:'DR'|'BDR'|'DROTHER'|'P2P'|'LOOP'|'DOWN';neighbors:{full:number;total:number};helloS:10;deadS:40;priority:number;passive:boolean};
+export function ospfInterfaces(board:Board,device:string):OspfIfRow[]{const c=buildCtx(board),d=at(board,device);if(!d?.net?.ospf)return [];
+ const out:OspfIfRow[]=[];const adj=c.adj.get(device)??[];
+ for(const i of c.ifs.get(device)??[]){if(!i.ip||!i.mask)continue;const area=ospfArea(d,{...i,up:true});if(area===undefined)continue;
+  const mine=adj.filter(a=>a.me.key===i.key),prio=d.net.ifaces?.[i.port??'']?.ospfPriority??1,passive=isPassive(d,i);
+  const state=i.kind==='loop'?'LOOP':!i.up?'DOWN':i.mask==='255.255.255.254'||i.mask==='255.255.255.255'?'P2P':mine[0]?.myRole&&mine[0].myRole!=='-'?mine[0].myRole:prio>0?'DR':'DROTHER';
+  out.push({iface:i.name,area,ipCidr:`${i.ip}/${maskLen(i.mask)}`,cost:ospfCostOf(i),state:state as OspfIfRow['state'],neighbors:{full:mine.filter(a=>a.state==='FULL').length,total:mine.length},helloS:10,deadS:40,priority:prio,passive});}
+ return out;}
+
+export type OspfLsa={type:'router'|'network';linkId:string;advRouter:string;seq:string;links?:number;age:number};
+/** Router LSAs for every router in this router's OSPF domain + network LSAs for DR segments with FULL neighbors. */
+export function ospfDatabase(board:Board,device:string,ageS=0):OspfLsa[]{const c=buildCtx(board);if(!c.adj.has(device)||!at(board,device)?.net?.ospf)return [];
+ const seen=new Set([device]),q=[device];while(q.length){for(const a of c.adj.get(q.shift()!)??[])if(!seen.has(a.nbr.dev.id)){seen.add(a.nbr.dev.id);q.push(a.nbr.dev.id);}}
+ const out:OspfLsa[]=[],nets=new Map<string,OspfLsa>();
+ for(const id of [...seen]){const rid=c.rid.get(id)!,d=at(board,id)!;const links=(c.ifs.get(id)??[]).filter(i=>i.ip&&i.up&&ospfArea(d,i)!==undefined).length+(c.adj.get(id)??[]).filter(a=>a.me.mask==='255.255.255.254').length;
+  out.push({type:'router',linkId:rid,advRouter:rid,seq:'0x8000000'+(1+links%9),links,age:ageS%3600});
+  for(const a of c.adj.get(id)??[])if(a.myRole==='DR'&&a.state==='FULL'&&!nets.has(a.me.ip!))nets.set(a.me.ip!,{type:'network',linkId:a.me.ip!,advRouter:rid,seq:'0x80000001',age:ageS%3600});}
+ return [...out.sort((x,y)=>ip2n(x.linkId)-ip2n(y.linkId)),...[...nets.values()].sort((x,y)=>ip2n(x.linkId)-ip2n(y.linkId))];}
+
+export type BgpNeighborRow={peer:string;remoteAs:number;state:'Established'|'Active'|'Idle';upDownS:number;peerRouterId:string;pfxRcd:number;pfxSent:number};
+export function bgpNeighbors(board:Board,device:string,upDown:(peer:string,up:boolean)=>number=()=>0):BgpNeighborRow[]{const c:Ctx=buildCtx(board);
+ return (c.bgpInfo.get(device)??[]).map(n=>({...n,upDownS:upDown(n.peer,n.state==='Established')}));}
+export const prefixOf=(ip:string,mask:string)=>`${netOf(ip,mask)}/${maskLen(mask)}`;
+export type {Device};

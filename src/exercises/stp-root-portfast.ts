@@ -1,5 +1,5 @@
 import type {Exercise} from './types.ts';
-import {board,dev,host,wire,pass,fail,problems,net,type ExerciseModule} from './kit.ts';
+import {board,dev,host,wire,pass,fail,problems,net,pname,type ExerciseModule} from './kit.ts';
 import {stpFor} from '../net/engine.ts';
 import type {Device} from '../board.ts';
 
@@ -21,7 +21,7 @@ export const exercise:Exercise={
    hint:'On DSW1: spanning-tree vlan 1,10 priority 4096 (ASW1 currently has 28672).',
    solution:[{device:'dsw1',mode:'cli',lines:['configure terminal','spanning-tree vlan 1,10 priority 4096','end']}],focus:{device:'dsw1'}},
   {id:'blocked',title:'Confirm the ASW1–ASW2 link (TenGigabitEthernet1/1/2) is the blocked alternate path',why:'With DSW1 as root, both access switches use their direct uplink and the cross-link is the one STP blocks.',
-   check:({board:b})=>{const p=stpFor(b).ports.filter(x=>x.vlan===10&&x.role==='alternate');const ok=p.length===1&&['asw1','asw2'].includes(p[0].device)&&p[0].port==='Fo2';return ok?pass():fail(p.length?`VLAN 10 blocks ${b.devices.find(d=>d.id===p[0].device)?.name} ${p[0].port}, not the ASW1–ASW2 cross-link.`:'No alternate (blocking) port found in VLAN 10.');},
+   check:({board:b})=>{const p=stpFor(b).ports.filter(x=>x.vlan===10&&x.role==='alternate');const ok=p.length===1&&['asw1','asw2'].includes(p[0].device)&&p[0].port==='Fo2';return ok?pass():fail(p.length?`VLAN 10 blocks ${pname(b,p[0].device,p[0].port)}, not the ASW1–ASW2 cross-link.`:'No alternate (blocking) port found in VLAN 10.');},
    hint:'show spanning-tree vlan 10 on ASW2 — look for Altn BLK.',solution:[{device:'asw2',mode:'cli',lines:['show spanning-tree vlan 10']}],focus:{device:'asw2',port:'Fo2'}},
   {id:'portfast',title:'Enable PortFast and BPDU Guard on ASW1 and ASW2 GigabitEthernet1/0/1',why:'Host ports skip listening/learning (no 30 s DHCP delay); BPDU Guard err-disables the port if someone plugs in a switch.',
    check:({board:b})=>problems(['asw1','asw2'].flatMap(s=>{const i=net(b,s).ifaces?.Cu1;return [!i?.portfast&&`${s.toUpperCase()} Gi1/0/1 has no PortFast.`,!i?.bpduguard&&`${s.toUpperCase()} Gi1/0/1 has no BPDU Guard.`];})),

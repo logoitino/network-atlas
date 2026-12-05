@@ -6,7 +6,10 @@ import {hash} from '../portTelemetry.ts';
 import type {PingReply,TraceHop,ArpEntry,IpBriefRow,MacEntry,NetRuntime,PduKind,RouteEntry,SimEvent,SimResult,StpResult} from './types.ts';
 import {isIp,ip2n,n2ip,netOf,sameNet,broadcastOf} from './ip.ts';
 import {headers,type Pdu} from './pdu.ts';
-import {BCAST,buildCtx,deliver,egressTag,hostAddressOf,ifName,isHostDev,isL2Port,isRouterDev,lookupRoute,Rec,shortIf,type Ctx,type L3If,type MacStore} from './topology.ts';
+import type {EtherChannelRow,OspfIfRow,OspfLsa,BgpNeighborRow} from './features.ts';
+export {etherChannels,ospfInterfaces,ospfDatabase,bgpNeighbors,evalAcl,aclCheck} from './features.ts';
+import {aclCheck,ifExtra,evalAcl,etherChannels as ecView,ospfInterfaces as ospfIfView,ospfDatabase as ospfDbView,bgpNeighbors as bgpView} from './features.ts';
+import {BCAST,buildCtx,deliver,egressTag,flavorOf,hostAddressOf,ifName,isHostDev,isL2Port,isRouterDev,lookupRoute,Rec,shortIf,type Ctx,type L3If,type MacStore} from './topology.ts';
 export {buildCtx,hostAddressOf,ifName,isHostDev,isRouterDev} from './topology.ts';
 
 type Pkt={src:string;dst:string;ttl:number;proto:'icmp'|'udp';type:number;code:number;size:number;seq:number;kind:PduKind;label?:string};
@@ -14,17 +17,49 @@ type Out={status:'delivered'|'dropped';pkt:Pkt;dev?:Device;inIf?:L3If;reason?:st
 type Style='win'|'linux'|'ios';
 const round3=(n:number)=>Math.round(n*1000)/1000;
 const HOST_ARP_AGE=300_000,IOS_ARP_AGE=14_400_000;
-const initTtl=(d:Device)=>d.kind==='workstation'?128:isHostDev(d)?64:255;
+const initTtl=(d:Device)=>d.kind==='workstation'?128:isHostDev(d)||['junos','fboss'].includes(flavorOf(d))?64:255;
 const styleOf=(d:Device):Style=>d.kind==='workstation'?'win':isHostDev(d)?'linux':'ios';
 const pduOf=(p:Pkt):Pdu=>({ip:{src:p.src||'0.0.0.0',dst:p.dst,ttl:p.ttl,proto:p.proto==='udp'?17:1,len:20+8+p.size},...(p.proto==='udp'?{udp:{sport:67,dport:67}}:{icmp:{type:p.type,code:p.code,id:hash(p.src+p.dst)%65536,seq:p.seq}})});
 const ipLines=(p:Pkt)=>p.proto==='udp'?[`Layer 7: ${p.label??'UDP data'}`,`Layer 4: UDP`,`Layer 3: IP header Src ${p.src} Dest ${p.dst} TTL ${p.ttl}`]:[`Layer 3: IP header Src ${p.src} Dest ${p.dst} TTL ${p.ttl}, ICMP type ${p.type}${p.code?` code ${p.code}`:''}`];
 const icmpName=(p:Pkt)=>p.proto==='udp'?(p.label??'UDP'):p.type===8?'ICMP echo request':p.type===0?'ICMP echo reply':p.type===11?'ICMP time exceeded':p.type===3?(p.code===0?'ICMP destination net unreachable':p.code===1?'ICMP destination host unreachable':'ICMP port unreachable'):`ICMP type ${p.type}`;
 
-export function createNetRuntime():NetRuntime&{ospfHellos(board:Board):SimResult;clock():number}{
+export type NetRuntimeX=NetRuntime&{ospfHellos(board:Board):SimResult;clock():number;logs(board:Board,device:string):string[];
+ etherChannels(board:Board,device:string):EtherChannelRow[];ospfInterfaces(board:Board,device:string):OspfIfRow[];ospfDatabase(board:Board,device:string):OspfLsa[];bgpNeighbors(board:Board,device:string):BgpNeighborRow[];
+ aclHits(board:Board,device:string):{acl:string;seq:number|'implicit';hits:number}[];natTranslations(board:Board,device:string):{proto:string;insideGlobal:string;insideLocal:string;outsideLocal:string;outsideGlobal:string}[];
+ portSecurity(board:Board,device:string):{port:string;max:number;current:number;violations:number;action:'shutdown'|'restrict'|'protect';errDisabled:boolean}[]};
+export function createNetRuntime():NetRuntimeX{
  let clock=0,topo='';const lastUnreach=new Map<string,number>();
+ const aclHits=new Map<string,number>(),natTable=new Map<string,{proto:string;insideLocal:string;insideGlobal:string;outsideLocal:string;outsideGlobal:string;id:number}[]>();
+ const secMacs=new Map<string,Set<string>>(),secDown=new Set<string>(),secViol=new Map<string,number>();
+ const logRing=new Map<string,string[]>(),routeSeen=new Map<string,number>(),bgpSeen=new Map<string,{up:boolean;t:number}>();
+ let lastSnap:Map<string,{links:Map<string,boolean>;adj:Set<string>;cfg:string;chans:Map<number,boolean>;cond:Set<string>}>|undefined;let lastSig='';
+ const stamp=()=>{const t=clock,ms=t%1000,s=Math.floor(t/1000),h=Math.floor(s/3600)%24,m=Math.floor(s/60)%60,sec=s%60;return `*Mar  1 ${String(h).padStart(2,'0')}:${String(m).padStart(2,'0')}:${String(sec).padStart(2,'0')}.${String(ms).padStart(3,'0')}`;};
+ const log=(dev:string,msg:string)=>{let r=logRing.get(dev);if(!r)logRing.set(dev,r=[]);r.push(`${stamp()}: ${msg}`);if(r.length>200)r.splice(0,r.length-200);};
  const macs=new Map<string,Map<string,{port:string;t:number}>>();
  const arps=new Map<string,Map<string,{mac:string;iface:string;t:number}>>();
- const ctxOf=(b:Board):Ctx=>{const c=buildCtx(b);if(c.topo!==topo){topo=c.topo;macs.clear();}seedProtocolArp(c);return c;};
+ const ctxOf=(b:Board):Ctx=>{const c=buildCtx(b);if(c.topo!==topo){topo=c.topo;macs.clear();}seedProtocolArp(c);diffLogs(c);return c;};
+ /** Syslog from board-version diffs: link/protocol, OSPF adjacency, EtherChannel, config, CDP/STP conditions. */
+ const diffLogs=(c:Ctx)=>{const sig=JSON.stringify(c.b);if(sig===lastSig)return;lastSig=sig;
+  const snap=new Map<string,{links:Map<string,boolean>;adj:Set<string>;cfg:string;chans:Map<number,boolean>;cond:Set<string>}>();
+  for(const d of c.b.devices){if(d.kind==='patch'||isHostDev(d))continue;
+   const links=new Map<string,boolean>();for(const p of catalogPorts(d)){const pe=c.peer.get(d.id+'|'+p);links.set(p,(c.memberUp.get(d.id+'|'+p)??(!!pe?.link.up&&!c.errDisabled.has(d.id+'|'+p)))&&!secDown.has(d.id+'|'+p));}
+   const adj=new Set((c.adj.get(d.id)??[]).filter(a=>a.state==='FULL'||a.state==='2WAY').map(a=>`${c.rid.get(a.nbr.dev.id)}|${a.nbr.ip}|${a.me.name}`));
+   const chans=new Map(c.channels.filter(ch=>ch.dev===d.id).map(ch=>[ch.id,ch.up] as [number,boolean]));
+   const cond=new Set<string>();
+   for(const m of c.pvidMismatch){if(m.dev===d.id)cond.add(`%CDP-4-NATIVE_VLAN_MISMATCH: Native VLAN mismatch discovered on ${shortIf(ifName(d,m.port))} (${m.native}), with ${at(c.b,m.peer)?.name} ${shortIf(ifName(at(c.b,m.peer)!,m.peerPort))} (${m.peerNative}).`);
+    if(m.dev===d.id||m.peer===d.id){const port=m.dev===d.id?m.port:m.peerPort,mine=m.dev===d.id?m.native:m.peerNative,their=m.dev===d.id?m.peerNative:m.native;cond.add(`%SPANTREE-2-RECV_PVID_ERR: Received BPDU with inconsistent peer vlan id ${their} on ${ifName(d,port)} VLAN${String(mine).padStart(4,'0')}.`);cond.add(`%SPANTREE-2-BLOCK_PVID_LOCAL: Blocking ${ifName(d,port)} on VLAN${String(mine).padStart(4,'0')}. Inconsistent local vlan.`);}}
+   for(const k of c.errDisabled)if(k.startsWith(d.id+'|')){const p=k.split('|')[1];cond.add(`%SPANTREE-2-BLOCK_BPDUGUARD: Received BPDU on port ${ifName(d,p)} with BPDU Guard enabled. Disabling port.`);cond.add(`%PM-4-ERR_DISABLE: bpduguard error detected on ${shortIf(ifName(d,p))}, putting ${shortIf(ifName(d,p))} in err-disable state`);}
+   snap.set(d.id,{links,adj,cfg:JSON.stringify(d.net??{}),chans,cond});
+   const prev=lastSnap?.get(d.id);
+   for(const [p,up] of links){const was=prev?.links.get(p);if(prev&&was!==undefined&&was!==up){const n=ifName(d,p);log(d.id,`%LINK-3-UPDOWN: Interface ${n}, changed state to ${up?'up':d.disabled.includes(p)?'administratively down':'down'}`);log(d.id,`%LINEPROTO-5-UPDOWN: Line protocol on Interface ${n}, changed state to ${up?'up':'down'}`);}}
+   const pid=d.net?.ospf?.pid??1;
+   for(const a of adj)if(!prev?.adj.has(a)&&prev){const [rid,ip,ifn]=a.split('|');log(d.id,`%OSPF-5-ADJCHG: Process ${pid}, Nbr ${rid} on ${ifn} from LOADING to FULL, Loading Done`);void ip;}
+   for(const a of prev?.adj??[])if(!adj.has(a)){const [rid,,ifn]=a.split('|');const me=(c.ifs.get(d.id)??[]).find(i=>i.name===ifn);log(d.id,`%OSPF-5-ADJCHG: Process ${pid}, Nbr ${rid} on ${ifn} from FULL to DOWN, Neighbor Down: ${me&&!me.up?'Interface down or detached':'Dead timer expired'}`);}
+   for(const [id,up] of chans){const was=prev?.chans.get(id);if(prev&&was!==up)log(d.id,up?`%EC-5-BUNDLE: Interface Po${id} bundled (members active)`:`%EC-5-UNBUNDLE: Interface Po${id} left the port-channel`);}
+   if(prev&&prev.cfg!==JSON.stringify(d.net??{}))log(d.id,'%SYS-5-CONFIG_I: Configured from console by console');
+   for(const m of cond)if(!prev?.cond.has(m))log(d.id,m);
+  }
+  lastSnap=snap;};
  /** OSPF adjacencies and BGP sessions exchange unicast packets, so both ends already hold ARP entries for each other. */
  const seedProtocolArp=(c:Ctx)=>{
   const pair=(me:L3If,nbr:L3If)=>{if(me.ip&&nbr.ip&&me.up&&nbr.up){arpPut(me.dev,nbr.ip,nbr.mac,me.name);arpPut(nbr.dev,me.ip,me.mac,nbr.name);}};
@@ -34,6 +69,9 @@ export function createNetRuntime():NetRuntime&{ospfHellos(board:Board):SimResult
  };
  const macStore=(c:Ctx):MacStore=>({
   lookup(d,vlan,mac){const m=macs.get(d.id),e=m?.get(vlan+'|'+mac);if(!e)return;if(!e.port.startsWith('Stack:')){const pe=c.peer.get(d.id+'|'+e.port);if(!pe?.link.up||!isL2Port(d,e.port)||egressTag(d,e.port,vlan)===undefined){m!.delete(vlan+'|'+mac);return;}}return e.port;},
+  secure(d,port,vlan,mac){const cfg=d.net?.ifaces?.[port]?.portSecurity;if(!cfg)return 'ok';const k=d.id+'|'+port;let set=secMacs.get(k);if(!set){set=new Set(cfg.macs??[]);secMacs.set(k,set);}if(set.has(mac))return 'ok';if(set.size<Math.max(1,cfg.max||1)){set.add(mac);return 'ok';}
+   const n=ifName(d,port);secViol.set(k,(secViol.get(k)??0)+1);if(cfg.violation==='protect')return 'protect';log(d.id,`%PORT_SECURITY-2-PSECURE_VIOLATION: Security violation occurred, caused by MAC address ${mac} on port ${n}.`);if(cfg.violation==='restrict')return 'restrict';secDown.add(k);log(d.id,`%PM-4-ERR_DISABLE: psecure-violation error detected on ${shortIf(n)}, putting ${shortIf(n)} in err-disable state`);void vlan;return 'shutdown';},
+  down(d,port){const k=d.id+'|'+port;if(secDown.has(k)&&d.disabled.includes(port)){secDown.delete(k);secMacs.delete(k);}return secDown.has(k);},
   learn(d,vlan,mac,port){if(mac===BCAST)return;let m=macs.get(d.id);if(!m)macs.set(d.id,m=new Map());const prev=m.get(vlan+'|'+mac)?.port;m.set(vlan+'|'+mac,{port,t:clock});return prev;},
  });
  const arpGet=(c:Ctx,d:Device,ip:string)=>{const m=arps.get(d.id),e=m?.get(ip);if(!e)return;const age=isHostDev(d)?HOST_ARP_AGE:IOS_ARP_AGE;
@@ -41,6 +79,8 @@ export function createNetRuntime():NetRuntime&{ospfHellos(board:Board):SimResult
  const arpPut=(d:Device,ip:string,mac:string,iface:string)=>{let m=arps.get(d.id);if(!m)arps.set(d.id,m=new Map());m.set(ip,{mac,iface,t:clock});};
  const ifsOf=(c:Ctx,d:Device)=>c.ifs.get(d.id)??[];
 
+ const hit=(d:Device,acl:string,seq:number|'implicit'|undefined)=>{const k=`${d.id}|${acl}|${seq}`;aclHits.set(k,(aclHits.get(k)??0)+1);const r=d.net?.acls?.[acl]?.rules.find(x=>x.seq===seq);if(r?.log)log(d.id,`%SEC-6-IPACCESSLOGP: list ${acl} ${r.action==='permit'?'permitted':'denied'} ${r.proto??'ip'} hit`);};
+ const natEvent=(rec:Rec,d:Device,pkt:Pkt,which:'src'|'dst',from:string,to:string)=>rec.emit({device:d.id,kind:pkt.kind,summary:`NAT: ${which==='src'?'inside local':'inside global'} ${from} → ${which==='src'?'inside global':'inside local'} ${to}`,layers:{in:ipLines(pkt),out:ipLines({...pkt,[which]:to})},headers:[{layer:'NAT',fields:which==='src'?[['Inside local',from],['Inside global',to],['Outside local',pkt.dst],['Outside global',pkt.dst]]:[['Inside global',from],['Inside local',to],['Outside local',pkt.src],['Outside global',pkt.src]]},...headers(pduOf({...pkt,[which]:to}))],action:'forward'});
  function arpResolve(c:Ctx,rec:Rec,eg:L3If,ip:string):{mac?:string;fresh:boolean}{
   const hit=arpGet(c,eg.dev,ip);if(hit)return {mac:hit.mac,fresh:false};
   const req={src:eg.mac,dst:BCAST,kind:'ARP' as const,summary:`ARP request: who has ${ip}? tell ${eg.ip}`,l3:[`Layer 3: ARP Request Sender ${eg.ip} (${eg.mac}) Target ${ip}`],pdu:{arp:{op:1 as const,smac:eg.mac,sip:eg.ip!,tmac:'00:00:00:00:00:00',tip:ip}}};
@@ -66,6 +106,13 @@ export function createNetRuntime():NetRuntime&{ospfHellos(board:Board):SimResult
   for(let step=0;step<300;step++){
    if(!deviceOnline(cur))return drop(`${cur.name} is powered off`);
    const own=ifsOf(c,cur);
+   if(inIf&&!isHostDev(cur)){
+    const nat=cur.net?.nat;
+    if(nat&&ifExtra(inIf).nat==='outside'){const st=nat.static?.find(x=>x.outside===pkt.dst),dyn=(natTable.get(cur.id)??[]).find(e=>e.insideGlobal===pkt.dst&&e.outsideGlobal===pkt.src);
+     const to=st?.inside??dyn?.insideLocal;if(to){natEvent(rec,cur,pkt,'dst',pkt.dst,to);pkt={...pkt,dst:to};}}
+    const a=aclCheck(inIf,'in',{src:pkt.src,dst:pkt.dst,proto:pkt.proto});if(a.acl)hit(cur,a.acl,a.seq);
+    if(!a.permit)return icmpErr(3,13,a.reason!);
+   }
    if(own.some(i=>i.ip===pkt.dst&&(i.up||!inIf))){rec.emit({device:cur.id,kind:pkt.kind,summary:`${icmpName(pkt)} ${pkt.src} → ${pkt.dst} received`,layers:{in:ipLines(pkt),out:[]},headers:headers(pduOf(pkt)),action:'receive'});return {status:'delivered',pkt,dev:cur,inIf,hops};}
    if(inIf){
     if(!isRouterDev(cur))return drop(isHostDev(cur)?'packet not addressed to this host (hosts do not route)':`${cur.name} is not routing (no ip routing)`);
@@ -86,6 +133,16 @@ export function createNetRuntime():NetRuntime&{ospfHellos(board:Board):SimResult
     nh=r.nextHop??pkt.dst;
    }
    if(!pkt.src)pkt.src=eg.ip!;
+   if(!isHostDev(cur)){
+    const nat=cur.net?.nat;
+    if(nat&&inIf&&ifExtra(inIf).nat==='inside'&&ifExtra(eg).nat==='outside'){
+     const st=nat.static?.find(x=>x.inside===pkt.src);let glob=st?.outside;
+     if(!glob&&nat.overload){const acl=cur.net?.acls?.[nat.overload.acl];if(acl&&evalAcl(acl,{src:pkt.src,dst:pkt.dst,proto:pkt.proto}).permit){const oi=own.find(i=>i.name===nat.overload!.iface||shortIf(i.name)===nat.overload!.iface||i.port===nat.overload!.iface)??eg;glob=oi.ip;}}
+     if(glob){if(!st){let t=natTable.get(cur.id);if(!t)natTable.set(cur.id,t=[]);const id=hash(pkt.src+pkt.dst)%65536;if(!t.some(e=>e.insideLocal===pkt.src&&e.outsideGlobal===pkt.dst))t.push({proto:pkt.proto,insideLocal:pkt.src,insideGlobal:glob,outsideLocal:pkt.dst,outsideGlobal:pkt.dst,id});}
+      natEvent(rec,cur,pkt,'src',pkt.src,glob);pkt={...pkt,src:glob};}}
+    const a=aclCheck(eg,'out',{src:pkt.src,dst:pkt.dst,proto:pkt.proto});if(a.acl)hit(cur,a.acl,a.seq);
+    if(!a.permit)return inIf?icmpErr(3,13,a.reason!):drop(a.reason!);
+   }
    if(eg.mask!=='255.255.255.254'&&eg.mask!=='255.255.255.255'&&nh===broadcastOf(eg.ip!,eg.mask!))return drop('directed broadcast not forwarded');
    const ar=arpResolve(c,rec,eg,nh);
    if(!ar.mac){if(isHostDev(cur))return drop(`ARP timeout: ${nh} did not answer`,{hostArp:true});return inIf?icmpErr(3,1,`ARP incomplete for next hop ${nh}`):drop(`ARP incomplete for next hop ${nh}`);}
@@ -98,6 +155,7 @@ export function createNetRuntime():NetRuntime&{ospfHellos(board:Board):SimResult
   return drop('hop limit exceeded');
  }
 
+ const logFlaps=(rec:Rec)=>{for(const e of rec.events)if(/MACFLAP/.test(e.summary))log(e.device,e.summary);};
  const jitter=(...k:(string|number)[])=>(hash(k.join('|'))%9)*0.011;
  function srcFor(c:Ctx,d:Device,source?:string):string|undefined{if(!source)return;const i=ifsOf(c,d).find(x=>x.ip&&(x.ip===source||x.name.toLowerCase()===source.toLowerCase()||shortIf(x.name).toLowerCase()===source.toLowerCase()||x.port===source));return i?.ip;}
 
@@ -134,12 +192,12 @@ export function createNetRuntime():NetRuntime&{ospfHellos(board:Board):SimResult
   for(let s=1;s<=count;s++){
    if(s>1){const gap=st==='ios'?300:1000;clock+=gap;rec.t=Math.max(rec.t,(s-1)*gap);}
    const p=probe(c,rec,d,ip,initTtl(d),s,size,src);
-   replies.push(p.kind==='reply'?{seq:s,from:ip,type:'echo-reply',ttl:p.ttl,rtt:round3(p.rtt)}:p.kind==='ttl'?{seq:s,from:p.from!,type:'ttl-exceeded',ttl:p.ttl,rtt:round3(p.rtt)}:p.kind==='unreach'?{seq:s,from:p.from!,type:p.code===1?'unreachable-host':p.code===3?'unreachable-port':'unreachable-net',ttl:p.ttl,rtt:round3(p.rtt)}:p.kind==='hostArp'?{seq:s,from:ifsOf(c,d)[0]?.ip??'',type:'unreachable-host'}:{seq:s,from:'',type:'timeout'});
+   replies.push(p.kind==='reply'?{seq:s,from:ip,type:'echo-reply',ttl:p.ttl,rtt:round3(p.rtt)}:p.kind==='ttl'?{seq:s,from:p.from!,type:'ttl-exceeded',ttl:p.ttl,rtt:round3(p.rtt)}:p.kind==='unreach'?{seq:s,from:p.from!,type:p.code===1?'unreachable-host':p.code===3?'unreachable-port':p.code===13?'admin-prohibited':'unreachable-net',ttl:p.ttl,rtt:round3(p.rtt)}:p.kind==='hostArp'?{seq:s,from:ifsOf(c,d)[0]?.ip??'',type:'unreachable-host'}:{seq:s,from:'',type:'timeout'});
    if(p.kind==='reply'){rtts.push(p.rtt);received++;marks+='!';
     if(st==='win')out.push(`Reply from ${ip}: bytes=${size} time${p.rtt<1?'<1ms':`=${Math.round(p.rtt)}ms`} TTL=${p.ttl}`);
     else if(st==='linux')out.push(`${size+8} bytes from ${ip}: icmp_seq=${s} ttl=${p.ttl} time=${p.rtt.toFixed(p.rtt<10?2:1)} ms`);}
-   else if(p.kind==='ttl'||p.kind==='unreach'){errors++;marks+=p.kind==='ttl'?'&':'U';const msg=p.kind==='ttl'?'TTL expired in transit.':p.code===1?'Destination host unreachable.':'Destination net unreachable.';
-    if(st==='win'){received++;out.push(`Reply from ${p.from}: ${msg}`);}else if(st==='linux')out.push(`From ${p.from} icmp_seq=${s} ${p.kind==='ttl'?'Time to live exceeded':p.code===1?'Destination Host Unreachable':'Destination Net Unreachable'}`);}
+   else if(p.kind==='ttl'||p.kind==='unreach'){errors++;marks+=p.kind==='ttl'?'&':'U';const msg=p.kind==='ttl'?'TTL expired in transit.':p.code===1?'Destination host unreachable.':p.code===13?'Communication administratively prohibited.':'Destination net unreachable.';
+    if(st==='win'){received++;out.push(`Reply from ${p.from}: ${msg}`);}else if(st==='linux')out.push(`From ${p.from} icmp_seq=${s} ${p.kind==='ttl'?'Time to live exceeded':p.code===1?'Destination Host Unreachable':p.code===13?'Packet filtered':'Destination Net Unreachable'}`);}
    else if(p.kind==='hostArp'){errors++;marks+='.';const me=ifsOf(c,d)[0]?.ip;if(st==='win'){received++;out.push(`Reply from ${me}: Destination host unreachable.`);}else if(st==='linux')out.push(`From ${me} icmp_seq=${s} Destination Host Unreachable`);}
    else if(p.kind==='fail'){marks+='.';if(st==='win')out.push('PING: transmit failed. General failure.');else if(st==='linux'){out.push(`ping: connect: Network is unreachable`);break;}}
    else{marks+='.';if(st==='win')out.push('Request timed out.');}
@@ -150,6 +208,7 @@ export function createNetRuntime():NetRuntime&{ospfHellos(board:Board):SimResult
   else if(st==='linux'){const mdev=n?Math.sqrt(rtts.reduce((a,b)=>a+(b-avg)**2,0)/n):0;out.push('',`--- ${named?target:ip} ping statistics ---`,`${count} packets transmitted, ${n} received,${errors?` +${errors} errors,`:''} ${Math.round((count-n)*100/count)}% packet loss, time ${(count-1)*1000+Math.round(mx)}ms`);
    if(n)out.push(`rtt min/avg/max/mdev = ${mn.toFixed(3)}/${avg.toFixed(3)}/${mx.toFixed(3)}/${mdev.toFixed(3)} ms`);}
   else{out.push(marks,`Success rate is ${Math.round(n*100/count)} percent (${n}/${count})${n?`, round-trip min/avg/max = ${Math.max(1,Math.round(mn))}/${Math.max(1,Math.round(avg))}/${Math.max(1,Math.round(mx))} ms`:''}`);}
+  logFlaps(rec);
   return {events:rec.events,ok:n>0,output:out,replies,...(rec.storm?{reason:'broadcast storm: frames loop forever without STP'}:{})};
  }
 
@@ -230,7 +289,7 @@ export function createNetRuntime():NetRuntime&{ospfHellos(board:Board):SimResult
  }
 
  function arp(b:Board,id:string):ArpEntry[]{const d=at(b,id);if(!d)return [];const c=ctxOf(b),out:ArpEntry[]=[];
-  if(!isHostDev(d))for(const i of ifsOf(c,d))if(i.ip&&i.up&&i.kind!=='loop')out.push({ip:i.ip,mac:i.mac,iface:shortIf(i.name),age:0,type:'self'});
+  if(!isHostDev(d)&&!['fboss','junos'].includes(flavorOf(d)))for(const i of ifsOf(c,d))if(i.ip&&i.up&&i.kind!=='loop')out.push({ip:i.ip,mac:i.mac,iface:shortIf(i.name),age:0,type:'self'});
   for(const [ip] of [...(arps.get(d.id)??new Map())]){const e=arpGet(c,d,ip);if(e)out.push({ip,mac:e.mac,iface:shortIf(e.iface),age:Math.floor((clock-e.t)/60000),type:'dynamic'});}
   return out.sort((x,y)=>ip2n(x.ip)-ip2n(y.ip));}
  function macTable(b:Board,id:string):MacEntry[]{const d=at(b,id);if(!d||d.kind!=='switch')return [];const c=ctxOf(b),ms=macStore(c),out:MacEntry[]=[];
@@ -242,7 +301,7 @@ export function createNetRuntime():NetRuntime&{ospfHellos(board:Board):SimResult
   for(const port of catalogPorts(d)){
    const i=l3.find(x=>x.port===port&&(x.kind==='phys'||x.kind==='nic'));
    const admin=!d.disabled.includes(port),up=on&&!!c.peer.get(d.id+'|'+port)?.link.up;
-   const status=!admin?'administratively down':up&&!c.errDisabled.has(d.id+'|'+port)?'up':'down';
+   const mem=c.memberUp.get(d.id+'|'+port),status=!admin?'administratively down':(mem??up)&&!c.errDisabled.has(d.id+'|'+port)&&!secDown.has(d.id+'|'+port)?'up':'down';
    rows.push({iface:i?.name??ifName(d,port),ip:i?.ip??'unassigned',ok:'YES',method:i?.method??'unset',status,protocol:status==='up'?'up':'down'});
    for(const s of l3.filter(x=>x.kind==='sub'&&x.port===port))rows.push({iface:s.name,ip:s.ip??'unassigned',ok:'YES',method:s.method,status,protocol:status==='up'?'up':'down'});
   }
@@ -257,7 +316,15 @@ export function createNetRuntime():NetRuntime&{ospfHellos(board:Board):SimResult
  return {
   ping,traceroute,dhcpRenew,arp,macTable,ipBrief,ospfNeighbors,ospfHellos,
   clearArp(id?:string){if(id)arps.delete(id);else arps.clear();},
-  routes:(b,id)=>routesFor(b,id),stp:b=>stpFor(b),resolve:(b,n)=>resolveIn(b,n),
+  routes:(b,id)=>{ctxOf(b);return routesFor(b,id).map(r=>{const k=`${id}|${r.code}|${r.prefix}|${r.mask}|${r.nextHop??''}`;let t=routeSeen.get(k);if(t===undefined){t=clock;routeSeen.set(k,t);}return {...r,age:Math.floor((clock-t)/1000)};});},
+  logs:(b,id)=>{ctxOf(b);return [...(logRing.get(id)??[])];},
+  etherChannels:(b:Board,id:string)=>{ctxOf(b);return ecView(b,id);},
+  ospfInterfaces:(b:Board,id:string)=>{ctxOf(b);return ospfIfView(b,id);},
+  ospfDatabase:(b:Board,id:string)=>{ctxOf(b);return ospfDbView(b,id,Math.floor(clock/1000));},
+  bgpNeighbors:(b:Board,id:string)=>{ctxOf(b);return bgpView(b,id,(peer,up)=>{const k=id+'|'+peer,e=bgpSeen.get(k);if(!e||e.up!==up){bgpSeen.set(k,{up,t:clock});return 0;}return Math.floor((clock-e.t)/1000);});},
+  aclHits:(b:Board,id:string)=>{const d=at(b,id),out:{acl:string;seq:number|'implicit';hits:number}[]=[];for(const [name,acl] of Object.entries(d?.net?.acls??{})){for(const r of acl.rules)out.push({acl:name,seq:r.seq,hits:aclHits.get(`${id}|${name}|${r.seq}`)??0});out.push({acl:name,seq:'implicit',hits:aclHits.get(`${id}|${name}|implicit`)??0});}return out;},
+  natTranslations:(b:Board,id:string)=>{const d=at(b,id);return [...(d?.net?.nat?.static??[]).map(s=>({proto:'---',insideGlobal:s.outside,insideLocal:s.inside,outsideLocal:'---',outsideGlobal:'---'})),...(natTable.get(id)??[]).map(e=>({proto:e.proto,insideGlobal:`${e.insideGlobal}:${e.id}`,insideLocal:`${e.insideLocal}:${e.id}`,outsideLocal:`${e.outsideLocal}:${e.id}`,outsideGlobal:`${e.outsideGlobal}:${e.id}`}))];},
+  portSecurity:(b:Board,id:string)=>{const d=at(b,id);return Object.entries(d?.net?.ifaces??{}).filter(([,c])=>c.portSecurity).map(([p,c])=>({port:shortIf(ifName(d!,p)),max:c.portSecurity!.max,current:secMacs.get(id+'|'+p)?.size??(c.portSecurity!.macs?.length??0),violations:secViol.get(id+'|'+p)??0,action:c.portSecurity!.violation,errDisabled:secDown.has(id+'|'+p)}));},stp:b=>stpFor(b),resolve:(b,n)=>resolveIn(b,n),
   hostAddress:(b,id)=>{const d=at(b,id);return d?hostAddressOf(d):{mode:'unset'};},
   clock:()=>clock,
  };

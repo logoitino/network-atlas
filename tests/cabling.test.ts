@@ -23,11 +23,11 @@ test('Cat6 and Cat6A mate only to RJ-45 Ethernet data ports; the workstation use
  assert.deepEqual(cableTypesForPair(board,z,end(srv,'Cu2')),['cat6-ethernet','cat6a-ethernet']);
 });
 
-test('branded switch faceplate cages are not native RJ-45 or modeled SFP/SFP28 uplink endpoints',()=>{
+test('branded switch faceplate cages are SFP28/QSFP28 cages, not RJ-45 jacks',()=>{
  for(const reference of Object.keys(references) as (keyof typeof references)[]){
   const x={...make('switch',0),reference,optics:{Fo1:'SR' as const}},y=make('server',1),pc=make('workstation',2),board=boardWith(x,y,pc);
   assert.equal(physicalPortForSlot(x,'Cu1')?.connector,'SFP28');
-  assert.match(endpointConnectorText(x,'Cu1'),/SFP28 cage.*not an RJ-45 jack/);
+  assert.match(endpointConnectorText(x,'Cu1'),/SFP28 cage.*not Cat6/);
   assert.deepEqual(cableTypesForPair(board,end(x,'Cu1'),end(pc,'Cu1')),[]);
   assert.match(cableTypeProblem(board,end(x,'Fo1'),end(y,'Fo1'),'om4-lc-lc'),/QSFP28 cage/);
   assert.equal(quickLinkDevices(board,x.id,pc.id).ok,false);
@@ -132,7 +132,7 @@ test('import saves typed physical faults without admitting structurally invalid 
  x.reference='nexus-93180yc-fx3';
  assert.deepEqual(roundTrip(board),board);
  assert.match(cableCompatibilityProblem(roundTrip(board),lc),/QSFP28 cage/);
- assert.match(cableCompatibilityProblem(roundTrip(board),cat),/SFP28 cage.*not an RJ-45 jack/);
+ assert.match(cableCompatibilityProblem(roundTrip(board),cat),/SFP28 cage.*not Cat6/);
  assert.throws(()=>roundTrip({...board,cables:[{...lc,media:'copper'}]}),/slot lane.*named cable type/);
  assert.throws(()=>roundTrip({...board,cables:[{...lc,b:end(y,'Fo99')}]}),/valid ports/);
  assert.throws(()=>parseBoard(JSON.stringify({...board,cables:[{...lc,type:'__proto__'}]})),/Invalid or duplicate cable/);

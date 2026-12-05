@@ -1,4 +1,4 @@
-import {at,carrier,deviceUnits,medium,ports,type Board,type Cable,type Device,type Endpoint} from './board.ts';
+import {at,portMedium,carrier,deviceUnits,medium,ports,type Board,type Cable,type Device,type Endpoint} from './board.ts';
 import {deviceOnline,linkDetail,portOptic,psuPair,hasDualPsu} from './hardware.ts';
 import {physicalPortForSlot} from './physicalPorts.ts';
 import {realPortName,deviceModelLabel} from './references.ts';
@@ -98,7 +98,7 @@ export function portStat(b:Board,d:Device,p:string,traffic?:PortTraffic):PortSta
  const lengthM=c?cableLength(b,c):undefined;
  // Optics DOM (only for real optics, not DAC/RJ-45/LC panels)
  let dom:Dom|undefined;
- const optic=medium(p)==='fiber'&&d.kind!=='patch'?portOptic(d,p):undefined;
+ const optic=portMedium(d,p)==='fiber'&&d.kind!=='patch'?portOptic(d,p):undefined;
  const qo=optic&&isQsfpOptic(optic)&&QSFP_OPTICS[optic].dom?QSFP_OPTICS[optic]:undefined;
  if(qo&&optic){
   // QSFP module DOM (lane-average levels; teaching values in the range of the public MSA/OCP specs).

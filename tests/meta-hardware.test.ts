@@ -22,7 +22,7 @@ test('fixed FBOSS model keys exist and every Meta model cites a public source', 
 test('every Meta model has an in-bounds, non-overlapping jack for each simulated slot', ()=>{
  for(const m of META){
   const d=devOf(m.key),spec=panelSpec(d);
-  assert.deepEqual([...ports(d)].slice(0,META_SLOTS[m.key].length),[...META_SLOTS[m.key]]);
+  for(const s of META_SLOTS[m.key])assert.ok(ports(d).includes(s),`${m.key} keeps ${s}`);
   for(const slot of ports(d))assert.ok(spec.jacks.some(j=>j.slot===slot),`${m.key} ${slot}`);
   for(const j of spec.jacks){
    assert.ok(j.x>=-spec.w/2&&j.x+j.w<=spec.w/2&&j.y>=-spec.h/2&&j.y+j.h<=spec.h/2,`${m.key} ${j.label} out of bounds`);
@@ -125,7 +125,7 @@ test('parseBoard rejects physically impossible QSFP cables (cableIssue agrees wi
 
 test('full port maps: legacy slots keep their jacks, every faceplate data port is simulated', ()=>{
  const c9300={...make('switch',0)},w100=devOf('wedge100s-32x'),mp2=devOf('minipack2');
- assert.equal(ports(c9300).length,56);assert.deepEqual(ports(c9300).slice(0,6),['Cu1','Cu2','Cu3','Cu4','Fo1','Fo2']);
+ assert.equal(ports(c9300).length,56);assert.deepEqual(ports(c9300).slice(0,5),['Cu1','Cu2','Cu3','Cu4','Cu5']);assert.deepEqual(ports(c9300).slice(48,50),['Fo1','Fo2'],'faceplate order: 48 RJ-45 then the NM-8X uplinks');
  assert.equal(ports(w100).length,32);assert.equal(ports(mp2).length,128);
  assert.equal(panelSpec(w100).jacks.find(j=>j.slot==='Fo5')!.label,'eth1/29/1');
  assert.equal(panelSpec(w100).jacks.find(j=>j.slot==='Fo9')!.label,'eth1/5/1');
@@ -143,4 +143,31 @@ test('mountNote, FBOSS profile names, idle telemetry', async ()=>{
  assert.equal(portProfileName(dd.devices[0],'Fo5'),'PROFILE_400G_8_PAM4_RS544X2N_COPPER');
  const st=portStat(w,w.devices[0],'Fo5');assert.ok(st.counters.inRate<1000&&st.flaps===0);assert.match(st.lastChange,/ago/);
  assert.equal(portStat(dd,dd.devices[0],'Fo5').dom,undefined,'DAC has no DOM');
+});
+
+test('autoLink seats/swaps DAC at both ends; legacy branded cages take SFP28/QSFP28 optics and DAC', async ()=>{
+ const {autoLink}=await import('../src/liveGuide.ts');
+ const b=blank(),rack={id:'r1',name:'R1',units:42};b.racks=[rack];
+ const nx:Device={...make('switch',0),id:'nx',name:'NX',reference:'nexus-93180yc-fx3',modelKey:undefined,rack:'r1',unit:30,optics:{Cu1:'SR'}};
+ const srv:Device={...make('server',1),id:'sv',name:'SV',rack:'r1',unit:10,optics:{Fo1:'SR'}};
+ b.devices=[nx,srv];
+ const r=autoLink(b,'nx','sv');assert.ok(r.board,r.reason);assert.equal(r.type,'sfp28-dac');
+ const nb=r.board!;assert.equal(nb.devices[0].optics?.[r.a!.port],'DAC');assert.equal(nb.devices[1].optics?.[r.z!.port],'DAC');assert.equal(carrier(nb,nb.cables[0]),true);
+ // Cu1 on the Nexus is an SFP28 cage: SFP28 DAC and SR/OM4 both work there; QSFP28 Fo1 takes 100G optics.
+ assert.equal(acceptsCable(b,{device:'nx',port:'Cu1'},'sfp28-dac').ok,true);
+ assert.equal(acceptsCable(b,{device:'nx',port:'Cu1'},'om4-lc-lc').ok,true);
+ assert.equal(acceptsCable(b,{device:'nx',port:'Fo1'},'qsfp28-dac').ok,true);
+ assert.equal(acceptsCable(b,{device:'nx',port:'Fo1'},'mpo12-om4').ok,true);
+});
+
+test('VLAN lists save compactly and old arrays still load; limits are exported', async ()=>{
+ const {compactVlans,parseVlanList,serializeBoard,MAX_DEVICES,MAX_CABLES}=await import('../src/board.ts');
+ assert.equal(compactVlans(Array.from({length:4094},(_,i)=>i+1)),'1-4094');assert.equal(compactVlans([10,20,21,22,30]),'10,20-22,30');
+ assert.deepEqual(parseVlanList('10,20-22'),[10,20,21,22]);assert.deepEqual(parseVlanList([[1,3],7]),[1,2,3,7]);assert.equal(parseVlanList('0-5'),undefined);
+ const b=blank(),sw={...make('switch',0),id:'s1',name:'S1',portProfiles:{Fo1:{mode:'trunk' as const,allowed:Array.from({length:4094},(_,i)=>i+1)}}};b.devices=[sw];
+ const text=serializeBoard(b);assert.ok(text.length<2000,'allow-all trunk is stored as a range');
+ const back=parseBoard(text).devices[0].portProfiles!.Fo1;assert.equal(back.mode==='trunk'&&back.allowed.length,4094);
+ assert.equal(parseBoard(JSON.stringify(b)).devices[0].portProfiles!.Fo1.mode,'trunk','old full arrays still load');
+ assert.ok(MAX_DEVICES>=250&&MAX_CABLES>=1000);
+ assert.throws(()=>parseBoard('{nope'),/not valid JSON/);assert.throws(()=>parseBoard(JSON.stringify({version:1,racks:[],devices:Array(MAX_DEVICES+1).fill({}),cables:[]})),/limit is 250/);
 });

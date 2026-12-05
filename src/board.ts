@@ -5,6 +5,7 @@ import {isOptic,hasDualPsu,linkDetail,type OpticKind} from './hardware.ts';
 import {CABLE_TYPES,cableIssue,cableTypeIsValid,type CableType} from './cabling.ts';
 export {CABLE_TYPES,cableIssue,cableTypeIsValid,cableTypesForPair,cableTypeProblem,cableCompatibilityProblem,cableLabel,cableMaterial,type CableType} from './cabling.ts';
 export {endpointConnectorText} from './physicalPorts.ts';
+import {physicalPortForSlot} from './physicalPorts.ts';
 export const W=860,H=420,MIN_X=-2400,MAX_X=3200,MIN_Y=-1600,MAX_Y=2000;
 export const catalog={switch:{name:'Ethernet switch',u:1,ports:['Cu1','Cu2','Cu3','Cu4','Fo1','Fo2']},router:{name:'Router',u:2,ports:['Cu1','Cu2','Fo1','Fo2']},server:{name:'Rack server',u:2,ports:['Cu1','Cu2','Fo1']},patch:{name:'Fiber patch panel',u:1,ports:['Fo1','Fo2']},workstation:{name:'Workstation',u:0,ports:['Cu1']},ap:{name:'Wireless AP',u:0,ports:['Cu1']},phone:{name:'IP phone',u:0,ports:['Cu1']},firewall:{name:'Firewall',u:1,ports:['Cu1','Cu2','Fo1']},power:{name:'Rack power shelf',u:1,ports:[]}} as const;
 export type PortProfile={mode:'access';vlan:number}|{mode:'trunk';allowed:number[]};
@@ -24,7 +25,14 @@ export const modelPorts=(modelKey:string|undefined):readonly string[]|undefined=
 export const basePorts=(d:Pick<Device,'kind'|'modelKey'>):readonly string[]=>modelPorts(d.modelKey)??catalog[d.kind].ports;
 /** Every simulated data port of this exact model: legacy slots first, then Cu5…/Fo3… for the rest of the faceplate. */
 export const ports=(d:Pick<Device,'kind'|'modelKey'|'reference'>):readonly string[]=>d.kind==='workstation'&&!d.modelKey?catalog.workstation.ports:panelSlots(d,basePorts(d));
+/** Legacy slot lane from the slot name (Fo = transceiver/fiber lane, Cu = copper lane). Prefer portMedium for physical behaviour. */
 export const medium=(p:string)=>p.startsWith('Fo')?'fiber':'copper';
+/** Physical medium of a slot on this model: RJ-45 jacks are copper; SFP/QSFP cages and LC adapters take optics/DAC
+    (so Nexus/QFX/CX Cu1–Cu4 aliases behave as the SFP28 cages they are). Falls back to the slot lane. */
+export function portMedium(d:Pick<Device,'kind'|'reference'|'modelKey'>,p:string):'copper'|'fiber'{
+ const c=physicalPortForSlot(d,p)?.connector;
+ return c==='RJ45'||c==='management'||c==='USB'?'copper':c&&c!=='bay'?'fiber':medium(p);
+}
 export const at=(b:Board,id:string)=>b.devices.find(d=>d.id===id);
 /** Rack height for this exact model (falls back to the device family). */
 export const deviceUnits=(d:Pick<Device,'kind'|'modelKey'>)=>modelUnits(d.kind,d.modelKey)??catalog[d.kind].u;
@@ -114,7 +122,7 @@ export function parseBoard(raw:string):Board{
  for(const v of j.devices){const d=v as Device;if(!d||!id(d.id)||ids.has(d.id)||!Object.hasOwn(catalog,d.kind)||!name(d.name)||!int(d.x,MIN_X,MAX_X)||!int(d.y,MIN_Y,MAX_Y)||typeof d.power!=='boolean'||!int(d.vlan,1,4094)||!int(d.unit,1,48)||typeof d.rack!=='string'||!Array.isArray(d.disabled)||d.disabled.length>ports(d).length||d.disabled.some(p=>!ports(d).includes(p)))fail(`Invalid or duplicate device ${JSON.stringify(d?.name??d?.id)} (${d?.kind}): check its id, kind, name, position, VLAN, rack unit and disabled ports.`);
   const pp:Record<string,PortProfile>={};if(d.portProfiles!==undefined){if(d.kind!=='switch'||!d.portProfiles||typeof d.portProfiles!=='object'||Array.isArray(d.portProfiles))fail('Invalid port profiles.');for(const [k,v] of Object.entries(d.portProfiles)){const allowed=v?.mode==='trunk'?parseVlanList(v.allowed):undefined;if(!ports(d).includes(k)||!v||!((v.mode==='access'&&int(v.vlan,1,4094))||(v.mode==='trunk'&&allowed)))fail(`Invalid switch port profile on ${d.name} ${k}.`);pp[k]=v.mode==='access'?{mode:'access',vlan:v.vlan}:{mode:'trunk',allowed:allowed!};}}
   if(d.reference!==undefined&&(d.kind!=='switch'||!isReference(d.reference)))fail('Unsupported chassis reference.');
-  const op:Record<string,OpticKind>={};if(d.optics!==undefined){if(d.kind==='patch'||!d.optics||typeof d.optics!=='object'||Array.isArray(d.optics))fail('Invalid optics map.');for(const [k,val] of Object.entries(d.optics)){if(!ports(d).includes(k)||medium(k)!=='fiber'||!isOptic(val))fail('Invalid port optic.');op[k]=val;}}
+  const op:Record<string,OpticKind>={};if(d.optics!==undefined){if(d.kind==='patch'||!d.optics||typeof d.optics!=='object'||Array.isArray(d.optics))fail('Invalid optics map.');for(const [k,val] of Object.entries(d.optics)){if(!ports(d).includes(k)||(medium(k)!=='fiber'&&portMedium(d,k)!=='fiber')||!isOptic(val))fail(`Invalid port optic ${JSON.stringify(val)} on ${d.name} ${k}.`);op[k]=val;}}
   let psus:[boolean,boolean]|undefined;if(d.psus!==undefined){if(!hasDualPsu(d.kind)||!Array.isArray(d.psus)||d.psus.length!==2||d.psus.some(x=>typeof x!=='boolean'))fail('Invalid PSU bays.');psus=[d.psus[0],d.psus[1]];}
   const fanMax=d.reference?references[d.reference].fans:4;
   if(d.pulledFan!==undefined&&(!hasDualPsu(d.kind)||!int(d.pulledFan,1,fanMax)))fail('Invalid fan tray.');

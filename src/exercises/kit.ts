@@ -7,6 +7,7 @@ import {portProfile} from '../switching.ts';
 import {realPortName} from '../references.ts';
 import {plugCable} from '../liveGuide.ts';
 import {createNetRuntime,routesFor} from '../net/engine.ts';
+import {metaPodPreset} from '../presets.ts';
 import type {NetConfig,RouteEntry} from '../net/types.ts';
 import type {CheckResult,Exercise} from './types.ts';
 import type {OpticKind} from '../hardware.ts';
@@ -41,12 +42,17 @@ export const net=(b:Board,id:string):NetConfig=>at(b,id)?.net??{};
 export const pname=(b:Board,id:string,port:string)=>{const d=at(b,id);return d?`${d.name} ${realPortName(d,port)}`:port;};
 export const cableOn=(b:Board,id:string,port:string)=>b.cables.find(c=>(c.a.device===id&&c.a.port===port)||(c.b.device===id&&c.b.port===port));
 export const cableBetween=(b:Board,a:string,z:string)=>b.cables.filter(c=>(c.a.device===a&&c.b.device===z)||(c.a.device===z&&c.b.device===a));
+/** Engine reasons name simulator slots ("ASW1 Fo1"); show the real port names instead. */
+function friendly(b:Board,c:Cable,text:string):string{
+ for(const e of [c.a,c.b]){const d=at(b,e.device);if(d)text=text.split(`${d.name} ${e.port}`).join(`${d.name} ${realPortName(d,e.port)}`);}
+ return text;
+}
 /** Why this port has no working link ('' when the link is up and not shut). */
 export function linkProblem(b:Board,id:string,port:string):string{
  const d=at(b,id);if(!d)return `${id} is missing.`;
  const c=cableOn(b,id,port);if(!c)return `${pname(b,id,port)} has no cable.`;
  if(d.disabled.includes(port))return `${pname(b,id,port)} is administratively down (shutdown).`;
- const l=linkDetail(b,c);if(!l.up)return l.reason;
+ const l=linkDetail(b,c);if(!l.up)return friendly(b,c,l.reason);
  const o=c.a.device===id?c.b:c.a,od=at(b,o.device);if(od?.disabled.includes(o.port))return `${pname(b,o.device,o.port)} is administratively down (shutdown).`;
  return '';
 }
@@ -68,7 +74,7 @@ export function trunkProblem(b:Board,id:string,port:string,need:number[],native?
 export const hasRoute=(b:Board,id:string,prefix:string,code?:RouteEntry['code']|RouteEntry['code'][])=>routesFor(b,id).filter(r=>r.prefix===prefix&&(!code||(Array.isArray(code)?code.includes(r.code):r.code===code)));
 /** Reachability on a throw-away runtime so the learner's ARP/MAC caches are never warmed by a check. */
 export function reach(b:Board,from:string,ip:string):boolean{
- const r=createNetRuntime().ping(b,from,ip,{count:3});
+ const r=createNetRuntime().ping(b,from,ip,{count:5});
  return Boolean(r.replies?.some(x=>x.type==='echo-reply')??r.ok);
 }
 
@@ -85,13 +91,12 @@ export const setHost=(b:Board,id:string,h:NonNullable<NetConfig['host']>):Board=
 export {ports,realPortName};
 
 // ---------------------------------------------------------------- Meta pod with stable ids
-import {metaPodPreset} from '../presets.ts';
 /** metaPodPreset() with deterministic ids: devices by short hostname (rsw001, fsw003, twshared101…), racks rk-net/rk-001/rk-002. */
 export function fixedPod():Board{
  const p=metaPodPreset(),map=new Map<string,string>();
  for(const d of p.devices)map.set(d.id,d.name.split('.')[0]);
  p.racks.forEach((r,i)=>map.set(r.id,i===0?'rk-net':`rk-00${i}`));
- const devices=p.devices.map(d=>({...d,id:map.get(d.id)!,rack:map.get(d.rack)??d.rack}));
+ const devices=p.devices.map(d=>({...d,id:map.get(d.id)!,y:d.y+40,rack:map.get(d.rack)??d.rack}));
  const racks=p.racks.map(r=>({...r,id:map.get(r.id)!}));
  const cables=p.cables.map((c,i)=>({...c,id:`cab-${i+1}`,a:{...c.a,device:map.get(c.a.device)!},b:{...c.b,device:map.get(c.b.device)!}}));
  return board(devices,cables,racks);

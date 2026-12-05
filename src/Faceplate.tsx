@@ -1,4 +1,5 @@
 import type {Board,Device} from './board';
+import {portMedium} from './board';
 import {carrier} from './board';
 import {deviceOnline} from './hardware';
 import {cableAt} from './builderGuide';
@@ -69,7 +70,7 @@ function JackShape({j,stat,plug,lod,legendInk}:{j:Jack;stat?:PortStat;plug?:Plug
 
 function plugFor(board:Board,device:Device,slot?:string):Plug|undefined{
  if(!slot)return;
- const c=cableAt(board,{device:device.id,port:slot}),opt=medium(slot)==='fiber'&&device.kind!=='patch'?portOptic(device,slot):undefined;
+ const c=cableAt(board,{device:device.id,port:slot}),opt=portMedium(device,slot)==='fiber'&&device.kind!=='patch'?portOptic(device,slot):undefined;
  if(c){const col=CABLE_COL[c.type??c.media];if(/dac/.test(c.type??'')||/DAC/.test(opt??''))return {kind:'dac',color:col};if(opt&&BAIL[opt])return {kind:'cable',color:col,bail:BAIL[opt]};return {kind:'cable',color:col};}
  if(opt&&BAIL[opt])return {kind:'optic',color:'#0b0e10',bail:BAIL[opt]};
  if(opt&&/DAC/.test(opt))return {kind:'dac',color:'#3d434a'};

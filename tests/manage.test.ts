@@ -30,7 +30,7 @@ test('live CLI inspects optics, edits transceiver and hostname on the shared boa
  const [,leafA,,srv]=b.devices;
  let s=initialCli;
  const dom=runLiveCli(b,leafA.id,s,'show interfaces transceiver');
- assert.match(dom.output,/LOS \/ mismatch/);
+ assert.match(dom.output,/-40\.0 --/);
  for(const cmd of ['conf t','hostname Core-Leaf-A','int Fo1','transceiver sr','end']){
   const r=runLiveCli(b,leafA.id,s,cmd);
   b=r.board;s=r.session;
@@ -41,5 +41,5 @@ test('live CLI inspects optics, edits transceiver and hostname on the shared boa
  const ping=runLiveCli(b,b.devices[0].id,initialCli,`ping ${srv.name}`);
  assert.match(ping.output,/100 percent/);
  assert.equal(ping.trace?.links.length,3);
- assert.equal(autocompleteCli(b.devices[1],{mode:'config',port:''},'int fo'),'interface Fo1');
+ assert.match(autocompleteCli(b.devices[1],{mode:'config',port:''},'int eth1/4'),/^interface Ethernet1\/4\d?$/);
 });

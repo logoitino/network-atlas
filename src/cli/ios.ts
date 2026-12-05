@@ -10,6 +10,7 @@ import type {NetRuntime,SimEvent} from '../net/types.ts';
 import {Grammar,ARGS,type Arg,type ParseResult} from './parser.ts';
 import {type IfExt,orderedPorts,cliName,longIf,resolveIf,resolveRange,cloneNet,extOf,patchDevice,flavorOf,hostLabel,isMask,netOf,mask2len,inSubnet,ip2n,n2ip,isIp,hopsFrom,pingTally,cableOn,at,deviceModelLabel,type NetExt,type Flavor} from './common.ts';
 import * as S from './show.ts';
+import {portTraffic} from '../net/trafficStore.ts';
 import {typeCol} from './show.ts';
 
 export type CliMode='user'|'exec'|'config'|'if'|'if-range'|'subif'|'svi'|'loop'|'po'|'acl'|'vlan'|'router'|'dhcp'|'line';
@@ -48,7 +49,7 @@ const ok=(output=''):R=>({output});
 function edit(c:Ctx,fn:(n:NetExt)=>string|void,extra:Partial<Device>={}):R{const n=cloneNet(c.d);const msg=fn(n);n.saved=false;return {board:patchDevice(c.b,c.d.id,{net:n,...extra}),output:msg||''};}
 const ifc=(n:NetExt,p:string)=>{n.ifaces??={};return n.ifaces[p]??={};};
 const targets=(c:Ctx)=>c.s.mode==='if-range'?c.s.ports??[]:c.s.mode==='po'?members(c.d,Number(c.s.port)):(c.s.mode==='if'||c.s.mode==='subif')&&c.s.port?[c.s.port]:[];
-const members=(d:Device,id:number)=>ports(d).filter(p=>(extOf(d).ifaces?.[p] as IfExt|undefined)?.channelGroup?.id===id);
+const members=(d:Device,id:number)=>ports(d).filter(p=>(extOf(d).ifaces?.[p] as {channelGroup?:{id:number;mode:string}}|undefined)?.channelGroup?.id===id);
 const isSw=(d:Device)=>d.kind==='switch';
 const goto=(c:Ctx,mode:CliMode,extra:Partial<CliSession>={}):R=>({session:{mode,port:'',history:c.s.history,...extra}});
 const needSwitchport=(c:Ctx,p:string)=>!isSw(c.d)||extOf(c.d).ifaces?.[p]?.routed;
@@ -144,7 +145,8 @@ function addShow(G:G,priv:boolean){
  sh('interfaces status',c=>isSw(c.d)?S.showIntStatus(c.b,c.d):caret(prompt(c.d,c.s),c.raw.toLowerCase().lastIndexOf(' st')+1));sh('interfaces trunk',c=>S.showTrunk(c.b,c.d));
  sh('interface brief',c=>c.f==='nxos'?S.showIntBriefNx(c.b,c.d):S.showIntStatus(c.b,c.d));
  sh('interfaces transceiver',c=>transceivers(c));sh('interfaces diagnostics optics',c=>transceivers(c));
- sh('interfaces <IF>',(c,a)=>showIf(c,a[0]));sh('interfaces',c=>ports(c.d).map(p=>showIf(c,p)).join('\n'));
+ sh('interfaces <IF>',(c,a)=>showIf(c,a[0]));sh('interfaces <IF> status',(c,a)=>isSw(c.d)?S.showIntStatus(c.b,c.d).split('\n').filter((l,i)=>i<2||l.startsWith(cliName(c.d,a[0])+' ')).join('\n'):caretFor(c,c.raw.lastIndexOf('status')));
+ sh('interfaces loopback <N>',(c,a)=>loShow(c,a[0]));sh('interfaces <WORD>',(c,a)=>{const m=a[0].match(/^(?:lo|loopback)(\d+)$/i);return m?loShow(c,m[1]):caretFor(c,c.raw.toLowerCase().indexOf(a[0].toLowerCase()));});sh('interfaces',c=>ports(c.d).map(p=>showIf(c,p)).join('\n'));
  sh('interfaces <IF> transceiver',(c,a)=>dom(c,a[0]));sh('interfaces <IF> transceiver detail',(c,a)=>dom(c,a[0]));
  sh('interfaces <IF> switchport',(c,a)=>{const pr=portProfile(c.d,a[0]);return [`Name: ${cliName(c.d,a[0])}`,`Switchport: ${needSwitchport(c,a[0])?'Disabled':'Enabled'}`,`Administrative Mode: ${pr.mode==='trunk'?'trunk':'static access'}`,`Operational Mode: ${pr.mode==='trunk'?'trunk':'static access'}`,'Administrative Trunking Encapsulation: dot1q',`Access Mode VLAN: ${pr.mode==='access'?`${pr.vlan} (${S.vlanName(c.d,pr.vlan)})`:'1 (default)'}`,`Trunking Native Mode VLAN: ${extOf(c.d).ifaces?.[a[0]]?.nativeVlan??1} (default)`,`Trunking VLANs Enabled: ${pr.mode==='trunk'?S.compressVlans(pr.allowed):'ALL'}`].join('\n');});
  sh('spanning-tree',c=>S.showSpanningTree(c.b,c.d,c.rt));sh('spanning-tree vlan <VLAN>',(c,a)=>S.showSpanningTree(c.b,c.d,c.rt,Number(a[0])));
@@ -226,13 +228,13 @@ ifG.add('no description',c=>edit(c,n=>{if(c.s.mode==='svi'){if(n.svis?.[sviKey(c
 const shut=(c:Ctx,down:boolean):R=>{
  if(c.s.mode==='svi')return edit(c,n=>{n.svis??={};(n.svis[sviKey(c)]??={}).shutdown=down||undefined;});
  if(c.s.mode==='loop')return edit(c,n=>{const l=n.loopbacks?.[c.s.port];if(l)l.shutdown=down||undefined;});
- const ts=targets(c);const disabled=down?[...new Set([...c.d.disabled,...ts])]:c.d.disabled.filter(x=>!ts.includes(x));
+ const ts=targets(c);const nn=cloneNet(c.d);for(const p of ts){const x=ifc(nn,p) as {noShut?:boolean};if(down)delete x.noShut;else x.noShut=true;}nn.saved=false;const disabled=down?[...new Set([...c.d.disabled,...ts])]:c.d.disabled.filter(x=>!ts.includes(x));
  const t=new Date().toISOString().slice(11,23);
  const msgs=ts.flatMap(p=>{const was=!c.d.disabled.includes(p),hasCable=Boolean(cableOn(c.b,c.d.id,p));
   if(down)return was?[`%LINK-5-CHANGED: Interface ${longIf(c.d,p)}, changed state to administratively down`,...(hasCable?[`%LINEPROTO-5-UPDOWN: Line protocol on Interface ${longIf(c.d,p)}, changed state to down`]:[])]:[];
-  if(was)return [];const nb=patchDevice(c.b,c.d.id,{disabled:c.d.disabled.filter(x=>x!==p)});const up=portStat(nb,at(nb,c.d.id)!,p).state==='up';
+  if(was&&!S.routerIdle(c.b,c.d,p))return [];const nb=patchDevice(c.b,c.d.id,{disabled:c.d.disabled.filter(x=>x!==p)});const up=portStat(nb,at(nb,c.d.id)!,p).state==='up';
   return [`%LINK-3-UPDOWN: Interface ${longIf(c.d,p)}, changed state to ${up?'up':'down'}`,...(up?[`%LINEPROTO-5-UPDOWN: Line protocol on Interface ${longIf(c.d,p)}, changed state to up`]:[])];});
- return {board:patchDevice(c.b,c.d.id,{disabled,net:{...cloneNet(c.d),saved:false}}),output:c.f==='ios'?msgs.map(m=>`*${t}: ${m}`).join('\n'):''};
+ return {board:patchDevice(c.b,c.d.id,{disabled,net:nn}),output:c.f==='ios'?msgs.map(m=>`*${t}: ${m}`).join('\n'):''};
 };
 ifG.add('shutdown',c=>shut(c,true)).add('no shutdown',c=>shut(c,false));
 for(const sp of ['10','100','1000','10000','25000','40000','100000','auto'] as const)ifG.add(`speed ${sp}`,c=>edit(c,n=>{for(const p of targets(c))ifc(n,p).speed=sp;}));
@@ -290,7 +292,7 @@ const rtrG=g();rtrG.add('exit',c=>goto(c,'config')).add('end',c=>goto(c,'exec'))
 const osp=(c:Ctx,fn:(o:NonNullable<NetExt['ospf']>)=>string|void)=>edit(c,n=>{if(!n.ospf)return '% OSPF process not configured';return fn(n.ospf);});
 rtrG.add('network <A.B.C.D> <WILD> area <AREA>',(c,a)=>osp(c,o=>{const area=isIp(a[2])?ip2n(a[2]):Number(a[2]);o.networks=o.networks.filter(x=>!(x.net===a[0]&&x.wildcard===a[1]));o.networks.push({net:a[0],wildcard:a[1],area});}));
 rtrG.add('no network <A.B.C.D> <WILD> area <AREA>',(c,a)=>osp(c,o=>{o.networks=o.networks.filter(x=>!(x.net===a[0]&&x.wildcard===a[1]));}));
-rtrG.add('router-id <A.B.C.D>',(c,a)=>{const r=osp(c,o=>{o.routerId=a[0];});return {...r,output:r.output||'% OSPF: Reload or use "clear ip ospf process" command, for this to take effect'};}).add('no router-id',c=>osp(c,o=>{delete o.routerId;}));
+rtrG.add('router-id <A.B.C.D>',(c,a)=>{const had=(extOf(c.d).ospf?.networks.length??0)>0;const r=osp(c,o=>{o.routerId=a[0];});if(!had)return r;return {...r,output:r.output||'% OSPF: Reload or use "clear ip ospf process" command, for this to take effect'};}).add('no router-id',c=>osp(c,o=>{delete o.routerId;}));
 rtrG.add('passive-interface <IFX>',(c,a)=>osp(c,o=>{o.passive=[...new Set([...(o.passive??[]),a[0]])];})).add('no passive-interface <IFX>',(c,a)=>osp(c,o=>{o.passive=(o.passive??[]).filter(x=>x!==a[0]);}));
 rtrG.add('passive-interface default',c=>osp(c,o=>{o.passive=[...ports(c.d)];}));
 rtrG.add('default-information originate',()=>ok()).add('auto-cost reference-bandwidth <N>',()=>ok()).add('log-adjacency-changes',()=>ok());
@@ -308,6 +310,7 @@ lineG.add('password <WORD>',(c,a)=>lin(c,l=>{l.password=a[0];})).add('no passwor
 lineG.add('login',c=>lin(c,l=>{l.login=true;})).add('no login',c=>lin(c,l=>{l.login=false;})).add('login local',c=>lin(c,l=>{l.login=true;}));
 lineG.add('transport input <WORD>',(c,a)=>lin(c,l=>{l.transport=a[0];})).add('exec-timeout <N> <N>',()=>ok()).add('logging synchronous',()=>ok());
 
+const aclG=g();aclG.add('exit',c=>goto(c,'config')).add('end',c=>goto(c,'exec'));
 const grammarFor:Record<CliMode,G>={user:userG,exec:execG,config:confG,if:ifG,'if-range':ifG,subif:ifG,svi:ifG,loop:ifG,po:ifG,acl:aclG,vlan:vlanG,router:rtrG,dhcp:dhcpG,line:lineG};
 
 // ------------------------------------------------------------------ handlers needing more code
@@ -338,10 +341,13 @@ function cableTest(c:Ctx):R{const p=c.s.port;const cb=cableOn(c.b,c.d.id,p);
  if(!cb)return ok(`Simulated Cable Diagnostic (${p}): No cable attached.`);
  const det=linkDetail(c.b,cb),cont=cb.type==='sfp28-dac'||(!cb.type&&medium(p)==='fiber'&&portOptic(c.d,p)==='DAC')?'Twinax electrical':cableMaterial(cb)==='fiber'?'Optical':'Copper pair';
  return ok(`Simulated Cable Diagnostic (${p} · ${cableLabel(cb)}): ${det.up?`${cont} continuity OK · Termination nominal`:det.reason}`);}
-function transceivers(c:Ctx){const d=c.d,b=c.b;const f=ports(d).filter(p=>medium(p)==='fiber');if(!f.length)return 'No transceiver cages on this workstation.';
- return 'Simulated transceiver diagnostics:\n'+f.map(p=>{const op=portOptic(d,p),label=portTransceiverLabel(d,p);const cb=cableOn(b,d.id,p),up=cb?linkDetail(b,cb).up:false;if(op==='empty'||(!d.optics?.[p]&&!cb))return `${p.padEnd(6)} empty cage (no module installed)`;
-  if(op==='DAC')return `${p.padEnd(6)} ${label} · Optical DOM: N/A · ${!cb?'unplugged':up?'twinax link OK':'no twinax carrier'}`;
-  return `${p.padEnd(6)} ${label} · TX: ${d.disabled.includes(p)?'-40.0 dBm (off)':'-2.1 dBm'} · RX: ${!cb?'-40.0 dBm (unplugged)':up?'-2.9 dBm (ok)':'-40.0 dBm (LOS / mismatch)'}`;}).join('\n');}
+function transceivers(c:Ctx){const d=c.d,b=c.b;const f=orderedPorts(d).filter(p=>medium(p)==='fiber');if(!f.length)return '% No transceivers are present on this device.';
+ const tbl=S.transceiverTable(b,d);const notes=f.filter(p=>!portStat(b,d,p).dom);if(tbl&&!notes.length)return tbl;
+ if(tbl)return tbl+'\n\n'+legacyTx(c,notes);return legacyTx(c,f);}
+function legacyTx(c:Ctx,f:string[]){const d=c.d,b=c.b;
+ return 'Simulated transceiver diagnostics:\n'+f.map(p=>{const op=portOptic(d,p),label=portTransceiverLabel(d,p);const cb=cableOn(b,d.id,p),up=cb?linkDetail(b,cb).up:false;if(op==='empty'||(!d.optics?.[p]&&!cb))return `${cliName(d,p).padEnd(10)} transceiver not present`;
+  if(op==='DAC'||/DAC/.test(String(op)))return `${cliName(d,p).padEnd(10)} ${label} · Optical DOM: N/A · ${!cb?'unplugged':up?'twinax link OK':'no twinax carrier'}`;
+  return `${cliName(d,p).padEnd(10)} ${label} · TX: ${d.disabled.includes(p)?'-40.0 dBm (off)':'-2.1 dBm'} · RX: ${!cb?'-40.0 dBm (unplugged)':up?'-2.9 dBm (ok)':'-40.0 dBm (LOS / mismatch)'}`;}).join('\n');}
 function dom(c:Ctx,p:string){const d=c.d,st=portStat(c.b,d,p);if(!st.dom)return `${cliName(d,p)}: transceiver ${medium(p)==='fiber'?portTransceiverLabel(d,p):'not present (RJ-45 port)'} has no digital optical monitoring.`;
  const D=st.dom,f=(v:number,hi:number,hw:number,lw:number,la:number)=>v>=hi?'++':v>=hw?'+ ':v<=la?'--':v<=lw?'- ':'  ',n=cliName(d,p).padEnd(9),num=(v:number,w=17)=>v.toFixed(1).padStart(6).padEnd(w);
  const rx=D.rx<=-30?-40:D.rx,biasHi=D.wavelength===850?12:85;
@@ -352,16 +358,18 @@ function dom(c:Ctx,p:string){const d=c.d,st=portStat(c.b,d,p);if(!st.dom)return 
   ...sec('Current','mA',num(D.bias),`   ${biasHi.toFixed(1).padStart(4)}        ${(biasHi-1).toFixed(1).padStart(4)}        ${(D.wavelength===850?2:10).toFixed(1).padStart(4)}       ${(D.wavelength===850?1:5).toFixed(1).padStart(4)}`),
   ...sec('Optical Transmit Power','dBm',(D.tx.toFixed(1).padStart(6)+' '+f(D.tx,3.4,2.4,D.lowWarn,D.lowAlarm)).padEnd(17),`    3.4         2.4      ${D.lowWarn.toFixed(1).padStart(5)}      ${D.lowAlarm.toFixed(1).padStart(5)}`),
   ...sec('Optical Receive Power','dBm',(rx.toFixed(1).padStart(6)+' '+f(rx,3.4,2.4,D.lowWarn,D.lowAlarm)).padEnd(17),`    3.4         2.4      ${D.lowWarn.toFixed(1).padStart(5)}      ${D.lowAlarm.toFixed(1).padStart(5)}`)].join('\n');}
+function loShow(c:Ctx,k:string){const l=extOf(c.d).loopbacks?.[k];if(!l)return caretFor(c,c.raw.trim().lastIndexOf(' ')+1);return [`Loopback${k} is ${l.shutdown?'administratively down':'up'}, line protocol is ${l.shutdown?'down':'up'} `,'  Hardware is Loopback',...(l.description?[`  Description: ${l.description}`]:[]),...(l.ip?[`  Internet address is ${l.ip}/${mask2len(l.mask)}`]:[]),'  MTU 1514 bytes, BW 8000000 Kbit/sec, DLY 5000 usec, ','     reliability 255/255, txload 1/255, rxload 1/255','  Encapsulation LOOPBACK, loopback not set','  Keepalive set (10 sec)','  Last input never, output never, output hang never','  Last clearing of "show interface" counters never','  Input queue: 0/75/0/0 (size/max/drops/flushes); Total output drops: 0','  5 minute input rate 0 bits/sec, 0 packets/sec','  5 minute output rate 0 bits/sec, 0 packets/sec','     0 packets input, 0 bytes, 0 no buffer','     0 packets output, 0 bytes, 0 underruns'].join('\n');}
 function showIf(c:Ctx,p:string){const d=c.d,st=portStat(c.b,d,p),C=st.counters,cfg=extOf(d).ifaces?.[p];const line=st.state==='up'?'up':st.state==='disabled'?'administratively down':'down',proto=st.state==='up'?'up (connected)':'down (notconnect)';
- const up=st.state==='up',inR=up?180+hash(p+'i')%420:0,outR=up?240+hash(p+'o')%560:0,isSwp=isSw(d)&&!cfg?.routed;
+ const tr=portTraffic(d.id,p);const up=st.state==='up',inR=up?(tr?Math.round(tr.inBps):180+hash(p+'i')%420):0,outR=up?(tr?Math.round(tr.outBps):240+hash(p+'o')%560):0,isSwp=isSw(d)&&!cfg?.routed;
+ const maxMb=st.speed||({RJ45:1000,'SFP+':10000,SFP28:25000,QSFP:100000} as Record<string,number>)[st.connector]||(medium(p)==='fiber'?10000:1000);const hw=maxMb>=100000?'Hundred Gigabit Ethernet':maxMb>=25000?'Twenty Five Gigabit Ethernet':maxMb>=10000?'Ten Gigabit Ethernet':'Gigabit Ethernet';const mtu=(cfg as IfExt|undefined)?.mtu??1500;const pps=(bps:number)=>Math.round(bps/8/(tr?700:90));
  const last=!cableOn(c.b,d.id,p)?'never':`00:${String(hash(d.id+p)%60).padStart(2,'0')}:${String(hash(p+d.id)%60).padStart(2,'0')}`;
- return [`${longIf(d,p)} is ${line}, line protocol is ${c.f==='ios'&&isSw(d)?proto:up?'up':'down'}`,`  Hardware is ${st.connector==='RJ45'?'Gigabit Ethernet':typeCol(d,p)}, address is ${fmtMac(st.mac,'cisco')} (bia ${fmtMac(st.mac,'cisco')})`,
+ return [`${longIf(d,p)} is ${line}, line protocol is ${c.f==='ios'&&isSw(d)?proto:up?'up':'down'}`,`  Hardware is ${hw}, address is ${fmtMac(st.mac,'cisco')} (bia ${fmtMac(st.mac,'cisco')})`,
   ...(cfg?.description?[`  Description: ${cfg.description}`]:[]),...(cfg?.ip?[`  Internet address is ${cfg.ip}/${mask2len(cfg.mask!)}`]:[]),
-  `  MTU ${st.mtu} bytes, BW ${up&&st.speed?st.speed*1000:1000000} Kbit/sec, DLY 10 usec,`,'     reliability 255/255, txload 1/255, rxload 1/255','  Encapsulation ARPA, loopback not set','  Keepalive set (10 sec)',
+  `  MTU ${mtu} bytes, BW ${maxMb*1000} Kbit/sec, DLY 10 usec,`,'     reliability 255/255, txload 1/255, rxload 1/255','  Encapsulation ARPA, loopback not set','  Keepalive set (10 sec)',
   `  ${up?`Full-duplex, ${st.speedLabel.replace(' Gb/s','Gb/s').replace(' Mb/s','Mb/s')}`:'Auto-duplex, Auto-speed'}, media type is ${typeCol(d,p)}`,
   '  input flow-control is off, output flow-control is unsupported ','  ARP type: ARPA, ARP Timeout 04:00:00',`  Last input ${up?'00:00:0'+hash(p)%9:'never'}, output ${up?'00:00:01':'never'}, output hang never`,`  Last clearing of "show interface" counters never`,
   '  Input queue: 0/2000/0/0 (size/max/drops/flushes); Total output drops: 0','  Queueing strategy: fifo','  Output queue: 0/40 (size/max)',
-  `  5 minute input rate ${inR} bits/sec, ${up?1:0} packets/sec`,`  5 minute output rate ${outR} bits/sec, ${up?1:0} packets/sec`,
+  `  5 minute input rate ${inR} bits/sec, ${pps(inR)} packets/sec`,`  5 minute output rate ${outR} bits/sec, ${pps(outR)} packets/sec`,
   `     ${up?C.inPkts%9000+120:0} packets input, ${up?(C.inPkts%9000+120)*78:0} bytes, 0 no buffer`,`     Received ${up?C.inPkts%400+20:0} broadcasts (${up?C.inPkts%300+10:0} multicasts)`,'     0 runts, 0 giants, 0 throttles ',`     ${st.state==='down'?C.inErr:0} input errors, ${C.crc} CRC, 0 frame, 0 overrun, 0 ignored`,
   `     ${up?C.outPkts%12000+300:0} packets output, ${up?(C.outPkts%12000+300)*92:0} bytes, 0 underruns`,'     0 output errors, 0 collisions, 0 interface resets',
   ...(isSwp?[]:[]),...(st.poe&&st.poe.status==='delivering'?[`  PoE: delivering ${st.poe.watts} W, class ${st.poe.cls} to ${st.poe.device}`]:[]),...(c.f==='ios'?[]:[`  Last link flapped ${last}`])].join('\n');}
@@ -472,7 +480,6 @@ export function completeIos(d:Device,s:CliSession,raw:string):string{
  try{
   const G=grammarFor[s.mode]??execG;
   const fill=(arg:Arg,word:string)=>{if(arg!==ifArg&&arg!==ifxArg&&arg!==rangeArg)return;const w=word.toLowerCase();
-   const slot=ports(d).find(p=>p.toLowerCase().startsWith(w));if(slot)return slot;
    const [,ta,tn]=w.match(/^([a-z-]*)(.*)$/)!;const fits=(nm:string)=>{const [,a,n]=nm.toLowerCase().match(/^([a-z-]*)(.*)$/)!;return a.startsWith(ta)&&n.startsWith(tn);};
    const p=ports(d).find(p=>fits(longIf(d,p))||fits(cliName(d,p)));return p?longIf(d,p):undefined;};
   let out=G.complete(raw,fill);
@@ -482,3 +489,94 @@ export function completeIos(d:Device,s:CliSession,raw:string):string{
   return G2.expand(out);
  }finally{CUR=undefined;}
 }
+
+// ================================================================== round-2 additions
+const ifx=(n:NetExt,p:string)=>ifc(n,p) as NonNullable<NetExt['ifaces']>[string]&IfExt;
+const xOf=(d:Device,p:string)=>(extOf(d).ifaces?.[p]??{}) as NonNullable<NetExt['ifaces']>[string]&IfExt;
+// ---- EtherChannel
+for(const m of ['active','passive','on','desirable','auto'] as const)ifG.add(`channel-group <N> mode ${m}`,(c,a)=>{
+ if(c.s.mode!=='if'&&c.s.mode!=='if-range')return ok(caretFor(c,0));
+ if(c.f==='nxos'&&(m==='active'||m==='passive')){const e=needFeature(c,'lacp',c.raw.indexOf(m));if(e)return ok(e);}
+ if(c.f==='nxos'&&(m==='desirable'||m==='auto'))return ok(caretFor(c,c.raw.indexOf(m)));
+ const id=Number(a[0]);const cur=ports(c.d).map(p=>xOf(c.d,p).channelGroup).find(g2=>g2?.id===id);
+ const lacp=(x:string)=>x==='active'||x==='passive'?'lacp':x==='on'?'on':'pagp';
+ if(cur&&lacp(cur.mode)!==lacp(m))return ok(`Command rejected (Port-channel${id}, ${cur.mode} mode): the port-channel uses ${lacp(cur.mode).toUpperCase()}; add members with a compatible mode.`);
+ const created=!extOf(c.d).portChannels?.[String(id)];
+ const r=edit(c,n=>{n.portChannels??={};n.portChannels[String(id)]??={};for(const p of targets(c))ifx(n,p).channelGroup={id,mode:m};});
+ // members inherit the port-channel's switchport profile (IOS copies Po config to members)
+ const first=members(c.d,id)[0];if(first&&r.board&&c.d.portProfiles?.[first]){const pp={...(at(r.board,c.d.id)!.portProfiles??{})};for(const p of targets(c))pp[p]=c.d.portProfiles[first];r.board=patchDevice(r.board,c.d.id,{portProfiles:pp});}
+ return {...r,output:created&&c.f==='ios'?`Creating a port-channel interface Port-channel ${id}\n`:''};
+});
+ifG.add('no channel-group',c=>edit(c,n=>{for(const p of targets(c))delete ifx(n,p).channelGroup;}));
+const poShow=(c:Ctx)=>{const groups=new Map<number,{mode:string;ps:string[]}>();for(const p of orderedPorts(c.d)){const g2=xOf(c.d,p).channelGroup;if(g2){const e=groups.get(g2.id)??{mode:g2.mode,ps:[]};e.ps.push(p);groups.set(g2.id,e);}}
+ const ext=c.rt as unknown as {etherChannels?:(b:Board,id:string)=>{id:number;ports:{port:string;flag:string}[];up:boolean}[]};const eng=ext?.etherChannels?.(c.b,c.d.id);
+ return [...groups].map(([id,e])=>{const engG=eng?.find(x=>x.id===id);const flags=e.ps.map(p=>{const ef=engG?.ports.find(x=>x.port===p)?.flag;if(ef)return ef;const st=portStat(c.b,c.d,p).state;if(st==='disabled')return 'D';if(st!=='up')return 'D';const partner=S.neighbors(c.b,c.d).find(nb=>nb.p===p);const pg=partner?(extOf(partner.peer).ifaces?.[partner.peerPort] as {channelGroup?:{id:number;mode:string}}|undefined)?.channelGroup:undefined;if(!pg)return e.mode==='on'?'P':'I';if(e.mode==='passive'&&pg.mode==='passive')return 's';return 'P';});
+  const up=flags.includes('P');return {id,mode:e.mode,ps:e.ps,flags,l3:Boolean(extOf(c.d).ifaces?.[e.ps[0]]?.routed)||!isSw(c.d),up};});};
+execG.add('show etherchannel summary',c=>{const gs=poShow(c);return ['Flags:  D - down        P - bundled in port-channel','        I - stand-alone s - suspended','        H - Hot-standby (LACP only)','        R - Layer3      S - Layer2','        U - in use      f - failed to allocate aggregator','','        M - not in use, minimum links not met','        u - unsuitable for bundling','        w - waiting to be aggregated','        d - default port','','        A - formed by Auto LAG','','',`Number of channel-groups in use: ${gs.length}`,`Number of aggregators:           ${gs.length}`,'','Group  Port-channel  Protocol    Ports','------+-------------+-----------+-----------------------------------------------',
+ ...gs.map(g2=>`${String(g2.id).padEnd(6)} ${`Po${g2.id}(${g2.l3?'R':'S'}${g2.up?'U':'D'})`.padEnd(13)} ${(g2.mode==='active'||g2.mode==='passive'?'LACP':g2.mode==='on'?'-':'PAgP').padEnd(11)} ${g2.ps.map((p,i)=>`${cliName(c.d,p)}(${g2.flags[i]})`).join(' ')}`)].join('\n');});
+execG.add('show port-channel summary',c=>{const gs=poShow(c);return ['Flags:  D - Down        P - Up in port-channel (members)','        I - Individual  H - Hot-standby (LACP only)','        s - Suspended   r - Module-removed','        b - BFD Session Wait','        S - Switched    R - Routed','        U - Up (port-channel)','        p - Up in delay-lacp mode (member)','        M - Not in use. Min-links not met','--------------------------------------------------------------------------------','Group Port-       Type     Protocol  Member Ports','      Channel','--------------------------------------------------------------------------------',...gs.map(g2=>`${String(g2.id).padEnd(5)} ${`Po${g2.id}(${g2.l3?'R':'S'}${g2.up?'U':'D'})`.padEnd(11)} Eth      ${(g2.mode==='on'?'NONE':'LACP').padEnd(9)} ${g2.ps.map((p,i)=>`${cliName(c.d,p).replace('Ethernet','Eth')}(${g2.flags[i]})`).join(' ')}`)].join('\n');});
+execG.add('show lacp neighbor',c=>{const gs=poShow(c).filter(g2=>g2.mode==='active'||g2.mode==='passive');return ['Flags:  S - Device is requesting Slow LACPDUs','        F - Device is requesting Fast LACPDUs','        A - Device is in Active mode       P - Device is in Passive mode','',...gs.flatMap(g2=>[`Channel group ${g2.id} neighbors`,'','                  LACP port                        Admin  Oper   Port    Port','Port      Flags   Priority  Dev ID          Age    key    Key    Number  State',...g2.ps.map(p=>{const nb=S.neighbors(c.b,c.d).find(x=>x.p===p);const pg=nb?(extOf(nb.peer).ifaces?.[nb.peerPort] as {channelGroup?:{id:number;mode:string}}|undefined)?.channelGroup:undefined;return nb&&pg?`${cliName(c.d,p).padEnd(9)} S${pg.mode==='active'?'A':'P'}      32768     ${fmtMac(portStat(c.b,nb.peer,nb.peerPort).mac,'cisco')}  12s    0x0    0x${pg.id.toString(16)}    0x${(ports(nb.peer).indexOf(nb.peerPort)+1).toString(16)}     0x3D`:`${cliName(c.d,p).padEnd(9)} (no LACP partner)`;}),''])].join('\n');});
+execG.add('show interfaces port-channel <N>',(c,a)=>{const ms=members(c.d,Number(a[0]));if(!ms.length)return ok(caretFor(c,c.raw.trim().lastIndexOf(' ')+1));const up=ms.some(p=>portStat(c.b,c.d,p).state==='up');const sp=ms.filter(p=>portStat(c.b,c.d,p).state==='up').reduce((t,p)=>t+portStat(c.b,c.d,p).speed,0);
+ return ok([`Port-channel${a[0]} is ${up?'up':'down'}, line protocol is ${up?'up (connected)':'down (notconnect)'}`,`  Hardware is EtherChannel, address is ${fmtMac(portStat(c.b,c.d,ms[0]).mac,'cisco')}`,`  MTU 1500 bytes, BW ${(sp||1000)*1000} Kbit/sec, DLY 10 usec,`,`  Full-duplex, ${sp>=1000?sp/1000+'Gb/s':sp+'Mb/s'}, media type is N/A`,`  Members in this channel: ${ms.filter(p=>portStat(c.b,c.d,p).state==='up').map(p=>cliName(c.d,p)).join(' ')}`,'  ARP type: ARPA, ARP Timeout 04:00:00'].join('\n'));});
+// ---- spanning-tree root primary/secondary
+confG.add('spanning-tree vlan <VLIST> root primary',(c,a)=>edit(c,n=>{n.stpVlan??={};for(const v of S.expandVlans(a[0]))n.stpVlan[String(v)]=24576;})).add('spanning-tree vlan <VLIST> root secondary',(c,a)=>edit(c,n=>{n.stpVlan??={};for(const v of S.expandVlans(a[0]))n.stpVlan[String(v)]=28672;}));
+// ---- port security (IfaceCfg.portSecurity present = enabled)
+type PS=NonNullable<NonNullable<NetExt['ifaces']>[string]['portSecurity']>;
+const ps=(c:Ctx,fn:(x:PS)=>void)=>{for(const p of targets(c))if(portProfile(c.d,p).mode!=='access'||needSwitchport(c,p))return ok(`Command rejected: ${longIf(c.d,p)} is a dynamic port.`);return edit(c,n=>{for(const p of targets(c)){const x=ifx(n,p);x.portSecurity??={max:1,violation:'shutdown'};fn(x.portSecurity);}});};
+ifG.add('switchport port-security',c=>ps(c,()=>{})).add('no switchport port-security',c=>edit(c,n=>{for(const p of targets(c))delete ifx(n,p).portSecurity;}));
+ifG.add('switchport port-security maximum <N>',(c,a)=>ps(c,x=>{x.max=Number(a[0]);}));
+for(const v of ['protect','restrict','shutdown'] as const)ifG.add(`switchport port-security violation ${v}`,c=>ps(c,x=>{x.violation=v;}));
+ifG.add('switchport port-security mac-address sticky',c=>ps(c,x=>{x.sticky=true;})).add('switchport port-security mac-address <WORD>',(c,a)=>ps(c,x=>{x.macs=[...new Set([...(x.macs??[]),a[0].toLowerCase()])];}));
+confG.add('errdisable recovery cause psecure-violation',()=>ok()).add('errdisable recovery interval <N>',()=>ok());
+const psCur=(c:Ctx,p:string,x:PS)=>Math.min(x.max,portStat(c.b,c.d,p).macs.length+(x.macs?.length??0));
+const cap=(v:string)=>v[0].toUpperCase()+v.slice(1);
+execG.add('show port-security',c=>{const rows=orderedPorts(c.d).filter(p=>xOf(c.d,p).portSecurity);return ok(['Secure Port  MaxSecureAddr  CurrentAddr  SecurityViolation  Security Action','                (Count)       (Count)          (Count)','---------------------------------------------------------------------------',...rows.map(p=>{const x=xOf(c.d,p).portSecurity!;return `${cliName(c.d,p).padStart(11)}  ${String(x.max).padStart(13)}  ${String(psCur(c,p,x)).padStart(11)}  ${'0'.padStart(17)}  ${cap(x.violation)}`;}),'---------------------------------------------------------------------------','Total Addresses in System (excluding one mac per port)     : 0','Max Addresses limit in System (excluding one mac per port) : 4096'].join('\n'));});
+execG.add('show port-security interface <IF>',(c,a)=>{const x=xOf(c.d,a[0]).portSecurity;const st=portStat(c.b,c.d,a[0]);return ok([`Port Security              : ${x?'Enabled':'Disabled'}`,`Port Status                : ${x&&st.state==='up'?'Secure-up':'Secure-down'}`,`Violation Mode             : ${cap(x?.violation??'shutdown')}`,'Aging Time                 : 0 mins','Aging Type                 : Absolute','SecureStatic Address Aging : Disabled',`Maximum MAC Addresses      : ${x?.max??1}`,`Total MAC Addresses        : ${x?psCur(c,a[0],x):0}`,`Configured MAC Addresses   : ${x?.macs?.length??0}`,`Sticky MAC Addresses       : ${x?.sticky?Math.min(x.max,st.macs.length):0}`,`Last Source Address:Vlan   : ${st.macs[0]?`${fmtMac(st.macs[0].mac,'cisco')}:${st.macs[0].vlan}`:'0000.0000.0000:0'}`,'Security Violation Count   : 0'].join('\n'));});
+// ---- ACLs (NetConfig.acls: {type, rules:[{seq,action,proto?,src,srcWild?,dst?,dstWild?,dport?,log?}]})
+type AR=NonNullable<NetExt['acls']>[string]['rules'][number];
+const aclParse=(kind:'standard'|'extended',toks:string[]):Omit<AR,'seq'>|null=>{
+ const [action,...rest]=toks;if(action!=='permit'&&action!=='deny')return null;
+ const addr=(i:number):{a:string;w?:string;n:number}|null=>{const t=rest[i];if(!t)return null;if(t==='any')return {a:'any',n:1};if(t==='host'&&isIp(rest[i+1]??''))return {a:`host ${rest[i+1]}`,n:2};if(isIp(t)&&isIp(rest[i+1]??''))return {a:t,w:rest[i+1],n:2};if(isIp(t))return {a:`host ${t}`,n:1};return null;};
+ const log=rest.at(-1)==='log';const r=log?rest.slice(0,-1):rest;rest.length=0;rest.push(...r);
+ if(kind==='standard'){const a=addr(0);if(!a)return null;return {action,src:a.a,...(a.w?{srcWild:a.w}:{}),...(log?{log}:{})};}
+ const proto=rest[0] as AR['proto'];if(!proto||!['ip','icmp','tcp','udp'].includes(proto))return null;const sA=addr(1);if(!sA)return null;let i=1+sA.n;
+ if(/^(eq|gt|lt|neq)$/.test(rest[i]??''))i+=2;
+ const dA=addr(i);if(!dA)return null;i+=dA.n;let dport:number|undefined;if(rest[i]==='eq'){const pmap:Record<string,number>={www:80,http:80,https:443,ssh:22,telnet:23,domain:53,ftp:21,smtp:25,bootps:67,bootpc:68,snmp:161};dport=/^\d+$/.test(rest[i+1]??'')?Number(rest[i+1]):pmap[rest[i+1]??''];if(dport===undefined)return null;}
+ return {action,proto,src:sA.a,...(sA.w?{srcWild:sA.w}:{}),dst:dA.a,...(dA.w?{dstWild:dA.w}:{}),...(dport!==undefined?{dport}:{}),...(log?{log}:{})};};
+const ruleText=(r:AR,kind:string)=>{const ad=(a?:string,w?:string)=>!a?'any':w?`${a}, wildcard bits ${w}`:a;const ad2=(a?:string,w?:string)=>!a?'any':w?`${a} ${w}`:a;
+ return kind==='standard'?`${r.action} ${ad(r.src,r.srcWild).replace(/^host /,'')}${r.log?' log':''}`:`${r.action} ${r.proto??'ip'} ${ad2(r.src,r.srcWild)} ${ad2(r.dst,r.dstWild)}${r.dport!==undefined?` eq ${({80:'www',443:'443',22:'22',23:'telnet',53:'domain'} as Record<number,string>)[r.dport]??r.dport}`:''}${r.log?' log':''}`;};
+const aclAdd=(c:Ctx,name:string,kind:'standard'|'extended',toks:string[],seq?:number):R=>{const r=aclParse(kind,toks);if(!r)return ok(caretFor(c,Math.max(0,c.raw.indexOf(toks[1]??toks[0]))));return edit(c,n=>{n.acls??={};const a=n.acls[name]??={type:kind,rules:[]};const sq=seq??((a.rules.at(-1)?.seq??0)+10);a.rules=a.rules.filter(x=>x.seq!==sq);a.rules.push({seq:sq,...r});a.rules.sort((x,y)=>x.seq-y.seq);});};
+confG.add('access-list <N> <LINE>',(c,a)=>{const id=Number(a[0]);if(!(id>=1&&id<=199||id>=1300&&id<=2699))return ok(caretFor(c,c.raw.indexOf(a[0])));const kind=id<100||id>=1300&&id<2000?'standard':'extended';const toks=a[1].split(/\s+/);if(toks[0]==='remark')return ok();return aclAdd(c,a[0],kind,toks);});
+confG.add('no access-list <N>',(c,a)=>edit(c,n=>{if(n.acls)delete n.acls[a[0]];}));
+for(const k of ['standard','extended'] as const){confG.add(`ip access-list ${k} <WORD>`,(c,a)=>{const r=edit(c,n=>{n.acls??={};n.acls[a[0]]??={type:k,rules:[]};});return {...r,session:{mode:'acl',port:'',acl:a[0],aclKind:k,history:c.s.history}};});confG.add(`no ip access-list ${k} <WORD>`,(c,a)=>edit(c,n=>{if(n.acls)delete n.acls[a[0]];}));}
+aclG.add('permit <LINE>',(c,a)=>aclAdd(c,c.s.acl!,c.s.aclKind!,['permit',...a[0].split(/\s+/)])).add('deny <LINE>',(c,a)=>aclAdd(c,c.s.acl!,c.s.aclKind!,['deny',...a[0].split(/\s+/)]));
+aclG.add('<N> <LINE>',(c,a)=>aclAdd(c,c.s.acl!,c.s.aclKind!,a[1].split(/\s+/),Number(a[0]))).add('no <N>',(c,a)=>edit(c,n=>{const x=n.acls?.[c.s.acl!];if(x)x.rules=x.rules.filter(r=>r.seq!==Number(a[0]));})).add('remark <LINE>',()=>ok());
+for(const dir of ['in','out'] as const){ifG.add(`ip access-group <WORD> ${dir}`,(c,a)=>edit(c,n=>{const k=dir==='in'?'aclIn':'aclOut';if(c.s.mode==='svi'){n.svis??={};((n.svis[sviKey(c)]??={}) as IfExt)[k]=a[0];return;}for(const p of targets(c))ifx(n,p)[k]=a[0];}));ifG.add(`no ip access-group <WORD> ${dir}`,c=>edit(c,n=>{const k=dir==='in'?'aclIn':'aclOut';if(c.s.mode==='svi'){const sv=n.svis?.[sviKey(c)] as IfExt|undefined;if(sv)delete sv[k];return;}for(const p of targets(c))delete ifx(n,p)[k];}));}
+const showAcl=(c:Ctx,only?:string)=>{const hits=(c.rt as unknown as {aclHits?:(b:Board,id:string)=>Record<string,Record<number,number>>})?.aclHits?.(c.b,c.d.id)??{};
+ return Object.entries(extOf(c.d).acls??{}).filter(([k])=>!only||k===only).map(([k,a])=>[`${a.type==='standard'?'Standard':'Extended'} IP access list ${k}`,...a.rules.map(r=>`    ${r.seq} ${ruleText(r,a.type)}${hits[k]?.[r.seq]?` (${hits[k][r.seq]} match${hits[k][r.seq]===1?'':'es'})`:''}`)].join('\n')).join('\n');};
+execG.add('show access-lists',c=>ok(showAcl(c))).add('show access-lists <WORD>',(c,a)=>ok(showAcl(c,a[0]))).add('show ip access-lists',c=>ok(showAcl(c))).add('show ip access-lists <WORD>',(c,a)=>ok(showAcl(c,a[0])));
+// ---- NAT (NetConfig.nat: {overload?:{acl,iface}, static?:[{inside,outside}]})
+for(const side of ['inside','outside'] as const){ifG.add(`ip nat ${side}`,c=>edit(c,n=>{if(c.s.mode==='svi'){n.svis??={};((n.svis[sviKey(c)]??={}) as IfExt).nat=side;return;}for(const p of targets(c))ifx(n,p).nat=side;}));ifG.add(`no ip nat ${side}`,c=>edit(c,n=>{for(const p of targets(c))delete ifx(n,p).nat;}));}
+confG.add('ip nat inside source list <WORD> interface <IF> overload',(c,a)=>edit(c,n=>{n.nat={...n.nat,overload:{acl:a[0],iface:a[1]}};}));
+confG.add('no ip nat inside source list <WORD> interface <IF> overload',c=>edit(c,n=>{if(n.nat)delete n.nat.overload;}));
+confG.add('ip nat inside source static <A.B.C.D> <A.B.C.D>',(c,a)=>edit(c,n=>{n.nat??={};n.nat.static=[...(n.nat.static??[]).filter(r=>r.inside!==a[0]),{inside:a[0],outside:a[1]}];}));
+confG.add('no ip nat inside source static <A.B.C.D> <A.B.C.D>',(c,a)=>edit(c,n=>{if(n.nat?.static)n.nat.static=n.nat.static.filter(r=>r.inside!==a[0]);}));
+execG.add('show ip nat translations',c=>{const tr=(c.rt as unknown as {natTranslations?:(b:Board,id:string)=>{proto:string;insideGlobal:string;insideLocal:string;outsideLocal:string;outsideGlobal:string}[]})?.natTranslations?.(c.b,c.d.id)??[];
+ return ok(['Pro  Inside global         Inside local          Outside local         Outside global',...(extOf(c.d).nat?.static??[]).map(r=>`---  ${r.outside.padEnd(21)} ${r.inside.padEnd(21)} ---                   ---`),...tr.map(t=>`${t.proto.padEnd(4)} ${t.insideGlobal.padEnd(21)} ${t.insideLocal.padEnd(21)} ${t.outsideLocal.padEnd(21)} ${t.outsideGlobal}`)].join('\n'));});
+execG.add('show ip nat statistics',c=>{const n=extOf(c.d),ins=orderedPorts(c.d).filter(p=>xOf(c.d,p).nat==='inside'),outs=orderedPorts(c.d).filter(p=>xOf(c.d,p).nat==='outside');const st=n.nat?.static?.length??0;
+ return ok([`Total active translations: ${st} (${st} static, 0 dynamic; 0 extended)`,'Outside interfaces:',`  ${outs.map(p=>longIf(c.d,p)).join(', ')}`,'Inside interfaces: ',`  ${ins.map(p=>longIf(c.d,p)).join(', ')}`,'Hits: 0  Misses: 0','Expired translations: 0','Dynamic mappings:',...(n.nat?.overload?[`-- Inside Source\n[Id: 1] access-list ${n.nat.overload.acl} interface ${longIf(c.d,n.nat.overload.iface)} refcount 0`]:[])].join('\n'));});
+// ---- MTU
+ifG.add('mtu <N>',(c,a)=>Number(a[0])<64||Number(a[0])>9216?ok('% Invalid input: MTU must be 64-9216'):edit(c,n=>{for(const p of targets(c))ifx(n,p).mtu=Number(a[0]);})).add('no mtu',c=>edit(c,n=>{for(const p of targets(c))delete ifx(n,p).mtu;}));
+// ---- more show commands
+execG.add('show interfaces description',c=>ok(['Interface                      Status         Protocol Description',...orderedPorts(c.d).map(p=>{const st=portStat(c.b,c.d,p);return `${cliName(c.d,p).padEnd(30)} ${(st.state==='disabled'?'admin down':st.state==='up'?'up':'down').padEnd(14)} ${(st.state==='up'?'up':'down').padEnd(8)} ${extOf(c.d).ifaces?.[p]?.description??''}`;}),...Object.entries(extOf(c.d).svis??{}).map(([v,sv])=>`${('Vl'+v).padEnd(30)} ${(sv.shutdown?'admin down':'up').padEnd(14)} ${(sv.shutdown?'down':'up').padEnd(8)} ${sv.description??''}`)].join('\n')));
+execG.add('show interfaces status err-disabled',()=>ok('\nPort         Name               Status       Reason               Err-disabled Vlans'));
+execG.add('show mac address-table vlan <VLAN>',(c,a)=>ok(S.showMac(c.b,c.d,c.rt).split('\n').filter(l=>!/^\s*\d+\s+\S+\s+\S+/.test(l)||l.trim().startsWith(a[0]+' ')).join('\n')));
+execG.add('show mac address-table interface <IF>',(c,a)=>ok(S.showMac(c.b,c.d,c.rt).split('\n').filter(l=>!/^\s*\d+\s+\S+\s+\S+/.test(l)||l.trim().endsWith(' '+cliName(c.d,a[0]))).join('\n')));
+execG.add('show vlan id <VLAN>',(c,a)=>{const v=Number(a[0]);const m=S.vlanMembers(c.b,c.d);if(!m.has(v))return ok(`VLAN id ${v} not found in current VLAN database`);return ok(['','VLAN Name                             Status    Ports','---- -------------------------------- --------- -------------------------------',`${String(v).padEnd(4)} ${S.vlanName(c.d,v).padEnd(32)} active    ${m.get(v)!.join(', ')}`,'','VLAN Type  SAID       MTU   Parent RingNo BridgeNo Stp  BrdgMode Trans1 Trans2','---- ----- ---------- ----- ------ ------ -------- ---- -------- ------ ------',`${String(v).padEnd(4)} enet  ${String(100000+v).padEnd(10)} 1500  -      -      -        -    -        0      0`].join('\n'));});
+execG.add('show ip cef',c=>{const rs=c.rt?c.rt.routes(c.b,c.d.id):S.computeRoutes(c.b,c.d);return ok(['Prefix               Next Hop             Interface',...rs.map(r=>`${`${r.prefix}/${mask2len(r.mask)}`.padEnd(20)} ${(r.code==='L'?'receive':r.code==='C'?'attached':r.nextHop??'').padEnd(20)} ${r.iface?S.ifDisplay(c.d,r.iface):''}`)].join('\n'));});
+execG.add('show ip route summary',c=>{const rs=c.rt?c.rt.routes(c.b,c.d.id):S.computeRoutes(c.b,c.d);const cnt=(codes:string[])=>rs.filter(r=>codes.includes(r.code)).length;return ok(['IP routing table name is default (0x0)','IP routing table maximum-paths is 32','Route Source    Networks    Subnets     Replicates  Overhead    Memory (bytes)',`application     0           0           0           0           0`,`connected       0           ${cnt(['C','L'])}           0           ${cnt(['C','L'])*136}         ${cnt(['C','L'])*408}`,`static          ${cnt(['S*'])}           ${cnt(['S'])}           0           ${cnt(['S','S*'])*136}         ${cnt(['S','S*'])*408}`,`ospf ${extOf(c.d).ospf?.pid??1}          0           ${cnt(['O'])}           0           ${cnt(['O'])*136}         ${cnt(['O'])*408}`,`Total           ${cnt(['S*'])}           ${rs.length-cnt(['S*'])}           0           ${rs.length*136}         ${rs.length*408}`].join('\n'));});
+execG.add('show spanning-tree blockedports',c=>{const res=c.rt?.stp(c.b);const bl=(res?.ports??[]).filter(r=>r.device===c.d.id&&(r.state==='blocking'||r.role==='alternate'));return ok(['','Name                 Blocked Interfaces List','-------------------- ------------------------------------',...bl.map(r=>`VLAN${String(r.vlan).padStart(4,'0')}             ${cliName(c.d,resolveIf(c.d,r.port)??r.port)}`),'',`Number of blocked ports (segments) in the system : ${bl.length}`].join('\n'));});
+execG.add('clear ip ospf process',c=>({session:{...c.s},output:'Reset ALL OSPF processes? [no]: yes'}));
+execG.add('show logging',c=>{const logs=(c.rt as unknown as {logs?:(id?:string)=>{time?:number;text:string;device?:string}[]})?.logs?.(c.d.id)??[];const lines=logs.map(l=>`*${new Date(l.time??Date.now()).toISOString().slice(11,23)}: ${l.text}`);
+ return ok([`Syslog logging: enabled (0 messages dropped, 0 messages rate-limited, 0 flushes, 0 overruns, xml disabled, filtering disabled)`,'','No Active Message Discriminator.','','No Inactive Message Discriminator.','','    Console logging: level debugging, '+(40+lines.length)+' messages logged, xml disabled,','                     filtering disabled','    Monitor logging: level debugging, 0 messages logged, xml disabled,','                     filtering disabled','    Buffer logging:  level debugging, '+(40+lines.length)+' messages logged, xml disabled,','                    filtering disabled','    Exception Logging: size (4096 bytes)','    Count and timestamp logging messages: disabled','    Persistent logging: disabled','','No active filter modules.','','    Trap logging: level informational, 44 message lines logged','        Logging Source-Interface:       VRF Name:','',`Log Buffer (102400 bytes):`,'',...lines].join('\n'));});
+userG.add('show logging',c=>execG.parse('show logging').kind==='ok'?(execG.parse('show logging') as {run:(c:Ctx,a:string[])=>R}).run(c,[]):ok());

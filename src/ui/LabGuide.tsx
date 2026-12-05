@@ -2,7 +2,7 @@ import {useEffect,useMemo,useRef,useState} from 'react';
 import type {Board} from '../board';
 import type {NetRuntime} from '../net/types';
 import type {Exercise,ExerciseTask} from '../exercises/types';
-import {EXERCISES} from '../exercises/index';
+import {EXERCISES,UI_SOLVERS} from '../exercises/index';
 
 export const EXERCISE_KEY='network-atlas-exercise-v1';
 export type ExerciseState={id:string;startedAt:number;fresh?:boolean;open?:boolean;hints?:string[];revealed?:string[]};
@@ -12,10 +12,11 @@ export const findExercise=(id?:string)=>EXERCISES.find(e=>e.id===id);
 
 const LEVEL_COLOR:Record<string,string>={Starter:'#17a35f',Core:'#2f6fd6','Advanced':'#7a4fd0','Data center':'#c26a00'};
 function runCheck(t:ExerciseTask,board:Board,rt:NetRuntime){try{return t.check({board,rt});}catch(e){return {ok:false,detail:`Check error: ${(e as Error).message}`};}}
-const fmtTime=(ms:number)=>{const s=Math.floor(ms/1000);return `${Math.floor(s/60)}:${String(s%60).padStart(2,'0')}`;};
+const fmtTime=(ms:number)=>{const s=Math.max(0,Math.floor(ms/1000));return `${Math.floor(s/60)}:${String(s%60).padStart(2,'0')}`;};
 
 /** Floating Packet-Tracer-style activity panel inside the Network Builder. */
-export function LabGuide({board,rt,state,setState,onStart,onRunSolution,onFocus,onClose}:{
+export function LabGuide({board,rt,state,setState,onStart,onRunSolution,onFocus,onClose,onApplyBoard}:{
+ onApplyBoard:(b:Board,msg:string)=>void;
  board:Board;rt:NetRuntime;state:ExerciseState|null;setState:(s:ExerciseState|null)=>void;
  onStart:(ex:Exercise)=>void;onRunSolution:(sol:NonNullable<ExerciseTask['solution']>[number])=>void;onFocus:(f:NonNullable<ExerciseTask['focus']>)=>void;onClose:()=>void;
 }){
@@ -66,7 +67,7 @@ export function LabGuide({board,rt,state,setState,onStart,onRunSolution,onFocus,
       {t.focus&&<button onClick={()=>onFocus(t.focus!)}>Go to device</button>}
      </div>
      {hinted&&t.hint&&<p className="lg-hint">💡 {t.hint}</p>}
-     {shown&&t.solution&&t.solution.map((s,k)=><div key={k} className="lg-sol"><div className="lg-sol-head"><span>{s.mode==='cli'?'CLI':s.mode==='host'?'Command prompt':'Steps'} · {board.devices.find(d=>d.id===s.device)?.name??s.device}</span>{s.mode!=='ui'&&!r.ok&&<button onClick={()=>onRunSolution(s)}>Run it</button>}</div><pre>{s.lines.join('\n')}</pre></div>)}
+     {shown&&t.solution&&t.solution.map((s,k)=><div key={k} className="lg-sol"><div className="lg-sol-head"><span>{s.mode==='cli'?'CLI':s.mode==='host'?'Command prompt':'Steps'} · {board.devices.find(d=>d.id===s.device)?.name??s.device}</span>{s.mode!=='ui'&&!r.ok&&<button onClick={()=>onRunSolution(s)}>Run it</button>}{s.mode==='ui'&&!r.ok&&(UI_SOLVERS as Record<string,Record<string,(b:Board)=>Board>>)[ex.id]?.[t.id]&&<button onClick={()=>onApplyBoard((UI_SOLVERS as Record<string,Record<string,(b:Board)=>Board>>)[ex.id][t.id](board),`Did it for you: ${t.title}`)}>Do it for me</button>}</div><pre>{s.lines.join('\n')}</pre></div>)}
     </div>}
    </li>;})}</ol>
    <div className="lg-foot"><button onClick={()=>{if(window.confirm('Restart this exercise? Your current topology will be replaced (Undo delete can restore it).'))onStart(ex);}}>Restart</button><button onClick={()=>setState(null)}>All exercises</button></div>

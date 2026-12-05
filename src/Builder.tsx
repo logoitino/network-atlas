@@ -15,7 +15,7 @@ import {ConfigurePanel,WiringPanel,endpointLabel} from './BuilderWorkflow';
 import {Faceplate,faceplatePort,jackFor,panelSpec} from './Faceplate';
 import {rackFaceW,rackUnitH} from './panels';
 import type {Rack as BoardRack} from './board';
-import {rackLabel,mountNote} from './board';
+import {rackLabel,mountNote,serializeBoard,MAX_DEVICES,portMedium} from './board';
 import {rackPower,rackThermal} from './power';
 import {cableAt,cableLegend,nextPracticeConfig,nextPracticeLink,noEnd,practiceEndpoints,sameEndpoint,wiringPractice} from './builderGuide';
 import {GuidePanel,DeviceSummary,SetupChecklist,CableGlyph,trayItems,CommandBlock} from './LiveGuideUI';
@@ -46,7 +46,9 @@ const workflow=[['device','Add'],['cables','Connect'],['configure','Configure'],
 const options=(devices:Device[])=>devices.map(x=><option key={x.id} value={x.id}>{x.name}</option>);
 const cableTitle=(c:Cable)=>c.type?cableLabel(c):`Legacy ${c.media} link`;
 
-const STORE='network-atlas-builder-v1';function read(){try{const s=localStorage.getItem(STORE);return s?parseBoard(s):blank();}catch{return blank();}}
+const STORE='network-atlas-builder-v1';let loadError='';
+/** Never silently drop a saved workspace: keep the raw copy and say why it could not load. */
+function read(){let s:string|null=null;try{s=localStorage.getItem(STORE);return s?parseBoard(s):blank();}catch(e){if(s){try{localStorage.setItem(STORE+'-recovery',s);}catch{/* full */}}loadError=`Your saved workspace could not be opened (${(e as Error).message}). A copy was kept as a recovery file; export it from Sample, save and import.`;return blank();}}
 
 export function Builder({view}:{view:'network'|'dc'}){
  const [tools,setTools]=useState(true),[chosenCable,setChosenCable]=useState(''),[board,setBoard]=useState(read),[undoBoard,setUndoBoard]=useState<Board|null>(null),[pick,setPick]=useState(''),[kind,setKind]=useState<Kind>('switch'),[modelChoice,setModelChoice]=useState('c9300-48p'),[tool,setTool]=useState<Step>('device'),[notice,note]=useState('Add your equipment, or start wiring practice.'),[saved,setSaved]=useState(true),[three,setThree]=useState(false),[net3d,setNet3d]=useState(false),[chassisOpen,setChassisOpen]=useState(false),[liveOpen,setLiveOpen]=useState(false),[initialDisassemble,setInitialDisassemble]=useState(0),[hover,setHover]=useState<HoverAnchor|null>(null),[quickTools,setQuickTools]=useState(false),[stageWidth,setStageWidth]=useState(1100),[cam2d,setCam2d]=useState({x:0,y:0,zoom:1}),[rackName,setRackName]=useState(''),[height,setHeight]=useState(24),[placement,setPlacement]=useState(''),[unit,setUnit]=useState('1'),[stackTarget,setStackTarget]=useState(''),[file,setFile]=useState<Board|null>(null),[fileMessage,setFileMessage]=useState('');
@@ -82,7 +84,7 @@ export function Builder({view}:{view:'network'|'dc'}){
  const cableType=fits.includes(preferredCable)?preferredCable:fits[0]??preferredCable;
  const mountTools=(tools||Boolean(focus))&&!chassisOpen;
 
- useEffect(()=>{try{localStorage.setItem(STORE,JSON.stringify(board));setSaved(true);}catch{setSaved(false);}},[board]);
+ useEffect(()=>{try{localStorage.setItem(STORE,serializeBoard(board));setSaved(true);}catch{setSaved(false);}},[board]);
  useEffect(()=>{
   const el=canvasRef.current;if(!el)return;
   const sync=()=>setStageWidth(el.clientWidth||1100);
@@ -342,7 +344,7 @@ export function Builder({view}:{view:'network'|'dc'}){
  }
  function quickRack(std:'eia19'|'orv3'='eia19'){if(board.racks.length>=12)return note('Up to 12 racks.');const n=`${std==='orv3'?'ORv3':'Rack'} ${String.fromCharCode(65+board.racks.length)}`;update({...board,racks:[...board.racks,{id:key(),name:n,units:24,...(std==='orv3'?{standard:'orv3' as const}:{})}]},`Added ${n} (24${std==='orv3'?' OU Open Rack V3, 21-inch bay':'U'}). Drag gear from the palette or the staging bench into it.`);}
  function addDevice(k:Kind,pos?:{x:number;y:number},model?:string){
-  if(board.devices.length>=60){note('The pilot supports up to 60 devices per workspace.');return;}
+  if(board.devices.length>=MAX_DEVICES){note(`The lab supports up to ${MAX_DEVICES} devices per workspace.`);return;}
   const x=make(k,board.devices.length);
   x.name=`${catalog[k].name} ${board.devices.filter(v=>v.kind===k).length+1}`;
   const m=model??(k===kind?modelChoice:applianceModels[k][0].key);
@@ -368,7 +370,7 @@ export function Builder({view}:{view:'network'|'dc'}){
 
  function addOnTopOf(targetId:string){
   const target=at(board,targetId);if(!target)return;
-  if(board.devices.length>=60)return note('The pilot supports up to 60 devices per workspace.');
+  if(board.devices.length>=MAX_DEVICES)return note(`The lab supports up to ${MAX_DEVICES} devices per workspace.`);
   const nextDev=make(target.kind,board.devices.length);
   if(target.reference&&nextDev.kind==='switch')nextDev.reference=target.reference;
   else if(target.modelKey)nextDev.modelKey=target.modelKey;
@@ -385,7 +387,7 @@ export function Builder({view}:{view:'network'|'dc'}){
  function connect(a:Endpoint,b:Endpoint,preferred?:CableType):Endpoint|undefined{
   if(board.cables.length>=160){note('This workspace supports at most 160 cables.');return;}
   const fits=cableTypesForPair(board,a,b),t=preferred&&fits.includes(preferred)?preferred:fits[0];
-  if(!t){note(cableTypeProblem(board,a,b,medium(a.port)==='fiber'&&medium(b.port)==='fiber'?'om4-lc-lc':'cat6-ethernet'));return;}
+  if(!t){note(cableTypeProblem(board,a,b,portMedium(at(board,a.device)!,a.port)==='fiber'&&portMedium(at(board,b.device)!,b.port)==='fiber'?'om4-lc-lc':'cat6-ethernet'));return;}
   const spec=CABLE_TYPES[t];
   const next={...board,cables:[...board.cables,{id:key(),a,b,media:spec.media,type:t} as Cable]};
   const pref=at(board,b.device)?.kind==='switch'?b:a;
@@ -480,7 +482,7 @@ export function Builder({view}:{view:'network'|'dc'}){
   if(!acc.ok){note(acc.reason);return;}
   setPendingCable({type,from:e});note(`${CABLE_TYPES[type].label} plugged into ${endpointLabel(board,e)}${acc.optic?` (seats ${acc.optic==='DAC'?'the DAC plug':`an ${acc.optic} optic`})`:''}. Now click the far-end port.`);
  }
- function exportBoard(){const url=URL.createObjectURL(new Blob([JSON.stringify(board,null,2)],{type:'application/json'}));const link=document.createElement('a');link.href=url;link.download='network-atlas-layout.json';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
+ function exportBoard(){const url=URL.createObjectURL(new Blob([serializeBoard(board,2)],{type:'application/json'}));const link=document.createElement('a');link.href=url;link.download='network-atlas-layout.json';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
 
  const dcPos=new Map<string,[number,number]>();
  let stagingBottom=RACK_TOP+220;
@@ -562,6 +564,7 @@ export function Builder({view}:{view:'network'|'dc'}){
   tidyNext.current=false;replace(ex.setup(),`Exercise: ${ex.title}. ${ex.summary} Tasks are in the floating exercise panel and check themselves as you work.`);
   setExState({id:ex.id,startedAt:Date.now(),open:true});setGuideOpen(true);setPdus([]);setSimEvents([]);setSimCursor(-1);rt.clearArp();window.setTimeout(()=>fitRef.current(),60);
  }
+ useEffect(()=>{if(loadError){note(loadError);loadError='';}},[]);
  useEffect(()=>{const s=loadExerciseState();if(s?.fresh){const ex=findEx(s.id);if(ex)startExercise(ex);}},[]);
  function runSolution(sol:NonNullable<ExerciseTask['solution']>[number]){
   const dv=at(board,sol.device);if(!dv){note('That device is not in this topology any more — restart the exercise.');return;}
@@ -859,7 +862,7 @@ export function Builder({view}:{view:'network'|'dc'}){
           const selected=focus?.kind==='port'&&sameEndpoint(focus,e)||tool==='configure'&&pick===x.id&&p===(configPort||ports(x)[0]);
           const next=!src&&practiceNext&&(sameEndpoint(practiceNext.a,e)||sameEndpoint(practiceNext.b,e));
           const title=`${endpointLabel(board,e)} (${p}) — ${endpointConnectorText(x,p)} — ${installed?'linked':match?'compatible and free':'free'}`;
-          return <g key={p} data-port={`${x.id}:${p}`} role="button" tabIndex={0} aria-label={title} aria-pressed={Boolean(source||dest||selected)} className={`diagram-port port-${medium(p)}${installed?' port-busy':''}${source||dest||selected?' port-source':''}${match?' port-match':''}${next?' port-next':''}${(src||held)&&!source&&!dest&&!match?' port-dim':''}`}
+          return <g key={p} data-port={`${x.id}:${p}`} role="button" tabIndex={0} aria-label={title} aria-pressed={Boolean(source||dest||selected)} className={`diagram-port port-${portMedium(x,p)}${installed?' port-busy':''}${source||dest||selected?' port-source':''}${match?' port-match':''}${next?' port-next':''}${(src||held)&&!source&&!dest&&!match?' port-dim':''}`}
            onPointerDown={ev=>{if(ev.button!==0)return;ev.stopPropagation();dismissHoverNow();wireRef.current={from:e,pid:ev.pointerId,sx:ev.clientX,sy:ev.clientY,moved:false,busy:Boolean(installed)};diagram.current?.setPointerCapture(ev.pointerId);}}
            onPointerEnter={()=>setHoverPort(e)} onPointerLeave={()=>setHoverPort(h=>h&&sameEndpoint(h,e)?null:h)}
            onKeyDown={ev=>{if(ev.key==='Enter'||ev.key===' '){ev.preventDefault();portTap(e);}}}>
@@ -902,7 +905,7 @@ export function Builder({view}:{view:'network'|'dc'}){
      {id:'help',label:'Keyboard shortcuts',key:'?',icon:'M12 18h.01M9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.7v.5',run:()=>setHelpOpen(true)},
     ]}/>}
     {simMode==='simulation'&&!chassisOpen?<SimPanel events={simEvents} names={id=>at(board,id)?.name??id} cursor={simCursor} setCursor={setSimCursor} playing={simPlaying} setPlaying={setSimPlaying} onClose={()=>setSimMode('realtime')} onReset={()=>setHighlight([])}/>:(guideOpen&&exState?null:guide)}
-    {guideOpen&&!chassisOpen&&<LabGuide board={board} rt={rt} state={exState} setState={s=>{setExState(s?{...s,open:true}:null);}} onStart={startExercise} onRunSolution={runSolution} onFocus={exerciseFocus} onClose={()=>{setGuideOpen(false);if(exState)setExState({...exState,open:false});}}/>}
+    {guideOpen&&!chassisOpen&&<LabGuide board={board} rt={rt} state={exState} setState={s=>{setExState(s?{...s,open:true}:null);}} onStart={startExercise} onRunSolution={runSolution} onFocus={exerciseFocus} onApplyBoard={(nb,msg)=>update(nb,msg)} onClose={()=>{setGuideOpen(false);if(exState)setExState({...exState,open:false});}}/>}
     {trafficOpen&&!chassisOpen&&<TrafficPanel board={board} flows={flows} setFlows={setFlows} running={trafficOn} setRunning={on=>{setTrafficOn(on);note(on?'Traffic running: cables show load (green → red) and every port counter reflects it.':'Traffic stopped.');}} result={traffic} onClose={()=>setTrafficOpen(false)} onShowPath={c=>setHighlight(c)}/>}
     {inspectId&&at(board,inspectId)&&<InspectPanel board={board} device={at(board,inspectId)!} rt={rt} onClose={()=>setInspectId('')}/>}
     {hoverSummary3d}
