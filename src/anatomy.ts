@@ -1,0 +1,187 @@
+/* Device anatomy: every visible part of a model (status LEDs, PSU and fan bays, console/management/USB,
+   buttons, modules, port groups, drives, BMC, ground lug, airflow labels) with what it is, why it exists and
+   what its states mean — positioned on the same panelSpec(front/rear) drawings the 2D and 3D use. LED looks
+   are computed from live board state. LED meanings follow each vendor's public hardware guides; simplified. */
+import type {Board,Device} from './board.ts';
+import {panelSpec,type Extra,type Jack,type PanelSpec} from './panels.ts';
+import {deviceOnline,fanBays,psuBays} from './hardware.ts';
+import {powerProfile} from './power.ts';
+import {poeSummary} from './portTelemetry.ts';
+
+export type ComponentKind='led'|'psu'|'fan'|'console'|'mgmt'|'usb'|'button'|'module'|'port-group'|'label'|'ground'|'airflow'|'sfp-cage-group'|'drive'|'bmc'|'power-inlet';
+export type ComponentState={state:string;look:string;meaning:string};
+export type Component={id:string;kind:ComponentKind;label:string;side:'front'|'rear';x:number;y:number;w:number;h:number;what:string;why:string;states?:ComponentState[];hotSwap?:boolean;failable?:boolean};
+export type LedLook={look:string;color:string;blink:boolean;meaning:string};
+
+type D=Pick<Device,'kind'|'reference'|'modelKey'>;
+const GREEN='#2fd27a',AMBER='#f2a531',RED='#e0473a',BLUE='#3b82f6',OFF='#23292d';
+
+/* ---------------- modules (expansion slots that carry ports) ---------------- */
+/** Field-replaceable module that carries this port, e.g. 'PIM3', 'LC5', 'NM', 'PIC2'; undefined for fixed ports. */
+export function moduleOfPort(d:D,port:string):string|undefined{
+ const m=d.modelKey,j=panelSpec(d).jacks.find(x=>x.slot===port);if(!j)return;
+ if(m==='minipack'||m==='minipack2'){const n=j.label.match(/^eth(\d+)\//)?.[1];return n?`PIM${n}`:undefined;}
+ if(m==='backpack'){const n=j.label.match(/^eth(\d+)\//)?.[1];return n?`LC${n}`:undefined;}
+ if(m==='arista-7368x4'){const n=j.label.match(/^Ethernet(\d+)\//)?.[1];return n?`LC${n}`:undefined;}
+ if((m==='c9300-48p'||(!m&&d.kind==='switch'&&!d.reference))&&/^Te1\/1\//.test(j.label))return 'NM';
+ if(m==='ex4300-48p'&&/^xe-0\/2\//.test(j.label))return 'PIC2';
+}
+/** Module bays of a model with their default part numbers. */
+export function moduleSlots(d:D):{slot:string;model:string}[]{
+ const m=d.modelKey,range=(p:string,n:number,model:string)=>Array.from({length:n},(_,i)=>({slot:`${p}${i+1}`,model}));
+ if(m==='minipack')return range('PIM',8,'PIM-16Q (16 × 100G QSFP28)');
+ if(m==='minipack2')return range('PIM',8,'PIM-16Q2 (16 × 200G QSFP56)');
+ if(m==='backpack')return range('LC',8,'Backpack line card (16 × 100G)');
+ if(m==='arista-7368x4')return range('LC',8,'7368X4-16C (16 × 100G QSFP28)');
+ if(m==='c9300-48p'||(!m&&d.kind==='switch'&&!d.reference))return [{slot:'NM',model:'C9300-NM-8X (8 × 10G SFP+)'}];
+ if(m==='ex4300-48p')return [{slot:'PIC2',model:'EX-UM-4X4SFP (4 × 10G SFP+)'}];
+ if(m==='c8300-2n2s-4t2x')return [{slot:'NIM1',model:'NIM (empty)'},{slot:'NIM2',model:'NIM (empty)'},{slot:'SM1',model:'SM (empty)'},{slot:'SM2',model:'SM (empty)'}];
+ return [];
+}
+export const moduleInstalled=(d:Device,slot:string)=>d.hw?.modules?.find(x=>x.slot===slot)?.installed??true;
+
+/* ---------------- LED meanings per legend ---------------- */
+const LED_INFO:Record<string,{what:string;states:ComponentState[]}>={
+ SYST:{what:'System LED (Cisco Catalyst)',states:[{state:'ok',look:'solid green',meaning:'System operating normally'},{state:'boot',look:'blinking green',meaning:'POST / IOS XE booting'},{state:'fault',look:'solid amber',meaning:'System powered but a fault (PSU, fan, temperature) is present'},{state:'off',look:'off',meaning:'No power'}]},
+ STAT:{what:'Port-status mode LED (Cisco)',states:[{state:'selected',look:'solid green',meaning:'Port LEDs show link status (default mode; press MODE to cycle)'},{state:'off',look:'off',meaning:'Another mode is selected'}]},
+ SPD:{what:'Speed mode LED (Cisco)',states:[{state:'selected',look:'solid green',meaning:'Port LEDs show speed (off 10M, 1 blink 100M, 2 blinks 1G)'},{state:'off',look:'off',meaning:'Not selected'}]},
+ PoE:{what:'PoE mode LED (Cisco)',states:[{state:'off',look:'off',meaning:'PoE mode not selected, no PoE fault'},{state:'fault',look:'blinking amber',meaning:'PoE fault or power budget exceeded on a port'},{state:'selected',look:'solid green',meaning:'Port LEDs show PoE status'}]},
+ SYS:{what:'System LED',states:[{state:'ok',look:'solid green',meaning:'Routing engine/OS running normally'},{state:'boot',look:'blinking green',meaning:'Booting'},{state:'off',look:'off',meaning:'No power or halted'}]},
+ ALM:{what:'Alarm LED (Juniper)',states:[{state:'ok',look:'off',meaning:'No alarms'},{state:'minor',look:'solid amber',meaning:'Minor alarm (e.g. one PSU or fan missing)'},{state:'major',look:'solid red',meaning:'Major alarm (e.g. overtemperature)'}]},
+ MST:{what:'Master LED (Juniper Virtual Chassis)',states:[{state:'master',look:'solid green',meaning:'This member is the Virtual Chassis primary / standalone'},{state:'off',look:'off',meaning:'Backup or linecard member'}]},
+ STS:{what:'Status LED (Cisco Nexus)',states:[{state:'ok',look:'solid green',meaning:'All diagnostics pass'},{state:'boot',look:'blinking green',meaning:'Booting'},{state:'fault',look:'solid amber',meaning:'Minor fault: PSU/fan redundancy lost'}]},
+ ENV:{what:'Environment LED (Cisco Nexus)',states:[{state:'ok',look:'solid green',meaning:'Fans and power supplies OK'},{state:'fault',look:'solid amber',meaning:'A fan or PSU has failed or is missing'}]},
+ BCN:{what:'Beacon / locator LED',states:[{state:'off',look:'off',meaning:'Beacon off'},{state:'on',look:'blinking blue',meaning:'Beacon on — someone is asking you to find this box'}]},
+ LOCATOR:{what:'Locator LED',states:[{state:'off',look:'off',meaning:'Off'},{state:'on',look:'blinking blue',meaning:'Locator on'}]},
+ LOC:{what:'Locator LED',states:[{state:'off',look:'off',meaning:'Off'},{state:'on',look:'blinking blue',meaning:'Locator on'}]},
+ ID:{what:'Identify (UID) LED',states:[{state:'off',look:'off',meaning:'Off'},{state:'on',look:'blinking blue',meaning:'Identify requested from the BMC or front button'}]},
+ HEALTH:{what:'Health LED (HPE Aruba)',states:[{state:'ok',look:'solid green',meaning:'Normal'},{state:'boot',look:'blinking green',meaning:'Booting'},{state:'fault',look:'solid amber',meaning:'Fault'}]},
+ HLTH:{what:'Health LED',states:[{state:'ok',look:'solid green',meaning:'Normal'},{state:'fault',look:'solid amber',meaning:'Fault'}]},
+ FAN:{what:'Fan status LED',states:[{state:'ok',look:'solid green',meaning:'All fan trays present and spinning'},{state:'fault',look:'solid amber',meaning:'A fan tray failed or is missing'}]},
+ PSU:{what:'Power-supply status LED',states:[{state:'ok',look:'solid green',meaning:'All PSUs present and healthy'},{state:'fault',look:'solid amber',meaning:'A PSU failed, lost input or is missing'}]},
+ PSU1:{what:'PSU 1 status LED',states:[{state:'ok',look:'solid green',meaning:'PSU 1 OK'},{state:'fault',look:'solid amber',meaning:'PSU 1 failed or missing'}]},
+ PSU2:{what:'PSU 2 status LED',states:[{state:'ok',look:'solid green',meaning:'PSU 2 OK'},{state:'fault',look:'solid amber',meaning:'PSU 2 failed or missing'}]},
+ SCM:{what:'System control module LED (Meta/OCP)',states:[{state:'ok',look:'solid green',meaning:'SCM/BMC up'},{state:'off',look:'off',meaning:'SCM down'}]},
+ SMB:{what:'Switch main board LED (Meta/OCP)',states:[{state:'ok',look:'solid green',meaning:'ASIC board powered'}]},
+ FC:{what:'Fabric-card LED (Backpack)',states:[{state:'ok',look:'solid green',meaning:'All fabric cards up'},{state:'fault',look:'solid amber',meaning:'A fabric card failed'}]},
+ PWR:{what:'Power LED',states:[{state:'ok',look:'solid green',meaning:'Powered on'},{state:'off',look:'off',meaning:'Powered off or no input'}]},
+ STATUS:{what:'Status LED',states:[{state:'ok',look:'solid green',meaning:'Healthy'},{state:'boot',look:'blinking green',meaning:'Booting'},{state:'fault',look:'solid amber',meaning:'Fault'}]},
+ HA:{what:'High-availability LED',states:[{state:'active',look:'solid green',meaning:'HA active (or standalone)'},{state:'off',look:'off',meaning:'HA not configured'}]},
+ GPU:{what:'GPU tray status LED',states:[{state:'ok',look:'solid green',meaning:'All accelerators healthy'},{state:'fault',look:'solid amber',meaning:'An accelerator reports an error'}]},
+ NIC:{what:'Network activity LED',states:[{state:'ok',look:'solid green',meaning:'Links up'},{state:'off',look:'off',meaning:'No link'}]},
+ HDD:{what:'Drive activity/fault LED',states:[{state:'ok',look:'solid green',meaning:'Drives healthy'},{state:'fault',look:'solid amber',meaning:'A drive failed'}]},
+ AC:{what:'AC input LED',states:[{state:'ok',look:'solid green',meaning:'AC input present'},{state:'off',look:'off',meaning:'No AC input'}]},
+ DC:{what:'48 V DC output LED',states:[{state:'ok',look:'solid green',meaning:'Busbar energised'},{state:'off',look:'off',meaning:'No output'}]},
+ CHG:{what:'BBU charge LED',states:[{state:'ok',look:'solid green',meaning:'Batteries charged'},{state:'charging',look:'blinking green',meaning:'Charging'}]},
+ BKP:{what:'Backup-active LED',states:[{state:'off',look:'off',meaning:'On utility power'},{state:'on',look:'solid amber',meaning:'Discharging — carrying the rack'}]},
+};
+
+/* ---------------- component builders ---------------- */
+const inBounds=(s:PanelSpec,r:{x:number;y:number;w:number;h:number})=>{const x=Math.max(-s.w/2,r.x),y=Math.max(-s.h/2,r.y);return {x,y,w:Math.max(.5,Math.min(s.w/2,r.x+r.w)-x),h:Math.max(.5,Math.min(s.h/2,r.y+r.h)-y)};};
+const box=(rs:{x:number;y:number;w:number;h:number}[])=>{const x=Math.min(...rs.map(r=>r.x)),y=Math.min(...rs.map(r=>r.y));return {x,y,w:Math.max(...rs.map(r=>r.x+r.w))-x,h:Math.max(...rs.map(r=>r.y+r.h))-y};};
+const CONN_TXT:Record<string,string>={RJ45:'RJ-45 copper','SFP+':'SFP+ (10G)',SFP28:'SFP28 (10/25G)',SFP:'SFP (1G)',QSFP:'QSFP28 (100G)',QSFP28:'QSFP28 (100G)',QSFP56:'QSFP56 (200G)','QSFP-DD':'QSFP-DD (400G)',LC:'LC duplex adapter'};
+
+function faceComponents(d:D,s:PanelSpec,side:'front'|'rear'):Component[]{
+ const out:Component[]=[],add=(c:Omit<Component,'side'|'x'|'y'|'w'|'h'>&{x:number;y:number;w:number;h:number})=>out.push({...c,side,...inBounds(s,c)});
+ const p=`${side}:`;
+ // Status LEDs, in the same order the decal labels them.
+ const leds=s.extras.filter(e=>e.kind==='led').sort((a,b)=>a.x-b.x||a.y-b.y);
+ leds.forEach((e,i)=>{const name=s.legend?.[i]??(leds.length===1?'STATUS':`LED${i+1}`),info=LED_INFO[name]??LED_INFO.STATUS;
+  add({id:`led:${name}`,kind:'led',label:`${name} LED`,x:e.x,y:e.y,w:e.w,h:e.h,what:info.what,why:'Read it first when walking up to the box: it summarises health without a console.',states:info.states});});
+ // Jacks: console / management / USB / BMC / power inlets / data-port groups.
+ const groups=new Map<string,Jack[]>();
+ s.jacks.forEach((j,i)=>{
+  const L=j.label,id=`${p}jack${i}`;
+  if(/console|debug|vga/i.test(L)&&(j.conn==='management'||j.type==='usb'||j.type==='blank'||j.type==='rj45'))add({id,kind:'console',label:L,x:j.x,y:j.y,w:j.w,h:j.h,what:/vga/i.test(L)?'Local video console (VGA)':/usb/i.test(L)||j.type==='usb'?'USB console / debug port':'Serial console (RS-232 on RJ-45)',why:'Out-of-band CLI access for first boot, recovery and when the network is down. Use a rollover/USB serial cable; 9600 8N1 on Cisco, 115200 on many OCP boxes.'});
+  else if(/idrac|ilo|bmc/i.test(L))add({id,kind:'bmc',label:L,x:j.x,y:j.y,w:j.w,h:j.h,what:'Baseboard management controller NIC (iDRAC / iLO / OpenBMC)',why:'Remote power control, sensors, virtual console and firmware updates, independent of the host OS.'});
+  else if(/inlet|power input|power cube|dc power|ac input|usb-c power/i.test(L))add({id,kind:'power-inlet',label:L,x:j.x,y:j.y,w:j.w,h:j.h,what:'Power input',why:'Where facility power enters the device. Feed PSU 1 and PSU 2 from different PDUs (A/B) for redundancy.'});
+  else if(j.type==='usb')add({id,kind:'usb',label:L,x:j.x,y:j.y,w:j.w,h:j.h,what:'USB port',why:'Load images/configs, or recover the device from a USB stick; on some models it is also a console.'});
+  else if(j.conn==='management')add({id,kind:'mgmt',label:L,x:j.x,y:j.y,w:j.w,h:j.h,what:'Out-of-band management Ethernet',why:'A separate management network keeps you in control when the data plane is broken. Connect it to the OOB switch, not to a production port.'});
+  else if(j.type!=='blank'){const k=`${j.conn}|${moduleOfPort(d,j.slot??'')??''}`;(groups.get(k)??groups.set(k,[]).get(k)!).push(j);}
+ });
+ for(const [k,js] of groups){const [conn,mod]=k.split('|'),b=box(js),cage=js[0].type==='sfp'||js[0].type==='qsfp';
+  add({id:`${p}ports:${conn}${mod?':'+mod:''}`,kind:cage?'sfp-cage-group':'port-group',label:`${js.length} × ${CONN_TXT[conn]??conn}${mod?` · ${mod}`:''} (${js[0].label.split(' ')[0]}…${js[js.length-1].label.split(' ')[0]})`,...b,
+   what:cage?'Transceiver cages: insert an optic or DAC, then cable it':js[0].type==='lc'?'LC fibre adapters':'RJ-45 copper data ports',why:cage?'Uplinks/fabric links need speed and distance copper cannot reach; the pluggable module chooses the medium.':'Access ports for endpoints; on PoE models they also power phones and APs.',
+   states:js[0].type==='lc'?undefined:[{state:'off',look:'off',meaning:'No link'},{state:'up',look:'solid green',meaning:'Link up'},{state:'activity',look:'blinking green',meaning:'Link up, passing traffic'},{state:'blocked',look:'solid amber',meaning:'Disabled, err-disabled or STP blocking'},{state:'fault',look:'alternating green/amber',meaning:'Link fault (errors, mismatch)'},...(s.poe?[{state:'poe',look:'amber PoE LED',meaning:'PoE fault / denied (budget)'}]:[])]});}
+ // Extras: PSUs, fans, modules, drives, buttons, ground, airflow, labels.
+ const mods=moduleSlots(d);
+ s.extras.forEach((e:Extra,i)=>{
+  const t=e.text??'',id=`${p}x${i}`;
+  if(e.kind==='psu'){const n=Number(t.match(/(\d+)/)?.[1]??i+1),pr=powerProfile(d);add({id:`psu:${n}`,kind:'psu',label:`PSU ${n}${pr.psuW?` · ${pr.psuW} W`:''}`,x:e.x,y:e.y,w:e.w,h:e.h,what:'Hot-swap power supply',why:'Two or more supplies on separate feeds keep the device up when one PSU or one PDU fails (N+1 / A+B).',hotSwap:true,failable:true,states:[{state:'ok',look:'solid green',meaning:'Input OK, output OK'},{state:'noinput',look:'solid amber',meaning:'Installed but no AC input / failed'},{state:'off',look:'off',meaning:'Not installed or device off'}]});}
+  else if(e.kind==='module'&&/^FAN\s*(\d+)/i.test(t)){const n=Number(t.match(/(\d+)/)![1]);add({id:`fan:${n}`,kind:'fan',label:`Fan tray ${n}`,x:e.x,y:e.y,w:e.w,h:e.h,what:'Hot-swap fan tray',why:'Moves air front-to-back (or back-to-front) through the chassis; one failed tray is tolerated, temperature rises until it is replaced.',hotSwap:true,failable:true,states:[{state:'ok',look:'solid green',meaning:'Spinning at speed'},{state:'fault',look:'solid amber',meaning:'Failed or removed'}]});}
+  else if(e.kind==='module'&&/^BBU\s*(\d+)/i.test(t)){const n=Number(t.match(/(\d+)/)![1]);add({id:`psu:${n}`,kind:'psu',label:`BBU module ${n}`,x:e.x,y:e.y,w:e.w,h:e.h,what:'Lithium-ion battery backup module',why:'Holds the 48 V busbar up through utility interruptions until generators start.',hotSwap:true,failable:true});}
+  else if(e.kind==='module'&&/busbar/i.test(t))add({id:'power:busbar',kind:'power-inlet',label:t,x:e.x,y:e.y,w:e.w,h:e.h,what:'48 V DC busbar connector (Open Rack V3)',why:'Blind-mates to the rack busbar: no power cords, power comes from the rack power shelf.'});
+  else if(e.kind==='module'&&/^\d+$/.test(t))add({id:`drive:${t}`,kind:'drive',label:`Drive bay ${t}`,x:e.x,y:e.y,w:e.w,h:e.h,what:'Hot-swap drive carrier',why:'Local boot/data storage; replaceable without opening the chassis.',hotSwap:true,failable:true});
+  else if(e.kind==='module'){
+   const slot=t.match(/^(PIM|LC)\s*(\d+)/i)?`${t.match(/^(PIM|LC)/i)![1].toUpperCase()}${t.match(/(\d+)/)![1]}`:/^(NIM|SM)\s*\d/i.test(t)?t.replace(/\s+/g,''):undefined;
+   const mm=slot?mods.find(x=>x.slot===slot):!t&&mods.length===1?mods[0]:undefined;
+   add({id:mm?`module:${mm.slot}`:id,kind:'module',label:mm?`${mm.slot} · ${mm.model}`:t||'Module',x:e.x,y:e.y,w:e.w,h:e.h,what:mm?'Field-replaceable port/expansion module':/ocp|nic/i.test(t)?'OCP NIC 3.0 mezzanine':/riser|pcie|slot/i.test(t)?'PCIe expansion slot':'Internal module / panel',why:mm?'Adds or replaces ports without replacing the chassis; ports on it go down when it is removed.':'Expansion for NICs, accelerators or storage controllers.',...(mm?{hotSwap:true,failable:true}:{})});
+  }
+  else if(e.kind==='button')add({id:`button:${t||'RESET'}`,kind:'button',label:`${t||'RESET'} button`,x:e.x,y:e.y,w:e.w,h:e.h,what:t==='MODE'?'MODE button (Cisco)':t==='POWER'?'Power button':'Recessed reset button',why:t==='MODE'?'Cycles the port-LED mode (STAT → SPD → PoE…); held 10 s at boot it starts Express Setup / password recovery.':t==='POWER'?'Graceful power on/off; hold to force off.':'Press briefly to reboot the control plane; hold to restore factory defaults (model-dependent).'});
+  else if(e.kind==='ground')add({id:'ground',kind:'ground',label:'Ground lug',x:e.x,y:e.y,w:e.w,h:e.h,what:'Chassis protective-earth point',why:'Bond the chassis to the rack ground bar (two-hole lug, 6 AWG typical) before powering on — ESD and safety.'});
+  else if(e.kind==='vent'||(e.kind==='text'&&/[⊙⊗]|airflow|intake|exhaust/i.test(t)))add({id:`${p}airflow${i}`,kind:'airflow',label:t||'Air vents',x:e.x,y:e.y,w:e.w,h:e.h,what:'Airflow direction',why:'Mount the intake side in the cold aisle; reversed airflow recirculates hot air and overheats the rack.'});
+  else if(e.kind==='text')add({id:`${p}label${i}`,kind:'label',label:t,x:e.x,y:e.y,w:e.w,h:e.h,what:'Badge / silkscreen label',why:'Identifies the model or port block.'});
+ });
+ return out;
+}
+
+const compCache=new Map<string,Component[]>();
+/** Every visible part on both faces of this model (positions in panelSpec(d,{side}) coordinates). */
+export function deviceComponents(d:D):Component[]{
+ const k=`${d.kind}|${d.reference??''}|${d.modelKey??''}|${(d as {airflow?:string}).airflow??''}`;let hit=compCache.get(k);
+ if(!hit){
+  const primary=panelSpec(d),pSide:'front'|'rear'=/^rear/i.test(primary.view)?'rear':'front',oSide=pSide==='front'?'rear':'front';
+  const seen=new Set<string>();hit=[...faceComponents(d,primary,pSide),...(primary.shape==='rack'?faceComponents(d,panelSpec(d,{side:oSide}),oSide):[])].map(c=>{let id=c.id;for(let n=2;seen.has(id);n++)id=`${c.id}#${n}`;seen.add(id);return {...c,id};});
+  compCache.set(k,hit);
+ }
+ return hit;
+}
+export const componentsAt=(d:D,side:'front'|'rear')=>deviceComponents(d).filter(c=>c.side===side);
+
+/* ---------------- live LED state ---------------- */
+const L=(look:string,color:string,blink:boolean,meaning:string):LedLook=>({look,color,blink,meaning});
+/** Current look of a status LED (component id 'led:SYST' or legend name) from real device state. */
+export function ledState(board:Board,d:Device,ledId:string,opts:{booting?:boolean}={}):LedLook{
+ const name=ledId.replace(/^led:/,'').replace(/#\d+$/,''),on=deviceOnline(d);
+ if(!on)return L('off',OFF,false,d.power?'No working power supply':'Powered off');
+ const ps=psuBays(d),fans=fanBays(d),psuBad=ps.some(x=>!x.ok),fanBad=fans.some(x=>!x.ok),fault=psuBad||fanBad;
+ const poe=poeSummary(board,d),poeFault=Boolean(poe&&poe.used>poe.budget),beacon=Boolean(d.hw?.beacon);
+ const sys=(okMeaning:string)=>opts.booting?L('blinking green',GREEN,true,'Booting'):fault?L('solid amber',AMBER,false,`Fault: ${psuBad?'PSU redundancy lost':''}${psuBad&&fanBad?', ':''}${fanBad?'fan tray failed or missing':''}`):L('solid green',GREEN,false,okMeaning);
+ switch(name){
+  case 'SYST':case 'SYS':case 'STS':case 'STATUS':case 'HEALTH':case 'HLTH':return sys('System operating normally');
+  case 'ALM':return opts.booting?L('off',OFF,false,'No alarms yet (booting)'):fault?L('solid amber',AMBER,false,'Minor alarm: '+(psuBad?'PSU':'fan')+' redundancy lost'):L('off',OFF,false,'No alarms');
+  case 'ENV':return fault?L('solid amber',AMBER,false,'A fan or PSU has failed or is missing'):L('solid green',GREEN,false,'Fans and PSUs OK');
+  case 'FAN':return fanBad?L('solid amber',AMBER,false,'A fan tray failed or is missing'):L('solid green',GREEN,false,'All fans OK');
+  case 'PSU':return psuBad?L('solid amber',AMBER,false,'A PSU failed or is missing'):L('solid green',GREEN,false,'All PSUs OK');
+  case 'PSU1':case 'PSU2':{const b=ps[Number(name.slice(3))-1];return !b||b.ok?L('solid green',GREEN,false,`${name} OK`):L('solid amber',AMBER,false,`${name} ${b.installed?'failed / no input':'missing'}`);}
+  case 'STAT':return L('solid green',GREEN,false,'Port LEDs show link status');
+  case 'SPD':return L('off',OFF,false,'Speed mode not selected');
+  case 'PoE':return poeFault?L('blinking amber',AMBER,true,'PoE fault'):L('off',OFF,false,'No PoE fault; PoE mode not selected');
+  case 'BCN':case 'LOCATOR':case 'LOC':case 'ID':return beacon?L('blinking blue',BLUE,true,'Beacon on — locate this device'):L('off',OFF,false,'Beacon off');
+  case 'MST':return L('solid green',GREEN,false,'Primary / standalone member');
+  case 'BKP':return L('off',OFF,false,'On utility power');
+  case 'CHG':return L('solid green',GREEN,false,'Batteries charged');
+  case 'ALARM':return fault?L('solid red',RED,false,'Alarm'):L('off',OFF,false,'No alarm');
+  default:return opts.booting?L('blinking green',GREEN,true,'Booting'):L('solid green',GREEN,false,(LED_INFO[name]?.states[0]?.meaning)??'OK');
+ }
+}
+
+/* ---------------- environment / inventory ---------------- */
+export type HwStatus={psus:(ReturnType<typeof psuBays>[number])[];fans:(ReturnType<typeof fanBays>[number]&{rpm:number})[];modules:{slot:string;model:string;installed:boolean}[];temps:{inlet:number;cpu:number;asic:number};alarms:string[];redundant:boolean};
+/** For `show environment` / `show inventory` / `show power` and the UI. Fan failure raises temperatures (warning only, no shutdown). */
+export function hwStatus(d:Device,o:{inletC?:number;traffic?:number}={}):HwStatus{
+ const psus=psuBays(d),fanList=fanBays(d),on=deviceOnline(d),bad=fanList.filter(f=>!f.ok).length;
+ const fans=fanList.map(f=>({...f,rpm:on&&f.ok?Math.round(9800+(bad?3200:0)+f.slot*37):0}));
+ const modules=moduleSlots(d).map(m=>{const h=d.hw?.modules?.find(x=>x.slot===m.slot);return {slot:m.slot,model:h?.model??m.model,installed:h?.installed??true};});
+ const inlet=o.inletC??24,t=o.traffic??0;
+ const temps=on?{inlet,cpu:Math.round(inlet+16+8*t+7*bad),asic:Math.round(inlet+24+14*t+11*bad)}:{inlet,cpu:inlet,asic:inlet};
+ const alarms:string[]=[];
+ for(const p of psus)if(!p.installed)alarms.push(`PSU ${p.slot} not present`);else if(p.failed)alarms.push(`PSU ${p.slot} failed / no input`);
+ const okP=psus.filter(p=>p.ok).length,redundant=psus.length<2||okP>=2;
+ if(psus.length>=2&&okP===1)alarms.push('Power redundancy lost (running on one PSU)');
+ if(psus.length&&okP===0&&d.power)alarms.push('No working PSU: device is down');
+ for(const f of fanList)if(!f.installed)alarms.push(`Fan tray ${f.slot} not present`);else if(f.failed)alarms.push(`Fan tray ${f.slot} failed`);
+ for(const m of modules)if(!m.installed)alarms.push(`Module ${m.slot} removed: its ports are down`);
+ if(temps.asic>=85)alarms.push(`ASIC temperature ${temps.asic} °C above warning threshold (85 °C)`);
+ return {psus,fans,modules,temps,alarms,redundant};
+}

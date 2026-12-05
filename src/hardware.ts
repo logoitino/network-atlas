@@ -2,6 +2,9 @@ import type {Board,Cable,Device,Endpoint,Kind} from './board.ts';
 import {at} from './board.ts';
 import {cableLabel,inspectCableCompatibility,portOptic} from './cabling.ts';
 import {endpointConnectorText,physicalPortForSlot,portSupportsSfp28Dac} from './physicalPorts.ts';
+import {powerProfile} from './power.ts';
+import {panelSpec} from './panels.ts';
+import {moduleOfPort,moduleInstalled} from './anatomy.ts';
 import {QSFP_OPTICS,QSFP_OPTIC_KEYS,isCageClass,isQsfpOptic,opticFitsCage,type QsfpOptic} from './optics.ts';
 export {portOptic} from './cabling.ts';
 
@@ -16,8 +19,24 @@ export type OpticKind='SR'|'LR'|'DAC'|'empty'|QsfpOptic;
 export const isOptic=(v:unknown):v is OpticKind=>typeof v==='string'&&Object.hasOwn(transceivers,v);
 
 export const hasDualPsu=(kind:Kind)=>kind==='switch'||kind==='router'||kind==='server'||kind==='firewall';
-export const psuPair=(d:Device):[boolean,boolean]=>d.psus?[Boolean(d.psus[0]),Boolean(d.psus[1])]:[true,true];
-export const deviceOnline=(d:Device):boolean=>d.kind==='patch'||(d.power&&(!hasDualPsu(d.kind)||psuPair(d).some(Boolean)));
+export type PsuBay={slot:number;installed:boolean;failed:boolean;ok:boolean;model?:string;ratingW:number};
+export type FanBay={slot:number;installed:boolean;failed:boolean;ok:boolean};
+/** PSU bays of this model with legacy d.psus (slots 1–2) and d.hw.psus applied. Busbar/PoE gear has none. */
+export function psuBays(d:Device):PsuBay[]{
+ const p=powerProfile(d);let n=hasDualPsu(d.kind)&&p.feed!=='busbar'?Math.max(2,p.psuCount):p.psuCount;if(d.psus&&n<2&&hasDualPsu(d.kind))n=2;
+ return Array.from({length:n},(_,i)=>{const slot=i+1,h=d.hw?.psus?.find(x=>x.slot===slot),legacy=slot<=2&&d.psus?Boolean(d.psus[slot-1]):true;
+  const installed=h?h.installed:legacy,failed=Boolean(h?.failed);return {slot,installed,failed,ok:installed&&!failed,ratingW:p.psuW,...(h?.model?{model:h.model}:{})};});
+}
+/** Fan trays of this model with legacy d.pulledFan and d.hw.fans applied. */
+export function fanBays(d:Device):FanBay[]{
+ const n=d.kind==='patch'||d.kind==='ap'||d.kind==='phone'||d.kind==='workstation'?0:d.kind==='power'?0:fanTrayCount(d);
+ return Array.from({length:n},(_,i)=>{const slot=i+1,h=d.hw?.fans?.find(x=>x.slot===slot),installed=h?h.installed:d.pulledFan!==slot,failed=Boolean(h?.failed);return {slot,installed,failed,ok:installed&&!failed};});
+}
+const fanTrayCount=(d:Device)=>{const f=(panelSpec(d) as {fans?:number}).fans;return f??(d.kind==='switch'?3:d.kind==='server'?4:d.kind==='router'?4:2);};
+/** Legacy two-bay view (PSU 1 / PSU 2 working). */
+export const psuPair=(d:Device):[boolean,boolean]=>{if(!d.hw?.psus)return d.psus?[Boolean(d.psus[0]),Boolean(d.psus[1])]:[true,true];const b=psuBays(d);return [Boolean(b[0]?.ok),Boolean(b[1]?.ok)];};
+/** Powered only when switched on and at least one PSU is installed and healthy (gear without PSU bays needs only power). */
+export const deviceOnline=(d:Device):boolean=>{if(d.kind==='patch')return true;if(!d.power)return false;const b=psuBays(d);return !b.length||b.some(x=>x.ok);};
 
 export function portTransceiverLabel(d:Device,port:string,optic=portOptic(d,port)):string{
  const label=transceivers[optic].label,rates=physicalPortForSlot(d,port)?.opticalRates;
@@ -32,8 +51,9 @@ function offlineReason(b:Board,e:Endpoint):string{
  if(!d)return 'Disconnected endpoint (no carrier).';
  if(d.kind==='patch')return '';
  if(!d.power)return `${d.name} ${e.port} has no carrier (device powered off).`;
- if(!deviceOnline(d))return `${d.name} ${e.port} has no carrier (both PSU 1 and PSU 2 unseated).`;
+ if(!deviceOnline(d))return `${d.name} ${e.port} has no carrier (${psuBays(d).length>2?'no working PSU':'both PSU 1 and PSU 2 unseated'}).`;
  if(d.disabled.includes(e.port))return `${d.name} ${e.port} has no carrier (administratively down).`;
+ const mod=moduleOfPort(d,e.port);if(mod&&!moduleInstalled(d,mod))return `${d.name} ${e.port} has no carrier (module ${mod} removed).`;
  return '';
 }
 

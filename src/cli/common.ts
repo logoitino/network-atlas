@@ -20,6 +20,8 @@ export type NetExt=NetConfig&{
  stpVlan?:Record<string,number>;             // spanning-tree vlan N priority P
  portChannels?:Record<string,{description?:string;shutdown?:boolean}>; // interface port-channel N
  junosCommits?:{at:string;set:string[]}[];
+ clockSet?:string;
+ bannerLogin?:string;bannerExec?:string;
 };
 /** Per-interface fields the CLI writes beyond IfaceCfg (engine may adopt them). */
 export type IfExt={ospfArea?:number;ospfPid?:number;mtu?:number;aclIn?:string;aclOut?:string;nat?:'inside'|'outside'};

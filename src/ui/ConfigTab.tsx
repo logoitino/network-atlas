@@ -2,6 +2,7 @@ import {useEffect,useRef,useState} from 'react';
 import {ports,type Board,type Device,type PortProfile} from '../board';
 import {realPortName} from '../references';
 import {portProfile} from '../switching';
+import {ServicesForm} from './ServicesForm';
 import type {Acl,AclRule,DhcpPool,IfaceCfg,NetConfig,StaticRoute} from '../net/types';
 
 const IPV4=/^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}$/;
@@ -16,7 +17,7 @@ type Section={id:string;label:string;group:string};
 /** Packet Tracer-style Config tab: GUI forms that write the same config the CLI does, with the equivalent IOS commands echoed. */
 export function ConfigTab({board,device,onNet,onPatch,note,initialPort}:{board:Board;device:Device;onNet:(net:NetConfig,cmds:string[])=>void;onPatch:(delta:Partial<Device>,msg:string)=>void;note:(m:string)=>void;initialPort?:string}){
  const d=device,net=d.net??{},sw=d.kind==='switch',rl=isRouterLike(d)||d.kind==='switch';
- const sections:Section[]=[{id:'global',label:'Settings',group:'Global'},
+ const sections:Section[]=[{id:'global',label:'Settings',group:'Global'},...(d.kind!=='patch'&&(d.kind as string)!=='power'?[{id:'services',label:'Services & access',group:'Global'}]:[]),
   ...(rl?[{id:'static',label:'Static',group:'Routing'},{id:'ospf',label:'OSPF',group:'Routing'},{id:'dhcp',label:'DHCP pools',group:'Services'},{id:'acl',label:'Access lists',group:'Security'},{id:'nat',label:'NAT',group:'Security'}]:[]),
   ...(sw?[{id:'vlans',label:'VLAN database',group:'Switching'}]:[]),
   ...ports(d).map(p=>({id:'if:'+p,label:realPortName(d,p).replace(/^TenGigabitEthernet/,'Te').replace(/^TwentyFiveGigE/,'Twe').replace(/^HundredGigE/,'Hu').replace(/^GigabitEthernet/,'Gi').replace(/^Ethernet/,'Eth'),group:'Interface'})),
@@ -34,6 +35,7 @@ export function ConfigTab({board,device,onNet,onPatch,note,initialPort}:{board:B
   <nav className="cfg-nav" aria-label="Configuration sections">{sections.map(s=>{const h=s.group!==group?(group=s.group):'';return <div key={s.id}>{h&&<h5>{h}</h5>}<button aria-pressed={cur===s.id} onClick={()=>setSec(s.id)}>{s.label}</button></div>;})}</nav>
   <div className="cfg-pane">
    {cur==='global'&&<GlobalForm d={d} net={net} apply={apply} onPatch={onPatch} note={note}/>}
+   {cur==='services'&&<ServicesForm device={d} apply={apply} note={note}/>}
    {cur==='static'&&<StaticForm net={net} apply={apply} note={note}/>}
    {cur==='ospf'&&<OspfForm net={net} apply={apply} note={note}/>}
    {cur==='dhcp'&&<DhcpForm net={net} apply={apply} note={note}/>}

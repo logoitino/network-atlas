@@ -3,11 +3,14 @@
    score; a skill is "unlocked" once at least one exercise of every prerequisite skill is completed. */
 import type {ExerciseTask} from './types.ts';
 
-export type SkillId='cabling'|'optics'|'racking'|'switching'|'vlans'|'stp'|'etherchannel'|'routing'|'ospf'|'services'|'security'|'troubleshooting'|'traffic'|'datacenter'|'power';
+export type SkillId='hardware'|'management'|'services-l7'|'cabling'|'optics'|'racking'|'switching'|'vlans'|'stp'|'etherchannel'|'routing'|'ospf'|'services'|'security'|'troubleshooting'|'traffic'|'datacenter'|'power';
 export type Skill={label:string;description:string;prereqs:SkillId[];icon:string};
 
 /** Icons are 24×24 single-path SVG `d` strings (stroke or fill, currentColor). */
 export const SKILLS:Record<SkillId,Skill>={
+ hardware:{label:'Hardware',description:'Know a device\'s parts: power, PSUs, fans, ports and status LEDs.',prereqs:[],icon:'M3 6h18v8H3zM6 10h2M10 10h2M17 9.5a1 1 0 1 0 0 .01M6 17h12M9 14v3M15 14v3'},
+ management:{label:'Management',description:'First boot, management addresses and secure remote access.',prereqs:['hardware'],icon:'M4 5h16v11H4zM8 20h8M12 16v4M7 9l3 2-3 2M12 13h4'},
+ 'services-l7':{label:'Application services',description:'DNS, NTP, syslog, SNMP and web: the services users and operators rely on.',prereqs:['management'],icon:'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18'},
  cabling:{label:'Cabling',description:'Choose and plug the right copper or fiber cable; read link lights.',prereqs:[],icon:'M4 7h4v4H4zM16 13h4v4h-4zM8 9h3a2 2 0 0 1 2 2v2a2 2 0 0 0 2 2h1'},
  racking:{label:'Rack & stack',description:'Plan rack elevations, count U, mount gear without overlaps.',prereqs:[],icon:'M5 3h14v18H5zM5 8h14M5 13h14M5 18h14M8 5.5h2M8 10.5h2M8 15.5h2'},
  optics:{label:'Optics',description:'Pick DAC, SR or LR by distance and match optics and fiber at both ends.',prereqs:['cabling'],icon:'M3 12h6M15 12h6M9 9h6v6H9zM12 4v3M12 17v3'},
@@ -27,6 +30,14 @@ export const SKILLS:Record<SkillId,Skill>={
 export const SKILL_IDS=Object.keys(SKILLS) as SkillId[];
 
 export const EXERCISE_SKILLS:Record<string,SkillId[]>={
+ 'meet-your-switch':['hardware'],
+ 'first-boot':['management'],
+ 'mgmt-address':['management'],
+ 'secure-ssh':['management'],
+ 'name-things':['services-l7'],
+ 'time-and-logs':['services-l7','management'],
+ 'web-page':['services-l7'],
+ 'seven-layers':['services-l7','troubleshooting'],
  'rack-and-stack':['racking'],
  'cable-small-office':['cabling'],
  'optics-101':['optics','cabling'],
@@ -57,7 +68,10 @@ export const EXERCISE_SKILLS:Record<string,SkillId[]>={
  'dc-fboss-dark-optic':['datacenter','troubleshooting'],
 };
 
-const PATH:{stage:string;exercises:string[]}[]=[
+/** Exercises written but waiting on simulator features (kept in sync with PENDING in index.ts by a test). */
+export const PENDING_IDS=new Set<string>([]);
+const ALL_PATH:{stage:string;exercises:string[]}[]=[
+ {stage:'Zero to network',exercises:['meet-your-switch','first-boot','mgmt-address','secure-ssh','name-things','time-and-logs','web-page','seven-layers']},
  {stage:'Foundations',exercises:['rack-and-stack','cable-small-office','optics-101','patch-panel-cabling','switch-basics']},
  {stage:'Switching',exercises:['vlans-access','trunk-native','stp-root-portfast','etherchannel-lacp']},
  {stage:'Routing',exercises:['router-on-a-stick','l3-switch-svi','static-routes','ospf-single-area']},
@@ -66,6 +80,7 @@ const PATH:{stage:string;exercises:string[]}[]=[
  {stage:'Data center',exercises:['dc-rack-power','orv3-sled-install','dc-orv3-rack','dc-rsw-bringup','dc-ecmp-plane-failure','dc-fboss-dark-optic']},
 ];
 /** Ordered stages; every mapped exercise appears exactly once. */
+const PATH=ALL_PATH.map(s=>({stage:s.stage,exercises:s.exercises.filter(id=>!PENDING_IDS.has(id))})).filter(s=>s.exercises.length);
 export function learningPath():{stage:string;exercises:string[]}[]{return PATH.map(s=>({stage:s.stage,exercises:[...s.exercises]}));}
 const ORDER=PATH.flatMap(s=>s.exercises);
 
@@ -95,9 +110,9 @@ export function mastery(p:Progress):Record<SkillId,{level:SkillLevel;score:numbe
  return out;
 }
 
-/** A skill is unlocked once every prerequisite skill has at least one completed exercise. */
+/** A skill is unlocked once every prerequisite skill has at least one completed exercise (a prerequisite with no available exercise yet counts as met). */
 export function unlocked(p:Progress,m=mastery(p)):Record<SkillId,boolean>{
- return Object.fromEntries(SKILL_IDS.map(s=>[s,SKILLS[s].prereqs.every(q=>m[q].done>0)])) as Record<SkillId,boolean>;
+ return Object.fromEntries(SKILL_IDS.map(s=>[s,SKILLS[s].prereqs.every(q=>m[q].done>0||m[q].total===0)])) as Record<SkillId,boolean>;
 }
 const completed=(p:Progress,id:string)=>p.exercises[id]?.completedAt!==undefined;
 
@@ -116,7 +131,7 @@ export function recommend(p:Progress):{exercise:string;reason:string}[]{
   return {exercise:id,reason:started?`Finish what you started — ${SKILLS[s].label} is ${LEVEL_LABEL[m[s].level]}.`:m[s].level===0?`Start ${SKILLS[s].label}: ${SKILLS[s].description}`:`Builds your weakest unlocked skill: ${SKILLS[s].label} (${LEVEL_LABEL[m[s].level]}).`};});
  for(const id of open){
   if(out.length>=3)break;if(out.some(o=>o.exercise===id))continue;
-  const need=[...new Set(EXERCISE_SKILLS[id].flatMap(s=>SKILLS[s].prereqs).filter(q=>m[q].done===0))];
+  const need=[...new Set(EXERCISE_SKILLS[id].flatMap(s=>SKILLS[s].prereqs).filter(q=>m[q].done===0&&m[q].total>0))];
   out.push({exercise:id,reason:need.length?`Coming up — first complete a ${need.map(q=>SKILLS[q].label).join(' and ')} exercise.`:'Next on your learning path.'});
  }
  return out;

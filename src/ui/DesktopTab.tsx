@@ -2,17 +2,19 @@ import {useEffect,useRef,useState} from 'react';
 import type {Board,Device} from '../board';
 import type {NetConfig,NetRuntime,SimEvent} from '../net/types';
 import {okIp,okMask} from './ConfigTab';
+import {WebBrowser} from './WebBrowser';
 
 /** Packet Tracer-style Desktop tab for end devices: IP Configuration + Command Prompt / Terminal. */
 export function DesktopTab({board,device,rt,onNet,onBoard,run,onEvents}:{board:Board;device:Device;rt?:NetRuntime;onNet:(net:NetConfig,msg:string)=>void;onBoard:(b:Board,msg:string)=>void;run?:(line:string)=>{board:Board;output:string;events?:SimEvent[]};onEvents?:(e:SimEvent[],label:string)=>void}){
- const [app,setApp]=useState<'ip'|'cmd'>('ip');
+ const [app,setApp]=useState<'ip'|'cmd'|'web'>('ip');
  const linux=device.kind==='server';
  return <section className="desktop-tab" aria-label="Desktop">
   <div className="desk-apps" role="tablist">
    <button role="tab" aria-selected={app==='ip'} onClick={()=>setApp('ip')}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H4zM9 20h6M12 16v4" fill="none" stroke="currentColor" strokeWidth="1.7"/></svg>IP Configuration</button>
    <button role="tab" aria-selected={app==='cmd'} onClick={()=>setApp('cmd')}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4zM7 10l3 2-3 2M12 15h5" fill="none" stroke="currentColor" strokeWidth="1.7"/></svg>{linux?'Terminal':'Command Prompt'}</button>
+   <button role="tab" aria-selected={app==='web'} onClick={()=>setApp('web')}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18" fill="none" stroke="currentColor" strokeWidth="1.7"/></svg>Web Browser</button>
   </div>
-  {app==='ip'?<IpConfig board={board} device={device} rt={rt} onNet={onNet} onBoard={onBoard} onEvents={onEvents}/>:<Prompt device={device} run={run} onBoard={onBoard} onEvents={onEvents} linux={linux}/>}
+  {app==='web'&&rt?<WebBrowser board={board} device={device} rt={rt} onEvents={onEvents}/>:app==='ip'?<IpConfig board={board} device={device} rt={rt} onNet={onNet} onBoard={onBoard} onEvents={onEvents}/>:<Prompt device={device} run={run} onBoard={onBoard} onEvents={onEvents} linux={linux}/>}
  </section>;
 }
 
@@ -46,17 +48,20 @@ function IpConfig({board,device,rt,onNet,onBoard,onEvents}:{board:Board;device:D
  </div>;
 }
 
-function Prompt({device,run,onBoard,onEvents,linux}:{device:Device;run?:(line:string)=>{board:Board;output:string;events?:SimEvent[]};onBoard:(b:Board,msg:string)=>void;onEvents?:(e:SimEvent[],label:string)=>void;linux:boolean}){
- const ps=linux?`[root@${device.name.toLowerCase().replace(/\s+/g,'-')} ~]# `:'C:\\>';
+function Prompt({device,run,onBoard,onEvents,linux}:{device:Device;run?:(line:string)=>{board:Board;output:string;events?:SimEvent[];prompt?:string};onBoard:(b:Board,msg:string)=>void;onEvents?:(e:SimEvent[],label:string)=>void;linux:boolean}){
+ const ps0=linux?`[root@${device.name.toLowerCase().replace(/\s+/g,'-')} ~]# `:'C:\\>';
+ const [remotePs,setRemotePs]=useState<string|null>(null),ps=remotePs??ps0;
  const [log,setLog]=useState(linux?`Last login: lab console\n`:`Cisco Packet Tracer PC Command Line 1.0\n`),[cmd,setCmd]=useState(''),[hist,setHist]=useState<string[]>([]),[hi,setHi]=useState(-1);
  const out=useRef<HTMLPreElement>(null);useEffect(()=>{if(out.current)out.current.scrollTop=out.current.scrollHeight;},[log]);
  const exec=()=>{const line=cmd.trim();setCmd('');setHi(-1);if(!line){setLog(l=>l+ps+'\n');return;}setHist(h=>[line,...h].slice(0,30));
   if(line==='cls'||line==='clear'){setLog('');return;}
   const r=run?run(line):{board:undefined as unknown as Board,output:'Command prompt is starting…'};
-  setLog(l=>(l+ps+line+'\n'+r.output+(r.output.endsWith('\n')?'':'\n')).slice(-20000));
+  const masked=/^(Password|password)/.test(ps.trim())||ps.trim()===''?'':line;
+  setLog(l=>(l+ps+masked+'\n'+r.output+(r.output.endsWith('\n')?'':'\n')).slice(-20000));
+  {const np=r.prompt;setRemotePs(np===undefined||np===ps0.trim()||np===ps0?null:np===''?'Password: ':np.endsWith(' ')?np:np+' ');}
   if(r.board)onBoard(r.board,`${device.name}: ${line}`);if(r.events?.length)onEvents?.(r.events,`${device.name}: ${line}`);};
  return <div className={`term${linux?' linux':''}`}>
   <pre ref={out} role="log" aria-label="Command output">{log}</pre>
-  <form onSubmit={e=>{e.preventDefault();exec();}}><label htmlFor={`term-${device.id}`}>{ps}</label><input id={`term-${device.id}`} value={cmd} autoComplete="off" spellCheck={false} aria-label={linux?'Terminal input':'Command prompt input'} onChange={e=>setCmd(e.target.value)} onKeyDown={e=>{if(e.key==='ArrowUp'&&hist.length){e.preventDefault();const n=Math.min(hist.length-1,hi+1);setHi(n);setCmd(hist[n]);}else if(e.key==='ArrowDown'){e.preventDefault();const n=hi-1;setHi(n);setCmd(n>=0?hist[n]:'');}else if(e.key==='Escape')e.stopPropagation();}} placeholder={linux?'ip addr · ping -c 3 10.0.10.1 · traceroute …':'ipconfig · ping 10.0.10.1 · tracert …'}/></form>
+  <form onSubmit={e=>{e.preventDefault();exec();}}><label htmlFor={`term-${device.id}`}>{ps}</label><input id={`term-${device.id}`} value={cmd} autoComplete="off" spellCheck={false} type={/^Password/.test(ps)?'password':'text'} aria-label={linux?'Terminal input':'Command prompt input'} onChange={e=>setCmd(e.target.value)} onKeyDown={e=>{if(e.key==='ArrowUp'&&hist.length){e.preventDefault();const n=Math.min(hist.length-1,hi+1);setHi(n);setCmd(hist[n]);}else if(e.key==='ArrowDown'){e.preventDefault();const n=hi-1;setHi(n);setCmd(n>=0?hist[n]:'');}else if(e.key==='Escape')e.stopPropagation();}} placeholder={linux?'ip addr · ping -c 3 10.0.10.1 · traceroute …':'ipconfig · ping 10.0.10.1 · tracert …'}/></form>
  </div>;
 }

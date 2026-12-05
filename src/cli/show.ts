@@ -60,7 +60,7 @@ const IOS_CODES=`Codes: L - local, C - connected, S - static, R - RIP, M - mobil
        & - replicated local route overrides by connected`;
 export function showIpRoute(b:Board,d:Device,rt?:NetRuntime,filter?:(r:RouteEntry)=>boolean):string{
  if(d.kind==='switch'&&!extOf(d).ipRouting&&flavorOf(d)==='ios'){
-  const gw=extOf(d).host?.gateway;return gw?`Default gateway is ${gw}\n\nHost               Gateway           Last Use    Total Uses  Interface\nICMP redirect cache is empty`:'Default gateway is not set\n\nHost               Gateway           Last Use    Total Uses  Interface\nICMP redirect cache is empty';
+  const gw=extOf(d).defaultGateway??extOf(d).host?.gateway;return gw?`Default gateway is ${gw}\n\nHost               Gateway           Last Use    Total Uses  Interface\nICMP redirect cache is empty`:'Default gateway is not set\n\nHost               Gateway           Last Use    Total Uses  Interface\nICMP redirect cache is empty';
  }
  const rs=(rt?rt.routes(b,d.id):computeRoutes(b,d)).filter(r=>!filter||filter(r)).sort((x,y)=>ip2n(x.prefix)-ip2n(y.prefix)||mask2len(x.mask)-mask2len(y.mask));
  const nm=(i?:string)=>i?ifDisplay(d,i):'';

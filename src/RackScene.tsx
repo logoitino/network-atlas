@@ -257,7 +257,7 @@ export function RackScene({
  onInspect360,
  onPort,
  selectedPort=null,
- cableColorMode,labels=true,exerciseFocus=null,ghostCable=null,xray=false,
+ cableColorMode,labels=true,exerciseFocus=null,ghostCable=null,xray=false,onComponent,
 }:{
  board:Board;
  highlight?:string[];
@@ -279,9 +279,11 @@ export function RackScene({
  ghostCable?:GhostCable;
  /** Semi-transparent chassis covers to show seated optics and internals. */
  xray?:boolean;
+ /** Click on an anatomy part (LED, PSU, fan, console, button, module…) — deviceComponents() id. Port clicks still go to onPort. */
+ onComponent?:(device:string,componentId:string)=>void;
 }){
  const ref=useRef<HTMLDivElement>(null),presetRef=useRef<(p:'iso'|'front'|'left'|'right'|'rear'|'focus')=>void>(()=>{});
- const guideRef=useRef<Guide|null>(null),gp=useRef({cableColorMode,labels,exerciseFocus,ghostCable,xray});gp.current={cableColorMode,labels,exerciseFocus,ghostCable,xray};const prevBoard=useRef<Board|undefined>(undefined);
+ const guideRef=useRef<Guide|null>(null),gp=useRef({cableColorMode,labels,exerciseFocus,ghostCable,xray,onComponent});gp.current={cableColorMode,labels,exerciseFocus,ghostCable,xray,onComponent};const prevBoard=useRef<Board|undefined>(undefined);
  const [fallback,setFallback]=useState(false),[spin,setSpin]=useState(false),[panMode,setPanMode]=useState(false);
  const cbRef=useRef({onSelect,onHover,onDismissHover,onInspect360,onPort,selected,spin,panMode});
  cbRef.current={onSelect,onHover,onDismissHover,onInspect360,onPort,selected,spin,panMode};
@@ -505,6 +507,7 @@ export function RackScene({
     cam.near=Math.max(.03,dist/400);cam.far=Math.max(60,dist*8);cam.updateProjectionMatrix();controls.maxDistance=Math.max(40,dist*3);controls.minDistance=.3;
     if(!rackView.current){const dir=new T.Vector3(.55,.42,1).normalize(),right=new T.Vector3().crossVectors(dir.clone().negate(),new T.Vector3(0,1,0)).normalize(),tc=c.clone().addScaledVector(right,dist*Math.tan(T.MathUtils.degToRad(cam.fov)/2)*cam.aspect*.22);cam.position.copy(tc).addScaledVector(dir,dist*1.1);controls.target.copy(tc);controls.update();}}}
   const focusProbe=()=>guide.probe();(window as unknown as {__atlas3dFocus?:()=>unknown}).__atlas3dFocus=focusProbe;
+  const blinkers:T.Object3D[]=[];scene.traverse(o=>{if(o.userData?.blinkLed)blinkers.push(o);});
   const ordered=verifiedCurves(highlight,curves);
   const pulse=new T.Mesh(new T.SphereGeometry(.038,12,12),new T.MeshBasicMaterial({color:PULSE}));
   pulse.visible=ordered.length>0&&!reduced.matches;
@@ -515,16 +518,16 @@ export function RackScene({
   const unprobe=registerPortProbe('rack',appliances,cam,renderer.domElement,()=>pickables);
 
   const ray=new T.Raycaster();let down:[number,number]|null=null,portDown:PortRef|null=null;
-  const pick=(e:MouseEvent|PointerEvent):{device:string;port:PortRef|null}=>{
+  const pick=(e:MouseEvent|PointerEvent):{device:string;port:PortRef|null;component?:string}=>{
    const rect=renderer.domElement.getBoundingClientRect();
    ray.setFromCamera(new T.Vector2(((e.clientX-rect.left)/rect.width)*2-1,1-((e.clientY-rect.top)/rect.height)*2),cam);
    const hits=ray.intersectObjects(pickables,true);
-   const port=cbRef.current.onPort?portFromHits(hits):null;
+   const port=cbRef.current.onPort?portFromHits(hits):null,component=gp.current.onComponent?hits.find(h=>h.object.userData?.component)?.object.userData.component as string|undefined:undefined;
    for(const hit of hits){
     let cur:T.Object3D|null=hit.object;
-    while(cur){if(cur.userData?.deviceId)return {device:String(cur.userData.deviceId),port};cur=cur.parent;}
+    while(cur){if(cur.userData?.deviceId)return {device:String(cur.userData.deviceId),port,component};cur=cur.parent;}
    }
-   return {device:'',port};
+   return {device:'',port,component};
   };
   const hitDevice=(e:MouseEvent|PointerEvent)=>pick(e).device;
   const pDown=(e:PointerEvent)=>{down=[e.clientX,e.clientY];portDown=e.button===0?pick(e).port:null;};
@@ -541,8 +544,9 @@ export function RackScene({
   const pUp=(e:PointerEvent)=>{
    const pressed=portDown;portDown=null;
    if(!down||Math.hypot(e.clientX-down[0],e.clientY-down[1])>6)return;
-   const {device:hid,port}=pick(e);
+   const {device:hid,port,component}=pick(e);
    if(pressed&&port&&portKey(port)===portKey(pressed)){cbRef.current.onPort?.(port.device,port.port);return;}
+   if(hid&&component)gp.current.onComponent?.(hid,component);
    if(hid)cbRef.current.onSelect?.(hid);
    else cbRef.current.onDismissHover?.();
   };
@@ -573,6 +577,7 @@ export function RackScene({
     pulse.position.copy(ordered[seg].getPointAt(u));
    }
    overlay.tick(ts);guideRef.current?.tick(ts);
+   for(const o of blinkers)o.visible=reduced.matches||Math.floor(ts/250)%2===0;
    controls.update();
    renderer.render(scene,cam);perf.tick(ts);
    raf=requestAnimationFrame(draw);
@@ -616,7 +621,7 @@ export function NetworkScene({
  onInspect360,
  onPort,
  selectedPort=null,
- cableColorMode,labels=true,exerciseFocus=null,ghostCable=null,xray=false,
+ cableColorMode,labels=true,exerciseFocus=null,ghostCable=null,xray=false,onComponent,
 }:{
  board:Board;
  highlight:string[];
@@ -639,9 +644,11 @@ export function NetworkScene({
  ghostCable?:GhostCable;
  /** Semi-transparent chassis covers to show seated optics and internals. */
  xray?:boolean;
+ /** Click on an anatomy part (LED, PSU, fan, console, button, module…) — deviceComponents() id. Port clicks still go to onPort. */
+ onComponent?:(device:string,componentId:string)=>void;
 }){
  const ref=useRef<HTMLDivElement>(null),presetRef=useRef<(p:'iso'|'top'|'front'|'left'|'right'|'rear'|'focus')=>void>(()=>{});
- const guideRef=useRef<Guide|null>(null),gp=useRef({cableColorMode,labels,exerciseFocus,ghostCable,xray});gp.current={cableColorMode,labels,exerciseFocus,ghostCable,xray};
+ const guideRef=useRef<Guide|null>(null),gp=useRef({cableColorMode,labels,exerciseFocus,ghostCable,xray,onComponent});gp.current={cableColorMode,labels,exerciseFocus,ghostCable,xray,onComponent};
  const [fallback,setFallback]=useState(false),[spin,setSpin]=useState(false),[panMode,setPanMode]=useState(false);
  const cb=useRef({onSelect,onMove,onHover,onDismissHover,onInspect360,onPort,selected,spin,panMode});
  cb.current={onSelect,onMove,onHover,onDismissHover,onInspect360,onPort,selected,spin,panMode};
@@ -703,7 +710,7 @@ export function NetworkScene({
   pulse.visible=false;scene.add(pulse);
   let ordered:T.Curve<T.Vector3>[]=[],renderedBoard:Board|undefined,renderedHighlight:string[]|undefined;
   const overlay=portOverlay(appliances,reduced.matches);overlayRef.current=overlay;
-  const guide=createGuide({scene,cam,controls,appliances,centers,reduced:()=>reduced.matches,racked:()=>false,viewportH:()=>renderer.domElement.clientHeight||host.clientHeight,viewportW:()=>renderer.domElement.clientWidth||host.clientWidth});guideRef.current=guide;let renderedMode:CableColorMode|undefined,fitted=false;
+  const guide=createGuide({scene,cam,controls,appliances,centers,reduced:()=>reduced.matches,racked:()=>false,viewportH:()=>renderer.domElement.clientHeight||host.clientHeight,viewportW:()=>renderer.domElement.clientWidth||host.clientWidth});guideRef.current=guide;let renderedMode:CableColorMode|undefined,fitted=false;const blinkers:T.Object3D[]=[];
   const focusProbe=()=>guide.probe();(window as unknown as {__atlas3dFocus?:()=>unknown}).__atlas3dFocus=focusProbe;
   // Keep the canvas, pointer capture, camera and controls alive across selection and drag updates.
   syncContent.current=(next,lit,pick)=>{
@@ -743,6 +750,7 @@ export function NetworkScene({
      });
     }
     overlay.select(selPortRef.current);
+    blinkers.length=0;equipment.traverse(o=>{if(o.userData?.blinkLed)blinkers.push(o);});
    }
    for(const {id,selBox} of poses)selBox.visible=id===pick;
    if(renderedBoard===next&&renderedHighlight===lit&&renderedMode===gp.current.cableColorMode)return;
@@ -785,15 +793,15 @@ export function NetworkScene({
    const r=renderer.domElement.getBoundingClientRect();
    ray.setFromCamera(new T.Vector2(((e.clientX-r.left)/r.width)*2-1,1-((e.clientY-r.top)/r.height)*2),cam);
   };
-  const pick=(e:MouseEvent|PointerEvent):{device:string;port:PortRef|null}=>{
+  const pick=(e:MouseEvent|PointerEvent):{device:string;port:PortRef|null;component?:string}=>{
    setRay(e);
    const hits=ray.intersectObjects(nodes,true);
-   const port=cb.current.onPort?portFromHits(hits):null;
+   const port=cb.current.onPort?portFromHits(hits):null,component=gp.current.onComponent?hits.find(h=>h.object.userData?.component)?.object.userData.component as string|undefined:undefined;
    for(const h of hits){
     let cur:T.Object3D|null=h.object;
-    while(cur){if(cur.userData?.deviceId)return {device:String(cur.userData.deviceId),port};cur=cur.parent;}
+    while(cur){if(cur.userData?.deviceId)return {device:String(cur.userData.deviceId),port,component};cur=cur.parent;}
    }
-   return {device:'',port};
+   return {device:'',port,component};
   };
   const hitNode=(e:MouseEvent|PointerEvent)=>pick(e).device;
   const onDown=(e:PointerEvent)=>{
@@ -841,8 +849,9 @@ export function NetworkScene({
    if(drag){drag=null;controls.enabled=true;}
    const pressed=portDown;portDown=null;
    if(!wasDrag&&e.type==='pointerup'&&downPt&&Math.hypot(e.clientX-downPt[0],e.clientY-downPt[1])<=6){
-    const {device:hid,port}=pick(e);
+    const {device:hid,port,component}=pick(e);
     if(pressed&&port&&portKey(port)===portKey(pressed))cb.current.onPort?.(port.device,port.port);
+    else if(hid&&component)gp.current.onComponent?.(hid,component);
     else if(!hid)cb.current.onDismissHover?.();
    }
    downPt=null;
@@ -878,6 +887,7 @@ export function NetworkScene({
     pulse.position.copy(ordered[seg].getPointAt(u));
    }
    overlay.tick(ts);guideRef.current?.tick(ts);
+   for(const o of blinkers)o.visible=reduced.matches||Math.floor(ts/250)%2===0;
    controls.update();
    renderer.render(scene,cam);perf.tick(ts);
    raf=requestAnimationFrame(draw);

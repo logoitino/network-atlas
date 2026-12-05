@@ -1,30 +1,31 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {EXERCISES} from '../src/exercises/index.ts';
-import {SKILLS,SKILL_IDS,EXERCISE_SKILLS,mastery,recommend,learningPath,adaptiveHint,type Progress,type SkillId} from '../src/exercises/skills.ts';
+import {EXERCISES,PENDING_EXERCISES} from '../src/exercises/index.ts';
+import {SKILLS,SKILL_IDS,EXERCISE_SKILLS,PENDING_IDS,mastery,recommend,learningPath,adaptiveHint,type Progress,type SkillId} from '../src/exercises/skills.ts';
 
 const done=(ids:string[],extra:Partial<Progress['exercises'][string]>={}):Progress=>({exercises:Object.fromEntries(ids.map(id=>[id,{best:1,completedAt:1,hintsUsed:0,answersShown:0,timeS:60,...extra}]))});
 let seed=7;const rnd=()=>(seed=(seed*1103515245+12345)%2147483648)/2147483648;
 
 test('every exercise is mapped to 1–3 known skills, and every skill has an exercise',()=>{
- for(const e of EXERCISES){const s=EXERCISE_SKILLS[e.id];assert.ok(s&&s.length>=1&&s.length<=3,`${e.id} mapped`);for(const k of s)assert.ok(SKILL_IDS.includes(k),`${e.id}: ${k}`);}
- assert.deepEqual(Object.keys(EXERCISE_SKILLS).sort(),EXERCISES.map(e=>e.id).sort());
+ for(const e of [...EXERCISES,...PENDING_EXERCISES]){const s=EXERCISE_SKILLS[e.id];assert.ok(s&&s.length>=1&&s.length<=3,`${e.id} mapped`);for(const k of s)assert.ok(SKILL_IDS.includes(k),`${e.id}: ${k}`);}
+ assert.deepEqual(Object.keys(EXERCISE_SKILLS).sort(),[...EXERCISES,...PENDING_EXERCISES].map(e=>e.id).sort());
+ assert.deepEqual([...PENDING_IDS].sort(),PENDING_EXERCISES.map(e=>e.id).sort(),'skills PENDING_IDS must match index PENDING');
  for(const k of SKILL_IDS)assert.ok(Object.values(EXERCISE_SKILLS).some(v=>v.includes(k)),`skill ${k} has no exercise`);
 });
-test('every exercise has a short concept',()=>{for(const e of EXERCISES)assert.ok(e.concept&&e.concept.length>20&&e.concept.length<260,`${e.id} concept`);});
+test('every exercise has a short concept',()=>{for(const e of [...EXERCISES,...PENDING_EXERCISES])assert.ok(e.concept&&e.concept.length>20&&e.concept.length<260,`${e.id} concept`);});
 test('skills have labels, descriptions, icons and an acyclic prerequisite graph',()=>{
  for(const k of SKILL_IDS){const s=SKILLS[k];assert.ok(s.label&&s.description&&/^M[\d.\s\-MLHVCSQTAZmlhvcsqtaz,]+$/.test(s.icon),k);for(const q of s.prereqs)assert.ok(SKILL_IDS.includes(q));}
  const state=new Map<SkillId,number>();const visit=(k:SkillId)=>{if(state.get(k)===1)assert.fail(`prereq cycle through ${k}`);if(state.get(k)===2)return;state.set(k,1);SKILLS[k].prereqs.forEach(visit);state.set(k,2);};SKILL_IDS.forEach(visit);
 });
 test('learning path covers every exercise exactly once, in catalog order',()=>{
  const path=learningPath(),ids=path.flatMap(s=>s.exercises);
- assert.deepEqual(path.map(s=>s.stage),['Foundations','Switching','Routing','Services & security','Troubleshooting','Data center']);
+ assert.deepEqual(path.map(s=>s.stage),['Zero to network','Foundations','Switching','Routing','Services & security','Troubleshooting','Data center']);
  assert.equal(new Set(ids).size,ids.length);assert.deepEqual([...ids].sort(),EXERCISES.map(e=>e.id).sort());
  assert.deepEqual(EXERCISES.map(e=>e.id),ids);
 });
 test('fresh learner: everything is new and recommendations start with Foundations',()=>{
  const m=mastery({exercises:{}});for(const k of SKILL_IDS)assert.equal(m[k].level,0);
- const r=recommend({exercises:{}});assert.equal(r.length,3);for(const x of r)assert.ok(learningPath()[0].exercises.includes(x.exercise),x.exercise);
+ const r=recommend({exercises:{}});assert.equal(r.length,3);for(const x of r)assert.ok([...learningPath()[0].exercises,...learningPath()[1].exercises].includes(x.exercise),x.exercise);
 });
 test('following recommendations completes every exercise (no prerequisite deadlock) and never re-suggests completed work early',()=>{
  const p:Progress={exercises:{}};

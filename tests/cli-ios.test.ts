@@ -267,3 +267,57 @@ test('v23 coaching: % Tip lines, tips toggle, explainCommand, nextCommands',asyn
  const ni=nextCommands(b,'sw',{mode:'if',port:'Cu1'});assert.ok(ni.some(x=>x.cmd==='switchport mode access'));assert.ok(ni.some(x=>/show interfaces status/.test(x.cmd)));
  assert.ok(nextCommands(b,'sw',{mode:'user',port:''}).some(x=>x.cmd==='enable'));
 });
+
+test('v24: boot log, initial configuration dialog, services config + shows, ssh/telnet sessions, host nslookup/curl',async()=>{
+ const m=await import('../src/manage.ts');
+ const fresh={...make('switch',0),id:'sw',name:'Ethernet switch 1'};const b0={...blank(),devices:[fresh]};
+ assert.match(m.bootLog(fresh).join('\n'),/Booting Cisco IOS-XE[\s\S]*%LINK-3-UPDOWN[\s\S]*System Configuration Dialog/);
+ assert.match(m.bootLog({...make('switch',1),reference:'qfx5120-48y' as const}).join('\n'),/Amnesiac \(ttyu0\)/);
+ assert.match(m.bootLog({...make('switch',1),reference:'nexus-93180yc-fx3' as const}).join('\n'),/Abort Power On Auto Provisioning/);
+ assert.match(m.bootLog({...make('switch',1),modelKey:'minipack2' as never}).join('\n'),/Started wedge_agent/);
+ assert.match(m.consoleBanner(fresh),/initial configuration dialog\? \[yes\/no\]/);
+ let s=m.consoleStartCli(fresh);assert.equal(m.cliPrompt(fresh,s),'');
+ let b:Board=b0,out='';for(const l of ['yes','yes','CORE1','class9','cisco1','vtypw','yes','Vlan1x','GigabitEthernet1/0/1','10.0.0.2','','2']){const r=m.runLiveCli(b,'sw',s,l);b=r.board;s=r.session;out+=r.output;}
+ assert.match(out,/Invalid interface name[\s\S]*\[2\] Save this configuration to nvram and exit/);
+ const d1=b.devices[0];assert.equal(d1.name,'CORE1');assert.equal(d1.net!.setupDone,true);assert.equal(d1.net!.enableSecret,'class9');assert.equal(d1.net!.svis!['1'].ip,'10.0.0.2');assert.equal(s.mode,'user');
+ let r0=m.runLiveCli(b0,'sw',m.consoleStartCli(fresh),'no');assert.match(r0.output,/Press RETURN to get started!/);assert.equal(r0.session.mode,'user');assert.equal(r0.board.devices[0].net!.setupDone,true);
+ // services
+ const lb=lab();
+ let r=run(lb,'r1',['conf t','hostname R1','ip domain-name lab.local','crypto key generate rsa','2048','ip ssh version 2','username admin privilege 15 secret Cisco123','line vty 0 4','transport input ssh','login local','exit','ip name-server 10.0.20.12','ip host web 10.0.20.12','ip dns server','ip http server','ntp master 3','snmp-server community public RO','logging host 10.0.20.12','logging trap warnings','clock timezone MST -7','service password-encryption','end']);
+ const n=r.d.net!;assert.equal(n.rsaKeyBits,2048);assert.deepEqual(n.services!.ssh,{enabled:true,version:2});assert.deepEqual(n.users,[{name:'admin',privilege:15,secret:'Cisco123'}]);
+ assert.deepEqual(n.vty,{transport:['ssh'],login:'local'});assert.deepEqual(n.services!.ntp,{master:true,stratum:3});assert.deepEqual(n.services!.snmp!.communities,[{name:'public',mode:'ro'}]);
+ assert.match(r.out,/How many bits in the modulus \[512\]: [\s\S]*%SSH-5-ENABLED/);
+ const rc=runLiveCli(r.b,'r1',initialCli,'show run').output;for(const w of ['ip domain name lab.local','ip host web 10.0.20.12','ip name-server 10.0.20.12','username admin privilege 15 secret 9','ip ssh version 2','ntp master 3','snmp-server community public RO','logging host 10.0.20.12','logging trap warnings','clock timezone MST -7 0',' login local\n transport input ssh'])assert.ok(rc.includes(w),w);
+ assert.match(runLiveCli(r.b,'r1',initialCli,'show ip ssh').output,/SSH Enabled - version 2\.0/);
+ assert.match(runLiveCli(r.b,'r1',initialCli,'show ntp status').output,/Clock is synchronized, stratum 3/);
+ assert.match(runLiveCli(r.b,'r1',initialCli,'show hosts').output,/web\s+None\s+\(perm, OK\)\s+0\s+IP\s+10\.0\.20\.12/);
+ assert.match(run(lb,'r1',['conf t','crypto key generate rsa modulus 1024']).out,/Please define a domain-name first|hostname other than/);
+ // remote sessions: sw1 → r1 over ssh (stub runtime: reachable)
+ let rb=r.b;rb={...rb,devices:rb.devices.map(x=>x.id==='r1'?{...x,net:{...x.net,ifaces:{...x.net!.ifaces,Cu1:{ip:'10.0.0.1',mask:'255.255.255.0'}}}}:x)};
+ const rt=stubRt();let ss:CliSession=initialCli;
+ let x=runLiveCli(rb,'sw',ss,'ssh -l admin 10.0.0.1',rt);ss=x.session;assert.equal(x.output.trim(),'Password:');assert.equal(m.cliPrompt(rb.devices[0],ss),'');
+ x=runLiveCli(rb,'sw',ss,'wrong',rt);ss=x.session;assert.match(x.output,/% Authentication failed/);
+ x=runLiveCli(rb,'sw',ss,'Cisco123',rt);ss=x.session;assert.equal(m.cliPrompt(rb.devices[0],ss),'R1#');
+ x=runLiveCli(rb,'sw',ss,'show running-config | include hostname',rt);assert.equal(x.output,'hostname R1');
+ x=runLiveCli(rb,'sw',ss,'exit',rt);ss=x.session;assert.match(x.output,/\[Connection to R1 closed by foreign host\]/);assert.equal(m.cliPrompt(rb.devices[0],ss),'SW1#');
+ assert.match(runLiveCli(rb,'sw',initialCli,'telnet 10.0.0.1',rt).output,/% Connection refused by remote host/);
+ // host: ssh via stateful host session, nslookup, curl
+ const hs=m.runHostSession(rb,rt,'srv',{},'ssh admin@10.0.0.1');assert.match(hs.output,/admin@10\.0\.0\.1's password: /);
+ const hs2=m.runHostSession(rb,rt,'srv',hs.session,'Cisco123');assert.equal(hs2.prompt,'R1#');
+ let hb=runHostCommand(rb,rt,'ws','netsh interface ip set address "Ethernet" static 10.0.10.11 255.255.255.0 10.0.10.1').board;
+ hb={...hb,devices:hb.devices.map(z=>z.id==='ws'?{...z,net:{...z.net,host:{...z.net!.host!,dns:'10.0.20.12'}}}:z.id==='srv'?{...z,net:{...z.net,host:{mode:'static',ip:'10.0.20.12',mask:'255.255.255.0'},services:{dns:{enabled:true,records:[{name:'web.lab',type:'A',value:'10.0.20.12'}]},http:{enabled:true,title:'Intranet'}}}}:z)};
+ assert.match(runHostCommand(hb,rt,'ws','nslookup web.lab').output,/Non-authoritative answer:\nName:    web\.lab\nAddress:  10\.0\.20\.12/);
+ assert.match(runHostCommand(hb,rt,'ws','nslookup nope.lab').output,/can't find nope\.lab: Non-existent domain/);
+ assert.match(runHostCommand(hb,rt,'ws','curl http://web.lab/').output,/<title>Intranet<\/title>/);
+ assert.match(runHostCommand(hb,rt,'ws','curl https://web.lab/').output,/curl: \(7\) Failed to connect/);
+});
+
+test('ip default-gateway on an L2 switch: config, running-config, show ip route / redirects, coaching',async()=>{
+ const r=run(lab(),'sw',['conf t','ip default-gateway 10.0.10.1','int vlan 10','ip address 10.0.10.2 255.255.255.0','end']);
+ assert.equal(r.d.net!.defaultGateway,'10.0.10.1');
+ assert.match(runLiveCli(r.b,'sw',initialCli,'show running-config | include default-gateway').output,/^ip default-gateway 10\.0\.10\.1$/);
+ assert.match(runLiveCli(r.b,'sw',initialCli,'show ip route').output,/^Default gateway is 10\.0\.10\.1/);
+ assert.match(runLiveCli(r.b,'sw',initialCli,'show ip redirects').output,/Default gateway is 10\.0\.10\.1\n\nHost\s+Gateway/);
+ const z=run(r.b,'sw',['conf t','no ip default-gateway','end']);assert.equal(z.d.net!.defaultGateway,undefined);
+ const {explainCommand}=await import('../src/manage.ts');assert.ok(explainCommand(r.d,'ip default-gateway 10.0.10.1').length>20);
+});

@@ -67,6 +67,7 @@ function windows(b:Board,rt:NetRuntime,d:Device,raw:string,out:(o:string,b?:Boar
  if((m=raw.match(/^netsh\s+interface\s+ip(?:v4)?\s+set\s+address\s+(?:name=)?"?([^"]+?)"?\s+(?:source=)?dhcp\s*$/i)))return out(extOf(d).host?.mode==='dhcp'?'DHCP is already enabled on this interface.':'',setHost(b,d,{mode:'dhcp'}));
  if((m=raw.match(/^netsh\s+interface\s+ip(?:v4)?\s+set\s+dns(?:servers)?\s+(?:name=)?"?([^"]+?)"?\s+(?:source=)?static\s+(\S+)/i))){if(!isIp(m[2]))return out('The parameter is incorrect.');const h=extOf(d).host??{mode:'dhcp' as const};return out('',setHost(b,d,{...h,dns:m[2]}));}
  if(/^netsh\s+interface\s+ip(?:v4)?\s+show\s+(config|addresses)/i.test(raw)){const a=addr(b,d,rt);return out(['','Configuration for interface "Ethernet"',`    DHCP enabled:                         ${a.mode==='static'?'No':'Yes'}`,...(a.ip?[`    IP Address:                           ${a.ip}`,`    Subnet Prefix:                        ${netOf(a.ip,a.mask??'255.255.255.0')}/${mask2len(a.mask??'255.255.255.0')} (mask ${a.mask})`]:[]),...(a.gateway?[`    Default Gateway:                      ${a.gateway}`,'    Gateway Metric:                       0']:[]),'    InterfaceMetric:                      25',`    ${a.mode==='static'?'Statically Configured DNS Servers:':'DNS servers configured through DHCP:'}    ${a.dns??'None'}`,'    Register with which suffix:           Primary only'].join('\n'));}
+ if(low==='w32tm /query /status'){const ntp=b.devices.find(x=>x.net?.services?.ntp?.master);return out(`Leap Indicator: 0(no warning)\nStratum: ${ntp?(ntp.net!.services!.ntp!.stratum??8)+1:0} (${ntp?'secondary reference - syncd by (S)NTP':'unspecified'})\nPrecision: -23 (119.209ns per tick)\nLast Successful Sync Time: ${ntp?new Date().toLocaleString():'unspecified'}\nSource: ${ntp?ntpAddr(ntp):'Local CMOS Clock'}\nPoll Interval: 10 (1024s)`);}
  if(low==='ipconfig /flushdns')return out('\nWindows IP Configuration\n\nSuccessfully flushed the DNS Resolver Cache.');
  if((m=raw.match(/^ping(?:\s+-n\s+(\d+))?\s+(\S+)(?:\s+-n\s+(\d+))?$/i))){const n=Math.min(100,Number(m[1]??m[3]??4)),t=m[2],ip=resolveT(b,rt,t);
   if(!ip)return out(`Ping request could not find host ${t}. Please check the name and try again.`);
@@ -78,8 +79,11 @@ function windows(b:Board,rt:NetRuntime,d:Device,raw:string,out:(o:string,b?:Boar
   return out(['',`Tracing route to ${isIp(m[1])?ip:`${m[1]} [${ip}]`}`,'over a maximum of 30 hops:','',...hops.map((h,i)=>`  ${String(i+1).padStart(2)}    ${h?'<1 ms    <1 ms    <1 ms':'*        *        *   '}  ${h??'Request timed out.'}`),'','Trace complete.'].join('\n'),b,r.events);}
  if(low==='arp -a'||low==='arp -g'){const a=rt.arp(b,d.id),me=addr(b,d,rt).ip;if(!a.length)return out('No ARP Entries Found.');return out(['',`Interface: ${me??'0.0.0.0'} --- 0xc`,'  Internet Address      Physical Address      Type',...a.map(e=>`  ${e.ip.padEnd(21)} ${winMac(e.mac).toLowerCase().padEnd(21)} ${e.type==='static'?'static':'dynamic'}`)].join('\n'));}
  if(low==='arp -d'||low==='arp -d *'){rt.clearArp(d.id);return out('');}
- if((m=raw.match(/^nslookup\s+(\S+)$/i))){const dns=addr(b,d,rt).dns;if(!dns)return out(`*** Default servers are not available\nServer:  UnKnown\nAddress:  127.0.0.1\n\n*** UnKnown can't find ${m[1]}: No response from server`);const ip=rt.resolve(b,m[1]);
-  return out(ip?`Server:  UnKnown\nAddress:  ${dns}\n\nNon-authoritative answer:\nName:    ${m[1]}\nAddress:  ${ip}`:`Server:  UnKnown\nAddress:  ${dns}\n\n*** UnKnown can't find ${m[1]}: Non-existent domain`);}
+ if((m=raw.match(/^nslookup\s+(\S+)(?:\s+(\S+))?$/i))){const r=dnsLookup(b,rt,d,m[1],m[2]);if(!r.server)return out(`DNS request timed out.\n    timeout was 2 seconds.\nServer:  UnKnown\nAddress:  ${m[2]??'0.0.0.0'}\n\n*** Request to UnKnown timed-out`);
+  return out(r.ip?`Server:  UnKnown\nAddress:  ${r.server}\n\n${r.authoritative?'':'Non-authoritative answer:\n'}Name:    ${r.fqdn}\nAddress:  ${r.ip}`:`Server:  UnKnown\nAddress:  ${r.server}\n\n*** UnKnown can't find ${m[1]}: Non-existent domain`);}
+ if((m=raw.match(/^(?:curl(?:\.exe)?|invoke-webrequest(?:\s+-uri)?|iwr)\s+(?:-[a-zA-Z]+\s+)*(\S+)$/i))){const w=web(b,rt,d,m[1]);const ps=/^(invoke|iwr)/i.test(raw);
+  if(!w.ok)return out(ps?`Invoke-WebRequest : Unable to connect to the remote server\nAt line:1 char:1\n+ ${raw}\n+ ~~~~~~~~~~~~~~~~~~~~~~~~~\n    + CategoryInfo          : InvalidOperation: (System.Net.HttpWebRequest:HttpWebRequest) [Invoke-WebRequest], WebException`:`curl: (${w.code}) ${w.err}`);
+  return out(ps?`\nStatusCode        : 200\nStatusDescription : OK\nContent           : ${w.body.slice(0,60)}...\nRawContentLength  : ${w.body.length}\n`:w.body);}
  if(low==='hostname')return out(hostLabel(d));
  if(low==='getmac'||low==='getmac /v')return out(['','Physical Address    Transport Name','=================== ==========================================================',`${winMac(mac)}   ${up?`\\Device\\Tcpip_{${mac.replace(/:/g,'').toUpperCase()}-7C1D-4B8E-9F0A-2D6E5B3C1A90}`:'Media disconnected'}`].join('\n'));
  if(low==='netstat -r'||low==='route print'){const a=addr(b,d,rt);const L=['===========================================================================','Interface List',` 12...${mac.replace(/:/g,' ')} ......Intel(R) Ethernet Connection (17) I219-LM`,'  1...........................Software Loopback Interface 1','===========================================================================','','IPv4 Route Table','===========================================================================','Active Routes:','Network Destination        Netmask          Gateway       Interface  Metric'];
@@ -127,6 +131,12 @@ function linux(b:Board,rt:NetRuntime,d:Device,raw:string,out:(o:string,b?:Board,
  if((m=low.match(/^dhclient(?: -v)?(?: (\S+))?$/))){const r=rt.dhcpRenew(b,d.id);const a=addr(r.board,d,rt);const nm=m[1]??ifName(d,p0);
   if(!low.includes('-v'))return out(r.result.ok?'':`dhclient: No DHCPOFFERS received.`,r.board,r.result.events);
   return out([`Internet Systems Consortium DHCP Client 4.4.3`,`Listening on LPF/${nm}/${fmtMac(macFor(d.id,p0))}`,`DHCPDISCOVER on ${nm} to 255.255.255.255 port 67 interval 3`,...(r.result.ok&&a.ip?[`DHCPOFFER of ${a.ip} from ${extOf(at(r.board,d.id)!).lease?.server??a.gateway}`,`DHCPREQUEST for ${a.ip} on ${nm} to 255.255.255.255 port 67`,`DHCPACK of ${a.ip} from ${extOf(at(r.board,d.id)!).lease?.server??a.gateway}`,`bound to ${a.ip} -- renewal in 43185 seconds.`]:['No DHCPOFFERS received.'])].join('\n'),r.board,r.result.events);}
+ if((m=low.match(/^(?:nslookup|host)\s+(\S+)(?:\s+(\S+))?$/))){const r=dnsLookup(b,rt,d,m[1],m[2]);if(!r.server)return out(';; connection timed out; no servers could be reached');
+  if(low.startsWith('host '))return out(r.ip?`${r.fqdn} has address ${r.ip}`:`Host ${m[1]} not found: 3(NXDOMAIN)`);
+  return out(r.ip?`Server:\t\t${r.server}\nAddress:\t${r.server}#53\n\n${r.authoritative?'':'Non-authoritative answer:\n'}Name:\t${r.fqdn}\nAddress: ${r.ip}\n`:`Server:\t\t${r.server}\nAddress:\t${r.server}#53\n\n** server can't find ${m[1]}: NXDOMAIN\n`);}
+ if((m=low.match(/^dig\s+(?:\+short\s+)?(\S+)(?:\s+\+short)?$/))){const r=dnsLookup(b,rt,d,m[1]);if(low.includes('+short'))return out(r.ip??'');return out(`; <<>> DiG 9.16.23 <<>> ${m[1]}\n;; ->>HEADER<<- opcode: QUERY, status: ${r.ip?'NOERROR':'NXDOMAIN'}, id: ${(m[1].length*7919)%65535}\n;; QUESTION SECTION:\n;${m[1]}.\t\t\tIN\tA\n${r.ip?`\n;; ANSWER SECTION:\n${m[1]}.\t\t300\tIN\tA\t${r.ip}\n`:''}\n;; SERVER: ${r.server??'0.0.0.0'}#53(${r.server??'0.0.0.0'})`);}
+ if((m=raw.match(/^curl\s+(?:-[a-zA-Z]+\s+)*(\S+)$/))){const w=web(b,rt,d,m[1]);return out(w.ok?w.body:`curl: (${w.code}) ${w.err}`);}
+ if(/^(ntpdate -q|chronyc sources)/.test(low)){const ntp=b.devices.find(x=>x.net?.services?.ntp?.master);return out(ntp?`server ${ntpAddr(ntp)}, stratum ${ntp.net!.services!.ntp!.stratum??8}, offset -0.000213, delay 0.02563\n${new Date().toUTCString()} ntpdate: adjust time server ${ntpAddr(ntp)} offset -0.000213 sec`:'ntpdate: no server suitable for synchronization found');}
  if(low==='cat /etc/resolv.conf'){const a=addr(b,d,rt);return out(`# Generated by NetworkManager\n${extOf(d).domain?`search ${extOf(d).domain}\n`:''}${a.dns?`nameserver ${a.dns}`:''}`);}
  if(low==='cat /etc/hostname')return out(hostLabel(d).toLowerCase());
  if(low==='uname -a')return out(`Linux ${hostLabel(d).toLowerCase()} 5.14.0-427.el9.x86_64 #1 SMP PREEMPT_DYNAMIC x86_64 GNU/Linux`);
@@ -153,4 +163,37 @@ function setHost(b:Board,d:Device,h:{mode:'static'|'dhcp';ip?:string;mask?:strin
  const n={...structuredClone(d.net??{}),host:Object.fromEntries(Object.entries(h).filter(([,v])=>v!==undefined)) as typeof h} as NonNullable<Device['net']>&{apipa?:boolean};
  if(h.mode==='static'){delete n.lease;delete n.apipa;}
  return {...b,devices:b.devices.map(x=>x.id===d.id?{...x,net:n}:x)};
+}
+
+const ipsOf=(x:Device)=>{const n=x.net;if(!n)return [];return [n.host?.ip,n.lease?.ip,...Object.values(n.svis??{}).map(v=>v.ip),...Object.values(n.loopbacks??{}).map(v=>v.ip),...Object.values(n.ifaces??{}).map(v=>v.ip)].filter((v):v is string=>Boolean(v));};
+const ntpAddr=(x:Device)=>ipsOf(x)[0]??'0.0.0.0';
+/** Resolve a name via the host's DNS server: records on a device running a DNS service (ip dns server / server DNS), else the engine's resolver. */
+function dnsLookup(b:Board,rt:NetRuntime,d:Device,name:string,server?:string):{server?:string;ip?:string;fqdn:string;authoritative:boolean}{
+ const a=addr(b,d,rt);const srv=server??a.dns;if(!srv)return {fqdn:name,authoritative:false};
+ if(isIp(name))return {server:srv,ip:name,fqdn:name,authoritative:false};
+ const req=(rt as unknown as {request?:(b:Board,from:string,q:{proto:string;target:string;name?:string})=>{ok:boolean;answer?:string;reason?:string}}).request;
+ if(req){try{const r=req(b,d.id,{proto:'dns',target:srv,name});if(r){if(r.ok===false&&/timeout|unreach/i.test(r.reason??''))return {fqdn:name,authoritative:false};return {server:srv,ip:r.answer,fqdn:name,authoritative:false};}}catch{/* optional */}}
+ const owner=b.devices.find(x=>ipsOf(x).includes(srv));
+ if(!owner)return {fqdn:name,authoritative:false};
+ try{if(!rt.ping(b,d.id,srv,{count:1}).ok)return {fqdn:name,authoritative:false};}catch{/* ignore */}
+ const recs=owner.net?.services?.dns?.records??[];const want=name.toLowerCase();
+ let rec=recs.find(r=>r.name.toLowerCase()===want||r.name.toLowerCase()===`${want}.${(owner.net?.domain??'').toLowerCase()}`);
+ for(let i=0;rec?.type==='CNAME'&&i<4;i++)rec=recs.find(r=>r.name.toLowerCase()===rec!.value.toLowerCase());
+ const dnsOn=owner.net?.services?.dns?.enabled??(owner.kind==='server');
+ if(!dnsOn)return {fqdn:name,authoritative:false};
+ return {server:srv,ip:rec?.value??(recs.length?undefined:rt.resolve(b,name)),fqdn:rec?.name??name,authoritative:false};
+}
+/** HTTP(S) GET from a host: resolves the name, checks reachability and that the target runs the web service. */
+function web(b:Board,rt:NetRuntime,d:Device,url:string):{ok:true;body:string}|{ok:false;code:number;err:string}{
+ const m=url.match(/^(?:(https?):\/\/)?([^/:]+)(?::(\d+))?(\/.*)?$/i);if(!m)return {ok:false,code:3,err:'URL using bad/illegal format or missing URL'};
+ const https=(m[1]??'http').toLowerCase()==='https',host=m[2];const port=Number(m[3]??(https?443:80));
+ const ip=isIp(host)?host:dnsLookup(b,rt,d,host).ip;if(!ip)return {ok:false,code:6,err:`Could not resolve host: ${host}`};
+ const req=(rt as unknown as {request?:(b:Board,from:string,q:{proto:string;target:string;port:number;path?:string})=>{ok:boolean;body?:string;reason?:string}}).request;
+ if(req){try{const r=req(b,d.id,{proto:https?'https':'http',target:ip,port,path:m[4]??'/'});if(r){if(r.ok)return {ok:true,body:r.body??'<html><body>OK</body></html>'};return {ok:false,code:/refused/i.test(r.reason??'')?7:28,err:/refused/i.test(r.reason??'')?`Failed to connect to ${host} port ${port}: Connection refused`:`Failed to connect to ${host} port ${port} after 21000 ms: Timed out`};}}catch{/* optional */}}
+ try{if(!rt.ping(b,d.id,ip,{count:1}).ok)return {ok:false,code:28,err:`Failed to connect to ${host} port ${port} after 21000 ms: Timed out`};}catch{/* ignore */}
+ const t=b.devices.find(x=>ipsOf(x).includes(ip));const h=t?.net?.services?.http;
+ const on=t&&(h?(https?h.https:h.enabled):t.kind==='server'&&!https);
+ if(!on)return {ok:false,code:7,err:`Failed to connect to ${host} port ${port}: Connection refused`};
+ const title=h?.title??`${t!.name} web server`;
+ return {ok:true,body:`<!DOCTYPE html>\n<html>\n<head><title>${title}</title></head>\n<body>\n<h1>${title}</h1>\n<p>Served by ${t!.name} (${ip}) over ${https?'HTTPS':'HTTP'}.</p>\n</body>\n</html>`};
 }

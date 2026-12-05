@@ -2,6 +2,14 @@
 import type {Exercise} from './types.ts';
 import type {ExerciseModule,UiSolver} from './kit.ts';
 import {learningPath} from './skills.ts';
+import meetYourSwitch from './meet-your-switch.ts';
+import firstBoot from './first-boot.ts';
+import mgmtAddress from './mgmt-address.ts';
+import secureSsh from './secure-ssh.ts';
+import nameThings from './name-things.ts';
+import timeAndLogs from './time-and-logs.ts';
+import webPage from './web-page.ts';
+import sevenLayers from './seven-layers.ts';
 import cableSmallOffice from './cable-small-office.ts';
 import rackAndStack from './rack-and-stack.ts';
 import patchPanelCabling from './patch-panel-cabling.ts';
@@ -31,7 +39,7 @@ import aclExtended from './acl-extended.ts';
 import natPat from './nat-pat.ts';
 import portSecurity from './port-security.ts';
 
-const MODULES:ExerciseModule[]=[rackAndStack,cableSmallOffice,optics101,patchPanelCabling,switchBasics,vlansAccess,trunkNative,stpRootPortfast,etherchannelLacp,routerOnAStick,l3SwitchSvi,dhcpRelay,staticRoutes,natPat,ospfSingleArea,aclExtended,portSecurity,tsTrunkVlans,tsHostGateway,tsFiberDown,trafficBottleneck,trafficVoice,dcRackPower,orv3SledInstall,dcOrv3Rack,dcRswBringup,dcEcmpPlaneFailure,dcFbossDarkOptic];
+const MODULES:ExerciseModule[]=[meetYourSwitch,firstBoot,mgmtAddress,secureSsh,nameThings,timeAndLogs,webPage,sevenLayers,rackAndStack,cableSmallOffice,optics101,patchPanelCabling,switchBasics,vlansAccess,trunkNative,stpRootPortfast,etherchannelLacp,routerOnAStick,l3SwitchSvi,dhcpRelay,staticRoutes,natPat,ospfSingleArea,aclExtended,portSecurity,tsTrunkVlans,tsHostGateway,tsFiberDown,trafficBottleneck,trafficVoice,dcRackPower,orv3SledInstall,dcOrv3Rack,dcRswBringup,dcEcmpPlaneFailure,dcFbossDarkOptic];
 /** Written but waiting on simulator features (see each file's `requires` comment); not shown in the catalog. */
 const PENDING:ExerciseModule[]=[];
 const PATH_ORDER=learningPath().flatMap(s=>s.exercises);

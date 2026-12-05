@@ -7,7 +7,7 @@ import {powerProfile} from './power.ts';
 export type JackType='rj45'|'sfp'|'qsfp'|'lc'|'usb'|'blank';
 export type Conn='RJ45'|'SFP'|'SFP+'|'SFP28'|'QSFP'|'QSFP28'|'QSFP56'|'QSFP-DD'|'LC'|'USB'|'management';
 export type Jack={x:number;y:number;w:number;h:number;type:JackType;conn:Conn;label:string;slot?:string;simulated?:boolean};
-export type Extra={kind:'psu'|'module'|'vent'|'screen'|'led'|'text';x:number;y:number;w:number;h:number;fill?:string;text?:string};
+export type Extra={kind:'psu'|'module'|'vent'|'screen'|'led'|'text'|'button'|'ground';x:number;y:number;w:number;h:number;fill?:string;text?:string};
 export type Shape='rack'|'laptop'|'tower'|'ap'|'disk'|'phone';
 export type PanelSpec={w:number;h:number;u:number;shape:Shape;body:string;bezel:string;ink:string;brand:string;model:string;view:string;jacks:Jack[];extras:Extra[];note?:string;legend?:string[];poe?:boolean;/** Hot-swap fan trays drawn at the rear (defaults per kind). */fans?:number;/** Rack the gear is built for: 19-inch EIA (default) or 21-inch Open Rack V3. */rackStandard?:RackStandard};
 export type RackStandard='eia19'|'orv3';
@@ -58,6 +58,18 @@ const LEGEND:Record<string,string[]>={
  'wedge100s-32x':['SYS','FAN','PSU1','PSU2'],'wedge400':['SYS','FAN','PSU1','PSU2'],'minipack':['SYS','FAN','PSU','SCM'],'minipack2':['SYS','FAN','PSU','SCM'],'backpack':['SYS','FAN','PSU','FC'],'arista-7368x4':['STATUS','FAN','PSU1','PSU2'],
  'yosemite-v3':['PWR','ID'],'tioga-pass':['PWR','ID'],'grand-teton':['PWR','GPU','NIC'],'bryce-canyon':['PWR','HDD'],'orv3-power-shelf':['AC','DC','ALM'],'orv3-bbu-shelf':['CHG','BKP','ALM'],'c8300-2n2s-4t2x':['SYS'],'fpr-1140':['PWR','STAT'],'pa-3220':['PWR','STS','HA'],'fortigate-100f':['PWR','STATUS','HA'],
 };
+/** Default status-LED legend per vendor family (used when a model has no explicit LEGEND entry). */
+export function ledLegend(brand:string,model:string,kind:string):string[]{
+ const b=`${brand} ${model}`.toLowerCase();
+ if(/nexus/.test(b))return ['STS','ENV','BCN'];
+ if(/juniper|qfx|ex4|mx2/.test(b))return ['ALM','SYS','MST'];
+ if(/aruba|hpe cx|cx /.test(b))return ['HEALTH','FAN','LOCATOR'];
+ if(/catalyst|c9/.test(b))return ['SYST','STAT','SPD','PoE'];
+ if(kind==='firewall'||/fortigate|palo|firepower|pa-/.test(b))return ['PWR','STATUS','HA'];
+ if(kind==='server'||/poweredge|proliant|dell|hpe/.test(b))return ['PWR','STATUS','ID'];
+ if(kind==='router')return ['PWR','STAT','SYS'];
+ return ['PWR','STATUS'];
+}
 const POE_MODELS=new Set(['c9300-48p','c9200l-24p-4x','ex4300-48p','cx6300m-48p']);
 const specCache=new Map<string,PanelSpec>();
 export type PanelSide='front'|'rear';
@@ -81,29 +93,52 @@ function otherFace(d:D,s:PanelSpec,side:PanelSide):PanelSpec{
   // Rear-I/O servers: drive bays behind a bezel, control panels at the ears.
   const cols=s.u>1?8:10,rows=s.u>1?2:1,bw=(W-2*ear-30)/cols,bh=(H-8)/rows,extras:Extra[]=[];
   for(let r=0;r<rows;r++)for(let i=0;i<cols;i++)extras.push({kind:'module',x:-W/2+ear+15+i*bw,y:-H/2+4+r*bh,w:bw-1.5,h:bh-1.5,fill:'#1a1d20',text:`${r*cols+i}`});
-  extras.push({kind:'led',x:-W/2+ear+2,y:-6,w:3,h:3,fill:'#3fd27c'},{kind:'led',x:-W/2+ear+2,y:2,w:3,h:3,fill:'#5c97db'});
+  extras.push({kind:'led',x:-W/2+ear+2,y:-6,w:3,h:3,fill:'#3fd27c'},{kind:'led',x:-W/2+ear+2,y:2,w:3,h:3,fill:'#5c97db'},{kind:'button',x:-W/2+ear+2,y:8,w:4,h:4,fill:'#c9d1d6',text:'POWER'});
   return {...base,view:'Front · drive bays',extras,legend:['PWR','ID'],note:'Front: hot-swap drive bays (example population). Network ports are on the rear I/O face.'};
  }
  const extras:Extra[]=[],jacks:Jack[]=[];
+ // Central service strip: console / management / USB the front face does not already carry, plus the ground lug.
+ const hasFront=(re:RegExp)=>s.jacks.some(j=>re.test(j.label));
+ const sy=-Math.min(H/2-3,15);
+ if(!hasFront(/console|debug|vga/i))jacks.push({x:-18,y:sy,w:10,h:8,type:'rj45',conn:'management',label:'Console · RS-232 (RJ-45)'});
+ if(!hasFront(/mgmt|management|em0|eth0|ma1|idrac|ilo|bmc/i)&&d.kind!=='power')jacks.push({x:-6,y:sy,w:10,h:8,type:'rj45',conn:'management',label:'Mgmt0 · OOB management (RJ-45)'});
+ if(!s.jacks.some(j=>j.type==='usb'))jacks.push({x:6,y:sy+1.5,w:8,h:5,type:'usb',conn:'USB',label:'USB · image / config / console'});
+ extras.push({kind:'ground',x:-18,y:Math.min(H/2-10,sy+11),w:7,h:7,fill:'#b87333',text:'⏚'});
+ if(d.kind==='power'){
+  extras.push({kind:'module',x:22,y:-Math.min(H/2-3,18),w:60,h:Math.min(H-6,36),fill:'#b87333',text:'48 V busbar clip'});
+  jacks.push({x:-W/2+ear+4,y:-4,w:9,h:8,type:'blank',conn:'management',label:'AC input · 3-phase inlet'});
+  return {...base,view:'Rear · busbar & AC input',jacks,extras,note:'Rear: AC input and the clip that drives the rack\'s 48 V busbar.'};
+ }
  if(prof.feed==='busbar'){
   extras.push({kind:'module',x:-22,y:-Math.min(H/2-3,20),w:44,h:Math.min(H-6,40),fill:'#b87333',text:'48 V busbar clip'});
  }else{
-  const n=Math.min(4,prof.psuCount),pw=Math.min(52,(W/2-ear)/Math.max(1,n)-4),ph=Math.min(H-8,40);
+  const n=Math.min(4,prof.psuCount),pw=Math.min(52,(W/2-ear-24)/Math.max(1,n)-4),ph=Math.min(H-8,40);
   for(let i=0;i<n;i++){
    const x=W/2-ear-(n-i)*(pw+4),y=-ph/2;
    extras.push({kind:'psu',x,y,w:pw,h:ph,fill:'#8d969c',text:`PSU ${i+1}`});
    jacks.push({x:x+pw-12,y:-4,w:9,h:8,type:'blank',conn:'management',label:`PSU ${i+1} · ${prof.psuW>=2000?'C20':'C14'} AC inlet (${prof.psuW} W)`});
   }
  }
- const fans=s.fans??(d.kind==='switch'?3:d.kind==='server'?4:d.kind==='power'?0:2),fw=Math.min(40,(W/2-ear-6)/Math.max(1,fans)-3),fh=Math.min(H-8,40);
+ const fans=s.fans??(d.kind==='switch'?3:d.kind==='server'||d.kind==='router'?4:2),fw=Math.min(40,(W/2-ear-28)/Math.max(1,fans)-3),fh=Math.min(H-8,40);
  for(let i=0;i<fans;i++)extras.push({kind:'module',x:-W/2+ear+i*(fw+3),y:-fh/2,w:fw,h:fh,fill:'#2b3035',text:`FAN ${i+1} ${flow==='back-to-front'?'⊗':'⊙'}`});
- extras.push({kind:'text',x:-W/2+ear,y:H/2-9,w:110,h:8,text:flow==='back-to-front'?'⊗ intake (back-to-front)':'⊙ exhaust (front-to-back)'});
+ extras.push({kind:'text',x:-W/2+ear,y:H/2-9,w:Math.min(110,W/2-ear-30),h:8,text:flow==='back-to-front'?'⊗ intake (back-to-front)':'⊙ exhaust (front-to-back)'});
  return {...base,view:'Rear · power & cooling',jacks,extras,note:`Rear: ${prof.feed==='busbar'?'48 V busbar connection':`${prof.psuCount} × ${prof.psuW} W PSUs`}${fans?`, ${fans} fan trays`:''}. ⊙ = air leaves toward you, ⊗ = air enters. ${prof.illustrative?'Power figures are typical, illustrative.':''}`.trim()};
+}
+/** Front-panel buttons the real gear has (Cisco MODE, recessed RESET on Meta/OCP switches and firewalls). */
+function serviceButtons(d:D,s:PanelSpec):Extra[]{
+ if(s.shape!=='rack'||/^rear/i.test(s.view))return [];
+ const leds=s.extras.filter(e=>e.kind==='led');if(!leds.length)return [];
+ const minX=Math.min(...leds.map(e=>e.x)),maxY=Math.max(...leds.map(e=>e.y+e.h)),minY=Math.min(...leds.map(e=>e.y));
+ const isCisco=/catalyst|c9/i.test(`${s.brand} ${s.model}`);
+ const label=isCisco?'MODE':'RESET';if(!isCisco&&!(d.modelKey&&Object.hasOwn(META_SLOTS,d.modelKey))&&d.kind!=='firewall')return [];
+ const rects=[...s.jacks,...s.extras];const free=(x:number,y:number,w:number,h:number)=>x>=-s.w/2&&x+w<=s.w/2&&y>=-s.h/2&&y+h<=s.h/2&&!rects.some(r=>x<r.x+r.w&&r.x<x+w&&y<r.y+r.h&&r.y<y+h);
+ for(const [x,y] of [[minX,maxY+2],[minX,minY-6],[minX+6,maxY+2],[minX-6,maxY+2],[minX+6,minY]])if(free(x,y,4,4))return [{kind:'button',x,y,w:4,h:4,fill:'#c9d1d6',text:label}];
+ return [];
 }
 function primarySpec(d:D):PanelSpec{
  const k=`${d.kind}|${d.reference??''}|${defaultPanelModel(d)??''}`;
  let hit=specCache.get(k);
- if(!hit){const base=baseSpec(d),m=d.reference??defaultPanelModel(d)??(d.kind==='router'?'c8300-2n2s-4t2x':d.kind==='firewall'?'fpr-1140':d.kind==='switch'?'c9300-48p':'');hit={...base,jacks:assignSlots(base.jacks,d.kind),legend:LEGEND[m],poe:POE_MODELS.has(m)};specCache.set(k,hit);}
+ if(!hit){const base=baseSpec(d),m=d.reference??defaultPanelModel(d)??(d.kind==='router'?'c8300-2n2s-4t2x':d.kind==='firewall'?'fpr-1140':d.kind==='switch'?'c9300-48p':'');hit={...base,jacks:assignSlots(base.jacks,d.kind),extras:[...base.extras,...serviceButtons(d,base)],legend:LEGEND[m]??(base.extras.some(e=>e.kind==='led')?ledLegend(base.brand,base.model,d.kind):undefined),poe:POE_MODELS.has(m)};specCache.set(k,hit);}
  return hit;
 }
 function baseSpec(d:D):PanelSpec{
@@ -180,13 +215,13 @@ function baseSpec(d:D):PanelSpec{
    return {w:96,h:190,u:0,shape:'tower',body:'#2c3135',bezel:'#4a5257',ink:'#e9eef0',brand:'Dell',model:'OptiPlex 7010 Tower · rear',view:'Rear I/O',jacks:[
     {x:-12,y:-28,w:12,h:10,type:'rj45',conn:'RJ45',label:'Integrated RJ-45 Ethernet',slot:'Cu1'},
     {x:-30,y:-48,w:9,h:5,type:'usb',conn:'USB',label:'USB'},{x:-18,y:-48,w:9,h:5,type:'usb',conn:'USB',label:'USB'},{x:4,y:-48,w:16,h:7,type:'blank',conn:'USB',label:'DisplayPort'},
-   ],extras:[{kind:'psu',x:-38,y:-88,w:76,h:30,fill:'#8d969c',text:'PSU'},{kind:'module',x:-38,y:0,w:76,h:70,fill:'#22272b',text:'Expansion slots'}]};
+   ],extras:[{kind:'psu',x:-38,y:-88,w:76,h:30,fill:'#8d969c',text:'PSU'},{kind:'module',x:-38,y:0,w:76,h:70,fill:'#22272b',text:'Expansion slots'},{kind:'led',x:30,y:-48,w:4,h:4,fill:'#3fd27c'}]};
   case 'cw9166i':
-   return {w:150,h:150,u:0,shape:'ap',body:'#f4f6f7',bezel:'#c8d0d4',ink:'#1f2a2f',brand:'Cisco',model:'Catalyst CW9166I',view:'Ceiling AP',jacks:[{x:-6,y:62,w:12,h:9,type:'rj45',conn:'RJ45',label:'mGig Ethernet (PoE in)',slot:'Cu1'}],extras:[],note:'PoE power is assumed on; Wi-Fi radios are not simulated.'};
+   return {w:150,h:150,u:0,shape:'ap',body:'#f4f6f7',bezel:'#c8d0d4',ink:'#1f2a2f',brand:'Cisco',model:'Catalyst CW9166I',view:'Ceiling AP',jacks:[{x:-6,y:62,w:12,h:9,type:'rj45',conn:'RJ45',label:'mGig Ethernet (PoE in)',slot:'Cu1'},{x:-30,y:62,w:9,h:7,type:'rj45',conn:'management',label:'Console port (service)'},{x:18,y:63,w:10,h:6,type:'blank',conn:'management',label:'DC power input (optional; PoE normally)'}],extras:[{kind:'led',x:-3,y:-3,w:6,h:6,fill:'#3fd27c'}],note:'PoE power is assumed on; Wi-Fi radios are not simulated.'};
   case 'ap-635':
-   return {w:150,h:150,u:0,shape:'disk',body:'#f4f6f7',bezel:'#c8d0d4',ink:'#1f2a2f',brand:'HPE Aruba',model:'AP-635',view:'Ceiling AP',jacks:[{x:-6,y:62,w:12,h:9,type:'rj45',conn:'RJ45',label:'E0 Ethernet (PoE in)',slot:'Cu1'}],extras:[],note:'PoE power is assumed on; Wi-Fi radios are not simulated.'};
+   return {w:150,h:150,u:0,shape:'disk',body:'#f4f6f7',bezel:'#c8d0d4',ink:'#1f2a2f',brand:'HPE Aruba',model:'AP-635',view:'Ceiling AP',jacks:[{x:-6,y:62,w:12,h:9,type:'rj45',conn:'RJ45',label:'E0 Ethernet (PoE in)',slot:'Cu1'},{x:-30,y:63,w:9,h:6,type:'usb',conn:'USB',label:'Console (USB, service)'},{x:18,y:63,w:10,h:6,type:'blank',conn:'management',label:'DC power input (optional; PoE normally)'}],extras:[{kind:'led',x:-3,y:-3,w:6,h:6,fill:'#3fd27c'}],note:'PoE power is assumed on; Wi-Fi radios are not simulated.'};
   case 'cp-8841':
-   return {w:160,h:120,u:0,shape:'phone',body:'#2b2f33',bezel:'#4b5156',ink:'#e9eef0',brand:'Cisco',model:'IP Phone 8841',view:'Desk phone',jacks:[{x:58,y:20,w:11,h:9,type:'rj45',conn:'RJ45',label:'SW network port (PoE)',slot:'Cu1'},{x:58,y:34,w:11,h:9,type:'rj45',conn:'RJ45',label:'PC port (passthrough, not simulated)'}],extras:[],note:'PoE power is assumed on; voice VLAN is taught as an access VLAN.'};
+   return {w:160,h:120,u:0,shape:'phone',body:'#2b2f33',bezel:'#4b5156',ink:'#e9eef0',brand:'Cisco',model:'IP Phone 8841',view:'Desk phone',jacks:[{x:58,y:20,w:11,h:9,type:'rj45',conn:'RJ45',label:'SW network port (PoE)',slot:'Cu1'},{x:58,y:34,w:11,h:9,type:'rj45',conn:'RJ45',label:'PC port (passthrough, not simulated)'},{x:58,y:6,w:9,h:6,type:'blank',conn:'management',label:'Power cube input (optional; PoE normally)'}],extras:[{kind:'led',x:62,y:-50,w:5,h:3,fill:'#e0473a'}],note:'PoE power is assumed on; voice VLAN is taught as an access VLAN.'};
  }
  if(d.kind==='switch'){
   // Catalyst C9300-48P: 48 × 1G RJ-45 in four blocks of 12 (odd top, even bottom) + C9300-NM-8X module.
@@ -228,7 +263,7 @@ function baseSpec(d:D):PanelSpec{
   return rack({u:1,body:'#1c1f22',bezel:'#3b4045',ink:'#e9eef0',brand:'Corning',model:'CCH-01U · 24 LC',view:'Front',jacks,extras:[]});
  }
  // Precision 5680 laptop (no RJ-45 on the chassis) with the simulated USB-C Ethernet adapter.
- return {w:170,h:104,u:0,shape:'laptop',body:'#c7cdd2',bezel:'#9aa3aa',ink:'#1f2a2f',brand:'Dell',model:'Precision 5680',view:'Laptop',jacks:[{x:78,y:36,w:11,h:9,type:'rj45',conn:'RJ45',label:'USB-C Ethernet adapter (simulated)',slot:'Cu1',simulated:true}],extras:[{kind:'screen',x:-62,y:-50,w:124,h:76}]};
+ return {w:170,h:104,u:0,shape:'laptop',body:'#c7cdd2',bezel:'#9aa3aa',ink:'#1f2a2f',brand:'Dell',model:'Precision 5680',view:'Laptop',jacks:[{x:78,y:36,w:11,h:9,type:'rj45',conn:'RJ45',label:'USB-C Ethernet adapter (simulated)',slot:'Cu1',simulated:true},{x:-84,y:36,w:9,h:6,type:'usb',conn:'USB',label:'USB-C power (Thunderbolt 4)'}],extras:[{kind:'screen',x:-62,y:-50,w:124,h:76},{kind:'led',x:-60,y:34,w:3,h:3,fill:'#f4f6f7'}]};
 }
 
 /* Full port maps: every faceplate data jack is a simulator slot. Jacks that already carried a slot keep it
@@ -357,14 +392,14 @@ function metaSpec(m:string|undefined):PanelSpec|undefined{
     note:'Dual-socket Open Rack compute sled (2018). Shown in an ORv3 bay; mezzanine NIC speed is illustrative.'});
   }
   case 'grand-teton':{
-   const jacks:Jack[]=[{x:-176,y:96,w:20,h:14,type:'qsfp',conn:'QSFP56',label:'eth0 · frontend NIC (200G)',slot:'Fo1'}];
+   const jacks:Jack[]=[{x:-176,y:96,w:20,h:14,type:'qsfp',conn:'QSFP56',label:'eth0 · frontend NIC (200G)',slot:'Fo1'},{x:170,y:100,w:8,h:5,type:'usb',conn:'USB',label:'OCP debug card USB (serial console)'}];
    for(let i=1;i<=8;i++)jacks.push({x:-120+(i-1)*36,y:96,w:22,h:16,type:'qsfp',conn:'QSFP-DD',label:`beth${i-1} · backend RDMA NIC ${i} (400G)`,slot:i===1?'Fo2':i===2?'Fo3':undefined});
    return orv3({u:8,body:'#2b3035',bezel:'#4b535a',ink:'#eef2f4',brand:'Meta · OCP',model:'Grand Teton · 8-GPU AI training',view:'Front I/O',jacks,
     extras:[{kind:'module',x:-182,y:-182,w:364,h:150,fill:'#1d2a24',text:'GPU tray · 8 × accelerator'},{kind:'module',x:-182,y:-26,w:364,h:110,fill:'#2a2f34',text:'CPU head node · 2S'},{kind:'module',x:-182,y:90,w:364,h:30,fill:'#173c33',text:''},...ledRow(-170,140,3,22),{kind:'vent',x:-182,y:150,w:364,h:26}],fans:4,
     note:'One backend RDMA NIC per GPU plus a frontend NIC. Chassis height and the QSFP-DD/QSFP56 form factors are illustrative; Meta has not published the exact faceplate.'});
   }
   case 'bryce-canyon':{
-   const jacks:Jack[]=[{x:-150,y:52,w:20,h:14,type:'qsfp',conn:'QSFP28',label:'Compute slot 1 · OCP mezzanine NIC',slot:'Fo1'},{x:40,y:52,w:20,h:14,type:'qsfp',conn:'QSFP28',label:'Compute slot 2 · OCP mezzanine NIC',slot:'Fo2'},{x:-120,y:55,w:8,h:5,type:'usb',conn:'USB',label:'Slot 1 USB'},{x:70,y:55,w:8,h:5,type:'usb',conn:'USB',label:'Slot 2 USB'}];
+   const jacks:Jack[]=[{x:-150,y:52,w:20,h:14,type:'qsfp',conn:'QSFP28',label:'Compute slot 1 · OCP mezzanine NIC',slot:'Fo1'},{x:40,y:52,w:20,h:14,type:'qsfp',conn:'QSFP28',label:'Compute slot 2 · OCP mezzanine NIC',slot:'Fo2'},{x:-120,y:55,w:8,h:5,type:'usb',conn:'USB',label:'Slot 1 USB · OCP debug console'},{x:70,y:55,w:8,h:5,type:'usb',conn:'USB',label:'Slot 2 USB'}];
    return orv3({u:4,body:'#2d3338',bezel:'#4b535a',ink:'#eef2f4',brand:'Meta · OCP',model:'Bryce Canyon · 72 × 3.5″ HDD',view:'Front',jacks,
     extras:[{kind:'module',x:-182,y:-88,w:364,h:126,fill:'#24292e',text:'Drive drawer · 72 HDD (top-loaded)'},{kind:'module',x:-182,y:44,w:178,h:36,fill:'#173c33',text:''},{kind:'module',x:4,y:44,w:178,h:36,fill:'#173c33',text:''},...ledRow(130,86,2,18)],fans:4,
     note:'Storage chassis: two compute slots and SAS expanders under a pull-out 72-drive drawer.'});

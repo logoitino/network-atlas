@@ -6,7 +6,7 @@ import {linkDetail} from '../hardware.ts';
 import {portProfile} from '../switching.ts';
 import {realPortName} from '../references.ts';
 import {plugCable} from '../liveGuide.ts';
-import {createNetRuntime,routesFor} from '../net/engine.ts';
+import {createNetRuntime,routesFor,type AppRequest} from '../net/engine.ts';
 import {metaPodPreset} from '../presets.ts';
 import type {NetConfig,RouteEntry} from '../net/types.ts';
 import type {CheckResult,Exercise} from './types.ts';
@@ -100,4 +100,19 @@ export function fixedPod():Board{
  const racks=p.racks.map(r=>({...r,id:map.get(r.id)!}));
  const cables=p.cables.map((c,i)=>({...c,id:`cab-${i+1}`,a:{...c.a,device:map.get(c.a.device)!},b:{...c.b,device:map.get(c.b.device)!}}));
  return board(devices,cables,racks);
+}
+
+// ---------------------------------------------------------------- config / service helpers (robust to storage shape)
+import {runningConfig} from '../cli/ios.ts';
+import {runHostCommand} from '../hostShell.ts';
+/** IOS running-config text of a device ('' if missing). Checks match on this so they survive NetConfig field renames. */
+export const runCfg=(b:Board,id:string):string=>{const d=at(b,id);if(!d)return '';try{return runningConfig(d);}catch{return '';}};
+/** Output of a host command on a throw-away runtime (the board and the learner's caches are untouched). */
+export const hostOut=(b:Board,id:string,line:string):string=>{try{return runHostCommand(b,createNetRuntime(),id,line).output;}catch(e){return String(e);}};
+/** Application request (rt.request: dns/http/https/ssh/telnet/ntp/snmp/syslog/tftp/ftp) on a throw-away runtime. */
+export function svc(b:Board,from:string,app:AppRequest['app'],target:string,extra:Omit<AppRequest,'app'|'target'>={}):{ok:boolean;detail:string}{
+ try{const rt=createNetRuntime();let r=rt.request(b,from,{app,target,...extra});
+  // first packets can be dropped while each router hop resolves ARP (IOS behaviour); retry on the same scratch runtime
+  for(let i=0;i<3&&!r.app?.ok&&/ARP/.test(r.app?.summary??'');i++)r=rt.request(b,from,{app,target,...extra});
+  return {ok:Boolean(r.app?.ok),detail:r.app?.summary??r.reason??''};}catch(e){return {ok:false,detail:String(e)};}
 }

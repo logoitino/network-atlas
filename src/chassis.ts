@@ -2,8 +2,9 @@ import * as T from 'three';
 import {applianceModels,deviceModelLabel,internalAssemblies,realPortName,references,type InternalPartInfo,type Reference} from './references.ts';
 import type {Board,Device,Kind} from './board.ts';
 import {basePorts,carrier,deviceUnits,portMedium,ports} from './board.ts';
-import {panelSpec,usesPanelPorts,RACK_FACE_W,type Extra,type Jack,type PanelSpec} from './panels.ts';
-import {deviceOnline,hasDualPsu,portOptic,psuPair,transceivers} from './hardware.ts';
+import {panelSpec,usesPanelPorts,ledLegend,RACK_FACE_W,type Extra,type Jack,type PanelSpec} from './panels.ts';
+import {deviceOnline,fanBays,hasDualPsu,portOptic,psuBays,psuPair,transceivers} from './hardware.ts';
+import {deviceComponents,ledState} from './anatomy.ts';
 import {physicalPortPositions} from './physicalPorts.ts';
 import {portStat,poeBudget,type PortState} from './portTelemetry.ts';
 import type {Cable,CableType} from './board.ts';
@@ -12,7 +13,7 @@ import {QSFP_OPTICS,isQsfpOptic} from './optics.ts';
 import {cageClass} from './cabling.ts';
 
 export type PortLive={cabled:boolean;up:boolean;disabled:boolean;media:'copper'|'fiber';optic:OpticKind};
-export type ChassisLive={online:boolean;ports:Record<string,PortLive>;psus:[boolean,boolean];pulledFan?:number};
+export type ChassisLive={online:boolean;ports:Record<string,PortLive>;psus:boolean[];pulledFan?:number;psuFailed?:boolean[];fansOut?:number[];fansFailed?:number[]};
 
 export function liveFromBoard(b:Board,d:Device):ChassisLive{
  const map:Record<string,PortLive>={};
@@ -20,7 +21,8 @@ export function liveFromBoard(b:Board,d:Device):ChassisLive{
   const c=b.cables.find(x=>(x.a.device===d.id&&x.a.port===p)||(x.b.device===d.id&&x.b.port===p));
   map[p]={cabled:Boolean(c),up:c?carrier(b,c):false,disabled:d.disabled.includes(p),media:portMedium(d,p),optic:portOptic(d,p)};
  }
- return {online:deviceOnline(d),ports:map,psus:psuPair(d),pulledFan:d.pulledFan};
+ const pb=psuBays(d),fb=fanBays(d);
+ return {online:deviceOnline(d),ports:map,psus:pb.length?pb.map(x=>x.installed):psuPair(d),pulledFan:d.pulledFan,psuFailed:pb.map(x=>x.failed),fansOut:fb.filter(f=>!f.installed).map(f=>f.slot),fansFailed:fb.filter(f=>f.failed).map(f=>f.slot)};
 }
 
 export function applyDisassembly(root:T.Object3D,amount:number){
@@ -587,17 +589,7 @@ function decal(parent:T.Object3D,key:string,f:PortFrame,pxW:number,draw:Draw){
  m.scale.set(f.w,f.h,1);m.position.copy(f.c).addScaledVector(f.n,f.lift);m.name=`decal ${key.split('|')[0]}`;m.userData.decal=true;m.raycast=noRay;m.renderOrder=2;parent.add(m);return m;
 }
 /** Status-LED legends by product family, top to bottom (tiny engraved labels beside each LED). */
-export function ledLegend(brand:string,model:string,kind:Kind):string[]{
- const b=`${brand} ${model}`.toLowerCase();
- if(/nexus/.test(b))return ['STS','ENV','BCN'];
- if(/juniper|qfx|ex4|mx2/.test(b))return ['ALM','SYS','MST'];
- if(/aruba|hpe cx|cx /.test(b))return ['HEALTH','FAN','LOCATOR'];
- if(/catalyst|c9/.test(b))return ['SYST','STAT','SPD','PoE'];
- if(kind==='firewall'||/fortigate|palo|firepower|pa-/.test(b))return ['PWR','STATUS','HA'];
- if(kind==='server'||/poweredge|proliant|dell|hpe/.test(b))return ['PWR','STATUS','ID'];
- if(kind==='router')return ['PWR','STAT','SYS'];
- return ['PWR','STATUS'];
-}
+export {ledLegend};
 const portNumber=(label:string)=>{const l=label.split(' · ')[0];return l.match(/(\d+)(?!.*\d)/)?.[1]??l;};
 /** Jacks in a two-row field: true when another jack sits directly above this one (label and LED go below). */
 function belowOf(jacks:readonly {x:number;y:number;w?:number}[],j:{x:number;y:number;w?:number},yDown=true){const tol=yDown?.5:1e-3;return jacks.some(o=>o!==j&&Math.abs(o.x-j.x)<Math.max(yDown?1:.01,(j.w??0)*.3)&&(yDown?o.y<j.y-tol:o.y>j.y+tol));}
@@ -676,7 +668,7 @@ class Kit{
 }
 function surfPoint(s:Surface,pcx:number,pcy:number,lift:number){return s.o.clone().addScaledVector(s.u,pcx*s.su).addScaledVector(s.v,pcy*s.sv).addScaledVector(s.n,lift);}
 
-type Ctx={d:Device;spec:PanelSpec;live:ChassisLive;online:boolean;kit:Kit;root:T.Group;detail:boolean;q:number};
+type Ctx={d:Device;spec:PanelSpec;live:ChassisLive;online:boolean;kit:Kit;root:T.Group;detail:boolean;q:number;board?:Board;ledNames?:Map<Extra,string>};
 
 const JACK_LOOK:Record<Jack['type'],{frame:number;bore:number;metal:number}>={
  rj45:{frame:FINISH.jackShield,bore:FINISH.jack,metal:.3},sfp:{frame:FINISH.cageMetal,bore:FINISH.jack,metal:.55},qsfp:{frame:FINISH.cageMetal,bore:FINISH.jack,metal:.55},
@@ -710,17 +702,18 @@ function addJack(c:Ctx,s:Surface,j:Jack,pcx:number,pcy:number,below=false){
 }
 
 function addPsu(c:Ctx,s:Surface,cx:number,cy:number,w:number,h:number,fill:number,n:number,bodyDepth:number){
- const {kit,q}=c,side:'front'|'rear'=s.n.z<0?'rear':'front',seated=c.live.psus[n-1]??true;
+ const {kit,q}=c,side:'front'|'rear'=s.n.z<0?'rear':'front',seated=c.live.psus[n-1]??true,failed=Boolean(c.live.psuFailed?.[n-1]);
  const bay=new T.Group();bay.name=`PSU bay ${n}`;
- bay.userData={slot:`PSU ${n}`,side,anchor:surfPoint(s,cx,cy,6*q).toArray()};
- if(!seated)bay.position.copy(s.n.clone().multiplyScalar(26*q));
+ const pull=s.n.clone().multiplyScalar(26*q);
+ bay.userData={slot:`PSU ${n}`,side,anchor:surfPoint(s,cx,cy,6*q).toArray(),pull:{dir:pull.toArray(),out:!seated}};
+ if(!seated)bay.position.copy(pull);
  c.root.add(bay);
  kit.on(s,bay,w,h,1.4*q,cx,cy,0,fill,'PSU faceplate',.42,.36);
  kit.on(s,bay,Math.max(1.5,w*.07),h*.62,4*q,cx-w*.4,cy,1.4*q,FINISH.silver,'PSU handle',.6,.3);
  kit.on(s,bay,w*.3,Math.min(h*.36,13),.6*q,cx+w*.08,cy-h*.12,1.4*q,0x11181b,'power inlet',.1,.8);
  kit.on(s,bay,Math.max(1.4,w*.06),h*.36,.8*q,cx+w*.4,cy+h*.12,1.4*q,0xc8622e,'PSU release latch',.2,.45);
  for(let i=0;i<3;i++)kit.on(s,bay,w*.42,.9,.3*q,cx+w*.08,cy+h*.14+i*2.4,1.4*q,0x1d2226,'PSU grille');
- const pLed=seated&&c.online?FINISH.ledUp:FINISH.ledWarn;
+ const pLed=!seated?FINISH.ledOff:failed?FINISH.ledWarn:c.online?FINISH.ledUp:FINISH.ledWarn;
  kit.on(s,bay,1.8,1.4,.8*q,cx-w*.22,cy+h*.36,1.4*q,pLed,'PSU LED',.15,.35,pLed,.5);
  if(c.detail)kit.on(s,bay,w*.96,h*.94,bodyDepth,cx,cy,-bodyDepth,0x8d969c,'PSU casing',.5,.38);
 }
@@ -739,7 +732,15 @@ function addExtra(c:Ctx,s:Surface,e:Extra,psuIndex:number,bodyDepth:number){
    return;
   }
   case 'vent':{const rows=Math.max(2,Math.floor(e.h/3.2));for(let i=0;i<rows;i++)kit.on(s,c.root,e.w*.92,1.1,.4*q,cx,e.y+1.6+i*(e.h-3.2)/Math.max(1,rows-1),0,0x101214,'vent slot');return;}
-  case 'led':{const col=hexColor(e.fill,FINISH.ledUp),on=c.online;kit.on(s,c.root,e.w,e.h,.9*q,cx,cy,0,on?col:FINISH.ledOff,'status LED',.15,.3,on?col:0,on?.6:0);return;}
+  case 'led':{
+   const name=c.ledNames?.get(e),st=name&&c.board?ledState(c.board,c.d,`led:${name}`):undefined;
+   const col=st?(st.look==='off'?FINISH.ledOff:hexColor(st.color,FINISH.ledUp)):hexColor(e.fill,FINISH.ledUp),on=st?st.look!=='off':c.online;
+   const m=kit.on(s,c.root,e.w,e.h,.9*q,cx,cy,0,on?col:FINISH.ledOff,'status LED',.15,.3,on?col:0,on?.6:0);
+   if(name)m.userData.statusLed=name;if(st?.blink){m.userData.blinkLed=true;m.name=`status LED ${name} (blinking)`;}
+   return;
+  }
+  case 'button':{kit.on(s,c.root,e.w,e.h,1.2*q,cx,cy,0,hexColor(e.fill,0xc9d1d6),`${e.text??'service'} button`,.4,.4);return;}
+  case 'ground':{kit.on(s,c.root,e.w,e.h,1*q,cx,cy,0,0xb87333,'ground lug',.8,.3);kit.on(s,c.root,e.w*.35,e.h*.35,1.6*q,cx,cy,0,0xc0c6ca,'ground screw',.7,.3);return;}
   case 'screen':{kit.on(s,c.root,e.w,e.h,.6*q,cx,cy,0,c.online?0x1e5c6b:0x131a1e,'screen',.1,.3,c.online?0x1c5966:0,c.online?.55:0);return;}
   case 'text':{
    // Badge plate in contrast to the ink; the lettering itself is drawn by the face decal.
@@ -751,15 +752,16 @@ function addExtra(c:Ctx,s:Surface,e:Extra,psuIndex:number,bodyDepth:number){
 
 /** Fan tray on a face, or (for rear-I/O servers) an internal fan in the front fan wall. */
 function addFanTray(c:Ctx,s:Surface,i:number,cx:number,w:number,h:number){
- const {kit,q}=c,pulled=c.live.pulledFan===i,side:'front'|'rear'=s.n.z<0?'rear':'front';
- const tray=new T.Group();tray.name=`Fan tray ${i}`;tray.userData={slot:`Fan ${i}`,side,anchor:surfPoint(s,cx,0,6*q).toArray()};
- if(pulled)tray.position.copy(s.n.clone().multiplyScalar(22*q));
+ const {kit,q}=c,pulled=c.live.fansOut?c.live.fansOut.includes(i):c.live.pulledFan===i,failed=Boolean(c.live.fansFailed?.includes(i)),side:'front'|'rear'=s.n.z<0?'rear':'front';
+ const pull=s.n.clone().multiplyScalar(22*q);
+ const tray=new T.Group();tray.name=`Fan tray ${i}`;tray.userData={slot:`Fan ${i}`,side,anchor:surfPoint(s,cx,0,6*q).toArray(),pull:{dir:pull.toArray(),out:pulled}};
+ if(pulled)tray.position.copy(pull);
  c.root.add(tray);
  kit.on(s,tray,w,h,1.2*q,cx,0,0,0x24282c,'fan faceplate',.3,.55);
  const rows=Math.max(3,Math.floor(h/4));
  for(let r=0;r<rows;r++)kit.on(s,tray,w*.7,1,.4*q,cx,-h*.36+r*(h*.72/Math.max(1,rows-1)),1.2*q,0x0b0d0f,'fan louver');
  kit.on(s,tray,1.6,h*.3,.8*q,cx+w*.4,h*.2,1.2*q,0x5c97db,'fan release latch',.22,.4);
- const fLed=!c.online?FINISH.ledOff:pulled?FINISH.ledWarn:FINISH.ledUp;
+ const fLed=!c.online?FINISH.ledOff:pulled||failed?FINISH.ledWarn:FINISH.ledUp;
  kit.on(s,tray,1.6,1.2,.6*q,cx-w*.36,-h*.36,1.2*q,fLed,'fan LED',.15,.35,fLed,c.online?.45:0);
  if(c.detail)kit.on(s,tray,w*.92,h*.9,18*q,cx,0,-18*q,0x5a696d,'fan canister',.5,.42);
 }
@@ -825,35 +827,41 @@ function buildRack(c:Ctx,scale:'map'|'inspect'){
    if(c.detail)screwHead(c.root,{c:surfPoint(front,sd*(spec.w/2-4.5),y,2.4*q),u:front.u,v:front.v.clone().negate(),n:front.n,w:1,h:1,lift:0},1.5*q);
   }
  }
- const psuBody=c.detail?D*.42:0;let psuN=0;
+ const psuBody=c.detail?D*.42:0;let psuN=0;setLedNames(c,spec);
  for(const e of spec.extras)addExtra(c,io,e,e.kind==='psu'?++psuN:0,psuBody);
  for(const j of spec.jacks)addJack(c,io,j,j.x+j.w/2,j.y+j.h/2,belowOf(spec.jacks,j));
  panelDecal(c,io,scale);
- const fans=spec.fans??FAN_COUNT[d.kind]??0,hasPsu=spec.extras.some(e=>e.kind==='psu');
- if(!rearIO){
-  // Rear of front-I/O gear: hot-swap PSUs at both ends and fan trays between (layout typical of the family).
-  const ph=Math.min(spec.h*.82,38);
-  if(!hasPsu&&hasDualPsu(d.kind))[1,2].forEach(n=>addPsu(c,rear,n===1?-130:130,0,50,ph,0x8d969c,n,psuBody));
-  const span=170/Math.max(1,fans);
-  for(let i=1;i<=fans;i++)addFanTray(c,rear,i,-85+(i-.5)*span,span-4,ph);
-  for(let i=0;i<2;i++)kit.on(rear,c.root,8,6,.5*q,-150,-8+i*10,0,0x0b0d0f,'rear console/USB service port');
- }else{
-  // Front of rear-I/O servers: drive carriers, control panels; the fan wall sits inside behind the drives.
-  const cols=u>1?8:10,rows=u>1?2:1,bw=u>1?30:24,pitch=bw+3,bh=(spec.h*.78)/rows;
-  for(let r=0;r<rows;r++)for(let i=0;i<cols;i++){
-   const cx=-((cols-1)*pitch)/2+i*pitch,cy=rows===1?0:(r===0?-bh/2-.5:bh/2+.5);
-   kit.on(front,c.root,bw,bh-1,1.2*q,cx,cy,0,0x1a1d20,'drive carrier',.3,.55);
-   kit.on(front,c.root,bw*.8,1.2,.6*q,cx,cy+bh*.32,1.2*q,0x9aa2a8,'drive handle',.45,.35);
-   kit.on(front,c.root,1.4,1.2,.6*q,cx+bw*.38,cy-bh*.36,1.2*q,c.online?FINISH.ledUp:FINISH.ledOff,'drive LED',.15,.3,c.online?FINISH.ledUp:0,.5);
-  }
-  for(const sd of [-1,1]){kit.on(front,c.root,10,spec.h*.6,.8*q,sd*(spec.w/2-17),0,0,0x2a2f33,sd<0?'left control panel':'right control panel',.3,.5);kit.on(front,c.root,3,3,.8*q,sd*(spec.w/2-17),-spec.h*.15,.8*q,c.online?0x5c97db:FINISH.ledOff,sd<0?'system health LED':'power button',.2,.4,c.online?0x5c97db:0,.5);}
-  if(c.detail){
-   const fs:Surface={o:V(0,0,zF-D*.3),u:V(1,0,0),v:V(0,-1,0),n:V(0,0,1),su:sx,sv:sy},span=260/Math.max(1,fans);
-   for(let i=1;i<=fans;i++)addFanTray(c,fs,i,-130+(i-.5)*span,span-5,spec.h*.7);
-  }
+ const fans=spec.fans??FAN_COUNT[d.kind]??0;
+ // The other face is drawn from panelSpec(d,{side}) so PSU/fan bays, console/mgmt/USB, ground lug, drive bays and
+ // buttons line up with the 2D rear/front drawing and with deviceComponents().
+ const other=panelSpec(d,{side:rearIO?'front':'rear'}),os=rearIO?front:rear;
+ setLedNames(c,other);
+ let psuK=0;
+ for(const e of other.extras){
+  const fan=e.kind==='module'&&/^FAN\s*(\d+)/i.exec(e.text??'');
+  if(fan)addFanTray(c,os,Number(fan[1]),e.x+e.w/2,e.w,e.h);
+  else addExtra(c,os,e,e.kind==='psu'?++psuK:0,psuBody);
  }
+ for(const j of other.jacks)addJack(c,os,j,j.x+j.w/2,j.y+j.h/2,belowOf(other.jacks,j));
+ if(rearIO&&c.detail){
+  const fs:Surface={o:V(0,0,zF-D*.3),u:V(1,0,0),v:V(0,-1,0),n:V(0,0,1),su:sx,sv:sy},span=260/Math.max(1,fans);
+  for(let i=1;i<=fans;i++)addFanTray(c,fs,i,-130+(i-.5)*span,span-5,spec.h*.7);
+ }
+ addComponentTargets(c,front,rear);
 }
 
+/** Map each LED extra to its legend name in decal order (sorted by x then y). */
+function setLedNames(c:Ctx,s:PanelSpec){
+ const m=c.ledNames??new Map<Extra,string>();c.ledNames=m;
+ s.extras.filter(e=>e.kind==='led').sort((a,b)=>a.x-b.x||a.y-b.y).forEach((e,i,all)=>m.set(e,s.legend?.[i]??(all.length===1?'STATUS':`LED${i+1}`)));
+}
+/** Invisible, pickable boxes over every anatomy component (userData.component = component id). */
+function addComponentTargets(c:Ctx,front:Surface,rear:Surface){
+ for(const comp of deviceComponents(c.d)){
+  const s=comp.side==='front'?front:rear,m=c.kit.on(s,c.root,Math.max(1.5,comp.w),Math.max(1.5,comp.h),.6*c.q,comp.x+comp.w/2,comp.y+comp.h/2,2.6*c.q,0xffffff,`component ${comp.id}`);
+  m.visible=false;m.userData={component:comp.id,componentKind:comp.kind,side:comp.side};
+ }
+}
 function buildTower(c:Ctx,scale:'map'|'inspect'){
  const {spec,kit}=c,S=scale==='map'?MAP_SIZE.tower/spec.h:INSPECT_S;c.q=S;const q=S;
  const W=spec.w*S,H=spec.h*S,Du=200,D=Du*S,y0=scale==='map'?H/2:0,body=hexColor(spec.body,0x2c3135),bezel=hexColor(spec.bezel,0x4a5257);
@@ -966,7 +974,7 @@ function buildPhone(c:Ctx,scale:'map'|'inspect'){
 export function panelMesh(d:Device,b:Board,scale:'map'|'inspect'):T.Group{
  const pd=panelDevice(d),spec=panelSpec(pd),live=liveFromBoard(b,d),root=new T.Group();
  root.name=`${spec.brand} ${spec.model}`;root.userData.panelModel=pd.modelKey;
- const c:Ctx={d:pd as Device,spec,live,online:live.online,kit:new Kit(),root,detail:scale==='inspect',q:1};
+ const c:Ctx={d:{...d,...pd} as Device,spec,live,online:live.online,kit:new Kit(),root,detail:scale==='inspect',q:1,board:b};
  if(spec.shape==='rack')buildRack(c,scale);
  else if(spec.shape==='tower')buildTower(c,scale);
  else if(spec.shape==='ap'||spec.shape==='disk')buildAp(c,scale);

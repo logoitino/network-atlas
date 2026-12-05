@@ -35,6 +35,6 @@ const move=(b:Board,id:string,unit:number)=>patch(b,id,d=>({...d,rack:'rk-b',uni
 export const ui:Record<string,UiSolver>={
  balance:b=>move(move(b,'srv11',2),'srv12',4),
  airflow:b=>patch(b,'tor1',d=>({...d,airflow:'front-to-back'} as Device)),
- blanking:b=>({...b,racks:b.racks.map(r=>r.id==='rk-a'?{...r,blanking:true}:r)}),
+ blanking:b=>({...b,racks:b.racks.map(r=>{if(r.id!=='rk-a')return r;const {blanking:_,...rest}=r as typeof r&{blanking?:boolean};return rest;})}),
 };
 export default {exercise,ui} satisfies ExerciseModule;

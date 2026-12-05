@@ -41,6 +41,8 @@ export type NetConfig={
  stp?:{priority?:number;mode?:'pvst'|'rapid-pvst';disabledVlans?:number[]}; // no spanning-tree vlan N
  domain?:string;enableSecret?:string;banner?:string;
  saved?:boolean;                          // copy running-config startup-config
+ defaultGateway?:string;                  // ip default-gateway (L2 switch management traffic when ip routing is off)
+ setupDone?:boolean;                      // initial configuration dialog answered (CLI)
  startup?:string;                         // saved startup-config text
  features?:string[];                      // NX-OS `feature …`
  helpers?:Record<string,string[]>;        // ip helper-address keyed by port or Vlan10
@@ -48,11 +50,18 @@ export type NetConfig={
  enablePassword?:string;servicePwEnc?:boolean;noDomainLookup?:boolean;
  lines?:{con?:{password?:string;login?:boolean};vty?:{password?:string;login?:boolean;transport?:string}};
  stpVlan?:Record<string,number>;          // per-VLAN STP priority
+ services?:{dns?:{enabled:boolean;records:{name:string;type:'A'|'CNAME';value:string}[]};http?:{enabled:boolean;https?:boolean;title?:string};ssh?:{enabled:boolean;version?:1|2};telnet?:{enabled:boolean};
+  ntp?:{master?:boolean;stratum?:number;servers?:string[]};snmp?:{communities?:{name:string;mode:'ro'|'rw'}[];location?:string;contact?:string};syslog?:{server?:boolean;hosts?:string[];level?:number};tftp?:{enabled:boolean};ftp?:{enabled:boolean}};
+ users?:{name:string;privilege:number;secret?:string}[];
+ vty?:{transport:('ssh'|'telnet')[];login:'local'|'line'|'none';acl?:string};
+ nameServers?:string[];                   // ip name-server
+ rsaKeyBits?:number;                      // crypto key generate rsa modulus N (SSH needs domain + key on IOS)
+ clock?:{timezone?:string;offsetH?:number};
  acls?:Record<string,Acl>;                // ip access-list (name or number); src/dst 'any' or 'host A' allowed
  nat?:{overload?:{acl:string;iface:string};static?:{inside:string;outside:string}[]};
 };
 
-export type PduKind='ARP'|'ICMP'|'DHCP'|'OSPF'|'BGP'|'STP'|'LLDP'|'DNS';
+export type PduKind='ARP'|'ICMP'|'DHCP'|'OSPF'|'BGP'|'STP'|'LLDP'|'DNS'|'TCP'|'UDP'|'HTTP'|'HTTPS'|'SSH'|'TELNET'|'NTP'|'SNMP'|'SYSLOG'|'TFTP'|'FTP';
 export type SimEvent={
  seq:number;time:number;                  // ms since start of the operation
  device:string;                           // where the event happens

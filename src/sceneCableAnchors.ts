@@ -55,7 +55,7 @@ export function sceneAppliance(d:Device,b:Board):SceneAppliance{
 const HIDDEN=new T.MeshBasicMaterial({visible:false});
 const KEEP_NAMES=new Set(['chassis','removable top service cover','front panel chassis wall','rear panel chassis wall','chassis side wall','chassis floor','Top Cover']);
 function keepSeparate(o:T.Object3D):boolean{
- for(let cur:T.Object3D|null=o;cur;cur=cur.parent){const u=cur.userData??{};if(u.socket!==undefined||u.portLed||u.plugRig||u.plugBoot||u.portHit||cur.name==='cage bore'||KEEP_NAMES.has(cur.name))return true;if(u.deviceId)break;}
+ for(let cur:T.Object3D|null=o;cur;cur=cur.parent){const u=cur.userData??{};if(u.socket!==undefined||u.portLed||u.plugRig||u.plugBoot||u.portHit||u.blinkLed||u.statusLed||u.component||cur.name==='cage bore'||KEEP_NAMES.has(cur.name))return true;if(u.deviceId)break;}
  return false;
 }
 export function mergeStatic(root:T.Object3D,keep:ReadonlySet<T.Object3D>=new Set()):number{

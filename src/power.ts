@@ -3,7 +3,7 @@
    class figures, not vendor numbers. All results are teaching values. */
 import {deviceUnits,rackStandard,usesOrv3Adapter,type Board,type Device,type Rack} from './board.ts';
 import {modelMount} from './references.ts';
-import {deviceOnline,psuPair} from './hardware.ts';
+import {deviceOnline,fanBays,psuBays} from './hardware.ts';
 
 export type PowerProfile={typicalW:number;maxW:number;psuCount:number;psuW:number;feed:'ac'|'busbar'|'poe'|'adapter'|'none';illustrative?:boolean};
 const P=(typicalW:number,maxW:number,psuCount:number,psuW:number,feed:PowerProfile['feed']='ac',illustrative=false):PowerProfile=>({typicalW,maxW,psuCount,psuW,feed,illustrative});
@@ -29,7 +29,7 @@ export type DevicePower={typicalW:number;maxW:number;actualW:number;psus:{count:
 /** Draw of one device. `traffic` 0..1 moves the draw from typical toward max; powered-off or PSU-less devices draw 0. */
 export function devicePower(d:Device,o:{traffic?:number}={}):DevicePower{
  const p=powerProfile(d),t=Math.min(1,Math.max(0,o.traffic??0));
- const installed=p.psuCount>=2?psuPair(d).filter(Boolean).length+Math.max(0,p.psuCount-2):p.psuCount;
+ const installed=psuBays(d).filter(b=>b.ok).length;
  const on=d.kind==='patch'?false:deviceOnline(d);
  const actualW=on?Math.round((p.typicalW+(p.maxW-p.typicalW)*t)*10)/10:0;
  return {typicalW:p.typicalW,maxW:p.maxW,actualW,psus:{count:p.psuCount,installed,ratingW:p.psuW,redundant:installed>=2&&(installed-1)*p.psuW>=p.maxW},feed:p.feed,illustrative:Boolean(p.illustrative)};
@@ -78,6 +78,7 @@ export function rackThermal(board:Board,rackId:string,o:{traffic?:number;supplyC
  const r=board.racks.find(x=>x.id===rackId),devs=board.devices.filter(d=>d.rack===rackId&&deviceUnits(d)>0),warnings:string[]=[];
  const heatW=Math.round(devs.reduce((s,d)=>s+devicePower(d,o).actualW,0));
  let inletC=o.supplyC??24;
+ for(const d of devs){const bad=fanBays(d).filter(f=>!f.ok).length;if(bad&&devicePower(d,o).actualW>0){warnings.push(`${d.name} has ${bad} failed or missing fan tray${bad>1?'s':''}: its exhaust runs hotter and it reports amber.`);inletC+=.5*bad;}}
  for(const d of devs)if(deviceAirflow(d)==='back-to-front'&&devicePower(d,o).actualW>0){warnings.push(`${d.name} exhausts into the cold aisle — reverse-airflow mismatch (set front-to-back or turn the device).`);inletC+=1.5;}
  const used=devs.reduce((s,d)=>s+deviceUnits(d),0),open=(r?.units??0)-used;
  if(r&&r.blanking===false&&open>0&&heatW>0){warnings.push(`${open} open U without blanking panels: hot exhaust recirculates to the front.`);inletC+=Math.min(3,open*.15);}

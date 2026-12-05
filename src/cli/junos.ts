@@ -34,6 +34,9 @@ export function junosSet(d:Device):string[]{
   for(const p of ports(d)){const c=n.ifaces?.[p];if(!c?.ip||!c.mask)continue;const nw=n.ospf.networks.find(x=>inSubnet(c.ip!,x.net,S.wildOk(x.wildcard)?len2mask(32-mask2len(x.wildcard==='0.0.0.0'?'255.255.255.255':maskToWild(x.wildcard))):'255.255.255.255'));
    if(nw)L.push(`set protocols ospf area ${areaDot(nw.area)} interface ${ifn(d,p)}.0${n.ospf.passive?.includes(p)?' passive':''}`);}}
  if(n.stp?.priority!==undefined)L.push(`set protocols rstp bridge-priority ${n.stp.priority/1024}k`);
+ {const sv=n.services??{};if(n.domain)L.push(`set system domain-name ${n.domain}`);for(const x of n.nameServers??[])L.push(`set system name-server ${x}`);if(sv.ssh?.enabled)L.push('set system services ssh');if(sv.telnet?.enabled)L.push('set system services telnet');if(sv.http?.enabled)L.push(`set system services web-management ${sv.http.https?'https':'http'}`);
+  for(const x of sv.ntp?.servers??[])L.push(`set system ntp server ${x}`);for(const c of sv.snmp?.communities??[])L.push(`set snmp community ${c.name} authorization read-${c.mode==='ro'?'only':'write'}`);for(const h of sv.syslog?.hosts??[])L.push(`set system syslog host ${h} any notice`);
+  for(const u of n.users??[])L.push(`set system login user ${u.name} class ${u.privilege>=15?'super-user':'read-only'} authentication encrypted-password "$6$${(u.secret??'').length}"`);}
  return L;
 }
 type Commit={at:string;set:string[]};
@@ -43,7 +46,7 @@ const areaDot=(a:number)=>[24,16,8,0].map(s=>Math.floor(a/2**s)%256).join('.');
 
 type Applied={name:string;disabled:string[];portProfiles:Record<string,PortProfile>;net:NetExt};
 function parseSet(d:Device,lines:string[]):{ok:true;v:Applied}|{ok:false;err:string}{
- const n=cloneNet(d);n.ifaces={};n.svis={};n.vlans={};n.routes=[];n.loopbacks={};const keepOspf=n.ospf;delete n.ospf;
+ const n=cloneNet(d);n.ifaces={};n.svis={};n.vlans={};n.routes=[];n.loopbacks={};const keepOspf=n.ospf;delete n.ospf;delete n.nameServers;n.users=[] as NonNullable<NetExt["users"]>;if(n.services){delete n.services.ssh;delete n.services.telnet;delete n.services.ntp;delete n.services.snmp;delete n.services.syslog;delete n.services.http;}
  let name=d.name;const disabled:string[]=[],pp:Record<string,PortProfile>={},members:Record<string,string[]>={},modes:Record<string,'access'|'trunk'>={};
  const vlanIds:Record<string,number>={};
  for(const l of lines){const m=l.match(/^set vlans (\S+) vlan-id (\d+)/);if(m)vlanIds[m[1]]=Number(m[2]);}
@@ -69,6 +72,15 @@ function parseSet(d:Device,lines:string[]):{ok:true;v:Applied}|{ok:false;err:str
   else if((m=l.match(/^set routing-options router-id (\S+)/))){n.ospf??={pid:1,networks:[]};n.ospf.routerId=m[1];}
   else if((m=l.match(/^set protocols ospf area (\S+) interface (\S+?)(?:\.0)?( passive)?$/))){const p=resolveIf(d,m[2]);n.ospf??={pid:keepOspf?.pid??1,networks:[]};const area=isIp(m[1])?ip2n(m[1]):Number(m[1]);const c=p?n.ifaces?.[p]:undefined;
    if(p&&c?.ip)n.ospf.networks.push({net:c.ip,wildcard:'0.0.0.0',area});else if(p)n.ospf.networks.push({net:'0.0.0.0',wildcard:'255.255.255.255',area});if(p&&m[3])n.ospf.passive=[...(n.ospf.passive??[]),p];}
+  else if((m=l.match(/^set system services (ssh|telnet)$/))){n.services??={};n.services[m[1] as 'ssh'|'telnet']={enabled:true};}
+  else if(/^set system services web-management https?/.test(l)){n.services??={};n.services.http={enabled:true,https:/https/.test(l)};}
+  else if((m=l.match(/^set system name-server (\S+)/)))n.nameServers=[...new Set([...(n.nameServers??[]),m[1]])];
+  else if((m=l.match(/^set system domain-name (\S+)/)))n.domain=m[1];
+  else if((m=l.match(/^set system ntp server (\S+)/))){n.services??={};n.services.ntp={...n.services.ntp,servers:[...new Set([...(n.services.ntp?.servers??[]),m[1]])]};}
+  else if((m=l.match(/^set snmp community (\S+) authorization read-(only|write)/))){n.services??={};const sn=n.services.snmp??={communities:[]};sn.communities=[...(sn.communities??[]).filter(x=>x.name!==m![1]),{name:m[1],mode:m[2]==='only'?'ro':'rw'}];}
+  else if((m=l.match(/^set system syslog host (\S+)/))){n.services??={};const sy=n.services.syslog??={};sy.hosts=[...new Set([...(sy.hosts??[]),m[1]])];}
+  else if((m=l.match(/^set system login user (\S+) class (\S+) authentication encrypted-password/))){const old=(cloneNet(d).users??[]).find(x=>x.name===m![1]);n.users=[...(n.users??[]).filter(x=>x.name!==m![1]),{name:m[1],privilege:m[2]==='super-user'?15:1,secret:old?.secret}];}
+  else if((m=l.match(/^set system login user (\S+) class (\S+) authentication plain-text-password-value (\S+)/)))n.users=[...(n.users??[]).filter(x=>x.name!==m![1]),{name:m[1],privilege:m[2]==='super-user'?15:1,secret:m[3]}];
   else if((m=l.match(/^set protocols rstp bridge-priority (\d+)k/)))n.stp={...n.stp,priority:Number(m[1])*1024,mode:'rapid-pvst'};
   void t;
  }

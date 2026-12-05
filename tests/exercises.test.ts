@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {EXERCISES,PENDING_EXERCISES,UI_SOLVERS} from '../src/exercises/index.ts';
 import {parseBoard,ports,type Board} from '../src/board.ts';
-import {runLiveCli,initialCli} from '../src/manage.ts';
+import {runLiveCli,initialCli,consoleStartCli,needsSetup,runHostSession,type HostSession} from '../src/manage.ts';
 import {runHostCommand} from '../src/hostShell.ts';
 import {createNetRuntime} from '../src/net/engine.ts';
 import type {Exercise,ExerciseTask} from '../src/exercises/types.ts';
@@ -11,6 +11,9 @@ import type {Exercise,ExerciseTask} from '../src/exercises/types.ts';
 const INITIALLY_PASSING=new Set(['dc-ecmp-plane-failure/ecmp']);
 /** Tasks whose model answer is correct but the simulator cannot satisfy yet (reported upstream). Run as todo. */
 const KNOWN_GAPS:Record<string,string>={};
+/** Exercises whose solved board loses state on save/load because of a board.ts bug (reported upstream). */
+const ROUNDTRIP_GAPS:Record<string,string>={
+};
 const CLI_ERROR=/^%\s*(Invalid|Incomplete|Ambiguous|Unrecognized)|command not found|subcommand not found|Invalid port name|Invalid (prefix|address)/m;
 
 const key=(e:Exercise,t:ExerciseTask)=>`${e.id}/${t.id}`;
@@ -21,8 +24,8 @@ function runCheck(e:Exercise,t:ExerciseTask,b:Board,rt:Rt=createNetRuntime()){re
 function applyTask(e:Exercise,t:ExerciseTask,b:Board,rt:Rt):{board:Board;errors:string[]}{
  let usedUi=false;const errors:string[]=[];
  for(const step of t.solution??[]){
-  if(step.mode==='cli'){let s=initialCli;for(const line of step.lines){const r=runLiveCli(b,step.device,s,line,rt);if(CLI_ERROR.test(r.output))errors.push(`${key(e,t)} on ${step.device}: "${line}" → ${r.output.trim().split('\n').slice(-1)[0]}`);b=r.board;s=r.session;}}
-  else if(step.mode==='host'){for(const line of step.lines){const r=runHostCommand(b,rt,step.device,line);if(/not recognized|command not found|Error:/.test(r.output))errors.push(`${key(e,t)} host ${step.device}: "${line}" → ${r.output.trim()}`);b=r.board;}}
+  if(step.mode==='cli'){const dv=b.devices.find(x=>x.id===step.device);let s=dv&&needsSetup(dv)?consoleStartCli(dv):initialCli;for(const line of step.lines){const r=runLiveCli(b,step.device,s,line,rt);if(CLI_ERROR.test(r.output))errors.push(`${key(e,t)} on ${step.device}: "${line}" → ${r.output.trim().split('\n').slice(-1)[0]}`);b=r.board;s=r.session;}}
+  else if(step.mode==='host'){let hs:HostSession={};for(const line of step.lines){const r=runHostSession(b,rt,step.device,hs,line);if(/not recognized|command not found|Error:/.test(r.output))errors.push(`${key(e,t)} host ${step.device}: "${line}" → ${r.output.trim()}`);b=r.board;hs=r.session;}}
   else if(!usedUi){const solve=UI_SOLVERS[e.id]?.[t.id];if(solve&&!runCheck(e,t,b,rt).ok){b=solve(b);usedUi=true;}}
  }
  return {board:b,errors};
@@ -38,7 +41,7 @@ function solveAll(e:Exercise):string[]{
  }
  for(const task of e.tasks){if(KNOWN_GAPS[key(e,task)]||INITIALLY_PASSING.has(key(e,task)))continue;const c=runCheck(e,task,b,rt);if(!c.ok&&!out.some(x=>x.startsWith(key(e,task))))out.push(`${key(e,task)} regressed by later tasks: ${c.detail}`);
   const t0=performance.now();runCheck(e,task,b,rt);const ms=performance.now()-t0;if(ms>=20)out.push(`${key(e,task)} slow on solved board (${ms.toFixed(1)} ms)`);}
- try{parseBoard(JSON.stringify(b));}catch(err){out.push(`solved board is not a valid save: ${(err as Error).message}`);}
+ try{const back=parseBoard(JSON.stringify(b));const norm=(x:Board)=>{const j=JSON.parse(JSON.stringify(x));for(const d of j.devices)if(d.net)delete d.net.startup;return j;};try{assert.deepEqual(norm(back),norm(b));}catch{if(!ROUNDTRIP_GAPS[e.id])out.push(`${e.id}: solved board does not survive save/load (a field the solution sets is dropped by parseBoard)`);}}catch(err){out.push(`solved board is not a valid save: ${(err as Error).message}`);}
  return out;
 }
 
@@ -76,6 +79,9 @@ for(const e of EXERCISES){
  test(`${e.id}: model solutions make every task pass`,()=>{const p=solveAll(e);assert.deepEqual(p,[],p.join('\n'));});
 }
 
+for(const [id,why] of Object.entries(ROUNDTRIP_GAPS))test(`save/load gap ${id}`,t=>{const e=EXERCISES.find(x=>x.id===id)!;let b=e.setup();const rt=createNetRuntime();for(const task of e.tasks)b=applyTask(e,task,b,rt).board;
+ const back=parseBoard(JSON.stringify(b));const norm=(x:Board)=>{const j=JSON.parse(JSON.stringify(x));for(const d of j.devices)if(d.net)delete d.net.startup;return j;};
+ try{assert.deepEqual(norm(back),norm(b));t.diagnostic(`${id} now survives save/load — remove it from ROUNDTRIP_GAPS`);}catch{t.todo(why);}});
 for(const [k,why] of Object.entries(KNOWN_GAPS))test(`known gap ${k}`,t=>{const e=EXERCISES.find(x=>x.id===k.split('/')[0])??PENDING_EXERCISES.find(x=>x.id===k.split('/')[0]);assert.ok(e,`unknown exercise in KNOWN_GAPS: ${k}`);
  let b=e.setup();const rt=createNetRuntime();for(const task of e.tasks){b=applyTask(e,task,b,rt).board;if(key(e,task)===k){if(task.check({board:b,rt}).ok)t.diagnostic(`${k} now passes — remove it from KNOWN_GAPS`);else t.todo(why);return;}}});
 

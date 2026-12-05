@@ -80,6 +80,10 @@ const carries=(d:Device,p:string,v:number)=>egressTag(d,p,v)!==undefined;
 const stpCost=(speed:number)=>speed>=20000?1:speed>=10000?2:speed>=1000?4:speed>=100?19:100;
 export const ospfCostOf=(i:L3If)=>i.cost??Math.max(1,Math.floor(100/Math.max(1,i.speed)));
 
+/** Hardware agent hooks (Device.hw, read defensively): all PSUs failed → device down; a removed module takes its ports down. */
+export function hwDown(d:Device,port:string):string{const hw=(d as unknown as {hw?:{modules?:{slot?:string;id?:string;removed?:boolean;present?:boolean;ports?:string[]}[]}}).hw;if(!hw)return '';
+ // PSU health is applied by hardware.ts deviceOnline()/linkDetail(); only modules listing their ports are handled here.
+ const m=hw.modules?.find(x=>(x.removed||x.present===false)&&x.ports?.includes(port));return m?`${d.name} ${port} has no carrier (module ${m.slot??m.id??''} removed).`:'';}
 function buildLinks(b:Board){
  const links:Link[]=[],seen=new Set<string>();
  for(const c of b.cables){
@@ -100,8 +104,8 @@ function buildLinks(b:Board){
   }
   segs.forEach(s=>seen.add(s.id));
   if(!ok||ends.length<2)continue;
-  const det=segs.map(s=>linkDetail(b,s)),bad=det.find(x=>!x.up);
-  links.push({id:c.id,cables:segs.map(s=>s.id),a:ends[0],b:ends[1],up:!bad,reason:(bad??det[0]).reason,speed:Math.min(portSpeed(ends[0].dev,ends[0].port),portSpeed(ends[1].dev,ends[1].port)),stack:false});
+  const det=segs.map(s=>linkDetail(b,s)),bad=det.find(x=>!x.up),hw=hwDown(ends[0].dev,ends[0].port)||hwDown(ends[1].dev,ends[1].port);
+  links.push({id:c.id,cables:segs.map(s=>s.id),a:ends[0],b:ends[1],up:!bad&&!hw,reason:hw||(bad??det[0]).reason,speed:Math.min(portSpeed(ends[0].dev,ends[0].port),portSpeed(ends[1].dev,ends[1].port)),stack:false});
  }
  for(const d of b.devices)for(const p of backplaneNeighbors(b,d))if(d.id<p.id)links.push({id:`stack:${d.id}:${p.id}`,cables:[],a:{dev:d,port:'Stack:'+p.id},b:{dev:p,port:'Stack:'+d.id},up:true,reason:'Stack backplane up.',speed:480000,stack:true});
  return links;
@@ -324,6 +328,7 @@ function buildRouting(c:Ctx){
   if(isHostDev(d)){const nic=c.ifs.get(d.id)![0],gw=hostAddressOf(d).gateway;if(nic?.ip&&nic.up&&isIp(gw))list.push({code:'S*',prefix:'0.0.0.0',mask:'0.0.0.0',nextHop:gw,iface:nic.name,ad:1,metric:0});pre.set(d.id,list);continue;}
   list=[...list,...(ospfRoutes.get(d.id)??[])];
   if(isRouterDev(d))for(const s of d.net?.routes??[]){if(!isIp(s.prefix)||!isIp(s.mask)||!isIp(s.nextHop))continue;const iface=viaIf(list,s.nextHop);if(!iface)continue;list.push({code:s.prefix==='0.0.0.0'&&s.mask==='0.0.0.0'?'S*':'S',prefix:netOf(s.prefix,s.mask),mask:s.mask,nextHop:s.nextHop,iface,ad:s.ad??1,metric:0});}
+  if(d.kind==='switch'&&!isRouterDev(d)&&isIp(d.net?.defaultGateway)){const iface=viaIf(list,d.net!.defaultGateway!);if(iface)list.push({code:'S*',prefix:'0.0.0.0',mask:'0.0.0.0',nextHop:d.net!.defaultGateway!,iface,ad:1,metric:0});}
   pre.set(d.id,list);
  }
  // eBGP/iBGP between directly connected peers; path-vector propagation with AS-path loop prevention.

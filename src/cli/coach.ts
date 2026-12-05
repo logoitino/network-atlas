@@ -119,6 +119,7 @@ const IOS_EX:Ex[]=[
  [/^no switchport$/,()=>'Turns the switch port into a routed (layer-3) port so it can take an IP address. It stops switching VLAN traffic.'],
  [/^ip address (\S+) (\S+)/,m=>`Assigns ${m[1]}/${mask2len(m[2])} to the interface. The device now owns that address, answers ARP for it and adds a connected route to ${netOf(m[1],m[2])}/${mask2len(m[2])}.`],
  [/^ip helper-address (\S+)/,m=>`Relays DHCP broadcasts heard on this interface to the server ${m[1]}, so hosts here can get addresses from a server in another subnet.`],
+ [/^ip default-gateway (\S+)/,(m,d)=>`Gives this layer-2 switch's own management traffic (ping, SSH, SNMP, syslog from its SVI) a gateway ${m[1]} for other subnets. It does not route user traffic and is ignored while \`ip routing\` is on${d.net?.ipRouting?' — which it is on this switch, so use `ip route 0.0.0.0 0.0.0.0 '+m[1]+'` instead':''}.`],
  [/^ip routing$/,()=>'Turns on IPv4 routing on a multilayer switch so SVIs and routed ports forward between subnets.'],
  [/^ip route (\S+) (\S+) (\S+)/,m=>`Adds a static route: traffic for ${m[1]}/${mask2len(m[2])} is sent to next hop ${m[3]}.${m[1]==='0.0.0.0'?' This is the default route (gateway of last resort).':''}`],
  [/^router ospf (\d+)/,m=>`Starts OSPF process ${m[1]} and enters router configuration. Add \`network\` statements to choose which interfaces run OSPF.`],
@@ -277,6 +278,7 @@ export function nextCommands(board:Board,deviceId:string,session:CliSession):Nex
    if(sw&&hostPort&&portProfile(d,hostPort).mode!=='access')add(`interface ${cliName(d,hostPort)}`,`configure the port to ${'the host'}`);
    if(sw&&swPort&&portProfile(d,swPort).mode!=='trunk')add(`interface ${cliName(d,swPort)}`,'make the switch-to-switch link a trunk');
    if(sw&&!vlanIds.length)add('vlan 10','create a VLAN for users');
+   if(sw&&Object.keys(n.svis??{}).some(v=>n.svis![v].ip)&&!n.ipRouting&&!n.defaultGateway)add('ip default-gateway 10.0.10.1','let the switch\'s management SVI reach other subnets (L2 switch)');
    if(sw&&Object.keys(n.svis??{}).some(v=>n.svis![v].ip)&&!n.ipRouting)add('ip routing','your SVIs have addresses — enable routing between VLANs');
    if(!sw&&d.kind==='router'&&!ports.some(p=>n.ifaces?.[p]?.ip))add(`interface ${cliName(d,ports[0])}`,'give the router an interface address');
    if(!n.ospf&&(d.kind==='router'||n.ipRouting))add('router ospf 1','advertise your subnets dynamically');

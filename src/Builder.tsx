@@ -29,6 +29,10 @@ import {roleStyle,ROLE_STYLE,deviceRole,type Role} from './roles';
 import {cableColor,cableLegendItems,type CableColorMode} from './cableColors';
 import {portStat as portStatFn} from './portTelemetry';
 import {PlannerPanel,type AssistantTab} from './ui/PlannerPanel';
+import {AnatomyPanel} from './ui/AnatomyPanel';
+import {deviceComponents,type Component} from './anatomy';
+import {OsiLens} from './ui/OsiLens';
+import {ExportDialog} from './ui/ExportDialog';
 import {loadProgress,saveProgress} from './ui/SkillsTab';
 import type {Progress} from './exercises/skills';
 import {diagnose} from './net/doctor';
@@ -68,7 +72,7 @@ export function Builder({view}:{view:'network'|'dc'}){
  const [pendingCable,setPendingCable]=useState<{type:CableType;from:Endpoint|null}|null>(null),[cablePt,setCablePt]=useState<{x:number;y:number}|null>(null),[cableGhost,setCableGhost]=useState<{type:CableType;x:number;y:number}|null>(null),[cliQueue,setCliQueue]=useState<{id:number;lines:string[]}|null>(null),[hover3d,setHover3d]=useState<HoverAnchor|null>(null);
  const cableDrag=useRef<{type:CableType;pid:number;sx:number;sy:number;moved:boolean}|null>(null);
  const [hoverPort,setHoverPort]=useState<Endpoint|null>(null),[paletteOpen,setPaletteOpen]=useState(false),[helpOpen,setHelpOpen]=useState(false);
- const keysRef=useRef<{zoom:()=>void;fit:()=>void;mode:(m:ToolMode)=>void;guide:()=>void;traffic:()=>void;planner:()=>void;health:()=>void;open:()=>void;save:()=>void}>({health:()=>{},zoom:()=>{},fit:()=>{},mode:()=>{},guide:()=>{},traffic:()=>{},planner:()=>{},open:()=>{},save:()=>{}});
+ const keysRef=useRef<{zoom:()=>void;fit:()=>void;mode:(m:ToolMode)=>void;guide:()=>void;traffic:()=>void;planner:()=>void;health:()=>void;open:()=>void;save:()=>void;exportPack:()=>void}>({exportPack:()=>{},health:()=>{},zoom:()=>{},fit:()=>{},mode:()=>{},guide:()=>{},traffic:()=>{},planner:()=>{},open:()=>{},save:()=>{}});
  const rt=useMemo(()=>createRuntime(),[]);
  const [toolMode,setToolMode]=useState<ToolMode>('select'),[trayOpen,setTrayOpen]=useState(true),[simMode,setSimMode]=useState<'realtime'|'simulation'>('realtime');
  const [pdus,setPdus]=useState<PduRecord[]>([]),[selPdu,setSelPdu]=useState<number|undefined>(),[simEvents,setSimEvents]=useState<SimEvent[]>([]),[simCursor,setSimCursor]=useState(-1),[simPlaying,setSimPlaying]=useState(false);
@@ -84,6 +88,7 @@ export function Builder({view}:{view:'network'|'dc'}){
  type Ctx={x:number;y:number;kind:'device'|'port'|'cable'|'canvas';id?:string;port?:string;pt?:{x:number;y:number}};
  const [cableMode,setCableMode]=useState<CableColorMode>(()=>{const v=localStorage.getItem('network-atlas-cable-mode');return v==='vlan'||v==='speed'||v==='status'?v:'type';}),[showLegend,setShowLegend]=useState(true),[roleTint,setRoleTint]=useState(true);
  useEffect(()=>{try{localStorage.setItem('network-atlas-cable-mode',cableMode);}catch{/* */}},[cableMode]);
+ const [anatomyOpen,setAnatomyOpen]=useState(true),[osiOpen,setOsiOpen]=useState<{from?:string;to?:string}|null>(null),[exportOpen,setExportOpen]=useState(false),[booting,setBooting]=useState<Record<string,number>>({});
  const [exZoom,setExZoom]=useState(false),[exTask,setExTask]=useState<ExerciseTask|null>(null),[labels3d,setLabels3d]=useState(true),[xray,setXray]=useState(false);
  const [progress,setProgressRaw]=useState<Progress>(loadProgress),[assistTab,setAssistTab]=useState<AssistantTab|undefined>();
  const recordProgress=(id:string,p:{best:number;completed:boolean;hintsUsed:number;answersShown:number;timeS:number})=>setProgressRaw(cur=>{const prev=cur.exercises[id];const next:Progress={exercises:{...cur.exercises,[id]:{best:Math.max(prev?.best??0,p.best),completedAt:prev?.completedAt??(p.completed?Date.now():undefined),hintsUsed:Math.max(prev?.hintsUsed??0,p.hintsUsed),answersShown:Math.max(prev?.answersShown??0,p.answersShown),timeS:Math.max(prev?.timeS??0,p.timeS)}}};saveProgress(next);return next;});
@@ -150,7 +155,10 @@ export function Builder({view}:{view:'network'|'dc'}){
   if(id!==pick)setConfigPort('');
   setPick(id);setChassisOpen(false);const x=at(board,id);setPlacement(x?.rack||'');setUnit(String(x?.unit||1));setStackTarget('');
  }
- function patch(id:string,delta:Partial<Device>,message?:string){update({...board,devices:board.devices.map(x=>x.id===id?{...x,...delta}:x)},message);}
+ function sceneComponent(devId:string,compId:string){const dv=at(board,devId);if(!dv)return;let c:Component|undefined;try{c=deviceComponents(dv).find(x=>x.id===compId);}catch{c=undefined;}select(devId);setAnatomyOpen(true);if(c)note(`${dv.name}: ${c.label} — ${c.what}`);}
+ function patch(id:string,delta:Partial<Device>,message?:string){
+  const before=at(board,id);if(before&&delta.power===true&&!before.power){setBooting(bt=>({...bt,[id]:Date.now()}));window.setTimeout(()=>setBooting(bt=>{const n={...bt};delete n[id];return n;}),reduceMotion?400:6000);}
+  update({...board,devices:board.devices.map(x=>x.id===id?{...x,...delta}:x)},message);}
  function setStep(next:Step){
   setTool(next);setTools(true);setLiveOpen(false);setChassisOpen(false);dismissHoverNow();
   if(next==='test'){
@@ -201,6 +209,7 @@ export function Builder({view}:{view:'network'|'dc'}){
    if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'){e.preventDefault();setPaletteOpen(o=>!o);return;}
    if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='o'){e.preventDefault();keysRef.current.open();return;}
    if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='s'){e.preventDefault();keysRef.current.save();return;}
+   if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='e'){e.preventDefault();keysRef.current.exportPack();return;}
    const tag=(document.activeElement?.tagName||'').toUpperCase();
    if(tag==='INPUT'||tag==='SELECT'||tag==='TEXTAREA'||e.ctrlKey||e.metaKey||e.altKey)return;
    if(e.key==='?'){e.preventDefault();setHelpOpen(o=>!o);}
@@ -655,7 +664,7 @@ export function Builder({view}:{view:'network'|'dc'}){
   if(!show2D){if(view==='network')setNet3d(false);else setThree(false);}
   glideCamera({zoom:Number(z.toFixed(3)),x:Math.round(camCx-(BASE_W/z)/2),y:Math.round(cy-(BASE_H/z)/2)});note(`Zoomed to ${dv.name}. Port numbers and LEDs appear as you zoom in; press 0 to fit the map.`);
  }
- keysRef.current={health:()=>{setAssistTab('health');setPlannerOpen(true);},planner:()=>{setAssistTab(undefined);setPlannerOpen(o=>!o);},open:()=>fileRef.current?.click(),save:()=>exportBoard(),traffic:()=>setTrafficOpen(o=>!o),guide:()=>setGuideOpen(o=>!o),mode:chooseTool,zoom:()=>{const id=focusDevice?.id??pick;if(id)zoomToDevice(id);else note('Select a device first, then press F to zoom to it.');},fit:fitMap};
+ keysRef.current={exportPack:()=>setExportOpen(true),health:()=>{setAssistTab('health');setPlannerOpen(true);},planner:()=>{setAssistTab(undefined);setPlannerOpen(o=>!o);},open:()=>fileRef.current?.click(),save:()=>exportBoard(),traffic:()=>setTrafficOpen(o=>!o),guide:()=>setGuideOpen(o=>!o),mode:chooseTool,zoom:()=>{const id=focusDevice?.id??pick;if(id)zoomToDevice(id);else note('Select a device first, then press F to zoom to it.');},fit:fitMap};
  const kScale=Math.min(mapSize.w/vw,mapSize.h/vh),lod=kScale>=2.4?2:kScale>=1.15?1:0;
  const hovered=hoverDev||hover3d?.id||'';
  const guideCtx=focus?{device:focusDevice?.id,port:focus.kind==='port'?focus.port:undefined}:hovered?{device:hovered}:{};
@@ -695,19 +704,19 @@ export function Builder({view}:{view:'network'|'dc'}){
  const cableItems:MenuItem[]=[{label:'Automatic (picks the right cable)',checked:autoCable!==undefined,run:()=>{setPendingCable(null);setAutoCable(autoCable===undefined?null:undefined);}},...trayItems.map(it=>({label:it.label,checked:pendingCable?.type===it.type,run:()=>{setAutoCable(undefined);setPendingCable({type:it.type,from:null});setCablePt(null);note(`Holding ${it.label}: click a highlighted port, then the far-end port.`);}}))];
  const labItems:MenuItem[]=LAB_PRESETS.map(l=>({label:l.label,run:()=>loadLab(l.id)}));
  const menus:Menu[]=[
-  {label:'File',items:[{label:'New workspace',run:()=>{if(window.confirm('Start an empty workspace? Undo delete can restore this one.'))replace(blank(),'New empty workspace. Undo delete restores the previous one.');}},{label:'Open layout…',shortcut:'Ctrl O',run:()=>fileRef.current?.click()},{label:'Download layout',shortcut:'Ctrl S',run:exportBoard},'-',{label:'Load lab',children:labItems},{label:'Guided exercises…',shortcut:'G',run:()=>setGuideOpen(true)},'-',{label:'Undo delete',disabled:!undoBoard,run:undoDelete}]},
+  {label:'File',items:[{label:'Project details & export…',shortcut:'Ctrl E',run:()=>setExportOpen(true)},'-',{label:'New workspace',run:()=>{if(window.confirm('Start an empty workspace? Undo delete can restore this one.'))replace(blank(),'New empty workspace. Undo delete restores the previous one.');}},{label:'Open layout…',shortcut:'Ctrl O',run:()=>fileRef.current?.click()},{label:'Download layout',shortcut:'Ctrl S',run:exportBoard},'-',{label:'Load lab',children:labItems},{label:'Guided exercises…',shortcut:'G',run:()=>setGuideOpen(true)},'-',{label:'Undo delete',disabled:!undoBoard,run:undoDelete}]},
   {label:'Edit',items:[{label:'Undo layout',disabled:!layoutUndo,run:()=>{if(layoutUndo){setBoard(layoutUndo);setLayoutUndo(null);note('Layout restored.');}}},{label:'Undo delete',disabled:!undoBoard,run:undoDelete},'-',{label:'Duplicate selected',disabled:!sel,run:()=>sel&&duplicateDevice(sel.id)},{label:'Rotate selected',disabled:!sel,run:()=>sel&&rotateDevice(sel.id)},{label:'Delete selected',shortcut:'Del',disabled:!sel,danger:true,run:()=>sel&&removeById(sel.id)},'-',{label:'Select all (arrange)',disabled:view!=='network'||board.devices.length<2,run:()=>{setMulti(board.devices.filter(v=>!v.stackOn).map(v=>v.id));note('All devices selected: use the arrange bar to align them.');}},{label:'Clear selection',run:()=>{setMulti([]);setFocus(null);}}]},
   {label:'View',items:[{label:'Network map',checked:view==='network',run:()=>{location.hash='network';}},{label:'Data Center',checked:view==='dc',run:()=>{location.hash='datacenter';}},'-',{label:'2D',checked:show2D,run:()=>{if(view==='network')setNet3d(false);else setThree(false);}},{label:view==='network'?'3D bench':'3D racks',checked:!show2D,run:()=>{if(view==='network')setNet3d(true);else setThree(true);}},...(view==='dc'?[{label:'Rear view of racks',checked:dcSide==='rear',run:()=>setDcSide(s=>s==='front'?'rear':'front')} as MenuItem]:[]),'-',{label:'Fit map',shortcut:'0',run:fitMap},{label:'Zoom in',run:()=>zoomMap(1.2)},{label:'Zoom out',run:()=>zoomMap(.83)},{label:'Zoom to selection',shortcut:'F',disabled:!sel,run:()=>sel&&zoomToDevice(sel.id)},{label:'Tidy layout',disabled:view!=='network'||board.devices.length<2,run:tidyLayout},'-',{label:'Build tools panel',checked:tools,run:()=>setTools(!tools)},{label:'Device tray',checked:trayOpen,run:()=>setTrayOpen(o=>!o)},{label:'Wide inspector',checked:wideDock,run:()=>setWideDock(w=>!w)},{label:'Live guide card',checked:!guideHidden,run:()=>setGuideHidden(h=>!h)},'-',{label:'Colour cables by',children:([['type','Cable type (jacket colour)'],['vlan','VLAN'],['speed','Speed'],['status','Link status']] as [CableColorMode,string][]).map(([m,l])=>({label:l,checked:cableMode===m,run:()=>setCableMode(m)}))},{label:'Legend',checked:showLegend,run:()=>setShowLegend(s=>!s)},{label:'Device role colours',checked:roleTint,run:()=>setRoleTint(r=>!r)},{label:'3D labels',checked:labels3d,run:()=>setLabels3d(l=>!l)},{label:'3D X-ray (see optics inside)',checked:xray,run:()=>setXray(x=>!x)}]},
   {label:'Insert',items:[{label:'Device',children:addItems},{label:'Cable',children:cableItems},...(view==='dc'?[{label:'19-inch rack',run:()=>quickRack()} as MenuItem,{label:'Open Rack V3',run:()=>quickRack('orv3')} as MenuItem,{label:'Auto-rack staged gear',disabled:!board.racks.length,run:autoRack} as MenuItem]:[]),{label:'Note',shortcut:'N',run:()=>chooseTool('note')}]},
   {label:'Tools',items:[...toolItems,'-',{label:'Automatic cable',checked:autoCable!==undefined,run:()=>{setPendingCable(null);setAutoCable(autoCable===undefined?null:undefined);}},{label:'Traffic generator',shortcut:'T',checked:trafficOpen,run:()=>setTrafficOpen(o=>!o)},{label:'Assistant (health, suggestions, planner, skills)',shortcut:'L',checked:plannerOpen,run:()=>{setAssistTab(undefined);setPlannerOpen(o=>!o);}},{label:'Command palette',shortcut:'Ctrl K',run:()=>setPaletteOpen(true)}]},
   {label:'Simulation',items:[{label:'Realtime',checked:simMode==='realtime',run:()=>setSimMode('realtime')},{label:'Simulation',checked:simMode==='simulation',run:()=>{setSimMode('simulation');setSimCursor(-1);}},'-',{label:simPlaying?'Pause':'Play',disabled:simMode!=='simulation'||!simEvents.length,run:()=>setSimPlaying(p=>!p)},{label:'Step forward',disabled:simMode!=='simulation'||!simEvents.length,run:()=>{setSimPlaying(false);setSimCursor(c=>Math.min(simEvents.length-1,c+1));}},{label:'Reset playback',disabled:!simEvents.length,run:()=>{setSimPlaying(false);setSimCursor(-1);}},'-',{label:'Add simple PDU',shortcut:'P',run:()=>chooseTool('pdu')},{label:'Delete all PDUs',disabled:!pdus.length,run:()=>{setPdus([]);setSimEvents([]);setSimCursor(-1);setHighlight([]);}}]},
-  {label:'Learn',items:[{label:'Guided exercises',shortcut:'G',checked:guideOpen,run:()=>setGuideOpen(o=>!o)},{label:'My skills & next steps',run:()=>{setAssistTab('skills');setPlannerOpen(true);}},{label:`Health check${healthCount?` (${healthCount})`:''}`,run:()=>{setAssistTab('health');setPlannerOpen(true);}},{label:'Plan a network (Assistant)',shortcut:'L',run:()=>{setAssistTab('plan');setPlannerOpen(true);}},{label:'Explain selected connection',disabled:!(focus?.kind==='port'||chosenCable),run:()=>{if(focus?.kind==='port')setExplain({kind:'port',e:{device:focus.device,port:focus.port}});else if(chosenCable)setExplain({kind:'cable',id:chosenCable});}},'-',{label:'Keyboard shortcuts',shortcut:'?',run:()=>setHelpOpen(true)}]},
+  {label:'Learn',items:[{label:'Guided exercises',shortcut:'G',checked:guideOpen,run:()=>setGuideOpen(o=>!o)},{label:'My skills & next steps',run:()=>{setAssistTab('skills');setPlannerOpen(true);}},{label:`Health check${healthCount?` (${healthCount})`:''}`,run:()=>{setAssistTab('health');setPlannerOpen(true);}},{label:'Plan a network (Assistant)',shortcut:'L',run:()=>{setAssistTab('plan');setPlannerOpen(true);}},{label:'OSI layers for a flow…',run:()=>setOsiOpen({from:sel?.id})},{label:'Explain selected connection',disabled:!(focus?.kind==='port'||chosenCable),run:()=>{if(focus?.kind==='port')setExplain({kind:'port',e:{device:focus.device,port:focus.port}});else if(chosenCable)setExplain({kind:'cable',id:chosenCable});}},'-',{label:'Keyboard shortcuts',shortcut:'?',run:()=>setHelpOpen(true)}]},
  ];
  let ctxItems:MenuItem[]=[],ctxTitle='';
  if(ctx){
   const dv=ctx.id?at(board,ctx.id):undefined;
   if(ctx.kind==='device'&&dv){ctxTitle=dv.name;const others=board.devices.filter(v=>v.id!==dv.id&&ports(v).length);
-   ctxItems=[{label:'Configure…',run:()=>openConfig(dv.id,'config')},...(dv.kind!=='patch'&&!isHostDev(dv)?[{label:'Open CLI',run:()=>openCLI(dv.id)} as MenuItem]:[]),...(isHostDev(dv)?[{label:'Desktop (IP config, command prompt)',run:()=>openConfig(dv.id,'desktop')} as MenuItem]:[]),{label:'Physical & health',run:()=>openConfig(dv.id,'physical')},{label:'360° view & teardown',run:()=>showChassis(dv.id)},{label:'Inspect tables',run:()=>setInspectId(dv.id)},{label:'Zoom to device',run:()=>zoomToDevice(dv.id)},'-',
+   ctxItems=[{label:'Configure…',run:()=>openConfig(dv.id,'config')},...(dv.kind!=='patch'&&!isHostDev(dv)?[{label:'Open CLI',run:()=>openCLI(dv.id)} as MenuItem]:[]),...(isHostDev(dv)?[{label:'Desktop (IP config, command prompt)',run:()=>openConfig(dv.id,'desktop')} as MenuItem]:[]),{label:'Physical & health',run:()=>openConfig(dv.id,'physical')},{label:'360° view & teardown',run:()=>showChassis(dv.id)},{label:'Inspect tables',run:()=>setInspectId(dv.id)},{label:'Zoom to device',run:()=>zoomToDevice(dv.id)},...(hasIp(dv.id)?[{label:'OSI layers from here…',run:()=>setOsiOpen({from:dv.id})} as MenuItem]:[]),'-',
     {label:'Connect automatically to',disabled:!others.length,children:others.slice(0,20).map(v=>({label:v.name,run:()=>autoConnect(dv.id,v.id)}))},
     ...(hasIp(dv.id)?[{label:'Ping from here to',children:board.devices.filter(v=>v.id!==dv.id&&hasIp(v.id)).slice(0,20).map(v=>({label:`${v.name} (${targetIp(v.id)})`,run:()=>runPdu(dv.id,v.id)}))} as MenuItem,{label:'Send traffic to',children:board.devices.filter(v=>v.id!==dv.id&&hasIp(v.id)).slice(0,20).map(v=>({label:v.name,run:()=>{setFlows(f=>[...f,{id:'f'+Date.now().toString(36),src:dv.id,dst:v.id,proto:'tcp',rateMbps:100,app:'web'}]);setTrafficOn(true);setTrafficOpen(true);}}))} as MenuItem]:[]),'-',
     ...(dv.kind!=='patch'?[{label:dv.power?'Power off':'Power on',run:()=>patch(dv.id,{power:!dv.power},`${dv.name}: power ${dv.power?'off':'on'}.`)} as MenuItem]:[]),{label:'Rotate',run:()=>rotateDevice(dv.id)},{label:'Duplicate',run:()=>duplicateDevice(dv.id)},...(dv.kind==='switch'?[{label:'Stack another switch on top',run:()=>addOnTopOf(dv.id)} as MenuItem]:[]),
@@ -747,7 +756,7 @@ export function Builder({view}:{view:'network'|'dc'}){
       onOpenChassis={()=>showChassis(focusDevice.id)} onDeleteDevice={id=>{setFocus(null);setLiveOpen(false);removeById(id);}} onClose={()=>setLiveOpen(false)} queued={cliQueue} rt={rt} onEvents={(ev,line)=>{const m=line.match(/(?:ping|traceroute|tracert)\s+(\S+)/i);const dst=m?board.devices.find(v=>targetIp(v.id)===m[1]||v.name.toLowerCase()===m[1].toLowerCase())?.id:undefined;recordTraffic(focusDevice.id,dst??focusDevice.id,/trace/i.test(line)?'TRACE':'ICMP',{events:ev,ok:ev.some(e=>e.action==='reply'||e.action==='receive'&&/reply/i.test(e.summary)),output:[]});}}/>
     :tab==='config'?<ConfigTab board={board} device={focusDevice} onNet={setNet} onPatch={patchFocus} note={note} initialPort={focus.kind==='port'?focus.port:undefined}/>
     :tab==='desktop'?<DesktopTab board={board} device={focusDevice} rt={rt} onNet={(n,m)=>setNet(n,m)} onBoard={(b,m)=>update(b,m)} run={line=>hostCommand(board,rt,focusDevice.id,line)} onEvents={(ev,label)=>{recordTraffic(focusDevice.id,focusDevice.id,label.includes('DHCP')?'DHCP':/trac/i.test(label)?'TRACE':'ICMP',{events:ev,ok:ev.some(e=>/reply|ack/i.test(e.summary)&&e.action!=='drop'),output:[]});}}/>
-    :focus.kind==='device'?<><SetupChecklist board={board} device={focusDevice} onAction={runAction} onRun={runCommands} commands={deviceCommands(board,focusDevice)}/><DeviceCard board={board} device={focusDevice} onPatch={patchFocus} onPort={port=>{setConfigPort(port);setFocus({kind:'port',device:focusDevice.id,port});}} onClose={()=>setFocus(null)} onChassis={()=>showChassis(focusDevice.id)} onCLI={()=>setLiveOpen(true)} onDelete={()=>{setFocus(null);removeById(focusDevice.id);}}/></>
+    :focus.kind==='device'?<><details className="anatomy-wrap" open={anatomyOpen} onToggle={e=>setAnatomyOpen((e.target as HTMLDetailsElement).open)}><summary>Anatomy — every part, light and module</summary><AnatomyPanel board={board} device={focusDevice} booting={Boolean(booting[focusDevice.id])} onPatch={patchFocus}/></details><SetupChecklist board={board} device={focusDevice} onAction={runAction} onRun={runCommands} commands={deviceCommands(board,focusDevice)}/><DeviceCard board={board} device={focusDevice} onPatch={patchFocus} onPort={port=>{setConfigPort(port);setFocus({kind:'port',device:focusDevice.id,port});}} onClose={()=>setFocus(null)} onChassis={()=>showChassis(focusDevice.id)} onCLI={()=>setLiveOpen(true)} onDelete={()=>{setFocus(null);removeById(focusDevice.id);}}/></>
     :ports(focusDevice).includes(focus.port)?<PortCard board={board} device={focusDevice} port={focus.port} onPatch={patchFocus} onBoard={(next,msg)=>update(next,msg)} onBack={()=>setFocus({kind:'device',id:focusDevice.id})} onClose={()=>setFocus(null)} note={note} onExplain={e=>setExplain({kind:'port',e})}/>:null}
     {!cli&&focus.kind==='port'&&suggestion.commands&&<details className="guide-cmd-toggle inspector-cmds" open><summary>Suggested commands for this port</summary><CommandBlock cmds={suggestion.commands} onRun={runCommands}/></details>}
    </div>
@@ -793,7 +802,7 @@ export function Builder({view}:{view:'network'|'dc'}){
      onDelete={id=>removeById(id)}
     />}
 
-    {chassisOpen&&d?<ChassisViewer board={board} device={d} onPatch={(delta,msg)=>patch(d.id,delta,msg)} initialDisassemble={initialDisassemble}/>:!show2D?(view==='network'?<NetworkScene
+    {chassisOpen&&d?<ChassisViewer board={board} device={d} onComponent={sceneComponent} onPatch={(delta,msg)=>patch(d.id,delta,msg)} initialDisassemble={initialDisassemble}/>:!show2D?(view==='network'?<NetworkScene
       board={board}
       highlight={highlight}
       selected={pick}
@@ -803,6 +812,7 @@ export function Builder({view}:{view:'network'|'dc'}){
       onDismissHover={dismissHoverNow}
       onInspect360={id=>showChassis(id)}
       onPort={(device,port)=>scenePort({device,port})}
+      onComponent={sceneComponent}
       selectedPort={focus?.kind==='port'?{device:focus.device,port:focus.port}:null}
       cableColorMode={cableMode} labels={labels3d} xray={xray} exerciseFocus={guideOpen&&exTask?.focus?{...exTask.focus,label:exTask.title,zoom:exZoom}:null} ghostCable={guideOpen?exTask?.ghost??null:null}
      />:<RackScene
@@ -814,6 +824,7 @@ export function Builder({view}:{view:'network'|'dc'}){
       onDismissHover={dismissHoverNow}
       onInspect360={id=>showChassis(id)}
       onPort={(device,port)=>scenePort({device,port})}
+      onComponent={sceneComponent}
       selectedPort={focus?.kind==='port'?{device:focus.device,port:focus.port}:null}
       cableColorMode={cableMode} labels={labels3d} xray={xray} exerciseFocus={guideOpen&&exTask?.focus?{...exTask.focus,label:exTask.title,zoom:exZoom}:null} ghostCable={guideOpen?exTask?.ghost??null:null}
      />):(
@@ -999,6 +1010,7 @@ export function Builder({view}:{view:'network'|'dc'}){
      {id:'search',label:'Search devices, ports, actions',key:'Ctrl/⌘ K',icon:'M9 9V6.5A2.5 2.5 0 1 0 6.5 9H9zm0 0h6m-6 0v6m6-6V6.5A2.5 2.5 0 1 1 17.5 9H15zm0 0v6m0 0h2.5a2.5 2.5 0 1 1-2.5 2.5V15zm0 0H9m0 0v2.5A2.5 2.5 0 1 1 6.5 15H9z',run:()=>setPaletteOpen(true)},
      {id:'health',label:`Health check${healthCount?` · ${healthCount} problem${healthCount===1?'':'s'}`:''}`,key:'K',icon:'M12 21s-7-4.5-9.5-9A5 5 0 0 1 12 6a5 5 0 0 1 9.5 6C19 16.5 12 21 12 21zM8 12h2l1-2 2 4 1-2h2',badge:healthCount,run:()=>{setAssistTab('health');setPlannerOpen(true);}},
      {id:'planner',label:'Assistant',key:'L',icon:'M4 6h16M4 12h10M4 18h6M17 14l3 3-3 3',run:()=>setPlannerOpen(o=>!o)},
+     {id:'osi',label:'OSI layers',icon:'M4 4h16v3H4zM4 10.5h16v3H4zM4 17h16v3H4z',run:()=>setOsiOpen(o=>o?null:{from:sel?.id})},
      {id:'traffic',label:'Traffic generator',key:'T',icon:'M3 12h4l3-8 4 16 3-8h4',run:()=>setTrafficOpen(o=>!o)},
      {id:'exercises',label:'Guided exercises',key:'G',icon:'M2 9l10-5 10 5-10 5zM6 11v5c3 2 9 2 12 0v-5M22 9v6',run:()=>setGuideOpen(o=>!o)},
      {id:'help',label:'Keyboard shortcuts',key:'?',icon:'M12 18h.01M9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.7v.5',run:()=>setHelpOpen(true)},
@@ -1011,6 +1023,8 @@ export function Builder({view}:{view:'network'|'dc'}){
     {paletteOpen&&<CommandPalette items={paletteItems} onClose={()=>setPaletteOpen(false)}/>}
     {helpOpen&&<ShortcutsHelp onClose={()=>setHelpOpen(false)}/>}
     {plannerOpen&&!chassisOpen&&<PlannerPanel key={assistTab??'x'} initialTab={assistTab} board={board} rt={rt} progress={progress} onApply={(nb,m)=>update(nb,m)} onFocus={f=>exerciseFocus(f)} onRunCli={(dev,lines)=>runCommands({device:dev,lines})} onStartExercise={id=>{const ex=findEx(id);if(ex){setPlannerOpen(false);startExercise(ex);}}} onClose={()=>setPlannerOpen(false)} onAdd={(k,m)=>addDevice(k as Kind,undefined,m)} onBuild={plan=>{tidyNext.current=false;setPlannerOpen(false);replace(plan.board,`Built: ${plan.title}. ${plan.summary} Undo delete restores your previous workspace.`);setPdus([]);setSimEvents([]);setSimCursor(-1);rt.clearArp();window.setTimeout(()=>fitRef.current(),80);}}/>}
+    {osiOpen&&!chassisOpen&&<OsiLens board={board} initialFrom={osiOpen.from} initialTo={osiOpen.to} onHighlight={id=>{select(id);zoomToDevice(id);}} onClose={()=>setOsiOpen(null)}/>}
+    {exportOpen&&<ExportDialog board={board} onProject={p=>update({...board,project:p},'Project details saved.')} onClose={()=>setExportOpen(false)}/>}
     {explain&&!chassisOpen&&<ExplainPanel key={explain.kind==='cable'?explain.id:`${explain.e.device}:${explain.e.port}`} board={board} target={explain} onClose={()=>setExplain(null)}/>}
     {showLegend&&show2D&&!chassisOpen&&board.cables.length>0&&<div className="cable-legend" role="group" aria-label="Cable colour legend">
      <select aria-label="Colour cables by" value={cableMode} onChange={e=>setCableMode(e.target.value as CableColorMode)}><option value="type">Cable type</option><option value="vlan">VLAN</option><option value="speed">Speed</option><option value="status">Link status</option></select>

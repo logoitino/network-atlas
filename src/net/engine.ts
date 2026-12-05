@@ -8,22 +8,26 @@ import {isIp,ip2n,n2ip,netOf,sameNet,broadcastOf} from './ip.ts';
 import {headers,type Pdu} from './pdu.ts';
 import type {EtherChannelRow,OspfIfRow,OspfLsa,BgpNeighborRow} from './features.ts';
 export {etherChannels,ospfInterfaces,ospfDatabase,bgpNeighbors,evalAcl,aclCheck} from './features.ts';
+export {osiView,type OsiLayer} from './osi.ts';
 import {aclCheck,ifExtra,evalAcl,etherChannels as ecView,ospfInterfaces as ospfIfView,ospfDatabase as ospfDbView,bgpNeighbors as bgpView} from './features.ts';
 import {BCAST,buildCtx,deliver,egressTag,flavorOf,hostAddressOf,ifName,isHostDev,isL2Port,isRouterDev,lookupRoute,Rec,shortIf,type Ctx,type L3If,type MacStore} from './topology.ts';
 export {buildCtx,hostAddressOf,ifName,isHostDev,isRouterDev} from './topology.ts';
 
-type Pkt={src:string;dst:string;ttl:number;proto:'icmp'|'udp';type:number;code:number;size:number;seq:number;kind:PduKind;label?:string};
+type Pkt={src:string;dst:string;ttl:number;proto:'icmp'|'udp'|'tcp';type:number;code:number;size:number;seq:number;kind:PduKind;label?:string;sport?:number;dport?:number;tcp?:{seq:number;ack:number;flags:string;window:number;mss?:number};l7?:{layer:string;fields:[string,string][]}};
 type Out={status:'delivered'|'dropped';pkt:Pkt;dev?:Device;inIf?:L3If;reason?:string;hostArp?:boolean;err?:{pkt:Pkt;from:Device};hops:number};
 type Style='win'|'linux'|'ios';
+const hex16=(n:number)=>'0x'+(n&0xffff).toString(16).padStart(4,'0');
 const round3=(n:number)=>Math.round(n*1000)/1000;
 const HOST_ARP_AGE=300_000,IOS_ARP_AGE=14_400_000;
 const initTtl=(d:Device)=>d.kind==='workstation'?128:isHostDev(d)||['junos','fboss'].includes(flavorOf(d))?64:255;
 const styleOf=(d:Device):Style=>d.kind==='workstation'?'win':isHostDev(d)?'linux':'ios';
-const pduOf=(p:Pkt):Pdu=>({ip:{src:p.src||'0.0.0.0',dst:p.dst,ttl:p.ttl,proto:p.proto==='udp'?17:1,len:20+8+p.size},...(p.proto==='udp'?{udp:{sport:67,dport:67}}:{icmp:{type:p.type,code:p.code,id:hash(p.src+p.dst)%65536,seq:p.seq}})});
-const ipLines=(p:Pkt)=>p.proto==='udp'?[`Layer 7: ${p.label??'UDP data'}`,`Layer 4: UDP`,`Layer 3: IP header Src ${p.src} Dest ${p.dst} TTL ${p.ttl}`]:[`Layer 3: IP header Src ${p.src} Dest ${p.dst} TTL ${p.ttl}, ICMP type ${p.type}${p.code?` code ${p.code}`:''}`];
-const icmpName=(p:Pkt)=>p.proto==='udp'?(p.label??'UDP'):p.type===8?'ICMP echo request':p.type===0?'ICMP echo reply':p.type===11?'ICMP time exceeded':p.type===3?(p.code===0?'ICMP destination net unreachable':p.code===1?'ICMP destination host unreachable':'ICMP port unreachable'):`ICMP type ${p.type}`;
+const pduOf=(p:Pkt):Pdu=>({ip:{src:p.src||'0.0.0.0',dst:p.dst,ttl:p.ttl,proto:p.proto==='udp'?17:p.proto==='tcp'?6:1,len:20+8+p.size},...(p.l7?{l7:p.l7}:{}),...(p.proto==='tcp'?{tcp:{sport:p.sport??0,dport:p.dport??0,...(p.tcp??{seq:0,ack:0,flags:'ACK',window:65535})}}:p.proto==='udp'?{udp:{sport:p.sport??67,dport:p.dport??67}}:{icmp:{type:p.type,code:p.code,id:hash(p.src+p.dst)%65536,seq:p.seq}})});
+const ipLines=(p:Pkt)=>p.proto==='tcp'?[...(p.label?[`Layer 7: ${p.label}`]:[]),`Layer 4: TCP Src Port ${p.sport} Dst Port ${p.dport}, ${p.tcp?.flags??''} seq ${p.tcp?.seq??0} ack ${p.tcp?.ack??0}`,`Layer 3: IP header Src ${p.src} Dest ${p.dst} TTL ${p.ttl}`]:p.proto==='udp'&&p.sport!==undefined?[`Layer 7: ${p.label??'UDP data'}`,`Layer 4: UDP Src Port ${p.sport} Dst Port ${p.dport}`,`Layer 3: IP header Src ${p.src} Dest ${p.dst} TTL ${p.ttl}`]:p.proto==='udp'?[`Layer 7: ${p.label??'UDP data'}`,`Layer 4: UDP`,`Layer 3: IP header Src ${p.src} Dest ${p.dst} TTL ${p.ttl}`]:[`Layer 3: IP header Src ${p.src} Dest ${p.dst} TTL ${p.ttl}, ICMP type ${p.type}${p.code?` code ${p.code}`:''}`];
+const icmpName=(p:Pkt)=>p.proto==='tcp'?`TCP ${p.tcp?.flags??''}${p.label?` ${p.label}`:''}`:p.proto==='udp'?(p.label??'UDP'):p.type===8?'ICMP echo request':p.type===0?'ICMP echo reply':p.type===11?'ICMP time exceeded':p.type===3?(p.code===0?'ICMP destination net unreachable':p.code===1?'ICMP destination host unreachable':'ICMP port unreachable'):`ICMP type ${p.type}`;
 
-export type NetRuntimeX=NetRuntime&{clearErrDisable(device:string,port:string):void;ospfHellos(board:Board):SimResult;clock():number;logs(board:Board,device:string):string[];
+export type AppRequest={app:'dns'|'http'|'https'|'ssh'|'telnet'|'ntp'|'snmp'|'syslog'|'tftp'|'ftp';target:string;name?:string;user?:string;password?:string};
+export type AppResult={ok:boolean;summary:string;details?:Record<string,string>;session?:{device:string;user:string}};
+export type NetRuntimeX=NetRuntime&{clearErrDisable(device:string,port:string):void;request(board:Board,from:string,req:AppRequest):SimResult&{app:AppResult};ospfHellos(board:Board):SimResult;clock():number;logs(board:Board,device:string):string[];
  etherChannels(board:Board,device:string):EtherChannelRow[];ospfInterfaces(board:Board,device:string):OspfIfRow[];ospfDatabase(board:Board,device:string):OspfLsa[];bgpNeighbors(board:Board,device:string):BgpNeighborRow[];
  aclHits(board:Board,device:string):{acl:string;seq:number|'implicit';hits:number}[];natTranslations(board:Board,device:string):{proto:string;insideGlobal:string;insideLocal:string;outsideLocal:string;outsideGlobal:string}[];
  portSecurity(board:Board,device:string):{port:string;max:number;current:number;violations:number;action:'shutdown'|'restrict'|'protect';errDisabled:boolean}[]};
@@ -113,7 +117,7 @@ export function createNetRuntime():NetRuntimeX{
     const nat=cur.net?.nat;
     if(nat&&ifExtra(inIf).nat==='outside'){const st=nat.static?.find(x=>x.outside===pkt.dst),dyn=(natTable.get(cur.id)??[]).find(e=>e.insideGlobal===pkt.dst&&e.outsideGlobal===pkt.src);
      const to=st?.inside??dyn?.insideLocal;if(to){natEvent(rec,cur,pkt,'dst',pkt.dst,to);pkt={...pkt,dst:to};}}
-    const a=aclCheck(inIf,'in',{src:pkt.src,dst:pkt.dst,proto:pkt.proto});if(a.acl)hit(cur,a.acl,a.seq);
+    const a=aclCheck(inIf,'in',{src:pkt.src,dst:pkt.dst,proto:pkt.proto,dport:pkt.dport});if(a.acl)hit(cur,a.acl,a.seq);
     if(!a.permit)return icmpErr(3,13,a.reason!);
    }
    if(own.some(i=>i.ip===pkt.dst&&(i.up||!inIf))){rec.emit({device:cur.id,kind:pkt.kind,summary:`${icmpName(pkt)} ${pkt.src} → ${pkt.dst} received`,layers:{in:ipLines(pkt),out:[]},headers:headers(pduOf(pkt)),action:'receive'});return {status:'delivered',pkt,dev:cur,inIf,hops};}
@@ -143,7 +147,7 @@ export function createNetRuntime():NetRuntimeX{
      if(!glob&&nat.overload){const acl=cur.net?.acls?.[nat.overload.acl];if(acl&&evalAcl(acl,{src:pkt.src,dst:pkt.dst,proto:pkt.proto}).permit){const oi=own.find(i=>i.name===nat.overload!.iface||shortIf(i.name)===nat.overload!.iface||i.port===nat.overload!.iface)??eg;glob=oi.ip;}}
      if(glob){if(!st){let t=natTable.get(cur.id);if(!t)natTable.set(cur.id,t=[]);const id=hash(pkt.src+pkt.dst)%65536;if(!t.some(e=>e.insideLocal===pkt.src&&e.outsideGlobal===pkt.dst))t.push({proto:pkt.proto,insideLocal:pkt.src,insideGlobal:glob,outsideLocal:pkt.dst,outsideGlobal:pkt.dst,id});}
       natEvent(rec,cur,pkt,'src',pkt.src,glob);pkt={...pkt,src:glob};}}
-    const a=aclCheck(eg,'out',{src:pkt.src,dst:pkt.dst,proto:pkt.proto});if(a.acl)hit(cur,a.acl,a.seq);
+    const a=aclCheck(eg,'out',{src:pkt.src,dst:pkt.dst,proto:pkt.proto,dport:pkt.dport});if(a.acl)hit(cur,a.acl,a.seq);
     if(!a.permit)return inIf?icmpErr(3,13,a.reason!):drop(a.reason!);
    }
    if(eg.mask!=='255.255.255.254'&&eg.mask!=='255.255.255.255'&&nh===broadcastOf(eg.ip!,eg.mask!))return drop('directed broadcast not forwarded');
@@ -316,11 +320,92 @@ export function createNetRuntime():NetRuntimeX{
   for(const [id,list] of c.adj)for(const a of list){const pdu:Pdu={ip:{src:a.me.ip!,dst:'224.0.0.5',ttl:1,proto:89,len:64},ospf:{rid:c.rid.get(id)!,area:a.area,dr:a.dr,bdr:a.bdr,priority:a.me.dev.net?.ifaces?.[a.me.port??'']?.ospfPriority??1}};
    rec.emit({device:id,nextDevice:a.nbr.dev.id,fromPort:a.me.port,toPort:a.nbr.port,kind:'OSPF',summary:`OSPF Hello ${a.me.ip} → 224.0.0.5 area ${a.area} (RID ${c.rid.get(id)}, DR ${a.dr}, BDR ${a.bdr})`,layers:{in:[],out:[`Layer 3: IP Src ${a.me.ip} Dest 224.0.0.5 protocol 89, OSPF Hello area ${a.area}`,`Layer 2: Ethernet II ${a.me.mac} → 01:00:5e:00:00:05`,`Layer 1: Port ${a.me.name}`]},headers:headers(pdu,{src:a.me.mac,dst:'01:00:5e:00:00:05',tag:a.me.kind==='sub'?a.me.vlan!:null}),action:'send'});rec.t+=0.1;}
   return {events:rec.events,ok:true,output:[]};}
+ /* ---------------- L4–L7 application transactions ---------------- */
+ type AppName='dns'|'http'|'https'|'ssh'|'telnet'|'ntp'|'snmp'|'syslog'|'tftp'|'ftp';
+ type AppReq={app:AppName;target:string;name?:string;user?:string;password?:string};
+ type AppOut={ok:boolean;summary:string;details?:Record<string,string>;session?:{device:string;user:string}};
+ const PORT:Record<AppName,[proto:'tcp'|'udp',port:number]>={dns:['udp',53],http:['tcp',80],https:['tcp',443],ssh:['tcp',22],telnet:['tcp',23],ntp:['udp',123],snmp:['udp',161],syslog:['udp',514],tftp:['udp',69],ftp:['tcp',21]};
+ const svc=(d:Device)=>d.net?.services;
+ /** Is something listening on (app) at this device? Servers run HTTP/SSH by default (like Packet Tracer / Linux); network gear only what is configured. */
+ function listening(d:Device,app:AppName):boolean{const s=svc(d),server=d.kind==='server';
+  switch(app){case 'dns':return !!s?.dns?.enabled;case 'http':return s?.http?s.http.enabled:server;case 'https':return s?.http?!!(s.http.enabled&&s.http.https):server;
+   case 'ssh':return s?.ssh?s.ssh.enabled:server||(!isHostDev(d)&&(!!d.net?.vty?.transport?.includes('ssh')||(!!d.net?.domain&&(d.net?.rsaKeyBits??0)>=360)));
+   case 'telnet':return s?.telnet?s.telnet.enabled:!isHostDev(d)&&!!(d.net?.vty||d.net?.lines?.vty);
+   case 'ntp':return !!s?.ntp?.master;case 'snmp':return !!s?.snmp?.communities?.length;case 'syslog':return !!s?.syslog?.server;case 'tftp':return !!s?.tftp?.enabled;case 'ftp':return !!s?.ftp?.enabled;}}
+ function request(b:Board,from:string,req:AppReq):SimResult&{app:AppOut}{
+  clock+=1000;const d=at(b,from),rec=new Rec();const out:string[]=[];
+  const done=(app:AppOut,extra:string[]=[]):SimResult&{app:AppOut}=>({events:rec.events,ok:app.ok,output:[...out,...extra,app.summary],app});
+  if(!d)return done({ok:false,summary:'% Unknown device'});if(!deviceOnline(d))return done({ok:false,summary:`${d.name} is powered off.`});
+  const K=req.app.toUpperCase() as PduKind,c=ctxOf(b),[proto,dport]=PORT[req.app],sport=49152+hash(from+req.app+req.target)%16384;
+  // one IP packet each way through the real forwarding path (ARP, routing, ACL with ports, NAT)
+  const xmit=(src:Device,p:Pkt)=>{let o=sendIp(c,rec,src,p);if(o.status!=='delivered'&&/while ARP completes/.test(o.reason??'')){rec.t+=1;o=sendIp(c,rec,src,p);}return o;};
+  const errText=(o:Out)=>{if(o.err){const e=sendIp(c,rec,o.err.from,o.err.pkt);if(e.status==='delivered')return o.err.pkt.code===13?`administratively prohibited by ${o.reason?.replace(/^denied by /,'')} (ICMP type 3 code 13 from ${o.err.pkt.src})`:o.err.pkt.type===11?`TTL expired at ${o.err.pkt.src}`:`destination unreachable from ${o.err.pkt.src}`;}return o.reason??'no response';};
+  const ip0=(x:Device)=>(ifsOf(c,x).find(i=>i.ip&&i.up&&i.kind!=='loop')??ifsOf(c,x).find(i=>i.ip))?.ip;
+  // ---- name resolution (DNS over UDP 53 via the configured server; hosts file fallback when none is configured)
+  const dnsServer=(x:Device)=>isHostDev(x)?hostAddressOf(x).dns:x.net?.nameServers?.[0];
+  const dnsQuery=(name:string,server:string):{ip?:string;why?:string}=>{
+   const q:Pkt={src:'',dst:server,ttl:initTtl(d),proto:'udp',sport,dport:53,type:0,code:0,size:40,seq:1,kind:'DNS',label:`DNS query A ${name}`,l7:{layer:'DNS',fields:[['Transaction ID',hex16(hash(name+sport))],['Flags','0x0100 (standard query, recursion desired)'],['Questions','1'],['Query',`${name} type A class IN`]]}};
+   const o=xmit(d,q);if(o.status!=='delivered'||!o.dev)return {why:errText(o)};const sv=o.dev;
+   if(!listening(sv,'dns')){const r=sendIp(c,rec,sv,{src:server,dst:o.pkt.src,ttl:initTtl(sv),proto:'icmp',type:3,code:3,size:56,seq:1,kind:'ICMP'});return {why:`${server} has no DNS service (ICMP port unreachable${r.status==='delivered'?'':', lost'})`};}
+   const recs=svc(sv)!.dns!.records;let cur=name.toLowerCase(),hop=0,ans:string|undefined;while(hop++<8){const r=recs.find(x=>x.name.toLowerCase()===cur);if(!r)break;if(r.type==='A'){ans=r.value;break;}cur=r.value.toLowerCase();}
+   const resp=sendIp(c,rec,sv,{src:server,dst:o.pkt.src,ttl:initTtl(sv),proto:'udp',sport:53,dport:sport,type:0,code:0,size:60,seq:1,kind:'DNS',label:ans?`DNS response ${name} A ${ans}`:`DNS response ${name} NXDOMAIN`,l7:{layer:'DNS',fields:[['Transaction ID',hex16(hash(name+sport))],['Flags',ans?'0x8180 (response, no error)':'0x8183 (response, NXDOMAIN)'],['Answers',ans?'1':'0'],...(ans?[['Answer',`${name} A ${ans} TTL 3600`] as [string,string]]:[])]}});
+   if(resp.status!=='delivered')return {why:'DNS response lost: '+resp.reason};return ans?{ip:ans}:{why:`NXDOMAIN: ${name} does not exist`};};
+  if(req.app==='dns'){const server=isIp(req.target)?req.target:dnsServer(d);const name=req.name??(isIp(req.target)?'':req.target);if(!server)return done({ok:false,summary:'No DNS server configured.'});if(!name)return done({ok:false,summary:'No name to resolve.'});
+   const r=dnsQuery(name,server);return done(r.ip?{ok:true,summary:`${name} → ${r.ip} (from ${server})`,details:{name,address:r.ip,server}}:{ok:false,summary:`DNS lookup for ${name} failed: ${r.why}`,details:{name,server}});}
+  let dst=req.target;
+  if(!isIp(dst)){const server=dnsServer(d);if(server){const r=dnsQuery(dst,server);if(!r.ip)return done({ok:false,summary:`Could not resolve ${dst}: ${r.why}`});out.push(`Resolved ${dst} → ${r.ip} via DNS ${server}`);dst=r.ip;}
+   else{const ip=resolveIn(b,dst);if(!ip)return done({ok:false,summary:`Unknown host ${dst} (no DNS server configured)`});out.push(`Resolved ${dst} → ${ip} (local hosts table; no DNS server configured)`);dst=ip;}}
+  const label=(s:string)=>`${req.app.toUpperCase()} ${s}`;
+  if(proto==='udp'){
+   const L7:Record<string,[string,[string,string][]]>={ntp:['NTP mode 3 (client) request',[['LI/VN/Mode','0/4/3 (client)'],['Stratum','0'],['Poll','6']]],snmp:[`SNMP get-request community "${req.password??'public'}" sysName.0`,[['Version','2c'],['Community',req.password??'public'],['PDU','get-request'],['OID','1.3.6.1.2.1.1.5.0 (sysName)']]],syslog:[`Syslog <189> %SYS-5-CONFIG_I from ${d.name}`,[['Facility/Severity','local7.notice (189)'],['Message',`%SYS-5-CONFIG_I: Configured from console by console (${d.name})`]]],tftp:[`TFTP RRQ "${req.name??'startup-config'}" octet`,[['Opcode','1 (RRQ)'],['Filename',req.name??'startup-config'],['Mode','octet']]]};
+   const [lab,fields]=L7[req.app];const o=xmit(d,{src:'',dst,ttl:initTtl(d),proto:'udp',sport:req.app==='ntp'?123:req.app==='syslog'?514:sport,dport,type:0,code:0,size:80,seq:1,kind:K,label:lab,l7:{layer:req.app.toUpperCase(),fields}});
+   if(o.status!=='delivered'||!o.dev)return done({ok:false,summary:`${req.app.toUpperCase()} to ${dst} failed: ${errText(o)}`});const sv=o.dev,reply=(lab2:string,f:[string,string][])=>sendIp(c,rec,sv,{src:dst,dst:o.pkt.src,ttl:initTtl(sv),proto:'udp',sport:dport,dport:req.app==='ntp'?123:sport,type:0,code:0,size:80,seq:1,kind:K,label:lab2,l7:{layer:req.app.toUpperCase(),fields:f}});
+   if(!listening(sv,req.app)){if(req.app==='snmp'){return done({ok:false,summary:`SNMP: no response from ${dst} (agent not configured)`});}sendIp(c,rec,sv,{src:dst,dst:o.pkt.src,ttl:initTtl(sv),proto:'icmp',type:3,code:3,size:56,seq:1,kind:'ICMP'});return done({ok:false,summary:`${req.app.toUpperCase()}: ${dst} port ${dport}/udp unreachable (no ${req.app} service)`});}
+   if(req.app==='syslog')return done({ok:true,summary:`Syslog message delivered to ${dst}:514 (UDP, no acknowledgement)`,details:{server:dst}});
+   if(req.app==='ntp'){const st=svc(sv)!.ntp!.stratum??8;const r=reply(`NTP mode 4 (server) stratum ${st}`,[['LI/VN/Mode','0/4/4 (server)'],['Stratum',String(st)],['Reference ID',st===1?'GPS':ip0(sv)??'']]);return done(r.status==='delivered'?{ok:true,summary:`Clock synchronized to ${dst}, stratum ${st+1} (server stratum ${st})`,details:{server:dst,stratum:String(st)}}:{ok:false,summary:'NTP response lost: '+r.reason});}
+   if(req.app==='snmp'){const com=svc(sv)!.snmp!.communities!.find(x=>x.name===(req.password??'public'));if(!com)return done({ok:false,summary:`SNMP: no response from ${dst} (wrong community — agent drops the request and sends an authenticationFailure trap)`});
+    const r=reply(`SNMP get-response sysName.0 = ${sv.name}`,[['PDU','get-response'],['Error status','noError(0)'],['sysName.0',sv.name]]);return done(r.status==='delivered'?{ok:true,summary:`SNMP sysName.0 = ${sv.name} (community ${com.name}, ${com.mode})`,details:{sysName:sv.name,sysLocation:svc(sv)!.snmp!.location??'',sysContact:svc(sv)!.snmp!.contact??''}}:{ok:false,summary:'SNMP response lost'});}
+   const r=reply(`TFTP DATA block 1`,[['Opcode','3 (DATA)'],['Block','1']]);return done(r.status==='delivered'?{ok:true,summary:`TFTP: received ${req.name??'startup-config'} from ${dst}`}:{ok:false,summary:'TFTP data lost'});}
+  // ---- TCP: three-way handshake, then the application exchange
+  const isn=hash(from+dst+sport)>>>1,ssn=hash(dst+from+dport)>>>1;let cseq=isn,sseq=ssn;
+  const tx=(src:Device,from_:string,to:string,sp:number,dp:number,flags:string,lab?:string,l7?:{layer:string;fields:[string,string][]},len=0,mss?:number)=>{const p:Pkt={src:from_,dst:to,ttl:initTtl(src),proto:'tcp',sport:sp,dport:dp,tcp:{seq:src===d?cseq:sseq,ack:src===d?sseq:cseq,flags,window:src===d?64240:65535,...(mss?{mss}:{})},type:0,code:0,size:40+len,seq:1,kind:K,label:lab,l7};
+   const o=src===d?xmit(src,p):sendIp(c,rec,src,p);if(src===d)cseq+=len||(flags.includes('SYN')||flags.includes('FIN')?1:0);else sseq+=len||(flags.includes('SYN')||flags.includes('FIN')?1:0);return o;};
+  const syn=tx(d,'',dst,sport,dport,'SYN',undefined,undefined,0,1460);if(syn.status!=='delivered'||!syn.dev)return done({ok:false,summary:`${req.app.toUpperCase()} to ${dst}:${dport} failed: ${errText(syn)}`});
+  const sv=syn.dev,me=syn.pkt.src,back=(flags:string,lab?:string,l7?:{layer:string;fields:[string,string][]},len=0,mss?:number)=>tx(sv,dst,me,dport,sport,flags,lab,l7,len,mss);
+  if(!listening(sv,req.app)){back('RST, ACK');return done({ok:false,summary:`% Connection refused by remote host (${dst} port ${dport}/tcp closed — TCP RST)`});}
+  const vtyAcl=sv.net?.vty?.acl;if((req.app==='ssh'||req.app==='telnet')&&vtyAcl&&sv.net?.acls?.[vtyAcl]&&!evalAcl(sv.net.acls[vtyAcl],{src:me,dst,proto:'tcp',dport}).permit){back('RST, ACK');return done({ok:false,summary:`% Connection refused by remote host (access-class ${vtyAcl} on the VTY lines)`});}
+  const sa=back('SYN, ACK',undefined,undefined,0,1460);if(sa.status!=='delivered')return done({ok:false,summary:'SYN-ACK lost: '+sa.reason});tx(d,me,dst,sport,dport,'ACK');out.push(`TCP connection established ${me}:${sport} → ${dst}:${dport}`);
+  if(req.app==='http'||req.app==='https'){
+   if(req.app==='https'){tx(d,me,dst,sport,dport,'PSH, ACK','TLS 1.3 ClientHello',{layer:'TLS',fields:[['Record','Handshake'],['Type','ClientHello'],['Version','TLS 1.3'],['SNI',req.target]]},220);back('PSH, ACK','TLS 1.3 ServerHello + Certificate',{layer:'TLS',fields:[['Type','ServerHello'],['Cipher','TLS_AES_128_GCM_SHA256'],['Certificate',`CN=${sv.name}`]]},1400);out.push('TLS 1.3 session established (TLS_AES_128_GCM_SHA256)');}
+   const title=svc(sv)?.http?.title??`${sv.name} — It works!`;tx(d,me,dst,sport,dport,'PSH, ACK',`HTTP GET / HTTP/1.1`,{layer:'HTTP',fields:[['Request','GET / HTTP/1.1'],['Host',req.target],['User-Agent','AtlasBrowser/1.0']]},120);
+   const r=back('PSH, ACK','HTTP/1.1 200 OK',{layer:'HTTP',fields:[['Status','200 OK'],['Content-Type','text/html'],['Title',title]]},900);tx(d,me,dst,sport,dport,'FIN, ACK');back('FIN, ACK');tx(d,me,dst,sport,dport,'ACK');
+   return done(r.status==='delivered'?{ok:true,summary:`HTTP/1.1 200 OK — "${title}"`,details:{status:'200',title,server:dst,secure:String(req.app==='https')}}:{ok:false,summary:'HTTP response lost: '+r.reason});}
+  if(req.app==='ssh'||req.app==='telnet'){
+   const ios=!isHostDev(sv),vty=sv.net?.vty??(sv.net?.lines?.vty?{transport:(sv.net.lines.vty.transport??'ssh telnet').split(/\s+/).filter(x=>x==='ssh'||x==='telnet') as ('ssh'|'telnet')[],login:sv.net.lines.vty.login===false?'none' as const:'line' as const}:undefined);
+   if(ios&&vty&&!vty.transport.includes(req.app)){back('RST, ACK');return done({ok:false,summary:`% Connection refused by remote host (transport input does not include ${req.app})`});}
+   if(req.app==='ssh'){if(ios&&(!sv.net?.domain||(sv.net?.rsaKeyBits??0)<768)&&svc(sv)?.ssh?.version!==1){back('RST, ACK');return done({ok:false,summary:`% Connection refused: SSH v2 needs ip domain-name and an RSA key of at least 768 bits on ${sv.name}`});}
+    back('PSH, ACK','SSH-2.0-Cisco-1.25',{layer:'SSH',fields:[['Protocol','SSH-2.0'],['Software',ios?'Cisco-1.25':'OpenSSH_9.6']]},20);tx(d,me,dst,sport,dport,'PSH, ACK','SSH-2.0-AtlasSSH',{layer:'SSH',fields:[['Protocol','SSH-2.0']]},20);
+    back('PSH, ACK','SSH key exchange (curve25519-sha256, aes128-ctr)',{layer:'SSH',fields:[['KEX','curve25519-sha256'],['Cipher','aes128-ctr'],['Host key',`ssh-rsa ${sv.net?.rsaKeyBits??2048} bits`]]},600);}
+   else{back('PSH, ACK','Telnet IAC negotiation + Username:',{layer:'Telnet',fields:[['Options','WILL ECHO, WILL SUPPRESS-GO-AHEAD'],['Data','User Access Verification']]},40);out.push('Warning: Telnet sends the username and password in clear text.');}
+   const login=vty?.login??(isHostDev(sv)?'local':'line'),users=sv.net?.users??[];let ok=false,why='';
+   if(login==='none')ok=true;else if(login==='local'){const u=users.find(x=>x.name===req.user);ok=!!u&&(u.secret===undefined||u.secret===req.password);why=u?'% Authentication failed (wrong password)':`% Authentication failed (no local user "${req.user??''}")`;if(isHostDev(sv)&&!users.length){ok=!!req.user;why='% Permission denied';}}
+   else{const pw=sv.net?.lines?.vty?.password;if(!pw){why='% Password required, but none set';}else{ok=pw===req.password;why='% Bad passwords';}}
+   tx(d,me,dst,sport,dport,'PSH, ACK',`${req.app.toUpperCase()} authentication (user ${req.user??'-'})`,{layer:req.app==='ssh'?'SSH':'Telnet',fields:[['Method',req.app==='ssh'?'password (encrypted)':'cleartext'],['User',req.user??''],...(req.app==='telnet'?[['Password',req.password??''] as [string,string]]:[])]},60);
+   if(!ok){back('FIN, ACK');return done({ok:false,summary:why});}
+   back('PSH, ACK',`${req.app.toUpperCase()} session open: ${sv.name}${ios?'>':'$'}`,{layer:req.app==='ssh'?'SSH':'Telnet',fields:[['Result','success'],['Prompt',`${sv.name}${ios?'>':'$'}`]]},30);
+   return done({ok:true,summary:`${req.app==='ssh'?'SSH':'Telnet'} session to ${sv.name} (${dst}) as ${req.user??'(line password)'}`,details:{server:dst,encrypted:String(req.app==='ssh')},session:{device:sv.id,user:req.user??''}});}
+  // FTP
+  back('PSH, ACK','FTP 220 Service ready',{layer:'FTP',fields:[['Reply','220 (vsFTPd) ready']]},30);tx(d,me,dst,sport,dport,'PSH, ACK',`FTP USER ${req.user??'anonymous'}`,{layer:'FTP',fields:[['Command',`USER ${req.user??'anonymous'}`]]},20);
+  const u=(sv.net?.users??[]).find(x=>x.name===req.user),okF=req.user===undefined||req.user==='anonymous'?true:!!u&&(u.secret===undefined||u.secret===req.password);
+  back('PSH, ACK',okF?'FTP 230 Login successful':'FTP 530 Login incorrect',{layer:'FTP',fields:[['Reply',okF?'230 Login successful.':'530 Login incorrect.']]},30);
+  return done(okF?{ok:true,summary:`FTP: logged in to ${dst} as ${req.user??'anonymous'}`,session:{device:sv.id,user:req.user??'anonymous'}}:{ok:false,summary:'530 Login incorrect.'});
+ }
  return {
   ping,traceroute,dhcpRenew,arp,macTable,ipBrief,ospfNeighbors,ospfHellos,
   clearArp(id?:string){if(id)arps.delete(id);else arps.clear();},
   routes:(b,id)=>{ctxOf(b);return routesFor(b,id).map(r=>{const k=`${id}|${r.code}|${r.prefix}|${r.mask}|${r.nextHop??''}`;let t=routeSeen.get(k);if(t===undefined){t=clock;routeSeen.set(k,t);}return {...r,age:Math.floor((clock-t)/1000)};});},
   clearErrDisable:(id:string,port:string)=>clearErr(id,port),
+  request,
   logs:(b,id)=>{ctxOf(b);return [...(logRing.get(id)??[])];},
   etherChannels:(b:Board,id:string)=>{ctxOf(b);return ecView(b,id);},
   ospfInterfaces:(b:Board,id:string)=>{ctxOf(b);return ospfIfView(b,id);},

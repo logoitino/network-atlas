@@ -26,8 +26,8 @@ test('every catalog model of every kind builds map and 360° meshes with one soc
     }
     const anchors=panelInspectAnchors(d,b);
     for(const slot of ports(d))assert.ok(anchors.has(slot),`${tag(d)} anchor ${slot}`);
-    // Every jack on the 2D panel exists in 3D, simulated or not.
-    const jacks=panelSpec(d).jacks.length;let groups=0;inspect.traverse(o=>{if(o.userData?.physical)groups++;});
+    // Every jack on the 2D panels (I/O face + the other face of rack gear) exists in 3D, simulated or not.
+    const sp=panelSpec(d),jacks=sp.jacks.length+(sp.shape==='rack'?panelSpec(d,{side:/^rear/i.test(sp.view)?'front':'rear'}).jacks.length:0);let groups=0;inspect.traverse(o=>{if(o.userData?.physical)groups++;});
     assert.equal(groups,jacks,tag(d));
    }
   }finally{disposeGroup(map);disposeGroup(inspect);}

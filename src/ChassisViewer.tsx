@@ -11,7 +11,8 @@ import {hardwareCoach,hasDualPsu,portOptic,psuPair,transceivers,type OpticKind} 
 type View='orbit'|'front'|'left'|'right'|'rear'|'top'|'bottom'|'focus';
 type Category='all'|'ports'|'modules'|'internals'|'power';
 
-export function ChassisViewer({board,device,onPatch,initialDisassemble=0}:{board:Board;device:Device;onPatch:(delta:Partial<Device>,message:string)=>void;initialDisassemble?:number}){
+export function ChassisViewer({board,device,onPatch,initialDisassemble=0,onComponent,selectedComponent}:{board:Board;device:Device;onPatch:(delta:Partial<Device>,message:string)=>void;initialDisassemble?:number;/** Hover/click on any anatomy part (LED, PSU, fan, console, button, module…) by deviceComponents() id. */onComponent?:(device:string,componentId:string)=>void;/** Highlights this component id. */selectedComponent?:string}){
+ const compCb=useRef(onComponent);compCb.current=onComponent;const selCompRef=useRef(selectedComponent);selCompRef.current=selectedComponent;
  const host=useRef<HTMLDivElement>(null),canvasLabels=useRef<Record<string,HTMLButtonElement|null>>({});
  const renderRef=useRef<{scene:T.Scene;camera:T.PerspectiveCamera;group:T.Group;renderer:T.WebGLRenderer;controls:OrbitControls}|null>(null),spinRef=useRef(false),labelsRef=useRef(false),physicalRef=useRef(physicalPortPositions(device));
  const [webglFailed,setWebglFailed]=useState(false),[view,setView]=useState<View>('orbit'),[spin,setSpin]=useState(false),[labels,setLabels]=useState(false),[explode,setExplode]=useState(initialDisassemble),[category,setCategory]=useState<Category>('ports'),[selected,setSelected]=useState('');
@@ -51,16 +52,40 @@ export function ChassisViewer({board,device,onPatch,initialDisassemble=0}:{board
   const rendererLabels=physical.map(p=>{const object=new T.Object3D(),a=anchorsRef.current.get(p.label);if(a)object.position.set(a.x,a.y,a.z);else object.position.set(device.kind==='workstation'?2.1:p.x,device.kind==='workstation'?.92:p.y,z);group.add(object);return [p.label,object] as const;});
   const resize=()=>{const w=mount.clientWidth,h=mount.clientHeight;if(!w||!h)return;camera.aspect=w/h;camera.updateProjectionMatrix();renderer.setSize(w,h);};
   const observer=new ResizeObserver(resize);observer.observe(mount);resize();
+  // Component picking: hover outline, click → onComponent.
+  const ray=new T.Raycaster(),hlMat=new T.MeshBasicMaterial({color:0xfacc15,wireframe:true,transparent:true,opacity:.95,depthTest:false});
+  const hover=new T.Mesh(new T.BoxGeometry(1,1,1),hlMat);hover.visible=false;hover.renderOrder=40;hover.raycast=()=>{};scene.add(hover);
+  const sel=new T.Mesh(new T.BoxGeometry(1,1,1),new T.MeshBasicMaterial({color:0x38bdf8,wireframe:true,transparent:true,opacity:.95,depthTest:false}));sel.visible=false;sel.renderOrder=41;sel.raycast=()=>{};scene.add(sel);
+  const fit=(m:T.Mesh,target:T.Object3D|undefined)=>{if(!target){m.visible=false;return;}const b=new T.Box3().setFromObject(target,true);if(b.isEmpty()){m.visible=false;return;}const sz=b.getSize(new T.Vector3());m.scale.set(sz.x*1.25+.02,sz.y*1.25+.02,sz.z*1.25+.02);b.getCenter(m.position);m.visible=true;};
+  const compAt=(e:PointerEvent|MouseEvent)=>{if(!compCb.current)return;const r=renderer.domElement.getBoundingClientRect();ray.setFromCamera(new T.Vector2(((e.clientX-r.left)/r.width)*2-1,1-((e.clientY-r.top)/r.height)*2),camera);
+   for(const h of ray.intersectObject(group,true)){if(h.object.userData?.component)return h.object;}return undefined;};
+  let down:[number,number]|null=null;
+  const onMove=(e:PointerEvent)=>{const o=compAt(e);fit(hover,o);renderer.domElement.style.cursor=o?'pointer':'';};
+  const onDown=(e:PointerEvent)=>{down=[e.clientX,e.clientY];};
+  const onUp=(e:PointerEvent)=>{if(!down||Math.hypot(e.clientX-down[0],e.clientY-down[1])>5){down=null;return;}down=null;const o=compAt(e);if(o)compCb.current?.(device.id,String(o.userData.component));};
+  renderer.domElement.addEventListener('pointermove',onMove);renderer.domElement.addEventListener('pointerdown',onDown);renderer.domElement.addEventListener('pointerup',onUp);
   let frame=0;
-  const animate=()=>{controls.autoRotate=spinRef.current&&!reduced.current;controls.autoRotateSpeed=1.6;controls.update();renderer.render(scene,camera);if(labelsRef.current){for(const p of physicalRef.current){const el=canvasLabels.current[p.label];if(!el)continue;const pa=anchorsRef.current.get(p.label),anchor=(pa?new T.Vector3(pa.x,pa.y,pa.z):new T.Vector3(p.x,p.y,device.kind==='patch'?2.4:5.7)).project(camera);const visible=anchor.z>-1&&anchor.z<1&&anchor.x>-.98&&anchor.x<.98&&anchor.y>-.97&&anchor.y<.97;el.style.visibility=visible?'visible':'hidden';if(visible)el.style.transform=`translate(-50%,-50%) translate(${((anchor.x*.5+.5)*mount.clientWidth).toFixed(0)}px,${((1-anchor.y)*.5*mount.clientHeight).toFixed(0)}px)`;}}frame=requestAnimationFrame(animate);};frame=requestAnimationFrame(animate);
-  return()=>{cancelAnimationFrame(frame);observer.disconnect();controls.dispose();disposeGroup(scene);renderer.dispose();renderer.domElement.remove();renderRef.current=null;};
+  const animate=()=>{const now=performance.now();
+   {let target:T.Object3D|undefined;const id=selCompRef.current;if(id)group.traverse(o=>{if(!target&&o.userData?.component===id)target=o;});fit(sel,target);}
+   // Blinking LEDs (beacon, booting) at ~2 Hz; pull-out/seat tweens for PSU and fan bays.
+   group.traverse(o=>{if(o.userData?.blinkLed)o.visible=reduced.current||Math.floor(now/250)%2===0;const tw=o.userData?.tween as {t0:number;from:T.Vector3;to:T.Vector3}|undefined;if(tw){const f=Math.min(1,(now-tw.t0)/420),k=f*f*(3-2*f);o.position.lerpVectors(tw.from,tw.to,k);if(f>=1)delete o.userData.tween;}});
+   controls.autoRotate=spinRef.current&&!reduced.current;controls.autoRotateSpeed=1.6;controls.update();renderer.render(scene,camera);if(labelsRef.current){for(const p of physicalRef.current){const el=canvasLabels.current[p.label];if(!el)continue;const pa=anchorsRef.current.get(p.label),anchor=(pa?new T.Vector3(pa.x,pa.y,pa.z):new T.Vector3(p.x,p.y,device.kind==='patch'?2.4:5.7)).project(camera);const visible=anchor.z>-1&&anchor.z<1&&anchor.x>-.98&&anchor.x<.98&&anchor.y>-.97&&anchor.y<.97;el.style.visibility=visible?'visible':'hidden';if(visible)el.style.transform=`translate(-50%,-50%) translate(${((anchor.x*.5+.5)*mount.clientWidth).toFixed(0)}px,${((1-anchor.y)*.5*mount.clientHeight).toFixed(0)}px)`;}}frame=requestAnimationFrame(animate);};frame=requestAnimationFrame(animate);
+  return()=>{renderer.domElement.removeEventListener('pointermove',onMove);renderer.domElement.removeEventListener('pointerdown',onDown);renderer.domElement.removeEventListener('pointerup',onUp);cancelAnimationFrame(frame);observer.disconnect();controls.dispose();disposeGroup(scene);renderer.dispose();renderer.domElement.remove();renderRef.current=null;};
  },[device.id,device.kind,device.modelKey,device.reference]);
  // Rebuild the mesh only when its structure changes (model, FRUs, power); port LEDs and plugs update in place.
- const structKey=`${device.id}|${device.kind}|${device.modelKey??''}|${device.reference??''}|${device.psus?.join()??''}|${device.pulledFan??''}|${device.power}`;
+ const structKey=`${device.id}|${device.kind}|${device.modelKey??''}|${device.reference??''}|${device.psus?.join()??''}|${device.pulledFan??''}|${device.power}|${JSON.stringify(device.hw??{})}|${device.airflow??''}`;
+ const pulledRef=useRef(new Set<string>());
  const meshRef=useRef<T.Group|null>(null),boardRef=useRef(board),deviceRef=useRef(device);boardRef.current=board;deviceRef.current=device;
  useEffect(()=>{
   const api=renderRef.current;if(!api)return;while(api.group.children.length){const child=api.group.children[0];api.group.remove(child);disposeGroup(child);}
   const mesh=inspectMesh(deviceRef.current,boardRef.current);mesh.name='inspectable-chassis';api.group.add(mesh);meshRef.current=mesh;applyDisassembly(api.group,explode);
+  // Animate bays that were just pulled (slide out) or reseated (slide in); skipped under reduced motion.
+  const prev=pulledRef.current,next=new Set<string>(),now=performance.now();
+  mesh.traverse(o=>{const p=o.userData?.pull as {dir:number[];out:boolean}|undefined;if(!p)return;const key=`${deviceRef.current.id}|${o.name}`,dir=new T.Vector3().fromArray(p.dir);
+   if(p.out)next.add(key);if(reduced.current)return;
+   if(p.out&&!prev.has(key))o.userData.tween={t0:now,from:o.position.clone().sub(dir),to:o.position.clone()};
+   else if(!p.out&&prev.has(key))o.userData.tween={t0:now,from:o.position.clone().add(dir),to:o.position.clone()};});
+  pulledRef.current=next;
  },[structKey,webglFailed]);
  useEffect(()=>{const mesh=meshRef.current;if(mesh&&mesh.parent)applyPortLive(mesh,board,device);},[board,device]);
  useEffect(()=>{const api=renderRef.current;if(api)applyDisassembly(api.group,explode);},[explode]);

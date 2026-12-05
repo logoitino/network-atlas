@@ -6,7 +6,7 @@ export const exercise:Exercise={
  summary:'Give a factory-default Catalyst 9300 its identity: hostname, enable secret, login banner, a console password — then save it so it survives a reload.',
  concept:'A new switch needs a name, a protected privileged mode and a saved configuration before it goes into service.',
  objectives:['Move between user EXEC, privileged EXEC and global configuration','Protect privileged mode with an encrypted enable secret','Understand running-config vs startup-config'],
- setup:()=>board([dev('sw1','switch','Switch',560,240),host('pc1','PC1',300,420,'192.168.1.11','255.255.255.0','192.168.1.1')],[wire('c1','pc1','Cu1','sw1','Cu1','cat6-ethernet')]),
+ setup:()=>board([dev('sw1','switch','Switch',560,240,{net:{setupDone:true}}),host('pc1','PC1',300,420,'192.168.1.11','255.255.255.0','192.168.1.1')],[wire('c1','pc1','Cu1','sw1','Cu1','cat6-ethernet')]),
  tasks:[
   {id:'hostname',title:'Name the switch SW1',why:'A unique hostname shows up in the prompt, CDP/LLDP and logs so you always know which box you are on.',
    check:({board:b})=>D(b,'sw1')?.name==='SW1'?pass():fail(`Hostname is still "${D(b,'sw1')?.name}".`),hint:'configure terminal, then hostname SW1.',

@@ -2,7 +2,7 @@ import type {NetRuntime,SimEvent} from './net/types';
 import {useEffect,useRef,useState} from 'react';
 import {at,carrier,medium,ports,type Board,type Device} from './board';
 import {deviceOnline,hasDualPsu,portOptic,psuPair,transceivers,type OpticKind} from './hardware';
-import {autocompleteCli,cliName,cliPrompt,consoleStartCli,initialCli,runLiveCli,explainCommand,nextCommands,type CliSession} from './manage';
+import {autocompleteCli,cliName,cliPrompt,consoleBanner,consoleStartCli,initialCli,runLiveCli,explainCommand,nextCommands,type CliSession} from './manage';
 import {poeBudget} from './portTelemetry';
 import {portProfile,type Hop} from './switching';
 import {deviceModelLabel,realPortName} from './references';
@@ -123,13 +123,13 @@ export function LiveManageDrawer({
  const [history,setHistory]=useState<string[]>([]);
  const [histIdx,setHistIdx]=useState(-1);
  const [activePort,setActivePort]=useState<string>(ports(device)[0]||'Cu1');
- const [log,setLog]=useState(()=>`Connected to ${device.name} (${deviceModelLabel(device)}). Type ? or click a telemetry chip.`);
+ const [log,setLog]=useState(()=>`Connected to ${device.name} (${deviceModelLabel(device)}). Type ? or click a telemetry chip.`+(consoleBanner(device)?`\n\n${consoleBanner(device)}`:''));
  const outRef=useRef<HTMLPreElement>(null),inRef=useRef<HTMLInputElement>(null);
 
  useEffect(()=>{
   setSession(consoleStartCli(device));
   setActivePort(ports(device)[0]||'Cu1');
-  setLog(`Connected to ${device.name} (${deviceModelLabel(device)}). Type ? for live commands.`);
+  setLog(`Connected to ${device.name} (${deviceModelLabel(device)}). Type ? for live commands.`+(consoleBanner(device)?`\n\n${consoleBanner(device)}`:''));
  },[device.id]);
 
  useEffect(()=>{if(outRef.current)outRef.current.scrollTop=outRef.current.scrollHeight;},[log]);
