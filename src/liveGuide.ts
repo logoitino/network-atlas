@@ -1,0 +1,172 @@
+import {at,cableLabel,cableTypeProblem,cableTypesForPair,carrier,CABLE_TYPES,medium,path,ports,type Board,type CableType,type Device,type Endpoint,type PortProfile} from './board.ts';
+import {deviceOnline,hasDualPsu,linkDetail,portOptic,psuPair,type OpticKind} from './hardware.ts';
+import {physicalPortForSlot,portSupportsSfp28Dac} from './physicalPorts.ts';
+import {realPortName} from './references.ts';
+import {portProfile} from './switching.ts';
+import {cableAt,opposite,profileMatches,wantedProfile} from './builderGuide.ts';
+
+/* Live guidance: pure functions that look at what the learner is on and suggest the next useful
+   step, a one-click fix where safe, and the matching practice CLI commands (IOS-style, as accepted
+   by the simulated console). Nothing here mutates the board. */
+
+export type GuideAction=
+ |{kind:'profile';device:string;port:string;profile:PortProfile;label:string}
+ |{kind:'power';device:string;label:string}
+ |{kind:'enable';device:string;port:string;label:string}
+ |{kind:'optic';device:string;port:string;optic:OpticKind;label:string}
+ |{kind:'psu';device:string;label:string}
+ |{kind:'focus';device:string;port?:string;label:string}
+ |{kind:'cable';type:CableType;from?:Endpoint;label:string}
+ |{kind:'verify';from:string;to:string;label:string}
+ |{kind:'tidy';label:string};
+export type GuideCommands={device:string;lines:string[]};
+export type Suggestion={tone:'info'|'warn'|'ok';title:string;body:string;actions:GuideAction[];commands?:GuideCommands};
+export type CheckItem={label:string;done:boolean;detail:string;action?:GuideAction};
+
+const endpointKinds=new Set(['workstation','server','ap','phone']);
+/** CLI-safe interface name: the vendor name when it is a single token, else the lab slot. */
+export const cliPort=(d:Device,p:string)=>{const n=realPortName(d,p);return /\s/.test(n)?p:n;};
+const prompt=(d:Device)=>d.kind==='switch'||d.kind==='router'||d.kind==='firewall';
+
+/* ---------------- cable tray rules ---------------- */
+export const TRAY:CableType[]=['cat6-ethernet','cat6a-ethernet','om4-lc-lc','os2-lc-lc','sfp28-dac'];
+export type Accept={ok:boolean;reason:string;optic?:OpticKind};
+/** Can one end of this cable type plug into this port? Seats the transceiver a real tech would insert. */
+export function acceptsCable(b:Board,e:Endpoint,type:CableType):Accept{
+ const d=at(b,e.device);if(!d||!ports(d).includes(e.port))return {ok:false,reason:'Unknown port.'};
+ const name=`${d.name} ${realPortName(d,e.port)}`;
+ if(cableAt(b,e))return {ok:false,reason:`${name} already has a cable.`};
+ const p=physicalPortForSlot(d,e.port),conn=p?.connector;
+ if(type==='cat6-ethernet'||type==='cat6a-ethernet'){
+  if(medium(e.port)==='copper'&&conn==='RJ45')return {ok:true,reason:''};
+  if(conn==='management')return {ok:false,reason:`${name} is a dedicated management jack, not a lab data port.`};
+  return {ok:false,reason:`${CABLE_TYPES[type].label} needs an RJ-45 jack; ${name} is ${conn==='LC'?'an LC fiber adapter':`a${conn==='SFP28'||conn==='SFP'||conn==='SFP+'?'n':''} ${conn??'different'} cage`}.`};
+ }
+ if(medium(e.port)!=='fiber')return {ok:false,reason:`${name} is a copper RJ-45 jack. ${CABLE_TYPES[type].label} plugs into transceiver cages or LC adapters.`};
+ if(type==='sfp28-dac'){
+  if(d.kind==='patch')return {ok:false,reason:'Patch panels pass light only; a DAC is a direct copper twinax cable between two cages.'};
+  if(!portSupportsSfp28Dac(d,e.port))return {ok:false,reason:`${name} does not take an SFP28 DAC (${conn==='SFP+'?'10G SFP+ cage':conn==='QSFP'?'QSFP28 cage':conn??'unsupported'}). Try two server OCP SFP28 ports.`};
+  return {ok:true,reason:'',optic:portOptic(d,e.port)==='DAC'?undefined:'DAC'};
+ }
+ if(conn==='LC')return {ok:true,reason:''};
+ if(!p?.opticalRates?.length)return {ok:false,reason:`${name} has no modeled optic for ${CABLE_TYPES[type].label} (${conn??'cage'}).`};
+ const need:OpticKind=type==='om4-lc-lc'?'SR':'LR';
+ return {ok:true,reason:'',optic:portOptic(d,e.port)===need?undefined:need};
+}
+/** Seat optics for a typed cable then check the pair; returns the board to commit or the reason. */
+export function plugCable(b:Board,a:Endpoint,z:Endpoint,type:CableType):{board?:Board;reason:string;seated:string[]}{
+ if(a.device===z.device)return {reason:'Choose a port on a different device.',seated:[]};
+ const ea=acceptsCable(b,a,type),ez=acceptsCable(b,z,type);
+ if(!ea.ok)return {reason:ea.reason,seated:[]};if(!ez.ok)return {reason:ez.reason,seated:[]};
+ const seated:string[]=[];let next=b;
+ for(const [e,acc] of [[a,ea],[z,ez]] as const){
+  if(!acc.optic)continue;const d=at(next,e.device)!;
+  next={...next,devices:next.devices.map(v=>v.id===d.id?{...v,optics:{...v.optics,[e.port]:acc.optic!}}:v)};
+  seated.push(`${acc.optic==='DAC'?'DAC plug':`${acc.optic} optic`} in ${d.name} ${realPortName(d,e.port)}`);
+ }
+ const why=cableTypeProblem(next,a,z,type);
+ if(why)return {reason:why,seated:[]};
+ return {board:{...next,cables:[...next.cables,{id:crypto.randomUUID(),a,b:z,media:CABLE_TYPES[type].media,type}]},reason:'',seated};
+}
+/** Cable types that would fit this free port, best first. */
+export function cablesForPort(b:Board,e:Endpoint):CableType[]{return TRAY.filter(t=>acceptsCable(b,e,t).ok);}
+
+/* ---------------- fixes for one link ---------------- */
+function linkFix(b:Board,e:Endpoint):{body:string;actions:GuideAction[];commands?:GuideCommands}|undefined{
+ const c=cableAt(b,e);if(!c||carrier(b,c))return;
+ const ends=[c.a,c.b],reason=linkDetail(b,c).reason,actions:GuideAction[]=[];let commands:GuideCommands|undefined;
+ for(const end of ends){
+  const d=at(b,end.device)!;if(d.kind==='patch')continue;
+  if(!d.power){actions.push({kind:'power',device:d.id,label:`Power on ${d.name}`});break;}
+  if(!deviceOnline(d)){actions.push({kind:'psu',device:d.id,label:`Reseat ${d.name} PSU`});break;}
+  if(d.disabled.includes(end.port)){actions.push({kind:'enable',device:d.id,port:end.port,label:`Enable ${realPortName(d,end.port)}`});if(prompt(d))commands={device:d.id,lines:['configure terminal',`interface ${cliPort(d,end.port)}`,'no shutdown','end','show interfaces status']};break;}
+ }
+ if(!actions.length&&medium(e.port)==='fiber'){
+  const want:OpticKind|undefined=c.type==='om4-lc-lc'?'SR':c.type==='os2-lc-lc'?'LR':c.type==='sfp28-dac'?'DAC':undefined;
+  for(const end of ends){
+   const d=at(b,end.device)!;if(d.kind==='patch')continue;
+   const cur=portOptic(d,end.port),target=want??portOptic(at(b,opposite(c,end).device)!,opposite(c,end).port);
+   if(cur!==target&&target!=='empty'&&(target!=='DAC'||portSupportsSfp28Dac(d,end.port))){actions.push({kind:'optic',device:d.id,port:end.port,optic:target,label:`Seat ${target} in ${realPortName(d,end.port)}`});if(prompt(d))commands={device:d.id,lines:['configure terminal',`interface ${cliPort(d,end.port)}`,`transceiver ${target.toLowerCase()}`,'end','show interfaces transceiver']};break;}
+  }
+ }
+ return {body:reason,actions,commands};
+}
+
+/* ---------------- per-device setup checklist ---------------- */
+export function deviceChecklist(b:Board,d:Device):CheckItem[]{
+ const items:CheckItem[]=[];
+ const attached=b.cables.filter(c=>c.a.device===d.id||c.b.device===d.id);
+ if(d.kind!=='patch'){
+  items.push({label:'Powered on',done:deviceOnline(d),detail:d.power?(deviceOnline(d)?'Running':'Both PSUs are unseated'):'Power switch is off',action:!d.power?{kind:'power',device:d.id,label:'Power on'}:!deviceOnline(d)?{kind:'psu',device:d.id,label:'Reseat PSU 1'}:undefined});
+  if(hasDualPsu(d.kind)){const [a,z]=psuPair(d);items.push({label:'Redundant power',done:a&&z,detail:a&&z?'Both PSUs seated':'One PSU is out — no N+1 redundancy',action:a&&z?undefined:{kind:'psu',device:d.id,label:'Reseat PSU'}});}
+ }
+ const free=ports(d).find(p=>!cableAt(b,{device:d.id,port:p})),freeTypes=free?cablesForPort(b,{device:d.id,port:free}):[];
+ items.push({label:'Cabled',done:attached.length>0,detail:attached.length?`${attached.length} link${attached.length===1?'':'s'}`:`No links yet${freeTypes[0]?` — ${realPortName(d,free!)} takes ${CABLE_TYPES[freeTypes[0]].label}`:''}`,action:!attached.length&&free&&freeTypes[0]?{kind:'cable',type:freeTypes[0],from:{device:d.id,port:free},label:`Cable ${realPortName(d,free)} with ${CABLE_TYPES[freeTypes[0]].label}`}:undefined});
+ if(attached.length){
+  const down=attached.find(c=>!carrier(b,c));
+  const endHere=down?(down.a.device===d.id?down.a:down.b):undefined,fix=endHere?linkFix(b,endHere):undefined;
+  items.push({label:'Links up',done:!down,detail:down?fix?.body??'A link has no carrier':'All links have carrier',action:fix?.actions[0]??(endHere?{kind:'focus',device:d.id,port:endHere.port,label:'Open port'}:undefined)});
+ }
+ if(d.kind==='switch'&&attached.length){
+  const wrong=ports(d).map(p=>({p,w:wantedProfile(b,d,p)})).find(x=>x.w&&!profileMatches(portProfile(d,x.p),x.w.profile));
+  items.push({label:'Ports configured',done:!wrong,detail:wrong?`${realPortName(d,wrong.p)}: ${wrong.w!.why}`:'Access and trunk ports match their links',action:wrong?{kind:'profile',device:d.id,port:wrong.p,profile:wrong.w!.profile,label:wrong.w!.profile.mode==='access'?`Set ${cliPort(d,wrong.p)} access VLAN ${wrong.w!.profile.vlan}`:`Set ${cliPort(d,wrong.p)} trunk ${wrong.w!.profile.allowed.join(',')}`}:undefined});
+ }
+ if(endpointKinds.has(d.kind)&&attached.length){
+  const peer=b.devices.find(v=>v.id!==d.id&&endpointKinds.has(v.kind)&&v.vlan===d.vlan);
+  if(peer){const r=path(b,d.id,peer.id),ok=r.hops.length>0&&r.hops.every(h=>h.ok);items.push({label:`Reaches ${peer.name}`,done:ok,detail:ok?`VLAN ${d.vlan} path passes`:r.message,action:{kind:'verify',from:d.id,to:peer.id,label:ok?'Show path':'Trace path'}});}
+ }
+ // One button per fix: a later step that would repeat an earlier fix just explains itself.
+ const seen=new Set<string>();for(const it of items){if(!it.action||it.done)continue;const a=it.action as {kind:string;device?:string;port?:string},k=`${a.kind}:${a.device??''}:${a.kind==='power'||a.kind==='psu'?'':a.port??''}`;if(seen.has(k))it.action=undefined;else seen.add(k);}
+ return items;
+}
+
+/** Commands worth trying on this device right now. */
+export function deviceCommands(b:Board,d:Device,port?:string):GuideCommands|undefined{
+ if(d.kind==='patch')return;
+ if(!prompt(d)){const peer=b.devices.find(v=>v.id!==d.id&&v.kind!=='patch');return {device:d.id,lines:['show interfaces status',...(peer?[`ping ${peer.name}`]:[])]};}
+ const lines=['show interfaces status'];
+ if(port&&medium(port)==='fiber')lines.push('show interfaces transceiver');
+ lines.push('show lldp neighbors');
+ if(d.kind==='switch')lines.push('show vlan brief','show interfaces trunk');
+ return {device:d.id,lines};
+}
+
+/* ---------------- the live suggestion for the current context ---------------- */
+export function liveSuggestion(b:Board,ctx:{device?:string;port?:string}):Suggestion{
+ const d=ctx.device?at(b,ctx.device):undefined;
+ if(d&&ctx.port&&ports(d).includes(ctx.port)){
+  const e={device:d.id,port:ctx.port},c=cableAt(b,e),pn=realPortName(d,ctx.port);
+  if(!c){
+   const fits=cablesForPort(b,e);
+   return {tone:'info',title:`${pn} is free`,body:fits.length?`This port takes ${fits.map(t=>CABLE_TYPES[t].label).join(', ')}. Drag one from the cable tray onto it, or drag from its dot to another port.`:'Nothing in the tray fits this port as modeled.',actions:fits.slice(0,2).map(t=>({kind:'cable',type:t,from:e,label:`Plug ${CABLE_TYPES[t].label} here`})),commands:prompt(d)?{device:d.id,lines:[`show interfaces status`]}:undefined};
+  }
+  const fix=linkFix(b,e);
+  if(fix)return {tone:'warn',title:`${pn}: no carrier`,body:fix.body,actions:fix.actions,commands:fix.commands??deviceCommands(b,d,ctx.port)};
+  const want=wantedProfile(b,d,ctx.port);
+  if(want&&!profileMatches(portProfile(d,ctx.port),want.profile)){
+   const cp=cliPort(d,ctx.port),pr=want.profile;
+   return {tone:'warn',title:`${pn} needs ${pr.mode==='access'?`access VLAN ${pr.vlan}`:`a trunk allowing ${pr.allowed.join(',')}`}`,body:want.why,actions:[{kind:'profile',device:d.id,port:ctx.port,profile:pr,label:pr.mode==='access'?`Apply access VLAN ${pr.vlan}`:`Set trunk · allow ${pr.allowed.join(', ')}`}],
+    commands:{device:d.id,lines:['configure terminal',`interface ${cp}`,...(pr.mode==='access'?['switchport mode access',`switchport access vlan ${pr.vlan}`]:['switchport mode trunk',`switchport trunk allowed vlan ${pr.allowed.join(',')}`]),'end','show interfaces status']}};
+  }
+  const far=opposite(c,e),peer=at(b,far.device)!;
+  return {tone:'ok',title:`${pn} is up`,body:`${cableLabel(c)} to ${peer.name} ${realPortName(peer,far.port)}. Check neighbours or trace traffic to confirm.`,actions:[],commands:deviceCommands(b,d,ctx.port)};
+ }
+ if(d){
+  const list=deviceChecklist(b,d),next=list.find(i=>!i.done);
+  if(next)return {tone:'warn',title:`${d.name}: ${next.label.toLowerCase()}`,body:next.detail,actions:next.action?[next.action]:[],commands:next.action?.kind==='profile'?{device:d.id,lines:['configure terminal',`interface ${cliPort(d,next.action.port)}`,...(next.action.profile.mode==='access'?['switchport mode access',`switchport access vlan ${next.action.profile.vlan}`]:['switchport mode trunk',`switchport trunk allowed vlan ${next.action.profile.allowed.join(',')}`]),'end']}:deviceCommands(b,d)};
+  return {tone:'ok',title:`${d.name} is set up`,body:`${list.length} checks pass. Try a show command or trace a path.`,actions:[],commands:deviceCommands(b,d)};
+ }
+ if(!b.devices.length)return {tone:'info',title:'Start building',body:'Drag a switch and an endpoint from the equipment library onto the map, then drag a cable from the tray between their ports.',actions:[]};
+ const lonely=b.devices.find(v=>!b.cables.some(c=>c.a.device===v.id||c.b.device===v.id));
+ if(lonely){const free=ports(lonely).find(p=>!cableAt(b,{device:lonely.id,port:p}));const t=free?cablesForPort(b,{device:lonely.id,port:free})[0]:undefined;return {tone:'info',title:`${lonely.name} isn't connected`,body:t?`Its ${realPortName(lonely,free!)} takes ${CABLE_TYPES[t].label}. Drag that cable from the tray onto it.`:'Click it to see its ports.',actions:[...(t?[{kind:'cable',type:t,from:{device:lonely.id,port:free!},label:`Plug ${CABLE_TYPES[t].label} into ${lonely.name}`} as GuideAction]:[]),{kind:'focus',device:lonely.id,label:`Open ${lonely.name}`}]};}
+ const down=b.cables.find(c=>!carrier(b,c));
+ if(down){const dv=at(b,down.a.device)!;const fix=linkFix(b,down.a);return {tone:'warn',title:'A link is down',body:`${dv.name} ${realPortName(dv,down.a.port)}: ${fix?.body??'no carrier'}`,actions:[...(fix?.actions??[]),{kind:'focus',device:dv.id,port:down.a.port,label:'Open port'}],commands:fix?.commands};}
+ for(const sw of b.devices.filter(v=>v.kind==='switch')){
+  const wrong=ports(sw).map(p=>({p,w:wantedProfile(b,sw,p)})).find(x=>x.w&&!profileMatches(portProfile(sw,x.p),x.w.profile));
+  if(wrong)return {tone:'warn',title:`${sw.name} ${realPortName(sw,wrong.p)} needs configuring`,body:wrong.w!.why,actions:[{kind:'profile',device:sw.id,port:wrong.p,profile:wrong.w!.profile,label:wrong.w!.profile.mode==='access'?`Apply access VLAN ${wrong.w!.profile.vlan}`:`Set trunk · allow ${wrong.w!.profile.allowed.join(', ')}`},{kind:'focus',device:sw.id,port:wrong.p,label:'Open port'}]};
+ }
+ const eps=b.devices.filter(v=>endpointKinds.has(v.kind));
+ if(eps.length>=2){const [x,y]=eps;const r=path(b,x.id,y.id),ok=r.hops.length>0&&r.hops.every(h=>h.ok);return {tone:ok?'ok':'warn',title:ok?'Network passes traffic':'Trace a path',body:ok?`${x.name} reaches ${y.name}. Try Tidy layout, or open a device's CLI.`:r.message,actions:[{kind:'verify',from:x.id,to:y.id,label:`Trace ${x.name} → ${y.name}`},...(ok?[{kind:'tidy',label:'Tidy layout'} as GuideAction]:[])]};}
+ return {tone:'ok',title:'Looking good',body:'All links are up and switch ports match their links. Add an endpoint to test reachability.',actions:[]};
+}
+export const unusedCablePairs=(b:Board,a:Endpoint,z:Endpoint)=>cableTypesForPair(b,a,z);

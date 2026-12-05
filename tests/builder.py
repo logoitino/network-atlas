@@ -1,7 +1,7 @@
 """Offline Chromium QA for the Network Builder workflow and its shared rack state."""
 from pathlib import Path
 import json
-import os
+import os,re
 from playwright.sync_api import sync_playwright, expect
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -17,7 +17,7 @@ def run(page):
  page.on('request',lambda r:requests.append(r.url))
  page.goto(URL)
  def button(name): return page.get_by_role('button',name=name,exact=True)
- def click(name): button(name).click()
+ def click(name): button(name).last.click()
  def step(name): page.get_by_role('navigation',name='Build steps').get_by_role('button',name=name).click()
  def select(label,value): page.get_by_label(label,exact=True).select_option(value)
  def snap(): return page.evaluate('JSON.parse(localStorage.getItem("network-atlas-builder-v1"))')
@@ -279,7 +279,7 @@ def three_d_ports(page):
 def library(page):
  button,click,step,select,snap,port,summary,status,errors,_=run(page)
  click('Hide tools')
- tiles=page.locator('.library-tile');n=tiles.count();assert n>=20,n
+ tiles=page.locator('.library-tile:not(.tray-tile)');n=tiles.count();assert n>=20,n
  for i in range(n):tiles.nth(i).click()
  devs=snap()['devices'];assert len(devs)==n
  assert len({(d['kind'],d.get('modelKey') or d.get('reference')) for d in devs})==n
@@ -290,7 +290,7 @@ def library(page):
   for b in range(a+1,len(boxes)):
    p,q=boxes[a],boxes[b];assert p[2]<=q[0]+1 or q[2]<=p[0]+1 or p[3]<=q[1]+1 or q[3]<=p[1]+1,(a,b)
  click('Fit map');page.screenshot(path=str(ART/'atlas-v15-library.png'))
- page.get_by_label('Search equipment').fill('25G');expect(page.locator('.library-tile').first).to_be_visible();assert page.locator('.library-tile').count()<n
+ page.get_by_label('Search equipment').fill('25G');expect(page.locator('.library-tile:not(.tray-tile)').first).to_be_visible();assert page.locator('.library-tile:not(.tray-tile)').count()<n
  page.get_by_label('Search equipment').fill('')
  click('Data Center');click('+ Rack');click('+ Rack');click('Auto-rack')
  racked=[d for d in snap()['devices'] if d['rack']];assert len(racked)>=12,len(racked)
@@ -361,6 +361,66 @@ def arrange_and_inspect(page):
  assert not errors,errors
 
 
+def guide_and_tray(page):
+ button,click,step,select,snap,port,summary,status,errors,_=run(page)
+ click('Hide tools')
+ guide=page.get_by_role('region',name='Live guide')
+ expect(guide).to_contain_text('Start building')
+ page.get_by_label('Search equipment').fill('C9300');click('Add Catalyst C9300-48P')
+ page.get_by_label('Search equipment').fill('Precision');click('Add Precision 5680 Workstation');page.get_by_label('Search equipment').fill('')
+ sw,ws=[d['id'] for d in snap()['devices']];click('Tidy layout');page.wait_for_timeout(600)
+ expect(guide).to_contain_text("isn't connected")
+ # hover shows a read-only status summary; it disappears on leave
+ body=page.get_by_role('button',name='Select Ethernet switch 1',exact=True).bounding_box()
+ page.mouse.move(body['x']+body['width']*.3,body['y']+body['height']/2)
+ tip=page.get_by_role('tooltip');expect(tip).to_contain_text('Cisco Catalyst C9300-48P');expect(tip).to_contain_text('Links');expect(tip).to_contain_text('Click to configure')
+ page.mouse.move(5,5);expect(tip).to_have_count(0)
+ # drag a Cat6 from the cable tray onto the workstation, then click the switch port
+ tile=page.get_by_role('button',name='Cable Cat6 Ethernet',exact=True).bounding_box();dst=port(ws,'Cu1').locator('.port-hit').bounding_box()
+ page.mouse.move(tile['x']+20,tile['y']+15);page.mouse.down();page.mouse.move(dst['x']+dst['width']/2,dst['y']+dst['height']/2,steps=10)
+ expect(page.locator('.cable-ghost')).to_be_visible();expect(port(sw,'Fo1')).to_have_class(re.compile('port-dim'))
+ page.mouse.up();expect(guide).to_contain_text('Holding Cat6 Ethernet from')
+ port(sw,'Cu1').click()
+ c=snap()['cables'];assert len(c)==1 and c[0]['type']=='cat6-ethernet',c
+ # put the workstation in VLAN 20 from its port card, then open the switch port
+ port(ws,'Cu1').click();vl=page.get_by_label('Device VLAN');vl.fill('20');vl.press('Tab')
+ assert next(d for d in snap()['devices'] if d['id']==ws)['vlan']==20
+ port(sw,'Cu1').click()
+ # the inspector opens on the switch port; the guide suggests the VLAN fix and the commands
+ expect(guide).to_contain_text('needs access VLAN')
+ guide.get_by_text('Suggested commands').click();expect(guide.locator('pre')).to_contain_text('switchport access vlan')
+ guide.get_by_role('button',name='Run in CLI').click()
+ cli=page.get_by_role('dialog',name='Device CLI');expect(cli.locator('.live-cli-log')).to_contain_text('assigned to access VLAN')
+ sp=next(d for d in snap()['devices'] if d['id']==sw)['portProfiles']['Cu1'];ws_v=next(d for d in snap()['devices'] if d['id']==ws)['vlan'];assert sp=={'mode':'access','vlan':ws_v},sp
+ expect(guide).to_contain_text('is up');page.screenshot(path=str(ART/'atlas-v17-cli.png'))
+ # clicking a device shows a setup checklist with one-click fixes
+ page.get_by_role('tab',name='Settings').click();page.keyboard.press('Escape')
+ b2=page.get_by_role('button',name='Select Ethernet switch 1',exact=True).bounding_box();page.mouse.click(b2['x']+b2['width']*.3,b2['y']+b2['height']/2)
+ chk=page.get_by_role('region',name='Setup checklist');expect(chk).to_contain_text('Set up Ethernet switch 1')
+ nxt=next(d for d in snap()['devices'] if d['id']==sw);assert nxt['power']
+ page.get_by_role('dialog',name='Device settings').get_by_role('button',name='Power off').click()
+ expect(chk.get_by_role('button',name='Power on')).to_be_visible();page.screenshot(path=str(ART/'atlas-v17-setup.png'))
+ chk.get_by_role('button',name='Power on').click();assert next(d for d in snap()['devices'] if d['id']==sw)['power']
+ page.keyboard.press('Escape')
+ # click-click an OS2 fiber between two switches: LR optics are seated automatically
+ page.get_by_label('Search equipment').fill('C9300');click('Add Catalyst C9300-48P');page.get_by_label('Search equipment').fill('')
+ sw2=snap()['devices'][-1]['id'];click('Fit map');page.wait_for_timeout(400)
+ click('Cable OS2 single-mode duplex');port(sw,'Cu2').click();expect(status).to_contain_text('is a copper RJ-45 jack');
+ page.keyboard.press('Escape');click('Cable OS2 single-mode duplex')
+ port(sw,'Fo1').click();port(sw2,'Fo1').click()
+ c=[x for x in snap()['cables'] if x['type']=='os2-lc-lc'];assert len(c)==1
+ d={x['id']:x for x in snap()['devices']};assert d[sw]['optics']['Fo1']=='LR' and d[sw2]['optics']['Fo1']=='LR'
+ expect(status).to_contain_text('Seated LR optic')
+ # 3D: hover summary and the guide stay available
+ select('Workspace view','3d');page.wait_for_function('() => window.__atlas3dPorts && window.__atlas3dPorts().some(p=>p.visible)',timeout=20000)
+ expect(guide.or_(page.locator('.guide-pill'))).to_be_visible()
+ t3=next(p for p in page.evaluate('window.__atlas3dPorts()') if p['visible'])
+ page.mouse.move(t3['x'],t3['y']-6);page.mouse.move(t3['x']+2,t3['y']-8)
+ page.wait_for_timeout(300);page.screenshot(path=str(ART/'atlas-v17-3d.png'))
+ page.mouse.click(t3['x'],t3['y']);expect(guide).to_be_visible()
+ assert not errors,errors
+
+
 def mobile(page):
  button,click,step,select,snap,port,summary,status,errors,_=run(page)
  click('Start wiring practice');click('Use this port pair');click('Create direct link')
@@ -381,6 +441,7 @@ with sync_playwright() as p:
  three_d_ports(b.new_page(viewport={'width':1440,'height':900},reduced_motion='reduce'))
  dac_link(b.new_page(viewport={'width':1440,'height':900},reduced_motion='reduce'))
  arrange_and_inspect(b.new_page(viewport={'width':1440,'height':900},reduced_motion='reduce'))
+ guide_and_tray(b.new_page(viewport={'width':1440,'height':900},reduced_motion='reduce'))
  library(b.new_page(viewport={'width':1440,'height':900},reduced_motion='reduce'))
  mobile(b.new_page(viewport={'width':390,'height':844},is_mobile=True,has_touch=True,reduced_motion='reduce'))
  b.close()

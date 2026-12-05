@@ -100,7 +100,9 @@ export function LiveManageDrawer({
  onOpenChassis,
  onDeleteDevice,
  onClose,
+ queued,
 }:{
+ queued?:{id:number;lines:string[]}|null;
  board:Board;
  device:Device;
  onSelectDevice:(id:string)=>void;
@@ -125,6 +127,16 @@ export function LiveManageDrawer({
  },[device.id]);
 
  useEffect(()=>{if(outRef.current)outRef.current.scrollTop=outRef.current.scrollHeight;},[log]);
+ // Suggested commands from the live guide run here, one after another, exactly as if typed.
+ const lastQueued=useRef(0);
+ useEffect(()=>{
+  if(!queued||queued.id===lastQueued.current)return;lastQueued.current=queued.id;
+  let b=board,sess=initialCli,out='',trace:ReturnType<typeof runLiveCli>['trace'];
+  for(const line of queued.lines){const pr=cliPrompt(device,sess),res=runLiveCli(b,device.id,sess,line);out+=`\n\n${pr} ${line}\n${res.output}`;b=res.board;sess=res.session;if(res.trace)trace=res.trace;}
+  setSession(sess);setLog(prev=>(prev+out).slice(-18000));setHistory(h=>[...queued.lines.slice().reverse(),...h].slice(0,25));
+  if(b!==board)onUpdateBoard(b,`Ran ${queued.lines.length} suggested command${queued.lines.length===1?'':'s'} on ${device.name}.`,Boolean(trace));
+  if(trace)onTraceResult(trace.links,trace.hops,trace.message);
+ },[queued?.id]);
 
  function exec(raw:string,baseSession=session){
   if(!raw.trim())return;

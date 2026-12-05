@@ -302,3 +302,56 @@
 .inspector-body .live-drawer{padding:0!important}
 .inspector-bar button[aria-selected=true]:hover{background:#c8f5e5;color:#0d3025}
 .workflow-stage .builder-diagram{user-select:none;-webkit-user-select:none}
+
+/* v17 live guide, hover summary, setup checklist, cable tray */
+.live-guide{position:absolute;z-index:5;right:12px;bottom:50px;width:min(340px,calc(100% - 24px));max-height:min(46vh,420px);overflow:auto;padding:10px 12px;background:#ffffff;border:1px solid #c5d1d7;border-left:4px solid #1677ff;border-radius:10px;box-shadow:0 12px 30px rgba(20,40,50,.18);color:#14232b;font-size:12.5px;animation:guideIn .18s ease-out}
+.live-guide.tone-warn{border-left-color:#e08e00}.live-guide.tone-ok{border-left-color:#17a35f}
+.live-guide header{display:flex;align-items:center;gap:7px;margin-bottom:4px}
+.live-guide header strong{flex:1;font-size:13px;line-height:1.3}
+.live-guide p{color:#3b4e57;line-height:1.45;margin:2px 0 6px}
+.guide-dot{width:8px;height:8px;border-radius:50%;background:#1677ff;flex:0 0 8px}
+.tone-warn .guide-dot{background:#e08e00}.tone-ok .guide-dot{background:#17a35f}
+.guide-min{min-height:24px!important;padding:0 8px!important;background:#f0f4f6;color:#14232b;border-color:#c0ccd2}
+.guide-actions{display:flex;flex-wrap:wrap;gap:5px;margin:4px 0}
+.live-guide button,.guide-cmds button,.setup-list button{min-height:30px;font-size:12px;padding:3px 10px;background:#f0f4f6;color:#14232b;border-color:#b9c7ce}
+.live-guide button.primary,.guide-cmds button.primary{background:#0e8f6a;color:#fff;border-color:#0e8f6a}
+.guide-cmd-toggle summary{cursor:pointer;font-weight:600;font-size:12px;padding:4px 0;color:#25414c}
+.guide-cmds pre{margin:4px 0;padding:8px 9px;background:#0f1c22;color:#c8f3e2;border-radius:6px;font:11.5px/1.5 ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
+.guide-cmd-row{display:flex;gap:5px}
+.guide-pill{position:absolute;z-index:5;right:12px;bottom:50px;display:flex;align-items:center;gap:7px;max-width:min(340px,calc(100% - 24px));min-height:34px;padding:4px 12px;background:#ffffff;color:#14232b;border-color:#c5d1d7;border-radius:99px;box-shadow:0 6px 18px rgba(20,40,50,.15);font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+@keyframes guideIn{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+.hover-summary{position:absolute;z-index:6;transform:translate(-50%,-100%);width:236px;padding:9px 11px;background:rgba(255,255,255,.98);border:1px solid #c5d1d7;border-radius:9px;box-shadow:0 10px 24px rgba(20,40,50,.2);color:#14232b;font-size:12px;pointer-events:none;animation:hsIn .12s ease-out}
+.hover-summary.below{transform:translate(-50%,0)}
+@keyframes hsIn{from{opacity:0}to{opacity:1}}
+.hs-head{display:flex;align-items:center;gap:6px}.hs-head strong{font-size:13px}
+.hs-dot{width:8px;height:8px;border-radius:50%}.hs-dot.on{background:#17a35f}.hs-dot.off{background:#d23b3b}.hs-dot.passive{background:#7f9099}
+.hs-model{color:#5b6d76;font-size:11px;margin:1px 0 5px}
+.hover-summary dl{margin:0;display:grid;gap:2px}
+.hover-summary dl div{display:flex;justify-content:space-between;gap:8px}
+.hover-summary dt{color:#5b6d76}.hover-summary dd{margin:0;text-align:right;font-weight:550}
+.hs-issues{margin-top:6px;padding:4px 7px;border-radius:5px;font-size:11.5px}
+.hs-issues.warn{background:#fff6e5;color:#7a5200}.hs-issues.ok{background:#e9f7f0;color:#0d6b47}
+.hs-hint{margin-top:5px;color:#7b8c94;font-size:10.5px}
+.setup-list{margin:0 0 12px;padding:10px 11px;border:1px solid #d3dee3;border-radius:9px;background:#f7fafb}
+.setup-list header{display:flex;align-items:center;gap:8px;margin-bottom:6px}
+.setup-list header strong{flex:1;font-size:13px}
+.setup-progress{width:70px;height:6px;border-radius:9px;background:#dde6ea;overflow:hidden}
+.setup-progress span{display:block;height:100%;background:#17a35f;transition:width .3s ease}
+.setup-list ol{list-style:none;margin:0;padding:0;display:grid;gap:6px}
+.setup-list li{display:flex;gap:8px;align-items:flex-start}
+.setup-list li>div{display:grid;gap:2px;flex:1;min-width:0}
+.setup-list li strong{font-size:12.5px}.setup-list li small{color:#53656e;font-size:11.5px;overflow-wrap:anywhere}
+.setup-list li button{justify-self:start;margin-top:2px}
+.setup-tick{width:20px;height:20px;flex:0 0 20px;border-radius:50%;display:grid;place-items:center;font:600 11px system-ui;background:#fff;border:1.5px solid #e08e00;color:#a86500}
+.setup-list li.done .setup-tick{background:#17a35f;border-color:#17a35f;color:#fff}
+.setup-list li.done strong{color:#3b4e57}
+.inspector-cmds{margin-top:10px;border-top:1px solid #d6e0e5;padding-top:6px}
+.tray-tile{flex-direction:row!important;align-items:center!important;gap:8px!important}
+.tray-tile.armed{border-color:#e08e00;background:#fff4df}
+.cable-glyph{width:44px;height:18px;flex:0 0 44px}
+.cable-ghost{flex-direction:row}
+.builder-diagram .wire-rubber.held{stroke-dasharray:none;stroke-width:3px;opacity:.85}
+@media (prefers-reduced-motion:reduce){.live-guide,.hover-summary{animation:none}.setup-progress span{transition:none}}
+@media (max-width:860px){.live-guide{bottom:44px;max-height:36vh}.hover-summary{display:none}}
+.live-guide{width:min(320px,calc(100% - 24px))}
+.live-guide p{font-size:12px}
