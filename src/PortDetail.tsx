@@ -2,6 +2,7 @@ import {useState} from 'react';
 import {at,cableLabel,ports,type Board,type Device} from './board';
 import {realPortName} from './references';
 import {panelSpec} from './panels';
+import {portTraffic} from './ui/TrafficPanel';
 import {deviceHealth,fmtCount,fmtMac,fmtRate,poeSummary,portStat,type PortStat} from './portTelemetry';
 
 const STATE_TXT:Record<PortStat['state'],string>={up:'Up',down:'Down (no carrier)',disabled:'Admin down',notconnect:'Not connected',off:'No power'};
@@ -9,7 +10,7 @@ export const stateClass=(s:PortStat['state'])=>s==='up'?'st-up':s==='down'?'st-d
 
 /** Hover tooltip for a single port — read-only, follows the pointer target. */
 export function PortTip({board,device,port,x,y}:{board:Board;device:Device;port:string;x:number;y:number}){
- const s=portStat(board,device,port);
+ const s=portStat(board,device,port,portTraffic(device.id,port));
  return <div className="port-tip" style={{left:x,top:y}} role="tooltip">
   <div className="pt-head"><span className={`pt-dot ${stateClass(s.state)}`}/><strong>{s.name}</strong><span className="pt-slot">{port}</span></div>
   <div className="pt-grid">
@@ -39,7 +40,7 @@ function Meter({value,min,max,lowWarn,highWarn,unit}:{value:number;min:number;ma
 
 /** Deep port view: link, optics DOM, traffic counters, neighbours/MAC table, PoE. */
 export function PortDeepDive({board,device,port}:{board:Board;device:Device;port:string}){
- const s=portStat(board,device,port);
+ const s=portStat(board,device,port,portTraffic(device.id,port));
  const tabs=[['link','Link'],...(s.dom?[['optics','Optics']]:[]),['traffic','Traffic'],['neighbors','Neighbors'],...(s.poe?[['poe','PoE']]:[])] as [string,string][];
  const [tab,setTab]=useState('link');const active=tabs.some(t=>t[0]===tab)?tab:'link';
  return <section className="port-deep" aria-label="Port details">

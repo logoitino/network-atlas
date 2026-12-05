@@ -338,7 +338,7 @@ function buildRouting(c:Ctx){
 /** Longest-prefix match; equal-cost paths are chosen per flow by a deterministic hash of src/dst. */
 export function lookupRoute(c:Ctx,d:Device,ip:string,src=''):RouteEntry|undefined{let best:RouteEntry[]=[];
  for(const r of c.rib.get(d.id)??[])if(sameNet(ip,r.prefix,r.mask)){const l=maskLen(r.mask),bl=best.length?maskLen(best[0].mask):-1;if(l>bl)best=[r];else if(l===bl&&r.code!=='L'&&best[0].code!=='L')best.push(r);}
- return best.length<=1?best[0]:best[flowHash(src,ip,d.id)%best.length];}
+ return best.length<=1?best[0]:best[flowHash(src,ip,c.rid.get(d.id)??d.name)%best.length];}
 export const flowHash=(src:string,dst:string,salt:string)=>{let h=2166136261;for(const ch of src+'>'+dst+'@'+salt){h^=ch.charCodeAt(0);h=Math.imul(h,16777619);}return h>>>0;};
 
 const memo=new Map<string,Ctx>();

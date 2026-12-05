@@ -27,6 +27,12 @@ import {DesktopTab} from './ui/DesktopTab';
 import {InspectPanel} from './ui/InspectPanel';
 import {createRuntime,hostCommand} from './ui/runtime';
 import {LAB_PRESETS} from './labs';
+import {LabGuide,loadExerciseState,saveExerciseState,findExercise as findEx,type ExerciseState} from './ui/LabGuide';
+import type {Exercise,ExerciseTask} from './exercises/types';
+import {TrafficPanel,setTrafficSnapshot,utilColor,fmtMbps} from './ui/TrafficPanel';
+import {simulateTraffic,type Flow} from './net/traffic';
+const FLOWS_KEY='network-atlas-flows-v1';
+const loadFlows=():Flow[]=>{try{const v=JSON.parse(localStorage.getItem(FLOWS_KEY)||'[]');return Array.isArray(v)?v.filter(f=>f&&typeof f.id==='string'&&typeof f.src==='string'&&typeof f.dst==='string'&&Number.isFinite(f.rateMbps)).slice(0,80):[];}catch{return [];}};
 import type {NetConfig,SimEvent} from './net/types';
 type MapNote={id:string;x:number;y:number;text:string;view:'network'|'dc'};
 const NOTES_KEY='network-atlas-notes-v1';
@@ -47,7 +53,7 @@ export function Builder({view}:{view:'network'|'dc'}){
  const [pendingCable,setPendingCable]=useState<{type:CableType;from:Endpoint|null}|null>(null),[cablePt,setCablePt]=useState<{x:number;y:number}|null>(null),[cableGhost,setCableGhost]=useState<{type:CableType;x:number;y:number}|null>(null),[cliQueue,setCliQueue]=useState<{id:number;lines:string[]}|null>(null),[hover3d,setHover3d]=useState<HoverAnchor|null>(null);
  const cableDrag=useRef<{type:CableType;pid:number;sx:number;sy:number;moved:boolean}|null>(null);
  const [hoverPort,setHoverPort]=useState<Endpoint|null>(null),[paletteOpen,setPaletteOpen]=useState(false),[helpOpen,setHelpOpen]=useState(false);
- const keysRef=useRef<{zoom:()=>void;fit:()=>void;mode:(m:ToolMode)=>void}>({zoom:()=>{},fit:()=>{},mode:()=>{}});
+ const keysRef=useRef<{zoom:()=>void;fit:()=>void;mode:(m:ToolMode)=>void;guide:()=>void;traffic:()=>void}>({zoom:()=>{},fit:()=>{},mode:()=>{},guide:()=>{},traffic:()=>{}});
  const rt=useMemo(()=>createRuntime(),[]);
  const [toolMode,setToolMode]=useState<ToolMode>('select'),[trayOpen,setTrayOpen]=useState(true),[simMode,setSimMode]=useState<'realtime'|'simulation'>('realtime');
  const [pdus,setPdus]=useState<PduRecord[]>([]),[selPdu,setSelPdu]=useState<number|undefined>(),[simEvents,setSimEvents]=useState<SimEvent[]>([]),[simCursor,setSimCursor]=useState(-1),[simPlaying,setSimPlaying]=useState(false);
@@ -55,6 +61,13 @@ export function Builder({view}:{view:'network'|'dc'}){
  useEffect(()=>{try{localStorage.setItem(NOTES_KEY,JSON.stringify(notes));}catch{/* storage full */}},[notes]);
  const pduSeq=useRef(1),tidyNext=useRef(false);
  const [autoCable,setAutoCable]=useState<Endpoint|null|undefined>(undefined);
+ const [exState,setExStateRaw]=useState<ExerciseState|null>(loadExerciseState),[guideOpen,setGuideOpen]=useState<boolean>(()=>Boolean(loadExerciseState()?.open));
+ const setExState=(s:ExerciseState|null)=>{setExStateRaw(s);saveExerciseState(s);};
+ const [trafficOpen,setTrafficOpen]=useState(false),[flows,setFlows]=useState<Flow[]>(loadFlows),[trafficOn,setTrafficOn]=useState(false);
+ useEffect(()=>{try{localStorage.setItem(FLOWS_KEY,JSON.stringify(flows));}catch{/* full */}},[flows]);
+ const liveFlows=useMemo(()=>flows.filter(f=>board.devices.some(d=>d.id===f.src)&&(board.devices.some(d=>d.id===f.dst)||/^\d+\.\d+\.\d+\.\d+$/.test(f.dst))),[flows,board.devices]);
+ const traffic=useMemo(()=>{if(!trafficOn||!liveFlows.length)return null;try{return simulateTraffic(board,liveFlows);}catch{return null;}},[trafficOn,liveFlows,board]);
+ useEffect(()=>{setTrafficSnapshot(traffic);},[traffic]);
  const tween=useRef(0),marqueeRef=useRef<{pid:number;x0:number;y0:number}|null>(null);
  const [dcDrag,setDcDrag]=useState<{id:string;x:number;y:number}|null>(null),[focus,setFocus]=useState<MapFocus|null>(null),[wireDrag,setWireDrag]=useState<{from:Endpoint;x:number;y:number}|null>(null),[ghost,setGhost]=useState<{item:LibraryItem;x:number;y:number}|null>(null),[libOpen,setLibOpen]=useState(()=>typeof window==='undefined'||window.innerWidth>860),[libQuery,setLibQuery]=useState(''),[mapSize,setMapSize]=useState({w:1100,h:520});
  const wireRef=useRef<{from:Endpoint;pid:number;sx:number;sy:number;moved:boolean;busy:boolean}|null>(null),paletteDrag=useRef<{item:LibraryItem;pid:number;sx:number;sy:number;moved:boolean}|null>(null),mapStage=useRef<HTMLDivElement>(null);
@@ -165,6 +178,8 @@ export function Builder({view}:{view:'network'|'dc'}){
    if(e.key==='?'){e.preventDefault();setHelpOpen(o=>!o);}
    else if(e.key==='f'||e.key==='F'){e.preventDefault();keysRef.current.zoom();}
    else if(e.key==='0'){e.preventDefault();keysRef.current.fit();}
+   else if(e.key==='g'||e.key==='G'){e.preventDefault();keysRef.current.guide();}
+   else if(e.key==='t'||e.key==='T'){e.preventDefault();keysRef.current.traffic();}
    else{const m:Record<string,ToolMode>={v:'select',h:'pan',i:'inspect',d:'delete',n:'note',p:'pdu'};const k=m[e.key.toLowerCase()];if(k&&!e.shiftKey){e.preventDefault();keysRef.current.mode(k);}}
   };
   window.addEventListener('keydown',onKey);return()=>window.removeEventListener('keydown',onKey);
@@ -508,10 +523,13 @@ export function Builder({view}:{view:'network'|'dc'}){
           route=ra===rb?`M${x1} ${y1} L${m1} ${y1} L${m1} ${y2} L${x2} ${y2}`:`M${x1} ${y1} L${m1} ${y1} L${m1} ${ty} L${m2} ${ty} L${m2} ${y2} L${x2} ${y2}`;}
         }
         const label=`${cableTitle(c)}: ${endpointLabel(board,c.a)} ↔ ${endpointLabel(board,c.b)}`;
-        return <g key={c.id} data-cable={c.id} data-end-a={`${c.a.device}:${c.a.port}`} data-end-b={`${c.b.device}:${c.b.port}`} role="button" tabIndex={0} aria-label={`Inspect ${label}`} className="direct-link" onClick={()=>openLink(c.id)} onKeyDown={e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();openLink(c.id);}}}>
+        const load=traffic?.links[c.id],lu=load?load.util:0,mbps=load?Math.max(load.aToBMbps,load.bToAMbps):0;
+        return <g key={c.id} data-cable={c.id} data-util={load?lu.toFixed(2):undefined} data-end-a={`${c.a.device}:${c.a.port}`} data-end-b={`${c.b.device}:${c.b.port}`} role="button" tabIndex={0} aria-label={`Inspect ${label}`} className="direct-link" onClick={()=>openLink(c.id)} onKeyDown={e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();openLink(c.id);}}}>
          <title>{label}</title>
          <path d={route} className="cable-hit"/>
          <path d={route} className={`cable-route cable-${cableLegend(c)}${down?' down-cable':verified?' verified-cable':''}${tool==='inspect'&&chosenCable===c.id?' cable-selected':''}${[hoverDev,focusDevice?.id].some(id=>id&&(c.a.device===id||c.b.device===id))?' cable-related':''}`}/>
+         {load&&mbps>0&&<path d={route} className="traffic-load" style={{stroke:utilColor(lu),strokeWidth:2+Math.min(7,lu*7)}}><title>{`${fmtMbps(load.aToBMbps)} → · ← ${fmtMbps(load.bToAMbps)} of ${fmtMbps(load.capacityMbps)} (${Math.round(lu*100)}%)${load.dropsPps?` · drops ${Math.round(load.dropsPps)} pps`:''}`}</title></path>}
+         {load&&mbps>0&&!reduceMotion&&Array.from({length:Math.max(1,Math.min(5,Math.ceil(lu*5)))},(_,k)=><circle key={'t'+k} r="3.2" className="traffic-dot" style={{fill:utilColor(lu)}}><animateMotion dur={`${Math.max(.6,2.2-lu*1.4)}s`} begin={`${k*.35}s`} repeatCount="indefinite" path={load.aToBMbps>=load.bToAMbps?route:route} keyPoints={load.aToBMbps>=load.bToAMbps?'0;1':'1;0'} keyTimes="0;1" calcMode="linear"/></circle>)}
          {verified&&!down&&!reduceMotion&&<circle r="4.5" className="flow-dot"><animateMotion dur="1.3s" repeatCount="indefinite" path={route}/></circle>}
         </g>;
        })}</>;
@@ -537,6 +555,17 @@ export function Builder({view}:{view:'network'|'dc'}){
   const seen=simEvents.slice(0,simCursor+1);setHighlight([...new Set(seen.filter(e=>e.cable&&e.action!=='drop').map(e=>e.cable!))]);
   if(simEvents.length&&simCursor>=simEvents.length-1){const p=pdus.find(x=>x.pending&&x.events===simEvents);if(p){setPdus(v=>v.map(x=>x.id===p.id?{...x,pending:false}:x));note(`${p.srcName} → ${p.dstName}: ${p.ok?'Successful':'Failed'}${p.ok?'':' — '+(p.events.find(e=>e.action==='drop')?.reason??'no reply')}`);}}
  },[simCursor,simEvents,simMode]);
+ function startExercise(ex:Exercise){
+  tidyNext.current=false;replace(ex.setup(),`Exercise: ${ex.title}. ${ex.summary} Tasks are in the floating exercise panel and check themselves as you work.`);
+  setExState({id:ex.id,startedAt:Date.now(),open:true});setGuideOpen(true);setPdus([]);setSimEvents([]);setSimCursor(-1);rt.clearArp();window.setTimeout(()=>fitRef.current(),60);
+ }
+ useEffect(()=>{const s=loadExerciseState();if(s?.fresh){const ex=findEx(s.id);if(ex)startExercise(ex);}},[]);
+ function runSolution(sol:NonNullable<ExerciseTask['solution']>[number]){
+  const dv=at(board,sol.device);if(!dv){note('That device is not in this topology any more — restart the exercise.');return;}
+  if(sol.mode==='cli'){runCommands({device:dv.id,lines:sol.lines});return;}
+  if(sol.mode==='host'){let b=board,out:string[]=[];for(const line of sol.lines){const r=hostCommand(b,rt,dv.id,line);b=r.board;out.push(r.output.split('\n')[0]);}update(b,`${dv.name}: ran ${sol.lines.join('; ')}`);select(dv.id);setFocus({kind:'device',id:dv.id});setLiveOpen(false);setInspTab('desktop');}
+ }
+ function exerciseFocus(f:NonNullable<ExerciseTask['focus']>){const dv=at(board,f.device);if(!dv)return;if(f.port&&ports(dv).includes(f.port))inspectPort({device:dv.id,port:f.port});else{select(dv.id);setFocus({kind:'device',id:dv.id});setLiveOpen(false);}zoomToDevice(dv.id);}
  function chooseTool(m:ToolMode){
   setToolMode(m);setPduFrom('');if(m!=='inspect')setInspectId('');
   const tips:Record<ToolMode,string>={select:'Select: click to configure, drag to move.',pan:'Pan: drag anywhere to move the view.',inspect:'Inspect: click a device to see its ARP, MAC and routing tables.',delete:'Delete: click a device to remove it (Undo in the status bar).',note:'Note: click the map to drop a note; double-click a note to edit it.',pdu:'Add simple PDU: click the source device, then the destination.'};
@@ -576,7 +605,7 @@ export function Builder({view}:{view:'network'|'dc'}){
   if(!show2D){if(view==='network')setNet3d(false);else setThree(false);}
   glideCamera({zoom:Number(z.toFixed(3)),x:Math.round(camCx-(BASE_W/z)/2),y:Math.round(cy-(BASE_H/z)/2)});note(`Zoomed to ${dv.name}. Port numbers and LEDs appear as you zoom in; press 0 to fit the map.`);
  }
- keysRef.current={mode:chooseTool,zoom:()=>{const id=focusDevice?.id??pick;if(id)zoomToDevice(id);else note('Select a device first, then press F to zoom to it.');},fit:fitMap};
+ keysRef.current={traffic:()=>setTrafficOpen(o=>!o),guide:()=>setGuideOpen(o=>!o),mode:chooseTool,zoom:()=>{const id=focusDevice?.id??pick;if(id)zoomToDevice(id);else note('Select a device first, then press F to zoom to it.');},fit:fitMap};
  const kScale=Math.min(mapSize.w/vw,mapSize.h/vh),lod=kScale>=2.4?2:kScale>=1.15?1:0;
  const hovered=hoverDev||hover3d?.id||'';
  const guideCtx=focus?{device:focusDevice?.id,port:focus.kind==='port'?focus.port:undefined}:hovered?{device:hovered}:{};
@@ -596,6 +625,8 @@ export function Builder({view}:{view:'network'|'dc'}){
   ...LAB_PRESETS.map(l=>({id:'lab-'+l.id,group:'Labs',label:`Load ${l.label}`,hint:l.sub,run:()=>loadLab(l.id)})),
   {id:'a-sim',group:'Actions',label:simMode==='simulation'?'Switch to Realtime':'Switch to Simulation',run:()=>setSimMode(simMode==='simulation'?'realtime':'simulation')},
   {id:'a-pdu',group:'Actions',label:'Add simple PDU (ping)',hint:'P',run:()=>chooseTool('pdu')},
+  {id:'a-ex',group:'Actions',label:'Guided exercises',hint:'G',run:()=>setGuideOpen(true)},
+  {id:'a-tr',group:'Actions',label:'Traffic generator',hint:'T',run:()=>setTrafficOpen(true)},
   ...(view==='dc'?[{id:'a-rack',group:'Actions',label:'Add a 19-inch rack',run:()=>quickRack()},{id:'a-orv3',group:'Actions',label:'Add an Open Rack V3',run:()=>quickRack('orv3')},{id:'a-auto',group:'Actions',label:'Auto-rack staged gear',run:autoRack}]:[]),
   ...board.devices.flatMap(v=>[{id:'d-'+v.id,group:'Devices',label:v.name,hint:deviceModelLabel(v),run:()=>{select(v.id);setFocus({kind:'device',id:v.id});setLiveOpen(false);zoomToDevice(v.id);}},
    ...(v.kind!=='patch'?[{id:'c-'+v.id,group:'Devices',label:`CLI · ${v.name}`,hint:'open console',run:()=>openCLI(v.id)}]:[])]),
@@ -857,9 +888,13 @@ export function Builder({view}:{view:'network'|'dc'}){
      {id:'tidy',label:'Tidy layout',icon:'M4 5h6v6H4zM14 5h6v6h-6zM4 15h6v4H4zM14 15h6v4h-6z',run:tidyLayout,hidden:!(show2D&&view==='network'&&board.devices.length>1)},
      {id:'undo',label:'Undo layout',icon:'M9 14L4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3',run:()=>{if(layoutUndo){setBoard(layoutUndo);setLayoutUndo(null);note('Layout restored.');}},hidden:!layoutUndo},
      {id:'search',label:'Search devices, ports, actions',key:'Ctrl/⌘ K',icon:'M9 9V6.5A2.5 2.5 0 1 0 6.5 9H9zm0 0h6m-6 0v6m6-6V6.5A2.5 2.5 0 1 1 17.5 9H15zm0 0v6m0 0h2.5a2.5 2.5 0 1 1-2.5 2.5V15zm0 0H9m0 0v2.5A2.5 2.5 0 1 1 6.5 15H9z',run:()=>setPaletteOpen(true)},
+     {id:'traffic',label:'Traffic generator',key:'T',icon:'M3 12h4l3-8 4 16 3-8h4',run:()=>setTrafficOpen(o=>!o)},
+     {id:'exercises',label:'Guided exercises',key:'G',icon:'M2 9l10-5 10 5-10 5zM6 11v5c3 2 9 2 12 0v-5M22 9v6',run:()=>setGuideOpen(o=>!o)},
      {id:'help',label:'Keyboard shortcuts',key:'?',icon:'M12 18h.01M9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.7v.5',run:()=>setHelpOpen(true)},
     ]}/>}
-    {simMode==='simulation'&&!chassisOpen?<SimPanel events={simEvents} names={id=>at(board,id)?.name??id} cursor={simCursor} setCursor={setSimCursor} playing={simPlaying} setPlaying={setSimPlaying} onClose={()=>setSimMode('realtime')} onReset={()=>setHighlight([])}/>:guide}
+    {simMode==='simulation'&&!chassisOpen?<SimPanel events={simEvents} names={id=>at(board,id)?.name??id} cursor={simCursor} setCursor={setSimCursor} playing={simPlaying} setPlaying={setSimPlaying} onClose={()=>setSimMode('realtime')} onReset={()=>setHighlight([])}/>:(guideOpen&&exState?null:guide)}
+    {guideOpen&&!chassisOpen&&<LabGuide board={board} rt={rt} state={exState} setState={s=>{setExState(s?{...s,open:true}:null);}} onStart={startExercise} onRunSolution={runSolution} onFocus={exerciseFocus} onClose={()=>{setGuideOpen(false);if(exState)setExState({...exState,open:false});}}/>}
+    {trafficOpen&&!chassisOpen&&<TrafficPanel board={board} flows={flows} setFlows={setFlows} running={trafficOn} setRunning={on=>{setTrafficOn(on);note(on?'Traffic running: cables show load (green → red) and every port counter reflects it.':'Traffic stopped.');}} result={traffic} onClose={()=>setTrafficOpen(false)} onShowPath={c=>setHighlight(c)}/>}
     {inspectId&&at(board,inspectId)&&<InspectPanel board={board} device={at(board,inspectId)!} rt={rt} onClose={()=>setInspectId('')}/>}
     {hoverSummary3d}
     {paletteOpen&&<CommandPalette items={paletteItems} onClose={()=>setPaletteOpen(false)}/>}

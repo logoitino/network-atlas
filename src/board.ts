@@ -9,9 +9,9 @@ export const W=860,H=420,MIN_X=-2400,MAX_X=3200,MIN_Y=-1600,MAX_Y=2000;
 export const catalog={switch:{name:'Ethernet switch',u:1,ports:['Cu1','Cu2','Cu3','Cu4','Fo1','Fo2']},router:{name:'Router',u:2,ports:['Cu1','Cu2','Fo1','Fo2']},server:{name:'Rack server',u:2,ports:['Cu1','Cu2','Fo1']},patch:{name:'Fiber patch panel',u:1,ports:['Fo1','Fo2']},workstation:{name:'Workstation',u:0,ports:['Cu1']},ap:{name:'Wireless AP',u:0,ports:['Cu1']},phone:{name:'IP phone',u:0,ports:['Cu1']},firewall:{name:'Firewall',u:1,ports:['Cu1','Cu2','Fo1']},power:{name:'Rack power shelf',u:1,ports:[]}} as const;
 export type PortProfile={mode:'access';vlan:number}|{mode:'trunk';allowed:number[]};
 export type Kind=keyof typeof catalog;
-export type Device={id:string;kind:Kind;name:string;x:number;y:number;power:boolean;vlan:number;rack:string;unit:number;disabled:string[];portProfiles?:Record<string,PortProfile>;reference?:Reference;optics?:Record<string,OpticKind>;psus?:[boolean,boolean];pulledFan?:number;stackOn?:string;stackBackplane?:boolean;yaw?:number;modelKey?:ApplianceModel;net?:NetConfig};
+export type Device={id:string;kind:Kind;name:string;x:number;y:number;power:boolean;vlan:number;rack:string;unit:number;disabled:string[];portProfiles?:Record<string,PortProfile>;reference?:Reference;optics?:Record<string,OpticKind>;psus?:[boolean,boolean];pulledFan?:number;stackOn?:string;stackBackplane?:boolean;yaw?:number;modelKey?:ApplianceModel;net?:NetConfig;/** Fan/PSU airflow override (default front-to-back = port-side intake). */airflow?:'front-to-back'|'back-to-front'};
 /** `standard` defaults to 19-inch EIA; 'orv3' is a 21-inch Open Rack V3 bay counted in 48 mm OpenU. */
-export type Rack={id:string;name:string;units:number;standard?:RackStandard};
+export type Rack={id:string;name:string;units:number;standard?:RackStandard;/** Floor-plan row letter (default 'A'); rows alternate facing so fronts share a cold aisle. */row?:string;/** Blanking panels in empty U (default true). */blanking?:boolean};
 export type {RackStandard};
 export type Endpoint={device:string;port:string};
 /** `media` is the original simulator slot lane; labels and rendering should use the named cable type. */
@@ -31,10 +31,23 @@ export const deviceUnits=(d:Pick<Device,'kind'|'modelKey'>)=>modelUnits(d.kind,d
 export const rackStandard=(r:Pick<Rack,'standard'>|undefined):RackStandard=>r?.standard==='orv3'?'orv3':'eia19';
 /** 19-inch gear in an ORv3 bay rides on EIA-19 adapter brackets (one EIA RU per 48 mm OpenU). */
 export const usesOrv3Adapter=(d:Pick<Device,'kind'|'modelKey'>,r:Pick<Rack,'standard'>|undefined)=>rackStandard(r)==='orv3'&&modelMount(d.kind,d.modelKey)==='eia19-adapter';
+/** Floor-plan row of a rack ('A' by default). */
+export const rackRow=(r:Pick<Rack,'row'>|undefined)=>r?.row??'A';
+/** Data-center label such as 'Row A · Rack A01' (position = order of the rack within its row). */
+export function rackLabel(board:Board,rackId:string):string{
+ const r=board.racks.find(x=>x.id===rackId);if(!r)return '';
+ const row=rackRow(r),n=board.racks.filter(x=>rackRow(x)===row).findIndex(x=>x.id===rackId)+1;
+ return `Row ${row} · Rack ${row}${String(n).padStart(2,'0')}`;
+}
+/** Rows in order and whether each faces the opposite way (B faces A across a shared cold aisle, C faces D …). */
+export function floorRows(board:Board):{row:string;racks:Rack[];flipped:boolean;index:number}[]{
+ const rows=[...new Set(board.racks.map(rackRow))].sort();
+ return rows.map((row,index)=>({row,index,flipped:index%2===1,racks:board.racks.filter(x=>rackRow(x)===row)}));
+}
 /** Non-blocking mounting note for the UI ('' when nothing to say). */
 export function mountNote(board:Board,d:Pick<Device,'kind'|'modelKey'|'rack'>,rack=d.rack):string{
  const r=board.racks.find(x=>x.id===rack);if(!r)return '';
- return usesOrv3Adapter(d,r)?'Mounted on 19-inch adapter brackets in a 21-inch Open Rack bay (one EIA RU per 48 mm OpenU; powered by its own PSUs, not the busbar).':'';
+ return usesOrv3Adapter(d,r)?'Mounted on 19-inch adapter brackets in a 21-inch Open Rack bay (one EIA RU per 48 mm OpenU; its own PSUs plug into a rack PDU, not the busbar).':'';
 }
 export function mountIssue(board:Board,d:Device,rack:string,unit:number){if(!rack)return '';const r=board.racks.find(x=>x.id===rack),height=deviceUnits(d);if(!height)return `${d.name} is not rack-mountable.`;if(!r||!Number.isInteger(unit)||unit<1||unit+height-1>r.units)return 'The selected rack units do not fit.';
  const mount=modelMount(d.kind,d.modelKey),std=rackStandard(r);
@@ -61,7 +74,7 @@ const id=(v:unknown):v is string=>typeof v==='string'&&/^[a-zA-Z0-9-]{1,64}$/.te
 const name=(v:unknown):v is string=>typeof v==='string'&&v.trim().length>0&&v.length<=40;
 const int=(v:unknown,min:number,max:number)=>typeof v==='number'&&Number.isInteger(v)&&v>=min&&v<=max;
 export function parseBoard(raw:string):Board{if(raw.length>256_000)fail('Layout is larger than 256 KB.');const j=JSON.parse(raw);if(!j||j.version!==1||!Array.isArray(j.racks)||j.racks.length>12||!Array.isArray(j.devices)||j.devices.length>60||!Array.isArray(j.cables)||j.cables.length>160)fail('Unsupported layout format or layout limit exceeded.');const b=blank(),ids=new Set<string>();
- for(const r of j.racks){if(!r||!id(r.id)||ids.has(r.id)||!name(r.name)||!int(r.units,6,48))fail('Invalid or duplicate rack.');ids.add(r.id);if(r.standard!==undefined&&r.standard!=='eia19'&&r.standard!=='orv3')fail('Invalid rack standard.');b.racks.push({id:r.id,name:r.name,units:r.units,...(r.standard==='orv3'?{standard:'orv3' as const}:{})});}
+ for(const r of j.racks){if(!r||!id(r.id)||ids.has(r.id)||!name(r.name)||!int(r.units,6,48))fail('Invalid or duplicate rack.');ids.add(r.id);if(r.standard!==undefined&&r.standard!=='eia19'&&r.standard!=='orv3')fail('Invalid rack standard.');if(r.row!==undefined&&!(typeof r.row==='string'&&/^[A-Z]$/.test(r.row)))fail('Invalid rack row.');if(r.blanking!==undefined&&typeof r.blanking!=='boolean')fail('Invalid rack blanking.');b.racks.push({id:r.id,name:r.name,units:r.units,...(r.standard==='orv3'?{standard:'orv3' as const}:{}),...(r.row?{row:r.row}:{}),...(r.blanking===false?{blanking:false}:{})});}
  for(const v of j.devices){const d=v as Device;if(!d||!id(d.id)||ids.has(d.id)||!Object.hasOwn(catalog,d.kind)||!name(d.name)||!int(d.x,MIN_X,MAX_X)||!int(d.y,MIN_Y,MAX_Y)||typeof d.power!=='boolean'||!int(d.vlan,1,4094)||!int(d.unit,1,48)||typeof d.rack!=='string'||!Array.isArray(d.disabled)||d.disabled.length>ports(d).length||d.disabled.some(p=>!ports(d).includes(p)))fail('Invalid or duplicate device.');
   const pp:Record<string,PortProfile>={};if(d.portProfiles!==undefined){if(d.kind!=='switch'||!d.portProfiles||typeof d.portProfiles!=='object'||Array.isArray(d.portProfiles))fail('Invalid port profiles.');for(const [k,v] of Object.entries(d.portProfiles)){if(!ports(d).includes(k)||!v||!((v.mode==='access'&&int(v.vlan,1,4094))||(v.mode==='trunk'&&Array.isArray(v.allowed)&&v.allowed.length>0&&v.allowed.length<=32&&v.allowed.every(x=>int(x,1,4094)))))fail('Invalid switch port profile.');pp[k]=v.mode==='access'?{mode:'access',vlan:v.vlan}:{mode:'trunk',allowed:[...new Set(v.allowed)].sort((a,b)=>a-b)};}}
   if(d.reference!==undefined&&(d.kind!=='switch'||!isReference(d.reference)))fail('Unsupported chassis reference.');
@@ -73,8 +86,9 @@ export function parseBoard(raw:string):Board{if(raw.length>256_000)fail('Layout 
   if(d.stackBackplane!==undefined&&(d.kind!=='switch'||typeof d.stackBackplane!=='boolean'))fail('Invalid stack backplane.');
   if(d.yaw!==undefined&&!int(d.yaw,0,359))fail('Invalid device rotation.');
   if(d.modelKey!==undefined&&!isApplianceModel(d.kind,d.modelKey))fail('Invalid named hardware profile.');
+  if(d.airflow!==undefined&&d.airflow!=='front-to-back'&&d.airflow!=='back-to-front')fail('Invalid airflow.');
   const problem=mountIssue(b,d,d.rack,d.unit);if(problem)fail(problem);ids.add(d.id);
-  b.devices.push({id:d.id,name:d.name,kind:d.kind,x:d.x,y:d.y,power:d.power,vlan:d.vlan,unit:d.unit,rack:d.rack,disabled:[...new Set(d.disabled)],...(Object.keys(pp).length?{portProfiles:pp}:{}),...(d.reference?{reference:d.reference}:{}),...(Object.keys(op).length?{optics:op}:{}),...(psus?{psus}:{}),...(d.pulledFan?{pulledFan:d.pulledFan}:{}),...(d.stackOn?{stackOn:d.stackOn}:{}),...(d.stackBackplane!==undefined?{stackBackplane:d.stackBackplane}:{}),...(d.yaw?{yaw:d.yaw}:{}),...(d.modelKey?{modelKey:d.modelKey}:{}),...(sanitizeNet(d.net)?{net:sanitizeNet(d.net)}:{})});
+  b.devices.push({id:d.id,name:d.name,kind:d.kind,x:d.x,y:d.y,power:d.power,vlan:d.vlan,unit:d.unit,rack:d.rack,disabled:[...new Set(d.disabled)],...(Object.keys(pp).length?{portProfiles:pp}:{}),...(d.reference?{reference:d.reference}:{}),...(Object.keys(op).length?{optics:op}:{}),...(psus?{psus}:{}),...(d.pulledFan?{pulledFan:d.pulledFan}:{}),...(d.stackOn?{stackOn:d.stackOn}:{}),...(d.stackBackplane!==undefined?{stackBackplane:d.stackBackplane}:{}),...(d.yaw?{yaw:d.yaw}:{}),...(d.modelKey?{modelKey:d.modelKey}:{}),...(d.airflow?{airflow:d.airflow}:{}),...(sanitizeNet(d.net)?{net:sanitizeNet(d.net)}:{})});
  }
  const claimed=new Set<string>();
  for(const d of b.devices){

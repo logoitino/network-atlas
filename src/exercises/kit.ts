@@ -1,0 +1,85 @@
+/* Shared building blocks for guided exercises: deterministic topology builders, small read-only check
+   helpers and the registry type for programmatic 'ui' solutions (used by tests and "Show me" buttons).
+   Nothing here mutates a Board passed in; builders return parseBoard-validated boards. */
+import {parseBoard,CABLE_TYPES,at,ports,type Board,type Cable,type CableType,type Device,type Rack} from '../board.ts';
+import {linkDetail} from '../hardware.ts';
+import {portProfile} from '../switching.ts';
+import {realPortName} from '../references.ts';
+import {plugCable} from '../liveGuide.ts';
+import {createNetRuntime,routesFor} from '../net/engine.ts';
+import type {NetConfig,RouteEntry} from '../net/types.ts';
+import type {CheckResult,Exercise} from './types.ts';
+import type {OpticKind} from '../hardware.ts';
+
+export type UiSolver=(b:Board)=>Board;
+/** An exercise plus programmatic equivalents of its 'ui' solution steps, keyed by task id. */
+export type ExerciseModule={exercise:Exercise;ui?:Record<string,UiSolver>};
+
+const DEFAULT_MODEL:Partial<Record<Device['kind'],Device['modelKey']>>={switch:'c9300-48p',router:'c8300-2n2s-4t2x'};
+/** A device with a stable id (exercise boards must be deterministic). */
+export function dev(id:string,kind:Device['kind'],name:string,x:number,y:number,o:Partial<Device>={}):Device{
+ const m=DEFAULT_MODEL[kind];
+ return {id,kind,name,x,y,power:true,vlan:1,rack:'',unit:1,disabled:[],...(m?{modelKey:m}:{}),...o};
+}
+export const host=(id:string,name:string,x:number,y:number,ip?:string,mask='255.255.255.0',gateway?:string,o:Partial<Device>={}):Device=>
+ dev(id,'workstation',name,x,y,{...(ip?{net:{host:{mode:'static',ip,mask,...(gateway?{gateway}:{})}}}:{net:{host:{mode:'dhcp'}}}),...o});
+export const wire=(id:string,a:string,pa:string,z:string,pz:string,type:CableType):Cable=>({id,a:{device:a,port:pa},b:{device:z,port:pz},media:CABLE_TYPES[type].media,type});
+/** Build and validate (throws on an invalid board, so a broken setup fails loudly in tests). */
+export function board(devices:Device[],cables:Cable[]=[],racks:Rack[]=[]):Board{
+ return parseBoard(JSON.stringify({version:1,devices,racks,cables}));
+}
+
+// ---------------------------------------------------------------- check helpers
+export const pass=(detail?:string):CheckResult=>({ok:true,...(detail?{detail}:{})});
+export const fail=(detail:string):CheckResult=>({ok:false,detail});
+/** First failing result wins; all pass → ok. */
+export function all(...rs:(()=>CheckResult)[]):CheckResult{for(const r of rs){const x=r();if(!x.ok)return x;}return pass();}
+/** Collects every problem so the learner sees what is still wrong. */
+export function problems(list:(string|false|undefined|null|'')[]):CheckResult{const p=list.filter(Boolean) as string[];return p.length?fail(p.join(' ')):pass();}
+export const D=(b:Board,id:string):Device|undefined=>at(b,id);
+export const net=(b:Board,id:string):NetConfig=>at(b,id)?.net??{};
+export const pname=(b:Board,id:string,port:string)=>{const d=at(b,id);return d?`${d.name} ${realPortName(d,port)}`:port;};
+export const cableOn=(b:Board,id:string,port:string)=>b.cables.find(c=>(c.a.device===id&&c.a.port===port)||(c.b.device===id&&c.b.port===port));
+export const cableBetween=(b:Board,a:string,z:string)=>b.cables.filter(c=>(c.a.device===a&&c.b.device===z)||(c.a.device===z&&c.b.device===a));
+/** Why this port has no working link ('' when the link is up and not shut). */
+export function linkProblem(b:Board,id:string,port:string):string{
+ const d=at(b,id);if(!d)return `${id} is missing.`;
+ const c=cableOn(b,id,port);if(!c)return `${pname(b,id,port)} has no cable.`;
+ if(d.disabled.includes(port))return `${pname(b,id,port)} is administratively down (shutdown).`;
+ const l=linkDetail(b,c);if(!l.up)return l.reason;
+ const o=c.a.device===id?c.b:c.a,od=at(b,o.device);if(od?.disabled.includes(o.port))return `${pname(b,o.device,o.port)} is administratively down (shutdown).`;
+ return '';
+}
+export const profile=(b:Board,id:string,port:string)=>{const d=at(b,id);return d?portProfile(d,port):undefined;};
+export function accessProblem(b:Board,id:string,port:string,vlan:number):string{
+ const d=at(b,id),p=d&&d.portProfiles?.[port];
+ if(!p||p.mode!=='access')return `${pname(b,id,port)} is not statically set to switchport mode access.`;
+ return p.vlan===vlan?'':`${pname(b,id,port)} is in VLAN ${p.vlan}, not VLAN ${vlan}.`;
+}
+export function trunkProblem(b:Board,id:string,port:string,need:number[],native?:number):string{
+ const d=at(b,id),p=d?.portProfiles?.[port];
+ if(!p||p.mode!=='trunk')return `${pname(b,id,port)} is not in switchport mode trunk.`;
+ const miss=need.filter(v=>!p.allowed.includes(v));
+ if(miss.length)return `${pname(b,id,port)} trunk does not allow VLAN ${miss.join(', ')}.`;
+ const nv=d?.net?.ifaces?.[port]?.nativeVlan??1;
+ if(native!==undefined&&nv!==native)return `${pname(b,id,port)} native VLAN is ${nv}, expected ${native}.`;
+ return '';
+}
+export const hasRoute=(b:Board,id:string,prefix:string,code?:RouteEntry['code']|RouteEntry['code'][])=>routesFor(b,id).filter(r=>r.prefix===prefix&&(!code||(Array.isArray(code)?code.includes(r.code):r.code===code)));
+/** Reachability on a throw-away runtime so the learner's ARP/MAC caches are never warmed by a check. */
+export function reach(b:Board,from:string,ip:string):boolean{
+ const r=createNetRuntime().ping(b,from,ip,{count:3});
+ return Boolean(r.replies?.some(x=>x.type==='echo-reply')??r.ok);
+}
+
+// ---------------------------------------------------------------- ui solver helpers
+export function patch(b:Board,id:string,fn:(d:Device)=>Device):Board{return {...b,devices:b.devices.map(d=>d.id===id?fn(structuredClone(d)):d)};}
+export function plug(b:Board,a:string,pa:string,z:string,pz:string,type:CableType):Board{
+ const r=plugCable(b,{device:a,port:pa},{device:z,port:pz},type);
+ if(!r.board)throw new Error(`plug ${a}:${pa} ↔ ${z}:${pz} (${type}) failed: ${r.reason}`);
+ return r.board;
+}
+export const unplug=(b:Board,id:string,port:string):Board=>({...b,cables:b.cables.filter(c=>!((c.a.device===id&&c.a.port===port)||(c.b.device===id&&c.b.port===port)))});
+export const seat=(b:Board,id:string,port:string,optic:OpticKind):Board=>patch(b,id,d=>({...d,optics:{...d.optics,[port]:optic}}));
+export const setHost=(b:Board,id:string,h:NonNullable<NetConfig['host']>):Board=>patch(b,id,d=>({...d,net:{...d.net,host:h}}));
+export {ports,realPortName};

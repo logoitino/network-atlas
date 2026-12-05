@@ -4,6 +4,7 @@ import {Hardware} from './Hardware';
 import {change,cli,initial,link,forwarding,scenario,trace,tutor,verifiedEvidence,type Mode,type NodeId,type Optic,type Change,type Exercise} from './model';
 import {Builder} from './Builder';
 import {Toolbox} from './Toolbox';
+import {ExerciseCatalog,saveExerciseState} from './ui/LabGuide';
 import './app.css';
 
 const nodes:{id:NodeId;name:string;detail:string;x:number}[]=[{id:'host',name:'Laptop',detail:'192.0.2.20',x:90},{id:'access',name:'Access switch',detail:'Te1/1/1 · uplink',x:310},{id:'core',name:'Core gateway',detail:'192.0.2.1 · VLAN 10',x:530}];
@@ -118,6 +119,7 @@ function Workspace(){
    <span className="workspace-label">NETWORK ATLAS</span>
    {LABS.map(([id,name])=><button key={id} aria-pressed={page===id} onClick={()=>go(id)}>{name}</button>)}
   </nav>
+  {page==='guided'&&<ExerciseCatalog onOpen={id=>{saveExerciseState({id,startedAt:Date.now(),fresh:true,open:true});go('network');}}/>}
   <div hidden={page!=='guided'}><App/></div>
   {page!=='guided'&&<Builder view={page==='datacenter'?'dc':'network'}/>}
  </>;

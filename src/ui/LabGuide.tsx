@@ -1,0 +1,85 @@
+import {useEffect,useMemo,useRef,useState} from 'react';
+import type {Board} from '../board';
+import type {NetRuntime} from '../net/types';
+import type {Exercise,ExerciseTask} from '../exercises/types';
+import {EXERCISES} from '../exercises/index';
+
+export const EXERCISE_KEY='network-atlas-exercise-v1';
+export type ExerciseState={id:string;startedAt:number;fresh?:boolean;open?:boolean;hints?:string[];revealed?:string[]};
+export const loadExerciseState=():ExerciseState|null=>{try{const v=JSON.parse(localStorage.getItem(EXERCISE_KEY)||'null');return v&&typeof v.id==='string'?v:null;}catch{return null;}};
+export const saveExerciseState=(s:ExerciseState|null)=>{try{if(s)localStorage.setItem(EXERCISE_KEY,JSON.stringify(s));else localStorage.removeItem(EXERCISE_KEY);}catch{/* storage full */}};
+export const findExercise=(id?:string)=>EXERCISES.find(e=>e.id===id);
+
+const LEVEL_COLOR:Record<string,string>={Starter:'#17a35f',Core:'#2f6fd6','Advanced':'#7a4fd0','Data center':'#c26a00'};
+function runCheck(t:ExerciseTask,board:Board,rt:NetRuntime){try{return t.check({board,rt});}catch(e){return {ok:false,detail:`Check error: ${(e as Error).message}`};}}
+const fmtTime=(ms:number)=>{const s=Math.floor(ms/1000);return `${Math.floor(s/60)}:${String(s%60).padStart(2,'0')}`;};
+
+/** Floating Packet-Tracer-style activity panel inside the Network Builder. */
+export function LabGuide({board,rt,state,setState,onStart,onRunSolution,onFocus,onClose}:{
+ board:Board;rt:NetRuntime;state:ExerciseState|null;setState:(s:ExerciseState|null)=>void;
+ onStart:(ex:Exercise)=>void;onRunSolution:(sol:NonNullable<ExerciseTask['solution']>[number])=>void;onFocus:(f:NonNullable<ExerciseTask['focus']>)=>void;onClose:()=>void;
+}){
+ const ex=findExercise(state?.id);
+ const [min,setMin]=useState(false),[pos,setPos]=useState<{x:number;y:number}|null>(null),[filter,setFilter]=useState('All'),[sel,setSel]=useState<string>('');
+ const drag=useRef<{dx:number;dy:number}|null>(null),box=useRef<HTMLElement>(null);
+ const [now,setNow]=useState(Date.now());
+ useEffect(()=>{if(!ex)return;const t=window.setInterval(()=>setNow(Date.now()),1000);return()=>window.clearInterval(t);},[ex?.id]);
+ const results=useMemo(()=>ex?ex.tasks.map(t=>({t,r:runCheck(t,board,rt)})):[],[ex,board,rt]);
+ const pts=(t:ExerciseTask)=>t.points??1,total=results.reduce((a,x)=>a+pts(x.t),0),got=results.reduce((a,x)=>a+(x.r.ok?pts(x.t):0),0);
+ const pct=total?Math.round(got/total*100):0,current=results.find(x=>!x.r.ok),done=Boolean(ex)&&!current;
+ const selId=sel&&results.some(x=>x.t.id===sel)?sel:current?.t.id??'';
+ const prevDone=useRef<Set<string>>(new Set());
+ const [flash,setFlash]=useState('');
+ useEffect(()=>{const nowDone=new Set(results.filter(x=>x.r.ok).map(x=>x.t.id));const newly=[...nowDone].find(id=>!prevDone.current.has(id));if(newly&&prevDone.current.size+1>=1&&ex){setFlash(newly);window.setTimeout(()=>setFlash(''),1400);}prevDone.current=nowDone;},[results]);
+ const style=pos?{left:pos.x,top:pos.y,right:'auto'}:undefined;
+ const onDown=(e:React.PointerEvent)=>{if((e.target as HTMLElement).closest('button,input,select'))return;const r=box.current?.getBoundingClientRect(),p=box.current?.offsetParent?.getBoundingClientRect();if(!r||!p)return;drag.current={dx:e.clientX-r.left+p.left,dy:e.clientY-r.top+p.top};(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);};
+ const onMove=(e:React.PointerEvent)=>{const d=drag.current;if(!d)return;const p=box.current?.offsetParent?.getBoundingClientRect();if(!p)return;setPos({x:Math.max(0,Math.min(p.width-120,e.clientX-d.dx)),y:Math.max(0,Math.min(p.height-40,e.clientY-d.dy))});};
+ if(min)return <button className={`lab-guide-pill${done?' done':''}`} style={style} onClick={()=>setMin(false)} aria-label="Open exercise panel">{ex?<><b>{pct}%</b> {ex.title}</>:<>Exercises</>}</button>;
+ const tracks=['All',...new Set(EXERCISES.map(e=>e.track))];
+ return <section ref={box} className="lab-guide" style={style} role="dialog" aria-label="Exercise panel">
+  <header onPointerDown={onDown} onPointerMove={onMove} onPointerUp={()=>{drag.current=null;}}>
+   <span className="lg-grip" aria-hidden="true">⋮⋮</span>
+   <strong>{ex?ex.title:'Guided exercises'}</strong>
+   <span className="lg-spacer"/>
+   {ex&&<span className="lg-timer" title="Time on this exercise">{fmtTime(now-(state?.startedAt??now))}</span>}
+   <button onClick={()=>setMin(true)} aria-label="Minimize exercise panel">–</button>
+   <button onClick={onClose} aria-label="Close exercise panel">×</button>
+  </header>
+  {!ex?<div className="lg-body">
+   <p className="fine">Each exercise loads a starting topology and checks your work live — like a Packet Tracer activity. Configure with the CLI, the Config tab or the Desktop.</p>
+   <div className="lg-filters" role="group" aria-label="Exercise tracks">{tracks.map(t=><button key={t} aria-pressed={filter===t} onClick={()=>setFilter(t)}>{t}</button>)}</div>
+   <ol className="lg-catalog">{EXERCISES.filter(e=>filter==='All'||e.track===filter).map(e=><li key={e.id}><button onClick={()=>onStart(e)} aria-label={`Start ${e.title}`}>
+    <span className="lg-level" style={{background:LEVEL_COLOR[e.level]}}>{e.level}</span><strong>{e.title}</strong><small>{e.summary}</small><span className="lg-meta">{e.track} · {e.tasks.length} tasks · ~{e.minutes} min</span></button></li>)}
+    {!EXERCISES.length&&<li className="fine">Exercises are loading in the next build.</li>}</ol>
+  </div>:<div className="lg-body">
+   <div className="lg-progress" aria-label={`Completion ${pct}%`}><div><span style={{width:`${pct}%`}}/></div><b>{pct}%</b><small>{got}/{total} pts</small></div>
+   {done&&<div className="lg-done" role="status"><strong>Activity complete</strong><p>{ex.debrief??'Every check passes. Nice work.'}</p>{(()=>{const i=EXERCISES.indexOf(ex),n=EXERCISES[i+1];return n?<button className="primary" onClick={()=>onStart(n)}>Next: {n.title}</button>:null;})()}</div>}
+   <ol className="lg-tasks">{results.map(({t,r},i)=>{const open=t.id===selId,hinted=state?.hints?.includes(t.id),shown=state?.revealed?.includes(t.id);return <li key={t.id} className={`${r.ok?'ok':''}${open?' open':''}${flash===t.id?' flash':''}`}>
+    <button className="lg-task-head" onClick={()=>{setSel(open?'__none':t.id);if(t.focus)onFocus(t.focus);}} aria-expanded={open}><span className="lg-check" aria-hidden="true">{r.ok?'✓':i+1}</span><span>{t.title}</span></button>
+    {open&&<div className="lg-task-body">
+     {t.why&&<p className="lg-why">{t.why}</p>}
+     {!r.ok&&r.detail&&<p className="lg-detail">{r.detail}</p>}
+     {r.ok&&<p className="lg-okline">Passed{r.detail?` — ${r.detail}`:''}</p>}
+     <div className="lg-actions">
+      {t.hint&&!r.ok&&<button onClick={()=>setState(state?{...state,hints:[...new Set([...(state.hints??[]),t.id])]}:null)}>Hint</button>}
+      {t.solution&&!r.ok&&<button onClick={()=>setState(state?{...state,revealed:[...new Set([...(state.revealed??[]),t.id])]}:null)}>Show answer</button>}
+      {t.focus&&<button onClick={()=>onFocus(t.focus!)}>Go to device</button>}
+     </div>
+     {hinted&&t.hint&&<p className="lg-hint">💡 {t.hint}</p>}
+     {shown&&t.solution&&t.solution.map((s,k)=><div key={k} className="lg-sol"><div className="lg-sol-head"><span>{s.mode==='cli'?'CLI':s.mode==='host'?'Command prompt':'Steps'} · {board.devices.find(d=>d.id===s.device)?.name??s.device}</span>{s.mode!=='ui'&&!r.ok&&<button onClick={()=>onRunSolution(s)}>Run it</button>}</div><pre>{s.lines.join('\n')}</pre></div>)}
+    </div>}
+   </li>;})}</ol>
+   <div className="lg-foot"><button onClick={()=>{if(window.confirm('Restart this exercise? Your current topology will be replaced (Undo delete can restore it).'))onStart(ex);}}>Restart</button><button onClick={()=>setState(null)}>All exercises</button></div>
+  </div>}
+ </section>;
+}
+
+/** Catalog page for the Guided exercises tab: opens an exercise inside the Network Builder. */
+export function ExerciseCatalog({onOpen}:{onOpen:(id:string)=>void}){
+ const tracks=[...new Set(EXERCISES.map(e=>e.track))];
+ return <section className="ex-catalog" aria-label="Guided exercise catalog">
+  <header><h2>Guided exercises</h2><p>Packet Tracer-style activities that run inside the Network Builder with live checks, hints and model answers. Pick one to open it as a floating panel beside your topology.</p></header>
+  {tracks.map(t=><div key={t} className="ex-track"><h3>{t}</h3><div className="ex-grid">{EXERCISES.filter(e=>e.track===t).map(e=><button key={e.id} className="ex-card" onClick={()=>onOpen(e.id)} aria-label={`Open ${e.title} in Network Builder`}>
+   <span className="lg-level" style={{background:LEVEL_COLOR[e.level]}}>{e.level}</span><strong>{e.title}</strong><small>{e.summary}</small><span className="lg-meta">{e.tasks.length} tasks · ~{e.minutes} min</span></button>)}</div></div>)}
+ </section>;
+}

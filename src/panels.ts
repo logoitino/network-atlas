@@ -1,4 +1,5 @@
 import type {Device} from './board.ts';
+import {powerProfile} from './power.ts';
 
 /* Front/rear panel layouts shared by the 2D map, Data Center racks, cabling connectors and 3D meshes.
    Port counts, grouping and numbering follow each model's published faceplate; proportions are
@@ -59,7 +60,47 @@ const LEGEND:Record<string,string[]>={
 };
 const POE_MODELS=new Set(['c9300-48p','c9200l-24p-4x','ex4300-48p','cx6300m-48p']);
 const specCache=new Map<string,PanelSpec>();
-export function panelSpec(d:D):PanelSpec{
+export type PanelSide='front'|'rear';
+/** Which physical face a spec draws ('Rear I/O' servers draw their rear by default). */
+export const panelFace=(spec:Pick<PanelSpec,'view'>):PanelSide=>/^rear/i.test(spec.view)?'rear':'front';
+/** Face layout of a model. Default (no side) is the face this lab has always drawn (the I/O face); pass
+    `{side:'front'|'rear'}` for a specific face — the other face shows PSUs/fans/inlets or drive bays. */
+export function panelSpec(d:D,o?:{side?:PanelSide}):PanelSpec{
+ const primary=primarySpec(d);
+ if(!o?.side||o.side===panelFace(primary))return primary;
+ const k=`${d.kind}|${d.reference??''}|${defaultPanelModel(d)??''}|${o.side}|${(d as {airflow?:string}).airflow??''}`;
+ let hit=faceCache.get(k);if(!hit){hit=otherFace(d,primary,o.side);faceCache.set(k,hit);}
+ return hit;
+}
+const faceCache=new Map<string,PanelSpec>();
+function otherFace(d:D,s:PanelSpec,side:PanelSide):PanelSpec{
+ const base={...s,view:side==='rear'?'Rear':'Front',jacks:[] as Jack[],extras:[] as Extra[],legend:undefined,poe:false};
+ if(s.shape!=='rack')return {...base,extras:[{kind:'text',x:-s.w/4,y:-6,w:s.w/2,h:12,text:side==='rear'?'Rear · no ports':'Front · no ports'}],note:'This face has no network ports.'};
+ const W=s.w,H=s.h,ear=s.rackStandard==='orv3'?4:12,prof=powerProfile(d),flow=((d as {airflow?:string}).airflow??'front-to-back');
+ if(side==='front'){
+  // Rear-I/O servers: drive bays behind a bezel, control panels at the ears.
+  const cols=s.u>1?8:10,rows=s.u>1?2:1,bw=(W-2*ear-30)/cols,bh=(H-8)/rows,extras:Extra[]=[];
+  for(let r=0;r<rows;r++)for(let i=0;i<cols;i++)extras.push({kind:'module',x:-W/2+ear+15+i*bw,y:-H/2+4+r*bh,w:bw-1.5,h:bh-1.5,fill:'#1a1d20',text:`${r*cols+i}`});
+  extras.push({kind:'led',x:-W/2+ear+2,y:-6,w:3,h:3,fill:'#3fd27c'},{kind:'led',x:-W/2+ear+2,y:2,w:3,h:3,fill:'#5c97db'});
+  return {...base,view:'Front · drive bays',extras,legend:['PWR','ID'],note:'Front: hot-swap drive bays (example population). Network ports are on the rear I/O face.'};
+ }
+ const extras:Extra[]=[],jacks:Jack[]=[];
+ if(prof.feed==='busbar'){
+  extras.push({kind:'module',x:-22,y:-Math.min(H/2-3,20),w:44,h:Math.min(H-6,40),fill:'#b87333',text:'48 V busbar clip'});
+ }else{
+  const n=Math.min(4,prof.psuCount),pw=Math.min(52,(W/2-ear)/Math.max(1,n)-4),ph=Math.min(H-8,40);
+  for(let i=0;i<n;i++){
+   const x=W/2-ear-(n-i)*(pw+4),y=-ph/2;
+   extras.push({kind:'psu',x,y,w:pw,h:ph,fill:'#8d969c',text:`PSU ${i+1}`});
+   jacks.push({x:x+pw-12,y:-4,w:9,h:8,type:'blank',conn:'management',label:`PSU ${i+1} · ${prof.psuW>=2000?'C20':'C14'} AC inlet (${prof.psuW} W)`});
+  }
+ }
+ const fans=s.fans??(d.kind==='switch'?3:d.kind==='server'?4:d.kind==='power'?0:2),fw=Math.min(40,(W/2-ear-6)/Math.max(1,fans)-3),fh=Math.min(H-8,40);
+ for(let i=0;i<fans;i++)extras.push({kind:'module',x:-W/2+ear+i*(fw+3),y:-fh/2,w:fw,h:fh,fill:'#2b3035',text:`FAN ${i+1} ${flow==='back-to-front'?'⊗':'⊙'}`});
+ extras.push({kind:'text',x:-W/2+ear,y:H/2-9,w:110,h:8,text:flow==='back-to-front'?'⊗ intake (back-to-front)':'⊙ exhaust (front-to-back)'});
+ return {...base,view:'Rear · power & cooling',jacks,extras,note:`Rear: ${prof.feed==='busbar'?'48 V busbar connection':`${prof.psuCount} × ${prof.psuW} W PSUs`}${fans?`, ${fans} fan trays`:''}. ⊙ = air leaves toward you, ⊗ = air enters. ${prof.illustrative?'Power figures are typical, illustrative.':''}`.trim()};
+}
+function primarySpec(d:D):PanelSpec{
  const k=`${d.kind}|${d.reference??''}|${defaultPanelModel(d)??''}`;
  let hit=specCache.get(k);
  if(!hit){const base=baseSpec(d),m=d.reference??defaultPanelModel(d)??(d.kind==='router'?'c8300-2n2s-4t2x':d.kind==='firewall'?'fpr-1140':d.kind==='switch'?'c9300-48p':'');hit={...base,jacks:assignSlots(base.jacks,d.kind),legend:LEGEND[m],poe:POE_MODELS.has(m)};specCache.set(k,hit);}
