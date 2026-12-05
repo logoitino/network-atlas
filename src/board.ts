@@ -4,7 +4,7 @@ export const W=860,H=420;
 export const catalog={switch:{name:'Ethernet switch',u:1,ports:['Cu1','Cu2','Cu3','Cu4','Fo1','Fo2']},router:{name:'Router',u:2,ports:['Cu1','Cu2','Fo1','Fo2']},server:{name:'Rack server',u:2,ports:['Cu1','Cu2','Fo1']},patch:{name:'Fiber patch panel',u:1,ports:['Fo1','Fo2']},workstation:{name:'Workstation',u:0,ports:['Cu1']},firewall:{name:'Firewall',u:1,ports:['Cu1','Cu2','Fo1']}} as const;
 export type PortProfile={mode:'access';vlan:number}|{mode:'trunk';allowed:number[]};
 export type Kind=keyof typeof catalog;
-export type Device={id:string;kind:Kind;name:string;x:number;y:number;power:boolean;vlan:number;rack:string;unit:number;disabled:string[];portProfiles?:Record<string,PortProfile>;reference?:Reference;optics?:Record<string,OpticKind>;psus?:[boolean,boolean];pulledFan?:number};
+export type Device={id:string;kind:Kind;name:string;x:number;y:number;power:boolean;vlan:number;rack:string;unit:number;disabled:string[];portProfiles?:Record<string,PortProfile>;reference?:Reference;optics?:Record<string,OpticKind>;psus?:[boolean,boolean];pulledFan?:number;stackOn?:string;stackBackplane?:boolean};
 export type Rack={id:string;name:string;units:number};export type Endpoint={device:string;port:string};export type Cable={id:string;a:Endpoint;b:Endpoint;media:'copper'|'fiber'};
 export type Board={version:1;devices:Device[];racks:Rack[];cables:Cable[]};
 export const blank=():Board=>({version:1,devices:[],racks:[],cables:[]});
@@ -31,8 +31,21 @@ export function parseBoard(raw:string):Board{if(raw.length>256_000)fail('Layout 
   let psus:[boolean,boolean]|undefined;if(d.psus!==undefined){if(!hasDualPsu(d.kind)||!Array.isArray(d.psus)||d.psus.length!==2||d.psus.some(x=>typeof x!=='boolean'))fail('Invalid PSU bays.');psus=[d.psus[0],d.psus[1]];}
   const fanMax=d.reference?references[d.reference].fans:4;
   if(d.pulledFan!==undefined&&(!hasDualPsu(d.kind)||!int(d.pulledFan,1,fanMax)))fail('Invalid fan tray.');
+  if(d.stackOn!==undefined&&(!id(d.stackOn)||d.stackOn===d.id))fail('Invalid stack reference.');
+  if(d.stackBackplane!==undefined&&(d.kind!=='switch'||typeof d.stackBackplane!=='boolean'))fail('Invalid stack backplane.');
   const problem=mountIssue(b,d,d.rack,d.unit);if(problem)fail(problem);ids.add(d.id);
-  b.devices.push({id:d.id,name:d.name,kind:d.kind,x:d.x,y:d.y,power:d.power,vlan:d.vlan,unit:d.unit,rack:d.rack,disabled:[...new Set(d.disabled)],...(Object.keys(pp).length?{portProfiles:pp}:{}),...(d.reference?{reference:d.reference}:{}),...(Object.keys(op).length?{optics:op}:{}),...(psus?{psus}:{}),...(d.pulledFan?{pulledFan:d.pulledFan}:{})});
+  b.devices.push({id:d.id,name:d.name,kind:d.kind,x:d.x,y:d.y,power:d.power,vlan:d.vlan,unit:d.unit,rack:d.rack,disabled:[...new Set(d.disabled)],...(Object.keys(pp).length?{portProfiles:pp}:{}),...(d.reference?{reference:d.reference}:{}),...(Object.keys(op).length?{optics:op}:{}),...(psus?{psus}:{}),...(d.pulledFan?{pulledFan:d.pulledFan}:{}),...(d.stackOn?{stackOn:d.stackOn}:{}),...(d.stackBackplane!==undefined?{stackBackplane:d.stackBackplane}:{})});
+ }
+ const claimed=new Set<string>();
+ for(const d of b.devices){
+  if(!d.stackOn)continue;
+  if(!at(b,d.stackOn)||claimed.has(d.stackOn))fail('Invalid or conflicting stack parent.');
+  claimed.add(d.stackOn);
+  let cur:Device|undefined=d,depth=1;const seen=new Set([d.id]);
+  while(cur?.stackOn){
+   if(seen.has(cur.stackOn)||++depth>8)fail('Stack cycle or height limit exceeded.');
+   seen.add(cur.stackOn);cur=at(b,cur.stackOn);
+  }
  }
  for(const c of j.cables){if(!c||!id(c.id)||ids.has(c.id)||!c.a||!c.b||!['copper','fiber'].includes(c.media))fail('Invalid or duplicate cable.');const why=cableIssue(b,c.a,c.b,c.media);if(why)fail(why);ids.add(c.id);b.cables.push({id:c.id,a:{device:c.a.device,port:c.a.port},b:{device:c.b.device,port:c.b.port},media:c.media});}return b;}
 
@@ -47,5 +60,19 @@ export function opticsStarter():Board{
  b.racks=[rackA,rackB];b.devices=[client,leafA,leafB,srv];
  const wire=(x:Device,y:Device,p:string,q:string,media:Cable['media']):Cable=>({id:key(),a:{device:x.id,port:p},b:{device:y.id,port:q},media});
  b.cables=[wire(client,leafA,'Cu1','Cu1','copper'),wire(leafA,leafB,'Fo1','Fo1','fiber'),wire(leafB,srv,'Fo2','Fo1','fiber')];
+ return b;
+}
+
+export function stackStarter():Board{
+ const b=blank(),rackA={id:key(),name:'IDF Stack Rack',units:24},rackB={id:key(),name:'Server Pod Rack',units:24};
+ const client={...make('workstation',0),x:150,y:250,name:'Admin Desk'};
+ const sw1:Device={...make('switch',1),x:410,y:250,name:'Stack-1 · Master',rack:rackA.id,unit:16,reference:'nexus-93180yc-fx3'};
+ const sw2:Device={...make('switch',2),x:410,y:250,name:'Stack-2 · Member',rack:rackA.id,unit:17,reference:'nexus-93180yc-fx3',stackOn:sw1.id,stackBackplane:true};
+ const sw3:Device={...make('switch',3),x:410,y:250,name:'Stack-3 · Top',rack:rackA.id,unit:18,reference:'cx-8325-jl625a',stackOn:sw2.id,stackBackplane:true};
+ const srv1:Device={...make('server',4),x:690,y:260,name:'Storage Node 1',rack:rackB.id,unit:8};
+ const srv2:Device={...make('server',5),x:690,y:260,name:'App Node 2',rack:rackB.id,unit:10,stackOn:srv1.id};
+ b.racks=[rackA,rackB];b.devices=[client,sw1,sw2,sw3,srv1,srv2];
+ const wire=(x:Device,y:Device,p:string,q:string,media:Cable['media']):Cable=>({id:key(),a:{device:x.id,port:p},b:{device:y.id,port:q},media});
+ b.cables=[wire(client,sw1,'Cu1','Cu1','copper'),wire(sw3,srv2,'Fo1','Fo1','fiber')];
  return b;
 }
