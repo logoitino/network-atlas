@@ -623,6 +623,34 @@ def assistant_health(page):
  assert not errors,errors
 
 
+def anatomy_osi_export(page):
+ button,click,step,select,snap,port,summary,status,errors,_=run(page)
+ page.set_default_timeout(30000)
+ click('Hide tools')
+ page.get_by_role('tab',name='Labs').click();click('Load Inter-VLAN routing');page.wait_for_timeout(800)
+ sw=next(d for d in snap()['devices'] if d['kind']=='switch')
+ bb=page.locator(f'[data-device="{sw['id']}"] [role=button]').first.bounding_box();page.mouse.click(bb['x']+6,bb['y']+bb['height']/2)
+ an=page.get_by_label('Device anatomy');expect(an).to_be_visible()
+ an.get_by_role('button',name='Beacon').click();assert next(d for d in snap()['devices'] if d['id']==sw['id']).get('hw',{}).get('beacon')
+ an.get_by_role('button',name='Enlarge').click();page.locator('.an-stage.big .an-hot').first.click();expect(page.locator('.an-big-detail')).to_be_visible()
+ page.screenshot(path=str(ART/'atlas-v24-anatomy.png'));page.get_by_role('button',name='Close large view').click()
+ # OSI lens for PC1 -> PC2 over ICMP shows all seven layers
+ page.keyboard.press('Escape');page.get_by_role('button',name='OSI layers').first.click()
+ osi=page.get_by_role('dialog',name='OSI layers');expect(osi.locator('.osi-row')).to_have_count(7)
+ page.screenshot(path=str(ART/'atlas-v24-osi.png'));osi.get_by_role('button',name='Close OSI layers').click()
+ # design export: project name flows into BOM/export tabs
+ page.keyboard.press('Control+e');dl=page.get_by_role('dialog',name='Design export')
+ dl.locator('label:has-text("Company") input').fill('Acme Corp');dl.locator('label:has-text("Site") input').click()
+ assert snap().get('project',{}).get('company')=='Acme Corp'
+ dl.get_by_role('tab',name='Bill of materials').click();expect(dl.locator('table tbody tr').first).to_be_visible()
+ page.screenshot(path=str(ART/'atlas-v24-bom.png'))
+ dl.get_by_role('tab',name='Export').click()
+ with page.expect_download() as dlw: dl.get_by_role('button',name='Download design pack (.zip)').click()
+ assert dlw.value.suggested_filename.startswith('acme-corp'),dlw.value.suggested_filename
+ page.get_by_role('button',name='Close design export').click()
+ assert not errors,errors
+
+
 def mobile(page):
  button,click,step,select,snap,port,summary,status,errors,_=run(page)
  click('Start wiring practice');click('Use this port pair');click('Create direct link')
@@ -651,6 +679,7 @@ with sync_playwright() as p:
  if not ONLY or 'menus_and_context' in ONLY: menus_and_context(b.new_page(viewport={'width':1440,'height':900},reduced_motion='reduce'))
  if not ONLY or 'colors_and_3d_exercise' in ONLY: colors_and_3d_exercise(b.new_page(viewport={'width':1440,'height':900},reduced_motion='reduce'))
  if not ONLY or 'assistant_health' in ONLY: assistant_health(b.new_page(viewport={'width':1440,'height':900},reduced_motion='reduce'))
+ if not ONLY or 'anatomy_osi_export' in ONLY: anatomy_osi_export(b.new_page(viewport={'width':1440,'height':900},reduced_motion='reduce',accept_downloads=True))
  if not ONLY or 'library' in ONLY: library(b.new_page(viewport={'width':1440,'height':900},reduced_motion='reduce'))
  if not ONLY or 'mobile' in ONLY: mobile(b.new_page(viewport={'width':390,'height':844},is_mobile=True,has_touch=True,reduced_motion='reduce'))
  b.close()
