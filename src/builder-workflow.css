@@ -252,3 +252,53 @@
  .library-tile{width:100%!important}
 }
 .map-card-note{margin:8px 0 0;padding:6px 8px;border-radius:6px;background:#fff8e6;border:1px solid #f0d58a;color:#5d4510;font-size:11.5px}
+
+/* v16 docked inspector: never covers the map */
+.dock-inspector{display:flex;flex-direction:column;min-height:0;flex:1}
+.inspector-bar{display:flex;align-items:center;gap:4px;padding:8px 12px;border-bottom:1px solid #324851}
+.inspector-bar button{min-height:34px;font-size:12px;padding:4px 11px;background:#1a2c36;border-color:#3a505b;color:#e3eef1}
+.inspector-bar button[aria-selected=true]{background:#b1eed8;color:#0d3025;border-color:#b1eed8;font-weight:650}
+.inspector-spacer{flex:1}
+.inspector-close{background:#24414b!important}
+.inspector-body.map-card{position:static;flex:1;min-height:0;max-height:none;overflow-y:auto;border-radius:0;border:0;box-shadow:none;margin:0;padding:12px 14px 22px}
+.inspector-body .live-drawer{background:transparent;border:0;padding:0;color:#14232b}
+.inspector-body .live-drawer .tag{color:#0e7a5b}
+.inspector-body .live-drawer select,.inspector-body .live-drawer input{background:#f6f9fa;color:#14232b;border-color:#b6c4cb}
+.inspector-body .live-cli-log{background:#0f1c22;color:#c8f3e2}
+.inspector-body .live-cli-form label{color:#0e7a5b}
+.inspector-body .port-chip{background:#f3f6f8;color:#14232b;border-color:#c0ccd2}
+.inspector-body .port-chip.link-up{background:#e9f7f0;border-color:#7fcaa6}
+.inspector-body .port-chip.link-down{background:#fff1f0;border-color:#e6b0ab}
+.inspector-body .port-chip small{color:#5b6d76}
+/* arranging */
+.align-bar{position:absolute;z-index:4;top:12px;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:5px;padding:5px 8px;background:#ffffff;border:1px solid #c5d1d7;border-radius:10px;box-shadow:0 8px 20px rgba(20,40,50,.15);font-size:12px;color:#14232b}
+.align-bar button{min-height:30px;padding:2px 9px;font-size:12px;background:#f3f6f8;color:#14232b;border-color:#c0ccd2}
+.align-bar button:hover:not([disabled]){background:#e2f3ec;border-color:#0e8f6a}
+.builder-diagram .snap-guide{stroke:#e0457b;stroke-width:1;stroke-dasharray:4 4;vector-effect:non-scaling-stroke;pointer-events:none}
+.builder-diagram .marquee{fill:rgba(22,119,255,.08);stroke:#1677ff;stroke-width:1;stroke-dasharray:5 3;vector-effect:non-scaling-stroke;pointer-events:none}
+.builder-diagram .slot-preview rect{fill:rgba(25,195,125,.22);stroke:#0fa968;stroke-width:1.5;stroke-dasharray:6 3;vector-effect:non-scaling-stroke;pointer-events:none}
+.builder-diagram .slot-preview.blocked rect{fill:rgba(210,59,59,.2);stroke:#d23b3b}
+.workflow-stage .builder-diagram .slot-label{font:600 11px system-ui,sans-serif;fill:#0e6e50;paint-order:stroke;stroke:#f2f5f7;stroke-width:3px;pointer-events:none}
+.workflow-stage .builder-diagram .slot-preview.blocked .slot-label{fill:#b42a24}
+/* crisp, precise rendering */
+.workflow-stage .builder-diagram{shape-rendering:geometricPrecision;text-rendering:geometricPrecision}
+.builder-diagram .cable-route,.builder-diagram .cable-hit,.builder-diagram .wire-rubber,.builder-diagram .rack-u-line,.builder-diagram .fp-selected,.builder-diagram .diagram-port .port-ring{vector-effect:non-scaling-stroke}
+.builder-diagram .cable-route{stroke-width:2.4px;stroke-linecap:round;transition:stroke-width .15s ease,opacity .15s ease}
+.builder-diagram .cable-route.cable-related{stroke-width:4px}
+.builder-diagram .cable-route.verified-cable{stroke-width:3.6px}
+.builder-diagram .cable-hit{stroke-width:14px}
+.builder-diagram .fp-selected{stroke-width:2px}
+.workflow-stage .builder-diagram .dev-name{paint-order:stroke;stroke:#eef2f4;stroke-width:3px;stroke-linejoin:round}
+.builder-diagram .schematic-device{transition:filter .18s ease}
+.builder-diagram .schematic-device:hover{filter:drop-shadow(0 3px 5px rgba(20,40,50,.22))}
+.builder-diagram .schematic-device.is-dragging{filter:drop-shadow(0 10px 14px rgba(20,40,50,.35));cursor:grabbing}
+.builder-diagram .schematic-device.is-multi .faceplate{outline:none}
+.builder-diagram .schematic-device.is-multi > [role=button]{filter:drop-shadow(0 0 0 #1677ff) drop-shadow(0 0 2px #1677ff)}
+.builder-diagram .diagram-port .port-ring{transition:stroke .12s ease,stroke-width .12s ease,fill .12s ease}
+@media (prefers-reduced-motion:reduce){.builder-diagram .schematic-device,.builder-diagram .cable-route,.builder-diagram .diagram-port .port-ring{transition:none}}
+/* the old floating-toolbox reserve no longer applies to the grid workspace */
+.lab-stage.workflow-stage:not(.tools-closed) :is(.chassis-header,.chassis-workbench,.chassis-facts,.chassis-reference>.fine,.scene-subbar,.hardware-tools,.rack-elevations,.terminal,.live-drawer,.scene-note){padding-right:14px}
+.lab-stage.workflow-stage:not(.tools-closed) .hud-status-bar{padding-right:8px}
+.inspector-body .live-drawer{padding:0!important}
+.inspector-bar button[aria-selected=true]:hover{background:#c8f5e5;color:#0d3025}
+.workflow-stage .builder-diagram{user-select:none;-webkit-user-select:none}

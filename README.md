@@ -1,10 +1,12 @@
-# Network Atlas v15 · Equipment library with real-panel models
+# Network Atlas v16 · Smooth arranging and a docked inspector
 
 Offline TypeScript / React / Three.js networking practice. The Network Builder and Data Center share a locally saved lab; the separate Guided Exercises still teach uplink and VLAN fault repair. No real device, vendor OS, or production network is contacted.
 
 ## Start here
 
 Download `network-atlas-v12.html` and open it locally in Chrome. To move an older workspace into this download, use **Download layout** in the older build, then open that JSON under **More tools → Sample, save and import** in v12. The topology stays beside the workflow on desktop and above it at narrow widths. **Hide tools** gives the stage the whole workspace. **More tools** contains stacking, saved layouts, cable inventory tools, and opt-in hover shortcuts.
+
+**v16:** clicking a device or port opens the **Inspector** in the side dock (Settings, CLI and 360° tabs) instead of a floating card, so nothing covers the gear you are configuring; it opens even when tools are hidden and closes again with **Done** or Escape. Arrange in both workspaces: drags snap to a grid and to neighbouring devices with pink alignment guides; Shift-click or Shift-drag a box to select several devices, drag them together, or use **Align tops / Same row / Align left / Distribute**; **Tidy layout** glides gear into rows by role (edge → core/distribution → access → servers → endpoints) with one-click **Undo layout**. In Data Center, a live slot preview shows exactly which U a dragged device will occupy (green) or why it can't go there (red). Cables and outlines stay crisp at any zoom, the dragged or selected device is drawn on top, and hovering a device highlights its cables. Motion respects reduced-motion settings.
 
 **v15:** a searchable **Equipment library** (left of the map) shows a real-panel preview of every model, grouped Switching, Routing, Security, Servers, Wireless & voice, Endpoints and Structured cabling. Added Catalyst C9200L-24P-4X, Catalyst C9500-48Y4C, Juniper EX4300-48P, HPE Aruba CX 6300M, Juniper MX204, Palo Alto PA-3220, FortiGate 100F, Dell PowerEdge R660, HPE ProLiant DL380 Gen11, Dell OptiPlex 7010 Tower, Cisco CW9166I and Aruba AP-635 access points, and the Cisco IP Phone 8841, with per-model rack heights, vendor port names and connector rules (for example, all-SFP28 switches and the MX204 need optics or DAC, not Cat6). 2D, Data Center and 3D are all drawn from one panel definition. PoE power and Wi-Fi radios are assumed, not simulated.
 

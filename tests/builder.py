@@ -305,6 +305,62 @@ def library(page):
  assert not errors,errors
 
 
+def arrange_and_inspect(page):
+ button,click,step,select,snap,port,summary,status,errors,_=run(page)
+ click('Start wiring practice')
+ for _ in range(3): click('Use this port pair');click('Create direct link')
+ click('Hide tools');expect(page.get_by_role('complementary',name='Build workflow')).to_have_count(0)
+ # inspector docks beside the map (never on top of it) and goes away again
+ port('practice-access','Cu1').click()
+ ins=page.get_by_role('dialog',name='Port settings');expect(ins).to_be_visible()
+ m=page.locator('svg.builder-diagram').bounding_box();b=ins.bounding_box();assert b['x']>=m['x']+m['width']-1,(m,b)
+ page.get_by_role('tab',name='CLI').click()
+ cli=page.get_by_role('dialog',name='Device CLI');expect(cli).to_be_visible()
+ box=cli.locator('.live-cli-form input');box.fill('show interfaces status');box.press('Enter')
+ expect(cli.locator('.live-cli-log')).to_contain_text('GigabitEthernet1/0/1')
+ page.screenshot(path=str(ART/'atlas-v16-cli.png'))
+ click('Close inspector');expect(page.get_by_role('complementary',name='Build workflow')).to_have_count(0)
+ # tidy layout: rows by role, no overlaps, undo restores
+ before={d['id']:(d['x'],d['y']) for d in snap()['devices']}
+ click('Tidy layout');page.wait_for_timeout(700)
+ after={d['id']:(d['x'],d['y']) for d in snap()['devices']}
+ assert after['practice-distribution'][1]<after['practice-access'][1]<after['practice-workstation'][1],after
+ assert after['practice-server'][1]<after['practice-workstation'][1]
+ page.screenshot(path=str(ART/'atlas-v16-tidy.png'))
+ click('Undo layout');assert {d['id']:(d['x'],d['y']) for d in snap()['devices']}==before
+ click('Tidy layout');page.wait_for_timeout(700)
+ # dragging shows alignment guides and snaps
+ body=page.get_by_role('button',name='Select Workstation',exact=True).bounding_box()
+ page.mouse.move(body['x']+body['width']/2,body['y']+body['height']/2);page.mouse.down()
+ acc=page.get_by_role('button',name='Select Access switch',exact=True).bounding_box()
+ page.mouse.move(acc['x']+acc['width']/2+3,body['y']+body['height']/2-6,steps=8)
+ expect(page.locator('.snap-guide').first).to_be_attached();page.mouse.up()
+ d={x['id']:x for x in snap()['devices']};assert d['practice-workstation']['x']==d['practice-access']['x'],(d['practice-workstation']['x'],d['practice-access']['x'])
+ # shift-click multi-select then align tops
+ for name in ['Select Access switch','Select Application server']:
+  bb=page.get_by_role('button',name=name,exact=True).bounding_box();page.keyboard.down('Shift');page.mouse.click(bb['x']+30,bb['y']+bb['height']/2);page.keyboard.up('Shift')
+ expect(page.get_by_role('toolbar',name='Arrange selection')).to_contain_text('3 selected')
+ click('Align tops');page.wait_for_timeout(600)
+ d={x['id']:x for x in snap()['devices']};a,sv=d['practice-access'],d['practice-server']
+ assert abs((a['y']-22)-(sv['y']-44))<=1,(a['y'],sv['y'])
+ # group drag moves both
+ bb=page.get_by_role('button',name='Select Access switch',exact=True).bounding_box()
+ page.mouse.move(bb['x']+30,bb['y']+bb['height']/2);page.mouse.down();page.mouse.move(bb['x']+30,bb['y']+bb['height']/2+60,steps=6);page.mouse.up()
+ d2={x['id']:x for x in snap()['devices']};assert d2['practice-access']['y']>a['y'] and d2['practice-server']['y']>sv['y']
+ page.keyboard.press('Escape');expect(page.get_by_role('toolbar',name='Arrange selection')).to_have_count(0)
+ # Data Center: live slot preview, green when free and red when taken
+ click('Data Center');click('+ Rack');click('Auto-rack');click('Fit map')
+ frame=page.locator('.rack-bay').bounding_box()
+ dev=page.locator('[data-device="practice-access"] [role=button]').first.bounding_box()
+ page.mouse.move(dev['x']+dev['width']*.08,dev['y']+dev['height']/2);page.mouse.down()
+ page.mouse.move(frame['x']+frame['width']*.1,frame['y']+frame['height']*.8,steps=10)
+ expect(page.locator('.slot-preview:not(.blocked)')).to_be_visible();page.screenshot(path=str(ART/'atlas-v16-slot.png'))
+ srv=page.locator('[data-device="practice-server"] [role=button]').first.bounding_box()
+ page.mouse.move(frame['x']+frame['width']*.1,srv['y']+4,steps=6)
+ expect(page.locator('.slot-preview.blocked')).to_contain_text('overlap');page.mouse.up()
+ assert not errors,errors
+
+
 def mobile(page):
  button,click,step,select,snap,port,summary,status,errors,_=run(page)
  click('Start wiring practice');click('Use this port pair');click('Create direct link')
@@ -324,6 +380,7 @@ with sync_playwright() as p:
  datacenter(b.new_page(viewport={'width':1440,'height':900},reduced_motion='reduce'))
  three_d_ports(b.new_page(viewport={'width':1440,'height':900},reduced_motion='reduce'))
  dac_link(b.new_page(viewport={'width':1440,'height':900},reduced_motion='reduce'))
+ arrange_and_inspect(b.new_page(viewport={'width':1440,'height':900},reduced_motion='reduce'))
  library(b.new_page(viewport={'width':1440,'height':900},reduced_motion='reduce'))
  mobile(b.new_page(viewport={'width':390,'height':844},is_mobile=True,has_touch=True,reduced_motion='reduce'))
  b.close()
