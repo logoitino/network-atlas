@@ -30,7 +30,7 @@ export function PlannerPanel({board,onBuild,onAdd,onClose}:{board:Board;onBuild:
    </div>
    <button onClick={onClose} aria-label="Close network planner">×</button>
   </header>
-  <div className="pl-body">
+  <div className="pl-body" key={step}>
    {step==='tips'&&<div className="pl-tips">
     {!tips.length?<p className="fine">No suggestions for this network right now. Plan a new network to get a full design.</p>:
     <ul>{tips.map((s,i)=><li key={i}><span className="pl-tier">{TIERS.find(t=>t.id===s.tier)?.label??s.tier}</span><strong>{s.title}</strong><p>{s.detail}</p>
@@ -55,11 +55,11 @@ export function PlannerPanel({board,onBuild,onAdd,onClose}:{board:Board;onBuild:
     <h5>Why this design</h5><ul className="ex-why">{plan.rationale.map((r,i)=><li key={i}>{r}</li>)}</ul>
     <h5>Bill of materials</h5><table className="cfg-table pl-bom"><thead><tr><th>Role</th><th>Model</th><th>Qty</th></tr></thead><tbody>{plan.bom.map((it,i)=><tr key={i} title={it.why}><td>{it.role}</td><td>{it.label}{it.ports?<small> · {it.ports}</small>:null}</td><td>{it.qty}</td></tr>)}</tbody></table>
     <details><summary>Why each device</summary><ul className="ex-why">{plan.bom.map((it,i)=><li key={i}><b>{it.label}</b> — {it.why}</li>)}</ul></details>
-    {plan.vlans.length>0&&<><h5>VLANs &amp; IP plan</h5><table className="cfg-table"><thead><tr><th>VLAN</th><th>Subnet</th><th>Gateway</th><th>Use</th></tr></thead><tbody>{plan.vlans.map(v=><tr key={v.id}><td>{v.id} {v.name}</td><td>{v.subnet}</td><td>{v.gateway}</td><td>{v.purpose}</td></tr>)}</tbody></table></>}
+    {plan.vlans.length>0&&<><h5>VLANs &amp; IP plan</h5><table className="cfg-table"><thead><tr><th>VLAN</th><th>Subnet</th><th>Gateway</th><th>Use</th></tr></thead><tbody>{plan.vlans.map((v,i)=><tr key={`${v.id}-${v.subnet}-${i}`}><td>{v.id} {v.name}</td><td>{v.subnet}</td><td>{v.gateway}</td><td>{v.purpose}</td></tr>)}</tbody></table></>}
     <details><summary>Cabling ({plan.cabling.length})</summary><ul className="ex-why">{plan.cabling.slice(0,30).map((c,i)=><li key={i}><b>{c.from} → {c.to}</b>: {c.cable} — {c.why}</li>)}</ul></details>
     <details><summary>Configuration steps</summary><ol className="ex-why">{plan.config.map((c,i)=><li key={i}>{c}</li>)}</ol></details>
     <div className="pl-checks">{plan.checks.map((c,i)=><span key={i} className={c.ok?'ok':'bad'}>{c.ok?'✓':'✕'} {c.label}</span>)}</div>
-    <div className="pl-actions"><button className="primary" onClick={()=>onBuild(plan)}>Build it on the map</button><span className="fine">Replaces the workspace (Undo delete restores it). Fully cabled and configured.</span></div>
+    <div className="pl-actions"><button className="primary pl-build" onClick={()=>onBuild(plan)}>Build it on the map</button><span className="fine">Replaces the workspace (Undo delete restores it). Fully cabled and configured.</span></div>
    </div>)}
   </div>
  </section>;

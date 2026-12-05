@@ -2,7 +2,7 @@
    and bill-of-materials lines, and cables through plugCable so optics/DAC plugs are seated the way a real
    technician would seat them. Device objects are always re-read from the current board (plugCable copies
    devices whose optics change), so configuration helpers look the device up by id every time. */
-import {at,blank,deviceUnits,ports,type Board,type CableType,type Device,type Kind,type Rack} from '../board.ts';
+import {at,blank,catalog,deviceUnits,ports,type Board,type CableType,type Device,type Kind,type Rack} from '../board.ts';
 import {acceptsCable,plugCable} from '../liveGuide.ts';
 import {physicalPortForSlot} from '../physicalPorts.ts';
 import {deviceModelLabel,type ApplianceModel,type Reference} from '../references.ts';
@@ -71,12 +71,13 @@ export class Kit{
   throw new Error(`planner: cannot cable ${a} ↔ ${z}: ${why}`);
  }
  /** Record a BOM line (qty adds up per role+model). */
- item(role:string,kind:Kind,model:{modelKey?:ApplianceModel;reference?:Reference},qty:number,why:string,ports?:string){
+ item(role:string,kind:Kind|'optic'|'camera'|'cable',model:{modelKey?:ApplianceModel;reference?:Reference},qty:number,why:string,ports?:string){
   if(qty<=0)return;
-  const key=role+'|'+(model.reference??model.modelKey??kind),label=deviceModelLabel({kind,...model} as Parameters<typeof deviceModelLabel>[0]);
+  const real=Object.hasOwn(catalog,kind);
+  const key=role+'|'+(model.reference??model.modelKey??kind),label=real?deviceModelLabel({kind,...model} as Parameters<typeof deviceModelLabel>[0]):role;
   const prev=this.bom.get(key);if(prev){prev.qty+=qty;return;}
-  let powerW:number|undefined;try{const p=powerProfile({kind,...model} as Device);powerW=p?.typicalW||undefined;}catch{powerW=undefined;}
-  this.bom.set(key,{role,kind,modelKey:String(model.reference??model.modelKey??kind),label,qty,why,...(ports?{ports}:{}),...(powerW?{powerW}:{})});
+  let powerW:number|undefined;if(real)try{const p=powerProfile({kind,...model} as Device);powerW=p?.typicalW||undefined;}catch{powerW=undefined;}
+  this.bom.set(key,{role,kind,modelKey:String(model.reference??model.modelKey??(real?kind:slug(role))),label,qty,why,...(ports?{ports}:{}),...(powerW?{powerW}:{})});
  }
  /** Record a cabling class (one row per from/to/type). */
  run(from:string,to:string,type:CableType,why:string,extra=''){

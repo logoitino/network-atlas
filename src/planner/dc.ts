@@ -1,0 +1,130 @@
+/* Data-center generator: a two-tier Clos (leaf/RSW + spine/fabric planes). Meta/OCP flavour follows the
+   public F16 description (one RSW per Open Rack, one uplink from every RSW to every fabric plane, short
+   DACs in-rack, duplex single-mode CWDM4/FR4 to the fabric); the enterprise flavour uses Nexus / QFX /
+   CX leaf-spine in 19-inch racks. Routing is OSPF ECMP over /31s so every rack-to-rack flow hashes
+   across all planes. */
+import type {CableType} from '../board.ts';
+import type {ApplianceModel,Reference} from '../references.ts';
+import {rackPower} from '../power.ts';
+import {routesFor} from '../net/engine.ts';
+import {simulateTraffic} from '../net/traffic.ts';
+import {Kit,subnet} from './kit.ts';
+import type {Draft,M} from './campus.ts';
+import type {Check} from './verify.ts';
+import type {PlanRequest} from './types.ts';
+
+const P2P='255.255.255.254';
+const mk=(m:M)=>m.reference?{reference:m.reference}:{modelKey:m.modelKey};
+const OSPF_ALL={net:'10.0.0.0',wildcard:'0.255.255.255',area:0};
+
+export function planDataCenter(req:PlanRequest):Draft&{extra:(b:import('../board.ts').Board)=>Check[]}{
+ const k=new Kit(),meta=(req.vendor??'meta-ocp')==='meta-ocp';
+ const racksWanted=Math.max(1,Math.min(40,Math.round(req.racks??4))),spr=Math.max(1,Math.min(40,Math.round(req.serversPerRack??8)));
+ const warnings:string[]=[],rationale:string[]=[],config:string[]=[];
+ const ewDemand=Math.max(0,req.east_west_gbps??0);
+ // ---------------- hardware choice
+ let leaf:M,spine:M,server:M,leafPorts:number,spineDown:number,upG:number,srvG:number,rackUnits:number,orv3:boolean,downType:CableType,downConn:string[],upConnLeaf:string[],upConnSpine:string[];
+ let planes=req.redundancy==='none'?2:4;
+ if(meta){
+  const perRackNeed=ewDemand/racksWanted,big=req.budget==='high'||perRackNeed>planes*100;
+  leaf=big?{kind:'switch',modelKey:'wedge400',label:'Wedge 400 RSW'}:{kind:'switch',modelKey:'wedge100s-32x',label:'Wedge 100S-32X RSW'};
+  spine=big?{kind:'switch',modelKey:'minipack2',label:'Minipack2 FSW'}:{kind:'switch',modelKey:'minipack',label:'Minipack FSW'};
+  server=spr>10?{kind:'server',modelKey:'tioga-pass',label:'Tioga Pass 2S compute'}:{kind:'server',modelKey:'yosemite-v3',label:'Yosemite V3 multi-host sled'};
+  leafPorts=32;spineDown=128;upG=big?200:100;srvG=100;rackUnits=44;orv3=true;downType='qsfp28-dac';
+  downConn=big?['QSFP56']:['QSFP28'];upConnLeaf=big?['QSFP-DD']:['QSFP28'];upConnSpine=big?['QSFP56']:['QSFP28'];
+ }else{
+  const ref:Reference=req.vendor==='juniper'?'qfx5120-48y':req.vendor==='aruba'?'cx-8325-jl625a':'nexus-93180yc-fx3';
+  const name=ref==='qfx5120-48y'?'Juniper QFX5120-48Y':ref==='cx-8325-jl625a'?'HPE Aruba CX 8325':'Cisco Nexus 93180YC-FX3';
+  leaf={kind:'switch',reference:ref,label:`${name} leaf`};spine={kind:'switch',reference:ref,label:`${name} spine`};
+  server=req.vendor==='aruba'?{kind:'server',modelKey:'dl380-g11',label:'HPE ProLiant DL380 Gen11'}:{kind:'server',modelKey:'r760',label:'Dell PowerEdge R760'};
+  planes=req.redundancy==='high'?4:2;
+  leafPorts=48;spineDown=ref==='nexus-93180yc-fx3'?6:8;upG=100;srvG=25;rackUnits=42;orv3=false;downType='sfp28-dac';
+  downConn=['SFP28'];upConnLeaf=['QSFP28'];upConnSpine=['QSFP28'];
+  if(ref==='nexus-93180yc-fx3'&&planes>4)planes=4;
+ }
+ const racks=Math.min(racksWanted,spineDown);
+ if(racks<racksWanted)warnings.push(`${leaf.label.replace(/ leaf$/,'')} spines have ${spineDown} 100G ports, so one spine layer serves at most ${spineDown} leaves; ${racks} of ${racksWanted} racks are built. Larger fabrics need a 64-port spine (e.g. Nexus 9364C) or a super-spine tier — not modeled here.`);
+ // ---------------- per-rack sizing (physical U, ports, map budget)
+ const srvU=server.modelKey==='yosemite-v3'?4:2,leafU=leaf.modelKey==='wedge400'?2:1;
+ const fitU=Math.floor((rackUnits-leafU-(orv3?2:0))/srvU),fitPorts=leafPorts-planes,fitMap=Math.floor((240-planes)/racks)-(orv3?3:1);
+ const perRack=Math.max(1,Math.min(spr,fitU,fitPorts,fitMap));
+ if(spr>fitU)warnings.push(`${spr} × ${server.label} need ${spr*srvU} U; a ${rackUnits}-U rack holds ${fitU} after the switch${orv3?', power shelf and BBU':''}. Plan more racks or a denser server.`);
+ if(spr>fitPorts)warnings.push(`${leaf.label} has ${leafPorts} ports: ${planes} uplinks leave ${fitPorts} server ports per rack.`);
+ const drawn=Math.min(perRack,fitMap);
+ // ---------------- build
+ const net=k.rack('Network rack · spines',{units:42,standard:'eia19',row:'A'}),spines:string[]=[];
+ const colW=2120/racks;
+ for(let p=1;p<=planes;p++){
+  const id=k.add('switch',meta?`fsw00${p}.p001.f01`:`spine-${p}`,Math.round(80+(2120/(planes+1))*p),110,{...mk(spine),rack:net});spines.push(id);
+  const n=k.net(id);n.ipRouting=true;n.loopbacks={'0':{ip:`10.254.0.${p}`,mask:'255.255.255.255'}};n.ospf={pid:1,routerId:`10.254.0.${p}`,networks:[OSPF_ALL]};n.ifaces={};
+ }
+ const leaves:string[]=[],servers:string[][]=[],rackIds:string[]=[];
+ for(let r=1;r<=racks;r++){
+  const cx=Math.round(80+colW*(r-0.5)),rk=k.rack(meta?`ORv3 rack ${String(r).padStart(3,'0')}`:`Compute rack ${String(r).padStart(2,'0')}`,{units:rackUnits,standard:orv3?'orv3':'eia19',row:r%2?'B':'C'});rackIds.push(rk);
+  const sn=subnet(`10.10.${r}.0`,24);
+  const lf=k.add('switch',meta?`rsw${String(r).padStart(3,'0')}.p001.f01`:`leaf-${String(r).padStart(2,'0')}`,cx,340,{...mk(leaf),rack:rk,vlan:10});leaves.push(lf);
+  const n=k.net(lf);n.ipRouting=true;n.vlans={'10':'servers'};n.svis={'10':{ip:sn.gw,mask:sn.mask,description:'rack server subnet'}};
+  n.loopbacks={'0':{ip:`10.254.1.${r}`,mask:'255.255.255.255'}};n.ospf={pid:1,routerId:`10.254.1.${r}`,networks:[OSPF_ALL],passive:['Vlan10']};n.ifaces={};
+  if(orv3){k.add('power',`pwr${String(r).padStart(3,'0')} ORv3 shelf`,cx-30,880,{modelKey:'orv3-power-shelf',rack:rk});k.add('power',`bbu${String(r).padStart(3,'0')} BBU shelf`,cx+30,880,{modelKey:'orv3-bbu-shelf',rack:rk});}
+  const list:string[]=[];servers.push(list);
+  const cols=Math.max(1,Math.ceil(drawn/9)),dx=Math.min(44,(colW-20)/cols);
+  for(let s=1;s<=drawn;s++){
+   const col=(s-1)%cols,row=Math.floor((s-1)/cols);
+   const sv=k.add('server',meta?`twshared${r}${String(s).padStart(2,'0')}.p001`:`srv-${String(r).padStart(2,'0')}-${String(s).padStart(2,'0')}`,Math.round(cx-(cols-1)*dx/2+col*dx),500+row*Math.min(40,340/Math.ceil(drawn/cols)),{...mk(server),rack:rk,vlan:10,net:{host:{mode:'static',ip:sn.host(10+s),mask:sn.mask,gateway:sn.gw}}});
+   const l=k.link(sv,lf,[downType],{conA:meta?['QSFP28']:['SFP28'],conZ:downConn});k.access(lf,l.pz,10);list.push(sv);
+  }
+  spines.forEach((sp,pi)=>{
+   const l=k.link(lf,sp,['os2-lc-lc','mpo12-os2','om4-lc-lc'],{conA:upConnLeaf,conZ:upConnSpine}),b=2*pi;
+   Object.assign(k.iface(lf,l.pa),{ip:`10.200.${r}.${b+1}`,mask:P2P,routed:true,description:`to ${k.d(sp).name}`});
+   Object.assign(k.iface(sp,l.pz),{ip:`10.200.${r}.${b}`,mask:P2P,routed:true,description:`to ${k.d(lf).name}`});
+   if(r===1&&pi===0)k.run(meta?'RSW uplinks':'Leaf uplinks',meta?'Fabric switches (one per plane)':'Spines',l.type,meta?`Duplex single-mode with ${upG===200?'200G FR4 (QSFP-DD ↔ QSFP56)':'100G CWDM4'} optics: the fabric rack is rows away, beyond DAC/AOC reach.`:'Single-mode LC with 100G CWDM4/LR4 optics between racks.');
+  });
+ }
+ k.run(meta?'Server sleds':'Servers',meta?'RSW (same rack)':'Leaf (same rack)',downType,'Passive copper DAC: in-rack runs are under 3 m, so DAC is cheaper, lower-latency and lower-power than optics.');
+ // ---------------- BOM
+ k.item(meta?'Rack switch (RSW / TOR)':'Leaf (TOR)','switch',mk(leaf),racksWanted,`One per rack: ${perRack} server downlinks + ${planes} fabric uplinks.`,meta?(leaf.modelKey==='wedge400'?'32×200G QSFP56 + 16×400G QSFP-DD':'32×100G QSFP28'):'48×25G SFP28 + 100G QSFP28 uplinks');
+ k.item(meta?'Fabric switch (FSW), one per plane':'Spine','switch',mk(spine),planes,`${planes} ${meta?'planes':'spines'}: every ${meta?'RSW':'leaf'} uplinks once to each, so losing one costs only 1/${planes} of capacity.`,meta?'128 × QSFP ports':'QSFP28 spine ports');
+ k.item('Server','server',mk(server),racksWanted*spr,`${spr} per rack × ${racksWanted} racks.`);
+ if(orv3){k.item('ORv3 power shelf','power',{modelKey:'orv3-power-shelf'},racksWanted,'48 V busbar power for the rack (6 × 3 kW rectifiers, 15 kW at N+1).');k.item('ORv3 BBU shelf','power',{modelKey:'orv3-bbu-shelf'},racksWanted,'Battery backup rides through utility blips and generator start.');}
+ k.item(meta?`${upG}G ${upG===200?'FR4':'CWDM4'} optic`:'100G CWDM4/LR4 QSFP28 optic','optic',{},2*racksWanted*planes,'Both ends of every fabric uplink.');
+ k.item(`${downType==='qsfp28-dac'?'QSFP28 100G':'SFP28 25G'} DAC`,'cable',{},racksWanted*spr,'One per server.');
+ // ---------------- sizing narrative
+ const down=perRack*srvG,up=planes*upG,ratio=down/up,fabric=racks*up;
+ if(ratio>3)warnings.push(`Oversubscribed ${ratio.toFixed(1)}:1 at the ${meta?'RSW':'leaf'} uplink (${perRack}×${srvG}G down : ${planes}×${upG}G up). Add planes/spines or faster uplinks for east-west heavy work.`);
+ if(ewDemand>fabric)warnings.push(`East-west demand ${ewDemand} Gb/s exceeds the ${racks}-rack fabric capacity ${fabric} Gb/s (racks × uplinks).`);
+ if(req.redundancy==='none')warnings.push(`Only ${planes} ${meta?'planes':'spines'}: losing one halves cross-rack capacity.`);
+ warnings.push(meta?'Servers are single-homed to one RSW by design: the rack is the failure domain, and services replicate across racks/fault domains rather than dual-homing.':'Servers are single-homed here; production enterprise DCs dual-home with vPC / MC-LAG / EVPN multihoming to a leaf pair.');
+ if(drawn<spr)warnings.push(`Map shows ${drawn} of ${spr} servers per rack to stay within ${240} devices; each server icon represents ${(spr/drawn).toFixed(1)} servers.`);
+ rationale.push(
+  meta?'Two-tier Clos like a Meta F16 pod: every RSW connects once to every fabric plane, so any rack reaches any other in exactly two switch hops (RSW → FSW → RSW) and adding a plane adds capacity linearly.':'Leaf/spine: every leaf connects to every spine, so any two servers are at most leaf → spine → leaf apart and spines can be added for bandwidth.',
+  'Each rack is its own /24 routed at the TOR (SVI 10 as the gateway). No VLAN spans racks, so there is no spanning tree in the fabric and a rack failure stays local.',
+  'Point-to-point /31s on every uplink, OSPF area 0 with loopback router IDs and passive server SVIs. Equal-cost paths through all planes are installed (ECMP), and flows hash across them.',
+  meta?'Meta runs eBGP in production (a private ASN per RSW and per plane, BGP ECMP); OSPF ECMP is used here because it converges identically for the lab and is easier to read.':'In production this would typically be BGP EVPN with VXLAN for multi-rack VLANs; plain routed leaf-spine is the simplest correct starting point.',
+  `In-rack: ${downType==='qsfp28-dac'?'100G QSFP28':'25G SFP28'} DACs (cheap, short, no optics). Rack-to-fabric: single-mode duplex LC optics, because fabric racks are far away and single-mode is what modern DC plant is built on.`,
+  `Oversubscription ${ratio.toFixed(2)}:1 at the ${meta?'RSW':'leaf'} (${perRack} × ${srvG}G server-facing : ${planes} × ${upG}G uplinks). Under ~3:1 is typical for compute; storage/AI fabrics aim for 1:1.`,
+  orv3?'Open Rack V3: sleds take 48 V from the rear busbar fed by the power shelf; the BBU shelf provides hold-up time. The RSW sits on 19-inch adapter brackets.':'19-inch racks fed by A/B PDUs: keep rack draw under one feed (4.99 kW) so either feed can carry the rack alone.');
+ config.push(`${meta?'RSW':'Leaf'}: vlan 10, interface Vlan10 10.10.<rack>.1/24, server ports switchport access vlan 10.`,
+  `Uplinks: no switchport; ip address 10.200.<rack>.<2·plane+1>/31 (the ${meta?'FSW':'spine'} side is the even address).`,
+  'router ospf 1: router-id Loopback0, network 10.0.0.0 0.255.255.255 area 0, passive-interface Vlan10; maximum-paths ≥ number of planes.',
+  'Servers: static 10.10.<rack>.11+ /24, gateway .1.','Verify: show ip route 10.10.2.0 on rack 1 shows one next hop per plane; ping server-to-server across racks.');
+ const extra=(b:import('../board.ts').Board):Check[]=>{
+  const out:Check[]=[];
+  if(racks>1){const rt=routesFor(b,leaves[0]).filter(x=>x.prefix==='10.10.2.0');out.push({label:`${k.d(leaves[0]).name} has ${rt.length} equal-cost paths to rack 2 (want ${Math.min(planes,4)})`,ok:rt.length>=Math.min(planes,4)});
+   if(racks<=8){const tr=simulateTraffic(b,[{id:'ew',src:servers[0][0],dst:servers[racks-1][0],proto:'tcp',rateMbps:srvG*1000,app:'storage'}]);
+   const f=tr.flows[0];out.push({label:`East-west flow rack 1 → rack ${racks} delivers ${Math.round(f?.deliveredMbps??0)} Mb/s through the fabric`,ok:Boolean(f?.ok&&f.deliveredMbps>0)});}}
+  for(const rk of rackIds){const p=rackPower(b,rk);if(p.warnings.length)warnings.push(...p.warnings.map(w=>`${b.racks.find(x=>x.id===rk)?.name}: ${w}`));}
+  const over=rackIds.filter(rk=>rackPower(b,rk).overloaded);
+  out.push({label:over.length?`${over.length} rack(s) exceed their power capacity`:`All ${rackIds.length} racks are within power capacity (${rackPower(b,rackIds[0]).drawW} W in rack 1 of ${rackPower(b,rackIds[0]).capacityW} W)`,ok:over.length===0});
+  return out;
+ };
+ const probes=[] as Draft['probes'];
+ probes.push({label:'Server reaches its rack gateway',from:servers[0][0],to:'10.10.1.1',expect:'reach'});
+ if(servers[0][1])probes.push({label:'Server → server in the same rack',from:servers[0][0],to:{dev:servers[0][1]},expect:'reach'});
+ if(racks>1)probes.push({label:`Rack 1 server → rack ${racks} server across the fabric`,from:servers[0][0],to:{dev:servers[racks-1].at(-1)!},expect:'reach'});
+ if(racks>2)probes.push({label:'Rack 2 server → rack 3 server',from:servers[1][0],to:{dev:servers[2][0]},expect:'reach'});
+ return {k,title:meta?'Data center pod (Meta F16-style)':'Data center leaf/spine',summary:`${racksWanted} racks × ${spr} ${server.label} servers: one ${leaf.label} per rack, ${planes} ${meta?'fabric planes (FSW)':'spines'} (${spine.label}), ${perRack}×${srvG}G down / ${planes}×${upG}G up per rack = ${ratio.toFixed(2)}:1, ${fabric} Gb/s of cross-rack capacity${racks<racksWanted?` (${racks} racks drawn)`:''}.`,
+  topology:meta?`Two-tier Clos: ${planes} fabric planes × ${racks} RSWs in Open Rack V3`:`Leaf/spine: ${planes} spines × ${racks} leaves`,rationale,warnings,config,
+  vlans:Array.from({length:racks},(_,i)=>({id:10,name:`SERVERS-R${i+1}`,subnet:`10.10.${i+1}.0/24`,gateway:`10.10.${i+1}.1`,purpose:`Rack ${i+1} servers (routed at the ${meta?'RSW':'leaf'}; VLAN 10 is local to the rack).`})),
+  scale:{maxUsers:0,uplinkGbps:up,oversubscription:`${ratio.toFixed(2)}:1 at each ${meta?'RSW':'leaf'} (${perRack}×${srvG}G : ${planes}×${upG}G)`},dhcp:[],probes,extra};
+}
+export type {ApplianceModel};

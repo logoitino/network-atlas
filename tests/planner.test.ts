@@ -1,0 +1,147 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {planNetwork,defaultRequest,PLAN_QUESTIONS,suggestionsFor,type NetworkTier,type PlanRequest} from '../src/planner/index.ts';
+import {MAX_DEVICES,parseBoard,serializeBoard,type Board} from '../src/board.ts';
+import {linkDetail} from '../src/hardware.ts';
+import {createNetRuntime} from '../src/net/engine.ts';
+import {hostAddressOf} from '../src/net/topology.ts';
+import {board,dev,host,wire} from '../src/exercises/kit.ts';
+
+const TIERS:NetworkTier[]=['home','small-business','commercial','enterprise','data-center'];
+function assertSound(name:string,req:PlanRequest){
+ const p=planNetwork(req),b=p.board;
+ const failed=p.checks.filter(c=>!c.ok).map(c=>c.label);
+ assert.deepEqual(failed,[],`${name}: failing checks`);
+ assert.ok(b.devices.length<=MAX_DEVICES,`${name}: ${b.devices.length} devices`);
+ const back=parseBoard(serializeBoard(b));
+ assert.equal(back.devices.length,b.devices.length);assert.equal(back.cables.length,b.cables.length);
+ const down=b.cables.filter(c=>!linkDetail(b,c).up);assert.equal(down.length,0,`${name}: ${down.length} cables without carrier`);
+ for(const d of b.devices){assert.ok(d.x>=80&&d.x<=2200&&d.y>=60&&d.y<=900,`${name}: ${d.name} at ${d.x},${d.y}`);}
+ for(const d of b.devices)if(['workstation','phone','ap','server'].includes(d.kind))assert.ok(hostAddressOf(d).ip,`${name}: ${d.name} has no address`);
+ assert.ok(p.checks.some(c=>/reach|→/.test(c.label)),`${name}: no reachability checks`);
+ assert.ok(p.bom.length>0&&p.rationale.length>=4&&p.config.length>=3&&p.vlans.length>0&&p.cabling.length>0,`${name}: incomplete plan`);
+ assert.ok(p.title&&p.summary&&p.topology&&p.scale.oversubscription,`${name}: missing text`);
+ for(const it of p.bom)assert.ok(it.qty>0&&it.why&&it.label,`${name}: bad BOM line ${it.role}`);
+ return p;
+}
+
+test('every tier default produces a sound, verified plan',()=>{
+ for(const t of TIERS)assertSound(t,defaultRequest(t));
+});
+
+test('variants: user counts, voice, redundancy, vendors, sites',()=>{
+ const cases:[string,PlanRequest][]=[];
+ for(const users of [12,80,250,1200])for(const tier of ['small-business','commercial','enterprise'] as NetworkTier[])cases.push([`${tier} ${users}`,{...defaultRequest(tier),users,wiredDevices:users}]);
+ for(const tier of ['home','small-business','commercial','enterprise'] as NetworkTier[])for(const redundancy of ['none','basic','high'] as const)for(const voip of [true,false])cases.push([`${tier} ${redundancy} voip=${voip}`,{...defaultRequest(tier),redundancy,voip}]);
+ for(const vendor of ['cisco','juniper','aruba','mixed'] as const)for(const tier of TIERS)cases.push([`${tier} ${vendor}`,{...defaultRequest(tier),vendor}]);
+ cases.push(['enterprise 6 sites',{...defaultRequest('enterprise'),sites:6}],['commercial 3 sites high',{...defaultRequest('commercial'),sites:3,redundancy:'high'}],['home no wifi',{...defaultRequest('home'),wifi:false,guestWifi:false,servers:1}],['smb bare',{...defaultRequest('small-business'),wifi:false,voip:false,cameras:0,servers:0,guestWifi:false}]);
+ for(const [n,r] of cases)assertSound(n,r);
+});
+
+test('data center: 2 and 4 racks, Meta and enterprise flavours, power and ECMP',()=>{
+ for(const racks of [2,4])for(const vendor of ['meta-ocp','cisco'] as const){
+  const p=assertSound(`dc ${racks} ${vendor}`,{...defaultRequest('data-center'),racks,vendor});
+  assert.ok(p.checks.some(c=>/equal-cost paths/.test(c.label)&&c.ok));
+  assert.ok(p.checks.some(c=>/power capacity/.test(c.label)&&c.ok));
+  assert.equal(p.board.racks.length,racks+1);
+  if(vendor==='meta-ocp'){assert.ok(p.board.racks.filter(r=>r.standard==='orv3').length===racks);assert.ok(p.board.devices.some(d=>d.modelKey==='orv3-power-shelf'));}
+ }
+ const big=planNetwork({...defaultRequest('data-center'),racks:40,serversPerRack:30});
+ assert.ok(big.board.devices.length<=MAX_DEVICES);assert.ok(big.warnings.some(w=>/represents|holds|ports/.test(w)));
+ const thin=planNetwork({...defaultRequest('data-center'),redundancy:'none',serversPerRack:20,budget:'low',east_west_gbps:10});
+ assert.ok(thin.warnings.some(w=>/Oversubscribed/.test(w)));
+});
+
+test('large designs use representative endpoints and say so',()=>{
+ const p=planNetwork({...defaultRequest('enterprise'),users:5000,wiredDevices:5000});
+ assert.ok(p.board.devices.length<=MAX_DEVICES);
+ assert.match(p.summary,/represents about \d+ users/);
+ const acc=p.bom.find(i=>i.role==='PoE access switch')!;
+ assert.ok(acc.qty>p.board.devices.filter(d=>/-acc\d/.test(d.name)).length,'BOM counts real switches, board shows representatives');
+});
+
+test('key pings on a fresh runtime (independent of planner checks)',()=>{
+ const p=planNetwork(defaultRequest('commercial')),b=p.board,rt=createNetRuntime();
+ const pc=b.devices.find(d=>d.name==='core-pc1')!,srv=b.devices.find(d=>d.name==='Server 1')!,guest=b.devices.find(d=>/guest/.test(d.name))!;
+ const ok=(from:string,ip:string)=>Boolean(createNetRuntime().ping(b,from,ip,{count:5}).replies?.some(r=>r.type==='echo-reply'));
+ assert.ok(ok(pc.id,hostAddressOf(srv).ip!));assert.ok(ok(pc.id,'8.8.8.8'));assert.ok(!ok(guest.id,hostAddressOf(srv).ip!));
+ void rt;
+});
+
+test('planNetwork is fast (< 300 ms per default tier)',()=>{
+ for(const t of TIERS)planNetwork(defaultRequest(t)); // warm-up (module JIT)
+ for(const t of TIERS){const times=[0,1,2].map(()=>{const t0=performance.now();planNetwork(defaultRequest(t));return performance.now()-t0;}).sort((a,b)=>a-b);
+  assert.ok(times[1]<300,`${t} took ${times[1].toFixed(0)} ms`);}
+});
+
+test('questions and defaults cover every tier',()=>{
+ for(const t of TIERS){const r=defaultRequest(t);assert.equal(r.tier,t);assert.ok(PLAN_QUESTIONS.some(q=>q.tiers.includes(t)));
+  for(const q of PLAN_QUESTIONS){if(q.kind==='choice')assert.ok(q.choices?.length);if(q.id!=='tier'&&q.tiers.includes(t))assert.ok(q.id in r||q.id==='wiredDevices'||q.id==='cameras'||q.id==='guestWifi'||q.id==='sites'||q.id==='internetMbps',`${t} default lacks ${q.id}`);}}
+});
+
+/* ---------------- suggestions on crafted boards */
+const FAMILIES=['start','link-down','flat-vlan','voice-vlan','no-intervlan','no-mgmt','guest-vlan','no-firewall','no-nat','host-no-ip','no-dhcp','no-poe','poe-budget','access-full','no-wifi','single-uplink','oversub','lacp','stp-root','no-igp','single-core','single-firewall','dc-single-homed','dc-uplinks','dc-oversub','orv3-shelf','orv3-bbu','rack-power','grow-commercial','open-planner'];
+const seen=new Set<string>();
+const note=(b:Board)=>{const s=suggestionsFor(b);for(const x of s){const f=FAMILIES.filter(f=>x.id===f||x.id.startsWith(f+'-')).sort((a,z)=>z.length-a.length)[0];if(f)seen.add(f);}return s;};
+const ids=(b:Board)=>note(b).map(s=>s.id);
+const has=(b:Board,re:RegExp)=>note(b).some(s=>re.test(s.id));
+
+test('suggestions: empty board offers the planner',()=>{
+ const s=note(board([]));assert.ok(s.length>=2);assert.ok(s.every(x=>x.action?.kind==='open-planner'));
+});
+
+test('suggestions: flat office with phones, no firewall, AP without PoE',()=>{
+ const sw=dev('sw','switch','SW1',500,300,{modelKey:'c9300-48p'}),rtr=dev('r1','router','R1',500,100);
+ const pcs=Array.from({length:30},(_,i)=>host(`pc${i}`,`PC${i}`,100+i*20,600,`10.0.0.${i+10}`,'255.255.255.0','10.0.0.1'));
+ const ph=dev('ph','phone','Phone1',900,600,{modelKey:'cp-8841',net:{host:{mode:'dhcp'}}}),ap=dev('ap','ap','AP1',700,100,{modelKey:'cw9166i'});
+ const cables=[...pcs.map((p,i)=>wire(`c${i}`,p.id,'Cu1','sw',`Cu${i+1}`,'cat6-ethernet')),wire('cph','ph','Cu1','sw','Cu40','cat6-ethernet'),wire('cap','ap','Cu1','r1','Cu2','cat6a-ethernet'),wire('up','sw','Cu48','r1','Cu1','cat6-ethernet')];
+ const b=board([sw,rtr,...pcs,ph,ap],cables),got=ids(b);
+ for(const id of ['flat-vlan','voice-vlan','no-firewall','no-poe','no-dhcp','host-no-ip','guest-vlan','open-planner'])assert.ok(got.includes(id),`missing ${id}: ${got.join(', ')}`);
+ const s=suggestionsFor(b).find(x=>x.id==='no-poe')!;assert.match(s.detail,/370 W/);assert.equal(s.action?.kind,'add-device');
+ for(const x of suggestionsFor(b))assert.ok(x.detail.length>40,`${x.id} lacks a why`);
+});
+
+test('suggestions: single uplinks, parallel links without LACP, STP root, single core/firewall, no IGP',()=>{
+ const core=dev('core','switch','Core',600,200,{modelKey:'c9500-48y4c',net:{ipRouting:true,svis:{'10':{ip:'10.0.10.1',mask:'255.255.255.0'},'20':{ip:'10.0.20.1',mask:'255.255.255.0'}}}});
+ const a1=dev('a1','switch','Access1',300,400,{modelKey:'c9300-48p'}),a2=dev('a2','switch','Access2',900,400,{modelKey:'c9300-48p'}),fw=dev('fw','firewall','FW',600,60,{modelKey:'pa-3220'}),r=dev('r','router','WAN',900,60);
+ const hs=Array.from({length:24},(_,i)=>host(`h${i}`,`H${i}`,100+i*40,700,`10.0.10.${i+10}`,'255.255.255.0','10.0.10.1'));
+ const cables=[wire('u1','a1','Fo1','core','Cu1','om4-lc-lc'),wire('u1b','a1','Fo2','core','Cu2','om4-lc-lc'),wire('u2','a2','Fo1','core','Cu3','om4-lc-lc'),wire('f','fw','Fo1','core','Cu4','om4-lc-lc'),wire('w','r','Fo1','core','Fo3','os2-lc-lc'),
+  ...hs.map((h,i)=>wire(`hc${i}`,h.id,'Cu1',i<12?'a1':'a2',`Cu${(i%12)+1}`,'cat6-ethernet'))];
+ const b=board([core,a1,a2,fw,r,...hs],cables),got=ids(b);
+ for(const re of [/^single-uplink-a2$/,/^lacp-/,/^stp-root$/,/^single-core$/,/^single-firewall$/,/^no-igp$/])assert.ok(got.some(x=>re.test(x)),`missing ${re}: ${got.join(', ')}`);
+});
+
+test('suggestions: no Wi-Fi for many users; private addressing with no NAT',()=>{
+ const sw=dev('sw','switch','SW',400,300,{modelKey:'c9300-48p'}),fw=dev('fw','firewall','FW',400,80,{modelKey:'fortigate-100f',net:{ifaces:{Cu2:{ip:'10.0.0.1',mask:'255.255.255.0'}}}});
+ const hs=Array.from({length:12},(_,i)=>host(`h${i}`,`H${i}`,100+i*40,600,`10.0.0.${i+10}`,'255.255.255.0','10.0.0.1'));
+ const b=board([sw,fw,...hs],[wire('u','fw','Cu2','sw','Cu48','cat6-ethernet'),...hs.map((h,i)=>wire(`c${i}`,h.id,'Cu1','sw',`Cu${i+1}`,'cat6-ethernet'))]);
+ const got=ids(b);assert.ok(got.includes('no-wifi'),got.join(', '));assert.ok(got.includes('no-nat'),got.join(', '));
+ assert.equal(suggestionsFor(b).find(s=>s.id==='no-wifi')?.action?.kind,'add-device');
+});
+
+test('suggestions: multiple VLANs without a router; dead cable',()=>{
+ const sw=dev('sw','switch','SW',400,300,{modelKey:'c9300-48p',portProfiles:{Cu1:{mode:'access',vlan:10},Cu2:{mode:'access',vlan:20}}});
+ const b=board([sw,host('a','A',200,500,'10.0.10.5'),host('z','Z',600,500,'10.0.20.5'),dev('s2','switch','SW2',700,300,{modelKey:'c9300-48p'})],[wire('1','a','Cu1','sw','Cu1','cat6-ethernet'),wire('2','z','Cu1','sw','Cu2','cat6-ethernet'),wire('3','sw','Fo1','s2','Fo1','om4-lc-lc')]);
+ assert.ok(has(b,/^no-intervlan$/));assert.ok(has(b,/^no-mgmt$/));
+ const off={...b,devices:b.devices.map(d=>d.id==='s2'?{...d,power:false}:d)};
+ assert.ok(has(off,/^link-down$/));
+});
+
+test('suggestions: data center rules (single-homed, uplinks, power shelf, oversubscription)',()=>{
+ const p=planNetwork({...defaultRequest('data-center'),racks:2,serversPerRack:20,redundancy:'none',budget:'low',east_west_gbps:10});
+ const b=p.board,rsw=b.devices.find(d=>d.name.startsWith('rsw001'))!;
+ assert.ok(has(b,/^dc-single-homed$/));assert.ok(has(b,/^dc-oversub-/));
+ const uplink=b.cables.find(c=>(c.a.device===rsw.id||c.b.device===rsw.id)&&[c.a.device,c.b.device].some(id=>b.devices.find(d=>d.id===id)?.name.startsWith('fsw')))!;
+ const cut:Board={...b,cables:b.cables.filter(c=>c!==uplink),devices:b.devices.filter(d=>!(d.modelKey==='orv3-power-shelf'&&d.rack===rsw.rack))};
+ const got=ids(cut);
+ assert.ok(got.includes(`dc-uplinks-${rsw.id}`),got.join(', '));assert.ok(got.some(x=>x.startsWith('orv3-shelf-')));
+ assert.ok(suggestionsFor(cut).filter(s=>s.tier==='data-center').length>=4);
+});
+
+test('suggestions: planner boards are clean of the basic mistakes, and ≥15 rules exist overall',()=>{
+ for(const t of ['small-business','commercial','enterprise'] as NetworkTier[]){
+  const got=ids(planNetwork(defaultRequest(t)).board);
+  for(const bad of ['no-firewall','no-intervlan','no-dhcp','link-down','host-no-ip','no-nat','voice-vlan','no-mgmt','stp-root','no-igp'])assert.ok(!got.includes(bad),`${t} plan triggers ${bad}`);
+ }
+assert.ok(seen.size>=15,`only ${seen.size} rule families fired: ${[...seen].join(', ')}`);
+});

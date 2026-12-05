@@ -737,3 +737,4 @@ kbd{display:inline-block;min-width:18px;padding:1px 5px;margin:0 2px;border:1px 
 .pl-tips li button{justify-self:start;min-height:24px;padding:0 9px;font-size:11px}
 .pl-tier{justify-self:start;padding:0 7px;border-radius:9px;background:#eef4ff;color:#264a8a;font-size:10px;font-weight:700}
 .full-canvas:has(.lab-guide) .planner{right:392px}
+.pl-build{background:#1d4fa8!important;color:#fff!important;border-color:#1d4fa8!important;font-weight:650}

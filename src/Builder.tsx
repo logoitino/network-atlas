@@ -25,6 +25,7 @@ import {CommandPalette,ShortcutsHelp,type PaletteItem} from './CommandPalette';
 import {DeviceTray,ToolRail,TRAY_CATEGORIES,type ToolMode} from './ui/DeviceTray';
 import {MenuBar,ContextMenu,type Menu,type MenuItem} from './ui/Menus';
 import {ExplainPanel} from './ui/ExplainPanel';
+import {PlannerPanel} from './ui/PlannerPanel';
 import {autoLink,cablesForPort} from './liveGuide';
 import {ModeSwitch,PduList,SimPanel,PDU_COLOR,type PduRecord} from './ui/SimPanel';
 import {ConfigTab,isHost} from './ui/ConfigTab';
@@ -247,7 +248,9 @@ export function Builder({view}:{view:'network'|'dc'}){
   const tierOf=(v:Device)=>v.kind==='router'||v.kind==='firewall'?0:v.kind==='switch'?(neigh(v.id).some(n=>{const k=at(board,n)!.kind;return endpoint(k)||(!anyEdgeSwitch&&k==='server');})?2:1):v.kind==='server'||v.kind==='patch'?3:4;
   const tiers=[0,1,2,3,4].map(t=>roots.filter(v=>tierOf(v)===t).sort((a,b)=>a.x-b.x)).filter(t=>t.length);
   const target=new Map<string,[number,number]>();let y=150;
-  for(const row of tiers){
+  // Wrap very wide tiers into several rows so large designs stay readable.
+  const wrapped:Device[][]=[];for(const row of tiers){let cur:Device[]=[],w=0;for(const v of row){const vw2=panelSpec(v).w+80;if(cur.length&&w+vw2>2400){wrapped.push(cur);cur=[];w=0;}cur.push(v);w+=vw2;}if(cur.length)wrapped.push(cur);}
+  for(const row of wrapped){
    const placed=row.map(v=>{const xs=neigh(v.id).map(n=>target.get(n)?.[0]).filter((n):n is number=>n!==undefined);return {v,key:xs.length?xs.reduce((a,b)=>a+b,0)/xs.length:v.x};}).sort((a,b)=>a.key-b.key);
    const widths=placed.map(p=>panelSpec(p.v).w),gap=80,total=widths.reduce((a,b)=>a+b,0)+gap*(placed.length-1);
    const rowH=Math.max(...placed.map(p=>panelSpec(p.v).h));
@@ -655,6 +658,7 @@ export function Builder({view}:{view:'network'|'dc'}){
   {id:'a-pdu',group:'Actions',label:'Add simple PDU (ping)',hint:'P',run:()=>chooseTool('pdu')},
   {id:'a-ex',group:'Actions',label:'Guided exercises',hint:'G',run:()=>setGuideOpen(true)},
   {id:'a-tr',group:'Actions',label:'Traffic generator',hint:'T',run:()=>setTrafficOpen(true)},
+  {id:'a-pl',group:'Actions',label:'Network planner',hint:'L',run:()=>setPlannerOpen(true)},
   ...(view==='dc'?[{id:'a-rack',group:'Actions',label:'Add a 19-inch rack',run:()=>quickRack()},{id:'a-orv3',group:'Actions',label:'Add an Open Rack V3',run:()=>quickRack('orv3')},{id:'a-auto',group:'Actions',label:'Auto-rack staged gear',run:autoRack}]:[]),
   ...board.devices.flatMap(v=>[{id:'d-'+v.id,group:'Devices',label:v.name,hint:deviceModelLabel(v),run:()=>{select(v.id);setFocus({kind:'device',id:v.id});setLiveOpen(false);zoomToDevice(v.id);}},
    ...(v.kind!=='patch'?[{id:'c-'+v.id,group:'Devices',label:`CLI · ${v.name}`,hint:'open console',run:()=>openCLI(v.id)}]:[])]),
@@ -961,6 +965,7 @@ export function Builder({view}:{view:'network'|'dc'}){
      {id:'tidy',label:'Tidy layout',icon:'M4 5h6v6H4zM14 5h6v6h-6zM4 15h6v4H4zM14 15h6v4h-6z',run:tidyLayout,hidden:!(show2D&&view==='network'&&board.devices.length>1)},
      {id:'undo',label:'Undo layout',icon:'M9 14L4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3',run:()=>{if(layoutUndo){setBoard(layoutUndo);setLayoutUndo(null);note('Layout restored.');}},hidden:!layoutUndo},
      {id:'search',label:'Search devices, ports, actions',key:'Ctrl/⌘ K',icon:'M9 9V6.5A2.5 2.5 0 1 0 6.5 9H9zm0 0h6m-6 0v6m6-6V6.5A2.5 2.5 0 1 1 17.5 9H15zm0 0v6m0 0h2.5a2.5 2.5 0 1 1-2.5 2.5V15zm0 0H9m0 0v2.5A2.5 2.5 0 1 1 6.5 15H9z',run:()=>setPaletteOpen(true)},
+     {id:'planner',label:'Network planner',key:'L',icon:'M4 6h16M4 12h10M4 18h6M17 14l3 3-3 3',run:()=>setPlannerOpen(o=>!o)},
      {id:'traffic',label:'Traffic generator',key:'T',icon:'M3 12h4l3-8 4 16 3-8h4',run:()=>setTrafficOpen(o=>!o)},
      {id:'exercises',label:'Guided exercises',key:'G',icon:'M2 9l10-5 10 5-10 5zM6 11v5c3 2 9 2 12 0v-5M22 9v6',run:()=>setGuideOpen(o=>!o)},
      {id:'help',label:'Keyboard shortcuts',key:'?',icon:'M12 18h.01M9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.7v.5',run:()=>setHelpOpen(true)},
@@ -972,6 +977,7 @@ export function Builder({view}:{view:'network'|'dc'}){
     {hoverSummary3d}
     {paletteOpen&&<CommandPalette items={paletteItems} onClose={()=>setPaletteOpen(false)}/>}
     {helpOpen&&<ShortcutsHelp onClose={()=>setHelpOpen(false)}/>}
+    {plannerOpen&&!chassisOpen&&<PlannerPanel board={board} onClose={()=>setPlannerOpen(false)} onAdd={(k,m)=>addDevice(k as Kind,undefined,m)} onBuild={plan=>{tidyNext.current=view==='network';setPlannerOpen(false);replace(plan.board,`Built: ${plan.title}. ${plan.summary} Undo delete restores your previous workspace.`);setPdus([]);setSimEvents([]);setSimCursor(-1);rt.clearArp();window.setTimeout(()=>fitRef.current(),80);}}/>}
     {explain&&!chassisOpen&&<ExplainPanel key={explain.kind==='cable'?explain.id:`${explain.e.device}:${explain.e.port}`} board={board} target={explain} onClose={()=>setExplain(null)}/>}
     {ctx&&ctxItems.length>0&&<ContextMenu x={ctx.x} y={ctx.y} title={ctxTitle} items={ctxItems} onClose={()=>setCtx(null)}/>}
     {!chassisOpen&&<DeviceTray labs={LAB_PRESETS.map(l=>({id:l.id,label:l.label,sub:l.sub,run:()=>loadLab(l.id)}))} open={trayOpen} onToggle={()=>setTrayOpen(o=>!o)} kinds={libraryGroups.flatMap(g=>g.kinds)} itemProps={trayItemProps} cableProps={trayCableProps} armedCable={pendingCable?.type} autoArmed={autoCable!==undefined} onAuto={()=>{if(autoCable!==undefined){setAutoCable(undefined);note('Automatic connection off.');}else{setPendingCable(null);setAutoCable(null);note('Automatic connection: click any port, then the far-end port. Packet Tracer-style: the compatible cable and optics are picked for you.');}}} view={view} onRack={quickRack} onOpenRack={()=>quickRack('orv3')} onAutoRack={autoRack} racks={board.racks.length}

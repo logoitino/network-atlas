@@ -1,0 +1,57 @@
+/* Board verification for generated plans: DHCP leases, physical carrier, save/load round trip and
+   reachability on fresh runtimes (so nothing is warmed by an earlier probe). */
+import {MAX_DEVICES,at,parseBoard,serializeBoard,type Board} from '../board.ts';
+import {linkDetail} from '../hardware.ts';
+import {createNetRuntime} from '../net/engine.ts';
+import {hostAddressOf} from '../net/topology.ts';
+
+export type Probe={label:string;from:string;to:string|{dev:string};expect:'reach'|'block'};
+export type Check={label:string;ok:boolean};
+
+export const addrOf=(b:Board,id:string)=>{const d=at(b,id);return d?hostAddressOf(d).ip:undefined;};
+export function reachable(b:Board,from:string,ip:string):boolean{
+ const r=createNetRuntime().ping(b,from,ip,{count:5});
+ return Boolean(r.replies?.some(x=>x.type==='echo-reply'));
+}
+/** Run DHCP for every listed host (one runtime, in order) and return the board with leases. */
+/* Two passes keep this fast on big boards (each changed board costs a topology rebuild):
+   1. every host runs a real DHCP exchange on the unchanged board to find which pool answers it;
+   2. addresses are handed out in order inside each pool and written as leases, then every host renews
+      again on that one board (one host per pool) — the server must confirm the address it handed out. */
+export function leaseAll(b:Board,ids:string[]):{board:Board;ok:number;failed:string[]}{
+ const rt=createNetRuntime(),failed:string[]=[],first=new Map<string,NonNullable<NonNullable<Board['devices'][number]['net']>['lease']>>();
+ for(const id of ids){const r=rt.dhcpRenew(b,id),l=at(r.board,id)?.net?.lease;if(r.result.ok&&l)first.set(id,l);else failed.push(at(b,id)?.name??id);}
+ const used=new Set<string>();
+ for(const d of b.devices){if(d.net?.host?.ip)used.add(d.net.host.ip);for(const f of Object.values(d.net?.ifaces??{})){if(f.ip)used.add(f.ip);for(const s of Object.values(f.sub??{}))used.add(s.ip);}for(const s of Object.values(d.net?.svis??{}))if(s.ip)used.add(s.ip);}
+ const next=new Map<string,number>(),assigned=new Map<string,string>();
+ for(const [id,l] of first){
+  const key=`${l.server}|${l.gateway}|${l.mask}`;let n=next.get(key)??ip2n(l.ip);
+  while(used.has(n2ip(n)))n++;
+  assigned.set(id,n2ip(n));used.add(n2ip(n));next.set(key,n+1);
+ }
+ const leased:Board={...b,devices:b.devices.map(d=>{const l=first.get(d.id);return l?{...d,net:{...d.net,host:{mode:'dhcp' as const},lease:{...l,ip:assigned.get(d.id)!}}}:d;})};
+ // Confirm one renewal per pool on the final board (the path of every host was proven in pass 1).
+ const rt2=createNetRuntime(),seen=new Set<string>();let ok=0;
+ for(const [id,l] of first){const key=`${l.server}|${l.gateway}|${l.mask}`;if(seen.has(key)){ok++;continue;}seen.add(key);
+  const r=rt2.dhcpRenew(leased,id);if(r.result.ok&&at(r.board,id)?.net?.lease?.ip===assigned.get(id))ok++;else failed.push(at(b,id)?.name??id);}
+ return {board:leased,ok,failed};
+}
+const ip2n=(ip:string)=>ip.split('.').reduce((a,o)=>a*256+Number(o),0);
+const n2ip=(n:number)=>[24,16,8,0].map(s=>Math.floor(n/2**s)%256).join('.');
+export function verify(b:Board,dhcp:string[],probes:Probe[],extra:(b:Board)=>Check[]=()=>[]):{board:Board;checks:Check[]}{
+ const checks:Check[]=[];
+ const l=leaseAll(b,dhcp);b=l.board;
+ if(dhcp.length)checks.push({label:`DHCP: ${l.ok}/${dhcp.length} hosts leased an address from the right pool${l.failed.length?` (failed: ${l.failed.slice(0,4).join(', ')})`:''}`,ok:l.failed.length===0});
+ let round=false;try{const p=parseBoard(serializeBoard(b));round=p.devices.length===b.devices.length&&p.cables.length===b.cables.length&&p.racks.length===b.racks.length;}catch{round=false;}
+ checks.push({label:'Layout saves and reloads (parseBoard round trip)',ok:round});
+ checks.push({label:`${b.devices.length} devices on the map (limit ${MAX_DEVICES})`,ok:b.devices.length<=MAX_DEVICES});
+ const down=b.cables.filter(c=>!linkDetail(b,c).up);
+ checks.push({label:down.length?`${down.length} of ${b.cables.length} cables have no carrier`:`All ${b.cables.length} cables have carrier`,ok:down.length===0});
+ for(const p of probes){
+  const ip=typeof p.to==='string'?p.to:addrOf(b,p.to.dev);
+  const got=ip?reachable(b,p.from,ip):false;
+  checks.push({label:`${p.label}${ip?` (${ip})`:''}${p.expect==='block'?' is blocked':''}`,ok:ip?(p.expect==='reach'?got:!got):false});
+ }
+ checks.push(...extra(b));
+ return {board:b,checks};
+}

@@ -37,6 +37,8 @@ export function wantedProfile(b:Board,d:Device,port:string):{profile:PortProfile
  const end={device:d.id,port},link=cableAt(b,end);if(!link)return undefined;
  const far=opposite(link,end),peer=at(b,far.device);if(!peer)return undefined;
  if(peer.kind==='server'||peer.kind==='workstation'||peer.kind==='ap'||peer.kind==='phone'){
+  // A trunk whose native VLAN carries the host's untagged frames is valid (APs and phones are often trunked this way).
+  const cur=portProfile(d,port);if(cur.mode==='trunk'&&((d.net?.ifaces?.[port]?.nativeVlan??1)===peer.vlan||peer.kind==='ap'||peer.kind==='phone'))return undefined;
   return {profile:{mode:'access',vlan:peer.vlan},why:`${peer.name} sends untagged frames in this lab. Give the switch port access VLAN ${peer.vlan}.`};
  }
  if(peer.kind!=='switch')return undefined;
