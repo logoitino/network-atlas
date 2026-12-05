@@ -1,0 +1,248 @@
+/* Connection explainer: why this port, this cable, this module. Pure functions over the board.
+   Facts are public (IEEE 802.3 clauses, MSAs, TIA-568/TIA-598, OCP specs); typical figures are marked
+   as such and simplified for teaching. */
+import {at,ports,type Board,type Cable,type CableType,type Device,type Endpoint} from './board.ts';
+import {CABLE_TYPES,cableCompatibilityProblem,cageClass,portOptic} from './cabling.ts';
+import {deviceOnline,linkDetail,transceivers,type OpticKind} from './hardware.ts';
+import {QSFP_OPTICS,isQsfpOptic,CAGE_RATE} from './optics.ts';
+import {physicalPortForSlot,type PhysicalPort} from './physicalPorts.ts';
+import {panelSpec,patchPartner,META_SLOTS,type Jack} from './panels.ts';
+import {portStat,poeBudget,portMaxRate,rateLabel} from './portTelemetry.ts';
+import {realPortName} from './references.ts';
+import {cableAt,opposite} from './builderGuide.ts';
+import {powerProfile} from './power.ts';
+
+export type ConnectorFamily='RJ45'|'LC'|'MPO'|'SFP'|'SFP28'|'QSFP28'|'QSFP56'|'QSFP-DD'|'DAC'|'AOC'|'USB'|'console'|'power';
+export type ConnectorImg='rj45'|'lc-duplex'|'mpo12'|'sfp-optic'|'qsfp-optic'|'dac'|'aoc'|'usb-c'|'c13'|'busbar';
+export type Explain={title:string;summary:string;connector:{name:string;family:ConnectorFamily;img:ConnectorImg};medium?:string;specs:[string,string][];why:string[];alternatives:{option:string;tradeoff:string}[];install:string[];warnings:string[]};
+
+type Info={name:string;family:ConnectorFamily;img:ConnectorImg;medium:string;summary:string;specs:[string,string][];why:string[];alternatives:{option:string;tradeoff:string}[];install:string[]};
+const CLEAN='Inspect and clean every fibre end-face before mating (one-click cleaner or lint-free wipe + scope); one speck of dust can cost several dB.';
+const CAPS='Keep dust caps on unused optics, cassettes and cable ends.';
+const LABEL='Label both ends with the same ID (far device + port) before you dress the cable.';
+const BEND_FIBRE='Respect bend radius: ≥ 10× the cable diameter (≈ 30 mm for a 2 mm patch cord; bend-insensitive fibre tolerates 7.5 mm). Never zip-tie fibre tight — use hook-and-loop.';
+const POLARITY='Keep polarity: the transmit (Tx) of one end must land on the receive (Rx) of the other (A-to-B duplex patch cords do this).';
+
+/** Per-cable-type knowledge. */
+export const CABLE_INFO:Record<CableType,Info>={
+ 'cat6-ethernet':{name:'Cat6 U/UTP patch cord · RJ-45 (8P8C)',family:'RJ45',img:'rj45',medium:'4 twisted copper pairs, 250 MHz (TIA-568 Category 6)',
+  summary:'Four twisted copper pairs with RJ-45 plugs: the everyday cable for 1 Gb/s access ports, phones, APs and PCs.',
+  specs:[['Standard','TIA-568.2-D Category 6'],['Bandwidth','250 MHz'],['1000BASE-T reach','100 m (90 m permanent link + 10 m cords)'],['10GBASE-T reach','up to 55 m (IEEE 802.3an; alien-crosstalk dependent)'],['PoE','802.3af/at/bt up to 90 W (Type 4) over 4 pairs'],['Wiring','T568B or T568A — same scheme on both ends (straight-through)'],['Bend radius','≥ 4× cable diameter']],
+  why:['Endpoints such as PCs, phones and access points have RJ-45 jacks, so a copper patch cord is the natural, cheapest connection.','It carries power as well as data when the switch port supplies PoE.','At 1 Gb/s it reaches 100 m, enough for a whole floor from the wiring closet.'],
+  alternatives:[{option:'Cat6A',tradeoff:'Needed for 10GBASE-T beyond 55 m and better heat dissipation for high-power PoE; thicker and dearer.'},{option:'Fibre + SFP',tradeoff:'For runs beyond 100 m or between buildings; needs optics at both ends and no PoE.'}],
+  install:['Push until the latch clicks; a half-seated RJ-45 often links at 100 Mb/s or flaps.',LABEL,'Keep within 100 m end to end, including both patch cords.','Do not crush with tight ties or run alongside power cables for long distances.']},
+ 'cat6a-ethernet':{name:'Cat6A patch cord · RJ-45',family:'RJ45',img:'rj45',medium:'4 twisted copper pairs, 500 MHz (Category 6A)',
+  summary:'Augmented Category 6 copper: the cable for 10GBASE-T to 100 m and for high-power PoE access points.',
+  specs:[['Standard','TIA-568.2-D Category 6A'],['Bandwidth','500 MHz'],['10GBASE-T reach','100 m (IEEE 802.3an)'],['PoE','802.3bt Type 3/4 (60/90 W at PSE) — lower temperature rise in bundles'],['Bend radius','≥ 4× cable diameter (larger OD than Cat6)']],
+  why:['Multi-gigabit (2.5/5/10GBASE-T) Wi-Fi 6/6E access points need more bandwidth than Cat6 guarantees at full length.','Thicker conductors run cooler when PoE bundles carry high power.'],
+  alternatives:[{option:'Cat6',tradeoff:'Cheaper and thinner; fine for 1 Gb/s or short 10 Gb/s runs (≤ 55 m).'},{option:'Fibre',tradeoff:'Longer reach and no EMI, but no power for the AP.'}],
+  install:['Use Cat6A-rated jacks and patch panels end to end; one Cat6 component limits the channel.',LABEL,'Allow extra space in trays — Cat6A is larger and heavier.']},
+ 'om4-lc-lc':{name:'OM4 multimode duplex patch cord · LC/UPC',family:'LC',img:'lc-duplex',medium:'50/125 µm laser-optimised multimode fibre (OM4)',
+  summary:'Two strands of 50 µm multimode fibre with LC connectors, used with short-reach 850 nm SR optics inside a data hall.',
+  specs:[['Fibre','50/125 µm OM4 (TIA-492AAAD)'],['Wavelength','850 nm (VCSEL)'],['10GBASE-SR reach','400 m (300 m on OM3) — IEEE 802.3ae'],['25GBASE-SR reach','100 m (70 m on OM3) — IEEE 802.3by'],['Color code','Aqua jacket = OM3/OM4 (OM4 also sold in Erika violet); OM5 lime (TIA-598)'],['Connector','LC duplex, UPC polish'],['Bend radius','≥ 10× OD; bend-insensitive 7.5 mm']],
+  why:['SR optics are the cheapest, lowest-power optics; multimode fibre pairs with them for runs across a row or a data hall.','Fibre is immune to electrical noise and much thinner than copper for the same speed.','LC duplex = one strand to transmit, one to receive.'],
+  alternatives:[{option:'OS2 single-mode + LR',tradeoff:'Kilometres of reach; optics cost more.'},{option:'SFP28 DAC',tradeoff:'Cheapest and lowest latency, but only a few metres — same rack only.'},{option:'AOC',tradeoff:'Fixed-length cable with optics built in; no separate modules to clean.'}],
+  install:[CLEAN,POLARITY,"Don't mix OM types on one link (OM1/OM2 orange cores give far shorter reach).",BEND_FIBRE,CAPS,LABEL]},
+ 'os2-lc-lc':{name:'OS2 single-mode duplex patch cord · LC/UPC',family:'LC',img:'lc-duplex',medium:'9/125 µm single-mode fibre (OS2, ITU-T G.652.D)',
+  summary:'Two strands of 9 µm single-mode fibre with LC connectors, used with 1310 nm LR/CWDM4/FR4 optics for long reach.',
+  specs:[['Fibre','9/125 µm OS2 (ITU-T G.652.D)'],['Wavelengths','1270–1330 nm (CWDM4/FR4 lanes), 1310 nm (LR)'],['10GBASE-LR reach','10 km (IEEE 802.3ae)'],['100G-CWDM4 reach','2 km (CWDM4 MSA); Meta\'s 100G-CWDM4-OCP spec relaxes to 500 m for cost'],['200G/400G-FR4 reach','2 km (IEEE 802.3bs / 802.3cu)'],['Color code','Yellow jacket = single-mode (TIA-598); blue connector = UPC, green = APC'],['Connector','LC duplex, UPC']],
+  why:['Single-mode fibre carries light much farther than multimode; it is the default between rows, halls and buildings.','Meta\'s fabric links use duplex single-mode with CWDM4/FR4 optics because two strands carry 100–400 Gb/s using four wavelengths.','Duplex LC keeps fibre count low compared with parallel MPO optics.'],
+  alternatives:[{option:'MPO-12 OS2 (DR4/PSM4)',tradeoff:'Parallel fibres: lower-cost optics and 4×100G breakout, but 8 fibres per link and APC MPO handling.'},{option:'OM4 + SR',tradeoff:'Cheaper optics for runs ≤ 100–400 m only.'}],
+  install:[CLEAN,POLARITY,"Never mate UPC (blue) with APC (green) connectors.",BEND_FIBRE,'Single-mode lasers are invisible and can harm eyes: never look into an optic or fibre end.',LABEL]},
+ 'sfp28-dac':{name:'SFP28 passive direct-attach copper (twinax)',family:'DAC',img:'dac',medium:'Shielded twinax copper with SFP28 plugs moulded on',
+  summary:'A fixed copper cable with SFP28 plugs on both ends for 10/25 Gb/s links of a few metres, typically server-to-top-of-rack.',
+  specs:[['Standard','25GBASE-CR (IEEE 802.3by)'],['Speed','25 Gb/s (10 Gb/s capable)'],['Reach','up to 5 m passive (CA-25G-L with RS-FEC; 3 m CA-N without FEC)'],['Power','≈ 0.1 W per end (passive)'],['Optics','none — the plug is the transceiver']],
+  why:['Inside one rack, a DAC is the cheapest, lowest-power and lowest-latency way to connect a server NIC to the TOR switch.','No optics to buy, clean or fail.'],
+  alternatives:[{option:'SR optics + OM4',tradeoff:'Any length up to 100 m and thinner cable, at the cost of two optics.'},{option:'AOC',tradeoff:'Longer (≤ 30 m), lighter cable; more power and cost.'}],
+  install:['Order the right length — DACs cannot be cut; coil slack loosely in the cable manager.','Push until the latch clicks; pull only on the tab.','Twinax is stiff: keep bend radius generous so the conductors are not kinked.',LABEL]},
+ 'qsfp28-dac':{name:'QSFP28 100G passive DAC',family:'DAC',img:'dac',medium:'8-pair twinax copper with QSFP28 plugs',
+  summary:'A fixed copper cable with QSFP28 plugs for 100 Gb/s links of a few metres — RSW-to-server or switch-to-switch in one rack.',
+  specs:[['Standard','100GBASE-CR4 (IEEE 802.3bj)'],['Lanes','4 × 25 Gb/s NRZ'],['Reach','up to 5 m passive (RS-FEC)'],['Power','≈ 0.1 W per end'],['Breakout','also sold as 1×QSFP28 → 4×SFP28 (4 × 25G)']],
+  why:['A server sled sits a metre or two below its rack switch, so copper is cheapest and draws no optical power.','Meta-style racks connect multi-host server NICs to the RSW with short DACs.'],
+  alternatives:[{option:'100G-SR4 + MPO OM4',tradeoff:'Longer reach (100 m) for twice the optics cost.'},{option:'100G AOC',tradeoff:'Lighter and longer (≤ 30 m) but uses more power.'}],
+  install:['Fixed length — measure the U distance plus manager routing.','Support the weight of the cable; heavy DACs can pull a plug half out of its cage.',LABEL]},
+ 'qsfp56-dac':{name:'QSFP56 200G passive DAC',family:'DAC',img:'dac',medium:'Twinax copper with QSFP56 plugs',
+  summary:'A 200 Gb/s copper cable (4 × 50G PAM4) for very short links between QSFP56 cages.',
+  specs:[['Standard','200GBASE-CR4 (IEEE 802.3cd)'],['Lanes','4 × 50 Gb/s PAM4'],['Reach','≈ 3 m passive (RS-FEC required)'],['Power','≈ 0.1 W per end']],
+  why:['Within one rack it carries 200 Gb/s with no optics.','PAM4 signalling makes it more sensitive to length than 100G DAC.'],
+  alternatives:[{option:'200G-FR4 on OS2',tradeoff:'Kilometres of reach; optics cost and power.'},{option:'100G DAC',tradeoff:'Fits the same cage at half the speed.'}],
+  install:['Keep it short (≤ 3 m) and avoid tight bends.',LABEL]},
+ 'qsfpdd-dac':{name:'QSFP-DD 400G passive DAC',family:'DAC',img:'dac',medium:'Twinax copper with QSFP-DD plugs (8 lanes)',
+  summary:'A 400 Gb/s copper cable (8 × 50G PAM4) for links of a couple of metres between QSFP-DD cages.',
+  specs:[['Standard','400G-CR8 (QSFP-DD MSA; 8 × 50G PAM4 — simplified)'],['Lanes','8 × 50 Gb/s PAM4'],['Reach','≈ 2–2.5 m passive'],['Power','≈ 0.1 W per end']],
+  why:['The cheapest 400G link when both cages are in the same rack.'],
+  alternatives:[{option:'400G-DR4 / FR4 optics',tradeoff:'Room-scale reach; ≈ 10–12 W per optic.'}],
+  install:['Very thick and heavy: route with a large radius and support it.',LABEL]},
+ 'qsfp28-aoc':{name:'QSFP28 100G active optical cable',family:'AOC',img:'aoc',medium:'Multimode fibre bundle with optics permanently attached',
+  summary:'Two QSFP28 transceivers joined by built-in fibre: plug-and-play 100 Gb/s up to tens of metres.',
+  specs:[['Speed','100 Gb/s (4 × 25G, 850 nm VCSEL)'],['Reach','typically up to 30 m (some to 100 m)'],['Power','≈ 2–3 W per end'],['Connector','none exposed — nothing to clean']],
+  why:['Longer than a DAC, lighter and thinner, with no separate optics or connectors to clean.'],
+  alternatives:[{option:'DAC',tradeoff:'Cheaper and no power, but ≤ 5 m.'},{option:'SR4 + MPO trunk',tradeoff:'Structured cabling through patch panels; optics replaceable separately.'}],
+  install:['Fixed length; the whole cable is replaced if one end fails.','Do not pull on the fibre section; route like fibre (bend radius).',LABEL]},
+ 'mpo12-om4':{name:'MPO-12 OM4 multimode trunk (Type B)',family:'MPO',img:'mpo12',medium:'12-fibre 50/125 µm OM4 ribbon in one MPO ferrule',
+  summary:'One connector carrying 12 multimode fibres; 100GBASE-SR4 uses 8 of them (4 transmit, 4 receive) at 850 nm.',
+  specs:[['Standard','100GBASE-SR4 (IEEE 802.3bm)'],['Fibres used','8 of 12 (4 Tx + 4 Rx)'],['Reach','100 m OM4 (70 m OM3)'],['Polarity','Type B trunk (key-up to key-up) for transceiver-to-transceiver'],['Gender','Transceivers have pins (male); patch cords are female'],['Color code','Aqua/Erika violet = OM4']],
+  why:['Parallel optics send four 25G lanes over separate fibres, so SR4 optics are cheap but need a multi-fibre connector.','Common for short 100G links inside a data hall and for 4×25G breakout to servers.'],
+  alternatives:[{option:'CWDM4 on duplex OS2',tradeoff:'Two fibres instead of eight and longer reach; optics cost more.'},{option:'DAC',tradeoff:'Same rack only.'}],
+  install:[CLEAN,'Check pin/gender: a female cord must meet the male (pinned) optic — two pinned ends damage each other.','Use Type B polarity end to end.',BEND_FIBRE,CAPS,LABEL]},
+ 'mpo12-os2':{name:'MPO-12 OS2 single-mode trunk · APC',family:'MPO',img:'mpo12',medium:'12-fibre 9/125 µm single-mode ribbon, 8° angle-polished',
+  summary:'A multi-fibre single-mode cable for parallel optics (100G-PSM4, 400GBASE-DR4) up to 500 m.',
+  specs:[['Standards','400GBASE-DR4 (IEEE 802.3bs), 100G-PSM4 MSA'],['Fibres used','8 of 12'],['Reach','500 m'],['Polish','APC (8°, green boot) — required by DR4'],['Breakout','400G-DR4 → 4 × 100G-DR (duplex LC) via MPO-to-LC cassette or harness']],
+  why:['DR4 optics are cheaper than FR4 and can break out into four 100G links.','APC polish keeps reflections low for PAM4 lasers.'],
+  alternatives:[{option:'FR4 on duplex OS2',tradeoff:'Two fibres, 2 km reach; no breakout.'}],
+  install:[CLEAN,'Never mate APC with UPC MPOs.','Single-mode lasers are invisible: never look into the end.',BEND_FIBRE,LABEL]},
+};
+
+/** Per-optic knowledge (SFP family plus every QSFP module in optics.ts). */
+type ModInfo={name:string;family:ConnectorFamily;img:ConnectorImg;summary:string;specs:[string,string][];why:string[];alternatives:{option:string;tradeoff:string}[];install:string[]};
+const qs=(o:keyof typeof QSFP_OPTICS)=>QSFP_OPTICS[o];
+export const OPTIC_INFO:Record<OpticKind,ModInfo>={
+ SR:{name:'SFP+/SFP28 SR · 850 nm multimode',family:'SFP28',img:'sfp-optic',summary:'A short-reach laser module (VCSEL, 850 nm) for multimode fibre.',
+  specs:[['Standards','10GBASE-SR (802.3ae) / 25GBASE-SR (802.3by)'],['Wavelength','850 nm'],['Reach','400 m @10G / 100 m @25G on OM4'],['Fibre','OM3/OM4 multimode, duplex LC'],['Power','≈ 1 W'],['Bail colour','Beige/black (SR convention)']],
+  why:['Cheapest optical option for runs inside a building.','Pairs with aqua OM3/OM4 fibre.'],alternatives:[{option:'LR',tradeoff:'10 km on single-mode; more expensive.'},{option:'DAC',tradeoff:'Same rack only, no optics.'}],install:[CLEAN,'Insert until it clicks; close the bail to latch.',CAPS]},
+ LR:{name:'SFP+/SFP28 LR · 1310 nm single-mode',family:'SFP28',img:'sfp-optic',summary:'A long-reach DFB laser module (1310 nm) for single-mode fibre.',
+  specs:[['Standards','10GBASE-LR (802.3ae) / 25GBASE-LR (802.3cc)'],['Wavelength','1310 nm'],['Reach','10 km'],['Fibre','OS2 single-mode, duplex LC'],['Power','≈ 1–1.5 W'],['Bail colour','Blue (LR convention)']],
+  why:['For links between buildings or across a campus.'],alternatives:[{option:'SR',tradeoff:'Cheaper but ≤ 400 m.'}],install:[CLEAN,'Too much power on very short links can saturate the receiver — check DOM Rx.',CAPS]},
+ DAC:{...{name:'SFP28 DAC plug',family:'DAC' as const,img:'dac' as const},summary:CABLE_INFO['sfp28-dac'].summary,specs:CABLE_INFO['sfp28-dac'].specs,why:CABLE_INFO['sfp28-dac'].why,alternatives:CABLE_INFO['sfp28-dac'].alternatives,install:CABLE_INFO['sfp28-dac'].install},
+ empty:{name:'Empty cage',family:'SFP',img:'sfp-optic',summary:'No module is seated: the cage cannot link until an optic or DAC is inserted.',specs:[['Status','no transceiver']],why:['Unused cages are left empty with a dust plug to save cost and power.'],alternatives:[{option:'Seat an optic or DAC',tradeoff:'Choose by distance: DAC in-rack, SR in-room, LR/CWDM4/FR4 across buildings.'}],install:['Keep the cage dust plug in until you insert a module.']},
+ 'CWDM4':{name:'QSFP28 100G-CWDM4 (Meta CWDM4-OCP)',family:'QSFP28',img:'qsfp-optic',summary:'A 100 Gb/s module that multiplexes four wavelengths onto one pair of single-mode fibres.',
+  specs:[['Standard','100G CWDM4 MSA; Meta\'s 100G-CWDM4-OCP (OCP) relaxes reach to 500 m and temperature range for cost'],['Wavelengths','1271 / 1291 / 1311 / 1331 nm × 25G'],['Reach',`${qs('CWDM4').reachM} m (OCP) · 2 km (MSA)`],['Fibre','OS2, duplex LC'],['Power','≈ 3.5 W']],
+  why:['Meta standardised on duplex single-mode in the data center so one fibre plant carries 100G today and 200/400G FR4 later.','Only two fibres per link instead of eight for SR4/PSM4.'],alternatives:[{option:'100G-SR4',tradeoff:'Cheaper optic but 8 multimode fibres and ≤ 100 m.'},{option:'100G-PSM4',tradeoff:'Parallel single-mode, 8 fibres, 500 m.'}],install:[CLEAN,POLARITY,CAPS]},
+ 'SR4':{name:'QSFP28 100GBASE-SR4',family:'QSFP28',img:'qsfp-optic',summary:'A 100 Gb/s short-reach parallel optic: four 25G lanes on eight multimode fibres.',
+  specs:[['Standard','100GBASE-SR4 (IEEE 802.3bm)'],['Wavelength','850 nm'],['Reach','100 m OM4 / 70 m OM3'],['Connector','MPO-12 (male, pinned)'],['Power','≈ 2.5 W'],['Breakout','4 × 25GBASE-SR']],
+  why:['Lowest-cost 100G optic for short links; can break out to four 25G servers.'],alternatives:[{option:'CWDM4',tradeoff:'Duplex single-mode, longer reach.'}],install:[CLEAN,'Use female MPO cords and Type B polarity.',CAPS]},
+ 'PSM4':{name:'QSFP28 100G-PSM4',family:'QSFP28',img:'qsfp-optic',summary:'A 100 Gb/s parallel single-mode optic: 4 × 25G on eight fibres at 1310 nm.',
+  specs:[['Standard','100G PSM4 MSA'],['Wavelength','1310 nm'],['Reach','500 m'],['Connector','MPO-12 APC'],['Power','≈ 3 W']],
+  why:['Cheaper than CWDM4 (no wavelength mux) where fibre count is not a concern; supports 4 × 25G breakout.'],alternatives:[{option:'CWDM4',tradeoff:'Two fibres, longer reach.'}],install:[CLEAN,'APC MPO only.',CAPS]},
+ 'FR4-200':{name:'QSFP56 200GBASE-FR4',family:'QSFP56',img:'qsfp-optic',summary:'A 200 Gb/s module: four 50G PAM4 wavelengths on one pair of single-mode fibres.',
+  specs:[['Standard','200GBASE-FR4 (IEEE 802.3bs); OCP 200G-FR4 contributed by Meta'],['Wavelengths','CWDM 1271–1331 nm × 50G PAM4'],['Reach','2 km'],['Fibre','OS2, duplex LC'],['Power','≈ 6 W (typical, illustrative)']],
+  why:['Meta deployed 200G-FR4 at scale for its 200G fabrics (Minipack2 / Wedge 400 generation) on the same duplex single-mode plant as CWDM4.'],alternatives:[{option:'200G DAC',tradeoff:'Same rack only.'},{option:'CWDM4',tradeoff:'Fits the same cage at 100G.'}],install:[CLEAN,POLARITY,CAPS]},
+ 'FR4-400':{name:'QSFP-DD 400GBASE-FR4',family:'QSFP-DD',img:'qsfp-optic',summary:'A 400 Gb/s module: four 100G PAM4 wavelengths on one pair of single-mode fibres.',
+  specs:[['Standard','400GBASE-FR4 (IEEE 802.3cu); Meta 400G-FR4 OCP spec'],['Wavelengths','CWDM 1271–1331 nm × 100G PAM4'],['Reach','2 km'],['Fibre','OS2, duplex LC'],['Power','≈ 10–12 W']],
+  why:['Keeps the duplex single-mode plant while quadrupling capacity over 100G.'],alternatives:[{option:'400G-DR4',tradeoff:'Cheaper, parallel fibre, breakout to 4×100G; 500 m.'}],install:[CLEAN,POLARITY,'Expect a hot module: keep fans and airflow healthy.',CAPS]},
+ 'DR4-400':{name:'QSFP-DD 400GBASE-DR4',family:'QSFP-DD',img:'qsfp-optic',summary:'A 400 Gb/s parallel single-mode optic: four 100G PAM4 lanes on eight fibres.',
+  specs:[['Standard','400GBASE-DR4 (IEEE 802.3bs)'],['Wavelength','1311 nm'],['Reach','500 m'],['Connector','MPO-12 APC'],['Breakout','4 × 100G-DR (duplex LC)'],['Power','≈ 10 W']],
+  why:['400G spine/fabric links that also need to break out to four 100G ports.'],alternatives:[{option:'400G-FR4',tradeoff:'Two fibres and 2 km; no breakout.'}],install:[CLEAN,'APC MPO only; check breakout cassette polarity.',CAPS]},
+ 'DAC100':{name:'QSFP28 100G DAC plug',family:'DAC',img:'dac',summary:CABLE_INFO['qsfp28-dac'].summary,specs:CABLE_INFO['qsfp28-dac'].specs,why:CABLE_INFO['qsfp28-dac'].why,alternatives:CABLE_INFO['qsfp28-dac'].alternatives,install:CABLE_INFO['qsfp28-dac'].install},
+ 'DAC200':{name:'QSFP56 200G DAC plug',family:'DAC',img:'dac',summary:CABLE_INFO['qsfp56-dac'].summary,specs:CABLE_INFO['qsfp56-dac'].specs,why:CABLE_INFO['qsfp56-dac'].why,alternatives:CABLE_INFO['qsfp56-dac'].alternatives,install:CABLE_INFO['qsfp56-dac'].install},
+ 'DAC400':{name:'QSFP-DD 400G DAC plug',family:'DAC',img:'dac',summary:CABLE_INFO['qsfpdd-dac'].summary,specs:CABLE_INFO['qsfpdd-dac'].specs,why:CABLE_INFO['qsfpdd-dac'].why,alternatives:CABLE_INFO['qsfpdd-dac'].alternatives,install:CABLE_INFO['qsfpdd-dac'].install},
+ 'AOC100':{name:'QSFP28 100G AOC end',family:'AOC',img:'aoc',summary:CABLE_INFO['qsfp28-aoc'].summary,specs:CABLE_INFO['qsfp28-aoc'].specs,why:CABLE_INFO['qsfp28-aoc'].why,alternatives:CABLE_INFO['qsfp28-aoc'].alternatives,install:CABLE_INFO['qsfp28-aoc'].install},
+};
+
+const CONN:Record<string,{name:string;family:ConnectorFamily;img:ConnectorImg}>={
+ RJ45:{name:'RJ-45 (8P8C) copper jack',family:'RJ45',img:'rj45'},management:{name:'RJ-45 management jack',family:'RJ45',img:'rj45'},
+ 'SFP':{name:'SFP cage (1 Gb/s)',family:'SFP',img:'sfp-optic'},'SFP+':{name:'SFP+ cage (10 Gb/s)',family:'SFP',img:'sfp-optic'},SFP28:{name:'SFP28 cage (10/25 Gb/s)',family:'SFP28',img:'sfp-optic'},
+ QSFP:{name:'QSFP28 cage (legacy)',family:'QSFP28',img:'qsfp-optic'},QSFP28:{name:'QSFP28 cage (100 Gb/s)',family:'QSFP28',img:'qsfp-optic'},QSFP56:{name:'QSFP56 cage (200 Gb/s)',family:'QSFP56',img:'qsfp-optic'},'QSFP-DD':{name:'QSFP-DD cage (400 Gb/s)',family:'QSFP-DD',img:'qsfp-optic'},
+ LC:{name:'LC duplex adapter',family:'LC',img:'lc-duplex'},USB:{name:'USB port',family:'USB',img:'usb-c'},
+};
+/** Typical reach of an optic on its fibre in metres (DAC/AOC: cable reach). */
+export function opticReachM(o:OpticKind,rateG?:number):number|undefined{
+ if(o==='SR')return rateG&&rateG>10?100:400;if(o==='LR')return 10000;if(o==='DAC')return 5;if(o==='empty')return;
+ return isQsfpOptic(o)?QSFP_OPTICS[o].reachM:undefined;
+}
+
+function role(b:Board,d:Device,port:string,p?:PhysicalPort):string[]{
+ const out:string[]=[],c=p?.connector;
+ if(d.kind==='patch')return [`A patch panel is the fixed, labelled end of structured cabling: a permanent trunk runs behind it and short patch cords connect in front, so moves and changes never disturb the trunk. Here ${port} is passed straight through to ${patchPartner(port)} (a passive through-run — no electronics, no speed or VLAN of its own).`];
+ if(d.kind==='switch'){
+  if(d.modelKey&&Object.hasOwn(META_SLOTS,d.modelKey)){
+   const n=Number(port.slice(2));
+   if(d.modelKey.startsWith('wedge'))out.push(n>=5&&n<=8?'On a Meta rack switch (RSW) this is a fabric uplink: one per plane, so traffic can leave the rack over four independent fabric switches (F16 design).':'On a Meta rack switch (RSW) this is a server downlink to a multi-host server NIC in the same rack.');
+   else out.push('On a Meta fabric switch (FSW), each PIM cage terminates one rack switch or spine uplink; ports run FBOSS and are named ethPIM/port/lane.');
+  }else if(c==='RJ45')out.push(poeBudget(d)?'An access port: it connects one endpoint (PC, phone, AP) and can supply PoE power on the same cable.':'An access port for one wired endpoint.');
+  else if(c==='SFP+'||c==='SFP28'||c?.startsWith('QSFP'))out.push(port.startsWith('Cu')?'A data cage that this lab historically named Cu*: it takes optics or DAC, not Cat6.':'An uplink/aggregation cage: higher speed than the access ports, it connects to other switches, routers or servers.');
+ }
+ if(d.kind==='server'){
+  if(d.modelKey==='yosemite-v3')out.push('Yosemite V3 uses one OCP NIC 3.0 multi-host card: four Delta Lake server cards share this single port, each with its own PCIe link and MAC — fewer cables and switch ports per server.');
+  else if(c==='management')out.push('The dedicated BMC/iDRAC/iLO management NIC: out-of-band access for power, console and firmware, separate from production traffic.');
+  else out.push('A server NIC port: production traffic to the top-of-rack switch.');
+ }
+ if(d.kind==='router')out.push('A routed interface: it joins different IP networks (WAN/LAN) rather than extending one VLAN.');
+ if(d.kind==='firewall')out.push('A firewall interface: traffic crossing it is inspected against security policy (zones).');
+ if(d.kind==='ap')out.push('The AP\'s only wired port: it carries both data and PoE power from the switch.');
+ if(d.kind==='phone')out.push('The phone\'s network port; the phone powers from PoE and can pass a PC through its second port.');
+ if(d.kind==='workstation')out.push('The computer\'s Ethernet connection to its access switch.');
+ return out;
+}
+
+function farOf(b:Board,e:Endpoint){const c=cableAt(b,e);if(!c)return;const f=opposite(c,e),fd=at(b,f.device);return fd?{c,f,fd}:undefined;}
+
+/** A port (with or without a cable): what the jack/cage is, which module is seated and why, and what it connects to. */
+export function explainEndpoint(board:Board,e:Endpoint):Explain{
+ const d=at(board,e.device);
+ if(!d)return {title:'Unknown port',summary:'This device is not on the board.',connector:{name:'—',family:'RJ45',img:'rj45'},specs:[],why:[],alternatives:[],install:[],warnings:['Device not found.']};
+ if(d.kind==='power'){
+  const p=powerProfile(d),shelf=d.modelKey==='orv3-power-shelf';
+  return {title:`${d.name} · ORv3 ${shelf?'power shelf':'BBU shelf'}`,summary:shelf?'Rectifiers convert facility AC to 48 V DC and feed the rack\'s vertical busbar; every ORv3 sled blind-mates to it — no power cords.':'Lithium-ion battery modules on the 48 V busbar ride through utility outages until generators start.',
+   connector:{name:'48 V DC busbar clip',family:'power',img:'busbar'},medium:'48 V DC busbar (Open Rack V3)',
+   specs:[['Rack','Open Rack V3, 21-inch bay, 48 mm OpenU'],...(shelf?[['Capacity',`${p.psuCount} × ${p.psuW} W = ${p.psuCount*p.psuW/1000} kW (N+1: ${(p.psuCount-1)*p.psuW/1000} kW) — illustrative`] as [string,string]]:[['Role','Hold-up on AC loss (BBU)'] as [string,string]]),['Management','RS-485 / Modbus to the rack manager (not simulated)']],
+   why:['A shared DC busbar removes per-server AC power supplies, cutting conversion losses and cords (OCP Open Rack).'],alternatives:[{option:'19-inch rack with A/B PDUs',tradeoff:'Each device has its own AC PSUs and two cords.'}],install:['Seat shelves fully so the rear clip engages the busbar; never hot-plug a shelf by its handles while energised without following the vendor procedure.'],warnings:d.power?[]:['Shelf is switched off: the busbar loses this shelf\'s capacity.']};
+ }
+ const p=physicalPortForSlot(d,e.port),jack:Jack|undefined=p?undefined:panelSpec(d).jacks.find(j=>j.label===e.port);
+ const conn=p?.connector??jack?.conn,name=p?realPortName(d,e.port):jack?.label??e.port;
+ const base=CONN[conn??'']??{name:'Port',family:'RJ45' as const,img:'rj45' as const};
+ const warnings:string[]=[],why=role(board,d,e.port,p),specs:[string,string][]=[['Port',name],['Connector',base.name]];
+ if(jack&&!p){
+  const console=/console/i.test(jack.label),usb=jack.type==='usb';
+  return {title:`${d.name} · ${jack.label}`,summary:console?'The serial console: a direct CLI on the device even when the network is down.':usb?'A service USB port for images, recovery or a console adapter.':'An out-of-band management port, kept separate from production traffic.',
+   connector:console?{name:'RJ-45 serial console',family:'console',img:'rj45'}:usb?{name:'USB',family:'USB',img:'usb-c'}:{name:'RJ-45 management',family:'RJ45',img:'rj45'},
+   specs:console?[['Signal','RS-232, typically 9600 8N1 (Cisco/Arista), 115200 on many OCP/FBOSS boxes'],['Cable','Rollover RJ-45 → DB9 or USB serial adapter']]:usb?[['Use','firmware/image, recovery, USB-console']]:[['Network','dedicated OOB management VLAN/network'],['Speed','1 Gb/s']],
+   why:console?['When remote access fails (bad config, boot loop) the console is how you get back in.']:usb?['Field recovery without a network.']:['Separating management from production means you can still reach the box when the data plane is broken.'],
+   alternatives:console?[{option:'Terminal server',tradeoff:'Remote console access to many devices.'}]:[],install:console?['Use a rollover (Cisco) cable — a normal Ethernet patch cord will not work.','Set the terminal speed to match the device.']:['Connect to the OOB management switch, never to a production access port.'],warnings:[]};
+ }
+ const st=ports(d).includes(e.port)?portStat(board,d,e.port):undefined,optic=p&&!['RJ45','management','USB','LC'].includes(p.connector)&&d.kind!=='patch'?portOptic(d,e.port):undefined;
+ const rate=portMaxRate(d,e.port);specs.push(['Max rate',rateLabel(rate)]);
+ if(optic)specs.push(['Seated module',transceivers[optic].label]);
+ if(st&&poeBudget(d)&&p?.connector==='RJ45')specs.push(['PoE budget',`${poeBudget(d)} W per switch (802.3af 15.4 W · at 30 W · bt 60/90 W per port at the PSE)`]);
+ if(optic==='empty')warnings.push(`${name} has no module: seat an optic or DAC before cabling.`);
+ const far=farOf(board,e);
+ if(far){
+  const ld=linkDetail(board,far.c);
+  why.push(`Connected to ${far.fd.name} ${realPortName(far.fd,far.f.port)} with ${CABLE_TYPES[far.c.type??(far.c.media==='fiber'?'om4-lc-lc':'cat6-ethernet')].label}.`);
+  if(!ld.up)warnings.push(ld.reason);
+  if(st?.dom&&st.dom.status!=='ok')warnings.push(`Optical receive level ${st.dom.rx} dBm is ${st.dom.status==='los'?'loss of signal':st.dom.status==='low'?'below the warning threshold':'above the warning threshold'}.`);
+  if(st?.poe?.status==='delivering')specs.push(['PoE delivered',`${st.poe.watts} W (class ${st.poe.cls})`]);
+ }else why.push('No cable yet.');
+ if(!deviceOnline(d)&&d.kind!=='patch')warnings.push(`${d.name} is powered off or has no seated PSU.`);
+ const fits=conn==='RJ45'?['Cat6 for 1 Gb/s; Cat6A for 10GBASE-T or high-power PoE']:conn==='SFP+'?['SR + OM4 (≤ 300–400 m)','LR + OS2 (10 km)']:conn==='SFP28'?['SFP28 DAC in-rack','SR + OM4 (≤ 100 m @25G)','LR + OS2']:conn&&cageClass(d,e.port)?['DAC in-rack',`${CAGE_RATE[cageClass(d,e.port)!]}G FR4/CWDM4 on duplex OS2`,'SR4/DR4 on MPO-12']:conn==='LC'?['OM4 or OS2 LC jumper — match the trunk behind the panel']:[];
+ return {title:`${d.name} · ${name}`,summary:`${base.name} on ${d.name}${optic&&optic!=='empty'?` with ${transceivers[optic].short} seated`:''}.`,connector:base,medium:optic&&optic!=='empty'?OPTIC_INFO[optic].name:undefined,specs,why:why.length?why:['A data port on this device.'],alternatives:fits.map(f=>({option:f,tradeoff:'Fits this port as modelled.'})),install:conn==='RJ45'?['Use a cable rated for the speed and PoE class.',LABEL]:conn==='LC'?[CLEAN,POLARITY,CAPS]:[CLEAN,'Seat modules until they click; close the bail.',CAPS,LABEL],warnings};
+}
+
+/** The whole link end to end. */
+export function explainCable(board:Board,cableId:string):Explain{
+ const c=board.cables.find(x=>x.id===cableId);
+ if(!c)return {title:'Unknown cable',summary:'This cable is not on the board.',connector:{name:'—',family:'RJ45',img:'rj45'},specs:[],why:[],alternatives:[],install:[],warnings:['Cable not found.']};
+ const type:CableType=c.type??(c.media==='fiber'?'om4-lc-lc':'cat6-ethernet'),info=CABLE_INFO[type],x=at(board,c.a.device),y=at(board,c.b.device);
+ const ld=linkDetail(board,c),warnings:string[]=[];if(!ld.up)warnings.push(ld.reason);
+ const problem=cableCompatibilityProblem(board,c);if(problem&&problem!==ld.reason)warnings.push(problem);
+ const specs:[string,string][]=[...info.specs];
+ const st=x?portStat(board,x,c.a.port):undefined;
+ if(st){specs.unshift(['Negotiated speed',st.state==='up'?st.speedLabel:'link down']);if(st.lengthM!==undefined)specs.unshift(['Length (modelled)',`${st.lengthM} m`]);}
+ const ends=[[x,c.a],[y,c.b]] as const;
+ const optics=ends.map(([d,e])=>d&&d.kind!=='patch'&&!['RJ45','management'].includes(physicalPortForSlot(d,e.port)?.connector??'')?portOptic(d,e.port):undefined);
+ const why=[`${x?.name??'?'} ${x?realPortName(x,c.a.port):c.a.port} ↔ ${y?.name??'?'} ${y?realPortName(y,c.b.port):c.b.port}.`,...info.why];
+ const sameRack=Boolean(x?.rack&&x.rack===y?.rack);
+ if(info.family==='DAC')why.push(sameRack?'Both ends are in the same rack — exactly where a DAC is the right choice.':'The ends are in different racks: a DAC this long is unusual — fibre with optics is the normal choice.');
+ else if(info.family==='LC'||info.family==='MPO')why.push(sameRack?'Both ends are in one rack; a DAC would also work if both cages support it.':'The ends are in different racks/rows, so fibre is the right medium.');
+ const o=optics.find(v=>v&&v!=='empty');
+ if(o){const reach=opticReachM(o,st?st.speed/1000:undefined);if(reach!==undefined){specs.push(['Optic reach',`${reach} m (${transceivers[o].short})`]);if(st?.lengthM&&st.lengthM>reach)warnings.push(`Modelled length ${st.lengthM} m exceeds the ${reach} m reach of ${transceivers[o].short}.`);}}
+ if(optics[0]&&optics[1]&&optics[0]!==optics[1]&&optics[0]!=='empty'&&optics[1]!=='empty')warnings.push(`The two ends carry different modules (${transceivers[optics[0]].short} vs ${transceivers[optics[1]].short}): optics must match at both ends.`);
+ if(x?.kind==='patch'||y?.kind==='patch')why.push('One end lands on a patch panel: the panel passes light through to its paired adapter and the trunk behind it.');
+ return {title:`${info.name}`,summary:info.summary,connector:{name:info.name,family:info.family,img:info.img},medium:info.medium,specs,why,alternatives:info.alternatives,install:info.install,warnings};
+}
+
+/** The seated optic/DAC itself (undefined for RJ-45, LC panel or management ports). */
+export function explainModule(board:Board,e:Endpoint):Explain|undefined{
+ const d=at(board,e.device);if(!d||d.kind==='patch')return;
+ const p=physicalPortForSlot(d,e.port);if(!p||['RJ45','management','USB','LC','bay'].includes(p.connector))return;
+ const o=portOptic(d,e.port),info=OPTIC_INFO[o],warnings:string[]=[];
+ const cls=cageClass(d,e.port);
+ if(o==='empty')warnings.push('Empty cage: no link is possible until a module is seated.');
+ if(cls&&!isQsfpOptic(o)&&o!=='empty')warnings.push(`${transceivers[o].short} is an SFP-class setting in a ${cls} cage (legacy lab default) — real QSFP cages take QSFP modules or QSA adapters.`);
+ if(!cls&&isQsfpOptic(o))warnings.push(`${transceivers[o].short} is a QSFP module but ${realPortName(d,e.port)} is an ${p.connector} cage.`);
+ const far=farOf(board,e);
+ if(far&&far.fd.kind!=='patch'){const fo=portOptic(far.fd,far.f.port);if(fo!==o)warnings.push(`Far end ${far.fd.name} has ${transceivers[fo].short}: both ends need the same module type.`);}
+ const st=ports(d).includes(e.port)?portStat(board,d,e.port):undefined;
+ const specs:[string,string][]=[...info.specs];if(st?.dom)specs.push(['DOM now',`Tx ${st.dom.tx} dBm · Rx ${st.dom.rx} dBm · ${st.dom.temp} °C (simulated)`]);
+ return {title:`${info.name} in ${d.name} ${realPortName(d,e.port)}`,summary:info.summary,connector:{name:info.name,family:info.family,img:info.img},medium:isQsfpOptic(o)?CABLE_INFO[QSFP_OPTICS[o].cable].medium:o==='SR'?CABLE_INFO['om4-lc-lc'].medium:o==='LR'?CABLE_INFO['os2-lc-lc'].medium:undefined,specs,why:[...info.why,`It sits in ${realPortName(d,e.port)} (${p.connector}), which ${cls?`runs natively at ${CAGE_RATE[cls]} Gb/s`:`runs at up to ${rateLabel(portMaxRate(d,e.port))}`}.`],alternatives:info.alternatives,install:info.install,warnings};
+}

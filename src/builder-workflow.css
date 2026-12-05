@@ -667,3 +667,28 @@ kbd{display:inline-block;min-width:18px;padding:1px 5px;margin:0 2px;border:1px 
 .lab-stage.workflow-stage.wide-dock.tools-closed{grid-template-columns:minmax(0,1fr)}
 .map-port-chip .chip-slot,.port-tip .pt-slot{display:none}
 .inspect-log{margin:0;max-height:140px;overflow:auto;padding:6px 8px;background:#0f1c22;color:#bfe8d6;font:11px/1.4 ui-monospace,monospace;white-space:pre-wrap;border-radius:6px}
+/* v21 menu bar + context menus */
+.lab-stage.workflow-stage{grid-template-rows:auto auto minmax(0,1fr)}
+.menu-bar{grid-column:1/-1;display:flex;align-items:center;gap:1px;padding:2px 8px;background:#f4f7f8;border-bottom:1px solid #d3dde2;position:relative;z-index:30;color:#14232b}
+.menu-top{position:relative}
+.menu-top>button{min-height:26px;padding:2px 10px;font-size:12.5px;background:transparent;color:#24363f;border:1px solid transparent;border-radius:6px}
+.menu-top>button:hover,.menu-top>button[aria-expanded=true]{background:#fff;border-color:#cfd9de}
+.menu-list{position:absolute;top:100%;left:0;min-width:230px;margin:2px 0 0;padding:4px;list-style:none;background:#fff;border:1px solid #cfd9de;border-radius:9px;box-shadow:0 12px 30px rgba(15,30,38,.2);z-index:40}
+.menu-list.sub{top:-5px;left:100%;margin:0 0 0 2px;max-height:70vh;overflow:auto}
+.menu-list li{position:relative}
+.menu-list button{display:flex;align-items:center;gap:6px;width:100%;min-height:28px;padding:3px 8px;font-size:12.5px;text-align:left;background:transparent!important;color:#14232b!important;border:0!important;border-radius:6px;white-space:nowrap}
+.menu-list button:hover:not(:disabled),.menu-list li.has-sub:hover>button{background:#e8f5ef!important}
+.menu-list button:disabled{opacity:.45}
+.menu-list button.danger{color:#b02a2a!important}
+.mi-check{width:14px;color:#0b6b4c;font-weight:700}.mi-label{flex:1}.mi-arrow{color:#7b8c94}
+.menu-list kbd{font-size:10px}
+.menu-sep{height:1px;margin:4px 6px;background:#e3eaee}
+.context-menu{position:fixed;z-index:60;min-width:220px;padding:4px;background:#fff;border:1px solid #cfd9de;border-radius:10px;box-shadow:0 14px 36px rgba(15,30,38,.25);color:#14232b}
+.context-menu .menu-list{position:static;box-shadow:none;border:0;padding:0;margin:0;min-width:0}
+.context-menu .menu-list.sub{position:absolute;left:100%;top:-5px;border:1px solid #cfd9de;box-shadow:0 12px 30px rgba(15,30,38,.2);padding:4px;background:#fff}
+.cm-title{padding:4px 9px 6px;font:650 11px system-ui;color:#5b6d76;border-bottom:1px solid #eef2f4;margin-bottom:3px;max-width:320px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hover-summary,.port-tip{transition:opacity .2s}
+@media (max-width:860px){.lab-stage.workflow-stage{grid-template-rows:auto auto clamp(228px,34dvh,360px) minmax(0,1fr)}.menu-bar{overflow-x:auto}}
+.connector-art{width:100%;height:auto;background:linear-gradient(180deg,#f7fafb,#eef3f5);border:1px solid #dbe4e8;border-radius:9px}
+.art-callout circle{fill:#e0457b}.art-callout path{stroke:#e0457b;stroke-width:1;fill:none}.art-callout text{font:600 9.5px system-ui;fill:#24363f}
+.art-mod{font:700 12px ui-monospace,monospace;fill:#55636b}
