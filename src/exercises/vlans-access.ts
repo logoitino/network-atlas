@@ -5,6 +5,7 @@ const PCS:[string,string,number,string][]=[['pc1','Cu1',10,'10.0.10.11'],['pc2',
 export const exercise:Exercise={
  id:'vlans-access',title:'VLANs and access ports',level:'Core',track:'Switching',minutes:15,
  summary:'Split one access switch into a SALES and an ENGINEERING broadcast domain and put each desk port in the right VLAN.',
+ concept:'VLANs split one switch into separate broadcast domains; an access port belongs to exactly one VLAN.',
  objectives:['Create and name VLANs in the VLAN database','Configure static access ports (switchport mode access / access vlan)','Use interface range for several ports at once','Verify with show vlan brief'],
  setup:()=>board([
   dev('sw1','switch','SW1',580,180),

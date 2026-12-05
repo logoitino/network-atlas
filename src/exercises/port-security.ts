@@ -10,6 +10,7 @@ const secRow=(rt:{portSecurity?:(b:never,d:string)=>{port:string;errDisabled:boo
 export const exercise:Exercise={
  id:'port-security',title:'Port security: sticky MAC, violation and recovery',level:'Advanced',track:'Switching',minutes:20,
  summary:'Lock SW1 GigabitEthernet1/0/1 to PC1\'s MAC with sticky learning, watch a rogue laptop trigger a violation that err-disables the port, then recover it.',
+ concept:'Port security limits which devices may use a switch port and shuts the port down when an unknown device appears.',
  objectives:['Enable port security with a maximum and a violation mode','Learn MAC addresses with sticky','Recognize err-disabled and recover the port'],
  setup:()=>board([dev('sw1','switch','SW1',580,180),host('pc1','PC1',360,440,'10.0.0.11'),host('pc2','PC2',800,440,'10.0.0.12'),host('lap','LAPTOP',580,540,'10.0.0.66')],
   [wire('h1','pc1','Cu1','sw1','Cu1','cat6-ethernet'),wire('h2','pc2','Cu1','sw1','Cu2','cat6-ethernet')]),

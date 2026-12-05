@@ -275,7 +275,7 @@ ifG.add('switchport trunk encapsulation dot1q',()=>ok()).add('switchport nonegot
 const setIp=(c:Ctx,ip:string,mask:string):R=>{
  if(!isMask(mask))return ok('% Bad mask 0x'+ip2n(mask).toString(16).toUpperCase()+' for address '+ip);
  if(netOf(ip,mask)===ip&&mask2len(mask)<31&&c.s.mode!=='loop')return ok(`% ${ip} overlaps with network address`);
- if(c.s.mode==='if'&&isSw(c.d)&&!extOf(c.d).ifaces?.[c.s.port]?.routed)return ok(caretFor(c,0).replace("% Invalid input detected at '^' marker.","% Invalid input detected at '^' marker.\n(Lab hint: use \"no switchport\" first to make this a routed port.)"));
+ if(c.s.mode==='if'&&isSw(c.d)&&!extOf(c.d).ifaces?.[c.s.port]?.routed)return ok(caretFor(c,0));
  if(c.s.mode==='if-range')return ok(caretFor(c,0));
  return edit(c,n=>{
   if(c.s.mode==='svi'){n.svis??={};const s=n.svis[sviKey(c)]??={};s.ip=ip;s.mask=mask;return;}
@@ -617,3 +617,12 @@ function ospfIfDetail(c:Ctx,only?:string){const rows=c.rt?safe(()=>ospfInterface
  const want=only?(only.startsWith('Vlan')||only.startsWith('Loopback')?only:longIf(c.d,only.split('.')[0])+(only.includes('.')?'.'+only.split('.')[1]:'')):undefined;
  const sel=rows.filter(r=>!want||r.iface===want||resolveIf(c.d,r.iface)===only);if(only&&!sel.length)return `%OSPF: OSPF not enabled on ${want}`;
  return sel.map(r=>[`${r.iface} is up, line protocol is up `,`  Internet Address ${r.ipCidr}, Area ${r.area}, Attached via Network Statement`,`  Process ID ${o.pid}, Router ID ${o.routerId??'0.0.0.0'}, Network Type ${r.state==='P2P'?'POINT_TO_POINT':r.state==='LOOP'?'LOOPBACK':'BROADCAST'}, Cost: ${r.cost}`,`  Transmit Delay is 1 sec, State ${r.state}, Priority ${r.priority}`,...(r.state==='LOOP'?['  Loopback interface is treated as a stub Host']:[`  Timer intervals configured, Hello ${r.helloS}, Dead ${r.deadS}, Wait ${r.deadS}, Retransmit 5`,...(r.passive?['    No Hellos (Passive interface) ']:['    Hello due in 00:00:0'+(hash(r.iface)%9)]),`  Neighbor Count is ${r.neighbors.total}, Adjacent neighbor count is ${r.neighbors.full}`])].join('\n')).join('\n');}
+
+// ------------------------------------------------------------------ grammar introspection (coaching / explain)
+/** Parse `line` against a mode's grammar without running it. */
+export function iosParse(d:Device,mode:CliMode,line:string):ParseResult<Ctx>['kind']{CUR=d;try{return grammarFor[mode].parse(line).kind;}finally{CUR=undefined;}}
+/** Keywords and argument names accepted after `lead` in a mode ('' lead = first word). */
+export function iosNext(d:Device,mode:CliMode,lead:string):{kws:string[];args:string[];runnable:boolean}|undefined{CUR=d;try{const w=grammarFor[mode].walk(lead);if('error' in w)return;return {kws:[...w.node.kw.keys()],args:w.node.args.map(a=>a.arg.name),runnable:Boolean(w.node.run)};}finally{CUR=undefined;}}
+/** Expand abbreviations (`sh ip int br` → `show ip interface brief`) using the mode's grammar. */
+export function iosExpand(d:Device,mode:CliMode,line:string):string{CUR=d;try{return grammarFor[mode].expand(line);}finally{CUR=undefined;}}
+export const IOS_MODES:CliMode[]=['user','exec','config','if','subif','svi','loop','po','vlan','router','dhcp','line','acl'];

@@ -6,6 +6,7 @@ const nativeOf=(b:Board,s:string)=>net(b,s).ifaces?.Fo1?.nativeVlan??1;
 export const exercise:Exercise={
  id:'ts-trunk-vlans',title:'Troubleshoot: native VLAN mismatch and a wrong access VLAN',level:'Core',track:'Troubleshooting',minutes:15,
  summary:'A ticket says "Engineering on floor 2 cannot reach floor 1, and CDP keeps logging native VLAN mismatch." Find and fix every fault on SW1/SW2.',
+ concept:'When two VLANs can\'t talk across a trunk, compare both ends: allowed VLANs, native VLAN and the access VLAN of each port.',
  objectives:['Use show interfaces trunk and show vlan brief to compare both ends of a link','Recognize a native VLAN mismatch','Fix allowed-VLAN lists and access VLAN assignments'],
  setup:()=>board([
   dev('sw1','switch','SW1',340,200,{portProfiles:{Cu1:{mode:'access',vlan:10},Cu2:{mode:'access',vlan:20},Fo1:{mode:'trunk',allowed:[10,20,99]}},net:{vlans:{'10':'SALES','20':'ENGINEERING','99':'NATIVE'},ifaces:{Fo1:{nativeVlan:99}}}}),

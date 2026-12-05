@@ -5,6 +5,7 @@ import {ip2n} from '../cli/common.ts';
 export const exercise:Exercise={
  id:'dhcp-relay',title:'DHCP server and relay (ip helper-address)',level:'Core',track:'Services',minutes:20,
  summary:'R1 hands out addresses for a VLAN it is not attached to. Build the pool on R1 and relay the broadcasts from DSW1 with ip helper-address.',
+ concept:'DHCP hands out addresses automatically; a relay (ip helper-address) forwards requests to a server on another subnet.',
  objectives:['Create a DHCP pool with default-router and DNS options','Exclude statically used addresses','Relay DHCP across a routed hop with ip helper-address','Renew a lease from a Windows host'],
  setup:()=>board([
   dev('r1','router','R1',580,100,{net:{ifaces:{Cu1:{ip:'10.1.0.1',mask:'255.255.255.252'}}}}),

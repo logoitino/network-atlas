@@ -6,6 +6,7 @@ const svi=(b:Board,v:string,ip:string)=>{const s=net(b,'dsw1').svis?.[v];return 
 export const exercise:Exercise={
  id:'l3-switch-svi',title:'Layer 3 switch: SVIs and ip routing',level:'Core',track:'Routing',minutes:20,
  summary:'Turn a Catalyst 9300 into the gateway for two VLANs, add a routed uplink to the WAN router and a default route to reach the outside.',
+ concept:'A Layer 3 switch routes between VLANs itself using a virtual interface (SVI) per VLAN, and forwards everything else to a default route.',
  objectives:['Enable ip routing on a multilayer switch','Create switched virtual interfaces as VLAN gateways','Configure a routed port (no switchport) and a default route'],
  setup:()=>board([
   dev('r1','router','R1',580,100,{net:{ifaces:{Cu1:{ip:'10.10.0.1',mask:'255.255.255.252'}},loopbacks:{'0':{ip:'203.0.113.1',mask:'255.255.255.255',description:'Internet test address'}},routes:[{prefix:'10.10.0.0',mask:'255.255.0.0',nextHop:'10.10.0.2'}]}}),

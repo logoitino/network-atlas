@@ -766,3 +766,35 @@ kbd{display:inline-block;min-width:18px;padding:1px 5px;margin:0 2px;border:1px 
 @keyframes ghostFlow{to{stroke-dashoffset:-28}}@keyframes ghostPulse{50%{stroke-width:5;opacity:.6}}@keyframes arrowBob{50%{transform:translateY(-4px)}}
 .lg-actions button.on3d{background:#eef4ff!important;color:#1d4fa8!important}
 .full-canvas:has(.scene-subbar) .lab-guide,.full-canvas:has(.scene-subbar) .lab-guide-pill,.full-canvas:has(.scene-subbar) .planner,.full-canvas:has(.scene-subbar) .explain-panel{top:58px}
+/* v23 assistant: health, skills, adaptive help */
+.rail-badge{position:absolute;top:1px;right:1px;min-width:14px;height:14px;padding:0 3px;border-radius:7px;background:#d23b3b;color:#fff;font:700 9px/14px system-ui;text-align:center}
+.tool-rail button{position:relative}
+.health{display:grid;gap:8px}
+.health-head{display:flex;gap:10px;align-items:center}.health-head p{margin:2px 0 0;color:#4f626b}
+.health-ring{width:52px;height:52px;flex:0 0 52px}.hr-bg{fill:none;stroke:#e3eaee;stroke-width:5}.hr-fg{fill:none;stroke-width:5;stroke-linecap:round;transform:rotate(-90deg);transform-origin:22px 22px;transition:stroke-dasharray .5s}
+.health-ring text{font:700 12px system-ui;fill:#14232b}
+.fix-all{justify-self:start}
+.findings{list-style:none;margin:0;padding:0;display:grid;gap:5px}
+.findings li{border:1px solid #e0e8ec;border-left:4px solid #9aa8af;border-radius:8px;background:#fff}
+.findings li.sev-err{border-left-color:#d23b3b}.findings li.sev-warn{border-left-color:#e0a400}.findings li.sev-tip{border-left-color:#2f6fd6}
+.f-head{display:flex;align-items:center;gap:8px;width:100%;min-height:0;padding:7px 9px;text-align:left;background:transparent!important;border:0!important;color:#14232b!important}
+.f-sev{font:700 9.5px system-ui;letter-spacing:.04em;text-transform:uppercase;padding:1px 6px;border-radius:8px;background:#eef3f5;color:#53656e}
+.sev-err .f-sev{background:#fde8e8;color:#b02a2a}.sev-warn .f-sev{background:#fff4dc;color:#8a5a00}.sev-tip .f-sev{background:#e8f0fe;color:#1d4fa8}
+.f-title{flex:1;font-size:12.5px}.f-area{font-size:10.5px;color:#7b8c94}
+.f-body{padding:0 10px 9px;display:grid;gap:6px}.f-body p{margin:0;line-height:1.45}.f-learn{color:#264a8a}
+.f-cli{margin:0;padding:6px 8px;background:#0f1c22;color:#bfe8d6;font:11px/1.4 ui-monospace,monospace;border-radius:6px;white-space:pre-wrap}
+.skills{display:grid;gap:8px}.skills h5{margin:2px 0 0;font-size:10.5px;text-transform:uppercase;letter-spacing:.05em;color:#5b6d76}
+.sk-summary{padding:6px 9px;border-radius:8px;background:#f2f8f5}
+.sk-recs{list-style:none;margin:0;padding:0;display:grid;gap:5px}.sk-recs button{display:grid;gap:2px;width:100%;text-align:left;padding:8px 10px;min-height:0;background:#fbfcfd;color:#14232b;border:1px solid #d3dde2;border-radius:9px}.sk-recs button:hover{border-color:#17a35f}.sk-recs small{color:#4f626b}
+.sk-grid{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:1fr 1fr;gap:5px}
+.sk-grid li{display:flex;gap:7px;align-items:center;padding:6px 8px;border:1px solid #e3eaee;border-radius:8px}
+.sk-grid svg{width:22px;height:22px;flex:0 0 22px}.sk-grid svg path{fill:none;stroke:#7b8c94;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.sk-grid li.lvl-1 svg path{stroke:#2f6fd6}.sk-grid li.lvl-2 svg path{stroke:#e0a400}.sk-grid li.lvl-3 svg path{stroke:#17a35f}
+.sk-grid div{display:grid;gap:2px;min-width:0;flex:1}.sk-grid small{color:#6b7c84;font-size:10.5px}
+.sk-bar{height:5px;border-radius:5px;background:#e3eaee;overflow:hidden}.sk-bar span{display:block;height:100%;background:linear-gradient(90deg,#2f6fd6,#17a35f)}
+.sk-path{margin:0;padding-left:18px;display:grid;gap:6px}.sk-path div{display:flex;flex-wrap:wrap;gap:4px;margin-top:3px}.sk-path button{min-height:24px;padding:0 8px;font-size:11px}.sk-path button.done{background:#e9f8f0!important;color:#178a52!important;border-color:#9fd3b8!important}
+.lg-nudge{margin:0;padding:6px 8px;border-radius:6px;background:#fff8e1;color:#6d4c00;display:flex;flex-wrap:wrap;gap:6px;align-items:center}.lg-nudge button{min-height:22px;padding:0 8px;font-size:11px}
+.lg-concept{margin:0;padding:6px 9px;border-radius:8px;background:#eef4ff;color:#24406e;line-height:1.4}
+.cli-next{display:flex;flex-wrap:wrap;gap:4px;align-items:center;padding:4px 0 2px;font-size:11px;color:#5b6d76}
+.cli-next button{min-height:22px;padding:0 8px;font:600 11px ui-monospace,monospace;border-radius:11px;background:#eef4ff!important;color:#1d4fa8!important;border:1px solid #c9d6f0!important}
+.cli-explain-btn{background:#fff0f5!important;color:#a3204f!important;border-color:#f0b6ca!important}

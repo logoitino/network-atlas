@@ -9,6 +9,7 @@ const res=(b:Board)=>Object.fromEntries(simulateTraffic(b,FLOWS).flows.map(f=>[f
 export const exercise:Exercise={
  id:'acl-extended',title:'Extended ACL: block SSH, allow web',level:'Advanced',track:'Routing',minutes:20,
  summary:'Users in 192.168.1.0/24 must reach the server over HTTPS but not SSH; the admin subnet keeps SSH. Write an extended ACL and apply it close to the source.',
+ concept:'An access list filters traffic by source, destination and port; order matters and anything not permitted is denied.',
  objectives:['Write extended ACL entries (protocol, source/wildcard, destination, port)','Remember the implicit deny and order rules most-specific first','Apply with ip access-group in on the right interface'],
  setup:()=>board([
   dev('r1','router','R1',580,160,{net:{ifaces:{Cu1:{ip:'192.168.1.1',mask:LAN},Cu2:{ip:'10.0.0.1',mask:LAN},Cu3:{ip:'192.168.99.1',mask:LAN}}}}),

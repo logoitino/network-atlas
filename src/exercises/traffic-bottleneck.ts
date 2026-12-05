@@ -14,6 +14,7 @@ export function trafficProblem(b:Board,flows:Flow[],maxUtil=0.8):string{
 export const exercise:Exercise={
  id:'traffic-bottleneck',title:'Find the bottleneck',level:'Core',track:'Traffic',minutes:15,
  summary:'Four desks upload 400 Mb/s each to a file server, but ASW1 reaches the distribution switch over one 1 Gb/s copper link. Find the oversubscribed link and upgrade it.',
+ concept:'The slowest, busiest link limits everything behind it; size uplinks for the traffic they carry.',
  objectives:['Read link utilization and loss in the traffic simulator','Size an uplink against the sum of its access ports','Move an uplink from 1G copper to 10G fiber without leaving a loop'],
  setup:()=>board([
   dev('dsw1','switch','DSW1',580,120,{net:{stp:{priority:4096}}}),

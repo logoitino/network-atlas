@@ -8,6 +8,7 @@ const UPLINKS=['Fo5','Fo6','Fo7','Fo8'];
 export const exercise:Exercise={
  id:'dc-fboss-dark-optic',title:'FBOSS operations: find the dark optic',level:'Data center',track:'Data center',minutes:15,
  summary:'rsw002 alarms on reduced fabric capacity. Use fboss2 to inspect ports, transceivers and routes, label the dark uplink, and fix the optic.',
+ concept:'FBOSS operations follow a loop: inspect ports and transceivers, find the dark link, fix the optic, confirm routes are back.',
  objectives:['Read fboss2 show port / show transceiver (link state, media type, Rx power / LOS)','Correlate a dark port with its fabric plane','Fix an optic mismatch and confirm ECMP is restored'],
  setup,
  tasks:[

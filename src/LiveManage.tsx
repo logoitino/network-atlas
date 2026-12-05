@@ -2,7 +2,7 @@ import type {NetRuntime,SimEvent} from './net/types';
 import {useEffect,useRef,useState} from 'react';
 import {at,carrier,medium,ports,type Board,type Device} from './board';
 import {deviceOnline,hasDualPsu,portOptic,psuPair,transceivers,type OpticKind} from './hardware';
-import {autocompleteCli,cliName,cliPrompt,consoleStartCli,initialCli,runLiveCli,type CliSession} from './manage';
+import {autocompleteCli,cliName,cliPrompt,consoleStartCli,initialCli,runLiveCli,explainCommand,nextCommands,type CliSession} from './manage';
 import {poeBudget} from './portTelemetry';
 import {portProfile,type Hop} from './switching';
 import {deviceModelLabel,realPortName} from './references';
@@ -247,8 +247,10 @@ export function LiveManageDrawer({
     spellCheck={false}
     placeholder={`? for help · Tab completes · conf t · int ${realPortName(device,ports(device)[0]||'Cu1')} · sh ip int br · ping <ip>`}
    />
+   <button type="button" className="cli-explain-btn" title="Explain this command in plain English" onClick={()=>{const line=cmd.trim()||history[0]||'';if(line)setLog(prev=>(prev+`\n\n# ${line}\n# ${explainCommand(device,line).replace(/\n/g,'\n# ')}`).slice(-18000));}}>Explain</button>
    <button type="submit">Execute</button>
   </form>
+  {(()=>{let nx:{cmd:string;why:string}[]=[];try{nx=nextCommands(board,device.id,session);}catch{nx=[];}return nx.length>0&&<div className="cli-next" role="group" aria-label="Suggested next commands"><span>Next:</span>{nx.map(n=><button key={n.cmd} title={n.why} onClick={()=>{setCmd(n.cmd.replace(/…$/,''));inRef.current?.focus();}}>{n.cmd}</button>)}</div>;})()}
  </section>;
 }
 

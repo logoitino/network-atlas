@@ -16,6 +16,7 @@ const srv=(id:string,name:string,x:number,y:number,ip:string,gw:string)=>dev(id,
 export const exercise:Exercise={
  id:'traffic-voice',title:'Voice quality behind a saturated WAN',level:'Advanced',track:'Traffic',minutes:20,
  summary:'Calls between the branch and HQ break up whenever the nightly replication runs. Both share a 1 Gb/s WAN link between R1 and R2. Build a 10G path and move the routes onto it.',
+ concept:'Voice needs little bandwidth but very low loss and jitter, so it suffers first when a link is saturated by bulk traffic.',
  objectives:['Correlate voice loss/jitter with a congested link','Add a parallel 10G routed link','Change static routes and verify voice is clean'],
  setup:()=>board([
   dev('r1','router','R1',360,200,{net:{ifaces:{Cu1:{ip:'10.0.0.1',mask:P30},Fo2:{ip:'192.168.10.1',mask:LAN}},routes:[{prefix:'192.168.20.0',mask:LAN,nextHop:'10.0.0.2'}]}}),

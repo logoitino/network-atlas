@@ -8,6 +8,7 @@ const acc=(id:string,name:string,x:number,o:Partial<Device>={}):Device=>dev(id,'
 export const exercise:Exercise={
  id:'stp-root-portfast',title:'Spanning tree: root bridge and PortFast',level:'Core',track:'Switching',minutes:15,
  summary:'A triangle of switches loops by design. An access switch won the root election by accident — make the distribution switch root and speed up edge ports.',
+ concept:'Spanning tree blocks redundant links to stop loops; you choose which switch is the root and let host ports come up instantly.',
  objectives:['Read the root bridge and port roles in show spanning-tree','Influence the election with bridge priority','Use PortFast and BPDU Guard on host ports'],
  setup:()=>board([
   dev('dsw1','switch','DSW1',580,130,{portProfiles:{Fo1:TRUNK,Fo2:TRUNK},net:{vlans:{'10':'USERS'}}}),

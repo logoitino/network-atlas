@@ -1,0 +1,304 @@
+/* CLI coaching: one-line "% Tip:" hints after errors, plain-English command explanations, and
+   context-aware next-command suggestions. Pure functions over the board; never change config. */
+import {at,type Board,type Device} from '../board.ts';
+import {portProfile} from '../switching.ts';
+import {cliName,longIf,flavorOf,extOf,orderedPorts,linkUp,mask2len,netOf,maskToWild,cableOn,type Flavor} from './common.ts';
+import {iosParse,iosNext,iosExpand,IOS_MODES,type CliMode,type CliSession} from './ios.ts';
+
+let TIPS=true;
+/** Turn coaching tips on/off for every console (also `tips` / `no tips` at any prompt). */
+export function setCliTips(on:boolean){TIPS=on;}
+export const cliTipsOn=()=>TIPS;
+
+// ------------------------------------------------------------------ helpers
+function lev(a:string,b:string):number{const m=a.length,n=b.length;const dp=Array.from({length:m+1},(_,i)=>[i,...Array(n).fill(0)]);for(let j=1;j<=n;j++)dp[0][j]=j;
+ for(let i=1;i<=m;i++)for(let j=1;j<=n;j++){dp[i][j]=Math.min(dp[i-1][j]+1,dp[i][j-1]+1,dp[i-1][j-1]+(a[i-1]===b[j-1]?0:1));if(i>1&&j>1&&a[i-1]===b[j-2]&&a[i-2]===b[j-1])dp[i][j]=Math.min(dp[i][j],dp[i-2][j-2]+1);}return dp[m][n];}
+const firstPort=(d:Device)=>{const ps=orderedPorts(d);return ps.find(p=>cableOn({version:1,devices:[d],racks:[],cables:[]},d.id,p))??ps[0];};
+const ifExample=(d:Device)=>{const p=firstPort(d);return p?cliName(d,p):'GigabitEthernet1/0/1';};
+const MODE_ENTRY:Partial<Record<CliMode,(d:Device)=>string>>={
+ if:d=>`interface ${ifExample(d)}`,vlan:()=>'vlan 10',router:()=>'router ospf 1',dhcp:()=>'ip dhcp pool LAN',line:()=>'line vty 0 4',svi:()=>'interface vlan 10',loop:()=>'interface loopback 0',acl:()=>'ip access-list extended NAME',po:()=>'interface port-channel 1',
+};
+const MODE_NAME:Partial<Record<CliMode,string>>={if:'an interface',vlan:'a VLAN',router:'a routing-protocol',dhcp:'a DHCP-pool',line:'a line',svi:'an interface',loop:'an interface',acl:'an access-list',po:'a port-channel'};
+const EXAMPLES:[RegExp,string][]=[
+ [/^ip address$/,'`ip address` needs an address and a mask, e.g. `ip address 10.0.10.1 255.255.255.0`'],
+ [/^ip address \S+$/,'add the subnet mask after the address, e.g. `ip address 10.0.10.1 255.255.255.0`'],
+ [/^switchport access( vlan)?$/,'give the VLAN number, e.g. `switchport access vlan 20`'],
+ [/^switchport mode$/,'choose `switchport mode access` (one VLAN, end hosts) or `switchport mode trunk` (many VLANs, switch links)'],
+ [/^switchport trunk allowed( vlan)?$/,'list VLANs, e.g. `switchport trunk allowed vlan 10,20` (or `add 30`)'],
+ [/^ip route( \S+){0,2}$/,'a static route needs prefix, mask and next hop, e.g. `ip route 0.0.0.0 0.0.0.0 10.0.0.1`'],
+ [/^router( ospf)?$/,'give a process number, e.g. `router ospf 1`'],
+ [/^network( \S+){0,2}( area)?$/,'OSPF networks use a wildcard and an area, e.g. `network 10.0.0.0 0.0.0.255 area 0`; DHCP pools use `network 10.0.10.0 255.255.255.0`'],
+ [/^hostname$/,'give a name, e.g. `hostname CORE-SW1`'],
+ [/^vlan$/,'give a VLAN ID, e.g. `vlan 20`'],
+ [/^interface( range| vlan)?$/,'name the interface, e.g. `interface GigabitEthernet1/0/1`, `interface range g1/0/1 - 4` or `interface vlan 10`'],
+ [/^ping$/,'give an IP address or hostname, e.g. `ping 10.0.10.1`'],
+ [/^channel-group( \d+)?( mode)?$/,'e.g. `channel-group 1 mode active` (LACP)'],
+ [/^spanning-tree vlan( \S+)?( priority)?$/,'e.g. `spanning-tree vlan 10 priority 4096` or `spanning-tree vlan 10 root primary`'],
+ [/^ip dhcp( pool| excluded-address)?$/,'e.g. `ip dhcp excluded-address 10.0.10.1 10.0.10.10` then `ip dhcp pool LAN`'],
+ [/^(default-router|dns-server)$/,'give an IP address, e.g. `default-router 10.0.10.1`'],
+ [/^encapsulation( dot1q)?$/,'e.g. `encapsulation dot1Q 10` (the VLAN this subinterface carries)'],
+ [/^show( ip)?$/,'try `show ip interface brief`, `show running-config` or `show ?` for the list'],
+ [/^copy( running-config)?$/,'save with `copy running-config startup-config` (or `write memory`)'],
+ [/^access-list( \d+)?$/,'e.g. `access-list 10 permit 10.0.10.0 0.0.0.255`'],
+ [/^ip access-group( \S+)?$/,'e.g. `ip access-group 10 in` (apply on the interface)'],
+];
+const NX_EQUIV:[RegExp,string][]=[[/^show interfaces? status$/,'show interface brief'],[/^show ip int(erface)? br(ief)?$/,'show ip interface brief vrf all'],[/^show etherchannel summary$/,'show port-channel summary'],[/^write( memory)?$/,'copy running-config startup-config']];
+const JUNOS_EQUIV:[RegExp,string][]=[[/^sh(ow)? ip int(erface)?( br(ief)?)?$/,'show interfaces terse'],[/^sh(ow)? ip route/,'show route'],[/^sh(ow)? run(ning-config)?$/,'show configuration'],[/^conf(igure)?( t(erminal)?)$/,'configure'],[/^sh(ow)? mac( address-table)?/,'show ethernet-switching table'],[/^sh(ow)? vlan( brief)?$/,'show vlans'],[/^sh(ow)? (cdp|lldp) nei/,'show lldp neighbors'],[/^(write( mem(ory)?)?|copy run(ning-config)? start(up-config)?)$/,'commit (from configuration mode)'],[/^sh(ow)? ip ospf nei/,'show ospf neighbor'],[/^int(erface)? (\S+)/,'set interfaces <name> unit 0 family inet address A.B.C.D/len'],[/^(no )?shut(down)?$/,'set|delete interfaces <name> disable'],[/^hostname (\S+)/,'set system host-name <name>'],[/^vlan (\d+)/,'set vlans NAME vlan-id <id>'],[/^ip route /,'set routing-options static route P/len next-hop A.B.C.D'],[/^enable$/,'nothing — Junos logs you in with full rights; type `configure` to edit'],[/^sh(ow)? spanning-tree/,'show spanning-tree bridge']];
+const FBOSS_EQUIV:[RegExp,string][]=[[/^sh(ow)? (ip )?int/,'fboss2 show interface'],[/^sh(ow)? int(erfaces)? status/,'fboss2 show port'],[/^sh(ow)? (ip )?route/,'fboss2 show route'],[/^sh(ow)? (ip )?arp/,'fboss2 show arp'],[/^sh(ow)? (lldp|cdp)/,'fboss2 show lldp'],[/^sh(ow)? (ver|inv)/,'fboss2 show product'],[/^sh(ow)? (int\S* )?trans/,'fboss2 show transceiver'],[/^sh(ow)? (ip )?bgp/,'fboss2 show bgp summary'],[/^(conf(igure)?( t)?|enable)$/,'fboss2 config … (or fboss2 set port <name> state enable|disable)'],[/^(no )?shut/,'fboss2 set port <name> state disable|enable']];
+
+const isError=(out:string)=>/% (Invalid|Incomplete|Ambiguous|Unknown command|Unrecognized)|syntax error|unknown command\.|command not found|subcommand not found|is not recognized as an internal/.test(out);
+
+/** One "% Tip:" line for an error, or '' when no tip adds value. */
+export function coachTip(d:Device,s:CliSession,line:string,output:string):string{
+ if(!TIPS||!isError(output))return '';
+ const raw=line.trim();if(!raw)return '';
+ const f=flavorOf(d);
+ if(f==='junos'){for(const [re,eq] of JUNOS_EQUIV)if(re.test(raw))return `% Tip: on Junos use \`${eq}\`.`;return '% Tip: Junos commands: `show interfaces terse`, `show route`, `configure` → `set …` → `commit`. Type `?` for the list.';}
+ if(f==='fboss'){for(const [re,eq] of FBOSS_EQUIV)if(re.test(raw))return `% Tip: FBOSS is a Linux shell — use \`${eq}\`.`;return /^fboss2/.test(raw)?'% Tip: try `fboss2 show port`, `fboss2 show interface`, `fboss2 show lldp`, `fboss2 show route`.':'';}
+ if(f==='host')return '';
+ if(f==='nxos'){for(const [re,eq] of NX_EQUIV)if(re.test(raw))return `% Tip: on NX-OS use \`${eq}\`.`;
+  if(/^router ospf/.test(raw))return '% Tip: NX-OS needs `feature ospf` before `router ospf`.';
+  if(/^int(erface)? vlan/.test(raw))return '% Tip: NX-OS needs `feature interface-vlan` before SVIs.';
+  if(/channel-group .* (active|passive)/.test(raw))return '% Tip: NX-OS needs `feature lacp` for LACP modes (or use `mode on`).';}
+ const mode=s.mode;
+ // 1) the command exists in another mode
+ if(/% (Invalid|Incomplete|Unknown command)/.test(output)){
+  const okIn=(m:CliMode)=>{const k=iosParse(d,m,raw);return k==='ok';};
+  if(mode==='user'&&okIn('exec'))return '% Tip: you\'re in user EXEC (`>`) — type `enable` first.';
+  if((mode==='user'||mode==='exec')&&okIn('config'))return `% Tip: \`${raw.split(/\s+/)[0]}\` is a configuration command — type \`configure terminal\` first.`;
+  if(mode!=='user'&&mode!=='exec'&&okIn('exec'))return `% Tip: that is an EXEC command — prefix it with \`do\` (\`do ${raw}\`) or type \`end\` first.`;
+  for(const m of ['if','vlan','router','dhcp','line','acl'] as CliMode[]){if(m===mode||(m==='if'&&['if','if-range','subif','svi','loop','po'].includes(mode)))continue;
+   if(okIn(m)){const kw=raw.split(/\s+/)[0];return `% Tip: \`${kw}\` is ${MODE_NAME[m]} command — enter \`${MODE_ENTRY[m]!(d)}\` first.`;}}
+  if(['if','if-range'].includes(mode)&&d.kind!=='switch'&&/^(sw|switchport)/.test(raw))return '% Tip: routers have no switchports — give the interface an `ip address`, or use a subinterface (`interface g0/0/0.10` + `encapsulation dot1Q 10`).';
+  if(mode==='if'&&d.kind==='switch'&&/^ip addr/.test(raw)&&!extOf(d).ifaces?.[s.port]?.routed)return '% Tip: a switchport has no IP — use `no switchport` first, or put the address on an SVI (`interface vlan 10`).';
+ }
+ // 2) missing argument
+ if(/% Incomplete/.test(output)){const exp=expandIn(d,mode,raw);for(const [re,tip] of EXAMPLES)if(re.test(exp))return `% Tip: ${tip}.`;
+  const nx=iosNext(d,mode,raw);if(nx){const opts=[...nx.kws.slice(0,5),...nx.args.slice(0,2)];if(opts.length)return `% Tip: \`${exp}\` needs more — next can be ${opts.map(o=>`\`${o}\``).join(', ')} (type \`${raw} ?\`).`;}}
+ // 3) ambiguous
+ if(/% Ambiguous/.test(output)){const lead=raw.replace(/\S+$/,''),word=raw.match(/\S+$/)![0].toLowerCase();const nx=iosNext(d,mode,lead);const c=(nx?.kws??[]).filter(k=>k.startsWith(word));if(c.length)return `% Tip: \`${word}\` matches ${c.slice(0,6).map(x=>`\`${x}\``).join(', ')} — type a few more letters.`;}
+ // 4) typo at the caret / unknown first word
+ const words=raw.split(/\s+/);let lead='',i=0;
+ for(;i<words.length;i++){const nx=iosNext(d,mode,lead);if(!nx)break;const w=words[i].toLowerCase();const hit=nx.kws.filter(k=>k.startsWith(w));const argOk=nx.args.length>0&&iosNext(d,mode,lead+words[i]+' ')!==undefined;
+  if(hit.length===1||argOk||nx.kws.includes(w)){lead+=words[i]+' ';continue;}
+  const best=nx.kws.map(k=>({k,dist:Math.min(...[w.length-1,w.length,w.length+1].filter(l=>l>0).map(l=>lev(w,k.slice(0,l))))})).sort((a,b)=>a.dist-b.dist)[0];
+  if(best&&w.length>=2&&best.dist<=(w.length<=4?1:2)){const fixed=[...lead.trim().split(/\s+/).filter(Boolean),best.k,...words.slice(i+1)].join(' ');const full=expandIn(d,mode,fixed);return `% Tip: did you mean \`${full}\`?`;}
+  break;}
+ if(/% Unknown command/.test(output)&&words.length===1)return '% Tip: IOS treats an unknown single word as a host to telnet to — check the spelling or type `?` for the command list.';
+ return '';
+}
+function expandIn(d:Device,mode:CliMode,line:string):string{try{const e=iosExpand(d,mode,line);return e||line;}catch{return line;}}
+
+// ------------------------------------------------------------------ explainCommand
+type Ex=[RegExp,(m:RegExpMatchArray,d:Device)=>string];
+const IOS_EX:Ex[]=[
+ [/^enable$/,()=>'Moves from user EXEC (`>`) to privileged EXEC (`#`), where you can view the full configuration and enter configuration mode. Nothing on the network changes.'],
+ [/^disable$/,()=>'Drops back from privileged EXEC (`#`) to user EXEC (`>`). Nothing on the network changes.'],
+ [/^configure terminal$/,()=>'Enters global configuration mode. Commands typed from now on change the running configuration immediately — the live network reacts as you type.'],
+ [/^(end|exit)$/,m=>m[1]==='end'?'Leaves configuration mode and returns to privileged EXEC (like Ctrl-Z). Changes already made stay in effect.':'Leaves the current mode one level up (interface → global config → EXEC).'],
+ [/^hostname (\S+)/,m=>`Renames the device to ${m[1]}. The prompt changes immediately and neighbours learn the new name through CDP/LLDP.`],
+ [/^enable secret/,()=>'Sets the (hashed) password required by `enable`. Protects privileged EXEC; traffic is not affected.'],
+ [/^banner motd/,()=>'Sets the message shown to anyone who connects to the console or VTY lines.'],
+ [/^vlan (\S+)$/,m=>`Creates VLAN ${m[1]} in the switch's VLAN database and enters VLAN configuration mode. Ports join it with \`switchport access vlan ${m[1].split(',')[0]}\`; trunks must allow it to carry it between switches.`],
+ [/^name (\S+)$/,m=>`Gives the current VLAN the name ${m[1]} (shown in \`show vlan brief\`). Forwarding is unchanged.`],
+ [/^no vlan (\S+)/,m=>`Deletes VLAN ${m[1]}. Access ports still assigned to it become inactive and stop forwarding until moved to an existing VLAN.`],
+ [/^interface range (.+)/,m=>`Selects several interfaces (${m[1]}) at once; every command that follows is applied to each of them.`],
+ [/^interface vlan (\d+)/,m=>`Creates/edits the switched virtual interface (SVI) for VLAN ${m[1]} — the layer-3 gateway for hosts in that VLAN once it has an IP address and \`ip routing\` is on.`],
+ [/^interface (loopback|Loopback)\s*(\d+)/,m=>`Creates logical interface Loopback${m[2]}: always up, ideal for router IDs and management addresses.`],
+ [/^interface (port-channel|Port-channel)\s*(\d+)/,m=>`Edits Port-channel${m[2]}, the logical bundle of physical links; settings here apply to every member port.`],
+ [/^interface (\S+)\.(\d+)$/,m=>`Creates subinterface ${m[1]}.${m[2]} for router-on-a-stick: pair it with \`encapsulation dot1Q ${m[2]}\` and an IP address to route that VLAN.`],
+ [/^interface (\S+)$/,m=>`Enters configuration mode for interface ${m[1]}; the following commands (switchport, ip address, shutdown…) change only that port.`],
+ [/^description (.+)/,m=>`Labels the interface "${m[1]}". Documentation only — shown in show commands.`],
+ [/^shutdown$/,()=>'Administratively disables the interface: the link goes down, the peer loses carrier and every path through this port stops.'],
+ [/^no shutdown$/,()=>'Enables the interface. If cabled to a powered, enabled peer the link comes up and traffic can flow.'],
+ [/^switchport mode access$/,()=>'Makes the port an access port: it carries one VLAN, untagged — the usual setting for PCs, phones and servers.'],
+ [/^switchport access vlan (\d+)/,m=>`Puts the access port in VLAN ${m[1]}. The attached host can now only talk directly to devices in VLAN ${m[1]}; reaching other VLANs needs a router or SVI.`],
+ [/^switchport mode trunk$/,()=>'Makes the port an 802.1Q trunk that carries many VLANs tagged — used between switches and to routers or APs.'],
+ [/^switchport trunk allowed vlan (add |remove )?(\S+)/,m=>`${m[1]?.trim()==='add'?'Adds':m[1]?.trim()==='remove'?'Removes':'Limits the trunk to'} VLAN(s) ${m[2]}${m[1]?' on the trunk\'s allowed list':''}. VLANs not allowed are dropped on this link.`],
+ [/^switchport trunk native vlan (\d+)/,m=>`Frames in VLAN ${m[1]} cross this trunk untagged. Both ends must agree or traffic leaks between VLANs.`],
+ [/^no switchport$/,()=>'Turns the switch port into a routed (layer-3) port so it can take an IP address. It stops switching VLAN traffic.'],
+ [/^ip address (\S+) (\S+)/,m=>`Assigns ${m[1]}/${mask2len(m[2])} to the interface. The device now owns that address, answers ARP for it and adds a connected route to ${netOf(m[1],m[2])}/${mask2len(m[2])}.`],
+ [/^ip helper-address (\S+)/,m=>`Relays DHCP broadcasts heard on this interface to the server ${m[1]}, so hosts here can get addresses from a server in another subnet.`],
+ [/^ip routing$/,()=>'Turns on IPv4 routing on a multilayer switch so SVIs and routed ports forward between subnets.'],
+ [/^ip route (\S+) (\S+) (\S+)/,m=>`Adds a static route: traffic for ${m[1]}/${mask2len(m[2])} is sent to next hop ${m[3]}.${m[1]==='0.0.0.0'?' This is the default route (gateway of last resort).':''}`],
+ [/^router ospf (\d+)/,m=>`Starts OSPF process ${m[1]} and enters router configuration. Add \`network\` statements to choose which interfaces run OSPF.`],
+ [/^network (\S+) (\S+) area (\S+)/,m=>`Enables OSPF in area ${m[3]} on every interface whose address falls in ${m[1]} (wildcard ${m[2]}); the router forms adjacencies and advertises those subnets.`],
+ [/^router-id (\S+)/,m=>`Sets the OSPF router ID to ${m[1]} — the name this router uses in the link-state database.`],
+ [/^passive-interface (\S+)/,m=>`Advertises ${m[1]}'s subnet in OSPF but stops sending hellos there, so no neighbours form on it.`],
+ [/^ip dhcp pool (\S+)/,m=>`Creates DHCP pool ${m[1]} on this device; add \`network\`, \`default-router\` and \`dns-server\` to start handing out leases.`],
+ [/^network (\S+) (\S+)$/,m=>`Sets the DHCP pool's subnet to ${m[1]}/${mask2len(m[2])}; clients get addresses from this range.`],
+ [/^default-router (\S+)/,m=>`DHCP clients receive ${m[1]} as their default gateway.`],
+ [/^dns-server (\S+)/,m=>`DHCP clients receive ${m[1]} as their DNS server.`],
+ [/^ip dhcp excluded-address (\S+)( \S+)?/,m=>`Keeps ${m[1]}${m[2]?` – ${m[2].trim()}`:''} out of every DHCP pool (reserve them for gateways and servers).`],
+ [/^spanning-tree mode (\S+)/,m=>`Runs ${m[1]==='rapid-pvst'?'Rapid PVST+ (802.1w, converges in about a second)':'PVST+ (classic 802.1D)'} for every VLAN.`],
+ [/^spanning-tree vlan (\S+) priority (\d+)/,m=>`Sets this switch's bridge priority for VLAN ${m[1]} to ${m[2]}; the lowest priority becomes root bridge and decides which links forward or block.`],
+ [/^spanning-tree vlan (\S+) root (primary|secondary)/,m=>`Makes this switch the ${m[2]} root for VLAN ${m[1]} (priority ${m[2]==='primary'?24576:28672}).`],
+ [/^spanning-tree portfast$/,()=>'Lets an edge port skip listening/learning and forward immediately — only for ports to single hosts.'],
+ [/^spanning-tree bpduguard enable$/,()=>'Err-disables the port if a BPDU arrives — protects against someone plugging a switch into an edge port.'],
+ [/^channel-group (\d+) mode (\S+)/,m=>`Adds the port to EtherChannel ${m[1]} (${m[2]==='active'||m[2]==='passive'?'LACP':m[2]==='on'?'static, no negotiation':'PAgP'}). Bundled links act as one logical link with combined bandwidth.`],
+ [/^encapsulation dot1q (\d+)/i,m=>`This subinterface sends and receives frames tagged with VLAN ${m[1]}, routing that VLAN on a trunk link.`],
+ [/^switchport port-security$/,()=>'Enables port security: only allowed MAC addresses may send on this access port; others trigger the violation action.'],
+ [/^switchport port-security maximum (\d+)/,m=>`Allows at most ${m[1]} MAC address(es) on the port.`],
+ [/^switchport port-security mac-address sticky/,()=>'Learns the MAC addresses seen on the port and writes them into the running configuration.'],
+ [/^switchport port-security violation (\S+)/,m=>`On a violation the port will ${m[1]==='shutdown'?'go err-disabled (needs shutdown/no shutdown to recover)':m[1]==='restrict'?'drop the offending frames and log/count them':'silently drop the offending frames'}.`],
+ [/^access-list (\d+) (permit|deny) (.+)/,m=>`Adds a line to ACL ${m[1]}: ${m[2]} traffic matching "${m[3]}". Nothing is filtered until the ACL is applied with \`ip access-group\`.`],
+ [/^ip access-group (\S+) (in|out)/,m=>`Filters packets ${m[2]==='in'?'entering':'leaving'} this interface with ACL ${m[1]}; anything not permitted is dropped (implicit deny).`],
+ [/^ip nat (inside|outside)$/,m=>`Marks the interface as the NAT ${m[1]} side.`],
+ [/^ip nat inside source list (\S+) interface (\S+) overload/,m=>`Enables PAT: hosts matching ACL ${m[1]} share the address of ${m[2]} when leaving through it.`],
+ [/^ip nat inside source static (\S+) (\S+)/,m=>`Permanently maps inside host ${m[1]} to public address ${m[2]} (one-to-one NAT).`],
+ [/^(copy running-config startup-config|write memory|write)$/,()=>'Saves the running configuration to NVRAM so it survives a reload.'],
+ [/^reload$/,()=>'Restarts the device. Unsaved changes would be lost on real hardware; links drop while it boots.'],
+ [/^ping (\S+)/,m=>`Sends ICMP echo requests to ${m[1]}. "!" = reply, "." = timeout, "U" = unreachable — tests end-to-end layer-3 reachability.`],
+ [/^traceroute (\S+)/,m=>`Lists each router hop on the path to ${m[1]} by sending probes with increasing TTL.`],
+ [/^show running-config/,()=>'Displays the active configuration the device is using right now.'],
+ [/^show startup-config/,()=>'Displays the saved configuration loaded at the next boot.'],
+ [/^show ip interface brief/,()=>'One line per interface: IP address, admin status and line protocol — the fastest health check.'],
+ [/^show ip route/,()=>'Shows the routing table: connected, static and OSPF routes and the gateway of last resort.'],
+ [/^show (ip )?arp/,()=>'Shows IP-to-MAC mappings this device has learned with ARP.'],
+ [/^show mac address-table/,()=>'Shows which MAC addresses the switch has learned on which port and VLAN.'],
+ [/^show vlan/,()=>'Lists VLANs, their names and the access ports in each.'],
+ [/^show interfaces trunk/,()=>'Lists trunk ports, native VLAN and the VLANs allowed, active and forwarding on each.'],
+ [/^show interfaces status/,()=>'One line per port: connected/notconnect/disabled, VLAN, duplex, speed and media type.'],
+ [/^show interfaces (\S+) transceiver/,m=>`Shows optical diagnostics (temperature, voltage, TX/RX power) for the module in ${m[1]}.`],
+ [/^show interfaces? (\S+)/,m=>`Detailed status and counters for ${m[1]}: line state, speed, errors and traffic rates.`],
+ [/^show spanning-tree/,()=>'Shows the root bridge and each port\'s STP role and state (forwarding, blocking).'],
+ [/^show ip ospf neighbor/,()=>'Lists OSPF neighbours and adjacency state; FULL means routes are being exchanged.'],
+ [/^show ip ospf/,()=>'Shows OSPF process, interface or database details.'],
+ [/^show ip dhcp binding/,()=>'Lists addresses this DHCP server has leased and to which clients.'],
+ [/^show (cdp|lldp) neighbors/,m=>`Lists directly connected devices discovered via ${m[1].toUpperCase()}: name, local and remote port.`],
+ [/^show etherchannel summary|^show port-channel summary/,()=>'Lists port-channels and member flags (P = bundled, I = stand-alone, D = down).'],
+ [/^show access-lists/,()=>'Lists ACL entries with their match counters.'],
+ [/^show ip nat translations/,()=>'Lists active NAT/PAT translations.'],
+ [/^show port-security/,()=>'Shows port-security limits, learned addresses and violations.'],
+ [/^show version/,()=>'Shows software version, uptime, model and serial number.'],
+ [/^show (environment|inventory|power inline|clock|history|logging)/,m=>`Displays ${m[1]} information. Read-only.`],
+ [/^show /,()=>'Read-only status command; it does not change the network.'],
+ [/^feature (\S+)/,m=>`Enables the NX-OS ${m[1]} feature so its commands become available.`],
+ [/^no (.+)/,m=>`Removes or reverts \`${m[1]}\` — the opposite of the command without \`no\`.`],
+];
+const JUNOS_EX:Ex[]=[
+ [/^configure$/,()=>'Enters Junos configuration mode. Changes go to a candidate configuration and do nothing until `commit`.'],
+ [/^set interfaces (\S+) unit (\d+) family inet address (\S+)/,m=>`Stages IP ${m[3]} on ${m[1]}.${m[2]} in the candidate configuration (applied on commit).`],
+ [/^set interfaces (\S+) unit 0 family ethernet-switching interface-mode (\S+)/,m=>`Stages ${m[1]} as a layer-2 ${m[2]} port.`],
+ [/^set interfaces (\S+) unit 0 family ethernet-switching vlan members (\S+)/,m=>`Stages ${m[1]} as a member of VLAN ${m[2]}.`],
+ [/^set interfaces (\S+) disable/,m=>`Stages an administrative shutdown of ${m[1]}.`],
+ [/^set vlans (\S+) vlan-id (\d+)/,m=>`Stages VLAN ${m[2]} named ${m[1]}.`],
+ [/^set routing-options static route (\S+) next-hop (\S+)/,m=>`Stages a static route to ${m[1]} via ${m[2]}.`],
+ [/^set protocols ospf area (\S+) interface (\S+)/,m=>`Stages OSPF area ${m[1]} on ${m[2]}.`],
+ [/^set system host-name (\S+)/,m=>`Stages the hostname ${m[1]}.`],
+ [/^delete (.+)/,m=>`Removes \`${m[1]}\` from the candidate configuration.`],
+ [/^commit check$/,()=>'Validates the candidate configuration without applying it.'],
+ [/^commit/,()=>'Validates and activates the candidate configuration — the network changes now. Junos keeps the previous versions for rollback.'],
+ [/^rollback (\d)?/,m=>`Loads ${m[1]&&m[1]!=='0'?`the configuration from ${m[1]} commit(s) ago`:'the active configuration'} into the candidate (discarding uncommitted edits); commit to apply.`],
+ [/^show \| compare/,()=>'Shows the differences between the candidate and the active configuration.'],
+ [/^show interfaces terse/,()=>'One line per interface/unit with admin/link state and addresses.'],
+ [/^show route/,()=>'Shows the inet.0 routing table.'],
+ [/^show ethernet-switching table/,()=>'Shows learned MAC addresses per VLAN and interface.'],
+ [/^show configuration/,()=>'Shows the active configuration.'],
+ [/^show /,()=>'Read-only status command.'],
+ [/^ping (\S+)/,m=>`Sends ICMP echo requests to ${m[1]}.`],
+];
+const FBOSS_EX:Ex[]=[
+ [/^fboss2 show port/,()=>'Lists every front-panel port with admin/link state, transceiver presence, speed and the FBOSS port profile.'],
+ [/^fboss2 show interface counters/,()=>'Shows byte/packet counters and current rates per interface.'],
+ [/^fboss2 show interface/,()=>'Lists L3 interfaces with their VLAN, MTU and IP addresses.'],
+ [/^fboss2 show lldp/,()=>'Lists LLDP neighbours per port — used to verify cabling against the expected topology.'],
+ [/^fboss2 show route/,()=>'Shows the FIB, including ECMP next hops and egress ports.'],
+ [/^fboss2 show arp/,()=>'Shows the switch\'s IPv4 neighbour table.'],
+ [/^fboss2 show transceiver/,()=>'Shows optic presence, media type and DOM readings per port.'],
+ [/^fboss2 show bgp/,()=>'Shows BGP peers, session state and prefix counts.'],
+ [/^fboss2 show product/,()=>'Shows the switch model, serial and MAC information.'],
+ [/^fboss2 set port (\S+) state (enable|disable)/,m=>`${m[2]==='disable'?'Disables':'Enables'} port ${m[1]} — the link ${m[2]==='disable'?'drops':'comes up if cabled'}.`],
+ [/^fboss2 config interface (\S+) (address|ipv4) (\S+)/,m=>`Assigns ${m[3]} to ${m[1]} in the agent configuration (lab shortcut for editing agent.conf).`],
+ [/^fboss2 config route (\S+) nexthop (\S+)/,m=>`Adds a static route to ${m[1]} via ${m[2]}.`],
+ [/^ip (a|addr|route|neigh)/,()=>'Linux view of the switch\'s kernel interfaces, routes or neighbours.'],
+];
+const HOST_EX:Ex[]=[
+ [/^ipconfig \/all/i,()=>'Shows full adapter details: MAC, DHCP server, lease times, DNS.'],
+ [/^ipconfig \/release/i,()=>'Gives the DHCP address back; the PC has no IPv4 address until it renews.'],
+ [/^ipconfig \/renew/i,()=>'Runs DHCP (Discover/Offer/Request/Ack) to get an address, mask, gateway and DNS.'],
+ [/^ipconfig/i,()=>'Shows the PC\'s IPv4 address, mask and default gateway.'],
+ [/^ping/i,()=>'Sends ICMP echo requests to test reachability; replies show round-trip time and TTL.'],
+ [/^tracert|^traceroute/i,()=>'Lists each router hop on the way to the destination.'],
+ [/^arp -a/i,()=>'Shows the PC\'s ARP cache: neighbours\' IP-to-MAC mappings.'],
+ [/^nslookup/i,()=>'Asks the DNS server to resolve a name.'],
+ [/^netsh interface ip set address .* static/i,()=>'Sets a static IP address, mask and gateway on the adapter (DHCP off).'],
+ [/^netsh interface ip set address .* dhcp/i,()=>'Switches the adapter back to DHCP.'],
+ [/^ip a(ddr)?( show)?$/i,()=>'Lists the server\'s interfaces with MAC and IP addresses.'],
+ [/^ip addr add/i,()=>'Adds a static IP address to an interface.'],
+ [/^ip route add default/i,()=>'Sets the default gateway.'],
+ [/^ip route/i,()=>'Shows the kernel routing table.'],
+ [/^ip neigh/i,()=>'Shows the ARP/neighbour table.'],
+ [/^dhclient/i,()=>'Requests a DHCP lease on the interface.'],
+ [/^ethtool/i,()=>'Shows NIC speed, duplex and link state.'],
+ [/^lldpctl/i,()=>'Shows the switch port this server is cabled to (LLDP).'],
+];
+/** One-paragraph plain-English explanation of what `line` does on this device and its effect on the network. */
+export function explainCommand(d:Device,line:string):string{
+ const raw=line.trim().replace(/\s+/g,' ');if(!raw)return 'Type a command to see what it does.';
+ const f=flavorOf(d);
+ const tryEx=(list:Ex[],text:string)=>{for(const [re,fn] of list){const m=text.match(re);if(m)return fn(m,d);}return '';};
+ if(f==='junos')return tryEx(JUNOS_EX,raw)||`\`${raw}\` is not a command this Junos lab understands — try \`?\`.`;
+ if(f==='fboss')return tryEx(FBOSS_EX,raw)||`\`${raw}\` is not a command this FBOSS lab understands — try \`fboss2 --help\`.`;
+ if(f==='host'||d.kind==='workstation'||d.kind==='server')return tryEx(HOST_EX,raw)||tryEx(IOS_EX,raw)||`\`${raw}\` is not a recognised command on this host.`;
+ let exp=raw.replace(/^do /,'');
+ for(const m of IOS_MODES){try{if(iosParse(d,m,exp)==='ok'){exp=iosExpand(d,m,exp);break;}}catch{/* ignore */}}
+ const text=tryEx(IOS_EX,exp);
+ if(text)return (raw.startsWith('do ')?'Runs this EXEC command from configuration mode. ':'')+text;
+ return `\`${raw}\` is not a command this ${({ios:'Cisco IOS',nxos:'NX-OS',eos:'Arista EOS',aruba:'AOS-CX'} as Record<string,string>)[f]??'device'} lab understands — type \`?\` for the list.`;
+}
+
+// ------------------------------------------------------------------ nextCommands
+export type NextCmd={cmd:string;why:string};
+/** 3–5 context-aware commands to try next for this console session. */
+export function nextCommands(board:Board,deviceId:string,session:CliSession):NextCmd[]{
+ const d=at(board,deviceId);if(!d)return [];const f:Flavor=flavorOf(d);const n=extOf(d);const last=(session.history??[]).at(-1)??'';
+ const out:NextCmd[]=[];const add=(cmd:string,why:string)=>{if(out.length<5&&!out.some(x=>x.cmd===cmd))out.push({cmd,why});};
+ const ports=orderedPorts(d);const up=ports.filter(p=>linkUp(board,d,p)),down=ports.filter(p=>cableOn(board,d.id,p)&&!linkUp(board,d,p));
+ if(f==='junos'){if(session.mode==='config'){const dirty=(session.candidate??[]).length>0;add('show | compare','review what will change');if(dirty)add('commit check','validate before applying');add('commit','apply the candidate configuration');add(`set interfaces ${up[0]?cliName(d,up[0]):'xe-0/0/0'} unit 0 family inet address 10.0.0.1/24`,'give an interface an address');add('exit','leave configuration mode');}
+  else{add('show interfaces terse','check link state and addresses');add('show lldp neighbors','confirm cabling');add('show route','check routes');add('configure','start editing');}return out;}
+ if(f==='fboss'){add('fboss2 show port','port and transceiver status');add('fboss2 show lldp','verify neighbours');add('fboss2 show route','check ECMP routes');if(n.bgp)add('fboss2 show bgp summary','BGP sessions');add('fboss2 show transceiver','optic DOM levels');return out;}
+ if(f==='host')return out;
+ const mode=session.mode,sw=d.kind==='switch';
+ const hostPort=ports.find(p=>{const c=cableOn(board,d.id,p);if(!c)return false;const o=c.a.device===d.id?c.b:c.a;const od=at(board,o.device);return od&&['workstation','server','phone','ap'].includes(od.kind);});
+ const swPort=ports.find(p=>{const c=cableOn(board,d.id,p);if(!c)return false;const o=c.a.device===d.id?c.b:c.a;const od=at(board,o.device);return od&&(od.kind==='switch'||od.kind==='router');});
+ const vlanIds=Object.keys(n.vlans??{}).map(Number).filter(v=>v>1);const vl=vlanIds[0]??10;
+ switch(mode){
+  case 'user':add('enable','privileged EXEC for show running-config and configuration');add('show ip interface brief','quick interface health check');add('show version','model, software and uptime');break;
+  case 'exec':
+   if(down.length)add(`show interfaces ${cliName(d,down[0])}`,`${cliName(d,down[0])} is cabled but down — see why`);
+   add('configure terminal','start configuring');add('show ip interface brief','interface status and addresses');
+   if(sw)add('show vlan brief','which ports are in which VLAN');
+   if(n.saved===false)add('copy running-config startup-config','save your changes');
+   if(n.ospf)add('show ip ospf neighbor','check OSPF adjacencies');else add('show running-config','review the configuration');
+   break;
+  case 'config':
+   if(/^vlan/.test(last)||/^name/.test(last)){add(`interface range ${hostPort?cliName(d,hostPort):'g1/0/1'} - ${hostPort?cliName(d,hostPort).match(/\d+$/)![0]:'4'}`,'put ports into the new VLAN');add('do show vlan brief','verify the VLAN exists');}
+   if(sw&&hostPort&&portProfile(d,hostPort).mode!=='access')add(`interface ${cliName(d,hostPort)}`,`configure the port to ${'the host'}`);
+   if(sw&&swPort&&portProfile(d,swPort).mode!=='trunk')add(`interface ${cliName(d,swPort)}`,'make the switch-to-switch link a trunk');
+   if(sw&&!vlanIds.length)add('vlan 10','create a VLAN for users');
+   if(sw&&Object.keys(n.svis??{}).some(v=>n.svis![v].ip)&&!n.ipRouting)add('ip routing','your SVIs have addresses — enable routing between VLANs');
+   if(!sw&&d.kind==='router'&&!ports.some(p=>n.ifaces?.[p]?.ip))add(`interface ${cliName(d,ports[0])}`,'give the router an interface address');
+   if(!n.ospf&&(d.kind==='router'||n.ipRouting))add('router ospf 1','advertise your subnets dynamically');
+   add('end','back to privileged EXEC');
+   break;
+  case 'vlan':add(`name ${['USERS','VOICE','SERVERS','MGMT'][vlanIds.indexOf(session.vlan??vl)%4]??'USERS'}`,'give the VLAN a readable name');add(`interface range ${hostPort?cliName(d,hostPort):'g1/0/1'} - ${hostPort?(Number(cliName(d,hostPort).match(/\d+$/)![0])+3):4}`,'select ports to put in this VLAN');add(`interface vlan ${session.vlan??vl}`,'create the VLAN gateway (SVI)');add('do show vlan brief','verify');break;
+  case 'if':case 'if-range':{
+   const p=session.port||session.ports?.[0]||'';const isHost=p&&p===hostPort,isSw=p&&p===swPort;
+   if(p&&d.disabled.includes(p))add('no shutdown','the port is administratively down');
+   if(sw&&!extOf(d).ifaces?.[p]?.routed){if(isSw){add('switchport mode trunk','switch-to-switch links carry many VLANs');add(`switchport trunk allowed vlan ${vlanIds.length?vlanIds.join(','):'10,20'}`,'limit the trunk to your VLANs');}else{add('switchport mode access','end hosts use access ports');add(`switchport access vlan ${vl}`,`put the host in VLAN ${vl}`);if(isHost)add('spanning-tree portfast','hosts don\'t need STP delays');}}
+   else{add('ip address 10.0.10.1 255.255.255.0','give the interface an address');if(p&&d.disabled.includes(p))add('no shutdown','enable it');}
+   add('description <text>','document what is connected');add('do show interfaces status','verify the port');break;}
+  case 'subif':add(`encapsulation dot1Q ${session.sub}`,'tag this subinterface with its VLAN');add(`ip address 10.0.${session.sub}.1 255.255.255.0`,'gateway address for that VLAN');add('exit','back to global config');add('do show ip interface brief','verify');break;
+  case 'svi':add(`ip address 10.0.${session.vlan}.1 255.255.255.0`,'gateway address for the VLAN');add('no shutdown','bring the SVI up');if(!n.ipRouting)add('exit',' then `ip routing` to route between VLANs');add('do show ip interface brief','verify the SVI is up/up');break;
+  case 'loop':add('ip address 1.1.1.1 255.255.255.255','a /32 for router-id and management');add('exit','back to global config');break;
+  case 'router':{const nets=ports.map(p=>n.ifaces?.[p]).filter(x=>x?.ip&&x.mask).map(x=>`network ${netOf(x!.ip!,x!.mask!)} ${maskToWild(x!.mask!)} area 0`);for(const x of nets.slice(0,2))add(x,'run OSPF on that subnet');for(const [v,s2] of Object.entries(n.svis??{}))if(s2.ip&&s2.mask)add(`network ${netOf(s2.ip,s2.mask)} ${maskToWild(s2.mask)} area 0`,`advertise VLAN ${v}`);if(!n.ospf?.routerId)add('router-id 1.1.1.1','a stable router ID');add('do show ip ospf neighbor','check adjacencies');break;}
+  case 'dhcp':{const pool=n.dhcpPools?.find(x=>x.name===session.pool);if(!pool?.network)add('network 10.0.10.0 255.255.255.0','the subnet to lease from');if(!pool?.gateway)add('default-router 10.0.10.1','clients\' gateway');if(!pool?.dns)add('dns-server 8.8.8.8','clients\' DNS server');add('exit','then `ip dhcp excluded-address` for static hosts');add('do show ip dhcp pool','verify');break;}
+  case 'line':add('password cisco','line password');add('login','require the password');add('transport input ssh','allow SSH only');break;
+  case 'acl':add('permit ip any any','end with an explicit permit if needed (implicit deny)');add('exit','then apply with `ip access-group` on an interface');break;
+  case 'po':add('switchport mode trunk','configure the bundle once — members inherit it');add('do show etherchannel summary','check the members are bundled (P)');break;
+ }
+ if(out.length<3){add('do show running-config','review the configuration');add('end','back to privileged EXEC');}
+ void longIf;
+ return out.slice(0,5);
+}

@@ -8,7 +8,7 @@ import {powerProfile} from './power';
 import {cableColor,type CableColorMode} from './cableColors';
 import {createGuide,newCableIds,type ExerciseFocus,type GhostCable,type Guide} from './sceneGuide';
 import {linkDetail} from './hardware';
-import {type SceneAnchor,addPortHitTargets,CABLE_COLORS,portFromHits,portHighlight,sceneAppliance,sceneCableAppearance,sceneCableCurve,worldSocket,type PortRef,type SceneAppliance} from './sceneCableAnchors';
+import {type SceneAnchor,mergeStatic,addPortHitTargets,CABLE_COLORS,portFromHits,portHighlight,sceneAppliance,sceneCableAppearance,sceneCableCurve,worldSocket,type PortRef,type SceneAppliance} from './sceneCableAnchors';
 import {stackChain} from './stacking';
 import type {HoverAnchor} from './LiveManage';
 
@@ -20,11 +20,12 @@ const BACKGROUND=0xe6ecef,PORT_HOVER=0xf59e0b,PORT_SELECTED=0x12b76a,DEVICE_SELE
 function lightStage(scene:T.Scene,renderer:T.WebGLRenderer,span:number){
  scene.background=new T.Color(BACKGROUND);
  scene.fog=new T.Fog(BACKGROUND,span*3.2,span*9);
- renderer.shadowMap.enabled=true;renderer.shadowMap.type=T.PCFSoftShadowMap;
+ // Real shadow maps double the draw calls in software GL; devices get cheap blob contact shadows instead.
+ renderer.shadowMap.enabled=false;
  scene.add(new T.HemisphereLight(0xffffff,0xc5ced3,1.45));
  const key=new T.DirectionalLight(0xffffff,1.9),fill=new T.DirectionalLight(0xf1f5ff,.75),front=new T.DirectionalLight(0xffffff,.8);
  key.position.set(span*.5,span*1.1,span*.7);fill.position.set(-7,6,-6);front.position.set(0,3,14);
- key.castShadow=true;key.shadow.mapSize.set(2048,2048);key.shadow.bias=-.0004;key.shadow.normalBias=.02;
+ key.castShadow=false;key.shadow.mapSize.set(1024,1024);key.shadow.bias=-.0004;key.shadow.normalBias=.02;
  Object.assign(key.shadow.camera,{left:-span,right:span,top:span,bottom:-span,near:.5,far:span*4});
  scene.add(key,fill,front);
  const floor=new T.Mesh(new T.PlaneGeometry(span*14,span*14),new T.MeshStandardMaterial({color:0xf3f5f6,roughness:.95,metalness:0}));
@@ -35,7 +36,21 @@ function lightStage(scene:T.Scene,renderer:T.WebGLRenderer,span:number){
 }
 
 /** Shadows: real geometry casts; invisible pick boxes and overlays never do. */
-function castShadows(root:T.Object3D){root.traverse(o=>{if(o instanceof T.Mesh)o.castShadow=o.visible&&!o.userData?.portHit;});}
+/** Frame-rate + renderer.info probe for QA: window.__atlas3dInfo() → {scene,fps,calls,triangles,geometries,textures,programs}. */
+function perfProbe(kind:'rack'|'network',renderer:T.WebGLRenderer){
+ let frames=0,t0=performance.now(),fps=0;
+ const w=window as unknown as {__atlas3dInfo?:()=>unknown};
+ const info=()=>({scene:kind,fps,calls:renderer.info.render.calls,triangles:renderer.info.render.triangles,geometries:renderer.info.memory.geometries,textures:renderer.info.memory.textures,programs:renderer.info.programs?.length??0});
+ w.__atlas3dInfo=info;
+ return {tick(ts:number){frames++;if(ts-t0>=1000){fps=Math.round(frames*1000/(ts-t0));frames=0;t0=ts;}},dispose(){if(w.__atlas3dInfo===info)delete w.__atlas3dInfo;}};
+}
+function castShadows(_root:T.Object3D){/* shadow maps disabled; see blobShadow */}
+const BLOB_GEO=new T.PlaneGeometry(1,1).rotateX(-Math.PI/2);let BLOB_MAT:T.MeshBasicMaterial|undefined;
+/** Soft radial contact shadow on the floor under a device or rack (one shared texture/material). */
+function blobShadow(w:number,d:number,x:number,z:number,y=.003):T.Mesh{
+ if(!BLOB_MAT){let map:T.Texture|undefined;if(typeof document!=='undefined'){const c=document.createElement('canvas');c.width=c.height=64;const g=c.getContext('2d')!;const gr=g.createRadialGradient(32,32,4,32,32,32);gr.addColorStop(0,'rgba(0,0,0,.38)');gr.addColorStop(1,'rgba(0,0,0,0)');g.fillStyle=gr;g.fillRect(0,0,64,64);map=new T.CanvasTexture(c);}BLOB_MAT=new T.MeshBasicMaterial({color:0xffffff,map,transparent:true,depthWrite:false,opacity:map?1:.15,polygonOffset:true,polygonOffsetFactor:-1});}
+ const m=new T.Mesh(BLOB_GEO,BLOB_MAT);m.scale.set(w,1,d);m.position.set(x,y,z);m.raycast=()=>{};m.renderOrder=-1;m.name='contact shadow';m.userData.sharedBlob=true;return m;
+}
 
 const portKey=(r:PortRef|null|undefined)=>r?`${r.device}\u0000${r.port}`:'';
 
@@ -279,8 +294,8 @@ export function RackScene({
   cam.position.set(5.2,3.8,zDist);
   // Board edits rebuild this scene; keep the user's orbit instead of snapping back to the default view.
   const savedView=rackView.current;if(savedView)cam.position.copy(savedView.pos);
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio,1.6));
-  renderer.outputColorSpace=T.SRGBColorSpace;
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio,2));
+  renderer.outputColorSpace=T.SRGBColorSpace;renderer.toneMapping=T.ACESFilmicToneMapping;renderer.toneMappingExposure=1.15;
   host.appendChild(renderer.domElement);
   renderer.domElement.setAttribute('aria-label','Orbitable rack preview');
 
@@ -332,7 +347,7 @@ export function RackScene({
     // Cold aisle in front of this row (towards the next, flipped row, or open floor): blue-tinted perforated tiles.
     const tiles=Math.max(1,Math.round(span/.6)),tileGeo=new T.BoxGeometry(.58,.006,.58),tileMat=new T.MeshStandardMaterial({color:0x9cc9ee,roughness:.8,metalness:.1});
     const im=new T.InstancedMesh(tileGeo,tileMat,tiles*2),mm=new T.Matrix4();
-    for(let k=0;k<tiles;k++)for(const [j,dz] of [.89,1.49].entries())im.setMatrixAt(k*2+j,mm.makeTranslation(-span/2+(k+.5)*span/tiles,.004,z0+dz));
+    for(let k=0;k<tiles;k++)for(const [j,dz] of [.89,1.49].entries())im.setMatrixAt(k*2+j,mm.makeTranslation(-span/2+(k+.5)*span/tiles,.0065,z0+dz));
     im.name='cold aisle perforated tiles';im.raycast=()=>{};scene.add(im);
    }
   }
@@ -345,7 +360,7 @@ export function RackScene({
    const x=(i-(board.racks.length-1)/2)*1.74,top=base+r.units*hU,frame=orv3?0x1f2a33:0x15181b,rz=rowZ.get(row)!,flip=rowFlip.get(row)!;
    // Black 4-post cabinet: corner posts, top/bottom frames, plinth, roof, and front/rear U rails.
    for(const dx of [-.6*wS,.6*wS])for(const z of [-.56,.56])box(.05,top+.03,.05,x+dx,(top+.03)/2,z,frame,.35,.5,'cabinet post');
-   box(1.25*wS,base-.01,1.17,x,(base-.01)/2,0,0x1b1e21,.25,.65,'cabinet plinth');
+   box(1.25*wS,base-.01,1.17,x,(base-.01)/2,0,0x1b1e21,.25,.65,'cabinet plinth');scene.add(blobShadow(1.9*wS,1.8,x,0));
    box(1.25*wS,.02,1.17,x,top+.04,0,0x1b1e21,.25,.6,'cabinet roof');
    for(const z of [-.56,.56])box(1.2*wS,.04,.04,x,top+.01,z,frame,.35,.5,'cabinet top rail');
    for(const dx of [-.6*wS,.6*wS])box(.04,.04,1.12,x+dx,top+.01,0,frame,.35,.5,'cabinet side rail');
@@ -405,7 +420,7 @@ export function RackScene({
    // Move this rack into its row: translate to the row line and turn odd rows to face the shared cold aisle.
    const grp=new T.Group();grp.name=`rack ${r.name}`;grp.position.set(0,0,rz);if(flip)grp.rotation.y=Math.PI;
    for(const o of scene.children.slice(startIdx))grp.add(o);
-   scene.add(grp);grp.updateMatrixWorld(true);
+   scene.add(grp);grp.updateMatrixWorld(true);mergeStatic(grp);
    for(const d of board.devices.filter(v=>v.rack===r.id)){
     const c=centers.get(d.id);if(c)c.pos.applyMatrix4(grp.matrixWorld);
     rearCenters.get(d.id)?.applyMatrix4(grp.matrixWorld);
@@ -469,10 +484,15 @@ export function RackScene({
    if(rows.length>1){const zs=[...rowZ.values()];tray(Math.max(...zs)-Math.min(...zs)+.4,0,(Math.max(...zs)+Math.min(...zs))/2,true,'overhead spine tray');}
    for(const rw of rows)for(const k of rw.racks.keys()){const x=(k-(rw.racks.length-1)/2)*1.74;for(const z of [-.2,.2])box(.015,trayY-rackTop-.05,.015,x,rackTop+(trayY-rackTop)/2,rowZ.get(rw.row)!+z,0x6d777d,.5,.4,'tray hanger');}
   }
-  const guide=createGuide({scene,cam,controls,appliances,centers,reduced:()=>reduced.matches,racked:id=>rackSlots.has(id),viewportH:()=>renderer.domElement.clientHeight||host.clientHeight});guideRef.current=guide;
+  const guide=createGuide({scene,cam,controls,appliances,centers,reduced:()=>reduced.matches,racked:id=>rackSlots.has(id),viewportH:()=>renderer.domElement.clientHeight||host.clientHeight,viewportW:()=>renderer.domElement.clientWidth||host.clientWidth});guideRef.current=guide;
   addPhysicalCables(scene,board,appliances,highlight,curves,.011,{racks:rackSlots,trayY},{mode:gp.current.cableColorMode,onDown:m=>guide.registerPulse(m)});
   guide.refresh(board);guide.setLabels(gp.current.labels!==false);guide.setXray(Boolean(gp.current.xray));guide.setGhost(gp.current.ghostCable??null);guide.setFocus(gp.current.exerciseFocus??null);
   guide.animateNew(scene,newCableIds(prevBoard.current,board));prevBoard.current=board;
+  // Fit everything on first open (racks, bench, tray); later rebuilds keep the user's camera.
+  {const box=new T.Box3();scene.updateMatrixWorld(true);scene.traverse(o=>{if(o.name==='cabinet post'||o.name==='staging bench top')box.expandByObject(o);});for(const a of appliances.values())box.expandByObject(a.mesh);
+   if(!box.isEmpty()){const c=box.getCenter(new T.Vector3()),r=Math.max(1.2,box.getSize(new T.Vector3()).length()/2),dist=r/Math.sin(T.MathUtils.degToRad(cam.fov)/2)*.92;
+    cam.near=Math.max(.03,dist/400);cam.far=Math.max(60,dist*8);cam.updateProjectionMatrix();controls.maxDistance=Math.max(40,dist*3);controls.minDistance=.3;
+    if(!rackView.current){cam.position.copy(c).add(new T.Vector3(.55,.42,1).normalize().multiplyScalar(dist));controls.target.copy(c);controls.update();}}}
   const focusProbe=()=>guide.probe();(window as unknown as {__atlas3dFocus?:()=>unknown}).__atlas3dFocus=focusProbe;
   const ordered=verifiedCurves(highlight,curves);
   const pulse=new T.Mesh(new T.SphereGeometry(.038,12,12),new T.MeshBasicMaterial({color:PULSE}));
@@ -525,7 +545,7 @@ export function RackScene({
   renderer.domElement.addEventListener('pointerleave',pLeave);
   renderer.domElement.addEventListener('dblclick',pDbl);
 
-  let raf=0;
+  let raf=0;const perf=perfProbe('rack',renderer);
   const draw=(ts:number)=>{
    controls.mouseButtons.LEFT=cbRef.current.panMode?T.MOUSE.PAN:T.MOUSE.ROTATE;
    controls.touches.ONE=cbRef.current.panMode?T.TOUCH.PAN:T.TOUCH.ROTATE;
@@ -543,11 +563,11 @@ export function RackScene({
    }
    overlay.tick(ts);guideRef.current?.tick(ts);
    controls.update();
-   renderer.render(scene,cam);
+   renderer.render(scene,cam);perf.tick(ts);
    raf=requestAnimationFrame(draw);
   };
   raf=requestAnimationFrame(draw);
-  return()=>{
+  return()=>{perf.dispose();
    rackView.current={pos:cam.position.clone(),target:controls.target.clone()};
    overlayRef.current=null;unprobe();holeGeo.dispose();holeMat.dispose();guide.dispose();guideRef.current=null;{const w=window as unknown as {__atlas3dFocus?:()=>unknown};if(w.__atlas3dFocus===focusProbe)delete w.__atlas3dFocus;}
    detachKeys();cancelAnimationFrame(raf);ro.disconnect();controls.dispose();disposeGroup(scene);renderer.dispose();renderer.domElement.remove();
@@ -627,8 +647,8 @@ export function NetworkScene({
 
   const cam=new T.PerspectiveCamera(40,1,.1,240),defaultTarget=new T.Vector3(0,.3,0);
   cam.position.set(0,6.8,10.2);
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio,1.6));
-  renderer.outputColorSpace=T.SRGBColorSpace;
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio,2));
+  renderer.outputColorSpace=T.SRGBColorSpace;renderer.toneMapping=T.ACESFilmicToneMapping;renderer.toneMappingExposure=1.15;
   renderer.domElement.setAttribute('aria-label','Interactive 3D network topology');
   host.appendChild(renderer.domElement);
 
@@ -672,7 +692,7 @@ export function NetworkScene({
   pulse.visible=false;scene.add(pulse);
   let ordered:T.Curve<T.Vector3>[]=[],renderedBoard:Board|undefined,renderedHighlight:string[]|undefined;
   const overlay=portOverlay(appliances,reduced.matches);overlayRef.current=overlay;
-  const guide=createGuide({scene,cam,controls,appliances,centers,reduced:()=>reduced.matches,racked:()=>false,viewportH:()=>renderer.domElement.clientHeight||host.clientHeight});guideRef.current=guide;let renderedMode:CableColorMode|undefined;
+  const guide=createGuide({scene,cam,controls,appliances,centers,reduced:()=>reduced.matches,racked:()=>false,viewportH:()=>renderer.domElement.clientHeight||host.clientHeight,viewportW:()=>renderer.domElement.clientWidth||host.clientWidth});guideRef.current=guide;let renderedMode:CableColorMode|undefined;
   const focusProbe=()=>guide.probe();(window as unknown as {__atlas3dFocus?:()=>unknown}).__atlas3dFocus=focusProbe;
   // Keep the canvas, pointer capture, camera and controls alive across selection and drag updates.
   syncContent.current=(next,lit,pick)=>{
@@ -693,6 +713,7 @@ export function NetworkScene({
       const th=tierHeight3D(d);
       const centerY=d.kind==='workstation'?yCursor:yCursor+th/2;
       mesh.position.y=centerY;grp.add(mesh);
+      if(tierIdx===0)grp.add(blobShadow(1.7,1.4,0,0));
       if(tierIdx>0){
        for(const sx of [-.52,.52]){
         const pad=new T.Mesh(new T.BoxGeometry(.08,.018,.78),new T.MeshStandardMaterial({color:0x4a5056,metalness:.1,roughness:.8}));
@@ -825,7 +846,7 @@ export function NetworkScene({
   renderer.domElement.addEventListener('pointerleave',onLeave);
   renderer.domElement.addEventListener('dblclick',onDbl);
 
-  let raf=0;
+  let raf=0;const perf=perfProbe('network',renderer);
   const draw=(ts:number)=>{
    controls.mouseButtons.LEFT=cb.current.panMode?T.MOUSE.PAN:T.MOUSE.ROTATE;
    controls.touches.ONE=cb.current.panMode?T.TOUCH.PAN:T.TOUCH.ROTATE;
@@ -844,11 +865,11 @@ export function NetworkScene({
    }
    overlay.tick(ts);guideRef.current?.tick(ts);
    controls.update();
-   renderer.render(scene,cam);
+   renderer.render(scene,cam);perf.tick(ts);
    raf=requestAnimationFrame(draw);
   };
   raf=requestAnimationFrame(draw);
-  return()=>{
+  return()=>{perf.dispose();
    syncContent.current=null;overlayRef.current=null;unprobe();guide.dispose();guideRef.current=null;{const w=window as unknown as {__atlas3dFocus?:()=>unknown};if(w.__atlas3dFocus===focusProbe)delete w.__atlas3dFocus;}
    detachKeys();cancelAnimationFrame(raf);ro.disconnect();controls.dispose();disposeGroup(scene);renderer.dispose();renderer.domElement.remove();
   };

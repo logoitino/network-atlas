@@ -6,6 +6,7 @@ const sub=(b:Board,k:string,ip:string)=>{const s=net(b,'r1').ifaces?.Cu1?.sub?.[
 export const exercise:Exercise={
  id:'router-on-a-stick',title:'Router-on-a-stick inter-VLAN routing',level:'Core',track:'Routing',minutes:20,
  summary:'Route between VLAN 10 and VLAN 20 with one physical router port split into 802.1Q subinterfaces.',
+ concept:'A router can be the gateway for several VLANs on one physical port by using a tagged subinterface per VLAN.',
  objectives:['Trunk a switch port to a router','Create dot1Q subinterfaces as each VLAN\'s default gateway','Bring up the parent interface and verify with show ip route and ping'],
  setup:()=>board([
   dev('r1','router','R1',580,110,{disabled:['Cu1','Cu2','Fo1','Fo2']}),

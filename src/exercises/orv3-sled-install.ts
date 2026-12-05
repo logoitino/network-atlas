@@ -8,6 +8,7 @@ const at=(b:Board,id:string,u:number,label:string)=>{const d=D(b,id);return d?.r
 export const exercise:Exercise={
  id:'orv3-sled-install',title:'Install an ORv3 sled',level:'Core',track:'Data center',minutes:10,
  summary:'The rack switch is already in ORv3 rack 001. Add the power shelf and BBU, slide in a Yosemite V3 sled and connect it to the RSW with a QSFP28 DAC.',
+ concept:'In an Open Rack, a power shelf feeds a 48 V busbar that sleds plug into, with batteries (BBU) to ride through outages.',
  objectives:['Identify ORv3 power: power shelf → 48 V busbar, BBU for hold-up','Mount a sled in OpenU (48 mm)','Use a short DAC from sled to RSW'],
  setup:()=>board([
   dev('rsw','switch','rsw001.p001',720,140,{modelKey:'wedge400',rack:R,unit:41}),

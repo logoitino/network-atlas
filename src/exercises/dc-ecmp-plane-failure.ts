@@ -6,6 +6,7 @@ const paths=(b:Board)=>hasRoute(b,'rsw001','10.2.1.0');
 export const exercise:Exercise={
  id:'dc-ecmp-plane-failure',title:'ECMP across four planes and a plane failure',level:'Data center',track:'Traffic',minutes:15,
  summary:'Inspect four-way ECMP from rsw001 to rack 002, then take plane 3 out by disabling its fabric port and prove traffic keeps flowing on the remaining three planes.',
+ concept:'With equal-cost paths through several planes, losing one plane reduces capacity but does not break connectivity.',
  objectives:['Read ECMP next hops in fboss2 show route','Disable a port on an FSW with fboss2','Explain why a plane failure costs 25% capacity but no reachability'],
  setup:fixedPod,
  tasks:[

@@ -1,6 +1,7 @@
 /* Guided exercises in learning order: Starter → core switching → routing/services → troubleshooting → data center. */
 import type {Exercise} from './types.ts';
 import type {ExerciseModule,UiSolver} from './kit.ts';
+import {learningPath} from './skills.ts';
 import cableSmallOffice from './cable-small-office.ts';
 import rackAndStack from './rack-and-stack.ts';
 import patchPanelCabling from './patch-panel-cabling.ts';
@@ -33,6 +34,10 @@ import portSecurity from './port-security.ts';
 const MODULES:ExerciseModule[]=[rackAndStack,cableSmallOffice,optics101,patchPanelCabling,switchBasics,vlansAccess,trunkNative,stpRootPortfast,etherchannelLacp,routerOnAStick,l3SwitchSvi,dhcpRelay,staticRoutes,natPat,ospfSingleArea,aclExtended,portSecurity,tsTrunkVlans,tsHostGateway,tsFiberDown,trafficBottleneck,trafficVoice,dcRackPower,orv3SledInstall,dcOrv3Rack,dcRswBringup,dcEcmpPlaneFailure,dcFbossDarkOptic];
 /** Written but waiting on simulator features (see each file's `requires` comment); not shown in the catalog. */
 const PENDING:ExerciseModule[]=[];
+const PATH_ORDER=learningPath().flatMap(s=>s.exercises);
+const rank=(id:string)=>{const i=PATH_ORDER.indexOf(id);return i<0?PATH_ORDER.length:i;};
+MODULES.sort((a,b)=>rank(a.exercise.id)-rank(b.exercise.id));
+/** Catalog in learning-path order (Foundations → … → Data center). */
 export const EXERCISES:Exercise[]=MODULES.map(m=>m.exercise);
 export const PENDING_EXERCISES:Exercise[]=PENDING.map(m=>m.exercise);
 /** Programmatic equivalents of 'ui' solution steps: UI_SOLVERS[exerciseId][taskId](board) → board ("Show me" / tests). */
@@ -42,3 +47,4 @@ export type {ExerciseModule,UiSolver};
 
 /** Flows the traffic exercises check against; the UI loads them into the traffic generator. */
 export const EXERCISE_FLOWS:Record<string,import('../net/traffic.ts').Flow[]>={[trafficBottleneck.exercise.id]:BOTTLENECK_FLOWS,[trafficVoice.exercise.id]:VOICE_FLOWS};
+export {SKILLS,SKILL_IDS,EXERCISE_SKILLS,mastery,recommend,learningPath,adaptiveHint,unlocked,exerciseScore,LEVEL_LABEL,type SkillId,type Skill,type Progress,type ExerciseProgress,type SkillLevel} from './skills.ts';

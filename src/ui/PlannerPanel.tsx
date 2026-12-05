@@ -1,5 +1,9 @@
 import {useMemo,useRef,useState} from 'react';
 import type {Board} from '../board';
+import type {NetRuntime} from '../net/types';
+import type {Progress} from '../exercises/skills';
+import {HealthTab} from './HealthTab';
+import {SkillsTab} from './SkillsTab';
 import {PLAN_QUESTIONS,defaultRequest,planNetwork,suggestionsFor,type NetworkTier,type Plan,type PlanRequest} from '../planner/index';
 
 const TIERS:{id:NetworkTier;label:string;blurb:string;icon:string}[]=[
@@ -11,8 +15,9 @@ const TIERS:{id:NetworkTier;label:string;blurb:string;icon:string}[]=[
 ];
 
 /** Floating network planner: pick a tier, answer a few questions, review the design and build it. */
-export function PlannerPanel({board,onBuild,onAdd,onClose}:{board:Board;onBuild:(p:Plan)=>void;onAdd:(kind:string,modelKey:string)=>void;onClose:()=>void}){
- const [tier,setTier]=useState<NetworkTier|null>(null),[req,setReq]=useState<PlanRequest|null>(null),[step,setStep]=useState<'tier'|'ask'|'plan'|'tips'>(board.devices.length?'tips':'tier');
+export type AssistantTab='health'|'tips'|'plan'|'skills';
+export function PlannerPanel({board,rt,onBuild,onAdd,onClose,onApply,onFocus,onRunCli,progress,onStartExercise,initialTab}:{board:Board;rt:NetRuntime;onBuild:(p:Plan)=>void;onAdd:(kind:string,modelKey:string)=>void;onClose:()=>void;onApply:(b:Board,msg:string)=>void;onFocus:(f:{device:string;port?:string})=>void;onRunCli:(device:string,lines:string[])=>void;progress:Progress;onStartExercise:(id:string)=>void;initialTab?:AssistantTab}){
+ const [tier,setTier]=useState<NetworkTier|null>(null),[req,setReq]=useState<PlanRequest|null>(null),[step,setStep]=useState<'tier'|'ask'|'plan'|'tips'|'health'|'skills'>(initialTab==='plan'?'tier':initialTab??(board.devices.length?'health':'tier'));
  const [pos,setPos]=useState<{x:number;y:number}|null>(null);const drag=useRef<{dx:number;dy:number}|null>(null),box=useRef<HTMLElement>(null);
  const plan=useMemo(()=>{if(step!=='plan'||!req)return null;try{return planNetwork(req);}catch(e){return {error:(e as Error).message} as unknown as Plan;}},[step,req]);
  const tips=useMemo(()=>{try{return suggestionsFor(board);}catch{return [];}},[board]);
@@ -20,17 +25,21 @@ export function PlannerPanel({board,onBuild,onAdd,onClose}:{board:Board;onBuild:
  const style=pos?{left:pos.x,top:pos.y,right:'auto'}:undefined;
  const pick=(t:NetworkTier)=>{setTier(t);setReq(defaultRequest(t));setStep('ask');};
  const err=(plan as unknown as {error?:string})?.error;
- return <section ref={box} className="planner" style={style} role="dialog" aria-label="Network planner">
+ return <section ref={box} className="planner" style={style} role="dialog" aria-label="Assistant">
   <header onPointerDown={e=>{if((e.target as HTMLElement).closest('button'))return;const r=box.current?.getBoundingClientRect(),p=box.current?.offsetParent?.getBoundingClientRect();if(!r||!p)return;drag.current={dx:e.clientX-r.left+p.left,dy:e.clientY-r.top+p.top};(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);}}
    onPointerMove={e=>{const d=drag.current;if(!d)return;setPos({x:Math.max(0,e.clientX-d.dx),y:Math.max(0,e.clientY-d.dy)});}} onPointerUp={()=>{drag.current=null;}}>
-   <span className="lg-grip" aria-hidden="true">⋮⋮</span><strong>Network planner</strong><span className="lg-spacer"/>
+   <span className="lg-grip" aria-hidden="true">⋮⋮</span><strong>Assistant</strong><span className="lg-spacer"/>
    <div className="pl-steps" role="tablist">
+    <button role="tab" aria-selected={step==='health'} onClick={()=>setStep('health')}>Health</button>
     <button role="tab" aria-selected={step==='tips'} onClick={()=>setStep('tips')}>Suggestions{tips.length?` (${tips.length})`:''}</button>
     <button role="tab" aria-selected={step==='tier'||step==='ask'||step==='plan'} onClick={()=>setStep(tier?(req?'ask':'tier'):'tier')}>Plan a network</button>
+    <button role="tab" aria-selected={step==='skills'} onClick={()=>setStep('skills')}>My skills</button>
    </div>
-   <button onClick={onClose} aria-label="Close network planner">×</button>
+   <button onClick={onClose} aria-label="Close assistant">×</button>
   </header>
   <div className="pl-body" key={step}>
+   {step==='health'&&<HealthTab board={board} rt={rt} onApply={onApply} onFocus={onFocus} onRunCli={onRunCli}/>}
+   {step==='skills'&&<SkillsTab progress={progress} onStart={onStartExercise}/>}
    {step==='tips'&&<div className="pl-tips">
     {!tips.length?<p className="fine">No suggestions for this network right now. Plan a new network to get a full design.</p>:
     <ul>{tips.map((s,i)=><li key={i}><span className="pl-tier">{TIERS.find(t=>t.id===s.tier)?.label??s.tier}</span><strong>{s.title}</strong><p>{s.detail}</p>

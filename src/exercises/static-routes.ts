@@ -7,6 +7,7 @@ const via=(b:Board,r:string,prefix:string,nh:string)=>hasRoute(b,r,prefix,['S','
 export const exercise:Exercise={
  id:'static-routes',title:'Static and default routes across three routers',level:'Core',track:'Routing',minutes:20,
  summary:'Branch R1 and data-center R3 hang off core R2. Write the minimum static routing so the two LANs reach each other — defaults at the edges, specific routes in the core.',
+ concept:'Routers only know networks they are attached to; static and default routes tell them where everything else is — in both directions.',
  objectives:['Read a routing table (C, L, S, S*)','Configure next-hop static routes and a default route','Trace the path hop by hop'],
  setup:()=>board([
   dev('r1','router','R1',260,220,{net:{ifaces:{Cu1:{ip:'10.0.12.1',mask:P30},Cu2:{ip:'192.168.1.1',mask:LAN}}}}),

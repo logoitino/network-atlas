@@ -5,6 +5,7 @@ const LAN='255.255.255.0',P30='255.255.255.252';
 export const exercise:Exercise={
  id:'ts-host-gateway',title:'Troubleshoot: wrong gateway, wrong mask, missing route',level:'Core',track:'Troubleshooting',minutes:20,
  summary:'PC1 at the branch cannot reach PC2 at HQ. Work bottom-up with ipconfig, ping and show ip route to find the three faults.',
+ concept:'Troubleshoot from the host up: IP address, mask and gateway first, then each router\'s routes in both directions.',
  objectives:['Check host IP settings with ipconfig','Explain how a wrong subnet mask breaks off-subnet traffic','Find a missing return route with show ip route'],
  setup:()=>board([
   dev('r1','router','R1',360,160,{net:{ifaces:{Cu1:{ip:'10.0.0.1',mask:P30},Cu2:{ip:'192.168.10.1',mask:LAN}},routes:[{prefix:'192.168.20.0',mask:LAN,nextHop:'10.0.0.2'}]}}),

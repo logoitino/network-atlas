@@ -7,6 +7,7 @@ const srv=(n:number,rack:string,unit:number):Device=>dev(`srv${String(n).padStar
 export const exercise:Exercise={
  id:'dc-rack-power',title:'Rack power and airflow',level:'Data center',track:'Data center',minutes:15,
  summary:'Rack A is fed by two 208 V 30 A PDUs (A/B), but its load no longer survives losing one feed, a switch blows hot air into the cold aisle and the empty U have no blanking panels.',
+ concept:'Redundant A/B power only protects you if one feed can carry the whole rack; airflow must run front-to-back everywhere.',
  objectives:['Size A/B power for N+1: the whole rack must fit on one feed','Keep front-to-back airflow consistent with the hot/cold aisle','Use blanking panels to stop recirculation'],
  setup:()=>board([
   dev('tor1','switch','tor-a1',300,80,{rack:'rk-a',unit:42,airflow:'back-to-front'} as Partial<Device>),

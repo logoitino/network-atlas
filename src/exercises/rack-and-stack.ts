@@ -21,6 +21,7 @@ const mountTask=(p:typeof PLAN[number]):ExerciseTask=>({id:`mount-${p.id}`,title
 export const exercise:Exercise={
  id:'rack-and-stack',title:'Rack and stack',level:'Starter',track:'Cabling',minutes:10,
  summary:'Mount a patch panel, an access switch and two 1 U servers at the right rack units in a 42 U, 19-inch rack, then power everything on.',
+ concept:'Rack units (U) are counted from the bottom; plan where each device goes so cables are short and heavy gear sits low.',
  objectives:['Count rack units (U1 at the bottom, 1 U = 44.45 mm)','Plan a rack elevation: panel and switch on top, servers below','Avoid overlapping devices'],
  setup:()=>board([
   dev('pp1','patch','PP1',180,120,{modelKey:'cch-01u',power:false}),

@@ -4,6 +4,7 @@ import {board,dev,host,wire,pass,fail,problems,linkProblem,cableOn,reach,seat,pl
 export const exercise:Exercise={
  id:'ts-fiber-down',title:'Troubleshoot: dark fiber uplinks',level:'Core',track:'Troubleshooting',minutes:15,
  summary:'Both access switches lost their uplinks after a weekend maintenance. Read the port LEDs, transceivers and interface status to find a wrong optic, a wrong cable and a shut port.',
+ concept:'A dark fiber link is usually Layer 1: mismatched optic and fiber types, the wrong patch, or a port that was shut down.',
  objectives:['Match optics to fiber: SR ↔ OM4 multimode, LR ↔ OS2 single-mode','Read show interfaces status (notconnect vs disabled)','Restore a shut port'],
  setup:()=>board([
   dev('dsw1','switch','DSW1',580,130,{optics:{Fo1:'SR',Fo2:'LR'},disabled:['Fo2']}),

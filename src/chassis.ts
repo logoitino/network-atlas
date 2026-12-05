@@ -530,7 +530,9 @@ export function applyPortViews(root:T.Object3D,views:ReadonlyMap<string,PortView
  const plugs:T.Group[]=[];
  root.traverse(o=>{
   const L=o.userData?.portLed as {slot:string;role:'link'|'act'|'poe'}|undefined;
-  if(L&&o instanceof T.Mesh){const v=views.get(L.slot);o.material=ledMaterial(v?ledFor(L.role,v):'off');o.userData.ledColor=v?ledFor(L.role,v):'off';}
+  if(L&&o instanceof T.Mesh){const v=views.get(L.slot);const col=v?ledFor(L.role,v):'off';o.material=ledMaterial(col);o.userData.ledColor=col;
+   // An unlit LED reads the same as the faceplate around it: skip its draw call (big win on 128-port chassis).
+   o.visible=col!=='off';}
   if(o.userData?.plugRig)plugs.push(o as T.Group);
  });
  for(const p of plugs){const v=views.get(p.userData.plugRig.slot);if(v)buildPlug(p,v);else p.clear();}

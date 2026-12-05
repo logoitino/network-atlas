@@ -6,6 +6,7 @@ const sw=(id:string,name:string,x:number):Device=>dev(id,'switch',name,x,200,{po
 export const exercise:Exercise={
  id:'trunk-native',title:'802.1Q trunk between two switches',level:'Core',track:'Switching',minutes:15,
  summary:'Carry VLAN 10 and VLAN 20 between two floors over one fiber link using an 802.1Q trunk with an unused native VLAN 99.',
+ concept:'A trunk carries many VLANs over one link by tagging each frame; both ends must agree on the native (untagged) VLAN.',
  objectives:['Configure switchport mode trunk and an allowed-VLAN list','Move the native (untagged) VLAN off VLAN 1','Verify with show interfaces trunk'],
  setup:()=>board([sw('sw1','SW1',340),sw('sw2','SW2',820),
   host('pc1','PC1',180,460,'10.0.10.11','255.255.255.0','10.0.10.1'),host('pc3','PC3',420,480,'10.0.20.13','255.255.255.0','10.0.20.1'),

@@ -8,6 +8,8 @@ import {cliName,flavorOf} from './cli/common.ts';
 import {runIos,completeIos,prompt as iosPrompt,type CliSession,type CliResult} from './cli/ios.ts';
 import {runJunos,junosPrompt,completeJunos} from './cli/junos.ts';
 import {runFboss,fbossPrompt} from './cli/fboss.ts';
+import {coachTip,setCliTips,cliTipsOn,explainCommand,nextCommands,type NextCmd} from './cli/coach.ts';
+export {setCliTips,cliTipsOn,explainCommand,nextCommands,type NextCmd};
 
 export {cliName};
 export type {CliSession,CliMode,CliResult} from './cli/ios.ts';
@@ -62,7 +64,9 @@ export function runLiveCli(b:Board,deviceId:string,session:CliSession,raw:string
  if(d.kind==='patch')return {board:b,session:initialCli,output:'Passive patch panel has no management CPU or CLI.'};
  if(!deviceOnline(d))return {board:b,session:initialCli,output:`No console response: ${d.name} has no power (check power button and seated PSUs).`};
  const f=flavorOf(d);
- if(f==='junos')return runJunos(b,d,session,raw,rt);
- if(f==='fboss')return runFboss(b,d,session,raw,rt);
- return runIos(b,d,session,raw,rt);
+ const t=raw.trim().toLowerCase();
+ if(t==='no tips'||t==='tips'||t==='tips off'||t==='tips on'){setCliTips(t==='tips'||t==='tips on');return {board:b,session,output:`Coaching tips ${cliTipsOn()?'enabled':'disabled'}.`};}
+ const res=f==='junos'?runJunos(b,d,session,raw,rt):f==='fboss'?runFboss(b,d,session,raw,rt):runIos(b,d,session,raw,rt);
+ const tip=coachTip(d,session,raw,res.output);
+ return tip?{...res,output:`${res.output}\n${tip}`}:res;
 }

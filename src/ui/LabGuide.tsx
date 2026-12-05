@@ -3,6 +3,7 @@ import type {Board} from '../board';
 import type {NetRuntime} from '../net/types';
 import type {Exercise,ExerciseTask} from '../exercises/types';
 import {EXERCISES,UI_SOLVERS} from '../exercises/index';
+import {adaptiveHint} from '../exercises/skills';
 
 export const EXERCISE_KEY='network-atlas-exercise-v1';
 export type ExerciseState={id:string;startedAt:number;fresh?:boolean;open?:boolean;hints?:string[];revealed?:string[]};
@@ -15,8 +16,8 @@ function runCheck(t:ExerciseTask,board:Board,rt:NetRuntime){try{return t.check({
 const fmtTime=(ms:number)=>{const s=Math.max(0,Math.floor(ms/1000));return `${Math.floor(s/60)}:${String(s%60).padStart(2,'0')}`;};
 
 /** Floating Packet-Tracer-style activity panel inside the Network Builder. */
-export function LabGuide({board,rt,state,setState,onStart,onRunSolution,onFocus,onClose,onApplyBoard,onTask,onShow3D,in3D}:{
- onApplyBoard:(b:Board,msg:string)=>void;onTask?:(t:ExerciseTask|null)=>void;onShow3D?:(t:ExerciseTask)=>void;in3D?:boolean;
+export function LabGuide({board,rt,state,setState,onStart,onRunSolution,onFocus,onClose,onApplyBoard,onTask,onShow3D,in3D,onProgress}:{
+ onApplyBoard:(b:Board,msg:string)=>void;onTask?:(t:ExerciseTask|null)=>void;onShow3D?:(t:ExerciseTask)=>void;in3D?:boolean;onProgress?:(id:string,p:{best:number;completed:boolean;hintsUsed:number;answersShown:number;timeS:number})=>void;
  board:Board;rt:NetRuntime;state:ExerciseState|null;setState:(s:ExerciseState|null)=>void;
  onStart:(ex:Exercise)=>void;onRunSolution:(sol:NonNullable<ExerciseTask['solution']>[number])=>void;onFocus:(f:NonNullable<ExerciseTask['focus']>)=>void;onClose:()=>void;
 }){
@@ -30,6 +31,11 @@ export function LabGuide({board,rt,state,setState,onStart,onRunSolution,onFocus,
  const pct=total?Math.round(got/total*100):0,current=results.find(x=>!x.r.ok),done=Boolean(ex)&&!current;
  const selId=sel&&results.some(x=>x.t.id===sel)?sel:current?.t.id??'';
  const selTask=results.find(x=>x.t.id===selId);
+ useEffect(()=>{if(!ex||!state)return;onProgress?.(ex.id,{best:total?got/total:0,completed:done,hintsUsed:state.hints?.length??0,answersShown:state.revealed?.length??0,timeS:Math.round((Date.now()-state.startedAt)/1000)});},[ex?.id,got,total,done,state?.hints?.length,state?.revealed?.length]);
+ // Adaptive help: count edits made while the selected task still fails; offer the hint, then the answer.
+ const tries=useRef<{task:string;n:number;board:Board|null}>({task:'',n:0,board:null});
+ if(selTask&&!selTask.r.ok){if(tries.current.task!==selTask.t.id)tries.current={task:selTask.t.id,n:0,board};else if(tries.current.board!==board){tries.current.n++;tries.current.board=board;}}
+ const help=selTask&&!selTask.r.ok?adaptiveHint(selTask.t,tries.current.n):'none';
  useEffect(()=>{onTask?.(selTask&&!selTask.r.ok?selTask.t:null);},[selId,selTask?.r.ok,ex?.id]);
  useEffect(()=>()=>onTask?.(null),[]);
  const prevDone=useRef<Set<string>>(new Set());
@@ -57,6 +63,7 @@ export function LabGuide({board,rt,state,setState,onStart,onRunSolution,onFocus,
     {!EXERCISES.length&&<li className="fine">Exercises are loading in the next build.</li>}</ol>
   </div>:<div className="lg-body">
    <div className="lg-progress" aria-label={`Completion ${pct}%`}><div><span style={{width:`${pct}%`}}/></div><b>{pct}%</b><small>{got}/{total} pts</small></div>
+   {ex.concept&&pct===0&&<p className="lg-concept"><b>What you'll learn:</b> {ex.concept}</p>}
    {done&&<div className="lg-done" role="status"><strong>Activity complete</strong><p>{ex.debrief??'Every check passes. Nice work.'}</p>{(()=>{const i=EXERCISES.indexOf(ex),n=EXERCISES[i+1];return n?<button className="primary" onClick={()=>onStart(n)}>Next: {n.title}</button>:null;})()}</div>}
    <ol className="lg-tasks">{results.map(({t,r},i)=>{const open=t.id===selId,hinted=state?.hints?.includes(t.id),shown=state?.revealed?.includes(t.id);return <li key={t.id} className={`${r.ok?'ok':''}${open?' open':''}${flash===t.id?' flash':''}`}>
     <button className="lg-task-head" onClick={()=>{setSel(open?'__none':t.id);if(t.focus)onFocus(t.focus);}} aria-expanded={open}><span className="lg-check" aria-hidden="true">{r.ok?'✓':i+1}</span><span>{t.title}</span></button>
@@ -70,6 +77,8 @@ export function LabGuide({board,rt,state,setState,onStart,onRunSolution,onFocus,
       {t.focus&&<button onClick={()=>onFocus(t.focus!)}>Go to device</button>}
       {t.focus&&onShow3D&&<button className={in3D?'on3d':''} onClick={()=>onShow3D(t)} title="Fly the 3D camera to this step">{in3D?'Focus in 3D':'Show in 3D'}</button>}
      </div>
+     {open&&!r.ok&&!hinted&&help==='hint'&&t.hint&&<p className="lg-nudge">Stuck? The hint points you at the next thing to check. <button onClick={()=>setState(state?{...state,hints:[...new Set([...(state.hints??[]),t.id])]}:null)}>Show hint</button></p>}
+     {open&&!r.ok&&!shown&&help==='answer'&&t.solution&&<p className="lg-nudge">Still not passing — compare your work with the model answer. <button onClick={()=>setState(state?{...state,revealed:[...new Set([...(state.revealed??[]),t.id])]}:null)}>Show answer</button></p>}
      {hinted&&t.hint&&<p className="lg-hint">💡 {t.hint}</p>}
      {shown&&t.solution&&t.solution.map((s,k)=><div key={k} className="lg-sol"><div className="lg-sol-head"><span>{s.mode==='cli'?'CLI':s.mode==='host'?'Command prompt':'Steps'} · {board.devices.find(d=>d.id===s.device)?.name??s.device}</span>{s.mode!=='ui'&&!r.ok&&<button onClick={()=>onRunSolution(s)}>Run it</button>}{s.mode==='ui'&&!r.ok&&(UI_SOLVERS as Record<string,Record<string,(b:Board)=>Board>>)[ex.id]?.[t.id]&&<button onClick={()=>onApplyBoard((UI_SOLVERS as Record<string,Record<string,(b:Board)=>Board>>)[ex.id][t.id](board),`Did it for you: ${t.title}`)}>Do it for me</button>}</div><pre>{s.lines.join('\n')}</pre></div>)}
     </div>}

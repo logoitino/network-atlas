@@ -23,6 +23,7 @@ const srv=(id:string,name:string,u:number,ip:string):Device=>dev(id,'server',nam
 export const exercise:Exercise={
  id:'patch-panel-cabling',title:'Structured cabling via a patch panel',level:'Core',track:'Cabling',minutes:15,
  summary:'Connect two servers to the access switch the structured way: server → patch panel → switch, using the panel\'s passive LC through-runs.',
+ concept:'A patch panel is a passive junction: permanent runs end on it and short patch cords connect it to the switch.',
  objectives:['Understand a patch panel as a passive through-run (no power, no optics)','Keep both halves of a fiber path the same type (OM4 + SR)','Trace a link end to end across the panel'],
  setup:()=>board([dev('sw1','switch','SW1',200,120,{rack:R,unit:42}),dev('pp1','patch','PP1',200,200,{modelKey:'cch-01u',rack:R,unit:41}),srv('srv1','SRV1',30,'10.0.0.21'),srv('srv2','SRV2',28,'10.0.0.22')],[],[{id:R,name:'Rack 1',units:42}]),
  tasks:[...RUNS.map(runTask),

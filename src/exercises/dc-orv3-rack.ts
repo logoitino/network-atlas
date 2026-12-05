@@ -9,6 +9,7 @@ const mounted=(b:Board,id:string,label:string)=>D(b,id)?.rack===R?'':`${label} i
 export const exercise:Exercise={
  id:'dc-orv3-rack',title:'Build an Open Rack V3 rack',level:'Data center',track:'Data center',minutes:20,
  summary:'Stand up an empty 21-inch ORv3 rack: power shelf and BBU on the 48 V busbar, three Yosemite V3 sleds, a Wedge 400 RSW on 19-inch adapters, and DACs from every sled.',
+ concept:'Building a complete Open Rack: power and batteries first, then sleds, then the rack switch and short copper cables.',
  objectives:['Know what powers an ORv3 rack (power shelf rectifiers → 48 V busbar, BBU for hold-up)','Mount 19-inch gear on adapter brackets in an ORv3 bay','Cable sleds to the RSW with QSFP28 DACs'],
  setup:()=>board([
   dev('pwr','power','pwr001.orv3',160,120,{modelKey:'orv3-power-shelf'}),dev('bbu','power','bbu001.orv3',160,200,{modelKey:'orv3-bbu-shelf'}),

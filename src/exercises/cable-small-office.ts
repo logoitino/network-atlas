@@ -14,6 +14,7 @@ function copperRun(b:Parameters<typeof cableOn>[0],pc:string,port:string,label:s
 export const exercise:Exercise={
  id:'cable-small-office',title:'Cable a small office',level:'Starter',track:'Cabling',minutes:10,
  summary:'Patch two desktops into an access switch, run a multimode fiber uplink to the router and bring the switch up so every link light turns green.',
+ concept:'Every link needs the right cable at both ends: copper for RJ-45 ports, fiber with matching optics for transceiver cages.',
  objectives:['Pick copper (Cat6) for RJ-45 host ports and multimode fiber with SR optics for a short 10G uplink','Read real port names (GigabitEthernet1/0/1, TenGigabitEthernet1/1/1)','Use power and link LEDs to confirm Layer 1'],
  setup:()=>board([
   dev('r1','router','R1',560,110),

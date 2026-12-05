@@ -12,7 +12,7 @@ import {sceneCableCurve,worldSocket,type SceneAnchor,type SceneAppliance} from '
 /** `zoom: true` = close-up on the port (second step); default frames the whole device with the port highlighted. */
 export type ExerciseFocus={device:string;port?:string;label?:string;zoom?:boolean}|null;
 export type GhostCable={a:Endpoint;b:Endpoint;type:CableType}|null;
-export type GuideContext={scene:T.Scene;cam:T.PerspectiveCamera;controls:OrbitControls;appliances:Map<string,SceneAppliance>;centers:Map<string,{pos:T.Vector3;halfH:number}>;reduced:()=>boolean;racked:(id:string)=>boolean;/** Canvas height in CSS px (for constant screen-size labels). */viewportH?:()=>number};
+export type GuideContext={scene:T.Scene;cam:T.PerspectiveCamera;controls:OrbitControls;appliances:Map<string,SceneAppliance>;centers:Map<string,{pos:T.Vector3;halfH:number}>;reduced:()=>boolean;racked:(id:string)=>boolean;/** Canvas height in CSS px (for constant screen-size labels). */viewportH?:()=>number;viewportW?:()=>number};
 
 /** One shared label texture per (role, name). */
 export const labelTextureKey=(role:Role,name:string)=>`${role}|${name}`;
@@ -66,7 +66,8 @@ export function createGuide(ctx:GuideContext){
  let board:Board|undefined,showLabels=true,focus:ExerciseFocus=null,ghost:GhostCable=null,xray=false;
  let glide:{t0:number;from:T.Vector3;to:T.Vector3;tf:T.Vector3;tt:T.Vector3}|null=null,target:T.Vector3|null=null,normal=new T.Vector3(0,1,0);
  let dimmed:{light:T.Light;i:number}[]=[];let spot:T.PointLight|null=null;
- const grows:Grow[]=[];const pulses:T.Mesh[]=[];
+ const grows:Grow[]=[];const pulses:T.Mesh[]=[];let frame=0,placedOnce=false;
+ const screenRect=(sp:T.Sprite,vw:number,vh:number):[number,number,number,number]|undefined=>{const p=sp.position.clone().project(ctx.cam);if(p.z>1||Math.abs(p.x)>1.2||Math.abs(p.y)>1.2)return;const px=sp.userData.px??26,img=(sp.material as T.SpriteMaterial).map?.image as {width:number;height:number}|undefined,w=px*(img?img.width/img.height:4.5),x=(p.x+1)/2*vw,y=(1-p.y)/2*vh,cx=sp.center.x,cy=sp.center.y;return [x-w*cx,y-px*(1-cy),x+w*(1-cx),y+px*cy];};
  const disposeLocal=(g:T.Group)=>{g.traverse(o=>{if(o instanceof T.Sprite){(o.material as T.SpriteMaterial).dispose();}else if(o instanceof T.Mesh&&o.userData.ownGeo){o.geometry.dispose();(o.material as T.Material).dispose();}});g.clear();};
 
  function buildLabels(){
@@ -199,7 +200,16 @@ export function createGuide(ctx:GuideContext){
    const vh=ctx.viewportH?.()??800,k=screenScale(1,vh,ctx.cam.fov);
    const sizeSprite=(sp:T.Sprite)=>{const px=sp.userData.px??26,img=(sp.material as T.SpriteMaterial).map?.image as {width:number;height:number}|undefined,ar=img?img.width/img.height:4.5;sp.scale.set(px*k*ar,px*k,1);};
    for(const s of focusG.children)if((s as T.Sprite).isSprite)sizeSprite(s as T.Sprite);
-   if(showLabels)for(const s of labels.children){const sp=s as T.Sprite;const o=labelOpacity(ctx.cam.position.distanceTo(sp.position));sp.visible=o>0&&!(focus&&sp.userData.label===focus.device&&focus.label);(sp.material as T.SpriteMaterial).opacity=o;sizeSprite(sp);}
+   if(showLabels){
+    for(const s of labels.children){const sp=s as T.Sprite;const o=labelOpacity(ctx.cam.position.distanceTo(sp.position));sp.userData.want=o>0&&!(focus&&sp.userData.label===focus.device&&focus.label);(sp.material as T.SpriteMaterial).opacity=o;sizeSprite(sp);}
+    // Screen-space declutter every few frames: nearer (and focused) labels win; overlapping ones hide; nothing over the caption.
+    if(++frame%6===0||!placedOnce){placedOnce=true;const vw=ctx.viewportW?.()??1200,taken:[number,number,number,number][]=[];
+     for(const s of focusG.children)if(s.userData.caption){const r=screenRect(s as T.Sprite,vw,vh);if(r)taken.push(r);}
+     const list=(labels.children as T.Sprite[]).filter(s=>s.userData.want).map(s=>({s,d:ctx.cam.position.distanceTo(s.position)-(focus?.device===s.userData.label?100:0)})).sort((a,b)=>a.d-b.d);
+     for(const s of labels.children)s.visible=false;
+     for(const {s} of list){const r=screenRect(s,vw,vh);if(!r)continue;if(taken.some(t=>r[0]<t[2]&&t[0]<r[2]&&r[1]<t[3]&&t[1]<r[3]))continue;taken.push(r);s.visible=true;}
+    }
+   }
   },
   /** For tests: what is focused and whether it is on screen. */
   probe():{device:string;port:string;visible:boolean}{

@@ -20,6 +20,7 @@ const plane=(n:number):ExerciseTask=>({id:`plane${n}`,title:`Uplink rsw001 eth1/
 export const exercise:Exercise={
  id:'dc-rsw-bringup',title:'Bring up a rack switch (RSW)',level:'Data center',track:'Data center',minutes:25,
  summary:'A new Wedge 400 rack switch is racked in ORv3 rack 001 but unpatched. Cable the Yosemite sleds with QSFP28 DACs and uplink once to each of the four Minipack2 fabric planes.',
+ concept:'A rack switch connects its servers with short DACs and uplinks once to each fabric plane so traffic can use every path.',
  objectives:['Use passive DACs for in-rack server links and single-mode optics for fabric uplinks','Map RSW uplink ports to fabric planes','Verify ECMP routes to another rack once all planes are up'],
  setup,
  tasks:[

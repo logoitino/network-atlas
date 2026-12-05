@@ -26,6 +26,7 @@ const linkTask=(l:Link):ExerciseTask=>({id:l.id,title:l.title,why:l.why,check:({
 export const exercise:Exercise={
  id:'optics-101',title:'Optics 101: SR, LR or DAC?',level:'Starter',track:'Cabling',minutes:10,
  summary:'Three links, three distances: pick single-mode LR for the campus run, multimode SR for the next row and a DAC inside the rack — every cage starts empty.',
+ concept:'Optics are chosen by distance: a DAC inside the rack, short-reach (SR) multimode in the room, long-reach (LR) single-mode across a campus.',
  objectives:['Match optic to distance: DAC (≤ 5 m), SR + OM4 (≤ ~400 m), LR + OS2 (≤ 10 km)','Know that both ends need the same optic','Recognize cage types (SFP+, SFP28) on the faceplate'],
  setup:()=>board([
   dev('sw1','switch','SW1',360,140,{optics:{Fo1:'empty',Fo2:'empty'}}),dev('sw2','switch','SW2 (Building B)',960,120,{optics:{Fo1:'empty'}}),dev('sw3','switch','SW3 (Row 2)',700,320,{optics:{Fo1:'empty'}}),

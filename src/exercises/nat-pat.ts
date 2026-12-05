@@ -5,6 +5,7 @@ const LAN='255.255.255.0',P30='255.255.255.252';
 export const exercise:Exercise={
  id:'nat-pat',title:'PAT to the internet',level:'Advanced',track:'Services',minutes:20,
  summary:'The office uses private 192.168.1.0/24 addresses; the ISP knows only R1\'s public 203.0.113.2. Configure PAT (NAT overload) so every PC shares that address.',
+ concept:'PAT lets a whole private network share one public address by translating each connection to a unique port.',
  objectives:['Mark NAT inside and outside interfaces','Match inside hosts with a standard ACL','Configure ip nat inside source list … interface … overload and read show ip nat translations'],
  setup:()=>board([
   dev('r1','router','R1',560,220,{net:{ifaces:{Cu1:{ip:'192.168.1.1',mask:LAN},Cu2:{ip:'203.0.113.2',mask:P30}},routes:[{prefix:'0.0.0.0',mask:'0.0.0.0',nextHop:'203.0.113.1'}]}}),

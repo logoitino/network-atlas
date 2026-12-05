@@ -9,6 +9,7 @@ const poTrunk=(b:Board,s:string)=>{const d=b.devices.find(x=>x.id===s);return PO
 export const exercise:Exercise={
  id:'etherchannel-lacp',title:'EtherChannel with LACP',level:'Advanced',track:'Switching',minutes:15,
  summary:'Bundle two 1G links between SW1 and SW2 into one LACP port-channel so both carry traffic instead of STP blocking one.',
+ concept:'EtherChannel bundles several links into one logical link so all of them carry traffic instead of spanning tree blocking extras.',
  objectives:['Configure channel-group N mode active (LACP)','Configure the logical Port-channel interface as a trunk','Read show etherchannel summary flags (SU, P)'],
  setup:()=>board([dev('sw1','switch','SW1',340,200,{net:{stp:{priority:4096}}}),dev('sw2','switch','SW2',820,200),
   host('pc1','PC1',260,460,'10.0.0.11'),host('pc2','PC2',900,460,'10.0.0.12')],

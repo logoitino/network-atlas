@@ -21,6 +21,7 @@ const routerTask=(r:typeof R[number]):ExerciseTask=>({id:`ospf-${r.id}`,title:`E
 export const exercise:Exercise={
  id:'ospf-single-area',title:'OSPF single area with loopback router-IDs',level:'Advanced',track:'Routing',minutes:25,
  summary:'Three routers in a triangle. Enable OSPF area 0 everywhere, pin router-IDs to loopbacks, then verify adjacencies and learned routes.',
+ concept:'OSPF routers discover each other and share link-state information so every router computes the best paths automatically.',
  objectives:['Configure router ospf with network/wildcard statements','Set explicit router-IDs from loopbacks','Verify with show ip ospf neighbor and show ip route ospf'],
  setup:()=>board(R.map(r=>dev(r.id,'router',r.id.toUpperCase(),r.x,r.y,{net:{ifaces:{Cu1:{ip:r.a,mask:P30},Cu2:{ip:r.b,mask:P30}}}})),
   [wire('w12','r1','Cu1','r2','Cu1','cat6-ethernet'),wire('w23','r2','Cu2','r3','Cu1','cat6-ethernet'),wire('w31','r3','Cu2','r1','Cu2','cat6-ethernet')]),

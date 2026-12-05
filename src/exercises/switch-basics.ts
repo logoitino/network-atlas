@@ -4,6 +4,7 @@ import {board,dev,host,wire,pass,fail,net,D,type ExerciseModule} from './kit.ts'
 export const exercise:Exercise={
  id:'switch-basics',title:'Basic switch setup',level:'Starter',track:'Switching',minutes:10,
  summary:'Give a factory-default Catalyst 9300 its identity: hostname, enable secret, login banner, a console password — then save it so it survives a reload.',
+ concept:'A new switch needs a name, a protected privileged mode and a saved configuration before it goes into service.',
  objectives:['Move between user EXEC, privileged EXEC and global configuration','Protect privileged mode with an encrypted enable secret','Understand running-config vs startup-config'],
  setup:()=>board([dev('sw1','switch','Switch',560,240),host('pc1','PC1',300,420,'192.168.1.11','255.255.255.0','192.168.1.1')],[wire('c1','pc1','Cu1','sw1','Cu1','cat6-ethernet')]),
  tasks:[
