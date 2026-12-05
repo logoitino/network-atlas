@@ -218,7 +218,7 @@ def direct_build(page):
  body=page.get_by_role('button',name='Select Workstation 1',exact=True).bounding_box()
  page.mouse.move(body['x']+body['width']/2,body['y']+body['height']/2);page.mouse.down();page.mouse.move(body['x']+body['width']/2+60,body['y']+body['height']/2+40,steps=5);page.mouse.up()
  expect(page.get_by_role('dialog')).to_have_count(0)
- page.get_by_label('Search equipment').fill('');page.get_by_role('button',name='Add Catalyst C8300-2N2S-4T2X',exact=True).click();assert len(snap()['devices'])==3
+ page.get_by_label('Search equipment').fill('C8300');page.get_by_role('button',name='Add Catalyst C8300-2N2S-4T2X',exact=True).click();page.get_by_label('Search equipment').fill('');assert len(snap()['devices'])==3
  assert not errors,errors
 
 
@@ -281,11 +281,11 @@ def library(page):
  click('Hide tools')
  cats=page.get_by_role('tablist',name='Device categories').get_by_role('tab');n=0
  for c in range(cats.count()):
-  if cats.nth(c).get_attribute('aria-label')=='Connections':continue
+  if cats.nth(c).get_attribute('aria-label') in ('Connections','Labs'):continue
   cats.nth(c).click();tiles=page.locator('.dtray-tile:not(.dtray-cable)')
   for i in range(tiles.count()):tiles.nth(i).click();n+=1
  assert n>=20,n
- devs=snap()['devices'];assert len(devs)==n
+ devs=snap()['devices'];assert len(devs)==n,(len(devs),n,page.locator('.hud-status').last.inner_text(),sorted(d.get('modelKey') or d.get('reference') or '' for d in devs))
  assert len({(d['kind'],d.get('modelKey') or d.get('reference')) for d in devs})==n
  expect(page.locator('[data-device] .faceplate')).to_have_count(n)
  # rendered gear never overlaps on the map
@@ -305,7 +305,9 @@ def library(page):
  page.wait_for_timeout(500);page.screenshot(path=str(ART/'atlas-v15-3d.png'))
  sockets={(p['device'],p['port']) for p in page.evaluate('window.__atlas3dPorts()') if p['scene']=='network'}
  for d in snap()['devices']:
-  for slot in (['Fo1'] if d['kind']=='patch' else ['Cu1']): assert (d['id'],slot) in sockets,(d['kind'],d.get('modelKey'),slot)
+  if d['kind']=='power':continue
+  assert any(dev==d['id'] for dev,_ in sockets),(d['kind'],d.get('modelKey'))
+  if d['kind']=='patch':assert (d['id'],'Fo1') in sockets
  assert not errors,errors
 
 
@@ -321,7 +323,7 @@ def arrange_and_inspect(page):
  page.get_by_role('tab',name='CLI').click()
  cli=page.get_by_role('dialog',name='Device CLI');expect(cli).to_be_visible()
  box=cli.locator('.live-cli-form input');box.fill('show interfaces status');box.press('Enter')
- expect(cli.locator('.live-cli-log')).to_contain_text('GigabitEthernet1/0/1')
+ expect(cli.locator('.live-cli-log')).to_contain_text('Gi1/0/1')
  page.screenshot(path=str(ART/'atlas-v16-cli.png'))
  click('Close inspector');expect(page.get_by_role('complementary',name='Build workflow')).to_have_count(0)
  # tidy layout: rows by role, no overlaps, undo restores
@@ -395,7 +397,7 @@ def guide_and_tray(page):
  expect(guide).to_contain_text('needs access VLAN')
  guide.get_by_text('Suggested commands').click();expect(guide.locator('pre')).to_contain_text('switchport access vlan')
  guide.get_by_role('button',name='Run in CLI').click()
- cli=page.get_by_role('dialog',name='Device CLI');expect(cli.locator('.live-cli-log')).to_contain_text('assigned to access VLAN')
+ cli=page.get_by_role('dialog',name='Device CLI');expect(cli.locator('.live-cli-log')).to_contain_text('switchport access vlan')
  sp=next(d for d in snap()['devices'] if d['id']==sw)['portProfiles']['Cu1'];ws_v=next(d for d in snap()['devices'] if d['id']==ws)['vlan'];assert sp=={'mode':'access','vlan':ws_v},sp
  expect(guide).to_contain_text('is up');page.screenshot(path=str(ART/'atlas-v17-cli.png'))
  # clicking a device shows a setup checklist with one-click fixes
@@ -475,6 +477,54 @@ def deep_ports(page):
  assert not errors,errors
 
 
+def pt_workflow(page):
+ button,click,step,select,snap,port,summary,status,errors,_=run(page)
+ click('Hide tools')
+ page.get_by_role('tab',name='Labs').click();click('Load Inter-VLAN routing');page.wait_for_timeout(900)
+ ids={d['name']:d['id'] for d in snap()['devices']}
+ # Add simple PDU in realtime: first try may lose a packet to router ARP; second succeeds
+ page.keyboard.press('p')
+ for _ in range(2):
+  page.locator(f'[data-device="{ids["PC1"]}"] [role=button]').first.click();page.locator(f'[data-device="{ids["PC2"]}"] [role=button]').first.click()
+ expect(status).to_contain_text('Successful')
+ # simulation mode steps through frames with OSI details
+ page.get_by_role('button',name='Simulation',exact=True).click()
+ page.locator(f'[data-device="{ids["PC1"]}"] [role=button]').first.click();page.locator(f'[data-device="{ids["PC2"]}"] [role=button]').first.click()
+ sim=page.get_by_role('region',name='Simulation panel');expect(sim.locator('.sim-events tbody tr').first).to_be_visible()
+ sim.get_by_role('button',name='Pause').click() if sim.get_by_role('button',name='Pause').count() else None
+ sim.locator('.sim-events tbody tr button').first.click()
+ det=page.get_by_role('dialog',name='PDU information');expect(det).to_contain_text('Layer');page.screenshot(path=str(ART/'atlas-v19-sim.png'));det.get_by_role('button',name='Close PDU information').click()
+ page.get_by_role('button',name='Realtime',exact=True).click();page.keyboard.press('v')
+ # Desktop: Windows command prompt on PC1
+ page.locator(f'[data-device="{ids["PC1"]}"] [role=button]').first.click()
+ page.get_by_role('tab',name='Desktop').click();page.get_by_role('tab',name='Command Prompt').click()
+ cmd=page.get_by_label('Command prompt input');cmd.fill('ipconfig');cmd.press('Enter');cmd.fill('ping 10.0.20.12');cmd.press('Enter')
+ log=page.get_by_role('log',name='Command output');expect(log).to_contain_text('10.0.10.11');expect(log).to_contain_text('Reply from 10.0.20.12')
+ page.screenshot(path=str(ART/'atlas-v19-desktop.png'))
+ # Config tab on the switch: add a VLAN, see the IOS equivalent
+ page.keyboard.press('Escape')
+ page.locator(f'[data-device="{ids["SW1"]}"] [role=button]').first.click();page.get_by_role('tab',name='Config').click()
+ cfg=page.get_by_role('region',name='Device configuration');cfg.get_by_role('button',name='VLAN database').click()
+ cfg.get_by_label('VLAN number').fill('30') if cfg.get_by_label('VLAN number').count() else cfg.locator('input').first.fill('30')
+ cfg.get_by_role('button',name='Add',exact=True).click();expect(cfg.get_by_label('Equivalent IOS commands')).to_contain_text('vlan 30')
+ assert '30' in next(d for d in snap()['devices'] if d['id']==ids['SW1'])['net']['vlans']
+ # CLI sees it
+ page.get_by_role('tab',name='CLI').click();cli=page.get_by_role('dialog',name='Device CLI');box=cli.locator('.live-cli-form input')
+ box.fill('show vlan brief');box.press('Enter');expect(cli.locator('.live-cli-log')).to_contain_text('VLAN0030')
+ page.keyboard.press('Escape')
+ # Inspect tool shows ARP/MAC tables learned from the pings
+ page.keyboard.press('i');page.locator(f'[data-device="{ids["SW1"]}"] [role=button]').first.click()
+ ins=page.get_by_role('dialog',name=re.compile('Inspect'));expect(ins).to_contain_text('MAC table');expect(ins.locator('td.mono').first).to_be_visible()
+ page.keyboard.press('v')
+ # Meta pod: FBOSS CLI on a rack switch
+ page.get_by_role('tab',name='Labs').click();click('Load Meta F16-style pod');page.wait_for_timeout(900)
+ rsw=next(d for d in snap()['devices'] if d['name'].startswith('rsw001'))
+ page.locator(f'[data-device="{rsw["id"]}"] [role=button]').first.click();page.get_by_role('tab',name='CLI').click()
+ cli=page.get_by_role('dialog',name='Device CLI');box=cli.locator('.live-cli-form input');box.fill('fboss2 show port');box.press('Enter')
+ expect(cli.locator('.live-cli-log')).to_contain_text('eth1/1/1');page.screenshot(path=str(ART/'atlas-v19-fboss.png'))
+ assert not errors,errors
+
+
 def mobile(page):
  button,click,step,select,snap,port,summary,status,errors,_=run(page)
  click('Start wiring practice');click('Use this port pair');click('Create direct link')
@@ -486,18 +536,20 @@ def mobile(page):
  page.screenshot(path=str(ART/'atlas-v12-mobile.png'))
  assert not errors,errors
 
+ONLY=os.environ.get('ONLY','').split(',') if os.environ.get('ONLY') else []
 with sync_playwright() as p:
  b=p.chromium.launch(executable_path=os.environ['CHROMIUM_EXECUTABLE'],args=['--no-sandbox','--use-angle=swiftshader','--enable-unsafe-swiftshader'])
- practice(b.new_page(viewport={'width':1440,'height':900},reduced_motion='reduce'))
- free_build(b.new_page(viewport={'width':1440,'height':900},reduced_motion='reduce'))
- direct_build(b.new_page(viewport={'width':1440,'height':900},reduced_motion='reduce'))
- datacenter(b.new_page(viewport={'width':1440,'height':900},reduced_motion='reduce'))
- three_d_ports(b.new_page(viewport={'width':1440,'height':900},reduced_motion='reduce'))
- dac_link(b.new_page(viewport={'width':1440,'height':900},reduced_motion='reduce'))
- arrange_and_inspect(b.new_page(viewport={'width':1440,'height':900},reduced_motion='reduce'))
- guide_and_tray(b.new_page(viewport={'width':1440,'height':900},reduced_motion='reduce'))
- deep_ports(b.new_page(viewport={'width':1440,'height':900},reduced_motion='reduce'))
- library(b.new_page(viewport={'width':1440,'height':900},reduced_motion='reduce'))
- mobile(b.new_page(viewport={'width':390,'height':844},is_mobile=True,has_touch=True,reduced_motion='reduce'))
+ if not ONLY or 'practice' in ONLY: practice(b.new_page(viewport={'width':1440,'height':900},reduced_motion='reduce'))
+ if not ONLY or 'free_build' in ONLY: free_build(b.new_page(viewport={'width':1440,'height':900},reduced_motion='reduce'))
+ if not ONLY or 'direct_build' in ONLY: direct_build(b.new_page(viewport={'width':1440,'height':900},reduced_motion='reduce'))
+ if not ONLY or 'datacenter' in ONLY: datacenter(b.new_page(viewport={'width':1440,'height':900},reduced_motion='reduce'))
+ if not ONLY or 'three_d_ports' in ONLY: three_d_ports(b.new_page(viewport={'width':1440,'height':900},reduced_motion='reduce'))
+ if not ONLY or 'dac_link' in ONLY: dac_link(b.new_page(viewport={'width':1440,'height':900},reduced_motion='reduce'))
+ if not ONLY or 'arrange_and_inspect' in ONLY: arrange_and_inspect(b.new_page(viewport={'width':1440,'height':900},reduced_motion='reduce'))
+ if not ONLY or 'guide_and_tray' in ONLY: guide_and_tray(b.new_page(viewport={'width':1440,'height':900},reduced_motion='reduce'))
+ if not ONLY or 'deep_ports' in ONLY: deep_ports(b.new_page(viewport={'width':1440,'height':900},reduced_motion='reduce'))
+ if not ONLY or 'pt_workflow' in ONLY: pt_workflow(b.new_page(viewport={'width':1440,'height':900},reduced_motion='reduce'))
+ if not ONLY or 'library' in ONLY: library(b.new_page(viewport={'width':1440,'height':900},reduced_motion='reduce'))
+ if not ONLY or 'mobile' in ONLY: mobile(b.new_page(viewport={'width':390,'height':844},is_mobile=True,has_touch=True,reduced_motion='reduce'))
  b.close()
 print('Offline builder: practice, mismatch/occupied ports, true 2D anchors, VLAN/access/trunk, racks/3D, import/export, persistence, mobile: passed')

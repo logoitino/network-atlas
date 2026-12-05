@@ -38,6 +38,10 @@ export const applianceModels:Record<ApplianceKind,{key:ApplianceModel;brand:stri
   {key:'orv3-bbu-shelf',brand:'OCP',model:'Open Rack V3 battery backup (BBU) shelf',u:1,mount:'orv3',meta:true,source:'https://www.opencompute.org/documents/open-rack-v3-bbu-module-spec-1-4-pdf'},
  ],
 };
+const PREFERRED=new Set<string>(['c8300-2n2s-4t2x','r760']);
+// Classic enterprise models first so defaults stay Cisco; Meta/OCP gear follows in its own tray category.
+for(const k of Object.keys(applianceModels) as ApplianceKind[])applianceModels[k].sort((a,b)=>Number(Boolean(a.meta))-Number(Boolean(b.meta))||(PREFERRED.has(b.key)?1:0)-(PREFERRED.has(a.key)?1:0));
+
 /** Mount standard of a model (19-inch with ORv3 adapter when not stated). */
 export const modelMount=(kind:ApplianceKind,key?:ApplianceModel):MountStandard=>applianceModels[kind]?.find(m=>m.key===key)?.mount??'eia19-adapter';
 /** Source URL for a model (public spec/datasheet/post). */

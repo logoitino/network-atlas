@@ -211,7 +211,9 @@ export function Builder({view}:{view:'network'|'dc'}){
   const roots=board.devices.filter(v=>!v.stackOn);
   const neigh=(id:string)=>board.cables.flatMap(c=>c.a.device===id?[c.b.device]:c.b.device===id?[c.a.device]:[]).map(n=>stackRoot(board,at(board,n)!).id);
   const endpoint=(k:string)=>k==='workstation'||k==='ap'||k==='phone';
-  const tierOf=(v:Device)=>v.kind==='router'||v.kind==='firewall'?0:v.kind==='switch'?(neigh(v.id).some(n=>{const k=at(board,n)!.kind;return endpoint(k)||k==='server';})?2:1):v.kind==='server'||v.kind==='patch'?3:4;
+  // Campus: access = switches with end users. Data center (no end users): leaf = switches with servers.
+  const anyEdgeSwitch=roots.some(v=>v.kind==='switch'&&neigh(v.id).some(n=>endpoint(at(board,n)!.kind)));
+  const tierOf=(v:Device)=>v.kind==='router'||v.kind==='firewall'?0:v.kind==='switch'?(neigh(v.id).some(n=>{const k=at(board,n)!.kind;return endpoint(k)||(!anyEdgeSwitch&&k==='server');})?2:1):v.kind==='server'||v.kind==='patch'?3:4;
   const tiers=[0,1,2,3,4].map(t=>roots.filter(v=>tierOf(v)===t).sort((a,b)=>a.x-b.x)).filter(t=>t.length);
   const target=new Map<string,[number,number]>();let y=150;
   for(const row of tiers){
