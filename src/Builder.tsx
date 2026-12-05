@@ -15,6 +15,8 @@ import {ConfigurePanel,WiringPanel,endpointLabel} from './BuilderWorkflow';
 import {Faceplate,faceplatePort,jackFor,panelSpec} from './Faceplate';
 import {rackFaceW,rackUnitH} from './panels';
 import type {Rack as BoardRack} from './board';
+import {rackLabel,mountNote} from './board';
+import {rackPower,rackThermal} from './power';
 import {cableAt,cableLegend,nextPracticeConfig,nextPracticeLink,noEnd,practiceEndpoints,sameEndpoint,wiringPractice} from './builderGuide';
 import {GuidePanel,DeviceSummary,SetupChecklist,CableGlyph,trayItems,CommandBlock} from './LiveGuideUI';
 import {acceptsCable,plugCable,liveSuggestion,deviceCommands,type GuideAction,type GuideCommands} from './liveGuide';
@@ -63,6 +65,7 @@ export function Builder({view}:{view:'network'|'dc'}){
  const [autoCable,setAutoCable]=useState<Endpoint|null|undefined>(undefined);
  const [exState,setExStateRaw]=useState<ExerciseState|null>(loadExerciseState),[guideOpen,setGuideOpen]=useState<boolean>(()=>Boolean(loadExerciseState()?.open));
  const setExState=(s:ExerciseState|null)=>{setExStateRaw(s);saveExerciseState(s);};
+ const [dcSide,setDcSide]=useState<'front'|'rear'>('front'),[wideDock,setWideDock]=useState(false);
  const [trafficOpen,setTrafficOpen]=useState(false),[flows,setFlows]=useState<Flow[]>(loadFlows),[trafficOn,setTrafficOn]=useState(false);
  useEffect(()=>{try{localStorage.setItem(FLOWS_KEY,JSON.stringify(flows));}catch{/* full */}},[flows]);
  const liveFlows=useMemo(()=>flows.filter(f=>board.devices.some(d=>d.id===f.src)&&(board.devices.some(d=>d.id===f.dst)||/^\d+\.\d+\.\d+\.\d+$/.test(f.dst))),[flows,board.devices]);
@@ -288,7 +291,7 @@ export function Builder({view}:{view:'network'|'dc'}){
 
  function fitMap(){
   const boxes=board.devices.map(v=>{const [x,y]=nodeCoords(v),s=panelSpec(v);return [x-s.w/2-20,y-s.h/2-30,x+s.w/2+20,y+s.h/2+70];});
-  if(view==='dc'){const racked=board.devices.some(v=>board.racks.some(r=>r.id===v.rack));board.racks.forEach((r,i)=>boxes.push([rackX(i)-30,RACK_TOP-72,rackX(i)+RACK_W+160,RACK_TOP+r.units*uhOf(r)+20]));}
+  if(view==='dc'){const racked=board.devices.some(v=>board.racks.some(r=>r.id===v.rack));board.racks.forEach((r,i)=>boxes.push([rackX(i)-30,RACK_TOP-72,rackX(i)+RACK_W+160,RACK_TOP+r.units*uhOf(r)+56]));}
   if(!boxes.length){glideCamera({x:0,y:0,zoom:1});return;}
   const minX=Math.min(...boxes.map(b=>b[0])),minY=Math.min(...boxes.map(b=>b[1])),maxX=Math.max(...boxes.map(b=>b[2]))+(view==='network'?0:0),maxY=Math.max(...boxes.map(b=>b[3]));
   const left=minX-(show2D?60:30); // keep gear clear of the tool rail
@@ -648,6 +651,7 @@ export function Builder({view}:{view:'network'|'dc'}){
     {isHost(focusDevice)&&<button role="tab" aria-selected={!cli&&tab==='desktop'} onClick={()=>{setLiveOpen(false);setInspTab('desktop');}}>Desktop</button>}
     <button onClick={()=>showChassis(focusDevice.id)}>360°</button>
     <button onClick={()=>zoomToDevice(focusDevice.id)} title="Zoom to device (F)">Zoom</button>
+    <button aria-pressed={wideDock} onClick={()=>setWideDock(w=>!w)} title="Widen the inspector (more room for the CLI)" aria-label="Widen inspector">⇔</button>
     <span className="inspector-spacer"/>
     <button className="inspector-close" aria-label="Close inspector" onClick={()=>{setFocus(null);setLiveOpen(false);}}>Done</button>
    </div>
@@ -666,7 +670,7 @@ export function Builder({view}:{view:'network'|'dc'}){
 
 
  return <main className="builder full-lab">
-  <div className={`lab-stage workflow-stage${mountTools?'':' tools-closed'}${chassisOpen?' is-chassis':''}`}>
+  <div className={`lab-stage workflow-stage${wideDock?' wide-dock':''}${mountTools?'':' tools-closed'}${chassisOpen?' is-chassis':''}`}>
    <header className="lab-hud-top workflow-hud">
     <div className="hud-title">
      <h1>{view==='network'?'Network Builder':'Data Center'}</h1>
@@ -675,6 +679,7 @@ export function Builder({view}:{view:'network'|'dc'}){
     <div className="workflow-view" role="group" aria-label="Workspace display controls">
      {chassisOpen?<button onClick={()=>setChassisOpen(false)}>Back to workspace</button>:<>
       <label><span>View</span><select aria-label="Workspace view" value={view==='network'?(net3d?'3d':'2d'):(three?'3d':'2d')} onChange={e=>{if(view==='network')setNet3d(e.target.value==='3d');else setThree(e.target.value==='3d');dismissHoverNow();}}><option value="2d">{view==='network'?'2D map':'Rack elevation'}</option><option value="3d">{view==='network'?'3D bench':'3D racks'}</option></select></label>
+      {view==='dc'&&show2D&&<button aria-pressed={dcSide==='rear'} onClick={()=>{setDcSide(s=>s==='front'?'rear':'front');note(dcSide==='front'?'Rear view: PSUs, fans and airflow. Data ports and cables are on the front.':'Front view.');}} title="Flip the racks">{dcSide==='front'?'Rear view':'Front view'}</button>}
       <button aria-controls="builder-workflow" aria-expanded={mountTools} onClick={()=>{setTools(!tools);dismissHoverNow();}}>{mountTools?'Hide tools':'Show tools'}</button>
      </>}
     </div>
@@ -801,7 +806,11 @@ export function Builder({view}:{view:'network'|'dc'}){
        <defs><pattern id="board-grid" width="22" height="22" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1.1" fill="#c3ced4"/></pattern></defs>
        <rect data-bg="1" x={cam2d.x-2000} y={cam2d.y-2000} width={vw+4000} height={vh+4000} fill="url(#board-grid)"/>
        {view==='dc'&&board.racks.map((r,i)=>{const x0=rackX0(r,i),U_H=uhOf(r),RACK_FACE_W=fwOf(r),RW=RACK_FACE_W+RAIL*2,h=r.units*U_H;return <g key={r.id} className="rack-frame">
-        <text x={x0+RW/2} y={RACK_TOP-22} textAnchor="middle" className="rack-name">{r.name} · {r.units}{r.standard==='orv3'?' OU · Open Rack V3':'U · 19-inch'}</text>
+        <text x={x0+RW/2} y={RACK_TOP-22} textAnchor="middle" className="rack-name">{rackLabel(board,r.id)} · {r.name} · {r.units}{r.standard==='orv3'?' OU · Open Rack V3':'U · 19-inch'}{dcSide==='rear'?' · rear':''}</text>
+        {(()=>{const pw=rackPower(board,r.id,{traffic:trafficOn?.4:0}),th=rackThermal(board,r.id,{traffic:trafficOn?.4:0}),frac=pw.usableW?Math.min(1.2,pw.drawW/pw.usableW):0,warn=[...pw.warnings,...th.warnings];return <g className="rack-env" transform={`translate(${x0-8} ${RACK_TOP+h+18})`}>
+         <title>{`Power ${Math.round(pw.drawW)} W of ${Math.round(pw.usableW)} W usable (${pw.feeds}${pw.feeds==='A/B'?', one feed must carry the rack':''})${pw.holdupS?` · BBU hold-up ${Math.round(pw.holdupS)} s`:''}\nHeat ${Math.round(th.heatBtu)} BTU/hr · inlet ${th.inletC.toFixed(1)} °C · exhaust ${th.exhaustC.toFixed(1)} °C${warn.length?'\n'+warn.join('\n'):''}`}</title>
+         <rect width={RW+16} height="10" rx="5" className="env-track"/><rect width={(RW+16)*Math.min(1,frac)} height="10" rx="5" className={`env-fill${frac>1?' over':frac>.8?' hot':''}`}/>
+         <text y="24" className="env-label">⚡ {(pw.drawW/1000).toFixed(1)} / {(pw.usableW/1000).toFixed(1)} kW · 🌡 {th.inletC.toFixed(0)}→{th.exhaustC.toFixed(0)} °C{warn.length?` · ⚠ ${warn.length}`:''}</text></g>;})()}
         <rect x={x0-8} y={RACK_TOP-12} width={RW+16} height={h+24} rx="4" className={`rack-cabinet${r.standard==='orv3'?' orv3':''}`}/>
         <rect x={x0+RAIL} y={RACK_TOP} width={RACK_FACE_W} height={h} className="rack-bay"/>
         {Array.from({length:r.units},(_,k)=><g key={k}><line x1={x0+RAIL} x2={x0+RAIL+RACK_FACE_W} y1={RACK_TOP+k*U_H} y2={RACK_TOP+k*U_H} className="rack-u-line"/><text x={x0+RAIL-6} y={RACK_TOP+k*U_H+U_H/2+3} textAnchor="end" className="rack-u">{r.units-k}</text></g>)}
@@ -838,10 +847,10 @@ export function Builder({view}:{view:'network'|'dc'}){
            if(arrow[e.key]){e.preventDefault();const [dx,dy]=arrow[e.key];shift(base.id,base.x+dx,base.y+dy);}
            else if(e.key==='Enter'||e.key===' '){e.preventDefault();selectOnCanvas(x.id);}
           }}>
-          <Faceplate board={board} device={x} lod={lod} selected={pick===x.id||focus?.kind==='device'&&focus.id===x.id}/>
+          <Faceplate board={board} device={x} lod={lod} side={view==='dc'&&dcSide==='rear'&&inRack?'rear':undefined} selected={pick===x.id||focus?.kind==='device'&&focus.id===x.id}/>
           <text x={inRack?panelSpec(x).w/2+RAIL+10:-panelSpec(x).w/2} y={inRack?4:-panelSpec(x).h/2-8} className="dev-name" style={kScale>1.5?{fontSize:`${(11*1.5/kScale).toFixed(2)}px`}:undefined}><tspan className={x.kind==='patch'?'dev-dot passive':deviceOnline(x)?'dev-dot on':'dev-dot off'}>●</tspan> {x.name}{tier.total>1&&view==='network'?` · stack ${tier.index+1}/${tier.total}`:''}<tspan className="dev-sub">{'  '}{panelSpec(x).view}{x.kind!=='patch'&&!deviceOnline(x)?' · powered off':''}</tspan></text>
          </g>
-         {ports(x).map(p=>{
+         {!(view==='dc'&&dcSide==='rear'&&inRack)&&ports(x).map(p=>{
           const e={device:x.id,port:p},j=jackFor(x,p),installed=cableAt(board,e);if(!j)return null;
           const hw=Math.max(14,j.w+5),hh=Math.max(14,j.h+5),cx=j.x+j.w/2,cy=j.y+j.h/2;
           const held=pendingCable,src=held?held.from:wireDrag?.from??(connecting&&wireStart.port?wireStart:null);
@@ -861,7 +870,7 @@ export function Builder({view}:{view:'network'|'dc'}){
         </g>;
        })}
        {view==='dc'&&board.racks.length>0&&<g className="overhead-tray" aria-hidden="true"><rect x={rackX(0)-20} y={TRAY_Y} width={rackX(board.racks.length-1)+RACK_W+40-rackX(0)} height="16" rx="2"/>{Array.from({length:Math.ceil((rackX(board.racks.length-1)+RACK_W+40-rackX(0))/24)},(_,k)=><line key={k} x1={rackX(0)-20+k*24} x2={rackX(0)-20+k*24} y1={TRAY_Y} y2={TRAY_Y+16}/>)}<text x={rackX(0)-16} y={TRAY_Y-4}>Overhead ladder tray</text></g>}
-       {view==='dc'&&<g className="dc-cables">{cableLayer}</g>}
+       {view==='dc'&&dcSide==='front'&&<g className="dc-cables">{cableLayer}</g>}
        {guides.map((gd,i)=>gd.x!==undefined?<line key={i} className="snap-guide" x1={gd.x} x2={gd.x} y1={cam2d.y-50} y2={cam2d.y+vh+50}/>:<line key={i} className="snap-guide" y1={gd.y} y2={gd.y} x1={cam2d.x-50} x2={cam2d.x+vw+50}/>)}
        {simCursor>=0&&simEvents[simCursor]&&(()=>{const ev=simEvents[simCursor],dv=at(board,ev.device);if(!dv)return null;
         const nd=ev.nextDevice?at(board,ev.nextDevice):undefined;

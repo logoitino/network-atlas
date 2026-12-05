@@ -18,7 +18,17 @@ export type NetExt=NetConfig&{
  enablePassword?:string;servicePwEnc?:boolean;noDomainLookup?:boolean;
  lines?:{con?:{password?:string;login?:boolean};vty?:{password?:string;login?:boolean;transport?:string}};
  stpVlan?:Record<string,number>;             // spanning-tree vlan N priority P
+ acls?:Record<string,AclCfg>;                 // access-list N / ip access-list standard|extended NAME
+ nat?:{rules:NatRule[]};                      // ip nat inside source …
+ portChannels?:Record<string,{description?:string;shutdown?:boolean}>; // interface port-channel N
+ junosCommits?:{at:string;set:string[]}[];
 };
+export type AclRule={seq:number;action:'permit'|'deny';proto:string;src:string;dst:string;text:string};
+export type AclCfg={kind:'standard'|'extended';numbered:boolean;rules:AclRule[]};
+export type NatRule={kind:'dynamic';list:string;iface?:string;pool?:string;overload:boolean}|{kind:'static';local:string;global:string};
+/** Per-interface fields the CLI writes beyond IfaceCfg (engine may adopt them). */
+export type IfExt={channelGroup?:{id:number;mode:'active'|'passive'|'on'|'desirable'|'auto'};aclIn?:string;aclOut?:string;nat?:'inside'|'outside';
+ portSecurity?:{enabled:boolean;max?:number;violation?:'protect'|'restrict'|'shutdown';sticky?:boolean;macs?:string[]};ospfArea?:number;ospfPid?:number;mtu?:number};
 
 const modelKey=(d:Device)=>String(d.modelKey??'');
 export function flavorOf(d:Device):Flavor{
@@ -42,7 +52,8 @@ export const cliName=(d:Device,p:string):string=>{
  if(d.kind==='server'&&isOcpHost(d))return `eth${Math.max(0,ports(d).indexOf(p))}`;
  if(/\s/.test(n)){
   if(d.kind==='server')return isOcpHost(d)?`eth${Math.max(0,ports(d).indexOf(p))}`:({Cu1:'eno1',Cu2:'eno2',Fo1:'ens1f0',Fo2:'ens1f1'} as Record<string,string>)[p]??p;
-  return p;
+  const i=Math.max(0,ports(d).indexOf(p));
+  return d.kind==='workstation'?'Ethernet':d.kind==='ap'||d.kind==='phone'?'GigabitEthernet0':d.kind==='firewall'?`Ethernet1/${i+1}`:`Ethernet${i}`;
  }
  return n.replace('GigabitEthernet','Gi').replace('TenGigabitEthernet','Te').replace('TwentyFiveGigE','Twe').replace('HundredGigE','Hu');
 };
@@ -130,4 +141,11 @@ export function pingTally(ev:SimEvent[],from:string,count:number,ok:boolean):{re
  const unreachable=!ok&&ev.some(e=>e.action==='drop'&&/unreach|no route/i.test(e.reason??e.summary));
  const lost=count-r;
  return {replies:r,unreachable,marks:(unreachable?'U.'.repeat(count).slice(0,lost):'.'.repeat(lost))+'!'.repeat(r)};
+}
+
+/** Ports in faceplate order (numeric order of the printed names), never simulator slot order. */
+export function orderedPorts(d:Device):string[]{
+ const key=(p:string)=>(cliName(d,p).match(/\d+/g)??['999']).map(Number);
+ const pre=(p:string)=>/^(Te|Tw|Hu|Fo|xe|et|Eth.*\/(49|5\d))/.test(cliName(d,p))?1:0;
+ return [...ports(d)].sort((a,b)=>{const ka=key(a),kb=key(b);for(let i=0;i<Math.max(ka.length,kb.length);i++){const x=(ka[i]??-1)-(kb[i]??-1);if(x)return x;}return pre(a)-pre(b);});
 }

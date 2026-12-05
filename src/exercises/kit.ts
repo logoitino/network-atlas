@@ -83,3 +83,16 @@ export const unplug=(b:Board,id:string,port:string):Board=>({...b,cables:b.cable
 export const seat=(b:Board,id:string,port:string,optic:OpticKind):Board=>patch(b,id,d=>({...d,optics:{...d.optics,[port]:optic}}));
 export const setHost=(b:Board,id:string,h:NonNullable<NetConfig['host']>):Board=>patch(b,id,d=>({...d,net:{...d.net,host:h}}));
 export {ports,realPortName};
+
+// ---------------------------------------------------------------- Meta pod with stable ids
+import {metaPodPreset} from '../presets.ts';
+/** metaPodPreset() with deterministic ids: devices by short hostname (rsw001, fsw003, twshared101…), racks rk-net/rk-001/rk-002. */
+export function fixedPod():Board{
+ const p=metaPodPreset(),map=new Map<string,string>();
+ for(const d of p.devices)map.set(d.id,d.name.split('.')[0]);
+ p.racks.forEach((r,i)=>map.set(r.id,i===0?'rk-net':`rk-00${i}`));
+ const devices=p.devices.map(d=>({...d,id:map.get(d.id)!,rack:map.get(d.rack)??d.rack}));
+ const racks=p.racks.map(r=>({...r,id:map.get(r.id)!}));
+ const cables=p.cables.map((c,i)=>({...c,id:`cab-${i+1}`,a:{...c.a,device:map.get(c.a.device)!},b:{...c.b,device:map.get(c.b.device)!}}));
+ return board(devices,cables,racks);
+}

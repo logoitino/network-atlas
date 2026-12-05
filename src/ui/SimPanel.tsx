@@ -33,12 +33,13 @@ export function SimPanel({events,names,cursor,setCursor,playing,setPlaying,onClo
  const [filters,setFilters]=useState<Set<string>>(()=>new Set(KINDS));
  const [detail,setDetail]=useState<SimEvent|null>(null);
  const [speed,setSpeed]=useState(700);
- const shown=events.filter(e=>filters.has(e.kind));
+ // Like Packet Tracer, the list grows as frames are captured — future events (and the outcome) stay hidden.
+ const shown=events.slice(0,Math.max(0,cursor+1)).filter(e=>filters.has(e.kind));
  useEffect(()=>{if(!playing)return;if(cursor>=events.length-1){setPlaying(false);return;}const t=window.setTimeout(()=>setCursor(cursor+1),speed);return()=>window.clearTimeout(t);},[playing,cursor,events.length,speed]);
  useEffect(()=>{document.querySelector('.sim-events tr[aria-current=true]')?.scrollIntoView({block:'nearest'});},[cursor]);
  return <section className="sim-panel" aria-label="Simulation panel">
   <header>
-   <strong>Simulation</strong><span className="sim-count">{events.length?`${Math.min(cursor+1,events.length)}/${events.length}`:'no events'}</span>
+   <strong>Simulation</strong><span className="sim-count">{events.length?`${Math.max(0,cursor+1)} captured${cursor>=events.length-1?' · done':''}`:'no events'}</span>
    <div className="sim-ctrl" role="group" aria-label="Playback">
     <button onClick={()=>{setPlaying(false);setCursor(-1);onReset();}} title="Reset simulation" aria-label="Reset simulation">⏮</button>
     <button onClick={()=>{setPlaying(false);setCursor(Math.max(-1,cursor-1));}} title="Back" aria-label="Step back">◀</button>

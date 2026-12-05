@@ -3,10 +3,7 @@ import type {Board} from '../board';
 import type {Flow,TrafficResult} from '../net/traffic';
 import {defaultFlows,presetMix} from '../net/traffic';
 
-/* Shared traffic snapshot so port telemetry (tooltips, deep dive, health) can show measured load. */
-let current:TrafficResult|null=null;
-export const setTrafficSnapshot=(t:TrafficResult|null)=>{current=t;};
-export const portTraffic=(device:string,port:string)=>{const p=current?.ports[`${device}:${port}`];return p?{inBps:p.inBps,outBps:p.outBps}:undefined;};
+export {setTrafficSnapshot,portTraffic} from '../net/trafficStore';
 
 const APPS:{id:NonNullable<Flow['app']>;label:string;mix?:'web'|'east-west'|'elephant'|'voice'}[]=[
  {id:'web',label:'Web (TCP 443)',mix:'web'},{id:'storage',label:'East-west RPC',mix:'east-west'},{id:'backup',label:'Backup elephant (TCP)',mix:'elephant'},{id:'voice',label:'Voice (UDP RTP)',mix:'voice'},{id:'video',label:'Video (UDP)'},{id:'custom',label:'Custom'},

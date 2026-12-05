@@ -73,10 +73,46 @@ export function sanitizeNet(v:unknown):NetConfig|undefined{
 const id=(v:unknown):v is string=>typeof v==='string'&&/^[a-zA-Z0-9-]{1,64}$/.test(v);
 const name=(v:unknown):v is string=>typeof v==='string'&&v.trim().length>0&&v.length<=40;
 const int=(v:unknown,min:number,max:number)=>typeof v==='number'&&Number.isInteger(v)&&v>=min&&v<=max;
-export function parseBoard(raw:string):Board{if(raw.length>256_000)fail('Layout is larger than 256 KB.');const j=JSON.parse(raw);if(!j||j.version!==1||!Array.isArray(j.racks)||j.racks.length>12||!Array.isArray(j.devices)||j.devices.length>60||!Array.isArray(j.cables)||j.cables.length>160)fail('Unsupported layout format or layout limit exceeded.');const b=blank(),ids=new Set<string>();
- for(const r of j.racks){if(!r||!id(r.id)||ids.has(r.id)||!name(r.name)||!int(r.units,6,48))fail('Invalid or duplicate rack.');ids.add(r.id);if(r.standard!==undefined&&r.standard!=='eia19'&&r.standard!=='orv3')fail('Invalid rack standard.');if(r.row!==undefined&&!(typeof r.row==='string'&&/^[A-Z]$/.test(r.row)))fail('Invalid rack row.');if(r.blanking!==undefined&&typeof r.blanking!=='boolean')fail('Invalid rack blanking.');b.racks.push({id:r.id,name:r.name,units:r.units,...(r.standard==='orv3'?{standard:'orv3' as const}:{}),...(r.row?{row:r.row}:{}),...(r.blanking===false?{blanking:false}:{})});}
- for(const v of j.devices){const d=v as Device;if(!d||!id(d.id)||ids.has(d.id)||!Object.hasOwn(catalog,d.kind)||!name(d.name)||!int(d.x,MIN_X,MAX_X)||!int(d.y,MIN_Y,MAX_Y)||typeof d.power!=='boolean'||!int(d.vlan,1,4094)||!int(d.unit,1,48)||typeof d.rack!=='string'||!Array.isArray(d.disabled)||d.disabled.length>ports(d).length||d.disabled.some(p=>!ports(d).includes(p)))fail('Invalid or duplicate device.');
-  const pp:Record<string,PortProfile>={};if(d.portProfiles!==undefined){if(d.kind!=='switch'||!d.portProfiles||typeof d.portProfiles!=='object'||Array.isArray(d.portProfiles))fail('Invalid port profiles.');for(const [k,v] of Object.entries(d.portProfiles)){if(!ports(d).includes(k)||!v||!((v.mode==='access'&&int(v.vlan,1,4094))||(v.mode==='trunk'&&Array.isArray(v.allowed)&&v.allowed.length>0&&v.allowed.length<=32&&v.allowed.every(x=>int(x,1,4094)))))fail('Invalid switch port profile.');pp[k]=v.mode==='access'?{mode:'access',vlan:v.vlan}:{mode:'trunk',allowed:[...new Set(v.allowed)].sort((a,b)=>a-b)};}}
+/** Layout limits enforced by parseBoard (export for UI caps). */
+export const MAX_DEVICES=250,MAX_CABLES=1000,MAX_RACKS=48,MAX_LAYOUT_BYTES=4_000_000;
+/** VLAN list from any stored shape: number[] (old saves), '1-4094,10' strings, or [[first,last],…] ranges. Undefined if invalid. */
+export function parseVlanList(v:unknown):number[]|undefined{
+ const out=new Set<number>(),ok=(n:unknown):n is number=>int(n,1,4094);
+ const range=(a:unknown,z:unknown)=>{if(!ok(a)||!ok(z)||z<a)return false;for(let n=a;n<=z;n++)out.add(n);return true;};
+ const parts:unknown[]=typeof v==='string'?v.split(',').map(s=>s.trim()).filter(Boolean):Array.isArray(v)?v:[];
+ if(!parts.length)return;
+ for(const p of parts){
+  if(ok(p))out.add(p);
+  else if(typeof p==='string'&&/^\d+(-\d+)?$/.test(p)){const [a,z]=p.split('-').map(Number);if(!range(a,z??a))return;}
+  else if(Array.isArray(p)&&p.length===2){if(!range(p[0],p[1]))return;}
+  else return;
+ }
+ return [...out].sort((a,b)=>a-b);
+}
+/** Compact VLAN list text: [1,2,3,10] → '1-3,10'; 4094 VLANs → '1-4094'. */
+export function compactVlans(list:readonly number[]):string{
+ const s=[...new Set(list)].sort((a,b)=>a-b),out:string[]=[];
+ for(let i=0;i<s.length;){let j=i;while(j+1<s.length&&s[j+1]===s[j]+1)j++;out.push(j>i?`${s[i]}-${s[j]}`:`${s[i]}`);i=j+1;}
+ return out.join(',');
+}
+/** Save format: like JSON.stringify(board) but trunk VLAN lists are compact range strings (parseBoard reads both). */
+export function serializeBoard(b:Board,space?:number):string{
+ return JSON.stringify({...b,devices:b.devices.map(d=>d.portProfiles?{...d,portProfiles:Object.fromEntries(Object.entries(d.portProfiles).map(([k,v])=>[k,v.mode==='trunk'?{mode:'trunk',allowed:compactVlans(v.allowed)}:v]))}:d)},null,space);
+}
+export function parseBoard(raw:string):Board{
+ if(typeof raw!=='string'||!raw.trim())fail('The layout file is empty.');
+ if(raw.length>MAX_LAYOUT_BYTES)fail(`Layout is ${(raw.length/1e6).toFixed(1)} MB; the limit is ${MAX_LAYOUT_BYTES/1e6} MB.`);
+ let j:any;try{j=JSON.parse(raw);}catch(e){fail(`The layout is not valid JSON (${(e as Error).message}).`);}
+ if(!j||typeof j!=='object')fail('The layout is not a Network Atlas board.');
+ if(j.version!==1)fail(`Unsupported layout version ${JSON.stringify(j.version)} (expected 1).`);
+ if(!Array.isArray(j.racks)||!Array.isArray(j.devices)||!Array.isArray(j.cables))fail('The layout is missing its racks, devices or cables list.');
+ if(j.racks.length>MAX_RACKS)fail(`Layout has ${j.racks.length} racks; the limit is ${MAX_RACKS}.`);
+ if(j.devices.length>MAX_DEVICES)fail(`Layout has ${j.devices.length} devices; the limit is ${MAX_DEVICES}.`);
+ if(j.cables.length>MAX_CABLES)fail(`Layout has ${j.cables.length} cables; the limit is ${MAX_CABLES}.`);
+ const b=blank(),ids=new Set<string>();
+ for(const r of j.racks){if(!r||!id(r.id)||ids.has(r.id)||!name(r.name)||!int(r.units,6,48))fail(`Invalid or duplicate rack ${JSON.stringify(r?.name??r?.id)}: needs a unique id, a 1–40 character name and 6–48 units.`);ids.add(r.id);if(r.standard!==undefined&&r.standard!=='eia19'&&r.standard!=='orv3')fail('Invalid rack standard.');if(r.row!==undefined&&!(typeof r.row==='string'&&/^[A-Z]$/.test(r.row)))fail('Invalid rack row.');if(r.blanking!==undefined&&typeof r.blanking!=='boolean')fail('Invalid rack blanking.');b.racks.push({id:r.id,name:r.name,units:r.units,...(r.standard==='orv3'?{standard:'orv3' as const}:{}),...(r.row?{row:r.row}:{}),...(r.blanking===false?{blanking:false}:{})});}
+ for(const v of j.devices){const d=v as Device;if(!d||!id(d.id)||ids.has(d.id)||!Object.hasOwn(catalog,d.kind)||!name(d.name)||!int(d.x,MIN_X,MAX_X)||!int(d.y,MIN_Y,MAX_Y)||typeof d.power!=='boolean'||!int(d.vlan,1,4094)||!int(d.unit,1,48)||typeof d.rack!=='string'||!Array.isArray(d.disabled)||d.disabled.length>ports(d).length||d.disabled.some(p=>!ports(d).includes(p)))fail(`Invalid or duplicate device ${JSON.stringify(d?.name??d?.id)} (${d?.kind}): check its id, kind, name, position, VLAN, rack unit and disabled ports.`);
+  const pp:Record<string,PortProfile>={};if(d.portProfiles!==undefined){if(d.kind!=='switch'||!d.portProfiles||typeof d.portProfiles!=='object'||Array.isArray(d.portProfiles))fail('Invalid port profiles.');for(const [k,v] of Object.entries(d.portProfiles)){const allowed=v?.mode==='trunk'?parseVlanList(v.allowed):undefined;if(!ports(d).includes(k)||!v||!((v.mode==='access'&&int(v.vlan,1,4094))||(v.mode==='trunk'&&allowed)))fail(`Invalid switch port profile on ${d.name} ${k}.`);pp[k]=v.mode==='access'?{mode:'access',vlan:v.vlan}:{mode:'trunk',allowed:allowed!};}}
   if(d.reference!==undefined&&(d.kind!=='switch'||!isReference(d.reference)))fail('Unsupported chassis reference.');
   const op:Record<string,OpticKind>={};if(d.optics!==undefined){if(d.kind==='patch'||!d.optics||typeof d.optics!=='object'||Array.isArray(d.optics))fail('Invalid optics map.');for(const [k,val] of Object.entries(d.optics)){if(!ports(d).includes(k)||medium(k)!=='fiber'||!isOptic(val))fail('Invalid port optic.');op[k]=val;}}
   let psus:[boolean,boolean]|undefined;if(d.psus!==undefined){if(!hasDualPsu(d.kind)||!Array.isArray(d.psus)||d.psus.length!==2||d.psus.some(x=>typeof x!=='boolean'))fail('Invalid PSU bays.');psus=[d.psus[0],d.psus[1]];}
@@ -104,11 +140,11 @@ export function parseBoard(raw:string):Board{if(raw.length>256_000)fail('Layout 
  // Validate stored endpoints and slot lanes, not current hardware/optic fit. A down link is
  // still a real board record; the inspector explains how to restore carrier after loading.
  for(const c of j.cables){
-  if(!c||!id(c.id)||ids.has(c.id)||!c.a||!c.b||!['copper','fiber'].includes(c.media))fail('Invalid or duplicate cable.');
+  if(!c||!id(c.id)||ids.has(c.id)||!c.a||!c.b||!['copper','fiber'].includes(c.media))fail(`Invalid or duplicate cable ${JSON.stringify(c?.id)}.`);
   const rawType:unknown=c.type,type=cableTypeIsValid(rawType)?rawType:undefined;
   if(rawType!==undefined&&!type)fail('Invalid or duplicate cable.');
   if(type&&CABLE_TYPES[type].media!==c.media)fail('Cable slot lane does not match the named cable type.');
-  const why=cableIssue(b,c.a,c.b,c.media,type);if(why)fail(why);
+  const why=cableIssue(b,c.a,c.b,c.media,type);if(why){const x=at(b,c.a?.device),y=at(b,c.b?.device);fail(`Cable ${x?.name??c.a?.device} ${c.a?.port} ↔ ${y?.name??c.b?.device} ${c.b?.port}: ${why}`);}
   ids.add(c.id);b.cables.push({id:c.id,a:{device:c.a.device,port:c.a.port},b:{device:c.b.device,port:c.b.port},media:c.media,...(type?{type}:{}),...(int(c.createdAt,0,8.64e15)?{createdAt:c.createdAt}:{})});
  }
  return b;

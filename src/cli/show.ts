@@ -1,10 +1,11 @@
 /* Show-command renderers shared by IOS-XE, NX-OS and EOS flavours. Pure: (board, device, runtime) → text. */
-import {carrier,medium,ports,type Board,type Device} from '../board.ts';
+import {carrier,medium,type Board,type Device} from '../board.ts';
 import {portOptic,portTransceiverLabel,psuPair,hasDualPsu} from '../hardware.ts';
 import {portProfile} from '../switching.ts';
 import {portStat,fmtMac,macFor,deviceHealth,hash} from '../portTelemetry.ts';
 import type {NetRuntime,RouteEntry,IpBriefRow,ArpEntry,MacEntry} from '../net/types.ts';
 import {cliName,longIf,extOf,flavorOf,hostLabel,pidOf,serialOf,uptimeOf,mask2len,netOf,classfulLen,len2mask,isIp,inSubnet,ip2n,n2ip,maskToWild,cableOn,linkUp,at,type NetExt} from './common.ts';
+import {orderedPorts as ports} from './common.ts';
 
 export const vlanName=(d:Device,v:number)=>extOf(d).vlans?.[String(v)]??(v===1?'default':`VLAN${String(v).padStart(4,'0')}`);
 export function compressVlans(vs:number[]):string{const s=[...new Set(vs)].sort((a,b)=>a-b),out:string[]=[];for(let i=0;i<s.length;){let j=i;while(j+1<s.length&&s[j+1]===s[j]+1)j++;out.push(j>i?`${s[i]}-${s[j]}`:String(s[i]));i=j+1;}return out.join(',');}

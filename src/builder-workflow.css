@@ -660,3 +660,9 @@ kbd{display:inline-block;min-width:18px;padding:1px 5px;margin:0 2px;border:1px 
 .tg-flows td button{min-height:20px;min-width:20px;padding:0;font-size:11px}
 .tg-app{display:inline-block;padding:0 5px;border-radius:4px;font-size:10px;font-weight:700;color:#fff;background:#6b7c84}.app-web{background:#2f6fd6!important}.app-voice{background:#d9479a!important}.app-video{background:#7a4fd0!important}.app-backup{background:#a35a1f!important}.app-storage{background:#12a5b8!important}
 @media (max-width:860px){.traffic-panel{left:6px;right:6px;width:auto}.tg-add{grid-template-columns:1fr 1fr}}
+.rack-env .env-track{fill:#e3eaee}.rack-env .env-fill{fill:#17a35f}.rack-env .env-fill.hot{fill:#e0a400}.rack-env .env-fill.over{fill:#d23b3b}
+.rack-env .env-label{font:600 11px system-ui;fill:#30454f}
+.dh-power{display:flex;flex-wrap:wrap;gap:3px 10px;margin-top:5px;font-size:11px;color:#4f626b}.dh-power span:first-child{color:#14232b;font-weight:650}
+.lab-stage.workflow-stage.wide-dock{grid-template-columns:minmax(0,1fr) minmax(480px,640px)}
+.lab-stage.workflow-stage.wide-dock.tools-closed{grid-template-columns:minmax(0,1fr)}
+.map-port-chip .chip-slot,.port-tip .pt-slot{display:none}

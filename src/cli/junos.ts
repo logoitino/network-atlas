@@ -1,10 +1,11 @@
 /* Juniper Junos CLI: operational `>` and configuration `#` with a candidate configuration of
    `set` statements. The candidate is applied to Device.net only on `commit`. */
-import {ports,type Board,type Device,type PortProfile} from '../board.ts';
+import {type Board,type Device,type PortProfile} from '../board.ts';
 import {portProfile} from '../switching.ts';
 import {portStat,fmtMac} from '../portTelemetry.ts';
 import type {NetRuntime} from '../net/types.ts';
 import {cliName,resolveIf,extOf,cloneNet,patchDevice,hostLabel,mask2len,len2mask,netOf,isIp,parseCidr,inSubnet,ip2n,maskToWild,hopsFrom,pingTally,pidOf,serialOf,uptimeOf,linkUp,type NetExt} from './common.ts';
+import {orderedPorts as ports} from './common.ts';
 import * as S from './show.ts';
 import type {CliSession,CliResult} from './ios.ts';
 

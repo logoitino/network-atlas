@@ -8,12 +8,12 @@ import {stackChain} from '../stacking.ts';
 import {portStat,poeSummary,fmtMac,hash} from '../portTelemetry.ts';
 import type {NetRuntime,SimEvent} from '../net/types.ts';
 import {Grammar,ARGS,type Arg,type ParseResult} from './parser.ts';
-import {cliName,longIf,resolveIf,resolveRange,cloneNet,extOf,patchDevice,flavorOf,hostLabel,isMask,netOf,mask2len,inSubnet,ip2n,n2ip,isIp,hopsFrom,pingTally,cableOn,at,deviceModelLabel,type NetExt,type Flavor} from './common.ts';
+import {type IfExt,orderedPorts,cliName,longIf,resolveIf,resolveRange,cloneNet,extOf,patchDevice,flavorOf,hostLabel,isMask,netOf,mask2len,inSubnet,ip2n,n2ip,isIp,hopsFrom,pingTally,cableOn,at,deviceModelLabel,type NetExt,type Flavor} from './common.ts';
 import * as S from './show.ts';
 import {typeCol} from './show.ts';
 
-export type CliMode='user'|'exec'|'config'|'if'|'if-range'|'subif'|'svi'|'loop'|'vlan'|'router'|'dhcp'|'line';
-export type CliSession={mode:CliMode;port:string;ports?:string[];sub?:string;vlan?:number;vlans?:number[];pool?:string;line?:'con'|'vty';history?:string[];confirm?:'reload'|'password';tries?:number;candidate?:string[]};
+export type CliMode='user'|'exec'|'config'|'if'|'if-range'|'subif'|'svi'|'loop'|'po'|'acl'|'vlan'|'router'|'dhcp'|'line';
+export type CliSession={mode:CliMode;port:string;ports?:string[];sub?:string;vlan?:number;vlans?:number[];pool?:string;line?:'con'|'vty';history?:string[];confirm?:'reload'|'password';tries?:number;acl?:string;aclKind?:'standard'|'extended';candidate?:string[]};
 export type CliResult={board:Board;session:CliSession;output:string;trace?:{links:string[];hops:Hop[];message:string};events?:SimEvent[]};
 type Ctx={b:Board;d:Device;s:CliSession;rt?:NetRuntime;raw:string;f:Flavor};
 type R={board?:Board;session?:CliSession;output?:string;trace?:CliResult['trace'];events?:SimEvent[]};
@@ -33,6 +33,8 @@ const ifArg:Arg={name:'WORD',help:'Interface name (e.g. GigabitEthernet1/0/1)',m
 const ifxArg:Arg={name:'WORD',help:'Interface (physical, subinterface Gi0/0/0.10 or VlanN)',match:(t,i)=>{if(!CUR)return null;
  const v=t[i].match(/^vlan(\d+)$/i);if(v&&Number(v[1])>=1&&Number(v[1])<=4094)return {tokens:1,value:'Vlan'+v[1]};
  const lo=t[i].match(/^(?:lo|loopback)(\d+)$/i);if(lo)return {tokens:1,value:'Loopback'+lo[1]};
+ const po=t[i].match(/^(?:po|port-channel)(\d+)$/i);if(po)return {tokens:1,value:'Port-channel'+po[1]};
+ if(/^(po|port|port-|port-c\w*)$/i.test(t[i])&&/^\d+$/.test(t[i+1]??''))return {tokens:2,value:'Port-channel'+t[i+1]};
  if(/^(lo|loo|loop|loopb|loopba|loopbac|loopback)$/i.test(t[i])&&/^\d+$/.test(t[i+1]??''))return {tokens:2,value:'Loopback'+t[i+1]};
  const sm=t[i].match(/^(.*)\.(\d+)$/);if(sm&&resolveIf(CUR,sm[1]))return {tokens:1,value:resolveIf(CUR,sm[1])+'.'+sm[2]};
  return ifArg.match(t,i,'',[]);}};
@@ -45,7 +47,8 @@ const caret=(prompt:string,pos:number,msg='% Invalid input detected at \'^\' mar
 const ok=(output=''):R=>({output});
 function edit(c:Ctx,fn:(n:NetExt)=>string|void,extra:Partial<Device>={}):R{const n=cloneNet(c.d);const msg=fn(n);n.saved=false;return {board:patchDevice(c.b,c.d.id,{net:n,...extra}),output:msg||''};}
 const ifc=(n:NetExt,p:string)=>{n.ifaces??={};return n.ifaces[p]??={};};
-const targets=(c:Ctx)=>c.s.mode==='if-range'?c.s.ports??[]:(c.s.mode==='if'||c.s.mode==='subif')&&c.s.port?[c.s.port]:[];
+const targets=(c:Ctx)=>c.s.mode==='if-range'?c.s.ports??[]:c.s.mode==='po'?members(c.d,Number(c.s.port)):(c.s.mode==='if'||c.s.mode==='subif')&&c.s.port?[c.s.port]:[];
+const members=(d:Device,id:number)=>ports(d).filter(p=>(extOf(d).ifaces?.[p] as IfExt|undefined)?.channelGroup?.id===id);
 const isSw=(d:Device)=>d.kind==='switch';
 const goto=(c:Ctx,mode:CliMode,extra:Partial<CliSession>={}):R=>({session:{mode,port:'',history:c.s.history,...extra}});
 const needSwitchport=(c:Ctx,p:string)=>!isSw(c.d)||extOf(c.d).ifaces?.[p]?.routed;
@@ -63,7 +66,7 @@ function syncExcluded(n:NetExt){
 
 export function prompt(d:Device,s:CliSession):string{
  const h=flavorOf(d)==='nxos'&&!d.name?'switch':hostLabel(d);
- const sub:Record<CliMode,string>={user:'>',exec:'#',config:'(config)#',if:'(config-if)#','if-range':'(config-if-range)#',subif:'(config-subif)#',svi:'(config-if)#',loop:'(config-if)#',vlan:'(config-vlan)#',router:'(config-router)#',dhcp:'(dhcp-config)#',line:'(config-line)#'};
+ const sub:Record<CliMode,string>={user:'>',exec:'#',config:'(config)#',if:'(config-if)#','if-range':'(config-if-range)#',subif:'(config-subif)#',svi:'(config-if)#',loop:'(config-if)#',po:'(config-if)#',acl:s.aclKind==='extended'?'(config-ext-nacl)#':'(config-std-nacl)#',vlan:'(config-vlan)#',router:'(config-router)#',dhcp:'(dhcp-config)#',line:'(config-line)#'};
  if(flavorOf(d)==='eos'&&s.mode==='if')return `${h}(config-if-${cliName(d,s.port).replace('Ethernet','Et')})#`;
  return h+sub[s.mode];
 }
@@ -138,7 +141,7 @@ function addShow(G:G,priv:boolean){
  sh('ip arp',c=>S.showArp(c.b,c.d,c.rt));sh('arp',c=>S.showArp(c.b,c.d,c.rt));
  sh('mac address-table',c=>S.showMac(c.b,c.d,c.rt));sh('mac address-table dynamic',c=>S.showMac(c.b,c.d,c.rt));sh('mac-address-table',c=>S.showMac(c.b,c.d,c.rt));
  sh('vlan',c=>S.showVlanBrief(c.b,c.d));sh('vlan brief',c=>S.showVlanBrief(c.b,c.d));
- sh('interfaces status',c=>S.showIntStatus(c.b,c.d));sh('interfaces trunk',c=>S.showTrunk(c.b,c.d));
+ sh('interfaces status',c=>isSw(c.d)?S.showIntStatus(c.b,c.d):caret(prompt(c.d,c.s),c.raw.toLowerCase().lastIndexOf(' st')+1));sh('interfaces trunk',c=>S.showTrunk(c.b,c.d));
  sh('interface brief',c=>c.f==='nxos'?S.showIntBriefNx(c.b,c.d):S.showIntStatus(c.b,c.d));
  sh('interfaces transceiver',c=>transceivers(c));sh('interfaces diagnostics optics',c=>transceivers(c));
  sh('interfaces <IF>',(c,a)=>showIf(c,a[0]));sh('interfaces',c=>ports(c.d).map(p=>showIf(c,p)).join('\n'));
@@ -160,7 +163,7 @@ function addShow(G:G,priv:boolean){
 }
 const highestIp=(d:Device)=>{const ips=[...Object.values(extOf(d).ifaces??{}).map(x=>x.ip),...Object.values(extOf(d).svis??{}).map(x=>x.ip)].filter((x):x is string=>Boolean(x));return ips.sort((a,b)=>ip2n(b)-ip2n(a))[0];};
 function addExecCommon(G:G){
- G.add('ping <HOST>',(c,a)=>ping(c,a[0],5)).add('ping <HOST> repeat <N>',(c,a)=>ping(c,a[0],Math.min(100,Number(a[1])||5))).add('ping ip <HOST>',(c,a)=>ping(c,a[0],5)).add('ping <HOST> source <WORD>',(c,a)=>ping(c,a[0],5,a[1])).add('ping <HOST> repeat <N> source <WORD>',(c,a)=>ping(c,a[0],Math.min(100,Number(a[1])||5),a[2]));
+ G.add('ping <HOST>',(c,a)=>ping(c,a[0],5)).add('ping <HOST> repeat <N>',(c,a)=>ping(c,a[0],Math.min(100,Number(a[1])||5))).add('ping ip <HOST>',(c,a)=>ping(c,a[0],5)).add('ping <HOST> count <N>',(c,a)=>ping(c,a[0],Math.min(100,Number(a[1])||5))).add('ping <HOST> source <WORD>',(c,a)=>ping(c,a[0],5,a[1])).add('ping <HOST> repeat <N> source <WORD>',(c,a)=>ping(c,a[0],Math.min(100,Number(a[1])||5),a[2]));
  G.add('traceroute <HOST>',(c,a)=>trace(c,a[0])).add('traceroute ip <HOST>',(c,a)=>trace(c,a[0]));
  G.add('exit',c=>({session:{mode:'user',port:'',history:c.s.history},output:''})).add('logout',c=>({session:{mode:'user',port:'',history:c.s.history},output:''}));
  G.add('terminal length <N>',()=>ok()).add('terminal monitor',()=>ok());
@@ -269,9 +272,10 @@ ifG.add('ip address <A.B.C.D> <MASK>',(c,a)=>setIp(c,a[0],a[1]));
 ifG.add('ip address <CIDR>',(c,a)=>{const [ip,l]=a[0].split('/');return setIp(c,ip,len(Number(l)));});
 ifG.add('no ip address',c=>edit(c,n=>{if(c.s.mode==='loop'){const l=n.loopbacks?.[c.s.port];if(l){l.ip='';l.mask='';}}else if(c.s.mode==='svi'){const s=n.svis?.[sviKey(c)];if(s){delete s.ip;delete s.mask;}}else if(c.s.mode==='subif'){const s=n.ifaces?.[c.s.port]?.sub?.[c.s.sub!];if(s){s.ip='';s.mask='';}}else for(const p of targets(c)){const i=ifc(n,p);delete i.ip;delete i.mask;}}));
 const hk=(c:Ctx)=>c.s.mode==='svi'?'Vlan'+c.s.vlan:c.s.mode==='subif'?`${c.s.port}.${c.s.sub}`:c.s.port;
-ifG.add('ip helper-address <A.B.C.D>',(c,a)=>edit(c,n=>{n.helpers??={};n.helpers[hk(c)]=[...new Set([...(n.helpers[hk(c)]??[]),a[0]])];}));
-ifG.add('no ip helper-address <A.B.C.D>',(c,a)=>edit(c,n=>{if(n.helpers?.[hk(c)])n.helpers[hk(c)]=n.helpers[hk(c)].filter(x=>x!==a[0]);}));
-ifG.add('ip router ospf <PID> area <AREA>',(c,a)=>{if(c.f!=='nxos')return ok(caretFor(c,3));const e=needFeature(c,'ospf',0);if(e)return ok(e);return edit(c,n=>{const ip=c.s.mode==='svi'?n.svis?.[sviKey(c)]?.ip:c.s.mode==='loop'?n.loopbacks?.[c.s.port]?.ip:n.ifaces?.[c.s.port]?.ip;if(!ip)return '% Configure an IP address on the interface first (lab).';n.ospf??={pid:Number(a[0]),networks:[]};const area=isIp(a[1])?ip2n(a[1]):Number(a[1]);n.ospf.networks=n.ospf.networks.filter(x=>x.net!==ip);n.ospf.networks.push({net:ip,wildcard:'0.0.0.0',area});});});
+const helperSync=(n:NetExt,k:string)=>{const list=n.helpers?.[k]??[];const v=k.match(/^Vlan(\d+)$/);if(v){n.svis??={};const sv=n.svis[v[1]]??={};sv.helper=list.length?list:undefined;return;}const [p,sb]=k.split('.');if(sb){const x=n.ifaces?.[p]?.sub?.[sb];if(x)x.helper=list.length?list:undefined;return;}ifc(n,p).helper=list.length?list:undefined;};
+ifG.add('ip helper-address <A.B.C.D>',(c,a)=>edit(c,n=>{n.helpers??={};n.helpers[hk(c)]=[...new Set([...(n.helpers[hk(c)]??[]),a[0]])];helperSync(n,hk(c));}));
+ifG.add('no ip helper-address <A.B.C.D>',(c,a)=>edit(c,n=>{if(n.helpers?.[hk(c)])n.helpers[hk(c)]=n.helpers[hk(c)].filter(x=>x!==a[0]);helperSync(n,hk(c));}));
+ifG.add('ip router ospf <PID> area <AREA>',(c,a)=>{if(c.f!=='nxos')return ok(caretFor(c,3));const e=needFeature(c,'ospf',0);if(e)return ok(e);return edit(c,n=>{const ip=c.s.mode==='svi'?n.svis?.[sviKey(c)]?.ip:c.s.mode==='loop'?n.loopbacks?.[c.s.port]?.ip:n.ifaces?.[c.s.port]?.ip;if(!ip)return '% Configure an IP address on the interface first (lab).';n.ospf??={pid:Number(a[0]),networks:[]};const area=isIp(a[1])?ip2n(a[1]):Number(a[1]);n.ospf.networks=n.ospf.networks.filter(x=>x.net!==ip);n.ospf.networks.push({net:ip,wildcard:'0.0.0.0',area});if(c.s.mode==='if'){const x=ifc(n,c.s.port) as IfExt;x.ospfArea=area;x.ospfPid=Number(a[0]);}});});
 ifG.add('ip ospf cost <N>',(c,a)=>edit(c,n=>{for(const p of targets(c))ifc(n,p).ospfCost=Number(a[0]);})).add('no ip ospf cost',c=>edit(c,n=>{for(const p of targets(c))delete ifc(n,p).ospfCost;}));
 ifG.add('spanning-tree portfast',c=>edit(c,n=>{for(const p of targets(c))ifc(n,p).portfast=true;return c.f==='ios'?'%Warning: portfast should only be enabled on ports connected to a single\n host. Connecting hubs, concentrators, switches, bridges, etc... to this\n interface  when portfast is enabled, can cause temporary bridging loops.\n Use with CAUTION':'';})).add('no spanning-tree portfast',c=>edit(c,n=>{for(const p of targets(c))delete ifc(n,p).portfast;}));
 ifG.add('spanning-tree bpduguard enable',c=>edit(c,n=>{for(const p of targets(c))ifc(n,p).bpduguard=true;})).add('no spanning-tree bpduguard enable',c=>edit(c,n=>{for(const p of targets(c))delete ifc(n,p).bpduguard;})).add('no spanning-tree bpduguard',c=>edit(c,n=>{for(const p of targets(c))delete ifc(n,p).bpduguard;}));
@@ -304,7 +308,7 @@ lineG.add('password <WORD>',(c,a)=>lin(c,l=>{l.password=a[0];})).add('no passwor
 lineG.add('login',c=>lin(c,l=>{l.login=true;})).add('no login',c=>lin(c,l=>{l.login=false;})).add('login local',c=>lin(c,l=>{l.login=true;}));
 lineG.add('transport input <WORD>',(c,a)=>lin(c,l=>{l.transport=a[0];})).add('exec-timeout <N> <N>',()=>ok()).add('logging synchronous',()=>ok());
 
-const grammarFor:Record<CliMode,G>={user:userG,exec:execG,config:confG,if:ifG,'if-range':ifG,subif:ifG,svi:ifG,loop:ifG,vlan:vlanG,router:rtrG,dhcp:dhcpG,line:lineG};
+const grammarFor:Record<CliMode,G>={user:userG,exec:execG,config:confG,if:ifG,'if-range':ifG,subif:ifG,svi:ifG,loop:ifG,po:ifG,acl:aclG,vlan:vlanG,router:rtrG,dhcp:dhcpG,line:lineG};
 
 // ------------------------------------------------------------------ handlers needing more code
 function ospfNb(c:Ctx){const ns=(c.rt?.ospfNeighbors(c.b,c.d.id)??[]) as {routerId:string;neighbor:string;iface:string;state:string;role?:string;priority?:number;address?:string}[];
@@ -313,6 +317,8 @@ function ospfNb(c:Ctx){const ns=(c.rt?.ospfNeighbors(c.b,c.d.id)??[]) as {router
  if(c.f==='nxos')return [` OSPF Process ID ${extOf(c.d).ospf?.pid??1} VRF default`,` Total number of neighbors: ${ns.length}`,' Neighbor ID     Pri State            Up Time  Address         Interface',...ns.map(x=>` ${x.routerId.padEnd(15)} ${String(x.priority??1).padStart(3)} ${role(x).padEnd(16)} 01:12:44 ${(x.address??x.neighbor).padEnd(15)} ${ifn(x)}`)].join('\n');
  return ['','Neighbor ID     Pri   State           Dead Time   Address         Interface',...ns.map(x=>`${x.routerId.padEnd(15)} ${String(x.priority??1).padStart(3)}   ${role(x).padEnd(15)} 00:00:3${hash(x.routerId)%10}    ${(x.address??x.neighbor).padEnd(15)} ${ifn(x)}`)].join('\n');}
 function enterIf(c:Ctx,v:string,errPos=0):R{
+ const pc=v.match(/^Port-channel(\d+)$/);
+ if(pc){const e=c.f==='nxos'?needFeature(c,'lacp',0):'';if(e&&false)return ok(e);const r=edit(c,n=>{n.portChannels??={};n.portChannels[pc[1]]??={};});return {...r,session:{mode:'po',port:pc[1],history:c.s.history}};}
  const lo=v.match(/^Loopback(\d+)$/);
  if(lo){const r=edit(c,n=>{const x=n as NetExt&{loopbacks?:Record<string,{ip:string;mask:string;description?:string;shutdown?:boolean}>};x.loopbacks??={};x.loopbacks[lo[1]]??={ip:'',mask:''};});return {...r,output:extOf(c.d).loopbacks?.[lo[1]]?'':(c.f==='ios'?`*${new Date().toISOString().slice(11,23)}: %LINEPROTO-5-UPDOWN: Line protocol on Interface Loopback${lo[1]}, changed state to up`:''),session:{mode:'loop',port:lo[1],history:c.s.history}};}
  const m=v.match(/^Vlan(\d+)$/);
@@ -390,7 +396,9 @@ function ping(c:Ctx,target:string,count:number,source?:string):R{
  const r=c.rt.ping(c.b,c.d.id,ip,{count,...(src?{source:src}:{})});
  if(c.f==='ios'&&r.output.length)return {events:r.events,output:(src?r.output.map(l=>l.startsWith('Sending')?l+`\nPacket sent with a source address of ${src} `:l):r.output).join('\n')};
  const reps=(r as {replies?:Rep[]}).replies;const t=pingTally(r.events,c.d.id,count,r.ok);const good=reps?reps.filter(x=>!x.kind||x.kind==='reply'||x.type==='echo-reply').length:t.replies;
- if(c.f==='nxos')return {events:r.events,output:[`PING ${ip} (${ip})${src?` from ${src}`:''}: 56 data bytes`,...Array.from({length:count},(_,i)=>i<count-good?`Request ${i} timed out`:`64 bytes from ${ip}: icmp_seq=${i} ttl=${reps?.[i]?.ttl??254} time=${(1+hash(ip+i)%30/10).toFixed(3)} ms`),'',`--- ${ip} ping statistics ---`,`${count} packets transmitted, ${good} packets received, ${((count-good)/count*100).toFixed(2)}% packet loss`,...(good?['round-trip min/avg/max = 1.000/1.950/3.900 ms']:[])].join('\n')};
+ if(c.f==='nxos'){const rs=(reps??[]) as (Rep&{rtt?:number;seq?:number})[];const lines=Array.from({length:count},(_,i)=>{const x=rs[i];if(!x)return `Request ${i} timed out`;if(x.type==='echo-reply')return `64 bytes from ${ip}: icmp_seq=${i} ttl=${x.ttl??254} time=${(x.rtt??1).toFixed(3)} ms`;if(x.type&&x.type.startsWith('unreachable'))return `From ${x.from}: icmp_seq=${i} Destination ${x.type==='unreachable-host'?'Host':'Net'} Unreachable`;return `Request ${i} timed out`;});
+  const ok2=rs.filter(x=>x.type==='echo-reply'),rt2=ok2.map(x=>x.rtt??1),mn=Math.min(...rt2),mx=Math.max(...rt2),avg=rt2.reduce((a2,b2)=>a2+b2,0)/(rt2.length||1);
+  return {events:r.events,output:[`PING ${ip} (${ip})${src?` from ${src}`:''}: 56 data bytes`,...lines,'',`--- ${ip} ping statistics ---`,`${count} packets transmitted, ${ok2.length} packets received, ${((count-ok2.length)/count*100).toFixed(2)}% packet loss`,...(ok2.length?[`round-trip min/avg/max = ${mn.toFixed(3)}/${avg.toFixed(3)}/${mx.toFixed(3)} ms`]:[])].join('\n')};}
  return {events:r.events,output:r.output.join('\n')||[`Type escape sequence to abort.`,`Sending ${count}, 100-byte ICMP Echos to ${ip}, timeout is 2 seconds:`,t.marks,`Success rate is ${Math.round(good/count*100)} percent (${good}/${count})`].join('\n')};
 }
 function trace(c:Ctx,target:string):R{

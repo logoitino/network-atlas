@@ -1,11 +1,12 @@
 /* Meta FBOSS (Wedge / Minipack / Backpack): CentOS-style root shell with the `fboss2` CLI.
    Configuration is normally agent JSON; the lab maps `fboss2 config …` / `fboss2 set port …` to Device.net. */
-import {medium,ports,type Board,type Device} from '../board.ts';
+import {medium,type Board,type Device} from '../board.ts';
 import {portOptic} from '../hardware.ts';
 import {QSFP_OPTICS} from '../optics.ts';
 import {portStat,fmtMac,macFor} from '../portTelemetry.ts';
 import type {NetRuntime} from '../net/types.ts';
 import {cliName,resolveIf,extOf,cloneNet,patchDevice,hostLabel,mask2len,parseCidr,netOf,isIp,ip2n,serialOf,pidOf,hopsFrom,pingTally} from './common.ts';
+import {orderedPorts as ports} from './common.ts';
 import * as S from './show.ts';
 import type {CliSession,CliResult} from './ios.ts';
 

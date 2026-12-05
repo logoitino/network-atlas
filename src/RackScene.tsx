@@ -3,7 +3,8 @@ import {ORV3_UNIT_3D} from './chassis';
 import {useEffect,useRef,useState} from 'react';
 import * as T from 'three';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
-import {at,deviceUnits,rackStandard,usesOrv3Adapter,CABLE_TYPES,W,H,type Board,type Device} from './board';
+import {at,deviceUnits,floorRows,rackLabel,rackRow,rackStandard,usesOrv3Adapter,CABLE_TYPES,W,H,type Board,type Device} from './board';
+import {powerProfile} from './power';
 import {linkDetail} from './hardware';
 import {type SceneAnchor,addPortHitTargets,CABLE_COLORS,portFromHits,portHighlight,sceneAppliance,sceneCableAppearance,sceneCableCurve,worldSocket,type PortRef,type SceneAppliance} from './sceneCableAnchors';
 import {stackChain} from './stacking';
@@ -89,7 +90,7 @@ function registerPortProbe(kind:Atlas3dPort['scene'],appliances:Map<string,Scene
 }
 
 /** Where a racked device sits, for structured cable routing (rack centre x, half rack width, rack id). */
-type RackSlot={rack:string;x:number;half:number};
+type RackSlot={rack:string;x:number;half:number;z:number};
 type Routing={racks:Map<string,RackSlot>;trayY:number};
 /** Data-center routing: out of the port, sideways into the rack's vertical cable manager, then either along the
    manager to the far port (same rack and face) or up into the overhead ladder tray, across, and down the far
@@ -102,14 +103,20 @@ function managedCurve(a:SceneAnchor,b:SceneAnchor,ra:RackSlot,rb:RackSlot,trayY:
  const pts:T.Vector3[]=[a.point.clone(),p1,new T.Vector3(xa,p1.y,p1.z)];
  if(ra.rack===rb.rack&&Math.sign(a.normal.z)===Math.sign(b.normal.z)&&xa===xb)pts.push(new T.Vector3(xb,q1.y,q1.z));
  else{
-  const ty=trayY+off*.5,tz=off*2;
-  pts.push(new T.Vector3(xa,ty,p1.z),new T.Vector3(xa,ty,tz),new T.Vector3(xb,ty,tz),new T.Vector3(xb,ty,q1.z),new T.Vector3(xb,q1.y,q1.z));
+  const ty=trayY+off*.5,za=ra.z+off*2,zb=rb.z+off*2,xs=off*3;
+  pts.push(new T.Vector3(xa,ty,p1.z),new T.Vector3(xa,ty,za));
+  // Same row: along the row tray. Different rows: to the spine tray at x≈0, across the aisles, then along the far row.
+  if(Math.abs(ra.z-rb.z)<1e-6)pts.push(new T.Vector3(xb,ty,za));
+  else pts.push(new T.Vector3(xs,ty,za),new T.Vector3(xs,ty,zb),new T.Vector3(xb,ty,zb));
+  pts.push(new T.Vector3(xb,ty,q1.z),new T.Vector3(xb,q1.y,q1.z));
  }
  pts.push(q1,b.point.clone());
  const path=new T.CurvePath<T.Vector3>();
  for(let i=0;i<pts.length-1;i++)if(pts[i].distanceTo(pts[i+1])>1e-6)path.add(new T.LineCurve3(pts[i],pts[i+1]));
  return path;
 }
+/** Cable ID flags near both ends (shared geometry/material). */
+const LABEL_GEO=new T.BoxGeometry(.03,.018,.006),LABEL_MAT=new T.MeshStandardMaterial({color:0xf4f6f7,roughness:.6});
 function addPhysicalCables(layer:T.Object3D,board:Board,appliances:Map<string,SceneAppliance>,highlight:readonly string[],curves:CableCurves,radius:number,routing?:Routing){
  let lane=0;
  for(const c of board.cables){
@@ -126,9 +133,20 @@ function addPhysicalCables(layer:T.Object3D,board:Board,appliances:Map<string,Sc
   );
   cable.castShadow=true;cable.raycast=()=>{};
   layer.add(cable);
+  if(ra&&rb)for(const t of [.015,.985]){const tag=new T.Mesh(LABEL_GEO,LABEL_MAT);tag.position.copy(curve.getPointAt(t));tag.name=`cable label ${c.id}`;tag.raycast=()=>{};layer.add(tag);}
  }
 }
 
+const BLANK_GEO=new T.BoxGeometry(1.14,.086,.012),BLANK_MAT=new T.MeshStandardMaterial({color:0x111416,roughness:.7,metalness:.2});
+const OUTLET_GEO=new T.BoxGeometry(.02,.016,.008),OUTLET_MAT=new T.MeshStandardMaterial({color:0x0a0b0c,roughness:.8});
+const CORD_MAT=new T.LineBasicMaterial({color:0x121417});
+/** Canvas-text sprite (browser only; returns undefined where no DOM canvas exists). */
+function labelSprite(text:string):T.Sprite|undefined{
+ if(typeof document==='undefined'||!text)return;
+ const c=document.createElement('canvas');c.width=512;c.height=96;const g=c.getContext('2d');if(!g)return;
+ g.fillStyle='rgba(20,24,28,.86)';g.fillRect(0,0,512,96);g.fillStyle='#f2f5f6';g.font='600 44px Arial, Helvetica, sans-serif';g.textAlign='center';g.textBaseline='middle';g.fillText(text,256,50);
+ const tex=new T.CanvasTexture(c);tex.colorSpace=T.SRGBColorSpace;const sp=new T.Sprite(new T.SpriteMaterial({map:tex,depthWrite:false}));sp.scale.set(.9,.17,1);sp.name=`label ${text}`;sp.raycast=()=>{};return sp;
+}
 function verifiedCurves(highlight:readonly string[],curves:CableCurves){
  return highlight.map(id=>curves.get(id)).filter((curve):curve is T.Curve<T.Vector3>=>Boolean(curve));
 }
@@ -232,7 +250,7 @@ export function RackScene({
   const offRack=board.devices.filter(d=>!d.rack);
   lightStage(scene,renderer,Math.max(6,(board.racks.length+(offRack.length?1:0))*.87+3));
   const cam=new T.PerspectiveCamera(42,1,.1,200),defaultTarget=new T.Vector3(0,1.25,0);
-  const zDist=Math.max(5.8,(board.racks.length+(offRack.length?1.2:0))*1.48);
+  const zDist=Math.max(5.8,(board.racks.length+(offRack.length?1.2:0))*1.48)+(new Set(board.racks.map(rackRow)).size-1)*1.6;
   cam.position.set(5.2,3.8,zDist);
   // Board edits rebuild this scene; keep the user's orbit instead of snapping back to the default view.
   const savedView=rackView.current;if(savedView)cam.position.copy(savedView.pos);
@@ -279,10 +297,27 @@ export function RackScene({
   const rackSlots=new Map<string,RackSlot>();let rackTop=0;
   const appliances=new Map<string,SceneAppliance>(),rearCenters=new Map<string,T.Vector3>(),pickables:T.Object3D[]=[],h=.09,base=.07;
   const holeGeo=new T.BoxGeometry(.012,.012,.004),holeMat=new T.MeshBasicMaterial({color:0xa9b2b8});
-  for(const [i,r] of board.racks.entries()){
+  // Floor plan: rows of racks; odd rows turn 180° so fronts share a cold aisle (perforated tiles) and backs share a hot aisle.
+  const rows=floorRows(board),rowZ=new Map<string,number>();
+  {let z=0;rows.forEach((rw,i)=>{if(i)z+=1.12+(i%2?1.2:1.0);rowZ.set(rw.row,z);});const mid=z/2;for(const [k,v] of rowZ)rowZ.set(k,v-mid);}
+  const rowFlip=new Map(rows.map(rw=>[rw.row,rw.flipped]));
+  for(const rw of rows){
+   const span=(rw.racks.length-1)*1.74+1.5,z0=rowZ.get(rw.row)!;
+   if(!rw.flipped){
+    // Cold aisle in front of this row (towards the next, flipped row, or open floor): blue-tinted perforated tiles.
+    const tiles=Math.max(1,Math.round(span/.6)),tileGeo=new T.BoxGeometry(.58,.006,.58),tileMat=new T.MeshStandardMaterial({color:0x9cc9ee,roughness:.8,metalness:.1});
+    const im=new T.InstancedMesh(tileGeo,tileMat,tiles*2),mm=new T.Matrix4();
+    for(let k=0;k<tiles;k++)for(const [j,dz] of [.89,1.49].entries())im.setMatrixAt(k*2+j,mm.makeTranslation(-span/2+(k+.5)*span/tiles,.004,z0+dz));
+    im.name='cold aisle perforated tiles';im.raycast=()=>{};scene.add(im);
+   }
+  }
+  const rowIndex=new Map<string,number>();
+  for(const r of board.racks){
+   const row=rackRow(r),ri=rowIndex.get(row)??0;rowIndex.set(row,ri+1);
+   const inRow=rows.find(x=>x.row===row)!.racks.length,i=ri+(board.racks.length-1)/2-(inRow-1)/2,startIdx=scene.children.length;
    // ORv3: 21-inch bay (×537/450 wider rails) and 48 mm OpenU pitch; EIA racks keep the 19-inch/44.45 mm grid.
    const orv3=rackStandard(r)==='orv3',hU=orv3?ORV3_UNIT_3D:h,wS=orv3?1.11:1;
-   const x=(i-(board.racks.length-1)/2)*1.74,top=base+r.units*hU,frame=orv3?0x1f2a33:0x15181b;
+   const x=(i-(board.racks.length-1)/2)*1.74,top=base+r.units*hU,frame=orv3?0x1f2a33:0x15181b,rz=rowZ.get(row)!,flip=rowFlip.get(row)!;
    // Black 4-post cabinet: corner posts, top/bottom frames, plinth, roof, and front/rear U rails.
    for(const dx of [-.6*wS,.6*wS])for(const z of [-.56,.56])box(.05,top+.03,.05,x+dx,(top+.03)/2,z,frame,.35,.5,'cabinet post');
    box(1.25*wS,base-.01,1.17,x,(base-.01)/2,0,0x1b1e21,.25,.65,'cabinet plinth');
@@ -301,6 +336,29 @@ export function RackScene({
    // Vertical cable managers on both sides of the rack (the cable path runs just inside these channels).
    for(const sd of [-1,1]){box(.05,r.units*hU,.02,x+sd*(.6*wS+.05),base+r.units*hU/2,.47,0x23292e,.2,.7,'vertical cable manager');box(.05,r.units*hU,.02,x+sd*(.6*wS+.05),base+r.units*hU/2,-.47,0x23292e,.2,.7,'vertical cable manager');}
    rackTop=Math.max(rackTop,top);
+   // Blanking panels in every empty U (front), unless the rack turns them off.
+   if(r.blanking!==false){
+    const used=new Set<number>();for(const d of board.devices)if(d.rack===r.id)for(let k=0;k<deviceUnits(d);k++)used.add(d.unit+k);
+    const empty=Array.from({length:r.units},(_,k)=>k+1).filter(u=>!used.has(u));
+    if(empty.length){const bl=new T.InstancedMesh(BLANK_GEO,BLANK_MAT,empty.length),mm=new T.Matrix4();empty.forEach((u,k)=>bl.setMatrixAt(k,mm.makeScale(wS,hU/.09,1).setPosition(x,base+(u-.5)*hU,.49)));bl.name='blanking panels';bl.raycast=()=>{};scene.add(bl);}
+   }
+   // 0U PDU strips (A left, B right) at the rear; ORv3 racks only carry them for 19-inch adapter gear.
+   const acGear=board.devices.filter(d=>d.rack===r.id&&powerProfile(d).feed==='ac');
+   if(!orv3||acGear.length){
+    for(const [k,sd] of [-1,1].entries()){
+     box(.045,r.units*hU*.92,.03,x+sd*(.6*wS-.09),base+r.units*hU/2,-.53,0x1d2023,.3,.6,k?'PDU B (0U)':'PDU A (0U)');
+     box(.008,r.units*hU*.92,.032,x+sd*(.6*wS-.09)+sd*.024,base+r.units*hU/2,-.53,k?0x2f6fd6:0xd23b3b,.2,.5,k?'PDU B stripe':'PDU A stripe');
+     const n=Math.max(4,Math.floor(r.units*hU/.06)),outlets=new T.InstancedMesh(OUTLET_GEO,OUTLET_MAT,n),mm=new T.Matrix4();
+     for(let q=0;q<n;q++)outlets.setMatrixAt(q,mm.makeTranslation(x+sd*(.6*wS-.09),base+(q+.5)*(r.units*hU*.92/n)+r.units*hU*.04,-.548));
+     outlets.name=k?'PDU B outlets':'PDU A outlets';outlets.raycast=()=>{};scene.add(outlets);
+    }
+    // Power cords: each AC PSU to its PDU (PSU 1 → A, PSU 2 → B; single-PSU gear → A only).
+    const pts:number[]=[];
+    for(const d of acGear){const u=deviceUnits(d),y=base+(d.unit-1+u/2)*hU,n=Math.min(2,powerProfile(d).psuCount);for(let p=0;p<n;p++){const sd=p?1:-1;pts.push(x+sd*.38,y,-.52,x+sd*(.6*wS-.09),y+.02,-.55);}}
+    if(pts.length){const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(pts,3));const cords=new T.LineSegments(g,CORD_MAT);cords.name='power cords';cords.raycast=()=>{};scene.add(cords);}
+   }
+   // Row/rack label above the cabinet front.
+   const lbl=labelSprite(rackLabel(board,r.id));if(lbl){lbl.position.set(x,top+.12,.5);scene.add(lbl);}
 
    for(const d of board.devices.filter(v=>v.rack===r.id)){
     const u=deviceUnits(d),y=base+(d.unit-1+u/2)*hU;
@@ -312,12 +370,21 @@ export function RackScene({
     mesh.userData.deviceId=d.id;castShadows(mesh);addPortHitTargets(appliance,d.id);
     scene.add(mesh);pickables.push(mesh);appliances.set(d.id,appliance);
     centers.set(d.id,{pos:new T.Vector3(x,y,0),halfH:(u*hU)/2+.06});
-    rackSlots.set(d.id,{rack:r.id,x,half:.6*wS});
+    rackSlots.set(d.id,{rack:r.id,x,half:.6*wS,z:rz});
     rearCenters.set(d.id,new T.Vector3(x,y,-.52));
     if(selected===d.id){
      const sel=new T.Mesh(new T.BoxGeometry(1.18*wS,u*hU+.02,1.08),new T.MeshBasicMaterial({color:DEVICE_SELECTED,wireframe:true}));
      sel.position.set(x,y,0);sel.raycast=()=>{};scene.add(sel);
     }
+   }
+   // Move this rack into its row: translate to the row line and turn odd rows to face the shared cold aisle.
+   const grp=new T.Group();grp.name=`rack ${r.name}`;grp.position.set(0,0,rz);if(flip)grp.rotation.y=Math.PI;
+   for(const o of scene.children.slice(startIdx))grp.add(o);
+   scene.add(grp);grp.updateMatrixWorld(true);
+   for(const d of board.devices.filter(v=>v.rack===r.id)){
+    const c=centers.get(d.id);if(c)c.pos.applyMatrix4(grp.matrixWorld);
+    rearCenters.get(d.id)?.applyMatrix4(grp.matrixWorld);
+    const s=rackSlots.get(d.id);if(s)s.x=new T.Vector3(s.x,0,0).applyMatrix4(grp.matrixWorld).x;
    }
   }
 
@@ -366,13 +433,16 @@ export function RackScene({
   // Overhead ladder tray spanning the row, above the cabinet roofs.
   const trayY=rackTop+.22;
   if(board.racks.length){
-   const span=(board.racks.length-1)*1.74+1.6;
-   for(const z of [-.2,.2])box(span,.03,.02,0,trayY-.02,z,0x8c969c,.6,.35,'overhead ladder tray rail');
-   const rungs=Math.max(2,Math.round(span/.18)),rungGeo=new T.BoxGeometry(.02,.012,.4),rungMat=new T.MeshStandardMaterial({color:0x8c969c,metalness:.6,roughness:.35});
-   const ladder=new T.InstancedMesh(rungGeo,rungMat,rungs),mm=new T.Matrix4();
-   for(let k=0;k<rungs;k++)ladder.setMatrixAt(k,mm.makeTranslation(-span/2+(k+.5)*span/rungs,trayY-.035,0));
-   ladder.name='overhead ladder tray rungs';ladder.raycast=()=>{};scene.add(ladder);
-   for(const i of board.racks.keys()){const x=(i-(board.racks.length-1)/2)*1.74;for(const z of [-.2,.2])box(.015,trayY-rackTop-.05,.015,x,rackTop+(trayY-rackTop)/2,z,0x6d777d,.5,.4,'tray hanger');}
+   const span=(board.racks.length-1)*1.74+1.6,rungGeo=new T.BoxGeometry(.02,.012,.4),rungMat=new T.MeshStandardMaterial({color:0x8c969c,metalness:.6,roughness:.35});
+   const tray=(len:number,cx:number,cz:number,alongZ:boolean,name:string)=>{
+    for(const o of [-.2,.2])box(alongZ?.02:len,.03,alongZ?len:.02,cx+(alongZ?o:0),trayY-.02,cz+(alongZ?0:o),0x8c969c,.6,.35,`${name} rail`);
+    const rungs=Math.max(2,Math.round(len/.18)),ladder=new T.InstancedMesh(rungGeo,rungMat,rungs),mm=new T.Matrix4();
+    for(let k=0;k<rungs;k++){const t=-len/2+(k+.5)*len/rungs;mm.makeRotationY(alongZ?Math.PI/2:0).setPosition(alongZ?cx:cx+t,trayY-.035,alongZ?cz+t:cz);ladder.setMatrixAt(k,mm);}
+    ladder.name=`${name} rungs`;ladder.raycast=()=>{};scene.add(ladder);
+   };
+   for(const rw of rows)tray(span,0,rowZ.get(rw.row)!,false,`overhead ladder tray · row ${rw.row}`);
+   if(rows.length>1){const zs=[...rowZ.values()];tray(Math.max(...zs)-Math.min(...zs)+.4,0,(Math.max(...zs)+Math.min(...zs))/2,true,'overhead spine tray');}
+   for(const rw of rows)for(const k of rw.racks.keys()){const x=(k-(rw.racks.length-1)/2)*1.74;for(const z of [-.2,.2])box(.015,trayY-rackTop-.05,.015,x,rackTop+(trayY-rackTop)/2,rowZ.get(rw.row)!+z,0x6d777d,.5,.4,'tray hanger');}
   }
   addPhysicalCables(scene,board,appliances,highlight,curves,.011,{racks:rackSlots,trayY});
   const ordered=verifiedCurves(highlight,curves);

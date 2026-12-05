@@ -4,6 +4,7 @@ import {opticsForPort} from './hardware';
 import {applianceModels,deviceModelLabel,isApplianceModel,isReference,realPortName,references,type ApplianceModel,type Reference} from './references';
 import {Faceplate,panelSpec} from './Faceplate';
 import {PortDeepDive,DeviceHealth} from './PortDetail';
+import {mountNote} from './board';
 import {portProfile} from './switching';
 import {SwitchProfileEditor} from './PortSettings';
 import {portSupportsSfp28Dac} from './physicalPorts';
@@ -65,6 +66,7 @@ export function DeviceCard({board,device,onPatch,onPort,onClose,onChassis,onCLI,
   <label>Name<input key={`${d.id}:${d.name}`} defaultValue={d.name} maxLength={40} onBlur={e=>{const name=e.target.value.trim();if(name&&name!==d.name)onPatch({name},'Device renamed.');else e.target.value=d.name;}} onKeyDown={e=>{if(e.key==='Enter')(e.target as HTMLInputElement).blur();}}/></label>
   <label>Model<select aria-label="Card hardware model" value={d.reference||d.modelKey||applianceModels[d.kind][0].key} onChange={e=>{const v=e.target.value;if(isReference(v))onPatch({reference:v,modelKey:undefined},`${d.name}: ${references[v].brand} ${references[v].model}. Check its links.`);else if(isApplianceModel(d.kind,v))onPatch({reference:undefined,modelKey:v},`${d.name}: model changed. Check its links.`);}}>{applianceModels[d.kind].map(m=><option key={m.key} value={m.key}>{m.brand} · {m.model}</option>)}{d.kind==='switch'&&Object.entries(references).map(([id,r])=><option key={id} value={id}>{r.brand} · {r.model}</option>)}</select></label>
   {panelSpec(d).note&&<p className="map-card-note">{panelSpec(d).note}</p>}
+  {mountNote(board,d)&&<p className="map-card-note">{mountNote(board,d)}</p>}
   <DeviceHealth board={board} device={d} onPort={onPort}/>
   <p className="map-card-sub">Ports · click one to configure it, or drag from its dot on the map to cable it.</p>
   {(()=>{const all=ports(d),chip=(p:string)=>{

@@ -15,7 +15,13 @@ export type IfaceCfg={
  portfast?:boolean;bpduguard?:boolean;
  helper?:string[];                        // ip helper-address (DHCP relay targets)
  ospfPriority?:number;                    // ip ospf priority (default 1, 0 = never DR/BDR)
+ channelGroup?:{id:number;mode:'active'|'passive'|'on'|'desirable'|'auto'}; // channel-group N mode M
+ aclIn?:string;aclOut?:string;            // ip access-group NAME in|out
+ nat?:'inside'|'outside';                 // ip nat inside|outside
+ portSecurity?:{max:number;violation:'shutdown'|'restrict'|'protect';sticky?:boolean;macs?:string[]};
 };
+export type AclRule={seq:number;action:'permit'|'deny';proto?:'ip'|'icmp'|'tcp'|'udp';src:string;srcWild?:string;dst?:string;dstWild?:string;dport?:number;log?:boolean};
+export type Acl={type:'standard'|'extended';rules:AclRule[]};
 export type StaticRoute={prefix:string;mask:string;nextHop:string;ad?:number};
 export type DhcpPool={name:string;network:string;mask:string;gateway?:string;dns?:string;excluded?:string[]};
 export type OspfCfg={pid:number;routerId?:string;networks:{net:string;wildcard:string;area:number}[];passive?:string[]};
@@ -42,6 +48,8 @@ export type NetConfig={
  enablePassword?:string;servicePwEnc?:boolean;noDomainLookup?:boolean;
  lines?:{con?:{password?:string;login?:boolean};vty?:{password?:string;login?:boolean;transport?:string}};
  stpVlan?:Record<string,number>;          // per-VLAN STP priority
+ acls?:Record<string,Acl>;                // ip access-list (name or number); src/dst 'any' or 'host A' allowed
+ nat?:{overload?:{acl:string;iface:string};static?:{inside:string;outside:string}[]};
 };
 
 export type PduKind='ARP'|'ICMP'|'DHCP'|'OSPF'|'BGP'|'STP'|'LLDP'|'DNS';
@@ -57,7 +65,7 @@ export type SimEvent={
  /** Packet Tracer "PDU Formats" view: header fields per layer, outermost first. */
  headers?:{layer:string;fields:[string,string][]}[];
 };
-export type PingReply={seq:number;from:string;type:'echo-reply'|'unreachable-net'|'unreachable-host'|'unreachable-port'|'ttl-exceeded'|'timeout';ttl?:number;rtt?:number};
+export type PingReply={seq:number;from:string;type:'echo-reply'|'unreachable-net'|'unreachable-host'|'unreachable-port'|'admin-prohibited'|'ttl-exceeded'|'timeout';ttl?:number;rtt?:number};
 export type TraceHop={ttl:number;from?:string;rtts:(number|null)[]};
 export type SimResult={events:SimEvent[];ok:boolean;output:string[];
  replies?:PingReply[];                    // ping: one per echo sent (from = real ICMP sender, ttl = TTL as received)
@@ -66,9 +74,9 @@ export type SimResult={events:SimEvent[];ok:boolean;output:string[];
 };
 export type ArpEntry={ip:string;mac:string;iface:string;age:number;type:'dynamic'|'static'|'self'};
 export type MacEntry={vlan:number;mac:string;port:string;type:'dynamic'|'static'};
-export type RouteEntry={code:'C'|'L'|'S'|'O'|'B'|'S*';prefix:string;mask:string;nextHop?:string;iface?:string;ad:number;metric:number};
+export type RouteEntry={code:'C'|'L'|'S'|'O'|'B'|'S*';prefix:string;mask:string;nextHop?:string;iface?:string;ad:number;metric:number;age?:number /*seconds since the route appeared (runtime clock)*/};
 export type IpBriefRow={iface:string;ip:string;ok:'YES'|'NO';method:'manual'|'DHCP'|'unset';status:'up'|'down'|'administratively down';protocol:'up'|'down'};
-export type StpPortRole={device:string;port:string;vlan:number;role:'root'|'designated'|'alternate'|'disabled';state:'forwarding'|'blocking'|'learning'|'disabled';cost:number};
+export type StpPortRole={device:string;port:string;vlan:number;role:'root'|'designated'|'alternate'|'disabled';state:'forwarding'|'blocking'|'learning'|'disabled';cost:number;portId?:string /*128.N*/};
 export type StpResult={rootBridge:Record<number,string>;ports:StpPortRole[]};
 
 /** Engine surface the CLI and UI depend on (implemented in src/net/engine.ts). */
@@ -85,5 +93,6 @@ export interface NetRuntime{
  ospfNeighbors(board:Board,device:string):{routerId:string;neighbor:string;iface:string;state:'FULL'|'2WAY'|'INIT'|'DOWN';role:'DR'|'BDR'|'DROTHER'|'-';priority:number}[];
  resolve(board:Board,nameOrIp:string):string|undefined;  // hostname → IP
  hostAddress(board:Board,device:string):{ip?:string;mask?:string;gateway?:string;dns?:string;mode:'static'|'dhcp'|'unset'};
+ logs?(board:Board,device:string):string[];  // IOS-style syslog buffer (newest last)
 }
 export type {Endpoint};
