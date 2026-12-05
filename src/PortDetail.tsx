@@ -4,6 +4,7 @@ import {realPortName} from './references';
 import {panelSpec} from './panels';
 import {portTraffic} from './ui/TrafficPanel';
 import {devicePower} from './power';
+import {explainEndpoint} from './explain';
 import {deviceHealth,fmtCount,fmtMac,fmtRate,poeSummary,portStat,type PortStat} from './portTelemetry';
 
 const STATE_TXT:Record<PortStat['state'],string>={up:'Up',down:'Down (no carrier)',disabled:'Admin down',notconnect:'Not connected',off:'No power'};
@@ -24,6 +25,8 @@ export function PortTip({board,device,port,x,y}:{board:Board;device:Device;port:
    {s.dom&&<><span>Rx / Tx</span><b className={`dom-${s.dom.status}`}>{s.dom.rx<=-30?'LOS':`${s.dom.rx} dBm`} / {s.dom.tx} dBm</b></>}
   </div>
   {s.state!=='up'&&s.state!=='notconnect'&&<div className="pt-reason">{s.reason}</div>}
+  {(()=>{try{const ex=explainEndpoint(board,{device:device.id,port});return <div className="pt-why">{ex.summary}</div>;}catch{return null;}})()}
+  <div className="pt-hint">Right-click for actions · Explain shows why</div>
  </div>;
 }
 

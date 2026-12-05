@@ -9,7 +9,7 @@ import {portStat,type PortStat} from './portTelemetry';
 import {panelSpec,U_H,type Jack} from './panels';
 export {panelSpec,jackFor,faceplatePort,RACK_FACE_W,U_H,type PanelSpec,type Jack} from './panels';
 
-type Plug={kind:'cable'|'optic'|'dac';color:string;bail?:string;lc?:boolean};
+type Plug={kind:'cable'|'optic'|'dac';color:string;bail?:string;lc?:boolean;tag?:string};
 const CABLE_COL:Record<string,string>={'cat6-ethernet':'#2f6fd6','cat6a-ethernet':'#5b4fd0','om4-lc-lc':'#12a5b8','os2-lc-lc':'#d9a400','sfp28-dac':'#3d434a','qsfp28-dac':'#3d434a','qsfp56-dac':'#3d434a','qsfpdd-dac':'#3d434a','mpo12-om4':'#7c3aa8','mpo12-os2':'#c9a000','qsfp28-aoc':'#e07a1f',copper:'#2f6fd6',fiber:'#12a5b8'};
 /* Bail colours: SR beige and LR blue follow common MSA practice; others are illustrative. */
 const BAIL:Record<string,string>={SR:'#d8c9a3',SR4:'#d8c9a3',LR:'#3b6fd6',LR4:'#3b6fd6',CWDM4:'#2f9e6a',FR4:'#e6e6e6',DR4:'#8e5bc6',DR:'#8e5bc6'};
@@ -23,6 +23,7 @@ function JackShape({j,stat,plug,lod,legendInk}:{j:Jack;stat?:PortStat;plug?:Plug
  const poe=stat?.poe?.status==='delivering';
  const ledY=top?j.y-2.2:j.y+j.h+0.8;
  const num=lod>=1&&portNo(j.label);
+ const tagEl=plug?.tag&&lod>=1?<text x={j.x+j.w/2} y={top?j.y+j.h+3.6:j.y-1.4} textAnchor="middle" className="fp-plugtag">{plug.tag}</text>:null;
  const numEl=num?<text x={j.x+j.w/2} y={top?j.y-3:j.y+j.h+4.6} textAnchor="middle" className="fp-portno" style={{fill:legendInk}}>{num}</text>:null;
  if(j.type==='rj45'){
   const latchY=top?j.y+.6:j.y+j.h-2.2;
@@ -34,7 +35,7 @@ function JackShape({j,stat,plug,lod,legendInk}:{j:Jack;stat?:PortStat;plug?:Plug
    {plug&&<g><rect x={j.x+.5} y={j.y+.5} width={j.w-1} height={j.h-1} rx=".5" fill="#e8eef2" opacity=".92"/><rect x={j.x+.9} y={top?j.y+j.h-2.4:j.y+.9} width={j.w-1.8} height="1.5" fill="#c9a34a"/><rect x={j.x+j.w*.3} y={latchY} width={j.w*.4} height="1.8" fill="#cfd8de"/><rect x={j.x-.4} y={top?j.y-1:j.y+j.h-.6} width={j.w+.8} height="1.6" rx=".6" fill={plug.color}/></g>}
    <rect x={j.x+.4} y={ledY} width="1.7" height="1.1" rx=".3" fill={link}/>
    <rect x={j.x+j.w-2.1} y={ledY} width="1.7" height="1.1" rx=".3" fill={poe?'#f2c14a':act} className={st==='up'&&!poe?'led-blink':''}/>
-   {numEl}
+   {numEl}{tagEl}
   </g>;
  }
  if(j.type==='sfp'||j.type==='qsfp'){
@@ -52,7 +53,7 @@ function JackShape({j,stat,plug,lod,legendInk}:{j:Jack;stat?:PortStat;plug?:Plug
     <path d={top?`M${j.x+.6} ${j.y+.8} h${j.w-1.2}`:`M${j.x+.6} ${j.y+j.h-.8} h${j.w-1.2}`} stroke={plug.bail} strokeWidth="1.2"/>
    </g>}
    <rect x={j.x+j.w/2-.9} y={ledY} width="1.8" height="1.1" rx=".3" fill={link} className={st==='up'?'led-blink':''}/>
-   {numEl}
+   {numEl}{tagEl}
   </g>;
  }
  if(j.type==='lc'){
@@ -71,8 +72,8 @@ function JackShape({j,stat,plug,lod,legendInk}:{j:Jack;stat?:PortStat;plug?:Plug
 function plugFor(board:Board,device:Device,slot?:string):Plug|undefined{
  if(!slot)return;
  const c=cableAt(board,{device:device.id,port:slot}),opt=portMedium(device,slot)==='fiber'&&device.kind!=='patch'?portOptic(device,slot):undefined;
- if(c){const col=CABLE_COL[c.type??c.media];if(/dac/.test(c.type??'')||/DAC/.test(opt??''))return {kind:'dac',color:col};if(opt&&BAIL[opt])return {kind:'cable',color:col,bail:BAIL[opt]};return {kind:'cable',color:col};}
- if(opt&&BAIL[opt])return {kind:'optic',color:'#0b0e10',bail:BAIL[opt]};
+ if(c){const col=CABLE_COL[c.type??c.media],ct=c.type??'';if(/dac/.test(ct)||/DAC/.test(opt??''))return {kind:'dac',color:col,tag:'DAC'};if(opt&&BAIL[opt])return {kind:'cable',color:col,bail:BAIL[opt],tag:opt.replace(/-\d+$/,'')};return {kind:'cable',color:col,tag:/cat6a/.test(ct)?'6A':/cat6/.test(ct)?'C6':/mpo/.test(ct)?'MPO':/aoc/.test(ct)?'AOC':undefined};}
+ if(opt&&BAIL[opt])return {kind:'optic',color:'#0b0e10',bail:BAIL[opt],tag:opt.replace(/-\d+$/,'')};
  if(opt&&/DAC/.test(opt))return {kind:'dac',color:'#3d434a'};
 }
 

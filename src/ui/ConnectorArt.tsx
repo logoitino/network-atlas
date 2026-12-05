@@ -57,5 +57,5 @@ export function ConnectorArt({kind,color='#2f6fd6',bail}:{kind:ArtKind;color?:st
   case 'c13':return <g><path d="M140 70 h60 v34 l-10 10 h-40 l-10 -10 z" fill="#2b2f33"/>{[0,1,2].map(i=><rect key={i} x={152+i*14} y={i===1?78:84} width="6" height="14" fill="#c0c7cc"/>)}<path d="M200 90 h80" stroke="#2b2f33" strokeWidth="9"/><Callout x={170} y={90} tx={120} ty={40} label="IEC C13/C14 · C19/C20 for high-watt PSUs"/></g>;
   case 'busbar':return <g><rect x="120" y="40" width="20" height="110" fill="#c97a2b"/><rect x="150" y="40" width="20" height="110" fill="#8a8f94"/><rect x="180" y="78" width="80" height="26" rx="3" fill="#2b2f33"/><path d="M180 84 h-14 M180 98 h-34" stroke="#d9a400" strokeWidth="4"/><Callout x={130} y={60} tx={70} ty={30} label="48 V busbar (ORv3)"/><Callout x={220} y={91} tx={260} ty={140} label="Blind-mate clip — no power cord"/></g>;
  }})();
- return <svg className="connector-art" viewBox="0 0 380 190" role="img" aria-label={`Illustration: ${kind}`}>{body}</svg>;
+ return <svg className="connector-art" viewBox="-70 6 520 186" role="img" aria-label={`Illustration: ${kind}`}>{body}</svg>;
 }
