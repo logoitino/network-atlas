@@ -1,5 +1,6 @@
 import {at,key,ports,cableTypesForPair,CABLE_TYPES,cableLabel,type Board,type Cable,type CableType,type Device} from './board.ts';
 import {deviceOnline,portOptic} from './hardware.ts';
+import {autoLink} from './liveGuide.ts';
 import {realPortName as physicalPortName} from './physicalPorts.ts';
 import {detachFromStack} from './stacking.ts';
 import type {NetRuntime} from './net/types.ts';
@@ -31,17 +32,13 @@ export function deleteDevice(b:Board,deviceId:string):{board:Board;removed?:Devi
 export function quickLinkDevices(b:Board,fromId:string,toId:string):{board:Board;ok:boolean;message:string}{
  const a=at(b,fromId),z=at(b,toId);
  if(!a||!z||a.id===z.id)return {board:b,ok:false,message:'Choose two different devices to link.'};
- const priority:readonly CableType[]=['om4-lc-lc','os2-lc-lc','sfp28-dac','cat6-ethernet','cat6a-ethernet'];
- let best:{a:Cable['a'];b:Cable['b'];type:CableType;rank:number}|undefined;
- for(const pa of ports(a))for(const pz of ports(z)){
-  const src={device:a.id,port:pa},dst={device:z.id,port:pz},fits=cableTypesForPair(b,src,dst);
-  const dac=fits.includes('sfp28-dac')&&portOptic(a,pa)==='DAC'&&portOptic(z,pz)==='DAC';
-  const rank=dac?-1:priority.findIndex(type=>fits.includes(type));
-  if(rank>=-1&&fits.length&&(rank>=0||dac)&&(!best||rank<best.rank))best={a:src,b:dst,type:dac?'sfp28-dac':priority[rank],rank};
- }
- if(!best)return {board:b,ok:false,message:`No compatible free port/cable combination between ${a.name} and ${z.name}. Check port types and fitted optics.`};
- const cable:Cable={id:key(),a:best.a,b:best.b,media:CABLE_TYPES[best.type].media,type:best.type};
- return {board:{...b,cables:[...b.cables,cable]},ok:true,message:`Linked ${a.name} ${physicalPortName(a,cable.a.port)} ↔ ${z.name} ${physicalPortName(z,cable.b.port)} with ${cableLabel(cable)}.`};
+ // Respect optics the user already chose: two DAC-selected SFP28 cages get the twinax directly.
+ for(const pa of ports(a))for(const pz of ports(z)){const src={device:a.id,port:pa},dst={device:z.id,port:pz};
+  if(portOptic(a,pa)==='DAC'&&portOptic(z,pz)==='DAC'&&cableTypesForPair(b,src,dst).includes('sfp28-dac')){const cable:Cable={id:key(),a:src,b:dst,media:CABLE_TYPES['sfp28-dac'].media,type:'sfp28-dac'};return {board:{...b,cables:[...b.cables,cable]},ok:true,message:`Linked ${a.name} ${physicalPortName(a,pa)} ↔ ${z.name} ${physicalPortName(z,pz)} with ${cableLabel(cable)}.`};}}
+ const r=autoLink(b,fromId,toId);
+ if(!r.board||!r.a||!r.z)return {board:b,ok:false,message:r.reason||`No compatible free port/cable combination between ${a.name} and ${z.name}. Check port types and fitted optics.`};
+ const c=r.board.cables.at(-1)!;
+ return {board:r.board,ok:true,message:`Linked ${a.name} ${physicalPortName(a,r.a.port)} ↔ ${z.name} ${physicalPortName(z,r.z.port)} with ${cableLabel(c)}${r.seated.length?` (seated ${r.seated.join(', ')})`:''}.`};
 }
 
 export function cliPrompt(d:Device,s:CliSession):string{

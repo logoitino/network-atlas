@@ -17,8 +17,12 @@ import tsFiberDown from './ts-fiber-down.ts';
 import dcRswBringup from './dc-rsw-bringup.ts';
 import dcEcmpPlaneFailure from './dc-ecmp-plane-failure.ts';
 import dcFbossDarkOptic from './dc-fboss-dark-optic.ts';
+import trafficBottleneck from './traffic-bottleneck.ts';
+import trafficVoice from './traffic-voice.ts';
+import dcRackPower from './dc-rack-power.ts';
+import dcOrv3Rack from './dc-orv3-rack.ts';
 
-const MODULES:ExerciseModule[]=[cableSmallOffice,switchBasics,vlansAccess,trunkNative,stpRootPortfast,routerOnAStick,l3SwitchSvi,dhcpRelay,staticRoutes,ospfSingleArea,tsTrunkVlans,tsHostGateway,tsFiberDown,dcRswBringup,dcEcmpPlaneFailure,dcFbossDarkOptic];
+const MODULES:ExerciseModule[]=[cableSmallOffice,switchBasics,vlansAccess,trunkNative,stpRootPortfast,routerOnAStick,l3SwitchSvi,dhcpRelay,staticRoutes,ospfSingleArea,tsTrunkVlans,tsHostGateway,tsFiberDown,trafficBottleneck,trafficVoice,dcRackPower,dcOrv3Rack,dcRswBringup,dcEcmpPlaneFailure,dcFbossDarkOptic];
 export const EXERCISES:Exercise[]=MODULES.map(m=>m.exercise);
 /** Programmatic equivalents of 'ui' solution steps: UI_SOLVERS[exerciseId][taskId](board) → board ("Show me" / tests). */
 export const UI_SOLVERS:Record<string,Record<string,UiSolver>>=Object.fromEntries(MODULES.map(m=>[m.exercise.id,m.ui??{}]));

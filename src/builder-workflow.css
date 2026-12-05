@@ -666,3 +666,4 @@ kbd{display:inline-block;min-width:18px;padding:1px 5px;margin:0 2px;border:1px 
 .lab-stage.workflow-stage.wide-dock{grid-template-columns:minmax(0,1fr) minmax(480px,640px)}
 .lab-stage.workflow-stage.wide-dock.tools-closed{grid-template-columns:minmax(0,1fr)}
 .map-port-chip .chip-slot,.port-tip .pt-slot{display:none}
+.inspect-log{margin:0;max-height:140px;overflow:auto;padding:6px 8px;background:#0f1c22;color:#bfe8d6;font:11px/1.4 ui-monospace,monospace;white-space:pre-wrap;border-radius:6px}

@@ -2,7 +2,7 @@ import {useEffect,useRef,useState} from 'react';
 import {ports,type Board,type Device,type PortProfile} from '../board';
 import {realPortName} from '../references';
 import {portProfile} from '../switching';
-import type {DhcpPool,IfaceCfg,NetConfig,StaticRoute} from '../net/types';
+import type {Acl,AclRule,DhcpPool,IfaceCfg,NetConfig,StaticRoute} from '../net/types';
 
 const IPV4=/^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}$/;
 const okIp=(s:string)=>IPV4.test(s.trim());
@@ -17,7 +17,7 @@ type Section={id:string;label:string;group:string};
 export function ConfigTab({board,device,onNet,onPatch,note,initialPort}:{board:Board;device:Device;onNet:(net:NetConfig,cmds:string[])=>void;onPatch:(delta:Partial<Device>,msg:string)=>void;note:(m:string)=>void;initialPort?:string}){
  const d=device,net=d.net??{},sw=d.kind==='switch',rl=isRouterLike(d)||d.kind==='switch';
  const sections:Section[]=[{id:'global',label:'Settings',group:'Global'},
-  ...(rl?[{id:'static',label:'Static',group:'Routing'},{id:'ospf',label:'OSPF',group:'Routing'},{id:'dhcp',label:'DHCP pools',group:'Services'}]:[]),
+  ...(rl?[{id:'static',label:'Static',group:'Routing'},{id:'ospf',label:'OSPF',group:'Routing'},{id:'dhcp',label:'DHCP pools',group:'Services'},{id:'acl',label:'Access lists',group:'Security'},{id:'nat',label:'NAT',group:'Security'}]:[]),
   ...(sw?[{id:'vlans',label:'VLAN database',group:'Switching'}]:[]),
   ...ports(d).map(p=>({id:'if:'+p,label:realPortName(d,p),group:'Interface'})),
   ...(sw?Object.keys(net.svis??{}).map(v=>({id:'svi:'+v,label:`Vlan${v}`,group:'Interface'})):[]),
@@ -37,6 +37,8 @@ export function ConfigTab({board,device,onNet,onPatch,note,initialPort}:{board:B
    {cur==='static'&&<StaticForm net={net} apply={apply} note={note}/>}
    {cur==='ospf'&&<OspfForm net={net} apply={apply} note={note}/>}
    {cur==='dhcp'&&<DhcpForm net={net} apply={apply} note={note}/>}
+   {cur==='acl'&&<AclForm net={net} apply={apply} note={note}/>}
+   {cur==='nat'&&<NatForm d={d} net={net} apply={apply} note={note}/>}
    {cur==='vlans'&&<VlanForm net={net} apply={apply} note={note} onAddSvi={v=>{apply({...net,svis:{...net.svis,[v]:{...(net.svis?.[v]??{})}}},[`interface vlan ${v}`]);setSec('svi:'+v);}}/>}
    {cur.startsWith('if:')&&<IfaceForm d={d} port={cur.slice(3)} apply={apply} onPatch={onPatch} note={note}/>}
    {cur.startsWith('svi:')&&<SviForm d={d} vlan={cur.slice(4)} apply={apply} note={note}/>}
@@ -138,6 +140,20 @@ function IfaceForm({d,port,apply,onPatch,note}:{d:Device;port:string;apply:(n:Ne
    <Field label="Subnet mask" value={ic.mask} validate={vMask} onCommit={v=>{if(!ic.ip)return note('Set the IP address first.');setIf({...ic,mask:v},[`ip address ${ic.ip} ${v}`]);}}/>
    {(isRouterLike(d)||d.kind==='switch')&&<Field label="OSPF cost" value={ic.ospfCost!==undefined?String(ic.ospfCost):''} validate={v=>/^\d+$/.test(v)&&+v>0&&+v<65536?'':'1–65535'} onCommit={v=>setIf({...ic,ospfCost:v?Number(v):undefined},[v?`ip ospf cost ${v}`:'no ip ospf cost'])}/>}
   </div>}
+  {sw&&!ic.routed&&<div className="cfg-grid3">
+   <label><span>EtherChannel</span><select value={ic.channelGroup?String(ic.channelGroup.id):''} onChange={e=>{const v=e.target.value;setIf({...ic,channelGroup:v?{id:Number(v),mode:ic.channelGroup?.mode??'active'}:undefined},[v?`channel-group ${v} mode ${ic.channelGroup?.mode??'active'}`:'no channel-group']);}}><option value="">None</option>{[1,2,3,4,5,6,7,8].map(n=><option key={n} value={n}>Port-channel {n}</option>)}</select></label>
+   {ic.channelGroup&&<label><span>Mode</span><select value={ic.channelGroup.mode} onChange={e=>setIf({...ic,channelGroup:{...ic.channelGroup!,mode:e.target.value as NonNullable<IfaceCfg['channelGroup']>['mode']}},[`channel-group ${ic.channelGroup!.id} mode ${e.target.value}`])}>{['active','passive','on','desirable','auto'].map(m=><option key={m} value={m}>{m==='active'||m==='passive'?`LACP ${m}`:m==='on'?'Static (on)':`PAgP ${m}`}</option>)}</select></label>}
+  </div>}
+  {sw&&!ic.routed&&prof?.mode==='access'&&<div className="cfg-grid3">
+   <label className="cfg-check"><input type="checkbox" checked={Boolean(ic.portSecurity)} onChange={e=>setIf({...ic,portSecurity:e.target.checked?{max:1,violation:'shutdown',sticky:true}:undefined},e.target.checked?['switchport port-security','switchport port-security maximum 1','switchport port-security mac-address sticky']:['no switchport port-security'])}/> Port security</label>
+   {ic.portSecurity&&<><Field label="Max MACs" value={String(ic.portSecurity.max)} validate={v=>/^\d+$/.test(v)&&+v>=1&&+v<=132?'':'1–132'} onCommit={v=>setIf({...ic,portSecurity:{...ic.portSecurity!,max:Number(v)}},[`switchport port-security maximum ${v}`])}/>
+   <label><span>Violation</span><select value={ic.portSecurity.violation} onChange={e=>setIf({...ic,portSecurity:{...ic.portSecurity!,violation:e.target.value as 'shutdown'|'restrict'|'protect'}},[`switchport port-security violation ${e.target.value}`])}><option value="shutdown">Shutdown (err-disable)</option><option value="restrict">Restrict (drop + log)</option><option value="protect">Protect (drop)</option></select></label></>}
+  </div>}
+  {routed&&!isHost(d)&&d.kind!=='patch'&&<div className="cfg-grid3">
+   <label><span>ACL in</span><select value={ic.aclIn??''} onChange={e=>setIf({...ic,aclIn:e.target.value||undefined},[e.target.value?`ip access-group ${e.target.value} in`:`no ip access-group ${ic.aclIn} in`])}><option value="">None</option>{Object.keys(net.acls??{}).map(a=><option key={a} value={a}>{a}</option>)}</select></label>
+   <label><span>ACL out</span><select value={ic.aclOut??''} onChange={e=>setIf({...ic,aclOut:e.target.value||undefined},[e.target.value?`ip access-group ${e.target.value} out`:`no ip access-group ${ic.aclOut} out`])}><option value="">None</option>{Object.keys(net.acls??{}).map(a=><option key={a} value={a}>{a}</option>)}</select></label>
+   {(d.kind==='router'||d.kind==='firewall')&&<label><span>NAT side</span><select value={ic.nat??''} onChange={e=>setIf({...ic,nat:(e.target.value||undefined) as IfaceCfg['nat']},[e.target.value?`ip nat ${e.target.value}`:`no ip nat ${ic.nat}`])}><option value="">—</option><option value="inside">inside</option><option value="outside">outside</option></select></label>}
+  </div>}
   {d.kind==='router'&&<SubIfs d={d} port={port} ic={ic} setIf={setIf} note={note}/>}
  </div>;
 }
@@ -158,6 +174,34 @@ function SviForm({d,vlan,apply,note}:{d:Device;vlan:string;apply:(n:NetConfig,c:
   <div className="cfg-grid3"><Field label="IPv4 address" value={s.ip} validate={vIp} onCommit={v=>set({...s,ip:v||undefined,mask:v?(s.mask??'255.255.255.0'):undefined},[v?`ip address ${v} ${s.mask??'255.255.255.0'}`:'no ip address'])}/><Field label="Subnet mask" value={s.mask} validate={vMask} onCommit={v=>{if(!s.ip)return note('Set the IP address first.');set({...s,mask:v},[`ip address ${s.ip} ${v}`]);}}/></div>
   {!net.ipRouting&&<p className="fine">Without <b>ip routing</b> this SVI is for management only; enable IP routing in Settings to route between VLANs.</p>}
   <button className="danger-btn" onClick={()=>{const n={...net.svis};delete n[vlan];apply({...net,svis:n},[`no interface vlan ${vlan}`]);}}>Remove SVI</button>
+ </div>;
+}
+function AclForm({net,apply,note}:{net:NetConfig;apply:(n:NetConfig,c:string[])=>void;note:(m:string)=>void}){
+ const acls=net.acls??{};const [name,setName]=useState('101'),[r,setR]=useState({action:'permit',proto:'ip',src:'any',dst:'any',dport:''});
+ const ext=!/^([1-9]|[1-9]\d)$/.test(name);
+ const add=()=>{if(!/^[\w-]{1,30}$/.test(name))return note('ACL name or number (1–99 standard, 100–199 extended).');const cur:Acl=acls[name]??{type:ext?'extended':'standard',rules:[]};const seq=(cur.rules.at(-1)?.seq??0)+10;
+  const rule:AclRule={seq,action:r.action as AclRule['action'],src:r.src.trim()||'any',...(ext?{proto:r.proto as AclRule['proto'],dst:r.dst.trim()||'any',...(r.dport&&(r.proto==='tcp'||r.proto==='udp')?{dport:Number(r.dport)}:{})}:{})};
+  const line=ext?`${rule.action} ${rule.proto} ${rule.src} ${rule.dst}${rule.dport?` eq ${rule.dport}`:''}`:`${rule.action} ${rule.src}`;
+  apply({...net,acls:{...acls,[name]:{...cur,rules:[...cur.rules,rule]}}},/^\d+$/.test(name)?[`access-list ${name} ${line}`]:[`ip access-list ${cur.type} ${name}`,` ${seq} ${line}`]);};
+ return <div className="cfg-form"><h4>Access control lists</h4>
+  <p className="fine">Rules are checked top-down; an implicit <b>deny any</b> ends every list. Apply a list on an interface (ACL in/out). Addresses: <code>any</code>, <code>host 10.0.0.5</code> or <code>10.0.10.0 0.0.0.255</code>.</p>
+  <div className="cfg-grid3"><label><span>List</span><input value={name} onChange={e=>setName(e.target.value)}/></label><label><span>Action</span><select value={r.action} onChange={e=>setR({...r,action:e.target.value})}><option>permit</option><option>deny</option></select></label>{ext&&<label><span>Protocol</span><select value={r.proto} onChange={e=>setR({...r,proto:e.target.value})}>{['ip','icmp','tcp','udp'].map(x=><option key={x}>{x}</option>)}</select></label>}</div>
+  <div className="cfg-grid3"><label><span>Source</span><input value={r.src} onChange={e=>setR({...r,src:e.target.value})}/></label>{ext&&<label><span>Destination</span><input value={r.dst} onChange={e=>setR({...r,dst:e.target.value})}/></label>}{ext&&(r.proto==='tcp'||r.proto==='udp')&&<label><span>Port (eq)</span><input value={r.dport} onChange={e=>setR({...r,dport:e.target.value})} placeholder="443"/></label>}</div>
+  <button className="primary" onClick={add}>Add rule</button>
+  {Object.entries(acls).map(([n,a])=><table key={n} className="cfg-table"><thead><tr><th colSpan={2}>{a.type} {n}</th><th><button onClick={()=>{const x={...acls};delete x[n];apply({...net,acls:x},[/^\d+$/.test(n)?`no access-list ${n}`:`no ip access-list ${a.type} ${n}`]);}}>Remove list</button></th></tr></thead><tbody>{a.rules.map(x=><tr key={x.seq}><td>{x.seq}</td><td>{x.action} {x.proto??''} {x.src}{x.dst?` ${x.dst}`:''}{x.dport?` eq ${x.dport}`:''}</td><td/></tr>)}<tr><td/><td className="fine">deny any (implicit)</td><td/></tr></tbody></table>)}
+ </div>;
+}
+
+function NatForm({d,net,apply,note}:{d:Device;net:NetConfig;apply:(n:NetConfig,c:string[])=>void;note:(m:string)=>void}){
+ const ov=net.nat?.overload;const [acl,setAcl]=useState(ov?.acl??'1'),[iface,setIface]=useState(ov?.iface??ports(d)[ports(d).length-1]??''),[st,setSt]=useState({inside:'',outside:''});
+ return <div className="cfg-form"><h4>NAT</h4>
+  <p className="fine">Mark interfaces <b>inside</b>/<b>outside</b> on each interface page, then translate inside addresses permitted by an ACL to the outside interface (PAT/overload).</p>
+  <div className="cfg-grid3"><label><span>Inside ACL</span><input value={acl} onChange={e=>setAcl(e.target.value)}/></label><label><span>Outside interface</span><select value={iface} onChange={e=>setIface(e.target.value)}>{ports(d).map(p=><option key={p} value={p}>{realPortName(d,p)}</option>)}</select></label></div>
+  <div className="cfg-row"><button className="primary" onClick={()=>{if(!net.acls?.[acl])note(`ACL ${acl} does not exist yet — create it under Access lists (e.g. permit 10.0.0.0 0.255.255.255).`);apply({...net,nat:{...net.nat,overload:{acl,iface}}},[`ip nat inside source list ${acl} interface ${realPortName(d,iface)} overload`]);}}>Enable PAT</button>{ov&&<button onClick={()=>apply({...net,nat:{...net.nat,overload:undefined}},[`no ip nat inside source list ${ov.acl} interface ${realPortName(d,ov.iface)} overload`])}>Disable</button>}</div>
+  <h4>Static NAT</h4>
+  <div className="cfg-grid3"><label><span>Inside local</span><input value={st.inside} onChange={e=>setSt({...st,inside:e.target.value})}/></label><label><span>Inside global</span><input value={st.outside} onChange={e=>setSt({...st,outside:e.target.value})}/></label></div>
+  <button onClick={()=>{if(!okIp(st.inside)||!okIp(st.outside))return note('Enter both addresses.');apply({...net,nat:{...net.nat,static:[...(net.nat?.static??[]),{...st}]}},[`ip nat inside source static ${st.inside} ${st.outside}`]);setSt({inside:'',outside:''});}}>Add static mapping</button>
+  <table className="cfg-table"><tbody>{(net.nat?.static??[]).map((x,i)=><tr key={i}><td>{x.inside} → {x.outside}</td><td><button onClick={()=>apply({...net,nat:{...net.nat,static:net.nat!.static!.filter((_,k)=>k!==i)}},[`no ip nat inside source static ${x.inside} ${x.outside}`])}>Remove</button></td></tr>)}</tbody></table>
  </div>;
 }
 export {okIp,okMask,cidr};

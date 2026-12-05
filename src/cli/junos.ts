@@ -3,7 +3,7 @@
 import {type Board,type Device,type PortProfile} from '../board.ts';
 import {portProfile} from '../switching.ts';
 import {portStat,fmtMac} from '../portTelemetry.ts';
-import type {NetRuntime} from '../net/types.ts';
+import type {NetRuntime,RouteEntry} from '../net/types.ts';
 import {cliName,resolveIf,extOf,cloneNet,patchDevice,hostLabel,mask2len,len2mask,netOf,isIp,parseCidr,inSubnet,ip2n,maskToWild,hopsFrom,pingTally,pidOf,serialOf,uptimeOf,linkUp,type NetExt} from './common.ts';
 import {orderedPorts as ports} from './common.ts';
 import * as S from './show.ts';
@@ -47,7 +47,8 @@ function parseSet(d:Device,lines:string[]):{ok:true;v:Applied}|{ok:false;err:str
  let name=d.name;const disabled:string[]=[],pp:Record<string,PortProfile>={},members:Record<string,string[]>={},modes:Record<string,'access'|'trunk'>={};
  const vlanIds:Record<string,number>={};
  for(const l of lines){const m=l.match(/^set vlans (\S+) vlan-id (\d+)/);if(m)vlanIds[m[1]]=Number(m[2]);}
- for(const l of lines){
+ const ordered=[...lines.filter(l=>!/^set protocols ospf/.test(l)),...lines.filter(l=>/^set protocols ospf/.test(l))];
+ for(const l of ordered){
   const t=l.split(/\s+/).slice(1);let m:RegExpMatchArray|null;
   if((m=l.match(/^set system host-name (\S+)/)))name=m[1];
   else if((m=l.match(/^set interfaces lo0 unit (\d+) family inet address (\S+)/))){const c=parseCidr(m[2]);if(!c)return {ok:false,err:bad(l,m[2])};n.loopbacks??={};n.loopbacks[m[1]]={ip:c.ip,mask:c.mask};}
@@ -111,10 +112,11 @@ function terse(b:Board,d:Device):string{
  rows.push(`${'lo0'.padEnd(23)} up    up`,...Object.entries(n.loopbacks??{}).filter(([,l])=>l.ip).map(([k,l])=>`${('lo0.'+k).padEnd(23)} up    up   inet     ${l.ip}/${mask2len(l.mask)}`),`${'me0'.padEnd(23)} up    up`);
  return rows.join('\n');
 }
-function route(b:Board,d:Device,rt?:NetRuntime):string{
- const rs=(rt?rt.routes(b,d.id):S.computeRoutes(b,d)).slice().sort((x,y)=>ip2n(x.prefix)-ip2n(y.prefix));
+function route(b:Board,d:Device,rt?:NetRuntime,filter?:(r:RouteEntry)=>boolean,longest=false):string{
+ let rs=(rt?rt.routes(b,d.id):S.computeRoutes(b,d)).filter(r=>!filter||filter(r)).sort((x,y)=>ip2n(x.prefix)-ip2n(y.prefix));
  const proto:Record<string,string>={C:'Direct',L:'Local',S:'Static','S*':'Static',O:'OSPF',B:'BGP'};
  const ifv=(k?:string)=>k?(/^Vlan(\d+)/.test(k)?k.replace(/^Vlan/,'irb.'):k.includes('.')?`${ifn(d,k.split('.')[0])}.${k.split('.')[1]}`:`${ifn(d,k)}.0`):'';
+ if(longest&&rs.length)rs=[rs.reduce((a,x)=>mask2len(x.mask)>mask2len(a.mask)?x:a)];
  return [`inet.0: ${rs.length} destinations, ${rs.length} routes (${rs.length} active, 0 holddown, 0 hidden)`,'+ = Active Route, - = Last Active, * = Both','',...rs.flatMap(r=>[`${(`${r.prefix}/${mask2len(r.mask)}`).padEnd(18)} *[${proto[r.code]}/${r.code==='C'||r.code==='L'?0:r.code==='O'?10:5}] 1d 02:13:44${r.code==='O'?`, metric ${r.metric}`:''}`,r.code==='L'?`                      Local via ${ifv(r.iface)}`:r.nextHop?`                    >  to ${r.nextHop}${r.iface?` via ${ifv(r.iface)}`:''}`:`                    >  via ${ifv(r.iface)}`])].join('\n');
 }
 function ethSwitch(b:Board,d:Device,rt?:NetRuntime):string{
@@ -134,6 +136,9 @@ const OPS:[RegExp,(b:Board,d:Device,m:RegExpMatchArray,s:CliSession,rt?:NetRunti
  [/^sh(o(w)?)? int\S* (\S+) terse$/,(b,d,m)=>terse(b,d).split('\n').filter((l,i)=>i===0||l.startsWith(m[4])).join('\n')],
  [/^sh(o(w)?)? int\S* diagnostics optics$/,(b,d)=>runOpticsFallback(b,d)],
  [/^sh(o(w)?)? route$/,(b,d,_m,_s,rt)=>route(b,d,rt)],
+ [/^sh(o(w)?)? route protocol (ospf|static|direct|local|bgp)$/,(b,d,m,_s,rt)=>{const want={ospf:['O'],static:['S','S*'],direct:['C'],local:['L'],bgp:['B']}[m[3] as 'ospf']!;return route(b,d,rt,r=>want.includes(r.code));}],
+ [/^sh(o(w)?)? route (\d+\.\d+\.\d+\.\d+(?:\/\d+)?)$/,(b,d,m,_s,rt)=>{const [ip,len]=m[3].split('/');return route(b,d,rt,r=>len?r.prefix===netOf(ip,len2mask(Number(len)))&&mask2len(r.mask)===Number(len):inSubnet(ip,r.prefix,r.mask),true);}],
+ [/^sh(o(w)?)? ospf interface$/,(b,d)=>{const n=extOf(d);return ['Interface           State   Area            DR ID           BDR ID          Nbrs',...ports(d).filter(p=>n.ifaces?.[p]?.ip&&n.ospf?.networks.some(x=>x.net===n.ifaces![p]!.ip||inSubnet(n.ifaces![p]!.ip!,x.net,len2mask(32-mask2len(x.wildcard==='0.0.0.0'?'255.255.255.255':maskToWild(x.wildcard)))))).map(p=>`${(ifn(d,p)+'.0').padEnd(19)} ${(n.ospf!.passive?.includes(p)?'DRother':'DR').padEnd(7)} ${areaDot(n.ospf!.networks[0]?.area??0).padEnd(15)} ${(n.ospf!.routerId??n.ifaces![p]!.ip!).padEnd(15)} 0.0.0.0         0`),...Object.entries(n.loopbacks??{}).filter(([,l])=>l.ip).map(([k])=>`${('lo0.'+k).padEnd(19)} DR      ${areaDot(n.ospf?.networks[0]?.area??0).padEnd(15)} ${(n.ospf?.routerId??'0.0.0.0').padEnd(15)} 0.0.0.0         0`)].join('\n');}],
  [/^sh(o(w)?)? arp( no-resolve)?$/,(b,d,_m,_s,rt)=>{const a=rt?.arp(b,d.id)??[];return ['MAC Address       Address         Name                      Interface               Flags',...a.map(r=>`${fmtMac(r.mac)} ${r.ip.padEnd(15)} ${r.ip.padEnd(25)} ${(/^Vlan/.test(r.iface)?r.iface.replace('Vlan','irb.'):ifn(d,r.iface)+'.0').padEnd(23)} none`),`Total entries: ${a.length}`].join('\n');}],
  [/^sh(o(w)?)? eth\S* table$/,(b,d,_m,_s,rt)=>ethSwitch(b,d,rt)],
  [/^sh(o(w)?)? vlans?$/,(b,d)=>vlans(b,d)],
@@ -156,14 +161,23 @@ export function runJunos(b:Board,d:Device,session:CliSession,raw:string,rt?:NetR
  if(!line)return out('');
  const pr=junosPrompt(d,s);
  const syntax=(tok:string,msg:string)=>`${' '.repeat(pr.length+1+Math.max(0,raw.indexOf(tok)))}^\n${msg}`;
+ const pipe=line.match(/^(.*?)\s*\|\s*(match|except|count|display set|last|trim \d+)\s*(.*)$/);
+ if(pipe&&!/^sh(o(w)?)? \| compare/.test(line)&&!(s.mode==='config'&&/^sh(o(w)?)?$/.test(pipe[1]))){
+  if(pipe[2]==='display set'&&/^sh(o(w)?)? conf/.test(pipe[1]))return out(junosSet(d).join('\n'));
+  const base=runJunos(b,d,{...s,history:session.history},pipe[1],rt);const L=base.output.split('\n');let re:RegExp;try{re=new RegExp(pipe[3].replace(/^"|"$/g,''),'i');}catch{re=/$^/;}
+  const o=pipe[2]==='match'?L.filter(l=>re.test(l)):pipe[2]==='except'?L.filter(l=>!re.test(l)):pipe[2]==='count'?[`Count: ${L.length} lines`]:pipe[2]==='last'?L.slice(-Number(pipe[3]||10)):L;
+  return {...base,session:{...base.session,history:s.history},output:o.join('\n')};
+ }
  if(s.mode!=='config'){
   if(line==='?')return out('Possible completions:\n  clear                Clear information in the system\n  configure            Manipulate software configuration information\n  exit                 Exit the management session\n  ping                 Ping remote target\n  request              Make system-level requests\n  show                 Show system information\n  traceroute           Trace route to remote host');
   if(/^conf(i(g(u(re?)?)?)?)?$/.test(line)||line==='edit'){return {board:b,session:{...s,mode:'config',port:'',candidate:junosSet(d)},output:'Entering configuration mode\n\n[edit]'};}
   if(/^(exit|quit)$/.test(line))return out('');
   if(/^sh(o(w)?)? \?$/.test(line)||line==='show')return out('Possible completions:\n  arp                  Show system Address Resolution Protocol table entries\n  chassis              Show chassis information\n  configuration        Show current configuration\n  ethernet-switching   Show Ethernet-switching information\n  interfaces           Show interface information\n  lldp                 Show LLDP information\n  route                Show routing table information\n  system               Show system information\n  version              Show software process revision levels\n  vlans                Show VLAN information');
   let m=line.match(/^ping (\S+)(?: count (\d+))?(?: rapid)?$/);
-  if(m){if(!rt)return out('ping: network simulation engine not loaded');const ip=isIp(m[1])?m[1]:rt.resolve(b,m[1]);if(!ip)return out(`ping: cannot resolve ${m[1]}: Unknown host`);const n=Math.min(100,Number(m[2]??5));const r=rt.ping(b,d.id,ip,{count:n}),t=pingTally(r.events,d.id,n,r.ok);
-   return out([`PING ${ip} (${ip}): 56 data bytes`,...Array.from({length:t.replies},(_,i)=>`64 bytes from ${ip}: icmp_seq=${i} ttl=64 time=${(1.2+i*0.1).toFixed(3)} ms`),'',`--- ${ip} ping statistics ---`,`${n} packets transmitted, ${t.replies} packets received, ${Math.round((n-t.replies)/n*100)}% packet loss`,...(t.replies?['round-trip min/avg/max/stddev = 1.200/1.400/1.600/0.141 ms']:[])].join('\n'),{events:r.events});}
+  if(m){if(!rt)return out('ping: network simulation engine not loaded');const ip=isIp(m[1])?m[1]:rt.resolve(b,m[1]);if(!ip)return out(`ping: cannot resolve ${m[1]}: Unknown host`);const n=Math.min(100,Number(m[2]??5));const r=rt.ping(b,d.id,ip,{count:n});const reps=((r as {replies?:{type?:string;ttl?:number;rtt?:number;from?:string}[]}).replies)??[];const t=pingTally(r.events,d.id,n,r.ok);
+   const good=reps.length?reps.filter(x=>x.type==='echo-reply'):Array.from({length:t.replies},()=>({ttl:64,rtt:1.2}));const rtts=good.map(x=>x.rtt??1);const mn=Math.min(...rtts),mx=Math.max(...rtts),avg=rtts.reduce((a,x)=>a+x,0)/(rtts.length||1),sd=Math.sqrt(rtts.reduce((a,x)=>a+(x-avg)**2,0)/(rtts.length||1));
+   const L=reps.length?reps.map((x,i)=>x.type==='echo-reply'?`64 bytes from ${ip}: icmp_seq=${i} ttl=${x.ttl??64} time=${(x.rtt??1).toFixed(3)} ms`:x.type?.startsWith('unreachable')?`36 bytes from ${x.from}: Destination ${x.type==='unreachable-host'?'Host':'Net'} Unreachable`:`Request timeout for icmp_seq ${i}`):good.map((x,i)=>`64 bytes from ${ip}: icmp_seq=${i} ttl=${x.ttl} time=${(x.rtt??1).toFixed(3)} ms`);
+   return out([`PING ${ip} (${ip}): 56 data bytes`,...L,'',`--- ${ip} ping statistics ---`,`${n} packets transmitted, ${good.length} packets received, ${Math.round((n-good.length)/n*100)}% packet loss`,...(good.length?[`round-trip min/avg/max/stddev = ${mn.toFixed(3)}/${avg.toFixed(3)}/${mx.toFixed(3)}/${sd.toFixed(3)} ms`]:[])].join('\n'),{events:r.events});}
   m=line.match(/^traceroute (\S+)$/);
   if(m){if(!rt)return out('traceroute: network simulation engine not loaded');const ip=isIp(m[1])?m[1]:rt.resolve(b,m[1]);if(!ip)return out(`traceroute: unknown host ${m[1]}`);const r=rt.traceroute(b,d.id,ip);return out([`traceroute to ${ip} (${ip}), 30 hops max, 52 byte packets`,...hopsFrom(r.output,r.events).map((h,i)=>` ${i+1}  ${h?`${h} (${h})  1.123 ms  0.912 ms  0.877 ms`:'* * *'}`)].join('\n'),{events:r.events});}
   for(const [re,fn] of OPS){const mm=line.match(re);if(mm){const r=fn(b,d,mm,s,rt);return typeof r==='string'?out(r):{board:b,session:s,output:'',...r};}}

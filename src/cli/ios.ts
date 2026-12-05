@@ -9,6 +9,7 @@ import {portStat,poeSummary,fmtMac,hash} from '../portTelemetry.ts';
 import type {NetRuntime,SimEvent} from '../net/types.ts';
 import {Grammar,ARGS,type Arg,type ParseResult} from './parser.ts';
 import {type IfExt,orderedPorts,cliName,longIf,resolveIf,resolveRange,cloneNet,extOf,patchDevice,flavorOf,hostLabel,isMask,netOf,mask2len,inSubnet,ip2n,n2ip,isIp,hopsFrom,pingTally,cableOn,at,deviceModelLabel,type NetExt,type Flavor} from './common.ts';
+import {portMedium} from '../board.ts';
 import * as S from './show.ts';
 import {portTraffic} from '../net/trafficStore.ts';
 import {typeCol} from './show.ts';
@@ -83,7 +84,7 @@ export function runningConfig(d:Device):string{
  if(n.ipRouting&&isSw(d)&&f!=='nxos')L.push('ip routing');
  if(n.noDomainLookup)L.push('no ip domain lookup');if(n.domain)L.push(`ip domain name ${n.domain}`);
  for(const e of n.dhcpExcluded??[])L.push(`ip dhcp excluded-address ${e.replace('-',' ')}`);
- for(const p of n.dhcpPools??[]){L.push('!',`ip dhcp pool ${p.name}`);if(p.network)L.push(` network ${p.network} ${p.mask}`);if(p.gateway)L.push(` default-router ${p.gateway}`);if(p.dns)L.push(` dns-server ${p.dns}`);}
+ for(const p of n.dhcpPools??[]){L.push('!',`ip dhcp pool ${p.name}`);if(p.network)L.push(` network ${p.network} ${p.mask}`);if(p.gateway)L.push(` default-router ${p.gateway}`);if(p.dns)L.push(` dns-server ${p.dns}`);const lm=(p as {leaseMin?:number}).leaseMin;if(lm!==undefined&&lm!==1440)L.push(lm>=36500*1440?' lease infinite':` lease ${Math.floor(lm/1440)} ${Math.floor(lm%1440/60)} ${lm%60}`);}
  L.push('!');
  if(isSw(d)){L.push(`spanning-tree mode ${n.stp?.mode??(f==='eos'?'mstp':f==='ios'?'rapid-pvst':'pvst')}`,'spanning-tree extend system-id');for(const v of ((n.stp??{}) as {disabledVlans?:number[]}).disabledVlans??[])L.push(`no spanning-tree vlan ${v}`);for(const [v,p] of Object.entries(n.stpVlan??{}))L.push(`spanning-tree vlan ${v} priority ${p}`);L.push('!');
   for(const [v,nm] of Object.entries(n.vlans??{}).sort((a,b)=>Number(a[0])-Number(b[0]))){L.push(`vlan ${v}`,` name ${nm}`,'!');}}
@@ -99,9 +100,10 @@ export function runningConfig(d:Device):string{
   if(c.ip)L.push(f==='nxos'||f==='eos'?` ip address ${c.ip}/${mask2len(c.mask!)}`:` ip address ${c.ip} ${c.mask}`);else if(!isSw(d)||c.routed)L.push(' no ip address');
   for(const h of n.helpers?.[p]??[])L.push(` ip helper-address ${h}`);
   if(c.ospfCost)L.push(` ip ospf cost ${c.ospfCost}`);
+  {const x=c as IfExt;if(f==='nxos'&&x.ospfArea!==undefined)L.push(` ip router ospf ${x.ospfPid??n.ospf?.pid??1} area ${[24,16,8,0].map(sh=>Math.floor(x.ospfArea!/2**sh)%256).join('.')}`);}
   if(c.speed&&c.speed!=='auto')L.push(` speed ${c.speed}`);if(c.duplex&&c.duplex!=='auto')L.push(` duplex ${c.duplex}`);
   if(c.portfast)L.push(' spanning-tree portfast');if(c.bpduguard)L.push(' spanning-tree bpduguard enable');
-  if(medium(p)==='fiber'&&d.optics?.[p])L.push(` transceiver ${String(portOptic(d,p)).toLowerCase()}`);
+  if(portMedium(d,p)==='fiber'&&d.optics?.[p])L.push(` transceiver ${String(portOptic(d,p)).toLowerCase()}`);
   if(d.disabled.includes(p))L.push(' shutdown');else if(f==='nxos')L.push(' no shutdown');
   L.push('!');
   for(const [k,s] of Object.entries(c.sub??{}))L.push(`interface ${f==='ios'?longIf(d,p):cliName(d,p)}.${k}`,` encapsulation dot1Q ${s.vlan}`,...(s.ip?[` ip address ${s.ip} ${s.mask}`]:[]),'!');
@@ -109,7 +111,7 @@ export function runningConfig(d:Device):string{
  for(const [k,l] of Object.entries(n.loopbacks??{}).sort((a,b)=>Number(a[0])-Number(b[0]))){L.push(`interface ${f==='nxos'?'loopback':'Loopback'}${k}`);if(l.description)L.push(` description ${l.description}`);L.push(l.ip?(f==='ios'?` ip address ${l.ip} ${l.mask}`:` ip address ${l.ip}/${mask2len(l.mask)}`):' no ip address');if(l.shutdown)L.push(' shutdown');L.push('!');}
  if(isSw(d)){const svis={...(n.svis??{})};if(f==='ios'&&!svis['1'])svis['1']={shutdown:true};
   for(const [v,s] of Object.entries(svis).sort((a,b)=>Number(a[0])-Number(b[0]))){L.push(`interface ${f==='nxos'?'vlan':'Vlan'}${v}`);if(s.description)L.push(` description ${s.description}`);L.push(s.ip?(f==='ios'?` ip address ${s.ip} ${s.mask}`:` ip address ${s.ip}/${mask2len(s.mask!)}`):' no ip address');for(const h of n.helpers?.['Vlan'+v]??[])L.push(` ip helper-address ${h}`);if(s.shutdown)L.push(' shutdown');else if(f==='nxos')L.push(' no shutdown');L.push('!');}}
- if(n.ospf){L.push(`router ospf ${n.ospf.pid}`);if(n.ospf.routerId)L.push(` router-id ${n.ospf.routerId}`);for(const p of n.ospf.passive??[])L.push(` passive-interface ${ports(d).includes(p)?(f==='ios'?longIf(d,p):cliName(d,p)):p}`);for(const x of n.ospf.networks)L.push(` network ${x.net} ${x.wildcard} area ${x.area}`);L.push('!');}
+ if(n.ospf){L.push(`router ospf ${n.ospf.pid}`);if(n.ospf.routerId)L.push(` router-id ${n.ospf.routerId}`);for(const p of n.ospf.passive??[])L.push(` passive-interface ${ports(d).includes(p)?(f==='ios'?longIf(d,p):cliName(d,p)):p}`);const perIf=new Set(f==='nxos'?ports(d).map(p=>(n.ifaces?.[p] as IfExt|undefined)?.ospfArea!==undefined?n.ifaces?.[p]?.ip:undefined).filter(Boolean):[]);for(const x of n.ospf.networks)if(!(perIf.has(x.net)&&x.wildcard==='0.0.0.0'))L.push(` network ${x.net} ${x.wildcard} area ${x.area}`);L.push('!');}
  if(f==='ios')L.push('ip forward-protocol nd','ip http server','ip http secure-server');
  for(const r of n.routes??[])L.push(f==='ios'?`ip route ${r.prefix} ${r.mask} ${r.nextHop}${r.ad&&r.ad!==1?' '+r.ad:''}`:`ip route ${r.prefix}/${mask2len(r.mask)} ${r.nextHop}`);
  L.push('!');
@@ -143,6 +145,9 @@ function addShow(G:G,priv:boolean){
  sh('mac address-table',c=>S.showMac(c.b,c.d,c.rt));sh('mac address-table dynamic',c=>S.showMac(c.b,c.d,c.rt));sh('mac-address-table',c=>S.showMac(c.b,c.d,c.rt));
  sh('vlan',c=>S.showVlanBrief(c.b,c.d));sh('vlan brief',c=>S.showVlanBrief(c.b,c.d));
  sh('interfaces status',c=>isSw(c.d)?S.showIntStatus(c.b,c.d):caret(prompt(c.d,c.s),c.raw.toLowerCase().lastIndexOf(' st')+1));sh('interfaces trunk',c=>S.showTrunk(c.b,c.d));
+ sh('interface <IF>',(c,a)=>showIf(c,a[0]));sh('interface <IF> transceiver details',(c,a)=>dom(c,a[0]));sh('interface <IF> transceiver',(c,a)=>dom(c,a[0]));
+ sh('running-config ospf',c=>{const L=runningConfig(c.d).split('\n');const out:string[]=[`!Command: show running-config ospf`,'',`version 10.3(3) Bios:version 05.47`,'feature ospf',''];let blk:string[]=[];let keep=false;for(const l of L){if(/^\S/.test(l)){if(keep&&blk.length)out.push(...blk);blk=[l];keep=/^router ospf/.test(l);if(/^interface /.test(l))keep=false;}else{blk.push(l);if(/ip router ospf/.test(l))keep=true;}}if(keep)out.push(...blk);return out.filter(l=>!/^ (switchport|no shutdown|description|ip address)/.test(l)||/ip router/.test(l)).join('\n');});
+ sh('ip route ospf-1',c=>S.showIpRoute(c.b,c.d,c.rt,r=>r.code==='O'));sh('ip route ospf',c=>S.showIpRoute(c.b,c.d,c.rt,r=>r.code==='O'));
  sh('interface brief',c=>c.f==='nxos'?S.showIntBriefNx(c.b,c.d):S.showIntStatus(c.b,c.d));
  sh('interfaces transceiver',c=>transceivers(c));sh('interfaces diagnostics optics',c=>transceivers(c));
  sh('interfaces <IF>',(c,a)=>showIf(c,a[0]));sh('interfaces <IF> status',(c,a)=>isSw(c.d)?S.showIntStatus(c.b,c.d).split('\n').filter((l,i)=>i<2||l.startsWith(cliName(c.d,a[0])+' ')).join('\n'):caretFor(c,c.raw.lastIndexOf('status')));
@@ -303,7 +308,9 @@ dhcpG.add('network <A.B.C.D> <SLASH>',(c,a)=>pool(c,p=>{p.mask=len(Number(a[1].s
 dhcpG.add('network <CIDR>',(c,a)=>{const [ip,l]=a[0].split('/');return pool(c,p=>{p.mask=len(Number(l));p.network=netOf(ip,p.mask);});});
 dhcpG.add('default-router <A.B.C.D>',(c,a)=>pool(c,p=>{p.gateway=a[0];})).add('no default-router',c=>pool(c,p=>{delete p.gateway;}));
 dhcpG.add('dns-server <A.B.C.D>',(c,a)=>pool(c,p=>{p.dns=a[0];})).add('no dns-server',c=>pool(c,p=>{delete p.dns;}));
-dhcpG.add('no network',c=>pool(c,p=>{p.network='';p.mask='';})).add('domain-name <WORD>',()=>ok()).add('lease <N>',()=>ok());
+dhcpG.add('no network',c=>pool(c,p=>{p.network='';p.mask='';})).add('domain-name <WORD>',()=>ok());
+const setLease=(c:Ctx,dd:number,h=0,m=0)=>pool(c,p=>{(p as {leaseMin?:number}).leaseMin=dd*1440+h*60+m;});
+dhcpG.add('lease <N>',(c,a)=>setLease(c,Number(a[0]))).add('lease <N> <N>',(c,a)=>setLease(c,Number(a[0]),Number(a[1]))).add('lease <N> <N> <N>',(c,a)=>setLease(c,Number(a[0]),Number(a[1]),Number(a[2]))).add('lease infinite',c=>setLease(c,36500));
 const lineG=g();lineG.add('exit',c=>goto(c,'config')).add('end',c=>goto(c,'exec'));
 const lin=(c:Ctx,fn:(l:NonNullable<NonNullable<NetExt['lines']>['con']>&{transport?:string})=>void)=>edit(c,n=>{n.lines??={};const k=c.s.line??'con';fn((n.lines[k]??={}) as never);});
 lineG.add('password <WORD>',(c,a)=>lin(c,l=>{l.password=a[0];})).add('no password',c=>lin(c,l=>{delete l.password;}));
@@ -332,23 +339,23 @@ function enterIf(c:Ctx,v:string,errPos=0):R{
 }
 function stackBp(c:Ctx,en:boolean):R{if(!isSw(c.d)||!c.d.stackOn)return ok('% Stack this switch onto another switch first.');return {board:patchDevice(c.b,c.d.id,{stackBackplane:en}),output:`Switch stack backplane ${en?'enabled':'disabled'}.`};}
 function stackOut(c:Ctx){const chain=stackChain(c.b,c.d.id);if(chain.length<=1)return `${c.d.name}: standalone chassis (not stacked).`;return ['Switch/Stack Mac Address : '+fmtMac(portStat(c.b,chain[0],ports(chain[0])[0]).mac,'cisco'),'                                             H/W   Current','Switch#   Role    Mac Address     Priority Version  State ','-------------------------------------------------------------',...chain.map((m,i)=>`${i===0?'*':' '}${i+1}       ${(i===0?'Active':'Member').padEnd(7)} ${fmtMac(portStat(c.b,m,ports(m)[0]).mac,'cisco')}     ${15-i}      V02     ${i===0||m.stackBackplane?'Ready':'Removed'}`)].join('\n');}
-function optic(c:Ctx,o:string):R{const p=c.s.port;
- if(!p||!ports(c.d).includes(p)||medium(p)!=='fiber')return ok(`${p||'This interface'} is not a transceiver slot.`);
+function optic(c:Ctx,o:string):R{const p=c.s.port,d=c.d;
+ if(!p||!ports(c.d).includes(p)||portMedium(d,p)!=='fiber')return ok(`${p||'This interface'} is not a transceiver slot.`);
  const nextOp=(o==='empty'?'empty':o.toUpperCase()) as OpticKind;
  if(nextOp==='DAC'&&!portSupportsSfp28Dac(c.d,p))return ok(`Cannot select SFP28 DAC at ${p}: ${endpointConnectorText(c.d,p)}. Use a 25 Gb/s SFP28-capable slot.`);
  return {board:patchDevice(c.b,c.d.id,{optics:{...c.d.optics,[p]:nextOp}}),output:`${p} transceiver set to ${portTransceiverLabel(c.d,p,nextOp)}.`};}
-function cableTest(c:Ctx):R{const p=c.s.port;const cb=cableOn(c.b,c.d.id,p);
+function cableTest(c:Ctx):R{const p=c.s.port,d=c.d;const cb=cableOn(c.b,c.d.id,p);
  if(!cb)return ok(`Simulated Cable Diagnostic (${p}): No cable attached.`);
- const det=linkDetail(c.b,cb),cont=cb.type==='sfp28-dac'||(!cb.type&&medium(p)==='fiber'&&portOptic(c.d,p)==='DAC')?'Twinax electrical':cableMaterial(cb)==='fiber'?'Optical':'Copper pair';
+ const det=linkDetail(c.b,cb),cont=cb.type==='sfp28-dac'||(!cb.type&&portMedium(d,p)==='fiber'&&portOptic(c.d,p)==='DAC')?'Twinax electrical':cableMaterial(cb)==='fiber'?'Optical':'Copper pair';
  return ok(`Simulated Cable Diagnostic (${p} · ${cableLabel(cb)}): ${det.up?`${cont} continuity OK · Termination nominal`:det.reason}`);}
-function transceivers(c:Ctx){const d=c.d,b=c.b;const f=orderedPorts(d).filter(p=>medium(p)==='fiber');if(!f.length)return '% No transceivers are present on this device.';
+function transceivers(c:Ctx){const d=c.d,b=c.b;const f=orderedPorts(d).filter(p=>portMedium(d,p)==='fiber');if(!f.length)return '% No transceivers are present on this device.';
  const tbl=S.transceiverTable(b,d);const notes=f.filter(p=>!portStat(b,d,p).dom);if(tbl&&!notes.length)return tbl;
  if(tbl)return tbl+'\n\n'+legacyTx(c,notes);return legacyTx(c,f);}
 function legacyTx(c:Ctx,f:string[]){const d=c.d,b=c.b;
  return 'Simulated transceiver diagnostics:\n'+f.map(p=>{const op=portOptic(d,p),label=portTransceiverLabel(d,p);const cb=cableOn(b,d.id,p),up=cb?linkDetail(b,cb).up:false;if(op==='empty'||(!d.optics?.[p]&&!cb))return `${cliName(d,p).padEnd(10)} transceiver not present`;
   if(op==='DAC'||/DAC/.test(String(op)))return `${cliName(d,p).padEnd(10)} ${label} · Optical DOM: N/A · ${!cb?'unplugged':up?'twinax link OK':'no twinax carrier'}`;
   return `${cliName(d,p).padEnd(10)} ${label} · TX: ${d.disabled.includes(p)?'-40.0 dBm (off)':'-2.1 dBm'} · RX: ${!cb?'-40.0 dBm (unplugged)':up?'-2.9 dBm (ok)':'-40.0 dBm (LOS / mismatch)'}`;}).join('\n');}
-function dom(c:Ctx,p:string){const d=c.d,st=portStat(c.b,d,p);if(!st.dom)return `${cliName(d,p)}: transceiver ${medium(p)==='fiber'?portTransceiverLabel(d,p):'not present (RJ-45 port)'} has no digital optical monitoring.`;
+function dom(c:Ctx,p:string){const d=c.d,st=portStat(c.b,d,p);if(!st.dom)return `${cliName(d,p)}: transceiver ${portMedium(d,p)==='fiber'?portTransceiverLabel(d,p):'not present (RJ-45 port)'} has no digital optical monitoring.`;
  const D=st.dom,f=(v:number,hi:number,hw:number,lw:number,la:number)=>v>=hi?'++':v>=hw?'+ ':v<=la?'--':v<=lw?'- ':'  ',n=cliName(d,p).padEnd(9),num=(v:number,w=17)=>v.toFixed(1).padStart(6).padEnd(w);
  const rx=D.rx<=-30?-40:D.rx,biasHi=D.wavelength===850?12:85;
  const sec=(title:string,unit:string,row:string,th:string)=>['',`                              High Alarm  High Warn  Low Warn   Low Alarm`,`           ${title.padEnd(19)}Threshold   Threshold  Threshold  Threshold`,`Port       ${('('+unit+')').padEnd(19)}(${unit})${' '.repeat(Math.max(1,11-unit.length-2))}(${unit})${' '.repeat(Math.max(1,10-unit.length-2))}(${unit})${' '.repeat(Math.max(1,10-unit.length-2))}(${unit})`,'---------  -----------------  ----------  ---------  ---------  ---------',`${n}  ${row}${th}`];
@@ -361,7 +368,7 @@ function dom(c:Ctx,p:string){const d=c.d,st=portStat(c.b,d,p);if(!st.dom)return 
 function loShow(c:Ctx,k:string){const l=extOf(c.d).loopbacks?.[k];if(!l)return caretFor(c,c.raw.trim().lastIndexOf(' ')+1);return [`Loopback${k} is ${l.shutdown?'administratively down':'up'}, line protocol is ${l.shutdown?'down':'up'} `,'  Hardware is Loopback',...(l.description?[`  Description: ${l.description}`]:[]),...(l.ip?[`  Internet address is ${l.ip}/${mask2len(l.mask)}`]:[]),'  MTU 1514 bytes, BW 8000000 Kbit/sec, DLY 5000 usec, ','     reliability 255/255, txload 1/255, rxload 1/255','  Encapsulation LOOPBACK, loopback not set','  Keepalive set (10 sec)','  Last input never, output never, output hang never','  Last clearing of "show interface" counters never','  Input queue: 0/75/0/0 (size/max/drops/flushes); Total output drops: 0','  5 minute input rate 0 bits/sec, 0 packets/sec','  5 minute output rate 0 bits/sec, 0 packets/sec','     0 packets input, 0 bytes, 0 no buffer','     0 packets output, 0 bytes, 0 underruns'].join('\n');}
 function showIf(c:Ctx,p:string){const d=c.d,st=portStat(c.b,d,p),C=st.counters,cfg=extOf(d).ifaces?.[p];const line=st.state==='up'?'up':st.state==='disabled'?'administratively down':'down',proto=st.state==='up'?'up (connected)':'down (notconnect)';
  const tr=portTraffic(d.id,p);const up=st.state==='up',inR=up?(tr?Math.round(tr.inBps):180+hash(p+'i')%420):0,outR=up?(tr?Math.round(tr.outBps):240+hash(p+'o')%560):0,isSwp=isSw(d)&&!cfg?.routed;
- const maxMb=st.speed||({RJ45:1000,'SFP+':10000,SFP28:25000,QSFP:100000} as Record<string,number>)[st.connector]||(medium(p)==='fiber'?10000:1000);const hw=maxMb>=100000?'Hundred Gigabit Ethernet':maxMb>=25000?'Twenty Five Gigabit Ethernet':maxMb>=10000?'Ten Gigabit Ethernet':'Gigabit Ethernet';const mtu=(cfg as IfExt|undefined)?.mtu??1500;const pps=(bps:number)=>Math.round(bps/8/(tr?700:90));
+ const maxMb=st.speed||({RJ45:1000,'SFP+':10000,SFP28:25000,QSFP:100000} as Record<string,number>)[st.connector]||(portMedium(d,p)==='fiber'?10000:1000);const hw=maxMb>=100000?'Hundred Gigabit Ethernet':maxMb>=25000?'Twenty Five Gigabit Ethernet':maxMb>=10000?'Ten Gigabit Ethernet':'Gigabit Ethernet';const mtu=(cfg as IfExt|undefined)?.mtu??1500;const pps=(bps:number)=>Math.round(bps/8/(tr?700:90));
  const last=!cableOn(c.b,d.id,p)?'never':`00:${String(hash(d.id+p)%60).padStart(2,'0')}:${String(hash(p+d.id)%60).padStart(2,'0')}`;
  return [`${longIf(d,p)} is ${line}, line protocol is ${c.f==='ios'&&isSw(d)?proto:up?'up':'down'}`,`  Hardware is ${hw}, address is ${fmtMac(st.mac,'cisco')} (bia ${fmtMac(st.mac,'cisco')})`,
   ...(cfg?.description?[`  Description: ${cfg.description}`]:[]),...(cfg?.ip?[`  Internet address is ${cfg.ip}/${mask2len(cfg.mask!)}`]:[]),
@@ -380,7 +387,7 @@ function dhcpPool(c:Ctx){const n=extOf(c.d);return (n.dhcpPools??[]).map(p=>{if(
  const total=2**(32-mask2len(p.mask))-2,leased=bindings(c).filter(x=>inSubnet(x.ip,p.network,p.mask)).length,first=n2ip(ip2n(p.network)+1),last=n2ip(ip2n(p.network)+total);
  return [``,`Pool ${p.name} :`,' Utilization mark (high/low)    : 100 / 0',' Subnet size (first/next)       : 0 / 0 ',` Total addresses                : ${total}`,` Leased addresses               : ${leased}`,' Pending event                  : none',' 1 subnet is currently in the pool :',' Current index        IP address range                    Leased addresses',` ${n2ip(ip2n(first)+leased).padEnd(20)} ${first.padEnd(16)} - ${last.padEnd(16)}  ${leased}`].join('\n');}).join('\n');}
 function bindings(c:Ctx){const pools=extOf(c.d).dhcpPools??[];return c.b.devices.filter(x=>x.id!==c.d.id&&x.net?.lease&&pools.some(p=>p.network&&inSubnet(x.net!.lease!.ip,p.network,p.mask))).map(x=>({ip:x.net!.lease!.ip,mac:portStat(c.b,x,ports(x)[0]).mac}));}
-function dhcpBinding(c:Ctx){const exp=new Date(Date.now()+86400000);const ts=exp.toLocaleString('en-US',{month:'short',day:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit',hour12:true}).replace(',','');
+function dhcpBinding(c:Ctx){const lm=((extOf(c.d).dhcpPools??[])[0] as {leaseMin?:number}|undefined)?.leaseMin??1440;const exp=new Date(Date.now()+lm*60000);const ts=exp.toLocaleString('en-US',{month:'short',day:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit',hour12:true}).replace(',','');
  const n=extOf(c.d);const ifFor=(ip:string)=>{for(const [v,sv] of Object.entries(n.svis??{}))if(sv.ip&&sv.mask&&inSubnet(ip,sv.ip,sv.mask))return `Vlan${v}`;for(const p of ports(c.d)){const x=n.ifaces?.[p];if(x?.ip&&x.mask&&inSubnet(ip,x.ip,x.mask))return longIf(c.d,p);for(const [k,sb] of Object.entries(x?.sub??{}))if(sb.ip&&inSubnet(ip,sb.ip,sb.mask))return `${longIf(c.d,p)}.${k}`;}return 'Unknown';};
  const cid=(m:string)=>{const h=('01'+m.replace(/:/g,''));return h.replace(/^(.{4})(.{4})(.{4})(.{2})$/,'$1.$2.$3.$4');};
  return ['Bindings from all pools not associated with VRF:','IP address      Client-ID/              Lease expiration        Type       State      Interface','                Hardware address/','                User name',...bindings(c).map(x=>`${x.ip.padEnd(15)} ${cid(x.mac).padEnd(23)} ${ts.padEnd(23)} Automatic  Active     ${ifFor(x.ip)}`)].join('\n');}
@@ -442,12 +449,14 @@ export function runIos(b:Board,d:Device,session:CliSession,raw:string,rt?:NetRun
   const sub=runIos(b,d,{...s,mode:'exec'},rest,rt);return {...sub,session:{...s,history:hist}};
  }
  // output modifiers: show … | include|exclude|begin|section|count
- const mod=trimmed.match(/^(.*?\S)\s*\|\s*(include|inc|incl|i|exclude|exc|excl|e|begin|beg|b|section|sec|s|count|cou|c)\s*(.*)$/i);
+ const mod=trimmed.match(/^(.*?\S)\s*\|\s*(include|inc|incl|i|exclude|exc|excl|e|begin|beg|b|section|sec|s|count|cou|c|grep|head|last|egrep)\s*(.*)$/i);
  if(mod&&/^(sh|sho|show|do\s)/i.test(mod[1])){
-  const base=runIos(b,d,{...s},mod[1],rt);const re=(()=>{try{return new RegExp(mod[3]||'.*');}catch{return new RegExp(mod[3].replace(/[.*+?^${}()|[\]\\]/g,'\\$&'));}})();
-  const lines=base.output.split('\n'),k=mod[2].toLowerCase()[0];
+  const base=runIos(b,d,{...s},mod[1],rt);const re=(()=>{try{return new RegExp((mod[3]||'.*').replace(/^"|"$/g,''));}catch{return new RegExp(mod[3].replace(/[.*+?^${}()|[\]\\]/g,'\\$&'));}})();
+  const lines=base.output.split('\n'),kw=mod[2].toLowerCase(),k=kw==='grep'||kw==='egrep'?'i':kw[0];
+  if(kw==='head'||kw==='last'){const nn=Number((mod[3].match(/\d+/)??['10'])[0]);return {...base,output:(kw==='head'?lines.slice(0,nn):lines.slice(-nn)).join('\n'),session:{...base.session,history:hist}};}
   let outL:string[];
-  if(k==='i')outL=lines.filter(l=>re.test(l));else if(k==='e')outL=lines.filter(l=>!re.test(l));
+  if(k==='i'&&/^-v\s/.test(mod[3]))outL=lines.filter(l=>!new RegExp(mod[3].slice(3).trim().replace(/^"|"$/g,'')).test(l));
+  else if(k==='i')outL=lines.filter(l=>re.test(l));else if(k==='e')outL=lines.filter(l=>!re.test(l));
   else if(k==='b'){const i=lines.findIndex(l=>re.test(l));outL=i<0?[]:lines.slice(i);}
   else if(k==='s'){outL=[];let on=false;for(const l of lines){if(!/^\s/.test(l))on=re.test(l);if(on)outL.push(l);}}
   else outL=[`Number of lines which match regexp = ${lines.filter(l=>re.test(l)).length}`];

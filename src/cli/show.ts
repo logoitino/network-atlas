@@ -5,6 +5,7 @@ import {portProfile} from '../switching.ts';
 import {portStat,fmtMac,macFor,deviceHealth,hash} from '../portTelemetry.ts';
 import type {NetRuntime,RouteEntry,IpBriefRow,ArpEntry,MacEntry} from '../net/types.ts';
 import {cliName,longIf,extOf,flavorOf,hostLabel,pidOf,serialOf,uptimeOf,mask2len,netOf,classfulLen,len2mask,isIp,inSubnet,ip2n,n2ip,maskToWild,cableOn,linkUp,at,type NetExt} from './common.ts';
+import {portMedium} from '../board.ts';
 import {orderedPorts as ports} from './common.ts';
 
 export const vlanName=(d:Device,v:number)=>extOf(d).vlans?.[String(v)]??(v===1?'default':`VLAN${String(v).padStart(4,'0')}`);
@@ -141,7 +142,7 @@ export function showTrunk(b:Board,d:Device):string{
 }
 export function typeCol(d:Device,p:string):string{
  const st=portStat({version:1,devices:[d],racks:[],cables:[]},d,p);
- if(medium(p)!=='fiber')return st.connector==='RJ45'||st.connector==='—'?'10/100/1000BaseTX':st.connector;
+ if(portMedium(d,p)!=='fiber')return st.connector==='RJ45'||st.connector==='—'?'10/100/1000BaseTX':st.connector;
  const o=portOptic(d,p);return o==='empty'?'Not Present':o==='DAC'?'SFP-H25GB-CU1M':o==='LR'?'SFP-10GBase-LR':'SFP-10GBase-SR';
 }
 export function showIntStatus(b:Board,d:Device):string{
@@ -219,7 +220,7 @@ export function showVersion(b:Board,d:Device):string{
 export function showInventory(b:Board,d:Device):string{
  const pid=pidOf(d),out=[`NAME: "${d.kind==='switch'?'Switch 1':'Chassis'}", DESCR: "${pid} chassis"`,`PID: ${pid.padEnd(18)}, VID: V02  , SN: ${serialOf(d)}`,''];
  if(hasDualPsu(d.kind))psuPair(d).forEach((ok,i)=>{if(ok)out.push(`NAME: "Power Supply ${'AB'[i]}", DESCR: "${d.kind==='switch'?'Switch 1 - Power Supply '+'AB'[i]:'Power Supply Module '+i}"`,`PID: ${d.kind==='switch'?'PWR-C1-715WAC-P':'PWR-CH1-750WACR'}   , VID: V01  , SN: ${serialOf({...d,id:d.id+'psu'+i},'DCB')}`,'');});
- for(const p of ports(d))if(medium(p)==='fiber'){const o=portOptic(d,p);if(o==='empty')continue;out.push(`NAME: "${longIf(d,p)}", DESCR: "${portTransceiverLabel(d,p)}"`,`PID: ${o==='DAC'?'SFP-H25G-CU1M':o==='LR'?'SFP-10G-LR':'SFP-10G-SR'}       , VID: V02  , SN: ${serialOf({...d,id:d.id+p},'AVD')}`,'');}
+ for(const p of ports(d))if(portMedium(d,p)==='fiber'){const o=portOptic(d,p);if(o==='empty')continue;out.push(`NAME: "${longIf(d,p)}", DESCR: "${portTransceiverLabel(d,p)}"`,`PID: ${o==='DAC'?'SFP-H25G-CU1M':o==='LR'?'SFP-10G-LR':'SFP-10G-SR'}       , VID: V02  , SN: ${serialOf({...d,id:d.id+p},'AVD')}`,'');}
  return out.join('\n');
 }
 export function showEnvironment(b:Board,d:Device):string{

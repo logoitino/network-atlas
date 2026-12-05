@@ -1,11 +1,12 @@
 /* Meta FBOSS (Wedge / Minipack / Backpack): CentOS-style root shell with the `fboss2` CLI.
    Configuration is normally agent JSON; the lab maps `fboss2 config …` / `fboss2 set port …` to Device.net. */
 import {medium,type Board,type Device} from '../board.ts';
-import {portOptic} from '../hardware.ts';
+import {portOptic,deviceOnline} from '../hardware.ts';
 import {QSFP_OPTICS} from '../optics.ts';
-import {portStat,fmtMac,macFor} from '../portTelemetry.ts';
+import {portStat,fmtMac,macFor,hash} from '../portTelemetry.ts';
 import type {NetRuntime} from '../net/types.ts';
 import {cliName,resolveIf,extOf,cloneNet,patchDevice,hostLabel,mask2len,parseCidr,netOf,isIp,ip2n,serialOf,pidOf,hopsFrom,pingTally} from './common.ts';
+import {portMedium} from '../board.ts';
 import {orderedPorts as ports} from './common.ts';
 import * as S from './show.ts';
 import type {CliSession,CliResult} from './ios.ts';
@@ -14,7 +15,7 @@ export const fbossPrompt=(d:Device,_s:CliSession)=>`[root@${hostLabel(d).toLower
 const table=(head:string[],rows:string[][])=>{const w=head.map((h,i)=>Math.max(h.length,...rows.map(r=>r[i].length)));const f=(r:string[])=>' '+r.map((c,i)=>c.padEnd(w[i])).join('  ');return [f(head),' '+w.map(x=>'-'.repeat(x)).join('  '),...rows.map(f)].join('\n');};
 type OI={media:string;speed:string;profile:string;dom:boolean;present:boolean};
 function opticInfo(d:Device,p:string):OI{
- const o=String(medium(p)==='fiber'?portOptic(d,p):'DAC') as string;const q=(QSFP_OPTICS as Record<string,{rate:number;cls:string;dom:boolean;short:string}>)[o];
+ const o=String(portMedium(d,p)==='fiber'?portOptic(d,p):'DAC') as string;const q=(QSFP_OPTICS as Record<string,{rate:number;cls:string;dom:boolean;short:string}>)[o];
  if(o==='empty')return {media:'--',speed:'--',profile:'--',dom:false,present:false};
  if(q){const lanes=q.rate===400?8:4,pam=q.rate>=200,cu=!q.dom||/DAC/.test(o);
   return {media:`${q.short.replace(' ','-')} ${q.cls}`,speed:`${q.rate}G`,profile:`PROFILE_${q.rate}G_${lanes}_${pam?'PAM4_RS544X2N':cu?'NRZ_CL91':'NRZ_RS528'}_${cu?'COPPER':'OPTICAL'}`,dom:q.dom&&!/DAC/.test(o),present:true};}
@@ -26,13 +27,17 @@ const slotOf=(d:Device,k?:string)=>k?(ports(d).includes(k)?k:resolveIf(d,k)):und
 const ifn=(d:Device,k?:string)=>{const p=slotOf(d,k);return p?cliName(d,p):k??'';};
 const vlanOf=(d:Device,k?:string)=>{const p=slotOf(d,k);if(!p&&k&&/^vlan\d+/i.test(k))return `vlan${k.slice(4)}`;return `fboss${2000+Math.max(0,ports(d).indexOf(p??''))+1}`;};
 function routeGroups(b:Board,d:Device,rt?:NetRuntime){const rs=(rt?rt.routes(b,d.id):S.computeRoutes(b,d)).filter(r=>r.code!=='L');const g=new Map<string,typeof rs>();for(const r of rs){const k=`${r.prefix}/${mask2len(r.mask)}`;g.set(k,[...(g.get(k)??[]),r]);}return g;}
+function peerDev(b:Board,ip:string){return b.devices.find(x=>Object.values(x.net?.ifaces??{}).some(i=>i.ip===ip)||Object.values(x.net?.loopbacks??{}).some(i=>i.ip===ip));}
 function bgpPeers(b:Board,d:Device,rt?:NetRuntime){const bg=extOf(d).bgp;if(!bg)return [];const rs=rt?.routes(b,d.id)??[];const arp=rt?.arp(b,d.id)??[];
- return bg.neighbors.map(nb=>{const est=arp.some(a=>a.ip===nb.ip)||rs.some(r=>r.nextHop===nb.ip)||rs.some(r=>(r.code==='C')&&ip2n(nb.ip)>=ip2n(r.prefix)&&ip2n(nb.ip)<ip2n(r.prefix)+2**(32-mask2len(r.mask)));const rcv=rs.filter(r=>r.code==='B'&&r.nextHop===nb.ip).length;return {...nb,est,rcv};});}
+ return bg.neighbors.map(nb=>{const pd=peerDev(b,nb.ip);const alive=!pd||deviceOnline(pd);const est=alive&&(arp.some(a=>a.ip===nb.ip)||rs.some(r=>r.nextHop===nb.ip)||rs.some(r=>(r.code==='C')&&ip2n(nb.ip)>=ip2n(r.prefix)&&ip2n(nb.ip)<ip2n(r.prefix)+2**(32-mask2len(r.mask))));const rcv=rs.filter(r=>r.code==='B'&&r.nextHop===nb.ip).length;return {...nb,est:Boolean(est),rcv:est?rcv:0,rid:pd?.net?.bgp?.routerId??pd?.net?.ospf?.routerId??'0.0.0.0'};});}
 
 export function runFboss(b:Board,d:Device,session:CliSession,raw:string,rt?:NetRuntime):CliResult{
  const line=raw.trim().replace(/\s+/g,' ');const s={...session,history:line?[...(session.history??[]),line].slice(-50):session.history};
  const out=(output:string,board=b,extra:Partial<CliResult>={}):CliResult=>({board,session:s,output,...extra});
  if(!line)return out('');
+ const pp=line.match(/^(.*?)\s*\|\s*(grep|egrep|head|tail|wc -l)\s*(.*)$/);
+ if(pp){const base=runFboss(b,d,session,pp[1],rt);const L=base.output.split('\n');const inv=/^-v\s/.test(pp[3]);const pat=pp[3].replace(/^-[vi]+\s+/,'').replace(/^["']|["']$/g,'');let re:RegExp;try{re=new RegExp(pat,/-\w*i/.test(pp[3])?'i':'');}catch{re=/$^/;}const num=Number((pp[3].match(/\d+/)??['10'])[0]);
+  const o=pp[2]==='head'?L.slice(0,num):pp[2]==='tail'?L.slice(-num):pp[2]==='wc -l'?[String(L.length)]:L.filter(l=>re.test(l)!==inv);return {...base,session:s,output:o.join('\n')};}
  const n=extOf(d);
  const edit=(fn:(x:ReturnType<typeof cloneNet>)=>string|void,delta:Partial<Device>={})=>{const x=cloneNet(d);const msg=fn(x);x.saved=false;return out(msg??'Config applied. wedge_agent warm boot not required (simulated).',patchDevice(b,d.id,{net:x,...delta}));};
  let m:RegExpMatchArray|null;
@@ -45,7 +50,7 @@ export function runFboss(b:Board,d:Device,session:CliSession,raw:string,rt?:NetR
   const rows=ports(d).map((p,i)=>{const st=portStat(b,d,p),c=n.ifaces?.[p];return [cliName(d,p),st.state==='up'?'up':'down',speed(d,p),String(2000+i+1),'9412',c?.ip?`${c.ip}/${mask2len(c.mask!)}`:'',c?.description??''];});
   return out(table(['Interface','Status','Speed','VLAN','MTU','Addresses','Description'],rows));}
  if(line==='fboss2 show lldp'){const ns=S.neighbors(b,d);return out(table(['Local Int','Status','Expected-Peer','LLDP-Peer','Peer-Int','Platform','Peer Description'],ns.map(x=>[cliName(d,x.p),'up','--',x.peer.name,cliName(x.peer,x.peerPort),pidOf(x.peer),x.peer.name.slice(0,24)])));}
- if(line==='fboss2 show arp'){const a=rt?.arp(b,d.id)??[];return out(table(['IP Address','MAC Address','Interface','VLAN','State','TTL','CLASSID','Voq Switch','Resolved Since'],a.map(r=>[r.ip,fmtMac(r.mac),ifn(d,r.iface),vlanOf(d,r.iface),'REACHABLE',String(Math.max(1,300-r.age*60)),'0','--','--'])));}
+ if(line==='fboss2 show arp'){const a=(rt?.arp(b,d.id)??[]).filter(r=>r.type!=='self'&&!Object.values(n.ifaces??{}).some(x=>x.ip===r.ip)&&!Object.values(n.svis??{}).some(x=>x.ip===r.ip));return out(table(['IP Address','MAC Address','Interface','VLAN','State','TTL','CLASSID','Voq Switch','Resolved Since'],a.map(r=>[r.ip,fmtMac(r.mac),ifn(d,r.iface),vlanOf(d,r.iface),'REACHABLE',String(Math.max(1,300-r.age*60)),'0','--','--'])));}
  if(line==='fboss2 show ndp')return out(table(['IP Address','MAC Address','Port','VLAN','State','TTL','CLASSID','Voq Switch','Resolved Since'],[]));
  if(line==='fboss2 show route'||line==='fboss2 show route details'){const g=routeGroups(b,d,rt);
   return out([...g].map(([k,rs])=>`Network Address: ${k}${rs[0].code==='C'?' (connected)':''}\n${rs.map(r=>`\t${r.nextHop?`${r.nextHop} dev ${ifn(d,r.iface)||'--'}`:`DIRECTLY CONNECTED dev ${ifn(d,r.iface)}`}${line.endsWith('details')?` weight 1 (${({C:'interface',S:'static','S*':'static',B:'bgp',O:'ospf'} as Record<string,string>)[r.code]??r.code}, admin distance ${r.ad})`:''}`).join('\n')}`).join('\n')||'No routes.');}
@@ -53,9 +58,9 @@ export function runFboss(b:Board,d:Device,session:CliSession,raw:string,rt?:NetR
   return out(table(['Interface','Status','Transceiver','CfgMediaType','Temperature (C)','Voltage (V)','Tx Power (dBm)','Rx Power (dBm)','Vendor','Serial'],rows));}
  if(line==='fboss2 show product'||line==='fboss2 show product details'){const p=pidOf(d);return out([`Product: ${p.toUpperCase().replace(/-/g,'')}`,'OEM: Celestica','Product Version: 1',`Serial: ${serialOf(d,'MP2')}`,`Mgmt MAC Address: ${fmtMac(macFor(d.id,'mgmt'))}`,`BMC MAC Address: ${fmtMac(macFor(d.id,'bmc'))}`,`Extended MAC Start: ${fmtMac(macFor(d.id,'ext'))}`,'Extended MAC Size: 256',`Product Name: ${p.toUpperCase()}`].join('\n'));}
  if(line==='fboss2 show bgp summary'){const bg=extOf(d).bgp;if(!bg)return out('BGP is not configured on this switch (no bgp section in agent/bgpd config).');const ps=bgpPeers(b,d,rt);
-  return out([`BGP summary for ${hostLabel(d).toLowerCase()}`,`  Router ID: ${bg.routerId??'0.0.0.0'}   Local AS: ${bg.asn}`,`  Peers: ${ps.length}  Established: ${ps.filter(x=>x.est).length}`,'',table(['Peer','AS','State','Up/Down','PfxRcvd','PfxSent','Description'],ps.map(x=>[x.ip,String(x.remoteAs),x.est?'ESTABLISHED':'ACTIVE',x.est?'2d03h':'never',String(x.rcv),String(x.est?bg.networks.length:0),`peer-as${x.remoteAs}`]))].join('\n'));}
+  return out([`BGP summary for ${hostLabel(d).toLowerCase()}`,`  Router ID: ${bg.routerId??'0.0.0.0'}   Local AS: ${bg.asn}`,`  Peers: ${ps.length}  Established: ${ps.filter(x=>x.est).length}`,'',table(['Peer','AS','State','Up/Down','PfxRcvd','PfxSent','Description'],ps.map(x=>[x.ip,String(x.remoteAs),x.est?'ESTABLISHED':'ACTIVE',x.est?'2d03h':'00:0'+(hash(x.ip)%9)+':'+String(hash(x.ip+'s')%60).padStart(2,'0'),String(x.rcv),String(x.est?bg.networks.length:0),`peer-as${x.remoteAs}`]))].join('\n'));}
  if((m=line.match(/^fboss2 show bgp neighbors?(?: (\S+))?$/))){const bg=extOf(d).bgp;if(!bg)return out('BGP is not configured on this switch.');const ps=bgpPeers(b,d,rt).filter(x=>!m![1]||x.ip===m![1]);if(!ps.length)return out(`No such BGP peer: ${m[1]}`);
-  return out(ps.map(x=>[`BGP neighbor is ${x.ip}, remote AS ${x.remoteAs}, local AS ${bg.asn}`,`  BGP state = ${x.est?'Established, up for 2d03h':'Active'}`,`  Router ID: ${bg.routerId??'0.0.0.0'}`,`  Hold time 30 s, keepalive interval 10 s`,`  Prefixes received: ${x.rcv}, advertised: ${x.est?bg.networks.length:0}`,`  Address families: IPv4 Unicast, IPv6 Unicast`].join('\n')).join('\n\n'));}
+  return out(ps.map(x=>[`BGP neighbor is ${x.ip}, remote AS ${x.remoteAs}, local AS ${bg.asn}`,`  BGP state = ${x.est?'Established, up for 2d03h':'Active'}`,`  Peer router ID: ${x.est?x.rid:'0.0.0.0'}`,`  Local router ID: ${bg.routerId??'0.0.0.0'}`,`  Hold time 30 s, keepalive interval 10 s`,`  Prefixes received: ${x.rcv}, advertised: ${x.est?bg.networks.length:0}`,`  Address families: IPv4 Unicast, IPv6 Unicast`].join('\n')).join('\n\n'));}
  if(line==='fboss2 show version')return out('Package Name: wedge_agent\nPackage Version: 2026.11.28-1\nBuild Time: 2026-11-28 09:12:44\nBuild Platform: centos stream 9 (simulated)');
  if((m=line.match(/^fboss2 set port (\S+) state (enable|disable)$/))){const p=resolveIf(d,m[1]);if(!p)return out(`Invalid port name: ${m[1]}`);const dis=m[2]==='disable';return out(`Port ${cliName(d,p)}: ${dis?'disabled':'enabled'}`,patchDevice(b,d.id,{disabled:dis?[...new Set([...d.disabled,p])]:d.disabled.filter(x=>x!==p)}));}
  if((m=line.match(/^fboss2 config interface (\S+) (?:address|ipv4) (\S+)$/))){const p=resolveIf(d,m[1]),c=parseCidr(m[2]);if(!p)return out(`Invalid port name: ${m[1]}`);if(!c)return out(`Invalid address: ${m[2]}`);return edit(x=>{(x.ifaces??={})[p]={...(x.ifaces[p]??{}),ip:c.ip,mask:c.mask,routed:true};});}
@@ -65,7 +70,7 @@ export function runFboss(b:Board,d:Device,session:CliSession,raw:string,rt?:NetR
  if((m=line.match(/^fboss2 config route (\S+) delete$/))){const c=parseCidr(m[1]);if(!c)return out('Invalid prefix');return edit(x=>{x.routes=(x.routes??[]).filter(r=>!(r.prefix===netOf(c.ip,c.mask)&&r.mask===c.mask));});}
  if((m=line.match(/^fboss2 config vlan (\d+) name (\S+)$/)))return edit(x=>{(x.vlans??={})[m![1]]=m![2];});
  if((m=line.match(/^fboss2 config hostname (\S+)$/)))return edit(()=>{},{name:m[1]});
- if(line==='fboss2 config show'||line==='cat /etc/coop/agent.conf'){const cfg={sw:{ports:ports(d).map((p,i)=>({logicalID:i+1,name:cliName(d,p),state:d.disabled.includes(p)?1:2,speed:medium(p)==='fiber'?100000:25000,ingressVlan:2000+i+1})),interfaces:ports(d).map((p,i)=>({intfID:2000+i+1,vlanID:2000+i+1,ipAddresses:n.ifaces?.[p]?.ip?[`${n.ifaces[p]!.ip}/${mask2len(n.ifaces[p]!.mask!)}`]:[],description:n.ifaces?.[p]?.description})),staticRoutesWithNhops:(n.routes??[]).map(r=>({prefix:`${r.prefix}/${mask2len(r.mask)}`,nexthops:[r.nextHop]}))}};return out(JSON.stringify(cfg,null,2));}
+ if(line==='fboss2 config show'||line==='cat /etc/coop/agent.conf'){const cfg={sw:{ports:ports(d).map((p,i)=>({logicalID:i+1,name:cliName(d,p),state:d.disabled.includes(p)?1:2,speed:portMedium(d,p)==='fiber'?100000:25000,ingressVlan:2000+i+1})),interfaces:ports(d).map((p,i)=>({intfID:2000+i+1,vlanID:2000+i+1,ipAddresses:n.ifaces?.[p]?.ip?[`${n.ifaces[p]!.ip}/${mask2len(n.ifaces[p]!.mask!)}`]:[],description:n.ifaces?.[p]?.description})),staticRoutesWithNhops:(n.routes??[]).map(r=>({prefix:`${r.prefix}/${mask2len(r.mask)}`,nexthops:[r.nextHop]}))}};return out(JSON.stringify(cfg,null,2));}
  if(/^fboss2 /.test(line)){const bad=line.split(' ').slice(1).find((w,i,a)=>i===a.length-1)??'';return out(`${line.split(' ').slice(1,3).join(' ')}: subcommand not found\nRun with --help for more information.\n(The following argument was not expected: ${bad})`.replace(/^/, 'error: '));}
  if(line==='hostname')return out(hostLabel(d).toLowerCase());
  if(line==='uptime')return out(` ${new Date().toTimeString().slice(0,8)} up ${ip2n('0.0.0.'+(d.id.length%200))%40+3} days,  2:13,  1 user,  load average: 0.42, 0.38, 0.35`);
