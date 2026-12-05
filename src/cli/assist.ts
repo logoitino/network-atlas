@@ -91,7 +91,7 @@ export function highlightCli(line:string,vendor:'ios'|'junos'|'nxos'|'fboss'='io
  const out:Seg[]=[];let rest=line;
  const pm=line.match(/^(\S*?(?:[>#$]|\]#|\]\$))(\s)/);
  let isCmd=false;if(pm&&/^[\w.@:[\]~() -]+[>#$]$/.test(pm[1])){out.push({text:pm[1],cls:'comment'});rest=line.slice(pm[1].length);isCmd=true;}
- const toks=rest.match(/\s+|"[^"]*"|\S+/g)??[];let first=true;let pending='';
+ const toks=rest.match(/\s+|"[^"]*"|\S+/g)??[];let first=true;let pending='';let freeText=false;
  if(!isCmd){const f0=rest.trim().split(/\s+/)[0]?.toLowerCase();isCmd=CMDS.has(f0)&&!/\s{3,}/.test(rest.trim());}
  for(const t of toks){if(/^\s+$/.test(t)){pending+=t;continue;}
   let cls:Seg['cls'];const bare=t.replace(/[,;()]+$/,'');
@@ -104,7 +104,8 @@ export function highlightCli(line:string,vendor:'ios'|'junos'|'nxos'|'fboss'='io
   else if(/^-?\d+([.:]\d+)*%?$/.test(bare)||/^0x[0-9a-f]+$/i.test(bare))cls='num';
   else if(isCmd&&(KW.has(bare)||KW.has(bare.toLowerCase())))cls='kw';
   else if(isCmd&&bare.toLowerCase()==='no')cls='neg';
-  else cls=isCmd?'str':'kw';
+  else cls=isCmd?(freeText?'str':'kw'):'kw';
+  if(isCmd&&/^(description|name|banner|remark|title|location|contact)$/i.test(bare))freeText=true;
   out.push({text:pending+t,cls});pending='';first=false;}
  if(pending)out.length?out[out.length-1].text+=pending:out.push({text:pending,cls:'kw'});
  return out;

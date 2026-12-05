@@ -19,6 +19,8 @@ export function PortTip({board,device,port,x,y,below}:{board:Board;device:Device
    <span>State</span><b>{STATE_TXT[s.state]}</b>
    <span>Speed</span><b>{s.speedLabel}{s.state==='up'?` · ${s.duplex}`:''}</b>
    <span>Mode</span><b>{s.mode}</b>
+   {device.net?.ifaces?.[port]?.description&&<><span>Description</span><b>{device.net.ifaces[port].description}</b></>}
+   {device.net?.ifaces?.[port]?.ip&&<><span>IP</span><b>{device.net.ifaces[port].ip}/{device.net.ifaces[port].mask}</b></>}
    {s.cable&&<><span>Cable</span><b>{cableLabel(s.cable)}{s.lengthM?` · ${s.lengthM} m`:''}</b></>}
    {s.neighbor&&<><span>Neighbor</span><b>{s.neighbor.name} {s.neighbor.portName}</b></>}
    {s.poe&&s.poe.status!=='none'&&<><span>PoE</span><b>{s.poe.status==='delivering'?`${s.poe.watts} W · class ${s.poe.cls}`:s.poe.status}</b></>}
