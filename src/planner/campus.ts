@@ -379,7 +379,7 @@ export function planCampus(req:PlanRequest,enterprise:boolean):Draft{
   }
   if(pairs===2)for(let j=0;j<2;j++){const r=routed(k,cores[0],cores[1],['qsfp28-dac','os2-lc-lc'],{conA:['QSFP28'],conZ:['QSFP28']});if(j===0)k.run('core-1','core-2',r.type,'Two routed 100G links (equal-cost OSPF paths) between the cores — the core only routes, it never carries VLANs.');}
   firewalls(k,dr,req,{rack:mdf,cores,x:Math.round((x0+x1)/2),n:fwN});
-  const blocksReal=Math.max(1,ceil(nAccess/16)),shownBlocks=Math.min(blocksReal,3),perBlock=ceil(nAccess/blocksReal),accShown=Math.min(perBlock,4);
+  const blocksReal=Math.max(1,ceil(nAccess/16)),shownBlocks=Math.min(blocksReal,3),perBlock=ceil(nAccess/blocksReal),accShown=Math.min(perBlock,3);
   const cols=shownBlocks+1,cw=(x1-x0)/cols;
   const dhcpIp='10.50.50.10';
   for(let bi=0;bi<shownBlocks;bi++){

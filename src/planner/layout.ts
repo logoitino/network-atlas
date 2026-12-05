@@ -10,7 +10,8 @@ import {panelSpec} from '../panels.ts';
 const GAP=40,ROW_GAP=90,BLOCK_GAP=70;
 const ENDPOINT=new Set(['workstation','ap','phone']);
 type Box={id:string;w:number;h:number};
-const size=(d:Device)=>{const s=panelSpec(d);return {w:Math.ceil(s.w),h:Math.ceil(s.h)};};
+const sizeCache=new WeakMap<Device,{w:number;h:number}>();
+const size=(d:Device)=>{let z=sizeCache.get(d);if(!z){const s=panelSpec(d);z={w:Math.ceil(s.w),h:Math.ceil(s.h)};sizeCache.set(d,z);}return z;};
 export type Row='isp'|'edge'|'core'|'dist'|'server'|'access';
 
 export function layoutBoard(b:Board):Board{

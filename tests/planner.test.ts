@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {planNetwork,defaultRequest,PLAN_QUESTIONS,suggestionsFor,type NetworkTier,type PlanRequest} from '../src/planner/index.ts';
-import {MAX_DEVICES,parseBoard,serializeBoard,type Board} from '../src/board.ts';
+import {planNetwork,defaultRequest,PLAN_QUESTIONS,suggestionsFor,overlaps,type NetworkTier,type PlanRequest} from '../src/planner/index.ts';
+import {MAX_DEVICES,MAX_X,MAX_Y,MIN_X,MIN_Y,parseBoard,serializeBoard,type Board} from '../src/board.ts';
 import {linkDetail} from '../src/hardware.ts';
 import {createNetRuntime} from '../src/net/engine.ts';
 import {hostAddressOf} from '../src/net/topology.ts';
@@ -16,7 +16,7 @@ function assertSound(name:string,req:PlanRequest){
  const back=parseBoard(serializeBoard(b));
  assert.equal(back.devices.length,b.devices.length);assert.equal(back.cables.length,b.cables.length);
  const down=b.cables.filter(c=>!linkDetail(b,c).up);assert.equal(down.length,0,`${name}: ${down.length} cables without carrier`);
- for(const d of b.devices){assert.ok(d.x>=80&&d.x<=2200&&d.y>=60&&d.y<=900,`${name}: ${d.name} at ${d.x},${d.y}`);}
+ for(const d of b.devices){assert.ok(d.x>=MIN_X&&d.x<=MAX_X&&d.y>=MIN_Y&&d.y<=MAX_Y,`${name}: ${d.name} at ${d.x},${d.y}`);}
  for(const d of b.devices)if(['workstation','phone','ap','server'].includes(d.kind))assert.ok(hostAddressOf(d).ip,`${name}: ${d.name} has no address`);
  assert.ok(p.checks.some(c=>/reach|→/.test(c.label)),`${name}: no reachability checks`);
  assert.ok(p.bom.length>0&&p.rationale.length>=4&&p.config.length>=3&&p.vlans.length>0&&p.cabling.length>0,`${name}: incomplete plan`);
@@ -50,6 +50,21 @@ test('data center: 2 and 4 racks, Meta and enterprise flavours, power and ECMP',
  assert.ok(big.board.devices.length<=MAX_DEVICES);assert.ok(big.warnings.some(w=>/represents|holds|ports/.test(w)));
  const thin=planNetwork({...defaultRequest('data-center'),redundancy:'none',serversPerRack:20,budget:'low',east_west_gbps:10});
  assert.ok(thin.warnings.some(w=>/Oversubscribed/.test(w)));
+});
+
+test('2D layout: no two device footprints overlap; DC gear is rack-mounted',()=>{
+ const cases:[string,PlanRequest][]=[...TIERS.map(t=>[t,defaultRequest(t)] as [string,PlanRequest]),['enterprise 1200',{...defaultRequest('enterprise'),users:1200,wiredDevices:1200}],['dc 4 racks',{...defaultRequest('data-center'),racks:4}],['dc 4 racks cisco',{...defaultRequest('data-center'),racks:4,vendor:'cisco'}],['enterprise 5000 8 sites',{...defaultRequest('enterprise'),users:5000,sites:8}],['dc 40 racks',{...defaultRequest('data-center'),racks:40,serversPerRack:30}]];
+ for(const [n,r] of cases){
+  const p=planNetwork(r),o=overlaps(p.board);
+  assert.deepEqual(o,[],`${n}: overlapping footprints ${o.slice(0,3).map(x=>x.join(' / ')).join('; ')}`);
+  assert.equal(p.layoutHint,r.tier==='data-center'?'racks':'rows');
+  if(r.tier==='data-center')for(const d of p.board.devices)assert.ok(d.rack&&d.unit>=1,`${n}: ${d.name} is not rack-mounted`);
+ }
+ // rows run top to bottom: internet → firewall → core → access → endpoints
+ const b=planNetwork(defaultRequest('commercial')).board,y=(re:RegExp)=>b.devices.find(d=>re.test(d.name))!.y;
+ assert.ok(y(/^ISP/)<y(/^fw-1$/)&&y(/^fw-1$/)<y(/^core-1$/)&&y(/^core-1$/)<y(/^core-acc1$/)&&y(/^core-acc1$/)<y(/^core-pc1$/));
+ const acc=b.devices.find(d=>d.name==='core-acc1')!,pc=b.devices.find(d=>d.name==='core-pc1')!;
+ assert.ok(Math.abs(acc.x-pc.x)<400,'endpoints sit under their access switch');
 });
 
 test('large designs use representative endpoints and say so',()=>{
