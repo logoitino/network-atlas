@@ -79,6 +79,7 @@ export function Builder({view}:{view:'network'|'dc'}){
  type Ctx={x:number;y:number;kind:'device'|'port'|'cable'|'canvas';id?:string;port?:string;pt?:{x:number;y:number}};
  const [cableMode,setCableMode]=useState<CableColorMode>(()=>{const v=localStorage.getItem('network-atlas-cable-mode');return v==='vlan'||v==='speed'||v==='status'?v:'type';}),[showLegend,setShowLegend]=useState(true),[roleTint,setRoleTint]=useState(true);
  useEffect(()=>{try{localStorage.setItem('network-atlas-cable-mode',cableMode);}catch{/* */}},[cableMode]);
+ const [exTask,setExTask]=useState<ExerciseTask|null>(null);
  const [plannerOpen,setPlannerOpen]=useState(false),[guideHidden,setGuideHidden]=useState(false),[explain,setExplain]=useState<{kind:'port';e:Endpoint}|{kind:'cable';id:string}|null>(null);
  const [ctx,setCtx]=useState<Ctx|null>(null),[tipsHidden,setTipsHidden]=useState(false),fileRef=useRef<HTMLInputElement>(null);
  const [trafficOpen,setTrafficOpen]=useState(false),[flows,setFlows]=useState<Flow[]>(loadFlows),[trafficOn,setTrafficOn]=useState(false);
@@ -901,6 +902,9 @@ export function Builder({view}:{view:'network'|'dc'}){
         return <path key={sid} d={`M${ux-56} ${uy} C ${ux-74} ${uy}, ${cx-74} ${cy}, ${cx-56} ${cy}`} fill="none" className={highlight.includes(sid)?'verified-cable':x.stackBackplane?'stack-ring':'copper-cable'}/>;
        })}
        {view==='network'&&cableLayer}
+       {guideOpen&&exTask?.ghost&&show2D&&(()=>{const g=exTask.ghost,da=at(board,g.a.device),db=at(board,g.b.device);if(!da||!db||!ports(da).includes(g.a.port)||!ports(db).includes(g.b.port))return null;const [ax,ay]=portCoords(da,g.a.port),[bx,by]=portCoords(db,g.b.port),sg=60;const d=`M${ax} ${ay} C ${ax} ${ay+sg}, ${bx} ${by+sg}, ${bx} ${by}`;const col=cableColor(board,{id:'ghost',a:g.a,b:g.b,media:/cat6/.test(g.type)?'copper':'fiber',type:g.type} as Cable,'type').color;
+        return <g className="ghost-cable" pointerEvents="none"><path d={d} style={{stroke:col}}/><circle cx={ax} cy={ay} r="9"/><circle cx={bx} cy={by} r="9"/><text x={(ax+bx)/2} y={Math.max(ay,by)+sg*.8}>{CABLE_TYPES[g.type]?.label??g.type}</text></g>;})()}
+       {guideOpen&&exTask?.focus&&show2D&&(()=>{const dv=at(board,exTask.focus.device);if(!dv)return null;const [fx,fy]=exTask.focus.port&&ports(dv).includes(exTask.focus.port)?portCoords(dv,exTask.focus.port):nodeCoords(dv);return <g className="ex-focus" pointerEvents="none"><circle cx={fx} cy={fy} r={exTask.focus.port?12:Math.max(panelSpec(dv).w,panelSpec(dv).h)/2+14}/><path d={`M${fx} ${fy-(exTask.focus.port?16:panelSpec(dv).h/2+18)} l-7 -12 h14 z`}/></g>;})()}
        {notes.filter(n=>n.view===view).map(n=><g key={n.id} className="map-note" transform={`translate(${n.x} ${n.y})`} onPointerDown={e=>{e.stopPropagation();if(toolMode==='delete'){setNotes(v=>v.filter(x=>x.id!==n.id));}}} onDoubleClick={()=>{const t=window.prompt('Edit note',n.text);if(t!==null)setNotes(v=>v.map(x=>x.id===n.id?{...x,text:t.slice(0,240)||'Note'}:x));}}>
         <rect x="0" y="0" width={Math.min(220,Math.max(60,n.text.length*6.4+16))} height="26" rx="4"/><text x="8" y="17">{n.text.length>34?n.text.slice(0,33)+'…':n.text}</text></g>)}
        {[...board.devices].sort((u,v)=>{const lift=(d:Device)=>(dragId===d.id||dcDrag?.id===d.id?4:0)+(focusDevice?.id===d.id?2:0)+(hoverDev===d.id?1:0);return stackTier(board,u).index-stackTier(board,v).index||lift(u)-lift(v);}).map(x=>{
@@ -979,7 +983,7 @@ export function Builder({view}:{view:'network'|'dc'}){
      {id:'help',label:'Keyboard shortcuts',key:'?',icon:'M12 18h.01M9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.7v.5',run:()=>setHelpOpen(true)},
     ]}/>}
     {simMode==='simulation'&&!chassisOpen?<SimPanel events={simEvents} names={id=>at(board,id)?.name??id} cursor={simCursor} setCursor={setSimCursor} playing={simPlaying} setPlaying={setSimPlaying} onClose={()=>setSimMode('realtime')} onReset={()=>setHighlight([])}/>:(guideOpen&&exState||guideHidden?null:guide)}
-    {guideOpen&&!chassisOpen&&<LabGuide board={board} rt={rt} state={exState} setState={s=>{setExState(s?{...s,open:true}:null);}} onStart={startExercise} onRunSolution={runSolution} onFocus={exerciseFocus} onApplyBoard={(nb,msg)=>update(nb,msg)} onClose={()=>{setGuideOpen(false);if(exState)setExState({...exState,open:false});}}/>}
+    {guideOpen&&!chassisOpen&&<LabGuide board={board} rt={rt} state={exState} setState={s=>{setExState(s?{...s,open:true}:null);}} onStart={startExercise} onRunSolution={runSolution} onFocus={exerciseFocus} onApplyBoard={(nb,msg)=>update(nb,msg)} onTask={setExTask} in3D={!show2D} onShow3D={tk=>{setExTask(tk);if(view==='network')setNet3d(true);else setThree(true);note(`3D: ${tk.title}`);}} onClose={()=>{setGuideOpen(false);if(exState)setExState({...exState,open:false});}}/>}
     {trafficOpen&&!chassisOpen&&<TrafficPanel board={board} flows={flows} setFlows={setFlows} running={trafficOn} setRunning={on=>{setTrafficOn(on);note(on?'Traffic running: cables show load (green → red) and every port counter reflects it.':'Traffic stopped.');}} result={traffic} onClose={()=>setTrafficOpen(false)} onShowPath={c=>setHighlight(c)}/>}
     {inspectId&&at(board,inspectId)&&<InspectPanel board={board} device={at(board,inspectId)!} rt={rt} onClose={()=>setInspectId('')}/>}
     {hoverSummary3d}

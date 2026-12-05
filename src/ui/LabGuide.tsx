@@ -15,8 +15,8 @@ function runCheck(t:ExerciseTask,board:Board,rt:NetRuntime){try{return t.check({
 const fmtTime=(ms:number)=>{const s=Math.max(0,Math.floor(ms/1000));return `${Math.floor(s/60)}:${String(s%60).padStart(2,'0')}`;};
 
 /** Floating Packet-Tracer-style activity panel inside the Network Builder. */
-export function LabGuide({board,rt,state,setState,onStart,onRunSolution,onFocus,onClose,onApplyBoard}:{
- onApplyBoard:(b:Board,msg:string)=>void;
+export function LabGuide({board,rt,state,setState,onStart,onRunSolution,onFocus,onClose,onApplyBoard,onTask,onShow3D,in3D}:{
+ onApplyBoard:(b:Board,msg:string)=>void;onTask?:(t:ExerciseTask|null)=>void;onShow3D?:(t:ExerciseTask)=>void;in3D?:boolean;
  board:Board;rt:NetRuntime;state:ExerciseState|null;setState:(s:ExerciseState|null)=>void;
  onStart:(ex:Exercise)=>void;onRunSolution:(sol:NonNullable<ExerciseTask['solution']>[number])=>void;onFocus:(f:NonNullable<ExerciseTask['focus']>)=>void;onClose:()=>void;
 }){
@@ -29,6 +29,9 @@ export function LabGuide({board,rt,state,setState,onStart,onRunSolution,onFocus,
  const pts=(t:ExerciseTask)=>t.points??1,total=results.reduce((a,x)=>a+pts(x.t),0),got=results.reduce((a,x)=>a+(x.r.ok?pts(x.t):0),0);
  const pct=total?Math.round(got/total*100):0,current=results.find(x=>!x.r.ok),done=Boolean(ex)&&!current;
  const selId=sel&&results.some(x=>x.t.id===sel)?sel:current?.t.id??'';
+ const selTask=results.find(x=>x.t.id===selId);
+ useEffect(()=>{onTask?.(selTask&&!selTask.r.ok?selTask.t:null);},[selId,selTask?.r.ok,ex?.id]);
+ useEffect(()=>()=>onTask?.(null),[]);
  const prevDone=useRef<Set<string>>(new Set());
  const [flash,setFlash]=useState('');
  useEffect(()=>{const nowDone=new Set(results.filter(x=>x.r.ok).map(x=>x.t.id));const newly=[...nowDone].find(id=>!prevDone.current.has(id));if(newly&&prevDone.current.size+1>=1&&ex){setFlash(newly);window.setTimeout(()=>setFlash(''),1400);}prevDone.current=nowDone;},[results]);
@@ -65,6 +68,7 @@ export function LabGuide({board,rt,state,setState,onStart,onRunSolution,onFocus,
       {t.hint&&!r.ok&&<button onClick={()=>setState(state?{...state,hints:[...new Set([...(state.hints??[]),t.id])]}:null)}>Hint</button>}
       {t.solution&&!r.ok&&<button onClick={()=>setState(state?{...state,revealed:[...new Set([...(state.revealed??[]),t.id])]}:null)}>Show answer</button>}
       {t.focus&&<button onClick={()=>onFocus(t.focus!)}>Go to device</button>}
+      {t.focus&&onShow3D&&<button className={in3D?'on3d':''} onClick={()=>onShow3D(t)} title="Fly the 3D camera to this step">{in3D?'Focus in 3D':'Show in 3D'}</button>}
      </div>
      {hinted&&t.hint&&<p className="lg-hint">💡 {t.hint}</p>}
      {shown&&t.solution&&t.solution.map((s,k)=><div key={k} className="lg-sol"><div className="lg-sol-head"><span>{s.mode==='cli'?'CLI':s.mode==='host'?'Command prompt':'Steps'} · {board.devices.find(d=>d.id===s.device)?.name??s.device}</span>{s.mode!=='ui'&&!r.ok&&<button onClick={()=>onRunSolution(s)}>Run it</button>}{s.mode==='ui'&&!r.ok&&(UI_SOLVERS as Record<string,Record<string,(b:Board)=>Board>>)[ex.id]?.[t.id]&&<button onClick={()=>onApplyBoard((UI_SOLVERS as Record<string,Record<string,(b:Board)=>Board>>)[ex.id][t.id](board),`Did it for you: ${t.title}`)}>Do it for me</button>}</div><pre>{s.lines.join('\n')}</pre></div>)}

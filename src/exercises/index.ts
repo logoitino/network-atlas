@@ -2,6 +2,10 @@
 import type {Exercise} from './types.ts';
 import type {ExerciseModule,UiSolver} from './kit.ts';
 import cableSmallOffice from './cable-small-office.ts';
+import rackAndStack from './rack-and-stack.ts';
+import patchPanelCabling from './patch-panel-cabling.ts';
+import optics101 from './optics-101.ts';
+import orv3SledInstall from './orv3-sled-install.ts';
 import switchBasics from './switch-basics.ts';
 import vlansAccess from './vlans-access.ts';
 import trunkNative from './trunk-native.ts';
@@ -26,7 +30,7 @@ import aclExtended from './acl-extended.ts';
 import natPat from './nat-pat.ts';
 import portSecurity from './port-security.ts';
 
-const MODULES:ExerciseModule[]=[cableSmallOffice,switchBasics,vlansAccess,trunkNative,stpRootPortfast,etherchannelLacp,routerOnAStick,l3SwitchSvi,dhcpRelay,staticRoutes,natPat,ospfSingleArea,aclExtended,portSecurity,tsTrunkVlans,tsHostGateway,tsFiberDown,trafficBottleneck,trafficVoice,dcRackPower,dcOrv3Rack,dcRswBringup,dcEcmpPlaneFailure,dcFbossDarkOptic];
+const MODULES:ExerciseModule[]=[rackAndStack,cableSmallOffice,optics101,patchPanelCabling,switchBasics,vlansAccess,trunkNative,stpRootPortfast,etherchannelLacp,routerOnAStick,l3SwitchSvi,dhcpRelay,staticRoutes,natPat,ospfSingleArea,aclExtended,portSecurity,tsTrunkVlans,tsHostGateway,tsFiberDown,trafficBottleneck,trafficVoice,dcRackPower,orv3SledInstall,dcOrv3Rack,dcRswBringup,dcEcmpPlaneFailure,dcFbossDarkOptic];
 /** Written but waiting on simulator features (see each file's `requires` comment); not shown in the catalog. */
 const PENDING:ExerciseModule[]=[];
 export const EXERCISES:Exercise[]=MODULES.map(m=>m.exercise);
