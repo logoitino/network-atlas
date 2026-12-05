@@ -30,19 +30,26 @@ function lightStage(scene:T.Scene,renderer:T.WebGLRenderer,span:number){
  scene.add(key,fill,front);
  const floor=new T.Mesh(new T.PlaneGeometry(span*14,span*14),new T.MeshStandardMaterial({color:0xf3f5f6,roughness:.95,metalness:0}));
  floor.rotation.x=-Math.PI/2;floor.position.y=-.002;floor.receiveShadow=true;floor.raycast=()=>{};floor.name='light floor';
- const grid=new T.GridHelper(span*6,Math.round(span*6),0xb8c3c9,0xd3dbdf);
- (grid.material as T.Material).transparent=true;(grid.material as T.Material).opacity=.75;grid.position.y=.001;grid.raycast=()=>{};
+ const grid=new T.GridHelper(span*4,Math.round(span*2),0xc4ced3,0xdfe5e8);
+ (grid.material as T.Material).transparent=true;(grid.material as T.Material).opacity=.35;(grid.material as T.Material).depthWrite=false;grid.position.y=.001;grid.raycast=()=>{};
  scene.add(floor,grid);
 }
 
 /** Shadows: real geometry casts; invisible pick boxes and overlays never do. */
 /** Frame-rate + renderer.info probe for QA: window.__atlas3dInfo() → {scene,fps,calls,triangles,geometries,textures,programs}. */
-function perfProbe(kind:'rack'|'network',renderer:T.WebGLRenderer){
+function perfProbe(kind:'rack'|'network',renderer:T.WebGLRenderer,scene?:T.Scene){
  let frames=0,t0=performance.now(),fps=0;
  const w=window as unknown as {__atlas3dInfo?:()=>unknown};
  const info=()=>({scene:kind,fps,calls:renderer.info.render.calls,triangles:renderer.info.render.triangles,geometries:renderer.info.memory.geometries,textures:renderer.info.memory.textures,programs:renderer.info.programs?.length??0});
- w.__atlas3dInfo=info;
+ w.__atlas3dInfo=info;(window as unknown as {__atlas3dMeshes?:()=>unknown}).__atlas3dMeshes=()=>{const m=new Map<string,number>();scene?.traverseVisible(o=>{if((o as T.Mesh).isMesh||(o as T.Sprite).isSprite)m.set(o.name||'(unnamed)',(m.get(o.name||'(unnamed)')??0)+1);});return [...m].sort((a,b)=>b[1]-a[1]).slice(0,25);};
  return {tick(ts:number){frames++;if(ts-t0>=1000){fps=Math.round(frames*1000/(ts-t0));frames=0;t0=ts;}},dispose(){if(w.__atlas3dInfo===info)delete w.__atlas3dInfo;}};
+}
+/** Software rasterisers (SwiftShader/llvmpipe) pay ~2× for MSAA: skip it there, keep it on real GPUs. */
+let softGL:boolean|undefined;
+export function softwareGL():boolean{
+ if(softGL!==undefined)return softGL;
+ try{const gl=document.createElement('canvas').getContext('webgl2')??document.createElement('canvas').getContext('webgl');const ext=gl?.getExtension('WEBGL_debug_renderer_info');const name=ext&&gl?String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL)):'';softGL=/swiftshader|llvmpipe|software|softpipe/i.test(name);gl?.getExtension('WEBGL_lose_context')?.loseContext();}catch{softGL=false;}
+ return softGL;
 }
 function castShadows(_root:T.Object3D){/* shadow maps disabled; see blobShadow */}
 const BLOB_GEO=new T.PlaneGeometry(1,1).rotateX(-Math.PI/2);let BLOB_MAT:T.MeshBasicMaterial|undefined;
@@ -148,7 +155,7 @@ function addPhysicalCables(layer:T.Object3D,board:Board,appliances:Map<string,Sc
   const curve=ra&&rb&&routing?managedCurve(worldSocket(a),worldSocket(b),ra,rb,routing.trayY,lane++):sceneCableCurve(worldSocket(a),worldSocket(b),Boolean(c.type&&CABLE_TYPES[c.type].material==='copper'&&c.media==='fiber'));
   curves.set(c.id,curve);
   const cable=new T.Mesh(
-   new T.TubeGeometry(curve,ra&&rb?96:24,radius*appearance.gauge*(verified?1.36:1),7,false),
+   new T.TubeGeometry(curve,ra&&rb?Math.min(72,Math.max(24,Math.round(curve.getLength()*14))):24,radius*appearance.gauge*(verified?1.36:1),6,false),
    new T.MeshStandardMaterial({color:appearance.color,roughness:appearance.roughness,metalness:.05,emissive:verified?CABLE_COLORS.verified:0,emissiveIntensity:verified?.32:0})
   );
   cable.castShadow=true;cable.raycast=()=>{};cable.userData.cableId=c.id;cable.userData.curve=curve;cable.name=`cable ${c.id}`;
@@ -166,7 +173,7 @@ function labelSprite(text:string):T.Sprite|undefined{
  if(typeof document==='undefined'||!text)return;
  const c=document.createElement('canvas');c.width=512;c.height=96;const g=c.getContext('2d');if(!g)return;
  g.fillStyle='rgba(20,24,28,.86)';g.fillRect(0,0,512,96);g.fillStyle='#f2f5f6';g.font='600 44px Arial, Helvetica, sans-serif';g.textAlign='center';g.textBaseline='middle';g.fillText(text,256,50);
- const tex=new T.CanvasTexture(c);tex.colorSpace=T.SRGBColorSpace;const sp=new T.Sprite(new T.SpriteMaterial({map:tex,depthWrite:false}));sp.scale.set(.9,.17,1);sp.name=`label ${text}`;sp.raycast=()=>{};return sp;
+ const tex=new T.CanvasTexture(c);tex.colorSpace=T.SRGBColorSpace;const sp=new T.Sprite(new T.SpriteMaterial({map:tex,depthWrite:false,depthTest:false,toneMapped:false}));sp.renderOrder=28;sp.scale.set(.9,.17,1);sp.name=`label ${text}`;sp.raycast=()=>{};return sp;
 }
 function verifiedCurves(highlight:readonly string[],curves:CableCurves){
  return highlight.map(id=>curves.get(id)).filter((curve):curve is T.Curve<T.Vector3>=>Boolean(curve));
@@ -285,7 +292,7 @@ export function RackScene({
  useEffect(()=>{
   const host=ref.current;if(!host)return;
   let renderer:T.WebGLRenderer;
-  try{renderer=new T.WebGLRenderer({antialias:true});}catch{setFallback(true);return;}
+  try{renderer=new T.WebGLRenderer({antialias:!softwareGL(),powerPreference:'high-performance'});}catch{setFallback(true);return;}
   const scene=new T.Scene();
   const offRack=board.devices.filter(d=>!d.rack);
   lightStage(scene,renderer,Math.max(6,(board.racks.length+(offRack.length?1:0))*.87+3));
@@ -312,12 +319,16 @@ export function RackScene({
   let move:{t0:number;from:T.Vector3;to:T.Vector3;tFrom:T.Vector3;tTo:T.Vector3}|null=null;
   controls.addEventListener('start',()=>{move=null;setSpin(false);});
 
+  let fitBox:T.Box3|null=null;
   presetRef.current=p=>{
    let destPos=new T.Vector3(5.2,3.8,zDist),destTarget=defaultTarget.clone();
-   if(p==='front')destPos=new T.Vector3(0,1.25,zDist*1.05);
-   else if(p==='left')destPos=new T.Vector3(-zDist*1.15,1.35,0);
-   else if(p==='right')destPos=new T.Vector3(zDist*1.15,1.35,0);
-   else if(p==='rear')destPos=new T.Vector3(0,1.25,-zDist*1.05);
+   const dirs:Record<string,T.Vector3>={iso:new T.Vector3(.55,.42,1),front:new T.Vector3(0,.12,1),left:new T.Vector3(-1,.16,0),right:new T.Vector3(1,.16,0),rear:new T.Vector3(0,.12,-1)};
+   if(fitBox&&dirs[p]){
+    // Fit racks + overhead tray with 10 % padding; nudge the content left of the right-side tools panel.
+    const c=fitBox.getCenter(new T.Vector3()),r=fitBox.getSize(new T.Vector3()).length()/2*1.1,dir=dirs[p].clone().normalize(),dist=r/Math.sin(T.MathUtils.degToRad(cam.fov)/2)*1.02;
+    const right=new T.Vector3().crossVectors(dir.clone().negate(),new T.Vector3(0,1,0)).normalize(),shift=dist*Math.tan(T.MathUtils.degToRad(cam.fov)/2)*cam.aspect*.15;
+    destTarget=c.clone().addScaledVector(right,shift);destPos=destTarget.clone().addScaledVector(dir,dist);
+   }
    else if(p==='focus'&&cbRef.current.selected&&centers.has(cbRef.current.selected)){
     destTarget=centers.get(cbRef.current.selected)!.pos.clone();
     destPos=destTarget.clone().add(new T.Vector3(1.2,.45,2.9));
@@ -359,11 +370,11 @@ export function RackScene({
    const orv3=rackStandard(r)==='orv3',hU=orv3?ORV3_UNIT_3D:h,wS=orv3?1.11:1;
    const x=(i-(board.racks.length-1)/2)*1.74,top=base+r.units*hU,frame=orv3?0x1f2a33:0x15181b,rz=rowZ.get(row)!,flip=rowFlip.get(row)!;
    // Black 4-post cabinet: corner posts, top/bottom frames, plinth, roof, and front/rear U rails.
-   for(const dx of [-.6*wS,.6*wS])for(const z of [-.56,.56])box(.05,top+.03,.05,x+dx,(top+.03)/2,z,frame,.35,.5,'cabinet post');
-   box(1.25*wS,base-.01,1.17,x,(base-.01)/2,0,0x1b1e21,.25,.65,'cabinet plinth');scene.add(blobShadow(1.9*wS,1.8,x,0));
-   box(1.25*wS,.02,1.17,x,top+.04,0,0x1b1e21,.25,.6,'cabinet roof');
-   for(const z of [-.56,.56])box(1.2*wS,.04,.04,x,top+.01,z,frame,.35,.5,'cabinet top rail');
-   for(const dx of [-.6*wS,.6*wS])box(.04,.04,1.12,x+dx,top+.01,0,frame,.35,.5,'cabinet side rail');
+   for(const dx of [-.6*wS,.6*wS])for(const z of [-.64,.64])box(.05,top+.03,.05,x+dx,(top+.03)/2,z,frame,.35,.5,'cabinet post');
+   box(1.25*wS,base-.01,1.33,x,(base-.01)/2,0,0x1b1e21,.25,.65,'cabinet plinth');scene.add(blobShadow(1.9*wS,1.8,x,0));
+   box(1.25*wS,.02,1.33,x,top+.04,0,0x1b1e21,.25,.6,'cabinet roof');
+   for(const z of [-.64,.64])box(1.2*wS,.04,.04,x,top+.01,z,frame,.35,.5,'cabinet top rail');
+   for(const dx of [-.6*wS,.6*wS])box(.04,.04,1.28,x+dx,top+.01,0,frame,.35,.5,'cabinet side rail');
    for(const z of [.47,-.47])for(const dx of [-.565*wS,.565*wS])box(.03,r.units*hU,.02,x+dx,base+r.units*hU/2,z,orv3?0x3a4a55:0x202428,.35,.5,orv3?'ORv3 OpenU rail':'U rail');
    if(orv3){
     // Rear 48 V DC busbar (centre, behind the sleds) that power shelves feed and every sled blind-mates to.
@@ -386,15 +397,15 @@ export function RackScene({
    const acGear=board.devices.filter(d=>d.rack===r.id&&powerProfile(d).feed==='ac');
    if(!orv3||acGear.length){
     for(const [k,sd] of [-1,1].entries()){
-     box(.045,r.units*hU*.92,.03,x+sd*(.6*wS-.09),base+r.units*hU/2,-.53,0x1d2023,.3,.6,k?'PDU B (0U)':'PDU A (0U)');
-     box(.008,r.units*hU*.92,.032,x+sd*(.6*wS-.09)+sd*.024,base+r.units*hU/2,-.53,k?0x2f6fd6:0xd23b3b,.2,.5,k?'PDU B stripe':'PDU A stripe');
+     box(.045,r.units*hU*.92,.03,x+sd*(.6*wS-.09),base+r.units*hU/2,-.6,0x1d2023,.3,.6,k?'PDU B (0U)':'PDU A (0U)');
+     box(.008,r.units*hU*.92,.032,x+sd*(.6*wS-.09)+sd*.024,base+r.units*hU/2,-.6,k?0x2f6fd6:0xd23b3b,.2,.5,k?'PDU B stripe':'PDU A stripe');
      const n=Math.max(4,Math.floor(r.units*hU/.06)),outlets=new T.InstancedMesh(OUTLET_GEO,OUTLET_MAT,n),mm=new T.Matrix4();
-     for(let q=0;q<n;q++)outlets.setMatrixAt(q,mm.makeTranslation(x+sd*(.6*wS-.09),base+(q+.5)*(r.units*hU*.92/n)+r.units*hU*.04,-.548));
+     for(let q=0;q<n;q++)outlets.setMatrixAt(q,mm.makeTranslation(x+sd*(.6*wS-.09),base+(q+.5)*(r.units*hU*.92/n)+r.units*hU*.04,-.618));
      outlets.name=k?'PDU B outlets':'PDU A outlets';outlets.raycast=()=>{};scene.add(outlets);
     }
     // Power cords: each AC PSU to its PDU (PSU 1 → A, PSU 2 → B; single-PSU gear → A only).
     const pts:number[]=[];
-    for(const d of acGear){const u=deviceUnits(d),y=base+(d.unit-1+u/2)*hU,n=Math.min(2,powerProfile(d).psuCount);for(let p=0;p<n;p++){const sd=p?1:-1;pts.push(x+sd*.38,y,-.52,x+sd*(.6*wS-.09),y+.02,-.55);}}
+    for(const d of acGear){const u=deviceUnits(d),y=base+(d.unit-1+u/2)*hU,n=Math.min(2,powerProfile(d).psuCount);for(let p=0;p<n;p++){const sd=p?1:-1;pts.push(x+sd*.38,y,-.52,x+sd*(.6*wS-.09),y+.02,-.6);}}
     if(pts.length){const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(pts,3));const cords=new T.LineSegments(g,CORD_MAT);cords.name='power cords';cords.raycast=()=>{};scene.add(cords);}
    }
    // Row/rack label above the cabinet front.
@@ -489,10 +500,10 @@ export function RackScene({
   guide.refresh(board);guide.setLabels(gp.current.labels!==false);guide.setXray(Boolean(gp.current.xray));guide.setGhost(gp.current.ghostCable??null);guide.setFocus(gp.current.exerciseFocus??null);
   guide.animateNew(scene,newCableIds(prevBoard.current,board));prevBoard.current=board;
   // Fit everything on first open (racks, bench, tray); later rebuilds keep the user's camera.
-  {const box=new T.Box3();scene.updateMatrixWorld(true);scene.traverse(o=>{if(o.name==='cabinet post'||o.name==='staging bench top')box.expandByObject(o);});for(const a of appliances.values())box.expandByObject(a.mesh);
+  {const box=new T.Box3();scene.updateMatrixWorld(true);scene.traverse(o=>{if(o.name==='cabinet post'||o.name==='staging bench top'||/overhead (ladder|spine) tray.*rail/.test(o.name))box.expandByObject(o);});for(const a of appliances.values())box.expandByObject(a.mesh);fitBox=box.clone();
    if(!box.isEmpty()){const c=box.getCenter(new T.Vector3()),r=Math.max(1.2,box.getSize(new T.Vector3()).length()/2),dist=r/Math.sin(T.MathUtils.degToRad(cam.fov)/2)*.92;
     cam.near=Math.max(.03,dist/400);cam.far=Math.max(60,dist*8);cam.updateProjectionMatrix();controls.maxDistance=Math.max(40,dist*3);controls.minDistance=.3;
-    if(!rackView.current){cam.position.copy(c).add(new T.Vector3(.55,.42,1).normalize().multiplyScalar(dist));controls.target.copy(c);controls.update();}}}
+    if(!rackView.current){const dir=new T.Vector3(.55,.42,1).normalize(),right=new T.Vector3().crossVectors(dir.clone().negate(),new T.Vector3(0,1,0)).normalize(),tc=c.clone().addScaledVector(right,dist*Math.tan(T.MathUtils.degToRad(cam.fov)/2)*cam.aspect*.22);cam.position.copy(tc).addScaledVector(dir,dist*1.1);controls.target.copy(tc);controls.update();}}}
   const focusProbe=()=>guide.probe();(window as unknown as {__atlas3dFocus?:()=>unknown}).__atlas3dFocus=focusProbe;
   const ordered=verifiedCurves(highlight,curves);
   const pulse=new T.Mesh(new T.SphereGeometry(.038,12,12),new T.MeshBasicMaterial({color:PULSE}));
@@ -545,7 +556,7 @@ export function RackScene({
   renderer.domElement.addEventListener('pointerleave',pLeave);
   renderer.domElement.addEventListener('dblclick',pDbl);
 
-  let raf=0;const perf=perfProbe('rack',renderer);
+  let raf=0;const perf=perfProbe('rack',renderer,scene);
   const draw=(ts:number)=>{
    controls.mouseButtons.LEFT=cbRef.current.panMode?T.MOUSE.PAN:T.MOUSE.ROTATE;
    controls.touches.ONE=cbRef.current.panMode?T.TOUCH.PAN:T.TOUCH.ROTATE;
@@ -641,7 +652,7 @@ export function NetworkScene({
  useEffect(()=>{
   const host=ref.current;if(!host)return;
   let renderer:T.WebGLRenderer;
-  try{renderer=new T.WebGLRenderer({antialias:true});}catch{setFallback(true);return;}
+  try{renderer=new T.WebGLRenderer({antialias:!softwareGL(),powerPreference:'high-performance'});}catch{setFallback(true);return;}
   const scene=new T.Scene();
   lightStage(scene,renderer,12);
 
@@ -692,7 +703,7 @@ export function NetworkScene({
   pulse.visible=false;scene.add(pulse);
   let ordered:T.Curve<T.Vector3>[]=[],renderedBoard:Board|undefined,renderedHighlight:string[]|undefined;
   const overlay=portOverlay(appliances,reduced.matches);overlayRef.current=overlay;
-  const guide=createGuide({scene,cam,controls,appliances,centers,reduced:()=>reduced.matches,racked:()=>false,viewportH:()=>renderer.domElement.clientHeight||host.clientHeight,viewportW:()=>renderer.domElement.clientWidth||host.clientWidth});guideRef.current=guide;let renderedMode:CableColorMode|undefined;
+  const guide=createGuide({scene,cam,controls,appliances,centers,reduced:()=>reduced.matches,racked:()=>false,viewportH:()=>renderer.domElement.clientHeight||host.clientHeight,viewportW:()=>renderer.domElement.clientWidth||host.clientWidth});guideRef.current=guide;let renderedMode:CableColorMode|undefined,fitted=false;
   const focusProbe=()=>guide.probe();(window as unknown as {__atlas3dFocus?:()=>unknown}).__atlas3dFocus=focusProbe;
   // Keep the canvas, pointer capture, camera and controls alive across selection and drag updates.
   syncContent.current=(next,lit,pick)=>{
@@ -762,6 +773,9 @@ export function NetworkScene({
    addPhysicalCables(wires,next,appliances,lit,curves,.018,undefined,{mode:gp.current.cableColorMode,onDown:m=>guide.registerPulse(m)});
    ordered=verifiedCurves(lit,curves);
    guide.refresh(next);guide.animateNew(wires,newCableIds(prevB,next));
+   // First content: fit the whole bench in view (later edits keep the user's camera).
+   if(!fitted&&poses.length){fitted=true;const box=new T.Box3();for(const {grp} of poses)box.expandByObject(grp);const c=box.getCenter(new T.Vector3()),sz=box.getSize(new T.Vector3()),tn=Math.tan(T.MathUtils.degToRad(cam.fov)/2),dist=Math.max(3,Math.max(sz.x/2/(tn*Math.max(.5,cam.aspect)),(sz.z/2+sz.y)/tn)*1.12);
+    cam.near=Math.max(.03,dist/400);cam.far=Math.max(80,dist*8);cam.updateProjectionMatrix();controls.maxDistance=Math.max(60,dist*3);const tc=c.clone().add(new T.Vector3(dist*Math.tan(T.MathUtils.degToRad(cam.fov)/2)*cam.aspect*.2,0,0));cam.position.copy(tc).add(new T.Vector3(0,.62,.78).normalize().multiplyScalar(dist*1.08));controls.target.copy(tc);controls.update();}
   };
 
   const ray=new T.Raycaster(),plane=new T.Plane(new T.Vector3(0,1,0),0),hitPt=new T.Vector3();
@@ -846,7 +860,7 @@ export function NetworkScene({
   renderer.domElement.addEventListener('pointerleave',onLeave);
   renderer.domElement.addEventListener('dblclick',onDbl);
 
-  let raf=0;const perf=perfProbe('network',renderer);
+  let raf=0;const perf=perfProbe('network',renderer,scene);
   const draw=(ts:number)=>{
    controls.mouseButtons.LEFT=cb.current.panMode?T.MOUSE.PAN:T.MOUSE.ROTATE;
    controls.touches.ONE=cb.current.panMode?T.TOUCH.PAN:T.TOUCH.ROTATE;

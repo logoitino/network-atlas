@@ -24,7 +24,7 @@ export function ghostAnchors(appliances:ReadonlyMap<string,SceneAppliance>,g:Non
 /** Smoothstep ease used by the focus glide (0..1 → 0..1). */
 export const ease=(t:number)=>{const x=Math.min(1,Math.max(0,t));return x*x*(3-2*x);};
 /** Distance fade for labels: full within 3 world units, faint by 16, hidden beyond 24. */
-export const labelOpacity=(dist:number)=>dist>40?0:dist<=6?1:Math.max(.35,1-(dist-6)/34*.65);
+export const labelOpacity=(dist:number)=>dist>40?0:dist<=10?1:Math.max(.6,1-(dist-10)/30*.4);
 /** Sprite scale (sizeAttenuation off) that renders `px` CSS pixels tall on a canvas `viewH` px tall. */
 export const screenScale=(px:number,viewH:number,fovDeg:number)=>px/Math.max(1,viewH)*2*Math.tan(T.MathUtils.degToRad(fovDeg)/2);
 
@@ -32,13 +32,14 @@ const hasDom=()=>typeof document!=='undefined';
 const TEX=new Map<string,T.CanvasTexture>();
 function labelTexture(role:Role,name:string):T.CanvasTexture|undefined{
  const k=labelTextureKey(role,name);let t=TEX.get(k);if(t)return t;if(!hasDom())return;
- const st=ROLE_STYLE[role],c=document.createElement('canvas');c.width=512;c.height=112;const g=c.getContext('2d');if(!g)return;
- const r=48;g.fillStyle='rgba(255,255,255,.94)';g.beginPath();g.roundRect(4,4,504,104,r);g.fill();g.lineWidth=5;g.strokeStyle=st.color;g.stroke();
+ const st=ROLE_STYLE[role],c=document.createElement('canvas'),font='600 46px Arial, Helvetica, sans-serif';let g=c.getContext('2d');if(!g)return;
+ g.font=font;let text=name;while(g.measureText(text).width>420&&text.length>4)text=text.slice(0,-2);if(text!==name)text+='…';
+ // Pill sized to its text so short hostnames get compact pills.
+ c.width=Math.ceil(124+g.measureText(text).width);c.height=112;g=c.getContext('2d')!;
+ g.fillStyle='rgba(255,255,255,.95)';g.beginPath();g.roundRect(4,4,c.width-8,104,48);g.fill();g.lineWidth=5;g.strokeStyle=st.color;g.stroke();
  g.fillStyle=st.color;g.beginPath();g.arc(56,56,40,0,Math.PI*2);g.fill();
  try{g.save();g.translate(32,32);g.scale(2,2);g.strokeStyle=st.ink;g.lineWidth=2;g.lineCap='round';g.lineJoin='round';g.stroke(new Path2D(st.icon));g.restore();}catch{/* Path2D unsupported */}
- g.fillStyle='#14202a';g.font='600 46px Arial, Helvetica, sans-serif';g.textBaseline='middle';
- let text=name;while(g.measureText(text).width>390&&text.length>4)text=text.slice(0,-2);if(text!==name)text+='…';
- g.fillText(text,108,58);
+ g.fillStyle='#14202a';g.font=font;g.textBaseline='middle';g.fillText(text,106,58);
  t=new T.CanvasTexture(c);t.colorSpace=T.SRGBColorSpace;TEX.set(k,t);return t;
 }
 function captionTexture(text:string):T.CanvasTexture|undefined{
@@ -56,6 +57,7 @@ function dashTexture(){
 const RING=new T.RingGeometry(.5,.58,40).rotateX(-Math.PI/2),TORUS=new T.TorusGeometry(.16,.014,8,40),CONE=new T.ConeGeometry(.06,.14,16),SHAFT=new T.CylinderGeometry(.018,.018,.22,10),STRIPE=new T.BoxGeometry(.022,1,.006),BOOT=new T.BoxGeometry(.05,.035,.08),FLASH=new T.SphereGeometry(.05,12,12);
 const ROLE_MAT=new Map<string,T.MeshBasicMaterial>();
 const roleMat=(color:string,opacity=.85)=>{const k=`${color}/${opacity}`;let m=ROLE_MAT.get(k);if(!m){m=new T.MeshBasicMaterial({color,transparent:true,opacity,depthWrite:false});ROLE_MAT.set(k,m);}return m;};
+const LEADER_MAT=new T.LineBasicMaterial({color:0x5b6670,transparent:true,opacity:.8,depthTest:false});
 const XRAY_MAT=new T.MeshStandardMaterial({color:0x9fb3c8,transparent:true,opacity:.18,depthWrite:false,roughness:.4});
 const XRAY_NAMES=new Set(['chassis','removable top service cover','front panel chassis wall','rear panel chassis wall','chassis side wall','chassis floor','Top Cover']);
 
@@ -65,19 +67,19 @@ export function createGuide(ctx:GuideContext){
  const labels=new T.Group(),accents=new T.Group(),focusG=new T.Group(),ghostG=new T.Group(),fx=new T.Group();root.add(labels,accents,focusG,ghostG,fx);
  let board:Board|undefined,showLabels=true,focus:ExerciseFocus=null,ghost:GhostCable=null,xray=false;
  let glide:{t0:number;from:T.Vector3;to:T.Vector3;tf:T.Vector3;tt:T.Vector3}|null=null,target:T.Vector3|null=null,normal=new T.Vector3(0,1,0);
- let dimmed:{light:T.Light;i:number}[]=[];let spot:T.PointLight|null=null;
+ let dimmed:{light:T.Light;i:number}[]=[];let spot:T.PointLight|null=null,keyL:T.DirectionalLight|null=null;
  const grows:Grow[]=[];const pulses:T.Mesh[]=[];let frame=0,placedOnce=false;
  const screenRect=(sp:T.Sprite,vw:number,vh:number):[number,number,number,number]|undefined=>{const p=sp.position.clone().project(ctx.cam);if(p.z>1||Math.abs(p.x)>1.2||Math.abs(p.y)>1.2)return;const px=sp.userData.px??26,img=(sp.material as T.SpriteMaterial).map?.image as {width:number;height:number}|undefined,w=px*(img?img.width/img.height:4.5),x=(p.x+1)/2*vw,y=(1-p.y)/2*vh,cx=sp.center.x,cy=sp.center.y;return [x-w*cx,y-px*(1-cy),x+w*(1-cx),y+px*cy];};
- const disposeLocal=(g:T.Group)=>{g.traverse(o=>{if(o instanceof T.Sprite){(o.material as T.SpriteMaterial).dispose();}else if(o instanceof T.Mesh&&o.userData.ownGeo){o.geometry.dispose();(o.material as T.Material).dispose();}});g.clear();};
+ const disposeLocal=(g:T.Group)=>{g.traverse(o=>{if(o instanceof T.Sprite){(o.material as T.SpriteMaterial).dispose();}else if(o instanceof T.Line&&o.userData.ownGeo){o.geometry.dispose();}else if(o instanceof T.Mesh&&o.userData.ownGeo){o.geometry.dispose();(o.material as T.Material).dispose();}});g.clear();};
 
  function buildLabels(){
   disposeLocal(labels);disposeLocal(accents);if(!board)return;
   for(const d of board.devices){
    const c=ctx.centers.get(d.id),app=ctx.appliances.get(d.id);if(!c||!app)continue;
    const role=deviceRole(d,board),st=ROLE_STYLE[role];
-   const tex=labelTexture(role,d.name);
-   const sp=tex?new T.Sprite(new T.SpriteMaterial({map:tex,transparent:true,depthWrite:false,depthTest:true,sizeAttenuation:false})):undefined;
-   if(sp){sp.center.set(.5,0);sp.userData.px=26;sp.position.copy(c.pos).add(new T.Vector3(0,c.halfH+.05,0));sp.userData.label=d.id;sp.raycast=()=>{};sp.renderOrder=5;labels.add(sp);}
+   const tex=labelTexture(role,d.name.split('.')[0]);
+   const sp=tex?new T.Sprite(new T.SpriteMaterial({map:tex,transparent:true,depthWrite:false,depthTest:false,sizeAttenuation:false,toneMapped:false})):undefined;
+   if(sp){sp.center.set(.5,0);sp.userData.px=26;sp.position.copy(c.pos).add(new T.Vector3(0,c.halfH+.05,0));sp.userData.label=d.id;sp.raycast=()=>{};sp.renderOrder=30;labels.add(sp);}
    if(ctx.racked(d.id)){
     // Role stripe on the rack ear (left front edge of the faceplate), in world space so rotated rows work.
     app.mesh.updateMatrixWorld(true);const box=new T.Box3().setFromObject(app.mesh),h=Math.max(.04,(box.max.y-box.min.y)*.8);
@@ -85,7 +87,9 @@ export function createGuide(ctx:GuideContext){
     const p=app.mesh.localToWorld(new T.Vector3(lb.min.x,(lb.min.y+lb.max.y)/2,lb.max.z));
     const s=new T.Mesh(STRIPE,roleMat(st.color,1));s.scale.set(1,h,1);s.position.copy(p);s.raycast=()=>{};s.name=`role stripe ${d.id}`;accents.add(s);
     // Racked gear: a compact label beside the rack ear instead of a tall stack of labels above the rack.
-    if(sp){sp.userData.px=20;sp.center.set(1,.5);sp.position.copy(app.mesh.localToWorld(new T.Vector3(lb.min.x,(lb.min.y+lb.max.y)/2,lb.max.z))).add(new T.Vector3(0,0,0)).addScaledVector(new T.Vector3(1,0,0).applyQuaternion(app.mesh.getWorldQuaternion(new T.Quaternion())),-.3);}
+    if(sp){sp.userData.px=20;sp.center.set(1,.5);const ear=app.mesh.localToWorld(new T.Vector3(lb.min.x,(lb.min.y+lb.max.y)/2,lb.max.z));sp.position.copy(ear).addScaledVector(new T.Vector3(1,0,0).applyQuaternion(app.mesh.getWorldQuaternion(new T.Quaternion())),-.3);
+     // Leader line from the label to the device's rack ear so it never floats unattached.
+     const lg=new T.BufferGeometry().setFromPoints([ear,sp.position.clone()]);const ln=new T.Line(lg,LEADER_MAT);ln.userData.ownGeo=true;ln.userData.leaderFor=d.id;ln.renderOrder=29;ln.raycast=()=>{};accents.add(ln);}
    }else{
     const ring=new T.Mesh(RING,roleMat(st.color,.4));ring.position.set(c.pos.x,.006,c.pos.z);ring.raycast=()=>{};ring.name=`role halo ${d.id}`;accents.add(ring);
    }
@@ -98,7 +102,7 @@ export function createGuide(ctx:GuideContext){
   if(s){const a=worldSocket(s);return {p:a.point,n:a.normal,port:true};}
   const c=ctx.centers.get(f.device);return c?{p:c.pos.clone(),n:new T.Vector3(0,1,0),port:false}:undefined;
  }
- function clearFocus(){disposeLocal(focusG);target=null;for(const x of dimmed)x.light.intensity=x.i;dimmed=[];if(spot){ctx.scene.remove(spot);spot.dispose();spot=null;}}
+ function clearFocus(){disposeLocal(focusG);target=null;for(const x of dimmed)x.light.intensity=x.i;dimmed=[];if(spot){ctx.scene.remove(spot);spot.dispose();spot=null;}if(keyL){ctx.scene.remove(keyL,keyL.target);keyL.dispose();keyL=null;}}
  function applyFocus(animate:boolean,moveCamera=true){
   clearFocus();if(!focus)return;const fp=focusPoint(focus);if(!fp)return;
   target=fp.p;normal=fp.n;
@@ -108,7 +112,7 @@ export function createGuide(ctx:GuideContext){
   const sock=focus.port?app?.sockets.get(focus.port):undefined;const cage=sock?new T.Box3().setFromObject(sock.mesh).getSize(new T.Vector3()):new T.Vector3(.03,.02,.02);
   const cw=Math.max(.012,Math.min(.08,Math.max(cage.x,cage.z))),ch=Math.max(.008,Math.min(.06,cage.y));
   const beacon=new T.Mesh(TORUS,roleMat('#facc15',.95));beacon.position.copy(fp.p).addScaledVector(fp.n,.004);beacon.lookAt(fp.p.clone().add(fp.n));
-  const bs=fp.port?(cw*1.6)/.16:Math.max(dsize.x,dsize.z)*.7/.16;beacon.userData.base=bs;beacon.scale.setScalar(bs);
+  const bs=fp.port?(cw*1.6)/.16:Math.max(dsize.x,dsize.z)*.42/.16;beacon.userData.base=bs;beacon.scale.setScalar(bs);
   if(!fp.port){beacon.rotation.set(-Math.PI/2,0,0);beacon.position.set(dcenter.x,.01,dcenter.z);}
   beacon.userData.beacon=true;beacon.raycast=()=>{};focusG.add(beacon);
   const arrow=new T.Group();arrow.name='focus arrow';
@@ -117,18 +121,23 @@ export function createGuide(ctx:GuideContext){
   const as=fp.port?Math.max(.07,ch*5)/.36:Math.max(.25,dsize.y*.8)/.36;arrow.scale.setScalar(as);
   const lift=fp.port?ch*.9+.36*as*.55:dsize.y/2+.36*as*.6+.05;
   arrow.userData.base=(fp.port?fp.p.clone().addScaledVector(fp.n,cw*.5):dcenter.clone()).add(new T.Vector3(0,lift,0));arrow.userData.dir=new T.Vector3(0,1,0);arrow.userData.amp=.15*.36*as;arrow.position.copy(arrow.userData.base);focusG.add(arrow);
-  if(focus.label){const tex=captionTexture(focus.label);if(tex){const sp=new T.Sprite(new T.SpriteMaterial({map:tex,transparent:true,depthTest:false,sizeAttenuation:false}));sp.center.set(.92,0);sp.userData.px=24;sp.userData.caption=true;sp.position.copy(arrow.userData.base).add(new T.Vector3(0,.36*as*.75,0));sp.renderOrder=10;sp.raycast=()=>{};focusG.add(sp);}}
+  if(focus.label){const tex=captionTexture(focus.label);if(tex){const sp=new T.Sprite(new T.SpriteMaterial({map:tex,transparent:true,depthTest:false,sizeAttenuation:false,toneMapped:false}));sp.center.set(.5,0);sp.userData.px=24;sp.userData.caption=true;sp.position.copy(arrow.userData.base).add(new T.Vector3(0,.36*as*.75+(fp.port?cw*1.6:0)+.03,0));sp.renderOrder=10;sp.raycast=()=>{};focusG.add(sp);}}
   // Dim the room, light the target.
   ctx.scene.traverse(o=>{if((o instanceof T.AmbientLight||o instanceof T.HemisphereLight||o instanceof T.DirectionalLight)&&!o.userData.guide){dimmed.push({light:o,i:o.intensity});o.intensity*=.4;}});
   spot=new T.PointLight(0xfff3c4,1,Math.max(1.2,dsize.length()),2);spot.userData.guide=true;spot.position.copy(fp.p).addScaledVector(fp.n,.6).add(new T.Vector3(0,.4,0));ctx.scene.add(spot);
+  // Key light aimed at the target face so dark gear (patch panels) never renders as an unlit slab.
+  keyL=new T.DirectionalLight(0xffffff,1.6);keyL.userData.guide=true;keyL.position.copy(fp.p).addScaledVector(fp.port?fp.n:new T.Vector3(0,.5,1).normalize(),3).add(new T.Vector3(.8,1.4,0));keyL.target.position.copy(fp.p);ctx.scene.add(keyL,keyL.target);
   // Camera glide: port close-up along its normal, or keep the viewing direction and frame the device.
   if(!moveCamera)return;
   // Frame the whole device (port off-centre and highlighted); `zoom` = close-up on the port.
-  const fov=T.MathUtils.degToRad(ctx.cam.fov),r=Math.max(.25,dsize.length()/2),dist=r/Math.sin(fov/2)*1.05;
+  const fov=T.MathUtils.degToRad(ctx.cam.fov),r=Math.max(.25,dsize.length()/2),dist=r/Math.sin(fov/2)*(fp.port?1.05:1.9);
   const view=ctx.cam.position.clone().sub(ctx.controls.target).normalize();
   const dir=fp.port?fp.n.clone().multiplyScalar(.85).add(new T.Vector3(0,.42,0)).add(view.clone().multiplyScalar(.25)).normalize():view;
   const aim=fp.port&&!focus.zoom?dcenter.clone().lerp(fp.p,.8):fp.p.clone();
-  const to=focus.zoom&&fp.port?fp.p.clone().addScaledVector(dir,Math.max(.35,cw*14)):aim.clone().addScaledVector(dir,dist);
+  let to=focus.zoom&&fp.port?fp.p.clone().addScaledVector(dir,Math.max(.35,cw*14)):aim.clone().addScaledVector(dir,dist);
+  // Keep the target in the left part of the view: a ~400 px panel covers the right side of the canvas.
+  {const vw=ctx.viewportW?.()??1200,vh=ctx.viewportH?.()??800,d=to.distanceTo(aim),halfW=d*Math.tan(fov/2)*(vw/Math.max(1,vh)),shift=halfW*Math.min(.28,(Math.min(400,vw*.35)/vw)*.9);
+   const right=new T.Vector3().crossVectors(aim.clone().sub(to).normalize(),new T.Vector3(0,1,0)).normalize();aim.addScaledVector(right,shift);to.addScaledVector(right,shift);}
   fp.p=aim;
   if(!animate||ctx.reduced()){ctx.cam.position.copy(to);ctx.controls.target.copy(aim);ctx.controls.update();glide=null;}
   else glide={t0:performance.now(),from:ctx.cam.position.clone(),to,tf:ctx.controls.target.clone(),tt:aim};
@@ -208,6 +217,7 @@ export function createGuide(ctx:GuideContext){
      const list=(labels.children as T.Sprite[]).filter(s=>s.userData.want).map(s=>({s,d:ctx.cam.position.distanceTo(s.position)-(focus?.device===s.userData.label?100:0)})).sort((a,b)=>a.d-b.d);
      for(const s of labels.children)s.visible=false;
      for(const {s} of list){const r=screenRect(s,vw,vh);if(!r)continue;if(taken.some(t=>r[0]<t[2]&&t[0]<r[2]&&r[1]<t[3]&&t[1]<r[3]))continue;taken.push(r);s.visible=true;}
+     for(const a of accents.children)if(a.userData.leaderFor)a.visible=(labels.children as T.Sprite[]).some(s=>s.visible&&s.userData.label===a.userData.leaderFor);
     }
    }
   },

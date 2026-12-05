@@ -40,8 +40,9 @@ export function ChassisViewer({board,device,onPatch,initialDisassemble=0}:{board
   setWebglFailed(false);
   const scene=new T.Scene();scene.background=new T.Color(0x09151c);
   const camera=new T.PerspectiveCamera(38,1,.08,180),group=new T.Group();scene.add(group);
-  scene.add(new T.HemisphereLight(0xeaf6ff,0x25392f,2.7));
-  const keyLight=new T.DirectionalLight(0xe5f3ff,2.4),rim=new T.DirectionalLight(0xb8e6d2,1.8);keyLight.position.set(5,9,15);rim.position.set(-5,5,-14);scene.add(keyLight,rim);
+  renderer.toneMapping=T.ACESFilmicToneMapping;renderer.toneMappingExposure=1;renderer.outputColorSpace=T.SRGBColorSpace;
+  scene.add(new T.HemisphereLight(0xeaf6ff,0x25392f,1.6));
+  const keyLight=new T.DirectionalLight(0xe5f3ff,1.3),rim=new T.DirectionalLight(0xb8e6d2,1.1);keyLight.position.set(5,9,15);rim.position.set(-5,5,-14);scene.add(keyLight,rim);
   const grid=new T.GridHelper(44,44,0x3f6c65,0x213b35);grid.position.y=-1.32;(grid.material as T.Material).transparent=true;(grid.material as T.Material).opacity=.25;scene.add(grid);
   renderer.setPixelRatio(Math.min(devicePixelRatio,1.6));renderer.outputColorSpace=T.SRGBColorSpace;renderer.domElement.setAttribute('aria-label',`${deviceModelLabel(device)} 360-degree hardware and port inspection`);mount.appendChild(renderer.domElement);
   const controls=new OrbitControls(camera,renderer.domElement);controls.enablePan=true;controls.screenSpacePanning=true;controls.minDistance=.8;controls.maxDistance=75;controls.minPolarAngle=0;controls.maxPolarAngle=Math.PI;controls.enableDamping=!reduced.current;
@@ -66,8 +67,11 @@ export function ChassisViewer({board,device,onPatch,initialDisassemble=0}:{board
  useEffect(()=>{
   const api=renderRef.current;if(!api)return;
   const poses:Record<View,T.Vector3>={orbit:new T.Vector3(9,6,16),front:new T.Vector3(0,.05,18),left:new T.Vector3(-18,.1,0),right:new T.Vector3(18,.1,0),rear:new T.Vector3(0,.05,-18),top:new T.Vector3(0,18,.1),bottom:new T.Vector3(0,-18,.1),focus:new T.Vector3(0,.05,18)};
-  api.controls.target.set(0,0,0);api.camera.position.copy(poses[view]);api.controls.update();
- },[view,device.id]);
+  // Frame the chassis to ~70% of the view along the chosen direction.
+  const box=new T.Box3().setFromObject(api.group),c=box.isEmpty()?new T.Vector3():box.getCenter(new T.Vector3()),r=box.isEmpty()?6:Math.max(.8,box.getSize(new T.Vector3()).length()/2);
+  const dist=r/Math.sin(T.MathUtils.degToRad(api.camera.fov)/2)/1.18*.82;
+  api.controls.target.copy(c);api.camera.position.copy(c).add(poses[view].clone().normalize().multiplyScalar(dist));api.controls.update();
+ },[view,device.id,structKey]);
  const focus=(key:string)=>{
   setSelected(key);const api=renderRef.current;if(!api)return;
   let anchor:{x:number;y:number;z:number;side?:string}|undefined;const physicalPort=physical.find(p=>p.label===key||p.slot===key);

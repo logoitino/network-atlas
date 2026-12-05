@@ -52,23 +52,27 @@ export function sceneAppliance(d:Device,b:Board):SceneAppliance{
 
 /* Draw-call reduction: static, non-interactive meshes of one appliance that share a material are merged into
    one mesh. Sockets, LEDs, plug rigs, hit targets and x-ray covers stay separate so live state and picking work. */
+const HIDDEN=new T.MeshBasicMaterial({visible:false});
 const KEEP_NAMES=new Set(['chassis','removable top service cover','front panel chassis wall','rear panel chassis wall','chassis side wall','chassis floor','Top Cover']);
 function keepSeparate(o:T.Object3D):boolean{
  for(let cur:T.Object3D|null=o;cur;cur=cur.parent){const u=cur.userData??{};if(u.socket!==undefined||u.portLed||u.plugRig||u.plugBoot||u.portHit||cur.name==='cage bore'||KEEP_NAMES.has(cur.name))return true;if(u.deviceId)break;}
  return false;
 }
 export function mergeStatic(root:T.Object3D,keep:ReadonlySet<T.Object3D>=new Set()):number{
- root.updateMatrixWorld(true);const inv=root.matrixWorld.clone().invert(),groups=new Map<string,T.Mesh[]>();
+ root.updateMatrixWorld(true);const inv=root.matrixWorld.clone().invert(),groups=new Map<string,T.Mesh[]>(),sockGroups=new Map<string,T.Mesh[]>();
  const matKey=(m:T.Material)=>{const s=m as T.MeshStandardMaterial;return `${m.type}|${s.color?.getHex()}|${s.emissive?.getHex()}|${s.emissiveIntensity}|${s.metalness}|${s.roughness}|${m.transparent}|${m.opacity}|${s.map?.uuid??''}|${m.side}|${m.depthWrite}`;};
  const insideOtherDevice=(o:T.Object3D)=>{for(let cur:T.Object3D|null=o;cur&&cur!==root;cur=cur.parent)if(cur.userData?.deviceId||cur.userData?.sharedBlob)return true;return false;};
- root.traverse(o=>{if(o instanceof T.Mesh&&!(o instanceof T.InstancedMesh)&&!Array.isArray(o.material)&&o.visible&&o.geometry.index&&!o.userData.cableId&&!keep.has(o)&&!keepSeparate(o)&&!insideOtherDevice(o)){const k=matKey(o.material);const l=groups.get(k);if(l)l.push(o);else groups.set(k,[o]);}});
+ root.traverse(o=>{if(o instanceof T.Mesh&&!(o instanceof T.InstancedMesh)&&!Array.isArray(o.material)&&o.visible&&o.geometry.index&&!o.userData.cableId&&!keep.has(o)&&!keepSeparate(o)&&!insideOtherDevice(o)){const k=matKey(o.material);const l=groups.get(k);if(l)l.push(o);else groups.set(k,[o]);}
+  // Socket bores keep their mesh (anchor, picking, highlight parent) but draw through the merged copy.
+  else if(o instanceof T.Mesh&&keep.has(o)&&!Array.isArray(o.material)&&o.geometry.index&&o.material!==HIDDEN){const k=matKey(o.material);(sockGroups.get(k)??sockGroups.set(k,[]).get(k)!).push(o);}});
+ for(const [k,list] of sockGroups){const l=groups.get(k);if(l)l.push(...list);else groups.set(k,[...list]);}
  let merged=0;
  for(const list of groups.values()){const mat=list[0].material as T.Material;
   if(list.length<2)continue;
   const geos=list.map(m=>{const g=m.geometry.clone();g.applyMatrix4(inv.clone().multiply(m.matrixWorld));for(const k of Object.keys(g.attributes))if(!['position','normal','uv'].includes(k))g.deleteAttribute(k);g.clearGroups();return g;});
   const out=mergeGeometries(geos,false);geos.forEach(g=>g.dispose());if(!out)continue;
   const m=new T.Mesh(out,mat);m.name='merged static';m.castShadow=list[0].castShadow;m.receiveShadow=list[0].receiveShadow;root.add(m);
-  for(const x of list)x.parent?.remove(x);merged+=list.length;
+  for(const x of list){if(keep.has(x)){x.userData.visualMat=x.material;x.material=HIDDEN;}else x.parent?.remove(x);}merged+=list.length;
  }
  return merged;
 }

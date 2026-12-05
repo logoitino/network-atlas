@@ -19,7 +19,7 @@ export function ConfigTab({board,device,onNet,onPatch,note,initialPort}:{board:B
  const sections:Section[]=[{id:'global',label:'Settings',group:'Global'},
   ...(rl?[{id:'static',label:'Static',group:'Routing'},{id:'ospf',label:'OSPF',group:'Routing'},{id:'dhcp',label:'DHCP pools',group:'Services'},{id:'acl',label:'Access lists',group:'Security'},{id:'nat',label:'NAT',group:'Security'}]:[]),
   ...(sw?[{id:'vlans',label:'VLAN database',group:'Switching'}]:[]),
-  ...ports(d).map(p=>({id:'if:'+p,label:realPortName(d,p),group:'Interface'})),
+  ...ports(d).map(p=>({id:'if:'+p,label:realPortName(d,p).replace(/^TenGigabitEthernet/,'Te').replace(/^TwentyFiveGigE/,'Twe').replace(/^HundredGigE/,'Hu').replace(/^GigabitEthernet/,'Gi').replace(/^Ethernet/,'Eth'),group:'Interface'})),
   ...(sw?Object.keys(net.svis??{}).map(v=>({id:'svi:'+v,label:`Vlan${v}`,group:'Interface'})):[]),
  ];
  const [sec,setSec]=useState(initialPort?'if:'+initialPort:'global');

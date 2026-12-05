@@ -798,3 +798,35 @@ kbd{display:inline-block;min-width:18px;padding:1px 5px;margin:0 2px;border:1px 
 .cli-next{display:flex;flex-wrap:wrap;gap:4px;align-items:center;padding:4px 0 2px;font-size:11px;color:#5b6d76}
 .cli-next button{min-height:22px;padding:0 8px;font:600 11px ui-monospace,monospace;border-radius:11px;background:#eef4ff!important;color:#1d4fa8!important;border:1px solid #c9d6f0!important}
 .cli-explain-btn{background:#fff0f5!important;color:#a3204f!important;border-color:#f0b6ca!important}
+/* v23 visual QA fixes */
+.menu-list.sub:has(.has-sub){overflow:visible;max-height:none}
+.menu-list.sub:not(:has(.has-sub)){max-height:min(70vh,520px);overflow:auto}
+.menu-top>button[aria-expanded=true],.menu-top>button:hover{background:#fff!important;color:#14232b!important;border-color:#cfd9de!important}
+:is(.menu-bar,.context-menu,.lab-guide,.planner,.explain-panel,.traffic-panel,.sim-panel,.inspect-panel,.device-tray,.tool-rail,.cable-legend,.live-guide,.map-card,.cmd-palette,.pdu-list,.dock-inspector) button:hover:not([disabled]):not(.primary):not([aria-pressed=true]):not([aria-selected=true]){background:#e9f3f0;color:#14232b;border-color:#9fc9b7}
+.pl-steps button:hover{background:#fff!important;color:#1d4fa8!important}
+.tool-rail button,.tool-rail button:hover,.tool-rail button:focus{color:#30454f}
+.tool-rail button[aria-pressed=true],.tool-rail button[aria-pressed=true]:hover{background:#e2f4ec!important;color:#0b6b4c!important}
+.tool-rail svg path{stroke:currentColor}
+.tool-rail{max-height:calc(100% - 16px);overflow-y:auto;overflow-x:hidden;scrollbar-width:none}
+.sim-ctrl button{font-family:system-ui,sans-serif}
+.port-tip.below{transform:translate(-50%,0)}
+.inspector-body .live-cli-log,.dock-inspector .live-cli-log{white-space:pre;overflow-wrap:normal;overflow-x:auto}
+.dock-inspector .live-cli-form{position:sticky;bottom:0;background:#fff;padding-top:4px;z-index:1}
+.workflow-stage .hud-status{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-height:38px;cursor:pointer;transition:opacity .4s}
+.workflow-stage .hud-status.open{white-space:normal;max-height:none}
+.workflow-stage .hud-status.stale{opacity:.55}
+.cable-legend{max-height:64px}
+.cable-label rect{fill:#fff;stroke:#9fb0b8}.cable-label text{paint-order:stroke;stroke:#fff;stroke-width:2px}
+.env-kind{font:800 6px system-ui;fill:#14232b;paint-order:stroke;stroke:#fff;stroke-width:1.6px}
+/* tray: icon-only categories except the selected one */
+.tray-cats button span{display:none}.tray-cats button[aria-selected=true] span{display:inline}
+.tray-cats{grid-auto-flow:column;grid-template-rows:repeat(2,1fr)}
+.dtray-tile .tile-text strong,.dtray-tile .tile-text small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dock-inspector .inspector-bar{flex-wrap:wrap;row-gap:3px}
+:is(.lab-guide,.planner,.explain-panel,.traffic-panel,.inspect-panel):focus-within{z-index:12}
+.cfg-nav{min-width:118px}.cfg-pane{max-height:none}
+.lg-level{filter:brightness(.82)}.lg-meta{color:#5b6b73}.dtray-tile .tile-text small{color:#4f6470}
+.ex-card{align-content:start}
+.sim-panel header{flex-wrap:nowrap;white-space:nowrap}.sim-count{white-space:nowrap}.sim-filters{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}
+.builder-diagram .dev-name .dev-sub{font-size:1em;font-weight:400;opacity:.65}
+@media (max-width:600px){.live-guide{max-height:22vh}.tool-rail button{width:30px;height:28px}}

@@ -234,7 +234,7 @@ def datacenter(page):
  # drag the staged access switch into the rack
  dev=page.locator('[data-device="practice-access"] [role=button]').first.bounding_box()
  frame=page.locator('.rack-bay').bounding_box()
- page.mouse.move(dev['x']+dev['width']*.08,dev['y']+dev['height']/2);page.mouse.down()
+ page.mouse.move(dev['x']+5,dev['y']+dev['height']/2);page.mouse.down()
  page.mouse.move(frame['x']+frame['width']*.1,frame['y']+12,steps=10);page.mouse.up()
  acc=next(d for d in snap()['devices'] if d['id']=='practice-access')
  assert acc['rack']==rack['id'] and acc['unit']==rack['units'],acc
@@ -362,7 +362,7 @@ def arrange_and_inspect(page):
  click('Data Center');click('+ Rack');click('Auto-rack');click('Fit map')
  frame=page.locator('.rack-bay').bounding_box()
  dev=page.locator('[data-device="practice-access"] [role=button]').first.bounding_box()
- page.mouse.move(dev['x']+dev['width']*.08,dev['y']+dev['height']/2);page.mouse.down()
+ page.mouse.move(dev['x']+5,dev['y']+dev['height']/2);page.mouse.down()
  page.mouse.move(frame['x']+frame['width']*.1,frame['y']+frame['height']*.8,steps=10)
  expect(page.locator('.slot-preview:not(.blocked)')).to_be_visible();page.screenshot(path=str(ART/'atlas-v16-slot.png'))
  srv=page.locator('[data-device="practice-server"] [role=button]').first.bounding_box()
@@ -557,7 +557,7 @@ def menus_and_context(page):
  for m in ['File','Edit','View','Insert','Tools','Simulation','Learn']: expect(bar.get_by_role('menuitem',name=m,exact=True)).to_be_visible()
  # every rail tool is also in the top menu
  bar.get_by_role('menuitem',name='Tools',exact=True).click()
- for t in ['Select / move','Pan','Inspect tables','Delete tool','Place note','Add simple PDU (ping)','Traffic generator','Network planner','Command palette']: expect(page.get_by_role('menuitem',name=t)).to_be_visible()
+ for t in ['Select / move','Pan','Inspect tables','Delete tool','Place note','Add simple PDU (ping)','Traffic generator','Assistant (health, suggestions, planner, skills)','Command palette']: expect(page.get_by_role('menuitem',name=t)).to_be_visible()
  page.get_by_role('menuitem',name='Traffic generator').click();expect(page.get_by_role('dialog',name='Traffic generator')).to_be_visible();page.get_by_role('button',name='Close traffic generator').click()
  # Insert > Device > Switches > model adds a device
  n=len(snap()['devices']);bar.get_by_role('menuitem',name='Insert',exact=True).click();page.get_by_role('menuitem',name='Device').click();page.get_by_role('menuitem',name='Switches').click();page.get_by_role('menuitem',name='Cisco Catalyst C9200L-24P-4X').click()
@@ -607,6 +607,22 @@ def colors_and_3d_exercise(page):
  assert not errors,errors
 
 
+def assistant_health(page):
+ button,click,step,select,snap,port,summary,status,errors,_=run(page)
+ click('Hide tools')
+ page.get_by_role('tab',name='Labs').click();click('Load Inter-VLAN routing');page.wait_for_timeout(800)
+ # break it: shut the router uplink, then let the health check find and fix it
+ r=next(d for d in snap()['devices'] if d['kind']=='router')
+ page.evaluate("""id=>{const k='network-atlas-builder-v1',b=JSON.parse(localStorage.getItem(k));const d=b.devices.find(x=>x.id===id);d.disabled=['Cu1'];localStorage.setItem(k,JSON.stringify(b));}""",r['id']);page.reload()
+ page.get_by_role('button',name='Hide tools').click() if page.get_by_role('button',name='Hide tools').count() else None;page.mouse.click(700,500);page.keyboard.press('k');a=page.get_by_role('dialog',name='Assistant');expect(a.locator('.health-head')).to_be_visible()
+ expect(a.locator('.findings li.sev-err').first).to_be_visible()
+ a.locator('.findings li.sev-err .f-head').first.click();a.locator('.f-body .primary').first.click()
+ assert 'Cu1' not in next(d for d in snap()['devices'] if d['id']==r['id'])['disabled']
+ page.screenshot(path=str(ART/'atlas-v23-health.png'))
+ a.get_by_role('tab',name='My skills').click();expect(a.locator('.sk-recs li').first).to_be_visible()
+ assert not errors,errors
+
+
 def mobile(page):
  button,click,step,select,snap,port,summary,status,errors,_=run(page)
  click('Start wiring practice');click('Use this port pair');click('Create direct link')
@@ -634,6 +650,7 @@ with sync_playwright() as p:
  if not ONLY or 'exercises_flow' in ONLY: exercises_flow(b.new_page(viewport={'width':1440,'height':900},reduced_motion='reduce'))
  if not ONLY or 'menus_and_context' in ONLY: menus_and_context(b.new_page(viewport={'width':1440,'height':900},reduced_motion='reduce'))
  if not ONLY or 'colors_and_3d_exercise' in ONLY: colors_and_3d_exercise(b.new_page(viewport={'width':1440,'height':900},reduced_motion='reduce'))
+ if not ONLY or 'assistant_health' in ONLY: assistant_health(b.new_page(viewport={'width':1440,'height':900},reduced_motion='reduce'))
  if not ONLY or 'library' in ONLY: library(b.new_page(viewport={'width':1440,'height':900},reduced_motion='reduce'))
  if not ONLY or 'mobile' in ONLY: mobile(b.new_page(viewport={'width':390,'height':844},is_mobile=True,has_touch=True,reduced_motion='reduce'))
  b.close()

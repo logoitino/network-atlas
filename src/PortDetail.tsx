@@ -11,9 +11,9 @@ const STATE_TXT:Record<PortStat['state'],string>={up:'Up',down:'Down (no carrier
 export const stateClass=(s:PortStat['state'])=>s==='up'?'st-up':s==='down'?'st-down':s==='notconnect'?'st-idle':'st-off';
 
 /** Hover tooltip for a single port — read-only, follows the pointer target. */
-export function PortTip({board,device,port,x,y}:{board:Board;device:Device;port:string;x:number;y:number}){
+export function PortTip({board,device,port,x,y,below}:{board:Board;device:Device;port:string;x:number;y:number;below?:boolean}){
  const s=portStat(board,device,port,portTraffic(device.id,port));
- return <div className="port-tip" style={{left:x,top:y}} role="tooltip">
+ return <div className={`port-tip${below?' below':''}`} style={{left:x,top:y}} role="tooltip">
   <div className="pt-head"><span className={`pt-dot ${stateClass(s.state)}`}/><strong>{s.name}</strong><span className="pt-slot">{port}</span></div>
   <div className="pt-grid">
    <span>State</span><b>{STATE_TXT[s.state]}</b>

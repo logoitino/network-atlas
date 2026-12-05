@@ -9,6 +9,7 @@ import {portStat,poeBudget,type PortState} from './portTelemetry.ts';
 import type {Cable,CableType} from './board.ts';
 import type {OpticKind} from './hardware.ts';
 import {QSFP_OPTICS,isQsfpOptic} from './optics.ts';
+import {cageClass} from './cabling.ts';
 
 export type PortLive={cabled:boolean;up:boolean;disabled:boolean;media:'copper'|'fiber';optic:OpticKind};
 export type ChassisLive={online:boolean;ports:Record<string,PortLive>;psus:[boolean,boolean];pulledFan?:number};
@@ -541,7 +542,7 @@ const defaultCable=(c:Pick<Cable,'type'|'media'>):CableType=>c.type??(c.media===
 /** Per-slot views from the shared telemetry model (state, PoE, cable type, optic). */
 export function portViews(b:Board,d:Device):Map<string,PortView>{
  const pd=panelDevice(d),out=new Map<string,PortView>();
- for(const p of ports(d)){const st=portStat(b,pd,p);out.set(p,{state:st.state,poe:st.poe?.status==='delivering',cable:st.cable?defaultCable(st.cable):undefined,optic:portMedium(d,p)==='fiber'&&d.kind!=='patch'?portOptic(d,p):'none'});}
+ for(const p of ports(d)){const st=portStat(b,pd,p);out.set(p,{state:st.state,poe:st.poe?.status==='delivering',cable:st.cable?defaultCable(st.cable):undefined,optic:portMedium(d,p)==='fiber'&&d.kind!=='patch'?(!st.cable&&!d.optics?.[p]&&cageClass(d,p)?'empty':portOptic(d,p)):'none'});}
  return out;
 }
 /** Views for callers that only hold a ChassisLive snapshot (no board): no PoE, cable type inferred from the optic. */
@@ -657,7 +658,7 @@ const V=(x:number,y:number,z:number)=>new T.Vector3(x,y,z);
 
 class Kit{
  mats=new Map<string,T.MeshStandardMaterial>();geos=new Map<string,T.BufferGeometry>();
- mat(c:number,metal=.3,rough=.55,em=0,ei=0){const k=`${c}/${metal}/${rough}/${em}/${ei}`;let m=this.mats.get(k);if(!m){m=new T.MeshStandardMaterial({color:c,metalness:metal,roughness:rough,emissive:em,emissiveIntensity:ei});this.mats.set(k,m);}return m;}
+ mat(c:number,metal=.3,rough=.55,em=0,ei=0){rough=Math.max(.45,rough);metal=Math.min(.55,metal);const k=`${c}/${metal}/${rough}/${em}/${ei}`;let m=this.mats.get(k);if(!m){m=new T.MeshStandardMaterial({color:c,metalness:metal,roughness:rough,emissive:em,emissiveIntensity:ei});this.mats.set(k,m);}return m;}
  geo(k:string,make:()=>T.BufferGeometry){let g=this.geos.get(k);if(!g){g=make();this.geos.set(k,g);}return g;}
  box(parent:T.Object3D,w:number,h:number,d:number,x:number,y:number,z:number,c:number,name='',metal=.3,rough=.55,em=0,ei=0){
   const r=(n:number)=>Math.round(n*1e6)/1e6,k=`b${r(w)}/${r(h)}/${r(d)}`;

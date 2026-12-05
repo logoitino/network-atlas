@@ -59,7 +59,7 @@ export function PlannerPanel({board,rt,onBuild,onAdd,onClose,onApply,onFocus,onR
    {step==='plan'&&plan&&(err?<p className="lg-detail">Could not design that: {err}</p>:<div className="pl-plan">
     <p className="pl-crumb"><button onClick={()=>setStep('ask')}>‹ Requirements</button> {plan.title}</p>
     <p className="pl-summary"><b>{plan.topology}.</b> {plan.summary}</p>
-    <div className="pl-scale"><span>Up to <b>{plan.scale.maxUsers}</b> users</span><span>Uplinks <b>{plan.scale.uplinkGbps} Gb/s</b></span><span>Oversubscription <b>{plan.scale.oversubscription}</b></span></div>
+    <div className="pl-scale">{plan.scale.maxUsers>0&&<span>Up to <b>{plan.scale.maxUsers}</b> users</span>}<span>Uplinks <b>{plan.scale.uplinkGbps} Gb/s</b></span><span>Oversubscription <b>{plan.scale.oversubscription}</b></span></div>
     {plan.warnings.length>0&&<ul className="ex-warn">{plan.warnings.map((w,i)=><li key={i}>{w}</li>)}</ul>}
     <h5>Why this design</h5><ul className="ex-why">{plan.rationale.map((r,i)=><li key={i}>{r}</li>)}</ul>
     <h5>Bill of materials</h5><table className="cfg-table pl-bom"><thead><tr><th>Role</th><th>Model</th><th>Qty</th></tr></thead><tbody>{plan.bom.map((it,i)=><tr key={i} title={it.why}><td>{it.role}</td><td>{it.label}{it.ports?<small> · {it.ports}</small>:null}</td><td>{it.qty}</td></tr>)}</tbody></table>

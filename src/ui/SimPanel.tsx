@@ -41,7 +41,7 @@ export function SimPanel({events,names,cursor,setCursor,playing,setPlaying,onClo
   <header>
    <strong>Simulation</strong><span className="sim-count">{events.length?`${Math.max(0,cursor+1)} captured${cursor>=events.length-1?' · done':''}`:'no events'}</span>
    <div className="sim-ctrl" role="group" aria-label="Playback">
-    <button onClick={()=>{setPlaying(false);setCursor(-1);onReset();}} title="Reset simulation" aria-label="Reset simulation">⏮</button>
+    <button onClick={()=>{setPlaying(false);setCursor(-1);onReset();}} title="Reset simulation" aria-label="Reset simulation">↺</button>
     <button onClick={()=>{setPlaying(false);setCursor(Math.max(-1,cursor-1));}} title="Back" aria-label="Step back">◀</button>
     <button className="primary" onClick={()=>setPlaying(!playing)} aria-label={playing?'Pause':'Play'}>{playing?'❚❚':'▶'}</button>
     <button onClick={()=>{setPlaying(false);setCursor(Math.min(events.length-1,cursor+1));}} title="Capture / forward" aria-label="Step forward">▶|</button>

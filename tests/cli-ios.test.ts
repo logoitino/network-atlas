@@ -35,7 +35,8 @@ test('IOS modes, prompts, enable/disable and exit/end',()=>{
  const rr=run(lab(),'r1',['conf t','int g0/0/0.10'],initialCli);assert.equal(cliPrompt(rr.d,rr.s),'R1(config-subif)#');
 });
 
-test('IOS errors: caret, incomplete, ambiguous, unknown host; ? help; Tab',()=>{
+test('IOS errors: caret, incomplete, ambiguous, unknown host; ? help; Tab',async()=>{
+ const {setCliTips}=await import('../src/manage.ts');setCliTips(false);
  const b=lab();
  const bad=runLiveCli(b,'sw',initialCli,'show ip intx brief');
  assert.equal(bad.output,`${' '.repeat('SW1# show ip '.length)}^\n% Invalid input detected at '^' marker.`);
@@ -45,6 +46,7 @@ test('IOS errors: caret, incomplete, ambiguous, unknown host; ? help; Tab',()=>{
  const h=runLiveCli(b,'sw',initialCli,'show ip ?').output;assert.match(h,/interface\s+Select an interface|interface/);assert.match(h,/route\s+IP routing table/);
  assert.match(runLiveCli(b,'sw',initialCli,'sh?').output,/show/);
  assert.match(runLiveCli(b,'sw',{mode:'if',port:'Cu1'},'shutdown ?').output,/<cr>/);
+ setCliTips(true);
  assert.equal(autocompleteCli(b.devices[0],initialCli,'sh ip int br'),'show ip interface brief');
  assert.equal(autocompleteCli(b.devices[0],{mode:'config',port:''},'int g1/0/'),'interface GigabitEthernet1/0/1');
 });
@@ -236,4 +238,32 @@ test('round 3: etherchannel with real runtime, sticky MAC config line, DHCP-host
  let b=lab();const hrt=stubRt();b=runHostCommand(b,hrt,'srv','dhclient eno1').board;
  const g=runHostCommand(b,hrt,'srv','ip route add default via 10.0.10.1');assert.equal(g.output,'');assert.equal(g.board.devices.find(x=>x.id==='srv')!.net!.host!.gateway,'10.0.10.1');
  assert.match(runHostCommand(b,hrt,'srv','ifconfig').output,/eno1: flags=[\s\S]*inet 10\.0\.10\.50  netmask 255\.255\.255\.0/);
+});
+
+test('v23 coaching: % Tip lines, tips toggle, explainCommand, nextCommands',async()=>{
+ const {setCliTips,explainCommand,nextCommands}=await import('../src/manage.ts');setCliTips(true);
+ const b=lab();
+ const t=(id:string,s:CliSession,c:string)=>runLiveCli(b,id,s,c).output;
+ const typo=t('sw',initialCli,'show ip intx brief');assert.match(typo,/% Invalid input detected at '\^' marker\.\n% Tip: did you mean `show ip interface brief`\?$/);
+ assert.match(t('sw',initialCli,'shwo version'),/did you mean `show version`/);
+ assert.match(t('sw',initialCli,'switchport mode access'),/% Tip: `switchport` is an interface command — enter `interface Gi1\/0\/1` first\./);
+ assert.match(t('sw',{mode:'user',port:''},'configure terminal'),/type `enable` first/);
+ assert.match(t('sw',{mode:'config',port:''},'show vlan brief'),/prefix it with `do`/);
+ assert.match(t('r1',{mode:'if',port:'Cu1'},'ip address'),/needs an address and a mask, e\.g\. `ip address 10\.0\.10\.1 255\.255\.255\.0`/);
+ assert.match(t('sw',initialCli,'c'),/`c` matches `configure`, `copy`, `clear`/);
+ const qb={...blank(),devices:[{...make('switch',0),id:'q',name:'leaf',reference:'qfx5120-48y' as const},{...make('switch',1),id:'nx',name:'N9K',reference:'nexus-93180yc-fx3' as const},{...make('switch',2),id:'mp',name:'rsw1',modelKey:'minipack2' as never}]};
+ assert.match(runLiveCli(qb,'q',initialCli,'show ip interface brief').output,/on Junos use `show interfaces terse`/);
+ assert.match(runLiveCli(qb,'nx',{mode:'config',port:''},'router ospf 1').output,/needs `feature ospf`/);
+ assert.match(runLiveCli(qb,'mp',initialCli,'show ip route').output,/use `fboss2 show route`/);
+ assert.equal(runLiveCli(b,'sw',initialCli,'show version').output.includes('% Tip'),false);
+ assert.match(runLiveCli(b,'sw',initialCli,'no tips').output,/disabled/);assert.doesNotMatch(t('sw',initialCli,'shwo version'),/Tip/);
+ runLiveCli(b,'sw',initialCli,'tips');
+ const sw=b.devices[0];
+ assert.match(explainCommand(sw,'sw acc vl 20'),/VLAN 20/);assert.match(explainCommand(sw,'ip route 0.0.0.0 0.0.0.0 10.0.0.1'),/default route/);
+ assert.match(explainCommand(sw,'sh ip int br'),/fastest health check/);assert.match(explainCommand(qb.devices[0],'commit'),/activates the candidate/);
+ assert.match(explainCommand(qb.devices[2],'fboss2 show port'),/front-panel port/);assert.match(explainCommand(b.devices[2],'ipconfig /renew'),/DHCP/);
+ const nv=nextCommands(b,'sw',{mode:'vlan',port:'',vlan:20,history:['vlan 20']});assert.ok(nv.length>=3&&nv.length<=5);assert.match(nv[0].cmd,/^name /);assert.ok(nv.some(x=>/^interface range/.test(x.cmd)));
+ const ns=nextCommands({...b,devices:b.devices.map(d=>d.id==='sw'?{...d,net:{svis:{'10':{ip:'10.0.10.1',mask:'255.255.255.0'}}}}:d)},'sw',{mode:'config',port:''});assert.ok(ns.some(x=>x.cmd==='ip routing'));
+ const ni=nextCommands(b,'sw',{mode:'if',port:'Cu1'});assert.ok(ni.some(x=>x.cmd==='switchport mode access'));assert.ok(ni.some(x=>/show interfaces status/.test(x.cmd)));
+ assert.ok(nextCommands(b,'sw',{mode:'user',port:''}).some(x=>x.cmd==='enable'));
 });
