@@ -13,8 +13,8 @@ type Category='all'|'ports'|'modules'|'internals'|'power';
 
 export function ChassisViewer({board,device,onPatch,initialDisassemble=0}:{board:Board;device:Device;onPatch:(delta:Partial<Device>,message:string)=>void;initialDisassemble?:number}){
  const host=useRef<HTMLDivElement>(null),canvasLabels=useRef<Record<string,HTMLButtonElement|null>>({});
- const renderRef=useRef<{scene:T.Scene;camera:T.PerspectiveCamera;group:T.Group;renderer:T.WebGLRenderer;controls:OrbitControls}|null>(null),spinRef=useRef(false),labelsRef=useRef(true),physicalRef=useRef(physicalPortPositions(device));
- const [webglFailed,setWebglFailed]=useState(false),[view,setView]=useState<View>('orbit'),[spin,setSpin]=useState(false),[labels,setLabels]=useState(true),[explode,setExplode]=useState(initialDisassemble),[category,setCategory]=useState<Category>('ports'),[selected,setSelected]=useState('');
+ const renderRef=useRef<{scene:T.Scene;camera:T.PerspectiveCamera;group:T.Group;renderer:T.WebGLRenderer;controls:OrbitControls}|null>(null),spinRef=useRef(false),labelsRef=useRef(false),physicalRef=useRef(physicalPortPositions(device));
+ const [webglFailed,setWebglFailed]=useState(false),[view,setView]=useState<View>('orbit'),[spin,setSpin]=useState(false),[labels,setLabels]=useState(false),[explode,setExplode]=useState(initialDisassemble),[category,setCategory]=useState<Category>('ports'),[selected,setSelected]=useState('');
  spinRef.current=spin;labelsRef.current=labels;
  const reduced=useRef(false);
  const physical=useMemo(()=>physicalPortPositions(device),[device.kind,device.reference,device.modelKey]);
