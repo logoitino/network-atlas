@@ -2,6 +2,7 @@ import {at,blank,make,carrier,cableLabel,cableTypesForPair,CABLE_TYPES,endpointC
 import {deviceOnline,linkDetail,portOptic,transceivers,type OpticKind} from './hardware';
 import {applianceModels,deviceModelLabel,isApplianceModel,isReference,realPortName,references,type ApplianceModel,type Reference} from './references';
 import {Faceplate,panelSpec} from './Faceplate';
+import {PortDeepDive,DeviceHealth} from './PortDetail';
 import {portProfile} from './switching';
 import {SwitchProfileEditor} from './PortSettings';
 import {portSupportsSfp28Dac} from './physicalPorts';
@@ -33,7 +34,7 @@ export const paletteItems:{kind:Kind;label:string;hint:string}[]=libraryGroups.f
 export function PanelPreview({kind,model}:{kind:Kind;model:string}){
  const d:Device={...make(kind,0),...(model.startsWith('reference:')?{reference:model.slice(10) as Reference,modelKey:undefined}:{modelKey:model as ApplianceModel})};
  const s=panelSpec(d),pad=8;
- return <svg className="panel-preview" viewBox={`${-s.w/2-pad} ${-s.h/2-pad} ${s.w+pad*2+(s.shape==='laptop'?20:0)} ${s.h+pad*2}`} aria-hidden="true" preserveAspectRatio="xMidYMid meet"><Faceplate board={previewBoard} device={d}/></svg>;
+ return <svg className="panel-preview" viewBox={`${-s.w/2-pad} ${-s.h/2-pad} ${s.w+pad*2+(s.shape==='laptop'?20:0)} ${s.h+pad*2}`} aria-hidden="true" preserveAspectRatio="xMidYMid meet"><Faceplate board={previewBoard} device={d} lod={0}/></svg>;
 }
 const previewBoard=blank();
 
@@ -63,6 +64,7 @@ export function DeviceCard({board,device,onPatch,onPort,onClose,onChassis,onCLI,
   <label>Name<input key={`${d.id}:${d.name}`} defaultValue={d.name} maxLength={40} onBlur={e=>{const name=e.target.value.trim();if(name&&name!==d.name)onPatch({name},'Device renamed.');else e.target.value=d.name;}} onKeyDown={e=>{if(e.key==='Enter')(e.target as HTMLInputElement).blur();}}/></label>
   <label>Model<select aria-label="Card hardware model" value={d.reference||d.modelKey||applianceModels[d.kind][0].key} onChange={e=>{const v=e.target.value;if(isReference(v))onPatch({reference:v,modelKey:undefined},`${d.name}: ${references[v].brand} ${references[v].model}. Check its links.`);else if(isApplianceModel(d.kind,v))onPatch({reference:undefined,modelKey:v},`${d.name}: model changed. Check its links.`);}}>{applianceModels[d.kind].map(m=><option key={m.key} value={m.key}>{m.brand} · {m.model}</option>)}{d.kind==='switch'&&Object.entries(references).map(([id,r])=><option key={id} value={id}>{r.brand} · {r.model}</option>)}</select></label>
   {panelSpec(d).note&&<p className="map-card-note">{panelSpec(d).note}</p>}
+  <DeviceHealth board={board} device={d} onPort={onPort}/>
   <p className="map-card-sub">Ports · click one to configure it, or drag from its dot on the map to cable it.</p>
   <div className="map-card-ports">{ports(d).map(p=>{
    const c=cableAt(board,{device:d.id,port:p}),far=c&&opposite(c,{device:d.id,port:p}),peer=far&&at(board,far.device);
@@ -102,6 +104,7 @@ export function PortCard({board,device,port,onPatch,onBoard,onBack,onClose,note}
     {!carrier(board,c)&&<p>{linkDetail(board,c).reason}</p>}
    </>}
   </div>
+  <PortDeepDive key={`${d.id}:${p}`} board={board} device={d} port={p}/>
   {rec&&current&&(profileMatches(current,rec.profile)?<p className="map-card-ok">✓ {rec.profile.mode==='access'?`Access VLAN ${rec.profile.vlan}`:`Trunk · ${rec.profile.allowed.join(', ')}`} — matches what this link needs.</p>:<div className="map-card-rec"><p>{rec.why}</p><button className="primary" onClick={()=>apply(rec.profile)}>{rec.profile.mode==='access'?`Apply access VLAN ${rec.profile.vlan}`:`Set trunk · allow ${rec.profile.allowed.join(', ')}`}</button></div>)}
   {current&&<details className="map-card-more" open={!rec}><summary>Port mode · {current.mode==='access'?`access ${current.vlan}`:`trunk ${current.allowed.join(',')}`}</summary><SwitchProfileEditor key={`${d.id}:${p}:${JSON.stringify(current)}`} profile={current} apply={apply} note={note}/></details>}
   {!current&&d.kind!=='patch'&&<label>Device VLAN<input type="number" min="1" max="4094" key={`${d.id}:${d.vlan}`} defaultValue={d.vlan} onBlur={e=>{const v=Number(e.target.value);if(Number.isInteger(v)&&v>=1&&v<=4094){if(v!==d.vlan)onPatch({vlan:v},`${d.name}: VLAN ${v}.`);}else{e.target.value=String(d.vlan);note('Use a VLAN from 1 through 4094.');}}}/></label>}

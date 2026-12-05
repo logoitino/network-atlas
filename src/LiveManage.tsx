@@ -1,7 +1,8 @@
 import {useEffect,useRef,useState} from 'react';
 import {at,carrier,medium,ports,type Board,type Device} from './board';
 import {deviceOnline,hasDualPsu,portOptic,psuPair,transceivers,type OpticKind} from './hardware';
-import {autocompleteCli,cliPrompt,initialCli,runLiveCli,type CliSession} from './manage';
+import {autocompleteCli,cliName,cliPrompt,initialCli,runLiveCli,type CliSession} from './manage';
+import {poeBudget} from './portTelemetry';
 import {portProfile,type Hop} from './switching';
 import {deviceModelLabel,realPortName} from './references';
 
@@ -204,6 +205,10 @@ export function LiveManageDrawer({
 
   <div className="live-cli-chips scroll-menu" role="group" aria-label="Quick diagnostic commands">
    <button onClick={()=>exec('show interfaces status',initialCli)}>Interfaces</button>
+   {selectedPortValid&&<button onClick={()=>exec(`show interfaces ${cliName(device,selectedPortValid)}`,initialCli)}>{cliName(device,selectedPortValid)} detail</button>}
+   {selectedPortValid&&medium(selectedPortValid)==='fiber'&&<button onClick={()=>exec(`show interfaces ${cliName(device,selectedPortValid)} transceiver detail`,initialCli)}>{cliName(device,selectedPortValid)} DOM</button>}
+   {poeBudget(device)&&<button onClick={()=>exec('show power inline',initialCli)}>PoE</button>}
+   {device.kind==='switch'&&<button onClick={()=>exec('show mac address-table',initialCli)}>MAC table</button>}
    <button onClick={()=>exec('show interfaces transceiver',initialCli)}>Optics DOM</button>
    <button onClick={()=>exec('show lldp neighbors',initialCli)}>LLDP Neighbors</button>
    <button onClick={()=>exec('show vlan brief',initialCli)}>VLANs</button>

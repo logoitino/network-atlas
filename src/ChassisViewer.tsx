@@ -1,7 +1,7 @@
 import {useEffect,useMemo,useRef,useState} from 'react';
 import * as T from 'three';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
-import {applyDisassembly,disposeGroup,inspectMesh,liveFromBoard,chassis,meshUsesPanel,panelAssemblies,panelFanCount,panelInspectAnchors,type PanelAnchor} from './chassis';
+import {applyDisassembly,applyPortLive,disposeGroup,inspectMesh,meshUsesPanel,panelAssemblies,panelFanCount,panelInspectAnchors,type PanelAnchor} from './chassis';
 import {deviceModelLabel,internalAssemblies,realPortName,references,type Reference} from './references';
 import {physicalPortPositions} from './physicalPorts';
 import {equipmentCategories} from './tool-categories';
@@ -16,7 +16,7 @@ export function ChassisViewer({board,device,onPatch,initialDisassemble=0}:{board
  const renderRef=useRef<{scene:T.Scene;camera:T.PerspectiveCamera;group:T.Group;renderer:T.WebGLRenderer;controls:OrbitControls}|null>(null),spinRef=useRef(false),labelsRef=useRef(true),physicalRef=useRef(physicalPortPositions(device));
  const [webglFailed,setWebglFailed]=useState(false),[view,setView]=useState<View>('orbit'),[spin,setSpin]=useState(false),[labels,setLabels]=useState(true),[explode,setExplode]=useState(initialDisassemble),[category,setCategory]=useState<Category>('ports'),[selected,setSelected]=useState('');
  spinRef.current=spin;labelsRef.current=labels;
- const reduced=useRef(false),live=useMemo(()=>liveFromBoard(board,device),[board,device]);
+ const reduced=useRef(false);
  const physical=useMemo(()=>physicalPortPositions(device),[device.kind,device.reference,device.modelKey]);
  const parts=useMemo(()=>panelAssemblies(device)??internalAssemblies(device.kind),[device.kind,device.modelKey,device.reference]);
  // Panel-driven models: label/focus anchors come from the same jacks the 3D mesh draws (front or rear face).
@@ -54,10 +54,15 @@ export function ChassisViewer({board,device,onPatch,initialDisassemble=0}:{board
   const animate=()=>{controls.autoRotate=spinRef.current&&!reduced.current;controls.autoRotateSpeed=1.6;controls.update();renderer.render(scene,camera);if(labelsRef.current){for(const p of physicalRef.current){const el=canvasLabels.current[p.label];if(!el)continue;const pa=anchorsRef.current.get(p.label),anchor=(pa?new T.Vector3(pa.x,pa.y,pa.z):new T.Vector3(p.x,p.y,device.kind==='patch'?2.4:5.7)).project(camera);const visible=anchor.z>-1&&anchor.z<1&&anchor.x>-.98&&anchor.x<.98&&anchor.y>-.97&&anchor.y<.97;el.style.visibility=visible?'visible':'hidden';if(visible)el.style.transform=`translate(-50%,-50%) translate(${((anchor.x*.5+.5)*mount.clientWidth).toFixed(0)}px,${((1-anchor.y)*.5*mount.clientHeight).toFixed(0)}px)`;}}frame=requestAnimationFrame(animate);};frame=requestAnimationFrame(animate);
   return()=>{cancelAnimationFrame(frame);observer.disconnect();controls.dispose();disposeGroup(scene);renderer.dispose();renderer.domElement.remove();renderRef.current=null;};
  },[device.id,device.kind,device.modelKey,device.reference]);
+ // Rebuild the mesh only when its structure changes (model, FRUs, power); port LEDs and plugs update in place.
+ const structKey=`${device.id}|${device.kind}|${device.modelKey??''}|${device.reference??''}|${device.psus?.join()??''}|${device.pulledFan??''}|${device.power}`;
+ const meshRef=useRef<T.Group|null>(null),boardRef=useRef(board),deviceRef=useRef(device);boardRef.current=board;deviceRef.current=device;
  useEffect(()=>{
   const api=renderRef.current;if(!api)return;while(api.group.children.length){const child=api.group.children[0];api.group.remove(child);disposeGroup(child);}
-  const mesh=device.reference?chassis(device.reference,true,live):inspectMesh(device,board);mesh.name='inspectable-chassis';api.group.add(mesh);applyDisassembly(api.group,explode);
- },[board,device,live,explode]);
+  const mesh=inspectMesh(deviceRef.current,boardRef.current);mesh.name='inspectable-chassis';api.group.add(mesh);meshRef.current=mesh;applyDisassembly(api.group,explode);
+ },[structKey,webglFailed]);
+ useEffect(()=>{const mesh=meshRef.current;if(mesh&&mesh.parent)applyPortLive(mesh,board,device);},[board,device]);
+ useEffect(()=>{const api=renderRef.current;if(api)applyDisassembly(api.group,explode);},[explode]);
  useEffect(()=>{
   const api=renderRef.current;if(!api)return;
   const poses:Record<View,T.Vector3>={orbit:new T.Vector3(9,6,16),front:new T.Vector3(0,.05,18),left:new T.Vector3(-18,.1,0),right:new T.Vector3(18,.1,0),rear:new T.Vector3(0,.05,-18),top:new T.Vector3(0,18,.1),bottom:new T.Vector3(0,-18,.1),focus:new T.Vector3(0,.05,18)};

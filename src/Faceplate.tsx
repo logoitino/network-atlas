@@ -2,23 +2,84 @@ import type {Board,Device} from './board';
 import {carrier} from './board';
 import {deviceOnline} from './hardware';
 import {cableAt} from './builderGuide';
+import {medium} from './board';
+import {portOptic} from './hardware';
+import {portStat,type PortStat} from './portTelemetry';
 import {panelSpec,U_H,type Jack} from './panels';
 export {panelSpec,jackFor,faceplatePort,RACK_FACE_W,U_H,type PanelSpec,type Jack} from './panels';
 
-function JackShape({j,lit}:{j:Jack;lit?:'up'|'down'}){
- const led=lit?(lit==='up'?'#45d483':'#e5534b'):'#11161a';
- if(j.type==='rj45')return <g><rect x={j.x} y={j.y} width={j.w} height={j.h} rx="0.8" fill="#0b0d0f" stroke="#59616a" strokeWidth=".5"/><rect x={j.x+j.w*.25} y={j.y+j.h*.62} width={j.w*.5} height={j.h*.3} fill="#2a3036"/><rect x={j.x+.6} y={j.y-1.8} width="1.6" height="1.1" fill={led}/></g>;
- if(j.type==='sfp'||j.type==='qsfp')return <g><rect x={j.x} y={j.y} width={j.w} height={j.h} rx=".6" fill="#15191c" stroke="#a9b2b9" strokeWidth=".8"/><rect x={j.x+1.2} y={j.y+1.2} width={j.w-2.4} height={j.h-2.4} fill="#06080a"/><rect x={j.x+j.w-2.4} y={j.y-1.8} width="1.6" height="1.1" fill={led}/></g>;
- if(j.type==='lc')return <g><rect x={j.x} y={j.y} width={j.w} height={j.h} rx="1" fill="#2bb5c7" stroke="#0f5f6a" strokeWidth=".5"/><circle cx={j.x+j.w*.3} cy={j.y+j.h/2} r="1.4" fill="#063a42"/><circle cx={j.x+j.w*.7} cy={j.y+j.h/2} r="1.4" fill="#063a42"/></g>;
- if(j.type==='usb')return <rect x={j.x} y={j.y} width={j.w} height={j.h} rx=".8" fill="#0d1013" stroke="#7d868d" strokeWidth=".5"/>;
- return <rect x={j.x} y={j.y} width={j.w} height={j.h} rx="1" fill="#1b2024" stroke="#6b737a" strokeWidth=".5"/>;
+type Plug={kind:'cable'|'optic'|'dac';color:string;bail?:string;lc?:boolean};
+const CABLE_COL:Record<string,string>={'cat6-ethernet':'#2f6fd6','cat6a-ethernet':'#5b4fd0','om4-lc-lc':'#12a5b8','os2-lc-lc':'#d9a400','sfp28-dac':'#3d434a',copper:'#2f6fd6',fiber:'#12a5b8'};
+const BAIL:Record<string,string>={SR:'#d8c9a3',LR:'#3b6fd6'};
+const portNo=(label:string)=>label.match(/(\d+)(?!.*\d)/)?.[1]??'';
+
+/** One jack, drawn like the real part: shield/cage, contacts or LC bores, latch, LEDs, and what's plugged in. */
+function JackShape({j,stat,plug,lod,legendInk}:{j:Jack;stat?:PortStat;plug?:Plug;lod:number;legendInk:string}){
+ const st=stat?.state,top=j.y<0;
+ const link=st==='up'?'#3fdc85':st==='down'?'#f2a33a':'#141a1e';
+ const act=st==='up'?'#3fdc85':'#141a1e';
+ const poe=stat?.poe?.status==='delivering';
+ const ledY=top?j.y-2.2:j.y+j.h+0.8;
+ const num=lod>=1&&portNo(j.label);
+ const numEl=num?<text x={j.x+j.w/2} y={top?j.y-3:j.y+j.h+4.6} textAnchor="middle" className="fp-portno" style={{fill:legendInk}}>{num}</text>:null;
+ if(j.type==='rj45'){
+  const latchY=top?j.y+.6:j.y+j.h-2.2;
+  return <g className={`jack jack-rj45${st==='up'?' is-up':''}`}>
+   <rect x={j.x-.5} y={j.y-.5} width={j.w+1} height={j.h+1} rx=".9" fill="#a4abb1" opacity=".55"/>
+   <rect x={j.x} y={j.y} width={j.w} height={j.h} rx=".7" fill="#07090b" stroke="#5f6870" strokeWidth=".35"/>
+   <rect x={j.x+j.w*.3} y={latchY} width={j.w*.4} height="1.6" fill="#1f262c"/>
+   {lod>=2&&!plug&&Array.from({length:8},(_,k)=><rect key={k} x={j.x+.9+k*(j.w-1.8)/8} y={top?j.y+j.h-2:j.y+.6} width={(j.w-1.8)/8*.55} height="1.4" fill="#c9a34a"/>)}
+   {plug&&<g><rect x={j.x+.5} y={j.y+.5} width={j.w-1} height={j.h-1} rx=".5" fill="#e8eef2" opacity=".92"/><rect x={j.x+.9} y={top?j.y+j.h-2.4:j.y+.9} width={j.w-1.8} height="1.5" fill="#c9a34a"/><rect x={j.x+j.w*.3} y={latchY} width={j.w*.4} height="1.8" fill="#cfd8de"/><rect x={j.x-.4} y={top?j.y-1:j.y+j.h-.6} width={j.w+.8} height="1.6" rx=".6" fill={plug.color}/></g>}
+   <rect x={j.x+.4} y={ledY} width="1.7" height="1.1" rx=".3" fill={link}/>
+   <rect x={j.x+j.w-2.1} y={ledY} width="1.7" height="1.1" rx=".3" fill={poe?'#f2c14a':act} className={st==='up'&&!poe?'led-blink':''}/>
+   {numEl}
+  </g>;
+ }
+ if(j.type==='sfp'||j.type==='qsfp'){
+  const q=j.type==='qsfp';
+  return <g className="jack jack-cage">
+   <rect x={j.x} y={j.y} width={j.w} height={j.h} rx=".5" fill="#c3cad0" stroke="#7d868d" strokeWidth=".4"/>
+   {lod>=2&&Array.from({length:q?6:4},(_,k)=><rect key={k} x={j.x+1+k*(j.w-2)/(q?6:4)} y={j.y-.5} width=".6" height=".9" fill="#9aa3aa"/>)}
+   <rect x={j.x+1} y={j.y+1} width={j.w-2} height={j.h-2} fill="#05070a"/>
+   {plug?.kind==='dac'&&<g><rect x={j.x+.8} y={j.y+.8} width={j.w-1.6} height={j.h-1.6} fill="#d5dbe0" stroke="#89939a" strokeWidth=".3"/><rect x={j.x+j.w*.2} y={j.y+j.h*.25} width={j.w*.6} height={j.h*.5} rx=".8" fill="#2a2f34"/><rect x={j.x+j.w*.35} y={top?j.y-1.6:j.y+j.h+.2} width={j.w*.3} height="1.4" fill="#e04b4b"/></g>}
+   {(plug?.kind==='optic'||plug?.kind==='cable')&&plug.bail&&<g>
+    <rect x={j.x+.9} y={j.y+.9} width={j.w-1.8} height={j.h-1.8} fill="#3a4147"/>
+    <rect x={j.x+j.w*.18} y={j.y+j.h*.28} width={j.w*.27} height={j.h*.44} rx=".4" fill={plug.kind==='cable'?plug.color:'#0b0e10'}/>
+    <rect x={j.x+j.w*.55} y={j.y+j.h*.28} width={j.w*.27} height={j.h*.44} rx=".4" fill={plug.kind==='cable'?plug.color:'#0b0e10'}/>
+    {lod>=1&&plug.kind==='optic'&&<><circle cx={j.x+j.w*.315} cy={j.y+j.h/2} r=".55" fill="#d9dee2"/><circle cx={j.x+j.w*.685} cy={j.y+j.h/2} r=".55" fill="#d9dee2"/></>}
+    <path d={top?`M${j.x+.6} ${j.y+.8} h${j.w-1.2}`:`M${j.x+.6} ${j.y+j.h-.8} h${j.w-1.2}`} stroke={plug.bail} strokeWidth="1.2"/>
+   </g>}
+   <rect x={j.x+j.w/2-.9} y={ledY} width="1.8" height="1.1" rx=".3" fill={link} className={st==='up'?'led-blink':''}/>
+   {numEl}
+  </g>;
+ }
+ if(j.type==='lc'){
+  const col=plug?.color;
+  return <g className="jack jack-lc">
+   <rect x={j.x} y={j.y} width={j.w} height={j.h} rx="1" fill="#2bb5c7" stroke="#0f5f6a" strokeWidth=".5"/>
+   {col?<><rect x={j.x+j.w*.12} y={j.y+j.h*.18} width={j.w*.34} height={j.h*.64} rx=".5" fill={col} stroke="#0c2a30" strokeWidth=".3"/><rect x={j.x+j.w*.54} y={j.y+j.h*.18} width={j.w*.34} height={j.h*.64} rx=".5" fill={col} stroke="#0c2a30" strokeWidth=".3"/></>
+   :<><circle cx={j.x+j.w*.3} cy={j.y+j.h/2} r="1.4" fill="#063a42"/><circle cx={j.x+j.w*.7} cy={j.y+j.h/2} r="1.4" fill="#063a42"/>{lod>=2&&<><circle cx={j.x+j.w*.3} cy={j.y+j.h/2} r=".5" fill="#e8f3f4"/><circle cx={j.x+j.w*.7} cy={j.y+j.h/2} r=".5" fill="#e8f3f4"/></>}</>}
+   {num&&<text x={j.x+j.w/2} y={j.y+j.h+4.4} textAnchor="middle" className="fp-portno" style={{fill:legendInk}}>{num}</text>}
+  </g>;
+ }
+ if(j.type==='usb')return <g><rect x={j.x} y={j.y} width={j.w} height={j.h} rx=".8" fill="#0d1013" stroke="#7d868d" strokeWidth=".5"/>{lod>=1&&<rect x={j.x+1} y={j.y+1.4} width={j.w-2} height={j.h*.35} fill="#2f6fd6"/>}</g>;
+ return <g><rect x={j.x} y={j.y} width={j.w} height={j.h} rx="1" fill="#1b2024" stroke="#6b737a" strokeWidth=".5"/>{lod>=2&&Array.from({length:3},(_,k)=><circle key={k} cx={j.x+2.5+k*(j.w-5)/2} cy={j.y+j.h/2} r=".45" fill="#8a9298"/>)}</g>;
+}
+
+function plugFor(board:Board,device:Device,slot?:string):Plug|undefined{
+ if(!slot)return;
+ const c=cableAt(board,{device:device.id,port:slot}),opt=medium(slot)==='fiber'&&device.kind!=='patch'?portOptic(device,slot):undefined;
+ if(c){const col=CABLE_COL[c.type??c.media];if(c.type==='sfp28-dac'||opt==='DAC')return {kind:'dac',color:col};if(opt==='SR'||opt==='LR')return {kind:'cable',color:col,bail:BAIL[opt]};return {kind:'cable',color:col};}
+ if(opt==='SR'||opt==='LR')return {kind:'optic',color:'#0b0e10',bail:BAIL[opt]};
+ if(opt==='DAC')return {kind:'dac',color:'#3d434a'};
 }
 
 /** Decorative chassis. Interactive port targets are layered on top by the caller. */
-export function Faceplate({board,device,selected}:{board:Board;device:Device;selected?:boolean}){
+export function Faceplate({board,device,selected,lod=1}:{board:Board;device:Device;selected?:boolean;lod?:number}){
  const s=panelSpec(device),x0=-s.w/2,y0=-s.h/2,on=deviceOnline(device);
- const lit=(slot?:string)=>{if(!slot)return undefined;const c=cableAt(board,{device:device.id,port:slot});return c?(carrier(board,c)?'up':'down'):undefined;};
- const jacks=s.jacks.map(j=><JackShape key={j.label} j={j} lit={lit(j.slot)}/>);
+ const legendInk=s.ink===('#1f2a2f')?'#3a464c':'#aab4ba';
+ const jacks=s.jacks.map(j=><JackShape key={j.label} j={j} lod={lod} legendInk={legendInk} stat={j.slot?portStat(board,device,j.slot):undefined} plug={plugFor(board,device,j.slot)}/>);
+ let li=0;
  const sel=(pad=6)=>selected&&<rect x={x0-pad} y={y0-pad} width={s.w+pad*2} height={s.h+pad*2} rx="8" className="fp-selected"/>;
  if(s.shape==='laptop')return <g className="faceplate">
   <path d={`M${x0+12} ${y0+2} h${s.w-24} a4 4 0 0 1 4 4 v72 h-${s.w-16} v-72 a4 4 0 0 1 4-4z`} fill="#b9c0c5" stroke="#7f888f" strokeWidth="1"/>
@@ -64,13 +125,15 @@ export function Faceplate({board,device,selected}:{board:Board;device:Device;sel
   <rect x={x0} y={y0} width={s.w} height={s.h} rx="1.5" fill={s.body} stroke={s.bezel} strokeWidth="1"/>
   <rect x={x0+1.5} y={y0+1.5} width={s.w-3} height="2" fill="#ffffff" opacity=".07"/>
   {s.extras.map((e,i)=>e.kind==='vent'?<g key={i}>{Array.from({length:Math.max(2,Math.floor(e.w/10))},(_,k)=><rect key={k} x={e.x+k*10} y={e.y} width="6" height={e.h} rx="2" fill="#000" opacity=".35"/>)}</g>
-   :e.kind==='led'?<circle key={i} cx={e.x+e.w/2} cy={e.y+e.h/2} r={e.w/2} fill={on?e.fill:'#2a2f33'}/>
+   :e.kind==='led'?(()=>{const lab=s.legend?.[li++];return <g key={i}><circle cx={e.x+e.w/2} cy={e.y+e.h/2} r={e.w/2} fill={on?(lab==='PoE'?'#f2c14a':e.fill):'#2a2f33'} className={on&&lab==='STAT'?'led-blink':''}/>{lab&&lod>=1&&<text x={e.x+e.w+1.6} y={e.y+e.h/2+1.2} className="fp-legend" style={{fill:legendInk}}>{lab}</text>}</g>;})()
    :e.kind==='screen'?null
    :e.kind==='text'?<text key={i} x={e.x} y={e.y+e.h/2+2} className="fp-brand" style={{fill:s.ink,opacity:.75}}>{e.text}</text>
    :<g key={i}><rect x={e.x} y={e.y} width={e.w} height={e.h} rx="1.2" fill={e.fill} stroke={e.kind==='psu'?'#5d666c':'#555c63'} strokeWidth=".6"/>
      {e.kind==='psu'&&<><rect x={e.x+4} y={e.y+e.h/2-Math.min(9,e.h/3)} width="5" height={Math.min(18,e.h*.6)} rx="2" fill="#5d666c"/>{Array.from({length:e.h>50?6:2},(_,k)=><circle key={k} cx={e.x+20+(k%2)*10} cy={e.y+(e.h>50?14+Math.floor(k/2)*16:e.h/2)} r="4" fill="#5b646a"/>)}<circle cx={e.x+e.w-6} cy={e.y+6} r="1.6" fill={on?'#3fd27c':'#3a3f43'}/></>}
      {e.text&&<text x={e.x+e.w/2} y={e.y+(e.kind==='psu'?e.h-4:e.h/2+2)} textAnchor="middle" className="fp-module">{e.text}</text>}</g>)}
   <text x={x0+(device.kind==='server'?50:8)} y={y0+s.h-4} className="fp-brand" style={{fill:s.ink}}>{s.brand} {s.model}</text>
+  {lod>=2&&<text x={x0+s.w-3} y={y0+s.h-2.4} textAnchor="end" className="fp-serial" style={{fill:legendInk}}>S/N LAB-{(device.id.replace(/[^a-z0-9]/gi,'').slice(-6)||'000000').toUpperCase()}</text>}
+  {lod>=1&&s.poe&&<text x={x0+s.w-3} y={y0+5.4} textAnchor="end" className="fp-legend" style={{fill:legendInk}}>PoE+ · 802.3at</text>}
   {jacks}
   {selected&&<rect x={x0-9} y={y0-4} width={s.w+18} height={s.h+8} rx="4" className="fp-selected"/>}
  </g>;

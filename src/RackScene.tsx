@@ -1,4 +1,4 @@
-import {disposeGroup} from './chassis';
+import {applyPortLive,disposeGroup} from './chassis';
 import {useEffect,useRef,useState} from 'react';
 import * as T from 'three';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
@@ -109,6 +109,15 @@ function verifiedCurves(highlight:readonly string[],curves:CableCurves){
 }
 
 /** The builder sends immutable x/y edits on every drag step; don't rebuild the hardware for them. */
+/** Same devices and models; only cables or port settings (shutdown, optics, VLAN profiles) differ, so meshes can update in place. */
+const PORT_FIELDS=new Set<keyof Device>(['x','y','disabled','optics','portProfiles','vlan']);
+function samePhysicalLayout(previous:Board,next:Board){
+ return previous.devices.length===next.devices.length&&next.devices.every((d,i)=>{
+  const peer=previous.devices[i];if(d===peer)return true;if(d.id!==peer.id)return false;
+  const keys=new Set([...Object.keys(d),...Object.keys(peer)] as (keyof Device)[]);
+  return [...keys].every(k=>PORT_FIELDS.has(k)||d[k]===peer[k]);
+ });
+}
 function sameNetworkHardware(previous:Board,next:Board){
  return previous.devices.length===next.devices.length&&previous.cables===next.cables&&next.devices.every((d,i)=>{
   const peer=previous.devices[i];
@@ -188,6 +197,7 @@ export function RackScene({
  cbRef.current={onSelect,onHover,onDismissHover,onInspect360,onPort,selected,spin,panMode};
  const selPortRef=useRef<PortRef|null>(selectedPort);selPortRef.current=selectedPort;
  const overlayRef=useRef<ReturnType<typeof portOverlay>|null>(null);
+ const rackView=useRef<{pos:T.Vector3;target:T.Vector3}|null>(null);
 
  useEffect(()=>{
   const host=ref.current;if(!host)return;
@@ -199,13 +209,15 @@ export function RackScene({
   const cam=new T.PerspectiveCamera(42,1,.1,200),defaultTarget=new T.Vector3(0,1.25,0);
   const zDist=Math.max(5.8,(board.racks.length+(offRack.length?1.2:0))*1.48);
   cam.position.set(5.2,3.8,zDist);
+  // Board edits rebuild this scene; keep the user's orbit instead of snapping back to the default view.
+  const savedView=rackView.current;if(savedView)cam.position.copy(savedView.pos);
   renderer.setPixelRatio(Math.min(window.devicePixelRatio,1.6));
   renderer.outputColorSpace=T.SRGBColorSpace;
   host.appendChild(renderer.domElement);
   renderer.domElement.setAttribute('aria-label','Orbitable rack preview');
 
   const controls=new OrbitControls(cam,renderer.domElement);
-  controls.target.copy(defaultTarget);
+  controls.target.copy(savedView?.target??defaultTarget);
   controls.maxDistance=160;controls.minDistance=.75;
   controls.minPolarAngle=0;controls.maxPolarAngle=Math.PI;
   controls.enablePan=true;controls.screenSpacePanning=true;controls.panSpeed=1.25;
@@ -388,6 +400,7 @@ export function RackScene({
   };
   raf=requestAnimationFrame(draw);
   return()=>{
+   rackView.current={pos:cam.position.clone(),target:controls.target.clone()};
    overlayRef.current=null;unprobe();holeGeo.dispose();holeMat.dispose();
    detachKeys();cancelAnimationFrame(raf);ro.disconnect();controls.dispose();disposeGroup(scene);renderer.dispose();renderer.domElement.remove();
   };
@@ -500,7 +513,10 @@ export function NetworkScene({
   const overlay=portOverlay(appliances,reduced.matches);overlayRef.current=overlay;
   // Keep the canvas, pointer capture, camera and controls alive across selection and drag updates.
   syncContent.current=(next,lit,pick)=>{
-   if(!renderedBoard||!sameNetworkHardware(renderedBoard,next)){
+   if(renderedBoard&&!sameNetworkHardware(renderedBoard,next)&&samePhysicalLayout(renderedBoard,next)){
+    // Cable plugged/unplugged, port shut, optic swapped: refresh LEDs and plugs on the existing meshes.
+    for(const d of next.devices){const a=appliances.get(d.id);if(a)applyPortLive(a.mesh,next,d);}
+   }else if(!renderedBoard||!sameNetworkHardware(renderedBoard,next)){
     disposeGroup(equipment);equipment.clear();nodes.length=0;poses.length=0;appliances.clear();centers.clear();overlay.forget();
     for(const root of next.devices.filter(d=>!d.stackOn)){
      let yCursor=0;

@@ -1,6 +1,6 @@
 import * as T from 'three';
 import {ports,type Board,type Cable,type Device} from './board.ts';
-import {applianceMesh,meshUsesPanel} from './chassis.ts';
+import {applianceMesh,applyPortLive,meshUsesPanel,portRig} from './chassis.ts';
 
 export type PortSocket={mesh:T.Mesh;side:'front'|'rear'};
 export type SceneAppliance={mesh:T.Group;sockets:ReadonlyMap<string,PortSocket>};
@@ -27,6 +27,9 @@ export function sceneAppliance(d:Device,b:Board):SceneAppliance{
   const housing=new T.Mesh(new T.BoxGeometry(.095,.061,.080),new T.MeshStandardMaterial({color:0x3a3f44,metalness:.3,roughness:.5}));
   const jack=new T.Mesh(new T.BoxGeometry(.062,.037,.014),new T.MeshStandardMaterial({color:0x0b0d0f,roughness:.85}));
   jack.name='Cu1 socket';jack.position.z=-.041;adapter.add(housing,jack);
+  // Link/activity LEDs on the adapter jack and the plugged boot, refreshed from the board.
+  portRig(adapter,{c:new T.Vector3(0,0,-.041),u:new T.Vector3(-1,0,0),v:new T.Vector3(0,1,0),n:new T.Vector3(0,0,-1),w:.07,h:.05,lift:.008},{slot:'Cu1',kind:'rj45',detail:false});
+  applyPortLive(mesh,b,d);
   sockets.set('Cu1',{mesh:jack,side:'rear'});
  }else{
   // Legacy compact appliance sockets have no slot metadata. Select the bore boxes, not the LED or bezel,

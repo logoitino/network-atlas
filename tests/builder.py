@@ -421,6 +421,55 @@ def guide_and_tray(page):
  assert not errors,errors
 
 
+def deep_ports(page):
+ button,click,step,select,snap,port,summary,status,errors,_=run(page)
+ click('Start wiring practice')
+ for _ in range(3): click('Use this port pair');click('Create direct link')
+ click('Hide tools');click('Tidy layout');page.wait_for_timeout(600)
+ # port numbers are hidden at overview zoom and appear when zoomed to a device
+ expect(page.locator('[data-device="practice-access"] .fp-portno')).to_have_count(0)
+ page.locator('[data-device="practice-access"] [role=button]').first.click()
+ page.keyboard.press('f');page.wait_for_timeout(500)
+ assert page.locator('[data-device="practice-access"] .fp-portno').count()>=56
+ expect(page.locator('[data-device="practice-access"] .fp-legend').first).to_be_visible()
+ page.screenshot(path=str(ART/'atlas-v18-zoom.png'))
+ # hovering a port shows live telemetry
+ port('practice-access','Fo1').hover()
+ tip=page.get_by_role('tooltip');expect(tip).to_contain_text('TenGigabitEthernet1/1/1');expect(tip).to_contain_text('10 Gb/s');expect(tip).to_contain_text('Rx / Tx')
+ page.screenshot(path=str(ART/'atlas-v18-porttip.png'))
+ # clicking it opens the deep dive: link, optics with DOM meters, traffic, neighbors
+ port('practice-access','Fo1').click()
+ deep=page.get_by_role('region',name='Port details');expect(deep).to_contain_text('10 Gb/s · full-duplex')
+ deep.get_by_role('tab',name='Optics').click();expect(deep).to_contain_text('850 nm');expect(deep).to_contain_text('Within thresholds')
+ deep.get_by_role('tab',name='Neighbors').click();expect(deep).to_contain_text('Distribution switch');expect(deep.locator('.pd-table tbody tr').first).to_be_visible()
+ page.screenshot(path=str(ART/'atlas-v18-deep.png'))
+ deep.get_by_role('tab',name='Traffic').click();expect(deep).to_contain_text('Packets in')
+ # unplugging the far optic turns DOM into loss of signal
+ d=next(x for x in snap()['devices'] if x['id']=='practice-distribution')
+ page.evaluate("""()=>{const k='network-atlas-builder-v1',b=JSON.parse(localStorage.getItem(k));b.devices.find(d=>d.id==='practice-distribution').optics={Fo1:'LR'};localStorage.setItem(k,JSON.stringify(b));}""")
+ page.reload();click('Hide tools');port('practice-access','Fo1').click()
+ deep=page.get_by_role('region',name='Port details');deep.get_by_role('tab',name='Optics').click();expect(deep).to_contain_text('Loss of signal')
+ # CLI detail commands
+ page.get_by_role('tab',name='CLI').click();cli=page.get_by_role('dialog',name='Device CLI')
+ box=cli.locator('.live-cli-form input')
+ for c,want in [('show interfaces Gi1/0/1','GigabitEthernet1/0/1 is up'),('show interfaces Te1/1/1 transceiver detail','High Alarm'),('show mac address-table','Mac Address Table'),('show power inline','Available')]:
+  box.fill(c);box.press('Enter');expect(cli.locator('.live-cli-log')).to_contain_text(want)
+ page.keyboard.press('Escape')
+ # device health matrix in the device card
+ page.get_by_role('button',name='Select Access switch',exact=True).click(position={'x':40,'y':20})
+ h=page.get_by_role('region',name='Device health');expect(h).to_contain_text('up');expect(h.locator('.dh-jack')).to_have_count(56)
+ h.locator('.dh-jack.sim').first.click();expect(page.get_by_role('region',name='Port details')).to_be_visible()
+ page.keyboard.press('Escape')
+ # command palette jumps to any port
+ page.keyboard.press('Control+k');pal=page.get_by_role('dialog',name='Command palette');expect(pal).to_be_visible()
+ pal.get_by_label('Search commands').fill('server lom 1');page.keyboard.press('Enter')
+ expect(page.get_by_role('dialog',name='Port settings')).to_contain_text('eno2')
+ page.screenshot(path=str(ART/'atlas-v18-palette-result.png'))
+ page.keyboard.press('Control+k');pal.get_by_label('Search commands').fill('tidy');expect(pal.get_by_role('option').first).to_contain_text('Tidy layout');page.keyboard.press('Escape');expect(pal).to_have_count(0)
+ page.keyboard.press('?');expect(page.get_by_role('dialog',name='Keyboard shortcuts')).to_be_visible();page.keyboard.press('?')
+ assert not errors,errors
+
+
 def mobile(page):
  button,click,step,select,snap,port,summary,status,errors,_=run(page)
  click('Start wiring practice');click('Use this port pair');click('Create direct link')
@@ -442,6 +491,7 @@ with sync_playwright() as p:
  dac_link(b.new_page(viewport={'width':1440,'height':900},reduced_motion='reduce'))
  arrange_and_inspect(b.new_page(viewport={'width':1440,'height':900},reduced_motion='reduce'))
  guide_and_tray(b.new_page(viewport={'width':1440,'height':900},reduced_motion='reduce'))
+ deep_ports(b.new_page(viewport={'width':1440,'height':900},reduced_motion='reduce'))
  library(b.new_page(viewport={'width':1440,'height':900},reduced_motion='reduce'))
  mobile(b.new_page(viewport={'width':390,'height':844},is_mobile=True,has_touch=True,reduced_motion='reduce'))
  b.close()

@@ -1,0 +1,137 @@
+import {at,carrier,deviceUnits,medium,ports,type Board,type Cable,type Device,type Endpoint} from './board.ts';
+import {deviceOnline,linkDetail,portOptic,psuPair,hasDualPsu} from './hardware.ts';
+import {physicalPortForSlot} from './physicalPorts.ts';
+import {realPortName,deviceModelLabel} from './references.ts';
+import {portProfile} from './switching.ts';
+import {cableAt,opposite} from './builderGuide.ts';
+
+/* Simulated, deterministic per-port telemetry. Every value is derived from the board (cables, optics,
+   power, VLANs, device positions) plus a stable hash of ids, so the same lab always shows the same
+   numbers and every change on the board is reflected immediately. These are teaching values — not
+   captured from real hardware and not vendor-certified thresholds. */
+
+export type PortState='up'|'down'|'disabled'|'notconnect'|'off';
+export type Dom={tx:number;rx:number;temp:number;volt:number;bias:number;lowWarn:number;highWarn:number;lowAlarm:number;wavelength:number;status:'ok'|'low'|'los'|'high'};
+export type Poe={cls:number;watts:number;max:number;status:'delivering'|'off'|'disabled'|'none';device:string};
+export type PortStat={
+ device:string;port:string;name:string;state:PortState;reason:string;connector:string;
+ speed:number;speedLabel:string;duplex:'full'|'half'|'—';mtu:number;mode:string;
+ media:string;cable?:Cable;lengthM?:number;
+ poe?:Poe;dom?:Dom;
+ counters:{inPkts:number;outPkts:number;inBytes:number;outBytes:number;inErr:number;crc:number;drops:number;inRate:number;outRate:number;util:number};
+ neighbor?:{device:string;name:string;port:string;portName:string;model:string;via?:string};
+ macs:{mac:string;vlan:number;device:string;name:string}[];
+ mac:string;lastChange:string;flaps:number;
+};
+
+export function hash(s:string){let h=2166136261;for(let i=0;i<s.length;i++){h^=s.charCodeAt(i);h=Math.imul(h,16777619);}return h>>>0;}
+const frac=(s:string)=>hash(s)/4294967296;
+/** Locally administered (02:…) MACs: realistic format, never a real vendor OUI. */
+export function macFor(id:string,port=''){const h=hash(id+'|'+port),g=hash(port+'|'+id);const b=[0x02,(h>>>24)&255,(h>>>16)&255,(h>>>8)&255,h&255,g&255];return b.map(x=>x.toString(16).padStart(2,'0')).join(':');}
+export const fmtMac=(m:string,style:'cisco'|'colon'='colon')=>style==='colon'?m:m.replace(/:/g,'').replace(/(.{4})(?=.)/g,'$1.');
+
+const POE_SWITCHES:Record<string,number>={'c9300-48p':437,'c9200l-24p-4x':370,'ex4300-48p':900,'cx6300m-48p':740};
+const POE_DEMAND:Record<string,{cls:number;watts:number}>={'cw9166i':{cls:4,watts:25.5},'ap-635':{cls:4,watts:21.6},'cp-8841':{cls:2,watts:6.5}};
+export const poeBudget=(d:Device)=>d.kind==='switch'&&d.modelKey?POE_SWITCHES[d.modelKey]:undefined;
+
+/** Max line rate of a port in Mb/s from its physical connector. */
+export function portMaxRate(d:Device,p:string):number{
+ const ph=physicalPortForSlot(d,p),c=ph?.connector;
+ if(d.kind==='ap'&&d.modelKey==='cw9166i')return 5000;
+ if(d.kind==='ap')return 2500;
+ if(c==='QSFP')return 100000;
+ if(c==='SFP28')return 25000;
+ if(c==='SFP+')return 10000;
+ if(c==='SFP')return 1000;
+ if(c==='LC')return 100000;
+ return 1000;
+}
+export const rateLabel=(m:number)=>m>=1000?`${m/1000} Gb/s`:`${m} Mb/s`;
+
+/** Follow a passive LC run to the active far end (for LLDP/DOM). */
+function farActive(b:Board,e:Endpoint):{end:Endpoint;via?:string;hops:number}|undefined{
+ let cur=e,via:string|undefined,hops=0;
+ for(let i=0;i<6;i++){
+  const c=cableAt(b,cur);if(!c)return;
+  const far=opposite(c,cur),fd=at(b,far.device);if(!fd)return;hops++;
+  if(fd.kind!=='patch')return {end:far,via,hops};
+  via=fd.name;const other=ports(fd).find(p=>p!==far.port);if(!other)return;
+  cur={device:fd.id,port:other};
+ }
+}
+/** Map distance → a believable cable length in metres (patch cords 1–3 m, rack runs longer). */
+function cableLength(b:Board,c:Cable){
+ const a=at(b,c.a.device),z=at(b,c.b.device);if(!a||!z)return 2;
+ const sameRack=a.rack&&a.rack===z.rack;if(sameRack)return Math.max(0.5,Math.round(Math.abs(a.unit-z.unit)*0.0445*10+5)/10);
+ const d=Math.hypot(a.x-z.x,a.y-z.y);return Math.max(1,Math.round(d/40));
+}
+
+const ENDPOINTS=new Set(['workstation','server','ap','phone','router','firewall']);
+/** Endpoints reachable out of this port without passing back through this device (L2 view). */
+function macsBehind(b:Board,d:Device,p:string){
+ const start=cableAt(b,{device:d.id,port:p});if(!start||!carrier(b,start))return [];
+ const out:{mac:string;vlan:number;device:string;name:string}[]=[],seen=new Set([d.id]);
+ const q=[opposite(start,{device:d.id,port:p}).device];
+ while(q.length){
+  const id=q.shift()!;if(seen.has(id))continue;seen.add(id);const v=at(b,id);if(!v||!deviceOnline(v))continue;
+  if(ENDPOINTS.has(v.kind)){const port=ports(v)[0];out.push({mac:macFor(v.id,port),vlan:v.vlan,device:v.id,name:v.name});if(v.kind!=='router'&&v.kind!=='firewall')continue;}
+  for(const c of b.cables){if(!carrier(b,c))continue;if(c.a.device===id)q.push(c.b.device);else if(c.b.device===id)q.push(c.a.device);}
+ }
+ return out.slice(0,24);
+}
+
+export function portStat(b:Board,d:Device,p:string):PortStat{
+ const e={device:d.id,port:p},c=cableAt(b,e),ph=physicalPortForSlot(d,p),name=realPortName(d,p);
+ const prof=d.kind==='switch'?portProfile(d,p):undefined,mode=prof?(prof.mode==='access'?`access · VLAN ${prof.vlan}`:`trunk · ${prof.allowed.join(',')}`):d.kind==='patch'?'passive':`host · VLAN ${d.vlan}`;
+ const seed=`${d.id}:${p}`;
+ let state:PortState='notconnect',reason='No cable';
+ if(d.kind!=='patch'&&!deviceOnline(d)){state='off';reason=d.power?'No power: both PSUs unseated':'Device powered off';}
+ else if(d.disabled.includes(p)){state='disabled';reason='Administratively down (shutdown)';}
+ else if(c){const ld=linkDetail(b,c);state=ld.up?'up':'down';reason=ld.up?'Link up':ld.reason;}
+ const far=c?farActive(b,e):undefined,fd=far?at(b,far.end.device):undefined;
+ const rate=state==='up'&&fd?Math.min(portMaxRate(d,p),portMaxRate(fd,far!.end.port)):0;
+ const lengthM=c?cableLength(b,c):undefined;
+ // Optics DOM (only for real optics, not DAC/RJ-45/LC panels)
+ let dom:Dom|undefined;
+ const optic=medium(p)==='fiber'&&d.kind!=='patch'?portOptic(d,p):undefined;
+ if(optic==='SR'||optic==='LR'){
+  const sr=optic==='SR',on=state!=='off'&&state!=='disabled';
+  const tx=on?Math.round(((sr?-2.4:-0.9)+ (frac(seed+'tx')-.5)*.8)*10)/10:-40;
+  let rx=-40;
+  if(c&&fd&&far){const farOptic=fd.kind==='patch'?undefined:portOptic(fd,far.end.port),farOn=deviceOnline(fd)&&!fd.disabled.includes(far.end.port);
+   if(farOptic===optic&&farOn){const loss=(sr?3.0:0.4)*(lengthM??2)/1000+0.5*(far.hops)+0.3+frac(seed+'rx')*.6;rx=Math.round(((sr?-2.4:-0.9)-loss)*10)/10;}}
+  const lowWarn=sr?-9.9:-14.4,lowAlarm=sr?-11.9:-18.4,highWarn=sr?2.4:2.5;
+  const status:Dom['status']=rx<=-30?'los':rx<lowWarn?'low':rx>highWarn?'high':'ok';
+  dom={tx,rx,temp:Math.round((31+frac(seed+'t')*9)*10)/10,volt:Math.round((3.29+frac(seed+'v')*.03)*1000)/1000,bias:on?Math.round((sr?6.2:28)+(frac(seed+'b')-.5)*2):0,lowWarn,highWarn,lowAlarm,wavelength:sr?850:1310,status};
+ }
+ // PoE
+ let poe:Poe|undefined;const budget=poeBudget(d);
+ if(budget&&ph?.connector==='RJ45'&&medium(p)==='copper'){
+  const dem=fd&&fd.modelKey?POE_DEMAND[fd.modelKey]:undefined;
+  poe=!dem?{cls:0,watts:0,max:30,status:'none',device:''}:state==='disabled'||!deviceOnline(d)?{cls:dem.cls,watts:0,max:30,status:'disabled',device:fd!.name}:c&&far?{cls:dem.cls,watts:Math.round(dem.watts*(.86+frac(seed+'w')*.1)*10)/10,max:30,status:'delivering',device:fd!.name}:{cls:0,watts:0,max:30,status:'off',device:''};
+ }
+ // Counters: grow with "uptime" (stable hash), errors only when the link is unhealthy.
+ const up=state==='up',base=hash(seed)%900000+40000,load=up?.04+frac(seed+'u')*.31:0;
+ const inPkts=up?base*37+hash(seed+'i')%9999:hash(seed+'old')%400,outPkts=up?base*29+hash(seed+'o')%9999:hash(seed+'old2')%300;
+ const flaps=hash(seed+'f')%3+(state==='down'?1:0);
+ const counters={inPkts,outPkts,inBytes:inPkts*612,outBytes:outPkts*744,inErr:state==='down'?hash(seed+'e')%40+3:0,crc:dom?.status==='low'?hash(seed+'c')%90+5:0,drops:up&&load>.3?hash(seed+'d')%12:0,inRate:Math.round(rate*load*1e6*.9),outRate:Math.round(rate*load*1e6*.7),util:Math.round(load*1000)/10};
+ const neighbor=fd&&far&&up?{device:fd.id,name:fd.name,port:far.end.port,portName:realPortName(fd,far.end.port),model:deviceModelLabel(fd),via:far.via}:undefined;
+ const speedLabel=state!=='up'?(state==='notconnect'?'auto':'—'):rateLabel(rate);
+ const hrs=hash(seed+'h')%96+1;
+ return {device:d.id,port:p,name,state,reason,connector:ph?.connector??'—',speed:rate,speedLabel,duplex:up?'full':'—',mtu:prof?.mode==='trunk'?9216:1500,mode,media:c?(c.type??c.media):'none',cable:c,lengthM,poe,dom,counters,neighbor,
+  macs:d.kind==='switch'?macsBehind(b,d,p):[],mac:macFor(d.id,p),lastChange:state==='notconnect'?'never':`${hrs}h${String(hash(seed+'m')%60).padStart(2,'0')}m ago`,flaps};
+}
+
+export function poeSummary(b:Board,d:Device){
+ const budget=poeBudget(d);if(!budget)return;
+ const rows=ports(d).map(p=>portStat(b,d,p)).filter(s=>s.poe);
+ const used=Math.round(rows.reduce((a,s)=>a+(s.poe?.watts??0),0)*10)/10;
+ return {budget,used,rows};
+}
+export function deviceHealth(b:Board,d:Device){
+ const stats=ports(d).map(p=>portStat(b,d,p));
+ const psus=hasDualPsu(d.kind)?psuPair(d):undefined;
+ return {stats,up:stats.filter(s=>s.state==='up').length,down:stats.filter(s=>s.state==='down').length,psus,units:deviceUnits(d),temp:deviceOnline(d)?Math.round((34+frac(d.id+'temp')*8)*10)/10:0,uptime:deviceOnline(d)?`${hash(d.id+'up')%40+1}d ${hash(d.id+'uph')%24}h`:'—'};
+}
+export const fmtCount=(n:number)=>n.toLocaleString('en-US');
+export const fmtRate=(bps:number)=>bps>=1e9?`${(bps/1e9).toFixed(2)} Gb/s`:bps>=1e6?`${(bps/1e6).toFixed(1)} Mb/s`:bps>=1e3?`${(bps/1e3).toFixed(0)} kb/s`:`${bps} b/s`;

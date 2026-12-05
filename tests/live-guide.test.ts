@@ -24,7 +24,7 @@ test('live suggestion walks from empty board to a working VLAN with commands',()
  const r=plugCable(b,{device:'ws',port:'Cu1'},{device:'sw',port:'Cu1'},'cat6-ethernet');assert.ok(r.board);
  const port=liveSuggestion(r.board!,{device:'sw',port:'Cu1'});
  assert.equal(port.tone,'warn');assert.equal(port.actions[0].kind,'profile');
- assert.deepEqual(port.commands?.lines,['configure terminal','interface GigabitEthernet1/0/1','switchport mode access','switchport access vlan 20','end','show interfaces status']);
+ assert.deepEqual(port.commands?.lines,['configure terminal','interface Gi1/0/1','switchport mode access','switchport access vlan 20','end','show interfaces status']);
  const sw=r.board!.devices.find(d=>d.id==='sw')!;sw.disabled=['Cu1'];
  const down=liveSuggestion(r.board!,{device:'sw',port:'Cu1'});assert.match(down.title,/no carrier/);assert.equal(down.actions[0].kind,'enable');assert.ok(down.commands?.lines.includes('no shutdown'));
  sw.disabled=[];sw.portProfiles={Cu1:{mode:'access',vlan:20}};

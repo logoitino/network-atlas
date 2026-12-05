@@ -32,7 +32,7 @@ export function physicalPortPositions(d:D):PhysicalPort[]{
   if(d.modelKey==='c9300-48p'){
    for(let i=1;i<=48;i++)add(`Gi1/0/${i}`,'SFP28',i,-3.86+((i-1)%24)*.335,i<=24?.16:-.16,'RJ45',i<=4?`Cu${i}`:undefined);
    // Optional eight-cage 10 GbE module. The lab does not assert interface numbering.
-   for(let i=1;i<=8;i++)add(`SFP+ uplink cage ${i} · 10 Gb/s module`,'QSFP28',i,3.15+((i-1)%4)*.40,i<=4?.16:-.16,'SFP+',i<=2?`Fo${i}`:undefined);
+   for(let i=1;i<=8;i++)add(`Te1/1/${i} · SFP+ uplink cage ${i} (10 Gb/s module)`,'QSFP28',i,3.15+((i-1)%4)*.40,i<=4?.16:-.16,'SFP+',i<=2?`Fo${i}`:undefined);
    return p;
   }
   // Version-1 saves may have no model key. Model these aliases as generic lab ports.

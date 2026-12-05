@@ -8,7 +8,7 @@ export type Conn='RJ45'|'SFP'|'SFP+'|'SFP28'|'QSFP'|'LC'|'USB'|'management';
 export type Jack={x:number;y:number;w:number;h:number;type:JackType;conn:Conn;label:string;slot?:string;simulated?:boolean};
 export type Extra={kind:'psu'|'module'|'vent'|'screen'|'led'|'text';x:number;y:number;w:number;h:number;fill?:string;text?:string};
 export type Shape='rack'|'laptop'|'tower'|'ap'|'disk'|'phone';
-export type PanelSpec={w:number;h:number;u:number;shape:Shape;body:string;bezel:string;ink:string;brand:string;model:string;view:string;jacks:Jack[];extras:Extra[];note?:string};
+export type PanelSpec={w:number;h:number;u:number;shape:Shape;body:string;bezel:string;ink:string;brand:string;model:string;view:string;jacks:Jack[];extras:Extra[];note?:string;legend?:string[];poe?:boolean};
 type D=Pick<Device,'kind'|'reference'|'modelKey'>;
 
 export const RACK_FACE_W=340, U_H=44;
@@ -41,7 +41,21 @@ export const PANEL_MODELS=new Set(['c9200l-24p-4x','c9500-48y4c','ex4300-48p','c
 export const defaultPanelModel=(d:D)=>d.modelKey??(d.kind==='ap'?'cw9166i':d.kind==='phone'?'cp-8841':undefined);
 export const usesPanelPorts=(d:D)=>{const m=defaultPanelModel(d);return Boolean(m&&PANEL_MODELS.has(m));};
 
+/** Status-LED legends, one label per front LED in panel order (illustrative of each vendor's style). */
+const LEGEND:Record<string,string[]>={
+ 'nexus-93180yc-fx3':['STS','BCN'],'qfx5120-48y':['ALM','SYS'],'cx-8325-jl625a':['HLTH','LOC'],
+ 'c9300-48p':['SYST','STAT','PoE'],'c9200l-24p-4x':['SYST','STAT','PoE'],'c9500-48y4c':['SYST','BCN'],'ex4300-48p':['ALM','SYS'],'cx6300m-48p':['HLTH','LOC'],
+ 'mx204':['ALM','SYS'],'c8300-2n2s-4t2x':['SYS'],'fpr-1140':['PWR','STAT'],'pa-3220':['PWR','STS','HA'],'fortigate-100f':['PWR','STATUS','HA'],
+};
+const POE_MODELS=new Set(['c9300-48p','c9200l-24p-4x','ex4300-48p','cx6300m-48p']);
+const specCache=new Map<string,PanelSpec>();
 export function panelSpec(d:D):PanelSpec{
+ const k=`${d.kind}|${d.reference??''}|${defaultPanelModel(d)??''}`;
+ let hit=specCache.get(k);
+ if(!hit){const base=baseSpec(d),m=d.reference??defaultPanelModel(d)??(d.kind==='router'?'c8300-2n2s-4t2x':d.kind==='firewall'?'fpr-1140':d.kind==='switch'?'c9300-48p':'');hit={...base,legend:LEGEND[m],poe:POE_MODELS.has(m)};specCache.set(k,hit);}
+ return hit;
+}
+function baseSpec(d:D):PanelSpec{
  if(d.kind==='switch'&&d.reference){
   const r=REF[d.reference];
   const sfp=field(48,{x0:-128,y0:-9,pitch:8.6,rowGap:10,block:6,blockGap:3.4,w:7.4,h:7,type:'sfp',conn:'SFP28',name:n=>d.reference==='qfx5120-48y'?`xe-0/0/${n-1}`:d.reference==='cx-8325-jl625a'?`1/1/${n}`:`Ethernet1/${n}`,slot:cu4});

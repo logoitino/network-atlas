@@ -4,9 +4,12 @@ import {endpointConnectorText,portSupportsSfp28Dac,realPortName as physicalPortN
 import {detachFromStack,stackChain} from './stacking.ts';
 import {diagnosePath,portProfile,vlanList,type Hop} from './switching.ts';
 import {deviceModelLabel,realPortName as cliPortAlias} from './references.ts';
+import {portStat,poeSummary,fmtMac} from './portTelemetry.ts';
+import {jackFor} from './panels.ts';
 
 // Reference profiles override the default Catalyst model key on existing lab devices.
 const realPortName=(d:Device,p:string)=>d.reference?physicalPortName(d,p):cliPortAlias(d,p);
+export const cliName=(d:Device,p:string)=>{const j=jackFor(d,p)?.label;const n=j&&!/\s/.test(j)?j:realPortName(d,p);return /\s/.test(n)?p:n.replace('GigabitEthernet','Gi').replace('TenGigabitEthernet','Te').replace('TwentyFiveGigE','Twe').replace('HundredGigE','Hu');};
 
 export type CliMode='exec'|'config'|'if';
 export type CliSession={mode:CliMode;port:string};
@@ -50,6 +53,9 @@ const EXEC_CMDS=[
  'show interfaces status',
  'show interfaces transceiver',
  'show lldp neighbors',
+ 'show interfaces ',
+ 'show power inline',
+ 'show mac address-table',
  'show vlan brief',
  'show interfaces trunk',
  'show environment',
@@ -136,6 +142,54 @@ export function runLiveCli(b:Board,deviceId:string,session:CliSession,raw:string
    });
    return {board:b,session,output:`Simulated transceiver diagnostics:\n${rows.join('\n')}`};
   }
+  const findPort=(arg:string)=>ports(d).find(p=>[p,realPortName(d,p),cliName(d,p)].some(n=>n.toLowerCase()===arg));
+  const tdm=norm.match(/^show interfaces (\S+) transceiver( detail)?$/);
+  if(tdm){
+   const p=findPort(tdm[1]);if(!p)return {board:b,session,output:`% Invalid interface "${tdm[1]}". Try: ${ports(d).map(x=>cliName(d,x)).join(', ')}`};
+   const st=portStat(b,d,p);if(!st.dom)return {board:b,session,output:`${realPortName(d,p)}: no optical DOM (${medium(p)==='fiber'?portTransceiverLabel(d,p):'copper RJ-45 port'}).`};
+   const D=st.dom,flag=(v:number)=>v<=D.lowAlarm?'--':v<D.lowWarn?'-':v>D.highWarn?'+':' ',sr=D.wavelength===850,n=cliName(d,p).padEnd(10);
+   return {board:b,session,output:[`Transceiver: ${portTransceiverLabel(d,p)} · ${D.wavelength} nm`,'',
+    '                                    High Alarm  High Warn  Low Warn  Low Alarm',
+    'Port       Measured   Unit          Threshold   Threshold  Threshold Threshold','---------  ---------  -----  ----  ----------  ---------  --------- ---------',
+    `${n} ${D.temp.toFixed(1).padStart(9)}  C            75.0        70.0        0.0      -5.0`,
+    `${n} ${D.volt.toFixed(2).padStart(9)}  V            3.63        3.46       3.13      2.97`,
+    `${n} ${D.bias.toFixed(1).padStart(9)}  mA           ${sr?'12.0':'85.0'}        ${sr?'11.0':'80.0'}        ${sr?' 2.0':'10.0'}       ${sr?' 1.0':' 5.0'}`,
+    `${n} ${D.tx.toFixed(1).padStart(9)}  dBm   ${flag(D.tx).padEnd(2)}    3.4         2.4       ${D.lowWarn.toFixed(1)}     ${D.lowAlarm.toFixed(1)}`,
+    `${n} ${(D.rx<=-30?-40:D.rx).toFixed(1).padStart(9)}  dBm   ${flag(D.rx).padEnd(2)}    3.4         2.4       ${D.lowWarn.toFixed(1)}     ${D.lowAlarm.toFixed(1)}`,
+    '','Note: ++ high alarm, + high warning, - low warning, -- low alarm. Simulated values.'].join('\n')};
+  }
+  const idm=norm.match(/^show interfaces (\S+)$/);
+  if(idm&&!['status','transceiver','trunk'].includes(idm[1])){
+   const p=findPort(idm[1]);if(!p)return {board:b,session,output:`% Invalid interface "${idm[1]}". Try: ${ports(d).map(x=>cliName(d,x)).join(', ')}`};
+   const st=portStat(b,d,p),C=st.counters,line=st.state==='up'?'up':st.state==='disabled'?'administratively down':'down',proto=st.state==='up'?'up (connected)':'down (notconnect)';
+   return {board:b,session,output:[
+    `${realPortName(d,p)} is ${line}, line protocol is ${proto}`,
+    `  Hardware is ${st.connector==='RJ45'?'Gigabit Ethernet':st.connector}, address is ${fmtMac(st.mac,'cisco')} (bia ${fmtMac(st.mac,'cisco')})`,
+    `  Description: ${st.neighbor?`to ${st.neighbor.name} ${st.neighbor.portName}`:'(none)'}`,
+    `  MTU ${st.mtu} bytes, BW ${st.speed?st.speed*1000:1000000} Kbit/sec, DLY 10 usec`,
+    `  ${st.state==='up'?`Full-duplex, ${st.speedLabel}`:'Auto-duplex, Auto-speed'}, media type is ${st.cable?cableLabel(st.cable):st.connector}`,
+    `  Switchport mode: ${st.mode}`,
+    `  Last link change ${st.lastChange}, ${st.flaps} flap(s); counters never cleared`,
+    `  5 minute input rate ${C.inRate} bits/sec, ${Math.round(C.inRate/4900)} packets/sec`,
+    `  5 minute output rate ${C.outRate} bits/sec, ${Math.round(C.outRate/5950)} packets/sec`,
+    `     ${C.inPkts} packets input, ${C.inBytes} bytes, 0 no buffer`,
+    `     ${C.inErr} input errors, ${C.crc} CRC, 0 frame, 0 overrun, 0 ignored`,
+    `     ${C.outPkts} packets output, ${C.outBytes} bytes, 0 underruns`,
+    `     0 output errors, 0 collisions, ${st.flaps} interface resets, ${C.drops} output drops`,
+    ...(st.poe&&st.poe.status==='delivering'?[`  PoE: delivering ${st.poe.watts} W, class ${st.poe.cls} to ${st.poe.device}`]:[]),
+    ...(st.state!=='up'&&st.state!=='notconnect'?[`  Reason: ${st.reason}`]:[]),
+   ].join('\n')};
+  }
+  if(norm==='show power inline'){
+   const ps=poeSummary(b,d);if(!ps)return {board:b,session,output:`${d.name} does not supply PoE.`};
+   const rows=ps.rows.map(s=>`${cliName(d,s.port).padEnd(10)} auto   ${(s.poe!.status==='delivering'?'on':'off').padEnd(5)} ${s.poe!.watts.toFixed(1).padStart(5)}  ${(s.poe!.device||'n/a').slice(0,22).padEnd(22)} ${s.poe!.cls?String(s.poe!.cls):'n/a'}     30.0`);
+   return {board:b,session,output:[`Module   Available     Used     Remaining`,`          (Watts)     (Watts)    (Watts)`,`------   ---------   --------   ---------`,`1          ${ps.budget.toFixed(1).padStart(6)}   ${ps.used.toFixed(1).padStart(8)}   ${(ps.budget-ps.used).toFixed(1).padStart(9)}`,'',`Interface  Admin  Oper  Power  Device                 Class Max`,`---------- ------ ----- ------ ---------------------- ----- ----`,...rows,'','(Simulated lab ports only. Budget is an example for this model.)'].join('\n')};
+  }
+  if(norm==='show mac address-table'||norm==='show mac-address-table'||norm==='show ethernet-switching table'){
+   if(d.kind!=='switch')return {board:b,session,output:'MAC address table is available on switches.'};
+   const rows=ports(d).flatMap(p=>portStat(b,d,p).macs.map(m=>`${String(m.vlan).padStart(4)}    ${fmtMac(m.mac,'cisco')}    DYNAMIC     ${cliName(d,p)}   (${m.name})`));
+   return {board:b,session,output:['          Mac Address Table','-------------------------------------------','','Vlan    Mac Address       Type        Ports','----    -----------       --------    -----',...rows,`Total Mac Addresses for this criterion: ${rows.length}`].join('\n')};
+  }
   if(norm==='show lldp neighbors'){
    const lines:string[]=[];
    for(const c of b.cables){
@@ -216,7 +270,7 @@ export function runLiveCli(b:Board,deviceId:string,session:CliSession,raw:string
   }
   if(norm.startsWith('interface ')){
    const arg=norm.slice(10).trim();
-   const match=ports(d).find(p=>p.toLowerCase()===arg||realPortName(d,p).toLowerCase()===arg);
+   const match=ports(d).find(p=>p.toLowerCase()===arg||realPortName(d,p).toLowerCase()===arg||cliName(d,p).toLowerCase()===arg);
    if(!match)return {board:b,session,output:`Invalid port "${arg}". Available on ${d.name}: ${ports(d).map(p=>`${realPortName(d,p)} (${p})`).join(', ')}`};
    return {board:b,session:{mode:'if',port:match},output:`Selected interface ${realPortName(d,match)} (${match}).`};
   }

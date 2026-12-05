@@ -3,6 +3,7 @@ import {deviceOnline,hasDualPsu,linkDetail,portOptic,psuPair,type OpticKind} fro
 import {physicalPortForSlot,portSupportsSfp28Dac} from './physicalPorts.ts';
 import {realPortName} from './references.ts';
 import {portProfile} from './switching.ts';
+import {jackFor} from './panels.ts';
 import {cableAt,opposite,profileMatches,wantedProfile} from './builderGuide.ts';
 
 /* Live guidance: pure functions that look at what the learner is on and suggest the next useful
@@ -25,7 +26,7 @@ export type CheckItem={label:string;done:boolean;detail:string;action?:GuideActi
 
 const endpointKinds=new Set(['workstation','server','ap','phone']);
 /** CLI-safe interface name: the vendor name when it is a single token, else the lab slot. */
-export const cliPort=(d:Device,p:string)=>{const n=realPortName(d,p);return /\s/.test(n)?p:n;};
+export const cliPort=(d:Device,p:string)=>{const j=jackFor(d,p)?.label;const n=j&&!/\s/.test(j)?j:realPortName(d,p);return /\s/.test(n)?p:n;};
 const prompt=(d:Device)=>d.kind==='switch'||d.kind==='router'||d.kind==='firewall';
 
 /* ---------------- cable tray rules ---------------- */

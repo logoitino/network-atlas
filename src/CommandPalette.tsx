@@ -1,0 +1,50 @@
+import {useEffect,useMemo,useRef,useState} from 'react';
+
+export type PaletteItem={id:string;group:string;label:string;hint?:string;run:()=>void};
+
+/** Score: all query words must appear; earlier/word-start matches rank higher. */
+function score(q:string,text:string){
+ const t=text.toLowerCase();let s=0;
+ for(const w of q.toLowerCase().split(/\s+/).filter(Boolean)){const i=t.indexOf(w);if(i<0)return -1;s+=i===0?30:/[\s·/\-(]/.test(t[i-1])?20:10-Math.min(9,i/10);}
+ return s;
+}
+
+export function CommandPalette({items,onClose}:{items:PaletteItem[];onClose:()=>void}){
+ const [q,setQ]=useState(''),[sel,setSel]=useState(0),input=useRef<HTMLInputElement>(null),list=useRef<HTMLUListElement>(null);
+ const shown=useMemo(()=>{
+  if(!q.trim())return items.filter(i=>i.group!=='Ports'&&i.group!=='Add equipment').slice(0,40);
+  return items.map(i=>({i,s:score(q,`${i.label} ${i.hint??''} ${i.group}`)})).filter(x=>x.s>=0).sort((a,b)=>b.s-a.s).slice(0,40).map(x=>x.i);
+ },[q,items]);
+ useEffect(()=>{input.current?.focus();},[]);
+ useEffect(()=>{setSel(0);},[q]);
+ useEffect(()=>{list.current?.querySelector('[aria-selected=true]')?.scrollIntoView({block:'nearest'});},[sel]);
+ const run=(i?:PaletteItem)=>{if(!i)return;onClose();i.run();};
+ let lastGroup='';
+ return <div className="palette-backdrop" onPointerDown={e=>{if(e.target===e.currentTarget)onClose();}}>
+  <div className="cmd-palette" role="dialog" aria-label="Command palette">
+   <input ref={input} value={q} onChange={e=>setQ(e.target.value)} placeholder="Search devices, ports, equipment, actions…" aria-label="Search commands"
+    onKeyDown={e=>{if(e.key==='ArrowDown'){e.preventDefault();setSel(s=>Math.min(shown.length-1,s+1));}else if(e.key==='ArrowUp'){e.preventDefault();setSel(s=>Math.max(0,s-1));}else if(e.key==='Enter'){e.preventDefault();run(shown[sel]);}else if(e.key==='Escape'){e.preventDefault();e.stopPropagation();onClose();}}}/>
+   <ul ref={list} role="listbox" aria-label="Results">
+    {shown.map((i,k)=>{const head=i.group!==lastGroup?(lastGroup=i.group):'';return [head&&<li key={'g'+head} className="cp-group" role="presentation">{head}</li>,<li key={i.id} role="option" aria-selected={k===sel} onPointerEnter={()=>setSel(k)} onClick={()=>run(i)}><span>{i.label}</span>{i.hint&&<small>{i.hint}</small>}</li>];})}
+    {!shown.length&&<li className="cp-empty">No matches</li>}
+   </ul>
+   <footer><kbd>↑</kbd><kbd>↓</kbd> move · <kbd>Enter</kbd> run · <kbd>Esc</kbd> close</footer>
+  </div>
+ </div>;
+}
+
+export const SHORTCUTS:[string,string][]=[
+ ['Ctrl/⌘ K','Command palette — find any device, port, model or action'],
+ ['F','Zoom to the selected device'],['0','Fit the whole map'],
+ ['Shift + click / Shift + drag','Select several devices'],['Arrow keys','Nudge the focused device'],
+ ['Delete','Remove the selected device (Undo in the status bar)'],['Esc','Put back a held cable · close the inspector · clear selection'],
+ ['Double-click','360° hardware view'],['?','Show this list'],
+];
+export function ShortcutsHelp({onClose}:{onClose:()=>void}){
+ return <div className="palette-backdrop" onPointerDown={e=>{if(e.target===e.currentTarget)onClose();}}>
+  <div className="cmd-palette shortcuts" role="dialog" aria-label="Keyboard shortcuts">
+   <header><strong>Keyboard shortcuts</strong><button onClick={onClose} aria-label="Close shortcuts">×</button></header>
+   <dl>{SHORTCUTS.map(([k,v])=><div key={k}><dt><kbd>{k}</kbd></dt><dd>{v}</dd></div>)}</dl>
+  </div>
+ </div>;
+}

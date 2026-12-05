@@ -16,6 +16,8 @@ import {Faceplate,faceplatePort,jackFor,panelSpec,RACK_FACE_W,U_H} from './Facep
 import {cableAt,cableLegend,nextPracticeConfig,nextPracticeLink,noEnd,practiceEndpoints,sameEndpoint,wiringPractice} from './builderGuide';
 import {GuidePanel,DeviceSummary,SetupChecklist,CableGlyph,trayItems,CommandBlock} from './LiveGuideUI';
 import {acceptsCable,plugCable,liveSuggestion,deviceCommands,type GuideAction,type GuideCommands} from './liveGuide';
+import {PortTip} from './PortDetail';
+import {CommandPalette,ShortcutsHelp,type PaletteItem} from './CommandPalette';
 import {DeviceCard,PortCard,PanelPreview,libraryGroups,libraryItems,type LibraryItem,type MapFocus} from './MapCards';
 
 type Step='device'|'configure'|'stack'|'cables'|'test'|'inspect'|'guide';
@@ -31,6 +33,8 @@ export function Builder({view}:{view:'network'|'dc'}){
  const [multi,setMulti]=useState<string[]>([]),[guides,setGuides]=useState<{x?:number;y?:number}[]>([]),[marquee,setMarquee]=useState<{x0:number;y0:number;x1:number;y1:number}|null>(null),[hoverDev,setHoverDev]=useState(''),[layoutUndo,setLayoutUndo]=useState<Board|null>(null),[dragId,setDragId]=useState('');
  const [pendingCable,setPendingCable]=useState<{type:CableType;from:Endpoint|null}|null>(null),[cablePt,setCablePt]=useState<{x:number;y:number}|null>(null),[cableGhost,setCableGhost]=useState<{type:CableType;x:number;y:number}|null>(null),[cliQueue,setCliQueue]=useState<{id:number;lines:string[]}|null>(null),[hover3d,setHover3d]=useState<HoverAnchor|null>(null);
  const cableDrag=useRef<{type:CableType;pid:number;sx:number;sy:number;moved:boolean}|null>(null);
+ const [hoverPort,setHoverPort]=useState<Endpoint|null>(null),[paletteOpen,setPaletteOpen]=useState(false),[helpOpen,setHelpOpen]=useState(false);
+ const keysRef=useRef<{zoom:()=>void;fit:()=>void}>({zoom:()=>{},fit:()=>{}});
  const tween=useRef(0),marqueeRef=useRef<{pid:number;x0:number;y0:number}|null>(null);
  const [dcDrag,setDcDrag]=useState<{id:string;x:number;y:number}|null>(null),[focus,setFocus]=useState<MapFocus|null>(null),[wireDrag,setWireDrag]=useState<{from:Endpoint;x:number;y:number}|null>(null),[ghost,setGhost]=useState<{item:LibraryItem;x:number;y:number}|null>(null),[libOpen,setLibOpen]=useState(()=>typeof window==='undefined'||window.innerWidth>860),[libQuery,setLibQuery]=useState(''),[mapSize,setMapSize]=useState({w:1100,h:520});
  const wireRef=useRef<{from:Endpoint;pid:number;sx:number;sy:number;moved:boolean;busy:boolean}|null>(null),paletteDrag=useRef<{item:LibraryItem;pid:number;sx:number;sy:number;moved:boolean}|null>(null),mapStage=useRef<HTMLDivElement>(null);
@@ -133,6 +137,17 @@ export function Builder({view}:{view:'network'|'dc'}){
   return()=>window.removeEventListener('keydown',onKey);
  },[pick,hover,focus,pendingCable,multi.length,marquee,connecting,wireStart.device,wireEnd.device,chassisOpen,liveOpen,removeById,dismissHoverNow]);
 
+ useEffect(()=>{
+  const onKey=(e:KeyboardEvent)=>{
+   if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'){e.preventDefault();setPaletteOpen(o=>!o);return;}
+   const tag=(document.activeElement?.tagName||'').toUpperCase();
+   if(tag==='INPUT'||tag==='SELECT'||tag==='TEXTAREA'||e.ctrlKey||e.metaKey||e.altKey)return;
+   if(e.key==='?'){e.preventDefault();setHelpOpen(o=>!o);}
+   else if(e.key==='f'||e.key==='F'){e.preventDefault();keysRef.current.zoom();}
+   else if(e.key==='0'){e.preventDefault();keysRef.current.fit();}
+  };
+  window.addEventListener('keydown',onKey);return()=>window.removeEventListener('keydown',onKey);
+ },[]);
  function undoDelete(){
   if(!undoBoard)return;
   setBoard(undoBoard);
@@ -456,13 +471,39 @@ export function Builder({view}:{view:'network'|'dc'}){
          {verified&&!down&&!reduceMotion&&<circle r="4.5" className="flow-dot"><animateMotion dur="1.3s" repeatCount="indefinite" path={route}/></circle>}
         </g>;
        })}</>;
+ function zoomToDevice(id:string){
+  const dv=at(board,id);if(!dv)return;const [cx,cy]=nodeCoords(dv),ps=panelSpec(dv);
+  // Fit the panel into the part of the map not covered by the equipment library.
+  const libW=libOpen&&mapSize.w>860?250:0,base=Math.min(mapSize.w/BASE_W,mapSize.h/BASE_H);
+  const z=Math.max(.32,Math.min(4,Math.min(.86*(mapSize.w-libW)/(ps.w*base),.46*mapSize.h/(ps.h*base))));
+  const k=z*base,camCx=cx-(libW/2)/k;
+  if(!show2D){if(view==='network')setNet3d(false);else setThree(false);}
+  glideCamera({zoom:Number(z.toFixed(3)),x:Math.round(camCx-(BASE_W/z)/2),y:Math.round(cy-(BASE_H/z)/2)});note(`Zoomed to ${dv.name}. Port numbers and LEDs appear as you zoom in; press 0 to fit the map.`);
+ }
+ keysRef.current={zoom:()=>{const id=focusDevice?.id??pick;if(id)zoomToDevice(id);else note('Select a device first, then press F to zoom to it.');},fit:fitMap};
+ const kScale=Math.min(mapSize.w/vw,mapSize.h/vh),lod=kScale>=2.4?2:kScale>=1.15?1:0;
  const hovered=hoverDev||hover3d?.id||'';
  const guideCtx=focus?{device:focusDevice?.id,port:focus.kind==='port'?focus.port:undefined}:hovered?{device:hovered}:{};
  const suggestion=liveSuggestion(board,guideCtx);
  const quiet=Boolean(dragId||dcDrag||wireDrag||marquee||ghost||cableGhost);
  let hoverSummary2d=null,hoverSummary3d=null;
- if(show2D&&hoverDev&&!quiet&&!pendingCable&&!(focusDevice?.id===hoverDev)){const hd=at(board,hoverDev);if(hd){const [hx,hy]=toScreen(...nodeCoords(hd)),k=Math.min(mapSize.w/vw,mapSize.h/vh),top=hy-panelSpec(hd).h/2*k-22;hoverSummary2d=<DeviceSummary board={board} device={hd} x={hx} y={top<150?hy+panelSpec(hd).h/2*k+14:top} below={top<150}/>;}}
+ let portTip=null;
+ if(show2D&&hoverPort&&!quiet){const hd=at(board,hoverPort.device);if(hd&&ports(hd).includes(hoverPort.port)){const [px,py]=toScreen(...portCoords(hd,hoverPort.port));portTip=<PortTip board={board} device={hd} port={hoverPort.port} x={px} y={py<170?py+16:py-14}/>;}}
+ if(show2D&&hoverDev&&!hoverPort&&!quiet&&!pendingCable&&!(focusDevice?.id===hoverDev)){const hd=at(board,hoverDev);if(hd){const [hx,hy]=toScreen(...nodeCoords(hd)),k=Math.min(mapSize.w/vw,mapSize.h/vh),top=hy-panelSpec(hd).h/2*k-22;hoverSummary2d=<DeviceSummary board={board} device={hd} x={hx} y={top<150?hy+panelSpec(hd).h/2*k+14:top} below={top<150}/>;}}
  if(!show2D&&hover3d&&!quiet&&!(focusDevice?.id===hover3d.id)){const hd=at(board,hover3d.id);if(hd){const below=hover3d.topEdge<150;hoverSummary3d=<DeviceSummary board={board} device={hd} x={hover3d.x} y={below?hover3d.bottomEdge+12:hover3d.topEdge-10} below={below}/>;}}
+ const paletteItems:PaletteItem[]=paletteOpen?[
+  {id:'a-tidy',group:'Actions',label:'Tidy layout',hint:'arrange by role',run:tidyLayout},
+  {id:'a-fit',group:'Actions',label:'Fit map',hint:'0',run:fitMap},
+  {id:'a-view',group:'Actions',label:show2D?(view==='network'?'Switch to 3D bench':'Switch to 3D racks'):'Switch to 2D',run:()=>{if(view==='network')setNet3d(!net3d);else setThree(!three);}},
+  {id:'a-tools',group:'Actions',label:tools?'Hide tools':'Show tools',run:()=>setTools(!tools)},
+  {id:'a-help',group:'Actions',label:'Keyboard shortcuts',hint:'?',run:()=>setHelpOpen(true)},
+  ...(view==='dc'?[{id:'a-rack',group:'Actions',label:'Add a rack',run:quickRack},{id:'a-auto',group:'Actions',label:'Auto-rack staged gear',run:autoRack}]:[]),
+  ...board.devices.flatMap(v=>[{id:'d-'+v.id,group:'Devices',label:v.name,hint:deviceModelLabel(v),run:()=>{select(v.id);setFocus({kind:'device',id:v.id});setLiveOpen(false);zoomToDevice(v.id);}},
+   ...(v.kind!=='patch'?[{id:'c-'+v.id,group:'Devices',label:`CLI · ${v.name}`,hint:'open console',run:()=>openCLI(v.id)}]:[])]),
+  ...board.devices.flatMap(v=>ports(v).map(pt=>({id:`p-${v.id}-${pt}`,group:'Ports',label:`${v.name} · ${realPortName(v,pt)}`,hint:[pt,jackFor(v,pt)?.label].filter(x=>x&&x!==realPortName(v,pt)).join(' · '),run:()=>{inspectPort({device:v.id,port:pt});zoomToDevice(v.id);}}))),
+  ...trayItems.map(t=>({id:'k-'+t.type,group:'Cables',label:`Hold ${t.label}`,hint:t.sub,run:()=>{setPendingCable({type:t.type,from:null});setCablePt(null);note(`Holding ${t.label}: click a highlighted port.`);}})),
+  ...libraryGroups.flatMap(g=>g.kinds.flatMap(k=>libraryItems(k))).map(it=>({id:'m-'+it.model,group:'Add equipment',label:`Add ${it.brand} ${it.label}`,hint:it.sub,run:()=>addDevice(it.kind,undefined,it.model)})),
+ ]:[];
  const guide=!chassisOpen&&!(quiet&&!pendingCable)&&<GuidePanel s={suggestion} armed={pendingCable?`Holding ${CABLE_TYPES[pendingCable.type].label}${pendingCable.from?` from ${endpointLabel(board,pendingCable.from)}`:''}`:undefined} onAction={runAction} onRun={runCommands} onCancelCable={()=>{setPendingCable(null);setCablePt(null);}}/>;
  if(focus&&focusDevice&&!chassisOpen){
   const patchFocus=(delta:Partial<Device>,msg:string)=>patch(focusDevice.id,delta,msg);
@@ -472,6 +513,7 @@ export function Builder({view}:{view:'network'|'dc'}){
     <button role="tab" aria-selected={!cli} onClick={()=>setLiveOpen(false)}>Settings</button>
     {cliOK&&<button role="tab" aria-selected={cli} onClick={()=>setLiveOpen(true)}>CLI</button>}
     <button onClick={()=>showChassis(focusDevice.id)}>360°</button>
+    <button onClick={()=>zoomToDevice(focusDevice.id)} title="Zoom to device (F)">Zoom</button>
     <span className="inspector-spacer"/>
     <button className="inspector-close" aria-label="Close inspector" onClick={()=>{setFocus(null);setLiveOpen(false);}}>Done</button>
    </div>
@@ -581,6 +623,7 @@ export function Builder({view}:{view:'network'|'dc'}){
        <button onClick={()=>zoomMap(1.2)} aria-label="Zoom in">+</button>
        <button onClick={()=>zoomMap(.83)} aria-label="Zoom out">−</button>
        <button onClick={fitMap}>Fit map</button>
+       <button onClick={()=>setPaletteOpen(true)} title="Command palette (Ctrl/⌘ K)">Search ⌘K</button>
        {view==='network'&&board.devices.length>1&&<button onClick={tidyLayout}>Tidy layout</button>}
        {layoutUndo&&<button onClick={()=>{setBoard(layoutUndo);setLayoutUndo(null);note('Layout restored.');}}>Undo layout</button>}
        {cam2d.x!==0||cam2d.y!==0||cam2d.zoom!==1?<button onClick={()=>setCam2d({x:0,y:0,zoom:1})}>Reset view</button>:null}
@@ -696,8 +739,8 @@ export function Builder({view}:{view:'network'|'dc'}){
            if(arrow[e.key]){e.preventDefault();const [dx,dy]=arrow[e.key];shift(base.id,base.x+dx,base.y+dy);}
            else if(e.key==='Enter'||e.key===' '){e.preventDefault();selectOnCanvas(x.id);}
           }}>
-          <Faceplate board={board} device={x} selected={pick===x.id||focus?.kind==='device'&&focus.id===x.id}/>
-          <text x={inRack?panelSpec(x).w/2+RAIL+10:-panelSpec(x).w/2} y={inRack?4:-panelSpec(x).h/2-8} className="dev-name"><tspan className={x.kind==='patch'?'dev-dot passive':deviceOnline(x)?'dev-dot on':'dev-dot off'}>●</tspan> {x.name}{tier.total>1&&view==='network'?` · stack ${tier.index+1}/${tier.total}`:''}<tspan className="dev-sub">{'  '}{panelSpec(x).view}{x.kind!=='patch'&&!deviceOnline(x)?' · powered off':''}</tspan></text>
+          <Faceplate board={board} device={x} lod={lod} selected={pick===x.id||focus?.kind==='device'&&focus.id===x.id}/>
+          <text x={inRack?panelSpec(x).w/2+RAIL+10:-panelSpec(x).w/2} y={inRack?4:-panelSpec(x).h/2-8} className="dev-name" style={kScale>1.5?{fontSize:`${(11*1.5/kScale).toFixed(2)}px`}:undefined}><tspan className={x.kind==='patch'?'dev-dot passive':deviceOnline(x)?'dev-dot on':'dev-dot off'}>●</tspan> {x.name}{tier.total>1&&view==='network'?` · stack ${tier.index+1}/${tier.total}`:''}<tspan className="dev-sub">{'  '}{panelSpec(x).view}{x.kind!=='patch'&&!deviceOnline(x)?' · powered off':''}</tspan></text>
          </g>
          {ports(x).map(p=>{
           const e={device:x.id,port:p},j=jackFor(x,p),installed=cableAt(board,e);if(!j)return null;
@@ -710,6 +753,7 @@ export function Builder({view}:{view:'network'|'dc'}){
           const title=`${endpointLabel(board,e)} (${p}) — ${endpointConnectorText(x,p)} — ${installed?'linked':match?'compatible and free':'free'}`;
           return <g key={p} data-port={`${x.id}:${p}`} role="button" tabIndex={0} aria-label={title} aria-pressed={Boolean(source||dest||selected)} className={`diagram-port port-${medium(p)}${installed?' port-busy':''}${source||dest||selected?' port-source':''}${match?' port-match':''}${next?' port-next':''}${(src||held)&&!source&&!dest&&!match?' port-dim':''}`}
            onPointerDown={ev=>{if(ev.button!==0)return;ev.stopPropagation();dismissHoverNow();wireRef.current={from:e,pid:ev.pointerId,sx:ev.clientX,sy:ev.clientY,moved:false,busy:Boolean(installed)};diagram.current?.setPointerCapture(ev.pointerId);}}
+           onPointerEnter={()=>setHoverPort(e)} onPointerLeave={()=>setHoverPort(h=>h&&sameEndpoint(h,e)?null:h)}
            onKeyDown={ev=>{if(ev.key==='Enter'||ev.key===' '){ev.preventDefault();portTap(e);}}}>
            <title>{title}</title><rect className="port-hit" x={cx-hw/2} y={cy-hh/2} width={hw} height={hh} rx="3"/><rect className="port-ring" x={j.x-1.6} y={j.y-1.6} width={j.w+3.2} height={j.h+3.2} rx="1.6"/>
            {(source||dest||selected||match||next)&&<text className="port-label" x={cx} y={j.y<0?j.y-3:j.y+j.h+7} textAnchor="middle">{p}</text>}
@@ -723,7 +767,7 @@ export function Builder({view}:{view:'network'|'dc'}){
        {pendingCable?.from&&cablePt&&(()=>{const f=at(board,pendingCable.from.device);if(!f)return null;const [fx,fy]=portCoords(f,pendingCable.from.port);return <path className={`wire-rubber held cable-route cable-${pendingCable.type==='sfp28-dac'?'dac':pendingCable.type==='os2-lc-lc'?'os2':pendingCable.type.startsWith('cat')?'copper':'fiber'}`} d={`M${fx} ${fy} C ${fx} ${fy+70}, ${cablePt.x} ${cablePt.y+70}, ${cablePt.x} ${cablePt.y}`}/>;})()}
        {wireDrag&&(()=>{const f=at(board,wireDrag.from.device);if(!f)return null;const [fx,fy]=portCoords(f,wireDrag.from.port);return <path className="wire-rubber" d={`M${fx} ${fy} C ${fx} ${fy+70}, ${wireDrag.x} ${wireDrag.y+70}, ${wireDrag.x} ${wireDrag.y}`}/>;})()}
       </svg>
-      {hoverSummary2d}
+      {hoverSummary2d}{portTip}
       {cableGhost&&<div className="palette-ghost cable-ghost" style={{left:cableGhost.x,top:cableGhost.y}} aria-hidden="true"><CableGlyph type={cableGhost.type}/><span>{CABLE_TYPES[cableGhost.type].label}</span></div>}
       {ghost&&<div className="palette-ghost" style={{left:ghost.x,top:ghost.y}} aria-hidden="true"><PanelPreview kind={ghost.item.kind} model={ghost.item.model}/><span>{ghost.item.label}</span></div>}
      </div>
@@ -731,6 +775,8 @@ export function Builder({view}:{view:'network'|'dc'}){
 
     {guide}
     {hoverSummary3d}
+    {paletteOpen&&<CommandPalette items={paletteItems} onClose={()=>setPaletteOpen(false)}/>}
+    {helpOpen&&<ShortcutsHelp onClose={()=>setHelpOpen(false)}/>}
     <div className="hud-status-bar">
      <div className="notice hud-status" role="status">{notice}</div>
      {undoBoard&&<button className="undo-btn" onClick={undoDelete}>Undo delete</button>}
