@@ -12,7 +12,8 @@ import {deviceOnline,hardwareCoach,linkDetail} from './hardware';
 import {placeOnStack,reorderInStack,stackAboveInRack,stackChain,stackRoot,stackTier,unstackDevice} from './stacking';
 import {blank,starter,trunkStarter,opticsStarter,stackStarter,catalog,key,make,medium,at,ports,carrier,path,cableLabel,endpointConnectorText,cableTypeProblem,cableTypesForPair,CABLE_TYPES,mountIssue,parseBoard,MIN_X,MAX_X,MIN_Y,MAX_Y,type Board,type Device,type Kind,type Cable,type CableType,type Endpoint} from './board';
 import {ConfigurePanel,WiringPanel,endpointLabel} from './BuilderWorkflow';
-import {cableAt,cableLegend,diagramPortOffset,nextPracticeConfig,nextPracticeLink,noEnd,practiceEndpoints,sameEndpoint,wiringPractice} from './builderGuide';
+import {Faceplate,faceplatePort,jackFor,panelSpec,RACK_FACE_W,U_H} from './Faceplate';
+import {cableAt,cableLegend,nextPracticeConfig,nextPracticeLink,noEnd,practiceEndpoints,sameEndpoint,wiringPractice} from './builderGuide';
 import {DeviceCard,PortCard,PaletteGlyph,paletteItems,type MapFocus} from './MapCards';
 
 type Step='device'|'configure'|'stack'|'cables'|'test'|'inspect'|'guide';
@@ -25,12 +26,12 @@ const STORE='network-atlas-builder-v1';function read(){try{const s=localStorage.
 export function Builder({view}:{view:'network'|'dc'}){
  const [tools,setTools]=useState(true),[chosenCable,setChosenCable]=useState(''),[board,setBoard]=useState(read),[undoBoard,setUndoBoard]=useState<Board|null>(null),[pick,setPick]=useState(''),[kind,setKind]=useState<Kind>('switch'),[modelChoice,setModelChoice]=useState('c9300-48p'),[tool,setTool]=useState<Step>('device'),[notice,note]=useState('Add your equipment, or start wiring practice.'),[saved,setSaved]=useState(true),[three,setThree]=useState(false),[net3d,setNet3d]=useState(false),[chassisOpen,setChassisOpen]=useState(false),[liveOpen,setLiveOpen]=useState(false),[initialDisassemble,setInitialDisassemble]=useState(0),[hover,setHover]=useState<HoverAnchor|null>(null),[quickTools,setQuickTools]=useState(false),[stageWidth,setStageWidth]=useState(1100),[cam2d,setCam2d]=useState({x:0,y:0,zoom:1}),[rackName,setRackName]=useState(''),[height,setHeight]=useState(24),[placement,setPlacement]=useState(''),[unit,setUnit]=useState('1'),[stackTarget,setStackTarget]=useState(''),[file,setFile]=useState<Board|null>(null),[fileMessage,setFileMessage]=useState('');
  const [wireStart,setWireStart]=useState<Endpoint>(noEnd),[wireEnd,setWireEnd]=useState<Endpoint>(noEnd),[preferredCable,setPreferredCable]=useState<CableType>('cat6-ethernet'),[configPort,setConfigPort]=useState(''),[traceFrom,setTraceFrom]=useState(''),[traceTo,setTraceTo]=useState(''),[highlight,setHighlight]=useState<string[]>([]),[hops,setHops]=useState<Hop[]>([]),[traceMessage,setTraceMessage]=useState('');
- const [focus,setFocus]=useState<MapFocus|null>(null),[wireDrag,setWireDrag]=useState<{from:Endpoint;x:number;y:number}|null>(null),[ghost,setGhost]=useState<{kind:Kind;x:number;y:number}|null>(null),[mapSize,setMapSize]=useState({w:1100,h:520});
+ const [dcDrag,setDcDrag]=useState<{id:string;x:number;y:number}|null>(null),[focus,setFocus]=useState<MapFocus|null>(null),[wireDrag,setWireDrag]=useState<{from:Endpoint;x:number;y:number}|null>(null),[ghost,setGhost]=useState<{kind:Kind;x:number;y:number}|null>(null),[mapSize,setMapSize]=useState({w:1100,h:520});
  const wireRef=useRef<{from:Endpoint;pid:number;sx:number;sy:number;moved:boolean;busy:boolean}|null>(null),paletteDrag=useRef<{kind:Kind;pid:number;sx:number;sy:number;moved:boolean}|null>(null),mapStage=useRef<HTMLDivElement>(null);
  const canvasRef=useRef<HTMLElement>(null),dockScroll=useRef<HTMLElement>(null),diagram=useRef<SVGSVGElement>(null),drag=useRef<{id:string;dev:string;pid:number;dx:number;dy:number;sx:number;sy:number;moved:boolean}|null>(null),panDrag=useRef<{pid:number;sx:number;sy:number;cx:number;cy:number;moved:boolean}|null>(null),hoverTimer=useRef<number>(0),ticket=useRef(0);
  const d=at(board,pick),inspected=board.cables.find(c=>c.id===chosenCable),coach=hardwareCoach(board,d);
  const chain=d?stackChain(board,d.id):[];
- const connecting=tool==='cables'&&!chassisOpen;
+ const connecting=tool==='cables'&&!chassisOpen&&tools;
  const fits=wireStart.port&&wireEnd.port?cableTypesForPair(board,wireStart,wireEnd):[];
  const cableType=fits.includes(preferredCable)?preferredCable:fits[0]??preferredCable;
  const mountTools=tools&&!chassisOpen;
@@ -48,8 +49,8 @@ export function Builder({view}:{view:'network'|'dc'}){
   const sync=()=>setMapSize({w:el.clientWidth||1100,h:el.clientHeight||520});
   const ro=new ResizeObserver(sync);ro.observe(el);sync();
   return()=>ro.disconnect();
- },[view,net3d,chassisOpen,tools]);
- useEffect(()=>{setFocus(null);},[view,net3d]);
+ },[view,net3d,three,chassisOpen,tools]);
+ useEffect(()=>{setFocus(null);},[view]);
  useEffect(()=>{if(dockScroll.current)dockScroll.current.scrollTop=0;},[tool,liveOpen,view]);
 
  const clearHoverTimer=useCallback(()=>{if(hoverTimer.current){window.clearTimeout(hoverTimer.current);hoverTimer.current=0;}},[]);
@@ -148,7 +149,8 @@ export function Builder({view}:{view:'network'|'dc'}){
   update({...board,devices:board.devices.map(x=>members.has(x.id)?{...x,yaw:nextYaw}:x)},`Rotated ${target.name} to ${nextYaw}° (visible on 3D bench; click 3D view for full 360° orbit).`,true);
  }
 
- const BASE_W=1120,BASE_H=520;
+ const BASE_W=1120,BASE_H=520,RAIL=22,RACK_W=RACK_FACE_W+RAIL*2,RACK_GAP=120,RACK_TOP=80;
+ const rackX=(i:number)=>60+i*(RACK_W+RACK_GAP);
  function zoomMap(factor:number){
   setCam2d(c=>{
    const nextZoom=Math.max(.32,Math.min(2.6,Number((c.zoom*factor).toFixed(3))));
@@ -158,19 +160,51 @@ export function Builder({view}:{view:'network'|'dc'}){
  }
 
  function fitMap(){
-  if(!board.devices.length){setCam2d({x:0,y:0,zoom:1});return;}
-  const xs=board.devices.map(v=>v.x),ys=board.devices.map(v=>v.y);
-  const minX=Math.min(...xs)-132,maxX=Math.max(...xs)+132,minY=Math.min(...ys)-120,maxY=Math.max(...ys)+132;
-  const spanW=Math.max(520,maxX-minX),spanH=Math.max(280,maxY-minY);
-  const z=Math.max(.32,Math.min(1.5,Math.min(BASE_W/spanW,BASE_H/spanH)));
-  setCam2d({zoom:Number(z.toFixed(3)),x:Math.round((minX+maxX)/2-(BASE_W/z)/2),y:Math.round((minY+maxY)/2-(BASE_H/z)/2)});
+  const boxes=board.devices.map(v=>{const [x,y]=nodeCoords(v),s=panelSpec(v);return [x-s.w/2-20,y-s.h/2-30,x+s.w/2+20,y+s.h/2+70];});
+  if(view==='dc'){const racked=board.devices.some(v=>board.racks.some(r=>r.id===v.rack));board.racks.forEach((r,i)=>boxes.push([rackX(i)-30,RACK_TOP-40,rackX(i)+RACK_W+160,racked?RACK_TOP+60:RACK_TOP+r.units*U_H+20]));}
+  if(!boxes.length){setCam2d({x:0,y:0,zoom:1});return;}
+  const minX=Math.min(...boxes.map(b=>b[0])),minY=Math.min(...boxes.map(b=>b[1])),maxX=Math.max(...boxes.map(b=>b[2]))+(view==='network'?0:0),maxY=Math.max(...boxes.map(b=>b[3]));
+  const left=minX-170; // keep gear clear of the palette
+  const spanW=Math.max(520,maxX-left),spanH=Math.max(280,maxY-minY);
+  const z=Math.max(.32,Math.min(1.6,Math.min(BASE_W/spanW,BASE_H/spanH)));
+  setCam2d({zoom:Number(z.toFixed(3)),x:Math.round((left+maxX)/2-(BASE_W/z)/2),y:Math.round((minY+maxY)/2-(BASE_H/z)/2)});
  }
-
+ useEffect(()=>{const t=window.setTimeout(()=>fitMap(),0);return()=>window.clearTimeout(t);},[view]);
+ const fitRef=useRef(fitMap);fitRef.current=fitMap;
  function onMapWheel(e:ReactWheelEvent<SVGSVGElement>){
   zoomMap(e.deltaY<0?1.12:.89);
  }
 
  function mount(){if(!d)return;const why=mountIssue(board,d,placement,Number(unit));if(why)return note(why);patch(d.id,{rack:placement,unit:placement?Number(unit):1},placement?`Mounted ${d.name} at U${unit}. Existing cables still connect to its ports.`:`${d.name} moved off-rack.`);}
+ /** Rack slot under a device-center point in Data Center map coordinates. */
+ function rackSlotAt(dev:Device,cx:number,cy:number,b:Board):{rack:string;unit:number}|string|null{
+  const i=b.racks.findIndex((_,k)=>cx>=rackX(k)-10&&cx<=rackX(k)+RACK_W+10);
+  if(i<0)return null;
+  const u=catalog[dev.kind].u;if(!u)return `${dev.name} is not rack-mountable; it stays on the staging bench.`;
+  const r=b.racks[i],topIndex=Math.round((cy-panelSpec(dev).h/2-RACK_TOP)/U_H);
+  const unit=Math.max(1,Math.min(r.units-u+1,r.units-topIndex-u+1));
+  const why=mountIssue(b,dev,r.id,unit);return why||{rack:r.id,unit};
+ }
+ function dropInRack(id:string,cx:number,cy:number){
+  const dev=at(board,id);if(!dev)return;
+  const slot=rackSlotAt(dev,cx,cy,board);
+  if(slot===null){if(dev.rack)patch(id,{rack:'',unit:1},`${dev.name} moved to the staging bench (not racked). Its cables stay connected.`);return;}
+  if(typeof slot==='string'){note(slot);return;}
+  const u=catalog[dev.kind].u,r=board.racks.find(x=>x.id===slot.rack)!;
+  patch(id,{rack:slot.rack,unit:slot.unit},`Mounted ${dev.name} in ${r.name} at U${slot.unit}${u>1?`–U${slot.unit+u-1}`:''}. Its cables stay connected.`);
+ }
+ function autoRack(){
+  if(!board.racks.length)return note('Add a rack first.');
+  let next=board,placed=0;
+  for(const dev of board.devices){
+   const u=catalog[dev.kind].u;if(!u||next.racks.some(r=>r.id===dev.rack))continue;
+   outer:for(const r of next.racks)for(let unit=r.units-u+1;unit>=1;unit--){
+    if(!mountIssue(next,dev,r.id,unit)){next={...next,devices:next.devices.map(v=>v.id===dev.id?{...v,rack:r.id,unit}:v)};placed++;break outer;}
+   }
+  }
+  update(next,placed?`Racked ${placed} device${placed===1?'':'s'} top-down. Drag any of them to change the rack unit.`:'Nothing to rack: staged gear is already racked, not rack-mountable, or the racks are full.');
+ }
+ function quickRack(){if(board.racks.length>=12)return note('Up to 12 racks.');const n=`Rack ${String.fromCharCode(65+board.racks.length)}`;update({...board,racks:[...board.racks,{id:key(),name:n,units:24}]},`Added ${n} (24U). Drag gear from the palette or the staging bench into it.`);}
  function addDevice(k:Kind,pos?:{x:number;y:number}){
   if(board.devices.length>=60){note('The pilot supports up to 60 devices per workspace.');return;}
   const x=make(k,board.devices.length);
@@ -178,13 +212,14 @@ export function Builder({view}:{view:'network'|'dc'}){
   if(pos){x.x=Math.round(Math.max(MIN_X,Math.min(MAX_X,pos.x))/11)*11;x.y=Math.round(Math.max(MIN_Y,Math.min(MAX_Y,pos.y))/11)*11;}
   else for(let i=0;i<60;i++){
    // Fill free positions in a readable grid without moving gear the learner has placed.
-   const px=262+(i%5)*186,py=150+Math.floor(i/5)*114;
-   if(!board.devices.some(dev=>Math.abs(dev.x-px)<158&&Math.abs(dev.y-py)<83)){x.x=px;x.y=py;break;}
+   const px=300+(i%3)*400,py=120+Math.floor(i/3)*140;
+   if(!board.devices.some(dev=>Math.abs(dev.x-px)<380&&Math.abs(dev.y-py)<110)){x.x=px;x.y=py;break;}
   }
   const m=k===kind?modelChoice:applianceModels[k][0].key;
   if(isApplianceModel(k,m))x.modelKey=m;
   if(k==='switch'&&m.startsWith('reference:')){x.reference=m.slice(10) as Reference;x.modelKey=undefined;}
-  update({...board,devices:[...board.devices,x]},`Added ${x.name}. ${board.devices.length?'Drag from one of its port dots to another device to cable it.':'Add a second device, then drag between port dots to cable them.'}`);
+  if(view==='dc'&&pos){const slot=rackSlotAt(x,pos.x,pos.y,board);if(typeof slot==='string')note(slot);else if(slot){x.rack=slot.rack;x.unit=slot.unit;}}
+  update({...board,devices:[...board.devices,x]},`Added ${x.name}${x.rack?` in ${board.racks.find(r=>r.id===x.rack)?.name} at U${x.unit}`:''}. ${board.devices.length?'Drag from one of its port dots to another device to cable it.':'Add a second device, then drag between port dots to cable them.'}`);
   setPick(x.id);setConfigPort('');setChassisOpen(false);setPlacement('');setUnit('1');setFocus(null);
  }
  function add(){addDevice(kind);setTool('device');}
@@ -236,7 +271,7 @@ export function Builder({view}:{view:'network'|'dc'}){
   const e={device:id,port};
   if(!connecting){openPort(e);return;}
   const existing=cableAt(board,e);
-  if(existing){note(`${endpointLabel(board,e)} is already connected. Choose a free port, or select its cable to inspect it.`);return;}
+  if(existing){select(id);setConfigPort(port);setFocus({kind:'port',...e});note(`${endpointLabel(board,e)} is already connected — its settings are open. Choose a free port to start a new link.`);return;}
   if(!wireStart.port||wireStart.device===id){setWireStart(e);setWireEnd(noEnd());}
   else setWireEnd(e);
  }
@@ -254,12 +289,25 @@ export function Builder({view}:{view:'network'|'dc'}){
  }
  function exportBoard(){const url=URL.createObjectURL(new Blob([JSON.stringify(board,null,2)],{type:'application/json'}));const link=document.createElement('a');link.href=url;link.download='network-atlas-layout.json';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
 
+ const dcPos=new Map<string,[number,number]>();
+ if(view==='dc'){
+  let sy=RACK_TOP+24;
+  const sx=rackX(board.racks.length)+RACK_W/2+(board.racks.length?20:0);
+  for(const dev of board.devices){
+   const s=panelSpec(dev),i=board.racks.findIndex(r=>r.id===dev.rack);
+   if(i>=0&&catalog[dev.kind].u){const r=board.racks[i],u=catalog[dev.kind].u;dcPos.set(dev.id,[rackX(i)+RACK_W/2,RACK_TOP+(r.units-(dev.unit+u-1))*U_H+s.h/2]);}
+   else{dcPos.set(dev.id,[sx,sy+s.h/2]);sy+=s.h+52;}
+  }
+ }
+ const stagingX=rackX(board.racks.length)+(board.racks.length?20:0);
  const nodeCoords=(dev:Device):[number,number]=>{
+  if(dcDrag?.id===dev.id)return [dcDrag.x,dcDrag.y];
+  if(view==='dc')return dcPos.get(dev.id)??[dev.x,dev.y];
   const t=stackTier(board,dev);
-  return [t.root.x+t.index*10,t.root.y-t.index*48];
+  return [t.root.x+t.index*12,t.root.y-t.index*(panelSpec(dev).h+22)];
  };
  const portCoords=(dev:Device,port:string):[number,number]=>{
-  const [x,y]=nodeCoords(dev),[dx,dy]=diagramPortOffset(dev,port);return [x+dx,y+dy];
+  const [x,y]=nodeCoords(dev),[dx,dy]=faceplatePort(dev,port);return [x+dx,y+dy];
  };
  const stackCandidates=d?board.devices.filter(x=>x.id!==d.id&&!chain.some(m=>m.id===x.id)):[];
  const benchStacks=board.devices.filter(x=>!x.rack&&(!x.stackOn||Boolean(at(board,x.stackOn)?.rack)));
@@ -269,14 +317,29 @@ export function Builder({view}:{view:'network'|'dc'}){
  const toScreen=(sx:number,sy:number):[number,number]=>{const k=Math.min(mapSize.w/vw,mapSize.h/vh),ox=(mapSize.w-vw*k)/2,oy=(mapSize.h-vh*k)/2;return [ox+(sx-cam2d.x)*k,oy+(sy-cam2d.y)*k];};
  const focusDevice=focus?at(board,focus.kind==='device'?focus.id:focus.device):undefined;
  let focusCard=null;
- if(focus&&focusDevice&&view==='network'&&!net3d&&!chassisOpen){
+ const show2D=view==='network'?!net3d:!three;
+ const cableLayer=<>{board.cables.map((c,i)=>{
+        const [x1,y1]=portCoords(at(board,c.a.device)!,c.a.port),[x2,y2]=portCoords(at(board,c.b.device)!,c.b.port);
+        const verified=highlight.includes(c.id),down=!carrier(board,c)||hops.some(h=>h.cable===c.id&&!h.ok);
+        const sag=46+Math.min(140,Math.abs(x2-x1)*.18+Math.abs(y2-y1)*.12)+6*(i%3);
+        const route=`M${x1} ${y1} C ${x1} ${y1+sag}, ${x2} ${y2+sag}, ${x2} ${y2}`;
+        const label=`${cableTitle(c)}: ${endpointLabel(board,c.a)} ↔ ${endpointLabel(board,c.b)}`;
+        return <g key={c.id} data-cable={c.id} data-end-a={`${c.a.device}:${c.a.port}`} data-end-b={`${c.b.device}:${c.b.port}`} role="button" tabIndex={0} aria-label={`Inspect ${label}`} className="direct-link" onClick={()=>openLink(c.id)} onKeyDown={e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();openLink(c.id);}}}>
+         <title>{label}</title>
+         <path d={route} className="cable-hit"/>
+         <path d={route} className={`cable-route cable-${cableLegend(c)}${down?' down-cable':verified?' verified-cable':''}${tool==='inspect'&&chosenCable===c.id?' cable-selected':''}`}/>
+         {verified&&!down&&!reduceMotion&&<circle r="4.5" className="flow-dot"><animateMotion dur="1.3s" repeatCount="indefinite" path={route}/></circle>}
+        </g>;
+       })}</>;
+ if(focus&&focusDevice&&!chassisOpen){
   // Anchor beside the device box so the card never covers the gear or the port being edited.
   const [ax,ay]=toScreen(...nodeCoords(focusDevice)),scale=Math.min(mapSize.w/vw,mapSize.h/vh);
-  const W=300,gap=72*scale+14;
+  const W=300,gap=(panelSpec(focusDevice).w/2+(view==='dc'?RAIL+120:10))*scale+10;
   let left=ax+gap+W<mapSize.w-8?ax+gap:ax-gap-W;left=Math.max(8,Math.min(mapSize.w-W-8,left));
-  const top=Math.max(8,Math.min(Math.max(8,mapSize.h-380),ay-70));
+  let top=Math.max(8,Math.min(Math.max(8,mapSize.h-380),ay-70));
+  if(!show2D){left=Math.max(8,stageWidth-W-14);top=52;}
   const patchFocus=(delta:Partial<Device>,msg:string)=>patch(focusDevice.id,delta,msg);
-  focusCard=<section className="map-card" role="dialog" aria-label={focus.kind==='port'?'Port settings':'Device settings'} style={{left,top,width:W}} onPointerDown={e=>e.stopPropagation()}>
+  focusCard=<section className={show2D?'map-card':'map-card map-card-3d'} role="dialog" aria-label={focus.kind==='port'?'Port settings':'Device settings'} style={{left,top,width:W}} onPointerDown={e=>e.stopPropagation()}>
    {focus.kind==='device'?<DeviceCard board={board} device={focusDevice} onPatch={patchFocus} onPort={port=>{setConfigPort(port);setFocus({kind:'port',device:focusDevice.id,port});}} onClose={()=>setFocus(null)} onChassis={()=>{setFocus(null);showChassis(focusDevice.id);}} onCLI={()=>{setFocus(null);openCLI(focusDevice.id);}} onDelete={()=>{setFocus(null);removeById(focusDevice.id);}}/>
    :ports(focusDevice).includes(focus.port)?<PortCard board={board} device={focusDevice} port={focus.port} onPatch={patchFocus} onBoard={(next,msg)=>update(next,msg)} onBack={()=>setFocus({kind:'device',id:focusDevice.id})} onClose={()=>setFocus(null)} note={note}/>:null}
   </section>;
@@ -317,8 +380,7 @@ export function Builder({view}:{view:'network'|'dc'}){
      onDelete={id=>removeById(id)}
     />}
 
-    {chassisOpen&&d?<ChassisViewer board={board} device={d} onPatch={(delta,msg)=>patch(d.id,delta,msg)} initialDisassemble={initialDisassemble}/>:view==='network'?(
-     net3d?<NetworkScene
+    {chassisOpen&&d?<ChassisViewer board={board} device={d} onPatch={(delta,msg)=>patch(d.id,delta,msg)} initialDisassemble={initialDisassemble}/>:!show2D?(view==='network'?<NetworkScene
       board={board}
       highlight={highlight}
       selected={pick}
@@ -327,10 +389,24 @@ export function Builder({view}:{view:'network'|'dc'}){
       onHover={openHover}
       onDismissHover={dismissHoverNow}
       onInspect360={id=>showChassis(id)}
-     />:
+      onPort={(device,port)=>portTap({device,port})}
+      selectedPort={focus?.kind==='port'?{device:focus.device,port:focus.port}:null}
+     />:<RackScene
+      board={board}
+      highlight={highlight}
+      selected={pick}
+      onSelect={selectOnCanvas}
+      onHover={openHover}
+      onDismissHover={dismissHoverNow}
+      onInspect360={id=>showChassis(id)}
+      onPort={(device,port)=>portTap({device,port})}
+      selectedPort={focus?.kind==='port'?{device:focus.device,port:focus.port}:null}
+     />):(
      <div className="stage-fill map-stage" ref={mapStage}>
       <div className="equipment-palette" role="toolbar" aria-label="Equipment palette">
-       <span className="palette-title">Drag to map</span>
+       <span className="palette-title">{view==="dc"?"Drag into a rack":"Drag to map"}</span>
+       {view==="dc"&&<button className="palette-tile palette-rack" onClick={quickRack}><svg viewBox="0 0 32 20" aria-hidden="true" className="palette-glyph"><rect x="9" y="1" width="14" height="18" rx="1" fill="none" stroke="currentColor" strokeWidth="1.6"/><path d="M12 5h8M12 9h8M12 13h8" stroke="currentColor" strokeWidth="1.2"/></svg><span>+ Rack</span></button>}
+       {view==="dc"&&board.racks.length>0&&<button className="palette-tile" onClick={autoRack}><svg viewBox="0 0 32 20" aria-hidden="true" className="palette-glyph"><path d="M6 10h14M15 5l5 5-5 5" fill="none" stroke="currentColor" strokeWidth="1.8"/><rect x="22" y="2" width="7" height="16" rx="1" fill="none" stroke="currentColor" strokeWidth="1.4"/></svg><span>Auto-rack</span></button>}
        {paletteItems.map(item=><button key={item.kind} className="palette-tile" aria-label={`Add ${item.label}`} title={`${item.label} · ${item.hint}. Click to add, or drag onto the map.`}
         onPointerDown={e=>{if(e.button!==0)return;paletteDrag.current={kind:item.kind,pid:e.pointerId,sx:e.clientX,sy:e.clientY,moved:false};e.currentTarget.setPointerCapture(e.pointerId);}}
         onPointerMove={e=>{const g=paletteDrag.current;if(!g||g.pid!==e.pointerId)return;if(!g.moved&&Math.hypot(e.clientX-g.sx,e.clientY-g.sy)<6)return;g.moved=true;const r=mapStage.current?.getBoundingClientRect();if(r)setGhost({kind:g.kind,x:e.clientX-r.left,y:e.clientY-r.top});}}
@@ -373,7 +449,7 @@ export function Builder({view}:{view:'network'|'dc'}){
         const g=drag.current;
         if(g&&e.pointerId===g.pid){
          if(!g.moved&&Math.hypot(e.clientX-g.sx,e.clientY-g.sy)<4)return;
-         if(!g.moved)setFocus(null);g.moved=true;const p=point(e);shift(g.id,p.x-g.dx,p.y-g.dy);return;
+         if(!g.moved)setFocus(null);g.moved=true;const p=point(e);if(view==='dc')setDcDrag({id:g.dev,x:p.x-g.dx,y:p.y-g.dy});else shift(g.id,p.x-g.dx,p.y-g.dy);return;
         }
         const pd=panDrag.current;
         if(pd&&e.pointerId===pd.pid&&diagram.current){
@@ -398,92 +474,77 @@ export function Builder({view}:{view:'network'|'dc'}){
          return;
         }
         const g=drag.current;drag.current=null;
+        if(g&&e.pointerId===g.pid&&g.moved&&view==='dc'){const p=point(e);setDcDrag(null);dropInRack(g.dev,p.x-g.dx,p.y-g.dy);}
         if(g&&e.pointerId===g.pid&&!g.moved&&!connecting){setFocus({kind:'device',id:g.dev});}
         const pd=panDrag.current;panDrag.current=null;
         if(pd&&e.pointerId===pd.pid&&!pd.moved)setFocus(null);
        }}
-       onLostPointerCapture={()=>{drag.current=null;panDrag.current=null;wireRef.current=null;setWireDrag(null);}}
+       onLostPointerCapture={()=>{setDcDrag(null);drag.current=null;panDrag.current=null;wireRef.current=null;setWireDrag(null);}}
        onPointerCancel={()=>{drag.current=null;panDrag.current=null;wireRef.current=null;setWireDrag(null);}}
       >
-       <defs><pattern id="board-grid" width="22" height="22" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1" fill="#425d5a"/></pattern></defs>
+       <defs><pattern id="board-grid" width="22" height="22" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1.1" fill="#c3ced4"/></pattern></defs>
        <rect data-bg="1" x={cam2d.x-2000} y={cam2d.y-2000} width={vw+4000} height={vh+4000} fill="url(#board-grid)"/>
-       {board.devices.length===0&&<g className="empty-workbench" transform={`translate(${cam2d.x+vw/2} ${cam2d.y+vh/2})`}><text textAnchor="middle" className="empty-board">Add your first device</text><text textAnchor="middle" y="28" className="kind">Drag gear from the palette · drag between port dots to cable · click anything to configure</text></g>}
+       {view==='dc'&&board.racks.map((r,i)=>{const x0=rackX(i),h=r.units*U_H;return <g key={r.id} className="rack-frame">
+        <text x={x0+RACK_W/2} y={RACK_TOP-22} textAnchor="middle" className="rack-name">{r.name} · {r.units}U</text>
+        <rect x={x0-8} y={RACK_TOP-12} width={RACK_W+16} height={h+24} rx="4" className="rack-cabinet"/>
+        <rect x={x0+RAIL} y={RACK_TOP} width={RACK_FACE_W} height={h} className="rack-bay"/>
+        {Array.from({length:r.units},(_,k)=><g key={k}><line x1={x0+RAIL} x2={x0+RAIL+RACK_FACE_W} y1={RACK_TOP+k*U_H} y2={RACK_TOP+k*U_H} className="rack-u-line"/><text x={x0+RAIL-6} y={RACK_TOP+k*U_H+U_H/2+3} textAnchor="end" className="rack-u">{r.units-k}</text></g>)}
+        <rect x={x0+2} y={RACK_TOP} width={RAIL-6} height={h} className="rack-rail"/><rect x={x0+RAIL+RACK_FACE_W+4} y={RACK_TOP} width={RAIL-6} height={h} className="rack-rail"/>
+       </g>;})}
+       {view==='dc'&&<g className="staging-bench"><text x={stagingX+RACK_W/2} y={RACK_TOP-22} textAnchor="middle" className="rack-name">Staging bench · not racked</text><rect x={stagingX-8} y={RACK_TOP-12} width={RACK_W+16} height={Math.max(220,board.devices.filter(v=>!board.racks.some(r=>r.id===v.rack)||!catalog[v.kind].u).length*130+40)} rx="8" className="staging-area"/></g>}
+       {view==='dc'&&!board.racks.length&&<text x={rackX(0)+RACK_W/2} y={RACK_TOP+120} textAnchor="middle" className="empty-board">Click “+ Rack” in the palette</text>}
+       {board.devices.length===0&&view==='network'&&<g className="empty-workbench" transform={`translate(${cam2d.x+vw/2} ${cam2d.y+vh/2})`}><text textAnchor="middle" className="empty-board">Add your first device</text><text textAnchor="middle" y="28" className="kind">Drag gear from the palette · drag between port dots to cable · click anything to configure</text></g>}
        {board.devices.filter(x=>Boolean(x.stackOn)).map(x=>{
         const under=at(board,x.stackOn!);if(!under)return null;
         const [ux,uy]=nodeCoords(under),[cx,cy]=nodeCoords(x);
         const sid=`stack:${[x.id,under.id].sort().join(':')}`;
         return <path key={sid} d={`M${ux-56} ${uy} C ${ux-74} ${uy}, ${cx-74} ${cy}, ${cx-56} ${cy}`} fill="none" className={highlight.includes(sid)?'verified-cable':x.stackBackplane?'stack-ring':'copper-cable'}/>;
        })}
-       {board.cables.map((c,i)=>{
-        const [x1,y1]=portCoords(at(board,c.a.device)!,c.a.port),[x2,y2]=portCoords(at(board,c.b.device)!,c.b.port);
-        const verified=highlight.includes(c.id),down=!carrier(board,c)||hops.some(h=>h.cable===c.id&&!h.ok);
-        const railY=Math.max(y1,y2)+26+7*(i%3);
-        const route=`M${x1} ${y1} L${x1} ${railY} L${x2} ${railY} L${x2} ${y2}`;
-        const label=`${cableTitle(c)}: ${endpointLabel(board,c.a)} ↔ ${endpointLabel(board,c.b)}`;
-        return <g key={c.id} data-cable={c.id} data-end-a={`${c.a.device}:${c.a.port}`} data-end-b={`${c.b.device}:${c.b.port}`} role="button" tabIndex={0} aria-label={`Inspect ${label}`} className="direct-link" onClick={()=>openLink(c.id)} onKeyDown={e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();openLink(c.id);}}}>
-         <title>{label}</title>
-         <path d={route} className="cable-hit"/>
-         <path d={route} className={`cable-route cable-${cableLegend(c)}${down?' down-cable':verified?' verified-cable':''}${tool==='inspect'&&chosenCable===c.id?' cable-selected':''}`}/>
-         {verified&&!down&&!reduceMotion&&<circle r="4.5" className="flow-dot"><animateMotion dur="1.3s" repeatCount="indefinite" path={route}/></circle>}
-        </g>;
-       })}
+       {view==='network'&&cableLayer}
        {[...board.devices].sort((u,v)=>stackTier(board,u).index-stackTier(board,v).index).map(x=>{
-        const [nx,ny]=nodeCoords(x),tier=stackTier(board,x),base=stackRoot(board,x);
+        const [nx,ny]=nodeCoords(x),tier=stackTier(board,x),base=stackRoot(board,x),inRack=view==='dc'&&board.racks.some(r=>r.id===x.rack)&&Boolean(catalog[x.kind].u)&&dcDrag?.id!==x.id;
         return <g key={x.id} data-device={x.id} className="schematic-device" transform={`translate(${nx} ${ny})`} onPointerEnter={e=>anchorFromDom(x.id,e.currentTarget)} onPointerMove={clearHoverTimer} onPointerLeave={scheduleHoverClose}>
          <g role="button" tabIndex={0} aria-label={'Select '+x.name} aria-pressed={pick===x.id} onDoubleClick={()=>{if(!connecting)showChassis(x.id);}}
           onPointerDown={e=>{
            if(e.button!==0)return;e.stopPropagation();selectOnCanvas(x.id);dismissHoverNow();
            if(connecting)return;
-           const p=point(e);drag.current={id:base.id,dev:x.id,pid:e.pointerId,dx:p.x-base.x,dy:p.y-base.y,sx:e.clientX,sy:e.clientY,moved:false};diagram.current?.setPointerCapture(e.pointerId);
+           const p=point(e),ref=view==='dc'?{x:nx,y:ny}:base;drag.current={id:base.id,dev:x.id,pid:e.pointerId,dx:p.x-ref.x,dy:p.y-ref.y,sx:e.clientX,sy:e.clientY,moved:false};diagram.current?.setPointerCapture(e.pointerId);
           }}
           onKeyDown={e=>{
            const arrow:Record<string,[number,number]>={ArrowLeft:[-10,0],ArrowRight:[10,0],ArrowUp:[0,-10],ArrowDown:[0,10]};
            if(arrow[e.key]){e.preventDefault();const [dx,dy]=arrow[e.key];shift(base.id,base.x+dx,base.y+dy);}
            else if(e.key==='Enter'||e.key===' '){e.preventDefault();selectOnCanvas(x.id);}
           }}>
-          <rect x="-69" y="-24" width="138" height="48" rx="7" className={pick===x.id||focus?.kind==='device'&&focus.id===x.id?'active-node':'node'}/>
-          <circle cx="-59" cy="-14" r="3" fill={x.kind==='patch'?'#a4bad2':deviceOnline(x)?'#87e4bc':'#f06d61'}/>
-          {tier.total>1&&<g><rect x="49" y="-21" width="17" height="12" rx="3" fill="#29524a"/><text x="57" y="-12" textAnchor="middle" className="stack-badge">S{tier.index+1}</text></g>}
-          <text textAnchor="middle" y="-4">{x.name.length>23?x.name.slice(0,22)+'…':x.name}</text>
-          <text textAnchor="middle" y="12" className="kind">{catalog[x.kind].name}{x.kind==='patch'?'':deviceOnline(x)?'':' · off'}</text>
+          <Faceplate board={board} device={x} selected={pick===x.id||focus?.kind==='device'&&focus.id===x.id}/>
+          <text x={inRack?panelSpec(x).w/2+RAIL+10:-panelSpec(x).w/2} y={inRack?4:-panelSpec(x).h/2-8} className="dev-name"><tspan className={x.kind==='patch'?'dev-dot passive':deviceOnline(x)?'dev-dot on':'dev-dot off'}>●</tspan> {x.name}{tier.total>1&&view==='network'?` · stack ${tier.index+1}/${tier.total}`:''}<tspan className="dev-sub">{'  '}{panelSpec(x).view}{x.kind!=='patch'&&!deviceOnline(x)?' · powered off':''}</tspan></text>
          </g>
          {ports(x).map(p=>{
-          const e={device:x.id,port:p},[px,py]=diagramPortOffset(x,p),installed=cableAt(board,e);
+          const e={device:x.id,port:p},j=jackFor(x,p),installed=cableAt(board,e);if(!j)return null;
+          const hw=Math.max(14,j.w+5),hh=Math.max(14,j.h+5),cx=j.x+j.w/2,cy=j.y+j.h/2;
           const src=wireDrag?.from??(connecting&&wireStart.port?wireStart:null);
           const source=Boolean(src&&sameEndpoint(src,e))||connecting&&sameEndpoint(wireStart,e),dest=connecting&&sameEndpoint(wireEnd,e);
           const match=Boolean(src&&src.device!==x.id&&!installed&&cableTypesForPair(board,src,e).length>0);
           const selected=focus?.kind==='port'&&sameEndpoint(focus,e)||tool==='configure'&&pick===x.id&&p===(configPort||ports(x)[0]);
           const next=!src&&practiceNext&&(sameEndpoint(practiceNext.a,e)||sameEndpoint(practiceNext.b,e));
           const title=`${endpointLabel(board,e)} (${p}) — ${endpointConnectorText(x,p)} — ${installed?'linked':match?'compatible and free':'free'}`;
-          return <g key={p} transform={`translate(${px} ${py})`} data-port={`${x.id}:${p}`} role="button" tabIndex={0} aria-label={title} aria-pressed={Boolean(source||dest||selected)} className={`diagram-port port-${medium(p)}${installed?' port-busy':''}${source||dest||selected?' port-source':''}${match?' port-match':''}${next?' port-next':''}${src&&!source&&!dest&&!match?' port-dim':''}`}
+          return <g key={p} data-port={`${x.id}:${p}`} role="button" tabIndex={0} aria-label={title} aria-pressed={Boolean(source||dest||selected)} className={`diagram-port port-${medium(p)}${installed?' port-busy':''}${source||dest||selected?' port-source':''}${match?' port-match':''}${next?' port-next':''}${src&&!source&&!dest&&!match?' port-dim':''}`}
            onPointerDown={ev=>{if(ev.button!==0)return;ev.stopPropagation();dismissHoverNow();wireRef.current={from:e,pid:ev.pointerId,sx:ev.clientX,sy:ev.clientY,moved:false,busy:Boolean(installed)};diagram.current?.setPointerCapture(ev.pointerId);}}
            onKeyDown={ev=>{if(ev.key==='Enter'||ev.key===' '){ev.preventDefault();portTap(e);}}}>
-           <title>{title}</title><rect className="port-hit" x="-10" y="-10" width="20" height="20" rx="4"/><circle className="port-pin" r="4.8"/>
-           {(connecting||selected||wireDrag||next)&&<text className="port-label" textAnchor="middle" y="21">{p}</text>}
+           <title>{title}</title><rect className="port-hit" x={cx-hw/2} y={cy-hh/2} width={hw} height={hh} rx="3"/><rect className="port-ring" x={j.x-1.6} y={j.y-1.6} width={j.w+3.2} height={j.h+3.2} rx="1.6"/>
+           {(source||dest||selected||match||next)&&<text className="port-label" x={cx} y={j.y<0?j.y-3:j.y+j.h+7} textAnchor="middle">{p}</text>}
           </g>;
          })}
         </g>;
        })}
-       {wireDrag&&(()=>{const f=at(board,wireDrag.from.device);if(!f)return null;const [fx,fy]=portCoords(f,wireDrag.from.port);return <path className="wire-rubber" d={`M${fx} ${fy} C ${fx} ${fy+60}, ${wireDrag.x} ${wireDrag.y+60}, ${wireDrag.x} ${wireDrag.y}`}/>;})()}
+       {view==='dc'&&<g className="dc-cables">{cableLayer}</g>}
+       {wireDrag&&(()=>{const f=at(board,wireDrag.from.device);if(!f)return null;const [fx,fy]=portCoords(f,wireDrag.from.port);return <path className="wire-rubber" d={`M${fx} ${fy} C ${fx} ${fy+70}, ${wireDrag.x} ${wireDrag.y+70}, ${wireDrag.x} ${wireDrag.y}`}/>;})()}
       </svg>
       {focusCard}
       {ghost&&<div className="palette-ghost" style={{left:ghost.x,top:ghost.y}} aria-hidden="true"><PaletteGlyph kind={ghost.kind}/>{catalog[ghost.kind].name}</div>}
      </div>
-    ):three&&(board.racks.length>0||board.devices.length>0)?<RackScene
-     board={board}
-     highlight={highlight}
-     selected={pick}
-     onSelect={selectOnCanvas}
-     onHover={openHover}
-     onDismissHover={dismissHoverNow}
-     onInspect360={id=>showChassis(id)}
-    />:
-    <div className="rack-elevations" onPointerDown={e=>{if(e.target===e.currentTarget)dismissHoverNow();}}>
-     {!board.racks.length&&<p>No racks yet. Add one in the toolbox.</p>}
-     {board.racks.map(r=><section key={r.id}><h3>{r.name} · {r.units}U</h3><div className="rack-units" style={{gridTemplateRows:`repeat(${r.units},17px)`}}>{Array.from({length:r.units},(_,i)=><span key={i} style={{gridRow:i+1}}>{r.units-i}</span>)}{board.devices.filter(x=>x.rack===r.id).map(x=><button key={x.id} style={{gridRow:`${r.units-x.unit-catalog[x.kind].u+2} / span ${catalog[x.kind].u}`}} aria-pressed={pick===x.id} onPointerEnter={e=>anchorFromDom(x.id,e.currentTarget)} onPointerMove={clearHoverTimer} onPointerLeave={scheduleHoverClose} onClick={()=>selectOnCanvas(x.id)}>{deviceModelLabel(x)} · {x.name}</button>)}</div></section>)}
-     {benchStacks.length>0&&<section className="bench-stack-card"><h3>Staging bench / un-racked stacks</h3>{benchStacks.map(root=>{const members=stackChain(board,root.id).filter(m=>!m.rack);return <div key={root.id} className="bench-stack-tower">{[...members].reverse().map((m,i)=><button key={m.id} aria-pressed={pick===m.id} onPointerEnter={e=>anchorFromDom(m.id,e.currentTarget)} onPointerMove={clearHoverTimer} onPointerLeave={scheduleHoverClose} onClick={()=>selectOnCanvas(m.id)}>Tier {members.length-i} · {m.name}</button>)}</div>;})}</section>}
-    </div>}
+    )}
 
+    {!show2D&&!chassisOpen&&focusCard}
     <div className="hud-status-bar">
      <div className="notice hud-status" role="status">{notice}</div>
      {undoBoard&&<button className="undo-btn" onClick={undoDelete}>Undo delete</button>}
@@ -507,7 +568,7 @@ export function Builder({view}:{view:'network'|'dc'}){
        <label>Device type<select aria-label="Device type" value={kind} onChange={e=>{const next=e.target.value as Kind;setKind(next);setModelChoice(applianceModels[next][0].key);}}>{Object.entries(catalog).map(([id,x])=><option key={id} value={id}>{x.name}</option>)}</select></label>
        <label>Hardware model<select aria-label="Real hardware model" value={modelChoice} onChange={e=>setModelChoice(e.target.value)}>{applianceModels[kind].map(m=><option key={m.key} value={m.key}>{m.brand} · {m.model}</option>)}{kind==='switch'&&Object.entries(references).map(([id,r])=><option key={id} value={'reference:'+id}>{r.brand} · {r.model}</option>)}</select></label>
        <div className="workflow-row"><button className="primary" onClick={add}>Add device</button>{board.devices.length>=2&&<button onClick={()=>setStep('cables')}>Go to Connect</button>}</div>
-       {view==='network'&&!board.devices.length&&!board.racks.length&&<div className="workflow-hint practice-start"><strong>Wiring practice</strong><p>Start with four staged devices. You’ll make three links, configure access and trunk ports, then trace one VLAN end to end.</p><button onClick={()=>{replace(wiringPractice(),'Practice staged: start with the workstation → access switch link.');setNet3d(false);setStep('cables');}}>Start wiring practice</button></div>}
+       {view==='network'&&!board.devices.length&&!board.racks.length&&<div className="workflow-hint practice-start"><strong>Wiring practice</strong><p>Start with four staged devices. You’ll make three links, configure access and trunk ports, then trace one VLAN end to end.</p><button onClick={()=>{replace(wiringPractice(),'Practice staged: start with the workstation → access switch link.');setNet3d(false);setStep('cables');window.setTimeout(()=>fitRef.current(),0);}}>Start wiring practice</button></div>}
        {view==='dc'&&<details><summary>Add a rack</summary><label>Rack name<input value={rackName} maxLength={40} onChange={e=>setRackName(e.target.value)}/></label><label>Rack height (U)<input type="number" min="6" max="48" value={height} onChange={e=>setHeight(Number(e.target.value))}/></label><button onClick={rack}>Add rack</button></details>}
        {board.devices.length>0&&<details className="device-details"><summary>Device details{d?` · ${d.name}`:''}</summary>
         <label>Selected device<select aria-label="Selected device" value={pick} onChange={e=>select(e.target.value)}><option value="">Choose device</option>{options(board.devices)}</select></label>

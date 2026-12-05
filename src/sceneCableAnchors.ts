@@ -19,8 +19,8 @@ export function sceneAppliance(d:Device,b:Board):SceneAppliance{
  }else if(d.kind==='workstation'){
   // The compact workstation has no native jack. Draw the pilot's simulated USB-C adapter at the rear edge.
   const adapter=new T.Group();adapter.name='Simulated USB-C Ethernet adapter';adapter.position.set(.22,.03,-.25);mesh.add(adapter);
-  const housing=new T.Mesh(new T.BoxGeometry(.095,.061,.080),new T.MeshStandardMaterial({color:0x869aa3,metalness:.45,roughness:.48}));
-  const jack=new T.Mesh(new T.BoxGeometry(.062,.037,.014),new T.MeshStandardMaterial({color:0x182326}));
+  const housing=new T.Mesh(new T.BoxGeometry(.095,.061,.080),new T.MeshStandardMaterial({color:0x3a3f44,metalness:.3,roughness:.5}));
+  const jack=new T.Mesh(new T.BoxGeometry(.062,.037,.014),new T.MeshStandardMaterial({color:0x0b0d0f,roughness:.85}));
   jack.name='Cu1 socket';jack.position.z=-.041;adapter.add(housing,jack);
   sockets.set('Cu1',{mesh:jack,side:'rear'});
  }else{
@@ -47,21 +47,82 @@ export function worldSocket({mesh,side}:PortSocket):SceneAnchor{
  return {point,normal};
 }
 
+/** Jacket colours tuned for the light 3D environment. */
+export const CABLE_COLORS={
+ 'cat6-ethernet':0x2f6fd6,'cat6a-ethernet':0x5b4fd0,'om4-lc-lc':0x12a5b8,'os2-lc-lc':0xd9a400,'sfp28-dac':0x3d434a,
+ down:0xd23b3b,verified:0xf08c00,
+} as const;
 const sheath={
- 'cat6-ethernet':{color:0x7ee0b1,medium:'copper',gauge:1,roughness:.54},
- 'cat6a-ethernet':{color:0x61c9a1,medium:'copper',gauge:1.12,roughness:.54},
- 'om4-lc-lc':{color:0x7ad9ff,medium:'fiber',gauge:.82,roughness:.42},
- 'os2-lc-lc':{color:0xf1d266,medium:'fiber',gauge:.82,roughness:.42},
- 'sfp28-dac':{color:0xa4aab7,medium:'copper',gauge:1.26,roughness:.76},
+ 'cat6-ethernet':{color:CABLE_COLORS['cat6-ethernet'],medium:'copper',gauge:1,roughness:.55},
+ 'cat6a-ethernet':{color:CABLE_COLORS['cat6a-ethernet'],medium:'copper',gauge:1.12,roughness:.55},
+ 'om4-lc-lc':{color:CABLE_COLORS['om4-lc-lc'],medium:'fiber',gauge:.82,roughness:.42},
+ 'os2-lc-lc':{color:CABLE_COLORS['os2-lc-lc'],medium:'fiber',gauge:.82,roughness:.42},
+ 'sfp28-dac':{color:CABLE_COLORS['sfp28-dac'],medium:'copper',gauge:1.26,roughness:.6},
 } as const;
 
 export function sceneCableAppearance(c:Pick<Cable,'type'|'media'>,up:boolean,verified:boolean){
  // media is the legacy connection lane; a typed DAC uses that cage but has a copper twinax jacket.
  const profile=sheath[c.type??(c.media==='fiber'?'om4-lc-lc':'cat6-ethernet')];
  const color=new T.Color(profile.color);
- if(verified)color.lerp(new T.Color(0xffe083),.58);
- else if(!up)color.lerp(new T.Color(0xe8736b),.58);
+ // Verified runs turn orange but keep a trace of the jacket so media stay distinguishable; down runs are red.
+ if(verified)color.lerp(new T.Color(CABLE_COLORS.verified),.72);
+ else if(!up)color.set(CABLE_COLORS.down);
  return {...profile,color};
+}
+
+export type PortRef={device:string;port:string};
+/** Port hit targets carry this userData; walk up from a raycast hit to find it. */
+export type PortHitData={portHit:true;deviceId:string;port:string};
+
+function socketBounds(socket:PortSocket){
+ if(!socket.mesh.geometry.boundingBox)socket.mesh.geometry.computeBoundingBox();
+ return socket.mesh.geometry.boundingBox!;
+}
+
+/**
+ * Add one invisible, forgiving pick box per simulated socket. Each box is a child of the socket mesh,
+ * so the click target and the cable anchor share one transform. It is wider/taller than the bore and
+ * protrudes outward from the face, so a ray from the front reaches it before the chassis.
+ */
+export function addPortHitTargets(appliance:SceneAppliance,deviceId:string):T.Mesh[]{
+ const out:T.Mesh[]=[];
+ for(const [port,socket] of appliance.sockets){
+  const bounds=socketBounds(socket),size=bounds.getSize(new T.Vector3()),center=bounds.getCenter(new T.Vector3());
+  const depth=Math.max(size.z*3,size.y*.9),out_=socket.side==='front'?1:-1;
+  const hit=new T.Mesh(new T.BoxGeometry(size.x*1.45,size.y*1.8,depth),new T.MeshBasicMaterial({color:0xffffff}));
+  hit.position.set(center.x,center.y,(socket.side==='front'?bounds.max.z:bounds.min.z)+out_*(depth/2-size.z*.9));
+  hit.visible=false;hit.castShadow=false;hit.name=`${port} hit target`;
+  hit.userData={portHit:true,deviceId,port} satisfies PortHitData;
+  socket.mesh.add(hit);out.push(hit);
+ }
+ return out;
+}
+
+/** The first port target along a sorted raycast hit list, if a port (not a chassis) is nearest. */
+export function portFromHits(hits:readonly T.Intersection[]):PortRef|null{
+ const first=hits[0];if(!first)return null;
+ const data=first.object.userData as Partial<PortHitData>;
+ return data.portHit?{device:String(data.deviceId),port:String(data.port)}:null;
+}
+
+/** A flat outline (plus optional fill) placed just outside a socket face, in the socket's local space. */
+export function portHighlight(socket:PortSocket,color:number,selected:boolean):T.Group{
+ const bounds=socketBounds(socket),size=bounds.getSize(new T.Vector3()),center=bounds.getCenter(new T.Vector3());
+ const ow=size.x*(selected?1.7:1.55),oh=size.y*(selected?1.95:1.75),iw=size.x*1.12,ih=size.y*1.2;
+ const frame=new T.Shape([new T.Vector2(-ow/2,-oh/2),new T.Vector2(ow/2,-oh/2),new T.Vector2(ow/2,oh/2),new T.Vector2(-ow/2,oh/2)]);
+ frame.holes.push(new T.Path([new T.Vector2(-iw/2,-ih/2),new T.Vector2(-iw/2,ih/2),new T.Vector2(iw/2,ih/2),new T.Vector2(iw/2,-ih/2)]));
+ const g=new T.Group();g.name=selected?'selected port highlight':'hover port highlight';
+ const ring=new T.Mesh(new T.ShapeGeometry(frame),new T.MeshBasicMaterial({color,side:T.DoubleSide,transparent:true,opacity:.95,depthWrite:false}));
+ ring.renderOrder=20;ring.raycast=()=>{};g.add(ring);
+ if(selected){
+  const fill=new T.Mesh(new T.PlaneGeometry(iw,ih),new T.MeshBasicMaterial({color,side:T.DoubleSide,transparent:true,opacity:.42,depthWrite:false}));
+  fill.renderOrder=21;fill.raycast=()=>{};fill.name='selected port fill';g.add(fill);
+ }
+ const out_=socket.side==='front'?1:-1;
+ g.position.set(center.x,center.y,(socket.side==='front'?bounds.max.z:bounds.min.z)+out_*size.z*.35);
+ g.userData.portHighlight=true;
+ socket.mesh.add(g);
+ return g;
 }
 
 /** A continuous, slightly slack run whose end tangents follow the two physical jack normals. */

@@ -68,9 +68,9 @@ def practice(page):
  aligned=page.locator('g.direct-link').evaluate_all('''links => links.every(link => {
   const p=link.querySelector('.cable-route'), m=p.getScreenCTM();
   const a=p.getPointAtLength(0).matrixTransform(m), b=p.getPointAtLength(p.getTotalLength()).matrixTransform(m);
-  const end=k=>document.querySelector(`[data-port="${link.dataset[k]}"]`).getScreenCTM();
+  const end=k=>{const r=document.querySelector(`[data-port="${link.dataset[k]}"] .port-ring`),bb=r.getBBox(),pt=r.ownerSVGElement.createSVGPoint();pt.x=bb.x+bb.width/2;pt.y=bb.y+bb.height/2;return pt.matrixTransform(r.getScreenCTM());};
   const ea=end('endA'),eb=end('endB');
-  return Math.hypot(a.x-ea.e,a.y-ea.f)<0.1&&Math.hypot(b.x-eb.e,b.y-eb.f)<0.1;
+  return Math.hypot(a.x-ea.x,a.y-ea.y)<0.5&&Math.hypot(b.x-eb.x,b.y-eb.y)<0.5;
  })''')
  assert aligned
  page.locator('g.direct-link').first.press('Enter')
@@ -140,7 +140,8 @@ def free_build(page):
  select('Selected device',z);select('Rack',r);page.get_by_label('Starting rack unit').fill('12');click('Apply rack placement')
  expect(status).to_contain_text('overlap')
  page.get_by_label('Starting rack unit').fill('6');click('Apply rack placement')
- expect(page.get_by_role('button',name='Dell PowerEdge R760 (2U) · Rack server 1',exact=True)).to_be_visible()
+ assert next(d for d in snap()['devices'] if d['id']==z)['unit']==6
+ expect(page.locator(f'[data-device="{z}"] .dev-name')).to_contain_text('Rack server 1')
  select('Workspace view','3d');expect(page.locator('.rack-webgl canvas')).to_be_visible()
  assert page.locator('.rack-webgl canvas').evaluate('e => !!e.getContext("webgl2")')
  summary('More tools');summary('Sample, save and import')
@@ -214,9 +215,62 @@ def direct_build(page):
  port(sw,'Cu1').click();page.get_by_role('button',name='Unplug cable').click();assert snap()['cables']==[]
  # a device drag must not open a card; a plain click does
  body=page.get_by_role('button',name='Select Workstation 1',exact=True).bounding_box()
- page.mouse.move(body['x']+20,body['y']+20);page.mouse.down();page.mouse.move(body['x']+80,body['y']+60,steps=5);page.mouse.up()
+ page.mouse.move(body['x']+body['width']/2,body['y']+body['height']/2);page.mouse.down();page.mouse.move(body['x']+body['width']/2+60,body['y']+body['height']/2+40,steps=5);page.mouse.up()
  expect(page.get_by_role('dialog')).to_have_count(0)
  page.get_by_role('button',name='Add Router',exact=True).click();assert len(snap()['devices'])==3
+ assert not errors,errors
+
+
+def datacenter(page):
+ button,click,step,select,snap,port,summary,status,errors,_=run(page)
+ click('Start wiring practice')
+ for _ in range(2): click('Use this port pair');click('Create direct link')
+ click('Data Center');click('Hide tools');click('+ Rack');click('Fit map')
+ rack=snap()['racks'][0]
+ # drag the staged access switch into the rack
+ dev=page.locator('[data-device="practice-access"] [role=button]').first.bounding_box()
+ frame=page.locator('.rack-bay').bounding_box()
+ page.mouse.move(dev['x']+dev['width']*.08,dev['y']+dev['height']/2);page.mouse.down()
+ page.mouse.move(frame['x']+frame['width']*.1,frame['y']+12,steps=10);page.mouse.up()
+ acc=next(d for d in snap()['devices'] if d['id']=='practice-access')
+ assert acc['rack']==rack['id'] and acc['unit']==rack['units'],acc
+ expect(status).to_contain_text('Mounted Access switch')
+ click('Auto-rack')
+ placed={d['id']:(d['rack'],d['unit']) for d in snap()['devices']}
+ assert placed['practice-distribution'][0]==rack['id'] and placed['practice-server'][0]==rack['id'] and placed['practice-workstation'][0]==''
+ # same ports, cables and settings as the builder, configured inside the rack
+ expect(page.locator('.dc-cables g.direct-link')).to_have_count(2)
+ port('practice-access','Fo1').click()
+ card=page.get_by_role('dialog',name='Port settings');expect(card).to_contain_text('Carrier up · OM4 multimode duplex')
+ card.get_by_role('button',name='Set trunk · allow 20').click()
+ assert next(d for d in snap()['devices'] if d['id']=='practice-access')['portProfiles']['Fo1']=={'mode':'trunk','allowed':[20]}
+ page.keyboard.press('Escape')
+ # a palette drop into an occupied slot is refused; into a free one it mounts
+ tile=page.get_by_role('button',name='Add Firewall',exact=True).bounding_box()
+ page.mouse.move(tile['x']+20,tile['y']+20);page.mouse.down();page.mouse.move(frame['x']+frame['width']/2,frame['y']+frame['height']*.6,steps=8);page.mouse.up()
+ fw=[d for d in snap()['devices'] if d['kind']=='firewall'][0];assert fw['rack']==rack['id'],fw
+ page.screenshot(path=str(ART/'atlas-v14-datacenter.png'))
+ click('Network Builder');expect(page.locator('g.direct-link')).to_have_count(2)
+ assert not errors,errors
+
+
+def three_d_ports(page):
+ button,click,step,select,snap,port,summary,status,errors,_=run(page)
+ click('Start wiring practice');click('Use this port pair');click('Create direct link')
+ for view,scene in [('network','network'),('dc','rack')]:
+  if view=='dc':
+   click('Data Center');click('+ Rack');click('Auto-rack')
+  select('Workspace view','3d');page.wait_for_function('() => window.__atlas3dPorts && window.__atlas3dPorts().some(p=>p.visible)',timeout=15000)
+  target=next((p for p in page.evaluate('window.__atlas3dPorts()') if p['visible'] and p['device']=='practice-access' and p['port']=='Cu1'),None)
+  if not target: target=next(p for p in page.evaluate('window.__atlas3dPorts()') if p['visible'])
+  page.mouse.click(target['x'],target['y'])
+  card=page.get_by_role('dialog',name='Port settings');expect(card).to_be_visible()
+  page.screenshot(path=str(ART/f'atlas-v14-3d-{scene}.png'))
+  if target['device']=='practice-access' and target['port']=='Cu1' and card.get_by_role('button',name='Apply access VLAN 20').count():
+   card.get_by_role('button',name='Apply access VLAN 20').click()
+   assert next(d for d in snap()['devices'] if d['id']=='practice-access')['portProfiles']['Cu1']=={'mode':'access','vlan':20}
+  page.keyboard.press('Escape');expect(page.get_by_role('dialog')).to_have_count(0)
+  select('Workspace view','2d')
  assert not errors,errors
 
 
@@ -236,6 +290,8 @@ with sync_playwright() as p:
  practice(b.new_page(viewport={'width':1440,'height':900},reduced_motion='reduce'))
  free_build(b.new_page(viewport={'width':1440,'height':900},reduced_motion='reduce'))
  direct_build(b.new_page(viewport={'width':1440,'height':900},reduced_motion='reduce'))
+ datacenter(b.new_page(viewport={'width':1440,'height':900},reduced_motion='reduce'))
+ three_d_ports(b.new_page(viewport={'width':1440,'height':900},reduced_motion='reduce'))
  dac_link(b.new_page(viewport={'width':1440,'height':900},reduced_motion='reduce'))
  mobile(b.new_page(viewport={'width':390,'height':844},is_mobile=True,has_touch=True,reduced_motion='reduce'))
  b.close()

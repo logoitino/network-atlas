@@ -163,3 +163,68 @@
  .palette-tile span{font-size:11px}
  .map-card{left:6px!important;right:6px;width:auto!important;top:auto!important;bottom:6px;max-height:70%}
 }
+
+/* v14 light workbench: pale map so dark equipment faceplates read clearly */
+.workflow-stage .builder-diagram{background:linear-gradient(180deg,#f2f5f7,#e4eaee)}
+.workflow-stage .builder-diagram text{fill:#1d2b33}
+.workflow-stage .builder-diagram .dev-name{font:600 11px system-ui,sans-serif;fill:#14232b}
+.workflow-stage .builder-diagram .dev-name .dev-sub{font:500 9.5px system-ui,sans-serif;fill:#5a6c75}
+.workflow-stage .builder-diagram .dev-dot.on{fill:#17a35f}.workflow-stage .builder-diagram .dev-dot.off{fill:#d23b3b}.workflow-stage .builder-diagram .dev-dot.passive{fill:#7f9099}
+.builder-diagram .fp-brand{font:600 5.6px system-ui,sans-serif;letter-spacing:.04em}
+.workflow-stage .builder-diagram .fp-module{font:500 4.8px system-ui,sans-serif;fill:#c9d1d6}
+.workflow-stage .builder-diagram .fp-screen{font:500 9px system-ui,sans-serif;fill:#cfe7ee}
+.builder-diagram .fp-selected{fill:none;stroke:#0e8f6a;stroke-width:2.2;stroke-dasharray:5 3}
+.workflow-stage .builder-diagram .empty-board{fill:#2c3e47}
+.workflow-stage .builder-diagram .kind{fill:#4d5f68}
+.builder-diagram .diagram-port .port-ring{fill:none;stroke:#13a37c;stroke-width:1.1;pointer-events:none}
+.builder-diagram .diagram-port:hover .port-ring,.builder-diagram .diagram-port:focus-visible .port-ring{stroke:#f0a400;stroke-width:2}
+.builder-diagram .diagram-port.port-busy .port-ring{stroke:#5b7c88}
+.builder-diagram .diagram-port.port-match .port-ring{fill:rgba(25,195,125,.28);stroke:#0fa968;stroke-width:2.4}
+.builder-diagram .diagram-port.port-source .port-ring{fill:rgba(240,164,0,.3);stroke:#e08e00;stroke-width:2.4}
+.builder-diagram .diagram-port.port-next .port-ring{stroke:#e08e00;stroke-width:2.4}
+@media (prefers-reduced-motion:no-preference){.builder-diagram .diagram-port.port-next .port-ring{animation:ringPulse 1.2s ease-in-out infinite}}
+@keyframes ringPulse{50%{stroke-width:4.5;stroke-opacity:.5}}
+.builder-diagram .diagram-port.port-dim{opacity:.35}
+.workflow-stage .builder-diagram .port-label{fill:#14232b;stroke:#f2f5f7;stroke-width:2.6px;paint-order:stroke;font:600 6.5px ui-monospace,monospace}
+.cable-copper{stroke:#2f6fd6}.cable-fiber{stroke:#12a5b8}.cable-os2{stroke:#d9a400}.cable-dac{stroke:#3d434a}
+.builder-diagram .cable-route{stroke-width:2.8}
+.builder-diagram .cable-route.down-cable{stroke:#d23b3b;stroke-dasharray:6 5}
+.builder-diagram .cable-route.verified-cable{stroke:#f08c00;stroke-width:4}
+.builder-diagram .flow-dot{fill:#fff;stroke:#f08c00;stroke-width:2}
+.builder-diagram .wire-rubber{stroke:#e08e00}
+.builder-diagram .rack-cabinet{fill:#22272c;stroke:#11161a}
+.builder-diagram .rack-bay{fill:#3a4148}
+.builder-diagram .rack-u-line{stroke:#4c555d;stroke-width:.6}
+.builder-diagram .rack-rail{fill:#9aa4ab}
+.workflow-stage .builder-diagram .rack-u{font:600 8px ui-monospace,monospace;fill:#cfd8dd}
+.workflow-stage .builder-diagram .rack-name{font:650 12px system-ui,sans-serif;fill:#14232b}
+.builder-diagram .staging-area{fill:rgba(255,255,255,.55);stroke:#9fb0b8;stroke-dasharray:6 4}
+/* light chrome for the tools that float on the light map */
+.equipment-palette,.workflow-stage .map-nav-pill{background:rgba(255,255,255,.94);border-color:#c5d1d7;box-shadow:0 6px 18px rgba(20,40,50,.12)}
+.palette-title,.workflow-stage .map-nav-pill .fine{color:#4d5f68}
+.palette-tile,.workflow-stage .map-nav-pill button{background:#f3f6f8;color:#14232b;border-color:#c0ccd2}
+.palette-tile:hover:not([disabled]),.workflow-stage .map-nav-pill button:hover:not([disabled]){background:#e2f3ec;border-color:#0e8f6a}
+.palette-glyph{color:#2f4f5c}
+.palette-ghost{background:#ffffff;color:#14232b;border-color:#0e8f6a}
+.map-card{background:#ffffff;color:#14232b;border-color:#c5d1d7;box-shadow:0 18px 40px rgba(20,40,50,.22)}
+.map-card label{color:#33474f}
+.map-card :is(input,select){background:#f6f9fa;color:#14232b;border-color:#b6c4cb}
+.map-card button{background:#f0f4f6;color:#14232b;border-color:#b9c7ce}
+.map-card button:hover:not([disabled]){background:#e2f3ec}
+.map-card button.primary,.map-card button[aria-pressed=true]{background:#0e8f6a;color:#fff;border-color:#0e8f6a}
+.map-card .danger-btn{background:#fff1f0;color:#a52a24;border-color:#e6b0ab}
+.map-card-kicker,.map-card-ok{color:#0e8f6a}
+.map-card-sub{color:#53656e}
+.chip-slot{color:#0e7a5b;border-color:#9fd3c2}
+.map-port-chip small{color:#5b6d76}
+.map-card-status{background:#f2f6f8;border-left-color:#9aaab2}
+.map-card-status p{color:#3b4e57}
+.map-card-status.is-up{border-left-color:#17a35f}
+.map-card-status.is-down{background:#fff3f2;border-left-color:#d23b3b}
+.map-card-rec{background:#ecf8f3;border-color:#a6dcc6}.map-card-rec p{color:#1d3b31}
+.map-card-more{border-top-color:#d6e0e5}
+.map-card .fine{color:#5b6d76}
+.map-card-3d{position:absolute;z-index:6}
+
+.builder-diagram .dc-cables .cable-hit{pointer-events:none}
+.builder-diagram .dc-cables .cable-route{opacity:.92;stroke-width:2.4}
