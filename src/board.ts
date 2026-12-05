@@ -10,7 +10,8 @@ export const W=860,H=420,MIN_X=-2400,MAX_X=3200,MIN_Y=-1600,MAX_Y=2000;
 export const catalog={switch:{name:'Ethernet switch',u:1,ports:['Cu1','Cu2','Cu3','Cu4','Fo1','Fo2']},router:{name:'Router',u:2,ports:['Cu1','Cu2','Fo1','Fo2']},server:{name:'Rack server',u:2,ports:['Cu1','Cu2','Fo1']},patch:{name:'Fiber patch panel',u:1,ports:['Fo1','Fo2']},workstation:{name:'Workstation',u:0,ports:['Cu1']},ap:{name:'Wireless AP',u:0,ports:['Cu1']},phone:{name:'IP phone',u:0,ports:['Cu1']},firewall:{name:'Firewall',u:1,ports:['Cu1','Cu2','Fo1']},power:{name:'Rack power shelf',u:1,ports:[]}} as const;
 export type PortProfile={mode:'access';vlan:number}|{mode:'trunk';allowed:number[]};
 export type Kind=keyof typeof catalog;
-export type Device={id:string;kind:Kind;name:string;x:number;y:number;power:boolean;vlan:number;rack:string;unit:number;disabled:string[];portProfiles?:Record<string,PortProfile>;reference?:Reference;optics?:Record<string,OpticKind>;psus?:[boolean,boolean];pulledFan?:number;stackOn?:string;stackBackplane?:boolean;yaw?:number;modelKey?:ApplianceModel;net?:NetConfig;/** Fan/PSU airflow override (default front-to-back = port-side intake). */airflow?:'front-to-back'|'back-to-front'};
+export type Device={id:string;kind:Kind;name:string;x:number;y:number;power:boolean;vlan:number;rack:string;unit:number;disabled:string[];portProfiles?:Record<string,PortProfile>;reference?:Reference;optics?:Record<string,OpticKind>;psus?:[boolean,boolean];pulledFan?:number;stackOn?:string;stackBackplane?:boolean;yaw?:number;modelKey?:ApplianceModel;net?:NetConfig;/** Fan/PSU airflow override (default front-to-back = port-side intake). */airflow?:'front-to-back'|'back-to-front';/** Field-replaceable unit state (PSU/fan/module bays, ID beacon). Missing entries = installed and healthy. */hw?:HwState};
+export type HwState={psus?:{slot:number;installed:boolean;failed?:boolean;model?:string}[];fans?:{slot:number;installed:boolean;failed?:boolean}[];modules?:{slot:string;model?:string;installed:boolean}[];beacon?:boolean};
 /** `standard` defaults to 19-inch EIA; 'orv3' is a 21-inch Open Rack V3 bay counted in 48 mm OpenU. */
 export type Rack={id:string;name:string;units:number;standard?:RackStandard;/** Floor-plan row letter (default 'A'); rows alternate facing so fronts share a cold aisle. */row?:string;/** Blanking panels in empty U (default true). */blanking?:boolean};
 export type {RackStandard};
@@ -78,7 +79,11 @@ export function sanitizeNet(v:unknown):NetConfig|undefined{
  const okIp=(x:unknown)=>typeof x==='string'&&IPV4.test(x);
  const scrub=(o:Record<string,unknown>)=>{for(const k of ['ip','mask','gateway','dns','nextHop','prefix','network','routerId','server','net','wildcard'])if(k in o&&!okIp(o[k]))delete o[k];return o;};
  const walk=(x:unknown):unknown=>Array.isArray(x)?x.slice(0,256).map(walk):x&&typeof x==='object'?scrub(Object.fromEntries(Object.entries(x as Record<string,unknown>).slice(0,256).map(([k,val])=>[k,walk(val)]))):typeof x==='string'?x.slice(0,200):x;
- return walk(n) as NetConfig;
+ const out=walk(n) as NetConfig;
+ // Long text fields (saved startup-config, banners) keep up to 60 KB instead of the 200-char default.
+ if(typeof (n as {startup?:unknown}).startup==='string')out.startup=String((n as {startup:string}).startup).slice(0,60_000);
+ if(typeof (n as {banner?:unknown}).banner==='string')out.banner=String((n as {banner:string}).banner).slice(0,2000);
+ return out;
 }
 const id=(v:unknown):v is string=>typeof v==='string'&&/^[a-zA-Z0-9-]{1,64}$/.test(v);
 const name=(v:unknown):v is string=>typeof v==='string'&&v.trim().length>0&&v.length<=40;
@@ -109,6 +114,17 @@ export function compactVlans(list:readonly number[]):string{
 export function serializeBoard(b:Board,space?:number):string{
  return JSON.stringify({...b,devices:b.devices.map(d=>d.portProfiles?{...d,portProfiles:Object.fromEntries(Object.entries(d.portProfiles).map(([k,v])=>[k,v.mode==='trunk'?{mode:'trunk',allowed:compactVlans(v.allowed)}:v]))}:d)},null,space);
 }
+function parseHw(v:unknown,dev:string):HwState{
+ const bad=()=>fail(`Invalid hardware state on ${dev}.`);
+ if(!v||typeof v!=='object'||Array.isArray(v))bad();const h=v as Record<string,unknown>,out:HwState={};
+ const arr=(x:unknown)=>{if(x===undefined)return undefined;if(!Array.isArray(x)||x.length>16)bad();return x as Record<string,unknown>[];};
+ const model=(m:unknown)=>m===undefined?undefined:typeof m==='string'&&m.length<=40?m:bad();
+ const ps=arr(h.psus);if(ps)out.psus=ps.map(p=>{if(!p||!int(p.slot,1,16)||typeof p.installed!=='boolean'||(p.failed!==undefined&&typeof p.failed!=='boolean'))bad();const m=model(p.model);return {slot:p.slot as number,installed:p.installed as boolean,...(p.failed?{failed:true}:{}),...(m?{model:m}:{})};});
+ const fs=arr(h.fans);if(fs)out.fans=fs.map(p=>{if(!p||!int(p.slot,1,16)||typeof p.installed!=='boolean'||(p.failed!==undefined&&typeof p.failed!=='boolean'))bad();return {slot:p.slot as number,installed:p.installed as boolean,...(p.failed?{failed:true}:{})};});
+ const ms=arr(h.modules);if(ms)out.modules=ms.map(p=>{if(!p||typeof p.slot!=='string'||!/^[A-Za-z0-9 -]{1,12}$/.test(p.slot)||typeof p.installed!=='boolean')bad();const m=model(p.model);return {slot:p.slot as string,installed:p.installed as boolean,...(m?{model:m}:{})};});
+ if(h.beacon!==undefined){if(typeof h.beacon!=='boolean')bad();if(h.beacon)out.beacon=true;}
+ return out;
+}
 export function parseBoard(raw:string):Board{
  if(typeof raw!=='string'||!raw.trim())fail('The layout file is empty.');
  if(raw.length>MAX_LAYOUT_BYTES)fail(`Layout is ${(raw.length/1e6).toFixed(1)} MB; the limit is ${MAX_LAYOUT_BYTES/1e6} MB.`);
@@ -133,8 +149,9 @@ export function parseBoard(raw:string):Board{
   if(d.yaw!==undefined&&!int(d.yaw,0,359))fail('Invalid device rotation.');
   if(d.modelKey!==undefined&&!isApplianceModel(d.kind,d.modelKey))fail('Invalid named hardware profile.');
   if(d.airflow!==undefined&&d.airflow!=='front-to-back'&&d.airflow!=='back-to-front')fail('Invalid airflow.');
+  const hw=d.hw===undefined?undefined:parseHw(d.hw,d.name);
   const problem=mountIssue(b,d,d.rack,d.unit);if(problem)fail(problem);ids.add(d.id);
-  b.devices.push({id:d.id,name:d.name,kind:d.kind,x:d.x,y:d.y,power:d.power,vlan:d.vlan,unit:d.unit,rack:d.rack,disabled:[...new Set(d.disabled)],...(Object.keys(pp).length?{portProfiles:pp}:{}),...(d.reference?{reference:d.reference}:{}),...(Object.keys(op).length?{optics:op}:{}),...(psus?{psus}:{}),...(d.pulledFan?{pulledFan:d.pulledFan}:{}),...(d.stackOn?{stackOn:d.stackOn}:{}),...(d.stackBackplane!==undefined?{stackBackplane:d.stackBackplane}:{}),...(d.yaw?{yaw:d.yaw}:{}),...(d.modelKey?{modelKey:d.modelKey}:{}),...(d.airflow?{airflow:d.airflow}:{}),...(sanitizeNet(d.net)?{net:sanitizeNet(d.net)}:{})});
+  b.devices.push({id:d.id,name:d.name,kind:d.kind,x:d.x,y:d.y,power:d.power,vlan:d.vlan,unit:d.unit,rack:d.rack,disabled:[...new Set(d.disabled)],...(Object.keys(pp).length?{portProfiles:pp}:{}),...(d.reference?{reference:d.reference}:{}),...(Object.keys(op).length?{optics:op}:{}),...(psus?{psus}:{}),...(d.pulledFan?{pulledFan:d.pulledFan}:{}),...(d.stackOn?{stackOn:d.stackOn}:{}),...(d.stackBackplane!==undefined?{stackBackplane:d.stackBackplane}:{}),...(d.yaw?{yaw:d.yaw}:{}),...(d.modelKey?{modelKey:d.modelKey}:{}),...(d.airflow?{airflow:d.airflow}:{}),...(hw?{hw}:{}),...(sanitizeNet(d.net)?{net:sanitizeNet(d.net)}:{})});
  }
  const claimed=new Set<string>();
  for(const d of b.devices){
