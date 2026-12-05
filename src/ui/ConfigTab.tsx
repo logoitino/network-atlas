@@ -1,0 +1,163 @@
+import {useEffect,useRef,useState} from 'react';
+import {ports,type Board,type Device,type PortProfile} from '../board';
+import {realPortName} from '../references';
+import {portProfile} from '../switching';
+import type {DhcpPool,IfaceCfg,NetConfig,StaticRoute} from '../net/types';
+
+const IPV4=/^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}$/;
+const okIp=(s:string)=>IPV4.test(s.trim());
+const okMask=(s:string)=>{if(!okIp(s))return false;const b=s.split('.').map(Number).reduce((a,o)=>a*256+o,0)>>>0;const inv=(~b)>>>0;return (inv&(inv+1))===0;};
+const cidr=(m:string)=>m.split('.').map(Number).reduce((a,o)=>a+o.toString(2).split('1').length-1,0);
+export const isRouterLike=(d:Device)=>d.kind==='router'||d.kind==='firewall'||(d.kind==='switch'&&Boolean(d.net?.ipRouting));
+export const isHost=(d:Device)=>d.kind==='workstation'||d.kind==='server'||d.kind==='ap'||d.kind==='phone';
+
+type Section={id:string;label:string;group:string};
+
+/** Packet Tracer-style Config tab: GUI forms that write the same config the CLI does, with the equivalent IOS commands echoed. */
+export function ConfigTab({board,device,onNet,onPatch,note,initialPort}:{board:Board;device:Device;onNet:(net:NetConfig,cmds:string[])=>void;onPatch:(delta:Partial<Device>,msg:string)=>void;note:(m:string)=>void;initialPort?:string}){
+ const d=device,net=d.net??{},sw=d.kind==='switch',rl=isRouterLike(d)||d.kind==='switch';
+ const sections:Section[]=[{id:'global',label:'Settings',group:'Global'},
+  ...(rl?[{id:'static',label:'Static',group:'Routing'},{id:'ospf',label:'OSPF',group:'Routing'},{id:'dhcp',label:'DHCP pools',group:'Services'}]:[]),
+  ...(sw?[{id:'vlans',label:'VLAN database',group:'Switching'}]:[]),
+  ...ports(d).map(p=>({id:'if:'+p,label:realPortName(d,p),group:'Interface'})),
+  ...(sw?Object.keys(net.svis??{}).map(v=>({id:'svi:'+v,label:`Vlan${v}`,group:'Interface'})):[]),
+ ];
+ const [sec,setSec]=useState(initialPort?'if:'+initialPort:'global');
+ const [log,setLog]=useState<string[]>([]);
+ const logRef=useRef<HTMLPreElement>(null);
+ useEffect(()=>{if(initialPort)setSec('if:'+initialPort);},[initialPort]);
+ useEffect(()=>{if(logRef.current)logRef.current.scrollTop=logRef.current.scrollHeight;},[log]);
+ const apply=(next:NetConfig,cmds:string[])=>{onNet(next,cmds);setLog(l=>[...l,...cmds].slice(-60));};
+ const cur=sections.some(s=>s.id===sec)?sec:'global';
+ let group='';
+ return <section className="cfg-tab" aria-label="Device configuration">
+  <nav className="cfg-nav" aria-label="Configuration sections">{sections.map(s=>{const h=s.group!==group?(group=s.group):'';return <div key={s.id}>{h&&<h5>{h}</h5>}<button aria-pressed={cur===s.id} onClick={()=>setSec(s.id)}>{s.label}</button></div>;})}</nav>
+  <div className="cfg-pane">
+   {cur==='global'&&<GlobalForm d={d} net={net} apply={apply} onPatch={onPatch} note={note}/>}
+   {cur==='static'&&<StaticForm net={net} apply={apply} note={note}/>}
+   {cur==='ospf'&&<OspfForm net={net} apply={apply} note={note}/>}
+   {cur==='dhcp'&&<DhcpForm net={net} apply={apply} note={note}/>}
+   {cur==='vlans'&&<VlanForm net={net} apply={apply} note={note} onAddSvi={v=>{apply({...net,svis:{...net.svis,[v]:{...(net.svis?.[v]??{})}}},[`interface vlan ${v}`]);setSec('svi:'+v);}}/>}
+   {cur.startsWith('if:')&&<IfaceForm d={d} port={cur.slice(3)} apply={apply} onPatch={onPatch} note={note}/>}
+   {cur.startsWith('svi:')&&<SviForm d={d} vlan={cur.slice(4)} apply={apply} note={note}/>}
+  </div>
+  <details className="cfg-log" open={log.length>0}><summary>Equivalent IOS commands</summary><pre ref={logRef} aria-label="Equivalent IOS commands">{log.length?log.join('\n'):'Changes you make here appear as the CLI commands that do the same thing.'}</pre></details>
+ </section>;
+}
+
+function Field({label,value,onCommit,placeholder,validate,hint}:{label:string;value?:string;onCommit:(v:string)=>void;placeholder?:string;validate?:(v:string)=>string;hint?:string}){
+ const [v,setV]=useState(value??''),[err,setErr]=useState('');
+ useEffect(()=>{setV(value??'');setErr('');},[value]);
+ const commit=()=>{if(v===(value??''))return;const e=v&&validate?validate(v):'';setErr(e);if(!e)onCommit(v.trim());};
+ return <label className={`cfg-field${err?' bad':''}`}><span>{label}</span><input value={v} placeholder={placeholder} onChange={e=>setV(e.target.value)} onBlur={commit} onKeyDown={e=>{if(e.key==='Enter')commit();}} aria-invalid={Boolean(err)}/>{err?<small className="cfg-err">{err}</small>:hint?<small>{hint}</small>:null}</label>;
+}
+const vIp=(v:string)=>okIp(v)?'':'Use a dotted IPv4 address, e.g. 10.0.10.1';
+const vMask=(v:string)=>okMask(v)?'':'Use a contiguous subnet mask, e.g. 255.255.255.0';
+
+function GlobalForm({d,net,apply,onPatch,note}:{d:Device;net:NetConfig;apply:(n:NetConfig,c:string[])=>void;onPatch:(delta:Partial<Device>,msg:string)=>void;note:(m:string)=>void}){
+ return <div className="cfg-form">
+  <h4>Global settings</h4>
+  <Field label="Display name / hostname" value={d.name} onCommit={v=>{if(!v)return note('Hostname cannot be empty.');if(!/^[A-Za-z][\w.-]{0,39}$/.test(v))return note('Hostnames start with a letter and use letters, digits, - _ .');onPatch({name:v},`hostname ${v}`);}} hint="Same as the CLI hostname command."/>
+  {d.kind!=='patch'&&!isHost(d)&&<>
+   <Field label="Domain name" value={net.domain} onCommit={v=>apply({...net,domain:v||undefined},[v?`ip domain-name ${v}`:'no ip domain-name'])}/>
+   <Field label="Banner (MOTD)" value={net.banner} onCommit={v=>apply({...net,banner:v||undefined},[v?`banner motd #${v}#`:'no banner motd'])}/>
+   {d.kind==='switch'&&<label className="cfg-check"><input type="checkbox" checked={Boolean(net.ipRouting)} onChange={e=>apply({...net,ipRouting:e.target.checked},[e.target.checked?'ip routing':'no ip routing'])}/> IP routing (Layer 3 switch)</label>}
+   {d.kind==='switch'&&<Field label="Spanning-tree priority" value={net.stp?.priority!==undefined?String(net.stp.priority):''} placeholder="32768" validate={v=>/^\d+$/.test(v)&&Number(v)%4096===0&&Number(v)<=61440?'':'Use a multiple of 4096 (0–61440)'} onCommit={v=>apply({...net,stp:{...net.stp,priority:v?Number(v):undefined}},[v?`spanning-tree vlan 1-4094 priority ${v}`:'no spanning-tree vlan 1-4094 priority'])}/>}
+   <div className="cfg-row"><button onClick={()=>apply({...net,saved:true},['copy running-config startup-config','Destination filename [startup-config]?','Building configuration...','[OK]'])}>Save (copy run start)</button><span className="fine">{net.saved?'Startup config saved.':'Running config not saved.'}</span></div>
+  </>}
+ </div>;
+}
+
+function StaticForm({net,apply,note}:{net:NetConfig;apply:(n:NetConfig,c:string[])=>void;note:(m:string)=>void}){
+ const [r,setR]=useState({prefix:'',mask:'',nextHop:''});
+ const routes=net.routes??[];
+ const add=()=>{if(!okIp(r.prefix)||!okMask(r.mask)||!okIp(r.nextHop))return note('Enter network, mask and next hop as IPv4 addresses.');apply({...net,routes:[...routes.filter(x=>!(x.prefix===r.prefix&&x.mask===r.mask)),{...r}]},[`ip route ${r.prefix} ${r.mask} ${r.nextHop}`]);setR({prefix:'',mask:'',nextHop:''});};
+ return <div className="cfg-form"><h4>Static routes</h4>
+  <div className="cfg-grid3"><label><span>Network</span><input value={r.prefix} placeholder="0.0.0.0" onChange={e=>setR({...r,prefix:e.target.value})}/></label><label><span>Mask</span><input value={r.mask} placeholder="0.0.0.0" onChange={e=>setR({...r,mask:e.target.value})}/></label><label><span>Next hop</span><input value={r.nextHop} placeholder="10.0.0.1" onChange={e=>setR({...r,nextHop:e.target.value})}/></label></div>
+  <button className="primary" onClick={add}>Add</button>
+  <table className="cfg-table"><thead><tr><th>Network</th><th>Next hop</th><th/></tr></thead><tbody>{routes.map((x:StaticRoute)=><tr key={x.prefix+x.mask}><td>{x.prefix}/{cidr(x.mask)}</td><td>{x.nextHop}</td><td><button onClick={()=>apply({...net,routes:routes.filter(y=>y!==x)},[`no ip route ${x.prefix} ${x.mask} ${x.nextHop}`])}>Remove</button></td></tr>)}{!routes.length&&<tr><td colSpan={3} className="fine">No static routes.</td></tr>}</tbody></table>
+ </div>;
+}
+
+function OspfForm({net,apply,note}:{net:NetConfig;apply:(n:NetConfig,c:string[])=>void;note:(m:string)=>void}){
+ const o=net.ospf??{pid:1,networks:[]};const [n,setN]=useState({net:'',wildcard:'0.0.0.255',area:'0'});
+ const set=(next:typeof o,cmds:string[])=>apply({...net,ospf:next},[`router ospf ${next.pid}`,...cmds]);
+ return <div className="cfg-form"><h4>OSPF</h4>
+  <div className="cfg-grid3"><Field label="Process ID" value={String(o.pid)} validate={v=>/^\d+$/.test(v)&&+v>0&&+v<65536?'':'1–65535'} onCommit={v=>apply({...net,ospf:{...o,pid:Number(v)}},[`no router ospf ${o.pid}`,`router ospf ${v}`])}/><Field label="Router ID" value={o.routerId} validate={vIp} onCommit={v=>set({...o,routerId:v||undefined},[v?` router-id ${v}`:' no router-id'])}/></div>
+  <div className="cfg-grid3"><label><span>Network</span><input value={n.net} placeholder="10.0.0.0" onChange={e=>setN({...n,net:e.target.value})}/></label><label><span>Wildcard</span><input value={n.wildcard} onChange={e=>setN({...n,wildcard:e.target.value})}/></label><label><span>Area</span><input value={n.area} onChange={e=>setN({...n,area:e.target.value})}/></label></div>
+  <button className="primary" onClick={()=>{if(!okIp(n.net)||!okIp(n.wildcard)||!/^\d+$/.test(n.area))return note('Enter network, wildcard (e.g. 0.0.0.255) and a numeric area.');set({...o,networks:[...o.networks,{net:n.net,wildcard:n.wildcard,area:Number(n.area)}]},[` network ${n.net} ${n.wildcard} area ${n.area}`]);setN({...n,net:''});}}>Add network</button>
+  <table className="cfg-table"><thead><tr><th>Network</th><th>Wildcard</th><th>Area</th><th/></tr></thead><tbody>{o.networks.map((x,i)=><tr key={i}><td>{x.net}</td><td>{x.wildcard}</td><td>{x.area}</td><td><button onClick={()=>set({...o,networks:o.networks.filter(y=>y!==x)},[` no network ${x.net} ${x.wildcard} area ${x.area}`])}>Remove</button></td></tr>)}{!o.networks.length&&<tr><td colSpan={4} className="fine">OSPF is not running on any interface.</td></tr>}</tbody></table>
+  {net.ospf&&<button className="danger-btn" onClick={()=>apply({...net,ospf:undefined},[`no router ospf ${o.pid}`])}>Remove OSPF process</button>}
+ </div>;
+}
+
+function DhcpForm({net,apply,note}:{net:NetConfig;apply:(n:NetConfig,c:string[])=>void;note:(m:string)=>void}){
+ const pools=net.dhcpPools??[];const [p,setP]=useState<DhcpPool>({name:'',network:'',mask:'255.255.255.0',gateway:'',dns:''});
+ const add=()=>{if(!/^[\w-]{1,32}$/.test(p.name)||!okIp(p.network)||!okMask(p.mask)||(p.gateway&&!okIp(p.gateway))||(p.dns&&!okIp(p.dns)))return note('Give the pool a name, a network and mask, and optional gateway/DNS IPs.');
+  apply({...net,dhcpPools:[...pools.filter(x=>x.name!==p.name),{...p,gateway:p.gateway||undefined,dns:p.dns||undefined}]},[`ip dhcp pool ${p.name}`,` network ${p.network} ${p.mask}`,...(p.gateway?[` default-router ${p.gateway}`]:[]),...(p.dns?[` dns-server ${p.dns}`]:[])]);setP({name:'',network:'',mask:'255.255.255.0',gateway:'',dns:''});};
+ return <div className="cfg-form"><h4>DHCP server pools</h4>
+  <div className="cfg-grid3"><label><span>Pool name</span><input value={p.name} onChange={e=>setP({...p,name:e.target.value})}/></label><label><span>Network</span><input value={p.network} placeholder="10.0.10.0" onChange={e=>setP({...p,network:e.target.value})}/></label><label><span>Mask</span><input value={p.mask} onChange={e=>setP({...p,mask:e.target.value})}/></label><label><span>Default gateway</span><input value={p.gateway} onChange={e=>setP({...p,gateway:e.target.value})}/></label><label><span>DNS server</span><input value={p.dns} onChange={e=>setP({...p,dns:e.target.value})}/></label></div>
+  <button className="primary" onClick={add}>Add pool</button>
+  <table className="cfg-table"><thead><tr><th>Pool</th><th>Network</th><th>Gateway</th><th/></tr></thead><tbody>{pools.map(x=><tr key={x.name}><td>{x.name}</td><td>{x.network}/{cidr(x.mask)}</td><td>{x.gateway??'—'}</td><td><button onClick={()=>apply({...net,dhcpPools:pools.filter(y=>y!==x)},[`no ip dhcp pool ${x.name}`])}>Remove</button></td></tr>)}{!pools.length&&<tr><td colSpan={4} className="fine">No pools.</td></tr>}</tbody></table>
+ </div>;
+}
+
+function VlanForm({net,apply,note,onAddSvi}:{net:NetConfig;apply:(n:NetConfig,c:string[])=>void;note:(m:string)=>void;onAddSvi:(v:string)=>void}){
+ const vlans=net.vlans??{};const [id,setId]=useState(''),[name,setName]=useState('');
+ return <div className="cfg-form"><h4>VLAN database</h4>
+  <div className="cfg-grid3"><label><span>VLAN number</span><input value={id} placeholder="20" onChange={e=>setId(e.target.value)}/></label><label><span>VLAN name</span><input value={name} placeholder="USERS" onChange={e=>setName(e.target.value)}/></label></div>
+  <button className="primary" onClick={()=>{const n=Number(id);if(!Number.isInteger(n)||n<2||n>4094||(n>=1002&&n<=1005))return note('VLAN must be 2–1001 or 1006–4094.');const nm=name.trim()||`VLAN${String(n).padStart(4,'0')}`;apply({...net,vlans:{...vlans,[n]:nm}},[`vlan ${n}`,` name ${nm}`]);setId('');setName('');}}>Add</button>
+  <table className="cfg-table"><thead><tr><th>VLAN</th><th>Name</th><th/></tr></thead><tbody><tr><td>1</td><td>default</td><td/></tr>{Object.entries(vlans).map(([k,v])=><tr key={k}><td>{k}</td><td>{v}</td><td><button onClick={()=>onAddSvi(k)}>SVI</button> <button onClick={()=>{const n={...vlans};delete n[k];apply({...net,vlans:n},[`no vlan ${k}`]);}}>Remove</button></td></tr>)}</tbody></table>
+ </div>;
+}
+
+function IfaceForm({d,port,apply,onPatch,note}:{d:Device;port:string;apply:(n:NetConfig,c:string[])=>void;onPatch:(delta:Partial<Device>,msg:string)=>void;note:(m:string)=>void}){
+ const net=d.net??{},ic:IfaceCfg=net.ifaces?.[port]??{},name=realPortName(d,port),sw=d.kind==='switch',routed=!sw||Boolean(ic.routed),prof=sw?portProfile(d,port):undefined;
+ const setIf=(nic:IfaceCfg,cmds:string[])=>apply({...net,ifaces:{...net.ifaces,[port]:nic}},[`interface ${name}`,...cmds.map(c=>' '+c)]);
+ const setProf=(p:PortProfile,cmds:string[])=>{onPatch({portProfiles:{...d.portProfiles,[port]:p}},`${name}: ${cmds.join('; ')}`);apply(net,[`interface ${name}`,...cmds.map(c=>' '+c)]);};
+ const down=d.disabled.includes(port);
+ return <div className="cfg-form"><h4>{name}</h4>
+  <label className="cfg-check"><input type="checkbox" checked={!down} onChange={()=>{onPatch({disabled:down?d.disabled.filter(x=>x!==port):[...d.disabled,port]},`${name}: ${down?'no shutdown':'shutdown'}`);apply(net,[`interface ${name}`,down?' no shutdown':' shutdown']);}}/> Port status: {down?'Off (shutdown)':'On'}</label>
+  <div className="cfg-grid3">
+   <label><span>Bandwidth</span><select value={ic.speed??'auto'} onChange={e=>setIf({...ic,speed:e.target.value as IfaceCfg['speed']},[e.target.value==='auto'?'speed auto':`speed ${e.target.value}`])}>{['auto','10','100','1000','10000','25000','40000','100000','200000','400000'].map(s=><option key={s} value={s}>{s==='auto'?'Auto':Number(s)>=1000?`${Number(s)/1000} Gb/s`:`${s} Mb/s`}</option>)}</select></label>
+   <label><span>Duplex</span><select value={ic.duplex??'auto'} onChange={e=>setIf({...ic,duplex:e.target.value as IfaceCfg['duplex']},[`duplex ${e.target.value}`])}><option value="auto">Auto</option><option value="full">Full</option><option value="half">Half</option></select></label>
+  </div>
+  <Field label="Description" value={ic.description} onCommit={v=>setIf({...ic,description:v||undefined},[v?`description ${v}`:'no description'])}/>
+  {sw&&<label className="cfg-check"><input type="checkbox" checked={Boolean(ic.routed)} onChange={e=>setIf({...ic,routed:e.target.checked},[e.target.checked?'no switchport':'switchport'])}/> Routed port (no switchport)</label>}
+  {sw&&!ic.routed&&prof&&<>
+   <div className="cfg-grid3">
+    <label><span>Mode</span><select value={prof.mode} onChange={e=>setProf(e.target.value==='access'?{mode:'access',vlan:prof.mode==='access'?prof.vlan:1}:{mode:'trunk',allowed:prof.mode==='trunk'?prof.allowed:[d.vlan]},[`switchport mode ${e.target.value}`])}><option value="access">Access</option><option value="trunk">Trunk</option></select></label>
+    {prof.mode==='access'?<Field label="Access VLAN" value={String(prof.vlan)} validate={v=>/^\d+$/.test(v)&&+v>=1&&+v<=4094?'':'1–4094'} onCommit={v=>setProf({mode:'access',vlan:Number(v)},[`switchport access vlan ${v}`])}/>
+    :<Field label="Allowed VLANs" value={prof.allowed.join(',')} validate={v=>/^\d+(,\d+)*$/.test(v.replace(/\s/g,''))?'':'Comma-separated VLAN IDs'} onCommit={v=>setProf({mode:'trunk',allowed:[...new Set(v.replace(/\s/g,'').split(',').map(Number))].sort((a,b)=>a-b)},[`switchport trunk allowed vlan ${v.replace(/\s/g,'')}`])}/>}
+    {prof.mode==='trunk'&&<Field label="Native VLAN" value={String(ic.nativeVlan??1)} validate={v=>/^\d+$/.test(v)&&+v>=1&&+v<=4094?'':'1–4094'} onCommit={v=>setIf({...ic,nativeVlan:Number(v)},[`switchport trunk native vlan ${v}`])}/>}
+   </div>
+   <label className="cfg-check"><input type="checkbox" checked={Boolean(ic.portfast)} onChange={e=>setIf({...ic,portfast:e.target.checked},[e.target.checked?'spanning-tree portfast':'no spanning-tree portfast'])}/> PortFast (edge port)</label>
+  </>}
+  {routed&&!isHost(d)&&d.kind!=='patch'&&<div className="cfg-grid3">
+   <Field label="IPv4 address" value={ic.ip} validate={vIp} onCommit={v=>setIf({...ic,ip:v||undefined,mask:v?(ic.mask??'255.255.255.0'):undefined},[v?`ip address ${v} ${ic.mask??'255.255.255.0'}`:'no ip address'])}/>
+   <Field label="Subnet mask" value={ic.mask} validate={vMask} onCommit={v=>{if(!ic.ip)return note('Set the IP address first.');setIf({...ic,mask:v},[`ip address ${ic.ip} ${v}`]);}}/>
+   {(isRouterLike(d)||d.kind==='switch')&&<Field label="OSPF cost" value={ic.ospfCost!==undefined?String(ic.ospfCost):''} validate={v=>/^\d+$/.test(v)&&+v>0&&+v<65536?'':'1–65535'} onCommit={v=>setIf({...ic,ospfCost:v?Number(v):undefined},[v?`ip ospf cost ${v}`:'no ip ospf cost'])}/>}
+  </div>}
+  {d.kind==='router'&&<SubIfs d={d} port={port} ic={ic} setIf={setIf} note={note}/>}
+ </div>;
+}
+
+function SubIfs({d,port,ic,setIf,note}:{d:Device;port:string;ic:IfaceCfg;setIf:(n:IfaceCfg,c:string[])=>void;note:(m:string)=>void}){
+ const [s,setS]=useState({vlan:'',ip:'',mask:'255.255.255.0'});const subs=ic.sub??{},name=realPortName(d,port);
+ return <details className="cfg-sub"><summary>Subinterfaces (router-on-a-stick) · {Object.keys(subs).length}</summary>
+  <div className="cfg-grid3"><label><span>VLAN</span><input value={s.vlan} onChange={e=>setS({...s,vlan:e.target.value})}/></label><label><span>IPv4</span><input value={s.ip} onChange={e=>setS({...s,ip:e.target.value})}/></label><label><span>Mask</span><input value={s.mask} onChange={e=>setS({...s,mask:e.target.value})}/></label></div>
+  <button onClick={()=>{const v=Number(s.vlan);if(!Number.isInteger(v)||v<1||v>4094||!okIp(s.ip)||!okMask(s.mask))return note('Enter a VLAN, IP and mask.');setIf({...ic,sub:{...subs,[v]:{vlan:v,ip:s.ip,mask:s.mask}}},[`exit`,`interface ${name}.${v}`,` encapsulation dot1Q ${v}`,` ip address ${s.ip} ${s.mask}`]);setS({vlan:'',ip:'',mask:'255.255.255.0'});}}>Add subinterface</button>
+  <table className="cfg-table"><tbody>{Object.entries(subs).map(([k,x])=><tr key={k}><td>{name}.{k}</td><td>dot1Q {x.vlan}</td><td>{x.ip}/{cidr(x.mask)}</td><td><button onClick={()=>{const n={...subs};delete n[k];setIf({...ic,sub:n},[`exit`,`no interface ${name}.${k}`]);}}>Remove</button></td></tr>)}</tbody></table>
+ </details>;
+}
+
+function SviForm({d,vlan,apply,note}:{d:Device;vlan:string;apply:(n:NetConfig,c:string[])=>void;note:(m:string)=>void}){
+ const net=d.net??{},s=net.svis?.[vlan]??{};const set=(v:typeof s,c:string[])=>apply({...net,svis:{...net.svis,[vlan]:v}},[`interface vlan ${vlan}`,...c.map(x=>' '+x)]);
+ return <div className="cfg-form"><h4>Interface Vlan{vlan}</h4>
+  <label className="cfg-check"><input type="checkbox" checked={!s.shutdown} onChange={e=>set({...s,shutdown:!e.target.checked},[e.target.checked?'no shutdown':'shutdown'])}/> Port status: {s.shutdown?'Off':'On'}</label>
+  <div className="cfg-grid3"><Field label="IPv4 address" value={s.ip} validate={vIp} onCommit={v=>set({...s,ip:v||undefined,mask:v?(s.mask??'255.255.255.0'):undefined},[v?`ip address ${v} ${s.mask??'255.255.255.0'}`:'no ip address'])}/><Field label="Subnet mask" value={s.mask} validate={vMask} onCommit={v=>{if(!s.ip)return note('Set the IP address first.');set({...s,mask:v},[`ip address ${s.ip} ${v}`]);}}/></div>
+  {!net.ipRouting&&<p className="fine">Without <b>ip routing</b> this SVI is for management only; enable IP routing in Settings to route between VLANs.</p>}
+  <button className="danger-btn" onClick={()=>{const n={...net.svis};delete n[vlan];apply({...net,svis:n},[`no interface vlan ${vlan}`]);}}>Remove SVI</button>
+ </div>;
+}
+export {okIp,okMask,cidr};

@@ -1,5 +1,6 @@
 import {at,carrier,cableLabel,cableTypeProblem,cableTypesForPair,CABLE_TYPES,endpointConnectorText,medium,ports,type Board,type CableType,type Device,type Endpoint,type PortProfile} from './board';
 import {deviceOnline,hardwareCoach,hasDualPsu,linkDetail,portOptic,psuPair,transceivers,type OpticKind} from './hardware';
+import {opticsForPort} from './hardware';
 import {deviceModelLabel,realPortName} from './references';
 import {portProfile} from './switching';
 import {SwitchProfileEditor} from './PortSettings';
@@ -59,7 +60,7 @@ export function ConfigurePanel({board,device,port,onDevice,onPort,onPatch,note,o
  const coach=hardwareCoach(board,d,p);
  const physical=d&&p?physicalPortForSlot(d,p):undefined;
  const currentOptic=d&&p?portOptic(d,p):'empty';
- const opticChoices=d&&p?Object.entries(transceivers).filter(([kind])=>kind!=='DAC'||kind===currentOptic||portSupportsSfp28Dac(d,p)):[];
+ const opticChoices=d&&p?opticsForPort(d,p).filter(k=>k!=='DAC'||k===currentOptic||portSupportsSfp28Dac(d,p)).map(k=>[k,transceivers[k]] as const):[];
  const cliPort=d&&p?realPortName(d,p):'';
  const commands=rec&&p?[
   'configure terminal',

@@ -6,8 +6,8 @@ import {portProfile} from './switching';
 import {deviceChecklist,TRAY,type GuideAction,type GuideCommands,type Suggestion} from './liveGuide';
 
 export function CableGlyph({type}:{type:CableType}){
- const col={'cat6-ethernet':'#2f6fd6','cat6a-ethernet':'#5b4fd0','om4-lc-lc':'#12a5b8','os2-lc-lc':'#d9a400','sfp28-dac':'#3d434a'}[type];
- const lc=type==='om4-lc-lc'||type==='os2-lc-lc',dac=type==='sfp28-dac';
+ const col=({'cat6-ethernet':'#2f6fd6','cat6a-ethernet':'#5b4fd0','om4-lc-lc':'#12a5b8','os2-lc-lc':'#d9a400','sfp28-dac':'#3d434a','mpo12-om4':'#7c3aa8','mpo12-os2':'#c9a000','qsfp28-aoc':'#e07a1f'} as Record<string,string>)[type]??'#3d434a';
+ const lc=/lc-lc|mpo|aoc/.test(type),dac=/dac/.test(type);
  return <svg viewBox="0 0 44 18" className="cable-glyph" aria-hidden="true">
   <path d="M8 9 C 16 2, 28 16, 36 9" fill="none" stroke={col} strokeWidth={dac?3.6:2.6} strokeLinecap="round"/>
   {lc?<><rect x="1" y="5" width="7" height="8" rx="1.5" fill={col}/><rect x="36" y="5" width="7" height="8" rx="1.5" fill={col}/><rect x="2.5" y="7" width="4" height="1.4" fill="#fff"/><rect x="37.5" y="7" width="4" height="1.4" fill="#fff"/></>
@@ -15,7 +15,8 @@ export function CableGlyph({type}:{type:CableType}){
   :<><rect x="1" y="5" width="7.5" height="8" rx="1" fill="#e9eef1" stroke={col} strokeWidth="1.2"/><rect x="35.5" y="5" width="7.5" height="8" rx="1" fill="#e9eef1" stroke={col} strokeWidth="1.2"/><rect x="2.6" y="10" width="4.2" height="1.6" fill={col}/><rect x="37.1" y="10" width="4.2" height="1.6" fill={col}/></>}
  </svg>;
 }
-export const trayItems=TRAY.map(t=>({type:t,label:CABLE_TYPES[t].label,sub:t.startsWith('cat')?'RJ-45 ↔ RJ-45':t==='sfp28-dac'?'SFP28 ↔ SFP28 · copper twinax':`LC duplex · ${t==='om4-lc-lc'?'SR multimode':'LR single-mode'}`}));
+const TRAY_SUB:Record<string,string>={'cat6-ethernet':'RJ-45 ↔ RJ-45','cat6a-ethernet':'RJ-45 ↔ RJ-45','sfp28-dac':'SFP28 ↔ SFP28 · copper twinax','om4-lc-lc':'LC duplex · SR multimode','os2-lc-lc':'LC duplex · LR/CWDM4/FR4 single-mode'};
+export const trayItems=TRAY.map(t=>({type:t,label:CABLE_TYPES[t].label,sub:TRAY_SUB[t]??(CABLE_TYPES[t] as {short?:string;label:string}).short??CABLE_TYPES[t].label}));
 
 export function CommandBlock({cmds,onRun}:{cmds:GuideCommands;onRun:(c:GuideCommands)=>void}){
  return <div className="guide-cmds">

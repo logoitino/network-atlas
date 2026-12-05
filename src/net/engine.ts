@@ -1,0 +1,259 @@
+/* Network Atlas simulation engine: deterministic packet-level L2/L3 behaviour behind NetRuntime. */
+import type {Board,Device} from '../board.ts';
+import {at,ports as catalogPorts} from '../board.ts';
+import {deviceOnline} from '../hardware.ts';
+import {hash} from '../portTelemetry.ts';
+import type {ArpEntry,IpBriefRow,MacEntry,NetRuntime,PduKind,RouteEntry,SimEvent,SimResult,StpResult} from './types.ts';
+import {isIp,ip2n,n2ip,netOf,sameNet,broadcastOf} from './ip.ts';
+import {BCAST,buildCtx,deliver,hostAddressOf,ifName,isHostDev,isL2Port,isRouterDev,lookupRoute,Rec,shortIf,type Ctx,type L3If,type MacStore} from './topology.ts';
+export {buildCtx,hostAddressOf,ifName,isHostDev,isRouterDev} from './topology.ts';
+
+type Pkt={src:string;dst:string;ttl:number;proto:'icmp'|'udp';type:number;code:number;size:number;seq:number;kind:PduKind;label?:string};
+type Out={status:'delivered'|'dropped';pkt:Pkt;dev?:Device;inIf?:L3If;reason?:string;hostArp?:boolean;err?:{pkt:Pkt;from:Device};hops:number};
+type Style='win'|'linux'|'ios';
+const HOST_ARP_AGE=300_000,IOS_ARP_AGE=14_400_000;
+const initTtl=(d:Device)=>d.kind==='workstation'?128:isHostDev(d)?64:255;
+const styleOf=(d:Device):Style=>d.kind==='workstation'?'win':isHostDev(d)?'linux':'ios';
+const ipLines=(p:Pkt)=>p.proto==='udp'?[`Layer 7: ${p.label??'UDP data'}`,`Layer 4: UDP`,`Layer 3: IP header Src ${p.src} Dest ${p.dst} TTL ${p.ttl}`]:[`Layer 3: IP header Src ${p.src} Dest ${p.dst} TTL ${p.ttl}, ICMP type ${p.type}${p.code?` code ${p.code}`:''}`];
+const icmpName=(p:Pkt)=>p.proto==='udp'?(p.label??'UDP'):p.type===8?'ICMP echo request':p.type===0?'ICMP echo reply':p.type===11?'ICMP time exceeded':p.type===3?(p.code===0?'ICMP destination net unreachable':p.code===1?'ICMP destination host unreachable':'ICMP port unreachable'):`ICMP type ${p.type}`;
+
+export function createNetRuntime():NetRuntime&{ospfHellos(board:Board):SimResult;clock():number}{
+ let clock=0,topo='';
+ const macs=new Map<string,Map<string,{port:string;t:number}>>();
+ const arps=new Map<string,Map<string,{mac:string;iface:string;t:number}>>();
+ const ctxOf=(b:Board):Ctx=>{const c=buildCtx(b);if(c.topo!==topo){topo=c.topo;macs.clear();}seedProtocolArp(c);return c;};
+ /** OSPF adjacencies and BGP sessions exchange unicast packets, so both ends already hold ARP entries for each other. */
+ const seedProtocolArp=(c:Ctx)=>{
+  const pair=(me:L3If,nbr:L3If)=>{if(me.ip&&nbr.ip&&me.up&&nbr.up){arpPut(me.dev,nbr.ip,nbr.mac,me.name);arpPut(nbr.dev,me.ip,me.mac,nbr.name);}};
+  for(const list of c.adj.values())for(const a of list)pair(a.me,a.nbr);
+  for(const [id,peers] of c.bgpUp){const mine=c.ifs.get(id)??[];for(const ip of peers){const me=mine.find(i=>i.ip&&i.mask&&i.up&&sameNet(i.ip,ip,i.mask));if(!me)continue;
+   for(const list of c.ifs.values()){const nbr=list.find(i=>i.ip===ip&&i.up);if(nbr){pair(me,nbr);break;}}}}
+ };
+ const macStore=(c:Ctx):MacStore=>({
+  lookup(d,vlan,mac){const m=macs.get(d.id),e=m?.get(vlan+'|'+mac);if(!e)return;if(!e.port.startsWith('Stack:')){const pe=c.peer.get(d.id+'|'+e.port);if(!pe?.link.up){m!.delete(vlan+'|'+mac);return;}}return e.port;},
+  learn(d,vlan,mac,port){if(mac===BCAST)return;let m=macs.get(d.id);if(!m)macs.set(d.id,m=new Map());m.set(vlan+'|'+mac,{port,t:clock});},
+ });
+ const arpGet=(c:Ctx,d:Device,ip:string)=>{const m=arps.get(d.id),e=m?.get(ip);if(!e)return;const age=isHostDev(d)?HOST_ARP_AGE:IOS_ARP_AGE;
+  if(clock-e.t>age||!(c.macOwners.get(e.mac)??[]).some(i=>i.ip===ip&&i.up)){m!.delete(ip);return;}return e;};
+ const arpPut=(d:Device,ip:string,mac:string,iface:string)=>{let m=arps.get(d.id);if(!m)arps.set(d.id,m=new Map());m.set(ip,{mac,iface,t:clock});};
+ const ifsOf=(c:Ctx,d:Device)=>c.ifs.get(d.id)??[];
+
+ function arpResolve(c:Ctx,rec:Rec,eg:L3If,ip:string):{mac?:string;fresh:boolean}{
+  const hit=arpGet(c,eg.dev,ip);if(hit)return {mac:hit.mac,fresh:false};
+  const req={src:eg.mac,dst:BCAST,kind:'ARP' as const,summary:`ARP request: who has ${ip}? tell ${eg.ip}`,l3:[`Layer 3: ARP Request Sender ${eg.ip} (${eg.mac}) Target ${ip}`]};
+  const got=deliver(c,macStore(c),rec,eg,req).find(i=>i.ip===ip&&i.up&&i.dev.id!==eg.dev.id);
+  if(!got){rec.emit({device:eg.dev.id,kind:'ARP',summary:`ARP request for ${ip} unanswered`,layers:{in:[],out:req.l3},action:'drop',reason:`ARP timeout: no reply from ${ip} on ${eg.name}`});return {fresh:true};}
+  arpPut(got.dev,eg.ip!,eg.mac,got.name);
+  const back=deliver(c,macStore(c),rec,got,{src:got.mac,dst:eg.mac,kind:'ARP',summary:`ARP reply: ${ip} is at ${got.mac}`,l3:[`Layer 3: ARP Reply Sender ${ip} (${got.mac}) Target ${eg.ip}`]});
+  if(!back.some(i=>i.key===eg.key))return {fresh:true};
+  arpPut(eg.dev,ip,got.mac,eg.name);
+  return {mac:got.mac,fresh:true};
+ }
+
+ /** Route one IP packet hop by hop from `dev` until it is delivered, dropped, or provokes an ICMP error. */
+ function sendIp(c:Ctx,rec:Rec,dev:Device,pkt0:Pkt):Out{
+  let cur=dev,inIf:L3If|undefined,pkt={...pkt0},hops=0;
+  const drop=(reason:string,extra:Partial<Out>={}):Out=>{rec.emit({device:cur.id,kind:pkt.kind,summary:`${icmpName(pkt)} ${pkt.src} → ${pkt.dst}`,layers:{in:ipLines(pkt),out:[]},action:'drop',reason});return {status:'dropped',pkt,dev:cur,reason,hops,...extra};};
+  const icmpErr=(type:number,code:number,reason:string):Out=>{const src=inIf?.ip;if(!src||(pkt.proto==='icmp'&&(pkt.type===3||pkt.type===11)))return drop(reason);
+   return drop(reason,{err:{from:cur,pkt:{src,dst:pkt.src,ttl:255,proto:'icmp',type,code,size:56,seq:pkt.seq,kind:'ICMP'}}});};
+  for(let step=0;step<300;step++){
+   if(!deviceOnline(cur))return drop(`${cur.name} is powered off`);
+   const own=ifsOf(c,cur);
+   if(own.some(i=>i.ip===pkt.dst&&(i.up||!inIf))){rec.emit({device:cur.id,kind:pkt.kind,summary:`${icmpName(pkt)} ${pkt.src} → ${pkt.dst} received`,layers:{in:ipLines(pkt),out:[]},action:'receive'});return {status:'delivered',pkt,dev:cur,inIf,hops};}
+   if(inIf){
+    if(!isRouterDev(cur))return drop(isHostDev(cur)?'packet not addressed to this host (hosts do not route)':`${cur.name} is not routing (no ip routing)`);
+    if(pkt.ttl<=1)return icmpErr(11,0,'TTL exceeded in transit');
+    pkt={...pkt,ttl:pkt.ttl-1};hops++;rec.t+=0.12;
+   }
+   let eg:L3If|undefined,nh:string;
+   if(isHostDev(cur)){
+    eg=own[0];if(!eg?.ip)return drop('no IP address configured (static or DHCP lease)');
+    if(!eg.up)return drop(`${eg.name} link down (${eg.admin?'no carrier':'administratively down'})`);
+    const gw=hostAddressOf(cur).gateway;
+    if(sameNet(pkt.dst,eg.ip,eg.mask!))nh=pkt.dst;else if(isIp(gw))nh=gw;else return drop('no default gateway configured for an off-subnet destination');
+   }else{
+    const r=lookupRoute(c,cur,pkt.dst,pkt.src||pkt0.src);
+    if(!r)return icmpErr(3,0,`no route to ${pkt.dst} in the routing table`);
+    eg=own.find(i=>i.name===r.iface);if(!eg||!eg.up||!eg.ip)return drop(`egress interface ${r.iface} is down`);
+    nh=r.nextHop??pkt.dst;
+   }
+   if(!pkt.src)pkt.src=eg.ip!;
+   if(eg.mask!=='255.255.255.254'&&eg.mask!=='255.255.255.255'&&nh===broadcastOf(eg.ip!,eg.mask!))return drop('directed broadcast not forwarded');
+   const ar=arpResolve(c,rec,eg,nh);
+   if(!ar.mac){if(isHostDev(cur))return drop(`ARP timeout: ${nh} did not answer`,{hostArp:true});return inIf?icmpErr(3,1,`ARP incomplete for next hop ${nh}`):drop(`ARP incomplete for next hop ${nh}`);}
+   if(ar.fresh&&!isHostDev(cur))return drop(`ARP for ${nh} was unresolved: packet dropped while ARP completes (IOS behaviour)`);
+   const f={src:eg.mac,dst:ar.mac,kind:pkt.kind,summary:`${icmpName(pkt)} ${pkt.src} → ${pkt.dst} TTL ${pkt.ttl}`,l3:ipLines(pkt)};
+   const nxt=deliver(c,macStore(c),rec,eg,f).find(i=>i.mac===ar.mac);
+   if(!nxt)return {status:'dropped',pkt,dev:cur,reason:'frame lost in the Layer 2 path',hops};
+   cur=nxt.dev;inIf=nxt;rec.t+=0.02;
+  }
+  return drop('hop limit exceeded');
+ }
+
+ const jitter=(...k:(string|number)[])=>(hash(k.join('|'))%9)*0.011;
+ function srcFor(c:Ctx,d:Device,source?:string):string|undefined{if(!source)return;const i=ifsOf(c,d).find(x=>x.ip&&(x.ip===source||x.name.toLowerCase()===source.toLowerCase()||shortIf(x.name).toLowerCase()===source.toLowerCase()||x.port===source));return i?.ip;}
+
+ /** One probe: send, let the destination answer, carry any ICMP error back. */
+ function probe(c:Ctx,rec:Rec,d:Device,dst:string,ttl:number,seq:number,size:number,src?:string):{kind:'reply'|'ttl'|'unreach'|'hostArp'|'timeout'|'fail';from?:string;rtt:number;ttl?:number;code?:number;reason?:string}{
+  const t0=rec.t,o=sendIp(c,rec,d,{src:src??'',dst,ttl,proto:'icmp',type:8,code:0,size,seq,kind:'ICMP'});
+  if(o.status==='delivered'&&o.dev){
+   if(o.dev.id===d.id)return {kind:'reply',from:dst,rtt:rec.t-t0+0.02,ttl};
+   rec.t+=0.06;const r=sendIp(c,rec,o.dev,{src:dst,dst:o.pkt.src,ttl:initTtl(o.dev),proto:'icmp',type:0,code:0,size,seq,kind:'ICMP'});
+   if(r.status==='delivered'&&r.dev?.id===d.id)return {kind:'reply',from:dst,rtt:rec.t-t0+0.06+jitter(d.id,dst,seq),ttl:r.pkt.ttl};
+   return {kind:'timeout',rtt:0,reason:r.reason};
+  }
+  if(o.err){const e=sendIp(c,rec,o.err.from,o.err.pkt);if(e.status==='delivered'&&e.dev?.id===d.id)return {kind:o.err.pkt.type===11?'ttl':'unreach',from:o.err.pkt.src,code:o.err.pkt.code,rtt:rec.t-t0+jitter(d.id,dst,seq),reason:o.reason};}
+  if(o.hostArp)return {kind:'hostArp',rtt:0,reason:o.reason};
+  if(o.dev?.id===d.id&&o.hops===0&&/no IP address|link down|no default gateway/.test(o.reason??''))return {kind:'fail',rtt:0,reason:o.reason};
+  return {kind:'timeout',rtt:0,reason:o.reason};
+ }
+
+ const resolveIn=(b:Board,n:string):string|undefined=>{if(isIp(n))return n;const q=String(n).trim().toLowerCase(),d=b.devices.find(x=>x.name.toLowerCase()===q||x.name.toLowerCase().replace(/\s+/g,'-')===q||x.id===n);if(!d)return;
+  const c=buildCtx(b),list=ifsOf(c,d);return (list.find(i=>i.ip&&i.up)??list.find(i=>i.ip))?.ip;};
+
+ function ping(b:Board,from:string,target:string,opts:{count?:number;size?:number;source?:string}={}):SimResult{
+  clock+=1000;const d=at(b,from),rec=new Rec();
+  if(!d)return {events:[],ok:false,output:['% Unknown device']};
+  const st=styleOf(d),ip=resolveIn(b,target);
+  if(!deviceOnline(d))return {events:[],ok:false,output:[`${d.name} is powered off.`]};
+  if(!ip)return {events:[],ok:false,output:[st==='win'?`Ping request could not find host ${target}. Please check the name and try again.`:st==='linux'?`ping: ${target}: Name or service not known`:'% Unrecognized host or address, or protocol not running.']};
+  const c=ctxOf(b),count=Math.max(1,Math.min(opts.count??(st==='ios'?5:4),100)),size=opts.size??(st==='win'?32:st==='linux'?56:100);
+  const src=srcFor(c,d,opts.source);const out:string[]=[],named=!isIp(target);
+  if(st==='win')out.push('',`Pinging ${named?`${target} [${ip}]`:ip} with ${size} bytes of data:`);
+  else if(st==='linux')out.push(`PING ${named?target:ip} (${ip}) ${size}(${size+28}) bytes of data.`);
+  else out.push('Type escape sequence to abort.',`Sending ${count}, ${size}-byte ICMP Echos to ${ip}, timeout is 2 seconds:`);
+  const rtts:number[]=[];let marks='',received=0,errors=0;
+  for(let s=1;s<=count;s++){
+   if(s>1){clock+=1000;rec.t=Math.max(rec.t,(s-1)*1000);}
+   const p=probe(c,rec,d,ip,initTtl(d),s,size,src);
+   if(p.kind==='reply'){rtts.push(p.rtt);received++;marks+='!';
+    if(st==='win')out.push(`Reply from ${ip}: bytes=${size} time${p.rtt<1?'<1ms':`=${Math.round(p.rtt)}ms`} TTL=${p.ttl}`);
+    else if(st==='linux')out.push(`${size+8} bytes from ${ip}: icmp_seq=${s} ttl=${p.ttl} time=${p.rtt.toFixed(p.rtt<10?2:1)} ms`);}
+   else if(p.kind==='ttl'||p.kind==='unreach'){errors++;marks+=p.kind==='ttl'?'&':'U';const msg=p.kind==='ttl'?'TTL expired in transit.':p.code===1?'Destination host unreachable.':'Destination net unreachable.';
+    if(st==='win'){received++;out.push(`Reply from ${p.from}: ${msg}`);}else if(st==='linux')out.push(`From ${p.from} icmp_seq=${s} ${p.kind==='ttl'?'Time to live exceeded':p.code===1?'Destination Host Unreachable':'Destination Net Unreachable'}`);}
+   else if(p.kind==='hostArp'){errors++;marks+='.';const me=ifsOf(c,d)[0]?.ip;if(st==='win'){received++;out.push(`Reply from ${me}: Destination host unreachable.`);}else if(st==='linux')out.push(`From ${me} icmp_seq=${s} Destination Host Unreachable`);}
+   else if(p.kind==='fail'){marks+='.';if(st==='win')out.push('PING: transmit failed. General failure.');else if(st==='linux'){out.push(`ping: connect: Network is unreachable`);break;}}
+   else{marks+='.';if(st==='win')out.push('Request timed out.');}
+  }
+  const n=rtts.length,mn=n?Math.min(...rtts):0,mx=n?Math.max(...rtts):0,avg=n?rtts.reduce((a,b)=>a+b,0)/n:0;
+  if(st==='win'){const lost=count-received;out.push('',`Ping statistics for ${ip}:`,`    Packets: Sent = ${count}, Received = ${received}, Lost = ${lost} (${Math.round(lost*100/count)}% loss),`);
+   if(n)out.push('Approximate round trip times in milli-seconds:',`    Minimum = ${Math.round(mn)}ms, Maximum = ${Math.round(mx)}ms, Average = ${Math.round(avg)}ms`);}
+  else if(st==='linux'){const mdev=n?Math.sqrt(rtts.reduce((a,b)=>a+(b-avg)**2,0)/n):0;out.push('',`--- ${named?target:ip} ping statistics ---`,`${count} packets transmitted, ${n} received,${errors?` +${errors} errors,`:''} ${Math.round((count-n)*100/count)}% packet loss, time ${(count-1)*1000+Math.round(mx)}ms`);
+   if(n)out.push(`rtt min/avg/max/mdev = ${mn.toFixed(3)}/${avg.toFixed(3)}/${mx.toFixed(3)}/${mdev.toFixed(3)} ms`);}
+  else{out.push(marks,`Success rate is ${Math.round(n*100/count)} percent (${n}/${count})${n?`, round-trip min/avg/max = ${Math.max(1,Math.round(mn))}/${Math.max(1,Math.round(avg))}/${Math.max(1,Math.round(mx))} ms`:''}`);}
+  return {events:rec.events,ok:n>0,output:out};
+ }
+
+ function traceroute(b:Board,from:string,target:string):SimResult{
+  clock+=1000;const d=at(b,from),rec=new Rec();
+  if(!d)return {events:[],ok:false,output:['% Unknown device']};
+  const st=styleOf(d),ip=resolveIn(b,target);
+  if(!deviceOnline(d))return {events:[],ok:false,output:[`${d.name} is powered off.`]};
+  if(!ip)return {events:[],ok:false,output:[st==='win'?`Unable to resolve target system name ${target}.`:st==='linux'?`${target}: Name or service not known`:'% Unrecognized host or address, or protocol not running.']};
+  const c=ctxOf(b),max=30,out:string[]=[];let ok=false;
+  if(st==='win')out.push('',`Tracing route to ${isIp(target)?ip:`${target} [${ip}]`} over a maximum of ${max} hops`,'');
+  else if(st==='linux')out.push(`traceroute to ${target} (${ip}), ${max} hops max, 60 byte packets`);
+  else out.push('Type escape sequence to abort.',`Tracing the route to ${ip}`,'VRF info: (vrf in name/id, vrf out name/id)');
+  let stars=0;
+  for(let ttl=1;ttl<=max;ttl++){
+   const ps=[0,1,2].map(k=>{clock+=50;return probe(c,rec,d,ip,ttl,ttl*3+k,st==='win'?32:60);});
+   const hit=ps.find(p=>p.from),hop=hit?.from;
+   const tm=(p:typeof ps[number])=>p.from?(st==='win'?(p.rtt<1?'<1 ms':`${Math.round(p.rtt)} ms`).padStart(7):st==='linux'?`${p.rtt.toFixed(3)} ms`:`${Math.round(p.rtt)} msec`):(st==='win'?'      *':'*');
+   const flag=hit?.kind==='unreach'?(st==='ios'?' !N':st==='linux'?' !N':''):'';
+   if(!hop)stars++;else stars=0;
+   if(st==='win')out.push(`${String(ttl).padStart(3)} ${ps.map(tm).join(' ')}  ${hop?(hit!.kind==='unreach'?`${hop} reports: Destination ${hit!.code===1?'host':'net'} unreachable.`:hop):'Request timed out.'}`);
+   else if(st==='linux')out.push(`${String(ttl).padStart(2)}  ${hop?`${hop} (${hop})  ${ps.map(tm).join('  ')}${flag}`:'* * *'}`);
+   else out.push(`${String(ttl).padStart(3)} ${hop?`${hop} ${ps.map(tm).join(' ')}${flag}`:' *  *  * '}`);
+   if(ps.some(p=>p.kind==='reply')){ok=true;break;}
+   if(hit?.kind==='unreach'||ps.some(p=>p.kind==='fail'))break;
+   if(stars>=4&&ttl>=4){out.push(st==='ios'?'  (trace stopped: no responses for 4 consecutive hops)':'  (trace stopped after 4 silent hops)');break;}
+  }
+  if(st==='win')out.push('','Trace complete.');
+  return {events:rec.events,ok,output:out};
+ }
+
+ function dhcpRenew(b:Board,id:string):{board:Board;result:SimResult}{
+  clock+=1000;const d=at(b,id),rec=new Rec();
+  const fail=(m:string[]):{board:Board;result:SimResult}=>({board:b,result:{events:rec.events,ok:false,output:m}});
+  if(!d)return fail(['% Unknown device']);
+  if(!isHostDev(d))return fail([`${d.name} is not a DHCP client (hosts only).`]);
+  if(d.net?.host?.mode==='static')return fail([`${d.name} has a static IP configuration; set it to DHCP first.`]);
+  if(!deviceOnline(d))return fail([`${d.name} is powered off.`]);
+  const c=ctxOf(b),nic=ifsOf(c,d)[0];
+  if(!nic?.up)return fail([`DHCP failed: ${nic?.name??'NIC'} has no link (check the cable, power and port state).`]);
+  const cli={...nic,ip:'0.0.0.0'},xid=(hash(d.id)%0xffffff).toString(16);
+  const dhcpL=(m:string,src:string,dst:string)=>[`Layer 7: DHCP ${m} xid 0x${xid} chaddr ${nic.mac}`,'Layer 4: UDP Src Port 68 Dst Port 67',`Layer 3: IP header Src ${src} Dest ${dst}`];
+  const disc=deliver(c,macStore(c),rec,cli,{src:nic.mac,dst:BCAST,kind:'DHCP',summary:'DHCPDISCOVER',l3:dhcpL('DISCOVER','0.0.0.0','255.255.255.255')}).filter(i=>i.ip&&i.mask&&i.dev.id!==d.id&&!isHostDev(i.dev));
+  type Off={server:Device;relay:L3If;pool:NonNullable<NonNullable<Device['net']>['dhcpPools']>[number];serverIp:string};
+  let off:Off|undefined;const notes:string[]=[];
+  for(const r of disc.sort((x,y)=>x.key<y.key?-1:1)){
+   const pool=(r.dev.net?.dhcpPools??[]).find(p=>isIp(p.network)&&isIp(p.mask)&&p.mask===r.mask&&netOf(r.ip!,r.mask!)===netOf(p.network,p.mask));
+   if(pool){off={server:r.dev,relay:r,pool,serverIp:r.ip!};break;}
+   for(const h of r.helper??[]){if(!isIp(h))continue;
+    const relay=(seq:number)=>sendIp(c,rec,r.dev,{src:r.ip!,dst:h,ttl:255,proto:'udp',type:0,code:0,size:300,seq,kind:'DHCP',label:`DHCP DISCOVER relayed by ${r.name} giaddr ${r.ip}`});
+    let o=relay(1);if(o.status!=='delivered'&&/while ARP completes/.test(o.reason??'')){rec.t+=1000;o=relay(2);} // client retransmits DISCOVER
+    if(o.status!=='delivered'||!o.dev){notes.push(`relay ${r.dev.name} ${r.name} → ${h} failed: ${o.reason}`);continue;}
+    const sp=(o.dev.net?.dhcpPools??[]).find(p=>isIp(p.network)&&isIp(p.mask)&&sameNet(r.ip!,p.network,p.mask));
+    if(sp){off={server:o.dev,relay:r,pool:sp,serverIp:h};break;}notes.push(`${o.dev.name} has no pool for giaddr ${r.ip}`);}
+   if(off)break;
+  }
+  if(!off){rec.emit({device:d.id,kind:'DHCP',summary:'DHCPDISCOVER unanswered',layers:{in:[],out:dhcpL('DISCOVER','0.0.0.0','255.255.255.255')},action:'drop',reason:disc.length?'No DHCP pool matches the receiving interface subnet and no ip helper-address relays it':'No DHCP server reachable in this broadcast domain'});
+   return fail([`DHCPDISCOVER sent on ${nic.name} (${nic.mac})`,'DHCP request failed: no DHCPOFFER received.',disc.length?'Reason: no pool matches the gateway interface subnet (and no ip helper-address).':'Reason: no DHCP server or relay reachable in this VLAN.',...notes]);}
+  // deterministic allocation: lowest free address, preferring the client's existing lease
+  const p=off.pool,used=new Set<string>();
+  for(const x of b.devices){if(x.id!==d.id&&x.net?.lease?.ip)used.add(x.net.lease.ip);if(x.net?.host?.ip)used.add(x.net.host.ip);for(const f of Object.values(x.net?.ifaces??{})){if(f.ip)used.add(f.ip);for(const s of Object.values(f.sub??{}))used.add(s.ip);}for(const s of Object.values(x.net?.svis??{}))if(s.ip)used.add(s.ip);}
+  if(p.gateway)used.add(p.gateway);
+  const excl=(ip:string)=>(p.excluded??[]).some(e=>{const [a,z]=e.split('-').map(s=>s.trim());if(!isIp(a))return false;return z&&isIp(z)?ip2n(ip)>=ip2n(a)&&ip2n(ip)<=ip2n(z):ip===a;});
+  const base=ip2n(netOf(p.network,p.mask)),bc=ip2n(broadcastOf(p.network,p.mask));
+  const prev=d.net?.lease?.ip;let ip:string|undefined=prev&&sameNet(prev,p.network,p.mask)&&!used.has(prev)&&!excl(prev)?prev:undefined;
+  for(let n=base+1;!ip&&n<bc&&n-base<70000;n++){const s=n2ip(n);if(!used.has(s)&&!excl(s))ip=s;}
+  if(!ip)return fail([`DHCP request failed: pool ${p.name} is exhausted.`]);
+  const lease={ip,mask:p.mask,...(p.gateway?{gateway:p.gateway}:{}),...(p.dns?{dns:p.dns}:{}),server:off.serverIp};
+  const relayed=off.relay.dev.id!==off.server.id;
+  for(const [m,dir] of [['OFFER','in'],['REQUEST','out'],['ACK','in']] as const){
+   const fr=dir==='in'?off.relay:cli,to=dir==='in'?{src:off.relay.mac,dst:nic.mac}:{src:nic.mac,dst:BCAST};
+   deliver(c,macStore(c),rec,fr,{...to,kind:'DHCP',summary:`DHCP${m} ${ip}${relayed&&dir==='in'?` (relayed from ${off.serverIp})`:''}`,l3:dhcpL(m,dir==='in'?off.relay.ip!:'0.0.0.0',dir==='in'?ip:'255.255.255.255')});
+  }
+  arpPut(off.relay.dev,ip,nic.mac,off.relay.name);
+  const board:Board={...b,devices:b.devices.map(x=>x.id===d.id?{...x,net:{...x.net,host:{...(x.net?.host??{}),mode:'dhcp'},lease}}:x)};
+  return {board,result:{events:rec.events,ok:true,output:[`DHCPDISCOVER on ${nic.name} (${nic.mac})`,`DHCPOFFER of ${ip} from ${off.serverIp}${relayed?` via relay ${off.relay.ip}`:''} (pool ${p.name})`,`DHCPREQUEST for ${ip}`,`DHCPACK: ${ip} ${p.mask}${p.gateway?` gateway ${p.gateway}`:''}${p.dns?` DNS ${p.dns}`:''}`,'DHCP request successful.']}};
+ }
+
+ function arp(b:Board,id:string):ArpEntry[]{const d=at(b,id);if(!d)return [];const c=ctxOf(b),out:ArpEntry[]=[];
+  if(!isHostDev(d))for(const i of ifsOf(c,d))if(i.ip&&i.up)out.push({ip:i.ip,mac:i.mac,iface:i.name,age:0,type:'self'});
+  for(const [ip] of [...(arps.get(d.id)??new Map())]){const e=arpGet(c,d,ip);if(e)out.push({ip,mac:e.mac,iface:e.iface,age:Math.floor((clock-e.t)/60000),type:'dynamic'});}
+  return out.sort((x,y)=>ip2n(x.ip)-ip2n(y.ip));}
+ function macTable(b:Board,id:string):MacEntry[]{const d=at(b,id);if(!d||d.kind!=='switch')return [];const c=ctxOf(b),ms=macStore(c),out:MacEntry[]=[];
+  for(const i of ifsOf(c,d))if(i.kind==='svi')out.push({vlan:i.vlan!,mac:i.mac,port:'CPU',type:'static'});
+  for(const k of [...(macs.get(d.id)?.keys()??[])]){const [v,m]=[Number(k.split('|')[0]),k.split('|')[1]];const p=ms.lookup(d,v,m);if(p)out.push({vlan:v,mac:m,port:p.startsWith('Stack:')?`StackPort(${at(b,p.slice(6))?.name??'member'})`:ifName(d,p),type:'dynamic'});}
+  return out.sort((x,y)=>x.vlan-y.vlan||(x.mac<y.mac?-1:1));}
+ function ipBrief(b:Board,id:string):IpBriefRow[]{const d=at(b,id);if(!d||d.kind==='patch')return [];const c=ctxOf(b),on=deviceOnline(d),rows:IpBriefRow[]=[];
+  const l3=ifsOf(c,d);
+  for(const port of catalogPorts(d)){
+   const i=l3.find(x=>x.port===port&&(x.kind==='phys'||x.kind==='nic'));
+   const admin=!d.disabled.includes(port),up=on&&!!c.peer.get(d.id+'|'+port)?.link.up;
+   const status=!admin?'administratively down':up?'up':'down';
+   rows.push({iface:i?.name??ifName(d,port),ip:i?.ip??'unassigned',ok:'YES',method:i?.method??'unset',status,protocol:status==='up'?'up':'down'});
+   for(const s of l3.filter(x=>x.kind==='sub'&&x.port===port))rows.push({iface:s.name,ip:s.ip??'unassigned',ok:'YES',method:s.method,status,protocol:status==='up'?'up':'down'});
+  }
+  for(const s of l3.filter(x=>x.kind==='svi'))rows.push({iface:s.name,ip:s.ip??'unassigned',ok:'YES',method:s.method,status:!s.admin?'administratively down':on?'up':'down',protocol:s.up?'up':'down'});
+  return rows;}
+ function ospfNeighbors(b:Board,id:string){const c=ctxOf(b);return (c.adj.get(id)??[]).map(a=>({routerId:c.rid.get(a.nbr.dev.id)??'0.0.0.0',neighbor:a.nbr.ip!,iface:a.me.name,state:'FULL' as const}));}
+ function ospfHellos(b:Board):SimResult{const c=ctxOf(b),rec=new Rec();
+  for(const [id,list] of c.adj)for(const a of list){rec.emit({device:id,nextDevice:a.nbr.dev.id,fromPort:a.me.port,toPort:a.nbr.port,kind:'OSPF',summary:`OSPF Hello ${a.me.ip} → 224.0.0.5 area ${a.area} (RID ${c.rid.get(id)})`,layers:{in:[],out:[`Layer 3: IP Src ${a.me.ip} Dest 224.0.0.5 protocol 89, OSPF Hello area ${a.area}`,`Layer 2: Ethernet II ${a.me.mac} → 01:00:5e:00:00:05`,`Layer 1: Port ${a.me.name}`]},action:'send'});rec.t+=0.1;}
+  return {events:rec.events,ok:true,output:[]};}
+ return {
+  ping,traceroute,dhcpRenew,arp,macTable,ipBrief,ospfNeighbors,ospfHellos,
+  clearArp(id?:string){if(id)arps.delete(id);else arps.clear();},
+  routes:(b,id)=>routesFor(b,id),stp:b=>stpFor(b),resolve:(b,n)=>resolveIn(b,n),
+  hostAddress:(b,id)=>{const d=at(b,id);return d?hostAddressOf(d):{mode:'unset'};},
+  clock:()=>clock,
+ };
+}
+/* Stateless helpers (no runtime caches needed). */
+export const routesFor=(b:Board,id:string):RouteEntry[]=>buildCtx(b).rib.get(id)??[];
+export const stpFor=(b:Board):StpResult=>buildCtx(b).stpRes;
+export const ospfNeighborsFor=(b:Board,id:string)=>createNetRuntime().ospfNeighbors(b,id);
+export function resolveName(b:Board,n:string):string|undefined{return createNetRuntime().resolve(b,n);}
+export {isL2Port};
+export type {SimEvent};

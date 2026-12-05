@@ -279,8 +279,12 @@ def three_d_ports(page):
 def library(page):
  button,click,step,select,snap,port,summary,status,errors,_=run(page)
  click('Hide tools')
- tiles=page.locator('.library-tile:not(.tray-tile)');n=tiles.count();assert n>=20,n
- for i in range(n):tiles.nth(i).click()
+ cats=page.get_by_role('tablist',name='Device categories').get_by_role('tab');n=0
+ for c in range(cats.count()):
+  if cats.nth(c).get_attribute('aria-label')=='Connections':continue
+  cats.nth(c).click();tiles=page.locator('.dtray-tile:not(.dtray-cable)')
+  for i in range(tiles.count()):tiles.nth(i).click();n+=1
+ assert n>=20,n
  devs=snap()['devices'];assert len(devs)==n
  assert len({(d['kind'],d.get('modelKey') or d.get('reference')) for d in devs})==n
  expect(page.locator('[data-device] .faceplate')).to_have_count(n)
@@ -290,7 +294,7 @@ def library(page):
   for b in range(a+1,len(boxes)):
    p,q=boxes[a],boxes[b];assert p[2]<=q[0]+1 or q[2]<=p[0]+1 or p[3]<=q[1]+1 or q[3]<=p[1]+1,(a,b)
  click('Fit map');page.screenshot(path=str(ART/'atlas-v15-library.png'))
- page.get_by_label('Search equipment').fill('25G');expect(page.locator('.library-tile:not(.tray-tile)').first).to_be_visible();assert page.locator('.library-tile:not(.tray-tile)').count()<n
+ page.get_by_label('Search equipment').fill('25G');expect(page.locator('.dtray-tile:not(.dtray-cable)').first).to_be_visible();assert page.locator('.dtray-tile:not(.dtray-cable)').count()<n
  page.get_by_label('Search equipment').fill('')
  click('Data Center');click('+ Rack');click('+ Rack');click('Auto-rack')
  racked=[d for d in snap()['devices'] if d['rack']];assert len(racked)>=12,len(racked)
@@ -376,6 +380,7 @@ def guide_and_tray(page):
  tip=page.get_by_role('tooltip');expect(tip).to_contain_text('Cisco Catalyst C9300-48P');expect(tip).to_contain_text('Links');expect(tip).to_contain_text('Click to configure')
  page.mouse.move(5,5);expect(tip).to_have_count(0)
  # drag a Cat6 from the cable tray onto the workstation, then click the switch port
+ page.get_by_role('tab',name='Connections').click()
  tile=page.get_by_role('button',name='Cable Cat6 Ethernet',exact=True).bounding_box();dst=port(ws,'Cu1').locator('.port-hit').bounding_box()
  page.mouse.move(tile['x']+20,tile['y']+15);page.mouse.down();page.mouse.move(dst['x']+dst['width']/2,dst['y']+dst['height']/2,steps=10)
  expect(page.locator('.cable-ghost')).to_be_visible();expect(port(sw,'Fo1')).to_have_class(re.compile('port-dim'))
@@ -394,7 +399,7 @@ def guide_and_tray(page):
  sp=next(d for d in snap()['devices'] if d['id']==sw)['portProfiles']['Cu1'];ws_v=next(d for d in snap()['devices'] if d['id']==ws)['vlan'];assert sp=={'mode':'access','vlan':ws_v},sp
  expect(guide).to_contain_text('is up');page.screenshot(path=str(ART/'atlas-v17-cli.png'))
  # clicking a device shows a setup checklist with one-click fixes
- page.get_by_role('tab',name='Settings').click();page.keyboard.press('Escape')
+ page.get_by_role('tab',name='Physical').click();page.keyboard.press('Escape')
  b2=page.get_by_role('button',name='Select Ethernet switch 1',exact=True).bounding_box();page.mouse.click(b2['x']+b2['width']*.3,b2['y']+b2['height']/2)
  chk=page.get_by_role('region',name='Setup checklist');expect(chk).to_contain_text('Set up Ethernet switch 1')
  nxt=next(d for d in snap()['devices'] if d['id']==sw);assert nxt['power']

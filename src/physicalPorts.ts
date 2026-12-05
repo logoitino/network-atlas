@@ -1,7 +1,7 @@
 import type {Device} from './board.ts';
 import {panelSpec,usesPanelPorts} from './panels.ts';
 
-export type PhysicalPort={label:string;family:'SFP28'|'QSFP28';index:number;x:number;y:number;slot?:string;connector:'RJ45'|'SFP'|'SFP+'|'SFP28'|'QSFP'|'LC'|'USB'|'bay'|'management';opticalRates?:readonly (10|25)[];simulated?:boolean};
+export type PhysicalPort={label:string;family:'SFP28'|'QSFP28';index:number;x:number;y:number;slot?:string;connector:'RJ45'|'SFP'|'SFP+'|'SFP28'|'QSFP'|'QSFP28'|'QSFP56'|'QSFP-DD'|'LC'|'USB'|'bay'|'management';opticalRates?:readonly (10|25)[];simulated?:boolean};
 type D=Pick<Device,'kind'|'reference'|'modelKey'>;
 
 /** Full long-form manufacturer-facing label; only verified host OS aliases are shown as such. */
@@ -87,6 +87,9 @@ export function endpointConnectorText(d:D,slot:string):string{
   case 'SFP+':return `SFP+ cage · 10 Gb/s${p.simulated?' (simulated lab port)':''}`;
   case 'SFP28':return p.opticalRates?(d.kind==='server'?'SFP28 cage · 10/25 Gb/s (example OCP card)':'SFP28 cage · 10/25 Gb/s · optics or DAC, not Cat6'):'SFP28 cage (legacy copper alias; not an RJ-45 jack)';
   case 'QSFP':return 'QSFP28 cage (no compatible module modeled for named cables)';
+  case 'QSFP28':return 'QSFP28 cage · 100 Gb/s · CWDM4/SR4/PSM4 optics or 100G DAC/AOC';
+  case 'QSFP56':return 'QSFP56 cage · 200 Gb/s · 200G-FR4 or 200G DAC (takes QSFP28 at 100 Gb/s)';
+  case 'QSFP-DD':return 'QSFP-DD cage · 400 Gb/s · 400G-FR4/DR4 or 400G DAC (takes QSFP56/QSFP28)';
   case 'SFP':return 'SFP cage · 1 Gb/s (no compatible module modeled for named cables)';
   case 'LC':return 'Passive duplex LC adapter';
   case 'management':return 'Dedicated RJ-45 management jack (not a lab data port)';
@@ -98,4 +101,4 @@ export function realPortName(d:D,slot:string):string{
  const mapped=physicalPortForSlot(d,slot);return mapped?.label??slot;
 }
 export function compactPortName(label:string):string{return label.replaceAll('GigabitEthernet','Gi').replaceAll('TenGigabitEthernet','Te').replaceAll('Ethernet1/','Eth1/');}
-export function portLabelForSlot(d:D,slot:string):string{return `${realPortName(d,slot)} · ${slot==='Cu1'||slot==='Cu2'||slot==='Cu3'||slot==='Cu4'||slot==='Fo1'||slot==='Fo2'?'simulator link':''}`.trim();}
+export function portLabelForSlot(d:D,slot:string):string{return `${realPortName(d,slot)} · ${/^(Cu|Fo)\d+$/.test(slot)?'simulator link':''}`.trim();}

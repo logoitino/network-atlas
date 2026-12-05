@@ -4,6 +4,7 @@ import {physicalPortForSlot} from './physicalPorts.ts';
 import {realPortName,deviceModelLabel} from './references.ts';
 import {portProfile} from './switching.ts';
 import {cableAt,opposite} from './builderGuide.ts';
+import {CAGE_RATE,QSFP_OPTICS,isCageClass,isQsfpOptic,opticFitsCage} from './optics.ts';
 
 /* Simulated, deterministic per-port telemetry. Every value is derived from the board (cables, optics,
    power, VLANs, device positions) plus a stable hash of ids, so the same lab always shows the same
@@ -39,6 +40,7 @@ export function portMaxRate(d:Device,p:string):number{
  const ph=physicalPortForSlot(d,p),c=ph?.connector;
  if(d.kind==='ap'&&d.modelKey==='cw9166i')return 5000;
  if(d.kind==='ap')return 2500;
+ if(isCageClass(c)){const o=portOptic(d,p);return (isQsfpOptic(o)&&opticFitsCage(o,c)?Math.min(QSFP_OPTICS[o].rate,CAGE_RATE[c]):CAGE_RATE[c])*1000;}
  if(c==='QSFP')return 100000;
  if(c==='SFP28')return 25000;
  if(c==='SFP+')return 10000;
@@ -94,6 +96,17 @@ export function portStat(b:Board,d:Device,p:string):PortStat{
  // Optics DOM (only for real optics, not DAC/RJ-45/LC panels)
  let dom:Dom|undefined;
  const optic=medium(p)==='fiber'&&d.kind!=='patch'?portOptic(d,p):undefined;
+ const qo=optic&&isQsfpOptic(optic)&&QSFP_OPTICS[optic].dom?QSFP_OPTICS[optic]:undefined;
+ if(qo&&optic){
+  // QSFP module DOM (lane-average levels; teaching values in the range of the public MSA/OCP specs).
+  const on=state!=='off'&&state!=='disabled';
+  const tx=on?Math.round((qo.tx+(frac(seed+'tx')-.5)*.8)*10)/10:-40;
+  let rx=-40;
+  if(c&&fd&&far){const farOptic=fd.kind==='patch'?undefined:portOptic(fd,far.end.port),farOn=deviceOnline(fd)&&!fd.disabled.includes(far.end.port);
+   if(farOptic===optic&&farOn){const loss=qo.lossDbPerKm*(lengthM??2)/1000+0.5*far.hops+0.3+frac(seed+'rx')*.6;rx=Math.round((qo.tx-loss)*10)/10;}}
+  const status:Dom['status']=rx<=-30?'los':rx<qo.lowWarn?'low':rx>qo.highWarn?'high':'ok';
+  dom={tx,rx,temp:Math.round((38+frac(seed+'t')*12)*10)/10,volt:Math.round((3.28+frac(seed+'v')*.04)*1000)/1000,bias:on?Math.round((qo.wavelength===850?7:40)+(frac(seed+'b')-.5)*4):0,lowWarn:qo.lowWarn,highWarn:qo.highWarn,lowAlarm:qo.lowAlarm,wavelength:qo.wavelength,status};
+ }
  if(optic==='SR'||optic==='LR'){
   const sr=optic==='SR',on=state!=='off'&&state!=='disabled';
   const tx=on?Math.round(((sr?-2.4:-0.9)+ (frac(seed+'tx')-.5)*.8)*10)/10:-40;

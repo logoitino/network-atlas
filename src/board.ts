@@ -1,30 +1,41 @@
 import type {NetConfig} from './net/types.ts';
-import {isReference,references,isApplianceModel,modelUnits,type Reference,type ApplianceModel} from './references.ts';
+import {isReference,references,isApplianceModel,modelUnits,modelMount,type Reference,type ApplianceModel} from './references.ts';
+import {META_SLOTS,type RackStandard} from './panels.ts';
 import {isOptic,hasDualPsu,linkDetail,type OpticKind} from './hardware.ts';
 import {CABLE_TYPES,cableIssue,cableTypeIsValid,type CableType} from './cabling.ts';
 export {CABLE_TYPES,cableIssue,cableTypeIsValid,cableTypesForPair,cableTypeProblem,cableCompatibilityProblem,cableLabel,cableMaterial,type CableType} from './cabling.ts';
 export {endpointConnectorText} from './physicalPorts.ts';
 export const W=860,H=420,MIN_X=-2400,MAX_X=3200,MIN_Y=-1600,MAX_Y=2000;
-export const catalog={switch:{name:'Ethernet switch',u:1,ports:['Cu1','Cu2','Cu3','Cu4','Fo1','Fo2']},router:{name:'Router',u:2,ports:['Cu1','Cu2','Fo1','Fo2']},server:{name:'Rack server',u:2,ports:['Cu1','Cu2','Fo1']},patch:{name:'Fiber patch panel',u:1,ports:['Fo1','Fo2']},workstation:{name:'Workstation',u:0,ports:['Cu1']},ap:{name:'Wireless AP',u:0,ports:['Cu1']},phone:{name:'IP phone',u:0,ports:['Cu1']},firewall:{name:'Firewall',u:1,ports:['Cu1','Cu2','Fo1']}} as const;
+export const catalog={switch:{name:'Ethernet switch',u:1,ports:['Cu1','Cu2','Cu3','Cu4','Fo1','Fo2']},router:{name:'Router',u:2,ports:['Cu1','Cu2','Fo1','Fo2']},server:{name:'Rack server',u:2,ports:['Cu1','Cu2','Fo1']},patch:{name:'Fiber patch panel',u:1,ports:['Fo1','Fo2']},workstation:{name:'Workstation',u:0,ports:['Cu1']},ap:{name:'Wireless AP',u:0,ports:['Cu1']},phone:{name:'IP phone',u:0,ports:['Cu1']},firewall:{name:'Firewall',u:1,ports:['Cu1','Cu2','Fo1']},power:{name:'Rack power shelf',u:1,ports:[]}} as const;
 export type PortProfile={mode:'access';vlan:number}|{mode:'trunk';allowed:number[]};
 export type Kind=keyof typeof catalog;
 export type Device={id:string;kind:Kind;name:string;x:number;y:number;power:boolean;vlan:number;rack:string;unit:number;disabled:string[];portProfiles?:Record<string,PortProfile>;reference?:Reference;optics?:Record<string,OpticKind>;psus?:[boolean,boolean];pulledFan?:number;stackOn?:string;stackBackplane?:boolean;yaw?:number;modelKey?:ApplianceModel;net?:NetConfig};
-export type Rack={id:string;name:string;units:number};
+/** `standard` defaults to 19-inch EIA; 'orv3' is a 21-inch Open Rack V3 bay counted in 48 mm OpenU. */
+export type Rack={id:string;name:string;units:number;standard?:RackStandard};
+export type {RackStandard};
 export type Endpoint={device:string;port:string};
 /** `media` is the original simulator slot lane; labels and rendering should use the named cable type. */
 export type Cable={id:string;a:Endpoint;b:Endpoint;media:'copper'|'fiber';type?:CableType};
 export type Board={version:1;devices:Device[];racks:Rack[];cables:Cable[]};
 export const blank=():Board=>({version:1,devices:[],racks:[],cables:[]});
-export const ports=(d:Device):readonly string[]=>catalog[d.kind].ports;
+/** Simulated slots: per-model for Meta/OCP gear (all QSFP cages are `Fo` lanes), else per kind. */
+export const modelPorts=(modelKey:string|undefined):readonly string[]|undefined=>modelKey&&Object.hasOwn(META_SLOTS,modelKey)?META_SLOTS[modelKey]:undefined;
+export const ports=(d:Pick<Device,'kind'|'modelKey'>):readonly string[]=>modelPorts(d.modelKey)??catalog[d.kind].ports;
 export const medium=(p:string)=>p.startsWith('Fo')?'fiber':'copper';
 export const at=(b:Board,id:string)=>b.devices.find(d=>d.id===id);
 /** Rack height for this exact model (falls back to the device family). */
 export const deviceUnits=(d:Pick<Device,'kind'|'modelKey'>)=>modelUnits(d.kind,d.modelKey)??catalog[d.kind].u;
-export function mountIssue(board:Board,d:Device,rack:string,unit:number){if(!rack)return '';const r=board.racks.find(x=>x.id===rack),height=deviceUnits(d);if(!height)return `${d.name} is not rack-mountable.`;if(!r||!Number.isInteger(unit)||unit<1||unit+height-1>r.units)return 'The selected rack units do not fit.';if(board.devices.some(x=>x.id!==d.id&&x.rack===rack&&deviceUnits(x)>0&&unit<x.unit+deviceUnits(x)&&x.unit<unit+height))return 'Those rack units overlap another device.';return '';}
+export const rackStandard=(r:Pick<Rack,'standard'>|undefined):RackStandard=>r?.standard==='orv3'?'orv3':'eia19';
+/** 19-inch gear in an ORv3 bay rides on EIA-19 adapter brackets (one EIA RU per 48 mm OpenU). */
+export const usesOrv3Adapter=(d:Pick<Device,'kind'|'modelKey'>,r:Pick<Rack,'standard'>|undefined)=>rackStandard(r)==='orv3'&&modelMount(d.kind,d.modelKey)==='eia19-adapter';
+export function mountIssue(board:Board,d:Device,rack:string,unit:number){if(!rack)return '';const r=board.racks.find(x=>x.id===rack),height=deviceUnits(d);if(!height)return `${d.name} is not rack-mountable.`;if(!r||!Number.isInteger(unit)||unit<1||unit+height-1>r.units)return 'The selected rack units do not fit.';
+ const mount=modelMount(d.kind,d.modelKey),std=rackStandard(r);
+ if(mount==='orv3'&&std!=='orv3')return `${d.name} is 21-inch Open Rack V3 equipment (48 mm OpenU, rear 48 V busbar power); it cannot mount in the 19-inch EIA rack ${r.name}. Use an ORv3 rack.`;
+ if(mount==='eia19'&&std==='orv3')return `${d.name} is a 19-inch EIA chassis with no Open Rack adapter in this lab; it cannot mount in the ORv3 rack ${r.name}. Use a 19-inch network rack.`;if(board.devices.some(x=>x.id!==d.id&&x.rack===rack&&deviceUnits(x)>0&&unit<x.unit+deviceUnits(x)&&x.unit<unit+height))return 'Those rack units overlap another device.';return '';}
 export function carrier(b:Board,c:Cable){return linkDetail(b,c).up;}
 export {diagnosePath as path} from './switching.ts';
 export const key=()=>crypto.randomUUID();
-export function make(kind:Kind,count:number):Device{return {id:key(),kind,name:catalog[kind].name+' '+(count+1),x:90+(count%6)*135,y:65+Math.floor(count/6)%5*72,power:true,vlan:10,rack:'',unit:1,disabled:[],...(kind==='switch'?{modelKey:'c9300-48p' as const}:kind==='ap'?{modelKey:'cw9166i' as const}:kind==='phone'?{modelKey:'cp-8841' as const}:{})};}
+export function make(kind:Kind,count:number):Device{return {id:key(),kind,name:catalog[kind].name+' '+(count+1),x:90+(count%6)*135,y:65+Math.floor(count/6)%5*72,power:true,vlan:10,rack:'',unit:1,disabled:[],...(kind==='power'?{modelKey:'orv3-power-shelf' as const}:kind==='switch'?{modelKey:'c9300-48p' as const}:kind==='ap'?{modelKey:'cw9166i' as const}:kind==='phone'?{modelKey:'cp-8841' as const}:{})};}
 export function starter():Board{const board=blank(),r={id:key(),name:'Rack A',units:24};const laptop=make('workstation',0),sw={...make('switch',2),rack:r.id,unit:18},server={...make('server',4),rack:r.id,unit:8};board.racks=[r];board.devices=[laptop,sw,server];board.cables=[{id:key(),a:{device:laptop.id,port:'Cu1'},b:{device:sw.id,port:'Cu1'},media:'copper',type:'cat6-ethernet'},{id:key(),a:{device:sw.id,port:'Fo1'},b:{device:server.id,port:'Fo1'},media:'fiber',type:'om4-lc-lc'}];return board;}
 const fail=(message:string):never=>{throw new Error(message);};
 const IPV4=/^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}$/;
@@ -42,7 +53,7 @@ const id=(v:unknown):v is string=>typeof v==='string'&&/^[a-zA-Z0-9-]{1,64}$/.te
 const name=(v:unknown):v is string=>typeof v==='string'&&v.trim().length>0&&v.length<=40;
 const int=(v:unknown,min:number,max:number)=>typeof v==='number'&&Number.isInteger(v)&&v>=min&&v<=max;
 export function parseBoard(raw:string):Board{if(raw.length>256_000)fail('Layout is larger than 256 KB.');const j=JSON.parse(raw);if(!j||j.version!==1||!Array.isArray(j.racks)||j.racks.length>12||!Array.isArray(j.devices)||j.devices.length>60||!Array.isArray(j.cables)||j.cables.length>160)fail('Unsupported layout format or layout limit exceeded.');const b=blank(),ids=new Set<string>();
- for(const r of j.racks){if(!r||!id(r.id)||ids.has(r.id)||!name(r.name)||!int(r.units,6,48))fail('Invalid or duplicate rack.');ids.add(r.id);b.racks.push({id:r.id,name:r.name,units:r.units});}
+ for(const r of j.racks){if(!r||!id(r.id)||ids.has(r.id)||!name(r.name)||!int(r.units,6,48))fail('Invalid or duplicate rack.');ids.add(r.id);if(r.standard!==undefined&&r.standard!=='eia19'&&r.standard!=='orv3')fail('Invalid rack standard.');b.racks.push({id:r.id,name:r.name,units:r.units,...(r.standard==='orv3'?{standard:'orv3' as const}:{})});}
  for(const v of j.devices){const d=v as Device;if(!d||!id(d.id)||ids.has(d.id)||!Object.hasOwn(catalog,d.kind)||!name(d.name)||!int(d.x,MIN_X,MAX_X)||!int(d.y,MIN_Y,MAX_Y)||typeof d.power!=='boolean'||!int(d.vlan,1,4094)||!int(d.unit,1,48)||typeof d.rack!=='string'||!Array.isArray(d.disabled)||d.disabled.length>ports(d).length||d.disabled.some(p=>!ports(d).includes(p)))fail('Invalid or duplicate device.');
   const pp:Record<string,PortProfile>={};if(d.portProfiles!==undefined){if(d.kind!=='switch'||!d.portProfiles||typeof d.portProfiles!=='object'||Array.isArray(d.portProfiles))fail('Invalid port profiles.');for(const [k,v] of Object.entries(d.portProfiles)){if(!ports(d).includes(k)||!v||!((v.mode==='access'&&int(v.vlan,1,4094))||(v.mode==='trunk'&&Array.isArray(v.allowed)&&v.allowed.length>0&&v.allowed.length<=32&&v.allowed.every(x=>int(x,1,4094)))))fail('Invalid switch port profile.');pp[k]=v.mode==='access'?{mode:'access',vlan:v.vlan}:{mode:'trunk',allowed:[...new Set(v.allowed)].sort((a,b)=>a-b)};}}
   if(d.reference!==undefined&&(d.kind!=='switch'||!isReference(d.reference)))fail('Unsupported chassis reference.');

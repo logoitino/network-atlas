@@ -1,0 +1,115 @@
+import assert from 'node:assert/strict';
+import {test} from 'node:test';
+import {blank,carrier,make,mountIssue,parseBoard,ports,type Board,type Device,type Kind,type Rack} from '../src/board.ts';
+import {applianceModels,modelSource} from '../src/references.ts';
+import {panelSpec,rackFaceW,rackUnitH,META_SLOTS} from '../src/panels.ts';
+import {CABLE_STYLE,CABLE_TYPES,cableTypeProblem,cableCompatibilityProblem,type CableType} from '../src/cabling.ts';
+import {acceptsCable,plugCable} from '../src/liveGuide.ts';
+import {portStat} from '../src/portTelemetry.ts';
+import {metaPodPreset,campusPreset} from '../src/presets.ts';
+import {sceneAppliance} from '../src/sceneCableAnchors.ts';
+import {disposeGroup} from '../src/chassis.ts';
+
+const META=Object.values(applianceModels).flat().filter(m=>m.meta);
+const kindOf=(key:string)=>(Object.keys(applianceModels) as Kind[]).find(k=>applianceModels[k as keyof typeof applianceModels].some(m=>m.key===key))!;
+const devOf=(key:string,extra:Partial<Device>={}):Device=>({...make(kindOf(key),0),modelKey:key as Device['modelKey'],...extra});
+
+test('fixed FBOSS model keys exist and every Meta model cites a public source', ()=>{
+ for(const k of ['wedge100s-32x','wedge400','minipack','minipack2','backpack'])assert.ok(META.some(m=>m.key===k),k);
+ for(const m of META)assert.match(modelSource(kindOf(m.key),m.key)??'',/^https:\/\//,m.key);
+});
+
+test('every Meta model has an in-bounds, non-overlapping jack for each simulated slot', ()=>{
+ for(const m of META){
+  const d=devOf(m.key),spec=panelSpec(d);
+  assert.deepEqual([...ports(d)],[...META_SLOTS[m.key]]);
+  for(const slot of ports(d))assert.ok(spec.jacks.some(j=>j.slot===slot),`${m.key} ${slot}`);
+  for(const j of spec.jacks){
+   assert.ok(j.x>=-spec.w/2&&j.x+j.w<=spec.w/2&&j.y>=-spec.h/2&&j.y+j.h<=spec.h/2,`${m.key} ${j.label} out of bounds`);
+  }
+  for(const [i,a] of spec.jacks.entries())for(const b of spec.jacks.slice(i+1))
+   assert.ok(!(a.x<b.x+b.w&&b.x<a.x+a.w&&a.y<b.y+b.h&&b.y<a.y+a.h),`${m.key}: ${a.label} overlaps ${b.label}`);
+  if(spec.rackStandard==='orv3'){assert.equal(spec.w,rackFaceW('orv3'));assert.equal(spec.h,(m.u??1)*rackUnitH('orv3'));}
+ }
+ assert.equal(rackFaceW(),340);assert.equal(rackUnitH(),44);assert.ok(rackFaceW('orv3')>340&&rackUnitH('orv3')>44);
+ assert.match(panelSpec(devOf('minipack2')).jacks.find(j=>j.slot==='Fo1')!.label,/^eth1\/1\/1$/);
+});
+
+test('mountIssue enforces Open Rack V3 vs 19-inch rules', ()=>{
+ const b=blank(),eia:Rack={id:'r1',name:'EIA',units:42},orv3:Rack={id:'r2',name:'ORv3',units:44,standard:'orv3'};b.racks=[eia,orv3];
+ assert.match(mountIssue(b,devOf('yosemite-v3'),'r1',1),/21-inch Open Rack V3/);
+ assert.equal(mountIssue(b,devOf('yosemite-v3'),'r2',1),'');
+ assert.match(mountIssue(b,devOf('minipack2'),'r2',1),/19-inch EIA chassis/);
+ assert.equal(mountIssue(b,devOf('minipack2'),'r1',1),'');
+ assert.equal(mountIssue(b,devOf('wedge100s-32x'),'r2',1),'','19-inch Wedge mounts in ORv3 via adapter brackets');
+ assert.match(mountIssue(b,devOf('orv3-power-shelf'),'r1',1),/Open Rack V3/);
+ const saved=JSON.stringify({version:1,racks:[orv3,{id:'r3',name:'Old',units:24}],devices:[],cables:[]});
+ assert.deepEqual(parseBoard(saved).racks.map(r=>r.standard),['orv3',undefined]);
+ assert.throws(()=>parseBoard(JSON.stringify({version:1,racks:[{id:'r4',name:'x',units:24,standard:'23in'}],devices:[],cables:[]})));
+});
+
+function pair(a:string,b:string,optA?:Record<string,string>,optB?:Record<string,string>):Board{
+ const board=blank();board.devices=[devOf(a,{id:'a',name:'A',optics:optA as Device['optics']}),devOf(b,{id:'b',name:'B',optics:optB as Device['optics']})];return board;
+}
+const A={device:'a',port:'Fo5'},Z={device:'b',port:'Fo1'};
+
+test('QSFP optics and cables: class, cable family and speed must match', ()=>{
+ // CWDM4 ↔ CWDM4 on duplex LC OS2.
+ assert.equal(cableTypeProblem(pair('wedge100s-32x','minipack',{Fo5:'CWDM4'},{Fo1:'CWDM4'}),A,Z,'os2-lc-lc'),'');
+ // SR4 needs MPO-12 OM4, not LC OS2.
+ assert.match(cableTypeProblem(pair('wedge100s-32x','minipack',{Fo5:'SR4'},{Fo1:'SR4'}),A,Z,'os2-lc-lc'),/mismatch/i);
+ assert.equal(cableTypeProblem(pair('wedge100s-32x','minipack',{Fo5:'SR4'},{Fo1:'SR4'}),A,Z,'mpo12-om4'),'');
+ // Speed mismatch: 100G CWDM4 vs 200G FR4.
+ assert.match(cableTypeProblem(pair('wedge400','minipack2',{Fo5:'CWDM4'},{Fo1:'FR4-200'}),A,Z,'os2-lc-lc'),/speed mismatch/i);
+ // 100G DAC fits QSFP28, not SFP+ / SFP28 DAC does not fit QSFP.
+ const mixed=blank();mixed.devices=[devOf('wedge100s-32x',{id:'a',name:'A'}),{...make('switch',1),id:'b',name:'B'}];
+ assert.equal(acceptsCable(mixed,{device:'a',port:'Fo1'},'qsfp28-dac').ok,true);
+ assert.equal(acceptsCable(mixed,{device:'b',port:'Fo1'},'qsfp28-dac').ok,false);
+ assert.equal(acceptsCable(mixed,{device:'a',port:'Fo1'},'sfp28-dac').ok,false);
+ // 200G DAC does not fit a 100G QSFP28 cage; 100G DAC is accepted by a QSFP56 cage.
+ assert.equal(acceptsCable(mixed,{device:'a',port:'Fo1'},'qsfp56-dac').ok,false);
+ assert.equal(acceptsCable(pair('minipack2','minipack2'),{device:'a',port:'Fo1'},'qsfp28-dac').ok,true);
+});
+
+test('plugCable seats the fastest common optic and brings carrier up', ()=>{
+ const w400=plugCable(pair('wedge400','minipack2'),A,Z,'os2-lc-lc');
+ assert.ok(w400.board,w400.reason);
+ assert.equal(w400.board!.devices[0].optics?.Fo5,'FR4-200');assert.equal(w400.board!.devices[1].optics?.Fo1,'FR4-200');
+ assert.equal(carrier(w400.board!,w400.board!.cables[0]),true);
+ assert.equal(portStat(w400.board!,w400.board!.devices[0],'Fo5').speed,200000);
+ assert.ok(portStat(w400.board!,w400.board!.devices[0],'Fo5').dom?.status==='ok');
+ const w100=plugCable(pair('wedge100s-32x','minipack2'),A,Z,'os2-lc-lc');
+ assert.equal(w100.board!.devices[1].optics?.Fo1,'CWDM4');
+ assert.equal(portStat(w100.board!,w100.board!.devices[1],'Fo1').speed,100000);
+ const dd=plugCable(pair('wedge400','wedge400'),{device:'a',port:'Fo5'},{device:'b',port:'Fo6'},'qsfpdd-dac');
+ assert.ok(dd.board,dd.reason);assert.equal(portStat(dd.board!,dd.board!.devices[0],'Fo5').speed,400000);
+ const mpo=plugCable(pair('wedge400','wedge400'),{device:'a',port:'Fo5'},{device:'b',port:'Fo6'},'mpo12-os2');
+ assert.equal(mpo.board!.devices[0].optics?.Fo5,'DR4-400');
+});
+
+test('CABLE_STYLE covers every cable type', ()=>{
+ for(const t of Object.keys(CABLE_TYPES) as CableType[])assert.match(CABLE_STYLE[t].color,/^#[0-9a-f]{6}$/i,t);
+});
+
+test('presets parse back, every cable has carrier and IPs are set', ()=>{
+ for(const make of [metaPodPreset,campusPreset]){
+  const b=make(),again=parseBoard(JSON.stringify(b));
+  assert.equal(again.cables.length,b.cables.length);
+  for(const c of again.cables)assert.equal(carrier(again,c),true,`${make.name}: ${cableCompatibilityProblem(again,c)}`);
+ }
+ const pod=metaPodPreset();
+ assert.equal(pod.devices.filter(d=>d.modelKey==='minipack2').length,4);
+ assert.equal(pod.racks.filter(r=>r.standard==='orv3').length,2);
+ const rsw=pod.devices.find(d=>d.name.startsWith('rsw001'))!;
+ assert.equal(rsw.net?.ifaces?.Fo5?.mask,'255.255.255.254');
+ assert.match(rsw.name,/^rsw001\.p001\.f01\./);
+});
+
+test('Meta meshes build with a socket for every simulated slot', ()=>{
+ for(const m of META){
+  const d=devOf(m.key),b=blank();b.devices=[d];
+  const app=sceneAppliance(d,b);
+  for(const slot of ports(d))assert.ok(app.sockets.has(slot),`${m.key} ${slot}`);
+  disposeGroup(app.mesh);
+ }
+});

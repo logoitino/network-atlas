@@ -4,14 +4,22 @@ import type {Device} from './board.ts';
    Port counts, grouping and numbering follow each model's published faceplate; proportions are
    compressed so ports stay clickable. Only jacks with a `slot` are simulated lab interfaces. */
 export type JackType='rj45'|'sfp'|'qsfp'|'lc'|'usb'|'blank';
-export type Conn='RJ45'|'SFP'|'SFP+'|'SFP28'|'QSFP'|'LC'|'USB'|'management';
+export type Conn='RJ45'|'SFP'|'SFP+'|'SFP28'|'QSFP'|'QSFP28'|'QSFP56'|'QSFP-DD'|'LC'|'USB'|'management';
 export type Jack={x:number;y:number;w:number;h:number;type:JackType;conn:Conn;label:string;slot?:string;simulated?:boolean};
 export type Extra={kind:'psu'|'module'|'vent'|'screen'|'led'|'text';x:number;y:number;w:number;h:number;fill?:string;text?:string};
 export type Shape='rack'|'laptop'|'tower'|'ap'|'disk'|'phone';
-export type PanelSpec={w:number;h:number;u:number;shape:Shape;body:string;bezel:string;ink:string;brand:string;model:string;view:string;jacks:Jack[];extras:Extra[];note?:string;legend?:string[];poe?:boolean};
+export type PanelSpec={w:number;h:number;u:number;shape:Shape;body:string;bezel:string;ink:string;brand:string;model:string;view:string;jacks:Jack[];extras:Extra[];note?:string;legend?:string[];poe?:boolean;/** Hot-swap fan trays drawn at the rear (defaults per kind). */fans?:number;/** Rack the gear is built for: 19-inch EIA (default) or 21-inch Open Rack V3. */rackStandard?:RackStandard};
+export type RackStandard='eia19'|'orv3';
 type D=Pick<Device,'kind'|'reference'|'modelKey'>;
 
 export const RACK_FACE_W=340, U_H=44;
+/* Open Rack V3: 21-inch (537 mm) equipment bay and 48 mm OpenU, against the 19-inch face (482.6 mm)
+   and 44.45 mm EIA RU that RACK_FACE_W/U_H represent. */
+export const ORV3_FACE_W=Math.round(RACK_FACE_W*537/482.6), ORV3_U_H=Math.round(U_H*48/44.45*10)/10;
+/** 2D face width of a rack bay: 340 for 19-inch EIA, 378 for the 21-inch ORv3 bay. */
+export const rackFaceW=(standard:RackStandard='eia19')=>standard==='orv3'?ORV3_FACE_W:RACK_FACE_W;
+/** 2D height of one rack unit: 44 per EIA RU, 47.5 per 48 mm OpenU. */
+export const rackUnitH=(standard:RackStandard='eia19')=>standard==='orv3'?ORV3_U_H:U_H;
 
 const REF={
  'nexus-93180yc-fx3':{brand:'Cisco',model:'Nexus N9K-C93180YC-FX3',qsfp:6,body:'#2d3338',light:false},
@@ -37,15 +45,17 @@ const fo2=(i:number)=>i<=2?`Fo${i}`:undefined;
 const rack=(p:Omit<PanelSpec,'w'|'shape'|'h'>&{h?:number}):PanelSpec=>({w:RACK_FACE_W,shape:'rack',h:p.h??p.u*U_H,...p});
 
 /** Model-specific panels added in v15; older saves keep their established port names. */
-export const PANEL_MODELS=new Set(['c9200l-24p-4x','c9500-48y4c','ex4300-48p','cx6300m-48p','mx204','pa-3220','fortigate-100f','r660','dl380-g11','optiplex-7010t','cw9166i','ap-635','cp-8841']);
-export const defaultPanelModel=(d:D)=>d.modelKey??(d.kind==='ap'?'cw9166i':d.kind==='phone'?'cp-8841':undefined);
+export const PANEL_MODELS=new Set(['wedge100s-32x','wedge400','minipack','minipack2','backpack','arista-7368x4','yosemite-v3','tioga-pass','grand-teton','bryce-canyon','orv3-power-shelf','orv3-bbu-shelf','c9200l-24p-4x','c9500-48y4c','ex4300-48p','cx6300m-48p','mx204','pa-3220','fortigate-100f','r660','dl380-g11','optiplex-7010t','cw9166i','ap-635','cp-8841']);
+export const defaultPanelModel=(d:D)=>d.modelKey??(d.kind==='ap'?'cw9166i':d.kind==='phone'?'cp-8841':d.kind==='power'?'orv3-power-shelf':undefined);
 export const usesPanelPorts=(d:D)=>{const m=defaultPanelModel(d);return Boolean(m&&PANEL_MODELS.has(m));};
 
 /** Status-LED legends, one label per front LED in panel order (illustrative of each vendor's style). */
 const LEGEND:Record<string,string[]>={
  'nexus-93180yc-fx3':['STS','BCN'],'qfx5120-48y':['ALM','SYS'],'cx-8325-jl625a':['HLTH','LOC'],
  'c9300-48p':['SYST','STAT','PoE'],'c9200l-24p-4x':['SYST','STAT','PoE'],'c9500-48y4c':['SYST','BCN'],'ex4300-48p':['ALM','SYS'],'cx6300m-48p':['HLTH','LOC'],
- 'mx204':['ALM','SYS'],'c8300-2n2s-4t2x':['SYS'],'fpr-1140':['PWR','STAT'],'pa-3220':['PWR','STS','HA'],'fortigate-100f':['PWR','STATUS','HA'],
+ 'mx204':['ALM','SYS'],
+ 'wedge100s-32x':['SYS','FAN','PSU1','PSU2'],'wedge400':['SYS','FAN','PSU1','PSU2'],'minipack':['SYS','FAN','PSU','SCM'],'minipack2':['SYS','FAN','PSU','SCM'],'backpack':['SYS','FAN','PSU','FC'],'arista-7368x4':['STATUS','FAN','PSU1','PSU2'],
+ 'yosemite-v3':['PWR','ID'],'tioga-pass':['PWR','ID'],'grand-teton':['PWR','GPU','NIC'],'bryce-canyon':['PWR','HDD'],'orv3-power-shelf':['AC','DC','ALM'],'orv3-bbu-shelf':['CHG','BKP','ALM'],'c8300-2n2s-4t2x':['SYS'],'fpr-1140':['PWR','STAT'],'pa-3220':['PWR','STS','HA'],'fortigate-100f':['PWR','STATUS','HA'],
 };
 const POE_MODELS=new Set(['c9300-48p','c9200l-24p-4x','ex4300-48p','cx6300m-48p']);
 const specCache=new Map<string,PanelSpec>();
@@ -56,6 +66,7 @@ export function panelSpec(d:D):PanelSpec{
  return hit;
 }
 function baseSpec(d:D):PanelSpec{
+ const meta=metaSpec(defaultPanelModel(d));if(meta)return meta;
  if(d.kind==='switch'&&d.reference){
   const r=REF[d.reference];
   const sfp=field(48,{x0:-128,y0:-9,pitch:8.6,rowGap:10,block:6,blockGap:3.4,w:7.4,h:7,type:'sfp',conn:'SFP28',name:n=>d.reference==='qfx5120-48y'?`xe-0/0/${n-1}`:d.reference==='cx-8325-jl625a'?`1/1/${n}`:`Ethernet1/${n}`,slot:cu4});
@@ -182,3 +193,135 @@ function baseSpec(d:D):PanelSpec{
 export function jackFor(d:D,slot:string){return panelSpec(d).jacks.find(j=>j.slot===slot);}
 /** Center of a simulated port relative to the device center. */
 export function faceplatePort(d:D,slot:string):[number,number]{const j=jackFor(d,slot);return j?[j.x+j.w/2,j.y+j.h/2]:[0,0];}
+
+/* ───────────── Meta / OCP data-center hardware ─────────────
+   Port counts, cage classes and module structure follow the public OCP specs and Meta engineering
+   posts cited in references.ts. Exact millimetre placement is compressed so every cage stays
+   clickable; jack labels use FBOSS `ethX/Y/Z` names (X = PIM/line card, Y = port, Z = first lane). */
+type MetaSlots=Record<number,string>;
+const fb=(pim:number,port:number)=>`eth${pim}/${port}/1`;
+/** Horizontal status-LED row; the decal writes the legend to the right of each LED. */
+const ledRow=(x0:number,y:number,n:number,step=15):Extra[]=>Array.from({length:n},(_,i)=>({kind:'led',x:x0+i*step,y,w:3,h:3,fill:'#3fd27c'}));
+const ledCol=(x:number,y0:number,n:number,step=6):Extra[]=>Array.from({length:n},(_,i)=>({kind:'led',x,y:y0+i*step,w:3,h:3,fill:'#3fd27c'}));
+/** Column-paired cage grid (1 top, 2 below, 3 top …) with per-port name and slot. */
+function grid(n:number,o:{x0:number;y0:number;pitch:number;rowGap:number;rows?:number;w:number;h:number;conn:Conn;name:(p:number)=>string;slots?:MetaSlots;first?:number}):Jack[]{
+ const rows=o.rows??2;
+ return Array.from({length:n},(_,k):Jack=>{const p=(o.first??1)+k,col=Math.floor(k/rows),row=k%rows;return {x:o.x0+col*o.pitch,y:o.y0+row*o.rowGap,w:o.w,h:o.h,type:'qsfp',conn:o.conn,label:o.name(p),slot:o.slots?.[p]};});
+}
+const mgmt=(x:number,y:number,vertical=true,prefix=''):Jack[]=>[
+ {x,y,w:11,h:9,type:'rj45',conn:'management',label:`${prefix}eth0 · OOB management (RJ-45)`},
+ {x:vertical?x:x+15,y:vertical?y+12:y,w:11,h:9,type:'rj45',conn:'management',label:`${prefix}Console · RS-232 (RJ-45)`},
+ {x:vertical?x+1.5:x+30,y:vertical?y+24:y+2,w:8,h:5,type:'usb',conn:'USB',label:`${prefix}USB (recovery / image install)`},
+];
+const orv3=(p:Omit<PanelSpec,'w'|'shape'|'h'|'rackStandard'>):PanelSpec=>({w:ORV3_FACE_W,shape:'rack',h:p.u*ORV3_U_H,rackStandard:'orv3',...p});
+const META_DARK={body:'#23272b',bezel:'#3d444a',ink:'#e9eef0'};
+
+/** Simulator slots per Meta/OCP model, in board order. Exported so board.ts `ports(d)` stays in sync. */
+export const META_SLOTS:Record<string,readonly string[]>={
+ 'wedge100s-32x':['Fo1','Fo2','Fo3','Fo4','Fo5','Fo6','Fo7','Fo8'],
+ 'wedge400':['Fo1','Fo2','Fo3','Fo4','Fo5','Fo6','Fo7','Fo8'],
+ 'minipack':['Fo1','Fo2','Fo3','Fo4','Fo5','Fo6','Fo7','Fo8'],
+ 'minipack2':['Fo1','Fo2','Fo3','Fo4','Fo5','Fo6','Fo7','Fo8'],
+ 'backpack':['Fo1','Fo2','Fo3','Fo4','Fo5','Fo6','Fo7','Fo8'],
+ 'arista-7368x4':['Fo1','Fo2','Fo3','Fo4','Fo5','Fo6','Fo7','Fo8'],
+ 'yosemite-v3':['Fo1'],'tioga-pass':['Fo1'],'grand-teton':['Fo1','Fo2','Fo3'],'bryce-canyon':['Fo1','Fo2'],
+ 'orv3-power-shelf':[],'orv3-bbu-shelf':[],
+};
+const s4=(a:number,b:number):MetaSlots=>({[a]:'Fo1',[a+1]:'Fo2',[a+2]:'Fo3',[a+3]:'Fo4',[b]:'Fo5',[b+1]:'Fo6',[b+2]:'Fo7',[b+3]:'Fo8'});
+
+/** Modular chassis with vertical PIMs (Minipack family): 8 PIMs × 16 cages, SCM strip below. */
+function minipackSpec(gen:1|2):PanelSpec{
+ const conn:Conn=gen===2?'QSFP56':'QSFP28',jacks:Jack[]=[],extras:Extra[]=[];
+ for(let pim=1;pim<=8;pim++){
+  const px=-156+(pim-1)*39;
+  extras.push({kind:'module',x:px,y:-84,w:37,h:142,fill:gen===2?'#2b3138':'#2a2f34',text:`PIM ${pim}`});
+  const slots:MetaSlots|undefined=pim===1?{1:'Fo1',2:'Fo2',3:'Fo3',4:'Fo4'}:pim===8?{1:'Fo5',2:'Fo6',3:'Fo7',4:'Fo8'}:undefined;
+  for(let p=1;p<=16;p++){const col=(p-1)%2,row=Math.floor((p-1)/2);jacks.push({x:px+3+col*17,y:-70+row*15.5,w:14,h:11,type:'qsfp',conn,label:fb(pim,p),slot:slots?.[p]});}
+ }
+ extras.push({kind:'module',x:-156,y:62,w:312,h:22,fill:'#1b1f23',text:''},...ledRow(-96,71,4,16),{kind:'text',x:20,y:66,w:120,h:14,text:gen===2?'MINIPACK2':'MINIPACK'});
+ jacks.push(...mgmt(-150,67,false,'SCM '));
+ return rack({u:4,...META_DARK,body:gen===2?'#1f2429':'#22272c',brand:'Meta · OCP',model:gen===2?'Minipack2 · 8 PIM × 16 × 200G QSFP56':'Minipack · 8 PIM × 16 × 100G QSFP28',view:'Front',jacks,extras,fans:4,
+  note:gen===2?'128 × 200G QSFP56 (PIM-16Q). The 8 × 400G QSFP-DD PIM variant is not drawn. SCM ports are shown on a front strip for access; fan trays and PSUs are at the rear.':'128 × 100G QSFP28 across 8 hot-swap PIMs (F16 fabric/spine). SCM ports are shown on a front strip for access; fan trays and PSUs are at the rear.'});
+}
+
+function metaSpec(m:string|undefined):PanelSpec|undefined{
+ switch(m){
+  case 'wedge100s-32x':{
+   const jacks=[...mgmt(-160,-19),...grid(32,{x0:-134,y0:-15,pitch:18.4,rowGap:16,w:16,h:12,conn:'QSFP28',name:p=>fb(1,p),slots:s4(1,29)})];
+   return rack({u:1,...META_DARK,body:'#1e2226',brand:'Meta · OCP',model:'Wedge 100S-32X · 32 × 100G QSFP28',view:'Front',jacks,extras:ledCol(-147,-15,4),fans:4,
+    note:'RSW/TOR. Ports 1–4 are drawn as server downlinks and 29–32 as fabric uplinks (one per plane); production port maps are not public.'});
+  }
+  case 'wedge400':{
+   const jacks=[...mgmt(-161,-32),...grid(32,{x0:-136,y0:-20,pitch:12.4,rowGap:21,w:11,h:15,conn:'QSFP56',name:p=>fb(1,p),slots:{1:'Fo1',2:'Fo2',3:'Fo3',4:'Fo4'}}),
+    ...grid(16,{x0:70,y0:-21,pitch:11.3,rowGap:22,w:10.4,h:17,conn:'QSFP-DD',name:p=>fb(1,p),first:33,slots:{33:'Fo5',34:'Fo6',35:'Fo7',36:'Fo8'}})];
+   return rack({u:2,...META_DARK,body:'#1c2024',brand:'Meta · OCP',model:'Wedge 400 · 32 × 200G QSFP56 + 16 × 400G QSFP-DD',view:'Front',jacks,extras:[...ledCol(-147,-32,4,7),{kind:'text',x:-130,y:24,w:80,h:12,text:'WEDGE 400'},{kind:'text',x:70,y:24,w:90,h:12,text:'400G QSFP-DD UPLINKS'}],fans:4,
+    note:'RSW. QSFP56 downlinks (left) and QSFP-DD uplinks (right) per the OCP Wedge 400/400C spec (16 × QSFP-DD + 32 × QSFP56); FBOSS port numbering here is illustrative.'});
+  }
+  case 'minipack':return minipackSpec(1);
+  case 'minipack2':return minipackSpec(2);
+  case 'backpack':{
+   const jacks:Jack[]=[],extras:Extra[]=[];
+   for(let lc=1;lc<=8;lc++){
+    const y=-170+(lc-1)*40;extras.push({kind:'module',x:-160,y,w:320,h:37,fill:'#2a3036',text:''},{kind:'text',x:-158,y:y+2,w:18,h:8,text:`LC${lc}`});
+    const slots:MetaSlots|undefined=lc===1?{1:'Fo1',2:'Fo2',3:'Fo3',4:'Fo4'}:lc===8?{1:'Fo5',2:'Fo6',3:'Fo7',4:'Fo8'}:undefined;
+    for(let p=1;p<=16;p++)jacks.push({x:-138+(p-1)*18.6,y:y+13,w:15,h:12,type:'qsfp',conn:'QSFP28',label:fb(lc,p),slot:slots?.[p]});
+   }
+   extras.push({kind:'module',x:-160,y:152,w:320,h:20,fill:'#1b1f23',text:''},...ledRow(-100,160,4,16),{kind:'text',x:20,y:155,w:110,h:14,text:'BACKPACK'});
+   jacks.push(...mgmt(-154,156,false,'SCM '));
+   return rack({u:8,...META_DARK,brand:'Meta · OCP',model:'Backpack · 8 line cards × 16 × 100G QSFP28',view:'Front',jacks,extras,fans:4,
+    note:'Second-generation modular fabric switch (2016): 8 line cards and 4 fabric cards (rear, not drawn). Card orientation and management placement are simplified.'});
+  }
+  case 'arista-7368x4':{
+   const jacks:Jack[]=[],extras:Extra[]=[];
+   for(let card=1;card<=8;card++){
+    const cx=card%2?-156:6,cy=-84+Math.floor((card-1)/2)*38;
+    extras.push({kind:'module',x:cx,y:cy,w:150,h:36,fill:'#2e3439',text:''},{kind:'text',x:cx+1,y:cy+1,w:8,h:5,text:String(card)});
+    const slots:MetaSlots|undefined=card===1?{1:'Fo1',2:'Fo2',3:'Fo3',4:'Fo4'}:card===8?{1:'Fo5',2:'Fo6',3:'Fo7',4:'Fo8'}:undefined;
+    jacks.push(...grid(16,{x0:cx+10,y0:cy+6,pitch:17.5,rowGap:14,w:14,h:11,conn:'QSFP28',name:p=>`Ethernet${card}/${p}/1`,slots}));
+   }
+   extras.push({kind:'module',x:-156,y:70,w:312,h:16,fill:'#1b1f23',text:''},...ledRow(-100,76,4,18),{kind:'text',x:40,y:72,w:100,h:12,text:'ARISTA 7368X4'});
+   jacks.push(...mgmt(-150,73,false,'Ma1 / '));
+   return rack({u:4,body:'#2a2e33',bezel:'#474e55',ink:'#eef2f4',brand:'Arista',model:'7368X4 · 8 × 7368X4-16C (16 × 100G QSFP28)',view:'Front',jacks,extras,fans:4,
+    note:'Co-designed with Meta for F16/Minipack-class fabrics. Drawn with 16 × 100G linecards; 200G/400G linecards exist. EOS names (EthernetX/Y/1) are used here.'});
+  }
+  case 'yosemite-v3':{
+   const extras:Extra[]=[];
+   for(let i=0;i<4;i++)extras.push({kind:'module',x:-182+i*62,y:-88,w:58,h:150,fill:'#2b3137',text:`Delta Lake ${i+1}`});
+   extras.push({kind:'module',x:70,y:-30,w:110,h:34,fill:'#173c33',text:'OCP NIC 3.0 · multi-host'},{kind:'module',x:70,y:12,w:110,h:24,fill:'#2a2f34',text:'Baseboard / BMC'},...ledRow(74,70,2,18),{kind:'vent',x:70,y:44,w:110,h:20});
+   const jacks:Jack[]=[{x:150,y:-24,w:20,h:14,type:'qsfp',conn:'QSFP28',label:'eth0 · OCP 3.0 multi-host NIC (4 hosts share this port)',slot:'Fo1'},{x:-180,y:70,w:8,h:5,type:'usb',conn:'USB',label:'OCP debug card USB'}];
+   return orv3({u:4,body:'#30363b',bezel:'#4d555c',ink:'#eef2f4',brand:'Meta · OCP',model:'Yosemite V3 sled · 4 × Delta Lake 1S',view:'Front I/O',jacks,extras,fans:4,
+    note:'Front-serviced ORv3 multi-host sled. Four Delta Lake 1S server cards share one OCP NIC 3.0 port; sled height and NIC speed are illustrative.'});
+  }
+  case 'tioga-pass':{
+   const jacks:Jack[]=[{x:40,y:-12,w:20,h:14,type:'qsfp',conn:'QSFP28',label:'eth0 · OCP mezzanine NIC (QSFP28)',slot:'Fo1'},{x:70,y:-10,w:8,h:5,type:'usb',conn:'USB',label:'USB'},{x:84,y:-11,w:14,h:7,type:'blank',conn:'USB',label:'OCP debug header'}];
+   return orv3({u:2,body:'#30363b',bezel:'#4d555c',ink:'#eef2f4',brand:'Meta · OCP',model:'Tioga Pass · 2S Xeon',view:'Front I/O',jacks,extras:[{kind:'module',x:-182,y:-38,w:100,h:76,fill:'#2a2f34',text:'PCIe riser'},{kind:'module',x:-76,y:-38,w:100,h:76,fill:'#2a2f34',text:'M.2 / boot'},{kind:'module',x:30,y:-24,w:110,h:30,fill:'#173c33',text:''},...ledRow(120,24,2,18),{kind:'vent',x:-182,y:30,w:200,h:8}],fans:4,
+    note:'Dual-socket Open Rack compute sled (2018). Shown in an ORv3 bay; mezzanine NIC speed is illustrative.'});
+  }
+  case 'grand-teton':{
+   const jacks:Jack[]=[{x:-176,y:96,w:20,h:14,type:'qsfp',conn:'QSFP56',label:'eth0 · frontend NIC (200G)',slot:'Fo1'}];
+   for(let i=1;i<=8;i++)jacks.push({x:-120+(i-1)*36,y:96,w:22,h:16,type:'qsfp',conn:'QSFP-DD',label:`beth${i-1} · backend RDMA NIC ${i} (400G)`,slot:i===1?'Fo2':i===2?'Fo3':undefined});
+   return orv3({u:8,body:'#2b3035',bezel:'#4b535a',ink:'#eef2f4',brand:'Meta · OCP',model:'Grand Teton · 8-GPU AI training',view:'Front I/O',jacks,
+    extras:[{kind:'module',x:-182,y:-182,w:364,h:150,fill:'#1d2a24',text:'GPU tray · 8 × accelerator'},{kind:'module',x:-182,y:-26,w:364,h:110,fill:'#2a2f34',text:'CPU head node · 2S'},{kind:'module',x:-182,y:90,w:364,h:30,fill:'#173c33',text:''},...ledRow(-170,140,3,22),{kind:'vent',x:-182,y:150,w:364,h:26}],fans:4,
+    note:'One backend RDMA NIC per GPU plus a frontend NIC. Chassis height and the QSFP-DD/QSFP56 form factors are illustrative; Meta has not published the exact faceplate.'});
+  }
+  case 'bryce-canyon':{
+   const jacks:Jack[]=[{x:-150,y:52,w:20,h:14,type:'qsfp',conn:'QSFP28',label:'Compute slot 1 · OCP mezzanine NIC',slot:'Fo1'},{x:40,y:52,w:20,h:14,type:'qsfp',conn:'QSFP28',label:'Compute slot 2 · OCP mezzanine NIC',slot:'Fo2'},{x:-120,y:55,w:8,h:5,type:'usb',conn:'USB',label:'Slot 1 USB'},{x:70,y:55,w:8,h:5,type:'usb',conn:'USB',label:'Slot 2 USB'}];
+   return orv3({u:4,body:'#2d3338',bezel:'#4b535a',ink:'#eef2f4',brand:'Meta · OCP',model:'Bryce Canyon · 72 × 3.5″ HDD',view:'Front',jacks,
+    extras:[{kind:'module',x:-182,y:-88,w:364,h:126,fill:'#24292e',text:'Drive drawer · 72 HDD (top-loaded)'},{kind:'module',x:-182,y:44,w:178,h:36,fill:'#173c33',text:''},{kind:'module',x:4,y:44,w:178,h:36,fill:'#173c33',text:''},...ledRow(130,86,2,18)],fans:4,
+    note:'Storage chassis: two compute slots and SAS expanders under a pull-out 72-drive drawer.'});
+  }
+  case 'orv3-power-shelf':{
+   const extras:Extra[]=[];for(let i=1;i<=6;i++)extras.push({kind:'psu',x:-184+(i-1)*52,y:-21,w:48,h:42,fill:'#9aa4ab',text:`PSU ${i}`});
+   extras.push(...ledCol(132,-18,3,10));
+   return orv3({u:1,body:'#3a4046',bezel:'#5b636a',ink:'#f2f5f6',brand:'OCP',model:'Open Rack V3 power shelf · 6 × PSU, 48 V busbar',view:'Front',jacks:[{x:150,y:-6,w:11,h:9,type:'rj45',conn:'management',label:'Shelf manager · RS-485/Modbus (RJ-45)'}],extras,fans:0,
+    note:'AC→48 V DC rectifier shelf feeding the rear busbar. Power and Modbus telemetry are not simulated; it has no network data port.'});
+  }
+  case 'orv3-bbu-shelf':{
+   const extras:Extra[]=[];for(let i=1;i<=6;i++)extras.push({kind:'module',x:-184+(i-1)*52,y:-21,w:48,h:42,fill:'#41606b',text:`BBU ${i}`});
+   extras.push(...ledCol(132,-18,3,10));
+   return orv3({u:1,body:'#3a4046',bezel:'#5b636a',ink:'#f2f5f6',brand:'OCP',model:'Open Rack V3 BBU shelf · 6 × Li-ion BBU',view:'Front',jacks:[{x:150,y:-6,w:11,h:9,type:'rj45',conn:'management',label:'Shelf manager · RS-485/Modbus (RJ-45)'}],extras,fans:0,
+    note:'Battery backup on the 48 V busbar (ride-through on AC loss). Charge state is not simulated.'});
+  }
+ }
+ return undefined;
+}

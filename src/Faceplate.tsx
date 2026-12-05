@@ -9,8 +9,9 @@ import {panelSpec,U_H,type Jack} from './panels';
 export {panelSpec,jackFor,faceplatePort,RACK_FACE_W,U_H,type PanelSpec,type Jack} from './panels';
 
 type Plug={kind:'cable'|'optic'|'dac';color:string;bail?:string;lc?:boolean};
-const CABLE_COL:Record<string,string>={'cat6-ethernet':'#2f6fd6','cat6a-ethernet':'#5b4fd0','om4-lc-lc':'#12a5b8','os2-lc-lc':'#d9a400','sfp28-dac':'#3d434a',copper:'#2f6fd6',fiber:'#12a5b8'};
-const BAIL:Record<string,string>={SR:'#d8c9a3',LR:'#3b6fd6'};
+const CABLE_COL:Record<string,string>={'cat6-ethernet':'#2f6fd6','cat6a-ethernet':'#5b4fd0','om4-lc-lc':'#12a5b8','os2-lc-lc':'#d9a400','sfp28-dac':'#3d434a','qsfp28-dac':'#3d434a','qsfp56-dac':'#3d434a','qsfpdd-dac':'#3d434a','mpo12-om4':'#7c3aa8','mpo12-os2':'#c9a000','qsfp28-aoc':'#e07a1f',copper:'#2f6fd6',fiber:'#12a5b8'};
+/* Bail colours: SR beige and LR blue follow common MSA practice; others are illustrative. */
+const BAIL:Record<string,string>={SR:'#d8c9a3',SR4:'#d8c9a3',LR:'#3b6fd6',LR4:'#3b6fd6',CWDM4:'#2f9e6a',FR4:'#e6e6e6',DR4:'#8e5bc6',DR:'#8e5bc6'};
 const portNo=(label:string)=>label.match(/(\d+)(?!.*\d)/)?.[1]??'';
 
 /** One jack, drawn like the real part: shield/cage, contacts or LC bores, latch, LEDs, and what's plugged in. */
@@ -69,9 +70,9 @@ function JackShape({j,stat,plug,lod,legendInk}:{j:Jack;stat?:PortStat;plug?:Plug
 function plugFor(board:Board,device:Device,slot?:string):Plug|undefined{
  if(!slot)return;
  const c=cableAt(board,{device:device.id,port:slot}),opt=medium(slot)==='fiber'&&device.kind!=='patch'?portOptic(device,slot):undefined;
- if(c){const col=CABLE_COL[c.type??c.media];if(c.type==='sfp28-dac'||opt==='DAC')return {kind:'dac',color:col};if(opt==='SR'||opt==='LR')return {kind:'cable',color:col,bail:BAIL[opt]};return {kind:'cable',color:col};}
- if(opt==='SR'||opt==='LR')return {kind:'optic',color:'#0b0e10',bail:BAIL[opt]};
- if(opt==='DAC')return {kind:'dac',color:'#3d434a'};
+ if(c){const col=CABLE_COL[c.type??c.media];if(/dac/.test(c.type??'')||/DAC/.test(opt??''))return {kind:'dac',color:col};if(opt&&BAIL[opt])return {kind:'cable',color:col,bail:BAIL[opt]};return {kind:'cable',color:col};}
+ if(opt&&BAIL[opt])return {kind:'optic',color:'#0b0e10',bail:BAIL[opt]};
+ if(opt&&/DAC/.test(opt))return {kind:'dac',color:'#3d434a'};
 }
 
 /** Decorative chassis. Interactive port targets are layered on top by the caller. */

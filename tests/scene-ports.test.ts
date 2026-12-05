@@ -13,6 +13,7 @@ const devices=():Device[]=>[
 
 test('every socket gets one forgiving, invisible hit target that a frontal click reaches before the chassis',()=>{
  for(const d of devices()){
+  if(!ports(d).length)continue; // rack power shelves have no simulated data ports
   const appliance=sceneAppliance(d,blank()),{mesh}=appliance;
   // Map-scale transforms as used by the bench and the racks.
   if(d.reference)mesh.scale.set(.125,.14,.11);else if(d.kind!=='workstation')mesh.scale.set(1.08,1.55,.95);

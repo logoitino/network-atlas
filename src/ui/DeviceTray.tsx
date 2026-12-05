@@ -1,0 +1,71 @@
+import {useMemo,useState,type HTMLAttributes,type ReactElement} from 'react';
+import type {CableType,Kind} from '../board';
+import {PanelPreview,libraryItems,type LibraryItem} from '../MapCards';
+import {CableGlyph,trayItems} from '../LiveGuideUI';
+
+/* Packet-Tracer-style bottom device tray: category column → model strip, plus Connections.
+   One compact row; collapses to a 30 px bar so it never dominates the workspace. */
+export type TrayCategory={id:string;label:string;icon:ReactElement;match:(it:LibraryItem)=>boolean};
+const I=(d:string)=><svg viewBox="0 0 24 24" aria-hidden="true" className="tray-ico"><path d={d} fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"/></svg>;
+const META=/^(wedge|minipack|backpack|yosemite|tioga|grand-teton|grand-canyon|bryce|orv3|arista-7368|power-shelf|bbu)/;
+const isMeta=(it:LibraryItem)=>META.test(it.model.replace(/^reference:/,''))||/\b(meta|ocp|open compute|facebook)\b/i.test(`${it.brand} ${it.label}`);
+export const TRAY_CATEGORIES:TrayCategory[]=[
+ {id:'switch',label:'Switches',icon:I('M3 9h18v6H3zM6 12h.01M9 12h.01M12 12h.01M15 12h.01M18 12h.01'),match:it=>it.kind==='switch'&&!isMeta(it)},
+ {id:'router',label:'Routers',icon:I('M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16zM8 12h8M12 8v8M9 9l3-2 3 2M9 15l3 2 3-2'),match:it=>it.kind==='router'&&!isMeta(it)},
+ {id:'security',label:'Security',icon:I('M12 3l7 3v6c0 4-3 7-7 9-4-2-7-5-7-9V6z'),match:it=>it.kind==='firewall'},
+ {id:'meta',label:'Meta DC',icon:I('M4 17c2-8 4-10 6-10s3 5 4 7 2 3 3 3 3-2 3-6-2-6-4-6'),match:isMeta},
+ {id:'server',label:'Servers',icon:I('M4 4h16v6H4zM4 14h16v6H4zM8 7h.01M8 17h.01'),match:it=>it.kind==='server'&&!isMeta(it)},
+ {id:'wireless',label:'Wireless & voice',icon:I('M12 18h.01M8.5 14.5a5 5 0 0 1 7 0M5 11a10 10 0 0 1 14 0'),match:it=>it.kind==='ap'||it.kind==='phone'},
+ {id:'end',label:'End devices',icon:I('M4 5h16v10H4zM2 19h20'),match:it=>it.kind==='workstation'},
+ {id:'cabling',label:'Racks & cabling',icon:I('M5 3h14v18H5zM8 7h8M8 11h8M8 15h8'),match:it=>it.kind==='patch'||(it.kind as string)==='power'},
+];
+
+export function DeviceTray({labs=[],open,onToggle,kinds,itemProps,cableProps,armedCable,view,onRack,onOpenRack,onAutoRack,racks,right}:{
+ open:boolean;onToggle:()=>void;kinds:Kind[];
+ itemProps:(it:LibraryItem)=>HTMLAttributes<HTMLButtonElement>;cableProps:(t:CableType)=>HTMLAttributes<HTMLButtonElement>;
+ labs?:{id:string;label:string;sub:string;run:()=>void}[];armedCable?:CableType;view:'network'|'dc';onRack:()=>void;onOpenRack?:()=>void;onAutoRack:()=>void;racks:number;right?:ReactElement;
+}){
+ const [cat,setCat]=useState<string>('switch'),[q,setQ]=useState('');
+ const all=useMemo(()=>kinds.flatMap(k=>libraryItems(k)),[kinds]);
+ const cats=[...TRAY_CATEGORIES.filter(c=>all.some(c.match)),{id:'cables',label:'Connections',icon:I('M4 17c4 0 4-10 8-10s4 10 8 10'),match:()=>false},...(labs.length?[{id:'labs',label:'Labs',icon:I('M9 3h6M10 3v6l-5 9a2 2 0 0 0 2 3h10a2 2 0 0 0 2-3l-5-9V3'),match:()=>false}]:[])];
+ const query=q.trim().toLowerCase();
+ const items=query?all.filter(it=>`${it.brand} ${it.label} ${it.sub}`.toLowerCase().includes(query)):all.filter(it=>cats.find(c=>c.id===cat)?.match(it));
+ const showCables=(!query&&cat==='cables')||Boolean(query)&&trayItems.some(t=>`${t.label} ${t.sub}`.toLowerCase().includes(query));
+ const cables=query?trayItems.filter(t=>`${t.label} ${t.sub}`.toLowerCase().includes(query)):trayItems;
+ return <section className={`device-tray${open?'':' collapsed'}`} aria-label="Device tray">
+  <div className="tray-cats" role="tablist" aria-label="Device categories">
+   {cats.map(c=><button key={c.id} role="tab" aria-selected={!query&&cat===c.id} title={c.label} aria-label={c.label} onClick={()=>{setCat(c.id);setQ('');if(!open)onToggle();}}>{c.icon}<span>{c.label}</span></button>)}
+  </div>
+  {open&&<div className="tray-strip" role="toolbar" aria-label="Equipment palette">
+   {view==='dc'&&!query&&cat!=='cables'&&<div className="tray-actions"><button className="tray-act" onClick={onRack}>+ Rack</button>{onOpenRack&&<button className="tray-act" onClick={onOpenRack} title="21-inch Open Rack V3, 48 mm OpenU">+ Open Rack</button>}{racks>0&&<button className="tray-act" onClick={onAutoRack}>Auto-rack</button>}</div>}
+   {!query&&cat==='labs'&&labs.map(l=><button key={l.id} className="palette-tile dtray-tile dtray-lab" onClick={l.run} aria-label={`Load ${l.label}`} title={l.sub}><span className="tile-text"><strong>{l.label}</strong><small>{l.sub}</small></span></button>)}
+   {(!query&&(cat==='cables'||cat==='labs')?[]:items).map(it=><button key={it.model} className="palette-tile dtray-tile" aria-label={`Add ${it.label}`} title={`${it.brand} ${it.label}${it.sub?' · '+it.sub:''}\nClick to add, or drag onto the ${view==='dc'?'rack':'map'}.`} {...itemProps(it)}>
+    <PanelPreview kind={it.kind} model={it.model}/><span className="tile-text"><strong>{it.label}</strong><small>{it.brand}</small></span>
+   </button>)}
+   {showCables&&cables.map(t=><button key={t.type} className={`palette-tile dtray-tile dtray-cable${armedCable===t.type?' armed':''}`} aria-pressed={armedCable===t.type} aria-label={`Cable ${t.label}`} title={`${t.label} · ${t.sub}\nDrag onto a port, or click then click two ports.`} {...cableProps(t.type)}>
+    <CableGlyph type={t.type}/><span className="tile-text"><strong>{t.label}</strong><small>{t.sub}</small></span>
+   </button>)}
+   {!items.length&&!showCables&&<span className="tray-empty">No matches</span>}
+  </div>}
+  <div className="tray-side">
+   {open&&<input className="tray-search" type="search" aria-label="Search equipment" placeholder="Search models…" value={q} onChange={e=>setQ(e.target.value)}/>}
+   {right}
+   <button className="tray-toggle" onClick={onToggle} aria-expanded={open} aria-label={open?'Collapse device tray':'Expand device tray'}>{open?'▾':'▴'}</button>
+  </div>
+ </section>;
+}
+
+/* Slim vertical tool rail (Packet Tracer's common tools bar). */
+export type ToolMode='select'|'pan'|'inspect'|'delete'|'note'|'pdu';
+export function ToolRail({mode,setMode,actions}:{mode:ToolMode;setMode:(m:ToolMode)=>void;actions:{id:string;label:string;key?:string;icon:string;run:()=>void;hidden?:boolean}[]}){
+ const tools:[ToolMode,string,string,string][]=[
+  ['select','Select / move','V','M5 3l13 8-6 1.5L9.5 19z'],['pan','Pan the view','H','M8 13V5.5a1.5 1.5 0 0 1 3 0V12M11 11V4.5a1.5 1.5 0 0 1 3 0V12M14 11.5V6a1.5 1.5 0 0 1 3 0v8a6 6 0 0 1-6 6h-1a6 6 0 0 1-5-3l-2-4a1.5 1.5 0 0 1 2.5-1.5L8 14'],
+  ['inspect','Inspect (tables)','I','M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-4-4'],['delete','Delete','D','M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13'],
+  ['note','Place note','N','M5 4h14v12l-4 4H5zM15 20v-4h4'],['pdu','Add simple PDU (ping)','P','M3 6h18v12H3zM3 7l9 6 9-6'],
+ ];
+ return <nav className="tool-rail" aria-label="Tools">
+  {tools.map(([m,label,k,d])=><button key={m} aria-pressed={mode===m} title={`${label} (${k})`} aria-label={label} onClick={()=>setMode(m)}>{I(d)}</button>)}
+  <span className="rail-sep"/>
+  {actions.filter(a=>!a.hidden).map(a=><button key={a.id} title={`${a.label}${a.key?` (${a.key})`:''}`} aria-label={a.label} onClick={a.run}>{I(a.icon)}</button>)}
+ </nav>;
+}

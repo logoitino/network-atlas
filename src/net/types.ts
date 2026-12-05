@@ -9,10 +9,11 @@ export type IfaceCfg={
  speed?:'auto'|'10'|'100'|'1000'|'10000'|'25000'|'40000'|'100000'|'200000'|'400000';
  duplex?:'auto'|'full'|'half';
  routed?:boolean;                         // `no switchport` on an L3 switch
- sub?:Record<string,{vlan:number;ip:string;mask:string}>; // router-on-a-stick: Gi0/0/0.10 → key '10'
+ sub?:Record<string,{vlan:number;ip:string;mask:string;helper?:string[]}>; // router-on-a-stick: Gi0/0/0.10 → key '10'
  ospfCost?:number;
  nativeVlan?:number;                      // 802.1Q native VLAN on trunks (default 1)
  portfast?:boolean;bpduguard?:boolean;
+ helper?:string[];                        // ip helper-address (DHCP relay targets)
 };
 export type StaticRoute={prefix:string;mask:string;nextHop:string;ad?:number};
 export type DhcpPool={name:string;network:string;mask:string;gateway?:string;dns?:string;excluded?:string[]};
@@ -20,7 +21,7 @@ export type OspfCfg={pid:number;routerId?:string;networks:{net:string;wildcard:s
 export type HostCfg={mode:'static'|'dhcp';ip?:string;mask?:string;gateway?:string;dns?:string};
 export type NetConfig={
  ifaces?:Record<string,IfaceCfg>;          // keyed by simulator slot (Cu1, Fo1 …)
- svis?:Record<string,{ip?:string;mask?:string;shutdown?:boolean;description?:string}>; // interface vlan N
+ svis?:Record<string,{ip?:string;mask?:string;shutdown?:boolean;description?:string;helper?:string[]}>; // interface vlan N
  vlans?:Record<string,string>;            // vlan id → name (vlan database)
  routes?:StaticRoute[];
  ipRouting?:boolean;                      // L3 switch `ip routing`
@@ -32,6 +33,13 @@ export type NetConfig={
  stp?:{priority?:number;mode?:'pvst'|'rapid-pvst'};
  domain?:string;enableSecret?:string;banner?:string;
  saved?:boolean;                          // copy running-config startup-config
+ startup?:string;                         // saved startup-config text
+ features?:string[];                      // NX-OS `feature …`
+ helpers?:Record<string,string[]>;        // ip helper-address keyed by port or Vlan10
+ dhcpExcluded?:string[];
+ enablePassword?:string;servicePwEnc?:boolean;noDomainLookup?:boolean;
+ lines?:{con?:{password?:string;login?:boolean};vty?:{password?:string;login?:boolean;transport?:string}};
+ stpVlan?:Record<string,number>;          // per-VLAN STP priority
 };
 
 export type PduKind='ARP'|'ICMP'|'DHCP'|'OSPF'|'BGP'|'STP'|'LLDP'|'DNS';

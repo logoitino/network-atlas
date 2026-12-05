@@ -7,20 +7,43 @@ export type Reference=keyof typeof references;
 export function isReference(v:unknown):v is Reference{return typeof v==='string'&&Object.hasOwn(references,v);}
 
 import {panelSpec,usesPanelPorts} from './panels.ts';
-export type ApplianceKind='switch'|'router'|'server'|'patch'|'workstation'|'firewall'|'ap'|'phone';
-export type ApplianceModel='c9300-48p'|'c9200l-24p-4x'|'c9500-48y4c'|'ex4300-48p'|'cx6300m-48p'|'c8300-2n2s-4t2x'|'mx204'|'r760'|'r660'|'dl380-g11'|'fpr-1140'|'pa-3220'|'fortigate-100f'|'cch-01u'|'precision-5680'|'optiplex-7010t'|'cw9166i'|'ap-635'|'cp-8841';
-export const applianceModels:Record<ApplianceKind,{key:ApplianceModel;brand:string;model:string;u?:number;source?:string}[]>={
- switch:[{key:'c9300-48p',brand:'Cisco',model:'Catalyst C9300-48P · 48×1G RJ45, optional C9300-NM-8X1 uplink module'},{key:'c9200l-24p-4x',brand:'Cisco',model:'Catalyst C9200L-24P-4X · 24×1G PoE+, 4×10G SFP+'},{key:'c9500-48y4c',brand:'Cisco',model:'Catalyst C9500-48Y4C · 48×25G SFP28, 4×100G QSFP28'},{key:'ex4300-48p',brand:'Juniper',model:'EX4300-48P · 48×1G PoE+, 4×10G SFP+ module'},{key:'cx6300m-48p',brand:'HPE Aruba',model:'CX 6300M 48G PoE · JL661A'}],
+export type ApplianceKind='switch'|'router'|'server'|'patch'|'workstation'|'firewall'|'ap'|'phone'|'power';
+export type ApplianceModel='c9300-48p'|'c9200l-24p-4x'|'c9500-48y4c'|'ex4300-48p'|'cx6300m-48p'|'c8300-2n2s-4t2x'|'mx204'|'r760'|'r660'|'dl380-g11'|'fpr-1140'|'pa-3220'|'fortigate-100f'|'cch-01u'|'precision-5680'|'optiplex-7010t'|'cw9166i'|'ap-635'|'cp-8841'
+ |'wedge100s-32x'|'wedge400'|'minipack'|'minipack2'|'backpack'|'arista-7368x4'|'yosemite-v3'|'tioga-pass'|'grand-teton'|'bryce-canyon'|'orv3-power-shelf'|'orv3-bbu-shelf';
+/** How a model mounts: 21-inch Open Rack V3 only, 19-inch EIA only, or 19-inch that also fits an ORv3 bay with adapter brackets (default). */
+export type MountStandard='orv3'|'eia19'|'eia19-adapter';
+export const applianceModels:Record<ApplianceKind,{key:ApplianceModel;brand:string;model:string;u?:number;source?:string;mount?:MountStandard;meta?:boolean}[]>={
+ switch:[
+  {key:'wedge100s-32x',brand:'Meta · OCP',model:'Wedge 100S-32X · RSW/TOR · 32×100G QSFP28',u:1,meta:true,source:'https://engineering.fb.com/2016/10/18/data-center-engineering/wedge-100-more-open-and-versatile-than-ever/'},
+  {key:'wedge400',brand:'Meta · OCP',model:'Wedge 400 · RSW · 32×200G QSFP56 + 16×400G QSFP-DD',u:2,meta:true,source:'https://www.opencompute.org/documents/wedge400c-ocp-specification-2-pdf'},
+  {key:'minipack',brand:'Meta · OCP',model:'Minipack · F16 fabric · 8 PIM × 16×100G',u:4,mount:'eia19',meta:true,source:'https://www.opencompute.org/documents/minipack-generic-ocp-specification-rev2-0-pdf/'},
+  {key:'minipack2',brand:'Meta · OCP',model:'Minipack2 · fabric · 8 PIM × 16×200G QSFP56',u:4,mount:'eia19',meta:true,source:'https://www.opencompute.org/documents/minipack2-generic-ocp-specification-rev1-0-pdf/'},
+  {key:'backpack',brand:'Meta · OCP',model:'Backpack · modular fabric · 128×100G',u:8,mount:'eia19',meta:true,source:'https://engineering.fb.com/2016/11/08/data-center-engineering/introducing-backpack-our-second-generation-modular-open-switch/'},
+  {key:'arista-7368x4',brand:'Arista',model:'7368X4 · Meta co-designed 4RU modular',u:4,mount:'eia19',meta:true,source:'https://www.arista.com/assets/data/pdf/Datasheets/7368X4-Datasheet.pdf'},
+  {key:'c9300-48p',brand:'Cisco',model:'Catalyst C9300-48P · 48×1G RJ45, optional C9300-NM-8X1 uplink module'},{key:'c9200l-24p-4x',brand:'Cisco',model:'Catalyst C9200L-24P-4X · 24×1G PoE+, 4×10G SFP+'},{key:'c9500-48y4c',brand:'Cisco',model:'Catalyst C9500-48Y4C · 48×25G SFP28, 4×100G QSFP28'},{key:'ex4300-48p',brand:'Juniper',model:'EX4300-48P · 48×1G PoE+, 4×10G SFP+ module'},{key:'cx6300m-48p',brand:'HPE Aruba',model:'CX 6300M 48G PoE · JL661A'}],
  router:[{key:'mx204',brand:'Juniper',model:'MX204 · 4×100G QSFP28, 8×10G SFP+',u:1},{key:'c8300-2n2s-4t2x',brand:'Cisco',model:'Catalyst C8300-2N2S-4T2X',source:'https://www.cisco.com/c/en/us/products/collateral/routers/catalyst-8300-series-edge-platforms/datasheet-c78-744088.html'}],
- server:[{key:'r660',brand:'Dell',model:'PowerEdge R660 (1U)',u:1},{key:'dl380-g11',brand:'HPE',model:'ProLiant DL380 Gen11 (2U)',u:2},{key:'r760',brand:'Dell',model:'PowerEdge R760 (2U)',source:'https://www.delltechnologies.com/asset/es-es/products/servers/technical-support/poweredge-r760-technical-guide.pdf'}],
+ server:[
+  {key:'yosemite-v3',brand:'Meta · OCP',model:'Yosemite V3 · 4 × Delta Lake 1S multi-host sled',u:4,mount:'orv3',meta:true,source:'https://www.opencompute.org/documents/ocp-yosemite-v3-platform-design-specification-1v16-pdf/'},
+  {key:'tioga-pass',brand:'Meta · OCP',model:'Tioga Pass · 2S compute',u:2,mount:'orv3',meta:true,source:'https://www.opencompute.org/documents/facebook-2s-server-tioga-pass-specification/'},
+  {key:'grand-teton',brand:'Meta · OCP',model:'Grand Teton · 8-GPU AI training',u:8,mount:'orv3',meta:true,source:'https://engineering.fb.com/2022/10/18/open-source/ocp-summit-2022-grand-teton/'},
+  {key:'bryce-canyon',brand:'Meta · OCP',model:'Bryce Canyon · 72-HDD storage',u:4,mount:'orv3',meta:true,source:'https://engineering.fb.com/2017/03/08/data-center-engineering/introducing-bryce-canyon-our-next-generation-storage-platform/'},
+  {key:'r660',brand:'Dell',model:'PowerEdge R660 (1U)',u:1},{key:'dl380-g11',brand:'HPE',model:'ProLiant DL380 Gen11 (2U)',u:2},{key:'r760',brand:'Dell',model:'PowerEdge R760 (2U)',source:'https://www.delltechnologies.com/asset/es-es/products/servers/technical-support/poweredge-r760-technical-guide.pdf'}],
  firewall:[{key:'fpr-1140',brand:'Cisco',model:'Secure Firewall FPR-1140'},{key:'pa-3220',brand:'Palo Alto Networks',model:'PA-3220'},{key:'fortigate-100f',brand:'Fortinet',model:'FortiGate 100F'}],
  patch:[{key:'cch-01u',brand:'Corning',model:'LANscape CCH-01U 24-LC'}],
  workstation:[{key:'precision-5680',brand:'Dell',model:'Precision 5680 Workstation'},{key:'optiplex-7010t',brand:'Dell',model:'OptiPlex 7010 Tower'}],
  ap:[{key:'cw9166i',brand:'Cisco',model:'Catalyst CW9166I Wi-Fi 6E AP'},{key:'ap-635',brand:'HPE Aruba',model:'AP-635 Wi-Fi 6E AP'}],
  phone:[{key:'cp-8841',brand:'Cisco',model:'IP Phone 8841'}],
+ power:[
+  {key:'orv3-power-shelf',brand:'OCP',model:'Open Rack V3 power shelf (48 V)',u:1,mount:'orv3',meta:true,source:'https://www.opencompute.org/wiki/Open_Rack/SpecsAndDesigns'},
+  {key:'orv3-bbu-shelf',brand:'OCP',model:'Open Rack V3 battery backup (BBU) shelf',u:1,mount:'orv3',meta:true,source:'https://www.opencompute.org/documents/open-rack-v3-bbu-module-spec-1-4-pdf'},
+ ],
 };
-export const modelUnits=(kind:ApplianceKind,key?:ApplianceModel):number|undefined=>applianceModels[kind].find(m=>m.key===key)?.u;
-export const isApplianceModel=(kind:ApplianceKind,v:unknown):v is ApplianceModel=>typeof v==='string'&&applianceModels[kind].some(x=>x.key===v);
+/** Mount standard of a model (19-inch with ORv3 adapter when not stated). */
+export const modelMount=(kind:ApplianceKind,key?:ApplianceModel):MountStandard=>applianceModels[kind]?.find(m=>m.key===key)?.mount??'eia19-adapter';
+/** Source URL for a model (public spec/datasheet/post). */
+export const modelSource=(kind:ApplianceKind,key?:ApplianceModel)=>applianceModels[kind]?.find(m=>m.key===key)?.source;
+export const modelUnits=(kind:ApplianceKind,key?:ApplianceModel):number|undefined=>applianceModels[kind]?.find(m=>m.key===key)?.u;
+export const isApplianceModel=(kind:ApplianceKind,v:unknown):v is ApplianceModel=>typeof v==='string'&&Boolean(applianceModels[kind]?.some(x=>x.key===v));
 
 export const realHardwareModels:Record<ApplianceKind,{brand:string;model:string;source?:string}>={
  switch:{brand:'Cisco',model:'Catalyst C9300-48P / Nexus 93180YC-FX3',source:'https://www.cisco.com/c/en/us/td/docs/dcn/hw/nx-os/nexus9000/93180yc-fx3/cisco-nexus-93180yc-fx3-nx-os-mode-switch-hardware-installation-guide/m_overview1.html'},
@@ -31,6 +54,7 @@ export const realHardwareModels:Record<ApplianceKind,{brand:string;model:string;
  workstation:{brand:'Dell',model:'Precision 5680 Workstation'},
  ap:{brand:'Cisco',model:'Catalyst CW9166I'},
  phone:{brand:'Cisco',model:'IP Phone 8841'},
+ power:{brand:'OCP',model:'Open Rack V3 power shelf (48 V)',source:'https://www.opencompute.org/wiki/Open_Rack/SpecsAndDesigns'},
 };
 
 export function deviceModelLabel(d:{kind:ApplianceKind;reference?:Reference;modelKey?:ApplianceModel}):string{
@@ -79,6 +103,7 @@ export function realPortName(d:{kind:ApplianceKind;reference?:Reference;modelKey
 }
 
 export function physicalPortNames(d:{kind:ApplianceKind;reference?:Reference;modelKey?:ApplianceModel}):string[]{
+ if(usesPanelPorts(d))return panelSpec(d).jacks.filter(j=>j.type!=='usb'&&j.type!=='blank'&&j.conn!=='management').map(j=>j.label);
  if(d.kind==='switch'){
   if(d.reference==='nexus-93180yc-fx3')return [...Array.from({length:48},(_,i)=>`Ethernet1/${i+1}`),...Array.from({length:6},(_,i)=>`Ethernet1/${i+49}`)];
   if(d.reference==='qfx5120-48y')return [...Array.from({length:48},(_,i)=>`xe-0/0/${i}`),...Array.from({length:8},(_,i)=>`et-0/0/${i+48}`)];
@@ -93,7 +118,7 @@ function portsForDevice(kind:ApplianceKind):string[]{
  kind==='router'?['Cu1','Cu2','Fo1','Fo2']:
  kind==='server'?['Cu1','Cu2','Fo1']:
  kind==='firewall'?['Cu1','Cu2','Fo1']:
- kind==='patch'?['Fo1','Fo2']:['Cu1'];
+ kind==='patch'?['Fo1','Fo2']:kind==='power'?[]:['Cu1'];
 }
 
 export function shortPortTag(d:{kind:ApplianceKind;reference?:Reference;modelKey?:ApplianceModel},port:string):string{
@@ -104,6 +129,11 @@ export function shortPortTag(d:{kind:ApplianceKind;reference?:Reference;modelKey
 export type InternalPartInfo={id:string;label:string;role:string};
 
 export function internalAssemblies(kind:ApplianceKind):InternalPartInfo[]{
+ if(kind==='power')return [
+  {id:'Top Cover',label:'Shelf Cover',role:'Steel shelf enclosure over the PSU or battery bays.'},
+  {id:'Busbar Clip',label:'Rear 48 V Busbar Connector',role:'Blind-mates to the ORv3 rear busbar that powers every sled in the rack.'},
+  {id:'Shelf Manager',label:'Shelf Controller',role:'Reports PSU/BBU state over RS-485 Modbus to the rack manager.'},
+ ];
  if(kind==='switch')return [
   {id:'Top Cover',label:'Service Lid & EMI Baffle',role:'Stamped steel top cover with tool-less latch and airflow channel seal.'},
   {id:'ASIC Complex',label:'Packet Switching ASIC & Heatsink',role:'High-radix forwarding silicon under an anodized finned heatsink; performs wire-rate L2/L3 lookups and 802.1Q tagging.'},

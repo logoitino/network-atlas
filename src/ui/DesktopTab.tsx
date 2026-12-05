@@ -1,0 +1,62 @@
+import {useEffect,useRef,useState} from 'react';
+import type {Board,Device} from '../board';
+import type {NetConfig,NetRuntime,SimEvent} from '../net/types';
+import {okIp,okMask} from './ConfigTab';
+
+/** Packet Tracer-style Desktop tab for end devices: IP Configuration + Command Prompt / Terminal. */
+export function DesktopTab({board,device,rt,onNet,onBoard,run,onEvents}:{board:Board;device:Device;rt?:NetRuntime;onNet:(net:NetConfig,msg:string)=>void;onBoard:(b:Board,msg:string)=>void;run?:(line:string)=>{board:Board;output:string;events?:SimEvent[]};onEvents?:(e:SimEvent[],label:string)=>void}){
+ const [app,setApp]=useState<'ip'|'cmd'>('ip');
+ const linux=device.kind==='server';
+ return <section className="desktop-tab" aria-label="Desktop">
+  <div className="desk-apps" role="tablist">
+   <button role="tab" aria-selected={app==='ip'} onClick={()=>setApp('ip')}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H4zM9 20h6M12 16v4" fill="none" stroke="currentColor" strokeWidth="1.7"/></svg>IP Configuration</button>
+   <button role="tab" aria-selected={app==='cmd'} onClick={()=>setApp('cmd')}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4zM7 10l3 2-3 2M12 15h5" fill="none" stroke="currentColor" strokeWidth="1.7"/></svg>{linux?'Terminal':'Command Prompt'}</button>
+  </div>
+  {app==='ip'?<IpConfig board={board} device={device} rt={rt} onNet={onNet} onBoard={onBoard} onEvents={onEvents}/>:<Prompt device={device} run={run} onBoard={onBoard} onEvents={onEvents} linux={linux}/>}
+ </section>;
+}
+
+function IpConfig({board,device,rt,onNet,onBoard,onEvents}:{board:Board;device:Device;rt?:NetRuntime;onNet:(n:NetConfig,msg:string)=>void;onBoard:(b:Board,msg:string)=>void;onEvents?:(e:SimEvent[],label:string)=>void}){
+ const net=device.net??{},h=net.host??{mode:'static' as const};
+ const [f,setF]=useState({ip:h.ip??'',mask:h.mask??'',gateway:h.gateway??'',dns:h.dns??''}),[msg,setMsg]=useState('');
+ useEffect(()=>{setF({ip:h.ip??'',mask:h.mask??'',gateway:h.gateway??'',dns:h.dns??''});setMsg('');},[device.id,h.ip,h.mask,h.gateway,h.dns,h.mode]);
+ const live=rt?.hostAddress(board,device.id);
+ const save=()=>{
+  for(const [k,v] of Object.entries(f))if(v&&!(k==='mask'?okMask(v):okIp(v)))return setMsg(`${k==='ip'?'IPv4 address':k==='mask'?'Subnet mask':k==='gateway'?'Default gateway':'DNS server'} is not valid.`);
+  if(f.ip&&!f.mask)return setMsg('Enter a subnet mask (e.g. 255.255.255.0).');
+  onNet({...net,host:{mode:'static',ip:f.ip||undefined,mask:f.mask||undefined,gateway:f.gateway||undefined,dns:f.dns||undefined},lease:undefined},`${device.name}: static IP ${f.ip||'cleared'}${f.mask?` / ${f.mask}`:''}${f.gateway?`, gateway ${f.gateway}`:''}.`);setMsg('Saved.');
+ };
+ const dhcp=()=>{
+  const n={...net,host:{...h,mode:'dhcp' as const}};onNet(n,`${device.name}: DHCP enabled.`);
+  if(!rt){setMsg('DHCP request sent.');return;}
+  const b2={...board,devices:board.devices.map(v=>v.id===device.id?{...v,net:n}:v)};
+  const r=rt.dhcpRenew(b2,device.id);onBoard(r.board,r.result.ok?`${device.name} got a DHCP lease.`:`${device.name}: DHCP request failed.`);onEvents?.(r.result.events,`DHCP ${device.name}`);
+  setMsg(r.result.ok?'DHCP request successful.':'DHCP request failed. (APIPA is being used)');
+ };
+ return <div className="ipcfg">
+  <h4>IP Configuration</h4>
+  <div className="ipcfg-mode" role="radiogroup" aria-label="Addressing">
+   <label><input type="radio" name={`m-${device.id}`} checked={h.mode==='dhcp'} onChange={dhcp}/> DHCP</label>
+   <label><input type="radio" name={`m-${device.id}`} checked={h.mode!=='dhcp'} onChange={()=>onNet({...net,host:{...h,mode:'static'},lease:undefined},`${device.name}: static addressing.`)}/> Static</label>
+   {h.mode==='dhcp'&&<button onClick={dhcp}>Renew</button>}
+  </div>
+  {(['ip','mask','gateway','dns'] as const).map(k=><label key={k} className="cfg-field"><span>{k==='ip'?'IPv4 Address':k==='mask'?'Subnet Mask':k==='gateway'?'Default Gateway':'DNS Server'}</span>
+   <input value={h.mode==='dhcp'?(k==='ip'?live?.ip:k==='mask'?live?.mask:k==='gateway'?live?.gateway:live?.dns)??'':f[k]} disabled={h.mode==='dhcp'} placeholder={k==='mask'?'255.255.255.0':k==='ip'?'10.0.10.11':''} onChange={e=>setF({...f,[k]:e.target.value})} onBlur={()=>h.mode!=='dhcp'&&save()} onKeyDown={e=>{if(e.key==='Enter')save();}} aria-label={k==='ip'?'IPv4 Address':k==='mask'?'Subnet Mask':k==='gateway'?'Default Gateway':'DNS Server'}/></label>)}
+  <p className="fine" aria-live="polite">{msg||(h.mode==='dhcp'?(live?.ip?'Leased from DHCP.':'Waiting for a DHCP server…'):'Tab out or press Enter to apply.')}</p>
+ </div>;
+}
+
+function Prompt({device,run,onBoard,onEvents,linux}:{device:Device;run?:(line:string)=>{board:Board;output:string;events?:SimEvent[]};onBoard:(b:Board,msg:string)=>void;onEvents?:(e:SimEvent[],label:string)=>void;linux:boolean}){
+ const ps=linux?`[root@${device.name.toLowerCase().replace(/\s+/g,'-')} ~]# `:'C:\\>';
+ const [log,setLog]=useState(linux?`Last login: lab console\n`:`Cisco Packet Tracer PC Command Line 1.0\n`),[cmd,setCmd]=useState(''),[hist,setHist]=useState<string[]>([]),[hi,setHi]=useState(-1);
+ const out=useRef<HTMLPreElement>(null);useEffect(()=>{if(out.current)out.current.scrollTop=out.current.scrollHeight;},[log]);
+ const exec=()=>{const line=cmd.trim();setCmd('');setHi(-1);if(!line){setLog(l=>l+ps+'\n');return;}setHist(h=>[line,...h].slice(0,30));
+  if(line==='cls'||line==='clear'){setLog('');return;}
+  const r=run?run(line):{board:undefined as unknown as Board,output:'Command prompt is starting…'};
+  setLog(l=>(l+ps+line+'\n'+r.output+(r.output.endsWith('\n')?'':'\n')).slice(-20000));
+  if(r.board)onBoard(r.board,`${device.name}: ${line}`);if(r.events?.length)onEvents?.(r.events,`${device.name}: ${line}`);};
+ return <div className={`term${linux?' linux':''}`}>
+  <pre ref={out} role="log" aria-label="Command output">{log}</pre>
+  <form onSubmit={e=>{e.preventDefault();exec();}}><label htmlFor={`term-${device.id}`}>{ps}</label><input id={`term-${device.id}`} value={cmd} autoComplete="off" spellCheck={false} aria-label={linux?'Terminal input':'Command prompt input'} onChange={e=>setCmd(e.target.value)} onKeyDown={e=>{if(e.key==='ArrowUp'&&hist.length){e.preventDefault();const n=Math.min(hist.length-1,hi+1);setHi(n);setCmd(hist[n]);}else if(e.key==='ArrowDown'){e.preventDefault();const n=hi-1;setHi(n);setCmd(n>=0?hist[n]:'');}else if(e.key==='Escape')e.stopPropagation();}} placeholder={linux?'ip addr · ping -c 3 10.0.10.1 · traceroute …':'ipconfig · ping 10.0.10.1 · tracert …'}/></form>
+ </div>;
+}

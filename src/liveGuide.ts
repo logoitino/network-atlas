@@ -1,6 +1,8 @@
 import {at,cableLabel,cableTypeProblem,cableTypesForPair,carrier,CABLE_TYPES,medium,path,ports,type Board,type CableType,type Device,type Endpoint,type PortProfile} from './board.ts';
 import {deviceOnline,hasDualPsu,linkDetail,portOptic,psuPair,type OpticKind} from './hardware.ts';
 import {physicalPortForSlot,portSupportsSfp28Dac} from './physicalPorts.ts';
+import {cageClass,opticChoicesFor} from './cabling.ts';
+import {QSFP_ONLY_CABLES,QSFP_OPTICS,CAGE_RATE} from './optics.ts';
 import {realPortName} from './references.ts';
 import {portProfile} from './switching.ts';
 import {jackFor} from './panels.ts';
@@ -30,8 +32,9 @@ export const cliPort=(d:Device,p:string)=>{const j=jackFor(d,p)?.label;const n=j
 const prompt=(d:Device)=>d.kind==='switch'||d.kind==='router'||d.kind==='firewall';
 
 /* ---------------- cable tray rules ---------------- */
-export const TRAY:CableType[]=['cat6-ethernet','cat6a-ethernet','om4-lc-lc','os2-lc-lc','sfp28-dac'];
-export type Accept={ok:boolean;reason:string;optic?:OpticKind};
+export const TRAY:CableType[]=['cat6-ethernet','cat6a-ethernet','om4-lc-lc','os2-lc-lc','sfp28-dac','qsfp28-dac','qsfp56-dac','qsfpdd-dac','qsfp28-aoc','mpo12-om4','mpo12-os2'];
+/** `optic` is the module to seat (undefined = keep what is there); `choices` are every QSFP optic that fits, preferred first. */
+export type Accept={ok:boolean;reason:string;optic?:OpticKind;choices?:OpticKind[]};
 /** Can one end of this cable type plug into this port? Seats the transceiver a real tech would insert. */
 export function acceptsCable(b:Board,e:Endpoint,type:CableType):Accept{
  const d=at(b,e.device);if(!d||!ports(d).includes(e.port))return {ok:false,reason:'Unknown port.'};
@@ -44,6 +47,17 @@ export function acceptsCable(b:Board,e:Endpoint,type:CableType):Accept{
   return {ok:false,reason:`${CABLE_TYPES[type].label} needs an RJ-45 jack; ${name} is ${conn==='LC'?'an LC fiber adapter':`a${conn==='SFP28'||conn==='SFP'||conn==='SFP+'?'n':''} ${conn??'different'} cage`}.`};
  }
  if(medium(e.port)!=='fiber')return {ok:false,reason:`${name} is a copper RJ-45 jack. ${CABLE_TYPES[type].label} plugs into transceiver cages or LC adapters.`};
+ const cls=cageClass(d,e.port);
+ if(QSFP_ONLY_CABLES.has(type)&&!cls){
+  if(d.kind==='patch')return {ok:false,reason:type.startsWith('mpo')?`${name} is a duplex LC adapter; MPO-12 trunks need an MPO cassette (not modeled). Run the MPO directly between the two QSFP cages.`:`Patch panels pass light only; ${CABLE_TYPES[type].label} runs directly between two QSFP cages.`};
+  return {ok:false,reason:`${CABLE_TYPES[type].label} needs a QSFP cage; ${name} is ${conn==='SFP28'||conn==='SFP+'||conn==='SFP'?`an ${conn} cage`:conn??'not a cage'}.`};
+ }
+ if(cls){
+  if(type==='sfp28-dac'||type==='om4-lc-lc')return {ok:false,reason:type==='sfp28-dac'?`${name} is a ${CAGE_RATE[cls]}G ${cls} cage; an SFP28 DAC does not fit. Use a ${cls==='QSFP28'?'QSFP28 100G':cls==='QSFP56'?'QSFP56 200G (or QSFP28 100G)':'QSFP-DD 400G'} DAC.`:`${name} is a ${cls} cage: no duplex-LC multimode QSFP optic is modeled. Use MPO-12 OM4 (100G-SR4) or OS2 LC (CWDM4/FR4).`};
+  const choices=opticChoicesFor(d,e.port,type);
+  if(!choices.length){const need=type==='qsfp56-dac'?'QSFP56 or QSFP-DD':type==='qsfpdd-dac'?'QSFP-DD':'QSFP';return {ok:false,reason:`${name} is a ${CAGE_RATE[cls]}G ${cls} cage; ${CABLE_TYPES[type].label} needs a ${need} cage (speed class mismatch).`};}
+  return {ok:true,reason:'',optic:portOptic(d,e.port)===choices[0]?undefined:choices[0],choices};
+ }
  if(type==='sfp28-dac'){
   if(d.kind==='patch')return {ok:false,reason:'Patch panels pass light only; a DAC is a direct copper twinax cable between two cages.'};
   if(!portSupportsSfp28Dac(d,e.port))return {ok:false,reason:`${name} does not take an SFP28 DAC (${conn==='SFP+'?'10G SFP+ cage':conn==='QSFP'?'QSFP28 cage':conn??'unsupported'}). Try two server OCP SFP28 ports.`};
@@ -60,10 +74,17 @@ export function plugCable(b:Board,a:Endpoint,z:Endpoint,type:CableType):{board?:
  const ea=acceptsCable(b,a,type),ez=acceptsCable(b,z,type);
  if(!ea.ok)return {reason:ea.reason,seated:[]};if(!ez.ok)return {reason:ez.reason,seated:[]};
  const seated:string[]=[];let next=b;
+ // Two QSFP cages: seat the fastest optic both cages accept (a QSFP56 cage meets a QSFP28 cage at 100G CWDM4).
+ if(ea.choices&&ez.choices){
+  const common=ea.choices.find(o=>ez.choices!.includes(o));
+  if(!common)return {reason:`No common ${CABLE_TYPES[type].label} optic for both cages.`,seated:[]};
+  for(const [acc,e] of [[ea,a],[ez,z]] as const){const d=at(b,e.device)!;acc.optic=d.optics?.[e.port]===common?undefined:common;}
+ }
  for(const [e,acc] of [[a,ea],[z,ez]] as const){
   if(!acc.optic)continue;const d=at(next,e.device)!;
   next={...next,devices:next.devices.map(v=>v.id===d.id?{...v,optics:{...v.optics,[e.port]:acc.optic!}}:v)};
-  seated.push(`${acc.optic==='DAC'?'DAC plug':`${acc.optic} optic`} in ${d.name} ${realPortName(d,e.port)}`);
+  const q=(QSFP_OPTICS as Record<string,{short:string;dom:boolean}>)[acc.optic];
+  seated.push(`${acc.optic==='DAC'?'DAC plug':q?`${q.short} ${q.dom&&!acc.optic.startsWith('DAC')?'module':'plug'}`:`${acc.optic} optic`} in ${d.name} ${realPortName(d,e.port)}`);
  }
  const why=cableTypeProblem(next,a,z,type);
  if(why)return {reason:why,seated:[]};
@@ -83,9 +104,12 @@ function linkFix(b:Board,e:Endpoint):{body:string;actions:GuideAction[];commands
   if(d.disabled.includes(end.port)){actions.push({kind:'enable',device:d.id,port:end.port,label:`Enable ${realPortName(d,end.port)}`});if(prompt(d))commands={device:d.id,lines:['configure terminal',`interface ${cliPort(d,end.port)}`,'no shutdown','end','show interfaces status']};break;}
  }
  if(!actions.length&&medium(e.port)==='fiber'){
-  const want:OpticKind|undefined=c.type==='om4-lc-lc'?'SR':c.type==='os2-lc-lc'?'LR':c.type==='sfp28-dac'?'DAC':undefined;
+  const qx=c.type?ends.map(en=>{const dv=at(b,en.device)!;return dv.kind==='patch'?undefined:opticChoicesFor(dv,en.port,c.type!);}):[];
+  const qcommon=qx.length===2&&qx[0]?.length&&qx[1]?.length?qx[0].find(o=>qx[1]!.includes(o)):undefined;
+  const want:OpticKind|undefined=qcommon??(c.type==='om4-lc-lc'?'SR':c.type==='os2-lc-lc'?'LR':c.type==='sfp28-dac'?'DAC':undefined);
   for(const end of ends){
    const d=at(b,end.device)!;if(d.kind==='patch')continue;
+   if(c.type&&cageClass(d,end.port)&&!qcommon){const ch=opticChoicesFor(d,end.port,c.type);if(ch[0]&&portOptic(d,end.port)!==ch[0]){actions.push({kind:'optic',device:d.id,port:end.port,optic:ch[0],label:`Seat ${ch[0]} in ${realPortName(d,end.port)}`});break;}continue;}
    const cur=portOptic(d,end.port),target=want??portOptic(at(b,opposite(c,end).device)!,opposite(c,end).port);
    if(cur!==target&&target!=='empty'&&(target!=='DAC'||portSupportsSfp28Dac(d,end.port))){actions.push({kind:'optic',device:d.id,port:end.port,optic:target,label:`Seat ${target} in ${realPortName(d,end.port)}`});if(prompt(d))commands={device:d.id,lines:['configure terminal',`interface ${cliPort(d,end.port)}`,`transceiver ${target.toLowerCase()}`,'end','show interfaces transceiver']};break;}
   }
@@ -158,7 +182,7 @@ export function liveSuggestion(b:Board,ctx:{device?:string;port?:string}):Sugges
   return {tone:'ok',title:`${d.name} is set up`,body:`${list.length} checks pass. Try a show command or trace a path.`,actions:[],commands:deviceCommands(b,d)};
  }
  if(!b.devices.length)return {tone:'info',title:'Start building',body:'Drag a switch and an endpoint from the equipment library onto the map, then drag a cable from the tray between their ports.',actions:[]};
- const lonely=b.devices.find(v=>!b.cables.some(c=>c.a.device===v.id||c.b.device===v.id));
+ const lonely=b.devices.find(v=>ports(v).length>0&&!b.cables.some(c=>c.a.device===v.id||c.b.device===v.id));
  if(lonely){const free=ports(lonely).find(p=>!cableAt(b,{device:lonely.id,port:p}));const t=free?cablesForPort(b,{device:lonely.id,port:free})[0]:undefined;return {tone:'info',title:`${lonely.name} isn't connected`,body:t?`Its ${realPortName(lonely,free!)} takes ${CABLE_TYPES[t].label}. Drag that cable from the tray onto it.`:'Click it to see its ports.',actions:[...(t?[{kind:'cable',type:t,from:{device:lonely.id,port:free!},label:`Plug ${CABLE_TYPES[t].label} into ${lonely.name}`} as GuideAction]:[]),{kind:'focus',device:lonely.id,label:`Open ${lonely.name}`}]};}
  const down=b.cables.find(c=>!carrier(b,c));
  if(down){const dv=at(b,down.a.device)!;const fix=linkFix(b,down.a);return {tone:'warn',title:'A link is down',body:`${dv.name} ${realPortName(dv,down.a.port)}: ${fix?.body??'no carrier'}`,actions:[...(fix?.actions??[]),{kind:'focus',device:dv.id,port:down.a.port,label:'Open port'}],commands:fix?.commands};}

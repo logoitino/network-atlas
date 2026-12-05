@@ -1,8 +1,9 @@
 import {applyPortLive,disposeGroup} from './chassis';
+import {ORV3_UNIT_3D} from './chassis';
 import {useEffect,useRef,useState} from 'react';
 import * as T from 'three';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
-import {at,deviceUnits,W,H,type Board,type Device} from './board';
+import {at,deviceUnits,rackStandard,usesOrv3Adapter,CABLE_TYPES,W,H,type Board,type Device} from './board';
 import {linkDetail} from './hardware';
 import {addPortHitTargets,CABLE_COLORS,portFromHits,portHighlight,sceneAppliance,sceneCableAppearance,sceneCableCurve,worldSocket,type PortRef,type SceneAppliance} from './sceneCableAnchors';
 import {stackChain} from './stacking';
@@ -93,7 +94,7 @@ function addPhysicalCables(layer:T.Object3D,board:Board,appliances:Map<string,Sc
   if(!a||!b)continue;
   const verified=highlight.includes(c.id);
   const appearance=sceneCableAppearance(c,linkDetail(board,c).up,verified);
-  const curve=sceneCableCurve(worldSocket(a),worldSocket(b),c.type==='sfp28-dac');
+  const curve=sceneCableCurve(worldSocket(a),worldSocket(b),Boolean(c.type&&CABLE_TYPES[c.type].material==='copper'&&c.media==='fiber'));
   curves.set(c.id,curve);
   const cable=new T.Mesh(
    new T.TubeGeometry(curve,24,radius*appearance.gauge*(verified?1.36:1),7,false),
@@ -112,7 +113,7 @@ function verifiedCurves(highlight:readonly string[],curves:CableCurves){
 /** Same devices and models; only cables or port settings (shutdown, optics, VLAN profiles) differ, so meshes can update in place. */
 const PORT_FIELDS=new Set<keyof Device>(['x','y','disabled','optics','portProfiles','vlan']);
 function samePhysicalLayout(previous:Board,next:Board){
- return previous.devices.length===next.devices.length&&next.devices.every((d,i)=>{
+ return previous.racks===next.racks&&previous.devices.length===next.devices.length&&next.devices.every((d,i)=>{
   const peer=previous.devices[i];if(d===peer)return true;if(d.id!==peer.id)return false;
   const keys=new Set([...Object.keys(d),...Object.keys(peer)] as (keyof Device)[]);
   return [...keys].every(k=>PORT_FIELDS.has(k)||d[k]===peer[k]);
@@ -254,30 +255,38 @@ export function RackScene({
   const appliances=new Map<string,SceneAppliance>(),rearCenters=new Map<string,T.Vector3>(),pickables:T.Object3D[]=[],h=.09,base=.07;
   const holeGeo=new T.BoxGeometry(.012,.012,.004),holeMat=new T.MeshBasicMaterial({color:0xa9b2b8});
   for(const [i,r] of board.racks.entries()){
-   const x=(i-(board.racks.length-1)/2)*1.74,top=base+r.units*h,frame=0x15181b;
+   // ORv3: 21-inch bay (×537/450 wider rails) and 48 mm OpenU pitch; EIA racks keep the 19-inch/44.45 mm grid.
+   const orv3=rackStandard(r)==='orv3',hU=orv3?ORV3_UNIT_3D:h,wS=orv3?1.11:1;
+   const x=(i-(board.racks.length-1)/2)*1.74,top=base+r.units*hU,frame=orv3?0x1f2a33:0x15181b;
    // Black 4-post cabinet: corner posts, top/bottom frames, plinth, roof, and front/rear U rails.
-   for(const dx of [-.6,.6])for(const z of [-.56,.56])box(.05,top+.03,.05,x+dx,(top+.03)/2,z,frame,.35,.5,'cabinet post');
-   box(1.25,base-.01,1.17,x,(base-.01)/2,0,0x1b1e21,.25,.65,'cabinet plinth');
-   box(1.25,.02,1.17,x,top+.04,0,0x1b1e21,.25,.6,'cabinet roof');
-   for(const z of [-.56,.56])box(1.2,.04,.04,x,top+.01,z,frame,.35,.5,'cabinet top rail');
-   for(const dx of [-.6,.6])box(.04,.04,1.12,x+dx,top+.01,0,frame,.35,.5,'cabinet side rail');
-   for(const z of [.47,-.47])for(const dx of [-.565,.565])box(.03,r.units*h,.02,x+dx,base+r.units*h/2,z,0x202428,.35,.5,'U rail');
+   for(const dx of [-.6*wS,.6*wS])for(const z of [-.56,.56])box(.05,top+.03,.05,x+dx,(top+.03)/2,z,frame,.35,.5,'cabinet post');
+   box(1.25*wS,base-.01,1.17,x,(base-.01)/2,0,0x1b1e21,.25,.65,'cabinet plinth');
+   box(1.25*wS,.02,1.17,x,top+.04,0,0x1b1e21,.25,.6,'cabinet roof');
+   for(const z of [-.56,.56])box(1.2*wS,.04,.04,x,top+.01,z,frame,.35,.5,'cabinet top rail');
+   for(const dx of [-.6*wS,.6*wS])box(.04,.04,1.12,x+dx,top+.01,0,frame,.35,.5,'cabinet side rail');
+   for(const z of [.47,-.47])for(const dx of [-.565*wS,.565*wS])box(.03,r.units*hU,.02,x+dx,base+r.units*hU/2,z,orv3?0x3a4a55:0x202428,.35,.5,orv3?'ORv3 OpenU rail':'U rail');
+   if(orv3){
+    // Rear 48 V DC busbar (centre, behind the sleds) that power shelves feed and every sled blind-mates to.
+    box(.08,r.units*hU,.025,x,base+r.units*hU/2,-.5,0xb87333,.85,.3,'ORv3 48 V busbar');
+    for(const dx of [-.025,.025])box(.012,r.units*hU,.03,x+dx,base+r.units*hU/2,-.512,0x1d2226,.2,.6,'busbar insulator');
+   }
    const holes=new T.InstancedMesh(holeGeo,holeMat,r.units*2),m=new T.Matrix4();
-   for(let uIdx=0;uIdx<r.units;uIdx++)for(const [k,dx] of [-.565,.565].entries())holes.setMatrixAt(uIdx*2+k,m.makeTranslation(x+dx,base+(uIdx+.5)*h,.481));
+   for(let uIdx=0;uIdx<r.units;uIdx++)for(const [k,dx] of [-.565*wS,.565*wS].entries())holes.setMatrixAt(uIdx*2+k,m.makeTranslation(x+dx,base+(uIdx+.5)*hU,.481));
    holes.raycast=()=>{};scene.add(holes);
 
    for(const d of board.devices.filter(v=>v.rack===r.id)){
-    const u=deviceUnits(d),y=base+(d.unit-1+u/2)*h;
+    const u=deviceUnits(d),y=base+(d.unit-1+u/2)*hU;
+    if(usesOrv3Adapter(d,r))for(const sd of [-1,1])box(.07,u*hU-.006,.02,x+sd*.57,y,.49,0x59636b,.6,.35,'ORv3 19-inch adapter bracket');
     const appliance=sceneAppliance(d,board),{mesh}=appliance;
     if(d.reference)mesh.scale.set(.108,.082*u,.084);
     // Racked equipment is fixed to the cold aisle; board yaw is a bench-layout rotation.
     mesh.position.set(x,y,0);
     mesh.userData.deviceId=d.id;castShadows(mesh);addPortHitTargets(appliance,d.id);
     scene.add(mesh);pickables.push(mesh);appliances.set(d.id,appliance);
-    centers.set(d.id,{pos:new T.Vector3(x,y,0),halfH:(u*h)/2+.06});
+    centers.set(d.id,{pos:new T.Vector3(x,y,0),halfH:(u*hU)/2+.06});
     rearCenters.set(d.id,new T.Vector3(x,y,-.52));
     if(selected===d.id){
-     const sel=new T.Mesh(new T.BoxGeometry(1.18,u*h+.02,1.08),new T.MeshBasicMaterial({color:DEVICE_SELECTED,wireframe:true}));
+     const sel=new T.Mesh(new T.BoxGeometry(1.18*wS,u*hU+.02,1.08),new T.MeshBasicMaterial({color:DEVICE_SELECTED,wireframe:true}));
      sel.position.set(x,y,0);sel.raycast=()=>{};scene.add(sel);
     }
    }

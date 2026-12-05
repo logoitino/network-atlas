@@ -1,5 +1,6 @@
 import {at,blank,make,carrier,cableLabel,cableTypesForPair,CABLE_TYPES,endpointConnectorText,medium,ports,type Board,type CableType,type Device,type Endpoint,type Kind,type PortProfile} from './board';
 import {deviceOnline,linkDetail,portOptic,transceivers,type OpticKind} from './hardware';
+import {opticsForPort} from './hardware';
 import {applianceModels,deviceModelLabel,isApplianceModel,isReference,realPortName,references,type ApplianceModel,type Reference} from './references';
 import {Faceplate,panelSpec} from './Faceplate';
 import {PortDeepDive,DeviceHealth} from './PortDetail';
@@ -26,7 +27,7 @@ export function libraryItems(kind:Kind):LibraryItem[]{
  const refs=kind==='switch'?Object.entries(references).map(([id,r])=>({kind,model:'reference:'+id,brand:r.brand,label:r.model.split(' · ')[0],sub:`${r.sfp}×SFP28 · ${r.qsfp}×QSFP28`})):[];
  return [...own,...refs];
 }
-const catalogLabel=(k:Kind)=>({switch:'Switch',router:'Router',firewall:'Firewall',server:'Server',workstation:'Workstation',patch:'Patch panel',ap:'Access point',phone:'IP phone'} as Record<Kind,string>)[k];
+const catalogLabel=(k:Kind)=>({switch:'Switch',router:'Router',firewall:'Firewall',server:'Server',workstation:'Workstation',patch:'Patch panel',ap:'Access point',phone:'IP phone',power:'Rack power'} as Record<Kind,string>)[k];
 /** Kept for the 3D/rack toolbars and older tests: one default per family. */
 export const paletteItems:{kind:Kind;label:string;hint:string}[]=libraryGroups.flatMap(g=>g.kinds).map(kind=>({kind,label:catalogLabel(kind),hint:libraryItems(kind)[0].label}));
 
@@ -89,7 +90,7 @@ export function PortCard({board,device,port,onPatch,onBoard,onBack,onClose,note}
  const others=c?{...board,cables:board.cables.filter(x=>x.id!==c.id)}:board;
  const swaps=c?cableTypesForPair(others,c.a,c.b):[];
  const optic=portOptic(d,p);
- const opticChoices=Object.entries(transceivers).filter(([k])=>k!=='DAC'||k===optic||portSupportsSfp28Dac(d,p));
+ const opticChoices=opticsForPort(d,p).filter(k=>k!=='DAC'||k===optic||portSupportsSfp28Dac(d,p)).map(k=>[k,transceivers[k]] as const);
  function apply(profile:PortProfile){onPatch({portProfiles:{...d.portProfiles,[p]:profile}},`${d.name} ${realPortName(d,p)}: ${profile.mode==='access'?`access VLAN ${profile.vlan}`:`trunk allows ${profile.allowed.join(', ')}`}.`);}
  return <>
   <header className="map-card-head">

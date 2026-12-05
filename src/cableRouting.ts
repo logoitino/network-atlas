@@ -15,6 +15,7 @@ export function physicalPortPositions(d:Pick<Device,'kind'|'reference'|'modelKey
   workstation:[{p:'Cu1',label:'USB-C Ethernet adapter · simulated',x:.55,y:-.45}],
   ap:[{p:'Cu1',label:'Ethernet (PoE in)',x:0,y:-.4}],
   phone:[{p:'Cu1',label:'SW network port',x:.5,y:-.2}],
+  power:[],
  };
  return shapes[d.kind].map((x,i)=>({slot:x.p,label:x.label,x:x.x,y:x.y}));
 }

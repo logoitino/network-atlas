@@ -1,0 +1,129 @@
+/* Shared helpers for the device CLIs and host shells: vendor flavour, interface naming/resolution,
+   IPv4 math and NetConfig cloning. Nothing here mutates a Board. */
+import {at,carrier,ports,type Board,type Device} from '../board.ts';
+import {realPortName as physicalPortName} from '../physicalPorts.ts';
+import {realPortName as cliPortAlias,deviceModelLabel} from '../references.ts';
+import {jackFor} from '../panels.ts';
+import type {NetConfig,SimEvent} from '../net/types.ts';
+import {hash} from '../portTelemetry.ts';
+
+export type Flavor='ios'|'nxos'|'eos'|'junos'|'fboss'|'aruba'|'host';
+
+/** Extra persisted fields the CLI keeps on Device.net beyond the shared contract (sanitizeNet keeps unknown keys). */
+export type NetExt=NetConfig&{
+ features?:string[];                         // NX-OS `feature ospf` …
+ helpers?:Record<string,string[]>;           // ip helper-address per iface key (slot or Vlan10)
+ dhcpExcluded?:string[];                     // "A" or "A-B" (global ip dhcp excluded-address)
+ startup?:string;                            // startup-config text snapshot (copy run start)
+ enablePassword?:string;servicePwEnc?:boolean;noDomainLookup?:boolean;
+ lines?:{con?:{password?:string;login?:boolean};vty?:{password?:string;login?:boolean;transport?:string}};
+ stpVlan?:Record<string,number>;             // spanning-tree vlan N priority P
+};
+
+const modelKey=(d:Device)=>String(d.modelKey??'');
+export function flavorOf(d:Device):Flavor{
+ const m=modelKey(d),r=String(d.reference??'');
+ if(/^(wedge|minipack|backpack)/.test(m))return 'fboss';
+ if(r.startsWith('nexus')||/^(n9k|nexus)/.test(m))return 'nxos';
+ if(r.startsWith('qfx')||/^(ex|qfx|mx|srx)\d/.test(m))return 'junos';
+ if(/7368|arista|^dcs-/.test(m))return 'eos';
+ if(d.kind==='switch'||d.kind==='router'||d.kind==='firewall')return 'ios';
+ return 'host';
+}
+
+// ---------------------------------------------------------------- interface names
+const legacyName=(d:Device,p:string)=>d.reference?physicalPortName(d,p):cliPortAlias(d,p);
+/** Short interface name the device prints (Gi1/0/1, Ethernet1/49, xe-0/0/0, eth1/1/1 …). */
+export const cliName=(d:Device,p:string):string=>{
+ const f=flavorOf(d);
+ if(f==='fboss'){const j=jackFor(d,p)?.label;if(j&&/^eth\d/.test(j))return j;const i=ports(d).indexOf(p);return p.startsWith('Fo')?`eth1/${31+Math.max(0,ports(d).filter(x=>x.startsWith('Fo')).indexOf(p))}/1`:`eth1/${i+1}/1`;}
+ if(f==='eos'){const j=jackFor(d,p)?.label;if(j&&/^Et/.test(j))return j;const i=ports(d).indexOf(p);return `Ethernet${p.startsWith('Fo')?31+ports(d).filter(x=>x.startsWith('Fo')).indexOf(p):i+1}/1`;}
+ const j=jackFor(d,p)?.label;const n=j&&!/\s/.test(j)?j:legacyName(d,p);
+ if(/\s/.test(n)){
+  if(d.kind==='server')return ({Cu1:'eno1',Cu2:'eno2',Fo1:'ens1f0',Fo2:'ens1f1'} as Record<string,string>)[p]??p;
+  return p;
+ }
+ return n.replace('GigabitEthernet','Gi').replace('TenGigabitEthernet','Te').replace('TwentyFiveGigE','Twe').replace('HundredGigE','Hu');
+};
+/** IOS long form for show ip interface brief / running-config (GigabitEthernet1/0/1). */
+export function longIf(d:Device,p:string):string{
+ const s=cliName(d,p);
+ return s.replace(/^Gi(?=\d)/,'GigabitEthernet').replace(/^(Te|TenGi)(?=\d)/,'TenGigabitEthernet').replace(/^Twe(?=\d)/,'TwentyFiveGigE').replace(/^Hu(?=\d)/,'HundredGigE').replace(/^Fo(?=\d+\/)/,'FortyGigabitEthernet');
+}
+const splitIf=(n:string):[string,string]=>{const m=n.trim().match(/^([A-Za-z][A-Za-z-]*?)\s*(\d[\d/:.-]*)?$/);if(m)return [m[1].toLowerCase(),m[2]??''];return ['',n.trim()];};
+/** Resolve any typed interface form (GigabitEthernet1/0/1, gi1/0/1, g1/0/1, Te1/1/1, e1/49, eth1/1, xe-0/0/0, Cu1) to a simulator slot. */
+export function resolveIf(d:Device,tok:string):string|undefined{
+ const t=tok.trim();if(!t)return;
+ const [ta,tn]=splitIf(t);
+ for(const p of ports(d)){
+  if(p.toLowerCase()===t.toLowerCase())return p;
+  for(const name of [longIf(d,p),cliName(d,p)]){
+   if(name.toLowerCase()===t.toLowerCase())return p;
+   const [a,n]=splitIf(name);
+   if(n&&n===tn&&(ta===''?a==='':a.startsWith(ta)||(ta==='tengi'&&a==='tengigabitethernet')||(ta==='eth'&&a==='ethernet')))return p;
+  }
+ }
+}
+/** `g1/0/1-3, g1/0/4` → slots, or an error token. */
+export function resolveRange(d:Device,raw:string):{ports?:string[];bad?:string}{
+ const out:string[]=[];
+ for(const part0 of raw.split(',')){
+  const part=part0.trim().replace(/\s*-\s*/,'-');if(!part)continue;
+  const m=part.match(/^(.*?)(\d+)-(\d+)$/);
+  if(m&&!resolveIf(d,part)){
+   const [,head,lo,hi]=m;for(let i=Number(lo);i<=Number(hi);i++){const p=resolveIf(d,head+i);if(!p)return {bad:part};out.push(p);} 
+  }else{const p=resolveIf(d,part);if(!p)return {bad:part};out.push(p);}
+ }
+ return out.length?{ports:[...new Set(out)]}:{bad:raw};
+}
+
+// ---------------------------------------------------------------- IPv4
+export const IPV4=/^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}$/;
+export const isIp=(s:string)=>IPV4.test(s);
+export const ip2n=(s:string)=>s.split('.').reduce((a,o)=>a*256+Number(o),0);
+export const n2ip=(n:number)=>[24,16,8,0].map(s=>Math.floor(n/2**s)%256).join('.');
+export const len2mask=(l:number)=>n2ip(l===0?0:(0xffffffff-(2**(32-l)-1)));
+export const mask2len=(m:string)=>{const n=ip2n(m);let l=0;for(let i=31;i>=0;i--){if(Math.floor(n/2**i)%2)l++;else break;}return l;};
+export const isMask=(m:string)=>isIp(m)&&len2mask(mask2len(m))===m;
+export const netOf=(ip:string,mask:string)=>n2ip(ip2n(ip)-ip2n(ip)%2**(32-mask2len(mask)));
+export const bcastOf=(ip:string,mask:string)=>n2ip(ip2n(netOf(ip,mask))+2**(32-mask2len(mask))-1);
+export const wildToMask=(w:string)=>n2ip(0xffffffff-ip2n(w));
+export const maskToWild=(m:string)=>n2ip(0xffffffff-ip2n(m));
+export const inSubnet=(ip:string,net:string,mask:string)=>netOf(ip,mask)===netOf(net,mask);
+export const classfulLen=(ip:string)=>{const o=Number(ip.split('.')[0]);return o<128?8:o<192?16:24;};
+export function parseCidr(s:string):{ip:string;mask:string;len:number}|undefined{const m=s.match(/^(\d+\.\d+\.\d+\.\d+)\/(\d{1,2})$/);if(!m||!isIp(m[1])||Number(m[2])>32)return;return {ip:m[1],len:Number(m[2]),mask:len2mask(Number(m[2]))};}
+
+// ---------------------------------------------------------------- board helpers
+export const cloneNet=(d:Device):NetExt=>structuredClone(d.net??{}) as NetExt;
+export const extOf=(d:Device):NetExt=>(d.net??{}) as NetExt;
+export function patchDevice(b:Board,id:string,delta:Partial<Device>):Board{return {...b,devices:b.devices.map(x=>x.id===id?{...x,...delta}:x)};}
+export function cableOn(b:Board,id:string,p:string){return b.cables.find(x=>(x.a.device===id&&x.a.port===p)||(x.b.device===id&&x.b.port===p));}
+export const linkUp=(b:Board,d:Device,p:string)=>{const c=cableOn(b,d.id,p);return Boolean(c&&carrier(b,c))&&!d.disabled.includes(p);};
+export const hostLabel=(d:Device)=>d.name.replace(/\s+/g,'-').slice(0,18)||'Device';
+export const serialOf=(d:Device,prefix='FOC')=>`${prefix}${(hash(d.id+'sn')%9000+1000)}${String.fromCharCode(65+hash(d.id)%26)}${String.fromCharCode(65+hash(d.id+'x')%26)}${(hash(d.id+'y')%90+10)}`;
+export const uptimeOf=(d:Device)=>{const days=hash(d.id+'up')%40+1,h=hash(d.id+'uph')%24,m=hash(d.id+'upm')%60;return {days,h,m,text:`${days} day${days===1?'':'s'}, ${h} hour${h===1?'':'s'}, ${m} minute${m===1?'':'s'}`};};
+export {deviceModelLabel,at};
+/** Model PID as printed by show version / inventory. */
+export function pidOf(d:Device):string{
+ const m=modelKey(d);
+ if(d.reference==='nexus-93180yc-fx3')return 'N9K-C93180YC-FX3';
+ if(d.reference==='qfx5120-48y')return 'QFX5120-48Y-AFI';
+ if(d.reference==='cx-8325-jl625a')return 'JL625A';
+ if(m)return m.toUpperCase();
+ return ({switch:'C9300-48P',router:'C8300-2N2S-4T2X',firewall:'FPR-1140',server:'R760',workstation:'PRECISION-5680',ap:'CW9166I',phone:'CP-8841',patch:'CCH-01U'} as Record<string,string>)[d.kind];
+}
+/** Hop IPs out of a traceroute SimResult (engine output lines and events). */
+export function hopsFrom(lines:string[],events:SimEvent[]):(string|null)[]{
+ const hops:(string|null)[]=[];
+ for(const l of lines){const m=l.match(/(\d+\.\d+\.\d+\.\d+)/);if(m)hops.push(m[1]);else if(/\*/.test(l))hops.push(null);}
+ if(!hops.length)for(const e of events)if(e.kind==='ICMP'&&e.action==='reply'){const m=e.summary.match(/(\d+\.\d+\.\d+\.\d+)/);if(m&&!hops.includes(m[1]))hops.push(m[1]);}
+ return hops;
+}
+/** Count echo replies that made it back to the source in a ping SimResult. */
+export function pingTally(ev:SimEvent[],from:string,count:number,ok:boolean):{replies:number;unreachable:boolean;marks:string}{
+ let r=ev.filter(e=>e.kind==='ICMP'&&e.device===from&&e.action==='receive'&&/reply/i.test(e.summary)).length;
+ if(r>count)r=count;if(r===0&&ok)r=count;
+ const unreachable=!ok&&ev.some(e=>e.action==='drop'&&/unreach|no route/i.test(e.reason??e.summary));
+ const lost=count-r;
+ return {replies:r,unreachable,marks:(unreachable?'U.'.repeat(count).slice(0,lost):'.'.repeat(lost))+'!'.repeat(r)};
+}

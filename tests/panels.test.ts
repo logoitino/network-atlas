@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {catalog,deviceUnits,make,type Kind} from '../src/board.ts';
+import {catalog,deviceUnits,make,ports,type Kind} from '../src/board.ts';
 import {applianceModels,realPortName,references,type Reference} from '../src/references.ts';
-import {panelSpec,U_H} from '../src/panels.ts';
+import {panelSpec,rackUnitH} from '../src/panels.ts';
 import {physicalPortForSlot,endpointConnectorText} from '../src/physicalPorts.ts';
 
 const devices=()=>(Object.keys(catalog) as Kind[]).flatMap(kind=>[
@@ -13,7 +13,7 @@ const devices=()=>(Object.keys(catalog) as Kind[]).flatMap(kind=>[
 test('every model draws one in-bounds, non-overlapping jack for each simulated port',()=>{
  for(const d of devices()){
   const s=panelSpec(d),tag=`${d.kind}/${d.reference??d.modelKey}`;
-  for(const slot of catalog[d.kind].ports)assert.equal(s.jacks.filter(j=>j.slot===slot).length,1,`${tag} ${slot}`);
+  for(const slot of ports(d))assert.equal(s.jacks.filter(j=>j.slot===slot).length,1,`${tag} ${slot}`);
   for(const j of s.jacks){
    assert.ok(j.x>=-s.w/2-1&&j.x+j.w<=s.w/2+16&&j.y>=-s.h/2-1&&j.y+j.h<=s.h/2+1,`${tag} ${j.label} out of bounds`);
   }
@@ -21,7 +21,7 @@ test('every model draws one in-bounds, non-overlapping jack for each simulated p
    const p=s.jacks[a],q=s.jacks[b];
    assert.ok(p.x+p.w<=q.x+.01||q.x+q.w<=p.x+.01||p.y+p.h<=q.y+.01||q.y+q.h<=p.y+.01,`${tag} ${p.label} overlaps ${q.label}`);
   }
-  if(s.shape==='rack')assert.equal(s.h,deviceUnits(d)*U_H,`${tag} panel height matches rack units`);
+  if(s.shape==='rack')assert.equal(s.h,deviceUnits(d)*rackUnitH(s.rackStandard),`${tag} panel height matches rack units`);
  }
 });
 

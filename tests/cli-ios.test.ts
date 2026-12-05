@@ -1,0 +1,142 @@
+import assert from 'node:assert/strict';
+import {test} from 'node:test';
+import {blank,make,type Board,type Device} from '../src/board.ts';
+import {runLiveCli,initialCli,cliPrompt,autocompleteCli,type CliSession} from '../src/manage.ts';
+import {runHostCommand} from '../src/hostShell.ts';
+import type {NetRuntime,SimResult} from '../src/net/types.ts';
+
+const ok:SimResult={ok:true,events:[],output:[]};
+export const stubRt=(over:Partial<NetRuntime>={}):NetRuntime=>({
+ ping:()=>ok,traceroute:()=>({ok:true,events:[],output:['1 10.0.10.1','2 10.0.20.12']}),
+ dhcpRenew:(b,id)=>({board:{...b,devices:b.devices.map(d=>d.id===id?{...d,net:{...d.net,lease:{ip:'10.0.10.50',mask:'255.255.255.0',gateway:'10.0.10.1',dns:'10.0.10.5',server:'10.0.10.1'}}}:d)},result:ok}),
+ arp:()=>[{ip:'10.0.10.1',mac:'02:aa:bb:cc:dd:01',iface:'Cu1',age:1,type:'dynamic'}],clearArp:()=>{},
+ macTable:()=>[],routes:()=>[],ipBrief:()=>[],stp:()=>({rootBridge:{},ports:[]}),ospfNeighbors:()=>[],
+ resolve:(_b,n)=>n==='srv1'?'10.0.20.12':undefined,
+ hostAddress:(_b,id)=>{const d=_b.devices.find(x=>x.id===id)!;const l=d.net?.lease;const h=d.net?.host;return h?.mode==='static'?{...h,mode:'static'}:l?{ip:l.ip,mask:l.mask,gateway:l.gateway,dns:l.dns,mode:'dhcp'}:{mode:'dhcp'};},
+ ...over,
+});
+function lab(){const sw={...make('switch',0),id:'sw',name:'SW1'},r={...make('router',1),id:'r1',name:'R1',modelKey:'c8300-2n2s-4t2x' as const},ws={...make('workstation',2),id:'ws',name:'PC1'},srv={...make('server',3),id:'srv',name:'srv1'};
+ const b:Board={...blank(),devices:[sw,r,ws,srv],cables:[{id:'c1',a:{device:'ws',port:'Cu1'},b:{device:'sw',port:'Cu1'},media:'copper',type:'cat6-ethernet'},{id:'c2',a:{device:'srv',port:'Cu1'},b:{device:'sw',port:'Cu2'},media:'copper',type:'cat6-ethernet'}]};return b;}
+function run(b:Board,id:string,lines:string[],s:CliSession=initialCli,rt?:NetRuntime){let out='';for(const l of lines){const r=runLiveCli(b,id,s,l,rt);b=r.board;s=r.session;out+=r.output+'\n';}return {b,s,out,d:b.devices.find(x=>x.id===id)!};}
+
+test('IOS modes, prompts, enable/disable and exit/end',()=>{
+ const b=lab(),sw=b.devices[0];
+ assert.equal(cliPrompt(sw,initialCli),'SW1#');
+ let r=run(b,'sw',['disable']);assert.equal(cliPrompt(r.d,r.s),'SW1>');
+ r=run(r.b,'sw',['enable','conf t'],r.s);assert.equal(cliPrompt(r.d,r.s),'SW1(config)#');
+ r=run(r.b,'sw',['int g1/0/1'],r.s);assert.equal(cliPrompt(r.d,r.s),'SW1(config-if)#');
+ r=run(r.b,'sw',['int ra g1/0/1-3'],r.s);assert.equal(cliPrompt(r.d,r.s),'SW1(config-if-range)#');assert.deepEqual(r.s.ports,['Cu1','Cu2','Cu3']);
+ r=run(r.b,'sw',['vlan 10'],r.s);assert.equal(cliPrompt(r.d,r.s),'SW1(config-vlan)#');
+ r=run(r.b,'sw',['exit'],r.s);assert.equal(r.s.mode,'config');
+ r=run(r.b,'sw',['router ospf 1'],r.s);assert.equal(cliPrompt(r.d,r.s),'SW1(config-router)#');
+ r=run(r.b,'sw',['ip dhcp pool LAN'],r.s);assert.equal(cliPrompt(r.d,r.s),'SW1(dhcp-config)#');
+ r=run(r.b,'sw',['line con 0'],r.s);assert.equal(cliPrompt(r.d,r.s),'SW1(config-line)#');
+ r=run(r.b,'sw',['end'],r.s);assert.equal(r.s.mode,'exec');
+ const rr=run(lab(),'r1',['conf t','int g0/0/0.10'],initialCli);assert.equal(cliPrompt(rr.d,rr.s),'R1(config-subif)#');
+});
+
+test('IOS errors: caret, incomplete, ambiguous, unknown host; ? help; Tab',()=>{
+ const b=lab();
+ const bad=runLiveCli(b,'sw',initialCli,'show ip intx brief');
+ assert.equal(bad.output,`${' '.repeat('SW1# show ip '.length)}^\n% Invalid input detected at '^' marker.`);
+ assert.equal(runLiveCli(b,'sw',initialCli,'show ip').output,'% Incomplete command.');
+ assert.match(runLiveCli(b,'sw',initialCli,'c').output,/% Ambiguous command:  "c"/);
+ assert.match(runLiveCli(b,'sw',initialCli,'foo').output,/% Unknown command or computer name, or unable to find computer address/);
+ const h=runLiveCli(b,'sw',initialCli,'show ip ?').output;assert.match(h,/interface\s+Select an interface|interface/);assert.match(h,/route\s+IP routing table/);
+ assert.match(runLiveCli(b,'sw',initialCli,'sh?').output,/show/);
+ assert.match(runLiveCli(b,'sw',{mode:'if',port:'Cu1'},'shutdown ?').output,/<cr>/);
+ assert.equal(autocompleteCli(b.devices[0],initialCli,'sh ip int br'),'show ip interface brief');
+ assert.equal(autocompleteCli(b.devices[0],{mode:'config',port:''},'int g1/0/'),'interface GigabitEthernet1/0/1');
+});
+
+test('VLAN, SVI, access/trunk, routed port, OSPF, DHCP, static route round-trip into net and running-config',()=>{
+ const r=run(lab(),'sw',['conf t','hostname CORE','vlan 10','name USERS','vlan 20','name VOICE','exit','ip routing',
+  'int g1/0/1','desc to PC1','sw mo acc','sw acc vl 10','spanning-tree portfast','no sh','exit',
+  'int te1/1/1','sw mo tr','sw tr al vl 10,20','sw tr al vl add 30','sw tr nat vl 99','exit',
+  'int g1/0/4','no switchport','ip add 10.0.0.1 255.255.255.252','exit',
+  'int vlan 10','ip address 10.0.10.1 255.255.255.0','ip helper-address 10.0.99.5','no shut','exit',
+  'router ospf 1','router-id 1.1.1.1','network 10.0.0.0 0.0.0.3 area 0','passive-interface vlan10','exit',
+  'ip dhcp excluded-address 10.0.10.1 10.0.10.10','ip dhcp pool USERS','network 10.0.10.0 255.255.255.0','default-router 10.0.10.1','dns-server 10.0.10.5','exit',
+  'ip route 0.0.0.0 0.0.0.0 10.0.0.2','spanning-tree mode rapid-pvst','spanning-tree vlan 10 priority 4096','end']);
+ const n=r.d.net!;
+ assert.equal(r.d.name,'CORE');assert.equal(n.vlans!['10'],'USERS');assert.equal(n.vlans!['30'],undefined);
+ assert.deepEqual(r.d.portProfiles!.Cu1,{mode:'access',vlan:10});assert.deepEqual(r.d.portProfiles!.Fo1,{mode:'trunk',allowed:[10,20,30]});
+ assert.equal(n.ifaces!.Fo1.nativeVlan,99);assert.equal(n.ifaces!.Cu4.routed,true);assert.equal(n.ifaces!.Cu4.ip,'10.0.0.1');
+ assert.equal(n.svis!['10'].ip,'10.0.10.1');assert.equal(n.ipRouting,true);
+ assert.deepEqual(n.ospf,{pid:1,networks:[{net:'10.0.0.0',wildcard:'0.0.0.3',area:0}],routerId:'1.1.1.1',passive:['Vlan10']});
+ assert.equal(n.dhcpPools![0].gateway,'10.0.10.1');assert.equal(n.dhcpPools![0].excluded!.length,10);
+ assert.deepEqual(n.routes,[{prefix:'0.0.0.0',mask:'0.0.0.0',nextHop:'10.0.0.2'}]);assert.equal(n.stp!.mode,'rapid-pvst');
+ const rc=runLiveCli(r.b,'sw',initialCli,'sh run').output;
+ for(const want of ['hostname CORE','vlan 10\n name USERS','interface GigabitEthernet1/0/1\n description to PC1\n switchport access vlan 10\n switchport mode access\n spanning-tree portfast','switchport trunk native vlan 99\n switchport trunk allowed vlan 10,20,30\n switchport mode trunk','interface GigabitEthernet1/0/4\n no switchport\n ip address 10.0.0.1 255.255.255.252','interface Vlan10\n ip address 10.0.10.1 255.255.255.0\n ip helper-address 10.0.99.5','router ospf 1\n router-id 1.1.1.1\n passive-interface Vlan10\n network 10.0.0.0 0.0.0.3 area 0','ip dhcp excluded-address 10.0.10.1 10.0.10.10','ip dhcp pool USERS\n network 10.0.10.0 255.255.255.0\n default-router 10.0.10.1','ip route 0.0.0.0 0.0.0.0 10.0.0.2','spanning-tree mode rapid-pvst','spanning-tree vlan 10 priority 4096','line con 0','\nend'])assert.ok(rc.includes(want),want);
+ assert.match(runLiveCli(r.b,'sw',initialCli,'show vlan brief').output,/10   USERS\s+active    Gi1\/0\/1/);
+ assert.match(runLiveCli(r.b,'sw',initialCli,'show ip route').output,/Gateway of last resort is not set[\s\S]*C        10\.0\.10\.0\/24 is directly connected, Vlan10/);
+ assert.match(runLiveCli(r.b,'sw',initialCli,'show interfaces trunk').output,/Te1\/1\/1\s+on\s+802\.1q\s+not-trunking\s+99/);
+ // no forms
+ const z=run(r.b,'sw',['conf t','no ip route 0.0.0.0 0.0.0.0 10.0.0.2','no vlan 20','int vlan 10','no ip address','end']);
+ assert.deepEqual(z.d.net!.routes,[]);assert.equal(z.d.net!.vlans!['20'],undefined);assert.equal(z.d.net!.svis!['10'].ip,undefined);
+ // startup-config
+ assert.equal(runLiveCli(z.b,'sw',initialCli,'show startup-config').output,'startup-config is not present');
+ const w=runLiveCli(z.b,'sw',initialCli,'wr mem');assert.equal(w.board.devices[0].net!.saved,true);
+ assert.match(runLiveCli(w.board,'sw',initialCli,'show start').output,/hostname CORE/);
+ assert.match(runLiveCli(w.board,'sw',{mode:'config',port:''},'do show ip int br').output,/Vlan10/);
+});
+
+test('router-on-a-stick subinterface and IOS ping/traceroute via runtime',()=>{
+ const r=run(lab(),'r1',['conf t','int g0/0/0.10','encapsulation dot1Q 10','ip address 10.0.10.1 255.255.255.0','end']);
+ assert.deepEqual(r.d.net!.ifaces!.Cu1.sub!['10'],{vlan:10,ip:'10.0.10.1',mask:'255.255.255.0'});
+ assert.match(runLiveCli(r.b,'r1',initialCli,'show run').output,/interface GigabitEthernet0\/0\/0\.10\n encapsulation dot1Q 10\n ip address 10\.0\.10\.1 255\.255\.255\.0/);
+ const rt=stubRt();
+ assert.match(runLiveCli(r.b,'r1',initialCli,'ping 10.0.10.11',rt).output,/!!!!!\nSuccess rate is 100 percent \(5\/5\)/);
+ assert.match(runLiveCli(r.b,'r1',initialCli,'ping srv1 repeat 3',rt).output,/Sending 3, 100-byte ICMP Echos to 10\.0\.20\.12/);
+ assert.match(runLiveCli(r.b,'r1',initialCli,'traceroute 10.0.20.12',rt).output,/  2 10\.0\.20\.12/);
+});
+
+test('NX-OS needs feature before router ospf / interface vlan',()=>{
+ const b={...blank(),devices:[{...make('switch',0),id:'nx',name:'N9K',reference:'nexus-93180yc-fx3' as const}]};
+ const bad=runLiveCli(b,'nx',{mode:'config',port:''},'router ospf 1');assert.match(bad.output,/% Invalid command at '\^' marker\./);
+ const r=run(b,'nx',['conf t','feature ospf','feature interface-vlan','router ospf 1','exit','interface vlan10','ip address 10.1.1.1/24','end']);
+ assert.equal(r.d.net!.ospf!.pid,1);assert.equal(r.d.net!.svis!['10'].ip,'10.1.1.1');
+ assert.match(runLiveCli(r.b,'nx',initialCli,'show running-config').output,/feature ospf[\s\S]*interface vlan10\n ip address 10\.1\.1\.1\/24/);
+ assert.match(runLiveCli(r.b,'nx',initialCli,'show interface brief').output,/Eth1\/1/);
+});
+
+test('Junos candidate config applies only on commit; show | compare; rollback',()=>{
+ const b={...blank(),devices:[{...make('switch',0),id:'qfx',name:'leaf1',reference:'qfx5120-48y' as const}]};
+ let r=run(b,'qfx',['configure','set interfaces xe-0/0/0 unit 0 family inet address 10.0.0.1/24','set vlans USERS vlan-id 10','set interfaces xe-0/0/1 unit 0 family ethernet-switching interface-mode access','set interfaces xe-0/0/1 unit 0 family ethernet-switching vlan members USERS','set routing-options static route 0.0.0.0/0 next-hop 10.0.0.254']);
+ assert.equal(cliPrompt(r.d,r.s),'admin@leaf1#');assert.equal(r.d.net,undefined);
+ const cmp=runLiveCli(r.b,'qfx',r.s,'show | compare').output;assert.match(cmp,/\[edit interfaces xe-0\/0\/0 unit 0 family inet\]\n\+   address 10\.0\.0\.1\/24;/);
+ r=run(r.b,'qfx',['commit check'],r.s);assert.match(r.out,/configuration check succeeds/);assert.equal(r.d.net,undefined);
+ r=run(r.b,'qfx',['commit'],r.s);assert.match(r.out,/commit complete/);
+ assert.equal(r.d.net!.ifaces!.Cu1.ip,'10.0.0.1');assert.equal(r.d.net!.vlans!['10'],'USERS');assert.deepEqual(r.d.portProfiles!.Cu2,{mode:'access',vlan:10});
+ assert.deepEqual(r.d.net!.routes,[{prefix:'0.0.0.0',mask:'0.0.0.0',nextHop:'10.0.0.254'}]);
+ r=run(r.b,'qfx',['set interfaces xe-0/0/2 unit 0 family ethernet-switching vlan members NOPE','commit'],r.s);assert.match(r.out,/No vlan matches vlan tag NOPE/);
+ r=run(r.b,'qfx',['rollback 0','show | compare','exit'],r.s);assert.equal(r.s.mode,'exec');
+ assert.match(runLiveCli(r.b,'qfx',r.s,'show interfaces terse').output,/xe-0\/0\/0\.0\s+up\s+down inet     10\.0\.0\.1\/24/);
+ assert.match(runLiveCli(r.b,'qfx',r.s,'show route').output,/inet\.0: \d+ destinations/);
+});
+
+test('FBOSS fboss2 show port and set port state',()=>{
+ const d:Device={...make('switch',0),id:'mp',name:'rsw1',modelKey:'minipack2' as never};
+ const b={...blank(),devices:[d]};
+ assert.equal(cliPrompt(d,initialCli),'[root@rsw1 ~]#');
+ const sp=runLiveCli(b,'mp',initialCli,'fboss2 show port').output;assert.match(sp,/ID\s+Name\s+AdminState\s+LinkState/);assert.match(sp,/eth1\/1\/1\s+Enabled\s+Down/);
+ const r=runLiveCli(b,'mp',initialCli,'fboss2 set port eth1/1/1 state disable');assert.deepEqual(r.board.devices[0].disabled,['Fo1']);
+ const c=runLiveCli(b,'mp',initialCli,'fboss2 config interface eth1/2/1 address 10.9.0.1/31');assert.equal(c.board.devices[0].net!.ifaces!.Fo2.ip,'10.9.0.1');
+ assert.match(runLiveCli(b,'mp',initialCli,'conf t').output,/command not found/);
+});
+
+test('Windows ipconfig / renew / ping and Linux ip addr against a stub runtime',()=>{
+ let b=lab();const rt=stubRt();
+ assert.match(runHostCommand(b,rt,'ws','ipconfig').output,/Ethernet adapter Ethernet:[\s\S]*Autoconfiguration IPv4 Address/);
+ const rn=runHostCommand(b,rt,'ws','ipconfig /renew');b=rn.board;assert.match(rn.output,/IPv4 Address[. ]+: 10\.0\.10\.50/);
+ assert.match(runHostCommand(b,rt,'ws','ipconfig /all').output,/Physical Address[. ]+: 02-[0-9A-F]{2}-/);
+ const p=runHostCommand(b,rt,'ws','ping -n 2 srv1').output;assert.match(p,/Pinging srv1 \[10\.0\.20\.12\] with 32 bytes of data:\nReply from 10\.0\.20\.12: bytes=32/);assert.match(p,/Sent = 2, Received = 2, Lost = 0 \(0% loss\)/);
+ assert.match(runHostCommand(b,rt,'ws','ping nowhere').output,/Ping request could not find host nowhere/);
+ assert.match(runHostCommand(b,rt,'ws','tracert srv1').output,/Trace complete/);
+ assert.match(runHostCommand(b,rt,'ws','foo').output,/'foo' is not recognized as an internal or external command/);
+ b=runHostCommand(b,rt,'srv','dhclient eno1').board;
+ assert.match(runHostCommand(b,rt,'srv','ip a').output,/2: eno1: <[\s\S]*inet 10\.0\.10\.50\/24 brd 10\.0\.10\.255 scope global dynamic eno1/);
+ assert.match(runHostCommand(b,rt,'srv','ip route').output,/default via 10\.0\.10\.1 dev eno1/);
+ assert.match(runHostCommand(b,rt,'srv','ping -c 3 10.0.10.1').output,/3 packets transmitted, 3 received, 0% packet loss/);
+ assert.match(runHostCommand(b,rt,'srv','foo').output,/-bash: foo: command not found/);
+});

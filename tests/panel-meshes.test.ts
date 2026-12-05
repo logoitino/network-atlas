@@ -4,7 +4,8 @@ import * as T from 'three';
 import {blank,deviceUnits,make,ports,type Board,type Device,type Kind} from '../src/board.ts';
 import {applianceMesh,disposeGroup,inspectMesh,meshUsesPanel,panelFanCount,panelInspectAnchors,panelMesh} from '../src/chassis.ts';
 import {applianceModels,type ApplianceKind} from '../src/references.ts';
-import {panelSpec} from '../src/panels.ts';
+import {panelSpec,RACK_FACE_W} from '../src/panels.ts';
+import {ORV3_UNIT_3D} from '../src/chassis.ts';
 import {addPortHitTargets,portFromHits,sceneAppliance,worldSocket} from '../src/sceneCableAnchors.ts';
 
 const all=():Device[]=>(Object.keys(applianceModels) as ApplianceKind[]).flatMap(kind=>applianceModels[kind].map(m=>({...make(kind as Kind,0),modelKey:m.key})));
@@ -54,8 +55,9 @@ test('panel sockets follow the 2D jack layout on the right face; rack height fol
    if(spec.shape==='rack'){
     const chassis=appliance.mesh.getObjectByName('chassis') as T.Mesh;
     const size=new T.Box3().setFromObject(chassis).getSize(new T.Vector3());
-    assert.ok(Math.abs(size.y-(deviceUnits(d)*.09-.008))<1e-6,`${tag(d)} height`);
-    assert.ok(Math.abs(size.x-1.08)<1e-6);
+    const orv3=spec.rackStandard==='orv3';
+    assert.ok(Math.abs(size.y-(deviceUnits(d)*(orv3?ORV3_UNIT_3D:.09)-.008))<1e-6,`${tag(d)} height`);
+    assert.ok(Math.abs(size.x-1.08*spec.w/RACK_FACE_W)<1e-6,`${tag(d)} width`);
     const front=new T.Box3().setFromObject(chassis).max.z;
     assert.ok(Math.abs(front-.505)<1e-6,'rack gear mounts flush at the front rails');
    }

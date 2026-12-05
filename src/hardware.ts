@@ -2,6 +2,7 @@ import type {Board,Cable,Device,Endpoint,Kind} from './board.ts';
 import {at} from './board.ts';
 import {cableLabel,inspectCableCompatibility,portOptic} from './cabling.ts';
 import {endpointConnectorText,physicalPortForSlot,portSupportsSfp28Dac} from './physicalPorts.ts';
+import {QSFP_OPTICS,QSFP_OPTIC_KEYS,isCageClass,isQsfpOptic,opticFitsCage,type QsfpOptic} from './optics.ts';
 export {portOptic} from './cabling.ts';
 
 export const transceivers={
@@ -9,8 +10,9 @@ export const transceivers={
  LR:{label:'LR · 1310 nm single-mode',short:'LR · 1310 nm',color:0x63a6f5,tab:0x3b82f6},
  DAC:{label:'SFP28 Passive DAC · Twinax',short:'DAC · twinax',color:0x8c9aa4,tab:0x36424a},
  empty:{label:'Empty cage (no transceiver)',short:'Empty cage',color:0x222d30,tab:0x222d30},
-} as const;
-export type OpticKind=keyof typeof transceivers;
+ ...Object.fromEntries(Object.entries(QSFP_OPTICS).map(([k,v])=>[k,{label:v.label,short:v.short,color:v.color,tab:v.tab}])) as Record<QsfpOptic,{label:string;short:string;color:number;tab:number}>,
+};
+export type OpticKind='SR'|'LR'|'DAC'|'empty'|QsfpOptic;
 export const isOptic=(v:unknown):v is OpticKind=>typeof v==='string'&&Object.hasOwn(transceivers,v);
 
 export const hasDualPsu=(kind:Kind)=>kind==='switch'||kind==='router'||kind==='server'||kind==='firewall';
@@ -20,6 +22,7 @@ export const deviceOnline=(d:Device):boolean=>d.kind==='patch'||(d.power&&(!hasD
 export function portTransceiverLabel(d:Device,port:string,optic=portOptic(d,port)):string{
  const label=transceivers[optic].label,rates=physicalPortForSlot(d,port)?.opticalRates;
  if(optic==='empty')return label;
+ if(isQsfpOptic(optic))return `${label} (${QSFP_OPTICS[optic].rate} Gb/s)`;
  if(optic==='DAC')return portSupportsSfp28Dac(d,port)?`${label} (25 Gb/s)`:`${label} (not supported in this slot)`;
  return rates?.length?`${label} (${rates.join('/')} Gb/s modeled)`:`${label} (legacy lab optic only)`;
 }
@@ -62,6 +65,13 @@ export function hardwareCoach(b:Board,d:Device|undefined,slot?:string):{title:st
  }
  if(hasDualPsu(d.kind)&&(p1!==p2))return {title:'Degraded PSU redundancy (1/2)',body:`${d.name} stays online on ${p1?'PSU 1':'PSU 2'}, but N+1 protection is lost. Reseat ${p1?'PSU 2':'PSU 1'} to restore full redundancy.`};
  if(d.pulledFan)return {title:`Fan tray ${d.pulledFan} unseated`,body:`${d.name} continues forwarding with degraded cooling airflow. Reseat Fan tray ${d.pulledFan} after inspection.`};
- if(slot&&slot.startsWith('Fo'))return {title:`${slot} · ${portTransceiverLabel(d,slot)}`,body:`${endpointConnectorText(d,slot)}. Match SR with OM4 or LR with OS2 where supported; DAC is copper twinax for 25 Gb/s SFP28-capable slots only.`};
+ if(slot&&slot.startsWith('Fo'))return {title:`${slot} · ${portTransceiverLabel(d,slot)}`,body:`${endpointConnectorText(d,slot)}. Match SR with OM4 or LR with OS2 where supported; DAC is copper twinax for 25 Gb/s SFP28-capable slots only. QSFP cages take CWDM4/FR4 on duplex LC OS2, SR4 on MPO-12 OM4, PSM4/DR4 on MPO-12 OS2, or a QSFP DAC of the cage's speed.`};
  return {title:`${d.name} healthy`,body:attached.length?`${attached.length} attached cable${attached.length===1?'':'s'} with active carrier. Open Path check to watch frames cross the lab.`:'All seated modules nominal. Connect copper or fiber ports in Toolbox → Cables.'};
+}
+
+/** Optics the picker should offer for one port: QSFP-family modules that fit a QSFP cage, else the SFP set. */
+export function opticsForPort(d:Device,port:string):OpticKind[]{
+ const c=physicalPortForSlot(d,port)?.connector;
+ if(isCageClass(c))return [...QSFP_OPTIC_KEYS.filter(o=>opticFitsCage(o,c)),'empty'];
+ return ['SR','LR','DAC','empty'];
 }

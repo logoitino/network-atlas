@@ -8,8 +8,9 @@ import {physicalPortPositions} from './physicalPorts.ts';
 import {portStat,poeBudget,type PortState} from './portTelemetry.ts';
 import type {Cable,CableType} from './board.ts';
 import type {OpticKind} from './hardware.ts';
+import {QSFP_OPTICS,isQsfpOptic} from './optics.ts';
 
-export type PortLive={cabled:boolean;up:boolean;disabled:boolean;media:'copper'|'fiber';optic:'SR'|'LR'|'DAC'|'empty'};
+export type PortLive={cabled:boolean;up:boolean;disabled:boolean;media:'copper'|'fiber';optic:OpticKind};
 export type ChassisLive={online:boolean;ports:Record<string,PortLive>;psus:[boolean,boolean];pulledFan?:number};
 
 export function liveFromBoard(b:Board,d:Device):ChassisLive{
@@ -348,7 +349,7 @@ function legacyInspectMesh(d:Device,b:Board):T.Group{
  return root;
 }
 
-const KIND_MODEL:Record<Kind,'c9300-48p'|'c8300-2n2s-4t2x'|'r760'|'fpr-1140'|'cch-01u'|'precision-5680'|'cw9166i'|'cp-8841'>={switch:'c9300-48p',router:'c8300-2n2s-4t2x',server:'r760',firewall:'fpr-1140',patch:'cch-01u',workstation:'precision-5680',ap:'cw9166i',phone:'cp-8841'};
+const KIND_MODEL:Record<Kind,'c9300-48p'|'c8300-2n2s-4t2x'|'r760'|'fpr-1140'|'cch-01u'|'precision-5680'|'cw9166i'|'cp-8841'>={switch:'c9300-48p',router:'c8300-2n2s-4t2x',server:'r760',firewall:'fpr-1140',patch:'cch-01u',workstation:'precision-5680',ap:'cw9166i',phone:'cp-8841',power:'r760'};
 function kindFinish(kind:Device['kind']):{body:number;face:number}{return FINISH[KIND_MODEL[kind]];}
 
 /** Map/bench/rack-scale mesh for any device, with port LEDs and plugs reflecting the board. */
@@ -448,7 +449,7 @@ const noRay=()=>{};
 const SHARED=new Map<string,T.MeshStandardMaterial>();
 function sharedMat(c:number,em=0,ei=0,metal=.2,rough=.5){const k=`${c}/${em}/${ei}/${metal}/${rough}`;let m=SHARED.get(k);if(!m){m=new T.MeshStandardMaterial({color:c,emissive:em,emissiveIntensity:ei,metalness:metal,roughness:rough});SHARED.set(k,m);}return m;}
 /** Boot/jacket colours by cable type, optic bail colours by optic class. */
-export const PLUG_COLORS={'cat6-ethernet':0x2f6fd6,'cat6a-ethernet':0x5b4fd0,'om4-lc-lc':0x12a5b8,'os2-lc-lc':0xd9a400,'sfp28-dac':0x3d434a,SR:0xd8c9a3,LR:0x3b6fd6,dacShell:0xc3cad0,optic:0xb7c0c6} as const;
+export const PLUG_COLORS={'cat6-ethernet':0x2f6fd6,'cat6a-ethernet':0x5b4fd0,'om4-lc-lc':0x12a5b8,'os2-lc-lc':0xd9a400,'sfp28-dac':0x3d434a,'qsfp28-dac':0x2b3036,'qsfp56-dac':0x3a3340,'qsfpdd-dac':0x1f2a33,'qsfp28-aoc':0xff7a1a,'mpo12-om4':0x8e44ad,'mpo12-os2':0xc99a00,SR:0xd8c9a3,LR:0x3b6fd6,dacShell:0xc3cad0,optic:0xb7c0c6} as const;
 export const LED_COLORS={off:0x23292d,green:0x2fd27a,amber:0xf2a531} as const;
 export type LedColor=keyof typeof LED_COLORS;
 export const ledMaterial=(c:LedColor)=>c==='off'?sharedMat(LED_COLORS.off,0,0,.1,.4):sharedMat(LED_COLORS[c],LED_COLORS[c],c==='green'?1.1:1,.1,.3);
@@ -496,7 +497,8 @@ function buildPlug(plug:T.Group,v:PortView){
  };
  if(kind==='rj45'){rj45(f.lift*.4);return;}
  if(kind==='lc'){if(cab)for(const k of detail?[-1,1]:[0])part(k*W*.2,0,f.lift+s*.55,detail?W*.3:W*.62,H*.55,s*1.1,cab,'LC boot',true);return;}
- const dac=v.cable==='sfp28-dac'||(!copperInCage&&v.optic==='DAC');
+ const q=v.optic!=='none'&&isQsfpOptic(v.optic)?QSFP_OPTICS[v.optic]:undefined;
+ const dac=v.cable==='sfp28-dac'||(!copperInCage&&v.optic==='DAC')||Boolean(q&&!q.dom);
  if(dac){
   part(0,0,s*.45,W*.88,H*.76,s*.9,sharedMat(PLUG_COLORS.dacShell,0,0,.7,.28),'DAC SFP shell');
   if(detail)part(0,-H*.3,s*.95,W*.5,H*.14,s*.25,sharedMat(0x2b3034,0,0,.2,.6),'DAC pull tab');
@@ -504,6 +506,16 @@ function buildPlug(plug:T.Group,v:PortView){
   return;
  }
  if(copperInCage){if(cab){part(0,0,s*.3,W*.86,H*.74,s*.7,sharedMat(0x8c9ca2,0,0,.5,.38),'copper SFP module');rj45(s*.65);}return;}
+ if(q){
+  // QSFP-family module: longer metal body, colour-coded pull tab, then LC pair or a single MPO boot (AOC: fixed jacket).
+  part(0,0,s*.35,W*.9,H*.8,s*.8,sharedMat(PLUG_COLORS.optic,0,0,.62,.28),`${q.short} module`);
+  part(0,-H*.32,s*.85,W*.7,H*.14,s*.5,sharedMat(q.tab,0,0,.2,.45),'QSFP pull tab');
+  if(q.cable==='qsfp28-aoc'){part(0,0,s*1.25,W*.5,H*.5,s*.9,sharedMat(PLUG_COLORS['qsfp28-aoc'],0,0,.15,.6),'AOC boot',true);return;}
+  if(!cab)return;
+  if(q.cable.startsWith('mpo'))part(0,H*.06,s*1.2,W*.62,H*.36,s,cab,'MPO-12 boot',true);
+  else for(const k of detail?[-1,1]:[0])part(k*W*.16,H*.06,s*1.2,detail?W*.24:W*.5,H*.36,s,cab,'LC boot',true);
+  return;
+ }
  if(v.optic!=='SR'&&v.optic!=='LR')return;
  part(0,0,s*.25,W*.88,H*.78,s*.6,sharedMat(PLUG_COLORS.optic,0,0,.62,.28),'transceiver body');
  part(0,-H*.3,s*.6,W*.82,H*.16,s*.18,sharedMat(PLUG_COLORS[v.optic],0,0,.2,.45),'bail clasp');
@@ -600,13 +612,15 @@ export function panelDevice<Dv extends PanelDev>(d:Dv):Dv{
 export const meshUsesPanel=(d:PanelDev)=>!d.reference&&usesPanelPorts(panelDevice(d));
 
 /** Rack-gear chassis depth in panel units (rack face = 340): switches shallow, servers deep. */
-const RACK_DEPTH:Partial<Record<Kind,number>>={switch:250,router:290,firewall:262,server:430,patch:150};
+const RACK_DEPTH:Partial<Record<Kind,number>>={switch:250,router:290,firewall:262,server:430,patch:150,power:300};
+/** 3D height of one 48 mm OpenU in map units (an EIA RU is .09). */
+export const ORV3_UNIT_3D=.09*48/44.45;
 const INSPECT_RACK_S=9.86/RACK_FACE_W,INSPECT_S=.03,MAP_RACK_W=1.08,MAP_FRONT_Z=.505;
 const MAP_SIZE={tower:.36,ap:.345,disk:.345,phone:.352,laptop:.72} as const;
 const FAN_COUNT:Partial<Record<Kind,number>>={switch:3,router:4,firewall:2,server:4};
 
 /** Number of hot-swap fan trays on a panel-driven model (0 when the model is not panel-driven). */
-export function panelFanCount(d:PanelDev):number{return meshUsesPanel(d)?FAN_COUNT[d.kind]??0:0;}
+export function panelFanCount(d:PanelDev):number{return meshUsesPanel(d)?panelSpec(panelDevice(d)).fans??FAN_COUNT[d.kind]??0:0;}
 
 /** Exploded-view assemblies for panel models whose kind has no rack-gear internals list. */
 export function panelAssemblies(d:PanelDev):InternalPartInfo[]|undefined{
@@ -769,7 +783,7 @@ function rackAssembly(c:Ctx,id:string,i:number,n:number,W:number,H:number,D:numb
 
 function buildRack(c:Ctx,scale:'map'|'inspect'){
  const {spec,kit,d}=c,u=deviceUnits(d)||spec.u||1;
- const sx=scale==='map'?MAP_RACK_W/spec.w:INSPECT_RACK_S,sy=scale==='map'?(u*.09-.008)/spec.h:INSPECT_RACK_S;
+ const sx=scale==='map'?MAP_RACK_W/RACK_FACE_W:INSPECT_RACK_S,sy=scale==='map'?(u*(spec.rackStandard==='orv3'?ORV3_UNIT_3D:.09)-.008)/spec.h:INSPECT_RACK_S;
  c.q=sx;const q=sx,W=spec.w*sx,H=spec.h*sy,depthU=RACK_DEPTH[d.kind]??260;
  const D=scale==='map'?depthU*(1.02/430):depthU*INSPECT_RACK_S,zc=scale==='map'?MAP_FRONT_Z-D/2:0,zF=zc+D/2,zR=zc-D/2;
  const body=hexColor(spec.body,0x2b3036),bezel=hexColor(spec.bezel,0x474e55),plate=.6*q;
@@ -797,7 +811,7 @@ function buildRack(c:Ctx,scale:'map'|'inspect'){
   kit.on({...s,o:s.o.clone().addScaledVector(s.n,-plate)},c.root,spec.w,spec.h,plate,0,0,0,body,s===front?'front panel':'rear panel',.3,.55);
   for(const y of [-1,1])kit.on(s,c.root,spec.w,1.6,.3*q,0,y*(spec.h/2-.8),0,bezel,'bezel trim',.3,.5);
  }
- for(const sd of [-1,1]){
+ for(const sd of spec.rackStandard==='orv3'?[]:[-1,1]){
   kit.on(front,c.root,9,spec.h,2*q,sd*(spec.w/2-4.5),0,0,bezel,'rack ear',.45,.4);
   for(const y of u>1?[-spec.h*.3,spec.h*.3]:[-spec.h*.22,spec.h*.22]){
    kit.on(front,c.root,3.4,3,.4*q,sd*(spec.w/2-4.5),y,2*q,0x11181a,'rack screw opening');
@@ -808,7 +822,7 @@ function buildRack(c:Ctx,scale:'map'|'inspect'){
  for(const e of spec.extras)addExtra(c,io,e,e.kind==='psu'?++psuN:0,psuBody);
  for(const j of spec.jacks)addJack(c,io,j,j.x+j.w/2,j.y+j.h/2,belowOf(spec.jacks,j));
  panelDecal(c,io,scale);
- const fans=FAN_COUNT[d.kind]??0,hasPsu=spec.extras.some(e=>e.kind==='psu');
+ const fans=spec.fans??FAN_COUNT[d.kind]??0,hasPsu=spec.extras.some(e=>e.kind==='psu');
  if(!rearIO){
   // Rear of front-I/O gear: hot-swap PSUs at both ends and fan trays between (layout typical of the family).
   const ph=Math.min(spec.h*.82,38);
@@ -974,7 +988,7 @@ function panelDecal(c:Ctx,s:Surface,scale:'map'|'inspect'){
    g.fillText(portNumber(j.label),X(j.x+j.w*(cage?.66:.5)),below?Y(j.y+j.h+.45):Y(j.y-.45));
   }
   // Status LED legends to the right of each LED.
-  const leds=spec.extras.filter(e=>e.kind==='led').sort((a,b)=>a.x-b.x||a.y-b.y),legend=ledLegend(spec.brand,spec.model,d.kind);
+  const leds=spec.extras.filter(e=>e.kind==='led').sort((a,b)=>a.x-b.x||a.y-b.y),legend=spec.legend??ledLegend(spec.brand,spec.model,d.kind);
   leds.forEach((e,i)=>{g.font=font(2.3,700);g.textAlign='left';g.textBaseline='middle';g.fillText(legend[i]??'',X(e.x+e.w+.9),Y(e.y+e.h/2));});
   // Badge text extras.
   for(const e of spec.extras.filter(e=>e.kind==='text'&&e.text)){let px=Math.min(e.h*.62,4.6);g.font=font(px,800);while(px>1.6&&g.measureText(e.text!).width>e.w*.84*k){px-=.2;g.font=font(px,800);}g.textAlign='center';g.textBaseline='middle';g.fillText(e.text!,X(e.x+e.w/2),Y(e.y+e.h/2));}

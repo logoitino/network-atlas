@@ -1,3 +1,4 @@
+import type {NetRuntime,SimEvent} from './net/types';
 import {useEffect,useRef,useState} from 'react';
 import {at,carrier,medium,ports,type Board,type Device} from './board';
 import {deviceOnline,hasDualPsu,portOptic,psuPair,transceivers,type OpticKind} from './hardware';
@@ -102,8 +103,12 @@ export function LiveManageDrawer({
  onDeleteDevice,
  onClose,
  queued,
+ rt,
+ onEvents,
 }:{
  queued?:{id:number;lines:string[]}|null;
+ rt?:NetRuntime;
+ onEvents?:(events:SimEvent[],line:string)=>void;
  board:Board;
  device:Device;
  onSelectDevice:(id:string)=>void;
@@ -133,7 +138,7 @@ export function LiveManageDrawer({
  useEffect(()=>{
   if(!queued||queued.id===lastQueued.current)return;lastQueued.current=queued.id;
   let b=board,sess=initialCli,out='',trace:ReturnType<typeof runLiveCli>['trace'];
-  for(const line of queued.lines){const pr=cliPrompt(device,sess),res=runLiveCli(b,device.id,sess,line);out+=`\n\n${pr} ${line}\n${res.output}`;b=res.board;sess=res.session;if(res.trace)trace=res.trace;}
+  for(const line of queued.lines){const pr=cliPrompt(device,sess),res=runLiveCli(b,device.id,sess,line,rt);if(res.events?.length)onEvents?.(res.events,line);out+=`\n\n${pr} ${line}\n${res.output}`;b=res.board;sess=res.session;if(res.trace)trace=res.trace;}
   setSession(sess);setLog(prev=>(prev+out).slice(-18000));setHistory(h=>[...queued.lines.slice().reverse(),...h].slice(0,25));
   if(b!==board)onUpdateBoard(b,`Ran ${queued.lines.length} suggested command${queued.lines.length===1?'':'s'} on ${device.name}.`,Boolean(trace));
   if(trace)onTraceResult(trace.links,trace.hops,trace.message);
@@ -142,7 +147,8 @@ export function LiveManageDrawer({
  function exec(raw:string,baseSession=session){
   if(!raw.trim())return;
   const prompt=cliPrompt(device,baseSession);
-  const res=runLiveCli(board,device.id,baseSession,raw);
+  const res=runLiveCli(board,device.id,baseSession,raw,rt);
+  if(res.events?.length)onEvents?.(res.events,raw);
   setSession(res.session);
   setLog(prev=>(prev+`\n\n${prompt} ${raw}\n${res.output}`).slice(-18000));
   setHistory(h=>[raw,...h.filter(x=>x!==raw)].slice(0,25));
@@ -233,7 +239,7 @@ export function LiveManageDrawer({
     }}
     autoComplete="off"
     spellCheck={false}
-    placeholder={`Type ? or conf t, int ${realPortName(device,ports(device)[0]||'Cu1')}, shut / no shut, ping…`}
+    placeholder={`? for help · Tab completes · conf t · int ${realPortName(device,ports(device)[0]||'Cu1')} · sh ip int br · ping <ip>`}
    />
    <button type="submit">Execute</button>
   </form>
