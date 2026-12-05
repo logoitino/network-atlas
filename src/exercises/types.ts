@@ -26,4 +26,5 @@ export type Exercise={
  setup:()=>Board;              // starting topology (may be partially configured / deliberately broken)
  tasks:ExerciseTask[];
  debrief?:string;              // shown when complete
+ concept?:string;              // 'What you'll learn' in plain English
 };
