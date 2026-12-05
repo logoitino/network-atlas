@@ -24,6 +24,16 @@ with ThreadingHTTPServer(('127.0.0.1',0),partial(Quiet,directory=str(ROOT/'dist'
    page.get_by_role('button',name='Trace request',exact=True).click();page.get_by_role('heading',name='Exercise complete').wait_for();assert 'ARP request reached' in page.get_by_role('status').inner_text();assert page.evaluate('document.documentElement.scrollWidth<=innerWidth');assert not errors,errors
    if url.startswith('file:'):assert not [r for r in requests if r.startswith(('https:','http:'))],requests
    if size['width']>1000: page.screenshot(path=str(ROOT/'pilot-complete.png'))
+   page.get_by_role('button',name='02 · VLAN mismatch').click();assert 'Uplink up' in page.locator('.badge').inner_text()
+   page.get_by_role('button',name='Trace request',exact=True).click();page.get_by_role('status').filter(has_text='despite green carrier').wait_for();assert 'VLAN 20' in page.locator('.scene-note').inner_text()
+   page.get_by_role('button',name='3D hardware',exact=True).click();page.get_by_role('button',name='Inspect highlighted port').click();assert 'Gi1/0/1' in page.locator('.hardware-tools').inner_text()
+   page.locator('.coach').get_by_role('button',name='Console',exact=True).click();cmd=page.locator('#command');cmd.fill('show vlan brief');cmd.press('Enter');assert '20    STAGING   active   Gi1/0/1' in page.get_by_role('log').inner_text()
+   for c in ['configure terminal','interface Gi1/0/1','switchport access vlan 10','end','show vlan brief']:
+    cmd.fill(c);cmd.press('Enter')
+   assert '10    USERS     active   Gi1/0/1' in page.get_by_role('log').inner_text()
+   page.get_by_role('button',name='Trace request',exact=True).click();page.get_by_role('heading',name='Exercise complete').wait_for();assert 'VLAN 10' in page.locator('.scene-note').inner_text();assert page.evaluate('document.documentElement.scrollWidth<=innerWidth');assert not errors,errors
+   if url.startswith('file:'):assert not [r for r in requests if r.startswith(('https:','http:'))],requests
+   if size['width']>1000: page.screenshot(path=str(ROOT/'pilot-vlan.png'))
    page.close()
   b.close()
   fallback=p.chromium.launch(args=['--no-sandbox','--disable-webgl'],**launch);page=fallback.new_page();page.goto((ROOT/'network-atlas-uplink-pilot.html').as_uri());page.get_by_role('button',name='3D hardware').click();page.get_by_text('WebGL is unavailable',exact=False).wait_for();assert page.get_by_role('button',name='Enter maintenance').is_enabled();fallback.close()

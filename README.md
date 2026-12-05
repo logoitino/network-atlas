@@ -1,6 +1,6 @@
-# Network Atlas · Uplink Recovery pilot
+# Network Atlas · Guided Troubleshooting pilot
 
-A repository-ready, browser-first prototype built with TypeScript, React, Three.js and Vite. It is separate from Network Atlas v10; v10 remains available and supplies the other labs. One exercise is migrated here, not the whole product.
+A repository-ready, browser-first prototype built with TypeScript, React, Three.js and Vite. It includes two complete exercises, alongside the separate v10 offline app that supplies the other labs. The full catalog and Data Center/Fiber labs have not migrated.
 
 ## Try it
 
@@ -10,6 +10,8 @@ Open the standalone HTML in Chrome, or deploy the contents of `dist/` to a priva
 2. Open 3D hardware, inspect the highlighted uplink, then enter simulated maintenance and install SR in place of LR. Power on the chassis.
 3. Open Console and run `show interfaces status` or `show interfaces transceiver detail`.
 4. Trace again. Current console evidence followed by a successful ARP request and reply is required to finish. This proves local reachability within the teaching model, not working Internet service.
+
+In **VLAN mismatch**, run the same trace with both physical links up. Inspect the highlighted Gi1/0/1, compare `show vlan brief` with the VLAN 10 SVI, and use `configure terminal`, `interface Gi1/0/1`, `switchport access vlan 10`, and `end`. Verify membership with `show vlan brief`, then retrace. The modeled trunk is already correct. For a second fault during practice, select `interface Te1/1/1` in configuration mode and change its `switchport trunk allowed vlan` list. `show interfaces trunk` reports the modeled allowed list. The lab does not implement spanning tree, actual VLAN tagging on a wire, or inter-VLAN routing.
 
 ## Develop and verify
 
