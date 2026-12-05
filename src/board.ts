@@ -17,7 +17,9 @@ export type {RackStandard};
 export type Endpoint={device:string;port:string};
 /** `media` is the original simulator slot lane; labels and rendering should use the named cable type. */
 export type Cable={id:string;a:Endpoint;b:Endpoint;media:'copper'|'fiber';type?:CableType;/** Epoch ms when the cable was plugged (drives link last-change); optional for old saves. */createdAt?:number};
-export type Board={version:1;devices:Device[];racks:Rack[];cables:Cable[]};
+/** Optional design metadata for company mock-ups and exports. */
+export type Project={company?:string;site?:string;author?:string;revision?:string;notes?:string;currency?:string;prices?:Record<string,number> /* modelKey/cable type → unit price, user-entered */};
+export type Board={version:1;devices:Device[];racks:Rack[];cables:Cable[];project?:Project};
 export const blank=():Board=>({version:1,devices:[],racks:[],cables:[]});
 /** Simulated slots: per-model for Meta/OCP gear (all QSFP cages are `Fo` lanes), else per kind. */
 export const modelPorts=(modelKey:string|undefined):readonly string[]|undefined=>modelKey&&Object.hasOwn(META_SLOTS,modelKey)?META_SLOTS[modelKey]:undefined;
@@ -155,6 +157,7 @@ export function parseBoard(raw:string):Board{
   const why=cableIssue(b,c.a,c.b,c.media,type);if(why){const x=at(b,c.a?.device),y=at(b,c.b?.device);fail(`Cable ${x?.name??c.a?.device} ${c.a?.port} ↔ ${y?.name??c.b?.device} ${c.b?.port}: ${why}`);}
   ids.add(c.id);b.cables.push({id:c.id,a:{device:c.a.device,port:c.a.port},b:{device:c.b.device,port:c.b.port},media:c.media,...(type?{type}:{}),...(int(c.createdAt,0,8.64e15)?{createdAt:c.createdAt}:{})});
  }
+ if(j.project&&typeof j.project==='object'&&!Array.isArray(j.project)){const pr:Project={};for(const k of ['company','site','author','revision','notes','currency'] as const){const v=j.project[k];if(typeof v==='string')pr[k]=v.slice(0,k==='notes'?4000:120);}if(j.project.prices&&typeof j.project.prices==='object'){const pc:Record<string,number>={};for(const [k,v] of Object.entries(j.project.prices).slice(0,500))if(typeof v==='number'&&Number.isFinite(v)&&v>=0&&v<1e8)pc[k.slice(0,80)]=v;pr.prices=pc;}b.project=pr;}
  return b;
 }
 
