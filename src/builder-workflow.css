@@ -593,3 +593,7 @@ kbd{display:inline-block;min-width:18px;padding:1px 5px;margin:0 2px;border:1px 
 .map-card .mini-port{min-height:22px;padding:1px 3px;font:600 10.5px ui-monospace,monospace;border-radius:4px;background:#f3f6f8;color:#30454f;border:1px solid #d3dde2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .map-card .mini-port.up{background:#e3f6ec;border-color:#7fcaa3;color:#0b6b4c}.map-card .mini-port.down{background:#fff3e2;border-color:#f0b768;color:#9a5a00}
 .tray-actions{display:grid;grid-template-columns:auto auto;gap:3px;flex:0 0 auto;height:auto;align-content:center;flex-direction:initial}
+.device-tray .tray-cats button[aria-selected=true]{background:#fff!important;color:#0b6b4c!important;border-color:#9fc9b7!important}
+.pdu-detail .pdu-tabs button[aria-selected=true],.map-card .pd-tabs button[aria-selected=true]{background:#fff!important;color:#0e6e50!important}
+.tool-rail button:focus:not([aria-pressed=true]){background:transparent!important;color:#30454f!important}
+.pdu-pill{color:#30454f}

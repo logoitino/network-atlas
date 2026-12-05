@@ -265,7 +265,7 @@ export function Builder({view}:{view:'network'|'dc'}){
  const rackX=(i:number)=>60+i*(RACK_W+RACK_GAP);
  function zoomMap(factor:number){
   setCam2d(c=>{
-   const nextZoom=Math.max(.32,Math.min(2.6,Number((c.zoom*factor).toFixed(3))));
+   const nextZoom=Math.max(.16,Math.min(2.6,Number((c.zoom*factor).toFixed(3))));
    const cx=c.x+(BASE_W/c.zoom)/2,cy=c.y+(BASE_H/c.zoom)/2;
    return {zoom:nextZoom,x:Math.round(cx-(BASE_W/nextZoom)/2),y:Math.round(cy-(BASE_H/nextZoom)/2)};
   });
@@ -273,12 +273,12 @@ export function Builder({view}:{view:'network'|'dc'}){
 
  function fitMap(){
   const boxes=board.devices.map(v=>{const [x,y]=nodeCoords(v),s=panelSpec(v);return [x-s.w/2-20,y-s.h/2-30,x+s.w/2+20,y+s.h/2+70];});
-  if(view==='dc'){const racked=board.devices.some(v=>board.racks.some(r=>r.id===v.rack));board.racks.forEach((r,i)=>boxes.push([rackX(i)-30,RACK_TOP-72,rackX(i)+RACK_W+160,racked?RACK_TOP+60:RACK_TOP+r.units*uhOf(r)+20]));}
+  if(view==='dc'){const racked=board.devices.some(v=>board.racks.some(r=>r.id===v.rack));board.racks.forEach((r,i)=>boxes.push([rackX(i)-30,RACK_TOP-72,rackX(i)+RACK_W+160,RACK_TOP+r.units*uhOf(r)+20]));}
   if(!boxes.length){glideCamera({x:0,y:0,zoom:1});return;}
   const minX=Math.min(...boxes.map(b=>b[0])),minY=Math.min(...boxes.map(b=>b[1])),maxX=Math.max(...boxes.map(b=>b[2]))+(view==='network'?0:0),maxY=Math.max(...boxes.map(b=>b[3]));
   const left=minX-(show2D?60:30); // keep gear clear of the tool rail
   const spanW=Math.max(520,maxX-left),spanH=Math.max(280,maxY-minY);
-  const z=Math.max(.32,Math.min(1.6,Math.min(BASE_W/spanW,BASE_H/spanH)));
+  const z=Math.max(.16,Math.min(1.6,Math.min(BASE_W/spanW,BASE_H/spanH)));
   glideCamera({zoom:Number(z.toFixed(3)),x:Math.round((left+maxX)/2-(BASE_W/z)/2),y:Math.round((minY+maxY)/2-(BASE_H/z)/2)});
  }
  useEffect(()=>{const t=window.setTimeout(()=>fitMap(),0);return()=>window.clearTimeout(t);},[view]);
@@ -571,7 +571,7 @@ export function Builder({view}:{view:'network'|'dc'}){
   const dv=at(board,id);if(!dv)return;const [cx,cy]=nodeCoords(dv),ps=panelSpec(dv);
   // Fit the panel into the part of the map not covered by the equipment library.
   const libW=56,base=Math.min(mapSize.w/BASE_W,mapSize.h/BASE_H);
-  const z=Math.max(.32,Math.min(4,Math.min(.86*(mapSize.w-libW)/(ps.w*base),.46*mapSize.h/(ps.h*base))));
+  const z=Math.max(.16,Math.min(4,Math.min(.86*(mapSize.w-libW)/(ps.w*base),.46*mapSize.h/(ps.h*base))));
   const k=z*base,camCx=cx-(libW/2)/k;
   if(!show2D){if(view==='network')setNet3d(false);else setThree(false);}
   glideCamera({zoom:Number(z.toFixed(3)),x:Math.round(camCx-(BASE_W/z)/2),y:Math.round(cy-(BASE_H/z)/2)});note(`Zoomed to ${dv.name}. Port numbers and LEDs appear as you zoom in; press 0 to fit the map.`);
