@@ -13,6 +13,14 @@ Open the standalone HTML in Chrome, or deploy the contents of `dist/` to a priva
 
 In **VLAN mismatch**, run the same trace with both physical links up. Inspect the highlighted Gi1/0/1, compare `show vlan brief` with the VLAN 10 SVI, and use `configure terminal`, `interface Gi1/0/1`, `switchport access vlan 10`, and `end`. Verify membership with `show vlan brief`, then retrace. The modeled trunk is already correct. For a second fault during practice, select `interface Te1/1/1` in configuration mode and change its `switchport trunk allowed vlan` list. `show interfaces trunk` reports the modeled allowed list. The lab does not implement spanning tree, actual VLAN tagging on a wire, or inter-VLAN routing.
 
+## Free-build workspaces
+
+**Network Builder** begins blank. Add devices, drag them around, or use arrow keys on a focused device. In **Cables**, choose two different devices, ports, and a matching medium. **Path check** highlights active same-VLAN links between the selected endpoints; it never treats routers/firewalls or end devices as Layer 2 transit.
+
+**Data Center** uses the same devices and cables. Add a 6–48U rack, select a device, and apply its starting unit. Overlapping equipment and incompatible slots are rejected. Rack elevations show placement, and the orbitable 3D view shows mounted devices and cables where both endpoints are rack-mounted. Off-rack devices are still visible in Network Builder.
+
+The builder supports 6 schematic device types, up to 60 devices, 12 racks, and 160 cables in a workspace. VLAN membership is modeled per device; there is no arbitrary routing, per-port VLAN trunk/forwarding emulation, or real vendor OS in free build. Guided exercises still have their own CLI and tutor. Layouts save locally when browser storage permits. Use **Sample, save and import** to load a sample into a blank workspace or export versioned JSON for backup. Import validates device types, coordinates, rack units, port occupancy, and cable media before explicitly replacing the local workspace; it never uploads your layout.
+
 ## Develop and verify
 
 Requires Node.js 22+ and Python 3 for optional offline/browser packaging.
