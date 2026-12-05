@@ -1,0 +1,205 @@
+import {useEffect,useRef,useState} from 'react';
+import {at,carrier,medium,ports,type Board,type Device} from './board';
+import {deviceOnline,hasDualPsu,portOptic,psuPair,transceivers,type OpticKind} from './hardware';
+import {autocompleteCli,cliPrompt,initialCli,runLiveCli,type CliSession} from './manage';
+import {portProfile,type Hop} from './switching';
+import {references} from './references';
+
+export type HoverAnchor={id:string;x:number;y:number;topEdge:number;bottomEdge:number};
+
+export function HoverTools({
+ board,
+ anchor,
+ stageWidth,
+ linkSource,
+ onKeep,
+ onLeave,
+ onManage,
+ onChassis,
+ onQuickLink,
+ onStackAdd,
+ onTogglePower,
+ onDelete,
+}:{
+ board:Board;
+ anchor:HoverAnchor;
+ stageWidth:number;
+ linkSource:string;
+ onKeep:()=>void;
+ onLeave:()=>void;
+ onManage:(id:string)=>void;
+ onChassis:(id:string)=>void;
+ onQuickLink:(id:string)=>void;
+ onStackAdd:(id:string)=>void;
+ onTogglePower:(id:string)=>void;
+ onDelete:(id:string)=>void;
+}){
+ const d=at(board,anchor.id);
+ if(!d)return null;
+ const online=deviceOnline(d);
+ const attached=board.cables.filter(c=>c.a.device===d.id||c.b.device===d.id);
+ const upCount=attached.filter(c=>carrier(board,c)).length;
+ const placeBelow=anchor.topEdge<76;
+ const top=placeBelow?anchor.bottomEdge+12:Math.max(8,anchor.topEdge-76);
+ const left=Math.max(10,Math.min(Math.max(10,stageWidth-350),anchor.x-165));
+ const linkingOther=Boolean(linkSource&&linkSource!==d.id);
+ const linkingSelf=linkSource===d.id;
+
+ return <div
+  className="hover-palette"
+  role="toolbar"
+  aria-label={`Quick tools for ${d.name}`}
+  style={{left:`${left}px`,top:`${top}px`}}
+  onPointerEnter={onKeep}
+  onPointerLeave={onLeave}
+ >
+  <div className="hover-palette-head">
+   <strong>{d.name}</strong>
+   <span className={online?'hover-pill up':'hover-pill off'}>
+    {d.kind==='patch'?'Passive':online?'Online':'Off'} · {upCount}/{ports(d).length} up
+   </span>
+  </div>
+  <div className="hover-palette-actions">
+   {d.kind!=='patch'&&<button onClick={()=>onManage(d.id)}>Live manage</button>}
+   {(d.reference||d.kind==='switch')&&<button onClick={()=>onChassis(d.id)}>3D view</button>}
+   <button aria-pressed={linkingSelf} onClick={()=>onQuickLink(d.id)}>{linkingOther?'Link here':linkingSelf?'Cancel link':'Quick link'}</button>
+   <button onClick={()=>onStackAdd(d.id)}>Stack +1</button>
+   {d.kind!=='patch'&&<button onClick={()=>onTogglePower(d.id)}>{d.power?'Power off':'Power on'}</button>}
+   <button className="danger-btn" onClick={()=>onDelete(d.id)}>Delete</button>
+  </div>
+ </div>;
+}
+
+const OPTIC_ORDER:OpticKind[]=['SR','LR','DAC','empty'];
+
+export function LiveManageDrawer({
+ board,
+ device,
+ onSelectDevice,
+ onUpdateBoard,
+ onTraceResult,
+ onOpenChassis,
+ onDeleteDevice,
+ onClose,
+}:{
+ board:Board;
+ device:Device;
+ onSelectDevice:(id:string)=>void;
+ onUpdateBoard:(next:Board,msg:string,keepPath?:boolean)=>void;
+ onTraceResult:(links:string[],hops:Hop[],msg:string)=>void;
+ onOpenChassis:()=>void;
+ onDeleteDevice:(id:string)=>void;
+ onClose:()=>void;
+}){
+ const [session,setSession]=useState<CliSession>(initialCli);
+ const [cmd,setCmd]=useState('');
+ const [history,setHistory]=useState<string[]>([]);
+ const [histIdx,setHistIdx]=useState(-1);
+ const [activePort,setActivePort]=useState<string>(ports(device)[0]||'Cu1');
+ const [log,setLog]=useState(()=>`Connected to ${device.name} live management session. Type ? or click a telemetry chip.`);
+ const outRef=useRef<HTMLPreElement>(null),inRef=useRef<HTMLInputElement>(null);
+
+ useEffect(()=>{
+  setSession(initialCli);
+  setActivePort(ports(device)[0]||'Cu1');
+  setLog(`Connected to ${device.name} (${device.reference?references[device.reference].brand+' '+references[device.reference].model:device.kind}). Type ? for live commands.`);
+ },[device.id]);
+
+ useEffect(()=>{if(outRef.current)outRef.current.scrollTop=outRef.current.scrollHeight;},[log]);
+
+ function exec(raw:string,baseSession=session){
+  if(!raw.trim())return;
+  const prompt=cliPrompt(device,baseSession);
+  const res=runLiveCli(board,device.id,baseSession,raw);
+  setSession(res.session);
+  setLog(prev=>(prev+`\n\n${prompt} ${raw}\n${res.output}`).slice(-18000));
+  setHistory(h=>[raw,...h.filter(x=>x!==raw)].slice(0,25));
+  setHistIdx(-1);
+  setCmd('');
+  if(res.board!==board)onUpdateBoard(res.board,`Live CLI on ${device.name}: ${raw}`,Boolean(res.trace));
+  if(res.trace)onTraceResult(res.trace.links,res.trace.hops,res.trace.message);
+ }
+
+ const online=deviceOnline(device);
+ const [p1,p2]=psuPair(device);
+ const peers=board.devices.filter(x=>x.id!==device.id&&x.kind!=='patch');
+ const selectedPortValid=ports(device).includes(activePort)?activePort:ports(device)[0];
+ const selectedPortCable=board.cables.find(c=>(c.a.device===device.id&&c.a.port===selectedPortValid)||(c.b.device===device.id&&c.b.port===selectedPortValid));
+ const selectedPortUp=selectedPortCable?carrier(board,selectedPortCable):false;
+
+ return <section className="live-drawer" aria-label="Live device management">
+  <header className="live-drawer-head">
+   <div className="live-drawer-title">
+    <span className="tag">LIVE MANAGEMENT</span>
+    <select aria-label="Managed device" value={device.id} onChange={e=>onSelectDevice(e.target.value)}>
+     {board.devices.filter(x=>x.kind!=='patch').map(x=><option key={x.id} value={x.id}>{x.name}</option>)}
+    </select>
+    <span className={online?'hover-pill up':'hover-pill off'}>{online?'Online':'Offline'}</span>
+    {hasDualPsu(device.kind)&&<span className="hover-pill">PSU {Number(p1)+Number(p2)}/2</span>}
+   </div>
+   <div className="live-drawer-btns">
+    {(device.reference||device.kind==='switch')&&<button onClick={onOpenChassis}>3D Hardware</button>}
+    <button className="danger-btn" onClick={()=>onDeleteDevice(device.id)}>Delete device</button>
+    <button onClick={onClose}>Close live console</button>
+   </div>
+  </header>
+
+  <div className="live-port-strip" role="group" aria-label="Live port telemetry matrix">
+   {ports(device).map(p=>{
+    const c=board.cables.find(x=>(x.a.device===device.id&&x.a.port===p)||(x.b.device===device.id&&x.b.port===p));
+    const up=c?carrier(board,c):false;
+    const disabled=device.disabled.includes(p);
+    const prof=device.kind==='switch'?portProfile(device,p):null;
+    const cls=disabled?'port-chip admin-off':c?(up?'port-chip link-up':'port-chip link-down'):'port-chip idle';
+    return <button key={p} className={cls+(selectedPortValid===p?' selected-chip':'')} onClick={()=>setActivePort(p)}>
+     <strong>{p}</strong>
+     <small>{disabled?'shut':c?(up?'up':'down'):'free'} · {prof?(prof.mode==='trunk'?'trunk':`v${prof.vlan}`):`v${device.vlan}`}{medium(p)==='fiber'?` · ${portOptic(device,p)}`:''}</small>
+    </button>;
+   })}
+   {selectedPortValid&&<div className="port-inline-ops">
+    <button onClick={()=>{
+     const off=device.disabled.includes(selectedPortValid);
+     const disabled=off?device.disabled.filter(x=>x!==selectedPortValid):[...device.disabled,selectedPortValid];
+     onUpdateBoard({...board,devices:board.devices.map(x=>x.id===device.id?{...x,disabled}:x)},`${device.name} ${selectedPortValid} ${off?'enabled':'shut down'} live.`);
+    }}>{device.disabled.includes(selectedPortValid)?`No shut ${selectedPortValid}`:`Shut ${selectedPortValid}`}</button>
+    {medium(selectedPortValid)==='fiber'&&<button onClick={()=>{
+     const cur=portOptic(device,selectedPortValid);
+     const nextOp=OPTIC_ORDER[(OPTIC_ORDER.indexOf(cur)+1)%OPTIC_ORDER.length];
+     onUpdateBoard({...board,devices:board.devices.map(x=>x.id===device.id?{...x,optics:{...device.optics,[selectedPortValid]:nextOp}}:x)},`${device.name} ${selectedPortValid} optic → ${transceivers[nextOp].short}.`);
+    }}>Cycle {selectedPortValid} optic ({portOptic(device,selectedPortValid)})</button>}
+    <span className="fine">{selectedPortCable?(selectedPortUp?'Carrier up':'Carrier down'):'Uncabled'}</span>
+   </div>}
+  </div>
+
+  <div className="live-cli-chips" role="group" aria-label="Quick diagnostic commands">
+   <button onClick={()=>exec('show interfaces status',initialCli)}>Interfaces</button>
+   <button onClick={()=>exec('show interfaces transceiver',initialCli)}>Optics DOM</button>
+   <button onClick={()=>exec('show lldp neighbors',initialCli)}>LLDP Neighbors</button>
+   <button onClick={()=>exec('show vlan brief',initialCli)}>VLANs</button>
+   <button onClick={()=>exec('show environment',initialCli)}>Power &amp; Temp</button>
+   <button onClick={()=>exec('show stack',initialCli)}>Stack</button>
+   {peers[0]&&<button onClick={()=>exec(`ping ${peers[0].name}`,initialCli)}>Ping {peers[0].name}</button>}
+  </div>
+
+  <pre ref={outRef} className="live-cli-log" role="log" aria-label="Live console output">{log}</pre>
+  <form className="live-cli-form" onSubmit={e=>{e.preventDefault();exec(cmd);}}>
+   <label htmlFor="live-cli-input">{cliPrompt(device,session)}</label>
+   <input
+    ref={inRef}
+    id="live-cli-input"
+    value={cmd}
+    onChange={e=>setCmd(e.target.value)}
+    onKeyDown={e=>{
+     if(e.key==='Tab'){e.preventDefault();setCmd(c=>autocompleteCli(device,session,c));}
+     else if(e.key==='ArrowUp'&&history.length){e.preventDefault();const n=Math.min(history.length-1,histIdx+1);setHistIdx(n);setCmd(history[n]);}
+     else if(e.key==='ArrowDown'){e.preventDefault();const n=histIdx-1;setHistIdx(n);setCmd(n>=0?history[n]:'');}
+     else if(e.key==='Escape'){e.stopPropagation();onClose();}
+    }}
+    autoComplete="off"
+    spellCheck={false}
+    placeholder="Type ? or conf t, int Fo1, shut / no shut, ping…"
+   />
+   <button type="submit">Execute</button>
+  </form>
+ </section>;
+}

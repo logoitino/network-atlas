@@ -4,6 +4,7 @@ import * as T from 'three';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {at,catalog,carrier,ports,W,H,type Board,type Device} from './board';
 import {stackChain} from './stacking';
+import type {HoverAnchor} from './LiveManage';
 
 function portOffset(port:string,allPorts:readonly string[]):number{
  const idx=Math.max(0,allPorts.indexOf(port));
@@ -14,22 +15,48 @@ function tierHeight3D(d:Device):number{
  return d.kind==='workstation'?.44:(d.kind==='router'||d.kind==='server'?.29:.165);
 }
 
-export function RackScene({board,highlight=[],selected='',onSelect}:{board:Board;highlight?:string[];selected?:string;onSelect?:(id:string)=>void}){
- const ref=useRef<HTMLDivElement>(null),presetRef=useRef<(p:'iso'|'front'|'rear')=>void>(()=>{});
- const [fallback,setFallback]=useState(false);
- const cbRef=useRef(onSelect);cbRef.current=onSelect;
+function projectAnchor(id:string,center:T.Vector3,halfH:number,cam:T.Camera,container:HTMLElement):HoverAnchor{
+ const topV=center.clone().add(new T.Vector3(0,halfH,0)).project(cam);
+ const botV=center.clone().add(new T.Vector3(0,-halfH,0)).project(cam);
+ const midV=center.clone().project(cam);
+ const w=container.clientWidth,h=container.clientHeight,offTop=container.offsetTop;
+ const x=(midV.x*.5+.5)*w;
+ const yTop=offTop+(1-(topV.y*.5+.5))*h;
+ const yBot=offTop+(1-(botV.y*.5+.5))*h;
+ return {id,x,y:(yTop+yBot)/2,topEdge:Math.min(yTop,yBot),bottomEdge:Math.max(yTop,yBot)};
+}
+
+export function RackScene({
+ board,
+ highlight=[],
+ selected='',
+ onSelect,
+ onHover,
+ onHoverLeave,
+}:{
+ board:Board;
+ highlight?:string[];
+ selected?:string;
+ onSelect?:(id:string)=>void;
+ onHover?:(a:HoverAnchor)=>void;
+ onHoverLeave?:()=>void;
+}){
+ const ref=useRef<HTMLDivElement>(null),presetRef=useRef<(p:'iso'|'front'|'rear'|'focus')=>void>(()=>{});
+ const [fallback,setFallback]=useState(false),[spin,setSpin]=useState(false);
+ const cbRef=useRef({onSelect,onHover,onHoverLeave,selected,spin});
+ cbRef.current={onSelect,onHover,onHoverLeave,selected,spin};
 
  useEffect(()=>{
   const host=ref.current;if(!host)return;
   let renderer:T.WebGLRenderer;
   try{renderer=new T.WebGLRenderer({antialias:true});}catch{setFallback(true);return;}
-  const scene=new T.Scene();scene.background=new T.Color(0x0d171f);
-  scene.add(new T.HemisphereLight(0xe4f5ff,0x25382f,2.35));
-  const key=new T.DirectionalLight(0xffffff,2.25),rearLight=new T.DirectionalLight(0x9be2cf,1.3);
+  const scene=new T.Scene();scene.background=new T.Color(0x0b161e);
+  scene.add(new T.HemisphereLight(0xe4f5ff,0x25382f,2.4));
+  const key=new T.DirectionalLight(0xffffff,2.25),rearLight=new T.DirectionalLight(0x9be2cf,1.35);
   key.position.set(5,8,9);rearLight.position.set(-5,6,-8);scene.add(key,rearLight);
 
   const offRack=board.devices.filter(d=>!d.rack);
-  const cam=new T.PerspectiveCamera(42,1,.1,120),target=new T.Vector3(0,1.35,0);
+  const cam=new T.PerspectiveCamera(42,1,.1,120),defaultTarget=new T.Vector3(0,1.35,0);
   const zDist=Math.max(6.2,(board.racks.length+(offRack.length?1.2:0))*1.5);
   cam.position.set(5.2,4.1,zDist);
   renderer.setPixelRatio(Math.min(window.devicePixelRatio,1.6));
@@ -38,16 +65,24 @@ export function RackScene({board,highlight=[],selected='',onSelect}:{board:Board
   renderer.domElement.setAttribute('aria-label','Orbitable rack preview');
 
   const controls=new OrbitControls(cam,renderer.domElement);
-  controls.target.copy(target);controls.maxDistance=70;controls.minDistance=1.8;
+  controls.target.copy(defaultTarget);controls.maxDistance=70;controls.minDistance=1.6;
   const reduced=matchMedia('(prefers-reduced-motion: reduce)');
-  controls.enableDamping=!reduced.matches;controls.dampingFactor=.09;
+  controls.enableDamping=!reduced.matches;controls.dampingFactor=.085;
 
-  let move:{t0:number;from:T.Vector3;to:T.Vector3}|null=null;
-  controls.addEventListener('start',()=>{move=null;});
+  const centers=new Map<string,{pos:T.Vector3;halfH:number}>();
+  let move:{t0:number;from:T.Vector3;to:T.Vector3;tFrom:T.Vector3;tTo:T.Vector3}|null=null;
+  controls.addEventListener('start',()=>{move=null;setSpin(false);});
+
   presetRef.current=p=>{
-   const dest=p==='front'?new T.Vector3(0,1.55,zDist*1.05):p==='rear'?new T.Vector3(0,1.55,-zDist*1.05):new T.Vector3(5.2,4.1,zDist);
-   if(reduced.matches){cam.position.copy(dest);controls.target.copy(target);controls.update();}
-   else move={t0:performance.now(),from:cam.position.clone(),to:dest};
+   let destPos=new T.Vector3(5.2,4.1,zDist),destTarget=defaultTarget.clone();
+   if(p==='front')destPos=new T.Vector3(0,1.55,zDist*1.05);
+   else if(p==='rear')destPos=new T.Vector3(0,1.55,-zDist*1.05);
+   else if(p==='focus'&&cbRef.current.selected&&centers.has(cbRef.current.selected)){
+    destTarget=centers.get(cbRef.current.selected)!.pos.clone();
+    destPos=destTarget.clone().add(new T.Vector3(1.4,.9,3.2));
+   }
+   if(reduced.matches){cam.position.copy(destPos);controls.target.copy(destTarget);controls.update();}
+   else move={t0:performance.now(),from:cam.position.clone(),to:destPos,tFrom:controls.target.clone(),tTo:destTarget};
   };
 
   const resize=()=>{if(!host.clientWidth||!host.clientHeight)return;cam.aspect=host.clientWidth/host.clientHeight;cam.updateProjectionMatrix();renderer.setSize(host.clientWidth,host.clientHeight);};
@@ -74,6 +109,7 @@ export function RackScene({board,highlight=[],selected='',onSelect}:{board:Board
     mesh.position.set(x,y,0);
     mesh.userData={deviceId:d.id};
     scene.add(mesh);pickables.push(mesh);
+    centers.set(d.id,{pos:new T.Vector3(x,y,0),halfH:(u*h)/2+.06});
     rearCenters.set(d.id,new T.Vector3(x,y,-.52));
     if(selected===d.id){
      const sel=new T.Mesh(new T.BoxGeometry(1.18,u*h+.02,1.08),new T.MeshBasicMaterial({color:0xa2eed3,wireframe:true}));
@@ -84,7 +120,6 @@ export function RackScene({board,highlight=[],selected='',onSelect}:{board:Board
    }
   }
 
-  // Staging bench on the left for off-rack devices and bench stacks so end-to-end paths remain visible in 3D
   const offRoots=offRack.filter(d=>!d.stackOn||at(board,d.stackOn)?.rack);
   if(offRoots.length){
    const bx=-((board.racks.length+1)/2)*1.74-.35;
@@ -103,6 +138,7 @@ export function RackScene({board,highlight=[],selected='',onSelect}:{board:Board
      mesh.position.set(bx,centerY,zPos);
      mesh.userData={deviceId:d.id};
      scene.add(mesh);pickables.push(mesh);
+     centers.set(d.id,{pos:new T.Vector3(bx,centerY,zPos),halfH:th/2+.06});
      rearCenters.set(d.id,new T.Vector3(bx,centerY,zPos-.46));
      const devPorts=ports(d);
      for(const p of devPorts)points.set(`${d.id}:${p}`,new T.Vector3(bx+portOffset(p,devPorts),centerY+.02,zPos+(d.kind==='workstation'?.22:.51)));
@@ -139,26 +175,48 @@ export function RackScene({board,highlight=[],selected='',onSelect}:{board:Board
   pulse.visible=ordered.length>0&&!reduced.matches;
   scene.add(pulse);
 
-  const ray=new T.Raycaster();let down:[number,number]|null=null;
-  const pDown=(e:PointerEvent)=>{down=[e.clientX,e.clientY];};
-  const pUp=(e:PointerEvent)=>{
-   if(!down||Math.hypot(e.clientX-down[0],e.clientY-down[1])>6)return;
+  const ray=new T.Raycaster();let down:[number,number]|null=null,hoveredId='';
+  const hitDevice=(e:PointerEvent):string=>{
    const rect=renderer.domElement.getBoundingClientRect();
    ray.setFromCamera(new T.Vector2(((e.clientX-rect.left)/rect.width)*2-1,1-((e.clientY-rect.top)/rect.height)*2),cam);
    const hits=ray.intersectObjects(pickables,true);
    for(const hit of hits){
     let cur:T.Object3D|null=hit.object;
-    while(cur){if(cur.userData?.deviceId){cbRef.current?.(String(cur.userData.deviceId));return;}cur=cur.parent;}
+    while(cur){if(cur.userData?.deviceId)return String(cur.userData.deviceId);cur=cur.parent;}
+   }
+   return '';
+  };
+  const pDown=(e:PointerEvent)=>{down=[e.clientX,e.clientY];};
+  const pMove=(e:PointerEvent)=>{
+   const hid=hitDevice(e);
+   renderer.domElement.style.cursor=hid?'pointer':'grab';
+   if(hid&&centers.has(hid)){
+    hoveredId=hid;
+    const c=centers.get(hid)!;
+    cbRef.current.onHover?.(projectAnchor(hid,c.pos,c.halfH,cam,host));
+   }else if(hoveredId){
+    hoveredId='';
+    cbRef.current.onHoverLeave?.();
    }
   };
+  const pUp=(e:PointerEvent)=>{
+   if(!down||Math.hypot(e.clientX-down[0],e.clientY-down[1])>6)return;
+   const hid=hitDevice(e);
+   if(hid)cbRef.current.onSelect?.(hid);
+  };
   renderer.domElement.addEventListener('pointerdown',pDown);
+  renderer.domElement.addEventListener('pointermove',pMove);
   renderer.domElement.addEventListener('pointerup',pUp);
+  renderer.domElement.addEventListener('pointerleave',()=>{if(hoveredId){hoveredId='';cbRef.current.onHoverLeave?.();}});
 
   let raf=0;
   const draw=(ts:number)=>{
+   controls.autoRotate=cbRef.current.spin&&!reduced.matches;
+   controls.autoRotateSpeed=1.1;
    if(move){
     const t=Math.min(1,(ts-move.t0)/420),f=t*t*(3-2*t);
     cam.position.lerpVectors(move.from,move.to,f);
+    controls.target.lerpVectors(move.tFrom,move.tTo,f);
     if(t===1)move=null;
    }
    if(ordered.length>0&&!reduced.matches){
@@ -177,32 +235,51 @@ export function RackScene({board,highlight=[],selected='',onSelect}:{board:Board
 
  return <div className="stage-fill">
   <div className="scene-subbar" role="group" aria-label="3D rack camera">
-   <span className="fine">Drag to orbit · Click racked or bench-stacked hardware to select</span>
+   <span className="fine">Hover any racked device for quick tools · Drag to orbit</span>
    <div>
     <button onClick={()=>presetRef.current('iso')} disabled={fallback}>Isometric</button>
     <button onClick={()=>presetRef.current('front')} disabled={fallback}>Cold aisle (front)</button>
     <button onClick={()=>presetRef.current('rear')} disabled={fallback}>Hot aisle (rear)</button>
+    {selected&&<button onClick={()=>presetRef.current('focus')} disabled={fallback}>Focus selected</button>}
+    <button aria-pressed={spin} onClick={()=>setSpin(v=>!v)} disabled={fallback}>Orbit motion</button>
    </div>
   </div>
   <div className="rack-webgl" ref={ref}>{fallback&&<p>WebGL is unavailable. Switch to rack elevations to keep building.</p>}</div>
  </div>;
 }
 
-export function NetworkScene({board,highlight,selected,onSelect,onMove}:{board:Board;highlight:string[];selected:string;onSelect:(id:string)=>void;onMove:(id:string,x:number,y:number)=>void}){
- const ref=useRef<HTMLDivElement>(null),presetRef=useRef<(p:'iso'|'top'|'front')=>void>(()=>{});
- const [fallback,setFallback]=useState(false);
- const cb=useRef({onSelect,onMove});cb.current={onSelect,onMove};
+export function NetworkScene({
+ board,
+ highlight,
+ selected,
+ onSelect,
+ onMove,
+ onHover,
+ onHoverLeave,
+}:{
+ board:Board;
+ highlight:string[];
+ selected:string;
+ onSelect:(id:string)=>void;
+ onMove:(id:string,x:number,y:number)=>void;
+ onHover?:(a:HoverAnchor)=>void;
+ onHoverLeave?:()=>void;
+}){
+ const ref=useRef<HTMLDivElement>(null),presetRef=useRef<(p:'iso'|'top'|'front'|'focus')=>void>(()=>{});
+ const [fallback,setFallback]=useState(false),[spin,setSpin]=useState(false);
+ const cb=useRef({onSelect,onMove,onHover,onHoverLeave,selected,spin});
+ cb.current={onSelect,onMove,onHover,onHoverLeave,selected,spin};
 
  useEffect(()=>{
   const host=ref.current;if(!host)return;
   let renderer:T.WebGLRenderer;
   try{renderer=new T.WebGLRenderer({antialias:true});}catch{setFallback(true);return;}
-  const scene=new T.Scene();scene.background=new T.Color(0x0c1820);
+  const scene=new T.Scene();scene.background=new T.Color(0x0b171f);
   scene.add(new T.HemisphereLight(0xe4f5ff,0x22372f,2.45));
   const sun=new T.DirectionalLight(0xffffff,2.15),fill=new T.DirectionalLight(0x7be0c3,1.05);
   sun.position.set(6,11,8);fill.position.set(-7,6,-5);scene.add(sun,fill);
 
-  const cam=new T.PerspectiveCamera(40,1,.1,120);
+  const cam=new T.PerspectiveCamera(40,1,.1,120),defaultTarget=new T.Vector3(0,.35,0);
   cam.position.set(0,7.8,9.6);
   renderer.setPixelRatio(Math.min(window.devicePixelRatio,1.6));
   renderer.outputColorSpace=T.SRGBColorSpace;
@@ -210,16 +287,24 @@ export function NetworkScene({board,highlight,selected,onSelect,onMove}:{board:B
   host.appendChild(renderer.domElement);
 
   const controls=new OrbitControls(cam,renderer.domElement);
-  controls.target.set(0,.35,0);controls.maxDistance=36;controls.minDistance=2.4;controls.maxPolarAngle=Math.PI*.48;
+  controls.target.copy(defaultTarget);controls.maxDistance=36;controls.minDistance=2.0;controls.maxPolarAngle=Math.PI*.48;
   const reduced=matchMedia('(prefers-reduced-motion: reduce)');
-  controls.enableDamping=!reduced.matches;controls.dampingFactor=.09;
+  controls.enableDamping=!reduced.matches;controls.dampingFactor=.085;
 
-  let move:{t0:number;from:T.Vector3;to:T.Vector3}|null=null;
-  controls.addEventListener('start',()=>{move=null;});
+  const centers=new Map<string,{pos:T.Vector3;halfH:number}>();
+  let move:{t0:number;from:T.Vector3;to:T.Vector3;tFrom:T.Vector3;tTo:T.Vector3}|null=null;
+  controls.addEventListener('start',()=>{move=null;setSpin(false);});
+
   presetRef.current=p=>{
-   const dest=p==='top'?new T.Vector3(0,13.5,.01):p==='front'?new T.Vector3(0,2.8,11.8):new T.Vector3(0,7.8,9.6);
-   if(reduced.matches){cam.position.copy(dest);controls.target.set(0,.35,0);controls.update();}
-   else move={t0:performance.now(),from:cam.position.clone(),to:dest};
+   let destPos=new T.Vector3(0,7.8,9.6),destTarget=defaultTarget.clone();
+   if(p==='top')destPos=new T.Vector3(0,13.5,.01);
+   else if(p==='front')destPos=new T.Vector3(0,2.8,11.8);
+   else if(p==='focus'&&cb.current.selected&&centers.has(cb.current.selected)){
+    destTarget=centers.get(cb.current.selected)!.pos.clone();
+    destPos=destTarget.clone().add(new T.Vector3(1.6,2.1,3.6));
+   }
+   if(reduced.matches){cam.position.copy(destPos);controls.target.copy(destTarget);controls.update();}
+   else move={t0:performance.now(),from:cam.position.clone(),to:destPos,tFrom:controls.target.clone(),tTo:destTarget};
   };
 
   const resize=()=>{if(!host.clientWidth||!host.clientHeight)return;cam.aspect=host.clientWidth/host.clientHeight;cam.updateProjectionMatrix();renderer.setSize(host.clientWidth,host.clientHeight);};
@@ -261,6 +346,8 @@ export function NetworkScene({board,highlight,selected,onSelect,onMove}:{board:B
     grp.position.set(wx,0,wz);
     grp.userData={deviceId:d.id};
     scene.add(grp);nodes.push(grp);
+    const midY=d.kind==='workstation'?yCursor+.22:centerY;
+    centers.set(d.id,{pos:new T.Vector3(wx,midY,wz),halfH:th/2+.1});
     rearCenters.set(d.id,new T.Vector3(wx,centerY,wz-.48));
     const devPorts=ports(d);
     for(const p of devPorts){
@@ -301,35 +388,49 @@ export function NetworkScene({board,highlight,selected,onSelect,onMove}:{board:B
   scene.add(pulse);
 
   const ray=new T.Raycaster(),plane=new T.Plane(new T.Vector3(0,1,0),0),hitPt=new T.Vector3();
-  let dragId:string|null=null;
+  let dragId:string|null=null,hoveredId='';
   const setRay=(e:PointerEvent)=>{
    const r=renderer.domElement.getBoundingClientRect();
    ray.setFromCamera(new T.Vector2(((e.clientX-r.left)/r.width)*2-1,1-((e.clientY-r.top)/r.height)*2),cam);
   };
-  const onDown=(e:PointerEvent)=>{
-   if(e.button!==0)return;
+  const hitNode=(e:PointerEvent):string=>{
    setRay(e);
    const hits=ray.intersectObjects(nodes,true);
    for(const h of hits){
     let cur:T.Object3D|null=h.object;
-    while(cur){
-     if(cur.userData?.deviceId){
-      dragId=String(cur.userData.deviceId);
-      cb.current.onSelect(dragId);
-      controls.enabled=false;
-      renderer.domElement.setPointerCapture(e.pointerId);
-      return;
-     }
-     cur=cur.parent;
-    }
+    while(cur){if(cur.userData?.deviceId)return String(cur.userData.deviceId);cur=cur.parent;}
+   }
+   return '';
+  };
+  const onDown=(e:PointerEvent)=>{
+   if(e.button!==0)return;
+   const hid=hitNode(e);
+   if(hid){
+    dragId=hid;
+    cb.current.onHoverLeave?.();
+    cb.current.onSelect(dragId);
+    controls.enabled=false;
+    renderer.domElement.setPointerCapture(e.pointerId);
    }
   };
   const onMovePtr=(e:PointerEvent)=>{
-   if(!dragId)return;
-   setRay(e);
-   if(ray.ray.intersectPlane(plane,hitPt)){
-    const [bx,by]=toBoard(hitPt.x,hitPt.z);
-    cb.current.onMove(dragId,bx,by);
+   if(dragId){
+    setRay(e);
+    if(ray.ray.intersectPlane(plane,hitPt)){
+     const [bx,by]=toBoard(hitPt.x,hitPt.z);
+     cb.current.onMove(dragId,bx,by);
+    }
+    return;
+   }
+   const hid=hitNode(e);
+   renderer.domElement.style.cursor=hid?'pointer':'grab';
+   if(hid&&centers.has(hid)){
+    hoveredId=hid;
+    const c=centers.get(hid)!;
+    cb.current.onHover?.(projectAnchor(hid,c.pos,c.halfH,cam,host));
+   }else if(hoveredId){
+    hoveredId='';
+    cb.current.onHoverLeave?.();
    }
   };
   const endDrag=()=>{if(dragId){dragId=null;controls.enabled=true;}};
@@ -337,12 +438,16 @@ export function NetworkScene({board,highlight,selected,onSelect,onMove}:{board:B
   renderer.domElement.addEventListener('pointermove',onMovePtr);
   renderer.domElement.addEventListener('pointerup',endDrag);
   renderer.domElement.addEventListener('pointercancel',endDrag);
+  renderer.domElement.addEventListener('pointerleave',()=>{if(hoveredId&&!dragId){hoveredId='';cb.current.onHoverLeave?.();}});
 
   let raf=0;
   const draw=(ts:number)=>{
+   controls.autoRotate=cb.current.spin&&!reduced.matches;
+   controls.autoRotateSpeed=1.0;
    if(move){
     const t=Math.min(1,(ts-move.t0)/420),f=t*t*(3-2*t);
     cam.position.lerpVectors(move.from,move.to,f);
+    controls.target.lerpVectors(move.tFrom,move.tTo,f);
     if(t===1)move=null;
    }
    if(ordered.length>0&&!reduced.matches){
@@ -361,11 +466,13 @@ export function NetworkScene({board,highlight,selected,onSelect,onMove}:{board:B
 
  return <div className="stage-fill">
   <div className="scene-subbar" role="group" aria-label="3D network camera">
-   <span className="fine">Drag any device or stack to move · Drag floor to orbit · Stacks &amp; rear ring links render in 3D</span>
+   <span className="fine">Hover any device for quick tools · Drag to move · Drag floor to orbit</span>
    <div>
     <button onClick={()=>presetRef.current('iso')} disabled={fallback}>3D Isometric</button>
     <button onClick={()=>presetRef.current('top')} disabled={fallback}>Top map</button>
     <button onClick={()=>presetRef.current('front')} disabled={fallback}>Bench front</button>
+    {selected&&<button onClick={()=>presetRef.current('focus')} disabled={fallback}>Focus selected</button>}
+    <button aria-pressed={spin} onClick={()=>setSpin(v=>!v)} disabled={fallback}>Orbit motion</button>
    </div>
   </div>
   <div className="rack-webgl network-webgl" ref={ref}>{fallback&&<p>WebGL is unavailable. Use the 2D diagram to place and cable devices.</p>}</div>
