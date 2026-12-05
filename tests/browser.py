@@ -15,7 +15,7 @@ with ThreadingHTTPServer(('127.0.0.1',0),partial(Quiet,directory=str(ROOT/'dist'
   b=p.chromium.launch(args=args,**launch)
   for url,size in [(f'http://127.0.0.1:{server.server_port}',{'width':1440,'height':950}),((ROOT/'network-atlas-uplink-pilot.html').as_uri(),{'width':390,'height':844})]:
    page=b.new_page(viewport=size,reduced_motion='reduce');errors=[];requests=[];page.on('pageerror',lambda e:errors.append(str(e)));page.on('request',lambda r:requests.append(r.url))
-   page.goto(url);page.get_by_role('button',name='Trace request',exact=True).click();page.get_by_role('status').filter(has_text='stops at the access uplink').wait_for()
+   page.goto(url+'#guided');page.get_by_role('button',name='Trace request',exact=True).click();page.get_by_role('status').filter(has_text='stops at the access uplink').wait_for()
    page.get_by_role('button',name='Hardware',exact=True).click();page.locator('.hardware-view canvas').wait_for();assert page.locator('.hardware-view canvas').evaluate('e => e.width>0 && e.height>0 && !!e.getContext("webgl2")')
    page.get_by_role('button',name='Rear',exact=True).click();page.get_by_role('button',name='Front',exact=True).click();page.get_by_role('button',name='Inspect uplink',exact=True).click();assert 'selected' in page.locator('.hardware-tools').inner_text()
    assert page.locator('#optic').is_disabled();page.get_by_role('button',name='Enter maintenance',exact=True).click();page.locator('#optic').select_option('SR');page.get_by_role('button',name='Power on chassis',exact=True).click();assert 'Uplink up' in page.locator('.badge').inner_text()
@@ -36,6 +36,6 @@ with ThreadingHTTPServer(('127.0.0.1',0),partial(Quiet,directory=str(ROOT/'dist'
    if size['width']>1000: page.screenshot(path=str(ROOT/'pilot-vlan.png'))
    page.close()
   b.close()
-  fallback=p.chromium.launch(args=['--no-sandbox','--disable-webgl'],**launch);page=fallback.new_page();page.goto((ROOT/'network-atlas-uplink-pilot.html').as_uri());page.get_by_role('button',name='3D hardware').click();page.get_by_text('WebGL is unavailable',exact=False).wait_for();assert page.get_by_role('button',name='Enter maintenance').is_enabled();fallback.close()
+  fallback=p.chromium.launch(args=['--no-sandbox','--disable-webgl'],**launch);page=fallback.new_page();page.goto((ROOT/'network-atlas-uplink-pilot.html').as_uri()+'#guided');page.get_by_role('button',name='3D hardware').click();page.get_by_text('WebGL is unavailable',exact=False).wait_for();assert page.get_by_role('button',name='Enter maintenance').is_enabled();fallback.close()
  server.shutdown()
 print('Hosted-style desktop and offline mobile repair; WebGL, fallback, zero offline network requests: passed')

@@ -15,6 +15,8 @@ In **VLAN mismatch**, run the same trace with both physical links up. Inspect th
 
 ## Free-build workspaces
 
+The build opens directly in **Network Builder**. The lab bar switches between the builder, Data Center, and Guided exercises. A deployed or locally opened page can be bookmarked with `#network`, `#datacenter`, or `#guided`. Use **Toolbox** to reveal or hide controls without leaving the lab. In free-build modes, **Cable inspector** reports carrier, endpoint names, port state, and configured VLAN roles; **Open device** jumps to the port settings. In guided mode, the same dock keeps the tutor and maintenance controls together. Press Escape while working inside a toolbox to close it and restore focus.
+
 **Network Builder** begins blank. Add devices, drag them around, or use arrow keys on a focused device. In **Cables**, choose two different devices, ports, and a matching medium. **Path check** highlights active same-VLAN links between the selected endpoints; it never treats routers/firewalls or end devices as Layer 2 transit.
 
 **Data Center** uses the same devices and cables. Add a 6–48U rack, select a device, and apply its starting unit. Overlapping equipment and incompatible slots are rejected. Rack elevations show placement, and the orbitable 3D view shows mounted devices and cables where both endpoints are rack-mounted. Off-rack devices are still visible in Network Builder.
