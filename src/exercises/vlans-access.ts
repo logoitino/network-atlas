@@ -29,7 +29,7 @@ export const exercise:Exercise={
   {id:'verify',title:'Verify PC1 reaches PC2 (VLAN 10) and PC3 reaches PC4 (VLAN 20)',why:'Hosts in the same VLAN and subnet talk directly at Layer 2; different VLANs need a router.',
    check:({board:b})=>problems([PCS.some(([pc,port,v])=>accessProblem(b,'sw1',port,v))&&'Finish the access-port tasks first.',!reach(b,'pc1','10.0.10.12')&&'PC1 cannot ping PC2.',!reach(b,'pc3','10.0.20.14')&&'PC3 cannot ping PC4.']),
    hint:'Run show vlan brief on SW1, then ping from PC1 and PC3.',
-   solution:[{device:'sw1',mode:'cli',lines:['show vlan brief']},{device:'pc1',mode:'host',lines:['ping 10.0.10.12']},{device:'pc3',mode:'host',lines:['ping 10.0.20.14']}],focus:{device:'pc1'}},
+   solution:[{device:'sw1',mode:'cli',lines:['show vlan brief']},{device:'pc1',mode:'host',lines:['ping 10.0.10.12']},{device:'pc3',mode:'host',lines:['ping 10.0.20.14']}],focus:{device:'pc1',port:'Cu1'}},
  ],
  debrief:'Two broadcast domains on one switch. PC1 cannot reach PC3 until something routes between VLAN 10 and VLAN 20 — that is the router-on-a-stick and SVI exercises.',
 };

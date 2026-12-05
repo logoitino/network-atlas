@@ -28,7 +28,7 @@ export const exercise:Exercise={
  tasks:[
   {id:'cable',title:'Cable a 10G WAN: R1 TenGigabitEthernet0/0/4 → R2 TenGigabitEthernet0/0/4 over OM4',
    check:({board:b})=>{const c=cableOn(b,'r1','Fo1');if(!c)return fail('R1 TenGi0/0/4 has no cable.');const o=c.a.device==='r1'?c.b:c.a;if(o.device!=='r2'||o.port!=='Fo1')return fail('R1 TenGi0/0/4 must go to R2 TenGi0/0/4.');const l=linkProblem(b,'r1','Fo1');return l?fail(l):pass();},
-   hint:'OM4 LC–LC; SR optics are seated automatically.',solution:[{device:'r1',mode:'ui',lines:['Pick OM4 LC–LC','Connect R1 TenGigabitEthernet0/0/4 → R2 TenGigabitEthernet0/0/4']}],focus:{device:'r1',port:'Fo1'}},
+   hint:'OM4 LC–LC; SR optics are seated automatically.',solution:[{device:'r1',mode:'ui',lines:['Pick OM4 LC–LC','Connect R1 TenGigabitEthernet0/0/4 → R2 TenGigabitEthernet0/0/4']}],focus:{device:'r1',port:'Fo1'},ghost:{a:{device:'r1',port:'Fo1'},b:{device:'r2',port:'Fo1'},type:'om4-lc-lc'}},
   {id:'address',title:'Address the new link: R1 10.0.0.5/30, R2 10.0.0.6/30',
    check:({board:b})=>problems([net(b,'r1').ifaces?.Fo1?.ip!=='10.0.0.5'&&'R1 TenGi0/0/4 needs 10.0.0.5 255.255.255.252.',net(b,'r2').ifaces?.Fo1?.ip!=='10.0.0.6'&&'R2 TenGi0/0/4 needs 10.0.0.6 255.255.255.252.',!hasRoute(b,'r1','10.0.0.4','C').length&&'R1 has no connected route for 10.0.0.4/30 yet.']),
    hint:'interface TenGigabitEthernet0/0/4 → ip address … → no shutdown on both routers.',
@@ -36,7 +36,7 @@ export const exercise:Exercise={
   {id:'reroute',title:'Point both sites\' static routes at the 10G link',why:'Static routes do not move by themselves; replace the next hop on both routers so traffic is symmetric.',
    check:({board:b})=>problems([!hasRoute(b,'r1','192.168.20.0','S').some(r=>r.nextHop==='10.0.0.6')&&'R1 still routes 192.168.20.0/24 via the 1G link.',hasRoute(b,'r1','192.168.20.0','S').some(r=>r.nextHop==='10.0.0.2')&&'Remove R1\'s old route via 10.0.0.2.',!hasRoute(b,'r2','192.168.10.0','S').some(r=>r.nextHop==='10.0.0.5')&&'R2 still routes 192.168.10.0/24 via the 1G link.',hasRoute(b,'r2','192.168.10.0','S').some(r=>r.nextHop==='10.0.0.1')&&'Remove R2\'s old route via 10.0.0.1.']),
    hint:'no ip route … 10.0.0.2, then ip route 192.168.20.0 255.255.255.0 10.0.0.6 (and the mirror on R2).',
-   solution:[{device:'r1',mode:'cli',lines:['configure terminal','no ip route 192.168.20.0 255.255.255.0 10.0.0.2','ip route 192.168.20.0 255.255.255.0 10.0.0.6','end']},{device:'r2',mode:'cli',lines:['configure terminal','no ip route 192.168.10.0 255.255.255.0 10.0.0.1','ip route 192.168.10.0 255.255.255.0 10.0.0.5','end']}],focus:{device:'r2'}},
+   solution:[{device:'r1',mode:'cli',lines:['configure terminal','no ip route 192.168.20.0 255.255.255.0 10.0.0.2','ip route 192.168.20.0 255.255.255.0 10.0.0.6','end']},{device:'r2',mode:'cli',lines:['configure terminal','no ip route 192.168.10.0 255.255.255.0 10.0.0.1','ip route 192.168.10.0 255.255.255.0 10.0.0.5','end']}],focus:{device:'r2',port:'Fo1'}},
   {id:'verify',title:'Verify the traffic simulation shows no voice warnings',check:({board:b})=>{const w=voiceWarnings(b);return w.length?fail(w.join(' ')):pass();},
    hint:'Re-run the flows: replication now uses ~15% of the 10G link.',solution:[{device:'ph1',mode:'ui',lines:['Traffic → re-run the exercise flows; no warnings mention the calls']}],focus:{device:'ph1'}},
  ],

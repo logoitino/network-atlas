@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {EXERCISES,PENDING_EXERCISES,UI_SOLVERS} from '../src/exercises/index.ts';
-import {parseBoard,type Board} from '../src/board.ts';
+import {parseBoard,ports,type Board} from '../src/board.ts';
 import {runLiveCli,initialCli} from '../src/manage.ts';
 import {runHostCommand} from '../src/hostShell.ts';
 import {createNetRuntime} from '../src/net/engine.ts';
@@ -34,6 +34,7 @@ function solveAll(e:Exercise):string[]{
   const r=applyTask(e,task,b,rt);b=r.board;out.push(...r.errors);
   const c=runCheck(e,task,b,rt);
   if(!c.ok&&!KNOWN_GAPS[key(e,task)])out.push(`${key(e,task)} still failing after its solution: ${c.detail}`);
+  const g=task.ghost;if(g&&!b.cables.some(x=>x.type===g.type&&[[x.a,x.b],[x.b,x.a]].some(([p,q])=>p.device===g.a.device&&p.port===g.a.port&&q.device===g.b.device&&q.port===g.b.port)))out.push(`${key(e,task)} ghost cable does not match the solved board`);
  }
  for(const task of e.tasks){if(KNOWN_GAPS[key(e,task)]||INITIALLY_PASSING.has(key(e,task)))continue;const c=runCheck(e,task,b,rt);if(!c.ok&&!out.some(x=>x.startsWith(key(e,task))))out.push(`${key(e,task)} regressed by later tasks: ${c.detail}`);
   const t0=performance.now();runCheck(e,task,b,rt);const ms=performance.now()-t0;if(ms>=20)out.push(`${key(e,task)} slow on solved board (${ms.toFixed(1)} ms)`);}
@@ -56,7 +57,9 @@ for(const e of EXERCISES){
   for(const t of e.tasks){
    assert.ok(t.title&&t.hint&&t.solution?.length,`${key(e,t)} needs title, hint and solution`);
    for(const s of t.solution!)assert.ok(b.devices.some(d=>d.id===s.device),`${key(e,t)} solution device ${s.device} not in board`);
-   if(t.focus)assert.ok(b.devices.some(d=>d.id===t.focus!.device),`${key(e,t)} focus device`);
+   assert.ok(t.focus,`${key(e,t)} needs a focus`);const fd=b.devices.find(d=>d.id===t.focus!.device);assert.ok(fd,`${key(e,t)} focus device`);
+   if(t.focus!.port)assert.ok(ports(fd!).includes(t.focus!.port),`${key(e,t)} focus port ${t.focus!.port}`);
+   if(t.ghost)for(const end of [t.ghost.a,t.ghost.b]){const gd=b.devices.find(d=>d.id===end.device);assert.ok(gd&&ports(gd).includes(end.port),`${key(e,t)} ghost end ${end.device}:${end.port}`);}
    if(t.solution!.some(s=>s.mode==='ui'&&!t.solution!.some(x=>x.mode!=='ui'))&&!INITIALLY_PASSING.has(key(e,t))&&!t.id.startsWith('verify'))assert.ok(UI_SOLVERS[e.id]?.[t.id],`${key(e,t)} ui-only solution needs a UI_SOLVERS entry`);
   }
  });
@@ -72,6 +75,9 @@ for(const e of EXERCISES){
  });
  test(`${e.id}: model solutions make every task pass`,()=>{const p=solveAll(e);assert.deepEqual(p,[],p.join('\n'));});
 }
+
+for(const [k,why] of Object.entries(KNOWN_GAPS))test(`known gap ${k}`,t=>{const e=EXERCISES.find(x=>x.id===k.split('/')[0])??PENDING_EXERCISES.find(x=>x.id===k.split('/')[0]);assert.ok(e,`unknown exercise in KNOWN_GAPS: ${k}`);
+ let b=e.setup();const rt=createNetRuntime();for(const task of e.tasks){b=applyTask(e,task,b,rt).board;if(key(e,task)===k){if(task.check({board:b,rt}).ok)t.diagnostic(`${k} now passes — remove it from KNOWN_GAPS`);else t.todo(why);return;}}});
 
 test('pending exercises are valid boards and not in the catalog',()=>{
  for(const e of PENDING_EXERCISES){assert.ok(!EXERCISES.some(x=>x.id===e.id));assert.deepEqual(parseBoard(JSON.stringify(e.setup())),e.setup());}

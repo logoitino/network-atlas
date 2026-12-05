@@ -26,7 +26,7 @@ export const exercise:Exercise={
    check:({board:b})=>problems([mounted(b,'rsw','rsw001')]),hint:'Mount it at OpenU 41.',solution:[{device:'rsw',mode:'ui',lines:['Mount rsw001 at OpenU 41 (adapter brackets)']}],focus:{device:'rsw'}},
   {id:'dacs',title:'Connect each sled to rsw001 eth1/1/1–eth1/3/1 with 100G QSFP28 DACs',
    check:({board:b})=>problems(SLEDS.map(([id,,port],i)=>{const c=cableOn(b,id,'Fo1');if(!c)return `twshared10${i+1} has no DAC.`;const o=c.a.device===id?c.b:c.a;return o.device!=='rsw'||o.port!==port?`twshared10${i+1} should land on rsw001 eth1/${i+1}/1.`:c.type!=='qsfp28-dac'?`twshared10${i+1} needs a QSFP28 DAC.`:linkProblem(b,id,'Fo1');})),
-   hint:'Pick 100G QSFP28 DAC in the tray.',solution:[{device:'rsw',mode:'ui',lines:['Pick 100G QSFP28 DAC','twshared101 eth0 → rsw001 eth1/1/1, twshared102 → eth1/2/1, twshared103 → eth1/3/1']}],focus:{device:'rsw',port:'Fo1'}},
+   hint:'Pick 100G QSFP28 DAC in the tray.',solution:[{device:'rsw',mode:'ui',lines:['Pick 100G QSFP28 DAC','twshared101 eth0 → rsw001 eth1/1/1, twshared102 → eth1/2/1, twshared103 → eth1/3/1']}],focus:{device:'sled1',port:'Fo1'},ghost:{a:{device:'sled1',port:'Fo1'},b:{device:'rsw',port:'Fo1'},type:'qsfp28-dac'}},
   {id:'verify',title:'Verify the rack shows power hold-up and no power or thermal warnings',
    check:({board:b})=>{const p=rackPower(b,R),t=rackThermal(b,R);return problems([!(p.holdupS&&p.holdupS>0)&&'No BBU hold-up time on the busbar.',...p.warnings,...t.warnings]);},
    hint:'Open the rack power bar in Data Center.',solution:[{device:'pwr',mode:'ui',lines:['Data Center → rack power bar shows draw, N+1 headroom and BBU hold-up']}],focus:{device:'pwr'}},

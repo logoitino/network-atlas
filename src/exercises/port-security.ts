@@ -24,11 +24,11 @@ export const exercise:Exercise={
   {id:'violate',title:'Plug LAPTOP into Gi1/0/1 in place of PC1 and ping PC2',why:'A second MAC exceeds maximum 1: the port goes err-disabled (amber LED, %PORT_SECURITY-2-PSECURE_VIOLATION).',
    check:({board:b,rt})=>{const r=secRow(rt as never,b);return r?.errDisabled||(r?.violations??0)>0?pass():fail('Gi1/0/1 is not err-disabled — has the laptop sent traffic on it?');},
    hint:'Unplug PC1, connect LAPTOP to Gi1/0/1, ping from LAPTOP.',
-   solution:[{device:'lap',mode:'ui',lines:['Unplug PC1 from SW1 Gi1/0/1','Connect LAPTOP eth0 → SW1 GigabitEthernet1/0/1 (Cat6)']},{device:'lap',mode:'host',lines:['ping 10.0.0.12']}],focus:{device:'sw1',port:'Cu1'}},
+   solution:[{device:'lap',mode:'ui',lines:['Unplug PC1 from SW1 Gi1/0/1','Connect LAPTOP eth0 → SW1 GigabitEthernet1/0/1 (Cat6)']},{device:'lap',mode:'host',lines:['ping 10.0.0.12']}],focus:{device:'sw1',port:'Cu1'},ghost:{a:{device:'lap',port:'Cu1'},b:{device:'sw1',port:'Cu1'},type:'cat6-ethernet'}},
   {id:'recover',title:'Reconnect PC1 and recover Gi1/0/1 (shutdown, then no shutdown)',
    check:({board:b,rt})=>{const c=cableOn(b,'sw1','Cu1'),o=c&&(c.a.device==='sw1'?c.b:c.a);const r=secRow(rt as never,b);return problems([(r?.violations??0)===0&&'No violation has happened yet — do the previous step first.',o?.device!=='pc1'&&'PC1 is not back on Gi1/0/1.',r?.errDisabled&&'Gi1/0/1 is still err-disabled.',!r?.errDisabled&&!reach(b,'pc1','10.0.0.12')&&'PC1 cannot reach PC2.']);},
    hint:'show interfaces status err-disabled, fix the cause, then shutdown / no shutdown.',
-   solution:[{device:'pc1',mode:'ui',lines:['Unplug LAPTOP and reconnect PC1 → SW1 GigabitEthernet1/0/1']},{device:'sw1',mode:'cli',lines:['configure terminal','interface GigabitEthernet1/0/1','shutdown','no shutdown','end']},{device:'pc1',mode:'host',lines:['ping 10.0.0.12']}],focus:{device:'sw1',port:'Cu1'}},
+   solution:[{device:'pc1',mode:'ui',lines:['Unplug LAPTOP and reconnect PC1 → SW1 GigabitEthernet1/0/1']},{device:'sw1',mode:'cli',lines:['configure terminal','interface GigabitEthernet1/0/1','shutdown','no shutdown','end']},{device:'pc1',mode:'host',lines:['ping 10.0.0.12']}],focus:{device:'sw1',port:'Cu1'},ghost:{a:{device:'pc1',port:'Cu1'},b:{device:'sw1',port:'Cu1'},type:'cat6-ethernet'}},
  ],
  debrief:'Port security ties a port to known MACs; err-disabled ports need the cause removed and a manual (or errdisable recovery) restart.',
 };

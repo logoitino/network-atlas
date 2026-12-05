@@ -25,7 +25,7 @@ export const exercise:Exercise={
   {id:'verify',title:'Verify PC1 ↔ PC2 (VLAN 10) and PC3 ↔ PC4 (VLAN 20) across the trunk',
    check:({board:b})=>problems([!reach(b,'pc1','10.0.10.12')&&'PC1 cannot ping PC2 across the trunk.',!reach(b,'pc3','10.0.20.14')&&'PC3 cannot ping PC4 across the trunk.']),
    hint:'show interfaces trunk on both switches, then ping.',
-   solution:[{device:'sw1',mode:'cli',lines:['show interfaces trunk']},{device:'pc1',mode:'host',lines:['ping 10.0.10.12']},{device:'pc3',mode:'host',lines:['ping 10.0.20.14']}],focus:{device:'pc1'}},
+   solution:[{device:'sw1',mode:'cli',lines:['show interfaces trunk']},{device:'pc1',mode:'host',lines:['ping 10.0.10.12']},{device:'pc3',mode:'host',lines:['ping 10.0.20.14']}],focus:{device:'pc1',port:'Cu1'}},
  ],
  debrief:'One fiber, two VLANs, tagged. Native VLAN 99 is unused by hosts, so untagged frames cannot hop into a user VLAN.',
 };

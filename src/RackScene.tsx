@@ -5,6 +5,8 @@ import * as T from 'three';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {at,deviceUnits,floorRows,rackLabel,rackRow,rackStandard,usesOrv3Adapter,CABLE_TYPES,W,H,type Board,type Device} from './board';
 import {powerProfile} from './power';
+import {cableColor,type CableColorMode} from './cableColors';
+import {createGuide,newCableIds,type ExerciseFocus,type GhostCable,type Guide} from './sceneGuide';
 import {linkDetail} from './hardware';
 import {type SceneAnchor,addPortHitTargets,CABLE_COLORS,portFromHits,portHighlight,sceneAppliance,sceneCableAppearance,sceneCableCurve,worldSocket,type PortRef,type SceneAppliance} from './sceneCableAnchors';
 import {stackChain} from './stacking';
@@ -117,13 +119,16 @@ function managedCurve(a:SceneAnchor,b:SceneAnchor,ra:RackSlot,rb:RackSlot,trayY:
 }
 /** Cable ID flags near both ends (shared geometry/material). */
 const LABEL_GEO=new T.BoxGeometry(.03,.018,.006),LABEL_MAT=new T.MeshStandardMaterial({color:0xf4f6f7,roughness:.6});
-function addPhysicalCables(layer:T.Object3D,board:Board,appliances:Map<string,SceneAppliance>,highlight:readonly string[],curves:CableCurves,radius:number,routing?:Routing){
+type CableLook={mode?:CableColorMode;onDown?:(m:T.Mesh)=>void};
+function addPhysicalCables(layer:T.Object3D,board:Board,appliances:Map<string,SceneAppliance>,highlight:readonly string[],curves:CableCurves,radius:number,routing?:Routing,look:CableLook={}){
  let lane=0;
  for(const c of board.cables){
   const a=appliances.get(c.a.device)?.sockets.get(c.a.port),b=appliances.get(c.b.device)?.sockets.get(c.b.port);
   if(!a||!b)continue;
   const verified=highlight.includes(c.id);
-  const appearance=sceneCableAppearance(c,linkDetail(board,c).up,verified);
+  const up=linkDetail(board,c).up,appearance=sceneCableAppearance(c,up,verified);
+  // Optional colour modes (VLAN, speed, status); without a mode the real jacket colours stay as before.
+  if(look.mode&&!verified)appearance.color=new T.Color(cableColor(board,c,look.mode).color);
   const ra=routing?.racks.get(c.a.device),rb=routing?.racks.get(c.b.device);
   const curve=ra&&rb&&routing?managedCurve(worldSocket(a),worldSocket(b),ra,rb,routing.trayY,lane++):sceneCableCurve(worldSocket(a),worldSocket(b),Boolean(c.type&&CABLE_TYPES[c.type].material==='copper'&&c.media==='fiber'));
   curves.set(c.id,curve);
@@ -131,7 +136,8 @@ function addPhysicalCables(layer:T.Object3D,board:Board,appliances:Map<string,Sc
    new T.TubeGeometry(curve,ra&&rb?96:24,radius*appearance.gauge*(verified?1.36:1),7,false),
    new T.MeshStandardMaterial({color:appearance.color,roughness:appearance.roughness,metalness:.05,emissive:verified?CABLE_COLORS.verified:0,emissiveIntensity:verified?.32:0})
   );
-  cable.castShadow=true;cable.raycast=()=>{};
+  cable.castShadow=true;cable.raycast=()=>{};cable.userData.cableId=c.id;cable.userData.curve=curve;cable.name=`cable ${c.id}`;
+  if(look.mode==='status'&&!up){const m=cable.material as T.MeshStandardMaterial;m.transparent=true;m.opacity=.5;look.onDown?.(cable);}
   layer.add(cable);
   if(ra&&rb)for(const t of [.015,.985]){const tag=new T.Mesh(LABEL_GEO,LABEL_MAT);tag.position.copy(curve.getPointAt(t));tag.name=`cable label ${c.id}`;tag.raycast=()=>{};layer.add(tag);}
  }
@@ -212,6 +218,13 @@ function attachCameraPanKeys(cam:T.PerspectiveCamera,controls:OrbitControls){
  return()=>window.removeEventListener('keydown',onKey);
 }
 
+/** Push overlay props into the live guide layer without rebuilding the scene. */
+function useGuideProps(guideRef:{current:Guide|null},labels:boolean,focus:ExerciseFocus,ghost:GhostCable,xray:boolean){
+ useEffect(()=>{guideRef.current?.setLabels(labels);},[labels]);
+ useEffect(()=>{guideRef.current?.setFocus(focus??null);},[focus?.device,focus?.port,focus?.label]);
+ useEffect(()=>{guideRef.current?.setGhost(ghost??null);},[ghost?.a.device,ghost?.a.port,ghost?.b.device,ghost?.b.port,ghost?.type]);
+ useEffect(()=>{guideRef.current?.setXray(xray);},[xray]);
+}
 export function RackScene({
  board,
  highlight=[],
@@ -222,6 +235,7 @@ export function RackScene({
  onInspect360,
  onPort,
  selectedPort=null,
+ cableColorMode,labels=true,exerciseFocus=null,ghostCable=null,xray=false,
 }:{
  board:Board;
  highlight?:string[];
@@ -233,8 +247,19 @@ export function RackScene({
  /** Click (no drag) on a simulated port socket. When omitted, ports are not clickable. */
  onPort?:(device:string,port:string)=>void;
  selectedPort?:{device:string;port:string}|null;
+ /** Cable jacket colouring: 'type' = real jacket colours; 'vlan' | 'speed' | 'status' recolour (down links pulse in 'status'). Omit for the classic look. */
+ cableColorMode?:CableColorMode;
+ /** Floating role-coloured device labels and role accents (default true). */
+ labels?:boolean;
+ /** Guided-exercise focus: camera glides to the device/port, beacon + bouncing arrow + caption, room dims. */
+ exerciseFocus?:ExerciseFocus;
+ /** Translucent animated "plug here" cable between two ports in the right jacket colour. */
+ ghostCable?:GhostCable;
+ /** Semi-transparent chassis covers to show seated optics and internals. */
+ xray?:boolean;
 }){
  const ref=useRef<HTMLDivElement>(null),presetRef=useRef<(p:'iso'|'front'|'left'|'right'|'rear'|'focus')=>void>(()=>{});
+ const guideRef=useRef<Guide|null>(null),gp=useRef({cableColorMode,labels,exerciseFocus,ghostCable,xray});gp.current={cableColorMode,labels,exerciseFocus,ghostCable,xray};const prevBoard=useRef<Board|undefined>(undefined);
  const [fallback,setFallback]=useState(false),[spin,setSpin]=useState(false),[panMode,setPanMode]=useState(false);
  const cbRef=useRef({onSelect,onHover,onDismissHover,onInspect360,onPort,selected,spin,panMode});
  cbRef.current={onSelect,onHover,onDismissHover,onInspect360,onPort,selected,spin,panMode};
@@ -444,7 +469,11 @@ export function RackScene({
    if(rows.length>1){const zs=[...rowZ.values()];tray(Math.max(...zs)-Math.min(...zs)+.4,0,(Math.max(...zs)+Math.min(...zs))/2,true,'overhead spine tray');}
    for(const rw of rows)for(const k of rw.racks.keys()){const x=(k-(rw.racks.length-1)/2)*1.74;for(const z of [-.2,.2])box(.015,trayY-rackTop-.05,.015,x,rackTop+(trayY-rackTop)/2,rowZ.get(rw.row)!+z,0x6d777d,.5,.4,'tray hanger');}
   }
-  addPhysicalCables(scene,board,appliances,highlight,curves,.011,{racks:rackSlots,trayY});
+  const guide=createGuide({scene,cam,controls,appliances,centers,reduced:()=>reduced.matches,racked:id=>rackSlots.has(id)});guideRef.current=guide;
+  addPhysicalCables(scene,board,appliances,highlight,curves,.011,{racks:rackSlots,trayY},{mode:gp.current.cableColorMode,onDown:m=>guide.registerPulse(m)});
+  guide.refresh(board);guide.setLabels(gp.current.labels!==false);guide.setXray(Boolean(gp.current.xray));guide.setGhost(gp.current.ghostCable??null);guide.setFocus(gp.current.exerciseFocus??null);
+  guide.animateNew(scene,newCableIds(prevBoard.current,board));prevBoard.current=board;
+  const focusProbe=()=>guide.probe();(window as unknown as {__atlas3dFocus?:()=>unknown}).__atlas3dFocus=focusProbe;
   const ordered=verifiedCurves(highlight,curves);
   const pulse=new T.Mesh(new T.SphereGeometry(.038,12,12),new T.MeshBasicMaterial({color:PULSE}));
   pulse.visible=ordered.length>0&&!reduced.matches;
@@ -512,7 +541,7 @@ export function RackScene({
     const total=(ts/700)%ordered.length,seg=Math.floor(total),u=total-seg;
     pulse.position.copy(ordered[seg].getPointAt(u));
    }
-   overlay.tick(ts);
+   overlay.tick(ts);guideRef.current?.tick(ts);
    controls.update();
    renderer.render(scene,cam);
    raf=requestAnimationFrame(draw);
@@ -520,11 +549,12 @@ export function RackScene({
   raf=requestAnimationFrame(draw);
   return()=>{
    rackView.current={pos:cam.position.clone(),target:controls.target.clone()};
-   overlayRef.current=null;unprobe();holeGeo.dispose();holeMat.dispose();
+   overlayRef.current=null;unprobe();holeGeo.dispose();holeMat.dispose();guide.dispose();guideRef.current=null;{const w=window as unknown as {__atlas3dFocus?:()=>unknown};if(w.__atlas3dFocus===focusProbe)delete w.__atlas3dFocus;}
    detachKeys();cancelAnimationFrame(raf);ro.disconnect();controls.dispose();disposeGroup(scene);renderer.dispose();renderer.domElement.remove();
   };
- },[board,highlight,selected]);
+ },[board,highlight,selected,cableColorMode]);
  useEffect(()=>{overlayRef.current?.select(selPortRef.current);},[selectedPort?.device,selectedPort?.port]);
+ useGuideProps(guideRef,labels,exerciseFocus,ghostCable,xray);
 
  return <div className="stage-fill">
   <div className="scene-subbar">
@@ -555,6 +585,7 @@ export function NetworkScene({
  onInspect360,
  onPort,
  selectedPort=null,
+ cableColorMode,labels=true,exerciseFocus=null,ghostCable=null,xray=false,
 }:{
  board:Board;
  highlight:string[];
@@ -567,8 +598,19 @@ export function NetworkScene({
  /** Click (no drag) on a simulated port socket. When omitted, ports are not clickable. */
  onPort?:(device:string,port:string)=>void;
  selectedPort?:{device:string;port:string}|null;
+ /** Cable jacket colouring: 'type' = real jacket colours; 'vlan' | 'speed' | 'status' recolour (down links pulse in 'status'). Omit for the classic look. */
+ cableColorMode?:CableColorMode;
+ /** Floating role-coloured device labels and role accents (default true). */
+ labels?:boolean;
+ /** Guided-exercise focus: camera glides to the device/port, beacon + bouncing arrow + caption, room dims. */
+ exerciseFocus?:ExerciseFocus;
+ /** Translucent animated "plug here" cable between two ports in the right jacket colour. */
+ ghostCable?:GhostCable;
+ /** Semi-transparent chassis covers to show seated optics and internals. */
+ xray?:boolean;
 }){
  const ref=useRef<HTMLDivElement>(null),presetRef=useRef<(p:'iso'|'top'|'front'|'left'|'right'|'rear'|'focus')=>void>(()=>{});
+ const guideRef=useRef<Guide|null>(null),gp=useRef({cableColorMode,labels,exerciseFocus,ghostCable,xray});gp.current={cableColorMode,labels,exerciseFocus,ghostCable,xray};
  const [fallback,setFallback]=useState(false),[spin,setSpin]=useState(false),[panMode,setPanMode]=useState(false);
  const cb=useRef({onSelect,onMove,onHover,onDismissHover,onInspect360,onPort,selected,spin,panMode});
  cb.current={onSelect,onMove,onHover,onDismissHover,onInspect360,onPort,selected,spin,panMode};
@@ -630,6 +672,8 @@ export function NetworkScene({
   pulse.visible=false;scene.add(pulse);
   let ordered:T.Curve<T.Vector3>[]=[],renderedBoard:Board|undefined,renderedHighlight:string[]|undefined;
   const overlay=portOverlay(appliances,reduced.matches);overlayRef.current=overlay;
+  const guide=createGuide({scene,cam,controls,appliances,centers,reduced:()=>reduced.matches,racked:()=>false});guideRef.current=guide;let renderedMode:CableColorMode|undefined;
+  const focusProbe=()=>guide.probe();(window as unknown as {__atlas3dFocus?:()=>unknown}).__atlas3dFocus=focusProbe;
   // Keep the canvas, pointer capture, camera and controls alive across selection and drag updates.
   syncContent.current=(next,lit,pick)=>{
    if(renderedBoard&&!sameNetworkHardware(renderedBoard,next)&&samePhysicalLayout(renderedBoard,next)){
@@ -669,8 +713,8 @@ export function NetworkScene({
     overlay.select(selPortRef.current);
    }
    for(const {id,selBox} of poses)selBox.visible=id===pick;
-   if(renderedBoard===next&&renderedHighlight===lit)return;
-   renderedBoard=next;renderedHighlight=lit;
+   if(renderedBoard===next&&renderedHighlight===lit&&renderedMode===gp.current.cableColorMode)return;
+   const prevB=renderedBoard;renderedBoard=next;renderedHighlight=lit;renderedMode=gp.current.cableColorMode;
    const coords=new Map(next.devices.map(d=>[d.id,toWorld(d.x,d.y)]));
    const rearCenters=new Map<string,T.Vector3>();
    for(const {id,rootId,grp,centerY} of poses){
@@ -693,8 +737,9 @@ export function NetworkScene({
     const stack=new T.Mesh(new T.TubeGeometry(curve,16,isVer?.032:.022,7,false),new T.MeshStandardMaterial({color:isVer?CABLE_COLORS.verified:STACK_CABLE,roughness:.45,emissive:isVer?CABLE_COLORS.verified:0,emissiveIntensity:isVer?.32:0}));
     stack.castShadow=true;stack.raycast=()=>{};wires.add(stack);
    }
-   addPhysicalCables(wires,next,appliances,lit,curves,.018);
+   addPhysicalCables(wires,next,appliances,lit,curves,.018,undefined,{mode:gp.current.cableColorMode,onDown:m=>guide.registerPulse(m)});
    ordered=verifiedCurves(lit,curves);
+   guide.refresh(next);guide.animateNew(wires,newCableIds(prevB,next));
   };
 
   const ray=new T.Raycaster(),plane=new T.Plane(new T.Vector3(0,1,0),0),hitPt=new T.Vector3();
@@ -796,18 +841,19 @@ export function NetworkScene({
     const total=(ts/680)%ordered.length,seg=Math.floor(total),u=total-seg;
     pulse.position.copy(ordered[seg].getPointAt(u));
    }
-   overlay.tick(ts);
+   overlay.tick(ts);guideRef.current?.tick(ts);
    controls.update();
    renderer.render(scene,cam);
    raf=requestAnimationFrame(draw);
   };
   raf=requestAnimationFrame(draw);
   return()=>{
-   syncContent.current=null;overlayRef.current=null;unprobe();
+   syncContent.current=null;overlayRef.current=null;unprobe();guide.dispose();guideRef.current=null;{const w=window as unknown as {__atlas3dFocus?:()=>unknown};if(w.__atlas3dFocus===focusProbe)delete w.__atlas3dFocus;}
    detachKeys();cancelAnimationFrame(raf);ro.disconnect();controls.dispose();disposeGroup(scene);renderer.dispose();renderer.domElement.remove();
   };
  },[]);
- useEffect(()=>{syncContent.current?.(board,highlight,selected);},[board,highlight,selected]);
+ useEffect(()=>{syncContent.current?.(board,highlight,selected);},[board,highlight,selected,cableColorMode]);
+ useGuideProps(guideRef,labels,exerciseFocus,ghostCable,xray);
  useEffect(()=>{overlayRef.current?.select(selPortRef.current);},[selectedPort?.device,selectedPort?.port]);
 
  return <div className="stage-fill">

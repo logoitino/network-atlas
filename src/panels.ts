@@ -224,7 +224,7 @@ function baseSpec(d:D):PanelSpec{
  }
  if(d.kind==='patch'){
   const jacks:Jack[]=[];
-  for(let i=1;i<=24;i++)jacks.push({x:-132+(i-1)*11.2+Math.floor((i-1)/6)*4,y:-4,w:9,h:8,type:'lc',conn:'LC',label:`LC duplex ${String(i).padStart(2,'0')}`,slot:i<=2?`Fo${i}`:undefined});
+  for(let i=1;i<=24;i++)jacks.push({x:-132+(i-1)*11.2+Math.floor((i-1)/6)*4,y:-4,w:9,h:8,type:'lc',conn:'LC',label:`LC ${String(i).padStart(2,'0')}`,slot:i<=2?`Fo${i}`:undefined});
   return rack({u:1,body:'#1c1f22',bezel:'#3b4045',ink:'#e9eef0',brand:'Corning',model:'CCH-01U · 24 LC',view:'Front',jacks,extras:[]});
  }
  // Precision 5680 laptop (no RJ-45 on the chassis) with the simulated USB-C Ethernet adapter.

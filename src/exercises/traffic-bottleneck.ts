@@ -24,12 +24,12 @@ export const exercise:Exercise={
  tasks:[
   {id:'fiber',title:'Add a 10G uplink: ASW1 TenGigabitEthernet1/1/1 → DSW1 TenGigabitEthernet1/1/1 over OM4',why:'10GBASE-SR on OM4 gives ten times the capacity of the copper uplink.',
    check:({board:b})=>{const c=cableOn(b,'asw1','Fo1');if(!c)return fail('ASW1 Te1/1/1 has no cable.');const o=c.a.device==='asw1'?c.b:c.a;if(o.device!=='dsw1'||o.port!=='Fo1')return fail('ASW1 Te1/1/1 must go to DSW1 Te1/1/1.');const l=linkProblem(b,'asw1','Fo1');return l?fail(l):pass();},
-   hint:'OM4 LC–LC between the two Te1/1/1 ports (SR optics seat automatically).',solution:[{device:'asw1',mode:'ui',lines:['Pick OM4 LC–LC','Connect ASW1 TenGigabitEthernet1/1/1 → DSW1 TenGigabitEthernet1/1/1']}],focus:{device:'asw1',port:'Fo1'}},
+   hint:'OM4 LC–LC between the two Te1/1/1 ports (SR optics seat automatically).',solution:[{device:'asw1',mode:'ui',lines:['Pick OM4 LC–LC','Connect ASW1 TenGigabitEthernet1/1/1 → DSW1 TenGigabitEthernet1/1/1']}],focus:{device:'asw1',port:'Fo1'},ghost:{a:{device:'asw1',port:'Fo1'},b:{device:'dsw1',port:'Fo1'},type:'om4-lc-lc'}},
   {id:'retire',title:'Shut the old 1G uplink ASW1 GigabitEthernet1/0/24',why:'With both links up STP blocks one anyway; shutting the copper link makes the design explicit and frees the port.',
    check:({board:b})=>D(b,'asw1')?.disabled.includes('Cu24')?pass():fail('ASW1 Gi1/0/24 is still enabled.'),hint:'interface Gi1/0/24 → shutdown.',
    solution:[{device:'asw1',mode:'cli',lines:['configure terminal','interface GigabitEthernet1/0/24','description retired 1G uplink','shutdown','end']}],focus:{device:'asw1',port:'Cu24'}},
   {id:'verify',title:'Verify no link is above 80% and no flow loses packets',check:({board:b})=>problems([trafficProblem(b,FLOWS)]),
-   hint:'Re-run the traffic simulation.',solution:[{device:'asw1',mode:'cli',lines:['show interfaces status']}],focus:{device:'asw1'}},
+   hint:'Re-run the traffic simulation.',solution:[{device:'asw1',mode:'cli',lines:['show interfaces status']}],focus:{device:'asw1',port:'Fo1'}},
  ],
  debrief:'Uplinks must be sized for the sum of what is behind them (or oversubscription chosen deliberately). 1.6 Gb/s now uses 16% of a 10G uplink.',
 };

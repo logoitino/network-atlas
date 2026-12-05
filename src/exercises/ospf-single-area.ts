@@ -27,10 +27,10 @@ export const exercise:Exercise={
  tasks:[...R.map(routerTask),
   {id:'neighbors',title:'Verify every router has two FULL OSPF neighbors',why:'FULL means the link-state databases are synchronized.',
    check:({board:b})=>problems(R.map(r=>{const f=ospfNeighborsFor(b,r.id).filter(x=>x.state==='FULL');return f.length<2&&`${r.id.toUpperCase()} has ${f.length} FULL neighbor${f.length===1?'':'s'}.`;})),
-   hint:'show ip ospf neighbor on each router.',solution:[{device:'r1',mode:'cli',lines:['show ip ospf neighbor']}],focus:{device:'r1'}},
+   hint:'show ip ospf neighbor on each router.',solution:[{device:'r1',mode:'cli',lines:['show ip ospf neighbor']}],focus:{device:'r1',port:'Cu1'}},
   {id:'routes',title:'Verify R1 learns 2.2.2.2/32, 3.3.3.3/32 and 10.0.0.4/30 via OSPF',why:'R1 is not attached to the R2–R3 link, so 10.0.0.4/30 arrives as an O route — over two equal-cost paths.',
    check:({board:b})=>problems(['2.2.2.2','3.3.3.3','10.0.0.4'].map(p=>!hasRoute(b,'r1',p,'O').length&&`R1 has no OSPF route to ${p}.`)),
-   hint:'show ip route ospf on R1.',solution:[{device:'r1',mode:'cli',lines:['show ip route ospf']}],focus:{device:'r1'}},
+   hint:'show ip route ospf on R1.',solution:[{device:'r1',mode:'cli',lines:['show ip route ospf']}],focus:{device:'r1',port:'Cu1'}},
  ],
  debrief:'OSPF found every path itself, including ECMP to 10.0.0.4/30. Stable loopback router-IDs make show output and troubleshooting predictable.',
 };

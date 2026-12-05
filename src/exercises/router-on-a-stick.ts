@@ -28,7 +28,7 @@ export const exercise:Exercise={
    solution:[{device:'r1',mode:'cli',lines:['configure terminal','interface GigabitEthernet0/0/0','no shutdown','end','show ip route']}],focus:{device:'r1',port:'Cu1'}},
   {id:'verify',title:'Ping PC2 (10.0.20.12) from PC1',why:'The first echo may time out while ARP resolves the gateway — that is normal.',
    check:({board:b})=>reach(b,'pc1','10.0.20.12')?pass():fail('PC1 still cannot reach PC2 through R1.'),hint:'Check the trunk, both subinterfaces and that Gi0/0/0 is up.',
-   solution:[{device:'pc1',mode:'host',lines:['ping 10.0.20.12']}],focus:{device:'pc1'}},
+   solution:[{device:'pc1',mode:'host',lines:['ping 10.0.20.12']}],focus:{device:'pc1',port:'Cu1'}},
  ],
  debrief:'One router port, two VLAN gateways. The trunk is the "stick"; traffic hairpins through R1, which is why bigger sites use L3 switch SVIs instead.',
 };

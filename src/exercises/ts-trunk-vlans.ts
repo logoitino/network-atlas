@@ -26,7 +26,7 @@ export const exercise:Exercise={
    solution:[{device:'sw2',mode:'cli',lines:['show vlan brief','configure terminal','interface GigabitEthernet1/0/2','switchport access vlan 20','end']}],focus:{device:'sw2',port:'Cu2'}},
   {id:'verify',title:'Verify PC3 reaches PC4 and PC1 still reaches PC2',
    check:({board:b})=>problems([!reach(b,'pc3','10.0.20.14')&&'PC3 cannot ping PC4.',!reach(b,'pc1','10.0.10.12')&&'PC1 cannot ping PC2.']),hint:'Ping from PC3 and PC1.',
-   solution:[{device:'pc3',mode:'host',lines:['ping 10.0.20.14']},{device:'pc1',mode:'host',lines:['ping 10.0.10.12']}],focus:{device:'pc3'}},
+   solution:[{device:'pc3',mode:'host',lines:['ping 10.0.20.14']},{device:'pc1',mode:'host',lines:['ping 10.0.10.12']}],focus:{device:'pc3',port:'Cu1'}},
  ],
  debrief:'Three faults, one symptom. Always compare both ends of a trunk: mode, allowed list and native VLAN.',
 };

@@ -1,3 +1,4 @@
+import {patchPartner} from '../panels.ts';
 /* Board → simulation topology: logical links (through passive patch panels and stack backplanes),
    L3 interfaces, per-VLAN spanning tree, Layer 2 frame delivery, OSPF/BGP and the routing table.
    Everything here is a pure function of the board (memoised by fingerprint); mutable runtime
@@ -89,7 +90,8 @@ function buildLinks(b:Board){
    for(let guard=0;guard<64;guard++){
     const d=at(b,end.device);if(!d){ok=false;break;}
     if(d.kind!=='patch'){ends.push({dev:d,port:end.port});break;}
-    const other=ports(d).find(p=>p!==end.port);
+    // A patch panel joins each adapter to its through-run partner (Fo1↔Fo2, Fo3↔Fo4 …), not to any other port.
+    const other=patchPartner(end.port)??ports(d).find(p=>p!==end.port);
     const next=b.cables.find(x=>x!==cur&&((x.a.device===d.id&&x.a.port===other)||(x.b.device===d.id&&x.b.port===other)));
     if(!next||segs.includes(next)){ok=false;break;}
     segs.push(next);cur=next;end=next.a.device===d.id&&next.a.port===other?next.b:next.a;

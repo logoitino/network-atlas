@@ -24,7 +24,7 @@ export const exercise:Exercise={
    solution:[{device:'dsw1',mode:'cli',lines:['configure terminal','interface vlan 20','ip address 10.10.20.1 255.255.255.0','no shutdown','end']}],focus:{device:'dsw1'}},
   {id:'intervlan',title:'Verify PC1 reaches PC2 through DSW1',
    check:({board:b})=>problems([!(hasRoute(b,'dsw1','10.10.10.0','C').length&&hasRoute(b,'dsw1','10.10.20.0','C').length)&&'DSW1 is missing a connected route for VLAN 10 or 20.',!reach(b,'pc1','10.10.20.12')&&'PC1 cannot ping PC2.']),
-   hint:'show ip route on DSW1 should list both /24s as C.',solution:[{device:'dsw1',mode:'cli',lines:['show ip route']},{device:'pc1',mode:'host',lines:['ping 10.10.20.12']}],focus:{device:'pc1'}},
+   hint:'show ip route on DSW1 should list both /24s as C.',solution:[{device:'dsw1',mode:'cli',lines:['show ip route']},{device:'pc1',mode:'host',lines:['ping 10.10.20.12']}],focus:{device:'pc1',port:'Cu1'}},
   {id:'uplink',title:'Make DSW1 GigabitEthernet1/0/24 a routed port with 10.10.0.2/30',why:'no switchport turns a switch port into a router interface — a point-to-point /30 to R1, no VLAN or STP involved.',
    check:({board:b})=>{const i=net(b,'dsw1').ifaces?.Cu24;return !i?.routed?fail('Gi1/0/24 is still a switchport.'):i.ip!=='10.10.0.2'||i.mask!=='255.255.255.252'?fail('Gi1/0/24 needs ip address 10.10.0.2 255.255.255.252.'):pass();},
    hint:'interface Gi1/0/24 → no switchport → ip address 10.10.0.2 255.255.255.252.',
@@ -32,7 +32,7 @@ export const exercise:Exercise={
   {id:'default',title:'Add a default route on DSW1 via R1 (10.10.0.1) and ping 203.0.113.1 from PC1',why:'Anything not in the routing table follows 0.0.0.0/0 to the WAN router.',
    check:({board:b})=>problems([!hasRoute(b,'dsw1','0.0.0.0',['S*','S']).some(r=>r.nextHop==='10.10.0.1')&&'DSW1 has no default route via 10.10.0.1.',!reach(b,'pc1','203.0.113.1')&&'PC1 cannot reach 203.0.113.1.']),
    hint:'ip route 0.0.0.0 0.0.0.0 10.10.0.1.',
-   solution:[{device:'dsw1',mode:'cli',lines:['configure terminal','ip route 0.0.0.0 0.0.0.0 10.10.0.1','end']},{device:'pc1',mode:'host',lines:['ping 203.0.113.1']}],focus:{device:'dsw1'}},
+   solution:[{device:'dsw1',mode:'cli',lines:['configure terminal','ip route 0.0.0.0 0.0.0.0 10.10.0.1','end']},{device:'pc1',mode:'host',lines:['ping 203.0.113.1']}],focus:{device:'dsw1',port:'Cu24'}},
  ],
  debrief:'DSW1 now routes between VLANs in hardware and forwards everything else to R1 — the standard campus distribution design.',
 };

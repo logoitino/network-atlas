@@ -70,13 +70,16 @@ export function createGuide(ctx:GuideContext){
    const c=ctx.centers.get(d.id),app=ctx.appliances.get(d.id);if(!c||!app)continue;
    const role=deviceRole(d,board),st=ROLE_STYLE[role];
    const tex=labelTexture(role,d.name);
-   if(tex){const sp=new T.Sprite(new T.SpriteMaterial({map:tex,transparent:true,depthWrite:false,depthTest:true}));sp.scale.set(.82,.18,1);sp.position.copy(c.pos).add(new T.Vector3(0,c.halfH+.16,0));sp.userData.label=d.id;sp.raycast=()=>{};sp.renderOrder=5;labels.add(sp);}
+   const sp=tex?new T.Sprite(new T.SpriteMaterial({map:tex,transparent:true,depthWrite:false,depthTest:true})):undefined;
+   if(sp){sp.scale.set(.82,.18,1);sp.position.copy(c.pos).add(new T.Vector3(0,c.halfH+.16,0));sp.userData.label=d.id;sp.raycast=()=>{};sp.renderOrder=5;labels.add(sp);}
    if(ctx.racked(d.id)){
     // Role stripe on the rack ear (left front edge of the faceplate), in world space so rotated rows work.
     app.mesh.updateMatrixWorld(true);const box=new T.Box3().setFromObject(app.mesh),h=Math.max(.04,(box.max.y-box.min.y)*.8);
     const inv=app.mesh.matrixWorld.clone().invert(),lb=box.clone().applyMatrix4(inv);
     const p=app.mesh.localToWorld(new T.Vector3(lb.min.x,(lb.min.y+lb.max.y)/2,lb.max.z));
     const s=new T.Mesh(STRIPE,roleMat(st.color,1));s.scale.set(1,h,1);s.position.copy(p);s.raycast=()=>{};s.name=`role stripe ${d.id}`;accents.add(s);
+    // Racked gear: a compact label beside the rack ear instead of a tall stack of labels above the rack.
+    if(sp){sp.scale.set(.42,.092,1);sp.position.copy(app.mesh.localToWorld(new T.Vector3(lb.min.x,(lb.min.y+lb.max.y)/2,lb.max.z))).add(new T.Vector3(0,0,0)).addScaledVector(new T.Vector3(1,0,0).applyQuaternion(app.mesh.getWorldQuaternion(new T.Quaternion())),-.3);}
    }else{
     const ring=new T.Mesh(RING,roleMat(st.color,.7));ring.position.set(c.pos.x,.006,c.pos.z);ring.raycast=()=>{};ring.name=`role halo ${d.id}`;accents.add(ring);
    }
@@ -90,10 +93,10 @@ export function createGuide(ctx:GuideContext){
   const c=ctx.centers.get(f.device);return c?{p:c.pos.clone(),n:new T.Vector3(0,1,0),port:false}:undefined;
  }
  function clearFocus(){disposeLocal(focusG);target=null;for(const x of dimmed)x.light.intensity=x.i;dimmed=[];if(spot){ctx.scene.remove(spot);spot.dispose();spot=null;}}
- function applyFocus(animate:boolean){
+ function applyFocus(animate:boolean,moveCamera=true){
   clearFocus();if(!focus)return;const fp=focusPoint(focus);if(!fp)return;
   target=fp.p;normal=fp.n;
-  const beacon=new T.Mesh(TORUS,roleMat('#facc15',.95));beacon.position.copy(fp.p);beacon.lookAt(fp.p.clone().add(fp.n));if(!fp.port){beacon.scale.setScalar(3.2);beacon.rotation.set(-Math.PI/2,0,0);beacon.position.y=.01;}beacon.userData.beacon=true;beacon.raycast=()=>{};focusG.add(beacon);
+  const beacon=new T.Mesh(TORUS,roleMat('#facc15',.95));beacon.position.copy(fp.p);beacon.lookAt(fp.p.clone().add(fp.n));beacon.userData.base=1;if(!fp.port){beacon.userData.base=3.2;beacon.scale.setScalar(3.2);beacon.rotation.set(-Math.PI/2,0,0);beacon.position.y=.01;}beacon.userData.beacon=true;beacon.raycast=()=>{};focusG.add(beacon);
   const arrow=new T.Group();arrow.name='focus arrow';
   const cone=new T.Mesh(CONE,roleMat('#f97316',1)),shaft=new T.Mesh(SHAFT,roleMat('#f97316',1));cone.position.y=-.07;shaft.position.y=.11;cone.rotation.x=Math.PI;arrow.add(cone,shaft);
   // Arrow points along -normal at the port (or straight down at a device).
@@ -103,6 +106,7 @@ export function createGuide(ctx:GuideContext){
   ctx.scene.traverse(o=>{if((o instanceof T.AmbientLight||o instanceof T.HemisphereLight||o instanceof T.DirectionalLight)&&!o.userData.guide){dimmed.push({light:o,i:o.intensity});o.intensity*=.55;}});
   spot=new T.PointLight(0xfff3c4,2.2,4,1.6);spot.userData.guide=true;spot.position.copy(fp.p).addScaledVector(fp.n,.6).add(new T.Vector3(0,.4,0));ctx.scene.add(spot);
   // Camera glide: port close-up along its normal, or keep the viewing direction and frame the device.
+  if(!moveCamera)return;
   const view=ctx.cam.position.clone().sub(ctx.controls.target).normalize();
   const to=fp.port?fp.p.clone().addScaledVector(fp.n,1.05).add(new T.Vector3(0,.32,0)):fp.p.clone().addScaledVector(view,3.1);
   if(!animate||ctx.reduced()){ctx.cam.position.copy(to);ctx.controls.target.copy(fp.p);ctx.controls.update();glide=null;}
@@ -134,7 +138,7 @@ export function createGuide(ctx:GuideContext){
 
  return {
   /** After the scene content was (re)built: labels, accents, and re-anchor focus/ghost. */
-  refresh(next:Board){board=next;buildLabels();applyFocus(false);applyGhost();applyXray();},
+  refresh(next:Board){board=next;buildLabels();applyFocus(false,false);applyGhost();applyXray();},
   setLabels(on:boolean){showLabels=on;labels.visible=accents.visible=on;},
   setFocus(f:ExerciseFocus){const same=JSON.stringify(f)===JSON.stringify(focus);focus=f;if(!same)applyFocus(true);},
   setGhost(g:GhostCable){ghost=g;applyGhost();},
@@ -151,7 +155,7 @@ export function createGuide(ctx:GuideContext){
    if(glide){const f=ease((ts-glide.t0)/600);ctx.cam.position.lerpVectors(glide.from,glide.to,f);ctx.controls.target.lerpVectors(glide.tf,glide.tt,f);if(f>=1)glide=null;}
    const still=ctx.reduced();
    for(const o of focusG.children){
-    if(o.userData.beacon&&!still){const s=1+.25*Math.sin(ts/180);o.scale.setScalar((o.scale.x>2?3.2:1)*s);}
+    if(o.userData.beacon&&!still){o.scale.setScalar((o.userData.base??1)*(1+.25*Math.sin(ts/180)));}
     if(o.name==='focus arrow'&&!still){const b=o.userData.base as T.Vector3,d=o.userData.dir as T.Vector3;o.position.copy(b).addScaledVector(d,.05*(1+Math.sin(ts/160)));}
    }
    for(const o of ghostG.children){
@@ -178,4 +182,3 @@ export function createGuide(ctx:GuideContext){
 export type Guide=ReturnType<typeof createGuide>;
 /** Ids on `next` that were not on `prev` (plug-in animation trigger). */
 export const newCableIds=(prev:Board|undefined,next:Board)=>prev?new Set(next.cables.filter(c=>!prev.cables.some(p=>p.id===c.id)).map(c=>c.id)):new Set<string>();
-export {at};

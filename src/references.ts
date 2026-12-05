@@ -102,8 +102,8 @@ export function realPortName(d:{kind:ApplianceKind;reference?:Reference;modelKey
   return map[port]??port;
  }
  if(d.kind==='patch'){
-  const map:Record<string,string>={Fo1:'LC-01/02',Fo2:'LC-03/04'};
-  return map[port]??port;
+  // Panel adapters are numbered 01–24; Fo1/Fo2 are the first through-run pair.
+  const n=Number(port.slice(2));return Number.isInteger(n)&&n>0?`LC ${String(n).padStart(2,'0')}`:port;
  }
  return port==='Cu1'?'eth0':port;
 }
