@@ -133,6 +133,11 @@ export function LiveManageDrawer({
  },[device.id]);
 
  useEffect(()=>{if(outRef.current)outRef.current.scrollTop=outRef.current.scrollHeight;},[log]);
+ // Like a console session with logging on: new syslog lines appear as the network changes.
+ const seenLogs=useRef<{dev:string;last:string}>({dev:'',last:''});
+ useEffect(()=>{const l=rt?.logs?.(board,device.id)??[];const seen=seenLogs.current,last=l[l.length-1]??'';
+  if(seen.dev===device.id&&last&&last!==seen.last){const i=seen.last?l.lastIndexOf(seen.last):-1;const fresh=l.slice(i+1);if(fresh.length)setLog(prev=>(prev+'\n'+fresh.join('\n')).slice(-18000));}
+  seenLogs.current={dev:device.id,last};},[board,device.id]);
  // Suggested commands from the live guide run here, one after another, exactly as if typed.
  const lastQueued=useRef(0);
  useEffect(()=>{

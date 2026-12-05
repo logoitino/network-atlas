@@ -31,6 +31,7 @@ import {createRuntime,hostCommand} from './ui/runtime';
 import {LAB_PRESETS} from './labs';
 import {LabGuide,loadExerciseState,saveExerciseState,findExercise as findEx,type ExerciseState} from './ui/LabGuide';
 import type {Exercise,ExerciseTask} from './exercises/types';
+import {EXERCISE_FLOWS} from './exercises/index';
 import {TrafficPanel,setTrafficSnapshot,utilColor,fmtMbps} from './ui/TrafficPanel';
 import {simulateTraffic,type Flow} from './net/traffic';
 const FLOWS_KEY='network-atlas-flows-v1';
@@ -562,7 +563,8 @@ export function Builder({view}:{view:'network'|'dc'}){
  },[simCursor,simEvents,simMode]);
  function startExercise(ex:Exercise){
   tidyNext.current=false;replace(ex.setup(),`Exercise: ${ex.title}. ${ex.summary} Tasks are in the floating exercise panel and check themselves as you work.`);
-  setExState({id:ex.id,startedAt:Date.now(),open:true});setGuideOpen(true);setPdus([]);setSimEvents([]);setSimCursor(-1);rt.clearArp();window.setTimeout(()=>fitRef.current(),60);
+  setExState({id:ex.id,startedAt:Date.now(),open:true});setGuideOpen(true);
+  const exFlows=EXERCISE_FLOWS[ex.id];if(exFlows){setFlows(exFlows);setTrafficOn(true);setTrafficOpen(true);}else setTrafficOn(false);setPdus([]);setSimEvents([]);setSimCursor(-1);rt.clearArp();window.setTimeout(()=>fitRef.current(),60);
  }
  useEffect(()=>{if(loadError){note(loadError);loadError='';}},[]);
  useEffect(()=>{const s=loadExerciseState();if(s?.fresh){const ex=findEx(s.id);if(ex)startExercise(ex);}},[]);

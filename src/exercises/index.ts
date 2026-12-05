@@ -17,8 +17,8 @@ import tsFiberDown from './ts-fiber-down.ts';
 import dcRswBringup from './dc-rsw-bringup.ts';
 import dcEcmpPlaneFailure from './dc-ecmp-plane-failure.ts';
 import dcFbossDarkOptic from './dc-fboss-dark-optic.ts';
-import trafficBottleneck from './traffic-bottleneck.ts';
-import trafficVoice from './traffic-voice.ts';
+import trafficBottleneck,{FLOWS as BOTTLENECK_FLOWS} from './traffic-bottleneck.ts';
+import trafficVoice,{FLOWS as VOICE_FLOWS} from './traffic-voice.ts';
 import dcRackPower from './dc-rack-power.ts';
 import dcOrv3Rack from './dc-orv3-rack.ts';
 import etherchannelLacp from './etherchannel-lacp.ts';
@@ -26,12 +26,15 @@ import aclExtended from './acl-extended.ts';
 import natPat from './nat-pat.ts';
 import portSecurity from './port-security.ts';
 
-const MODULES:ExerciseModule[]=[cableSmallOffice,switchBasics,vlansAccess,trunkNative,stpRootPortfast,etherchannelLacp,routerOnAStick,l3SwitchSvi,dhcpRelay,staticRoutes,natPat,ospfSingleArea,aclExtended,tsTrunkVlans,tsHostGateway,tsFiberDown,trafficBottleneck,trafficVoice,dcRackPower,dcOrv3Rack,dcRswBringup,dcEcmpPlaneFailure,dcFbossDarkOptic];
+const MODULES:ExerciseModule[]=[cableSmallOffice,switchBasics,vlansAccess,trunkNative,stpRootPortfast,etherchannelLacp,routerOnAStick,l3SwitchSvi,dhcpRelay,staticRoutes,natPat,ospfSingleArea,aclExtended,portSecurity,tsTrunkVlans,tsHostGateway,tsFiberDown,trafficBottleneck,trafficVoice,dcRackPower,dcOrv3Rack,dcRswBringup,dcEcmpPlaneFailure,dcFbossDarkOptic];
 /** Written but waiting on simulator features (see each file's `requires` comment); not shown in the catalog. */
-const PENDING:ExerciseModule[]=[portSecurity];
+const PENDING:ExerciseModule[]=[];
 export const EXERCISES:Exercise[]=MODULES.map(m=>m.exercise);
 export const PENDING_EXERCISES:Exercise[]=PENDING.map(m=>m.exercise);
 /** Programmatic equivalents of 'ui' solution steps: UI_SOLVERS[exerciseId][taskId](board) → board ("Show me" / tests). */
 export const UI_SOLVERS:Record<string,Record<string,UiSolver>>=Object.fromEntries([...MODULES,...PENDING].map(m=>[m.exercise.id,m.ui??{}]));
 export const exerciseById=(id:string)=>EXERCISES.find(e=>e.id===id);
 export type {ExerciseModule,UiSolver};
+
+/** Flows the traffic exercises check against; the UI loads them into the traffic generator. */
+export const EXERCISE_FLOWS:Record<string,import('../net/traffic.ts').Flow[]>={[trafficBottleneck.exercise.id]:BOTTLENECK_FLOWS,[trafficVoice.exercise.id]:VOICE_FLOWS};

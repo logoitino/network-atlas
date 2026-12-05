@@ -94,5 +94,6 @@ export interface NetRuntime{
  resolve(board:Board,nameOrIp:string):string|undefined;  // hostname → IP
  hostAddress(board:Board,device:string):{ip?:string;mask?:string;gateway?:string;dns?:string;mode:'static'|'dhcp'|'unset'};
  logs?(board:Board,device:string):string[];  // IOS-style syslog buffer (newest last)
+ clearErrDisable?(device:string,port:string):void; // shutdown clears port-security / BPDU-guard err-disable
 }
 export type {Endpoint};

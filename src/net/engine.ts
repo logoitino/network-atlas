@@ -23,26 +23,29 @@ const pduOf=(p:Pkt):Pdu=>({ip:{src:p.src||'0.0.0.0',dst:p.dst,ttl:p.ttl,proto:p.
 const ipLines=(p:Pkt)=>p.proto==='udp'?[`Layer 7: ${p.label??'UDP data'}`,`Layer 4: UDP`,`Layer 3: IP header Src ${p.src} Dest ${p.dst} TTL ${p.ttl}`]:[`Layer 3: IP header Src ${p.src} Dest ${p.dst} TTL ${p.ttl}, ICMP type ${p.type}${p.code?` code ${p.code}`:''}`];
 const icmpName=(p:Pkt)=>p.proto==='udp'?(p.label??'UDP'):p.type===8?'ICMP echo request':p.type===0?'ICMP echo reply':p.type===11?'ICMP time exceeded':p.type===3?(p.code===0?'ICMP destination net unreachable':p.code===1?'ICMP destination host unreachable':'ICMP port unreachable'):`ICMP type ${p.type}`;
 
-export type NetRuntimeX=NetRuntime&{ospfHellos(board:Board):SimResult;clock():number;logs(board:Board,device:string):string[];
+export type NetRuntimeX=NetRuntime&{clearErrDisable(device:string,port:string):void;ospfHellos(board:Board):SimResult;clock():number;logs(board:Board,device:string):string[];
  etherChannels(board:Board,device:string):EtherChannelRow[];ospfInterfaces(board:Board,device:string):OspfIfRow[];ospfDatabase(board:Board,device:string):OspfLsa[];bgpNeighbors(board:Board,device:string):BgpNeighborRow[];
  aclHits(board:Board,device:string):{acl:string;seq:number|'implicit';hits:number}[];natTranslations(board:Board,device:string):{proto:string;insideGlobal:string;insideLocal:string;outsideLocal:string;outsideGlobal:string}[];
  portSecurity(board:Board,device:string):{port:string;max:number;current:number;violations:number;action:'shutdown'|'restrict'|'protect';errDisabled:boolean}[]};
 export function createNetRuntime():NetRuntimeX{
  let clock=0,topo='';const lastUnreach=new Map<string,number>();
  const aclHits=new Map<string,number>(),natTable=new Map<string,{proto:string;insideLocal:string;insideGlobal:string;outsideLocal:string;outsideGlobal:string;id:number}[]>();
- const secMacs=new Map<string,Set<string>>(),secDown=new Set<string>(),secViol=new Map<string,number>();
+ const secMacs=new Map<string,Set<string>>(),secDown=new Set<string>(),secViol=new Map<string,number>(),bpduDown=new Set<string>();
+ const clearErr=(dev:string,port:string)=>{const k=dev+'|'+port;secDown.delete(k);secMacs.delete(k);bpduDown.delete(k);};
  const logRing=new Map<string,string[]>(),routeSeen=new Map<string,number>(),bgpSeen=new Map<string,{up:boolean;t:number}>();
  let lastSnap:Map<string,{links:Map<string,boolean>;adj:Set<string>;cfg:string;chans:Map<number,boolean>;cond:Set<string>}>|undefined;let lastSig='';
  const stamp=()=>{const t=clock,ms=t%1000,s=Math.floor(t/1000),h=Math.floor(s/3600)%24,m=Math.floor(s/60)%60,sec=s%60;return `*Mar  1 ${String(h).padStart(2,'0')}:${String(m).padStart(2,'0')}:${String(sec).padStart(2,'0')}.${String(ms).padStart(3,'0')}`;};
  const log=(dev:string,msg:string)=>{let r=logRing.get(dev);if(!r)logRing.set(dev,r=[]);r.push(`${stamp()}: ${msg}`);if(r.length>200)r.splice(0,r.length-200);};
  const macs=new Map<string,Map<string,{port:string;t:number}>>();
  const arps=new Map<string,Map<string,{mac:string;iface:string;t:number}>>();
- const ctxOf=(b:Board):Ctx=>{const c=buildCtx(b);if(c.topo!==topo){topo=c.topo;macs.clear();}seedProtocolArp(c);diffLogs(c);return c;};
+ const ctxOf=(b:Board):Ctx=>{const c=buildCtx(b);
+  for(const d of b.devices)for(const p of d.disabled)if(secDown.has(d.id+'|'+p)||bpduDown.has(d.id+'|'+p)||secMacs.has(d.id+'|'+p))clearErr(d.id,p); // shutdown → no shutdown recovers
+  for(const k of c.errDisabled)bpduDown.add(k);if(c.topo!==topo){topo=c.topo;macs.clear();}seedProtocolArp(c);diffLogs(c);return c;};
  /** Syslog from board-version diffs: link/protocol, OSPF adjacency, EtherChannel, config, CDP/STP conditions. */
  const diffLogs=(c:Ctx)=>{const sig=JSON.stringify(c.b);if(sig===lastSig)return;lastSig=sig;
   const snap=new Map<string,{links:Map<string,boolean>;adj:Set<string>;cfg:string;chans:Map<number,boolean>;cond:Set<string>}>();
   for(const d of c.b.devices){if(d.kind==='patch'||isHostDev(d))continue;
-   const links=new Map<string,boolean>();for(const p of catalogPorts(d)){const pe=c.peer.get(d.id+'|'+p);links.set(p,(c.memberUp.get(d.id+'|'+p)??(!!pe?.link.up&&!c.errDisabled.has(d.id+'|'+p)))&&!secDown.has(d.id+'|'+p));}
+   const links=new Map<string,boolean>();for(const p of catalogPorts(d)){const pe=c.peer.get(d.id+'|'+p);links.set(p,(c.memberUp.get(d.id+'|'+p)??(!!pe?.link.up&&!c.errDisabled.has(d.id+'|'+p)))&&!secDown.has(d.id+'|'+p)&&!bpduDown.has(d.id+'|'+p));}
    const adj=new Set((c.adj.get(d.id)??[]).filter(a=>a.state==='FULL'||a.state==='2WAY').map(a=>`${c.rid.get(a.nbr.dev.id)}|${a.nbr.ip}|${a.me.name}`));
    const chans=new Map(c.channels.filter(ch=>ch.dev===d.id).map(ch=>[ch.id,ch.up] as [number,boolean]));
    const cond=new Set<string>();
@@ -71,7 +74,7 @@ export function createNetRuntime():NetRuntimeX{
   lookup(d,vlan,mac){const m=macs.get(d.id),e=m?.get(vlan+'|'+mac);if(!e)return;if(!e.port.startsWith('Stack:')){const pe=c.peer.get(d.id+'|'+e.port);if(!pe?.link.up||!isL2Port(d,e.port)||egressTag(d,e.port,vlan)===undefined){m!.delete(vlan+'|'+mac);return;}}return e.port;},
   secure(d,port,vlan,mac){const cfg=d.net?.ifaces?.[port]?.portSecurity;if(!cfg)return 'ok';const k=d.id+'|'+port;let set=secMacs.get(k);if(!set){set=new Set(cfg.macs??[]);secMacs.set(k,set);}if(set.has(mac))return 'ok';if(set.size<Math.max(1,cfg.max||1)){set.add(mac);return 'ok';}
    const n=ifName(d,port);secViol.set(k,(secViol.get(k)??0)+1);if(cfg.violation==='protect')return 'protect';log(d.id,`%PORT_SECURITY-2-PSECURE_VIOLATION: Security violation occurred, caused by MAC address ${mac} on port ${n}.`);if(cfg.violation==='restrict')return 'restrict';secDown.add(k);log(d.id,`%PM-4-ERR_DISABLE: psecure-violation error detected on ${shortIf(n)}, putting ${shortIf(n)} in err-disable state`);void vlan;return 'shutdown';},
-  down(d,port){const k=d.id+'|'+port;if(secDown.has(k)&&d.disabled.includes(port)){secDown.delete(k);secMacs.delete(k);}return secDown.has(k);},
+  down(d,port){const k=d.id+'|'+port;if(d.disabled.includes(port)){clearErr(d.id,port);return false;}return secDown.has(k)||bpduDown.has(k);},
   learn(d,vlan,mac,port){if(mac===BCAST)return;let m=macs.get(d.id);if(!m)macs.set(d.id,m=new Map());const prev=m.get(vlan+'|'+mac)?.port;m.set(vlan+'|'+mac,{port,t:clock});return prev;},
  });
  const arpGet=(c:Ctx,d:Device,ip:string)=>{const m=arps.get(d.id),e=m?.get(ip);if(!e)return;const age=isHostDev(d)?HOST_ARP_AGE:IOS_ARP_AGE;
@@ -301,7 +304,7 @@ export function createNetRuntime():NetRuntimeX{
   for(const port of catalogPorts(d)){
    const i=l3.find(x=>x.port===port&&(x.kind==='phys'||x.kind==='nic'));
    const admin=!d.disabled.includes(port),up=on&&!!c.peer.get(d.id+'|'+port)?.link.up;
-   const mem=c.memberUp.get(d.id+'|'+port),status=!admin?'administratively down':(mem??up)&&!c.errDisabled.has(d.id+'|'+port)&&!secDown.has(d.id+'|'+port)?'up':'down';
+   const mem=c.memberUp.get(d.id+'|'+port),status=!admin?'administratively down':(mem??up)&&!c.errDisabled.has(d.id+'|'+port)&&!secDown.has(d.id+'|'+port)&&!bpduDown.has(d.id+'|'+port)?'up':'down';
    rows.push({iface:i?.name??ifName(d,port),ip:i?.ip??'unassigned',ok:'YES',method:i?.method??'unset',status,protocol:status==='up'?'up':'down'});
    for(const s of l3.filter(x=>x.kind==='sub'&&x.port===port))rows.push({iface:s.name,ip:s.ip??'unassigned',ok:'YES',method:s.method,status,protocol:status==='up'?'up':'down'});
   }
@@ -317,6 +320,7 @@ export function createNetRuntime():NetRuntimeX{
   ping,traceroute,dhcpRenew,arp,macTable,ipBrief,ospfNeighbors,ospfHellos,
   clearArp(id?:string){if(id)arps.delete(id);else arps.clear();},
   routes:(b,id)=>{ctxOf(b);return routesFor(b,id).map(r=>{const k=`${id}|${r.code}|${r.prefix}|${r.mask}|${r.nextHop??''}`;let t=routeSeen.get(k);if(t===undefined){t=clock;routeSeen.set(k,t);}return {...r,age:Math.floor((clock-t)/1000)};});},
+  clearErrDisable:(id:string,port:string)=>clearErr(id,port),
   logs:(b,id)=>{ctxOf(b);return [...(logRing.get(id)??[])];},
   etherChannels:(b:Board,id:string)=>{ctxOf(b);return ecView(b,id);},
   ospfInterfaces:(b:Board,id:string)=>{ctxOf(b);return ospfIfView(b,id);},
