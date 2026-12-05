@@ -39,8 +39,9 @@ export const cliName=(d:Device,p:string):string=>{
  if(f==='fboss'){const j=jackFor(d,p)?.label;if(j&&/^eth\d/.test(j))return j;const i=ports(d).indexOf(p);return p.startsWith('Fo')?`eth1/${31+Math.max(0,ports(d).filter(x=>x.startsWith('Fo')).indexOf(p))}/1`:`eth1/${i+1}/1`;}
  if(f==='eos'){const j=jackFor(d,p)?.label;if(j&&/^Et/.test(j))return j;const i=ports(d).indexOf(p);return `Ethernet${p.startsWith('Fo')?31+ports(d).filter(x=>x.startsWith('Fo')).indexOf(p):i+1}/1`;}
  const j=jackFor(d,p)?.label;const n=j&&!/\s/.test(j)?j:legacyName(d,p);
+ if(d.kind==='server'&&isOcpHost(d))return `eth${Math.max(0,ports(d).indexOf(p))}`;
  if(/\s/.test(n)){
-  if(d.kind==='server')return ({Cu1:'eno1',Cu2:'eno2',Fo1:'ens1f0',Fo2:'ens1f1'} as Record<string,string>)[p]??p;
+  if(d.kind==='server')return isOcpHost(d)?`eth${Math.max(0,ports(d).indexOf(p))}`:({Cu1:'eno1',Cu2:'eno2',Fo1:'ens1f0',Fo2:'ens1f1'} as Record<string,string>)[p]??p;
   return p;
  }
  return n.replace('GigabitEthernet','Gi').replace('TenGigabitEthernet','Te').replace('TwentyFiveGigE','Twe').replace('HundredGigE','Hu');
@@ -99,7 +100,8 @@ export const extOf=(d:Device):NetExt=>(d.net??{}) as NetExt;
 export function patchDevice(b:Board,id:string,delta:Partial<Device>):Board{return {...b,devices:b.devices.map(x=>x.id===id?{...x,...delta}:x)};}
 export function cableOn(b:Board,id:string,p:string){return b.cables.find(x=>(x.a.device===id&&x.a.port===p)||(x.b.device===id&&x.b.port===p));}
 export const linkUp=(b:Board,d:Device,p:string)=>{const c=cableOn(b,d.id,p);return Boolean(c&&carrier(b,c))&&!d.disabled.includes(p);};
-export const hostLabel=(d:Device)=>d.name.replace(/\s+/g,'-').slice(0,18)||'Device';
+export const hostLabel=(d:Device)=>d.name.trim().replace(/\s+/g,'-')||'Device';
+export const isOcpHost=(d:Device)=>/^(yosemite|tioga|grand-teton|bryce)/.test(String(d.modelKey??''));
 export const serialOf=(d:Device,prefix='FOC')=>`${prefix}${(hash(d.id+'sn')%9000+1000)}${String.fromCharCode(65+hash(d.id)%26)}${String.fromCharCode(65+hash(d.id+'x')%26)}${(hash(d.id+'y')%90+10)}`;
 export const uptimeOf=(d:Device)=>{const days=hash(d.id+'up')%40+1,h=hash(d.id+'uph')%24,m=hash(d.id+'upm')%60;return {days,h,m,text:`${days} day${days===1?'':'s'}, ${h} hour${h===1?'':'s'}, ${m} minute${m===1?'':'s'}`};};
 export {deviceModelLabel,at};
@@ -112,11 +114,13 @@ export function pidOf(d:Device):string{
  if(m)return m.toUpperCase();
  return ({switch:'C9300-48P',router:'C8300-2N2S-4T2X',firewall:'FPR-1140',server:'R760',workstation:'PRECISION-5680',ap:'CW9166I',phone:'CP-8841',patch:'CCH-01U'} as Record<string,string>)[d.kind];
 }
-/** Hop IPs out of a traceroute SimResult (engine output lines and events). */
-export function hopsFrom(lines:string[],events:SimEvent[]):(string|null)[]{
+/** Hop IPs out of a traceroute SimResult: SimResult.hops when the engine provides it, else numbered hop lines only. */
+export function hopsFrom(lines:string[],events:SimEvent[],res?:unknown):(string|null)[]{
+ const h=(res as {hops?:unknown[]}|undefined)?.hops;
+ if(Array.isArray(h)&&h.length)return h.map(x=>typeof x==='string'?x:x&&typeof x==='object'?((x as {ip?:string;from?:string}).ip??(x as {from?:string}).from??null):null);
  const hops:(string|null)[]=[];
- for(const l of lines){const m=l.match(/(\d+\.\d+\.\d+\.\d+)/);if(m)hops.push(m[1]);else if(/\*/.test(l))hops.push(null);}
- if(!hops.length)for(const e of events)if(e.kind==='ICMP'&&e.action==='reply'){const m=e.summary.match(/(\d+\.\d+\.\d+\.\d+)/);if(m&&!hops.includes(m[1]))hops.push(m[1]);}
+ for(const l of lines){if(!/^\s*\d+\s/.test(l))continue;const m=l.match(/(\d+\.\d+\.\d+\.\d+)/);hops.push(m?m[1]:null);}
+ if(!hops.length&&!lines.length)for(const e of events)if(e.kind==='ICMP'&&e.action==='reply'){const m=e.summary.match(/(\d+\.\d+\.\d+\.\d+)/);if(m&&!hops.includes(m[1]))hops.push(m[1]);}
  return hops;
 }
 /** Count echo replies that made it back to the source in a ping SimResult. */

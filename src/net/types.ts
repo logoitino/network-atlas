@@ -14,6 +14,7 @@ export type IfaceCfg={
  nativeVlan?:number;                      // 802.1Q native VLAN on trunks (default 1)
  portfast?:boolean;bpduguard?:boolean;
  helper?:string[];                        // ip helper-address (DHCP relay targets)
+ ospfPriority?:number;                    // ip ospf priority (default 1, 0 = never DR/BDR)
 };
 export type StaticRoute={prefix:string;mask:string;nextHop:string;ad?:number};
 export type DhcpPool={name:string;network:string;mask:string;gateway?:string;dns?:string;excluded?:string[]};
@@ -21,6 +22,7 @@ export type OspfCfg={pid:number;routerId?:string;networks:{net:string;wildcard:s
 export type HostCfg={mode:'static'|'dhcp';ip?:string;mask?:string;gateway?:string;dns?:string};
 export type NetConfig={
  ifaces?:Record<string,IfaceCfg>;          // keyed by simulator slot (Cu1, Fo1 …)
+ loopbacks?:Record<string,{ip:string;mask:string;description?:string;shutdown?:boolean}>; // interface Loopback N
  svis?:Record<string,{ip?:string;mask?:string;shutdown?:boolean;description?:string;helper?:string[]}>; // interface vlan N
  vlans?:Record<string,string>;            // vlan id → name (vlan database)
  routes?:StaticRoute[];
@@ -30,7 +32,7 @@ export type NetConfig={
  dhcpPools?:DhcpPool[];
  host?:HostCfg;                           // endpoints (PC, server, phone, AP management)
  lease?:{ip:string;mask:string;gateway?:string;dns?:string;server:string};
- stp?:{priority?:number;mode?:'pvst'|'rapid-pvst'};
+ stp?:{priority?:number;mode?:'pvst'|'rapid-pvst';disabledVlans?:number[]}; // no spanning-tree vlan N
  domain?:string;enableSecret?:string;banner?:string;
  saved?:boolean;                          // copy running-config startup-config
  startup?:string;                         // saved startup-config text
@@ -50,9 +52,18 @@ export type SimEvent={
  kind:PduKind;summary:string;             // e.g. "ICMP echo request 10.0.10.11 → 10.0.20.12 TTL 255"
  layers:{in:string[];out:string[]};       // OSI view, L7→L1, like Packet Tracer's PDU information
  action:'send'|'forward'|'receive'|'reply'|'drop'|'flood'|'learn';
+ lastDevice?:string;                      // device the frame arrived from (Packet Tracer "Last Device")
  reason?:string;
+ /** Packet Tracer "PDU Formats" view: header fields per layer, outermost first. */
+ headers?:{layer:string;fields:[string,string][]}[];
 };
-export type SimResult={events:SimEvent[];ok:boolean;output:string[]};
+export type PingReply={seq:number;from:string;type:'echo-reply'|'unreachable-net'|'unreachable-host'|'unreachable-port'|'ttl-exceeded'|'timeout';ttl?:number;rtt?:number};
+export type TraceHop={ttl:number;from?:string;rtts:(number|null)[]};
+export type SimResult={events:SimEvent[];ok:boolean;output:string[];
+ replies?:PingReply[];                    // ping: one per echo sent (from = real ICMP sender, ttl = TTL as received)
+ hops?:TraceHop[];                        // traceroute: one per TTL probed
+ reason?:string;                          // whole-operation failure cause, e.g. broadcast storm
+};
 export type ArpEntry={ip:string;mac:string;iface:string;age:number;type:'dynamic'|'static'|'self'};
 export type MacEntry={vlan:number;mac:string;port:string;type:'dynamic'|'static'};
 export type RouteEntry={code:'C'|'L'|'S'|'O'|'B'|'S*';prefix:string;mask:string;nextHop?:string;iface?:string;ad:number;metric:number};
@@ -71,7 +82,7 @@ export interface NetRuntime{
  routes(board:Board,device:string):RouteEntry[];
  ipBrief(board:Board,device:string):IpBriefRow[];
  stp(board:Board):StpResult;
- ospfNeighbors(board:Board,device:string):{routerId:string;neighbor:string;iface:string;state:'FULL'|'INIT'|'DOWN'}[];
+ ospfNeighbors(board:Board,device:string):{routerId:string;neighbor:string;iface:string;state:'FULL'|'2WAY'|'INIT'|'DOWN';role:'DR'|'BDR'|'DROTHER'|'-';priority:number}[];
  resolve(board:Board,nameOrIp:string):string|undefined;  // hostname → IP
  hostAddress(board:Board,device:string):{ip?:string;mask?:string;gateway?:string;dns?:string;mode:'static'|'dhcp'|'unset'};
 }

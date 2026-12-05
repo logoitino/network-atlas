@@ -3,6 +3,7 @@ import {test} from 'node:test';
 import * as T from 'three';
 import {blank,catalog,make,ports,type Device,type Kind} from '../src/board.ts';
 import {disposeGroup,meshUsesPanel} from '../src/chassis.ts';
+import {panelSpec} from '../src/panels.ts';
 import {references,type Reference} from '../src/references.ts';
 import {sceneAppliance,sceneCableAppearance,sceneCableCurve,worldSocket,type SceneAnchor} from '../src/sceneCableAnchors.ts';
 
@@ -26,7 +27,7 @@ test('every simulated port has a distinct corresponding socket on the rendered m
      // Panel-driven AP/phone defaults: the bore carries its slot and face (the desk phone's jacks are on its back).
      assert.equal(socket.mesh.userData.socket,slot);assert.equal(socket.mesh.name,`${slot} socket`);
      near(normal,new T.Vector3(0,0,socket.side==='rear'?-1:1));
-     assert.equal(socket.side,d.kind==='phone'?'rear':'front');
+     assert.equal(socket.side,d.kind==='phone'||/^rear/i.test(panelSpec(d).view)?'rear':'front');
      continue;
     }
     assert.equal(socket.side,d.kind==='workstation'?'rear':'front');

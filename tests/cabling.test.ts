@@ -75,6 +75,7 @@ test('SFP28 DAC is electrical twinax for two 25 Gb/s SFP28 slots with DAC select
  assert.match(cableTypeProblem(board,a,end(panel,'Fo1'),'sfp28-dac'),/Passive duplex LC adapter/);
  assert.deepEqual(cableTypesForPair(board,a,end(panel,'Fo1')),[]);
  y.optics.Fo1='DAC';assert.deepEqual(cableTypesForPair(board,a,z),['sfp28-dac']);
+ x.optics.Fo2='empty';y.optics.Fo2='empty'; // second OCP ports (full port map) stay unpopulated
  const linked=quickLinkDevices(board,x.id,y.id);
  assert.equal(linked.ok,true);
  const dac=linked.board.cables[0];

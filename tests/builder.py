@@ -10,6 +10,9 @@ ART=Path(os.environ.get('ATLAS_QA_DIR',str(ROOT)))
 ART.mkdir(exist_ok=True,parents=True)
 
 
+def dev_click(page,loc):
+ bb=loc.bounding_box();page.mouse.click(bb['x']+bb['width']/2,bb['y']+bb['height']*.66)
+
 def run(page):
  page.set_default_timeout(7000)
  errors,requests=[],[]
@@ -278,6 +281,7 @@ def three_d_ports(page):
 
 def library(page):
  button,click,step,select,snap,port,summary,status,errors,_=run(page)
+ page.set_default_timeout(25000)  # 35 devices incl. 128-port chassis: software WebGL is slow
  click('Hide tools')
  cats=page.get_by_role('tablist',name='Device categories').get_by_role('tab');n=0
  for c in range(cats.count()):
@@ -378,7 +382,7 @@ def guide_and_tray(page):
  expect(guide).to_contain_text("isn't connected")
  # hover shows a read-only status summary; it disappears on leave
  body=page.get_by_role('button',name='Select Ethernet switch 1',exact=True).bounding_box()
- page.mouse.move(body['x']+body['width']*.3,body['y']+body['height']/2)
+ page.mouse.move(body['x']+8,body['y']+body['height']/2)
  tip=page.get_by_role('tooltip');expect(tip).to_contain_text('Cisco Catalyst C9300-48P');expect(tip).to_contain_text('Links');expect(tip).to_contain_text('Click to configure')
  page.mouse.move(5,5);expect(tip).to_have_count(0)
  # drag a Cat6 from the cable tray onto the workstation, then click the switch port
@@ -402,7 +406,7 @@ def guide_and_tray(page):
  expect(guide).to_contain_text('is up');page.screenshot(path=str(ART/'atlas-v17-cli.png'))
  # clicking a device shows a setup checklist with one-click fixes
  page.get_by_role('tab',name='Physical').click();page.keyboard.press('Escape')
- b2=page.get_by_role('button',name='Select Ethernet switch 1',exact=True).bounding_box();page.mouse.click(b2['x']+b2['width']*.3,b2['y']+b2['height']/2)
+ b2=page.get_by_role('button',name='Select Ethernet switch 1',exact=True).bounding_box();page.mouse.click(b2['x']+8,b2['y']+b2['height']/2)
  chk=page.get_by_role('region',name='Setup checklist');expect(chk).to_contain_text('Set up Ethernet switch 1')
  nxt=next(d for d in snap()['devices'] if d['id']==sw);assert nxt['power']
  page.get_by_role('dialog',name='Device settings').get_by_role('button',name='Power off').click()
@@ -435,7 +439,7 @@ def deep_ports(page):
  click('Hide tools');click('Tidy layout');page.wait_for_timeout(600)
  # port numbers are hidden at overview zoom and appear when zoomed to a device
  expect(page.locator('[data-device="practice-access"] .fp-portno')).to_have_count(0)
- page.locator('[data-device="practice-access"] [role=button]').first.click()
+ dev_click(page,page.locator('[data-device="practice-access"] [role=button]').first)
  page.keyboard.press('f');page.wait_for_timeout(500)
  assert page.locator('[data-device="practice-access"] .fp-portno').count()>=56
  expect(page.locator('[data-device="practice-access"] .fp-legend').first).to_be_visible()
@@ -485,25 +489,25 @@ def pt_workflow(page):
  # Add simple PDU in realtime: first try may lose a packet to router ARP; second succeeds
  page.keyboard.press('p')
  for _ in range(2):
-  page.locator(f'[data-device="{ids["PC1"]}"] [role=button]').first.click();page.locator(f'[data-device="{ids["PC2"]}"] [role=button]').first.click()
+  dev_click(page,page.locator(f'[data-device="{ids["PC1"]}"] [role=button]').first);dev_click(page,page.locator(f'[data-device="{ids["PC2"]}"] [role=button]').first)
  expect(status).to_contain_text('Successful')
  # simulation mode steps through frames with OSI details
  page.get_by_role('button',name='Simulation',exact=True).click()
- page.locator(f'[data-device="{ids["PC1"]}"] [role=button]').first.click();page.locator(f'[data-device="{ids["PC2"]}"] [role=button]').first.click()
+ dev_click(page,page.locator(f'[data-device="{ids["PC1"]}"] [role=button]').first);dev_click(page,page.locator(f'[data-device="{ids["PC2"]}"] [role=button]').first)
  sim=page.get_by_role('region',name='Simulation panel');expect(sim.locator('.sim-events tbody tr').first).to_be_visible()
  sim.get_by_role('button',name='Pause').click() if sim.get_by_role('button',name='Pause').count() else None
  sim.locator('.sim-events tbody tr button').first.click()
  det=page.get_by_role('dialog',name='PDU information');expect(det).to_contain_text('Layer');page.screenshot(path=str(ART/'atlas-v19-sim.png'));det.get_by_role('button',name='Close PDU information').click()
  page.get_by_role('button',name='Realtime',exact=True).click();page.keyboard.press('v')
  # Desktop: Windows command prompt on PC1
- page.locator(f'[data-device="{ids["PC1"]}"] [role=button]').first.click()
+ dev_click(page,page.locator(f'[data-device="{ids["PC1"]}"] [role=button]').first)
  page.get_by_role('tab',name='Desktop').click();page.get_by_role('tab',name='Command Prompt').click()
  cmd=page.get_by_label('Command prompt input');cmd.fill('ipconfig');cmd.press('Enter');cmd.fill('ping 10.0.20.12');cmd.press('Enter')
  log=page.get_by_role('log',name='Command output');expect(log).to_contain_text('10.0.10.11');expect(log).to_contain_text('Reply from 10.0.20.12')
  page.screenshot(path=str(ART/'atlas-v19-desktop.png'))
  # Config tab on the switch: add a VLAN, see the IOS equivalent
  page.keyboard.press('Escape')
- page.locator(f'[data-device="{ids["SW1"]}"] [role=button]').first.click();page.get_by_role('tab',name='Config').click()
+ dev_click(page,page.locator(f'[data-device="{ids["SW1"]}"] [role=button]').first);page.get_by_role('tab',name='Config').click()
  cfg=page.get_by_role('region',name='Device configuration');cfg.get_by_role('button',name='VLAN database').click()
  cfg.get_by_label('VLAN number').fill('30') if cfg.get_by_label('VLAN number').count() else cfg.locator('input').first.fill('30')
  cfg.get_by_role('button',name='Add',exact=True).click();expect(cfg.get_by_label('Equivalent IOS commands')).to_contain_text('vlan 30')
@@ -513,13 +517,13 @@ def pt_workflow(page):
  box.fill('show vlan brief');box.press('Enter');expect(cli.locator('.live-cli-log')).to_contain_text('VLAN0030')
  page.keyboard.press('Escape')
  # Inspect tool shows ARP/MAC tables learned from the pings
- page.keyboard.press('i');page.locator(f'[data-device="{ids["SW1"]}"] [role=button]').first.click()
+ page.keyboard.press('i');dev_click(page,page.locator(f'[data-device="{ids["SW1"]}"] [role=button]').first)
  ins=page.get_by_role('dialog',name=re.compile('Inspect'));expect(ins).to_contain_text('MAC table');expect(ins.locator('td.mono').first).to_be_visible()
  page.keyboard.press('v')
  # Meta pod: FBOSS CLI on a rack switch
  page.get_by_role('tab',name='Labs').click();click('Load Meta F16-style pod');page.wait_for_timeout(900)
  rsw=next(d for d in snap()['devices'] if d['name'].startswith('rsw001'))
- page.locator(f'[data-device="{rsw["id"]}"] [role=button]').first.click();page.get_by_role('tab',name='CLI').click()
+ dev_click(page,page.locator(f'[data-device="{rsw["id"]}"] [role=button]').first);page.get_by_role('tab',name='CLI').click()
  cli=page.get_by_role('dialog',name='Device CLI');box=cli.locator('.live-cli-form input');box.fill('fboss2 show port');box.press('Enter')
  expect(cli.locator('.live-cli-log')).to_contain_text('eth1/1/1');page.screenshot(path=str(ART/'atlas-v19-fboss.png'))
  assert not errors,errors

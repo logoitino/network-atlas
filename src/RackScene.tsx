@@ -5,7 +5,7 @@ import * as T from 'three';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {at,deviceUnits,rackStandard,usesOrv3Adapter,CABLE_TYPES,W,H,type Board,type Device} from './board';
 import {linkDetail} from './hardware';
-import {addPortHitTargets,CABLE_COLORS,portFromHits,portHighlight,sceneAppliance,sceneCableAppearance,sceneCableCurve,worldSocket,type PortRef,type SceneAppliance} from './sceneCableAnchors';
+import {type SceneAnchor,addPortHitTargets,CABLE_COLORS,portFromHits,portHighlight,sceneAppliance,sceneCableAppearance,sceneCableCurve,worldSocket,type PortRef,type SceneAppliance} from './sceneCableAnchors';
 import {stackChain} from './stacking';
 import type {HoverAnchor} from './LiveManage';
 
@@ -88,16 +88,40 @@ function registerPortProbe(kind:Atlas3dPort['scene'],appliances:Map<string,Scene
  return()=>{if(window.__atlas3dPorts===probe)delete window.__atlas3dPorts;};
 }
 
-function addPhysicalCables(layer:T.Object3D,board:Board,appliances:Map<string,SceneAppliance>,highlight:readonly string[],curves:CableCurves,radius:number){
+/** Where a racked device sits, for structured cable routing (rack centre x, half rack width, rack id). */
+type RackSlot={rack:string;x:number;half:number};
+type Routing={racks:Map<string,RackSlot>;trayY:number};
+/** Data-center routing: out of the port, sideways into the rack's vertical cable manager, then either along the
+   manager to the far port (same rack and face) or up into the overhead ladder tray, across, and down the far
+   rack's manager. Each cable gets its own small lane offset so bundles stay readable. */
+function managedCurve(a:SceneAnchor,b:SceneAnchor,ra:RackSlot,rb:RackSlot,trayY:number,lane:number):T.CurvePath<T.Vector3>{
+ const off=((lane%9)-4)*.009;
+ const out=(s:SceneAnchor)=>s.point.clone().addScaledVector(s.normal,.05);
+ const side=(s:SceneAnchor,r:RackSlot)=>r.x+(s.point.x>=r.x?1:-1)*(r.half+.045+Math.abs(off)*.5);
+ const p1=out(a),q1=out(b),xa=side(a,ra),xb=side(b,rb);
+ const pts:T.Vector3[]=[a.point.clone(),p1,new T.Vector3(xa,p1.y,p1.z)];
+ if(ra.rack===rb.rack&&Math.sign(a.normal.z)===Math.sign(b.normal.z)&&xa===xb)pts.push(new T.Vector3(xb,q1.y,q1.z));
+ else{
+  const ty=trayY+off*.5,tz=off*2;
+  pts.push(new T.Vector3(xa,ty,p1.z),new T.Vector3(xa,ty,tz),new T.Vector3(xb,ty,tz),new T.Vector3(xb,ty,q1.z),new T.Vector3(xb,q1.y,q1.z));
+ }
+ pts.push(q1,b.point.clone());
+ const path=new T.CurvePath<T.Vector3>();
+ for(let i=0;i<pts.length-1;i++)if(pts[i].distanceTo(pts[i+1])>1e-6)path.add(new T.LineCurve3(pts[i],pts[i+1]));
+ return path;
+}
+function addPhysicalCables(layer:T.Object3D,board:Board,appliances:Map<string,SceneAppliance>,highlight:readonly string[],curves:CableCurves,radius:number,routing?:Routing){
+ let lane=0;
  for(const c of board.cables){
   const a=appliances.get(c.a.device)?.sockets.get(c.a.port),b=appliances.get(c.b.device)?.sockets.get(c.b.port);
   if(!a||!b)continue;
   const verified=highlight.includes(c.id);
   const appearance=sceneCableAppearance(c,linkDetail(board,c).up,verified);
-  const curve=sceneCableCurve(worldSocket(a),worldSocket(b),Boolean(c.type&&CABLE_TYPES[c.type].material==='copper'&&c.media==='fiber'));
+  const ra=routing?.racks.get(c.a.device),rb=routing?.racks.get(c.b.device);
+  const curve=ra&&rb&&routing?managedCurve(worldSocket(a),worldSocket(b),ra,rb,routing.trayY,lane++):sceneCableCurve(worldSocket(a),worldSocket(b),Boolean(c.type&&CABLE_TYPES[c.type].material==='copper'&&c.media==='fiber'));
   curves.set(c.id,curve);
   const cable=new T.Mesh(
-   new T.TubeGeometry(curve,24,radius*appearance.gauge*(verified?1.36:1),7,false),
+   new T.TubeGeometry(curve,ra&&rb?96:24,radius*appearance.gauge*(verified?1.36:1),7,false),
    new T.MeshStandardMaterial({color:appearance.color,roughness:appearance.roughness,metalness:.05,emissive:verified?CABLE_COLORS.verified:0,emissiveIntensity:verified?.32:0})
   );
   cable.castShadow=true;cable.raycast=()=>{};
@@ -252,6 +276,7 @@ export function RackScene({
    mesh.position.set(x,y,z);mesh.name=name;mesh.castShadow=true;mesh.receiveShadow=true;scene.add(mesh);return mesh;
   };
 
+  const rackSlots=new Map<string,RackSlot>();let rackTop=0;
   const appliances=new Map<string,SceneAppliance>(),rearCenters=new Map<string,T.Vector3>(),pickables:T.Object3D[]=[],h=.09,base=.07;
   const holeGeo=new T.BoxGeometry(.012,.012,.004),holeMat=new T.MeshBasicMaterial({color:0xa9b2b8});
   for(const [i,r] of board.racks.entries()){
@@ -273,6 +298,9 @@ export function RackScene({
    const holes=new T.InstancedMesh(holeGeo,holeMat,r.units*2),m=new T.Matrix4();
    for(let uIdx=0;uIdx<r.units;uIdx++)for(const [k,dx] of [-.565*wS,.565*wS].entries())holes.setMatrixAt(uIdx*2+k,m.makeTranslation(x+dx,base+(uIdx+.5)*hU,.481));
    holes.raycast=()=>{};scene.add(holes);
+   // Vertical cable managers on both sides of the rack (the cable path runs just inside these channels).
+   for(const sd of [-1,1]){box(.05,r.units*hU,.02,x+sd*(.6*wS+.05),base+r.units*hU/2,.47,0x23292e,.2,.7,'vertical cable manager');box(.05,r.units*hU,.02,x+sd*(.6*wS+.05),base+r.units*hU/2,-.47,0x23292e,.2,.7,'vertical cable manager');}
+   rackTop=Math.max(rackTop,top);
 
    for(const d of board.devices.filter(v=>v.rack===r.id)){
     const u=deviceUnits(d),y=base+(d.unit-1+u/2)*hU;
@@ -284,6 +312,7 @@ export function RackScene({
     mesh.userData.deviceId=d.id;castShadows(mesh);addPortHitTargets(appliance,d.id);
     scene.add(mesh);pickables.push(mesh);appliances.set(d.id,appliance);
     centers.set(d.id,{pos:new T.Vector3(x,y,0),halfH:(u*hU)/2+.06});
+    rackSlots.set(d.id,{rack:r.id,x,half:.6*wS});
     rearCenters.set(d.id,new T.Vector3(x,y,-.52));
     if(selected===d.id){
      const sel=new T.Mesh(new T.BoxGeometry(1.18*wS,u*hU+.02,1.08),new T.MeshBasicMaterial({color:DEVICE_SELECTED,wireframe:true}));
@@ -334,7 +363,18 @@ export function RackScene({
    stack.castShadow=true;stack.raycast=()=>{};scene.add(stack);
   }
 
-  addPhysicalCables(scene,board,appliances,highlight,curves,.011);
+  // Overhead ladder tray spanning the row, above the cabinet roofs.
+  const trayY=rackTop+.22;
+  if(board.racks.length){
+   const span=(board.racks.length-1)*1.74+1.6;
+   for(const z of [-.2,.2])box(span,.03,.02,0,trayY-.02,z,0x8c969c,.6,.35,'overhead ladder tray rail');
+   const rungs=Math.max(2,Math.round(span/.18)),rungGeo=new T.BoxGeometry(.02,.012,.4),rungMat=new T.MeshStandardMaterial({color:0x8c969c,metalness:.6,roughness:.35});
+   const ladder=new T.InstancedMesh(rungGeo,rungMat,rungs),mm=new T.Matrix4();
+   for(let k=0;k<rungs;k++)ladder.setMatrixAt(k,mm.makeTranslation(-span/2+(k+.5)*span/rungs,trayY-.035,0));
+   ladder.name='overhead ladder tray rungs';ladder.raycast=()=>{};scene.add(ladder);
+   for(const i of board.racks.keys()){const x=(i-(board.racks.length-1)/2)*1.74;for(const z of [-.2,.2])box(.015,trayY-rackTop-.05,.015,x,rackTop+(trayY-rackTop)/2,z,0x6d777d,.5,.4,'tray hanger');}
+  }
+  addPhysicalCables(scene,board,appliances,highlight,curves,.011,{racks:rackSlots,trayY});
   const ordered=verifiedCurves(highlight,curves);
   const pulse=new T.Mesh(new T.SphereGeometry(.038,12,12),new T.MeshBasicMaterial({color:PULSE}));
   pulse.visible=ordered.length>0&&!reduced.matches;

@@ -67,13 +67,17 @@ export function DeviceCard({board,device,onPatch,onPort,onClose,onChassis,onCLI,
   {panelSpec(d).note&&<p className="map-card-note">{panelSpec(d).note}</p>}
   <DeviceHealth board={board} device={d} onPort={onPort}/>
   <p className="map-card-sub">Ports · click one to configure it, or drag from its dot on the map to cable it.</p>
-  <div className="map-card-ports">{ports(d).map(p=>{
+  {(()=>{const all=ports(d),chip=(p:string)=>{
    const c=cableAt(board,{device:d.id,port:p}),far=c&&opposite(c,{device:d.id,port:p}),peer=far&&at(board,far.device);
    const state=!c?'free':carrier(board,c)?'up':'down';
    return <button key={p} className={`map-port-chip chip-${state}`} onClick={()=>onPort(p)} title={realPortName(d,p)}>
     <span className="chip-slot">{p}</span><span className="chip-name">{realPortName(d,p)}</span><small>{!c?'Free':`${state==='up'?'Up':'Down'} → ${peer?.name??'?'}`}</small>
-   </button>;
-  })}</div>
+   </button>;};
+   const used=all.filter(p=>cableAt(board,{device:d.id,port:p})),free=all.filter(p=>!used.includes(p));
+   if(all.length<=12)return <div className="map-card-ports">{all.map(chip)}</div>;
+   return <><div className="map-card-ports">{used.map(chip)}{free.slice(0,Math.max(0,6-used.length)).map(chip)}</div>
+    <details className="all-ports"><summary>All {all.length} ports · {used.length} cabled</summary><div className="port-mini-grid">{all.map(p=>{const c=cableAt(board,{device:d.id,port:p});return <button key={p} className={`mini-port ${!c?'free':carrier(board,c)?'up':'down'}`} onClick={()=>onPort(p)} title={`${realPortName(d,p)} (${p})`}>{realPortName(d,p).replace(/^(GigabitEthernet|TenGigabitEthernet|TwentyFiveGigE|HundredGigE|Ethernet)/,'')}</button>;})}</div></details></>;
+  })()}
   <div className="map-card-row">
    {d.kind!=='patch'&&<button onClick={()=>onPatch({power:!d.power},`${d.name}: power ${d.power?'off':'on'}.`)}>{d.power?'Power off':'Power on'}</button>}
    <button onClick={onChassis}>360° view</button>

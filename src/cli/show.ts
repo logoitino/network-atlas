@@ -2,7 +2,7 @@
 import {carrier,medium,ports,type Board,type Device} from '../board.ts';
 import {portOptic,portTransceiverLabel,psuPair,hasDualPsu} from '../hardware.ts';
 import {portProfile} from '../switching.ts';
-import {portStat,fmtMac,macFor,deviceHealth} from '../portTelemetry.ts';
+import {portStat,fmtMac,macFor,deviceHealth,hash} from '../portTelemetry.ts';
 import type {NetRuntime,RouteEntry,IpBriefRow,ArpEntry,MacEntry} from '../net/types.ts';
 import {cliName,longIf,extOf,flavorOf,hostLabel,pidOf,serialOf,uptimeOf,mask2len,netOf,classfulLen,len2mask,isIp,inSubnet,ip2n,n2ip,maskToWild,cableOn,linkUp,at,type NetExt} from './common.ts';
 
@@ -16,14 +16,18 @@ export function computeBrief(b:Board,d:Device):IpBriefRow[]{
  for(const p of ports(d)){const st=portStat(b,d,p),c=n.ifaces?.[p];const status=st.state==='disabled'?'administratively down':st.state==='up'?'up':'down';
   rows.push({iface:p,ip:c?.ip??'unassigned',ok:c?.ip?'YES':'NO',method:c?.ip?'manual':'unset',status,protocol:st.state==='up'?'up':'down'});
   for(const [k,s] of Object.entries(c?.sub??{}))rows.push({iface:`${p}.${k}`,ip:s.ip||'unassigned',ok:s.ip?'YES':'NO',method:s.ip?'manual':'unset',status,protocol:st.state==='up'?'up':'down'});}
+ for(const [k,l] of Object.entries(n.loopbacks??{}))rows.push({iface:`Loopback${k}`,ip:l.ip||'unassigned',ok:l.ip?'YES':'NO',method:l.ip?'manual':'unset',status:l.shutdown?'administratively down':'up',protocol:l.shutdown?'down':'up'});
  if(d.kind==='switch'){const svis={...(n.svis??{})};if(!svis['1'])svis['1']={shutdown:true};
   for(const [v,s] of Object.entries(svis).sort((a,b)=>Number(a[0])-Number(b[0]))){const members=ports(d).some(p=>{const pr=portProfile(d,p);return linkUp(b,d,p)&&(pr.mode==='access'?pr.vlan===Number(v):pr.allowed.includes(Number(v)));});
    rows.push({iface:`Vlan${v}`,ip:s.ip??'unassigned',ok:s.ip?'YES':'NO',method:s.ip?'manual':'unset',status:s.shutdown?'administratively down':'up',protocol:!s.shutdown&&members?'up':'down'});}}
  return rows;
 }
-export const ifDisplay=(d:Device,key:string,long=true)=>{if(/^Vlan\d+$/i.test(key))return key;const [p,sub]=key.split('.');const known=ports(d).includes(p);const nm=known?(long?longIf(d,p):cliName(d,p)):key;return sub&&known?`${nm}.${sub}`:nm;};
+export const ifDisplay=(d:Device,key:string,long=true)=>{if(/^(Vlan|Loopback)\d+$/i.test(key))return flavorOf(d)==='nxos'?key.replace('Loopback','loopback').replace('Vlan','Vlan'):key;if(/^lo\d+$/.test(key))return 'Loopback'+key.slice(2);const [p,sub]=key.split('.');const known=ports(d).includes(p);const nm=known?(long?longIf(d,p):cliName(d,p)):key;return sub&&known?`${nm}.${sub}`:nm;};
 export function showIpIntBrief(b:Board,d:Device,rt?:NetRuntime):string{
- const rows=rt?rt.ipBrief(b,d.id):computeBrief(b,d);
+ const local=computeBrief(b,d);let rows=rt?[...rt.ipBrief(b,d.id)]:local;
+ if(rt)for(const r of local)if(/^(Vlan|Loopback)/.test(r.iface)&&!rows.some(x=>x.iface.toLowerCase()===r.iface.toLowerCase()))rows.push(r);
+ const order=(k:string)=>/^Vlan/.test(k)?2e6+Number(k.slice(4)):/^Loopback/.test(k)?1e6+Number(k.slice(8)):ports(d).indexOf(k.split('.')[0])*1000+Number(k.split('.')[1]??0);
+ rows=rows.slice().sort((x,y)=>order(x.iface)-order(y.iface)).map(r=>r.ip==='unassigned'||!r.ip?{...r,ip:'unassigned',ok:'NO' as const,method:'unset' as const}:r);
  if(flavorOf(d)==='nxos'){
   const l3=rows.filter(r=>r.ip!=='unassigned');
   return ['IP Interface Status for VRF "default"(1)','Interface            IP Address      Interface Status',...l3.map(r=>`${ifDisplay(d,r.iface,false).padEnd(20)} ${r.ip.padEnd(15)} protocol-${r.protocol}/link-${r.status==='up'?'up':'down'}/admin-${r.status==='administratively down'?'down':'up'}`)].join('\n');
@@ -36,6 +40,7 @@ export function computeRoutes(b:Board,d:Device):RouteEntry[]{
  const add=(ip:string,mask:string,iface:string,up:boolean)=>{if(!up)return;out.push({code:'C',prefix:netOf(ip,mask),mask,iface,ad:0,metric:0},{code:'L',prefix:ip,mask:'255.255.255.255',iface,ad:0,metric:0});};
  for(const p of ports(d)){const c=n.ifaces?.[p];const up=linkUp(b,d,p);if(c?.ip&&c.mask&&isL3Port(d,p))add(c.ip,c.mask,p,up);for(const [k,s] of Object.entries(c?.sub??{}))if(s.ip)add(s.ip,s.mask,`${p}.${k}`,up);}
  for(const [v,s] of Object.entries(n.svis??{}))if(s.ip&&s.mask&&!s.shutdown)add(s.ip,s.mask,`Vlan${v}`,true);
+ for(const [k,l] of Object.entries(n.loopbacks??{}))if(l.ip&&l.mask&&!l.shutdown)add(l.ip,l.mask,`Loopback${k}`,true);
  for(const r of n.routes??[])if(out.some(e=>e.code==='C'&&inSubnet(r.nextHop,e.prefix,e.mask)))out.push({code:r.prefix==='0.0.0.0'&&r.mask==='0.0.0.0'?'S*':'S',prefix:r.prefix,mask:r.mask,nextHop:r.nextHop,ad:r.ad??1,metric:0});
  return out;
 }
@@ -51,11 +56,11 @@ const IOS_CODES=`Codes: L - local, C - connected, S - static, R - RIP, M - mobil
        a - application route
        + - replicated route, % - next hop override, p - overrides from PfR
        & - replicated local route overrides by connected`;
-export function showIpRoute(b:Board,d:Device,rt?:NetRuntime):string{
+export function showIpRoute(b:Board,d:Device,rt?:NetRuntime,filter?:(r:RouteEntry)=>boolean):string{
  if(d.kind==='switch'&&!extOf(d).ipRouting&&flavorOf(d)==='ios'){
   const gw=extOf(d).host?.gateway;return gw?`Default gateway is ${gw}\n\nHost               Gateway           Last Use    Total Uses  Interface\nICMP redirect cache is empty`:'Default gateway is not set\n\nHost               Gateway           Last Use    Total Uses  Interface\nICMP redirect cache is empty';
  }
- const rs=(rt?rt.routes(b,d.id):computeRoutes(b,d)).slice().sort((x,y)=>ip2n(x.prefix)-ip2n(y.prefix)||mask2len(x.mask)-mask2len(y.mask));
+ const rs=(rt?rt.routes(b,d.id):computeRoutes(b,d)).filter(r=>!filter||filter(r)).sort((x,y)=>ip2n(x.prefix)-ip2n(y.prefix)||mask2len(x.mask)-mask2len(y.mask));
  const nm=(i?:string)=>i?ifDisplay(d,i):'';
  if(flavorOf(d)==='nxos'){
   const lines=['IP Route Table for VRF "default"',"'*' denotes best ucast next-hop","'**' denotes best mcast next-hop","'[x/y]' denotes [preference/metric]","'%<string>' in via output denotes VRF <string>",''];
@@ -63,7 +68,7 @@ export function showIpRoute(b:Board,d:Device,rt?:NetRuntime):string{
   return lines.join('\n');
  }
  const def=rs.find(r=>r.code==='S*'||(r.prefix==='0.0.0.0'&&r.mask==='0.0.0.0'));
- const lines=[IOS_CODES,'',def?`Gateway of last resort is ${def.nextHop??'0.0.0.0'} to network 0.0.0.0`:'Gateway of last resort is not set',''];
+ const lines=[IOS_CODES,'',filter?'':def?`Gateway of last resort is ${def.nextHop??'0.0.0.0'} to network 0.0.0.0`:'Gateway of last resort is not set',''];
  const groups=new Map<string,RouteEntry[]>();
  for(const r of rs){const cl=classfulLen(r.prefix),k=r.prefix==='0.0.0.0'&&r.mask==='0.0.0.0'?'default':`${netOf(r.prefix,len2mask(cl))}/${cl}`;groups.set(k,[...(groups.get(k)??[]),r]);}
  const line=(r:RouteEntry,indent:string)=>{const code=r.code.padEnd(2);const pfx=`${r.prefix}/${mask2len(r.mask)}`;
@@ -156,7 +161,7 @@ export function showIntBriefNx(b:Board,d:Device):string{
 
 export function showSpanningTree(b:Board,d:Device,rt?:NetRuntime,only?:number):string{
  if(d.kind!=='switch')return '% Spanning tree is only modeled on switches.';
- const n=extOf(d),mode=n.stp?.mode??'pvst',vlans=[...vlanMembers(b,d).keys()].filter(v=>only===undefined||v===only);
+ const n=extOf(d),mode=n.stp?.mode??(flavorOf(d)==='ios'?'rapid-pvst':'pvst'),dis=new Set(((n.stp??{}) as {disabledVlans?:number[]}).disabledVlans??[]),vlans=[...vlanMembers(b,d).keys()].filter(v=>(only===undefined||v===only)&&!dis.has(v));
  const res=rt?.stp(b);const out:string[]=[];
  if(only!==undefined&&!vlans.length)return `Spanning tree instance(s) for vlan ${only} does not exist.`;
  for(const v of vlans){
@@ -164,7 +169,8 @@ export function showSpanningTree(b:Board,d:Device,rt?:NetRuntime,only?:number):s
   const myP=prio(d),myMac=fmtMac(macFor(d.id,''),'cisco');
   const rootId=res?.rootBridge[v]??d.id,root=at(b,rootId)??d;
   const portsHere=(res?.ports??[]).filter(r=>r.device===d.id&&r.vlan===v);
-  const rows=(portsHere.length?portsHere.map(r=>({p:r.port,role:r.role,state:r.state,cost:r.cost})):ports(d).filter(p=>linkUp(b,d,p)&&!isL3Port(d,p)&&(()=>{const pr=portProfile(d,p);return pr.mode==='access'?pr.vlan===v:pr.allowed.includes(v);})()).map(p=>({p,role:'designated' as const,state:'forwarding' as const,cost:4})));
+  const rows0=(portsHere.length?portsHere.map(r=>({p:r.port,role:r.role,state:r.state,cost:r.cost})):ports(d).filter(p=>linkUp(b,d,p)&&!isL3Port(d,p)&&(()=>{const pr=portProfile(d,p);return pr.mode==='access'?pr.vlan===v:pr.allowed.includes(v);})()).map(p=>({p,role:'designated' as const,state:'forwarding' as const,cost:4})));
+  const rows=rows0.slice().sort((x,y)=>ports(d).indexOf(x.p)-ports(d).indexOf(y.p));
   if(!rows.length)continue;
   const rootPort=rows.find(r=>r.role==='root');
   out.push(`VLAN${String(v).padStart(4,'0')}`,`  Spanning tree enabled protocol ${mode==='rapid-pvst'?'rstp':'ieee'}`,
@@ -225,3 +231,29 @@ export function showEnvironment(b:Board,d:Device):string{
 export function wildOk(w:string){return isIp(w)&&maskToWild(n2ip(0xffffffff-ip2n(w)))===w;}
 export {cableOn,carrier};
 export type {NetExt};
+
+export function routeDetail(b:Board,d:Device,rt:NetRuntime|undefined,ip:string):string{
+ const rs=(rt?rt.routes(b,d.id):computeRoutes(b,d)).filter(r=>inSubnet(ip,r.prefix,r.mask)).sort((x,y)=>mask2len(y.mask)-mask2len(x.mask));
+ const r=rs[0];if(!r)return '% Network not in table';
+ const src:Record<string,string>={C:'connected',L:'connected',S:'static','S*':'static',O:'"ospf 1"',B:'"bgp"'};
+ return [`Routing entry for ${r.prefix}/${mask2len(r.mask)}`,`  Known via ${src[r.code]}, distance ${r.ad}, metric ${r.metric}${r.code==='S*'?', candidate default path':''}`,'  Routing Descriptor Blocks:',`  * ${r.nextHop??`directly connected, via ${ifDisplay(d,r.iface??'')}`}${r.nextHop&&r.iface?`, via ${ifDisplay(d,r.iface)}`:''}`,`      Route metric is ${r.metric}, traffic share count is 1`].join('\n');
+}
+const ospfIfs=(d:Device)=>{const n=extOf(d),o=n.ospf;if(!o)return [];const out:{key:string;ip:string;mask:string;area:number;cost:number}[]=[];
+ const cands:[string,string|undefined,string|undefined,number|undefined][]=[...ports(d).map(p=>[p,n.ifaces?.[p]?.ip,n.ifaces?.[p]?.mask,n.ifaces?.[p]?.ospfCost] as [string,string|undefined,string|undefined,number|undefined]),...Object.entries(n.svis??{}).map(([v,x])=>[`Vlan${v}`,x.ip,x.mask,undefined] as [string,string|undefined,string|undefined,number|undefined]),...Object.entries(n.loopbacks??{}).map(([k,x])=>[`Loopback${k}`,x.ip,x.mask,1] as [string,string|undefined,string|undefined,number|undefined])];
+ for(const [key,ip,mask,cost] of cands){if(!ip||!mask)continue;const nw=o.networks.find(x=>{const m=n2ip(0xffffffff-ip2n(x.wildcard));return netOf(ip,m)===netOf(x.net,m);});if(nw)out.push({key,ip,mask,area:nw.area,cost:cost??1});}
+ return out;};
+export function ospfIfBrief(b:Board,d:Device):string{const o=extOf(d).ospf;if(!o)return '';
+ return ['Interface    PID   Area            IP Address/Mask    Cost  State Nbrs F/C',...ospfIfs(d).map(x=>`${ifDisplay(d,x.key,false).padEnd(12)} ${String(o.pid).padEnd(5)} ${String(x.area).padEnd(15)} ${`${x.ip}/${mask2len(x.mask)}`.padEnd(18)} ${String(x.cost).padEnd(5)} ${(/^Loopback/.test(x.key)?'LOOP':o.passive?.includes(x.key)?'DR':'DR').padEnd(5)} 0/0`)].join('\n');}
+export function ospfDatabase(b:Board,d:Device,rt?:NetRuntime):string{const o=extOf(d).ospf;if(!o)return '';
+ const rid=(x:Device)=>extOf(x).ospf?.routerId??[...Object.values(extOf(x).loopbacks??{}).map(l=>l.ip),...Object.values(extOf(x).ifaces??{}).map(i=>i.ip)].filter((v):v is string=>Boolean(v)).sort((p,q)=>ip2n(q)-ip2n(p))[0]??'0.0.0.0';
+ const me=rid(d),nbr=(rt?.ospfNeighbors(b,d.id)??[]).map(x=>x.routerId);const areas=[...new Set(o.networks.map(x=>x.area))];
+ const routers=[me,...nbr.filter(x=>x!==me)];
+ return [`
+            OSPF Router with ID (${me}) (Process ID ${o.pid})`,...areas.flatMap(a=>['',`		Router Link States (Area ${a})`,'','Link ID         ADV Router      Age         Seq#       Checksum Link count',...routers.map(r=>`${r.padEnd(15)} ${r.padEnd(15)} ${String(100+hash(r)%1500).padEnd(11)} 0x8000000${hash(r)%9+1} 0x00${(hash(r+'c')%0xffff).toString(16).toUpperCase().padStart(4,'0')}   ${r===me?ospfIfs(d).filter(x=>x.area===a).length:1}`)])].join('\n');}
+export function stpRoot(b:Board,d:Device,rt?:NetRuntime):string{const res=rt?.stp(b);
+ const rows=[...vlanMembers(b,d).keys()].map(v=>{const rootId=res?.rootBridge[v]??d.id,root=at(b,rootId)??d,pr=(extOf(root).stpVlan?.[String(v)]??extOf(root).stp?.priority??32768)+v;const rp=(res?.ports??[]).find(x=>x.device===d.id&&x.vlan===v&&x.role==='root');
+  return `VLAN${String(v).padStart(4,'0')}         ${String(pr).padStart(5)} ${fmtMac(macFor(root.id,''),'cisco')}  ${String(rp?.cost??0).padStart(9)}    2   20  15  ${rp?cliName(d,rp.port):''}`;});
+ return ['                                        Root    Hello Max Fwd','Vlan                   Root ID          Cost    Time  Age Dly  Root Port','---------------- -------------------- --------- ----- --- ---  ------------',...rows].join('\n');}
+export function stpSummary(b:Board,d:Device):string{const n=extOf(d),mode=n.stp?.mode??(flavorOf(d)==='ios'?'rapid-pvst':'pvst');const vs=[...vlanMembers(b,d)];
+ const pf=ports(d).filter(p=>n.ifaces?.[p]?.portfast).length,bg=ports(d).filter(p=>n.ifaces?.[p]?.bpduguard).length;
+ return [`Switch is in ${mode} mode`,`Root bridge for: ${vs.map(([v])=>`VLAN${String(v).padStart(4,'0')}`).join(', ')||'none'}`,'Extended system ID                      is enabled',`Portfast Default                        is disabled`,`Portfast Edge BPDU Guard Default        is disabled`,`Portfast ports configured               : ${pf}`,`BPDU Guard ports configured             : ${bg}`,'Loopguard Default                       is disabled','EtherChannel misconfig guard            is enabled','UplinkFast                              is disabled','BackboneFast                            is disabled','Pathcost method used                    is short','','Name                   Blocking Listening Learning Forwarding STP Active','---------------------- -------- --------- -------- ---------- ----------',...vs.map(([v,ps])=>`VLAN${String(v).padStart(4,'0')}                      0         0        0 ${String(ps.length).padStart(10)} ${String(ps.length).padStart(10)}`)].join('\n');}

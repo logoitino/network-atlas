@@ -4,6 +4,7 @@ import {physicalPortForSlot} from './physicalPorts.ts';
 import {realPortName,deviceModelLabel} from './references.ts';
 import {portProfile} from './switching.ts';
 import {cableAt,opposite} from './builderGuide.ts';
+import {patchPartner} from './panels.ts';
 import {CAGE_RATE,QSFP_OPTICS,isCageClass,isQsfpOptic,opticFitsCage} from './optics.ts';
 
 /* Simulated, deterministic per-port telemetry. Every value is derived from the board (cables, optics,
@@ -57,7 +58,7 @@ function farActive(b:Board,e:Endpoint):{end:Endpoint;via?:string;hops:number}|un
   const c=cableAt(b,cur);if(!c)return;
   const far=opposite(c,cur),fd=at(b,far.device);if(!fd)return;hops++;
   if(fd.kind!=='patch')return {end:far,via,hops};
-  via=fd.name;const other=ports(fd).find(p=>p!==far.port);if(!other)return;
+  via=fd.name;const other=patchPartner(far.port);if(!other||!ports(fd).includes(other))return;
   cur={device:fd.id,port:other};
  }
 }
@@ -82,7 +83,9 @@ function macsBehind(b:Board,d:Device,p:string){
  return out.slice(0,24);
 }
 
-export function portStat(b:Board,d:Device,p:string):PortStat{
+/** Offered load the engine measured on a port (bits/s); absent = idle lab carrying control traffic only. */
+export type PortTraffic={inBps:number;outBps:number};
+export function portStat(b:Board,d:Device,p:string,traffic?:PortTraffic):PortStat{
  const e={device:d.id,port:p},c=cableAt(b,e),ph=physicalPortForSlot(d,p),name=realPortName(d,p);
  const prof=d.kind==='switch'?portProfile(d,p):undefined,mode=prof?(prof.mode==='access'?`access · VLAN ${prof.vlan}`:`trunk · ${prof.allowed.join(',')}`):d.kind==='patch'?'passive':`host · VLAN ${d.vlan}`;
  const seed=`${d.id}:${p}`;
@@ -124,15 +127,16 @@ export function portStat(b:Board,d:Device,p:string):PortStat{
   poe=!dem?{cls:0,watts:0,max:30,status:'none',device:''}:state==='disabled'||!deviceOnline(d)?{cls:dem.cls,watts:0,max:30,status:'disabled',device:fd!.name}:c&&far?{cls:dem.cls,watts:Math.round(dem.watts*(.86+frac(seed+'w')*.1)*10)/10,max:30,status:'delivering',device:fd!.name}:{cls:0,watts:0,max:30,status:'off',device:''};
  }
  // Counters: grow with "uptime" (stable hash), errors only when the link is unhealthy.
- const up=state==='up',base=hash(seed)%900000+40000,load=up?.04+frac(seed+'u')*.31:0;
- const inPkts=up?base*37+hash(seed+'i')%9999:hash(seed+'old')%400,outPkts=up?base*29+hash(seed+'o')%9999:hash(seed+'old2')%300;
- const flaps=hash(seed+'f')%3+(state==='down'?1:0);
- const counters={inPkts,outPkts,inBytes:inPkts*612,outBytes:outPkts*744,inErr:state==='down'?hash(seed+'e')%40+3:0,crc:dom?.status==='low'?hash(seed+'c')%90+5:0,drops:up&&load>.3?hash(seed+'d')%12:0,inRate:Math.round(rate*load*1e6*.9),outRate:Math.round(rate*load*1e6*.7),util:Math.round(load*1000)/10};
+ // Idle labs carry only control traffic (LLDP/LACP/BGP keepalives, a few hundred b/s) unless the engine reports load.
+ const up=state==='up',ctl=up?180+hash(seed+'ctl')%420:0,inBps=up?Math.min(rate*1e6,traffic?.inBps??ctl):0,outBps=up?Math.min(rate*1e6,traffic?.outBps??ctl*.9):0;
+ const age=c?.createdAt?Math.max(0,(Date.now()-c.createdAt)/1000):0;
+ const inPkts=up?Math.round(age*inBps/8/180)+hash(seed+'i')%40:0,outPkts=up?Math.round(age*outBps/8/180)+hash(seed+'o')%40:0;
+ const flaps=0;
+ const counters={inPkts,outPkts,inBytes:inPkts*180,outBytes:outPkts*180,inErr:0,crc:dom?.status==='low'?hash(seed+'c')%90+5:0,drops:0,inRate:Math.round(inBps),outRate:Math.round(outBps),util:rate?Math.round(Math.max(inBps,outBps)/(rate*1e6)*1e5)/1000:0};
  const neighbor=fd&&far&&up?{device:fd.id,name:fd.name,port:far.end.port,portName:realPortName(fd,far.end.port),model:deviceModelLabel(fd),via:far.via}:undefined;
  const speedLabel=state!=='up'?(state==='notconnect'?'auto':'—'):rateLabel(rate);
- const hrs=hash(seed+'h')%96+1;
  return {device:d.id,port:p,name,state,reason,connector:ph?.connector??'—',speed:rate,speedLabel,duplex:up?'full':'—',mtu:prof?.mode==='trunk'?9216:1500,mode,media:c?(c.type??c.media):'none',cable:c,lengthM,poe,dom,counters,neighbor,
-  macs:d.kind==='switch'?macsBehind(b,d,p):[],mac:macFor(d.id,p),lastChange:state==='notconnect'?'never':`${hrs}h${String(hash(seed+'m')%60).padStart(2,'0')}m ago`,flaps};
+  macs:d.kind==='switch'?macsBehind(b,d,p):[],mac:macFor(d.id,p),lastChange:c?.createdAt?ago(Date.now()-c.createdAt):'never',flaps};
 }
 
 export function poeSummary(b:Board,d:Device){
@@ -148,3 +152,20 @@ export function deviceHealth(b:Board,d:Device){
 }
 export const fmtCount=(n:number)=>n.toLocaleString('en-US');
 export const fmtRate=(bps:number)=>bps>=1e9?`${(bps/1e9).toFixed(2)} Gb/s`:bps>=1e6?`${(bps/1e6).toFixed(1)} Mb/s`:bps>=1e3?`${(bps/1e3).toFixed(0)} kb/s`:`${bps} b/s`;
+
+const ago=(ms:number)=>{const s=Math.max(0,Math.round(ms/1000));return s<60?`${s}s ago`:s<3600?`${Math.floor(s/60)}m${String(s%60).padStart(2,'0')}s ago`:s<86400?`${Math.floor(s/3600)}h${String(Math.floor(s/60)%60).padStart(2,'0')}m ago`:`${Math.floor(s/86400)}d${Math.floor(s/3600)%24}h ago`;};
+
+/** FBOSS-style port speed profile for the port as cabled/optic-seated (for `fboss2 show port` style output). */
+export function portProfileName(d:Device,p:string):string{
+ const c=physicalPortForSlot(d,p)?.connector,o=portOptic(d,p),q=isQsfpOptic(o)?QSFP_OPTICS[o]:undefined,copper=Boolean(q&&!q.dom&&q.cable.endsWith('-dac'))||o==='DAC';
+ const media=copper?'COPPER':'OPTICAL';
+ if(isCageClass(c)){
+  const rate=q&&opticFitsCage(o as never,c)?q.rate:CAGE_RATE[c];
+  return rate===400?`PROFILE_400G_8_PAM4_RS544X2N_${media}`:rate===200?`PROFILE_200G_4_PAM4_RS544X2N_${media}`:`PROFILE_100G_4_NRZ_RS528_${media}`;
+ }
+ if(c==='QSFP')return `PROFILE_100G_4_NRZ_RS528_${media}`;
+ if(c==='SFP28')return copper?'PROFILE_25G_1_NRZ_CL74_COPPER':'PROFILE_25G_1_NRZ_NOFEC_OPTICAL';
+ if(c==='SFP+')return 'PROFILE_10G_1_NRZ_NOFEC_OPTICAL';
+ if(c==='SFP')return 'PROFILE_1G_1_NRZ_NOFEC_OPTICAL';
+ return 'PROFILE_1G_1_NRZ_NOFEC_COPPER';
+}

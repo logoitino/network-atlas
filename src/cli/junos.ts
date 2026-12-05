@@ -26,6 +26,7 @@ export function junosSet(d:Device):string[]{
    for(const v of names)L.push(`set interfaces ${I} unit 0 family ethernet-switching vlan members ${v}`);}
  }
  for(const [v,s] of Object.entries(n.svis??{}))if(s.ip&&s.mask)L.push(`set interfaces irb unit ${v} family inet address ${s.ip}/${mask2len(s.mask)}`);
+ for(const [k,l] of Object.entries(n.loopbacks??{}))if(l.ip&&l.mask)L.push(`set interfaces lo0 unit ${k} family inet address ${l.ip}/${mask2len(l.mask)}`);
  for(const [v,nm] of Object.entries(n.vlans??{})){L.push(`set vlans ${nm} vlan-id ${v}`);if(n.svis?.[v])L.push(`set vlans ${nm} l3-interface irb.${v}`);}
  for(const r of n.routes??[])L.push(`set routing-options static route ${r.prefix}/${mask2len(r.mask)} next-hop ${r.nextHop}`);
  if(n.ospf){if(n.ospf.routerId)L.push(`set routing-options router-id ${n.ospf.routerId}`);
@@ -34,18 +35,21 @@ export function junosSet(d:Device):string[]{
  if(n.stp?.priority!==undefined)L.push(`set protocols rstp bridge-priority ${n.stp.priority/1024}k`);
  return L;
 }
+type Commit={at:string;set:string[]};
+const commits=(d:Device):Commit[]=>((d.net??{}) as {junosCommits?:Commit[]}).junosCommits??[];
 const vname=(n:NetExt,v:number)=>n.vlans?.[String(v)]??`vlan${v}`;
 const areaDot=(a:number)=>[24,16,8,0].map(s=>Math.floor(a/2**s)%256).join('.');
 
 type Applied={name:string;disabled:string[];portProfiles:Record<string,PortProfile>;net:NetExt};
 function parseSet(d:Device,lines:string[]):{ok:true;v:Applied}|{ok:false;err:string}{
- const n=cloneNet(d);n.ifaces={};n.svis={};n.vlans={};n.routes=[];const keepOspf=n.ospf;delete n.ospf;
+ const n=cloneNet(d);n.ifaces={};n.svis={};n.vlans={};n.routes=[];n.loopbacks={};const keepOspf=n.ospf;delete n.ospf;
  let name=d.name;const disabled:string[]=[],pp:Record<string,PortProfile>={},members:Record<string,string[]>={},modes:Record<string,'access'|'trunk'>={};
  const vlanIds:Record<string,number>={};
  for(const l of lines){const m=l.match(/^set vlans (\S+) vlan-id (\d+)/);if(m)vlanIds[m[1]]=Number(m[2]);}
  for(const l of lines){
   const t=l.split(/\s+/).slice(1);let m:RegExpMatchArray|null;
   if((m=l.match(/^set system host-name (\S+)/)))name=m[1];
+  else if((m=l.match(/^set interfaces lo0 unit (\d+) family inet address (\S+)/))){const c=parseCidr(m[2]);if(!c)return {ok:false,err:bad(l,m[2])};n.loopbacks??={};n.loopbacks[m[1]]={ip:c.ip,mask:c.mask};}
   else if((m=l.match(/^set interfaces irb unit (\d+) family inet address (\S+)/))){const c=parseCidr(m[2]);if(!c)return {ok:false,err:bad(l,m[2])};n.svis![m[1]]={ip:c.ip,mask:c.mask};}
   else if((m=l.match(/^set interfaces (\S+) (.*)$/))){
    const p=resolveIf(d,m[1]);if(!p)return {ok:false,err:`[edit interfaces]\n  '${m[1]}'\n    error: device ${m[1]} not found\nerror: configuration check-out failed`};
@@ -103,7 +107,7 @@ function terse(b:Board,d:Device):string{
   for(const [k,s] of Object.entries(c?.sub??{}))rows.push(`${(`${I}.${k}`).padEnd(23)} ${adm.padEnd(5)} ${lk.padEnd(4)} inet     ${s.ip?`${s.ip}/${mask2len(s.mask)}`:''}`);
  }
  const svis=Object.entries(n.svis??{});if(svis.length){rows.push(`${'irb'.padEnd(23)} up    up`);for(const [v,s] of svis)rows.push(`${('irb.'+v).padEnd(23)} up    up   inet     ${s.ip?`${s.ip}/${mask2len(s.mask!)}`:''}`);}
- rows.push(`${'lo0'.padEnd(23)} up    up`,`${'me0'.padEnd(23)} up    up`);
+ rows.push(`${'lo0'.padEnd(23)} up    up`,...Object.entries(n.loopbacks??{}).filter(([,l])=>l.ip).map(([k,l])=>`${('lo0.'+k).padEnd(23)} up    up   inet     ${l.ip}/${mask2len(l.mask)}`),`${'me0'.padEnd(23)} up    up`);
  return rows.join('\n');
 }
 function route(b:Board,d:Device,rt?:NetRuntime):string{
@@ -138,6 +142,8 @@ const OPS:[RegExp,(b:Board,d:Device,m:RegExpMatchArray,s:CliSession,rt?:NetRunti
  [/^sh(o(w)?)? ver\S*$/,(_b,d)=>[`fpc0:`,'--------------------------------------------------------------------------',`Hostname: ${hostLabel(d)}`,`Model: ${pidOf(d).toLowerCase()}`,'Junos: 23.4R1.9',`JUNOS OS Kernel 64-bit  [20231207.0b3e8fa_builder_stable_12_234]`,'(Simulated lab device)'].join('\n')],
  [/^sh(o(w)?)? chassis hardware$/,(_b,d)=>['Hardware inventory:','Item             Version  Part number  Serial number     Description',`Chassis                                ${serialOf(d,'WS37').padEnd(17)} ${pidOf(d)}`,`Pseudo CB 0`,`Routing Engine 0          BUILTIN      BUILTIN           RE-${pidOf(d)}`,`FPC 0            REV 22   650-084176   ${serialOf(d,'WZ').padEnd(17)} ${pidOf(d)}`,...ports(d).filter(p=>p.startsWith('Fo')).map((p,i)=>`  Xcvr ${i}         REV 01   740-031980   ${serialOf({...d,id:d.id+p},'ARM').padEnd(17)} ${d.optics?.[p]==='LR'?'SFP+-10G-LR':'SFP+-10G-SR'}`)].join('\n')],
  [/^sh(o(w)?)? chassis env\S*$/,(b,d)=>S.showEnvironment(b,d)],
+ [/^sh(o(w)?)? ospf neighbor$/,(b,d,_m,_s,rt)=>{const ns=(rt?.ospfNeighbors(b,d.id)??[]) as {routerId:string;neighbor:string;iface:string;state:string;priority?:number;address?:string}[];return ['Address          Interface              State           ID               Pri  Dead',...ns.map(x=>`${(x.address??x.neighbor).padEnd(16)} ${((resolveIf(d,x.iface)?ifn(d,resolveIf(d,x.iface)!):x.iface)+'.0').padEnd(22)} ${x.state.split('/')[0][0]+x.state.split('/')[0].slice(1).toLowerCase().padEnd(15)} ${x.routerId.padEnd(16)} ${String(x.priority??128).padStart(3)}    3${x.routerId.length%10}`)].join('\n');}],
+ [/^sh(o(w)?)? system commit$/,(_b,d)=>{const h=commits(d);return h.length?h.map((c,i)=>`${i}   ${c.at} UTC by admin via cli`).join('\n'):'0   (factory default) by root via other';}],
  [/^sh(o(w)?)? system uptime$/,(_b,d)=>`Current time: ${new Date().toISOString().replace('T',' ').slice(0,19)} UTC\nSystem booted: ${uptimeOf(d).text} ago\n${uptimeOf(d).text.split(',')[0]} up`],
  [/^sh(o(w)?)? interfaces (\S+)$/,(b,d,m)=>{const p=resolveIf(d,m[3]);if(!p)return `error: device ${m[3]} not found`;const st=portStat(b,d,p),C=st.counters;return [`Physical interface: ${ifn(d,p)}, ${d.disabled.includes(p)?'Administratively down':'Enabled'}, Physical link is ${st.state==='up'?'Up':'Down'}`,`  Interface index: ${650+ports(d).indexOf(p)}, SNMP ifIndex: ${510+ports(d).indexOf(p)}`,`  Link-level type: Ethernet, MTU: 1514, LAN-PHY mode, Speed: ${st.speedLabel==='auto'?'10Gbps':st.speedLabel.replace(' ','')}, Duplex: Full-Duplex`,`  Current address: ${fmtMac(st.mac)}, Hardware address: ${fmtMac(st.mac)}`,`  Last flapped   : ${st.lastChange}`,`  Input rate     : ${C.inRate} bps (${Math.round(C.inRate/4900)} pps)`,`  Output rate    : ${C.outRate} bps (${Math.round(C.outRate/5950)} pps)`].join('\n');}],
 ];
@@ -182,12 +188,14 @@ export function runJunos(b:Board,d:Device,session:CliSession,raw:string,rt?:NetR
  if(/^commit check$/.test(line)){const r=parseSet(d,cand);return keep(cand,r.ok?'configuration check succeeds\n\n[edit]':r.err+'\n\n[edit]');}
  if(/^commit( and-quit| comment .*| confirmed( \d+)?)?$/.test(line)){
   const r=parseSet(d,cand);if(!r.ok)return keep(cand,r.err+'\n\n[edit]');
-  const nb=patchDevice(b,d.id,{name:r.v.name,disabled:[...d.disabled.filter(p=>!ports(d).includes(p)),...r.v.disabled],portProfiles:r.v.portProfiles,net:r.v.net});
+  const hist=[{at:new Date().toISOString().replace('T',' ').slice(0,19),set:cand},...commits(d)].slice(0,6);if(commits(d).length===0)hist.splice(1,0,{at:'(previous)',set:junosSet(d)});
+  const nb=patchDevice(b,d.id,{name:r.v.name,disabled:[...d.disabled.filter(p=>!ports(d).includes(p)),...r.v.disabled],portProfiles:r.v.portProfiles,net:{...r.v.net,junosCommits:hist.slice(0,6)} as NetExt});
   const quit=line.includes('and-quit');
   return {board:nb,session:quit?{...s,mode:'exec',candidate:undefined}:{...s,candidate:junosSet({...d,name:r.v.name,disabled:r.v.disabled,portProfiles:r.v.portProfiles,net:r.v.net})},output:`configuration check succeeds\ncommit complete${quit?'\nExiting configuration mode':'\n\n[edit]'}`};
  }
  if(/^rollback( 0)?$/.test(line))return keep(junosSet(d),'load complete\n\n[edit]');
- if(/^rollback \d+$/.test(line))return keep(cand,'error: rollback file not available in lab (only rollback 0)\n\n[edit]');
+ if((m=line.match(/^rollback ([1-5])$/))){const h=commits(d)[Number(m[1])];if(!h)return keep(cand,`error: rollback ${m[1]} not available (${Math.max(0,commits(d).length-1)} commits stored)\n\n[edit]`);return keep(h.set,'load complete\n\n[edit]');}
+ if(/^rollback \d+$/.test(line))return keep(cand,'error: invalid rollback index (0-5 in lab)\n\n[edit]');
  if(/^(exit|quit)( configuration-mode)?$/.test(line)||line==='top'&&false){
   const dirty=compare(junosSet(d),cand);
   return {board:b,session:{...s,mode:'exec',candidate:undefined},output:dirty?'The configuration has been changed but not committed\nExit with uncommitted changes? [yes,no] (yes) yes\n\nExiting configuration mode':'Exiting configuration mode'};

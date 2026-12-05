@@ -1,7 +1,7 @@
 import * as T from 'three';
 import {applianceModels,deviceModelLabel,internalAssemblies,realPortName,references,type InternalPartInfo,type Reference} from './references.ts';
 import type {Board,Device,Kind} from './board.ts';
-import {carrier,deviceUnits,ports} from './board.ts';
+import {basePorts,carrier,deviceUnits,ports} from './board.ts';
 import {panelSpec,usesPanelPorts,RACK_FACE_W,type Extra,type Jack,type PanelSpec} from './panels.ts';
 import {deviceOnline,hasDualPsu,portOptic,psuPair,transceivers} from './hardware.ts';
 import {physicalPortPositions} from './physicalPorts.ts';
@@ -54,6 +54,7 @@ const REF_FINISH:Record<Reference,{body:number;front:number;cage:number;bore:num
 };
 
 export function chassis(key:Reference,detail=true,live?:ChassisLive){
+ const refJacks=panelSpec({kind:'switch',reference:key}).jacks;
  const spec=references[key],root=new T.Group();root.name=spec.model;const depth=spec.ratio*10,z=depth/2;
  const materials=new Map<string,T.Material>(),geometries=new Map<string,T.BufferGeometry>();
  function mat(c:number,metal=.38,rough=.48,emissive=0,ei=0){
@@ -110,7 +111,8 @@ export function chassis(key:Reference,detail=true,live?:ChassisLive){
  else{box(.24,.12,.022,-4.28,.15,front+.02,black,'service marker');box(.21,.095,.028,-4.28,-.13,front+.02,spec.accent,'family accent',.25,.4);}
 
  function buildPort(x:number,y:number,w:number,i:number,fam:'SFP28'|'QSFP28'){
-  const mapped=fam==='SFP28'?(i<=4?PORT_MAP[i-1]:undefined):i<=2?PORT_MAP[3+i]:undefined;
+  // Full port maps: every cage is a simulated slot (legacy six first, the rest from the shared panel layout).
+  const mapped=(fam==='SFP28'?(i<=4?PORT_MAP[i-1]:undefined):i<=2?PORT_MAP[3+i]:undefined)??refJacks[(fam==='SFP28'?0:48)+i-1]?.slot;
   const modelPort=physicalPortPositions({kind:'switch',reference:key}).find(p=>p.family===fam&&p.index===i);
   if(modelPort){x=modelPort.x;y=modelPort.y;}
   const slot=mapped??`${fam} ${i}`;
@@ -121,7 +123,7 @@ export function chassis(key:Reference,detail=true,live?:ChassisLive){
   boxTo(grp,w-.032,.182,.02,x,y,front+.042,black,'cage bore',.1,.85);
   if(detail){
    boxTo(grp,w-.06,.032,.018,x,y-.056,front+.052,hole,'cage latch');
-   if(mapped)boxTo(grp,w,.026,.024,x,y+(i%2===1?.148:-.148),front+.032,mapped.startsWith('Fo')?0x12a5b8:0x2f6fd6,'mapped marker',.2,.4);
+   if(mapped&&(PORT_MAP as readonly string[]).includes(mapped))boxTo(grp,w,.026,.024,x,y+(i%2===1?.148:-.148),front+.032,mapped.startsWith('Fo')?0x12a5b8:0x2f6fd6,'mapped marker',.2,.4);
    portLabels.push({x,y,n:i,top:i%2===1,qsfp:fam==='QSFP28'});
   }
   // Map-scale meshes keep link LEDs (and plugs) on the six simulated cages only.
@@ -229,7 +231,7 @@ function catalystMesh(d:Device,b:Board):T.Group{
 /** 360° inspector mesh for any device, with port LEDs and plugs reflecting the board. */
 export function inspectMesh(d:Device,b:Board):T.Group{
  if(meshUsesPanel(d))return panelMesh(d,b,'inspect');
- const m=legacyInspectMesh(d,b);applyPortLive(m,b,d);return m;
+ const m=legacyInspectMesh(d,b);addExtraSockets(m,d,true);applyPortLive(m,b,d);return m;
 }
 function legacyInspectMesh(d:Device,b:Board):T.Group{
  const live=liveFromBoard(b,d);
@@ -298,7 +300,7 @@ function legacyInspectMesh(d:Device,b:Board):T.Group{
   const tray=new T.Group();tray.name='Splice Tray';tray.userData={slot:'Splice Tray',side:'rear',anchor:[0,.1,-.6]};box(tray,5,.12,1.4,0,-.3,-.7,0x33413f,'illustrative fiber-management tray');tagExplode(tray,0,1,0,.48);root.add(tray);
  }
 
- const devPorts=ports(d);
+ const devPorts=basePorts(d);
  devPorts.forEach((p,idx)=>{
   const px=(d.kind==='server'?1.85:-2.4)+idx*.72,py=d.kind==='router'?-.22:0,frontZ=z+.05;
   const grp=new T.Group();grp.name=`port-${p}`;
@@ -355,7 +357,7 @@ function kindFinish(kind:Device['kind']):{body:number;face:number}{return FINISH
 /** Map/bench/rack-scale mesh for any device, with port LEDs and plugs reflecting the board. */
 export function applianceMesh(d:Device,b:Board):T.Group{
  if(meshUsesPanel(d))return panelMesh(d,b,'map');
- const m=d.reference?chassis(d.reference,false,liveFromBoard(b,d)):legacyApplianceMesh(d,b);applyPortLive(m,b,d);return m;
+ const m=d.reference?chassis(d.reference,false,liveFromBoard(b,d)):legacyApplianceMesh(d,b);addExtraSockets(m,d,false);applyPortLive(m,b,d);return m;
 }
 function legacyApplianceMesh(d:Device,b:Board):T.Group{
  const g=new T.Group(),online=deviceOnline(d),look=kindFinish(d.kind);
@@ -390,7 +392,7 @@ function legacyApplianceMesh(d:Device,b:Board):T.Group{
   led(-.5,h/2-.022,online?FINISH.ledUp:FINISH.ledDown,true,'system LED');
   led(-.5,h/2-.042,FINISH.ledUp,online,'power LED');
  }
- const ps=ports(d);
+ const ps=basePorts(d);
  // Port housings sit behind each simulated socket; the socket bore itself stays at its anchor position.
  ps.forEach((p,idx)=>{
   const px=-.36+idx*.14,fiber=p.startsWith('Fo');
@@ -609,7 +611,9 @@ export function panelDevice<Dv extends PanelDev>(d:Dv):Dv{
  if(!d.reference&&!d.modelKey&&(d.kind==='ap'||d.kind==='phone'))return {...d,modelKey:applianceModels[d.kind][0].key};
  return d;
 }
-export const meshUsesPanel=(d:PanelDev)=>!d.reference&&usesPanelPorts(panelDevice(d));
+/** Rack gear without a reference chassis is drawn from its panel layout too, so every faceplate port has a real socket. */
+export const meshUsesPanel=(d:PanelDev)=>!d.reference&&(usesPanelPorts(panelDevice(d))||RACK_KINDS.has(d.kind));
+const RACK_KINDS=new Set<Kind>(['switch','router','server','firewall','patch','power']);
 
 /** Rack-gear chassis depth in panel units (rack face = 340): switches shallow, servers deep. */
 const RACK_DEPTH:Partial<Record<Kind,number>>={switch:250,router:290,firewall:262,server:430,patch:150,power:300};
@@ -1014,4 +1018,24 @@ export function panelInspectAnchors(d:Device,b:Board):Map<string,PanelAnchor>{
   }
  }finally{disposeGroup(mesh);}
  return out;
+}
+
+/* Full port maps on legacy mesh families (reference chassis, compact appliances): those meshes bind only the
+   original six slots, so every other faceplate slot gets a socket at its panel position on the mesh face.
+   Bores and rigs reuse the module-level unit box and shared materials, so a 56-port switch adds no new GPU resources. */
+export function addExtraSockets(root:T.Group,d:Device,detail:boolean){
+ const have=new Set<string>();root.traverse(o=>{const u=o.userData??{};if(typeof u.socket==='string')have.add(u.socket);if(u.mapped&&typeof u.slot==='string')have.add(u.slot);});
+ const base=new Set(basePorts(d)),extra=ports(d).filter(p=>!base.has(p)&&!have.has(p));if(!extra.length)return;
+ const spec=panelSpec(panelDevice(d)),rear=/^rear/i.test(spec.view),n=rear?-1:1;
+ root.updateMatrixWorld(true);const bb=new T.Box3().setFromObject(root);if(bb.isEmpty())return;
+ const su=(bb.max.x-bb.min.x)/spec.w,sv=(bb.max.y-bb.min.y)/spec.h,cx=(bb.max.x+bb.min.x)/2,cy=(bb.max.y+bb.min.y)/2,z=rear?bb.min.z:bb.max.z;
+ const mat=sharedMat(FINISH.jack,0,0,.1,.85);
+ for(const slot of extra){
+  const j=spec.jacks.find(x=>x.slot===slot);if(!j)continue;
+  const px=cx+(j.x+j.w/2)*su*n,py=cy-(j.y+j.h/2)*sv,w=j.w*su*.8,h=j.h*sv*.7,t=Math.max(1e-4,Math.min(w,h)*.3),side=rear?'rear':'front';
+  const grp=new T.Group();grp.name=`port-${slot}`;grp.userData={slot,label:j.label,side,anchor:[px,py,z+n*t],physical:true,mapped:true};
+  const bore=new T.Mesh(UNIT_BOX,mat);bore.scale.set(w,h,t);bore.position.set(px,py,z+n*t*.5);bore.name=`${slot} socket`;bore.userData={socket:slot,side};grp.add(bore);
+  portRig(grp,{c:new T.Vector3(px,py,z+n*t),u:new T.Vector3(n,0,0),v:new T.Vector3(0,1,0),n:new T.Vector3(0,0,n),w,h,lift:t*.3},{slot,kind:j.type==='rj45'?'rj45':j.type==='lc'?'lc':'cage',detail,copperInCage:j.type!=='rj45'&&slot.startsWith('Cu')});
+  root.add(grp);
+ }
 }

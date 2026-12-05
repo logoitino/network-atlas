@@ -88,7 +88,7 @@ test('router-on-a-stick subinterface and IOS ping/traceroute via runtime',()=>{
  const rt=stubRt();
  assert.match(runLiveCli(r.b,'r1',initialCli,'ping 10.0.10.11',rt).output,/!!!!!\nSuccess rate is 100 percent \(5\/5\)/);
  assert.match(runLiveCli(r.b,'r1',initialCli,'ping srv1 repeat 3',rt).output,/Sending 3, 100-byte ICMP Echos to 10\.0\.20\.12/);
- assert.match(runLiveCli(r.b,'r1',initialCli,'traceroute 10.0.20.12',rt).output,/  2 10\.0\.20\.12/);
+ assert.match(runLiveCli(r.b,'r1',initialCli,'traceroute 10.0.20.12',rt).output,/2 10\.0\.20\.12/);
 });
 
 test('NX-OS needs feature before router ospf / interface vlan',()=>{
@@ -132,11 +132,46 @@ test('Windows ipconfig / renew / ping and Linux ip addr against a stub runtime',
  assert.match(runHostCommand(b,rt,'ws','ipconfig /all').output,/Physical Address[. ]+: 02-[0-9A-F]{2}-/);
  const p=runHostCommand(b,rt,'ws','ping -n 2 srv1').output;assert.match(p,/Pinging srv1 \[10\.0\.20\.12\] with 32 bytes of data:\nReply from 10\.0\.20\.12: bytes=32/);assert.match(p,/Sent = 2, Received = 2, Lost = 0 \(0% loss\)/);
  assert.match(runHostCommand(b,rt,'ws','ping nowhere').output,/Ping request could not find host nowhere/);
- assert.match(runHostCommand(b,rt,'ws','tracert srv1').output,/Trace complete/);
+ assert.match(runHostCommand(b,rt,'ws','tracert srv1').output,/10\.0\.20\.12/);
  assert.match(runHostCommand(b,rt,'ws','foo').output,/'foo' is not recognized as an internal or external command/);
  b=runHostCommand(b,rt,'srv','dhclient eno1').board;
  assert.match(runHostCommand(b,rt,'srv','ip a').output,/2: eno1: <[\s\S]*inet 10\.0\.10\.50\/24 brd 10\.0\.10\.255 scope global dynamic eno1/);
  assert.match(runHostCommand(b,rt,'srv','ip route').output,/default via 10\.0\.10\.1 dev eno1/);
  assert.match(runHostCommand(b,rt,'srv','ping -c 3 10.0.10.1').output,/3 packets transmitted, 3 received, 0% packet loss/);
  assert.match(runHostCommand(b,rt,'srv','foo').output,/-bash: foo: command not found/);
+});
+
+test('review round 1: show int, modifiers, loopback, user mode + enable secret, ? per mode, hop parsing',async()=>{
+ const {consoleStartCli}=await import('../src/manage.ts');const {hopsFrom}=await import('../src/cli/common.ts');
+ let b=lab();
+ assert.match(runLiveCli(b,'sw',initialCli,'show int g1/0/1').output,/GigabitEthernet1\/0\/1 is/);
+ assert.match(runLiveCli(b,'sw',initialCli,'show int status').output,/Port\s+Name\s+Status/);
+ const inc=runLiveCli(b,'sw',initialCli,'show run | include hostname').output;assert.equal(inc,'hostname SW1');
+ assert.match(runLiveCli(b,'sw',initialCli,'sh run | count interface').output,/Number of lines which match regexp = \d+/);
+ assert.match(runLiveCli(b,'sw',{mode:'config',port:''},'do sh run | i ^hostname').output,/^hostname SW1$/);
+ let r=run(b,'r1',['conf t','int lo0','ip address 1.1.1.1 255.255.255.255','exit','int g0/0/0','?','end']);
+ assert.equal(r.d.net!.loopbacks!['0'].ip,'1.1.1.1');assert.doesNotMatch(r.out,/switchport/);
+ assert.match(runLiveCli(r.b,'r1',initialCli,'show ip int brief').output,/Loopback0\s+1\.1\.1\.1/);
+ assert.match(runLiveCli(r.b,'r1',initialCli,'show run').output,/interface Loopback0\n ip address 1\.1\.1\.1 255\.255\.255\.255/);
+ assert.deepEqual(consoleStartCli(b.devices[0]),{mode:'user',port:''});
+ r=run(b,'sw',['conf t','enable secret class','end','disable','enable'],initialCli);assert.match(r.out,/Password: $/m);assert.equal(r.s.confirm,'password');
+ r=run(r.b,'sw',['wrong'],r.s);assert.equal(r.s.mode,'user');r=run(r.b,'sw',['class'],r.s);assert.equal(r.s.mode,'exec');
+ assert.deepEqual(hopsFrom(['','Tracing route to 10.0.20.12 over a maximum of 30 hops','','  1    <1 ms    <1 ms    <1 ms  10.0.10.1','  2     *        *        *     Request timed out.','  3    <1 ms    <1 ms    <1 ms  10.0.20.12','','Trace complete.'],[]),['10.0.10.1',null,'10.0.20.12']);
+ assert.deepEqual(hopsFrom(['traceroute to x (10.0.20.12), 30 hops max, 60 byte packets',' 1  10.0.10.1 (10.0.10.1)  0.4 ms',' 2  10.0.20.12 (10.0.20.12)  0.6 ms'],[]),['10.0.10.1','10.0.20.12']);
+ r=run(b,'sw',['conf t','ip dhcp pool P','network 192.168.20.0 /24','exit','no spanning-tree vlan 10','end']);
+ assert.equal(r.d.net!.dhcpPools![0].mask,'255.255.255.0');assert.deepEqual((r.d.net!.stp as {disabledVlans?:number[]}).disabledVlans,[10]);
+});
+
+test('Junos rollback history and FBOSS ECMP routes / bgp / usage error',()=>{
+ const b={...blank(),devices:[{...make('switch',0),id:'qfx',name:'leaf1',reference:'qfx5120-48y' as const}]};
+ let r=run(b,'qfx',['configure','set system host-name leafA','commit','set system host-name leafB','commit','rollback 1','show | compare']);
+ assert.match(r.out,/host-name leafA/);assert.match(runLiveCli(r.b,'qfx',initialCli,'show system commit').output,/^0 /);
+ const d:Device={...make('switch',0),id:'mp',name:'rsw001.p001.f01.lab1',modelKey:'minipack2' as never,net:{bgp:{asn:65001,routerId:'10.0.0.1',neighbors:[{ip:'10.1.0.1',remoteAs:65000}],networks:[]}}};
+ const fb={...blank(),devices:[d]};
+ assert.equal(cliPrompt(d,initialCli),'[root@rsw001.p001.f01.lab1 ~]#');
+ const rt=stubRt({routes:()=>[{code:'B',prefix:'10.20.0.0',mask:'255.255.0.0',nextHop:'10.1.0.1',iface:'Fo1',ad:20,metric:0},{code:'B',prefix:'10.20.0.0',mask:'255.255.0.0',nextHop:'10.1.0.3',iface:'Fo2',ad:20,metric:0}]});
+ const rr=runLiveCli(fb,'mp',initialCli,'fboss2 show route',rt).output;assert.match(rr,/Network Address: 10\.20\.0\.0\/16\n\t10\.1\.0\.1 dev eth1\/1\/1\n\t10\.1\.0\.3 dev eth1\/2\/1/);
+ assert.match(runLiveCli(fb,'mp',initialCli,'ip route',rt).output,/10\.20\.0\.0\/16 proto bgp metric 20\n\tnexthop via 10\.1\.0\.1 dev fboss2001 weight 1/);
+ assert.match(runLiveCli(fb,'mp',initialCli,'fboss2 show bgp summary',rt).output,/10\.1\.0\.1\s+65000\s+ESTABLISHED/);
+ assert.match(runLiveCli(fb,'mp',initialCli,'fboss2 show bogus',rt).output,/^error: show bogus: subcommand not found/);
 });

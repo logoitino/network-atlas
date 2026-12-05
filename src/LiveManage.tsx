@@ -2,7 +2,7 @@ import type {NetRuntime,SimEvent} from './net/types';
 import {useEffect,useRef,useState} from 'react';
 import {at,carrier,medium,ports,type Board,type Device} from './board';
 import {deviceOnline,hasDualPsu,portOptic,psuPair,transceivers,type OpticKind} from './hardware';
-import {autocompleteCli,cliName,cliPrompt,initialCli,runLiveCli,type CliSession} from './manage';
+import {autocompleteCli,cliName,cliPrompt,consoleStartCli,initialCli,runLiveCli,type CliSession} from './manage';
 import {poeBudget} from './portTelemetry';
 import {portProfile,type Hop} from './switching';
 import {deviceModelLabel,realPortName} from './references';
@@ -118,7 +118,7 @@ export function LiveManageDrawer({
  onDeleteDevice:(id:string)=>void;
  onClose:()=>void;
 }){
- const [session,setSession]=useState<CliSession>(initialCli);
+ const [session,setSession]=useState<CliSession>(()=>consoleStartCli(device));
  const [cmd,setCmd]=useState('');
  const [history,setHistory]=useState<string[]>([]);
  const [histIdx,setHistIdx]=useState(-1);
@@ -127,7 +127,7 @@ export function LiveManageDrawer({
  const outRef=useRef<HTMLPreElement>(null),inRef=useRef<HTMLInputElement>(null);
 
  useEffect(()=>{
-  setSession(initialCli);
+  setSession(consoleStartCli(device));
   setActivePort(ports(device)[0]||'Cu1');
   setLog(`Connected to ${device.name} (${deviceModelLabel(device)}). Type ? for live commands.`);
  },[device.id]);
@@ -137,6 +137,7 @@ export function LiveManageDrawer({
  const lastQueued=useRef(0);
  useEffect(()=>{
   if(!queued||queued.id===lastQueued.current)return;lastQueued.current=queued.id;
+  // Batches run from privileged EXEC (an implicit `enable`), like pasting after logging in.
   let b=board,sess=initialCli,out='',trace:ReturnType<typeof runLiveCli>['trace'];
   for(const line of queued.lines){const pr=cliPrompt(device,sess),res=runLiveCli(b,device.id,sess,line,rt);if(res.events?.length)onEvents?.(res.events,line);out+=`\n\n${pr} ${line}\n${res.output}`;b=res.board;sess=res.session;if(res.trace)trace=res.trace;}
   setSession(sess);setLog(prev=>(prev+out).slice(-18000));setHistory(h=>[...queued.lines.slice().reverse(),...h].slice(0,25));

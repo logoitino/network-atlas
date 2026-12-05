@@ -28,6 +28,7 @@ export type CheckItem={label:string;done:boolean;detail:string;action?:GuideActi
 
 const endpointKinds=new Set(['workstation','server','ap','phone']);
 /** CLI-safe interface name: the vendor name when it is a single token, else the lab slot. */
+const hostIp=(d:Device)=>d.net?.lease?.ip??d.net?.host?.ip;
 export const cliPort=(d:Device,p:string)=>{const j=jackFor(d,p)?.label;const n=j&&!/\s/.test(j)?j:realPortName(d,p);return /\s/.test(n)?p:n;};
 const prompt=(d:Device)=>d.kind==='switch'||d.kind==='router'||d.kind==='firewall';
 
@@ -88,7 +89,7 @@ export function plugCable(b:Board,a:Endpoint,z:Endpoint,type:CableType):{board?:
  }
  const why=cableTypeProblem(next,a,z,type);
  if(why)return {reason:why,seated:[]};
- return {board:{...next,cables:[...next.cables,{id:crypto.randomUUID(),a,b:z,media:CABLE_TYPES[type].media,type}]},reason:'',seated};
+ return {board:{...next,cables:[...next.cables,{id:crypto.randomUUID(),a,b:z,media:CABLE_TYPES[type].media,type,createdAt:Date.now()}]},reason:'',seated};
 }
 /** Cable types that would fit this free port, best first. */
 export function cablesForPort(b:Board,e:Endpoint):CableType[]{return TRAY.filter(t=>acceptsCable(b,e,t).ok);}
@@ -138,7 +139,7 @@ export function deviceChecklist(b:Board,d:Device):CheckItem[]{
  }
  if(endpointKinds.has(d.kind)&&attached.length){
   const peer=b.devices.find(v=>v.id!==d.id&&endpointKinds.has(v.kind)&&v.vlan===d.vlan);
-  if(peer){const r=path(b,d.id,peer.id),ok=r.hops.length>0&&r.hops.every(h=>h.ok);items.push({label:`Reaches ${peer.name}`,done:ok,detail:ok?`VLAN ${d.vlan} path passes`:r.message,action:{kind:'verify',from:d.id,to:peer.id,label:ok?'Show path':'Trace path'}});}
+  if(peer&&!(hostIp(d)&&hostIp(peer)&&d.vlan!==peer.vlan)){const r=path(b,d.id,peer.id),ok=r.hops.length>0&&r.hops.every(h=>h.ok);items.push({label:`Reaches ${peer.name}`,done:ok,detail:ok?`VLAN ${d.vlan} path passes`:r.message,action:{kind:'verify',from:d.id,to:peer.id,label:ok?'Show path':'Trace path'}});}
  }
  // One button per fix: a later step that would repeat an earlier fix just explains itself.
  const seen=new Set<string>();for(const it of items){if(!it.action||it.done)continue;const a=it.action as {kind:string;device?:string;port?:string},k=`${a.kind}:${a.device??''}:${a.kind==='power'||a.kind==='psu'?'':a.port??''}`;if(seen.has(k))it.action=undefined;else seen.add(k);}
@@ -191,7 +192,9 @@ export function liveSuggestion(b:Board,ctx:{device?:string;port?:string}):Sugges
   if(wrong)return {tone:'warn',title:`${sw.name} ${realPortName(sw,wrong.p)} needs configuring`,body:wrong.w!.why,actions:[{kind:'profile',device:sw.id,port:wrong.p,profile:wrong.w!.profile,label:wrong.w!.profile.mode==='access'?`Apply access VLAN ${wrong.w!.profile.vlan}`:`Set trunk · allow ${wrong.w!.profile.allowed.join(', ')}`},{kind:'focus',device:sw.id,port:wrong.p,label:'Open port'}]};
  }
  const eps=b.devices.filter(v=>endpointKinds.has(v.kind));
- if(eps.length>=2){const [x,y]=eps;const r=path(b,x.id,y.id),ok=r.hops.length>0&&r.hops.every(h=>h.ok);return {tone:ok?'ok':'warn',title:ok?'Network passes traffic':'Trace a path',body:ok?`${x.name} reaches ${y.name}. Try Tidy layout, or open a device's CLI.`:r.message,actions:[{kind:'verify',from:x.id,to:y.id,label:`Trace ${x.name} → ${y.name}`},...(ok?[{kind:'tidy',label:'Tidy layout'} as GuideAction]:[])]};}
+ if(eps.length>=2){const [x,y]=eps;const ipx=hostIp(x),ipy=hostIp(y);
+  if(ipx&&ipy&&x.vlan!==y.vlan)return {tone:'info',title:'Test the routed path',body:`${x.name} (${ipx}) and ${y.name} (${ipy}) are in different VLANs, so traffic has to be routed by a router or Layer 3 switch. Press P, click ${x.name} then ${y.name} — or open ${x.name} → Desktop → Command Prompt and ping ${ipy}. Switch to Simulation to watch each hop.`,actions:[]};
+  const r=path(b,x.id,y.id),ok=r.hops.length>0&&r.hops.every(h=>h.ok);return {tone:ok?'ok':'warn',title:ok?'Network passes traffic':'Trace a path',body:ok?`${x.name} reaches ${y.name}. Try Tidy layout, or open a device's CLI.`:r.message,actions:[{kind:'verify',from:x.id,to:y.id,label:`Trace ${x.name} → ${y.name}`},...(ok?[{kind:'tidy',label:'Tidy layout'} as GuideAction]:[])]};}
  return {tone:'ok',title:'Looking good',body:'All links are up and switch ports match their links. Add an endpoint to test reachability.',actions:[]};
 }
 export const unusedCablePairs=(b:Board,a:Endpoint,z:Endpoint)=>cableTypesForPair(b,a,z);

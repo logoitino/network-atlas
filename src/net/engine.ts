@@ -3,22 +3,25 @@ import type {Board,Device} from '../board.ts';
 import {at,ports as catalogPorts} from '../board.ts';
 import {deviceOnline} from '../hardware.ts';
 import {hash} from '../portTelemetry.ts';
-import type {ArpEntry,IpBriefRow,MacEntry,NetRuntime,PduKind,RouteEntry,SimEvent,SimResult,StpResult} from './types.ts';
+import type {PingReply,TraceHop,ArpEntry,IpBriefRow,MacEntry,NetRuntime,PduKind,RouteEntry,SimEvent,SimResult,StpResult} from './types.ts';
 import {isIp,ip2n,n2ip,netOf,sameNet,broadcastOf} from './ip.ts';
-import {BCAST,buildCtx,deliver,hostAddressOf,ifName,isHostDev,isL2Port,isRouterDev,lookupRoute,Rec,shortIf,type Ctx,type L3If,type MacStore} from './topology.ts';
+import {headers,type Pdu} from './pdu.ts';
+import {BCAST,buildCtx,deliver,egressTag,hostAddressOf,ifName,isHostDev,isL2Port,isRouterDev,lookupRoute,Rec,shortIf,type Ctx,type L3If,type MacStore} from './topology.ts';
 export {buildCtx,hostAddressOf,ifName,isHostDev,isRouterDev} from './topology.ts';
 
 type Pkt={src:string;dst:string;ttl:number;proto:'icmp'|'udp';type:number;code:number;size:number;seq:number;kind:PduKind;label?:string};
 type Out={status:'delivered'|'dropped';pkt:Pkt;dev?:Device;inIf?:L3If;reason?:string;hostArp?:boolean;err?:{pkt:Pkt;from:Device};hops:number};
 type Style='win'|'linux'|'ios';
+const round3=(n:number)=>Math.round(n*1000)/1000;
 const HOST_ARP_AGE=300_000,IOS_ARP_AGE=14_400_000;
 const initTtl=(d:Device)=>d.kind==='workstation'?128:isHostDev(d)?64:255;
 const styleOf=(d:Device):Style=>d.kind==='workstation'?'win':isHostDev(d)?'linux':'ios';
+const pduOf=(p:Pkt):Pdu=>({ip:{src:p.src||'0.0.0.0',dst:p.dst,ttl:p.ttl,proto:p.proto==='udp'?17:1,len:20+8+p.size},...(p.proto==='udp'?{udp:{sport:67,dport:67}}:{icmp:{type:p.type,code:p.code,id:hash(p.src+p.dst)%65536,seq:p.seq}})});
 const ipLines=(p:Pkt)=>p.proto==='udp'?[`Layer 7: ${p.label??'UDP data'}`,`Layer 4: UDP`,`Layer 3: IP header Src ${p.src} Dest ${p.dst} TTL ${p.ttl}`]:[`Layer 3: IP header Src ${p.src} Dest ${p.dst} TTL ${p.ttl}, ICMP type ${p.type}${p.code?` code ${p.code}`:''}`];
 const icmpName=(p:Pkt)=>p.proto==='udp'?(p.label??'UDP'):p.type===8?'ICMP echo request':p.type===0?'ICMP echo reply':p.type===11?'ICMP time exceeded':p.type===3?(p.code===0?'ICMP destination net unreachable':p.code===1?'ICMP destination host unreachable':'ICMP port unreachable'):`ICMP type ${p.type}`;
 
 export function createNetRuntime():NetRuntime&{ospfHellos(board:Board):SimResult;clock():number}{
- let clock=0,topo='';
+ let clock=0,topo='';const lastUnreach=new Map<string,number>();
  const macs=new Map<string,Map<string,{port:string;t:number}>>();
  const arps=new Map<string,Map<string,{mac:string;iface:string;t:number}>>();
  const ctxOf=(b:Board):Ctx=>{const c=buildCtx(b);if(c.topo!==topo){topo=c.topo;macs.clear();}seedProtocolArp(c);return c;};
@@ -30,8 +33,8 @@ export function createNetRuntime():NetRuntime&{ospfHellos(board:Board):SimResult
    for(const list of c.ifs.values()){const nbr=list.find(i=>i.ip===ip&&i.up);if(nbr){pair(me,nbr);break;}}}}
  };
  const macStore=(c:Ctx):MacStore=>({
-  lookup(d,vlan,mac){const m=macs.get(d.id),e=m?.get(vlan+'|'+mac);if(!e)return;if(!e.port.startsWith('Stack:')){const pe=c.peer.get(d.id+'|'+e.port);if(!pe?.link.up){m!.delete(vlan+'|'+mac);return;}}return e.port;},
-  learn(d,vlan,mac,port){if(mac===BCAST)return;let m=macs.get(d.id);if(!m)macs.set(d.id,m=new Map());m.set(vlan+'|'+mac,{port,t:clock});},
+  lookup(d,vlan,mac){const m=macs.get(d.id),e=m?.get(vlan+'|'+mac);if(!e)return;if(!e.port.startsWith('Stack:')){const pe=c.peer.get(d.id+'|'+e.port);if(!pe?.link.up||!isL2Port(d,e.port)||egressTag(d,e.port,vlan)===undefined){m!.delete(vlan+'|'+mac);return;}}return e.port;},
+  learn(d,vlan,mac,port){if(mac===BCAST)return;let m=macs.get(d.id);if(!m)macs.set(d.id,m=new Map());const prev=m.get(vlan+'|'+mac)?.port;m.set(vlan+'|'+mac,{port,t:clock});return prev;},
  });
  const arpGet=(c:Ctx,d:Device,ip:string)=>{const m=arps.get(d.id),e=m?.get(ip);if(!e)return;const age=isHostDev(d)?HOST_ARP_AGE:IOS_ARP_AGE;
   if(clock-e.t>age||!(c.macOwners.get(e.mac)??[]).some(i=>i.ip===ip&&i.up)){m!.delete(ip);return;}return e;};
@@ -40,11 +43,13 @@ export function createNetRuntime():NetRuntime&{ospfHellos(board:Board):SimResult
 
  function arpResolve(c:Ctx,rec:Rec,eg:L3If,ip:string):{mac?:string;fresh:boolean}{
   const hit=arpGet(c,eg.dev,ip);if(hit)return {mac:hit.mac,fresh:false};
-  const req={src:eg.mac,dst:BCAST,kind:'ARP' as const,summary:`ARP request: who has ${ip}? tell ${eg.ip}`,l3:[`Layer 3: ARP Request Sender ${eg.ip} (${eg.mac}) Target ${ip}`]};
-  const got=deliver(c,macStore(c),rec,eg,req).find(i=>i.ip===ip&&i.up&&i.dev.id!==eg.dev.id);
+  const req={src:eg.mac,dst:BCAST,kind:'ARP' as const,summary:`ARP request: who has ${ip}? tell ${eg.ip}`,l3:[`Layer 3: ARP Request Sender ${eg.ip} (${eg.mac}) Target ${ip}`],pdu:{arp:{op:1 as const,smac:eg.mac,sip:eg.ip!,tmac:'00:00:00:00:00:00',tip:ip}}};
+  const reqRecv=deliver(c,macStore(c),rec,eg,req);if(rec.storm){rec.emit({device:eg.dev.id,kind:'ARP',summary:`ARP for ${ip} lost in broadcast storm`,layers:{in:[],out:req.l3},headers:headers(req.pdu),action:'drop',reason:'broadcast storm: frames loop forever without STP'});return {fresh:true};}
+  const got=reqRecv.find(i=>i.ip===ip&&i.up&&i.dev.id!==eg.dev.id);
   if(!got){rec.emit({device:eg.dev.id,kind:'ARP',summary:`ARP request for ${ip} unanswered`,layers:{in:[],out:req.l3},action:'drop',reason:`ARP timeout: no reply from ${ip} on ${eg.name}`});return {fresh:true};}
   arpPut(got.dev,eg.ip!,eg.mac,got.name);
-  const back=deliver(c,macStore(c),rec,got,{src:got.mac,dst:eg.mac,kind:'ARP',summary:`ARP reply: ${ip} is at ${got.mac}`,l3:[`Layer 3: ARP Reply Sender ${ip} (${got.mac}) Target ${eg.ip}`]});
+  const back=deliver(c,macStore(c),rec,got,{src:got.mac,dst:eg.mac,kind:'ARP',summary:`ARP reply: ${ip} is at ${got.mac}`,l3:[`Layer 3: ARP Reply Sender ${ip} (${got.mac}) Target ${eg.ip}`],pdu:{arp:{op:2,smac:got.mac,sip:ip,tmac:eg.mac,tip:eg.ip!}}});
+  if(rec.storm)return {fresh:true};
   if(!back.some(i=>i.key===eg.key))return {fresh:true};
   arpPut(eg.dev,ip,got.mac,eg.name);
   return {mac:got.mac,fresh:true};
@@ -53,13 +58,15 @@ export function createNetRuntime():NetRuntime&{ospfHellos(board:Board):SimResult
  /** Route one IP packet hop by hop from `dev` until it is delivered, dropped, or provokes an ICMP error. */
  function sendIp(c:Ctx,rec:Rec,dev:Device,pkt0:Pkt):Out{
   let cur=dev,inIf:L3If|undefined,pkt={...pkt0},hops=0;
-  const drop=(reason:string,extra:Partial<Out>={}):Out=>{rec.emit({device:cur.id,kind:pkt.kind,summary:`${icmpName(pkt)} ${pkt.src} → ${pkt.dst}`,layers:{in:ipLines(pkt),out:[]},action:'drop',reason});return {status:'dropped',pkt,dev:cur,reason,hops,...extra};};
+  const drop=(reason:string,extra:Partial<Out>={}):Out=>{rec.emit({device:cur.id,kind:pkt.kind,summary:`${icmpName(pkt)} ${pkt.src} → ${pkt.dst}`,layers:{in:ipLines(pkt),out:[]},headers:headers(pduOf(pkt)),action:'drop',reason});return {status:'dropped',pkt,dev:cur,reason,hops,...extra};};
   const icmpErr=(type:number,code:number,reason:string):Out=>{const src=inIf?.ip;if(!src||(pkt.proto==='icmp'&&(pkt.type===3||pkt.type===11)))return drop(reason);
+   // IOS default `ip icmp rate-limit unreachable 500`: at most one unreachable per 500 ms per router.
+   if(type===3&&!isHostDev(cur)){const last=lastUnreach.get(cur.id);if(last!==undefined&&clock-last<500)return drop(reason+' (ICMP unreachable rate-limited)');lastUnreach.set(cur.id,clock);}
    return drop(reason,{err:{from:cur,pkt:{src,dst:pkt.src,ttl:255,proto:'icmp',type,code,size:56,seq:pkt.seq,kind:'ICMP'}}});};
   for(let step=0;step<300;step++){
    if(!deviceOnline(cur))return drop(`${cur.name} is powered off`);
    const own=ifsOf(c,cur);
-   if(own.some(i=>i.ip===pkt.dst&&(i.up||!inIf))){rec.emit({device:cur.id,kind:pkt.kind,summary:`${icmpName(pkt)} ${pkt.src} → ${pkt.dst} received`,layers:{in:ipLines(pkt),out:[]},action:'receive'});return {status:'delivered',pkt,dev:cur,inIf,hops};}
+   if(own.some(i=>i.ip===pkt.dst&&(i.up||!inIf))){rec.emit({device:cur.id,kind:pkt.kind,summary:`${icmpName(pkt)} ${pkt.src} → ${pkt.dst} received`,layers:{in:ipLines(pkt),out:[]},headers:headers(pduOf(pkt)),action:'receive'});return {status:'delivered',pkt,dev:cur,inIf,hops};}
    if(inIf){
     if(!isRouterDev(cur))return drop(isHostDev(cur)?'packet not addressed to this host (hosts do not route)':`${cur.name} is not routing (no ip routing)`);
     if(pkt.ttl<=1)return icmpErr(11,0,'TTL exceeded in transit');
@@ -75,6 +82,7 @@ export function createNetRuntime():NetRuntime&{ospfHellos(board:Board):SimResult
     const r=lookupRoute(c,cur,pkt.dst,pkt.src||pkt0.src);
     if(!r)return icmpErr(3,0,`no route to ${pkt.dst} in the routing table`);
     eg=own.find(i=>i.name===r.iface);if(!eg||!eg.up||!eg.ip)return drop(`egress interface ${r.iface} is down`);
+    if(eg.kind==='loop')return drop(`${pkt.dst} is not reachable out of ${eg.name} (loopback)`);
     nh=r.nextHop??pkt.dst;
    }
    if(!pkt.src)pkt.src=eg.ip!;
@@ -82,7 +90,7 @@ export function createNetRuntime():NetRuntime&{ospfHellos(board:Board):SimResult
    const ar=arpResolve(c,rec,eg,nh);
    if(!ar.mac){if(isHostDev(cur))return drop(`ARP timeout: ${nh} did not answer`,{hostArp:true});return inIf?icmpErr(3,1,`ARP incomplete for next hop ${nh}`):drop(`ARP incomplete for next hop ${nh}`);}
    if(ar.fresh&&!isHostDev(cur))return drop(`ARP for ${nh} was unresolved: packet dropped while ARP completes (IOS behaviour)`);
-   const f={src:eg.mac,dst:ar.mac,kind:pkt.kind,summary:`${icmpName(pkt)} ${pkt.src} → ${pkt.dst} TTL ${pkt.ttl}`,l3:ipLines(pkt)};
+   const f={src:eg.mac,dst:ar.mac,kind:pkt.kind,summary:`${icmpName(pkt)} ${pkt.src} → ${pkt.dst} TTL ${pkt.ttl}`,l3:ipLines(pkt),pdu:pduOf(pkt)};
    const nxt=deliver(c,macStore(c),rec,eg,f).find(i=>i.mac===ar.mac);
    if(!nxt)return {status:'dropped',pkt,dev:cur,reason:'frame lost in the Layer 2 path',hops};
    cur=nxt.dev;inIf=nxt;rec.t+=0.02;
@@ -102,7 +110,7 @@ export function createNetRuntime():NetRuntime&{ospfHellos(board:Board):SimResult
    if(r.status==='delivered'&&r.dev?.id===d.id)return {kind:'reply',from:dst,rtt:rec.t-t0+0.06+jitter(d.id,dst,seq),ttl:r.pkt.ttl};
    return {kind:'timeout',rtt:0,reason:r.reason};
   }
-  if(o.err){const e=sendIp(c,rec,o.err.from,o.err.pkt);if(e.status==='delivered'&&e.dev?.id===d.id)return {kind:o.err.pkt.type===11?'ttl':'unreach',from:o.err.pkt.src,code:o.err.pkt.code,rtt:rec.t-t0+jitter(d.id,dst,seq),reason:o.reason};}
+  if(o.err){const e=sendIp(c,rec,o.err.from,o.err.pkt);if(e.status==='delivered'&&e.dev?.id===d.id)return {kind:o.err.pkt.type===11?'ttl':'unreach',from:o.err.pkt.src,code:o.err.pkt.code,ttl:e.pkt.ttl,rtt:rec.t-t0+jitter(d.id,dst,seq),reason:o.reason};}
   if(o.hostArp)return {kind:'hostArp',rtt:0,reason:o.reason};
   if(o.dev?.id===d.id&&o.hops===0&&/no IP address|link down|no default gateway/.test(o.reason??''))return {kind:'fail',rtt:0,reason:o.reason};
   return {kind:'timeout',rtt:0,reason:o.reason};
@@ -122,10 +130,11 @@ export function createNetRuntime():NetRuntime&{ospfHellos(board:Board):SimResult
   if(st==='win')out.push('',`Pinging ${named?`${target} [${ip}]`:ip} with ${size} bytes of data:`);
   else if(st==='linux')out.push(`PING ${named?target:ip} (${ip}) ${size}(${size+28}) bytes of data.`);
   else out.push('Type escape sequence to abort.',`Sending ${count}, ${size}-byte ICMP Echos to ${ip}, timeout is 2 seconds:`);
-  const rtts:number[]=[];let marks='',received=0,errors=0;
+  const rtts:number[]=[],replies:PingReply[]=[];let marks='',received=0,errors=0;
   for(let s=1;s<=count;s++){
-   if(s>1){clock+=1000;rec.t=Math.max(rec.t,(s-1)*1000);}
+   if(s>1){const gap=st==='ios'?300:1000;clock+=gap;rec.t=Math.max(rec.t,(s-1)*gap);}
    const p=probe(c,rec,d,ip,initTtl(d),s,size,src);
+   replies.push(p.kind==='reply'?{seq:s,from:ip,type:'echo-reply',ttl:p.ttl,rtt:round3(p.rtt)}:p.kind==='ttl'?{seq:s,from:p.from!,type:'ttl-exceeded',ttl:p.ttl,rtt:round3(p.rtt)}:p.kind==='unreach'?{seq:s,from:p.from!,type:p.code===1?'unreachable-host':p.code===3?'unreachable-port':'unreachable-net',ttl:p.ttl,rtt:round3(p.rtt)}:p.kind==='hostArp'?{seq:s,from:ifsOf(c,d)[0]?.ip??'',type:'unreachable-host'}:{seq:s,from:'',type:'timeout'});
    if(p.kind==='reply'){rtts.push(p.rtt);received++;marks+='!';
     if(st==='win')out.push(`Reply from ${ip}: bytes=${size} time${p.rtt<1?'<1ms':`=${Math.round(p.rtt)}ms`} TTL=${p.ttl}`);
     else if(st==='linux')out.push(`${size+8} bytes from ${ip}: icmp_seq=${s} ttl=${p.ttl} time=${p.rtt.toFixed(p.rtt<10?2:1)} ms`);}
@@ -141,7 +150,7 @@ export function createNetRuntime():NetRuntime&{ospfHellos(board:Board):SimResult
   else if(st==='linux'){const mdev=n?Math.sqrt(rtts.reduce((a,b)=>a+(b-avg)**2,0)/n):0;out.push('',`--- ${named?target:ip} ping statistics ---`,`${count} packets transmitted, ${n} received,${errors?` +${errors} errors,`:''} ${Math.round((count-n)*100/count)}% packet loss, time ${(count-1)*1000+Math.round(mx)}ms`);
    if(n)out.push(`rtt min/avg/max/mdev = ${mn.toFixed(3)}/${avg.toFixed(3)}/${mx.toFixed(3)}/${mdev.toFixed(3)} ms`);}
   else{out.push(marks,`Success rate is ${Math.round(n*100/count)} percent (${n}/${count})${n?`, round-trip min/avg/max = ${Math.max(1,Math.round(mn))}/${Math.max(1,Math.round(avg))}/${Math.max(1,Math.round(mx))} ms`:''}`);}
-  return {events:rec.events,ok:n>0,output:out};
+  return {events:rec.events,ok:n>0,output:out,replies,...(rec.storm?{reason:'broadcast storm: frames loop forever without STP'}:{})};
  }
 
  function traceroute(b:Board,from:string,target:string):SimResult{
@@ -154,10 +163,10 @@ export function createNetRuntime():NetRuntime&{ospfHellos(board:Board):SimResult
   if(st==='win')out.push('',`Tracing route to ${isIp(target)?ip:`${target} [${ip}]`} over a maximum of ${max} hops`,'');
   else if(st==='linux')out.push(`traceroute to ${target} (${ip}), ${max} hops max, 60 byte packets`);
   else out.push('Type escape sequence to abort.',`Tracing the route to ${ip}`,'VRF info: (vrf in name/id, vrf out name/id)');
-  let stars=0;
+  let stars=0;const hops:TraceHop[]=[];
   for(let ttl=1;ttl<=max;ttl++){
    const ps=[0,1,2].map(k=>{clock+=50;return probe(c,rec,d,ip,ttl,ttl*3+k,st==='win'?32:60);});
-   const hit=ps.find(p=>p.from),hop=hit?.from;
+   const hit=ps.find(p=>p.from),hop=hit?.from;hops.push({ttl,...(hop?{from:hop}:{}),rtts:ps.map(p=>p.from?round3(p.rtt):null)});
    const tm=(p:typeof ps[number])=>p.from?(st==='win'?(p.rtt<1?'<1 ms':`${Math.round(p.rtt)} ms`).padStart(7):st==='linux'?`${p.rtt.toFixed(3)} ms`:`${Math.round(p.rtt)} msec`):(st==='win'?'      *':'*');
    const flag=hit?.kind==='unreach'?(st==='ios'?' !N':st==='linux'?' !N':''):'';
    if(!hop)stars++;else stars=0;
@@ -169,7 +178,7 @@ export function createNetRuntime():NetRuntime&{ospfHellos(board:Board):SimResult
    if(stars>=4&&ttl>=4){out.push(st==='ios'?'  (trace stopped: no responses for 4 consecutive hops)':'  (trace stopped after 4 silent hops)');break;}
   }
   if(st==='win')out.push('','Trace complete.');
-  return {events:rec.events,ok,output:out};
+  return {events:rec.events,ok,output:out,hops,...(rec.storm?{reason:'broadcast storm: frames loop forever without STP'}:{})};
  }
 
  function dhcpRenew(b:Board,id:string):{board:Board;result:SimResult}{
@@ -182,8 +191,9 @@ export function createNetRuntime():NetRuntime&{ospfHellos(board:Board):SimResult
   const c=ctxOf(b),nic=ifsOf(c,d)[0];
   if(!nic?.up)return fail([`DHCP failed: ${nic?.name??'NIC'} has no link (check the cable, power and port state).`]);
   const cli={...nic,ip:'0.0.0.0'},xid=(hash(d.id)%0xffffff).toString(16);
+  const dpdu=(m:string,src:string,dst:string,yi='0.0.0.0',si='0.0.0.0',gi='0.0.0.0'):Pdu=>({ip:{src,dst,ttl:src==='0.0.0.0'?128:255,proto:17,len:328},udp:m==='DISCOVER'||m==='REQUEST'?{sport:68,dport:67}:{sport:67,dport:68},dhcp:{op:m==='DISCOVER'||m==='REQUEST'?1:2,xid,ciaddr:'0.0.0.0',yiaddr:yi,siaddr:si,giaddr:gi,chaddr:nic.mac,msg:m}});
   const dhcpL=(m:string,src:string,dst:string)=>[`Layer 7: DHCP ${m} xid 0x${xid} chaddr ${nic.mac}`,'Layer 4: UDP Src Port 68 Dst Port 67',`Layer 3: IP header Src ${src} Dest ${dst}`];
-  const disc=deliver(c,macStore(c),rec,cli,{src:nic.mac,dst:BCAST,kind:'DHCP',summary:'DHCPDISCOVER',l3:dhcpL('DISCOVER','0.0.0.0','255.255.255.255')}).filter(i=>i.ip&&i.mask&&i.dev.id!==d.id&&!isHostDev(i.dev));
+  const disc=deliver(c,macStore(c),rec,cli,{src:nic.mac,dst:BCAST,kind:'DHCP',summary:'DHCPDISCOVER',l3:dhcpL('DISCOVER','0.0.0.0','255.255.255.255'),pdu:dpdu('DISCOVER','0.0.0.0','255.255.255.255')}).filter(i=>i.ip&&i.mask&&i.dev.id!==d.id&&!isHostDev(i.dev));
   type Off={server:Device;relay:L3If;pool:NonNullable<NonNullable<Device['net']>['dhcpPools']>[number];serverIp:string};
   let off:Off|undefined;const notes:string[]=[];
   for(const r of disc.sort((x,y)=>x.key<y.key?-1:1)){
@@ -212,7 +222,7 @@ export function createNetRuntime():NetRuntime&{ospfHellos(board:Board):SimResult
   const relayed=off.relay.dev.id!==off.server.id;
   for(const [m,dir] of [['OFFER','in'],['REQUEST','out'],['ACK','in']] as const){
    const fr=dir==='in'?off.relay:cli,to=dir==='in'?{src:off.relay.mac,dst:nic.mac}:{src:nic.mac,dst:BCAST};
-   deliver(c,macStore(c),rec,fr,{...to,kind:'DHCP',summary:`DHCP${m} ${ip}${relayed&&dir==='in'?` (relayed from ${off.serverIp})`:''}`,l3:dhcpL(m,dir==='in'?off.relay.ip!:'0.0.0.0',dir==='in'?ip:'255.255.255.255')});
+   deliver(c,macStore(c),rec,fr,{...to,kind:'DHCP',summary:`DHCP${m} ${ip}${relayed&&dir==='in'?` (relayed from ${off.serverIp})`:''}`,l3:dhcpL(m,dir==='in'?off.relay.ip!:'0.0.0.0',dir==='in'?ip:'255.255.255.255'),pdu:dpdu(m,dir==='in'?off.relay.ip!:'0.0.0.0',dir==='in'?ip:'255.255.255.255',m==='REQUEST'?'0.0.0.0':ip,off.serverIp,relayed?off.relay.ip!:'0.0.0.0')});
   }
   arpPut(off.relay.dev,ip,nic.mac,off.relay.name);
   const board:Board={...b,devices:b.devices.map(x=>x.id===d.id?{...x,net:{...x.net,host:{...(x.net?.host??{}),mode:'dhcp'},lease}}:x)};
@@ -220,27 +230,29 @@ export function createNetRuntime():NetRuntime&{ospfHellos(board:Board):SimResult
  }
 
  function arp(b:Board,id:string):ArpEntry[]{const d=at(b,id);if(!d)return [];const c=ctxOf(b),out:ArpEntry[]=[];
-  if(!isHostDev(d))for(const i of ifsOf(c,d))if(i.ip&&i.up)out.push({ip:i.ip,mac:i.mac,iface:i.name,age:0,type:'self'});
-  for(const [ip] of [...(arps.get(d.id)??new Map())]){const e=arpGet(c,d,ip);if(e)out.push({ip,mac:e.mac,iface:e.iface,age:Math.floor((clock-e.t)/60000),type:'dynamic'});}
+  if(!isHostDev(d))for(const i of ifsOf(c,d))if(i.ip&&i.up&&i.kind!=='loop')out.push({ip:i.ip,mac:i.mac,iface:shortIf(i.name),age:0,type:'self'});
+  for(const [ip] of [...(arps.get(d.id)??new Map())]){const e=arpGet(c,d,ip);if(e)out.push({ip,mac:e.mac,iface:shortIf(e.iface),age:Math.floor((clock-e.t)/60000),type:'dynamic'});}
   return out.sort((x,y)=>ip2n(x.ip)-ip2n(y.ip));}
  function macTable(b:Board,id:string):MacEntry[]{const d=at(b,id);if(!d||d.kind!=='switch')return [];const c=ctxOf(b),ms=macStore(c),out:MacEntry[]=[];
   for(const i of ifsOf(c,d))if(i.kind==='svi')out.push({vlan:i.vlan!,mac:i.mac,port:'CPU',type:'static'});
-  for(const k of [...(macs.get(d.id)?.keys()??[])]){const [v,m]=[Number(k.split('|')[0]),k.split('|')[1]];const p=ms.lookup(d,v,m);if(p)out.push({vlan:v,mac:m,port:p.startsWith('Stack:')?`StackPort(${at(b,p.slice(6))?.name??'member'})`:ifName(d,p),type:'dynamic'});}
+  for(const k of [...(macs.get(d.id)?.keys()??[])]){const [v,m]=[Number(k.split('|')[0]),k.split('|')[1]];const p=ms.lookup(d,v,m);if(p)out.push({vlan:v,mac:m,port:p.startsWith('Stack:')?`StackPort(${at(b,p.slice(6))?.name??'member'})`:shortIf(ifName(d,p)),type:'dynamic'});}
   return out.sort((x,y)=>x.vlan-y.vlan||(x.mac<y.mac?-1:1));}
  function ipBrief(b:Board,id:string):IpBriefRow[]{const d=at(b,id);if(!d||d.kind==='patch')return [];const c=ctxOf(b),on=deviceOnline(d),rows:IpBriefRow[]=[];
   const l3=ifsOf(c,d);
   for(const port of catalogPorts(d)){
    const i=l3.find(x=>x.port===port&&(x.kind==='phys'||x.kind==='nic'));
    const admin=!d.disabled.includes(port),up=on&&!!c.peer.get(d.id+'|'+port)?.link.up;
-   const status=!admin?'administratively down':up?'up':'down';
+   const status=!admin?'administratively down':up&&!c.errDisabled.has(d.id+'|'+port)?'up':'down';
    rows.push({iface:i?.name??ifName(d,port),ip:i?.ip??'unassigned',ok:'YES',method:i?.method??'unset',status,protocol:status==='up'?'up':'down'});
    for(const s of l3.filter(x=>x.kind==='sub'&&x.port===port))rows.push({iface:s.name,ip:s.ip??'unassigned',ok:'YES',method:s.method,status,protocol:status==='up'?'up':'down'});
   }
+  for(const s of l3.filter(x=>x.kind==='loop'))rows.push({iface:s.name,ip:s.ip!,ok:'YES',method:'manual',status:!s.admin?'administratively down':on?'up':'down',protocol:s.up?'up':'down'});
   for(const s of l3.filter(x=>x.kind==='svi'))rows.push({iface:s.name,ip:s.ip??'unassigned',ok:'YES',method:s.method,status:!s.admin?'administratively down':on?'up':'down',protocol:s.up?'up':'down'});
   return rows;}
- function ospfNeighbors(b:Board,id:string){const c=ctxOf(b);return (c.adj.get(id)??[]).map(a=>({routerId:c.rid.get(a.nbr.dev.id)??'0.0.0.0',neighbor:a.nbr.ip!,iface:a.me.name,state:'FULL' as const}));}
+ function ospfNeighbors(b:Board,id:string){const c=ctxOf(b);return (c.adj.get(id)??[]).map(a=>({routerId:c.rid.get(a.nbr.dev.id)??'0.0.0.0',neighbor:a.nbr.ip!,iface:a.me.name,state:a.state,role:a.role,priority:a.priority}));}
  function ospfHellos(b:Board):SimResult{const c=ctxOf(b),rec=new Rec();
-  for(const [id,list] of c.adj)for(const a of list){rec.emit({device:id,nextDevice:a.nbr.dev.id,fromPort:a.me.port,toPort:a.nbr.port,kind:'OSPF',summary:`OSPF Hello ${a.me.ip} → 224.0.0.5 area ${a.area} (RID ${c.rid.get(id)})`,layers:{in:[],out:[`Layer 3: IP Src ${a.me.ip} Dest 224.0.0.5 protocol 89, OSPF Hello area ${a.area}`,`Layer 2: Ethernet II ${a.me.mac} → 01:00:5e:00:00:05`,`Layer 1: Port ${a.me.name}`]},action:'send'});rec.t+=0.1;}
+  for(const [id,list] of c.adj)for(const a of list){const pdu:Pdu={ip:{src:a.me.ip!,dst:'224.0.0.5',ttl:1,proto:89,len:64},ospf:{rid:c.rid.get(id)!,area:a.area,dr:a.dr,bdr:a.bdr,priority:a.me.dev.net?.ifaces?.[a.me.port??'']?.ospfPriority??1}};
+   rec.emit({device:id,nextDevice:a.nbr.dev.id,fromPort:a.me.port,toPort:a.nbr.port,kind:'OSPF',summary:`OSPF Hello ${a.me.ip} → 224.0.0.5 area ${a.area} (RID ${c.rid.get(id)}, DR ${a.dr}, BDR ${a.bdr})`,layers:{in:[],out:[`Layer 3: IP Src ${a.me.ip} Dest 224.0.0.5 protocol 89, OSPF Hello area ${a.area}`,`Layer 2: Ethernet II ${a.me.mac} → 01:00:5e:00:00:05`,`Layer 1: Port ${a.me.name}`]},headers:headers(pdu,{src:a.me.mac,dst:'01:00:5e:00:00:05',tag:a.me.kind==='sub'?a.me.vlan!:null}),action:'send'});rec.t+=0.1;}
   return {events:rec.events,ok:true,output:[]};}
  return {
   ping,traceroute,dhcpRenew,arp,macTable,ipBrief,ospfNeighbors,ospfHellos,

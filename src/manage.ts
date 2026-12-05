@@ -1,5 +1,5 @@
 import {at,key,ports,cableTypesForPair,CABLE_TYPES,cableLabel,type Board,type Cable,type CableType,type Device} from './board.ts';
-import {deviceOnline} from './hardware.ts';
+import {deviceOnline,portOptic} from './hardware.ts';
 import {realPortName as physicalPortName} from './physicalPorts.ts';
 import {detachFromStack} from './stacking.ts';
 import type {NetRuntime} from './net/types.ts';
@@ -12,6 +12,8 @@ export {cliName};
 export type {CliSession,CliMode,CliResult} from './cli/ios.ts';
 /** Privileged EXEC (`Hostname#`) so UI command batches run without `enable`. */
 export const initialCli:CliSession={mode:'exec',port:''};
+/** Where an interactive console starts: IOS/EOS user EXEC (`Switch>`) like Packet Tracer; NX-OS, Junos and FBOSS log in privileged. */
+export const consoleStartCli=(d:Device):CliSession=>{const f=flavorOf(d);return f==='ios'||f==='eos'||f==='host'?{mode:'user',port:''}:initialCli;};
 
 export function deleteDevice(b:Board,deviceId:string):{board:Board;removed?:Device;message:string}{
  const target=at(b,deviceId);
@@ -33,8 +35,9 @@ export function quickLinkDevices(b:Board,fromId:string,toId:string):{board:Board
  let best:{a:Cable['a'];b:Cable['b'];type:CableType;rank:number}|undefined;
  for(const pa of ports(a))for(const pz of ports(z)){
   const src={device:a.id,port:pa},dst={device:z.id,port:pz},fits=cableTypesForPair(b,src,dst);
-  const rank=priority.findIndex(type=>fits.includes(type));
-  if(rank>=0&&(!best||rank<best.rank))best={a:src,b:dst,type:priority[rank],rank};
+  const dac=fits.includes('sfp28-dac')&&portOptic(a,pa)==='DAC'&&portOptic(z,pz)==='DAC';
+  const rank=dac?-1:priority.findIndex(type=>fits.includes(type));
+  if(rank>=-1&&fits.length&&(rank>=0||dac)&&(!best||rank<best.rank))best={a:src,b:dst,type:dac?'sfp28-dac':priority[rank],rank};
  }
  if(!best)return {board:b,ok:false,message:`No compatible free port/cable combination between ${a.name} and ${z.name}. Check port types and fitted optics.`};
  const cable:Cable={id:key(),a:best.a,b:best.b,media:CABLE_TYPES[best.type].media,type:best.type};

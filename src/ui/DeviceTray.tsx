@@ -15,15 +15,15 @@ export const TRAY_CATEGORIES:TrayCategory[]=[
  {id:'security',label:'Security',icon:I('M12 3l7 3v6c0 4-3 7-7 9-4-2-7-5-7-9V6z'),match:it=>it.kind==='firewall'},
  {id:'meta',label:'Meta DC',icon:I('M4 17c2-8 4-10 6-10s3 5 4 7 2 3 3 3 3-2 3-6-2-6-4-6'),match:isMeta},
  {id:'server',label:'Servers',icon:I('M4 4h16v6H4zM4 14h16v6H4zM8 7h.01M8 17h.01'),match:it=>it.kind==='server'&&!isMeta(it)},
- {id:'wireless',label:'Wireless & voice',icon:I('M12 18h.01M8.5 14.5a5 5 0 0 1 7 0M5 11a10 10 0 0 1 14 0'),match:it=>it.kind==='ap'||it.kind==='phone'},
+ {id:'wireless',label:'Wireless',icon:I('M12 18h.01M8.5 14.5a5 5 0 0 1 7 0M5 11a10 10 0 0 1 14 0'),match:it=>it.kind==='ap'||it.kind==='phone'},
  {id:'end',label:'End devices',icon:I('M4 5h16v10H4zM2 19h20'),match:it=>it.kind==='workstation'},
- {id:'cabling',label:'Racks & cabling',icon:I('M5 3h14v18H5zM8 7h8M8 11h8M8 15h8'),match:it=>it.kind==='patch'||(it.kind as string)==='power'},
+ {id:'cabling',label:'Racks',icon:I('M5 3h14v18H5zM8 7h8M8 11h8M8 15h8'),match:it=>it.kind==='patch'||(it.kind as string)==='power'},
 ];
 
-export function DeviceTray({labs=[],open,onToggle,kinds,itemProps,cableProps,armedCable,view,onRack,onOpenRack,onAutoRack,racks,right}:{
+export function DeviceTray({autoArmed,onAuto,labs=[],open,onToggle,kinds,itemProps,cableProps,armedCable,view,onRack,onOpenRack,onAutoRack,racks,right}:{
  open:boolean;onToggle:()=>void;kinds:Kind[];
  itemProps:(it:LibraryItem)=>HTMLAttributes<HTMLButtonElement>;cableProps:(t:CableType)=>HTMLAttributes<HTMLButtonElement>;
- labs?:{id:string;label:string;sub:string;run:()=>void}[];armedCable?:CableType;view:'network'|'dc';onRack:()=>void;onOpenRack?:()=>void;onAutoRack:()=>void;racks:number;right?:ReactElement;
+ autoArmed?:boolean;onAuto?:()=>void;labs?:{id:string;label:string;sub:string;run:()=>void}[];armedCable?:CableType;view:'network'|'dc';onRack:()=>void;onOpenRack?:()=>void;onAutoRack:()=>void;racks:number;right?:ReactElement;
 }){
  const [cat,setCat]=useState<string>('switch'),[q,setQ]=useState('');
  const all=useMemo(()=>kinds.flatMap(k=>libraryItems(k)),[kinds]);
@@ -42,10 +42,11 @@ export function DeviceTray({labs=[],open,onToggle,kinds,itemProps,cableProps,arm
    {(!query&&(cat==='cables'||cat==='labs')?[]:items).map(it=><button key={it.model} className="palette-tile dtray-tile" aria-label={`Add ${it.label}`} title={`${it.brand} ${it.label}${it.sub?' · '+it.sub:''}\nClick to add, or drag onto the ${view==='dc'?'rack':'map'}.`} {...itemProps(it)}>
     <PanelPreview kind={it.kind} model={it.model}/><span className="tile-text"><strong>{it.label}</strong><small>{it.brand}</small></span>
    </button>)}
+   {!query&&cat==='cables'&&onAuto&&<button className={`palette-tile dtray-tile dtray-cable dtray-auto${autoArmed?' armed':''}`} aria-pressed={Boolean(autoArmed)} aria-label="Automatic connection" title="Automatically choose the connection type: click a port, then the far-end port" onClick={onAuto}><svg viewBox="0 0 44 18" className="cable-glyph" aria-hidden="true"><path d="M24 1 L14 10 H21 L18 17 L30 7 H23 Z" fill="#e0a400" stroke="#8a6400" strokeWidth=".8"/></svg><span className="tile-text"><strong>Automatic</strong><small>Picks the right cable</small></span></button>}
    {showCables&&cables.map(t=><button key={t.type} className={`palette-tile dtray-tile dtray-cable${armedCable===t.type?' armed':''}`} aria-pressed={armedCable===t.type} aria-label={`Cable ${t.label}`} title={`${t.label} · ${t.sub}\nDrag onto a port, or click then click two ports.`} {...cableProps(t.type)}>
     <CableGlyph type={t.type}/><span className="tile-text"><strong>{t.label}</strong><small>{t.sub}</small></span>
    </button>)}
-   {!items.length&&!showCables&&<span className="tray-empty">No matches</span>}
+   {!items.length&&!showCables&&!(cat==='labs'&&!query)&&<span className="tray-empty">No matches</span>}
   </div>}
   <div className="tray-side">
    {open&&<input className="tray-search" type="search" aria-label="Search equipment" placeholder="Search models…" value={q} onChange={e=>setQ(e.target.value)}/>}

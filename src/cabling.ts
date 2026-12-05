@@ -1,6 +1,7 @@
 import {at,medium,ports,type Board,type Cable,type Device,type Endpoint} from './board.ts';
 import type {OpticKind} from './hardware.ts';
 import {endpointConnectorText,physicalPortForSlot,portSupportsSfp28Dac,type PhysicalPort} from './physicalPorts.ts';
+import {patchPartner} from './panels.ts';
 import {DEFAULT_CAGE_OPTIC,QSFP_ONLY_CABLES,QSFP_OPTICS,isCageClass,isQsfpOptic,opticFitsCage,qsfpChoices,type CageClass,type QsfpOptic} from './optics.ts';
 
 // `media` is the v1 slot lane. A DAC goes in a transceiver (Fo) slot but is copper.
@@ -62,8 +63,21 @@ function laneProblem(a:Endpoint,z:Endpoint,media:Cable['media']):string{
  return medium(a.port)!==media||medium(z.port)!==media?'Cable medium must match both simulator slot lanes.':'';
 }
 /** Only the v1 save shape: model or optic changes may leave these endpoints incompatible at runtime. */
-export function cableIssue(b:Board,a:Endpoint,z:Endpoint,media:Cable['media']):string{
- return endpointProblem(b,a,z)||laneProblem(a,z,media)||takenProblem(b,a,z);
+export function cableIssue(b:Board,a:Endpoint,z:Endpoint,media:Cable['media'],type?:CableType):string{
+ return endpointProblem(b,a,z)||laneProblem(a,z,media)||takenProblem(b,a,z)||(type?plugShapeProblem(b,a,z,type):'');
+}
+/** Physically impossible plugs for QSFP-era hardware, rejected at import (same verdict as inspectCableCompatibility).
+   Legacy SFP/RJ-45 combinations stay loadable as down links, as before. */
+function plugShapeProblem(b:Board,a:Endpoint,z:Endpoint,type:CableType):string{
+ const x=at(b,a.device)!,y=at(b,z.device)!;
+ if(QSFP_ONLY_CABLES.has(type))return qsfpEndProblem(x,a,type)||qsfpEndProblem(y,z,type)||qsfpPairProblem(x,a,y,z);
+ for(const [d,e] of [[x,a],[y,z]] as const){
+  const cls=cageClass(d,e.port);
+  if(!cls)continue;
+  const why=type==='os2-lc-lc'?qsfpEndProblem(d,e,type):`${CABLE_TYPES[type].label} cannot plug into ${title(d,e)}: it is a ${CAGE_TXT[cls]} cage. Use a QSFP optic with LC OS2 or MPO-12, or a QSFP DAC.`;
+  if(why)return why;
+ }
+ return '';
 }
 
 function dacProblem(d:Device,e:Endpoint):string{
@@ -113,7 +127,7 @@ function fiberRun(b:Board,c:Cable):FiberRun{
   for(;;){
    const d=at(b,end.device);
    if(d?.kind!=='patch'){result.active.push(end);break;}
-   const other=ports(d).find(p=>p!==end.port);
+   const other=patchPartner(end.port);
    if(!other){result.open.push(end);break;}
    const nextEnd={device:d.id,port:other},next=installedAt(b,nextEnd);
    if(!next){result.open.push(nextEnd);break;}

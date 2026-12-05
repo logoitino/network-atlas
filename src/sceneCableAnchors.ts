@@ -1,5 +1,5 @@
 import * as T from 'three';
-import {ports,type Board,type Cable,type Device} from './board.ts';
+import {basePorts,ports,type Board,type Cable,type Device} from './board.ts';
 import {applianceMesh,applyPortLive,meshUsesPanel,portRig} from './chassis.ts';
 
 export type PortSocket={mesh:T.Mesh;side:'front'|'rear'};
@@ -39,10 +39,13 @@ export function sceneAppliance(d:Device,b:Board):SceneAppliance{
    const {width,height,depth}=o.geometry.parameters;
    return width===.09&&height===.038&&depth===.024;
   }).sort((a,b)=>a.position.x-b.position.x);
-  const slots=ports(d);
+  const slots=basePorts(d);
   if(bores.length===slots.length)slots.forEach((slot,i)=>sockets.set(slot,{mesh:bores[i],side:'front'}));
  }
- return {mesh,sockets};
+ // Full port maps: slots beyond the legacy six carry tagged sockets (see chassis addExtraSockets).
+ if(sockets.size<ports(d).length)mesh.traverse(o=>{const {socket,side}=o.userData??{};if(o instanceof T.Mesh&&typeof socket==='string'&&(side==='front'||side==='rear')&&!sockets.has(socket)&&ports(d).includes(socket))sockets.set(socket,{mesh:o,side});});
+ const ordered=new Map<string,PortSocket>();for(const slot of ports(d)){const s=sockets.get(slot);if(s)ordered.set(slot,s);}
+ return {mesh,sockets:ordered};
 }
 
 /** Center of the socket's outward face, in world space after all parent transforms. */

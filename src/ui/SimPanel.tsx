@@ -1,8 +1,8 @@
 import {useEffect,useState} from 'react';
 import type {PduKind,SimEvent} from '../net/types';
 
-export type PduRecord={id:number;src:string;dst:string;srcName:string;dstName:string;kind:'ICMP'|'TRACE'|'DHCP';ok:boolean;time:string;events:SimEvent[];output:string[]};
-const KINDS:PduKind[]=['ARP','ICMP','DHCP','STP','OSPF','DNS'];
+export type PduRecord={pending?:boolean;id:number;src:string;dst:string;srcName:string;dstName:string;kind:'ICMP'|'TRACE'|'DHCP';ok:boolean;time:string;events:SimEvent[];output:string[]};
+const KINDS:PduKind[]=['ARP','ICMP','DHCP','STP','OSPF','BGP','LLDP','DNS'];
 export const PDU_COLOR:Record<string,string>={ARP:'#e0a400',ICMP:'#d9479a',DHCP:'#2f9e6a',STP:'#6b7c84',OSPF:'#7a4fd0',BGP:'#a35a1f',LLDP:'#4a7ab0',DNS:'#1f8fb8'};
 
 /** Bottom-right mode switch + scenario list (Packet Tracer's Realtime/Simulation corner). */
@@ -18,11 +18,11 @@ export function PduList({pdus,selected,onSelect,onDelete,onClear}:{pdus:PduRecor
  if(!pdus.length)return null;
  const last=pdus[pdus.length-1];
  return <div className="pdu-wrap">
-  <button className={`pdu-pill ${last.ok?'ok':'bad'}`} aria-expanded={open} onClick={()=>setOpen(!open)} title="PDU list">{last.ok?'✓':'✕'} {pdus.length} PDU{pdus.length===1?'':'s'} {open?'▾':'▴'}</button>
+  <button className={`pdu-pill ${last.pending?'':last.ok?'ok':'bad'}`} aria-expanded={open} onClick={()=>setOpen(!open)} title="PDU list">{last.pending?'…':last.ok?'✓':'✕'} {pdus.length} PDU{pdus.length===1?'':'s'} {open?'▾':'▴'}</button>
   {open&&<section className="pdu-list" aria-label="PDU list">
   <header><strong>Scenario</strong><span><button onClick={onClear}>Delete all</button> <button onClick={()=>setOpen(false)} aria-label="Close PDU list">×</button></span></header>
   <table><thead><tr><th>Last status</th><th>Source</th><th>Destination</th><th>Type</th><th>Time</th><th/></tr></thead>
-   <tbody>{pdus.map(p=><tr key={p.id} aria-selected={p.id===selected} onClick={()=>onSelect(p.id)}><td className={p.ok?'ok':'bad'}>{p.ok?'Successful':'Failed'}</td><td>{p.srcName}</td><td>{p.dstName}</td><td>{p.kind}</td><td>{p.time}</td><td><button aria-label="Delete PDU" onClick={e=>{e.stopPropagation();onDelete(p.id);}}>×</button></td></tr>)}</tbody>
+   <tbody>{pdus.map(p=><tr key={p.id} aria-selected={p.id===selected} onClick={()=>onSelect(p.id)}><td className={p.pending?'':p.ok?'ok':'bad'}>{p.pending?'In progress':p.ok?'Successful':'Failed'}</td><td>{p.srcName}</td><td>{p.dstName}</td><td>{p.kind}</td><td>{p.time}</td><td><button aria-label="Delete PDU" onClick={e=>{e.stopPropagation();onDelete(p.id);}}>×</button></td></tr>)}</tbody>
   </table>
  </section>}
  </div>;
@@ -53,7 +53,7 @@ export function SimPanel({events,names,cursor,setCursor,playing,setPlaying,onClo
    {!events.length?<p className="fine">Use <b>Add simple PDU</b> (envelope tool, P) and click a source then a destination, or run ping/tracert from a device. Each frame appears here.</p>:
    <table className="sim-events"><thead><tr><th>Time (ms)</th><th>Last device</th><th>At device</th><th>Type</th><th/></tr></thead>
     <tbody>{shown.map(e=>{const idx=events.indexOf(e);return <tr key={e.seq} aria-current={idx===cursor} className={`${idx<=cursor?'seen':''} act-${e.action}`} onClick={()=>{setPlaying(false);setCursor(idx);}}>
-     <td>{e.time.toFixed(2)}</td><td>{e.cable&&e.fromPort?names(eventPrev(events,idx)):'—'}</td><td>{names(e.device)}</td>
+     <td>{e.time.toFixed(2)}</td><td>{e.lastDevice?names(e.lastDevice):e.action==='send'?'—':names(eventPrev(events,idx))}</td><td>{names(e.device)}</td>
      <td><span className="pdu-chip" style={{background:PDU_COLOR[e.kind]}}>{e.kind}</span>{e.action==='drop'&&<span className="drop-x" title={e.reason}>✕</span>}</td>
      <td><button onClick={ev=>{ev.stopPropagation();setDetail(e);}} aria-label={`Details for event ${e.seq}`}>i</button></td></tr>;})}</tbody></table>}
   </div>
@@ -64,14 +64,18 @@ export function SimPanel({events,names,cursor,setCursor,playing,setPlaying,onClo
 function eventPrev(events:SimEvent[],idx:number){const e=events[idx];if(e.nextDevice)return e.device;for(let i=idx-1;i>=0;i--)if(events[i].nextDevice===e.device)return events[i].device;return e.device;}
 
 export function PduDetail({e,names,onClose}:{e:SimEvent;names:(id:string)=>string;onClose:()=>void}){
+ const [tab,setTab]=useState<'osi'|'formats'>('osi');
+ const L=(arr:string[])=>{const by=new Map<number,string[]>();for(const l of arr){const m=l.match(/^Layer\s*(\d)/i);const n=m?Number(m[1]):0;by.set(n,[...(by.get(n)??[]),l.replace(/^Layer\s*\d\s*:?\s*/i,'')]);}return by;};
+ const inL=L(e.layers.in),outL=L(e.layers.out);
  return <div className="palette-backdrop" onPointerDown={ev=>{if(ev.target===ev.currentTarget)onClose();}}>
   <div className="cmd-palette pdu-detail" role="dialog" aria-label="PDU information">
    <header><strong>PDU information at device: {names(e.device)}</strong><button onClick={onClose} aria-label="Close PDU information">×</button></header>
+   <div className="pd-tabs pdu-tabs" role="tablist"><button role="tab" aria-selected={tab==='osi'} onClick={()=>setTab('osi')}>OSI Model</button><button role="tab" aria-selected={tab==='formats'} onClick={()=>setTab('formats')}>PDU Formats</button></div>
    <p className="pdu-sum"><span className="pdu-chip" style={{background:PDU_COLOR[e.kind]}}>{e.kind}</span> {e.summary}</p>
-   <div className="osi">
-    <div><h4>In layers</h4><ol>{(e.layers.in.length?e.layers.in:['—']).map((l,i)=><li key={i}>{l}</li>)}</ol></div>
-    <div><h4>Out layers</h4><ol>{(e.layers.out.length?e.layers.out:['—']).map((l,i)=><li key={i}>{l}</li>)}</ol></div>
-   </div>
+   {tab==='osi'?<div className="osi">
+    <div><h4>In layers</h4><ol>{[7,6,5,4,3,2,1].map(n=><li key={n} className={inL.has(n)?'on':''}><b>Layer {n}</b>{(inL.get(n)??[]).map((t,i)=><span key={i}>{t}</span>)}</li>)}</ol></div>
+    <div><h4>Out layers</h4><ol>{[7,6,5,4,3,2,1].map(n=><li key={n} className={outL.has(n)?'on':''}><b>Layer {n}</b>{(outL.get(n)??[]).map((t,i)=><span key={i}>{t}</span>)}</li>)}</ol></div>
+   </div>:<div className="pdu-formats">{(e.headers??[]).length?e.headers!.map((h,i)=><section key={i}><h4>{h.layer}</h4><div className="hdr-grid">{h.fields.map(([k,v],j)=><div key={j}><small>{k}</small><b>{v}</b></div>)}</div></section>):<p className="fine">No header detail for this event.</p>}</div>}
    <p className={`pdu-act act-${e.action}`}><b>{e.action.toUpperCase()}</b>{e.reason?` · ${e.reason}`:''}</p>
   </div>
  </div>;

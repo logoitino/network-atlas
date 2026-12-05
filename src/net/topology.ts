@@ -11,6 +11,7 @@ import {macFor,portMaxRate} from '../portTelemetry.ts';
 import {realPortName} from '../references.ts';
 import type {PduKind,RouteEntry,SimEvent,StpPortRole,StpResult} from './types.ts';
 import {isIp,ip2n,netOf,sameNet,wildcardMatch,maskLen,defaultMask} from './ip.ts';
+import {headers,type Pdu} from './pdu.ts';
 
 export const BCAST='ff:ff:ff:ff:ff:ff';
 export const HOST_KINDS=new Set(['workstation','server','ap','phone']);
@@ -22,11 +23,11 @@ const mergeHops=(a:Adj[],b:Adj[])=>{const m=[...a];for(const x of b)if(!m.some(y
 
 export type Ep={dev:Device;port:string};
 export type Link={id:string;cables:string[];a:Ep;b:Ep;up:boolean;reason:string;speed:number;stack:boolean};
-export type L3If={key:string;dev:Device;name:string;kind:'nic'|'phys'|'sub'|'svi';port?:string;vlan?:number;ip?:string;mask?:string;mac:string;up:boolean;admin:boolean;speed:number;cost?:number;helper?:string[];method:'manual'|'DHCP'|'unset'};
+export type L3If={key:string;dev:Device;name:string;kind:'nic'|'phys'|'sub'|'svi'|'loop';port?:string;vlan?:number;ip?:string;mask?:string;mac:string;up:boolean;admin:boolean;speed:number;cost?:number;helper?:string[];method:'manual'|'DHCP'|'unset'};
 export type StpState={role:StpPortRole['role'];state:StpPortRole['state'];cost:number;reason?:string};
-export type Adj={me:L3If;nbr:L3If;area:number};
+export type Adj={me:L3If;nbr:L3If;area:number;state:'FULL'|'2WAY';role:'DR'|'BDR'|'DROTHER'|'-';myRole:'DR'|'BDR'|'DROTHER'|'-';dr:string;bdr:string;priority:number};
 export type Ctx={b:Board;links:Link[];peer:Map<string,{link:Link;peer:Ep}>;stackPorts:Map<string,string[]>;ifs:Map<string,L3If[]>;macOwners:Map<string,L3If[]>;
- stp:Map<string,StpState>;stpRes:StpResult;vlans:number[];adj:Map<string,Adj[]>;rid:Map<string,string>;rib:Map<string,RouteEntry[]>;bgpUp:Map<string,string[]>;topo:string};
+ stp:Map<string,StpState>;stpRes:StpResult;vlans:number[];adj:Map<string,Adj[]>;rid:Map<string,string>;rib:Map<string,RouteEntry[]>;bgpUp:Map<string,string[]>;topo:string;errDisabled:Set<string>};
 
 /** Interface name as IOS/host CLIs print it; faceplate names with prose fall back to Cisco-style names. */
 export function ifName(d:Device,port:string):string{
@@ -37,7 +38,7 @@ export function ifName(d:Device,port:string):string{
  if(d.kind==='router')return port.startsWith('Fo')?`TenGigabitEthernet0/0/${i+3}`:`GigabitEthernet0/0/${i-1}`;
  return n||port;
 }
-export const shortIf=(n:string)=>n.replace(/^GigabitEthernet/,'Gi').replace(/^TenGigabitEthernet/,'Te').replace(/^FastEthernet/,'Fa').replace(/^Ethernet/,'Eth');
+export const shortIf=(n:string)=>n.replace(/^GigabitEthernet/,'Gi').replace(/^TenGigabitEthernet/,'Te').replace(/^FastEthernet/,'Fa').replace(/^Ethernet/,'Eth').replace(/^Loopback/,'Lo').replace(/^Port-channel/,'Po');
 
 export function hostAddressOf(d:Device):{ip?:string;mask?:string;gateway?:string;dns?:string;mode:'static'|'dhcp'|'unset'}{
  const h=d.net?.host,l=d.net?.lease;
@@ -109,6 +110,7 @@ function buildIfs(b:Board,peer:Ctx['peer']){
    list.push({key:pk(d.id,nic),dev:d,name:ifName(d,nic),kind:'nic',port:nic,ip:h.ip,mask:h.mask,mac:macFor(d.id,nic),up:on&&linkUp(d,nic),admin:!d.disabled.includes(nic),speed:portSpeed(d,nic),method:h.mode==='static'&&h.ip?'manual':h.ip?'DHCP':'unset'});
    continue;
   }
+  for(const [k,l] of Object.entries(d.net?.loopbacks??{}))if(isIp(l.ip))list.push({key:pk(d.id,'Loopback'+k),dev:d,name:'Loopback'+k,kind:'loop',ip:l.ip,mask:isIp(l.mask)?l.mask:'255.255.255.255',mac:'',up:on&&!l.shutdown,admin:!l.shutdown,speed:8000000,cost:1,method:'manual'});
   if(d.kind==='router'||d.kind==='firewall'){for(const p of ports(d)){const i=phys(p);list.push(i);subs(p,i);}continue;}
   if(d.kind==='switch'){
    for(const p of ports(d))if(cfg[p]?.routed){const i=phys(p);list.push(i);subs(p,i);}
@@ -154,6 +156,7 @@ function buildStp(b:Board,links:Link[]):{stp:Map<string,StpState>;res:StpResult;
     if(mapped!==v){set(x,{role:'designated',state:'forwarding',cost});continue;}
     const back=classify(x.dev,x.port,egressTag(y.dev,y.port,v)??null);
     if(back!==v||!carries(y.dev,y.port,v)){set(x,{role:'designated',state:'forwarding',cost});continue;}
+    if(stpOff(x.dev,v)||stpOff(y.dev,v)||group.get(x.dev.id)!.members.some(m=>stpOff(m,v))||group.get(y.dev.id)!.members.some(m=>stpOff(m,v))){set(x,{role:'designated',state:'forwarding',cost,reason:`spanning tree disabled for VLAN ${v}`});continue;}
     if(x===ends[0])edges.push({l,a:x,bb:y,A:group.get(x.dev.id)!,B:group.get(y.dev.id)!,cost});
    }
   }
@@ -185,56 +188,70 @@ function buildStp(b:Board,links:Link[]):{stp:Map<string,StpState>;res:StpResult;
 export const stpStateOf=(c:Ctx,d:Device,p:string,v:number):StpState|undefined=>c.stp.get(`${d.id}|${p}|${v}`);
 
 /* ---------------- Layer 2 delivery ---------------- */
-export type Frame={src:string;dst:string;kind:PduKind;summary:string;l3:string[]};
-export class Rec{events:SimEvent[]=[];t=0;
+export type Frame={src:string;dst:string;kind:PduKind;summary:string;l3:string[];pdu?:Pdu};
+export class Rec{events:SimEvent[]=[];t=0;storm=false;flaps=0;stormEvents=0;
  emit(e:Omit<SimEvent,'seq'|'time'>){this.events.push({seq:this.events.length+1,time:Math.round(this.t*1000)/1000,...e});}}
-export type MacStore={lookup(d:Device,vlan:number,mac:string):string|undefined;learn(d:Device,vlan:number,mac:string,port:string):void};
+export type MacStore={lookup(d:Device,vlan:number,mac:string):string|undefined;learn(d:Device,vlan:number,mac:string,port:string):string|undefined};
 const l2line=(f:Frame,tag:number|null)=>`Layer 2: Ethernet II ${f.src} → ${f.dst}${tag!==null?`, 802.1Q tag VLAN ${tag}`:''}`;
 export const hopDelay=(l:Link,size=64)=>0.05+8/Math.max(10,l.speed)+(size*8)/(l.speed*1000);
+export const STORM_CAP=300;
+export const stpOff=(d:Device,v:number)=>!!d.net?.stp?.disabledVlans?.includes(v);
+const portLabel=(d:Device,p:string)=>p.startsWith('Stack:')?'StackPort':p==='CPU'?'CPU':ifName(d,p);
 
 /** Deliver one frame from an L3 interface through the Layer 2 domain; returns the L3 interfaces that accept it. */
 export function deliver(c:Ctx,mac:MacStore|null,rec:Rec|null,from:L3If,f:Frame):L3If[]{
  const recv:L3If[]=[],visited=new Set<string>(),bcast=f.dst===BCAST||f.dst.startsWith('01:');let budget=4000;
  const ifs=(d:Device)=>c.ifs.get(d.id)??[];
  const accept=(i:L3If)=>i.up&&(bcast||i.mac===f.dst);
- const drop=(d:Device,port:string,reason:string,tag:number|null=null)=>rec?.emit({device:d.id,fromPort:port,kind:f.kind,summary:f.summary,layers:{in:[...f.l3,l2line(f,tag),`Layer 1: Port ${port.startsWith('Stack:')?'StackPort':ifName(d,port)}`],out:[]},action:'drop',reason});
- const sendOut=(d:Device,port:string,tag:number|null,inL:string[],action:SimEvent['action'])=>{
+ const H=(tag:number|null)=>headers(f.pdu,{src:f.src,dst:f.dst,tag});
+ const inLayers=(d:Device,port:string,tag:number|null)=>[...f.l3,l2line(f,tag),`Layer 1: Port ${portLabel(d,port)}`];
+ const drop=(d:Device,port:string,reason:string,tag:number|null,last?:string)=>rec?.emit({device:d.id,fromPort:port,...(last?{lastDevice:last}:{}),kind:f.kind,summary:f.summary,layers:{in:inLayers(d,port,tag),out:[]},headers:H(tag),action:'drop',reason});
+ const push=(i:L3If)=>{if(!recv.some(x=>x.key===i.key))recv.push(i);};
+ const sendOut=(d:Device,port:string,tag:number|null,inL:string[],action:SimEvent['action'],last?:string)=>{
+  if(rec?.storm&&++rec.stormEvents>STORM_CAP)return;
   const pe=c.peer.get(pk(d.id,port));
-  if(!pe){drop(d,port,`${ifName(d,port)} has no cable connected`,tag);return;}
-  if(!pe.link.up){drop(d,port,`Interface down: ${pe.link.reason}`,tag);return;}
-  rec?.emit({device:d.id,cable:pe.link.stack?undefined:pe.link.cables[0],fromPort:port,toPort:pe.peer.port,nextDevice:pe.peer.dev.id,kind:f.kind,summary:f.summary,layers:{in:inL,out:[...f.l3,l2line(f,tag),`Layer 1: Port ${pe.link.stack?'StackPort':ifName(d,port)}${pe.link.cables.length>1?' (via passive patch panel)':''}`]},action});
+  if(!pe){drop(d,port,`${ifName(d,port)} has no cable connected`,tag,last);return;}
+  if(!pe.link.up){drop(d,port,`Interface down: ${pe.link.reason}`,tag,last);return;}
+  rec?.emit({device:d.id,...(last?{lastDevice:last}:{}),cable:pe.link.stack?undefined:pe.link.cables[0],fromPort:port,toPort:pe.peer.port,nextDevice:pe.peer.dev.id,kind:f.kind,summary:f.summary,layers:{in:inL,out:[...f.l3,l2line(f,tag),`Layer 1: Port ${portLabel(d,port)}${pe.link.cables.length>1?' (via passive patch panel)':''}`]},headers:H(tag),action});
   if(rec)rec.t+=hopDelay(pe.link);
-  arrive(pe.peer,tag,pe.link);
+  arrive(pe.peer,tag,pe.link,d.id);
  };
- const arrive=(ep:Ep,tag:number|null,link:Link)=>{
-  if(--budget<0)return;const d=ep.dev,inL=[...f.l3,l2line(f,tag),`Layer 1: Port ${link.stack?'StackPort':ifName(d,ep.port)}`];
+ const arrive=(ep:Ep,tag:number|null,link:Link,last:string)=>{
+  if(--budget<0)return;const d=ep.dev,inL=inLayers(d,ep.port,tag);
   if(link.stack||isL2Port(d,ep.port)){
    const v=link.stack?tag!:classify(d,ep.port,tag);
-   if(typeof v==='string'){drop(d,ep.port,v,tag);return;}
-   if(!link.stack){const st=stpStateOf(c,d,ep.port,v);if(st&&st.state!=='forwarding'){drop(d,ep.port,st.reason??`Port ${st.state} by STP`,tag);return;}}
-   mac?.learn(d,v,f.src,ep.port);
-   forward(d,v,ep.port,inL);return;
+   if(typeof v==='string'){drop(d,ep.port,v,tag,last);return;}
+   if(!link.stack){const st=stpStateOf(c,d,ep.port,v);if(st&&st.state!=='forwarding'){drop(d,ep.port,st.reason??`Port ${st.state} by STP`,tag,last);return;}}
+   const prev=mac?.learn(d,v,f.src,ep.port);
+   if(prev&&prev!==ep.port&&rec){rec.flaps++;if(rec.flaps<=5)rec.emit({device:d.id,lastDevice:last,fromPort:ep.port,kind:f.kind,summary:`%SW_MATM-4-MACFLAP_NOTIF: Host ${f.src} in vlan ${v} is flapping between port ${portLabel(d,prev)} and port ${portLabel(d,ep.port)}`,layers:{in:inL,out:[]},headers:H(tag),action:'learn',reason:'MAC address flapping (Layer 2 loop)'});}
+   forward(d,v,ep.port,inL,last);return;
   }
-  const cand=ifs(d).filter(i=>i.port===ep.port&&i.kind!=='svi');
+  const cand=ifs(d).filter(i=>i.port===ep.port&&i.kind!=='svi'&&i.kind!=='loop');
   const t=tag===null?cand.find(i=>i.kind==='nic'||i.kind==='phys'):cand.find(i=>i.kind==='sub'&&i.vlan===tag);
-  if(!t||(!t.ip&&t.kind!=='nic')){drop(d,ep.port,tag===null?(cand.some(i=>i.kind==='sub')?'untagged frame: no IP on the physical interface (only dot1Q subinterfaces)':'no IP address on the receiving interface'):isHostDev(d)?`host NIC discards 802.1Q-tagged frame (VLAN ${tag})`:`no subinterface with encapsulation dot1Q ${tag}`,tag);return;}
-  if(!accept(t)){rec?.emit({device:d.id,fromPort:ep.port,kind:f.kind,summary:f.summary,layers:{in:inL,out:[]},action:'drop',reason:'destination MAC does not match this interface (frame ignored)'});return;}
-  rec?.emit({device:d.id,fromPort:ep.port,kind:f.kind,summary:f.summary,layers:{in:inL,out:[]},action:'receive'});
-  recv.push(t);
+  if(!t||(!t.ip&&t.kind!=='nic')){drop(d,ep.port,tag===null?(cand.some(i=>i.kind==='sub')?'untagged frame: no IP on the physical interface (only dot1Q subinterfaces)':'no IP address on the receiving interface'):isHostDev(d)?`host NIC discards 802.1Q-tagged frame (VLAN ${tag})`:`no subinterface with encapsulation dot1Q ${tag}`,tag,last);return;}
+  if(!accept(t)){rec?.emit({device:d.id,lastDevice:last,fromPort:ep.port,kind:f.kind,summary:f.summary,layers:{in:inL,out:[]},headers:H(tag),action:'drop',reason:'destination MAC does not match this interface (frame ignored)'});return;}
+  rec?.emit({device:d.id,lastDevice:last,fromPort:ep.port,kind:f.kind,summary:f.summary,layers:{in:inL,out:[]},headers:H(tag),action:'receive'});
+  push(t);
  };
- const forward=(d:Device,v:number,inPort:string,inL:string[])=>{
-  const vk=d.id+'|'+v;if(visited.has(vk)){drop(d,inPort,'loop suppressed (frame already seen on this switch)');return;}visited.add(vk);
+ const forward=(d:Device,v:number,inPort:string,inL:string[],last?:string)=>{
+  const vk=d.id+'|'+v;
+  if(visited.has(vk)){
+   if(bcast&&stpOff(d,v)&&rec){if(!rec.storm){rec.storm=true;rec.emit({device:d.id,lastDevice:last,fromPort:inPort,kind:f.kind,summary:`Broadcast storm in VLAN ${v}`,layers:{in:inL,out:[]},headers:H(null),action:'flood',reason:'broadcast storm: frames loop forever without STP'});}if(rec.stormEvents>STORM_CAP)return;}
+   else{drop(d,inPort,'loop suppressed (frame already seen on this switch)',null,last);return;}
+  }
+  visited.add(vk);
   const svi=ifs(d).find(i=>i.kind==='svi'&&i.vlan===v);
-  if(svi&&inPort!=='CPU'&&accept(svi)){rec?.emit({device:d.id,fromPort:inPort,kind:f.kind,summary:f.summary+` (to ${svi.name})`,layers:{in:inL,out:[]},action:'receive'});recv.push(svi);if(!bcast)return;}
+  if(svi&&inPort!=='CPU'&&accept(svi)){rec?.emit({device:d.id,...(last?{lastDevice:last}:{}),fromPort:inPort,kind:f.kind,summary:f.summary+` (to ${svi.name})`,layers:{in:inL,out:[]},headers:H(null),action:'receive'});push(svi);if(!bcast)return;}
   const fwdOk=(p:string)=>{if(p.startsWith('Stack:'))return true;if(!isL2Port(d,p)||egressTag(d,p,v)===undefined)return false;const st=stpStateOf(c,d,p,v);return !st||st.state==='forwarding';};
   const known=!bcast&&mac?mac.lookup(d,v,f.dst):undefined;
-  if(known){if(known===inPort){drop(d,inPort,'filtered: destination MAC is on the ingress port');return;}if(fwdOk(known)){egress(d,known,v,inL,'forward');return;}}
+  if(known){if(known===inPort){drop(d,inPort,'filtered: destination MAC is on the ingress port',null,last);return;}if(fwdOk(known)){egress(d,known,v,inL,'forward',last);return;}}
   const outs=[...ports(d).filter(p=>p!==inPort&&c.peer.has(pk(d.id,p))&&fwdOk(p)),...(c.stackPorts.get(d.id)??[]).filter(p=>p!==inPort)];
-  for(const p of ports(d))if(p!==inPort&&c.peer.has(pk(d.id,p))&&isL2Port(d,p)&&egressTag(d,p,v)!==undefined&&!fwdOk(p)){const st=stpStateOf(c,d,p,v);drop(d,p,`not flooded out ${ifName(d,p)}: ${st?.reason??'port blocked by STP'}`);}
-  for(const p of outs)egress(d,p,v,inL,'flood');
+  if(!rec?.storm)for(const p of ports(d))if(p!==inPort&&c.peer.has(pk(d.id,p))&&isL2Port(d,p)&&egressTag(d,p,v)!==undefined&&!fwdOk(p)){const st=stpStateOf(c,d,p,v);drop(d,p,`not flooded out ${ifName(d,p)}: ${st?.reason??'port blocked by STP'}`,null,last);}
+  for(const p of outs)egress(d,p,v,inL,'flood',last);
  };
- const egress=(d:Device,p:string,v:number,inL:string[],action:SimEvent['action'])=>sendOut(d,p,p.startsWith('Stack:')?v:egressTag(d,p,v)!,inL,action);
- if(!from.up){rec?.emit({device:from.dev.id,kind:f.kind,summary:f.summary,layers:{in:[],out:[...f.l3]},action:'drop',reason:`${from.name} is down`});return recv;}
+ const egress=(d:Device,p:string,v:number,inL:string[],action:SimEvent['action'],last?:string)=>sendOut(d,p,p.startsWith('Stack:')?v:egressTag(d,p,v)!,inL,action,last);
+ if(!from.up){rec?.emit({device:from.dev.id,kind:f.kind,summary:f.summary,layers:{in:[],out:[...f.l3]},headers:headers(f.pdu),action:'drop',reason:`${from.name} is down`});return recv;}
+ if(from.kind==='loop'){rec?.emit({device:from.dev.id,kind:f.kind,summary:f.summary,layers:{in:[],out:[...f.l3]},headers:headers(f.pdu),action:'drop',reason:'a loopback interface has no Layer 2 attachment'});return recv;}
  if(from.kind==='svi')forward(from.dev,from.vlan!,'CPU',[]);
  else sendOut(from.dev,from.port!,from.kind==='sub'?from.vlan!:null,[],'send');
  return recv;
@@ -242,8 +259,8 @@ export function deliver(c:Ctx,mac:MacStore|null,rec:Rec|null,from:L3If,f:Frame):
 
 /* ---------------- OSPF, BGP, RIB ---------------- */
 function ospfArea(d:Device,i:L3If):number|undefined{const o=d.net?.ospf;if(!o||!i.ip||!i.up)return;for(const n of o.networks??[])if(isIp(n.net)&&isIp(n.wildcard)&&wildcardMatch(i.ip,n.net,n.wildcard))return n.area;}
-const isPassive=(d:Device,i:L3If)=>(d.net?.ospf?.passive??[]).some(p=>{const q=p.toLowerCase();return q==='default'||q===i.name.toLowerCase()||q===shortIf(i.name).toLowerCase()||q===(i.port??'').toLowerCase()||(i.kind==='sub'&&q===`${i.port}.${i.vlan}`.toLowerCase());});
-export function routerId(d:Device,ifs:L3If[]):string{const r=d.net?.ospf?.routerId??d.net?.bgp?.routerId;if(isIp(r))return r;const ips=ifs.filter(i=>i.ip&&i.up).map(i=>i.ip!).sort((x,y)=>ip2n(y)-ip2n(x));return ips[0]??'0.0.0.0';}
+const isPassive=(d:Device,i:L3If)=>i.kind==='loop'||(d.net?.ospf?.passive??[]).some(p=>{const q=p.toLowerCase();return q==='default'||q===i.name.toLowerCase()||q===shortIf(i.name).toLowerCase()||q===(i.port??'').toLowerCase()||(i.kind==='sub'&&q===`${i.port}.${i.vlan}`.toLowerCase());});
+export function routerId(d:Device,ifs:L3If[]):string{const r=d.net?.ospf?.routerId??d.net?.bgp?.routerId;if(isIp(r))return r;const hi=(l:L3If[])=>l.filter(i=>i.ip&&i.up).map(i=>i.ip!).sort((x,y)=>ip2n(y)-ip2n(x))[0];return hi(ifs.filter(i=>i.kind==='loop'))??hi(ifs)??'0.0.0.0';}
 
 function buildRouting(c:Ctx){
  const routers=c.b.devices.filter(d=>isRouterDev(d)&&deviceOnline(d));
@@ -252,12 +269,20 @@ function buildRouting(c:Ctx){
  const oif=new Map<string,{i:L3If;area:number}>();
  for(const d of routers)for(const i of c.ifs.get(d.id)!){const a=ospfArea(d,i);if(a!==undefined)oif.set(i.key,{i,area:a});}
  for(const {i} of oif.values()){if(isPassive(i.dev,i))continue;const r=deliver(c,null,null,i,{src:i.mac,dst:'01:00:5e:00:00:05',kind:'OSPF',summary:'',l3:[]});hears.set(i.key,new Set(r.map(x=>x.key)));}
+ for(const d of routers)c.rid.set(d.id,routerId(d,c.ifs.get(d.id)!));
+ const prio=(i:L3If)=>i.dev.net?.ifaces?.[i.port??'']?.ospfPriority??1;
+ const compatible=(i:L3If,me:{i:L3If;area:number},k:string)=>{const o=oif.get(k);return !!o&&o.i.dev!==i.dev&&!isPassive(o.i.dev,o.i)&&o.area===me.area&&o.i.mask===i.mask&&sameNet(o.i.ip!,i.ip!,i.mask!)&&!!hears.get(k)?.has(i.key);};
  for(const d of routers){
   const adj:Adj[]=[];
   for(const i of c.ifs.get(d.id)!){const me=oif.get(i.key);if(!me||isPassive(d,i))continue;
-   for(const k of hears.get(i.key)??[]){const o=oif.get(k);if(!o||o.i.dev===d||isPassive(o.i.dev,o.i))continue;
-    if(o.area!==me.area||o.i.mask!==i.mask||!sameNet(o.i.ip!,i.ip!,i.mask!)||!hears.get(k)?.has(i.key))continue;adj.push({me:i,nbr:o.i,area:me.area});}}
-  c.adj.set(d.id,adj.sort((x,y)=>ip2n(x.nbr.ip!)-ip2n(y.nbr.ip!)));c.rid.set(d.id,routerId(d,c.ifs.get(d.id)!));
+   const nbrs=[...(hears.get(i.key)??[])].filter(k=>compatible(i,me,k)).map(k=>oif.get(k)!.i);
+   const p2p=i.mask==='255.255.255.254'||i.mask==='255.255.255.255';
+   // DR/BDR election on broadcast segments: highest priority, then highest router ID; priority 0 never elected.
+   const seg=[i,...nbrs].filter(x=>prio(x)>0).sort((x,y)=>prio(y)-prio(x)||ip2n(c.rid.get(y.dev.id)!)-ip2n(c.rid.get(x.dev.id)!));
+   const dr=p2p?undefined:seg[0],bdr=p2p?undefined:seg[1];
+   const role=(x:L3If)=>p2p?'-' as const:x===dr?'DR' as const:x===bdr?'BDR' as const:'DROTHER' as const;
+   for(const n of nbrs){const mr=role(i),nr=role(n);adj.push({me:i,nbr:n,area:me.area,state:p2p||mr!=='DROTHER'||nr!=='DROTHER'?'FULL':'2WAY',role:nr,myRole:mr,dr:dr?.ip??'0.0.0.0',bdr:bdr?.ip??'0.0.0.0',priority:prio(n)});}}
+  c.adj.set(d.id,adj.sort((x,y)=>ip2n(x.nbr.ip!)-ip2n(y.nbr.ip!)));
  }
  const ospfRoutes=new Map<string,RouteEntry[]>();
  for(const s of routers){
@@ -269,11 +294,11 @@ function buildRouting(c:Ctx){
     if(!dist.has(n)||nd<dist.get(n)!){dist.set(n,nd);first.set(n,[...fhs]);}else if(nd===dist.get(n)&&!done.has(n))first.set(n,mergeHops(first.get(n)!,fhs));}}
   const best=new Map<string,{prefix:string;mask:string;metric:number;hops:Adj[]}>(),own=c.ifs.get(s.id)!.filter(i=>i.ip&&i.up&&i.mask).map(i=>netOf(i.ip!,i.mask!)+'/'+i.mask);
   for(const [t,dd] of dist){if(t===s.id)continue;const fhs=first.get(t)!;
-   for(const {i} of oif.values()){if(i.dev.id!==t)continue;const k=netOf(i.ip!,i.mask!)+'/'+i.mask;if(own.includes(k))continue;const m=dd+ospfCostOf(i),prev=best.get(k);
-    if(!prev||m<prev.metric)best.set(k,{prefix:netOf(i.ip!,i.mask!),mask:i.mask!,metric:m,hops:[...fhs]});else if(m===prev.metric)prev.hops=mergeHops(prev.hops,fhs);}}
+   for(const {i} of oif.values()){if(i.dev.id!==t)continue;const mk=i.kind==='loop'?'255.255.255.255':i.mask!,k=netOf(i.ip!,mk)+'/'+mk;if(own.includes(k))continue;const m=dd+ospfCostOf(i),prev=best.get(k);
+    if(!prev||m<prev.metric)best.set(k,{prefix:netOf(i.ip!,mk),mask:mk,metric:m,hops:[...fhs]});else if(m===prev.metric)prev.hops=mergeHops(prev.hops,fhs);}}
   ospfRoutes.set(s.id,[...best.values()].flatMap(r=>r.hops.map(h=>({code:'O' as const,prefix:r.prefix,mask:r.mask,nextHop:h.nbr.ip,iface:h.me.name,ad:110,metric:r.metric}))));
  }
- const connected=(d:Device)=>{const r:RouteEntry[]=[];for(const i of c.ifs.get(d.id)!){if(!i.ip||!i.mask||!i.up)continue;r.push({code:'C',prefix:netOf(i.ip,i.mask),mask:i.mask,iface:i.name,ad:0,metric:0},{code:'L',prefix:i.ip,mask:'255.255.255.255',iface:i.name,ad:0,metric:0});}return r;};
+ const connected=(d:Device)=>{const r:RouteEntry[]=[];for(const i of c.ifs.get(d.id)!){if(!i.ip||!i.mask||!i.up)continue;r.push({code:'C',prefix:netOf(i.ip,i.mask),mask:i.mask,iface:i.name,ad:0,metric:0});if(i.mask!=='255.255.255.255')r.push({code:'L',prefix:i.ip,mask:'255.255.255.255',iface:i.name,ad:0,metric:0});}return r;};
  const viaIf=(list:RouteEntry[],nh:string)=>{let best:RouteEntry|undefined;for(const r of list)if(r.code!=='L'&&sameNet(nh,r.prefix,r.mask)&&(!best||maskLen(r.mask)>maskLen(best.mask)))best=r;return best?.iface;};
  const pre=new Map<string,RouteEntry[]>();
  for(const d of c.b.devices){
@@ -319,13 +344,18 @@ export const flowHash=(src:string,dst:string,salt:string)=>{let h=2166136261;for
 const memo=new Map<string,Ctx>();
 export function buildCtx(b:Board):Ctx{
  const sig=JSON.stringify(b);const hit=memo.get(sig);if(hit&&hit.b===b)return hit;if(hit){hit.b=b;return hit;}
- const links=buildLinks(b),peer=new Map<string,{link:Link;peer:Ep}>(),stackPorts=new Map<string,string[]>();
+ const links=buildLinks(b),peer=new Map<string,{link:Link;peer:Ep}>(),stackPorts=new Map<string,string[]>(),errDisabled=new Set<string>();
+ // BPDU guard: a guarded port that hears BPDUs from a switch port goes err-disabled.
+ for(const l of links){if(l.stack||!l.up)continue;for(const [x,y] of [[l.a,l.b],[l.b,l.a]] as const){
+  if(!x.dev.net?.ifaces?.[x.port]?.bpduguard||!(y.dev.kind==='switch'&&isL2Port(y.dev,y.port)&&deviceOnline(y.dev)))continue;
+  const pr=portProfile(y.dev,y.port),vl=pr.mode==='access'?[pr.vlan]:pr.allowed;if(vl.every(v=>stpOff(y.dev,v)))continue;
+  l.up=false;l.reason=`%SPANTREE-2-BLOCK_BPDUGUARD: Received BPDU on port ${ifName(x.dev,x.port)} with BPDU Guard enabled. Disabling port (err-disabled).`;errDisabled.add(pk(x.dev.id,x.port));}}
  for(const l of links){peer.set(pk(l.a.dev.id,l.a.port),{link:l,peer:l.b});peer.set(pk(l.b.dev.id,l.b.port),{link:l,peer:l.a});if(l.stack){for(const e of [l.a,l.b])stackPorts.set(e.dev.id,[...(stackPorts.get(e.dev.id)??[]),e.port]);}}
  const ifs=buildIfs(b,peer),macOwners=new Map<string,L3If[]>();
- for(const list of ifs.values())for(const i of list)macOwners.set(i.mac,[...(macOwners.get(i.mac)??[]),i]);
+for(const list of ifs.values())for(const i of list)if(i.mac)macOwners.set(i.mac,[...(macOwners.get(i.mac)??[]),i]);
  const s=buildStp(b,links);
- const c:Ctx={b,links,peer,stackPorts,ifs,macOwners,stp:s.stp,stpRes:s.res,vlans:s.vlans,adj:new Map(),rid:new Map(),rib:new Map(),bgpUp:new Map(),topo:''};
- c.topo=links.map(l=>l.id+(l.up?'1':'0')).join()+'|'+s.res.ports.filter(p=>p.state!=='forwarding').map(p=>p.device+p.port+p.vlan).join();
+ const c:Ctx={b,links,peer,stackPorts,ifs,macOwners,stp:s.stp,stpRes:s.res,vlans:s.vlans,adj:new Map(),rid:new Map(),rib:new Map(),bgpUp:new Map(),topo:'',errDisabled};
+ c.topo=links.map(l=>l.id+(l.up?'1':'0')).join()+'|'+JSON.stringify(b.devices.filter(d=>d.kind==='switch').map(d=>[d.id,d.vlan,d.portProfiles,d.net?.ifaces,d.net?.stp]))+'|'+s.res.ports.filter(p=>p.state!=='forwarding').map(p=>p.device+p.port+p.vlan).join();
  buildRouting(c);
  if(memo.size>8)memo.delete(memo.keys().next().value!);
  memo.set(sig,c);return c;

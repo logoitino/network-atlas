@@ -71,7 +71,12 @@ const mappedPorts=new Map<string,Map<string,PhysicalPort>>();
 export function physicalPortForSlot(d:D,slot:string):PhysicalPort|undefined{
  const profile=`${d.kind}/${d.reference??''}/${d.modelKey??''}`;
  let mapped=mappedPorts.get(profile);
- if(!mapped){mapped=new Map();for(const p of physicalPortPositions(d))if(p.slot)mapped.set(p.slot,p);mappedPorts.set(profile,mapped);}
+ if(!mapped){
+  mapped=new Map();for(const p of physicalPortPositions(d))if(p.slot)mapped.set(p.slot,p);
+  // Full port maps: slots beyond the legacy list come from the shared panel layout.
+  panelSpec(d).jacks.forEach((j,i)=>{if(j.slot&&!mapped!.has(j.slot))mapped!.set(j.slot,{label:j.label,family:j.type==='qsfp'?'QSFP28':'SFP28',index:i+1,x:j.x/40,y:-j.y/40,connector:j.conn,slot:j.slot,...(j.conn==='SFP+'?{opticalRates:[10] as const}:j.conn==='SFP28'?{opticalRates:[10,25] as const}:{})});});
+  mappedPorts.set(profile,mapped);
+ }
  return mapped.get(slot);
 }
 

@@ -1,6 +1,6 @@
 import type {NetConfig} from './net/types.ts';
 import {isReference,references,isApplianceModel,modelUnits,modelMount,type Reference,type ApplianceModel} from './references.ts';
-import {META_SLOTS,type RackStandard} from './panels.ts';
+import {META_SLOTS,panelSlots,type RackStandard} from './panels.ts';
 import {isOptic,hasDualPsu,linkDetail,type OpticKind} from './hardware.ts';
 import {CABLE_TYPES,cableIssue,cableTypeIsValid,type CableType} from './cabling.ts';
 export {CABLE_TYPES,cableIssue,cableTypeIsValid,cableTypesForPair,cableTypeProblem,cableCompatibilityProblem,cableLabel,cableMaterial,type CableType} from './cabling.ts';
@@ -15,12 +15,15 @@ export type Rack={id:string;name:string;units:number;standard?:RackStandard};
 export type {RackStandard};
 export type Endpoint={device:string;port:string};
 /** `media` is the original simulator slot lane; labels and rendering should use the named cable type. */
-export type Cable={id:string;a:Endpoint;b:Endpoint;media:'copper'|'fiber';type?:CableType};
+export type Cable={id:string;a:Endpoint;b:Endpoint;media:'copper'|'fiber';type?:CableType;/** Epoch ms when the cable was plugged (drives link last-change); optional for old saves. */createdAt?:number};
 export type Board={version:1;devices:Device[];racks:Rack[];cables:Cable[]};
 export const blank=():Board=>({version:1,devices:[],racks:[],cables:[]});
 /** Simulated slots: per-model for Meta/OCP gear (all QSFP cages are `Fo` lanes), else per kind. */
 export const modelPorts=(modelKey:string|undefined):readonly string[]|undefined=>modelKey&&Object.hasOwn(META_SLOTS,modelKey)?META_SLOTS[modelKey]:undefined;
-export const ports=(d:Pick<Device,'kind'|'modelKey'>):readonly string[]=>modelPorts(d.modelKey)??catalog[d.kind].ports;
+/** Slots that existed before full port maps (legacy meshes bind only these). */
+export const basePorts=(d:Pick<Device,'kind'|'modelKey'>):readonly string[]=>modelPorts(d.modelKey)??catalog[d.kind].ports;
+/** Every simulated data port of this exact model: legacy slots first, then Cu5…/Fo3… for the rest of the faceplate. */
+export const ports=(d:Pick<Device,'kind'|'modelKey'|'reference'>):readonly string[]=>d.kind==='workstation'&&!d.modelKey?catalog.workstation.ports:panelSlots(d,basePorts(d));
 export const medium=(p:string)=>p.startsWith('Fo')?'fiber':'copper';
 export const at=(b:Board,id:string)=>b.devices.find(d=>d.id===id);
 /** Rack height for this exact model (falls back to the device family). */
@@ -28,6 +31,11 @@ export const deviceUnits=(d:Pick<Device,'kind'|'modelKey'>)=>modelUnits(d.kind,d
 export const rackStandard=(r:Pick<Rack,'standard'>|undefined):RackStandard=>r?.standard==='orv3'?'orv3':'eia19';
 /** 19-inch gear in an ORv3 bay rides on EIA-19 adapter brackets (one EIA RU per 48 mm OpenU). */
 export const usesOrv3Adapter=(d:Pick<Device,'kind'|'modelKey'>,r:Pick<Rack,'standard'>|undefined)=>rackStandard(r)==='orv3'&&modelMount(d.kind,d.modelKey)==='eia19-adapter';
+/** Non-blocking mounting note for the UI ('' when nothing to say). */
+export function mountNote(board:Board,d:Pick<Device,'kind'|'modelKey'|'rack'>,rack=d.rack):string{
+ const r=board.racks.find(x=>x.id===rack);if(!r)return '';
+ return usesOrv3Adapter(d,r)?'Mounted on 19-inch adapter brackets in a 21-inch Open Rack bay (one EIA RU per 48 mm OpenU; powered by its own PSUs, not the busbar).':'';
+}
 export function mountIssue(board:Board,d:Device,rack:string,unit:number){if(!rack)return '';const r=board.racks.find(x=>x.id===rack),height=deviceUnits(d);if(!height)return `${d.name} is not rack-mountable.`;if(!r||!Number.isInteger(unit)||unit<1||unit+height-1>r.units)return 'The selected rack units do not fit.';
  const mount=modelMount(d.kind,d.modelKey),std=rackStandard(r);
  if(mount==='orv3'&&std!=='orv3')return `${d.name} is 21-inch Open Rack V3 equipment (48 mm OpenU, rear 48 V busbar power); it cannot mount in the 19-inch EIA rack ${r.name}. Use an ORv3 rack.`;
@@ -86,8 +94,8 @@ export function parseBoard(raw:string):Board{if(raw.length>256_000)fail('Layout 
   const rawType:unknown=c.type,type=cableTypeIsValid(rawType)?rawType:undefined;
   if(rawType!==undefined&&!type)fail('Invalid or duplicate cable.');
   if(type&&CABLE_TYPES[type].media!==c.media)fail('Cable slot lane does not match the named cable type.');
-  const why=cableIssue(b,c.a,c.b,c.media);if(why)fail(why);
-  ids.add(c.id);b.cables.push({id:c.id,a:{device:c.a.device,port:c.a.port},b:{device:c.b.device,port:c.b.port},media:c.media,...(type?{type}:{})});
+  const why=cableIssue(b,c.a,c.b,c.media,type);if(why)fail(why);
+  ids.add(c.id);b.cables.push({id:c.id,a:{device:c.a.device,port:c.a.port},b:{device:c.b.device,port:c.b.port},media:c.media,...(type?{type}:{}),...(int(c.createdAt,0,8.64e15)?{createdAt:c.createdAt}:{})});
  }
  return b;
 }

@@ -62,7 +62,7 @@ const specCache=new Map<string,PanelSpec>();
 export function panelSpec(d:D):PanelSpec{
  const k=`${d.kind}|${d.reference??''}|${defaultPanelModel(d)??''}`;
  let hit=specCache.get(k);
- if(!hit){const base=baseSpec(d),m=d.reference??defaultPanelModel(d)??(d.kind==='router'?'c8300-2n2s-4t2x':d.kind==='firewall'?'fpr-1140':d.kind==='switch'?'c9300-48p':'');hit={...base,legend:LEGEND[m],poe:POE_MODELS.has(m)};specCache.set(k,hit);}
+ if(!hit){const base=baseSpec(d),m=d.reference??defaultPanelModel(d)??(d.kind==='router'?'c8300-2n2s-4t2x':d.kind==='firewall'?'fpr-1140':d.kind==='switch'?'c9300-48p':'');hit={...base,jacks:assignSlots(base.jacks,d.kind),legend:LEGEND[m],poe:POE_MODELS.has(m)};specCache.set(k,hit);}
  return hit;
 }
 function baseSpec(d:D):PanelSpec{
@@ -190,6 +190,24 @@ function baseSpec(d:D):PanelSpec{
  return {w:170,h:104,u:0,shape:'laptop',body:'#c7cdd2',bezel:'#9aa3aa',ink:'#1f2a2f',brand:'Dell',model:'Precision 5680',view:'Laptop',jacks:[{x:78,y:36,w:11,h:9,type:'rj45',conn:'RJ45',label:'USB-C Ethernet adapter (simulated)',slot:'Cu1',simulated:true}],extras:[{kind:'screen',x:-62,y:-50,w:124,h:76}]};
 }
 
+/* Full port maps: every faceplate data jack is a simulator slot. Jacks that already carried a slot keep it
+   (old saves keep their meaning); every other data jack gets the next Cu (RJ-45) or Fo (cage/LC) index in
+   panel order. Management/console/USB jacks stay non-data, except a server's dedicated BMC NIC. */
+const isDataJack=(j:Jack,kind:D['kind'])=>j.type==='sfp'||j.type==='qsfp'||j.type==='lc'||(j.type==='rj45'&&(j.conn==='RJ45'||(kind==='server'&&j.conn==='management'&&!/console/i.test(j.label))));
+function assignSlots(jacks:Jack[],kind:D['kind']):Jack[]{
+ const max=(pre:string)=>Math.max(0,...jacks.map(j=>j.slot?.startsWith(pre)?Number(j.slot.slice(2)):0));
+ let cu=max('Cu'),fo=max('Fo');
+ return jacks.map(j=>j.slot||j.simulated||!isDataJack(j,kind)?j:{...j,slot:j.type==='rj45'?`Cu${++cu}`:`Fo${++fo}`});
+}
+const slotCache=new Map<string,readonly string[]>();
+/** Every simulated slot of a model: `base` slots first (legacy order), then the rest in panel order. */
+export function panelSlots(d:D,base:readonly string[]):readonly string[]{
+ const k=`${d.kind}|${d.reference??''}|${d.modelKey??''}`;let hit=slotCache.get(k);
+ if(!hit){const extra=panelSpec(d).jacks.map(j=>j.slot).filter((s):s is string=>Boolean(s)&&!base.includes(s!));hit=[...base,...new Set(extra)];slotCache.set(k,hit);}
+ return hit;
+}
+/** Patch-panel through-run partner: LC adapters pair Fo1↔Fo2, Fo3↔Fo4 … (front jumper ↔ trunk side). */
+export const patchPartner=(port:string)=>{const n=Number(port.slice(2));return Number.isInteger(n)&&n>0?`Fo${n%2?n+1:n-1}`:undefined;};
 export function jackFor(d:D,slot:string){return panelSpec(d).jacks.find(j=>j.slot===slot);}
 /** Center of a simulated port relative to the device center. */
 export function faceplatePort(d:D,slot:string):[number,number]{const j=jackFor(d,slot);return j?[j.x+j.w/2,j.y+j.h/2]:[0,0];}

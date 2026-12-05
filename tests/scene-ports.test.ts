@@ -72,6 +72,7 @@ test('light-environment cable palette and real-product chassis finishes',()=>{
  try{
   const chassis=sw.getObjectByName('chassis') as T.Mesh<T.BufferGeometry,T.MeshStandardMaterial>;
   assert.equal(chassis.material.color.getHex(),new T.Color(FINISH['c9300-48p'].body).getHex());
-  assert.ok(sw.getObjectByName('Fo1 socket')&&sw.getObjectByName('uplink module plate'));
+  // Full port maps: the C9300 map mesh is drawn from its panel (48 RJ-45 + C9300-NM-8X module).
+  assert.ok(sw.getObjectByName('Fo1 socket')&&sw.getObjectByName('Cu48 socket')&&sw.getObjectByName('module plate'));
  }finally{disposeGroup(sw);}
 });

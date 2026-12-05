@@ -68,11 +68,13 @@ export function deviceModelLabel(d:{kind:ApplianceKind;reference?:Reference;mode
  const fallback=realHardwareModels[d.kind];return `${fallback.brand} ${fallback.model}`;
 }
 
+const LEGACY_SLOTS=new Set(['Cu1','Cu2','Cu3','Cu4','Fo1','Fo2']);
 export function realPortName(d:{kind:ApplianceKind;reference?:Reference;modelKey?:ApplianceModel},port:string):string{
  if(usesPanelPorts(d)||d.kind==='switch'||d.kind==='router'||d.kind==='firewall'){
   // The faceplate label is the source of truth so map, inspector, tooltips and CLI all agree.
   const j=panelSpec(d).jacks.find(x=>x.slot===port);if(j)return j.label.replace(/^Gi(?=\d)/,'GigabitEthernet').replace(/^Te(?=\d)/,'TenGigabitEthernet');
  }
+ if(!LEGACY_SLOTS.has(port)){const j=panelSpec(d).jacks.find(x=>x.slot===port);if(j)return j.label;}
  if(d.kind==='switch'){
   if(d.modelKey==='c9300-48p')return port.startsWith('Cu')?`GigabitEthernet1/0/${Number(port.slice(2))}`:port==='Fo1'?'SFP+ uplink cage 1 · C9300-NM-8X1':port==='Fo2'?'SFP+ uplink cage 2 · C9300-NM-8X1':port;
   if(d.reference==='qfx5120-48y'){

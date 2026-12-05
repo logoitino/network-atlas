@@ -54,6 +54,7 @@ export function Builder({view}:{view:'network'|'dc'}){
  const [pduFrom,setPduFrom]=useState(''),[inspectId,setInspectId]=useState(''),[notes,setNotes]=useState<MapNote[]>(loadNotes),[inspTab,setInspTab]=useState<'physical'|'config'|'desktop'>('physical');
  useEffect(()=>{try{localStorage.setItem(NOTES_KEY,JSON.stringify(notes));}catch{/* storage full */}},[notes]);
  const pduSeq=useRef(1),tidyNext=useRef(false);
+ const [autoCable,setAutoCable]=useState<Endpoint|null|undefined>(undefined);
  const tween=useRef(0),marqueeRef=useRef<{pid:number;x0:number;y0:number}|null>(null);
  const [dcDrag,setDcDrag]=useState<{id:string;x:number;y:number}|null>(null),[focus,setFocus]=useState<MapFocus|null>(null),[wireDrag,setWireDrag]=useState<{from:Endpoint;x:number;y:number}|null>(null),[ghost,setGhost]=useState<{item:LibraryItem;x:number;y:number}|null>(null),[libOpen,setLibOpen]=useState(()=>typeof window==='undefined'||window.innerWidth>860),[libQuery,setLibQuery]=useState(''),[mapSize,setMapSize]=useState({w:1100,h:520});
  const wireRef=useRef<{from:Endpoint;pid:number;sx:number;sy:number;moved:boolean;busy:boolean}|null>(null),paletteDrag=useRef<{item:LibraryItem;pid:number;sx:number;sy:number;moved:boolean}|null>(null),mapStage=useRef<HTMLDivElement>(null);
@@ -258,6 +259,7 @@ export function Builder({view}:{view:'network'|'dc'}){
  }
 
  const BASE_W=1120,BASE_H=520,RAIL=22,RACK_W=rackFaceW('orv3')+RAIL*2,RACK_GAP=120,RACK_TOP=80;
+ const TRAY_Y=RACK_TOP-62;
  const uhOf=(r:BoardRack)=>rackUnitH(r.standard),fwOf=(r:BoardRack)=>rackFaceW(r.standard);
  const rackX0=(r:BoardRack,i:number)=>rackX(i)+(RACK_W-(fwOf(r)+RAIL*2))/2;
  const rackX=(i:number)=>60+i*(RACK_W+RACK_GAP);
@@ -271,10 +273,10 @@ export function Builder({view}:{view:'network'|'dc'}){
 
  function fitMap(){
   const boxes=board.devices.map(v=>{const [x,y]=nodeCoords(v),s=panelSpec(v);return [x-s.w/2-20,y-s.h/2-30,x+s.w/2+20,y+s.h/2+70];});
-  if(view==='dc'){const racked=board.devices.some(v=>board.racks.some(r=>r.id===v.rack));board.racks.forEach((r,i)=>boxes.push([rackX(i)-30,RACK_TOP-40,rackX(i)+RACK_W+160,racked?RACK_TOP+60:RACK_TOP+r.units*uhOf(r)+20]));}
+  if(view==='dc'){const racked=board.devices.some(v=>board.racks.some(r=>r.id===v.rack));board.racks.forEach((r,i)=>boxes.push([rackX(i)-30,RACK_TOP-72,rackX(i)+RACK_W+160,racked?RACK_TOP+60:RACK_TOP+r.units*uhOf(r)+20]));}
   if(!boxes.length){glideCamera({x:0,y:0,zoom:1});return;}
   const minX=Math.min(...boxes.map(b=>b[0])),minY=Math.min(...boxes.map(b=>b[1])),maxX=Math.max(...boxes.map(b=>b[2]))+(view==='network'?0:0),maxY=Math.max(...boxes.map(b=>b[3]));
-  const left=minX-(libOpen&&mapSize.w>860?250:30); // keep gear clear of the library
+  const left=minX-(show2D?60:30); // keep gear clear of the tool rail
   const spanW=Math.max(520,maxX-left),spanH=Math.max(280,maxY-minY);
   const z=Math.max(.32,Math.min(1.6,Math.min(BASE_W/spanW,BASE_H/spanH)));
   glideCamera({zoom:Number(z.toFixed(3)),x:Math.round((left+maxX)/2-(BASE_W/z)/2),y:Math.round((minY+maxY)/2-(BASE_H/z)/2)});
@@ -327,6 +329,8 @@ export function Builder({view}:{view:'network'|'dc'}){
   x.name=`${catalog[k].name} ${board.devices.filter(v=>v.kind===k).length+1}`;
   const m=model??(k===kind?modelChoice:applianceModels[k][0].key);
   if(isApplianceModel(k,m))x.modelKey=m;
+  // Like IOS-XE and Packet Tracer, a new router's interfaces start administratively down.
+  if(k==='router')x.disabled=[...ports(x)];
   if(k==='switch'&&m.startsWith('reference:')){x.reference=m.slice(10) as Reference;x.modelKey=undefined;}
   if(pos){x.x=Math.round(Math.max(MIN_X,Math.min(MAX_X,pos.x))/11)*11;x.y=Math.round(Math.max(MIN_Y,Math.min(MAX_Y,pos.y))/11)*11;}
   else{
@@ -339,7 +343,7 @@ export function Builder({view}:{view:'network'|'dc'}){
    }
   }
   if(view==='dc'&&pos){const slot=rackSlotAt(x,pos.x,pos.y,board);if(typeof slot==='string')note(slot);else if(slot){x.rack=slot.rack;x.unit=slot.unit;}}
-  update({...board,devices:[...board.devices,x]},`Added ${x.name}${x.rack?` in ${board.racks.find(r=>r.id===x.rack)?.name} at U${x.unit}`:''}. ${board.devices.length?'Drag from one of its port dots to another device to cable it.':'Add a second device, then drag between port dots to cable them.'}`);
+  update({...board,devices:[...board.devices,x]},`${k==='router'?'Router interfaces start shut down, as on real IOS-XE — use no shutdown (Config tab or CLI). ':''}Added ${x.name}${x.rack?` in ${board.racks.find(r=>r.id===x.rack)?.name} at U${x.unit}`:''}. ${board.devices.length?'Drag from one of its port dots to another device to cable it.':'Add a second device, then drag between port dots to cable them.'}`);
   setPick(x.id);setConfigPort('');setChassisOpen(false);setPlacement('');setUnit('1');setFocus(null);
  }
  function add(){addDevice(kind);setTool('device');}
@@ -388,6 +392,14 @@ export function Builder({view}:{view:'network'|'dc'}){
   setPendingCable(null);setCablePt(null);select(pref.device);setConfigPort(pref.port);setFocus({kind:'port',...pref});setLiveOpen(false);
  }
  function portTap(e:Endpoint){
+  if(!connecting&&!pendingCable&&autoCable===undefined&&toolTap(e.device))return;
+  if(autoCable!==undefined){
+   if(!autoCable){if(cableAt(board,e)){note(`${endpointLabel(board,e)} already has a cable.`);return;}setAutoCable(e);note(`Automatic: from ${endpointLabel(board,e)}. Click the far-end port — the right cable and optics are chosen for you.`);return;}
+   if(sameEndpoint(autoCable,e)){setAutoCable(null);note('Cleared. Click the first port again.');return;}
+   if(e.device===autoCable.device){note('Choose a port on a different device.');return;}
+   if(cableAt(board,e)){note(`${endpointLabel(board,e)} already has a cable.`);return;}
+   connect(autoCable,e);setAutoCable(null);return;
+  }
   if(pendingCable){cablePortClick(e);return;}
   if(connecting){selectConnectPort(e.device,e.port);return;}
   inspectPort(e);
@@ -412,6 +424,7 @@ export function Builder({view}:{view:'network'|'dc'}){
   else setWireEnd(e);
  }
  function selectOnCanvas(id:string){
+  if(!connecting&&toolTap(id))return;
   if(!connecting){select(id);return;}
   if(!wireStart.port||wireStart.device===id){if(wireStart.device!==id)setWireStart({device:id,port:''});}
   else if(wireEnd.device!==id)setWireEnd({device:id,port:''});
@@ -486,7 +499,14 @@ export function Builder({view}:{view:'network'|'dc'}){
         const [x1,y1]=portCoords(at(board,c.a.device)!,c.a.port),[x2,y2]=portCoords(at(board,c.b.device)!,c.b.port);
         const verified=highlight.includes(c.id),down=!carrier(board,c)||hops.some(h=>h.cable===c.id&&!h.ok);
         const sag=46+Math.min(140,Math.abs(x2-x1)*.18+Math.abs(y2-y1)*.12)+6*(i%3);
-        const route=`M${x1} ${y1} C ${x1} ${y1+sag}, ${x2} ${y2+sag}, ${x2} ${y2}`;
+        let route=`M${x1} ${y1} C ${x1} ${y1+sag}, ${x2} ${y2+sag}, ${x2} ${y2}`;
+        if(view==='dc'){
+         // Structured cabling: out to the rack's vertical manager, up into the overhead tray, across, and down.
+         const da=at(board,c.a.device)!,db=at(board,c.b.device)!,ra=board.racks.findIndex(r=>r.id===da.rack&&deviceUnits(da)>0),rb=board.racks.findIndex(r=>r.id===db.rack&&deviceUnits(db)>0);
+         if(ra>=0&&rb>=0){const lane=(i%6)*3,mgr=(k:number)=>rackX0(board.racks[k],k)+fwOf(board.racks[k])+RAIL*2+5+lane,ty=TRAY_Y+3+lane*.6;
+          const m1=mgr(ra),m2=mgr(rb);
+          route=ra===rb?`M${x1} ${y1} L${m1} ${y1} L${m1} ${y2} L${x2} ${y2}`:`M${x1} ${y1} L${m1} ${y1} L${m1} ${ty} L${m2} ${ty} L${m2} ${y2} L${x2} ${y2}`;}
+        }
         const label=`${cableTitle(c)}: ${endpointLabel(board,c.a)} ↔ ${endpointLabel(board,c.b)}`;
         return <g key={c.id} data-cable={c.id} data-end-a={`${c.a.device}:${c.a.port}`} data-end-b={`${c.b.device}:${c.b.port}`} role="button" tabIndex={0} aria-label={`Inspect ${label}`} className="direct-link" onClick={()=>openLink(c.id)} onKeyDown={e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();openLink(c.id);}}}>
          <title>{label}</title>
@@ -511,6 +531,12 @@ export function Builder({view}:{view:'network'|'dc'}){
  };}
  function loadLab(id:string){const l=LAB_PRESETS.find(x=>x.id===id);if(!l)return;tidyNext.current=view==='network';replace(l.make(),l.message+(board.devices.length?' Your previous workspace can be restored with Undo delete.':''));setPdus([]);setSimEvents([]);setSimCursor(-1);rt.clearArp();}
  useEffect(()=>{if(tidyNext.current&&board.devices.length){tidyNext.current=false;tidyLayout();window.setTimeout(()=>fitRef.current(),420);}});
+ // Simulation: light the cables the PDU has crossed so far, and reveal the outcome only when playback reaches the end.
+ useEffect(()=>{
+  if(simMode!=='simulation')return;
+  const seen=simEvents.slice(0,simCursor+1);setHighlight([...new Set(seen.filter(e=>e.cable&&e.action!=='drop').map(e=>e.cable!))]);
+  if(simEvents.length&&simCursor>=simEvents.length-1){const p=pdus.find(x=>x.pending&&x.events===simEvents);if(p){setPdus(v=>v.map(x=>x.id===p.id?{...x,pending:false}:x));note(`${p.srcName} → ${p.dstName}: ${p.ok?'Successful':'Failed'}${p.ok?'':' — '+(p.events.find(e=>e.action==='drop')?.reason??'no reply')}`);}}
+ },[simCursor,simEvents,simMode]);
  function chooseTool(m:ToolMode){
   setToolMode(m);setPduFrom('');if(m!=='inspect')setInspectId('');
   const tips:Record<ToolMode,string>={select:'Select: click to configure, drag to move.',pan:'Pan: drag anywhere to move the view.',inspect:'Inspect: click a device to see its ARP, MAC and routing tables.',delete:'Delete: click a device to remove it (Undo in the status bar).',note:'Note: click the map to drop a note; double-click a note to edit it.',pdu:'Add simple PDU: click the source device, then the destination.'};
@@ -518,9 +544,9 @@ export function Builder({view}:{view:'network'|'dc'}){
  }
  function targetIp(id:string){const h=rt.hostAddress(board,id);if(h.ip)return h.ip;return rt.ipBrief(board,id).find(r=>r.ip&&r.ip!=='unassigned'&&r.status==='up')?.ip??rt.ipBrief(board,id).find(r=>r.ip&&r.ip!=='unassigned')?.ip;}
  function recordTraffic(src:string,dst:string,kind:PduRecord['kind'],res:{events:SimEvent[];ok:boolean;output:string[]}){
-  const s1=at(board,src),d1=at(board,dst);const rec:PduRecord={id:pduSeq.current++,src,dst,srcName:s1?.name??src,dstName:d1?.name??dst,kind,ok:res.ok,time:new Date().toLocaleTimeString([], {hour:'2-digit',minute:'2-digit',second:'2-digit'}),events:res.events,output:res.output};
+  const s1=at(board,src),d1=at(board,dst);const rec:PduRecord={pending:simMode==='simulation'&&res.events.length>0,id:pduSeq.current++,src,dst,srcName:s1?.name??src,dstName:d1?.name??dst,kind,ok:res.ok,time:new Date().toLocaleTimeString([], {hour:'2-digit',minute:'2-digit',second:'2-digit'}),events:res.events,output:res.output};
   setPdus(p=>[...p,rec].slice(-30));setSelPdu(rec.id);showEvents(res.events);
-  const links=[...new Set(res.events.filter(e=>e.cable&&e.action!=='drop').map(e=>e.cable!))];setHighlight(links);
+  if(simMode!=='simulation'){const links=[...new Set(res.events.filter(e=>e.cable&&e.action!=='drop').map(e=>e.cable!))];setHighlight(links);}
  }
  function showEvents(ev:SimEvent[]){setSimEvents(ev);if(simMode==='simulation'){setSimCursor(-1);setSimPlaying(ev.length>0);}else setSimCursor(ev.length-1);}
  function runPdu(src:string,dst:string){
@@ -529,6 +555,7 @@ export function Builder({view}:{view:'network'|'dc'}){
   if(!targetIp(src)){note(`${s1?.name??src} has no IP address to send from.`);return;}
   const r=rt.ping(board,src,ip,{count:1});recordTraffic(src,dst,'ICMP',r);
   const why=r.events.find(e=>e.action==='drop')?.reason??'no reply';
+  if(simMode==='simulation'){note(`PDU from ${s1?.name} to ${d1?.name} (${ip}) is queued: press Play or Step to follow every frame.`);return;}
   note(`${s1?.name} → ${d1?.name} (${ip}): ${r.ok?'Successful':'Failed'}${r.ok?'':` — ${why}${/ARP/i.test(why)?' Send it again: the ARP reply is now cached.':''}`}`);
  }
  /** Returns true when the active tool consumed the click. */
@@ -543,7 +570,7 @@ export function Builder({view}:{view:'network'|'dc'}){
  function zoomToDevice(id:string){
   const dv=at(board,id);if(!dv)return;const [cx,cy]=nodeCoords(dv),ps=panelSpec(dv);
   // Fit the panel into the part of the map not covered by the equipment library.
-  const libW=libOpen&&mapSize.w>860?250:0,base=Math.min(mapSize.w/BASE_W,mapSize.h/BASE_H);
+  const libW=56,base=Math.min(mapSize.w/BASE_W,mapSize.h/BASE_H);
   const z=Math.max(.32,Math.min(4,Math.min(.86*(mapSize.w-libW)/(ps.w*base),.46*mapSize.h/(ps.h*base))));
   const k=z*base,camCx=cx-(libW/2)/k;
   if(!show2D){if(view==='network')setNet3d(false);else setThree(false);}
@@ -802,6 +829,7 @@ export function Builder({view}:{view:'network'|'dc'}){
          })}
         </g>;
        })}
+       {view==='dc'&&board.racks.length>0&&<g className="overhead-tray" aria-hidden="true"><rect x={rackX(0)-20} y={TRAY_Y} width={rackX(board.racks.length-1)+RACK_W+40-rackX(0)} height="16" rx="2"/>{Array.from({length:Math.ceil((rackX(board.racks.length-1)+RACK_W+40-rackX(0))/24)},(_,k)=><line key={k} x1={rackX(0)-20+k*24} x2={rackX(0)-20+k*24} y1={TRAY_Y} y2={TRAY_Y+16}/>)}<text x={rackX(0)-16} y={TRAY_Y-4}>Overhead ladder tray</text></g>}
        {view==='dc'&&<g className="dc-cables">{cableLayer}</g>}
        {guides.map((gd,i)=>gd.x!==undefined?<line key={i} className="snap-guide" x1={gd.x} x2={gd.x} y1={cam2d.y-50} y2={cam2d.y+vh+50}/>:<line key={i} className="snap-guide" y1={gd.y} y2={gd.y} x1={cam2d.x-50} x2={cam2d.x+vw+50}/>)}
        {simCursor>=0&&simEvents[simCursor]&&(()=>{const ev=simEvents[simCursor],dv=at(board,ev.device);if(!dv)return null;
@@ -828,7 +856,7 @@ export function Builder({view}:{view:'network'|'dc'}){
      {id:'fit',label:'Fit map',key:'0',icon:'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5',run:fitMap,hidden:!show2D},
      {id:'tidy',label:'Tidy layout',icon:'M4 5h6v6H4zM14 5h6v6h-6zM4 15h6v4H4zM14 15h6v4h-6z',run:tidyLayout,hidden:!(show2D&&view==='network'&&board.devices.length>1)},
      {id:'undo',label:'Undo layout',icon:'M9 14L4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3',run:()=>{if(layoutUndo){setBoard(layoutUndo);setLayoutUndo(null);note('Layout restored.');}},hidden:!layoutUndo},
-     {id:'search',label:'Search devices, ports, actions',key:'Ctrl/⌘ K',icon:'M10 4a6 6 0 1 0 0 12 6 6 0 0 0 0-12zM20 20l-5.5-5.5',run:()=>setPaletteOpen(true)},
+     {id:'search',label:'Search devices, ports, actions',key:'Ctrl/⌘ K',icon:'M9 9V6.5A2.5 2.5 0 1 0 6.5 9H9zm0 0h6m-6 0v6m6-6V6.5A2.5 2.5 0 1 1 17.5 9H15zm0 0v6m0 0h2.5a2.5 2.5 0 1 1-2.5 2.5V15zm0 0H9m0 0v2.5A2.5 2.5 0 1 1 6.5 15H9z',run:()=>setPaletteOpen(true)},
      {id:'help',label:'Keyboard shortcuts',key:'?',icon:'M12 18h.01M9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.7v.5',run:()=>setHelpOpen(true)},
     ]}/>}
     {simMode==='simulation'&&!chassisOpen?<SimPanel events={simEvents} names={id=>at(board,id)?.name??id} cursor={simCursor} setCursor={setSimCursor} playing={simPlaying} setPlaying={setSimPlaying} onClose={()=>setSimMode('realtime')} onReset={()=>setHighlight([])}/>:guide}
@@ -836,8 +864,8 @@ export function Builder({view}:{view:'network'|'dc'}){
     {hoverSummary3d}
     {paletteOpen&&<CommandPalette items={paletteItems} onClose={()=>setPaletteOpen(false)}/>}
     {helpOpen&&<ShortcutsHelp onClose={()=>setHelpOpen(false)}/>}
-    {!chassisOpen&&<DeviceTray labs={LAB_PRESETS.map(l=>({id:l.id,label:l.label,sub:l.sub,run:()=>loadLab(l.id)}))} open={trayOpen} onToggle={()=>setTrayOpen(o=>!o)} kinds={libraryGroups.flatMap(g=>g.kinds)} itemProps={trayItemProps} cableProps={trayCableProps} armedCable={pendingCable?.type} view={view} onRack={quickRack} onOpenRack={()=>quickRack('orv3')} onAutoRack={autoRack} racks={board.racks.length}
-     right={<><PduList pdus={pdus} selected={selPdu} onSelect={id=>{setSelPdu(id);const r=pdus.find(x=>x.id===id);if(r){showEvents(r.events);setHighlight([...new Set(r.events.filter(e=>e.cable&&e.action!=='drop').map(e=>e.cable!))]);}}} onDelete={id=>setPdus(p=>p.filter(x=>x.id!==id))} onClear={()=>{setPdus([]);setSimEvents([]);setSimCursor(-1);setHighlight([]);}}/><ModeSwitch mode={simMode} setMode={m=>{setSimMode(m);setSimPlaying(false);if(m==='simulation')setSimCursor(-1);note(m==='simulation'?'Simulation mode: traffic pauses at every hop. Use Add simple PDU (P) or ping from a device.':'Realtime mode.');}}/></>}/>}
+    {!chassisOpen&&<DeviceTray labs={LAB_PRESETS.map(l=>({id:l.id,label:l.label,sub:l.sub,run:()=>loadLab(l.id)}))} open={trayOpen} onToggle={()=>setTrayOpen(o=>!o)} kinds={libraryGroups.flatMap(g=>g.kinds)} itemProps={trayItemProps} cableProps={trayCableProps} armedCable={pendingCable?.type} autoArmed={autoCable!==undefined} onAuto={()=>{if(autoCable!==undefined){setAutoCable(undefined);note('Automatic connection off.');}else{setPendingCable(null);setAutoCable(null);note('Automatic connection: click any port, then the far-end port. Packet Tracer-style: the compatible cable and optics are picked for you.');}}} view={view} onRack={quickRack} onOpenRack={()=>quickRack('orv3')} onAutoRack={autoRack} racks={board.racks.length}
+     right={<><PduList pdus={pdus} selected={selPdu} onSelect={id=>{setSelPdu(id);const r=pdus.find(x=>x.id===id);if(r){showEvents(r.events);setHighlight([...new Set(r.events.filter(e=>e.cable&&e.action!=='drop').map(e=>e.cable!))]);}}} onDelete={id=>setPdus(p=>p.filter(x=>x.id!==id))} onClear={()=>{setPdus([]);setSimEvents([]);setSimCursor(-1);setHighlight([]);}}/><ModeSwitch mode={simMode} setMode={m=>{setSimMode(m);setSimPlaying(false);if(m==='simulation')setSimCursor(-1);else{setHighlight([]);setPdus(v=>v.map(x=>x.pending?{...x,pending:false}:x));}note(m==='simulation'?'Simulation mode: traffic pauses at every hop. Use Add simple PDU (P) or ping from a device.':'Realtime mode.');}}/></>}/>}
     <div className="hud-status-bar">
      <div className="notice hud-status" role="status">{notice}</div>
      {undoBoard&&<button className="undo-btn" onClick={undoDelete}>Undo delete</button>}

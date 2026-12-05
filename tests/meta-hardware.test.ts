@@ -22,7 +22,7 @@ test('fixed FBOSS model keys exist and every Meta model cites a public source', 
 test('every Meta model has an in-bounds, non-overlapping jack for each simulated slot', ()=>{
  for(const m of META){
   const d=devOf(m.key),spec=panelSpec(d);
-  assert.deepEqual([...ports(d)],[...META_SLOTS[m.key]]);
+  assert.deepEqual([...ports(d)].slice(0,META_SLOTS[m.key].length),[...META_SLOTS[m.key]]);
   for(const slot of ports(d))assert.ok(spec.jacks.some(j=>j.slot===slot),`${m.key} ${slot}`);
   for(const j of spec.jacks){
    assert.ok(j.x>=-spec.w/2&&j.x+j.w<=spec.w/2&&j.y>=-spec.h/2&&j.y+j.h<=spec.h/2,`${m.key} ${j.label} out of bounds`);
@@ -112,4 +112,35 @@ test('Meta meshes build with a socket for every simulated slot', ()=>{
   for(const slot of ports(d))assert.ok(app.sockets.has(slot),`${m.key} ${slot}`);
   disposeGroup(app.mesh);
  }
+});
+
+test('parseBoard rejects physically impossible QSFP cables (cableIssue agrees with inspectCableCompatibility)', ()=>{
+ const save=(a:string,b:string,pa:string,pb:string,type:string,oa?:Record<string,string>,ob?:Record<string,string>)=>{const board=pair(a,b,oa,ob);board.devices.forEach((d,i)=>{d.rack='';d.x=100+i*100;});return JSON.stringify({...board,cables:[{id:'c1',a:{device:'a',port:pa},b:{device:'b',port:pb},media:'fiber',type}]});};
+ assert.throws(()=>parseBoard(save('wedge400','c9300-48p','Fo5','Fo1','qsfp28-dac')),/QSFP/);
+ assert.throws(()=>parseBoard(save('wedge400','minipack2','Fo1','Fo1','mpo12-om4',{Fo1:'FR4-200'},{Fo1:'FR4-200'})),/mismatch/i);
+ assert.throws(()=>parseBoard(save('wedge100s-32x','minipack2','Fo1','Fo1','qsfp56-dac')),/QSFP|fit/);
+ assert.throws(()=>parseBoard(save('wedge100s-32x','minipack2','Fo1','Fo1','om4-lc-lc')),/cage/);
+ assert.equal(parseBoard(save('wedge100s-32x','minipack2','Fo5','Fo1','os2-lc-lc',{Fo5:'CWDM4'},{Fo1:'CWDM4'})).cables.length,1);
+});
+
+test('full port maps: legacy slots keep their jacks, every faceplate data port is simulated', ()=>{
+ const c9300={...make('switch',0)},w100=devOf('wedge100s-32x'),mp2=devOf('minipack2');
+ assert.equal(ports(c9300).length,56);assert.deepEqual(ports(c9300).slice(0,6),['Cu1','Cu2','Cu3','Cu4','Fo1','Fo2']);
+ assert.equal(ports(w100).length,32);assert.equal(ports(mp2).length,128);
+ assert.equal(panelSpec(w100).jacks.find(j=>j.slot==='Fo5')!.label,'eth1/29/1');
+ assert.equal(panelSpec(w100).jacks.find(j=>j.slot==='Fo9')!.label,'eth1/5/1');
+ const patch=make('patch',0);assert.equal(ports(patch).length,24);
+});
+
+test('mountNote, FBOSS profile names, idle telemetry', async ()=>{
+ const {mountNote}=await import('../src/board.ts');const {portProfileName}=await import('../src/portTelemetry.ts');
+ const b=blank();b.racks=[{id:'r2',name:'ORv3',units:44,standard:'orv3'},{id:'r1',name:'EIA',units:42}];
+ assert.match(mountNote(b,{...devOf('wedge100s-32x'),rack:'r2'}),/adapter brackets/);
+ assert.equal(mountNote(b,{...devOf('wedge100s-32x'),rack:'r1'}),'');
+ const w=plugCable(pair('wedge400','minipack2'),A,Z,'os2-lc-lc').board!;
+ assert.equal(portProfileName(w.devices[0],'Fo5'),'PROFILE_200G_4_PAM4_RS544X2N_OPTICAL');
+ const dd=plugCable(pair('wedge400','wedge400'),{device:'a',port:'Fo5'},{device:'b',port:'Fo6'},'qsfpdd-dac').board!;
+ assert.equal(portProfileName(dd.devices[0],'Fo5'),'PROFILE_400G_8_PAM4_RS544X2N_COPPER');
+ const st=portStat(w,w.devices[0],'Fo5');assert.ok(st.counters.inRate<1000&&st.flaps===0);assert.match(st.lastChange,/ago/);
+ assert.equal(portStat(dd,dd.devices[0],'Fo5').dom,undefined,'DAC has no DOM');
 });

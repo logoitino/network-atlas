@@ -568,3 +568,28 @@ kbd{display:inline-block;min-width:18px;padding:1px 5px;margin:0 2px;border:1px 
 .dock-inspector .live-cli-chips{display:flex;flex-wrap:nowrap;overflow-x:auto;gap:4px;padding-bottom:3px;scrollbar-width:thin}
 .dock-inspector .live-cli-chips button{flex:0 0 auto;min-height:26px;padding:1px 9px;font-size:11px;border-radius:13px}
 .dock-inspector .live-cli-log{flex:1;min-height:300px;max-height:none}
+.pdu-tabs{margin:8px 16px 0;border:1px solid #d3dee3;border-radius:8px}
+.pdu-tabs button{flex:1;min-height:30px;font-size:12px;background:transparent;border-color:transparent;color:#30454f}
+.pdu-tabs button[aria-selected=true]{background:#fff;border-color:#c5d1d7;color:#0e6e50;font-weight:650}
+.osi li{display:grid;gap:2px;opacity:.45}.osi li.on{opacity:1;border-color:#9fd3b8;background:#f2fbf6}.osi li b{font-size:10.5px;color:#53656e}.osi li span{font-size:12px}
+.pdu-formats{display:grid;gap:8px;padding:10px 16px;max-height:50vh;overflow:auto}.pdu-formats h4{margin:0 0 4px;font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:#5b6d76}
+.hdr-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));border:1px solid #cfdae0;border-radius:6px;overflow:hidden}
+.hdr-grid>div{display:grid;padding:4px 7px;border-right:1px solid #e3eaee;border-bottom:1px solid #e3eaee;background:#fbfdfe}.hdr-grid small{font-size:10px;color:#6b7c84}.hdr-grid b{font:600 12px ui-monospace,monospace;overflow-wrap:anywhere}
+/* denser tray */
+.device-tray{height:84px}
+.tray-cats button{padding:1px 7px;font-size:10.5px;gap:4px}
+.tray-ico{width:15px;height:15px;flex-basis:15px}
+.dtray-tile.palette-tile{width:126px;height:68px;padding:4px 6px}
+.dtray-tile .panel-preview{height:24px}
+.dtray-cable.palette-tile{width:150px}
+.dtray-auto{border-style:dashed}
+.full-canvas:has(.device-tray) .live-guide{bottom:128px}
+.sim-panel{bottom:128px}
+.overhead-tray rect{fill:#e9eef1;stroke:#8d9aa1;stroke-width:1.2}.overhead-tray line{stroke:#b4c0c6;stroke-width:1}.overhead-tray text{font:600 10px system-ui;fill:#6b7c84}
+.dc-cables .cable-route{stroke-linejoin:round}
+.full-canvas:has(.tool-rail) .scene-subbar{padding-left:58px}
+.all-ports summary{cursor:pointer;font-size:12px;font-weight:600;margin:6px 0}
+.port-mini-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(58px,1fr));gap:3px;max-height:220px;overflow:auto}
+.map-card .mini-port{min-height:22px;padding:1px 3px;font:600 10.5px ui-monospace,monospace;border-radius:4px;background:#f3f6f8;color:#30454f;border:1px solid #d3dde2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.map-card .mini-port.up{background:#e3f6ec;border-color:#7fcaa3;color:#0b6b4c}.map-card .mini-port.down{background:#fff3e2;border-color:#f0b768;color:#9a5a00}
+.tray-actions{display:grid;grid-template-columns:auto auto;gap:3px;flex:0 0 auto;height:auto;align-content:center;flex-direction:initial}

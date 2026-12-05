@@ -20,38 +20,38 @@ export class Grammar<C>{
   }
   n.run=run;if(help)n.help=help;return this;
  }
- /** Parse a line. */
+ /** Parse a line. Ambiguous prefixes are resolved by trying each keyword (IOS: `show int` → interfaces). */
  parse(raw:string):ParseResult<C>{
   const toks:string[]=[],starts:number[]=[];
   for(const m of raw.matchAll(/\S+/g)){toks.push(m[0]);starts.push(m.index!);}
-  let n=this.root;const args:string[]=[];let i=0;
-  while(i<toks.length){
-   const t=toks[i].toLowerCase();
-   const exact=n.kw.get(t);
-   const pref=exact?[[t,exact] as const]:[...n.kw].filter(([k])=>k.startsWith(t));
-   if(pref.length===1){n=pref[0][1];i++;continue;}
-   let took=false;
-   for(const {arg,node:nx} of n.args){const v=arg.match(toks,i,raw,starts);if(v){args.push(v.value);i+=v.tokens;n=nx;took=true;break;}}
-   if(took)continue;
-   if(pref.length>1)return {kind:'ambiguous',pos:starts[i],token:toks[i],choices:pref.map(p=>p[0])};
-   return {kind:'invalid',pos:starts[i],token:toks[i],depth:i};
-  }
-  if(!n.run)return {kind:'incomplete',pos:raw.length};
-  return {kind:'ok',run:n.run,args};
+  const go=(n:Node<C>,i:number,args:string[]):ParseResult<C>=>{
+   while(i<toks.length){
+    const t=toks[i].toLowerCase();
+    const exact=n.kw.get(t);
+    const pref=exact?[[t,exact] as const]:[...n.kw].filter(([k])=>k.startsWith(t));
+    if(pref.length===1){n=pref[0][1];i++;continue;}
+    for(const {arg,node:nx} of n.args){const v=arg.match(toks,i,raw,starts);if(v){const r=go(nx,i+v.tokens,[...args,v.value]);if(r.kind==='ok'||pref.length===0)return r;}}
+    if(pref.length>1){const chain=pref.every(([k])=>pref.every(([o])=>k.startsWith(o)||o.startsWith(k)));const oks=chain?pref.map(([,nx])=>go(nx,i+1,[...args])).filter(r=>r.kind==='ok'):[];if(oks.length>=1)return oks[oks.length-1];return {kind:'ambiguous',pos:starts[i],token:toks[i],choices:pref.map(p=>p[0])};}
+    return {kind:'invalid',pos:starts[i],token:toks[i],depth:i};
+   }
+   if(!n.run)return {kind:'incomplete',pos:raw.length};
+   return {kind:'ok',run:n.run,args};
+  };
+  return go(this.root,0,[]);
  }
  /** `?` help for a line ending in `?`. */
- help(raw:string):{lines:string[]}|{error:ParseResult<C>}{
+ help(raw:string,hide:(kw:string)=>boolean=()=>false):{lines:string[]}|{error:ParseResult<C>}{
   const body=raw.replace(/\?\s*$/,'');const partial=!/\s$/.test(body)&&body.length>0;
   const lead=partial?body.replace(/\S+$/,''):body;const word=partial?body.match(/\S+$/)![0].toLowerCase():'';
   const at=this.walk(lead);if('error' in at)return at;
   const n=at.node;
   if(partial){
-   const ks=[...n.kw.keys()].filter(k=>k.startsWith(word));
+   const ks=[...n.kw.keys()].filter(k=>k.startsWith(word)&&!hide(k));
    const as=n.args.filter(a=>a.arg.match([word],0,word,[0]));
    if(!ks.length&&!as.length)return {error:{kind:'invalid',pos:body.length-word.length,token:word,depth:0}};
    return {lines:[[...ks,...as.map(a=>a.arg.name)].join('  ')]};
   }
-  const rows:[string,string][]=[...n.kw].sort((a,b)=>a[0].localeCompare(b[0])).map(([k,v])=>[k,v.help??'']);
+  const rows:[string,string][]=[...n.kw].filter(([k])=>!hide(k)).sort((a,b)=>a[0].localeCompare(b[0])).map(([k,v])=>[k,v.help??'']);
   for(const a of n.args)rows.push([a.arg.name,a.arg.help]);
   if(n.run)rows.push(['<cr>','<cr>']);
   const w=Math.max(12,...rows.map(r=>r[0].length))+2;
@@ -66,7 +66,7 @@ export class Grammar<C>{
    if(pref.length===1){n=pref[0][1];i++;continue;}
    let took=false;for(const {arg,node:nx} of n.args){const v=arg.match(toks,i,raw,starts);if(v){i+=v.tokens;n=nx;took=true;break;}}
    if(took)continue;
-   if(pref.length>1)return {error:{kind:'ambiguous',pos:starts[i],token:toks[i],choices:pref.map(p=>p[0])}};
+   if(pref.length>1){const longest=pref.find(([k])=>pref.every(([o])=>k.startsWith(o)));if(longest){n=longest[1];i++;continue;}return {error:{kind:'ambiguous',pos:starts[i],token:toks[i],choices:pref.map(p=>p[0])}};}
    return {error:{kind:'invalid',pos:starts[i],token:toks[i],depth:i}};
   }
   return {node:n};
@@ -116,5 +116,6 @@ export const ARGS:Record<string,Arg>={
  '<WORD>':one('WORD','name',()=>true),
  '<HOST>':{name:'WORD',help:'Ping destination address or hostname',match:(t,i)=>{if(i>=t.length)return null;let j=i+1;while(j<t.length&&!/^(repeat|source|size|timeout)$/i.test(t[j]))j++;return {tokens:j-i,value:t.slice(i,j).join(' ')};}},
  '<LINE>':{name:'LINE',help:'text',match:(t,i,raw,starts)=>i<t.length?{tokens:t.length-i,value:raw.slice(starts[i]).trim()}:null},
+ '<SLASH>':one('/nn','Network prefix length',t=>/^\/\d{1,2}$/.test(t)&&Number(t.slice(1))<=32),
  '<SPEED>':one('<10-400000>','Force speed (Mbps)',t=>['10','100','1000','2500','5000','10000','25000','40000','100000','auto'].includes(t)),
 };
