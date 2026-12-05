@@ -1,7 +1,7 @@
 /* Guided exercise contract (Packet Tracer Activity-Wizard style): a starting topology, ordered tasks with
    live checks against the board + engine, hints and a model answer. Exercises live in src/exercises/*.ts
    and are listed in src/exercises/index.ts as EXERCISES. */
-import type {Board} from '../board.ts';
+import type {Board,CableType} from '../board.ts';
 import type {NetRuntime} from '../net/types.ts';
 
 export type ExerciseLevel='Starter'|'Core'|'Advanced'|'Data center';
@@ -17,6 +17,7 @@ export type ExerciseTask={
  solution?:{device:string;mode:'cli'|'host'|'ui';lines:string[]}[]; // device = device id in the exercise board
  points?:number;               // default 1
  focus?:{device:string;port?:string}; // what to highlight / open when the task is selected
+ ghost?:{a:{device:string;port:string};b:{device:string;port:string};type:CableType}; // the correct cable, drawn as a ghost in 2D/3D
 };
 export type Exercise={
  id:string;title:string;level:ExerciseLevel;track:ExerciseTrack;minutes:number;
