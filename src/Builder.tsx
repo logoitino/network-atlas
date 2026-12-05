@@ -748,7 +748,7 @@ export function Builder({view}:{view:'network'|'dc'}){
     </div>
    </header>
 
-   <section className="scene full-canvas" ref={canvasRef} aria-label="Build canvas">
+   <section className="scene full-canvas" ref={canvasRef} aria-label="Build canvas" onContextMenu={e=>{if(!show2D&&!chassisOpen&&hover3d?.id&&(e.target as Element).tagName==="CANVAS")onCtx(e,{kind:"device",id:hover3d.id});}}>
     {hover&&quickTools&&!connecting&&!chassisOpen&&<HoverTools
      board={board}
      anchor={hover}

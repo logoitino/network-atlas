@@ -548,6 +548,42 @@ def exercises_flow(page):
  assert not errors,errors
 
 
+def menus_and_context(page):
+ button,click,step,select,snap,port,summary,status,errors,_=run(page)
+ click('Start wiring practice')
+ for _ in range(3): click('Use this port pair');click('Create direct link')
+ click('Hide tools')
+ bar=page.get_by_role('menubar',name='Builder menu')
+ for m in ['File','Edit','View','Insert','Tools','Simulation','Learn']: expect(bar.get_by_role('menuitem',name=m,exact=True)).to_be_visible()
+ # every rail tool is also in the top menu
+ bar.get_by_role('menuitem',name='Tools',exact=True).click()
+ for t in ['Select / move','Pan','Inspect tables','Delete tool','Place note','Add simple PDU (ping)','Traffic generator','Network planner','Command palette']: expect(page.get_by_role('menuitem',name=t)).to_be_visible()
+ page.get_by_role('menuitem',name='Traffic generator').click();expect(page.get_by_role('dialog',name='Traffic generator')).to_be_visible();page.get_by_role('button',name='Close traffic generator').click()
+ # Insert > Device > Switches > model adds a device
+ n=len(snap()['devices']);bar.get_by_role('menuitem',name='Insert',exact=True).click();page.get_by_role('menuitem',name='Device').click();page.get_by_role('menuitem',name='Switches').click();page.get_by_role('menuitem',name='Cisco Catalyst C9200L-24P-4X').click()
+ assert len(snap()['devices'])==n+1
+ # right-click a device: duplicate
+ dev=page.locator('[data-device="practice-access"] [role=button]').first.bounding_box()
+ page.mouse.click(dev['x']+20,dev['y']+dev['height']*.85,button='right')
+ cm=page.get_by_role('dialog',name='Access switch actions');expect(cm).to_be_visible();cm.get_by_role('menuitem',name='Duplicate').click()
+ assert any(d['name']=='Access switch copy' for d in snap()['devices'])
+ # right-click a cabled port: explain the connection
+ pb=port('practice-access','Fo1').bounding_box();page.mouse.click(pb['x']+pb['width']/2,pb['y']+pb['height']/2,button='right')
+ page.get_by_role('menuitem',name='Explain this port & connection').click()
+ ex=page.get_by_role('dialog',name='Connection explainer');expect(ex).to_contain_text('Why it')
+ expect(ex.locator('svg.connector-art')).to_be_visible();ex.get_by_role('tab',name='Module').click();expect(ex).to_contain_text('850')
+ page.screenshot(path=str(ART/'atlas-v21-explain.png'));ex.get_by_role('button',name='Close connection explainer').click()
+ # right-click the cable: explain the cable
+ cab=page.locator('g.direct-link').first;cb=cab.locator('path.cable-route').bounding_box()
+ page.mouse.move(5,5);cab.dispatch_event('contextmenu',{'clientX':cb['x']+cb['width']/2,'clientY':cb['y']+cb['height']/2,'button':2})
+ page.get_by_role('menuitem',name='Explain this cable').click();expect(page.get_by_role('dialog',name='Connection explainer')).to_contain_text('Why it')
+ page.get_by_role('button',name='Close connection explainer').click()
+ # hover pop-ups disappear after a couple of seconds
+ pb=port('practice-access','Cu5').bounding_box();page.mouse.move(pb['x']+pb['width']/2,pb['y']+pb['height']/2)
+ expect(page.get_by_role('tooltip')).to_be_visible();page.wait_for_timeout(2900);expect(page.get_by_role('tooltip')).to_have_count(0)
+ assert not errors,errors
+
+
 def mobile(page):
  button,click,step,select,snap,port,summary,status,errors,_=run(page)
  click('Start wiring practice');click('Use this port pair');click('Create direct link')
@@ -573,6 +609,7 @@ with sync_playwright() as p:
  if not ONLY or 'deep_ports' in ONLY: deep_ports(b.new_page(viewport={'width':1440,'height':900},reduced_motion='reduce'))
  if not ONLY or 'pt_workflow' in ONLY: pt_workflow(b.new_page(viewport={'width':1440,'height':900},reduced_motion='reduce'))
  if not ONLY or 'exercises_flow' in ONLY: exercises_flow(b.new_page(viewport={'width':1440,'height':900},reduced_motion='reduce'))
+ if not ONLY or 'menus_and_context' in ONLY: menus_and_context(b.new_page(viewport={'width':1440,'height':900},reduced_motion='reduce'))
  if not ONLY or 'library' in ONLY: library(b.new_page(viewport={'width':1440,'height':900},reduced_motion='reduce'))
  if not ONLY or 'mobile' in ONLY: mobile(b.new_page(viewport={'width':390,'height':844},is_mobile=True,has_touch=True,reduced_motion='reduce'))
  b.close()

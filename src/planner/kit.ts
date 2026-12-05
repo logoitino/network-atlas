@@ -1,0 +1,99 @@
+/* Planner board kit: a small mutable builder used by the tier generators. It tracks rack units, free ports
+   and bill-of-materials lines, and cables through plugCable so optics/DAC plugs are seated the way a real
+   technician would seat them. Device objects are always re-read from the current board (plugCable copies
+   devices whose optics change), so configuration helpers look the device up by id every time. */
+import {at,blank,deviceUnits,ports,type Board,type CableType,type Device,type Kind,type Rack} from '../board.ts';
+import {acceptsCable,plugCable} from '../liveGuide.ts';
+import {physicalPortForSlot} from '../physicalPorts.ts';
+import {deviceModelLabel,type ApplianceModel,type Reference} from '../references.ts';
+import {powerProfile} from '../power.ts';
+import {CABLE_TYPES} from '../cabling.ts';
+import type {NetConfig} from '../net/types.ts';
+
+export type BomLine={role:string;kind:string;modelKey:string;label:string;qty:number;why:string;ports?:string;powerW?:number};
+export type CableRow={from:string;to:string;cable:string;why:string};
+
+const slug=(s:string)=>s.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,'').slice(0,56)||'dev';
+export const clampX=(x:number)=>Math.round(Math.min(2200,Math.max(80,x)));
+export const clampY=(y:number)=>Math.round(Math.min(900,Math.max(60,y)));
+
+export class Kit{
+ b:Board=blank();
+ private ids=new Set<string>();
+ private used=new Set<string>();
+ private top=new Map<string,number>();
+ bom=new Map<string,BomLine>();
+ cabling=new Map<string,CableRow>();
+ /** Add a rack; returns its id. */
+ rack(name:string,o:{units?:number;standard?:'eia19'|'orv3';row?:string}={}):string{
+  const id=this.uid('rk-'+name),r:Rack={id,name:name.slice(0,40),units:o.units??42,...(o.standard==='orv3'?{standard:'orv3' as const}:{}),...(o.row?{row:o.row}:{})};
+  this.b.racks.push(r);this.top.set(id,r.units);return id;
+ }
+ uid(base:string){let id=slug(base),n=2;while(this.ids.has(id))id=`${slug(base).slice(0,52)}-${n++}`;this.ids.add(id);return id;}
+ /** Add a device; rack-mounted devices take the next free units from the top of the rack down. */
+ add(kind:Kind,name:string,x:number,y:number,o:{modelKey?:ApplianceModel;reference?:Reference;rack?:string;vlan?:number;net?:NetConfig;unit?:number}={}):string{
+  const id=this.uid(name);
+  const d:Device={id,kind,name:name.slice(0,40),x:clampX(x),y:clampY(y),power:true,vlan:o.vlan??1,rack:'',unit:1,disabled:[],...(o.modelKey&&!o.reference?{modelKey:o.modelKey}:{}),...(o.reference?{reference:o.reference}:{}),...(o.net?{net:o.net}:{})};
+  const h=deviceUnits(d);
+  if(o.rack&&h>0){
+   if(o.unit){d.rack=o.rack;d.unit=o.unit;}
+   else{const t=this.top.get(o.rack)??0,unit=t-h+1;if(unit>=1){d.rack=o.rack;d.unit=unit;this.top.set(o.rack,unit-1);}}
+  }
+  this.b.devices.push(d);return id;
+ }
+ /** Free rack units left in a rack. */
+ freeUnits(rack:string){return this.top.get(rack)??0;}
+ d(id:string):Device{const d=at(this.b,id);if(!d)throw new Error(`planner: no device ${id}`);return d;}
+ net(id:string):NetConfig{const d=this.d(id);if(!d.net)d.net={};return d.net;}
+ iface(id:string,port:string){const n=this.net(id);n.ifaces??={};return n.ifaces[port]??={};}
+ access(id:string,port:string,vlan:number){const d=this.d(id);d.portProfiles={...d.portProfiles,[port]:{mode:'access',vlan}};}
+ trunk(id:string,port:string,allowed:number[],native?:number){const d=this.d(id);d.portProfiles={...d.portProfiles,[port]:{mode:'trunk',allowed:[...new Set(allowed)].sort((a,b)=>a-b)}};if(native&&native!==1)this.iface(id,port).nativeVlan=native;}
+ /** First free port on a device that takes this cable type (optionally restricted to connector classes). */
+ freePort(id:string,type:CableType,conn?:string[],skip:string[]=[]):string|undefined{
+  const d=this.d(id);
+  for(const p of ports(d)){
+   if(this.used.has(id+'|'+p)||skip.includes(p))continue;
+   if(conn&&!conn.includes(String(physicalPortForSlot(d,p)?.connector)))continue;
+   if(acceptsCable(this.b,{device:id,port:p},type).ok)return p;
+  }
+ }
+ /** Cable two devices with the first cable type that fits free ports on both. Throws if nothing fits. */
+ link(a:string,z:string,types:CableType[],o:{pa?:string;pz?:string;conA?:string[];conZ?:string[]}={}):{pa:string;pz:string;type:CableType}{
+  let why='';
+  for(const type of types){
+   const pa=o.pa??this.freePort(a,type,o.conA),pz=o.pz??this.freePort(z,type,o.conZ);
+   if(!pa||!pz){why=`no free ${type} port`;continue;}
+   const r=plugCable(this.b,{device:a,port:pa},{device:z,port:pz},type);
+   if(!r.board){why=r.reason;continue;}
+   this.b=r.board;this.used.add(a+'|'+pa);this.used.add(z+'|'+pz);
+   return {pa,pz,type};
+  }
+  throw new Error(`planner: cannot cable ${a} ↔ ${z}: ${why}`);
+ }
+ /** Record a BOM line (qty adds up per role+model). */
+ item(role:string,kind:Kind,model:{modelKey?:ApplianceModel;reference?:Reference},qty:number,why:string,ports?:string){
+  if(qty<=0)return;
+  const key=role+'|'+(model.reference??model.modelKey??kind),label=deviceModelLabel({kind,...model} as Parameters<typeof deviceModelLabel>[0]);
+  const prev=this.bom.get(key);if(prev){prev.qty+=qty;return;}
+  let powerW:number|undefined;try{const p=powerProfile({kind,...model} as Device);powerW=p?.typicalW||undefined;}catch{powerW=undefined;}
+  this.bom.set(key,{role,kind,modelKey:String(model.reference??model.modelKey??kind),label,qty,why,...(ports?{ports}:{}),...(powerW?{powerW}:{})});
+ }
+ /** Record a cabling class (one row per from/to/type). */
+ run(from:string,to:string,type:CableType,why:string,extra=''){
+  const cable=CABLE_TYPES[type].label+(extra?` · ${extra}`:'');
+  const k=from+'|'+to+'|'+cable;if(!this.cabling.has(k))this.cabling.set(k,{from,to,cable,why});
+ }
+}
+
+/* ---------------- IPv4 helpers (planner-local, plain numbers) ---------------- */
+export const ip2n=(ip:string)=>ip.split('.').reduce((a,o)=>a*256+Number(o),0);
+export const n2ip=(n:number)=>[24,16,8,0].map(s=>Math.floor(n/2**s)%256).join('.');
+export const lenMask=(len:number)=>n2ip(len===0?0:(2**32-2**(32-len)));
+export const wildcard=(len:number)=>n2ip(2**(32-len)-1);
+/** Smallest prefix (≤ /24, ≥ /20) holding `hosts` addresses with 30 % growth. */
+export const prefixFor=(hosts:number)=>{const need=Math.ceil(Math.max(1,hosts)*1.3)+10;let len=24;while(len>20&&2**(32-len)-2<need)len--;return len;};
+export type Subnet={network:string;mask:string;len:number;gw:string;gw2:string;host:(i:number)=>string;cidr:string};
+export function subnet(base:string,len:number):Subnet{
+ const size=2**(32-len),n=Math.floor(ip2n(base)/size)*size;
+ return {network:n2ip(n),mask:lenMask(len),len,gw:n2ip(n+1),gw2:n2ip(n+2),host:(i:number)=>n2ip(n+i),cidr:`${n2ip(n)}/${len}`};
+}

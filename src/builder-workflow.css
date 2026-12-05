@@ -712,3 +712,28 @@ kbd{display:inline-block;min-width:18px;padding:1px 5px;margin:0 2px;border:1px 
 .port-tip{max-width:320px}
 .workflow-stage .builder-diagram .fp-plugtag{font:700 2.6px ui-monospace,monospace;fill:#ffcf5a;paint-order:stroke;stroke:#111;stroke-width:.5px;pointer-events:none}
 .cable-label rect{fill:#fff;stroke:#b9c7ce;stroke-width:1}.cable-label text{font:600 10px system-ui;fill:#24363f}
+/* planner */
+.planner{position:absolute;z-index:9;top:10px;right:12px;width:min(470px,calc(100% - 80px));max-height:calc(100% - 140px);display:flex;flex-direction:column;background:#fff;color:#14232b;border:1px solid #cfd9de;border-top:4px solid #2f6fd6;border-radius:12px;box-shadow:0 14px 36px rgba(15,30,38,.22);font-size:12.5px}
+.planner header{display:flex;align-items:center;gap:6px;padding:7px 10px;border-bottom:1px solid #e3eaee;cursor:grab;user-select:none;touch-action:none}
+.planner header>button{min-height:24px;min-width:24px;padding:0 6px;background:#f0f4f6;color:#14232b;border:1px solid #cfd9de;border-radius:6px}
+.pl-steps{display:flex;gap:2px;padding:2px;background:#eef3f5;border-radius:8px}.pl-steps button{min-height:24px;padding:0 8px;font-size:11px;background:transparent;border:1px solid transparent;color:#30454f;border-radius:6px}.pl-steps button[aria-selected=true]{background:#fff!important;color:#1d4fa8!important;border-color:#c9d6f0;font-weight:650}
+.pl-body{overflow:auto;padding:10px 11px 12px}
+.pl-tiers{display:grid;grid-template-columns:1fr 1fr;gap:7px}
+.pl-tiers button{display:grid;gap:3px;justify-items:start;text-align:left;padding:10px;min-height:0;background:#fbfcfd;color:#14232b;border:1px solid #d3dde2;border-radius:10px}
+.pl-tiers button:hover{border-color:#2f6fd6;box-shadow:0 4px 12px rgba(47,111,214,.15)}.pl-tiers svg{width:26px;height:26px;color:#2f6fd6}.pl-tiers small{color:#5b6d76}
+.pl-crumb{margin:0 0 6px;font-weight:650}.pl-crumb button{min-height:22px;padding:0 7px;font-size:11px;margin-right:4px}
+.pl-ask{display:grid;gap:7px}
+.pl-q{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:6px 8px;border:1px solid #e3eaee;border-radius:8px}
+.pl-q>span{display:grid;gap:1px}.pl-q small{color:#6b7c84;font-size:11px}
+.pl-q input[type=number],.pl-q select{width:110px;min-height:28px;padding:2px 6px;border:1px solid #c8d3d8;border-radius:6px;background:#fff;color:#14232b}
+.pl-q input[type=checkbox]{width:18px;height:18px;accent-color:#2f6fd6}
+.pl-plan{display:grid;gap:8px}.pl-plan h5{margin:2px 0 0;font-size:10.5px;text-transform:uppercase;letter-spacing:.05em;color:#5b6d76}
+.pl-summary{margin:0;line-height:1.45}
+.pl-scale{display:flex;flex-wrap:wrap;gap:6px}.pl-scale span{padding:3px 8px;border-radius:12px;background:#eef4ff;color:#264a8a;font-size:11.5px}
+.pl-bom small{color:#6b7c84}
+.pl-checks{display:flex;flex-wrap:wrap;gap:5px}.pl-checks span{padding:2px 8px;border-radius:10px;font-size:11px}.pl-checks .ok{background:#e9f8f0;color:#178a52}.pl-checks .bad{background:#fff1f1;color:#b02a2a}
+.pl-actions{display:flex;align-items:center;gap:8px;padding-top:6px;border-top:1px solid #eef2f4}
+.pl-tips ul{list-style:none;margin:0;padding:0;display:grid;gap:6px}.pl-tips li{display:grid;gap:3px;padding:8px 10px;border:1px solid #e0e8ec;border-radius:9px;background:#fbfcfd}.pl-tips p{margin:0;color:#4f626b}
+.pl-tips li button{justify-self:start;min-height:24px;padding:0 9px;font-size:11px}
+.pl-tier{justify-self:start;padding:0 7px;border-radius:9px;background:#eef4ff;color:#264a8a;font-size:10px;font-weight:700}
+.full-canvas:has(.lab-guide) .planner{right:392px}

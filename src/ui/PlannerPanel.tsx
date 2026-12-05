@@ -1,0 +1,66 @@
+import {useMemo,useRef,useState} from 'react';
+import type {Board} from '../board';
+import {PLAN_QUESTIONS,defaultRequest,planNetwork,suggestionsFor,type NetworkTier,type Plan,type PlanRequest} from '../planner/index';
+
+const TIERS:{id:NetworkTier;label:string;blurb:string;icon:string}[]=[
+ {id:'home',label:'Home',blurb:'Internet router, Wi-Fi, a few devices',icon:'M3 11l9-7 9 7v9h-6v-6H9v6H3z'},
+ {id:'small-business',label:'Small business',blurb:'5–50 users, VLANs, PoE phones & APs',icon:'M4 20V8l8-4 8 4v12M9 20v-6h6v6'},
+ {id:'commercial',label:'Commercial / branch',blurb:'50–300 users, redundant edge, L3 core',icon:'M3 20h18M5 20V6h6v14M13 20V10h6v10'},
+ {id:'enterprise',label:'Enterprise campus',blurb:'300+ users, 3-tier, multi-site WAN',icon:'M2 20h20M4 20V9l4-3 4 3v11M12 20V5l5-3 5 3v15'},
+ {id:'data-center',label:'Data center',blurb:'Spine/leaf fabric, racks, ECMP',icon:'M5 3h14v18H5zM8 7h8M8 11h8M8 15h8'},
+];
+
+/** Floating network planner: pick a tier, answer a few questions, review the design and build it. */
+export function PlannerPanel({board,onBuild,onAdd,onClose}:{board:Board;onBuild:(p:Plan)=>void;onAdd:(kind:string,modelKey:string)=>void;onClose:()=>void}){
+ const [tier,setTier]=useState<NetworkTier|null>(null),[req,setReq]=useState<PlanRequest|null>(null),[step,setStep]=useState<'tier'|'ask'|'plan'|'tips'>(board.devices.length?'tips':'tier');
+ const [pos,setPos]=useState<{x:number;y:number}|null>(null);const drag=useRef<{dx:number;dy:number}|null>(null),box=useRef<HTMLElement>(null);
+ const plan=useMemo(()=>{if(step!=='plan'||!req)return null;try{return planNetwork(req);}catch(e){return {error:(e as Error).message} as unknown as Plan;}},[step,req]);
+ const tips=useMemo(()=>{try{return suggestionsFor(board);}catch{return [];}},[board]);
+ const qs=tier?PLAN_QUESTIONS.filter(q=>q.tiers.includes(tier)):[];
+ const style=pos?{left:pos.x,top:pos.y,right:'auto'}:undefined;
+ const pick=(t:NetworkTier)=>{setTier(t);setReq(defaultRequest(t));setStep('ask');};
+ const err=(plan as unknown as {error?:string})?.error;
+ return <section ref={box} className="planner" style={style} role="dialog" aria-label="Network planner">
+  <header onPointerDown={e=>{if((e.target as HTMLElement).closest('button'))return;const r=box.current?.getBoundingClientRect(),p=box.current?.offsetParent?.getBoundingClientRect();if(!r||!p)return;drag.current={dx:e.clientX-r.left+p.left,dy:e.clientY-r.top+p.top};(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);}}
+   onPointerMove={e=>{const d=drag.current;if(!d)return;setPos({x:Math.max(0,e.clientX-d.dx),y:Math.max(0,e.clientY-d.dy)});}} onPointerUp={()=>{drag.current=null;}}>
+   <span className="lg-grip" aria-hidden="true">⋮⋮</span><strong>Network planner</strong><span className="lg-spacer"/>
+   <div className="pl-steps" role="tablist">
+    <button role="tab" aria-selected={step==='tips'} onClick={()=>setStep('tips')}>Suggestions{tips.length?` (${tips.length})`:''}</button>
+    <button role="tab" aria-selected={step==='tier'||step==='ask'||step==='plan'} onClick={()=>setStep(tier?(req?'ask':'tier'):'tier')}>Plan a network</button>
+   </div>
+   <button onClick={onClose} aria-label="Close network planner">×</button>
+  </header>
+  <div className="pl-body">
+   {step==='tips'&&<div className="pl-tips">
+    {!tips.length?<p className="fine">No suggestions for this network right now. Plan a new network to get a full design.</p>:
+    <ul>{tips.map((s,i)=><li key={i}><span className="pl-tier">{TIERS.find(t=>t.id===s.tier)?.label??s.tier}</span><strong>{s.title}</strong><p>{s.detail}</p>
+     {s.action?.kind==='add-device'&&<button onClick={()=>onAdd((s.action as {deviceKind:string}).deviceKind,(s.action as {modelKey:string}).modelKey)}>Add it</button>}
+     {s.action?.kind==='open-planner'&&<button onClick={()=>pick((s.action as {tier:NetworkTier}).tier)}>Plan this</button>}</li>)}</ul>}
+   </div>}
+   {step==='tier'&&<div className="pl-tiers">{TIERS.map(t=><button key={t.id} onClick={()=>pick(t.id)} aria-label={`Plan a ${t.label} network`}><svg viewBox="0 0 24 24" aria-hidden="true"><path d={t.icon} fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round"/></svg><strong>{t.label}</strong><small>{t.blurb}</small></button>)}</div>}
+   {step==='ask'&&tier&&req&&<div className="pl-ask">
+    <p className="pl-crumb"><button onClick={()=>setStep('tier')}>‹ Network type</button> {TIERS.find(t=>t.id===tier)?.label}</p>
+    {qs.map(q=>{const v=(req as Record<string,unknown>)[q.id as string];return <label key={q.id as string} className="pl-q"><span>{q.label}<small>{q.help}</small></span>
+     {q.kind==='boolean'?<input type="checkbox" checked={Boolean(v)} onChange={e=>setReq({...req,[q.id]:e.target.checked})}/>:
+      q.kind==='choice'?<select value={String(v??q.default)} onChange={e=>setReq({...req,[q.id]:e.target.value})}>{q.choices?.map(c=><option key={c.value} value={c.value}>{c.label}</option>)}</select>:
+      <input type="number" min={q.min} max={q.max} value={Number(v??q.default)} onChange={e=>setReq({...req,[q.id]:Math.max(q.min??0,Math.min(q.max??1e6,Number(e.target.value)||0))})}/>}
+    </label>;})}
+    <button className="primary" onClick={()=>setStep('plan')}>Design my network</button>
+   </div>}
+   {step==='plan'&&plan&&(err?<p className="lg-detail">Could not design that: {err}</p>:<div className="pl-plan">
+    <p className="pl-crumb"><button onClick={()=>setStep('ask')}>‹ Requirements</button> {plan.title}</p>
+    <p className="pl-summary"><b>{plan.topology}.</b> {plan.summary}</p>
+    <div className="pl-scale"><span>Up to <b>{plan.scale.maxUsers}</b> users</span><span>Uplinks <b>{plan.scale.uplinkGbps} Gb/s</b></span><span>Oversubscription <b>{plan.scale.oversubscription}</b></span></div>
+    {plan.warnings.length>0&&<ul className="ex-warn">{plan.warnings.map((w,i)=><li key={i}>{w}</li>)}</ul>}
+    <h5>Why this design</h5><ul className="ex-why">{plan.rationale.map((r,i)=><li key={i}>{r}</li>)}</ul>
+    <h5>Bill of materials</h5><table className="cfg-table pl-bom"><thead><tr><th>Role</th><th>Model</th><th>Qty</th></tr></thead><tbody>{plan.bom.map((it,i)=><tr key={i} title={it.why}><td>{it.role}</td><td>{it.label}{it.ports?<small> · {it.ports}</small>:null}</td><td>{it.qty}</td></tr>)}</tbody></table>
+    <details><summary>Why each device</summary><ul className="ex-why">{plan.bom.map((it,i)=><li key={i}><b>{it.label}</b> — {it.why}</li>)}</ul></details>
+    {plan.vlans.length>0&&<><h5>VLANs &amp; IP plan</h5><table className="cfg-table"><thead><tr><th>VLAN</th><th>Subnet</th><th>Gateway</th><th>Use</th></tr></thead><tbody>{plan.vlans.map(v=><tr key={v.id}><td>{v.id} {v.name}</td><td>{v.subnet}</td><td>{v.gateway}</td><td>{v.purpose}</td></tr>)}</tbody></table></>}
+    <details><summary>Cabling ({plan.cabling.length})</summary><ul className="ex-why">{plan.cabling.slice(0,30).map((c,i)=><li key={i}><b>{c.from} → {c.to}</b>: {c.cable} — {c.why}</li>)}</ul></details>
+    <details><summary>Configuration steps</summary><ol className="ex-why">{plan.config.map((c,i)=><li key={i}>{c}</li>)}</ol></details>
+    <div className="pl-checks">{plan.checks.map((c,i)=><span key={i} className={c.ok?'ok':'bad'}>{c.ok?'✓':'✕'} {c.label}</span>)}</div>
+    <div className="pl-actions"><button className="primary" onClick={()=>onBuild(plan)}>Build it on the map</button><span className="fine">Replaces the workspace (Undo delete restores it). Fully cabled and configured.</span></div>
+   </div>)}
+  </div>
+ </section>;
+}
