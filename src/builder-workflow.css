@@ -1,0 +1,113 @@
+/* Field manual / schematic workbench. Keep the diagram as the only large visual surface;
+   mint is reserved for actions and compatible ports, monospace for connector and step IDs.
+   Avoid floating tool-card piles and keep the existing rack/inspection visual language. */
+.lab-stage.workflow-stage{display:grid;grid-template-columns:minmax(0,1fr) minmax(320px,360px);grid-template-rows:auto minmax(0,1fr);min-height:0;height:calc(100dvh - 45px)}
+.lab-stage.workflow-stage.tools-closed{grid-template-columns:minmax(0,1fr)}
+.workflow-hud{grid-column:1/-1;padding:8px 16px;min-width:0}
+.workflow-hud .hud-title{gap:8px 14px}
+.workspace-counter,.workflow-kicker{color:#a9bec8;font:11px ui-monospace,SFMono-Regular,monospace;letter-spacing:.025em}
+.workflow-view,.workflow-view label{display:flex;align-items:center;gap:8px}
+.workflow-view{margin-left:auto;max-width:100%}
+.workflow-view label{font-size:12px;color:#b8cbd2}
+.workflow-view :is(button,select){font-size:12px;min-height:36px;white-space:nowrap}
+.workflow-stage>.full-canvas{min-height:0}
+.workflow-stage>.full-canvas>.stage-fill{min-height:0;overflow:hidden}
+.workflow-stage .builder-diagram,.workflow-stage .rack-webgl{min-height:0}
+.workflow-stage .builder-diagram{height:100%;background:radial-gradient(ellipse at 46% 42%,#153039,#0d1c25);overflow:hidden}
+.workflow-stage .map-nav-pill{max-width:calc(100% - 24px)}
+.workflow-stage .map-help{margin:0 0 0 5px}
+.workflow-stage .rack-elevations{overflow:auto;min-height:0;padding:16px}
+.workflow-stage .hud-status-bar{padding:0 8px 0 0;flex-shrink:0}
+.workflow-stage .hud-status{font-size:12px;padding:8px 14px;min-height:38px;max-height:66px;overflow:auto}
+.workflow-stage.is-chassis>.full-canvas{overflow:auto}
+.workflow-stage .scene-subbar{padding:6px 12px}
+.builder-dock{min-width:0;min-height:0;display:flex;flex-direction:column;background:#12212a;border-left:1px solid #324851}
+.workflow-top{display:flex;justify-content:space-between;align-items:center;padding:13px 14px 0}
+.workflow-top small{color:#9eb9bd;font-size:11px}
+.workflow-tabs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;padding:9px 12px 11px;border-bottom:1px solid #324851}
+.workflow-tabs button{min-width:0;min-height:44px;padding:3px 2px;font-size:11.5px;line-height:1.2;background:#1a2c36;color:#e3eef1;border-color:#3a505b}
+.workflow-tabs button:hover:not([disabled]){background:#2b444d;color:white}
+.workflow-tabs button[aria-current=step]{background:#b1eed8;border-color:#b1eed8;color:#0d3025;font-weight:650}
+.workflow-tabs button span{display:block;font:10px ui-monospace,SFMono-Regular,monospace;opacity:.8;margin-bottom:3px}
+.workflow-form{min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:14px 14px 24px;scrollbar-gutter:stable}
+.workflow-form h2{font-size:19px;letter-spacing:-.025em;font-weight:650;line-height:1.25;margin-bottom:5px}
+.workflow-form .workflow-copy,.workflow-hint p{font-size:13px;color:#cedee3;line-height:1.45}
+.workflow-form .workflow-copy{margin-bottom:12px}
+.workflow-form label{color:#dce8ed}
+.workflow-form :is(input,select){min-height:42px;min-width:0;max-width:100%;font-size:13px}
+.workflow-form button{min-height:40px;font-size:12px}
+.workflow-form summary{min-height:41px;line-height:1.4;overflow-wrap:anywhere}
+.workflow-row{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:6px}
+.workflow-row button{margin-right:0;margin-top:0}
+.workflow-hint,.workflow-error{padding:9px 10px;margin:11px 0;border-radius:0 6px 6px 0;border-left:3px solid #9bdacf;background:#1a343e;overflow-wrap:anywhere}
+.workflow-hint strong{display:block;font-size:13px;color:#e9f9f7;margin-bottom:3px}
+.workflow-error{color:#ffe5de;background:#3a282d;border-left-color:#ffb6a6;font-size:13px}
+.workflow-meta{color:#b6cdd6;font-size:12px;margin:5px 0 8px;overflow-wrap:anywhere}
+.workflow-meta.endpoint-connector{margin:6px 0 2px;font:11px/1.45 ui-monospace,monospace}
+.workflow-commands{background:#0d1921;border:1px solid #3c5964;border-radius:6px;color:#e0f1ed;font:12px/1.55 ui-monospace,monospace;padding:9px;white-space:pre-wrap;overflow-wrap:anywhere;margin:1px 0 4px}
+.workflow-form fieldset{border:1px solid #425b66;border-radius:7px;margin:12px 0 9px;padding:5px 8px 9px;min-width:0}
+.workflow-form legend{font:600 11px ui-monospace,SFMono-Regular,monospace;color:#ceede9;padding:0 5px}
+.workflow-form .wire-end label:first-of-type{margin-top:0}
+.workflow-form .wire-end input,.workflow-form .wire-end select{min-height:39px}
+@media (min-width:1024px){
+ .workflow-form .wire-end{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.45fr);gap:0 6px}
+ .workflow-form .wire-end label{margin-top:0;min-width:0}
+ .workflow-form .wire-end .endpoint-connector{grid-column:1/-1}
+}
+.workflow-form .workflow-more{margin-top:16px;color:#cbdce0}
+.workflow-form .workflow-more details{padding-left:6px}
+.workflow-form .workflow-check{display:flex;align-items:center;gap:9px;min-height:40px}
+.workflow-form .workflow-check input{width:18px;height:18px;min-height:0;margin:0;accent-color:#a2eed3}
+.workflow-form .cable-list li{list-style:decimal;padding:4px 0;overflow-wrap:anywhere}
+.workflow-form .cable-list small,.workflow-form .cable-list span{display:block}
+.workflow-form .cable-list small{color:#b4cbd2}
+.workflow-form .inspect-result small{margin-top:3px;overflow-wrap:anywhere}
+.workflow-form .live-drawer{min-width:0;padding:0;border:0;background:none;backdrop-filter:none}
+.workflow-form .live-drawer-head,.workflow-form .live-drawer-title{min-width:0}
+.workflow-form .live-drawer-title select{max-width:100%}
+.workflow-form .live-cli-form input{flex:1 1 140px;min-width:0}
+.workflow-form .live-cli-log{max-height:190px}
+.workflow-stage .builder-diagram .node,.workflow-stage .builder-diagram .active-node{stroke-width:1.7;fill:#203842}
+.workflow-stage .builder-diagram .active-node{fill:#294754;stroke:#b1eed8}
+.workflow-stage .builder-diagram .kind{fill:#b0c7d0;font-size:10px}
+.workflow-stage .builder-diagram .empty-board{fill:#d3e2e7;font:550 22px system-ui,sans-serif}
+.workflow-stage .builder-diagram .empty-workbench .kind{font-size:12px}
+.workflow-stage .builder-diagram .diagram-port{cursor:pointer}
+.workflow-stage .builder-diagram .port-hit{fill:transparent;stroke:none}
+.diagram-port .port-pin{fill:#d3c8a4;stroke:#0f2028;stroke-width:1.8;pointer-events:none}
+.diagram-port.port-fiber .port-pin{fill:#91cfff}
+.diagram-port.port-busy .port-pin{stroke:#f5f9f9;stroke-width:1.5}
+.diagram-port.port-dim .port-pin{opacity:.38}
+.diagram-port :is(circle):hover,.diagram-port:hover .port-pin,.diagram-port:focus-visible .port-pin,.diagram-port.port-source .port-pin{fill:#fff6ca;stroke:#ffe27f;stroke-width:2.5}
+.diagram-port.port-match .port-pin{fill:#b0f7db;stroke:#5ab997;stroke-width:2.4}
+.workflow-stage .builder-diagram .port-label{fill:#dbe9ed;paint-order:stroke;stroke:#10232b;stroke-width:2.5px;font:10px ui-monospace,SFMono-Regular,monospace}
+.workflow-stage .builder-diagram .direct-link{cursor:pointer}
+.builder-diagram .cable-hit{stroke:transparent;stroke-width:14;fill:none;pointer-events:stroke}
+.builder-diagram .cable-route{fill:none;stroke-width:2.75;stroke-linecap:round;stroke-linejoin:round;pointer-events:none}
+.cable-copper{stroke:#e0b981}
+.cable-fiber{stroke:#84d6ff}
+.cable-os2{stroke:#e2d477}
+.cable-dac{stroke:#c5b8f5}
+.builder-diagram .cable-route.down-cable{stroke:#ff9b9a;stroke-dasharray:6 5}
+.builder-diagram .cable-route.verified-cable{stroke:#ffe083;stroke-width:4}
+.direct-link:is(:hover,:focus-visible) .cable-route,.builder-diagram .cable-selected{stroke-width:5}
+.workflow-stage :is(button,select,input,summary,g):focus-visible{outline:2px solid #b1eed8;outline-offset:2px}
+@media (max-width:860px){
+ .lab-stage.workflow-stage{grid-template-columns:minmax(0,1fr);grid-template-rows:auto clamp(228px,34dvh,360px) minmax(0,1fr);height:max(645px,calc(100dvh - 45px))}
+ .lab-stage.workflow-stage.tools-closed{grid-template-rows:auto minmax(0,1fr)}
+ .builder-dock{border-left:0;border-top:1px solid #3b515c}
+ .workflow-hud{padding:5px 10px;gap:5px}
+ .workflow-top{padding-top:8px}
+ .workflow-tabs{padding:6px 10px 7px}
+ .workflow-form{padding-top:11px;scrollbar-gutter:auto}
+ .workflow-stage .map-help{display:none}
+ .workflow-stage .map-nav-pill{bottom:6px;left:7px;padding:3px 4px}
+ .workflow-stage .hud-status{min-height:32px;font-size:11px;padding:5px 9px}
+ .workflow-form button,.workflow-form :is(input,select){min-height:44px}
+}
+@media (max-width:430px){
+ .workflow-view label>span{display:none}
+ .workflow-view :is(select,button){padding-inline:7px}
+ .workflow-hud .hud-title{gap:4px 8px}
+ .workspace-counter{font-size:10px}
+}

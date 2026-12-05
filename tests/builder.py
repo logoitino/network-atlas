@@ -1,26 +1,198 @@
+"""Offline Chromium QA for the Network Builder workflow and its shared rack state."""
 from pathlib import Path
-import os,json
-from playwright.sync_api import sync_playwright
+import json
+import os
+from playwright.sync_api import sync_playwright, expect
+
 ROOT=Path(__file__).resolve().parents[1]
-with sync_playwright() as p:
- browser=p.chromium.launch(executable_path=os.environ['CHROMIUM_EXECUTABLE'],args=['--no-sandbox','--use-angle=swiftshader','--enable-unsafe-swiftshader']);page=browser.new_page(viewport={'width':1440,'height':950});errors=[];page.on('pageerror',lambda e:errors.append(str(e)));page.goto((ROOT/'network-atlas-uplink-pilot.html').as_uri());x=page.evaluate
- click=lambda title:page.get_by_role('button',name=title,exact=True).click()
- def select(label,value=None,**kw): page.get_by_label(label,exact=True).select_option(value,**kw)
- def devices(): return x('JSON.parse(localStorage.getItem("network-atlas-builder-v1")).devices')
- click('Network Builder');assert page.get_by_text('Add your first device').is_visible()
+URL=(ROOT/'network-atlas-uplink-pilot.html').as_uri()+'#network'
+ART=Path(os.environ.get('ATLAS_QA_DIR',str(ROOT)))
+ART.mkdir(exist_ok=True,parents=True)
+
+
+def run(page):
+ page.set_default_timeout(7000)
+ errors,requests=[],[]
+ page.on('pageerror',lambda e:errors.append(str(e)))
+ page.on('request',lambda r:requests.append(r.url))
+ page.goto(URL)
+ def button(name): return page.get_by_role('button',name=name,exact=True)
+ def click(name): button(name).click()
+ def step(name): page.get_by_role('navigation',name='Build steps').get_by_role('button',name=name).click()
+ def select(label,value): page.get_by_label(label,exact=True).select_option(value)
+ def snap(): return page.evaluate('JSON.parse(localStorage.getItem("network-atlas-builder-v1"))')
+ def port(dev,slot):return page.locator(f'[data-port="{dev}:{slot}"]')
+ def summary(name):page.locator('summary').filter(has_text=name).first.click()
+ status=page.locator('.builder [role=status]')
+ expect(page.locator('main.builder')).to_be_visible()
+ return button,click,step,select,snap,port,summary,status,errors,requests
+
+
+def practice(page):
+ button,click,step,select,snap,port,summary,status,errors,requests=run(page)
+ expect(page.get_by_text('Add your first device')).to_be_visible()
+ expect(page.get_by_role('navigation',name='Build steps').get_by_role('button')).to_have_count(4)
+ expect(page.get_by_role('toolbar')).to_have_count(0)
+ click('Start wiring practice')
+ assert len(snap()['devices'])==4 and snap()['cables']==[]
+ expect(button('Create direct link')).to_be_disabled()
+ port('practice-workstation','Cu1').click()
+ expect(port('practice-access','Cu1')).to_have_class('diagram-port port-copper port-match')
+ port('practice-access','Fo1').click()
+ expect(page.locator('.workflow-error')).to_contain_text('do not mate',ignore_case=True)
+ expect(button('Create direct link')).to_be_disabled()
+ port('practice-access','Cu1').click()
+ expect(page.get_by_label('Cable type')).to_have_value('cat6-ethernet')
+ select('Cable type','cat6a-ethernet')
+ click('Create direct link')
+ assert snap()['cables'][0]['type']=='cat6a-ethernet'
+ assert snap()['cables'][0]['b']=={'device':'practice-access','port':'Cu1'}
+ # Used jacks are not suggested or overwritten.
+ port('practice-workstation','Cu1').click()
+ expect(status).to_contain_text('already connected')
+ expect(button('Create direct link')).to_be_disabled()
+ click('Use this port pair')
+ expect(page.get_by_label('A port',exact=True)).to_have_value('Fo1')
+ expect(page.get_by_label('Cable type')).to_have_value('om4-lc-lc')
+ expect(page.get_by_label('Cable type').locator('option')).to_have_count(1)
+ page.screenshot(path=str(ART/'atlas-v12-wire.png'))
+ click('Create direct link')
+ click('Use this port pair')
+ expect(page.get_by_label('B port',exact=True)).to_have_value('Cu2')
+ click('Create direct link')
+ records=snap()['cables']
+ assert len(records)==3 and records[2]['b']['port']=='Cu2'
+ expect(page.locator('g.direct-link')).to_have_count(3)
+ # Compare rendered path endpoints against the hit-test pin centers in screen coordinates.
+ aligned=page.locator('g.direct-link').evaluate_all('''links => links.every(link => {
+  const p=link.querySelector('.cable-route'), m=p.getScreenCTM();
+  const a=p.getPointAtLength(0).matrixTransform(m), b=p.getPointAtLength(p.getTotalLength()).matrixTransform(m);
+  const end=k=>document.querySelector(`[data-port="${link.dataset[k]}"]`).getScreenCTM();
+  const ea=end('endA'),eb=end('endB');
+  return Math.hypot(a.x-ea.e,a.y-ea.f)<0.1&&Math.hypot(b.x-eb.e,b.y-eb.f)<0.1;
+ })''')
+ assert aligned
+ page.locator('g.direct-link').first.press('Enter')
+ expect(page.get_by_role('heading',name='Inspect a direct link')).to_be_visible()
+ expect(page.locator('.inspect-result')).to_contain_text('Cat6A Ethernet')
+ expect(page.locator('.inspect-result')).to_contain_text('USB-C Ethernet adapter')
+ step('Verify')
+ click('Check Layer 2 path')
+ expect(status).to_contain_text('Path blocked')
+ expect(page.get_by_role('list',name='Frame path')).to_contain_text('VLAN 20')
+ step('Connect')
+ click('Continue to Configure')
+ expect(page.get_by_label('Selected device')).to_have_value('practice-access')
+ expect(page.get_by_label('Configure port')).to_have_value('Cu1')
+ page.screenshot(path=str(ART/'atlas-v12-configure.png'))
+ click('Apply access VLAN 20')
+ click('Open next port')
+ click('Set trunk · allow 20')
+ click('Open next port')
+ click('Apply access VLAN 20')
+ click('Open next port')
+ click('Set trunk · allow 20')
+ click('Continue to Verify')
+ click('Check Layer 2 path')
+ expect(status).to_contain_text('VLAN 20: modeled Layer 2 path through 3 cables')
+ expect(page.locator('.verified-cable')).to_have_count(3)
+ expect(page.get_by_role('list',name='Frame path')).to_contain_text('802.1Q VLAN 20')
+ page.screenshot(path=str(ART/'atlas-v12-verify.png'))
+ # When a physical change invalidates evidence the path no longer appears verified.
+ port('practice-distribution','Fo1').press('Enter')
+ click('Disable port')
+ expect(page.locator('.workflow-hint').filter(has_text='Carrier down')).to_contain_text('administratively down')
+ expect(page.locator('.verified-cable')).to_have_count(0)
+ click('Enable port')
+ select('Workspace view','3d')
+ expect(page.locator('.network-webgl canvas')).to_be_visible()
+ assert page.locator('.network-webgl canvas').evaluate('e => !!e.getContext("webgl2")')
+ select('Workspace view','2d')
+ click('Hide tools')
+ expect(page.get_by_role('complementary',name='Build workflow')).to_have_count(0)
+ click('Show tools')
+ page.reload()
+ assert [c['type'] for c in snap()['cables']]==[c['type'] for c in records]
+ expect(page.locator('g.direct-link')).to_have_count(3)
+ assert not errors,errors
+ assert not [r for r in requests if r.startswith(('https:','http:'))],requests
+
+
+def free_build(page):
+ button,click,step,select,snap,port,summary,status,errors,_=run(page)
  for role in ['workstation','switch','server']:
   select('Device type',role);click('Add device')
- a,s,z=[d['id'] for d in devices()];g=page.get_by_role('button',name='Select Workstation 1',exact=True);g.focus();g.press('ArrowRight');assert devices()[0]['x']==100
- target=g.locator('rect').bounding_box();page.mouse.move(target['x']+target['width']/2,target['y']+target['height']/2);page.mouse.down();page.mouse.move(target['x']+target['width']/2+35,target['y']+target['height']/2+32,steps=5);page.mouse.up();assert devices()[0]['x']>100
- click('Cables');select('A',a);select('A port','Cu1');select('B',s);select('B port','Cu1');click('Connect ports');assert 'Connected' in page.get_by_role('status').inner_text()
- select('A',s);select('A port','Fo1');select('B',z);select('B port','Fo1');click('Connect ports');assert 'medium must match' in page.get_by_role('status').inner_text();select('Cable medium','fiber');click('Connect ports');assert page.locator('.cable-list li').count()==2
- click('Path check');select('Source',a);select('Destination',z);click('Check Layer 2 path');assert 'through 2 cables' in page.get_by_role('status').inner_text();assert page.locator('line.verified-cable').count()==2
- page.screenshot(path=str(ROOT/'pilot-builder.png'))
- click('Data Center');click('Devices');page.get_by_text('Add a rack',exact=True).click();page.get_by_label('Rack name').fill('Rack West');click('Add rack');r=x('JSON.parse(localStorage.getItem("network-atlas-builder-v1")).racks[0].id');select('Selected device',s);select('Rack',r);page.get_by_label('Starting rack unit').fill('12');click('Apply rack placement');assert 'Mounted' in page.get_by_role('status').inner_text();select('Selected device',z);select('Rack',r);page.get_by_label('Starting rack unit').fill('12');click('Apply rack placement');assert 'overlap' in page.get_by_role('status').inner_text();page.get_by_label('Starting rack unit').fill('6');click('Apply rack placement');assert page.get_by_role('button',name='Rack server 3',exact=True).is_visible();click('Show 3D racks');page.locator('.rack-webgl canvas').wait_for();assert page.locator('.rack-webgl canvas').evaluate('e => !!e.getContext("webgl2")');page.screenshot(path=str(ROOT/'pilot-racks.png'))
- page.get_by_text('Sample, save and import',exact=True).click();with_file=page.get_by_label('Open layout JSON');with_file.set_input_files({'name':'invalid.json','mimeType':'application/json','buffer':b'{"version":99}'});page.get_by_text('Unsupported layout format',exact=False).wait_for();assert len(devices())==3
+ w,s,z=[d['id'] for d in snap()['devices']]
+ original=snap()['devices'][0]['x']
+ page.get_by_role('button',name='Select Workstation 1',exact=True).press('ArrowRight')
+ assert snap()['devices'][0]['x']==original+10
+ step('Connect')
+ for a,p,b,q in [(w,'Cu1',s,'Cu1'),(s,'Fo1',z,'Fo1')]:
+  select('A device',a);select('A port',p);select('B device',b);select('B port',q);click('Create direct link')
+ step('Verify');select('Source',w);select('Destination',z);click('Check Layer 2 path')
+ expect(status).to_contain_text('through 2 cables')
+ click('Data Center');step('Add');summary('Add a rack')
+ page.get_by_label('Rack name').fill('Rack West');click('Add rack');r=snap()['racks'][0]['id']
+ summary('Device details')
+ select('Selected device',s);select('Rack',r);page.get_by_label('Starting rack unit').fill('12');click('Apply rack placement')
+ expect(status).to_contain_text('Mounted')
+ select('Selected device',z);select('Rack',r);page.get_by_label('Starting rack unit').fill('12');click('Apply rack placement')
+ expect(status).to_contain_text('overlap')
+ page.get_by_label('Starting rack unit').fill('6');click('Apply rack placement')
+ expect(page.get_by_role('button',name='Dell PowerEdge R760 (2U) · Rack server 3',exact=True)).to_be_visible()
+ select('Workspace view','3d');expect(page.locator('.rack-webgl canvas')).to_be_visible()
+ assert page.locator('.rack-webgl canvas').evaluate('e => !!e.getContext("webgl2")')
+ summary('More tools');summary('Sample, save and import')
+ with_file=page.get_by_label('Open layout JSON')
+ with_file.set_input_files({'name':'invalid.json','mimeType':'application/json','buffer':b'{"version":99}'})
+ expect(page.get_by_text('Unsupported layout format',exact=False)).to_be_visible()
  with page.expect_download() as item:click('Download layout')
  snapshot=item.value.path().read_bytes();assert len(json.loads(snapshot)['cables'])==2
- with_file.set_input_files({'name':'layout.json','mimeType':'application/json','buffer':snapshot});click('Apply imported layout');assert len(devices())==3
- page.reload();click('Network Builder');assert len(devices())==3;assert page.locator('.builder-diagram line').count()==2
- page.set_viewport_size({'width':390,'height':844});assert x('document.documentElement.scrollWidth<=innerWidth');assert not errors,errors;browser.close()
-print('Blank canvas, drag and keyboard, typed cabling, L2 path, rack collision, 3D, export/import and persistence passed')
+ with_file.set_input_files({'name':'layout.json','mimeType':'application/json','buffer':snapshot});click('Apply imported layout')
+ assert len(snap()['devices'])==3
+ assert not errors,errors
+
+
+def dac_link(page):
+ button,click,step,select,snap,port,summary,status,errors,_=run(page)
+ select('Device type','server');click('Add device');click('Add device')
+ a,b=[d['id'] for d in snap()['devices']]
+ step('Configure')
+ for device in (a,b):
+  select('Selected device',device);select('Configure port','Fo1');select('Port optic','DAC')
+ step('Connect')
+ port(a,'Fo1').click();port(b,'Fo1').click()
+ expect(page.get_by_label('Cable type')).to_have_value('sfp28-dac')
+ expect(page.get_by_label('Cable type').locator('option')).to_have_count(1)
+ click('Create direct link')
+ assert snap()['cables'][0]['type']=='sfp28-dac'
+ expect(page.locator('.cable-route.cable-dac')).to_be_visible()
+ page.locator('g.direct-link').first.press('Enter')
+ expect(page.locator('.inspect-result')).to_contain_text('SFP28 passive DAC twinax · Carrier up')
+ port(a,'Fo1').press('Enter');select('Port optic','SR')
+ expect(page.locator('.workflow-hint').filter(has_text='Carrier down')).to_contain_text('Select DAC at both ends')
+ page.reload()
+ assert snap()['cables'][0]['type']=='sfp28-dac'
+ expect(page.locator('.cable-route.cable-dac.down-cable')).to_be_visible()
+ assert not errors,errors
+
+
+def mobile(page):
+ button,click,step,select,snap,port,summary,status,errors,_=run(page)
+ click('Start wiring practice');click('Use this port pair');click('Create direct link')
+ step('Configure')
+ select('Selected device','practice-access');select('Configure port','Cu1')
+ click('Apply access VLAN 20')
+ assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+ expect(page.locator('.builder-diagram')).to_be_in_viewport()
+ page.screenshot(path=str(ART/'atlas-v12-mobile.png'))
+ assert not errors,errors
+
+with sync_playwright() as p:
+ b=p.chromium.launch(executable_path=os.environ['CHROMIUM_EXECUTABLE'],args=['--no-sandbox','--use-angle=swiftshader','--enable-unsafe-swiftshader'])
+ practice(b.new_page(viewport={'width':1440,'height':900},reduced_motion='reduce'))
+ free_build(b.new_page(viewport={'width':1440,'height':900},reduced_motion='reduce'))
+ dac_link(b.new_page(viewport={'width':1440,'height':900},reduced_motion='reduce'))
+ mobile(b.new_page(viewport={'width':390,'height':844},is_mobile=True,has_touch=True,reduced_motion='reduce'))
+ b.close()
+print('Offline builder: practice, mismatch/occupied ports, true 2D anchors, VLAN/access/trunk, racks/3D, import/export, persistence, mobile: passed')

@@ -1,23 +1,28 @@
-import {isReference,references,type Reference} from './references.ts';
+import {isReference,references,isApplianceModel,type Reference,type ApplianceModel} from './references.ts';
 import {isOptic,hasDualPsu,linkDetail,type OpticKind} from './hardware.ts';
+import {CABLE_TYPES,cableIssue,cableTypeIsValid,type CableType} from './cabling.ts';
+export {CABLE_TYPES,cableIssue,cableTypeIsValid,cableTypesForPair,cableTypeProblem,cableCompatibilityProblem,cableLabel,cableMaterial,type CableType} from './cabling.ts';
+export {endpointConnectorText} from './physicalPorts.ts';
 export const W=860,H=420,MIN_X=-2400,MAX_X=3200,MIN_Y=-1600,MAX_Y=2000;
 export const catalog={switch:{name:'Ethernet switch',u:1,ports:['Cu1','Cu2','Cu3','Cu4','Fo1','Fo2']},router:{name:'Router',u:2,ports:['Cu1','Cu2','Fo1','Fo2']},server:{name:'Rack server',u:2,ports:['Cu1','Cu2','Fo1']},patch:{name:'Fiber patch panel',u:1,ports:['Fo1','Fo2']},workstation:{name:'Workstation',u:0,ports:['Cu1']},firewall:{name:'Firewall',u:1,ports:['Cu1','Cu2','Fo1']}} as const;
 export type PortProfile={mode:'access';vlan:number}|{mode:'trunk';allowed:number[]};
 export type Kind=keyof typeof catalog;
-export type Device={id:string;kind:Kind;name:string;x:number;y:number;power:boolean;vlan:number;rack:string;unit:number;disabled:string[];portProfiles?:Record<string,PortProfile>;reference?:Reference;optics?:Record<string,OpticKind>;psus?:[boolean,boolean];pulledFan?:number;stackOn?:string;stackBackplane?:boolean;yaw?:number};
-export type Rack={id:string;name:string;units:number};export type Endpoint={device:string;port:string};export type Cable={id:string;a:Endpoint;b:Endpoint;media:'copper'|'fiber'};
+export type Device={id:string;kind:Kind;name:string;x:number;y:number;power:boolean;vlan:number;rack:string;unit:number;disabled:string[];portProfiles?:Record<string,PortProfile>;reference?:Reference;optics?:Record<string,OpticKind>;psus?:[boolean,boolean];pulledFan?:number;stackOn?:string;stackBackplane?:boolean;yaw?:number;modelKey?:ApplianceModel};
+export type Rack={id:string;name:string;units:number};
+export type Endpoint={device:string;port:string};
+/** `media` is the original simulator slot lane; labels and rendering should use the named cable type. */
+export type Cable={id:string;a:Endpoint;b:Endpoint;media:'copper'|'fiber';type?:CableType};
 export type Board={version:1;devices:Device[];racks:Rack[];cables:Cable[]};
 export const blank=():Board=>({version:1,devices:[],racks:[],cables:[]});
-export const ports=(d:Device):readonly string[]=>catalog[d.kind].ports;export const medium=(p:string)=>p.startsWith('Fo')?'fiber':'copper';
+export const ports=(d:Device):readonly string[]=>catalog[d.kind].ports;
+export const medium=(p:string)=>p.startsWith('Fo')?'fiber':'copper';
 export const at=(b:Board,id:string)=>b.devices.find(d=>d.id===id);
-const same=(a:Endpoint,b:Endpoint)=>a.device===b.device&&a.port===b.port;
 export function mountIssue(board:Board,d:Device,rack:string,unit:number){if(!rack)return '';const r=board.racks.find(x=>x.id===rack),height=catalog[d.kind].u;if(!height)return 'This workstation is not rack-mountable.';if(!r||!Number.isInteger(unit)||unit<1||unit+height-1>r.units)return 'The selected rack units do not fit.';if(board.devices.some(x=>x.id!==d.id&&x.rack===rack&&unit<x.unit+catalog[x.kind].u&&x.unit<unit+height))return 'Those rack units overlap another device.';return '';}
-export function cableIssue(board:Board,a:Endpoint,b:Endpoint,media:Cable['media']){const x=at(board,a.device),y=at(board,b.device);if(!x||!y||x.id===y.id||!ports(x).includes(a.port)||!ports(y).includes(b.port))return 'Choose valid ports on two different devices.';if(medium(a.port)!==media||medium(b.port)!==media)return 'Cable medium must match both ports.';if(board.cables.some(c=>[c.a,c.b].some(e=>same(e,a)||same(e,b))))return 'One of those ports already has a cable.';return '';}
 export function carrier(b:Board,c:Cable){return linkDetail(b,c).up;}
 export {diagnosePath as path} from './switching.ts';
 export const key=()=>crypto.randomUUID();
-export function make(kind:Kind,count:number):Device{return {id:key(),kind,name:catalog[kind].name+' '+(count+1),x:90+(count%6)*135,y:65+Math.floor(count/6)%5*72,power:true,vlan:10,rack:'',unit:1,disabled:[]};}
-export function starter():Board{const board=blank(),r={id:key(),name:'Rack A',units:24};const laptop=make('workstation',0),sw={...make('switch',2),rack:r.id,unit:18},server={...make('server',4),rack:r.id,unit:8};board.racks=[r];board.devices=[laptop,sw,server];board.cables=[{id:key(),a:{device:laptop.id,port:'Cu1'},b:{device:sw.id,port:'Cu1'},media:'copper'},{id:key(),a:{device:sw.id,port:'Fo1'},b:{device:server.id,port:'Fo1'},media:'fiber'}];return board;}
+export function make(kind:Kind,count:number):Device{return {id:key(),kind,name:catalog[kind].name+' '+(count+1),x:90+(count%6)*135,y:65+Math.floor(count/6)%5*72,power:true,vlan:10,rack:'',unit:1,disabled:[],...(kind==='switch'?{modelKey:'c9300-48p' as const}:{})};}
+export function starter():Board{const board=blank(),r={id:key(),name:'Rack A',units:24};const laptop=make('workstation',0),sw={...make('switch',2),rack:r.id,unit:18},server={...make('server',4),rack:r.id,unit:8};board.racks=[r];board.devices=[laptop,sw,server];board.cables=[{id:key(),a:{device:laptop.id,port:'Cu1'},b:{device:sw.id,port:'Cu1'},media:'copper',type:'cat6-ethernet'},{id:key(),a:{device:sw.id,port:'Fo1'},b:{device:server.id,port:'Fo1'},media:'fiber',type:'om4-lc-lc'}];return board;}
 const fail=(message:string):never=>{throw new Error(message);};
 const id=(v:unknown):v is string=>typeof v==='string'&&/^[a-zA-Z0-9-]{1,64}$/.test(v);
 const name=(v:unknown):v is string=>typeof v==='string'&&v.trim().length>0&&v.length<=40;
@@ -34,8 +39,9 @@ export function parseBoard(raw:string):Board{if(raw.length>256_000)fail('Layout 
   if(d.stackOn!==undefined&&(!id(d.stackOn)||d.stackOn===d.id))fail('Invalid stack reference.');
   if(d.stackBackplane!==undefined&&(d.kind!=='switch'||typeof d.stackBackplane!=='boolean'))fail('Invalid stack backplane.');
   if(d.yaw!==undefined&&!int(d.yaw,0,359))fail('Invalid device rotation.');
+  if(d.modelKey!==undefined&&!isApplianceModel(d.kind,d.modelKey))fail('Invalid named hardware profile.');
   const problem=mountIssue(b,d,d.rack,d.unit);if(problem)fail(problem);ids.add(d.id);
-  b.devices.push({id:d.id,name:d.name,kind:d.kind,x:d.x,y:d.y,power:d.power,vlan:d.vlan,unit:d.unit,rack:d.rack,disabled:[...new Set(d.disabled)],...(Object.keys(pp).length?{portProfiles:pp}:{}),...(d.reference?{reference:d.reference}:{}),...(Object.keys(op).length?{optics:op}:{}),...(psus?{psus}:{}),...(d.pulledFan?{pulledFan:d.pulledFan}:{}),...(d.stackOn?{stackOn:d.stackOn}:{}),...(d.stackBackplane!==undefined?{stackBackplane:d.stackBackplane}:{}),...(d.yaw?{yaw:d.yaw}:{})});
+  b.devices.push({id:d.id,name:d.name,kind:d.kind,x:d.x,y:d.y,power:d.power,vlan:d.vlan,unit:d.unit,rack:d.rack,disabled:[...new Set(d.disabled)],...(Object.keys(pp).length?{portProfiles:pp}:{}),...(d.reference?{reference:d.reference}:{}),...(Object.keys(op).length?{optics:op}:{}),...(psus?{psus}:{}),...(d.pulledFan?{pulledFan:d.pulledFan}:{}),...(d.stackOn?{stackOn:d.stackOn}:{}),...(d.stackBackplane!==undefined?{stackBackplane:d.stackBackplane}:{}),...(d.yaw?{yaw:d.yaw}:{}),...(d.modelKey?{modelKey:d.modelKey}:{})});
  }
  const claimed=new Set<string>();
  for(const d of b.devices){
@@ -48,9 +54,20 @@ export function parseBoard(raw:string):Board{if(raw.length>256_000)fail('Layout 
    seen.add(cur.stackOn);cur=at(b,cur.stackOn);
   }
  }
- for(const c of j.cables){if(!c||!id(c.id)||ids.has(c.id)||!c.a||!c.b||!['copper','fiber'].includes(c.media))fail('Invalid or duplicate cable.');const why=cableIssue(b,c.a,c.b,c.media);if(why)fail(why);ids.add(c.id);b.cables.push({id:c.id,a:{device:c.a.device,port:c.a.port},b:{device:c.b.device,port:c.b.port},media:c.media});}return b;}
+ // Validate stored endpoints and slot lanes, not current hardware/optic fit. A down link is
+ // still a real board record; the inspector explains how to restore carrier after loading.
+ for(const c of j.cables){
+  if(!c||!id(c.id)||ids.has(c.id)||!c.a||!c.b||!['copper','fiber'].includes(c.media))fail('Invalid or duplicate cable.');
+  const rawType:unknown=c.type,type=cableTypeIsValid(rawType)?rawType:undefined;
+  if(rawType!==undefined&&!type)fail('Invalid or duplicate cable.');
+  if(type&&CABLE_TYPES[type].media!==c.media)fail('Cable slot lane does not match the named cable type.');
+  const why=cableIssue(b,c.a,c.b,c.media);if(why)fail(why);
+  ids.add(c.id);b.cables.push({id:c.id,a:{device:c.a.device,port:c.a.port},b:{device:c.b.device,port:c.b.port},media:c.media,...(type?{type}:{})});
+ }
+ return b;
+}
 
-export function trunkStarter():Board{const b=blank(),a=make('workstation',0),left=make('switch',1),right=make('switch',3),dest=make('server',5);left.portProfiles={Fo1:{mode:'trunk',allowed:[10,20]}};right.portProfiles={Fo1:{mode:'trunk',allowed:[20]}};b.devices=[a,left,right,dest];const wire=(x:Device,y:Device,p:string,q:string,media:Cable['media']):Cable=>({id:key(),a:{device:x.id,port:p},b:{device:y.id,port:q},media});b.cables=[wire(a,left,'Cu1','Cu1','copper'),wire(left,right,'Fo1','Fo1','fiber'),wire(right,dest,'Cu1','Cu1','copper')];return b;}
+export function trunkStarter():Board{const b=blank(),a=make('workstation',0),left=make('switch',1),right=make('switch',3),dest=make('server',5);left.portProfiles={Fo1:{mode:'trunk',allowed:[10,20]}};right.portProfiles={Fo1:{mode:'trunk',allowed:[20]}};b.devices=[a,left,right,dest];const wire=(x:Device,y:Device,p:string,q:string,type:CableType):Cable=>({id:key(),a:{device:x.id,port:p},b:{device:y.id,port:q},media:CABLE_TYPES[type].media,type});b.cables=[wire(a,left,'Cu1','Cu1','cat6-ethernet'),wire(left,right,'Fo1','Fo1','om4-lc-lc'),wire(right,dest,'Cu1','Cu2','cat6-ethernet')];return b;}
 
 export function opticsStarter():Board{
  const b=blank(),rackA={id:key(),name:'Row 1 · Spine/Leaf',units:24},rackB={id:key(),name:'Row 1 · Compute',units:24};

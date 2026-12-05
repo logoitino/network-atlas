@@ -1,7 +1,12 @@
-import {at,carrier,key,medium,ports,type Board,type Cable,type Device,type PortProfile} from './board.ts';
-import {deviceOnline,hasDualPsu,linkDetail,portOptic,psuPair,transceivers,type OpticKind} from './hardware.ts';
+import {at,carrier,key,medium,ports,cableTypesForPair,CABLE_TYPES,cableLabel,cableMaterial,type Board,type Cable,type CableType,type Device,type PortProfile} from './board.ts';
+import {deviceOnline,hasDualPsu,linkDetail,portOptic,portTransceiverLabel,psuPair,type OpticKind} from './hardware.ts';
+import {endpointConnectorText,portSupportsSfp28Dac,realPortName as physicalPortName} from './physicalPorts.ts';
 import {detachFromStack,stackChain} from './stacking.ts';
 import {diagnosePath,portProfile,vlanList,type Hop} from './switching.ts';
+import {deviceModelLabel,realPortName as cliPortAlias} from './references.ts';
+
+// Reference profiles override the default Catalyst model key on existing lab devices.
+const realPortName=(d:Device,p:string)=>d.reference?physicalPortName(d,p):cliPortAlias(d,p);
 
 export type CliMode='exec'|'config'|'if';
 export type CliSession={mode:CliMode;port:string};
@@ -23,16 +28,16 @@ export function deleteDevice(b:Board,deviceId:string):{board:Board;removed?:Devi
 export function quickLinkDevices(b:Board,fromId:string,toId:string):{board:Board;ok:boolean;message:string}{
  const a=at(b,fromId),z=at(b,toId);
  if(!a||!z||a.id===z.id)return {board:b,ok:false,message:'Choose two different devices to link.'};
- const used=(devId:string,p:string)=>b.cables.some(c=>(c.a.device===devId&&c.a.port===p)||(c.b.device===devId&&c.b.port===p));
- const freeA=ports(a).filter(p=>!used(a.id,p)),freeZ=ports(z).filter(p=>!used(z.id,p));
- for(const pref of ['fiber','copper'] as const){
-  const pa=freeA.find(p=>medium(p)===pref),pz=freeZ.find(p=>medium(p)===pref);
-  if(pa&&pz){
-   const cable:Cable={id:key(),a:{device:a.id,port:pa},b:{device:z.id,port:pz},media:pref};
-   return {board:{...b,cables:[...b.cables,cable]},ok:true,message:`Linked ${a.name} ${pa} ↔ ${z.name} ${pz} (${pref}).`};
-  }
+ const priority:readonly CableType[]=['om4-lc-lc','os2-lc-lc','sfp28-dac','cat6-ethernet','cat6a-ethernet'];
+ let best:{a:Cable['a'];b:Cable['b'];type:CableType;rank:number}|undefined;
+ for(const pa of ports(a))for(const pz of ports(z)){
+  const src={device:a.id,port:pa},dst={device:z.id,port:pz},fits=cableTypesForPair(b,src,dst);
+  const rank=priority.findIndex(type=>fits.includes(type));
+  if(rank>=0&&(!best||rank<best.rank))best={a:src,b:dst,type:priority[rank],rank};
  }
- return {board:b,ok:false,message:`No matching free copper or fiber ports between ${a.name} and ${z.name}.`};
+ if(!best)return {board:b,ok:false,message:`No compatible free port/cable combination between ${a.name} and ${z.name}. Check port types and fitted optics.`};
+ const cable:Cable={id:key(),a:best.a,b:best.b,media:CABLE_TYPES[best.type].media,type:best.type};
+ return {board:{...b,cables:[...b.cables,cable]},ok:true,message:`Linked ${a.name} ${physicalPortName(a,cable.a.port)} ↔ ${z.name} ${physicalPortName(z,cable.b.port)} with ${cableLabel(cable)}.`};
 }
 
 export function cliPrompt(d:Device,s:CliSession):string{
@@ -61,8 +66,10 @@ export function autocompleteCli(d:Device,s:CliSession,raw:string):string{
  if(!low)return raw;
  if(s.mode==='config'&&low.startsWith('int')){
   const rest=raw.trim().split(/\s+/)[1]?.toLowerCase()||'';
-  const hit=ports(d).find(p=>p.toLowerCase().startsWith(rest));
-  if(hit)return `interface ${hit}`;
+  const canon=ports(d).find(p=>p.toLowerCase().startsWith(rest));
+  if(canon)return `interface ${canon}`;
+  const real=ports(d).find(p=>realPortName(d,p).toLowerCase().startsWith(rest));
+  if(real)return `interface ${realPortName(d,real)}`;
  }
  const pool=s.mode==='exec'?EXEC_CMDS:s.mode==='config'?CONF_CMDS:IF_CMDS;
  const match=pool.find(c=>c.startsWith(low));
@@ -109,24 +116,25 @@ export function runLiveCli(b:Board,deviceId:string,session:CliSession,raw:string
     const st=d.disabled.includes(p)?'disabled':c?(carrier(b,c)?'connected':'notconnect'):'notconnect';
     const prof=d.kind==='switch'?portProfile(d,p):null;
     const vlanCol=prof?(prof.mode==='trunk'?'trunk':String(prof.vlan)):String(d.vlan);
-    const typeCol=medium(p)==='fiber'?transceivers[portOptic(d,p)].short:'1000BASE-T';
-    return `${p.padEnd(7)} ${st.padEnd(12)} ${vlanCol.padEnd(7)} ${typeCol}`;
+    const typeCol=[endpointConnectorText(d,p),c?cableLabel(c):'',medium(p)==='fiber'?portTransceiverLabel(d,p):''].filter(Boolean).join(' · ');
+    return `${`${realPortName(d,p)} (${p})`.padEnd(16)} ${st.padEnd(12)} ${vlanCol.padEnd(7)} ${typeCol}`;
    });
-   return {board:b,session,output:`Port    Status       VLAN    Media / Transceiver\n${rows.join('\n')}`};
+   return {board:b,session,output:`Hardware: ${deviceModelLabel(d)}\nInterface        Status       VLAN    Connector / Cable / Transceiver\n${rows.join('\n')}`};
   }
   if(norm==='show interfaces transceiver'){
    const fPorts=ports(d).filter(p=>medium(p)==='fiber');
-   if(!fPorts.length)return {board:b,session,output:'No optical transceiver cages on this workstation.'};
+   if(!fPorts.length)return {board:b,session,output:'No transceiver cages on this workstation.'};
    const rows=fPorts.map(p=>{
-    const op=portOptic(d,p);
+    const op=portOptic(d,p),label=portTransceiverLabel(d,p);
     if(op==='empty')return `${p.padEnd(6)} empty cage (no module installed)`;
     const c=b.cables.find(x=>(x.a.device===d.id&&x.a.port===p)||(x.b.device===d.id&&x.b.port===p));
     const up=c?carrier(b,c):false;
-    const tx=d.disabled.includes(p)?'-40.0 dBm (off)':op==='DAC'?'N/A (passive twinax)':'-2.1 dBm';
-    const rx=!c?'-40.0 dBm (unplugged)':up?(op==='DAC'?'twinax link ok':'-2.9 dBm (ok)'):'-40.0 dBm (LOS / mismatch)';
-    return `${p.padEnd(6)} ${transceivers[op].short.padEnd(14)} TX: ${tx} · RX: ${rx}`;
+    if(op==='DAC')return `${p.padEnd(6)} ${label} · Optical DOM: N/A · ${!c?'unplugged':up?'twinax link OK':'no twinax carrier'}`;
+    const tx=d.disabled.includes(p)?'-40.0 dBm (off)':'-2.1 dBm';
+    const rx=!c?'-40.0 dBm (unplugged)':up?'-2.9 dBm (ok)':'-40.0 dBm (LOS / mismatch)';
+    return `${p.padEnd(6)} ${label} · TX: ${tx} · RX: ${rx}`;
    });
-   return {board:b,session,output:`Simulated Optical DOM Telemetry:\n${rows.join('\n')}`};
+   return {board:b,session,output:`Simulated transceiver diagnostics:\n${rows.join('\n')}`};
   }
   if(norm==='show lldp neighbors'){
    const lines:string[]=[];
@@ -208,9 +216,9 @@ export function runLiveCli(b:Board,deviceId:string,session:CliSession,raw:string
   }
   if(norm.startsWith('interface ')){
    const arg=norm.slice(10).trim();
-   const match=ports(d).find(p=>p.toLowerCase()===arg);
-   if(!match)return {board:b,session,output:`Invalid port "${arg}". Available on ${d.name}: ${ports(d).join(', ')}`};
-   return {board:b,session:{mode:'if',port:match},output:`Selected interface ${match}.`};
+   const match=ports(d).find(p=>p.toLowerCase()===arg||realPortName(d,p).toLowerCase()===arg);
+   if(!match)return {board:b,session,output:`Invalid port "${arg}". Available on ${d.name}: ${ports(d).map(p=>`${realPortName(d,p)} (${p})`).join(', ')}`};
+   return {board:b,session:{mode:'if',port:match},output:`Selected interface ${realPortName(d,match)} (${match}).`};
   }
   if(norm==='stack backplane on'||norm==='stack backplane off'){
    if(d.kind!=='switch'||!d.stackOn)return {board:b,session,output:'Stack this switch onto another switch first.'};
@@ -254,15 +262,16 @@ export function runLiveCli(b:Board,deviceId:string,session:CliSession,raw:string
  }
  const tr=norm.match(/^(?:transceiver|optic) (sr|lr|dac|empty)$/);
  if(tr){
-  if(medium(p)!=='fiber')return {board:b,session,output:`${p} is a fixed copper port, not an SFP cage.`};
+  if(!ports(d).includes(p)||medium(p)!=='fiber')return {board:b,session,output:`${p} is not a transceiver slot.`};
   const nextOp=(tr[1]==='empty'?'empty':tr[1].toUpperCase()) as OpticKind;
-  return {board:patchDev({optics:{...d.optics,[p]:nextOp}}),session,output:`${p} transceiver set to ${transceivers[nextOp].label}.`};
+  if(nextOp==='DAC'&&!portSupportsSfp28Dac(d,p))return {board:b,session,output:`Cannot select SFP28 DAC at ${p}: ${endpointConnectorText(d,p)}. Use a 25 Gb/s SFP28-capable slot.`};
+  return {board:patchDev({optics:{...d.optics,[p]:nextOp}}),session,output:`${p} transceiver set to ${portTransceiverLabel(d,p,nextOp)}.`};
  }
  if(norm==='cable-test'||norm==='diag cable-diagnostic'){
   const c=b.cables.find(x=>(x.a.device===d.id&&x.a.port===p)||(x.b.device===d.id&&x.b.port===p));
-  if(!c)return {board:b,session,output:`Simulated TDR (${p}): Open circuit at 0 m — no cable attached.`};
-  const det=linkDetail(b,c);
-  return {board:b,session,output:`Simulated Cable Diagnostic (${p} · ${c.media}): ${det.up?'Pair/fiber continuity OK · Termination nominal':det.reason}`};
+  if(!c)return {board:b,session,output:`Simulated Cable Diagnostic (${p}): No cable attached.`};
+  const det=linkDetail(b,c),continuity=c.type==='sfp28-dac'||(!c.type&&medium(p)==='fiber'&&portOptic(d,p)==='DAC')?'Twinax electrical':cableMaterial(c)==='fiber'?'Optical':'Copper pair';
+  return {board:b,session,output:`Simulated Cable Diagnostic (${p} · ${cableLabel(c)}): ${det.up?`${continuity} continuity OK · Termination nominal`:det.reason}`};
  }
  return {board:b,session,output:'Unknown interface command. Type ? for port commands, exit, or end.'};
 }

@@ -1,264 +1,91 @@
 import {useEffect,useMemo,useRef,useState} from 'react';
 import * as T from 'three';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
-import {disposeGroup,inspectMesh,liveFromBoard} from './chassis';
-import {references,type Reference} from './references';
-import {at,catalog,ports,type Board,type Device} from './board';
+import {applyDisassembly,disposeGroup,inspectMesh,liveFromBoard,chassis} from './chassis';
+import {deviceModelLabel,internalAssemblies,realPortName,references,type Reference} from './references';
+import {physicalPortPositions} from './physicalPorts';
+import {equipmentCategories} from './tool-categories';
+import {at,cableLabel,catalog,carrier,ports,type Board,type Device} from './board';
 import {hardwareCoach,hasDualPsu,portOptic,psuPair,transceivers,type OpticKind} from './hardware';
 
-type View='angle'|'front'|'left'|'right'|'rear'|'top'|'bottom'|'focus';
+type View='orbit'|'front'|'left'|'right'|'rear'|'top'|'bottom'|'focus';
+type Category='all'|'ports'|'modules'|'internals'|'power';
 
-export function ChassisViewer({board,device,onPatch}:{board:Board;device:Device;onPatch:(delta:Partial<Device>,msg:string)=>void}){
- const refKey:Reference=device.reference??'nexus-93180yc-fx3';
- const spec=references[refKey];
- const fanCount=device.kind==='switch'?spec.fans:(hasDualPsu(device.kind)?4:0);
- const host=useRef<HTMLDivElement>(null),move=useRef<(v:View,slotTarget?:string)=>void>(()=>{});
- const sceneRef=useRef<{scene:T.Scene;holder:T.Group;ring:T.Mesh;draw:()=>void;anim:(slot:string)=>void}|null>(null);
- const [fallback,setFallback]=useState(false),[view,setView]=useState<View>('angle'),[spin360,setSpin360]=useState(false);
- const defaultSlot=ports(device).find(p=>p.startsWith('Fo'))??ports(device)[0]??'Cu1';
- const [slot,setSlot]=useState<string>(defaultSlot);
- const slotRef=useRef(slot);slotRef.current=slot;
- const spinRef=useRef(spin360);spinRef.current=spin360;
- const live=useMemo(()=>liveFromBoard(board,device),[board,device]);
- const prevKey=useRef('');
+export function ChassisViewer({board,device,onPatch,initialDisassemble=0}:{board:Board;device:Device;onPatch:(delta:Partial<Device>,message:string)=>void;initialDisassemble?:number}){
+ const host=useRef<HTMLDivElement>(null),canvasLabels=useRef<Record<string,HTMLButtonElement|null>>({});
+ const renderRef=useRef<{scene:T.Scene;camera:T.PerspectiveCamera;group:T.Group;renderer:T.WebGLRenderer;controls:OrbitControls}|null>(null),spinRef=useRef(false),labelsRef=useRef(true),physicalRef=useRef(physicalPortPositions(device));
+ const [webglFailed,setWebglFailed]=useState(false),[view,setView]=useState<View>('orbit'),[spin,setSpin]=useState(false),[labels,setLabels]=useState(true),[explode,setExplode]=useState(initialDisassemble),[category,setCategory]=useState<Category>('ports'),[selected,setSelected]=useState('');
+ spinRef.current=spin;labelsRef.current=labels;
+ const reduced=useRef(false),live=useMemo(()=>liveFromBoard(board,device),[board,device]);
+ const physical=useMemo(()=>physicalPortPositions(device),[device.kind,device.reference,device.modelKey]);
+ const parts=useMemo(()=>internalAssemblies(device.kind),[device.kind]);
+ const groups=useMemo(()=>equipmentCategories(device.kind,device.reference),[device.kind,device.reference]);
+ const available=ports(device),psus=psuPair(device),coach=hardwareCoach(board,device,selected);
+ const selectedPort=available.includes(selected),part=parts.find(p=>p.id===selected);
+ const cable=selectedPort?board.cables.find(c=>(c.a.device===device.id&&c.a.port===selected)||(c.b.device===device.id&&c.b.port===selected)):undefined;
+ const other=cable?at(board,cable.a.device===device.id?cable.b.device:cable.a.device):undefined;
+ const psuIndex=selected==='PSU 1'?0:selected==='PSU 2'?1:-1,fanIndex=Number(selected.match(/^Fan (\d+)$/)?.[1]??0);
+ const fanCount=device.kind==='server'?6:device.kind==='switch'?references[device.reference??'nexus-93180yc-fx3'].fans:hasDualPsu(device.kind)?4:0;
+ useEffect(()=>{physicalRef.current=physical;},[physical]);
+ useEffect(()=>{setExplode(initialDisassemble);setView('orbit');setSelected(ports(device).find(p=>p.startsWith('Fo'))??ports(device)[0]??'Cu1');},[device.id,initialDisassemble]);
+ useEffect(()=>{reduced.current=matchMedia('(prefers-reduced-motion: reduce)').matches;},[]);
 
  useEffect(()=>{
-  setSlot(ports(device).find(p=>p.startsWith('Fo'))??ports(device)[0]??'Cu1');
- },[device.id]);
-
- useEffect(()=>{
-  const container=host.current;if(!container)return;
+  const mount=host.current;if(!mount)return;
   let renderer:T.WebGLRenderer;
-  try{renderer=new T.WebGLRenderer({antialias:true});}catch{setFallback(true);return;}
-  setFallback(false);setView('angle');
-  const scene=new T.Scene(),cam=new T.PerspectiveCamera(38,1,.1,140);
-  scene.background=new T.Color(0x0b171e);
-  const holder=new T.Group();scene.add(holder);
-  const grid=new T.GridHelper(42,42,0x446c67,0x24403d);
-  grid.position.y=-1.25;
-  const gm=grid.material as T.Material;gm.transparent=true;gm.opacity=.32;
-  scene.add(grid);
-
-  scene.add(new T.HemisphereLight(0xe5f4ff,0x2a3d34,2.7));
-  const front=new T.DirectionalLight(0xe2f0ff,2.35),back=new T.DirectionalLight(0xbbe9d3,1.75),sideL=new T.DirectionalLight(0x8bc9ff,1.1),under=new T.DirectionalLight(0x9ad8c6,.85);
-  front.position.set(4,9,15);back.position.set(-4,7,-15);sideL.position.set(-15,4,2);under.position.set(0,-12,4);
-  scene.add(front,back,sideL,under);
-
-  const ring=new T.Mesh(new T.TorusGeometry(.24,.022,10,32),new T.MeshBasicMaterial({color:0xffcf70}));
-  ring.visible=false;scene.add(ring);
-
-  renderer.setPixelRatio(Math.min(devicePixelRatio,1.75));
-  renderer.outputColorSpace=T.SRGBColorSpace;
-  renderer.domElement.setAttribute('aria-label',`${device.reference?spec.brand+' '+spec.model:device.name} 360 degree orbitable hardware`);
-  container.appendChild(renderer.domElement);
-
-  const controls=new OrbitControls(cam,renderer.domElement);
-  controls.minDistance=1.1;controls.maxDistance=65;
-  controls.minPolarAngle=0;controls.maxPolarAngle=Math.PI;
-  controls.enablePan=true;controls.screenSpacePanning=true;controls.panSpeed=1.15;
-  const reduced=matchMedia('(prefers-reduced-motion: reduce)');
-  controls.enableDamping=!reduced.matches;controls.dampingFactor=.085;
-
-  let camRaf=0,modRaf=0,loopRaf=0;
-  const draw=()=>renderer.render(scene,cam);
-  const fit=()=>container.clientWidth/Math.max(1,container.clientHeight)<1.25?1.35:1;
-  const poses:Record<Exclude<View,'focus'>,[number,number,number]>={
-   angle:[9.2,5.8,15.4],
-   front:[0,.35,17.2],
-   left:[-17.8,.8,0],
-   right:[17.8,.8,0],
-   rear:[0,.35,-17.2],
-   top:[0,18.2,.35],
-   bottom:[0,-16.5,.35],
-  };
-
-  const stopCam=()=>{cancelAnimationFrame(camRaf);camRaf=0;};
-  controls.addEventListener('start',()=>{stopCam();setSpin360(false);});
-
-  function findSlotAnchor(targetSlot:string):{pos:T.Vector3;side:'front'|'rear'}|null{
-   let hit:{pos:T.Vector3;side:'front'|'rear'}|null=null;
-   holder.traverse(o=>{
-    if(o.userData?.slot===targetSlot&&o.userData?.anchor){
-     const [ax,ay,az]=o.userData.anchor as [number,number,number];
-     hit={pos:new T.Vector3(ax,ay,az),side:o.userData.side??'front'};
-    }
-   });
-   return hit;
-  }
-
-  move.current=(v,slotTarget)=>{
-   stopCam();
-   controls.enableDamping=!reduced.matches;
-   let destTarget=new T.Vector3(0,0,0),destPos:T.Vector3;
-   if(v==='focus'){
-    const info=findSlotAnchor(slotTarget??slotRef.current);
-    if(info){
-     destTarget=info.pos.clone();
-     destPos=info.pos.clone().add(new T.Vector3(info.side==='rear'?-.6:.6,.55,(info.side==='rear'?-4.2:4.2)*fit()));
-    }else destPos=new T.Vector3(...poses.front).multiplyScalar(fit());
-   }else{
-    destPos=new T.Vector3(...poses[v]).multiplyScalar(fit());
-   }
-   if(reduced.matches){
-    controls.target.copy(destTarget);cam.position.copy(destPos);controls.update();draw();return;
-   }
-   const startPos=cam.position.clone(),startTarget=controls.target.clone(),t0=performance.now();
-   const tick=(ts:number)=>{
-    const t=Math.min(1,(ts-t0)/420),f=t*t*(3-2*t);
-    controls.target.lerpVectors(startTarget,destTarget,f);
-    cam.position.lerpVectors(startPos,destPos,f);
-    controls.update();draw();
-    if(t<1)camRaf=requestAnimationFrame(tick);else camRaf=0;
-   };
-   camRaf=requestAnimationFrame(tick);
-  };
-
-  const ray=new T.Raycaster();let down:[number,number]|null=null;
-  const onDown=(e:PointerEvent)=>{down=[e.clientX,e.clientY];};
-  const onUp=(e:PointerEvent)=>{
-   if(!down||Math.hypot(e.clientX-down[0],e.clientY-down[1])>6)return;
-   const r=renderer.domElement.getBoundingClientRect();
-   ray.setFromCamera(new T.Vector2(((e.clientX-r.left)/r.width)*2-1,1-((e.clientY-r.top)/r.height)*2),cam);
-   const hits=ray.intersectObjects(holder.children,true);
-   for(const h of hits){
-    let cur:T.Object3D|null=h.object;
-    while(cur&&cur!==holder){
-     if(cur.userData?.slot){
-      const picked=String(cur.userData.slot);
-      setSlot(picked);setView('focus');move.current('focus',picked);return;
-     }
-     cur=cur.parent;
-    }
-   }
-  };
-  renderer.domElement.addEventListener('pointerdown',onDown);
-  renderer.domElement.addEventListener('pointerup',onUp);
-  const onKey=(e:KeyboardEvent)=>{if(e.key==='Escape'){stopCam();setSpin360(false);}};
-  window.addEventListener('keydown',onKey);
-
-  cam.position.copy(new T.Vector3(...poses.angle).multiplyScalar(fit()));
-  controls.update();
-  function size(){const w=container!.clientWidth,h=container!.clientHeight;if(!w||!h)return;cam.aspect=w/h;cam.updateProjectionMatrix();renderer.setSize(w,h);draw();}
-  const ro=new ResizeObserver(size);ro.observe(container);size();
-
-  const loop=()=>{
-   controls.autoRotate=spinRef.current&&!reduced.matches;
-   controls.autoRotateSpeed=2.2;
-   if(controls.update()||spinRef.current)draw();
-   loopRaf=requestAnimationFrame(loop);
-  };
-  loopRaf=requestAnimationFrame(loop);
-
-  const anim=(changedSlot:string)=>{
-   cancelAnimationFrame(modRaf);
-   if(reduced.matches){draw();return;}
-   let targetObj:T.Object3D|null=null;
-   holder.traverse(o=>{
-    if(o.name===`module-${changedSlot}`||(o.userData?.slot===changedSlot&&(o.name.startsWith('PSU bay')||o.name.startsWith('Fan tray'))))targetObj=o;
-   });
-   if(!targetObj){draw();return;}
-   const obj=targetObj as T.Object3D;
-   const endZ=obj.position.z,delta=changedSlot.startsWith('PSU')||changedSlot.startsWith('Fan')?-.42:.42;
-   const startZ=endZ+delta,t0=performance.now();
-   obj.position.z=startZ;
-   const step=(ts:number)=>{
-    const t=Math.min(1,(ts-t0)/360),ease=1-(1-t)**3;
-    obj.position.z=startZ+(endZ-startZ)*ease;
-    draw();
-    if(t<1)modRaf=requestAnimationFrame(step);
-   };
-   modRaf=requestAnimationFrame(step);
-  };
-
-  sceneRef.current={scene,holder,ring,draw,anim};
-  return()=>{
-   stopCam();cancelAnimationFrame(modRaf);cancelAnimationFrame(loopRaf);
-   window.removeEventListener('keydown',onKey);
-   ro.disconnect();controls.dispose();disposeGroup(scene);renderer.dispose();renderer.domElement.remove();
-   sceneRef.current=null;
-  };
- },[device.id,device.kind,refKey,spec]);
-
+  try{renderer=new T.WebGLRenderer({antialias:true,alpha:false});}catch{setWebglFailed(true);return;}
+  setWebglFailed(false);
+  const scene=new T.Scene();scene.background=new T.Color(0x09151c);
+  const camera=new T.PerspectiveCamera(38,1,.08,180),group=new T.Group();scene.add(group);
+  scene.add(new T.HemisphereLight(0xeaf6ff,0x25392f,2.7));
+  const keyLight=new T.DirectionalLight(0xe5f3ff,2.4),rim=new T.DirectionalLight(0xb8e6d2,1.8);keyLight.position.set(5,9,15);rim.position.set(-5,5,-14);scene.add(keyLight,rim);
+  const grid=new T.GridHelper(44,44,0x3f6c65,0x213b35);grid.position.y=-1.32;(grid.material as T.Material).transparent=true;(grid.material as T.Material).opacity=.25;scene.add(grid);
+  renderer.setPixelRatio(Math.min(devicePixelRatio,1.6));renderer.outputColorSpace=T.SRGBColorSpace;renderer.domElement.setAttribute('aria-label',`${deviceModelLabel(device)} 360-degree hardware and port inspection`);mount.appendChild(renderer.domElement);
+  const controls=new OrbitControls(camera,renderer.domElement);controls.enablePan=true;controls.screenSpacePanning=true;controls.minDistance=.8;controls.maxDistance=75;controls.minPolarAngle=0;controls.maxPolarAngle=Math.PI;controls.enableDamping=!reduced.current;
+  renderRef.current={scene,camera,group,renderer,controls};
+  const z=device.reference?references[device.reference].ratio*5:device.modelKey==='c9300-48p'?2.22:device.kind==='workstation'?-1.95:device.kind==='patch'?2.4:5.6;
+  const rendererLabels=physical.map(p=>{const object=new T.Object3D();object.position.set(device.kind==='workstation'?2.1:p.x,device.kind==='workstation'?.92:p.y,z);group.add(object);return [p.label,object] as const;});
+  const resize=()=>{const w=mount.clientWidth,h=mount.clientHeight;if(!w||!h)return;camera.aspect=w/h;camera.updateProjectionMatrix();renderer.setSize(w,h);};
+  const observer=new ResizeObserver(resize);observer.observe(mount);resize();
+  let frame=0;
+  const animate=()=>{controls.autoRotate=spinRef.current&&!reduced.current;controls.autoRotateSpeed=1.6;controls.update();renderer.render(scene,camera);if(labelsRef.current){for(const p of physicalRef.current){const el=canvasLabels.current[p.label];if(!el)continue;const anchor=new T.Vector3(p.x,p.y,device.kind==='patch'?2.4:5.7).project(camera);const visible=anchor.z>-1&&anchor.z<1&&anchor.x>-.98&&anchor.x<.98&&anchor.y>-.97&&anchor.y<.97;el.style.visibility=visible?'visible':'hidden';if(visible)el.style.transform=`translate(-50%,-50%) translate(${((anchor.x*.5+.5)*mount.clientWidth).toFixed(0)}px,${((1-anchor.y)*.5*mount.clientHeight).toFixed(0)}px)`;}}frame=requestAnimationFrame(animate);};frame=requestAnimationFrame(animate);
+  return()=>{cancelAnimationFrame(frame);observer.disconnect();controls.dispose();disposeGroup(scene);renderer.dispose();renderer.domElement.remove();renderRef.current=null;};
+ },[device.id,device.kind,device.modelKey,device.reference]);
  useEffect(()=>{
-  const ctx=sceneRef.current;if(!ctx)return;
-  while(ctx.holder.children.length){
-   const child=ctx.holder.children[0];ctx.holder.remove(child);disposeGroup(child);
-  }
-  const built=inspectMesh(device,board);
-  ctx.holder.add(built);
-  let anchor:[number,number,number]|null=null,rearSide=false;
-  built.traverse(o=>{
-   if(o.userData?.slot===slot&&o.userData?.anchor){
-    anchor=o.userData.anchor as [number,number,number];
-    rearSide=o.userData.side==='rear';
-   }
-  });
-  if(anchor){
-   ctx.ring.visible=true;
-   ctx.ring.position.set(anchor[0],anchor[1],anchor[2]+(rearSide?-.05:.05));
-   ctx.ring.scale.setScalar(slot.startsWith('PSU')?.95:slot.startsWith('Fan')?.85:.62);
-  }else ctx.ring.visible=false;
-  const stateSig=`${slot}:${JSON.stringify(live.ports[slot]?.optic)}:${live.psus.join()}:${live.pulledFan??0}`;
-  if(prevKey.current&&prevKey.current!==stateSig)ctx.anim(slot);
-  else ctx.draw();
-  prevKey.current=stateSig;
- },[board,device,live,slot]);
-
- const devPorts=ports(device);
- const psus=psuPair(device);
- const coach=hardwareCoach(board,device,slot);
- const isFiberPort=devPorts.includes(slot)&&slot.startsWith('Fo')&&device.kind!=='patch';
- const isLabPort=devPorts.includes(slot);
- const cable=isLabPort?board.cables.find(c=>(c.a.device===device.id&&c.a.port===slot)||(c.b.device===device.id&&c.b.port===slot)):undefined;
- const peerEnd=cable?(cable.a.device===device.id?cable.b:cable.a):undefined;
- const peerDev=peerEnd?at(board,peerEnd.device):undefined;
- const psuIdx:0|1|null=hasDualPsu(device.kind)?(slot==='PSU 1'?0:slot==='PSU 2'?1:null):null;
- const fanMatch=slot.match(/^Fan (\d+)$/);
- const fanIdx=fanMatch&&fanCount>0?Number(fanMatch[1]):0;
-
- return <section className="chassis-reference" aria-label="3D device reference">
-  <div className="chassis-header">
-   <div className="tag">{device.reference?`${spec.brand} · 360° INTERACTIVE HARDWARE`:`${catalog[device.kind].name.toUpperCase()} · 360° INTERACTIVE HARDWARE`}</div>
-   <h2>{device.reference?spec.model:device.name}</h2>
-   <div className="builder-bar">
-    {([['angle','Angled view'],['front','Front view'],['left','Left side'],['right','Right side'],['rear','Rear view'],['top','Top view'],['bottom','Bottom view'],['focus','Port close-up']] as const).map(([x,label])=>
-     <button key={x} aria-pressed={view===x&&!spin360} disabled={fallback} onClick={()=>{setSpin360(false);setView(x);move.current(x);}}>{label}</button>
-    )}
-    <button aria-pressed={spin360} disabled={fallback} onClick={()=>setSpin360(s=>!s)}>360° spin</button>
+  const api=renderRef.current;if(!api)return;while(api.group.children.length){const child=api.group.children[0];api.group.remove(child);disposeGroup(child);}
+  const mesh=device.reference?chassis(device.reference,true,live):inspectMesh(device,board);mesh.name='inspectable-chassis';api.group.add(mesh);applyDisassembly(api.group,explode);
+ },[board,device,live,explode]);
+ useEffect(()=>{
+  const api=renderRef.current;if(!api)return;
+  const poses:Record<View,T.Vector3>={orbit:new T.Vector3(9,6,16),front:new T.Vector3(0,.05,18),left:new T.Vector3(-18,.1,0),right:new T.Vector3(18,.1,0),rear:new T.Vector3(0,.05,-18),top:new T.Vector3(0,18,.1),bottom:new T.Vector3(0,-18,.1),focus:new T.Vector3(0,.05,18)};
+  api.controls.target.set(0,0,0);api.camera.position.copy(poses[view]);api.controls.update();
+ },[view,device.id]);
+ const focus=(key:string)=>{
+  setSelected(key);const api=renderRef.current;if(!api)return;
+  let anchor:{x:number;y:number;z:number;side?:string}|undefined;const physicalPort=physical.find(p=>p.label===key||p.slot===key);
+  if(physicalPort)anchor={x:physicalPort.x,y:physicalPort.y,z:device.kind==='patch'?2.4:5.7,side:'front'};
+  if(!anchor){api.group.traverse(o=>{if(o.userData?.slot===key&&o.userData?.anchor){const [x,y,z]=o.userData.anchor as [number,number,number];anchor={x,y,z,side:o.userData.side};}});}
+  if(!anchor)return;const target=new T.Vector3(anchor.x,anchor.y,anchor.z);
+  api.controls.target.copy(target);api.camera.position.copy(target.clone().add(new T.Vector3(anchor.side==='rear'?-.5:.5,.5,anchor.side==='rear'?-3:3)));api.controls.update();
+ };
+ const categories=groups.filter(g=>g.id==='inside'?true:g.id==='ports'?true:g.id==='modules'?true:g.id==='power'?true:false).map(g=>({...g,id:g.id==='inside'?'internals':g.id as Category}));
+ return <section className="chassis-reference" aria-label="360-degree real-name hardware and disassembly inspector">
+  <header className="chassis-header"><div className="chassis-title-row"><div><span className="tag">{deviceModelLabel(device).toUpperCase()} · INTERACTIVE HARDWARE</span><h2>{deviceModelLabel(device)} · {device.name}</h2></div><button aria-pressed={labels} onClick={()=>setLabels(x=>!x)}>{labels?'Hide port labels':'Show port labels'}</button></div>
+   <div className="scroll-menu" role="group" aria-label="Hardware camera views"><b>VIEW</b>{(['orbit','front','left','right','rear','top','bottom'] as const).map(v=><button key={v} aria-pressed={view===v} onClick={()=>setView(v)}>{v==='orbit'?'360° orbit':v[0].toUpperCase()+v.slice(1)}</button>)}<button aria-pressed={spin} onClick={()=>setSpin(x=>!x)}>Spin</button></div>
+   <div className="scroll-menu" role="group" aria-label="Disassembly stages"><b>DISASSEMBLE</b>{([[0,'Assembled'],[.36,'Cover'],[.72,'Modules'],[1,'Exploded']] as const).map(([v,t])=><button key={t} aria-pressed={Math.abs(explode-v)<.07} onClick={()=>setExplode(v)}>{t}</button>)}<label>Spread <input aria-label="Disassembly spread" type="range" min="0" max="100" value={Math.round(explode*100)} onChange={e=>setExplode(Number(e.target.value)/100)}/></label></div>
+  </header>
+  <div className="hardware-view chassis-canvas"><div className="chassis-renderer" ref={host}>{webglFailed&&<p>3D rendering unavailable. Device, port and disassembly controls remain available below.</p>}</div>{labels&&!webglFailed&&<div className="port-callout-layer" aria-label="Real-name physical ports">{physical.map(p=><button key={p.label} ref={el=>{canvasLabels.current[p.label]=el;}} aria-label={p.label} title={`${p.label}${p.slot?` · simulator alias ${p.slot}`:''}`} onClick={()=>focus(p.slot??p.label)}>{p.label.match(/(\d+)$/)?.[1]??p.label.replace('Ethernet1/','Eth1/')}</button>)}</div>}</div>
+  <div className="chassis-workbench"><div className="category-strip" aria-label="Hardware tool categories">{categories.map(c=><button key={c.id} aria-pressed={category===c.id} onClick={()=>setCategory(c.id)}>{c.label} · {c.count}</button>)}</div>
+   <label className="category-select">Equipment group <select aria-label="Hardware scroll menu" value={category} onChange={e=>setCategory(e.target.value as Category)}>{categories.map(c=><option key={c.id} value={c.id}>{c.label} · {c.count}</option>)}</select></label>
+   <div className="part-list-scroll">
+    {(category==='ports'||category==='all')&&<section><h3>Physical ports &amp; interfaces</h3><div className="component-chip-scroll">{physical.map(p=><button key={p.label} onClick={()=>focus(p.slot??p.label)}>{p.label}{p.slot&&` · lab ${p.slot}`}</button>)}</div></section>}
+    {(category==='modules'||category==='all')&&<section><h3>Transceivers &amp; replaceable modules</h3><div className="component-chip-scroll">{available.filter(p=>p.startsWith('Fo')&&device.kind!=='patch').map(p=><label key={p}>{realPortName(device,p)}<select aria-label={`${realPortName(device,p)} transceiver`} value={portOptic(device,p)} onChange={e=>onPatch({optics:{...device.optics,[p]:e.target.value as OpticKind}},`${device.name} ${realPortName(device,p)} optic changed.`)}>{Object.entries(transceivers).map(([id,t])=><option key={id} value={id}>{t.label}</option>)}</select></label>)}{categories.find(c=>c.id==='modules')?.children.map(item=><button key={item}>{item}</button>)}</div></section>}
+    {(category==='internals'||category==='all')&&<section><h3>Internal assemblies · exploded view</h3><div className="component-chip-scroll">{parts.map(item=><button key={item.id} onClick={()=>{setSelected(item.id);setExplode(Math.max(explode,.72));}}><strong>{item.label}</strong><small> · {item.role}</small></button>)}</div></section>}
+    {(category==='power'||category==='all')&&<section><h3>Power, cooling &amp; rack service</h3><div className="component-chip-scroll">{hasDualPsu(device.kind)&&[0,1].map(i=><button key={i} onClick={()=>{const next:[boolean,boolean]=[psus[0],psus[1]];next[i]=!next[i];onPatch({psus:next},`${device.name} PSU ${i+1} ${next[i]?'seated':'removed'}.`);setSelected(`PSU ${i+1}`);}}>PSU {i+1} · {psus[i]?'Seated':'Removed'}</button>)}{Array.from({length:fanCount},(_,i)=>i+1).map(i=><button key={i} onClick={()=>setSelected(`Fan ${i}`)}>Fan tray {i} · {device.pulledFan===i?'Out':'In'}</button>)}{categories.find(c=>c.id==='power')?.children.map(item=><button key={item}>{item}</button>)}</div></section>}
    </div>
+   <section className="slot-inspector"><strong>{selectedPort?`${realPortName(device,selected)} (${selected})`:part?.label??selected}</strong><small>{selectedPort?`${device.disabled.includes(selected)?'Disabled':'Enabled'} · ${cable?cableLabel(cable):'Uncabled'} · ${cable&&carrier(board,cable)?`Link up to ${other?.name??'peer'}`:'No carrier'}`:part?.role??coach.body}</small><div className="slot-actions">{selectedPort&&device.kind!=='patch'&&<button onClick={()=>{const off=device.disabled.includes(selected);onPatch({disabled:off?device.disabled.filter(x=>x!==selected):[...device.disabled,selected]},`${realPortName(device,selected)} ${off?'no shut':'shut'}.`);}}>{device.disabled.includes(selected)?'No shut':'Shut'} {realPortName(device,selected)}</button>}{psuIndex>=0&&<button onClick={()=>{const next:[boolean,boolean]=psuIndex===0?[!psus[0],psus[1]]:[psus[0],!psus[1]];onPatch({psus:next},`PSU ${psuIndex===0?1:2} ${next[psuIndex===0?0:1]?'seated':'removed'}.`);}}>{psus[psuIndex===0?0:1]?'Remove':'Insert'} PSU {psuIndex===0?1:2}</button>}{fanIndex>0&&<button onClick={()=>onPatch({pulledFan:device.pulledFan===fanIndex?undefined:fanIndex},`Fan tray ${fanIndex} service action.`)}>{device.pulledFan===fanIndex?'Insert':'Remove'} fan tray {fanIndex}</button>}</div></section>
+   <div className="coach-inline"><strong>Live tutor · {coach.title}:</strong> {coach.body}</div>
   </div>
-  <div className="hardware-view chassis-canvas" ref={host}>{fallback&&<p>WebGL unavailable. Use the hardware controls below to swap optics, PSUs, and fan trays.</p>}</div>
-  <div className="chassis-workbench">
-   <div className="slot-strip" role="group" aria-label="Interactive ports and modules">
-    {devPorts.map(p=><button key={p} aria-pressed={slot===p} onClick={()=>{setSpin360(false);setSlot(p);setView('focus');move.current('focus',p);}}>{p}</button>)}
-    {hasDualPsu(device.kind)&&[1,2].map(n=><button key={`PSU ${n}`} aria-pressed={slot===`PSU ${n}`} onClick={()=>{setSpin360(false);setSlot(`PSU ${n}`);setView('focus');move.current('focus',`PSU ${n}`);}}>PSU {n} ({psus[n-1]?'in':'out'})</button>)}
-    {Array.from({length:fanCount},(_,i)=>i+1).map(n=><button key={`Fan ${n}`} aria-pressed={slot===`Fan ${n}`} onClick={()=>{setSpin360(false);setSlot(`Fan ${n}`);setView('focus');move.current('focus',`Fan ${n}`);}}>Fan {n}{device.pulledFan===n?' (out)':''}</button>)}
-   </div>
-   <div className="slot-inspector">
-    <div>
-     <strong>Selected: {slot}</strong> · <span className="fine">Drag anywhere for full 360° orbit · Right-drag or Shift-drag to pan freely · Scroll to zoom</span>
-     <small className="slot-meta">
-      {isLabPort?(
-       <>{slot.startsWith('Fo')?(device.kind==='patch'?'LC optical coupler':transceivers[portOptic(device,slot)].label):'1000BASE-T / Copper'} · {device.disabled.includes(slot)?'Admin down':'Admin enabled'} · {cable?`Connected to ${peerDev?.name} ${peerEnd?.port} (${live.ports[slot]?.up?'carrier up':'carrier down'})`:'Uncabled'}</>
-      ):psuIdx!==null?(
-       <>Hot-swap AC power module · {psus[psuIdx]?'Seated and supplying chassis':'Unseated from bay'} · Active PSUs: {Number(psus[0])+Number(psus[1])}/2</>
-      ):fanIdx>0?(
-       <>Rear hot-swap fan tray · {device.pulledFan===fanIdx?'Pulled for inspection (degraded cooling)':'Seated in airflow bay'}</>
-      ):(
-       <>Reference front-panel cage · Select any port, PSU, or fan tray to inspect or swap.</>
-      )}
-     </small>
-    </div>
-    <div className="slot-actions">
-     {isFiberPort&&<label>Transceiver module<select aria-label="Transceiver module" value={portOptic(device,slot)} onChange={e=>{const next=e.target.value as OpticKind;onPatch({optics:{...device.optics,[slot]:next}},`${device.name} ${slot}: ${transceivers[next].label}.`);}}>{Object.entries(transceivers).map(([id,o])=><option key={id} value={id}>{o.label}</option>)}</select></label>}
-     {isLabPort&&device.kind!=='patch'&&<button onClick={()=>{const off=device.disabled.includes(slot);onPatch({disabled:off?device.disabled.filter(x=>x!==slot):[...device.disabled,slot]},`${device.name} ${slot} ${off?'enabled':'disabled'}.`);}}>{device.disabled.includes(slot)?`Enable ${slot}`:`Disable ${slot}`}</button>}
-     {psuIdx!==null&&<button onClick={()=>{const next:[boolean,boolean]=[psus[0],psus[1]];next[psuIdx]=!next[psuIdx];onPatch({psus:next},`${device.name} PSU ${psuIdx+1} ${next[psuIdx]?'seated':'unseated'}.`);}}>{psus[psuIdx]?`Unseat PSU ${psuIdx+1}`:`Seat PSU ${psuIdx+1}`}</button>}
-     {fanIdx>0&&<button onClick={()=>{const pull=device.pulledFan===fanIdx?undefined:fanIdx;onPatch({pulledFan:pull},pull?`${device.name} Fan tray ${fanIdx} pulled for inspection.`:`${device.name} Fan tray ${fanIdx} seated.`);}}>{device.pulledFan===fanIdx?`Seat Fan ${fanIdx}`:`Pull Fan ${fanIdx}`}</button>}
-    </div>
-   </div>
-   <div className="coach-inline" role="note"><strong>Live tutor · {coach.title}:</strong> {coach.body}</div>
-  </div>
-  {device.kind==='switch'?<div className="chassis-facts"><span><strong>{spec.sfp}</strong> SFP28 cages</span><span><strong>{spec.qsfp}</strong> QSFP28 cages</span><span><strong>{spec.fans}</strong> fan trays</span><span><strong>{spec.psus}</strong> PSU bays</span></div>:<div className="chassis-facts"><span><strong>{devPorts.length}</strong> lab ports</span>{hasDualPsu(device.kind)&&<><span><strong>2</strong> PSU bays</span><span><strong>4</strong> fan trays</span></>}<span><strong>360°</strong> full orbit</span></div>}
-  <p className="fine">Original interactive 360° 3D hardware mesh; simulated module swaps do not represent vendor hot-swap safety certification or full NOS emulation.{device.kind==='switch'&&<> <a href={spec.source} target="_blank" rel="noreferrer">Vendor documentation</a></>}</p>
+  <div className="chassis-facts"><span><strong>{physical.length}</strong> physical positions</span><span><strong>{parts.length}</strong> exploded assemblies</span><span><strong>360°</strong> orbit &amp; underside</span></div><p className="fine">Real model and interface names are manufacturer references; internal geometry is a training illustration, not a precision replica or service certification.</p>
  </section>;
 }

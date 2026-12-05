@@ -5,3 +5,126 @@ export const references={
 } as const;
 export type Reference=keyof typeof references;
 export function isReference(v:unknown):v is Reference{return typeof v==='string'&&Object.hasOwn(references,v);}
+
+export type ApplianceKind='switch'|'router'|'server'|'patch'|'workstation'|'firewall';
+export type ApplianceModel='c9300-48p'|'c8300-2n2s-4t2x'|'r760'|'fpr-1140'|'cch-01u'|'precision-5680';
+export const applianceModels:Record<ApplianceKind,{key:ApplianceModel;brand:string;model:string;source?:string}[]>={
+ switch:[{key:'c9300-48p',brand:'Cisco',model:'Catalyst C9300-48P · 48×1G RJ45, optional C9300-NM-8X1 uplink module'}],
+ router:[{key:'c8300-2n2s-4t2x',brand:'Cisco',model:'Catalyst C8300-2N2S-4T2X',source:'https://www.cisco.com/c/en/us/products/collateral/routers/catalyst-8300-series-edge-platforms/datasheet-c78-744088.html'}],
+ server:[{key:'r760',brand:'Dell',model:'PowerEdge R760 (2U)',source:'https://www.delltechnologies.com/asset/es-es/products/servers/technical-support/poweredge-r760-technical-guide.pdf'}],
+ firewall:[{key:'fpr-1140',brand:'Cisco',model:'Secure Firewall FPR-1140'}],
+ patch:[{key:'cch-01u',brand:'Corning',model:'LANscape CCH-01U 24-LC'}],
+ workstation:[{key:'precision-5680',brand:'Dell',model:'Precision 5680 Workstation'}],
+};
+export const isApplianceModel=(kind:ApplianceKind,v:unknown):v is ApplianceModel=>typeof v==='string'&&applianceModels[kind].some(x=>x.key===v);
+
+export const realHardwareModels:Record<ApplianceKind,{brand:string;model:string;source?:string}>={
+ switch:{brand:'Cisco',model:'Catalyst C9300-48P / Nexus 93180YC-FX3',source:'https://www.cisco.com/c/en/us/td/docs/dcn/hw/nx-os/nexus9000/93180yc-fx3/cisco-nexus-93180yc-fx3-nx-os-mode-switch-hardware-installation-guide/m_overview1.html'},
+ router:{brand:'Cisco',model:'Catalyst C8300-2N2S-4T2X',source:'https://www.cisco.com/c/en/us/products/collateral/routers/catalyst-8300-series-edge-platforms/datasheet-c78-744088.html'},
+ server:{brand:'Dell',model:'PowerEdge R760 (2U)',source:'https://www.delltechnologies.com/asset/es-es/products/servers/technical-support/poweredge-r760-technical-guide.pdf'},
+ firewall:{brand:'Cisco',model:'Secure Firewall FPR-1140',source:'https://www.cisco.com/c/en/us/products/security/firewalls/index.html'},
+ patch:{brand:'Corning',model:'LANscape CCH-01U 24-LC'},
+ workstation:{brand:'Dell',model:'Precision 5680 Workstation'},
+};
+
+export function deviceModelLabel(d:{kind:ApplianceKind;reference?:Reference;modelKey?:ApplianceModel}):string{
+ if(d.reference)return `${references[d.reference].brand} ${references[d.reference].model}`;
+ const m=applianceModels[d.kind].find(x=>x.key===d.modelKey);
+ if(m)return `${m.brand} ${m.model}`;
+ const fallback=realHardwareModels[d.kind];return `${fallback.brand} ${fallback.model}`;
+}
+
+export function realPortName(d:{kind:ApplianceKind;reference?:Reference;modelKey?:ApplianceModel},port:string):string{
+ if(d.kind==='switch'){
+  if(d.modelKey==='c9300-48p')return port.startsWith('Cu')?`GigabitEthernet1/0/${Number(port.slice(2))}`:port==='Fo1'?'SFP+ uplink cage 1 · C9300-NM-8X1':port==='Fo2'?'SFP+ uplink cage 2 · C9300-NM-8X1':port;
+  if(d.reference==='qfx5120-48y'){
+   const maps:Record<string,string>={Cu1:'SFP28 front-panel port 1',Cu2:'SFP28 front-panel port 2',Cu3:'SFP28 front-panel port 3',Cu4:'SFP28 front-panel port 4',Fo1:'QSFP28 uplink cage 1',Fo2:'QSFP28 uplink cage 2'};return maps[port]??port;
+  }
+  if(d.reference==='cx-8325-jl625a'){
+   const maps:Record<string,string>={Cu1:'SFP28 front-panel port 1',Cu2:'SFP28 front-panel port 2',Cu3:'SFP28 front-panel port 3',Cu4:'SFP28 front-panel port 4',Fo1:'QSFP28 uplink cage 1',Fo2:'QSFP28 uplink cage 2'};return maps[port]??port;
+  }
+  if(d.reference==='nexus-93180yc-fx3'){
+   const maps:Record<string,string>={Cu1:'SFP28 front-panel port 1',Cu2:'SFP28 front-panel port 2',Cu3:'SFP28 front-panel port 3',Cu4:'SFP28 front-panel port 4',Fo1:'QSFP28 uplink cage 1 (front-panel port 49)',Fo2:'QSFP28 uplink cage 2 (front-panel port 50)'};return maps[port]??port;
+  }
+  const map:Record<string,string>={Cu1:'GigabitEthernet1/0/1',Cu2:'GigabitEthernet1/0/2',Cu3:'GigabitEthernet1/0/3',Cu4:'GigabitEthernet1/0/4',Fo1:'TenGigabitEthernet1/1/1',Fo2:'TenGigabitEthernet1/1/2'};
+  return map[port]??port;
+ }
+ if(d.kind==='router'){
+  const map:Record<string,string>=d.modelKey==='c8300-2n2s-4t2x'?{Cu1:'GigabitEthernet0/0/0',Cu2:'GigabitEthernet0/0/1',Fo1:'TenGigabitEthernet0/0/4',Fo2:'TenGigabitEthernet0/0/5'}:{Cu1:'GigabitEthernet0/0/0',Cu2:'GigabitEthernet0/0/1',Fo1:'TenGigabitEthernet0/0/4',Fo2:'TenGigabitEthernet0/0/5'};
+  return map[port]??port;
+ }
+ if(d.kind==='server'){
+  const map:Record<string,string>={Cu1:'eno1',Cu2:'eno2',Fo1:'ens1f0'};
+  return map[port]??port;
+ }
+ if(d.kind==='firewall'){
+  const map:Record<string,string>={Cu1:'Ethernet1/1',Cu2:'Ethernet1/2',Fo1:'Ethernet1/9'};
+  return map[port]??port;
+ }
+ if(d.kind==='patch'){
+  const map:Record<string,string>={Fo1:'LC-01/02',Fo2:'LC-03/04'};
+  return map[port]??port;
+ }
+ return port==='Cu1'?'eth0':port;
+}
+
+export function physicalPortNames(d:{kind:ApplianceKind;reference?:Reference;modelKey?:ApplianceModel}):string[]{
+ if(d.kind==='switch'){
+  if(d.reference==='nexus-93180yc-fx3')return [...Array.from({length:48},(_,i)=>`Ethernet1/${i+1}`),...Array.from({length:6},(_,i)=>`Ethernet1/${i+49}`)];
+  if(d.reference==='qfx5120-48y')return [...Array.from({length:48},(_,i)=>`xe-0/0/${i}`),...Array.from({length:8},(_,i)=>`et-0/0/${i+48}`)];
+  if(d.reference==='cx-8325-jl625a')return [...Array.from({length:48},(_,i)=>`1/1/${i+1}`),...Array.from({length:8},(_,i)=>`1/1/${i+49}`)];
+  return [...Array.from({length:48},(_,i)=>`GigabitEthernet1/0/${i+1}`),...Array.from({length:4},(_,i)=>`TenGigabitEthernet1/1/${i+1}`)];
+ }
+ return portsForDevice(d.kind).map(p=>realPortName(d,p));
+}
+
+function portsForDevice(kind:ApplianceKind):string[]{
+ return kind==='switch'?['Cu1','Cu2','Cu3','Cu4','Fo1','Fo2']:
+ kind==='router'?['Cu1','Cu2','Fo1','Fo2']:
+ kind==='server'?['Cu1','Cu2','Fo1']:
+ kind==='firewall'?['Cu1','Cu2','Fo1']:
+ kind==='patch'?['Fo1','Fo2']:['Cu1'];
+}
+
+export function shortPortTag(d:{kind:ApplianceKind;reference?:Reference;modelKey?:ApplianceModel},port:string):string{
+ const full=realPortName(d,port);
+ return full.replace('xe-0/0/','xe0/').replace('et-0/0/','et0/').replace('Gi1/0/','G1/').replace('Te1/1/','T1/').replace('Gi0/0/','G0/').replace('Te0/0/','T0/').replace('LC-0','LC');
+}
+
+export type InternalPartInfo={id:string;label:string;role:string};
+
+export function internalAssemblies(kind:ApplianceKind):InternalPartInfo[]{
+ if(kind==='switch')return [
+  {id:'Top Cover',label:'Service Lid & EMI Baffle',role:'Stamped steel top cover with tool-less latch and airflow channel seal.'},
+  {id:'ASIC Complex',label:'Packet Switching ASIC & Heatsink',role:'High-radix forwarding silicon under an anodized finned heatsink; performs wire-rate L2/L3 lookups and 802.1Q tagging.'},
+  {id:'Control Plane',label:'Control-Plane CPU, ECC DRAM & M.2 Flash',role:'Runs NOS control protocols (LLDP, LACP, STP, CLI) and stores boot images.'},
+  {id:'Power Bus',label:'Redundant Power Backplane & Busbars',role:'Combines hot-swap PSU 1 & PSU 2 12V rails so removing one supply never drops forwarding.'},
+ ];
+ if(kind==='server')return [
+  {id:'Top Cover',label:'2U Latch Cover & Air Shroud',role:'Directs high-static-pressure airflow from the 6-fan wall across both Xeon heatsinks and DDR5 channels.'},
+  {id:'Dual CPUs',label:'CPU 1 & CPU 2 Sockets (Dual Xeon)',role:'Dual-socket compute complex with multi-heatpipe finned towers.'},
+  {id:'DDR5 DIMMs',label:'16× DDR5 ECC RDIMM Banks',role:'Balanced memory channels flanking both processor sockets.'},
+  {id:'OCP & Risers',label:'OCP 3.0 x16 Mezzanine NIC & PCIe Gen5 Risers',role:'Provides ens1f0 SFP28 25GbE fiber connectivity, LOM eno1/eno2, and expansion slots.'},
+ ];
+ if(kind==='router')return [
+  {id:'Top Cover',label:'2RU Chassis Cover',role:'Protects internal WAN forwarding complex and modular NIM/SM bays.'},
+  {id:'QFP & CPU',label:'12-Core x86 / QFP Forwarding Complex',role:'Handles line-rate IPv4/IPv6 forwarding, NAT, QoS, and hardware IPsec encryption.'},
+  {id:'NIM & SM Bays',label:'2× NIM + 2× Service Module Carriers',role:'Modular WAN/LAN expansion bays alongside embedded Gi0/0/0–1 and Te0/0/4–5 ports.'},
+  {id:'DRAM & M.2',label:'ECC DRAM & M.2 NVMe Storage',role:'Holds routing tables (FIB/RIB), packet buffers, and telemetry logs.'},
+ ];
+ if(kind==='firewall')return [
+  {id:'Top Cover',label:'1U Security Enclosure Lid',role:'Tamper-evident top cover and directed cooling plenum.'},
+  {id:'Crypto NPU',label:'NGFW Flow & TLS/IPsec Crypto Processor',role:'Hardware-accelerated stateful inspection, IPS signature matching, and tunnel offload.'},
+  {id:'Mgmt Complex',label:'Policy CPU, DRAM & Log SSD',role:'Compiles security rules, manages sessions, and buffers event telemetry.'},
+ ];
+ if(kind==='patch')return [
+  {id:'Sliding Lid',label:'Smoked Tray Cover',role:'Slides forward for technician access to LC fiber cassettes and splice trays.'},
+  {id:'LC Cassettes',label:'Dual 12-Fiber LC Duplex Adapter Modules',role:'Precision zirconia ceramic alignment sleeves coupling front jumpers to trunk fibers.'},
+  {id:'Splice Tray',label:'Bend-Radius Spools & Fusion Splice Tray',role:'Maintains >=30 mm minimum optical bend radius to prevent macro-bend attenuation.'},
+ ];
+ return [
+  {id:'Display & Deck',label:'Aluminum Palmrest & IPS Display Assembly',role:'Machined enclosure housing keyboard, trackpad, and high-DPI field terminal screen.'},
+  {id:'Vapor Chamber',label:'CPU/GPU Die & Dual-Fan Copper Vapor Chamber',role:'Transfers heat from processor package to side fin stacks.'},
+  {id:'Memory & NVMe',label:'DDR5 SO-DIMMs, M.2 2280 NVMe & Battery Pack',role:'Field-replaceable memory, solid-state storage, and 86 Wh Li-ion cell array.'},
+ ];
+}

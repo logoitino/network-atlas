@@ -1,0 +1,96 @@
+import type {Device} from './board.ts';
+
+export type PhysicalPort={label:string;family:'SFP28'|'QSFP28';index:number;x:number;y:number;slot?:string;connector:'RJ45'|'SFP'|'SFP+'|'SFP28'|'QSFP'|'LC'|'USB'|'bay'|'management';opticalRates?:readonly (10|25)[];simulated?:boolean};
+type D=Pick<Device,'kind'|'reference'|'modelKey'>;
+
+/** Full long-form manufacturer-facing label; only verified host OS aliases are shown as such. */
+export function physicalPortPositions(d:D):PhysicalPort[]{
+ const p:PhysicalPort[]=[];
+ const add=(label:string,family:PhysicalPort['family'],index:number,x:number,y:number,connector:PhysicalPort['connector'],slot?:string,options?:Pick<PhysicalPort,'opticalRates'|'simulated'>)=>p.push({label,family,index,x,y,connector,...(slot?{slot}:{}),...(connector==='SFP+'?{opticalRates:[10] as const}:{}),...options});
+ if(d.kind==='switch'){
+  const model=d.reference;
+  if(model==='qfx5120-48y'){
+   for(let i=1;i<=48;i++)add(`SFP28 access port ${i} · CLI name to verify`,'SFP28',i,-3.91+((i-1)%24)*.266,i<=24?.17:-.17,'SFP28',i<=4?`Cu${i}`:undefined);
+   for(let i=1;i<=8;i++)add(`QSFP uplink cage ${i} · numbering to verify`,'QSFP28',i,2.98+Math.floor((i-1)/2)*.478,i%2?.17:-.17,'QSFP',i<=2?`Fo${i}`:undefined);
+   return p;
+  }
+  if(model==='cx-8325-jl625a'){
+   for(let i=1;i<=48;i++){const row=Math.floor((i-1)/24),x=-3.91+Math.floor((i-1)/2)*.266+row*.055,y=i%2?.17:-.17;add(`1/1/${i}`,'SFP28',i,x,y,'SFP28',i<=4?`Cu${i}`:undefined);}
+   for(let i=1;i<=8;i++)add(`1/1/${i+48}`,'QSFP28',i,2.98+Math.floor((i-1)/2)*.478,i%2?.17:-.17,'QSFP',i<=2?`Fo${i}`:undefined);
+   return p;
+  }
+  if(model==='nexus-93180yc-fx3'){
+   for(let i=1;i<=48;i++){const row=Math.floor((i-1)/24),x=-3.91+Math.floor((i-1)/2)*.266+row*.055,y=i%2?.17:-.17;add(`Ethernet1/${i}`,'SFP28',i,x,y,'SFP28',i<=4?`Cu${i}`:undefined);}
+   for(let i=49;i<=54;i++)add(`Ethernet1/${i}`,'QSFP28',i-48,2.98+Math.floor((i-49)/2)*.478,(i-49)%2===0?.17:-.17,'QSFP',i<=50?`Fo${i-48}`:undefined);
+   return p;
+  }
+  if(d.modelKey==='c9300-48p'){
+   for(let i=1;i<=48;i++)add(`Gi1/0/${i}`,'SFP28',i,-3.86+((i-1)%24)*.335,i<=24?.16:-.16,'RJ45',i<=4?`Cu${i}`:undefined);
+   // Optional eight-cage 10 GbE module. The lab does not assert interface numbering.
+   for(let i=1;i<=8;i++)add(`SFP+ uplink cage ${i} · 10 Gb/s module`,'QSFP28',i,3.15+((i-1)%4)*.40,i<=4?.16:-.16,'SFP+',i<=2?`Fo${i}`:undefined);
+   return p;
+  }
+  // Version-1 saves may have no model key. Model these aliases as generic lab ports.
+  for(let i=1;i<=4;i++)add(`Simulated Ethernet jack ${i}`,'SFP28',i,-2.2+(i-1)*.48,-.18,'RJ45',`Cu${i}`,{simulated:true});
+  for(let i=1;i<=2;i++)add(`Simulated SFP+ uplink ${i}`,'QSFP28',i,1.4+(i-1)*.5,-.18,'SFP+',`Fo${i}`,{simulated:true});
+  return p;
+ }
+ if(d.kind==='router'){
+  for(let i=1;i<=4;i++)add(`GigabitEthernet0/0/${i-1}`,'SFP28',i,-3.2+(i-1)*1.35,0,'RJ45',i<=2?`Cu${i}`:undefined);
+  for(let i=1;i<=2;i++)add(`TenGigabitEthernet0/0/${i+3}`,'QSFP28',i,2.1+(i-1)*1.3,0,'SFP+',`Fo${i}`);
+  for(let i=1;i<=2;i++)add(`NIM / service-module bay ${i}`,'QSFP28',i,-2+(i-1)*4,-.28,'bay');
+  return p;
+ }
+ if(d.kind==='server'){
+  add('iDRAC dedicated management RJ-45 (example configuration)','SFP28',1,-3.75,.16,'management','Cu1');
+  add('LOM NIC port 1 (configuration-specific)','SFP28',2,-3.15,.16,'RJ45','Cu2');
+  add('OCP NIC port 1 · 10/25 Gb/s SFP28 (example card)','SFP28',1,-1.2,.16,'SFP28','Fo1',{opticalRates:[10,25]});
+  for(let i=1;i<=8;i++)add(`NVMe drive bay ${String(i).padStart(2,'0')} (example configuration)`,'SFP28',i,-3.5+((i-1)%4)*1.95,i<=4?.32:-.32,'bay');
+  return p;
+ }
+ if(d.kind==='firewall'){
+  for(let i=1;i<=8;i++)add(`RJ-45 data port ${i} · Ethernet1/${i}`,'SFP28',i,-4.1+((i-1)%4)*.62,i<=4?.16:-.16,'RJ45',i<=2?`Cu${i}`:undefined);
+  for(let i=1;i<=4;i++)add(`1 Gb/s SFP data port ${i} · Ethernet1/${i+8}`,'QSFP28',i,1.1+((i-1)%2)*.62,i<=2?.16:-.16,'SFP',i===1?'Fo1':undefined);
+  add('Dedicated management Ethernet · Management1/1','SFP28',0,3.7,.16,'management');add('RJ-45 console','SFP28',0,3.7,-.16,'RJ45');
+  return p;
+ }
+ if(d.kind==='patch'){
+  for(let i=1;i<=24;i++)add(`LC duplex adapter ${String(i).padStart(2,'0')}`,'QSFP28',i,-4+(i-1)*.345,0,'LC',i<=2?`Fo${i}`:undefined);
+  add('Rear trunk/fiber entry','SFP28',0,0,-.3,'management');return p;
+ }
+ // Precision 5680 I/O is not an RJ-45 network jack. The lab endpoint is a simulated USB-C Ethernet adapter.
+ add('USB-C / Thunderbolt 4 · left','SFP28',0,-4.1,.1,'USB');add('USB-C / Thunderbolt 4 · right','SFP28',0,3.5,.1,'USB');add('HDMI 2.0','SFP28',0,3.8,-.1,'USB');add('USB-A 3.2 Gen 1','SFP28',0,-3.8,-.1,'USB');add('SD-card reader','SFP28',0,-3.5,-.1,'USB');add('Wi-Fi 6E radio · internal, no external port','QSFP28',0,0,0,'management');add('USB-C Ethernet adapter · simulated lab endpoint','SFP28',1,2.1,-.92,'RJ45','Cu1',{simulated:true});return p;
+}
+
+const mappedPorts=new Map<string,Map<string,PhysicalPort>>();
+export function physicalPortForSlot(d:D,slot:string):PhysicalPort|undefined{
+ const profile=`${d.kind}/${d.reference??''}/${d.modelKey??''}`;
+ let mapped=mappedPorts.get(profile);
+ if(!mapped){mapped=new Map();for(const p of physicalPortPositions(d))if(p.slot)mapped.set(p.slot,p);mappedPorts.set(profile,mapped);}
+ return mapped.get(slot);
+}
+
+export function portSupportsSfp28Dac(d:D,slot:string):boolean{
+ const p=physicalPortForSlot(d,slot);
+ return p?.connector==='SFP28'&&p.opticalRates?.includes(25)===true;
+}
+
+export function endpointConnectorText(d:D,slot:string):string{
+ const p=physicalPortForSlot(d,slot);
+ switch(p?.connector){
+  case 'RJ45':return d.kind==='workstation'?'RJ-45 via simulated USB-C Ethernet adapter':p.simulated?'RJ-45 Ethernet jack (simulated lab port)':'RJ-45 Ethernet jack';
+  case 'SFP+':return `SFP+ cage · 10 Gb/s${p.simulated?' (simulated lab port)':''}`;
+  case 'SFP28':return p.opticalRates?'SFP28 cage · 10/25 Gb/s (example OCP card)':'SFP28 cage (legacy copper alias; not an RJ-45 jack)';
+  case 'QSFP':return 'QSFP28 cage (no compatible module modeled for named cables)';
+  case 'SFP':return 'SFP cage · 1 Gb/s (no compatible module modeled for named cables)';
+  case 'LC':return 'Passive duplex LC adapter';
+  case 'management':return 'Dedicated RJ-45 management jack (not a lab data port)';
+  default:return 'No modeled link connector';
+ }
+}
+
+export function realPortName(d:D,slot:string):string{
+ const mapped=physicalPortForSlot(d,slot);return mapped?.label??slot;
+}
+export function compactPortName(label:string):string{return label.replaceAll('GigabitEthernet','Gi').replaceAll('TenGigabitEthernet','Te').replaceAll('Ethernet1/','Eth1/');}
+export function portLabelForSlot(d:D,slot:string):string{return `${realPortName(d,slot)} · ${slot==='Cu1'||slot==='Cu2'||slot==='Cu3'||slot==='Cu4'||slot==='Fo1'||slot==='Fo2'?'simulator link':''}`.trim();}
