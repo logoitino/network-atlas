@@ -584,6 +584,29 @@ def menus_and_context(page):
  assert not errors,errors
 
 
+def colors_and_3d_exercise(page):
+ button,click,step,select,snap,port,summary,status,errors,_=run(page)
+ page.set_default_timeout(30000)
+ click('Start wiring practice')
+ for _ in range(3): click('Use this port pair');click('Create direct link')
+ click('Hide tools')
+ # every device has a role badge; cables follow the colour mode and a legend explains them
+ assert page.locator('.schematic-device .role-badge').count()==4
+ leg=page.get_by_role('group',name='Cable colour legend');expect(leg).to_contain_text('OM4 multimode (aqua)')
+ col=page.locator('g.direct-link path.cable-route').first.evaluate('e=>getComputedStyle(e).stroke')
+ page.get_by_label('Colour cables by').select_option('status');expect(leg).to_contain_text('Link up')
+ assert page.locator('g.direct-link path.cable-route').first.evaluate('e=>getComputedStyle(e).stroke')!=col
+ # exercise: focus ring + ghost in 2D, camera focus in 3D
+ page.get_by_role('navigation',name='Lab workspaces').get_by_role('button',name='Guided exercises').click()
+ page.locator('.ex-card').filter(has_text='Optics 101').first.click()
+ expect(page.locator('.ghost-cable')).to_be_visible();expect(page.locator('.ex-focus')).to_be_visible()
+ page.get_by_role('dialog',name='Exercise panel').get_by_role('button',name='Show in 3D').first.click()
+ page.wait_for_function('() => window.__atlas3dFocus && window.__atlas3dFocus() && window.__atlas3dFocus().visible')
+ f=page.evaluate('window.__atlas3dFocus()');assert f['device']=='sw1',f
+ page.wait_for_timeout(1500);page.screenshot(path=str(ART/'atlas-v22-ex3d.png'))
+ assert not errors,errors
+
+
 def mobile(page):
  button,click,step,select,snap,port,summary,status,errors,_=run(page)
  click('Start wiring practice');click('Use this port pair');click('Create direct link')
@@ -610,6 +633,7 @@ with sync_playwright() as p:
  if not ONLY or 'pt_workflow' in ONLY: pt_workflow(b.new_page(viewport={'width':1440,'height':900},reduced_motion='reduce'))
  if not ONLY or 'exercises_flow' in ONLY: exercises_flow(b.new_page(viewport={'width':1440,'height':900},reduced_motion='reduce'))
  if not ONLY or 'menus_and_context' in ONLY: menus_and_context(b.new_page(viewport={'width':1440,'height':900},reduced_motion='reduce'))
+ if not ONLY or 'colors_and_3d_exercise' in ONLY: colors_and_3d_exercise(b.new_page(viewport={'width':1440,'height':900},reduced_motion='reduce'))
  if not ONLY or 'library' in ONLY: library(b.new_page(viewport={'width':1440,'height':900},reduced_motion='reduce'))
  if not ONLY or 'mobile' in ONLY: mobile(b.new_page(viewport={'width':390,'height':844},is_mobile=True,has_touch=True,reduced_motion='reduce'))
  b.close()
