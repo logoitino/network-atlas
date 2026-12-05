@@ -1,4 +1,4 @@
-import {at,catalog,mountIssue,W,H,type Board,type Device} from './board.ts';
+import {at,catalog,mountIssue,MAX_X,MAX_Y,type Board,type Device} from './board.ts';
 import {deviceOnline} from './hardware.ts';
 
 export const MAX_STACK=8;
@@ -82,8 +82,8 @@ export function unstackDevice(b:Board,childId:string):{board:Board;message:strin
  const root=stackRoot(b,child);
  const devices=detachFromStack(b.devices,childId).map(d=>d.id===childId?{
   ...d,
-  x:Math.min(W-60,root.x+95),
-  y:Math.min(H-32,root.y+18),
+  x:Math.min(MAX_X,root.x+95),
+  y:Math.min(MAX_Y,root.y+18),
  }:d);
  return {board:{...b,devices},message:`Unstacked ${child.name} onto the lab bench.`};
 }

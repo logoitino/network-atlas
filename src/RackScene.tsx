@@ -26,60 +26,85 @@ function projectAnchor(id:string,center:T.Vector3,halfH:number,cam:T.Camera,cont
  return {id,x,y:(yTop+yBot)/2,topEdge:Math.min(yTop,yBot),bottomEdge:Math.max(yTop,yBot)};
 }
 
+function attachCameraPanKeys(cam:T.PerspectiveCamera,controls:OrbitControls){
+ const onKey=(e:KeyboardEvent)=>{
+  const tag=(document.activeElement?.tagName||'').toUpperCase();
+  if(tag==='INPUT'||tag==='SELECT'||tag==='TEXTAREA')return;
+  const key=e.key.toLowerCase();
+  if(!['w','a','s','d'].includes(key))return;
+  const forward=new T.Vector3();cam.getWorldDirection(forward);forward.y=0;
+  if(forward.lengthSq()<1e-4)forward.set(0,0,-1);else forward.normalize();
+  const right=new T.Vector3().crossVectors(forward,new T.Vector3(0,1,0)).normalize();
+  const step=.75;
+  const delta=key==='w'?forward.multiplyScalar(step):key==='s'?forward.multiplyScalar(-step):key==='d'?right.multiplyScalar(step):right.multiplyScalar(-step);
+  cam.position.add(delta);controls.target.add(delta);controls.update();
+ };
+ window.addEventListener('keydown',onKey);
+ return()=>window.removeEventListener('keydown',onKey);
+}
+
 export function RackScene({
  board,
  highlight=[],
  selected='',
  onSelect,
  onHover,
- onHoverLeave,
+ onDismissHover,
+ onInspect360,
 }:{
  board:Board;
  highlight?:string[];
  selected?:string;
  onSelect?:(id:string)=>void;
  onHover?:(a:HoverAnchor)=>void;
- onHoverLeave?:()=>void;
+ onDismissHover?:()=>void;
+ onInspect360?:(id:string)=>void;
 }){
- const ref=useRef<HTMLDivElement>(null),presetRef=useRef<(p:'iso'|'front'|'rear'|'focus')=>void>(()=>{});
- const [fallback,setFallback]=useState(false),[spin,setSpin]=useState(false);
- const cbRef=useRef({onSelect,onHover,onHoverLeave,selected,spin});
- cbRef.current={onSelect,onHover,onHoverLeave,selected,spin};
+ const ref=useRef<HTMLDivElement>(null),presetRef=useRef<(p:'iso'|'front'|'left'|'right'|'rear'|'focus')=>void>(()=>{});
+ const [fallback,setFallback]=useState(false),[spin,setSpin]=useState(false),[panMode,setPanMode]=useState(false);
+ const cbRef=useRef({onSelect,onHover,onDismissHover,onInspect360,selected,spin,panMode});
+ cbRef.current={onSelect,onHover,onDismissHover,onInspect360,selected,spin,panMode};
 
  useEffect(()=>{
   const host=ref.current;if(!host)return;
   let renderer:T.WebGLRenderer;
   try{renderer=new T.WebGLRenderer({antialias:true});}catch{setFallback(true);return;}
   const scene=new T.Scene();scene.background=new T.Color(0x0b161e);
-  scene.add(new T.HemisphereLight(0xe4f5ff,0x25382f,2.4));
-  const key=new T.DirectionalLight(0xffffff,2.25),rearLight=new T.DirectionalLight(0x9be2cf,1.35);
-  key.position.set(5,8,9);rearLight.position.set(-5,6,-8);scene.add(key,rearLight);
+  scene.add(new T.HemisphereLight(0xe4f5ff,0x25382f,2.45));
+  const key=new T.DirectionalLight(0xffffff,2.25),rearLight=new T.DirectionalLight(0x9be2cf,1.35),under=new T.DirectionalLight(0x88cbb8,.75);
+  key.position.set(5,8,9);rearLight.position.set(-5,6,-8);under.position.set(0,-8,3);scene.add(key,rearLight,under);
 
   const offRack=board.devices.filter(d=>!d.rack);
-  const cam=new T.PerspectiveCamera(42,1,.1,120),defaultTarget=new T.Vector3(0,1.35,0);
-  const zDist=Math.max(6.2,(board.racks.length+(offRack.length?1.2:0))*1.5);
-  cam.position.set(5.2,4.1,zDist);
+  const cam=new T.PerspectiveCamera(42,1,.1,200),defaultTarget=new T.Vector3(0,1.25,0);
+  const zDist=Math.max(5.8,(board.racks.length+(offRack.length?1.2:0))*1.48);
+  cam.position.set(5.2,3.8,zDist);
   renderer.setPixelRatio(Math.min(window.devicePixelRatio,1.6));
   renderer.outputColorSpace=T.SRGBColorSpace;
   host.appendChild(renderer.domElement);
   renderer.domElement.setAttribute('aria-label','Orbitable rack preview');
 
   const controls=new OrbitControls(cam,renderer.domElement);
-  controls.target.copy(defaultTarget);controls.maxDistance=70;controls.minDistance=1.6;
+  controls.target.copy(defaultTarget);
+  controls.maxDistance=160;controls.minDistance=.75;
+  controls.minPolarAngle=0;controls.maxPolarAngle=Math.PI;
+  controls.enablePan=true;controls.screenSpacePanning=true;controls.panSpeed=1.25;
   const reduced=matchMedia('(prefers-reduced-motion: reduce)');
   controls.enableDamping=!reduced.matches;controls.dampingFactor=.085;
+  const detachKeys=attachCameraPanKeys(cam,controls);
 
   const centers=new Map<string,{pos:T.Vector3;halfH:number}>();
   let move:{t0:number;from:T.Vector3;to:T.Vector3;tFrom:T.Vector3;tTo:T.Vector3}|null=null;
   controls.addEventListener('start',()=>{move=null;setSpin(false);});
 
   presetRef.current=p=>{
-   let destPos=new T.Vector3(5.2,4.1,zDist),destTarget=defaultTarget.clone();
-   if(p==='front')destPos=new T.Vector3(0,1.55,zDist*1.05);
-   else if(p==='rear')destPos=new T.Vector3(0,1.55,-zDist*1.05);
+   let destPos=new T.Vector3(5.2,3.8,zDist),destTarget=defaultTarget.clone();
+   if(p==='front')destPos=new T.Vector3(0,1.25,zDist*1.05);
+   else if(p==='left')destPos=new T.Vector3(-zDist*1.15,1.35,0);
+   else if(p==='right')destPos=new T.Vector3(zDist*1.15,1.35,0);
+   else if(p==='rear')destPos=new T.Vector3(0,1.25,-zDist*1.05);
    else if(p==='focus'&&cbRef.current.selected&&centers.has(cbRef.current.selected)){
     destTarget=centers.get(cbRef.current.selected)!.pos.clone();
-    destPos=destTarget.clone().add(new T.Vector3(1.4,.9,3.2));
+    destPos=destTarget.clone().add(new T.Vector3(1.2,.45,2.9));
    }
    if(reduced.matches){cam.position.copy(destPos);controls.target.copy(destTarget);controls.update();}
    else move={t0:performance.now(),from:cam.position.clone(),to:destPos,tFrom:controls.target.clone(),tTo:destTarget};
@@ -92,14 +117,15 @@ export function RackScene({
    const mesh=new T.Mesh(new T.BoxGeometry(w,h,d),new T.MeshStandardMaterial({color,metalness:metal,roughness:rough}));
    mesh.position.set(x,y,z);scene.add(mesh);return mesh;
   };
-  scene.add(new T.GridHelper(48,48,0x477565,0x213832));
+  const grid=new T.GridHelper(64,64,0x477565,0x213832);
+  (grid.material as T.Material).transparent=true;(grid.material as T.Material).opacity=.42;
+  scene.add(grid);
 
   const points=new Map<string,T.Vector3>(),rearCenters=new Map<string,T.Vector3>(),pickables:T.Object3D[]=[],h=.09;
   for(const [i,r] of board.racks.entries()){
    const x=(i-(board.racks.length-1)/2)*1.74,top=r.units*h;
    for(const dx of [-.59,.59])for(const z of [-.57,.57])box(.06,top,.06,x+dx,top/2,z,0x526a6e,.55,.42);
    for(const y of [.035,top+.02])box(1.26,.065,1.22,x,y,0,0x33474b,.48,.48);
-   box(1.30,.02,1.28,x,.01,0,0x223236,.3,.7);
    for(let uIdx=4;uIdx<r.units;uIdx+=4)box(.025,.012,.02,x-.59,uIdx*h,.605,0x8fb3ad,.2,.5);
 
    for(const d of board.devices.filter(v=>v.rack===r.id)){
@@ -124,8 +150,8 @@ export function RackScene({
   if(offRoots.length){
    const bx=-((board.racks.length+1)/2)*1.74-.35;
    const spanZ=Math.max(1.5,offRoots.length*1.25);
-   box(1.38,.05,spanZ,bx,.68,0,0x2b3e45,.35,.6);
-   for(const dz of [-spanZ/2+.12,spanZ/2-.12])for(const dx of [-.58,.58])box(.06,.68,.06,bx+dx,.34,dz,0x435960,.5,.45);
+   box(1.38,.04,spanZ,bx,.68,0,0x2b3e45,.35,.6);
+   for(const dz of [-spanZ/2+.12,spanZ/2-.12])for(const dx of [-.58,.58])box(.05,.68,.05,bx+dx,.34,dz,0x435960,.5,.45);
    offRoots.forEach((root,rIdx)=>{
     const zPos=(rIdx-(offRoots.length-1)/2)*1.2;
     const chain=stackChain(board,root.id).filter(x=>!x.rack);
@@ -175,8 +201,8 @@ export function RackScene({
   pulse.visible=ordered.length>0&&!reduced.matches;
   scene.add(pulse);
 
-  const ray=new T.Raycaster();let down:[number,number]|null=null,hoveredId='';
-  const hitDevice=(e:PointerEvent):string=>{
+  const ray=new T.Raycaster();let down:[number,number]|null=null;
+  const hitDevice=(e:MouseEvent|PointerEvent):string=>{
    const rect=renderer.domElement.getBoundingClientRect();
    ray.setFromCamera(new T.Vector2(((e.clientX-rect.left)/rect.width)*2-1,1-((e.clientY-rect.top)/rect.height)*2),cam);
    const hits=ray.intersectObjects(pickables,true);
@@ -189,32 +215,35 @@ export function RackScene({
   const pDown=(e:PointerEvent)=>{down=[e.clientX,e.clientY];};
   const pMove=(e:PointerEvent)=>{
    const hid=hitDevice(e);
-   renderer.domElement.style.cursor=hid?'pointer':'grab';
+   renderer.domElement.style.cursor=hid?'pointer':cbRef.current.panMode?'move':'grab';
    if(hid&&centers.has(hid)){
-    hoveredId=hid;
     const c=centers.get(hid)!;
     cbRef.current.onHover?.(projectAnchor(hid,c.pos,c.halfH,cam,host));
-   }else if(hoveredId){
-    hoveredId='';
-    cbRef.current.onHoverLeave?.();
    }
   };
   const pUp=(e:PointerEvent)=>{
    if(!down||Math.hypot(e.clientX-down[0],e.clientY-down[1])>6)return;
    const hid=hitDevice(e);
    if(hid)cbRef.current.onSelect?.(hid);
+   else cbRef.current.onDismissHover?.();
+  };
+  const pDbl=(e:MouseEvent)=>{
+   const hid=hitDevice(e);
+   if(hid)cbRef.current.onInspect360?.(hid);
   };
   renderer.domElement.addEventListener('pointerdown',pDown);
   renderer.domElement.addEventListener('pointermove',pMove);
   renderer.domElement.addEventListener('pointerup',pUp);
-  renderer.domElement.addEventListener('pointerleave',()=>{if(hoveredId){hoveredId='';cbRef.current.onHoverLeave?.();}});
+  renderer.domElement.addEventListener('dblclick',pDbl);
 
   let raf=0;
   const draw=(ts:number)=>{
+   controls.mouseButtons.LEFT=cbRef.current.panMode?T.MOUSE.PAN:T.MOUSE.ROTATE;
+   controls.touches.ONE=cbRef.current.panMode?T.TOUCH.PAN:T.TOUCH.ROTATE;
    controls.autoRotate=cbRef.current.spin&&!reduced.matches;
-   controls.autoRotateSpeed=1.1;
+   controls.autoRotateSpeed=1.3;
    if(move){
-    const t=Math.min(1,(ts-move.t0)/420),f=t*t*(3-2*t);
+    const t=Math.min(1,(ts-move.t0)/400),f=t*t*(3-2*t);
     cam.position.lerpVectors(move.from,move.to,f);
     controls.target.lerpVectors(move.tFrom,move.tTo,f);
     if(t===1)move=null;
@@ -229,16 +258,19 @@ export function RackScene({
   };
   raf=requestAnimationFrame(draw);
   return()=>{
-   cancelAnimationFrame(raf);ro.disconnect();controls.dispose();disposeGroup(scene);renderer.dispose();renderer.domElement.remove();
+   detachKeys();cancelAnimationFrame(raf);ro.disconnect();controls.dispose();disposeGroup(scene);renderer.dispose();renderer.domElement.remove();
   };
  },[board,highlight,selected]);
 
  return <div className="stage-fill">
   <div className="scene-subbar" role="group" aria-label="3D rack camera">
-   <span className="fine">Hover any racked device for quick tools · Drag to orbit</span>
+   <span className="fine">360° orbit · Right/Shift-drag, WASD, or Pan mode to slide freely · Double-click device for 360° inspect</span>
    <div>
+    <button aria-pressed={panMode} onClick={()=>setPanMode(v=>!v)} disabled={fallback}>{panMode?'Pan mode (on)':'Pan mode'}</button>
     <button onClick={()=>presetRef.current('iso')} disabled={fallback}>Isometric</button>
     <button onClick={()=>presetRef.current('front')} disabled={fallback}>Cold aisle (front)</button>
+    <button onClick={()=>presetRef.current('left')} disabled={fallback}>Left side</button>
+    <button onClick={()=>presetRef.current('right')} disabled={fallback}>Right side</button>
     <button onClick={()=>presetRef.current('rear')} disabled={fallback}>Hot aisle (rear)</button>
     {selected&&<button onClick={()=>presetRef.current('focus')} disabled={fallback}>Focus selected</button>}
     <button aria-pressed={spin} onClick={()=>setSpin(v=>!v)} disabled={fallback}>Orbit motion</button>
@@ -255,7 +287,8 @@ export function NetworkScene({
  onSelect,
  onMove,
  onHover,
- onHoverLeave,
+ onDismissHover,
+ onInspect360,
 }:{
  board:Board;
  highlight:string[];
@@ -263,12 +296,13 @@ export function NetworkScene({
  onSelect:(id:string)=>void;
  onMove:(id:string,x:number,y:number)=>void;
  onHover?:(a:HoverAnchor)=>void;
- onHoverLeave?:()=>void;
+ onDismissHover?:()=>void;
+ onInspect360?:(id:string)=>void;
 }){
- const ref=useRef<HTMLDivElement>(null),presetRef=useRef<(p:'iso'|'top'|'front'|'focus')=>void>(()=>{});
- const [fallback,setFallback]=useState(false),[spin,setSpin]=useState(false);
- const cb=useRef({onSelect,onMove,onHover,onHoverLeave,selected,spin});
- cb.current={onSelect,onMove,onHover,onHoverLeave,selected,spin};
+ const ref=useRef<HTMLDivElement>(null),presetRef=useRef<(p:'iso'|'top'|'front'|'left'|'right'|'rear'|'focus')=>void>(()=>{});
+ const [fallback,setFallback]=useState(false),[spin,setSpin]=useState(false),[panMode,setPanMode]=useState(false);
+ const cb=useRef({onSelect,onMove,onHover,onDismissHover,onInspect360,selected,spin,panMode});
+ cb.current={onSelect,onMove,onHover,onDismissHover,onInspect360,selected,spin,panMode};
 
  useEffect(()=>{
   const host=ref.current;if(!host)return;
@@ -276,33 +310,39 @@ export function NetworkScene({
   try{renderer=new T.WebGLRenderer({antialias:true});}catch{setFallback(true);return;}
   const scene=new T.Scene();scene.background=new T.Color(0x0b171f);
   scene.add(new T.HemisphereLight(0xe4f5ff,0x22372f,2.45));
-  const sun=new T.DirectionalLight(0xffffff,2.15),fill=new T.DirectionalLight(0x7be0c3,1.05);
-  sun.position.set(6,11,8);fill.position.set(-7,6,-5);scene.add(sun,fill);
+  const sun=new T.DirectionalLight(0xffffff,2.15),fill=new T.DirectionalLight(0x7be0c3,1.05),under=new T.DirectionalLight(0x88cbb8,.75);
+  sun.position.set(6,11,8);fill.position.set(-7,6,-5);under.position.set(0,-9,2);scene.add(sun,fill,under);
 
-  const cam=new T.PerspectiveCamera(40,1,.1,120),defaultTarget=new T.Vector3(0,.35,0);
-  cam.position.set(0,7.8,9.6);
+  const cam=new T.PerspectiveCamera(40,1,.1,240),defaultTarget=new T.Vector3(0,.3,0);
+  cam.position.set(0,6.8,10.2);
   renderer.setPixelRatio(Math.min(window.devicePixelRatio,1.6));
   renderer.outputColorSpace=T.SRGBColorSpace;
   renderer.domElement.setAttribute('aria-label','Interactive 3D network topology');
   host.appendChild(renderer.domElement);
 
   const controls=new OrbitControls(cam,renderer.domElement);
-  controls.target.copy(defaultTarget);controls.maxDistance=36;controls.minDistance=2.0;controls.maxPolarAngle=Math.PI*.48;
+  controls.target.copy(defaultTarget);
+  controls.maxDistance=160;controls.minDistance=.75;
+  controls.minPolarAngle=0;controls.maxPolarAngle=Math.PI;
+  controls.enablePan=true;controls.screenSpacePanning=true;controls.panSpeed=1.25;
   const reduced=matchMedia('(prefers-reduced-motion: reduce)');
   controls.enableDamping=!reduced.matches;controls.dampingFactor=.085;
+  const detachKeys=attachCameraPanKeys(cam,controls);
 
   const centers=new Map<string,{pos:T.Vector3;halfH:number}>();
   let move:{t0:number;from:T.Vector3;to:T.Vector3;tFrom:T.Vector3;tTo:T.Vector3}|null=null;
   controls.addEventListener('start',()=>{move=null;setSpin(false);});
 
   presetRef.current=p=>{
-   let destPos=new T.Vector3(0,7.8,9.6),destTarget=defaultTarget.clone();
-   if(p==='top')destPos=new T.Vector3(0,13.5,.01);
-   else if(p==='front')destPos=new T.Vector3(0,2.8,11.8);
-   else if(p==='focus'&&cb.current.selected&&centers.has(cb.current.selected)){
-    destTarget=centers.get(cb.current.selected)!.pos.clone();
-    destPos=destTarget.clone().add(new T.Vector3(1.6,2.1,3.6));
-   }
+   const anchor=cb.current.selected&&centers.has(cb.current.selected)?centers.get(cb.current.selected)!.pos.clone():defaultTarget.clone();
+   let destTarget=anchor.clone(),destPos=new T.Vector3(0,6.8,10.2);
+   if(p==='iso'){destTarget=defaultTarget.clone();destPos=new T.Vector3(0,6.8,10.2);}
+   else if(p==='top'){destTarget=defaultTarget.clone();destPos=new T.Vector3(0,14.5,.01);}
+   else if(p==='front')destPos=anchor.clone().add(new T.Vector3(0,.35,7.2));
+   else if(p==='left')destPos=anchor.clone().add(new T.Vector3(-8.2,.6,0));
+   else if(p==='right')destPos=anchor.clone().add(new T.Vector3(8.2,.6,0));
+   else if(p==='rear')destPos=anchor.clone().add(new T.Vector3(0,.35,-7.2));
+   else if(p==='focus')destPos=anchor.clone().add(new T.Vector3(1.4,1.3,3.1));
    if(reduced.matches){cam.position.copy(destPos);controls.target.copy(destTarget);controls.update();}
    else move={t0:performance.now(),from:cam.position.clone(),to:destPos,tFrom:controls.target.clone(),tTo:destTarget};
   };
@@ -310,9 +350,9 @@ export function NetworkScene({
   const resize=()=>{if(!host.clientWidth||!host.clientHeight)return;cam.aspect=host.clientWidth/host.clientHeight;cam.updateProjectionMatrix();renderer.setSize(host.clientWidth,host.clientHeight);};
   const ro=new ResizeObserver(resize);ro.observe(host);resize();
 
-  const floor=new T.Mesh(new T.BoxGeometry(14.6,.08,8.0),new T.MeshStandardMaterial({color:0x12232a,roughness:.75}));
-  floor.position.set(0,-.05,0);scene.add(floor);
-  scene.add(new T.GridHelper(14.6,28,0x436f66,0x203833));
+  const grid=new T.GridHelper(72,72,0x436f66,0x1e3631);
+  (grid.material as T.Material).transparent=true;(grid.material as T.Material).opacity=.44;
+  scene.add(grid);
 
   const toWorld=(x:number,y:number):[number,number]=>[((x/W)-.5)*11.6,((y/H)-.5)*6.0];
   const toBoard=(wx:number,wz:number):[number,number]=>[Math.round(((wx/11.6)+.5)*W),Math.round(((wz/6.0)+.5)*H)];
@@ -324,6 +364,7 @@ export function NetworkScene({
    const [wx,wz]=toWorld(root.x,root.y);
    let yCursor=0;
    chain.forEach((d,tierIdx)=>{
+    const yawRad=((d.yaw??root.yaw??0)*Math.PI)/180;
     const grp=new T.Group();
     const mesh=applianceMesh(d,board);
     if(d.reference)mesh.scale.set(.125,.14,.11);
@@ -344,14 +385,17 @@ export function NetworkScene({
      grp.add(selBox);
     }
     grp.position.set(wx,0,wz);
+    grp.rotation.y=yawRad;
     grp.userData={deviceId:d.id};
     scene.add(grp);nodes.push(grp);
     const midY=d.kind==='workstation'?yCursor+.22:centerY;
     centers.set(d.id,{pos:new T.Vector3(wx,midY,wz),halfH:th/2+.1});
-    rearCenters.set(d.id,new T.Vector3(wx,centerY,wz-.48));
+    const rearLocal=new T.Vector3(0,centerY,-.48).applyAxisAngle(new T.Vector3(0,1,0),yawRad).add(new T.Vector3(wx,0,wz));
+    rearCenters.set(d.id,rearLocal);
     const devPorts=ports(d);
     for(const p of devPorts){
-     anchors.set(`${d.id}:${p}`,new T.Vector3(wx+portOffset(p,devPorts),centerY+.02,wz+(d.kind==='workstation'?.22:.49)));
+     const localP=new T.Vector3(portOffset(p,devPorts),centerY+.02,d.kind==='workstation'?.22:.49).applyAxisAngle(new T.Vector3(0,1,0),yawRad);
+     anchors.set(`${d.id}:${p}`,localP.add(new T.Vector3(wx,0,wz)));
     }
     yCursor+=th+.016;
    });
@@ -388,12 +432,12 @@ export function NetworkScene({
   scene.add(pulse);
 
   const ray=new T.Raycaster(),plane=new T.Plane(new T.Vector3(0,1,0),0),hitPt=new T.Vector3();
-  let dragId:string|null=null,hoveredId='';
-  const setRay=(e:PointerEvent)=>{
+  let dragId:string|null=null,downPt:[number,number]|null=null;
+  const setRay=(e:MouseEvent|PointerEvent)=>{
    const r=renderer.domElement.getBoundingClientRect();
    ray.setFromCamera(new T.Vector2(((e.clientX-r.left)/r.width)*2-1,1-((e.clientY-r.top)/r.height)*2),cam);
   };
-  const hitNode=(e:PointerEvent):string=>{
+  const hitNode=(e:MouseEvent|PointerEvent):string=>{
    setRay(e);
    const hits=ray.intersectObjects(nodes,true);
    for(const h of hits){
@@ -403,11 +447,11 @@ export function NetworkScene({
    return '';
   };
   const onDown=(e:PointerEvent)=>{
-   if(e.button!==0)return;
+   downPt=[e.clientX,e.clientY];
+   if(e.button!==0||cb.current.panMode||e.shiftKey)return;
    const hid=hitNode(e);
    if(hid){
     dragId=hid;
-    cb.current.onHoverLeave?.();
     cb.current.onSelect(dragId);
     controls.enabled=false;
     renderer.domElement.setPointerCapture(e.pointerId);
@@ -415,6 +459,7 @@ export function NetworkScene({
   };
   const onMovePtr=(e:PointerEvent)=>{
    if(dragId){
+    if(downPt&&Math.hypot(e.clientX-downPt[0],e.clientY-downPt[1])>5)cb.current.onDismissHover?.();
     setRay(e);
     if(ray.ray.intersectPlane(plane,hitPt)){
      const [bx,by]=toBoard(hitPt.x,hitPt.z);
@@ -423,29 +468,38 @@ export function NetworkScene({
     return;
    }
    const hid=hitNode(e);
-   renderer.domElement.style.cursor=hid?'pointer':'grab';
+   renderer.domElement.style.cursor=hid?'grab':cb.current.panMode?'move':'default';
    if(hid&&centers.has(hid)){
-    hoveredId=hid;
     const c=centers.get(hid)!;
     cb.current.onHover?.(projectAnchor(hid,c.pos,c.halfH,cam,host));
-   }else if(hoveredId){
-    hoveredId='';
-    cb.current.onHoverLeave?.();
    }
   };
-  const endDrag=()=>{if(dragId){dragId=null;controls.enabled=true;}};
+  const endDrag=(e:PointerEvent)=>{
+   const wasDrag=Boolean(dragId);
+   if(dragId){dragId=null;controls.enabled=true;}
+   if(!wasDrag&&downPt&&Math.hypot(e.clientX-downPt[0],e.clientY-downPt[1])<=6){
+    if(!hitNode(e))cb.current.onDismissHover?.();
+   }
+   downPt=null;
+  };
+  const onDbl=(e:MouseEvent)=>{
+   const hid=hitNode(e);
+   if(hid)cb.current.onInspect360?.(hid);
+  };
   renderer.domElement.addEventListener('pointerdown',onDown);
   renderer.domElement.addEventListener('pointermove',onMovePtr);
   renderer.domElement.addEventListener('pointerup',endDrag);
   renderer.domElement.addEventListener('pointercancel',endDrag);
-  renderer.domElement.addEventListener('pointerleave',()=>{if(hoveredId&&!dragId){hoveredId='';cb.current.onHoverLeave?.();}});
+  renderer.domElement.addEventListener('dblclick',onDbl);
 
   let raf=0;
   const draw=(ts:number)=>{
+   controls.mouseButtons.LEFT=cb.current.panMode?T.MOUSE.PAN:T.MOUSE.ROTATE;
+   controls.touches.ONE=cb.current.panMode?T.TOUCH.PAN:T.TOUCH.ROTATE;
    controls.autoRotate=cb.current.spin&&!reduced.matches;
-   controls.autoRotateSpeed=1.0;
+   controls.autoRotateSpeed=1.2;
    if(move){
-    const t=Math.min(1,(ts-move.t0)/420),f=t*t*(3-2*t);
+    const t=Math.min(1,(ts-move.t0)/400),f=t*t*(3-2*t);
     cam.position.lerpVectors(move.from,move.to,f);
     controls.target.lerpVectors(move.tFrom,move.tTo,f);
     if(t===1)move=null;
@@ -460,17 +514,21 @@ export function NetworkScene({
   };
   raf=requestAnimationFrame(draw);
   return()=>{
-   cancelAnimationFrame(raf);ro.disconnect();controls.dispose();disposeGroup(scene);renderer.dispose();renderer.domElement.remove();
+   detachKeys();cancelAnimationFrame(raf);ro.disconnect();controls.dispose();disposeGroup(scene);renderer.dispose();renderer.domElement.remove();
   };
  },[board,highlight,selected]);
 
  return <div className="stage-fill">
   <div className="scene-subbar" role="group" aria-label="3D network camera">
-   <span className="fine">Hover any device for quick tools · Drag to move · Drag floor to orbit</span>
+   <span className="fine">Drag devices anywhere · Right/Shift-drag, WASD, or Pan mode to slide freely · Double-click any device for 360° view</span>
    <div>
+    <button aria-pressed={panMode} onClick={()=>setPanMode(v=>!v)} disabled={fallback}>{panMode?'Pan mode (on)':'Pan mode'}</button>
     <button onClick={()=>presetRef.current('iso')} disabled={fallback}>3D Isometric</button>
-    <button onClick={()=>presetRef.current('top')} disabled={fallback}>Top map</button>
     <button onClick={()=>presetRef.current('front')} disabled={fallback}>Bench front</button>
+    <button onClick={()=>presetRef.current('left')} disabled={fallback}>Left side</button>
+    <button onClick={()=>presetRef.current('right')} disabled={fallback}>Right side</button>
+    <button onClick={()=>presetRef.current('rear')} disabled={fallback}>Rear</button>
+    <button onClick={()=>presetRef.current('top')} disabled={fallback}>Top map</button>
     {selected&&<button onClick={()=>presetRef.current('focus')} disabled={fallback}>Focus selected</button>}
     <button aria-pressed={spin} onClick={()=>setSpin(v=>!v)} disabled={fallback}>Orbit motion</button>
    </div>

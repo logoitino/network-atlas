@@ -11,11 +11,14 @@ export function HoverTools({
  board,
  anchor,
  stageWidth,
+ toolsOpen,
  linkSource,
  onKeep,
  onLeave,
+ onDismiss,
  onManage,
  onChassis,
+ onRotate,
  onQuickLink,
  onStackAdd,
  onTogglePower,
@@ -24,11 +27,14 @@ export function HoverTools({
  board:Board;
  anchor:HoverAnchor;
  stageWidth:number;
+ toolsOpen:boolean;
  linkSource:string;
  onKeep:()=>void;
  onLeave:()=>void;
+ onDismiss:()=>void;
  onManage:(id:string)=>void;
  onChassis:(id:string)=>void;
+ onRotate:(id:string)=>void;
  onQuickLink:(id:string)=>void;
  onStackAdd:(id:string)=>void;
  onTogglePower:(id:string)=>void;
@@ -39,9 +45,10 @@ export function HoverTools({
  const online=deviceOnline(d);
  const attached=board.cables.filter(c=>c.a.device===d.id||c.b.device===d.id);
  const upCount=attached.filter(c=>carrier(board,c)).length;
- const placeBelow=anchor.topEdge<118;
- const top=placeBelow?anchor.bottomEdge+10:anchor.topEdge-10;
- const left=Math.max(10,Math.min(Math.max(10,stageWidth-350),anchor.x-165));
+ const placeBelow=anchor.topEdge<124;
+ const top=placeBelow?anchor.bottomEdge+8:anchor.topEdge-8;
+ const rightReserve=toolsOpen&&stageWidth>=920?376:12;
+ const left=Math.max(10,Math.min(Math.max(10,stageWidth-rightReserve-358),anchor.x-178));
  const linkingOther=Boolean(linkSource&&linkSource!==d.id);
  const linkingSelf=linkSource===d.id;
 
@@ -51,17 +58,23 @@ export function HoverTools({
   aria-label={`Quick tools for ${d.name}`}
   style={{left:`${left}px`,top:`${top}px`}}
   onPointerEnter={onKeep}
+  onPointerMove={onKeep}
   onPointerLeave={onLeave}
+  onPointerDown={e=>e.stopPropagation()}
  >
   <div className="hover-palette-head">
    <strong>{d.name}</strong>
-   <span className={online?'hover-pill up':'hover-pill off'}>
-    {d.kind==='patch'?'Passive':online?'Online':'Off'} · {upCount}/{ports(d).length} up
-   </span>
+   <div className="hover-head-right">
+    <span className={online?'hover-pill up':'hover-pill off'}>
+     {d.kind==='patch'?'Passive':online?'Online':'Off'} · {upCount}/{ports(d).length} up
+    </span>
+    <button className="hover-close" aria-label="Close quick tools" onClick={onDismiss}>×</button>
+   </div>
   </div>
   <div className="hover-palette-actions">
    {d.kind!=='patch'&&<button onClick={()=>onManage(d.id)}>Live manage</button>}
-   {(d.reference||d.kind==='switch')&&<button onClick={()=>onChassis(d.id)}>3D view</button>}
+   <button onClick={()=>onChassis(d.id)}>3D view</button>
+   <button onClick={()=>onRotate(d.id)}>Turn 45°</button>
    <button aria-pressed={linkingSelf} onClick={()=>onQuickLink(d.id)}>{linkingOther?'Link here':linkingSelf?'Cancel link':'Quick link'}</button>
    <button onClick={()=>onStackAdd(d.id)}>Stack +1</button>
    {d.kind!=='patch'&&<button onClick={()=>onTogglePower(d.id)}>{d.power?'Power off':'Power on'}</button>}
@@ -124,7 +137,7 @@ export function LiveManageDrawer({
  const [p1,p2]=psuPair(device);
  const peers=board.devices.filter(x=>x.id!==device.id&&x.kind!=='patch');
  const selectedPortValid=ports(device).includes(activePort)?activePort:ports(device)[0];
- const selectedPortCable=board.cables.find(c=>(c.a.device===device.id&&c.a.port===selectedPortValid)||(c.b.device===device.id&&c.b.port===selectedPortValid));
+ const selectedPortCable=board.cables.find(c=>(c.a.device===device.id&&xPortMatch(c,device.id,selectedPortValid)));
  const selectedPortUp=selectedPortCable?carrier(board,selectedPortCable):false;
 
  return <section className="live-drawer" aria-label="Live device management">
@@ -138,7 +151,7 @@ export function LiveManageDrawer({
     {hasDualPsu(device.kind)&&<span className="hover-pill">PSU {Number(p1)+Number(p2)}/2</span>}
    </div>
    <div className="live-drawer-btns">
-    {(device.reference||device.kind==='switch')&&<button onClick={onOpenChassis}>3D Hardware</button>}
+    <button onClick={onOpenChassis}>3D Hardware</button>
     <button className="danger-btn" onClick={()=>onDeleteDevice(device.id)}>Delete device</button>
     <button onClick={onClose}>Close live console</button>
    </div>
@@ -146,7 +159,7 @@ export function LiveManageDrawer({
 
   <div className="live-port-strip" role="group" aria-label="Live port telemetry matrix">
    {ports(device).map(p=>{
-    const c=board.cables.find(x=>(x.a.device===device.id&&x.a.port===p)||(x.b.device===device.id&&x.b.port===p));
+    const c=board.cables.find(x=>xPortMatch(x,device.id,p));
     const up=c?carrier(board,c):false;
     const disabled=device.disabled.includes(p);
     const prof=device.kind==='switch'?portProfile(device,p):null;
@@ -202,4 +215,8 @@ export function LiveManageDrawer({
    <button type="submit">Execute</button>
   </form>
  </section>;
+}
+
+function xPortMatch(c:{a:{device:string;port:string};b:{device:string;port:string}},devId:string,port:string){
+ return (c.a.device===devId&&c.a.port===port)||(c.b.device===devId&&c.b.port===port);
 }
