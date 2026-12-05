@@ -880,3 +880,21 @@ kbd{display:inline-block;min-width:18px;padding:1px 5px;margin:0 2px;border:1px 
 .an-svg .fp-serial{font:500 2.4px ui-monospace,monospace;pointer-events:none;opacity:.8}
 .an-svg .fp-plugtag{font:700 2.6px ui-monospace,monospace;fill:#ffcf5a;paint-order:stroke;stroke:#111;stroke-width:.5px;pointer-events:none}
 .an-stage.big{color:#14232b}.an-stage.big .an-big-head .fine{color:#5b6d76}
+.an-stage.big{top:7vh;transform:translateX(-50%)}
+.an-act{display:flex;flex-wrap:wrap;gap:5px;align-items:center;padding:6px 8px;background:#f4f8fa;border-radius:7px}.an-act span{flex:1 1 100%}.an-act button{min-height:24px;padding:0 9px;font-size:11.5px}
+/* services form */
+.cfg-check{display:flex!important;flex-direction:row!important;align-items:center;gap:7px;font-size:12.5px}
+.cfg-check input[type=checkbox]{appearance:none;-webkit-appearance:none;width:16px;height:16px;min-height:0;margin:0;border:1.5px solid #8ea2ab;border-radius:4px;background:#fff;display:inline-grid;place-content:center;flex:0 0 16px}
+.cfg-check input[type=checkbox]:checked{background:#17a35f;border-color:#17a35f}.cfg-check input[type=checkbox]:checked::after{content:'';width:8px;height:4px;border-left:2px solid #fff;border-bottom:2px solid #fff;transform:rotate(-45deg) translate(1px,-1px)}
+.svc-hint{margin:-2px 0 4px;font-size:11px;color:#5b6d76;line-height:1.35}.svc-warn{color:#a35a00}
+.cfg-log pre{max-height:220px;overflow:auto}
+.export-dlg textarea,.export-dlg input{background:#fff!important;color:#14232b!important}
+.dock-inspector .live-cli-log{max-height:46vh}
+.tool-rail{max-height:calc(100% - 24px - var(--tray-h,0px))}
+.full-canvas:has(.device-tray) .tool-rail{max-height:calc(100% - 175px)}
+.ex-progress{display:flex;align-items:center;gap:10px;margin-top:10px}.ex-progress .sk-bar{width:220px;height:7px}.ex-progress>span{font-size:12.5px;color:#4f626b}
+.ex-track h3{display:flex;align-items:center;gap:8px}.ex-track h3 small{font-weight:500;color:#6b7c84;font-size:12px}
+.ex-stage-n{display:inline-grid;place-content:center;width:24px;height:24px;border-radius:50%;background:#14232b;color:#fff;font-size:12px}
+.ex-card{position:relative}.ex-num{position:absolute;top:8px;right:10px;font:700 11px ui-monospace,monospace;color:#7b8c94}
+.ex-card.done{border-color:#9fd3b8!important;background:#f4fbf7!important}.ex-card.done .ex-num{color:#178a52}
+.ex-card.next{box-shadow:0 0 0 2px #17a35f}

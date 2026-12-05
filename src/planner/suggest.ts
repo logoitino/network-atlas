@@ -7,6 +7,7 @@ import {portMaxRate} from '../portTelemetry.ts';
 import {portProfile} from '../switching.ts';
 import {rackPower} from '../power.ts';
 import {deviceModelLabel} from '../references.ts';
+import {deviceRole} from '../roles.ts';
 import type {NetworkTier} from './types.ts';
 
 export type PlannerSuggestion={id:string;tier:NetworkTier;title:string;detail:string;action?:{kind:'add-device';deviceKind:string;modelKey:string}|{kind:'open-planner';tier:NetworkTier}};
@@ -37,18 +38,22 @@ function hostVlan(v:View,d:Device):number{
 const hasL3=(b:Board)=>b.devices.some(d=>d.kind==='router'||d.kind==='firewall'||(d.kind==='switch'&&(d.net?.ipRouting||isFabricSwitch(d))&&Object.keys(d.net?.svis??{}).length>0));
 const rate=(d:Device,p:string)=>{try{return portMaxRate(d,p)||1000;}catch{return 1000;}};
 
-export function guessTier(b:Board):NetworkTier{
+/** Size class of the board. Never 'home' on its own: a small lab is a small-business lab unless the user chose Home. */
+export function guessTier(b:Board,chosen?:NetworkTier):NetworkTier{
+ if(chosen)return chosen;
  const sw=b.devices.filter(d=>d.kind==='switch'),hosts=b.devices.filter(d=>HOST.has(d.kind));
  if(b.racks.some(r=>r.standard==='orv3')||sw.some(isFabricSwitch)&&b.devices.filter(d=>d.kind==='server').length>=2)return 'data-center';
  const l3=sw.filter(d=>d.net?.ipRouting).length;
  if(sw.length>=10||hosts.length>=80||l3>=3)return 'enterprise';
  if(sw.length>=3||hosts.length>=20||l3>=1)return 'commercial';
- if(sw.length>=1&&hosts.length>=4)return 'small-business';
- return 'home';
+ return 'small-business';
 }
+/** An internet / WAN edge exists: an ISP or WAN node, or an interface doing outside NAT. */
+const hasWan=(b:Board)=>b.devices.some(d=>deviceRole(d,b)==='internet'||(d.kind==='router'&&/\b(wan|isp|internet|mpls|edge)\b/i.test(d.name))||Object.values(d.net?.ifaces??{}).some(i=>i.nat==='outside'));
 
-export function suggestionsFor(b:Board):PlannerSuggestion[]{
- const out:PlannerSuggestion[]=[],v=view(b),tier=guessTier(b);
+/** `opts.tier`: the tier the user chose in the planner (otherwise guessed from the board, never 'home'). */
+export function suggestionsFor(b:Board,opts:{tier?:NetworkTier}={}):PlannerSuggestion[]{
+ const out:PlannerSuggestion[]=[],v=view(b),tier=guessTier(b,opts.tier);
  const add=(s:PlannerSuggestion)=>{if(!out.some(x=>x.id===s.id))out.push(s);};
  const devs=b.devices,hosts=devs.filter(d=>HOST.has(d.kind)),switches=devs.filter(d=>d.kind==='switch');
  const pcs=hosts.filter(d=>d.kind==='workstation'),phones=hosts.filter(d=>d.kind==='phone'),aps=hosts.filter(d=>d.kind==='ap'),servers=hosts.filter(d=>d.kind==='server');
@@ -68,7 +73,7 @@ export function suggestionsFor(b:Board):PlannerSuggestion[]{
  if(switches.length>=2&&!switches.some(s=>Object.keys(s.net?.svis??{}).length))add({id:'no-mgmt',tier,title:'No management VLAN on the switches',detail:'Give each switch an SVI in a dedicated MGMT VLAN (e.g. 99) so you can reach it for SSH/monitoring without putting device logins on a user VLAN.'});
  if(aps.length&&!vlansUsed.has(30)&&!devs.some(d=>Object.keys(d.net?.acls??{}).some(n=>/guest/i.test(n))))add({id:'guest-vlan',tier:tier==='home'?'home':tier,title:'Wi-Fi without a guest network',detail:'Map a guest SSID to its own VLAN and deny it to internal subnets with an ACL: visitors (and IoT gadgets) get the internet but never see your PCs or servers.'});
  // ---- Edge and addressing
- if(hosts.length>=2&&!devs.some(d=>d.kind==='firewall')&&tier!=='data-center')add({id:'no-firewall',tier,title:'No firewall at the internet edge',detail:'Every network that reaches the internet needs a stateful firewall doing NAT and blocking unsolicited inbound traffic. Place it between the ISP handoff and your core.',action:{kind:'add-device',deviceKind:'firewall',modelKey:tier==='home'||tier==='small-business'?'fortigate-100f':'pa-3220'}});
+ if(hasWan(b)&&!devs.some(d=>d.kind==='firewall')&&tier!=='data-center')add({id:'no-firewall',tier,title:'No firewall at the internet edge',detail:'This design has an internet/WAN edge but no firewall. Every network that reaches the internet needs a stateful firewall doing NAT and blocking unsolicited inbound traffic; place it between the ISP handoff and your core.',action:{kind:'add-device',deviceKind:'firewall',modelKey:tier==='home'||tier==='small-business'?'fortigate-100f':'pa-3220'}});
  const edge=devs.filter(d=>(d.kind==='firewall'||d.kind==='router')&&Object.keys(d.net?.ifaces??{}).length);
  if(edge.length&&hosts.some(h=>/^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(h.net?.host?.ip??h.net?.lease?.ip??''))&&!devs.some(d=>d.net?.nat))add({id:'no-nat',tier,title:'Private addresses but no NAT',detail:'RFC 1918 addresses (10/8, 172.16/12, 192.168/16) are not routed on the internet. Configure NAT overload (PAT) on the edge so inside hosts share the public address.'});
  const noIp=hosts.filter(h=>!h.net?.host&&!h.net?.lease);

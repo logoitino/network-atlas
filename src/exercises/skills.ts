@@ -125,10 +125,15 @@ export function recommend(p:Progress):{exercise:string;reason:string}[]{
  }
  const ready=open.filter(id=>EXERCISE_SKILLS[id].every(s=>u[s]));
  const weakest=(id:string)=>Math.min(...EXERCISE_SKILLS[id].map(s=>m[s].score));
- const ranked=ready.map(id=>({id,w:weakest(id),started:(p.exercises[id]?.best??0)>0}))
+ // Inside a stage (the stage of the most recently completed exercise still has open work): its next exercise comes first.
+ const last=Object.entries(p.exercises).filter(([id,e])=>e.completedAt!==undefined&&ORDER.includes(id)).sort((a,b)=>(b[1].completedAt??0)-(a[1].completedAt??0))[0]?.[0];
+ const stage=last?PATH.find(st=>st.exercises.includes(last)):undefined;
+ const nextInStage=stage?.exercises.find(id=>!completed(p,id));
+ const lead=nextInStage?[{exercise:nextInStage,reason:`Next in ${stage!.stage}.`}]:[];
+ const ranked=ready.filter(id=>id!==nextInStage).map(id=>({id,w:weakest(id),started:(p.exercises[id]?.best??0)>0}))
   .sort((a,b)=>Number(b.started)-Number(a.started)||a.w-b.w||ORDER.indexOf(a.id)-ORDER.indexOf(b.id));
- const out=ranked.slice(0,3).map(({id,started})=>{const s=EXERCISE_SKILLS[id].reduce((x,y)=>m[y].score<m[x].score?y:x);
-  return {exercise:id,reason:started?`Finish what you started — ${SKILLS[s].label} is ${LEVEL_LABEL[m[s].level]}.`:m[s].level===0?`Start ${SKILLS[s].label}: ${SKILLS[s].description}`:`Builds your weakest unlocked skill: ${SKILLS[s].label} (${LEVEL_LABEL[m[s].level]}).`};});
+ const out=[...lead,...ranked.slice(0,3-lead.length).map(({id,started})=>{const s=EXERCISE_SKILLS[id].reduce((x,y)=>m[y].score<m[x].score?y:x);
+  return {exercise:id,reason:started?`Finish what you started — ${SKILLS[s].label} is ${LEVEL_LABEL[m[s].level]}.`:m[s].level===0?`Start ${SKILLS[s].label}: ${SKILLS[s].description}`:`Builds your weakest unlocked skill: ${SKILLS[s].label} (${LEVEL_LABEL[m[s].level]}).`};})];
  for(const id of open){
   if(out.length>=3)break;if(out.some(o=>o.exercise===id))continue;
   const need=[...new Set(EXERCISE_SKILLS[id].flatMap(s=>SKILLS[s].prereqs).filter(q=>m[q].done===0&&m[q].total>0))];

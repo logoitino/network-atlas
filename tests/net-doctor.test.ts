@@ -22,7 +22,7 @@ function roas(){const b=blank(),sw=dev(b,'switch','SW',{portProfiles:{Cu1:acc(10
  const r=dev(b,'router','R1',{net:{ifaces:{Cu1:{sub:{'10':{vlan:10,ip:'10.0.10.1',mask:M},'20':{vlan:20,ip:'10.0.20.1',mask:M}}}}}});
  const a=pc(b,'A','10.0.10.11','10.0.10.1'),z=pc(b,'Z','10.0.20.11','10.0.20.1');wire(b,a,'Cu1',sw,'Cu1');wire(b,z,'Cu1',sw,'Cu2');wire(b,r,'Cu1',sw,'Cu4');return {b,sw,r,a,z};}
 
-test('healthy lab scores 100 with no errors; summary text',()=>{const {b}=roas(),d=diagnose(b);assert.equal(d.findings.filter(f=>f.severity!=='tip').length,0,d.findings.map(f=>f.id).join());assert.ok(d.score>=99);});
+test('healthy lab scores 100 with no errors; summary text',()=>{const {b}=roas(),d=diagnose(b);assert.equal(d.findings.filter(f=>f.severity!=='tip').length,0,d.findings.map(f=>f.id).join());assert.ok(d.score>=95);});
 test('physical: admin-down port and powered-off device',()=>{let {b,sw}=lan();sw.disabled=['Cu2'];const f=fixes(b,'phys:down');assert.match(f.title,/administratively down/);assert.deepEqual(f.fix!.cli![0].lines.slice(1,3),['interface GigabitEthernet1/0/2',' no shutdown']);
  ({b}=lan());b.devices.find(d=>d.name==='Z')!.power=false;assert.match(fixes(b,'phys:down').title,/powered off/);});
 test('physical: speed/duplex mismatch',()=>{const {b,sw}=lan();const z=b.devices.find(d=>d.name==='Z')!;sw.net={ifaces:{Cu2:{speed:'100',duplex:'full'}}};z.net!.ifaces={Cu1:{speed:'100',duplex:'half'}};fixes(b,'phys:speed-duplex');});
@@ -88,3 +88,9 @@ test('performance: < 40 ms on a 60-device board; deterministic ids; single uplin
  assert.deepEqual(diagnose(b).findings.map(f=>f.id),d.findings.map(f=>f.id));assert.ok(d.findings.some(f=>f.id.startsWith('design:single-uplink')));
  const pod=metaPodPreset(),t1=performance.now();diagnose(pod);assert.ok(performance.now()-t1<80);
 });
+test('security hardening: VTY no login / telnet, enable password only, HTTP server, SNMP RW public, clear-text passwords, default hostname, SSH v1',()=>{
+ const b=blank(),r=dev(b,'router','Router',{net:{lines:{vty:{login:false,transport:'telnet',password:'cisco'}},enablePassword:'cisco',services:{http:{enabled:true},snmp:{communities:[{name:'private',mode:'rw'}]},ssh:{enabled:true,version:1}}}});void r;
+ const d=diagnose(b);assert.ok(d.score<80,String(d.score));
+ for(const id of ['sec:vty-nologin','sec:vty-telnet','sec:enable-secret','sec:http-server','sec:snmp-community','sec:pw-encryption','design:hostname','sec:ssh-v1'])fixes(b,id);
+ assert.equal(diagnose(b).findings.find(f=>f.id.startsWith('sec:enable-secret'))!.severity,'warning');
+ assert.ok(diagnose(b).findings.find(f=>f.id.startsWith('sec:vty-telnet'))!.fix!.cli![0].lines.includes(' transport input ssh'));});

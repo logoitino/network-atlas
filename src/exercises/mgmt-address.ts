@@ -1,5 +1,3 @@
-/* requires: IOS `ip default-gateway` on a Layer 2 switch (stored and used for the switch's own traffic) — not in the
-   CLI yet. Listed in PENDING_EXERCISES until the model answer passes. */
 import type {Exercise} from './types.ts';
 import {board,dev,host,wire,pass,fail,net,runCfg,reach,type ExerciseModule} from './kit.ts';
 

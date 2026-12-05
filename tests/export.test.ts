@@ -6,7 +6,7 @@ import {planNetwork,defaultRequest} from '../src/planner/index.ts';
 import {parseBoard,serializeBoard,type Board} from '../src/board.ts';
 
 const pod=()=>metaPodPreset(),campus=()=>campusPreset();
-const dec=new TextDecoder();
+const dec=new TextDecoder('utf-8',{ignoreBOM:true});
 /** Balanced-tag check for SVG/XML (no DOMParser in node): every open tag closes in order; self-closing allowed. */
 function balanced(xml:string):boolean{
  const stack:string[]=[];const re=/<(\/?)([A-Za-z][\w:-]*)((?:\s+[\w:-]+="[^"]*")*)\s*(\/?)>/g;let m:RegExpExecArray|null,last=0;
@@ -34,27 +34,31 @@ test('crc32 and zip: valid STORE archive that round-trips',()=>{
 
 test('csv: RFC 4180 escaping, CRLF, nested keys and arrays',()=>{
  const out=csv([{a:'plain',b:'has,comma',c:'say "hi"',d:{e:'line1\nline2'},f:[1,2],g:' lead'},{a:undefined,b:null,c:0,d:{},f:[],g:true}],['a','b','c',{key:'d.e',label:'nested'},'f','g']);
- assert.equal(out,'a,b,c,nested,f,g\r\nplain,"has,comma","say ""hi""","line1\nline2",1; 2," lead"\r\n,,0,,,true\r\n');
+ assert.equal(out,'\uFEFFa,b,c,nested,f,g\r\nplain,"has,comma","say ""hi""","line1\nline2",1; 2," lead"\r\n,,0,,,true\r\n');
 });
 
 test('BOM: Meta pod counts chassis, optics both ends, cables and rack power',()=>{
  const B=bom(pod()),q=(cat:string,re:RegExp)=>B.rows.filter(r=>r.category===cat&&re.test(r.model)).reduce((s,r)=>s+r.qty,0);
  assert.equal(q('Chassis',/Minipack2/),4);assert.equal(q('Chassis',/Wedge 400/),1);assert.equal(q('Chassis',/Wedge 100S/),1);assert.equal(q('Chassis',/Yosemite/),6);
  assert.equal(q('Optics',/CWDM4/),8);assert.equal(q('Optics',/200G-FR4/),8);
- assert.equal(B.rows.find(r=>r.category==='Cables'&&/OS2/.test(r.item))?.qty,8);assert.equal(B.rows.find(r=>r.category==='Cables'&&/QSFP28 100G/.test(r.item))?.qty,6);
- assert.equal(q('Racks & power',/power shelf/),2);assert.equal(q('Racks & power',/battery/),2);assert.equal(B.rows.find(r=>r.item==='Rack'&&/Open Rack V3/.test(r.model))?.qty,2);
+ assert.equal(B.rows.find(r=>r.category==='Cables'&&r.model==='os2-lc-lc')?.qty,8);assert.equal(B.rows.find(r=>r.category==='Cables'&&r.model==='qsfp28-dac')?.qty,6);
+ assert.equal(q('Modules',/PIM-16Q2/),32,'8 PIMs per Minipack2');assert.equal(q('Power supplies',/2000 W/),16);
+ assert.equal(q('Racks & power',/^ORv3 power shelf$/),2);assert.equal(q('Racks & power',/^ORv3 BBU shelf$/),2);assert.equal(B.rows.find(r=>r.model==='ORv3-44OU')?.qty,2);
  assert.equal(B.totals.devices,16);assert.ok(B.totals.ru>=40&&B.totals.powerTypW>0&&B.totals.heatBtu>B.totals.powerTypW*3);
  assert.ok(B.rows.every(r=>r.unitPrice===undefined&&r.total===undefined),'no invented prices');assert.equal(B.totals.cost,undefined);
- assert.match(B.rows.find(r=>r.category==='Cables'&&/OS2/.test(r.item))!.notes!,/Total \d+(\.\d)? m/);
+ assert.match(B.rows.find(r=>r.category==='Cables'&&r.model==='os2-lc-lc')!.notes!,/Total \d+(\.\d)? m/);
 });
 
 test('BOM: campus counts and user-entered prices only',()=>{
  const b={...campus(),project:{company:'Acme',currency:'USD',prices:{'c9300-48p':5200.5,'om4-lc-lc':12}}};
  const B=bom(b),row=(re:RegExp)=>B.rows.find(r=>re.test(r.model)||re.test(r.item));
- assert.equal(row(/C9500/)?.qty,1);assert.equal(row(/C9300/)?.qty,2);assert.equal(row(/CW9166I/)?.qty,1);assert.equal(row(/8841/)?.qty,1);
- assert.equal(B.rows.find(r=>r.category==='Optics'&&/SR/.test(r.model))?.qty,4);
- assert.equal(row(/C9300/)?.unitPrice,5200.5);assert.equal(row(/C9300/)?.total,10401);assert.equal(B.rows.find(r=>r.item==='OM4 multimode duplex')?.total,24);
- assert.equal(row(/C9500/)?.unitPrice,undefined);assert.equal(B.totals.cost,10425);assert.equal(B.totals.currency,'USD');assert.ok(B.totals.unpriced>0);
+ assert.equal(row(/^C9500-48Y4C$/)?.qty,1);assert.equal(row(/^C9300-48P$/)?.qty,2);assert.equal(row(/^CW9166I$/)?.qty,1);assert.equal(row(/^CP-8841-K9$/)?.qty,1);
+ assert.equal(B.rows.find(r=>r.model==='SFP-10G-SR')?.qty,2);assert.equal(B.rows.find(r=>r.model==='SFP-25G-SR-S')?.qty,2,'both ends counted, by cage type');
+ assert.equal(B.rows.find(r=>r.model==='C9300-NM-8X')?.qty,2,'installed network modules');assert.equal(B.rows.find(r=>r.category==='Power supplies'&&/C9300-48P/.test(r.item))?.qty,4);
+ const sw=B.rows.find(r=>r.model==='C9300-48P')!;assert.equal(sw.wTotal,sw.wEach!*sw.qty);assert.equal(B.totals.powerTypW,B.rows.reduce((s,r)=>s+(r.wTotal??0),0));
+ assert.ok(!B.rows.some(r=>/licen/i.test(r.item+(r.notes??''))),'no invented licence lines');
+ assert.equal(row(/^C9300-48P$/)?.unitPrice,5200.5);assert.equal(row(/^C9300-48P$/)?.total,10401);assert.equal(B.rows.find(r=>r.model==='om4-lc-lc')?.total,24);
+ assert.equal(row(/^C9500-48Y4C$/)?.unitPrice,undefined);assert.equal(B.totals.cost,10425);assert.equal(B.totals.currency,'USD');assert.ok(B.totals.unpriced>0);
 });
 
 test('IP plan, interface table and VLANs',()=>{
@@ -70,14 +74,14 @@ test('IP plan, interface table and VLANs',()=>{
 test('cabling schedule: stable IDs, real port names, labels and status',()=>{
  const b=pod(),s=cablingSchedule(b);
  assert.equal(s.length,b.cables.length);assert.equal(s[0].id,'C-0001');assert.equal(new Set(s.map(r=>r.id)).size,s.length);
- assert.ok(s.every(r=>r.status==='up'&&r.length_m>0&&r.label===`${r.id} ${r.from.device} ${r.from.port} ⇄ ${r.to.device} ${r.to.port}`));
+ assert.ok(s.every(r=>r.status==='up'&&r.length_m>0&&r.type!==r.typeKey&&r.label===`${r.id} ${r.from.device} ${r.from.port} ⇄ ${r.to.device} ${r.to.port}`));
  assert.ok(s.some(r=>/^fsw/.test(r.from.device)&&/^eth\d/.test(r.from.port)&&r.from.rack&&r.from.unit),'real names + rack position');
  // same design with shuffled order and fresh cable ids → identical schedule
  const shuffled:Board={...b,devices:[...b.devices].reverse(),cables:[...b.cables].reverse().map((c,i)=>({...c,id:`x${i}`}))};
  const strip=(rows:typeof s)=>rows.map(({cable,...r})=>{void cable;return r;});
  assert.deepEqual(strip(cablingSchedule(shuffled)),strip(s));
- const dac=s.find(r=>r.type==='qsfp28-dac')!;assert.ok(dac.length_m<=3,'in-rack DAC is a short patch');
- const fab=s.find(r=>r.type==='os2-lc-lc')!;assert.ok(fab.length_m>=3,'rack-to-rack run');
+ const dac=s.find(r=>r.typeKey==='qsfp28-dac')!;assert.equal(dac.type,'QSFP28 100G passive DAC');assert.ok(dac.length_m<=3,'in-rack DAC is a short patch');
+ const fab=s.find(r=>r.typeKey==='os2-lc-lc')!;assert.ok(fab.length_m>=3,'rack-to-rack run');
 });
 
 test('device configs: IOS, NX-OS (no clock), Junos, FBOSS and hosts',()=>{
@@ -86,6 +90,13 @@ test('device configs: IOS, NX-OS (no clock), Junos, FBOSS and hosts',()=>{
  const nx=deviceConfigs(planNetwork({...defaultRequest('data-center'),vendor:'cisco',racks:2}).board).find(x=>x.flavor==='nxos')!;assert.ok(nx&&!/last done at/.test(nx.text));
  const jn=deviceConfigs(planNetwork({...defaultRequest('commercial'),vendor:'juniper'}).board).find(x=>x.flavor==='junos')!;assert.match(jn.text,/^set system host-name /m);
  assert.equal(new Set(c.map(x=>x.filename)).size,c.length);
+});
+
+test('topology: port labels at link ends, subnet/VLAN on links, tight viewBox',()=>{
+ const t=topologySVG(campus());
+ assert.match(t,/>Gi1\/0\/1</,'port label');assert.match(t,/>trunk 10,20,30</);assert.match(t,/>VLAN 10</);
+ const p=topologySVG(pod());assert.match(p,/>10\.200\.0\.\d+\/31</,'routed link subnet');
+ const vb=t.match(/viewBox="(-?[\d.]+) (-?[\d.]+) ([\d.]+) ([\d.]+)"/)!;assert.ok(Number(vb[3])<1500&&Number(vb[4])<900,`compact ${vb[3]}×${vb[4]}`);
 });
 
 test('SVG drawings are well formed and labelled',()=>{
@@ -101,9 +112,12 @@ test('SVG drawings are well formed and labelled',()=>{
 test('design report: every section, project metadata, print CSS',()=>{
  const b={...campus(),project:{company:'Acme',site:'Denver HQ',author:'Ian',revision:'C',notes:'Mock-up for procurement'}};
  const h=designReport(b);
- for(const id of ['title','summary','topology','racks','bom','ip-plan','vlans','cabling','power','configs','assumptions'])assert.match(h,new RegExp(`<section id="${id}"`),id);
+ for(const id of ['title','summary','topology','racks','bom','ip-plan','interfaces','vlans','cabling','power','configs','assumptions'])assert.match(h,new RegExp(`<section id="${id}"`),id);
+ assert.ok(!/<details/.test(h),'appendices are plain sections so they print');assert.match(h,/Site: <b>Denver HQ<\/b>/);assert.match(h,/W each/);
+ assert.match(designReport(b,{date:'2026-12-05',diagnosis:false}),/Date: <b>2026-12-05<\/b>/);
+ const noRacks=designReport({...b,racks:[],devices:b.devices.map(d=>({...d,rack:''}))},{diagnosis:false});assert.ok(!/<section id="racks"/.test(noRacks)&&!/<section id="power"/.test(noRacks),'no rack sections without racks');
  assert.match(h,/@page\{size:A4/);assert.match(h,/Acme/);assert.match(h,/Denver HQ/);assert.match(h,/Revision: <b>C<\/b>/);assert.match(h,/health score/);assert.match(h,/Oversubscription/);
- assert.match(h,/<details><summary>core-1/);assert.match(h,/prices are user-entered/i);assert.ok(!/<script/i.test(h),'self-contained, no scripts');
+ assert.match(h,/<article class="cfg"><h3>core-1/);assert.match(h,/prices are user-entered/i);assert.ok(!/<script/i.test(h),'self-contained, no scripts');
  assert.ok(oversubscription(b).length>0);
 });
 
@@ -115,6 +129,6 @@ test('design pack: expected files, valid zip, deterministic, layout reloads',()=
  const files=unzip(z1);assert.equal(files.length,pack.length);
  const layout=dec.decode(files.find(f=>f.name==='layout.json')!.data);assert.equal(parseBoard(layout).devices.length,b.devices.length);
  assert.equal(serializeBoard(parseBoard(layout)),serializeBoard(parseBoard(serializeBoard(b))));
- const cab=dec.decode(files.find(f=>f.name==='cabling.csv')!.data);assert.match(cab,/^id,from_device,from_port/);assert.match(cab,/\r\nC-0001,/);
+ const cab=dec.decode(files.find(f=>f.name==='cabling.csv')!.data);assert.match(cab,/^\uFEFFid,from_device,from_port/);assert.match(cab,/,Cat6 Ethernet,cat6-ethernet,/);assert.match(cab,/\r\nC-0001,/);
  const p=designPack(planNetwork(defaultRequest('data-center')).board,{diagnosis:false});assert.ok(p.length>10);assert.ok(unzip(zip(p)).length===p.length);
 });

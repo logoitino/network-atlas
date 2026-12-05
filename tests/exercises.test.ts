@@ -45,6 +45,11 @@ function solveAll(e:Exercise):string[]{
  return out;
 }
 
+test('model answers and task text never teach weak passwords',()=>{
+ const weak=/\b(secret|password)\s+(class|cisco|admin|password|Admin123|123456)\b/i;
+ for(const e of [...EXERCISES,...PENDING_EXERCISES])for(const t of e.tasks){
+  for(const txt of [t.title,t.hint??'',...(t.solution??[]).flatMap(s=>s.lines)])assert.doesNotMatch(txt,weak,`${e.id}/${t.id}: ${txt}`);}
+});
 test('exercise ids are unique and task ids unique per exercise',()=>{
  assert.ok(EXERCISES.length>=16);
  assert.equal(new Set(EXERCISES.map(e=>e.id)).size,EXERCISES.length);

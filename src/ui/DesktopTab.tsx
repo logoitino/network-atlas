@@ -51,7 +51,7 @@ function IpConfig({board,device,rt,onNet,onBoard,onEvents}:{board:Board;device:D
 function Prompt({device,run,onBoard,onEvents,linux}:{device:Device;run?:(line:string)=>{board:Board;output:string;events?:SimEvent[];prompt?:string};onBoard:(b:Board,msg:string)=>void;onEvents?:(e:SimEvent[],label:string)=>void;linux:boolean}){
  const ps0=linux?`[root@${device.name.toLowerCase().replace(/\s+/g,'-')} ~]# `:'C:\\>';
  const [remotePs,setRemotePs]=useState<string|null>(null),ps=remotePs??ps0;
- const [log,setLog]=useState(linux?`Last login: lab console\n`:`Cisco Packet Tracer PC Command Line 1.0\n`),[cmd,setCmd]=useState(''),[hist,setHist]=useState<string[]>([]),[hi,setHi]=useState(-1);
+ const [log,setLog]=useState(linux?`Last login: lab console\n`:`Network Atlas PC Command Line 1.0\n`),[cmd,setCmd]=useState(''),[hist,setHist]=useState<string[]>([]),[hi,setHi]=useState(-1);
  const out=useRef<HTMLPreElement>(null);useEffect(()=>{if(out.current)out.current.scrollTop=out.current.scrollHeight;},[log]);
  const exec=()=>{const line=cmd.trim();setCmd('');setHi(-1);if(!line){setLog(l=>l+ps+'\n');return;}setHist(h=>[line,...h].slice(0,30));
   if(line==='cls'||line==='clear'){setLog('');return;}

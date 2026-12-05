@@ -73,3 +73,22 @@ test('3D: every component has a pickable target; pulled bays carry pull data; bl
   assert.equal(blink,0,'Arista legend has no beacon LED');
  }finally{disposeGroup(m);}
 });
+
+test('v24 review: beacon LED ids, partState, jack legends, plug tags and rear label placement', async ()=>{
+ const {BEACON_LED_ID,beaconOn,hasBeacon,partState}=await import('../src/anatomy.ts');
+ const {jackLegend,plugTagAnchor}=await import('../src/panels.ts');
+ const b=blank();
+ for(const d of [make('switch',0),{...make('switch',0),modelKey:'c9200l-24p-4x' as const},{...make('switch',0),modelKey:'c9500-48y4c' as const},{...make('switch',0),reference:'nexus-93180yc-fx3' as const,modelKey:undefined},{...make('switch',0),reference:'cx-8325-jl625a' as const,modelKey:undefined},make('server',0)]){
+  assert.ok(hasBeacon(d),`${tag(d)} beacon`);const led=deviceComponents(d).find(c=>c.id===BEACON_LED_ID)!;assert.match(led.label,/beacon/);
+  assert.equal(ledState(b,{...d,hw:{beacon:true}},BEACON_LED_ID).look,'blinking blue');assert.equal(ledState(b,d,BEACON_LED_ID).look,'off');
+ }
+ assert.equal(beaconOn({hw:{beacon:true}}),true);assert.equal(beaconOn({}),false);
+ const sw:Device={...make('switch',0),id:'s',hw:{psus:[{slot:2,installed:false}],fans:[{slot:1,installed:true,failed:true}],modules:[{slot:'NM',installed:false}]}};
+ assert.match(partState(b,sw,'psu:1')!.meaning,/PSU 1 · OK, \d+ W of 715 W/);assert.match(partState(b,sw,'psu:2')!.meaning,/Empty bay/);
+ assert.match(partState(b,sw,'fan:1')!.meaning,/Failed — amber/);assert.match(partState(b,sw,'module:NM')!.meaning,/Empty slot/);
+ assert.equal(partState(b,{...sw,hw:{psus:[{slot:1,installed:true,failed:true}]}},'psu:1')!.look,'solid amber');
+ assert.equal(jackLegend({label:'Console · RS-232 (RJ-45)',type:'rj45',conn:'management'}),'CON');assert.equal(jackLegend({label:'Mgmt0 · OOB management (RJ-45)',type:'rj45',conn:'management'}),'MGMT');assert.equal(jackLegend({label:'Gi1/0/12',type:'rj45',conn:'RJ45'}),'12');
+ const spec=panelSpec(make('switch',0));for(const j of spec.jacks.filter(x=>x.slot)){const t=plugTagAnchor(spec,j);assert.ok(!spec.jacks.some(o=>t.x>o.x&&t.x<o.x+o.w&&t.y-2.5<o.y+o.h&&t.y>o.y),`tag for ${j.label} covers a jack`);}
+ const rear=panelSpec(make('switch',0),{side:'rear'}),air=rear.extras.find(e=>/front-to-back/.test(e.text??''))!;assert.ok(air.x>-rear.w/2+60,'airflow legend clear of the bottom-left brand line');
+ const btn=panelSpec(make('switch',0)).extras.find(e=>e.kind==='button')!;assert.equal(btn.text,undefined);assert.equal(btn.label,'MODE');
+});

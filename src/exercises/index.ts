@@ -51,6 +51,10 @@ export const PENDING_EXERCISES:Exercise[]=PENDING.map(m=>m.exercise);
 /** Programmatic equivalents of 'ui' solution steps: UI_SOLVERS[exerciseId][taskId](board) → board ("Show me" / tests). */
 export const UI_SOLVERS:Record<string,Record<string,UiSolver>>=Object.fromEntries([...MODULES,...PENDING].map(m=>[m.exercise.id,m.ui??{}]));
 export const exerciseById=(id:string)=>EXERCISES.find(e=>e.id===id);
+/** Catalog grouped by learning-path stage, in order (for the gallery). Stages with no live exercise are omitted. */
+export function catalogStages():{stage:string;exercises:Exercise[]}[]{
+ return learningPath().map(s=>({stage:s.stage,exercises:s.exercises.map(id=>exerciseById(id)).filter((e):e is Exercise=>Boolean(e))})).filter(s=>s.exercises.length);
+}
 export type {ExerciseModule,UiSolver};
 
 /** Flows the traffic exercises check against; the UI loads them into the traffic generator. */

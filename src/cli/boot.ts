@@ -76,9 +76,10 @@ export function runSetup(b:Board,d:Device,s:CliSession&{setup?:SetupState},raw:s
   case 'mgmtIp':if(!isIp(a))return {board:b,session:s,output:'% Bad IP address\n'+Q(d).mgmtIp};v.ip=a;return next(9);
   case 'mgmtMask':{const m=a||'255.255.255.0';if(!isMask(m))return {board:b,session:s,output:'% Bad mask\n'+Q(d).mgmtMask};v.mask=m;return {...next(10),output:summary(d,v)};}
   case 'choice':{
-   if(a==='0')return toPrompt(markDone(b),'\n');
-   if(a==='1')return {board:b,session:{...s,setup:{step:2,vals:{}}},output:Q(d).hostname};
-   if(a!=='2')return {board:b,session:s,output:'Enter your selection [2]: '};
+   const pick=a||'2';
+   if(pick==='0')return toPrompt(markDone(b),'\n');
+   if(pick==='1')return {board:b,session:{...s,setup:{step:2,vals:{}}},output:Q(d).hostname};
+   if(pick!=='2')return {board:b,session:s,output:'% Please enter 0, 1 or 2.\nEnter your selection [2]: '};
    const n=cloneNet(d);n.enableSecret=v.secret;n.enablePassword=v.password;n.lines={...n.lines,vty:{...n.lines?.vty,password:v.vty,login:true}};n.setupDone=true;n.saved=true;
    const delta:Partial<Device>={name:v.hostname,net:n};
    if(v.mgmtIf&&v.ip){if(d.kind==='switch'){n.svis={...n.svis,'1':{ip:v.ip,mask:v.mask,shutdown:false}};}else{n.ifaces={...n.ifaces,[v.mgmtIf]:{...n.ifaces?.[v.mgmtIf],ip:v.ip,mask:v.mask}};}delta.disabled=d.disabled.filter(x=>x!==v.mgmtIf);}

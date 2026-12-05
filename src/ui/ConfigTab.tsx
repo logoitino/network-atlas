@@ -17,7 +17,7 @@ type Section={id:string;label:string;group:string};
 /** Packet Tracer-style Config tab: GUI forms that write the same config the CLI does, with the equivalent IOS commands echoed. */
 export function ConfigTab({board,device,onNet,onPatch,note,initialPort}:{board:Board;device:Device;onNet:(net:NetConfig,cmds:string[])=>void;onPatch:(delta:Partial<Device>,msg:string)=>void;note:(m:string)=>void;initialPort?:string}){
  const d=device,net=d.net??{},sw=d.kind==='switch',rl=isRouterLike(d)||d.kind==='switch';
- const sections:Section[]=[{id:'global',label:'Settings',group:'Global'},...(d.kind!=='patch'&&(d.kind as string)!=='power'?[{id:'services',label:'Services & access',group:'Global'}]:[]),
+ const sections:Section[]=[{id:'global',label:'Settings',group:'Global'},...(d.kind!=='patch'&&(d.kind as string)!=='power'?[{id:'services',label:'Access, DNS, web, time & monitoring',group:'Services'}]:[]),
   ...(rl?[{id:'static',label:'Static',group:'Routing'},{id:'ospf',label:'OSPF',group:'Routing'},{id:'dhcp',label:'DHCP pools',group:'Services'},{id:'acl',label:'Access lists',group:'Security'},{id:'nat',label:'NAT',group:'Security'}]:[]),
   ...(sw?[{id:'vlans',label:'VLAN database',group:'Switching'}]:[]),
   ...ports(d).map(p=>({id:'if:'+p,label:realPortName(d,p).replace(/^TenGigabitEthernet/,'Te').replace(/^TwentyFiveGigE/,'Twe').replace(/^HundredGigE/,'Hu').replace(/^GigabitEthernet/,'Gi').replace(/^Ethernet/,'Eth'),group:'Interface'})),
@@ -28,7 +28,7 @@ export function ConfigTab({board,device,onNet,onPatch,note,initialPort}:{board:B
  const logRef=useRef<HTMLPreElement>(null);
  useEffect(()=>{if(initialPort)setSec('if:'+initialPort);},[initialPort]);
  useEffect(()=>{if(logRef.current)logRef.current.scrollTop=logRef.current.scrollHeight;},[log]);
- const apply=(next:NetConfig,cmds:string[])=>{onNet(next,cmds);setLog(l=>[...l,...cmds].slice(-60));};
+ const apply=(next:NetConfig,cmds:string[])=>{onNet(next,cmds);setLog(l=>{const out=[...l];for(const c of cmds){if(!c.startsWith(' ')&&out.includes(c)&&/^(line |interface |router |ip dhcp pool )/.test(c)){out.push(c);continue;}if(out[out.length-1]!==c)out.push(c);}return out.slice(-60);});};
  const cur=sections.some(s=>s.id===sec)?sec:'global';
  let group='';
  return <section className="cfg-tab" aria-label="Device configuration">

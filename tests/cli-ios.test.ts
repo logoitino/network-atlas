@@ -321,3 +321,31 @@ test('ip default-gateway on an L2 switch: config, running-config, show ip route 
  const z=run(r.b,'sw',['conf t','no ip default-gateway','end']);assert.equal(z.d.net!.defaultGateway,undefined);
  const {explainCommand}=await import('../src/manage.ts');assert.ok(explainCommand(r.d,'ip default-gateway 10.0.10.1').length>20);
 });
+
+test('v24 UX fixes: host nslookup/curl/ssh through rt.request, setup defaults, http dedupe, CONFIG_I on end, show users vty, user-mode show run',async()=>{
+ const m=await import('../src/manage.ts');const {createNetRuntime}=await import('../src/net/engine.ts');const rt=createNetRuntime();
+ const r1={...make('router',0),id:'r1',name:'R1',modelKey:'c8300-2n2s-4t2x' as const,net:{domain:'lab.local',rsaKeyBits:2048,users:[{name:'admin',privilege:15,secret:'Cisco123'}],vty:{transport:['ssh' as const],login:'local' as const},ifaces:{Cu1:{ip:'10.0.10.1',mask:'255.255.255.0'}},services:{dns:{enabled:true,records:[{name:'www',type:'A' as const,value:'10.0.10.1'}]},http:{enabled:true,title:'R1 portal'},ssh:{enabled:true,version:2 as const}}}};
+ const pc={...make('workstation',1),id:'pc',name:'PC1',net:{host:{mode:'static' as const,ip:'10.0.10.11',mask:'255.255.255.0',gateway:'10.0.10.1',dns:'10.0.10.1'}}};
+ const b:Board={...blank(),devices:[r1,pc],cables:[{id:'c',a:{device:'pc',port:'Cu1'},b:{device:'r1',port:'Cu1'},media:'copper',type:'cat6-ethernet'}]};
+ assert.match(runHostCommand(b,rt,'pc','nslookup www').output,/Address:  10\.0\.10\.1\n\nNon-authoritative answer:\nName:    www\nAddress:  10\.0\.10\.1/);
+ assert.match(runHostCommand(b,rt,'pc','nslookup nope').output,/Non-existent domain/);
+ assert.match(runHostCommand(b,rt,'pc','curl http://10.0.10.1').output,/<title>R1 portal<\/title>/);
+ assert.match(runHostCommand(b,rt,'pc','curl http://www').output,/R1 portal/);
+ const ref=runHostCommand(b,rt,'pc','curl https://www').output;assert.match(ref,/curl: \(7\)[\s\S]*Tip: the server refused/);
+ assert.match(runHostCommand({...b,devices:[r1,{...pc,net:{host:{...pc.net.host,dns:undefined}}}]},rt,'pc','nslookup www').output,/Default servers are not available[\s\S]*Tip: no DNS server/);
+ assert.match(runHostCommand(b,rt,'pc','help').output,/nslookup[\s\S]*curl[\s\S]*ssh[\s\S]*telnet/);
+ let h=m.runHostSession(b,rt,'pc',{},'ssh admin@10.0.10.1');assert.equal((h.output.match(/password/gi)??[]).length,1);
+ h=m.runHostSession(h.board,rt,'pc',h.session,'Cisco123');assert.equal(h.prompt,'R1#');
+ assert.match(m.runHostSession(h.board,rt,'pc',h.session,'show users').output,/vty 0\s+admin\s+idle\s+00:00:00 10\.0\.10\.11/);
+ const out=m.runHostSession(h.board,rt,'pc',h.session,'exit');assert.match(out.output,/closed by foreign host/);assert.equal((out.board.devices[0].net as {vtySessions?:unknown[]}).vtySessions?.length,0);
+ assert.match(m.runHostSession(b,rt,'pc',{},'telnet 10.0.10.1').output,/Connection refused/);
+ // setup: Enter accepts defaults, bad answers re-prompt
+ const fresh={...make('switch',2),id:'sw',name:'Ethernet switch 3'};let s=m.consoleStartCli(fresh),bb:Board={...blank(),devices:[fresh]},o='';
+ for(const l of ['maybe','yes','yes','','s3cret','en4ble','vty','','9','']){const r=m.runLiveCli(bb,'sw',s,l);bb=r.board;s=r.session;o+=r.output;}
+ assert.match(o,/% Please answer 'yes' or 'no'\./);assert.match(o,/% Please enter 0, 1 or 2\./);assert.equal(bb.devices[0].name,'Switch');assert.equal(s.mode,'user');
+ assert.deepEqual(m.nextCommands({...blank(),devices:[fresh]},'sw',m.consoleStartCli(fresh)).map(x=>x.cmd),['yes','no']);
+ // running-config http dedupe; show run at > → invalid + tip; CONFIG_I on end only
+ const rc=runLiveCli(b,'r1',initialCli,'show run').output;assert.equal((rc.match(/^ip http server$/gm)??[]).length,1);assert.doesNotMatch(rc,/ip http secure-server/);
+ assert.match(runLiveCli(b,'r1',{mode:'user',port:''},'show run').output,/% Invalid input[\s\S]*type `enable` first/);
+ const cf=run(b,'r1',['conf t','interface loopback 9','exit','end']);assert.equal((cf.out.match(/SYS-5-CONFIG_I/g)??[]).length,1);assert.match(cf.out.trim().split('\n').at(-1)!,/SYS-5-CONFIG_I/);
+});

@@ -5,7 +5,7 @@ import {deviceOnline,hasDualPsu,portOptic,psuPair,transceivers,type OpticKind} f
 import {autocompleteCli,cliName,cliPrompt,consoleBanner,consoleStartCli,initialCli,runLiveCli,explainCommand,nextCommands,type CliSession} from './manage';
 import {poeBudget} from './portTelemetry';
 import {portProfile,type Hop} from './switching';
-import {deviceModelLabel,realPortName} from './references';
+import {deviceModelLabel} from './references';
 
 export type HoverAnchor={id:string;x:number;y:number;topEdge:number;bottomEdge:number};
 
@@ -136,7 +136,7 @@ export function LiveManageDrawer({
  // Like a console session with logging on: new syslog lines appear as the network changes.
  const seenLogs=useRef<{dev:string;last:string}>({dev:'',last:''});
  useEffect(()=>{const l=rt?.logs?.(board,device.id)??[];const seen=seenLogs.current,last=l[l.length-1]??'';
-  if(seen.dev===device.id&&last&&last!==seen.last){const i=seen.last?l.lastIndexOf(seen.last):-1;const fresh=l.slice(i+1);if(fresh.length)setLog(prev=>(prev+'\n'+fresh.join('\n')).slice(-18000));}
+  if(seen.dev===device.id&&last&&last!==seen.last){const i=seen.last?l.lastIndexOf(seen.last):-1;const fresh=l.slice(i+1).filter(x=>!/SYS-5-CONFIG_I/.test(x));if(fresh.length)setLog(prev=>(prev+'\n'+fresh.join('\n')).slice(-18000));}
   seenLogs.current={dev:device.id,last};},[board,device.id]);
  // Suggested commands from the live guide run here, one after another, exactly as if typed.
  const lastQueued=useRef(0);
@@ -196,7 +196,7 @@ export function LiveManageDrawer({
     const prof=device.kind==='switch'?portProfile(device,p):null;
     const cls=disabled?'port-chip admin-off':c?(up?'port-chip link-up':'port-chip link-down'):'port-chip idle';
     return <button key={p} className={cls+(selectedPortValid===p?' selected-chip':'')} onClick={()=>setActivePort(p)}>
-     <strong>{realPortName(device,p)} <span className="fine">({p})</span></strong>
+     <strong>{cliName(device,p)}</strong>
      <small>{disabled?'shut':c?(up?'up':'down'):'free'} · {prof?(prof.mode==='trunk'?'trunk':`v${prof.vlan}`):`v${device.vlan}`}{medium(p)==='fiber'?` · ${portOptic(device,p)}`:''}</small>
     </button>;
    })}
@@ -204,12 +204,12 @@ export function LiveManageDrawer({
     <button onClick={()=>{
      const off=device.disabled.includes(selectedPortValid);
      const disabled=off?device.disabled.filter(x=>x!==selectedPortValid):[...device.disabled,selectedPortValid];
-     onUpdateBoard({...board,devices:board.devices.map(x=>x.id===device.id?{...x,disabled}:x)},`${device.name} ${realPortName(device,selectedPortValid)} ${off?'enabled':'shut down'} live.`);
-    }}>{device.disabled.includes(selectedPortValid)?`No shut ${realPortName(device,selectedPortValid)}`:`Shut ${realPortName(device,selectedPortValid)}`}</button>
+     onUpdateBoard({...board,devices:board.devices.map(x=>x.id===device.id?{...x,disabled}:x)},`${device.name} ${cliName(device,selectedPortValid)} ${off?'enabled':'shut down'} live.`);
+    }}>{device.disabled.includes(selectedPortValid)?`No shut ${cliName(device,selectedPortValid)}`:`Shut ${cliName(device,selectedPortValid)}`}</button>
     {medium(selectedPortValid)==='fiber'&&<button onClick={()=>{
      const cur=portOptic(device,selectedPortValid);
      const nextOp=OPTIC_ORDER[(OPTIC_ORDER.indexOf(cur)+1)%OPTIC_ORDER.length];
-     onUpdateBoard({...board,devices:board.devices.map(x=>x.id===device.id?{...x,optics:{...device.optics,[selectedPortValid]:nextOp}}:x)},`${device.name} ${realPortName(device,selectedPortValid)} optic → ${transceivers[nextOp].short}.`);
+     onUpdateBoard({...board,devices:board.devices.map(x=>x.id===device.id?{...x,optics:{...device.optics,[selectedPortValid]:nextOp}}:x)},`${device.name} ${cliName(device,selectedPortValid)} optic → ${transceivers[nextOp].short}.`);
     }}>Cycle optic ({portOptic(device,selectedPortValid)})</button>}
     <span className="fine">{selectedPortCable?(selectedPortUp?'Carrier up':'Carrier down'):'Uncabled'}</span>
    </div>}
@@ -245,7 +245,7 @@ export function LiveManageDrawer({
     }}
     autoComplete="off"
     spellCheck={false}
-    placeholder={`? for help · Tab completes · conf t · int ${realPortName(device,ports(device)[0]||'Cu1')} · sh ip int br · ping <ip>`}
+    placeholder={`? for help · Tab completes · conf t · int ${cliName(device,ports(device)[0]||'Cu1')} · sh ip int br · ping <ip>`}
    />
    <button type="button" className="cli-explain-btn" title="Explain this command in plain English" onClick={()=>{const line=cmd.trim()||history[0]||'';if(line)setLog(prev=>(prev+`\n\n# ${line}\n# ${explainCommand(device,line).replace(/\n/g,'\n# ')}`).slice(-18000));}}>Explain</button>
    <button type="submit">Execute</button>

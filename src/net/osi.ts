@@ -6,6 +6,7 @@ import {portOptic,linkDetail} from '../hardware.ts';
 import {buildCtx,ifName,isHostDev,isRouterDev,isL2Port,lookupRoute,stpStateOf,flavorOf,hostAddressOf} from './topology.ts';
 import {simulateTraffic} from './traffic.ts';
 import {portProfile} from '../switching.ts';
+import {createNetRuntime,type AppRequest} from './engine.ts';
 import {isIp,maskLen} from './ip.ts';
 
 export type OsiLayer={n:1|2|3|4|5|6|7;name:string;summary:string;hops:{device:string;detail:string}[];blocked?:boolean};
@@ -63,7 +64,21 @@ export function osiView(board:Board,fromId:string,toTargetIp:string,app='icmp'):
  if(!r.ok){const why=r.reason??'unknown';const n=/ACL/.test(why)?(/port|tcp|udp/.test(why)||a.port?4:3):/carrier|link down|powered|cable|optic|err-disabled/i.test(why)?1:/VLAN|trunk|STP|access port|broadcast domain|native|ARP/i.test(why)?2:3;
   const ly=L[n-1];ly.blocked=true;ly.summary=`BLOCKED at Layer ${n}: ${why}`;const last=r.path[r.path.length-1];ly.hops.push({device:last?.device??fromId,detail:`✖ ${why}`});
   for(const x of L)if(x.n>n){x.summary=`Not reached (traffic stops at Layer ${n}). Would be: ${x.summary}`;}}
- else L[3].hops.push({device:fromId,detail:a.proto==='icmp'?'ICMP echo request/reply':`${a.proto.toUpperCase()} → ${toTargetIp}:${a.port}`});
+ else if(app!=='icmp'&&APP[app]){
+  // L4–L7 from a real application exchange on a scratch runtime (does the target listen? ACL on the port? login?)
+  const res=createNetRuntime().request(board,fromId,{app:app as AppRequest['app'],target:toTargetIp});const why=res.app.summary;
+  const tcp=res.events.filter(e=>e.headers?.some(h=>h.layer==='TCP')).map(e=>e.headers!.find(h=>h.layer==='TCP')!.fields.find(f=>f[0]==='Flags')![1]).filter((f,i,x)=>i===0||x[i-1]!==f);
+  L[3].hops.push({device:fromId,detail:a.proto==='tcp'?`TCP ${tcp.join(' → ')||'(no segments)'} to ${toTargetIp}:${a.port}`:`UDP → ${toTargetIp}:${a.port}`});
+  const tgt=r.path[r.path.length-1]?.device??fromId;
+  const stop=(n:4|5|6|7,msg:string)=>{const ly=L[n-1];ly.blocked=true;ly.summary=`BLOCKED at Layer ${n}: ${msg}`;ly.hops.push({device:tgt,detail:`✖ ${msg}`});for(const x of L)if(x.n>n)x.summary=`Not reached (stops at Layer ${n}). Would be: ${x.summary}`;};
+  if(!res.app.ok){
+   if(/refused|RST|unreachable|closed|no response|no DNS service|agent not configured/i.test(why)&&!/transport input|access-class|domain-name/.test(why))stop(4,`${at(board,tgt)?.name??toTargetIp} has no ${app.toUpperCase()} service on ${a.proto}/${a.port} — ${why}`);
+   else if(/prohibited|ACL/.test(why))stop(4,why);
+   else if(/domain-name and an RSA key/.test(why))stop(6,why);
+   else if(/transport input|access-class/.test(why))stop(5,why);
+   else{L[6].summary=`${L[6].summary} Server reached; ${why}`;L[6].hops.push({device:tgt,detail:why});}}
+  else{L[6].summary=`${L[6].summary} Result: ${why}`;L[6].hops.push({device:tgt,detail:why});if(res.app.session)L[4].hops.push({device:tgt,detail:`session open as ${res.app.session.user||'(line password)'}`});}}
+ else L[3].hops.push({device:fromId,detail:'ICMP echo request/reply'});
  void nm;return {layers:L,ok:r.ok,...(r.ok?{}:{reason:r.reason})};
 }
 const sameSubnet=(a:string,b:string,m:string)=>{const n=(s:string)=>s.split('.').reduce((x,y)=>x*256+Number(y),0),mm=n(m);return Math.floor(n(a)/1)%1===0&&((n(a)&mm)>>>0)===((n(b)&mm)>>>0);};

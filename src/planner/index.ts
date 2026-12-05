@@ -12,7 +12,7 @@ import type {Board} from '../board.ts';
 
 export {defaultRequest,PLAN_QUESTIONS,TIERS};
 export type {NetworkTier,Plan,PlanItem,PlanQuestion,PlanRequest};
-export {suggestionsFor,type PlannerSuggestion} from './suggest.ts';
+export {suggestionsFor,guessTier,type PlannerSuggestion} from './suggest.ts';
 
 const TIER_SET=new Set<NetworkTier>(['home','small-business','commercial','enterprise','data-center']);
 /** Fill missing fields from the tier defaults and clamp numbers to sane ranges. */

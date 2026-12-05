@@ -4,12 +4,12 @@
 export type CsvColumn=string|{key:string;label:string};
 const pick=(row:unknown,path:string):unknown=>path.split('.').reduce<unknown>((o,k)=>o&&typeof o==='object'?(o as Record<string,unknown>)[k]:undefined,row);
 const cell=(v:unknown):string=>v===undefined||v===null?'':Array.isArray(v)?v.map(cell).join('; '):typeof v==='object'?JSON.stringify(v):String(v);
-/** RFC 4180: CRLF line ends, fields with comma, quote, CR/LF or edge spaces are quoted with doubled quotes. Dotted keys read nested fields. */
-export function csv(rows:readonly unknown[],columns:readonly CsvColumn[]):string{
+/** RFC 4180 with a UTF-8 byte-order mark (so Excel shows ⇄, ×, °; pass {bom:false} to omit): CRLF line ends, fields with comma, quote, CR/LF or edge spaces are quoted with doubled quotes. Dotted keys read nested fields. */
+export function csv(rows:readonly unknown[],columns:readonly CsvColumn[],opts:{bom?:boolean}={}):string{
  const cols=columns.map(c=>typeof c==='string'?{key:c,label:c}:c);
  const esc=(s:string)=>/[",\r\n]|^\s|\s$/.test(s)?`"${s.replace(/"/g,'""')}"`:s;
  const lines=[cols.map(c=>esc(c.label)).join(','),...rows.map(r=>cols.map(c=>esc(cell(pick(r,c.key)))).join(','))];
- return lines.join('\r\n')+'\r\n';
+ return (opts.bom===false?'':'\uFEFF')+lines.join('\r\n')+'\r\n';
 }
 
 const CRC_TABLE=(()=>{const t=new Uint32Array(256);for(let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++)c=c&1?0xedb88320^(c>>>1):c>>>1;t[n]=c>>>0;}return t;})();

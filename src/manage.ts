@@ -9,7 +9,7 @@ import {runIos,completeIos,prompt as iosPrompt,type CliSession,type CliResult} f
 import {runJunos,junosPrompt,completeJunos} from './cli/junos.ts';
 import {runFboss,fbossPrompt} from './cli/fboss.ts';
 import {bootLog,needsSetup,runSetup,type SetupState} from './cli/boot.ts';
-import {startRemote,continueLogin,closesHop} from './cli/remote.ts';
+import {startRemote,continueLogin,closesHop,closeVty,sourceIp} from './cli/remote.ts';
 import {runHostCommand,hostPrompt} from './hostShell.ts';
 import type {SimEvent} from './net/types.ts';
 import {hostLabel} from './cli/common.ts';
@@ -88,15 +88,16 @@ export function runLiveCli(b:Board,deviceId:string,session:CliSession,raw:string
  // initial configuration dialog
  if(session.setup){const r=runSetup(b,d,session as CliSession&{setup:SetupState},raw);return {board:r.board,session:r.session,output:r.output};}
  // ssh / telnet login in progress, or a remote session
- if(session.pending){const r=continueLogin(b,d,session,raw);return {board:b,session:r.session,output:r.output};}
+ if(session.pending){const r=continueLogin(b,d,session,raw,rt);return {board:r.board??b,session:r.session,output:r.output};}
  const hop=session.remote?.at(-1);
  if(hop){
   const td=at(b,hop.deviceId);
-  if(!td||!deviceOnline(td)){return {board:b,session:{...session,remote:session.remote!.slice(0,-1)},output:`\n[Connection to ${hop.name} closed by foreign host]`};}
-  if(!hop.session.remote&&!hop.session.pending&&closesHop({...hop,dev:td},raw))return {board:b,session:{...session,remote:session.remote!.slice(0,-1)},output:`\n[Connection to ${hop.name} closed by foreign host]`};
+  const close=()=>({board:closeVty(b,hop,sourceIp(d)),session:{...session,remote:session.remote!.slice(0,-1)},output:`\n[Connection to ${hop.name} closed by foreign host]`});
+  if(!td||!deviceOnline(td))return close();
+  if(!hop.session.remote&&!hop.session.pending&&closesHop({...hop,dev:td},raw))return close();
   let r:CliResult;
   if(td.kind==='server'||td.kind==='workstation'){
-   const rc=remoteCmd(raw);if(rc&&!hop.session.pending){const st=startRemote(b,td,hop.session,rc.proto,rc.target,rc.user,rt);r={board:b,session:st.session,output:st.output};}
+   const rc=remoteCmd(raw);if(rc&&!hop.session.pending&&!hop.session.remote?.length){const st=startRemote(b,td,hop.session,rc.proto,rc.target,rc.user,rt);r={board:st.board??b,session:st.session,output:st.output};}
    else if(hop.session.pending||hop.session.remote?.length){r=runLiveCli(b,td.id,hop.session,raw,rt);}
    else{const hr=rt?runHostCommand(b,rt,td.id,raw):{board:b,output:'(network engine not loaded)'};r={board:hr.board,session:hop.session,output:hr.output,...(hr.events?{events:hr.events}:{})};}
   }else r=runLiveCli(b,td.id,hop.session,raw,rt);
@@ -105,7 +106,8 @@ export function runLiveCli(b:Board,deviceId:string,session:CliSession,raw:string
  }
  const inExec=f==='junos'||f==='fboss'||session.mode==='user'||session.mode==='exec';
  const rc=inExec?remoteCmd(raw):undefined;
- if(rc&&!(f==='ios'&&rc.proto==='ssh'&&!/-l\s/.test(raw))){const st=startRemote(b,d,session,rc.proto,rc.target,rc.user,rt);return {board:b,session:st.session,output:st.output};}
+ if(rc&&f==='ios'&&rc.proto==='ssh'&&!/-l\s/.test(raw)&&!rc.user)return {board:b,session,output:'% No user specified nor available for SSH client'};
+ if(rc){const st=startRemote(b,d,session,rc.proto,rc.target,rc.user,rt);return {board:st.board??b,session:st.session,output:st.output};}
  const res=f==='junos'?runJunos(b,d,session,raw,rt):f==='fboss'?runFboss(b,d,session,raw,rt):runIos(b,d,session,raw,rt);
  const tip=coachTip(d,session,raw,res.output);
  return tip?{...res,output:`${res.output}\n${tip}`}:res;
@@ -119,6 +121,6 @@ export function runHostSession(b:Board,rt:NetRuntime,deviceId:string,session:Hos
  const promptOf=(x:CliSession)=>x.pending?'':x.remote?.length?cliPrompt(d,x):hostPrompt(d);
  if(cs.pending||cs.remote?.length){const r=runLiveCli(b,deviceId,cs,line,rt);return {board:r.board,session:{pending:r.session.pending,remote:r.session.remote},output:r.output,prompt:promptOf(r.session),...(r.events?{events:r.events}:{})};}
  const rc=remoteCmd(line);
- if(rc){const st=startRemote(b,d,cs,rc.proto,rc.target,rc.user,rt);return {board:b,session:{pending:st.session.pending,remote:st.session.remote},output:st.output,prompt:promptOf(st.session)};}
+ if(rc){const st=startRemote(b,d,cs,rc.proto,rc.target,rc.user,rt);return {board:st.board??b,session:{pending:st.session.pending,remote:st.session.remote},output:st.output,prompt:promptOf(st.session)};}
  const r=runHostCommand(b,rt,deviceId,line);return {board:r.board,session,output:r.output,prompt:hostPrompt(d),...(r.events?{events:r.events}:{})};
 }

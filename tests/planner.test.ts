@@ -106,7 +106,7 @@ test('suggestions: empty board offers the planner',()=>{
 });
 
 test('suggestions: flat office with phones, no firewall, AP without PoE',()=>{
- const sw=dev('sw','switch','SW1',500,300,{modelKey:'c9300-48p'}),rtr=dev('r1','router','R1',500,100);
+ const sw=dev('sw','switch','SW1',500,300,{modelKey:'c9300-48p'}),rtr=dev('r1','router','WAN edge',500,100);
  const pcs=Array.from({length:30},(_,i)=>host(`pc${i}`,`PC${i}`,100+i*20,600,`10.0.0.${i+10}`,'255.255.255.0','10.0.0.1'));
  const ph=dev('ph','phone','Phone1',900,600,{modelKey:'cp-8841',net:{host:{mode:'dhcp'}}}),ap=dev('ap','ap','AP1',700,100,{modelKey:'cw9166i'});
  const cables=[...pcs.map((p,i)=>wire(`c${i}`,p.id,'Cu1','sw',`Cu${i+1}`,'cat6-ethernet')),wire('cph','ph','Cu1','sw','Cu40','cat6-ethernet'),wire('cap','ap','Cu1','r1','Cu2','cat6a-ethernet'),wire('up','sw','Cu48','r1','Cu1','cat6-ethernet')];
@@ -132,6 +132,17 @@ test('suggestions: no Wi-Fi for many users; private addressing with no NAT',()=>
  const b=board([sw,fw,...hs],[wire('u','fw','Cu2','sw','Cu48','cat6-ethernet'),...hs.map((h,i)=>wire(`c${i}`,h.id,'Cu1','sw',`Cu${i+1}`,'cat6-ethernet'))]);
  const got=ids(b);assert.ok(got.includes('no-wifi'),got.join(', '));assert.ok(got.includes('no-nat'),got.join(', '));
  assert.equal(suggestionsFor(b).find(s=>s.id==='no-wifi')?.action?.kind,'add-device');
+});
+
+test('suggestions: firewall tip only with an internet/WAN edge; tier is never guessed as Home',()=>{
+ const sw=dev('sw','switch','SW',400,300,{modelKey:'c9300-48p'}),hs=[host('a','A',200,500,'10.0.0.5'),host('z','Z',600,500,'10.0.0.6')];
+ const lab=board([sw,...hs],[wire('1','a','Cu1','sw','Cu1','cat6-ethernet'),wire('2','z','Cu1','sw','Cu2','cat6-ethernet')]);
+ assert.ok(!ids(lab).includes('no-firewall'),'isolated lab has no internet edge');
+ assert.ok(suggestionsFor(lab).every(s=>s.tier!=='home'));
+ assert.ok(suggestionsFor(lab,{tier:'home'}).some(s=>s.tier==='home'),'Home only when chosen');
+ const isp=dev('isp','router','ISP / Internet',400,60);
+ const wan=board([sw,isp,...hs],[wire('1','a','Cu1','sw','Cu1','cat6-ethernet'),wire('2','z','Cu1','sw','Cu2','cat6-ethernet'),wire('3','isp','Cu1','sw','Cu3','cat6-ethernet')]);
+ assert.ok(ids(wan).includes('no-firewall'));
 });
 
 test('suggestions: multiple VLANs without a router; dead cable',()=>{

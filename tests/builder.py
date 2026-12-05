@@ -639,7 +639,7 @@ def anatomy_osi_export(page):
  osi=page.get_by_role('dialog',name='OSI layers');expect(osi.locator('.osi-row')).to_have_count(7)
  page.screenshot(path=str(ART/'atlas-v24-osi.png'));osi.get_by_role('button',name='Close OSI layers').click()
  # design export: project name flows into BOM/export tabs
- page.keyboard.press('Control+e');dl=page.get_by_role('dialog',name='Design export')
+ page.keyboard.press('Control+e');dl=page.get_by_role('dialog',name='Project details & export')
  dl.locator('label:has-text("Company") input').fill('Acme Corp');dl.locator('label:has-text("Site") input').click()
  assert snap().get('project',{}).get('company')=='Acme Corp'
  dl.get_by_role('tab',name='Bill of materials').click();expect(dl.locator('table tbody tr').first).to_be_visible()
@@ -647,7 +647,7 @@ def anatomy_osi_export(page):
  dl.get_by_role('tab',name='Export').click()
  with page.expect_download() as dlw: dl.get_by_role('button',name='Download design pack (.zip)').click()
  assert dlw.value.suggested_filename.startswith('acme-corp'),dlw.value.suggested_filename
- page.get_by_role('button',name='Close design export').click()
+ page.get_by_role('button',name='Close project export').click()
  assert not errors,errors
 
 

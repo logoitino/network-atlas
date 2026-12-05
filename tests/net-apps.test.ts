@@ -58,3 +58,7 @@ test('hardware hooks: removed module / failed PSUs take links down',()=>{
  const {b,pc,sw}=lab(),rt=createNetRuntime();(sw as unknown as {hw:unknown}).hw={modules:[{slot:'NM-1',removed:true,ports:['Cu2']}]};
  const r=rt.ping(b,pc.id,'10.0.20.10');assert.equal(r.ok,false);assert.equal(rt.ipBrief(b,sw.id).find(x=>x.iface==='GigabitEthernet1/0/2')!.status,'down');
  (sw as unknown as {hw:unknown}).hw={psus:[1,2,3,4].map(slot=>({slot,installed:true,failed:true}))};assert.equal(rt.ping(b,pc.id,'10.0.10.1').ok,false);});
+test('OSI view checks the listener: no web server on a PC → L4 TCP RST, L5–7 not reached',()=>{
+ const {b,pc}=lab(),pc2=dev(b,'workstation','PC2',{net:{host:{mode:'static',ip:'10.0.10.12',mask:M,gateway:'10.0.10.1'}}});b.devices.find(d=>d.name==='CORE')!.portProfiles!.Cu3={mode:'access',vlan:10};wire(b,pc2,'Cu1',b.devices.find(d=>d.name==='CORE')!,'Cu3');
+ const v=osiView(b,pc.id,'10.0.10.12','http');assert.equal(v.layers[3].blocked,true);assert.match(v.layers[3].summary,/PC2 has no HTTP service on tcp\/80/);assert.match(v.layers[3].hops[0].detail,/SYN → RST, ACK/);assert.match(v.layers[6].summary,/Not reached/);
+ const ok=osiView(b,pc.id,'10.0.20.10','http');assert.match(ok.layers[6].summary,/200 OK/);});

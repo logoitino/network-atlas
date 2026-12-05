@@ -7,7 +7,7 @@ import {powerProfile} from './power.ts';
 export type JackType='rj45'|'sfp'|'qsfp'|'lc'|'usb'|'blank';
 export type Conn='RJ45'|'SFP'|'SFP+'|'SFP28'|'QSFP'|'QSFP28'|'QSFP56'|'QSFP-DD'|'LC'|'USB'|'management';
 export type Jack={x:number;y:number;w:number;h:number;type:JackType;conn:Conn;label:string;slot?:string;simulated?:boolean};
-export type Extra={kind:'psu'|'module'|'vent'|'screen'|'led'|'text'|'button'|'ground';x:number;y:number;w:number;h:number;fill?:string;text?:string};
+export type Extra={kind:'psu'|'module'|'vent'|'screen'|'led'|'text'|'button'|'ground';x:number;y:number;w:number;h:number;fill?:string;text?:string;/** Name of the part (not drawn on the faceplate; text is). */label?:string};
 export type Shape='rack'|'laptop'|'tower'|'ap'|'disk'|'phone';
 export type PanelSpec={w:number;h:number;u:number;shape:Shape;body:string;bezel:string;ink:string;brand:string;model:string;view:string;jacks:Jack[];extras:Extra[];note?:string;legend?:string[];poe?:boolean;/** Hot-swap fan trays drawn at the rear (defaults per kind). */fans?:number;/** Rack the gear is built for: 19-inch EIA (default) or 21-inch Open Rack V3. */rackStandard?:RackStandard};
 export type RackStandard='eia19'|'orv3';
@@ -41,6 +41,8 @@ function cages(count:number,o:{x0:number;y0:number;pitch:number;rowGap:number;w:
  return Array.from({length:count},(_,k):Jack=>{const i=k+1,col=Math.floor(k/2),row=k%2;return {x:o.x0+col*o.pitch,y:o.y0+row*o.rowGap,w:o.w,h:o.h,type:o.type,conn:o.conn,label:o.name(i),slot:o.slot(i)};});
 }
 const leds=(x:number,n=2):Extra[]=>Array.from({length:n},(_,i)=>({kind:'led',x,y:-8+i*6,w:3,h:3,fill:i===2?'#e0b23a':'#3fd27c'}));
+/** Blue beacon/locator LED under a three-LED column. */
+const beaconLed=(x:number):Extra=>({kind:'led',x,y:10,w:3,h:3,fill:'#3b82f6',label:'BEACON'});
 const cu4=(n:number)=>n<=4?`Cu${n}`:undefined;
 const fo2=(i:number)=>i<=2?`Fo${i}`:undefined;
 const rack=(p:Omit<PanelSpec,'w'|'shape'|'h'>&{h?:number}):PanelSpec=>({w:RACK_FACE_W,shape:'rack',h:p.h??p.u*U_H,...p});
@@ -53,7 +55,7 @@ export const usesPanelPorts=(d:D)=>{const m=defaultPanelModel(d);return Boolean(
 /** Status-LED legends, one label per front LED in panel order (illustrative of each vendor's style). */
 const LEGEND:Record<string,string[]>={
  'nexus-93180yc-fx3':['STS','BCN'],'qfx5120-48y':['ALM','SYS'],'cx-8325-jl625a':['HLTH','LOC'],
- 'c9300-48p':['SYST','STAT','PoE'],'c9200l-24p-4x':['SYST','STAT','PoE'],'c9500-48y4c':['SYST','BCN'],'ex4300-48p':['ALM','SYS'],'cx6300m-48p':['HLTH','LOC'],
+ 'c9300-48p':['SYST','STAT','PoE','BEACON'],'c9200l-24p-4x':['SYST','STAT','PoE','BEACON'],'c9500-48y4c':['SYST','BCN'],'ex4300-48p':['ALM','SYS'],'cx6300m-48p':['HLTH','LOC'],
  'mx204':['ALM','SYS'],
  'wedge100s-32x':['SYS','FAN','PSU1','PSU2'],'wedge400':['SYS','FAN','PSU1','PSU2'],'minipack':['SYS','FAN','PSU','SCM'],'minipack2':['SYS','FAN','PSU','SCM'],'backpack':['SYS','FAN','PSU','FC'],'arista-7368x4':['STATUS','FAN','PSU1','PSU2'],
  'yosemite-v3':['PWR','ID'],'tioga-pass':['PWR','ID'],'grand-teton':['PWR','GPU','NIC'],'bryce-canyon':['PWR','HDD'],'orv3-power-shelf':['AC','DC','ALM'],'orv3-bbu-shelf':['CHG','BKP','ALM'],'c8300-2n2s-4t2x':['SYS'],'fpr-1140':['PWR','STAT'],'pa-3220':['PWR','STS','HA'],'fortigate-100f':['PWR','STATUS','HA'],
@@ -93,7 +95,7 @@ function otherFace(d:D,s:PanelSpec,side:PanelSide):PanelSpec{
   // Rear-I/O servers: drive bays behind a bezel, control panels at the ears.
   const cols=s.u>1?8:10,rows=s.u>1?2:1,bw=(W-2*ear-30)/cols,bh=(H-8)/rows,extras:Extra[]=[];
   for(let r=0;r<rows;r++)for(let i=0;i<cols;i++)extras.push({kind:'module',x:-W/2+ear+15+i*bw,y:-H/2+4+r*bh,w:bw-1.5,h:bh-1.5,fill:'#1a1d20',text:`${r*cols+i}`});
-  extras.push({kind:'led',x:-W/2+ear+2,y:-6,w:3,h:3,fill:'#3fd27c'},{kind:'led',x:-W/2+ear+2,y:2,w:3,h:3,fill:'#5c97db'},{kind:'button',x:-W/2+ear+2,y:8,w:4,h:4,fill:'#c9d1d6',text:'POWER'});
+  extras.push({kind:'led',x:-W/2+ear+2,y:-6,w:3,h:3,fill:'#3fd27c'},{kind:'led',x:-W/2+ear+2,y:2,w:3,h:3,fill:'#5c97db'},{kind:'button',x:-W/2+ear+2,y:8,w:4,h:4,fill:'#c9d1d6',label:'POWER'});
   return {...base,view:'Front · drive bays',extras,legend:['PWR','ID'],note:'Front: hot-swap drive bays (example population). Network ports are on the rear I/O face.'};
  }
  const extras:Extra[]=[],jacks:Jack[]=[];
@@ -121,10 +123,37 @@ function otherFace(d:D,s:PanelSpec,side:PanelSide):PanelSpec{
  }
  const fans=s.fans??(d.kind==='switch'?3:d.kind==='server'||d.kind==='router'?4:2),fw=Math.min(40,(W/2-ear-28)/Math.max(1,fans)-3),fh=Math.min(H-8,40);
  for(let i=0;i<fans;i++)extras.push({kind:'module',x:-W/2+ear+i*(fw+3),y:-fh/2,w:fw,h:fh,fill:'#2b3035',text:`FAN ${i+1} ${flow==='back-to-front'?'⊗':'⊙'}`});
- extras.push({kind:'text',x:-W/2+ear,y:H/2-9,w:Math.min(110,W/2-ear-30),h:8,text:flow==='back-to-front'?'⊗ intake (back-to-front)':'⊙ exhaust (front-to-back)'});
+ // Airflow legend in the free centre strip under the ground lug (clear of the brand line at the bottom-left).
+ extras.push({kind:'text',x:-26,y:Math.min(H/2-8,sy+19),w:50,h:7,text:flow==='back-to-front'?'⊗ back-to-front':'⊙ front-to-back',label:flow==='back-to-front'?'Airflow: intake at the rear (back-to-front)':'Airflow: exhaust at the rear (front-to-back)'});
  return {...base,view:'Rear · power & cooling',jacks,extras,note:`Rear: ${prof.feed==='busbar'?'48 V busbar connection':`${prof.psuCount} × ${prof.psuW} W PSUs`}${fans?`, ${fans} fan trays`:''}. ⊙ = air leaves toward you, ⊗ = air enters. ${prof.illustrative?'Power figures are typical, illustrative.':''}`.trim()};
 }
 /** Front-panel buttons the real gear has (Cisco MODE, recessed RESET on Meta/OCP switches and firewalls). */
+/** Beacon/locator/ID legends (any vendor naming). */
+export const BEACON_LEGENDS=new Set(['BCN','BEACON','LOC','LOCATOR','ID','UID']);
+function paintBeacon(extras:Extra[],legend?:string[]):Extra[]{
+ if(!legend)return extras;const leds=extras.filter(e=>e.kind==='led').sort((a,b)=>a.x-b.x||a.y-b.y);
+ const blue=new Set(leds.filter((_,i)=>BEACON_LEGENDS.has(legend[i]??'')));
+ return extras.map(e=>blue.has(e)?{...e,fill:'#3b82f6'}:e);
+}
+/** Short legend printed beside a jack: CON / MGMT / USB / BMC for service jacks, else the port number. */
+export function jackLegend(j:Pick<Jack,'label'|'type'|'conn'>):string{
+ const l=j.label;
+ if(/console|debug/i.test(l))return 'CON';
+ if(j.type==='usb')return 'USB';
+ if(/idrac|ilo|bmc/i.test(l))return 'BMC';
+ if(j.conn==='management'&&/inlet|power|input/i.test(l))return '';
+ if(j.conn==='management')return 'MGMT';
+ if(j.type==='blank')return '';
+ return l.split(' · ')[0].match(/(\d+)(?!.*\d)/)?.[1]??'';
+}
+/** Where to print a plug tag (e.g. 'C6', 'DAC') so it never covers a jack: outside the port field, beyond the port number. */
+export function plugTagAnchor(spec:Pick<PanelSpec,'jacks'|'w'|'h'>,j:Pick<Jack,'x'|'y'|'w'|'h'>):{x:number;y:number}{
+ const above=spec.jacks.some(o=>o!==j&&Math.abs(o.x-j.x)<Math.max(1,j.w*.3)&&o.y<j.y-.5),below=spec.jacks.some(o=>o!==j&&Math.abs(o.x-j.x)<Math.max(1,j.w*.3)&&o.y>j.y+.5);
+ const x=j.x+j.w/2;
+ if(!above)return {x,y:Math.max(-spec.h/2+2.6,j.y-5.6)};
+ if(!below)return {x,y:Math.min(spec.h/2-.6,j.y+j.h+8)};
+ return {x:j.x+j.w+1.2,y:j.y+j.h/2+1};
+}
 function serviceButtons(d:D,s:PanelSpec):Extra[]{
  if(s.shape!=='rack'||/^rear/i.test(s.view))return [];
  const leds=s.extras.filter(e=>e.kind==='led');if(!leds.length)return [];
@@ -132,13 +161,13 @@ function serviceButtons(d:D,s:PanelSpec):Extra[]{
  const isCisco=/catalyst|c9/i.test(`${s.brand} ${s.model}`);
  const label=isCisco?'MODE':'RESET';if(!isCisco&&!(d.modelKey&&Object.hasOwn(META_SLOTS,d.modelKey))&&d.kind!=='firewall')return [];
  const rects=[...s.jacks,...s.extras];const free=(x:number,y:number,w:number,h:number)=>x>=-s.w/2&&x+w<=s.w/2&&y>=-s.h/2&&y+h<=s.h/2&&!rects.some(r=>x<r.x+r.w&&r.x<x+w&&y<r.y+r.h&&r.y<y+h);
- for(const [x,y] of [[minX,maxY+2],[minX,minY-6],[minX+6,maxY+2],[minX-6,maxY+2],[minX+6,minY]])if(free(x,y,4,4))return [{kind:'button',x,y,w:4,h:4,fill:'#c9d1d6',text:label}];
+ for(const [x,y] of [[minX,maxY+2],[minX,minY-6],[minX+6,maxY+2],[minX-6,maxY+2],[minX+6,minY]])if(free(x,y,4,4))return [{kind:'button',x,y,w:4,h:4,fill:'#c9d1d6',label}];
  return [];
 }
 function primarySpec(d:D):PanelSpec{
  const k=`${d.kind}|${d.reference??''}|${defaultPanelModel(d)??''}`;
  let hit=specCache.get(k);
- if(!hit){const base=baseSpec(d),m=d.reference??defaultPanelModel(d)??(d.kind==='router'?'c8300-2n2s-4t2x':d.kind==='firewall'?'fpr-1140':d.kind==='switch'?'c9300-48p':'');hit={...base,jacks:assignSlots(base.jacks,d.kind),extras:[...base.extras,...serviceButtons(d,base)],legend:LEGEND[m]??(base.extras.some(e=>e.kind==='led')?ledLegend(base.brand,base.model,d.kind):undefined),poe:POE_MODELS.has(m)};specCache.set(k,hit);}
+ if(!hit){const base=baseSpec(d),m=d.reference??defaultPanelModel(d)??(d.kind==='router'?'c8300-2n2s-4t2x':d.kind==='firewall'?'fpr-1140':d.kind==='switch'?'c9300-48p':'');const legend=LEGEND[m]??(base.extras.some(e=>e.kind==='led')?ledLegend(base.brand,base.model,d.kind):undefined);hit={...base,jacks:assignSlots(base.jacks,d.kind),extras:paintBeacon([...base.extras,...serviceButtons(d,base)],legend),legend,poe:POE_MODELS.has(m)};specCache.set(k,hit);}
  return hit;
 }
 function baseSpec(d:D):PanelSpec{
@@ -153,7 +182,7 @@ function baseSpec(d:D):PanelSpec{
   case 'c9200l-24p-4x':{
    const rj=field(24,{x0:-112,y0:-9,pitch:10.4,rowGap:10.5,block:6,blockGap:5,w:8.4,h:7.4,type:'rj45',conn:'RJ45',name:n=>`GigabitEthernet1/0/${n}`,slot:cu4});
    const up=cages(4,{x0:60,y0:-9,pitch:12,rowGap:10.5,w:10,h:6.6,type:'sfp',conn:'SFP+',name:i=>`TenGigabitEthernet1/1/${i}`,slot:fo2});
-   return rack({u:1,body:'#24292d',bezel:'#41474d',ink:'#e9eef0',brand:'Cisco',model:'Catalyst C9200L-24P-4X',view:'Front',jacks:[...rj,...up],extras:[...leds(-158,3),{kind:'text',x:100,y:-6,w:50,h:12,text:'PoE+'}]});
+   return rack({u:1,body:'#24292d',bezel:'#41474d',ink:'#e9eef0',brand:'Cisco',model:'Catalyst C9200L-24P-4X',view:'Front',jacks:[...rj,...up],extras:[...leds(-158,3),beaconLed(-158),{kind:'text',x:100,y:-6,w:50,h:12,text:'PoE+'}]});
   }
   case 'c9500-48y4c':{
    const sfp=field(48,{x0:-128,y0:-9,pitch:8.6,rowGap:10,block:6,blockGap:3.4,w:7.4,h:7,type:'sfp',conn:'SFP28',name:n=>`TwentyFiveGigE1/0/${n}`,slot:n=>n<=4?`Cu${n}`:n===47?'Fo1':n===48?'Fo2':undefined});
@@ -227,7 +256,7 @@ function baseSpec(d:D):PanelSpec{
   // Catalyst C9300-48P: 48 × 1G RJ-45 in four blocks of 12 (odd top, even bottom) + C9300-NM-8X module.
   const rj=field(48,{x0:-126,y0:-9,pitch:8.9,rowGap:10.5,block:6,blockGap:3.6,w:7.8,h:7.4,type:'rj45',conn:'RJ45',name:n=>`Gi1/0/${n}`,slot:cu4});
   const up=cages(8,{x0:119,y0:-9,pitch:10.5,rowGap:10.5,w:9,h:6.4,type:'sfp',conn:'SFP+',name:i=>`Te1/1/${i}`,slot:fo2});
-  return rack({u:1,body:'#1f2327',bezel:'#3a4047',ink:'#e9eef0',brand:'Cisco',model:'C9300-48P',view:'Front',jacks:[...rj,...up],extras:[{kind:'module',x:116,y:-13,w:46,h:27,fill:'#2b3035'},...leds(-158,3)]});
+  return rack({u:1,body:'#1f2327',bezel:'#3a4047',ink:'#e9eef0',brand:'Cisco',model:'C9300-48P',view:'Front',jacks:[...rj,...up],extras:[{kind:'module',x:116,y:-13,w:46,h:27,fill:'#2b3035'},...leds(-158,3),beaconLed(-158)]});
  }
  if(d.kind==='router'){
   // Catalyst 8300-2N2S-4T2X (2RU): two NIM + two SM bays, 4 × 1G RJ-45, 2 × 10G SFP+.

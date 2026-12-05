@@ -6,24 +6,25 @@ import {cableAt} from './builderGuide';
 import {medium} from './board';
 import {portOptic} from './hardware';
 import {portStat,type PortStat} from './portTelemetry';
-import {panelSpec,U_H,type Jack} from './panels';
+import {panelSpec,U_H,jackLegend,plugTagAnchor,type Jack,type PanelSpec} from './panels';
+import {ledState} from './anatomy';
 export {panelSpec,jackFor,faceplatePort,RACK_FACE_W,U_H,type PanelSpec,type Jack} from './panels';
 
 type Plug={kind:'cable'|'optic'|'dac';color:string;bail?:string;lc?:boolean;tag?:string};
 const CABLE_COL:Record<string,string>={'cat6-ethernet':'#2f6fd6','cat6a-ethernet':'#5b4fd0','om4-lc-lc':'#12a5b8','os2-lc-lc':'#d9a400','sfp28-dac':'#3d434a','qsfp28-dac':'#3d434a','qsfp56-dac':'#3d434a','qsfpdd-dac':'#3d434a','mpo12-om4':'#7c3aa8','mpo12-os2':'#c9a000','qsfp28-aoc':'#e07a1f',copper:'#2f6fd6',fiber:'#12a5b8'};
 /* Bail colours: SR beige and LR blue follow common MSA practice; others are illustrative. */
 const BAIL:Record<string,string>={SR:'#d8c9a3',SR4:'#d8c9a3',LR:'#3b6fd6',LR4:'#3b6fd6',CWDM4:'#2f9e6a',FR4:'#e6e6e6',DR4:'#8e5bc6',DR:'#8e5bc6'};
-const portNo=(label:string)=>label.match(/(\d+)(?!.*\d)/)?.[1]??'';
+export const portNo=(label:string)=>label.match(/(\d+)(?!.*\d)/)?.[1]??'';
 
 /** One jack, drawn like the real part: shield/cage, contacts or LC bores, latch, LEDs, and what's plugged in. */
-function JackShape({j,stat,plug,lod,legendInk}:{j:Jack;stat?:PortStat;plug?:Plug;lod:number;legendInk:string}){
+function JackShape({j,stat,plug,lod,legendInk,spec}:{j:Jack;stat?:PortStat;plug?:Plug;lod:number;legendInk:string;spec:PanelSpec}){
  const st=stat?.state,top=j.y<0;
  const link=st==='up'?'#3fdc85':st==='down'?'#f2a33a':'#141a1e';
  const act=st==='up'?'#3fdc85':'#141a1e';
  const poe=stat?.poe?.status==='delivering';
  const ledY=top?j.y-2.2:j.y+j.h+0.8;
- const num=lod>=1&&portNo(j.label);
- const tagEl=plug?.tag&&lod>=1?<text x={j.x+j.w/2} y={top?j.y+j.h+3.6:j.y-1.4} textAnchor="middle" className="fp-plugtag">{plug.tag}</text>:null;
+ const num=lod>=1&&jackLegend(j);
+ const tagEl=plug?.tag&&lod>=1?(()=>{const a=plugTagAnchor(spec,j);return <text x={a.x} y={a.y} textAnchor="middle" className="fp-plugtag">{plug.tag}</text>;})():null;
  const numEl=num?<text x={j.x+j.w/2} y={top?j.y-3:j.y+j.h+4.6} textAnchor="middle" className="fp-portno" style={{fill:legendInk}}>{num}</text>:null;
  if(j.type==='rj45'){
   const latchY=top?j.y+.6:j.y+j.h-2.2;
@@ -81,7 +82,7 @@ function plugFor(board:Board,device:Device,slot?:string):Plug|undefined{
 export function Faceplate({board,device,selected,lod=1,side}:{board:Board;device:Device;selected?:boolean;lod?:number;side?:'front'|'rear'}){
  const s=side?panelSpec(device,{side}):panelSpec(device),x0=-s.w/2,y0=-s.h/2,on=deviceOnline(device);
  const legendInk=s.ink===('#1f2a2f')?'#3a464c':'#aab4ba';
- const jacks=s.jacks.map(j=><JackShape key={j.label} j={j} lod={lod} legendInk={legendInk} stat={j.slot?portStat(board,device,j.slot):undefined} plug={plugFor(board,device,j.slot)}/>);
+ const jacks=s.jacks.map(j=><JackShape key={j.label} j={j} spec={s} lod={lod} legendInk={legendInk} stat={j.slot?portStat(board,device,j.slot):undefined} plug={plugFor(board,device,j.slot)}/>);
  let li=0;
  const sel=(pad=6)=>selected&&<rect x={x0-pad} y={y0-pad} width={s.w+pad*2} height={s.h+pad*2} rx="8" className="fp-selected"/>;
  if(s.shape==='laptop')return <g className="faceplate">
@@ -128,7 +129,7 @@ export function Faceplate({board,device,selected,lod=1,side}:{board:Board;device
   <rect x={x0} y={y0} width={s.w} height={s.h} rx="1.5" fill={s.body} stroke={s.bezel} strokeWidth="1"/>
   <rect x={x0+1.5} y={y0+1.5} width={s.w-3} height="2" fill="#ffffff" opacity=".07"/>
   {s.extras.map((e,i)=>e.kind==='vent'?<g key={i}>{Array.from({length:Math.max(2,Math.floor(e.w/10))},(_,k)=><rect key={k} x={e.x+k*10} y={e.y} width="6" height={e.h} rx="2" fill="#000" opacity=".35"/>)}</g>
-   :e.kind==='led'?(()=>{const lab=s.legend?.[li++];return <g key={i}><circle cx={e.x+e.w/2} cy={e.y+e.h/2} r={e.w/2} fill={on?(lab==='PoE'?'#f2c14a':e.fill):'#2a2f33'} className={on&&lab==='STAT'?'led-blink':''}/>{lab&&lod>=1&&<text x={e.x+e.w+1.6} y={e.y+e.h/2+1.2} className="fp-legend" style={{fill:legendInk}}>{lab}</text>}</g>;})()
+   :e.kind==='led'?(()=>{const lab=s.legend?.[li++];let ls:{color:string;blink:boolean}|null=null;if(lab){try{ls=ledState(board,device,/^(BCN|LOC|ID|UID|BEACON)$/i.test(lab)?'led:BEACON':`led:${lab}`);}catch{ls=null;}}return <g key={i}><circle cx={e.x+e.w/2} cy={e.y+e.h/2} r={e.w/2} fill={ls?ls.color:on?(lab==='PoE'?'#f2c14a':e.fill):'#2a2f33'} className={ls?(ls.blink?'led-blink':''):on&&lab==='STAT'?'led-blink':''}/>{lab&&lod>=1&&<text x={e.x+e.w+1.6} y={e.y+e.h/2+1.2} className="fp-legend" style={{fill:legendInk}}>{lab}</text>}</g>;})()
    :e.kind==='screen'?null
    :e.kind==='text'?<text key={i} x={e.x} y={e.y+e.h/2+2} className="fp-brand" style={{fill:s.ink,opacity:.75}}>{e.text}</text>
    :<g key={i}><rect x={e.x} y={e.y} width={e.w} height={e.h} rx="1.2" fill={e.fill} stroke={e.kind==='psu'?'#5d666c':'#555c63'} strokeWidth=".6"/>

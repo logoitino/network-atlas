@@ -121,7 +121,7 @@ export function runningConfig(d:Device):string{
  if(isSw(d)){const svis={...(n.svis??{})};if(f==='ios'&&!svis['1'])svis['1']={shutdown:true};
   for(const [v,s] of Object.entries(svis).sort((a,b)=>Number(a[0])-Number(b[0]))){L.push(`interface ${f==='nxos'?'vlan':'Vlan'}${v}`);if(s.description)L.push(` description ${s.description}`);L.push(s.ip?(f==='ios'?` ip address ${s.ip} ${s.mask}`:` ip address ${s.ip}/${mask2len(s.mask!)}`):' no ip address');for(const h of n.helpers?.['Vlan'+v]??[])L.push(` ip helper-address ${h}`);if(s.shutdown)L.push(' shutdown');else if(f==='nxos')L.push(' no shutdown');L.push('!');}}
  if(n.ospf){L.push(`router ospf ${n.ospf.pid}`);if(n.ospf.routerId)L.push(` router-id ${n.ospf.routerId}`);for(const p of n.ospf.passive??[])L.push(` passive-interface ${ports(d).includes(p)?(f==='ios'?longIf(d,p):cliName(d,p)):p}`);const perIf=new Set(f==='nxos'?ports(d).map(p=>(n.ifaces?.[p] as IfExt|undefined)?.ospfArea!==undefined?n.ifaces?.[p]?.ip:undefined).filter(Boolean):[]);for(const x of n.ospf.networks)if(!(perIf.has(x.net)&&x.wildcard==='0.0.0.0'))L.push(` network ${x.net} ${x.wildcard} area ${x.area}`);L.push('!');}
- if(f==='ios')L.push('ip forward-protocol nd','ip http server','ip http secure-server');
+ if(f==='ios')L.push('ip forward-protocol nd');
  for(const r of n.routes??[])L.push(f==='ios'?`ip route ${r.prefix} ${r.mask} ${r.nextHop}${r.ad&&r.ad!==1?' '+r.ad:''}`:`ip route ${r.prefix}/${mask2len(r.mask)} ${r.nextHop}`);
  L.push('!');
  {const sv=n.services??{};if(sv.http?.enabled)L.push('ip http server');if(sv.http?.https)L.push('ip http secure-server');if(sv.ssh?.version)L.push(`ip ssh version ${sv.ssh.version}`);
@@ -165,7 +165,7 @@ function addShow(G:G,priv:boolean){
  sh('vlan',c=>S.showVlanBrief(c.b,c.d));sh('vlan brief',c=>S.showVlanBrief(c.b,c.d));
  sh('interfaces status',c=>isSw(c.d)?S.showIntStatus(c.b,c.d):caret(prompt(c.d,c.s),c.raw.toLowerCase().lastIndexOf(' st')+1));sh('interfaces trunk',c=>S.showTrunk(c.b,c.d));
  sh('interface <IF>',(c,a)=>showIf(c,a[0]));sh('interface <IF> transceiver details',(c,a)=>dom(c,a[0]));sh('interface <IF> transceiver',(c,a)=>dom(c,a[0]));
- sh('running-config ospf',c=>{const L=runningConfig(c.d).split('\n');const out:string[]=[`!Command: show running-config ospf`,'',`version 10.3(3) Bios:version 05.47`,'feature ospf',''];let blk:string[]=[];let keep=false;for(const l of L){if(/^\S/.test(l)){if(keep&&blk.length)out.push(...blk);blk=[l];keep=/^router ospf/.test(l);if(/^interface /.test(l))keep=false;}else{blk.push(l);if(/ip router ospf/.test(l))keep=true;}}if(keep)out.push(...blk);return out.filter(l=>!/^ (switchport|no shutdown|description|ip address)/.test(l)||/ip router/.test(l)).join('\n');});
+ if(priv)sh('running-config ospf',c=>{const L=runningConfig(c.d).split('\n');const out:string[]=[`!Command: show running-config ospf`,'',`version 10.3(3) Bios:version 05.47`,'feature ospf',''];let blk:string[]=[];let keep=false;for(const l of L){if(/^\S/.test(l)){if(keep&&blk.length)out.push(...blk);blk=[l];keep=/^router ospf/.test(l);if(/^interface /.test(l))keep=false;}else{blk.push(l);if(/ip router ospf/.test(l))keep=true;}}if(keep)out.push(...blk);return out.filter(l=>!/^ (switchport|no shutdown|description|ip address)/.test(l)||/ip router/.test(l)).join('\n');});
  sh('ip route ospf-1',c=>S.showIpRoute(c.b,c.d,c.rt,r=>r.code==='O'));sh('ip route ospf',c=>S.showIpRoute(c.b,c.d,c.rt,r=>r.code==='O'));
  sh('interface brief',c=>c.f==='nxos'?S.showIntBriefNx(c.b,c.d):S.showIntStatus(c.b,c.d));
  sh('interfaces transceiver',c=>transceivers(c));sh('interfaces diagnostics optics',c=>transceivers(c));
@@ -205,8 +205,9 @@ execG.add('reload',c=>({session:{...c.s,confirm:'reload'},output:(extOf(c.d).sav
 execG.add('clear arp-cache',c=>{c.rt?.clearArp(c.d.id);return ok();}).add('clear ip arp',c=>{c.rt?.clearArp(c.d.id);return ok();});
 
 // ---- global config
+const cfgI=(c:Ctx):R=>({...goto(c,'exec'),output:c.f==='ios'?`*${new Date().toISOString().slice(11,23)}: %SYS-5-CONFIG_I: Configured from console by console`:''});
 const confG=g();
-confG.add('end',c=>goto(c,'exec')).add('exit',c=>goto(c,'exec'));
+confG.add('end',c=>cfgI(c)).add('exit',c=>cfgI(c));
 confG.add('hostname <WORD>',(c,a)=>({board:patchDevice(c.b,c.d.id,{name:a[0].slice(0,40),net:{...cloneNet(c.d),saved:false}})}));
 confG.add('no hostname',c=>({board:patchDevice(c.b,c.d.id,{name:c.f==='nxos'?'switch':c.d.kind==='router'?'Router':'Switch'})}));
 confG.add('enable secret <LINE>',(c,a)=>edit(c,n=>{n.enableSecret=a[0].replace(/^[05]\s+/,'');})).add('no enable secret',c=>edit(c,n=>{delete n.enableSecret;}));
@@ -246,7 +247,7 @@ const len=(l:number)=>n2ip(l===0?0:0xffffffff-(2**(32-l)-1));
 // ---- interface (physical / range / subif / svi)
 const ifG=g();
 const sviKey=(c:Ctx)=>String(c.s.vlan);
-ifG.add('exit',c=>goto(c,'config')).add('end',c=>goto(c,'exec'));
+ifG.add('exit',c=>goto(c,'config')).add('end',c=>cfgI(c));
 ifG.add('description <LINE>',(c,a)=>edit(c,n=>{if(c.s.mode==='loop'){const l=n.loopbacks?.[c.s.port];if(l)l.description=a[0];return;}if(c.s.mode==='svi'){n.svis??={};(n.svis[sviKey(c)]??={}).description=a[0];}else for(const p of targets(c))ifc(n,p).description=a[0];}));
 ifG.add('no description',c=>edit(c,n=>{if(c.s.mode==='svi'){if(n.svis?.[sviKey(c)])delete n.svis[sviKey(c)].description;}else for(const p of targets(c))delete ifc(n,p).description;}));
 const shut=(c:Ctx,down:boolean):R=>{
@@ -312,9 +313,9 @@ for(const o of ['sr','lr','dac','empty'])for(const kw of ['transceiver','optic']
 ifG.add('cable-test',c=>cableTest(c)).add('diag cable-diagnostic',c=>cableTest(c)).add('test cable-diagnostics tdr',c=>cableTest(c));
 
 // ---- vlan / router / dhcp / line
-const vlanG=g();vlanG.add('exit',c=>goto(c,'config')).add('end',c=>goto(c,'exec'));
+const vlanG=g();vlanG.add('exit',c=>goto(c,'config')).add('end',c=>cfgI(c));
 vlanG.add('name <WORD>',(c,a)=>edit(c,n=>{n.vlans??={};for(const v of c.s.vlans??[c.s.vlan!])n.vlans[String(v)]=a[0].slice(0,32);})).add('no name',c=>edit(c,n=>{for(const v of c.s.vlans??[c.s.vlan!])if(n.vlans)n.vlans[String(v)]=`VLAN${String(v).padStart(4,'0')}`;}));
-const rtrG=g();rtrG.add('exit',c=>goto(c,'config')).add('end',c=>goto(c,'exec'));
+const rtrG=g();rtrG.add('exit',c=>goto(c,'config')).add('end',c=>cfgI(c));
 const osp=(c:Ctx,fn:(o:NonNullable<NetExt['ospf']>)=>string|void)=>edit(c,n=>{if(!n.ospf)return '% OSPF process not configured';return fn(n.ospf);});
 rtrG.add('network <A.B.C.D> <WILD> area <AREA>',(c,a)=>osp(c,o=>{const area=isIp(a[2])?ip2n(a[2]):Number(a[2]);o.networks=o.networks.filter(x=>!(x.net===a[0]&&x.wildcard===a[1]));o.networks.push({net:a[0],wildcard:a[1],area});}));
 rtrG.add('no network <A.B.C.D> <WILD> area <AREA>',(c,a)=>osp(c,o=>{o.networks=o.networks.filter(x=>!(x.net===a[0]&&x.wildcard===a[1]));}));
@@ -322,7 +323,7 @@ rtrG.add('router-id <A.B.C.D>',(c,a)=>{const had=(extOf(c.d).ospf?.networks.leng
 rtrG.add('passive-interface <IFX>',(c,a)=>osp(c,o=>{o.passive=[...new Set([...(o.passive??[]),a[0]])];})).add('no passive-interface <IFX>',(c,a)=>osp(c,o=>{o.passive=(o.passive??[]).filter(x=>x!==a[0]);}));
 rtrG.add('passive-interface default',c=>osp(c,o=>{o.passive=[...ports(c.d)];}));
 rtrG.add('default-information originate',()=>ok()).add('auto-cost reference-bandwidth <N>',()=>ok()).add('log-adjacency-changes',()=>ok());
-const dhcpG=g();dhcpG.add('exit',c=>goto(c,'config')).add('end',c=>goto(c,'exec'));
+const dhcpG=g();dhcpG.add('exit',c=>goto(c,'config')).add('end',c=>cfgI(c));
 const pool=(c:Ctx,fn:(p:NonNullable<NetExt['dhcpPools']>[number])=>string|void)=>edit(c,n=>{const p=n.dhcpPools?.find(x=>x.name===c.s.pool);if(!p)return '% Pool removed';const r=fn(p);syncExcluded(n);return r;});
 dhcpG.add('network <A.B.C.D> <MASK>',(c,a)=>isMask(a[1])?pool(c,p=>{p.network=netOf(a[0],a[1]);p.mask=a[1];}):ok('% Invalid mask'));
 dhcpG.add('network <A.B.C.D> <SLASH>',(c,a)=>pool(c,p=>{p.mask=len(Number(a[1].slice(1)));p.network=netOf(a[0],p.mask);}));
@@ -332,7 +333,7 @@ dhcpG.add('dns-server <A.B.C.D>',(c,a)=>pool(c,p=>{p.dns=a[0];})).add('no dns-se
 dhcpG.add('no network',c=>pool(c,p=>{p.network='';p.mask='';})).add('domain-name <WORD>',()=>ok());
 const setLease=(c:Ctx,dd:number,h=0,m=0)=>pool(c,p=>{(p as {leaseMin?:number}).leaseMin=dd*1440+h*60+m;});
 dhcpG.add('lease <N>',(c,a)=>setLease(c,Number(a[0]))).add('lease <N> <N>',(c,a)=>setLease(c,Number(a[0]),Number(a[1]))).add('lease <N> <N> <N>',(c,a)=>setLease(c,Number(a[0]),Number(a[1]),Number(a[2]))).add('lease infinite',c=>setLease(c,36500));
-const lineG=g();lineG.add('exit',c=>goto(c,'config')).add('end',c=>goto(c,'exec'));
+const lineG=g();lineG.add('exit',c=>goto(c,'config')).add('end',c=>cfgI(c));
 const lin=(c:Ctx,fn:(l:NonNullable<NonNullable<NetExt['lines']>['con']>&{transport?:string})=>void)=>edit(c,n=>{n.lines??={};const k=c.s.line??'con';fn((n.lines[k]??={}) as never);});
 lineG.add('password <WORD>',(c,a)=>lin(c,l=>{l.password=a[0];})).add('no password',c=>lin(c,l=>{delete l.password;}));
 type Vty=NonNullable<NetExt['vty']>;
@@ -343,7 +344,7 @@ lineG.add('transport input ssh telnet',c=>vtyE(c,v=>{v.transport=['ssh','telnet'
 lineG.add('access-class <WORD> in',(c,a)=>vtyE(c,v=>{v.acl=a[0];})).add('no access-class <WORD> in',c=>vtyE(c,v=>{delete v.acl;}));
 lineG.add('exec-timeout <N> <N>',(c,a)=>lin(c,l=>{(l as {timeout?:string}).timeout=`${a[0]} ${a[1]}`;})).add('logging synchronous',c=>lin(c,l=>{(l as {sync?:boolean}).sync=true;}));
 
-const aclG=g();aclG.add('exit',c=>goto(c,'config')).add('end',c=>goto(c,'exec'));
+const aclG=g();aclG.add('exit',c=>goto(c,'config')).add('end',c=>cfgI(c));
 const grammarFor:Record<CliMode,G>={user:userG,exec:execG,config:confG,if:ifG,'if-range':ifG,subif:ifG,svi:ifG,loop:ifG,po:ifG,acl:aclG,vlan:vlanG,router:rtrG,dhcp:dhcpG,line:lineG};
 
 // ------------------------------------------------------------------ handlers needing more code
@@ -467,7 +468,7 @@ export function runIos(b:Board,d:Device,session:CliSession,raw:string,rt?:NetRun
  if(s.confirm==='password'){const n=extOf(d);delete s.confirm;const good=trimmed===(n.enableSecret??n.enablePassword);if(good)return {board:b,session:{mode:'exec',port:'',history:s.history},output:''};const tries=(s.tries??0)+1;if(tries>=3)return {board:b,session:{mode:'user',port:'',history:s.history},output:'% Bad secrets\n'};return {board:b,session:{...s,confirm:'password',tries},output:'Password: '};}
  if(!trimmed)return done({});
  if(rt){const nb=syncSticky(b,d,rt);if(nb!==b){b=nb;d=at(b,d.id)!;}}
- if(/^(\^z|ctrl-z|\x1a)$/i.test(trimmed))return done(s.mode==='user'||s.mode==='exec'?{}:{session:{mode:'exec',port:'',history:s.history}});
+ if(/^(\^z|ctrl-z|\x1a)$/i.test(trimmed))return done(s.mode==='user'||s.mode==='exec'?{}:{session:{mode:'exec',port:'',history:s.history},output:f==='ios'?`*${new Date().toISOString().slice(11,23)}: %SYS-5-CONFIG_I: Configured from console by console`:''});
  CUR=d;
  const ctx:Ctx={b,d,s,rt,raw:line,f};
  // `do` from configuration modes
@@ -689,7 +690,7 @@ execG.add('show clock',c=>ok(clockNow(c.d))).add('show clock detail',c=>{const x
 userG.add('show clock',c=>ok(clockNow(c.d)));
 execG.add('show ip ssh',c=>{const n=extOf(c.d),bits=n.rsaKeyBits;return ok(bits?`SSH Enabled - version ${n.services?.ssh?.version===2?'2.0':'1.99'}\nAuthentication methods:publickey,keyboard-interactive,password\nAuthentication timeout: 120 secs; Authentication retries: 3\nMinimum expected Diffie Hellman key size : 2048 bits\nIOS Keys in SECSH format(ssh-rsa, base64 encoded): ${hostLabel(c.d)}.${n.domain}\nssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAAA${btoa(c.d.id).slice(0,40)}...`:'SSH Disabled - version 1.99\n%Please create RSA keys to enable SSH (and of atleast 768 bits for SSH v2).\nAuthentication timeout: 120 secs; Authentication retries: 3');});
 execG.add('show ssh',c=>ok(extOf(c.d).rsaKeyBits?'Connection Version Mode Encryption  Hmac         State                 Username\n%No SSHv2 server connections running.':'%No SSHv1 server connections running.\n%No SSHv2 server connections running.'));
-execG.add('show users',c=>ok(['    Line       User       Host(s)              Idle       Location','*  0 con 0                idle                 00:00:00   ','','  Interface    User               Mode         Idle     Peer Address'].join('\n')));userG.add('show users',c=>(execG.parse('show users') as {run:(c:Ctx,a:string[])=>R}).run(c,[]));
+execG.add('show users',c=>{const vs=((c.d.net??{}) as {vtySessions?:{line:number;user:string;from:string}[]}).vtySessions??[];return ok(['    Line       User       Host(s)              Idle       Location','*  0 con 0                idle                 00:00:00   ',...vs.map(v=>`   ${String(v.line+1).padStart(2)} vty ${v.line}     ${v.user.padEnd(10)} idle                 00:00:00 ${v.from}`),'','  Interface    User               Mode         Idle     Peer Address'].join('\n'));});userG.add('show users',c=>(execG.parse('show users') as {run:(c:Ctx,a:string[])=>R}).run(c,[]));
 execG.add('show ntp status',c=>{const x=extOf(c.d).services?.ntp;const synced=Boolean(x?.servers?.length||x?.master);return ok(synced?`Clock is synchronized, stratum ${x?.master?(x.stratum??8):3}, reference is ${x?.master?'127.127.1.1':x!.servers![0]}\nnominal freq is 250.0000 Hz, actual freq is 250.0000 Hz, precision is 2**10\nntp uptime is 135400 (1/100 of seconds), resolution is 4000\nreference time is E9B3C1F4.4A3D70A4 (${clockNow(c.d).slice(1)})\nclock offset is 0.0000 msec, root delay is 0.00 msec\nroot dispersion is 2.31 msec, peer dispersion is 1.20 msec`:'Clock is unsynchronized, stratum 16, no reference clock\nnominal freq is 250.0000 Hz, actual freq is 250.0000 Hz, precision is 2**10');});
 execG.add('show ntp associations',c=>{const x=extOf(c.d).services?.ntp;return ok(['','  address         ref clock       st   when   poll reach  delay  offset   disp',...(x?.master?[`*~127.127.1.1     .LOCL.          ${String((x.stratum??8)-1).padStart(2)}      6     16   377  0.000   0.000  1.204`]:[]),...(x?.servers??[]).map((y,i)=>`${i===0&&!x?.master?'*':'+'}~${y.padEnd(15)} 127.127.1.1      2     22     64   377  1.012  -0.218  2.155`),' * sys.peer, # selected, + candidate, - outlyer, x falseticker, ~ configured'].join('\n'));});
 execG.add('show snmp community',c=>{const cm=extOf(c.d).services?.snmp?.communities??[];return ok(cm.map(k=>`\nCommunity name: ${k.name}\nCommunity Index: ${k.name}\nCommunity SecurityName: ${k.name}\nstorage-type: nonvolatile        active\naccess: ${k.mode==='rw'?'read-write':'read-only'}`).join('\n')||'% SNMP agent not enabled');});

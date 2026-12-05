@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {EXERCISES,PENDING_EXERCISES} from '../src/exercises/index.ts';
+import {EXERCISES,PENDING_EXERCISES,catalogStages} from '../src/exercises/index.ts';
 import {SKILLS,SKILL_IDS,EXERCISE_SKILLS,PENDING_IDS,mastery,recommend,learningPath,adaptiveHint,type Progress,type SkillId} from '../src/exercises/skills.ts';
 
 const done=(ids:string[],extra:Partial<Progress['exercises'][string]>={}):Progress=>({exercises:Object.fromEntries(ids.map(id=>[id,{best:1,completedAt:1,hintsUsed:0,answersShown:0,timeS:60,...extra}]))});
@@ -56,4 +56,18 @@ test('adaptive hints escalate with failed checks',()=>{
  const t=EXERCISES[0].tasks[0];
  assert.deepEqual([0,1,2,3,4,9].map(n=>adaptiveHint(t,n)),['none','nudge','hint','hint','answer','answer']);
  assert.equal(adaptiveHint({...t,hint:undefined,solution:undefined},5),'nudge');
+});
+
+test('inside a stage, the next exercise of that stage is recommended first',()=>{
+ const path=learningPath();
+ for(const st of path){if(st.exercises.length<2)continue;
+  const p=done([st.exercises[0]]);const r=recommend(p);
+  assert.equal(r[0].exercise,st.exercises[1],`${st.stage}: after ${st.exercises[0]}`);assert.equal(r[0].reason,`Next in ${st.stage}.`);
+  assert.equal(new Set(r.map(x=>x.exercise)).size,r.length,'no duplicates');}
+ const zero=path[0];assert.equal(zero.stage,'Zero to network');
+ const r=recommend(done(['meet-your-switch','first-boot']));assert.equal(r[0].exercise,zero.exercises[zero.exercises.indexOf('first-boot')+1]);
+});
+test('catalogStages groups every live exercise by stage in learning-path order',()=>{
+ const cs=catalogStages();assert.deepEqual(cs.map(s=>s.stage),learningPath().map(s=>s.stage));
+ assert.deepEqual(cs.flatMap(s=>s.exercises.map(e=>e.id)),EXERCISES.map(e=>e.id));
 });

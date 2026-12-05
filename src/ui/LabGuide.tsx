@@ -2,7 +2,7 @@ import {useEffect,useMemo,useRef,useState} from 'react';
 import type {Board} from '../board';
 import type {NetRuntime} from '../net/types';
 import type {Exercise,ExerciseTask} from '../exercises/types';
-import {EXERCISES,UI_SOLVERS} from '../exercises/index';
+import {EXERCISES,UI_SOLVERS,catalogStages} from '../exercises/index';
 import {adaptiveHint} from '../exercises/skills';
 
 export const EXERCISE_KEY='network-atlas-exercise-v1';
@@ -56,7 +56,7 @@ export function LabGuide({board,rt,state,setState,onStart,onRunSolution,onFocus,
    <button onClick={onClose} aria-label="Close exercise panel">×</button>
   </header>
   {!ex?<div className="lg-body">
-   <p className="fine">Each exercise loads a starting topology and checks your work live — like a Packet Tracer activity. Configure with the CLI, the Config tab or the Desktop.</p>
+   <p className="fine">Each exercise loads a starting topology and checks your work live. Configure with the CLI, the Config tab or the Desktop.</p>
    <div className="lg-filters" role="group" aria-label="Exercise tracks">{tracks.map(t=><button key={t} aria-pressed={filter===t} onClick={()=>setFilter(t)}>{t}</button>)}</div>
    <ol className="lg-catalog">{EXERCISES.filter(e=>filter==='All'||e.track===filter).map(e=><li key={e.id}><button onClick={()=>onStart(e)} aria-label={`Start ${e.title}`}>
     <span className="lg-level" style={{background:LEVEL_COLOR[e.level]}}>{e.level}</span><strong>{e.title}</strong><small>{e.summary}</small><span className="lg-meta">{e.track} · {e.tasks.length} tasks · ~{e.minutes} min</span></button></li>)}
@@ -88,12 +88,17 @@ export function LabGuide({board,rt,state,setState,onStart,onRunSolution,onFocus,
  </section>;
 }
 
-/** Catalog page for the Guided exercises tab: opens an exercise inside the Network Builder. */
+/** Catalog page for the Guided exercises tab: a numbered learning path by stage, with progress and the next activity. */
 export function ExerciseCatalog({onOpen}:{onOpen:(id:string)=>void}){
- const tracks=[...new Set(EXERCISES.map(e=>e.track))];
+ const stages=catalogStages();
+ let prog:Record<string,{completedAt?:number;best?:number}>={};try{prog=JSON.parse(localStorage.getItem('network-atlas-progress-v1')||'{}').exercises??{};}catch{prog={};}
+ const all=stages.flatMap(s=>s.exercises),next=all.find(e=>!prog[e.id]?.completedAt);
+ const doneN=all.filter(e=>prog[e.id]?.completedAt).length;
+ let n=0;
  return <section className="ex-catalog" aria-label="Guided exercise catalog">
-  <header><h2>Guided exercises</h2><p>Packet Tracer-style activities that run inside the Network Builder with live checks, hints and model answers. Pick one to open it as a floating panel beside your topology.</p></header>
-  {tracks.map(t=><div key={t} className="ex-track"><h3>{t}</h3><div className="ex-grid">{EXERCISES.filter(e=>e.track===t).map(e=><button key={e.id} className="ex-card" onClick={()=>onOpen(e.id)} aria-label={`Open ${e.title} in Network Builder`}>
-   <span className="lg-level" style={{background:LEVEL_COLOR[e.level]}}>{e.level}</span><strong>{e.title}</strong><small>{e.summary}</small><span className="lg-meta">{e.tasks.length} tasks · ~{e.minutes} min</span></button>)}</div></div>)}
+  <header><h2>Guided exercises</h2><p>A step-by-step path from your first switch to a data center. Each activity opens beside your topology with live checks, hints and model answers. New to networking? Start with <b>Zero to network</b>.</p>
+   <div className="ex-progress"><div className="sk-bar"><span style={{width:`${Math.round(doneN/Math.max(1,all.length)*100)}%`}}/></div><span>{doneN} of {all.length} complete</span>{next&&<button className="primary" onClick={()=>onOpen(next.id)}>{doneN?'Continue':'Start'}: {next.title}</button>}</div></header>
+  {stages.map((st,si)=>{const sd=st.exercises.filter(e=>prog[e.id]?.completedAt).length;return <div key={st.stage} className="ex-track"><h3><span className="ex-stage-n">{si+1}</span>{st.stage}<small>{sd}/{st.exercises.length}</small></h3><div className="ex-grid">{st.exercises.map(e=>{n++;const done=Boolean(prog[e.id]?.completedAt),isNext=next?.id===e.id;return <button key={e.id} className={`ex-card${done?' done':''}${isNext?' next':''}`} onClick={()=>onOpen(e.id)} aria-label={`Open ${e.title} in Network Builder`}>
+   <span className="ex-num">{done?'✓':n}</span><span className="lg-level" style={{background:LEVEL_COLOR[e.level]}}>{e.level}</span><strong>{e.title}</strong><small>{e.summary}</small><span className="lg-meta">{e.tasks.length} tasks · ~{e.minutes} min{isNext?' · Up next':''}</span></button>;})}</div></div>;})}
  </section>;
 }

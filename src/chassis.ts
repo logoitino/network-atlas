@@ -2,7 +2,7 @@ import * as T from 'three';
 import {applianceModels,deviceModelLabel,internalAssemblies,realPortName,references,type InternalPartInfo,type Reference} from './references.ts';
 import type {Board,Device,Kind} from './board.ts';
 import {basePorts,carrier,deviceUnits,portMedium,ports} from './board.ts';
-import {panelSpec,usesPanelPorts,ledLegend,RACK_FACE_W,type Extra,type Jack,type PanelSpec} from './panels.ts';
+import {panelSpec,usesPanelPorts,ledLegend,jackLegend,RACK_FACE_W,type Extra,type Jack,type PanelSpec} from './panels.ts';
 import {deviceOnline,fanBays,hasDualPsu,portOptic,psuBays,psuPair,transceivers} from './hardware.ts';
 import {deviceComponents,ledState} from './anatomy.ts';
 import {physicalPortPositions} from './physicalPorts.ts';
@@ -739,7 +739,7 @@ function addExtra(c:Ctx,s:Surface,e:Extra,psuIndex:number,bodyDepth:number){
    if(name)m.userData.statusLed=name;if(st?.blink){m.userData.blinkLed=true;m.name=`status LED ${name} (blinking)`;}
    return;
   }
-  case 'button':{kit.on(s,c.root,e.w,e.h,1.2*q,cx,cy,0,hexColor(e.fill,0xc9d1d6),`${e.text??'service'} button`,.4,.4);return;}
+  case 'button':{kit.on(s,c.root,e.w,e.h,1.2*q,cx,cy,0,hexColor(e.fill,0xc9d1d6),`${e.label??e.text??'service'} button`,.4,.4);return;}
   case 'ground':{kit.on(s,c.root,e.w,e.h,1*q,cx,cy,0,0xb87333,'ground lug',.8,.3);kit.on(s,c.root,e.w*.35,e.h*.35,1.6*q,cx,cy,0,0xc0c6ca,'ground screw',.7,.3);return;}
   case 'screen':{kit.on(s,c.root,e.w,e.h,.6*q,cx,cy,0,c.online?0x1e5c6b:0x131a1e,'screen',.1,.3,c.online?0x1c5966:0,c.online?.55:0);return;}
   case 'text':{
@@ -853,7 +853,7 @@ function buildRack(c:Ctx,scale:'map'|'inspect'){
 /** Map each LED extra to its legend name in decal order (sorted by x then y). */
 function setLedNames(c:Ctx,s:PanelSpec){
  const m=c.ledNames??new Map<Extra,string>();c.ledNames=m;
- s.extras.filter(e=>e.kind==='led').sort((a,b)=>a.x-b.x||a.y-b.y).forEach((e,i,all)=>m.set(e,s.legend?.[i]??(all.length===1?'STATUS':`LED${i+1}`)));
+ s.extras.filter(e=>e.kind==='led').sort((a,b)=>a.x-b.x||a.y-b.y).forEach((e,i,all)=>m.set(e,s.legend?.[i]??e.label??(all.length===1?'STATUS':`LED${i+1}`)));
 }
 /** Invisible, pickable boxes over every anatomy component (userData.component = component id). */
 function addComponentTargets(c:Ctx,front:Surface,rear:Surface){
@@ -1000,7 +1000,7 @@ function panelDecal(c:Ctx,s:Surface,scale:'map'|'inspect'){
   for(const j of spec.jacks){
    if(j.type==='blank')continue;const below=belowOf(spec.jacks,j),cage=j.type==='sfp'||j.type==='qsfp';
    g.font=font(Math.min(3.2,Math.max(2.2,j.w*.36)));g.textAlign='center';g.textBaseline=below?'top':'bottom';
-   g.fillText(portNumber(j.label),X(j.x+j.w*(cage?.66:.5)),below?Y(j.y+j.h+.45):Y(j.y-.45));
+   g.fillText(jackLegend(j),X(j.x+j.w*(cage?.66:.5)),below?Y(j.y+j.h+.45):Y(j.y-.45));
   }
   // Status LED legends to the right of each LED.
   const leds=spec.extras.filter(e=>e.kind==='led').sort((a,b)=>a.x-b.x||a.y-b.y),legend=spec.legend??ledLegend(spec.brand,spec.model,d.kind);
