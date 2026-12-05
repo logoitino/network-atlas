@@ -39,14 +39,14 @@ export function HoverTools({
  const online=deviceOnline(d);
  const attached=board.cables.filter(c=>c.a.device===d.id||c.b.device===d.id);
  const upCount=attached.filter(c=>carrier(board,c)).length;
- const placeBelow=anchor.topEdge<76;
- const top=placeBelow?anchor.bottomEdge+12:Math.max(8,anchor.topEdge-76);
+ const placeBelow=anchor.topEdge<118;
+ const top=placeBelow?anchor.bottomEdge+10:anchor.topEdge-10;
  const left=Math.max(10,Math.min(Math.max(10,stageWidth-350),anchor.x-165));
  const linkingOther=Boolean(linkSource&&linkSource!==d.id);
  const linkingSelf=linkSource===d.id;
 
  return <div
-  className="hover-palette"
+  className={placeBelow?'hover-palette below':'hover-palette above'}
   role="toolbar"
   aria-label={`Quick tools for ${d.name}`}
   style={{left:`${left}px`,top:`${top}px`}}
