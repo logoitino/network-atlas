@@ -1,0 +1,7 @@
+/node_modules/
+/dist/
+/network-atlas-uplink-pilot.html
+/*.png
+/*.bundle
+/*.zip
+__pycache__/
