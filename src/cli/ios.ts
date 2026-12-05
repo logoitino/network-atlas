@@ -493,9 +493,7 @@ export function runIos(b:Board,d:Device,session:CliSession,raw:string,rt?:NetRun
  }
  const G=grammarFor[s.mode];
  if(trimmed.endsWith('?')){
-  const routedIf=s.mode==='subif'||s.mode==='svi'||s.mode==='loop'||!isSw(d)||(s.mode==='if'&&Boolean(extOf(d).ifaces?.[s.port]?.routed));
-  const hide=(k:string)=>(routedIf&&(k==='switchport'||k==='spanning-tree')&&s.mode!=='if'||(!isSw(d)&&(k==='switchport'||k==='spanning-tree')))||(k==='encapsulation'&&s.mode!=='subif')||(k==='feature'&&f!=='nxos')||(['transceiver','optic','cable-test','speed','duplex'].includes(k)&&(s.mode==='subif'||s.mode==='svi'||s.mode==='loop'))||(k==='vlan'&&!isSw(d)&&s.mode==='config');
-  const h=G.help(line,hide);
+  const h=G.help(line,helpHide(d,s));
   if('lines' in h)return done({output:h.lines.join('\n')});
   return done({output:errText(h.error,pr,msgs,line)});
  }
@@ -708,3 +706,15 @@ execG.add('show platform',c=>{const hw=hwOf(c.d);return ok([`Chassis type: ${pid
 confG.add('ip default-gateway <A.B.C.D>',(c,a)=>edit(c,n=>{n.defaultGateway=a[0];return n.ipRouting&&c.f==='ios'?'':undefined;})).add('no ip default-gateway',c=>edit(c,n=>{delete n.defaultGateway;})).add('no ip default-gateway <A.B.C.D>',c=>edit(c,n=>{delete n.defaultGateway;}));
 const redirects=(c:Ctx)=>{const gw=extOf(c.d).defaultGateway;return `${gw?`Default gateway is ${gw}`:'Default gateway is not set'}\n\nHost               Gateway           Last Use    Total Uses  Interface\nICMP redirect cache is empty`;};
 execG.add('show ip redirects',c=>ok(redirects(c)));userG.add('show ip redirects',c=>ok(redirects(c)));
+
+/** Keywords IOS hides from `?` in this context (switchport on routers, encapsulation outside subinterfaces …). */
+export function helpHide(d:Device,s:CliSession):(k:string)=>boolean{const f=flavorOf(d);
+ const routedIf=s.mode==='subif'||s.mode==='svi'||s.mode==='loop'||!isSw(d)||(s.mode==='if'&&Boolean(extOf(d).ifaces?.[s.port]?.routed));
+ return (k:string)=>(routedIf&&(k==='switchport'||k==='spanning-tree')&&s.mode!=='if'||(!isSw(d)&&(k==='switchport'||k==='spanning-tree')))||(k==='encapsulation'&&s.mode!=='subif')||(k==='feature'&&f!=='nxos')||(['transceiver','optic','cable-test','speed','duplex'].includes(k)&&(s.mode==='subif'||s.mode==='svi'||s.mode==='loop'))||(k==='vlan'&&!isSw(d)&&s.mode==='config');}
+export type IosCand={kws:{k:string;help:string}[];args:{name:string;help:string;arg:Arg;iface:boolean}[];runnable:boolean;global:boolean};
+/** Structured view of what may follow `lead` in this mode (falls back to global config inside sub-modes, as IOS does). */
+export function iosCandidates(d:Device,s:CliSession,lead:string):IosCand|undefined{CUR=d;try{
+ const at2=(G:G)=>{const w=G.walk(lead);return 'error' in w?undefined:w.node;};
+ let n=at2(grammarFor[s.mode]),global=false;if(!n&&!['user','exec','config'].includes(s.mode)&&lead.trim()){n=at2(confG);global=Boolean(n);}
+ if(!n)return;const hide=lead.trim()?()=>false:helpHide(d,s);
+ return {kws:[...n.kw].filter(([k])=>!hide(k)).map(([k,v])=>({k,help:v.help??''})),args:n.args.map(a=>({name:a.arg.name,help:a.arg.help,arg:a.arg,iface:a.arg===ifArg||a.arg===ifxArg||a.arg===rangeArg})),runnable:Boolean(n.run),global};}finally{CUR=undefined;}}

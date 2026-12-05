@@ -898,3 +898,16 @@ kbd{display:inline-block;min-width:18px;padding:1px 5px;margin:0 2px;border:1px 
 .ex-card{position:relative}.ex-num{position:absolute;top:8px;right:10px;font:700 11px ui-monospace,monospace;color:#7b8c94}
 .ex-card.done{border-color:#9fd3b8!important;background:#f4fbf7!important}.ex-card.done .ex-num{color:#178a52}
 .ex-card.next{box-shadow:0 0 0 2px #17a35f}
+/* v25 configuring: bulk ports, history */
+.bulk-ports{display:grid;gap:8px}.bulk-ports header{display:flex;align-items:center;gap:8px}.bulk-ports header .fine{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.bulk-ports header button{min-height:24px;padding:0 9px}
+.history-panel{position:absolute;z-index:9;top:10px;right:10px;width:330px;max-height:calc(100% - 170px);display:flex;flex-direction:column;background:#fff;color:#14232b;border:1px solid #cfd9de;border-top:4px solid #14232b;border-radius:12px;box-shadow:0 14px 36px rgba(15,30,38,.22);font-size:12.5px}
+.history-panel header{display:flex;align-items:center;padding:7px 10px;border-bottom:1px solid #e3eaee}.history-panel header button{min-height:24px;min-width:24px;padding:0 6px}
+.history-panel>p{margin:6px 10px}
+.hist-list{list-style:none;margin:0;padding:0 8px 8px;overflow:auto;display:grid;gap:2px}
+.hist-list button{display:flex;justify-content:space-between;gap:8px;width:100%;min-height:0;padding:5px 8px;text-align:left;background:transparent!important;border:1px solid transparent!important;color:#14232b!important;border-radius:6px}
+.hist-list button:hover{background:#f2f7f5!important;border-color:#cfe6d9!important}.hist-list button span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.hist-list small{color:#7b8c94;flex:0 0 auto}
+.hist-future button{opacity:.6}.hist-now{padding:4px 8px;font-weight:700;color:#17a35f}
+.bulk-ports .cfg-grid3{grid-template-columns:repeat(auto-fit,minmax(120px,1fr))}.bulk-ports label,.bulk-ports input,.bulk-ports select{min-width:0;max-width:100%}
+.bulk-ports .cfg-check{align-items:flex-start;line-height:1.35}
+.history-panel>p.fine{color:#5b6d76}.history-panel{width:360px}
+.bulk-sel{display:flex;flex-wrap:wrap;gap:4px;align-items:center;font-size:11.5px;color:#5b6d76}.bulk-sel button{min-height:22px;padding:0 8px;font-size:11px}
