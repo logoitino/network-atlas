@@ -9,6 +9,7 @@ import {cliName,resolveIf,extOf,cloneNet,patchDevice,hostLabel,mask2len,parseCid
 import {portMedium} from '../board.ts';
 import {orderedPorts as ports} from './common.ts';
 import * as S from './show.ts';
+import {portTraffic} from '../net/trafficStore.ts';
 import type {CliSession,CliResult} from './ios.ts';
 
 export const fbossPrompt=(d:Device,_s:CliSession)=>`[root@${hostLabel(d).toLowerCase()} ~]#`;
@@ -49,6 +50,8 @@ export function runFboss(b:Board,d:Device,session:CliSession,raw:string,rt?:NetR
  if(/^fboss2 show interface( \S+)?$/.test(line)){
   const rows=ports(d).map((p,i)=>{const st=portStat(b,d,p),c=n.ifaces?.[p];return [cliName(d,p),st.state==='up'?'up':'down',speed(d,p),String(2000+i+1),'9412',c?.ip?`${c.ip}/${mask2len(c.mask!)}`:'',c?.description??''];});
   return out(table(['Interface','Status','Speed','VLAN','MTU','Addresses','Description'],rows));}
+ if(line==='fboss2 show interface counters'){const rows=ports(d).map(p=>{const t=portTraffic(d.id,p),st=portStat(b,d,p),up=st.state==='up';const ib=up?st.counters.inBytes+(t?Math.round(t.inBps/8*300):0):0,ob=up?st.counters.outBytes+(t?Math.round(t.outBps/8*300):0):0;return [cliName(d,p),String(ib),String(Math.round(ib/900)),String(ob),String(Math.round(ob/900)),String(t?Math.round(t.dropsPps):0),String(Math.round(t?.inBps??(up?300:0))),String(Math.round(t?.outBps??(up?420:0)))];});
+  return out(table(['Interface','InBytes','InUcastPkts','OutBytes','OutUcastPkts','OutDiscards','InBps','OutBps'],rows));}
  if(line==='fboss2 show lldp'){const ns=S.neighbors(b,d);return out(table(['Local Int','Status','Expected-Peer','LLDP-Peer','Peer-Int','Platform','Peer Description'],ns.map(x=>[cliName(d,x.p),'up','--',x.peer.name,cliName(x.peer,x.peerPort),pidOf(x.peer),x.peer.name.slice(0,24)])));}
  if(line==='fboss2 show arp'){const a=(rt?.arp(b,d.id)??[]).filter(r=>r.type!=='self'&&!Object.values(n.ifaces??{}).some(x=>x.ip===r.ip)&&!Object.values(n.svis??{}).some(x=>x.ip===r.ip));return out(table(['IP Address','MAC Address','Interface','VLAN','State','TTL','CLASSID','Voq Switch','Resolved Since'],a.map(r=>[r.ip,fmtMac(r.mac),ifn(d,r.iface),vlanOf(d,r.iface),'REACHABLE',String(Math.max(1,300-r.age*60)),'0','--','--'])));}
  if(line==='fboss2 show ndp')return out(table(['IP Address','MAC Address','Port','VLAN','State','TTL','CLASSID','Voq Switch','Resolved Since'],[]));

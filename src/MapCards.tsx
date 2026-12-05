@@ -79,7 +79,7 @@ export function DeviceCard({board,device,onPatch,onPort,onClose,onChassis,onCLI,
    const used=all.filter(p=>cableAt(board,{device:d.id,port:p})),free=all.filter(p=>!used.includes(p));
    if(all.length<=12)return <div className="map-card-ports">{all.map(chip)}</div>;
    return <><div className="map-card-ports">{used.map(chip)}{free.slice(0,Math.max(0,6-used.length)).map(chip)}</div>
-    <details className="all-ports"><summary>All {all.length} ports · {used.length} cabled</summary><div className="port-mini-grid">{all.map(p=>{const c=cableAt(board,{device:d.id,port:p});return <button key={p} className={`mini-port ${!c?'free':carrier(board,c)?'up':'down'}`} onClick={()=>onPort(p)} title={`${realPortName(d,p)} (${p})`}>{realPortName(d,p).replace(/^(GigabitEthernet|TenGigabitEthernet|TwentyFiveGigE|HundredGigE|Ethernet)/,'')}</button>;})}</div></details></>;
+    <details className="all-ports"><summary>All {all.length} ports · {used.length} cabled</summary><div className="port-mini-grid">{all.map(p=>{const c=cableAt(board,{device:d.id,port:p});return <button key={p} className={`mini-port ${!c?'free':carrier(board,c)?'up':'down'}`} onClick={()=>onPort(p)} title={`${realPortName(d,p)} (${p})`}>{realPortName(d,p).replace(/^TenGigabitEthernet/,'Te').replace(/^TwentyFiveGigE/,'Twe').replace(/^HundredGigE/,'Hu').replace(/^GigabitEthernet/,'Gi').replace(/^Ethernet/,'Eth')}</button>;})}</div></details></>;
   })()}
   <div className="map-card-row">
    {d.kind!=='patch'&&<button onClick={()=>onPatch({power:!d.power},`${d.name}: power ${d.power?'off':'on'}.`)}>{d.power?'Power off':'Power on'}</button>}

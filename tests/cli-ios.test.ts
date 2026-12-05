@@ -127,7 +127,7 @@ test('FBOSS fboss2 show port and set port state',()=>{
 
 test('Windows ipconfig / renew / ping and Linux ip addr against a stub runtime',()=>{
  let b=lab();const rt=stubRt();
- assert.match(runHostCommand(b,rt,'ws','ipconfig').output,/Ethernet adapter Ethernet:[\s\S]*Autoconfiguration IPv4 Address/);
+ assert.match(runHostCommand(b,rt,'ws','ipconfig').output,/Ethernet adapter Ethernet:[\s\S]*IPv4 Address[. ]+: 0\.0\.0\.0/);
  const rn=runHostCommand(b,rt,'ws','ipconfig /renew');b=rn.board;assert.match(rn.output,/IPv4 Address[. ]+: 10\.0\.10\.50/);
  assert.match(runHostCommand(b,rt,'ws','ipconfig /all').output,/Physical Address[. ]+: 02-[0-9A-F]{2}-/);
  const p=runHostCommand(b,rt,'ws','ping -n 2 srv1').output;assert.match(p,/Pinging srv1 \[10\.0\.20\.12\] with 32 bytes of data:\nReply from 10\.0\.20\.12: bytes=32/);assert.match(p,/Sent = 2, Received = 2, Lost = 0 \(0% loss\)/);
@@ -174,4 +174,66 @@ test('Junos rollback history and FBOSS ECMP routes / bgp / usage error',()=>{
  assert.match(runLiveCli(fb,'mp',initialCli,'ip route',rt).output,/10\.20\.0\.0\/16 proto bgp metric 20\n\tnexthop via 10\.1\.0\.1 dev fboss2001 weight 1/);
  assert.match(runLiveCli(fb,'mp',initialCli,'fboss2 show bgp summary',rt).output,/10\.1\.0\.1\s+65000\s+ESTABLISHED/);
  assert.match(runLiveCli(fb,'mp',initialCli,'fboss2 show bogus',rt).output,/^error: show bogus: subcommand not found/);
+});
+
+test('round 2: EtherChannel, ACL, NAT, port-security, STP root, ECMP, router idle ports, NX-OS OSPF/ping',()=>{
+ let b=lab();
+ let r=run(b,'sw',['conf t','int ra g1/0/3-4','channel-group 1 mode active','exit','int po1','switchport mode trunk','end']);
+ assert.equal((r.d.net!.ifaces!.Cu3 as {channelGroup?:{id:number}}).channelGroup!.id,1);assert.equal(r.d.portProfiles!.Cu4.mode,'trunk');
+ assert.match(runLiveCli(r.b,'sw',initialCli,'show etherchannel summary').output,/1      Po1\(SD\)\s+LACP\s+Gi1\/0\/3\(D\) Gi1\/0\/4\(D\)/);
+ r=run(r.b,'sw',['conf t','access-list 10 permit 10.0.10.0 0.0.0.255','ip access-list extended WEB','permit tcp any host 10.0.20.12 eq 80','deny ip any any log','exit','int vlan 10','ip access-group WEB in','exit','spanning-tree vlan 10 root primary','int g1/0/1','switchport mode access','switchport port-security','switchport port-security maximum 2','switchport port-security violation restrict','end']);
+ const n=r.d.net!;assert.deepEqual(n.acls!['10'].rules[0],{seq:10,action:'permit',src:'10.0.10.0',srcWild:'0.0.0.255'});
+ assert.deepEqual(n.acls!.WEB.rules[0],{seq:10,action:'permit',proto:'tcp',src:'any',dst:'host 10.0.20.12',dport:80});
+ assert.equal((n.svis!['10'] as {aclIn?:string}).aclIn,'WEB');assert.equal(n.stpVlan!['10'],24576);assert.deepEqual(n.ifaces!.Cu1.portSecurity,{max:2,violation:'restrict'});
+ assert.match(runLiveCli(r.b,'sw',initialCli,'show access-lists').output,/Extended IP access list WEB\n    10 permit tcp any host 10\.0\.20\.12 eq www\n    20 deny ip any any log/);
+ assert.match(runLiveCli(r.b,'sw',initialCli,'show port-security').output,/Gi1\/0\/1\s+2\s+\d+\s+0\s+Restrict/);
+ const rr=run(lab(),'r1',['conf t','int g0/0/0','ip nat inside','int g0/0/1','ip nat outside','exit','access-list 1 permit 10.0.0.0 0.255.255.255','ip nat inside source list 1 interface g0/0/1 overload','ip nat inside source static 10.0.10.5 203.0.113.5','end']);
+ assert.deepEqual(rr.d.net!.nat,{overload:{acl:'1',iface:'Cu2'},static:[{inside:'10.0.10.5',outside:'203.0.113.5'}]});assert.equal(rr.d.net!.ifaces!.Cu1.nat,'inside');
+ assert.match(runLiveCli(rr.b,'r1',initialCli,'show ip nat translations').output,/---  203\.0\.113\.5\s+10\.0\.10\.5/);
+ // idle router ports read administratively down; no shutdown brings them up with syslog
+ assert.match(runLiveCli(b,'r1',initialCli,'show ip int brief').output,/GigabitEthernet0\/0\/1\s+unassigned\s+NO\s+unset\s+administratively down down/);
+ assert.match(run(b,'r1',['conf t','int g0/0/1','no shut']).out,/%LINK-3-UPDOWN: Interface GigabitEthernet0\/0\/1, changed state to down/);
+ // ECMP grouping + Known via "static"
+ const ecmp=stubRt({routes:()=>[{code:'C',prefix:'10.0.0.0',mask:'255.255.255.252',iface:'Cu1',ad:0,metric:0},{code:'O',prefix:'10.9.0.0',mask:'255.255.255.0',nextHop:'10.0.0.2',iface:'Cu1',ad:110,metric:2},{code:'O',prefix:'10.9.0.0',mask:'255.255.255.0',nextHop:'10.0.1.2',iface:'Cu2',ad:110,metric:2},{code:'S',prefix:'192.168.1.0',mask:'255.255.255.0',nextHop:'10.0.0.2',ad:1,metric:0}]});
+ const sr=runLiveCli(b,'r1',initialCli,'show ip route',ecmp).output;assert.match(sr,/O        10\.9\.0\.0\/24 \[110\/2\] via 10\.0\.0\.2, 00:01:12, GigabitEthernet0\/0\/0\n\s+\[110\/2\] via 10\.0\.1\.2, 00:01:12, GigabitEthernet0\/0\/1/);
+ assert.match(runLiveCli(b,'r1',initialCli,'show ip route 192.168.1.5',ecmp).output,/Known via "static"/);
+ assert.match(runLiveCli(b,'r1',initialCli,'show interfaces status').output,/% Invalid input detected/);
+ // NX-OS per-interface OSPF and replies-based ping
+ const nb={...blank(),devices:[{...make('switch',0),id:'nx',name:'N9K',reference:'nexus-93180yc-fx3' as const}]};
+ const nr=run(nb,'nx',['conf t','feature ospf','int e1/1','no switchport','ip address 10.1.1.1/30','ip router ospf 1 area 0.0.0.0','end']);
+ assert.deepEqual(nr.d.net!.ospf!.networks,[{net:'10.1.1.1',wildcard:'0.0.0.0',area:0}]);assert.match(runLiveCli(nr.b,'nx',initialCli,'show run').output,/interface Ethernet1\/1\n no switchport\n ip address 10\.1\.1\.1\/30\n ip router ospf 1 area 0\.0\.0\.0/);
+ const prt=stubRt({ping:()=>({ok:true,events:[],output:[],replies:[{seq:1,from:'10.1.1.2',type:'echo-reply',ttl:255,rtt:0.8},{seq:2,from:'',type:'timeout'}]} as never)});
+ const np=runLiveCli(nr.b,'nx',initialCli,'ping 10.1.1.2 count 2',prt).output;assert.match(np,/icmp_seq=0 ttl=255 time=0\.800 ms\nRequest 1 timed out/);assert.match(np,/2 packets transmitted, 1 packets received, 50\.00% packet loss/);
+ assert.match(runLiveCli(nr.b,'nx',initialCli,'show run | grep ospf').output,/^feature ospf/);
+});
+
+test('round 2: Junos ospf ordering + route protocol, FBOSS arp/pipe, hosts netsh / ip addr add / static release',()=>{
+ const jb={...blank(),devices:[{...make('switch',0),id:'qfx',name:'leaf1',reference:'qfx5120-48y' as const}]};
+ const j=run(jb,'qfx',['configure','set protocols ospf area 0.0.0.0 interface xe-0/0/0.0','set interfaces xe-0/0/0 unit 0 family inet address 10.0.0.1/31','commit']);
+ assert.deepEqual(j.d.net!.ospf!.networks,[{net:'10.0.0.1',wildcard:'0.0.0.0',area:0}]);
+ assert.match(runLiveCli(j.b,'qfx',initialCli,'show configuration | display set').output,/set protocols ospf area 0\.0\.0\.0 interface xe-0\/0\/0\.0/);
+ assert.match(runLiveCli(j.b,'qfx',initialCli,'show configuration | match host-name').output,/host-name leaf1;/);
+ const d:Device={...make('switch',0),id:'mp',name:'rsw1',modelKey:'minipack2' as never,net:{ifaces:{Fo1:{ip:'10.1.0.0',mask:'255.255.255.254'}}}};
+ const rt=stubRt({arp:()=>[{ip:'10.1.0.0',mac:'02:00:00:00:00:01',iface:'Fo1',age:0,type:'self'},{ip:'10.1.0.1',mac:'02:00:00:00:00:02',iface:'Fo1',age:1,type:'dynamic'}]});
+ const fa=runLiveCli({...blank(),devices:[d]},'mp',initialCli,'fboss2 show arp',rt).output;assert.doesNotMatch(fa,/10\.1\.0\.0 /);assert.match(fa,/10\.1\.0\.1\s+02:00:00:00:00:02\s+eth1\/1\/1/);
+ assert.equal(runLiveCli({...blank(),devices:[d]},'mp',initialCli,'fboss2 show port | grep eth1/2/1').output.split('\n').length,1);
+ let b=lab();const hrt=stubRt();
+ b=runHostCommand(b,hrt,'ws','netsh interface ip set address "Ethernet" static 10.0.10.11 255.255.255.0 10.0.10.1').board;
+ assert.deepEqual(b.devices.find(x=>x.id==='ws')!.net!.host,{mode:'static',ip:'10.0.10.11',mask:'255.255.255.0',gateway:'10.0.10.1'});
+ assert.match(runHostCommand(b,hrt,'ws','ipconfig /release').output,/no adapter is in the state permissible/);
+ assert.match(runHostCommand(b,hrt,'ws','netsh interface ip show config').output,/DHCP enabled:\s+No[\s\S]*IP Address:\s+10\.0\.10\.11/);
+ b=runHostCommand(b,hrt,'srv','ip addr add 10.1.1.11/24 dev eno1').board;b=runHostCommand(b,hrt,'srv','ip route add default via 10.1.1.1').board;
+ assert.deepEqual(b.devices.find(x=>x.id==='srv')!.net!.host,{mode:'static',ip:'10.1.1.11',mask:'255.255.255.0',gateway:'10.1.1.1'});
+ assert.match(runHostCommand(b,hrt,'srv','ip route add default via 10.1.1.1').output,/File exists/);
+});
+
+test('round 3: etherchannel with real runtime, sticky MAC config line, DHCP-host default route, ifconfig',async()=>{
+ const {createNetRuntime}=await import('../src/net/engine.ts');const rt=createNetRuntime();
+ let r=run(lab(),'sw',['conf t','int ra g1/0/3-4','channel-group 2 mode active','end']);
+ assert.match(runLiveCli(r.b,'sw',initialCli,'show etherchannel summary',rt).output,/2\s+Po2\(S[UD]\)\s+LACP/);
+ r=run(r.b,'sw',['conf t','int g1/0/1','switchport mode access','switchport port-security','switchport port-security mac-address sticky 0011.2233.4455','end']);
+ assert.match(runLiveCli(r.b,'sw',initialCli,'show run int g1/0/1').output,/switchport port-security mac-address sticky\n switchport port-security mac-address sticky 0011\.2233\.4455/);
+ let b=lab();const hrt=stubRt();b=runHostCommand(b,hrt,'srv','dhclient eno1').board;
+ const g=runHostCommand(b,hrt,'srv','ip route add default via 10.0.10.1');assert.equal(g.output,'');assert.equal(g.board.devices.find(x=>x.id==='srv')!.net!.host!.gateway,'10.0.10.1');
+ assert.match(runHostCommand(b,hrt,'srv','ifconfig').output,/eno1: flags=[\s\S]*inet 10\.0\.10\.50  netmask 255\.255\.255\.0/);
 });

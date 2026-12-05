@@ -18,8 +18,8 @@ export const exercise:Exercise={
  summary:'Calls between the branch and HQ break up whenever the nightly replication runs. Both share a 1 Gb/s WAN link between R1 and R2. Build a 10G path and move the routes onto it.',
  objectives:['Correlate voice loss/jitter with a congested link','Add a parallel 10G routed link','Change static routes and verify voice is clean'],
  setup:()=>board([
-  dev('r1','router','R1',360,200,{net:{ifaces:{Cu1:{ip:'10.0.0.1',mask:P30},Cu2:{ip:'192.168.10.1',mask:LAN}},routes:[{prefix:'192.168.20.0',mask:LAN,nextHop:'10.0.0.2'}]}}),
-  dev('r2','router','R2',800,200,{net:{ifaces:{Cu1:{ip:'10.0.0.2',mask:P30},Cu2:{ip:'192.168.20.1',mask:LAN}},routes:[{prefix:'192.168.10.0',mask:LAN,nextHop:'10.0.0.1'}]}}),
+  dev('r1','router','R1',360,200,{net:{ifaces:{Cu1:{ip:'10.0.0.1',mask:P30},Fo2:{ip:'192.168.10.1',mask:LAN}},routes:[{prefix:'192.168.20.0',mask:LAN,nextHop:'10.0.0.2'}]}}),
+  dev('r2','router','R2',800,200,{net:{ifaces:{Cu1:{ip:'10.0.0.2',mask:P30},Fo2:{ip:'192.168.20.1',mask:LAN}},routes:[{prefix:'192.168.10.0',mask:LAN,nextHop:'10.0.0.1'}]}}),
   dev('sw1','switch','SW1',260,380),dev('sw2','switch','SW2',900,380),
   phone('ph1','PH1',140,540,'192.168.10.21','192.168.10.1'),srv('bk1','BK1',380,540,'192.168.10.50','192.168.10.1'),
   phone('ph2','PH2',1000,540,'192.168.20.21','192.168.20.1'),srv('bk2','BK2',780,540,'192.168.20.50','192.168.20.1'),

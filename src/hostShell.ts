@@ -4,8 +4,9 @@ import {at,ports,type Board,type Device} from './board.ts';
 import {deviceOnline} from './hardware.ts';
 import {portStat,fmtMac,macFor} from './portTelemetry.ts';
 import type {NetRuntime,SimEvent} from './net/types.ts';
-import {cliName,hostLabel,mask2len,bcastOf,netOf,isIp,hopsFrom,pingTally,linkUp,extOf} from './cli/common.ts';
+import {cliName,hostLabel,mask2len,bcastOf,netOf,isIp,parseCidr,inSubnet,hopsFrom,pingTally,linkUp,extOf} from './cli/common.ts';
 import {neighbors} from './cli/show.ts';
+import {portTraffic} from './net/trafficStore.ts';
 
 export type HostOs='windows'|'linux'|'appliance';
 export function hostOs(d:Device):HostOs{
@@ -46,12 +47,12 @@ function windows(b:Board,rt:NetRuntime,d:Device,raw:string,out:(o:string,b?:Boar
   if(all)L.push(`   Host Name . . . . . . . . . . . . : ${hostLabel(d)}`,'   Primary Dns Suffix  . . . . . . . : ','   Node Type . . . . . . . . . . . . : Hybrid','   IP Routing Enabled. . . . . . . . : No','   WINS Proxy Enabled. . . . . . . . : No','');
   L.push('','Ethernet adapter Ethernet:','');
   if(!up){L.push('   Media State . . . . . . . . . . . : Media disconnected','   Connection-specific DNS Suffix  . : ',...(all?['   Description . . . . . . . . . . . : Intel(R) Ethernet Connection (17) I219-LM',`   Physical Address. . . . . . . . . : ${winMac(mac)}`,'   DHCP Enabled. . . . . . . . . . . : Yes','   Autoconfiguration Enabled . . . . : Yes']:[]));return L.join('\n');}
-  const dhcp=a.mode!=='static';const apipa=!a.ip&&dhcp&&!released;
+  const hx=(at(bb,d.id)!.net??{}) as {apipa?:boolean};const dhcp=a.mode!=='static';const apipa=!a.ip&&dhcp&&!released&&Boolean(hx.apipa);
   L.push('   Connection-specific DNS Suffix  . : ');
   if(all)L.push('   Description . . . . . . . . . . . : Intel(R) Ethernet Connection (17) I219-LM',`   Physical Address. . . . . . . . . : ${winMac(mac)}`,`   DHCP Enabled. . . . . . . . . . . : ${dhcp?'Yes':'No'}`,'   Autoconfiguration Enabled . . . . : Yes');
   L.push(`   Link-local IPv6 Address . . . . . : fe80::${mac.split(':').slice(2).join('').replace(/(.{4})(?=.)/g,'$1:')}%12${all?'(Preferred) ':''}`);
   if(apipa)L.push(`   Autoconfiguration IPv4 Address. . : 169.254.${parseInt(mac.slice(12,14),16)}.${parseInt(mac.slice(15,17),16)}${all?'(Preferred) ':''}`,'   Subnet Mask . . . . . . . . . . . : 255.255.0.0');
-  else if(!released)L.push(`   IPv4 Address. . . . . . . . . . . : ${a.ip??'0.0.0.0'}${all?'(Preferred) ':''}`,`   Subnet Mask . . . . . . . . . . . : ${a.mask??'0.0.0.0'}`);
+  else L.push(`   IPv4 Address. . . . . . . . . . . : ${a.ip??'0.0.0.0'}${all?'(Preferred) ':''}`,`   Subnet Mask . . . . . . . . . . . : ${a.mask??'0.0.0.0'}`);
   if(all&&dhcp&&n.lease){const t=new Date();L.push(`   Lease Obtained. . . . . . . . . . : ${t.toLocaleString('en-US',{weekday:'long',month:'long',day:'numeric',year:'numeric',hour:'numeric',minute:'2-digit',second:'2-digit'})}`,`   Lease Expires . . . . . . . . . . : ${new Date(t.getTime()+86400000).toLocaleString('en-US',{weekday:'long',month:'long',day:'numeric',year:'numeric',hour:'numeric',minute:'2-digit',second:'2-digit'})}`);}
   L.push(`   Default Gateway . . . . . . . . . : ${a.gateway??''}`);
   if(all){if(dhcp&&n.lease)L.push(`   DHCP Server . . . . . . . . . . . : ${n.lease.server}`);L.push(`   DNS Servers . . . . . . . . . . . : ${a.dns??''}`,'   NetBIOS over Tcpip. . . . . . . . : Enabled');}
@@ -59,8 +60,13 @@ function windows(b:Board,rt:NetRuntime,d:Device,raw:string,out:(o:string,b?:Boar
  let m:RegExpMatchArray|null;
  if(low==='ipconfig')return out(block(false));
  if(low==='ipconfig /all')return out(block(true));
+ if((low==='ipconfig /release'||low==='ipconfig /renew')&&addr(b,d,rt).mode==='static')return out(`\nWindows IP Configuration\n\nThe operation failed as no adapter is in the state permissible for\nthis operation.`);
  if(low==='ipconfig /release'){const n={...structuredClone(d.net??{})};delete n.lease;const nb={...b,devices:b.devices.map(x=>x.id===d.id?{...x,net:n}:x)};return out(block(false,nb,true),nb);}
- if(low==='ipconfig /renew'){if(!up)return out('\nWindows IP Configuration\n\nNo operation can be performed on Ethernet while it has its media disconnected.');const r=rt.dhcpRenew(b,d.id);const a=addr(r.board,d,rt);return out(r.result.ok&&a.ip?block(false,r.board):'\nWindows IP Configuration\n\nAn error occurred while renewing interface Ethernet : unable to contact your DHCP server. Request has timed out.',r.board,r.result.events);}
+ if(low==='ipconfig /renew'){if(!up)return out('\nWindows IP Configuration\n\nNo operation can be performed on Ethernet while it has its media disconnected.');const r0=rt.dhcpRenew(b,d.id);const a=addr(r0.board,d,rt);const failed=!(r0.result.ok&&a.ip);const r={...r0,board:{...r0.board,devices:r0.board.devices.map(x=>x.id===d.id?{...x,net:{...x.net,apipa:failed||undefined} as Device['net']}:x)}};return out(!failed?block(false,r.board):'\nWindows IP Configuration\n\nAn error occurred while renewing interface Ethernet : unable to contact your DHCP server. Request has timed out.',r.board,r.result.events);}
+ if((m=raw.match(/^netsh\s+interface\s+ip(?:v4)?\s+set\s+address\s+(?:name=)?"?([^"]+?)"?\s+(?:source=)?static\s+(\S+)\s+(\S+)(?:\s+(\S+))?\s*$/i))){if(m[1].toLowerCase()!=='ethernet')return out(`The interface "${m[1]}" could not be found.`);if(!isIp(m[2])||!isIp(m[3])||(m[4]&&!isIp(m[4])))return out('The parameter is incorrect.');return out('',setHost(b,d,{mode:'static',ip:m[2],mask:m[3],gateway:m[4],dns:extOf(d).host?.dns}));}
+ if((m=raw.match(/^netsh\s+interface\s+ip(?:v4)?\s+set\s+address\s+(?:name=)?"?([^"]+?)"?\s+(?:source=)?dhcp\s*$/i)))return out(extOf(d).host?.mode==='dhcp'?'DHCP is already enabled on this interface.':'',setHost(b,d,{mode:'dhcp'}));
+ if((m=raw.match(/^netsh\s+interface\s+ip(?:v4)?\s+set\s+dns(?:servers)?\s+(?:name=)?"?([^"]+?)"?\s+(?:source=)?static\s+(\S+)/i))){if(!isIp(m[2]))return out('The parameter is incorrect.');const h=extOf(d).host??{mode:'dhcp' as const};return out('',setHost(b,d,{...h,dns:m[2]}));}
+ if(/^netsh\s+interface\s+ip(?:v4)?\s+show\s+(config|addresses)/i.test(raw)){const a=addr(b,d,rt);return out(['','Configuration for interface "Ethernet"',`    DHCP enabled:                         ${a.mode==='static'?'No':'Yes'}`,...(a.ip?[`    IP Address:                           ${a.ip}`,`    Subnet Prefix:                        ${netOf(a.ip,a.mask??'255.255.255.0')}/${mask2len(a.mask??'255.255.255.0')} (mask ${a.mask})`]:[]),...(a.gateway?[`    Default Gateway:                      ${a.gateway}`,'    Gateway Metric:                       0']:[]),'    InterfaceMetric:                      25',`    ${a.mode==='static'?'Statically Configured DNS Servers:':'DNS servers configured through DHCP:'}    ${a.dns??'None'}`,'    Register with which suffix:           Primary only'].join('\n'));}
  if(low==='ipconfig /flushdns')return out('\nWindows IP Configuration\n\nSuccessfully flushed the DNS Resolver Cache.');
  if((m=raw.match(/^ping(?:\s+-n\s+(\d+))?\s+(\S+)(?:\s+-n\s+(\d+))?$/i))){const n=Math.min(100,Number(m[1]??m[3]??4)),t=m[2],ip=resolveT(b,rt,t);
   if(!ip)return out(`Ping request could not find host ${t}. Please check the name and try again.`);
@@ -94,6 +100,11 @@ function linux(b:Board,rt:NetRuntime,d:Device,raw:string,out:(o:string,b?:Board,
    if(p===p0&&a.ip&&a.mask)L.push(`    inet ${a.ip}/${mask2len(a.mask)} brd ${bcastOf(a.ip,a.mask)} scope global ${a.mode==='dhcp'?'dynamic ':''}${nm}`,`       valid_lft ${a.mode==='dhcp'?'86385sec':'forever'} preferred_lft ${a.mode==='dhcp'?'86385sec':'forever'}`);});
   if(['a','addr','address','show','list'].includes(only))return out(L.join('\n'));
   const blocks=L.join('\n').split(/\n(?=\d+: )/);const hit=blocks.filter(x=>x.includes(`: ${only}:`));return out(hit.length?hit.join('\n'):`Device "${only}" does not exist.`);}
+ if((m=low.match(/^ip (?:a|addr|address) add (\S+) dev (\S+)$/))){const c=parseCidr(m[1]);if(!c)return out(`Error: any valid prefix is expected rather than "${m[1]}".`);if(!ports(d).some(p=>ifName(d,p)===m![2]))return out(`Cannot find device "${m[2]}"`);const h=extOf(d).host;if(h?.mode==='static'&&h.ip===c.ip)return out('RTNETLINK answers: File exists');return out('',setHost(b,d,{mode:'static',ip:c.ip,mask:c.mask,gateway:h?.mode==='static'?h.gateway:undefined,dns:h?.dns}));}
+ if((m=low.match(/^ip (?:a|addr|address) (?:del|delete) (\S+) dev (\S+)$/))){const c=parseCidr(m[1]);const h=extOf(d).host;if(!c||h?.ip!==c.ip)return out('RTNETLINK answers: Cannot assign requested address');return out('',setHost(b,d,{mode:'static',dns:h?.dns}));}
+ if((m=low.match(/^ip (?:r|route) add default via (\S+)(?: dev \S+)?$/))){const cur=addr(b,d,rt);const h0=extOf(d).host;const h=cur.ip&&cur.mask?{mode:'static' as const,ip:cur.ip,mask:cur.mask,gateway:h0?.mode==='static'?h0.gateway:cur.mode==='dhcp'?undefined:cur.gateway,dns:cur.dns}:h0;if(!isIp(m[1]))return out(`Error: inet prefix is expected rather than "${m[1]}".`);if(!h?.ip||!h.mask||!inSubnet(m[1],h.ip,h.mask))return out('Error: Nexthop has invalid gateway.');if(h.gateway)return out('RTNETLINK answers: File exists');return out('',setHost(b,d,{...h,gateway:m[1]}));}
+ if(/^ip (r|route) (del|delete) default/.test(low)){const h=extOf(d).host;if(!h?.gateway)return out('RTNETLINK answers: No such process');return out('',setHost(b,d,{...h,gateway:undefined}));}
+ if(/^ip -s link( show)?( \S+)?$/.test(low))return out(ports(d).map((p,i)=>{const t=portTraffic(d.id,p),st=portStat(b,d,p),up=linkUp(b,d,p);const rx=up?st.counters.inBytes%9e8+(t?Math.round(t.inBps*30):0):0,tx=up?st.counters.outBytes%9e8+(t?Math.round(t.outBps*30):0):0;return `${i+2}: ${ifName(d,p)}: <BROADCAST,MULTICAST${up?',UP,LOWER_UP':''}> mtu 1500 qdisc mq state ${up?'UP':'DOWN'} mode DEFAULT group default qlen 1000\n    link/ether ${fmtMac(macFor(d.id,p))} brd ff:ff:ff:ff:ff:ff\n    RX:  bytes packets errors dropped  missed   mcast\n    ${String(rx).padStart(10)} ${String(Math.round(rx/800)).padStart(7)}      0       0       0       0\n    TX:  bytes packets errors dropped carrier collsns\n    ${String(tx).padStart(10)} ${String(Math.round(tx/900)).padStart(7)}      0       0       0       0`;}).join('\n'));
  if(/^ip (r|route)( show)?$/.test(low)){const a=addr(b,d,rt),nm=ifName(d,p0);if(!a.ip||!a.mask)return out('');return out([...(a.gateway?[`default via ${a.gateway} dev ${nm} proto ${a.mode==='dhcp'?'dhcp':'static'} metric 100`]:[]),`${netOf(a.ip,a.mask)}/${mask2len(a.mask)} dev ${nm} proto kernel scope link src ${a.ip} metric 100`].join('\n'));}
  if(/^ip (n|neigh|neighbor|neighbour)( show)?$/.test(low))return out(rt.arp(b,d.id).map(e=>`${e.ip} dev ${ifName(d,ports(d).includes(e.iface)?e.iface:p0)} lladdr ${fmtMac(e.mac)} ${e.age>3?'STALE':'REACHABLE'}`).join('\n'));
  if(/^ip link( show)?$/.test(low))return out(ports(d).map((p,i)=>`${i+2}: ${ifName(d,p)}: <BROADCAST,MULTICAST${linkUp(b,d,p)?',UP,LOWER_UP':''}> mtu 1500 qdisc mq state ${linkUp(b,d,p)?'UP':'DOWN'} mode DEFAULT group default qlen 1000\n    link/ether ${fmtMac(macFor(d.id,p))} brd ff:ff:ff:ff:ff:ff`).join('\n'));
@@ -119,7 +130,9 @@ function linux(b:Board,rt:NetRuntime,d:Device,raw:string,out:(o:string,b?:Board,
  if(low==='cat /etc/resolv.conf'){const a=addr(b,d,rt);return out(`# Generated by NetworkManager\n${extOf(d).domain?`search ${extOf(d).domain}\n`:''}${a.dns?`nameserver ${a.dns}`:''}`);}
  if(low==='cat /etc/hostname')return out(hostLabel(d).toLowerCase());
  if(low==='uname -a')return out(`Linux ${hostLabel(d).toLowerCase()} 5.14.0-427.el9.x86_64 #1 SMP PREEMPT_DYNAMIC x86_64 GNU/Linux`);
- if(low==='ifconfig')return out(`-bash: ifconfig: command not found\n(net-tools is not installed; use "ip addr")`);
+ if(low==='ifconfig'||/^ifconfig \S+$/.test(low)){const a=addr(b,d,rt),only=low.split(' ')[1];const blocks=ports(d).filter(p=>!only||ifName(d,p)===only).map(p=>{const t=portTraffic(d.id,p),st=portStat(b,d,p),up=linkUp(b,d,p);const rx=up?st.counters.inBytes%9e8+(t?Math.round(t.inBps*30):0):0,tx=up?st.counters.outBytes%9e8+(t?Math.round(t.outBps*30):0):0;
+  return [`${ifName(d,p)}: flags=${up?'4163<UP,BROADCAST,RUNNING,MULTICAST>':'4099<UP,BROADCAST,MULTICAST>'}  mtu 1500`,...(p===p0&&a.ip&&a.mask?[`        inet ${a.ip}  netmask ${a.mask}  broadcast ${bcastOf(a.ip,a.mask)}`]:[]),`        ether ${fmtMac(macFor(d.id,p))}  txqueuelen 1000  (Ethernet)`,`        RX packets ${Math.round(rx/800)}  bytes ${rx} (${(rx/1048576).toFixed(1)} MiB)`,'        RX errors 0  dropped 0  overruns 0  frame 0',`        TX packets ${Math.round(tx/900)}  bytes ${tx} (${(tx/1048576).toFixed(1)} MiB)`,'        TX errors 0  dropped 0 overruns 0  carrier 0  collisions 0',''].join('\n');});
+  if(only&&!blocks.length)return out(`${only}: error fetching interface information: Device not found`);return out([...blocks,'lo: flags=73<UP,LOOPBACK,RUNNING>  mtu 65536\n        inet 127.0.0.1  netmask 255.0.0.0\n        loop  txqueuelen 1000  (Local Loopback)'].join('\n'));}
  if(low==='clear')return out('');
  if(low==='help')return out('Simulated Linux commands: ip addr | ip route | ip neigh | ip link | ping -c N host | traceroute host | ethtool IFACE | lldpctl | hostname | dhclient [-v] IFACE | cat /etc/resolv.conf');
  return out(`-bash: ${raw.split(/\s+/)[0]}: command not found`);
@@ -133,4 +146,11 @@ function appliance(b:Board,rt:NetRuntime,d:Device,raw:string,out:(o:string,b?:Bo
  m=low.match(/^(renew|dhcp renew)$/);if(m){const r=rt.dhcpRenew(b,d.id);return out(r.result.ok?'DHCP lease renewed.':'DHCP renew failed: no offer received.',r.board,r.result.events);}
  if(low==='help'||low==='?')return out('Commands: show ip | show network | status | ping HOST | renew');
  return out(`% Unknown command "${raw}". Type help.`);
+}
+
+/** Write a host's IP configuration from the command line (netsh / ip addr): static clears the DHCP lease. */
+function setHost(b:Board,d:Device,h:{mode:'static'|'dhcp';ip?:string;mask?:string;gateway?:string;dns?:string}):Board{
+ const n={...structuredClone(d.net??{}),host:Object.fromEntries(Object.entries(h).filter(([,v])=>v!==undefined)) as typeof h} as NonNullable<Device['net']>&{apipa?:boolean};
+ if(h.mode==='static'){delete n.lease;delete n.apipa;}
+ return {...b,devices:b.devices.map(x=>x.id===d.id?{...x,net:n}:x)};
 }

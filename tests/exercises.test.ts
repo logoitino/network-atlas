@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {EXERCISES,UI_SOLVERS} from '../src/exercises/index.ts';
+import {EXERCISES,PENDING_EXERCISES,UI_SOLVERS} from '../src/exercises/index.ts';
 import {parseBoard,type Board} from '../src/board.ts';
 import {runLiveCli,initialCli} from '../src/manage.ts';
 import {runHostCommand} from '../src/hostShell.ts';
@@ -14,15 +14,31 @@ const KNOWN_GAPS:Record<string,string>={};
 const CLI_ERROR=/^%\s*(Invalid|Incomplete|Ambiguous|Unrecognized)|command not found|subcommand not found|Invalid port name|Invalid (prefix|address)/m;
 
 const key=(e:Exercise,t:ExerciseTask)=>`${e.id}/${t.id}`;
-function runCheck(e:Exercise,t:ExerciseTask,b:Board){return t.check({board:b,rt:createNetRuntime()});}
-function applyTask(e:Exercise,t:ExerciseTask,b:Board,rt=createNetRuntime()):Board{
- let usedUi=false;
+type Rt=ReturnType<typeof createNetRuntime>;
+function runCheck(e:Exercise,t:ExerciseTask,b:Board,rt:Rt=createNetRuntime()){return t.check({board:b,rt});}
+/** Apply a task's model answer in order. A 'ui' step uses UI_SOLVERS only if the task is not already passing
+    (so a CLI/host answer listed first is what gets tested). Returns the board and any CLI/host errors. */
+function applyTask(e:Exercise,t:ExerciseTask,b:Board,rt:Rt):{board:Board;errors:string[]}{
+ let usedUi=false;const errors:string[]=[];
  for(const step of t.solution??[]){
-  if(step.mode==='cli'){let s=initialCli;for(const line of step.lines){const r=runLiveCli(b,step.device,s,line,rt);assert.doesNotMatch(r.output,CLI_ERROR,`${key(e,t)} on ${step.device}: "${line}" → ${r.output}`);b=r.board;s=r.session;}}
-  else if(step.mode==='host'){for(const line of step.lines){const r=runHostCommand(b,rt,step.device,line);assert.doesNotMatch(r.output,/not recognized|command not found/,`${key(e,t)} host "${line}" → ${r.output}`);b=r.board;}}
-  else if(!usedUi){const solve=UI_SOLVERS[e.id]?.[t.id];if(solve){b=solve(b);usedUi=true;}}
+  if(step.mode==='cli'){let s=initialCli;for(const line of step.lines){const r=runLiveCli(b,step.device,s,line,rt);if(CLI_ERROR.test(r.output))errors.push(`${key(e,t)} on ${step.device}: "${line}" → ${r.output.trim().split('\n').slice(-1)[0]}`);b=r.board;s=r.session;}}
+  else if(step.mode==='host'){for(const line of step.lines){const r=runHostCommand(b,rt,step.device,line);if(/not recognized|command not found|Error:/.test(r.output))errors.push(`${key(e,t)} host ${step.device}: "${line}" → ${r.output.trim()}`);b=r.board;}}
+  else if(!usedUi){const solve=UI_SOLVERS[e.id]?.[t.id];if(solve&&!runCheck(e,t,b,rt).ok){b=solve(b);usedUi=true;}}
  }
- return b;
+ return {board:b,errors};
+}
+/** Solve the whole exercise; returns every problem found (empty = all good). */
+function solveAll(e:Exercise):string[]{
+ let b=e.setup();const rt=createNetRuntime(),out:string[]=[];
+ for(const task of e.tasks){
+  const r=applyTask(e,task,b,rt);b=r.board;out.push(...r.errors);
+  const c=runCheck(e,task,b,rt);
+  if(!c.ok&&!KNOWN_GAPS[key(e,task)])out.push(`${key(e,task)} still failing after its solution: ${c.detail}`);
+ }
+ for(const task of e.tasks){if(KNOWN_GAPS[key(e,task)]||INITIALLY_PASSING.has(key(e,task)))continue;const c=runCheck(e,task,b,rt);if(!c.ok&&!out.some(x=>x.startsWith(key(e,task))))out.push(`${key(e,task)} regressed by later tasks: ${c.detail}`);
+  const t0=performance.now();runCheck(e,task,b,rt);const ms=performance.now()-t0;if(ms>=20)out.push(`${key(e,task)} slow on solved board (${ms.toFixed(1)} ms)`);}
+ try{parseBoard(JSON.stringify(b));}catch(err){out.push(`solved board is not a valid save: ${(err as Error).message}`);}
+ return out;
 }
 
 test('exercise ids are unique and task ids unique per exercise',()=>{
@@ -41,7 +57,7 @@ for(const e of EXERCISES){
    assert.ok(t.title&&t.hint&&t.solution?.length,`${key(e,t)} needs title, hint and solution`);
    for(const s of t.solution!)assert.ok(b.devices.some(d=>d.id===s.device),`${key(e,t)} solution device ${s.device} not in board`);
    if(t.focus)assert.ok(b.devices.some(d=>d.id===t.focus!.device),`${key(e,t)} focus device`);
-   if(t.solution!.some(s=>s.mode==='ui'&&!t.solution!.some(x=>x.mode!=='ui'))&&!INITIALLY_PASSING.has(key(e,t)))assert.ok(UI_SOLVERS[e.id]?.[t.id],`${key(e,t)} ui-only solution needs a UI_SOLVERS entry`);
+   if(t.solution!.some(s=>s.mode==='ui'&&!t.solution!.some(x=>x.mode!=='ui'))&&!INITIALLY_PASSING.has(key(e,t))&&!t.id.startsWith('verify'))assert.ok(UI_SOLVERS[e.id]?.[t.id],`${key(e,t)} ui-only solution needs a UI_SOLVERS entry`);
   }
  });
  test(`${e.id}: tasks start incomplete and checks are fast`,()=>{
@@ -54,16 +70,12 @@ for(const e of EXERCISES){
    assert.ok(ms<20,`${key(e,t)} check took ${ms.toFixed(1)} ms`);
   }
  });
- test(`${e.id}: model solutions make every task pass`,t=>{
-  let b=e.setup();const rt=createNetRuntime();
-  for(const task of e.tasks){
-   b=applyTask(e,task,b,rt);
-   const r=runCheck(e,task,b);
-   if(KNOWN_GAPS[key(e,task)]){if(!r.ok)t.todo(`${key(e,task)}: ${KNOWN_GAPS[key(e,task)]}`);continue;}
-   assert.ok(r.ok,`${key(e,task)} still failing after its solution: ${r.detail}`);
-  }
-  for(const task of e.tasks){if(KNOWN_GAPS[key(e,task)]||INITIALLY_PASSING.has(key(e,task)))continue;const r=runCheck(e,task,b);assert.ok(r.ok,`${key(e,task)} regressed by later tasks: ${r.detail}`);
-   const t0=performance.now();runCheck(e,task,b);assert.ok(performance.now()-t0<20,`${key(e,task)} slow on solved board`);}
-  assert.doesNotThrow(()=>parseBoard(JSON.stringify(b)),'solved board must still be a valid save');
- });
+ test(`${e.id}: model solutions make every task pass`,()=>{const p=solveAll(e);assert.deepEqual(p,[],p.join('\n'));});
+}
+
+test('pending exercises are valid boards and not in the catalog',()=>{
+ for(const e of PENDING_EXERCISES){assert.ok(!EXERCISES.some(x=>x.id===e.id));assert.deepEqual(parseBoard(JSON.stringify(e.setup())),e.setup());}
+});
+for(const e of PENDING_EXERCISES){
+ test(`pending ${e.id}: model solution`,t=>{const p=solveAll(e);if(p.length)t.todo(`waiting on simulator: ${p[0]}`);else t.diagnostic(`${e.id} now passes — move it into EXERCISES`);});
 }

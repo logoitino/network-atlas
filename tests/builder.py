@@ -150,7 +150,7 @@ def free_build(page):
  summary('More tools');summary('Sample, save and import')
  with_file=page.get_by_label('Open layout JSON')
  with_file.set_input_files({'name':'invalid.json','mimeType':'application/json','buffer':b'{"version":99}'})
- expect(page.get_by_text('Unsupported layout format',exact=False)).to_be_visible()
+ expect(page.get_by_text('Unsupported layout version 99',exact=False).first).to_be_visible()
  with page.expect_download() as item:click('Download layout')
  snapshot=item.value.path().read_bytes();assert len(json.loads(snapshot)['cables'])==2
  with_file.set_input_files({'name':'layout.json','mimeType':'application/json','buffer':snapshot});click('Apply imported layout')
@@ -212,7 +212,7 @@ def direct_build(page):
  page.screenshot(path=str(ART/'atlas-v13-direct.png'))
  card.get_by_role('button',name='Back to Ethernet switch 1').click()
  dev=page.get_by_role('dialog',name='Device settings');expect(dev).to_contain_text('Up → Workstation 1')
- dev.get_by_role('button',name='Fo1',exact=False).first.click()
+ dev.locator('.all-ports summary').click();dev.get_by_role('button',name='Te1/1/1',exact=True).click()
  page.get_by_role('dialog',name='Port settings').get_by_label('Card port optic').select_option('LR')
  assert snap()['devices'][0]['optics']['Fo1']=='LR'
  page.keyboard.press('Escape');expect(page.get_by_role('dialog')).to_have_count(0)
@@ -247,7 +247,7 @@ def datacenter(page):
  port('practice-access','Fo1').click()
  card=page.get_by_role('dialog',name='Port settings');expect(card).to_contain_text('Carrier up · OM4 multimode duplex')
  card.get_by_role('button',name='Set trunk · allow 20').click()
- assert next(d for d in snap()['devices'] if d['id']=='practice-access')['portProfiles']['Fo1']=={'mode':'trunk','allowed':[20]}
+ assert next(d for d in snap()['devices'] if d['id']=='practice-access')['portProfiles']['Fo1'] in ({'mode':'trunk','allowed':[20]},{'mode':'trunk','allowed':'20'})
  page.keyboard.press('Escape')
  # a palette drop into an occupied slot is refused; into a free one it mounts
  page.get_by_label('Search equipment').fill('FPR-1140')

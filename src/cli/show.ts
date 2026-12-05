@@ -265,7 +265,7 @@ export function stpSummary(b:Board,d:Device):string{const n=extOf(d),mode=n.stp?
 /** IOS routers ship with interfaces shut: an unconfigured, uncabled router port reads administratively down until `no shutdown`. */
 export function routerIdle(b:Board,d:Device,p:string):boolean{if(d.kind!=='router'||flavorOf(d)!=='ios')return false;const c=extOf(d).ifaces?.[p] as {ip?:string;noShut?:boolean;sub?:object}|undefined;return !c?.ip&&!c?.noShut&&!c?.sub&&!cableOn(b,d.id,p);}
 export function transceiverTable(b:Board,d:Device):string|undefined{
- const rows=ports(d).map(p=>({p,st:portStat(b,d,p)})).filter(x=>x.st.dom);
+ const rows=ports(d).filter(p=>d.optics?.[p]||cableOn(b,d.id,p)).map(p=>({p,st:portStat(b,d,p)})).filter(x=>x.st.dom);
  if(!rows.length)return;
  return ['If device is externally calibrated, only calibrated values are printed.','++ : high alarm, +  : high warning, -  : low warning, -- : low alarm.','NA or N/A: not applicable, Tx: transmit, Rx: receive.','mA: milliamperes, dBm: decibels (milliwatts).','','                                           Optical   Optical','            Temperature  Voltage  Current   Tx Power  Rx Power','Port        (Celsius)    (Volts)  (mA)      (dBm)     (dBm)','---------   -----------  -------  --------  --------  --------',
   ...rows.map(({p,st})=>{const D=st.dom!,rx=D.rx<=-30?-40:D.rx,fl=(v:number)=>v<=D.lowAlarm?' --':v<D.lowWarn?' -':v>D.highWarn?' +':'';return `${cliName(d,p).padEnd(11)} ${D.temp.toFixed(1).padStart(8)}     ${D.volt.toFixed(2).padStart(7)}  ${D.bias.toFixed(1).padStart(8)}  ${(D.tx.toFixed(1)+fl(D.tx)).padStart(8)}  ${(rx.toFixed(1)+fl(rx)).padStart(8)}`;})].join('\n');
