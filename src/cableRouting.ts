@@ -13,6 +13,8 @@ export function physicalPortPositions(d:Pick<Device,'kind'|'reference'|'modelKey
   firewall:[{p:'Cu1',label:'Ethernet1/1 · RJ-45',x:-.9,y:0},{p:'Cu2',label:'Ethernet1/2 · RJ-45',x:-.4,y:0},{p:'Fo1',label:'Ethernet1/9 · SFP',x:.55,y:0}],
   patch:[{p:'Fo1',label:'LC duplex 01/02',x:-.6,y:0},{p:'Fo2',label:'LC duplex 03/04',x:.2,y:0}],
   workstation:[{p:'Cu1',label:'USB-C Ethernet adapter · simulated',x:.55,y:-.45}],
+  ap:[{p:'Cu1',label:'Ethernet (PoE in)',x:0,y:-.4}],
+  phone:[{p:'Cu1',label:'SW network port',x:.5,y:-.2}],
  };
  return shapes[d.kind].map((x,i)=>({slot:x.p,label:x.label,x:x.x,y:x.y}));
 }

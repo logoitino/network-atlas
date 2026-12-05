@@ -6,16 +6,20 @@ export const references={
 export type Reference=keyof typeof references;
 export function isReference(v:unknown):v is Reference{return typeof v==='string'&&Object.hasOwn(references,v);}
 
-export type ApplianceKind='switch'|'router'|'server'|'patch'|'workstation'|'firewall';
-export type ApplianceModel='c9300-48p'|'c8300-2n2s-4t2x'|'r760'|'fpr-1140'|'cch-01u'|'precision-5680';
-export const applianceModels:Record<ApplianceKind,{key:ApplianceModel;brand:string;model:string;source?:string}[]>={
- switch:[{key:'c9300-48p',brand:'Cisco',model:'Catalyst C9300-48P · 48×1G RJ45, optional C9300-NM-8X1 uplink module'}],
- router:[{key:'c8300-2n2s-4t2x',brand:'Cisco',model:'Catalyst C8300-2N2S-4T2X',source:'https://www.cisco.com/c/en/us/products/collateral/routers/catalyst-8300-series-edge-platforms/datasheet-c78-744088.html'}],
- server:[{key:'r760',brand:'Dell',model:'PowerEdge R760 (2U)',source:'https://www.delltechnologies.com/asset/es-es/products/servers/technical-support/poweredge-r760-technical-guide.pdf'}],
- firewall:[{key:'fpr-1140',brand:'Cisco',model:'Secure Firewall FPR-1140'}],
+import {panelSpec,usesPanelPorts} from './panels.ts';
+export type ApplianceKind='switch'|'router'|'server'|'patch'|'workstation'|'firewall'|'ap'|'phone';
+export type ApplianceModel='c9300-48p'|'c9200l-24p-4x'|'c9500-48y4c'|'ex4300-48p'|'cx6300m-48p'|'c8300-2n2s-4t2x'|'mx204'|'r760'|'r660'|'dl380-g11'|'fpr-1140'|'pa-3220'|'fortigate-100f'|'cch-01u'|'precision-5680'|'optiplex-7010t'|'cw9166i'|'ap-635'|'cp-8841';
+export const applianceModels:Record<ApplianceKind,{key:ApplianceModel;brand:string;model:string;u?:number;source?:string}[]>={
+ switch:[{key:'c9300-48p',brand:'Cisco',model:'Catalyst C9300-48P · 48×1G RJ45, optional C9300-NM-8X1 uplink module'},{key:'c9200l-24p-4x',brand:'Cisco',model:'Catalyst C9200L-24P-4X · 24×1G PoE+, 4×10G SFP+'},{key:'c9500-48y4c',brand:'Cisco',model:'Catalyst C9500-48Y4C · 48×25G SFP28, 4×100G QSFP28'},{key:'ex4300-48p',brand:'Juniper',model:'EX4300-48P · 48×1G PoE+, 4×10G SFP+ module'},{key:'cx6300m-48p',brand:'HPE Aruba',model:'CX 6300M 48G PoE · JL661A'}],
+ router:[{key:'mx204',brand:'Juniper',model:'MX204 · 4×100G QSFP28, 8×10G SFP+',u:1},{key:'c8300-2n2s-4t2x',brand:'Cisco',model:'Catalyst C8300-2N2S-4T2X',source:'https://www.cisco.com/c/en/us/products/collateral/routers/catalyst-8300-series-edge-platforms/datasheet-c78-744088.html'}],
+ server:[{key:'r660',brand:'Dell',model:'PowerEdge R660 (1U)',u:1},{key:'dl380-g11',brand:'HPE',model:'ProLiant DL380 Gen11 (2U)',u:2},{key:'r760',brand:'Dell',model:'PowerEdge R760 (2U)',source:'https://www.delltechnologies.com/asset/es-es/products/servers/technical-support/poweredge-r760-technical-guide.pdf'}],
+ firewall:[{key:'fpr-1140',brand:'Cisco',model:'Secure Firewall FPR-1140'},{key:'pa-3220',brand:'Palo Alto Networks',model:'PA-3220'},{key:'fortigate-100f',brand:'Fortinet',model:'FortiGate 100F'}],
  patch:[{key:'cch-01u',brand:'Corning',model:'LANscape CCH-01U 24-LC'}],
- workstation:[{key:'precision-5680',brand:'Dell',model:'Precision 5680 Workstation'}],
+ workstation:[{key:'precision-5680',brand:'Dell',model:'Precision 5680 Workstation'},{key:'optiplex-7010t',brand:'Dell',model:'OptiPlex 7010 Tower'}],
+ ap:[{key:'cw9166i',brand:'Cisco',model:'Catalyst CW9166I Wi-Fi 6E AP'},{key:'ap-635',brand:'HPE Aruba',model:'AP-635 Wi-Fi 6E AP'}],
+ phone:[{key:'cp-8841',brand:'Cisco',model:'IP Phone 8841'}],
 };
+export const modelUnits=(kind:ApplianceKind,key?:ApplianceModel):number|undefined=>applianceModels[kind].find(m=>m.key===key)?.u;
 export const isApplianceModel=(kind:ApplianceKind,v:unknown):v is ApplianceModel=>typeof v==='string'&&applianceModels[kind].some(x=>x.key===v);
 
 export const realHardwareModels:Record<ApplianceKind,{brand:string;model:string;source?:string}>={
@@ -25,6 +29,8 @@ export const realHardwareModels:Record<ApplianceKind,{brand:string;model:string;
  firewall:{brand:'Cisco',model:'Secure Firewall FPR-1140',source:'https://www.cisco.com/c/en/us/products/security/firewalls/index.html'},
  patch:{brand:'Corning',model:'LANscape CCH-01U 24-LC'},
  workstation:{brand:'Dell',model:'Precision 5680 Workstation'},
+ ap:{brand:'Cisco',model:'Catalyst CW9166I'},
+ phone:{brand:'Cisco',model:'IP Phone 8841'},
 };
 
 export function deviceModelLabel(d:{kind:ApplianceKind;reference?:Reference;modelKey?:ApplianceModel}):string{
@@ -35,6 +41,7 @@ export function deviceModelLabel(d:{kind:ApplianceKind;reference?:Reference;mode
 }
 
 export function realPortName(d:{kind:ApplianceKind;reference?:Reference;modelKey?:ApplianceModel},port:string):string{
+ if(usesPanelPorts(d)){const j=panelSpec(d).jacks.find(x=>x.slot===port);if(j)return j.label;}
  if(d.kind==='switch'){
   if(d.modelKey==='c9300-48p')return port.startsWith('Cu')?`GigabitEthernet1/0/${Number(port.slice(2))}`:port==='Fo1'?'SFP+ uplink cage 1 · C9300-NM-8X1':port==='Fo2'?'SFP+ uplink cage 2 · C9300-NM-8X1':port;
   if(d.reference==='qfx5120-48y'){
@@ -116,6 +123,15 @@ export function internalAssemblies(kind:ApplianceKind):InternalPartInfo[]{
   {id:'Top Cover',label:'1U Security Enclosure Lid',role:'Tamper-evident top cover and directed cooling plenum.'},
   {id:'Crypto NPU',label:'NGFW Flow & TLS/IPsec Crypto Processor',role:'Hardware-accelerated stateful inspection, IPS signature matching, and tunnel offload.'},
   {id:'Mgmt Complex',label:'Policy CPU, DRAM & Log SSD',role:'Compiles security rules, manages sessions, and buffers event telemetry.'},
+ ];
+ if(kind==='ap')return [
+  {id:'Top Cover',label:'Radome & Antenna Array',role:'Plastic radome over internal tri-band (2.4/5/6 GHz) antenna elements.'},
+  {id:'Radio Board',label:'Wi-Fi 6E Radio & SoC Board',role:'Radio chains and CPU; radios are not simulated in this lab.'},
+  {id:'Mount',label:'Ceiling Bracket & PoE Ethernet Port',role:'T-bar/ceiling mount; the single mGig port takes PoE power and data.'},
+ ];
+ if(kind==='phone')return [
+  {id:'Top Cover',label:'Display, Keypad & Handset',role:'User-facing display, keys and corded handset.'},
+  {id:'Switch Board',label:'Internal 2-port Ethernet Switch',role:'Bridges the SW network port to the PC passthrough port; voice VLAN tagging is taught as access VLAN here.'},
  ];
  if(kind==='patch')return [
   {id:'Sliding Lid',label:'Smoked Tray Cover',role:'Slides forward for technician access to LC fiber cassettes and splice trays.'},

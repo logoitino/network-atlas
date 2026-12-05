@@ -10,11 +10,11 @@ import {HoverTools,LiveManageDrawer,type HoverAnchor} from './LiveManage';
 import {deleteDevice} from './manage';
 import {deviceOnline,hardwareCoach,linkDetail} from './hardware';
 import {placeOnStack,reorderInStack,stackAboveInRack,stackChain,stackRoot,stackTier,unstackDevice} from './stacking';
-import {blank,starter,trunkStarter,opticsStarter,stackStarter,catalog,key,make,medium,at,ports,carrier,path,cableLabel,endpointConnectorText,cableTypeProblem,cableTypesForPair,CABLE_TYPES,mountIssue,parseBoard,MIN_X,MAX_X,MIN_Y,MAX_Y,type Board,type Device,type Kind,type Cable,type CableType,type Endpoint} from './board';
+import {blank,starter,trunkStarter,opticsStarter,stackStarter,catalog,deviceUnits,key,make,medium,at,ports,carrier,path,cableLabel,endpointConnectorText,cableTypeProblem,cableTypesForPair,CABLE_TYPES,mountIssue,parseBoard,MIN_X,MAX_X,MIN_Y,MAX_Y,type Board,type Device,type Kind,type Cable,type CableType,type Endpoint} from './board';
 import {ConfigurePanel,WiringPanel,endpointLabel} from './BuilderWorkflow';
 import {Faceplate,faceplatePort,jackFor,panelSpec,RACK_FACE_W,U_H} from './Faceplate';
 import {cableAt,cableLegend,nextPracticeConfig,nextPracticeLink,noEnd,practiceEndpoints,sameEndpoint,wiringPractice} from './builderGuide';
-import {DeviceCard,PortCard,PaletteGlyph,paletteItems,type MapFocus} from './MapCards';
+import {DeviceCard,PortCard,PanelPreview,libraryGroups,libraryItems,type LibraryItem,type MapFocus} from './MapCards';
 
 type Step='device'|'configure'|'stack'|'cables'|'test'|'inspect'|'guide';
 const workflow=[['device','Add'],['cables','Connect'],['configure','Configure'],['test','Verify']] as const;
@@ -26,8 +26,8 @@ const STORE='network-atlas-builder-v1';function read(){try{const s=localStorage.
 export function Builder({view}:{view:'network'|'dc'}){
  const [tools,setTools]=useState(true),[chosenCable,setChosenCable]=useState(''),[board,setBoard]=useState(read),[undoBoard,setUndoBoard]=useState<Board|null>(null),[pick,setPick]=useState(''),[kind,setKind]=useState<Kind>('switch'),[modelChoice,setModelChoice]=useState('c9300-48p'),[tool,setTool]=useState<Step>('device'),[notice,note]=useState('Add your equipment, or start wiring practice.'),[saved,setSaved]=useState(true),[three,setThree]=useState(false),[net3d,setNet3d]=useState(false),[chassisOpen,setChassisOpen]=useState(false),[liveOpen,setLiveOpen]=useState(false),[initialDisassemble,setInitialDisassemble]=useState(0),[hover,setHover]=useState<HoverAnchor|null>(null),[quickTools,setQuickTools]=useState(false),[stageWidth,setStageWidth]=useState(1100),[cam2d,setCam2d]=useState({x:0,y:0,zoom:1}),[rackName,setRackName]=useState(''),[height,setHeight]=useState(24),[placement,setPlacement]=useState(''),[unit,setUnit]=useState('1'),[stackTarget,setStackTarget]=useState(''),[file,setFile]=useState<Board|null>(null),[fileMessage,setFileMessage]=useState('');
  const [wireStart,setWireStart]=useState<Endpoint>(noEnd),[wireEnd,setWireEnd]=useState<Endpoint>(noEnd),[preferredCable,setPreferredCable]=useState<CableType>('cat6-ethernet'),[configPort,setConfigPort]=useState(''),[traceFrom,setTraceFrom]=useState(''),[traceTo,setTraceTo]=useState(''),[highlight,setHighlight]=useState<string[]>([]),[hops,setHops]=useState<Hop[]>([]),[traceMessage,setTraceMessage]=useState('');
- const [dcDrag,setDcDrag]=useState<{id:string;x:number;y:number}|null>(null),[focus,setFocus]=useState<MapFocus|null>(null),[wireDrag,setWireDrag]=useState<{from:Endpoint;x:number;y:number}|null>(null),[ghost,setGhost]=useState<{kind:Kind;x:number;y:number}|null>(null),[mapSize,setMapSize]=useState({w:1100,h:520});
- const wireRef=useRef<{from:Endpoint;pid:number;sx:number;sy:number;moved:boolean;busy:boolean}|null>(null),paletteDrag=useRef<{kind:Kind;pid:number;sx:number;sy:number;moved:boolean}|null>(null),mapStage=useRef<HTMLDivElement>(null);
+ const [dcDrag,setDcDrag]=useState<{id:string;x:number;y:number}|null>(null),[focus,setFocus]=useState<MapFocus|null>(null),[wireDrag,setWireDrag]=useState<{from:Endpoint;x:number;y:number}|null>(null),[ghost,setGhost]=useState<{item:LibraryItem;x:number;y:number}|null>(null),[libOpen,setLibOpen]=useState(()=>typeof window==='undefined'||window.innerWidth>860),[libQuery,setLibQuery]=useState(''),[mapSize,setMapSize]=useState({w:1100,h:520});
+ const wireRef=useRef<{from:Endpoint;pid:number;sx:number;sy:number;moved:boolean;busy:boolean}|null>(null),paletteDrag=useRef<{item:LibraryItem;pid:number;sx:number;sy:number;moved:boolean}|null>(null),mapStage=useRef<HTMLDivElement>(null);
  const canvasRef=useRef<HTMLElement>(null),dockScroll=useRef<HTMLElement>(null),diagram=useRef<SVGSVGElement>(null),drag=useRef<{id:string;dev:string;pid:number;dx:number;dy:number;sx:number;sy:number;moved:boolean}|null>(null),panDrag=useRef<{pid:number;sx:number;sy:number;cx:number;cy:number;moved:boolean}|null>(null),hoverTimer=useRef<number>(0),ticket=useRef(0);
  const d=at(board,pick),inspected=board.cables.find(c=>c.id===chosenCable),coach=hardwareCoach(board,d);
  const chain=d?stackChain(board,d.id):[];
@@ -164,7 +164,7 @@ export function Builder({view}:{view:'network'|'dc'}){
   if(view==='dc'){const racked=board.devices.some(v=>board.racks.some(r=>r.id===v.rack));board.racks.forEach((r,i)=>boxes.push([rackX(i)-30,RACK_TOP-40,rackX(i)+RACK_W+160,racked?RACK_TOP+60:RACK_TOP+r.units*U_H+20]));}
   if(!boxes.length){setCam2d({x:0,y:0,zoom:1});return;}
   const minX=Math.min(...boxes.map(b=>b[0])),minY=Math.min(...boxes.map(b=>b[1])),maxX=Math.max(...boxes.map(b=>b[2]))+(view==='network'?0:0),maxY=Math.max(...boxes.map(b=>b[3]));
-  const left=minX-170; // keep gear clear of the palette
+  const left=minX-(libOpen&&mapSize.w>860?250:30); // keep gear clear of the library
   const spanW=Math.max(520,maxX-left),spanH=Math.max(280,maxY-minY);
   const z=Math.max(.32,Math.min(1.6,Math.min(BASE_W/spanW,BASE_H/spanH)));
   setCam2d({zoom:Number(z.toFixed(3)),x:Math.round((left+maxX)/2-(BASE_W/z)/2),y:Math.round((minY+maxY)/2-(BASE_H/z)/2)});
@@ -180,7 +180,7 @@ export function Builder({view}:{view:'network'|'dc'}){
  function rackSlotAt(dev:Device,cx:number,cy:number,b:Board):{rack:string;unit:number}|string|null{
   const i=b.racks.findIndex((_,k)=>cx>=rackX(k)-10&&cx<=rackX(k)+RACK_W+10);
   if(i<0)return null;
-  const u=catalog[dev.kind].u;if(!u)return `${dev.name} is not rack-mountable; it stays on the staging bench.`;
+  const u=deviceUnits(dev);if(!u)return `${dev.name} is not rack-mountable; it stays on the staging bench.`;
   const r=b.racks[i],topIndex=Math.round((cy-panelSpec(dev).h/2-RACK_TOP)/U_H);
   const unit=Math.max(1,Math.min(r.units-u+1,r.units-topIndex-u+1));
   const why=mountIssue(b,dev,r.id,unit);return why||{rack:r.id,unit};
@@ -190,14 +190,14 @@ export function Builder({view}:{view:'network'|'dc'}){
   const slot=rackSlotAt(dev,cx,cy,board);
   if(slot===null){if(dev.rack)patch(id,{rack:'',unit:1},`${dev.name} moved to the staging bench (not racked). Its cables stay connected.`);return;}
   if(typeof slot==='string'){note(slot);return;}
-  const u=catalog[dev.kind].u,r=board.racks.find(x=>x.id===slot.rack)!;
+  const u=deviceUnits(dev),r=board.racks.find(x=>x.id===slot.rack)!;
   patch(id,{rack:slot.rack,unit:slot.unit},`Mounted ${dev.name} in ${r.name} at U${slot.unit}${u>1?`–U${slot.unit+u-1}`:''}. Its cables stay connected.`);
  }
  function autoRack(){
   if(!board.racks.length)return note('Add a rack first.');
   let next=board,placed=0;
   for(const dev of board.devices){
-   const u=catalog[dev.kind].u;if(!u||next.racks.some(r=>r.id===dev.rack))continue;
+   const u=deviceUnits(dev);if(!u||next.racks.some(r=>r.id===dev.rack))continue;
    outer:for(const r of next.racks)for(let unit=r.units-u+1;unit>=1;unit--){
     if(!mountIssue(next,dev,r.id,unit)){next={...next,devices:next.devices.map(v=>v.id===dev.id?{...v,rack:r.id,unit}:v)};placed++;break outer;}
    }
@@ -205,19 +205,23 @@ export function Builder({view}:{view:'network'|'dc'}){
   update(next,placed?`Racked ${placed} device${placed===1?'':'s'} top-down. Drag any of them to change the rack unit.`:'Nothing to rack: staged gear is already racked, not rack-mountable, or the racks are full.');
  }
  function quickRack(){if(board.racks.length>=12)return note('Up to 12 racks.');const n=`Rack ${String.fromCharCode(65+board.racks.length)}`;update({...board,racks:[...board.racks,{id:key(),name:n,units:24}]},`Added ${n} (24U). Drag gear from the palette or the staging bench into it.`);}
- function addDevice(k:Kind,pos?:{x:number;y:number}){
+ function addDevice(k:Kind,pos?:{x:number;y:number},model?:string){
   if(board.devices.length>=60){note('The pilot supports up to 60 devices per workspace.');return;}
   const x=make(k,board.devices.length);
   x.name=`${catalog[k].name} ${board.devices.filter(v=>v.kind===k).length+1}`;
-  if(pos){x.x=Math.round(Math.max(MIN_X,Math.min(MAX_X,pos.x))/11)*11;x.y=Math.round(Math.max(MIN_Y,Math.min(MAX_Y,pos.y))/11)*11;}
-  else for(let i=0;i<60;i++){
-   // Fill free positions in a readable grid without moving gear the learner has placed.
-   const px=300+(i%3)*400,py=120+Math.floor(i/3)*140;
-   if(!board.devices.some(dev=>Math.abs(dev.x-px)<380&&Math.abs(dev.y-py)<110)){x.x=px;x.y=py;break;}
-  }
-  const m=k===kind?modelChoice:applianceModels[k][0].key;
+  const m=model??(k===kind?modelChoice:applianceModels[k][0].key);
   if(isApplianceModel(k,m))x.modelKey=m;
   if(k==='switch'&&m.startsWith('reference:')){x.reference=m.slice(10) as Reference;x.modelKey=undefined;}
+  if(pos){x.x=Math.round(Math.max(MIN_X,Math.min(MAX_X,pos.x))/11)*11;x.y=Math.round(Math.max(MIN_Y,Math.min(MAX_Y,pos.y))/11)*11;}
+  else{
+   // Fill the first free spot in a readable grid, using each panel's real size so tall gear never overlaps.
+   const box=(v:Device,cx:number,cy:number)=>{const ps=panelSpec(v);return [cx-ps.w/2-30,cy-ps.h/2-34,cx+ps.w/2+30,cy+ps.h/2+30];};
+   const taken=board.devices.map(v=>box(v,v.x,v.y));
+   for(let i=0;i<240;i++){
+    const px=300+(i%3)*400,py=120+Math.floor(i/3)*60,b=box(x,px,py);
+    if(!taken.some(t=>b[0]<t[2]&&b[2]>t[0]&&b[1]<t[3]&&b[3]>t[1])){x.x=px;x.y=py;break;}
+   }
+  }
   if(view==='dc'&&pos){const slot=rackSlotAt(x,pos.x,pos.y,board);if(typeof slot==='string')note(slot);else if(slot){x.rack=slot.rack;x.unit=slot.unit;}}
   update({...board,devices:[...board.devices,x]},`Added ${x.name}${x.rack?` in ${board.racks.find(r=>r.id===x.rack)?.name} at U${x.unit}`:''}. ${board.devices.length?'Drag from one of its port dots to another device to cable it.':'Add a second device, then drag between port dots to cable them.'}`);
   setPick(x.id);setConfigPort('');setChassisOpen(false);setPlacement('');setUnit('1');setFocus(null);
@@ -260,12 +264,12 @@ export function Builder({view}:{view:'network'|'dc'}){
   if(connecting){selectConnectPort(e.device,e.port);return;}
   select(e.device);setConfigPort(e.port);setFocus({kind:'port',...e});dismissHoverNow();
  }
- function dropPalette(clientX:number,clientY:number,k:Kind){
-  const svg=diagram.current;if(!svg)return addDevice(k);
+ function dropPalette(clientX:number,clientY:number,item:LibraryItem){
+  const k=item.kind;const svg=diagram.current;if(!svg)return addDevice(k,undefined,item.model);
   const r=svg.getBoundingClientRect();
   if(clientX<r.left||clientX>r.right||clientY<r.top||clientY>r.bottom){note('Drop equipment on the map to place it.');return;}
   const pt=svg.createSVGPoint();pt.x=clientX;pt.y=clientY;const m=svg.getScreenCTM();
-  const at2=m?pt.matrixTransform(m.inverse()):pt;addDevice(k,{x:at2.x,y:at2.y});
+  const at2=m?pt.matrixTransform(m.inverse()):pt;addDevice(k,{x:at2.x,y:at2.y},item.model);
  }
  function selectConnectPort(id:string,port:string){
   const e={device:id,port};
@@ -290,14 +294,16 @@ export function Builder({view}:{view:'network'|'dc'}){
  function exportBoard(){const url=URL.createObjectURL(new Blob([JSON.stringify(board,null,2)],{type:'application/json'}));const link=document.createElement('a');link.href=url;link.download='network-atlas-layout.json';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
 
  const dcPos=new Map<string,[number,number]>();
+ let stagingBottom=RACK_TOP+220;
  if(view==='dc'){
   let sy=RACK_TOP+24;
   const sx=rackX(board.racks.length)+RACK_W/2+(board.racks.length?20:0);
   for(const dev of board.devices){
    const s=panelSpec(dev),i=board.racks.findIndex(r=>r.id===dev.rack);
-   if(i>=0&&catalog[dev.kind].u){const r=board.racks[i],u=catalog[dev.kind].u;dcPos.set(dev.id,[rackX(i)+RACK_W/2,RACK_TOP+(r.units-(dev.unit+u-1))*U_H+s.h/2]);}
+   if(i>=0&&deviceUnits(dev)){const r=board.racks[i],u=deviceUnits(dev);dcPos.set(dev.id,[rackX(i)+RACK_W/2,RACK_TOP+(r.units-(dev.unit+u-1))*U_H+s.h/2]);}
    else{dcPos.set(dev.id,[sx,sy+s.h/2]);sy+=s.h+52;}
   }
+  stagingBottom=Math.max(stagingBottom,sy);
  }
  const stagingX=rackX(board.racks.length)+(board.racks.length?20:0);
  const nodeCoords=(dev:Device):[number,number]=>{
@@ -403,19 +409,28 @@ export function Builder({view}:{view:'network'|'dc'}){
       selectedPort={focus?.kind==='port'?{device:focus.device,port:focus.port}:null}
      />):(
      <div className="stage-fill map-stage" ref={mapStage}>
-      <div className="equipment-palette" role="toolbar" aria-label="Equipment palette">
-       <span className="palette-title">{view==="dc"?"Drag into a rack":"Drag to map"}</span>
-       {view==="dc"&&<button className="palette-tile palette-rack" onClick={quickRack}><svg viewBox="0 0 32 20" aria-hidden="true" className="palette-glyph"><rect x="9" y="1" width="14" height="18" rx="1" fill="none" stroke="currentColor" strokeWidth="1.6"/><path d="M12 5h8M12 9h8M12 13h8" stroke="currentColor" strokeWidth="1.2"/></svg><span>+ Rack</span></button>}
-       {view==="dc"&&board.racks.length>0&&<button className="palette-tile" onClick={autoRack}><svg viewBox="0 0 32 20" aria-hidden="true" className="palette-glyph"><path d="M6 10h14M15 5l5 5-5 5" fill="none" stroke="currentColor" strokeWidth="1.8"/><rect x="22" y="2" width="7" height="16" rx="1" fill="none" stroke="currentColor" strokeWidth="1.4"/></svg><span>Auto-rack</span></button>}
-       {paletteItems.map(item=><button key={item.kind} className="palette-tile" aria-label={`Add ${item.label}`} title={`${item.label} · ${item.hint}. Click to add, or drag onto the map.`}
-        onPointerDown={e=>{if(e.button!==0)return;paletteDrag.current={kind:item.kind,pid:e.pointerId,sx:e.clientX,sy:e.clientY,moved:false};e.currentTarget.setPointerCapture(e.pointerId);}}
-        onPointerMove={e=>{const g=paletteDrag.current;if(!g||g.pid!==e.pointerId)return;if(!g.moved&&Math.hypot(e.clientX-g.sx,e.clientY-g.sy)<6)return;g.moved=true;const r=mapStage.current?.getBoundingClientRect();if(r)setGhost({kind:g.kind,x:e.clientX-r.left,y:e.clientY-r.top});}}
-        onPointerUp={e=>{const g=paletteDrag.current;paletteDrag.current=null;setGhost(null);if(!g||g.pid!==e.pointerId)return;if(g.moved)dropPalette(e.clientX,e.clientY,g.kind);else addDevice(g.kind);}}
-        onPointerCancel={()=>{paletteDrag.current=null;setGhost(null);}}
-        onKeyDown={e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();addDevice(item.kind);}}}>
-        <PaletteGlyph kind={item.kind}/><span>{item.label}</span>
-       </button>)}
-      </div>
+      {libOpen?<aside className="equipment-palette equipment-library" role="toolbar" aria-label="Equipment palette">
+       <div className="library-head"><span className="palette-title">{view==='dc'?'Drag into a rack':'Equipment library'}</span><button className="library-toggle" aria-label="Collapse equipment library" onClick={()=>setLibOpen(false)}>‹</button></div>
+       {view==='dc'&&<div className="library-actions"><button className="palette-tile palette-rack" onClick={quickRack}><span>+ Rack</span></button>{board.racks.length>0&&<button className="palette-tile" onClick={autoRack}><span>Auto-rack</span></button>}</div>}
+       <input className="library-search" type="search" aria-label="Search equipment" placeholder="Search Cisco, 25G, PoE…" value={libQuery} onChange={e=>setLibQuery(e.target.value)}/>
+       <div className="library-scroll">
+        {libraryGroups.map(g=>{
+         const items=g.kinds.flatMap(k=>libraryItems(k)).filter(it=>!libQuery.trim().toLowerCase()||`${it.brand} ${it.label} ${it.sub} ${g.label}`.toLowerCase().includes(libQuery.trim().toLowerCase()));
+         if(!items.length)return null;
+         return <details key={g.id} className="library-group" open><summary>{g.label} <small>{items.length}</small></summary>
+          {items.map(item=><button key={item.model} className="palette-tile library-tile" aria-label={`Add ${item.label}`} title={`${item.brand} ${item.label}${item.sub?' · '+item.sub:''}. Click to add, or drag onto the ${view==='dc'?'rack':'map'}.`}
+           onPointerDown={e=>{if(e.button!==0)return;paletteDrag.current={item,pid:e.pointerId,sx:e.clientX,sy:e.clientY,moved:false};e.currentTarget.setPointerCapture(e.pointerId);}}
+           onPointerMove={e=>{const g2=paletteDrag.current;if(!g2||g2.pid!==e.pointerId)return;if(!g2.moved&&Math.hypot(e.clientX-g2.sx,e.clientY-g2.sy)<6)return;g2.moved=true;const r=mapStage.current?.getBoundingClientRect();if(r)setGhost({item:g2.item,x:e.clientX-r.left,y:e.clientY-r.top});}}
+           onPointerUp={e=>{const g2=paletteDrag.current;paletteDrag.current=null;setGhost(null);if(!g2||g2.pid!==e.pointerId)return;if(g2.moved)dropPalette(e.clientX,e.clientY,g2.item);else addDevice(g2.item.kind,undefined,g2.item.model);}}
+           onPointerCancel={()=>{paletteDrag.current=null;setGhost(null);}}
+           onKeyDown={e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();addDevice(item.kind,undefined,item.model);}}}>
+           <PanelPreview kind={item.kind} model={item.model}/>
+           <span className="tile-text"><strong>{item.label}</strong><small>{item.brand}{item.sub?` · ${item.sub}`:''}</small></span>
+          </button>)}
+         </details>;
+        })}
+       </div>
+      </aside>:<button className="library-open" onClick={()=>setLibOpen(true)} aria-label="Open equipment library">Equipment ›</button>}
       <div className="map-nav-pill" role="group" aria-label="2D map navigation">
        <button onClick={()=>zoomMap(1.2)} aria-label="Zoom in">+</button>
        <button onClick={()=>zoomMap(.83)} aria-label="Zoom out">−</button>
@@ -491,7 +506,7 @@ export function Builder({view}:{view:'network'|'dc'}){
         {Array.from({length:r.units},(_,k)=><g key={k}><line x1={x0+RAIL} x2={x0+RAIL+RACK_FACE_W} y1={RACK_TOP+k*U_H} y2={RACK_TOP+k*U_H} className="rack-u-line"/><text x={x0+RAIL-6} y={RACK_TOP+k*U_H+U_H/2+3} textAnchor="end" className="rack-u">{r.units-k}</text></g>)}
         <rect x={x0+2} y={RACK_TOP} width={RAIL-6} height={h} className="rack-rail"/><rect x={x0+RAIL+RACK_FACE_W+4} y={RACK_TOP} width={RAIL-6} height={h} className="rack-rail"/>
        </g>;})}
-       {view==='dc'&&<g className="staging-bench"><text x={stagingX+RACK_W/2} y={RACK_TOP-22} textAnchor="middle" className="rack-name">Staging bench · not racked</text><rect x={stagingX-8} y={RACK_TOP-12} width={RACK_W+16} height={Math.max(220,board.devices.filter(v=>!board.racks.some(r=>r.id===v.rack)||!catalog[v.kind].u).length*130+40)} rx="8" className="staging-area"/></g>}
+       {view==='dc'&&<g className="staging-bench"><text x={stagingX+RACK_W/2} y={RACK_TOP-22} textAnchor="middle" className="rack-name">Staging bench · not racked</text><rect x={stagingX-8} y={RACK_TOP-12} width={RACK_W+16} height={stagingBottom-RACK_TOP+12} rx="8" className="staging-area"/></g>}
        {view==='dc'&&!board.racks.length&&<text x={rackX(0)+RACK_W/2} y={RACK_TOP+120} textAnchor="middle" className="empty-board">Click “+ Rack” in the palette</text>}
        {board.devices.length===0&&view==='network'&&<g className="empty-workbench" transform={`translate(${cam2d.x+vw/2} ${cam2d.y+vh/2})`}><text textAnchor="middle" className="empty-board">Add your first device</text><text textAnchor="middle" y="28" className="kind">Drag gear from the palette · drag between port dots to cable · click anything to configure</text></g>}
        {board.devices.filter(x=>Boolean(x.stackOn)).map(x=>{
@@ -502,7 +517,7 @@ export function Builder({view}:{view:'network'|'dc'}){
        })}
        {view==='network'&&cableLayer}
        {[...board.devices].sort((u,v)=>stackTier(board,u).index-stackTier(board,v).index).map(x=>{
-        const [nx,ny]=nodeCoords(x),tier=stackTier(board,x),base=stackRoot(board,x),inRack=view==='dc'&&board.racks.some(r=>r.id===x.rack)&&Boolean(catalog[x.kind].u)&&dcDrag?.id!==x.id;
+        const [nx,ny]=nodeCoords(x),tier=stackTier(board,x),base=stackRoot(board,x),inRack=view==='dc'&&board.racks.some(r=>r.id===x.rack)&&Boolean(deviceUnits(x))&&dcDrag?.id!==x.id;
         return <g key={x.id} data-device={x.id} className="schematic-device" transform={`translate(${nx} ${ny})`} onPointerEnter={e=>anchorFromDom(x.id,e.currentTarget)} onPointerMove={clearHoverTimer} onPointerLeave={scheduleHoverClose}>
          <g role="button" tabIndex={0} aria-label={'Select '+x.name} aria-pressed={pick===x.id} onDoubleClick={()=>{if(!connecting)showChassis(x.id);}}
           onPointerDown={e=>{
@@ -540,7 +555,7 @@ export function Builder({view}:{view:'network'|'dc'}){
        {wireDrag&&(()=>{const f=at(board,wireDrag.from.device);if(!f)return null;const [fx,fy]=portCoords(f,wireDrag.from.port);return <path className="wire-rubber" d={`M${fx} ${fy} C ${fx} ${fy+70}, ${wireDrag.x} ${wireDrag.y+70}, ${wireDrag.x} ${wireDrag.y}`}/>;})()}
       </svg>
       {focusCard}
-      {ghost&&<div className="palette-ghost" style={{left:ghost.x,top:ghost.y}} aria-hidden="true"><PaletteGlyph kind={ghost.kind}/>{catalog[ghost.kind].name}</div>}
+      {ghost&&<div className="palette-ghost" style={{left:ghost.x,top:ghost.y}} aria-hidden="true"><PanelPreview kind={ghost.item.kind} model={ghost.item.model}/><span>{ghost.item.label}</span></div>}
      </div>
     )}
 

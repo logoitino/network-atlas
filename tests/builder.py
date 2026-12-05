@@ -183,12 +183,13 @@ def direct_build(page):
  button,click,step,select,snap,port,summary,status,errors,_=run(page)
  svg=page.locator('svg.builder-diagram').bounding_box()
  def drop(name,x,y):
+  page.get_by_label('Search equipment').fill(name[4:])
   tile=page.get_by_role('button',name=name,exact=True).bounding_box()
   page.mouse.move(tile['x']+tile['width']/2,tile['y']+tile['height']/2);page.mouse.down()
   page.mouse.move(svg['x']+x,svg['y']+y,steps=8)
   expect(page.locator('.palette-ghost')).to_be_visible()
   page.mouse.up()
- drop('Add Switch',560,250);drop('Add Workstation',330,380)
+ drop('Add Catalyst C9300-48P',560,250);drop('Add Precision 5680 Workstation',330,380)
  sw,ws=[d['id'] for d in snap()['devices']]
  assert abs(snap()['devices'][0]['x']-snap()['devices'][1]['x'])>150
  def drag_cable(a,b):
@@ -217,7 +218,7 @@ def direct_build(page):
  body=page.get_by_role('button',name='Select Workstation 1',exact=True).bounding_box()
  page.mouse.move(body['x']+body['width']/2,body['y']+body['height']/2);page.mouse.down();page.mouse.move(body['x']+body['width']/2+60,body['y']+body['height']/2+40,steps=5);page.mouse.up()
  expect(page.get_by_role('dialog')).to_have_count(0)
- page.get_by_role('button',name='Add Router',exact=True).click();assert len(snap()['devices'])==3
+ page.get_by_label('Search equipment').fill('');page.get_by_role('button',name='Add Catalyst C8300-2N2S-4T2X',exact=True).click();assert len(snap()['devices'])==3
  assert not errors,errors
 
 
@@ -246,7 +247,8 @@ def datacenter(page):
  assert next(d for d in snap()['devices'] if d['id']=='practice-access')['portProfiles']['Fo1']=={'mode':'trunk','allowed':[20]}
  page.keyboard.press('Escape')
  # a palette drop into an occupied slot is refused; into a free one it mounts
- tile=page.get_by_role('button',name='Add Firewall',exact=True).bounding_box()
+ page.get_by_label('Search equipment').fill('FPR-1140')
+ tile=page.get_by_role('button',name='Add Secure Firewall FPR-1140',exact=True).bounding_box()
  page.mouse.move(tile['x']+20,tile['y']+20);page.mouse.down();page.mouse.move(frame['x']+frame['width']/2,frame['y']+frame['height']*.6,steps=8);page.mouse.up()
  fw=[d for d in snap()['devices'] if d['kind']=='firewall'][0];assert fw['rack']==rack['id'],fw
  page.screenshot(path=str(ART/'atlas-v14-datacenter.png'))
@@ -274,6 +276,35 @@ def three_d_ports(page):
  assert not errors,errors
 
 
+def library(page):
+ button,click,step,select,snap,port,summary,status,errors,_=run(page)
+ click('Hide tools')
+ tiles=page.locator('.library-tile');n=tiles.count();assert n>=20,n
+ for i in range(n):tiles.nth(i).click()
+ devs=snap()['devices'];assert len(devs)==n
+ assert len({(d['kind'],d.get('modelKey') or d.get('reference')) for d in devs})==n
+ expect(page.locator('[data-device] .faceplate')).to_have_count(n)
+ # rendered gear never overlaps on the map
+ boxes=page.locator('[data-device] > [role=button][aria-label^="Select "]').evaluate_all('els=>els.map(e=>{const r=e.getBoundingClientRect();return [r.left,r.top,r.right,r.bottom]})')
+ for a in range(len(boxes)):
+  for b in range(a+1,len(boxes)):
+   p,q=boxes[a],boxes[b];assert p[2]<=q[0]+1 or q[2]<=p[0]+1 or p[3]<=q[1]+1 or q[3]<=p[1]+1,(a,b)
+ click('Fit map');page.screenshot(path=str(ART/'atlas-v15-library.png'))
+ page.get_by_label('Search equipment').fill('25G');expect(page.locator('.library-tile').first).to_be_visible();assert page.locator('.library-tile').count()<n
+ page.get_by_label('Search equipment').fill('')
+ click('Data Center');click('+ Rack');click('+ Rack');click('Auto-rack')
+ racked=[d for d in snap()['devices'] if d['rack']];assert len(racked)>=12,len(racked)
+ assert all(d['kind'] not in ('ap','phone','workstation') for d in racked)
+ click('Fit map');page.screenshot(path=str(ART/'atlas-v15-racks.png'))
+ select('Workspace view','3d');page.wait_for_function('() => window.__atlas3dPorts && window.__atlas3dPorts().length>0',timeout=20000)
+ click('Network Builder');select('Workspace view','3d');page.wait_for_function('() => window.__atlas3dPorts && window.__atlas3dPorts().length>0',timeout=20000)
+ page.wait_for_timeout(500);page.screenshot(path=str(ART/'atlas-v15-3d.png'))
+ sockets={(p['device'],p['port']) for p in page.evaluate('window.__atlas3dPorts()') if p['scene']=='network'}
+ for d in snap()['devices']:
+  for slot in (['Fo1'] if d['kind']=='patch' else ['Cu1']): assert (d['id'],slot) in sockets,(d['kind'],d.get('modelKey'),slot)
+ assert not errors,errors
+
+
 def mobile(page):
  button,click,step,select,snap,port,summary,status,errors,_=run(page)
  click('Start wiring practice');click('Use this port pair');click('Create direct link')
@@ -293,6 +324,7 @@ with sync_playwright() as p:
  datacenter(b.new_page(viewport={'width':1440,'height':900},reduced_motion='reduce'))
  three_d_ports(b.new_page(viewport={'width':1440,'height':900},reduced_motion='reduce'))
  dac_link(b.new_page(viewport={'width':1440,'height':900},reduced_motion='reduce'))
+ library(b.new_page(viewport={'width':1440,'height':900},reduced_motion='reduce'))
  mobile(b.new_page(viewport={'width':390,'height':844},is_mobile=True,has_touch=True,reduced_motion='reduce'))
  b.close()
 print('Offline builder: practice, mismatch/occupied ports, true 2D anchors, VLAN/access/trunk, racks/3D, import/export, persistence, mobile: passed')

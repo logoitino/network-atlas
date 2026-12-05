@@ -1,10 +1,12 @@
-# Network Atlas v14 · Realistic gear, light workbench, rack-matched Data Center
+# Network Atlas v15 · Equipment library with real-panel models
 
 Offline TypeScript / React / Three.js networking practice. The Network Builder and Data Center share a locally saved lab; the separate Guided Exercises still teach uplink and VLAN fault repair. No real device, vendor OS, or production network is contacted.
 
 ## Start here
 
 Download `network-atlas-v12.html` and open it locally in Chrome. To move an older workspace into this download, use **Download layout** in the older build, then open that JSON under **More tools → Sample, save and import** in v12. The topology stays beside the workflow on desktop and above it at narrow widths. **Hide tools** gives the stage the whole workspace. **More tools** contains stacking, saved layouts, cable inventory tools, and opt-in hover shortcuts.
+
+**v15:** a searchable **Equipment library** (left of the map) shows a real-panel preview of every model, grouped Switching, Routing, Security, Servers, Wireless & voice, Endpoints and Structured cabling. Added Catalyst C9200L-24P-4X, Catalyst C9500-48Y4C, Juniper EX4300-48P, HPE Aruba CX 6300M, Juniper MX204, Palo Alto PA-3220, FortiGate 100F, Dell PowerEdge R660, HPE ProLiant DL380 Gen11, Dell OptiPlex 7010 Tower, Cisco CW9166I and Aruba AP-635 access points, and the Cisco IP Phone 8841, with per-model rack heights, vendor port names and connector rules (for example, all-SFP28 switches and the MX204 need optics or DAC, not Cat6). 2D, Data Center and 3D are all drawn from one panel definition. PoE power and Wi-Fi radios are assumed, not simulated.
 
 **v14:** the map and 3D scenes are light so dark equipment stands out. Each device is drawn as its real front panel: Catalyst 9300-48P with 48 RJ-45 ports in blocks of 12 plus the 8-port SFP+ module, Nexus/QFX/Aruba with 48 SFP28 + QSFP28 cages, C8300 bays and ports, FPR-1140 ports, R760 rear I/O, Corning 24-LC panel and the Precision laptop with its USB-C Ethernet adapter. Outlined ports are the simulated ones you can cable and configure. In the **3D bench** and **3D racks** views, click a port to open the same port settings card. In **Data Center**, the rack elevation is the same workspace: the same gear, ports, cables and settings, drawn inside racks. Use **+ Rack**, drag gear from the palette or the staging bench into a rack unit, or click **Auto-rack**.
 

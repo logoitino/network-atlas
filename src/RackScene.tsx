@@ -2,7 +2,7 @@ import {disposeGroup} from './chassis';
 import {useEffect,useRef,useState} from 'react';
 import * as T from 'three';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
-import {at,catalog,W,H,type Board,type Device} from './board';
+import {at,deviceUnits,W,H,type Board,type Device} from './board';
 import {linkDetail} from './hardware';
 import {addPortHitTargets,CABLE_COLORS,portFromHits,portHighlight,sceneAppliance,sceneCableAppearance,sceneCableCurve,worldSocket,type PortRef,type SceneAppliance} from './sceneCableAnchors';
 import {stackChain} from './stacking';
@@ -118,8 +118,18 @@ function sameNetworkHardware(previous:Board,next:Board){
  });
 }
 
+/** Desk/ceiling endpoints (no rack units) that are drawn at true scale instead of the rack-gear stretch. */
+const isDeskEndpoint=(d:Device)=>d.kind==='ap'||d.kind==='phone';
 function tierHeight3D(d:Device):number{
- return d.kind==='workstation'?.44:(d.kind==='router'||d.kind==='server'?.29:.165);
+ if(d.kind==='workstation')return .44;
+ if(isDeskEndpoint(d))return .17;
+ return deviceUnits(d)>=2?.29:.165;
+}
+/** Bench (staging shelf) tier height: per-model rack units, so a 1U server is not stacked like a 2U one. */
+function benchHeight3D(d:Device):number{
+ if(d.kind==='workstation')return .42;
+ if(isDeskEndpoint(d))return .13;
+ return deviceUnits(d)>=2?.18:.09;
 }
 
 function projectAnchor(id:string,center:T.Vector3,halfH:number,cam:T.Camera,container:HTMLElement):HoverAnchor{
@@ -245,7 +255,7 @@ export function RackScene({
    holes.raycast=()=>{};scene.add(holes);
 
    for(const d of board.devices.filter(v=>v.rack===r.id)){
-    const u=catalog[d.kind].u,y=base+(d.unit-1+u/2)*h;
+    const u=deviceUnits(d),y=base+(d.unit-1+u/2)*h;
     const appliance=sceneAppliance(d,board),{mesh}=appliance;
     if(d.reference)mesh.scale.set(.108,.082*u,.084);
     // Racked equipment is fixed to the cold aisle; board yaw is a bench-layout rotation.
@@ -274,7 +284,7 @@ export function RackScene({
     let yCursor=.705;
     for(const d of chain){
      if(d.rack)break;
-     const th=d.kind==='workstation'?.42:(d.kind==='router'||d.kind==='server'?.18:.09);
+     const th=benchHeight3D(d);
      const appliance=sceneAppliance(d,board),{mesh}=appliance;
      if(d.reference)mesh.scale.set(.105,.082,.082);
      const centerY=d.kind==='workstation'?yCursor:yCursor+th/2;
@@ -498,6 +508,7 @@ export function NetworkScene({
       const yawRad=T.MathUtils.degToRad(d.yaw??root.yaw??0);
       const grp=new T.Group(),appliance=sceneAppliance(d,next),{mesh}=appliance;
       if(d.reference)mesh.scale.set(.125,.14,.11);
+      else if(isDeskEndpoint(d))mesh.scale.set(1.2,1.2,1.2);
       else if(d.kind!=='workstation')mesh.scale.set(1.08,1.55,.95);
       else mesh.scale.set(1.2,1.2,1.2);
       const th=tierHeight3D(d);

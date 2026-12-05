@@ -1,6 +1,6 @@
 import * as T from 'three';
 import {ports,type Board,type Cable,type Device} from './board.ts';
-import {applianceMesh} from './chassis.ts';
+import {applianceMesh,meshUsesPanel} from './chassis.ts';
 
 export type PortSocket={mesh:T.Mesh;side:'front'|'rear'};
 export type SceneAppliance={mesh:T.Group;sockets:ReadonlyMap<string,PortSocket>};
@@ -9,7 +9,12 @@ export type SceneAnchor={point:T.Vector3;normal:T.Vector3};
 /** Use the ports on the actual map mesh, not the differently scaled 360° teardown. */
 export function sceneAppliance(d:Device,b:Board):SceneAppliance{
  const mesh=applianceMesh(d,b),sockets=new Map<string,PortSocket>();
- if(d.reference){
+ if(meshUsesPanel(d)){
+  // Panel-driven models tag each simulated bore with its slot and face; bind them in canonical slot order.
+  const found=new Map<string,PortSocket>();
+  mesh.traverse(o=>{const {socket,side}=o.userData??{};if(o instanceof T.Mesh&&typeof socket==='string'&&(side==='front'||side==='rear')&&!found.has(socket))found.set(socket,{mesh:o,side});});
+  for(const slot of ports(d)){const s=found.get(slot);if(s)sockets.set(slot,s);}
+ }else if(d.reference){
   for(const cage of mesh.children){
    const {mapped,slot,side}=cage.userData;
    if(!mapped||!ports(d).includes(slot)||(side!=='front'&&side!=='rear'))continue;

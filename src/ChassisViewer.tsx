@@ -1,7 +1,7 @@
 import {useEffect,useMemo,useRef,useState} from 'react';
 import * as T from 'three';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
-import {applyDisassembly,disposeGroup,inspectMesh,liveFromBoard,chassis} from './chassis';
+import {applyDisassembly,disposeGroup,inspectMesh,liveFromBoard,chassis,meshUsesPanel,panelAssemblies,panelFanCount,panelInspectAnchors,type PanelAnchor} from './chassis';
 import {deviceModelLabel,internalAssemblies,realPortName,references,type Reference} from './references';
 import {physicalPortPositions} from './physicalPorts';
 import {equipmentCategories} from './tool-categories';
@@ -18,14 +18,17 @@ export function ChassisViewer({board,device,onPatch,initialDisassemble=0}:{board
  spinRef.current=spin;labelsRef.current=labels;
  const reduced=useRef(false),live=useMemo(()=>liveFromBoard(board,device),[board,device]);
  const physical=useMemo(()=>physicalPortPositions(device),[device.kind,device.reference,device.modelKey]);
- const parts=useMemo(()=>internalAssemblies(device.kind),[device.kind]);
+ const parts=useMemo(()=>panelAssemblies(device)??internalAssemblies(device.kind),[device.kind,device.modelKey,device.reference]);
+ // Panel-driven models: label/focus anchors come from the same jacks the 3D mesh draws (front or rear face).
+ const anchors=useMemo(()=>panelInspectAnchors(device,board),[device.kind,device.modelKey,device.reference]);
+ const anchorsRef=useRef<Map<string,PanelAnchor>>(anchors);anchorsRef.current=anchors;
  const groups=useMemo(()=>equipmentCategories(device.kind,device.reference),[device.kind,device.reference]);
  const available=ports(device),psus=psuPair(device),coach=hardwareCoach(board,device,selected);
  const selectedPort=available.includes(selected),part=parts.find(p=>p.id===selected);
  const cable=selectedPort?board.cables.find(c=>(c.a.device===device.id&&c.a.port===selected)||(c.b.device===device.id&&c.b.port===selected)):undefined;
  const other=cable?at(board,cable.a.device===device.id?cable.b.device:cable.a.device):undefined;
  const psuIndex=selected==='PSU 1'?0:selected==='PSU 2'?1:-1,fanIndex=Number(selected.match(/^Fan (\d+)$/)?.[1]??0);
- const fanCount=device.kind==='server'?6:device.kind==='switch'?references[device.reference??'nexus-93180yc-fx3'].fans:hasDualPsu(device.kind)?4:0;
+ const fanCount=meshUsesPanel(device)?panelFanCount(device):device.kind==='server'?6:device.kind==='switch'?references[device.reference??'nexus-93180yc-fx3'].fans:hasDualPsu(device.kind)?4:0;
  useEffect(()=>{physicalRef.current=physical;},[physical]);
  useEffect(()=>{setExplode(initialDisassemble);setView('orbit');setSelected(ports(device).find(p=>p.startsWith('Fo'))??ports(device)[0]??'Cu1');},[device.id,initialDisassemble]);
  useEffect(()=>{reduced.current=matchMedia('(prefers-reduced-motion: reduce)').matches;},[]);
@@ -44,11 +47,11 @@ export function ChassisViewer({board,device,onPatch,initialDisassemble=0}:{board
   const controls=new OrbitControls(camera,renderer.domElement);controls.enablePan=true;controls.screenSpacePanning=true;controls.minDistance=.8;controls.maxDistance=75;controls.minPolarAngle=0;controls.maxPolarAngle=Math.PI;controls.enableDamping=!reduced.current;
   renderRef.current={scene,camera,group,renderer,controls};
   const z=device.reference?references[device.reference].ratio*5:device.modelKey==='c9300-48p'?2.22:device.kind==='workstation'?-1.95:device.kind==='patch'?2.4:5.6;
-  const rendererLabels=physical.map(p=>{const object=new T.Object3D();object.position.set(device.kind==='workstation'?2.1:p.x,device.kind==='workstation'?.92:p.y,z);group.add(object);return [p.label,object] as const;});
+  const rendererLabels=physical.map(p=>{const object=new T.Object3D(),a=anchorsRef.current.get(p.label);if(a)object.position.set(a.x,a.y,a.z);else object.position.set(device.kind==='workstation'?2.1:p.x,device.kind==='workstation'?.92:p.y,z);group.add(object);return [p.label,object] as const;});
   const resize=()=>{const w=mount.clientWidth,h=mount.clientHeight;if(!w||!h)return;camera.aspect=w/h;camera.updateProjectionMatrix();renderer.setSize(w,h);};
   const observer=new ResizeObserver(resize);observer.observe(mount);resize();
   let frame=0;
-  const animate=()=>{controls.autoRotate=spinRef.current&&!reduced.current;controls.autoRotateSpeed=1.6;controls.update();renderer.render(scene,camera);if(labelsRef.current){for(const p of physicalRef.current){const el=canvasLabels.current[p.label];if(!el)continue;const anchor=new T.Vector3(p.x,p.y,device.kind==='patch'?2.4:5.7).project(camera);const visible=anchor.z>-1&&anchor.z<1&&anchor.x>-.98&&anchor.x<.98&&anchor.y>-.97&&anchor.y<.97;el.style.visibility=visible?'visible':'hidden';if(visible)el.style.transform=`translate(-50%,-50%) translate(${((anchor.x*.5+.5)*mount.clientWidth).toFixed(0)}px,${((1-anchor.y)*.5*mount.clientHeight).toFixed(0)}px)`;}}frame=requestAnimationFrame(animate);};frame=requestAnimationFrame(animate);
+  const animate=()=>{controls.autoRotate=spinRef.current&&!reduced.current;controls.autoRotateSpeed=1.6;controls.update();renderer.render(scene,camera);if(labelsRef.current){for(const p of physicalRef.current){const el=canvasLabels.current[p.label];if(!el)continue;const pa=anchorsRef.current.get(p.label),anchor=(pa?new T.Vector3(pa.x,pa.y,pa.z):new T.Vector3(p.x,p.y,device.kind==='patch'?2.4:5.7)).project(camera);const visible=anchor.z>-1&&anchor.z<1&&anchor.x>-.98&&anchor.x<.98&&anchor.y>-.97&&anchor.y<.97;el.style.visibility=visible?'visible':'hidden';if(visible)el.style.transform=`translate(-50%,-50%) translate(${((anchor.x*.5+.5)*mount.clientWidth).toFixed(0)}px,${((1-anchor.y)*.5*mount.clientHeight).toFixed(0)}px)`;}}frame=requestAnimationFrame(animate);};frame=requestAnimationFrame(animate);
   return()=>{cancelAnimationFrame(frame);observer.disconnect();controls.dispose();disposeGroup(scene);renderer.dispose();renderer.domElement.remove();renderRef.current=null;};
  },[device.id,device.kind,device.modelKey,device.reference]);
  useEffect(()=>{
@@ -63,7 +66,9 @@ export function ChassisViewer({board,device,onPatch,initialDisassemble=0}:{board
  const focus=(key:string)=>{
   setSelected(key);const api=renderRef.current;if(!api)return;
   let anchor:{x:number;y:number;z:number;side?:string}|undefined;const physicalPort=physical.find(p=>p.label===key||p.slot===key);
-  if(physicalPort)anchor={x:physicalPort.x,y:physicalPort.y,z:device.kind==='patch'?2.4:5.7,side:'front'};
+  const panelAnchor=anchors.get(key)??(physicalPort?anchors.get(physicalPort.label):undefined);
+  if(panelAnchor)anchor=panelAnchor;
+  else if(physicalPort)anchor={x:physicalPort.x,y:physicalPort.y,z:device.kind==='patch'?2.4:5.7,side:'front'};
   if(!anchor){api.group.traverse(o=>{if(o.userData?.slot===key&&o.userData?.anchor){const [x,y,z]=o.userData.anchor as [number,number,number];anchor={x,y,z,side:o.userData.side};}});}
   if(!anchor)return;const target=new T.Vector3(anchor.x,anchor.y,anchor.z);
   api.controls.target.copy(target);api.camera.position.copy(target.clone().add(new T.Vector3(anchor.side==='rear'?-.5:.5,.5,anchor.side==='rear'?-3:3)));api.controls.update();

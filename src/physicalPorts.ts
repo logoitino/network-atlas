@@ -1,10 +1,15 @@
 import type {Device} from './board.ts';
+import {panelSpec,usesPanelPorts} from './panels.ts';
 
 export type PhysicalPort={label:string;family:'SFP28'|'QSFP28';index:number;x:number;y:number;slot?:string;connector:'RJ45'|'SFP'|'SFP+'|'SFP28'|'QSFP'|'LC'|'USB'|'bay'|'management';opticalRates?:readonly (10|25)[];simulated?:boolean};
 type D=Pick<Device,'kind'|'reference'|'modelKey'>;
 
 /** Full long-form manufacturer-facing label; only verified host OS aliases are shown as such. */
 export function physicalPortPositions(d:D):PhysicalPort[]{
+ if(usesPanelPorts(d)){
+  // Newer models derive cabling connectors from the same panel layout the map and racks draw.
+  return panelSpec(d).jacks.map((j,i):PhysicalPort=>({label:j.label,family:j.type==='qsfp'?'QSFP28':'SFP28',index:i+1,x:j.x/40,y:-j.y/40,connector:j.conn,...(j.slot?{slot:j.slot}:{}),...(j.conn==='SFP+'?{opticalRates:[10] as const}:j.conn==='SFP28'?{opticalRates:[10,25] as const}:{}),...(j.simulated?{simulated:true}:{})}));
+ }
  const p:PhysicalPort[]=[];
  const add=(label:string,family:PhysicalPort['family'],index:number,x:number,y:number,connector:PhysicalPort['connector'],slot?:string,options?:Pick<PhysicalPort,'opticalRates'|'simulated'>)=>p.push({label,family,index,x,y,connector,...(slot?{slot}:{}),...(connector==='SFP+'?{opticalRates:[10] as const}:{}),...options});
  if(d.kind==='switch'){
@@ -78,9 +83,9 @@ export function portSupportsSfp28Dac(d:D,slot:string):boolean{
 export function endpointConnectorText(d:D,slot:string):string{
  const p=physicalPortForSlot(d,slot);
  switch(p?.connector){
-  case 'RJ45':return d.kind==='workstation'?'RJ-45 via simulated USB-C Ethernet adapter':p.simulated?'RJ-45 Ethernet jack (simulated lab port)':'RJ-45 Ethernet jack';
+  case 'RJ45':return d.kind==='workstation'&&p.simulated!==false&&!usesPanelPorts(d)?'RJ-45 via simulated USB-C Ethernet adapter':p.simulated?'RJ-45 Ethernet jack (simulated lab port)':'RJ-45 Ethernet jack';
   case 'SFP+':return `SFP+ cage · 10 Gb/s${p.simulated?' (simulated lab port)':''}`;
-  case 'SFP28':return p.opticalRates?'SFP28 cage · 10/25 Gb/s (example OCP card)':'SFP28 cage (legacy copper alias; not an RJ-45 jack)';
+  case 'SFP28':return p.opticalRates?(d.kind==='server'?'SFP28 cage · 10/25 Gb/s (example OCP card)':'SFP28 cage · 10/25 Gb/s · optics or DAC, not Cat6'):'SFP28 cage (legacy copper alias; not an RJ-45 jack)';
   case 'QSFP':return 'QSFP28 cage (no compatible module modeled for named cables)';
   case 'SFP':return 'SFP cage · 1 Gb/s (no compatible module modeled for named cables)';
   case 'LC':return 'Passive duplex LC adapter';

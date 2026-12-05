@@ -1,10 +1,10 @@
-import {isReference,references,isApplianceModel,type Reference,type ApplianceModel} from './references.ts';
+import {isReference,references,isApplianceModel,modelUnits,type Reference,type ApplianceModel} from './references.ts';
 import {isOptic,hasDualPsu,linkDetail,type OpticKind} from './hardware.ts';
 import {CABLE_TYPES,cableIssue,cableTypeIsValid,type CableType} from './cabling.ts';
 export {CABLE_TYPES,cableIssue,cableTypeIsValid,cableTypesForPair,cableTypeProblem,cableCompatibilityProblem,cableLabel,cableMaterial,type CableType} from './cabling.ts';
 export {endpointConnectorText} from './physicalPorts.ts';
 export const W=860,H=420,MIN_X=-2400,MAX_X=3200,MIN_Y=-1600,MAX_Y=2000;
-export const catalog={switch:{name:'Ethernet switch',u:1,ports:['Cu1','Cu2','Cu3','Cu4','Fo1','Fo2']},router:{name:'Router',u:2,ports:['Cu1','Cu2','Fo1','Fo2']},server:{name:'Rack server',u:2,ports:['Cu1','Cu2','Fo1']},patch:{name:'Fiber patch panel',u:1,ports:['Fo1','Fo2']},workstation:{name:'Workstation',u:0,ports:['Cu1']},firewall:{name:'Firewall',u:1,ports:['Cu1','Cu2','Fo1']}} as const;
+export const catalog={switch:{name:'Ethernet switch',u:1,ports:['Cu1','Cu2','Cu3','Cu4','Fo1','Fo2']},router:{name:'Router',u:2,ports:['Cu1','Cu2','Fo1','Fo2']},server:{name:'Rack server',u:2,ports:['Cu1','Cu2','Fo1']},patch:{name:'Fiber patch panel',u:1,ports:['Fo1','Fo2']},workstation:{name:'Workstation',u:0,ports:['Cu1']},ap:{name:'Wireless AP',u:0,ports:['Cu1']},phone:{name:'IP phone',u:0,ports:['Cu1']},firewall:{name:'Firewall',u:1,ports:['Cu1','Cu2','Fo1']}} as const;
 export type PortProfile={mode:'access';vlan:number}|{mode:'trunk';allowed:number[]};
 export type Kind=keyof typeof catalog;
 export type Device={id:string;kind:Kind;name:string;x:number;y:number;power:boolean;vlan:number;rack:string;unit:number;disabled:string[];portProfiles?:Record<string,PortProfile>;reference?:Reference;optics?:Record<string,OpticKind>;psus?:[boolean,boolean];pulledFan?:number;stackOn?:string;stackBackplane?:boolean;yaw?:number;modelKey?:ApplianceModel};
@@ -17,11 +17,13 @@ export const blank=():Board=>({version:1,devices:[],racks:[],cables:[]});
 export const ports=(d:Device):readonly string[]=>catalog[d.kind].ports;
 export const medium=(p:string)=>p.startsWith('Fo')?'fiber':'copper';
 export const at=(b:Board,id:string)=>b.devices.find(d=>d.id===id);
-export function mountIssue(board:Board,d:Device,rack:string,unit:number){if(!rack)return '';const r=board.racks.find(x=>x.id===rack),height=catalog[d.kind].u;if(!height)return 'This workstation is not rack-mountable.';if(!r||!Number.isInteger(unit)||unit<1||unit+height-1>r.units)return 'The selected rack units do not fit.';if(board.devices.some(x=>x.id!==d.id&&x.rack===rack&&unit<x.unit+catalog[x.kind].u&&x.unit<unit+height))return 'Those rack units overlap another device.';return '';}
+/** Rack height for this exact model (falls back to the device family). */
+export const deviceUnits=(d:Pick<Device,'kind'|'modelKey'>)=>modelUnits(d.kind,d.modelKey)??catalog[d.kind].u;
+export function mountIssue(board:Board,d:Device,rack:string,unit:number){if(!rack)return '';const r=board.racks.find(x=>x.id===rack),height=deviceUnits(d);if(!height)return `${d.name} is not rack-mountable.`;if(!r||!Number.isInteger(unit)||unit<1||unit+height-1>r.units)return 'The selected rack units do not fit.';if(board.devices.some(x=>x.id!==d.id&&x.rack===rack&&deviceUnits(x)>0&&unit<x.unit+deviceUnits(x)&&x.unit<unit+height))return 'Those rack units overlap another device.';return '';}
 export function carrier(b:Board,c:Cable){return linkDetail(b,c).up;}
 export {diagnosePath as path} from './switching.ts';
 export const key=()=>crypto.randomUUID();
-export function make(kind:Kind,count:number):Device{return {id:key(),kind,name:catalog[kind].name+' '+(count+1),x:90+(count%6)*135,y:65+Math.floor(count/6)%5*72,power:true,vlan:10,rack:'',unit:1,disabled:[],...(kind==='switch'?{modelKey:'c9300-48p' as const}:{})};}
+export function make(kind:Kind,count:number):Device{return {id:key(),kind,name:catalog[kind].name+' '+(count+1),x:90+(count%6)*135,y:65+Math.floor(count/6)%5*72,power:true,vlan:10,rack:'',unit:1,disabled:[],...(kind==='switch'?{modelKey:'c9300-48p' as const}:kind==='ap'?{modelKey:'cw9166i' as const}:kind==='phone'?{modelKey:'cp-8841' as const}:{})};}
 export function starter():Board{const board=blank(),r={id:key(),name:'Rack A',units:24};const laptop=make('workstation',0),sw={...make('switch',2),rack:r.id,unit:18},server={...make('server',4),rack:r.id,unit:8};board.racks=[r];board.devices=[laptop,sw,server];board.cables=[{id:key(),a:{device:laptop.id,port:'Cu1'},b:{device:sw.id,port:'Cu1'},media:'copper',type:'cat6-ethernet'},{id:key(),a:{device:sw.id,port:'Fo1'},b:{device:server.id,port:'Fo1'},media:'fiber',type:'om4-lc-lc'}];return board;}
 const fail=(message:string):never=>{throw new Error(message);};
 const id=(v:unknown):v is string=>typeof v==='string'&&/^[a-zA-Z0-9-]{1,64}$/.test(v);

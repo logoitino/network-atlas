@@ -1,6 +1,7 @@
-import {at,carrier,cableLabel,cableTypesForPair,CABLE_TYPES,endpointConnectorText,medium,ports,type Board,type CableType,type Device,type Endpoint,type Kind,type PortProfile} from './board';
+import {at,blank,make,carrier,cableLabel,cableTypesForPair,CABLE_TYPES,endpointConnectorText,medium,ports,type Board,type CableType,type Device,type Endpoint,type Kind,type PortProfile} from './board';
 import {deviceOnline,linkDetail,portOptic,transceivers,type OpticKind} from './hardware';
-import {applianceModels,deviceModelLabel,isApplianceModel,isReference,realPortName,references} from './references';
+import {applianceModels,deviceModelLabel,isApplianceModel,isReference,realPortName,references,type ApplianceModel,type Reference} from './references';
+import {Faceplate,panelSpec} from './Faceplate';
 import {portProfile} from './switching';
 import {SwitchProfileEditor} from './PortSettings';
 import {portSupportsSfp28Dac} from './physicalPorts';
@@ -8,15 +9,33 @@ import {cableAt,opposite,profileMatches,wantedProfile} from './builderGuide';
 
 export type MapFocus={kind:'device';id:string}|{kind:'port';device:string;port:string};
 
-/** Equipment shown in the always-visible palette. Each tile can be clicked or dragged onto the map. */
-export const paletteItems:{kind:Kind;label:string;hint:string}[]=[
- {kind:'switch',label:'Switch',hint:'48×1G RJ-45 + SFP+ uplinks'},
- {kind:'router',label:'Router',hint:'Edge / WAN'},
- {kind:'firewall',label:'Firewall',hint:'Security edge'},
- {kind:'server',label:'Server',hint:'Data NIC + SFP28'},
- {kind:'workstation',label:'Workstation',hint:'Ethernet adapter'},
- {kind:'patch',label:'Patch panel',hint:'Passive LC'},
+/** Equipment library: every modeled product, grouped the way a network team thinks about gear. */
+export type LibraryItem={kind:Kind;model:string;brand:string;label:string;sub:string};
+export const libraryGroups:{id:string;label:string;kinds:Kind[]}[]=[
+ {id:'switching',label:'Switching',kinds:['switch']},
+ {id:'routing',label:'Routing',kinds:['router']},
+ {id:'security',label:'Security',kinds:['firewall']},
+ {id:'compute',label:'Servers',kinds:['server']},
+ {id:'wireless',label:'Wireless & voice',kinds:['ap','phone']},
+ {id:'endpoints',label:'Endpoints',kinds:['workstation']},
+ {id:'cabling',label:'Structured cabling',kinds:['patch']},
 ];
+export function libraryItems(kind:Kind):LibraryItem[]{
+ const own=applianceModels[kind].map(m=>{const [label,...rest]=m.model.split(' · ');return {kind,model:m.key as string,brand:m.brand,label,sub:rest.join(' · ')||catalogLabel(kind)};});
+ const refs=kind==='switch'?Object.entries(references).map(([id,r])=>({kind,model:'reference:'+id,brand:r.brand,label:r.model.split(' · ')[0],sub:`${r.sfp}×SFP28 · ${r.qsfp}×QSFP28`})):[];
+ return [...own,...refs];
+}
+const catalogLabel=(k:Kind)=>({switch:'Switch',router:'Router',firewall:'Firewall',server:'Server',workstation:'Workstation',patch:'Patch panel',ap:'Access point',phone:'IP phone'} as Record<Kind,string>)[k];
+/** Kept for the 3D/rack toolbars and older tests: one default per family. */
+export const paletteItems:{kind:Kind;label:string;hint:string}[]=libraryGroups.flatMap(g=>g.kinds).map(kind=>({kind,label:catalogLabel(kind),hint:libraryItems(kind)[0].label}));
+
+/** Small to-scale-ish preview of the real panel, drawn with the same component as the map. */
+export function PanelPreview({kind,model}:{kind:Kind;model:string}){
+ const d:Device={...make(kind,0),...(model.startsWith('reference:')?{reference:model.slice(10) as Reference,modelKey:undefined}:{modelKey:model as ApplianceModel})};
+ const s=panelSpec(d),pad=8;
+ return <svg className="panel-preview" viewBox={`${-s.w/2-pad} ${-s.h/2-pad} ${s.w+pad*2+(s.shape==='laptop'?20:0)} ${s.h+pad*2}`} aria-hidden="true" preserveAspectRatio="xMidYMid meet"><Faceplate board={previewBoard} device={d}/></svg>;
+}
+const previewBoard=blank();
 
 function Glyph({kind}:{kind:Kind}){
  // Small schematic glyphs (not product drawings) so tiles are scannable without emoji.
@@ -27,6 +46,8 @@ function Glyph({kind}:{kind:Kind}){
   {kind==='firewall'&&<><rect x="4" y="4" width="24" height="12" rx="1.5" {...p}/><path d="M4 10h24M12 4v6M20 10v6" {...p}/></>}
   {kind==='server'&&<><rect x="5" y="2.5" width="22" height="6.5" rx="1.5" {...p}/><rect x="5" y="11" width="22" height="6.5" rx="1.5" {...p}/><circle cx="23" cy="5.8" r="1" fill="currentColor"/><circle cx="23" cy="14.2" r="1" fill="currentColor"/></>}
   {kind==='workstation'&&<><rect x="7" y="3" width="18" height="11" rx="1.5" {...p}/><path d="M4 17h24" {...p}/></>}
+  {kind==='ap'&&<><circle cx="16" cy="11" r="6" {...p}/><path d="M9 5a10 10 0 0 1 14 0M6 2a14 14 0 0 1 20 0" {...p}/></>}
+  {kind==='phone'&&<><rect x="8" y="3" width="18" height="14" rx="2" {...p}/><rect x="4" y="4" width="4" height="12" rx="2" {...p}/><path d="M12 7h10" {...p}/></>}
   {kind==='patch'&&<><rect x="2" y="6" width="28" height="8" rx="1.5" {...p}/>{[6,10,14,18,22,26].map(x=><circle key={x} cx={x} cy="10" r="1.3" fill="currentColor"/>)}</>}
  </svg>;
 }
@@ -41,6 +62,7 @@ export function DeviceCard({board,device,onPatch,onPort,onClose,onChassis,onCLI,
   </header>
   <label>Name<input key={`${d.id}:${d.name}`} defaultValue={d.name} maxLength={40} onBlur={e=>{const name=e.target.value.trim();if(name&&name!==d.name)onPatch({name},'Device renamed.');else e.target.value=d.name;}} onKeyDown={e=>{if(e.key==='Enter')(e.target as HTMLInputElement).blur();}}/></label>
   <label>Model<select aria-label="Card hardware model" value={d.reference||d.modelKey||applianceModels[d.kind][0].key} onChange={e=>{const v=e.target.value;if(isReference(v))onPatch({reference:v,modelKey:undefined},`${d.name}: ${references[v].brand} ${references[v].model}. Check its links.`);else if(isApplianceModel(d.kind,v))onPatch({reference:undefined,modelKey:v},`${d.name}: model changed. Check its links.`);}}>{applianceModels[d.kind].map(m=><option key={m.key} value={m.key}>{m.brand} · {m.model}</option>)}{d.kind==='switch'&&Object.entries(references).map(([id,r])=><option key={id} value={id}>{r.brand} · {r.model}</option>)}</select></label>
+  {panelSpec(d).note&&<p className="map-card-note">{panelSpec(d).note}</p>}
   <p className="map-card-sub">Ports · click one to configure it, or drag from its dot on the map to cable it.</p>
   <div className="map-card-ports">{ports(d).map(p=>{
    const c=cableAt(board,{device:d.id,port:p}),far=c&&opposite(c,{device:d.id,port:p}),peer=far&&at(board,far.device);

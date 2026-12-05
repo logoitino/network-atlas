@@ -1,4 +1,4 @@
-import {at,catalog,mountIssue,MAX_X,MAX_Y,type Board,type Device} from './board.ts';
+import {at,catalog,deviceUnits,mountIssue,MAX_X,MAX_Y,type Board,type Device} from './board.ts';
 import {deviceOnline} from './hardware.ts';
 
 export const MAX_STACK=8;
@@ -53,8 +53,8 @@ export function placeOnStack(b:Board,childId:string,ontoId:string):{board:Board;
  if(chain.length>=MAX_STACK)return {board:b,message:`Stacks support up to ${MAX_STACK} devices.`};
  const root=chain[0],top=chain[chain.length-1];
  let rack=child.rack,unit=child.unit,rackNote='';
- if(top.rack&&catalog[child.kind].u>0){
-  const nextUnit=top.unit+catalog[top.kind].u;
+ if(top.rack&&deviceUnits(child)>0){
+  const nextUnit=top.unit+deviceUnits(top);
   const withoutChild={...cleaned,devices:cleaned.devices.filter(x=>x.id!==childId)};
   if(!mountIssue(withoutChild,child,top.rack,nextUnit)){
    rack=top.rack;unit=nextUnit;rackNote=` and racked at U${nextUnit}`;
@@ -95,11 +95,11 @@ export function reorderInStack(b:Board,deviceId:string,dir:'up'|'down'):{board:B
  const order=chain.map(x=>x.id);
  [order[idx],order[swapIdx]]=[order[swapIdx],order[idx]];
  const base=chain[0];
- const sameRack=base.rack&&chain.every(x=>x.rack===base.rack&&catalog[x.kind].u>0);
+ const sameRack=base.rack&&chain.every(x=>x.rack===base.rack&&deviceUnits(x)>0);
  let curUnit=Math.min(...chain.map(x=>x.unit));
  const unitMap=new Map<string,number>();
  if(sameRack){
-  for(const id of order){const d=at(b,id)!;unitMap.set(id,curUnit);curUnit+=catalog[d.kind].u;}
+  for(const id of order){const d=at(b,id)!;unitMap.set(id,curUnit);curUnit+=deviceUnits(d);}
  }
  const devices=b.devices.map(d=>{
   const pos=order.indexOf(d.id);
@@ -121,8 +121,8 @@ export function stackAboveInRack(b:Board,childId:string,underId:string):{board:B
  const child=at(b,childId),under=at(b,underId);
  if(!child||!under||child.id===under.id)return {board:b,message:'Choose another racked device.'};
  if(!under.rack)return {board:b,message:`Mount ${under.name} in a rack first, or stack on the bench.`};
- if(!catalog[child.kind].u)return {board:b,message:'This workstation is not rack-mountable (stack it on the bench instead).'};
- const targetUnit=under.unit+catalog[under.kind].u;
+ if(!deviceUnits(child))return {board:b,message:'This workstation is not rack-mountable (stack it on the bench instead).'};
+ const targetUnit=under.unit+deviceUnits(under);
  const err=mountIssue(b,child,under.rack,targetUnit);
  if(err)return {board:b,message:`Cannot stack directly above ${under.name} (U${targetUnit}): ${err}`};
  const cleaned=detachFromStack(b.devices,childId);

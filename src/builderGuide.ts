@@ -36,7 +36,7 @@ export function wantedProfile(b:Board,d:Device,port:string):{profile:PortProfile
  if(d.kind!=='switch')return undefined;
  const end={device:d.id,port},link=cableAt(b,end);if(!link)return undefined;
  const far=opposite(link,end),peer=at(b,far.device);if(!peer)return undefined;
- if(peer.kind==='server'||peer.kind==='workstation'){
+ if(peer.kind==='server'||peer.kind==='workstation'||peer.kind==='ap'||peer.kind==='phone'){
   return {profile:{mode:'access',vlan:peer.vlan},why:`${peer.name} sends untagged frames in this lab. Give the switch port access VLAN ${peer.vlan}.`};
  }
  if(peer.kind!=='switch')return undefined;

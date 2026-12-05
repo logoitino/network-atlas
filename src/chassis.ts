@@ -1,7 +1,8 @@
 import * as T from 'three';
-import {references,type Reference} from './references.ts';
-import type {Board,Device} from './board.ts';
-import {carrier,ports} from './board.ts';
+import {applianceModels,internalAssemblies,references,type InternalPartInfo,type Reference} from './references.ts';
+import type {Board,Device,Kind} from './board.ts';
+import {carrier,deviceUnits,ports} from './board.ts';
+import {panelSpec,usesPanelPorts,RACK_FACE_W,type Extra,type Jack,type PanelSpec} from './panels.ts';
 import {deviceOnline,hasDualPsu,portOptic,psuPair,transceivers} from './hardware.ts';
 import {physicalPortPositions} from './physicalPorts.ts';
 
@@ -38,6 +39,8 @@ export const FINISH={
  'fpr-1140':{body:0x1d2024,face:0x202428},
  'cch-01u':{body:0x16191b,face:0x1a1d20},
  'precision-5680':{body:0xc7cdd2,face:0xb9c0c5},
+ cw9166i:{body:0xf4f6f7,face:0xc8d0d4},
+ 'cp-8841':{body:0x2b2f33,face:0x4b5156},
 } as const;
 /** Reference switch finishes: body paint, front bezel, cage metal and bore. */
 const REF_FINISH:Record<Reference,{body:number;front:number;cage:number;bore:number;status:number;metal:number}>={
@@ -226,6 +229,7 @@ function catalystMesh(d:Device,b:Board):T.Group{
 }
 
 export function inspectMesh(d:Device,b:Board):T.Group{
+ if(meshUsesPanel(d))return panelMesh(d,b,'inspect');
  const live=liveFromBoard(b,d);
  if(d.modelKey==='c9300-48p'&&!d.reference)return catalystMesh(d,b);
  if(d.kind==='switch')return chassis(d.reference??'nexus-93180yc-fx3',true,live);
@@ -344,11 +348,12 @@ export function inspectMesh(d:Device,b:Board):T.Group{
  return root;
 }
 
-const KIND_MODEL={switch:'c9300-48p',router:'c8300-2n2s-4t2x',server:'r760',firewall:'fpr-1140',patch:'cch-01u',workstation:'precision-5680'} as const;
+const KIND_MODEL:Record<Kind,'c9300-48p'|'c8300-2n2s-4t2x'|'r760'|'fpr-1140'|'cch-01u'|'precision-5680'|'cw9166i'|'cp-8841'>={switch:'c9300-48p',router:'c8300-2n2s-4t2x',server:'r760',firewall:'fpr-1140',patch:'cch-01u',workstation:'precision-5680',ap:'cw9166i',phone:'cp-8841'};
 function kindFinish(kind:Device['kind']):{body:number;face:number}{return FINISH[KIND_MODEL[kind]];}
 
 export function applianceMesh(d:Device,b:Board):T.Group{
  if(d.reference)return chassis(d.reference,false,liveFromBoard(b,d));
+ if(meshUsesPanel(d))return panelMesh(d,b,'map');
  const g=new T.Group(),online=deviceOnline(d),look=kindFinish(d.kind);
  g.name=KIND_MODEL[d.kind];
  const mats=new Map<string,T.MeshStandardMaterial>();
@@ -428,3 +433,389 @@ export function applianceMesh(d:Device,b:Board):T.Group{
 }
 
 export function disposeGroup(root:T.Object3D){const g=new Set<T.BufferGeometry>(),m=new Set<T.Material>();root.traverse(o=>{if(o instanceof T.Mesh||o instanceof T.LineSegments){g.add(o.geometry);for(const item of Array.isArray(o.material)?o.material:[o.material])m.add(item);}});g.forEach(x=>x.dispose());m.forEach(x=>x.dispose());}
+
+/* ───────────── Panel-driven meshes (v15 models) ─────────────
+   Every model listed in panels.ts PANEL_MODELS is drawn from panelSpec(d): the same jack and extra
+   rectangles the 2D faceplate draws are projected onto the matching 3D face, so the map, the racks
+   and the 360° inspector show one layout. Panel units: x right, y DOWN, origin at the panel centre,
+   jack/extra (x,y) is the top-left corner. */
+
+type PanelDev=Pick<Device,'kind'|'reference'|'modelKey'>;
+/** AP and phone boards saved without a model key render as the first catalog model of that kind. */
+export function panelDevice<Dv extends PanelDev>(d:Dv):Dv{
+ if(!d.reference&&!d.modelKey&&(d.kind==='ap'||d.kind==='phone'))return {...d,modelKey:applianceModels[d.kind][0].key};
+ return d;
+}
+export const meshUsesPanel=(d:PanelDev)=>!d.reference&&usesPanelPorts(panelDevice(d));
+
+/** Rack-gear chassis depth in panel units (rack face = 340): switches shallow, servers deep. */
+const RACK_DEPTH:Partial<Record<Kind,number>>={switch:250,router:290,firewall:262,server:430,patch:150};
+const INSPECT_RACK_S=9.86/RACK_FACE_W,INSPECT_S=.03,MAP_RACK_W=1.08,MAP_FRONT_Z=.505;
+const MAP_SIZE={tower:.36,ap:.345,disk:.345,phone:.352,laptop:.72} as const;
+const FAN_COUNT:Partial<Record<Kind,number>>={switch:3,router:4,firewall:2,server:4};
+
+/** Number of hot-swap fan trays on a panel-driven model (0 when the model is not panel-driven). */
+export function panelFanCount(d:PanelDev):number{return meshUsesPanel(d)?FAN_COUNT[d.kind]??0:0;}
+
+/** Exploded-view assemblies for panel models whose kind has no rack-gear internals list. */
+export function panelAssemblies(d:PanelDev):InternalPartInfo[]|undefined{
+ if(!meshUsesPanel(d))return undefined;
+ const shape=panelSpec(panelDevice(d)).shape;
+ if(shape==='tower')return [
+  {id:'Side Panel',label:'Tool-less Side Panel',role:'Release latch at the rear lifts the steel side cover for service access.'},
+  {id:'Motherboard & CPU',label:'Motherboard, CPU & Cooler',role:'Desktop processor under a tower cooler; the integrated NIC drives the rear RJ-45 port.'},
+  {id:'Memory & Storage',label:'DDR5 DIMMs & M.2 NVMe',role:'Field-replaceable memory and solid-state storage.'},
+  {id:'Power Supply',label:'Internal ATX Power Supply',role:'Single internal PSU; the AC inlet is at the top of the rear panel.'},
+ ];
+ if(shape==='ap'||shape==='disk')return [
+  {id:'Radome',label:'Radome & Status LED Lens',role:'Plastic cover that passes RF; the centre LED shows boot and client state.'},
+  {id:'Radio & Antennas',label:'Wi-Fi Radios & Internal Antennas',role:'2.4/5/6 GHz radios with internal antenna elements (radios are not simulated).'},
+  {id:'Ethernet & PoE',label:'mGig Ethernet & PoE Input',role:'The edge RJ-45 port carries data and powers the AP from a PoE switch port.'},
+ ];
+ if(shape==='phone')return [
+  {id:'Handset',label:'Handset & Hook Switch',role:'Lifting the handset takes the line off-hook.'},
+  {id:'Display & Keypad',label:'Display, Line Keys & Keypad',role:'Colour display with line/feature keys and the dial pad.'},
+  {id:'Main Board',label:'Main Board & Ethernet Switch',role:'Built-in two-port switch: SW port to the network (PoE in), PC port passes a computer through.'},
+ ];
+ return undefined;
+}
+
+type Surface={o:T.Vector3;u:T.Vector3;v:T.Vector3;n:T.Vector3;su:number;sv:number};
+const hexColor=(s:string|undefined,fallback:number)=>s&&/^#[0-9a-f]{6}$/i.test(s)?parseInt(s.slice(1),16):fallback;
+const V=(x:number,y:number,z:number)=>new T.Vector3(x,y,z);
+
+class Kit{
+ mats=new Map<string,T.MeshStandardMaterial>();geos=new Map<string,T.BufferGeometry>();
+ mat(c:number,metal=.3,rough=.55,em=0,ei=0){const k=`${c}/${metal}/${rough}/${em}/${ei}`;let m=this.mats.get(k);if(!m){m=new T.MeshStandardMaterial({color:c,metalness:metal,roughness:rough,emissive:em,emissiveIntensity:ei});this.mats.set(k,m);}return m;}
+ geo(k:string,make:()=>T.BufferGeometry){let g=this.geos.get(k);if(!g){g=make();this.geos.set(k,g);}return g;}
+ box(parent:T.Object3D,w:number,h:number,d:number,x:number,y:number,z:number,c:number,name='',metal=.3,rough=.55,em=0,ei=0){
+  const r=(n:number)=>Math.round(n*1e6)/1e6,k=`b${r(w)}/${r(h)}/${r(d)}`;
+  const m=new T.Mesh(this.geo(k,()=>new T.BoxGeometry(w,h,d)),this.mat(c,metal,rough,em,ei));m.position.set(x,y,z);m.name=name;parent.add(m);return m;
+ }
+ cyl(parent:T.Object3D,r:number,h:number,x:number,y:number,z:number,c:number,name='',metal=.2,rough=.5,em=0,ei=0){
+  const m=new T.Mesh(this.geo(`c${r}/${h}`,()=>new T.CylinderGeometry(r,r,h,48)),this.mat(c,metal,rough,em,ei));m.position.set(x,y,z);m.name=name;parent.add(m);return m;
+ }
+ /** Axis-aligned box on a surface: pw×ph panel units, t world units thick, lifted `lift` along the normal. */
+ on(s:Surface,parent:T.Object3D,pw:number,ph:number,t:number,pcx:number,pcy:number,lift:number,c:number,name='',metal=.3,rough=.55,em=0,ei=0){
+  const w=pw*s.su,h=ph*s.sv,a=(k:'x'|'y'|'z')=>Math.abs(s.u[k])*w+Math.abs(s.v[k])*h+Math.abs(s.n[k])*t;
+  const p=surfPoint(s,pcx,pcy,lift+t/2);
+  return this.box(parent,a('x'),a('y'),a('z'),p.x,p.y,p.z,c,name,metal,rough,em,ei);
+ }
+}
+function surfPoint(s:Surface,pcx:number,pcy:number,lift:number){return s.o.clone().addScaledVector(s.u,pcx*s.su).addScaledVector(s.v,pcy*s.sv).addScaledVector(s.n,lift);}
+
+type Ctx={d:Device;spec:PanelSpec;live:ChassisLive;online:boolean;kit:Kit;root:T.Group;detail:boolean;q:number};
+
+const JACK_LOOK:Record<Jack['type'],{frame:number;bore:number;metal:number}>={
+ rj45:{frame:FINISH.jackShield,bore:FINISH.jack,metal:.3},sfp:{frame:FINISH.cageMetal,bore:FINISH.jack,metal:.55},qsfp:{frame:FINISH.cageMetal,bore:FINISH.jack,metal:.55},
+ lc:{frame:0x0f1113,bore:FINISH.lcAqua,metal:.2},usb:{frame:0x7a838a,bore:FINISH.jack,metal:.5},blank:{frame:0x1b1f22,bore:0x0d0f11,metal:.3},
+};
+
+/** One jack: shield/cage frame, recessed bore (the cable-anchor socket for simulated slots), link LED, plugged module. */
+function addJack(c:Ctx,s:Surface,j:Jack,pcx:number,pcy:number){
+ const {kit,q}=c,side:'front'|'rear'=s.n.z<0?'rear':'front',slot=j.slot,look=JACK_LOOK[j.type];
+ const grp=new T.Group();grp.name=slot?`port-${slot}`:`jack ${j.label}`;
+ grp.userData={slot:slot??j.label,label:j.label,side,anchor:surfPoint(s,pcx,pcy,2.4*q).toArray(),physical:true,mapped:Boolean(slot)};
+ c.root.add(grp);
+ const bw=j.w*.75,bh=j.h*.7;
+ if(c.detail){
+  // Four-sided shield/cage around an open bore, so the opening reads as recessed from any angle.
+  const sideW=(j.w-bw)/2,capH=(j.h-bh)/2;
+  kit.on(s,grp,j.w,capH,2*q,pcx,pcy-(bh+capH)/2,0,look.frame,`${j.conn} frame`,look.metal,.4);
+  kit.on(s,grp,j.w,capH,2*q,pcx,pcy+(bh+capH)/2,0,look.frame,`${j.conn} frame`,look.metal,.4);
+  kit.on(s,grp,sideW,bh,2*q,pcx-(bw+sideW)/2,pcy,0,look.frame,`${j.conn} frame`,look.metal,.4);
+  kit.on(s,grp,sideW,bh,2*q,pcx+(bw+sideW)/2,pcy,0,look.frame,`${j.conn} frame`,look.metal,.4);
+ }else kit.on(s,grp,j.w,j.h,q,pcx,pcy,0,look.frame,`${j.conn} frame`,look.metal,.45);
+ const bore=kit.on(s,grp,bw,bh,1.5*q,pcx,pcy,-.2*q,look.bore,slot?`${slot} socket`:'jack bore',.1,.85);
+ if(slot)bore.userData={socket:slot,side};
+ if(c.detail&&j.type==='rj45')kit.on(s,grp,bw*.36,bh*.22,.5*q,pcx,pcy+bh*.3,1.3*q,0x22272b,'RJ45 latch notch',.1,.8);
+ if(c.detail&&(j.type==='sfp'||j.type==='qsfp'))kit.on(s,grp,bw*.9,.6,.4*q,pcx,pcy-bh*.38,1.3*q,0x9aa4aa,'cage spring tab',.6,.3);
+ if(c.detail&&j.type==='usb')kit.on(s,grp,bw*.7,bh*.35,.5*q,pcx,pcy-bh*.15,1.3*q,0x2f6fd6,'USB tongue',.2,.5);
+ if(!slot)return;
+ const ps=c.live.ports[slot],on=c.online&&!ps?.disabled&&ps?.cabled;
+ const led=!on?FINISH.ledOff:ps!.up?FINISH.ledUp:FINISH.ledDown;
+ kit.on(s,grp,Math.min(2,j.w*.22),Math.min(1.4,j.h*.2),1.1*q,pcx-j.w/2+1.3,pcy-j.h/2-1.2,0,led,`${slot} link LED`,.1,.35,on?led:0,on?.65:0);
+ if(!c.detail)return;
+ const mod=new T.Group();mod.name=`module-${slot}`;grp.add(mod);
+ const fiberCage=j.type==='sfp'||j.type==='qsfp';
+ if(fiberCage&&slot.startsWith('Fo')){
+  const op=ps?.optic??'SR';
+  if(op!=='empty'){
+   kit.on(s,mod,bw*.94,bh*.86,9*q,pcx,pcy,.3*q,0xaab8be,'transceiver body',.62,.28);
+   kit.on(s,mod,bw*.9,bh*.3,1.4*q,pcx,pcy+bh*.32,9.3*q,transceivers[op].tab,'bail clasp',.2,.35);
+   if(ps?.cabled){const cord=op==='LR'?0xd9a400:op==='DAC'?0x3d434a:0x12a5b8;kit.on(s,mod,bw*.8,bh*.55,7*q,pcx,pcy-bh*.05,10.7*q,cord,'LC boot',.15,.6);}
+  }
+ }else if(ps?.cabled)kit.on(s,mod,bw*1.02,bh*1.05,8*q,pcx,pcy,1.2*q,fiberCage?0x3d434a:0x2f6fd6,fiberCage?'DAC/copper module boot':'RJ45 boot',.15,.62);
+}
+
+function addPsu(c:Ctx,s:Surface,cx:number,cy:number,w:number,h:number,fill:number,n:number,bodyDepth:number){
+ const {kit,q}=c,side:'front'|'rear'=s.n.z<0?'rear':'front',seated=c.live.psus[n-1]??true;
+ const bay=new T.Group();bay.name=`PSU bay ${n}`;
+ bay.userData={slot:`PSU ${n}`,side,anchor:surfPoint(s,cx,cy,6*q).toArray()};
+ if(!seated)bay.position.copy(s.n.clone().multiplyScalar(26*q));
+ c.root.add(bay);
+ kit.on(s,bay,w,h,1.4*q,cx,cy,0,fill,'PSU faceplate',.42,.36);
+ kit.on(s,bay,Math.max(1.5,w*.07),h*.62,4*q,cx-w*.4,cy,1.4*q,FINISH.silver,'PSU handle',.6,.3);
+ kit.on(s,bay,w*.3,Math.min(h*.36,13),.6*q,cx+w*.08,cy-h*.12,1.4*q,0x11181b,'power inlet',.1,.8);
+ kit.on(s,bay,Math.max(1.4,w*.06),h*.36,.8*q,cx+w*.4,cy+h*.12,1.4*q,0xc8622e,'PSU release latch',.2,.45);
+ for(let i=0;i<3;i++)kit.on(s,bay,w*.42,.9,.3*q,cx+w*.08,cy+h*.14+i*2.4,1.4*q,0x1d2226,'PSU grille');
+ const pLed=seated&&c.online?FINISH.ledUp:FINISH.ledWarn;
+ kit.on(s,bay,1.8,1.4,.8*q,cx-w*.22,cy+h*.36,1.4*q,pLed,'PSU LED',.15,.35,pLed,.5);
+ if(c.detail)kit.on(s,bay,w*.96,h*.94,bodyDepth,cx,cy,-bodyDepth,0x8d969c,'PSU casing',.5,.38);
+}
+
+function addExtra(c:Ctx,s:Surface,e:Extra,psuIndex:number,bodyDepth:number){
+ if(e.w<=0||e.h<=0)return;
+ const {kit,q}=c,cx=e.x+e.w/2,cy=e.y+e.h/2;
+ switch(e.kind){
+  case 'psu':addPsu(c,s,cx,cy,e.w,e.h,hexColor(e.fill,0x8d969c),Number(e.text?.match(/(\d+)/)?.[1]??psuIndex),bodyDepth);return;
+  case 'module':{
+   const fill=hexColor(e.fill,0x2b3034);kit.on(s,c.root,e.w,e.h,.9*q,cx,cy,0,fill,e.text?`module ${e.text}`:'module plate',.3,.5);
+   if(e.text&&/slot|pcie|sm|nim/i.test(e.text)){
+    for(let i=0;i<3;i++)kit.on(s,c.root,e.w*.6,.9,.3*q,cx+e.w*.08,cy-e.h*.25+i*e.h*.25,.9*q,0x15181b,'module vent slot');
+    kit.on(s,c.root,1.4,1.4,.6*q,cx-e.w/2+2,cy,.9*q,FINISH.silver,'module thumbscrew',.6,.3);
+   }
+   return;
+  }
+  case 'vent':{const rows=Math.max(2,Math.floor(e.h/3.2));for(let i=0;i<rows;i++)kit.on(s,c.root,e.w*.92,1.1,.4*q,cx,e.y+1.6+i*(e.h-3.2)/Math.max(1,rows-1),0,0x101214,'vent slot');return;}
+  case 'led':{const col=hexColor(e.fill,FINISH.ledUp),on=c.online;kit.on(s,c.root,e.w,e.h,.9*q,cx,cy,0,on?col:FINISH.ledOff,'status LED',.15,.3,on?col:0,on?.6:0);return;}
+  case 'screen':{kit.on(s,c.root,e.w,e.h,.6*q,cx,cy,0,c.online?0x1e5c6b:0x131a1e,'screen',.1,.3,c.online?0x1c5966:0,c.online?.55:0);return;}
+  case 'text':kit.on(s,c.root,e.w*.8,Math.min(e.h,4),.3*q,cx,cy,0,hexColor(c.spec.ink,0xe9eef0),`label ${e.text??''}`.trim(),.1,.6);return;
+ }
+}
+
+/** Fan tray on a face, or (for rear-I/O servers) an internal fan in the front fan wall. */
+function addFanTray(c:Ctx,s:Surface,i:number,cx:number,w:number,h:number){
+ const {kit,q}=c,pulled=c.live.pulledFan===i,side:'front'|'rear'=s.n.z<0?'rear':'front';
+ const tray=new T.Group();tray.name=`Fan tray ${i}`;tray.userData={slot:`Fan ${i}`,side,anchor:surfPoint(s,cx,0,6*q).toArray()};
+ if(pulled)tray.position.copy(s.n.clone().multiplyScalar(22*q));
+ c.root.add(tray);
+ kit.on(s,tray,w,h,1.2*q,cx,0,0,0x24282c,'fan faceplate',.3,.55);
+ const rows=Math.max(3,Math.floor(h/4));
+ for(let r=0;r<rows;r++)kit.on(s,tray,w*.7,1,.4*q,cx,-h*.36+r*(h*.72/Math.max(1,rows-1)),1.2*q,0x0b0d0f,'fan louver');
+ kit.on(s,tray,1.6,h*.3,.8*q,cx+w*.4,h*.2,1.2*q,0x5c97db,'fan release latch',.22,.4);
+ const fLed=!c.online?FINISH.ledOff:pulled?FINISH.ledWarn:FINISH.ledUp;
+ kit.on(s,tray,1.6,1.2,.6*q,cx-w*.36,-h*.36,1.2*q,fLed,'fan LED',.15,.35,fLed,c.online?.45:0);
+ if(c.detail)kit.on(s,tray,w*.92,h*.9,18*q,cx,0,-18*q,0x5a696d,'fan canister',.5,.42);
+}
+
+function rackAssembly(c:Ctx,id:string,i:number,n:number,W:number,H:number,D:number,zc:number){
+ const {kit}=c,g=new T.Group();g.name=id;
+ const x=n<=1?0:-W*.3+i*(W*.6/(n-1)),z=zc+(i%2?-D*.12:D*.08),yF=-H/2+.12,hh=Math.min(H*.42,.62);
+ g.userData={slot:id,side:'front',anchor:[x,yF+hh,z]};
+ if(/ASIC|NPU|QFP|Crypto/i.test(id)){
+  kit.box(g,1.4,.1,1.4,x,yF+.05,z,0x26343b,`${id} package`,.4,.48);kit.box(g,.9,.06,.95,x,yF+.13,z,0x9caeb2,`${id} lid`,.62,.3);
+  for(let k=0;k<8;k++)kit.box(g,1.3,hh,.05,x,yF+.16+hh/2,z-.4+k*.115,0xb57745,'heatsink fin',.65,.3);
+ }else if(/CPU/i.test(id)){
+  for(const dx of [-.9,.9]){kit.box(g,1.3,hh,1.25,x+dx,yF+hh/2+.04,z,0x87959b,'CPU heatsink',.55,.34);kit.box(g,1.4,.05,1.35,x+dx,yF+hh+.06,z,0x4785ce,'socket retention plate',.3,.4);}
+ }else if(/DIMM|DRAM|Memory/i.test(id)){
+  for(let k=0;k<6;k++)kit.box(g,.07,hh*.9,1.4,x-.35+k*.14,yF+hh*.45+.03,z,0x287454,'ECC DIMM',.28,.52);
+  if(/M\.2|NVMe/i.test(id))kit.box(g,.35,.04,.9,x+.75,yF+.04,z,0x275780,'M.2 storage',.3,.5);
+ }else if(/Power/i.test(id)){
+  kit.box(g,W*.7,.14,.12,0,yF+.08,zc-D*.42,0x35474a,'power distribution backplane',.38,.45);
+  g.userData.anchor=[0,yF+.2,zc-D*.42];
+ }else if(/Bay|Riser|OCP/i.test(id)){
+  kit.box(g,1.6,hh,1.5,x-.9,yF+hh/2+.03,z,0x42505a,`${id} carrier`,.35,.5);kit.box(g,1.4,.14,1.4,x+.9,yF+.1,z,0x286084,'network card',.3,.5);
+ }else{
+  kit.box(g,.9,hh*.6,.85,x,yF+hh*.3+.03,z,0x74868b,`${id} heatsink`,.55,.34);
+  for(let k=0;k<3;k++)kit.box(g,.08,hh*.55,.75,x+.7+k*.15,yF+hh*.28+.03,z,0x287356,'DIMM',.28,.52);
+ }
+ tagExplode(g,0,1+.15*i,0,.42+.06*i);c.root.add(g);
+}
+
+function buildRack(c:Ctx,scale:'map'|'inspect'){
+ const {spec,kit,d}=c,u=deviceUnits(d)||spec.u||1;
+ const sx=scale==='map'?MAP_RACK_W/spec.w:INSPECT_RACK_S,sy=scale==='map'?(u*.09-.008)/spec.h:INSPECT_RACK_S;
+ c.q=sx;const q=sx,W=spec.w*sx,H=spec.h*sy,depthU=RACK_DEPTH[d.kind]??260;
+ const D=scale==='map'?depthU*(1.02/430):depthU*INSPECT_RACK_S,zc=scale==='map'?MAP_FRONT_Z-D/2:0,zF=zc+D/2,zR=zc-D/2;
+ const body=hexColor(spec.body,0x2b3036),bezel=hexColor(spec.bezel,0x474e55),plate=.6*q;
+ const front:Surface={o:V(0,0,zF+plate),u:V(1,0,0),v:V(0,-1,0),n:V(0,0,1),su:sx,sv:sy};
+ const rear:Surface={o:V(0,0,zR-plate),u:V(-1,0,0),v:V(0,-1,0),n:V(0,0,-1),su:sx,sv:sy};
+ const rearIO=/^rear/i.test(spec.view),io=rearIO?rear:front;
+ if(c.detail){
+  kit.box(c.root,W,.08,D,0,-H/2+.04,zc,body,'chassis floor',.45,.43);
+  for(const sd of [-1,1])kit.box(c.root,.06,H-.08,D,sd*(W/2-.03),0,zc,body,'chassis side wall',.45,.43);
+  kit.box(c.root,W-.2,.045,D-.4,0,-H/2+.1,zc,0x17483d,'main system board',.2,.65);
+  const lid=new T.Group();lid.name='Top Cover';lid.userData={slot:'Top Cover',side:'front',anchor:[0,H/2,zc]};
+  kit.box(lid,W,.06,D,0,H/2-.03,zc,body,'removable top service cover',.45,.4);kit.box(lid,W-.04,.04,.1,0,H/2-.04,zF-.02,bezel,'front bezel trim',.25,.4);
+  for(let i=0;i<12;i++)kit.box(lid,W*.05,.01,D*.25,-W*.4+i*W*.073,H/2+.005,zc-D*.22,0x1d2226,'top vent');
+  tagExplode(lid,0,3,0);c.root.add(lid);
+  kit.box(c.root,W,H,.07,0,0,zF-.035,body,'front panel chassis wall',.3,.55);kit.box(c.root,W,H,.07,0,0,zR+.035,body,'rear panel chassis wall',.42,.48);
+  for(const sd of [-1,1])for(let i=0;i<6;i++)kit.box(c.root,.03,H*.45,D*.06,sd*(W/2+.005),0,zc-D*.35+i*D*.14,0x1d282b,'side louver');
+  const parts=internalAssemblies(d.kind).filter(p=>p.id!=='Top Cover'&&p.id!=='Sliding Lid');
+  parts.forEach((p,i)=>rackAssembly(c,p.id,i,parts.length,W,H,D,zc));
+ }else{
+  kit.box(c.root,W,H,D,0,0,zc,body,'chassis',.3,.55);
+  for(const x of [-.3,.3])for(let i=0;i<6;i++)kit.box(c.root,.28,.002,.014,x*W/1.08,H/2+.001,zc-D*.25+i*D*.08,0x17191c,'top vent slot',.2,.7);
+ }
+ // Faceplates in the body colour with bezel trim, then the rack ears on the front.
+ for(const s of [front,rear]){
+  kit.on({...s,o:s.o.clone().addScaledVector(s.n,-plate)},c.root,spec.w,spec.h,plate,0,0,0,body,s===front?'front panel':'rear panel',.3,.55);
+  for(const y of [-1,1])kit.on(s,c.root,spec.w,1.6,.3*q,0,y*(spec.h/2-.8),0,bezel,'bezel trim',.3,.5);
+ }
+ for(const sd of [-1,1]){
+  kit.on(front,c.root,9,spec.h,2*q,sd*(spec.w/2-4.5),0,0,bezel,'rack ear',.45,.4);
+  for(const y of u>1?[-spec.h*.3,spec.h*.3]:[-spec.h*.22,spec.h*.22])kit.on(front,c.root,3.4,3,.4*q,sd*(spec.w/2-4.5),y,2*q,0x11181a,'rack screw opening');
+ }
+ const psuBody=c.detail?D*.42:0;let psuN=0;
+ for(const e of spec.extras)addExtra(c,io,e,e.kind==='psu'?++psuN:0,psuBody);
+ for(const j of spec.jacks)addJack(c,io,j,j.x+j.w/2,j.y+j.h/2);
+ const fans=FAN_COUNT[d.kind]??0,hasPsu=spec.extras.some(e=>e.kind==='psu');
+ if(!rearIO){
+  // Rear of front-I/O gear: hot-swap PSUs at both ends and fan trays between (layout typical of the family).
+  const ph=Math.min(spec.h*.82,38);
+  if(!hasPsu&&hasDualPsu(d.kind))[1,2].forEach(n=>addPsu(c,rear,n===1?-130:130,0,50,ph,0x8d969c,n,psuBody));
+  const span=170/Math.max(1,fans);
+  for(let i=1;i<=fans;i++)addFanTray(c,rear,i,-85+(i-.5)*span,span-4,ph);
+  for(let i=0;i<2;i++)kit.on(rear,c.root,8,6,.5*q,-150,-8+i*10,0,0x0b0d0f,'rear console/USB service port');
+ }else{
+  // Front of rear-I/O servers: drive carriers, control panels; the fan wall sits inside behind the drives.
+  const cols=u>1?8:10,rows=u>1?2:1,bw=u>1?30:24,pitch=bw+3,bh=(spec.h*.78)/rows;
+  for(let r=0;r<rows;r++)for(let i=0;i<cols;i++){
+   const cx=-((cols-1)*pitch)/2+i*pitch,cy=rows===1?0:(r===0?-bh/2-.5:bh/2+.5);
+   kit.on(front,c.root,bw,bh-1,1.2*q,cx,cy,0,0x1a1d20,'drive carrier',.3,.55);
+   kit.on(front,c.root,bw*.8,1.2,.6*q,cx,cy+bh*.32,1.2*q,0x9aa2a8,'drive handle',.45,.35);
+   kit.on(front,c.root,1.4,1.2,.6*q,cx+bw*.38,cy-bh*.36,1.2*q,c.online?FINISH.ledUp:FINISH.ledOff,'drive LED',.15,.3,c.online?FINISH.ledUp:0,.5);
+  }
+  for(const sd of [-1,1]){kit.on(front,c.root,10,spec.h*.6,.8*q,sd*(spec.w/2-17),0,0,0x2a2f33,sd<0?'left control panel':'right control panel',.3,.5);kit.on(front,c.root,3,3,.8*q,sd*(spec.w/2-17),-spec.h*.15,.8*q,c.online?0x5c97db:FINISH.ledOff,sd<0?'system health LED':'power button',.2,.4,c.online?0x5c97db:0,.5);}
+  if(c.detail){
+   const fs:Surface={o:V(0,0,zF-D*.3),u:V(1,0,0),v:V(0,-1,0),n:V(0,0,1),su:sx,sv:sy},span=260/Math.max(1,fans);
+   for(let i=1;i<=fans;i++)addFanTray(c,fs,i,-130+(i-.5)*span,span-5,spec.h*.7);
+  }
+ }
+}
+
+function buildTower(c:Ctx,scale:'map'|'inspect'){
+ const {spec,kit}=c,S=scale==='map'?MAP_SIZE.tower/spec.h:INSPECT_S;c.q=S;const q=S;
+ const W=spec.w*S,H=spec.h*S,Du=200,D=Du*S,y0=scale==='map'?H/2:0,body=hexColor(spec.body,0x2c3135),bezel=hexColor(spec.bezel,0x4a5257);
+ const rear:Surface={o:V(0,y0,-D/2-.6*q),u:V(-1,0,0),v:V(0,-1,0),n:V(0,0,-1),su:S,sv:S};
+ const front:Surface={o:V(0,y0,D/2),u:V(1,0,0),v:V(0,-1,0),n:V(0,0,1),su:S,sv:S};
+ if(c.detail){
+  kit.box(c.root,W,.06,D,0,y0-H/2+.03,0,body,'chassis floor',.35,.5);kit.box(c.root,W,.06,D,0,y0+H/2-.03,0,body,'chassis roof',.35,.5);
+  kit.box(c.root,.06,H,D,-W/2+.03,y0,0,body,'left side wall',.35,.5);kit.box(c.root,W,H,.06,0,y0,-D/2+.03,body,'rear wall',.35,.5);kit.box(c.root,W,H,.06,0,y0,D/2-.03,body,'front wall',.35,.5);
+  const side=new T.Group();side.name='Side Panel';side.userData={slot:'Side Panel',side:'front',anchor:[W/2,y0,0]};kit.box(side,.06,H,D,W/2-.03,y0,0,body,'tool-less side panel',.35,.5);
+  for(let i=0;i<6;i++)kit.box(side,.01,H*.02,D*.3,W/2+.005,y0+H*.3-i*H*.03,-D*.2,0x15181b,'side vent');tagExplode(side,2.6,0,0);c.root.add(side);
+  const mb=new T.Group();mb.name='Motherboard & CPU';mb.userData={slot:'Motherboard & CPU',side:'front',anchor:[-W/2+.4,y0+H*.15,-D*.05]};
+  kit.box(mb,.05,H*.6,D*.62,-W/2+.09,y0+H*.08,-D*.1,0x17483d,'motherboard',.2,.65);kit.box(mb,W*.42,W*.42,W*.42,-W/2+.12+W*.21,y0+H*.2,-D*.08,0x87959b,'tower CPU cooler',.55,.34);
+  for(let i=0;i<8;i++)kit.box(mb,W*.44,.03,W*.44,-W/2+.12+W*.21,y0+H*.2-W*.18+i*W*.05,-D*.08,0xb57745,'cooler fin',.65,.3);
+  kit.box(mb,W*.35,.5,1.6,-W/2+.3,y0-H*.18,-D*.12,0x2a3036,'expansion card',.3,.5);tagExplode(mb,1.4,0,0,.45);c.root.add(mb);
+  const mem=new T.Group();mem.name='Memory & Storage';mem.userData={slot:'Memory & Storage',side:'front',anchor:[-W/2+.3,y0+H*.2,D*.2]};
+  for(let i=0;i<2;i++)kit.box(mem,.4,.9,.06,-W/2+.32,y0+H*.2,D*.16+i*.12,0x287454,'DDR5 DIMM',.28,.52);kit.box(mem,.04,.5,1.2,-W/2+.14,y0-H*.02,D*.18,0x275780,'M.2 NVMe',.3,.5);tagExplode(mem,1,.3,.3,.55);c.root.add(mem);
+  const psu=new T.Group();psu.name='Power Supply';psu.userData={slot:'Power Supply',side:'rear',anchor:[0,y0+H*.38,-D*.3]};
+  kit.box(psu,W*.8,H*.16,D*.36,0,y0+H*.38,-D*.3,0x6e7d82,'internal PSU',.55,.38);tagExplode(psu,0,1.1,-.8,.6);c.root.add(psu);
+ }else kit.box(c.root,W,H,D,0,y0,0,body,'chassis',.35,.5);
+ kit.on({...rear,o:rear.o.clone().addScaledVector(rear.n,-.6*q)},c.root,spec.w,spec.h,.6*q,0,0,0,body,'rear panel',.35,.5);
+ kit.on(front,c.root,spec.w*.98,spec.h*.98,2.4*q,0,0,0,bezel,'front panel',.3,.55);
+ const fs:Surface={...front,o:front.o.clone().addScaledVector(front.n,2.4*q)};
+ for(let i=0;i<14;i++)kit.on(fs,c.root,spec.w*.6,1.4,.4*q,0,20+i*4.6,0,0x15181b,'front vent slot');
+ kit.on(fs,c.root,7,7,1.2*q,0,-74,0,c.online?0xdfe7ea:0x8b9399,'power button',.6,.3,c.online?0xbfe8ff:0,c.online?.4:0);
+ for(const x of [-14,14])kit.on(fs,c.root,9,4,.8*q,x,-60,0,0x0b0d0f,'front USB');
+ kit.on(fs,c.root,24,4,.5*q,0,-44,0,0xc4ccd1,'brand badge',.6,.3);
+ for(const x of [-W*.35,W*.35])for(const z of [-D*.38,D*.38])kit.box(c.root,W*.18,.02*H,D*.12,x,y0-H/2-.01*H,z,0x15181b,'foot');
+ let psuN=0;for(const e of spec.extras)addExtra(c,rear,e,e.kind==='psu'?++psuN:0,0);
+ for(const j of spec.jacks)addJack(c,rear,j,j.x+j.w/2,j.y+j.h/2);
+}
+
+function buildAp(c:Ctx,scale:'map'|'inspect'){
+ const {spec,kit}=c,S=scale==='map'?MAP_SIZE.ap/spec.w:INSPECT_S;c.q=S;const q=S;
+ const W=spec.w*S,Tk=22*S,M=14*S,y0=M/2,body=hexColor(spec.body,0xf4f6f7),bezel=hexColor(spec.bezel,0xc8d0d4),disk=spec.shape==='disk',r=W/2;
+ const radome=new T.Group();radome.name='Radome';radome.userData={slot:'Radome',side:'front',anchor:[0,y0+Tk/2,0]};
+ const base=c.detail?Tk*.6:Tk;
+ if(disk){
+  kit.cyl(c.root,r,base,0,y0-Tk/2+base/2,0,body,'AP housing',.1,.6);
+  kit.cyl(c.root,r+.6*S,4*S,0,y0-Tk/2+2*S,0,bezel,'trim band',.2,.5);
+  if(c.detail)kit.cyl(radome,r,Tk-base,0,y0+Tk/2-(Tk-base)/2,0,body,'radome shell',.1,.6);
+  kit.cyl(radome,r-8*S,1.4*S,0,y0+Tk/2+.7*S,0,0xffffff,'radome cap',.05,.45);
+ }else{
+  kit.box(c.root,W,base,W,0,y0-Tk/2+base/2,0,body,'AP housing',.1,.6);
+  kit.box(c.root,W+1.2*S,4*S,W+1.2*S,0,y0-Tk/2+2*S,0,bezel,'trim band',.2,.5);
+  if(c.detail)kit.box(radome,W,Tk-base,W,0,y0+Tk/2-(Tk-base)/2,0,body,'radome shell',.1,.6);
+  kit.box(radome,W-16*S,1.4*S,W-16*S,0,y0+Tk/2+.7*S,0,0xffffff,'radome cap',.05,.45);
+ }
+ const led=c.online?0x3fa0e8:FINISH.ledOff;
+ kit.cyl(radome,7*S,1*S,0,y0+Tk/2+1.8*S,0,led,'status LED',.1,.3,c.online?led:0,c.online?.7:0);
+ kit.box(radome,26*S,.6*S,6*S,0,y0+Tk/2+1.6*S,30*S,bezel,'brand badge',.3,.45);
+ if(c.detail)tagExplode(radome,0,2.4,0);
+ c.root.add(radome);
+ // Ceiling/T-bar mount under the housing.
+ kit.box(c.root,70*S,M*.7,70*S,0,y0-Tk/2-M*.35,0,0xa7b0b5,'ceiling mount bracket',.5,.4);
+ kit.box(c.root,110*S,M*.3,14*S,0,y0-Tk/2-M*.85,0,0x8d969c,'T-bar clip rail',.55,.35);
+ if(c.detail){
+  const radio=new T.Group();radio.name='Radio & Antennas';radio.userData={slot:'Radio & Antennas',side:'front',anchor:[0,y0,0]};
+  kit.box(radio,W*.7,.05,W*.7,0,y0-Tk/2+base+.03,0,0x17483d,'radio board',.2,.65);
+  for(const [x,z] of [[-1,-1],[1,-1],[-1,1],[1,1]])kit.box(radio,W*.12,Tk*.3,.04,x*W*.28,y0-Tk/2+base+Tk*.17,z*W*.28,0xb57745,'antenna element',.6,.3);
+  kit.box(radio,W*.22,Tk*.2,W*.22,0,y0-Tk/2+base+.12,0,0x9caeb2,'radio shield can',.6,.3);
+  tagExplode(radio,0,1.3,0,.4);c.root.add(radio);
+  const poe=new T.Group();poe.name='Ethernet & PoE';poe.userData={slot:'Ethernet & PoE',side:'front',anchor:[0,y0,r*.75]};
+  kit.box(poe,W*.3,.05,W*.14,0,y0-Tk/2+base+.03,r*.75,0x1f5a46,'PoE/PHY board',.2,.6);tagExplode(poe,0,.7,.4,.55);c.root.add(poe);
+ }
+ // The Ethernet port sits on the housing edge, facing +z.
+ for(const j of spec.jacks){
+  const cx=j.x+j.w/2;let z=disk?Math.sqrt(Math.max(0,r*r-(cx*S)**2)):r;
+  if(disk){kit.box(c.root,(j.w+12)*S,base-2*S,8*S,cx*S,y0-Tk/2+base/2,z,body,'port boss',.1,.6);z+=4*S;}
+  const edge:Surface={o:V(0,y0-Tk/2+base/2,z),u:V(1,0,0),v:V(0,-1,0),n:V(0,0,1),su:S,sv:S};
+  addJack(c,edge,j,cx,0);
+ }
+}
+
+function buildPhone(c:Ctx,scale:'map'|'inspect'){
+ const {spec,kit}=c,S=scale==='map'?MAP_SIZE.phone/spec.w:INSPECT_S;c.q=S;const q=S;
+ const Wu=spec.w,Du=spec.h,base=6,blockH=44,blockD=34,faceT=8,yb=-(base+blockH)/2*S;
+ const body=hexColor(spec.body,0x2b2f33),bezel=hexColor(spec.bezel,0x4b5156);
+ kit.box(c.root,Wu*S,base*S,Du*S,0,yb+base*S/2,0,body,'base',.25,.6);
+ kit.box(c.root,Wu*.94*S,blockH*S,blockD*S,0,yb+(base+blockH/2)*S,(-Du/2+blockD/2)*S,body,'rear housing',.25,.6);
+ for(const x of [-.4,.4])for(const z of [-.4,.4])kit.box(c.root,10*S,1*S,10*S,x*Wu*S,yb-.5*S,z*Du*S,0x15181b,'rubber foot');
+ const P1=V(0,yb+(base+blockH-faceT/2)*S,(-Du/2+blockD*.35)*S),P0=V(0,yb+(base+faceT/2+2)*S,(Du/2-3)*S);
+ const L=P0.distanceTo(P1),face=new T.Group();face.name='phone face';face.position.copy(P0.clone().lerp(P1,.5));face.rotation.x=Math.atan2(P1.y-P0.y,P0.z-P1.z);c.root.add(face);
+ kit.box(face,Wu*S,faceT*S,L,0,0,0,body,'face plate',.25,.55);
+ kit.box(face,Wu*S+.4*S,faceT*.4*S,L+.4*S,0,-faceT*.3*S,0,bezel,'face trim',.3,.5);
+ const sf:Surface={o:V(0,faceT*S/2,0),u:V(1,0,0),v:V(0,0,1),n:V(0,1,0),su:S,sv:L/Du};
+ const hs=new T.Group();hs.name='Handset';hs.userData={slot:'Handset',side:'front',anchor:[-63*S,P1.y,0]};face.add(hs);
+ kit.on(sf,hs,26,Du*.86,9*S,-63,0,0,0x1f2326,'handset',.25,.55);
+ for(const y of [-1,1])kit.on(sf,hs,32,22,6*S,-63,y*Du*.36,6*S,0x1f2326,y<0?'handset earpiece':'handset mouthpiece',.25,.55);
+ if(c.detail)tagExplode(hs,0,1.6,0);
+ const ui=new T.Group();ui.name='Display & Keypad';ui.userData={slot:'Display & Keypad',side:'front',anchor:[10*S,P1.y,0]};face.add(ui);
+ kit.on(sf,ui,92,46,.8*S,9,-32,0,0x111315,'display bezel',.1,.6);
+ kit.on(sf,ui,84,38,.6*S,9,-32,.8*S,c.online?0x2c6f9e:0x15181a,'display',.1,.3,c.online?0x1d4f78:0,c.online?.55:0);
+ for(const x of [-42,60])for(let i=0;i<4;i++)kit.on(sf,ui,6,6,1.2*S,x,-48+i*10,0,0x3a4046,'line key',.2,.5,c.online&&i===0?FINISH.ledUp:0,c.online&&i===0?.35:0);
+ kit.on(sf,ui,18,14,1.6*S,9,2,0,0x3a4046,'navigation cluster',.3,.45);
+ for(let r=0;r<4;r++)for(let k=0;k<3;k++)kit.on(sf,ui,9,7,1.4*S,-3+k*12,16+r*10,0,0x3a4046,'dial key',.2,.5);
+ for(const [x,col] of [[44,0x3a4046],[56,0x3a4046],[68,0xc8462e]] as const)kit.on(sf,ui,9,7,1.4*S,x,44,0,col,'feature key',.2,.5);
+ if(c.detail){
+  tagExplode(ui,0,.9,0,.45);
+  const mb=new T.Group();mb.name='Main Board';mb.userData={slot:'Main Board',side:'rear',anchor:[0,yb+(base+blockH/2)*S,(-Du/2+blockD/2)*S]};
+  kit.box(mb,Wu*.8*S,.05,blockD*.8*S,0,yb+(base+blockH/2)*S,(-Du/2+blockD/2)*S,0x17483d,'main board',.2,.65);tagExplode(mb,0,1.2,-1,.6);c.root.add(mb);
+ }
+ // Network and PC jacks: on the rear housing, same side of the phone as the 2D panel shows them.
+ const mean=spec.jacks.reduce((a,j)=>a+j.y+j.h/2,0)/Math.max(1,spec.jacks.length);
+ const back:Surface={o:V(0,yb+(base+blockH/2)*S,-Du/2*S),u:V(1,0,0),v:V(0,-1,0),n:V(0,0,-1),su:S,sv:S};
+ for(const j of spec.jacks)addJack(c,back,j,j.x+j.w/2,j.y+j.h/2-mean);
+}
+
+/** Map (`'map'`) or 360° inspector (`'inspect'`) mesh built from the model's panelSpec. */
+export function panelMesh(d:Device,b:Board,scale:'map'|'inspect'):T.Group{
+ const pd=panelDevice(d),spec=panelSpec(pd),live=liveFromBoard(b,d),root=new T.Group();
+ root.name=`${spec.brand} ${spec.model}`;root.userData.panelModel=pd.modelKey;
+ const c:Ctx={d:pd as Device,spec,live,online:live.online,kit:new Kit(),root,detail:scale==='inspect',q:1};
+ if(spec.shape==='rack')buildRack(c,scale);
+ else if(spec.shape==='tower')buildTower(c,scale);
+ else if(spec.shape==='ap'||spec.shape==='disk')buildAp(c,scale);
+ else if(spec.shape==='phone')buildPhone(c,scale);
+ else buildTower(c,scale);
+ return root;
+}
+
+export type PanelAnchor={x:number;y:number;z:number;side:'front'|'rear'};
+/** Inspector-space anchor of every physical jack (by label and by simulated slot), for labels and camera focus. */
+export function panelInspectAnchors(d:Device,b:Board):Map<string,PanelAnchor>{
+ const out=new Map<string,PanelAnchor>();if(!meshUsesPanel(d))return out;
+ const mesh=panelMesh(d,b,'inspect');
+ try{
+  for(const o of mesh.children){
+   const {physical,anchor,label,slot,side}=o.userData;if(!physical||!anchor)continue;
+   const a={x:anchor[0],y:anchor[1],z:anchor[2],side} as PanelAnchor;
+   if(!out.has(label))out.set(label,a);if(o.userData.mapped)out.set(slot,a);
+  }
+ }finally{disposeGroup(mesh);}
+ return out;
+}
