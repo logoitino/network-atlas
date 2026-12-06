@@ -3,7 +3,7 @@ import {blank,make} from '../src/board.ts';
 import {addDcSite,allSlots,calc,dcSite,fibreY,readDc,rowRect,slotRect,withDc} from '../src/dc/model.ts';
 import {dcimTelemetry} from '../src/dc/dcim.ts';
 import {springStep,SNAP} from '../src/dc/motion.ts';
-const big=()=>{const r=addDcSite(blank(),'DC',{halls:2,rowsPerHall:10,racksPerRow:20,kWPerRack:8});for(let i=0;i<48;i++)for(let k=0;k<12;k++)r.board.devices.push({...make('server',k),id:`d${i}-${k}`,name:`d${i}-${k}`,rack:r.board.racks[i].id,unit:1+k*2});return r;};
+const big=()=>{const r=addDcSite(blank(),'DC',{halls:2,rowsPerHall:10,racksPerRow:20,kWPerRack:8,maxBoardRacks:48});for(let i=0;i<48;i++)for(let k=0;k<12;k++)r.board.devices.push({...make('server',k),id:`d${i}-${k}`,name:`d${i}-${k}`,rack:r.board.racks[i].id,unit:1+k*2});return r;};
 const med=(f:()=>unknown,n=11)=>{f();const xs:number[]=[];for(let i=0;i<n;i++){const t=performance.now();f();xs.push(performance.now()-t);}return xs.sort((a,b)=>a-b)[n>>1];};
 test('telemetry at 400 positions: median sample well inside a frame budget (generous bound for shared CI boxes)',()=>{
  const {board,siteId}=big();assert.equal(allSlots(readDc(dcSite(board,siteId))!).length,400);let t=50000;
@@ -30,4 +30,9 @@ test('cabinet snap spring: critically damped (no overshoot), settles, frame-rate
  for(const dt of [1/30,1/60,1/144]){let s={x:0,v:0},max=0;for(let t=0;t<.6;t+=dt){s=springStep(s,100,dt);max=Math.max(max,s.x);}assert.ok(max<=100+1e-6,`overshoot ${max}`);assert.ok(Math.abs(s.x-100)<.5,`settled ${s.x}`);}
  const a=springStep({x:0,v:0},100,.1),b=[...Array(10)].reduce(s=>springStep(s,100,.01),{x:0,v:0});assert.ok(Math.abs(a.x-b.x)<.5);
  assert.ok(SNAP.damping>=2*Math.sqrt(SNAP.stiffness*SNAP.mass)-1e-9);
+});
+test('400-position generator builds all 400 board racks (board limit MAX_RACKS = 400)',async()=>{
+ const {MAX_RACKS}=await import('../src/board.ts');const {board,siteId}=addDcSite(blank(),'DC',{halls:2,rowsPerHall:10,racksPerRow:20});
+ assert.equal(MAX_RACKS,400);assert.equal(board.racks.length,400);assert.ok(allSlots(readDc(dcSite(board,siteId))!).every(p=>p.slot.rackId));
+ const t=performance.now();dcimTelemetry(board,siteId,{t:50000});assert.ok(performance.now()-t<200);
 });

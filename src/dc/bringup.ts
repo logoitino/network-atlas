@@ -4,7 +4,7 @@
    test (fault injection with pass/fail criteria) and handover. Every check is evaluated against the live model; tests
    are simulated (DCIM / path budget / routing engine) and recorded with a design fingerprint so they go stale when the
    design changes. Fixes are pure board transforms. */
-import {deviceUnits,type Board,type Device} from '../board.ts';
+import {MAX_RACKS,deviceUnits,type Board,type Device} from '../board.ts';
 import {linkDetail} from '../hardware.ts';
 import {CABLE_TYPES} from '../cabling.ts';
 import {cordManaged,isPdu,pduFeed,pduLoad,plugService,psuFeeds,servicePorts} from '../service.ts';
@@ -176,7 +176,7 @@ export function applyBringupFix(board:Board,siteId:string,fixId:string):{board:B
   case 'cord-psus':{const r=cordPsus(board,m);return {board:r.board,msg:r.n?`Plugged ${r.n} power cord(s): every PSU to a free C13/C19 outlet, alternating PDU A / PDU B.`:'No free PDU outlets to cord to — add a PDU per feed in the rack.'};}
   case 'adopt-racks':return {board:adoptBoardRacks(board,siteId),msg:'Placed board racks on the floor.'};
   case 'planner-fabric':{const p=planNetwork(defaultRequest('data-center')).board,ids=new Set([...board.devices,...board.racks,...board.cables].map(x=>x.id));
-   if(board.racks.length+p.racks.length>48||board.devices.length+p.devices.length>250)return {board,msg:'Not enough room on the board for the planner fabric (48 racks / 250 devices).'};
+   if(board.racks.length+p.racks.length>MAX_RACKS||board.devices.length+p.devices.length>250)return {board,msg:'Not enough room on the board for the planner fabric (${MAX_RACKS} racks / 250 devices).'};
    if([...p.devices,...p.racks,...p.cables].some(x=>ids.has(x.id)))return {board,msg:'The planner fabric is already on the board.'};
    const merged={...board,devices:[...board.devices,...p.devices],racks:[...board.racks,...p.racks],cables:[...board.cables,...p.cables]};return {board:adoptBoardRacks(merged,siteId),msg:`Added the planner's data-center fabric (${p.devices.length} devices, ${p.racks.length} racks) and placed it on the floor.`};}
   default:return {board,msg:''};
@@ -216,7 +216,7 @@ export function bringup(board:Board,siteId:string):Bringup{
    ...(liquid?[tchk('leak-test','Pressure-hold and alarm-path verification catches bad fittings and quick-disconnects before coolant meets electronics.')]:[]),
   ]},
   {id:'racks',n:4,title:'Racks set & bonded',goal:'Cabinets placed, anchored, grounded, blanked and facing the right aisle.',checks:[
-   {id:'built',label:`${slots.filter(p=>p.slot.rackId).length} of ${slots.length} cabinets set`,ok:slots.every(p=>p.slot.rackId)||board.racks.length>=48,why:'Cabinets must be on the floor before cabling, power whips and equipment.',detail:board.racks.length>=48?'Board limit 48 racks: remaining positions stay planned.':undefined,fix:{id:'build-racks',label:'Set cabinets'}},
+   {id:'built',label:`${slots.filter(p=>p.slot.rackId).length} of ${slots.length} cabinets set`,ok:slots.every(p=>p.slot.rackId)||board.racks.length>=MAX_RACKS,why:'Cabinets must be on the floor before cabling, power whips and equipment.',detail:board.racks.length>=48?'Board limit 48 racks: remaining positions stay planned.':undefined,fix:{id:'build-racks',label:'Set cabinets'}},
    {id:'ground',label:'TMGB, TGB per hall and rack bonding',ok:Boolean(f.grounding.tmgb)&&f.grounding.tgbs.length>=m.halls.length&&f.grounding.rackBonding,why:'TIA-607 bonding equalises potential: fault-current safety for people and fewer ESD / ground-loop errors on copper.',fix:{id:'bond',label:'Install grounding'}},
    {id:'seismic',label:`Seismic zone ${f.seismic.zone}: ${f.seismic.bracing?'anchored & braced':'not braced'}`,ok:f.seismic.bracing||!['2B','3','4'].includes(f.seismic.zone),why:'Unanchored racks and overhead tray topple or swing in a quake, cutting power and fibre.',fix:{id:'brace',label:'Anchor & brace'}},
    {id:'floor',label:`Floor load ${c.maxFloorKgM2} / ${f.floorRatingKgM2??c.floorLimitKgM2} kg/m²`,ok:!iss.some(i=>/floor rating|floor loading/.test(i.title)),why:'Liquid AI racks weigh ~1.5 t: exceeding the floor rating risks structural damage — use slab or load-spreading plinths.',optional:true},

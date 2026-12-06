@@ -5,7 +5,7 @@
 import {PDU_MODELS,isPdu,pduFeed} from '../service.ts';
 import {SPECS} from '../specs/data.ts';
 import {withBoardCache} from '../hardware.ts';
-import {deviceUnits,rackStandard,type Board,type Cable,type Device,type Rack,type Site,type SiteZone} from '../board.ts';
+import {MAX_RACKS,deviceUnits,rackStandard,type Board,type Cable,type Device,type Rack,type Site,type SiteZone} from '../board.ts';
 import {CABLE_TYPES,portOptic} from '../cabling.ts';
 import {physicalPortForSlot} from '../physicalPorts.ts';
 import {rackPower,rackThermal} from '../power.ts';
@@ -140,7 +140,7 @@ export function newDcSite(name:string,opts:NewDcOpts={}):{site:Site;racks:Rack[]
  const cw=cab.widthMm/1000,cd=cab.depthMm/1000,rowW=perRow*cw,pairPitch=cd*2+COLD_AISLE_M+HOT_AISLE_M;
  const hallW=r1(Math.ceil((rowW+2*END_AISLE_M+2*WALL_M)/.6)*.6),hallD=r1(Math.ceil((WALL_M*2+HOT_AISLE_M+Math.ceil(rowsPerHall/2)*pairPitch)/.6)*.6);
  const ox=opts.x??0,oy=opts.y??0,support=10,yard=10,siteW=r1(Math.max(halls*(hallW+2)+2,44)),siteD=r1(hallD+support+yard+4);
- const racks:Rack[]=[],maxRacks=opts.maxBoardRacks??48,first=Math.max(0,ROW_LETTERS.indexOf(opts.firstRow??'A'));
+ const racks:Rack[]=[],maxRacks=opts.maxBoardRacks??MAX_RACKS,first=Math.max(0,ROW_LETTERS.indexOf(opts.firstRow??'A'));
  const model:DcModel={version:1,halls:[],mmr:{rect:{x:2,y:hallD+3,w:9,d:support-2},carriers:[{name:'Carrier 1',demarc:'MMR-DEMARC-01',crossConnects:4},{name:'Carrier 2',demarc:'MMR-DEMARC-02',crossConnects:4}]},
   electrical:{utility:'mv-13.8',transformers:2,generator:{model:'cat-3516c',count:2},ups:{model:'apc-galaxy-vx-1500',count:2},switchgear:'swgr-4000',topology},
   mechanical:{chiller:{model:'trane-cvhf-1000',count:2},towers:2,economiser:'waterside'},structuredCabling:{trunks:[],panels:[],polarity:'B'}};
@@ -198,7 +198,7 @@ export function newDcSite(name:string,opts:NewDcOpts={}):{site:Site;racks:Rack[]
 /** newDcSite + append the site and its racks to a board (rows continue after existing board row letters). */
 export function addDcSite(board:Board,name:string,opts:NewDcOpts={}):{board:Board;siteId:string}{
  const used=new Set(board.racks.map(r=>r.row??'A')),next=[...ROW_LETTERS].find(l=>!used.has(l))??'Z';
- const {site,racks}=newDcSite(name,{firstRow:board.racks.length?next:'A',maxBoardRacks:Math.max(0,48-board.racks.length),...opts});
+ const {site,racks}=newDcSite(name,{firstRow:board.racks.length?next:'A',maxBoardRacks:Math.max(0,MAX_RACKS-board.racks.length),...opts});
  return {board:{...board,racks:[...board.racks,...racks],sites:[...(board.sites??[]),site]},siteId:site.id};
 }
 /** Where the next row goes: rows come in pairs that share a cold aisle (south-facing then north-facing);
@@ -367,7 +367,7 @@ export function placeCabinet(board:Board,siteId:string,hallId:string,cabinet:str
   if(drop.mode==='new-row'){const L=freeLetters(board,m)[0];if(!L)return;row=newRow(hall,L,cabinet,drop.facing!,drop.rect!.y);row.x=drop.rect!.x;}
   else{row=hall.rows.find(r=>r.id===drop.rowId)!;if(drop.mode==='extend-start')row.x=r2(row.x-cab.widthMm/1000);}
   const n=Math.max(0,...row.racks.map(s=>Number(/\d+$/.exec(s.label??'')?.[0]??0)))+1;label=`${row.name}${String(n).padStart(2,'0')}`;
-  const build=board.racks.length+created.length<48,rackId=build?`${siteId}-${label}`.slice(0,64):null;
+  const build=board.racks.length+created.length<MAX_RACKS,rackId=build?`${siteId}-${label}`.slice(0,64):null;
   if(build)created.push({id:rackId!,name:`${hall.name} ${label}`.slice(0,40),units:Math.min(RACK_U_MAX,cab.units),...rackDims(cab),...(cab.standard==='orv3'?{standard:'orv3' as const}:{}),row:row.name,site:siteId,zone:hall.id});
   const slot:DcRackSlot={id:`${row.id}-${n}`,rackId,cabinet,position:0,orientation:'front-cold',powerFeedA:feedFor(hall,'A',n)??'',powerFeedB:feedFor(hall,'B',n),kWDesign:kW,label,cooling:'air'};
   if(drop.mode==='extend-start')row.racks.unshift(slot);else row.racks.push(slot);row.racks.forEach((s,i)=>s.position=i);
@@ -755,6 +755,6 @@ export function ensureDc(board:Board,siteId:string,opts:NewDcOpts={}):Board{
  const site=dcSite(board,siteId);if(!site)return addDcSite(board,'Data center',{...opts,id:siteId}).board;
  if(readDc(site))return board;
  const used=new Set(board.racks.map(r=>r.row??'A')),next=[...ROW_LETTERS].find(l=>!used.has(l))??'Z';
- const {site:gen,racks}=newDcSite(site.name,{firstRow:board.racks.length?next:'A',maxBoardRacks:Math.max(0,48-board.racks.length),...opts,id:siteId,x:site.x,y:site.y});
+ const {site:gen,racks}=newDcSite(site.name,{firstRow:board.racks.length?next:'A',maxBoardRacks:Math.max(0,MAX_RACKS-board.racks.length),...opts,id:siteId,x:site.x,y:site.y});
  return {...board,racks:[...board.racks,...racks],sites:(board.sites??[]).map(s=>s.id===siteId?{...s,kind:'datacenter',w:Math.max(s.w,gen.w),h:Math.max(s.h,gen.h),zones:[...(s.zones??[]),...(gen.zones??[])],dc:gen.dc,notes:s.notes??gen.notes}:s)};
 }

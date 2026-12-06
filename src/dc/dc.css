@@ -237,7 +237,7 @@ i.k.cold{background:#dbeafe}i.k.hot{background:#fee2e2}i.k.front{background:#1f2
 .dc-drop{fill:#fde047;stroke:#a16207;stroke-width:1}
 .dc-traylab{font-size:9px;fill:#a16207;font-weight:600;pointer-events:none}
 .dc-inst{font-size:11px;font-weight:500!important}
-.dc-cab rect:first-child{transition:fill .6s ease}
+.dc-cab rect:first-child{transition:fill var(--atlas-dur-settle) ease}
 
 @keyframes dcpulse{0%,100%{stroke:#dc2626;stroke-width:2}50%{stroke:#fca5a5;stroke-width:4}}
 .dc-svg.live .dc-tcs{display:none}
@@ -322,8 +322,14 @@ i.k.cold{background:#dbeafe}i.k.hot{background:#fee2e2}i.k.front{background:#1f2
 .dc-cab{cursor:pointer}
 .dc-hoverbox{fill:none;stroke:#1f5fbf;stroke-width:2;rx:2}.dc-hoverbox.press{stroke:#1e40af;stroke-width:3;fill:rgba(31,95,191,.08)}
 .dc-svg.dragging .dc-cab{pointer-events:none}
-.dc-chip{transition:transform .12s ease,box-shadow .12s ease}.dc-chip:hover{box-shadow:0 2px 6px rgba(15,23,42,.12);transform:translateY(-1px)}
+.dc-chip{transition:transform var(--atlas-dur-hover) ease,box-shadow var(--atlas-dur-hover) ease}.dc-chip:hover{box-shadow:0 2px 6px rgba(15,23,42,.12);transform:translateY(-1px)}
 .dc-chip:active,.dc-chip.on{transform:translateY(0) scale(.97);box-shadow:inset 0 1px 3px rgba(15,23,42,.2)}
 .dc-svg.dragging{cursor:grabbing}
 @media (prefers-reduced-motion: reduce){.dc-chip{transition:none}.dc-chip:hover{transform:none}}
 .dc-ghostlayer{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:2;overflow:visible}
+
+/* v32 QA: the cabinet palette is the first, sticky group of the compact toolbar, so it is always on screen */
+.dc-toolbar.compact{position:relative}
+.dc-toolbar.compact .dc-palette{position:sticky;left:-10px;margin-left:-10px;padding-left:10px;z-index:2;background:#fff;padding-right:10px;box-shadow:8px 0 8px -6px rgba(15,23,42,.18)}
+.dc-toolbar.compact .dc-palette .dc-chip{padding:3px 6px!important}
+.dc-toolbar.compact .dc-palette>button:not(.dc-chip){display:none}

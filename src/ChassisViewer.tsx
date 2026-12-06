@@ -45,6 +45,7 @@ export function ChassisViewer({board,device,onPatch,initialDisassemble=0,onCompo
   const mount=host.current;if(!mount)return;
   let renderer:T.WebGLRenderer;
   try{renderer=new T.WebGLRenderer({antialias:true,alpha:false});}catch{setWebglFailed(true);return;}
+  if(!(import.meta as unknown as {env?:{DEV?:boolean}}).env?.DEV)renderer.debug.checkShaderErrors=false;
   setWebglFailed(false);
   const scene=new T.Scene();scene.background=new T.Color(0x23313a);
   const camera=new T.PerspectiveCamera(38,1,.08,180),group=new T.Group();scene.add(group);

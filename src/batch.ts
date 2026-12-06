@@ -66,6 +66,7 @@ export function rebatchRack(root:T.Object3D):number{
   if(out){const b=new T.Mesh(out,list[0].material);b.name=CROSS;b.userData.lodTier=tier;if(list[0].userData.devBody)b.userData.devBody=true;if(list[0].userData.blinkLed)b.userData.blinkLed=true;b.renderOrder=list[0].renderOrder;b.raycast=()=>{};b.castShadow=!tier&&list[0].castShadow;b.receiveShadow=list[0].receiveShadow;b.matrixAutoUpdate=false;root.add(b);}
   geos.forEach(g=>g.dispose());
   for(const x of list){x.visible=false;x.userData.rackBatched=true;}n+=list.length;}
+ root.userData.lodCenter=new T.Box3().setFromObject(root).getCenter(new T.Vector3()); // world centre of the rack (the group origin sits at the row line)
  root.userData.lod3=root.children.filter(c=>c.name===CROSS&&c.userData.lodTier===3);root.userData.lod0=root.children.filter(c=>c.name===CROSS&&c.userData.devBody);for(const o of root.userData.lod3 as T.Object3D[])o.visible=false;
  root.userData.lod1=[...root.children.filter(c=>c.name===CROSS&&c.userData.lodTier===1&&!c.userData.blinkLed),...loose1];root.userData.lod2=[...root.children.filter(c=>c.name===CROSS&&c.userData.lodTier===2&&!c.userData.blinkLed),...loose2];
  return n;
@@ -73,9 +74,9 @@ export function rebatchRack(root:T.Object3D):number{
 
 /** Show or hide each rack LOD tier by camera distance: small parts (≈2.4 cm) go below ~1.5 px beyond 14 units, medium parts (≈10 cm) beyond 50 (45° FOV, 720 px). Returns true when anything changed. */
 const LOD_P=new T.Vector3();
-export function rackLod(racks:readonly T.Object3D[],cam:T.Camera,near=14,far=50):boolean{
+export function rackLod(racks:readonly T.Object3D[],cam:T.Camera,near=9,far=16):boolean{
  let changed=false;const p=LOD_P,c=cam.position;
- for(const r of racks){p.setFromMatrixPosition(r.matrixWorld);const d=p.distanceTo(c);
+ for(const r of racks){const lc=r.userData.lodCenter as T.Vector3|undefined;if(lc)p.copy(lc);else p.setFromMatrixPosition(r.matrixWorld);const d=p.distanceTo(c);
   for(const [list,max] of [[r.userData.lod2 as T.Object3D[]|undefined,near],[r.userData.lod1 as T.Object3D[]|undefined,far]] as const){if(!list?.length)continue;const show=d<max;if(list[0].visible!==show){for(const o of list)o.visible=show;changed=true;}}
   // far: device bodies give way to the far-face box (body + painted faceplates); rack frames and cabinets stay
   const l3=r.userData.lod3 as T.Object3D[]|undefined;if(l3?.length){const show=d>=far;if(l3[0].visible!==show){for(const o of l3)o.visible=show;for(const o of (r.userData.lod0 as T.Object3D[]|undefined)??[])o.visible=!show;changed=true;}}}
@@ -85,7 +86,8 @@ export function rackLod(racks:readonly T.Object3D[],cam:T.Camera,near=14,far=50)
 export function deviceLod(apps:Iterable<{mesh:T.Object3D}>,cam:T.Camera,near=14,far=50):boolean{
  let changed=false;const p=LOD_P,c=cam.position;
  for(const {mesh:r} of apps){
-  if(r.userData.lodAt!==r.userData.batchedAt){r.userData.lodAt=r.userData.batchedAt;const l1:T.Object3D[]=[],l2:T.Object3D[]=[];
+  // (re)build the tier lists when the device was (re)batched — or never set up yet (a mesh that was never batched)
+  if(!r.userData.lod1||r.userData.lodAt!==r.userData.batchedAt){r.userData.lodAt=r.userData.batchedAt;const l1:T.Object3D[]=[],l2:T.Object3D[]=[];
    const l3:T.Object3D[]=[],l0:T.Object3D[]=[];for(const o of r.children){if(o.userData.lodTier===3){l3.push(o);continue;}if(o.name===BATCH||o.name==='merged static')(o.userData.lodTier===2?l2:o.userData.lodTier===1?l1:l0).push(o);}r.userData.lod1=l1;r.userData.lod2=l2;r.userData.lod3d=l3;r.userData.lod0d=l3.length?l0:[];r.userData.lodShow=undefined;}
   p.setFromMatrixPosition(r.matrixWorld);const d=p.distanceTo(c),s1=d<far,s2=d<near,key=(s1?1:0)+(s2?2:0);if(r.userData.lodShow===key)continue;r.userData.lodShow=key;
   for(const o of r.userData.lod1 as T.Object3D[])o.visible=s1;for(const o of r.userData.lod2 as T.Object3D[])o.visible=s2;for(const o of r.userData.lod3d as T.Object3D[])o.visible=!s1;for(const o of r.userData.lod0d as T.Object3D[])o.visible=s1;changed=true;}
@@ -109,3 +111,20 @@ export function pickIndexed(ray:T.Raycaster,roots:readonly T.Object3D[]):T.Inter
 export const resetPickBox=(r:T.Object3D)=>{delete r.userData.pickBox;};
 /** World AABB of a root from its cached local box (cheap: 8 corners). */
 export function worldBox(r:T.Object3D,out=new T.Box3()):T.Box3{return out.copy(localBox(r)).applyMatrix4(r.matrixWorld);}
+/** Static rack scenes: merge cable jackets (per jacket look) and their TIA-606 end flags into a few draws. Originals
+    stay (hidden) with their ids, curves and labels; cables just drawn in (growth animation), see-through (status mode)
+    or in `skip` stay separate. */
+export function batchStaticCables(parent:T.Object3D,skip:ReadonlySet<string>=new Set()):number{
+ parent.updateMatrixWorld(true);const inv=parent.matrixWorld.clone().invert(),groups=new Map<string,T.Mesh[]>();
+ for(const o of parent.children){if(!(o instanceof T.Mesh)||!o.visible||Array.isArray(o.material)||(o.material as T.Material).transparent)continue;
+  const id=(o.userData.cableId as string|undefined)??(o.name.startsWith('cable label ')?o.name.slice(12):undefined);if(!id||skip.has(id))continue;
+  const k=lookKey(o.material as T.Material)+(o.userData.cableId?'|tube':'|tag');(groups.get(k)??groups.set(k,[]).get(k)!).push(o);}
+ let n=0;const m4=new T.Matrix4();
+ for(const list of groups.values()){if(list.length<2)continue;
+  const geos=list.map(m=>{const g=(m.geometry.index?m.geometry:m.geometry).clone();g.applyMatrix4(m4.multiplyMatrices(inv,m.matrixWorld));for(const k of Object.keys(g.attributes))if(!['position','normal','uv'].includes(k))g.deleteAttribute(k);if(!g.attributes.uv)g.setAttribute('uv',new T.BufferAttribute(new Float32Array(g.attributes.position.count*2),2));g.clearGroups();return g.index?g:g.toNonIndexed();});
+  const allIdx=geos.every(g=>g.index),use=allIdx?geos:geos.map(g=>g.index?g.toNonIndexed():g);
+  const out=mergeGeometries(use,false);geos.forEach(g=>g.dispose());if(!out)continue;
+  const b=new T.Mesh(out,list[0].material);b.name='cable batch';b.raycast=()=>{};b.castShadow=list[0].castShadow;b.matrixAutoUpdate=false;parent.add(b);
+  for(const x of list){x.visible=false;x.userData.cableBatched=true;}n+=list.length;}
+ return n;
+}

@@ -69,16 +69,27 @@ const XRAY_NAMES=new Set(['chassis','removable top service cover','front panel c
 type Grow={mesh:T.Mesh;count:number;t0:number;a:T.Vector3;b:T.Vector3;flashA?:T.Mesh;flashB?:T.Mesh};
 export function createGuide(ctx:GuideContext){
  const root=new T.Group();root.name='guide overlay';ctx.scene.add(root);
+ // keeps the sprite shader program referenced while labels are rebuilt (a program is deleted when its last material goes)
+ {const px=new T.DataTexture(new Uint8Array([0,0,0,0]),1,1);px.needsUpdate=true;px.colorSpace=T.SRGBColorSpace;const keep=new T.Sprite(new T.SpriteMaterial({map:px,transparent:true,depthWrite:false,depthTest:false,sizeAttenuation:false,toneMapped:false}));keep.name='sprite program keeper';keep.scale.setScalar(1e-4);keep.raycast=()=>{};keep.frustumCulled=false;root.add(keep);}
  const labels=new T.Group(),accents=new T.Group(),focusG=new T.Group(),ghostG=new T.Group(),heldG=new T.Group(),fx=new T.Group();root.add(labels,accents,focusG,ghostG,heldG,fx);
  let board:Board|undefined,showLabels=true,focus:ExerciseFocus=null,ghost:GhostCable=null,xray=false,held:HeldCable=null;
  let glide:{t0:number;from:T.Vector3;to:T.Vector3;tf:T.Vector3;tt:T.Vector3}|null=null,target:T.Vector3|null=null,normal=new T.Vector3(0,1,0);
  let dimmed:{light:T.Light;i:number}[]=[];let spot:T.PointLight|null=null,keyL:T.DirectionalLight|null=null;
  const grows:Grow[]=[];const pulses:T.Mesh[]=[];let frame=0,placedOnce=false;
+ const _c=new T.Vector3(),_r=new T.Vector3(),_u=new T.Vector3();
+ /** Screen rect of a world-sized sprite (size attenuation on): project its centre and its half extents along the camera axes. */
+ const worldSpriteRect=(sp:T.Sprite,vw:number,vh:number):[number,number,number,number]|undefined=>{sp.getWorldPosition(_c);const p=_c.clone().project(ctx.cam);if(p.z>1)return;
+  _r.setFromMatrixColumn(ctx.cam.matrixWorld,0).multiplyScalar(sp.scale.x/2).add(_c).project(ctx.cam);_u.setFromMatrixColumn(ctx.cam.matrixWorld,1).multiplyScalar(sp.scale.y/2).add(_c).project(ctx.cam);
+  const x=(p.x+1)/2*vw,y=(1-p.y)/2*vh,hw=Math.abs(_r.x-p.x)/2*vw,hh=Math.abs(_u.y-p.y)/2*vh;return [x-hw,y-hh,x+hw,y+hh];};
  const screenRect=(sp:T.Sprite,vw:number,vh:number):[number,number,number,number]|undefined=>{const p=sp.position.clone().project(ctx.cam);if(p.z>1||Math.abs(p.x)>1.2||Math.abs(p.y)>1.2)return;const px=sp.userData.px??26,img=(sp.material as T.SpriteMaterial).map?.image as {width:number;height:number}|undefined,w=px*(img?img.width/img.height:4.5),x=(p.x+1)/2*vw,y=(1-p.y)/2*vh,cx=sp.center.x,cy=sp.center.y;return [x-w*cx,y-px*(1-cy),x+w*(1-cx),y+px*cy];};
  const disposeLocal=(g:T.Group)=>{g.traverse(o=>{if(o instanceof T.Sprite){(o.material as T.SpriteMaterial).dispose();}else if(o instanceof T.Line&&o.userData.ownGeo){o.geometry.dispose();}else if(o instanceof T.Mesh&&o.userData.ownGeo){o.geometry.dispose();(o.material as T.Material).dispose();}});g.clear();};
 
+ let headers:T.Sprite[]|null=null,labelSig='';
  function buildLabels(){
-  disposeLocal(labels);disposeLocal(accents);if(!board)return;
+  // unchanged labels (same devices, names, roles, rack state and positions) are kept: rebuilding them on every board
+  // refresh disposed their sprite materials, which released and re-linked the sprite shader mid-orbit
+  if(board){const sig=board.devices.map(d=>{const c=ctx.centers.get(d.id);return `${d.id}|${d.name}|${deviceRole(d,board!)}|${ctx.racked(d.id)}|${c?`${c.pos.x.toFixed(3)},${c.pos.y.toFixed(3)},${c.pos.z.toFixed(3)},${c.halfH.toFixed(3)}`:''}`;}).join(';');if(sig===labelSig&&labels.children.length)return;labelSig=sig;}
+  headers=null;disposeLocal(labels);disposeLocal(accents);if(!board)return;
   const stripes=new Map<string,{p:T.Vector3;h:number}[]>();
   for(const d of board.devices){
    const c=ctx.centers.get(d.id),app=ctx.appliances.get(d.id);if(!c||!app)continue;
@@ -235,9 +246,12 @@ export function createGuide(ctx:GuideContext){
     // Screen-space declutter every few frames: nearer (and focused) labels win; overlapping ones hide; nothing over the caption.
     if(++frame%6===0||!placedOnce){placedOnce=true;const vw=ctx.viewportW?.()??1200,taken:[number,number,number,number][]=[];
      for(const s of focusG.children)if(s.userData.caption){const r=screenRect(s as T.Sprite,vw,vh);if(r)taken.push(r);}
+     // rack header plates (world-sized sprites) win over device tags: a tag never sits under or over a header
+     if(!headers){headers=[];const hs=headers;ctx.scene.traverse(o=>{if((o as T.Sprite).isSprite&&o.userData.rackHeader)hs.push(o as T.Sprite);});}
+     for(const h of headers)if(h.visible&&h.parent){const r=worldSpriteRect(h,vw,vh);if(r)taken.push(r);}
      const list=(labels.children as T.Sprite[]).filter(s=>s.userData.want).map(s=>({s,d:ctx.cam.position.distanceTo(s.position)-(focus?.device===s.userData.label?100:0)})).sort((a,b)=>a.d-b.d);
      for(const s of labels.children)s.visible=false;
-     for(const {s} of list){const r=screenRect(s,vw,vh);if(!r)continue;if(taken.some(t=>r[0]<t[2]&&t[0]<r[2]&&r[1]<t[3]&&t[1]<r[3]))continue;taken.push(r);s.visible=true;}
+     for(const {s} of list){const r0=screenRect(s,vw,vh);if(!r0)continue;const r:[number,number,number,number]=[r0[0]-2,r0[1]-2,r0[2]+2,r0[3]+2];if(taken.some(t=>r[0]<t[2]&&t[0]<r[2]&&r[1]<t[3]&&t[1]<r[3]))continue;taken.push(r);s.visible=true;}
      for(const a of accents.children)if(a.userData.leaderFor)a.visible=(labels.children as T.Sprite[]).some(s=>s.visible&&s.userData.label===a.userData.leaderFor);
     }
    }

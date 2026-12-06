@@ -36,7 +36,8 @@ test('newDcSite builds lettered rows, zones and racks without overlaps; save rou
  for(const p of slots)assert.ok(p.rect.x>=p.hall.x&&p.rect.x+p.rect.w<=p.hall.x+p.hall.w&&p.rect.y>=p.hall.y&&p.rect.y+p.rect.d<=p.hall.y+p.hall.d);
  const back=parseBoard(serializeBoard(board));assert.deepEqual(back,board);assert.deepEqual(readDc(dcSite(back,siteId)),m);
  // rows past the 48-rack board limit become planned positions
- const big=newDcSite('Big',{rowsPerHall:6,racksPerRow:12});assert.equal(big.racks.length,48);assert.equal(allSlots(readDc(big.site)!).filter(s=>!s.slot.rackId).length,24);
+ const big=newDcSite('Big',{rowsPerHall:6,racksPerRow:12});assert.equal(big.racks.length,72,'every position built up to the board limit');assert.equal(allSlots(readDc(big.site)!).filter(s=>!s.slot.rackId).length,0);
+ const capped=newDcSite('Capped',{rowsPerHall:6,racksPerRow:12,maxBoardRacks:48});assert.equal(capped.racks.length,48);assert.equal(allSlots(readDc(capped.site)!).filter(s=>!s.slot.rackId).length,24,'over the cap → planned positions');
  const orv3=newDcSite('OCP',{rowsPerHall:2,racksPerRow:4,rackModel:'ocp-orv3'});assert.ok(orv3.racks.every(r=>r.standard==='orv3'&&r.units===44));
 });
 test('calc numbers are sane',()=>{

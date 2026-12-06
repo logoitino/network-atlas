@@ -3,7 +3,7 @@
 .workspace-label{font:700 11px ui-monospace,monospace;color:var(--mint);letter-spacing:.08em;margin-right:6px}
 
 .builder-bar{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:6px}
-.builder-bar button{font-size:12px;min-height:34px;padding:4px 9px;transition:background-color .15s,border-color .15s,transform .12s}
+.builder-bar button{font-size:12px;min-height:34px;padding:4px 9px;transition:background-color var(--atlas-dur-hover),border-color var(--atlas-dur-hover),transform var(--atlas-dur-hover)}
 .builder-bar label{font-size:12px;display:inline-flex;align-items:center;gap:6px}
 .builder-bar select{min-height:34px;padding:3px 8px}
 
@@ -14,9 +14,9 @@
 .scene.full-canvas{position:relative}
 
 .hover-palette{position:absolute;z-index:5;width:min(358px,calc(100vw - 20px));padding:8px 10px;background:rgba(14,27,35,.96);backdrop-filter:blur(12px);border:1px solid #4d7873;border-radius:10px;box-shadow:0 14px 32px rgba(0,0,0,.55)}
-.hover-palette.above{transform:translateY(-100%);animation:hoverAbove .14s ease-out}
+.hover-palette.above{transform:translateY(-100%);animation:hoverAbove var(--atlas-dur-hover) ease-out}
 .hover-palette.above::after{content:'';position:absolute;left:0;right:0;bottom:-14px;height:14px}
-.hover-palette.below{animation:hoverFade .14s ease-out}
+.hover-palette.below{animation:hoverFade var(--atlas-dur-hover) ease-out}
 .hover-palette.below::before{content:'';position:absolute;left:0;right:0;top:-14px;height:14px}
 @keyframes hoverAbove{from{opacity:0;transform:translateY(calc(-100% + 4px))}to{opacity:1;transform:translateY(-100%)}}
 @keyframes hoverFade{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:translateY(0)}}

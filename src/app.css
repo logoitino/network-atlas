@@ -33,7 +33,7 @@ main.full-lab{width:100%;max-width:none;margin:0;padding:0}
 .node,.active-node{fill:#1f3540;stroke:#68808c;stroke-width:2}
 .active-node{stroke:#a2eed3}
 .logical g[role=button]{cursor:pointer}
-.packet{fill:#ffcc78;transition:cx .3s ease-out}
+.packet{fill:#ffcc78;transition:cx var(--atlas-dur-settle) ease-out}
 .scene-note,.notice{padding:7px 14px;font-size:13px;color:#dbebec}
 .hud-status{background:#101e26;border-top:1px solid var(--border);min-height:38px}
 .frame-note{color:#ffcc78}

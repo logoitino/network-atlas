@@ -169,7 +169,7 @@ function netRoute(x1:number,y1:number,x2:number,y2:number,i:number){const sag=46
 /** Latest state/functions device & port handlers read at event time (see the device element cache in Builder). */
 type LiveDeps={connecting:boolean;view:'network'|'dc';multi:string[];pick:string;toolMode:ToolMode;cam2d:{x:number;y:number;zoom:number};board:Board;
  showChassis:(id:string,explode?:number)=>void;toolTap:(id:string)=>boolean;selectOnCanvas:(id:string)=>void;shift:(id:string,x:number,y:number)=>void;removeById:(id:string)=>void;
- point:(e:ReactPointerEvent<SVGElement>)=>{x:number;y:number};onCtx:(e:React.MouseEvent,c:{kind:'device'|'port'|'cable'|'canvas';id?:string;port?:string;pt?:{x:number;y:number}})=>void;anchorFromDom:(id:string,el:Element)=>void;portTap:(e:Endpoint)=>void};
+ point:(e:ReactPointerEvent<SVGElement>)=>{x:number;y:number};onCtx:(e:React.MouseEvent,c:{kind:'device'|'port'|'cable'|'canvas';id?:string;port?:string;pt?:{x:number;y:number}})=>void;anchorFromDom:(id:string,el:Element)=>void;portTap:(e:Endpoint)=>void;routeDragStart:(ev:React.PointerEvent,id:string)=>void;mapCableDrag:(ev:React.PointerEvent,id:string)=>void;openLink:(id:string)=>void};
 /** v32 perf: a faceplate's drawing depends on the device and on the board's *logic* (cables, configs, power), never on
  where devices sit on the map. `logic` is a version number that only moves when something other than x/y changed, so
  moving, aligning or tidying devices re-renders nothing but transforms. */
@@ -236,29 +236,47 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  const logicVersion=useLogicVersion(board);
  const linkedSig=useMemo(()=>{const m=new Map<string,string>();for(const c of board.cables)for(const e of [c.a,c.b])m.set(e.device,(m.get(e.device)??'|')+e.port+'|');return m;},[board.cables]);
  const mapBoard=useMemo(()=>dragPos?{...board,devices:board.devices.map(d=>{const q=dragPos.get(d.id);return q?{...d,x:q.x,y:q.y}:d;})}:board,[board,dragPos]);
- const refocusToggle=useRef(false),dragRaf=useRef(0),dragPt=useRef<{cx:number;cy:number}|null>(null),prevLogic=useRef(-1),cabCache=useRef(new Map<string,{c:Cable;a?:Device;b?:Device;lanes:unknown;obs:unknown;k:string;el:ReactNode}>());
+ const refocusToggle=useRef(false),hoverIntent=useRef(0),portIntent=useRef(0),dragRaf=useRef(0),dragPt=useRef<{cx:number;cy:number}|null>(null),prevLogic=useRef(-1),cabCache=useRef(new Map<string,{c:Cable;a?:Device;b?:Device;lanes:unknown;obs:unknown;k:string;el:ReactNode}>());
  const live=useRef<LiveDeps>(null as unknown as LiveDeps),devCache=useRef(new Map<string,{dev:Device;gk:string;el:ReactNode}>());
  const guideKey=useRef('[]'),guideLayer=useRef<SVGGElement>(null);
  function drawGuides(gs:{x?:number;y?:number}[]){const el=guideLayer.current;if(!el)return;const NS='http://www.w3.org/2000/svg';el.replaceChildren(...gs.map(gd=>{const l=document.createElementNS(NS,'line');l.setAttribute('class','snap-guide');if(gd.x!==undefined){l.setAttribute('x1',String(gd.x));l.setAttribute('x2',String(gd.x));l.setAttribute('y1',String(cam2d.y-50));l.setAttribute('y2',String(cam2d.y+BASE_H/cam2d.zoom+50));}else{l.setAttribute('y1',String(gd.y));l.setAttribute('y2',String(gd.y));l.setAttribute('x1',String(cam2d.x-50));l.setAttribute('x2',String(cam2d.x+BASE_W/cam2d.zoom+50));}return l;}));}
- const dragDom=useRef<{devs:{id:string;el:Element;orig:string}[];cables:{c:Cable;i:number;g:Element;paths:{el:Element;orig:string}[];hide:Element[]}[];ov?:SVGSVGElement;ovd?:SVGSVGElement;k?:number;orig:Element[];ending?:boolean}|null>(null);
+ const dragDom=useRef<{devs:{id:string;el:Element;orig:string}[];cables:{c:Cable;i:number;g:Element;paths:{el:Element;orig:string}[];hide:Element[]}[];ov?:SVGSVGElement;ovd?:SVGSVGElement;k?:number;orig:Element[];ending?:boolean;extraHide?:Element[];wash?:SVGSVGElement}|null>(null);
  /** Transform-only drag: on each move write the dragged groups' transforms and their cables' paths straight to the DOM. */
- function dragDomMove(next:Map<string,{x:number;y:number}>){
+ function dragDomMove(next:Map<string,{x:number;y:number}>,glide=false){
   const svg=diagram.current;if(!svg)return;if(dragDom.current?.ending)dragDomEnd();
-  if(!dragDom.current){const ids=new Set(next.keys()),devs:{id:string;el:Element;orig:string}[]=[];for(const id of ids){const el=svg.querySelector(`[data-device="${id}"]`);if(el)devs.push({id,el,orig:el.getAttribute('transform')??''});}
-   const cables=board.cables.map((c,i)=>({c,i})).filter(({c})=>ids.has(c.a.device)||ids.has(c.b.device)).map(({c,i})=>{const g=svg.querySelector(`[data-cable="${c.id}"]`);if(!g)return null;const paths=[...g.querySelectorAll('path')].filter(p=>!p.closest('.cable-boots')).map(el=>({el,orig:el.getAttribute('d')??''}));const hide=[...g.querySelectorAll('.cable-boots,circle'),...svg.querySelectorAll(`[data-cable-label="${c.id}"]`)];for(const h of hide)(h as SVGElement).style.visibility='hidden';return {c,i,g,paths,hide};}).filter((v):v is NonNullable<typeof v>=>Boolean(v));
+  if(!dragDom.current){const ids=new Set(next.keys()),devs:{id:string;el:Element;orig:string}[]=[];
+   // one pass over the map to index groups (a per-id querySelector over a 30k-node map cost ~1 s on a 60-device selection)
+   const devIdx=new Map<string,Element>(),cabIdx=new Map<string,Element>(),lblIdx=new Map<string,Element[]>();
+   for(const el of svg.querySelectorAll('[data-device],[data-cable],[data-cable-label]')){const d=el.getAttribute('data-device'),c=el.getAttribute('data-cable'),l=el.getAttribute('data-cable-label');if(d&&!devIdx.has(d))devIdx.set(d,el);if(c)cabIdx.set(c,el);if(l)(lblIdx.get(l)??lblIdx.set(l,[]).get(l)!).push(el);}
+   for(const id of ids){const el=devIdx.get(id);if(el)devs.push({id,el,orig:el.getAttribute('transform')??''});}
+   const big=devs.length>6;
+   type K={c:Cable;i:number;g:Element;paths:{el:Element;orig:string}[];hide:Element[];internal:boolean};
+   const all=board.cables.map((c,i)=>({c,i})).filter(({c})=>ids.has(c.a.device)||ids.has(c.b.device)).map(({c,i})=>{const g=cabIdx.get(c.id);if(!g)return null;const hide=[...g.querySelectorAll('.cable-boots,circle'),...(lblIdx.get(c.id)??[])];for(const h of hide)(h as SVGElement).style.visibility='hidden';return {c,i,g,paths:[],hide,internal:ids.has(c.a.device)&&ids.has(c.b.device)} as K;}).filter((v):v is K=>Boolean(v));
+   // big groups: cords inside the selection ride with it (no re-route); cords crossing its edge re-route per frame
+   // (hidden instead when there are very many, or during a multi-device glide where every device moves differently)
+   const internal=big?all.filter(k=>k.internal):[],boundary=all.filter(k=>!big||!k.internal),rerouted=glide&&big?[]:boundary.length>60?[]:boundary;
+   const hidden=all.filter(k=>!internal.includes(k)&&!rerouted.includes(k));
    // Layer split: the dragged gear and its cables move on their own small <svg> above the map, so the 20k-node map
    // layer is painted once (to hide the originals) instead of on every pointer move.
-   let ovDev:SVGSVGElement|undefined;const host=svg.parentElement,ov=document.createElementNS('http://www.w3.org/2000/svg','svg') as SVGSVGElement;
+   let ovDev:SVGSVGElement|undefined,washSvg:SVGSVGElement|undefined;const host=svg.parentElement,ov=document.createElementNS('http://www.w3.org/2000/svg','svg') as SVGSVGElement;
    if(host){ov.setAttribute('class','drag-layer');ov.setAttribute('viewBox',svg.getAttribute('viewBox')??'');ov.setAttribute('preserveAspectRatio',svg.getAttribute('preserveAspectRatio')??'xMidYMid meet');ov.setAttribute('aria-hidden','true');
     const r=svg.getBoundingClientRect(),hr=host.getBoundingClientRect();Object.assign(ov.style,{position:'absolute',left:`${r.left-hr.left}px`,top:`${r.top-hr.top}px`,width:`${r.width}px`,height:`${r.height}px`,pointerEvents:'none',zIndex:'3',background:'none',backgroundImage:'none',willChange:'contents'});
     const NS='http://www.w3.org/2000/svg',wrapC=document.createElementNS(NS,'g');wrapC.setAttribute('class','builder-diagram');ov.appendChild(wrapC);
-    for(const k of cables){const cl=k.g.cloneNode(true) as Element;wrapC.appendChild(cl);(k.g as SVGElement).style.visibility='hidden';k.paths=[...cl.querySelectorAll('path')].filter(p=>!p.closest('.cable-boots')).map(el=>({el,orig:el.getAttribute('d')??''}));for(const h of cl.querySelectorAll('.cable-boots,circle'))(h as SVGElement).style.visibility='hidden';}
-    // devices go on a second overlay that moves as one compositor layer (CSS translate, no repaint); cables stay on the
-    // first and are re-routed per frame
+    for(const k of rerouted){const cl=k.g.cloneNode(true) as Element;wrapC.appendChild(cl);k.paths=[...cl.querySelectorAll('path')].filter(p=>!p.closest('.cable-boots')).map(el=>({el,orig:el.getAttribute('d')??''}));for(const h of cl.querySelectorAll('.cable-boots,circle'))(h as SVGElement).style.visibility='hidden';}
+    for(const k of all)(k.g as SVGElement).style.visibility='hidden';
+    // devices go on a second overlay that moves as one compositor layer (CSS translate, no repaint)
     const ovd=ov.cloneNode(false) as SVGSVGElement;ovd.style.willChange='transform';ovd.style.zIndex='4';const wrapD=document.createElementNS(NS,'g');wrapD.setAttribute('class','builder-diagram');ovd.appendChild(wrapD);
-    for(const d of devs){const cl=d.el.cloneNode(true) as Element;cl.classList.add('is-dragging');wrapD.appendChild(cl);(d.el as SVGElement).style.visibility='hidden';d.el=cl;}
-    host.appendChild(ov);host.appendChild(ovd);ovDev=ovd;}
-   dragDom.current={devs,cables,ov:host?ov:undefined,ovd:ovDev,k:svg.getScreenCTM()?.a??1,orig:host?[...cables.map(k=>k.g),...devs.map(d=>svg.querySelector(`[data-device="${d.id}"]`)!)]:[]};}
+    for(const k of internal){const cl=k.g.cloneNode(true) as Element;for(const h of cl.querySelectorAll('.cable-boots,circle'))(h as SVGElement).style.visibility='hidden';wrapD.appendChild(cl);}
+    for(const d of devs){const dv=at(board,d.id),ps=dv?panelSpec(dv):undefined;let cl:Element;
+     if(big&&ps){/* large selections lift a light copy (chassis + jacks as two paths): cloning 60 full faceplates was ~6k nodes */
+      cl=document.createElementNS(NS,'g');cl.setAttribute('class','schematic-device is-dragging');cl.setAttribute('transform',d.orig);
+      let up='',free='';const linked=linkedSig.get(d.id)??'';for(const pp of ports(dv!)){const j=faceJack(dv!,pp);if(!j)continue;const seg=`M${j.x.toFixed(1)} ${j.y.toFixed(1)}h${j.w.toFixed(1)}v${j.h.toFixed(1)}h${(-j.w).toFixed(1)}z`;if(linked.includes('|'+pp+'|'))up+=seg;else free+=seg;}
+      cl.innerHTML=`<rect class="drag-shadow" x="${-ps.w/2+3}" y="${-ps.h/2+9}" width="${ps.w}" height="${ps.h}" rx="6"/><rect x="${-ps.w/2}" y="${-ps.h/2}" width="${ps.w}" height="${ps.h}" rx="2" fill="${ps.body}" stroke="${ps.bezel}" stroke-width="1.2"/>${free?`<path d="${free}" fill="#161d21"/>`:''}${up?`<path d="${up}" fill="#35b27a"/>`:''}`;}
+     else{cl=d.el.cloneNode(true) as Element;cl.classList.add('is-dragging');
+      if(ps){const sh=document.createElementNS(NS,'rect');sh.setAttribute('class','drag-shadow');sh.setAttribute('x',String(-ps.w/2+3));sh.setAttribute('y',String(-ps.h/2+9));sh.setAttribute('width',String(ps.w));sh.setAttribute('height',String(ps.h));sh.setAttribute('rx','6');cl.insertBefore(sh,cl.firstChild);}}
+     wrapD.appendChild(cl);(d.el as SVGElement).style.visibility='hidden';d.el=cl;}
+    if(washSvg)host.appendChild(washSvg);host.appendChild(ov);host.appendChild(ovd);ovDev=ovd;}
+   dragDom.current={devs,cables:rerouted,ov:host?ov:undefined,ovd:ovDev,wash:washSvg,k:svg.getScreenCTM()?.a??1,orig:host?[...all.map(k=>k.g),...devs.map(d=>devIdx.get(d.id)!)]:[],extraHide:[...hidden,...internal].flatMap(k=>k.hide)};}
   const st=dragDom.current;
   {let same:{x:number;y:number}|null|undefined;for(const d of st.devs){const base=at(board,d.id),q=next.get(d.id);if(!base||!q)continue;const dd={x:q.x-base.x,y:q.y-base.y};if(same===undefined)same=dd;else if(same&&(same.x!==dd.x||same.y!==dd.y))same=null;}
    if(st.ovd&&same){st.ovd.style.transform=`translate(${(same.x*(st.k??1)).toFixed(2)}px,${(same.y*(st.k??1)).toFixed(2)}px)`;}
@@ -271,13 +289,14 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  function glideDom(from:Map<string,{x:number;y:number}>,to:Map<string,{x:number;y:number}>,ms:number,done:()=>void):Tween{
   dragDomEnd();
   const members=(id:string)=>{const d=at(board,id);return d?stackChain(board,d.id).map(m=>m.id):[id];};
-  const tw=animate(k=>{const m=new Map<string,{x:number;y:number}>();for(const [id,a] of from){const b=to.get(id)!,p={x:a.x+(b.x-a.x)*k,y:a.y+(b.y-a.y)*k};for(const mid of members(id))m.set(mid,p);}dragDomMove(m);},{ease:motionEase.inOutCubic,duration:ms});
+  const tw=animate(k=>{const m=new Map<string,{x:number;y:number}>();for(const [id,a] of from){const b=to.get(id)!,p={x:a.x+(b.x-a.x)*k,y:a.y+(b.y-a.y)*k};for(const mid of members(id))m.set(mid,p);}dragDomMove(m,true);},{ease:motionEase.inOutCubic,duration:ms});
   let fin=false;const finish=()=>{if(fin)return;fin=true;const st=dragDom.current;if(st)st.ending=true;done();requestAnimationFrame(()=>requestAnimationFrame(()=>{if(dragDom.current===st)dragDomEnd();}));};  /* a cancelled glide still commits its target (history stays consistent) */
   const cancel=tw.cancel.bind(tw);tw.cancel=()=>{cancel();finish();};
   tw.done.then(finish);return tw;
  }
  function dragDomEnd(){const st=dragDom.current;dragDom.current=null;if(!st)return;
-  if(st.ov){st.ov.remove();st.ovd?.remove();for(const e of st.orig)if(e)(e as SVGElement).style.visibility='';for(const k of st.cables)for(const h of k.hide)(h as SVGElement).style.visibility='';return;}
+  for(const h of st.extraHide??[])(h as SVGElement).style.visibility='';
+  if(st.ov){st.ov.remove();st.ovd?.remove();st.wash?.remove();for(const e of st.orig)if(e)(e as SVGElement).style.visibility='';for(const k of st.cables)for(const h of k.hide)(h as SVGElement).style.visibility='';return;}
   for(const d of st.devs)d.el.setAttribute('transform',d.orig);for(const k of st.cables){for(const p of k.paths)p.el.setAttribute('d',p.orig);for(const h of k.hide)(h as SVGElement).style.visibility='';}}
  function dragStep(){const g=drag.current,pt=dragPt.current,svg=diagram.current;if(!g||!pt||!svg||!g.moved)return;
   const m=svg.getScreenCTM();if(!m)return;const q=new DOMPoint(pt.cx,pt.cy).matrixTransform(m.inverse());
@@ -291,6 +310,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
   separate frames instead of one long drop frame. */
  function commitDrag(){if(dragRaf.current){cancelAnimationFrame(dragRaf.current);dragRaf.current=0;dragStep();}const m=dragPosRef.current;dragPosRef.current=null;if(!m){dragDomEnd();setDragPos(null);return;}
   const st=dragDom.current;if(st)st.ending=true;
+  {const moved=[...m].filter(([id,q])=>{const d=at(board,id);return d&&!d.stackOn&&(d.x!==q.x||d.y!==q.y);});if(moved.length)note(moved.length===1?`Moved ${at(board,moved[0][0])?.name}.`:`Moved ${moved.length} devices.`);} /* the history entry is named after the move, not the selection */
   setBoard(old=>({...old,devices:old.devices.map(d=>{const q=m.get(d.id);return q&&(q.x!==d.x||q.y!==d.y)?{...d,x:q.x,y:q.y}:d;})}));setDragPos(null);
   if(st)requestAnimationFrame(()=>requestAnimationFrame(()=>{if(dragDom.current===st)dragDomEnd();}));else dragDomEnd();}
  const [traceFull,setTraceFull]=useState(false),dcTraceOverlay=useRef<SVGGElement>(null);
@@ -300,6 +320,13 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  /** Drag a cable onto a horizontal cable manager to route it through that manager (Data Center elevation). */
  function setRouteVia(cableId:string,mgrId:string){const b=boardRef.current??board,c=b.cables.find(x=>x.id===cableId),m=at(b,mgrId);if(!c||!m)return;const rackOf=(id:string)=>at(b,id)?.rack,keep=((c as {routeVia?:string[]}).routeVia??[]).filter(v=>rackOf(v)!==m.rack);
   update({...b,cables:b.cables.map(x=>x.id===cableId?{...x,routeVia:[...keep,m.id]} as Cable:x)},`Routed ${cableTitle(c)} through ${m.name}${b.racks.find(r=>r.id===m.rack)?` in ${b.racks.find(r=>r.id===m.rack)!.name}`:''}.`);}
+ /** Network map: cords route themselves — dragging one shows that at once (a chip under the pointer, no React work);
+  routes through cable managers are edited in the rack view. */
+ function mapCableDrag(ev:React.PointerEvent,cableId:string){const sx=ev.clientX,sy=ev.clientY,g=ev.currentTarget as Element;let chip:HTMLDivElement|null=null;void cableId;
+  const mv=(e:PointerEvent)=>{if(!chip&&Math.hypot(e.clientX-sx,e.clientY-sy)<6)return;if(!chip){routeDragged.current=true;chip=document.createElement('div');chip.className='dnd-route-chip';chip.textContent='Map cords route themselves — edit routes through cable managers in Data Center';document.body.appendChild(chip);}
+   chip.style.left=`${e.clientX+14}px`;chip.style.top=`${e.clientY+12}px`;};
+  const up=()=>{window.removeEventListener('pointermove',mv);window.removeEventListener('pointerup',up);g.classList.remove('is-pressed');if(chip){chip.remove();note('Cords on the network map follow the channel router automatically. To route a cord through a cable manager, open the rack in Data Center and drag it there.');}};
+  window.addEventListener('pointermove',mv);window.addEventListener('pointerup',up);}
  function routeDragStart(ev:React.PointerEvent,cableId:string){
   ev.stopPropagation();const sx=ev.clientX,sy=ev.clientY;let moved=false,over='';
   const mgrAt=(x:number,y:number)=>{for(const el of document.elementsFromPoint(x,y)){const id=el.closest('[data-device]')?.getAttribute('data-device')??'',d=id?at(boardRef.current??board,id):undefined;if(d&&/^hcm-/.test(d.modelKey??''))return d.id;}return '';};
@@ -916,7 +943,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
   if(!wireStart.port||wireStart.device===id){if(wireStart.device!==id)setWireStart({device:id,port:''});}
   else if(wireEnd.device!==id)setWireEnd({device:id,port:''});
  }
- function replace(next:Board,message:string){
+ function replace(next:Board,message:string){setTeach(null); /* a teaching card about the old workspace never survives loading a new one */
   update(next,message);setUndoBoard(board.devices.length||board.racks.length?board:null);
   setPick('');setConfigPort('');setChassisOpen(false);setLiveOpen(false);dismissHoverNow();setCam2d({x:0,y:0,zoom:1});setPlacement('');setStackTarget('');setFile(null);setFileMessage('');setWireStart(noEnd());setWireEnd(noEnd());setTraceFrom('');setTraceTo('');setChosenCable('');
  }
@@ -1092,7 +1119,8 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
         }
         const label=`${cableTitle(c)}: ${endpointLabel(board,c.a)} ↔ ${endpointLabel(board,c.b)}`;
         const load=traffic?.links[c.id],lu=load?load.util:0,mbps=load?Math.max(load.aToBMbps,load.bToAMbps):0;
-        return <g onContextMenu={e=>live.current.onCtx(e,{kind:'cable',id:c.id})} key={c.id} data-cable={c.id} data-util={load?lu.toFixed(2):undefined} data-end-a={`${c.a.device}:${c.a.port}`} data-end-b={`${c.b.device}:${c.b.port}`} role="button" tabIndex={0} aria-label={`Inspect ${label}`} className="direct-link" onPointerDown={ev=>{if(view!=='dc'||ev.button!==0)return;routeDragStart(ev,c.id);}} onClick={()=>{if(routeDragged.current){routeDragged.current=false;return;}openLink(c.id);}} onKeyDown={e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();openLink(c.id);}}}>
+        return <g onContextMenu={e=>live.current.onCtx(e,{kind:'cable',id:c.id})} key={c.id} data-cable={c.id} data-util={load?lu.toFixed(2):undefined} data-end-a={`${c.a.device}:${c.a.port}`} data-end-b={`${c.b.device}:${c.b.port}`} role="button" tabIndex={0} aria-label={`Inspect ${label}`} className="direct-link" onPointerDown={ev=>{if(ev.button!==0)return;const L=live.current;ev.currentTarget.classList.add('is-pressed'); /* immediate (<1 frame) press feedback, no React render */
+          if(L.view!=='dc'){L.mapCableDrag(ev,c.id);return;}L.routeDragStart(ev,c.id);}} onClick={ev=>{ev.currentTarget.classList.remove('is-pressed');if(routeDragged.current){routeDragged.current=false;return;}live.current.openLink(c.id);}} onPointerLeave={ev=>ev.currentTarget.classList.remove('is-pressed')} onKeyDown={e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();live.current.openLink(c.id);}}}>
          <title>{label}</title>
          <path d={route} className="cable-hit"/>
          {/* cable label drawn in the label layer above devices */}
@@ -1445,7 +1473,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
      {undoBoard&&<button className="undo-btn" onClick={()=>{setUndoBoard(null);undo();}}>Undo delete</button>}
     </div>
  </>;
- live.current={connecting,view,multi,pick,toolMode,cam2d,board,showChassis,toolTap,selectOnCanvas,shift,removeById,point,onCtx,anchorFromDom,portTap};
+ live.current={connecting,view,multi,pick,toolMode,cam2d,board,showChassis,toolTap,selectOnCanvas,shift,removeById,point,onCtx,anchorFromDom,portTap,routeDragStart,mapCableDrag,openLink};
  const farLod=view==='network'&&kScale<.45&&!heldOptic&&!pendingCable;
  // v32: device-label placement. Greedy, by priority (network gear, then servers, then end devices; bigger first): a
  // name sits above its chassis unless that box hits another chassis or an already placed label, then below; if both
@@ -1461,11 +1489,18 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
   return out;
   // eslint-disable-next-line react-hooks/exhaustive-deps
  },[board.devices,view,farLod,Math.round(kScale*20)]);
+ // v32: the compatible-port set is computed once per pickup (source endpoint + held cable/optic type) and reused for
+ // every frame and every rebuild of the carry — compatibility checks never run per pointer move
+ const matchSrc=pendingCable?`h:${pendingCable.type}:${pendingCable.from?.device??''}:${pendingCable.from?.port??''}`:heldOptic?`o:${JSON.stringify(heldOptic)}`:wireDrag?.from?`w:${wireDrag.from.device}:${wireDrag.from.port}`:connecting&&wireStart.port?`c:${wireStart.device}:${wireStart.port}`:'';
+ const matchCache=useMemo(()=>new Map<string,boolean>(),
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  [matchSrc,logicV]);
  // global inputs (change rarely, or only during a cable/optic operation) + per-device inputs (selection, focus, drag…):
  // selecting or dragging one device rebuilds only that device's element, not all of them
  const devGK=JSON.stringify([farLod,view,dcSide,lod,Math.round(kScale*100),roleTint,logicV,connecting,toolMode,wireStart,wireEnd,wireDrag?.from??null,pendingCable?{t:pendingCable.type,f:pendingCable.from??null}:null,heldOptic??null,tool,practiceNext??null,recFar??null,dcGrouped.size,show2D]);
  const devKey=(x:Device)=>{const root=stackRoot(board,x).id,fp=focus&&(focus.kind==='device'?focus.id===x.id:focus.kind==='port'&&focus.device===x.id);
   return `${devGK}|${labelPlace.get(x.id)??''}|${pick===x.id?1:0}${fp?JSON.stringify(focus)+portSel.join(','):''}|${dragId===x.id||dcDrag?.id===x.id?1:0}|${multi.includes(root)?1:0}|${routeHover===x.id?1:0}|${tool==='configure'&&pick===x.id?configPort:''}`;};
+ if(typeof window!=='undefined'&&(window as unknown as {__dbgGK?:boolean}).__dbgGK){const w=window as unknown as {__gkPrev?:unknown[];__gkDiff?:string[]};const cur=JSON.parse(devGK) as unknown[];if(w.__gkPrev)cur.forEach((v,i)=>{if(JSON.stringify(v)!==JSON.stringify(w.__gkPrev![i]))(w.__gkDiff??=[]).push(String(i));});w.__gkPrev=cur;}
  const devEl=(x:Device,make:()=>ReactNode)=>{const k=devKey(x),c=devCache.current.get(x.id);if(c&&c.dev===x&&c.gk===k)return c.el;const el=make();devCache.current.set(x.id,{dev:x,gk:k,el});return el;};
  useLayoutEffect(()=>{if(!tools&&refocusToggle.current){refocusToggle.current=false;document.querySelector<HTMLButtonElement>('[aria-controls="builder-workflow"]')?.focus();}},[tools]);
  // v32 perf: state classes replacing ancestor :has() selectors (see builder-workflow.css)
@@ -1667,7 +1702,9 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
        {cullRect&&board.devices.filter(d=>!inCull(d)).map(d=><g key={'culled-'+d.id} data-device={d.id} className="culled" aria-hidden="true"/>)}
        {[...(cullRect?board.devices.filter(inCull):board.devices)].sort((u,v)=>{const lift=(d:Device)=>view==='dc'&&dcDrag?.id===d.id?4:0; /* v32: stable z-order on the map — lifting the dragged/selected device re-ordered the keyed list, and React then re-inserted every device after it (~7k nodes, a 30 ms style recalc on drop); the drag layer already draws the lifted copy on top */return tierOf(u).index-tierOf(v).index||lift(u)-lift(v);}).map(x=>devEl(x,()=>{
         const [nx,ny]=nodeCoords(x),tier=tierOf(x),base=stackRoot(board,x),inRack=view==='dc'&&board.racks.some(r=>r.id===x.rack)&&Boolean(deviceUnits(x))&&dcDrag?.id!==x.id;
-        return <g key={x.id} data-device={x.id} className={`schematic-device${dragId===x.id||dcDrag?.id===x.id?' is-dragging':''}${multi.includes(stackRoot(board,x).id)?' is-multi':''}${routeHover===x.id?' route-target':''}`} transform={`translate(${nx} ${ny})${devScale2(x)[1]!==1?` scale(${devScale2(x).map(v=>v.toFixed(4)).join(' ')})`:''}`} onPointerEnter={e=>{const {anchorFromDom}=live.current;if(drag.current?.moved||panDrag.current||wireRef.current)return;setHoverDev(x.id);anchorFromDom(x.id,e.currentTarget);}} onPointerMove={clearHoverTimer} onPointerLeave={()=>{if(drag.current?.moved)return;setHoverDev(h=>h===x.id?'':h);scheduleHoverClose();}}>
+        return <g key={x.id} data-device={x.id} className={`schematic-device${dragId===x.id||dcDrag?.id===x.id?' is-dragging':''}${multi.includes(stackRoot(board,x).id)?' is-multi':''}${routeHover===x.id?' route-target':''}`} transform={`translate(${nx} ${ny})${devScale2(x)[1]!==1?` scale(${devScale2(x).map(v=>v.toFixed(4)).join(' ')})`:''}`} onPointerEnter={e=>{if(drag.current?.moved||panDrag.current||wireRef.current)return;const el=e.currentTarget;window.clearTimeout(hoverIntent.current);
+          /* v32: hover is CSS-only (instant highlight); the status card and its cable labels follow after a short rest so sweeping the pointer across a big board re-renders nothing */
+          hoverIntent.current=window.setTimeout(()=>{if(drag.current?.moved||panDrag.current)return;setHoverDev(x.id);live.current.anchorFromDom(x.id,el);},110);}} onPointerMove={clearHoverTimer} onPointerLeave={()=>{window.clearTimeout(hoverIntent.current);if(drag.current?.moved)return;setHoverDev(h=>h===x.id?'':h);scheduleHoverClose();}}>
          <g onContextMenu={e=>live.current.onCtx(e,{kind:'device',id:x.id})} role="button" tabIndex={0} aria-label={'Select '+x.name} aria-pressed={pick===x.id} onDoubleClick={()=>{const {connecting,showChassis}=live.current;if(!connecting)showChassis(x.id);}}
           onPointerDown={e=>{const {connecting,view,multi,pick,toolMode,cam2d,board,showChassis,toolTap,selectOnCanvas,shift,removeById,point}=live.current;
            if(e.button!==0)return;e.stopPropagation();dismissHoverNow();
@@ -1697,13 +1734,14 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
           const held=pendingCable,src=held?held.from:wireDrag?.from??(connecting&&wireStart.port?wireStart:null);
           const source=Boolean(src&&sameEndpoint(src,e))||connecting&&sameEndpoint(wireStart,e),dest=connecting&&sameEndpoint(wireEnd,e);
           const copperHeld=Boolean(held&&cableMech(held.type).medium==='copper'),copperJack=portMedium(x,p)==='copper'||/^T(1|10)G$/.test(String(portOptic(x,p)));
-          const match=heldOptic?opticFit(x,p,heldOptic).ok:held&&copperHeld&&!copperJack?false:held?(!held.from||held.from.device!==x.id)&&acceptsCable(board,e,held.type).ok:Boolean(src&&src.device!==x.id&&!installed&&cableTypesForPair(board,src,e).length>0);
+          const mk=`${x.id}:${p}`;let match=matchCache.get(mk);
+          if(match===undefined){match=heldOptic?opticFit(x,p,heldOptic).ok:held&&copperHeld&&!copperJack?false:held?(!held.from||held.from.device!==x.id)&&acceptsCable(board,e,held.type).ok:Boolean(src&&src.device!==x.id&&!installed&&cableTypesForPair(board,src,e).length>0);matchCache.set(mk,match);}
           const selected=focus?.kind==='port'&&sameEndpoint(focus,e)||(portSel.length>1&&focus?.kind==='port'&&focus.device===x.id&&portSel.includes(p))||tool==='configure'&&pick===x.id&&p===(configPort||ports(x)[0]);
           const next=(!src&&practiceNext&&(sameEndpoint(practiceNext.a,e)||sameEndpoint(practiceNext.b,e)))||Boolean(recFar&&sameEndpoint(recFar,e));
           const title=`${endpointLabel(board,e)} (${p}) — ${endpointConnectorText(x,p)} — ${installed?'linked':match?'compatible and free':'free'}`;
           return <g onContextMenu={e=>live.current.onCtx(e,{kind:'port',id:x.id,port:p})} key={p} data-port={`${x.id}:${p}`} role="button" tabIndex={0} aria-label={title} aria-pressed={Boolean(source||dest||selected)} className={`diagram-port port-${portMedium(x,p)}${installed?' port-busy':''}${source||dest||selected?' port-source':''}${match?' port-match':''}${next?' port-next':''}${(src||held||heldOptic)&&!source&&!dest&&!match?' port-dim':''}`}
            onPointerDown={ev=>{if(ev.button!==0)return;ev.stopPropagation();dismissHoverNow();setHoverPort(null);shiftRef.current=ev.shiftKey||ev.ctrlKey||ev.metaKey;wireRef.current={from:e,pid:ev.pointerId,sx:ev.clientX,sy:ev.clientY,moved:false,busy:Boolean(installed)};diagram.current?.setPointerCapture(ev.pointerId);}}
-           onPointerEnter={()=>{if(drag.current?.moved||panDrag.current)return;setHoverPort(e);}} onPointerLeave={()=>{if(drag.current?.moved||panDrag.current)return;setHoverPort(h=>h&&sameEndpoint(h,e)?null:h);}}
+           onPointerEnter={()=>{if(drag.current?.moved||panDrag.current)return;window.clearTimeout(portIntent.current);portIntent.current=window.setTimeout(()=>setHoverPort(e),90);}} onPointerLeave={()=>{window.clearTimeout(portIntent.current);if(drag.current?.moved||panDrag.current)return;setHoverPort(h=>h&&sameEndpoint(h,e)?null:h);}}
            onKeyDown={ev=>{const {portTap}=live.current;if(ev.key==='Enter'||ev.key===' '){ev.preventDefault();portTap(e);}}}>
            <title>{title}</title><rect className="port-hit" x={cx-hw/2} y={cy-hh/2} width={hw} height={hh} rx="3"/><rect className="port-ring" x={j.x-.6} y={j.y-.6} width={j.w+1.2} height={j.h+1.2} rx=".9"/>
            {(source||dest||selected||match||next)&&<text className="port-label" x={cx} y={j.y<0?j.y-3:j.y+j.h+7} textAnchor="middle">{p}</text>}
@@ -1757,8 +1795,6 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
         const zr=view==='dc'&&(da.zeroU||db.zeroU)?(()=>{const [px,py,qx,qy]=da.zeroU?[x2,y2,x1,y1]:[x1,y1,x2,y2],lane=qx+(qx<px?9:-9);return `M${px} ${py} L${lane} ${py} L${lane} ${qy} L${qx} ${qy}`;})():null;
         const nr=view==='network'?svcRoute(c,da,db,x1,y1,x2,y2):null;
         return <g key={c.id} data-service-cable={c.id} className={`service-cable service-${c.media}`}><title>{`${CABLE_TYPES[c.type!]?.label??c.type}: ${da.name} ${servicePort(da,c.a.port)?.label??c.a.port} ↔ ${db.name} ${servicePort(db,c.b.port)?.label??c.b.port}`}</title><path d={zr??nr??`M${x1} ${y1} C${x1} ${sag} ${x2} ${sag} ${x2} ${y2}`} fill="none" stroke={CABLE_STYLE[c.type!]?.color??'#64748b'} strokeWidth={c.media==='power'?1.8:1.2} strokeDasharray={c.media==='console'?'3 2':undefined} strokeLinecap="round" opacity={.9}/>{[[x1,y1,h1],[x2,y2,h2]].map(([px,py,h],k)=>h?<g key={k} className="cord-behind"><path d={`M${px} ${(py as number)-9} L${px} ${py}`} stroke={CABLE_STYLE[c.type!]?.color??'#64748b'} strokeWidth={c.media==='power'?1.8:1.2} strokeDasharray="1.6 1.4" opacity={.6}/><title>Plugged into the rear (behind the chassis)</title></g>:null)}</g>;})}
-       {pendingCable?.from&&cablePt&&(()=>{const f=at(board,pendingCable.from.device);if(!f)return null;const [fx,fy]=portCoords(f,pendingCable.from.port),h=heldCablePath(pendingCable.type,[fx,fy],[cablePt.x,cablePt.y]);return <path className={`wire-rubber held dnd-held cable-route cable-${pendingCable.type==='sfp28-dac'?'dac':pendingCable.type==='os2-lc-lc'?'os2':pendingCable.type.startsWith('cat')?'copper':'fiber'}`} data-held-sag={h.sag.toFixed(0)} d={h.d} style={{stroke:h.color,strokeWidth:`${h.width}px`}}/>;})()}
-       {wireDrag&&(()=>{const f=at(board,wireDrag.from.device);if(!f)return null;const [fx,fy]=portCoords(f,wireDrag.from.port),h=heldCablePath(wireType(f,wireDrag.from.port),[fx,fy],[wireDrag.x,wireDrag.y]);return <path className="wire-rubber dnd-held" d={h.d} style={{strokeWidth:`${h.width}px`}}/>;})()}
        {show2D&&lod>=2&&view==='network'&&board.cables.slice(0,60).map(c=>{const da=at(board,c.a.device),db=at(board,c.b.device);if(!da||!db||!ports(da).includes(c.a.port)||!ports(db).includes(c.b.port))return null;const [la,lb]=cableEndLabels(board,c);const fs=Math.max(2.4,7/kScale);
         return <g key={'el'+c.id} className="cable-end-labels" pointerEvents="none">{([[portCoords(da,c.a.port),la],[portCoords(db,c.b.port),lb]] as [[number,number],string][]).map(([[x,y],t],k)=><g key={k} transform={`translate(${x} ${y+fs*2.4})`}><rect x={-t.length*fs*.3-2} y={-fs*.9} width={t.length*fs*.6+4} height={fs*1.5} rx={fs*.3}/><text textAnchor="middle" y={fs*.25} style={{fontSize:`${fs.toFixed(2)}px`}}>{t}</text></g>)}</g>;})}
        {view==='dc'&&<g ref={dcTraceOverlay} className="dc-trace-overlay" pointerEvents="none"/>}
@@ -1768,6 +1804,11 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
        {view==='dc'&&walkTarget?.kind==='rack-u'&&(()=>{const i=board.racks.findIndex(r=>r.id===walkTarget.rack),r=board.racks[i];if(!r||!walkTarget.u)return null;const h=Math.max(1,walkDev?deviceUnits(walkDev):1),U_H=uhOf(r),y0=RACK_TOP+(r.units-(walkTarget.u+h-1))*U_H;return <g className="walk-band" pointerEvents="none"><rect x={rackX0(r,i)+RAIL} y={y0} width={fwOf(r)} height={h*U_H}/><text x={rackX0(r,i)-6} y={y0+h*U_H/2+4} textAnchor="end">{`U${walkTarget.u}${h>1?`–U${walkTarget.u+h-1}`:''}`}</text></g>;})()}
        {show2D&&<LinkFxLayer items={linkFxItems} gone={unplugItems} reduce={reduceMotion} scale={kScale}/>}
       </svg>))(mapBoard)}
+      {/* v32: the carried cable draws on its own small layer above the map — moving it repaints only this layer, never the 10–30k-node map */}
+      {show2D&&(pendingCable?.from&&cablePt||wireDrag)&&<svg className="carry-layer" viewBox={`${cam2d.x} ${cam2d.y} ${vw} ${vh}`} aria-hidden="true">
+       {pendingCable?.from&&cablePt&&(()=>{const f=at(board,pendingCable.from.device);if(!f)return null;const [fx,fy]=portCoords(f,pendingCable.from.port),h=heldCablePath(pendingCable.type,[fx,fy],[cablePt.x,cablePt.y]);return <path className={`wire-rubber held dnd-held cable-route cable-${pendingCable.type==='sfp28-dac'?'dac':pendingCable.type==='os2-lc-lc'?'os2':pendingCable.type.startsWith('cat')?'copper':'fiber'}`} data-held-sag={h.sag.toFixed(0)} d={h.d} style={{stroke:h.color,strokeWidth:`${h.width}px`}}/>;})()}
+       {wireDrag&&(()=>{const f=at(board,wireDrag.from.device);if(!f)return null;const [fx,fy]=portCoords(f,wireDrag.from.port),h=heldCablePath(wireType(f,wireDrag.from.port),[fx,fy],[wireDrag.x,wireDrag.y]);return <path className="wire-rubber dnd-held" d={h.d} style={{strokeWidth:`${h.width}px`}}/>;})()}
+      </svg>}
       {hoverSummary2d}{portTip}{selToolbar}{welcomeCard}
       {teach&&!chassisOpen&&!focusCard&&!dndCoach&&!walk&&<TeachingToast key={teach.n} shift={guideOpen||plannerOpen||historyOpen||Boolean(osiOpen)} card={teach.card} level={level} autoQuiz={teach.quiz} seed={teach.n} onClose={()=>setTeach(null)} onTry={tryTeach}/>}
       {cableGhost&&(()=>{const m=cableMech(cableGhost.type),tail=heldCablePath(cableGhost.type,[2,18],[-70,135],.25);return <div className="dnd-carry-free cable-ghost" style={{left:cableGhost.x,top:cableGhost.y}} aria-hidden="true">

@@ -18,8 +18,21 @@ const GLIDE_S=springDuration(SPRING.gentle);
 /** Exposed for perf harnesses: how many bench cables the last sync rebuilt vs kept. */
 export const perfCounters={cablesRebuilt:0,cablesKept:0};
 if(typeof window!=='undefined')(window as unknown as {__atlasCablePerf?:typeof perfCounters}).__atlasCablePerf=perfCounters;
-function warmUp(r:T.WebGLRenderer,s:T.Scene,c:T.Camera){try{r.compile(s,c);}catch{/* the first render compiles */}}
-import {rebatchRack,rackLod,deviceLod,pickIndexed,worldBox} from './batch.ts';
+/** Shader warm-up: compile every program the scene can need — including hidden LOD tiers, far faces, blink batches and
+    batched originals — so nothing compiles mid-orbit. Hidden objects are made visible only for the compile call. */
+/** Production builds skip the per-program info-log readback (a GPU sync on first use of every program). */
+export function quietShaders(r:T.WebGLRenderer){if(!(import.meta as unknown as {env?:{DEV?:boolean}}).env?.DEV)r.debug.checkShaderErrors=false;}
+function warmUp(r:T.WebGLRenderer,s:T.Scene,c:T.Camera){
+ // hidden LOD tiers / far faces / batched originals: show one representative per material (and its hidden ancestors) for
+ // the warm-up only — programs depend on the material and object kind, not on how many objects use them
+ const hidden:T.Object3D[]=[],seen=new Set<string>();
+ s.traverse(o=>{const m=(o as T.Mesh).material as T.Material|T.Material[]|undefined;if(!m)return;let off=false;for(let c0:T.Object3D|null=o;c0;c0=c0.parent)if(!c0.visible){off=true;break;}if(!off)return;
+  const pk=(x:T.Material)=>{const q=x as T.MeshStandardMaterial;return `${x.type}|${!!q.map}|${!!q.alphaMap}|${!!q.emissiveMap}|${x.transparent}|${x.side}|${(x as T.MeshBasicMaterial).wireframe}|${x.vertexColors}`;};
+  const k=(Array.isArray(m)?m.map(pk).join(','):pk(m))+o.type+((o as T.InstancedMesh).isInstancedMesh?'i':'');if(seen.has(k))return;seen.add(k);for(let c0:T.Object3D|null=o;c0;c0=c0.parent)if(!c0.visible){hidden.push(c0);c0.visible=true;}});
+ try{r.compile(s,c);
+}
+ catch{/* the first render compiles */}finally{for(const o of hidden)o.visible=false;}}
+import {rebatchRack,rackLod,deviceLod,pickIndexed,worldBox,batchStaticCables} from './batch.ts';
 import {floorPath,type Footprint} from './floorRoute.ts';
 import {RigControls} from './rigControls';
 import {at,deviceUnits,floorRows,rackLabel,rackRow,rackStandard,usesOrv3Adapter,CABLE_TYPES,W,H,type Board,type Cable,type Device} from './board';
@@ -55,7 +68,7 @@ function perfProbe(kind:'rack'|'network',renderer:T.WebGLRenderer,scene?:T.Scene
  let frames=0,t0=performance.now(),fps=0;
  const w=window as unknown as {__atlas3dInfo?:()=>unknown};
  const info=()=>({scene:kind,fps,calls:renderer.info.render.calls,triangles:renderer.info.render.triangles,geometries:renderer.info.memory.geometries,textures:renderer.info.memory.textures,programs:renderer.info.programs?.length??0});
- w.__atlas3dInfo=info;(window as unknown as {__atlas3dMeshes?:()=>unknown}).__atlas3dMeshes=()=>{const m=new Map<string,number>();scene?.traverseVisible(o=>{if((o as T.Mesh).isMesh||(o as T.Sprite).isSprite)m.set(o.name||'(unnamed)',(m.get(o.name||'(unnamed)')??0)+1);});return [...m].sort((a,b)=>b[1]-a[1]).slice(0,25);};
+ w.__atlas3dInfo=info;(window as unknown as {__atlas3dPrograms?:()=>string[]}).__atlas3dPrograms=()=>(renderer.info.programs??[]).map(p=>`${p.id}:${p.usedTimes}:${String(p.cacheKey).slice(0,60)}`);(window as unknown as {__atlas3dMeshes?:()=>unknown}).__atlas3dMeshes=()=>{const m=new Map<string,number>();scene?.traverseVisible(o=>{if((o as T.Mesh).isMesh||(o as T.Sprite).isSprite)m.set(o.name||'(unnamed)',(m.get(o.name||'(unnamed)')??0)+1);});return [...m].sort((a,b)=>b[1]-a[1]).slice(0,25);};
  return {tick(ts:number){frames++;if(ts-t0>=1000){fps=Math.round(frames*1000/(ts-t0));frames=0;t0=ts;}},dispose(){if(w.__atlas3dInfo===info)delete w.__atlas3dInfo;}};
 }
 /** Software rasterisers (SwiftShader/llvmpipe) pay ~2× for MSAA: skip it there, keep it on real GPUs. */
@@ -384,6 +397,7 @@ export function RackScene({
   const host=ref.current;if(!host)return;
   let renderer:T.WebGLRenderer;
   try{renderer=new T.WebGLRenderer({antialias:!softwareGL(),powerPreference:'high-performance'});}catch{setFallback(true);return;}
+  quietShaders(renderer);
   const scene=new T.Scene();scene.matrixAutoUpdate=false; // the root never moves: no forced world-matrix cascade through every part each frame
   const offRack=board.devices.filter(d=>!d.rack);
   lightStage(scene,renderer,Math.max(6,(board.racks.length+(offRack.length?1:0))*.87+3));
@@ -503,7 +517,7 @@ export function RackScene({
     if(pts.length){const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(pts,3));const cords=new T.LineSegments(g,CORD_MAT);cords.name='power cords';cords.raycast=()=>{};scene.add(cords);}
    }
    // Row/rack label above the cabinet front.
-   const lbl=labelSprite(rackLabel(board,r.id));if(lbl){lbl.position.set(x,top+.12,.5);scene.add(lbl);}
+   const lbl=labelSprite(rackLabel(board,r.id));if(lbl){lbl.position.set(x,top+.12,.5);lbl.userData.rackHeader=true;scene.add(lbl);}
 
    const localMgrs:{m:CableManager;dev?:string}[]=[-1,1].map(sd=>({m:{kind:'vertical' as const,rack:r.id,x:x+sd*(.6*wS+.05),y:base+r.units*hU/2,w:.05,h:r.units*hU,id:`${r.id}-v${sd}`}}));
    for(const d of board.devices.filter(v=>v.rack===r.id)){
@@ -612,7 +626,7 @@ export function RackScene({
   {const bb=new T.Box3();for(const m of pickables)bb.expandByObject(m);if(!bb.isEmpty())controls.setBounds(bb.expandByScalar(1));}
   addPhysicalCables(scene,board,appliances,highlight,curves,.011,{racks:rackSlots,trayY,managers:rackManagers},{mode:gp.current.cableColorMode,onDown:m=>guide.registerPulse(m)});
   guide.refresh(board);guide.setLabels(gp.current.labels!==false);guide.setXray(Boolean(gp.current.xray));guide.setGhost(gp.current.ghostCable??null);guide.setFocus(gp.current.exerciseFocus??null);
-  guide.animateNew(scene,newCableIds(prevBoard.current,board));prevBoard.current=board;
+  {const fresh=newCableIds(prevBoard.current,board);guide.animateNew(scene,fresh);batchStaticCables(scene,new Set(fresh));}prevBoard.current=board;
   // Fit everything on first open (racks, bench, tray); later rebuilds keep the user's camera.
   {const box=new T.Box3();scene.updateMatrixWorld(true);scene.traverse(o=>{if(o.name==='cabinet post'||o.name==='staging bench top'||/overhead (ladder|spine) tray.*rail/.test(o.name))box.expandByObject(o);});for(const a of appliances.values())box.expandByObject(a.mesh);fitBox=box.clone();
    if(!box.isEmpty()){const c=box.getCenter(new T.Vector3()),r=Math.max(1.2,box.getSize(new T.Vector3()).length()/2),dist=r/Math.sin(T.MathUtils.degToRad(cam.fov)/2)*.92;
@@ -816,6 +830,7 @@ export function NetworkScene({
   const host=ref.current;if(!host)return;
   let renderer:T.WebGLRenderer;
   try{renderer=new T.WebGLRenderer({antialias:!softwareGL(),powerPreference:'high-performance'});}catch{setFallback(true);return;}
+  quietShaders(renderer);
   const scene=new T.Scene();scene.matrixAutoUpdate=false; // the root never moves: no forced world-matrix cascade through every part each frame
   lightStage(scene,renderer,12);
 
@@ -1003,7 +1018,11 @@ export function NetworkScene({
    {const tmp=new T.Group();addPhysicalCables(tmp,{...next,cables:dirty},appliances,lit,curves,.018,undefined,{mode:gp.current.cableColorMode,onDown:m=>guide.registerPulse(m),obstacles,lanes});
     for(const o of [...tmp.children]){const id=o.userData.ownerCable as string|undefined;wires.add(o);if(!id)continue;let e=wireCache.get(id);if(!e){e={key:'',objs:[]};wireCache.set(id,e);}e.objs.push(o);}
     for(const c of dirty){const e=wireCache.get(c.id);if(!e)continue;e.key=keyOf(c);e.curve=curves.get(c.id);const bx=new T.Box3();for(const p of e.curve?.getPoints(16)??[])bx.expandByPoint(p);e.fp=bx.isEmpty()?undefined:{minX:bx.min.x,maxX:bx.max.x,minZ:bx.min.z,maxZ:bx.max.z};}
-    perfCounters.cablesRebuilt=dirty.length;perfCounters.cablesKept=keep.size;}
+    perfCounters.cablesRebuilt=dirty.length;perfCounters.cablesKept=keep.size;
+    // TIA-606 end flags: one instanced draw for all of them (the flag meshes stay, hidden, carrying their label text)
+    for(const o of [...wires.children])if(o.name==='cable tags (instanced)'){wires.remove(o);(o as T.InstancedMesh).dispose();}
+    const tags=wires.children.filter(o=>o.name.startsWith('cable label '));
+    if(tags.length){const im=new T.InstancedMesh(LABEL_GEO,LABEL_MAT,tags.length);tags.forEach((t,i)=>{t.updateMatrix();im.setMatrixAt(i,t.matrix);t.visible=false;});im.instanceMatrix.needsUpdate=true;im.computeBoundingSphere();im.name='cable tags (instanced)';im.raycast=()=>{};wires.add(im);}}
    ordered=verifiedCurves(lit,curves);
    guide.refresh(next);guide.animateNew(wires,newCableIds(prevB,next));
    // First content: fit the whole bench in view (later edits keep the user's camera).

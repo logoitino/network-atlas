@@ -19,7 +19,7 @@
 .career-card h5 small{text-transform:none;letter-spacing:0;font-weight:400}
 .career-summary{margin:0}
 .career-progress{height:6px;border-radius:3px;background:var(--panel-2,#eef1f6);overflow:hidden}
-.career-progress span{display:block;height:100%;background:#16a34a;transition:width .3s}
+.career-progress span{display:block;height:100%;background:#16a34a;transition:width var(--atlas-dur-settle)}
 .career-objectives{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
 .career-objectives li{display:flex;gap:8px;align-items:flex-start}
 .career-objectives li div{display:flex;flex-direction:column}
