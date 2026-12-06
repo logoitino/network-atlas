@@ -1,8 +1,8 @@
 import {at,portMedium,cableLabel,cableTypeProblem,cableTypesForPair,carrier,CABLE_TYPES,medium,path,ports,type Board,type CableType,type Device,type Endpoint,type PortProfile} from './board.ts';
 import {deviceOnline,hasDualPsu,linkDetail,portOptic,psuPair,type OpticKind} from './hardware.ts';
 import {physicalPortForSlot,portSupportsSfp28Dac} from './physicalPorts.ts';
-import {BREAKOUT,breakoutHead,cageClass,isBreakout,nextBreakoutLane,opticChoicesFor} from './cabling.ts';
-import {QSFP_ONLY_CABLES,QSFP_OPTICS,CAGE_RATE} from './optics.ts';
+import {BREAKOUT,breakoutHead,cageClass,isBreakout,nextBreakoutLane,opticChoicesFor,isRj45Cable} from './cabling.ts';
+import {QSFP_ONLY_CABLES,QSFP_OPTICS,CAGE_RATE,isSfpOptic,sfpChoices} from './optics.ts';
 import {realPortName} from './references.ts';
 import {portProfile} from './switching.ts';
 import {jackFor} from './panels.ts';
@@ -33,7 +33,7 @@ export const cliPort=(d:Device,p:string)=>{const j=jackFor(d,p)?.label;const n=j
 const prompt=(d:Device)=>d.kind==='switch'||d.kind==='router'||d.kind==='firewall';
 
 /* ---------------- cable tray rules ---------------- */
-export const TRAY:CableType[]=['cat6-ethernet','cat6a-ethernet','om4-lc-lc','os2-lc-lc','sfp28-dac','qsfp28-dac','qsfp56-dac','qsfpdd-dac','qsfp28-aoc','mpo12-om4','mpo12-os2','qsfp28-4x25g-dac','qsfpdd-2x100g-dac','stack-cable'];
+export const TRAY:CableType[]=['cat5e-ethernet','cat6-ethernet','cat6a-ethernet','cat8-ethernet','om3-lc-lc','om4-lc-lc','om5-lc-lc','os2-lc-lc','sfp28-dac','qsfp28-dac','qsfp56-dac','qsfpdd-dac','qsfp28-aoc','mpo12-om4','mpo12-os2','mpo16-om4','qsfp28-4x25g-dac','qsfpdd-2x100g-dac','stack-cable'];
 /** `optic` is the module to seat (undefined = keep what is there); `choices` are every QSFP optic that fits, preferred first. */
 export type Accept={ok:boolean;reason:string;optic?:OpticKind;choices?:OpticKind[]};
 /** Can one end of this cable type plug into this port? Seats the transceiver a real tech would insert. */
@@ -53,7 +53,7 @@ export function acceptsCable(b:Board,e:Endpoint,type:CableType):Accept{
  if(cableAt(b,e))return {ok:false,reason:`${name} already has a cable.`};
  if(type==='stack-cable')return conn==='STACK'?{ok:true,reason:''}:{ok:false,reason:`A stacking cable plugs only into a dedicated rear stack port; ${name} is ${conn??'a different port'}.`};
  if(conn==='STACK')return {ok:false,reason:`${name} is a dedicated stack port: use a stacking cable.`};
- if(type==='cat6-ethernet'||type==='cat6a-ethernet'){
+ if(isRj45Cable(type)){
   if(portMedium(d,e.port)==='copper'&&conn==='RJ45')return {ok:true,reason:''};
   // A management jack that is a simulated slot (server BMC/iDRAC/iLO NIC) is a real RJ-45 1G port: cable it to the OOB switch.
   if(conn==='management')return {ok:true,reason:''};
@@ -66,7 +66,7 @@ export function acceptsCable(b:Board,e:Endpoint,type:CableType):Accept{
   return {ok:false,reason:`${CABLE_TYPES[type].label} needs a QSFP cage; ${name} is ${conn==='SFP28'||conn==='SFP+'||conn==='SFP'?`an ${conn} cage`:conn??'not a cage'}.`};
  }
  if(cls){
-  if(type==='sfp28-dac'||type==='om4-lc-lc')return {ok:false,reason:type==='sfp28-dac'?`${name} is a ${CAGE_RATE[cls]}G ${cls} cage; an SFP28 DAC does not fit. Use a ${cls==='QSFP28'?'QSFP28 100G':cls==='QSFP56'?'QSFP56 200G (or QSFP28 100G)':'QSFP-DD 400G'} DAC.`:`${name} is a ${cls} cage: no duplex-LC multimode QSFP optic is modeled. Use MPO-12 OM4 (100G-SR4) or OS2 LC (CWDM4/FR4).`};
+  if(type==='sfp28-dac')return {ok:false,reason:`${name} is a ${CAGE_RATE[cls]}G ${cls} cage; an SFP28 DAC does not fit. Use a ${cls==='QSFP28'?'QSFP28 100G':cls==='QSFP56'?'QSFP56 200G (or QSFP28 100G)':'QSFP-DD 400G'} DAC.`};
   const choices=opticChoicesFor(d,e.port,type);
   if(!choices.length){const need=type==='qsfp56-dac'?'QSFP56 or QSFP-DD':type==='qsfpdd-dac'?'QSFP-DD':'QSFP';return {ok:false,reason:`${name} is a ${CAGE_RATE[cls]}G ${cls} cage; ${CABLE_TYPES[type].label} needs a ${need} cage (speed class mismatch).`};}
   return {ok:true,reason:'',optic:portOptic(d,e.port)===choices[0]?undefined:choices[0],choices};
@@ -78,8 +78,10 @@ export function acceptsCable(b:Board,e:Endpoint,type:CableType):Accept{
  }
  if(conn==='LC')return {ok:true,reason:''};
  if(!p?.opticalRates?.length)return {ok:false,reason:`${name} has no modeled optic for ${CABLE_TYPES[type].label} (${conn??'cage'}).`};
- const need:OpticKind=type==='om4-lc-lc'?'SR':'LR';
- return {ok:true,reason:'',optic:portOptic(d,e.port)===need?undefined:need};
+ // SFP-class optics for this fibre family at a rate the cage runs (SR on multimode; LR, LX, ER, ZR, ZX on OS2).
+ const cur=portOptic(d,e.port),list=sfpChoices(p.opticalRates,type),choices=(isSfpOptic(cur)&&list.includes(cur)?[cur,...list.filter(o=>o!==cur)]:list) as OpticKind[];
+ if(!choices.length)return {ok:false,reason:`${name} has no modeled optic for ${CABLE_TYPES[type].label} at ${p.opticalRates.join('/')} Gb/s.`};
+ return {ok:true,reason:'',optic:cur===choices[0]?undefined:choices[0],choices};
 }
 /** Seat optics for a typed cable then check the pair; returns the board to commit or the reason. */
 export function plugCable(b:Board,a:Endpoint,z:Endpoint,type:CableType):{board?:Board;reason:string;seated:string[]}{
@@ -136,7 +138,7 @@ function linkFix(b:Board,e:Endpoint):{body:string;actions:GuideAction[];commands
  if(!actions.length&&portMedium(at(b,e.device)!,e.port)==='fiber'){
   const qx=c.type?ends.map(en=>{const dv=at(b,en.device)!;return dv.kind==='patch'?undefined:opticChoicesFor(dv,en.port,c.type!);}):[];
   const qcommon=qx.length===2&&qx[0]?.length&&qx[1]?.length?qx[0].find(o=>qx[1]!.includes(o)):undefined;
-  const want:OpticKind|undefined=qcommon??(c.type==='om4-lc-lc'?'SR':c.type==='os2-lc-lc'?'LR':c.type==='sfp28-dac'?'DAC':undefined);
+  const want:OpticKind|undefined=qcommon??(c.type==='om3-lc-lc'||c.type==='om4-lc-lc'||c.type==='om5-lc-lc'?'SR':c.type==='os2-lc-lc'?'LR':c.type==='sfp28-dac'?'DAC':undefined);
   for(const end of ends){
    const d=at(b,end.device)!;if(d.kind==='patch')continue;
    if(c.type&&cageClass(d,end.port)&&!qcommon){const ch=opticChoicesFor(d,end.port,c.type);if(ch[0]&&portOptic(d,end.port)!==ch[0]){actions.push({kind:'optic',device:d.id,port:end.port,optic:ch[0],label:`Seat ${ch[0]} in ${realPortName(d,end.port)}`});break;}continue;}

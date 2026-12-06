@@ -6,7 +6,7 @@ import {deviceUnits,rackStandard,type Board,type Cable,type Device,type Rack,typ
 import {CABLE_TYPES,portOptic} from '../cabling.ts';
 import {physicalPortForSlot} from '../physicalPorts.ts';
 import {rackPower,rackThermal} from '../power.ts';
-import {ASHRAE,CABINETS,CASSETTES,CFM_PER_KW,COOLING_TYPES,COOLING_UNITS,ECONOMISERS,FIBRES,GENERATORS,KW_PER_TON,LOSS_DEFAULTS,OPTICS,RACK_PDUS,TILE_MM,TOPOLOGIES,TRAY_FILL_MAX_PCT,TRUNKS,UPS_UNITS,CHILLERS,DISTRIBUTION,
+import {CDUS,ASHRAE,CABINETS,CASSETTES,CFM_PER_KW,COOLING_TYPES,COOLING_UNITS,ECONOMISERS,FIBRES,GENERATORS,KW_PER_TON,LOSS_DEFAULTS,OPTICS,RACK_PDUS,TILE_MM,TOPOLOGIES,TRAY_FILL_MAX_PCT,TRUNKS,UPS_UNITS,CHILLERS,DISTRIBUTION,
  connectorFitsOptic,opticFibreProblem,opticForSim,opticReach,type CabinetModel,type Connector,type CoolingType,type EconomiserKind,type FibreType,type OpticSpec,type Topology,type TrayKind} from './catalog.ts';
 
 export type Pt=[number,number];
@@ -14,23 +14,29 @@ export type Rect={x:number;y:number;w:number;d:number};
 export type Orientation='front-cold'|'front-hot';
 export type RackCooling='air'|'rdhx'|'dlc'|'immersion';
 export type DcRackSlot={id:string;/** Board rack id, or null for a planned (not yet built) position. */rackId:string|null;cabinet:string;/** Index in the row (0 = west end). */position:number;
- orientation:Orientation;powerFeedA:string;powerFeedB:string|null;kWDesign:number;rackPdu?:string;cooling?:RackCooling;blanking?:boolean;label?:string};
+ orientation:Orientation;powerFeedA:string;powerFeedB:string|null;kWDesign:number;rackPdu?:string;cooling?:RackCooling;blanking?:boolean;label?:string;/** Liquid-cooled racks: serving CDU and options. */liquid?:{cdu?:string;rdhx?:boolean};/** Rack PDUs per feed side (default: enough for the design kW on one side). */pdus?:number};
 /** A row runs west→east from (x,y); `facing` is the direction its fronts (cold side) face. */
-export type DcRow={id:string;name:string;x:number;y:number;facing:'north'|'south';racks:DcRackSlot[]};
+export type DcRow={id:string;name:string;x:number;y:number;facing:'north'|'south';racks:DcRackSlot[];/** Row purpose; 'network' rows hold spines/MDA/HDA. */role?:'compute'|'network'|'ai'|'storage'};
 export type DcCage={id:string;name:string;tenant:string;rect:Rect;doorSide?:'north'|'south'|'east'|'west'};
 export type DcCrah={id:string;model:string;kW:number;x:number;y:number;rot?:number};
 export type DcTray={id:string;kind:TrayKind;path:Pt[];widthMm:number;/** Baseline fill (pre-existing cable), %. */fillPct:number;heightM?:number};
 export type DcPdu={id:string;model:string;side:'A'|'B';x:number;y:number;kind:'pdu'|'rpp'};
 export type DcBusway={id:string;model:string;side:'A'|'B';path:Pt[];tapOffs:number};
 export type DcHall={id:string;name:string;x:number;y:number;w:number;d:number;ceilingM:number;raisedFloorMm?:number;containment:'none'|'hot'|'cold';coolingType:CoolingType;
- rows:DcRow[];cages?:DcCage[];crah:DcCrah[];trays:DcTray[];pdus:DcPdu[];busways:DcBusway[];supplyC?:number};
+ rows:DcRow[];cages?:DcCage[];crah:DcCrah[];cdus?:DcCdu[];trays:DcTray[];pdus:DcPdu[];busways:DcBusway[];supplyC?:number};
+export type DcCdu={id:string;model:string;kind:'in-row'|'in-rack'|'facility';kW:number;x:number;y:number;row?:string};
+export type DcEntrance={id:string;name:string;x:number;y:number;carriers:string[];conduits:number};
+export type DcFacility={tier?:'I'|'II'|'III'|'IV';grounding:{tmgb?:{x:number;y:number};tgbs:{hallId:string;x:number;y:number}[];rackBonding:boolean};
+ fire:{system:import('./catalog.ts').FireSystem;vesda:boolean;zones:number};security:{mantrap:boolean;cageAccess:'badge'|'badge+pin'|'badge+biometric';zones:string[];cctv:boolean};
+ seismic:{zone:typeof import('./catalog.ts').SEISMIC_ZONES[number];bracing:boolean};lighting:{lux:number;occupancySensors:boolean};bms:boolean;epms:boolean;entrances:DcEntrance[];leakDetection:boolean;floorRatingKgM2?:number};
 export type DcCarrier={name:string;demarc:string;crossConnects:number};
 export type DcTrunk={id:string;from:string;to:string;type:string;fibreCount:number;fibre:FibreType;lengthM:number;trays?:string[];cassette?:string;manual?:boolean};
 export type DcPanel={id:string;rackId:string;enclosure:string;cassettes:string[]};
 export type DcModel={version:1;halls:DcHall[];mmr:{rect:Rect;carriers:DcCarrier[]};
  electrical:{utility:string;transformers:number;generator:{model:string;count:number};ups:{model:string;count:number};switchgear:string;topology:Topology};
  mechanical:{chiller:{model:string;count:number};towers:number;economiser:EconomiserKind};
- structuredCabling:{trunks:DcTrunk[];panels:DcPanel[];polarity:'A'|'B'|'C'}};
+ structuredCabling:{trunks:DcTrunk[];panels:DcPanel[];polarity:'A'|'B'|'C';/** Network placement for server access switches. */layout?:'TOR'|'EOR'|'MOR';/** Cross-connect (separate patch field at the MDA/HDA) vs inter-connect. */crossConnect?:boolean;oob?:boolean};
+ facility?:DcFacility};
 
 const r1=(n:number)=>Math.round(n*10)/10,r2=(n:number)=>Math.round(n*100)/100;
 const ROW_LETTERS='ABCDEFGHIJKLMNOPQRSTUVWXYZ';
@@ -53,6 +59,8 @@ export function withDc(board:Board,siteId:string,fn:(m:DcModel,site:Site)=>DcMod
 }
 
 // ───────────────────────────── geometry
+/** Rack PDUs per side: each side must carry the whole rack on failover. */
+export const pdusPerSide=(slot:Pick<DcRackSlot,'pdus'|'kWDesign'|'rackPdu'>)=>slot.pdus??Math.max(1,Math.ceil(slot.kWDesign/(RACK_PDUS[slot.rackPdu??'apc-ap8941']??RACK_PDUS['apc-ap8941']).kW-1e-9));
 export const cabinetOf=(slot:Pick<DcRackSlot,'cabinet'>):CabinetModel=>CABINETS[slot.cabinet]??CABINETS['apc-ar3100'];
 /** Plan footprint of one cabinet slot. */
 export function slotRect(row:DcRow,slot:DcRackSlot):Rect{
@@ -190,6 +198,17 @@ function shiftHall(h:DcHall,dx:number,dy:number){const mv=(p:Pt):Pt=>[r2(p[0]+dx
  for(const t of h.trays)t.path=t.path.map(mv);for(const b of h.busways)b.path=b.path.map(mv);for(const c of h.cages??[])c.rect={...c.rect,x:r1(c.rect.x+dx),y:r1(c.rect.y+dy)};}
 function newRow(hall:DcHall,L:string,cabinetKey:string,facing:'north'|'south',y:number):DcRow{
  const row:DcRow={id:`${hall.id}-row-${L}`,name:L,x:r1(hall.x+WALL_M+END_AISLE_M),y,facing,racks:[]};hall.rows.push(row);void cabinetKey;return row;}
+/** Size floor PDUs per side to the hall design load (each ≤ 80 % on failover) and spread racks over them round-robin. */
+export function sizeFloorPdus(hall:DcHall,dual:boolean){
+ const racks=hall.rows.flatMap(r=>r.racks).sort((x,y)=>y.kWDesign-x.kWDesign),cap=(DISTRIBUTION.find(x=>x.key==='pdu-300')?.kva??300)*.9*.8;
+ // fewest PDUs per side for which a largest-first spread keeps every PDU ≤ 80 % (each side carries 100 % on failover)
+ const spread=(n:number)=>{const l=Array(n).fill(0);for(const s of racks){const i=l.indexOf(Math.min(...l));l[i]+=s.kWDesign;}return Math.max(...l);};
+ let n=Math.max(1,hall.pdus.filter(p=>p.side==='A'&&p.kind==='pdu').length);while(n<60&&spread(n)>cap)n++;
+ for(const side of dual?['A','B'] as const:['A'] as const){const have=hall.pdus.filter(p=>p.side===side&&p.kind==='pdu');for(let i=have.length;i<n;i++)hall.pdus.push({id:`${hall.id}-pdu-${side.toLowerCase()}${i+1}`,model:'pdu-300',side,x:side==='A'?r1(hall.x+.4):r1(hall.x+hall.w-1.2),y:r1(hall.y+1+(i%Math.max(1,Math.floor((hall.d-2)/1.6)))*1.6),kind:'pdu'});}
+ const A=hall.pdus.filter(p=>p.side==='A'&&p.kind==='pdu'),B=hall.pdus.filter(p=>p.side==='B'&&p.kind==='pdu'),loadA=new Map(A.map(p=>[p.id,0])),loadB=new Map(B.map(p=>[p.id,0]));
+ const least=(mp:Map<string,number>)=>[...mp.entries()].sort((x,y)=>x[1]-y[1])[0][0];
+ for(const s of racks){const a=least(loadA);s.powerFeedA=a;loadA.set(a,loadA.get(a)!+s.kWDesign);if(dual&&B.length){const b=least(loadB);s.powerFeedB=b;loadB.set(b,loadB.get(b)!+s.kWDesign);}else s.powerFeedB=null;}
+}
 const feedFor=(hall:DcHall,side:'A'|'B',i:number)=>{const f=hall.pdus.filter(p=>p.side===side);return f.length?f[i%f.length].id:null;};
 /** Place existing board racks (e.g. a planner board) that are not on the floor into the first hall. Each board row letter
     becomes its own row (letters are kept); new rows go to the next free position as cold-aisle pairs, inside containment.
@@ -232,7 +251,7 @@ export function addRow(board:Board,siteId:string,hallId:string,o:{cabinet?:strin
    rowTray(hall,row);
    hall.busways.push({id:`${hall.id}-bus-${L}-A`,model:'busway-800',side:'A',path:[[row.x,r2(trayY(row)-.1)],[r2(row.x+rowRect(row).w),r2(trayY(row)-.1)]],tapOffs:n});
   }
-  void cap;growth={hallId:hall.id,...growHall(hall)};
+  void cap;sizeFloorPdus(hall,TOPOLOGIES[m.electrical.topology].feeds===2);growth={hallId:hall.id,...growHall(hall)};
  });
  const out=growth?relayoutSite(b,siteId,[growth]):b;
  return created.length?{...out,racks:[...out.racks,...created]}:out;
@@ -246,6 +265,7 @@ export function obstacles(hall:DcHall):Rect[]{
  for(const u of hall.crah){const s=COOLING_UNITS[u.model];out.push({x:u.x,y:u.y,w:(s?.widthMm??2550)/1000,d:(s?.depthMm??900)/1000});}
  for(const p of hall.pdus)out.push({x:p.x,y:p.y,w:.8,d:1.2});
  for(const c of hall.cages??[])out.push(c.rect);
+ for(const c of hall.cdus??[]){const sp=CDUS[c.model];out.push({x:c.x,y:c.y,w:(sp?.widthMm??600)/1000,d:(sp?.depthMm??1200)/1000});}
  return out;
 }
 /** Place a CRAH or RPP at a point, snapped to the 600 mm grid; if that spot collides it slides to the nearest free
@@ -381,7 +401,7 @@ export function calc(board:Board,site:Site|string,o:{traffic?:number}={}):DcCalc
   const r=p.slot.rackId?board.racks.find(x=>x.id===p.slot.rackId):undefined,devs=r?board.devices.filter(d=>d.rack===r.id&&deviceUnits(d)>0):[];
   const kW=r?r2(rackPower(board,r.id,{traffic}).drawW/1000):0,load=Math.max(kW,p.slot.kWDesign);
   const cab=cabinetOf(p.slot),uTotal=r?.units??Math.min(48,cab.units),uUsed=devs.reduce((a,d)=>a+deviceUnits(d),0);
-  const pdu=RACK_PDUS[p.slot.rackPdu??'apc-ap8941']??RACK_PDUS['apc-ap8941'],dual=Boolean(p.slot.powerFeedB);
+  const pdu0=RACK_PDUS[p.slot.rackPdu??'apc-ap8941']??RACK_PDUS['apc-ap8941'],pdu={...pdu0,kW:Math.round(pdu0.kW*pdusPerSide(p.slot)*10)/10},dual=Boolean(p.slot.powerFeedB);
   for(const [id,share,fail] of [[p.slot.powerFeedA,dual?.5:1,1],...(dual?[[p.slot.powerFeedB!,.5,1] as const]:[])] as [string,number,number][]){const f=feedLoad.get(id)??{normal:0,fail:0};f.normal+=load*share;f.fail+=load*fail;feedLoad.set(id,f);}
   const cooling=p.slot.cooling??'air',maxAir=COOLING_TYPES[p.hall.coolingType].maxRackKW;
   let inlet=r?rackThermal(board,r.id,{traffic,supplyC:p.hall.supplyC??22}).inletC:(p.hall.supplyC??22);
@@ -390,7 +410,7 @@ export function calc(board:Board,site:Site|string,o:{traffic?:number}={}):DcCalc
   if(cooling==='air'&&load>maxAir)inlet+=Math.min(10,(load-maxAir)*.6);
   if((p.slot.blanking===false||r?.blanking===false)&&p.hall.containment!=='none')inlet+=1.5;
   inlet=r1(inlet);
-  const weightKg=Math.round(cab.weightKg+devs.reduce((a,d)=>a+deviceKg(d),0)+(devs.length?0:load*25)),floor=Math.round(weightKg/((cab.widthMm/1000)*(cab.depthMm/1000)));
+  const weightKg=Math.round(cab.weightKg+devs.reduce((a,d)=>a+deviceKg(d),0)+(devs.length||cab.weightKg>600?0:load*25)),floor=Math.round(weightKg/((cab.widthMm/1000)*(cab.depthMm/1000)));
   racks.push({slotId:p.slot.id,rackId:p.slot.rackId,label:p.slot.label??p.slot.id,hallId:p.hall.id,row:p.row.name,kW,designKW:p.slot.kWDesign,uUsed,uTotal,feedA:p.slot.powerFeedA,feedB:p.slot.powerFeedB,
    feedAPct:Math.round(load*(dual?.5:1)/pdu.kW*100),feedBPct:dual?Math.round(load*.5/pdu.kW*100):0,rackPduKW:pdu.kW,inletC:inlet,risk:inlet>ASHRAE.classes.A1.maxC?'high':inlet>ASHRAE.recommended.maxC?'watch':'ok',weightKg,floorKgM2:floor,cooling,rect:p.rect});
  }
@@ -402,7 +422,7 @@ export function calc(board:Board,site:Site|string,o:{traffic?:number}={}):DcCalc
  const uncontained=m.halls.some(h=>h.containment==='none')?.08:0,upsSpec=UPS_UNITS.find(u=>u.key===m.electrical.ups.model)??UPS_UNITS[0];
  const pue=r2(Math.min(2,Math.max(1.03,(lo+hi)/2-(hi-lo)*eco/100*.8+uncontained+(1-upsSpec.efficiency)*1.5)));
  const facilityKW=r1(sizingKW*pue),coolingKW=r1(sizingKW*1.05),coolingTons=r1(coolingKW/KW_PER_TON);
- const airKW=racks.reduce((a,x)=>a+Math.max(x.kW,x.designKW)*(x.cooling==='dlc'?.25:x.cooling==='immersion'?.05:x.cooling==='rdhx'?.1:1),0);
+ const airKW=racks.reduce((a,x)=>a+Math.max(x.kW,x.designKW)*(x.cooling==='dlc'?.15:x.cooling==='immersion'?.03:x.cooling==='rdhx'?.1:1),0);
  const crahCapacityKW=m.halls.reduce((a,h)=>a+h.crah.reduce((t,c)=>t+c.kW,0),0),crahInstalled=m.halls.reduce((a,h)=>a+h.crah.length,0),crahUnit=Math.max(1,...m.halls.flatMap(h=>h.crah.map(c=>c.kW)));
  const crahNeeded=Math.ceil(airKW/crahUnit);
  // UPS: modules needed for the critical load, installed per topology; runtime scales ~ (rated/load)^1.15 with the batteries of the active side.
@@ -454,6 +474,10 @@ const GROUPS:Record<string,{title:(n:number,first:DcIssue)=>string;note:(first:D
  load:{title:n=>`${n} racks exceed their cabinet static rating`,note:()=>'Move heavy gear or choose a cabinet with a higher static load rating.'},
  floor:{title:n=>`${n} racks exceed the floor loading`,note:f=>f.detail},
  hot:{title:n=>`${n} hot spots (≥ 2× the hall average)`,note:f=>f.detail},
+ 'liq-nocdu':{title:n=>`${n} liquid racks without a CDU`,note:f=>f.detail},
+ 'liq-air':{title:n=>`${n} liquid racks with residual air heat above the air limit`,note:f=>f.detail.replace(/^.*?% of a/,'Part of a')},
+ tia569:{title:n=>`${n} trays above the 40 % TIA-569 design fill`,note:f=>f.detail},
+ panel:{title:n=>`${n} racks: top-of-rack panel position occupied`,note:()=>'Move equipment down 1–2 U or use a 0U / rear-mounted panel.'},
 };
 /** Collapse per-rack issues of the same kind into one issue that lists every affected rack. */
 export function groupIssues(list:DcIssue[]):DcIssue[]{

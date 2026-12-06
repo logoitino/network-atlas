@@ -122,7 +122,7 @@ function deviceConfig(d:Device):Phased|undefined{
  }
  if(f==='ftd')return {pre:['system support diagnostic-cli','enable'],phases:ftdLines(d),enter:['configure terminal'],leave:['end'],save:['write memory'],verify:{base:'show running-config',l3:'show route',services:'show running-config',save:'show running-config'}};
  if(f==='junos'){const all=junosSet(d).filter(l=>!/host-name/.test(l)||true);
-  return {pre:[],phases:{base:all.filter(l=>/^set system/.test(l)),l2:all.filter(l=>/^set (vlans|interfaces \S+ unit 0 family ethernet-switching|protocols (rstp|lldp))/.test(l)),l3:all.filter(l=>/^set (interfaces|routing-options|protocols (ospf|bgp)|firewall|security)/.test(l)&&!/family ethernet-switching/.test(l)),services:all.filter(l=>/^set (system services|access|forwarding-options)/.test(l))},enter:['configure'],leave:['commit','exit'],save:[],verify:{l3:'show interfaces terse',save:'show system commit'}};}
+  return {pre:[],phases:{base:all.filter(l=>/^set system/.test(l)),l2:all.filter(l=>/^set (vlans|interfaces \S+ unit 0 family ethernet-switching|protocols (rstp|lldp))/.test(l)),l3:all.filter(l=>/^set (chassis|interfaces|routing-options|policy-options|protocols (ospf|bgp)|firewall|security)/.test(l)&&!/family ethernet-switching/.test(l)),services:all.filter(l=>/^set (system services|access|forwarding-options|snmp)/.test(l))},enter:['configure'],leave:['commit','exit'],save:[],verify:{l3:'show interfaces terse',save:'show system commit'}};}
  if(f==='fortios'){const bl=fosBlocks(runningConfig(d));return {pre:[],phases:{base:bl.filter(x=>/^config system (global|admin)/.test(x[0])).flat(),l2:[],l3:bl.filter(x=>/^config (system interface|router)/.test(x[0])).flat(),services:bl.filter(x=>!/^config (system (global|admin|interface)|router)/.test(x[0])).flat()},enter:[],leave:[],save:[],verify:{l3:'get router info routing-table all',services:'show firewall policy',save:'get system status'}};}
  if(f==='panos'){const all=treeToSet(runningConfig(d));
   return {pre:[],phases:{base:all.filter(l=>/^set deviceconfig/.test(l)),l2:[],l3:all.filter(l=>/^set (network|zone)/.test(l)),services:all.filter(l=>!/^set (deviceconfig|network|zone)/.test(l))},enter:['configure'],leave:['commit','exit'],save:[],verify:{l3:'show routing route',services:'show running security-policy',save:'show jobs all'}};}
@@ -219,15 +219,20 @@ function copyConfig(b:Board,target:Board,id:string):Board{const t=at(target,id);
 /** Flavors whose generated CLI is verified (tests) to rebuild planner designs exactly. */
 const TRUSTED=new Set<Flav>(['ios','nxos','eos','ftd','panos']);
 /** Do this device's steps, typed into a factory copy, reproduce the routing-relevant parts of its design? */
+/** OSPF compared by effect: which interface addresses run OSPF in which area (Junos/AOS-CX enable OSPF per interface, IOS by network statements). */
+function ospfCover(x:Device|undefined):string[]{const n=x?.net;if(!n?.ospf)return [];const ips=[...Object.values(n.ifaces??{}).flatMap(c=>[c.ip,...Object.values(c.sub??{}).map(s=>s.ip)]),...Object.values(n.svis??{}).map(s=>s.ip),...Object.values(n.loopbacks??{}).map(l=>l.ip)].filter((i):i is string=>!!i);
+ const inNet=(ip:string,net:string,wc:string)=>ip.split('.').every((o,i)=>((Number(o)&~Number(wc.split('.')[i]))&255)===((Number(net.split('.')[i])&~Number(wc.split('.')[i]))&255));
+ return ips.flatMap(ip=>{const nw=n.ospf!.networks.find(w=>inNet(ip,w.net,w.wildcard));return nw?[`${ip}@${nw.area}`]:[];}).sort();}
 function rebuilds(target:Board,d:Device,steps:BuildStep[]):boolean{
  const fb=factoryReset(target);let b=fb;let ss=consoleStartCli(at(b,d.id)!);
  for(const st of steps)for(const line of st.cli??[]){const r=runLiveCli(b,d.id,ss,line);b=r.board;ss=r.session;}
  const key=(x:Device|undefined)=>{const n=x?.net??{};const ifs=Object.entries(n.ifaces??{}).filter(([,c])=>c.ip).map(([p,c])=>`${p}=${c.ip}/${c.mask}`).sort();
   return JSON.stringify({ifs,svis:Object.entries(n.svis??{}).filter(([,v])=>v.ip).map(([k,v])=>`${k}=${v.ip}`).sort(),pp:Object.entries(x?.portProfiles??{}).map(([p,v])=>`${p}:${v.mode==='access'?v.vlan:v.allowed.join(',')}`).sort(),
-   routes:(n.routes??[]).map(r=>`${r.prefix}/${r.mask}>${r.nextHop}`).sort(),acl:[...Object.entries(n.ifaces??{}).flatMap(([p,c])=>[c.aclIn?`${p}<${c.aclIn}`:'',c.nativeVlan&&c.nativeVlan!==1?`${p}#${c.nativeVlan}`:'',...Object.entries(c.sub??{}).map(([k,v])=>(v as {aclIn?:string}).aclIn?`${p}.${k}<${(v as {aclIn?:string}).aclIn}`:'')]),...Object.entries(n.svis??{}).map(([k,v])=>(v as {aclIn?:string}).aclIn?`v${k}<${(v as {aclIn?:string}).aclIn}`:'')].filter(Boolean).sort(),dhcp:(n.dhcpPools??[]).map(p=>p.network).sort(),nat:Boolean(n.nat?.overload),ospf:(n.ospf?.networks??[]).map(x=>`${x.net}/${x.wildcard}`).sort(),bgp:(n.bgp?.neighbors??[]).map(x=>`${x.ip}:${x.remoteAs}`).sort(),routing:Boolean(n.ipRouting)});};
+   routes:(n.routes??[]).map(r=>`${r.prefix}/${r.mask}>${r.nextHop}`).sort(),acl:[...Object.entries(n.ifaces??{}).flatMap(([p,c])=>[c.aclIn?`${p}<${c.aclIn}`:'',c.nativeVlan&&c.nativeVlan!==1?`${p}#${c.nativeVlan}`:'',...Object.entries(c.sub??{}).map(([k,v])=>(v as {aclIn?:string}).aclIn?`${p}.${k}<${(v as {aclIn?:string}).aclIn}`:'')]),...Object.entries(n.svis??{}).map(([k,v])=>(v as {aclIn?:string}).aclIn?`v${k}<${(v as {aclIn?:string}).aclIn}`:'')].filter(Boolean).sort(),dhcp:(n.dhcpPools??[]).map(p=>p.network).sort(),nat:Boolean(n.nat?.overload),ospf:ospfCover(x),bgp:(n.bgp?.neighbors??[]).map(x=>`${x.ip}:${x.remoteAs}`).sort(),routing:Boolean(n.ipRouting)});};
  // every ACL binding the design needs must exist; zone firewalls may add their own (compiled zone policy)
  const got=JSON.parse(key(at(b,d.id))),want=JSON.parse(key(d));const gotAcl=new Set<string>(got.acl);
- const aclOk=(want.acl as string[]).every(x=>gotAcl.has(x));delete got.acl;delete want.acl;
+ // zone firewalls (FortiOS/PAN-OS) enforce an interface ACL as compiled zone policy (ZONE-<zone>) on the same interface
+ const zoneFw=['fortios','panos'].includes(flavorOf(d));const aclOk=(want.acl as string[]).every(x=>gotAcl.has(x)||(zoneFw&&/</.test(x)&&[...gotAcl].some(g=>g.startsWith(x.split('<')[0]+'<ZONE-'))));delete got.acl;delete want.acl;
  return aclOk&&JSON.stringify(got)===JSON.stringify(want);
 }
 

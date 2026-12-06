@@ -7,13 +7,14 @@ import {SITE_KINDS,deviceUnits,type Board,type Device,type Site,type SiteKind,ty
 import {deviceRole,roleStyle,ROLE_STYLE} from '../roles.ts';
 import {hostAddressOf} from '../net/engine.ts';
 import {MIN_K,MAX_K,PANEL,fitView,sitesBounds} from './viewMath.ts';
+import {BANDS,WALL_DB,heatmap,rssiColor,rssiLabel,signalAt,siteInfra,siteWarnings,type Band,type Material,type SiteInfra,type WhatIf,type Wall} from './infra.ts';
 import {SITE_STYLE,ZONE_STYLE,addSite,connectSiteToIsp,freeSpot,siteCode,assignToSite,autoAssignSites,cityPlan,deleteSite,devicesIn,interSiteCables,layoutWorld,siteSummary,updateSite,zoneGroup,zonesOnFloor} from './sites.ts';
 
 export type Health='ok'|'warn'|'bad';
 export type WorldViewProps={board:Board;onChange:(b:Board,msg:string)=>void;onOpenDevice:(id:string)=>void;onOpenSite:(siteId:string)=>void;selectedDevice?:string;health?:(siteId:string)=>Health;/** Top reasons behind the health colour (first 3 are shown in the dot tooltip and the site card). */healthDetail?:(siteId:string)=>string[];/** Start in the 3D city (lazy-loaded). */initial3D?:boolean};
 type View={cx:number;cy:number;k:number};
 type Rect={x:number;y:number;w:number;h:number};
-type Drag={kind:'pan';sx:number;sy:number;v:View}|{kind:'site';id:string;sx:number;sy:number;orig:Rect;edge:string}|{kind:'device';id:string;sx:number;sy:number;x:number;y:number;moved:boolean};
+type Drag={kind:'ap';id:string;sx:number;sy:number;moved:boolean}|{kind:'wall';x:number;y:number;x2:number;y2:number}|{kind:'pan';sx:number;sy:number;v:View}|{kind:'site';id:string;sx:number;sy:number;orig:Rect;edge:string}|{kind:'device';id:string;sx:number;sy:number;x:number;y:number;moved:boolean};
 
 import World3DImpl from './World3D.tsx';
 // Imported statically: the offline single-file build cannot load split chunks.
@@ -73,6 +74,10 @@ export default function WorldView(p:WorldViewProps){
  const [addKind,setAddKind]=useState<SiteKind>('home');
  const [mode3d,setMode3d]=useState(Boolean(p.initial3D));
  const [toast,setToast]=useState('');
+ const [ov,setOv]=useState({wifi:false,cabling:false,power:false,whatif:false});
+ const [band,setBand]=useState<Band>('5');
+ const [whatIf,setWhatIf]=useState<WhatIf>({});
+ const [wallMat,setWallMat]=useState<Material|''>('');
  useEffect(()=>{if(p.selectedDevice)setSelDev(p.selectedDevice);},[p.selectedDevice]);
 
  useEffect(()=>{const el=stage.current;if(!el)return;const ro=new ResizeObserver(()=>{const r=el.getBoundingClientRect();if(r.width>0&&r.height>0)setSize({w:Math.max(320,r.width),h:Math.max(200,r.height),measured:true});});ro.observe(el);return ()=>ro.disconnect();},[mode3d]);
@@ -104,7 +109,7 @@ export default function WorldView(p:WorldViewProps){
  const screenW=(s:Site)=>s.w*view.k;
  const interior=(s:Site)=>focus===s.id||screenW(s)>520;
  const level:'City'|'Site'|'Device'=selDev&&view.k>1.6?'Device':sites.some(s=>interior(s)&&s.x+s.w>view.cx-size.w/2/view.k&&s.x<view.cx+size.w/2/view.k)?'Site':'City';
- const enter=(s:Site)=>{setSelSite(s.id);setFocus(s.id);setFloor(1);animateTo(fitRect({x:s.x-20,y:s.y-40,w:s.w+40,h:s.h+(devicesIn(board,s.id).some(d=>!d.zone)?110:60)},1,size.w>900?PANEL:0));};
+ const enter=(s:Site)=>{if(focus!==s.id)setWhatIf({});setSelSite(s.id);setFocus(s.id);setFloor(1);animateTo(fitRect({x:s.x-20,y:s.y-40,w:s.w+40,h:s.h+(devicesIn(board,s.id).some(d=>!d.zone)?110:60)},1,size.w>900?PANEL:0));};
  const fitAll=()=>{setFocus(undefined);animateTo(fitRect(allRect,1,(selSite||selDev)&&size.w>900?PANEL:0));};
  useEffect(()=>{if(sites.length)fitAll();},[sites.length]); // new site added → show the whole city
  const flash=(m:string)=>{setToast(m);setTimeout(()=>setToast(t=>t===m?'':t),2600);};
@@ -122,15 +127,20 @@ export default function WorldView(p:WorldViewProps){
   if(used)e.preventDefault();};
 
  // pointer interaction
- const onBgDown=(e:RPointerEvent)=>{if(e.button!==0)return;touched.current=true;(e.currentTarget as Element).setPointerCapture?.(e.pointerId);setDrag({kind:'pan',sx:e.clientX,sy:e.clientY,v:view});};
- const onMove=(e:RPointerEvent)=>{if(!drag)return;const dx=e.clientX-drag.sx,dy=e.clientY-drag.sy;
+ const onBgDown=(e:RPointerEvent)=>{if(e.button!==0)return;touched.current=true;if(ov.whatif&&wallMat&&focused){const w=toWorld(local(e).x,local(e).y);(e.currentTarget as Element).setPointerCapture?.(e.pointerId);setDrag({kind:'wall',x:w.x,y:w.y,x2:w.x,y2:w.y});return;}(e.currentTarget as Element).setPointerCapture?.(e.pointerId);setDrag({kind:'pan',sx:e.clientX,sy:e.clientY,v:view});};
+ const onMove=(e:RPointerEvent)=>{if(!drag)return;
+  if(drag.kind==='wall'){const w=toWorld(local(e).x,local(e).y);const horiz=Math.abs(w.x-drag.x)>=Math.abs(w.y-drag.y);setDrag({...drag,x2:horiz?w.x:drag.x,y2:horiz?drag.y:w.y});return;}
+  if(drag.kind==='ap'){const w=toWorld(local(e).x,local(e).y);setWhatIf(o=>({...o,moveAp:{...o.moveAp,[drag.id]:{x:w.x,y:w.y}}}));if(!drag.moved)setDrag({...drag,moved:true});return;}
+  const dx=e.clientX-drag.sx,dy=e.clientY-drag.sy;
   if(drag.kind==='pan'){cancelAnimationFrame(anim.current);setView({...drag.v,cx:drag.v.cx-dx/drag.v.k,cy:drag.v.cy-dy/drag.v.k});}
   else if(drag.kind==='site'){const o=drag.orig,wx=dx/view.k,wy=dy/view.k,r={...o};
    if(drag.edge==='move'){r.x=o.x+wx;r.y=o.y+wy;}else{if(drag.edge.includes('e'))r.w=Math.max(80,o.w+wx);if(drag.edge.includes('s'))r.h=Math.max(60,o.h+wy);if(drag.edge.includes('w')){r.x=o.x+Math.min(wx,o.w-80);r.w=o.w-Math.min(wx,o.w-80);}if(drag.edge.includes('n')){r.y=o.y+Math.min(wy,o.h-60);r.h=o.h-Math.min(wy,o.h-60);}}
    setPreview({id:drag.id,rect:r});}
   else if(drag.kind==='device'){if(Math.hypot(dx,dy)>4){const w=toWorld(local(e).x,local(e).y);setPreview({dev:drag.id,x:w.x,y:w.y});setDrag({...drag,moved:true});const hit=hitZone(w.x,w.y);setHoverZone(hit?.zone?.id);}}};
  const hitZone=(x:number,y:number):{site:Site;zone?:SiteZone}|undefined=>{for(const s of [...sites].reverse()){if(x<s.x||y<s.y||x>s.x+s.w||y>s.y+s.h)continue;const fl=focus===s.id?floor:1;const z=zonesOnFloor(s,fl).find(z=>x>=s.x+z.x&&x<=s.x+z.x+z.w&&y>=s.y+z.y&&y<=s.y+z.y+z.h);return {site:s,zone:z};}};
- const onUp=()=>{if(drag?.kind==='site'&&preview&&'rect' in preview){const s=siteById(drag.id)!,r=preview.rect;
+ const onUp=()=>{if(drag?.kind==='wall'){if(Math.hypot(drag.x2-drag.x,drag.y2-drag.y)>8&&wallMat){const wall:Wall={x1:drag.x,y1:drag.y,x2:drag.x2,y2:drag.y2,floor,material:wallMat,added:true};setWhatIf(o=>({...o,walls:[...(o.walls??[]),wall]}));flash(`What if: added a ${wallMat} wall (−${WALL_DB[wallMat]} dB)`);}setDrag(undefined);return;}
+  if(drag?.kind==='ap'){setDrag(undefined);return;}
+  if(drag?.kind==='site'&&preview&&'rect' in preview){const s=siteById(drag.id)!,r=preview.rect;
    if(Math.abs(r.x-s.x)>0.5||Math.abs(r.y-s.y)>0.5||Math.abs(r.w-s.w)>0.5||Math.abs(r.h-s.h)>0.5){
     const sx=r.w/s.w,sy=r.h/s.h,zones=drag.edge==='move'?s.zones:s.zones?.map(z=>({...z,x:Math.round(z.x*sx*10)/10,y:Math.round(z.y*sy*10)/10,w:Math.round(z.w*sx*10)/10,h:Math.round(z.h*sy*10)/10}));
     change(updateSite(board,s.id,{x:Math.round(r.x),y:Math.round(r.y),w:Math.round(r.w),h:Math.round(r.h),...(zones?{zones}:{})}),drag.edge==='move'?`Moved ${s.name}`:`Resized ${s.name} to ${(r.w/10).toFixed(0)} × ${(r.h/10).toFixed(0)} m`);}}
@@ -145,6 +155,10 @@ export default function WorldView(p:WorldViewProps){
  const matches=query.trim()?sites.filter(s=>(s.name+' '+SITE_STYLE[s.kind].label+' '+(s.address??'')).toLowerCase().includes(query.trim().toLowerCase())):[];
 
  const selected=siteById(selSite),focused=siteById(focus);
+ const infra=useMemo<SiteInfra|undefined>(()=>{if(!focused)return;const fl=Math.max(1,focused.floors??1),pos=new Map<string,{x:number;y:number}>();
+  for(let f=1;f<=fl;f++){const pl=placeDevices(board,focused,f);for(const [id,q] of pl.dev)if(!pl.hidden.has(id)&&!pos.has(id))pos.set(id,q);}
+  return siteInfra(board,focused,whatIf,id=>pos.get(id));},[board,focused,whatIf]);
+ const heat=useMemo(()=>infra&&focused&&ov.wifi?heatmap(focused,infra.aps,band,floor,infra.walls):undefined,[infra,focused,ov.wifi,band,floor]);
  const wan=useMemo(()=>{const m=new Map<string,{a:string;b:string;n:number;fibre:boolean}>();for(const x of interSiteCables(board)){const k=[x.from,x.to].sort().join('|');const e=m.get(k)??{a:x.from,b:x.to,n:0,fibre:false};e.n++;e.fibre||=x.cable.media==='fiber';m.set(k,e);}return [...m.values()];},[board]);
  const counts=useMemo(()=>{const m=new Map<string,number>();for(const d of board.devices)if(d.site)m.set(d.site,(m.get(d.site)??0)+1);return m;},[board]);
  const unassigned=board.devices.filter(d=>!d.site||!sites.some(s=>s.id===d.site)).length;
@@ -185,11 +199,13 @@ export default function WorldView(p:WorldViewProps){
    <circle cx={W+8} cy={-7} r={5} fill={hl?HEALTH_COLOR[hl]:'#b6c2c8'} stroke="#fff" strokeWidth={1.5}><title>{(hl?`Health: ${hl==='ok'?'healthy':hl==='warn'?'warnings':'problems'}`:'Health unknown')+(p.healthDetail?.(s.id)?.length?'\n• '+p.healthDetail(s.id).slice(0,3).join('\n• '):'')}</title></circle>
   </g>);}}
   if(inside)labels.push(...interiorLabels(board,s,fl,view.k,selDev,toScreen));
-  return <g key={s.id} className={`wv-site${isSel?' sel':''}`} onPointerDown={e=>{if(e.button!==0)return;e.stopPropagation();selectSite(s0);setDrag({kind:'pan',sx:e.clientX,sy:e.clientY,v:view});}} onDoubleClick={e=>{e.stopPropagation();enter(s0);}}>
+  return <g key={s.id} className={`wv-site${isSel?' sel':''}`} onPointerDown={e=>{if(e.button!==0)return;e.stopPropagation();if(ov.whatif&&wallMat&&focus===s.id){onBgDown(e);return;}selectSite(s0);setDrag({kind:'pan',sx:e.clientX,sy:e.clientY,v:view});}} onDoubleClick={e=>{e.stopPropagation();enter(s0);}}>
    {inside?<SiteInterior board={board} site={s} floor={fl} px={px} sel={selDev} hoverZone={hoverZone} drag={preview&&'dev' in preview?preview:undefined}
-     onDevDown={(id,e)=>{e.stopPropagation();if(e.button!==0)return;setSelDev(id);setSelSite(s.id);const w=toWorld(local(e).x,local(e).y);setDrag({kind:'device',id,sx:e.clientX,sy:e.clientY,x:w.x,y:w.y,moved:false});}}
+     onDevDown={(id,e)=>{e.stopPropagation();if(e.button!==0)return;if(ov.whatif&&infra?.aps.some(a=>a.id===id)){(svg.current as Element|null)?.setPointerCapture?.(e.pointerId);setDrag({kind:'ap',id,sx:e.clientX,sy:e.clientY,moved:false});return;}setSelDev(id);setSelSite(s.id);const w=toWorld(local(e).x,local(e).y);setDrag({kind:'device',id,sx:e.clientX,sy:e.clientY,x:w.x,y:w.y,moved:false});}}
 />
     :<BuildingArt site={s} px={px}/>}
+   {inside&&focus===s.id&&infra&&<InfraLayer infra={infra} site={s} floor={fl} px={px} k={view.k} ov={ov} band={band} heat={heat} whatIfMoves={whatIf.moveAp} onApDown={(id,e)=>{e.stopPropagation();if(!ov.whatif)return;setDrag({kind:'ap',id,sx:e.clientX,sy:e.clientY,moved:false});}}/>}
+   {drag?.kind==='wall'&&focus===s.id&&<line x1={drag.x} y1={drag.y} x2={drag.x2} y2={drag.y2} stroke="#7c3aed" strokeWidth={4*px} strokeLinecap="round" strokeDasharray={`${8*px} ${4*px}`}/>}
    <rect className="wv-enclosure" x={s.x-12} y={s.y-12} width={s.w+24} height={s.h+24} rx={10} fill="none" stroke={color} strokeWidth={(isSel?3:2)*px} strokeDasharray={`${10*px} ${6*px}`}/>
    {isSel&&['nw','n','ne','e','se','s','sw','w'].map(h=>{const hx=s.x-12+(h.includes('e')?s.w+24:h.includes('w')?0:(s.w+24)/2),hy=s.y-12+(h.includes('s')?s.h+24:h.includes('n')?0:(s.h+24)/2);
     return <rect key={h} className={`wv-handle wv-h-${h}`} x={hx-5*px} y={hy-5*px} width={10*px} height={10*px} rx={2*px} onPointerDown={e=>{e.stopPropagation();(e.currentTarget as Element).setPointerCapture?.(e.pointerId);setDrag({kind:'site',id:s.id,sx:e.clientX,sy:e.clientY,orig:{x:s0.x,y:s0.y,w:s0.w,h:s0.h},edge:h});}}/>;})}
@@ -201,6 +217,7 @@ export default function WorldView(p:WorldViewProps){
  const devPos=dev&&devSite?placeDevices(board,devSite,focus===devSite.id?floor:1).dev.get(dev.id):undefined;
  const devScreen=devPos?toScreen(devPos.x,devPos.y):undefined;
  const sum=selected?siteSummary(board,selected):undefined;
+ const selWarn=useMemo(()=>selected?siteWarnings(board,selected.id).filter(w=>!/^No WAN uplink/.test(w)):[],[board,selected]);
  const floors=focused?.floors??1;
 
  if(mode3d)return <div className="world-view wv-3d" ref={wrap}>
@@ -253,6 +270,22 @@ export default function WorldView(p:WorldViewProps){
    <g className="wv-labels-sites">{labels.filter(l=>(l as {key?:string}).key?.startsWith('l'))}</g>
    {wan.length>0&&view.k<0.5&&wan.map(l=>{const a=siteById(l.a),b=siteById(l.b);if(!a||!b)return null;const m=toScreen((a.x+a.w/2+b.x+b.w/2)/2,(a.y+a.h/2+b.y+b.h/2)/2-Math.hypot(b.x-a.x,b.y-a.y)*0.06);return l.n>1?<g key={'w'+l.a+l.b} transform={`translate(${m.x},${m.y})`} pointerEvents="none"><rect x={-11} y={-9} width={22} height={16} rx={8} fill="#fff" stroke="#eab308"/><text y={3} textAnchor="middle" className="wv-label-count">{l.n}</text></g>:null;})}
   </svg>
+ {focused&&level!=='City'&&<div className="wv-overlays" role="group" aria-label="Overlays">
+   {(['wifi','cabling','power','whatif'] as const).map(k=><button key={k} className={ov[k]?'on':''} aria-pressed={ov[k]} onClick={()=>setOv(o=>({...o,[k]:!o[k],...(k==='whatif'&&!o.whatif?{wifi:true}:{})}))}>{k==='wifi'?'Wi-Fi':k==='cabling'?'Cabling':k==='power'?'Power & PoE':'What if'}</button>)}
+   {ov.wifi&&<span className="wv-band">{BANDS.map(b=><button key={b} className={band===b?'on':''} onClick={()=>setBand(b)}>{b} GHz</button>)}{heat&&<em title={`Share of the floor at ≥ ${heat.threshold} dBm (voice/video design target)`}>{heat.coveragePct}% ≥ {heat.threshold} dBm</em>}</span>}
+   {ov.whatif&&<span className="wv-band"><select aria-label="Add a wall" value={wallMat} onChange={e=>setWallMat(e.target.value as Material|'')}><option value="">Drag APs to move them…</option>{(Object.keys(WALL_DB) as Material[]).map(m=><option key={m} value={m}>Draw a {m} wall (−{WALL_DB[m]} dB)</option>)}</select>{(whatIf.walls?.length||Object.keys(whatIf.moveAp??{}).length)?<button onClick={()=>setWhatIf({})}>Reset</button>:null}</span>}
+   {infra&&infra.warnings.length>0&&(ov.cabling||ov.power||ov.wifi)&&<details className="wv-warn"><summary>{infra.warnings.length} finding{infra.warnings.length>1?'s':''}</summary><ul>{infra.warnings.slice(0,8).map((w,i)=><li key={i}>{w}</li>)}</ul></details>}
+  </div>}
+ {ov.power&&infra&&focused&&level!=='City'&&<div className="wv-power-dock" aria-label="Telecom room power">
+   <b>{focused.kind==='home'?'Power':'Telecom rooms'}{floors>1?` · floor ${floor}`:''}</b>
+   {focused.kind==='home'?infra.fixtures.filter(f=>f.kind==='ups').map(f=><p key={f.id}>{f.name}: {f.detail}</p>):
+   infra.idfs.filter(i=>i.floor===floor).map((i,n)=>{const pct=i.budgetW?Math.min(1,i.poeW/i.budgetW):0;return <div key={i.zone} className={`wv-pcard${i.ok?'':' bad'}`}>
+    <header><i>{n+1}</i>{i.name.replace(/^.* · /,'')}<small>{i.switches.length?i.switches.map(x=>x.name).join(', '):'patch only'}</small></header>
+    <div className="wv-bar"><span style={{width:`${pct*100}%`,background:pct>0.9?'#dc2626':pct>0.7?'#d97706':'#17a35f'}}/></div>
+    <dl><div><dt>PoE</dt><dd>{i.poeW} / {i.budgetW} W</dd></div><div><dt>UPS</dt><dd>{i.upsVA} VA · {i.runtimeMin} min</dd></div><div><dt>Heat</dt><dd className={i.heatBtuH>i.coolingBtuH?'bad':''}>{i.heatBtuH.toLocaleString()} / {i.coolingBtuH.toLocaleString()} BTU/h</dd></div></dl>
+    {i.notes.filter(n=>!n.startsWith('No switch here')).map((n,j)=><p key={j} className="bad">{n}</p>)}
+   </div>;})}
+  </div>}
   {focused&&floors>1&&<div className="wv-floors" role="radiogroup" aria-label={`Floors of ${focused.name}`}>{Array.from({length:floors},(_,i)=>floors-i).map(f=><button key={f} role="radio" aria-checked={f===floor} className={f===floor?'on':''} onClick={()=>setFloor(f)}>{f===1?'G':f}</button>)}<small>Floor</small></div>}
   {selected&&sum&&!dev&&<aside className="wv-card" aria-label={`${selected.name} summary`}>
    <header><i style={{background:selected.color??SITE_STYLE[selected.kind].color}}/><div><b>{selected.name}</b><small>{SITE_STYLE[selected.kind].label}{selected.floors&&selected.floors>1?` · ${selected.floors} floors`:''} · {(selected.w/10).toFixed(0)} × {(selected.h/10).toFixed(0)} m</small></div></header>
@@ -261,6 +294,7 @@ export default function WorldView(p:WorldViewProps){
    {sum.vlans.length>0&&<p><b>VLANs</b> {sum.vlans.slice(0,10).join(', ')}{sum.vlans.length>10?' …':''}</p>}
    <div className="wv-roles">{Object.entries(sum.byRole).map(([r,n])=><span key={r} title={ROLE_STYLE[r as keyof typeof ROLE_STYLE].label}><i style={{background:ROLE_STYLE[r as keyof typeof ROLE_STYLE].color}}/>{n}</span>)}</div>
    {(()=>{const hl=p.health?.(selected.id),why=p.healthDetail?.(selected.id)??[];return hl||why.length?<div className={`wv-health h-${hl??'none'}`}><b><i style={{background:hl?HEALTH_COLOR[hl]:'#b6c2c8'}}/>{hl==='bad'?'Problems':hl==='warn'?'Warnings':hl==='ok'?'Healthy':'Health'}</b>{why.length>0?<ul>{why.slice(0,3).map((w,i)=><li key={i}>{w}</li>)}</ul>:hl&&hl!=='ok'?<p className="wv-hint">No details reported for this site.</p>:null}</div>:null;})()}
+   {selWarn.length>0&&<details className="wv-findings" open={selWarn.length<=3}><summary>{selWarn.length} infrastructure finding{selWarn.length>1?'s':''}</summary><ul>{selWarn.slice(0,6).map((w,i)=><li key={i}>{w}</li>)}</ul></details>}
    {selected.kind!=='isp'&&sum.wanLinks===0&&<div className="wv-nowan"><span>No WAN uplink — this site cannot reach the internet or other sites.</span><button className="wv-primary" onClick={()=>{const r=connectSiteToIsp(board,selected.id);change(r.board,r.warnings[0]??`Connected ${selected.name} to the ISP`);}}>Connect to ISP</button></div>}
    {!sum.devices&&<p className="wv-hint">Empty site. Select devices in the network map and assign them here, drag a device icon onto a room, or use Auto-assign.</p>}
    <footer><button onClick={()=>enter(selected)}>Enter building</button><button className="wv-primary" onClick={()=>p.onOpenSite(selected.id)}>Open in network map</button></footer>
@@ -369,6 +403,58 @@ function interiorLabels(board:Board,s:Site,floor:number,k:number,sel:string|unde
  for(const [g,r] of groups){const c=toScreen(s.x+r.x,s.y+r.y);if(r.w*k>80)labels.push(<text key={`g${s.id}${g}`} x={c.x} y={c.y-4} className="wv-group-label">{g}</text>);}
  const loose=ds.filter(d=>!(d.rack&&pl.rack.has(d.rack))).length,showAll=k>(loose>60?1.8:0.85);if(k>0.6)for(const d of ds){if(d.rack&&pl.rack.has(d.rack)&&d.id!==sel)continue;const q=pl.dev.get(d.id)!,c=toScreen(q.x,q.y);if(d.id===sel||showAll)labels.push(<text key={`d${d.id}`} x={c.x} y={c.y+icon*k/2+12} textAnchor="middle" className="wv-dev-label">{fit(d.name,18)}</text>);}
  return labels;
+}
+/* ---------------------------------------------------------------- infrastructure overlays (focused site) */
+/** 24×24 stroke icons for physical fixtures (drawn for this app). */
+export const FIXTURE_ICON:Record<string,{c:string;d:string;label:string}>={
+ demarc:{c:'#ea580c',label:'ONT / NID',d:'M5 4h14v16H5zM8 8h8M8 12h5M12 20v3M15 15h.01'},
+ 'drop-entry':{c:'#ea580c',label:'Drop entry',d:'M12 3v14M7 12l5 5 5-5M5 21h14'},
+ splitter:{c:'#92400e',label:'Coax splitter',d:'M3 12h7M10 12l7-6M10 12l7 6M17 6h4M17 18h4'},
+ 'phone-jack':{c:'#64748b',label:'Phone jack',d:'M6 4h12v16H6zM9 10h6v4H9z'},
+ sme:{c:'#0f766e',label:'Media enclosure',d:'M4 3h16v18H4zM7 7h10M7 11h10M7 15h4M15 15h2'},
+ 'wall-plate':{c:'#0e7490',label:'Wall plate',d:'M6 3h12v18H6zM9 7h6v4H9zM9 13h6v4H9z'},
+ outlet:{c:'#a16207',label:'Outlet',d:'M6 3h12v18H6zM10 8v3M14 8v3M12 15v2'},
+ ups:{c:'#a16207',label:'UPS',d:'M5 6h14v13H5zM9 3h6v3M12 9l-2 4h4l-2 4'},
+ 'badge-reader':{c:'#7c3aed',label:'Badge reader',d:'M7 3h10v18H7zM10 7h4M12 13a2 2 0 1 0 0 .01'},
+ camera:{c:'#4b5563',label:'Camera',d:'M4 8a8 8 0 0 1 16 0zM12 8v4M9 14a3 3 0 1 0 6 0 3 3 0 0 0-6 0'},
+ printer:{c:'#475569',label:'Printer',d:'M7 9V3h10v6M5 9h14v8H5zM8 14h8v7H8z'},
+ phone:{c:'#ca8a04',label:'Phone',d:'M8 2h8v20H8zM11 18h2'},
+ riser:{c:'#9333ea',label:'Riser',d:'M12 3v18M8 7l4-4 4 4M8 17l4 4 4-4'},
+ entrance:{c:'#ea580c',label:'Entrance facility',d:'M3 21V9l9-6 9 6v12M3 15h7M7 12l3 3-3 3'},
+ 'patch-panel':{c:'#0e7490',label:'Patch panel',d:'M3 8h18v8H3zM6 12h.01M9 12h.01M12 12h.01M15 12h.01M18 12h.01'},
+ cooling:{c:'#0891b2',label:'Cooling',d:'M12 2v20M4.9 7l14.2 10M4.9 17L19.1 7M9 4l3 2 3-2M9 20l3-2 3 2'},
+ tv:{c:'#334155',label:'TV',d:'M3 5h18v11H3zM8 21h8M12 16v5'},
+ console:{c:'#334155',label:'Console',d:'M6 9h12a3 3 0 0 1 3 3v2a3 3 0 0 1-5 2l-1-1H9l-1 1a3 3 0 0 1-5-2v-2a3 3 0 0 1 3-3zM8 11v4M6 13h4M16 12h.01M18 14h.01'},
+ iot:{c:'#334155',label:'IoT',d:'M8 3h8a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM12 14a2 2 0 1 0 0 .01M12 7h.01'},
+ doorbell:{c:'#4b5563',label:'Doorbell cam',d:'M8 2h8v20H8zM12 8a2 2 0 1 0 0 .01M10 15h4'},
+ client:{c:'#334155',label:'Client',d:'M5 5h14v10H5zM2 19h20l-2-4H4z'},
+};
+const iconOf=(f:{kind:string;sub?:string})=>FIXTURE_ICON[f.kind==='client'||f.kind==='camera'?f.sub&&FIXTURE_ICON[f.sub]?f.sub:f.kind:f.kind]??FIXTURE_ICON.client;
+const RUN_STYLE:Record<string,{c:string;w:number;dash?:string}>={horizontal:{c:'#2563eb',w:1.3},riser:{c:'#9333ea',w:3},drop:{c:'#ea580c',w:2.5,dash:'6 4'},entrance:{c:'#ea580c',w:3,dash:'8 4'},coax:{c:'#92400e',w:2},patch:{c:'#0f766e',w:2}};
+function InfraLayer({infra,site:s,floor,px,k,ov,band,heat,whatIfMoves,onApDown}:{infra:SiteInfra;site:Site;floor:number;px:number;k:number;ov:{wifi:boolean;cabling:boolean;power:boolean;whatif:boolean};band:Band;heat?:ReturnType<typeof heatmap>;whatIfMoves?:Record<string,{x:number;y:number}>;onApDown:(id:string,e:RPointerEvent)=>void}){
+ const fx=infra.fixtures.filter(f=>f.floor===floor),sz=Math.max(2.2,6*px),plateSz=Math.max(1.4,3.2*px);
+ const showSmall=k>0.9;void s;
+ return <g className="wv-infra">
+  {heat&&<g className="wv-heat" opacity={0.5}>{heat.cells.map((c,i)=><rect key={i} x={c.x-heat.cell/2} y={c.y-heat.cell/2} width={heat.cell+0.4} height={heat.cell+0.4} fill={rssiColor(c.rssi)}><title>{`${c.rssi} dBm · ${rssiLabel(c.rssi)} (${band} GHz)`}</title></rect>)}</g>}
+  {infra.walls.filter(w=>w.added&&w.floor===floor).map((w,i)=><line key={'aw'+i} x1={w.x1} y1={w.y1} x2={w.x2} y2={w.y2} stroke="#7c3aed" strokeWidth={4*px} strokeLinecap="round"><title>{`Added ${w.material} wall (−${WALL_DB[w.material]} dB)`}</title></line>)}
+  {ov.cabling&&infra.runs.filter(r=>r.floor===floor||r.kind==='riser'||r.kind==='drop'||r.kind==='entrance').map(r=>{const st=RUN_STYLE[r.kind]??RUN_STYLE.horizontal;return <polyline key={r.id} className={`wv-run k-${r.kind}${r.ok?'':' bad'}`} points={r.points.map(p=>`${p.x},${p.y}`).join(' ')} fill="none" stroke={r.ok?st.c:'#dc2626'} strokeWidth={st.w*px*(r.ok?1:1.6)} strokeDasharray={st.dash?st.dash.split(' ').map(x=>Number(x)*px).join(' '):undefined} opacity={r.kind==='horizontal'?0.55:0.9}><title>{`${r.kind==='horizontal'?'Horizontal run':r.kind==='riser'?'Riser / backbone':r.kind==='drop'?'Provider drop':r.kind==='entrance'?'Carrier entrance':'Run'} · ${r.m} m${r.ok?'':' — over 90 m'}${r.note?`\n${r.note}`:''}`}</title></polyline>;})}
+  {fx.filter(f=>showSmall||!['wall-plate','outlet','client','camera','printer'].includes(f.kind)).map(f=>{const ic=iconOf(f),small=f.kind==='wall-plate'||f.kind==='outlet';
+   const r=(small?(k>1.6?7:4.2):8.5)*px,sig=f.kind==='client'||f.kind==='printer'||f.kind==='camera'?signalAt(infra,{x:f.x,y:f.y,floor},f.sub==='iot'||f.sub==='doorbell'||f.sub==='printer'?'2.4':band):undefined;
+   return <g key={f.id} className={`wv-fix k-${f.kind}`} transform={`translate(${f.x},${f.y})`}>
+    <circle r={r} fill="#fff" stroke={ic.c} strokeWidth={1.3*px}/>
+    {(!small||k>1.6)&&<path d={ic.d} transform={`translate(${-r*0.68},${-r*0.68}) scale(${r*1.36/24})`} fill="none" stroke={ic.c} strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round"/>}
+    {small&&k<=1.6&&<circle r={r*0.35} fill={ic.c}/>}
+    {k>2.2&&!small&&<text y={r+10*px} textAnchor="middle" fontSize={9*px} className="wv-fix-label">{ic.label}</text>}
+    <title>{`${f.name}${f.detail?`\n${f.detail}`:''}${f.watts?`\nPoE ${f.watts} W`:''}${sig?`\nWi-Fi: ${sig.rssi} dBm (${rssiLabel(sig.rssi)}) from ${sig.ap?.name??'—'}`:''}`}</title></g>;})}
+  {(ov.wifi||ov.whatif)&&infra.aps.filter(a=>a.floor===floor).map(a=>{const p=whatIfMoves?.[a.id]??a;return <g key={a.id} className={`wv-ap${a.planned?' planned':''}${ov.whatif?' movable':''}`} transform={`translate(${p.x},${p.y})`} onPointerDown={e=>onApDown(a.id,e)}>
+   <circle r={14*px} fill={a.planned?'rgba(219,39,119,.12)':ov.whatif?'rgba(219,39,119,.06)':'none'} stroke="#db2777" strokeWidth={1.6*px} strokeDasharray={a.planned?`${3*px} ${2*px}`:undefined}/>
+   {a.planned&&<text y={4*px} textAnchor="middle" fontSize={11*px} fill="#db2777" fontWeight={800}>+</text>}
+   <g transform={`translate(${13*px},${-10*px})`}><rect width={band==='2.4'?44*px:52*px} height={14*px} rx={4*px} fill="#fff" stroke="#db2777" strokeWidth={0.8*px}/><text x={5*px} y={10*px} fontSize={9.5*px} fill="#9d174d" fontWeight={700}>{`ch ${a.ch[band]}${a.mesh?` · ${a.mesh.quality}`:''}`}</text></g>
+   <title>{`${a.name}${a.planned?' (planned — ceiling mount, PoE)':''}\n2.4 GHz ch ${a.ch['2.4']} · 5 GHz ch ${a.ch['5']} · 6 GHz ch ${a.ch['6']}${a.mesh?`\nMesh backhaul: ${a.mesh.rssi} dBm (${a.mesh.quality})`:''}${ov.whatif?'\nDrag to try another position':''}`}</title></g>;})}
+  {ov.power&&infra.idfs.filter(i=>i.floor===floor).map((i,n)=>{const z=s.zones?.find(z=>z.id===i.zone);if(!z)return null;const x=s.x+z.x+z.w-12*px,y=s.y+z.y+z.h-12*px;
+   return <g key={i.zone} transform={`translate(${x},${y})`}><circle r={9*px} fill={i.ok?'#17a35f':'#dc2626'} stroke="#fff" strokeWidth={1.5*px}/><text y={3.5*px} textAnchor="middle" fontSize={10*px} fill="#fff" fontWeight={800}>{n+1}</text><title>{`${i.name}: PoE ${i.poeW}/${i.budgetW} W · UPS ${i.runtimeMin} min · ${i.heatBtuH} BTU/h`}</title></g>;})}
+  {infra.demarc&&floor===1&&<g className="wv-demarc"><title>{infra.demarc.label}</title>{infra.demarc.entries.map((e,i)=><circle key={i} cx={e.x} cy={e.y} r={4*px} fill="#ea580c" stroke="#fff" strokeWidth={px}/>)}</g>}
+ </g>;
 }
 const fit=(t:string,n:number)=>t.length>n?t.slice(0,Math.max(1,Math.floor(n)-1))+'…':t;
 

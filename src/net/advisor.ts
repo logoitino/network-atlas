@@ -59,7 +59,7 @@ function nextRaw(board:Board,sel:{device?:string;port?:string;rt?:NetRuntime;lim
   const healthy=!dg.findings.some(f=>f.severity==='error')&&board.devices.filter(d=>isHostDev(d)&&!P.has(d.id)).every(h=>!!hostAddressOf(h).ip);
   const todo=plan.steps.filter(s=>!s.done);
   const list:A[]=[...physicalAdvice(board,c),...dg.findings.filter(f=>f.id.startsWith('phys:')).map(fromFinding),
-   ...todo.map((s,i)=>({id:s.id,title:cut(shortNames(s.title),72),why:s.why,kind:(healthy?'improve':'setup') as Advice['kind'],priority:healthy?Math.min(55,s.priority):s.priority-i*0.001,target:{device:s.device,...(s.port?{port:s.port}:{})},apply:s.apply,cli:s.cli,verify:s.verify,involves:s.cli.map(x=>x.device)}))];
+   ...todo.map((s,i)=>{const opt=healthy&&(s.phase==='wifi'||s.phase==='mgmt');return {id:s.id,title:cut(shortNames(s.title),72),why:s.why,kind:(opt?'improve':'setup') as Advice['kind'],priority:opt?Math.min(55,s.priority):s.priority-i*0.001,target:{device:s.device,...(s.port?{port:s.port}:{})},apply:s.apply,cli:s.cli,verify:s.verify,involves:s.cli.map(x=>x.device)};})];
   const rel=(a:A)=>sel.device&&(a.target.device===sel.device||a.involves?.includes(sel.device))?1:0;
   list.sort((x,y)=>Math.round(y.priority)-Math.round(x.priority)||rel(y)-rel(x)||y.priority-x.priority);
   return list.slice(0,sel.limit??12).map(({involves:_i,...a})=>a);}

@@ -2,7 +2,7 @@ import {at,medium,portMedium,ports,type Board,type Cable,type Device,type Endpoi
 import type {OpticKind} from './hardware.ts';
 import {endpointConnectorText,physicalPortForSlot,portSupportsSfp28Dac,type PhysicalPort} from './physicalPorts.ts';
 import {META_SLOTS,STACK_FAMILY,patchPartner} from './panels.ts';
-import {DEFAULT_CAGE_OPTIC,QSFP_ONLY_CABLES,QSFP_OPTICS,isCageClass,isQsfpOptic,opticFitsCage,qsfpChoices,type CageClass,type QsfpOptic} from './optics.ts';
+import {DEFAULT_CAGE_OPTIC,QSFP_ONLY_CABLES,QSFP_OPTICS,SFP_OPTICS,isCageClass,isQsfpOptic,isSfpOptic,opticFitsCage,qsfpChoices,sameFibreFamily,sfpChoices,type CageClass,type QsfpOptic} from './optics.ts';
 
 // `media` is the v1 slot lane. A DAC goes in a transceiver (Fo) slot but is copper.
 export const CABLE_TYPES={
@@ -20,16 +20,29 @@ export const CABLE_TYPES={
  'stack-cable':{label:'Stacking cable (StackWise / Virtual Chassis)',media:'copper',material:'copper',connector:'Stack port to stack port',category:'Stacking'},
  'qsfp28-4x25g-dac':{label:'QSFP28 → 4 × SFP28 breakout DAC',media:'fiber',material:'copper',connector:'QSFP28 to 4 × SFP28',category:'Breakout'},
  'qsfpdd-2x100g-dac':{label:'QSFP-DD → 2 × QSFP28 breakout DAC',media:'fiber',material:'copper',connector:'QSFP-DD to 2 × QSFP28',category:'Breakout'},
+ 'cat5e-ethernet':{label:'Cat5e Ethernet',media:'copper',material:'copper',connector:'RJ-45 to RJ-45',category:'Copper'},
+ 'cat8-ethernet':{label:'Cat8 Ethernet (S/FTP, 30 m)',media:'copper',material:'copper',connector:'RJ-45 to RJ-45',category:'Copper'},
+ 'om3-lc-lc':{label:'OM3 multimode duplex',media:'fiber',material:'fiber',connector:'LC-LC',category:'Fiber'},
+ 'om5-lc-lc':{label:'OM5 wideband multimode duplex',media:'fiber',material:'fiber',connector:'LC-LC',category:'Fiber'},
+ 'mpo16-om4':{label:'MPO-16 OM4 multimode trunk (400G-SR8)',media:'fiber',material:'fiber',connector:'MPO-16 to MPO-16 (Type B)',category:'Fiber'},
 } as const satisfies Record<string,{label:string;media:Cable['media'];material:Cable['media'];connector:string;category:string}>;
 export type CableType=keyof typeof CABLE_TYPES;
-type FiberType='om4-lc-lc'|'os2-lc-lc';
+type FiberType='om3-lc-lc'|'om4-lc-lc'|'om5-lc-lc'|'os2-lc-lc';
+export const isLcFiber=(t:CableType|undefined):t is FiberType=>t==='om3-lc-lc'||t==='om4-lc-lc'||t==='om5-lc-lc'||t==='os2-lc-lc';
+/** RJ-45 copper patch cords (all mate RJ-45 data jacks; category limits speed/reach, checked by the reach engine). */
+export const isRj45Cable=(t:CableType|undefined):boolean=>t==='cat5e-ethernet'||t==='cat6-ethernet'||t==='cat6a-ethernet'||t==='cat8-ethernet';
 const cableTypes=Object.keys(CABLE_TYPES) as CableType[];
 export const cableTypeIsValid=(v:unknown):v is CableType=>typeof v==='string'&&Object.hasOwn(CABLE_TYPES,v);
 export const cableLabel=(c:Pick<Cable,'type'|'media'>):string=>c.type?CABLE_TYPES[c.type].label:c.media==='fiber'?'Fiber cable':'Copper cable';
 export const cableMaterial=(c:Pick<Cable,'type'|'media'>):Cable['media']=>c.type?CABLE_TYPES[c.type].material:c.media;
 /** Tray icon styling: jacket colour (industry convention: aqua OM4, violet OM4 MPO, yellow OS2, black twinax, orange AOC). */
 export const CABLE_STYLE:Record<CableType,{color:string;connector:string;label:string;short:string}>={
+ 'cat5e-ethernet':{color:'#9ca3af',connector:'RJ-45',label:CABLE_TYPES['cat5e-ethernet'].label,short:'Cat5e'},
  'cat6-ethernet':{color:'#2f6fd6',connector:'RJ-45',label:CABLE_TYPES['cat6-ethernet'].label,short:'Cat6'},
+ 'cat8-ethernet':{color:'#ea7a14',connector:'RJ-45 (shielded)',label:CABLE_TYPES['cat8-ethernet'].label,short:'Cat8'},
+ 'om3-lc-lc':{color:'#18c3d1',connector:'LC duplex',label:CABLE_TYPES['om3-lc-lc'].label,short:'OM3 LC'},
+ 'om5-lc-lc':{color:'#84cc16',connector:'LC duplex',label:CABLE_TYPES['om5-lc-lc'].label,short:'OM5 LC'},
+ 'mpo16-om4':{color:'#7c3aed',connector:'MPO-16',label:CABLE_TYPES['mpo16-om4'].label,short:'MPO-16 OM4'},
  'cat6a-ethernet':{color:'#5b4fd0',connector:'RJ-45',label:CABLE_TYPES['cat6a-ethernet'].label,short:'Cat6A'},
  'om4-lc-lc':{color:'#12a5b8',connector:'LC duplex',label:CABLE_TYPES['om4-lc-lc'].label,short:'OM4 LC'},
  'os2-lc-lc':{color:'#d9a400',connector:'LC duplex',label:CABLE_TYPES['os2-lc-lc'].label,short:'OS2 LC'},
@@ -137,7 +150,7 @@ function qsfpEndProblem(d:Device,e:Endpoint,type:CableType):string{
  const cls=cageClass(d,e.port);
  if(!cls)return `${label} needs a QSFP28/QSFP56/QSFP-DD cage; ${title(d,e)} is ${endpointConnectorText(d,e.port)}.`;
  const optic=portOptic(d,e.port);
- if(!isQsfpOptic(optic))return `${title(d,e)} has ${optic==='empty'?'an empty cage':`a ${optic} SFP setting`}. Seat a ${cls} module that takes ${label}.`;
+ if(!isQsfpOptic(optic))return `${title(d,e)} is a ${cls} cage with ${optic==='empty'?'no module':`a ${optic} SFP setting`}. Seat a ${cls} module that takes ${label}.`;
  const o=QSFP_OPTICS[optic];
  if(!opticFitsCage(optic,cls))return `${title(d,e)} is a ${CAGE_TXT[cls]} cage; a ${o.cls} ${o.short} module does not fit.`;
  if(o.cable!==type)return `Optic/cable mismatch: ${title(d,e)} has ${o.short}, which takes ${CABLE_TYPES[o.cable].label}, not ${label}.`;
@@ -154,12 +167,16 @@ function qsfpPairProblem(x:Device,a:Endpoint,y:Device,z:Endpoint):string{
 function fiberEndpointProblem(d:Device,e:Endpoint,type:FiberType):string{
  const p=physicalPortForSlot(d,e.port);
  if(p?.connector==='LC')return '';
- if(cageClass(d,e.port))return type==='om4-lc-lc'?`${title(d,e)} is a ${CAGE_TXT[cageClass(d,e.port)!]} cage: no duplex-LC multimode QSFP optic is modeled. Use 100G-SR4 on MPO-12 OM4, or CWDM4/FR4 on OS2 LC.`:qsfpEndProblem(d,e,type);
+ if(cageClass(d,e.port))return qsfpEndProblem(d,e,type);
  if(!p?.opticalRates?.length)return `${CABLE_TYPES[type].label} needs duplex LC at a patch panel or supported SR/LR module; ${title(d,e)} is ${endpointConnectorText(d,e.port)}.`;
- const required=type==='om4-lc-lc'?'SR':'LR',optic=portOptic(d,e.port);
+ const mm=type!=='os2-lc-lc',ok=sfpChoices(p.opticalRates,type),required=ok[0]??(mm?'SR':'LR'),optic=portOptic(d,e.port);
  if(optic==='empty')return `${title(d,e)} has an empty ${p.connector} cage. Install ${required} for ${CABLE_TYPES[type].label}.`;
  if(optic==='DAC')return `${title(d,e)} is set to DAC (copper twinax); it cannot carry LC fiber. Install ${required} for ${CABLE_TYPES[type].label}.`;
- if(optic!==required)return `Optical mismatch: ${title(d,e)} is set to ${optic}; ${CABLE_TYPES[type].label} requires ${required}. Install matching optics and use OM4 with SR or OS2 with LR.`;
+ if(!isSfpOptic(optic)||!ok.includes(optic)){
+  const s=isSfpOptic(optic)?SFP_OPTICS[optic]:undefined;
+  return s&&s.mode===(mm?'mmf':'smf')?`${title(d,e)} has ${s.short}, which runs at ${s.rates.join('/')} Gb/s; this ${p.connector} port runs ${p.opticalRates.join('/')} Gb/s. Install ${required}.`
+   :`Optical mismatch: ${title(d,e)} is set to ${optic}; ${CABLE_TYPES[type].label} requires ${mm?'SR (multimode)':'LR or another single-mode optic (LX/ER/ZR/ZX)'}. Install matching optics and use multimode fibre with SR or OS2 with LR.`;
+ }
  return '';
 }
 
@@ -209,9 +226,9 @@ export function inspectCableCompatibility(b:Board,c:Cable,allowOpen=false):Cable
  const run=fiberRun(b,c);
  const typed=run.segments.find(s=>s.type)?.type;
  if(typed){
-  if(typed!=='om4-lc-lc'&&typed!=='os2-lc-lc')return result('Passive LC patch panels carry only fiber; DAC is a direct copper twinax connection.');
+  if(!isLcFiber(typed))return result('Passive LC patch panels carry only fiber; DAC is a direct copper twinax connection.');
   for(const segment of run.segments){
-   if(segment.media!=='fiber'||(segment.type&&segment.type!==typed))return result(`Fiber family mismatch across passive LC run: ${cableLabel(segment)} cannot continue ${CABLE_TYPES[typed].label}. Use one fiber family from end to end.`);
+   if(segment.media!=='fiber'||(segment.type&&!(isLcFiber(segment.type)&&(segment.type==='os2-lc-lc')===(typed==='os2-lc-lc'))))return result(`Fiber family mismatch across passive LC run: ${cableLabel(segment)} cannot continue ${CABLE_TYPES[typed].label}. Use one fiber family from end to end.`);
   }
   if(run.loop)return result('Passive LC patch loop has no active optical endpoints.');
   const profiles:NonNullable<PhysicalPort['opticalRates']>[]=[];
@@ -226,7 +243,8 @@ export function inspectCableCompatibility(b:Board,c:Cable,allowOpen=false):Cable
   if(qsfpEnds.length){
    if(qsfpEnds.length!==run.active.length&&run.active.length===2){const [p,q]=run.active.map(e=>at(b,e.device)!);return result(`Optic mismatch: ${title(p,run.active[0])} and ${title(q,run.active[1])} must both be QSFP optics of the same type (a QSFP CWDM4/FR4 does not talk to an SFP LR).`);}
    if(qsfpEnds.length===2){const problem=qsfpPairProblem(at(b,qsfpEnds[0].device)!,qsfpEnds[0],at(b,qsfpEnds[1].device)!,qsfpEnds[1]);if(problem)return result(problem);}
-  }else if(profiles.length===2&&!profiles[0].some(rate=>profiles[1].includes(rate)))return result(`Optical line-rate mismatch (${profiles[0].join('/')} vs ${profiles[1].join('/')} Gb/s): use matching rates at both ends.`);
+  }else if(run.active.length===2&&(()=>{const [p,q]=run.active.map(e=>portOptic(at(b,e.device)!,e.port));return isSfpOptic(p)&&isSfpOptic(q)&&p!==q;})()){const [p,q]=run.active;const op=portOptic(at(b,p.device)!,p.port),oq=portOptic(at(b,q.device)!,q.port);return result(`Optic mismatch: ${title(at(b,p.device)!,p)} has ${op} and ${title(at(b,q.device)!,q)} has ${oq}. Both ends need the same optic type (wavelength and rate).`);}
+  else if(profiles.length===2&&!profiles[0].some(rate=>profiles[1].includes(rate)))return result(`Optical line-rate mismatch (${profiles[0].join('/')} vs ${profiles[1].join('/')} Gb/s): use matching rates at both ends.`);
   if(!allowOpen&&run.open.length){const e=run.open[0];return result(`Passive LC run is open at ${title(at(b,e.device)!,e)}; connect it through to a matching active optic.`);}
   return result('',run.active);
  }

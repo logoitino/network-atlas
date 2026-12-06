@@ -168,3 +168,58 @@ test('fitView keeps every site (and its label band) inside the viewport, with an
 test('deleteSite returns a new board object (history/undo sees the change)',()=>{
  const b=addSite(blank(),'home').board,d=deleteSite(b,b.sites![0].id);assert.notEqual(d,b);assert.notEqual(d.sites,b.sites);assert.equal(b.sites!.length,1);
 });
+
+/* ---------------- physical infrastructure (src/world/infra.ts) ---------------- */
+import {siteInfra,heatmap,rssiAt,channelPlan,wallsOf,WALL_DB,FLOOR_DB} from '../src/world/infra.ts';
+test('Wi-Fi model: walls by material and floors attenuate; 2.4 GHz reaches further than 5/6 GHz',()=>{
+ const ap={x:0,y:0,floor:1},p={x:100,y:0,floor:1};
+ const free=rssiAt(ap,p,'5',[]),dry=rssiAt(ap,p,'5',[{x1:50,y1:-10,x2:50,y2:10,floor:1,material:'drywall'}]),con=rssiAt(ap,p,'5',[{x1:50,y1:-10,x2:50,y2:10,floor:1,material:'concrete'}]);
+ assert.equal(Math.round(free-dry),WALL_DB.drywall);assert.equal(Math.round(free-con),WALL_DB.concrete);
+ assert.ok(rssiAt(ap,{...p,floor:2},'5',[])<free-FLOOR_DB+1,'a floor costs ≥ 15 dB');
+ assert.ok(rssiAt(ap,p,'2.4',[])>rssiAt(ap,p,'5',[])&&rssiAt(ap,p,'5',[])>rssiAt(ap,p,'6',[]));
+ const plan=channelPlan([{id:'a',x:0,y:0,floor:1},{id:'b',x:120,y:0,floor:1},{id:'c',x:240,y:0,floor:1},{id:'d',x:360,y:0,floor:1}]);
+ for(const id of 'abcd')assert.ok([1,6,11].includes(plan[id]['2.4']),'2.4 GHz only 1/6/11');
+ assert.notEqual(plan.a['2.4'],plan.b['2.4']);assert.notEqual(plan.b['2.4'],plan.c['2.4']);assert.notEqual(plan.a['5'],plan.b['5']);
+});
+test('home infrastructure: demarc on the outside wall, SME + UPS in the closet, plates per room, clients, mesh; a concrete wall lowers coverage',()=>{
+ const b=importAsSite(blank(),planNetwork(defaultRequest('home')).board,'home'),s=b.sites!.find(x=>x.kind==='home')!;
+ const inf=siteInfra(b,s);const kinds=new Set(inf.fixtures.map(f=>f.kind));
+ for(const k of ['demarc','drop-entry','sme','ups','wall-plate','outlet','phone-jack'])assert.ok(kinds.has(k as never),`home has ${k}`);
+ assert.ok(inf.demarc&&['fibre','coax','dsl'].includes(inf.demarc.kind));
+ const closet=s.zones!.find(z=>z.kind==='closet')!;assert.equal(inf.fixtures.find(f=>f.kind==='sme')!.zone,closet.id);
+ for(const z of s.zones!.filter(z=>z.kind==='room'||z.kind==='office'))assert.ok(inf.fixtures.some(f=>f.kind==='wall-plate'&&f.zone===z.id),`${z.name} has a wall plate`);
+ assert.ok(inf.clients.length>=4,'TV, console, IoT, printer…');assert.ok(inf.runs.some(r=>r.kind==='drop'));
+ const h0=heatmap(s,inf.aps,'5',1,inf.walls);assert.ok(h0.coveragePct>50);
+ const ap=inf.aps[0],wall={x1:s.x,y1:ap.y+20,x2:s.x+s.w,y2:ap.y+20,floor:1,material:'concrete' as const,added:true};
+ const inf2=siteInfra(b,s,{walls:[wall]});assert.ok(heatmap(s,inf2.aps,'5',1,inf2.walls).coveragePct<=h0.coveragePct,'what-if wall never improves coverage');
+ const moved=siteInfra(b,s,{moveAp:{[ap.id]:{x:s.x+s.w-5,y:s.y+5}}});assert.equal(moved.aps.find(a=>a.id===ap.id)!.x,s.x+s.w-5,'what-if AP move');
+ assert.equal(wallsOf(s).some(w=>w.exterior&&w.material==='brick'),true,'home exterior is brick');
+});
+test('commercial infrastructure: entrance facility with diverse carriers, riser per floor, horizontal runs ≤ 90 m flagged, APs + channels, IDF PoE/UPS/cooling',()=>{
+ const b=importAsSite(blank(),planNetwork(defaultRequest('commercial')).board,'commercial'),s=b.sites!.find(x=>x.kind==='commercial')!;
+ const inf=siteInfra(b,s);
+ assert.ok(inf.demarc?.diverse&&inf.demarc.entries.length===2,'two diverse carrier entries');
+ const floors=s.floors??1;assert.equal(inf.runs.filter(r=>r.kind==='riser').length,floors-1,'riser between consecutive floors');
+ const h=inf.runs.filter(r=>r.kind==='horizontal');assert.ok(h.length>=floors*4);for(const r of h)assert.equal(r.ok,r.m<=90,'90 m rule');
+ for(let f=2;f<=floors;f++)assert.ok(inf.fixtures.some(x=>x.kind==='wall-plate'&&x.floor===f),`work-area outlets on floor ${f}`);
+ for(const k of ['camera','badge-reader','printer','entrance','patch-panel','ups','cooling'])assert.ok(inf.fixtures.some(f=>f.kind===k),`has ${k}`);
+ assert.ok(inf.aps.length>=8);for(const a of inf.aps)assert.ok([1,6,11].includes(a.ch['2.4'])&&[36,40,44,48,149,153,157,161].includes(a.ch['5']));
+ const mdf=inf.idfs.find(i=>s.zones!.find(z=>z.id===i.zone)?.kind==='mdf')!;assert.ok(mdf.budgetW>0&&mdf.poeW>0&&mdf.runtimeMin>0&&mdf.heatBtuH>0,JSON.stringify(mdf));
+ for(let f=1;f<=floors;f++)assert.ok(heatmap(s,inf.aps,'5',f,inf.walls).coveragePct>=80,`floor ${f} 5 GHz coverage (planned APs fill gaps)`);
+ // a long building flags > 90 m runs
+ const long={...s,w:s.w*4,zones:s.zones!.map(z=>({...z,x:z.x*4,w:z.w*4}))};const inf3=siteInfra({...b,sites:[long]},long);
+ assert.ok(inf3.runs.some(r=>r.kind==='horizontal'&&!r.ok)&&inf3.warnings.some(w=>/90 m/.test(w)),'over-length runs are flagged');
+});
+import {siteWarnings} from '../src/world/infra.ts';
+import {cableLength} from '../src/path/lengths.ts';
+test('infra horizontal runs for real cables use the shared cable-length model; siteWarnings reports WAN + plant findings',()=>{
+ const b=importAsSite(blank(),planNetwork(defaultRequest('commercial')).board,'commercial'),s=b.sites!.find(x=>x.kind==='commercial')!;
+ const inf=siteInfra(b,s),real=inf.runs.filter(r=>r.cable);assert.ok(real.length>=8,'endpoint cables become runs');
+ for(const r of real){const c=b.cables.find(x=>x.id===r.cable)!;assert.equal(r.m,Math.round(cableLength(b,c).premisesM*10)/10,'same length as src/path/lengths.ts');assert.equal(r.ok,r.m<=90);}
+ assert.deepEqual(siteWarnings(b,'nope'),[]);
+ const lonely=addSite(b,'home').board,home=lonely.sites!.find(x=>x.kind==='home')!;
+ const withDev={...lonely,devices:[...lonely.devices,{...b.devices[0],id:'lonely-pc',name:'Lonely PC',site:home.id}]};
+ assert.ok(siteWarnings(withDev,home.id).some(w=>/No WAN uplink/.test(w)),'a site with devices but no WAN is reported');
+ const long={...s,w:s.w*4,zones:s.zones!.map(z=>({...z,x:z.x*4,w:z.w*4}))};
+ assert.ok(siteWarnings({...b,sites:[long]},s.id).some(w=>/90 m/.test(w)),'over-length runs reach the health detail');
+});

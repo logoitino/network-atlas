@@ -8,7 +8,7 @@ import type {NetConfig,SimEvent} from '../net/types.ts';
 import {hash} from '../portTelemetry.ts';
 import {portsWithLanes,stackMemberNumber} from '../net/topology.ts';
 
-export type Flavor='ios'|'nxos'|'eos'|'junos'|'fboss'|'aruba'|'ftd'|'fortios'|'panos'|'ap'|'unifi'|'meraki'|'webui'|'none'|'host';
+export type Flavor='ios'|'nxos'|'eos'|'junos'|'fboss'|'aruba'|'nvue'|'ftd'|'fortios'|'panos'|'ap'|'unifi'|'meraki'|'webui'|'none'|'host';
 
 /** Extra persisted fields the CLI keeps on Device.net beyond the shared contract (sanitizeNet keeps unknown keys). */
 export type NetExt=NetConfig&{
@@ -25,12 +25,15 @@ export type NetExt=NetConfig&{
  bannerLogin?:string;bannerExec?:string;
 };
 /** Per-interface fields the CLI writes beyond IfaceCfg (engine may adopt them). */
-export type IfExt={ospfArea?:number;ospfPid?:number;mtu?:number;aclIn?:string;aclOut?:string;nat?:'inside'|'outside'};
+export type IfExt={ospfArea?:number;ospfPid?:number;mtu?:number;aclIn?:string;aclOut?:string;nat?:'inside'|'outside';
+ /** Physical-layer settings rendered in every vendor's running config. */
+ fec?:'rs'|'fc'|'off'|'auto';poe?:{mode:'auto'|'never'|'static';max?:number};storm?:{broadcast?:number;multicast?:number;unicast?:number;action?:'shutdown'|'trap'};lldp?:{tx?:boolean;rx?:boolean};cdp?:boolean};
 
 const modelKey=(d:Device)=>String(d.modelKey??'');
 export function flavorOf(d:Device):Flavor{
  const m=modelKey(d),r=String(d.reference??'');
  if(/^(wedge|minipack|backpack)/.test(m))return 'fboss';
+ if(/^(sn\d|nvidia-sn|spectrum)/i.test(m))return 'nvue';
  if(/^(ms\d|mr\d|mg\d|mv\d|mx(6[4-8]|75|8[45]|95|105|250|450)\b)/.test(m))return 'meraki';
  if(r.startsWith('nexus')||/^(n9k|nexus)/.test(m))return 'nxos';
  if(r.startsWith('qfx')||/^(ex|qfx|mx|srx)\d/.test(m))return 'junos';
@@ -56,7 +59,7 @@ export const setCliBoard=(b?:Board)=>{CUR_B=b;};
 /** Ports with breakout heads expanded into their lane interfaces (Fo45/1…/4) when a breakout cable is fitted. */
 export const lanePorts=(d:Device):readonly string[]=>{const base=CUR_B&&CUR_B.devices.some(x=>x.id===d.id)?portsWithLanes(CUR_B,d):ports(d);const bo=(d.net as {breakout?:Record<string,{legs:number}>}|undefined)?.breakout;
  if(!bo)return base;return base.flatMap(p=>bo[p]&&!p.includes('/')?Array.from({length:bo[p].legs},(_,i)=>`${p}/${i+1}`):[p]);};
-const laneName=(d:Device,base:string,lane:number)=>{if(/^(eth|Ethernet)\d+\/\d+\/1$/.test(base))return base.replace(/\/1$/,`/${lane}`);if(/^(et|xe)-\d+\/\d+\/\d+$/.test(base))return `${base.replace(/^et-/,'xe-')}:${lane-1}`;return `${base}/${lane}`;};
+const laneName=(d:Device,base:string,lane:number)=>{if(/^swp\d+$/.test(base))return `${base}s${lane-1}`;if(/^(eth|Ethernet)\d+\/\d+\/1$/.test(base))return base.replace(/\/1$/,`/${lane}`);if(/^(et|xe)-\d+\/\d+\/\d+$/.test(base))return `${base.replace(/^et-/,'xe-')}:${lane-1}`;return `${base}/${lane}`;};
 const stackNo=(d:Device)=>{if(!CUR_B||d.kind!=='switch')return 1;try{return stackMemberNumber(CUR_B,d.id);}catch{return 1;}};
 export const cliName=(d:Device,p:string):string=>{
  {const lm=/^(\w+)\/(\d)$/.exec(p);if(lm&&ports(d).includes(lm[1]))return laneName(d,cliName(d,lm[1]),Number(lm[2]));}
@@ -65,6 +68,7 @@ export const cliName=(d:Device,p:string):string=>{
 const cliNameRaw=(d:Device,p:string):string=>{
  const f=flavorOf(d);
  if(f==='fboss'){const j=jackFor(d,p)?.label;if(j&&/^eth\d/.test(j))return j;const i=ports(d).indexOf(p);return p.startsWith('Fo')?`eth1/${31+Math.max(0,ports(d).filter(x=>x.startsWith('Fo')).indexOf(p))}/1`:`eth1/${i+1}/1`;}
+ if(f==='nvue'){const j=jackFor(d,p)?.label;if(j&&/^swp\d/.test(j))return j;const ps=ports(d).filter(x=>!/^(Sk|Mg|Con)/.test(x));const i=ps.indexOf(p);return i>=0?`swp${i+1}`:p.toLowerCase();}
  if(f==='eos'){const j=jackFor(d,p)?.label;if(j&&/^Et/.test(j))return j;const i=ports(d).indexOf(p);return `Ethernet${p.startsWith('Fo')?31+ports(d).filter(x=>x.startsWith('Fo')).indexOf(p):i+1}/1`;}
  if(d.kind==='server')return serverIfName(d,p);
  const j=jackFor(d,p)?.label;const n=j&&!/\s/.test(j)?j:legacyName(d,p);

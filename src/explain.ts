@@ -4,13 +4,14 @@
 import {at,ports,type Board,type Cable,type CableType,type Device,type Endpoint} from './board.ts';
 import {CABLE_TYPES,cableCompatibilityProblem,cageClass,portOptic} from './cabling.ts';
 import {deviceOnline,linkDetail,transceivers,type OpticKind} from './hardware.ts';
-import {QSFP_OPTICS,isQsfpOptic,CAGE_RATE} from './optics.ts';
+import {QSFP_OPTICS,isQsfpOptic,CAGE_RATE,OPTIC_TAB_COLOR,opticReachOn,opticSpec,type FibreKind} from './optics.ts';
 import {physicalPortForSlot,type PhysicalPort} from './physicalPorts.ts';
 import {panelSpec,patchPartner,META_SLOTS,type Jack} from './panels.ts';
 import {portStat,poeBudget,portMaxRate,rateLabel} from './portTelemetry.ts';
 import {realPortName} from './references.ts';
 import {cableAt,opposite} from './builderGuide.ts';
 import {powerProfile} from './power.ts';
+import {cableSpecLines,dacAwg} from './cableSpec.ts';
 
 export type ConnectorFamily='RJ45'|'LC'|'MPO'|'SFP'|'SFP28'|'QSFP28'|'QSFP56'|'QSFP-DD'|'DAC'|'AOC'|'USB'|'console'|'power';
 export type ConnectorImg='rj45'|'lc-duplex'|'mpo12'|'sfp-optic'|'qsfp-optic'|'dac'|'aoc'|'usb-c'|'c13'|'busbar';
@@ -91,6 +92,26 @@ export const CABLE_INFO:Record<CableType,Info>={
   why:['DR4 optics are cheaper than FR4 and can break out into four 100G links.','APC polish keeps reflections low for PAM4 lasers.'],
   alternatives:[{option:'FR4 on duplex OS2',tradeoff:'Two fibres, 2 km reach; no breakout.'}],
   install:[CLEAN,'Never mate APC with UPC MPOs.','Single-mode lasers are invisible: never look into the end.',BEND_FIBRE,LABEL]},
+  'cat5e-ethernet':{name:'Cat5e U/UTP patch cord · RJ-45',family:'RJ45',img:'rj45',medium:'4 twisted copper pairs, 100 MHz (TIA-568 Category 5e)',
+  summary:'The older everyday copper cable: fine for 1 Gb/s (and 2.5/5GBASE-T) at 100 m, not rated for 10GBASE-T.',
+  specs:[['Standard','TIA-568.2-D Category 5e'],['Bandwidth','100 MHz'],['1000BASE-T','100 m'],['2.5G/5GBASE-T','100 m (IEEE 802.3bz, installation-dependent)'],['10GBASE-T','not supported'],['Jacket colour','no standard (grey shown)']],
+  why:['Most existing office cabling is Cat5e; it still carries 1 Gb/s and multigig 2.5/5G to Wi-Fi 6 APs.'],alternatives:[{option:'Cat6A',tradeoff:'Needed for 10GBASE-T at 100 m.'}],install:[LABEL,'Keep untwisting at terminations under 13 mm.','Keep runs under 100 m channel.']},
+ 'cat8-ethernet':{name:'Cat8 S/FTP patch cord · shielded RJ-45',family:'RJ45',img:'rj45',medium:'4 individually foil-shielded pairs, 2000 MHz (TIA-568 Category 8)',
+  summary:'Short, fully shielded copper for 25G/40GBASE-T inside a row: 30 m maximum.',
+  specs:[['Standard','TIA-568.2-D Category 8 (ISO Class I/II)'],['Bandwidth','2000 MHz'],['25G/40GBASE-T','30 m (IEEE 802.3bq)'],['10GBASE-T','100 m-class performance is not specified beyond 30 m channels'],['Shielding','S/FTP, bonded to shielded jacks']],
+  why:['Server-to-top-of-rack copper at 25/40 Gb/s where optics or DAC are not wanted (rarely deployed).'],alternatives:[{option:'SFP28/QSFP DAC',tradeoff:'Cheaper and lower power at 25/100G.'}],install:[LABEL,'Use shielded jacks and ground the shield at both ends.','30 m maximum channel.']},
+ 'om3-lc-lc':{name:'OM3 multimode duplex patch cord · LC/UPC',family:'LC',img:'lc-duplex',medium:'50/125 µm laser-optimised multimode (OM3, 2000 MHz·km)',
+  summary:'Aqua multimode fibre for SR optics; shorter reach than OM4 at 10G and above.',
+  specs:[['Standard','ISO/IEC 11801 OM3, TIA-492AAAC'],['10GBASE-SR','300 m'],['25GBASE-SR','70 m'],['40G-SR-BD / 100G BiDi','100 m / 70 m'],['Jacket colour','Aqua (TIA-598-C)'],['Attenuation','≤ 3.5 dB/km @ 850 nm']],
+  why:['Common in older data halls; fine for 10G SR runs up to 300 m.'],alternatives:[{option:'OM4',tradeoff:'More reach at 25/100G.'},{option:'OS2',tradeoff:'Any distance, needs single-mode optics.'}],install:[CLEAN,POLARITY,BEND_FIBRE,CAPS]},
+ 'om5-lc-lc':{name:'OM5 wideband multimode duplex patch cord · LC/UPC',family:'LC',img:'lc-duplex',medium:'50/125 µm wideband multimode (OM5, 850–953 nm)',
+  summary:'Lime-green wideband multimode fibre: OM4 performance at 850 nm plus support for SWDM/BiDi wavelengths.',
+  specs:[['Standard','TIA-492AAAE / ISO/IEC 11801 OM5'],['10GBASE-SR','400 m (as OM4)'],['100G BiDi / SWDM4','150 m'],['Jacket colour','Lime green (TIA-598-D)']],
+  why:['Extends BiDi/SWDM duplex links over the same two fibres.'],alternatives:[{option:'OM4',tradeoff:'Same 850 nm reach, cheaper.'}],install:[CLEAN,POLARITY,BEND_FIBRE,CAPS]},
+ 'mpo16-om4':{name:'MPO-16 OM4 multimode trunk (Type B)',family:'MPO',img:'mpo12',medium:'16 multimode fibres in one ferrule (OM4)',
+  summary:'The 16-fibre MPO used by 400GBASE-SR8: eight transmit and eight receive fibres.',
+  specs:[['Connector','MPO-16 (offset key)'],['Used by','400GBASE-SR8, 800G-SR8'],['Reach','70 m OM3 / 100 m OM4'],['Polarity','Type B (key-up to key-up)'],['Jacket colour','Aqua or violet (OM4)']],
+  why:['400G multimode links inside a row.'],alternatives:[{option:'400G-DR4 on MPO-12 OS2',tradeoff:'500 m on single-mode.'}],install:[CLEAN,'MPO-16 does not mate MPO-12; check the key offset.',CAPS]},
   'stack-cable':{name:'Stacking cable (StackWise-480/1T/160 or Juniper VC)',family:'DAC',img:'dac',medium:'Vendor-specific shielded stacking cable (StackWise) or QSFP+/QSFP28 DAC (Virtual Chassis)',
   summary:'Joins switches through their dedicated rear stack ports so they behave as one logical switch with one management plane.',
   specs:[['StackWise-480 (C9300)','480 Gb/s stack bandwidth, up to 8 members'],['StackWise-1T (C9300X)','1 Tb/s, C9300X members only'],['StackWise-160 (C9200)','160 Gb/s, needs C9200-STACK-KIT'],['Virtual Chassis (EX4300)','rear 40G QSFP+ VC ports, up to 10 members'],['Lengths','0.5 / 1 / 3 m typical']],
@@ -114,6 +135,18 @@ export const CABLE_INFO:Record<CableType,Info>={
 /** Per-optic knowledge (SFP family plus every QSFP module in optics.ts). */
 type ModInfo={name:string;family:ConnectorFamily;img:ConnectorImg;summary:string;specs:[string,string][];why:string[];alternatives:{option:string;tradeoff:string}[];install:string[]};
 const qs=(o:keyof typeof QSFP_OPTICS)=>QSFP_OPTICS[o];
+const WHY:Record<string,string[]>={
+ LX:['1G uplinks over single-mode inside a campus (10 km).'],ZX:['1G links to remote sites over dark fibre without amplifiers.'],ER:['10G between buildings or metro sites up to 40 km.'],ZR:['10G metro/dark-fibre links up to 80 km.'],
+ 'CWDM4-2K':['Standard 2 km CWDM4 for campus/data-centre interconnect; the OCP 500 m variant is cheaper inside one hall.'],LR4:['The classic 100G 10 km duplex single-mode optic.'],ER4L:['100G metro links ~30–40 km over dark fibre (FEC needed beyond ~30 km).'],ZR4:['100G up to 80 km without external amplifiers (SOA inside the module).'],
+ DR1:['Single-wavelength 100G for 500 m; the breakout partner of 400G-DR4.'],FR1:['Single-wavelength 100G for 2 km; the breakout partner of 400G-FR4/XDR4.'],BIDI40:['Re-uses existing duplex multimode (two fibres) for 40G instead of an 8-fibre MPO.'],BIDI100:['100G over existing duplex multimode LC.'],
+ 'SR8-400':['400G multimode inside a row; breaks out to 8 × 50G or 2 × 200G.'],'LR4-400':['400G over 10 km duplex single-mode.'],'ZR-400':['400G data-centre interconnect over amplified DWDM (80–120 km), plugged straight into a router port.'],
+};
+function modFromSpec(k:string):ModInfo{
+ const s=opticSpec(k)!,q=isQsfpOptic(k)?QSFP_OPTICS[k]:undefined,reach=s.reachByFibre?Object.entries(s.reachByFibre).map(([f,m])=>`${m>=1000?`${m/1000} km`:`${m} m`} ${f}`).join(' / '):`${s.reachM} m`;
+ return {name:s.label,family:q?(q.cls==='QSFP-DD'?'QSFP-DD':q.cls==='QSFP56'?'QSFP56':'QSFP28'):'SFP',img:q?'qsfp-optic':'sfp-optic',summary:`${s.standard??s.short}: ${s.label.split(' · ').slice(1).join(' · ')}.${s.approx?' Some figures are vendor-typical (approximate).':''}`,
+  specs:[['Standard',s.standard??s.short],['Wavelength',s.wavelength?`${s.wavelength} nm`:'—'],['Reach',reach],['Connector / fibre',`${s.connector??'LC duplex'} · ${s.fibre??''}`],['Tx power',s.txMin!==undefined?`${s.txMin} to ${s.txMax} dBm`:'—'],['Rx sensitivity',s.rxSens!==undefined?`${s.rxSens} dBm`:'—'],['Power',s.powerW?`≈ ${s.powerW} W`:'—'],['Pull-tab colour',OPTIC_TAB_COLOR[k]??'—'],['Source',s.source]],
+  why:WHY[k]??[],alternatives:[],install:[CLEAN,POLARITY,s.reachM>=40000?'Long-reach optics can overload a receiver on short links: use an attenuator under ~20 km (check DOM Rx against the high warning).':'Insert until it clicks; latch the bail.',CAPS]};
+}
 export const OPTIC_INFO:Record<OpticKind,ModInfo>={
  SR:{name:'SFP+/SFP28 SR · 850 nm multimode',family:'SFP28',img:'sfp-optic',summary:'A short-reach laser module (VCSEL, 850 nm) for multimode fibre.',
   specs:[['Standards','10GBASE-SR (802.3ae) / 25GBASE-SR (802.3by)'],['Wavelength','850 nm'],['Reach','400 m @10G / 100 m @25G on OM4'],['Fibre','OM3/OM4 multimode, duplex LC'],['Power','≈ 1 W'],['Bail colour','Beige/black (SR convention)']],
@@ -141,6 +174,7 @@ export const OPTIC_INFO:Record<OpticKind,ModInfo>={
  'DR4-400':{name:'QSFP-DD 400GBASE-DR4',family:'QSFP-DD',img:'qsfp-optic',summary:'A 400 Gb/s parallel single-mode optic: four 100G PAM4 lanes on eight fibres.',
   specs:[['Standard','400GBASE-DR4 (IEEE 802.3bs)'],['Wavelength','1311 nm'],['Reach','500 m'],['Connector','MPO-12 APC'],['Breakout','4 × 100G-DR (duplex LC)'],['Power','≈ 10 W']],
   why:['400G spine/fabric links that also need to break out to four 100G ports.'],alternatives:[{option:'400G-FR4',tradeoff:'Two fibres and 2 km; no breakout.'}],install:[CLEAN,'APC MPO only; check breakout cassette polarity.',CAPS]},
+ ...Object.fromEntries((['LX','ZX','ER','ZR','CWDM4-2K','LR4','ER4L','ZR4','DR1','FR1','BIDI40','BIDI100','SR8-400','LR4-400','ZR-400'] as const).map(k=>[k,modFromSpec(k)])) as Record<'LX'|'ZX'|'ER'|'ZR'|'CWDM4-2K'|'LR4'|'ER4L'|'ZR4'|'DR1'|'FR1'|'BIDI40'|'BIDI100'|'SR8-400'|'LR4-400'|'ZR-400',ModInfo>,
  'DAC100':{name:'QSFP28 100G DAC plug',family:'DAC',img:'dac',summary:CABLE_INFO['qsfp28-dac'].summary,specs:CABLE_INFO['qsfp28-dac'].specs,why:CABLE_INFO['qsfp28-dac'].why,alternatives:CABLE_INFO['qsfp28-dac'].alternatives,install:CABLE_INFO['qsfp28-dac'].install},
  'DAC200':{name:'QSFP56 200G DAC plug',family:'DAC',img:'dac',summary:CABLE_INFO['qsfp56-dac'].summary,specs:CABLE_INFO['qsfp56-dac'].specs,why:CABLE_INFO['qsfp56-dac'].why,alternatives:CABLE_INFO['qsfp56-dac'].alternatives,install:CABLE_INFO['qsfp56-dac'].install},
  'DAC400':{name:'QSFP-DD 400G DAC plug',family:'DAC',img:'dac',summary:CABLE_INFO['qsfpdd-dac'].summary,specs:CABLE_INFO['qsfpdd-dac'].specs,why:CABLE_INFO['qsfpdd-dac'].why,alternatives:CABLE_INFO['qsfpdd-dac'].alternatives,install:CABLE_INFO['qsfpdd-dac'].install},
@@ -154,9 +188,10 @@ const CONN:Record<string,{name:string;family:ConnectorFamily;img:ConnectorImg}>=
  LC:{name:'LC duplex adapter',family:'LC',img:'lc-duplex'},USB:{name:'USB port',family:'USB',img:'usb-c'},
 };
 /** Typical reach of an optic on its fibre in metres (DAC/AOC: cable reach). */
-export function opticReachM(o:OpticKind,rateG?:number):number|undefined{
- if(o==='SR')return rateG&&rateG>10?100:400;if(o==='LR')return 10000;if(o==='DAC')return 5;if(o==='empty')return;
- return isQsfpOptic(o)?QSFP_OPTICS[o].reachM:undefined;
+export function opticReachM(o:OpticKind,rateG?:number,fibre?:FibreKind):number|undefined{
+ if(o==='empty')return;
+ if(o==='SR'&&!fibre)return rateG&&rateG>10?100:400;
+ return opticReachOn(o,fibre,rateG);
 }
 
 function role(b:Board,d:Device,port:string,p?:PhysicalPort):string[]{
@@ -246,6 +281,9 @@ export function explainCable(board:Board,cableId:string):Explain{
  if(o){const reach=opticReachM(o,st?st.speed/1000:undefined);if(reach!==undefined){specs.push(['Optic reach',`${reach} m (${transceivers[o].short})`]);if(st?.lengthM&&st.lengthM>reach)warnings.push(`Modelled length ${st.lengthM} m exceeds the ${reach} m reach of ${transceivers[o].short}.`);}}
  if(optics[0]&&optics[1]&&optics[0]!==optics[1]&&optics[0]!=='empty'&&optics[1]!=='empty')warnings.push(`The two ends carry different modules (${transceivers[optics[0]].short} vs ${transceivers[optics[1]].short}): optics must match at both ends.`);
  if(x?.kind==='patch'||y?.kind==='patch')why.push('One end lands on a patch panel: the panel passes light through to its paired adapter and the trunk behind it.');
+ // Construction detail (jacket rating, AWG, shielding, OD, bend radius, connector gender/polish).
+ for(const [k,v] of cableSpecLines(type))if(!['Standard','Note','Max length'].includes(k))specs.push([k,v]);
+ const lm=(c as {lengthM?:number}).lengthM,awg=lm!==undefined?dacAwg(type,lm):undefined;if(awg)specs.push(['Gauge at this length',`${awg} AWG (${lm} m)`]);
  return {title:`${info.name}`,summary:info.summary,connector:{name:info.name,family:info.family,img:info.img},medium:info.medium,specs,why,alternatives:info.alternatives,install:info.install,warnings};
 }
 

@@ -9,8 +9,8 @@ import {physicalPortPositions} from './physicalPorts.ts';
 import {portStat,poeBudget,type PortState} from './portTelemetry.ts';
 import type {Cable,CableType} from './board.ts';
 import type {OpticKind} from './hardware.ts';
-import {QSFP_OPTICS,isQsfpOptic} from './optics.ts';
-import {cageClass} from './cabling.ts';
+import {QSFP_OPTICS,isQsfpOptic,SFP_OPTICS,isSfpOptic} from './optics.ts';
+import {cageClass,isRj45Cable} from './cabling.ts';
 
 export type PortLive={cabled:boolean;up:boolean;disabled:boolean;media:'copper'|'fiber';optic:OpticKind};
 export type ChassisLive={online:boolean;ports:Record<string,PortLive>;psus:boolean[];psuBlank?:boolean[];pulledFan?:number;psuFailed?:boolean[];fansOut?:number[];fansFailed?:number[]};
@@ -454,7 +454,7 @@ const noRay=()=>{};
 const SHARED=new Map<string,T.MeshStandardMaterial>();
 function sharedMat(c:number,em=0,ei=0,metal=.2,rough=.5){const k=`${c}/${em}/${ei}/${metal}/${rough}`;let m=SHARED.get(k);if(!m){m=new T.MeshStandardMaterial({color:c,emissive:em,emissiveIntensity:ei,metalness:metal,roughness:rough});SHARED.set(k,m);}return m;}
 /** Boot/jacket colours by cable type, optic bail colours by optic class. */
-export const PLUG_COLORS={'cat6-ethernet':0x2f6fd6,'cat6a-ethernet':0x5b4fd0,'om4-lc-lc':0x12a5b8,'os2-lc-lc':0xd9a400,'sfp28-dac':0x3d434a,'qsfp28-dac':0x2b3036,'qsfp56-dac':0x3a3340,'qsfpdd-dac':0x1f2a33,'qsfp28-aoc':0xff7a1a,'mpo12-om4':0x8e44ad,'mpo12-os2':0xc99a00,'stack-cable':0x4b5563,'qsfp28-4x25g-dac':0x1f2937,'qsfpdd-2x100g-dac':0x111827,SR:0xd8c9a3,LR:0x3b6fd6,dacShell:0xc3cad0,optic:0xb7c0c6} as const;
+export const PLUG_COLORS={'cat5e-ethernet':0x9ca3af,'cat8-ethernet':0xea7a14,'om3-lc-lc':0x18c3d1,'om5-lc-lc':0x84cc16,'mpo16-om4':0x7c3aed,'cat6-ethernet':0x2f6fd6,'cat6a-ethernet':0x5b4fd0,'om4-lc-lc':0x12a5b8,'os2-lc-lc':0xd9a400,'sfp28-dac':0x3d434a,'qsfp28-dac':0x2b3036,'qsfp56-dac':0x3a3340,'qsfpdd-dac':0x1f2a33,'qsfp28-aoc':0xff7a1a,'mpo12-om4':0x8e44ad,'mpo12-os2':0xc99a00,'stack-cable':0x4b5563,'qsfp28-4x25g-dac':0x1f2937,'qsfpdd-2x100g-dac':0x111827,SR:0xd8c9a3,LR:0x3b6fd6,dacShell:0xc3cad0,optic:0xb7c0c6} as const;
 export const LED_COLORS={off:0x23292d,green:0x2fd27a,amber:0xf2a531} as const;
 export type LedColor=keyof typeof LED_COLORS;
 export const ledMaterial=(c:LedColor)=>c==='off'?sharedMat(LED_COLORS.off,0,0,.1,.4):sharedMat(LED_COLORS[c],LED_COLORS[c],c==='green'?1.1:1,.1,.3);
@@ -510,20 +510,21 @@ function buildPlug(plug:T.Group,v:PortView){
   part(0,0,s*1.3,W*.56,H*.56,s*.9,sharedMat(PLUG_COLORS['sfp28-dac'],0,0,.15,.6),'DAC boot',true);
   return;
  }
- if(copperInCage&&(!v.cable||v.cable==='cat6-ethernet'||v.cable==='cat6a-ethernet')){if(cab){part(0,0,s*.3,W*.86,H*.74,s*.7,sharedMat(0x8c9ca2,0,0,.5,.38),'copper SFP module');rj45(s*.65);}return;}
+ if(copperInCage&&(!v.cable||isRj45Cable(v.cable))){if(cab){part(0,0,s*.3,W*.86,H*.74,s*.7,sharedMat(0x8c9ca2,0,0,.5,.38),'copper SFP module');rj45(s*.65);}return;}
  if(q){
   // QSFP-family module: longer metal body, colour-coded pull tab, then LC pair or a single MPO boot (AOC: fixed jacket).
   part(0,0,s*.35,W*.9,H*.8,s*.8,sharedMat(PLUG_COLORS.optic,0,0,.62,.28),`${q.short} module`);
   part(0,-H*.32,s*.85,W*.7,H*.14,s*.5,sharedMat(q.tab,0,0,.2,.45),'QSFP pull tab');
   if(q.cable==='qsfp28-aoc'){part(0,0,s*1.25,W*.5,H*.5,s*.9,sharedMat(PLUG_COLORS['qsfp28-aoc'],0,0,.15,.6),'AOC boot',true);return;}
   if(!cab)return;
-  if(q.cable.startsWith('mpo'))part(0,H*.06,s*1.2,W*.62,H*.36,s,cab,'MPO-12 boot',true);
+  if(q.cable.startsWith('mpo'))part(0,H*.06,s*1.2,W*.62,H*.36,s,cab,q.cable==='mpo16-om4'?'MPO-16 boot':'MPO-12 boot',true);
   else for(const k of detail?[-1,1]:[0])part(k*W*.16,H*.06,s*1.2,detail?W*.24:W*.5,H*.36,s,cab,'LC boot',true);
   return;
  }
- if(v.optic!=='SR'&&v.optic!=='LR')return;
+ if(v.optic==='none'||!isSfpOptic(v.optic))return;
  part(0,0,s*.25,W*.88,H*.78,s*.6,sharedMat(PLUG_COLORS.optic,0,0,.62,.28),'transceiver body');
- part(0,-H*.3,s*.6,W*.82,H*.16,s*.18,sharedMat(PLUG_COLORS[v.optic],0,0,.2,.45),'bail clasp');
+ // Bail colour follows the usual convention: SR beige/black, LR blue, ER red, ZR/ZX white.
+ part(0,-H*.3,s*.6,W*.82,H*.16,s*.18,sharedMat(v.optic==='SR'||v.optic==='LR'?PLUG_COLORS[v.optic]:SFP_OPTICS[v.optic].tab,0,0,.2,.45),'bail clasp');
  if(detail)part(0,H*.08,s*.56,W*.6,H*.36,s*.06,sharedMat(0x192326,0,0,.1,.8),'duplex LC bore');
  if(cab)for(const k of detail?[-1,1]:[0])part(k*W*.18,H*.06,s*1.1,detail?W*.28:W*.6,H*.42,s,cab,'LC boot',true);
 }

@@ -5,7 +5,7 @@ import {endpointConnectorText,physicalPortForSlot,portSupportsSfp28Dac} from './
 import {FIXED_PSU,PSU_PID,powerProfile} from './power.ts';
 import {panelSpec} from './panels.ts';
 import {moduleOfPort,moduleInstalled} from './anatomy.ts';
-import {QSFP_OPTICS,QSFP_OPTIC_KEYS,isCageClass,isQsfpOptic,opticFitsCage,type QsfpOptic} from './optics.ts';
+import {QSFP_OPTICS,QSFP_OPTIC_KEYS,isCageClass,isQsfpOptic,opticFitsCage,type QsfpOptic,SFP_OPTICS,cableFibre,opticReachOn,opticSpec,CAGE_RATE,isSfpOptic} from './optics.ts';
 import {copperChannelProblem} from './path/lengths.ts';
 export {portOptic} from './cabling.ts';
 
@@ -15,8 +15,12 @@ export const transceivers={
  DAC:{label:'SFP28 Passive DAC · Twinax',short:'DAC · twinax',color:0x8c9aa4,tab:0x36424a},
  empty:{label:'Empty cage (no transceiver)',short:'Empty cage',color:0x222d30,tab:0x222d30},
  ...Object.fromEntries(Object.entries(QSFP_OPTICS).map(([k,v])=>[k,{label:v.label,short:v.short,color:v.color,tab:v.tab}])) as Record<QsfpOptic,{label:string;short:string;color:number;tab:number}>,
+ LX:{label:SFP_OPTICS.LX.label,short:SFP_OPTICS.LX.short,color:SFP_OPTICS.LX.color,tab:SFP_OPTICS.LX.tab},
+ ZX:{label:SFP_OPTICS.ZX.label,short:SFP_OPTICS.ZX.short,color:SFP_OPTICS.ZX.color,tab:SFP_OPTICS.ZX.tab},
+ ER:{label:SFP_OPTICS.ER.label,short:SFP_OPTICS.ER.short,color:SFP_OPTICS.ER.color,tab:SFP_OPTICS.ER.tab},
+ ZR:{label:SFP_OPTICS.ZR.label,short:SFP_OPTICS.ZR.short,color:SFP_OPTICS.ZR.color,tab:SFP_OPTICS.ZR.tab},
 };
-export type OpticKind='SR'|'LR'|'DAC'|'empty'|QsfpOptic;
+export type OpticKind='SR'|'LR'|'LX'|'ZX'|'ER'|'ZR'|'DAC'|'empty'|QsfpOptic;
 export const isOptic=(v:unknown):v is OpticKind=>typeof v==='string'&&Object.hasOwn(transceivers,v);
 
 export const hasDualPsu=(kind:Kind)=>kind==='switch'||kind==='router'||kind==='server'||kind==='firewall';
@@ -79,7 +83,27 @@ function offlineReason(b:Board,e:Endpoint):string{
 const LINK_MEMO=new Map<string,{up:boolean;reason:string}>();
 const devFp=(d:Device|undefined)=>d?`${d.kind}|${d.modelKey??''}|${d.reference??''}|${d.power}|${d.disabled.join(',')}|${JSON.stringify(d.psus??null)}|${JSON.stringify(d.optics??null)}|${JSON.stringify(d.hw??null)}|${d.name}`:'∅';
 function linkMemoKey(b:Board,c:Cable):string|undefined{const x=at(b,c.a.device),y=at(b,c.b.device);if(!x||!y||x.kind==='patch'||y.kind==='patch')return;
- return `${c.id}|${c.type??''}|${c.media}|${c.a.device}:${c.a.port}|${c.b.device}:${c.b.port}|${(c as {lane?:number}).lane??''}|${devFp(x)}|${devFp(y)}${c.media==='copper'?`|${c.lengthM??''}|${x.x},${x.y},${x.rack},${x.unit},${x.site??''},${x.zone??''}|${y.x},${y.y},${y.rack},${y.unit},${y.site??''},${y.zone??''}`:''}`;}
+ return `${c.id}|L${(c as {lengthM?:number}).lengthM??''}|${c.type??''}|${c.media}|${c.a.device}:${c.a.port}|${c.b.device}:${c.b.port}|${(c as {lane?:number}).lane??''}|${devFp(x)}|${devFp(y)}${c.media==='copper'?`|${c.lengthM??''}|${x.x},${x.y},${x.rack},${x.unit},${x.site??''},${x.zone??''}|${y.x},${y.y},${y.rack},${y.unit},${y.site??''},${y.zone??''}`:''}`;}
+/** Reach of the optic/cable on a direct cable (m), or undefined when it does not apply (patch runs, untyped cables). */
+export function cableReachM(b:Board,c:Cable):{reachM:number;what:string}|undefined{
+ const x=at(b,c.a.device),y=at(b,c.b.device);if(!x||!y||!c.type)return;
+ if(c.type==='cat8-ethernet')return {reachM:30,what:'Cat8 (25G/40GBASE-T channel)'};
+ if(x.kind==='patch'||y.kind==='patch'||c.media!=='fiber')return;
+ const ox=portOptic(x,c.a.port),oy=portOptic(y,c.b.port),fibre=cableFibre(c.type);
+ if(c.type.includes('dac')){const r=[ox,oy].map(o=>isQsfpOptic(o)?QSFP_OPTICS[o].reachM:o==='DAC'?5:Infinity);const m=Math.min(...r);return Number.isFinite(m)?{reachM:m,what:cableLabel(c)}:undefined;}
+ if(c.type==='qsfp28-aoc')return {reachM:QSFP_OPTICS.AOC100.reachM,what:'100G AOC'};
+ const top=(d:Device,p:string,o:string)=>{const ph=physicalPortForSlot(d,p),cls=ph?.connector;const cage=isCageClass(cls)?CAGE_RATE[cls]:Math.max(...(ph?.opticalRates??[10]));const so=isSfpOptic(o)?Math.max(...SFP_OPTICS[o].rates):isQsfpOptic(o)?QSFP_OPTICS[o].rate:cage;return Math.min(cage,so);};
+ const rate=Math.min(top(x,c.a.port,ox),top(y,c.b.port,oy));
+ const rs=[[ox,x,c.a],[oy,y,c.b]].map(([o])=>opticReachOn(o as string,fibre,rate)).filter((v):v is number=>v!==undefined);
+ if(!rs.length)return;const m=Math.min(...rs);const s=opticSpec(ox)??opticSpec(oy);
+ return {reachM:m,what:`${s?.short??ox}${fibre?` on ${fibre}`:''}`};
+}
+/** Measured length beyond the optic's/cable's reach: no carrier (path agent sets Cable.lengthM; estimates never decide). */
+export function reachProblem(b:Board,c:Cable):string{
+ const m=(c as {lengthM?:number}).lengthM;if(m===undefined)return '';
+ const r=cableReachM(b,c);if(!r||m<=r.reachM)return '';
+ return `${Math.round(m*10)/10} m exceeds the ${r.reachM>=1000?`${r.reachM/1000} km`:`${r.reachM} m`} reach of ${r.what} (no link): ${r.what.startsWith('Cat8')?'Cat8 is a 30 m channel; use fibre or Cat6A for longer runs':r.what.includes('DAC')||r.what.includes('AOC')?'use optics and fibre for this distance':`use a longer-reach optic${r.what.includes(' on OM')?' or single-mode fibre':''}`}.`;
+}
 export function linkDetail(b:Board,c:Cable):{up:boolean;reason:string}{const sc=active(b);if(sc){const h=sc.links.get(c);if(h)return h;const v=linkDetailMemo(b,c);sc.links.set(c,v);return v;}return linkDetailMemo(b,c);}
 function linkDetailMemo(b:Board,c:Cable){const k=linkMemoKey(b,c);if(!k)return linkDetailRaw(b,c);const h=LINK_MEMO.get(k);if(h)return h;const v=linkDetailRaw(b,c);if(LINK_MEMO.size>20000)LINK_MEMO.clear();LINK_MEMO.set(k,v);return v;}
 function linkDetailRaw(b:Board,c:Cable):{up:boolean;reason:string}{
@@ -87,7 +111,7 @@ function linkDetailRaw(b:Board,c:Cable):{up:boolean;reason:string}{
  if(local)return {up:false,reason:local};
  const physical=inspectCableCompatibility(b,c);
  if(physical.problem)return {up:false,reason:physical.problem};
- const channel=copperChannelProblem(b,c);if(channel)return {up:false,reason:channel};
+ const channel=copperChannelProblem(b,c)||reachProblem(b,c);if(channel)return {up:false,reason:channel};
  for(const end of physical.ends){
   if(end===c.a||end===c.b)continue;
   const reason=offlineReason(b,end);
@@ -119,5 +143,8 @@ export function hardwareCoach(b:Board,d:Device|undefined,slot?:string):{title:st
 export function opticsForPort(d:Device,port:string):OpticKind[]{
  const c=physicalPortForSlot(d,port)?.connector;
  if(isCageClass(c))return [...QSFP_OPTIC_KEYS.filter(o=>opticFitsCage(o,c)),'empty'];
- return ['SR','LR','DAC','empty'];
+ // SR/LR run at any rate the cage supports; LX/ZX are 1G-only, ER/ZR 10G-only.
+ const rates=physicalPortForSlot(d,port)?.opticalRates??[];
+ const fixed=(['LX','ZX','ER','ZR'] as const).filter(o=>SFP_OPTICS[o].rates.some(r=>rates.includes(r)));
+ return ['SR','LR',...fixed,'DAC','empty'];
 }

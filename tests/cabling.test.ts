@@ -14,14 +14,14 @@ const roundTrip=(b:Board)=>parseBoard(JSON.stringify(b));
 test('Cat6 and Cat6A mate only to RJ-45 Ethernet data ports; the workstation uses a simulated adapter',()=>{
  const pc=make('workstation',0),sw=make('switch',1),srv=make('server',2),board=boardWith(pc,sw,srv);
  const a=end(pc,'Cu1'),z=end(sw,'Cu1');
- assert.deepEqual(cableTypesForPair(board,a,z),['cat6-ethernet','cat6a-ethernet']);
+ assert.deepEqual(cableTypesForPair(board,a,z),['cat6-ethernet','cat6a-ethernet','cat5e-ethernet','cat8-ethernet']);
  assert.match(endpointConnectorText(pc,'Cu1'),/RJ-45 via simulated USB-C Ethernet adapter/);
  assert.equal(physicalPortForSlot(pc,'Cu1')?.simulated,true);
  assert.match(cableTypeProblem(board,a,z,'om4-lc-lc'),/do not mate.*RJ-45/);
  assert.match(cableTypeProblem(board,a,end(sw,'Fo1'),'cat6-ethernet'),/do not mate.*SFP\+/);
  // The server's dedicated BMC/iDRAC NIC is a real 1G RJ-45 port: it cables to the out-of-band switch.
- assert.deepEqual(cableTypesForPair(board,z,end(srv,'Cu1')),['cat6-ethernet','cat6a-ethernet']);
- assert.deepEqual(cableTypesForPair(board,z,end(srv,'Cu2')),['cat6-ethernet','cat6a-ethernet']);
+ assert.deepEqual(cableTypesForPair(board,z,end(srv,'Cu1')),['cat6-ethernet','cat6a-ethernet','cat5e-ethernet','cat8-ethernet']);
+ assert.deepEqual(cableTypesForPair(board,z,end(srv,'Cu2')),['cat6-ethernet','cat6a-ethernet','cat5e-ethernet','cat8-ethernet']);
 });
 
 test('branded switch faceplate cages are SFP28/QSFP28 cages, not RJ-45 jacks',()=>{
@@ -54,8 +54,8 @@ test('matching SR uses OM4, matching LR uses OS2, and empty cages or unmatched o
  const a=end(x,'Fo1'),z=end(y,'Fo1'),passive=end(panel,'Fo1');
  assert.match(portTransceiverLabel(x,'Fo1'),/SR.*10 Gb\/s/);
  assert.doesNotMatch(portTransceiverLabel(x,'Fo1'),/25/);
- assert.deepEqual(cableTypesForPair(board,a,z),['om4-lc-lc']);
- assert.deepEqual(cableTypesForPair(board,a,passive),['om4-lc-lc']);
+ assert.deepEqual(cableTypesForPair(board,a,z),['om4-lc-lc','om3-lc-lc','om5-lc-lc']);
+ assert.deepEqual(cableTypesForPair(board,a,passive),['om4-lc-lc','om3-lc-lc','om5-lc-lc']);
  x.optics={Fo1:'LR'};y.optics={Fo1:'LR'};
  assert.deepEqual(cableTypesForPair(board,a,z),['os2-lc-lc']);
  assert.deepEqual(cableTypesForPair(board,a,passive),['os2-lc-lc']);
@@ -96,12 +96,12 @@ test('SFP28 DAC is electrical twinax for two 25 Gb/s SFP28 slots with DAC select
 
 test('incomplete typed LC runs can be installed but have no carrier; remote optics constrain later segments',()=>{
  const x=make('switch',0),m=make('patch',1),n=make('patch',2),y=make('router',3),board=boardWith(x,m,n,y);
- assert.deepEqual(cableTypesForPair(board,end(m,'Fo2'),end(n,'Fo1')),['om4-lc-lc','os2-lc-lc']);
+ assert.deepEqual(cableTypesForPair(board,end(m,'Fo2'),end(n,'Fo1')),['om4-lc-lc','os2-lc-lc','om3-lc-lc','om5-lc-lc']);
  const first=wire('first',x,'Fo1',m,'Fo1','om4-lc-lc');board.cables=[first];
  assert.match(linkDetail(board,first).reason,/Passive LC run is open.*Fo2/);
- assert.deepEqual(cableTypesForPair(board,end(m,'Fo2'),end(n,'Fo1')),['om4-lc-lc']);
+ assert.deepEqual(cableTypesForPair(board,end(m,'Fo2'),end(n,'Fo1')),['om4-lc-lc','om3-lc-lc','om5-lc-lc']);
  const mid=wire('mid',m,'Fo2',n,'Fo1','om4-lc-lc');board.cables.push(mid);
- assert.deepEqual(cableTypesForPair(board,end(n,'Fo2'),end(y,'Fo1')),['om4-lc-lc']);
+ assert.deepEqual(cableTypesForPair(board,end(n,'Fo2'),end(y,'Fo1')),['om4-lc-lc','om3-lc-lc','om5-lc-lc']);
  const last=wire('last',n,'Fo2',y,'Fo1','om4-lc-lc');board.cables.push(last);
  assert.equal(board.cables.every(c=>carrier(board,c)),true);
  assert.equal(path(board,x.id,y.id).links.length,3);

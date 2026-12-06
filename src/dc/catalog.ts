@@ -252,11 +252,11 @@ export type OpticSpec={key:string;/** Key in src/hardware.ts transceivers / src/
 const O=(key:string,formFactor:FormFactor,speed:Speed,standard:string,fibre:OpticSpec['fibre'],connector:OpticSpec['connector'],reachM:number,wavelengthNm:number,powerW:number,budgetDb:number,extra:Partial<OpticSpec>={}):OpticSpec=>({key,formFactor,speed,standard,reach:standard.split(/[-\s]/).pop()!,fibre,connector,reachM,wavelengthNm,powerW,budgetDb,...extra});
 export const OPTICS:Record<string,OpticSpec>=Object.fromEntries([
  O('sfp-1g-sx','SFP',1,'1000BASE-SX','OM4','LC',550,850,1,7.5),
- O('sfp-1g-lx','SFP',1,'1000BASE-LX','OS2','LC',10000,1310,1,10.5),
+ O('sfp-1g-lx','SFP',1,'1000BASE-LX','OS2','LC',10000,1310,1,10.5,{simKey:'LX'}),
  O('sfp-10g-sr','SFP+',10,'10GBASE-SR','OM4','LC',400,850,1,2.9,{notes:'300 m OM3 / 400 m OM4.'}),
  O('sfp-10g-lr','SFP+',10,'10GBASE-LR','OS2','LC',10000,1310,1,6.2),
- O('sfp-10g-er','SFP+',10,'10GBASE-ER','OS2','LC',40000,1550,1.5,15),
- O('sfp-10g-zr','SFP+',10,'10GBASE-ZR','OS2','LC',80000,1550,1.5,24,{approx:true}),
+ O('sfp-10g-er','SFP+',10,'10GBASE-ER','OS2','LC',40000,1550,1.5,15,{simKey:'ER'}),
+ O('sfp-10g-zr','SFP+',10,'10GBASE-ZR','OS2','LC',80000,1550,1.5,24,{simKey:'ZR',approx:true}),
  O('sfp-10g-bidi','SFP+',10,'10GBASE-BX (BiDi)','OS2','LC',10000,1270,1,6.2,{approx:true,notes:'Single fibre, 1270/1330 nm pair.'}),
  O('sfp28-25g-sr','SFP28',25,'25GBASE-SR','OM4','LC',100,850,1,2.0,{simKey:'SR',notes:'70 m OM3 / 100 m OM4. Simulator "SR" on 25G-capable SFP28 slots.'}),
  O('sfp28-25g-lr','SFP28',25,'25GBASE-LR','OS2','LC',10000,1310,1.2,6.3,{simKey:'LR',notes:'Simulator "LR".'}),
@@ -265,24 +265,28 @@ export const OPTICS:Record<string,OpticSpec>=Object.fromEntries([
  O('qsfp-40g-lr4','QSFP+',40,'40GBASE-LR4','OS2','LC',10000,1310,3.5,6.7),
  O('qsfp28-100g-sr4','QSFP28',100,'100GBASE-SR4','OM4','MPO-12',100,850,2.5,1.9,{simKey:'SR4'}),
  O('qsfp28-100g-cwdm4-ocp','QSFP28',100,'100G-CWDM4-OCP','OS2','LC',500,1311,3.5,4.0,{simKey:'CWDM4',notes:'OCP 100G-CWDM4 (relaxed, 500 m) — the simulator "CWDM4" optic.'}),
- O('qsfp28-100g-cwdm4','QSFP28',100,'100G-CWDM4','OS2','LC',2000,1311,3.5,5.0,{notes:'CWDM4 MSA, 2 km.'}),
+ O('qsfp28-100g-cwdm4','QSFP28',100,'100G-CWDM4','OS2','LC',2000,1311,3.5,5.0,{simKey:'CWDM4-2K',notes:'CWDM4 MSA, 2 km.'}),
  O('qsfp28-100g-psm4','QSFP28',100,'100G-PSM4','OS2','MPO-12',500,1310,3.5,3.3,{simKey:'PSM4'}),
- O('qsfp28-100g-dr','QSFP28',100,'100GBASE-DR','OS2','LC',500,1311,3.5,3.0),
- O('qsfp28-100g-fr','QSFP28',100,'100GBASE-FR1','OS2','LC',2000,1311,3.5,4.0),
- O('qsfp28-100g-lr4','QSFP28',100,'100GBASE-LR4','OS2','LC',10000,1310,4.5,6.3),
+ O('qsfp28-100g-dr','QSFP28',100,'100GBASE-DR','OS2','LC',500,1311,3.5,3.0,{simKey:'DR1'}),
+ O('qsfp28-100g-fr','QSFP28',100,'100GBASE-FR1','OS2','LC',2000,1311,3.5,4.0,{simKey:'FR1'}),
+ O('qsfp28-100g-lr4','QSFP28',100,'100GBASE-LR4','OS2','LC',10000,1310,4.5,6.3,{simKey:'LR4'}),
  O('qsfp28-100g-er4','QSFP28',100,'100GBASE-ER4','OS2','LC',40000,1310,5.5,15,{approx:true}),
- O('qsfp28-100g-bidi','QSFP28',100,'100G-SR1.2 BiDi','OM4','LC',100,850,3.5,1.9,{approx:true}),
+ O('qsfp28-100g-er4-lite','QSFP28',100,'100G-ER4-Lite','OS2','LC',40000,1310,4.5,17.1,{simKey:'ER4L',approx:true,notes:'30 km without FEC / 40 km with KR4 FEC.'}),
+ O('qsfp28-100g-zr4','QSFP28',100,'100G-ZR4','OS2','LC',80000,1310,5.5,28,{simKey:'ZR4',approx:true,notes:'SOA-amplified QSFP28; vendor optics, no IEEE PMD.'}),
+ O('qsfp-40g-bidi','QSFP+',40,'40G-SR-BD (BiDi)','OM4','LC',150,850,3.5,2.0,{simKey:'BIDI40',approx:true,notes:'100 m OM3 / 150 m OM4 over duplex LC.'}),
+ O('sfp-1g-zx','SFP',1,'1000BASE-ZX','OS2','LC',70000,1550,1.5,24,{simKey:'ZX',approx:true,notes:'Industry ZX; not an IEEE PMD.'}),
+ O('qsfp28-100g-bidi','QSFP28',100,'100G-SR1.2 BiDi','OM4','LC',100,850,3.5,1.9,{simKey:'BIDI100',approx:true}),
  O('qsfp28-100g-swdm4','QSFP28',100,'100G-SWDM4','OM5','LC',150,850,3.5,1.9,{approx:true}),
  O('qsfp28-100g-dac','QSFP28',100,'100GBASE-CR4','copper','twinax',5,0,.1,0,{simKey:'DAC100'}),
  O('qsfp28-100g-aoc','QSFP28',100,'100G AOC','OM4','twinax',30,850,2.5,0,{simKey:'AOC100',notes:'Integrated fibre; no field connectors.'}),
  O('qsfp56-200g-fr4','QSFP56',200,'200GBASE-FR4','OS2','LC',2000,1311,6,4.0,{simKey:'FR4-200'}),
  O('qsfp56-200g-sr4','QSFP56',200,'200GBASE-SR4','OM4','MPO-12',100,850,5,1.9),
  O('qsfp56-200g-dac','QSFP56',200,'200GBASE-CR4','copper','twinax',3,0,.2,0,{simKey:'DAC200'}),
- O('qsfpdd-400g-sr8','QSFP-DD',400,'400GBASE-SR8','OM4','MPO-16',100,850,10,1.9),
+ O('qsfpdd-400g-sr8','QSFP-DD',400,'400GBASE-SR8','OM4','MPO-16',100,850,10,1.9,{simKey:'SR8-400'}),
  O('qsfpdd-400g-dr4','QSFP-DD',400,'400GBASE-DR4','OS2','MPO-12',500,1311,10,3.0,{simKey:'DR4-400'}),
  O('qsfpdd-400g-fr4','QSFP-DD',400,'400GBASE-FR4','OS2','LC',2000,1311,12,4.0,{simKey:'FR4-400'}),
- O('qsfpdd-400g-lr4','QSFP-DD',400,'400GBASE-LR4-10','OS2','LC',10000,1311,12,6.3),
- O('qsfpdd-400g-zr','QSFP-DD',400,'400ZR (coherent DWDM)','OS2','LC',120000,1550,20,20,{approx:true,notes:'Amplified DCI; budget is OSNR-limited.'}),
+ O('qsfpdd-400g-lr4','QSFP-DD',400,'400GBASE-LR4-10','OS2','LC',10000,1311,12,6.3,{simKey:'LR4-400'}),
+ O('qsfpdd-400g-zr','QSFP-DD',400,'400ZR (coherent DWDM)','OS2','LC',120000,1550,20,20,{simKey:'ZR-400',approx:true,notes:'Amplified DCI; budget is OSNR-limited.'}),
  O('qsfpdd-400g-dac','QSFP-DD',400,'400GBASE-CR8','copper','twinax',2.5,0,.2,0,{simKey:'DAC400'}),
  O('osfp-400g-dr4','OSFP',400,'400GBASE-DR4','OS2','MPO-12',500,1311,9,3.0),
  O('osfp-800g-2xdr4','OSFP',800,'800G-2xDR4','OS2','MPO-12',500,1311,15,3.0,{approx:true,notes:'Twin-port OSFP: 2 × MPO-12 APC.'}),
@@ -319,3 +323,41 @@ export function connectorFitsOptic(o:OpticSpec,c:Connector):boolean{
 export const simCableFibre=(t:CableType):FibreType|undefined=>t==='os2-lc-lc'||t==='mpo12-os2'?'OS2':t==='om4-lc-lc'||t==='mpo12-om4'?'OM4':undefined;
 /** Sanity bridge: every simulator QSFP optic has a catalogue entry. */
 export const SIM_OPTICS_COVERED=(Object.keys(QSFP_OPTICS) as QsfpOptic[]).every(k=>Object.values(OPTICS).some(o=>o.simKey===k));
+
+// ───────────────────────────── AI / liquid cooling (approx — public NVIDIA / Vertiv / CoolIT material, rounded)
+CABINETS['nvidia-gb300-nvl72']={key:'nvidia-gb300-nvl72',vendor:'NVIDIA',model:'GB300 NVL72 rack (MGX, 72 GPU) ~135 kW',family:'cabinet',standard:'eia19',units:48,widthMm:600,depthMm:1200,heightMm:2280,staticKg:1800,dynamicKg:1500,perforationPct:70,weightKg:1550,approx:true,
+ notes:'Rack-scale liquid-cooled AI system: ~85 % of heat to the TCS loop via cold plates, ~15 % to air; 6 × 33 kW power shelves on a 48/54 V busbar; ~1.5 t.'};
+CABINETS['nvidia-gb200-nvl72']={key:'nvidia-gb200-nvl72',vendor:'NVIDIA',model:'GB200 NVL72 rack (MGX) ~120 kW',family:'cabinet',standard:'eia19',units:48,widthMm:600,depthMm:1200,heightMm:2280,staticKg:1800,dynamicKg:1500,perforationPct:70,weightKg:1360,approx:true,notes:'Liquid-cooled rack-scale AI system.'};
+CABINET_KEYS.push('nvidia-gb300-nvl72','nvidia-gb200-nvl72');
+export type Cdu={key:string;vendor:string;model:string;kind:'in-row'|'in-rack'|'facility';kW:number;/** Max secondary (TCS) flow, L/min. */flowLpm:number;pumps:number;widthMm:number;depthMm:number;approx:true};
+export const CDUS:Record<string,Cdu>=Object.fromEntries(([
+ {key:'vertiv-xdu-1350',vendor:'Vertiv',model:'Liebert XDU1350 facility CDU',kind:'facility',kW:1350,flowLpm:2000,pumps:2,widthMm:1200,depthMm:1200},
+ {key:'vertiv-xdu-450',vendor:'Vertiv',model:'Liebert XDU450 in-row CDU',kind:'in-row',kW:450,flowLpm:700,pumps:2,widthMm:600,depthMm:1200},
+ {key:'coolit-chx750',vendor:'CoolIT',model:'CHx750 row CDU',kind:'in-row',kW:750,flowLpm:1100,pumps:2,widthMm:600,depthMm:1200},
+ {key:'motivair-mcdu-60',vendor:'Motivair',model:'MCDU-60 in-row CDU',kind:'in-row',kW:1250,flowLpm:1800,pumps:2,widthMm:800,depthMm:1200},
+ {key:'coolit-chx80',vendor:'CoolIT',model:'CHx80 in-rack CDU (4U)',kind:'in-rack',kW:80,flowLpm:120,pumps:2,widthMm:600,depthMm:200},
+] as Omit<Cdu,'approx'>[]).map(c=>[c.key,{...c,approx:true as const}]));
+/** Liquid loops: TCS = technology cooling system (CDU ↔ cold plates, treated PG25/water); FWS = facility water system (CDU ↔ chillers/dry coolers). ASHRAE W-classes give the facility supply limit. */
+export const LIQUID={tcsFluid:'PG25 (25 % propylene glycol)',tcsCp:3.9,tcsRho:1025,designDeltaT:10,tcsSupplyC:[25,45] as [number,number],fwsSupplyC:{W17:17,W27:27,W32:32,W40:40,W45:45},
+ /** NVL72-class flow ≈ 1.2–1.5 L/min per kW at ΔT ≈ 10 K. */lpmPerKW:1.5,gpuThrottleC:85,coldPlateMaxReturnC:65} as const;
+export const LEAK_DETECTION=[{key:'rope',label:'Leak detection rope (e.g. RLE SeaHawk / TraceTek) under CDUs, manifolds and pipe runs'},{key:'spot',label:'Spot leak sensors in rack drip trays'},{key:'cdu',label:'CDU internal leak / pressure-drop sensing with auto isolation valves'}] as const;
+/** Air/liquid heat split by rack cooling type (fraction of heat to liquid). */
+export const LIQUID_FRACTION={air:0,rdhx:.9,dlc:.85,immersion:.97} as const;
+
+// ───────────────────────────── network-side hall equipment
+export const CONSOLE_SERVERS=[{key:'opengear-cm8148',label:'Opengear CM8148 48-port console server (dual PSU, 4G OOB)',ports:48,u:1},{key:'opengear-om2248',label:'Opengear OM2248 48-port NetOps console server',ports:48,u:1},{key:'lantronix-slc8000',label:'Lantronix SLC 8000 (up to 48 ports)',ports:48,u:1},{key:'cisco-isr1100-oob',label:'Cisco ISR + NIM-16A async (16 ports)',ports:16,u:1}] as const;
+export const OOB_SWITCHES=[{key:'c9200-48t',label:'Cisco Catalyst 9200 48×1G (OOB mgmt)',ports:48},{key:'ex2300-48t',label:'Juniper EX2300-48T (OOB mgmt)',ports:48},{key:'arista-720xp-48',label:'Arista 720XP-48 (OOB mgmt)',ports:48}] as const;
+
+// ───────────────────────────── facility
+export type Tier='I'|'II'|'III'|'IV';
+export const TIERS:Record<Tier,{label:string;tia:string;power:Topology;generators:'N'|'N+1'|'2N';cooling:'N'|'N+1'|'2N';paths:1|2;concurrentlyMaintainable:boolean;faultTolerant:boolean;entrances:1|2;availability:string;downtimeH:number;fuelHours:number}>={
+ I:{label:'Tier I — Basic capacity',tia:'TIA-942 Rated-1',power:'N',generators:'N',cooling:'N',paths:1,concurrentlyMaintainable:false,faultTolerant:false,entrances:1,availability:'99.671 %',downtimeH:28.8,fuelHours:12},
+ II:{label:'Tier II — Redundant capacity components',tia:'TIA-942 Rated-2',power:'N+1',generators:'N+1',cooling:'N+1',paths:1,concurrentlyMaintainable:false,faultTolerant:false,entrances:1,availability:'99.741 %',downtimeH:22,fuelHours:12},
+ III:{label:'Tier III — Concurrently maintainable',tia:'TIA-942 Rated-3',power:'N+1',generators:'N+1',cooling:'N+1',paths:2,concurrentlyMaintainable:true,faultTolerant:false,entrances:2,availability:'99.982 %',downtimeH:1.6,fuelHours:12},
+ IV:{label:'Tier IV — Fault tolerant',tia:'TIA-942 Rated-4',power:'2N',generators:'2N',cooling:'2N',paths:2,concurrentlyMaintainable:true,faultTolerant:true,entrances:2,availability:'99.995 %',downtimeH:.4,fuelHours:12},
+};
+export const FIRE_SYSTEMS={'pre-action':{label:'Double-interlock pre-action sprinkler',notes:'Pipes dry until detection + sprinkler head both trigger; NFPA 13 / NFPA 75.'},'wet':{label:'Wet-pipe sprinkler',notes:'Not recommended over IT: accidental discharge risk.'},'clean-agent-novec':{label:'Clean agent (FK-5-1-12 / Novec 1230)',notes:'Total flooding, NFPA 2001; room integrity test required; being phased down.'},'clean-agent-fm200':{label:'Clean agent HFC-227ea (FM-200)',notes:'NFPA 2001; HFC phase-down applies.'},'inert-ig541':{label:'Inert gas IG-541 (Inergen)',notes:'Lowers O₂ to ~12 %; needs pressure relief venting.'}} as const;
+export type FireSystem=keyof typeof FIRE_SYSTEMS;
+export const SEISMIC_ZONES=['0','1','2A','2B','3','4'] as const;
+export const GROUNDING={tmgb:'Telecommunications main grounding busbar (TMGB) at the building service entrance — ANSI/TIA-607-C',tgb:'Telecommunications grounding busbar (TGB, now SBB) per hall/room, bonded to the TMGB by the TBB (backbone, ≥ 6 AWG, sized by length)',rack:'Each rack bonded to a mesh-BN/MCBN or row ground bar with #6 AWG; paint-piercing hardware or bonding jumpers on rails'} as const;
+export const BMS_POINTS=['CRAH supply/return temp & valve %','CDU flow, ΔP, supply/return temp, leak','Chiller status, CHW supply/return','Generator run/fuel level','ATS position','UPS load/battery/alarms (Modbus/SNMP)','Floor PDU / RPP branch current (EPMS)','Busway tap-off kW','Rack PDU per-outlet kW (SNMP/Redfish)','VESDA alarm levels (Alert/Action/Fire1/Fire2)','Leak detection zones','Door / mantrap / cage access events'] as const;

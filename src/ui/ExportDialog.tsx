@@ -1,3 +1,4 @@
+import LinkTable from '../path/LinkTable';
 import {useMemo,useState} from 'react';
 import type {Board,Project} from '../board';
 import {bom,ipPlan,cablingSchedule,designReport,designPack,zip,csv} from '../export/index';
@@ -10,7 +11,7 @@ const slug=(s:string)=>s.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$
 /** Project details + export pack for company mock-ups (BOM, IP plan, cabling, configs, diagrams, report). */
 export function ExportDialog({board,onProject,onClose,date}:{board:Board;onProject:(p:Project)=>void;onClose:()=>void;date?:string}){
  const p=board.project??{};
- const [tab,setTab]=useState<'project'|'bom'|'ip'|'cabling'|'export'>('project');
+ const [tab,setTab]=useState<'project'|'bom'|'ip'|'cabling'|'lengths'|'export'>('project');
  const b=useMemo(()=>{try{return bom(board);}catch{return null;}},[board]);
  const ip=useMemo(()=>{try{return ipPlan(board);}catch{return null;}},[board]);
  const cab=useMemo(()=>{try{return cablingSchedule(board);}catch{return null;}},[board]);
@@ -20,8 +21,9 @@ export function ExportDialog({board,onProject,onClose,date}:{board:Board;onProje
  return <div className="palette-backdrop" onPointerDown={e=>{if(e.target===e.currentTarget)onClose();}}>
   <div className="cmd-palette export-dlg" role="dialog" aria-modal="true" aria-label="Project details & export" onKeyDown={e=>{if(e.key==='Escape'){e.stopPropagation();onClose();}}}>
    <header><strong>Project details &amp; export</strong><span className="lg-spacer"/><button onClick={onClose} aria-label="Close project export">×</button></header>
-   <div className="pd-tabs ex-tabs" role="tablist">{([['project','Project'],['bom','Bill of materials'],['ip','IP plan'],['cabling','Cabling'],['export','Export']] as const).map(([k,l])=><button key={k} role="tab" aria-selected={tab===k} onClick={()=>setTab(k)}>{l}</button>)}</div>
+   <div className="pd-tabs ex-tabs" role="tablist">{([['project','Project'],['bom','Bill of materials'],['ip','IP plan'],['cabling','Cabling'],['lengths','Lengths & reach'],['export','Export']] as const).map(([k,l])=><button key={k} role="tab" aria-selected={tab===k} onClick={()=>setTab(k)}>{l}</button>)}</div>
    <div className="export-body">
+    {tab==='lengths'&&<LinkTable board={board} fileName={`${name}-lengths-and-reach.csv`}/>}
     {tab==='project'&&<div className="cfg-form">
      <p className="fine">These details appear on the design report, diagrams and file names. Prices are optional and only used if you enter them.</p>
      <div className="cfg-grid3">{field('company','Company')}{field('site','Site / building')}{field('author','Prepared by')}{field('revision','Revision')}{field('currency','Currency (e.g. USD)')}</div>

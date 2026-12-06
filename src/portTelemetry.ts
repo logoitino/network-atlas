@@ -6,7 +6,7 @@ import {portProfile} from './switching.ts';
 import {cableAt,opposite} from './builderGuide.ts';
 import {patchPartner} from './panels.ts';
 import {cableLength as sharedCableLength} from './path/lengths.ts';
-import {CAGE_RATE,QSFP_OPTICS,isCageClass,isQsfpOptic,opticFitsCage} from './optics.ts';
+import {CAGE_RATE,QSFP_OPTICS,isCageClass,isQsfpOptic,opticFitsCage,SFP_OPTICS,isSfpOptic} from './optics.ts';
 
 /* Simulated, deterministic per-port telemetry. Every value is derived from the board (cables, optics,
    power, VLANs, device positions) plus a stable hash of ids, so the same lab always shows the same
@@ -60,9 +60,10 @@ export function portMaxRate(d:Device,p:string):number{
  if(d.kind==='ap'&&!d.modelKey)return 2500;
  if(isCageClass(c)){const o=portOptic(d,p);return (isQsfpOptic(o)&&opticFitsCage(o,c)?Math.min(QSFP_OPTICS[o].rate,CAGE_RATE[c]):CAGE_RATE[c])*1000;}
  if(c==='QSFP')return 100000;
- if(c==='SFP56')return 50000;
- if(c==='SFP28')return 25000;
- if(c==='SFP+')return 10000;
+ const so=portOptic(d,p),cap=isSfpOptic(so)?Math.max(...SFP_OPTICS[so].rates)*1000:Infinity;
+ if(c==='SFP56')return Math.min(50000,cap);
+ if(c==='SFP28')return Math.min(25000,cap);
+ if(c==='SFP+')return Math.min(10000,cap);
  if(c==='SFP')return 1000;
  if(c==='LC')return 100000;
  return 1000;
@@ -114,7 +115,7 @@ export function portStat(b:Board,d:Device,p:string,traffic?:PortTraffic):PortSta
  // Optics DOM (only for real optics, not DAC/RJ-45/LC panels)
  let dom:Dom|undefined;
  const optic=portMedium(d,p)==='fiber'&&d.kind!=='patch'?portOptic(d,p):undefined;
- const qo=optic&&isQsfpOptic(optic)&&QSFP_OPTICS[optic].dom?QSFP_OPTICS[optic]:undefined;
+ const qo=optic&&isQsfpOptic(optic)&&QSFP_OPTICS[optic].dom?QSFP_OPTICS[optic]:optic&&isSfpOptic(optic)&&optic!=='SR'&&optic!=='LR'?SFP_OPTICS[optic]:undefined;
  if(qo&&optic){
   // QSFP module DOM (lane-average levels; teaching values in the range of the public MSA/OCP specs).
   const on=state!=='off'&&state!=='disabled';

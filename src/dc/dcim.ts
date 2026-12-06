@@ -6,9 +6,10 @@
 import {deviceUnits,rackStandard,type Board,type Device} from '../board.ts';
 import {devicePower,powerProfile} from '../power.ts';
 import {fanBays,psuBays} from '../hardware.ts';
-import {CHILLERS,COOLING_TYPES,COOLING_UNITS,DISTRIBUTION,ECONOMISERS,GENERATORS,RACK_PDUS,TOPOLOGIES,UPS_UNITS,type RackPdu} from './catalog.ts';
-import {allSlots,dcSite,readDc,rowRect,type DcHall,type DcModel,type PlacedSlot} from './model.ts';
+import {CDUS,LIQUID,CHILLERS,COOLING_TYPES,COOLING_UNITS,DISTRIBUTION,ECONOMISERS,GENERATORS,RACK_PDUS,TOPOLOGIES,UPS_UNITS,type RackPdu} from './catalog.ts';
+import {allSlots,dcSite,pdusPerSide,readDc,rowRect,type DcHall,type DcModel,type PlacedSlot} from './model.ts';
 import type {Site} from '../board.ts';
+import {flowLpm,liquidFraction} from './liquid.ts';
 
 // ───────────────────────────── faults & options
 export type Fault=
@@ -17,7 +18,10 @@ export type Fault=
  |{kind:'utility-loss';at?:number;/** Generator start + transfer time, s (default 12). */startS?:number}
  |{kind:'psu-fail';device:string;slot:number;at?:number}
  |{kind:'fan-fail';device:string;slot?:number;at?:number}
- |{kind:'blanking-removed';rackId:string;at?:number};
+ |{kind:'blanking-removed';rackId:string;at?:number}
+ |{kind:'cdu-pump-fail';id:string;/** Pumps lost (default 1 of 2 — N+1 pumps keep flow). */pumps?:1|2;at?:number}
+ |{kind:'fws-high';/** Facility water supply rise, K. */deltaC:number;at?:number}
+ |{kind:'leak';rackId?:string;cdu?:string;at?:number};
 export type DcimOpts={/** Simulated seconds since midnight day 0. */t:number;/** Fixed IT utilisation 0..1 (overrides the diurnal profile). */load?:number;faults?:Fault[];/** Per-device utilisation 0..1 from the traffic engine (device id → util); couples load to traffic. */traffic?:Record<string,number>};
 
 // ───────────────────────────── constants
@@ -67,14 +71,16 @@ export type DeviceReading={id:string;name:string;rackId:string;unit:number;onlin
 export type OutletReading={id:string;type:'C13'|'C19';phase:string;feed:'A'|'B';device?:string;watts:number;amps:number};
 export type RackReading={rackId:string;slotId:string;label:string;hallId:string;row:string;kW:number;feedKW:{A:number;B:number};phaseKW:{A:number[];B:number[]};phaseAmps:{A:number[];B:number[]};imbalancePct:{A:number;B:number};
  pdu:{model:string;kW:number;breakerKW:number;loadPct:{A:number;B:number}};outlets:OutletReading[];sensors:{bottom:number;mid:number;top:number};inletC:number;exhaustC:number;deltaT:number;
- cfmNeeded:number;cfmAvailable:number;rh:number;dewC:number;devices:DeviceReading[];risk:'ok'|'warn'|'A1'|'A2'};
+ cfmNeeded:number;cfmAvailable:number;rh:number;dewC:number;devices:DeviceReading[];risk:'ok'|'warn'|'A1'|'A2';
+ liquid?:{cdu?:string;cduOk:boolean;liquidKW:number;flowLpm:number;designFlowLpm:number;supplyC:number;returnC:number;gpuC:number;leak:boolean;throttled:boolean;shutdown:boolean}};
 export type CrahReading={id:string;hallId:string;ok:boolean;kW:number;loadPct:number;supplyC:number;returnC:number;cfm:number};
 export type HallReading={id:string;name:string;kW:number;coolingKW:number;capacityKW:number;usedPct:number;supplyC:number;returnC:number;leakage:number;rows:{name:string;kW:number;maxInletC:number}[];hotSpots:string[]};
 export type FeedReading={id:string;hallId:string;side:'A'|'B';capacityKW:number;kW:number;pct:number;lost:boolean;tripped:boolean;/** Load that tripped the breaker, %. */tripPct?:number};
 export type Alarm={id:string;severity:'info'|'warn'|'critical';source:string;message:string;action:string};
 export type Facility={itKW:number;coolingKW:number;upsLossKW:number;distLossKW:number;lightingKW:number;facilityKW:number;pue:number;wueLPerKWh:number;outdoorC:number;economiserPct:number;
  ups:{model:string;units:number;loadPct:number;onBattery:boolean;runtimeMin:number;efficiency:number};generator:{units:number;running:boolean;loadKW:number;loadPct:number;fuelHours:number};utility:boolean};
-export type Telemetry={t:number;util:number;racks:RackReading[];halls:HallReading[];crah:CrahReading[];feeds:FeedReading[];facility:Facility;alarms:Alarm[]};
+export type CduReading={id:string;hallId:string;model:string;pumpsOk:number;pumps:number;loadKW:number;loadPct:number;flowLpm:number;supplyC:number;returnC:number;leak:boolean};
+export type Telemetry={t:number;util:number;racks:RackReading[];halls:HallReading[];crah:CrahReading[];cdus:CduReading[];feeds:FeedReading[];facility:Facility;alarms:Alarm[]};
 
 // ───────────────────────────── helpers
 const active=(f:Fault,t:number)=>t>=(f.at??0);
@@ -94,7 +100,7 @@ const deviceMaxCfm=(d:Device)=>Math.max(30,powerProfile(d).maxW*.16);
 // ───────────────────────────── core
 export function dcimTelemetry(board:Board,site:Site|string,o:DcimOpts):Telemetry{
  const s=typeof site==='string'?dcSite(board,site):site,m=readDc(s);
- const empty:Telemetry={t:o.t,util:0,racks:[],halls:[],crah:[],feeds:[],facility:{itKW:0,coolingKW:0,upsLossKW:0,distLossKW:0,lightingKW:0,facilityKW:0,pue:1,wueLPerKWh:0,outdoorC:outdoorC(o.t),economiserPct:0,ups:{model:'',units:0,loadPct:0,onBattery:false,runtimeMin:0,efficiency:0},generator:{units:0,running:false,loadKW:0,loadPct:0,fuelHours:0},utility:true},alarms:[]};
+ const empty:Telemetry={t:o.t,util:0,racks:[],halls:[],crah:[],cdus:[],feeds:[],facility:{itKW:0,coolingKW:0,upsLossKW:0,distLossKW:0,lightingKW:0,facilityKW:0,pue:1,wueLPerKWh:0,outdoorC:outdoorC(o.t),economiserPct:0,ups:{model:'',units:0,loadPct:0,onBattery:false,runtimeMin:0,efficiency:0},generator:{units:0,running:false,loadKW:0,loadPct:0,fuelHours:0},utility:true},alarms:[]};
  if(!s||!m)return empty;
  const t=o.t,faults=(o.faults??[]).filter(f=>active(f,t)),util=o.load??loadProfile(t,s.id),alarms:Alarm[]=[],alarm=(a:Alarm)=>alarms.push(a);
  const failedPsu=new Set(faults.filter(f=>f.kind==='psu-fail').map(f=>`${(f as {device:string}).device}#${(f as {slot:number}).slot}`));
@@ -105,11 +111,11 @@ export function dcimTelemetry(board:Board,site:Site|string,o:DcimOpts):Telemetry
  const slots=allSlots(m),byRack=new Map<string,Device[]>(),devById=new Map(board.devices.map(d=>[d.id,d])),rackById=new Map(board.racks.map(r=>[r.id,r]));
  for(const d of board.devices)if(d.rack&&deviceUnits(d)>0){const l=byRack.get(d.rack)??[];l.push(d);byRack.set(d.rack,l);}
  // ── pass 1: electrical per device and rack (before thermal throttling)
- type Work={p:PlacedSlot;devs:Device[];pdu:RackPdu;volts:number;outlets:OutletReading[];dev:DeviceReading[];designW:number};
+ type Work={p:PlacedSlot;n:number;devs:Device[];pdu:RackPdu;volts:number;outlets:OutletReading[];dev:DeviceReading[];designW:number};
  const work:Work[]=slots.map(p=>{const devs=(p.slot.rackId?byRack.get(p.slot.rackId):undefined)??[],pdu=pduOf(p.slot.rackPdu);
-  return {p,devs:[...devs].sort((a,b)=>a.unit-b.unit),pdu,volts:outletVolts(pdu),outlets:[],dev:[],designW:devs.length?0:p.slot.kWDesign*1000*(.55+.45*util)};});
+  return {p,n:pdusPerSide(p.slot),devs:[...devs].sort((a,b)=>a.unit-b.unit),pdu,volts:outletVolts(pdu),outlets:[],dev:[],designW:devs.length?0:p.slot.kWDesign*1000*(.55+.45*util)};});
  const electrical=(w:Work,lost:{A:boolean;B:boolean},throttle:Map<string,number>)=>{
-  const dual=Boolean(w.p.slot.powerFeedB),layout={A:pduOutlets(w.pdu),B:dual?pduOutlets(w.pdu):[]},used={A:0,B:0},outlets:OutletReading[]=[],devs:DeviceReading[]=[];
+  const dual=Boolean(w.p.slot.powerFeedB),multi=(side:string)=>Array.from({length:w.n},(_,k)=>pduOutlets(w.pdu).map(o=>({...o,id:w.n>1?`${k+1}.${o.id}`:o.id}))).flat(),layout={A:multi('A'),B:dual?multi('B'):[]},used={A:0,B:0},outlets:OutletReading[]=[],devs:DeviceReading[]=[];
   const take=(side:'A'|'B',type:'C13'|'C19')=>{const free=layout[side].filter(x=>x.type===type);const o2=free[used[side]%Math.max(1,free.length)]??layout[side][0];used[side]++;return o2;};
   const orv3=w.p.slot.rackId?rackStandard(rackById.get(w.p.slot.rackId))==='orv3':false;
   for(const d of w.devs){
@@ -149,7 +155,7 @@ export function dcimTelemetry(board:Board,site:Site|string,o:DcimOpts):Telemetry
  for(const h of m.halls)for(const p of h.pdus){const cap=(DISTRIBUTION.find(x=>x.key===p.model)?.kva??300)*.9,kw=fl.get(p.id)??0;if(kw>cap){tripped.add(p.id);tripPct.set(p.id,r0(kw/cap*100));}}
  // rack PDU breaker (nameplate = derated kW / 0.8)
  const rackTrip=new Set<string>();
- for(const w of work)for(const side of ['A','B'] as const){const kw=w.outlets.filter(x=>x.feed===side).reduce((a,x)=>a+x.watts,0)/1000;if(kw>w.pdu.kW/.8+1e-6)rackTrip.add(`${w.p.slot.id}:${side}`);}
+ for(const w of work)for(const side of ['A','B'] as const){const kw=w.outlets.filter(x=>x.feed===side).reduce((a,x)=>a+x.watts,0)/1000;if(kw>w.pdu.kW*w.n/.8+1e-6)rackTrip.add(`${w.p.slot.id}:${side}`);}
  if(tripped.size||rackTrip.size){for(const w of work){const base=hallLost(w.p.hall);
   const lost={A:base.A||tripped.has(w.p.slot.powerFeedA)||rackTrip.has(`${w.p.slot.id}:A`),B:base.B||Boolean(w.p.slot.powerFeedB&&tripped.has(w.p.slot.powerFeedB))||rackTrip.has(`${w.p.slot.id}:B`)};
   if(lost.A!==base.A||lost.B!==base.B)electrical(w,lost,noThrottle);}fl=feedLoad();}
@@ -160,8 +166,8 @@ export function dcimTelemetry(board:Board,site:Site|string,o:DcimOpts):Telemetry
  const hallState=new Map<string,{supply:number;leak:number;cfmRatio:number;failNear:{x:number;y:number;since:number}[]}>();
  for(const h of m.halls){
   const ws=work.filter(w=>w.p.hall===h),itKW=ws.reduce((a,w)=>a+w.outlets.reduce((b,x)=>b+x.watts,0),0)/1000;
-  const liquid=(c?:string)=>c==='dlc'?.75:c==='immersion'?.95:c==='rdhx'?.9:0;
-  const airKW=ws.reduce((a,w)=>a+w.outlets.reduce((b,x)=>b+x.watts,0)/1000*(1-liquid(w.p.slot.cooling)),0)*1.02;
+  const liquid=(c?:string,rd?:boolean)=>liquidFraction(c,rd);
+  const airKW=ws.reduce((a,w)=>a+w.outlets.reduce((b,x)=>b+x.watts,0)/1000*(1-liquid(w.p.slot.cooling,w.p.slot.liquid?.rdhx)),0)*1.02;
   // CRAHs stop during a utility outage until generators pick up (fans restart ~30 s after transfer)
   const crahDown=utilityDown&&!(genOn&&since(utilityFault!,t)>=genStart+30);
   const units=h.crah.map(u=>{const spec=COOLING_UNITS[u.model],ok=!failedCrah.has(u.id)&&!crahDown;return {u,spec,ok};}),cap=units.filter(x=>x.ok).reduce((a,x)=>a+x.u.kW,0);
@@ -183,7 +189,7 @@ export function dcimTelemetry(board:Board,site:Site|string,o:DcimOpts):Telemetry
  const throttle=new Map<string,number>();
  const thermal=(w:Work)=>{
   const hs=hallState.get(w.p.hall.id)!,r=w.p.rect,kW=w.outlets.reduce((a,x)=>a+x.watts,0)/1000,cool=w.p.slot.cooling??'air';
-  const airFrac=cool==='dlc'?.25:cool==='immersion'?.05:cool==='rdhx'?.1:1,airKW=kW*airFrac;
+  const airFrac=1-liquidFraction(cool,w.p.slot.liquid?.rdhx),airKW=kW*airFrac;
   const cfmNeeded=r0(kW*CFM_PER_KW_DESIGN*Math.max(.2,airFrac)),cfmAvailable=r0(cfmNeeded*Math.min(1.5,hs.cfmRatio)*(w.p.hall.containment==='none'?.85:1));
   const dT=airKW>0?airKW/(RHO*CP*Math.max(1,cfmNeeded)*M3S_PER_CFM):0;
   let leak=hs.leak+(noBlank.has(w.p.slot.rackId??'')?BLANKING_LEAK:0)+(w.p.slot.blanking===false||rackById.get(w.p.slot.rackId??'')?.blanking===false?BLANKING_LEAK*.6:0);
@@ -215,9 +221,39 @@ export function dcimTelemetry(board:Board,site:Site|string,o:DcimOpts):Telemetry
   const pA=ph('A'),pB=ph('B'),amps=(p:number[])=>p.map(k=>r1(k*1000/w.volts));
   const fA=pA.reduce((a,b)=>a+b,0),fB=pB.reduce((a,b)=>a+b,0),risk:RackReading['risk']=x.inlet>ASHRAE_ALARM.A2C?'A2':x.inlet>ASHRAE_ALARM.A1C?'A1':x.inlet>ASHRAE_ALARM.recommendedC?'warn':'ok';
   rackOut.push({rackId:w.p.slot.rackId??'',slotId:w.p.slot.id,label:w.p.slot.label??w.p.slot.id,hallId:w.p.hall.id,row:w.p.row.name,kW:r2(fA+fB),feedKW:{A:r2(fA),B:r2(fB)},phaseKW:{A:pA.map(r2),B:pB.map(r2)},phaseAmps:{A:amps(pA),B:amps(pB)},
-   imbalancePct:{A:w.pdu.phases===3?phaseImbalance(pA):0,B:w.pdu.phases===3&&w.p.slot.powerFeedB?phaseImbalance(pB):0},pdu:{model:`${w.pdu.vendor} ${w.pdu.model}`,kW:w.pdu.kW,breakerKW:r2(w.pdu.kW/.8),loadPct:{A:r0(fA/w.pdu.kW*100),B:r0(fB/w.pdu.kW*100)}},
+   imbalancePct:{A:w.pdu.phases===3?phaseImbalance(pA):0,B:w.pdu.phases===3&&w.p.slot.powerFeedB?phaseImbalance(pB):0},pdu:{model:`${w.n>1?`${w.n} × `:''}${w.pdu.vendor} ${w.pdu.model}`,kW:r2(w.pdu.kW*w.n),breakerKW:r2(w.pdu.kW*w.n/.8),loadPct:{A:r0(fA/(w.pdu.kW*w.n)*100),B:r0(fB/(w.pdu.kW*w.n)*100)}},
    outlets:w.outlets,sensors:x.sensors,inletC:x.inlet,exhaustC:x.exhaust,deltaT:r1(x.dT),cfmNeeded:x.cfmNeeded,cfmAvailable:x.cfmAvailable,rh:relHumidity(x.inlet,DEW_POINT_C),dewC:DEW_POINT_C,devices:w.dev,risk});
  });
+ // ── liquid loops (TCS): CDU pumps, flow, supply/return, GPU cold-plate temperature, throttling and shutdown
+ const cduOut:CduReading[]=[],fwsRise=faults.filter(f=>f.kind==='fws-high').reduce((a,f)=>a+(f as {deltaC:number}).deltaC,0);
+ const leakRack=new Set(faults.filter(f=>f.kind==='leak'&&f.rackId).map(f=>(f as {rackId:string}).rackId)),leakCdu=new Set(faults.filter(f=>f.kind==='leak'&&f.cdu).map(f=>(f as {cdu:string}).cdu));
+ const leakSince=(rk:string,cdu?:string)=>{const f=faults.find(x=>x.kind==='leak'&&((x.rackId&&x.rackId===rk)||(x.cdu&&x.cdu===cdu)));return f?since(f,t):0;};
+ for(const h of m.halls)for(const c of h.cdus??[]){const spec=CDUS[c.model],pumps=spec?.pumps??2,pf=faults.filter(f=>f.kind==='cdu-pump-fail'&&f.id===c.id).reduce((a,f)=>a+((f as {pumps?:number}).pumps??1),0),ok=Math.max(0,pumps-pf);
+  const rs=rackOut.filter(r=>allSlots(m).find(p=>p.slot.id===r.slotId)?.slot.liquid?.cdu===c.id),load=rs.reduce((a,r)=>a+r.kW*liquidFraction('dlc'),0);
+  const supply=r1(30+fwsRise+Math.max(0,load/c.kW-1)*8);
+  cduOut.push({id:c.id,hallId:h.id,model:spec?`${spec.vendor} ${spec.model}`:c.model,pumpsOk:ok,pumps,loadKW:r1(load),loadPct:r0(load/c.kW*100),flowLpm:0,supplyC:supply,returnC:supply,leak:leakCdu.has(c.id)});}
+ const slotById=new Map(slots.map(p=>[p.slot.id,p]));
+ for(const r of rackOut){const p=slotById.get(r.slotId)!,frac=liquidFraction(p.slot.cooling,p.slot.liquid?.rdhx);if(!frac||p.slot.cooling==='rdhx'||p.slot.cooling==='air')continue;
+  const cdu=cduOut.find(c=>c.id===p.slot.liquid?.cdu),liqKW=r.kW*frac,design=flowLpm(p.slot.kWDesign*frac);
+  const leak=leakRack.has(r.rackId)||Boolean(cdu?.leak),ratio=!cdu||leak||cdu.pumpsOk===0?0:1,flow=r1(design*ratio),supply=cdu?.supplyC??30;
+  const pumpF=faults.find(f=>f.kind==='cdu-pump-fail'&&f.id===cdu?.id),el=leak?leakSince(r.rackId,cdu?.id):pumpF?since(pumpF,t):Math.max(60,t);
+  const ret=r1(ratio>0?supply+liqKW/(LIQUID.tcsRho/1000*LIQUID.tcsCp*Math.max(1,flow)/60):supply+Math.min(55,liqKW*el/260));
+  const gpu=r0(ret+12),shutdown=gpu>=LIQUID.gpuThrottleC+12||ret>LIQUID.coldPlateMaxReturnC+5,throttled=!shutdown&&gpu>=LIQUID.gpuThrottleC;
+  if(shutdown||throttled){const k=shutdown?(1-frac)*.3:.7;r.kW=r2(r.kW*k);r.feedKW={A:r2(r.feedKW.A*k),B:r2(r.feedKW.B*k)};r.phaseKW={A:r.phaseKW.A.map(x=>r2(x*k)),B:r.phaseKW.B.map(x=>r2(x*k))};
+   for(const d of r.devices){if(shutdown){d.online=false;d.shutdown=true;d.drawW=0;d.alarms.push(`Liquid cooling lost: GPU ${gpu} °C — emergency shutdown`);}else{d.throttled=true;d.drawW=r1(d.drawW*.7);d.alarms.push(`GPU ${gpu} °C ≥ ${LIQUID.gpuThrottleC} °C: power capped`);}}}
+  if(cdu){cdu.flowLpm=r0(cdu.flowLpm+flow);cdu.returnC=Math.max(cdu.returnC,ret);}
+  r.liquid={...(cdu?{cdu:cdu.id}:{}),cduOk:Boolean(cdu&&cdu.pumpsOk>0&&!cdu.leak),liquidKW:r1(liqKW),flowLpm:flow,designFlowLpm:design,supplyC:supply,returnC:ret,gpuC:gpu,leak,throttled,shutdown};
+ }
+ for(const c of cduOut){if(c.pumpsOk===0)alarm({id:`cdu-down-${c.id}`,severity:'critical',source:c.id,message:`CDU ${c.id}: no pumps running — TCS flow stopped, cold-plate return ${c.returnC} °C.`,action:'Start the standby CDU / cross-connect the loop; GPUs cap power within seconds and shut down within ~1 min.'});
+  else if(c.pumpsOk<c.pumps)alarm({id:`cdu-pump-${c.id}`,severity:'warn',source:c.id,message:`CDU ${c.id}: pump failed (${c.pumpsOk}/${c.pumps} running) — no pump redundancy.`,action:'Replace the pump; the remaining pump carries 100 % flow.'});
+  if(c.leak)alarm({id:`cdu-leak-${c.id}`,severity:'critical',source:c.id,message:`Leak detected at CDU ${c.id}: isolation valves closed, its racks have no liquid flow.`,action:'Dispatch with spill kit; switch racks to the spare CDU; inspect quick-disconnects.'});
+  if(c.loadPct>100)alarm({id:`cdu-over-${c.id}`,severity:'warn',source:c.id,message:`CDU ${c.id} at ${c.loadPct} % — TCS supply ${c.supplyC} °C.`,action:'Move racks to another CDU or add one.'});}
+ for(const r of rackOut)if(r.liquid){const L=r.liquid;
+  if(L.leak&&!cduOut.find(c=>c.id===L.cdu)?.leak)alarm({id:`leak-${r.slotId}`,severity:'critical',source:r.label,message:`Leak detected in rack ${r.label}: rack manifold isolated, GPU ${L.gpuC} °C.`,action:'Isolate power to the affected trays, clean up, replace the failed hose/QD.'});
+  if(L.shutdown)alarm({id:`liq-shut-${r.slotId}`,severity:'critical',source:r.label,message:`${r.label}: liquid-cooled rack shut down (return ${L.returnC} °C).`,action:'Restore CDU flow before power-on.'});
+  else if(L.throttled)alarm({id:`liq-thr-${r.slotId}`,severity:'warn',source:r.label,message:`${r.label}: GPUs throttling (${L.gpuC} °C, return ${L.returnC} °C).`,action:'Check CDU flow and facility-water temperature.'});
+  else if(L.returnC>L.supplyC+LIQUID.designDeltaT+5||L.returnC>50)alarm({id:`liq-ret-${r.slotId}`,severity:'warn',source:r.label,message:`${r.label}: high TCS return ${L.returnC} °C (supply ${L.supplyC} °C).`,action:'Raise flow / lower FWS supply.'});}
+ if(fwsRise>0)alarm({id:'fws-high',severity:fwsRise>=8?'critical':'warn',source:'Facility water',message:`Facility water supply +${fwsRise} K: TCS supply ${30+fwsRise} °C.`,action:'Check chillers / dry coolers and the FWS valves.'});
  for(const h of hallOut){const rs=rackOut.filter(r=>r.hallId===h.id);h.kW=r1(rs.reduce((a,r)=>a+r.kW,0));
   h.rows=[...new Set(rs.map(r=>r.row))].map(n=>({name:n,kW:r1(rs.filter(r=>r.row===n).reduce((a,r)=>a+r.kW,0)),maxInletC:Math.max(...rs.filter(r=>r.row===n).map(r=>r.inletC))}));
   const avg=rs.reduce((a,r)=>a+r.inletC,0)/Math.max(1,rs.length);h.hotSpots=rs.filter(r=>r.inletC>ASHRAE_ALARM.recommendedC||r.inletC>avg+3).map(r=>r.label);}
@@ -268,7 +304,7 @@ export function dcimTelemetry(board:Board,site:Site|string,o:DcimOpts):Telemetry
  if(over.length)alarm({id:'rpdu80',severity:over.some(r=>r.pdu.loadPct.A>=100||r.pdu.loadPct.B>=100)?'critical':'warn',source:over.slice(0,6).map(r=>r.label).join(', '),message:`${over.length} rack PDU(s) at ≥ 80 % of continuous rating.`,action:'Use a higher-amp or 3-phase PDU.'});
  if(facility.ups.loadPct>=80)alarm({id:'ups80',severity:facility.ups.loadPct>=100?'critical':'warn',source:'UPS',message:`UPS at ${facility.ups.loadPct} % — runtime ${runtime} min.`,action:'Add UPS modules or shed load.'});
  const sev={critical:0,warn:1,info:2};alarms.sort((a,b)=>sev[a.severity]-sev[b.severity]);
- return {t,util:r2(util),racks:rackOut,halls:hallOut,crah:crahOut,feeds,facility,alarms};
+ return {t,util:r2(util),racks:rackOut,halls:hallOut,crah:crahOut,cdus:cduOut,feeds,facility,alarms};
 }
 
 /** Sampled time series (deterministic): one Telemetry summary per step. */

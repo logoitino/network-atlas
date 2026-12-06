@@ -11,36 +11,39 @@ import {diagnose} from '../src/net/doctor.ts';
 import {createNetRuntime,isInternetNode} from '../src/net/engine.ts';
 import {buildCtx,isHostDev} from '../src/net/topology.ts';
 import {buildPlan} from '../src/net/build.ts';
-import {runLiveCli,initialCli,type CliSession} from '../src/manage.ts';
+import {runLiveCli,runHostSession,consoleStartCli,type CliSession,type HostSession} from '../src/manage.ts';
 import {flavorOf} from '../src/cli/common.ts';
+import {newLab,place,cable,cli,sh} from './scenario-net-kit.ts';
 
 type Tier='home'|'small-business'|'commercial'|'enterprise'|'data-center';
-/** The planner's unconfigured build (`{unconfigured:true}` when the planner supports it), else its build with every
-    non-provider device wiped back to factory defaults — the ISP side stays configured, as it is the provider's. */
-export function unconfigured(t:Tier):Board{
- const plan=(planNetwork as unknown as (r:unknown,o?:{unconfigured?:boolean})=>{board:Board})(defaultRequest(t),{unconfigured:true});
- const b=structuredClone(plan.board),c=buildCtx(b),prov=new Set(b.devices.filter(d=>isInternetNode(c,d)).map(d=>d.id));
- for(const d of b.devices){if(prov.has(d.id))continue;delete (d as {net?:unknown}).net;delete (d as {portProfiles?:unknown}).portProfiles;}
- return b;}
-const BAD=/^% |% Invalid|% Incomplete|% Ambiguous|% Unknown|Command fail|Unknown action|Invalid syntax|Unknown command|unknown command|syntax error/m;
-/** Apply one advice: IOS-family CLI first (every line must parse and the result must match the structured apply on the target), else the structured apply. */
-function applyAdvice(b:Board,a:Advice,rt:ReturnType<typeof createNetRuntime>):{board:Board;viaCli:boolean}{
- const target=a.apply!(b);
- if(a.cli?.length&&a.cli.every(x=>flavorOf(b.devices.find(d=>d.id===x.device)!)==='ios')){let y=b,ok=true;
-  for(const blk of a.cli){let s:CliSession=initialCli;for(const line of ['enable',...blk.lines]){const r=runLiveCli(y,blk.device,s,line,rt);if(BAD.test(r.output)){ok=false;break;}y=r.board;s=r.session;}if(!ok)break;}
-  // the CLI result is used when it fully realises the step (the plan then reports it done); otherwise the structured apply
-  if(ok&&!buildPlan(y).steps.some(st=>st.id===a.id&&!st.done))return {board:y,viaCli:true};}
- return {board:target,viaCli:false};}
-function renew(b:Board,rt:ReturnType<typeof createNetRuntime>):Board{for(const d of b.devices)if(d.net?.host?.mode==='dhcp'&&!d.net.lease)b=rt.dhcpRenew(b,d.id).board;return b;}
+type Vendor='cisco'|'juniper'|'aruba'|'mixed';
+/** The planner's unconfigured build: devices placed and cabled with factory configs (hosts on DHCP, ISP side configured). */
+export function unconfigured(t:Tier,vendor?:Vendor):Board{return structuredClone(planNetwork({...defaultRequest(t),...(vendor?{vendor}:{})},{unconfigured:true}).board);}
+const BAD=/^% (Invalid|Incomplete|Ambiguous|Unknown|Bad|Inconsistent|Error|Please|Access VLAN does not exist)|% Invalid|% Incomplete|% Ambiguous|% Unknown|Command fail|Unknown action|Invalid syntax|Unknown command|unknown command|syntax error|error: configuration check-out failed|Commit failed|Validation Error|Cannot find device|Error: /m;
+const GUI=new Set(['webui','unifi','none']);
+type RT=ReturnType<typeof createNetRuntime>;
+/** Apply one advice through each device's own CLI (network OS via the console, endpoints/APs via their shell);
+    only consumer GUI gear — or an advice without CLI — uses the structured apply. */
+function applyAdvice(b:Board,a:Advice,rt:RT):{board:Board;viaCli:boolean;why?:string}{
+ if(!a.cli?.length||a.cli.some(x=>GUI.has(flavorOf(b.devices.find(d=>d.id===x.device)!))))return {board:a.apply!(b),viaCli:false,why:'gui'};
+ let y=b;
+ for(const blk of a.cli){const d=y.devices.find(x=>x.id===blk.device)!;
+  if(isHostDev(d)){let hs:HostSession={};for(const line of blk.lines){const r=runHostSession(y,rt,blk.device,hs,line);if(BAD.test(r.output))return {board:a.apply!(b),viaCli:false,why:`${d.name}> ${line}: ${r.output.slice(0,160)}`};y=r.board;hs=r.session;}continue;}
+  let s:CliSession=consoleStartCli(d);if(s.setup){const r=runLiveCli(y,blk.device,s,'no',rt);y=r.board;s=r.session;}
+  for(const line of ['enable',...blk.lines]){if(/^[#!]/.test(line.trim()))continue;const r=runLiveCli(y,blk.device,s,line,rt);if(line!=='enable'&&BAD.test(r.output))return {board:a.apply!(b),viaCli:false,why:`${d.name}# ${line}: ${r.output.split('\n').slice(-3).join(' / ').slice(0,200)}`};y=r.board;s=r.session;}}
+ // a build step must actually be complete afterwards (vendor-neutral check of what the engine sees)
+ const st=buildPlan(y).steps.find(x=>x.id===a.id);if(st&&!st.done)return {board:a.apply!(b),viaCli:false,why:`${a.id}: CLI parsed but the step is not complete`};
+ return {board:y,viaCli:true};}
+function renew(b:Board,rt:RT):Board{for(const d of b.devices)if(d.net?.host?.mode==='dhcp'&&!d.net.lease)b=rt.dhcpRenew(b,d.id).board;return b;}
 
-function build(t:Tier,maxSteps:number){let b=unconfigured(t);const rt=createNetRuntime();let steps=0,viaCli=0;const titles:string[]=[];
+function build(t:Tier,maxSteps:number,vendor?:Vendor){let b=unconfigured(t,vendor);const rt=createNetRuntime();let steps=0,viaCli=0,gui=0;const titles:string[]=[],fallbacks:string[]=[];
  assert.ok(buildPlan(b).active,`${t}: plan recognises the factory-fresh build`);
- for(;steps<=maxSteps;steps++){const a=nextBestActions(b,{limit:1,rt})[0];if(!a||a.priority<60||!a.apply)break;
+ for(;steps<=maxSteps;steps++){const list=nextBestActions(b,{limit:40,rt});const a=list[0]&&list[0].priority>=60?list[0]:list.find(x=>x.id.startsWith('build:')); /* then the optional build steps (Wi-Fi, SSH management) too */if(!a||!a.apply)break;
   assert.ok(a.cli&&a.why&&a.verify,`${t}: advice "${a.title}" carries CLI, why and verify`);titles.push(a.title);
-  const r=applyAdvice(b,a,rt);b=renew(r.board,rt);if(r.viaCli)viaCli++;}
+  const r=applyAdvice(b,a,rt);b=renew(r.board,rt);if(r.viaCli)viaCli++;else if(r.why==='gui')gui++;else fallbacks.push(r.why!);}
  assert.ok(steps<=maxSteps,`${t}: converged in ${steps} steps (max ${maxSteps}); last: ${titles.slice(-3).join(' | ')}`);
- return {b,rt,steps,viaCli,titles};}
-function healthy(t:Tier,b:Board,rt:ReturnType<typeof createNetRuntime>){
+ return {b,rt,steps,viaCli,gui,fallbacks,titles};}
+function healthy(t:Tier,b:Board,rt:RT){
  const d=diagnose(b,{rt});assert.deepEqual(d.findings.filter(f=>f.severity==='error').map(f=>f.title),[],`${t}: doctor errors`);
  const c=buildCtx(b),prov=new Set(b.devices.filter(x=>isInternetNode(c,x)).map(x=>x.id));
  const hosts=b.devices.filter(h=>isHostDev(h)&&!prov.has(h.id)&&h.kind!=='ap');
@@ -50,19 +53,49 @@ function healthy(t:Tier,b:Board,rt:ReturnType<typeof createNetRuntime>){
  if(t==='data-center'){const s=hosts.filter(h=>h.kind==='server');const far=rt.hostAddress(b,s[s.length-1].id).ip!;assert.ok(rt.ping(b,s[0].id,far,{count:3}).ok,'server to server across the fabric (ECMP)');}
  return d;}
 
-for(const [t,max] of [['home',15],['small-business',25],['commercial',70],['enterprise',170],['data-center',60]] as [Tier,number][])
- test(`from scratch — ${t}: advisor walks a full build to a healthy network`,()=>{const r=build(t,max);healthy(t,r.b,r.rt);
-  assert.ok(!nextBestActions(r.b,{limit:20}).some(a=>a.priority>=60&&(a.kind==='setup'||a.kind==='fix')),`${t}: nothing important left`);
-  console.log(t,"steps",r.steps,"via IOS CLI",r.viaCli);if(t==="commercial"||t==="enterprise")assert.ok(r.viaCli>0,`${t}: some steps applied through the real IOS CLI (${r.viaCli}/${r.steps})`);});
+const VARIANTS:[Tier,Vendor|undefined,number,string][]=[
+ ['home',undefined,15,'consumer Wi-Fi router (GUI) + UniFi switch'],
+ ['small-business','cisco',25,'Firepower FTD + Catalyst 9300'],
+ ['small-business','mixed',25,'FortiGate + FortiSwitch'],
+ ['small-business','juniper',25,'FortiGate + Juniper EX2300'],
+ ['commercial','cisco',70,'FortiGate + Catalyst 9500/9300'],
+ ['commercial','aruba',70,'FortiGate + Aruba CX 8325/6300'],
+ ['commercial','juniper',70,'FortiGate + Juniper QFX/EX'],
+ ['enterprise','cisco',200,'Palo Alto + Catalyst + ISR'],
+ ['enterprise','juniper',200,'Palo Alto + Juniper QFX/EX access + ISR'],
+ ['enterprise','aruba',200,'Palo Alto + Aruba CX + ISR'],
+ ['data-center','cisco',60,'Nexus 9000 spine/leaf'],
+ ['data-center','mixed',60,'Arista 7050/7280 spine/leaf'],
+ ['data-center','juniper',60,'Juniper QFX spine/leaf'],
+ ['data-center','aruba',60,'Aruba CX spine/leaf']];
+for(const [t,v,max,label] of VARIANTS)
+ test(`from scratch — ${t}${v?` (${v})`:''}: ${label} — every step through the device's own CLI, healthy at the end`,()=>{const r=build(t,max,v);healthy(t,r.b,r.rt);
+  console.log(`${t}/${v??"default"}: steps ${r.steps}, via CLI ${r.viaCli}, GUI ${r.gui}, fallbacks ${r.fallbacks.length}`);for(const f of [...new Set(r.fallbacks.map(x=>x.slice(0,230)))].slice(0,6))console.log("   FB",f);
+  assert.deepEqual(r.fallbacks,[],`${t}/${v}: every non-GUI step applied through its CLI`);
+  {const left=nextBestActions(r.b,{limit:20,rt:r.rt}).filter(a=>a.priority>=60&&(a.kind==="setup"||a.kind==="fix")&&!a.id.startsWith("doctor:power:")); /* rack power redundancy is a hardware purchase, not configuration */assert.deepEqual(left.map(a=>`${a.priority} ${a.id} ${a.title}`),[],`${t}: nothing important left`);}});
 
-test('build advice speaks each device\'s own CLI (IOS, NX-OS, FortiOS, PAN-OS, FTD/ASA-style, GUI)',()=>{
- const pick=(t:Tier,re:RegExp)=>buildPlan(unconfigured(t)).steps.find(s=>re.test(s.id))!;
- assert.match(pick('commercial','build:gw:core-1,core-2:core-1'.length?/^build:gw:core-1,core-2:/:/x/).cli[0].lines.join('\n'),/interface Vlan10\n ip address 10\.\d+\.10\.2 255\.255\.255\.0\n standby 10 ip 10\.\d+\.10\.1/);
- assert.match(pick('commercial',/^build:nat:/).cli[0].lines.join('\n'),/config firewall policy[\s\S]*set nat enable/,'FortiGate NAT as a firewall policy');
- assert.match(pick('enterprise',/^build:nat:fw-1/).cli[0].lines.join('\n'),/set rulebase nat rules PAT/,'PAN-OS NAT rule');
- assert.match(pick('data-center',/^build:bgp:.*spine-1/).cli[0].lines.join('\n'),/feature bgp\nrouter bgp 65000[\s\S]*maximum-paths 64/,'NX-OS eBGP with ECMP');
- assert.match(pick('home',/^build:wan:/).cli[0].lines.join('\n'),/Web UI/,'consumer router: GUI steps');
- const s=pick('small-business',/^build:l2:acc-1/);assert.match(s.cli[0].lines.join('\n'),/switchport voice vlan 20[\s\S]*channel-group 1 mode active/);assert.match(s.verify.command,/show interfaces trunk/);
+test('build advice speaks each device\'s own CLI (IOS, NX-OS, EOS, Junos, AOS-CX, FortiOS, PAN-OS, FTD, GUI)',()=>{
+ const pick=(t:Tier,v:Vendor|undefined,re:RegExp)=>{const st=buildPlan(unconfigured(t,v)).steps.find(s=>re.test(s.id));assert.ok(st,`${t}/${v}: step ${re}`);return st!.cli.map(c=>c.lines.join('\n')).join('\n');};
+ assert.match(pick('commercial','cisco',/^build:gw:core-1,core-2:core-1/),/interface Vlan10\n ip address 10\.\d+\.10\.2 255\.255\.255\.0\n standby 10 ip 10\.\d+\.10\.1/,'IOS SVI + HSRP');
+ assert.match(pick('commercial','cisco',/^build:nat:/),/config firewall policy[\s\S]*set nat enable/,'FortiGate NAT as a firewall policy');
+ assert.match(pick('commercial','cisco',/^build:ospf:fw-1/),/config router ospf[\s\S]*set default-information-originate enable/,'FortiOS OSPF');
+ assert.match(pick('commercial','aruba',/^build:gw:core-1,core-2:core-1/),/interface vlan 10\n no shutdown\n ip address 10\.\d+\.10\.2\/24\n active-gateway ip 10\.\d+\.10\.1/,'AOS-CX active gateway');
+ assert.match(pick('enterprise','cisco',/^build:nat:fw-1/),/set rulebase nat rules PAT/,'PAN-OS NAT rule');
+ assert.match(pick('enterprise','juniper',/^build:gw:b1-dist-1,b1-dist-2:b1-dist-1/),/set interfaces irb unit 10 family inet address 10\.1\.10\.2\/24 vrrp-group 10 virtual-address 10\.1\.10\.1/,'Junos irb + VRRP');
+ assert.match(pick('data-center','cisco',/^build:bgp:.*spine-1/),/feature bgp\nrouter bgp 65000[\s\S]*maximum-paths 64/,'NX-OS eBGP with ECMP');
+ assert.match(pick('data-center','mixed',/^build:bgp:.*spine-1/),/router bgp 65000\n router-id \S+\n maximum-paths 64/,'EOS eBGP');
+ assert.match(pick('small-business','cisco',/^build:wan:/),/^system support diagnostic-cli/m,'FTD diagnostic CLI');
+ assert.match(pick('home',undefined,/^build:wan:/),/Web UI/,'consumer router: GUI steps');
+ const s=pick('small-business','cisco',/^build:l2:acc-1/);assert.match(s,/switchport voice vlan 20[\s\S]*channel-group 1 mode active/);
+});
+
+test('DHCP: `ip dhcp excluded-address` is global — typed before the pool exists, it still applies to the pool (IOS)',()=>{
+ const L=newLab();place(L,'router','R1','c8300-2n2s-4t2x');place(L,'switch','SW','c9300-48p');place(L,'workstation','PC1','optiplex-7010t');cable(L,'r1','Cu2','sw','Cu24');cable(L,'pc1','Cu1','sw','Cu1');
+ cli(L,'r1',['configure terminal','ip dhcp excluded-address 192.168.5.1 192.168.5.100','interface GigabitEthernet0/0/1','ip address 192.168.5.1 255.255.255.0','no shutdown','exit','ip dhcp pool P','network 192.168.5.0 255.255.255.0','default-router 192.168.5.1','end']);
+ assert.match(sh(L,'pc1','ipconfig /renew').out,/IPv4 Address[ .]*: 192\.168\.5\.101/);
+ // the engine honours the device-wide list even when a pool carries no exclusions of its own
+ const r1=L.b.devices.find(d=>d.id==='r1')!;r1.net!.dhcpPools=r1.net!.dhcpPools!.map(p=>({...p,excluded:[]}));r1.net!.dhcpExcluded=['192.168.5.1-192.168.5.150'];
+ const pc=L.b.devices.find(d=>d.id==='pc1')!;delete pc.net!.lease;assert.equal(L.rt.dhcpRenew(L.b,'pc1').board.devices.find(d=>d.id==='pc1')!.net!.lease!.ip,'192.168.5.151');
 });
 
 test('physical path advice: an over-length copper run gets a fibre/optic suggestion with its length',()=>{

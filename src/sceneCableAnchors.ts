@@ -88,11 +88,16 @@ export function worldSocket({mesh,side}:PortSocket):SceneAnchor{
 
 /** Jacket colours tuned for the light 3D environment. */
 export const CABLE_COLORS={
- 'cat6-ethernet':0x2f6fd6,'cat6a-ethernet':0x5b4fd0,'om4-lc-lc':0x12a5b8,'os2-lc-lc':0xd9a400,'sfp28-dac':0x3d434a,
+ 'cat5e-ethernet':0x9ca3af,'cat8-ethernet':0xea7a14,'om3-lc-lc':0x18c3d1,'om5-lc-lc':0x84cc16,'mpo16-om4':0x7c3aed,'cat6-ethernet':0x2f6fd6,'cat6a-ethernet':0x5b4fd0,'om4-lc-lc':0x12a5b8,'os2-lc-lc':0xd9a400,'sfp28-dac':0x3d434a,
  'stack-cable':0x4b5563,'qsfp28-4x25g-dac':0x1f2937,'qsfpdd-2x100g-dac':0x111827,'qsfp28-dac':0x2b3036,'qsfp56-dac':0x3a3340,'qsfpdd-dac':0x1f2a33,'qsfp28-aoc':0xff7a1a,'mpo12-om4':0x8e44ad,'mpo12-os2':0xc99a00,
  down:0xd23b3b,verified:0xf08c00,
 } as const;
 const sheath={
+ 'cat5e-ethernet':{color:CABLE_COLORS['cat5e-ethernet'],medium:'copper',gauge:.95,roughness:.55},
+ 'cat8-ethernet':{color:CABLE_COLORS['cat8-ethernet'],medium:'copper',gauge:1.3,roughness:.5},
+ 'om3-lc-lc':{color:CABLE_COLORS['om3-lc-lc'],medium:'fiber',gauge:.75,roughness:.42},
+ 'om5-lc-lc':{color:CABLE_COLORS['om5-lc-lc'],medium:'fiber',gauge:.75,roughness:.42},
+ 'mpo16-om4':{color:CABLE_COLORS['mpo16-om4'],medium:'fiber',gauge:1.2,roughness:.42},
  'cat6-ethernet':{color:CABLE_COLORS['cat6-ethernet'],medium:'copper',gauge:1,roughness:.55},
  'cat6a-ethernet':{color:CABLE_COLORS['cat6a-ethernet'],medium:'copper',gauge:1.12,roughness:.55},
  'om4-lc-lc':{color:CABLE_COLORS['om4-lc-lc'],medium:'fiber',gauge:.82,roughness:.42},

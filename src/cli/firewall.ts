@@ -3,10 +3,13 @@
    stateful ACLs (inter-zone default deny, intra-zone allow on PAN-OS) so the engine enforces them. */
 import {ports,type Board,type Device} from '../board.ts';
 import type {NetRuntime,AclRule} from '../net/types.ts';
+import {evalAcl} from '../net/features.ts';
 import {resolveIf,cliName,extOf,cloneNet,patchDevice,isIp,isMask,netOf,mask2len,len2mask,parseCidr,maskToWild,ip2n,n2ip,hostLabel,serialOf,uptimeOf,pidOf,hopsFrom,linkUp,type NetExt} from './common.ts';
 import {portStat,fmtMac,macFor} from '../portTelemetry.ts';
 import {specFor,showVersionLines,showLicenseLines} from '../specs/index.ts';
 import {hwStatus} from '../anatomy.ts';
+import * as P from './phys-show.ts';
+import {envOf} from './physical.ts';
 const hwOf=(d:Device)=>{try{return hwStatus(d) as unknown as {psus:{slot?:number|string;ok?:boolean;blank?:boolean;watts?:number}[];fans:{slot?:number|string;ok?:boolean;rpm:number}[];temps:{inlet:number;cpu:number;asic:number}};}catch{return {psus:[],fans:[],temps:{inlet:24,cpu:45,asic:52}};}};
 
 import type {CliSession,CliResult} from './ios.ts';
@@ -42,7 +45,7 @@ export function compileZones(n:NetExt,m:ZoneModel){
   for(const ip of ownIps)rules.push({action:'deny',src:'any',dst:`host ${ip}`});
   const pol=(B:string,net?:{net:string;mask:string})=>{for(const p of m.policies){if(p.disabled)continue;const fromOk=p.from.some(z=>z==='any'||z===A),toOk=p.to.some(z=>z==='any'||z===B);if(!fromOk||!toOk)continue;
    for(const s1 of p.src)for(const d1 of p.dst)for(const sv of p.svc.flatMap(svcOf)){const S=wildRule(s1,m.addresses),D=wildRule(d1,m.addresses);if(!S||!D)continue;
-    let dst=D;if(net){if(D.a==='any')dst={a:net.net,w:maskToWild(net.mask)};else if(!inNet(D,net.net,net.mask))continue;}
+    let dst=D;if(net){if(D.a==='any')dst={a:net.net,w:maskToWild(net.mask)};else if(!inNet(D,net.net,net.mask)){const dm=D.w?maskToWild(D.w):'255.255.255.255',dn=D.a.replace(/^host /,'');if(mask2len(dm)<=mask2len(net.mask)&&netOf(net.net,dm)===netOf(dn,dm))dst={a:net.net,w:maskToWild(net.mask)};else continue;}}
     rules.push({action:p.action==='allow'?'permit':'deny',...(sv.proto==='ip'?{}:{proto:sv.proto}),src:S.a,...(S.w?{srcWild:S.w}:{}),dst:dst.a,...(dst.w?{dstWild:dst.w}:{}),...(sv.dport?{dport:sv.dport}:{})});}}};
   // 2) specific zones, most specific networks first; default deny per destination zone
   for(const B of Z){if(B===A||B===dfltZone)continue;for(const x of [...info[B].nets].sort((a,b)=>mask2len(b.mask)-mask2len(a.mask))){pol(B,x);rules.push({action:'deny',src:'any',dst:x.net,dstWild:maskToWild(x.mask)});}}
@@ -55,9 +58,11 @@ export function compileZones(n:NetExt,m:ZoneModel){
  }
  // NAT: first source-NAT rule (dynamic IP and port on the egress interface address)
  const nr=m.natRules[0];if(n.nat)delete n.nat.overload;
- if(nr){const srcNets=nr.from.flatMap(z=>z==='any'?Z.flatMap(x=>info[x].nets):info[z]?.nets??[]);n.acls??={};n.acls['NAT-ZONE']={type:'standard',rules:srcNets.map((x,i)=>({seq:(i+1)*10,action:'permit' as const,src:x.net,srcWild:maskToWild(x.mask)}))};
+ if(nr){const same=m.natRules.filter(x=>x.iface===nr.iface);const fromZ=[...new Set(same.flatMap(x=>x.from))];const anySrc=same.some(x=>x.src.some(y=>/^(any|all)$/i.test(y)));const srcNets=fromZ.flatMap(z=>z==='any'?Z.flatMap(x=>info[x].nets):info[z]?.nets??[]);n.acls??={};
+  // source `all`/`any`: everything entering from the inside zones is translated, including networks learned by OSPF/BGP behind them
+  n.acls['NAT-ZONE']={type:'standard',rules:anySrc?[{seq:10,action:'permit' as const,src:'any'}]:srcNets.map((x,i)=>({seq:(i+1)*10,action:'permit' as const,src:x.net,srcWild:maskToWild(x.mask)}))};
   n.nat={...n.nat,overload:{acl:'NAT-ZONE',iface:nr.iface.split('.')[0]}};
-  for(const z of nr.from)for(const k of (z==='any'?Z.flatMap(x=>m.zones[x].members):m.zones[z]?.members??[]))if(k!==nr.iface)setIf(k,o=>{o.nat='inside';});setIf(nr.iface,o=>{o.nat='outside';});}
+  for(const z of fromZ)for(const k of (z==='any'?Z.flatMap(x=>m.zones[x].members):m.zones[z]?.members??[]))if(k!==nr.iface)setIf(k,o=>{o.nat='inside';});setIf(nr.iface,o=>{o.nat='outside';});}
  (n as NetExt&{fwModel?:ZoneModel}).fwModel=m;
 }
 type Sess={proto:string;src:string;dst:string;sport?:number;dport?:number;ingress:string};
@@ -70,7 +75,7 @@ type FosNode={settings:Record<string,string[]>;sections:Record<string,FosSection
 const nodeNew=():FosNode=>({settings:{},sections:{}});const secNew=():FosSection=>({settings:{},edits:{},order:[]});
 const FOS:Record<string,{keys:string[];table:boolean;subs?:Record<string,string[]>}>={
  'system global':{table:false,keys:['hostname','admintimeout','timezone','admin-sport','admin-ssh-port','alias']},
- 'system interface':{table:true,keys:['ip','allowaccess','alias','role','mode','status','description','vdom','type','interface','vlanid','device-identification','mtu-override','mtu']},
+ 'system interface':{table:true,keys:['ip','allowaccess','alias','role','mode','status','description','vdom','type','interface','vlanid','device-identification','mtu-override','mtu','speed','lldp-transmission','lldp-reception','forward-error-correction']},
  'system zone':{table:true,keys:['interface','intrazone','description']},
  'router static':{table:true,keys:['dst','gateway','device','distance','status','comment']},
  'firewall address':{table:true,keys:['subnet','type','comment','associated-interface']},
@@ -83,7 +88,9 @@ const FOS:Record<string,{keys:string[];table:boolean;subs?:Record<string,string[
  'system snmp sysinfo':{table:false,keys:['status','location','contact-info','description']},
  'system dns':{table:false,keys:['primary','secondary','domain']},
  'switch vlan':{table:true,keys:['description','dhcp-snooping','igmp-snooping']},
- 'switch interface':{table:true,keys:['native-vlan','allowed-vlans','untagged-vlans','description','stp-state','edge-port','snmp-index']},
+ 'switch interface':{table:true,keys:['native-vlan','allowed-vlans','untagged-vlans','description','stp-state','edge-port','snmp-index','speed','poe-status','lldp-status','storm-control-policy']},
+ 'switch trunk':{table:true,keys:['members','mode','description']},
+ 'router ospf':{table:false,keys:['router-id','default-information-originate','passive-interface'],subs:{area:['type'],network:['prefix','area']}},
  'switch-controller managed-switch':{table:true,keys:['fsw-wan1-peer','fsw-wan1-admin','description','name']},
  'wireless-controller wtp':{table:true,keys:['admin','wtp-profile','name']},
 };
@@ -93,14 +100,28 @@ function decompileFos(d:Device):FosNode{const n=extOf(d);const root=nodeNew();co
  const set=(name:string,edit:string,kv:Record<string,string[]>,sub?:Record<string,FosSection>)=>{const s1=sec(name);s1.edits[edit]={settings:kv,sections:sub??{}};s1.order.push(edit);};
  sec('system global').edits['']={settings:{hostname:[hostLabel(d)]},sections:{}};
  const names:Record<string,string>={};const outside=Object.entries(n.ifaces??{}).find(([,c])=>c.nat==='outside')?.[0]??n.nat?.overload?.iface;
- for(const [p,c] of Object.entries(n.ifaces??{})){if(!ports(d).includes(p))continue;const nm=cliName(d,p);if(c.ip){set('system interface',nm,{ip:[c.ip,c.mask!],allowaccess:p===outside?['ping']:['ping','https','ssh'],...(c.description?{alias:[c.description]}:{})});names[p]=nm;}
+ for(const [p,c] of Object.entries(n.ifaces??{})){if(!ports(d).includes(p))continue;const nm=cliName(d,p);if(c.ip){const cx=c as {mtu?:number};set('system interface',nm,{ip:[c.ip,c.mask!],allowaccess:p===outside?['ping']:['ping','https','ssh'],...(c.description?{alias:[c.description]}:{}),...(c.speed&&c.speed!=='auto'?{speed:[`${c.speed}${c.duplex==='half'?'half':'full'}`]}:{}),...(cx.mtu?{'mtu-override':['enable'],mtu:[String(cx.mtu)]}:{})});names[p]=nm;}
   for(const [vid,sb] of Object.entries(c.sub??{})){if(!sb.ip)continue;const vn=`vlan${vid}`;set('system interface',vn,{vdom:['root'],ip:[sb.ip,sb.mask],allowaccess:['ping','https','ssh'],type:['vlan'],interface:[nm],vlanid:[vid]});names[`${p}.${vid}`]=vn;}}
+ if(d.kind==='switch'){for(const [v,nm] of Object.entries(n.vlans??{}))set('switch vlan',v,{description:[nm]});
+  for(const [v,x] of Object.entries(n.svis??{}))if(x.ip&&x.mask)set('system interface',`vlan${v}`,{vlanid:[v],interface:['internal'],ip:[x.ip,x.mask],allowaccess:['ping','https','ssh']});
+  for(const p of ports(d)){const pf=d.portProfiles?.[p];if(!pf)continue;const nat=n.ifaces?.[p]?.nativeVlan;set('switch interface',cliName(d,p),pf.mode==='access'?{'native-vlan':[String(pf.vlan)]}:{...(nat&&nat!==1?{'native-vlan':[String(nat)]}:{}),'allowed-vlans':pf.allowed.filter(v=>v!==nat).map(String)});}}
  (n.routes??[]).forEach((r,i)=>set('router static',String(i+1),{...(r.mask==='0.0.0.0'?{}:{dst:[r.prefix,r.mask]}),gateway:[r.nextHop]}));
  (n.dhcpPools??[]).forEach((p,i)=>{const k=Object.entries(names).find(([key])=>{const x=ifNets(n).find(y=>y.key===key);return x&&netOf(x.ip,p.mask)===p.network;})?.[0];if(!k)return;const ex=new Set(p.excluded??[]);const hosts=2**(32-mask2len(p.mask));let a='',z='';for(let x=ip2n(p.network)+1;x<ip2n(p.network)+hosts-1;x++)if(!ex.has(n2ip(x))){if(!a)a=n2ip(x);z=n2ip(x);}
   set('system dhcp server',String(i+1),{...(p.dns?{'dns-server1':[p.dns]}:{}),...(p.gateway?{'default-gateway':[p.gateway]}:{}),netmask:[p.mask],interface:[names[k]]},{'ip-range':{settings:{},edits:{'1':{settings:{'start-ip':[a],'end-ip':[z]},sections:{}}},order:['1']}});});
  for(const u of n.users??[])set('system admin',u.name,{accprofile:[u.privilege===15?'super_admin':'prof_admin'],...(u.secret?{password:[u.secret]}:{})});
  const inside=Object.keys(names).filter(k=>k!==outside);let id=1;
+ // interface ACLs (e.g. guest / camera isolation on VLAN sub-interfaces) become ordered policies from that interface
+ const addrName=(a?:string,w?:string)=>{if(!a||a==='any')return 'all';const ip=a.replace(/^host /,''),len=a.startsWith('host ')?32:mask2len(maskToWild(w&&isIp(w)?w:'0.0.0.0'));const nm=`net-${ip}-${len}`;if(!sec('firewall address').edits[nm])set('firewall address',nm,{subnet:[ip,len2mask(len)]});return nm;};
+ const svcOf2=(r:AclRule)=>!r.proto||r.proto==='ip'?'ALL':r.proto==='icmp'?'ALL_ICMP':r.dport===80?'HTTP':r.dport===443?'HTTPS':r.dport===22?'SSH':r.dport===53?'DNS':r.dport!==undefined?`${r.proto}/${r.dport}`:'ALL';
+ for(const k of Object.keys(names)){const [p,sb]=k.split('.');const c=n.ifaces?.[p];const x=(sb?c?.sub?.[sb]:c) as {aclIn?:string}|undefined;const acl=x?.aclIn?n.acls?.[x.aclIn]:undefined;if(!acl)continue;
+  const dsts=[...(outside&&names[outside]&&k!==outside?[names[outside]]:[]),...Object.keys(names).filter(o=>o!==k&&o!==outside).map(o=>names[o])];
+  for(const r of [...acl.rules].sort((a,z)=>a.seq-z.seq))set('firewall policy',String(id++),{name:[`${x!.aclIn}-${r.seq}`],srcintf:[names[k]],dstintf:dsts,srcaddr:[addrName(r.src,r.srcWild)],dstaddr:[acl.type==='standard'?'all':addrName(r.dst,r.dstWild)],action:[r.action==='permit'?'accept':'deny'],schedule:['always'],service:[svcOf2(r)],...(r.action==='permit'&&n.nat?.overload&&outside&&k!==outside?{nat:['enable']}:{})});
+  set('firewall policy',String(id++),{name:[`${x!.aclIn}-implicit-deny`],srcintf:[names[k]],dstintf:dsts,srcaddr:['all'],dstaddr:['all'],action:['deny'],schedule:['always'],service:['ALL']});}
  if(outside&&names[outside]&&inside.length)set('firewall policy',String(id++),{name:['LAN-to-WAN'],srcintf:inside.map(k=>names[k]),dstintf:[names[outside]],srcaddr:['all'],dstaddr:['all'],action:['accept'],schedule:['always'],service:['ALL'],...(n.nat?.overload?{nat:['enable']}:{})});
+ // a stateless interface ACL also blocks the replies of traffic sent *to* that interface's network: deny those flows explicitly
+ for(const X of Object.keys(names)){const [p,sb]=X.split('.');const c=n.ifaces?.[p];const xa=(sb?c?.sub?.[sb]:c) as {aclIn?:string;ip?:string;mask?:string}|undefined;const acl=xa?.aclIn?n.acls?.[xa.aclIn]:undefined;if(!acl||!xa?.ip||!xa.mask)continue;
+  for(const Y of Object.keys(names)){if(Y===X||Y===outside)continue;const [py,sy]=Y.split('.');const cy=n.ifaces?.[py];const ya=(sy?cy?.sub?.[sy]:cy) as {ip?:string;mask?:string}|undefined;if(!ya?.ip||!ya.mask)continue;
+   const r=evalAcl(acl,{src:n2ip(ip2n(netOf(xa.ip,xa.mask))+5),dst:n2ip(ip2n(netOf(ya.ip,ya.mask))+5),proto:'icmp'});if(!r.permit)set('firewall policy',String(id++),{name:[`${xa.aclIn}-return-${names[Y]}`],srcintf:[names[Y]],dstintf:[names[X]],srcaddr:['all'],dstaddr:['all'],action:['deny'],schedule:['always'],service:['ALL']});}}
  if(inside.length>1)set('firewall policy',String(id++),{name:['internal'],srcintf:inside.map(k=>names[k]),dstintf:inside.map(k=>names[k]),srcaddr:['all'],dstaddr:['all'],action:['accept'],schedule:['always'],service:['ALL']});
  return root;}
 export const fortiosConfig=(d:Device)=>renderFos(fosRoot(d),'',FOS);
@@ -135,6 +156,9 @@ export function runFortios(b:Board,d:Device,session:CliSession,raw:string,rt?:Ne
   if((m=line.match(/^execute traceroute (\S+)$/))){if(!rt)return out('% network engine not loaded');const r=rt.traceroute(b,d.id,m[1]);return out([`traceroute to ${m[1]} (${m[1]}), 32 hops max, 3 probe packets per hop, 84 byte packets`,...hopsFrom(r.output,r.events,r).map((h,i)=>` ${i+1}  ${h?`${h}  0.${300+i*90} ms  0.${280+i*90} ms  0.${270+i*90} ms`:'*  *  *'}`)].join('\n'),b,{events:r.events});}
   if(line==='execute dhcp lease-list')return out((extOf(d).dhcpPools??[]).map(p=>`${fosIfName(d,poolIface(d,p.network,p.mask)??'')}\n  IP                MAC-Address          Hostname   VCI  Expiry\n`+b.devices.filter(x=>x.net?.lease&&p.network&&netOf(x.net.lease.ip,p.mask)===p.network).map(x=>`  ${x.net!.lease!.ip.padEnd(17)} ${fmtMac(macFor(x.id,'Cu1')).padEnd(20)} ${hostLabel(x).padEnd(10)}      ${new Date(Date.now()+86400000).toUTCString().slice(0,25)}`).join('\n')).join('\n'));
   if(/^execute (backup|reboot|factoryreset)/.test(line))return out(line.includes('reboot')?'This operation will reboot the system !\nDo you want to continue? (y/n)y\n\nSystem is rebooting...':'Command completed.');
+  if(line==='get system sensor'||line==='execute sensor list'||line==='diagnose hardware sysinfo sensor')return out(P.fosSensors(b,d));
+  {const nm2=line.match(/^diagnose hardware deviceinfo nic(?: (\S+))?$/);if(nm2){if(!nm2[1])return out(ports(d).map(p=>cliName(d,p)).join('\n'));const p=resolveIf(d,nm2[1]);if(!p)return out(`Invalid NIC name: ${nm2[1]}`);return out(P.fosNic(b,d,cliName(d,p),p));}}
+  if(line==='diagnose sys logdisk usage'||line==='execute log display')return out(P.envSyslog(b,d).map((l,i)=>`${i+1}: date=${new Date().toISOString().slice(0,10)} logid="0100022${i}" type="event" subtype="system" level="critical" msg="${l.replace(/^%[^:]+: /,'')}"`).join('\n')||'0 logs found.');
   if(line==='get hardware status')return out([`Model name: FortiGate-${String(specFor(d)?.model??d.modelKey).replace(/^FortiGate[- ]?/,'')}`,'ASIC version: SOC4','ASIC SRAM: 64M','CPU: ARMv8',`Number of CPUs: 8`,`RAM: ${(specFor(d)?.dramGB??8)*1024} MB`,'Compact Flash: 15331 MB /dev/mmcblk0','Hard disk: not available','USB Flash: not available','Network Card chipset: FortiASIC NP6XLITE Adapter (rev.)'].join('\n'));
   if(line==='get system performance status'){const ss=sessionsOf(rt,d.id).length;const u=uptimeOf(d);const h=hwOf(d);return out([`CPU states: 0% user 1% system 0% nice 99% idle 0% iowait 0% irq 0% softirq`,...Array.from({length:4},(_,i)=>`CPU${i} states: 0% user ${i===0?2:0}% system 0% nice ${i===0?98:100}% idle 0% iowait 0% irq 0% softirq`),`Memory: ${(specFor(d)?.dramGB??8)*1048576}k total, ${Math.round((specFor(d)?.dramGB??8)*1048576*0.38)}k used (38.0%), ${Math.round((specFor(d)?.dramGB??8)*1048576*0.62)}k free (62.0%)`,`Average network usage: ${ss*12} / ${ss*9} kbps in 1 minute`,`Average sessions: ${ss} sessions in 1 minute`,`Average session setup rate: ${ss?1:0} sessions per second in last 1 minute`,`Virus caught: 0 total in 1 minute`,`IPS attacks blocked: 0 total in 1 minute`,`Uptime: ${u.days} days,  ${u.h} hours,  ${u.m} minutes`,`(lab) inlet ${h.temps.inlet}°C, CPU ${h.temps.cpu}°C`].join('\n'));}
   if(line==='get system license'||line==='get license status'||line==='diagnose autoupdate versions')return out(showLicenseLines({...d}).join('\n'));
@@ -171,6 +195,12 @@ function validateFos(d:Device,path:{sec:string;edit?:string}[],k:string,v:string
  if(top==='system interface'&&k==='interface'&&!resolveIf(d,v[0])&&!(d.kind==='switch'&&v[0]==='internal'))return `entry not found in datasource\nvalue parse error before '${v[0]}'\nCommand fail. Return code -3`;
  if(['srcaddr','dstaddr'].includes(k)){const names=['all',...Object.keys(root.sections['firewall address']?.edits??{})];const badA=v.find(x=>!names.includes(x));if(badA)return `entry not found in datasource\nvalue parse error before '${badA}'\nCommand fail. Return code -3`;}
  if(k==='service'){const badS=v.find(x=>!knownService(x));if(badS)return `entry not found in datasource\nvalue parse error before '${badS}'\nCommand fail. Return code -3`;}
+ if((k==='router-id'||(k==='area'&&top==='router ospf'))&&!isIp(v[0]))return `value parse error before '${v[0]}'\nCommand fail. Return code -651`;
+ if(k==='prefix'&&!ipMask(v))return `invalid ip address ${v.join(' ')}\nvalue parse error before '${v[0]}'\nCommand fail. Return code -651`;
+ if(k==='mode'&&top==='switch trunk'&&!['static','lacp-active','lacp-passive','fortinet-trunk'].includes(v[0]))return `value parse error before '${v[0]}'\nCommand fail. Return code -651`;
+ if(k==='members'&&top==='switch trunk'){const badM=v.find(x=>!resolveIf(d,x));if(badM)return `entry not found in datasource\nvalue parse error before '${badM}'\nCommand fail. Return code -3`;}
+ if(k==='speed'&&!/^(auto|10half|10full|100half|100full|1000full|1000auto|2500auto|10000full|10000auto|25000full|40000full|100000full)$/.test(v[0]))return `value parse error before '${v[0]}'\nCommand fail. Return code -651`;
+ if(k==='mtu'&&!(+v[0]>=68&&+v[0]<=9216))return `value parse error before '${v[0]}'\nCommand fail. Return code -651`;
  if(k==='action'&&!['accept','deny','ipsec'].includes(v[0]))return `value parse error before '${v[0]}'\nCommand fail. Return code -651`;
  if(k==='allowaccess'){const bad=v.find(x=>!['ping','https','ssh','http','telnet','snmp','fgfm','radius-acct','probe-response','fabric','ftm'].includes(x));if(bad)return `value parse error before '${bad}'\nCommand fail. Return code -651`;}
  if(['nat','status','ntpsync','intrazone'].includes(k)&&!['enable','disable','allow','deny'].includes(v[0]))return `value parse error before '${v[0]}'\nCommand fail. Return code -651`;
@@ -192,14 +222,19 @@ export function compileFortios(d:Device,root:FosNode):NetExt&{fosHostname?:strin
  for(const [nm,node] of Object.entries(ifs)){const st=node.settings;let key:string|undefined;
   if(st.vlanid&&st.interface&&st.interface[0]==='internal'&&d.kind==='switch'){const vid=st.vlanid[0];const ip=st.ip?(st.ip.length>=2?{ip:st.ip[0],mask:st.ip[1]}:parseCidr(st.ip[0])!):undefined;n.svis??={};n.svis[vid]={...(n.svis[vid]??{}),...(ip?{ip:ip.ip,mask:ip.mask}:{})};if(st.status?.[0]==='down')n.svis[vid].shutdown=true;n.vlans??={};n.vlans[vid]??=`VLAN${vid}`;key=`Vlan${vid}`;keyOf[nm]=key;mgmt[key]=st.allowaccess??[];continue;}
   if(st.vlanid&&st.interface){const parent=resolveIf(d,st.interface[0]);if(!parent)continue;const vid=st.vlanid[0];key=`${parent}.${vid}`;n.ifaces??={};const c=n.ifaces[parent]??={};c.sub??={};const ip=st.ip?(st.ip.length>=2?{ip:st.ip[0],mask:st.ip[1]}:(()=>{const x=parseCidr(st.ip[0])!;return {ip:x.ip,mask:x.mask};})()):undefined;c.sub[vid]={vlan:Number(vid),ip:ip?.ip??'',mask:ip?.mask??''};}
-  else{const p=resolveIf(d,nm);if(!p)continue;key=p;n.ifaces??={};const c=n.ifaces[p]??={};if(st.ip){const x=st.ip.length>=2?{ip:st.ip[0],mask:st.ip[1]}:parseCidr(st.ip[0])!;c.ip=x.ip;c.mask=x.mask;}if(st.alias)c.description=st.alias[0];if(st.status?.[0]==='down')disabled.add(p);else disabled.delete(p);}
+  else if(st.type?.[0]==='loopback'&&st.ip){const x=st.ip.length>=2?{ip:st.ip[0],mask:st.ip[1]}:parseCidr(st.ip[0])!;n.loopbacks??={};n.loopbacks[nm.replace(/^loopback/i,'')||'0']={ip:x.ip,mask:x.mask};continue;}
+  else{const p=resolveIf(d,nm);if(!p)continue;key=p;n.ifaces??={};const c=n.ifaces[p]??={};if(st.ip){const x=st.ip.length>=2?{ip:st.ip[0],mask:st.ip[1]}:parseCidr(st.ip[0])!;c.ip=x.ip;c.mask=x.mask;}if(st.alias)c.description=st.alias[0];applyFosPhys(c,st);if(st.status?.[0]==='down')disabled.add(p);else disabled.delete(p);}
   keyOf[nm]=key;mgmt[key]=(st.allowaccess??[]);}
  if(d.kind==='switch'){const vl=S('switch vlan')?.edits??{};n.vlans??={};for(const [id,e] of Object.entries(vl))n.vlans[id]=e.settings.description?.[0]??`VLAN${id}`;
   const pp:Record<string,{mode:'access';vlan:number}|{mode:'trunk';allowed:number[]}>={...(d.portProfiles??{})};const expand=(v:string[])=>v.flatMap(x=>{const [a,z]=x.split('-').map(Number);return Array.from({length:(z??a)-a+1},(_,i)=>a+i);});
   for(const [pn,e] of Object.entries(S('switch interface')?.edits??{})){const p=resolveIf(d,pn);if(!p)continue;const nat=Number(e.settings['native-vlan']?.[0]??1);const al=expand(e.settings['allowed-vlans']??[]);n.ifaces??={};const c=n.ifaces[p]??={};if(e.settings.description)c.description=e.settings.description[0];
-   if(al.length){pp[p]={mode:'trunk',allowed:[...new Set([nat,...al])].sort((a,b)=>a-b)};c.nativeVlan=nat;}else{pp[p]={mode:'access',vlan:nat};delete c.nativeVlan;}}
+   applyFosPhys(c,e.settings);
+   if(al.length){const hasNat=Boolean(e.settings['native-vlan']);pp[p]={mode:'trunk',allowed:[...new Set([...(hasNat?[nat]:[]),...al])].sort((a,b)=>a-b)};if(hasNat&&nat!==1)c.nativeVlan=nat;else delete c.nativeVlan;}else{pp[p]={mode:'access',vlan:nat};delete c.nativeVlan;}}
+  let tid=0;for(const [,e] of Object.entries(S('switch trunk')?.edits??{})){tid++;const md=e.settings.mode?.[0];for(const x of e.settings.members??[]){const p=resolveIf(d,x);if(!p)continue;n.ifaces??={};(n.ifaces[p]??={}).channelGroup={id:tid,mode:md==='lacp-passive'?'passive':md==='lacp-active'?'active':'on'};}}
   (n as {__pp?:unknown}).__pp=pp;}
  n.routes=Object.values(S('router static')?.edits??{}).filter(e=>e.settings.status?.[0]!=='disable'&&e.settings.gateway).map(e=>{const dst=e.settings.dst;const x=dst?(dst.length>=2?{ip:dst[0],mask:dst[1]}:parseCidr(dst[0])!):{ip:'0.0.0.0',mask:'0.0.0.0'};return {prefix:netOf(x.ip,x.mask),mask:x.mask,nextHop:e.settings.gateway![0],...(e.settings.distance?{ad:Number(e.settings.distance[0])}:{})};});
+ {const o=G('router ospf');const nets=Object.values(root.sections['router ospf']?.edits['']?.sections.network?.edits??{}).map(e=>{const pr=e.settings.prefix;const x=pr?(pr.length>=2?{ip:pr[0],mask:pr[1]}:parseCidr(pr[0])!):undefined;return x?{net:netOf(x.ip,x.mask),wildcard:maskToWild(x.mask),area:ip2n(e.settings.area?.[0]??'0.0.0.0')}:undefined;}).filter((x):x is {net:string;wildcard:string;area:number}=>!!x);
+  if(o&&(o['router-id']||nets.length))n.ospf={pid:1,...(o['router-id']?{routerId:o['router-id'][0]}:{}),networks:nets,...(o['default-information-originate']?.[0]==='enable'||o['default-information-originate']?.[0]==='always'?{defaultOriginate:o['default-information-originate'][0]==='always'?'always' as const:true}:{})};else delete n.ospf;}
  n.dhcpPools=Object.entries(S('system dhcp server')?.edits??{}).flatMap(([id,e])=>{const st=e.settings;const key=keyOf[st.interface?.[0]??''];const ifn=key?ifNets(n).find(x=>x.key===key):undefined;const mask=st.netmask?.[0]??ifn?.mask;if(!ifn||!mask)return [];const net=netOf(ifn.ip,mask);
   const ranges=Object.values(e.sections['ip-range']?.edits??{}).map(r=>[ip2n(r.settings['start-ip']?.[0]??'0.0.0.0'),ip2n(r.settings['end-ip']?.[0]??'0.0.0.0')]);const hosts=2**(32-mask2len(mask));const excl:string[]=[];
   for(let x=ip2n(net)+1;x<ip2n(net)+hosts-1&&excl.length<4096;x++)if(ranges.length&&!ranges.some(([a,z])=>x>=a&&x<=z))excl.push(n2ip(x));
@@ -259,7 +294,8 @@ export function runPanos(b:Board,d:Device,session:CliSession,raw:string,rt?:NetR
  if(s.mode!=='config'){
   if(line==='configure')return {board:b,session:{...s,mode:'config',port:'',candidate:[...panosCommitted(d)]},output:'Entering configuration mode\n[edit]'};
   if(line==='show system info'&&specFor(d))return out(showVersionLines({...d}).join('\n'));
-  if(line==='show system environmentals'){const h=hwOf(d);const t=h.temps;return out(['-------- Thermal --------','Slot   Description                       Alarm   Degrees C   Min C   Max C','-----  --------------------------------  ------  ----------  ------  ------',`1      Temperature @ inlet                False   ${t.inlet.toFixed(1).padStart(10)}  0.0     60.0`,`1      Temperature @ CPU                  False   ${t.cpu.toFixed(1).padStart(10)}  0.0     85.0`,`1      Temperature @ dataplane ASIC       False   ${t.asic.toFixed(1).padStart(10)}  0.0     90.0`,'','-------- Fan Speed --------','Slot   Description              Alarm   RPMs   Min RPM',...h.fans.map((f,i)=>`1      Fan #${i+1} RPM                ${f.ok===false?'True ':'False'}   ${String(f.rpm).padStart(5)}  1000`),'','-------- Power Supplies --------','Slot   Description              Alarm   Inserted',...h.psus.map((p,i)=>`1      Power Supply #${i+1} (${i?'right':'left'})   ${p.ok===false&&!p.blank?'True ':'False'}   ${p.blank?'False':'True'}`)].join('\n'));}
+  if(line==='show system environmentals'){const e=envOf(b,d);return out(['-------- Thermal --------','Slot   Description                       Alarm   Degrees C   Min C   Max C','-----  --------------------------------  ------  ----------  ------  ------',...e.temps.map(t=>`1      Temperature @ ${t.name.padEnd(20)}   ${t.state==='ok'?'False':'True '}   ${t.value.toFixed(1).padStart(10)}  0.0     ${t.crit.toFixed(1)}`),'','-------- Fan Speed --------','Slot   Description              Alarm   RPMs   Min RPM',...e.fans.map(f=>`1      Fan #${f.slot} RPM                ${f.state==='ok'?'False':'True '}   ${String(f.rpm).padStart(5)}  1000`),'','-------- Power Supplies --------','Slot   Description              Alarm   Inserted',...e.psus.map(x=>`1      Power Supply #${x.slot} (${x.slot===1?'left':'right'})   ${x.state==='failed'?'True ':'False'}   ${x.state==='absent'||x.state==='blank'?'False':'True'}`),...(e.alarms.length?['','-------- Alarms --------',...e.alarms.map(a=>`${a.sev.toUpperCase()}: ${a.text}`)]:[])].join('\n'));}
+  if(line==='show system environmentals'&&false){const h=hwOf(d);const t=h.temps;return out(['-------- Thermal --------','Slot   Description                       Alarm   Degrees C   Min C   Max C','-----  --------------------------------  ------  ----------  ------  ------',`1      Temperature @ inlet                False   ${t.inlet.toFixed(1).padStart(10)}  0.0     60.0`,`1      Temperature @ CPU                  False   ${t.cpu.toFixed(1).padStart(10)}  0.0     85.0`,`1      Temperature @ dataplane ASIC       False   ${t.asic.toFixed(1).padStart(10)}  0.0     90.0`,'','-------- Fan Speed --------','Slot   Description              Alarm   RPMs   Min RPM',...h.fans.map((f,i)=>`1      Fan #${i+1} RPM                ${f.ok===false?'True ':'False'}   ${String(f.rpm).padStart(5)}  1000`),'','-------- Power Supplies --------','Slot   Description              Alarm   Inserted',...h.psus.map((p,i)=>`1      Power Supply #${i+1} (${i?'right':'left'})   ${p.ok===false&&!p.blank?'True ':'False'}   ${p.blank?'False':'True'}`)].join('\n'));}
   if(line==='show license info'||line==='request license info')return out(showLicenseLines({...d}).join('\n'));
   if(line==='show system info')return out([`hostname: ${hostLabel(d)}`,`ip-address: ${ifNets(extOf(d))[0]?.ip??'unknown'}`,'netmask: 255.255.255.0',`mac-address: ${fmtMac(macFor(d.id,'mgmt'))}`,`time: ${new Date().toUTCString()}`,`uptime: ${uptimeOf(d).days} days, ${uptimeOf(d).h}:${String(uptimeOf(d).m).padStart(2,'0')}:00`,'family: 3200',`model: ${pidOf(d)}`,`serial: 0120010${serialOf(d,'').slice(0,5)}`,'sw-version: 10.2.7-h3','app-version: 8812-8612','threat-version: 8812-8612','operational-mode: normal'].join('\n'));
   if(line==='show interface all'){const n=extOf(d);const z=(n as {fwModel?:ZoneModel}).fwModel?.zones??{};const zoneOf=(k:string)=>Object.entries(z).find(([,x])=>x.members.includes(k))?.[0]??'';
@@ -337,6 +373,8 @@ export function compilePanos(d:Device,lines:string[]):{ok:true;net:NetExt;hostna
   else if((m=j.match(/^network interface loopback units loopback\.(\d+) ip (.+)$/))){const c=parseCidr(listOf(m[2])[0]);if(!c){errs.push(` loopback.${m[1]} ip invalid`);continue;}n.loopbacks??={};n.loopbacks[m[1]]={ip:c.ip,mask:c.mask};}
   else if((m=j.match(/^network virtual-router \S+ protocol ospf (router-id (\S+)|enable (yes|no)|allow-redist-default-route (yes|no)|area (\S+) interface (\S+)(?: enable (yes|no)| passive (yes|no))?|area (\S+))$/))){
    if(m[2])ospfTmp.rid=m[2];if(m[3])ospfTmp.on=m[3]==='yes';if(m[4])ospfTmp.orig=m[4]==='yes';if(m[5]&&m[6]&&m[7]!=='no')ospfTmp.ifs.push({area:m[5],ifn:m[6],passive:m[8]==='yes'});}
+  else if((m=j.match(/^network interface ethernet (\S+) (link-speed (auto|10|100|1000|10000|25000|40000|100000)|link-duplex (auto|full|half))$/))){const k=resolveIf(d,m[1]);if(!k){errs.push(` network -> interface -> ethernet -> ${m[1]} is not a valid reference`);continue;}n.ifaces??={};const x=n.ifaces[k]??={};if(m[3]){if(m[3]==='auto')delete x.speed;else x.speed=m[3] as never;}if(m[4]){if(m[4]==='auto')delete x.duplex;else x.duplex=m[4] as never;}}
+  else if((m=j.match(/^network interface ethernet (\S+) layer3 mtu (\d+)$/))){const k=resolveIf(d,m[1]);const v=+m[2];if(!k||v<576||v>9192){errs.push(` network -> interface -> ethernet -> ${m[1]} -> layer3 -> mtu '${m[2]}' is invalid (576-9192)`);continue;}n.ifaces??={};((n.ifaces[k]??={}) as {mtu?:number}).mtu=v;}
   else if((m=j.match(/^network interface ethernet (\S+) link-state (up|down|auto)$/))){const k=resolveIf(d,m[1]);if(k){if(m[2]==='down')disabled.add(k);else disabled.delete(k);}}
   else if((m=j.match(/^network interface ethernet (\S+) layer3$/))){}
   else if((m=j.match(/^network profiles interface-management-profile (\S+) (ping|ssh|https|http|telnet|snmp|response-pages) (yes|no)$/))){if(m[3]==='yes')(profiles[m[1]]??=[]).push(m[2]);}
@@ -380,3 +418,11 @@ export function firewallWords(d:Device,s:CliSession,lead:string,f:'fortios'|'pan
  return s.mode==='config'?(l===''?[['set','Set a parameter'],['delete','Delete a node'],['show','Display information'],['commit','Commit configuration'],['validate','Validate candidate configuration'],['revert','Revert candidate configuration'],['run','Run an operational command'],['exit','Exit from configuration mode']]:l==='set'?[['deviceconfig',''],['network',''],['zone',''],['rulebase',''],['address',''],['mgt-config',''],['shared','']]:l==='set network interface ethernet'?ports(d).map(p=>[cliName(d,p),'']):[])
   :(l===''?[['configure','Manipulate software configuration information'],['show','Display operational information'],['ping','Ping hosts and networks'],['traceroute','Print route packets take to network host'],['test','Test the configuration'],['exit','Exit this session']]:l==='show'?[['interface',''],['routing',''],['session',''],['system',''],['running',''],['arp',''],['config','']]:[]);}
 void linkUp;void len2mask;
+
+/** FortiOS/FortiSwitchOS physical keys → interface config (speed, MTU, FEC, LLDP, PoE, storm-control). */
+function applyFosPhys(c:Record<string,unknown>,st:Record<string,string[]>){const x=c as {speed?:string;duplex?:string;mtu?:number;fec?:string;lldp?:{tx?:boolean;rx?:boolean};poe?:{mode:string};storm?:{broadcast?:number}};
+ const sp=st.speed?.[0];if(sp&&sp!=='auto'){const m=sp.match(/^(\d+)(full|half|auto)$/);if(m){x.speed=m[1];if(m[2]!=='auto')x.duplex=m[2];}}else{delete x.speed;delete x.duplex;}
+ if(st['mtu-override']?.[0]==='enable'&&st.mtu)x.mtu=Number(st.mtu[0]);else delete x.mtu;
+ const fec=st['forward-error-correction']?.[0];if(fec)x.fec=fec==='rs-fec'||fec==='cl91-rs-fec'?'rs':fec==='base-r'||fec==='cl74-fc-fec'?'fc':fec==='disable'?'off':'auto';else delete x.fec;
+ const tx=st['lldp-transmission']?.[0],rx=st['lldp-reception']?.[0],ls=st['lldp-status']?.[0];if(tx==='disable'||rx==='disable'||ls==='disable')x.lldp={tx:!(tx==='disable'||ls==='disable'||ls==='rx-only'),rx:!(rx==='disable'||ls==='disable'||ls==='tx-only')};else delete x.lldp;
+ if(st['poe-status']?.[0]==='disable')x.poe={mode:'never'};else delete x.poe;}
