@@ -172,7 +172,9 @@ function FaceplateImpl({board,device,selected,lod=1,side}:{board:Board;device:De
    :<g key={i}><rect x={e.x} y={e.y} width={e.w} height={e.h} rx="1.2" fill={e.fill} stroke={e.kind==='psu'?'#5d666c':'#555c63'} strokeWidth=".6"/>
      {e.kind==='psu'&&<><rect x={e.x+4} y={e.y+e.h/2-Math.min(9,e.h/3)} width="5" height={Math.min(18,e.h*.6)} rx="2" fill="#5d666c"/>{Array.from({length:e.h>50?6:2},(_,k)=><circle key={k} cx={e.x+20+(k%2)*10} cy={e.y+(e.h>50?14+Math.floor(k/2)*16:e.h/2)} r="4" fill="#5b646a"/>)}<circle cx={e.x+e.w-6} cy={e.y+6} r="1.6" fill={on?'#3fd27c':'#3a3f43'}/></>}
      {e.text&&<text x={e.x+e.w/2} y={e.y+(e.kind==='psu'?e.h-4:e.h/2+2)} textAnchor="middle" className="fp-module">{e.text}</text>}</g>)}
-  <text x={x0+(device.kind==='server'?50:8)} y={y0+s.h-4} className="fp-brand" style={{fill:s.ink}}>{s.brand} {s.model.split(" · ")[0]}</text>
+  {s.h>s.w*4?/* tall 0U strips (PDUs, vertical managers): the model runs along the strip at a readable size even at rack fit */
+   <text transform={`translate(${x0+s.w-3.5} ${y0+s.h-6}) rotate(-90)`} className="fp-brand" style={{fill:s.ink,fontSize:`${Math.max(5.6,s.w*.16)}px`}}>{s.brand} {s.model.split(" · ")[0]}</text>
+   :<text x={x0+(device.kind==='server'?50:8)} y={y0+s.h-4} className="fp-brand" style={{fill:s.ink}}>{s.brand} {s.model.split(" · ")[0]}</text>}
   {lod>=2&&<text x={x0+s.w-3} y={y0+s.h-2.4} textAnchor="end" className="fp-serial" style={{fill:legendInk}}>S/N LAB-{(device.id.replace(/[^a-z0-9]/gi,'').slice(-6)||'000000').toUpperCase()}</text>}
   {lod>=1&&s.poe&&<text x={x0+s.w-3} y={y0+5.4} textAnchor="end" className="fp-legend" style={{fill:legendInk}}>PoE+ · 802.3at</text>}
   {jacks}

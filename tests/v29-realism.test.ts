@@ -109,3 +109,20 @@ test('structured MPO: cassette rears Mpo1–4 (pinned) and MPO adapter panel Mpo
  const legacy=parseBoard(JSON.stringify({...blank(),devices:[S('a','c9500-48y4c'),S('z','c9500-48y4c')],cables:[{id:'x',a:{device:'a',port:'Fo1'},b:{device:'z',port:'Fo1'},media:'fiber',type:'om4-lc-lc',duplex:'AA'}]}));
  assert.equal(legacy.cables[0].cordPolarity,'A-A');
 });
+
+test('passive rack hardware: managers, blanks, shelf (desktop units stand on it), vertical managers 0U; routeVia dresses cables through managers', async ()=>{
+ const {deviceUnits,mountIssue,placeOnShelf,ports}=await import('../src/board.ts');const {routeVia,roundedPath,serviceLoop,velcroStraps,curveMinRadius}=await import('../src/sceneCableAnchors.ts');const T=await import('three');
+ for(const [m,u] of [['hcm-1u',1],['hcm-2u',2],['blank-1u-toolless',1],['blank-2u-toolless',2],['shelf-1u-cantilever',1],['cat6-24-fixed',1],['vcm-6in',0],['vcm-10in',0]] as const){const d={...make('patch',0),modelKey:m} as Device;assert.equal(deviceUnits(d),u,m);assert.ok(panelSpec(d,{side:'rear'}).extras.length>0,`${m} rear drawn`);}
+ assert.equal(ports({...make('patch',0),modelKey:'cat6-24-fixed'} as Device).length,24);
+ assert.match(panelSpec({...make('patch',0),modelKey:'cat6a-24-stp'} as Device,{side:'rear'}).extras.map(e=>e.label).join(),/ground bar/);
+ const R={id:'r',name:'R',units:42},sh={...make('patch',0),id:'sh',modelKey:'shelf-1u-cantilever',rack:'r',unit:10} as Device,ucg={...make('router',1),id:'u',name:'UCG',modelKey:'ux7'} as Device;
+ let b:Board={...blank(),racks:[R],devices:[sh,ucg]};assert.match(mountIssue(b,ucg,'r',11),/rack shelf|not rack-mountable/);
+ const r=placeOnShelf(b,'u','sh');assert.ok(r.board,r.reason);const u2=r.board!.devices.find(d=>d.id==='u')!;assert.equal(u2.unit,11);assert.equal(u2.shelfU,1);assert.equal(deviceUnits(u2),1);
+ const v={...make('patch',0),id:'v',modelKey:'vcm-6in'} as Device;assert.match(mountIssue({...b,devices:[v]},v,'r',1),/0U/);assert.equal(mountIssue({...b,devices:[v]},{...v,zeroU:{side:'left'}},'r',1),'');
+ // routing: port → horizontal manager → vertical manager → far manager → port, filleted at ≥ the bend radius
+ const A=(x:number,y:number)=>({point:new T.Vector3(x,y,.45),normal:new T.Vector3(0,0,1)});
+ const mgrs=[{kind:'horizontal' as const,rack:'r',x:0,y:1.0,w:.5,h:.045},{kind:'horizontal' as const,rack:'r',x:0,y:.6,w:.5,h:.09},{kind:'vertical' as const,rack:'r',x:.3,y:.9,w:.05,h:1.8}];
+ const pts=routeVia(A(-.1,1.04),A(.1,.55),mgrs,0,.03);assert.ok(pts.some(p=>Math.abs(p.y-1.0)<.01)&&pts.some(p=>Math.abs(p.y-.6)<.01),'enters both horizontal managers');assert.ok(pts.some(p=>Math.abs(p.x-.3)<.03),'runs in the vertical manager');
+ const curve=roundedPath(serviceLoop(pts,.03,3),.03);assert.ok(curveMinRadius(curve,800).radius>=.03*.85,`fillets/loop respect the 30 mm bend radius (${curveMinRadius(curve,800).radius})`);
+ const straps=velcroStraps([routeVia(A(-.2,1.04),A(.2,.55),mgrs,0),routeVia(A(-.15,1.04),A(.15,.55),mgrs,1)],mgrs,.004);assert.ok(straps.length>0,'shared runs get velcro straps');
+});

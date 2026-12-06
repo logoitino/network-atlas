@@ -13,8 +13,8 @@ const cableAtPort=(b:Board,d:Device,p:string)=>b.cables.some(c=>(c.a.device===d.
 type View='orbit'|'front'|'left'|'right'|'rear'|'top'|'bottom'|'focus';
 type Category='all'|'ports'|'modules'|'internals'|'power';
 
-export function ChassisViewer({board,device,onPatch,initialDisassemble=0,onComponent,selectedComponent,swapPose,onPartDrag}:{board:Board;device:Device;onPatch:(delta:Partial<Device>,message:string)=>void;initialDisassemble?:number;/** Pose one field-replaceable part (poses.ts stage → PartPose); null/undefined = everything seated. */swapPose?:SwapPose|null;/** Fired while the learner drags a swappable part (PSU, fan, optic, line card) along its insertion axis: deltaM > 0 = pulled out. */onPartDrag?:(deviceId:string,part:SwapPart,slot:string,deltaM:number)=>void;/** Hover/click on any anatomy part (LED, PSU, fan, console, button, module…) by deviceComponents() id. */onComponent?:(device:string,componentId:string)=>void;/** Highlights this component id. */selectedComponent?:string}){
- const compCb=useRef(onComponent);compCb.current=onComponent;const swapRef=useRef(swapPose);swapRef.current=swapPose;const dragCb=useRef(onPartDrag);dragCb.current=onPartDrag;const selCompRef=useRef(selectedComponent);selCompRef.current=selectedComponent;
+export function ChassisViewer({board,device,onPatch,initialDisassemble=0,onComponent,selectedComponent,swapPose,onPartDrag,onPortHover}:{/** Pointer enters a port socket (port name) or leaves it (null). */onPortHover?:(deviceId:string,port:string|null)=>void;board:Board;device:Device;onPatch:(delta:Partial<Device>,message:string)=>void;initialDisassemble?:number;/** Pose one field-replaceable part (poses.ts stage → PartPose); null/undefined = everything seated. */swapPose?:SwapPose|null;/** Fired while the learner drags a swappable part (PSU, fan, optic, line card) along its insertion axis: deltaM > 0 = pulled out. */onPartDrag?:(deviceId:string,part:SwapPart,slot:string,deltaM:number)=>void;/** Hover/click on any anatomy part (LED, PSU, fan, console, button, module…) by deviceComponents() id. */onComponent?:(device:string,componentId:string)=>void;/** Highlights this component id. */selectedComponent?:string}){
+ const compCb=useRef(onComponent);compCb.current=onComponent;const hovCb=useRef(onPortHover);hovCb.current=onPortHover;const swapRef=useRef(swapPose);swapRef.current=swapPose;const dragCb=useRef(onPartDrag);dragCb.current=onPartDrag;const selCompRef=useRef(selectedComponent);selCompRef.current=selectedComponent;
  const host=useRef<HTMLDivElement>(null),canvasLabels=useRef<Record<string,HTMLButtonElement|null>>({});
  const renderRef=useRef<{scene:T.Scene;camera:T.PerspectiveCamera;group:T.Group;renderer:T.WebGLRenderer;controls:OrbitControls}|null>(null),spinRef=useRef(false),labelsRef=useRef(false),physicalRef=useRef(physicalPortPositions(device));
  const [webglFailed,setWebglFailed]=useState(false),[view,setView]=useState<View>('orbit'),[spin,setSpin]=useState(false),[labels,setLabels]=useState(false),[explode,setExplode]=useState(initialDisassemble),[category,setCategory]=useState<Category>('ports'),[selected,setSelected]=useState('');
@@ -68,7 +68,12 @@ export function ChassisViewer({board,device,onPatch,initialDisassemble=0,onCompo
   const toPx=(v:T.Vector3)=>{const p=v.clone().project(camera),r=renderer.domElement.getBoundingClientRect();return new T.Vector2((p.x+1)/2*r.width,(1-p.y)/2*r.height);};
   const onMove=(e:PointerEvent)=>{
    if(drag){const dx=e.clientX-drag.x,dy=e.clientY-drag.y,dm=(dx*drag.sx+dy*drag.sy)/drag.pxPerM;dragCb.current?.(device.id,drag.part,drag.slot,Math.round(dm*1000)/1000);return;}
-   const o=compAt(e);fit(hover,o);renderer.domElement.style.cursor=o?'pointer':'';};
+   const o=compAt(e);fit(hover,o);
+   // port hover: the socket bore (userData.socket) or its port group (userData.slot)
+   let port:string|null=null;if(hovCb.current){ray.setFromCamera(ndc(e),camera);for(const h of ray.intersectObject(group,true)){let x:T.Object3D|null=h.object;while(x&&x!==group){const u=x.userData;if(typeof u?.socket==='string'){port=u.socket;break;}if(u?.mapped&&typeof u.slot==='string'){port=u.slot;break;}x=x.parent;}if(port)break;}
+    if(port!==lastPort){lastPort=port;hovCb.current(device.id,port);}}
+   renderer.domElement.style.cursor=o||port?'pointer':'';};
+  let lastPort:string|null=null;
   const onDown=(e:PointerEvent)=>{down=[e.clientX,e.clientY];
    if(!dragCb.current)return;ray.setFromCamera(ndc(e),camera);
    for(const h of ray.intersectObject(group,true)){const sp=swapPartAt(h.object);if(!sp)continue;const {axis}=swapTargets(group,sp.part,sp.slot),k=worldPerMetre(group);

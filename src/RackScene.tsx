@@ -163,9 +163,9 @@ function addPhysicalCables(layer:T.Object3D,board:Board,appliances:Map<string,Sc
   const ra=routing?.racks.get(c.a.device),rb=routing?.racks.get(c.b.device);
   const mgrs=ra&&rb&&ra.rack===rb.rack?routing?.managers?.get(ra.rack):undefined,dressed=Boolean(mgrs?.some(m=>m.kind==='horizontal'));
   let route:T.Vector3[]|undefined;
-  if(dressed){route=routeVia(worldSocket(a),worldSocket(b),mgrs!,lane++);const pa=at(board,c.a.device)?.kind==='patch',pb=at(board,c.b.device)?.kind==='patch';const mb=c.type?minBendM(c.type):.03;
+  if(dressed){route=routeVia(worldSocket(a),worldSocket(b),mgrs!,lane++,c.type?minBendM(c.type):0);const pa=at(board,c.a.device)?.kind==='patch',pb=at(board,c.b.device)?.kind==='patch';const mb=c.type?minBendM(c.type):.03;
    // Structured cabling leaves a small service loop at the patch-panel end (re-termination slack), never tighter than the bend radius.
-   if(pa||pb)route=serviceLoop(route,Math.max(mb*1.1,.03),pb?route.length-3:3);routes.push(route);}
+   if(pa||pb)route=serviceLoop(route,Math.max(mb,.012),pb?route.length-4:3);routes.push(route);}
   const curve=route?roundedPath(route,Math.max(c.type?minBendM(c.type):.02,.02)):ra&&rb&&routing?managedCurve(worldSocket(a),worldSocket(b),ra,rb,routing.trayY,lane++):sceneCableCurve(worldSocket(a),worldSocket(b),Boolean(c.type&&CABLE_TYPES[c.type].material==='copper'&&c.media==='fiber'),c.type?minBendM(c.type):0);
   curves.set(c.id,curve);
   // Minimum bend radius: flag a direct route that kinks tighter than the cable allows (tray routes use managed corners).
@@ -283,7 +283,7 @@ export function RackScene({
  onInspect360,
  onPort,
  selectedPort=null,
- cableColorMode,labels=true,exerciseFocus=null,ghostCable=null,xray=false,onComponent,swapPose=null,onPartDrag,
+ cableColorMode,labels=true,exerciseFocus=null,ghostCable=null,xray=false,onComponent,swapPose=null,onPartDrag,onPortHover,
 }:{
  board:Board;
  highlight?:string[];
@@ -311,8 +311,10 @@ export function RackScene({
  swapPose?:SwapPose|null;
  /** Fired while dragging a swappable part (PSU, fan, optic, line card) along its insertion axis: deltaM > 0 = pulled out. */
  onPartDrag?:(deviceId:string,part:SwapPart,slot:string,deltaM:number)=>void;
+ /** Pointer enters a port socket (port name) or leaves it (null) — for fit-reason tooltips and drag targets. */
+ onPortHover?:(deviceId:string,port:string|null)=>void;
 }){
- const swapRef=useRef(swapPose);swapRef.current=swapPose;const dragCb=useRef(onPartDrag);dragCb.current=onPartDrag;const appRef=useRef<Map<string,SceneAppliance>|null>(null);
+ const hovCb=useRef(onPortHover);hovCb.current=onPortHover; const swapRef=useRef(swapPose);swapRef.current=swapPose;const dragCb=useRef(onPartDrag);dragCb.current=onPartDrag;const appRef=useRef<Map<string,SceneAppliance>|null>(null);
  const ref=useRef<HTMLDivElement>(null),presetRef=useRef<(p:'iso'|'front'|'left'|'right'|'rear'|'focus')=>void>(()=>{});
  const guideRef=useRef<Guide|null>(null),gp=useRef({cableColorMode,labels,exerciseFocus,ghostCable,xray,onComponent});gp.current={cableColorMode,labels,exerciseFocus,ghostCable,xray,onComponent};const prevBoard=useRef<Board|undefined>(undefined);
  const [fallback,setFallback]=useState(false),[spin,setSpin]=useState(false),[panMode,setPanMode]=useState(false);
@@ -482,7 +484,7 @@ export function RackScene({
    scene.add(grp);grp.updateMatrixWorld(true);mergeStatic(grp);
    rackManagers.set(r.id,localMgrs.map(({m})=>{const p=new T.Vector3(m.x,m.y,0).applyMatrix4(grp.matrixWorld);return {...m,x:p.x,y:p.y};}));
    for(const d of board.devices.filter(v=>v.rack===r.id)){
-    const c=centers.get(d.id);if(c&&deviceUnits(d))c.pos.applyMatrix4(grp.matrixWorld);
+    const c=centers.get(d.id);if(c)c.pos.applyMatrix4(grp.matrixWorld);
     rearCenters.get(d.id)?.applyMatrix4(grp.matrixWorld);
     const s=rackSlots.get(d.id);if(s)s.x=new T.Vector3(s.x,0,0).applyMatrix4(grp.matrixWorld).x;
    }
@@ -586,18 +588,19 @@ export function RackScene({
    return {device:'',port,component};
   };
   const hitDevice=(e:MouseEvent|PointerEvent)=>pick(e).device;
+  let lastHov='';const emitHover=(p:PortRef|null)=>{const k=p?`${p.device}|${p.port}`:'';if(k===lastHov)return;const prev=lastHov;lastHov=k;if(p)hovCb.current?.(p.device,p.port);else if(prev)hovCb.current?.(prev.split('|')[0],null);};
   const pDown=(e:PointerEvent)=>{down=[e.clientX,e.clientY];if(startDrag(e)){portDown=null;return;}portDown=e.button===0?pick(e).port:null;};
   const pMove=(e:PointerEvent)=>{
    if(drag){const dm=((e.clientX-drag.x)*drag.sx+(e.clientY-drag.y)*drag.sy)/drag.pxPerM;dragCb.current?.(drag.device,drag.part,drag.slot,Math.round(dm*1000)/1000);return;}
    const {device:hid,port}=pick(e);
-   overlay.hover(port);
+   overlay.hover(port);emitHover(port);
    renderer.domElement.style.cursor=port||hid?'pointer':cbRef.current.panMode?'move':'grab';
    if(hid&&centers.has(hid)){
     const c=centers.get(hid)!;
     cbRef.current.onHover?.(projectAnchor(hid,c.pos,c.halfH,cam,host));
    }
   };
-  const pLeave=()=>overlay.hover(null);
+  const pLeave=()=>{overlay.hover(null);emitHover(null);};
   const pUp=(e:PointerEvent)=>{
    if(drag){drag=null;controls.enabled=true;down=null;return;}
    const pressed=portDown;portDown=null;
@@ -679,7 +682,7 @@ export function NetworkScene({
  onInspect360,
  onPort,
  selectedPort=null,
- cableColorMode,labels=true,exerciseFocus=null,ghostCable=null,xray=false,onComponent,swapPose=null,onPartDrag,
+ cableColorMode,labels=true,exerciseFocus=null,ghostCable=null,xray=false,onComponent,swapPose=null,onPartDrag,onPortHover,
 }:{
  board:Board;
  highlight:string[];
@@ -708,8 +711,10 @@ export function NetworkScene({
  swapPose?:SwapPose|null;
  /** Fired while dragging a swappable part (PSU, fan, optic, line card) along its insertion axis: deltaM > 0 = pulled out. */
  onPartDrag?:(deviceId:string,part:SwapPart,slot:string,deltaM:number)=>void;
+ /** Pointer enters a port socket (port name) or leaves it (null) — for fit-reason tooltips and drag targets. */
+ onPortHover?:(deviceId:string,port:string|null)=>void;
 }){
- const swapRef=useRef(swapPose);swapRef.current=swapPose;const dragCb=useRef(onPartDrag);dragCb.current=onPartDrag;const appRef=useRef<Map<string,SceneAppliance>|null>(null);
+ const hovCb=useRef(onPortHover);hovCb.current=onPortHover; const swapRef=useRef(swapPose);swapRef.current=swapPose;const dragCb=useRef(onPartDrag);dragCb.current=onPartDrag;const appRef=useRef<Map<string,SceneAppliance>|null>(null);
  useEffect(()=>{const apps=appRef.current;if(!apps)return;for(const [id,a] of apps){if(swapPose&&swapPose.deviceId===id)applySwapPose(a.mesh,swapPose);else resetSwapPoses(a.mesh);}},[swapPose]);
  const ref=useRef<HTMLDivElement>(null),presetRef=useRef<(p:'iso'|'top'|'front'|'left'|'right'|'rear'|'focus')=>void>(()=>{});
  const guideRef=useRef<Guide|null>(null),gp=useRef({cableColorMode,labels,exerciseFocus,ghostCable,xray,onComponent});gp.current={cableColorMode,labels,exerciseFocus,ghostCable,xray,onComponent};
@@ -896,6 +901,7 @@ export function NetworkScene({
    return {device:'',port,component};
   };
   const hitNode=(e:MouseEvent|PointerEvent)=>pick(e).device;
+  let lastHov='';const emitHover=(p:PortRef|null)=>{const k=p?`${p.device}|${p.port}`:'';if(k===lastHov)return;const prev=lastHov;lastHov=k;if(p)hovCb.current?.(p.device,p.port);else if(prev)hovCb.current?.(prev.split('|')[0],null);};
   const onDown=(e:PointerEvent)=>{
    if(drag||partDrag)return;
    downPt=[e.clientX,e.clientY];portDown=null;
@@ -932,7 +938,7 @@ export function NetworkScene({
     return;
    }
    const {device:hid,port}=pick(e);
-   overlay.hover(port);
+   overlay.hover(port);emitHover(port);
    renderer.domElement.style.cursor=port?'pointer':hid?'grab':cb.current.panMode?'move':'default';
    if(hid&&centers.has(hid)){
     const c=centers.get(hid)!;
@@ -953,7 +959,7 @@ export function NetworkScene({
    }
    downPt=null;
   };
-  const onLeave=()=>{if(!drag)overlay.hover(null);};
+  const onLeave=()=>{if(!drag){overlay.hover(null);emitHover(null);}};
   const onDbl=(e:MouseEvent)=>{
    const hid=hitNode(e);
    if(hid)cb.current.onInspect360?.(hid);

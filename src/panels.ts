@@ -108,7 +108,7 @@ function otherFace(d:D,s:PanelSpec,side:PanelSide):PanelSpec{
  const W=s.w,H=s.h,ear=s.rackStandard==='orv3'?4:12,prof=powerProfile(d),flow=((d as {airflow?:string}).airflow??'front-to-back');
  if(side==='front'){
   // Rear-I/O servers: drive bays behind a bezel, control panels at the ears.
-  const cols=s.u>1?8:10,rows=s.u>1?2:1,bw=(W-2*ear-30)/cols,bh=(H-8)/rows,extras:Extra[]=[];
+  const cols=s.u>1?8:10,rows=s.u>1?2:1,bw=(W-2*ear-30)/cols,bh=(H-14)/rows,extras:Extra[]=[]; // bottom 10 units stay clear for the model label
   for(let r=0;r<rows;r++)for(let i=0;i<cols;i++)extras.push({kind:'module',x:-W/2+ear+15+i*bw,y:-H/2+4+r*bh,w:bw-1.5,h:bh-1.5,fill:'#1a1d20',text:`${r*cols+i}`});
   // Control-panel ears (Dell PowerEdge / HPE ProLiant front): left ear = system health + system ID; right ear = power
   // button, USB and the iDRAC Direct (Dell, micro-USB) / iLO service port (HPE).
@@ -640,11 +640,11 @@ function c9300Rear(family:string,psuPid:string,fanPid:string):{rearJacks:Jack[];
   rearJacks:[{x:-152,y:-13,w:8,h:5,type:'usb',conn:'USB',label:'USB 3.0 (SSD storage)'},{x:-153,y:0,w:10,h:8,type:'rj45',conn:'management',label:'GigabitEthernet0/0 · MGMT (RJ-45 10/100/1000)'},
    {x:-137,y:-14,w:12,h:9,type:'qsfp',conn:'STACK',label:`Stack 1 · ${family}`,slot:'Sk1'},{x:-137,y:3,w:12,h:9,type:'qsfp',conn:'STACK',label:`Stack 2 · ${family}`,slot:'Sk2'},
    {x:4,y:2,w:10,h:8,type:'rj45',conn:'management',label:'Console · RS-232 (RJ-45)'}],
-  rearExtras:[{kind:'psu',x:-120,y:-19,w:58,h:38,fill:'#8d969c',text:'PSU 1',label:`PSU 1 · ${psuPid}`},{kind:'psu',x:-58,y:-19,w:58,h:38,fill:'#8d969c',text:'PSU 2',label:`PSU 2 · ${psuPid}`},
-   {kind:'led',x:8,y:-12,w:3,h:3,fill:'#4f8cff',label:'BEACON'},
-   ...[1,2,3].map((n,i):Extra=>({kind:'module',x:22+i*32,y:-19,w:30,h:38,fill:'#2b3035',text:`FAN ${n}`,label:`Fan module ${n} · ${fanPid}`})),
+  rearExtras:[{kind:'psu',x:-120,y:-19,w:58,h:31,fill:'#8d969c',text:'PSU 1',label:`PSU 1 · ${psuPid}`},{kind:'psu',x:-58,y:-19,w:58,h:31,fill:'#8d969c',text:'PSU 2',label:`PSU 2 · ${psuPid}`},
+   {kind:'led',x:2,y:-12,w:3,h:3,fill:'#4f8cff',label:'BEACON'},
+   ...[1,2,3].map((n,i):Extra=>({kind:'module',x:22+i*32,y:-14,w:30,h:33,fill:'#2b3035',text:`FAN ${n}`,label:`Fan module ${n} · ${fanPid}`})),
    {kind:'module',x:122,y:-15,w:14,h:10,fill:'#3d4a57',text:'SP1',label:'StackPower 1 (CAB-SPWR cable)'},{kind:'module',x:122,y:3,w:14,h:10,fill:'#3d4a57',text:'SP2',label:'StackPower 2 (CAB-SPWR cable)'},
-   {kind:'ground',x:144,y:-4,w:7,h:7,fill:'#b87333',text:'⏚'},{kind:'text',x:-2,y:12,w:18,h:7,text:'⊙ front-to-back',label:'Airflow: exhaust at the rear (front-to-back)'}],
+   {kind:'ground',x:144,y:-4,w:7,h:7,fill:'#b87333',text:'⏚'},{kind:'text',x:30,y:-22,w:70,h:7,text:'⊙ front-to-back',label:'Airflow: exhaust at the rear (front-to-back)'}],
   rearNote:`Rear (Cisco C9300 HIG): USB 3.0 SSD port, MGMT, StackWise ports, two ${psuPid} PSUs, BEACON, RJ-45 console, three ${fanPid} fan modules, StackPower connectors, ground lug.`};
 }
 const stackRear=(family:string):Jack[]=>[{x:18,y:-10,w:10,h:8,type:'qsfp',conn:'STACK',label:`Stack 1 · ${family}`,slot:'Sk1'},{x:31,y:-10,w:10,h:8,type:'qsfp',conn:'STACK',label:`Stack 2 · ${family}`,slot:'Sk2'}];
@@ -704,7 +704,7 @@ function patchSpec2(m:string|undefined):PanelSpec|undefined{
   case 'cat6a-24-stp':{
    const jacks:Jack[]=Array.from({length:24},(_,i):Jack=>({x:-134+i*10.6+Math.floor(i/6)*5,y:-4,w:8.4,h:8,type:'rj45',conn:'RJ45',label:`Port ${String(i+1).padStart(2,'0')} · Cat6A F/UTP keystone (T568B)`,legend:String(i+1)}));
    return rack({u:1,body:'#2a2e32',bezel:'#4b5157',ink:'#e9eef0',brand:'Keystone',model:'24-port Cat6A shielded patch panel',view:'Front',jacks,extras:[{kind:'text',x:-150,y:-14,w:30,h:6,text:'CAT6A STP'},{kind:'text',x:-150,y:8,w:30,h:5,text:'T568B'},{kind:'module',x:-134,y:-14,w:270,h:5,fill:'#f2f2ee',text:'',label:'write-on port label strip'}],fans:0,note:PATCH_SPEC['cat6a-24-stp'].note,
-    rearFull:true,rearJacks:[],rearExtras:[...Array.from({length:24},(_,i):Extra=>({kind:'module',x:134-(i*10.6+Math.floor(i/6)*5)-8.4,y:-6,w:8.4,h:10,fill:'#b8bec3',text:'',label:`keystone ${i+1} rear (shielded F/UTP, cable clamp)`})),{kind:'module',x:-150,y:12,w:300,h:4,fill:'#b87333',text:'',label:'ground bar (bonds every keystone shield)'},{kind:'ground',x:150,y:-4,w:7,h:7,fill:'#b87333',text:'⏚'}],rearNote:'Rear: 24 shielded keystones bonded to a copper ground bar with a lug to the rack TGB (TIA-607).'});
+    rearFull:true,rearJacks:[],rearExtras:[...Array.from({length:24},(_,i):Extra=>({kind:'module',x:134-(i*10.6+Math.floor(i/6)*5)-8.4,y:-12,w:8.4,h:10,fill:'#b8bec3',text:'',label:`keystone ${i+1} rear (shielded F/UTP, cable clamp)`})),{kind:'module',x:-150,y:6,w:300,h:3,fill:'#b87333',text:'',label:'ground bar (bonds every keystone shield)'},{kind:'ground',x:150,y:-4,w:7,h:7,fill:'#b87333',text:'⏚'}],rearNote:'Rear: 24 shielded keystones bonded to a copper ground bar with a lug to the rack TGB (TIA-607).'});
   }
   case 'cat6-48-utp':{
    const jacks:Jack[]=Array.from({length:48},(_,i):Jack=>{const row=Math.floor(i/24),c=i%24;return {x:-134+c*10.6+Math.floor(c/6)*5,y:row?6:-16,w:8.4,h:8,type:'rj45',conn:'RJ45',label:`Port ${String(i+1).padStart(2,'0')} · Cat6 U/UTP keystone (T568B)`,legend:String(i+1)};});
@@ -716,17 +716,17 @@ function patchSpec2(m:string|undefined):PanelSpec|undefined{
     for(let k=0;k<6;k++){const n=c*6+k+1;jacks.push({x:-146+c*76+k*11.2,y:-4,w:9,h:8,type:'lc',conn:'LC',label:`C${c+1}-${k+1} · LC duplex (cassette ${c+1} position ${k+1})`,legend:`${n}`,slot:`Fo${n}`});}}
    // Rear: each cassette's MPO-12 adapter (pinned / male cassette side, key-up), seen from the rear so cassette 1 is on the right.
    const rearJacks:Jack[]=[],rearExtras:Extra[]=[];
-   for(let c=0;c<4;c++){const cx=150-c*76-36;rearExtras.push({kind:'module',x:cx-36,y:-14,w:72,h:28,fill:'#30363c',text:`Cassette ${c+1}`,label:`Cassette ${c+1} rear`});
+   for(let c=0;c<4;c++){const cx=150-c*76-36;rearExtras.push({kind:'module',x:cx-36,y:-14,w:72,h:28,fill:'#30363c',text:'',label:`Cassette ${c+1} rear`},{kind:'text',x:cx-34,y:-14,w:40,h:6,text:`CASSETTE ${c+1}`});
     rearJacks.push({x:cx-9,y:-4,w:18,h:7,type:'mpo',conn:'MPO',label:`Cassette ${c+1} rear · MPO-12 adapter, pinned (male) cassette, key-up · serves Fo${c*6+1}–Fo${c*6+6}`,legend:`MPO ${c+1}`,slot:`Mpo${c+1}`});}
    return rack({u:1,body:'#1c1f22',bezel:'#3b4045',ink:'#e9eef0',brand:'Fibre enclosure',model:'1U · 4 × MPO-12 cassettes · 24 LC duplex',view:'Front',jacks,extras,fans:0,note:PATCH_SPEC['fhd-1u-4cas'].note,rearFull:true,rearJacks,rearExtras,rearNote:'Rear: four cassette MPO-12 adapters (pinned cassettes, key-up). Plug unpinned (female) MPO-12 trunks here; each cassette breaks out to 6 LC duplex positions on the front.'});
   }
   case 'mpo-2u-adapter':{
    const jacks:Jack[]=[],extras:Extra[]=[];
-   for(let p=0;p<4;p++){extras.push({kind:'module',x:-150+p*76,y:-34,w:72,h:68,fill:'#2b3036',text:`Adapter panel ${p+1}`});
+   for(let p=0;p<4;p++){extras.push({kind:'module',x:-150+p*76,y:-34,w:72,h:68,fill:'#2b3036',text:'',label:`Adapter panel ${p+1}`},{kind:'text',x:-148+p*76,y:-33,w:50,h:6,text:`PANEL ${p+1}`});
     for(let k=0;k<6;k++){const a=p*6+k+1;jacks.push({x:-144+p*76+(k%3)*22,y:-20+Math.floor(k/3)*22,w:16,h:8,type:'mpo',conn:'MPO',label:`P${p+1}-${k+1} front · MPO adapter ${a} (key-up to key-up, Type B) — passes through to rear Mpo${2*a}`,legend:`${k+1}`,slot:`Mpo${2*a-1}`});}}
    // Rear: the other side of each adapter (pass-through pairs Mpo1↔Mpo2, Mpo3↔Mpo4 …), mirrored as seen from the rear.
    const rearJacks:Jack[]=jacks.map((j,i):Jack=>({...j,x:-(j.x+j.w),label:`${j.label.split(' front')[0]} rear · MPO adapter ${i+1} — passes through to front Mpo${2*i+1}`,slot:`Mpo${2*i+2}`}));
-   const rearExtras:Extra[]=extras.map(e=>({...e,x:-(e.x+e.w),label:`${e.text} rear`}));
+   const rearExtras:Extra[]=extras.map(e=>({...e,x:e.kind==='text'?-(e.x+e.w)+2:-(e.x+e.w),label:`${e.label??e.text} rear`}));
    return rack({u:2,body:'#1c1f22',bezel:'#3b4045',ink:'#e9eef0',brand:'Fibre enclosure',model:'2U · 4 MPO adapter panels (24 × MPO-12)',view:'Front',jacks,extras,fans:0,note:PATCH_SPEC['mpo-2u-adapter'].note,rearFull:true,rearJacks,rearExtras,rearNote:'Rear: the far side of each MPO adapter (pass-through Mpo1↔Mpo2, Mpo3↔Mpo4 …). A pinned connector must meet an unpinned one through each adapter.'});
   }
   case 'hcm-1u':case 'hcm-2u':{
@@ -757,7 +757,7 @@ function patchSpec2(m:string|undefined):PanelSpec|undefined{
   case 'cat6-24-fixed':{
    const jacks:Jack[]=Array.from({length:24},(_,i):Jack=>({x:-134+i*10.6+Math.floor(i/6)*5,y:-2,w:8.4,h:8,type:'rj45',conn:'RJ45',label:`Port ${String(i+1).padStart(2,'0')} · Cat6 fixed (110 IDC rear, T568B)`,legend:String(i+1)}));
    const extras:Extra[]=[{kind:'text',x:-150,y:-14,w:30,h:6,text:'CAT6'},{kind:'module',x:-134,y:-14,w:270,h:6,fill:'#f2f2ee',text:'',label:'write-on port label strip'}];
-   const rearExtras:Extra[]=Array.from({length:4},(_,k):Extra=>({kind:'module',x:-140+k*72,y:-12,w:64,h:22,fill:'#e8e6df',text:`110 IDC ${k*6+1}–${k*6+6}`,label:`110-style punch-down block, ports ${k*6+1}–${k*6+6} (T568A/B colour code)`}));
+   const rearExtras:Extra[]=Array.from({length:4},(_,k):Extra=>({kind:'module',x:-140+k*72,y:-12,w:64,h:22,fill:'#e8e6df',text:'',label:`110-style punch-down block, ports ${k*6+1}–${k*6+6} (T568A/B colour code)`}));
    return rack({u:1,body:'#24282c',bezel:'#454b51',ink:'#e9eef0',brand:'Generic',model:'24-port Cat6 fixed punch-down panel',view:'Front',jacks,extras,fans:0,note:PATCH_SPEC['cat6-24-fixed'].note,rearFull:true,rearJacks:[],rearExtras:[...rearExtras,{kind:'module',x:-150,y:14,w:300,h:3,fill:'#9aa3a9',text:'',label:'rear cable-support bar'}],rearNote:'Rear: 110-style IDC punch-down blocks (T568A/B colour-coded) and a cable-support bar.'});
   }
  }

@@ -776,6 +776,11 @@ function addFanTray(c:Ctx,s:Surface,i:number,cx:number,w:number,h:number){
  const rows=Math.max(3,Math.floor(h/4));
  for(let r=0;r<rows;r++)kit.on(s,tray,w*.7,1,.4*q,cx,-h*.36+r*(h*.72/Math.max(1,rows-1)),1.2*q,0x0b0d0f,'fan louver');
  kit.on(s,tray,1.6,h*.3,.8*q,cx+w*.4,h*.2,1.2*q,0x5c97db,'fan release latch',.22,.4);
+ // Airflow arrow moulded on the handle: points out of the face for exhaust (port-side intake / front-to-back gear at the
+ // rear), into it for intake (back-to-front "-B"/"PE" variants).
+ {const flow=String((c.d as {airflow?:string}).airflow??'front-to-back'),exhaust=(side==='rear')===!/back-to-front|exhaust/.test(flow.replace('port-side-exhaust','back-to-front'));
+  const k=Math.min(w,h)*.16*Math.max(s.su,s.sv),cone=new T.Mesh(new T.ConeGeometry(k*.55,k,3),sharedMat(0xd9dee2,0,.2,.5,.4));cone.name=`airflow arrow (${exhaust?'exhaust':'intake'})`;
+  cone.position.copy(surfPoint(s,cx-w*.36,h*.22,1.6*q));cone.quaternion.setFromUnitVectors(new T.Vector3(0,1,0),s.n.clone().multiplyScalar(exhaust?1:-1));cone.raycast=()=>{};tray.add(cone);}
  const fLed=!c.online?FINISH.ledOff:pulled||failed?FINISH.ledWarn:FINISH.ledUp;
  kit.on(s,tray,1.6,1.2,.6*q,cx-w*.36,-h*.36,1.2*q,fLed,'fan LED',.15,.35,fLed,c.online?.45:0);
  if(c.detail)kit.on(s,tray,w*.92,h*.9,18*q,cx,0,-18*q,0x5a696d,'fan canister',.5,.42);
@@ -828,7 +833,9 @@ function buildRack(c:Ctx,scale:'map'|'inspect'){
   kit.box(c.root,W-.2,.045,D-.4,0,-H/2+.1,zc,0x17483d,'main system board',.2,.65);
   const lid=new T.Group();lid.name='Top Cover';lid.userData={slot:'Top Cover',side:'front',anchor:[0,H/2,zc]};
   kit.box(lid,W,.06,D,0,H/2-.03,zc,body,'removable top service cover',.45,.4);kit.box(lid,W-.04,.04,.1,0,H/2-.04,zF-.02,bezel,'front bezel trim',.25,.4);
-  for(let i=0;i<12;i++)kit.box(lid,W*.05,.01,D*.25,-W*.4+i*W*.073,H/2+.005,zc-D*.22,0x1d2226,'top vent');
+  // Top covers are solid on rack gear (air moves front ↔ rear and through side louvers); only models that declare
+  // top vents (e.g. some desktop/half-width units) get them.
+  if((spec as {topVents?:boolean}).topVents)for(let i=0;i<12;i++)kit.box(lid,W*.05,.01,D*.25,-W*.4+i*W*.073,H/2+.005,zc-D*.22,0x1d2226,'top vent');
   tagExplode(lid,0,3,0);c.root.add(lid);
   kit.box(c.root,W,H,.07,0,0,zF-.035,body,'front panel chassis wall',.3,.55);kit.box(c.root,W,H,.07,0,0,zR+.035,body,'rear panel chassis wall',.42,.48);
   for(const sd of [-1,1])for(let i=0;i<6;i++)kit.box(c.root,.03,H*.45,D*.06,sd*(W/2+.005),0,zc-D*.35+i*D*.14,0x1d282b,'side louver');
@@ -836,7 +843,7 @@ function buildRack(c:Ctx,scale:'map'|'inspect'){
   parts.forEach((p,i)=>rackAssembly(c,p.id,i,parts.length,W,H,D,zc));
  }else{
   kit.box(c.root,W,H,D,0,0,zc,body,'chassis',.3,.55);
-  for(const x of [-.3,.3])for(let i=0;i<6;i++)kit.box(c.root,.28,.002,.014,x*W/1.08,H/2+.001,zc-D*.25+i*D*.08,0x17191c,'top vent slot',.2,.7);
+  if((spec as {topVents?:boolean}).topVents)for(const x of [-.3,.3])for(let i=0;i<6;i++)kit.box(c.root,.28,.002,.014,x*W/1.08,H/2+.001,zc-D*.25+i*D*.08,0x17191c,'top vent slot',.2,.7);
  }
  // Faceplates in the body colour with bezel trim, then the rack ears on the front.
  for(const s of [front,rear]){

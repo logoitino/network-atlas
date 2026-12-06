@@ -54,7 +54,7 @@ export function Hardware({lab,selected,onSelect}:{lab:Lab;selected:NodeId;onSele
   const glide=(pos:T.Vector3,target=c.clone())=>{if(reduce.matches){camera.position.copy(pos);controls.target.copy(target);controls.update();}else move={t:performance.now(),from:camera.position.clone(),to:pos,tf:controls.target.clone(),tt:target};};
   cameraAction.current=(r)=>glide(r?rear():front());
   // focus / selection outlines
-  const outline=(col:number)=>{const m=new T.Mesh(new T.BoxGeometry(1,1,1),new T.MeshBasicMaterial({color:col,wireframe:true,transparent:true,opacity:.95,depthTest:false}));m.renderOrder=30;m.visible=false;scene.add(m);return m;};
+  const outline=(col:number)=>{const m=new T.Mesh(new T.BoxGeometry(1,1,1),new T.MeshBasicMaterial({color:col,wireframe:true,transparent:true,opacity:.95}));m.renderOrder=30;m.visible=false;scene.add(m);return m;};
   const focusBox=outline(0xffca76),selBox=outline(0x38bdf8);
   const fit=(m:T.Mesh,t:T.Object3D|undefined)=>{if(!t){m.visible=false;return;}const bb=new T.Box3().setFromObject(t,true);if(bb.isEmpty()){m.visible=false;return;}const s=bb.getSize(new T.Vector3());m.scale.set(s.x*1.3+R*.004,s.y*1.3+R*.004,s.z*1.3+R*.004);bb.getCenter(m.position);m.visible=true;};
   const findIn=(p:Part)=>{let hit:T.Object3D|undefined;sw.traverse(o=>{if(!hit&&p.find(o))hit=o;});return hit;};

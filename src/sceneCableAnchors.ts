@@ -232,9 +232,11 @@ export type CableManager={kind:'horizontal'|'vertical';rack:string;x:number;y:nu
 /** Waypoints for a dressed cable: out of the port, into the nearest horizontal manager (finger duct), along it, through the
     vertical manager when the far end sits behind another horizontal manager, back out and into the far port. Cables get
     small lane offsets so a bundle stays readable. Without a horizontal manager the route is simply out → in. */
-export function routeVia(a:SceneAnchor,b:SceneAnchor,managers:readonly CableManager[],lane=0):T.Vector3[]{
- const off=((lane%7)-3)*.007,out=(s:SceneAnchor)=>s.point.clone().addScaledVector(s.normal,.05),p=out(a),q=out(b);
- const front=Math.sign(a.normal.z+b.normal.z)||Math.sign(a.normal.z)||1,zc=(front>0?Math.max(p.z,q.z):Math.min(p.z,q.z))+front*(.025+Math.abs(off));
+export function routeVia(a:SceneAnchor,b:SceneAnchor,managers:readonly CableManager[],lane=0,bend=0):T.Vector3[]{
+ // Lead-out and stand-off leave room for two fillets of the cable's minimum bend radius (a Cat6A cord sticks out ~7 cm).
+ const lead=Math.max(.05,2.9*bend),stand=Math.max(.025,2.9*bend);
+ const off=((lane%7)-3)*.007,out=(s:SceneAnchor)=>s.point.clone().addScaledVector(s.normal,lead),p=out(a),q=out(b);
+ const front=Math.sign(a.normal.z+b.normal.z)||Math.sign(a.normal.z)||1,zc=(front>0?Math.max(p.z,q.z):Math.min(p.z,q.z))+front*(stand+Math.abs(off));
  const hs=managers.filter(m=>m.kind==='horizontal'),near=(y:number)=>hs.reduce<CableManager|undefined>((best,m)=>!best||Math.abs(m.y-y)<Math.abs(best.y-y)?m:best,undefined);
  const ha=near(p.y),hb=near(q.y);if(!ha||!hb)return [a.point.clone(),p,q,b.point.clone()];
  const pts=[a.point.clone(),p,new T.Vector3(p.x,p.y,zc),new T.Vector3(p.x,ha.y+off*.4,zc)];
@@ -251,15 +253,20 @@ export function serviceLoop(pts:readonly T.Vector3[],radius:number,at=pts.length
  if(pts.length<3||at<1||at>=pts.length)return [...pts];
  const c=pts[at].clone(),dir=pts[at].clone().sub(pts[at-1]).normalize(),up=Math.abs(dir.y)>.9?new T.Vector3(1,0,0):new T.Vector3(0,1,0);
  const side=new T.Vector3().crossVectors(dir,up).normalize(),centre=c.clone().addScaledVector(up,-radius),loop:T.Vector3[]=[];
- for(let k=0;k<=12;k++){const t=Math.PI/2-k*(2*Math.PI/12);loop.push(centre.clone().addScaledVector(up,Math.sin(t)*radius).addScaledVector(dir,Math.cos(t)*radius).addScaledVector(side,k/12*radius*.6));}
- return [...pts.slice(0,at),...loop,...pts.slice(at)];
+ for(let k=0;k<=24;k++){const t=Math.PI/2-k*(2*Math.PI/24);loop.push(centre.clone().addScaledVector(up,Math.sin(t)*radius).addScaledVector(dir,Math.cos(t)*radius).addScaledVector(side,k/24*radius*.25));}
+ return [...pts.slice(0,at),...loop,...pts.slice(at+1)];
 }
 /** Waypoints → a smooth path whose corners are filleted at `bend` (≥ the cable's minimum bend radius). */
-export function roundedPath(pts:readonly T.Vector3[],bend:number):T.CurvePath<T.Vector3>{
- const path=new T.CurvePath<T.Vector3>();if(pts.length<2)return path;
+export function roundedPath(input:readonly T.Vector3[],bend:number):T.CurvePath<T.Vector3>{
+ const path=new T.CurvePath<T.Vector3>();if(input.length<2)return path;
+ // A jog shorter than two fillets cannot hold the bend radius: merge its corners into one (keep the port lead-outs).
+ const pts=input.map(p=>p.clone());
+ for(let guard=0;guard<64;guard++){let hit=-1;for(let i=2;i<pts.length-3;i++){const d=pts[i].distanceTo(pts[i+1]);if(d<2.84*bend*.9&&d>1e-6){const a=pts[i].clone().sub(pts[i-1]).normalize(),b=pts[i+2].clone().sub(pts[i+1]).normalize();if(a.dot(b)>.5)continue;hit=i;break;}}
+  if(hit<0)break;pts.splice(hit,2,pts[hit].clone().lerp(pts[hit+1],.5));}
  let prev=pts[0].clone();
  for(let i=1;i<pts.length-1;i++){
-  const a=pts[i-1],b=pts[i],c=pts[i+1],r=Math.min(bend,a.distanceTo(b)/2,b.distanceTo(c)/2);
+  // Quadratic fillet: tangent length 1.42 × bend gives a minimum curvature radius ≈ bend on a 90° corner.
+  const a=pts[i-1],b=pts[i],c=pts[i+1],r=Math.min(bend*1.42,a.distanceTo(b)/2,b.distanceTo(c)/2);
   const p1=b.clone().addScaledVector(a.clone().sub(b).normalize(),r),p2=b.clone().addScaledVector(c.clone().sub(b).normalize(),r);
   if(prev.distanceTo(p1)>1e-6)path.add(new T.LineCurve3(prev.clone(),p1));
   if(r>1e-6)path.add(new T.QuadraticBezierCurve3(p1,b.clone(),p2));prev=r>1e-6?p2:b.clone();
