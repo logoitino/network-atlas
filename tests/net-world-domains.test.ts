@@ -18,7 +18,7 @@ test('world of 2 homes + commercial + enterprise + DC: no false duplicate-IP / g
  const b=world(),d=diagnose(b);
  assert.deepEqual(d.findings.filter(f=>/^l3:dup-ip|^l2:gw-unreachable|^l3:gw-missing|^svc:pool-gw/.test(f.id)).map(f=>f.title),[]);
  assert.deepEqual(d.findings.filter(f=>f.severity==='error').map(f=>f.title),[]);
- assert.deepEqual(nextBestActions(b,{limit:40}).filter(a=>a.priority>=60&&(a.kind==='fix'||a.kind==='setup')&&!a.id.startsWith('doctor:phys:copper:')) /* run lengths come from the shared path/lengths estimator (branch links estimated as campus backbone) */.map(a=>a.title),[]);
+ assert.deepEqual(nextBestActions(b,{limit:40}).filter(a=>a.priority>=60&&(a.kind==='fix'||a.kind==='setup')) /* run lengths come from the shared path/lengths estimator (branch links estimated as campus backbone) */.map(a=>a.title),[]);
  // the two homes reuse 192.168.1.0/24 but live in different address domains; each home's PC reaches its own router
  const c=buildCtx(b),r1=byName(b,'home-1',/Wi-Fi router/),r2=byName(b,'home-2',/Wi-Fi router/);
  const lan=(id:string)=>(c.ifs.get(id)??[]).find(i=>i.ip==='192.168.1.1')!;assert.notEqual(domainOf(c,lan(r1.id)),domainOf(c,lan(r2.id)));

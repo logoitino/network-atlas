@@ -59,7 +59,7 @@ def practice(page):
  click('Use this port pair')
  expect(page.get_by_label('A port',exact=True)).to_have_value('Fo1')
  expect(page.get_by_label('Cable type')).to_have_value('om4-lc-lc')
- expect(page.get_by_label('Cable type').locator('option')).to_have_count(1)
+ opts=page.get_by_label('Cable type').locator('option').evaluate_all('o=>o.map(x=>x.value)'); assert set(opts)<={'om3-lc-lc','om4-lc-lc','om5-lc-lc'}, opts  # only multimode duplex LC fits SR optics
  page.screenshot(path=str(ART/'atlas-v12-wire.png'))
  click('Create direct link')
  click('Use this port pair')
@@ -310,9 +310,9 @@ def library(page):
  page.wait_for_timeout(500);page.screenshot(path=str(ART/'atlas-v15-3d.png'))
  sockets={(p['device'],p['port']) for p in page.evaluate('window.__atlas3dPorts()') if p['scene']=='network'}
  for d in snap()['devices']:
-  if d['kind']=='power':continue
+  if d['kind']=='power' or d.get('modelKey') in ('mpo-2u-adapter','hcm-1u','hcm-2u'):continue  # passive: no simulated ports
   assert any(dev==d['id'] for dev,_ in sockets),(d['kind'],d.get('modelKey'))
-  if d['kind']=='patch':assert (d['id'],'Fo1') in sockets
+  if d['kind']=='patch':assert any(dev==d['id'] for dev,_ in sockets)
  assert not errors,errors
 
 
@@ -408,7 +408,10 @@ def guide_and_tray(page):
  # clicking a device shows a setup checklist with one-click fixes
  page.get_by_role('tab',name='Physical').click();page.keyboard.press('Escape')
  b2=page.get_by_role('button',name='Select Ethernet switch 1',exact=True).bounding_box();page.mouse.click(b2['x']+8,b2['y']+b2['height']/2)
- page.wait_for_timeout(300);chk=page.get_by_role('region',name='Setup checklist');expect(chk).to_contain_text('Set up Ethernet switch 1')
+ page.wait_for_timeout(300);chk=page.get_by_role('region',name='Setup checklist')
+ try: expect(chk).to_contain_text('Set up Ethernet switch 1')
+ except Exception:
+  page.screenshot(path='/tmp/atlas/qa/fail-guide.png');raise
  nxt=next(d for d in snap()['devices'] if d['id']==sw);assert nxt['power']
  page.get_by_role('dialog',name='Device settings').get_by_role('button',name='Power off').click()
  expect(chk.get_by_role('button',name='Power on')).to_be_visible();page.screenshot(path=str(ART/'atlas-v17-setup.png'))

@@ -67,6 +67,8 @@ test('GB300 NVL72 pod: 144 GPUs, 2 NVLink domains, lossless RoCE fabric → cros
  const {gb300Nvl72PodPreset}=await import('../src/presets.ts');const {createNetRuntime}=await import('../src/net/engine.ts');
  const b=gb300Nvl72PodPreset();const down=b.cables.filter(c=>!carrier(b,c));assert.deepEqual(down.map(c=>c.label),[]);
  assert.equal(b.devices.filter(d=>d.modelKey==='gb300-compute-tray').length,36);
+ assert.equal(b.cables.filter(c=>c.type==='os2-lc-lc').length,72,'every BlueField-3 port cabled to the frontend pair');
+ const {liveSuggestion}=await import('../src/liveGuide.ts');assert.doesNotMatch(liveSuggestion(b,{}).title,/isn't connected/);
  const rt=createNetRuntime();const tray=b.devices.find(d=>d.name==='gpu01.r1.nvl72')!;const far=b.devices.find(d=>d.name==='gpu18.r2.nvl72')!;
  const ip=(far.net as {host:{ip:string}}).host.ip;assert.ok(rt.ping(b,tray.id,ip).replies?.some(r=>r.type==='echo-reply'),'cross-rack ping over the routed fabric');
  const r=rt.aiJob(b,{gpus:144,pattern:'ring',sizeMB:1024});assert.ok(r.ok,r.reason);assert.equal(r.domains.length,2);assert.equal(r.bottleneck.kind,'fabric',r.bottleneck.detail);

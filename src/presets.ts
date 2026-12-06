@@ -127,7 +127,7 @@ export function gb300Nvl72Preset():Board{
 /** AI pod: 2 GB300 NVL72 racks (144 GPUs, 2 NVLink domains) on a lossless RoCEv2 Spectrum-X fabric. Each rack has two SN5600
     leaves (trays 1–9 → leaf a, 10–18 → leaf b; all 4 CX8 per tray), each leaf uplinks 8 × 800G to each of two SN5600 spines
     (36 down : 16 up ≈ 2.25 : 1, so cross-rack collectives are fabric-bound). Leaves: eBGP to the spines, VLAN 10 SVI per leaf,
-    `qos roce mode lossless` (PFC prio 3 + ECN). Hosts: static IP, `mlnx_qos --pfc 0,0,0,1,0,0,0,0` on every CX8. OOB cabled. */
+    `qos roce mode lossless` (PFC prio 3 + ECN). Hosts: static IP, `mlnx_qos --pfc 0,0,0,1,0,0,0,0` on every CX8. OOB and BlueField-3 frontend (fe-a/fe-b) cabled. */
 export function gb300Nvl72PodPreset():Board{
  const b=blank();const racks=[nvl72Rack(b,1,140),nvl72Rack(b,2,1700)];
  const fab:Rack={id:key(),name:'FAB01 · Spectrum-X spine/leaf and OOB',units:42,standard:'eia19'};b.racks.push(fab);
@@ -152,5 +152,8 @@ export function gb300Nvl72PodPreset():Board{
   }
   oob(b,codes,r,fab,36+ri*3,300+ri*200,{dev:spines[ri],port:'Fo65'});
  });
+ // Frontend/storage: BlueField-3 p0 → fe-a, p1 → fe-b (200G FR4); Wedge 400 takes FR4-200 in its QSFP56 and QSFP-DD cages.
+ const feA=dev('switch','fe-a.front',3200,80,{modelKey:'wedge400',rack:fab.id,unit:26}),feB=dev('switch','fe-b.front',3200,220,{modelKey:'wedge400',rack:fab.id,unit:30});
+ b.devices.push(feA,feB);frontend(b,codes,racks.flatMap(r=>r.trays),feA,feB);
  return b;
 }
