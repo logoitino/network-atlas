@@ -90,6 +90,7 @@ import {hasFacilityPanel} from './dc/devicePower';
 import {ViewCube} from './motion/ViewCube';
 import {rigs} from './motion/camera';
 import {runAnalysisIdle} from './net/idle';
+import {isPdu} from './service';
 import {linkStateOf} from './net/topology';
 import {SwapBench,type SwapJob} from './ui/dnd/SwapBench';
 import {swapPlan} from './poses';
@@ -239,7 +240,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  const live=useRef<LiveDeps>(null as unknown as LiveDeps),devCache=useRef(new Map<string,{dev:Device;gk:string;el:ReactNode}>());
  const guideKey=useRef('[]'),guideLayer=useRef<SVGGElement>(null);
  function drawGuides(gs:{x?:number;y?:number}[]){const el=guideLayer.current;if(!el)return;const NS='http://www.w3.org/2000/svg';el.replaceChildren(...gs.map(gd=>{const l=document.createElementNS(NS,'line');l.setAttribute('class','snap-guide');if(gd.x!==undefined){l.setAttribute('x1',String(gd.x));l.setAttribute('x2',String(gd.x));l.setAttribute('y1',String(cam2d.y-50));l.setAttribute('y2',String(cam2d.y+BASE_H/cam2d.zoom+50));}else{l.setAttribute('y1',String(gd.y));l.setAttribute('y2',String(gd.y));l.setAttribute('x1',String(cam2d.x-50));l.setAttribute('x2',String(cam2d.x+BASE_W/cam2d.zoom+50));}return l;}));}
- const dragDom=useRef<{devs:{id:string;el:Element;orig:string}[];cables:{c:Cable;i:number;g:Element;paths:{el:Element;orig:string}[];hide:Element[]}[];ov?:SVGSVGElement;orig:Element[];ending?:boolean}|null>(null);
+ const dragDom=useRef<{devs:{id:string;el:Element;orig:string}[];cables:{c:Cable;i:number;g:Element;paths:{el:Element;orig:string}[];hide:Element[]}[];ov?:SVGSVGElement;ovd?:SVGSVGElement;k?:number;orig:Element[];ending?:boolean}|null>(null);
  /** Transform-only drag: on each move write the dragged groups' transforms and their cables' paths straight to the DOM. */
  function dragDomMove(next:Map<string,{x:number;y:number}>){
   const svg=diagram.current;if(!svg)return;if(dragDom.current?.ending)dragDomEnd();
@@ -247,15 +248,21 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
    const cables=board.cables.map((c,i)=>({c,i})).filter(({c})=>ids.has(c.a.device)||ids.has(c.b.device)).map(({c,i})=>{const g=svg.querySelector(`[data-cable="${c.id}"]`);if(!g)return null;const paths=[...g.querySelectorAll('path')].filter(p=>!p.closest('.cable-boots')).map(el=>({el,orig:el.getAttribute('d')??''}));const hide=[...g.querySelectorAll('.cable-boots,circle'),...svg.querySelectorAll(`[data-cable-label="${c.id}"]`)];for(const h of hide)(h as SVGElement).style.visibility='hidden';return {c,i,g,paths,hide};}).filter((v):v is NonNullable<typeof v>=>Boolean(v));
    // Layer split: the dragged gear and its cables move on their own small <svg> above the map, so the 20k-node map
    // layer is painted once (to hide the originals) instead of on every pointer move.
-   const host=svg.parentElement,ov=document.createElementNS('http://www.w3.org/2000/svg','svg') as SVGSVGElement;
-   if(host){ov.setAttribute('class',`${svg.getAttribute('class')??''} drag-layer`);ov.setAttribute('viewBox',svg.getAttribute('viewBox')??'');ov.setAttribute('preserveAspectRatio',svg.getAttribute('preserveAspectRatio')??'xMidYMid meet');ov.setAttribute('aria-hidden','true');
+   let ovDev:SVGSVGElement|undefined;const host=svg.parentElement,ov=document.createElementNS('http://www.w3.org/2000/svg','svg') as SVGSVGElement;
+   if(host){ov.setAttribute('class','drag-layer');ov.setAttribute('viewBox',svg.getAttribute('viewBox')??'');ov.setAttribute('preserveAspectRatio',svg.getAttribute('preserveAspectRatio')??'xMidYMid meet');ov.setAttribute('aria-hidden','true');
     const r=svg.getBoundingClientRect(),hr=host.getBoundingClientRect();Object.assign(ov.style,{position:'absolute',left:`${r.left-hr.left}px`,top:`${r.top-hr.top}px`,width:`${r.width}px`,height:`${r.height}px`,pointerEvents:'none',zIndex:'3',background:'none',backgroundImage:'none',willChange:'contents'});
-    for(const k of cables){const cl=k.g.cloneNode(true) as Element;ov.appendChild(cl);(k.g as SVGElement).style.visibility='hidden';k.paths=[...cl.querySelectorAll('path')].filter(p=>!p.closest('.cable-boots')).map(el=>({el,orig:el.getAttribute('d')??''}));for(const h of cl.querySelectorAll('.cable-boots,circle'))(h as SVGElement).style.visibility='hidden';}
-    for(const d of devs){const cl=d.el.cloneNode(true) as Element;cl.classList.add('is-dragging');ov.appendChild(cl);(d.el as SVGElement).style.visibility='hidden';d.el=cl;}
-    host.appendChild(ov);}
-   dragDom.current={devs,cables,ov:host?ov:undefined,orig:host?[...cables.map(k=>k.g),...devs.map(d=>svg.querySelector(`[data-device="${d.id}"]`)!)]:[]};}
+    const NS='http://www.w3.org/2000/svg',wrapC=document.createElementNS(NS,'g');wrapC.setAttribute('class','builder-diagram');ov.appendChild(wrapC);
+    for(const k of cables){const cl=k.g.cloneNode(true) as Element;wrapC.appendChild(cl);(k.g as SVGElement).style.visibility='hidden';k.paths=[...cl.querySelectorAll('path')].filter(p=>!p.closest('.cable-boots')).map(el=>({el,orig:el.getAttribute('d')??''}));for(const h of cl.querySelectorAll('.cable-boots,circle'))(h as SVGElement).style.visibility='hidden';}
+    // devices go on a second overlay that moves as one compositor layer (CSS translate, no repaint); cables stay on the
+    // first and are re-routed per frame
+    const ovd=ov.cloneNode(false) as SVGSVGElement;ovd.style.willChange='transform';ovd.style.zIndex='4';const wrapD=document.createElementNS(NS,'g');wrapD.setAttribute('class','builder-diagram');ovd.appendChild(wrapD);
+    for(const d of devs){const cl=d.el.cloneNode(true) as Element;cl.classList.add('is-dragging');wrapD.appendChild(cl);(d.el as SVGElement).style.visibility='hidden';d.el=cl;}
+    host.appendChild(ov);host.appendChild(ovd);ovDev=ovd;}
+   dragDom.current={devs,cables,ov:host?ov:undefined,ovd:ovDev,k:svg.getScreenCTM()?.a??1,orig:host?[...cables.map(k=>k.g),...devs.map(d=>svg.querySelector(`[data-device="${d.id}"]`)!)]:[]};}
   const st=dragDom.current;
-  for(const d of st.devs){const base=at(board,d.id),q=next.get(d.id);if(!base||!q)continue;d.el.setAttribute('transform',`translate(${q.x-base.x} ${q.y-base.y}) ${d.orig}`);}
+  {let same:{x:number;y:number}|null|undefined;for(const d of st.devs){const base=at(board,d.id),q=next.get(d.id);if(!base||!q)continue;const dd={x:q.x-base.x,y:q.y-base.y};if(same===undefined)same=dd;else if(same&&(same.x!==dd.x||same.y!==dd.y))same=null;}
+   if(st.ovd&&same){st.ovd.style.transform=`translate(${(same.x*(st.k??1)).toFixed(2)}px,${(same.y*(st.k??1)).toFixed(2)}px)`;}
+   else for(const d of st.devs){const base=at(board,d.id),q=next.get(d.id);if(!base||!q)continue;d.el.setAttribute('transform',`translate(${q.x-base.x} ${q.y-base.y}) ${d.orig}`);}}
   if(view==='network')for(const k of st.cables){const da=at(board,k.c.a.device),db=at(board,k.c.b.device);if(!da||!db)continue;const qa=next.get(da.id),qb=next.get(db.id);
    const [ax,ay]=portCoords(da,k.c.a.port),[bx,by]=portCoords(db,k.c.b.port),x1=ax+(qa?qa.x-da.x:0),y1=ay+(qa?qa.y-da.y:0),x2=bx+(qb?qb.x-db.x:0),y2=by+(qb?qb.y-db.y:0);
    const d=cableRoute(k.c,x1,y1,x2,y2,k.i,qa?{x:qa.x-da.x,y:qa.y-da.y}:undefined,qb?{x:qb.x-db.x,y:qb.y-db.y}:undefined);for(const p of k.paths)p.el.setAttribute('d',d);}
@@ -270,7 +277,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
   tw.done.then(finish);return tw;
  }
  function dragDomEnd(){const st=dragDom.current;dragDom.current=null;if(!st)return;
-  if(st.ov){st.ov.remove();for(const e of st.orig)if(e)(e as SVGElement).style.visibility='';for(const k of st.cables)for(const h of k.hide)(h as SVGElement).style.visibility='';return;}
+  if(st.ov){st.ov.remove();st.ovd?.remove();for(const e of st.orig)if(e)(e as SVGElement).style.visibility='';for(const k of st.cables)for(const h of k.hide)(h as SVGElement).style.visibility='';return;}
   for(const d of st.devs)d.el.setAttribute('transform',d.orig);for(const k of st.cables){for(const p of k.paths)p.el.setAttribute('d',p.orig);for(const h of k.hide)(h as SVGElement).style.visibility='';}}
  function dragStep(){const g=drag.current,pt=dragPt.current,svg=diagram.current;if(!g||!pt||!svg||!g.moved)return;
   const m=svg.getScreenCTM();if(!m)return;const q=new DOMPoint(pt.cx,pt.cy).matrixTransform(m.inverse());
@@ -393,7 +400,9 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  useEffect(()=>{const st=saveState.current,now=performance.now();st.dirty=true;if(st.t)return;
   const hot=st.recent.filter(x=>now-x<1000).length>4;
   if(hot)st.t=window.setTimeout(flushSave,500);else flushSave();},[board,flushSave]);
- useEffect(()=>{const f=()=>flushSave(),v=()=>{if(document.visibilityState==='hidden')flushSave();};window.addEventListener('beforeunload',f);window.addEventListener('blur',f);document.addEventListener('visibilitychange',v);return()=>{window.removeEventListener('beforeunload',f);window.removeEventListener('blur',f);document.removeEventListener('visibilitychange',v);f();};},[flushSave]);
+ useEffect(()=>{const f=()=>flushSave(),v=()=>{if(document.visibilityState==='hidden')flushSave();},u=()=>window.setTimeout(flushSave,40); /* every user gesture (drop, click, key) ends with a save */
+  window.addEventListener('beforeunload',f);window.addEventListener('blur',f);document.addEventListener('visibilitychange',v);window.addEventListener('pointerup',u,true);window.addEventListener('keyup',u,true);
+  return()=>{window.removeEventListener('beforeunload',f);window.removeEventListener('blur',f);document.removeEventListener('visibilitychange',v);window.removeEventListener('pointerup',u,true);window.removeEventListener('keyup',u,true);f();};},[flushSave]);
  useEffect(()=>{
   const el=canvasRef.current;if(!el)return;
   const sync=()=>setStageWidth(el.clientWidth||1100);
@@ -1016,6 +1025,24 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
   }else{const ch=floorUnder(xu,xl,Math.min(A.top,B.top),Math.max(A.bot,B.bot),skip)+22+Math.abs(lo)+ln.lane*1.5;pts=[[xu,yu],[xu,ch],[xl,ch],[xl,yl]];}
   return roundPath(upperIsA?pts:pts.reverse(),14);  /* the path always runs a → b (traffic dots, end labels and tests rely on it) */
  }
+ /** v32: service cords (power / console) on the 2D map run through the side channel of the device column — out of the
+  PDU / console port sideways to the column's edge, along the edge on their own lane (power and console on opposite
+  sides), and in under the target chassis to its inlet — instead of dropping straight down across the gear. */
+ const svcLaneUse=useRef(new Map<string,number>()).current;
+ function svcRoute(c:Cable,da:Device,db:Device,x1:number,y1:number,x2:number,y2:number):string|null{
+  const lo=Math.min(y1,y2),hi=Math.max(y1,y2);if(hi-lo<30)return null;
+  const span=obsIn(lo,hi).filter(o=>o.id!==da.id&&o.id!==db.id&&o.x1>Math.min(x1,x2)-60&&o.x0<Math.max(x1,x2)+60);
+  if(!span.length)return null;                                   /* nothing in between: the plain drape is fine */
+  // P = the PDU / console-server end, D = the device it feeds
+  const aIsP=isPdu(da)||da.kind==='power'||(!isPdu(db)&&db.kind!=='power'&&da.kind!=='server'&&da.kind!=='switch');
+  const [px,py,dx,dy]=aIsP?[x1,y1,x2,y2]:[x2,y2,x1,y1];
+  const left=Math.min(...span.map(o=>o.x0),dx),right=Math.max(...span.map(o=>o.x1),dx),mid=(left+right)/2;
+  const side=px>=mid?1:-1,key=`${Math.round(left/80)}:${Math.round(right/80)}:${side}:${c.media}`;
+  const lane=svcLaneUse.get(key)??0;svcLaneUse.set(key,lane+1);
+  const cx=side>0?Math.max(right,px)+10+(lane%8)*4:Math.min(left,px)-10-(lane%8)*4,ent=dy+6+(lane%4)*2;
+  const pts:[number,number][]=[[px,py],[cx,py],[cx,ent],[dx,ent],[dx,dy]];
+  return roundPath(aIsP?pts:pts.reverse(),6);
+ }
  /** Label anchor for a routed cable: the middle of its channel run. */
  function cableMid(c:Cable,x1:number,y1:number,x2:number,y2:number):[number,number]{const da=at(board,c.a.device),db=at(board,c.b.device);if(!da||!db)return [(x1+x2)/2,(y1+y2)/2];const A=routeBox(da),B=routeBox(db),ln=cableLanes.get(c.id)??{lane:0,n:1},lo=(ln.lane-(ln.n-1)/2)*5,[U,L]=A.top<=B.top?[A,B]:[B,A],gap=L.top-U.bot;return [(x1+x2)/2,gap>40?(U.bot+L.top)/2+lo:Math.max(A.bot,B.bot)+26+Math.abs(lo)+ln.lane*1.5];}
 
@@ -1420,13 +1447,37 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  </>;
  live.current={connecting,view,multi,pick,toolMode,cam2d,board,showChassis,toolTap,selectOnCanvas,shift,removeById,point,onCtx,anchorFromDom,portTap};
  const farLod=view==='network'&&kScale<.45&&!heldOptic&&!pendingCable;
+ // v32: device-label placement. Greedy, by priority (network gear, then servers, then end devices; bigger first): a
+ // name sits above its chassis unless that box hits another chassis or an already placed label, then below; if both
+ // collide it is marked crowded (faded out, shown on hover/selection) — names never sit over jacks.
+ const labelPlace=useMemo(()=>{const out=new Map<string,'top'|'bottom'|'crowded'>();if(view!=='network')return out;
+  const sc=kScale>1.5?1.5/kScale:kScale<.95?Math.min(2.7,1/kScale):1,fs=kScale>1.5?11*1.5/kScale:kScale<.95?Math.min(30,11/kScale):11;
+  const bodies=board.devices.map(d=>{const [cx,cy]=nodeCoords(d),ps=panelSpec(d);return {id:d.id,x0:cx-ps.w/2-2,x1:cx+ps.w/2+2,y0:cy-ps.h/2-2,y1:cy+ps.h/2+2};});
+  const rank=(d:Device)=>d.kind==='router'||d.kind==='firewall'||d.kind==='switch'?0:d.kind==='server'||d.kind==='patch'?1:2;
+  const placed:{x0:number;x1:number;y0:number;y1:number}[]=[];const hit=(b:{x0:number;x1:number;y0:number;y1:number},self:string)=>bodies.some(o=>o.id!==self&&b.x0<o.x1&&b.x1>o.x0&&b.y0<o.y1&&b.y1>o.y0)||placed.some(o=>b.x0<o.x1&&b.x1>o.x0&&b.y0<o.y1&&b.y1>o.y0);
+  for(const d of [...board.devices].sort((a,b)=>rank(a)-rank(b)||panelSpec(b).w-panelSpec(a).w)){if(d.stackOn)continue;const [cx,cy]=nodeCoords(d),ps=panelSpec(d),w=20*sc+(d.name.length+8)*fs*.58,x0=cx-ps.w/2;
+   const top={x0,x1:x0+w,y0:cy-ps.h/2-8-fs,y1:cy-ps.h/2-6},bot={x0,x1:x0+w,y0:cy+ps.h/2+4,y1:cy+ps.h/2+8+fs};
+   if(!hit(top,d.id)){placed.push(top);out.set(d.id,'top');}else if(!hit(bot,d.id)){placed.push(bot);out.set(d.id,'bottom');}else out.set(d.id,'crowded');}
+  return out;
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+ },[board.devices,view,farLod,Math.round(kScale*20)]);
  // global inputs (change rarely, or only during a cable/optic operation) + per-device inputs (selection, focus, drag…):
  // selecting or dragging one device rebuilds only that device's element, not all of them
  const devGK=JSON.stringify([farLod,view,dcSide,lod,Math.round(kScale*100),roleTint,logicV,connecting,toolMode,wireStart,wireEnd,wireDrag?.from??null,pendingCable?{t:pendingCable.type,f:pendingCable.from??null}:null,heldOptic??null,tool,practiceNext??null,recFar??null,dcGrouped.size,show2D]);
  const devKey=(x:Device)=>{const root=stackRoot(board,x).id,fp=focus&&(focus.kind==='device'?focus.id===x.id:focus.kind==='port'&&focus.device===x.id);
-  return `${devGK}|${pick===x.id?1:0}${fp?JSON.stringify(focus)+portSel.join(','):''}|${dragId===x.id||dcDrag?.id===x.id?1:0}|${multi.includes(root)?1:0}|${routeHover===x.id?1:0}|${tool==='configure'&&pick===x.id?configPort:''}`;};
+  return `${devGK}|${labelPlace.get(x.id)??''}|${pick===x.id?1:0}${fp?JSON.stringify(focus)+portSel.join(','):''}|${dragId===x.id||dcDrag?.id===x.id?1:0}|${multi.includes(root)?1:0}|${routeHover===x.id?1:0}|${tool==='configure'&&pick===x.id?configPort:''}`;};
  const devEl=(x:Device,make:()=>ReactNode)=>{const k=devKey(x),c=devCache.current.get(x.id);if(c&&c.dev===x&&c.gk===k)return c.el;const el=make();devCache.current.set(x.id,{dev:x,gk:k,el});return el;};
  useLayoutEffect(()=>{if(!tools&&refocusToggle.current){refocusToggle.current=false;document.querySelector<HTMLButtonElement>('[aria-controls="builder-workflow"]')?.focus();}},[tools]);
+ // v32 perf: state classes replacing ancestor :has() selectors (see builder-workflow.css)
+ useLayoutEffect(()=>{const sc=canvasRef.current,ls=sc?.closest('.lab-stage');if(!sc)return;
+  const t=(el:Element|null|undefined,c:string,on:boolean)=>{if(el&&el.classList.contains(c)!==on)el.classList.toggle(c,on);};
+  const q=(x:string)=>Boolean(sc.querySelector(x));
+  t(sc,'has-tray',q('.device-tray'));t(sc,'has-tray-collapsed',q('.device-tray.collapsed'));t(sc,'has-sim',q('.sim-panel'));t(sc,'has-rail',q('.tool-rail'));
+  t(sc,'has-lab-guide',q('.lab-guide'));t(sc,'has-traffic',q('.traffic-panel'));t(sc,'has-subbar',q('.scene-subbar'));t(sc,'has-guide-host',Boolean(ls?.querySelector('.guide-host')));
+  t(ls,'has-guide-host',Boolean(ls?.querySelector('.guide-host')));t(ls,'has-viewcube',Boolean(ls?.querySelector('.viewcube')));t(ls,'has-subbar',Boolean(ls?.querySelector('.scene-subbar')));
+  for(const f of sc.querySelectorAll('.stage-fill'))t(f,'has-subbar',Boolean(f.querySelector(':scope > .scene-subbar')));
+  for(const m of (ls??sc).querySelectorAll('.map-stage'))t(m,'has-swap',Boolean(m.querySelector(':scope > .dnd-swap')));
+ });
  return <main className="builder full-lab">
   <div className={`lab-stage workflow-stage${wideDock?' wide-dock':''}${mountTools?'':' tools-closed'}${chassisOpen?' is-chassis':''}`}>
    <input ref={fileRef} type="file" accept=".json,application/json" hidden onChange={e=>{const f=e.target.files?.[0];e.target.value='';if(f)void openFile(f);}}/>
@@ -1636,7 +1687,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
           {(()=>{const rs=roleStyle(x,board),ps=panelSpec(x);return roleTint&&!inRack?<rect className="role-accent" x={-ps.w/2-4} y={-ps.h/2-4} width={ps.w+8} height={ps.h+8} rx="6" style={{stroke:rs.color}}/>:null;})()}
           {farLod?<FarFace device={x} linked={linkedSig.get(x.id)??''}/>:<MapFace logic={logicV} board={committedBoard} device={committedBoard===board?x:at(committedBoard,x.id)??x} lod={lod} side={view==='dc'&&inRack?(dcSide==='rear'?'rear':'front'):undefined} selected={pick===x.id||focus?.kind==='device'&&focus.id===x.id}/>}
           {!(inRack&&dcGrouped.has(x.id))&&(()=>{const rs=roleStyle(x,board),ps=panelSpec(x),bx=inRack?ps.w/2+RAIL+10:-ps.w/2,by=inRack?0:-ps.h/2-12,sc=kScale>1.5?1.5/kScale:kScale<.95?Math.min(2.7,1/kScale):1;return <g className="role-badge" transform={`translate(${bx+8*sc} ${by}) scale(${sc})`}><title>{rs.label}</title><circle r="9" style={{fill:rs.color}}/><g transform="translate(-6.5 -6.5) scale(.54)"><path d={rs.icon} style={{stroke:rs.ink}}/></g></g>;})()}
-          {!(inRack&&dcGrouped.has(x.id))&&!(view==='dc'&&x.zeroU)&&<text x={(inRack?panelSpec(x).w/2+RAIL+10+rightStripW(x.rack):-panelSpec(x).w/2)+(kScale>1.5?20*1.5/kScale:kScale<.95?Math.min(54,20/kScale):20)} y={inRack?4:-panelSpec(x).h/2-8} className="dev-name" style={(()=>{const base=kScale>1.5?11*1.5/kScale:kScale<.95?Math.min(30,11/kScale):11;
+          {!(inRack&&dcGrouped.has(x.id))&&!(view==='dc'&&x.zeroU)&&<text x={(inRack?panelSpec(x).w/2+RAIL+10+rightStripW(x.rack):-panelSpec(x).w/2)+(kScale>1.5?20*1.5/kScale:kScale<.95?Math.min(54,20/kScale):20)} y={inRack?4:labelPlace.get(x.id)==='bottom'?panelSpec(x).h/2+6+(kScale>1.5?11*1.5/kScale:kScale<.95?Math.min(30,11/kScale):11):-panelSpec(x).h/2-8} className={`dev-name${labelPlace.get(x.id)==='crowded'?' is-crowded':''}`} style={(()=>{const base=kScale>1.5?11*1.5/kScale:kScale<.95?Math.min(30,11/kScale):11;
             // In a rack elevation the label lives in the gap to the next rack: shrink it to fit instead of running under the neighbour.
             const fs=inRack&&board.racks.length>1?Math.min(base,(RACK_GAP-40)/Math.max(6,(x.name.length+2)*.6)):base;return fs===11?undefined:{fontSize:`${fs.toFixed(2)}px`};})()}><tspan className={x.kind==='patch'?'dev-dot passive':deviceOnline(x)?'dev-dot on':'dev-dot off'}>●</tspan> {x.name}{tier.total>1&&view==='network'?` · stack ${tier.index+1}/${tier.total}`:''}{!(inRack&&board.racks.length>1)&&<tspan className="dev-sub">{'  '}{view==='dc'&&dcSide==='rear'?'Rear':panelSpec(x).view}{x.kind!=='patch'&&!deviceOnline(x)?' · powered off':''}</tspan>}</text>}
          </g>
@@ -1668,10 +1719,22 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
        <g ref={guideLayer} className="snap-guides" pointerEvents="none"/>
        {guides.map((gd,i)=>gd.x!==undefined?<line key={i} className="snap-guide" x1={gd.x} x2={gd.x} y1={cam2d.y-50} y2={cam2d.y+vh+50}/>:<line key={i} className="snap-guide" y1={gd.y} y2={gd.y} x1={cam2d.x-50} x2={cam2d.x+vw+50}/>)}
        {show2D&&!quiet&&level!=='expert'&&!(exState&&guideOpen)&&board.devices.filter(x=>(adviceByDevice.get(x.id)??0)>0).map(x=>{const [cx,cy]=nodeCoords(x),ps=panelSpec(x),sc=kScale>1.5?1.5/kScale:kScale<.95?Math.min(2.7,1/kScale):1,n=adviceByDevice.get(x.id)!;return <g key={'adv'+x.id} data-advice={x.id} className="advice-badge" transform={`translate(${cx+ps.w/2+6*sc} ${cy-ps.h/2-12*sc}) scale(${sc})`} onPointerDown={e=>{e.stopPropagation();select(x.id);setFocus({kind:'device',id:x.id});setLiveOpen(false);}} onPointerUp={e=>e.stopPropagation()} onClick={e=>e.stopPropagation()}><title>{n} suggested step{n===1?'':'s'} — click to see them</title><circle r="8.5"/><path d="M-2.2 3.2h4.4M-1.6 5h3.2M0-5.2a3.6 3.6 0 0 1 2.2 6.4c-.5.4-.8.9-.8 1.5h-2.8c0-.6-.3-1.1-.8-1.5A3.6 3.6 0 0 1 0-5.2z"/></g>;})}
-       {view==='network'&&show2D&&board.cables.filter(c=>[hoverDev,focusDevice?.id].some(id=>id&&(c.a.device===id||c.b.device===id))).slice(0,12).map((c,i)=>{const da=at(board,c.a.device),db=at(board,c.b.device);if(!da||!db)return null;const [x1,y1]=portCoords(da,c.a.port),[x2,y2]=portCoords(db,c.b.port),[lmx,lmy]=cableMid(c,x1,y1,x2,y2);void i;
-        const mx=lmx,my=lmy,lbl=`${cableTitle(c)}${carrier(board,c)?'':' · down'}`,sc=kScale<.95?Math.min(2.5,1/kScale):kScale>1.5?1.5/kScale:1,w=(lbl.length*5.8+12)*sc,h=16*sc;
-        if(board.devices.some(v=>{const [vx,vy]=nodeCoords(v),ps=panelSpec(v);return Math.abs(vx-mx)<(ps.w+w)/2&&Math.abs(vy-my)<(ps.h+h)/2;}))return null;
-        return <g key={'cl'+c.id} data-cable-label={c.id} className="cable-label" pointerEvents="none" transform={`translate(${mx} ${my}) scale(${sc})`}><title>{lbl}</title><rect x={-(lbl.length*5.8+12)/2} y="-8" width={lbl.length*5.8+12} height="16" rx="8"/><text y="3.5" textAnchor="middle">{lbl}</text></g>;})}
+       {view==='network'&&show2D&&(()=>{
+        // v32: cable labels for the hovered / selected device, placed greedily along each cord's channel run (middle,
+        // then ±25 % / ±45 % of the run, then just above / below the channel) so they never cover a chassis, its jacks
+        // or another label; a label moved off the run's middle gets a short leader line; with no free slot the
+        // lowest-priority labels (hovered before selected, later cords first) are dropped.
+        const ids=[focusDevice?.id,hoverDev].filter(Boolean) as string[];if(!ids.length)return null;
+        const list=board.cables.filter(c=>ids.some(id=>c.a.device===id||c.b.device===id)).sort((p,q)=>Number(!(focusDevice&&(p.a.device===focusDevice.id||p.b.device===focusDevice.id)))-Number(!(focusDevice&&(q.a.device===focusDevice.id||q.b.device===focusDevice.id)))).slice(0,16);
+        const sc=kScale<.95?Math.min(2.5,1/kScale):kScale>1.5?1.5/kScale:1,h=16*sc;
+        const bodies=board.devices.map(v=>{const [vx,vy]=nodeCoords(v),ps=panelSpec(v);return {x0:vx-ps.w/2-3,x1:vx+ps.w/2+3,y0:vy-ps.h/2-22,y1:vy+ps.h/2+3};});
+        const placed:{x0:number;x1:number;y0:number;y1:number}[]=[];const free=(b:{x0:number;x1:number;y0:number;y1:number})=>!bodies.some(o=>b.x0<o.x1&&b.x1>o.x0&&b.y0<o.y1&&b.y1>o.y0)&&!placed.some(o=>b.x0<o.x1+4*sc&&b.x1>o.x0-4*sc&&b.y0<o.y1+2*sc&&b.y1>o.y0-2*sc);
+        return list.map(c=>{const da=at(board,c.a.device),db=at(board,c.b.device);if(!da||!db)return null;const [x1,y1]=portCoords(da,c.a.port),[x2,y2]=portCoords(db,c.b.port),[mx,my]=cableMid(c,x1,y1,x2,y2);
+         const lbl=`${cableTitle(c)}${carrier(board,c)?'':' · down'}`,w=(lbl.length*5.8+12)*sc,span=Math.abs(x2-x1);
+         const cands:[number,number][]=[[mx,my],...[.25,-.25,.45,-.45].map(f=>[mx+f*span,my] as [number,number]),[mx,my-h*1.1],[mx,my+h*1.1],...[.25,-.25].flatMap(f=>[[mx+f*span,my-h*1.1],[mx+f*span,my+h*1.1]] as [number,number][])];
+         const at2=cands.find(([px,py])=>free({x0:px-w/2,x1:px+w/2,y0:py-h/2,y1:py+h/2}));if(!at2)return null;
+         const [px,py]=at2;placed.push({x0:px-w/2,x1:px+w/2,y0:py-h/2,y1:py+h/2});const moved=Math.hypot(px-mx,py-my)>h*.6;
+         return <g key={'cl'+c.id} data-cable-label={c.id} className="cable-label" pointerEvents="none">{moved&&<path className="cable-label-leader" d={`M${mx} ${my} L${px} ${py}`}/>}<g transform={`translate(${px} ${py}) scale(${sc})`}><title>{lbl}</title><rect x={-(lbl.length*5.8+12)/2} y="-8" width={lbl.length*5.8+12} height="16" rx="8"/><text y="3.5" textAnchor="middle">{lbl}</text></g></g>;});})()}
        {simCursor>=0&&simEvents[simCursor]&&(()=>{const ev=simEvents[simCursor],dv=at(board,ev.device);if(!dv)return null;
         const nd=ev.nextDevice?at(board,ev.nextDevice):undefined;
         const a=ev.fromPort&&ports(dv).includes(ev.fromPort)?portCoords(dv,ev.fromPort):nodeCoords(dv);
@@ -1682,6 +1745,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
        {pduFrom&&at(board,pduFrom)&&(()=>{const [px,py]=nodeCoords(at(board,pduFrom)!);return <circle cx={px} cy={py} r="30" className="pdu-src-ring" pointerEvents="none"/>;})()}
        {marquee&&<rect className="marquee" x={Math.min(marquee.x0,marquee.x1)} y={Math.min(marquee.y0,marquee.y1)} width={Math.abs(marquee.x1-marquee.x0)} height={Math.abs(marquee.y1-marquee.y0)}/>}
        {/* Service plane: console cables (dashed) and power cords between their service ports. */}
+       {(()=>{svcLaneUse.clear();return null;})()}
        {serviceCables(board).map(c=>{const da=at(board,c.a.device)!,db=at(board,c.b.device)!;
         // A service port on the face not being drawn (rear PSU inlets in a front view) is behind the chassis: the cord
         // leaves from behind the device's lower edge (x mirrored, as seen through the chassis), drawn dashed there.
@@ -1691,7 +1755,8 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
         const [x1,y1,h1]=anchor(da,c.a.port),[x2,y2,h2]=anchor(db,c.b.port),sag=Math.max(y1,y2)+16+Math.abs(x2-x1)*.08;
         // 0U PDU cords: out of the inlet to the side channel, along the channel, into the outlet (no loops across the rack face)
         const zr=view==='dc'&&(da.zeroU||db.zeroU)?(()=>{const [px,py,qx,qy]=da.zeroU?[x2,y2,x1,y1]:[x1,y1,x2,y2],lane=qx+(qx<px?9:-9);return `M${px} ${py} L${lane} ${py} L${lane} ${qy} L${qx} ${qy}`;})():null;
-        return <g key={c.id} data-service-cable={c.id} className={`service-cable service-${c.media}`}><title>{`${CABLE_TYPES[c.type!]?.label??c.type}: ${da.name} ${servicePort(da,c.a.port)?.label??c.a.port} ↔ ${db.name} ${servicePort(db,c.b.port)?.label??c.b.port}`}</title><path d={zr??`M${x1} ${y1} C${x1} ${sag} ${x2} ${sag} ${x2} ${y2}`} fill="none" stroke={CABLE_STYLE[c.type!]?.color??'#64748b'} strokeWidth={c.media==='power'?1.8:1.2} strokeDasharray={c.media==='console'?'3 2':undefined} strokeLinecap="round" opacity={.9}/>{[[x1,y1,h1],[x2,y2,h2]].map(([px,py,h],k)=>h?<g key={k} className="cord-behind"><path d={`M${px} ${(py as number)-9} L${px} ${py}`} stroke={CABLE_STYLE[c.type!]?.color??'#64748b'} strokeWidth={c.media==='power'?1.8:1.2} strokeDasharray="1.6 1.4" opacity={.6}/><title>Plugged into the rear (behind the chassis)</title></g>:null)}</g>;})}
+        const nr=view==='network'?svcRoute(c,da,db,x1,y1,x2,y2):null;
+        return <g key={c.id} data-service-cable={c.id} className={`service-cable service-${c.media}`}><title>{`${CABLE_TYPES[c.type!]?.label??c.type}: ${da.name} ${servicePort(da,c.a.port)?.label??c.a.port} ↔ ${db.name} ${servicePort(db,c.b.port)?.label??c.b.port}`}</title><path d={zr??nr??`M${x1} ${y1} C${x1} ${sag} ${x2} ${sag} ${x2} ${y2}`} fill="none" stroke={CABLE_STYLE[c.type!]?.color??'#64748b'} strokeWidth={c.media==='power'?1.8:1.2} strokeDasharray={c.media==='console'?'3 2':undefined} strokeLinecap="round" opacity={.9}/>{[[x1,y1,h1],[x2,y2,h2]].map(([px,py,h],k)=>h?<g key={k} className="cord-behind"><path d={`M${px} ${(py as number)-9} L${px} ${py}`} stroke={CABLE_STYLE[c.type!]?.color??'#64748b'} strokeWidth={c.media==='power'?1.8:1.2} strokeDasharray="1.6 1.4" opacity={.6}/><title>Plugged into the rear (behind the chassis)</title></g>:null)}</g>;})}
        {pendingCable?.from&&cablePt&&(()=>{const f=at(board,pendingCable.from.device);if(!f)return null;const [fx,fy]=portCoords(f,pendingCable.from.port),h=heldCablePath(pendingCable.type,[fx,fy],[cablePt.x,cablePt.y]);return <path className={`wire-rubber held dnd-held cable-route cable-${pendingCable.type==='sfp28-dac'?'dac':pendingCable.type==='os2-lc-lc'?'os2':pendingCable.type.startsWith('cat')?'copper':'fiber'}`} data-held-sag={h.sag.toFixed(0)} d={h.d} style={{stroke:h.color,strokeWidth:`${h.width}px`}}/>;})()}
        {wireDrag&&(()=>{const f=at(board,wireDrag.from.device);if(!f)return null;const [fx,fy]=portCoords(f,wireDrag.from.port),h=heldCablePath(wireType(f,wireDrag.from.port),[fx,fy],[wireDrag.x,wireDrag.y]);return <path className="wire-rubber dnd-held" d={h.d} style={{strokeWidth:`${h.width}px`}}/>;})()}
        {show2D&&lod>=2&&view==='network'&&board.cables.slice(0,60).map(c=>{const da=at(board,c.a.device),db=at(board,c.b.device);if(!da||!db||!ports(da).includes(c.a.port)||!ports(db).includes(c.b.port))return null;const [la,lb]=cableEndLabels(board,c);const fs=Math.max(2.4,7/kScale);

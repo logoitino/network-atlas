@@ -448,8 +448,8 @@ kbd{display:inline-block;min-width:18px;padding:1px 5px;margin:0 2px;border:1px 
 .mode-switch button[aria-pressed=true]{background:#0f6e50;color:#fff}
 .mode-switch button+button{border-left:1px solid #b9c7ce}
 /* push floating panels above the tray */
-.full-canvas:has(.device-tray) .live-guide{bottom:136px}
-.full-canvas:has(.device-tray.collapsed) .live-guide{bottom:80px}
+.full-canvas.has-tray .live-guide{bottom:136px}
+.full-canvas.has-tray-collapsed .live-guide{bottom:80px}
 /* tool rail */
 .tool-rail{position:absolute;z-index:6;left:10px;top:10px;display:flex;flex-direction:column;gap:2px;padding:4px;background:rgba(255,255,255,.96);border:1px solid #cfd9de;border-radius:10px;box-shadow:0 6px 18px rgba(15,30,38,.12)}
 .tool-rail button{display:grid;place-items:center;width:34px;height:32px;min-height:0;padding:0;background:transparent;color:#30454f;border:1px solid transparent;border-radius:7px}
@@ -467,7 +467,7 @@ kbd{display:inline-block;min-width:18px;padding:1px 5px;margin:0 2px;border:1px 
 .pdu-list .ok{color:#178a52;font-weight:650}.pdu-list .bad{color:#c43d3d;font-weight:650}
 /* simulation panel */
 .sim-panel{position:absolute;z-index:6;right:12px;bottom:136px;width:min(440px,calc(100% - 80px));max-height:min(52vh,460px);display:flex;flex-direction:column;background:#fff;color:#14232b;border:1px solid #cfd9de;border-left:4px solid #7a4fd0;border-radius:10px;box-shadow:0 12px 30px rgba(15,30,38,.2);font-size:12px}
-.full-canvas:has(.device-tray.collapsed) .sim-panel{bottom:80px}
+.full-canvas.has-tray-collapsed .sim-panel{bottom:80px}
 .sim-panel header{display:flex;align-items:center;gap:8px;padding:7px 9px;border-bottom:1px solid #e3eaee}
 .sim-count{color:#6b7c84;font-size:11px}
 .sim-ctrl{display:flex;gap:3px;margin-left:auto}.sim-ctrl button,.sim-close{min-height:26px;min-width:28px;padding:0 6px;font-size:11px;background:#f3f6f8;color:#14232b;border:1px solid #cfd9de}
@@ -552,10 +552,10 @@ kbd{display:inline-block;min-width:18px;padding:1px 5px;margin:0 2px;border:1px 
 .tray-actions{flex-direction:column;flex-wrap:wrap;height:100%;align-content:flex-start}
 .tray-act{min-height:22px;padding:1px 8px;font-size:11px;white-space:nowrap}
 /* Simulation docks as a side pane (like Packet Tracer) instead of covering the map */
-.full-canvas:has(.sim-panel)>.stage-fill{margin-right:392px}
+.full-canvas.has-sim>.stage-fill{margin-right:392px}
 .sim-panel{top:8px;bottom:136px;max-height:none;width:372px}
-.full-canvas:has(.device-tray.collapsed) .sim-panel{bottom:80px}
-@media (max-width:860px){.full-canvas:has(.sim-panel)>.stage-fill{margin-right:0}.sim-panel{top:auto;max-height:40vh;width:calc(100% - 24px)}}
+.full-canvas.has-tray-collapsed .sim-panel{bottom:80px}
+@media (max-width:860px){.full-canvas.has-sim>.stage-fill{margin-right:0}.sim-panel{top:auto;max-height:40vh;width:calc(100% - 24px)}}
 /* v19: compact live console so the terminal gets the space */
 .dock-inspector .live-drawer{display:flex;flex-direction:column;gap:6px;min-height:100%}
 .dock-inspector .live-drawer-head{gap:4px}
@@ -583,11 +583,11 @@ kbd{display:inline-block;min-width:18px;padding:1px 5px;margin:0 2px;border:1px 
 .dtray-tile .panel-preview{height:24px}
 .dtray-cable.palette-tile{width:150px}
 .dtray-auto{border-style:dashed}
-.full-canvas:has(.device-tray) .live-guide{bottom:128px}
+.full-canvas.has-tray .live-guide{bottom:128px}
 .sim-panel{bottom:128px}
 .overhead-tray rect{fill:#e9eef1;stroke:#8d9aa1;stroke-width:1.2}.overhead-tray line{stroke:#b4c0c6;stroke-width:1}.overhead-tray text{font:600 10px system-ui;fill:#6b7c84}
 .dc-cables .cable-route{stroke-linejoin:round}
-.full-canvas:has(.tool-rail) .scene-subbar{padding-left:58px}
+.full-canvas.has-rail .scene-subbar{padding-left:58px}
 .all-ports summary{cursor:pointer;font-size:12px;font-weight:600;margin:6px 0}
 .port-mini-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(58px,1fr));gap:3px;max-height:220px;overflow:auto}
 .map-card .mini-port{min-height:22px;padding:1px 3px;font:600 10.5px ui-monospace,monospace;border-radius:4px;background:#f3f6f8;color:#30454f;border:1px solid #d3dde2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -633,7 +633,7 @@ kbd{display:inline-block;min-width:18px;padding:1px 5px;margin:0 2px;border:1px 
 .lg-foot{display:flex;gap:6px;justify-content:flex-end;padding-top:4px;border-top:1px solid #eef2f4}
 .lab-guide-pill{position:absolute;z-index:8;top:10px;right:12px;min-height:32px;padding:0 12px;border-radius:16px;background:#fff;color:#14232b;border:1px solid #9fd3b8;box-shadow:0 6px 16px rgba(15,30,38,.15);font-size:12px}
 .lab-guide-pill b{color:#0b6b4c}.lab-guide-pill.done{background:#e9f8f0}
-.full-canvas:has(.sim-panel) .lab-guide,.full-canvas:has(.sim-panel) .lab-guide-pill{right:400px}
+.full-canvas.has-sim .lab-guide,.full-canvas.has-sim .lab-guide-pill{right:400px}
 @media (prefers-reduced-motion:reduce){.lg-tasks li.flash{animation:none}.lg-progress>div span{transition:none}}
 /* guided catalog page */
 .ex-catalog{padding:18px 22px 8px;background:#f4f7f8;color:#14232b;border-bottom:1px solid #d6e0e4}
@@ -736,7 +736,7 @@ kbd{display:inline-block;min-width:18px;padding:1px 5px;margin:0 2px;border:1px 
 .pl-tips ul{list-style:none;margin:0;padding:0;display:grid;gap:6px}.pl-tips li{display:grid;gap:3px;padding:8px 10px;border:1px solid #e0e8ec;border-radius:9px;background:#fbfcfd}.pl-tips p{margin:0;color:#4f626b}
 .pl-tips li button{justify-self:start;min-height:24px;padding:0 9px;font-size:11px}
 .pl-tier{justify-self:start;padding:0 7px;border-radius:9px;background:#eef4ff;color:#264a8a;font-size:10px;font-weight:700}
-.full-canvas:has(.lab-guide) .planner{right:392px}
+.full-canvas.has-lab-guide .planner{right:392px}
 .pl-build{background:#1d4fa8!important;color:#fff!important;border-color:#1d4fa8!important;font-weight:650}
 /* v22 role colours, icons, cable legend */
 .builder-diagram .role-accent{fill:none;stroke-width:2.5;opacity:.55;pointer-events:none}
@@ -749,13 +749,13 @@ kbd{display:inline-block;min-width:18px;padding:1px 5px;margin:0 2px;border:1px 
 .cable-legend ul{display:flex;flex-wrap:wrap;gap:3px 10px;margin:0;padding:0;list-style:none}.cable-legend li{display:flex;align-items:center;gap:4px}
 .role-legend{display:flex;flex-wrap:wrap;gap:3px 9px;width:100%;padding-top:4px;border-top:1px solid #eef2f4}.role-legend span{display:flex;align-items:center;gap:4px}
 .legend-x{position:absolute;top:3px;right:3px;min-height:18px;min-width:18px;padding:0;font-size:11px;line-height:1;background:transparent!important;border:0!important;color:#5b6d76!important}
-.full-canvas:has(.traffic-panel) .cable-legend{display:none}
+.full-canvas.has-traffic .cable-legend{display:none}
 @media (max-width:860px){.cable-legend{display:none}}
 .dtray-tile .tile-text strong{display:flex;align-items:center;gap:4px}.tile-role{flex:0 0 14px;width:14px;height:14px}
 .cable-legend{bottom:144px;max-height:120px;overflow:auto}
-.full-canvas:has(.device-tray) .live-guide{bottom:144px}
+.full-canvas.has-tray .live-guide{bottom:144px}
 .sim-panel{bottom:144px}
-.full-canvas:has(.device-tray.collapsed) .live-guide,.full-canvas:has(.device-tray.collapsed) .sim-panel,.full-canvas:has(.device-tray.collapsed) .cable-legend{bottom:96px}
+.full-canvas.has-tray-collapsed .live-guide,.full-canvas.has-tray-collapsed .sim-panel,.full-canvas.has-tray-collapsed .cable-legend{bottom:96px}
 .traffic-panel{bottom:144px}
 .ghost-cable path{fill:none;stroke-width:4;stroke-dasharray:8 6;opacity:.75}
 .ghost-cable circle{fill:none;stroke:#e0457b;stroke-width:2.5}
@@ -765,7 +765,7 @@ kbd{display:inline-block;min-width:18px;padding:1px 5px;margin:0 2px;border:1px 
 @media (prefers-reduced-motion:no-preference){.ghost-cable path{animation:ghostFlow 1s linear infinite}.ex-focus circle{animation:ringSpin 3s linear infinite}.ghost-cable circle{animation:ghostPulse 1.2s ease-in-out infinite}.ex-focus path{animation:arrowBob 1.1s ease-in-out infinite}}
 @keyframes ghostFlow{to{stroke-dashoffset:-28}}@keyframes ghostPulse{50%{stroke-width:5;opacity:.6}}@keyframes arrowBob{50%{transform:translateY(-4px)}}
 .lg-actions button.on3d{background:#eef4ff!important;color:#1d4fa8!important}
-.full-canvas:has(.scene-subbar) .lab-guide,.full-canvas:has(.scene-subbar) .lab-guide-pill,.full-canvas:has(.scene-subbar) .planner,.full-canvas:has(.scene-subbar) .explain-panel{top:58px}
+.full-canvas.has-subbar .lab-guide,.full-canvas.has-subbar .lab-guide-pill,.full-canvas.has-subbar .planner,.full-canvas.has-subbar .explain-panel{top:58px}
 /* v23 assistant: health, skills, adaptive help */
 .rail-badge{position:absolute;top:1px;right:1px;min-width:14px;height:14px;padding:0 3px;border-radius:7px;background:#d23b3b;color:#fff;font:700 9px/14px system-ui;text-align:center}
 .tool-rail button{position:relative}
@@ -891,7 +891,7 @@ kbd{display:inline-block;min-width:18px;padding:1px 5px;margin:0 2px;border:1px 
 .export-dlg textarea,.export-dlg input{background:#fff!important;color:#14232b!important}
 .dock-inspector .live-cli-log{max-height:46vh}
 .tool-rail{max-height:calc(100% - 24px - var(--tray-h,0px))}
-.full-canvas:has(.device-tray) .tool-rail{max-height:calc(100% - 175px)}
+.full-canvas.has-tray .tool-rail{max-height:calc(100% - 175px)}
 .ex-progress{display:flex;align-items:center;gap:10px;margin-top:10px}.ex-progress .sk-bar{width:220px;height:7px}.ex-progress>span{font-size:12.5px;color:#4f626b}
 .ex-track h3{display:flex;align-items:center;gap:8px}.ex-track h3 small{font-weight:500;color:#6b7c84;font-size:12px}
 .ex-stage-n{display:inline-grid;place-content:center;width:24px;height:24px;border-radius:50%;background:#14232b;color:#fff;font-size:12px}
@@ -1235,7 +1235,7 @@ svg.builder-diagram.is-panning{background:transparent!important}
 .dnd-trace li.hop button.panel{font-weight:600;color:#334155}.dnd-trace li .flag{display:block;font-family:ui-monospace,monospace;color:#a16207}
 @media (prefers-reduced-motion:reduce){.builder-diagram .cable-route.trace-run{animation:none}.dnd-trace{animation:none}}
 /* (4) the docked build guide pushes the cable legend right instead of covering it */
-.full-canvas:has(.guide-host) .cable-legend,.lab-stage:has(.guide-host) .cable-legend{left:calc(64px + min(420px,100% - 120px) + 12px);max-width:min(560px,calc(100% - 530px))}
+.full-canvas.has-guide-host .cable-legend,.lab-stage.has-guide-host .cable-legend{left:calc(64px + min(420px,100% - 120px) + 12px);max-width:min(560px,calc(100% - 530px))}
 .builder-diagram .schematic-device.route-target{filter:drop-shadow(0 0 6px #22c55e)}
 .builder-diagram .schematic-device.route-target rect{stroke:#16a34a}
 /* v30 walkthrough */
@@ -1294,7 +1294,7 @@ svg.builder-diagram.is-panning{background:transparent!important}
 .dnd-scope .ctl p{margin:0 0 6px}.dnd-scope .row{display:flex;flex-wrap:wrap;gap:5px}
 @media (prefers-reduced-motion:reduce){.dnd-scope .face.on .ferrule{animation:none}}
 .dnd-swap button.primary{background:#2563eb;border-color:#2563eb;color:#fff}.dnd-swap button:disabled{opacity:.45;cursor:default}
-.map-stage:has(> .dnd-swap) .dnd-walk{bottom:auto;top:10px}
+.map-stage.has-swap .dnd-walk{bottom:auto;top:10px}
 
 /* ===== v31: chrome consolidation — one header row (menus · status · counter · view), no separate status bar,
    tools panel closed by default, slimmer workspace bar and device tray. Every function stays in the top menus. ===== */
@@ -1361,9 +1361,9 @@ svg.builder-diagram.is-panning{background:transparent!important}
 .lab-stage:not(.tools-closed) .viewcube{right:12px}
 .lab-stage.tools-closed .viewcube{right:76px}
 .lab-stage.tools-closed .viewcube,.lab-stage .viewcube{right:12px}
-.scene:has(.scene-subbar) .viewcube{top:62px}
-.lab-stage:has(.viewcube) .dock-stepper{top:196px}
-.lab-stage:has(.scene-subbar):has(.viewcube) .dock-stepper{top:248px}
+.scene.has-subbar .viewcube{top:62px}
+.lab-stage.has-viewcube .dock-stepper{top:196px}
+.lab-stage.has-subbar.has-viewcube .dock-stepper{top:248px}
 @media (max-width:860px){.lab-stage.workflow-stage .v31-hud .menu-bar{flex:1 1 100%;min-width:0;max-width:100%;overflow-x:auto;scrollbar-width:none}.lab-stage.workflow-stage .lab-hud-top.v31-hud{max-width:100vw}.menu-bar>.menu-top>.menu-list{position:fixed;top:72px;left:8px;right:8px;max-height:calc(100dvh - 90px);overflow:auto}.menu-list.sub{position:static;box-shadow:none;margin-left:12px}}
 .lab-stage.workflow-stage .lab-hud-top.v31-hud{position:relative;z-index:40}
 /* v31: Guided exercises tab = full catalog page */
@@ -1374,7 +1374,7 @@ svg.builder-diagram.is-panning{background:transparent!important}
 @media (max-width:860px){.ex-page{grid-template-columns:1fr}.ex-classic{position:static}}
 /* v31 QA: 3D views canvas-first — the 3D camera bar floats over the canvas as a compact pill (help text as a tooltip
    line that hides at narrow widths); the 360° header collapses to one row and the part bench peeks below */
-.stage-fill:has(> .scene-subbar){position:relative}
+.stage-fill.has-subbar{position:relative}
 .stage-fill>.scene-subbar{position:absolute;z-index:5;top:8px;left:62px;right:auto;max-width:calc(100% - 220px);padding:4px 6px 4px 10px;gap:4px 8px;background:rgba(14,28,36,.86);border:1px solid rgba(255,255,255,.12);border-radius:10px;box-shadow:0 6px 16px rgba(0,0,0,.25);backdrop-filter:blur(4px)}
 .stage-fill>.scene-subbar .fine{font-size:10.5px;opacity:.85;max-width:420px;line-height:1.25}
 .stage-fill>.scene-subbar button,.stage-fill>.scene-subbar select{min-height:26px;padding:2px 8px;font-size:11px}
@@ -1416,3 +1416,11 @@ main.builder :is(button,.dtray-tile,.menu-top>button):active{transform:translate
 /* v32 perf: the map is its own compositor layer, so hover cards, tooltips, toasts and the drag layer above it never
    force its ~10k SVG nodes to be re-rasterised */
 svg.builder-diagram:not(.drag-layer){will-change:transform}
+
+/* v32 perf: the ancestor `:has()` rules above were rewritten to state classes (has-tray, has-sim, has-subbar, …) that
+   Builder sets after each render — a `:has()` on the canvas section re-ran style for the whole 10k-node map on every
+   drag frame (8–13 ms). The remaining :has() rules are scoped to small subtrees (menus, tray, one device). */
+/* v32 labels: crowded device names fade out (back on hover / selection); leader from a moved cable label to its cord */
+.builder-diagram .dev-name.is-crowded{opacity:0;transition:opacity var(--atlas-dur-hover) var(--atlas-ease-out)}
+.builder-diagram .schematic-device:hover .dev-name.is-crowded,.builder-diagram .schematic-device:has(>[aria-pressed=true]) .dev-name.is-crowded{opacity:1}
+.builder-diagram .cable-label-leader{fill:none;stroke:#7d8b93;stroke-width:1;stroke-dasharray:2 2;vector-effect:non-scaling-stroke}

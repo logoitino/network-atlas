@@ -328,8 +328,8 @@ export function liveSuggestion(b:Board,ctx:{device?:string;port?:string;view?:Gu
   // next step per kind of gear: facility/power units are watched on their Facility panel, hosts from their desktop,
   // network devices from the CLI — never "try a show command" on a power shelf
   const fac=hasFacilityPanel(d)||d.kind==='power',host=d.kind==='workstation'||d.kind==='server'||d.kind==='phone'||d.kind==='ap';
-  const nextStep=fac?'Watch its load, outlets and alarms on the Facility tab.':host?(d.kind==='server'||d.kind==='workstation'?'Open its Desktop to check the IP settings and ping across the network.':'Trace a path to it to confirm it can reach the network.'):'Try a show command or trace a path.';
-  return {tone:'ok',title:`${d.name} is set up`,body:`${list.length} checks pass. ${nextStep}`,actions:[],commands:fac?undefined:deviceCommands(b,d)};
+  const nextStep=d.kind==='patch'?'Passive gear — nothing to configure. Trace a path through it to check the run end to end.':fac?'Watch its load, outlets and alarms on the Facility tab.':host?(d.kind==='server'||d.kind==='workstation'?'Open its Desktop to check the IP settings and ping across the network.':'Trace a path to it to confirm it can reach the network.'):'Try a show command or trace a path.';
+  return {tone:'ok',title:`${d.name} is set up`,body:`${list.length} checks pass. ${nextStep}`,actions:[],commands:fac||d.kind==='patch'?undefined:deviceCommands(b,d)};
  }
  const dc=!ctx.exercise&&dcContext(b,ctx.view);
  if(!b.devices.length&&(dc||b.racks.length))return b.racks.length?(b.racks.every(r=>r.standard==='orv3')?{tone:'info',title:'Power the rack first',body:'Open Rack V3 order: rack → power shelf + BBU → sleds and RSW → cable. ORv3 bays run on a 48 V busbar — mount the power shelf mid-rack, not PDUs.',actions:[]}:{tone:'info',title:'Power the rack first',body:'Data-center order: rack → power → mount → cable. Drag PDU A and PDU B into the rack\'s rear zero-U channels (one per feed), mount the heaviest gear lowest, cord every PSU to A and B — and only then run network cables.',actions:[]})
