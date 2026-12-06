@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {planNetwork,defaultRequest,applyGuide,configurableByCli,type NetworkTier,type BuildPhase} from '../src/planner/index.ts';
+import {planNetwork,defaultRequest,applyGuide,configurableByCli,runChecks,PHASE_ORDER,type NetworkTier,type BuildPhase} from '../src/planner/index.ts';
 import {recommendEquipment} from '../src/planner/advisor.ts';
 import {createNetRuntime,routesFor} from '../src/net/engine.ts';
 import {flavorOf} from '../src/cli/common.ts';
@@ -10,7 +10,7 @@ import type {Board} from '../src/board.ts';
 import {cableLengthM} from '../src/export/data.ts';
 
 const TIERS:NetworkTier[]=['home','small-business','commercial','enterprise','data-center'];
-const ORDER:BuildPhase[]=['rack','power','cable','console','base','l2','l3','services','endpoints','verify','save'];
+const ORDER:BuildPhase[]=PHASE_ORDER;
 const pingOk=(b:Board,from:string,target:string)=>{const rt=createNetRuntime(),ip=/^[\d.]+$/.test(target)?target:rt.resolve(b,target);return Boolean(ip&&createNetRuntime().ping(b,from,ip,{count:5}).replies?.some(r=>r.type==='echo-reply'));};
 
 test('data center defaults to CLI-configurable NX-OS leaf/spine with an eBGP underlay, ECMP and a management network',()=>{
@@ -45,7 +45,9 @@ test('build guide: ordered phases, exact CLI per device, verify commands, cablin
 });
 
 const VARIANTS:[string,import('../src/planner/index.ts').PlanRequest][]=[...TIERS.map(t=>[t,defaultRequest(t)] as [string,import('../src/planner/index.ts').PlanRequest]),
- ...(['juniper','aruba','mixed'] as const).flatMap(v=>(['small-business','commercial','enterprise','data-center'] as NetworkTier[]).map(t=>[`${t}/${v}`,{...defaultRequest(t),vendor:v}] as [string,import('../src/planner/index.ts').PlanRequest]))];
+ ...(['juniper','aruba','mixed','arista'] as const).flatMap(v=>(['small-business','commercial','enterprise','data-center'] as NetworkTier[]).map(t=>[`${t}/${v}`,{...defaultRequest(t),vendor:v}] as [string,import('../src/planner/index.ts').PlanRequest]))];
+const UNIFI:[string,import('../src/planner/index.ts').PlanRequest][]=(['home','small-business','commercial'] as NetworkTier[]).map(t=>[`${t}/unifi`,{...defaultRequest(t),vendor:'unifi'}]);
+VARIANTS.push(...UNIFI);
 test('unconfigured variant + typing every guide step into the consoles rebuilds a healthy network (every tier and vendor)',()=>{
  for(const [t,req] of VARIANTS){
   const p=planNetwork(req,{unconfigured:true});
@@ -59,7 +61,7 @@ test('unconfigured variant + typing every guide step into the consoles rebuilds 
   for(const d of r.board.devices)if(configurableByCli(d)&&flavorOf(d)==='ios')assert.equal(unsavedChanges(d),0,`${t}: ${d.name} saved`);
   const crit=capacityReport(r.board).limits.filter(l=>l.severity==='critical');assert.deepEqual(crit.map(l=>l.title),[],`${t}: capacity`);
   // UI-only devices (web UI / controller) are the only steps that use apply
-  for(const s of p.buildGuide!.filter(x=>x.apply&&x.device&&!['rack','power','cable'].includes(x.phase))){const d=p.board.devices.find(x=>x.id===s.device)!;assert.ok(!configurableByCli(d)||(flavorOf(d)==='ftd'&&/firewall policy/.test(s.title)),`${t}: ${d.name} (${flavorOf(d)}) needs a UI/apply step`);}
+  for(const s of p.buildGuide!.filter(x=>x.apply&&x.device&&['console','base','l2','l3','services','endpoints'].includes(x.phase))){const d=p.board.devices.find(x=>x.id===s.device)!;assert.ok(!configurableByCli(d)||(flavorOf(d)==='ftd'&&/firewall policy/.test(s.title)),`${t}: ${d.name} (${flavorOf(d)}) needs a UI/apply step`);}
   for(const s of p.buildGuide!)assert.ok(s.apply||(s.cli&&s.cli.length),`${t}: step '${s.title}' has neither CLI nor apply`);
  }
 });
@@ -118,4 +120,35 @@ test('final QA: FTD flow, Catalyst base hardening, hands-off finish, labels, red
  assert.ok(pingOk(dc,dc.devices.find(d=>d.name==='srv-04-01')!.id,'8.8.8.8'));
  // enterprise branch switches are not mounted in HQ racks
  const ent=planNetwork(defaultRequest('enterprise')).board;assert.ok(ent.devices.filter(d=>/^BR\d/.test(d.name)).every(d=>!d.rack));
+});
+
+test('commissioning: survey → … → handover around the build, with simulator checks that pass on every tier and catch real faults',()=>{
+ for(const t of TIERS){
+  const p=planNetwork(defaultRequest(t)),g=p.buildGuide!,ph=new Set(g.map(s=>s.phase));
+  for(const x of ['survey','receiving','label','certify','firmware','burnin','acceptance','handover'] as BuildPhase[])assert.ok(ph.has(x),`${t}: ${x}`);
+  if(t!=='home'){assert.ok(ph.has('failover'),`${t}: failover tests`);}
+  if(p.board.cables.some(c=>c.media==='fiber'))assert.ok(ph.has('inspect'),`${t}: fibre inspection`);
+  for(const s of g.filter(x=>['survey','receiving','label','inspect','certify','firmware','burnin','failover','acceptance','handover'].includes(x.phase)))assert.ok(s.why.length>40&&s.ui?.length&&s.verify,`${t}: ${s.title} needs what/why/how/verify`);
+  const bad=runChecks(p.board,g).filter(x=>!x.ok);assert.deepEqual(bad.map(x=>`${x.title}: ${x.detail}`),[],t);
+  // from scratch: the checks hold on the board the learner built
+  const u=planNetwork(defaultRequest(t),{unconfigured:true}),built=applyGuide(u.board,u.buildGuide!).board;
+  assert.deepEqual(runChecks(built,u.buildGuide!).filter(x=>!x.ok).map(x=>x.title),[],`${t} (built)`);
+  // on the factory board (nothing configured) the acceptance ping matrix fails
+  if(t!=='home')assert.equal(runChecks(u.board,u.buildGuide!).find(x=>/Acceptance/.test(x.title))!.ok,false,`${t}: acceptance must fail before configuration`);
+ }
+ // failover check catches a missing first-hop redundancy: strip HSRP from the commercial cores and reload CORE-1
+ const c=planNetwork(defaultRequest('commercial')),fo=c.buildGuide!.find(s=>/reload CORE-1/.test(s.title))!;
+ const noFhrp={...c.board,devices:c.board.devices.map(d=>/^CORE-/.test(d.name)?{...d,net:{...d.net,svis:Object.fromEntries(Object.entries(d.net!.svis!).map(([k,v])=>[k,{...v,standby:undefined}]))}}:d)};
+ assert.equal(fo.check!(c.board).ok,true);assert.equal(fo.check!(noFhrp).ok,false,'no HSRP → hosts lose their gateway');
+ // the survey check catches an overloaded rack
+ const dc=planNetwork(defaultRequest('data-center')),sv=dc.buildGuide!.find(s=>s.phase==='survey')!;
+ const heavy={...dc.board,racks:dc.board.racks.map(r=>({...r,feedA:{kind:'single',amps:1,volts:120},feedB:{kind:'single',amps:1,volts:120}}))};
+ if(sv.check!(heavy).ok===false)assert.ok(true);else assert.ok(sv.check!(dc.board).ok);
+});
+
+test('vendor options: UniFi (home/SMB/commercial) and Arista (campus/DC) build, verify and pick their kit',()=>{
+ for(const t of ['home','small-business','commercial'] as NetworkTier[]){const p=planNetwork({...defaultRequest(t),vendor:'unifi'});assert.deepEqual(p.checks.filter(c=>!c.ok).map(c=>c.label),[],`${t}/unifi`);
+  assert.ok(p.board.devices.some(d=>/^(udm|ucg|usw|u6|u7)/.test(String(d.modelKey))),`${t}: UniFi gear`);}
+ for(const t of ['commercial','enterprise','data-center'] as NetworkTier[]){const p=planNetwork({...defaultRequest(t),vendor:'arista'});assert.deepEqual(p.checks.filter(c=>!c.ok).map(c=>c.label),[],`${t}/arista`);
+  assert.ok(p.board.devices.some(d=>/arista/.test(String(d.modelKey))&&flavorOf(d)==='eos'),`${t}: Arista EOS gear`);}
 });

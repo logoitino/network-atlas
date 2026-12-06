@@ -49,7 +49,7 @@ function fromSpecs(d:Device):Partial<DeviceLimits>{let sp:DeviceSpec|undefined;t
  if(stds.length&&sp.poeBudgetW){const top=stds.sort((a,b)=>RANK[b]-RANK[a])[0],tbl=Object.fromEntries(Object.entries(sp.poeBudgetW).map(([k,v])=>[Number(k),v]));o.poe={standard:top,budgetW:Math.max(...Object.values(tbl)),byPsus:tbl};}
  if(sp.pd){const full=STD(sp.pd.fullFunction)!,min=STD(sp.pd.minimum)!;o.poeNeed={standard:full,watts:sp.pd.watts,cls:sp.pd.class,...(min&&RANK[min]<RANK[full]?{reduced:{standard:min,watts:Math.min(sp.pd.watts,POE_W[min]),note:sp.pd.reduced??'reduced function'}}:{})};}
  return o;}
-export function limitsOf(d:Device):DeviceLimits{let s:Partial<DeviceLimits>|undefined;try{s=api.limitsFor?.(d);}catch{s=undefined;}const base={...defaults(d),...fromSpecs(d)};return s&&typeof s==='object'?{...base,...s}:base;}
+export function limitsOf(d:Device):DeviceLimits{let s:Partial<DeviceLimits>|undefined;try{s=api.limitsFor?.(d);}catch{s=undefined;}const base={...defaults(d),...fromSpecs(d)};const ov=(d.net as {limits?:Partial<DeviceLimits>}|undefined)?.limits;const r=s&&typeof s==='object'?{...base,...s}:base;return ov?{...r,...ov}:r;}
 
 export const POE_W:Record<PoeStd,number>={af:15.4,at:30,bt:60};
 const RANK:Record<PoeStd,number>={af:1,at:2,bt:3};

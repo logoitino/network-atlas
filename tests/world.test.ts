@@ -2,7 +2,7 @@
    inter-site reachability through the shared ISP POP, and automatic site inference. */
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {SITE_KINDS,blank,parseBoard,serializeBoard,type Board,type SiteKind} from '../src/board.ts';
+import {SITE_KINDS,at,blank,parseBoard,serializeBoard,type Board,type SiteKind} from '../src/board.ts';
 import {planNetwork,defaultRequest} from '../src/planner/index.ts';
 import {createNetRuntime,hostAddressOf} from '../src/net/engine.ts';
 import {deviceRole} from '../src/roles.ts';
@@ -231,5 +231,21 @@ test('planner designs never report > 90 m generated runs; enterprise branches be
   if(k==='enterprise'){assert.ok(!devicesIn(b,s.id).some(d=>/\bBR\d+-/.test(d.name)),'no branch gear inside HQ');
    const br=b.sites!.filter(x=>x.kind==='branch');assert.equal(br.length,2,'two branch sites');for(const x of br){const ds=devicesIn(b,x.id);assert.ok(ds.length>=3&&ds.every(d=>/\bBR\d+-/.test(d.name)&&d.zone),`${x.name} holds its own gear`);}
    assert.ok(interSiteCables(b).some(c=>br.some(x=>x.id===c.from||x.id===c.to)),'branches link over the WAN');}
+ }
+});
+test('re-homing rewrites every next hop / NAT / BGP that referenced the replaced ISP, for any ISP numbering and several circuits',()=>{
+ const p=planNetwork(defaultRequest('enterprise')).board;
+ // same build but with the ISP circuits numbered from 198.51.100.0/24 (not the documentation /24 the importer used to assume)
+ const alt=JSON.parse(JSON.stringify(p).replace(/\b203\.0\.113\./g,'198.51.100.')) as Board;
+ for(const src of [p,alt]){const r=importAsSiteDetailed(blank(),src,'enterprise'),b=r.board;
+  const json=JSON.stringify(b.devices.filter(d=>d.site===r.site.id).map(d=>d.net));assert.ok(!/\b(203\.0\.113|198\.51\.100)\./.test(json),'no reference to the replaced ISP remains');
+  const isp=new Set(b.devices.filter(d=>d.site===r.site.id&&/ISP handoff/.test(d.name)).map(d=>d.id));assert.ok(isp.size>=1);
+  const ifIps=(id:string)=>Object.values(at(b,id)?.net?.ifaces??{}).filter(f=>f.ip&&f.mask);
+  const sameNet=(a:string,c:string,m:string)=>{const n=(x:string)=>x.split('.').reduce((s,o)=>s*256+Number(o),0)>>>0;return ((n(a)&n(m))>>>0)===((n(c)&n(m))>>>0);};
+  const fws=b.devices.filter(d=>d.site===r.site.id&&Object.values(d.net?.ifaces??{}).some(f=>f.nat==='outside'));assert.ok(fws.length>=2,'two edge firewalls / circuits');
+  for(const fw of fws){const def=fw.net!.routes!.find(x=>x.prefix==='0.0.0.0')!;assert.ok(ifIps(fw.id).some(f=>sameNet(f.ip!,def.nextHop,f.mask!)),`${fw.name} default next hop ${def.nextHop} is on a connected subnet`);
+   const owner=b.devices.find(d=>Object.values(d.net?.ifaces??{}).some(f=>f.ip===def.nextHop));assert.ok(owner&&isp.has(owner.id),`${fw.name} next hop belongs to the new ISP handoff`);}
+  const lb=leaseAll(b,b.devices.filter(d=>d.net?.host?.mode==='dhcp').map(d=>d.id)).board;
+  const pc=devicesIn(lb,r.site.id).find(d=>d.kind==='workstation'&&/PC/.test(d.name)&&hostAddressOf(d).ip)!;assert.ok(ping(lb,pc.id,'8.8.8.8'),'internet through the re-homed circuits');
  }
 });

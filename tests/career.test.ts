@@ -1,0 +1,76 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {CAREER_LEVELS,levelStatus,nextLevel,isUnlocked,recordLevel,levelQuiz,startDrill,careerLevel,type CareerProgress} from '../src/learn/career.ts';
+import {EXERCISES} from '../src/exercises/index.ts';
+import {SKILLS} from '../src/exercises/skills.ts';
+import {QUIZ} from '../src/learn/quiz.ts';
+import {planNetwork,defaultRequest} from '../src/planner/index.ts';
+import {gb300Nvl72PodPreset} from '../src/presets.ts';
+import type {Board} from '../src/board.ts';
+
+const built:Record<string,Board>={};
+const boardFor=(id:string,unconfigured=false)=>{const L=careerLevel(id)!;const k=`${id}:${unconfigured}`;if(!built[k])built[k]=L.start.kind==='planner'?planNetwork(defaultRequest(L.start.tier),{unconfigured}).board:gb300Nvl72PodPreset();return built[k];};
+
+test('six levels, Home → AI pod, each fully specified',()=>{
+ assert.deepEqual(CAREER_LEVELS.map(l=>l.id),['home','small-business','commercial','enterprise','data-center','ai-pod']);
+ assert.deepEqual(CAREER_LEVELS.map(l=>l.n),[1,2,3,4,5,6]);
+ assert.equal(new Set(CAREER_LEVELS.map(l=>l.badge.id)).size,6);
+ for(const l of CAREER_LEVELS){
+  assert.ok(l.objectives.length>=3,`${l.id} objectives`);assert.equal(new Set(l.objectives.map(o=>o.id)).size,l.objectives.length);
+  for(const o of l.objectives)assert.ok(o.label&&o.why,`${l.id}/${o.id}`);
+  assert.ok(l.concepts.length>=3,`${l.id} concepts`);
+  for(const c of l.concepts){if(c.exercise)assert.ok(EXERCISES.some(e=>e.id===c.exercise),`${l.id}: unknown exercise ${c.exercise}`);if(c.skill)assert.ok(SKILLS[c.skill],`${l.id}: unknown skill ${c.skill}`);}
+  for(const t of l.quiz)assert.ok(QUIZ[t],`${l.id}: unknown quiz topic ${t}`);
+  assert.ok(l.drill.title&&l.drill.scenario&&l.drill.look&&l.drill.fix&&l.drill.cause,`${l.id} drill`);
+  assert.ok(l.next.length>30&&l.summary.length>30&&/^M/.test(l.badge.icon),`${l.id} texts`);
+  assert.ok(l.start.kind==='planner'?l.start.unconfigured:true);
+ }
+});
+
+test('objectives are checked from the board: unconfigured builds start incomplete, designed builds pass most objectives',()=>{
+ for(const l of CAREER_LEVELS){
+  const t0=performance.now();const s=levelStatus(boardFor(l.id),undefined,l);const ms=performance.now()-t0;
+  assert.equal(s.total,l.objectives.length);assert.ok(ms<3000,`${l.id} took ${ms.toFixed(0)} ms`);
+  for(const o of s.objectives)assert.ok(o.detail.length>5,`${l.id}/${o.id} needs a detail`);
+  if(l.start.kind==='planner'){const u=levelStatus(boardFor(l.id,true),undefined,l);assert.equal(u.complete,false,`${l.id}: unconfigured build must not be complete`);assert.ok(u.done<s.done||s.done===0,`${l.id}: configuring improves the score (${u.done} → ${s.done})`);}
+ }
+ assert.equal(levelStatus(boardFor('small-business'),undefined,'small-business').complete,true,'the planner\'s small-business design meets every objective');
+});
+
+test('home level completes once the learner secures the Wi-Fi',()=>{
+ let b=boardFor('home');const before=levelStatus(b,undefined,'home');const secure=before.objectives.find(o=>o.id==='secure')!;
+ if(!secure.ok){// the learner sets up WPA3 Wi-Fi on the access point (Config tab)
+  b={...b,devices:b.devices.map(d=>d.kind==='ap'?{...d,net:{...d.net,ssids:[{name:'HOME',vlan:1,security:'wpa3' as const,psk:'Str0ng!Lab'}]}}:d)};
+  assert.equal(levelStatus(b,undefined,'home').objectives.find(o=>o.id==='secure')!.ok,true);
+  const open={...b,devices:b.devices.map(d=>d.kind==='ap'?{...d,net:{...d.net,ssids:[{name:'HOME',vlan:1,security:'open' as const}]}}:d)};assert.match(levelStatus(open,undefined,'home').objectives.find(o=>o.id==='secure')!.detail,/HOME is open/);}
+ const after=levelStatus(b,undefined,'home');assert.equal(after.complete,true,after.objectives.filter(o=>!o.ok).map(o=>o.detail).join(' | '));
+});
+
+test('failure drills: board fallback breaks something measurable; runtime inject is preferred when present',()=>{
+ const home=careerLevel('home')!,b=boardFor('home');
+ const d=startDrill(b,undefined,home);assert.equal(d.injected,'board');assert.notDeepEqual(d.board,b);
+ assert.equal(levelStatus(d.board,undefined,home).objectives.find(o=>o.id==='internet')!.ok,false,'unplugging the WAN takes the internet down');
+ for(const l of CAREER_LEVELS){const r=startDrill(boardFor(l.id),undefined,l);assert.ok(r.injected==='board'||r.injected==='none');if(r.injected==='board')assert.notDeepEqual(r.board,boardFor(l.id),l.id);}
+ let called='';const rt={inject:(bb:Board,cause:string)=>{called=cause;return {...bb,devices:bb.devices.slice(1)};}} as never;
+ const r=startDrill(b,rt,home);assert.equal(r.injected,'runtime');assert.equal(called,home.drill.cause);assert.equal(r.board.devices.length,b.devices.length-1);
+});
+
+test('progress: levels unlock in order, completion records a badge, nextLevel advances',()=>{
+ let p:CareerProgress={exercises:{}};
+ assert.equal(nextLevel(p)?.id,'home');assert.ok(isUnlocked(p,'home'));assert.ok(!isUnlocked(p,'small-business'));
+ const partial={level:'home' as const,objectives:[{id:'internet',label:'',ok:true,detail:''},{id:'dhcp',label:'',ok:false,detail:''}],done:1,total:2,complete:false};
+ p=recordLevel(p,partial,{now:1});assert.deepEqual(p.career!.levels.home!.objectives,['internet']);assert.equal(p.career!.levels.home!.completedAt,undefined);assert.equal(p.career!.current,'home');
+ const full={...partial,objectives:partial.objectives.map(o=>({...o,ok:true})),done:2,complete:true};
+ p=recordLevel(p,full,{now:2,quizScore:2,drillPassed:true});const h=p.career!.levels.home!;
+ assert.equal(h.completedAt,2);assert.equal(h.badge,'home-installer');assert.equal(h.startedAt,1);assert.equal(h.quizScore,2);assert.ok(h.drillPassed);
+ assert.equal(p.career!.current,'small-business');assert.equal(nextLevel(p)?.id,'small-business');assert.ok(isUnlocked(p,'small-business'));assert.ok(!isUnlocked(p,'commercial'));
+ p=recordLevel(p,partial,{now:3,quizScore:1});assert.equal(p.career!.levels.home!.completedAt,2,'completion is never lost');assert.equal(p.career!.levels.home!.quizScore,2,'best quiz score kept');
+ assert.deepEqual(p.exercises,{},'exercise progress untouched');
+ for(const l of CAREER_LEVELS)p=recordLevel(p,{level:l.id,objectives:[],done:0,total:0,complete:true},{now:9});
+ assert.equal(nextLevel(p),undefined);assert.equal(p.career!.current,undefined);
+});
+
+test('level quiz: 3 distinct questions, deterministic',()=>{
+ for(const l of CAREER_LEVELS){const a=levelQuiz(l,0),b=levelQuiz(l.id,0);assert.equal(a.length,3,l.id);assert.equal(new Set(a.map(q=>q.q)).size,3);assert.deepEqual(a,b);}
+ assert.notDeepEqual(levelQuiz('home',0),levelQuiz('home',1));
+});

@@ -48,7 +48,7 @@ export function runHostCommand(board:Board,rt:NetRuntime,deviceId:string,line:st
 }
 
 function windows(b:Board,rt:NetRuntime,d:Device,raw:string,out:(o:string,b?:Board,e?:SimEvent[])=>Out):Out{
- const low=raw.toLowerCase().replace(/\s+/g,' ');const p=nic(b,d),mac=macFor(d.id,p),up=linkUp(b,d,p);
+ const low=raw.toLowerCase().replace(/\s+/g,' ');const p=nic(b,d),mac=macFor(d.id,p),up=linkUp(b,d,p)||Boolean(d.net?.wifi&&wifiAssociations(b).find(w=>w.client.id===d.id)?.ap);
  const block=(all:boolean,bb=b,released=false)=>{const a=addr(bb,d,rt),n=extOf(at(bb,d.id)!);const L=['','Windows IP Configuration',''];
   if(all)L.push(`   Host Name . . . . . . . . . . . . : ${hostLabel(d)}`,'   Primary Dns Suffix  . . . . . . . : ','   Node Type . . . . . . . . . . . . : Hybrid','   IP Routing Enabled. . . . . . . . : No','   WINS Proxy Enabled. . . . . . . . : No','');
   L.push('','Ethernet adapter Ethernet:','');

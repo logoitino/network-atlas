@@ -1,0 +1,157 @@
+/* Failure catalogue + injection. Each cause: layer, symptoms, per-vendor detection commands, root cause, fix, the log
+   line the device raises, and how it is injected. Injection changes the board the same way the real fault would
+   (cable damage, wrong config, power, temperature) or sets an engine flag the forwarding code honours; `clearFault`
+   restores the exact objects it touched. Pure. */
+import type {Board,Cable,Device} from '../board.ts';
+import {flavorOf} from '../cli/common.ts';
+
+export type FaultTarget={device?:string;port?:string;cable?:string;rack?:string};
+export type ActiveFault={id:string;cause:Cause;target:FaultTarget;snap:{devices:Record<string,Device|null>;cables:Record<string,Cable|null>}};
+export type Cause='dirty-connector'|'bend-radius'|'mpo-polarity'|'wavelength-mismatch'|'mtu-blackhole'|'duplex-mismatch'|'speed-mismatch'|'fec-mismatch'
+ |'stp-loop'|'stp-root-access'|'unidirectional'|'duplicate-ip'|'dhcp-exhaustion'|'rogue-dhcp'|'cam-overflow'|'asymmetric-routing'|'nat-exhaustion'
+ |'ospf-mtu'|'bgp-flap'|'ecmp-polarization'|'microburst'|'pfc-storm'|'wifi-interference'|'dns-misconfig'|'ntp-drift'|'poe-overload'|'thermal'|'psu-loss'|'feed-loss';
+type Vendor='ios'|'nxos'|'eos'|'junos'|'aruba'|'fortios'|'panos'|'linux'|'windows';
+export type CatalogEntry={cause:Cause;layer:1|2|3|4|7|0;title:string;needs:'cable'|'device'|'port'|'rack';symptoms:string[];detect:Partial<Record<Vendor,string[]>>;rootCause:string;fix:string;
+ log:(name:string,port?:string)=>string;inject:(b:Board,t:FaultTarget,M:Mut)=>void};
+type Mut={dev:(id:string)=>Device;cab:(id:string)=>Cable;board:Board};
+
+const ifc=(d:Device,p:string)=>{d.net??={} as NonNullable<Device['net']>;d.net.ifaces??={};return (d.net.ifaces[p]??={}) as Record<string,unknown>;};
+const firstPort=(b:Board,d:string)=>{const c=b.cables.find(x=>x.a.device===d||x.b.device===d);return c?(c.a.device===d?c.a.port:c.b.port):undefined;};
+const hostsOf=(b:Board)=>b.devices.filter(d=>['workstation','server','phone'].includes(d.kind));
+const limits=(d:Device)=>((d.net as {limits?:Record<string,unknown>}).limits??=({} as Record<string,unknown>));
+
+export const FAULT_CATALOG:CatalogEntry[]=[
+ {cause:'dirty-connector',layer:1,title:'Dirty or damaged fibre connector',needs:'cable',symptoms:['input CRC errors climbing on both ends','link flaps (up/down every few seconds)','Rx power low warning / alarm in the optic DOM'],
+  detect:{ios:['show interfaces <if> | include CRC|flap','show interfaces <if> transceiver detail'],nxos:['show interface <if> counters errors','show interface <if> transceiver details'],junos:['show interfaces diagnostics optics <if>','show interfaces <if> extensive | match "CRC|flap"'],eos:['show interfaces <if> counters errors','show interfaces <if> transceiver'],aruba:['show interface <if> transceiver detail']},
+  rootCause:'Dust or a scratched ferrule adds 1–3 dB of loss per mated pair; the receiver drops below sensitivity margin, bit errors appear as CRC errors and the PCS loses lock (flaps).',fix:'Inspect with a fibre scope, clean both ends (one-click cleaner / lint-free wipe + IPA), re-measure Rx power; replace the patch cord if scratched.',
+  log:(n,p)=>`%SFF8472-5-THRESHOLD_VIOLATION: ${p??''}: Rx power low warning (${n})`,inject:(b,t,M)=>{const c=M.cab(t.cable!);(c as unknown as {damage?:unknown}).damage={lossDb:2};}},
+ {cause:'bend-radius',layer:1,title:'Fibre bent tighter than its minimum bend radius',needs:'cable',symptoms:['Rx power several dB low','CRC errors / flaps, often only when a door or tray is moved','multimode worse than single-mode'],
+  detect:{ios:['show interfaces <if> transceiver detail'],nxos:['show interface <if> transceiver details'],junos:['show interfaces diagnostics optics <if>']},
+  rootCause:'Light escapes the core at tight bends (macro-bend loss); multimode at 850 nm loses most.',fix:'Re-route the fibre with ≥ 10× cable-diameter radius (bend-insensitive fibre: 7.5 mm), use radius guides in trays and doors.',
+  log:(n,p)=>`%SFF8472-5-THRESHOLD_VIOLATION: ${p??''}: Rx power low alarm (${n})`,inject:(b,t,M)=>{(M.cab(t.cable!) as unknown as {damage?:unknown}).damage={bend:true,lossDb:0.5};}},
+ {cause:'mpo-polarity',layer:1,title:'Wrong polarity (Tx↔Tx) — MPO type A/B or duplex LC not crossed',needs:'cable',symptoms:['link down, no light received on either end','Rx power −40 dBm (LOS) while Tx is normal'],
+  detect:{ios:['show interfaces <if> transceiver detail (Rx −40 dBm)'],nxos:['show interface <if> transceiver details'],junos:['show interfaces diagnostics optics <if>']},
+  rootCause:'Each end’s transmitter must land on the other end’s receiver. A Type-A MPO trunk between two Type-A cassettes, or an uncrossed LC duplex, connects Tx to Tx.',fix:'Use a Type-B trunk (or flip the cassette / use an A-to-B cord); for duplex LC swap the A/B legs at one end.',
+  log:(n,p)=>`%LINK-3-UPDOWN: Interface ${p??''}, changed state to down (Rx loss of signal) on ${n}`,inject:()=>{}},
+ {cause:'wavelength-mismatch',layer:1,title:'Optics with different wavelengths / types on each end',needs:'cable',symptoms:['link down, light present but no PCS lock','one end 850 nm SR, the other 1310 nm LR'],
+  detect:{ios:['show interfaces <if> transceiver','show inventory'],nxos:['show interface <if> transceiver'],junos:['show chassis pic fpc-slot 0 pic-slot 0']},
+  rootCause:'SR (850 nm, multimode) and LR (1310 nm, single-mode) optics cannot talk; neither can 10G-SR and 25G-SR or 100G-SR4 and CWDM4.',fix:'Fit matching optics on both ends (same standard and wavelength) and the matching fibre type.',
+  log:(n,p)=>`%PHY-4-UNSUPPORTED_TRANSCEIVER/LINK-3-UPDOWN: ${p??''} down — optic mismatch (${n})`,inject:()=>{}},
+ {cause:'mtu-blackhole',layer:3,title:'MTU black hole (PMTUD blocked)',needs:'device',symptoms:['ping works, small pages load, large downloads / SSH sessions / VPNs stall','DF-set pings above the path MTU time out instead of "fragmentation needed"'],
+  detect:{ios:['ping <dst> size 1500 df-bit','show ip interface <if> | include MTU'],linux:['ping -M do -s 1472 <dst>','tracepath <dst>'],windows:['ping -f -l 1472 <dst>'],junos:['ping <dst> size 1472 do-not-fragment']},
+  rootCause:'A link with a smaller MTU (tunnel, PPPoE, mis-set interface) needs ICMP "fragmentation needed" to reach the sender; an ACL/firewall dropping all ICMP silently discards those, so TCP never lowers its segment size.',fix:'Permit ICMP type 3 code 4 everywhere, or clamp TCP MSS on the low-MTU link (ip tcp adjust-mss 1360), or fix the MTU mismatch.',
+  log:(n)=>`%FW-6-DROP_PKT: ${n} dropping ICMP unreachable (frag needed) — PMTUD blocked`,inject:(b,t,M)=>{const d=M.dev(t.device!);for(const [p,c] of Object.entries(d.net?.ifaces??{}))if((c as {ip?:string}).ip)ifc(d,p).mtu=1400;}},
+ {cause:'duplex-mismatch',layer:1,title:'Duplex mismatch',needs:'port',symptoms:['link up, throughput a few % of line rate','late collisions on the half-duplex end, CRC/runts on the full-duplex end'],
+  detect:{ios:['show interfaces <if> | include duplex|collision|CRC'],nxos:['show interface <if>'],junos:['show interfaces <if> extensive'],linux:['ethtool <nic>']},
+  rootCause:'One end hard-set to 100/1000 full, the other on auto: auto-negotiation fails and the auto end falls back to half duplex.',fix:'Set both ends to auto (or hard-set both identically).',
+  log:(n,p)=>`%CDP-4-DUPLEX_MISMATCH: duplex mismatch discovered on ${p??''} (${n})`,inject:(b,t,M)=>{const d=M.dev(t.device!);const c=ifc(d,t.port??firstPort(b,d.id)!);c.speed='1000';c.duplex='full';}},
+ {cause:'speed-mismatch',layer:1,title:'Speed mismatch on fixed-speed optics',needs:'port',symptoms:['link down / notconnect','both optics present with light'],
+  detect:{ios:['show interfaces <if> status'],nxos:['show interface <if> brief']},rootCause:'Optics do not auto-negotiate: a 25G port forced to 10G cannot link with a 25G peer.',fix:'Set the same speed on both ends (or auto on both).',
+  log:(n,p)=>`%LINK-3-UPDOWN: ${p??''} down — speed mismatch (${n})`,inject:(b,t,M)=>{const d=M.dev(t.device!);ifc(d,t.port??firstPort(b,d.id)!).speed='10000';}},
+ {cause:'fec-mismatch',layer:1,title:'FEC mismatch (25G/100G)',needs:'port',symptoms:['link down with light on both ends'],detect:{ios:['show interfaces <if> | include FEC'],nxos:['show interface <if> fec'],eos:['show interfaces <if> error-correction']},
+  rootCause:'RS-FEC vs FC-FEC (or off) on the two ends: the PCS cannot lock.',fix:'Match FEC on both ends (RS-FEC for 25G SR / 100G).',log:(n,p)=>`%ETHPORT-5-IF_DOWN_LINK_FAILURE: ${p??''} FEC mismatch (${n})`,inject:(b,t,M)=>{const d=M.dev(t.device!);ifc(d,t.port??firstPort(b,d.id)!).fec='fc';}},
+ {cause:'stp-loop',layer:2,title:'Layer 2 loop / broadcast storm (spanning tree disabled)',needs:'device',symptoms:['every host loses connectivity at once','switch CPU 100 %, port LEDs flash in unison','MAC address flapping logs'],
+  detect:{ios:['show spanning-tree summary','show mac address-table notification mac-move','show interfaces counters | include broadcast'],nxos:['show spanning-tree','show mac address-table notification mac-move'],junos:['show spanning-tree interface','show ethernet-switching mac-learning-log']},
+  rootCause:'Redundant switch links without spanning tree forward broadcasts in a circle forever.',fix:'Re-enable spanning tree (rapid-pvst/MST), add storm-control and BPDU guard on edge ports.',
+  log:(n)=>`%SW_MATM-4-MACFLAP_NOTIF: Host flapping between ports on ${n}`,inject:(b,t,M)=>{for(const s of b.devices.filter(x=>x.kind==='switch')){const d=M.dev(s.id);d.net??={} as NonNullable<Device['net']>;d.net.stp={...(d.net.stp??{}),disabledVlans:Array.from({length:4094},(_,i)=>i+1)} as never;}}},
+ {cause:'stp-root-access',layer:2,title:'Spanning-tree root bridge on an access switch',needs:'device',symptoms:['inter-switch traffic takes a detour through an access switch','uplinks idle while an access link is saturated'],
+  detect:{ios:['show spanning-tree root','show spanning-tree vlan <n>'],nxos:['show spanning-tree root'],junos:['show spanning-tree bridge']},
+  rootCause:'Lowest bridge ID wins: an access switch with priority 0 (or the lowest MAC by default) becomes root.',fix:'Pin root primary/secondary on the core/distribution pair (spanning-tree vlan X root primary) and enable root guard on access uplinks.',
+  log:(n)=>`%SPANTREE-2-ROOTGUARD_BLOCK/SPANTREE-6-ROOTCHANGE: new root ${n}`,inject:(b,t,M)=>{const d=M.dev(t.device!);d.net??={} as NonNullable<Device['net']>;d.net.stp={...(d.net.stp??{}),priority:0} as never;}},
+ {cause:'unidirectional',layer:1,title:'Unidirectional link (one fibre strand broken)',needs:'cable',symptoms:['one end shows up/up, the other down — or both up but traffic one way','spanning tree may unblock the port → loop'],
+  detect:{ios:['show udld neighbors','show interfaces <if> transceiver'],nxos:['show udld neighbors'],junos:['show oam ethernet link-fault-management']},
+  rootCause:'A broken Tx strand: the far end never hears our frames (including BPDUs).',fix:'Replace the fibre; run UDLD aggressive (or LFM) so the port err-disables instead of looping.',
+  log:(n,p)=>`%UDLD-4-UDLD_PORT_DISABLED: UDLD disabled interface ${p??''}, unidirectional link detected (${n})`,inject:()=>{}},
+ {cause:'duplicate-ip',layer:3,title:'Duplicate IP address',needs:'device',symptoms:['intermittent loss for two hosts','ARP entry for the address keeps changing MAC'],
+  detect:{ios:['show ip arp <ip>','show logging | include DUPADDR'],windows:['arp -a','ipconfig /all (Duplicate)'],linux:['arping -D <ip>']},
+  rootCause:'Two devices answer ARP for the same address; traffic goes to whichever replied last.',fix:'Give one device a free address (DHCP reservation / exclusion for static hosts).',
+  log:(n)=>`%IP-4-DUPADDR: Duplicate address on ${n}`,inject:(b,t,M)=>{const d=M.dev(t.device!);const o=hostsOf(b).find(x=>x.id!==d.id&&(x.net?.host?.ip??x.net?.lease?.ip));const ip=o?.net?.host?.ip??o?.net?.lease?.ip;if(!ip)return;const m=o!.net?.host?.mask??o!.net?.lease?.mask??'255.255.255.0',g=o!.net?.host?.gateway??o!.net?.lease?.gateway;d.net={...(d.net??{}),host:{mode:'static',ip,mask:m,...(g?{gateway:g}:{})}} as never;}},
+ {cause:'dhcp-exhaustion',layer:7,title:'DHCP pool exhausted',needs:'device',symptoms:['new devices get 169.254.x.x (APIPA) / no address','existing leases keep working until they expire'],
+  detect:{ios:['show ip dhcp pool','show ip dhcp binding','show ip dhcp conflict'],fortios:['execute dhcp lease-list'],junos:['show dhcp server binding'],windows:['ipconfig /all (169.254)']},
+  rootCause:'Every address in the scope is leased or excluded (too small a subnet, long leases, or a DHCP starvation attack).',fix:'Enlarge the scope/subnet, shorten lease time, remove stale leases; enable DHCP snooping with rate limits against starvation.',
+  log:(n)=>`%DHCPD-4-PING_CONFLICT / DHCPD: pool exhausted on ${n}`,inject:(b,t,M)=>{const d=M.dev(t.device!);for(const p of d.net?.dhcpPools??[]){const pr=p.network.split('.').map(Number);p.excluded=[`${pr.slice(0,3).join('.')}.1-${pr.slice(0,3).join('.')}.254`];}}},
+ {cause:'rogue-dhcp',layer:7,title:'Rogue DHCP server',needs:'device',symptoms:['some hosts get a wrong gateway / DNS and cannot leave the subnet','ipconfig shows an unexpected DHCP server'],
+  detect:{windows:['ipconfig /all (DHCP Server)'],linux:['nmap --script broadcast-dhcp-discover'],ios:['show ip dhcp snooping statistics','show ip dhcp snooping binding']},
+  rootCause:'A consumer router or misconfigured host answers DISCOVERs faster than the real server.',fix:'Enable DHCP snooping (trust only uplinks/servers), find and remove the rogue device (MAC → port via the MAC table).',
+  log:(n)=>`%DHCP_SNOOPING-5-DHCP_SNOOPING_UNTRUSTED_PORT: DHCP OFFER from untrusted ${n}`,inject:()=>{}},
+ {cause:'cam-overflow',layer:2,title:'MAC / ARP table overflow (MAC flooding)',needs:'device',symptoms:['switch floods unicast like a hub','every host sees other hosts’ traffic; performance drops'],
+  detect:{ios:['show mac address-table count','show mac address-table'],nxos:['show mac address-table count'],junos:['show ethernet-switching table summary']},
+  rootCause:'The table is full (attack tool, loop, or a design beyond the switch’s MAC capacity), so new addresses are not learned and their frames are flooded.',fix:'Port security / MAC limits on edge ports, fix loops, or use a switch with a larger table.',
+  log:(n)=>`%SW_MATM-4-MACTABLE_FULL: MAC address table is full on ${n}`,inject:(b,t,M)=>{limits(M.dev(t.device!)).macTable=2;}},
+ {cause:'asymmetric-routing',layer:4,title:'Asymmetric routing through a stateful firewall',needs:'device',symptoms:['TCP connects (SYN out) but replies are dropped','pings one way only; firewall logs "no session / TCP out of state"'],
+  detect:{fortios:['diagnose sys session list','diagnose debug flow'],panos:['show session all','show counter global filter delta yes | match flow_tcp_non_syn'],ios:['show policy-firewall sessions'],linux:['traceroute (out) vs traceroute from the far end (back)']},
+  rootCause:'The outbound path bypasses the firewall (or crosses the other cluster member), so the return traffic arrives without a session.',fix:'Make routing symmetric (same firewall both ways), use an HA cluster with session sync, or route via the firewall for both directions.',
+  log:(n)=>`%ASA-6-106015: Deny TCP (no connection) on ${n}`,inject:()=>{}},
+ {cause:'nat-exhaustion',layer:4,title:'NAT/PAT port exhaustion',needs:'device',symptoms:['new connections fail while existing ones work','"%NAT pool exhausted" / "no translation" counters'],
+  detect:{ios:['show ip nat statistics','show ip nat translations total'],fortios:['diagnose sys session stat'],panos:['show running nat-policy','show counter global | match nat']},
+  rootCause:'One public address offers ~64 k ports per protocol and destination; many hosts with many connections (or a scan) use them all.',fix:'Add public addresses to the NAT pool, shorten timeouts, find the host opening thousands of sessions.',
+  log:(n)=>`%IOSXE-6-PLATFORM: NAT pool exhausted on ${n} (PAT ports)`,inject:()=>{}},
+ {cause:'ospf-mtu',layer:3,title:'OSPF adjacency stuck in EXSTART (MTU mismatch)',needs:'port',symptoms:['neighbour shows EXSTART/EXCHANGE, never FULL','routes from that side missing'],
+  detect:{ios:['show ip ospf neighbor','debug ip ospf adj'],nxos:['show ip ospf neighbors'],junos:['show ospf neighbor extensive'],eos:['show ip ospf neighbor']},
+  rootCause:'DBD packets carry the interface MTU; a neighbour with a larger MTU than ours rejects them.',fix:'Set the same IP MTU on both ends (or ip ospf mtu-ignore as a workaround).',
+  log:(n,p)=>`%OSPF-5-ADJCHG: Process 1, Nbr on ${p??''} from EXSTART to DOWN, Neighbor Down: Too many retransmissions — MTU mismatch (${n})`,inject:(b,t,M)=>{const d=M.dev(t.device!);const v=/^vlan(\d+)$/i.exec(t.port??'')?.[1];if(v&&d.net?.svis?.[v]){(d.net.svis[v] as {mtu?:number}).mtu=1400;return;}const p=t.port??Object.keys(d.net?.ifaces??{}).find(k=>(d.net!.ifaces![k] as {ip?:string}).ip);if(p)ifc(d,p).mtu=1400;}},
+ {cause:'bgp-flap',layer:3,title:'BGP session flapping',needs:'device',symptoms:['routes appear and disappear every few seconds/minutes','%BGP-5-ADJCHANGE neighbor Up/Down in the log'],
+  detect:{ios:['show bgp summary','show logging | include ADJCHANGE'],nxos:['show bgp sessions'],junos:['show bgp neighbor | match "Flap|State"'],eos:['show ip bgp summary']},
+  rootCause:'Hold-timer expiry (keepalives lost to a congested/unstable link, CPU starvation), MTU issues on large updates, or max-prefix limits.',fix:'Fix the underlying link loss, protect control-plane traffic (CoPP), match timers, raise max-prefix, enable BFD + dampening.',
+  log:(n)=>`%BGP-5-ADJCHANGE: neighbor Down Hold timer expired / Up (flapping) on ${n}`,inject:()=>{}},
+ {cause:'ecmp-polarization',layer:3,title:'ECMP hash polarization',needs:'device',symptoms:['some equal-cost links saturated, others nearly idle','drops at moderate average utilisation'],
+  detect:{ios:['show ip cef exact-route <src> <dst>','show interfaces counters'],nxos:['show routing hash <src> <dst>'],eos:['show load-balance destination']},
+  rootCause:'Every tier hashes the same fields with the same seed, so the subset of flows a switch receives all hash to the same next hop again.',fix:'Use a different hash seed/universal-id per device (ip cef load-sharing algorithm universal <id>), include L4 ports in the hash.',
+  log:(n)=>`ECMP: uneven member utilisation on ${n}`,inject:()=>{}},
+ {cause:'microburst',layer:2,title:'Microbursts / buffer exhaustion on a shallow-buffer switch',needs:'device',symptoms:['output drops while average utilisation is only ~30 %','TCP retransmits, application latency spikes'],
+  detect:{ios:['show interfaces <if> | include output drops','show platform hardware qfp active statistics drop'],nxos:['show queuing interface <if>','show hardware internal buffer info pkt-stats'],eos:['show queue-monitor length']},
+  rootCause:'Many senders converge on one port within microseconds (incast); the few MB of shared buffer overflow long before the 1-second average looks busy.',fix:'Deep-buffer switch for incast-heavy tiers, QoS/buffer tuning, ECN, spread traffic (more uplinks).',
+  log:(n)=>`%QOS-4-OUTPUT_DROPS: tail drops on ${n} at low average utilisation`,inject:()=>{}},
+ {cause:'pfc-storm',layer:2,title:'PFC pause storm / deadlock',needs:'device',symptoms:['RoCE jobs hang','pause frames counted continuously on many ports','no drops but no progress'],
+  detect:{nxos:['show interface priority-flow-control','show queuing pfc-queue'],eos:['show priority-flow-control counters'],linux:['ethtool -S <nic> | grep pause']},
+  rootCause:'A NIC or port that stops draining sends pause frames forever; pauses propagate hop by hop (head-of-line blocking) until the whole lossless class stops.',fix:'Enable the PFC watchdog (it drops/disables the stuck queue), fix the faulty NIC, keep ECN thresholds below PFC thresholds.',
+  log:(n)=>`%PFCWD-2-STORM_DETECTED: PFC storm detected on ${n}`,inject:()=>{}},
+ {cause:'wifi-interference',layer:1,title:'Wi-Fi co-channel interference / airtime saturation',needs:'device',symptoms:['slow Wi-Fi, high latency/jitter, retries','clients connected with good signal but low throughput'],
+  detect:{ios:['show ap dot11 5ghz summary','show ap auto-rf dot11 5ghz'],linux:['iw dev wlan0 station dump','iw dev wlan0 survey dump']},
+  rootCause:'Neighbouring APs (or a microwave/radar) on the same channel share airtime; retries and contention eat capacity.',fix:'Re-plan channels (non-overlapping 5/6 GHz, 20/40 MHz in dense areas), lower power, disable 2.4 GHz where possible, add 6 GHz.',
+  log:(n)=>`%DOT11-6-CO_CHANNEL: high co-channel utilisation on ${n}`,inject:()=>{}},
+ {cause:'dns-misconfig',layer:7,title:'Wrong DNS server',needs:'device',symptoms:['ping 8.8.8.8 works, ping www.google.com fails','browsers show "server not found"'],
+  detect:{windows:['ipconfig /all','nslookup www.google.com'],linux:['cat /etc/resolv.conf','dig www.google.com']},rootCause:'The host uses a DNS server that does not answer (typo, decommissioned, blocked).',fix:'Hand out the right DNS server in DHCP (or set it statically); allow UDP/TCP 53 to it.',
+  log:(n)=>`DNS: queries from ${n} timing out`,inject:(b,t,M)=>{const d=M.dev(t.device!);d.net??={} as NonNullable<Device['net']>;if(d.net.host)d.net.host={...d.net.host,dns:'192.0.2.53'};if(d.net.lease)d.net.lease={...d.net.lease,dns:'192.0.2.53'};}},
+ {cause:'ntp-drift',layer:7,title:'Clock drift (no NTP)',needs:'device',symptoms:['HTTPS / TLS fails: certificate not yet valid / expired','logs from different devices cannot be correlated','Kerberos / AD logons fail (> 5 min skew)'],
+  detect:{ios:['show clock detail','show ntp status'],linux:['timedatectl','chronyc tracking'],windows:['w32tm /query /status']},rootCause:'Without NTP the clock drifts (or resets after power loss) and time-based security checks fail.',fix:'Configure NTP to reliable servers on every device; protect it with authentication.',
+  log:(n)=>`%NTP-4-PEERUNREACH / clock unsynchronised on ${n} (offset +7h)`,inject:()=>{}},
+ {cause:'poe-overload',layer:1,title:'PoE budget exceeded',needs:'device',symptoms:['some phones/APs/cameras do not power up or reboot','%ILPOWER POWER_DENY logs'],
+  detect:{ios:['show power inline'],nxos:['show environment power'],junos:['show poe interface'],aruba:['show power-over-ethernet brief']},rootCause:'Total PD draw exceeds the PSE budget (or a PSU failed and halved it).',fix:'Add/upgrade PSUs, set power inline priority, use LLDP-MED power negotiation, move PDs to another switch.',
+  log:(n)=>`%ILPOWER-5-ILPOWER_POWER_DENY: inline power denied (budget) on ${n}`,inject:(b,t,M)=>{const d=M.dev(t.device!);limits(d).poe={standard:'at',budgetW:20};}},
+ {cause:'thermal',layer:0,title:'Overheating (thermal throttling / shutdown)',needs:'device',symptoms:['fans at 100 %, forwarding slows or the device shuts down','%ENVMON temperature logs'],
+  detect:{ios:['show environment temperature','show environment fan'],nxos:['show environment temperature'],junos:['show chassis environment']},rootCause:'Hot inlet air (failed CRAH, missing blanking panels, reversed airflow) or failed fans.',fix:'Restore cooling, fit blanking panels, match airflow direction to the aisle, replace fans.',
+  log:(n)=>`%ENVMON-1-TEMP_CRITICAL: inlet temperature critical on ${n}`,inject:(b,t,M)=>{(M.dev(t.device!) as Device&{inletC?:number}).inletC=48;}},
+ {cause:'psu-loss',layer:0,title:'PSU failure on a single-PSU device',needs:'device',symptoms:['device dark, all its links down'],detect:{ios:['show environment power'],nxos:['show environment power']},rootCause:'Only one PSU (or one feed) — no redundancy.',fix:'Replace the PSU; install a second PSU on the other feed.',
+  log:(n)=>`%PLATFORM_ENV-1-PWR: power supply failed on ${n}`,inject:(b,t,M)=>{const d=M.dev(t.device!);d.psus=(d.psus?.length?d.psus:[true]).map(()=>false) as never;}},
+ {cause:'feed-loss',layer:0,title:'Power feed A lost in a rack',needs:'rack',symptoms:['single-PSU devices on feed A go dark','dual-PSU devices log "redundancy lost" and keep running'],
+  detect:{ios:['show environment power'],linux:['ipmitool sdr type "Power Supply"']},rootCause:'A tripped breaker / PDU or UPS failure removes one feed; only devices with a PSU on the other feed survive.',fix:'Restore the feed; dual-cord every device across A and B feeds with each feed sized for the full load.',
+  log:(n)=>`%PLATFORM_ENV-1-PWR: input power lost on PSU 1 (feed A) on ${n}`,inject:(b,t,M)=>{for(const d0 of b.devices.filter(x=>x.rack===t.rack)){const d=M.dev(d0.id);const n=d.psus?.length?d.psus.length:1;d.psus=Array.from({length:n},(_,i)=>i!==0&&(d0.psus?.[i]??true)) as never;}}},
+];
+export const catalogEntry=(c:Cause)=>FAULT_CATALOG.find(x=>x.cause===c)!;
+
+// ------------------------------------------------------------------ injection state on the board
+export const faultsOf=(b:Board):ActiveFault[]=>((b as {netFaults?:ActiveFault[]}).netFaults)??[];
+/** Is `cause` active on this device / cable (target matches any of the given ids)? */
+export function faultOn(b:Board,cause:Cause,...ids:(string|undefined)[]):boolean{return faultsOf(b).some(f=>f.cause===cause&&ids.some(id=>id&&(f.target.device===id||f.target.cable===id||f.target.rack===id)));}
+export function injectFault(b:Board,cause:Cause,target:FaultTarget):Board{
+ const e=catalogEntry(cause);if(!e)throw new Error(`unknown fault cause ${cause}`);
+ const snapD:Record<string,Device|null>={},snapC:Record<string,Cable|null>={};const devs=new Map<string,Device>(),cabs=new Map<string,Cable>();
+ const M:Mut={board:b,dev:id=>{let d=devs.get(id);if(!d){const o=b.devices.find(x=>x.id===id);if(!o)throw new Error(`no device ${id}`);snapD[id]=structuredClone(o);d=structuredClone(o);devs.set(id,d);}return d;},
+  cab:id=>{let c=cabs.get(id);if(!c){const o=b.cables.find(x=>x.id===id);if(!o)throw new Error(`no cable ${id}`);snapC[id]=structuredClone(o);c=structuredClone(o);cabs.set(id,c);}return c;}};
+ e.inject(b,target,M);
+ const id=`${cause}:${target.device??target.cable??target.rack??''}:${faultsOf(b).length}`;
+ return {...b,devices:b.devices.map(d=>devs.get(d.id)??d),cables:b.cables.map(c=>cabs.get(c.id)??c),netFaults:[...faultsOf(b),{id,cause,target,snap:{devices:snapD,cables:snapC}}]} as Board;}
+/** Remove one fault (by id or cause+target) or all of them, restoring every object the injection changed. */
+export function clearFault(b:Board,which?:string|{cause:Cause;target?:FaultTarget}):Board{
+ const all=faultsOf(b),hit=all.filter(f=>which===undefined||(typeof which==='string'?f.id===which:f.cause===which.cause&&(!which.target||JSON.stringify(f.target)===JSON.stringify({...f.target,...which.target}))));
+ if(!hit.length)return b;let devices=b.devices,cables=b.cables;
+ for(const f of [...hit].reverse()){devices=devices.map(d=>f.snap.devices[d.id]?structuredClone(f.snap.devices[d.id]!):d);cables=cables.map(c=>f.snap.cables[c.id]?structuredClone(f.snap.cables[c.id]!):c);}
+ return {...b,devices,cables,netFaults:all.filter(f=>!hit.includes(f))} as Board;}
+
+const VEND=(d?:Device):Vendor=>{if(!d)return 'ios';const f=flavorOf(d);if(['nxos','eos','junos','aruba','fortios','panos'].includes(f))return f as Vendor;if(d.kind==='workstation')return 'windows';if(d.kind==='server')return 'linux';return 'ios';};
+/** Detection commands for a cause in the target device's own CLI (falls back to IOS, then any vendor listed). */
+export function detectFor(b:Board,f:{cause:Cause;target:FaultTarget}):{vendor:Vendor;commands:string[]}{const e=catalogEntry(f.cause);
+ const id=f.target.device??(f.target.cable?b.cables.find(c=>c.id===f.target.cable)?.a.device:undefined);const d=b.devices.find(x=>x.id===id);const v=VEND(d);
+ const cmds=e.detect[v]??e.detect.ios??Object.values(e.detect)[0]??[];const port=f.target.port??(f.target.cable?b.cables.find(c=>c.id===f.target.cable)?.a.port:undefined);
+ return {vendor:e.detect[v]?v:'ios',commands:cmds.map(x=>x.replace(/<if>/g,port??'<interface>'))};}

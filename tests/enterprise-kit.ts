@@ -19,7 +19,7 @@ export function link(b:Board,a:string,ap:string,z:string,zp:string):Board{
  const pa=resolveIf(da,ap),pz=resolveIf(dz,zp);if(!pa||!pz)throw new Error(`link: unknown port ${a}:${ap} or ${z}:${zp}`);
  const src={device:a,port:pa},dst={device:z,port:pz};
  const fits=cableTypesForPair(b,src,dst);
- if(fits.length){const type=fits[0] as CableType;return {...b,cables:[...b.cables,{id:`${a}:${pa}-${z}:${pz}`,a:src,b:dst,media:CABLE_TYPES[type].media,type}]};}
+ if(fits.length){const type=(fits.find(t=>!/\dx\d+g|-\dx|breakout/i.test(String(t)))??fits[0]) as CableType;return {...b,cables:[...b.cables,{id:`${a}:${pa}-${z}:${pz}`,a:src,b:dst,media:CABLE_TYPES[type].media,type}]};}
  const za=new Set(cablesForPort(b,dst));
  for(const t of cablesForPort(b,src))if(za.has(t)){const r=plugCable(b,src,dst,t);if(r.board)return r.board;}
  throw new Error(`link: no compatible cable ${a}:${ap} ↔ ${z}:${zp}`);

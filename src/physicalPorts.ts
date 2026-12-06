@@ -1,7 +1,7 @@
 import type {Device} from './board.ts';
-import {panelSpec,usesPanelPorts} from './panels.ts';
+import {panelSpec,usesPanelPorts,modSig} from './panels.ts';
 
-export type PhysicalPort={label:string;family:'SFP28'|'QSFP28';index:number;x:number;y:number;slot?:string;connector:'PON'|'OSFP1600'|'OSFP'|'STACK'|'SFP56'|'RJ45'|'SFP'|'SFP+'|'SFP28'|'QSFP'|'QSFP28'|'QSFP56'|'QSFP-DD'|'LC'|'USB'|'bay'|'management';opticalRates?:readonly (1|10|25|50)[];simulated?:boolean};
+export type PhysicalPort={/** mGig copper rate (Gb/s) when not 1G. */rate?:number;label:string;family:'SFP28'|'QSFP28';index:number;x:number;y:number;slot?:string;connector:'QSFP+'|'PON'|'OSFP1600'|'OSFP'|'STACK'|'SFP56'|'RJ45'|'SFP'|'SFP+'|'SFP28'|'QSFP'|'QSFP28'|'QSFP56'|'QSFP-DD'|'LC'|'USB'|'bay'|'management';opticalRates?:readonly (1|10|25|50)[];simulated?:boolean};
 type D=Pick<Device,'kind'|'reference'|'modelKey'>;
 
 /** Full long-form manufacturer-facing label; only verified host OS aliases are shown as such. */
@@ -69,12 +69,12 @@ export function physicalPortPositions(d:D):PhysicalPort[]{
 
 const mappedPorts=new Map<string,Map<string,PhysicalPort>>();
 export function physicalPortForSlot(d:D,slot:string):PhysicalPort|undefined{
- const profile=`${d.kind}/${d.reference??''}/${d.modelKey??''}`;
+ const profile=`${d.kind}/${d.reference??''}/${d.modelKey??''}/${modSig(d)}`;
  let mapped=mappedPorts.get(profile);
  if(!mapped){
   mapped=new Map();for(const p of physicalPortPositions(d))if(p.slot)mapped.set(p.slot,p);
   // Full port maps: slots beyond the legacy list come from the shared panel layout.
-  [...panelSpec(d).jacks,...(panelSpec(d).rearJacks??[])].forEach((j,i)=>{if(j.slot&&!mapped!.has(j.slot))mapped!.set(j.slot,{label:j.label,family:j.type==='qsfp'?'QSFP28':'SFP28',index:i+1,x:j.x/40,y:-j.y/40,connector:j.conn,slot:j.slot,...(j.conn==='SFP'?{opticalRates:[1] as const}:j.conn==='SFP+'?{opticalRates:[1,10] as const}:j.conn==='SFP28'?{opticalRates:[1,10,25] as const}:j.conn==='SFP56'?{opticalRates:[1,10,25,50] as const}:{})});});
+  [...panelSpec(d).jacks,...(panelSpec(d).rearJacks??[])].forEach((j,i)=>{if(j.slot&&!mapped!.has(j.slot))mapped!.set(j.slot,{...(j.rate?{rate:j.rate}:{}),label:j.label,family:j.type==='qsfp'?'QSFP28':'SFP28',index:i+1,x:j.x/40,y:-j.y/40,connector:j.conn,slot:j.slot,...(j.conn==='SFP'?{opticalRates:[1] as const}:j.conn==='SFP+'?{opticalRates:[1,10] as const}:j.conn==='SFP28'?{opticalRates:[1,10,25] as const}:j.conn==='SFP56'?{opticalRates:[1,10,25,50] as const}:{})});});
   mappedPorts.set(profile,mapped);
  }
  return mapped.get(slot);
@@ -97,6 +97,7 @@ export function endpointConnectorText(d:D,slot:string):string{
   case 'QSFP56':return 'QSFP56 cage · 200 Gb/s · 200G-FR4 or 200G DAC (takes QSFP28 at 100 Gb/s)';
   case 'QSFP-DD':return 'QSFP-DD cage · 400 Gb/s · 400G-FR4/DR4 or 400G DAC (takes QSFP56/QSFP28)';
   case 'PON':return 'GPON PON port · SC/APC · built-in class B+ ONT optic (Rx 1490 nm / Tx 1310 nm) · OS2 SC/APC drop only';
+  case 'QSFP+':return 'QSFP+ cage · 40 Gb/s · 40G-SR4/LR4/BiDi or 40G DAC';
   case 'OSFP1600':return 'OSFP 1.6T cage · twin-port 2 × 800G (XDR) · OSFP 800G modules or 1.6T DR8';
   case 'OSFP':return 'OSFP cage · 800 Gb/s · twin-port 2×SR4/2×DR4/2×FR4, DR8 or 800G DAC (no QSFP modules)';
   case 'SFP':return 'SFP cage · 1 Gb/s · 1000BASE-SX (SR) or LX (LR) optics';

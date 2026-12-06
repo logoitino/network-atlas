@@ -431,7 +431,24 @@ function rehomeWan(board:Board,siteId:string,ispIds:string[],siteDevIds:string[]
  if(k>255){warnings.push('More than 255 sites share the ISP POP; WAN left as imported.');return {board,warnings};}
  let {board:b,pop,site:ispSite}=ensureIspPop(board);
  const siteSet=new Set(siteDevIds);
- const remap=(s:string)=>s.replace(/\b203\.0\.113\.(\d{1,3})\b/g,`100.64.${k}.$1`);
+ // Public addressing of the replaced ISP node(s), whatever numbering the build used: the subnets on their interfaces,
+ // the customer prefixes they route (e.g. a WAN /30 behind an ONT), and any documentation range (203.0.113/24,
+ // 198.51.100/24, 192.0.2/24) used in the site. Each /24 involved gets its own 100.64.k.0/24 (host part kept), so default
+ // routes, NAT outside interfaces, BGP neighbours and saved configs on every edge device follow the new circuit(s).
+ const ip2n=(ip:string)=>ip.split('.').reduce((x,o)=>x*256+Number(o),0)>>>0;
+ const mlen=(m:string)=>ip2n(m).toString(2).replace(/0/g,'').length;
+ const groups=new Map<number,{k:number;all:boolean;subnets:{net:number;size:number}[]}>();
+ const want=(net:number,size:number,all=false)=>{const g24=net>>>8;const g=groups.get(g24)??{k:0,all:false,subnets:[]};g.all||=all;if(!all&&!g.subnets.some(x=>x.net===net))g.subnets.push({net,size});groups.set(g24,g);};
+ for(const id of ispIds){const d=at(b,id);
+  for(const f of Object.values(d?.net?.ifaces??{})){if(!f.ip||!f.mask)continue;const len=mlen(f.mask);if(len<24||len>31)continue;const size=2**(32-len);want((ip2n(f.ip)&~(size-1))>>>0,size);}
+  for(const r of d?.net?.routes??[]){if(!/^\d+\.\d+\.\d+\.\d+$/.test(r.prefix)||r.prefix==='0.0.0.0')continue;const len=mlen(r.mask);if(len<24||len>32)continue;const size=2**(32-len);want((ip2n(r.prefix)&~(size-1))>>>0,size);}}
+ const siteJson=JSON.stringify(b.devices.filter(d=>siteSet.has(d.id)).map(d=>d.net??{}));
+ for(const doc of ['203.0.113','198.51.100','192.0.2'])if(siteJson.includes(doc+'.'))want(ip2n(doc+'.0'),256,true);
+ const taken=new Set<number>();for(const d of b.devices)for(const f of Object.values(d.net?.ifaces??{})){const m=f.ip?.match(/^100\.64\.(\d+)\./);if(m)taken.add(Number(m[1]));}
+ const ks:number[]=[];{let next=k;for(const g of [...groups.values()]){while(taken.has(next)||ks.includes(next))next++;g.k=next;ks.push(next);next++;}}
+ if(!ks.length)ks.push(k);
+ const mapIp=(ip:string)=>{const n=ip2n(ip),g=groups.get(n>>>8);if(!g)return ip;if(g.all||g.subnets.some(x=>n>=x.net&&n<x.net+x.size))return `100.64.${g.k}.${n&255}`;return ip;};
+ const remap=(s:string)=>s.replace(/\b(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})\b/g,ip=>ip.split('.').every(o=>Number(o)<256)?mapIp(ip):ip);
  b={...b,devices:b.devices.map(d=>{if(!siteSet.has(d.id)||!d.net)return d;const net=JSON.parse(remap(JSON.stringify(d.net))) as NetConfig;if(d.net.startup)delete net.saved;return {...d,net};})};
  const site=b.sites!.find(s=>s.id===siteId)!;
  ispIds.forEach((ispId,i)=>{
@@ -445,12 +462,12 @@ function rehomeWan(board:Board,siteId:string,ispIds:string[],siteDevIds:string[]
   if(!via){const a=addAggregation(b,pop,ispSite);if(a.agg){b=a.board;const r=plugAny(b,ispId,a.agg);if(r.board){b=r.board;via=a.agg;plug=r.plug;}else why=r.why;}else why=a.why;}
   if(!via){const r=plugAny(b,ispId,pop);if(r.board){b=r.board;via=pop;plug=r.plug;}else why=r.why;}
   if(!via||!plug){warnings.push(`Could not cable ${at(b,ispId)!.name} to the ISP POP (${why}).`);return;}
-  const sub=k*4+i,mask=MASK30,a=`100.65.${Math.floor(sub/64)}.${(sub%64)*4+2}`,z=`100.65.${Math.floor(sub/64)}.${(sub%64)*4+1}`,pfx=`100.64.${k}.0`;
+  const sub=k*4+i,mask=MASK30,a=`100.65.${Math.floor(sub/64)}.${(sub%64)*4+2}`,z=`100.65.${Math.floor(sub/64)}.${(sub%64)*4+1}`;
   const viaDev=at(b,via)!,routed=viaDev.kind==='switch';
   b=setNet(b,ispId,n=>{n.ifaces={...n.ifaces,[plug!.pa]:{...n.ifaces?.[plug!.pa],ip:a,mask,description:'Uplink to ISP POP'}};n.routes=[...(n.routes??[]).filter(r=>r.prefix!=='0.0.0.0'),{prefix:'0.0.0.0',mask:'0.0.0.0',nextHop:z}];});
-  b=setNet(b,via,n=>{n.ifaces={...n.ifaces,[plug!.pz]:{...n.ifaces?.[plug!.pz],ip:z,mask,...(routed?{routed:true}:{}),description:`To ${at(b,ispId)!.name}`.slice(0,60)}};n.routes=[...(n.routes??[]),{prefix:pfx,mask:'255.255.255.0',nextHop:a}];});
+  b=setNet(b,via,n=>{n.ifaces={...n.ifaces,[plug!.pz]:{...n.ifaces?.[plug!.pz],ip:z,mask,...(routed?{routed:true}:{}),description:`To ${at(b,ispId)!.name}`.slice(0,60)}};n.routes=[...(n.routes??[]),...ks.map(kk=>({prefix:`100.64.${kk}.0`,mask:'255.255.255.0',nextHop:a}))];});
   if(via!==pop){const up=Object.values(at(b,via)!.net?.ifaces??{}).find(f=>f.description==='Uplink to ISP POP core')?.ip;
-   if(up)b=setNet(b,pop,n=>{n.routes=[...(n.routes??[]),{prefix:pfx,mask:'255.255.255.0',nextHop:up},{prefix:z.replace(/\d+$/,String(Number(z.split('.')[3])-1)),mask,nextHop:up}];});}
+   if(up)b=setNet(b,pop,n=>{n.routes=[...(n.routes??[]),...ks.map(kk=>({prefix:`100.64.${kk}.0`,mask:'255.255.255.0',nextHop:up})),{prefix:z.replace(/\d+$/,String(Number(z.split('.')[3])-1)),mask,nextHop:up}];});}
  });
  return {board:b,warnings};
 }

@@ -24,13 +24,21 @@ type D=Pick<Device,'kind'|'modelKey'|'reference'>;
 export const KIND_DEFAULT:Record<Device['kind'],string>={switch:'c9300-48p',router:'c8300-2n2s-4t2x',server:'r760',firewall:'fpr-1140',patch:'cch-01u',workstation:'precision-5680',ap:'cw9166i',phone:'cp-8841',power:'orv3-power-shelf'};
 /** Spec key of a device: chassis reference, then modelKey, then the kind default. */
 export const specKey=(d:D):string=>d.reference??d.modelKey??KIND_DEFAULT[d.kind];
-export function specFor(d:D):DeviceSpec|undefined{return SPECS[d.reference??'']??SPECS[d.modelKey??'']??SPECS[KIND_DEFAULT[d.kind]];}
+const norm=(k:string)=>k.toLowerCase().replace(/^(dcs|ccs|n9k|ws)-/,'').replace(/[^a-z0-9]/g,'');
+let ALIAS:Map<string,string>|undefined;
+/** Spec record for a catalog key: exact key, a spec's `keys` alias, or the same key ignoring punctuation/vendor prefixes. */
+export function specByKey(key:string|undefined):DeviceSpec|undefined{
+ if(!key)return;if(SPECS[key])return SPECS[key];
+ if(!ALIAS){ALIAS=new Map();for(const [k,s] of Object.entries(SPECS)){ALIAS.set(norm(k),k);for(const a of s.keys??[])ALIAS.set(norm(a),k);}}
+ const hit=ALIAS.get(norm(key));return hit?SPECS[hit]:undefined;
+}
+export function specFor(d:D):DeviceSpec|undefined{return specByKey(d.reference)??specByKey(d.modelKey)??SPECS[KIND_DEFAULT[d.kind]];}
 
 /* ───────── feature support ───────── */
 export const featureKey=(f:string):string=>{const k=f.trim().toLowerCase();return FEATURE_ALIASES[k]??(Object.hasOwn(FEATURES,k)?k:k.replace(/\s+/g,'-'));};
 export type FeatureSupport={supported:boolean;licence?:string;note?:string;approx?:boolean;lab?:string};
 export function featureSupport(d:D|string,feature:string):FeatureSupport{
- const s=typeof d==='string'?SPECS[d]:specFor(d),k=featureKey(feature),label=FEATURES[k]??feature;
+ const s=typeof d==='string'?specByKey(d):specFor(d),k=featureKey(feature),label=FEATURES[k]??feature;
  if(!s)return {supported:false,note:'No datasheet record for this model.'};
  const e=s.features?.[k];
  if(!e&&k==='poe'){const all=[...(s.ports??[]),...(s.uplinkModules?.find(m=>m.pid===s.modelledModule)?.ports??[])].filter(g=>g.poe);
@@ -157,7 +165,7 @@ const num=(v:number|undefined,unit='')=>v===undefined?undefined:`${fmt(v)}${unit
 const speeds=(g:PortGroup)=>g.speedsG.length?g.speedsG.map(x=>x<1?`${x*1000}M`:`${x}G`).join('/'):'passive';
 export const portGroupText=(g:PortGroup)=>`${g.count} × ${g.connector} ${speeds(g)}${g.poe?` ${g.poe}`:''}${g.mgig?' mGig':''}${g.breakout?` (breakout ${g.breakout})`:''}${g.role?` — ${g.role}`:''}${g.faceplate===false?' [not on faceplate]':''}`;
 export function datasheetRows(d:D|string):{section:string;rows:[string,string][]}[]{
- const s=typeof d==='string'?SPECS[d]:specFor(d);if(!s)return [];const out:{section:string;rows:[string,string][]}[]=[];
+ const s=typeof d==='string'?specByKey(d):specFor(d);if(!s)return [];const out:{section:string;rows:[string,string][]}[]=[];
  const sec=(section:string,rows:[string,string|undefined,string?][])=>{const r=rows.filter((x):x is [string,string,string?]=>x[1]!==undefined&&x[1]!=='').map(([k,v,f]):[string,string]=>[k,v+(f?A(s,f):'')]);if(r.length)out.push({section,rows:r});};
  sec('Identity',[['Vendor',s.vendor],['Model',s.model],['Orderable PIDs',s.sku?.join(', ')],['Family',s.family],['Operating system',s.osFamily],['Licence tiers',s.licenceTiers?.map(l=>`${l.name}: ${l.unlocks}`).join(' · ')]]);
  sec('Physical',[['Rack units',s.rackUnits===0?'Desktop / ceiling':s.rackUnits!==undefined?`${s.rackUnits} RU`:undefined,'rackUnits'],['Dimensions (W×D×H)',s.dimensionsMm&&`${s.dimensionsMm.w} × ${s.dimensionsMm.d} × ${s.dimensionsMm.h} mm`,'dimensionsMm'],['Weight',num(s.weightKg,' kg'),'weightKg'],['Airflow',s.airflow?.join(', ')],
@@ -185,7 +193,7 @@ export function datasheetRows(d:D|string):{section:string;rows:[string,string][]
 
 /** Side-by-side rows for a comparison view: header = model names, rows = section/label/value per model. */
 export function compareSpecs(keys:string[]):{header:string[];rows:{section:string;label:string;values:string[]}[]}{
- const tables=keys.map(k=>datasheetRows(k)),header=keys.map(k=>SPECS[k]?`${SPECS[k].vendor} ${SPECS[k].model}`:k);
+ const tables=keys.map(k=>datasheetRows(k)),header=keys.map(k=>{const s=specByKey(k);return s?`${s.vendor} ${s.model}`:k;});
  const order:{section:string;label:string}[]=[],seen=new Set<string>();
  for(const t of tables)for(const s of t)if(s.section!=='Source')for(const [l] of s.rows){const id=`${s.section}|${l}`;if(!seen.has(id)){seen.add(id);order.push({section:s.section,label:l});}}
  return {header,rows:order.map(o=>({...o,values:tables.map(t=>t.find(s=>s.section===o.section)?.rows.find(r=>r[0]===o.label)?.[1]??'—')}))};

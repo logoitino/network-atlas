@@ -19,7 +19,7 @@ export type Rack={id:string;name:string;units:number;standard?:RackStandard;/** 
 export type {RackStandard};
 export type Endpoint={device:string;port:string};
 /** `media` is the original simulator slot lane; labels and rendering should use the named cable type. */
-export type Cable={id:string;a:Endpoint;b:Endpoint;media:'copper'|'fiber';type?:CableType;/** Epoch ms when the cable was plugged (drives link last-change); optional for old saves. */createdAt?:number;/** Breakout cables: which leg (1-based) of the head port this cable is. */lane?:number;/** Measured or planned cable length in metres (overrides the estimate). */lengthM?:number;/** Printed cable label (TIA-606-C, e.g. "NVL01-22:01 / FAB01-20:01"). */label?:string};
+export type Cable={id:string;a:Endpoint;b:Endpoint;media:'copper'|'fiber';type?:CableType;/** Epoch ms when the cable was plugged (drives link last-change); optional for old saves. */createdAt?:number;/** Breakout cables: which leg (1-based) of the head port this cable is. */lane?:number;/** Measured or planned cable length in metres (overrides the estimate). */lengthM?:number;/** Printed cable label (TIA-606-C, e.g. "NVL01-22:01 / FAB01-20:01"). */label?:string;/** MPO trunk polarity (TIA-568.3-D); default B. */polarity?:'A'|'B'|'C'};
 /** Optional design metadata for company mock-ups and exports. */
 export type Project={company?:string;site?:string;author?:string;revision?:string;notes?:string;currency?:string;prices?:Record<string,number> /* modelKey/cable type → unit price, user-entered */};
 /** A network site in the world view: a house, office, building or data-center campus drawn as an enclosure. */
@@ -184,7 +184,7 @@ export function parseBoard(raw:string):Board{
   if(rawType!==undefined&&!type)fail('Invalid or duplicate cable.');
   if(type&&CABLE_TYPES[type].media!==c.media)fail('Cable slot lane does not match the named cable type.');
   const why=cableIssue(b,c.a,c.b,c.media,type);if(why){const x=at(b,c.a?.device),y=at(b,c.b?.device);fail(`Cable ${x?.name??c.a?.device} ${c.a?.port} ↔ ${y?.name??c.b?.device} ${c.b?.port}: ${why}`);}
-  ids.add(c.id);b.cables.push({id:c.id,a:{device:c.a.device,port:c.a.port},b:{device:c.b.device,port:c.b.port},media:c.media,...(type?{type}:{}),...(int(c.createdAt,0,8.64e15)?{createdAt:c.createdAt}:{}),...(int(c.lane,1,4)?{lane:c.lane}:{}),...(typeof c.label==='string'&&c.label.length>0&&c.label.length<=80?{label:c.label}:{}),...(typeof c.lengthM==='number'&&Number.isFinite(c.lengthM)&&c.lengthM>0&&c.lengthM<=200000?{lengthM:Math.round(c.lengthM*10)/10}:{})});
+  ids.add(c.id);b.cables.push({id:c.id,a:{device:c.a.device,port:c.a.port},b:{device:c.b.device,port:c.b.port},media:c.media,...(type?{type}:{}),...(int(c.createdAt,0,8.64e15)?{createdAt:c.createdAt}:{}),...(int(c.lane,1,8)?{lane:c.lane}:{}),...(c.polarity==='A'||c.polarity==='B'||c.polarity==='C'?{polarity:c.polarity}:{}),...(typeof c.label==='string'&&c.label.length>0&&c.label.length<=80?{label:c.label}:{}),...(typeof c.lengthM==='number'&&Number.isFinite(c.lengthM)&&c.lengthM>0&&c.lengthM<=200000?{lengthM:Math.round(c.lengthM*10)/10}:{})});
  }
  if(Array.isArray(j.sites)){const sites:Site[]=[],sid=new Set<string>();const num=(v:unknown)=>typeof v==='number'&&Number.isFinite(v)&&Math.abs(v)<1e7;
   for(const x of j.sites.slice(0,200)){if(!x||typeof x.id!=='string'||!x.id||x.id.length>80||sid.has(x.id)||typeof x.name!=='string'||!SITE_KINDS.includes(x.kind)||![x.x,x.y,x.w,x.h].every(num)||x.w<=0||x.h<=0)fail(`Invalid site ${JSON.stringify(x?.name??x?.id)}.`);sid.add(x.id);

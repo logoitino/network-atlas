@@ -12,7 +12,7 @@ export const FEATURES:Record<string,string>={
  'dhcp-snooping':'DHCP snooping',dai:'Dynamic ARP inspection',ipsg:'IP source guard',qos:'QoS',ptp:'PTP (IEEE 1588)',netflow:'NetFlow / IPFIX',sflow:'sFlow',
  lldp:'LLDP',cdp:'CDP','perpetual-poe':'Perpetual PoE','fast-poe':'Fast PoE',stacking:'Stacking',mlag:'MLAG / multi-chassis LAG',nat:'NAT',ipsec:'IPsec VPN',
  'ssl-vpn':'SSL / remote-access VPN',ips:'IPS',appid:'Application ID',url:'URL filtering',svi:'SVIs / inter-VLAN routing',lacp:'LACP',stp:'Spanning tree',
- ipv6:'IPv6',dhcp:'DHCP server',poe:'PoE (power sourcing)',roce:'RoCEv2',pfc:'PFC (802.1Qbb)',ecn:'ECN',etsdcbx:'ETS / DCBX','adaptive-routing':'Adaptive routing',sharp:'SHARP in-network compute',nvlink:'NVLink',infiniband:'InfiniBand','subnet-manager':'InfiniBand subnet manager',
+ ipv6:'IPv6',dhcp:'DHCP server',poe:'PoE (power sourcing)','zone-firewall':'Zone-based firewall',wireguard:'WireGuard VPN','ids-ips':'IDS/IPS',roce:'RoCEv2',pfc:'PFC (802.1Qbb)',ecn:'ECN',etsdcbx:'ETS / DCBX','adaptive-routing':'Adaptive routing',sharp:'SHARP in-network compute',nvlink:'NVLink',infiniband:'InfiniBand','subnet-manager':'InfiniBand subnet manager',
 };
 /** Aliases → canonical key (lower-case input). */
 export const FEATURE_ALIASES:Record<string,string>={
@@ -22,7 +22,7 @@ export const FEATURE_ALIASES:Record<string,string>={
  'stackwise':'stacking','stack':'stacking','vsf':'stacking','virtual chassis':'stacking','stackwise-80':'stacking','stackwise-480':'stacking',
  'app-id':'appid','application id':'appid','avc':'appid','url filtering':'url','url-filtering':'url','web filtering':'url','ssl vpn':'ssl-vpn','sslvpn':'ssl-vpn',
  'remote access vpn':'ssl-vpn','anyconnect':'ssl-vpn','globalprotect':'ssl-vpn','ipsec':'ipsec','vpn':'ipsec','pat':'nat','inter-vlan routing':'svi','ip routing':'svi',
- 'routing':'static','static route':'static','static routes':'static','perpetual poe':'perpetual-poe','power over ethernet':'poe','poe+':'poe','upoe':'poe','upoe+':'poe','pse':'poe','rdma':'roce','rocev2':'roce','priority flow control':'pfc','802.1qbb':'pfc','explicit congestion notification':'ecn','ar':'adaptive-routing','adaptive routing':'adaptive-routing','sharpv4':'sharp','sharp':'sharp','nvlink 5':'nvlink','nvswitch':'nvlink','ib':'infiniband','sm':'subnet-manager','ufm':'subnet-manager','fast poe':'fast-poe','1588':'ptp','ieee 1588':'ptp',
+ 'routing':'static','static route':'static','static routes':'static','perpetual poe':'perpetual-poe','power over ethernet':'poe','poe+':'poe','upoe':'poe','upoe+':'poe','pse':'poe','zbf':'zone-firewall','zone based firewall':'zone-firewall','zone firewall':'zone-firewall','wg':'wireguard','ids':'ips','ids/ips':'ips','idps':'ips','rdma':'roce','rocev2':'roce','priority flow control':'pfc','802.1qbb':'pfc','explicit congestion notification':'ecn','ar':'adaptive-routing','adaptive routing':'adaptive-routing','sharpv4':'sharp','sharp':'sharp','nvlink 5':'nvlink','nvswitch':'nvlink','ib':'infiniband','sm':'subnet-manager','ufm':'subnet-manager','fast poe':'fast-poe','1588':'ptp','ieee 1588':'ptp',
 };
 
 const L2BASE:Record<string,FeatureEntry>={lldp:Y(),lacp:Y(),stp:Y('RSTP / MSTP'),qos:Y(),dot1x:Y(),mab:Y(),'port-security':Y(),'dhcp-snooping':Y(),dai:Y(),ipsg:Y(),ipv6:Y()};
@@ -84,7 +84,7 @@ export const FS_PANOS:Record<string,FeatureEntry>={static:Y(),ospf:Y(),ospfv3:Y(
  ips:L('Threat Prevention subscription'),url:L('Advanced URL Filtering subscription'),appid:Y('App-ID (base)'),lacp:Y('Aggregate Ethernet'),lldp:Y(),hsrp:N(),vrrp:N('HA pair instead'),svi:Y('VLAN interfaces'),stacking:N(),mlag:N(),ipv6:Y(),qos:Y(),dhcp:Y()};
 export const FS_FORTIOS:Record<string,FeatureEntry>={static:Y(),ospf:Y(),ospfv3:Y(),bgp:Y(),rip:Y(),isis:Y(),eigrp:N(),vrf:Y('VDOMs and VRFs'),pbr:Y(),nat:Y(),ipsec:Y('2,000 gateway-to-gateway tunnels'),'ssl-vpn':Y('1 Gb/s SSL-VPN'),
  ips:L('FortiGuard IPS service'),url:L('FortiGuard Web Filtering service'),appid:Y('Application Control'),lacp:Y(),lldp:Y(),vrrp:Y(),hsrp:N(),svi:Y('VLAN interfaces'),stacking:N(),mlag:N(),ipv6:Y(),qos:Y(),dhcp:Y(),vxlan:Y()};
-export const FS_UNIFI_GW:Record<string,FeatureEntry>={static:Y(),ospf:Y(),bgp:Y(),nat:Y(),ipsec:Y('Site-to-site'),'ssl-vpn':Y('OpenVPN / WireGuard / Teleport'),ips:Y('3.5 Gb/s IDS/IPS'),url:Y('Content filtering'),appid:Y('Traffic identification'),
+export const FS_UNIFI_GW:Record<string,FeatureEntry>={'zone-firewall':Y('Zone-based firewall (Network 9.x)'),wireguard:Y('WireGuard server/client'),static:Y(),ospf:Y(),bgp:Y(),nat:Y(),ipsec:Y('Site-to-site'),'ssl-vpn':Y('OpenVPN / WireGuard / Teleport'),ips:Y('3.5 Gb/s IDS/IPS'),url:Y('Content filtering'),appid:Y('Traffic identification'),
  lacp:Y(),svi:Y('VLAN/subnet segmentation'),dhcp:Y(),qos:Y(),eigrp:N(),isis:N(),rip:N(),vrf:N(),hsrp:N(),vrrp:N(),stacking:N(),mlag:N(),mpls:N()};
 export const FS_HOME_ROUTER:Record<string,FeatureEntry>={nat:Y(),dhcp:Y(),static:Y(undefined,true),'ssl-vpn':Y('OpenVPN / PPTP / WireGuard server',true),ipsec:N(),ospf:N(),bgp:N(),eigrp:N(),rip:N(),vrf:N(),hsrp:N(),vrrp:N(),stacking:N(),mlag:N(),lacp:N(),
  ips:N('TP-Link HomeShield basic protection only',),url:Y('Parental controls',true),appid:N(),svi:N(),qos:Y('Device QoS',true),ipv6:Y()};

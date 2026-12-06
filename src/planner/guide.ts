@@ -18,8 +18,11 @@ import {cablingSchedule} from '../export/data.ts';
 import {deviceModelLabel} from '../references.ts';
 import {deviceUnits} from '../board.ts';
 import {powerProfile} from '../power.ts';
+import {commissioningSteps} from './commission.ts';
 
-export type BuildPhase='rack'|'power'|'cable'|'console'|'base'|'l2'|'l3'|'services'|'endpoints'|'verify'|'save';
+export type BuildPhase='survey'|'receiving'|'rack'|'power'|'cable'|'label'|'inspect'|'certify'|'console'|'firmware'|'base'|'l2'|'l3'|'services'|'endpoints'|'verify'|'save'|'burnin'|'failover'|'acceptance'|'handover';
+/** Guide order (commissioning phases around the configuration phases). */
+export const PHASE_ORDER:BuildPhase[]=['survey','receiving','rack','power','cable','label','inspect','certify','console','firmware','base','l2','l3','services','endpoints','verify','save','burnin','failover','acceptance','handover'];
 export type BuildStep={phase:BuildPhase;device?:string;title:string;why:string;
  /** Lines to type, in order, at this device's console (network gear) or shell (hosts). */
  cli?:string[];
@@ -27,6 +30,8 @@ export type BuildStep={phase:BuildPhase;device?:string;title:string;why:string;
  shell?:'console'|'host';
  /** Command to confirm the step worked. */
  verify?:string;
+ /** Simulator check for commissioning steps (rack power, link budgets, failover pings …): run it on the current board. */
+ check?:(b:Board)=>{ok:boolean;detail:string};
  /** Web-UI / controller-managed devices: what to click; `apply` performs it in the lab. */
  ui?:string[];apply?:(b:Board)=>Board};
 
@@ -216,6 +221,7 @@ export function buildGuide(target:Board,probes:{label:string;from:string;ip?:str
  for(const d of devs.filter(x=>HOST.has(x.kind)&&x.net?.host).sort((x,y)=>Number(Boolean(y.net?.dhcpPools?.length))-Number(Boolean(x.net?.dhcpPools?.length))||Number(y.net?.host?.mode==='static')-Number(x.net?.host?.mode==='static'))){const h=hostLines(target,d);
   S.push({phase:'endpoints',device:d.id,title:`${d.name}: ${d.net?.host?.mode==='static'?'static address':'get an address by DHCP'}`,why:d.net?.host?.mode==='static'?'Servers and infrastructure keep fixed addresses so clients and DNS always find them.':'Clients lease an address, gateway and DNS server from the DHCP pool of their VLAN.',cli:h.cli,shell:'host',verify:h.verify});}
  // verify
+ const cm=commissioningSteps(target,probes);
  for(const p of probes){const d=at(target,p.from);if(!d||!p.ip)continue;const host=HOST.has(d.kind);
   S.push({phase:'verify',device:p.from,title:`${p.expect==='reach'?'Verify':'Verify blocked'}: ${p.label}`,why:p.expect==='reach'?'An end-to-end ping proves addressing, switching, routing and NAT all work.':'Security policy must stop this traffic.',cli:[`ping ${p.target??p.ip}`],shell:host?'host':'console',verify:p.expect==='reach'?'Replies (!!!!! / Reply from)':'Request timed out / U.U.U'});}
  // save
@@ -239,7 +245,17 @@ export function buildGuide(target:Board,probes:{label:string;from:string;ip?:str
  for(const d of net){if(!cfg.has(d.id)||TRUSTED.has(flavorOf(d)))continue;
   const mine=S.filter(x=>x.device===d.id&&x.cli&&x.shell!=='host'&&x.phase!=='verify');
   if(!rebuilds(target,d,mine))S.splice(S.findIndex(x=>x.phase==='endpoints')>=0?S.findIndex(x=>x.phase==='endpoints'):S.length,0,{phase:'services',device:d.id,title:`${d.name}: load the remaining settings`,why:`The lab's ${flavorOf(d)} CLI does not yet accept every setting this design uses on ${deviceModelLabel(d)}; load them from the design so the build continues (the CLI above is still what you would type on real gear).`,ui:['Click "Apply design settings" for this device.'],apply:(b)=>copyConfig(b,target,d.id)});}
+ // commissioning around the configuration phases
+ const idx=(ph:BuildPhase)=>{const i=S.findIndex(x=>PHASE_ORDER.indexOf(x.phase)>PHASE_ORDER.indexOf(ph));return i<0?S.length:i;};
+ S.unshift(...cm.early as BuildStep[]);
+ S.splice(idx('cable'),0,...cm.afterCable as BuildStep[]);
+ S.splice(idx('console'),0,...cm.afterConsole as BuildStep[]);
+ S.push(...cm.late as BuildStep[]);
  return S;
+}
+/** Run every commissioning check on a board (e.g. after the build): one result per step that has a check. */
+export function runChecks(b:Board,steps:BuildStep[]):{step:number;title:string;ok:boolean;detail:string}[]{
+ return steps.flatMap((s,i)=>s.check?[{step:i,title:s.title,...s.check(b)}]:[]);
 }
 function uiSteps(d:Device):string[]{
  const n=d.net??{},out:string[]=[];

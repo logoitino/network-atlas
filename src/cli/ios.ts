@@ -12,7 +12,8 @@ import {cableLabel,cableMaterial} from '../board.ts';
 import {endpointConnectorText,portSupportsSfp28Dac} from '../physicalPorts.ts';
 import {diagnosePath,portProfile,type Hop} from '../switching.ts';
 import {stackChain} from '../stacking.ts';
-import {portStat,poeSummary,fmtMac,hash} from '../portTelemetry.ts';
+import {portStat,poeSummary,fmtMac,hash,macFor} from '../portTelemetry.ts';
+const linkUp=(b:Board,d:Device,p:string)=>portStat(b,d,p).state==='up';
 import type {NetRuntime,SimEvent} from '../net/types.ts';
 import {Grammar,ARGS,type Arg,type ParseResult} from './parser.ts';
 import {lanePorts,len2mask,classfulLen,type IfExt,orderedPorts,pidOf,uptimeOf,cliName,longIf,resolveIf,resolveRange,cloneNet,extOf,patchDevice,flavorOf,hostLabel,isMask,netOf,mask2len,inSubnet,ip2n,n2ip,isIp,hopsFrom,pingTally,cableOn,at,deviceModelLabel,type NetExt,type Flavor} from './common.ts';
@@ -24,8 +25,8 @@ import {portTraffic} from '../net/trafficStore.ts';
 import {etherChannels,ospfInterfaces,ospfDatabase as ospfDb,bgpNeighbors} from '../net/features.ts';
 import {typeCol} from './show.ts';
 
-export type CliMode='user'|'exec'|'config'|'if'|'if-range'|'subif'|'svi'|'loop'|'po'|'acl'|'vlan'|'router'|'bgp'|'bgpnbr'|'dhcp'|'line'|'hsrp';
-export type CliSession={mode:CliMode;port:string;ftd?:'clish'|'diag';fos?:{sec:string;edit?:string}[];hsrp?:string;ports?:string[];sub?:string;vlan?:number;vlans?:number[];pool?:string;line?:'con'|'vty';history?:string[];confirm?:'reload'|'password'|'rsa';tries?:number;nbr?:string;setup?:{step:number;vals:Record<string,string>};remote?:RemoteHop[];pending?:PendingLogin;acl?:string;aclKind?:'standard'|'extended';candidate?:string[]};
+export type CliMode='user'|'exec'|'config'|'if'|'if-range'|'subif'|'svi'|'loop'|'po'|'acl'|'vlan'|'router'|'bgp'|'bgpnbr'|'dhcp'|'line'|'hsrp'|'mlag'|'vxlan'|'macvrf';
+export type CliSession={mode:CliMode;port:string;af?:string;macvrf?:string;ftd?:'clish'|'diag';fos?:{sec:string;edit?:string}[];hsrp?:string;ports?:string[];sub?:string;vlan?:number;vlans?:number[];pool?:string;line?:'con'|'vty';history?:string[];confirm?:'reload'|'password'|'rsa';tries?:number;nbr?:string;setup?:{step:number;vals:Record<string,string>};remote?:RemoteHop[];pending?:PendingLogin;acl?:string;aclKind?:'standard'|'extended';candidate?:string[]};
 /** One hop of a nested ssh/telnet session: the device we are logged into and its console session. */
 export type RemoteHop={deviceId:string;name:string;proto:'ssh'|'telnet';session:CliSession;dev:Device};
 export type PendingLogin={proto:'ssh'|'telnet';target:string;targetId:string;user?:string;stage:'user'|'pass';tries:number};
@@ -82,8 +83,11 @@ function syncExcluded(n:NetExt){
 
 export function prompt(d:Device,s:CliSession):string{
  const h=flavorOf(d)==='nxos'&&!d.name?'switch':hostLabel(d);
- const sub:Record<CliMode,string>={user:'>',exec:'#',config:'(config)#',if:'(config-if)#','if-range':'(config-if-range)#',subif:'(config-subif)#',svi:'(config-if)#',loop:'(config-if)#',po:'(config-if)#',bgp:'(config-router)#',bgpnbr:'(config-router-neighbor)#',hsrp:'(config-if-hsrp)#',acl:s.aclKind==='extended'?'(config-ext-nacl)#':'(config-std-nacl)#',vlan:'(config-vlan)#',router:'(config-router)#',dhcp:'(dhcp-config)#',line:'(config-line)#'};
+ const sub:Record<CliMode,string>={user:'>',exec:'#',config:'(config)#',if:'(config-if)#','if-range':'(config-if-range)#',subif:'(config-subif)#',svi:'(config-if)#',loop:'(config-if)#',po:'(config-if)#',bgp:'(config-router)#',bgpnbr:'(config-router-neighbor)#',mlag:'(config-mlag)#',vxlan:'(config-if-Vx1)#',macvrf:'(config-macvrf)#',hsrp:'(config-if-hsrp)#',acl:s.aclKind==='extended'?'(config-ext-nacl)#':'(config-std-nacl)#',vlan:'(config-vlan)#',router:'(config-router)#',dhcp:'(dhcp-config)#',line:'(config-line)#'};
  if(flavorOf(d)==='eos'&&s.mode==='if')return `${h}(config-if-${cliName(d,s.port).replace('Ethernet','Et')})#`;
+ if(flavorOf(d)==='eos'&&s.mode==='bgp')return `${h}(config-router-bgp${s.af?'-af':''})#`;
+ if(flavorOf(d)==='eos'&&s.mode==='macvrf')return `${h}(config-macvrf-${s.macvrf})#`;
+ if(flavorOf(d)==='eos'&&s.mode==='po')return `${h}(config-if-Po${s.port})#`;
  return h+sub[s.mode];
 }
 
@@ -159,6 +163,7 @@ export function runningConfig(d:Device):string{
  if(n.banner)L.push(`banner motd ^C${n.banner}^C`,'!');
  if(f==='ios'){const con=n.lines?.con,vty=n.lines?.vty;const v2=n.vty;const tin=v2?(v2.transport.length===0?'none':v2.transport.length===2?'ssh telnet':v2.transport[0]):vty?.transport;const vtyBlock=()=>[...(v2?.acl?[` access-class ${v2.acl} in`]:[]),...(vty?.password?[` password ${enc(vty.password)}`]:[]),v2?.login==='local'?' login local':v2?.login==='none'||vty?.login===false?' no login':' login',...(tin?[` transport input ${tin}`]:[])];const lcx=(n.lines?.con??{}) as {sync?:boolean;timeout?:string};L.push('line con 0',...(lcx.timeout?[` exec-timeout ${lcx.timeout}`]:[]),...(con?.password?[` password ${enc(con.password)}`]:[]),...(lcx.sync?[' logging synchronous']:[]),...(con?.login?[' login']:[]),' stopbits 1','line vty 0 4',...vtyBlock(),'line vty 5 15',...vtyBlock(),'!');}
  L.push('end');
+ if(f==='eos'||f==='ios'||f==='nxos')eosInject(d,L);
  const text=L.join('\n');return text.replace('####',`${text.length} bytes`);
 }
 
@@ -377,8 +382,8 @@ lineG.add('transport input ssh telnet',c=>vtyE(c,v=>{v.transport=['ssh','telnet'
 lineG.add('access-class <WORD> in',(c,a)=>vtyE(c,v=>{v.acl=a[0];})).add('no access-class <WORD> in',c=>vtyE(c,v=>{delete v.acl;}));
 lineG.add('exec-timeout <N> <N>',(c,a)=>lin(c,l=>{(l as {timeout?:string}).timeout=`${a[0]} ${a[1]}`;})).add('logging synchronous',c=>lin(c,l=>{(l as {sync?:boolean}).sync=true;}));
 
-const aclG=g();const bgpG=g(),bgpNbrG=g(),hsrpG=g();aclG.add('exit',c=>goto(c,'config')).add('end',c=>cfgI(c));
-const grammarFor:Record<CliMode,G>={user:userG,exec:execG,config:confG,if:ifG,'if-range':ifG,subif:ifG,svi:ifG,loop:ifG,po:ifG,acl:aclG,vlan:vlanG,router:rtrG,bgp:bgpG,bgpnbr:bgpNbrG,hsrp:hsrpG,dhcp:dhcpG,line:lineG};
+const aclG=g();const bgpG=g(),bgpNbrG=g(),hsrpG=g(),mlagG=g(),vxlanG=g(),macvrfG=g();aclG.add('exit',c=>goto(c,'config')).add('end',c=>cfgI(c));
+const grammarFor:Record<CliMode,G>={user:userG,exec:execG,config:confG,if:ifG,'if-range':ifG,subif:ifG,svi:ifG,loop:ifG,po:ifG,acl:aclG,vlan:vlanG,router:rtrG,bgp:bgpG,bgpnbr:bgpNbrG,hsrp:hsrpG,mlag:mlagG,vxlan:vxlanG,macvrf:macvrfG,dhcp:dhcpG,line:lineG};
 
 // ------------------------------------------------------------------ handlers needing more code
 function ospfNb(c:Ctx){const ns=(c.rt?.ospfNeighbors(c.b,c.d.id)??[]) as {routerId:string;neighbor:string;iface:string;state:string;role?:string;priority?:number;address?:string}[];
@@ -787,7 +792,7 @@ execG.add('show running-config diff',c=>{if(c.f!=='nxos')return ok(caretFor(c,c.
  return ok(['*** Startup-config','--- Running-config','***************',...df.map(x=>`${x.op==='+'?'+':x.op==='-'?'-':' '} ${x.line}`)].join('\n'));});
 
 // ================================================================== v27: BGP, HSRP
-bgpG.add('exit',c=>goto(c,'config')).add('end',c=>cfgI(c));bgpNbrG.add('exit',c=>goto(c,'bgp')).add('end',c=>cfgI(c));
+bgpG.add('exit',c=>c.s.af?{session:{...c.s,af:undefined},output:''}:goto(c,'config')).add('end',c=>cfgI(c));bgpNbrG.add('exit',c=>goto(c,'bgp')).add('end',c=>cfgI(c));
 type BgpCfg=NonNullable<NetExt['bgp']>;
 const bgp=(c:Ctx,fn:(x:BgpCfg)=>string|void)=>edit(c,n=>{if(!n.bgp)return '% BGP not configured';return fn(n.bgp);});
 confG.add('router bgp <N>',(c,a)=>{if(c.f==='nxos'){const e=needFeature(c,'bgp',0);if(e)return ok(e);}const asn=Number(a[0]);const cur=extOf(c.d).bgp;if(cur&&cur.asn!==asn)return ok(`BGP is already running; AS is ${cur.asn}`);const r=cur?{}:edit(c,n=>{n.bgp={asn,neighbors:[],networks:[]};});return {...r,session:{mode:'bgp',port:'',history:c.s.history}};});
@@ -795,13 +800,13 @@ confG.add('no router bgp <N>',(c,a)=>edit(c,n=>{if(n.bgp?.asn===Number(a[0]))del
 bgpG.add('bgp router-id <A.B.C.D>',(c,a)=>bgp(c,x=>{x.routerId=a[0];})).add('router-id <A.B.C.D>',(c,a)=>bgp(c,x=>{x.routerId=a[0];})).add('no bgp router-id',c=>bgp(c,x=>{delete x.routerId;}));
 const addNbr=(c:Ctx,ip:string,as:number)=>bgp(c,x=>{x.neighbors=[...x.neighbors.filter(y=>y.ip!==ip),{ip,remoteAs:as}];});
 bgpG.add('neighbor <A.B.C.D> remote-as <N>',(c,a)=>addNbr(c,a[0],Number(a[1]))).add('no neighbor <A.B.C.D>',(c,a)=>bgp(c,x=>{x.neighbors=x.neighbors.filter(y=>y.ip!==a[0]);}));
-for(const k of ['description <LINE>','update-source <WORD>','next-hop-self','send-community','maximum-routes <N>','ebgp-multihop <N>','activate','soft-reconfiguration inbound'])bgpG.add(`neighbor <A.B.C.D> ${k}`,()=>ok());
+for(const k of ['description <LINE>','update-source <WORD>','next-hop-self','send-community','send-community extended','maximum-routes <N>','ebgp-multihop <N>','soft-reconfiguration inbound','peer group <WORD>','bfd'])bgpG.add(`neighbor <A.B.C.D> ${k}`,()=>ok());
 bgpG.add('neighbor <A.B.C.D>',(c,a)=>c.f==='nxos'?{session:{...c.s,mode:'bgpnbr',nbr:a[0]}}:ok('% Incomplete command.'));
 bgpNbrG.add('remote-as <N>',(c,a)=>addNbr(c,c.s.nbr!,Number(a[0]))).add('address-family ipv4 unicast',()=>ok()).add('description <LINE>',()=>ok()).add('update-source <WORD>',()=>ok());
 const addNet=(c:Ctx,p:string,m:string)=>{if(!isMask(m)||netOf(p,m)!==p)return ok('% Inconsistent address and mask');return bgp(c,x=>{x.networks=[...x.networks.filter(y=>!(y.prefix===p&&y.mask===m)),{prefix:p,mask:m}];});};
 bgpG.add('network <A.B.C.D> mask <MASK>',(c,a)=>addNet(c,a[0],a[1])).add('network <CIDR>',(c,a)=>{const [p,l]=a[0].split('/');return addNet(c,p,len(Number(l)));}).add('network <A.B.C.D>',(c,a)=>addNet(c,a[0],len(classfulLen(a[0])))); 
 bgpG.add('no network <A.B.C.D> mask <MASK>',(c,a)=>bgp(c,x=>{x.networks=x.networks.filter(y=>!(y.prefix===a[0]&&y.mask===a[1]));}));
-for(const k of ['address-family ipv4 unicast','address-family ipv4','exit-address-family','maximum-paths <N>','bgp log-neighbor-changes','no bgp default ipv4-unicast','bestpath as-path multipath-relax','bgp bestpath as-path multipath-relax','redistribute connected'])bgpG.add(k,()=>ok());
+for(const k of ['exit-address-family','maximum-paths <N>','bgp log-neighbor-changes','no bgp default ipv4-unicast','bestpath as-path multipath-relax','bgp bestpath as-path multipath-relax','redistribute connected'])bgpG.add(k,()=>ok());
 type BgpRow={peer:string;remoteAs:number;state:string;upDownS?:number;peerRouterId?:string;pfxRcd?:number;pfxSent?:number};
 const bgpRows=(c:Ctx):BgpRow[]=>{const bg=extOf(c.d).bgp;if(!bg)return [];let rows:BgpRow[]|undefined;try{rows=c.rt?bgpNeighbors(c.b,c.d.id) as BgpRow[]:undefined;}catch{rows=undefined;}return rows??bg.neighbors.map(x=>({peer:x.ip,remoteAs:x.remoteAs,state:'Idle'}));};
 const upT=(sec?:number)=>{const s2=sec??0;return s2<86400?`${String(Math.floor(s2/3600)).padStart(2,'0')}:${String(Math.floor(s2%3600/60)).padStart(2,'0')}:${String(s2%60).padStart(2,'0')}`:`${Math.floor(s2/86400)}d${Math.floor(s2%86400/3600)}h`;};
@@ -877,6 +882,92 @@ hsrpG.add('priority <N>',(c,a)=>({...sbEdit(hsrpParent(c),hsrpGrp(c),x=>{x.prior
 hsrpG.add('preempt',c=>({...sbEdit(hsrpParent(c),hsrpGrp(c),x=>{x.preempt=true;}),session:c.s})).add('no preempt',c=>({...sbEdit(hsrpParent(c),hsrpGrp(c),x=>{x.preempt=false;}),session:c.s}));
 hsrpG.add('authentication <LINE>',()=>ok()).add('timers <N> <N>',()=>ok()).add('name <WORD>',()=>ok());
 hsrpG.add('exit',c=>({session:{...c.s,mode:hsrpParent(c).s.mode,hsrp:undefined},output:''})).add('end',c=>cfgI(c));
+
+// ------------------------------------------------------------------ Arista EOS: MLAG, VARP, EVPN-VXLAN
+type EosX={mlag?:{domain?:string;localIf?:string;peerAddr?:string;peerLink?:string;reloadDelay?:number;shutdown?:boolean};mlagIds?:Record<string,number>;varpMac?:string;
+ vxlan?:{src?:string;udp?:number;vlanVni:Record<string,number>;vrfVni:Record<string,number>;flood?:string[];desc?:string};evpn?:{peers:string[];macvrf:Record<string,{rd?:string;rt?:string[];learned?:boolean}>}};
+const eosOf=(d:Device):EosX=>((extOf(d) as NetExt&{eos?:EosX}).eos??{});
+const eosEdit=(c:Ctx,fn:(x:EosX,n:NetExt)=>string|void)=>edit(c,n=>{const nn=n as NetExt&{eos?:EosX};nn.eos??={};return fn(nn.eos,n);});
+const eosOnly=(c:Ctx)=>c.f!=='eos'?ok(caretFor(c,0)):undefined;
+confG.add('mlag configuration',c=>eosOnly(c)??{session:{...goto(c,'mlag').session!}}).add('mlag',c=>eosOnly(c)??{session:{...goto(c,'mlag').session!}}).add('no mlag configuration',c=>eosOnly(c)??eosEdit(c,x=>{delete x.mlag;}));
+mlagG.add('domain-id <WORD>',(c,a)=>eosEdit(c,x=>{(x.mlag??={}).domain=a[0];})).add('local-interface <WORD>',(c,a)=>eosEdit(c,x=>{(x.mlag??={}).localIf=a[0].replace(/^vlan/i,'Vlan');}))
+ .add('peer-address <A.B.C.D>',(c,a)=>eosEdit(c,x=>{(x.mlag??={}).peerAddr=a[0];})).add('peer-link <WORD>',(c,a)=>eosEdit(c,x=>{(x.mlag??={}).peerLink=a[0].replace(/^(po|port-channel)/i,'Port-Channel');}))
+ .add('peer-link port-channel <N>',(c,a)=>eosEdit(c,x=>{(x.mlag??={}).peerLink='Port-Channel'+a[0];})).add('local-interface vlan <N>',(c,a)=>eosEdit(c,x=>{(x.mlag??={}).localIf='Vlan'+a[0];}))
+ .add('reload-delay mlag <N>',(c,a)=>eosEdit(c,x=>{(x.mlag??={}).reloadDelay=Number(a[0]);})).add('reload-delay non-mlag <N>',()=>ok()).add('shutdown',c=>eosEdit(c,x=>{(x.mlag??={}).shutdown=true;})).add('no shutdown',c=>eosEdit(c,x=>{(x.mlag??={}).shutdown=false;}))
+ .add('exit',c=>goto(c,'config')).add('end',c=>cfgI(c));
+ifG.add('mlag <N>',(c,a)=>{if(c.f!=='eos')return ok(caretFor(c,0));if(c.s.mode!=='po')return ok('% mlag is configured on Port-Channel interfaces');return eosEdit(c,x=>{(x.mlagIds??={})[c.s.port]=Number(a[0]);});})
+ .add('no mlag',c=>eosEdit(c,x=>{if(x.mlagIds)delete x.mlagIds[c.s.port];}));
+// VARP: every MLAG peer answers for the shared virtual gateway (modelled on the shared FHRP group 'varp')
+ifG.add('ip virtual-router address <A.B.C.D>',(c,a)=>{if(c.f!=='eos')return ok(caretFor(c,0));if(c.s.mode!=='svi')return ok('% ip virtual-router is configured on VLAN interfaces');const r=sbEdit(c,'varp',x=>{x.ip=a[0];(x as {proto?:string}).proto='varp';});return eosOf(c.d).varpMac?r:{...r,output:(r.output?r.output+'\n':'')+'! Warning: virtual-router mac-address is not configured (ip virtual-router mac-address 00:1c:73:00:00:99)'};})
+ .add('no ip virtual-router address <A.B.C.D>',c=>edit(c,n=>{const t=n.svis?.[sviKey(c)];if(t?.standby)delete t.standby.varp;}));
+confG.add('ip virtual-router mac-address <WORD>',(c,a)=>eosOnly(c)??eosEdit(c,x=>{x.varpMac=a[0];}));
+// VXLAN
+const vx=(c:Ctx)=>eosOnly(c)??{...eosEdit(c,x=>{x.vxlan??={vlanVni:{},vrfVni:{}};}),session:{...goto(c,'vxlan').session!}};
+confG.add('interface vxlan1',vx).add('interface vxlan 1',vx).add('interface vx1',vx).add('no interface vxlan1',c=>eosEdit(c,x=>{delete x.vxlan;}));
+vxlanG.add('vxlan source-interface <WORD>',(c,a)=>eosEdit(c,x=>{x.vxlan!.src=a[0].replace(/^lo(opback)?/i,'Loopback');})).add('vxlan udp-port <N>',(c,a)=>eosEdit(c,x=>{x.vxlan!.udp=Number(a[0]);}))
+ .add('vxlan vlan <N> vni <N>',(c,a)=>{const v=Number(a[0]),vni=Number(a[1]);if(!(vni>=1&&vni<=16777215))return ok('% Invalid VNI (1-16777215)');return eosEdit(c,x=>{const dup=Object.entries(x.vxlan!.vlanVni).find(([k,n2])=>n2===vni&&k!==String(v));if(dup)return `% VNI ${vni} is already mapped to VLAN ${dup[0]}`;x.vxlan!.vlanVni[String(v)]=vni;});})
+ .add('no vxlan vlan <N> vni <N>',(c,a)=>eosEdit(c,x=>{delete x.vxlan!.vlanVni[a[0]];})).add('vxlan vrf <WORD> vni <N>',(c,a)=>eosEdit(c,x=>{x.vxlan!.vrfVni[a[0]]=Number(a[1]);}))
+ .add('vxlan flood vtep <LINE>',(c,a)=>eosEdit(c,x=>{x.vxlan!.flood=a[0].split(/\s+/).filter(isIp);})).add('description <LINE>',(c,a)=>eosEdit(c,x=>{x.vxlan!.desc=a[0];}))
+ .add('vxlan learn-restrict any',()=>ok()).add('exit',c=>goto(c,'config')).add('end',c=>cfgI(c));
+// BGP EVPN
+bgpG.add('address-family evpn',c=>c.f!=='eos'?ok(caretFor(c,c.raw.indexOf('evpn'))):{session:{...c.s,af:'evpn'},output:''}).add('address-family ipv4 unicast',c=>({session:{...c.s,af:'ipv4'},output:''})).add('address-family ipv4',c=>({session:{...c.s,af:'ipv4'},output:''}))
+ .add('address-family l2vpn evpn',c=>({session:{...c.s,af:'evpn'},output:''}));
+bgpG.add('neighbor <A.B.C.D> activate',(c,a)=>c.s.af==='evpn'?eosEdit(c,x=>{x.evpn??={peers:[],macvrf:{}};if(!x.evpn.peers.includes(a[0]))x.evpn.peers.push(a[0]);}):ok());
+bgpG.add('no neighbor <A.B.C.D> activate',(c,a)=>eosEdit(c,x=>{if(x.evpn)x.evpn.peers=x.evpn.peers.filter(p=>p!==a[0]);}));
+bgpG.add('vlan <N>',(c,a)=>c.f!=='eos'?ok(caretFor(c,0)):{...eosEdit(c,x=>{x.evpn??={peers:[],macvrf:{}};x.evpn.macvrf[a[0]]??={};}),session:{...c.s,mode:'macvrf',macvrf:a[0]}});
+const mv=(c:Ctx,fn:(m:{rd?:string;rt?:string[];learned?:boolean})=>void)=>eosEdit(c,x=>{x.evpn??={peers:[],macvrf:{}};fn(x.evpn.macvrf[c.s.macvrf!]??={});});
+macvrfG.add('rd <WORD>',(c,a)=>mv(c,m=>{m.rd=a[0];})).add('route-target both <WORD>',(c,a)=>mv(c,m=>{m.rt=[...new Set([...(m.rt??[]),a[0]])];})).add('route-target import <WORD>',(c,a)=>mv(c,m=>{m.rt=[...new Set([...(m.rt??[]),a[0]])];}))
+ .add('route-target export <WORD>',(c,a)=>mv(c,m=>{m.rt=[...new Set([...(m.rt??[]),a[0]])];})).add('redistribute learned',c=>mv(c,m=>{m.learned=true;})).add('exit',c=>({session:{...c.s,mode:'bgp',macvrf:undefined},output:''})).add('end',c=>cfgI(c));
+/** Running-config lines for Port-Channels, MLAG, VARP MAC, Vxlan1 and BGP EVPN (inserted in IOS/EOS order). */
+function eosInject(d:Device,L:string[]){const f=flavorOf(d),x=eosOf(d),n=extOf(d);
+ const at2=(re:RegExp)=>{const i=L.findIndex(l=>re.test(l));return i<0?L.length:i;};
+ const pcs=Object.entries(n.portChannels??{});if(pcs.length){const blk:string[]=[];for(const [id,pc] of pcs.sort((a,b)=>+a[0]-+b[0])){const mem=ports(d).filter(p=>xOf(d,p).channelGroup?.id===+id);const pf=mem[0]?d.portProfiles?.[mem[0]]:undefined;
+  blk.push(`interface ${f==='eos'?'Port-Channel':f==='nxos'?'port-channel':'Port-channel'}${id}`);if(pc.description)blk.push(` description ${pc.description}`);if(pf?.mode==='trunk')blk.push(' switchport mode trunk',...(pf.allowed.length&&pf.allowed.length<4094?[` switchport trunk allowed vlan ${pf.allowed.join(',')}`]:[]));else if(pf?.mode==='access'&&pf.vlan!==1)blk.push(` switchport access vlan ${pf.vlan}`);
+  if(x.mlagIds?.[id]!==undefined)blk.push(`   mlag ${x.mlagIds[id]}`.replace(/^ {3}/,' '));if(pc.shutdown)blk.push(' shutdown');blk.push('!');}
+  L.splice(at2(/^interface (Ethernet|GigabitEthernet|TenGigabitEthernet|HundredGigE|FortyGigabitEthernet|Twe|Te|Gi|Et|ethernet)/i),0,...blk);}
+ if(f!=='eos')return;
+ const sv=at2(/^interface (Vlan|vlan)\d/);const after:string[]=[];
+ if(x.vxlan){after.push('interface Vxlan1');if(x.vxlan.desc)after.push(`   description ${x.vxlan.desc}`);if(x.vxlan.src)after.push(`   vxlan source-interface ${x.vxlan.src}`);if(x.vxlan.udp)after.push(`   vxlan udp-port ${x.vxlan.udp}`);
+  for(const [v,vni] of Object.entries(x.vxlan.vlanVni).sort((a,b)=>+a[0]-+b[0]))after.push(`   vxlan vlan ${v} vni ${vni}`);for(const [vr,vni] of Object.entries(x.vxlan.vrfVni))after.push(`   vxlan vrf ${vr} vni ${vni}`);if(x.vxlan.flood?.length)after.push(`   vxlan flood vtep ${x.vxlan.flood.join(' ')}`);after.push('!');}
+ // Vxlan1 sorts after Vlan interfaces in EOS; put it before the first non-interface global after the SVIs
+ const lastIf=(()=>{let k=-1;L.forEach((l,i)=>{if(/^interface /.test(l))k=i;});if(k<0)return sv;let j=k;while(j<L.length&&L[j]!=='!')j++;return j+1;})();
+ const glob:string[]=[];if(x.varpMac)glob.push(`ip virtual-router mac-address ${x.varpMac}`,'!');
+ if(x.mlag){glob.push('mlag configuration');if(x.mlag.domain)glob.push(`   domain-id ${x.mlag.domain}`);if(x.mlag.localIf)glob.push(`   local-interface ${x.mlag.localIf}`);if(x.mlag.peerAddr)glob.push(`   peer-address ${x.mlag.peerAddr}`);if(x.mlag.peerLink)glob.push(`   peer-link ${x.mlag.peerLink}`);if(x.mlag.reloadDelay)glob.push(`   reload-delay mlag ${x.mlag.reloadDelay}`);if(x.mlag.shutdown)glob.push('   shutdown');glob.push('!');}
+ L.splice(lastIf,0,...after,...glob);
+ // VARP under the SVI: replace the vrrp rendering of group 'varp'
+ for(let i=0;i<L.length;i++){const m=L[i].match(/^ vrrp varp ipv4 (\S+)$/);if(m)L[i]=` ip virtual-router address ${m[1]}`;}
+ if(x.evpn){const bi=L.findIndex(l=>/^router bgp /.test(l));if(bi>=0){let j=bi+1;while(j<L.length&&L[j]!=='!')j++;const ins:string[]=[];
+  for(const [v,m] of Object.entries(x.evpn.macvrf).sort((a,b)=>+a[0]-+b[0])){ins.push(`   !`,`   vlan ${v}`);if(m.rd)ins.push(`      rd ${m.rd}`);for(const rt of m.rt??[])ins.push(`      route-target both ${rt}`);if(m.learned)ins.push('      redistribute learned');}
+  if(x.evpn.peers.length)ins.push('   !','   address-family evpn',...x.evpn.peers.map(p=>`      neighbor ${p} activate`));L.splice(j,0,...ins);}}}
+const mlagPeer=(c:Ctx):Device|undefined=>{const m=eosOf(c.d).mlag;if(!m?.peerAddr)return;return c.b.devices.find(o=>o.id!==c.d.id&&eosOf(o).mlag?.domain===m.domain&&(()=>{const li=eosOf(o).mlag?.localIf;const v=li?.match(/^Vlan(\d+)$/)?.[1];return v?extOf(o).svis?.[v]?.ip===m.peerAddr:false;})());};
+const poUp=(b:Board,d:Device,id:string|undefined)=>{if(!id)return false;const n2=id.replace(/\D/g,'');return ports(d).some(p=>xOf(d,p).channelGroup?.id===+n2&&linkUp(b,d,p));};
+execG.add('show mlag',c=>{if(c.f!=='eos')return ok(caretFor(c,5));const m=eosOf(c.d).mlag;if(!m)return ok('MLAG Configuration:\ndomain-id                          :\nlocal-interface                    :\npeer-address                       :      0.0.0.0\npeer-link                          :\n\nMLAG Status:\nstate                              :           Disabled');
+ const peer=mlagPeer(c),pl=poUp(c.b,c.d,m.peerLink),li=m.localIf?.match(/^Vlan(\d+)$/)?.[1],liIp=li?extOf(c.d).svis?.[li]?.ip:undefined;const act=!m.shutdown&&!!peer&&pl&&!!liIp;
+ const ids=Object.entries(eosOf(c.d).mlagIds??{});const full=ids.filter(([po,id])=>poUp(c.b,c.d,po)&&peer&&Object.entries(eosOf(peer).mlagIds??{}).some(([pp,pid])=>pid===id&&poUp(c.b,peer,pp))).length;
+ const r=(k:string,v:string)=>`${k.padEnd(35)}:${v.padStart(16)}`;
+ return ok(['MLAG Configuration:',r('domain-id',` ${m.domain??''}`),r('local-interface',` ${m.localIf??''}`),r('peer-address',` ${m.peerAddr??''}`),r('peer-link',` ${m.peerLink??''}`),r('peer-config','consistent'),'','MLAG Status:',r('state',m.shutdown?'Disabled':act?'Active':'Inactive'),r('negotiation status',act?'Connected':'Connecting'),r('peer-link status',pl?'Up':'Down'),r('local-int status',liIp?'Up':'Down'),
+  r('system-id',act?fmtMac(macFor((peer!.id<c.d.id?peer!.id:c.d.id)+'mlag','x')).toLowerCase():'00:00:00:00:00:00'),r('dual-primary detection','Disabled'),r('dual-primary interface errdisabled','False'),'','MLAG Ports:',r('Disabled','0'),r('Configured','0'),r('Inactive',String(ids.length-full-(act?0:0))),r('Active-partial',String(0)),r('Active-full',String(full))].join('\n'));});
+execG.add('show mlag interfaces',c=>{if(c.f!=='eos')return ok(caretFor(c,5));const peer=mlagPeer(c);const ids=Object.entries(eosOf(c.d).mlagIds??{}).sort((a,b)=>a[1]-b[1]);
+ return ok(['                                                                 local/remote','   mlag       desc             state       local       remote          status','---------- ---------------- ----------------- ----------- ------------ ------------',
+  ...ids.map(([po,id])=>{const rp=peer?Object.entries(eosOf(peer).mlagIds??{}).find(([,pid])=>pid===id)?.[0]:undefined;const lu=poUp(c.b,c.d,po),ru=!!(peer&&rp&&poUp(c.b,peer,rp));return `${String(id).padStart(7)}    ${(extOf(c.d).portChannels?.[po]?.description??'').padEnd(16)} ${(lu&&ru?'active-full':lu||ru?'active-partial':'inactive').padEnd(17)} ${('Po'+po).padStart(11)} ${(rp?'Po'+rp:'').padStart(12)} ${(lu?'up':'down')}/${ru?'up':'down'}`;})].join('\n'));});
+execG.add('show ip virtual-router',c=>{if(c.f!=='eos')return ok(caretFor(c,8));const rows=Object.entries(extOf(c.d).svis??{}).flatMap(([v,sv])=>sv.standby?.varp?.ip?[[v,sv.standby.varp.ip,sv.ip&&!sv.shutdown]]:[]);
+ return ok(['IP virtual router is configured with MAC address: '+(eosOf(c.d).varpMac??'00:00:00:00:00:00'),'IP virtual router address subnet routes not enabled','','Interface       Vrf           Virtual IP Address       Protocol       State','--------------- ------------- ------------------------ -------------- ------',...rows.map(([v,ip,up])=>`Vl${String(v).padEnd(13)} default       ${String(ip).padEnd(24)} ${(up?'U':'D').padEnd(14)} ${up?'active':'inactive'}`)].join('\n'));});
+const vtepIp=(d:Device):string|undefined=>{const src=eosOf(d).vxlan?.src;const k=src?.match(/^Loopback(\d+)$/)?.[1];return k!==undefined?extOf(d).loopbacks?.[k]?.ip:undefined;};
+const remoteVteps=(c:Ctx)=>{const me=eosOf(c.d).vxlan;if(!me)return [];const mine=new Set(Object.values(me.vlanVni));const out:{ip:string;vnis:number[];dev:Device;up:boolean}[]=[];
+ for(const o of c.b.devices){if(o.id===c.d.id)continue;const ov=eosOf(o).vxlan;const ip=vtepIp(o);if(!ov||!ip)continue;const shared=Object.values(ov.vlanVni).filter(v=>mine.has(v));if(!shared.length&&!me.flood?.includes(ip))continue;
+  const up=c.rt?c.rt.routes(c.b,c.d.id).some(r=>r.code!=='L'&&ip2n(netOf(ip,r.mask))===ip2n(r.prefix)&&r.prefix!=='0.0.0.0'):false;if(!out.some(x=>x.ip===ip))out.push({ip,vnis:shared,dev:o,up});}
+ return out;};
+execG.add('show vxlan vtep',c=>{if(c.f!=='eos')return ok(caretFor(c,5));const v=remoteVteps(c).filter(x=>x.up);return ok(['Remote VTEPS for Vxlan1:','','VTEP              Tunnel Type(s)','----------------- --------------',...v.map(x=>`${x.ip.padEnd(17)} flood${eosOf(c.d).evpn?', unicast':''}`),'',`Total number of remote VTEPS:  ${v.length}`].join('\n'));});
+execG.add('show vxlan vni',c=>{if(c.f!=='eos')return ok(caretFor(c,5));const x=eosOf(c.d).vxlan;return ok(['VNI to VLAN Mapping for Vxlan1','VNI          VLAN       Source       Interface       802.1Q Tag','------------ ---------- ------------ --------------- ----------',...Object.entries(x?.vlanVni??{}).sort((a,b)=>+a[0]-+b[0]).flatMap(([v,vni])=>ports(c.d).filter(p=>{const pf=c.d.portProfiles?.[p];return pf&&(pf.mode==='access'?pf.vlan===+v:pf.allowed.includes(+v))&&linkUp(c.b,c.d,p);}).slice(0,4).map(p=>`${String(vni).padEnd(12)} ${v.padEnd(10)} static       ${cliName(c.d,p).padEnd(15)} ${c.d.portProfiles?.[p]?.mode==='access'?'untagged':v}`).concat([`${String(vni).padEnd(12)} ${v.padEnd(10)} static       Vxlan1          ${vni}`])),'',...Object.entries(x?.vrfVni??{}).length?['VNI to dynamic VLAN Mapping for Vxlan1',...Object.entries(x!.vrfVni).map(([vr,vni])=>`${String(vni).padEnd(12)} 4097       ${vr}`)]:[]].join('\n'));});
+execG.add('show vxlan address-table',c=>{if(c.f!=='eos')return ok(caretFor(c,5));return ok(['          Vxlan Mac Address Table','----------------------------------------------------------------------','','VLAN  Mac Address     Type      Prt  VTEP             Moves   Last Move','----  -----------     ----      ---  ----             -----   ---------','Total Remote Mac Addresses for this criterion: 0'].join('\n'));});
+const vxIntf=(c:Ctx)=>{const x=eosOf(c.d).vxlan;if(!x)return ok('% Interface does not exist');const ip=vtepIp(c.d);return ok([`Vxlan1 is ${ip?'up':'down'}, line protocol is ${ip?'up (connected)':'down (notconnect)'}`,'  Hardware is Vxlan',...(x.desc?[`  Description: ${x.desc}`]:[]),`  Source interface is ${x.src??'(none)'} and is ${ip?`active with ${ip}`:'inactive'}`,'  Listening on UDP port '+(x.udp??4789),`  Replication/Flood Mode is headend with Flood List Source: ${eosOf(c.d).evpn?'EVPN':'CLI'}`,`  Remote MAC learning via ${eosOf(c.d).evpn?'EVPN':'Datapath'}`,`  VNI mapping to VLANs`,`  Static VLAN to VNI mapping is ${Object.entries(x.vlanVni).map(([v,n2])=>`[${v}, ${n2}]`).join(' ')}`,...(Object.keys(x.vrfVni).length?[`  Static VRF to VNI mapping is ${Object.entries(x.vrfVni).map(([v,n2])=>`[${v}, ${n2}]`).join(' ')}`]:[]),`  Headend replication flood vtep list is:`,...Object.keys(x.vlanVni).map(v=>`    ${v.padEnd(4)} ${remoteVteps(c).filter(r=>r.up).map(r=>r.ip).join(' ')}`)].join('\n'));};
+execG.add('show interfaces vxlan1',vxIntf).add('show interfaces vxlan 1',vxIntf).add('show interfaces vx1',vxIntf);
+execG.add('show bgp evpn summary',c=>{if(c.f!=='eos')return ok(caretFor(c,5));const bg=extOf(c.d).bgp;const ev=eosOf(c.d).evpn;if(!bg||!ev)return ok('% BGP EVPN is not configured');const rows=bgpRows(c).filter(r=>ev.peers.includes(r.peer));const rv=remoteVteps(c);
+ return ok(['BGP summary information for VRF default',`Router identifier ${bg.routerId??'0.0.0.0'}, local AS number ${bg.asn}`,'Neighbor Status Codes: m - Under maintenance','  Neighbor         V AS           MsgRcvd   MsgSent  InQ OutQ  Up/Down State   PfxRcd PfxAcc',
+  ...rows.map(r=>{const est=r.state==='Established';const pfx=est?rv.reduce((a,x)=>a+x.vnis.length,0)+rv.length:0;return `  ${r.peer.padEnd(16)} 4 ${String(r.remoteAs).padEnd(12)} ${String(est?60+(r.upDownS??0)%900:0).padStart(7)} ${String(est?62+(r.upDownS??0)%900:0).padStart(9)} ${'0'.padStart(4)} ${'0'.padStart(4)} ${upT(r.upDownS).padStart(8)} ${(est?'Estab':r.state).padEnd(7)} ${String(pfx).padStart(6)} ${String(pfx).padStart(6)}`;})].join('\n'));});
+execG.add('show bgp evpn route-type imet',c=>{if(c.f!=='eos')return ok(caretFor(c,5));const bg=extOf(c.d).bgp;if(!bg)return ok('% BGP is not configured');const me=vtepIp(c.d);const mine=Object.entries(eosOf(c.d).vxlan?.vlanVni??{});
+ return ok([`BGP routing table information for VRF default`,`Router identifier ${bg.routerId??'0.0.0.0'}, local AS number ${bg.asn}`,'Route status codes: * - valid, > - active, S - Stale, E - ECMP head, e - ECMP','          Network                Next Hop              Metric  LocPref Weight  Path',
+  ...mine.map(([,vni])=>` * >      RD: ${bg.routerId??me}:${vni} imet ${me}\n                                 -                     -       -       0       i`),...remoteVteps(c).filter(r=>r.up).flatMap(r=>r.vnis.map(vni=>` * >      RD: ${extOf(r.dev).bgp?.routerId??r.ip}:${vni} imet ${r.ip}\n                                 ${r.ip.padEnd(21)} -       100     0       ${extOf(r.dev).bgp?.asn??''} i`))].join('\n'));});
 execG.add('show hsrp brief',c=>hsrpBrief(c,'nxos'));execG.add('show hsrp',c=>hsrpBrief(c,'nxos'));execG.add('show vrrp brief',c=>hsrpBrief(c,'vrrp'));execG.add('show vrrp',c=>hsrpBrief(c,'vrrp'));
 function hsrpBrief(c:Ctx,kind:'nxos'|'vrrp'):R{const rows=hsrpState(c.b,c.d);if(kind==='nxos')return ok(['*:IPv6 group   #:group belongs to a bundle','                     P indicates configured to preempt.','                     |','Interface   Grp  Prio P State    Active addr      Standby addr     Group addr',...rows.map(r=>`${S.ifDisplay(c.d,r.iface,false).replace(/^Vlan/,'Vlan').padEnd(12)}${r.group.padEnd(5)}${String(r.priority).padEnd(5)}${r.preempt?'P':' '} ${r.state.padEnd(9)}${(r.state==='Active'?'local':r.active).padEnd(17)}${(r.standby||'unknown').padEnd(17)}${r.vip}`)].join('\n'));
  return ok(['Interface        Id  Ver  Pri  Time   State    VrIps','---------------- --- ---- ---- ------ -------- ----------------',...rows.map(r=>`${S.ifDisplay(c.d,r.iface,false).padEnd(17)}${r.group.padEnd(4)}${'3'.padEnd(5)}${String(r.priority).padEnd(5)}${'3609'.padEnd(7)}${(r.state==='Active'?'Master':'Backup').padEnd(9)}${r.vip}`)].join('\n'));}
@@ -912,7 +1003,7 @@ for(const k of ['license summary','license usage','license status','license all'
 execG.add('show platform',c=>ok(showPlatformLines(c.d).join('\n')));execG.add('show module',c=>ok(showPlatformLines(c.d).join('\n')));
 // ---- breakout (no-op validations: lanes appear when a breakout cable is fitted)
 type BoX=NetExt&{breakout?:Record<string,{legs:number;speed:string}>};
-const qsfpHead=(d:Device,p:string)=>portMedium(d,p)==='fiber'&&/QSFP/i.test(String((portStat as unknown as (b:Board,d:Device,p:string)=>{connector?:string})({version:1,devices:[d],racks:[],cables:[]} as never,d,p).connector??''));
+const qsfpHead=(d:Device,p:string)=>portMedium(d,p)==='fiber'&&/QSFP|OSFP/i.test(String((portStat as unknown as (b:Board,d:Device,p:string)=>{connector?:string})({version:1,devices:[d],racks:[],cables:[]} as never,d,p).connector??''));
 /* NX-OS `interface breakout module 1 port 49[-50] map 25g-4x` and EOS `speed 25g-4`: the legs exist (and keep their own config) before the breakout cable is fitted */
 confG.add('interface breakout module <N> port <WORD> map <WORD>',(c,a)=>{if(c.f!=='nxos')return ok(caretFor(c,0));const m=a[2].match(/^(10g|25g|50g|100g)-([24])x$/);if(!m)return ok(caretFor(c,c.raw.indexOf(a[2])));const [x,y]=a[1].split('-').map(Number);const nums=Array.from({length:(y??x)-x+1},(_,i)=>x+i);
  const slots=nums.map(k=>resolveIf(c.d,`Ethernet${a[0]}/${k}`)?.split('/')[0]);if(slots.some(p=>!p||!qsfpHead(c.d,p!)))return ok(`ERROR: Invalid port ${a[1]} for breakout (QSFP ports only)`);

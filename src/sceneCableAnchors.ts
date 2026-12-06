@@ -1,4 +1,5 @@
 import * as T from 'three';
+import {CABLE_STYLE,CABLE_TYPES,type CableType} from './cabling.ts';
 import {basePorts,ports,type Board,type Cable,type Device} from './board.ts';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
 import {applianceMesh,applyPortLive,meshUsesPanel,portRig} from './chassis.ts';
@@ -116,9 +117,11 @@ const sheath={
  'qsfpdd-2x100g-dac':{color:CABLE_COLORS['qsfpdd-2x100g-dac'],medium:'copper',gauge:1.6,roughness:.6},
 } as const;
 
+/** Jacket look for cable types without a hand-tuned entry: colour from the tray style, gauge by family. */
+function genericSheath(t:CableType){const st=CABLE_STYLE[t],copper=CABLE_TYPES[t].material==='copper',dac=/dac|aec/.test(t);return {color:parseInt(st.color.slice(1),16),medium:copper?'copper':'fiber',gauge:dac?1.5:t.startsWith('pwr-')?1.6:copper?1:t.includes('armored')?1.4:.9,roughness:copper?.55:.42};}
 export function sceneCableAppearance(c:Pick<Cable,'type'|'media'>,up:boolean,verified:boolean){
  // media is the legacy connection lane; a typed DAC uses that cage but has a copper twinax jacket.
- const profile=sheath[c.type??(c.media==='fiber'?'om4-lc-lc':'cat6-ethernet')];
+ const t=c.type??(c.media==='fiber'?'om4-lc-lc':'cat6-ethernet'),profile=(sheath as Record<string,{color:number;medium:string;gauge:number;roughness:number}>)[t]??genericSheath(t);
  const color=new T.Color(profile.color);
  // Verified runs turn orange but keep a trace of the jacket so media stay distinguishable; down runs are red.
  if(verified)color.lerp(new T.Color(CABLE_COLORS.verified),.72);

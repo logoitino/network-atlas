@@ -11,7 +11,7 @@ import {portStat,poeBudget,portMaxRate,rateLabel} from './portTelemetry.ts';
 import {realPortName} from './references.ts';
 import {cableAt,opposite} from './builderGuide.ts';
 import {powerProfile} from './power.ts';
-import {cableSpecLines,dacAwg} from './cableSpec.ts';
+import {CABLE_SPEC,cableSpecLines,dacAwg} from './cableSpec.ts';
 
 export type ConnectorFamily='RJ45'|'LC'|'MPO'|'SFP'|'SFP28'|'QSFP28'|'QSFP56'|'QSFP-DD'|'DAC'|'AOC'|'USB'|'console'|'power';
 export type ConnectorImg='rj45'|'lc-duplex'|'mpo12'|'sfp-optic'|'qsfp-optic'|'dac'|'aoc'|'usb-c'|'c13'|'busbar';
@@ -25,7 +25,12 @@ const BEND_FIBRE='Respect bend radius: ≥ 10× the cable diameter (≈ 30 mm fo
 const POLARITY='Keep polarity: the transmit (Tx) of one end must land on the receive (Rx) of the other (A-to-B duplex patch cords do this).';
 
 /** Per-cable-type knowledge. */
+/** Cable types documented from cableSpec (construction, rating, connectors) rather than a hand-written card. */
+const SPEC_INFO_TYPES=['cat6a-sftp','cat6-slim28','mpo12-om5','mpo24-om4','mpo12-lc-harness-om4','mpo12-lc-harness-os2','qsfpdd-4x100g-dac','qsfpdd-4x100g-aoc','osfp-2x400g-dac','osfp-8x100g-dac','qsfpdd-aec','osfp-aec','os2-armored-osp','console-rollover','console-usbc','pwr-c13-c14','pwr-c19-c20','pwr-nema515-c13','pwr-l630-c19'] as const;
+function infoFromSpec(t:CableType):Info{const s=CABLE_SPEC[t];const fam:ConnectorFamily=s.family==='fiber'?(t.includes('mpo')?'MPO':'LC'):s.family==='twinax'?'DAC':s.family==='aoc'?'AOC':t.startsWith('pwr-')?'power':t.startsWith('console-')?'console':'RJ45';
+ return {name:s.label,family:fam,img:fam==='MPO'?'mpo12':fam==='LC'?'lc-duplex':fam==='DAC'?'dac':fam==='AOC'?'aoc':fam==='power'?'c13':fam==='console'?'usb-c':'rj45',medium:s.core??s.standard,summary:`${s.label}: ${s.notes[0]??s.standard}`,specs:cableSpecLines(t).filter(([k])=>k!=='Note'),why:s.notes.slice(1),alternatives:[],install:[...(s.family==='fiber'||s.family==='aoc'?[CLEAN,BEND_FIBRE]:[]),LABEL]};}
 export const CABLE_INFO:Record<CableType,Info>={
+ ...Object.fromEntries(SPEC_INFO_TYPES.map(t=>[t,infoFromSpec(t)])) as Record<typeof SPEC_INFO_TYPES[number],Info>,
  'cat6-ethernet':{name:'Cat6 U/UTP patch cord · RJ-45 (8P8C)',family:'RJ45',img:'rj45',medium:'4 twisted copper pairs, 250 MHz (TIA-568 Category 6)',
   summary:'Four twisted copper pairs with RJ-45 plugs: the everyday cable for 1 Gb/s access ports, phones, APs and PCs.',
   specs:[['Standard','TIA-568.2-D Category 6'],['Bandwidth','250 MHz'],['1000BASE-T reach','100 m (90 m permanent link + 10 m cords)'],['10GBASE-T reach','up to 55 m (IEEE 802.3an; alien-crosstalk dependent)'],['PoE','802.3af/at/bt up to 90 W (Type 4) over 4 pairs'],['Wiring','T568B or T568A — same scheme on both ends (straight-through)'],['Bend radius','≥ 4× cable diameter']],
@@ -183,7 +188,11 @@ export const OPTIC_INFO:Record<OpticKind,ModInfo>={
  'DR4-400':{name:'QSFP-DD 400GBASE-DR4',family:'QSFP-DD',img:'qsfp-optic',summary:'A 400 Gb/s parallel single-mode optic: four 100G PAM4 lanes on eight fibres.',
   specs:[['Standard','400GBASE-DR4 (IEEE 802.3bs)'],['Wavelength','1311 nm'],['Reach','500 m'],['Connector','MPO-12 APC'],['Breakout','4 × 100G-DR (duplex LC)'],['Power','≈ 10 W']],
   why:['400G spine/fabric links that also need to break out to four 100G ports.'],alternatives:[{option:'400G-FR4',tradeoff:'Two fibres and 2 km; no breakout.'}],install:[CLEAN,'APC MPO only; check breakout cassette polarity.',CAPS]},
- ...Object.fromEntries((['LX','ZX','ER','ZR','CWDM4-2K','LR4','ER4L','ZR4','DR1','FR1','BIDI40','BIDI100','SR8-400','LR4-400','ZR-400','2xSR4-800','2xDR4-800','DR8-800','2xFR4-800','DR8-1600','GPON-OLT','GPON-ONT'] as const).map(k=>[k,modFromSpec(k)])) as Record<'LX'|'ZX'|'ER'|'ZR'|'CWDM4-2K'|'LR4'|'ER4L'|'ZR4'|'DR1'|'FR1'|'BIDI40'|'BIDI100'|'SR8-400'|'LR4-400'|'ZR-400'|'2xSR4-800'|'2xDR4-800'|'DR8-800'|'2xFR4-800'|'DR8-1600'|'GPON-OLT'|'GPON-ONT',ModInfo>,
+ ...Object.fromEntries((['LX','ZX','ER','ZR','CWDM4-2K','LR4','ER4L','ZR4','DR1','FR1','BIDI40','BIDI100','SR8-400','LR4-400','ZR-400','2xSR4-800','2xDR4-800','DR8-800','2xFR4-800','DR8-1600','GPON-OLT','GPON-ONT','SR4-40','LR4-40','LR1','ZRP-400','SR4-BO','DR4-BO','T1G','T10G','BX25-U','BX25-D','CWDM10','CWDM25','DWDM10T','DWDM25T'] as const).map(k=>[k,modFromSpec(k)])) as Record<'LX'|'ZX'|'ER'|'ZR'|'CWDM4-2K'|'LR4'|'ER4L'|'ZR4'|'DR1'|'FR1'|'BIDI40'|'BIDI100'|'SR8-400'|'LR4-400'|'ZR-400'|'2xSR4-800'|'2xDR4-800'|'DR8-800'|'2xFR4-800'|'DR8-1600'|'GPON-OLT'|'GPON-ONT'|'SR4-40'|'LR4-40'|'LR1'|'ZRP-400'|'SR4-BO'|'DR4-BO'|'T1G'|'T10G'|'BX25-U'|'BX25-D'|'CWDM10'|'CWDM25'|'DWDM10T'|'DWDM25T',ModInfo>,
+ 'DAC40':{name:'QSFP+ 40G DAC plug',family:'DAC',img:'dac',summary:CABLE_INFO['qsfp28-dac'].summary,specs:[['Rate','40 Gb/s (4 × 10G)'],['Reach','≤ 5 m passive']],why:['Cheapest 40G link inside a rack.'],alternatives:[],install:CABLE_INFO['qsfp28-dac'].install},
+ 'AEC400':{name:'400G AEC end',family:'DAC',img:'dac',summary:CABLE_INFO['qsfpdd-aec'].summary,specs:CABLE_INFO['qsfpdd-aec'].specs,why:[],alternatives:[],install:[]},
+ 'AEC800':{name:'800G AEC end',family:'DAC',img:'dac',summary:CABLE_INFO['osfp-aec'].summary,specs:CABLE_INFO['osfp-aec'].specs,why:[],alternatives:[],install:[]},
+ 'AOC400':{name:'400G AOC end',family:'AOC',img:'aoc',summary:CABLE_INFO['qsfpdd-4x100g-aoc'].summary,specs:CABLE_INFO['qsfpdd-4x100g-aoc'].specs,why:[],alternatives:[],install:[]},
  'DAC800':{name:'OSFP 800G DAC plug',family:'DAC',img:'dac',summary:CABLE_INFO['osfp-dac'].summary,specs:CABLE_INFO['osfp-dac'].specs,why:CABLE_INFO['osfp-dac'].why,alternatives:CABLE_INFO['osfp-dac'].alternatives,install:CABLE_INFO['osfp-dac'].install},
  'DAC100':{name:'QSFP28 100G DAC plug',family:'DAC',img:'dac',summary:CABLE_INFO['qsfp28-dac'].summary,specs:CABLE_INFO['qsfp28-dac'].specs,why:CABLE_INFO['qsfp28-dac'].why,alternatives:CABLE_INFO['qsfp28-dac'].alternatives,install:CABLE_INFO['qsfp28-dac'].install},
  'DAC200':{name:'QSFP56 200G DAC plug',family:'DAC',img:'dac',summary:CABLE_INFO['qsfp56-dac'].summary,specs:CABLE_INFO['qsfp56-dac'].specs,why:CABLE_INFO['qsfp56-dac'].why,alternatives:CABLE_INFO['qsfp56-dac'].alternatives,install:CABLE_INFO['qsfp56-dac'].install},
@@ -195,7 +204,7 @@ const CONN:Record<string,{name:string;family:ConnectorFamily;img:ConnectorImg}>=
  RJ45:{name:'RJ-45 (8P8C) copper jack',family:'RJ45',img:'rj45'},management:{name:'RJ-45 management jack',family:'RJ45',img:'rj45'},
  'SFP':{name:'SFP cage (1 Gb/s)',family:'SFP',img:'sfp-optic'},'SFP+':{name:'SFP+ cage (10 Gb/s)',family:'SFP',img:'sfp-optic'},SFP28:{name:'SFP28 cage (10/25 Gb/s)',family:'SFP28',img:'sfp-optic'},
  QSFP:{name:'QSFP28 cage (legacy)',family:'QSFP28',img:'qsfp-optic'},QSFP28:{name:'QSFP28 cage (100 Gb/s)',family:'QSFP28',img:'qsfp-optic'},QSFP56:{name:'QSFP56 cage (200 Gb/s)',family:'QSFP56',img:'qsfp-optic'},'QSFP-DD':{name:'QSFP-DD cage (400 Gb/s)',family:'QSFP-DD',img:'qsfp-optic'},
- LC:{name:'LC duplex adapter',family:'LC',img:'lc-duplex'},PON:{name:'GPON PON port (SC/APC)',family:'LC',img:'lc-duplex'},OSFP:{name:'OSFP cage (800 Gb/s)',family:'QSFP-DD',img:'qsfp-optic'},OSFP1600:{name:'OSFP cage (1.6 Tb/s twin-port)',family:'QSFP-DD',img:'qsfp-optic'},USB:{name:'USB port',family:'USB',img:'usb-c'},
+ LC:{name:'LC duplex adapter',family:'LC',img:'lc-duplex'},'QSFP+':{name:'QSFP+ cage (40 Gb/s)',family:'QSFP28',img:'qsfp-optic'},PON:{name:'GPON PON port (SC/APC)',family:'LC',img:'lc-duplex'},OSFP:{name:'OSFP cage (800 Gb/s)',family:'QSFP-DD',img:'qsfp-optic'},OSFP1600:{name:'OSFP cage (1.6 Tb/s twin-port)',family:'QSFP-DD',img:'qsfp-optic'},USB:{name:'USB port',family:'USB',img:'usb-c'},
 };
 /** Typical reach of an optic on its fibre in metres (DAC/AOC: cable reach). */
 export function opticReachM(o:OpticKind,rateG?:number,fibre?:FibreKind):number|undefined{

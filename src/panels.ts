@@ -6,8 +6,8 @@ import {deviceUnits} from './board.ts';
    Port counts, grouping and numbering follow each model's published faceplate; proportions are
    compressed so ports stay clickable. Only jacks with a `slot` are simulated lab interfaces. */
 export type JackType='rj45'|'sfp'|'qsfp'|'lc'|'usb'|'blank';
-export type Conn='PON'|'OSFP1600'|'OSFP'|'STACK'|'SFP56'|'RJ45'|'SFP'|'SFP+'|'SFP28'|'QSFP'|'QSFP28'|'QSFP56'|'QSFP-DD'|'LC'|'USB'|'management';
-export type Jack={x:number;y:number;w:number;h:number;type:JackType;conn:Conn;label:string;slot?:string;simulated?:boolean;/** Silkscreen legend printed by the jack when it differs from the derived one (e.g. 'WAN1', 'SFP3'). */legend?:string};
+export type Conn='QSFP+'|'PON'|'OSFP1600'|'OSFP'|'STACK'|'SFP56'|'RJ45'|'SFP'|'SFP+'|'SFP28'|'QSFP'|'QSFP28'|'QSFP56'|'QSFP-DD'|'LC'|'USB'|'management';
+export type Jack={/** Field-replaceable module bay this jack belongs to. */module?:string;/** Copper line rate in Gb/s when it differs from 1G (mGig 2.5/5/10). */rate?:number;x:number;y:number;w:number;h:number;type:JackType;conn:Conn;label:string;slot?:string;simulated?:boolean;/** Silkscreen legend printed by the jack when it differs from the derived one (e.g. 'WAN1', 'SFP3'). */legend?:string};
 export type Extra={kind:'psu'|'module'|'vent'|'screen'|'led'|'text'|'button'|'ground';x:number;y:number;w:number;h:number;fill?:string;text?:string;/** Name of the part (not drawn on the faceplate; text is). */label?:string};
 export type Shape='rack'|'laptop'|'tower'|'ap'|'disk'|'phone';
 export type PanelSpec={w:number;h:number;u:number;shape:Shape;body:string;bezel:string;ink:string;brand:string;model:string;view:string;jacks:Jack[];extras:Extra[];note?:string;legend?:string[];poe?:boolean;/** Hot-swap fan trays drawn at the rear (defaults per kind). */fans?:number;/** Front-I/O gear: data or stack ports on the REAR face (rear-face coordinates; carry slots). */rearJacks?:Jack[];/** Extra rear-face drawing (coolant QDs, NVLink spine) for front-I/O gear. */rearExtras?:Extra[];/** Rack the gear is built for: 19-inch EIA (default) or 21-inch Open Rack V3. */rackStandard?:RackStandard};
@@ -49,12 +49,13 @@ const fo2=(i:number)=>i<=2?`Fo${i}`:undefined;
 const rack=(p:Omit<PanelSpec,'w'|'shape'|'h'>&{h?:number}):PanelSpec=>({w:RACK_FACE_W,shape:'rack',h:p.h??p.u*U_H,...p});
 
 /** Model-specific panels added in v15; older saves keep their established port names. */
-export const PANEL_MODELS=new Set(['gb300-compute-tray','gb300-nvswitch-tray','gb300-power-shelf','sn5600','q3400','cat6a-24-stp','cat6-48-utp','fhd-1u-4cas','mpo-2u-adapter','hcm-1u','hcm-2u','c9200-48p','ex4400-48p','mx68','ms120-48lp','c9407r','archer-ax55','nokia-g-010g-p','udm-pro','usw-pro-24-poe','u6-pro','c9300x-48hx','cx6100-48g','ex2300-48p','fs-148f-poe','fap-231f','arista-7050cx3-32s','arista-7280sr3-48yc8','nexus-9336c-fx2','wedge100s-32x','wedge400','minipack','minipack2','backpack','arista-7368x4','yosemite-v3','tioga-pass','grand-teton','bryce-canyon','orv3-power-shelf','orv3-bbu-shelf','c9200l-24p-4x','c9500-48y4c','ex4300-48p','cx6300m-48p','mx204','pa-3220','fortigate-100f','r660','dl380-g11','optiplex-7010t','cw9166i','ap-635','cp-8841']);
+export const PANEL_MODELS=new Set(['arista-7060x6-64pe','arista-7050dx4-32s','arista-7050cx4-24d8','arista-7280cr3a-32d4','arista-7804r4','arista-720xp-48zc2','arista-722xpm-48zy8','arista-710p-16p','nexus-9508','udm-pro-max','ucg-ultra','ucg-max','udr7','ux7','usw-pro-max-24-poe','usw-pro-max-48-poe','usw-enterprise-24-poe','usw-pro-aggregation','usw-flex-25g-8-poe','usw-lite-8-poe','usw-lite-16-poe','u7-pro','u7-pro-max','u7-pro-wall','u7-outdoor','unvr','unvr-pro','g5-bullet','g5-dome','gb300-compute-tray','gb300-nvswitch-tray','gb300-power-shelf','sn5600','q3400','cat6a-24-stp','cat6-48-utp','fhd-1u-4cas','mpo-2u-adapter','hcm-1u','hcm-2u','c9200-48p','ex4400-48p','mx68','ms120-48lp','c9407r','archer-ax55','nokia-g-010g-p','udm-pro','usw-pro-24-poe','u6-pro','c9300x-48hx','cx6100-48g','ex2300-48p','fs-148f-poe','fap-231f','arista-7050cx3-32s','arista-7280sr3-48yc8','nexus-9336c-fx2','wedge100s-32x','wedge400','minipack','minipack2','backpack','arista-7368x4','yosemite-v3','tioga-pass','grand-teton','bryce-canyon','orv3-power-shelf','orv3-bbu-shelf','c9200l-24p-4x','c9500-48y4c','ex4300-48p','cx6300m-48p','mx204','pa-3220','fortigate-100f','r660','dl380-g11','optiplex-7010t','cw9166i','ap-635','cp-8841']);
 export const defaultPanelModel=(d:D)=>d.modelKey??(d.kind==='ap'?'cw9166i':d.kind==='phone'?'cp-8841':d.kind==='power'?'orv3-power-shelf':undefined);
 export const usesPanelPorts=(d:D)=>{const m=defaultPanelModel(d);return Boolean(m&&PANEL_MODELS.has(m));};
 
 /** Status-LED legends, one label per front LED in panel order (illustrative of each vendor's style). */
 const LEGEND:Record<string,string[]>={
+ 'arista-7060x6-64pe':['STATUS','FAN','PSU1','PSU2'],'arista-7050dx4-32s':['STATUS','FAN','PSU1','PSU2'],'arista-7050cx4-24d8':['STATUS','FAN','PSU1','PSU2'],'arista-7280cr3a-32d4':['STATUS','FAN','PSU1','PSU2'],'arista-720xp-48zc2':['STATUS','FAN','PSU'],'arista-722xpm-48zy8':['STATUS','FAN','PSU'],'arista-710p-16p':['STATUS','POE','LOCATOR'],'nexus-9508':['STS','FAN','PSU'],'arista-7804r4':['STATUS','FAN','PSU'],
  'c9200-48p':['SYST','STAT','PoE','BEACON','STACK'],'ex4400-48p':['ALM','SYS','MST'],'c9407r':['SYS','FAN','PSU'],
  'archer-ax55':['PWR','INTERNET','WIFI'],'c9300x-48hx':['SYST','STAT','SPD','BEACON','STACK'],'cx6100-48g':['HEALTH','LOCATOR'],'ex2300-48p':['ALM','SYS','MST'],'fs-148f-poe':['STATUS','PWR'],
  'arista-7050cx3-32s':['STATUS','FAN','PSU1','PSU2'],'arista-7280sr3-48yc8':['STATUS','FAN','PSU1','PSU2'],'nexus-9336c-fx2':['STS','ENV','BCN'],
@@ -76,7 +77,7 @@ export function ledLegend(brand:string,model:string,kind:string):string[]{
  if(kind==='router')return ['PWR','STAT','SYS'];
  return ['PWR','STATUS'];
 }
-const POE_MODELS=new Set(['c9200-48p','ex4400-48p','ms120-48lp','usw-pro-24-poe','c9300x-48hx','cx6100-48g','ex2300-48p','fs-148f-poe','c9300-48p','c9200l-24p-4x','ex4300-48p','cx6300m-48p']);
+const POE_MODELS=new Set(['arista-720xp-48zc2','arista-722xpm-48zy8','arista-710p-16p','usw-pro-max-24-poe','usw-pro-max-48-poe','usw-enterprise-24-poe','usw-flex-25g-8-poe','usw-lite-8-poe','usw-lite-16-poe','c9200-48p','ex4400-48p','ms120-48lp','usw-pro-24-poe','c9300x-48hx','cx6100-48g','ex2300-48p','fs-148f-poe','c9300-48p','c9200l-24p-4x','ex4300-48p','cx6300m-48p']);
 const specCache=new Map<string,PanelSpec>();
 export type PanelSide='front'|'rear';
 /** Which physical face a spec draws ('Rear I/O' servers draw their rear by default). */
@@ -86,7 +87,7 @@ export const panelFace=(spec:Pick<PanelSpec,'view'>):PanelSide=>/^rear/i.test(sp
 export function panelSpec(d:D,o?:{side?:PanelSide}):PanelSpec{
  const primary=primarySpec(d);
  if(!o?.side||o.side===panelFace(primary))return primary;
- const k=`${d.kind}|${d.reference??''}|${defaultPanelModel(d)??''}|${o.side}|${(d as {airflow?:string}).airflow??''}`;
+ const k=`${d.kind}|${d.reference??''}|${defaultPanelModel(d)??''}|${o.side}|${(d as {airflow?:string}).airflow??''}|${modSig(d)}`;
  let hit=faceCache.get(k);if(!hit){hit=otherFace(d,primary,o.side);faceCache.set(k,hit);}
  return hit;
 }
@@ -185,13 +186,14 @@ function serviceButtons(d:D,s:PanelSpec):Extra[]{
  return [];
 }
 function primarySpec(d:D):PanelSpec{
- const k=`${d.kind}|${d.reference??''}|${defaultPanelModel(d)??''}`;
+ const k=`${d.kind}|${d.reference??''}|${defaultPanelModel(d)??''}|${modSig(d)}`;
  let hit=specCache.get(k);
  if(!hit){const base=baseSpec(d),m=d.reference??defaultPanelModel(d)??(d.kind==='router'?'c8300-2n2s-4t2x':d.kind==='firewall'?'fpr-1140':d.kind==='switch'?'c9300-48p':'');const legend=LEGEND[m]??(base.extras.some(e=>e.kind==='led')?ledLegend(base.brand,base.model,d.kind):undefined);hit={...base,jacks:assignSlots(base.jacks,d.kind),extras:paintBeacon([...base.extras,...serviceButtons(d,base)],legend),legend,poe:POE_MODELS.has(m)};specCache.set(k,hit);}
  return hit;
 }
 function baseSpec(d:D):PanelSpec{
- const meta=metaSpec(defaultPanelModel(d))??newSpec(defaultPanelModel(d))??newSpec2(defaultPanelModel(d))??patchSpec2(defaultPanelModel(d))??aiSpec(defaultPanelModel(d));if(meta)return meta;
+ const modular=modularSpec(d);if(modular)return modular;
+ const meta=metaSpec(defaultPanelModel(d))??newSpec(defaultPanelModel(d))??newSpec2(defaultPanelModel(d))??patchSpec2(defaultPanelModel(d))??aiSpec(defaultPanelModel(d))??v30Spec(defaultPanelModel(d));if(meta)return meta;
  if(d.kind==='switch'&&d.reference){
   const r=REF[d.reference];
   const sfp=field(48,{x0:-128,y0:-9,pitch:8.6,rowGap:10,block:6,blockGap:3.4,w:7.4,h:7,type:'sfp',conn:'SFP28',name:n=>d.reference==='qfx5120-48y'?`xe-0/0/${n-1}`:d.reference==='cx-8325-jl625a'?`1/1/${n}`:`Ethernet1/${n}`,slot:cu4});
@@ -328,7 +330,7 @@ function assignSlots(jacks:Jack[],kind:D['kind']):Jack[]{
 const slotCache=new Map<string,readonly string[]>();
 /** Every simulated slot of a model in faceplate order (slot ids stay stable; legacy-only slots not on the panel go last). */
 export function panelSlots(d:D,base:readonly string[]):readonly string[]{
- const k=`${d.kind}|${d.reference??''}|${d.modelKey??''}`;let hit=slotCache.get(k);
+ const k=`${d.kind}|${d.reference??''}|${d.modelKey??''}|${modSig(d)}`;let hit=slotCache.get(k);
  if(!hit){const sp=panelSpec(d),onPanel=[...new Set([...sp.jacks,...(sp.rearJacks??[])].map(j=>j.slot).filter((s):s is string=>Boolean(s)))];hit=[...onPanel,...base.filter(s=>!onPanel.includes(s))];slotCache.set(k,hit);}
  return hit;
 }
@@ -594,21 +596,7 @@ function newSpec2(m:string|undefined):PanelSpec|undefined{
    return rack({u:1,body:'#f1f3f4',bezel:'#c9d0d4',ink:'#1f2a2f',brand:'Cisco Meraki',model:'MS120-48LP · cloud-managed access switch',view:'Front',jacks:[...rj,...up],extras:[{kind:'led',x:-160,y:-2,w:4,h:4,fill:'#f4f6f7'},{kind:'button',x:-152,y:-2,w:4,h:4,fill:'#c9d1d6',label:'RESET'}],legend:['STATUS'],fans:1,
     note:'48 × GbE (PoE+ budget 370 W), 4 × 1G SFP uplinks (Meraki datasheet). Configured from the Meraki Dashboard, not a local CLI.'});
   }
-  case 'c9407r':{
-   const jacks:Jack[]=[],extras:Extra[]=[],top=-216,slotH=50,x0=-150;
-   for(const s of C9407R_SLOTS){
-    const y=top+(s.bay-1)*slotH;
-    extras.push({kind:'module',x:x0,y,w:300,h:slotH-3,fill:s.kind==='blank'?'#3a4046':s.kind==='sup'?'#2f3a44':'#2a3036',text:s.kind==='blank'?`Slot ${s.bay} · blank`:s.slot});
-    if(!s.ports||!s.conn||!s.name)continue;
-    const cage=s.conn!=='RJ45';
-    if(s.kind==='sup'){jacks.push(...cages(8,{x0:x0+150,y0:y+10,pitch:16,rowGap:14,w:11,h:7,type:'sfp',conn:'SFP+',name:s.name,slot:()=>undefined}));jacks.push({x:x0+30,y:y+12,w:10,h:8,type:'rj45',conn:'management',label:`Slot ${s.bay} · Mgmt (RJ-45)`},{x:x0+44,y:y+12,w:10,h:8,type:'rj45',conn:'management',label:`Slot ${s.bay} · Console (RJ-45)`},{x:x0+58,y:y+13.5,w:8,h:5,type:'usb',conn:'USB',label:`Slot ${s.bay} · USB`});continue;}
-    jacks.push(...field(s.ports,{x0:x0+40,y0:y+9,pitch:cage?20:10.4,rowGap:15,block:cage?12:6,blockGap:cage?0:3,w:cage?11:8.4,h:cage?7:7.4,type:cage?'sfp':'rj45',conn:s.conn,name:s.name,slot:()=>undefined}));
-   }
-   for(let i=0;i<8;i++)extras.push({kind:'psu',x:-150+i*37.5,y:150,w:34,h:60,fill:'#9aa4ab',text:`PSU ${i+1}`});
-   extras.push(...ledCol(-166,top+4,3,7));
-   return rack({u:10,body:'#22272b',bezel:'#3d444a',ink:'#e9eef0',brand:'Cisco',model:'Catalyst C9407R · 7-slot modular chassis',view:'Front',jacks,extras,fans:1,
-    note:'7 slots: line cards in 1–2 and 5–7, supervisors in 3–4; up to 8 PSUs at the bottom. Population shown: 2 × C9400-LC-48U, SUP-1, LC-24XS, LC-48T, two blank covers. SUP-1 40G uplink mode and line-card swaps to other PIDs are not modeled.'});
-  }
+  case 'c9407r':return c9407rSpec();
  }
  return undefined;
 }
@@ -745,4 +733,284 @@ export function rackRuns(board:{racks:{id:string}[];devices:(D&{id:string;rack:s
   for(const run of out.filter(x=>x.rack===r.id))run.total=devs.filter(d=>(d.modelKey??d.kind)===run.model).length;
  }
  return out;
+}
+
+/* ───────────── v30 field-replaceable modules (network modules, line cards, supervisors) ─────────────
+   A module bay lists the cards a technician can seat (real PIDs). The selected card (device.hw.modules[].model,
+   default otherwise) decides which jacks the faceplate draws. Slot names stay stable: default cards keep the
+   numbering they always had; a swapped card gets its own stable range (see moduleSlotName). */
+type CardPorts={n:number;conn:Conn;type:JackType;rate?:number;name:(bay:number,p:number)=>string;poe?:boolean};
+export type ModuleCard={pid:string;label:string;kind:'nm'|'lc'|'sup'|'blank';ports:CardPorts[];mgmt?:boolean;note?:string;approx?:boolean};
+export type ModuleBay={bay:string;num:number;kind:'nm'|'lc'|'sup';def:string;options:string[]};
+const PG=(n:number,conn:Conn,name:(bay:number,p:number)=>string,o:{rate?:number;poe?:boolean}={}):CardPorts=>({n,conn,type:conn==='RJ45'?'rj45':conn.startsWith('QSFP')||conn.startsWith('OSFP')?'qsfp':'sfp',name,...o});
+const C=(pid:string,label:string,kind:ModuleCard['kind'],ports:CardPorts[],o:Partial<ModuleCard>={}):[string,ModuleCard]=>[pid,{pid,label,kind,ports,...o}];
+export const MODULE_CARDS:Record<string,ModuleCard>=Object.fromEntries([
+ // Catalyst 9300 network modules (C9300-48P / -24P etc.)
+ C('C9300-NM-8X','8 × 10G SFP+','nm',[PG(8,'SFP+',(_,p)=>`Te1/1/${p}`)]),
+ C('C9300-NM-4G','4 × 1G SFP','nm',[PG(4,'SFP',(_,p)=>`Gi1/1/${p}`)]),
+ C('C9300-NM-4M','4 × mGig 100M–10G RJ-45','nm',[PG(4,'RJ45',(_,p)=>`Te1/1/${p}`,{rate:10})]),
+ C('C9300-NM-2Q','2 × 40G QSFP+','nm',[PG(2,'QSFP+',(_,p)=>`Fo1/1/${p}`)]),
+ C('C9300-NM-2Y','2 × 25G SFP28','nm',[PG(2,'SFP28',(_,p)=>`Twe1/1/${p}`)]),
+ // Catalyst 9300X network modules
+ C('C9300X-NM-8Y','8 × 1/10/25G SFP28','nm',[PG(8,'SFP28',(_,p)=>`TwentyFiveGigE1/1/${p}`)]),
+ C('C9300X-NM-2C','2 × 40/100G QSFP28','nm',[PG(2,'QSFP28',(_,p)=>`HundredGigE1/1/${p}`)]),
+ C('C9300X-NM-8M','8 × mGig 100M–10G RJ-45','nm',[PG(8,'RJ45',(_,p)=>`TenGigabitEthernet1/1/${p}`,{rate:10})]),
+ C('C9300-NM-BLANK','Blank cover','blank',[]),
+ // Catalyst 9400 supervisors and line cards (Cisco line-card data sheet)
+ C('C9400-SUP-1','Supervisor 1 · 8 × 10G SFP+ uplinks','sup',[PG(8,'SFP+',(b,p)=>`TenGigabitEthernet${b}/0/${p}`)],{mgmt:true}),
+ C('C9400-SUP-1XL-Y','Supervisor 1XL-Y · 8 × 25G SFP28 uplinks','sup',[PG(8,'SFP28',(b,p)=>`TwentyFiveGigE${b}/0/${p}`)],{mgmt:true}),
+ C('C9400X-SUP-2','Supervisor 2 · 8 × 25G SFP28 + 2 × 100G QSFP28 uplinks','sup',[PG(8,'SFP28',(b,p)=>`TwentyFiveGigE${b}/0/${p}`),PG(2,'QSFP28',(b,p)=>`HundredGigE${b}/0/${p}`)],{mgmt:true,approx:true}),
+ C('C9400-SUP-BLANK','Supervisor slot blank cover','blank',[]),
+ C('C9400-LC-48U','48 × 1G UPOE (60 W)','lc',[PG(48,'RJ45',(b,p)=>`GigabitEthernet${b}/0/${p}`,{poe:true})]),
+ C('C9400-LC-48P','48 × 1G PoE+','lc',[PG(48,'RJ45',(b,p)=>`GigabitEthernet${b}/0/${p}`,{poe:true})]),
+ C('C9400-LC-48H','48 × 1G UPOE+ (90 W, 802.3bt)','lc',[PG(48,'RJ45',(b,p)=>`GigabitEthernet${b}/0/${p}`,{poe:true})]),
+ C('C9400-LC-48UX','24 × mGig 10G + 24 × 1G UPOE','lc',[PG(24,'RJ45',(b,p)=>`TenGigabitEthernet${b}/0/${p}`,{rate:10,poe:true}),PG(24,'RJ45',(b,p)=>`GigabitEthernet${b}/0/${p+24}`,{poe:true})]),
+ C('C9400-LC-48HX','48 × mGig 10G UPOE+ (90 W)','lc',[PG(48,'RJ45',(b,p)=>`TenGigabitEthernet${b}/0/${p}`,{rate:10,poe:true})]),
+ C('C9400-LC-48T','48 × 1G (no PoE)','lc',[PG(48,'RJ45',(b,p)=>`GigabitEthernet${b}/0/${p}`)]),
+ C('C9400-LC-48S','48 × 1G SFP','lc',[PG(48,'SFP',(b,p)=>`GigabitEthernet${b}/0/${p}`)]),
+ C('C9400-LC-24XS','24 × 10G/1G SFP+','lc',[PG(24,'SFP+',(b,p)=>`TenGigabitEthernet${b}/0/${p}`)]),
+ C('C9400-LC-48XS','48 × 10G/1G SFP+','lc',[PG(48,'SFP+',(b,p)=>`TenGigabitEthernet${b}/0/${p}`)]),
+ C('C9400-LC-BLANK','Line-card slot blank cover','blank',[]),
+ // Nexus 9500 line cards / supervisors
+ C('N9K-X9736C-FX','36 × 100G QSFP28 (MACsec)','lc',[PG(36,'QSFP28',(b,p)=>`Ethernet${b}/${p}`)]),
+ C('N9K-X9716D-GX','16 × 400G QSFP-DD','lc',[PG(16,'QSFP-DD',(b,p)=>`Ethernet${b}/${p}`)]),
+ C('N9K-X97160YC-EX','48 × 25G SFP28 + 4 × 100G QSFP28','lc',[PG(48,'SFP28',(b,p)=>`Ethernet${b}/${p}`),PG(4,'QSFP28',(b,p)=>`Ethernet${b}/${p+48}`)]),
+ C('N9K-SUP-B+','Supervisor B+ (mgmt, console, USB)','sup',[],{mgmt:true}),
+ C('N9K-SUP-A+','Supervisor A+ (mgmt, console, USB)','sup',[],{mgmt:true}),
+ C('N9K-C9508-LC-BLANK','Line-card blank','blank',[]),
+ C('N9K-SUP-BLANK','Supervisor blank','blank',[]),
+ // Arista 7800R4
+ C('7800R4-36PE-LC','36 × 800G OSFP (7800R4-36PE)','lc',[PG(36,'OSFP',(b,p)=>`Ethernet${b}/${p}/1`)],{approx:true}),
+ C('7800R4-36D-LC','36 × 400G QSFP-DD','lc',[PG(36,'QSFP-DD',(b,p)=>`Ethernet${b}/${p}/1`)],{approx:true,note:'QSFP-DD 400G variant (approximate PID).'}),
+ C('7800R4-SUP','Supervisor (mgmt, console, USB)','sup',[],{mgmt:true,approx:true}),
+ C('7800-LC-BLANK','Line-card blank','blank',[]),
+ C('7800-SUP-BLANK','Supervisor blank','blank',[]),
+]);
+const BAYS=(spec:[string,number,ModuleBay['kind'],string,string[]][]):ModuleBay[]=>spec.map(([bay,num,kind,def,options])=>({bay,num,kind,def,options}));
+const C9400_LC=['C9400-LC-48U','C9400-LC-48P','C9400-LC-48H','C9400-LC-48UX','C9400-LC-48HX','C9400-LC-48T','C9400-LC-48S','C9400-LC-24XS','C9400-LC-48XS','C9400-LC-BLANK'],C9400_SUP=['C9400-SUP-1','C9400-SUP-1XL-Y','C9400X-SUP-2','C9400-SUP-BLANK'];
+const N9K_LC=['N9K-X9736C-FX','N9K-X9716D-GX','N9K-X97160YC-EX','N9K-C9508-LC-BLANK'],N9K_SUP=['N9K-SUP-B+','N9K-SUP-A+','N9K-SUP-BLANK'],R4_LC=['7800R4-36PE-LC','7800R4-36D-LC','7800-LC-BLANK'],R4_SUP=['7800R4-SUP','7800-SUP-BLANK'];
+export const MODULE_BAYS:Record<string,ModuleBay[]>={
+ 'c9300-48p':BAYS([['NM',1,'nm','C9300-NM-8X',['C9300-NM-8X','C9300-NM-4G','C9300-NM-4M','C9300-NM-2Q','C9300-NM-2Y','C9300-NM-BLANK']]]),
+ 'c9300x-48hx':BAYS([['NM',1,'nm','C9300X-NM-8Y',['C9300X-NM-8Y','C9300X-NM-2C','C9300X-NM-8M','C9300-NM-BLANK']]]),
+ 'c9407r':BAYS([['LC1',1,'lc','C9400-LC-48U',C9400_LC],['LC2',2,'lc','C9400-LC-48U',C9400_LC],['SUP3',3,'sup','C9400-SUP-1',C9400_SUP],['SUP4',4,'sup','C9400-SUP-BLANK',C9400_SUP],['LC5',5,'lc','C9400-LC-24XS',C9400_LC],['LC6',6,'lc','C9400-LC-48T',C9400_LC],['LC7',7,'lc','C9400-LC-BLANK',C9400_LC]]),
+ 'nexus-9508':BAYS([['LC1',1,'lc','N9K-X9736C-FX',N9K_LC],['LC2',2,'lc','N9K-X9736C-FX',N9K_LC],['LC3',3,'lc','N9K-X97160YC-EX',N9K_LC],['LC4',4,'lc','N9K-X9716D-GX',N9K_LC],['LC5',5,'lc','N9K-C9508-LC-BLANK',N9K_LC],['LC6',6,'lc','N9K-C9508-LC-BLANK',N9K_LC],['LC7',7,'lc','N9K-C9508-LC-BLANK',N9K_LC],['LC8',8,'lc','N9K-C9508-LC-BLANK',N9K_LC],['SUP27',27,'sup','N9K-SUP-B+',N9K_SUP],['SUP28',28,'sup','N9K-SUP-BLANK',N9K_SUP]]),
+ 'arista-7804r4':BAYS([['SUP1',1,'sup','7800R4-SUP',R4_SUP],['SUP2',2,'sup','7800-SUP-BLANK',R4_SUP],['LC3',3,'lc','7800R4-36PE-LC',R4_LC],['LC4',4,'lc','7800R4-36PE-LC',R4_LC],['LC5',5,'lc','7800-LC-BLANK',R4_LC],['LC6',6,'lc','7800-LC-BLANK',R4_LC]]),
+};
+type HwMods={hw?:{modules?:{slot:string;model?:string;installed?:boolean}[]}};
+/** Card selected in a bay: the device's hw.modules[].model when it names a card this bay accepts, else the default. */
+export function bayCard(d:D,bay:string):ModuleCard|undefined{
+ const b=MODULE_BAYS[d.modelKey??'']?.find(x=>x.bay===bay);if(!b)return;
+ const m=(d as HwMods).hw?.modules?.find(x=>x.slot===bay)?.model;return MODULE_CARDS[m&&b.options.includes(m)?m:b.def];
+}
+export const moduleOptions=(d:D,bay:string):ModuleCard[]=>(MODULE_BAYS[d.modelKey??'']?.find(x=>x.bay===bay)?.options??[]).map(p=>MODULE_CARDS[p]);
+/** Cache signature of the selected cards (empty when every bay holds its default). */
+export function modSig(d:D):string{
+ const bays=MODULE_BAYS[d.modelKey??''];if(!bays)return '';
+ return bays.map(b=>{const c=bayCard(d,b.bay)!;return c.pid===b.def?'':`${b.bay}=${c.pid}`;}).filter(Boolean).join(',');
+}
+/** Lay one card's ports out inside its slot rectangle (odd top / even bottom, like the real faceplates). */
+function cardJacks(card:ModuleCard,bay:ModuleBay,r:{x:number;y:number;w:number;h:number},slotOf:(conn:Conn,i:number)=>string|undefined):Jack[]{
+ const out:Jack[]=[];const total=card.ports.reduce((t,g)=>t+g.n,0);if(!total&&!card.mgmt)return out;
+ let x=r.x+(card.mgmt?64:30);const avail=r.w-(x-r.x)-8,cols=Math.ceil(total/2),pitch=Math.min(22,avail/Math.max(1,cols+card.ports.length*.6));
+ let cu=0,fo=0;
+ for(const g of card.ports){
+  const big=g.type==='qsfp',w=Math.min(pitch*.86,big?18:g.type==='sfp'?11:9),h=big?Math.min(r.h*.36,g.conn.startsWith('OSFP')?15:12):g.type==='sfp'?7:7.4;
+  for(let p=1;p<=g.n;p++){const col=Math.floor((p-1)/2),row=(p-1)%2;
+   const idx=g.conn==='RJ45'?++cu:++fo;
+   out.push({x:x+col*pitch,y:r.y+r.h/2-(row?-2:h+2),w,h,type:g.type,conn:g.conn,label:g.name(bay.num,p),slot:slotOf(g.conn,idx),module:bay.bay,...(g.rate?{rate:g.rate}:{})});}
+  x+=Math.ceil(g.n/2)*pitch+pitch*.6;
+ }
+ if(card.mgmt)out.push({x:r.x+8,y:r.y+r.h/2-9,w:10,h:8,type:'rj45',conn:'management',label:`Slot ${bay.num} · Mgmt (RJ-45)`,module:bay.bay},{x:r.x+22,y:r.y+r.h/2-9,w:10,h:8,type:'rj45',conn:'management',label:`Slot ${bay.num} · Console (RJ-45)`,module:bay.bay},{x:r.x+36,y:r.y+r.h/2-7.5,w:8,h:5,type:'usb',conn:'USB',label:`Slot ${bay.num} · USB`,module:bay.bay});
+ return out;
+}
+/** Generic modular chassis: slots stacked top to bottom, PSUs in a row at the bottom. */
+function chassisSpec(model:string,d:D|undefined,o:{u:number;brand:string;title:string;body:string;bezel:string;ink:string;order:string[];psus:number;psuLabel?:string;note:string;slotName:(bay:ModuleBay,card:ModuleCard,conn:Conn,i:number)=>string|undefined;fans?:number}):PanelSpec{
+ const bays=MODULE_BAYS[model],H=o.u*U_H,top=-H/2+8,psuH=Math.min(56,H*.14),slotArea=H-16-psuH-8,slotH=slotArea/o.order.length,x0=-158,w=316;
+ const jacks:Jack[]=[],extras:Extra[]=[];
+ o.order.forEach((bayId,k)=>{const bay=bays.find(b=>b.bay===bayId)!,card=d?bayCard(d,bayId)!:MODULE_CARDS[bay.def],y=top+k*slotH;
+  extras.push({kind:'module',x:x0,y,w,h:slotH-3,fill:card.kind==='blank'?'#3a4046':card.kind==='sup'?'#2f3a44':'#2a3036',text:card.kind==='blank'?`Slot ${bay.num} · blank`:bayId,label:`${bayId}: ${card.pid} — ${card.label}`});
+  jacks.push(...cardJacks(card,bay,{x:x0,y,w,h:slotH-3},(conn,i)=>o.slotName(bay,card,conn,i)));
+ });
+ const pw=w/o.psus;for(let i=0;i<o.psus;i++)extras.push({kind:'psu',x:x0+i*pw+1,y:H/2-psuH-6,w:pw-3,h:psuH,fill:'#9aa4ab',text:`PSU ${i+1}`});
+ extras.push(...ledCol(-166,top+4,3,7));
+ return rack({u:o.u,body:o.body,bezel:o.bezel,ink:o.ink,brand:o.brand,model:o.title,view:'Front',jacks,extras,fans:o.fans??1,note:o.note});
+}
+/** Default slot names of a chassis' default population (the numbering old saves use). */
+const defaultNames=new Map<string,Map<string,string[]>>();
+function defaultBayNames(model:string,build:()=>PanelSpec,kind:D['kind']):Map<string,string[]>{
+ let m=defaultNames.get(model);if(m)return m;m=new Map();
+ for(const j of assignSlots(build().jacks,kind))if(j.module&&j.slot){const l=m.get(j.module)??[];l.push(j.slot);m.set(j.module,l);}
+ defaultNames.set(model,m);return m;
+}
+const C9407R_ORDER=['LC1','LC2','SUP3','SUP4','LC5','LC6','LC7'];
+function c9407rSpec(d?:D):PanelSpec{
+ const base=(dev?:D)=>chassisSpec('c9407r',dev,{u:10,brand:'Cisco',title:'Catalyst C9407R · 7-slot modular chassis',body:'#22272b',bezel:'#3d444a',ink:'#e9eef0',order:C9407R_ORDER,psus:8,
+  note:'7 slots: line cards in 1–2 and 5–7, supervisors in 3–4; up to 8 PSUs at the bottom. Default population: 2 × C9400-LC-48U, SUP-1, LC-24XS, LC-48T, two blank covers. Swap cards in Anatomy (supervisor 40G uplink mode not modeled).',
+  slotName:()=>undefined});
+ if(!d||!modSig(d))return base();
+ // A swapped card gets Cu/Fo 1000 + bay·100 + n; untouched cards keep their default names.
+ const def=defaultBayNames('c9407r',()=>base(),'switch'),spec=base(d),counters=new Map<string,number>();
+ return {...spec,jacks:spec.jacks.map(j=>{if(!j.module||(j.type!=='rj45'&&j.type!=='sfp'&&j.type!=='qsfp')||j.conn==='management')return j;
+  const bay=MODULE_BAYS.c9407r.find(b=>b.bay===j.module)!,card=bayCard(d,bay.bay)!,k=(counters.get(j.module)??0)+1;counters.set(j.module,k);
+  const same=card.pid===bay.def;return {...j,slot:same?def.get(j.module)?.[k-1]:`${j.type==='rj45'?'Cu':'Fo'}${1000+bay.num*100+k}`};})};
+}
+const N9508_ORDER=['LC1','LC2','LC3','LC4','SUP27','SUP28','LC5','LC6','LC7','LC8'];
+function n9508Spec(d?:D):PanelSpec{
+ return chassisSpec('nexus-9508',d,{u:13,brand:'Cisco',title:'Nexus 9508 · 8-slot modular chassis',body:'#25292d',bezel:'#454c53',ink:'#e9eef0',order:N9508_ORDER,psus:8,fans:3,
+  note:'Front: 8 line-card slots (1–8) with the two supervisors (slots 27/28) in the middle, up to 8 × 3 kW PSUs at the bottom. Rear: 6 fabric modules and 3 fan trays (not drawn per slot). Slot placement approximated from Cisco photos.',
+  slotName:(bay,_c,conn,i)=>`${conn==='RJ45'?'Cu':'Fo'}${bay.num*100+i}`});
+}
+const R4_ORDER=['LC3','LC4','SUP1','SUP2','LC5','LC6'];
+function r4Spec(d?:D):PanelSpec{
+ return chassisSpec('arista-7804r4',d,{u:10,brand:'Arista',title:'7804R4 · 4-slot modular chassis (7800R4)',body:'#2a2e33',bezel:'#474e55',ink:'#eef2f4',order:R4_ORDER,psus:6,fans:3,
+  note:'7804R4: 4 line-card slots (3–6), 2 supervisors (1–2), fabric and fan modules at the rear. Default: 2 × 36 × 800G OSFP line cards. Chassis height, PSU count and slot order are approximations of the public datasheet.',
+  slotName:(bay,_c,conn,i)=>`${conn==='RJ45'?'Cu':'Fo'}${bay.num*100+i}`});
+}
+/** Fixed switches with one network-module bay: swap the NM's jacks in place (front ports keep their names). */
+function nmSwap(d:D,base:PanelSpec,match:RegExp,r:{x:number;y:number;w:number;h:number}):PanelSpec{
+ const bay=MODULE_BAYS[d.modelKey!][0],card=bayCard(d,'NM')!;
+ const named=assignSlots(base.jacks,d.kind),kept=named.filter(j=>!match.test(j.label));
+ const fr=kept.filter(j=>j.slot?.startsWith('Cu')).length;
+ const nm=cardJacks(card,bay,{x:r.x-30,y:r.y,w:r.w+30,h:r.h},(conn,i)=>conn==='RJ45'?`Cu${fr+i}`:`Fo${i}`).map(j=>({...j,x:j.x,y:j.y}));
+ return {...base,jacks:[...kept,...nm],note:`${base.note??''} Network module: ${card.pid} (${card.label}).`.trim()};
+}
+/** Specs that depend on the seated modules (called before the fixed-model builders). */
+function modularSpec(d:D):PanelSpec|undefined{
+ const m=d.modelKey;
+ if(m==='c9407r')return c9407rSpec(d);
+ if(m==='nexus-9508')return n9508Spec(d);
+ if(m==='arista-7804r4')return r4Spec(d);
+ if((m==='c9300-48p'||m==='c9300x-48hx')&&modSig(d)){const {modelKey:_,...rest}=d;void _;const base=m==='c9300-48p'?baseSpec({...rest,modelKey:undefined} as D):newSpec(m)!;return nmSwap(d,base,m==='c9300-48p'?/^Te1\/1\//:/^TwentyFiveGigE1\/1\//,{x:116,y:-13,w:46,h:27});}
+ return undefined;
+}
+
+/* ───────────── v30 catalog: Arista (latest), Ubiquiti UniFi (latest), Nexus 9508 ───────────── */
+Object.assign(MODEL_SLOTS,Object.fromEntries(['arista-7060x6-64pe','arista-7050dx4-32s','arista-7050cx4-24d8','arista-7280cr3a-32d4','arista-7804r4','arista-720xp-48zc2','arista-722xpm-48zy8','arista-710p-16p','nexus-9508','udm-pro-max','ucg-ultra','ucg-max','udr7','ux7','usw-pro-max-24-poe','usw-pro-max-48-poe','usw-enterprise-24-poe','usw-pro-aggregation','usw-flex-25g-8-poe','usw-lite-8-poe','usw-lite-16-poe','u7-pro','u7-pro-max','u7-pro-wall','u7-outdoor','unvr','unvr-pro','g5-bullet','g5-dome'].map(k=>[k,[]])));
+const AR={body:'#2a2e33',bezel:'#474e55',ink:'#eef2f4',brand:'Arista'},UBQ={body:'#e9ecee',bezel:'#c3cacd',ink:'#1f2a2f',brand:'Ubiquiti'};
+const rj=(n:number,o:{x0:number;y0?:number;pitch?:number;block?:number;blockGap?:number;name:(n:number)=>string;rate?:(n:number)=>number|undefined;first?:number}):Jack[]=>
+ field(n,{x0:o.x0,y0:o.y0??-9,pitch:o.pitch??8.9,rowGap:10.5,block:o.block??6,blockGap:o.blockGap??3.6,w:7.8,h:7.4,type:'rj45',conn:'RJ45',name:k=>o.name(k+(o.first??0)),slot:()=>undefined}).map((j,k)=>{const r=o.rate?.(k+1+(o.first??0));return r?{...j,rate:r}:j;});
+const sfps=(n:number,o:{x0:number;conn:Conn;name:(i:number)=>string;pitch?:number;y0?:number}):Jack[]=>cages(n,{x0:o.x0,y0:o.y0??-9,pitch:o.pitch??11,rowGap:10.5,w:9,h:6.6,type:'sfp',conn:o.conn,name:o.name,slot:()=>undefined});
+const ubqRow=(n:number,o:{x0:number;name:(n:number)=>string;rate?:(n:number)=>number|undefined;first?:number;pitch?:number})=>rj(n,{x0:o.x0,pitch:o.pitch??10.4,block:6,blockGap:5,name:o.name,rate:o.rate,first:o.first});
+const ubqDisplay=(x:number):Extra[]=>[{kind:'screen',x,y:-8,w:24,h:16,label:'1.3" touchscreen'},{kind:'led',x:x-8,y:-2,w:3,h:3,fill:'#3b82f6',label:'STATUS'}];
+const hdd=(n:number,x0:number,y:number,w:number,h:number):Extra[]=>Array.from({length:n},(_,i)=>({kind:'module',x:x0+i*(w+3),y,w,h,fill:'#d5dbde',text:'',label:`HDD bay ${i+1} (3.5"/2.5")`}));
+function v30Spec(m:string|undefined):PanelSpec|undefined{
+ switch(m){
+  // ── Arista data centre ──
+  case 'arista-7060x6-64pe':{
+   const q=grid(64,{x0:-150,y0:-38,pitch:9.3,rowGap:40,w:8.4,h:18,conn:'OSFP',name:p=>`Ethernet${p}/1`}).map((j,k)=>({...j,y:k%2?6:-30}));
+   const s=sfps(2,{x0:150,conn:'SFP+',name:i=>`Ethernet${64+i}`,y0:-6,pitch:0}).map((j,k)=>({...j,x:150,y:k?8:-6}));
+   return rack({u:2,...AR,model:'7060X6-64PE · 64 × 800G OSFP + 2 × 10G SFP+ (Tomahawk 5)',view:'Front',jacks:[...q,...s],extras:ledCol(-166,-30,4,8),fans:4,
+    note:'2RU: 64 × 800G OSFP in two rows (odd top, even bottom), 2 × SFP+ at the right, status LEDs at the left (Arista datasheet). Removable supervisor, PSUs and fans at the rear.'});
+  }
+  case 'arista-7050dx4-32s':{
+   const q=grid(32,{x0:-152,y0:-15,pitch:18.2,rowGap:16,w:16,h:12,conn:'QSFP-DD',name:p=>`Ethernet${p}/1`});
+   return rack({u:1,...AR,model:'7050DX4-32S · 32 × 400G QSFP-DD + 2 × 10G SFP+',view:'Front',jacks:[...q,...sfps(2,{x0:146,conn:'SFP+',name:i=>`Ethernet${32+i}`,pitch:0}).map((j,k)=>({...j,x:146,y:k?2:-12}))],extras:ledCol(-164,-15,4,7),fans:5,
+    note:'1RU, 32 × 400G QSFP-DD (12.8 Tb/s) + 2 × SFP+ (Arista 7050X4 datasheet).'});
+  }
+  case 'arista-7050cx4-24d8':{
+   const a=grid(24,{x0:-152,y0:-15,pitch:16.6,rowGap:16,w:14.5,h:12,conn:'QSFP56',name:p=>`Ethernet${p}/1`});
+   const b=grid(8,{x0:52,y0:-15,pitch:18.2,rowGap:16,w:16,h:12,conn:'QSFP-DD',name:p=>`Ethernet${24+p}/1`});
+   return rack({u:1,...AR,model:'7050CX4-24D8 · 24 × 200G QSFP56 + 8 × 400G QSFP-DD + 2 × SFP+',view:'Front',jacks:[...a,...b,...sfps(2,{x0:146,conn:'SFP+',name:i=>`Ethernet${32+i}`,pitch:0}).map((j,k)=>({...j,x:146,y:k?2:-12}))],extras:ledCol(-164,-15,4,7),fans:5,
+    note:'1RU, 24 × QSFP56 200G, 8 × QSFP-DD 400G and 2 × SFP+ (Arista 7050X4 datasheet).'});
+  }
+  case 'arista-7280cr3a-32d4':{
+   const a=grid(32,{x0:-152,y0:-15,pitch:16.4,rowGap:16,w:14.5,h:12,conn:'QSFP28',name:p=>`Ethernet${p}/1`});
+   const b=grid(4,{x0:118,y0:-15,pitch:19,rowGap:16,w:16,h:12,conn:'QSFP-DD',name:p=>`Ethernet${32+p}/1`});
+   return rack({u:1,...AR,model:'7280CR3A-32D4 · 32 × 100G QSFP + 4 × 400G QSFP-DD',view:'Front',jacks:[...a,...b],extras:ledCol(-164,-15,4,7),fans:5,
+    note:'1RU Jericho2C deep-buffer router: 32 × 100G QSFP and 4 × 400G QSFP-DD (Arista 7280R3 datasheet).'});
+  }
+  // ── Arista campus ──
+  case 'arista-720xp-48zc2':{
+   const r=rj(48,{x0:-128,name:n=>`Ethernet${n}`,rate:n=>n<=40?2.5:5});
+   const s=sfps(4,{x0:96,conn:'SFP28',name:i=>`Ethernet${48+i}`});
+   const q=grid(2,{x0:124,y0:-13,pitch:0,rowGap:14,w:14,h:10,conn:'QSFP28',name:p=>`Ethernet${52+p}/1`}).map((j,k)=>({...j,x:124,y:k?2:-12}));
+   return rack({u:1,...AR,model:'720XP-48ZC2 · 40 × 2.5G (30 W) + 8 × 5G (60 W) PoE, 4 × 25G, 2 × 100G',view:'Front',jacks:[...r,...s,...q],extras:[...ledCol(-162,-12,3,7)],fans:3,
+    note:'Ports 1–40 mGig 100M–2.5G @ 30 W, 41–48 mGig 100M–5G @ 60 W, 4 × SFP28 and 2 × QSFP28 uplinks (Arista 720XP datasheet). PoE budget depends on the PSUs fitted (illustrative).'});
+  }
+  case 'arista-722xpm-48zy8':{
+   const r=rj(48,{x0:-128,name:n=>`Ethernet${n}`,rate:()=>2.5});
+   const s=sfps(8,{x0:106,conn:'SFP28',name:i=>`Ethernet${48+i}`,pitch:12});
+   return rack({u:1,...AR,model:'722XPM-48ZY8 · 48 × 2.5G (60 W PoE) + 8 × 25G SFP28, MACsec',view:'Front',jacks:[...r,...s],extras:ledCol(-162,-12,3,7),fans:3,
+    note:'48 × mGig 100M–2.5G @ 60 W PoE and 8 × 25G SFP28 uplinks with 256-bit MACsec (Arista 722XPM datasheet). PoE budget illustrative.'});
+  }
+  case 'arista-710p-16p':{
+   const a=rj(12,{x0:-86,pitch:10.4,name:n=>`Ethernet${n} (1G PoE 30 W)`});
+   const b=rj(2,{x0:-12,pitch:10.4,first:12,name:n=>`Ethernet${n} (5G PoE 60 W)`,rate:()=>5});
+   const c:Jack[]=[{x:6,y:-9,w:7.8,h:7.4,type:'rj45',conn:'RJ45',label:'Ethernet15 (5G · PoE PD in, up to 90 W)',rate:5},{x:6,y:1.5,w:7.8,h:7.4,type:'rj45',conn:'RJ45',label:'Ethernet16 (5G)',rate:5}];
+   const s=sfps(2,{x0:24,conn:'SFP+',name:i=>`Ethernet${16+i}`});
+   return desk({w:230,h:44,...AR,model:'710P-16P · compact fanless PoE',view:'Front',jacks:[...a,...b,...c,...s],extras:[...ledCol(-104,-10,3,6),{kind:'button',x:-104,y:10,w:4,h:4,fill:'#c9d1d6',label:'MODE'}],fans:0,
+    note:'Fanless compact switch: 12 × 1G PoE (30 W), 2 × 5G PoE (60 W), one 5G PD port that can power the switch from 802.3bt (90 W), one 5G and 2 × 10G SFP+ (Arista 710P datasheet).'});
+  }
+  // ── UniFi gateways ──
+  case 'udm-pro-max':{
+   const lan=ubqRow(8,{x0:-110,name:n=>`Port ${n} (LAN, GbE)`});
+   const jacks:Jack[]=[...lan,{x:-60,y:-9,w:7.8,h:7.4,type:'rj45',conn:'RJ45',label:'Port 9 (WAN, 2.5 GbE)',rate:2.5},...sfps(2,{x0:-44,conn:'SFP+',name:i=>i===1?'Port 10 (WAN 2, 10G SFP+)':'Port 11 (LAN, 10G SFP+)'})];
+   return rack({u:1,...UBQ,model:'UniFi Dream Machine Pro Max (UDM-Pro-Max)',view:'Front',jacks,extras:[...ubqDisplay(-150),...hdd(2,40,-15,58,30)],legend:['STATUS'],fans:1,
+    note:'Front: touchscreen, 8 × GbE LAN, 2.5 GbE WAN, 2 × 10G SFP+ (WAN 2 / LAN), two hot-swap 3.5" HDD bays on the right (Ubiquiti tech specs). Internal 100 W PSU; RPS DC input at the rear.'});
+  }
+  case 'ucg-ultra':
+   return desk({w:150,h:40,...UBQ,model:'UniFi Cloud Gateway Ultra (UCG-Ultra)',view:'Ports (back)',jacks:[...[1,2,3,4].map((n,i):Jack=>({x:-60+i*13,y:-6,w:11,h:9,type:'rj45',conn:'RJ45',label:`Port ${n} (LAN, GbE)`})),{x:-4,y:-6,w:11,h:9,type:'rj45',conn:'RJ45',label:'Port 5 (WAN, 2.5 GbE)',rate:2.5},{x:20,y:-4,w:10,h:6,type:'usb',conn:'USB',label:'USB-C power (5 V / 3 A)'}],
+    extras:[{kind:'screen',x:40,y:-8,w:18,h:16,label:'0.96" status display'}],legend:[],fans:0,note:'4 × GbE LAN, 1 × 2.5 GbE WAN, USB-C power (Ubiquiti tech specs).'});
+  case 'ucg-max':
+   return desk({w:170,h:42,...UBQ,model:'UniFi Cloud Gateway Max (UCG-Max)',view:'Ports (back)',jacks:[...[1,2,3,4].map((n,i):Jack=>({x:-66+i*13,y:-6,w:11,h:9,type:'rj45',conn:'RJ45',label:`Port ${n} (LAN, 2.5 GbE)`,rate:2.5})),{x:-10,y:-6,w:11,h:9,type:'rj45',conn:'RJ45',label:'Port 5 (WAN, 2.5 GbE)',rate:2.5},{x:14,y:-5,w:9,h:8,type:'blank',conn:'management',label:'DC power input (adapter)'}],
+    extras:[{kind:'screen',x:44,y:-8,w:20,h:16,label:'Status display'},{kind:'module',x:30,y:10,w:30,h:6,fill:'#c9d1d6',text:'',label:'M.2 NVMe slot (UniFi Protect storage)'}],legend:[],fans:0,note:'5 × 2.5 GbE (1 WAN + 4 LAN), M.2 NVMe for UniFi Protect, fanless (Ubiquiti specs). Power input type approximated.'});
+  case 'udr7':
+   return desk({w:170,h:46,...UBQ,model:'UniFi Dream Router 7 (UDR7)',view:'Ports (back)',jacks:[...[1,2,3].map((n,i):Jack=>({x:-70+i*13,y:-6,w:11,h:9,type:'rj45',conn:'RJ45',label:`Port ${n} (LAN, 2.5 GbE${n===3?', PoE out':''})`,rate:2.5})),{x:-28,y:-6,w:11,h:9,type:'rj45',conn:'RJ45',label:'Port 4 (WAN, 2.5 GbE)',rate:2.5},{x:-10,y:-5,w:11,h:7,type:'sfp',conn:'SFP+',label:'Port 5 (WAN 2, 10G SFP+)'},{x:10,y:-4,w:10,h:6,type:'usb',conn:'USB',label:'USB'},{x:26,y:-5,w:9,h:8,type:'blank',conn:'management',label:'Power input'}],
+    extras:[{kind:'led',x:50,y:-2,w:4,h:4,fill:'#3b82f6'}],legend:['STATUS'],fans:0,note:'Wi-Fi 7 router: 4 × 2.5 GbE (one PoE out; one WAN) and a 10G SFP+ WAN (Ubiquiti tech specs). Port assignment and power input approximated.'});
+  case 'ux7':
+   return desk({w:120,h:40,...UBQ,model:'UniFi Express 7 (UX7)',view:'Ports (back)',jacks:[{x:-40,y:-6,w:11,h:9,type:'rj45',conn:'RJ45',label:'Port 1 (WAN, 10 GbE)',rate:10},{x:-24,y:-6,w:11,h:9,type:'rj45',conn:'RJ45',label:'Port 2 (LAN, 2.5 GbE)',rate:2.5},{x:-6,y:-4,w:10,h:6,type:'usb',conn:'USB',label:'USB-C power (5 V / 5 A)'}],
+    extras:[{kind:'led',x:30,y:-2,w:4,h:4,fill:'#3b82f6'}],legend:['STATUS'],fans:0,note:'Wi-Fi 7 gateway: 10 GbE WAN, 2.5 GbE LAN, USB-C power (Ubiquiti tech specs).'});
+  // ── UniFi switches ──
+  case 'usw-pro-max-24-poe':{
+   const r=ubqRow(24,{x0:-112,name:n=>`Port ${n} (${n>16?'2.5 GbE PoE++':'GbE PoE+'})`,rate:n=>n>16?2.5:undefined});
+   return rack({u:1,...UBQ,model:'UniFi Pro Max 24 PoE (USW-Pro-Max-24-PoE)',view:'Front',jacks:[...r,...sfps(2,{x0:62,conn:'SFP+',name:i=>`Port ${24+i} (10G SFP+)`,pitch:12})],extras:ubqDisplay(-150),legend:['STATUS'],fans:2,
+    note:'8 × 2.5 GbE PoE++ (60 W), 16 × GbE PoE+, 2 × 10G SFP+, 400 W PoE budget, Etherlighting (Ubiquiti). Which ports are 2.5 GbE is approximated (drawn as 17–24).'});
+  }
+  case 'usw-pro-max-48-poe':{
+   const r=ubqRow(48,{x0:-128,pitch:8.9,name:n=>`Port ${n} (${n>32?'2.5 GbE PoE++':'GbE PoE+'})`,rate:n=>n>32?2.5:undefined});
+   return rack({u:1,...UBQ,model:'UniFi Pro Max 48 PoE (USW-Pro-Max-48-PoE)',view:'Front',jacks:[...r,...sfps(4,{x0:112,conn:'SFP+',name:i=>`Port ${48+i} (10G SFP+)`,pitch:12})],extras:ubqDisplay(-160).map(e=>({...e,x:e.x+(e.kind==='screen'?2:0)})),legend:['STATUS'],fans:2,
+    note:'32 × GbE PoE+, 16 × 2.5 GbE PoE++, 4 × 10G SFP+, 720 W PoE budget (Ubiquiti). 2.5 GbE ports drawn as 33–48 (approximated).'});
+  }
+  case 'usw-enterprise-24-poe':{
+   const r=ubqRow(24,{x0:-112,name:n=>`Port ${n} (${n<=12?'2.5 GbE':'GbE'} PoE+)`,rate:n=>n<=12?2.5:undefined});
+   return rack({u:1,...UBQ,model:'UniFi Enterprise 24 PoE (USW-Enterprise-24-PoE)',view:'Front',jacks:[...r,...sfps(2,{x0:62,conn:'SFP+',name:i=>`Port ${24+i} (10G SFP+)`,pitch:12})],extras:ubqDisplay(-150),legend:['STATUS'],fans:2,
+    note:'12 × 2.5 GbE PoE+, 12 × GbE PoE+, 2 × 10G SFP+, 400 W PoE budget, Layer 3 (Ubiquiti).'});
+  }
+  case 'usw-pro-aggregation':{
+   const a=cages(28,{x0:-120,y0:-9,pitch:11.2,rowGap:10.5,w:9,h:6.6,type:'sfp',conn:'SFP+',name:i=>`Port ${i} (10G SFP+)`,slot:()=>undefined});
+   const b=cages(4,{x0:44+40,y0:-9,pitch:13,rowGap:10.5,w:10,h:6.8,type:'sfp',conn:'SFP28',name:i=>`Port ${28+i} (25G SFP28)`,slot:()=>undefined});
+   return rack({u:1,...UBQ,model:'UniFi Pro Aggregation (USW-Pro-Aggregation)',view:'Front',jacks:[...a,...b],extras:ubqDisplay(-152),legend:['STATUS'],fans:2,
+    note:'28 × 10G SFP+ and 4 × 25G SFP28 uplinks, Layer 3, internal 100 W PSU with USP-RPS DC backup input (Ubiquiti datasheet).'});
+  }
+  case 'usw-flex-25g-8-poe':
+   return desk({w:190,h:44,...UBQ,model:'UniFi Switch Flex 2.5G 8 PoE (USW-Flex-2.5G-8-PoE)',view:'Ports',jacks:[...ubqRow(8,{x0:-80,pitch:12,name:n=>`Port ${n} (2.5 GbE PoE+)`,rate:()=>2.5}),{x:-18,y:-9,w:7.8,h:7.4,type:'rj45',conn:'RJ45',label:'Port 9 (10 GbE · PoE+++ in)',rate:10},{x:-6,y:-8,w:10,h:6.6,type:'sfp',conn:'SFP+',label:'Port 10 (10G SFP+)'},{x:12,y:-5,w:9,h:8,type:'blank',conn:'management',label:'DC input (optional 210 W adapter)'}],
+    extras:[{kind:'led',x:40,y:-2,w:4,h:4,fill:'#3b82f6'}],legend:['STATUS'],fans:0,note:'8 × 2.5 GbE PoE+ out; 10G uplink as RJ-45 (takes PoE+++ to power the switch: 76 W PoE out) or SFP+; 196 W PoE with the optional adapter (Ubiquiti / StorageReview).'});
+  case 'usw-lite-8-poe':
+   return desk({w:170,h:40,...UBQ,model:'UniFi Switch Lite 8 PoE (USW-Lite-8-PoE)',view:'Ports',jacks:[...[1,2,3,4,5,6,7,8].map((n,i):Jack=>({x:-70+i*13,y:-6,w:11,h:9,type:'rj45',conn:'RJ45',label:`Port ${n} (GbE${n<=4?' PoE+':''})`})),{x:38,y:-5,w:9,h:8,type:'blank',conn:'management',label:'DC power input (52 V adapter)'}],
+    extras:[{kind:'led',x:56,y:-2,w:4,h:4,fill:'#3b82f6'}],legend:['STATUS'],fans:0,note:'8 × GbE, ports 1–4 PoE+ (52 W budget), external adapter (Ubiquiti).'});
+  case 'usw-lite-16-poe':
+   return desk({w:240,h:44,...UBQ,model:'UniFi Switch Lite 16 PoE (USW-Lite-16-PoE)',view:'Front',jacks:[...ubqRow(16,{x0:-100,pitch:11,name:n=>`Port ${n} (GbE${n<=8?' PoE+':''})`})],
+    extras:[{kind:'led',x:-112,y:-2,w:4,h:4,fill:'#3b82f6'}],legend:['STATUS'],fans:0,note:'16 × GbE, ports 1–8 PoE+ (45 W budget), fanless (Ubiquiti).'});
+  // ── UniFi Wi-Fi 7 APs ──
+  case 'u7-pro':case 'u7-pro-max':
+   return {w:150,h:150,u:0,shape:'disk',body:'#f4f6f7',bezel:'#d5dbde',ink:'#1f2a2f',brand:'Ubiquiti',model:m==='u7-pro'?'UniFi U7 Pro · Wi-Fi 7 (6 GHz)':'UniFi U7 Pro Max · Wi-Fi 7 (6 GHz)',view:'Ceiling AP',jacks:[{x:-6,y:62,w:12,h:9,type:'rj45',conn:'RJ45',label:'Ethernet 2.5 GbE (802.3at PoE+ in)',rate:2.5}],extras:[{kind:'led',x:-3,y:-3,w:6,h:6,fill:'#3b82f6'}],note:m==='u7-pro'?'Tri-band Wi-Fi 7 (2.4/5/6 GHz), 2.5 GbE PoE+ uplink, ~21 W (Ubiquiti).':'Tri-band Wi-Fi 7 with spectral scanning radio, 2.5 GbE PoE+ uplink, 25 W max (Ubiquiti tech specs). Radios not simulated.'};
+  case 'u7-pro-wall':
+   return {w:110,h:170,u:0,shape:'ap',body:'#f4f6f7',bezel:'#d5dbde',ink:'#1f2a2f',brand:'Ubiquiti',model:'UniFi U7 Pro Wall · Wi-Fi 7',view:'Wall AP',jacks:[{x:-6,y:70,w:12,h:9,type:'rj45',conn:'RJ45',label:'Ethernet 2.5 GbE (802.3at PoE+ in)',rate:2.5}],extras:[{kind:'led',x:-3,y:-60,w:6,h:6,fill:'#3b82f6'}],note:'Wall-mount tri-band Wi-Fi 7, 2.5 GbE PoE+, 22 W max (Ubiquiti tech specs).'};
+  case 'u7-outdoor':
+   return {w:110,h:180,u:0,shape:'ap',body:'#f4f6f7',bezel:'#d5dbde',ink:'#1f2a2f',brand:'Ubiquiti',model:'UniFi U7 Outdoor · Wi-Fi 7 (IPX6)',view:'Outdoor AP',jacks:[{x:-6,y:76,w:12,h:9,type:'rj45',conn:'RJ45',label:'Ethernet 2.5 GbE (802.3at PoE+ in, weatherproof gland)',rate:2.5}],extras:[{kind:'led',x:-3,y:-64,w:6,h:6,fill:'#3b82f6'}],note:'Dual-band (2.4/5 GHz) Wi-Fi 7 with a directional internal and two external omni antennas, IPX6, 2.5 GbE PoE+, 19 W max (Ubiquiti tech specs).'};
+  // ── UniFi Protect ──
+  case 'unvr':
+   return rack({u:1,...UBQ,model:'UniFi Network Video Recorder (UNVR)',view:'Front',jacks:[{x:-60,y:-9,w:7.8,h:7.4,type:'rj45',conn:'RJ45',label:'Port 1 (GbE)'},{x:-48,y:-9,w:10,h:6.6,type:'sfp',conn:'SFP+',label:'Port 2 (10G SFP+)'}],extras:[...ubqDisplay(-150),...hdd(4,-20,-15,44,30)],legend:['STATUS'],fans:1,
+    note:'4 × 3.5" HDD bays, GbE + 10G SFP+, UniFi Protect console (Ubiquiti).'});
+  case 'unvr-pro':
+   return rack({u:2,...UBQ,model:'UniFi Protect NVR Pro (UNVR-Pro)',view:'Front',jacks:[{x:-120,y:24,w:7.8,h:7.4,type:'rj45',conn:'RJ45',label:'Port 1 (GbE)'},{x:-106,y:24,w:10,h:6.6,type:'sfp',conn:'SFP+',label:'Port 2 (10G SFP+)'}],extras:[{kind:'screen',x:-150,y:-30,w:34,h:24,label:'Touchscreen'},...hdd(7,-90,-32,32,52)],legend:['STATUS'],fans:2,
+    note:'2U, 7 × 3.5"/2.5" HDD bays, GbE + 10G SFP+, up to 60 cameras (Ubiquiti / retailer specs).'});
+  case 'g5-bullet':
+   return desk({w:130,h:48,body:'#f4f6f7',bezel:'#d5dbde',ink:'#1f2a2f',brand:'Ubiquiti',model:'UniFi Protect G5 Bullet (2K)',view:'Camera',jacks:[{x:40,y:-6,w:11,h:9,type:'rj45',conn:'RJ45',label:'Ethernet GbE (802.3af PoE in)'}],extras:[{kind:'module',x:-60,y:-16,w:30,h:32,fill:'#20262b',text:'',label:'Lens + IR LEDs (10 m night vision)'}],legend:[],fans:0,note:'2K bullet camera, IR to 10 m, 802.3af PoE (Ubiquiti).'});
+  case 'g5-dome':
+   return {w:120,h:120,u:0,shape:'disk',body:'#f4f6f7',bezel:'#d5dbde',ink:'#1f2a2f',brand:'Ubiquiti',model:'UniFi Protect G5 Dome',view:'Camera',jacks:[{x:-6,y:48,w:12,h:9,type:'rj45',conn:'RJ45',label:'Ethernet GbE (802.3af PoE in)'}],extras:[{kind:'led',x:-3,y:-3,w:6,h:6,fill:'#20262b'}],note:'2K dome camera, 802.3af PoE (Ubiquiti).'};
+  case 'nexus-9508':return n9508Spec();
+  case 'arista-7804r4':return r4Spec();
+ }
+ return undefined;
 }

@@ -36,7 +36,8 @@ export type DcModel={version:1;halls:DcHall[];mmr:{rect:Rect;carriers:DcCarrier[
  electrical:{utility:string;transformers:number;generator:{model:string;count:number};ups:{model:string;count:number};switchgear:string;topology:Topology};
  mechanical:{chiller:{model:string;count:number};towers:number;economiser:EconomiserKind};
  structuredCabling:{trunks:DcTrunk[];panels:DcPanel[];polarity:'A'|'B'|'C';/** Network placement for server access switches. */layout?:'TOR'|'EOR'|'MOR';/** Cross-connect (separate patch field at the MDA/HDA) vs inter-connect. */crossConnect?:boolean;oob?:boolean};
- facility?:DcFacility};
+ facility?:DcFacility;
+ /** Commissioning (bring-up) test results, keyed by test id; `fp` = design fingerprint the test ran against. */bringup?:{tests:Record<string,{pass:boolean;at:number;fp:string;details:string[]}>}};
 
 const r1=(n:number)=>Math.round(n*10)/10,r2=(n:number)=>Math.round(n*100)/100;
 const ROW_LETTERS='ABCDEFGHIJKLMNOPQRSTUVWXYZ';
@@ -244,7 +245,7 @@ export function adoptBoardRacks(board:Board,siteId:string):Board{
    let row=hall.rows.find(x=>x.name===L);
    if(!row){const d=Math.max(...rs.map(r=>CABINETS[cab(r)].depthMm/1000)),at=nextRowSlot(hall,d);row=newRow(hall,L,cab(rs[0]),at.facing,at.y);}
    for(const r of rs){const n=row.racks.length+1;
-    row.racks.push({id:`${row.id}-${n}`,rackId:r.id,cabinet:cab(r),position:n-1,orientation:'front-cold',powerFeedA:feedFor(hall,'A',i)??'',powerFeedB:feedFor(hall,'B',i),kWDesign:Math.max(1,r1(rackPower(board,r.id).drawW/1000)),label:`${L}${String(n).padStart(2,'0')}`,cooling:'air'});i++;}
+    row.racks.push({id:`${row.id}-${n}`,rackId:r.id,cabinet:cab(r),position:n-1,orientation:'front-cold',powerFeedA:feedFor(hall,'A',i)??'',powerFeedB:feedFor(hall,'B',i),kWDesign:Math.max(1,r1(rackPower(board,r.id,{traffic:1}).drawW/1000)),label:`${L}${String(n).padStart(2,'0')}`,cooling:'air'});i++;}
    rowTray(hall,row);
   }
   growth={hallId:hall.id,...growHall(hall)};
@@ -409,7 +410,7 @@ export function autoRouteTrunks(board:Board,siteId:string):Board{
 const TRUNK_OD:Record<number,number>={12:3,24:3.8,48:6.5,72:7.5,96:8.5,144:10.5,288:14.5};
 
 // ───────────────────────────── calculator
-export type RackCalc={slotId:string;rackId:string|null;label:string;hallId:string;row:string;kW:number;designKW:number;uUsed:number;uTotal:number;feedA:string;feedB:string|null;
+export type RackCalc={slotId:string;rackId:string|null;label:string;hallId:string;row:string;kW:number;/** Draw at 100 % utilisation (sizing value for rack PDUs). */peakKW:number;designKW:number;uUsed:number;uTotal:number;feedA:string;feedB:string|null;
  feedAPct:number;feedBPct:number;rackPduKW:number;inletC:number;risk:'ok'|'watch'|'high';weightKg:number;floorKgM2:number;cooling:RackCooling;rect:Rect};
 export type FeedCalc={id:string;side:'A'|'B';model:string;capacityKW:number;normalKW:number;failoverKW:number;normalPct:number;failoverPct:number};
 export type TrayCalc={id:string;kind:TrayKind;fillPct:number;trunks:number};
@@ -427,7 +428,7 @@ export function calc(board:Board,site:Site|string,o:{traffic?:number}={}):DcCalc
  const slots=allSlots(m),feedLoad=new Map<string,{normal:number;fail:number}>();
  for(const p of slots){
   const r=p.slot.rackId?board.racks.find(x=>x.id===p.slot.rackId):undefined,devs=r?board.devices.filter(d=>d.rack===r.id&&deviceUnits(d)>0):[];
-  const kW=r?r2(rackPower(board,r.id,{traffic}).drawW/1000):0,load=Math.max(kW,p.slot.kWDesign);
+  const kW=r?r2(rackPower(board,r.id,{traffic}).drawW/1000):0,peakKW=r&&devs.length?r2(rackPower(board,r.id,{traffic:1}).drawW/1000):0,load=Math.max(kW,p.slot.kWDesign);
   const cab=cabinetOf(p.slot),uTotal=r?.units??Math.min(48,cab.units),uUsed=devs.reduce((a,d)=>a+deviceUnits(d),0);
   const pdu0=RACK_PDUS[p.slot.rackPdu??'apc-ap8941']??RACK_PDUS['apc-ap8941'],pdu={...pdu0,kW:Math.round(pdu0.kW*pdusPerSide(p.slot)*10)/10},dual=Boolean(p.slot.powerFeedB);
   for(const [id,share,fail] of [[p.slot.powerFeedA,dual?.5:1,1],...(dual?[[p.slot.powerFeedB!,.5,1] as const]:[])] as [string,number,number][]){const f=feedLoad.get(id)??{normal:0,fail:0};f.normal+=load*share;f.fail+=load*fail;feedLoad.set(id,f);}
@@ -439,7 +440,7 @@ export function calc(board:Board,site:Site|string,o:{traffic?:number}={}):DcCalc
   if((p.slot.blanking===false||r?.blanking===false)&&p.hall.containment!=='none')inlet+=1.5;
   inlet=r1(inlet);
   const weightKg=Math.round(cab.weightKg+devs.reduce((a,d)=>a+deviceKg(d),0)+(devs.length||cab.weightKg>600?0:load*25)),floor=Math.round(weightKg/((cab.widthMm/1000)*(cab.depthMm/1000)));
-  racks.push({slotId:p.slot.id,rackId:p.slot.rackId,label:p.slot.label??p.slot.id,hallId:p.hall.id,row:p.row.name,kW,designKW:p.slot.kWDesign,uUsed,uTotal,feedA:p.slot.powerFeedA,feedB:p.slot.powerFeedB,
+  racks.push({slotId:p.slot.id,rackId:p.slot.rackId,label:p.slot.label??p.slot.id,hallId:p.hall.id,row:p.row.name,kW,peakKW,designKW:p.slot.kWDesign,uUsed,uTotal,feedA:p.slot.powerFeedA,feedB:p.slot.powerFeedB,
    feedAPct:Math.round(load*(dual?.5:1)/pdu.kW*100),feedBPct:dual?Math.round(load*.5/pdu.kW*100):0,rackPduKW:pdu.kW,inletC:inlet,risk:inlet>ASHRAE.classes.A1.maxC?'high':inlet>ASHRAE.recommended.maxC?'watch':'ok',weightKg,floorKgM2:floor,cooling,rect:p.rect});
  }
  const itLoadKW=r1(racks.reduce((a,x)=>a+x.kW,0)),designKW=r1(racks.reduce((a,x)=>a+x.designKW,0)),sizingKW=r1(racks.reduce((a,x)=>a+Math.max(x.kW,x.designKW),0));
@@ -547,9 +548,9 @@ export function issues(board:Board,site:Site|string,pre?:DcCalc,o:{grouped?:bool
  if(c.ups.runtimeMin<5)add({id:'ups-runtime',severity:'warn',category:'power',title:`UPS runtime ${c.ups.runtimeMin} min`,detail:'Under 5 min leaves little margin for generator start + transfer retries (typical design 5–10 min).'});
  if(c.generator.fuelHours<24)add({id:'fuel',severity:'warn',category:'power',title:`Generator fuel ${c.generator.fuelHours} h`,detail:'Most designs keep ≥ 24–48 h on site at full load (Tier III/IV often 12 h minimum + refuel contract).'});
  for(const r of c.racks){
-  const load=Math.max(r.kW,r.designKW);
+  const load=Math.max(r.kW,r.designKW),peak=Math.max(load,r.peakKW);
   if(r.feedAPct>80||r.feedBPct>80)add({id:`rpdu-${r.slotId}`,group:'rpdu',item:`${r.label} · ${Math.max(r.feedAPct,r.feedBPct)} %`,severity:'error',category:'power',title:`Rack ${r.label} PDU at ${Math.max(r.feedAPct,r.feedBPct)} %`,detail:`${load} kW per rack on ${r.rackPduKW} kW rack PDUs${r.feedB?' (A/B share)':''}. ${r.feedB&&load>r.rackPduKW?'One PDU cannot carry the rack alone on failover.':'Choose a higher-amp or 3-phase PDU.'}`,target:{slotId:r.slotId,...(r.rackId?{rackId:r.rackId}:{})}});
-  if(load>r.rackPduKW)add({id:`rpdu-fail-${r.slotId}`,group:'rpdu-fail',item:`${r.label} · ${load} kW on ${r.rackPduKW} kW`,severity:'error',category:'power',title:`Rack ${r.label}: rack PDU capacity ${r.rackPduKW} kW < load ${load} kW`,detail:`${r.feedB?'Each side must carry the whole rack on failover':'The rack PDUs cannot carry the load'}: add PDUs per side (e.g. 4 × 415 V 3Φ 60 A for a 135 kW rack) or feed it from power shelves / busway tap-offs.`,target:{slotId:r.slotId,...(r.rackId?{rackId:r.rackId}:{})}});
+  if(peak>r.rackPduKW/.8+1e-6||load>r.rackPduKW)add({id:`rpdu-fail-${r.slotId}`,group:'rpdu-fail',item:`${r.label} · ${peak} kW on ${r.rackPduKW} kW`,severity:'error',category:'power',title:`Rack ${r.label}: rack PDU capacity ${r.rackPduKW} kW < ${peak>load?'peak ':''}load ${peak} kW`,detail:`${r.feedB?'Each side must carry the whole rack on failover':'The rack PDUs cannot carry the load'}: add PDUs per side (e.g. 4 × 415 V 3Φ 60 A for a 135 kW rack) or feed it from power shelves / busway tap-offs.`,target:{slotId:r.slotId,...(r.rackId?{rackId:r.rackId}:{})}});
   const p=allSlots(m).find(x=>x.slot.id===r.slotId)!,maxAir=COOLING_TYPES[p.hall.coolingType].maxRackKW;
   if(r.cooling==='air'&&load>maxAir)add({id:`air-${r.slotId}`,group:'air',item:`${r.label} · ${load} kW`,severity:'error',category:'cooling',title:`Rack ${r.label} ${load} kW is beyond air cooling (${maxAir} kW)`,detail:`${COOLING_TYPES[p.hall.coolingType].label} handles ≈${maxAir} kW/rack. Above ~15 kW use a rear-door heat exchanger; above ~40 kW direct-to-chip liquid (CDU).`,target:{slotId:r.slotId,...(r.rackId?{rackId:r.rackId}:{})}});
   if(r.risk!=='ok')add({id:`inlet-${r.slotId}`,group:'inlet',item:`${r.label} · ${r.inletC} °C`,severity:r.risk==='high'?'error':'warn',category:'cooling',title:`Rack ${r.label} inlet ${r.inletC} °C`,detail:`ASHRAE recommended ${ASHRAE.recommended.minC}–${ASHRAE.recommended.maxC} °C; A1 allowable to ${ASHRAE.classes.A1.maxC} °C.`,target:{slotId:r.slotId,...(r.rackId?{rackId:r.rackId}:{})}});

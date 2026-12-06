@@ -1,0 +1,251 @@
+/* Career path: a campaign from a home network to an AI pod. Each level has auto-checked objectives (read from
+   the board and stateless engine helpers), concepts that link to skills/exercises, a failure drill, a short quiz,
+   a badge and the transition to the next level. Progress lives in the existing progress record under `career`. */
+import type {Board,Device} from '../board.ts';
+import type {NetRuntime} from '../net/types.ts';
+import type {SkillId,Progress} from '../exercises/skills.ts';
+import {ospfNeighborsFor,routesFor,hostAddressOf} from '../net/engine.ts';
+import {bgpNeighbors} from '../net/features.ts';
+import {reach} from '../exercises/kit.ts';
+import {portProfile} from '../switching.ts';
+import {flavorOf} from '../cli/common.ts';
+import {QUIZ,type QuizQuestion} from './quiz.ts';
+import {cableSchedule,cablingIssues} from '../dc/structured.ts';
+import {dcimTelemetry} from '../dc/dcim.ts';
+import {aiJob,isGpuHost,pfcOn,ecnOn,nicPorts} from '../net/ai.ts';
+
+export type CareerLevelId='home'|'small-business'|'commercial'|'enterprise'|'data-center'|'ai-pod';
+export type ObjectiveResult={ok:boolean;detail:string};
+export type CareerObjective={id:string;label:string;why:string;check:(c:{board:Board;rt?:NetRuntime})=>ObjectiveResult};
+export type CareerDrill={title:string;scenario:string;cause:string;look:string;fix:string;
+ /** Board-level fallback when the runtime has no inject(): returns the broken board (or undefined if nothing to break). */
+ breakBoard:(b:Board)=>Board|undefined};
+export type CareerLevel={id:CareerLevelId;n:number;title:string;role:string;summary:string;
+ start:{kind:'planner';tier:'home'|'small-business'|'commercial'|'enterprise'|'data-center';unconfigured:true}|{kind:'preset';id:string}|{kind:'world';site:string};
+ objectives:CareerObjective[];concepts:{label:string;skill?:SkillId;exercise?:string}[];drill:CareerDrill;quiz:string[];
+ badge:{id:string;name:string;icon:string};next:string};
+
+// ---------------------------------------------------------------- board helpers
+const ok=(detail=''):ObjectiveResult=>({ok:true,detail});
+const no=(detail:string):ObjectiveResult=>({ok:false,detail});
+const isHost=(d:Device)=>['workstation','server','phone','ap'].includes(d.kind);
+const pcs=(b:Board)=>b.devices.filter(d=>d.kind==='workstation');
+const ispDev=(b:Board)=>b.devices.find(d=>/^(ISP|MPLS-PE)|carrier|internet/i.test(d.name));
+const gateways=(b:Board)=>b.devices.filter(d=>d.kind==='router'||d.kind==='firewall');
+const ipOf=(d:Device)=>{try{return hostAddressOf(d).ip;}catch{return undefined;}};
+const anyIp=(d:Device|undefined)=>{if(!d)return undefined;const n=d.net??{};return Object.values(n.ifaces??{}).find(i=>i.ip)?.ip??Object.values(n.loopbacks??{})[0]?.ip??Object.values(n.svis??{}).find(s=>s.ip)?.ip;};
+const vlanOfHost=(b:Board,h:Device):number|undefined=>{const c=b.cables.find(x=>x.a.device===h.id||x.b.device===h.id);if(!c)return;const o=c.a.device===h.id?c.b:c.a;const sw=b.devices.find(d=>d.id===o.device);if(!sw||sw.kind!=='switch')return;const p=portProfile(sw,o.port);return p.mode==='access'?p.vlan:undefined;};
+const allVlans=(b:Board)=>{const m=new Map<string,string>();for(const d of b.devices)for(const [id,name] of Object.entries(d.net?.vlans??{}))m.set(id,name);return m;};
+const sample=<T,>(xs:T[],n=3)=>xs.slice(0,n);
+const isSpineDev=(d:Device)=>/spine|fsw|minipack|9336c|7050cx|7368|backpack|super/i.test(`${d.name} ${d.modelKey??''} ${d.reference??''}`);
+const isLeafDev=(d:Device)=>d.kind==='switch'&&!isSpineDev(d)&&/leaf|rsw|tor|wedge|93180|qfx5120|8325/i.test(`${d.name} ${d.modelKey??''} ${d.reference??''}`);
+const neighborsOf=(b:Board,id:string)=>b.cables.flatMap(c=>c.a.device===id?[c.b.device]:c.b.device===id?[c.a.device]:[]);
+
+function everyPcDhcp(b:Board):ObjectiveResult{
+ const list=pcs(b);if(!list.length)return no('Add at least one PC.');
+ const missing=list.filter(d=>!d.net?.lease);
+ return missing.length?no(`${missing.length} of ${list.length} PC(s) have no DHCP lease: ${sample(missing).map(d=>d.name).join(', ')}. Set them to DHCP and run ipconfig /renew.`):ok(`All ${list.length} PC(s) got an address from DHCP.`);
+}
+function internet(b:Board):ObjectiveResult{
+ const isp=ispDev(b),target=anyIp(isp);if(!isp||!target)return no('Connect an ISP / internet router (with an address) to your gateway.');
+ const hs=b.devices.filter(d=>isHost(d)&&(d.net?.lease||d.net?.host?.ip));if(!hs.length)return no('No host has an IP address yet.');
+ const bad=sample(hs).filter(h=>!reach(b,h.id,target));
+ return bad.length?no(`${bad.map(h=>h.name).join(', ')} cannot reach the internet (${target}). Check the default route and NAT on the gateway.`):ok(`Hosts reach the internet (${target}).`);
+}
+function wifi(b:Board):ObjectiveResult{
+ const aps=b.devices.filter(d=>d.kind==='ap');if(!aps.length)return no('Add a wireless access point.');
+ const dark=aps.filter(a=>!b.cables.some(c=>c.a.device===a.id||c.b.device===a.id));
+ return dark.length?no(`${dark.map(a=>a.name).join(', ')} is not cabled to a switch.`):ok(`${aps.length} access point(s) connected.`);
+}
+const secured=(b:Board):ObjectiveResult=>{const ss=b.devices.flatMap(d=>((d.net as {ssids?:{name:string;security:string}[]}|undefined)?.ssids??[]));if(!ss.length)return no('Set up a Wi-Fi network (SSID) with WPA2 or WPA3.');const open=ss.filter(x=>x.security==='open');if(open.length)return no(`Wi-Fi ${open.map(x=>x.name).join(', ')} is open — use WPA2/WPA3 with a strong passphrase.`);
+ const cli=gateways(b).filter(d=>!/^(ISP|MPLS-PE)/.test(d.name)&&flavorOf(d)!=='webui'&&!d.net?.enableSecret&&!(d.net?.users??[]).length);return cli.length?no(`${cli.map(d=>d.name).join(', ')} has no enable secret or admin user.`):ok(`Wi-Fi encrypted (${[...new Set(ss.map(x=>x.security.toUpperCase()))].join('/')}) and admin access protected.`);};
+const saved=(b:Board):ObjectiveResult=>{const g=b.devices.filter(d=>(d.kind==='router'||d.kind==='firewall'||d.kind==='switch')&&d.net&&Object.keys(d.net).length&&!/^(ISP|MPLS-PE)/.test(d.name));const u=g.filter(d=>!d.net?.saved);return !g.length?no('Configure a device first.'):u.length?no(`Unsaved config on ${sample(u).map(d=>d.name).join(', ')}${u.length>3?` +${u.length-3}`:''} — copy running-config startup-config.`):ok('All configurations saved.');};
+function vlans(min:number):(c:{board:Board})=>ObjectiveResult{return ({board:b})=>{const v=[...allVlans(b).keys()].filter(x=>x!=='1');return v.length>=min?ok(`${v.length} VLANs: ${v.slice(0,6).join(', ')}.`):no(`Create at least ${min} VLANs (e.g. USERS, VOICE, GUEST); found ${v.length}.`);};}
+function guestIsolated(b:Board):ObjectiveResult{
+ const gv=[...allVlans(b)].find(([,n])=>/guest/i.test(n))?.[0];if(!gv)return no('Create a GUEST VLAN.');
+ const guests=b.devices.filter(d=>isHost(d)&&vlanOfHost(b,d)===Number(gv)),lan=b.devices.filter(d=>isHost(d)&&vlanOfHost(b,d)!==undefined&&vlanOfHost(b,d)!==Number(gv)&&ipOf(d));
+ if(!guests.length)return no(`Put a guest device on an access port in VLAN ${gv}.`);if(!lan.length)return no('Add a LAN host to test against.');
+ const g=guests[0],leak=sample(lan).filter(h=>reach(b,g.id,ipOf(h)!));
+ if(leak.length)return no(`${g.name} (guest) can reach ${leak.map(h=>h.name).join(', ')} on the LAN — block guest → LAN with an ACL or firewall zone.`);
+ const isp=anyIp(ispDev(b));if(isp&&!reach(b,g.id,isp))return no(`${g.name} is isolated but has no internet — guests should still browse.`);
+ return ok(`${g.name} cannot reach the LAN${isp?' but can reach the internet':''}.`);
+}
+const firewallPresent=(b:Board):ObjectiveResult=>{const f=b.devices.filter(d=>d.kind==='firewall');if(!f.length)return no('Add a firewall at the internet edge.');const cfg=f.some(d=>Object.values(d.net?.ifaces??{}).some(i=>(i as {zone?:string}).zone||(i as {aclIn?:string}).aclIn||i.nat)||d.net?.nat||d.net?.acls);return cfg?ok(`${f[0].name} filters traffic between zones.`):no(`${f[0].name} has no zones, NAT or ACLs configured yet.`);};
+function ospfFull(b:Board):ObjectiveResult{
+ const rs=b.devices.filter(d=>d.net?.ospf);if(rs.length<2)return no('Run OSPF on at least two routers / L3 switches.');
+ const lonely=rs.filter(d=>{const n=ospfNeighborsFor(b,d.id);return !n.length||n.some(x=>x.state!=='FULL'&&x.role!=='DROTHER');});
+ return lonely.length?no(`${sample(lonely).map(d=>d.name).join(', ')} has no FULL OSPF neighbor — check areas, subnets and network statements.`):ok(`${rs.length} OSPF routers, all adjacencies FULL.`);
+}
+function hsrp(b:Board):ObjectiveResult{
+ const groups=new Map<string,string[]>();
+ for(const d of b.devices){const n=d.net as {standby?:Record<string,unknown>;svis?:Record<string,{standby?:Record<string,unknown>}>;ifaces?:Record<string,{standby?:Record<string,unknown>}>}|undefined;if(!n)continue;
+  const add=(scope:string,g?:Record<string,unknown>)=>{for(const k of Object.keys(g??{})){const key=`${scope}:${k}`;groups.set(key,[...(groups.get(key)??[]),d.name]);}};
+  add('dev',n.standby);for(const [v,s] of Object.entries(n.svis??{}))add(`vlan${v}`,s.standby);for(const [p,s] of Object.entries(n.ifaces??{}))add(`if`,s.standby);}
+ const pair=[...groups].find(([,ds])=>new Set(ds).size>=2);
+ return pair?ok(`HSRP group ${pair[0].split(':')[1]} shared by ${[...new Set(pair[1])].join(' and ')}.`):no('Configure an HSRP (standby) group on two distribution switches so the gateway survives one failing.');
+}
+function idfs(b:Board):ObjectiveResult{const sw=b.devices.filter(d=>d.kind==='switch');const access=sw.filter(s=>b.devices.some(h=>isHost(h)&&neighborsOf(b,h.id).includes(s.id)));return access.length>=2?ok(`${access.length} access (IDF) switches serving users.`):no(`Build at least two IDF access switches with users on them; found ${access.length}.`);}
+function wifiPlan(b:Board):ObjectiveResult{const aps=b.devices.filter(d=>d.kind==='ap');const ssids=b.devices.flatMap(d=>((d.net as {ssids?:{name:string}[]}|undefined)?.ssids??[]).map(s=>s.name));return aps.length<2?no(`Plan Wi-Fi coverage with at least two APs; found ${aps.length}.`):!ssids.length?no('Map SSIDs (e.g. CORP, GUEST) to VLANs.'):ok(`${aps.length} APs, SSIDs ${[...new Set(ssids)].join(', ')}.`);}
+function multiSite(b:Board):ObjectiveResult{const s=b.sites??[];const hq=s.filter(x=>['campus','enterprise','commercial'].includes(x.kind)),br=s.filter(x=>x.kind==='branch');if(hq.length&&br.length)return ok(`${hq.length} campus/HQ site(s) and ${br.length} branch(es).`);
+ const brR=b.devices.filter(d=>(d.kind==='router'||d.kind==='firewall')&&/branch|\bbr\d|-br-/i.test(d.name));return brR.length?ok(`Branch router(s): ${sample(brR).map(d=>d.name).join(', ')} (draw the sites in World to place them on the map).`):no('Lay out a campus/HQ and at least one branch (World / sites), or add a branch router.');}
+function wanRouting(b:Board):ObjectiveResult{
+ const routers=b.devices.filter(d=>(d.kind==='router'||d.net?.ipRouting)&&!/^(ISP)/.test(d.name));if(routers.length<3)return no(`An enterprise WAN needs routers at HQ and branches; found ${routers.length}.`);
+ const lans=new Set<string>();for(const r of routers)for(const rt of routesFor(b,r.id))if(rt.code==='C'&&rt.mask==='255.255.255.0')lans.add(rt.prefix);
+ const missing:string[]=[];for(const r of routers){const have=new Set(routesFor(b,r.id).filter(x=>x.code!=='L').map(x=>x.prefix));const def=have.has('0.0.0.0');for(const l of lans)if(!have.has(l)&&!def){missing.push(`${r.name}→${l}`);break;}}
+ return missing.length?no(`Not every site can route to every LAN: ${sample(missing).join(', ')}. Use OSPF/BGP over the WAN.`):ok(`${routers.length} routers know all ${lans.size} LANs.`);
+}
+function spineLeaf(b:Board):ObjectiveResult{
+ const spines=b.devices.filter(d=>d.kind==='switch'&&isSpineDev(d)),leaves=b.devices.filter(isLeafDev);
+ if(spines.length<2||leaves.length<2)return no(`Spine/leaf needs ≥2 spines and ≥2 leaves; found ${spines.length} spines, ${leaves.length} leaves.`);
+ const partial=leaves.filter(l=>!spines.every(s=>neighborsOf(b,l.id).includes(s.id)));
+ return partial.length?no(`${sample(partial).map(l=>l.name).join(', ')} is not cabled to every spine.`):ok(`${leaves.length} leaves × ${spines.length} spines, full mesh.`);
+}
+function bgpUp(b:Board):ObjectiveResult{
+ const sp=b.devices.filter(d=>d.net?.bgp&&d.net.bgp.neighbors.length);if(sp.length<2)return no('Run eBGP between leaves and spines.');
+ const down:string[]=[];for(const d of sp){let rows:{peer:string;state:string}[]=[];try{rows=bgpNeighbors(b,d.id);}catch{rows=[];}for(const r of rows)if(r.state!=='Established'){down.push(`${d.name}↔${r.peer}`);}}
+ return down.length?no(`BGP sessions not established: ${sample(down).join(', ')}${down.length>3?` +${down.length-3}`:''}.`):ok(`All BGP sessions on ${sp.length} switches established.`);
+}
+function dcSite(b:Board){return (b.sites??[]).find(s=>s.kind==='datacenter'&&s.dc);}
+function pullList(b:Board):ObjectiveResult{
+ const s=dcSite(b);if(!s)return no('Create a data-center site and floor plan (Data Center → construction).');
+ const rows=cableSchedule(b,s.id).rows.length,issues=cablingIssues(b,s.id).filter(i=>i.severity!=='info');
+ return !rows?no('The structured-cabling pull list is empty — cable the racks through patch panels.'):issues.length?no(`${issues.length} structured-cabling issue(s) remain (see Data Center → Cabling).`):ok(`Pull list complete: ${rows} runs, no issues.`);
+}
+function pue(b:Board):ObjectiveResult{
+ const s=dcSite(b);if(!s)return no('Create a data-center site with power and cooling.');
+ const f=dcimTelemetry(b,s.id,{t:14*3600}).facility;if(!f.itKW)return no('No IT load is drawing power yet.');
+ return f.pue<1.5?ok(`PUE ${f.pue.toFixed(2)} at 14:00 (target < 1.5).`):no(`PUE is ${f.pue.toFixed(2)}; get it under 1.5 (containment, economiser, efficient UPS, raise supply temperature).`);
+}
+function gpus(b:Board):ObjectiveResult{const h=b.devices.filter(isGpuHost);return h.length>=2?ok(`${h.length} GPU hosts racked.`):no(`Rack at least two GPU hosts (GB300 trays); found ${h.length}.`);}
+function roce(b:Board):ObjectiveResult{const fab=b.devices.filter(d=>d.kind==='switch'&&b.cables.some(c=>{const me=c.a.device===d.id?c.a:c.b.device===d.id?c.b:undefined;if(!me)return false;const o=me===c.a?c.b:c.a;const od=b.devices.find(x=>x.id===o.device);return !!od&&isGpuHost(od)&&nicPorts(od).includes(o.port);}));
+ if(!fab.length)return no('Cable the GPU NICs to a backend (RoCE) fabric.');const bad=fab.filter(d=>!pfcOn(d)||!ecnOn(d));return bad.length?no(`Lossless RoCE needs PFC (priority 3) and ECN: missing on ${sample(bad).map(d=>d.name).join(', ')}.`):ok(`PFC + ECN on ${fab.length} backend switch(es).`);}
+function aiJobOk(b:Board):ObjectiveResult{let r;try{r=aiJob(b,{sizeMB:256});}catch(e){return no(String(e));}return !r.ok?no(`The AI job fails: ${r.reason}.`):r.bottleneck.kind==='fabric'?no(`The job runs but the fabric is the bottleneck: ${r.bottleneck.detail}`):ok(`AI all-reduce runs; bottleneck: ${r.bottleneck.kind} (${r.bottleneck.detail}).`);}
+
+// ---------------------------------------------------------------- drills (board fallbacks)
+const firstCable=(b:Board,pred:(c:Board['cables'][number])=>boolean)=>b.cables.find(pred);
+const unplugWhere=(b:Board,pred:(c:Board['cables'][number])=>boolean):Board|undefined=>{const c=firstCable(b,pred);return c?{...b,cables:b.cables.filter(x=>x.id!==c.id)}:undefined;};
+const devBy=(b:Board,id:string)=>b.devices.find(d=>d.id===id);
+const DRILL_UPLINK=(b:Board)=>unplugWhere(b,c=>{const a=devBy(b,c.a.device),z=devBy(b,c.b.device);return !!a&&!!z&&a.kind!=='workstation'&&z.kind!=='workstation'&&(gateways(b).includes(a)||gateways(b).includes(z));});
+
+/** Apply a level's failure drill: uses rt.inject when the engine has it, else the board fallback. */
+export function startDrill(board:Board,rt:NetRuntime|undefined,level:CareerLevel):{board:Board;injected:'runtime'|'board'|'none'}{
+ const inj=(rt as unknown as {inject?:(b:Board,cause:string)=>Board|{board?:Board}|void})?.inject;
+ if(typeof inj==='function'){try{const r=inj.call(rt,board,level.drill.cause);const nb=r&&'devices' in (r as Board)?r as Board:(r as {board?:Board}|undefined)?.board;return {board:nb??board,injected:'runtime'};}catch{/* fall through */}}
+ const nb=level.drill.breakBoard(board);return nb?{board:nb,injected:'board'}:{board,injected:'none'};
+}
+
+// ---------------------------------------------------------------- levels
+const P='M12 2l2.9 6.3 6.9.7-5.2 4.6 1.5 6.8L12 17l-6.1 3.4 1.5-6.8L2.2 9l6.9-.7z';
+export const CAREER_LEVELS:CareerLevel[]=[
+ {id:'home',n:1,title:'Home network',role:'Home network installer',summary:'Build a home network from the box: modem/router, a switch, Wi-Fi, PCs that get addresses automatically and reach the internet.',
+  start:{kind:'planner',tier:'home',unconfigured:true},
+  objectives:[
+   {id:'internet',label:'Every device reaches the internet',why:'The router\'s default route and NAT carry home traffic to the ISP.',check:({board})=>internet(board)},
+   {id:'dhcp',label:'Every PC gets its address from DHCP',why:'Nobody types IP addresses at home — the router hands them out.',check:({board})=>everyPcDhcp(board)},
+   {id:'wifi',label:'Wi-Fi access point connected',why:'Phones and laptops join over Wi-Fi.',check:({board})=>wifi(board)},
+   {id:'secure',label:'Wi-Fi encrypted and admin access protected',why:'Open Wi-Fi and default passwords are the #1 way home networks are taken over.',check:({board})=>secured(board)},
+   {id:'saved',label:'Configuration saved',why:'A power cut must not erase your work.',check:({board})=>saved(board)},
+  ],
+  concepts:[{label:'Cables and link lights',skill:'cabling',exercise:'cable-small-office'},{label:'Device anatomy',skill:'hardware',exercise:'meet-your-switch'},{label:'First boot',skill:'management',exercise:'first-boot'},{label:'DHCP',skill:'services',exercise:'dhcp-relay'},{label:'OSI layers',exercise:'seven-layers'}],
+  drill:{title:'The internet is down',scenario:'The cable between the router and the ISP gets unplugged.',cause:'link-down:wan',look:'Every PC loses the internet but can still reach each other.',fix:'Find the dark WAN port (amber/off LED) and reconnect it.',breakBoard:b=>{const isp=ispDev(b);return isp?unplugWhere(b,c=>c.a.device===isp.id||c.b.device===isp.id):DRILL_UPLINK(b);}},
+  quiz:['dhcp','gateway','cabling','save-config'],badge:{id:'home-installer',name:'Home installer',icon:P},
+  next:'Your neighbour runs a small office and liked your work. Next: segment a business network with VLANs, a firewall and a guest Wi-Fi.'},
+ {id:'small-business',n:2,title:'Small business',role:'IT generalist',summary:'An office of 20–50 people: separate staff, voice and guest traffic with VLANs, protect the edge with a firewall and keep guests off the LAN.',
+  start:{kind:'planner',tier:'small-business',unconfigured:true},
+  objectives:[
+   {id:'vlans',label:'At least 3 VLANs (users, voice, guest)',why:'Separate broadcast domains limit noise and blast radius.',check:vlans(3)},
+   {id:'dhcp',label:'Every PC gets DHCP in its VLAN',why:'One DHCP scope per VLAN, relayed by the gateway.',check:({board})=>everyPcDhcp(board)},
+   {id:'guest',label:'Guests cannot reach the LAN (but can browse)',why:'Visitors\' devices must never see company systems.',check:({board})=>guestIsolated(board)},
+   {id:'firewall',label:'Firewall filters the internet edge',why:'Stateful inspection and NAT protect the office.',check:({board})=>firewallPresent(board)},
+   {id:'internet',label:'Staff reach the internet',why:'Business runs on cloud apps.',check:({board})=>internet(board)},
+  ],
+  concepts:[{label:'VLANs and access ports',skill:'vlans',exercise:'vlans-access'},{label:'Trunks',skill:'vlans',exercise:'trunk-native'},{label:'Inter-VLAN routing',skill:'routing',exercise:'router-on-a-stick'},{label:'ACLs',skill:'security',exercise:'acl-extended'},{label:'NAT/PAT',skill:'services',exercise:'nat-pat'}],
+  drill:{title:'A trunk loses a VLAN',scenario:'Someone edits the switch uplink and removes the voice VLAN from the trunk.',cause:'trunk-prune',look:'Phones lose service; PCs still work. show interfaces trunk shows the VLAN missing.',fix:'Add the VLAN back: switchport trunk allowed vlan add <id>.',
+   breakBoard:b=>{for(const d of b.devices){for(const [p,pp] of Object.entries(d.portProfiles??{}))if(pp.mode==='trunk'&&pp.allowed.length>1)return {...b,devices:b.devices.map(x=>x.id===d.id?{...x,portProfiles:{...x.portProfiles,[p]:{mode:'trunk',allowed:pp.allowed.slice(0,-1)}}}:x)};}return undefined;}},
+  quiz:['vlan','trunk','acl','nat'],badge:{id:'it-generalist',name:'IT generalist',icon:P},
+  next:'The company moved into a 4-storey building. Next: an IDF on every floor, OSPF in the core, a redundant gateway and a Wi-Fi plan.'},
+ {id:'commercial',n:3,title:'Commercial building',role:'Network engineer',summary:'A multi-floor building: access switches in IDFs, a routed core with OSPF, HSRP gateways that survive a failure and planned Wi-Fi.',
+  start:{kind:'planner',tier:'commercial',unconfigured:true},
+  objectives:[
+   {id:'idf',label:'At least two IDF access switches with users',why:'Each floor has its own wiring closet.',check:({board})=>idfs(board)},
+   {id:'ospf',label:'OSPF neighbours FULL across the core',why:'Dynamic routing reconverges on its own when links fail.',check:({board})=>ospfFull(board)},
+   {id:'hsrp',label:'Redundant gateway (HSRP) on two switches',why:'Hosts keep one gateway address even if a distribution switch dies.',check:({board})=>hsrp(board)},
+   {id:'wifi',label:'Wi-Fi plan: ≥2 APs and SSIDs mapped to VLANs',why:'Coverage on every floor, guests on their own VLAN.',check:({board})=>wifiPlan(board)},
+   {id:'dhcp',label:'Every PC gets DHCP',why:'Relayed from the core to a central server.',check:({board})=>everyPcDhcp(board)},
+  ],
+  concepts:[{label:'Spanning tree',skill:'stp',exercise:'stp-root-portfast'},{label:'EtherChannel',skill:'etherchannel',exercise:'etherchannel-lacp'},{label:'L3 switching',skill:'routing',exercise:'l3-switch-svi'},{label:'OSPF',skill:'ospf',exercise:'ospf-single-area'},{label:'DHCP relay',skill:'services',exercise:'dhcp-relay'}],
+  drill:{title:'A distribution switch fails',scenario:'One distribution switch loses power.',cause:'power-off:distribution',look:'HSRP fails over; OSPF reconverges; users barely notice if redundancy is right.',fix:'Power it back on; confirm HSRP preempts and OSPF neighbours return to FULL.',
+   breakBoard:b=>{const d=b.devices.find(x=>x.kind==='switch'&&(x.net as {svis?:Record<string,{standby?:unknown}>}|undefined)?.svis&&Object.values((x.net as {svis:Record<string,{standby?:unknown}>}).svis).some(s=>s.standby))??b.devices.find(x=>x.kind==='switch'&&x.net?.ospf);return d?{...b,devices:b.devices.map(x=>x.id===d.id?{...x,power:false}:x)}:undefined;}},
+  quiz:['ospf','stp','etherchannel','routing'],badge:{id:'network-engineer',name:'Network engineer',icon:P},
+  next:'Head office is buying two more companies. Next: a campus plus branches joined over a WAN.'},
+ {id:'enterprise',n:4,title:'Enterprise campus + branches',role:'Senior network engineer',summary:'A campus and remote branches: a routed WAN, every site reaching every LAN, central security and services.',
+  start:{kind:'planner',tier:'enterprise',unconfigured:true},
+  objectives:[
+   {id:'sites',label:'Campus/HQ and at least one branch site',why:'Enterprises are many sites run as one network.',check:({board})=>multiSite(board)},
+   {id:'wan',label:'Every router can route to every LAN',why:'OSPF/BGP over the WAN makes all sites reachable.',check:({board})=>wanRouting(board)},
+   {id:'firewall',label:'Firewall at the internet edge',why:'Central security policy for all sites.',check:({board})=>firewallPresent(board)},
+   {id:'dhcp',label:'Every PC gets DHCP (relayed to central servers)',why:'Branches use ip helper-address to reach HQ DHCP.',check:({board})=>everyPcDhcp(board)},
+   {id:'saved',label:'All configurations saved',why:'Change control: nothing lives only in RAM.',check:({board})=>saved(board)},
+  ],
+  concepts:[{label:'Static and default routes',skill:'routing',exercise:'static-routes'},{label:'OSPF',skill:'ospf',exercise:'ospf-single-area'},{label:'Troubleshooting',skill:'troubleshooting',exercise:'ts-host-gateway'},{label:'Secure management',skill:'management',exercise:'secure-ssh'},{label:'Traffic & voice',skill:'traffic',exercise:'traffic-voice'}],
+  drill:{title:'A WAN circuit drops',scenario:'The carrier link to a branch goes down.',cause:'link-down:wan-branch',look:'That branch loses HQ services; other sites keep working. Routing withdraws its prefix.',fix:'Restore the circuit, or add a second WAN path so routing fails over.',breakBoard:b=>DRILL_UPLINK(b)},
+  quiz:['static-route','ospf','dhcp','acl'],badge:{id:'senior-engineer',name:'Senior network engineer',icon:P},
+  next:'Your company is building its own data center. Next: spine/leaf, BGP, structured cabling, power and cooling.'},
+ {id:'data-center',n:5,title:'Data center',role:'Data center network engineer',summary:'A spine/leaf fabric with eBGP and ECMP in a real data hall: structured cabling, A/B power and efficient cooling.',
+  start:{kind:'planner',tier:'data-center',unconfigured:true},
+  objectives:[
+   {id:'spine-leaf',label:'Every leaf cabled to every spine',why:'Any-to-any in two hops with equal-cost paths.',check:({board})=>spineLeaf(board)},
+   {id:'bgp',label:'All BGP sessions established',why:'eBGP per link is how Meta-style fabrics route.',check:({board})=>bgpUp(board)},
+   {id:'pull-list',label:'Structured-cabling pull list complete',why:'Every run labelled, patched and documented before go-live.',check:({board})=>pullList(board)},
+   {id:'pue',label:'PUE below 1.5',why:'Every watt of overhead costs money and carbon.',check:({board})=>pue(board)},
+  ],
+  concepts:[{label:'Rack and stack',skill:'racking',exercise:'rack-and-stack'},{label:'Optics',skill:'optics',exercise:'optics-101'},{label:'Patch panels',skill:'cabling',exercise:'patch-panel-cabling'},{label:'ECMP and plane failure',skill:'datacenter',exercise:'dc-ecmp-plane-failure'},{label:'Power and airflow',skill:'power',exercise:'dc-rack-power'},{label:'RSW bring-up',skill:'datacenter',exercise:'dc-rsw-bringup'}],
+  drill:{title:'A spine loses power',scenario:'One spine switch fails.',cause:'power-off:spine',look:'Leaves lose one ECMP path; traffic keeps flowing at reduced capacity.',fix:'Restore the spine; verify every leaf is back to full ECMP.',
+   breakBoard:b=>{const s=b.devices.find(d=>d.kind==='switch'&&isSpineDev(d));return s?{...b,devices:b.devices.map(x=>x.id===s.id?{...x,power:false}:x)}:undefined;}},
+  quiz:['optics','routing','hardware','cabling'],badge:{id:'dc-engineer',name:'Data center engineer',icon:P},
+  next:'The business wants to train its own AI models. Final level: build a GB300 AI pod with a lossless RoCE fabric.'},
+ {id:'ai-pod',n:6,title:'AI pod',role:'AI infrastructure engineer',summary:'GB300 NVL72 racks with liquid cooling, a lossless RoCE backend fabric and a distributed training job that is not held back by the network.',
+  start:{kind:'preset',id:'gb300-pod'},
+  objectives:[
+   {id:'gpus',label:'At least two GPU hosts racked',why:'Training spreads across many GPUs.',check:({board})=>gpus(board)},
+   {id:'roce',label:'Lossless RoCE: PFC + ECN on the backend fabric',why:'Collective traffic collapses if packets are dropped.',check:({board})=>roce(board)},
+   {id:'job',label:'AI all-reduce runs without a fabric bottleneck',why:'Job completion time is the metric that matters.',check:({board})=>aiJobOk(board)},
+  ],
+  concepts:[{label:'Data center fabric',skill:'datacenter',exercise:'dc-rsw-bringup'},{label:'Traffic & capacity',skill:'traffic',exercise:'traffic-bottleneck'},{label:'Power and cooling',skill:'power',exercise:'dc-orv3-rack'},{label:'FBOSS operations',skill:'datacenter',exercise:'dc-fboss-dark-optic'}],
+  drill:{title:'A backend link fails mid-job',scenario:'One GPU NIC link to the backend fabric goes dark.',cause:'link-down:gpu-nic',look:'The job slows: the slowest rank sets the pace. The AI job panel names the bottleneck.',fix:'Replace the optic/cable; job completion time returns to normal.',
+   breakBoard:b=>unplugWhere(b,c=>{const a=devBy(b,c.a.device),z=devBy(b,c.b.device);return !!a&&!!z&&((isGpuHost(a)&&z.kind==='switch')||(isGpuHost(z)&&a.kind==='switch'));})},
+  quiz:['optics','traffic','hardware'].filter(t=>QUIZ[t]).concat(['routing']),badge:{id:'ai-infra',name:'AI infrastructure engineer',icon:P},
+  next:'You have built networks from a living room to an AI cluster. Keep practising in the sandbox or replay any level for a perfect score.'},
+];
+export const careerLevel=(id:string)=>CAREER_LEVELS.find(l=>l.id===id);
+
+// ---------------------------------------------------------------- status & progress
+export type LevelStatus={level:CareerLevelId;objectives:{id:string;label:string;ok:boolean;detail:string}[];done:number;total:number;complete:boolean};
+/** Evaluate a level's objectives against the board (pure; never warms the learner's runtime). */
+export function levelStatus(board:Board,rt:NetRuntime|undefined,level:CareerLevel|CareerLevelId):LevelStatus{
+ const L=typeof level==='string'?careerLevel(level):level;if(!L)throw new Error(`Unknown career level ${String(level)}`);
+ const objectives=L.objectives.map(o=>{let r:ObjectiveResult;try{r=o.check({board,rt});}catch(e){r=no(`Could not evaluate: ${(e as Error).message}`);}return {id:o.id,label:o.label,ok:r.ok,detail:r.detail};});
+ const done=objectives.filter(o=>o.ok).length;return {level:L.id,objectives,done,total:objectives.length,complete:done===objectives.length};
+}
+export type LevelRecord={startedAt?:number;completedAt?:number;objectives?:string[];drillPassed?:boolean;quizScore?:number;badge?:string};
+export type CareerProgress=Progress&{career?:{current?:CareerLevelId;levels:Partial<Record<CareerLevelId,LevelRecord>>}};
+const rec=(p:CareerProgress,id:CareerLevelId)=>p.career?.levels?.[id];
+/** A level is unlocked when every earlier level is completed. */
+export const isUnlocked=(p:CareerProgress,id:CareerLevelId)=>CAREER_LEVELS.filter(l=>l.n<careerLevel(id)!.n).every(l=>rec(p,l.id)?.completedAt!==undefined);
+/** The level to play now: the first not completed (undefined when the whole career is done). */
+export function nextLevel(p:CareerProgress):CareerLevel|undefined{return CAREER_LEVELS.find(l=>rec(p,l.id)?.completedAt===undefined);}
+/** Merge an evaluation into progress (objectives met so far, completion + badge when every objective passes). Pure. */
+export function recordLevel(p:CareerProgress,status:LevelStatus,o:{now?:number;drillPassed?:boolean;quizScore?:number}={}):CareerProgress{
+ const L=careerLevel(status.level)!,prev=rec(p,L.id)??{},now=o.now??Date.now();
+ const objectives=[...new Set([...(prev.objectives??[]),...status.objectives.filter(x=>x.ok).map(x=>x.id)])];
+ const r:LevelRecord={...prev,startedAt:prev.startedAt??now,objectives,...(o.drillPassed!==undefined?{drillPassed:prev.drillPassed||o.drillPassed}:{}),...(o.quizScore!==undefined?{quizScore:Math.max(prev.quizScore??0,o.quizScore)}:{})};
+ if(status.complete&&!r.completedAt){r.completedAt=now;r.badge=L.badge.id;}
+ const levels={...(p.career?.levels??{}),[L.id]:r};
+ const nx=CAREER_LEVELS.find(l=>levels[l.id]?.completedAt===undefined);
+ return {...p,career:{levels,...(nx?{current:nx.id}:{})}};
+}
+/** 3 deterministic quiz questions for a level (rotate with seed). */
+export function levelQuiz(level:CareerLevel|CareerLevelId,seed=0):QuizQuestion[]{
+ const L=typeof level==='string'?careerLevel(level)!:level;const pool=L.quiz.flatMap(t=>QUIZ[t]??[]);if(!pool.length)return [];
+ const out:QuizQuestion[]=[];for(let i=0;out.length<Math.min(3,pool.length);i++){const q=pool[(seed+i*3)%pool.length];if(!out.includes(q))out.push(q);if(i>pool.length*3)break;}return out;
+}

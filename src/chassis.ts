@@ -2,7 +2,8 @@ import * as T from 'three';
 import {applianceModels,deviceModelLabel,internalAssemblies,realPortName,references,type InternalPartInfo,type Reference} from './references.ts';
 import type {Board,Device,Kind} from './board.ts';
 import {basePorts,carrier,deviceUnits,portMedium,ports} from './board.ts';
-import {panelSpec,usesPanelPorts,ledLegend,jackLegend,U_H,RACK_FACE_W,type Extra,type Jack,type PanelSpec} from './panels.ts';
+import {panelSpec,usesPanelPorts,ledLegend,jackLegend,U_H,RACK_FACE_W,type Extra,type Jack,type PanelSpec
+,modSig} from './panels.ts';
 import {deviceOnline,fanBays,hasDualPsu,portOptic,psuBays,psuPair,transceivers} from './hardware.ts';
 import {deviceComponents,ledState} from './anatomy.ts';
 import {physicalPortPositions} from './physicalPorts.ts';
@@ -10,7 +11,7 @@ import {portStat,poeBudget,type PortState} from './portTelemetry.ts';
 import type {Cable,CableType} from './board.ts';
 import type {OpticKind} from './hardware.ts';
 import {QSFP_OPTICS,isQsfpOptic,SFP_OPTICS,isSfpOptic} from './optics.ts';
-import {cageClass,isRj45Cable} from './cabling.ts';
+import {cageClass,isRj45Cable,CABLE_STYLE} from './cabling.ts';
 
 export type PortLive={cabled:boolean;up:boolean;disabled:boolean;media:'copper'|'fiber';optic:OpticKind};
 export type ChassisLive={online:boolean;ports:Record<string,PortLive>;psus:boolean[];psuBlank?:boolean[];pulledFan?:number;psuFailed?:boolean[];fansOut?:number[];fansFailed?:number[]};
@@ -495,7 +496,7 @@ function buildPlug(plug:T.Group,v:PortView){
  const {frame:f,kind,detail,copperInCage,slot}=plug.userData.plugRig as {frame:PortFrame;kind:RigKind;detail:boolean;copperInCage:boolean;slot:string};
  const W=f.w,H=f.h,s=Math.min(W,H);
  const part=(du:number,dv:number,dn:number,sw:number,sh:number,sd:number,mat:T.Material,name:string,boot=false)=>{const m=fbox(plug,f,du,dv,dn,sw,sh,sd,mat,name);if(boot)m.userData.plugBoot=slot;return m;};
- const cab=v.cable?sharedMat(PLUG_COLORS[v.cable],0,0,.12,.6):undefined;
+ const cab=v.cable?sharedMat((PLUG_COLORS as Record<string,number>)[v.cable]??parseInt(CABLE_STYLE[v.cable].color.slice(1),16),0,0,.12,.6):undefined;
  const rj45=(z0:number)=>{
   if(!cab)return;const d=s*1.1;
   part(0,-H*.02,z0+d/2,W*.74,H*.6,d,cab,'RJ45 boot',true);
@@ -993,7 +994,7 @@ function panelDecal(c:Ctx,s:Surface,scale:'map'|'inspect'){
  const {spec,d}=c,face=s.n.z<0?'rear':'front';
  if(face==='rear'&&!/^rear/i.test(spec.view)&&spec.shape==='rack')return;
  const f:PortFrame={c:surfPoint(s,0,0,0),u:s.u.clone(),v:s.v.clone().negate(),n:s.n.clone(),w:spec.w*s.su,h:spec.h*s.sv,lift:.35*c.q};
- decal(c.root,`${d.kind}/${d.modelKey??'legacy'}|${face}|${scale}`,f,scale==='map'?1024:2048,(g,W)=>{
+ decal(c.root,`${d.kind}/${d.modelKey??'legacy'}|${modSig(d)}|${face}|${scale}`,f,scale==='map'?1024:2048,(g,W)=>{
   const k=W/spec.w,X=(x:number)=>(x+spec.w/2)*k,Y=(y:number)=>(y+spec.h/2)*k,font=(px:number,wt=600)=>`${wt} ${Math.max(6,px*k).toFixed(1)}px Arial, Helvetica, sans-serif`;
   g.fillStyle=spec.ink||'#e9eef0';g.strokeStyle=spec.ink||'#e9eef0';
   // Vent perforation over vent fields.

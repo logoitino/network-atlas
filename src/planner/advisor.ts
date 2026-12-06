@@ -9,7 +9,7 @@ import {powerProfile} from '../power.ts';
 import {applianceModels,deviceModelLabel,isReference,type ApplianceModel,type Reference} from '../references.ts';
 
 export type RecTier='home'|'small-business'|'commercial'|'enterprise'|'datacenter';
-export type RecRequest={tier:RecTier;/** Optional vendor preference (default: best fit per tier/budget). */vendor?:'cisco'|'juniper'|'aruba'|'meta-ocp'|'mixed';users:number;wiredPerUser?:number;wifi:boolean;voice?:boolean;cameras?:number;servers?:number;sites?:number;redundancy:'none'|'basic'|'full';wanMbps?:number;growthPct?:number;budget?:'low'|'mid'|'high';dcRacks?:number;serverNicG?:10|25|100};
+export type RecRequest={tier:RecTier;/** Optional vendor preference (default: best fit per tier/budget). */vendor?:'cisco'|'juniper'|'aruba'|'meta-ocp'|'mixed'|'unifi'|'arista';users:number;wiredPerUser?:number;wifi:boolean;voice?:boolean;cameras?:number;servers?:number;sites?:number;redundancy:'none'|'basic'|'full';wanMbps?:number;growthPct?:number;budget?:'low'|'mid'|'high';dcRacks?:number;serverNicG?:10|25|100};
 export type RecItem={role:string;model:string;qty:number;why:string;alternatives:{model:string;tradeoff:string;label?:string}[];/** Display name from the catalog (brand + model), e.g. 'TP-Link Archer AX55'. */label?:string;/** Card title, e.g. '1× TP-Link Archer AX55'. */title?:string;kind?:string};
 export type Recommendation={items:RecItem[];assumptions:string[];limitations:string[];tips:string[];needs:{accessPorts:number;poeW:number;aps:number;phones:number;cameras:number;growthPct:number}};
 

@@ -10,7 +10,7 @@ import {routesFor} from '../net/engine.ts';
 import {simulateTraffic} from '../net/traffic.ts';
 import {Kit,subnet} from './kit.ts';
 import {modelSpec} from './advisor.ts';
-import {isp,wan} from './campus.ts';
+import {isp,wan,aristaKit,cat} from './campus.ts';
 import {flavorOf} from '../cli/common.ts';
 import type {NetConfig} from '../net/types.ts';
 import {applianceModels} from '../references.ts';
@@ -50,7 +50,12 @@ export function planDataCenter(req:PlanRequest):Draft&{extra:(b:import('../board
   const name=ref==='qfx5120-48y'?'Juniper QFX5120-48Y':ref==='cx-8325-jl625a'?'HPE Aruba CX 8325':'Cisco Nexus 93180YC-FX3';
   const has=(k:string)=>applianceModels.switch.some(x=>x.key===k);
   // leaf: 48×25G per rack; spine: a dedicated 100G spine when the catalog has one (36×100G Nexus 9336C-FX2, 32×100G Arista 7050CX3)
-  if(req.vendor==='mixed'&&has('arista-7280sr3-48yc8')){leaf={kind:'switch',modelKey:'arista-7280sr3-48yc8',label:'Arista 7280SR3-48YC8 leaf'};spine=has('arista-7050cx3-32s')?{kind:'switch',modelKey:'arista-7050cx3-32s',label:'Arista 7050CX3-32S spine'}:{kind:'switch',modelKey:'arista-7280sr3-48yc8',label:'Arista 7280SR3 spine'};}
+  if(req.vendor==='arista'){const a=aristaKit(),q=(m:M)=>modelSpec(String(m.reference??m.modelKey),'switch').qsfp>0;
+   leaf={...cat('switch','arista-7280sr3-48yc8',{kind:'switch',reference:'nexus-93180yc-fx3',label:'Cisco Nexus 93180YC-FX3'}),label:'Arista 7280SR3-48YC8 leaf'};
+   // spine: 7060X6 / 7050DX4 (400G/800G AI-backend class) when modelled with 100G-capable ports, else 7050CX3
+   // spine: 100G QSFP28 spine (7050CX3); the 400G/800G 7060X6 / 7050DX4 suit AI back-end fabrics with 400G NICs, not 25G racks
+   void q;spine=cat('switch','arista-7050cx3-32s',leaf);void a;}
+  else if(req.vendor==='mixed'&&has('arista-7280sr3-48yc8')){leaf={kind:'switch',modelKey:'arista-7280sr3-48yc8',label:'Arista 7280SR3-48YC8 leaf'};spine=has('arista-7050cx3-32s')?{kind:'switch',modelKey:'arista-7050cx3-32s',label:'Arista 7050CX3-32S spine'}:{kind:'switch',modelKey:'arista-7280sr3-48yc8',label:'Arista 7280SR3 spine'};}
   else{leaf={kind:'switch',reference:ref,label:`${name} leaf`};spine=ref==='nexus-93180yc-fx3'&&has('nexus-9336c-fx2')?{kind:'switch',modelKey:'nexus-9336c-fx2',label:'Cisco Nexus 9336C-FX2 spine'}:{kind:'switch',reference:ref,label:`${name} spine`};}
   server=req.vendor==='aruba'?{kind:'server',modelKey:'dl380-g11',label:'HPE ProLiant DL380 Gen11'}:{kind:'server',modelKey:'r760',label:'Dell PowerEdge R760'};
   planes=req.redundancy==='high'?4:2;
@@ -112,7 +117,9 @@ export function planDataCenter(req:PlanRequest):Draft&{extra:(b:import('../board
   try{
   // Internet edge: a border leaf peers with every spine (eBGP) and originates the default route; an edge router behind
   // it NATs the fabric to the ISP circuit. Servers reach the internet through leaf → spine → border leaf → edge.
-  const BL_AS=65199,bl=k.add('switch','border-leaf-1',1850,340,{...mk(leaf),rack:netRacks[0]});const bn=k.net(bl);bn.ipRouting=true;bn.ifaces={};
+  // Arista: 7280CR3A border leaf when modelled with SFP28 + QSFP28 ports; otherwise the leaf model doubles as border leaf
+  const bm=(()=>{if(req.vendor!=='arista')return leaf;const b=aristaKit().border,sp=modelSpec(String(b.reference??b.modelKey),'switch');return sp.sfp28>0&&sp.qsfp>0?b:leaf;})();
+  const BL_AS=65199,bl=k.add('switch','border-leaf-1',1850,340,{...mk(bm),rack:netRacks[0]});const bn=k.net(bl);bn.ipRouting=true;bn.ifaces={};
   bn.loopbacks={'0':{ip:'10.254.2.1',mask:'255.255.255.255'}};bn.bgp={asn:BL_AS,routerId:'10.254.2.1',neighbors:[],networks:[{prefix:'0.0.0.0',mask:'0.0.0.0'},{prefix:'10.254.2.1',mask:'255.255.255.255'}]};mgmtBase(bn,k.d(bl));
   spines.forEach((sp,pi)=>{const l=k.link(bl,sp,['os2-lc-lc','mpo12-os2','om4-lc-lc'],{conA:upConnLeaf,conZ:upConnSpine}),b2=2*pi;
    Object.assign(k.iface(bl,l.pa),{ip:`10.200.250.${b2+1}`,mask:P2P,routed:true,description:`to ${k.d(sp).name}`});Object.assign(k.iface(sp,l.pz),{ip:`10.200.250.${b2}`,mask:P2P,routed:true,description:'to border-leaf-1'});
@@ -124,7 +131,7 @@ export function planDataCenter(req:PlanRequest):Draft&{extra:(b:import('../board
   const ispId=isp(k,2150),wp=wan(k,ispId,er,0,req.internetMbps??10000);
   en.acls={NAT:{type:'standard',rules:[{seq:10,action:'permit',src:'10.0.0.0',srcWild:'0.255.255.255'}]}};en.nat={overload:{acl:'NAT',iface:wp}};
   k.run('border-leaf-1','EDGE-RTR-1',le.type,'Routed /31: the border leaf points its default route at the edge router and advertises 0.0.0.0/0 into the fabric with BGP.');
-  k.item('Border leaf','switch',mk(leaf),1,'Connects the fabric to the outside world: peers with every spine and originates the default route.');
+  k.item('Border leaf','switch',mk(bm),1,'Connects the fabric to the outside world: peers with every spine and originates the default route.');
   k.item('Edge router','router',{modelKey:'c8300-2n2s-4t2x'},1,'Internet edge: NAT for the fabric and the ISP hand-off (add a firewall pair for production).');
   probesExtra.push({label:'Server reaches the internet through the border leaf and edge router',from:servers[0][0],to:'8.8.8.8',expect:'reach'});
   }catch(e){warnings.push(`No internet edge: ${(e as Error).message.replace(/^planner: /,'')} — free a spine port for a border leaf.`);}

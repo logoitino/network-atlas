@@ -20,7 +20,7 @@ export type LicenceTier={name:string;unlocks:string};
 export type Confidence='datasheet'|'approx';
 
 export type DeviceSpec={
- vendor:string;model:string;sku?:string[];family?:string;osFamily?:OsFamily;licenceTiers?:LicenceTier[];
+ vendor:string;model:string;/** Other catalog keys this record answers to (hardware-agent naming variants). */keys?:string[];sku?:string[];family?:string;osFamily?:OsFamily;licenceTiers?:LicenceTier[];
  // physical
  rackUnits?:number;dimensionsMm?:{w:number;d:number;h:number};weightKg?:number;airflow?:string[];operatingTempC?:{min:number;max:number};
  psu?:{slots:number;options:PsuOption[];redundancy?:string;fixed?:boolean;/** PID shipped by default (what the lab's PSU bays hold). */default?:string};fans?:{trays:number;hotSwap:boolean};powerW?:{typical?:number;max?:number};mtbfHours?:number;

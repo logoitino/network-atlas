@@ -2,8 +2,8 @@ import {at,portMedium,cableLabel,cableTypeProblem,cableTypesForPair,carrier,CABL
 import {powerProfile} from './power.ts';
 import {deviceOnline,hasDualPsu,linkDetail,portOptic,psuPair,type OpticKind} from './hardware.ts';
 import {physicalPortForSlot,portSupportsSfp28Dac} from './physicalPorts.ts';
-import {BREAKOUT,breakoutHead,cageClass,isBreakout,nextBreakoutLane,opticChoicesFor,isRj45Cable} from './cabling.ts';
-import {QSFP_ONLY_CABLES,QSFP_OPTICS,CAGE_RATE,isSfpOptic,sfpChoices} from './optics.ts';
+import {BREAKOUT,breakoutHead,cageClass,isBreakout,nextBreakoutLane,opticChoicesFor,isRj45Cable,breakoutOptic,isServiceCable} from './cabling.ts';
+import {QSFP_ONLY_CABLES,QSFP_OPTICS,CAGE_RATE,isSfpOptic,sfpChoices,SFP_OPTICS} from './optics.ts';
 import {realPortName} from './references.ts';
 import {portProfile} from './switching.ts';
 import {jackFor} from './panels.ts';
@@ -34,7 +34,7 @@ export const cliPort=(d:Device,p:string)=>{const j=jackFor(d,p)?.label;const n=j
 const prompt=(d:Device)=>d.kind==='switch'||d.kind==='router'||d.kind==='firewall';
 
 /* ---------------- cable tray rules ---------------- */
-export const TRAY:CableType[]=['cat6-ethernet','cat6a-ethernet','cat5e-ethernet','cat8-ethernet','om3-lc-lc','om4-lc-lc','om5-lc-lc','os2-lc-lc','sfp28-dac','qsfp28-dac','qsfp56-dac','qsfpdd-dac','qsfp28-aoc','mpo12-om4','mpo12-os2','mpo16-om4','os2-sc-apc','osfp-dac','qsfp28-4x25g-dac','qsfpdd-2x100g-dac','stack-cable'];
+export const TRAY:CableType[]=['cat6-ethernet','cat6a-ethernet','cat5e-ethernet','cat8-ethernet','cat6a-sftp','cat6-slim28','om3-lc-lc','om4-lc-lc','om5-lc-lc','os2-lc-lc','sfp28-dac','qsfp28-dac','qsfp56-dac','qsfpdd-dac','qsfp28-aoc','mpo12-om4','mpo12-os2','mpo12-om5','mpo16-om4','mpo24-om4','os2-sc-apc','os2-armored-osp','osfp-dac','qsfpdd-aec','osfp-aec','mpo12-lc-harness-om4','mpo12-lc-harness-os2','qsfpdd-4x100g-dac','qsfpdd-4x100g-aoc','osfp-2x400g-dac','osfp-8x100g-dac','qsfp28-4x25g-dac','qsfpdd-2x100g-dac','stack-cable'];
 /** `optic` is the module to seat (undefined = keep what is there); `choices` are every QSFP optic that fits, preferred first. */
 export type Accept={ok:boolean;reason:string;optic?:OpticKind;choices?:OpticKind[]};
 /** Can one end of this cable type plug into this port? Seats the transceiver a real tech would insert. */
@@ -48,10 +48,12 @@ export function acceptsCable(b:Board,e:Endpoint,type:CableType):Accept{
   const isHead=Boolean(cls0&&bo.head.includes(cls0)),isLeg=Boolean((cls0??conn)&&bo.leg.includes((cls0??conn)!));
   if(!isHead&&!isLeg)return {ok:false,reason:`${CABLE_TYPES[type].label} plugs into a ${bo.head.join('/')} head port or a ${bo.leg.join('/')} leg port; ${name} is ${conn??'not a cage'}.`};
   if(on.length&&!(isHead&&on.every(c=>c.type===type)&&on.length<bo.legs))return {ok:false,reason:`${name} already has a cable.`};
-  const want:OpticKind=isHead?(cls0==='QSFP-DD'?'DAC400':'DAC100'):cls0==='QSFP28'||cls0==='QSFP56'?'DAC100':'DAC';
+  const want=breakoutOptic(type,(cls0??conn)!,isHead);
+  if(!want)return {ok:false,reason:`${CABLE_TYPES[type].label} has no module for ${name} (${cls0??conn}).`};
   return {ok:true,reason:'',optic:portOptic(d,e.port)===want?undefined:want};
  }
  if(cableAt(b,e))return {ok:false,reason:`${name} already has a cable.`};
+ if(isServiceCable(type))return {ok:false,reason:`${CABLE_TYPES[type].label} is a console/power cord. Console and power jacks are drawn on the faceplates but are not lab data ports, so the cord cannot be patched here (see its spec in the cable inspector).`};
  if(type==='os2-sc-apc'){
   if(conn==='PON')return {ok:true,reason:''};
   if(conn==='SFP'||conn==='SFP+'||conn==='SFP28'){const cur=portOptic(d,e.port);return {ok:true,reason:'',optic:cur==='GPON-OLT'||cur==='GPON-ONT'?undefined:'GPON-OLT',choices:['GPON-OLT','GPON-ONT']};}
@@ -64,6 +66,8 @@ export function acceptsCable(b:Board,e:Endpoint,type:CableType):Accept{
   if(portMedium(d,e.port)==='copper'&&conn==='RJ45')return {ok:true,reason:''};
   // A management jack that is a simulated slot (server BMC/iDRAC/iLO NIC) is a real RJ-45 1G port: cable it to the OOB switch.
   if(conn==='management')return {ok:true,reason:''};
+  // SFP/SFP+/SFP28 cage: seat a copper module (1000BASE-T SFP or 10GBASE-T SFP+) and take the RJ-45 cord.
+  if(conn==='SFP'||conn==='SFP+'||conn==='SFP28'||conn==='SFP56'){const rates=p?.opticalRates??[1],cur=portOptic(d,e.port),choices=(['T10G','T1G'] as const).filter(o=>SFP_OPTICS[o].rates.some(r=>rates.includes(r)));if(choices.length)return {ok:true,reason:'',optic:(choices as readonly string[]).includes(cur)?undefined:choices[0],choices:[...choices]};}
   return {ok:false,reason:`${CABLE_TYPES[type].label} needs an RJ-45 jack; ${name} is ${conn==='LC'?'an LC fiber adapter':`a${conn==='SFP28'||conn==='SFP'||conn==='SFP+'?'n':''} ${conn??'different'} cage`}.`};
  }
  if(portMedium(d,e.port)!=='fiber')return {ok:false,reason:`${name} is a copper RJ-45 jack. ${CABLE_TYPES[type].label} plugs into transceiver cages or LC adapters.`};

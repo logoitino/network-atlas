@@ -313,3 +313,64 @@ test('reporting: endpoints vs planned users, oversubscription tiers, split margi
  const txt=cableDescription(rb2,j,cableLength(rb2,j));assert.match(txt,/duplex LC jumper/);assert.doesNotMatch(txt,/MPO/);
  assert.ok(portLabel(b,pc,'Cu1').length>0);
 });
+
+import {pathPerformance,mcsFor,ENCAP_OVERHEAD} from '../src/path/performance.ts';
+
+test('performance: TCP estimate, jitter, firewall limits, MTU/overlay, ranked limiters on every tier',()=>{
+ for(const t of TIERS){
+  const b=planNetwork(defaultRequest(t)).board,src=b.devices.find(d=>d.kind==='workstation')??b.devices.find(d=>d.kind==='server')!;
+  const r=pathReport(b,src.id,'internet'),p=r.performance!;assert.ok(p,`${t}: performance`);
+  assert.ok(p.tcp.mbps>0&&p.tcp.mbps<=Math.max(p.tcp.bottleneckMbps,p.tcp.windowMbps,p.tcp.mathisMbps),`${t}: tcp ${p.tcp.mbps}`);
+  assert.equal(p.tcp.mbps,Math.min(...p.limiters.filter(l=>/Narrowest|window|loss|throughput|airtime/i.test(l.factor)).map(l=>l.mbps),p.tcp.mbps));
+  assert.ok(p.tcp.bottleneckMbps<= (r.totals.bottleneck?.mbps??Infinity),'goodput ≤ line rate');
+  assert.ok(p.jitter.loadedMs>=p.jitter.idleMs);
+  assert.equal(p.mtu.pathMtu,1500);assert.equal(p.mtu.encap,'none');
+  assert.ok(p.limiters.length>=3);for(let i=1;i<p.limiters.length;i++)assert.ok(p.limiters[i].mbps>=p.limiters[i-1].mbps,'ranked ascending');
+  for(const f of p.failures)assert.ok(f.title&&f.detail&&['high','medium','low'].includes(f.severity));
+  if(t!=='home')assert.ok(p.firewalls.some(f=>f.plainGbps||f.inspectedGbps),`${t}: firewall throughput from specs`);
+ }
+ // window ÷ RTT: 64 KiB over a 20 ms path ≈ 26 Mb/s
+ const b=planNetwork(defaultRequest('home')).board,pc=b.devices.find(d=>d.kind==='workstation')!;
+ const small=pathReport(b,pc.id,'internet',undefined,{rwndBytes:65535}).performance!;assert.ok(small.tcp.windowMbps>20&&small.tcp.windowMbps<30,`${small.tcp.windowMbps}`);assert.match(small.tcp.limitedBy,/window/);
+ // VXLAN on a 1500 B underlay fragments; jumbo underlay does not
+ const vx=pathReport(b,pc.id,'internet',undefined,{encap:'vxlan'}).performance!;assert.equal(vx.mtu.overheadB,ENCAP_OVERHEAD.vxlan.bytes);assert.equal(vx.mtu.fragmentation,true);assert.ok(vx.limiters.some(l=>/VXLAN/.test(l.factor)));
+ const jb={...b,devices:b.devices.map(d=>({...d,net:{...d.net,ifaces:Object.fromEntries(Object.entries(d.net?.ifaces??{}).map(([k,v])=>[k,{...v,mtu:9216}]))}}))};
+ const r2=pathReport(jb,pc.id,'internet',undefined,{encap:'vxlan'});
+ if(r2.performance!.mtu.pathMtu>=1550)assert.equal(r2.performance!.mtu.fragmentation,false);
+ assert.ok(vx.mssBytes<small.mssBytes,'overlay shrinks MSS');
+});
+
+test('performance: Wi-Fi airtime from RSSI → MCS, co-channel and client sharing',()=>{
+ assert.deepEqual(mcsFor(-48),{mcs:11,phyMbps:1201});assert.equal(mcsFor(-90).mcs,-1);assert.ok(mcsFor(-70).phyMbps<mcsFor(-55).phyMbps);
+ assert.equal(mcsFor(-48,160).phyMbps,2402);
+ const b=planNetwork(defaultRequest('home')).board;
+ const lap=b.devices.find(d=>/LAPTOP-1/.test(d.name))!,ap=b.devices.find(d=>d.kind==='ap')!;
+ ap.net={...ap.net,ssids:[{name:'Home',vlan:1,security:'wpa2',psk:'secret123'}]};lap.net={...lap.net,wifi:{ssid:'Home',psk:'secret123'}};
+ b.cables=b.cables.filter(c=>c.a.device!==lap.id&&c.b.device!==lap.id);
+ const p=pathReport(b,lap.id,'internet').performance!;
+ assert.ok(p.wifi&&p.wifi.effectiveMbps>0&&p.wifi.effectiveMbps<p.wifi.phyMbps);assert.equal(p.wifi.rssiSource,'assumed');
+ assert.ok(p.limiters.some(l=>/Wi-Fi airtime/.test(l.factor)));assert.ok(p.jitter.idleMs>0.5,'Wi-Fi adds idle jitter');
+ // without the radio hop the same report is wired-only
+ assert.equal(pathPerformance(b,{...pathReport(b,b.devices.find(d=>d.name==='PC-1')!.id,'internet')}).wifi,undefined);
+});
+
+test('failure causes: thin optical margin, single PSU, speed step-down, gateway without redundancy',()=>{
+ const b=planNetwork(defaultRequest('commercial')).board,pc=b.devices.find(d=>d.name==='PC-1')!;
+ const p=pathReport(b,pc.id,'internet').performance!;
+ assert.ok(p.failures.some(f=>/first-hop redundancy|single PSU|step-down|Dirty-connector/.test(f.title)),p.failures.map(f=>f.title).join('\n'));
+ // stretch an uplink: its optical margin collapses and a dirty-connector risk appears
+ const up=b.cables.find(c=>c.type==='om4-lc-lc')!;const long=setCableLength(b,up.id,380);
+ const lr=pathReport(long,pc.id,'internet').performance!;
+ const onPath=pathReport(long,pc.id,'internet').hops.some(h=>h.link?.cableId===up.id);
+ if(onPath)assert.ok(lr.failures.some(f=>f.cableId===up.id&&/Dirty-connector/.test(f.title)));
+});
+
+import {injectFault} from '../src/net/faults.ts';
+test('failure causes use the engine fault catalog and flag injected faults on the path',()=>{
+ const b=planNetwork(defaultRequest('commercial')).board,pc=b.devices.find(d=>d.name==='PC-1')!;
+ const r=pathReport(b,pc.id,'internet');const fibre=r.hops.find(h=>h.link?.budget?.optical)!.link!.cableId!;
+ const withCat=r.performance!.failures.filter(f=>f.cause&&f.fix);assert.ok(withCat.length>0,'catalog symptoms/fix attached');
+ const hurt=injectFault(b,'dirty-connector',{cable:fibre});
+ const f=pathReport(hurt,pc.id,'internet').performance!.failures[0];
+ assert.equal(f.active,true);assert.equal(f.cableId,fibre);assert.match(f.title,/Active fault: .*connector/i);assert.ok(f.fix);
+});

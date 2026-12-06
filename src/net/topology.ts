@@ -30,6 +30,7 @@ import {isIp,ip2n,netOf,sameNet,wildcardMatch,maskLen,defaultMask} from './ip.ts
 import {headers,type Pdu} from './pdu.ts';
 import {limitsOf,poePlan,copperCap,specVersion,type PoeGrant} from './limits.ts';
 import {linkPhys,copperLength as physCopper,thermalIssues,type PhysIssue} from './phys.ts';
+import {faultOn,faultsOf} from './faults.ts';
 
 export const BCAST='ff:ff:ff:ff:ff:ff';
 export const HOST_KINDS=new Set(['workstation','server','ap','phone']);
@@ -181,6 +182,10 @@ function buildLinks(b:Board){
   if(cl.state==='errors'&&l.up){l.eff=(l.eff??1)*cl.eff!;l.reason=`${l.reason} ${cl.reason}.`;physOut.push({kind:'copper',severity:'warning',device:l.a.dev.id,port:l.a.port,peer:l.b.dev.id,cable:cb.id,eff:cl.eff,crcPerMin:300,title:`${lenM} m copper run ${l.a.dev.name}–${l.b.dev.name} beyond 100 m`,detail:`${cl.reason}. The link is up but marginal.`,log:`%ETH-4-CRC: ${l.a.port}: input CRC errors rising (channel ${lenM} m)`});}}
  // physical layer: FEC, speed/duplex negotiation, optical margin and damage, flaps
  for(const l of links){if(!l.up||l.stack||l.wifi||l.cables.length<1)continue;const cb=cabById.get(l.cables[0]);if(!cb)continue;
+  if(faultOn(b,'mpo-polarity',cb.id)){l.up=false;l.reason='No light received: Tx is connected to Tx (MPO type A/B polarity or uncrossed LC duplex).';continue;}
+  if(faultOn(b,'wavelength-mismatch',cb.id)){l.up=false;l.reason='Optic mismatch: 850 nm SR on one end, 1310 nm LR on the other — no PCS lock.';continue;}
+  if(faultOn(b,'unidirectional',cb.id)){const udld=[l.a,l.b].some(e=>(e.dev.net?.ifaces?.[e.port] as {udld?:string}|undefined)?.udld||(e.dev.net as {udld?:string}|undefined)?.udld);l.up=false;
+   l.reason=udld?'err-disabled by UDLD: unidirectional link detected (the far end never echoes our probes).':'Unidirectional link: one fibre strand is broken, so frames only cross one way (the port may still show up/up; enable UDLD).';if(udld){errDisPhys.add(pk(l.a.dev.id,l.a.port));}continue;}
   for(const x of linkPhys(b,l.a,l.b,cb,l.speed,flapDetect)){physOut.push(x);if(x.down){l.up=false;l.reason=x.title+(x.errDisabled?' (err-disabled)':'')+'.';if(x.errDisabled)errDisPhys.add(pk(x.device,x.port!));}else if(x.eff!==undefined){l.eff=(l.eff??1)*x.eff;l.reason=`${l.reason} ${x.title}.`;}}}
  // thermal: shutdown takes the device's links down, throttling halves their forwarding rate
  for(const x of thermalIssues(b)){physOut.push(x);for(const l of links){if(l.a.dev.id!==x.device&&l.b.dev.id!==x.device)continue;if(x.down&&l.up){l.up=false;l.reason=x.title+'.';}else if(x.eff!==undefined&&l.up){l.eff=(l.eff??1)*x.eff;}}}
@@ -192,8 +197,8 @@ function buildLinks(b:Board){
  const linkAt=new Map<string,Link>();for(const l of links){linkAt.set(l.a.dev.id+'|'+l.a.port,l);linkAt.set(l.b.dev.id+'|'+l.b.port,l);}
  for(const g of poe){if(g.grant==='none'){const l=linkAt.get(g.switch+'|'+g.port);if(l&&l.up){l.up=false;l.reason=`No PoE power for ${b.devices.find(d=>d.id===g.device)?.name}: ${g.reason}.`;}}}
  const unpoweredAp=new Set(poe.filter(g=>g.grant==='none').map(g=>g.device)),reducedAp=new Set(poe.filter(g=>g.grant==='reduced').map(g=>g.device));
- for(const w of wifiAssociations(b)){if(!w.ap||unpoweredAp.has(w.ap.id))continue;const cabled=ports(w.client).some(p=>upEnd.has(w.client.id+'|'+p));if(cabled)continue;
-  links.push({id:`wifi:${w.client.id}`,cables:[],a:{dev:w.client,port:'WLAN'},b:{dev:w.ap,port:`SSID:${w.ssid}`},up:true,reason:`Wi-Fi ${w.reason}${reducedAp.has(w.ap.id)?' (AP in PoE reduced-power mode: fewer radios)':''}`,speed:reducedAp.has(w.ap.id)?600:1200,stack:false,wifi:{ssid:w.ssid,vlan:w.vlan!}});}
+ for(const w of wifiAssociations(b)){if(!w.ap||unpoweredAp.has(w.ap.id))continue;const cci=faultOn(b,'wifi-interference',w.ap.id);const cabled=ports(w.client).some(p=>upEnd.has(w.client.id+'|'+p));if(cabled)continue;
+  links.push({id:`wifi:${w.client.id}`,cables:[],a:{dev:w.client,port:'WLAN'},b:{dev:w.ap,port:`SSID:${w.ssid}`},up:true,reason:`Wi-Fi ${w.reason}${reducedAp.has(w.ap.id)?' (AP in PoE reduced-power mode: fewer radios)':''}`,speed:reducedAp.has(w.ap.id)?600:1200,...(cci?{eff:0.2}:{}),stack:false,wifi:{ssid:w.ssid,vlan:w.vlan!}});}
  for(const d of b.devices)for(const p of stackPeers(b,d))if(d.id<p.id)links.push({id:`stack:${d.id}:${p.id}`,cables:[],a:{dev:d,port:'Stack:'+p.id},b:{dev:p,port:'Stack:'+d.id},up:true,reason:'Stack backplane up.',speed:480000,stack:true});
  return links;
 }
@@ -434,7 +439,8 @@ function buildRouting(c:Ctx){
  for(const {i} of oif.values()){if(isPassive(i.dev,i))continue;const r=deliver(c,null,null,i,{src:i.mac,dst:'01:00:5e:00:00:05',kind:'OSPF',summary:'',l3:[]});hears.set(i.key,new Set(r.map(x=>x.key)));}
  for(const d of routers)c.rid.set(d.id,routerId(d,c.ifs.get(d.id)!));
  const prio=(i:L3If)=>i.dev.net?.ifaces?.[i.port??'']?.ospfPriority??1;
- const compatible=(i:L3If,me:{i:L3If;area:number},k:string)=>{const o=oif.get(k);return !!o&&o.i.dev!==i.dev&&!isPassive(o.i.dev,o.i)&&o.area===me.area&&o.i.mask===i.mask&&sameNet(o.i.ip!,i.ip!,i.mask!)&&!!hears.get(k)?.has(i.key);};
+ const mtuOf=(x:L3If)=>{const v=/^Vlan(\d+)$/i.exec(x.name)?.[1];return (v?(x.dev.net?.svis?.[v] as {mtu?:number}|undefined)?.mtu:x.port?(x.dev.net?.ifaces?.[x.port] as {mtu?:number}|undefined)?.mtu:undefined)??1500;};
+ const compatible=(i:L3If,me:{i:L3If;area:number},k:string)=>{const o=oif.get(k);return !!o&&o.i.dev!==i.dev&&mtuOf(o.i)===mtuOf(i)&&!isPassive(o.i.dev,o.i)&&o.area===me.area&&o.i.mask===i.mask&&sameNet(o.i.ip!,i.ip!,i.mask!)&&!!hears.get(k)?.has(i.key);};
  for(const d of routers){
   const adj:Adj[]=[];
   for(const i of c.ifs.get(d.id)!){const me=oif.get(i.key);if(!me||isPassive(d,i))continue;
@@ -486,7 +492,7 @@ function buildRouting(c:Ctx){
  const owner=(ip:string)=>{for(const d of bgpRouters)for(const i of c.ifs.get(d.id)!)if(i.ip===ip&&i.up)return {d,i};};
  const sessions=new Map<string,{peer:Device;ip:string;ebgp:boolean;iface:string}[]>();
  for(const d of bgpRouters){const s:{peer:Device;ip:string;ebgp:boolean;iface:string}[]=[];
-  for(const n of d.net!.bgp!.neighbors??[]){if(!isIp(n.ip))continue;const o=owner(n.ip);if(!o||o.d.net!.bgp!.asn!==n.remoteAs)continue;const iface=viaIf(pre.get(d.id)!.filter(r=>r.code==='C'),n.ip);if(!iface)continue;
+  for(const n of d.net!.bgp!.neighbors??[]){if(!isIp(n.ip))continue;const o=owner(n.ip);if(!o||o.d.net!.bgp!.asn!==n.remoteAs)continue;if(faultOn(c.b,'bgp-flap',d.id,o.d.id))continue; /* session flapping: down at this instant, routes withdrawn */const iface=viaIf(pre.get(d.id)!.filter(r=>r.code==='C'),n.ip);if(!iface)continue;
    const myIp=c.ifs.get(d.id)!.find(i=>i.name===iface)?.ip;if(!o.d.net!.bgp!.neighbors?.some(x=>x.ip===myIp&&x.remoteAs===d.net!.bgp!.asn))continue;s.push({peer:o.d,ip:n.ip,ebgp:n.remoteAs!==d.net!.bgp!.asn,iface});}
   sessions.set(d.id,s);c.bgpUp.set(d.id,s.map(x=>x.ip));}
  const cfgNbrs=(d:Device)=>(d.net!.bgp!.neighbors??[]).filter(n=>isIp(n.ip));
@@ -516,7 +522,7 @@ function buildRouting(c:Ctx){
 /** Longest-prefix match; equal-cost paths are chosen per flow by a deterministic hash of src/dst. */
 export function lookupRoute(c:Ctx,d:Device,ip:string,src=''):RouteEntry|undefined{let best:RouteEntry[]=[];
  for(const r of c.rib.get(d.id)??[])if(sameNet(ip,r.prefix,r.mask)){const l=maskLen(r.mask),bl=best.length?maskLen(best[0].mask):-1;if(l>bl)best=[r];else if(l===bl&&r.code!=='L'&&best[0].code!=='L')best.push(r);}
- return best.length<=1?best[0]:best[flowHash(src,ip,c.rid.get(d.id)??d.name)%best.length];}
+ return best.length<=1?best[0]:best[flowHash(src,ip,faultsOf(c.b).some(f=>f.cause==='ecmp-polarization')?'':c.rid.get(d.id)??d.name)%best.length];}
 /** All equal-cost routes a device holds toward `ip` (the ECMP set). */
 export function ecmpRoutes(c:Ctx,d:Device,ip:string):RouteEntry[]{let best:RouteEntry[]=[];
  for(const r of c.rib.get(d.id)??[])if(sameNet(ip,r.prefix,r.mask)){const l=maskLen(r.mask),bl=best.length?maskLen(best[0].mask):-1;if(l>bl)best=[r];else if(l===bl&&r.code!=='L'&&best[0].code!=='L')best.push(r);}

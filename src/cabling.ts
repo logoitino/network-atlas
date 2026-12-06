@@ -2,7 +2,7 @@ import {at,medium,portMedium,ports,type Board,type Cable,type Device,type Endpoi
 import type {OpticKind} from './hardware.ts';
 import {endpointConnectorText,physicalPortForSlot,portSupportsSfp28Dac,type PhysicalPort} from './physicalPorts.ts';
 import {META_SLOTS,STACK_FAMILY,patchPartner} from './panels.ts';
-import {DEFAULT_CAGE_OPTIC,QSFP_ONLY_CABLES,QSFP_OPTICS,SFP_OPTICS,isCageClass,isQsfpOptic,isSfpOptic,opticFitsCage,qsfpChoices,sameFibreFamily,sfpChoices,type CageClass,type QsfpOptic} from './optics.ts';
+import {type SfpOptic,DEFAULT_CAGE_OPTIC,QSFP_ONLY_CABLES,QSFP_OPTICS,SFP_OPTICS,isCageClass,isQsfpOptic,isSfpOptic,opticFitsCage,qsfpChoices,sameFibreFamily,sfpChoices,type CageClass,type QsfpOptic} from './optics.ts';
 
 // `media` is the v1 slot lane. A DAC goes in a transceiver (Fo) slot but is copper.
 export const CABLE_TYPES={
@@ -21,18 +21,41 @@ export const CABLE_TYPES={
  'qsfp28-4x25g-dac':{label:'QSFP28 → 4 × SFP28 breakout DAC',media:'fiber',material:'copper',connector:'QSFP28 to 4 × SFP28',category:'Breakout'},
  'qsfpdd-2x100g-dac':{label:'QSFP-DD → 2 × QSFP28 breakout DAC',media:'fiber',material:'copper',connector:'QSFP-DD to 2 × QSFP28',category:'Breakout'},
  'cat5e-ethernet':{label:'Cat5e Ethernet',media:'copper',material:'copper',connector:'RJ-45 to RJ-45',category:'Copper'},
- 'cat8-ethernet':{label:'Cat8 Ethernet (S/FTP, 30 m)',media:'copper',material:'copper',connector:'RJ-45 to RJ-45',category:'Copper'},
+ 'cat8-ethernet':{label:'Cat8.1 Ethernet (S/FTP, RJ-45, 30 m)',media:'copper',material:'copper',connector:'RJ-45 to RJ-45',category:'Copper'},
  'om3-lc-lc':{label:'OM3 multimode duplex',media:'fiber',material:'fiber',connector:'LC-LC',category:'Fiber'},
  'om5-lc-lc':{label:'OM5 wideband multimode duplex',media:'fiber',material:'fiber',connector:'LC-LC',category:'Fiber'},
  'mpo16-om4':{label:'MPO-16 OM4 multimode trunk (400G-SR8)',media:'fiber',material:'fiber',connector:'MPO-16 to MPO-16 (Type B)',category:'Fiber'},
  'os2-sc-apc':{label:'OS2 SC/APC simplex drop (GPON)',media:'fiber',material:'fiber',connector:'SC/APC to SC/APC (simplex)',category:'Fiber'},
  'osfp-dac':{label:'OSFP 800G passive DAC',media:'fiber',material:'copper',connector:'OSFP to OSFP',category:'Direct attach'},
+ 'cat6a-sftp':{label:'Cat6A S/FTP shielded Ethernet',media:'copper',material:'copper',connector:'RJ-45 (shielded) to RJ-45',category:'Copper'},
+ 'cat6-slim28':{label:'Cat6 slim patch (28 AWG)',media:'copper',material:'copper',connector:'RJ-45 to RJ-45',category:'Copper'},
+ 'mpo12-om5':{label:'MPO-12 OM5 wideband trunk',media:'fiber',material:'fiber',connector:'MPO-12 to MPO-12',category:'Fiber'},
+ 'mpo24-om4':{label:'MPO-24 OM4 multimode trunk',media:'fiber',material:'fiber',connector:'MPO-24 to MPO-24',category:'Fiber'},
+ 'mpo12-lc-harness-om4':{label:'MPO-12 → 4 × LC duplex harness (OM4, 8 fibres)',media:'fiber',material:'fiber',connector:'MPO-12 to 4 × LC duplex',category:'Breakout'},
+ 'mpo12-lc-harness-os2':{label:'MPO-12 APC → 4 × LC duplex harness (OS2, 8 fibres)',media:'fiber',material:'fiber',connector:'MPO-12 APC to 4 × LC duplex',category:'Breakout'},
+ 'qsfpdd-4x100g-dac':{label:'QSFP-DD 400G → 4 × QSFP56 100G breakout DAC',media:'fiber',material:'copper',connector:'QSFP-DD to 4 × QSFP56',category:'Breakout'},
+ 'qsfpdd-4x100g-aoc':{label:'QSFP-DD 400G → 4 × 100G breakout AOC',media:'fiber',material:'fiber',connector:'QSFP-DD to 4 × QSFP56/QSFP28',category:'Breakout'},
+ 'osfp-2x400g-dac':{label:'OSFP 800G → 2 × QSFP-DD 400G breakout DAC',media:'fiber',material:'copper',connector:'OSFP to 2 × QSFP-DD',category:'Breakout'},
+ 'osfp-8x100g-dac':{label:'OSFP 800G → 8 × QSFP28 100G breakout DAC',media:'fiber',material:'copper',connector:'OSFP to 8 × QSFP28',category:'Breakout'},
+ 'qsfpdd-aec':{label:'QSFP-DD 400G active electrical cable (AEC)',media:'fiber',material:'copper',connector:'QSFP-DD to QSFP-DD (retimed copper)',category:'Direct attach'},
+ 'osfp-aec':{label:'OSFP 800G active electrical cable (AEC)',media:'fiber',material:'copper',connector:'OSFP to OSFP (retimed copper)',category:'Direct attach'},
+ 'os2-armored-osp':{label:'OS2 armored outside-plant cable (LC terminated)',media:'fiber',material:'fiber',connector:'LC-LC (armored, OSP)',category:'Fiber'},
+ 'console-rollover':{label:'RJ-45 rollover console cable (RS-232)',media:'copper',material:'copper',connector:'RJ-45 console to DB9 / USB-serial',category:'Service'},
+ 'console-usbc':{label:'USB-C console cable',media:'copper',material:'copper',connector:'USB-C to USB-A/USB-C',category:'Service'},
+ 'pwr-c13-c14':{label:'Power cord IEC C13 → C14 (10 A)',media:'copper',material:'copper',connector:'C13 to C14',category:'Power'},
+ 'pwr-c19-c20':{label:'Power cord IEC C19 → C20 (16 A)',media:'copper',material:'copper',connector:'C19 to C20',category:'Power'},
+ 'pwr-nema515-c13':{label:'Power cord NEMA 5-15P → C13 (wall outlet)',media:'copper',material:'copper',connector:'NEMA 5-15P to C13',category:'Power'},
+ 'pwr-l630-c19':{label:'Power cord NEMA L6-30P → C19 (208 V 30 A)',media:'copper',material:'copper',connector:'NEMA L6-30P to C19',category:'Power'},
 } as const satisfies Record<string,{label:string;media:Cable['media'];material:Cable['media'];connector:string;category:string}>;
 export type CableType=keyof typeof CABLE_TYPES;
-type FiberType='om3-lc-lc'|'om4-lc-lc'|'om5-lc-lc'|'os2-lc-lc';
-export const isLcFiber=(t:CableType|undefined):t is FiberType=>t==='om3-lc-lc'||t==='om4-lc-lc'||t==='om5-lc-lc'||t==='os2-lc-lc';
+type FiberType='om3-lc-lc'|'om4-lc-lc'|'om5-lc-lc'|'os2-lc-lc'|'os2-armored-osp';
+export const isLcFiber=(t:CableType|undefined):t is FiberType=>t==='om3-lc-lc'||t==='om4-lc-lc'||t==='om5-lc-lc'||t==='os2-lc-lc'||t==='os2-armored-osp';
+/** Console and power cords: documented, but service jacks are not lab data ports (never part of the data plane). */
+export const isServiceCable=(t:CableType|undefined):boolean=>Boolean(t&&(t.startsWith('console-')||t.startsWith('pwr-')));
+/** MPO trunks whose polarity (TIA-568.3-D Type A/B/C) matters on a direct optic-to-optic link. */
+export const isMpoTrunk=(t:CableType|undefined):boolean=>t==='mpo12-om4'||t==='mpo12-os2'||t==='mpo12-om5'||t==='mpo16-om4'||t==='mpo24-om4';
 /** RJ-45 copper patch cords (all mate RJ-45 data jacks; category limits speed/reach, checked by the reach engine). */
-export const isRj45Cable=(t:CableType|undefined):boolean=>t==='cat5e-ethernet'||t==='cat6-ethernet'||t==='cat6a-ethernet'||t==='cat8-ethernet';
+export const isRj45Cable=(t:CableType|undefined):boolean=>t==='cat5e-ethernet'||t==='cat6-ethernet'||t==='cat6a-ethernet'||t==='cat8-ethernet'||t==='cat6a-sftp'||t==='cat6-slim28';
 const cableTypes=Object.keys(CABLE_TYPES) as CableType[];
 export const cableTypeIsValid=(v:unknown):v is CableType=>typeof v==='string'&&Object.hasOwn(CABLE_TYPES,v);
 export const cableLabel=(c:Pick<Cable,'type'|'media'>):string=>c.type?CABLE_TYPES[c.type].label:c.media==='fiber'?'Fiber cable':'Copper cable';
@@ -60,12 +83,41 @@ export const CABLE_STYLE:Record<CableType,{color:string;connector:string;label:s
  'stack-cable':{color:'#4b5563',connector:'Stack',label:CABLE_TYPES['stack-cable'].label,short:'Stack'},
  'qsfp28-4x25g-dac':{color:'#1f2937',connector:'QSFP28 ⇉ 4×SFP28',label:CABLE_TYPES['qsfp28-4x25g-dac'].label,short:'4×25G BO'},
  'qsfpdd-2x100g-dac':{color:'#111827',connector:'QSFP-DD ⇉ 2×QSFP28',label:CABLE_TYPES['qsfpdd-2x100g-dac'].label,short:'2×100G BO'},
+ 'cat6a-sftp':{color:'#3f3a8f',connector:'RJ-45 shielded',label:CABLE_TYPES['cat6a-sftp'].label,short:'Cat6A S/FTP'},
+ 'cat6-slim28':{color:'#60a5fa',connector:'RJ-45',label:CABLE_TYPES['cat6-slim28'].label,short:'Cat6 slim'},
+ 'mpo12-om5':{color:'#65a30d',connector:'MPO-12',label:CABLE_TYPES['mpo12-om5'].label,short:'MPO OM5'},
+ 'mpo24-om4':{color:'#6d28d9',connector:'MPO-24',label:CABLE_TYPES['mpo24-om4'].label,short:'MPO-24 OM4'},
+ 'mpo12-lc-harness-om4':{color:'#a855f7',connector:'MPO⇉4×LC',label:CABLE_TYPES['mpo12-lc-harness-om4'].label,short:'MPO→4×LC OM4'},
+ 'mpo12-lc-harness-os2':{color:'#ca8a04',connector:'MPO APC⇉4×LC',label:CABLE_TYPES['mpo12-lc-harness-os2'].label,short:'MPO→4×LC OS2'},
+ 'qsfpdd-4x100g-dac':{color:'#0f172a',connector:'QSFP-DD⇉4×QSFP56',label:CABLE_TYPES['qsfpdd-4x100g-dac'].label,short:'400G→4×100G DAC'},
+ 'qsfpdd-4x100g-aoc':{color:'#f97316',connector:'QSFP-DD⇉4×100G',label:CABLE_TYPES['qsfpdd-4x100g-aoc'].label,short:'400G→4×100G AOC'},
+ 'osfp-2x400g-dac':{color:'#020617',connector:'OSFP⇉2×QSFP-DD',label:CABLE_TYPES['osfp-2x400g-dac'].label,short:'800G→2×400G DAC'},
+ 'osfp-8x100g-dac':{color:'#1e293b',connector:'OSFP⇉8×QSFP28',label:CABLE_TYPES['osfp-8x100g-dac'].label,short:'800G→8×100G DAC'},
+ 'qsfpdd-aec':{color:'#0f766e',connector:'QSFP-DD AEC',label:CABLE_TYPES['qsfpdd-aec'].label,short:'400G AEC'},
+ 'osfp-aec':{color:'#115e59',connector:'OSFP AEC',label:CABLE_TYPES['osfp-aec'].label,short:'800G AEC'},
+ 'os2-armored-osp':{color:'#b45309',connector:'LC duplex',label:CABLE_TYPES['os2-armored-osp'].label,short:'OS2 armored OSP'},
+ 'console-rollover':{color:'#38bdf8',connector:'RJ-45 rollover',label:CABLE_TYPES['console-rollover'].label,short:'Console RJ-45'},
+ 'console-usbc':{color:'#64748b',connector:'USB-C',label:CABLE_TYPES['console-usbc'].label,short:'Console USB-C'},
+ 'pwr-c13-c14':{color:'#111827',connector:'C13',label:CABLE_TYPES['pwr-c13-c14'].label,short:'C13/C14'},
+ 'pwr-c19-c20':{color:'#1f2937',connector:'C19',label:CABLE_TYPES['pwr-c19-c20'].label,short:'C19/C20'},
+ 'pwr-nema515-c13':{color:'#374151',connector:'NEMA 5-15P',label:CABLE_TYPES['pwr-nema515-c13'].label,short:'NEMA 5-15'},
+ 'pwr-l630-c19':{color:'#4b5563',connector:'L6-30P',label:CABLE_TYPES['pwr-l630-c19'].label,short:'L6-30/C19'},
 };
 /** Breakout cable legs: one high-speed cage on the head end fans out to N lower-speed cages. */
-export const BREAKOUT:Partial<Record<CableType,{legs:number;head:CageClass[];leg:string[];legRate:number}>>={
+/** headOptic / legOptic: the module each end needs (harnesses use real optics; DACs default to DAC plugs). */
+export type BreakoutSpec={legs:number;head:CageClass[];leg:string[];legRate:number;headOptic?:Partial<Record<string,OpticKind>>;legOptic?:Partial<Record<string,OpticKind>>};
+export const BREAKOUT:Partial<Record<CableType,BreakoutSpec>>={
  'qsfp28-4x25g-dac':{legs:4,head:['QSFP28','QSFP56','QSFP-DD'],leg:['SFP28'],legRate:25},
  'qsfpdd-2x100g-dac':{legs:2,head:['QSFP-DD'],leg:['QSFP28','QSFP56'],legRate:100},
+ 'qsfpdd-4x100g-dac':{legs:4,head:['QSFP-DD'],leg:['QSFP56'],legRate:100,headOptic:{'QSFP-DD':'DAC400'},legOptic:{QSFP56:'DAC100'}},
+ 'qsfpdd-4x100g-aoc':{legs:4,head:['QSFP-DD'],leg:['QSFP56','QSFP28'],legRate:100,headOptic:{'QSFP-DD':'AOC400'},legOptic:{QSFP56:'AOC100',QSFP28:'AOC100'}},
+ 'osfp-2x400g-dac':{legs:2,head:['OSFP','OSFP1600'],leg:['QSFP-DD'],legRate:400,headOptic:{OSFP:'DAC800',OSFP1600:'DAC800'},legOptic:{'QSFP-DD':'DAC400'}},
+ 'osfp-8x100g-dac':{legs:8,head:['OSFP','OSFP1600'],leg:['QSFP28','QSFP56'],legRate:100,headOptic:{OSFP:'DAC800',OSFP1600:'DAC800'},legOptic:{QSFP28:'DAC100',QSFP56:'DAC100'}},
+ 'mpo12-lc-harness-om4':{legs:4,head:['QSFP+','QSFP28','QSFP56','QSFP-DD'],leg:['SFP28','SFP+'],legRate:25,headOptic:{'QSFP+':'SR4-40',QSFP28:'SR4-BO',QSFP56:'SR4-BO','QSFP-DD':'SR4-BO'},legOptic:{SFP28:'SR','SFP+':'SR'}},
+ 'mpo12-lc-harness-os2':{legs:4,head:['QSFP-DD'],leg:['QSFP28','QSFP56'],legRate:100,headOptic:{'QSFP-DD':'DR4-BO'},legOptic:{QSFP28:'DR1',QSFP56:'DR1'}},
 };
+/** Module a breakout end needs (head or leg) in this cage. */
+export function breakoutOptic(type:CableType,cls:string,head:boolean):OpticKind|undefined{const bo=BREAKOUT[type];if(!bo)return;const m=head?bo.headOptic:bo.legOptic;if(m)return m[cls];return head?(cls==='QSFP-DD'?'DAC400':'DAC100'):cls==='QSFP28'||cls==='QSFP56'?'DAC100':'DAC';}
 export const isBreakout=(t:CableType|undefined):boolean=>Boolean(t&&BREAKOUT[t]);
 /** Which end of a breakout cable is the head (the high-speed cage). */
 export function breakoutHead(b:Board,c:Pick<Cable,'a'|'b'|'type'>):Endpoint|undefined{
@@ -155,7 +207,15 @@ function breakoutProblem(b:Board,c:Cable):string{
  const legE=same(head,c.a)?c.b:c.a,ld=at(b,legE.device)!,cls=cageClass(ld,legE.port)??physicalPortForSlot(ld,legE.port)?.connector;
  if(!cls||!bo.leg.includes(cls))return `The leg of ${label} plugs into a ${bo.leg.join('/')} cage; ${title(ld,legE)} is ${endpointConnectorText(ld,legE.port)}.`;
  if(c.lane!==undefined&&(c.lane<1||c.lane>bo.legs))return `${label} has ${bo.legs} legs; lane ${c.lane} does not exist.`;
+ if(bo.headOptic||bo.legOptic){const hd=at(b,head.device)!,hc=cageClass(hd,head.port)!;
+  for(const [d,e,want] of [[hd,head,breakoutOptic(c.type!,hc,true)],[ld,legE,breakoutOptic(c.type!,cls,false)]] as const)if(want&&portOptic(d,e.port)!==want)return `${label}: ${title(d,e)} needs ${QSFP_OPTICS[want as QsfpOptic]?.short??want} (it has ${portOptic(d,e.port)}).`;}
  return '';
+}
+/** Direct MPO trunk between two parallel optics needs Type B (key-up to key-up): Type A lands Tx on Tx, Type C swaps pairs. */
+function mpoPolarityProblem(c:Cable):string{
+ const p=(c as {polarity?:'A'|'B'|'C'}).polarity;if(!isMpoTrunk(c.type)||!p||p==='B')return '';
+ return p==='A'?'MPO polarity: a Type A trunk (key-up to key-down) used directly between two parallel optics lands transmit on transmit — no light received. Use a Type B trunk, or Type A with a flipped (A-to-A) patch cord at one end.'
+  :'MPO polarity: Type C (pair-flipped) does not work for parallel optics such as SR4/DR4 — use a Type B trunk.';
 }
 function qsfpEndProblem(d:Device,e:Endpoint,type:CableType):string{
  const label=CABLE_TYPES[type].label;
@@ -166,10 +226,10 @@ function qsfpEndProblem(d:Device,e:Endpoint,type:CableType):string{
  if(!isQsfpOptic(optic))return `${title(d,e)} is a ${cls} cage with ${optic==='empty'?'no module':`a ${optic} SFP setting`}. Seat a ${cls} module that takes ${label}.`;
  const o=QSFP_OPTICS[optic];
  if(!opticFitsCage(optic,cls))return `${title(d,e)} is a ${CAGE_TXT[cls]} cage; a ${o.cls} ${o.short} module does not fit.`;
- if(o.cable!==type)return `Optic/cable mismatch: ${title(d,e)} has ${o.short}, which takes ${CABLE_TYPES[o.cable].label}, not ${label}.`;
+ if(o.cable!==type&&!sameFibreFamily(o.cable,type)&&!(o as {alt?:readonly CableType[]}).alt?.includes(type))return `Optic/cable mismatch: ${title(d,e)} has ${o.short}, which takes ${CABLE_TYPES[o.cable].label}, not ${label}.`;
  return '';
 }
-const CAGE_TXT:Record<CageClass,string>={QSFP28:'100G QSFP28',QSFP56:'200G QSFP56','QSFP-DD':'400G QSFP-DD',OSFP:'800G OSFP',OSFP1600:'1.6T OSFP (twin-port 2 × 800G)'};
+const CAGE_TXT:Record<CageClass,string>={'QSFP+':'40G QSFP+',QSFP28:'100G QSFP28',QSFP56:'200G QSFP56','QSFP-DD':'400G QSFP-DD',OSFP:'800G OSFP',OSFP1600:'1.6T OSFP (twin-port 2 × 800G)'};
 function qsfpPairProblem(x:Device,a:Endpoint,y:Device,z:Endpoint):string{
  const ox=portOptic(x,a.port),oy=portOptic(y,z.port);
  if(ox===oy)return '';
@@ -224,18 +284,19 @@ export function inspectCableCompatibility(b:Board,c:Cable,allowOpen=false):Cable
  if(invalid)return result(invalid);
  const [x,y]=ends.map(e=>at(b,e.device)!);
  if(c.type&&CABLE_TYPES[c.type].media!==c.media)return result('Cable slot lane does not match the named cable type.');
+ if(isServiceCable(c.type))return result(`${CABLE_TYPES[c.type!].label} is a console/power cord: service jacks are not modeled as lab data ports, so it cannot be patched between data ports.`);
  if(c.type==='os2-sc-apc'||physicalPortForSlot(x,c.a.port)?.connector==='PON'||physicalPortForSlot(y,c.b.port)?.connector==='PON')return result(gponProblem(x,c.a,y,c.b,c.type),[c.a,c.b]);
  if(c.type==='stack-cable')return result(stackProblem(x,c.a)||stackProblem(y,c.b)||(stackFamily(x)!==stackFamily(y)?`Stack families do not mix: ${title(x,c.a)} is ${stackFamily(x)}, ${title(y,c.b)} is ${stackFamily(y)}.`:''));
  if(c.type&&isBreakout(c.type))return result(breakoutProblem(b,c));
  if(c.media==='copper'){
   if(!c.type)return result(''); // Historical copper aliases deliberately stay virtual on old boards.
   for(const [d,e] of [[x,c.a],[y,c.b]] as const){
-   const cc=physicalPortForSlot(d,e.port)?.connector;if(cc!=='RJ45'&&cc!=='management')return result(`Port types do not mate: Cat6/Cat6A requires an RJ-45 Ethernet data jack; ${title(d,e)} is ${endpointConnectorText(d,e.port)}.`);
+   const cc=physicalPortForSlot(d,e.port)?.connector,cuSfp=(cc==='SFP'||cc==='SFP+'||cc==='SFP28'||cc==='SFP56')&&SFP_OPTICS[portOptic(d,e.port) as SfpOptic]?.mode==='copper';if(cc!=='RJ45'&&cc!=='management'&&!cuSfp)return result(`Port types do not mate: Cat6/Cat6A requires an RJ-45 Ethernet data jack; ${title(d,e)} is ${endpointConnectorText(d,e.port)}.`);
   }
   return result('');
  }
  if(c.type==='sfp28-dac')return result(dacProblem(x,c.a)||dacProblem(y,c.b));
- if(c.type&&QSFP_ONLY_CABLES.has(c.type))return result(qsfpEndProblem(x,c.a,c.type)||qsfpEndProblem(y,c.b,c.type)||qsfpPairProblem(x,c.a,y,c.b));
+ if(c.type&&QSFP_ONLY_CABLES.has(c.type))return result(qsfpEndProblem(x,c.a,c.type)||qsfpEndProblem(y,c.b,c.type)||qsfpPairProblem(x,c.a,y,c.b)||mpoPolarityProblem(c));
 
  const run=fiberRun(b,c);
  const typed=run.segments.find(s=>s.type)?.type;
@@ -257,7 +318,7 @@ export function inspectCableCompatibility(b:Board,c:Cable,allowOpen=false):Cable
   if(qsfpEnds.length){
    if(qsfpEnds.length!==run.active.length&&run.active.length===2){const [p,q]=run.active.map(e=>at(b,e.device)!);return result(`Optic mismatch: ${title(p,run.active[0])} and ${title(q,run.active[1])} must both be QSFP optics of the same type (a QSFP CWDM4/FR4 does not talk to an SFP LR).`);}
    if(qsfpEnds.length===2){const problem=qsfpPairProblem(at(b,qsfpEnds[0].device)!,qsfpEnds[0],at(b,qsfpEnds[1].device)!,qsfpEnds[1]);if(problem)return result(problem);}
-  }else if(run.active.length===2&&(()=>{const [p,q]=run.active.map(e=>portOptic(at(b,e.device)!,e.port));return isSfpOptic(p)&&isSfpOptic(q)&&p!==q;})()){const [p,q]=run.active;const op=portOptic(at(b,p.device)!,p.port),oq=portOptic(at(b,q.device)!,q.port);return result(`Optic mismatch: ${title(at(b,p.device)!,p)} has ${op} and ${title(at(b,q.device)!,q)} has ${oq}. Both ends need the same optic type (wavelength and rate).`);}
+  }else if(run.active.length===2&&(()=>{const [p,q]=run.active.map(e=>portOptic(at(b,e.device)!,e.port));return isSfpOptic(p)&&isSfpOptic(q)&&p!==q&&(SFP_OPTICS[p] as {pair?:string}).pair!==q;})()){const [p,q]=run.active;const op=portOptic(at(b,p.device)!,p.port),oq=portOptic(at(b,q.device)!,q.port);return result(`Optic mismatch: ${title(at(b,p.device)!,p)} has ${op} and ${title(at(b,q.device)!,q)} has ${oq}. Both ends need the same optic type (wavelength and rate).`);}
   else if(profiles.length===2&&!profiles[0].some(rate=>profiles[1].includes(rate)))return result(`Optical line-rate mismatch (${profiles[0].join('/')} vs ${profiles[1].join('/')} Gb/s): use matching rates at both ends.`);
   if(!allowOpen&&run.open.length){const e=run.open[0];return result(`Passive LC run is open at ${title(at(b,e.device)!,e)}; connect it through to a matching active optic.`);}
   return result('',run.active);

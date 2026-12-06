@@ -9,6 +9,7 @@ import {portMaxRate} from '../portTelemetry.ts';
 import {physicalPortForSlot} from '../physicalPorts.ts';
 import {buildCtx,ifName,ecmpRoutes} from './topology.ts';
 import {cliPortName} from '../cli/common.ts';
+import {faultOn} from './faults.ts';
 import {simulateTraffic,type Flow,type TrafficResult} from './traffic.ts';
 
 export type AiJobOpts={/** GPU count or host ids; default: every GPU host's GPUs */gpus?:number|string[];pattern?:'ring'|'tree';sizeMB:number;/** priority the RoCE traffic class uses (default 3) */prio?:number};
@@ -51,6 +52,10 @@ export function aiJob(b:Board,o:AiJobOpts):AiJobResult{
  const nvMs=gpd>1?(2*(gpd-1)/gpd)*S/(NVLINK_GBPS_PER_GPU*1000)*1000:0;steps.push({name:`NVLink ${pattern} inside ${K===1?'the domain':`${K} domains`} (${Math.round(gpd)} GPUs each)`,ms:r3(nvMs)});
  if(K===1){notes.push('All GPUs share one NVLink domain: the collective never touches the Ethernet fabric.');
   return {ok:true,jctMs:r3(nvMs),bottleneck:{kind:'nvlink',detail:`NVLink ${NVLINK_GBPS_PER_GPU/8} GB/s per GPU`},pfcPauses:0,ecnMarks:0,drops:0,lossless:true,gpus:G,maxGpus,offeredX:0,unrouted:[],hosts:hosts.map(h=>h.id),domains:doms.map(d=>d.map(h=>h.id)),fabricLoadMbps:0,steps,notes};}
+ // PFC storm: a stuck receiver pauses forever and the pause spreads hop by hop (unless the PFC watchdog breaks it)
+ {const st=b.devices.find(d=>d.kind==='switch'&&faultOn(b,'pfc-storm',d.id));if(st){const wd=!!(st.net as {roce?:{pfcWatchdog?:boolean}}|undefined)?.roce?.pfcWatchdog;
+  if(!wd)return {...fail(`PFC storm on ${st.name}: pause frames never stop, the lossless class is stalled across the fabric (no drops, no progress). Enable the PFC watchdog and fix the stuck port.`),pfcPauses:1_000_000};
+  notes.push(`PFC watchdog on ${st.name} broke the storm: the stuck queue drops instead of pausing.`);}}
  // 2) inter-domain over the RoCE fabric: rail-matched host pairs between domains
  const c=buildCtx(b);const upNic=(h:Device)=>nicPorts(h).filter(p=>c.peer.get(h.id+'|'+p)?.link.up);
  {const dead=hosts.filter(h=>!upNic(h).length);if(dead.length)return fail(`${dead.map(h=>h.name).slice(0,3).join(', ')}${dead.length>3?` and ${dead.length-3} more`:''} ${dead.length>1?'have':'has'} no working fabric NIC link`);}

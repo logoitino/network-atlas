@@ -107,9 +107,9 @@ function App(){
  </main>;
 }
 
-const LABS=[['world','World'],['network','Network Builder'],['datacenter','Data Center'],['guided','Guided exercises']] as const;
+const LABS=[['career','Career path'],['world','World'],['network','Network Builder'],['datacenter','Data Center'],['guided','Guided exercises']] as const;
 type LabPage=(typeof LABS)[number][0];
-function labPage():LabPage{const hash=location.hash.slice(1);return hash==='guided'||hash==='datacenter'||hash==='world'?hash:'network';}
+function labPage():LabPage{const hash=location.hash.slice(1);return hash==='guided'||hash==='datacenter'||hash==='world'||hash==='career'?hash:'network';}
 function Workspace(){
  const [page,setPage]=useState<LabPage>(labPage);
  useEffect(()=>{const update=()=>setPage(labPage());addEventListener('hashchange',update);return()=>removeEventListener('hashchange',update);},[]);
@@ -121,7 +121,7 @@ function Workspace(){
   </nav>
   {page==='guided'&&<ExerciseCatalog onOpen={id=>{saveExerciseState({id,startedAt:Date.now(),fresh:true,open:true});go('network');}}/>}
   <div hidden={page!=='guided'}><App/></div>
-  {page!=='guided'&&<Builder view={page==='datacenter'?'dc':page==='world'?'world':'network'} onNavigate={p=>go(p)}/>}
+  {page!=='guided'&&<Builder view={page==='datacenter'?'dc':page==='world'?'world':'network'} career={page==='career'} onNavigate={p=>go(p)}/>}
  </>;
 }
 createRoot(document.getElementById('root')!).render(<Workspace/>);

@@ -19,10 +19,11 @@ export const transceivers={
  ZX:{label:SFP_OPTICS.ZX.label,short:SFP_OPTICS.ZX.short,color:SFP_OPTICS.ZX.color,tab:SFP_OPTICS.ZX.tab},
  ER:{label:SFP_OPTICS.ER.label,short:SFP_OPTICS.ER.short,color:SFP_OPTICS.ER.color,tab:SFP_OPTICS.ER.tab},
  ZR:{label:SFP_OPTICS.ZR.label,short:SFP_OPTICS.ZR.short,color:SFP_OPTICS.ZR.color,tab:SFP_OPTICS.ZR.tab},
+ ...Object.fromEntries((['T1G','T10G','BX25-U','BX25-D','CWDM10','CWDM25','DWDM10T','DWDM25T'] as const).map(k=>[k,{label:SFP_OPTICS[k].label,short:SFP_OPTICS[k].short,color:SFP_OPTICS[k].color,tab:SFP_OPTICS[k].tab}])) as Record<'T1G'|'T10G'|'BX25-U'|'BX25-D'|'CWDM10'|'CWDM25'|'DWDM10T'|'DWDM25T',{label:string;short:string;color:number;tab:number}>,
  'GPON-OLT':{label:SFP_OPTICS['GPON-OLT'].label,short:SFP_OPTICS['GPON-OLT'].short,color:SFP_OPTICS['GPON-OLT'].color,tab:SFP_OPTICS['GPON-OLT'].tab},
  'GPON-ONT':{label:SFP_OPTICS['GPON-ONT'].label,short:SFP_OPTICS['GPON-ONT'].short,color:SFP_OPTICS['GPON-ONT'].color,tab:SFP_OPTICS['GPON-ONT'].tab},
 };
-export type OpticKind='SR'|'LR'|'LX'|'ZX'|'ER'|'ZR'|'GPON-OLT'|'GPON-ONT'|'DAC'|'empty'|QsfpOptic;
+export type OpticKind='SR'|'LR'|'LX'|'ZX'|'ER'|'ZR'|'GPON-OLT'|'GPON-ONT'|'T1G'|'T10G'|'BX25-U'|'BX25-D'|'CWDM10'|'CWDM25'|'DWDM10T'|'DWDM25T'|'DAC'|'empty'|QsfpOptic;
 export const isOptic=(v:unknown):v is OpticKind=>typeof v==='string'&&Object.hasOwn(transceivers,v);
 
 export const hasDualPsu=(kind:Kind)=>kind==='switch'||kind==='router'||kind==='server'||kind==='firewall';
@@ -90,6 +91,7 @@ function linkMemoKey(b:Board,c:Cable):string|undefined{const x=at(b,c.a.device),
 export function cableReachM(b:Board,c:Cable):{reachM:number;what:string}|undefined{
  const x=at(b,c.a.device),y=at(b,c.b.device);if(!x||!y||!c.type)return;
  if(c.type==='cat8-ethernet')return {reachM:30,what:'Cat8 (25G/40GBASE-T channel)'};
+ if(c.media==='copper'&&[portOptic(x,c.a.port),portOptic(y,c.b.port)].includes('T10G')&&[x,y].some((d,i)=>physicalPortForSlot(d,(i?c.b:c.a).port)?.connector!=='RJ45'&&portOptic(d,(i?c.b:c.a).port)==='T10G'))return {reachM:30,what:'10GBASE-T SFP+ module'};
  if(x.kind==='patch'||y.kind==='patch'||c.media!=='fiber')return;
  const ox=portOptic(x,c.a.port),oy=portOptic(y,c.b.port),fibre=cableFibre(c.type);
  if(c.type.includes('dac')){const r=[ox,oy].map(o=>isQsfpOptic(o)?QSFP_OPTICS[o].reachM:o==='DAC'?5:Infinity);const m=Math.min(...r);return Number.isFinite(m)?{reachM:m,what:cableLabel(c)}:undefined;}
@@ -147,6 +149,6 @@ export function opticsForPort(d:Device,port:string):OpticKind[]{
  if(isCageClass(c))return [...QSFP_OPTIC_KEYS.filter(o=>opticFitsCage(o,c)),'empty'];
  // SR/LR run at any rate the cage supports; LX/ZX are 1G-only, ER/ZR 10G-only.
  const rates=physicalPortForSlot(d,port)?.opticalRates??[];
- const fixed=(['LX','ZX','ER','ZR','GPON-OLT','GPON-ONT'] as const).filter(o=>SFP_OPTICS[o].rates.some(r=>rates.includes(r)));
+ const fixed=(['LX','ZX','ER','ZR','CWDM10','CWDM25','DWDM10T','DWDM25T','BX25-U','BX25-D','T1G','T10G','GPON-OLT','GPON-ONT'] as const).filter(o=>SFP_OPTICS[o].rates.some(r=>rates.includes(r)));
  return ['SR','LR',...fixed,'DAC','empty'];
 }

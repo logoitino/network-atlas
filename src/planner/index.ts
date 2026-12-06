@@ -8,7 +8,7 @@ import {verify,type Check} from './verify.ts';
 import {layoutBoard} from './layout.ts';
 import {buildGuide,factoryReset} from './guide.ts';
 import {addrOf} from './verify.ts';
-export {buildGuide,factoryReset,factoryName,applyGuide,applyRemaining,stepFor,configurableByCli,type BuildStep,type BuildPhase} from './guide.ts';
+export {buildGuide,factoryReset,factoryName,applyGuide,applyRemaining,stepFor,runChecks,configurableByCli,PHASE_ORDER,type BuildStep,type BuildPhase} from './guide.ts';
 import {recommendEquipment,requestToRequirements} from './advisor.ts';
 export {recommendEquipment,requestToRequirements,planRequirementsQuestions,modelSpec,type RecRequest,type RecItem,type Recommendation,type ModelSpec} from './advisor.ts';
 export {layoutBoard,overlaps} from './layout.ts';
@@ -52,7 +52,7 @@ export function planNetwork(input:PlanRequest,opts:{unconfigured?:boolean}={}):P
   case 'enterprise':dr=planCampus(req,true);break;
   case 'data-center':{const d=planDataCenter(req);dr=d;extra=d.extra;break;}
  }
- enableDns(dr.k.b);secureMgmt(dr.k.b,req.tier);
+ enableDns(dr.k.b);secureMgmt(dr.k.b,req.tier);defaultLast(dr.k.b);
  const v=verify(layoutBoard(dr.k.b),dr.dhcp,dr.probes,extra);
  const board=markSaved(req.redundancy==='none'?v.board:installPsus(v.board));
  const probeIps=dr.probes.map(p=>({label:p.label,from:p.from,expect:p.expect,ip:typeof p.to==='string'?p.to:addrOf(board,p.to.dev),...(typeof p.to!=='string'&&board.devices.find(d=>d.id===(p.to as {dev:string}).dev)?.net?.host?.mode==='dhcp'?{target:board.devices.find(d=>d.id===(p.to as {dev:string}).dev)!.name}:{})}));
@@ -117,3 +117,7 @@ function secureMgmt(b:Board,tier:string){
   const n=(d.net??={});n.enableSecret??='Enable-2026!';n.users??=[{name:'admin',privilege:15,secret:'Admin-2026!'}];n.domain??=dom;
   n.services={...n.services,ssh:{enabled:true,version:2}};n.vty={transport:['ssh'],login:'local'};}
 }
+
+/** Static default routes go last: a more-specific static whose next hop sits on a link that is down must then fail to
+    resolve (and be withdrawn) instead of resolving recursively through the default route and black-holing traffic. */
+function defaultLast(b:Board){for(const d of b.devices){const r=d.net?.routes;if(!r?.length)continue;d.net!.routes=[...r.filter(x=>x.mask!=='0.0.0.0'),...r.filter(x=>x.mask==='0.0.0.0')];}}

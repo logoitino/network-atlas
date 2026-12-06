@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {applianceModels,references,type ApplianceKind} from '../src/references.ts';
 import {make,type Board,type Device} from '../src/board.ts';
-import {SPECS,specFor,featureSupport,checkLimits,datasheetRows,compareSpecs,showVersionLines,showPlatformLines,showLicenseLines,faceplateCounts,dataJacks,portGroupFor} from '../src/specs/index.ts';
+import {SPECS,specByKey,specFor,featureSupport,checkLimits,datasheetRows,compareSpecs,showVersionLines,showPlatformLines,showLicenseLines,faceplateCounts,dataJacks,portGroupFor} from '../src/specs/index.ts';
 import {planNetwork,defaultRequest,type NetworkTier} from '../src/planner/index.ts';
 import {createNetRuntime} from '../src/net/engine.ts';
 
@@ -16,9 +16,9 @@ const cable=(a:Device,ap:string,b:Device,bp:string)=>({id:`c-${a.id}-${ap}-${b.i
 const rjSlot=(d:Device,n=0)=>dataJacks(d).filter(j=>j.conn==='RJ45')[n].slot!;
 
 test('every catalog model has a datasheet spec with vendor, model and source',()=>{
- const missing=catalogEntries().filter(e=>{const s=SPECS[e.key];return !s||!s.vendor||!s.model||!s.source?.title;}).map(e=>e.key);
+ const missing=catalogEntries().filter(e=>{const s=specByKey(e.key);return !s||!s.vendor||!s.model||!s.source?.title;}).map(e=>e.key);
  assert.deepEqual(missing,[],`models without a spec: ${missing.join(', ')}`);
- const split={datasheet:0,approx:0};for(const e of catalogEntries())split[SPECS[e.key].confidence]++;
+ const split={datasheet:0,approx:0};for(const e of catalogEntries())split[specByKey(e.key)!.confidence]++;
  console.log(`specs: ${catalogEntries().length} catalog models · ${split.datasheet} datasheet · ${split.approx} approx`);
 });
 
@@ -27,7 +27,7 @@ test('spec port groups match the modelled faceplate (connector and count)',()=>{
  for(const e of catalogEntries()){
   const {spec,panel}=faceplateCounts(e.dev);
   for(const c of new Set([...Object.keys(spec),...Object.keys(panel)]))if((spec[c]??0)!==(panel[c]??0))mismatches.push(`${e.key}: ${c} spec ${spec[c]??0} vs faceplate ${panel[c]??0}`);
-  for(const g of SPECS[e.key].ports??[])if(g.faceplate===false||g.faceplateAs)flagged.push(`${e.key}: ${g.count} × ${g.connector}${g.faceplateAs?` drawn as ${g.faceplateAs}`:' not drawn'}${g.note?` (${g.note})`:''}`);
+  for(const g of specByKey(e.key)!.ports??[])if(g.faceplate===false||g.faceplateAs)flagged.push(`${e.key}: ${g.count} × ${g.connector}${g.faceplateAs?` drawn as ${g.faceplateAs}`:' not drawn'}${g.note?` (${g.note})`:''}`);
  }
  if(flagged.length)console.log('FLAGGED FOR HARDWARE AGENT (real ports the faceplate omits or draws differently):\n  '+flagged.join('\n  '));
  assert.deepEqual(mismatches,[],'faceplate vs datasheet mismatches');
@@ -91,7 +91,7 @@ test('checkLimits is clean on the planner default board for every tier',()=>{
 
 test('datasheet rows, comparison and CLI text',()=>{
  for(const e of catalogEntries()){const rows=datasheetRows(e.dev);assert.ok(rows.find(r=>r.section==='Identity')&&rows.find(r=>r.section==='Source'),e.key);
-  if(SPECS[e.key].confidence==='approx')assert.ok(rows.some(r=>r.rows.some(([,v])=>/approx/i.test(v))),`${e.key} approx marker`);}
+  if(specByKey(e.key)!.confidence==='approx')assert.ok(rows.some(r=>r.rows.some(([,v])=>/approx/i.test(v))),`${e.key} approx marker`);}
  const c=compareSpecs(['c9200l-24p-4x','c9300-48p','c9500-48y4c']);assert.equal(c.header.length,3);
  const mac=c.rows.find(r=>r.label==='MAC entries');assert.deepEqual(mac?.values.map(v=>v.replace(/ \(approx\)/,'')),['16,000','32,000','82,000']);
  const ios=showVersionLines({...dev('switch','c9300-48p'),name:'ACC-1'});assert.ok(ios.some(l=>/Cisco IOS XE Software/.test(l))&&ios.some(l=>/C9300-48P/.test(l)));

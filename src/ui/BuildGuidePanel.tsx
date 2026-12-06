@@ -7,7 +7,7 @@ import {typeGuideStep} from './guideRunner';
 import {runLiveCli,consoleStartCli} from '../manage';
 import {runHostCommand} from '../hostShell';
 
-const PHASE:Record<BuildPhase,string>={rack:'Rack & mount',power:'Power',cable:'Cabling',console:'Console in',base:'Base config',l2:'Switching (L2)',l3:'Routing (L3)',services:'Services',endpoints:'End devices',verify:'Verify',save:'Save'};
+const PHASE:Record<BuildPhase,string>={survey:'Site survey',receiving:'Receiving & inventory',rack:'Rack & mount',power:'Power',cable:'Cabling',label:'Labeling',inspect:'Fibre inspection & cleaning',certify:'Cable certification',console:'Console in',firmware:'Firmware / OS',base:'Base config',l2:'Switching (L2)',l3:'Routing (L3)',services:'Services',endpoints:'End devices',verify:'Verify',save:'Save',burnin:'Burn-in',failover:'Failover tests',acceptance:'Acceptance',handover:'Handover'};
 export const GUIDE_KEY='network-atlas-build-guide';
 const ERR=/^%|Invalid input|Unknown command|command parse error|Syntax error|Incomplete command|Ambiguous command|not supported|Validation Error|Commit failed/im;
 const BENIGN=/LICENSE-4|% use 'write'|% The key modulus|% Generating|%LINK|%LINEPROTO|%SYS-5|%OSPF-5|%EC-5|%BGP-5|%HSRP-5|%DUAL-5|%PLATFORM/;
@@ -32,7 +32,7 @@ export function BuildGuidePanel({board,rt,steps,title,onBoard,onOpenCli,onFocus,
   const s=steps[i];let log:ApplyLog=[];let b=board;
   try{const r=typeStep(board,s,i);b=r.board;log=r.log;}catch(e){log=[{step:i,line:'(step)',output:(e as Error).message,error:true}];}
   let ok=log.every(l=>!l.error);
-  if(s.phase==='verify'){const all=log.map(l=>l.output).join('\n'),failed=VERIFY_FAIL.test(all),expectBlocked=/timed out|U\.U|unreachable|blocked/i.test(s.verify??'')||/blocked/i.test(s.title);ok=expectBlocked?failed:!failed;
+  if(s.phase==='verify'||s.phase==='acceptance'){const all=log.map(l=>l.output).join('\n'),failed=VERIFY_FAIL.test(all),expectBlocked=/timed out|U\.U|unreachable|blocked/i.test(s.verify??'')||/blocked/i.test(s.title);ok=expectBlocked?failed:!failed;
    setOut(o=>({...o,[i]:{kind:'verify',ok,lines:log.map(l=>({line:l.line,output:l.output,error:false}))}}));if(ok){mark(i,true);const n=next(i,new Set([...done,i]));if(n>=0)setOpen(n);}return;}
   setOut(o=>({...o,[i]:{kind:'run',ok,lines:log.map(l=>({line:l.line,output:l.output,error:l.error}))}}));
   if(b!==board)onBoard(b,`${ok?'Done':'Ran with errors'}: ${s.title}${s.device?` on ${name(s.device)}`:''}`);
@@ -48,7 +48,7 @@ export function BuildGuidePanel({board,rt,steps,title,onBoard,onOpenCli,onFocus,
   const rest=steps.map((s,i)=>({s,i})).filter(x=>!done.has(x.i));if(!rest.length)return;
   let b=board;const bad=new Set<number>();
   for(const x of rest){try{const r=typeStep(b,x.s,x.i);b=r.board;if(r.log.some(l=>l.error))bad.add(x.i);}catch{bad.add(x.i);}}
-  const nd=new Set(done);rest.forEach(x=>{if(!bad.has(x.i)&&x.s.phase!=='verify')nd.add(x.i);});
+  const nd=new Set(done);rest.forEach(x=>{if(!bad.has(x.i)&&x.s.phase!=='verify'&&x.s.phase!=='acceptance')nd.add(x.i);});
   setDone(nd);try{sessionStorage.setItem(GUIDE_KEY+':'+title,JSON.stringify([...nd]));}catch{/* */}
   onBoard(b,bad.size?`Built the rest: ${bad.size} step${bad.size===1?'':'s'} had errors — open them to see the output.`:'Built the rest of the network from the guide. Run the Verify steps to check it.');
   if(bad.size){const first=[...bad][0];if(first!==undefined)setOpen(first);}
@@ -59,7 +59,7 @@ export function BuildGuidePanel({board,rt,steps,title,onBoard,onOpenCli,onFocus,
   <div className="bg-progress"><div className="sk-bar"><span style={{width:`${pct}%`}}/></div><span>{done.size}/{steps.length} steps</span><button onClick={doRest} disabled={done.size>=steps.length} title="Type every remaining step into its device for you (you can still read each one)">Do the rest for me</button></div>
   <ol className="bg-phases">{phases.map(([ph,idx])=>{const pd=idx.filter(i=>done.has(i)).length;return <li key={ph} className={pd===idx.length?'done':''}>
    <h5>{PHASE[ph]??ph} <small>{pd}/{idx.length}</small></h5>
-   <ul>{idx.map(i=>{const s=steps[i],o=open===i,res=out[i];const typed=Boolean(s.cli?.length&&s.device),isV=s.phase==='verify';return <li key={i} className={`bg-step${done.has(i)?' done':''}${o?' open':''}${res&&!res.ok?' err':''}`}>
+   <ul>{idx.map(i=>{const s=steps[i],o=open===i,res=out[i];const typed=Boolean(s.cli?.length&&s.device),isV=s.phase==='verify'||s.phase==='acceptance';return <li key={i} className={`bg-step${done.has(i)?' done':''}${o?' open':''}${res&&!res.ok?' err':''}`}>
     <div className="bg-head"><input type="checkbox" aria-label={`Done: ${s.title}`} checked={done.has(i)} onChange={e=>mark(i,e.target.checked)}/><button className="bg-title" onClick={()=>{setOpen(o?-1:i);if(s.device)onFocus(s.device);}}>{s.title}</button>{s.device&&<span className="bg-dev">{name(s.device)}</span>}</div>
     {o&&<div className="bg-body"><p>{s.why}</p>
      {s.ui&&<ol className="bg-ui">{s.ui.map((u,k)=><li key={k}>{u}</li>)}</ol>}

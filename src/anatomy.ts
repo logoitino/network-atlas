@@ -3,7 +3,7 @@
    what its states mean — positioned on the same panelSpec(front/rear) drawings the 2D and 3D use. LED looks
    are computed from live board state. LED meanings follow each vendor's public hardware guides; simplified. */
 import type {Board,Device} from './board.ts';
-import {panelSpec,C9407R_SLOTS,BEACON_LEGENDS,type Extra,type Jack,type PanelSpec} from './panels.ts';
+import {panelSpec,C9407R_SLOTS,BEACON_LEGENDS,type Extra,type Jack,type PanelSpec,modSig,MODULE_BAYS,bayCard,moduleOptions as cardOptions} from './panels.ts';
 import {deviceOnline,fanBays,psuBays} from './hardware.ts';
 import {powerProfile,PSU_PID} from './power.ts';
 import {airflowProblems,psuSpec} from './psuSpec.ts';
@@ -145,7 +145,7 @@ function faceComponents(d:D,s:PanelSpec,side:'front'|'rear'):Component[]{
 const compCache=new Map<string,Component[]>();
 /** Every visible part on both faces of this model (positions in panelSpec(d,{side}) coordinates). */
 export function deviceComponents(d:D):Component[]{
- const k=`${d.kind}|${d.reference??''}|${d.modelKey??''}|${(d as {airflow?:string}).airflow??''}`;let hit=compCache.get(k);
+ const k=`${d.kind}|${d.reference??''}|${d.modelKey??''}|${(d as {airflow?:string}).airflow??''}|${modSig(d)}`;let hit=compCache.get(k);
  if(!hit){
   const primary=panelSpec(d),pSide:'front'|'rear'=/^rear/i.test(primary.view)?'rear':'front',oSide=pSide==='front'?'rear':'front';
   const seen=new Set<string>();hit=[...faceComponents(d,primary,pSide),...(primary.shape==='rack'?faceComponents(d,panelSpec(d,{side:oSide}),oSide):[])].map(c=>{let id=c.id;for(let n=2;seen.has(id);n++)id=`${c.id}#${n}`;seen.add(id);return {...c,id};});

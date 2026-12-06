@@ -10,7 +10,10 @@ import type {EtherChannelRow,OspfIfRow,OspfLsa,BgpNeighborRow} from './features.
 export {etherChannels,ospfInterfaces,ospfDatabase,bgpNeighbors,evalAcl,aclCheck} from './features.ts';
 export {osiView,type OsiLayer} from './osi.ts';
 import {limitsOf} from './limits.ts';
+import {faultOn,faultsOf,catalogEntry,injectFault,clearFault,detectFor,FAULT_CATALOG,type Cause,type FaultTarget} from './faults.ts';
 import {aiJob,type AiJobOpts,type AiJobResult} from './ai.ts';
+import {performanceReport,type PerfReport} from './perf.ts';
+import type {Flow} from './traffic.ts';
 import {thermals,type Thermal} from './phys.ts';
 import {aclCheck,ifExtra,evalAcl,etherChannels as ecView,ospfInterfaces as ospfIfView,ospfDatabase as ospfDbView,bgpNeighbors as bgpView} from './features.ts';
 import {portsWithLanes,ownerNear} from './topology.ts';
@@ -39,6 +42,11 @@ export type AppRequest={app:'dns'|'http'|'https'|'ssh'|'telnet'|'ntp'|'snmp'|'sy
 export type AppResult={ok:boolean;summary:string;details?:Record<string,string>;session?:{device:string;user:string}};
 export type FwSession={dev:string;proto:string;src:string;dst:string;sport?:number;dport?:number;ingress:string;t:number;fp:string;acl:string};
 export type NetRuntimeX=NetRuntime&{syslog(device:string):string[];
+ /** inject a failure cause (see FAULT_CATALOG) — returns the changed board */inject(board:Board,f:{cause:Cause;target:FaultTarget}):Board;
+ /** clear one fault (id or cause+target) or all */clear(board:Board,which?:string|{cause:Cause;target?:FaultTarget}):Board;
+ faults(board:Board):{id:string;cause:Cause;target:FaultTarget;title:string;detect:{vendor:string;commands:string[]}}[];
+ /** interface error counters per minute (CRC, late collisions, flaps, output drops, PFC pauses) */counters(board:Board,device:string,port?:string):{inputErrors:number;crc:number;lateCollisions:number;linkFlaps:number;outputDrops:number;pfcPauseRx:number;unidirectional:boolean};
+ /** per-flow throughput/latency/jitter/loss with the limiting factor and suggestions */performance(board:Board,flows?:Flow[]):PerfReport;
  /** RoCEv2 collective job over the AI fabric (board optional after the runtime has seen one). */aiJob(board:Board|AiJobOpts,opts?:AiJobOpts):AiJobResult;
  /** inlet / fan / ASIC temperature and thermal state of a device. */thermal(board:Board,device:string):Thermal|undefined;clearErrDisable(device:string,port:string):void;fwSessions(device:string):FwSession[];request(board:Board,from:string,req:AppRequest):SimResult&{app:AppResult};ospfHellos(board:Board):SimResult;clock():number;logs(board:Board,device:string):string[];
  etherChannels(board:Board,device:string):EtherChannelRow[];ospfInterfaces(board:Board,device:string):OspfIfRow[];ospfDatabase(board:Board,device:string):OspfLsa[];bgpNeighbors(board:Board,device:string):BgpNeighborRow[];
@@ -73,6 +81,7 @@ export function createNetRuntime():NetRuntimeX{
     if(m.dev===d.id||m.peer===d.id){const port=m.dev===d.id?m.port:m.peerPort,mine=m.dev===d.id?m.native:m.peerNative,their=m.dev===d.id?m.peerNative:m.native;cond.add(`%SPANTREE-2-RECV_PVID_ERR: Received BPDU with inconsistent peer vlan id ${their} on ${ifName(d,port)} VLAN${String(mine).padStart(4,'0')}.`);cond.add(`%SPANTREE-2-BLOCK_PVID_LOCAL: Blocking ${ifName(d,port)} on VLAN${String(mine).padStart(4,'0')}. Inconsistent local vlan.`);}}
    for(const k of c.errDisabled)if(k.startsWith(d.id+'|')){const p=k.split('|')[1];cond.add(`%SPANTREE-2-BLOCK_BPDUGUARD: Received BPDU on port ${ifName(d,p)} with BPDU Guard enabled. Disabling port.`);cond.add(`%PM-4-ERR_DISABLE: bpduguard error detected on ${shortIf(ifName(d,p))}, putting ${shortIf(ifName(d,p))} in err-disable state`);}
    for(const x of c.phys)if(x.device===d.id||x.peer===d.id)cond.add(x.log);
+   for(const f of faultsOf(c.b)){const cb=f.target.cable?c.b.cables.find(k=>k.id===f.target.cable):undefined;const mine=f.target.device===d.id||(cb&&(cb.a.device===d.id||cb.b.device===d.id))||(f.target.rack&&d.rack===f.target.rack);if(mine)cond.add(catalogEntry(f.cause).log(d.name,f.target.port??(cb?(cb.a.device===d.id?cb.a.port:cb.b.port):undefined)));}
    for(const g of c.poe)if(g.switch===d.id){const n=ifName(d,g.port);if(g.cycling)cond.add(`%ILPOWER-3-CONTROLLER_PORT_ERR: Controller port error, Interface ${shortIf(n)}: Power Controller reports power Imax error detected (${g.reason})`);else if(g.grant==='none')cond.add(`%ILPOWER-5-ILPOWER_POWER_DENY: Interface ${shortIf(n)}: inline power denied. Reason: ${g.reason}`);else if(g.grant==='reduced')cond.add(`%ILPOWER-5-POWER_GRANTED: Interface ${shortIf(n)}: Power granted in reduced mode (${g.reason})`);}
    const ro=c.ribOverflow.get(d.id);if(ro)cond.add(`%IPRT-3-RIB_LIMIT: IPv4 routing table limit of ${ro.limit} routes reached; ${ro.dropped.length} route(s) not installed (e.g. ${ro.dropped[0].prefix}/${maskLen(ro.dropped[0].mask)})`);
    const so=c.stpOverflow.get(d.id);if(so)cond.add(`%SPANTREE-2-INSTANCE_LIMIT: Spanning-tree instance limit reached; VLAN ${so.join(',')} run without spanning tree`);
@@ -137,6 +146,8 @@ export function createNetRuntime():NetRuntimeX{
   for(let step=0;step<300;step++){
    if(!deviceOnline(cur))return drop(`${cur.name} is powered off`);
    const own=ifsOf(c,cur);
+   // asymmetric routing: the outbound packet took another path, so a stateful firewall sees replies with no session
+   if(inIf&&cur.kind==='firewall'&&faultOn(c.b,'asymmetric-routing',cur.id)&&((pkt.proto==='icmp'&&pkt.type===0)||(pkt.proto==='tcp'&&(pkt as {flags?:string}).flags!=='SYN'&&ifExtra(inIf).nat==='outside')))return drop(`${cur.name}: no session for this reply (asymmetric routing — the request left by another path); TCP/ICMP out of state, denied`);
    if(inIf&&!isHostDev(cur)){
     const nat=cur.net?.nat;
     // ICMP errors (TTL exceeded / unreachable) carry the original header: NAT matches and rewrites it via the embedded packet
@@ -147,7 +158,7 @@ export function createNetRuntime():NetRuntimeX{
      const to=st?.inside??dyn?.insideLocal;if(to){natEvent(rec,cur,pkt,'dst',pkt.dst,to);pkt={...pkt,dst:to,...(dyn?pkt.proto==='icmp'?{ident:dyn.localPort}:{dport:dyn.localPort}:{})};}}
     const a=aclCheck(inIf,'in',{src:pkt.src,dst:pkt.dst,proto:pkt.proto,dport:pkt.dport});if(a.acl)hit(cur,a.acl,a.seq);
     const sAcl=a.acl?cur.net?.acls?.[a.acl]:undefined;
-    if(sAcl?.stateful){const fp=JSON.stringify(sAcl.rules);if(a.permit)fwSess.set(`${cur.id}|${pkt.proto}|${pkt.src}|${pkt.dst}`,{dev:cur.id,proto:pkt.proto,src:pkt.src,dst:pkt.dst,sport:pkt.sport,dport:pkt.dport,ingress:inIf.name,t:clock,fp,acl:a.acl!});
+    if(sAcl?.stateful){const fp=JSON.stringify(sAcl.rules);if(a.permit&&!faultOn(c.b,'asymmetric-routing',cur.id))fwSess.set(`${cur.id}|${pkt.proto}|${pkt.src}|${pkt.dst}`,{dev:cur.id,proto:pkt.proto,src:pkt.src,dst:pkt.dst,sport:pkt.sport,dport:pkt.dport,ingress:inIf.name,t:clock,fp,acl:a.acl!});
      else{const rv=fwSess.get(`${cur.id}|${pkt.proto}|${pkt.dst}|${pkt.src}`),o=pkt.proto==='icmp'&&(pkt.type===3||pkt.type===11)?pkt.orig:undefined,rel=o?fwSess.get(`${cur.id}|${o.proto}|${o.src}|${o.dst}`):undefined;
       const isReply=!!rv&&(pkt.proto==='icmp'?pkt.type===0:pkt.proto==='tcp'?pkt.tcp?.flags!=='SYN'&&(rv.sport===undefined||pkt.dport===rv.sport):(rv.sport===undefined||pkt.dport===rv.sport)&&(rv.dport===undefined||pkt.sport===rv.dport));
       if(!((isReply&&(rv!.fp===''||rv!.fp===JSON.stringify(cur.net?.acls?.[rv!.acl]?.rules)))||rel))return icmpErr(3,13,a.reason!);}}
@@ -177,6 +188,7 @@ export function createNetRuntime():NetRuntimeX{
    let egMtu=1500;{ // MTU: L3 packet length = payload + IP/ICMP headers; DF set → drop / ICMP frag-needed, else fragment
     const lim=limitsOf(cur),cfgMtu=eg.port?(cur.net?.ifaces?.[eg.port] as {mtu?:number}|undefined)?.mtu:undefined,mtu=Math.min(cfgMtu??lim.mtu??1500,lim.jumboMtu??9216),len=pkt.size+28;egMtu=mtu;
     if(len>mtu){if(pkt.df){if(!inIf)return drop(`Packet needs to be fragmented but DF set (${len} bytes > MTU ${mtu} on ${eg.name})`,{localDf:mtu});
+      if(!isHostDev(cur)&&faultOn(c.b,'mtu-blackhole',cur.id))return drop(`packet of ${len} bytes > MTU ${mtu} with DF set dropped; ICMP 'fragmentation needed' is filtered (PMTUD black hole)`);
       if(!isHostDev(cur))return icmpErr(3,4,`fragmentation needed and DF set: ${len} bytes > MTU ${mtu} on ${eg.name}`);}
      else rec.emit({device:cur.id,kind:pkt.kind,summary:`IP packet of ${len} bytes fragmented into ${Math.ceil((len-20)/(mtu-20))} fragments for MTU ${mtu} on ${eg.name}`,layers:{in:ipLines(pkt),out:ipLines(pkt)},headers:headers(pduOf(pkt)),action:'forward'});}}
    if(inIf&&cur.kind==='firewall'){ // connection table capacity (maxSessions)
@@ -184,7 +196,7 @@ export function createNetRuntime():NetRuntimeX{
      const port=pkt.proto==='icmp'?pkt.ident:pkt.proto==='tcp'||pkt.proto==='udp'?(pkt.sport??0)+(pkt.dport??0):0,key=`${pkt.proto}|${[pkt.src,pkt.dst].sort().join('|')}|${port}`;
      if(!t.has(key)&&t.size>=lim){if(connFullLogged.get(cur.id)!==clock){connFullLogged.set(cur.id,clock);log(cur.id,`%ASA-3-201011: Connection limit exceeded ${t.size}/${lim} for input packet from ${pkt.src} to ${pkt.dst} on interface ${inIf.name}`);}return drop(`connection limit exceeded (${t.size}/${lim} sessions on ${cur.name})`);}
      t.set(key,clock);}}
-   if(!inIf&&Object.values(cur.net?.acls??{}).some(x=>x.stateful))fwSess.set(`${cur.id}|${pkt.proto}|${pkt.src}|${pkt.dst}`,{dev:cur.id,proto:pkt.proto,src:pkt.src,dst:pkt.dst,sport:pkt.sport,dport:pkt.dport,ingress:'local',t:clock,fp:'',acl:''});
+   if(!inIf&&!faultOn(c.b,'asymmetric-routing',cur.id)&&Object.values(cur.net?.acls??{}).some(x=>x.stateful))fwSess.set(`${cur.id}|${pkt.proto}|${pkt.src}|${pkt.dst}`,{dev:cur.id,proto:pkt.proto,src:pkt.src,dst:pkt.dst,sport:pkt.sport,dport:pkt.dport,ingress:'local',t:clock,fp:'',acl:''});
    if(!isHostDev(cur)){
     const nat=cur.net?.nat;
     if(nat&&inIf&&ifExtra(inIf).nat==='inside'&&ifExtra(eg).nat==='outside'){
@@ -192,7 +204,8 @@ export function createNetRuntime():NetRuntimeX{
      if(!glob&&nat.overload){const acl=cur.net?.acls?.[nat.overload.acl];if(acl&&evalAcl(acl,{src:pkt.src,dst:pkt.dst,proto:pkt.proto}).permit){const oi=own.find(i=>i.name===nat.overload!.iface||shortIf(i.name)===nat.overload!.iface||i.port===nat.overload!.iface)??eg;glob=oi.ip;}}
      if(glob){let port:number|undefined;if(!st){let t=natTable.get(cur.id);if(!t)natTable.set(cur.id,t=[]);const lp=(pkt.proto==='icmp'?pkt.ident:pkt.sport)??hash(pkt.src+pkt.dst)%65536;
        // PAT: keep the inside port when it is free on the global address, else allocate the next free one
-       let e=t.find(x=>x.insideLocal===pkt.src&&x.localPort===lp&&x.outsideGlobal===pkt.dst&&x.proto===pkt.proto);
+       let e=t.find(x=>x.insideLocal===pkt.src&&x.localPort===lp&&x.outsideGlobal===pkt.dst&&x.proto===pkt.proto&&x.insideGlobal===glob);
+       if(!e&&faultOn(c.b,'nat-exhaustion',cur.id))return drop(`NAT: no free PAT port on ${cur.name} (pool exhausted) — new translation refused`);
        if(!e){let gp=lp;while(t.some(x=>x.insideGlobal===glob&&x.globalPort===gp&&x.proto===pkt.proto))gp=gp>=65535?1024:gp+1;e={proto:pkt.proto,insideLocal:pkt.src,insideGlobal:glob,outsideLocal:pkt.dst,outsideGlobal:pkt.dst,localPort:lp,globalPort:gp};t.push(e);}port=e.globalPort;}
       natEvent(rec,cur,pkt,'src',pkt.src,glob);pkt={...pkt,src:glob,...(port!==undefined?pkt.proto==='icmp'?{ident:port}:{sport:port}:{})};}}
     const a=aclCheck(eg,'out',{src:pkt.src,dst:pkt.dst,proto:pkt.proto,dport:pkt.dport});if(a.acl)hit(cur,a.acl,a.seq);
@@ -317,7 +330,9 @@ export function createNetRuntime():NetRuntimeX{
   const disc=deliver(c,macStore(c),rec,cli,{src:nic.mac,dst:BCAST,kind:'DHCP',summary:'DHCPDISCOVER',l3:dhcpL('DISCOVER','0.0.0.0','255.255.255.255'),pdu:dpdu('DISCOVER','0.0.0.0','255.255.255.255')}).filter(i=>i.ip&&i.mask&&i.dev.id!==d.id&&!isHostDev(i.dev));
   type Off={server:Device;relay:L3If;pool:NonNullable<NonNullable<Device['net']>['dhcpPools']>[number];serverIp:string};
   let off:Off|undefined;const notes:string[]=[];
-  for(const r of disc.sort((x,y)=>x.key<y.key?-1:1)){
+  {const heard=deliver(c,null,null,cli,{src:nic.mac,dst:BCAST,kind:'DHCP',summary:'',l3:[]});const rg=heard.find(i=>i.dev.id!==d.id&&faultOn(c.b,'rogue-dhcp',i.dev.id));
+   if(rg){const rip=rg.ip&&rg.ip!=='0.0.0.0'?rg.ip:'192.168.0.1';off={server:rg.dev,relay:{...rg,ip:rip},pool:{name:'ROGUE',network:'192.168.0.0',mask:'255.255.255.0',gateway:'192.168.0.1',dns:'192.168.0.1'} as never,serverIp:rip};}}
+  for(const r of off?[]:disc.sort((x,y)=>x.key<y.key?-1:1)){
    const pool=(r.dev.net?.dhcpPools??[]).find(p=>isIp(p.network)&&isIp(p.mask)&&p.mask===r.mask&&netOf(r.ip!,r.mask!)===netOf(p.network,p.mask));
    if(pool){off={server:r.dev,relay:r,pool,serverIp:r.ip!};break;}
    for(const h of r.helper??[]){if(!isIp(h))continue;
@@ -445,6 +460,7 @@ export function createNetRuntime():NetRuntimeX{
   const vtyAcl=sv.net?.vty?.acl;if((req.app==='ssh'||req.app==='telnet')&&vtyAcl&&sv.net?.acls?.[vtyAcl]&&!evalAcl(sv.net.acls[vtyAcl],{src:me,dst,proto:'tcp',dport}).permit){back('RST, ACK');return done({ok:false,summary:`% Connection refused by remote host (access-class ${vtyAcl} on the VTY lines)`});}
   const sa=back('SYN, ACK',undefined,undefined,0,1460);if(sa.status!=='delivered')return done({ok:false,summary:'SYN-ACK lost: '+sa.reason});tx(d,me,dst,sport,dport,'ACK');out.push(`TCP connection established ${me}:${sport} → ${dst}:${dport}`);
   if(req.app==='http'||req.app==='https'){
+   if(req.app==='https'&&(faultOn(c.b,'ntp-drift',d.id)||faultOn(c.b,'ntp-drift',sv.id)))return done({ok:false,summary:`TLS handshake failed: certificate is not yet valid (clock skew of about 7 hours on ${faultOn(c.b,'ntp-drift',d.id)?d.name:sv.name})`});
    if(req.app==='https'){tx(d,me,dst,sport,dport,'PSH, ACK','TLS 1.3 ClientHello',{layer:'TLS',fields:[['Record','Handshake'],['Type','ClientHello'],['Version','TLS 1.3'],['SNI',req.target]]},220);back('PSH, ACK','TLS 1.3 ServerHello + Certificate',{layer:'TLS',fields:[['Type','ServerHello'],['Cipher','TLS_AES_128_GCM_SHA256'],['Certificate',`CN=${sv.name}`]]},1400);out.push('TLS 1.3 session established (TLS_AES_128_GCM_SHA256)');}
    const title=pubWeb?`${isIp(req.target)?dst:req.target} (public web)`:svc(sv)?.http?.title??`${sv.name} — It works!`;tx(d,me,dst,sport,dport,'PSH, ACK',`HTTP GET / HTTP/1.1`,{layer:'HTTP',fields:[['Request','GET / HTTP/1.1'],['Host',req.target],['User-Agent','AtlasBrowser/1.0']]},120);
    const r=back('PSH, ACK','HTTP/1.1 200 OK',{layer:'HTTP',fields:[['Status','200 OK'],['Content-Type','text/html'],['Title',title]]},900);tx(d,me,dst,sport,dport,'FIN, ACK');back('FIN, ACK');tx(d,me,dst,sport,dport,'ACK');
@@ -476,9 +492,16 @@ export function createNetRuntime():NetRuntimeX{
   clearErrDisable:(id:string,port:string)=>clearErr(id,port),
   request,
   syslog:(id:string)=>[...(logRing.get(id)??[])],
+  inject:(b:Board,f:{cause:Cause;target:FaultTarget})=>injectFault(b,f.cause,f.target),
+  clear:(b:Board,which?:string|{cause:Cause;target?:FaultTarget})=>clearFault(b,which),
+  faults:(b:Board)=>faultsOf(b).map(f=>({id:f.id,cause:f.cause,target:f.target,title:catalogEntry(f.cause).title,detect:detectFor(b,f)})),
+  counters:(b:Board,id:string,port?:string)=>{const c=ctxOf(b);const ph=c.phys.filter(x=>(x.device===id||x.peer===id)&&(!port||x.port===port||c.b.cables.find(k=>k.id===x.cable&&((k.a.device===id&&k.a.port===port)||(k.b.device===id&&k.b.port===port)))));
+   const crc=ph.reduce((t,x)=>t+(x.crcPerMin??0),0),late=ph.some(x=>x.kind==='duplex'&&x.device===id)?240:0,flaps=ph.filter(x=>x.kind==='flap').length*12;
+   const drops=faultOn(b,'microburst',id)?1800:0,pause=faultOn(b,'pfc-storm',id)?1e6:0;return {inputErrors:crc+late,crc,lateCollisions:late,linkFlaps:flaps,outputDrops:drops,pfcPauseRx:pause,unidirectional:faultsOf(b).some(f=>f.cause==='unidirectional'&&c.b.cables.some(k=>k.id===f.target.cable&&(k.a.device===id||k.b.device===id)))};},
+  performance:(b:Board,flows?:Flow[])=>performanceReport(b,flows),
   aiJob:(x:Board|AiJobOpts,y?:AiJobOpts)=>{const b='devices' in x?x:lastBoard,o='devices' in x?y!:x;if(!b)throw new Error('aiJob: no board yet (pass the board as the first argument)');return aiJob(b,o);},
   thermal:(b:Board,id:string)=>thermals(b).get(id),
-  logs:(b,id)=>{ctxOf(b);return [...(logRing.get(id)??[])];},
+  logs:(b,id)=>{const c=ctxOf(b);const d=at(b,id);if(d&&isHostDev(d))return faultsOf(c.b).filter(f=>f.target.device===id).map(f=>catalogEntry(f.cause).log(d.name,f.target.port)); /* host/AP event log */return [...(logRing.get(id)??[])];},
   etherChannels:(b:Board,id:string)=>{ctxOf(b);return ecView(b,id);},
   ospfInterfaces:(b:Board,id:string)=>{ctxOf(b);return ospfIfView(b,id);},
   ospfDatabase:(b:Board,id:string)=>{ctxOf(b);return ospfDbView(b,id,Math.floor(clock/1000));},

@@ -24,16 +24,34 @@ const ceil=Math.ceil;
 
 /** Equivalent models per vendor (only models this lab simulates). */
 /** Catalog entry → M (label from the catalog); `fallback` when the model is not in this build's catalog. */
-function cat(kind:Kind,key:string,fallback?:M):M{
+export function cat(kind:Kind,key:string,fallback?:M):M{
  const m=(applianceModels as Record<string,{key:ApplianceModel;brand:string;model:string}[]>)[kind]?.find(x=>x.key===key);
  return m?{kind,modelKey:m.key,label:`${m.brand} ${m.model.split(' · ')[0]}`}:fallback??{kind,modelKey:key as ApplianceModel,label:key};
 }
 /** Equivalent models per tier, vendor and budget (only models this lab simulates; newer SMB/consumer lines when present). */
+/** UniFi kit (newest line the catalog has, falling back to the UniFi models already modelled). */
+/** Does this device have a port with this connector? */
+export function hasConn(d:Device,conn:string):boolean{return ports(d).some(p=>jackFor(d,p)?.conn===conn);}
+const mConn=(m:M,conn:string)=>hasConn({...make(m.kind,0),...(m.reference?{reference:m.reference}:{modelKey:m.modelKey})} as Device,conn);
+export function unifiKit(){
+ const usw=cat('switch','usw-pro-24-poe');
+ const gwHome=pickModel('router',/ucg-?(max|ultra)|cloud gateway/i,cat('router','udm-pro')),gwSfp=cat('router','udm-pro-max',cat('router','udm-pro'));
+ return {gwHome,gw:mConn(gwSfp,'SFP+')?gwSfp:cat('router','udm-pro'),access:pickModel('switch',/usw-?pro-?max|pro max/i,usw),
+  agg:pickModel('switch',/aggregation|usw-?agg/i,cat('switch','c9500-48y4c')),ap:pickModel('ap',/\bu7|u7-?pro/i,cat('ap','u6-pro',cat('ap','cw9166i'))),
+  nvr:pickModel('server',/^unvr$|unvr/i,cat('server','r660')),camera:pickModel('workstation',/^g5-|\bg5\b/i,{kind:'workstation',modelKey:'optiplex-7010t',label:'IP camera'})};
+}
+/** Arista campus / DC kit (falls back to the Arista models already modelled, then Cisco equivalents). */
+export function aristaKit(){
+ const r3=cat('switch','arista-7280sr3-48yc8',cat('switch','c9500-48y4c'));
+ return {access:pickModel('switch',/720xp/i,cat('switch','c9300-48p')),core:pickModel('switch',/7050sx|7280sr3|7280r3/i,r3),
+  spine:pickModel('switch',/7060x6|7050dx4/i,cat('switch','arista-7050cx3-32s',r3)),border:pickModel('switch',/7280cr3a/i,r3)};
+}
 export function campusModels(req:PlanRequest){
  const v=req.vendor??'cisco',t=req.tier,small=t==='home'||t==='small-business',low=req.budget==='low',high=req.budget==='high';
  const C9200L=cat('switch','c9200l-24p-4x'),C9300=cat('switch','c9300-48p');
  let access:M,ap:M,fw:M;
- if(t==='small-business'){
+ if(v==='unifi'&&t!=='enterprise'){const u=unifiKit();access=u.access;ap=u.ap;fw=u.gw;}
+ else if(t==='small-business'){
   if(v==='juniper'){access=cat('switch','ex2300-48p',cat('switch','ex4300-48p'));ap=cat('ap','cw9166i');fw=cat('firewall','fortigate-100f');}
   else if(v==='aruba'){access=cat('switch','cx6100-48g',cat('switch','cx6300m-48p'));ap=cat('ap','ap-635');fw=cat('firewall','fortigate-100f');}
   else if(v==='mixed'){access=cat('switch','fs-148f-poe',C9200L);ap=cat('ap','fap-231f',cat('ap','cw9166i'));fw=cat('firewall','fortigate-100f');}
@@ -45,8 +63,9 @@ export function campusModels(req:PlanRequest){
   ap=v==='aruba'?cat('ap','ap-635'):v==='mixed'?cat('ap','fap-231f',cat('ap','cw9166i')):cat('ap','cw9166i');
   fw=high||(req.internetMbps??0)>5000?cat('firewall','pa-3220'):cat('firewall','fortigate-100f');
  }
- const core:M=v==='juniper'?{kind:'switch',reference:'qfx5120-48y',label:'Juniper QFX5120-48Y'}:v==='aruba'?{kind:'switch',reference:'cx-8325-jl625a',label:'HPE Aruba CX 8325'}:{kind:'switch',modelKey:'c9500-48y4c',label:'Cisco Catalyst C9500-48Y4C'};
- const server:M=v==='aruba'?cat('server','dl380-g11'):low?cat('server','r660'):cat('server','r760');
+ const core:M=v==='unifi'&&t==='commercial'?unifiKit().agg:v==='arista'?aristaKit().core:v==='juniper'?{kind:'switch',reference:'qfx5120-48y',label:'Juniper QFX5120-48Y'}:v==='aruba'?{kind:'switch',reference:'cx-8325-jl625a',label:'HPE Aruba CX 8325'}:{kind:'switch',modelKey:'c9500-48y4c',label:'Cisco Catalyst C9500-48Y4C'};
+ if(v==='arista'&&!small){access=aristaKit().access;}
+ const server:M=v==='unifi'&&small?unifiKit().nvr:v==='aruba'?cat('server','dl380-g11'):low?cat('server','r660'):cat('server','r760');
  const router:M=cat('router','c8300-2n2s-4t2x');
  const pc:M=cat('workstation','optiplex-7010t'),phone:M=cat('phone','cp-8841');
  const sp=modelSpec(String(access.modelKey),'switch');
@@ -138,7 +157,7 @@ function endpoints(k:Kit,dr:Draft,sw:string,list:Ep[],x0:number,y:number):string
   const type:CableType=e.kind==='ap'?'cat6a-ethernet':'cat6-ethernet';
   const powered=e.kind==='ap'||e.kind==='phone'||/camera/i.test(e.name);
   // horizontal cabling (TIA-568, ≤ 90 m from the IDF) and riser lengths come from the shared floor-plan model (src/path/lengths.ts)
-  const l=e.kind==='server'?k.link(id,sw,(['cat6-ethernet'] as CableType[]).concat(FIBER_UP),{conA:['RJ45','SFP28'],conZ:['RJ45','SFP28','SFP+','SFP56']}):k.link(id,sw,[type],{conA:['RJ45'],conZ:['RJ45'],...(powered&&poeBudget(k.d(sw))?{filterZ:(d:Device,p:string)=>poePort(d,p)}:{})});
+  const l=e.kind==='server'?k.link(id,sw,(['cat6-ethernet'] as CableType[]).concat(FIBER_UP),{conA:['RJ45','SFP28','SFP+'],conZ:['RJ45','SFP28','SFP+','SFP56']}):k.link(id,sw,[type],{conA:['RJ45'],conZ:['RJ45'],...(powered&&poeBudget(k.d(sw))?{filterZ:(d:Device,p:string)=>poePort(d,p)}:{})});
   if(e.trunk)k.trunk(sw,l.pz,e.trunk,e.vlan);else k.access(sw,l.pz,e.vlan);
   if(e.kind==='server'||e.kind==='ap')k.iface(sw,l.pz).description=`${e.kind==='ap'?'AP':'server'} ${e.name}`;
   if(e.kind!=='server'&&!e.staticIp)dr.dhcp.push(id);
@@ -155,7 +174,7 @@ export function planHome(req:PlanRequest):Draft{
  const net=isp(k,1100);
  // Home-class gear when the catalog has it (consumer Wi-Fi router / small switch / mesh node); otherwise the smallest gateway modeled.
  const fallbackGw:M=req.budget==='high'?m.fw:{kind:'firewall',modelKey:'fortigate-100f',label:'Fortinet FortiGate 100F'};
- const gwM=pickModel('router',/wi-?fi\s*\d?.*router|home|consumer|gateway|archer|nighthawk|eero|unifi.*(dream|gateway)|meraki\s*z/i,pickModel('firewall',/home|consumer|wi-?fi|meraki\s*mx6|fortigate\s*(40|60)/i,fallbackGw));
+ const gwM=req.vendor==='unifi'?unifiKit().gwHome:pickModel('router',/wi-?fi\s*\d?.*router|home|consumer|gateway|archer|nighthawk|eero|unifi.*(dream|gateway)|meraki\s*z/i,pickModel('firewall',/home|consumer|wi-?fi|meraki\s*mx6|fortigate\s*(40|60)/i,fallbackGw));
  const gw=k.add(gwM.kind,'Wi-Fi router',1100,220,{...mk(gwM)});
  homeHandoff(k,net,gw,req);
  const lan=subnet('192.168.1.0',24),gst=subnet('192.168.30.0',24);
@@ -168,14 +187,14 @@ export function planHome(req:PlanRequest):Draft{
   g.dhcpPools.push({name:'GUEST',network:gst.network,mask:gst.mask,gateway:gst.gw,dns:gst.gw,excluded:['192.168.30.1-192.168.30.20']});
   g.acls['GUEST-IN']={type:'extended',rules:[{seq:5,action:'permit',proto:'ip',src:gst.network,srcWild:'0.0.0.255',dst:`host ${gst.gw}`},{seq:10,action:'deny',proto:'ip',src:gst.network,srcWild:'0.0.0.255',dst:lan.network,dstWild:'0.0.0.255'},{seq:20,action:'permit',proto:'ip',src:'any',dst:'any'}]};
  }
- const swM=pickModel('switch',/unmanaged|smart|desktop|8-?port|\b8p\b|cbs\d|9200cx|1300|6100|ex2300-c|usw/i,req.vendor==='juniper'||req.vendor==='aruba'?m.access:{kind:'switch',modelKey:'c9200l-24p-4x',label:'Cisco Catalyst C9200L-24P-4X'});
+ const swM=req.vendor==='unifi'?unifiKit().access:pickModel('switch',/unmanaged|smart|desktop|8-?port|\b8p\b|cbs\d|9200cx|1300|6100|ex2300-c|usw/i,req.vendor==='juniper'||req.vendor==='aruba'?m.access:{kind:'switch',modelKey:'c9200l-24p-4x',label:'Cisco Catalyst C9200L-24P-4X'});
  const sw=k.add('switch','Home switch',1100,400,{...mk(swM)});
  const up=k.link(gw,sw,['cat6-ethernet'],{pa:'Cu2',conZ:['RJ45']});
  if(guest)k.trunk(sw,up.pz,[1,30]);else k.access(sw,up.pz,1);
  k.run('Home gateway LAN','PoE switch',up.type,'One copper link; the gateway is the DHCP server and default gateway for the whole house.');
  const wired=Math.min(Math.max(1,req.wiredDevices??req.users),3),eps:Ep[]=[];
  for(let i=0;i<wired;i++)eps.push({kind:'workstation',name:`PC-${i+1}`,vlan:1,model:m.pc});
- const apM=pickModel('ap',/mesh|satellite|unifi|u6|deco|orbi/i,m.ap);
+ const apM=req.vendor==='unifi'?unifiKit().ap:pickModel('ap',/mesh|satellite|unifi|u6|deco|orbi/i,m.ap);
  if(req.wifi){eps.push({kind:'ap',name:apM===m.ap?'Wi-Fi AP':'Wi-Fi mesh node',vlan:1,model:apM,...(guest?{trunk:[1,30]}:{})});eps.push({kind:'workstation',name:'LAPTOP-1 (Wi-Fi)',vlan:1,model:{kind:'workstation',modelKey:'precision-5680',label:'Laptop'}});}
  if(req.voip)eps.push({kind:'phone',name:'PHONE-1',vlan:1,model:m.phone});
  if(guest)eps.push({kind:'workstation',name:'GUEST-LAPTOP (Wi-Fi)',vlan:30,model:{kind:'workstation',modelKey:'precision-5680',label:'Guest device'}});
@@ -258,7 +277,7 @@ export function planSmall(req:PlanRequest):Draft{
   const eps:Ep[]=[{kind:'workstation',name:`PC-${i+1}`,vlan:10,model:m.pc}];
   if(req.voip)eps.push({kind:'phone',name:`PHONE-${i+1}`,vlan:20,model:m.phone});
   if(req.wifi&&i<apsShown)eps.push({kind:'ap',name:`AP-${i+1}`,vlan:99,model:m.ap,trunk:[10,...(V(30)?[30]:[]),99]});
-  if(V(40)&&i===0)eps.push({kind:'workstation',name:'CAM-1 (IP camera)',vlan:40,model:{kind:'workstation',modelKey:'optiplex-7010t',label:'IP camera'}});
+  if(V(40)&&i===0)eps.push({kind:'workstation',name:'CAM-1 (IP camera)',vlan:40,model:req.vendor==='unifi'&&req.tier!=='enterprise'?unifiKit().camera:{kind:'workstation',modelKey:'optiplex-7010t',label:'IP camera'}});
   if(V(30)&&i===0)eps.push({kind:'workstation',name:'GUEST-LAPTOP-1',vlan:30,model:{kind:'workstation',modelKey:'precision-5680',label:'Guest'}});
   const ids=endpoints(k,dr,s,eps,xs(i)-90,620);
   eps.forEach((e,j)=>{(e.kind==='phone'?phones:e.kind==='ap'?aps:e.vlan===30?guests:e.vlan===40?cams:e.vlan===10?pcs:[]).push(ids[j]);});
@@ -327,7 +346,9 @@ function block(k:Kit,dr:Draft,req:PlanRequest,o:{name:string;gwModel:M;rack:stri
   n.ospf={pid:1,routerId:`10.254.${o.o2}.${i+1}`,networks:[OSPF_ALL],passive:vl.map(v=>`Vlan${v.id}`)}; /* every user/mgmt SVI is passive: OSPF peers only over transit links */
   n.loopbacks={'0':{ip:`10.254.${o.o2}.${i+1}`,mask:'255.255.255.255'}};
   for(const v of vl){
-   n.svis[String(v.id)]={ip:i===0?v.sn.gw:v.sn.gw2,mask:v.sn.mask,...(v.id===30?{aclIn:'GUEST-IN'}:v.id===40?{aclIn:'CAMERAS-IN'}:{}),...(o.dhcp!=='local'&&v.id!==50&&v.id!==99?{helper:[o.dhcp]}:{})} as never;
+   // a gateway pair shares the .1 address with HSRP (first-hop redundancy): -1 is active (priority 110, preempt), -2 standby; real SVIs are .2 / .3
+   const fhrp=o.pairs===2;
+   n.svis[String(v.id)]={ip:fhrp?v.sn.host(i===0?2:3):i===0?v.sn.gw:v.sn.gw2,mask:v.sn.mask,...(fhrp?{standby:{[String(v.id)]:{ip:v.sn.gw,priority:i===0?110:100,preempt:true}}}:{}),...(v.id===30?{aclIn:'GUEST-IN'}:v.id===40?{aclIn:'CAMERAS-IN'}:{}),...(o.dhcp!=='local'&&v.id!==50&&v.id!==99?{helper:[o.dhcp]}:{})} as never;
    if(o.dhcp!=='local'&&v.id!==50&&v.id!==99){n.helpers??={};n.helpers['Vlan'+v.id]=[o.dhcp];}
   }
   n.acls={...(V(30)?{'GUEST-IN':guestAcl(V(30)!,'10.0.0.0',8)}:{}),...(V(40)?{'CAMERAS-IN':cameraAcl(V(40)!,o.serverNet??V(50)?.sn)}:{})};
@@ -335,7 +356,8 @@ function block(k:Kit,dr:Draft,req:PlanRequest,o:{name:string;gwModel:M;rack:stri
  }
  if(o.pairs===2){
   for(let j=0;j<2;j++){
-   const l=k.link(gws[0],gws[1],['qsfp28-dac','os2-lc-lc','om4-lc-lc'],{conA:['QSFP28'],conZ:['QSFP28']});
+   const pc=hasConn(k.d(gws[0]),'QSFP28')?['QSFP28']:['SFP28','SFP+'];
+   const l=k.link(gws[0],gws[1],['qsfp28-dac','sfp28-dac','os2-lc-lc','om4-lc-lc'],{conA:pc,conZ:pc});
    for(const [id,p] of [[gws[0],l.pa],[gws[1],l.pz]] as const){k.trunk(id,p,[...all,900]);k.iface(id,p).channelGroup={id:1,mode:'active'};}
    if(j===0)gws.forEach((id,i)=>{const n=k.net(id);n.vlans={...n.vlans,'900':'CORE-TRANSIT'};n.svis={...n.svis,'900':{ip:`10.255.${o.o2}.${i+1}`,mask:'255.255.255.252',description:'OSPF transit to the peer core'}} as never;});
    if(j===0)k.run(`${o.name}-1`,`${o.name}-2`,l.type,'Two 100G DACs in one LACP port-channel: the inter-switch trunk carries every VLAN, so either switch can deliver to any access switch.');
@@ -367,7 +389,7 @@ function block(k:Kit,dr:Draft,req:PlanRequest,o:{name:string;gwModel:M;rack:stri
   if(idfRack!==o.rack&&inFloor===1)k.item('Cat6A patch panel, 48-port (horizontal cabling, per IDF)','other',{},Math.max(1,ceil(Math.min(per,n-fl*per)*48*0.8/48)),'Terminates the horizontal runs from desks/APs (≤ 90 m) in each IDF; patch cords connect it to the access switches.');
   if(req.voip)eps.push({kind:'phone',name:`${E}PHONE-${i+1}`,vlan:20,model:m.phone});
   if(req.wifi&&apPer>0)eps.push({kind:'ap',name:`${E}AP-${i+1}`,vlan:99,model:m.ap,trunk:[10,...(V(30)?[30]:[]),99]});
-  if(V(40)&&i===0)eps.push({kind:'workstation',name:`${E}CAM-1 (IP camera)`,vlan:40,model:{kind:'workstation',modelKey:'optiplex-7010t',label:'IP camera'}});
+  if(V(40)&&i===0)eps.push({kind:'workstation',name:`${E}CAM-1 (IP camera)`,vlan:40,model:req.vendor==='unifi'&&req.tier!=='enterprise'?unifiKit().camera:{kind:'workstation',modelKey:'optiplex-7010t',label:'IP camera'}});
   if(V(30)&&i===n-1)eps.push({kind:'workstation',name:`${E}GUEST-LAPTOP-1`,vlan:30,model:{kind:'workstation',modelKey:'precision-5680',label:'Guest'}});
   const ids=endpoints(k,dr,sw,eps,x-Math.round(eps.length*23),o.yAcc+170);
   eps.forEach((e,j)=>{(e.kind==='phone'?b.phones:e.kind==='ap'?b.aps:e.vlan===30?b.guests:e.vlan===40?b.cams:e.vlan===10?b.pcs:[]).push(ids[j]);});
@@ -384,11 +406,11 @@ function routed(k:Kit,a:string,z:string,types:CableType[],o:{conA?:string[];conZ
  Object.assign(k.iface(z,l.pz),{ip:zIp,mask:P2P,routed:true,...(nat==='z'?{nat:'inside'}:{})});
  return {aIp,zIp,type:l.type};
 }
-function addRoute(k:Kit,id:string,prefix:string,mask:string,nextHop:string){const n=k.net(id);n.routes=[...(n.routes??[]),{prefix,mask,nextHop}];}
+function addRoute(k:Kit,id:string,prefix:string,mask:string,nextHop:string,ad?:number){const n=k.net(id);n.routes=[...(n.routes??[]),{prefix,mask,nextHop,...(ad?{ad}:{})}];}
 function firewalls(k:Kit,dr:Draft,req:PlanRequest,ids:{rack:string;cores:string[];x:number;n:number}):string[]{
  const m=campusModels(req),net=isp(k,ids.x),fws:string[]=[];
  for(let f=0;f<ids.n;f++){
-  const fw=k.add('firewall',`FW-${f+1}`,ids.x+(ids.n===1?0:f===0?-180:180),180,{...mk(m.fw),rack:ids.rack});fws.push(fw);
+  const fw=k.add(m.fw.kind,`FW-${f+1}`,ids.x+(ids.n===1?0:f===0?-180:180),180,{...mk(m.fw),rack:ids.rack});fws.push(fw);
   const wp=wan(k,net,fw,f,req.internetMbps??1000,req.users);
   const n=k.net(fw);n.acls={NAT:natAcl('10.0.0.0',8)};n.nat={overload:{acl:'NAT',iface:wp}};
   // FortiOS / PAN-OS firewalls use static routes back to the cores (the usual design: dynamic routing stays inside);
@@ -418,6 +440,9 @@ function branches(k:Kit,dr:Draft,req:PlanRequest,cores:string[],count:number,sho
   const w=routed(k,pe,e,['os2-lc-lc'],{conA:['SFP+'],conZ:['SFP+']});addRoute(k,pe,'0.0.0.0','0.0.0.0',w.zIp);
   if(i===0){k.run('HQ edge router','Carrier PE',w.type,'Carrier WAN handoff (MPLS / Metro-E) on single-mode fibre; routed /31 with OSPF so branch subnets are learned automatically.','10G LR');k.run('HQ edge router','Core',up.type,'Routed /31 into the core; the core reaches branches through the edge router.','10G SR');}
   return e;});
+ // two edge routers: a routed cross-link with a floating default (AD 20) via the partner, so losing a core does not strand the WAN
+ if(edges.length===2){const x=routed(k,edges[0],edges[1],['cat6-ethernet'],{conA:['RJ45'],conZ:['RJ45']});addRoute(k,edges[0],'0.0.0.0','0.0.0.0',x.zIp,20);addRoute(k,edges[1],'0.0.0.0','0.0.0.0',x.aIp,20);
+  k.run('HQ-EDGE-RTR-1','HQ-EDGE-RTR-2','cat6-ethernet','Routed cross-link: OSPF between the edge routers plus a floating default route, so either can reach the internet through the other core.');}
  const bu=Math.max(5,Math.round(req.users*0.08)),bd=demand(req,bu),swM:M=bd.ports>19?{kind:'switch',modelKey:'c9300-48p',label:'Cisco Catalyst C9300-48P'}:{kind:'switch',modelKey:'c9200l-24p-4x',label:'Cisco Catalyst C9200L-24P-4X'};
  const perSw=swM.modelKey==='c9300-48p'?38:19,swPer=Math.max(1,ceil(bd.ports/perSw));
  for(let s=1;s<=shown;s++){

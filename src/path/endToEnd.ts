@@ -20,6 +20,7 @@ import {isIp} from '../net/ip.ts';
 import type {NetRuntime} from '../net/types.ts';
 import {isWanNode} from '../world/sites.ts';
 import {cableLength,environmentOf,ENDPOINT_ROLES,type CableLength,type Environment} from './lengths.ts';
+import {pathPerformance,type PathPerformance,type PerfOptions} from './performance.ts';
 import {linkBudget,maxPoeClassAt,MEDIUM_AWG,type LinkBudget,type Verdict} from './budget.ts';
 
 export type PathL3={vlan?:number;ip?:string;subnet?:string;gateway?:string;routed:boolean;nat?:string;note?:string};
@@ -40,7 +41,8 @@ export type PathTotals={lengthM:number;premisesM:number;oneWayMs:number;rttMs:nu
  bottleneck?:{mbps:number;label:string;hop:number;cableId?:string};oversub:Oversub[];spofs:Spof[];users:number;/** 'plan' = the planned user count on the board; 'endpoints' = counted PCs, laptops, phones, cameras and Wi-Fi clients. */usersSource:'plan'|'endpoints';
  health:{verdict:Verdict;reason:string}};
 export type PathReport={ok:boolean;from:string;fromName:string;to:string;toName:string;target:'internet'|'device';
- source:'engine'|'topology';reason?:string;env:Environment;hops:PathHop[];totals:PathTotals;suggestions:Suggestion[];notes:string[]};
+ source:'engine'|'topology';reason?:string;env:Environment;hops:PathHop[];totals:PathTotals;suggestions:Suggestion[];notes:string[];
+ /** Performance factors (TCP throughput, jitter/bufferbloat, Wi-Fi airtime, firewall limits, MTU/overlay) and failure causes. */performance?:PathPerformance};
 
 const r1=(n:number)=>Math.round(n*10)/10,r3=(n:number)=>Math.round(n*1000)/1000;
 export const FRAME_BYTES=1500,PROP_NS_PER_M=5;
@@ -105,7 +107,7 @@ function l3For(b:Board,d:Device,h:RawHop,ctx:ReturnType<typeof buildCtx>):PathL3
 }
 
 /** Engineering report for the path from `fromDeviceId` to the Internet, a device id, an IP, or a hostname. Never throws. */
-export function pathReport(b:Board,fromDeviceId:string,toTarget:'internet'|string,rt?:NetRuntime):PathReport{
+export function pathReport(b:Board,fromDeviceId:string,toTarget:'internet'|string,rt?:NetRuntime,perf:PerfOptions={}):PathReport{
  const src=at(b,fromDeviceId),env=environmentOf(b,src);
  const empty=(reason:string):PathReport=>({ok:false,from:fromDeviceId,fromName:src?.name??fromDeviceId,to:toTarget,toName:toTarget,target:toTarget==='internet'?'internet':'device',source:'topology',reason,env,hops:[],totals:{lengthM:0,premisesM:0,oneWayMs:0,rttMs:0,hops:0,oversub:[],spofs:[],users:0,usersSource:'endpoints',health:{verdict:'unknown',reason}},suggestions:[{severity:'warning',text:reason}],notes:[]});
  if(!src)return empty(`Unknown device ${fromDeviceId}.`);
@@ -198,7 +200,9 @@ export function pathReport(b:Board,fromDeviceId:string,toTarget:'internet'|strin
  const health:PathTotals['health']=firstOf('critical')?{verdict:'fail',reason:firstOf('critical')!}:firstOf('warning')?{verdict:'warn',reason:firstOf('warning')!}:{verdict:'pass',reason:'Every link is within its medium, reach and power budget.'};
  const totals:PathTotals={lengthM:r1(lengthM),premisesM:r1(premisesM),oneWayMs:r3(sumUs/1000),rttMs:r3(2*sumUs/1000),hops:hops.length,...(bottleneck?{bottleneck}:{}),oversub,spofs,users,usersSource,health};
  notes.push(`Latency = Σ serialization of a ${FRAME_BYTES} B frame at each link rate + ${PROP_NS_PER_M} ns/m propagation + device forwarding (datasheet latency where known, else typical) + Wi-Fi airtime; queueing and Internet transit beyond the ISP POP are not included.`);
- return {ok:Boolean(last)&&(tgt.device?last.deviceId===tgt.device.id:true),from:src.id,fromName:src.name,to:last?.deviceId??toTarget,toName:last?.name??tgt.label,target:toTarget==='internet'?'internet':'device',source,...(reason?{reason}:{}),env,hops,totals,suggestions,notes};
+ const report:PathReport={ok:Boolean(last)&&(tgt.device?last.deviceId===tgt.device.id:true),from:src.id,fromName:src.name,to:last?.deviceId??toTarget,toName:last?.name??tgt.label,target:toTarget==='internet'?'internet':'device',source,...(reason?{reason}:{}),env,hops,totals,suggestions,notes};
+ try{report.performance=pathPerformance(b,report,perf);}catch(e){report.notes.push(`Performance model unavailable: ${(e as Error).message}`);}
+ return report;
 }
 
 function lat(speedMbps:number,meters:number,wifi=0,fwd=0):PathLatency{

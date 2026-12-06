@@ -1,0 +1,140 @@
+/* v28 catalog additions: Arista campus/DC/AI, UniFi gateways/switches/Wi-Fi 7/Protect, Nexus 9508 + modules, Catalyst
+   network modules and C9400 supervisor/line cards. Ubiquiti numbers are from techspecs.ui.com; Arista from the series
+   datasheets (7060X6, 7050X4, 7280R3A, 720XP, 710P); entries we could not open are marked approx. `keys` lists the
+   naming variants the hardware agent may use. */
+import type {DeviceSpec,PortGroup,FeatureEntry} from './types.ts';
+import {Y,N,L,FS_EOS,FS_NXOS,FS_C9300,FS_AP} from './features.ts';
+const g=(count:number,connector:PortGroup['connector'],speedsG:number[],o:Partial<PortGroup>={}):PortGroup=>({count,connector,speedsG,...o});
+const UI='https://techspecs.ui.com/unifi';
+const EOS_LIC=[{name:'EOS base',unlocks:'L2, static, MLAG, VXLAN (static), ACLs'},{name:'EOS Enhanced (E)',unlocks:'OSPF, BGP, IS-IS, PIM, EVPN'}];
+const ARISTA_CAMPUS:Record<string,FeatureEntry>={...FS_EOS,poe:Y(),'perpetual-poe':Y(undefined,true),'fast-poe':Y(undefined,true),dot1x:Y('802.1X / MAB, dynamic VLAN'),macsec:N(),cdp:N('LLDP only'),stacking:N('No stacking; Arista uses MLAG / CloudVision campus fabric')};
+const ARISTA_AI:Record<string,FeatureEntry>={...FS_EOS,roce:Y('RoCEv2 with PFC / ECN'),pfc:Y(),ecn:Y('Latency-, throughput- and dynamic ECN marking'),'adaptive-routing':Y('Dynamic Load Balancing (DLB) + Cluster Load Balancing (CLB)'),sharp:N('InfiniBand-only feature')};
+const UNIFI_GW:Record<string,FeatureEntry>={static:Y(),ospf:Y(),bgp:Y(),nat:Y('SNAT / DNAT / masquerade / NAT pooling / 1:1'),'zone-firewall':Y('Zone-based firewall'),ipsec:Y('Site-to-site IPsec + Site Magic SD-WAN'),wireguard:Y('WireGuard server and client'),'ssl-vpn':Y('OpenVPN / L2TP / Teleport / Identity One-Click'),
+ ips:Y('IDS/IPS (55,000+ signatures with CyberSecure)'),url:Y('Content filtering'),appid:Y('L7 application-aware firewall + DPI'),lacp:Y(),svi:Y('VLAN/subnet segmentation'),dhcp:Y(),qos:Y('Advanced QoS'),vrrp:Y('Shadow Mode (VRRP) gateway failover'),
+ dot1x:Y('Integrated RADIUS (RadSec)'),ipv6:Y(),eigrp:N(),isis:N(),rip:N(),vrf:N(),hsrp:N(),stacking:N(),mlag:N(),mpls:N(),vxlan:N()};
+const UNIFI_SW:Record<string,FeatureEntry>={lldp:Y('LLDP-MED'),lacp:Y(),stp:Y('STP & RSTP'),qos:Y('DSCP'),'port-security':Y('MAC-based port restriction'),dot1x:Y(undefined,true),'dhcp-snooping':Y(undefined,true),svi:Y('Inter-VLAN routing (local networks)'),static:Y('256 IPv4 static routes'),dhcp:Y('DHCP server / relay'),
+ ospf:N(),bgp:N(),eigrp:N(),rip:N(),isis:N(),vrf:N(),vxlan:N(),mpls:N(),hsrp:N(),vrrp:N(),stacking:N(),mlag:N(),macsec:N(),nat:N(),ipsec:N(),'ssl-vpn':N(),ips:N(),appid:N(),url:N()};
+const UNIFI_L2:Record<string,FeatureEntry>={...UNIFI_SW,svi:N('Layer 2 switch'),static:N(),dhcp:N()};
+const ap7=(model:string,radios:{band:string;streams:number;maxPhyMbps:number}[],maxClients:number,watts:number,extra:Partial<DeviceSpec>={}):DeviceSpec=>({vendor:'Ubiquiti',model,family:'UniFi U7',osFamily:'AP firmware',rackUnits:0,
+ ports:[g(1,'RJ45',[0.1,1,2.5],{role:'uplink (PoE+ in)'})],wireless:{standard:'Wi-Fi 7',radios,uplink:{speedG:2.5,poe:'802.3at',ports:1},maxClients},pd:{class:4,watts,fullFunction:'802.3at',minimum:'802.3at',note:`Max ${watts} W (PoE+)`},features:FS_AP,
+ confidence:'datasheet',source:{title:`${model} — Tech Specs`,url:`${UI}/wifi/${model.toLowerCase().replace(/^unifi /,'').replace(/ /g,'-')}`},notes:[`Ubiquiti quotes "${maxClients}+" clients.`],...extra});
+const sw=(model:string,keyUrl:string,o:Partial<DeviceSpec>):DeviceSpec=>({vendor:'Ubiquiti',model,family:'UniFi Switch',osFamily:'UniFi OS',features:UNIFI_SW,confidence:'datasheet',source:{title:`${model} — Tech Specs`,url:`${UI}/switching/${keyUrl}`},vlanIdRange:[1,4094],...o});
+const gw=(model:string,keyUrl:string,o:Partial<DeviceSpec>):DeviceSpec=>({vendor:'Ubiquiti',model,family:'UniFi Cloud Gateway',osFamily:'UniFi OS',features:UNIFI_GW,confidence:'datasheet',source:{title:`${model} — Tech Specs`,url:`${UI}/cloud-gateways/${keyUrl}`},...o});
+const W7_2x2=[{band:'2.4 GHz',streams:2,maxPhyMbps:688},{band:'5 GHz',streams:2,maxPhyMbps:4300},{band:'6 GHz',streams:2,maxPhyMbps:5700}];
+const mod=(vendor:string,model:string,ports:PortGroup[],src:{title:string;url?:string},o:Partial<DeviceSpec>={}):DeviceSpec=>({vendor,model,family:'Module',ports,source:src,confidence:'approx',...o});
+const C9300_SRC={title:'Cisco Catalyst 9300 Series Switches Data Sheet',url:'https://www.cisco.com/c/en/us/products/collateral/switches/catalyst-9300-series-switches/nb-06-cat9300-ser-data-sheet-cte-en.html'};
+const C9400_SRC={title:'Cisco Catalyst 9400 Series Supervisor / Line Card Data Sheets',url:'https://www.cisco.com/c/en/us/products/switches/catalyst-9400-series-switches/'};
+const N9500_SRC={title:'Cisco Nexus 9500 Platform Switches Data Sheet',url:'https://www.cisco.com/c/en/us/products/collateral/switches/nexus-9000-series-switches/datasheet-c78-729404.html'};
+const A7800_SRC={title:'Arista 7800R4 Series Data Sheet',url:'https://www.arista.com/assets/data/pdf/Datasheets/7800R4-Datasheet.pdf'};
+
+export const V28_SPECS:Record<string,DeviceSpec>={
+ // ── Arista ──
+ 'arista-7060x6-64pe':{vendor:'Arista',model:'7060X6-64PE',keys:['7060x6-64pe','arista-7060x6'],sku:['DCS-7060X6-64PE'],family:'7060X6',osFamily:'EOS',licenceTiers:EOS_LIC,rackUnits:2,airflow:['front-to-rear','rear-to-front'],
+  ports:[g(64,'OSFP',[100,200,400,800],{breakout:'2 × 400G / 4 × 200G / 8 × 100G',role:'fabric'}),g(2,'SFP+',[1,10])],switchingCapacityGbps:51200,forwardingMpps:21200,latencyUs:0.7,bufferMB:165,macEntries:136000,ipv4Routes:860000,ipv6Routes:500000,
+  vlansMax:4094,vlanIdRange:[1,4094],ecmpPaths:256,jumboMtu:9214,features:ARISTA_AI,notes:['Broadcom Tomahawk 5 single-chip 51.2 Tb/s; AI back-end leaf/spine.'],
+  source:{title:'Arista 7060X6 Series Data Sheet',url:'https://www.arista.com/assets/data/pdf/Datasheets/7060X6-Datasheet.pdf'},confidence:'datasheet',approx:['bufferMB','ecmpPaths','jumboMtu']},
+ 'arista-7050dx4-32s':{vendor:'Arista',model:'7050DX4-32S',keys:['7050dx4-32s','arista-7050dx4'],sku:['DCS-7050DX4-32S'],family:'7050X4',osFamily:'EOS',licenceTiers:EOS_LIC,rackUnits:1,
+  ports:[g(32,'QSFP-DD',[10,25,40,50,100,200,400],{breakout:'4 × 100G / 8 × 50G'}),g(2,'SFP+',[1,10])],switchingCapacityGbps:25600,forwardingMpps:5300,latencyUs:0.9,bufferMB:132,ipv4Routes:800000,arpEntries:320000,vlansMax:4094,vlanIdRange:[1,4094],jumboMtu:9214,features:FS_EOS,
+  source:{title:'Arista 7050X4 Series Data Sheet',url:'https://www.arista.com/assets/data/pdf/Datasheets/7050X4-Datasheet.pdf'},confidence:'datasheet',approx:['bufferMB','jumboMtu','arpEntries']},
+ 'arista-7050cx4m-48d8':{vendor:'Arista',model:'7050CX4M-48D8',keys:['arista-7050cx4','7050cx4-48d8','arista-7050cx4-48d8'],family:'7050X4',osFamily:'EOS',licenceTiers:EOS_LIC,rackUnits:1,
+  ports:[g(48,'QSFP28',[10,25,40,50,100],{role:'100G (MACsec)'}),g(8,'QSFP-DD',[100,200,400],{role:'400G uplink'})],switchingCapacityGbps:16000,latencyUs:0.9,vlansMax:4094,vlanIdRange:[1,4094],jumboMtu:9214,features:{...FS_EOS,macsec:Y('MACsec on all ports (CX4M)')},
+  source:{title:'Arista 7050X4 Series Data Sheet',url:'https://www.arista.com/assets/data/pdf/Datasheets/7050X4-Datasheet.pdf'},confidence:'approx',notes:['8.0 Tb/s full duplex (16 Tb/s bidirectional) per the 7050X4 family table; exact port mix should match the hardware agent model.']},
+ 'arista-7280cr3a-72':{vendor:'Arista',model:'7280CR3A-72',keys:['arista-7280cr3a','7280cr3a-72'],family:'7280R3A',osFamily:'EOS',licenceTiers:[...EOS_LIC,{name:'EOS FLX',unlocks:'MPLS / SR / large-scale routing'}],rackUnits:2,
+  ports:[g(72,'QSFP28',[40,50,100])],switchingCapacityGbps:14400,bufferMB:8192,macEntries:224000,vlansMax:4094,vlanIdRange:[1,4094],aclEntries:100000,jumboMtu:9214,
+  features:{...FS_EOS,mpls:L('EOS FLX','MPLS, segment routing'),macsec:N()},notes:['Jericho2C+-class deep-buffer router; 7280R3A family offers up to 24 GB buffers and 384K MAC addresses (model-dependent).'],
+  source:{title:'Arista 7280R3A Series Data Sheet',url:'https://www.arista.com/assets/data/pdf/Datasheets/7280R3A-Datasheet.pdf'},confidence:'approx'},
+ 'arista-7808r4':{vendor:'Arista',model:'7808R4 chassis',keys:['arista-7800r4','7800r4-chassis','arista-7800r4-chassis'],family:'7800R4',osFamily:'EOS',licenceTiers:EOS_LIC,rackUnits:16,ports:[],
+  uplinkModules:[{pid:'7800R4-36D (36 × 400G QSFP-DD)',ports:[g(36,'QSFP-DD',[100,200,400])]},{pid:'7800R4-36PE (36 × 800G OSFP)',ports:[g(36,'OSFP',[400,800])]}],features:{...FS_EOS,mpls:L('EOS FLX'),stacking:N('Modular chassis'),mlag:Y('MLAG between chassis')},
+  notes:['8 line-card slots, 2 supervisors, 6 fabric modules (rear); Jericho3-based, deep buffers, cell-based VOQ fabric.'],source:A7800_SRC,confidence:'approx'},
+ 'arista-7800r4-36d':mod('Arista','7800R4-36D line card',[g(36,'QSFP-DD',[100,200,400])],A7800_SRC,{keys:['7800r4-36d','arista-7800r4-lc'],osFamily:'EOS',notes:['Deep-buffer line card (HBM).']}),
+ 'arista-7800r4-sup':mod('Arista','7800R4 supervisor',[g(1,'RJ45',[1],{role:'Management'})],A7800_SRC,{keys:['7800-sup','arista-7800-sup1a','7800r4-sup'],osFamily:'EOS',ports:[]}),
+ 'arista-7808r4-fm':mod('Arista','7808R4 fabric module',[],A7800_SRC,{keys:['7800r4-fm','arista-7800r4-fabric','7808r4-fm'],osFamily:'EOS',notes:['Rear-mounted cell fabric; 6 per chassis (N+1).']}),
+ 'arista-720xp-48zc2':{vendor:'Arista',model:'CCS-720XP-48ZC2',keys:['720xp-48zc2','ccs-720xp-48zc2'],family:'720XP',osFamily:'EOS',licenceTiers:EOS_LIC,rackUnits:1,
+  ports:[g(40,'RJ45',[0.1,1,2.5],{poe:'802.3at',mgig:true,role:'access (30 W PoE)'}),g(8,'RJ45',[0.1,1,2.5,5],{poe:'802.3bt-t3',mgig:true,role:'access (60 W 802.3bt)'}),g(4,'SFP28',[1,10,25],{role:'uplink'}),g(2,'QSFP28',[40,100],{role:'uplink / MLAG peer'})],
+  switchingCapacityGbps:880,forwardingMpps:654,latencyUs:1.2,bufferMB:8,vlansMax:4094,vlanIdRange:[1,4094],jumboMtu:9214,features:ARISTA_CAMPUS,
+  source:{title:'Arista CCS-720XP Series Data Sheet',url:'https://www.arista.com/assets/data/pdf/Datasheets/CCS-720XP-Datasheet.pdf'},confidence:'datasheet',approx:['bufferMB','jumboMtu'],poeNote:'PoE budget depends on PSU pair (up to ~1,440 W with dual PSUs, approx)'},
+ 'arista-722xpm-48zy8':{vendor:'Arista',model:'CCS-722XPM-48ZY8',keys:['arista-722xpm','722xpm-48zy8','ccs-722xpm-48zy8'],family:'722XPM',osFamily:'EOS',licenceTiers:EOS_LIC,rackUnits:1,
+  ports:[g(48,'RJ45',[0.1,1,2.5,5],{poe:'802.3bt-t4',mgig:true,role:'access (MACsec)'}),g(8,'SFP28',[1,10,25],{role:'uplink (MACsec)'})],features:{...ARISTA_CAMPUS,macsec:Y('MACsec on all ports')},
+  source:{title:'Arista CCS-722XPM Series Data Sheet',url:'https://www.arista.com/assets/data/pdf/Datasheets/CCS-722XPM-Datasheet.pdf'},confidence:'approx',notes:['Datasheet did not load; port mix from the published 722XPM-48ZY8 description.']},
+ 'arista-710p-16p':{vendor:'Arista',model:'CCS-710P-16P',keys:['arista-710p','710p-16p','ccs-710p-16p'],family:'710P',osFamily:'EOS',licenceTiers:EOS_LIC,rackUnits:0.5,dimensionsMm:{w:269,d:248,h:44},weightKg:2.27,fans:{trays:0,hotSwap:false},
+  ports:[g(16,'RJ45',[0.1,1],{poe:'802.3at',role:'access PoE+'}),g(2,'SFP+',[1,10],{role:'uplink'})],poeBudgetW:{1:240},poeNote:'External PSU: 100 W or 230 W PoE budget; can itself be PoE-powered via the 5G uplink (802.3bt Type 4, 90 W)',
+  switchingCapacityGbps:104,forwardingMpps:155,latencyUs:1.2,bufferMB:2,macEntries:32000,vlansMax:4094,vlanIdRange:[1,4094],features:ARISTA_CAMPUS,
+  source:{title:'Arista CCS-710P Series Data Sheet',url:'https://www.arista.com/assets/data/pdf/Datasheets/CCS-710P-Datasheet.pdf'},confidence:'datasheet',approx:['poeBudgetW','ports'],notes:['Fanless compact switch.']},
+ // ── UniFi gateways ──
+ 'udm-pro-max':gw('UniFi Dream Machine Pro Max','udm-pro-max',{rackUnits:1,dimensionsMm:{w:442,d:286,h:44},weightKg:4.7,powerW:{max:60},dramGB:8,
+  ports:[g(8,'RJ45',[0.01,0.1,1],{role:'LAN'}),g(1,'RJ45',[0.01,0.1,1,2.5],{role:'WAN'}),g(2,'SFP+',[1,10],{role:'WAN / LAN'})],macEntries:4000,firewall:{ipsGbps:5,interfaces:'8 × GbE LAN, 1 × 2.5 GbE WAN, 2 × 10G SFP+'},
+  notes:['2 × 3.5″ NVR bays, 128 GB SSD; 200+ UniFi devices, 2,000+ clients; Shadow Mode (VRRP) HA; USP-RPS DC backup. Heat 205 BTU/h.']}),
+ 'ucg-ultra':gw('UniFi Cloud Gateway Ultra','ucg-ultra',{rackUnits:0,dimensionsMm:{w:142,d:128,h:30},weightKg:0.52,powerW:{max:6.2},dramGB:3,operatingTempC:{min:-10,max:40},
+  ports:[g(4,'RJ45',[0.01,0.1,1],{role:'LAN'}),g(1,'RJ45',[0.01,0.1,1,2.5],{role:'WAN'})],macEntries:2000,firewall:{ipsGbps:1,interfaces:'4 × GbE LAN, 1 × 2.5 GbE WAN'},notes:['USB-C powered (5 V/3 A); 30+ devices, 300+ clients.']}),
+ 'ucg-max':gw('UniFi Cloud Gateway Max','ucg-max',{rackUnits:0,dimensionsMm:{w:142,d:128,h:30},weightKg:0.46,powerW:{max:16.1},dramGB:3,operatingTempC:{min:-10,max:40},
+  ports:[g(4,'RJ45',[0.01,0.1,1,2.5],{role:'LAN'}),g(1,'RJ45',[0.01,0.1,1,2.5],{role:'WAN'})],macEntries:2000,firewall:{ipsGbps:2.3,interfaces:'5 × 2.5 GbE (1 WAN)'},notes:['Optional NVMe SSD up to 2 TB for Protect; 30+ devices, 300+ clients.']}),
+ 'udr7':gw('UniFi Dream Router 7','udr7',{rackUnits:0,keys:['unifi-dream-router-7','dream-router-7'],
+  ports:[g(3,'RJ45',[0.01,0.1,1,2.5],{role:'LAN'}),g(1,'RJ45',[0.01,0.1,1,2.5],{role:'LAN (PoE out)',poe:'802.3at'}),g(1,'SFP+',[1,10],{role:'WAN'})],macEntries:2000,
+  firewall:{ipsGbps:2.3,interfaces:'4 × 2.5 GbE (1 PoE), 1 × 10G SFP+'},wireless:{standard:'Wi-Fi 7',radios:W7_2x2,maxClients:300},
+  features:{...UNIFI_GW,bgp:N('UDR7 lists OSPF only')},notes:['Built-in Wi-Fi 7 (6 GHz 5.7 Gb/s); microSD 64 GB for Protect; coverage ~160 m². Default WAN: 10G SFP+ or 2.5 GbE port.'],confidence:'datasheet',approx:['ports']}),
+ 'ux7':gw('UniFi Express 7','ux7',{rackUnits:0,keys:['express-7','unifi-express-7','ux-7'],dimensionsMm:{w:117,d:117,h:43},powerW:{max:22},
+  ports:[g(1,'RJ45',[0.1,1,2.5,5,10],{role:'WAN (10 GbE)'}),g(1,'RJ45',[0.01,0.1,1,2.5],{role:'LAN'})],firewall:{ipsGbps:2.3,interfaces:'1 × 10 GbE WAN, 1 × 2.5 GbE LAN'},wireless:{standard:'Wi-Fi 7',radios:W7_2x2,maxClients:300,mesh:true},
+  features:{...UNIFI_GW,bgp:N('Express 7 lists OSPF only')},notes:['Gateway or mesh AP mode; USB-C powered (5 V/5 A).']}),
+ // ── UniFi switches ──
+ 'usw-pro-max-24-poe':sw('UniFi Pro Max 24 PoE','usw-pro-max-24-poe',{rackUnits:1,weightKg:5.1,powerW:{typical:50,max:450},psu:{slots:1,options:[{watts:550,type:'AC'}],fixed:true,redundancy:'USP-RPS DC backup'},
+  ports:[g(8,'RJ45',[0.01,0.1,1],{poe:'802.3at',role:'1G PoE+'}),g(8,'RJ45',[0.01,0.1,1],{poe:'802.3bt-t3',role:'1G PoE++'}),g(8,'RJ45',[0.01,0.1,1,2.5],{poe:'802.3bt-t3',mgig:true,role:'2.5G PoE++'}),g(2,'SFP+',[1,10],{role:'uplink'})],
+  poeBudgetW:{1:400},poeNote:'400 W total; PoE+ 32 W, PoE++ 60 W per port',switchingCapacityGbps:112,forwardingMpps:83,bufferMB:1.5,macEntries:16000,aclEntries:128,vlansMax:1000,features:{...UNIFI_SW,etherlighting:Y('Etherlighting port LEDs')},notes:['Layer 3 (static/inter-VLAN), Etherlighting; heat 119 BTU/h excl. PoE.']}),
+ 'usw-pro-max-48-poe':sw('UniFi Pro Max 48 PoE','usw-pro-max-48-poe',{rackUnits:1,weightKg:6.2,powerW:{typical:100,max:820},psu:{slots:1,options:[{watts:870,type:'AC'}],fixed:true,redundancy:'USP-RPS DC backup'},
+  ports:[g(24,'RJ45',[0.01,0.1,1],{poe:'802.3at',role:'1G PoE+'}),g(8,'RJ45',[0.01,0.1,1],{poe:'802.3bt-t3',role:'1G PoE++'}),g(8,'RJ45',[0.01,0.1,1,2.5],{poe:'802.3at',mgig:true,role:'2.5G PoE+'}),g(8,'RJ45',[0.01,0.1,1,2.5],{poe:'802.3bt-t3',mgig:true,role:'2.5G PoE++'}),g(4,'SFP+',[1,10],{role:'uplink'})],
+  poeBudgetW:{1:720},poeNote:'720 W total; PoE+ 32 W, PoE++ 64 W per port',switchingCapacityGbps:224,forwardingMpps:167,bufferMB:2,macEntries:32000,aclEntries:128,vlansMax:1000}),
+ 'usw-enterprise-24-poe':sw('UniFi Enterprise 24 PoE','usw-enterprise-24-poe',{rackUnits:1,weightKg:5.1,powerW:{typical:60,max:460},psu:{slots:1,options:[{watts:550,type:'AC'}],fixed:true},
+  ports:[g(12,'RJ45',[0.01,0.1,1],{poe:'802.3at',role:'1G PoE+'}),g(12,'RJ45',[0.01,0.1,1,2.5],{poe:'802.3at',mgig:true,role:'2.5G PoE+'}),g(2,'SFP+',[1,10],{role:'uplink'})],poeBudgetW:{1:400},
+  switchingCapacityGbps:124,forwardingMpps:92,bufferMB:2,macEntries:16000,aclEntries:128,vlansMax:1000}),
+ 'usw-pro-aggregation':sw('UniFi Switch Pro Aggregation','usw-pro-aggregation',{rackUnits:1,weightKg:4.6,powerW:{max:100},ports:[g(28,'SFP+',[1,10]),g(4,'SFP28',[1,10,25],{role:'uplink'})],
+  switchingCapacityGbps:760,forwardingMpps:565,bufferMB:4,macEntries:32000,aclEntries:128,vlansMax:1000}),
+ 'usw-flex-2.5g-8-poe':sw('UniFi Flex 2.5G 8 PoE','usw-flex-2-5g-8-poe',{keys:['usw-flex-25g-8-poe','usw-flex-2-5g-8-poe'],rackUnits:0,weightKg:0.57,powerW:{typical:17,max:210},
+  ports:[g(8,'RJ45',[0.01,0.1,1,2.5],{poe:'802.3bt-t3',mgig:true,role:'2.5G PoE++ out'}),g(1,'RJ45',[0.1,1,2.5,5,10],{role:'10 GbE uplink (PoE+++ in)'}),g(1,'SFP+',[1,10],{role:'uplink'})],
+  poeBudgetW:{1:196},poeNote:'PoE budget by power source: 210 W adapter → 196 W; PoE+++ in → 76 W; PoE++ in → 46 W; PoE+ in → 16 W',switchingCapacityGbps:60,forwardingMpps:45,macEntries:4000,vlansMax:256,features:UNIFI_L2}),
+ 'usw-lite-8-poe':sw('UniFi Switch Lite 8 PoE','usw-lite-8-poe',{rackUnits:0,weightKg:0.3,powerW:{typical:8,max:60},ports:[g(4,'RJ45',[0.01,0.1,1],{poe:'802.3at',role:'PoE+'}),g(4,'RJ45',[0.01,0.1,1],{role:'no PoE'})],
+  poeBudgetW:{1:52},switchingCapacityGbps:16,forwardingMpps:12,bufferMB:0.5,macEntries:8000,aclEntries:128,vlansMax:1000,features:UNIFI_L2}),
+ 'usw-lite-16-poe':sw('UniFi Switch Lite 16 PoE','usw-lite-16-poe',{rackUnits:1,weightKg:1.2,powerW:{typical:15,max:60},ports:[g(8,'RJ45',[0.01,0.1,1],{poe:'802.3at',role:'PoE+'}),g(8,'RJ45',[0.01,0.1,1],{role:'no PoE'})],
+  poeBudgetW:{1:45},switchingCapacityGbps:32,forwardingMpps:24,bufferMB:0.5,macEntries:8000,aclEntries:128,vlansMax:1000,features:UNIFI_L2}),
+ // ── UniFi Wi-Fi 7 ──
+ 'u7-pro':ap7('U7 Pro',W7_2x2.map(r=>r.band==='6 GHz'?{...r,maxPhyMbps:5800}:r),300,21,{weightKg:0.68}),
+ 'u7-pro-max':ap7('U7 Pro Max',[{band:'2.4 GHz',streams:2,maxPhyMbps:688},{band:'5 GHz',streams:4,maxPhyMbps:8600},{band:'6 GHz',streams:2,maxPhyMbps:5800}],500,25,{weightKg:0.68}),
+ 'u7-pro-wall':ap7('U7 Pro Wall',W7_2x2.map(r=>r.band==='6 GHz'?{...r,maxPhyMbps:5800}:r),300,22,{weightKg:0.58}),
+ 'u7-outdoor':ap7('U7 Outdoor',[{band:'2.4 GHz',streams:2,maxPhyMbps:688},{band:'5 GHz',streams:2,maxPhyMbps:4300}],250,19,{weightKg:1.2,notes:['IPX6; no 6 GHz radio; directional/omni switchable antennas.']}),
+ // ── UniFi Protect ──
+ 'unvr':{vendor:'Ubiquiti',model:'UniFi Network Video Recorder (UNVR)',family:'UniFi Protect',osFamily:'UniFi OS',rackUnits:1,weightKg:5.1,powerW:{max:100},psu:{slots:1,options:[{watts:120,type:'AC'}],fixed:true,redundancy:'USP-RPS DC backup'},
+  ports:[g(1,'RJ45',[1]),g(1,'SFP+',[1,10])],server:{driveBays:'4 × 2.5/3.5″ HDD/SSD (75 W drive budget)'},features:{},source:{title:'UniFi Network Video Recorder — Tech Specs',url:`${UI}/cameras-nvrs/unvr`},confidence:'datasheet',approx:['ports']},
+ 'unvr-pro':{vendor:'Ubiquiti',model:'UniFi Network Video Recorder Pro (UNVR-Pro)',family:'UniFi Protect',osFamily:'UniFi OS',rackUnits:2,weightKg:9.2,powerW:{max:160},psu:{slots:1,options:[{watts:200,type:'AC'}],fixed:true,redundancy:'USP-RPS DC backup'},
+  ports:[g(1,'RJ45',[1]),g(1,'SFP+',[1,10])],server:{driveBays:'7 × 2.5/3.5″ HDD/SSD (135 W drive budget)'},features:{},source:{title:'UniFi Network Video Recorder Pro — Tech Specs',url:`${UI}/cameras-nvrs/unvr-pro`},confidence:'datasheet',approx:['ports']},
+ 'g5-bullet':{vendor:'Ubiquiti',model:'UniFi G5 Bullet',keys:['uvc-g5-bullet'],family:'UniFi Protect G5',osFamily:'none',rackUnits:0,weightKg:0.23,ports:[g(1,'RJ45',[0.01,0.1],{role:'PoE in'})],
+  endpoint:{nicG:0.1,codecs:['H.264'],display:'2K (4 MP), 30 fps, IR night vision 9 m, IP55'},pd:{class:2,watts:4,fullFunction:'802.3af',minimum:'802.3af',note:'Max 4 W'},features:{},source:{title:'UniFi G5 Bullet — Tech Specs',url:`${UI}/cameras-nvrs/uvc-g5-bullet`},confidence:'datasheet',approx:['pd.class','endpoint.codecs']},
+ 'g5-dome':{vendor:'Ubiquiti',model:'UniFi G5 Dome',keys:['uvc-g5-dome'],family:'UniFi Protect G5',osFamily:'none',rackUnits:0,weightKg:0.37,ports:[g(1,'RJ45',[0.01,0.1],{role:'PoE in'})],
+  endpoint:{nicG:0.1,codecs:['H.264'],display:'2K (4 MP), 30 fps, IR night vision 9 m, two-way audio, IK08'},pd:{class:2,watts:5,fullFunction:'802.3af',minimum:'802.3af',note:'Max 5 W'},features:{},source:{title:'UniFi G5 Dome — Tech Specs',url:`${UI}/cameras-nvrs/uvc-g5-dome`},confidence:'datasheet',approx:['pd.class','endpoint.codecs']},
+ // ── Nexus 9508 ──
+ 'nexus-9508':{vendor:'Cisco',model:'Nexus N9K-C9508',keys:['n9k-c9508','nexus-9508-chassis'],sku:['N9K-C9508'],family:'Nexus 9500',osFamily:'NX-OS',rackUnits:13,psu:{slots:8,options:[{pid:'N9K-PAC-3000W-B',watts:3000,type:'AC'}],redundancy:'N+1 / N+N'},fans:{trays:3,hotSwap:true},ports:[],
+  uplinkModules:[{pid:'N9K-X9736C-FX',ports:[g(36,'QSFP28',[40,100])]},{pid:'N9K-X97160YC-EX',ports:[g(48,'SFP28',[1,10,25]),g(4,'QSFP28',[40,100])]},{pid:'N9K-X9732C-EX',ports:[g(32,'QSFP28',[40,100])]}],
+  features:{...FS_NXOS,stacking:N('Modular chassis'),mlag:Y('vPC between chassis')},notes:['8 line-card slots, 2 supervisors, 2 system controllers, up to 6 fabric modules (rear, behind the fan trays), midplane-free design.'],source:N9500_SRC,confidence:'datasheet',approx:['rackUnits','psu.options']},
+ 'n9k-x9736c-fx':mod('Cisco','N9K-X9736C-FX line card (36 × 100G)',[g(36,'QSFP28',[40,100])],N9500_SRC,{osFamily:'NX-OS',keys:['nexus-x9736c-fx']}),
+ 'n9k-x97160yc-ex':mod('Cisco','N9K-X97160YC-EX line card (48 × 25G + 4 × 100G)',[g(48,'SFP28',[1,10,25]),g(4,'QSFP28',[40,100])],N9500_SRC,{osFamily:'NX-OS',keys:['nexus-x97160yc-ex']}),
+ 'n9k-x9732c-ex':mod('Cisco','N9K-X9732C-EX line card (32 × 100G)',[g(32,'QSFP28',[40,100])],N9500_SRC,{osFamily:'NX-OS',keys:['nexus-x9732c-ex']}),
+ 'n9k-sup-b-plus':mod('Cisco','N9K-SUP-B+ supervisor',[],N9500_SRC,{osFamily:'NX-OS',keys:['n9k-supb','nexus-sup-b','n9k-sup-b'],mgmt:'1 × 10/100/1000 RJ-45',console:'RJ-45 serial',usb:'2 × USB'}),
+ 'n9k-c9508-fm-e2':mod('Cisco','N9K-C9508-FM-E2 fabric module',[],N9500_SRC,{osFamily:'NX-OS',keys:['n9k-c9508-fm','nexus-9508-fm'],notes:['Up to 6 per chassis.']}),
+ // ── Catalyst modules ──
+ 'c9300-nm-8x':mod('Cisco','C9300-NM-8X (8 × 10G SFP+)',[g(8,'SFP+',[1,10])],C9300_SRC,{confidence:'datasheet'}),
+ 'c9300-nm-4g':mod('Cisco','C9300-NM-4G (4 × 1G SFP)',[g(4,'SFP',[1])],C9300_SRC,{confidence:'datasheet'}),
+ 'c9300-nm-4m':mod('Cisco','C9300-NM-4M (4 × mGig)',[g(4,'RJ45',[1,2.5,5,10],{mgig:true})],C9300_SRC,{confidence:'datasheet'}),
+ 'c9300-nm-2q':mod('Cisco','C9300-NM-2Q (2 × 40G QSFP+)',[g(2,'QSFP+',[40])],C9300_SRC,{confidence:'datasheet'}),
+ 'c9300-nm-2y':mod('Cisco','C9300-NM-2Y (2 × 25G SFP28)',[g(2,'SFP28',[10,25])],C9300_SRC,{confidence:'datasheet'}),
+ 'c9300x-nm-8y':mod('Cisco','C9300X-NM-8Y (8 × 25G SFP28)',[g(8,'SFP28',[1,10,25])],C9300_SRC,{confidence:'datasheet'}),
+ 'c9300x-nm-8m':mod('Cisco','C9300X-NM-8M (8 × mGig)',[g(8,'RJ45',[1,2.5,5,10],{mgig:true})],C9300_SRC,{confidence:'datasheet'}),
+ 'c9300x-nm-2c':mod('Cisco','C9300X-NM-2C (2 × 100G QSFP28)',[g(2,'QSFP28',[40,100])],C9300_SRC,{confidence:'datasheet'}),
+ 'c9300x-nm-4c':mod('Cisco','C9300X-NM-4C (4 × 100G QSFP28)',[g(4,'QSFP28',[40,100])],C9300_SRC,{confidence:'datasheet',notes:['Only C9300X-48HX/48TX/24Y.']}),
+ 'c9200-nm-4x':mod('Cisco','C9200-NM-4X (4 × 10G SFP+)',[g(4,'SFP+',[1,10])],{title:'Cisco Catalyst 9200 Series Switches Data Sheet',url:'https://www.cisco.com/c/en/us/products/collateral/switches/catalyst-9200-series-switches/nb-06-cat9200-ser-data-sheet-cte-en.html'},{confidence:'datasheet'}),
+ // ── C9400 supervisors and line cards ──
+ 'c9400-sup-1':mod('Cisco','C9400-SUP-1 supervisor',[g(8,'SFP+',[1,10],{role:'uplinks (or 2 × 40G QSFP+)'})],C9400_SRC,{osFamily:'IOS-XE',keys:['c9400-sup1'],features:FS_C9300,notes:['80 Gb/s per slot; uplinks 8 × 10G or 2 × 40G.']}),
+ 'c9400-sup-1xl':mod('Cisco','C9400-SUP-1XL supervisor',[g(8,'SFP+',[1,10])],C9400_SRC,{osFamily:'IOS-XE',keys:['c9400-sup1xl'],notes:['240 Gb/s per slot.']}),
+ 'c9400-lc-48u':mod('Cisco','C9400-LC-48U (48 × 1G UPOE)',[g(48,'RJ45',[0.01,0.1,1],{poe:'UPOE'})],C9400_SRC,{confidence:'datasheet'}),
+ 'c9400-lc-48ux':mod('Cisco','C9400-LC-48UX (24 × mGig + 24 × 1G UPOE)',[g(24,'RJ45',[0.1,1,2.5,5,10],{poe:'UPOE',mgig:true}),g(24,'RJ45',[0.01,0.1,1],{poe:'UPOE'})],C9400_SRC),
+ 'c9400-lc-48p':mod('Cisco','C9400-LC-48P (48 × 1G PoE+)',[g(48,'RJ45',[0.01,0.1,1],{poe:'802.3at'})],C9400_SRC,{confidence:'datasheet'}),
+ 'c9400-lc-48t':mod('Cisco','C9400-LC-48T (48 × 1G)',[g(48,'RJ45',[0.01,0.1,1])],C9400_SRC,{confidence:'datasheet'}),
+ 'c9400-lc-24xs':mod('Cisco','C9400-LC-24XS (24 × 10G SFP+)',[g(24,'SFP+',[1,10])],C9400_SRC,{confidence:'datasheet'}),
+ 'c9400-lc-24s':mod('Cisco','C9400-LC-24S (24 × 1G SFP)',[g(24,'SFP',[1])],C9400_SRC,{confidence:'datasheet'}),
+};
