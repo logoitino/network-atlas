@@ -40,7 +40,7 @@ export function GuidePanel({s,armed,onAction,onRun,onCancelCable}:{s:Suggestion;
 }
 
 /** Read-only hover card: status at a glance, never takes focus or pointer events. */
-export function DeviceSummary({board,device,x,y,below}:{board:Board;device:Device;x:number;y:number;below?:boolean}){
+export function DeviceSummary({board,device,x,y,below,advice}:{board:Board;device:Device;x:number;y:number;below?:boolean;advice?:string}){
  const d=device,att=board.cables.filter(c=>c.a.device===d.id||c.b.device===d.id),up=att.filter(c=>carrier(board,c)).length;
  const issues=deviceChecklist(board,d).filter(i=>!i.done);
  const vlans=d.kind==='switch'?[...new Set(ports(d).filter(p=>att.some(c=>(c.a.device===d.id&&c.a.port===p)||(c.b.device===d.id&&c.b.port===p))).map(p=>{const pr=portProfile(d,p);return pr.mode==='access'?`v${pr.vlan}`:`trunk ${pr.allowed.join(',')}`;}))]:[`VLAN ${d.vlan}`];
@@ -52,7 +52,7 @@ export function DeviceSummary({board,device,x,y,below}:{board:Board;device:Devic
    <div><dt>Links</dt><dd>{att.length?`${up}/${att.length} up`:'None'}</dd></div>
    {d.kind!=='patch'&&<div><dt>VLANs</dt><dd>{vlans.length?vlans.join(' · '):'—'}</dd></div>}
   </dl>
-  <div className={`hs-issues ${issues.length?'warn':'ok'}`}>{issues.length?`${issues.length} to set up: ${issues[0].label.toLowerCase()}`:'Ready'}</div>
+  <div className={`hs-issues ${issues.length||advice?'warn':'ok'}`}>{issues.length?`${issues.length} to set up: ${issues[0].label.toLowerCase()}`:advice?`Suggested: ${advice}`:'Ready'}</div>
   <div className="hs-hint">Click to configure · drag to move</div>
  </div>;
 }

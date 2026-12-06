@@ -1,3 +1,4 @@
+import re
 """Offline Chromium QA for the Network Builder workflow and its shared rack state."""
 from pathlib import Path
 import json
@@ -683,6 +684,34 @@ def configuring(page):
  assert not errors,errors
 
 
+def guidance(page):
+ button,click,step,select,snap,port,summary,status,errors,_=run(page)
+ page.set_default_timeout(30000)
+ click('Hide tools')
+ page.get_by_role('tab',name='Labs').click();click('Load Inter-VLAN routing');page.wait_for_timeout(800)
+ dv=snap()['devices'];pc=next(d for d in dv if d['kind'] in ('workstation','laptop'))
+ # break PC1's gateway: the advisor badges it, the next-step card fixes it in one click
+ page.evaluate("""id=>{const k='network-atlas-builder-v1',b=JSON.parse(localStorage.getItem(k));const d=b.devices.find(x=>x.id===id);d.net.host.gateway='';localStorage.setItem(k,JSON.stringify(b));}""",pc['id']);page.reload();page.mouse.click(300,885)
+ if page.get_by_role('button',name='Hide tools').count(): click('Hide tools')
+ expect(page.locator(f'[data-device="{pc['id']}"] .advice-badge')).to_be_visible()
+ page.locator(f'[data-device="{pc['id']}"] .advice-badge').click()
+ card=page.get_by_label('Suggested next step');expect(card).to_be_visible()
+ expect(page.get_by_role('toolbar',name=f"{pc['name']} quick actions")).to_be_visible()
+ card.get_by_role('button',name='Apply for me').first.click();page.wait_for_timeout(400)
+ assert next(d for d in snap()['devices'] if d['id']==pc['id'])['net']['host'].get('gateway'),'gateway not set'
+ # teaching moment explains the change; quick check opens a question
+ tt=page.get_by_label('What just happened');expect(tt).to_be_visible()
+ tt.get_by_role('button',name=re.compile('Quick check')).click();expect(tt.locator('.tt-choices button').first).to_be_visible()
+ page.screenshot(path=str(ART/'atlas-v26-guidance.png'))
+ # welcome back after reload offers to continue on the same device
+ page.wait_for_timeout(1000);page.reload();wb=page.get_by_role('dialog',name='Welcome back');expect(wb).to_be_visible()
+ wb.get_by_role('button',name=re.compile('Continue on')).click();expect(page.locator('.dock-inspector')).to_be_visible()
+ # guided tour from the Learn menu
+ page.get_by_role('menubar',name='Builder menu').get_by_role('menuitem',name='Learn',exact=True).click();page.get_by_role('menuitem',name='Take the guided tour').click()
+ tour=page.get_by_role('dialog',name='Guided tour');expect(tour).to_be_visible();tour.get_by_role('button',name='Next').click();tour.get_by_role('button',name='Skip tour').click();expect(tour).to_have_count(0)
+ assert not errors,errors
+
+
 def mobile(page):
  button,click,step,select,snap,port,summary,status,errors,_=run(page)
  click('Start wiring practice');click('Use this port pair');click('Create direct link')
@@ -713,6 +742,7 @@ with sync_playwright() as p:
  if not ONLY or 'assistant_health' in ONLY: assistant_health(b.new_page(viewport={'width':1440,'height':900},reduced_motion='reduce'))
  if not ONLY or 'anatomy_osi_export' in ONLY: anatomy_osi_export(b.new_page(viewport={'width':1440,'height':900},reduced_motion='reduce',accept_downloads=True))
  if not ONLY or 'configuring' in ONLY: configuring(b.new_page(viewport={'width':1440,'height':900},reduced_motion='reduce'))
+ if not ONLY or 'guidance' in ONLY: guidance(b.new_page(viewport={'width':1440,'height':900},reduced_motion='reduce'))
  if not ONLY or 'library' in ONLY: library(b.new_page(viewport={'width':1440,'height':900},reduced_motion='reduce'))
  if not ONLY or 'mobile' in ONLY: mobile(b.new_page(viewport={'width':390,'height':844},is_mobile=True,has_touch=True,reduced_motion='reduce'))
  b.close()
