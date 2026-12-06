@@ -28,7 +28,7 @@ export const isOptic=(v:unknown):v is OpticKind=>typeof v==='string'&&Object.has
 
 export const hasDualPsu=(kind:Kind)=>kind==='switch'||kind==='router'||kind==='server'||kind==='firewall';
 /** `blank`: an optional bay shipped with a blank cover (not a fault). */
-export type PsuBay={slot:number;installed:boolean;failed:boolean;ok:boolean;model?:string;ratingW:number;blank?:boolean};
+export type PsuBay={/** Installed but its inlet has no powered cord (cord-managed racks). */unfed?:boolean;slot:number;installed:boolean;failed:boolean;ok:boolean;model?:string;ratingW:number;blank?:boolean};
 /** PSU bays that ship with a blank cover by default (the second PSU is an orderable option). */
 const DEFAULT_BLANK_PSU:Record<string,number[]>={'c9200l-24p-4x':[2]};
 export type FanBay={slot:number;installed:boolean;failed:boolean;ok:boolean};
@@ -49,7 +49,7 @@ function psuBaysRaw(d:Device):PsuBay[]{
  const p=powerProfile(d),key=d.modelKey??(d.kind==='firewall'&&!d.reference?'fpr-1140':'');let n=p.feed==='busbar'||p.feed==='adapter'||p.feed==='poe'||(FIXED_PSU.has(key)&&!d.psus)?0:hasDualPsu(d.kind)?Math.max(p.psuCount>=1?p.psuCount:2,1):p.psuCount;if(d.psus&&n<2&&hasDualPsu(d.kind))n=2;
  return Array.from({length:n},(_,i)=>{const slot=i+1,h=d.hw?.psus?.find(x=>x.slot===slot),legacy=slot<=2&&d.psus?Boolean(d.psus[slot-1]):true;
   const blank=!h&&!d.psus&&Boolean(DEFAULT_BLANK_PSU[d.modelKey??'']?.includes(slot));
-  const installed=h?h.installed:blank?false:legacy,failed=Boolean(h?.failed);return {slot,installed,failed,ok:installed&&!failed,ratingW:p.psuW,...(h?.model||PSU_PID[key]?{model:h?.model??PSU_PID[key]}:{}),...(blank?{blank:true}:{})};});
+  const installed=h?h.installed:blank?false:legacy,failed=Boolean(h?.failed),unfed=Boolean(h?.unfed);return {slot,installed,failed,ok:installed&&!failed&&!unfed,...(unfed?{unfed:true}:{}),ratingW:p.psuW,...(h?.model&&!/^(PSU|Fan) ·/.test(h.model)||PSU_PID[key]?{model:h?.model&&!/^(PSU|Fan) ·/.test(h.model)?h.model:PSU_PID[key]}:{}),...(blank?{blank:true}:{})};});
 }
 /** Fan trays of this model with legacy d.pulledFan and d.hw.fans applied. */
 export function fanBays(d:Device):FanBay[]{
@@ -60,7 +60,7 @@ const fanTrayCount=(d:Device)=>{const f=(panelSpec(d) as {fans?:number}).fans;re
 /** Legacy two-bay view (PSU 1 / PSU 2 working). */
 export const psuPair=(d:Device):[boolean,boolean]=>{if(!d.hw?.psus)return d.psus?[Boolean(d.psus[0]),Boolean(d.psus[1])]:[true,true];const b=psuBays(d);return [Boolean(b[0]?.ok),Boolean(b[1]?.ok)];};
 /** Powered only when switched on and at least one PSU is installed and healthy (gear without PSU bays needs only power). */
-export const deviceOnline=(d:Device):boolean=>{if(d.kind==='patch')return true;if(!d.power)return false;const b=psuBays(d);return !b.length||b.some(x=>x.ok);};
+export const deviceOnline=(d:Device):boolean=>{if(d.kind==='patch')return true;if(!d.power)return false;const b=psuBays(d);if(b.length)return b.some(x=>x.ok);const h=d.hw?.psus;return !(h?.length&&h.every(x=>x.unfed));};
 
 export function portTransceiverLabel(d:Device,port:string,optic=portOptic(d,port)):string{
  const label=transceivers[optic].label,rates=physicalPortForSlot(d,port)?.opticalRates;
@@ -75,7 +75,7 @@ function offlineReason(b:Board,e:Endpoint):string{
  if(!d)return 'Disconnected endpoint (no carrier).';
  if(d.kind==='patch')return '';
  if(!d.power)return `${d.name} ${e.port} has no carrier (device powered off).`;
- if(!deviceOnline(d))return `${d.name} ${e.port} has no carrier (${psuBays(d).length>2?'no working PSU':'both PSU 1 and PSU 2 unseated'}).`;
+ if(!deviceOnline(d)){const bays=psuBays(d);return `${d.name} ${e.port} has no carrier (${bays.length&&bays.every(x=>x.unfed||!x.installed||x.failed)&&bays.some(x=>x.unfed)||!bays.length?'no PSU inlet corded to a powered PDU outlet':bays.length>2?'no working PSU':'both PSU 1 and PSU 2 unseated'}).`;}
  if(d.disabled.includes(e.port))return `${d.name} ${e.port} has no carrier (administratively down).`;
  const mod=moduleOfPort(d,e.port);if(mod&&!moduleInstalled(d,mod))return `${d.name} ${e.port} has no carrier (module ${mod} removed).`;
  return '';

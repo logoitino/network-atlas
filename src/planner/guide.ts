@@ -3,6 +3,7 @@
    finished design so that typing it into factory-fresh gear rebuilds the same working network.
    Also: a factory-reset ("unconfigured") copy of a planned board, and a driver that applies a guide
    through the real consoles (runLiveCli / host shells) — used by tests and by a "do it for me" button. */
+import {consoleSource,isTerminalServer} from '../service.ts';
 import {at,ports,rackLabel,type Board,type Device} from '../board.ts';
 import {runLiveCli,consoleStartCli} from '../manage.ts';
 import {runHostCommand} from '../hostShell.ts';
@@ -208,7 +209,7 @@ export function buildGuide(target:Board,probes:{label:string;from:string;ip?:str
  const cfg=new Map<string,Phased>();
  for(const d of net){const c=configurableByCli(d)?deviceConfig(d):undefined;if(c)cfg.set(d.id,c);}
  for(const d of net){const c=cfg.get(d.id);
-  if(c){if(c.pre.length)S.push({phase:'console',device:d.id,title:`Console into ${d.name}`,why:'Plug the console cable (RJ-45/USB) into the console port, 9600 8N1; on first boot skip the setup dialog and enter privileged mode.',cli:c.pre,verify:flavorOf(d)==='ftd'?'show version':'show version'});}
+  if(c){if(c.pre.length)S.push({phase:'console',device:d.id,title:`Console into ${d.name}`,why:'Plug the console cable (RJ-45/USB) into the console port, 9600 8N1; on first boot skip the setup dialog and enter privileged mode.',cli:c.pre,verify:flavorOf(d)==='ftd'?'show version':'show version',check:(b:Board)=>{const dev=b.devices.find(x=>x.id===d.id),cs=dev?consoleSource(b,dev):undefined;if(cs)return {ok:true,detail:`Console cabled from ${cs.via}.`};const oob=b.devices.some(isTerminalServer);return oob?{ok:false,detail:`${d.name} has no console cable: the site has a console server — patch ${d.name}'s console port to a free serial port (Anatomy → Console).`}:{ok:true,detail:`No console cable patched: the CLI tab opens a virtual console. For realism patch a rollover cable from ${d.name}'s console port to a laptop or a console server.`};}});}
   else S.push({phase:'console',device:d.id,title:`Adopt ${d.name} in its management app`,why:`${deviceModelLabel(d)} is configured from a web UI or controller (no full CLI), so its settings are entered there.`,ui:uiSteps(d),apply:(b)=>copyConfig(b,target,d.id)});
  }
  const order:('base'|'l2'|'l3'|'services')[]=['base','l2','l3','services'];

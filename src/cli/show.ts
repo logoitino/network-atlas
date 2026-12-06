@@ -5,8 +5,9 @@ import {portOptic,portTransceiverLabel,psuPair,hasDualPsu} from '../hardware.ts'
 import {portProfile} from '../switching.ts';
 import {portStat,fmtMac,macFor,deviceHealth,hash} from '../portTelemetry.ts';
 import type {NetRuntime,RouteEntry,IpBriefRow,ArpEntry,MacEntry} from '../net/types.ts';
-import {cliName,longIf,extOf,flavorOf,hostLabel,pidOf,serialOf,uptimeOf,mask2len,netOf,classfulLen,len2mask,isIp,inSubnet,ip2n,n2ip,maskToWild,cableOn,linkUp,at,type NetExt} from './common.ts';
+import {cliName,longIf,extOf,flavorOf,hostLabel,pidOf,serialOf,uptimeOf,mask2len,netOf,classfulLen,len2mask,isIp,inSubnet,ip2n,n2ip,maskToWild,cableOn,linkUp,at,curBoard,type NetExt} from './common.ts';
 import {portMedium} from '../board.ts';
+import {panelSpec} from '../panels.ts';
 import {orderedPorts as ports} from './common.ts';
 
 export const vlanName=(d:Device,v:number)=>extOf(d).vlans?.[String(v)]??(v===1?'default':`VLAN${String(v).padStart(4,'0')}`);
@@ -144,11 +145,27 @@ export function showTrunk(b:Board,d:Device):string{
   'Port        Vlans allowed and active in management domain',...t.map(p=>`${n(p)} ${act(p)}`),'',
   'Port        Vlans in spanning tree forwarding state and not pruned',...t.map(p=>`${n(p)} ${linkUp(b,d,p)?act(p):'none'}`)].join('\n');
 }
-export function typeCol(d:Device,p:string):string{
- const st=portStat({version:1,devices:[d],racks:[],cables:[]},d,p);
- if(portMedium(d,p)!=='fiber')return st.connector==='RJ45'||st.connector==='—'?'10/100/1000BaseTX':st.connector;
- const o=portOptic(d,p);return o==='empty'?'Not Present':o==='DAC'?'SFP-H25GB-CU1M':o==='LR'?'SFP-10GBase-LR':'SFP-10GBase-SR';
-}
+const CAGE_G:Record<string,number>={'SFP':1,'SFP+':10,'SFP28':25,'SFP56':50,'QSFP':40,'QSFP+':40,'QSFP28':100,'QSFP56':200,'QSFP112':400,'QSFP-DD':400,'QSFP-DD800':800,'OSFP':800,'OSFP-RHS':800};
+/** Transceiver/media type of a port as each NOS prints it, from the real cage, the seated optic and the jack label. */
+export function xcvrType(d:Device,p:string,style:'ios'|'eos'|'nxos'|'aruba'|'junos'='ios'):string{
+ const b=curBoard()??{version:1,devices:[d],racks:[],cables:[]} as unknown as Board;const st=portStat(b,d,p);const lab=String(panelSpec(d).jacks.find(j=>j.slot===p)?.label??'');
+ if(portMedium(d,p)!=='fiber'){
+  const sp=[...lab.matchAll(/(\d+(?:\.\d+)?)\s*(G|M)(?:bE|BASE-T|b)/gi)].map(m=>Number(m[1])*(m[2].toUpperCase()==='G'?1000:1));const max=Math.max(1000,...sp.filter(x=>x<=10000));
+  const g=max>=10000?'10':max>=5000?'5':max>=2500?'2.5':'';
+  if(style==='eos')return g?`${g}GBASE-T`:'10/100/1000';if(style==='aruba')return g?`${g==='2.5'?'2.5G':g+'G'}bT`:'1GbT';if(style==='nxos')return g?`${g}Gbase-T`:'1000base-T';
+  return g?`100/1000/2.5G${+g>=5?'/5G':''}${+g>=10?'/10G':''}BaseTX`:st.connector==='RJ45'||st.connector==='—'?'10/100/1000BaseTX':st.connector;}
+ const op=String(portOptic(d,p));const cab=b.cables?.some(c=>(c.a.device===d.id&&c.a.port===p)||(c.b.device===d.id&&c.b.port===p));
+ if(op==='empty'||(!d.optics?.[p]&&!cab))return style==='eos'?'Not Present':style==='aruba'?'--':style==='nxos'?'--':'Not Present';
+ const cage=String(st.connector??'SFP+').toUpperCase().replace('QSFP-DD800','QSFP-DD800');const m=op.match(/^(2x)?([A-Za-z]+?)(\d*)(?:-(\d+))?$/i);const twin=Boolean(m?.[1]);const fam=(m?.[2]??'SR').toUpperCase();const lanesInName=m?.[3]??'';
+ const sp=Number(m?.[4])||Number(String(portTransceiverLabel(d,p)).match(/\((\d+) Gb\/s\)/)?.[1])||CAGE_G[cage]||10;
+ const multi=sp>=40&&!twin;const lanes=lanesInName||(multi?(sp>=800?'8':'4'):'');
+ const med=fam==='DAC'?`CR${sp>=40?(sp>=800?'8':'4'):''}`:fam==='AOC'?`AOC`:`${fam}${lanes}`;
+ if(style==='eos')return `${sp}GBASE-${twin?'2x':''}${med}`;
+ if(style==='aruba')return `${cage.replace('-','')}${med}`;
+ if(style==='junos')return `${sp}GBASE-${med}`;
+ if(cage.startsWith('SFP'))return fam==='DAC'?`SFP-H${sp}GB-CU1M`:`SFP-${sp}GBase-${med}`;
+ return fam==='DAC'?`${cage}-${sp}G-CU1M`:`${cage==='OSFP'?'OSFP':cage==='QSFP-DD'?'QDD':'QSFP'}-${sp}G-${twin?'2':''}${med}`;}
+export function typeCol(d:Device,p:string):string{const f=flavorOf(d);return xcvrType(d,p,f==='eos'?'eos':f==='nxos'?'nxos':'ios');}
 export function showIntStatus(b:Board,d:Device):string{
  const n=extOf(d);
  const rows=ports(d).map(p=>{const st=portStat(b,d,p),c=n.ifaces?.[p];

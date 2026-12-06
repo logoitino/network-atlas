@@ -1,3 +1,5 @@
+import {serviceCables} from './service';
+import {CABLE_STYLE} from './cabling';
 import {applyPortLive,disposeGroup} from './chassis';
 import {ORV3_UNIT_3D} from './chassis';
 import {useEffect,useRef,useState} from 'react';
@@ -162,6 +164,13 @@ function addPhysicalCables(layer:T.Object3D,board:Board,appliances:Map<string,Sc
   if(look.mode==='status'&&!up){const m=cable.material as T.MeshStandardMaterial;m.transparent=true;m.opacity=.5;look.onDown?.(cable);}
   layer.add(cable);
   if(ra&&rb)for(const t of [.015,.985]){const tag=new T.Mesh(LABEL_GEO,LABEL_MAT);tag.position.copy(curve.getPointAt(t));tag.name=`cable label ${c.id}`;tag.raycast=()=>{};layer.add(tag);}
+ }
+ // Service plane: console cables and power cords between service sockets (thin, jacket colour; never data links).
+ for(const c of serviceCables(board)){
+  const a=appliances.get(c.a.device)?.service?.get(c.a.port),z=appliances.get(c.b.device)?.service?.get(c.b.port);if(!a||!z)continue;
+  const curve=sceneCableCurve(worldSocket(a),worldSocket(z));
+  const cord=new T.Mesh(new T.TubeGeometry(curve,24,radius*(c.media==='power'?1.3:.8),6,false),new T.MeshStandardMaterial({color:new T.Color(CABLE_STYLE[c.type!]?.color??'#64748b'),roughness:.6,metalness:.05}));
+  cord.raycast=()=>{};cord.name=`${c.media} cord ${c.id}`;cord.userData.serviceCableId=c.id;layer.add(cord);
  }
 }
 

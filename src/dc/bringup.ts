@@ -6,6 +6,8 @@
    design changes. Fixes are pure board transforms. */
 import {deviceUnits,type Board,type Device} from '../board.ts';
 import {linkDetail} from '../hardware.ts';
+import {CABLE_TYPES} from '../cabling.ts';
+import {cordManaged,isPdu,pduFeed,pduLoad,plugService,psuFeeds,servicePorts} from '../service.ts';
 import {routesFor} from '../net/engine.ts';
 import {opticBudget} from '../path/budget.ts';
 import {buildGuide} from '../planner/guide.ts';
@@ -120,6 +122,32 @@ export function runBringupTest(board:Board,siteId:string,testId:string,now=Date.
  return {board:withDc(board,siteId,mm=>{mm.bringup=mm.bringup??{tests:{}};mm.bringup.tests[testId]={pass:r.pass,at:now,fp,details:r.details};}),...r};
 }
 
+// ───────────────────────────── power cords (real PDU devices)
+export type CordStatus={managed:number;ok:number;problems:{device:string;rack:string;why:string}[]};
+/** Every PSU of every cord-managed device in the halls corded to a powered PDU, dual-PSU devices across A and B. */
+export function cordStatus(board:Board,m:DcModel):CordStatus{
+ const devs=dcDevices(board,m).filter(d=>!isPdu(d)&&cordManaged(board,d)),probs:CordStatus['problems']=[];let ok=0;
+ for(const d of devs){const f=psuFeeds(board,d)??[],lab=slotOfRack(m,d.rack)?.slot.label??d.rack;
+  const unfed=f.filter(x=>!x.fed),feeds=new Set(f.filter(x=>x.fed).map(x=>x.feed));
+  if(unfed.length)probs.push({device:d.name,rack:lab,why:`PSU ${unfed.map(x=>x.psu).join(', ')} not corded to a powered PDU`});
+  else if(f.length>=2&&feeds.size<2)probs.push({device:d.name,rack:lab,why:`both PSUs on feed ${[...feeds][0]} — no A/B protection`});
+  else ok++;}
+ return {managed:devs.length,ok,problems:probs};
+}
+/** Cord every unfed PSU inlet to a free outlet of a PDU in the same rack, alternating feeds A/B per PSU. */
+function cordPsus(board:Board,m:DcModel):{board:Board;n:number}{
+ let b=board,n=0;
+ for(const d0 of dcDevices(board,m)){if(isPdu(d0)||!cordManaged(b,d0))continue;
+  const pdus=b.devices.filter(x=>x.rack===d0.rack&&isPdu(x));if(!pdus.length)continue;
+  for(const f of psuFeeds(b,b.devices.find(x=>x.id===d0.id)!)??[]){if(f.fed)continue;
+   const d=b.devices.find(x=>x.id===d0.id)!,used=new Set((psuFeeds(b,d)??[]).filter(x=>x.fed).map(x=>x.feed)),want:'A'|'B'=used.has('A')&&!used.has('B')?'B':used.has('B')&&!used.has('A')?'A':f.psu%2===0?'B':'A';
+   const inlet=servicePorts(d).find(p=>p.port===f.port),wantConn=inlet?.conn==='C20'?'C19':'C13',type=wantConn==='C19'?'pwr-c19-c20':'pwr-c13-c14';
+   for(const pdu of [...pdus].sort((a,z)=>(pduFeed(a)===want?0:1)-(pduFeed(z)===want?0:1))){
+    const free=pduLoad(b,pdu).find(o=>!o.device&&o.conn===wantConn);if(!free||!(type in CABLE_TYPES))continue;
+    const r=plugService(b,{device:d.id,port:f.port},{device:pdu.id,port:free.outlet},type as never);if(r.board){b=r.board;n++;break;}}}}
+ return {board:b,n};
+}
+
 // ───────────────────────────── fixes
 export function applyBringupFix(board:Board,siteId:string,fixId:string):{board:Board;msg:string}{
  const site=dcSite(board,siteId),m=readDc(site);if(!site||!m)return {board,msg:''};
@@ -145,6 +173,7 @@ export function applyBringupFix(board:Board,siteId:string,fixId:string):{board:B
   case 'route-trunks':return {board:autoRouteTrunks(board,siteId),msg:'Trunks routed along the fibre raceway and recorded.'};
   case 'polarity-b':return {board:withDc(board,siteId,mm=>{mm.structuredCabling.polarity='B';}),msg:'MPO polarity set to Method B with A-to-B cords.'};
   case 'enable-oob':return {board:withDc(board,siteId,mm=>{mm.structuredCabling.oob=true;}),msg:'OOB management switch + console server per row added.'};
+  case 'cord-psus':{const r=cordPsus(board,m);return {board:r.board,msg:r.n?`Plugged ${r.n} power cord(s): every PSU to a free C13/C19 outlet, alternating PDU A / PDU B.`:'No free PDU outlets to cord to — add a PDU per feed in the rack.'};}
   case 'adopt-racks':return {board:adoptBoardRacks(board,siteId),msg:'Placed board racks on the floor.'};
   case 'planner-fabric':{const p=planNetwork(defaultRequest('data-center')).board,ids=new Set([...board.devices,...board.racks,...board.cables].map(x=>x.id));
    if(board.racks.length+p.racks.length>48||board.devices.length+p.devices.length>250)return {board,msg:'Not enough room on the board for the planner fabric (48 racks / 250 devices).'};
@@ -206,6 +235,7 @@ export function bringup(board:Board,siteId:string):Bringup{
   ]},
   {id:'devices',n:7,title:'Network devices racked & powered',goal:'Switches, routers and servers mounted and dual-fed.',checks:[
    {id:'present',label:`${netDevs.length} network device(s), ${devs.length-netDevs.length} server(s) in the halls`,ok:netDevs.length>0,why:'The fabric (leaf / spine) has to be racked before OOB and configuration.',fix:unplaced?{id:'adopt-racks',label:'Place board racks on the floor'}:{id:'planner-fabric',label:'Add the planner DC fabric'}},
+   ...(()=>{const cs=cordStatus(board,m);return cs.managed?[{id:'cords',label:`Power cords: ${cs.ok} of ${cs.managed} device(s) corded to PDU A and B`,ok:cs.problems.length===0,why:'Each PSU must be plugged into its own feed\'s PDU: a PSU without a cord, or two PSUs on one PDU, turns a single feed or PDU failure into an outage.',detail:cs.problems.slice(0,4).map(p=>`${p.rack} ${p.device}: ${p.why}`).join('; ')+(cs.problems.length>4?` … +${cs.problems.length-4} more`:'')||undefined,fix:{id:'cord-psus',label:'Cord PSUs to A/B PDUs'}} as BringupCheck]:[];})(),
    {id:'dual',label:'Dual-PSU devices are on both A and B',ok:!dual||!t0||t0.racks.every(r=>r.devices.every(d=>d.psus.length<2||new Set(d.psus.map(p=>p.feed)).size===2)),why:'Both PSUs on the same feed = no protection when that feed is lost.'},
    {id:'powered',label:'Every device powered at full load',ok:!t0||down(t0)===0,why:'A device that drops at full load will drop in production.',detail:t0&&down(t0)?`${down(t0)} device(s) without power`:undefined,fix:{id:'size-rack-pdus',label:'Fix rack power'}},
   ]},

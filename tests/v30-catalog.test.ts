@@ -75,7 +75,7 @@ test('optics: copper SFP modules, 25G BiDi pairs, CWDM/DWDM, 40G QSFP+, OpenZR+,
  assert.equal(BREAKOUT['osfp-8x100g-dac']!.legs,8);
 });
 
-test('cables: MPO polarity, OM5/MPO-24, AEC, armored OSP, 800G breakouts; console/power cords are documented but not patchable', ()=>{
+test('cables: MPO polarity, OM5/MPO-24, AEC, armored OSP, 800G breakouts; console cables and power cords live on the service plane', ()=>{
  const w=dev('w','switch','wedge100s-32x'),v=dev('v','switch','wedge100s-32x',{id:'v'});
  let b={...blank(),devices:[{...w,optics:{Fo1:'SR4'}},{...v,optics:{Fo1:'SR4'}}]} as Board;b=plugCable(b,{device:'w',port:'Fo1'},{device:'v',port:'Fo1'},'mpo12-om4').board!;assert.ok(carrier(b,b.cables[0]));
  const A={...b,cables:[{...b.cables[0],polarity:'A' as const}]};assert.match(linkDetail(A,A.cables[0]).reason,/Type A/);
@@ -86,7 +86,7 @@ test('cables: MPO polarity, OM5/MPO-24, AEC, armored OSP, 800G breakouts; consol
  const sx=dev('x','switch','arista-7060x6-64pe');let ob:Board={...blank(),devices:[sx,s8]};const o=plugCable(ob,{device:'x',port:'Fo1'},{device:'s',port:'Fo1'},'osfp-2x400g-dac');assert.ok(o.board&&carrier(o.board,o.board.cables[0]),o.reason);
  for(const t of Object.keys(CABLE_TYPES) as CableType[])assert.ok(CABLE_SPEC[t],t);
  assert.ok(isServiceCable('pwr-c13-c14')&&isServiceCable('console-rollover'));
- assert.match(acceptsCable({...blank(),devices:[w]},{device:'w',port:'Fo1'},'pwr-c19-c20').reason,/console\/power cord/);
- assert.match(cableTypeProblem({...blank(),devices:[w,v]},{device:'w',port:'Fo1'},{device:'v',port:'Fo1'},'console-usbc'),/console\/power cord/);
+ assert.match(acceptsCable({...blank(),devices:[w]},{device:'w',port:'Fo1'},'pwr-c19-c20').reason,/power cord: it plugs a PSU inlet/);
+ assert.match(cableTypeProblem({...blank(),devices:[w,v]},{device:'w',port:'Fo1'},{device:'v',port:'Fo1'},'console-usbc'),/service port/);
  assert.equal(CABLE_SPEC['pwr-l630-c19'].connectors[0].name,'NEMA L6-30P (circuit receptacle)');
 });

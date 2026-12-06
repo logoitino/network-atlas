@@ -196,3 +196,5 @@ export function serverIfName(d:Device,p:string):string{
 /** The interface name a device's CLI prints for a port (swp12, eno1, Gi1/0/1, Ethernet1/49/2, ge-1/0/3 …) — breakout
     lanes and stack member numbers included. Use this from the path inspector / link tables so names match the console. */
 export function cliPortName(b:Board,d:Device,port:string):string{const prev=CUR_B;CUR_B=b;try{return cliName(d,port);}finally{CUR_B=prev;}}
+/** Board most recently handed to the CLI (setCliBoard) — for helpers that only receive a device. */
+export const curBoard=():Board|undefined=>CUR_B;

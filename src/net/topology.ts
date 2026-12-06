@@ -321,6 +321,18 @@ function buildStp(b:Board,links:Link[]):{stp:Map<string,StpState>;res:StpResult;
  return {stp,res:{rootBridge,ports:rows},vlans};
 }
 export const stpStateOf=(c:Ctx,d:Device,p:string,v:number):StpState|undefined=>c.stp.get(`${d.id}|${p}|${v}`);
+/** VLANs whose forwarding switch links form a loop (spanning tree off): one broadcast becomes a storm. `limited` when
+    storm-control on the looped ports caps it (traffic degrades but survives). */
+const stormMemo=new WeakMap<Ctx,Map<number,{devices:Set<string>;limited:boolean}>>();
+export function stormVlans(c:Ctx):Map<number,{devices:Set<string>;limited:boolean}>{let m=stormMemo.get(c);if(m)return m;m=new Map();
+ const fwd=(e:Ep,v:number)=>{const st=stpStateOf(c,e.dev,e.port,v);return isL2Port(e.dev,e.port)&&egressTag(e.dev,e.port,v)!==undefined&&(!st||st.state==='forwarding');};
+ for(const v of c.vlans){const ls=c.links.filter(l=>!l.stack&&l.up&&l.a.dev.kind==='switch'&&l.b.dev.kind==='switch'&&fwd(l.a,v)&&fwd(l.b,v));if(ls.length<2)continue;
+  const parent=new Map<string,string>(),find=(x:string):string=>{while(parent.has(x)&&parent.get(x)!==x)x=parent.get(x)!;return x;};let hit:Link|undefined;
+  for(const l of ls){const a=find(l.a.dev.id),b=find(l.b.dev.id);if(a===b){hit=l;break;}parent.set(a,b);}
+  if(!hit)continue;const root=find(hit.a.dev.id),devs=new Set<string>();for(const l of ls)for(const e of [l.a,l.b])if(find(e.dev.id)===root)devs.add(e.dev.id);
+  const lim=ls.some(l=>[l.a,l.b].some(e=>devs.has(e.dev.id)&&((e.dev.net?.ifaces?.[e.port] as {storm?:{broadcast?:number}}|undefined)?.storm?.broadcast??100)<100));
+  m.set(v,{devices:devs,limited:lim});}
+ stormMemo.set(c,m);return m;}
 
 /* ---------------- Layer 2 delivery ---------------- */
 export type Frame={src:string;dst:string;kind:PduKind;summary:string;l3:string[];pdu?:Pdu;size?:number /*L3 bytes*/};
@@ -365,6 +377,7 @@ export function deliver(c:Ctx,mac:MacStore|null,rec:Rec|null,from:L3If,f:Frame):
    if(typeof v==='string'){drop(d,ep.port,v,tag,last);return;}
    if(link.stack&&visited.has(d.id+'|'+v))return; /* already switched by this stack member: the ring copy is discarded before learning */
    if(!link.stack){const st=stpStateOf(c,d,ep.port,v);if(st&&st.state!=='forwarding'){drop(d,ep.port,st.reason??`Port ${st.state} by STP`,tag,last);return;}}
+   {const sv=stormVlans(c).get(v);if(sv&&!sv.limited&&sv.devices.has(d.id)){if(rec){rec.storm=true;}drop(d,ep.port,`broadcast storm in VLAN ${v}: looped frames saturate the links and the switch CPU (MAC addresses flapping) — frame lost`,tag,last);return;}}
    const sec=mac?.secure?.(d,ep.port,v,f.src)??'ok';
    if(sec!=='ok'){drop(d,ep.port,sec==='shutdown'?`%PORT_SECURITY-2-PSECURE_VIOLATION: MAC ${f.src} on ${ifName(d,ep.port)} — port err-disabled`:sec==='restrict'?`port-security restrict: frame from unknown MAC ${f.src} dropped (violation counted)`:`port-security protect: frame from unknown MAC ${f.src} dropped`,tag,last);return;}
    if(mac?.full?.(d,v,f.src)&&rec&&!rec.events.some(e=>e.device===d.id&&/MAC table full/.test(e.reason??'')))rec.emit({device:d.id,lastDevice:last,fromPort:ep.port,kind:f.kind,summary:`%SW_MATM-4-MACTABLE_FULL: ${f.src} not learned in VLAN ${v}`,layers:{in:inL,out:[]},headers:H(tag),action:'learn',reason:'MAC table full: address not learned, frames to it are flooded'});

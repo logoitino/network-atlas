@@ -6,7 +6,7 @@ import type {Board,Cable,Device} from '../board.ts';
 import {flavorOf} from '../cli/common.ts';
 
 export type FaultTarget={device?:string;port?:string;cable?:string;rack?:string};
-export type ActiveFault={id:string;cause:Cause;target:FaultTarget;snap:{devices:Record<string,Device|null>;cables:Record<string,Cable|null>}};
+export type ActiveFault={/** Failure-lab "mystery" mode: doctor/advisor show symptoms only until revealed */hidden?:boolean;id:string;cause:Cause;target:FaultTarget;snap:{devices:Record<string,Device|null>;cables:Record<string,Cable|null>}};
 export type Cause='dirty-connector'|'bend-radius'|'mpo-polarity'|'wavelength-mismatch'|'mtu-blackhole'|'duplex-mismatch'|'speed-mismatch'|'fec-mismatch'
  |'stp-loop'|'stp-root-access'|'unidirectional'|'duplicate-ip'|'dhcp-exhaustion'|'rogue-dhcp'|'cam-overflow'|'asymmetric-routing'|'nat-exhaustion'
  |'ospf-mtu'|'bgp-flap'|'ecmp-polarization'|'microburst'|'pfc-storm'|'wifi-interference'|'dns-misconfig'|'ntp-drift'|'poe-overload'|'thermal'|'psu-loss'|'feed-loss';
@@ -123,10 +123,10 @@ export const FAULT_CATALOG:CatalogEntry[]=[
   detect:{ios:['show environment temperature','show environment fan'],nxos:['show environment temperature'],junos:['show chassis environment']},rootCause:'Hot inlet air (failed CRAH, missing blanking panels, reversed airflow) or failed fans.',fix:'Restore cooling, fit blanking panels, match airflow direction to the aisle, replace fans.',
   log:(n)=>`%ENVMON-1-TEMP_CRITICAL: inlet temperature critical on ${n}`,inject:(b,t,M)=>{(M.dev(t.device!) as Device&{inletC?:number}).inletC=48;}},
  {cause:'psu-loss',layer:0,title:'PSU failure on a single-PSU device',needs:'device',symptoms:['device dark, all its links down'],detect:{ios:['show environment power'],nxos:['show environment power']},rootCause:'Only one PSU (or one feed) — no redundancy.',fix:'Replace the PSU; install a second PSU on the other feed.',
-  log:(n)=>`%PLATFORM_ENV-1-PWR: power supply failed on ${n}`,inject:(b,t,M)=>{const d=M.dev(t.device!);d.psus=(d.psus?.length?d.psus:[true]).map(()=>false) as never;}},
+  log:(n)=>`%PLATFORM_ENV-1-PWR: power supply failed on ${n}`,inject:(b,t,M)=>{const d=M.dev(t.device!);d.psus=[false,false];}},
  {cause:'feed-loss',layer:0,title:'Power feed A lost in a rack',needs:'rack',symptoms:['single-PSU devices on feed A go dark','dual-PSU devices log "redundancy lost" and keep running'],
   detect:{ios:['show environment power'],linux:['ipmitool sdr type "Power Supply"']},rootCause:'A tripped breaker / PDU or UPS failure removes one feed; only devices with a PSU on the other feed survive.',fix:'Restore the feed; dual-cord every device across A and B feeds with each feed sized for the full load.',
-  log:(n)=>`%PLATFORM_ENV-1-PWR: input power lost on PSU 1 (feed A) on ${n}`,inject:(b,t,M)=>{for(const d0 of b.devices.filter(x=>x.rack===t.rack)){const d=M.dev(d0.id);const n=d.psus?.length?d.psus.length:1;d.psus=Array.from({length:n},(_,i)=>i!==0&&(d0.psus?.[i]??true)) as never;}}},
+  log:(n)=>`%PLATFORM_ENV-1-PWR: input power lost on PSU 1 (feed A) on ${n}`,inject:(b,t,M)=>{for(const d0 of b.devices.filter(x=>x.rack===t.rack)){const d=M.dev(d0.id);d.psus=[false,d0.psus?.[1]??false];}}},
 ];
 export const catalogEntry=(c:Cause)=>FAULT_CATALOG.find(x=>x.cause===c)!;
 
@@ -155,3 +155,53 @@ export function detectFor(b:Board,f:{cause:Cause;target:FaultTarget}):{vendor:Ve
  const id=f.target.device??(f.target.cable?b.cables.find(c=>c.id===f.target.cable)?.a.device:undefined);const d=b.devices.find(x=>x.id===id);const v=VEND(d);
  const cmds=e.detect[v]??e.detect.ios??Object.values(e.detect)[0]??[];const port=f.target.port??(f.target.cable?b.cables.find(c=>c.id===f.target.cable)?.a.port:undefined);
  return {vendor:e.detect[v]?v:'ios',commands:cmds.map(x=>x.replace(/<if>/g,port??'<interface>'))};}
+
+/** What a learner observes for a hidden (mystery) fault — never the cause or the fix. */
+export function symptomOf(b:Board,f:ActiveFault):string{
+ const nm=(id?:string)=>b.devices.find(d=>d.id===id)?.name??id??'?';const cb=f.target.cable?b.cables.find(c=>c.id===f.target.cable):undefined;
+ const end=cb?`${nm(cb.a.device)} ${cb.a.port} ↔ ${nm(cb.b.device)} ${cb.b.port}`:`${nm(f.target.device)}${f.target.port?' '+f.target.port:''}`;const d=nm(f.target.device);
+ switch(f.cause){
+  case 'dirty-connector':case 'bend-radius':return `${end}: input CRC errors rising and the link flapping`;
+  case 'mpo-polarity':case 'wavelength-mismatch':case 'speed-mismatch':case 'fec-mismatch':return `${end}: link down although both ends are installed and powered`;
+  case 'unidirectional':return `${end}: traffic crosses only one way (neighbour seen from one side only)`;
+  case 'duplex-mismatch':return `${end}: link up but very slow, collisions and CRC errors in the counters`;
+  case 'mtu-blackhole':return `Through ${d}: pings and small requests work, large transfers stall`;
+  case 'stp-loop':return 'Every host lost connectivity at once; switch CPUs busy, MAC addresses flapping';
+  case 'stp-root-access':return 'Traffic between switches takes an unexpected detour; some uplinks idle';
+  case 'duplicate-ip':return `${d}: intermittent connectivity; its address's ARP entry keeps changing MAC`;
+  case 'dhcp-exhaustion':return `DHCP clients served by ${d} get no lease (169.254.x.x)`;
+  case 'rogue-dhcp':return 'Some DHCP clients get an unexpected gateway and cannot leave their subnet';
+  case 'cam-overflow':return `${d}: unicast traffic flooded to every port; performance drops`;
+  case 'asymmetric-routing':return `Through ${d}: requests leave but replies never come back`;
+  case 'nat-exhaustion':return `Through ${d}: existing sessions work, new connections to the internet fail`;
+  case 'ospf-mtu':return `${d}: OSPF neighbour${f.target.port?` on ${f.target.port}`:''} stuck in EXSTART/EXCHANGE, never FULL`;
+  case 'bgp-flap':return `${d}: BGP routes appear and disappear; neighbours go Up/Down`;
+  case 'ecmp-polarization':return 'Some equal-cost links saturated while others are nearly idle';
+  case 'microburst':return `${d}: output drops while average utilisation is low`;
+  case 'pfc-storm':return 'RoCE jobs hang: pause frames counted continuously, no drops, no progress';
+  case 'wifi-interference':return `Wi-Fi on ${d}: slow, high latency and retries despite good signal`;
+  case 'dns-misconfig':return `${d}: pinging addresses works, names do not resolve`;
+  case 'ntp-drift':return `${d}: HTTPS fails with certificate errors; log timestamps disagree`;
+  case 'poe-overload':return `${d}: some phones/APs/cameras do not power up or keep rebooting`;
+  case 'thermal':return `${d}: fans at full speed, forwarding slows`;
+  case 'psu-loss':return `${d}: dark — every link on it is down`;
+  case 'feed-loss':return `Several devices in rack ${f.target.rack} went dark; others report a power alarm`;}
+ return `${end}: something is wrong`;}
+/** Reveal or hide a fault (Failure lab mystery mode). */
+export function setFaultHidden(b:Board,id:string,hidden:boolean):Board{return {...b,netFaults:faultsOf(b).map(f=>f.id===id?{...f,hidden}:f)} as Board;}
+
+/** Symptom-level log lines for a hidden (mystery) fault: what a device really prints without naming the cause. */
+export function symptomLogs(f:ActiveFault,name:string,port?:string):string[]{const p=port??'interface';
+ const down=[`%LINK-3-UPDOWN: Interface ${p}, changed state to down`,`%LINEPROTO-5-UPDOWN: Line protocol on Interface ${p}, changed state to down`];
+ switch(f.cause){
+  case 'dirty-connector':case 'bend-radius':return [`%LINK-3-UPDOWN: Interface ${p}, changed state to down`,`%LINK-3-UPDOWN: Interface ${p}, changed state to up`,`%LINEPROTO-5-UPDOWN: Line protocol on Interface ${p}, changed state to up`];
+  case 'mpo-polarity':case 'wavelength-mismatch':case 'speed-mismatch':case 'fec-mismatch':return down;
+  case 'unidirectional':return [`%LINEPROTO-5-UPDOWN: Line protocol on Interface ${p}, changed state to down`];
+  case 'duplex-mismatch':return [`%LINEPROTO-5-UPDOWN: Line protocol on Interface ${p}, changed state to up`];
+  case 'ospf-mtu':return [`%OSPF-5-ADJCHG: Process 1, Nbr on ${p} from EXSTART to DOWN, Neighbor Down: Too many retransmissions`];
+  case 'bgp-flap':return ['%BGP-5-ADJCHANGE: neighbor Down','%BGP-5-ADJCHANGE: neighbor Up'];
+  case 'poe-overload':return [`%ILPOWER-5-IEEE_DISCONNECT: Interface ${p}: PD removed`];
+  case 'thermal':return [`%ENVMON-4-FAN_SPEED: fan speed increased to 100% on ${name}`];
+  case 'psu-loss':case 'feed-loss':return [`%PLATFORM-1-POWER: input power lost on ${name}`];
+  case 'stp-loop':case 'cam-overflow':return [`%SW_MATM-4-MACFLAP_NOTIF: Host flapping between ports on ${name}`];
+  default:return [];}}

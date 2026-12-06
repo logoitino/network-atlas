@@ -9,6 +9,7 @@ import {buildCtx} from '../src/net/topology.ts';
 import {diagnose} from '../src/net/doctor.ts';
 import {FAULT_CATALOG,type Cause,type FaultTarget} from '../src/net/faults.ts';
 import {performanceReport} from '../src/net/perf.ts';
+import {nextBestActions} from '../src/net/advisor.ts';
 import {gb300Nvl72PodPreset} from '../src/presets.ts';
 import type {Board} from '../src/board.ts';
 
@@ -107,3 +108,33 @@ test('performanceReport: limiting factors — oversubscription, TCP window over 
  assert.equal(t.limit.factor,'TCP window (bandwidth-delay product)');assert.ok(t.throughputMbps<30&&t.rttMs>=20,`${t.throughputMbps} Mb/s @ ${t.rttMs} ms`);assert.match(t.suggestions.join(' '),/window scaling/);
  const m={...b,devices:b.devices.map(d=>d.id==='fw-1'?{...d,net:{...d.net,ifaces:{...d.net!.ifaces,Cu1:{...d.net!.ifaces!.Cu1,mtu:1400}}}}:d)};const mt=performanceReport(m,[{id:'v',src:'pc-1',dst:'isp-internet',proto:'udp',rateMbps:50}]).flows[0];
  assert.equal(mt.limit.factor,'MTU / fragmentation');assert.ok(r.summary.flows===2&&r.summary.limited.oversubscription===2);});
+
+test('mystery mode: hidden faults show symptoms + detection only (no cause, no fix); reveal shows the full finding; survives serialize/parse',async()=>{
+ const {serializeBoard,parseBoard}=await import('../src/board.ts');
+ const {rt,b}=sbLeased();const cases:[Cause,FaultTarget,RegExp][]=[['dirty-connector',{cable:cab(b,'acc-1','Fo1')},/input CRC errors rising and the link flapping/],['dhcp-exhaustion',{device:'fw-1'},/get no lease/],['duplicate-ip',{device:'pc-2'},/ARP entry keeps changing MAC/],['ospf-mtu',{device:'acc-1',port:'Cu1'},/stuck in EXSTART/]];
+ for(const [cause,target,sym] of cases){const bi=rt.inject(b,{cause,target,hidden:true});const fs=diagnose(bi).findings;const e=FAULT_CATALOG.find(x=>x.cause===cause)!;
+  const s=fs.find(f=>f.id.startsWith('symptom:'));assert.ok(s&&sym.test(s.title),`${cause}: ${s?.title}`);assert.match(s!.detail,/Investigate with/);assert.equal(s!.fix,undefined,'no fix offered');
+  const text=JSON.stringify(fs.map(f=>[f.title,f.detail,f.learn,f.fix?.label]));assert.ok(!text.includes(e.title)&&!text.includes(e.rootCause.slice(0,40))&&!fs.some(f=>f.id.startsWith('fault:')),`${cause}: cause not named`);
+  if(cause==='duplicate-ip')assert.ok(!fs.some(f=>f.id.startsWith('l3:dup-ip')),'diagnosis that names the cause is withheld');
+  assert.ok(!nextBestActions(bi,{limit:40}).some(a=>a.title.includes(e.title)||a.apply&&a.id.includes('symptom')),`${cause}: advisor gives no fix`);
+  const re=parseBoard(serializeBoard(bi));assert.deepEqual((re as {netFaults?:unknown[]}).netFaults?.map(x=>(x as {hidden?:boolean}).hidden),[true],'mystery survives reload');
+  assert.ok(diagnose(re).findings.some(f=>f.id.startsWith('symptom:')));
+  const id=rt.faults(bi)[0].id;assert.equal(rt.faults(bi)[0].title,'Mystery fault');const rv=rt.reveal(bi,id,false);assert.ok(diagnose(rv).findings.some(f=>f.id.startsWith(`fault:${cause}:`)&&f.fix),'revealed: cause + fix');
+  assert.deepEqual(JSON.stringify(rt.clear(parseBoard(serializeBoard(rv)),id).devices),JSON.stringify(parseBoard(serializeBoard(b)).devices),'clear after reload restores the board');}});
+
+test('mystery mode logs: symptom-level lines only while hidden (LINK/LINEPROTO/OSPF ADJCHG); cause-naming lines appear after reveal',()=>{
+ const b=sb(),f=cab(b,'acc-1','Fo1');
+ const cases:[Cause,FaultTarget,RegExp,RegExp,string][]=[
+  ['unidirectional',{cable:f},/%LINEPROTO-5-UPDOWN: Line protocol on Interface \S+, changed state to down/,/UDLD|unidirectional/i,'acc-1'],
+  ['dirty-connector',{cable:f},/%LINK-3-UPDOWN: Interface \S+, changed state to down/,/SFF8472|Rx power|dirty|optical|margin|dB/i,'acc-1'],
+  ['mpo-polarity',{cable:f},/%LINK-3-UPDOWN: Interface \S+, changed state to down/,/polarity|loss of signal|Tx/i,'acc-1'],
+  ['duplex-mismatch',{device:'acc-1',port:'Cu2'},/LINEPROTO|LINK-3/,/DUPLEX|duplex/,'acc-1'],
+ ];
+ for(const [cause,target,want,leak,dev] of cases){const rt=rtx();rt.logs!(b,dev);const bi=rt.inject(b,{cause,target,hidden:true});const hidden=rt.logs!(bi,dev).join('\n');
+  assert.match(hidden,want,`${cause} hidden: symptom line`);assert.doesNotMatch(hidden,leak,`${cause} hidden: no cause-revealing line\n${hidden}`);
+  const rv=rt.reveal(bi,rt.faults(bi)[0].id,false);const shown=rt.logs!(rv,dev).join('\n');assert.match(shown,leak,`${cause} revealed: cause line now shown`);}
+ // OSPF EXSTART: neighbour lines stay, the MTU reason stays hidden
+ const com=planNetwork(defaultRequest('commercial')).board,rt=rtx();const port=rt.ospfNeighbors(com,'core-1')[0].iface;rt.logs!(com,'core-1');
+ const oi=rt.inject(com,{cause:'ospf-mtu',target:{device:'core-1',port},hidden:true});const ol=rt.logs!(oi,'core-1').join('\n');
+ assert.match(ol,/%OSPF-5-ADJCHG: .* from EXSTART to DOWN/);assert.doesNotMatch(ol,/MTU/i);
+ assert.match(rt.logs!(rt.reveal(oi,rt.faults(oi)[0].id),'core-1').join('\n'),/MTU mismatch/);});

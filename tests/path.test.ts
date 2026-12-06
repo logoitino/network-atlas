@@ -374,3 +374,14 @@ test('failure causes use the engine fault catalog and flag injected faults on th
  const f=pathReport(hurt,pc.id,'internet').performance!.failures[0];
  assert.equal(f.active,true);assert.equal(f.cableId,fibre);assert.match(f.title,/Active fault: .*connector/i);assert.ok(f.fix);
 });
+
+test('headline TCP throughput is the lowest single-flow limit, overlay included, and names it',()=>{
+ for(const t of TIERS)for(const encap of ['none','vxlan','ipsec'] as const){
+  const b=planNetwork(defaultRequest(t)).board,src=b.devices.find(d=>d.kind==='workstation')??b.devices.find(d=>d.kind==='server')!;
+  const p=pathReport(b,src.id,'internet',undefined,{encap}).performance!;
+  const single=p.limiters.filter(l=>!l.contention);
+  assert.equal(p.tcp.mbps,Math.min(...single.map(l=>l.mbps)),`${t}/${encap}: headline ${p.tcp.mbps} vs ${single.map(l=>l.factor+'='+l.mbps).join(', ')}`);
+  assert.equal(p.tcp.limitedBy,single[0].factor);
+  if(encap!=='none'&&p.mtu.fragmentation)assert.match(p.tcp.limitedBy,/fragmentation/);
+ }
+});

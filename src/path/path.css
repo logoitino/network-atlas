@@ -135,3 +135,4 @@
 .pi-fail li{background:#fff;border:1px solid var(--pi-line);border-left:3px solid #94a3b8;border-radius:6px;padding:6px 9px;font-size:12px}
 .pi-fail li.high{border-left-color:var(--pi-fail)}.pi-fail li.medium{border-left-color:var(--pi-warn)}
 .pi-fail li.high .pi-sev{color:var(--pi-fail)}.pi-fail li.medium .pi-sev{color:var(--pi-warn)}
+.pi-limits li.shared{background:#f8fafc;border-style:dashed}

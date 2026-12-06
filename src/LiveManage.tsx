@@ -1,3 +1,6 @@
+import {consoleSource} from './service';
+/** CLI header: a cabled console names its terminal server / laptop (service plane). */
+const consoleHead=(b:Board,d:Device)=>{const c=consoleSource(b,d);return c?`Connected via console from ${c.via} to ${d.name}`:`Connected to ${d.name}`;};
 import type {NetRuntime,SimEvent} from './net/types';
 import {useEffect,useMemo,useRef,useState} from 'react';
 import {at,carrier,medium,ports,type Board,type Device} from './board';
@@ -126,13 +129,13 @@ export function LiveManageDrawer({
  const [history,setHistory]=useState<string[]>([]);
  const [histIdx,setHistIdx]=useState(-1);
  const [activePort,setActivePort]=useState<string>(ports(device)[0]||'Cu1');
- const [log,setLog]=useState(()=>`Connected to ${device.name} (${deviceModelLabel(device)}). Type ? or click a telemetry chip.`+(consoleBanner(device)?`\n\n${consoleBanner(device)}`:''));
+ const [log,setLog]=useState(()=>`${consoleHead(board,device)} (${deviceModelLabel(device)}). Type ? or click a telemetry chip.`+(consoleBanner(device)?`\n\n${consoleBanner(device)}`:''));
  const outRef=useRef<HTMLPreElement>(null),inRef=useRef<HTMLInputElement>(null);
 
  useEffect(()=>{
   setSession(consoleStartCli(device));
   setActivePort(ports(device)[0]||'Cu1');
-  setLog(`Connected to ${device.name} (${deviceModelLabel(device)}). Type ? for live commands.`+(consoleBanner(device)?`\n\n${consoleBanner(device)}`:''));
+  setLog(`${consoleHead(board,device)} (${deviceModelLabel(device)}). Type ? for live commands.`+(consoleBanner(device)?`\n\n${consoleBanner(device)}`:''));
  },[device.id]);
 
  useEffect(()=>{if(outRef.current)outRef.current.scrollTop=outRef.current.scrollHeight;},[log]);

@@ -1,3 +1,4 @@
+import {psuFeeds,plugService,servicePort,serviceTypesFor,isServicePort,serviceCables as svcCables} from './service.ts';
 import {at,portMedium,cableLabel,cableTypeProblem,cableTypesForPair,carrier,CABLE_TYPES,medium,path,ports,type Board,type CableType,type Device,type Endpoint,type PortProfile} from './board.ts';
 import {powerProfile} from './power.ts';
 import {deviceOnline,hasDualPsu,linkDetail,portOptic,psuPair,type OpticKind} from './hardware.ts';
@@ -38,8 +39,11 @@ export const TRAY:CableType[]=['cat6-ethernet','cat6a-ethernet','cat5e-ethernet'
 /** `optic` is the module to seat (undefined = keep what is there); `choices` are every QSFP optic that fits, preferred first. */
 export type Accept={ok:boolean;reason:string;optic?:OpticKind;choices?:OpticKind[]};
 /** Can one end of this cable type plug into this port? Seats the transceiver a real tech would insert. */
+const busyService=(b:Board,e:Endpoint)=>svcCables(b).some(c=>(c.a.device===e.device&&c.a.port===e.port)||(c.b.device===e.device&&c.b.port===e.port));
 export function acceptsCable(b:Board,e:Endpoint,type:CableType):Accept{
- const d=at(b,e.device);if(!d||!ports(d).includes(e.port))return {ok:false,reason:'Unknown port.'};
+ const d=at(b,e.device);
+ if(d&&isServiceCable(type)&&servicePort(d,e.port))return serviceTypesFor(d,e.port).includes(type)?(busyService(b,e)?{ok:false,reason:`${d.name} ${e.port} already has a cord.`}:{ok:true,reason:''}):{ok:false,reason:`${CABLE_TYPES[type].label} does not fit ${d.name} ${servicePort(d,e.port)!.label}.`};
+ if(!d||!ports(d).includes(e.port))return {ok:false,reason:isServicePort(e.port)?`${e.port} is not a service port of this device.`:'Unknown port.'};
  const name=`${d.name} ${realPortName(d,e.port)}`;
  const p=physicalPortForSlot(d,e.port),conn=p?.connector,cls0=cageClass(d,e.port),bo=BREAKOUT[type];
  // Breakout: a head port takes one cable per leg; a leg port takes one cable.
@@ -53,7 +57,8 @@ export function acceptsCable(b:Board,e:Endpoint,type:CableType):Accept{
   return {ok:true,reason:'',optic:portOptic(d,e.port)===want?undefined:want};
  }
  if(cableAt(b,e))return {ok:false,reason:`${name} already has a cable.`};
- if(isServiceCable(type))return {ok:false,reason:`${CABLE_TYPES[type].label} is a console/power cord. Console and power jacks are drawn on the faceplates but are not lab data ports, so the cord cannot be patched here (see its spec in the cable inspector).`};
+ if(isServiceCable(type)){const sp=servicePort(d,e.port);if(sp&&serviceTypesFor(d,e.port).includes(type))return busyService(b,e)?{ok:false,reason:`${name} already has a cord.`}:{ok:true,reason:''};
+  return {ok:false,reason:`${CABLE_TYPES[type].label} is a ${type.startsWith('pwr-')?'power cord: it plugs a PSU inlet (Pwr n) into a rack PDU outlet':'console cable: it runs from a console jack (Con1/Con2) to a terminal-server serial port or a laptop USB'}. Use the device's Anatomy panel (console port / PSU inlet) to patch it.`};}
  if(type==='os2-sc-apc'){
   if(conn==='PON')return {ok:true,reason:''};
   if(conn==='SFP'||conn==='SFP+'||conn==='SFP28'){const cur=portOptic(d,e.port);return {ok:true,reason:'',optic:cur==='GPON-OLT'||cur==='GPON-ONT'?undefined:'GPON-OLT',choices:['GPON-OLT','GPON-ONT']};}
@@ -96,6 +101,7 @@ export function acceptsCable(b:Board,e:Endpoint,type:CableType):Accept{
 }
 /** Seat optics for a typed cable then check the pair; returns the board to commit or the reason. */
 export function plugCable(b:Board,a:Endpoint,z:Endpoint,type:CableType):{board?:Board;reason:string;seated:string[]}{
+ if(isServiceCable(type)){const r=plugService(b,a,z,type);return r.board?{board:r.board,reason:r.reason,seated:[]}:{reason:r.reason,seated:[]};}
  if(a.device===z.device)return {reason:'Choose a port on a different device.',seated:[]};
  const ea=acceptsCable(b,a,type),ez=acceptsCable(b,z,type);
  if(!ea.ok)return {reason:ea.reason,seated:[]};if(!ez.ok)return {reason:ez.reason,seated:[]};
@@ -171,8 +177,9 @@ export function deviceChecklist(b:Board,d:Device):CheckItem[]{
  const items:CheckItem[]=[];
  const attached=b.cables.filter(c=>c.a.device===d.id||c.b.device===d.id);
  if(d.kind!=='patch'){
-  items.push({label:'Powered on',done:deviceOnline(d),detail:d.power?(deviceOnline(d)?'Running':'Both PSUs are unseated'):'Power switch is off',action:!d.power?{kind:'power',device:d.id,label:'Power on'}:!deviceOnline(d)?{kind:'psu',device:d.id,label:'Reseat PSU 1'}:undefined});
+  items.push({label:'Powered on',done:deviceOnline(d),detail:d.power?(deviceOnline(d)?'Running':psuFeeds(b,d)?.some(x=>!x.fed)?'No PSU inlet has a cord to a powered PDU outlet':'Both PSUs are unseated'):'Power switch is off',action:!d.power?{kind:'power',device:d.id,label:'Power on'}:!deviceOnline(d)?{kind:'psu',device:d.id,label:'Reseat PSU 1'}:undefined});
   const feed=powerProfile(d).feed;
+  const cords=psuFeeds(b,d);if(cords)items.push({label:'Power cords to PDU',done:cords.every(x=>x.fed),detail:cords.map(x=>`PSU ${x.psu}: ${x.fed?`${x.pdu} ${x.outlet} (feed ${x.feed})`:'no cord — patch it in Anatomy → PSU inlet'}`).join(' · ')});
   if(feed==='busbar'){const shelf=b.devices.some(x=>x.rack===d.rack&&d.rack&&(x.modelKey==='orv3-power-shelf'||x.modelKey==='gb300-power-shelf')&&x.power);items.push({label:'Busbar connected',done:shelf&&deviceOnline(d),detail:shelf?'Fed from the rack 48/50 V busbar by the power shelves (no PSUs in the tray)':'No powered shelf in this rack: the busbar is dead'});}
   else if(hasDualPsu(d.kind)&&feed==='ac'){const [a,z]=psuPair(d);items.push({label:'Redundant power',done:a&&z,detail:a&&z?'Both PSUs seated':'One PSU is out — no N+1 redundancy',action:a&&z?undefined:{kind:'psu',device:d.id,label:'Reseat PSU'}});}
  }

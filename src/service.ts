@@ -57,7 +57,8 @@ export function servicePorts(d:Device):ServicePort[]{
 }
 export const servicePort=(d:Device|undefined,port:string)=>d?servicePorts(d).find(p=>p.port===port):undefined;
 export const isServicePort=(port:string)=>/^(Con|Usb|Ser|Pwr|Out)\d+$/.test(port);
-export const serviceCables=(b:Board):Cable[]=>b.serviceCables??[];
+/** Service cords whose both devices still exist (a deleted device takes its cords with it). */
+export const serviceCables=(b:Board):Cable[]=>(b.serviceCables??[]).filter(c=>at(b,c.a.device)&&at(b,c.b.device));
 const busy=(b:Board,e:Endpoint)=>serviceCables(b).some(c=>(c.a.device===e.device&&c.a.port===e.port)||(c.b.device===e.device&&c.b.port===e.port));
 
 /** Which end-pairs a service cable type mates (connector of each end). */
@@ -126,7 +127,8 @@ export function syncPowerFeeds(b:Board):Board{
   const feeds=psuFeeds(b,d),cur=d.hw?.psus;
   const want=new Map<number,boolean>();if(feeds)for(const f of feeds)if(f.psu)want.set(f.psu,!f.fed);
   const had=(cur??[]).some(p=>p.unfed);if(!feeds&&!had)return d;
-  let psus=(cur??[]).map(p=>{const u=want.get(p.slot)??false;return u===Boolean(p.unfed)?p:{...p,...(u?{unfed:true}:{unfed:undefined})};}).map(p=>p.unfed===undefined?(({unfed:_u,...r})=>r)(p):p);
+  type P=NonNullable<NonNullable<Device['hw']>['psus']>[number];
+  let psus:P[]=(cur??[]).map(p=>{const u=want.get(p.slot)??false;return u===Boolean(p.unfed)?p:{...p,...(u?{unfed:true}:{unfed:undefined})} as P;}).map(p=>p.unfed===undefined?(({unfed:_u,...r})=>r)(p) as P:p);
   for(const [slot,u] of want)if(u&&!psus.some(p=>p.slot===slot))psus=[...psus,{slot,installed:true,unfed:true}];
   if(JSON.stringify(psus)===JSON.stringify(cur??[]))return d;
   changed=true;return {...d,hw:{...d.hw,psus}};

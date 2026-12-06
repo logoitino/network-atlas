@@ -1068,3 +1068,8 @@ button{transition:background-color .12s,border-color .12s,color .12s,box-shadow 
 .fl-entry{margin-top:10px;background:#f6f9fb;border-radius:8px;padding:8px 10px}.fl-entry p{margin:3px 0}
 .fl-active h5{margin:0 0 6px;font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:#45606b}.fl-active ul{list-style:none;margin:0;padding:0;display:grid;gap:6px}.fl-active li{border:1px solid #f1c6c2;background:#fffafa;border-radius:8px;padding:8px 10px}
 .fl-active code{background:#eef3f5;border-radius:4px;padding:0 4px;margin-right:4px;font-size:11px}.fl-mystery{border:1px solid #f0d9a0;background:#fffbf0;border-radius:8px;padding:8px 10px;margin-bottom:8px}.fl-ok{color:#147a46}.fl-bad{color:#b4231d}
+.bg-step:hover{background:#f3f8ff}.bg-step:hover .bg-title{color:#14232b}
+.guide-host{bottom:96px}
+.fail-lab,.fail-lab p,.fail-lab .fine,.fail-lab small{color:#22343c}.fail-lab .fine{color:#3e525b}.fail-lab>header button,.ai-job>header button,.career-head button{color:#22343c;opacity:1;font-weight:600}
+.fl-active li{background:#fff}.fl-active code{color:#14232b}
+.unifi-host{width:min(1060px,calc(100% - 80px))}.unifi-wrap{padding:12px}

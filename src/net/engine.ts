@@ -10,7 +10,7 @@ import type {EtherChannelRow,OspfIfRow,OspfLsa,BgpNeighborRow} from './features.
 export {etherChannels,ospfInterfaces,ospfDatabase,bgpNeighbors,evalAcl,aclCheck} from './features.ts';
 export {osiView,type OsiLayer} from './osi.ts';
 import {limitsOf} from './limits.ts';
-import {faultOn,faultsOf,catalogEntry,injectFault,clearFault,detectFor,FAULT_CATALOG,type Cause,type FaultTarget} from './faults.ts';
+import {faultOn,faultsOf,catalogEntry,injectFault,clearFault,detectFor,symptomOf,symptomLogs,setFaultHidden,FAULT_CATALOG,type Cause,type FaultTarget} from './faults.ts';
 import {aiJob,type AiJobOpts,type AiJobResult} from './ai.ts';
 import {performanceReport,type PerfReport} from './perf.ts';
 import type {Flow} from './traffic.ts';
@@ -42,9 +42,10 @@ export type AppRequest={app:'dns'|'http'|'https'|'ssh'|'telnet'|'ntp'|'snmp'|'sy
 export type AppResult={ok:boolean;summary:string;details?:Record<string,string>;session?:{device:string;user:string}};
 export type FwSession={dev:string;proto:string;src:string;dst:string;sport?:number;dport?:number;ingress:string;t:number;fp:string;acl:string};
 export type NetRuntimeX=NetRuntime&{syslog(device:string):string[];
- /** inject a failure cause (see FAULT_CATALOG) — returns the changed board */inject(board:Board,f:{cause:Cause;target:FaultTarget}):Board;
+ /** inject a failure cause (see FAULT_CATALOG) — returns the changed board; hidden → mystery mode */inject(board:Board,f:{cause:Cause;target:FaultTarget;hidden?:boolean}):Board;
  /** clear one fault (id or cause+target) or all */clear(board:Board,which?:string|{cause:Cause;target?:FaultTarget}):Board;
- faults(board:Board):{id:string;cause:Cause;target:FaultTarget;title:string;detect:{vendor:string;commands:string[]}}[];
+ faults(board:Board):{id:string;cause:Cause;target:FaultTarget;hidden:boolean;title:string;symptom:string;detect:{vendor:string;commands:string[]}}[];
+ /** hide (mystery) or reveal a fault */reveal(board:Board,id:string,hidden?:boolean):Board;
  /** interface error counters per minute (CRC, late collisions, flaps, output drops, PFC pauses) */counters(board:Board,device:string,port?:string):{inputErrors:number;crc:number;lateCollisions:number;linkFlaps:number;outputDrops:number;pfcPauseRx:number;unidirectional:boolean};
  /** per-flow throughput/latency/jitter/loss with the limiting factor and suggestions */performance(board:Board,flows?:Flow[]):PerfReport;
  /** RoCEv2 collective job over the AI fabric (board optional after the runtime has seen one). */aiJob(board:Board|AiJobOpts,opts?:AiJobOpts):AiJobResult;
@@ -80,8 +81,12 @@ export function createNetRuntime():NetRuntimeX{
    for(const m of c.pvidMismatch){if(m.dev===d.id)cond.add(`%CDP-4-NATIVE_VLAN_MISMATCH: Native VLAN mismatch discovered on ${shortIf(ifName(d,m.port))} (${m.native}), with ${at(c.b,m.peer)?.name} ${shortIf(ifName(at(c.b,m.peer)!,m.peerPort))} (${m.peerNative}).`);
     if(m.dev===d.id||m.peer===d.id){const port=m.dev===d.id?m.port:m.peerPort,mine=m.dev===d.id?m.native:m.peerNative,their=m.dev===d.id?m.peerNative:m.native;cond.add(`%SPANTREE-2-RECV_PVID_ERR: Received BPDU with inconsistent peer vlan id ${their} on ${ifName(d,port)} VLAN${String(mine).padStart(4,'0')}.`);cond.add(`%SPANTREE-2-BLOCK_PVID_LOCAL: Blocking ${ifName(d,port)} on VLAN${String(mine).padStart(4,'0')}. Inconsistent local vlan.`);}}
    for(const k of c.errDisabled)if(k.startsWith(d.id+'|')){const p=k.split('|')[1];cond.add(`%SPANTREE-2-BLOCK_BPDUGUARD: Received BPDU on port ${ifName(d,p)} with BPDU Guard enabled. Disabling port.`);cond.add(`%PM-4-ERR_DISABLE: bpduguard error detected on ${shortIf(ifName(d,p))}, putting ${shortIf(ifName(d,p))} in err-disable state`);}
-   for(const x of c.phys)if(x.device===d.id||x.peer===d.id)cond.add(x.log);
-   for(const f of faultsOf(c.b)){const cb=f.target.cable?c.b.cables.find(k=>k.id===f.target.cable):undefined;const mine=f.target.device===d.id||(cb&&(cb.a.device===d.id||cb.b.device===d.id))||(f.target.rack&&d.rack===f.target.rack);if(mine)cond.add(catalogEntry(f.cause).log(d.name,f.target.port??(cb?(cb.a.device===d.id?cb.a.port:cb.b.port):undefined)));}
+   // mystery faults: physical-layer diagnoses on the fault's links stay hidden; devices print symptom-level lines only
+   const hid=faultsOf(c.b).filter(f=>f.hidden),hidIds=new Set(hid.flatMap(f=>{const cb=f.target.cable?c.b.cables.find(k=>k.id===f.target.cable):undefined;return [f.target.device,cb?.a.device,cb?.b.device,...(f.target.rack?c.b.devices.filter(x=>x.rack===f.target.rack).map(x=>x.id):[])].filter((x):x is string=>!!x);}));
+   for(const x of c.phys)if((x.device===d.id||x.peer===d.id)&&!(hidIds.has(x.device)||hidIds.has(x.peer??'')))cond.add(x.log);
+   for(const f of faultsOf(c.b)){const cb=f.target.cable?c.b.cables.find(k=>k.id===f.target.cable):undefined;const mine=f.target.device===d.id||(cb&&(cb.a.device===d.id||cb.b.device===d.id))||(f.target.rack&&d.rack===f.target.rack);if(!mine)continue;
+    const port=f.target.port??(cb?(cb.a.device===d.id?cb.a.port:cb.b.port):undefined),pn=port?ifName(d,port):undefined;
+    if(f.hidden)for(const l of symptomLogs(f,d.name,pn))cond.add(l);else cond.add(catalogEntry(f.cause).log(d.name,pn??port));}
    for(const g of c.poe)if(g.switch===d.id){const n=ifName(d,g.port);if(g.cycling)cond.add(`%ILPOWER-3-CONTROLLER_PORT_ERR: Controller port error, Interface ${shortIf(n)}: Power Controller reports power Imax error detected (${g.reason})`);else if(g.grant==='none')cond.add(`%ILPOWER-5-ILPOWER_POWER_DENY: Interface ${shortIf(n)}: inline power denied. Reason: ${g.reason}`);else if(g.grant==='reduced')cond.add(`%ILPOWER-5-POWER_GRANTED: Interface ${shortIf(n)}: Power granted in reduced mode (${g.reason})`);}
    const ro=c.ribOverflow.get(d.id);if(ro)cond.add(`%IPRT-3-RIB_LIMIT: IPv4 routing table limit of ${ro.limit} routes reached; ${ro.dropped.length} route(s) not installed (e.g. ${ro.dropped[0].prefix}/${maskLen(ro.dropped[0].mask)})`);
    const so=c.stpOverflow.get(d.id);if(so)cond.add(`%SPANTREE-2-INSTANCE_LIMIT: Spanning-tree instance limit reached; VLAN ${so.join(',')} run without spanning tree`);
@@ -492,16 +497,17 @@ export function createNetRuntime():NetRuntimeX{
   clearErrDisable:(id:string,port:string)=>clearErr(id,port),
   request,
   syslog:(id:string)=>[...(logRing.get(id)??[])],
-  inject:(b:Board,f:{cause:Cause;target:FaultTarget})=>injectFault(b,f.cause,f.target),
+  inject:(b:Board,f:{cause:Cause;target:FaultTarget;hidden?:boolean})=>{const r=injectFault(b,f.cause,f.target);return f.hidden?setFaultHidden(r,faultsOf(r).at(-1)!.id,true):r;},
   clear:(b:Board,which?:string|{cause:Cause;target?:FaultTarget})=>clearFault(b,which),
-  faults:(b:Board)=>faultsOf(b).map(f=>({id:f.id,cause:f.cause,target:f.target,title:catalogEntry(f.cause).title,detect:detectFor(b,f)})),
+  faults:(b:Board)=>faultsOf(b).map(f=>({id:f.id,cause:f.cause,target:f.target,hidden:!!f.hidden,title:f.hidden?'Mystery fault':catalogEntry(f.cause).title,symptom:symptomOf(b,f),detect:detectFor(b,f)})),
+  reveal:(b:Board,id:string,hidden=false)=>setFaultHidden(b,id,hidden),
   counters:(b:Board,id:string,port?:string)=>{const c=ctxOf(b);const ph=c.phys.filter(x=>(x.device===id||x.peer===id)&&(!port||x.port===port||c.b.cables.find(k=>k.id===x.cable&&((k.a.device===id&&k.a.port===port)||(k.b.device===id&&k.b.port===port)))));
    const crc=ph.reduce((t,x)=>t+(x.crcPerMin??0),0),late=ph.some(x=>x.kind==='duplex'&&x.device===id)?240:0,flaps=ph.filter(x=>x.kind==='flap').length*12;
    const drops=faultOn(b,'microburst',id)?1800:0,pause=faultOn(b,'pfc-storm',id)?1e6:0;return {inputErrors:crc+late,crc,lateCollisions:late,linkFlaps:flaps,outputDrops:drops,pfcPauseRx:pause,unidirectional:faultsOf(b).some(f=>f.cause==='unidirectional'&&c.b.cables.some(k=>k.id===f.target.cable&&(k.a.device===id||k.b.device===id)))};},
   performance:(b:Board,flows?:Flow[])=>performanceReport(b,flows),
   aiJob:(x:Board|AiJobOpts,y?:AiJobOpts)=>{const b='devices' in x?x:lastBoard,o='devices' in x?y!:x;if(!b)throw new Error('aiJob: no board yet (pass the board as the first argument)');return aiJob(b,o);},
   thermal:(b:Board,id:string)=>thermals(b).get(id),
-  logs:(b,id)=>{const c=ctxOf(b);const d=at(b,id);if(d&&isHostDev(d))return faultsOf(c.b).filter(f=>f.target.device===id).map(f=>catalogEntry(f.cause).log(d.name,f.target.port)); /* host/AP event log */return [...(logRing.get(id)??[])];},
+  logs:(b,id)=>{const c=ctxOf(b);const d=at(b,id);if(d&&isHostDev(d))return faultsOf(c.b).filter(f=>f.target.device===id).flatMap(f=>f.hidden?symptomLogs(f,d.name,f.target.port):[catalogEntry(f.cause).log(d.name,f.target.port)]); /* host/AP event log */return [...(logRing.get(id)??[])];},
   etherChannels:(b:Board,id:string)=>{ctxOf(b);return ecView(b,id);},
   ospfInterfaces:(b:Board,id:string)=>{ctxOf(b);return ospfIfView(b,id);},
   ospfDatabase:(b:Board,id:string)=>{ctxOf(b);return ospfDbView(b,id,Math.floor(clock/1000));},

@@ -1,11 +1,13 @@
 import * as T from 'three';
 import {CABLE_STYLE,CABLE_TYPES,type CableType} from './cabling.ts';
+import {servicePorts} from './service.ts';
+import {panelSpec} from './panels.ts';
 import {basePorts,ports,type Board,type Cable,type Device} from './board.ts';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
 import {applianceMesh,applyPortLive,meshUsesPanel,portRig} from './chassis.ts';
 
 export type PortSocket={mesh:T.Mesh;side:'front'|'rear'};
-export type SceneAppliance={mesh:T.Group;sockets:ReadonlyMap<string,PortSocket>};
+export type SceneAppliance={mesh:T.Group;sockets:ReadonlyMap<string,PortSocket>;/** Service ports (console, PSU inlets, PDU outlets) for console cables and power cords. */service?:ReadonlyMap<string,PortSocket>};
 export type SceneAnchor={point:T.Vector3;normal:T.Vector3};
 
 /** Use the ports on the actual map mesh, not the differently scaled 360° teardown. */
@@ -47,13 +49,20 @@ export function sceneAppliance(d:Device,b:Board):SceneAppliance{
  // Full port maps: slots beyond the legacy six carry tagged sockets (see chassis addExtraSockets).
  if(sockets.size<ports(d).length)mesh.traverse(o=>{const {socket,side}=o.userData??{};if(o instanceof T.Mesh&&typeof socket==='string'&&(side==='front'||side==='rear')&&!sockets.has(socket)&&ports(d).includes(socket))sockets.set(socket,{mesh:o,side});});
  const ordered=new Map<string,PortSocket>();for(const slot of ports(d)){const s=sockets.get(slot);if(s)ordered.set(slot,s);}
- mergeStatic(mesh,new Set([...ordered.values()].map(s=>s.mesh)));
- return {mesh,sockets:ordered};
+ // Service-plane sockets: invisible anchors on the chassis face at the panel position of each console jack,
+ // PSU inlet or PDU outlet (rear-face x is mirrored as seen from the front).
+ const service=new Map<string,PortSocket>(),sp=servicePorts(d);
+ if(sp.length){mesh.updateMatrixWorld(true);const box=new T.Box3().setFromObject(mesh);if(!box.isEmpty()){const W=panelSpec(d).w,H=panelSpec(d).h;
+  for(const p of sp){const m=new T.Mesh(SVC_GEO,HIDDEN);m.name=`service socket ${p.port}`;const fx=(p.face==='rear'?-p.x:p.x)/W+.5,fy=p.y/H+.5;
+   m.position.set(box.min.x+fx*(box.max.x-box.min.x),box.max.y-fy*(box.max.y-box.min.y),p.face==='front'?box.max.z:box.min.z);m.userData.serviceSocket=p.port;m.raycast=()=>{};mesh.add(m);service.set(p.port,{mesh:m,side:p.face});}}}
+ mergeStatic(mesh,new Set([...ordered.values(),...service.values()].map(s=>s.mesh)));
+ return {mesh,sockets:ordered,...(service.size?{service}:{})};
 }
 
 /* Draw-call reduction: static, non-interactive meshes of one appliance that share a material are merged into
    one mesh. Sockets, LEDs, plug rigs, hit targets and x-ray covers stay separate so live state and picking work. */
 const HIDDEN=new T.MeshBasicMaterial({visible:false});
+const SVC_GEO=new T.BoxGeometry(.012,.012,.004);
 const KEEP_NAMES=new Set(['chassis','removable top service cover','front panel chassis wall','rear panel chassis wall','chassis side wall','chassis floor','Top Cover']);
 function keepSeparate(o:T.Object3D):boolean{
  for(let cur:T.Object3D|null=o;cur;cur=cur.parent){const u=cur.userData??{};if(u.socket!==undefined||u.portLed||u.plugRig||u.plugBoot||u.portHit||u.blinkLed||u.statusLed||u.component||cur.name==='cage bore'||KEEP_NAMES.has(cur.name))return true;if(u.deviceId)break;}

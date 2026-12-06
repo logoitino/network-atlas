@@ -9,7 +9,10 @@ function targetsFor(b:Board,e:CatalogEntry):{label:string;t:FaultTarget}[]{
  if(e.needs==='cable')return b.cables.filter(c=>e.layer!==1||!/console|pwr-/.test(c.type??'')).filter(c=>!/dirty|bend|polarity|wavelength/.test(e.cause)||c.media==='fiber').map(c=>({label:`${name(c.a.device)} ${c.a.port} ↔ ${name(c.b.device)} ${c.b.port}`,t:{cable:c.id}}));
  if(e.needs==='rack')return b.racks.map(r=>({label:r.name,t:{rack:r.id}}));
  if(e.needs==='port')return b.cables.flatMap(c=>[c.a,c.b]).filter(x=>{const k=b.devices.find(d=>d.id===x.device)?.kind;return k==='switch'||k==='router'||k==='firewall';}).map(x=>({label:`${name(x.device)} ${x.port}`,t:{device:x.device,port:x.port}}));
- return b.devices.filter(d=>d.kind!=='patch'&&d.kind!=='power').map(d=>({label:d.name,t:{device:d.id}}));
+ const net=(k:string)=>k==='switch'||k==='router'||k==='firewall';
+ const pool=b.devices.filter(d=>d.kind!=='patch'&&d.kind!=='power'&&!/^ISP|Internet|carrier/i.test(d.name));
+ const want=/stp|mac-overflow|root|ecmp|ospf|bgp|nat|asym|microburst|mtu|udld|pfc/.test(e.cause)?pool.filter(d=>net(d.kind)):/dhcp/.test(e.cause)?pool.filter(d=>net(d.kind)||d.kind==='server'):/poe/.test(e.cause)?pool.filter(d=>d.kind==='switch'):/wifi/.test(e.cause)?pool.filter(d=>d.kind==='ap'||d.kind==='router'):/psu/.test(e.cause)?pool.filter(d=>d.kind!=='workstation'&&d.kind!=='phone'):pool;
+ return want.map(d=>({label:d.name,t:{device:d.id}}));
 }
 
 /** Failure lab: break the network on purpose (29 real causes), see the symptoms, find it with the right commands, fix it. "Mystery" mode hides which fault was injected. */
@@ -20,7 +23,8 @@ export function FailureLab({board,onChange,onFocus,onClose}:{board:Board;onChang
  const focusOf=(t:FaultTarget)=>t.device??(t.cable?board.cables.find(c=>c.id===t.cable)?.a.device:undefined);
  function inject(c:Cause,t:FaultTarget,hidden=false){let nb=injectFault(board,c,t);let f=faultsOf(nb).at(-1);if(hidden&&f){const nf=faultsOf(nb).map(x=>x.id===f!.id?{...x,hidden:true}:x);nb={...nb,netFaults:nf} as Board;f=nf.at(-1);}onChange(nb,hidden?'Something just broke. Use ping, the CLI and the Health tab to find it.':`Injected: ${catalogEntry(c).title}`);if(hidden&&f){setMystery(f.id);setReveal(false);setGuess('');}}
  function randomMystery(){const pool=FAULT_CATALOG.map(e=>({e,ts:targetsFor(board,e)})).filter(x=>x.ts.length);if(!pool.length)return;const p=pool[Math.floor(Math.random()*pool.length)];const t=p.ts[Math.floor(Math.random()*p.ts.length)].t;inject(p.e.cause,t,true);}
- const myst=active.find(f=>f.id===mystery);
+ const isHidden=(f:{hidden?:boolean})=>Boolean(f.hidden);
+ const myst=active.find(f=>isHidden(f as {hidden?:boolean}))??(mystery&&reveal?active.find(f=>f.id===mystery):undefined);
  return <section className="fail-lab" role="dialog" aria-label="Failure lab">
   <header><strong>Failure lab</strong><small>Break it on purpose · find it · fix it — {FAULT_CATALOG.length} real causes</small><span className="lg-spacer"/><button onClick={onClose} aria-label="Close failure lab">×</button></header>
   <div className="fl-body">
@@ -34,10 +38,10 @@ export function FailureLab({board,onChange,onFocus,onClose}:{board:Board;onChang
     <h5>Active faults ({active.length})</h5>
     {myst&&<div className="fl-mystery"><p><b>Mystery fault active.</b> Diagnose it: ping across the network, check LEDs and counters, run the vendor commands, open Health.</p>
      <label>Your diagnosis<select value={guess} onChange={e=>setGuess(e.target.value as Cause)}><option value="">Choose a cause…</option>{FAULT_CATALOG.map(e=><option key={e.cause} value={e.cause}>{e.title}</option>)}</select></label>
-     <div className="lg-actions"><button className="primary" disabled={!guess} onClick={()=>setReveal(true)}>Check</button><button onClick={()=>{setReveal(true);onChange({...board,netFaults:faultsOf(board).map(x=>x.id===mystery?{...x,hidden:false}:x)} as Board,'Mystery fault revealed.');}}>Reveal</button></div>
-     {reveal&&<p className={guess===myst.cause?'fl-ok':'fl-bad'}>{guess===myst.cause?'✓ Correct — ':guess?'✕ Not quite — ':''}it was <b>{catalogEntry(myst.cause).title}</b>. {catalogEntry(myst.cause).fix}</p>}</div>}
+     <div className="lg-actions"><button className="primary" disabled={!guess} onClick={()=>{setReveal(true);setMystery(myst.id);if(guess===myst.cause)onChange({...board,netFaults:faultsOf(board).map(x=>x.id===myst.id?{...x,hidden:false}:x)} as Board,'Correct diagnosis — the fault is revealed. Now fix it.');}}>Check</button><button onClick={()=>{setReveal(true);setMystery(myst.id);onChange({...board,netFaults:faultsOf(board).map(x=>x.id===myst.id?{...x,hidden:false}:x)} as Board,'Mystery fault revealed.');}}>Reveal</button></div>
+     {reveal&&!isHidden(myst as {hidden?:boolean})&&<p className={guess===myst.cause?'fl-ok':'fl-bad'}>{guess===myst.cause?'✓ Correct — ':guess?'✕ Not quite — ':''}it was <b>{catalogEntry(myst.cause).title}</b>. {catalogEntry(myst.cause).fix}</p>}</div>}
     {active.length===0&&<p className="fine">Nothing is broken. Inject a cause, or try a mystery fault.</p>}
-    <ul>{active.map(f=>{const e=catalogEntry(f.cause),hidden=f.id===mystery&&!reveal,d=detectFor(board,f);const fd=focusOf(f.target);return <li key={f.id}><div><b>{hidden?'Mystery fault':e.title}</b>{!hidden&&<small> · {LAYER[e.layer]}</small>}</div>
+    <ul>{active.map(f=>{const e=catalogEntry(f.cause),hidden=isHidden(f as {hidden?:boolean}),d=detectFor(board,f);const fd=focusOf(f.target);return <li key={f.id}><div><b>{hidden?'Mystery fault':e.title}</b>{!hidden&&<small> · {LAYER[e.layer]}</small>}</div>
      {!hidden&&<p className="fine">Detect on {d.vendor}: {d.commands.map((c,i)=><code key={i}>{c}</code>)}</p>}
      <div className="lg-actions">{fd&&!hidden&&<button onClick={()=>onFocus(fd)}>Show</button>}<button onClick={()=>{onChange(clearFault(board,f.id),`Fixed: ${e.title}`);if(f.id===mystery)setMystery(null);}}>Fix it</button></div></li>;})}</ul>
    </div>

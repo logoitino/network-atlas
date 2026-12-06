@@ -185,7 +185,7 @@ export function linkBudget(b:Board,c:Cable,len:CableLength=cableLength(b,c)):Lin
  const active=[[x,c.a.port],[y,c.b.port]].filter(([d])=>d&&(d as Device).kind!=='patch') as [Device,string][];
  const opt=active.map(([d,p])=>CABLE_TYPES[c.type??'cat6-ethernet']?.material==='fiber'||c.media==='fiber'?opticOf(d,p):undefined).find(Boolean);
  const simOptic=active.map(([d,p])=>portOptic(d,p))[0];
- const m=mediumOfType(c.type,c.media,simOptic);
+ const m=mediumOfType(c.type,c.media==='fiber'?'fiber':'copper',simOptic);
  // Negotiated speed = slower end's line rate (same rule as portStat), without the per-port telemetry cost.
  const up=linkDetail(b,c).up,rates=active.map(([d,p])=>portMaxRate(d,p));
  const speed=rates.length?Math.min(...rates):1000;

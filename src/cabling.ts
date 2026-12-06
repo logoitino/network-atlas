@@ -1,3 +1,4 @@
+import {serviceProblem} from './service.ts';
 import {at,medium,portMedium,ports,type Board,type Cable,type Device,type Endpoint} from './board.ts';
 import type {OpticKind} from './hardware.ts';
 import {endpointConnectorText,physicalPortForSlot,portSupportsSfp28Dac,type PhysicalPort} from './physicalPorts.ts';
@@ -40,12 +41,12 @@ export const CABLE_TYPES={
  'qsfpdd-aec':{label:'QSFP-DD 400G active electrical cable (AEC)',media:'fiber',material:'copper',connector:'QSFP-DD to QSFP-DD (retimed copper)',category:'Direct attach'},
  'osfp-aec':{label:'OSFP 800G active electrical cable (AEC)',media:'fiber',material:'copper',connector:'OSFP to OSFP (retimed copper)',category:'Direct attach'},
  'os2-armored-osp':{label:'OS2 armored outside-plant cable (LC terminated)',media:'fiber',material:'fiber',connector:'LC-LC (armored, OSP)',category:'Fiber'},
- 'console-rollover':{label:'RJ-45 rollover console cable (RS-232)',media:'copper',material:'copper',connector:'RJ-45 console to DB9 / USB-serial',category:'Service'},
- 'console-usbc':{label:'USB-C console cable',media:'copper',material:'copper',connector:'USB-C to USB-A/USB-C',category:'Service'},
- 'pwr-c13-c14':{label:'Power cord IEC C13 → C14 (10 A)',media:'copper',material:'copper',connector:'C13 to C14',category:'Power'},
- 'pwr-c19-c20':{label:'Power cord IEC C19 → C20 (16 A)',media:'copper',material:'copper',connector:'C19 to C20',category:'Power'},
- 'pwr-nema515-c13':{label:'Power cord NEMA 5-15P → C13 (wall outlet)',media:'copper',material:'copper',connector:'NEMA 5-15P to C13',category:'Power'},
- 'pwr-l630-c19':{label:'Power cord NEMA L6-30P → C19 (208 V 30 A)',media:'copper',material:'copper',connector:'NEMA L6-30P to C19',category:'Power'},
+ 'console-rollover':{media:'console',label:'RJ-45 rollover console cable (RS-232)',material:'copper',connector:'RJ-45 console to DB9 / USB-serial',category:'Service'},
+ 'console-usbc':{media:'console',label:'USB-C console cable',material:'copper',connector:'USB-C to USB-A/USB-C',category:'Service'},
+ 'pwr-c13-c14':{media:'power',label:'Power cord IEC C13 → C14 (10 A)',material:'copper',connector:'C13 to C14',category:'Power'},
+ 'pwr-c19-c20':{media:'power',label:'Power cord IEC C19 → C20 (16 A)',material:'copper',connector:'C19 to C20',category:'Power'},
+ 'pwr-nema515-c13':{media:'power',label:'Power cord NEMA 5-15P → C13 (wall outlet)',material:'copper',connector:'NEMA 5-15P to C13',category:'Power'},
+ 'pwr-l630-c19':{media:'power',label:'Power cord NEMA L6-30P → C19 (208 V 30 A)',material:'copper',connector:'NEMA L6-30P to C19',category:'Power'},
 } as const satisfies Record<string,{label:string;media:Cable['media'];material:Cable['media'];connector:string;category:string}>;
 export type CableType=keyof typeof CABLE_TYPES;
 type FiberType='om3-lc-lc'|'om4-lc-lc'|'om5-lc-lc'|'os2-lc-lc'|'os2-armored-osp';
@@ -284,7 +285,7 @@ export function inspectCableCompatibility(b:Board,c:Cable,allowOpen=false):Cable
  if(invalid)return result(invalid);
  const [x,y]=ends.map(e=>at(b,e.device)!);
  if(c.type&&CABLE_TYPES[c.type].media!==c.media)return result('Cable slot lane does not match the named cable type.');
- if(isServiceCable(c.type))return result(`${CABLE_TYPES[c.type!].label} is a console/power cord: service jacks are not modeled as lab data ports, so it cannot be patched between data ports.`);
+ if(isServiceCable(c.type))return result(`${CABLE_TYPES[c.type!].label} is a console/power cord: it belongs on board.serviceCables (service plane), not the data plane.`);
  if(c.type==='os2-sc-apc'||physicalPortForSlot(x,c.a.port)?.connector==='PON'||physicalPortForSlot(y,c.b.port)?.connector==='PON')return result(gponProblem(x,c.a,y,c.b,c.type),[c.a,c.b]);
  if(c.type==='stack-cable')return result(stackProblem(x,c.a)||stackProblem(y,c.b)||(stackFamily(x)!==stackFamily(y)?`Stack families do not mix: ${title(x,c.a)} is ${stackFamily(x)}, ${title(y,c.b)} is ${stackFamily(y)}.`:''));
  if(c.type&&isBreakout(c.type))return result(breakoutProblem(b,c));
@@ -355,7 +356,7 @@ export function cableTypesForPair(b:Board,a:Endpoint,z:Endpoint):CableType[]{
  return cableTypes.filter(type=>!takenProblem(b,a,z,type)&&!namedPairProblem(b,a,z,type));
 }
 export function cableTypeProblem(b:Board,a:Endpoint,z:Endpoint,type:CableType):string{
- if(isServiceCable(type))return `${CABLE_TYPES[type].label} is a console/power cord: service jacks are not modeled as lab data ports, so it cannot be patched between data ports.`;
+ if(isServiceCable(type))return serviceProblem(b,a,z,type);
  return endpointProblem(b,a,z)||takenProblem(b,a,z,cableTypeIsValid(type)?type:undefined)||(!cableTypeIsValid(type)?'Choose a known cable type.':namedPairProblem(b,a,z,type));
 }
 /** A present-day compatibility error (including incomplete named LC runs), or an empty string. */

@@ -156,4 +156,16 @@ export const V28_SPECS:Record<string,DeviceSpec>={
  'c9400-lc-48s':mod('Cisco','C9400-LC-48S (48 × 1G SFP)',[g(48,'SFP',[1])],C9400_SRC),
  'c9400-lc-48xs':mod('Cisco','C9400-LC-48XS (48 × 10G SFP+)',[g(48,'SFP+',[1,10])],C9400_SRC),
  'c9400-lc-blank':mod('Cisco','C9400 line-card blank',[],C9400_SRC,{keys:['C9400-LC-BLANK']}),
+
+ 'pdu-1u-c13c19':{vendor:'Generic (APC/Raritan-class)',model:'Metered rack PDU, 24 × C13 + 6 × C19',family:'Rack PDU',osFamily:'none',rackUnits:1,
+  ports:[g(1,'RJ45',[0.01,0.1],{role:'Network (SNMP / HTTPS / Redfish metering)'}),g(1,'RJ45-console',[],{role:'Serial setup console',passive:true})],
+  notes:['208 V; outlets: 24 × IEC C13 (10 A) + 6 × IEC C19 (16 A), passive (not data ports). Metered = per-unit/phase current display, not per-outlet switching.','Capacity depends on the input circuit: 208 V 3-phase 30 A ≈ 10.8 kVA (8.6 kW usable at the 80 % continuous derating); 60 A ≈ 21.6 kVA (17.3 kW usable).','Real units of this outlet count are usually 0U vertical; the lab draws it as 1U.'],
+  features:{},source:{title:'APC / Raritan metered rack PDU families',url:'https://www.apc.com/us/en/product-range/61799-rack-power-distribution-units-pdu/'},confidence:'approx'},
+ 'pdu-1u-nema':{vendor:'Generic (Tripp Lite-class)',model:'Basic PDU, 8 × NEMA 5-15R + 2 × L6-30R',family:'Rack PDU',osFamily:'none',rackUnits:1,ports:[],
+  notes:['Unmetered, unmanaged: 8 × NEMA 5-15R (120 V 15 A) + 2 × L6-30R (208/240 V 30 A twist-lock) outlets, hardwired input; no network port. Illustrative mix.'],features:{},source:{title:'Tripp Lite basic PDUs',url:'https://www.tripplite.com/products/pdu'},confidence:'approx'},
+ 'opengear-cm8148':{vendor:'Opengear',model:'CM8148 console server (CM8100 family)',family:'CM8100',osFamily:'Linux',rackUnits:1,
+  ports:[g(2,'RJ45',[0.01,0.1,1],{role:'NET1–NET2 (GbE)'}),g(2,'SFP',[1],{role:'SFP network'}),g(48,'RJ45-console',[],{role:'RS-232 serial (Cisco rolled pinout)',passive:true})],console:'Local RJ-45 console',usb:'USB',
+  features:{ssh:{s:'yes',note:'SSH / web access to every serial port'},ipsec:Y('IPsec / OpenVPN / WireGuard for OOB access',true),wireguard:Y(undefined,true),static:Y(),nat:Y('Masquerade for OOB',true),dot1x:N(),stacking:N(),mlag:N()},
+  notes:['Out-of-band console server running Opengear OS (Linux); 48 serial ports reach device consoles when the production network is down. Serial ports are not simulated data ports.'],
+  source:{title:'Opengear CM8100 console server',url:'https://opengear.com/products/cm8100-console-server/'},confidence:'approx'},
 };

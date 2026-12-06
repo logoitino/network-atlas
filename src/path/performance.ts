@@ -21,7 +21,8 @@ export const ENCAP_OVERHEAD:Record<Encap,{bytes:number;label:string}>={none:{byt
 export type PerfOptions={encap?:Encap;/** Receive window the hosts autotune to (bytes). Default 4 MiB (modern Linux/Windows autotuning). */rwndBytes?:number;
  /** Extra RTT beyond the ISP POP to a typical Internet server (ms). Default 20 ms. */internetRttMs?:number};
 
-export type Limiter={factor:string;mbps:number;where?:string;deviceId?:string;fix:string};
+/** `contention`: a fair share when every user/port is busy (not a single-flow ceiling); excluded from the headline TCP figure. */
+export type Limiter={factor:string;mbps:number;where?:string;deviceId?:string;fix:string;contention?:true};
 export type WifiHop={apId:string;apName:string;clientId:string;rssiDbm:number;rssiSource:'heat map'|'assumed';band:string;widthMhz:number;mcs:number;phyMbps:number;
  coChannelAps:number;clients:number;airtimeShare:number;effectiveMbps:number;airtimeMs:number;lossPct:number;notes:string[]};
 export type FwLimit={deviceId:string;name:string;plainGbps?:number;inspectedGbps?:number;inspectedLabel?:string;maxSessions?:number;newSessionsPerSec?:number;natEntries?:number;
@@ -215,14 +216,18 @@ export function pathPerformance(b:Board,r:PathReport,o:PerfOptions={}):PathPerfo
  const limiters:Limiter[]=[];
  const bn=r.totals.bottleneck;
  if(bn)limiters.push({factor:'Narrowest link',mbps:goodput(bn.mbps),where:bn.label,...(bn.cableId?{}:{}),fix:'Upgrade that link (faster optic/port, LAG a second member) or move the traffic to a faster path.'});
- if(toInternet&&wanHop?.link){const w=wanHop.link.speedMbps,per=r.totals.users?Math.round(w/r.totals.users):w;limiters.push({factor:`ISP hand-off shared by ${r.totals.users} ${r.totals.usersSource==='plan'?'users':'endpoints'} (per user when all are busy)`,mbps:per,where:wanHop.name,deviceId:wanHop.deviceId,fix:'Order a faster circuit, add a second ISP (SD-WAN load-share), or apply per-user QoS.'});}
+ if(toInternet&&wanHop?.link){const w=wanHop.link.speedMbps,per=r.totals.users?Math.round(w/r.totals.users):w;limiters.push({factor:`ISP hand-off shared by ${r.totals.users} ${r.totals.usersSource==='plan'?'users':'endpoints'} (per user when all are busy)`,mbps:per,contention:true,where:wanHop.name,deviceId:wanHop.deviceId,fix:'Order a faster circuit, add a second ISP (SD-WAN load-share), or apply per-user QoS.'});}
  for(const f of firewalls)if(f.inspectedGbps||f.plainGbps)limiters.push({factor:`${f.name} ${f.inspectedGbps?f.inspectedLabel+' throughput':'firewall throughput'}`,mbps:Math.round((f.inspectedGbps??f.plainGbps!)*1000),where:f.name,deviceId:f.deviceId,fix:f.inspectedGbps&&f.plainGbps?`Scope IPS/threat inspection to untrusted traffic (plain forwarding ${rateLabel(f.plainGbps*1000)}), or size up the appliance.`:'Size up the appliance or offload trusted flows.'});
- for(const f of firewalls)if(f.sessionPct!==undefined&&f.sessionPct>=50)limiters.push({factor:`${f.name} session table ${f.sessionPct}% full`,mbps:f.sessionPct>=100?0:Math.round((1-f.sessionPct/100)*tcp.bottleneckMbps),where:f.name,deviceId:f.deviceId,fix:'Shorten idle timeouts, block chatty apps, or move to a model with a larger session table.'});
+ for(const f of firewalls)if(f.sessionPct!==undefined&&f.sessionPct>=50)limiters.push({factor:`${f.name} session table ${f.sessionPct}% full`,mbps:f.sessionPct>=100?0:Math.round((1-f.sessionPct/100)*tcp.bottleneckMbps),...(f.sessionPct>=100?{}:{contention:true as const}),where:f.name,deviceId:f.deviceId,fix:'Shorten idle timeouts, block chatty apps, or move to a model with a larger session table.'});
  limiters.push({factor:`TCP window ${Math.round(rwnd/1024)} KiB over ${rttMs} ms RTT`,mbps:windowMbps,fix:'Enable window scaling / larger socket buffers on the hosts; use parallel streams for bulk copies.'});
  limiters.push({factor:`Packet loss ${lossPct} % (Mathis)`,mbps:mathisMbps,fix:wifi?'Improve Wi-Fi SNR (closer AP, less co-channel), clean marginal optics.':'Clean or replace marginal optics; fix CRC/FEC errors; avoid lossy middleboxes.'});
  if(wifi)limiters.push({factor:`Wi-Fi airtime (${wifi.rssiDbm} dBm, MCS ${wifi.mcs}, ${wifi.coChannelAps} co-channel, ${wifi.clients} clients)`,mbps:wifi.effectiveMbps,where:wifi.apName,deviceId:wifi.apId,fix:'Add / move APs for ≥ −67 dBm, use 80/160 MHz on 5/6 GHz, split clients across APs, separate co-channel APs.'});
- for(const ov of r.totals.oversub)if(ov.ratio>1&&ov.tier!=='other')limiters.push({factor:`${ov.name} oversubscribed ${ov.ratio}:1 (per port when all are busy)`,mbps:Math.round(ov.uplinkMbps/ov.ratio),where:ov.name,deviceId:ov.deviceId,fix:'Fair share per port when every port is busy: add uplinks or faster uplinks.'});
- if(mtu.fragmentation)limiters.push({factor:`${ENCAP_OVERHEAD[encap].label.split(' (')[0]} overhead with ${mtu.pathMtu} B underlay`,mbps:Math.round(tcp.mbps*0.5),fix:`Raise underlay MTU to ${1500+mtu.overheadB}+ or clamp MSS to ${mtu.innerMtu-40}.`});
+ for(const ov of r.totals.oversub)if(ov.ratio>1&&ov.tier!=='other')limiters.push({factor:`${ov.name} oversubscribed ${ov.ratio}:1 (per port when all are busy)`,mbps:Math.round(ov.uplinkMbps/ov.ratio),contention:true,where:ov.name,deviceId:ov.deviceId,fix:'Fair share per port when every port is busy: add uplinks or faster uplinks.'});
+ if(mtu.fragmentation)limiters.push({factor:`${ENCAP_OVERHEAD[encap].label.split(' (')[0]} overhead with ${mtu.pathMtu} B underlay (fragmentation)`,mbps:Math.round(tcp.mbps*0.5),fix:`Raise underlay MTU to ${1500+mtu.overheadB}+ or clamp MSS to ${mtu.innerMtu-40}.`});
  limiters.sort((a,b)=>a.mbps-b.mbps);
+ // Headline = the lowest single-flow ceiling in the ranked list (overlay / MTU effects included), named after it.
+ const ceiling=limiters.find(l=>!l.contention);
+ if(ceiling&&ceiling.mbps<tcp.mbps){tcp.mbps=ceiling.mbps;tcp.limitedBy=ceiling.factor;}
+ else if(ceiling&&ceiling.mbps===tcp.mbps)tcp.limitedBy=ceiling.factor;
  return {rttMs,rttBasis,mssBytes:mtu.mssBytes,rwndBytes:rwnd,tcp,jitter:{idleMs:idle,loadedMs:loaded,...(worst?{worstQueue:worst}:{}),queues,notes:jnotes},...(wifi?{wifi}:{}),firewalls,mtu,limiters,failures:failureCauses(b,hops,wifi,mtu,firewalls)};
 }

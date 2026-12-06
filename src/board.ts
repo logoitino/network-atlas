@@ -1,3 +1,4 @@
+import {servicePort,syncPowerFeeds} from './service.ts';
 import type {NetConfig} from './net/types.ts';
 import {isReference,references,isApplianceModel,modelUnits,modelMount,type Reference,type ApplianceModel} from './references.ts';
 import {META_SLOTS,MODEL_SLOTS,panelSlots,type RackStandard} from './panels.ts';
@@ -13,13 +14,13 @@ export type Kind=keyof typeof catalog;
 export type Device={id:string;kind:Kind;name:string;x:number;y:number;power:boolean;vlan:number;rack:string;unit:number;disabled:string[];portProfiles?:Record<string,PortProfile>;reference?:Reference;optics?:Record<string,OpticKind>;psus?:[boolean,boolean];pulledFan?:number;stackOn?:string;stackBackplane?:boolean;yaw?:number;modelKey?:ApplianceModel;net?:NetConfig;/** Fan/PSU airflow override (default front-to-back = port-side intake). */airflow?:'front-to-back'|'back-to-front';/** Field-replaceable unit state (PSU/fan/module bays, ID beacon). Missing entries = installed and healthy. */hw?:HwState;site?:string;zone?:string};
 /** airflow: module direction (port-side intake/exhaust); absent = matches the mounting. */
 export type ModuleAirflowDir='port-side-intake'|'port-side-exhaust';
-export type HwState={psus?:{slot:number;installed:boolean;failed?:boolean;model?:string;airflow?:ModuleAirflowDir}[];fans?:{slot:number;installed:boolean;failed?:boolean;airflow?:ModuleAirflowDir}[];modules?:{slot:string;model?:string;installed:boolean}[];beacon?:boolean};
+export type HwState={psus?:{slot:number;installed:boolean;failed?:boolean;model?:string;airflow?:ModuleAirflowDir;/** No powered cord on this PSU's inlet (derived from serviceCables by syncPowerFeeds). */unfed?:boolean}[];fans?:{slot:number;installed:boolean;failed?:boolean;airflow?:ModuleAirflowDir}[];modules?:{slot:string;model?:string;installed:boolean}[];beacon?:boolean};
 /** `standard` defaults to 19-inch EIA; 'orv3' is a 21-inch Open Rack V3 bay counted in 48 mm OpenU. */
 export type Rack={id:string;name:string;units:number;standard?:RackStandard;/** Floor-plan row letter (default 'A'); rows alternate facing so fronts share a cold aisle. */row?:string;/** Blanking panels in empty U (default true). */blanking?:boolean;site?:string;zone?:string};
 export type {RackStandard};
 export type Endpoint={device:string;port:string};
 /** `media` is the original simulator slot lane; labels and rendering should use the named cable type. */
-export type Cable={id:string;a:Endpoint;b:Endpoint;media:'copper'|'fiber';type?:CableType;/** Epoch ms when the cable was plugged (drives link last-change); optional for old saves. */createdAt?:number;/** Breakout cables: which leg (1-based) of the head port this cable is. */lane?:number;/** Measured or planned cable length in metres (overrides the estimate). */lengthM?:number;/** Printed cable label (TIA-606-C, e.g. "NVL01-22:01 / FAB01-20:01"). */label?:string;/** MPO trunk polarity (TIA-568.3-D); default B. */polarity?:'A'|'B'|'C'};
+export type Cable={id:string;a:Endpoint;b:Endpoint;/** 'console' / 'power' only on board.serviceCables (never in board.cables). */media:'copper'|'fiber'|'console'|'power';type?:CableType;/** Epoch ms when the cable was plugged (drives link last-change); optional for old saves. */createdAt?:number;/** Breakout cables: which leg (1-based) of the head port this cable is. */lane?:number;/** Measured or planned cable length in metres (overrides the estimate). */lengthM?:number;/** Printed cable label (TIA-606-C, e.g. "NVL01-22:01 / FAB01-20:01"). */label?:string;/** MPO trunk polarity (TIA-568.3-D); default B. */polarity?:'A'|'B'|'C'};
 /** Optional design metadata for company mock-ups and exports. */
 export type Project={company?:string;site?:string;author?:string;revision?:string;notes?:string;currency?:string;prices?:Record<string,number> /* modelKey/cable type → unit price, user-entered */};
 /** A network site in the world view: a house, office, building or data-center campus drawn as an enclosure. */
@@ -28,7 +29,7 @@ export type SiteZoneKind='room'|'office'|'closet'|'idf'|'mdf'|'lobby'|'hall'|'ro
 export type SiteZone={id:string;name:string;kind:SiteZoneKind;x:number;y:number;w:number;h:number;floor?:number};
 export type Site={id:string;name:string;kind:SiteKind;x:number;y:number;w:number;h:number;color?:string;address?:string;notes?:string;floors?:number;zones?:SiteZone[];/** Data-center construction model (halls, power, cooling, structured cabling) — see src/dc. */dc?:Record<string,unknown>};
 export const SITE_KINDS:SiteKind[]=['home','small-business','commercial','enterprise','branch','campus','datacenter','isp'];
-export type Board={version:1;devices:Device[];racks:Rack[];cables:Cable[];project?:Project;sites?:Site[]};
+export type Board={version:1;devices:Device[];racks:Rack[];cables:Cable[];/** Console cables and power cords (service plane; see service.ts). */serviceCables?:Cable[];project?:Project;sites?:Site[]};
 export const blank=():Board=>({version:1,devices:[],racks:[],cables:[]});
 /** Simulated slots: per-model for Meta/OCP gear (all QSFP cages are `Fo` lanes), else per kind. */
 export const modelPorts=(modelKey:string|undefined):readonly string[]|undefined=>!modelKey?undefined:Object.hasOwn(META_SLOTS,modelKey)?META_SLOTS[modelKey]:Object.hasOwn(MODEL_SLOTS,modelKey)?MODEL_SLOTS[modelKey]:undefined;
@@ -131,7 +132,7 @@ function parseHw(v:unknown,dev:string):HwState{
  const arr=(x:unknown)=>{if(x===undefined)return undefined;if(!Array.isArray(x)||x.length>16)bad();return x as Record<string,unknown>[];};
  const model=(m:unknown)=>m===undefined?undefined:typeof m==='string'&&m.length<=40?m:bad();
  const af=(a:unknown)=>a===undefined?{}:a==='port-side-intake'||a==='port-side-exhaust'?{airflow:a as ModuleAirflowDir}:bad();
- const ps=arr(h.psus);if(ps)out.psus=ps.map(p=>{if(!p||!int(p.slot,1,16)||typeof p.installed!=='boolean'||(p.failed!==undefined&&typeof p.failed!=='boolean'))bad();const m=model(p.model);return {slot:p.slot as number,installed:p.installed as boolean,...(p.failed?{failed:true}:{}),...(m?{model:m}:{}),...af(p.airflow)};});
+ const ps=arr(h.psus);if(ps)out.psus=ps.map(p=>{if(!p||!int(p.slot,1,16)||typeof p.installed!=='boolean'||(p.failed!==undefined&&typeof p.failed!=='boolean'))bad();const m=model(p.model);return {slot:p.slot as number,installed:p.installed as boolean,...(p.unfed===true?{unfed:true}:{}),...(p.failed?{failed:true}:{}),...(m?{model:m}:{}),...af(p.airflow)};});
  const fs=arr(h.fans);if(fs)out.fans=fs.map(p=>{if(!p||!int(p.slot,1,16)||typeof p.installed!=='boolean'||(p.failed!==undefined&&typeof p.failed!=='boolean'))bad();return {slot:p.slot as number,installed:p.installed as boolean,...(p.failed?{failed:true}:{}),...af(p.airflow)};});
  const ms=arr(h.modules);if(ms)out.modules=ms.map(p=>{if(!p||typeof p.slot!=='string'||!/^[A-Za-z0-9 -]{1,12}$/.test(p.slot)||typeof p.installed!=='boolean')bad();const m=model(p.model);return {slot:p.slot as string,installed:p.installed as boolean,...(m?{model:m}:{})};});
  if(h.beacon!==undefined){if(typeof h.beacon!=='boolean')bad();if(h.beacon)out.beacon=true;}
@@ -186,6 +187,12 @@ export function parseBoard(raw:string):Board{
   const why=cableIssue(b,c.a,c.b,c.media,type);if(why){const x=at(b,c.a?.device),y=at(b,c.b?.device);fail(`Cable ${x?.name??c.a?.device} ${c.a?.port} ↔ ${y?.name??c.b?.device} ${c.b?.port}: ${why}`);}
   ids.add(c.id);b.cables.push({id:c.id,a:{device:c.a.device,port:c.a.port},b:{device:c.b.device,port:c.b.port},media:c.media,...(type?{type}:{}),...(int(c.createdAt,0,8.64e15)?{createdAt:c.createdAt}:{}),...(int(c.lane,1,8)?{lane:c.lane}:{}),...(c.polarity==='A'||c.polarity==='B'||c.polarity==='C'?{polarity:c.polarity}:{}),...(typeof c.label==='string'&&c.label.length>0&&c.label.length<=80?{label:c.label}:{}),...(typeof c.lengthM==='number'&&Number.isFinite(c.lengthM)&&c.lengthM>0&&c.lengthM<=200000?{lengthM:Math.round(c.lengthM*10)/10}:{})});
  }
+ // Service cords (console / power): lenient — a cord whose device or service port vanished is dropped, never a load error.
+ if(Array.isArray(j.serviceCables)){const sv:Cable[]=[];
+  for(const c of j.serviceCables.slice(0,4000)){if(!c||!id(c.id)||ids.has(c.id)||!c.a||!c.b||(c.media!=='console'&&c.media!=='power')||!cableTypeIsValid(c.type))continue;
+   const x=at(b,c.a.device),y=at(b,c.b.device);if(!x||!y||!servicePort(x,c.a.port)||!servicePort(y,c.b.port))continue;
+   ids.add(c.id);sv.push({id:c.id,a:{device:c.a.device,port:c.a.port},b:{device:c.b.device,port:c.b.port},media:c.media,type:c.type,...(int(c.createdAt,0,8.64e15)?{createdAt:c.createdAt}:{})});}
+  if(sv.length)b.serviceCables=sv;}
  if(Array.isArray(j.sites)){const sites:Site[]=[],sid=new Set<string>();const num=(v:unknown)=>typeof v==='number'&&Number.isFinite(v)&&Math.abs(v)<1e7;
   for(const x of j.sites.slice(0,200)){if(!x||typeof x.id!=='string'||!x.id||x.id.length>80||sid.has(x.id)||typeof x.name!=='string'||!SITE_KINDS.includes(x.kind)||![x.x,x.y,x.w,x.h].every(num)||x.w<=0||x.h<=0)fail(`Invalid site ${JSON.stringify(x?.name??x?.id)}.`);sid.add(x.id);
    const zones=Array.isArray(x.zones)?x.zones.slice(0,400).filter((z:SiteZone)=>z&&typeof z.id==='string'&&typeof z.name==='string'&&[z.x,z.y,z.w,z.h].every(num)).map((z:SiteZone)=>({id:z.id.slice(0,80),name:z.name.slice(0,60),kind:z.kind,x:z.x,y:z.y,w:z.w,h:z.h,...(typeof z.floor==='number'?{floor:z.floor}:{})})):undefined;
@@ -193,7 +200,17 @@ export function parseBoard(raw:string):Board{
    sites.push({id:x.id,name:x.name.slice(0,60),kind:x.kind,x:x.x,y:x.y,w:x.w,h:x.h,...(typeof x.color==='string'&&/^#[0-9a-f]{3,8}$/i.test(x.color)?{color:x.color}:{}),...(typeof x.address==='string'?{address:x.address.slice(0,160)}:{}),...(typeof x.notes==='string'?{notes:x.notes.slice(0,2000)}:{}),...(typeof x.floors==='number'&&x.floors>=1&&x.floors<=200?{floors:Math.round(x.floors)}:{}),...(zones?.length?{zones}:{}),...(dc?{dc}:{})});}
   b.sites=sites;for(const d of b.devices)if(d.site&&!sid.has(d.site))delete d.site;for(const r of b.racks)if(r.site&&!sid.has(r.site))delete r.site;}
  if(j.project&&typeof j.project==='object'&&!Array.isArray(j.project)){const pr:Project={};for(const k of ['company','site','author','revision','notes','currency'] as const){const v=j.project[k];if(typeof v==='string')pr[k]=v.slice(0,k==='notes'?4000:120);}if(j.project.prices&&typeof j.project.prices==='object'){const pc:Record<string,number>={};for(const [k,v] of Object.entries(j.project.prices).slice(0,500))if(typeof v==='number'&&Number.isFinite(v)&&v>=0&&v<1e8)pc[k.slice(0,80)]=v;pr.prices=pc;}b.project=pr;}
- return b;
+
+ // Injected faults (Failure lab): lenient — an entry whose snapshot does not validate as devices/cables is dropped
+ if(Array.isArray(j.netFaults)){const out:unknown[]=[];
+  for(const f of j.netFaults.slice(0,50)){try{if(!f||typeof f.id!=='string'||f.id.length>200||typeof f.cause!=='string'||!/^[a-z-]{2,40}$/.test(f.cause)||!f.target||typeof f.target!=='object'||!f.snap||typeof f.snap!=='object')continue;
+   const tg:Record<string,string>={};for(const k of ['device','port','cable','rack'])if(typeof f.target[k]==='string'&&f.target[k].length<=200)tg[k]=f.target[k];
+   const sd=Object.entries((f.snap.devices??{}) as Record<string,unknown>).filter(([k,v])=>v&&b.devices.some(d=>d.id===k));const sc=Object.entries((f.snap.cables??{}) as Record<string,unknown>).filter(([k,v])=>v&&b.cables.some(c=>c.id===k));
+   const pd=sd.length?parseBoard(JSON.stringify({version:1,racks:j.racks,devices:sd.map(([,v])=>v),cables:[]})).devices:[];
+   const pc=sc.length?parseBoard(JSON.stringify({version:1,racks:j.racks,devices:j.devices,cables:sc.map(([,v])=>v)})).cables:[];
+   out.push({id:f.id,cause:f.cause,target:tg,...(f.hidden===true?{hidden:true}:{}),snap:{devices:Object.fromEntries(pd.map(d=>[d.id,d])),cables:Object.fromEntries(pc.map(c=>[c.id,c]))}});}catch{/* invalid snapshot: drop the fault */}}
+  if(out.length)(b as Board&{netFaults?:unknown[]}).netFaults=out;}
+ return syncPowerFeeds(b);
 }
 
 export function trunkStarter():Board{const b=blank(),a=make('workstation',0),left=make('switch',1),right=make('switch',3),dest=make('server',5);left.portProfiles={Fo1:{mode:'trunk',allowed:[10,20]}};right.portProfiles={Fo1:{mode:'trunk',allowed:[20]}};b.devices=[a,left,right,dest];const wire=(x:Device,y:Device,p:string,q:string,type:CableType):Cable=>({id:key(),a:{device:x.id,port:p},b:{device:y.id,port:q},media:CABLE_TYPES[type].media,type});b.cables=[wire(a,left,'Cu1','Cu1','cat6-ethernet'),wire(left,right,'Fo1','Fo1','om4-lc-lc'),wire(right,dest,'Cu1','Cu2','cat6-ethernet')];for(const d of b.devices)d.vlan=10; /* lab design uses VLAN 10 (new tray devices default to VLAN 1) */return b;}

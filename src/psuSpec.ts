@@ -97,9 +97,8 @@ export const FAN_AIRFLOW:Record<string,{dir:ModuleAirflow;pid:string;handle:stri
 /** Airflow choices when inserting a PSU or fan: model-specific part numbers, else the generic pair. */
 export function airflowOptions(d:Pick<Device,'kind'|'modelKey'|'reference'|'airflow'>,part:'psu'|'fan'):{dir:ModuleAirflow;pid:string;handle:string}[]{
  const k=d.reference??d.modelKey??'',src=part==='psu'?psuSpec(d)?.airflow:FAN_AIRFLOW[k];
- const opts=src&&src.length?src:[];
- const generic:{dir:ModuleAirflow;pid:string;handle:string}[]=[{dir:'port-side-intake',pid:part==='psu'?'PSU · port-side intake':'Fan · port-side intake',handle:'—'},{dir:'port-side-exhaust',pid:part==='psu'?'PSU · port-side exhaust':'Fan · port-side exhaust',handle:'—'}];
- const out=[...opts];for(const g of generic)if(!out.some(o=>o.dir===g.dir))out.push(g);
+ // Only real variant PIDs: a model with one PSU/fan type (or a side-to-side chassis) offers no airflow choice.
+ const out=src&&src.length?[...src]:[];
  const want=neededAirflow(d as Device);return out.sort((a,b)=>(a.dir===want?0:1)-(b.dir===want?0:1));
 }
 /** Default module part number for a slot (matches the airflow the mounting needs). */

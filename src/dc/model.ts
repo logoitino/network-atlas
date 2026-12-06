@@ -2,6 +2,7 @@
    site generation, rows/cages, trunk routing, the fibre plan derived from the board's cables, the engineering
    calculator and the design-issue checker. Coordinates are metres relative to the site origin (x east, y south).
    Teaching values — see catalog.ts for sources and `approx` flags. */
+import {PDU_MODELS,isPdu,pduFeed} from '../service.ts';
 import {deviceUnits,rackStandard,type Board,type Cable,type Device,type Rack,type Site,type SiteZone} from '../board.ts';
 import {CABLE_TYPES,portOptic} from '../cabling.ts';
 import {physicalPortForSlot} from '../physicalPorts.ts';
@@ -430,7 +431,7 @@ export function calc(board:Board,site:Site|string,o:{traffic?:number}={}):DcCalc
   const r=p.slot.rackId?board.racks.find(x=>x.id===p.slot.rackId):undefined,devs=r?board.devices.filter(d=>d.rack===r.id&&deviceUnits(d)>0):[];
   const kW=r?r2(rackPower(board,r.id,{traffic}).drawW/1000):0,peakKW=r&&devs.length?r2(rackPower(board,r.id,{traffic:1}).drawW/1000):0,load=Math.max(kW,p.slot.kWDesign);
   const cab=cabinetOf(p.slot),uTotal=r?.units??Math.min(48,cab.units),uUsed=devs.reduce((a,d)=>a+deviceUnits(d),0);
-  const pdu0=RACK_PDUS[p.slot.rackPdu??'apc-ap8941']??RACK_PDUS['apc-ap8941'],pdu={...pdu0,kW:Math.round(pdu0.kW*pdusPerSide(p.slot)*10)/10},dual=Boolean(p.slot.powerFeedB);
+  const realP=devs.filter(isPdu),realA=realP.filter(x=>pduFeed(x)==='A'),pdu0=RACK_PDUS[p.slot.rackPdu??'apc-ap8941']??RACK_PDUS['apc-ap8941'],pdu={...pdu0,kW:realP.length?Math.round((realA.length?realA:realP).reduce((t,x)=>t+(PDU_MODELS[x.modelKey??'']?.inputW??0),0)/100)/10:Math.round(pdu0.kW*pdusPerSide(p.slot)*10)/10},dual=Boolean(p.slot.powerFeedB);
   for(const [id,share,fail] of [[p.slot.powerFeedA,dual?.5:1,1],...(dual?[[p.slot.powerFeedB!,.5,1] as const]:[])] as [string,number,number][]){const f=feedLoad.get(id)??{normal:0,fail:0};f.normal+=load*share;f.fail+=load*fail;feedLoad.set(id,f);}
   const cooling=slotCooling(p.slot,devs),maxAir=COOLING_TYPES[p.hall.coolingType].maxRackKW;
   let inlet=r?rackThermal(board,r.id,{traffic,supplyC:p.hall.supplyC??22}).inletC:(p.hall.supplyC??22);

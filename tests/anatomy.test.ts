@@ -20,7 +20,8 @@ test('every model exposes status LED + power (+ console on rack gear); component
   if(d.kind!=='patch'){
    assert.ok(kinds.has('led'),`${tag(d)} status LED`);
    assert.ok(kinds.has('psu')||kinds.has('power-inlet')||spec.jacks.some(j=>/PoE (in|\+ in)|PoE\)|802\.3a[tf] PoE/i.test(j.label)),`${tag(d)} power`);
-   if(spec.shape==='rack'&&spec.u>0)assert.ok(kinds.has('console'),`${tag(d)} console`);
+   // A basic (unmetered) PDU is a passive power strip with no management console.
+   if(spec.shape==='rack'&&spec.u>0&&d.modelKey!=='pdu-1u-nema')assert.ok(kinds.has('console'),`${tag(d)} console`);
   }
   for(const side of ['front','rear'] as const){
    const s=spec.shape==='rack'?panelSpec(d,{side}):spec;

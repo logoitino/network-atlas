@@ -3,7 +3,7 @@
 import type {Board,Device,Endpoint,CableType} from '../board.ts';
 import {voiceOf} from './topology.ts';
 import {domainOf,ownerNear,providerOwned,staticOnDownIf} from './topology.ts';
-import {faultsOf,catalogEntry,clearFault,detectFor} from './faults.ts';
+import {faultsOf,catalogEntry,clearFault,detectFor,symptomOf} from './faults.ts';
 import {deviceRole,ROLE_STYLE} from '../roles.ts';
 import {at,ports,cableTypesForPair} from '../board.ts';
 import {deviceOnline,linkDetail} from '../hardware.ts';
@@ -167,7 +167,7 @@ for(const d of board.devices){const p=poeFromPlan(c,d);if(p&&p.used>p.budget)add
   add({id:`power:poe-${g.grant}:${g.switch}:${g.port}`,severity:g.grant==='none'?'error':'tip',area:'power',title:g.grant==='none'?`${pd.name} gets no PoE on ${sw.name} ${IF(sw,g.port)}`:`${pd.name} runs in PoE reduced-power mode`,detail:g.reason.replace(/^./,ch=>ch.toUpperCase())+'.',devices:[sw.id,pd.id],port:{device:sw.id,port:g.port},learn:'Each powered device has a PoE class (802.3af 15.4 W, at 30 W, bt 60–90 W); the switch port standard and the total PoE budget (which shrinks when a PSU fails) decide whether it gets full, reduced or no power.',
    ...(/budget/.test(g.reason)?{fix:{label:`power inline priority high on ${shortName(sw,g.port)}`,apply:edit(sw.id,d=>{(ifc(d,g.port) as {poePriority?:string}).poePriority='high';}),cli:[{device:sw.id,lines:['configure terminal',`interface ${IF(sw,g.port)}`,' power inline priority high','end']}]}}:{})});}
  // ---------- injected / observed failure causes: symptoms, root cause, fix (catalogue)
- for(const f of faultsOf(board)){const e=catalogEntry(f.cause),tgt=f.target.device??f.target.cable??f.target.rack??'',cb=f.target.cable?board.cables.find(k=>k.id===f.target.cable):undefined;
+ for(const f of faultsOf(board)){if(f.hidden)continue;const e=catalogEntry(f.cause),tgt=f.target.device??f.target.cable??f.target.rack??'',cb=f.target.cable?board.cables.find(k=>k.id===f.target.cable):undefined;
   const devs=[...(f.target.device?[f.target.device]:[]),...(cb?[cb.a.device,cb.b.device]:[]),...(f.target.rack?board.devices.filter(d=>d.rack===f.target.rack).map(d=>d.id):[])].filter(id=>board.devices.some(d=>d.id===id));
   add({id:`fault:${f.cause}:${tgt}`,severity:e.layer<=1||['stp-loop','dhcp-exhaustion','rogue-dhcp','asymmetric-routing','nat-exhaustion','pfc-storm','bgp-flap','ospf-mtu','mtu-blackhole'].includes(f.cause)?'error':'warning',area:e.layer===0?'power':e.layer===1?'physical':e.layer===2?'l2':e.layer===3?'l3':'services',
    title:e.title,detail:`Symptoms: ${e.symptoms.join('; ')}. Detect with: ${detectFor(board,f).commands.join(' · ')}.`,devices:devs,...(cb?{cable:cb.id}:{}),...(f.target.device&&f.target.port?{port:{device:f.target.device,port:f.target.port}}:{}),learn:e.rootCause,
@@ -192,6 +192,14 @@ for(const d of board.devices){const p=poeFromPlan(c,d);if(p&&p.used>p.budget)add
   const hostsOn=c.links.some(l=>(l.a.dev.id===s.id&&isHostDev(l.b.dev))||(l.b.dev.id===s.id&&isHostDev(l.a.dev)));if(hostsOn&&up.reduce((n,l)=>n+(l.members?.length??1),0)===1)add({id:`design:single-uplink:${s.id}`,severity:'tip',area:'design',title:`${s.name} has a single uplink`,detail:'If that link or the upstream port fails, every host on this switch is cut off.',devices:[s.id],learn:'Dual-home access switches (two uplinks, ideally to two distribution switches, or an EtherChannel).'});}
  const l3=board.devices.filter(d=>isRouterDev(d));if(l3.length===1&&sws.length>=3)add({id:`design:single-core`,severity:'tip',area:'design',title:`${l3[0].name} is the only Layer 3 device`,detail:'All inter-VLAN routing depends on one box.',devices:[l3[0].id],learn:'Add a second core/distribution switch with an FHRP (HSRP/VRRP) for gateway redundancy.'});
  const RANK={error:2,warning:1,tip:0} as const;
+ // ---------- mystery faults (Failure lab): symptoms + detection only; findings that would name the cause are withheld
+ for(const f of faultsOf(board).filter(x=>x.hidden)){const cb=f.target.cable?board.cables.find(k=>k.id===f.target.cable):undefined;
+  const ids=new Set([...(f.target.device?[f.target.device]:[]),...(cb?[cb.a.device,cb.b.device]:[]),...(f.target.rack?board.devices.filter(d=>d.rack===f.target.rack).map(d=>d.id):[])]);
+  for(const [k,x] of F)if(/^(phys:|l3:dup-ip|design:stp-root|power:|l2:stp-off-loop|l3:static-nh|l3:rib-limit|design:spof|design:oversub)/.test(k)&&(x.devices.some(d=>ids.has(d))||(cb&&x.cable===cb.id)))F.delete(k);
+  const e=catalogEntry(f.cause),det=detectFor(board,f);
+  add({id:`symptom:${f.id}`,severity:e.layer<=1||e.layer===0?'error':'warning',area:e.layer===0?'power':e.layer===1?'physical':e.layer===2?'l2':e.layer===3?'l3':'services',title:symptomOf(board,f),
+   detail:`Investigate with (${det.vendor}): ${det.commands.join(' · ')}.`,devices:[...ids].filter(id=>board.devices.some(d=>d.id===id)),...(cb?{cable:cb.id}:{}),
+   learn:'Mystery fault: gather evidence with the detection commands (counters, logs, neighbour and routing tables), form a hypothesis, then reveal the fault to check it.'});}
  const findings=[...F.values()].sort((x,y)=>RANK[y.severity]-RANK[x.severity]||x.id.localeCompare(y.id));
  const score=Math.max(0,100-findings.reduce((s,f)=>s+W[f.severity],0));
  const n=(sev:Finding['severity'])=>findings.filter(f=>f.severity===sev).length;
@@ -316,7 +324,7 @@ function stpDesign(board:Board,c:Ctx,add:Add){
   add({id:`design:stp-root:${core.id}`,severity:'tip',area:'design',title:`STP root for VLAN ${vl.join(', ')} is ${[...new Set(bad.map(x=>ROLE_STYLE[deviceRole(x.r!,board)]?.label.toLowerCase()??'switch'))].join('/')} ${names.join(', ')}`,detail:`The root was elected by lowest MAC, so traffic between access switches may detour through ${names.join(', ')}. ${core.name} is better connected.`,devices:[...new Set(bad.map(x=>x.r!.id)),core.id],learn:'Pin the root bridge on the core/distribution switch with a lower priority (e.g. 24576).',
    fix:{label:`spanning-tree vlan ${vl.join(',')} priority 24576 on ${core.name}`,apply:edit(core.id,d=>{const n=netOf_(d);n.stpVlan={...(n.stpVlan??{}),...Object.fromEntries(vl.map(v=>[String(v),24576]))};}),cli:[{device:core.id,lines:['configure terminal',`spanning-tree vlan ${vl.join(',')} priority 24576`,'end']}]}});}
  // loops in a VLAN with STP disabled somewhere on the loop
- const vlans=new Set<number>();for(const s of sws)for(const v of s.net?.stp?.disabledVlans??[])vlans.add(v);
+ const vlans=new Set<number>(c.vlans.filter(v=>sws.some(s=>stpOff(s,v)))); /* only VLANs in use: STP may be off for all 4094 */
  for(const v of vlans){const ls=c.links.filter(l=>!l.stack&&l.up&&l.a.dev.kind==='switch'&&l.b.dev.kind==='switch'&&egressTag(l.a.dev,l.a.port,v)!==undefined&&egressTag(l.b.dev,l.b.port,v)!==undefined);
   const parent=new Map<string,string>(),find=(x:string):string=>{while(parent.get(x)&&parent.get(x)!==x)x=parent.get(x)!;return x;};let loop=false;
   for(const l of ls){const a=find(l.a.dev.id),b=find(l.b.dev.id);if(a===b){loop=true;break;}parent.set(a,b);}
