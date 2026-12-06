@@ -32,7 +32,7 @@ function App(){
  const [st,setSt]=useState(seed),[msg,setMsg]=useState('');
  const on=(b:Board,m:string)=>{setSt(s=>({...s,board:b}));setMsg(m);};
  (window as unknown as {__dc:unknown}).__dc={readDc,dcSite,st};
- if(mode==='3d'||mode==='3draised')return <div style={{height:'100vh'}}><DcHall3D board={st.board} siteId={st.siteId} heatMap={q.has('heat')} onOpenRack={id=>setMsg(`open rack ${id}`)}/><div id="msg" style={{position:'fixed',bottom:0,right:0}}>{msg}</div></div>;
+ if(mode==='3d'||mode==='3draised')return <div style={{height:'100vh'}}><DcHall3D board={st.board} siteId={st.siteId} heatMap={q.has('heat')} fixedPixelRatio={q.get('pr')?+q.get('pr')!:undefined} onOpenRack={id=>setMsg(`open rack ${id}`)}/><div id="msg" style={{position:'fixed',bottom:0,right:0}}>{msg}</div></div>;
  return <div style={{height:'100vh',display:'flex',flexDirection:'column',width:q.get('w')?+q.get('w')!:undefined}}><div style={{flex:1,minHeight:0}}><DcFloor insetLeft={q.get('inset')?+q.get('inset')!:0} board={st.board} siteId={st.siteId} onChange={on} onOpenRack={id=>setMsg('open rack '+id)} onOpenDevice={id=>setMsg('open device '+id)} render3D={h=><DcHall3D board={st.board} siteId={st.siteId} hallId={h}/>}/></div><div id="msg" style={{font:'12px system-ui',padding:'4px 10px',background:'#fff',borderTop:'1px solid #e3e8ee'}}>{msg||'ready'}</div></div>;
 }
 createRoot(document.getElementById('root')!).render(<App/>);

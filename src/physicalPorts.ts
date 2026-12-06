@@ -1,7 +1,7 @@
 import type {Device} from './board.ts';
 import {panelSpec,usesPanelPorts,modSig} from './panels.ts';
 
-export type PhysicalPort={/** mGig copper rate (Gb/s) when not 1G. */rate?:number;label:string;family:'SFP28'|'QSFP28'|'other';index:number;x:number;y:number;slot?:string;connector:'QSFP+'|'PON'|'OSFP1600'|'OSFP'|'STACK'|'SFP56'|'RJ45'|'SFP'|'SFP+'|'SFP28'|'QSFP'|'QSFP28'|'QSFP56'|'QSFP-DD'|'LC'|'USB'|'HDMI'|'SD'|'bay'|'management';opticalRates?:readonly (1|10|25|50)[];simulated?:boolean};
+export type PhysicalPort={/** mGig copper rate (Gb/s) when not 1G. */rate?:number;label:string;family:'SFP28'|'QSFP28'|'other';index:number;x:number;y:number;slot?:string;connector:'QSFP+'|'PON'|'OSFP1600'|'OSFP'|'STACK'|'SFP56'|'RJ45'|'SFP'|'SFP+'|'SFP28'|'QSFP'|'QSFP28'|'QSFP56'|'QSFP-DD'|'LC'|'MPO'|'USB'|'HDMI'|'SD'|'bay'|'management';opticalRates?:readonly (1|10|25|50)[];simulated?:boolean};
 type D=Pick<Device,'kind'|'reference'|'modelKey'>;
 
 /** Full long-form manufacturer-facing label; only verified host OS aliases are shown as such. */
@@ -89,6 +89,7 @@ export function portSupportsSfp28Dac(d:D,slot:string):boolean{
 export function endpointConnectorText(d:D,slot:string):string{
  const p=physicalPortForSlot(d,slot);
  switch(p?.connector){
+  case 'MPO':return /pinned \(male\)/.test(p.label)?'MPO-12 cassette adapter (pinned; takes an unpinned MPO trunk)':'MPO-12 adapter (pass-through coupler)';
   case 'RJ45':return d.kind==='workstation'&&p.simulated!==false&&!usesPanelPorts(d)?'RJ-45 via simulated USB-C Ethernet adapter':p.simulated?'RJ-45 Ethernet jack (simulated lab port)':'RJ-45 Ethernet jack';
   case 'SFP+':return `SFP+ cage · 10 Gb/s (1 Gb/s SFP optics accepted)${p.simulated?' (simulated lab port)':''}`;
   case 'SFP56':return 'SFP56 cage · 1/10/25/50 Gb/s · SFP/SFP+/SFP28 optics or SFP28 DAC';

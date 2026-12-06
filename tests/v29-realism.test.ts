@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {blank,carrier,make,type Board,type Device,dataPorts} from '../src/board.ts';
+import {blank,carrier,make,type Board,type Device,type Cable,dataPorts} from '../src/board.ts';
+import type {CableType} from '../src/cabling.ts';
 import {plugCable} from '../src/liveGuide.ts';
 import {linkDetail,deviceOnline,poweredDownModules,thermalShutdown} from '../src/hardware.ts';
 import {portStat} from '../src/portTelemetry.ts';
@@ -42,7 +43,7 @@ test('cables: connectors, jackets, SKU lengths, too-short DAC, duplex A-to-A, MP
  let b={...blank(),racks:[R],devices:[x,y]} as Board;b=plugCable(b,{device:'x',port:'Fo1'},{device:'y',port:'Fo1'},'sfp28-dac').board!;assert.ok(carrier(b,b.cables[0]));
  const short={...b,cables:[{...b.cables[0],lengthM:.5}]};assert.match(linkDetail(short,short.cables[0]).reason,/run needs/);
  let f={...blank(),devices:[{...x,rack:''},{...y,rack:''}]} as Board;f=plugCable(f,{device:'x',port:'Fo1'},{device:'y',port:'Fo1'},'os2-lc-lc').board!;
- const aa={...f,cables:[{...f.cables[0],duplex:'AA' as const}]};assert.match(linkDetail(aa,aa.cables[0]).reason,/A-to-A/);
+ const aa={...f,cables:[{...f.cables[0],cordPolarity:'A-A' as const}]};assert.match(linkDetail(aa,aa.cables[0]).reason,/A-to-A/);
  const w=dev('w','switch','wedge100s-32x'),v=dev('v','switch','wedge100s-32x');let m={...blank(),devices:[{...w,optics:{Fo1:'SR4'}},{...v,optics:{Fo1:'SR4'}}]} as Board;m=plugCable(m,{device:'w',port:'Fo1'},{device:'v',port:'Fo1'},'mpo12-om4').board!;
  const mm={...m,cables:[{...m.cables[0],mpoGender:'MM' as const}]};assert.match(linkDetail(mm,mm.cables[0]).reason,/pinned/);
  assert.match(cableEndLabels(f,f.cables[0])[0],/^X:Fo1 \/ Y:Fo1$/);
@@ -89,4 +90,22 @@ test('QA: server front = drive bays + control-panel ears; seated-optic wording a
  const R={id:'r',name:'R',units:42};const heavy=dev('h','switch','c9407r',{rack:'r',unit:30}),light=dev('l','switch','c9300-48p',{rack:'r',unit:2});
  const b={...blank(),racks:[R],devices:[heavy,light]} as Board;assert.equal(rackStabilityWarnings(b,'r').length,1);assert.match(rackStabilityWarnings(b,'r')[0],/heaviest gear at the bottom/);assert.ok(rackPower(b,'r').warnings.some(w=>/heaviest/.test(w)));
  assert.match(mountWarning({...b,devices:[light]},{...heavy,rack:''},'r',30),/Rack stability/);assert.equal(mountWarning({...b,devices:[light]},{...heavy,rack:''},'r',1),'');
+});
+
+test('structured MPO: cassette rears Mpo1–4 (pinned) and MPO adapter panel Mpo1–48 (pass-through pairs) take typed MPO-12 trunks; gender and keying enforced; cord polarity is one field', async ()=>{
+ const {ports}=await import('../src/board.ts');const {plugCable}=await import('../src/liveGuide.ts');const {physicalPortForSlot}=await import('../src/physicalPorts.ts');const {parseBoard}=await import('../src/board.ts');
+ const S=(id:string,m:string,x:object={})=>({...dev(id,'switch',m),...x}) as Device,P=(id:string,m:string)=>({...make('patch',0),id,name:id.toUpperCase(),modelKey:m}) as Device;
+ const cas=P('p1','fhd-1u-4cas'),ad=P('m','mpo-2u-adapter');
+ assert.deepEqual(ports(cas).filter(p=>p.startsWith('Mpo')),['Mpo1','Mpo2','Mpo3','Mpo4']);assert.equal(ports(ad).length,48);assert.equal(physicalPortForSlot(cas,'Mpo1')?.connector,'MPO');
+ assert.match(physicalPortForSlot(cas,'Mpo2')!.label,/pinned \(male\).*Fo7–Fo12/);assert.equal(panelSpec(cas,{side:'rear'}).jacks.filter(j=>j.slot?.startsWith('Mpo')).length,4);
+ let b:Board={...blank(),devices:[S('s1','c9500-48y4c',{optics:{Fo3:'SR'}}),S('s2','c9500-48y4c',{optics:{Fo3:'SR'}}),cas,P('p2','fhd-1u-4cas'),ad]};
+ const plug=(a:[string,string],z:[string,string],t:CableType,x:Partial<Cable>={})=>{const r=plugCable(b,{device:a[0],port:a[1]},{device:z[0],port:z[1]},t);if(r.board){b=r.board;if(Object.keys(x).length)b={...b,cables:b.cables.map((c,i)=>i===b.cables.length-1?{...c,...x} as Cable:c)};}return r.reason??'';};
+ assert.equal(plug(['s1','Fo3'],['p1','Fo1'],'om4-lc-lc'),'');assert.equal(plug(['p1','Mpo1'],['p2','Mpo1'],'mpo12-om4'),'');assert.equal(plug(['p2','Fo1'],['s2','Fo3'],'om4-lc-lc'),'');
+ const t=b.cables.find(c=>c.type==='mpo12-om4')!;assert.ok(carrier(b,b.cables.find(c=>c.a.device==='s1'||c.b.device==='s1')!),'LC → cassette → MPO → cassette → LC carries light');
+ assert.match(linkDetail({...b,cables:b.cables.map(c=>c.id===t.id?{...c,mpoGender:'MF'} as Cable:c)},{...t,mpoGender:'MF'} as Cable).reason,/pinned cassette/);
+ assert.match(plug(['p1','Mpo2'],['p2','Mpo2'],'mpo16-om4'),/offset key/);assert.match(plug(['s1','Fo4'],['p1','Mpo3'],'om4-lc-lc'),/MPO-12 adapter/);
+ assert.equal(plug(['p1','Mpo3'],['m','Mpo1'],'mpo12-om4'),'');assert.match(plug(['m','Mpo2'],['p2','Mpo3'],'mpo12-om4'),/unpinned meets unpinned/);
+ // legacy duplex 'AA' loads as cordPolarity 'A-A'
+ const legacy=parseBoard(JSON.stringify({...blank(),devices:[S('a','c9500-48y4c'),S('z','c9500-48y4c')],cables:[{id:'x',a:{device:'a',port:'Fo1'},b:{device:'z',port:'Fo1'},media:'fiber',type:'om4-lc-lc',duplex:'AA'}]}));
+ assert.equal(legacy.cables[0].cordPolarity,'A-A');
 });

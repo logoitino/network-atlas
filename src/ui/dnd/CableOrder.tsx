@@ -20,8 +20,8 @@ export function CableOrder({board,cable,onBoard}:{board:Board;cable:Cable;onBoar
   <p className="fine">{`Run ${P.confidence==='measured'?`${P.runText} (measured)`:`≈ ${P.runText} — ${P.badge}`}`}{picked!==undefined?` · ordered ${picked} m`:''}</p>
   {!P.fits&&picked!==undefined&&<p className="warn">{`Too short: the run is ${P.runText}; a ${picked} m ${P.cutToLength?'cord':'SKU'} will not reach without strain.${P.cutToLength?' Cut a structured run to length instead.':' Pick the next stocked length.'}`}</p>}
   {P.note&&<p className="fine">{P.note}</p>}
-  {isLcFiber(t)&&<label>Duplex polarity <select aria-label="Duplex polarity" value={cable.duplex??'AB'} onChange={e=>setField({duplex:e.target.value as 'AB'|'AA'},e.target.value==='AA'?'A-to-A duplex: Tx lands on Tx at the far end.':'A-to-B duplex (crossed): Tx → Rx.')}>
-   <option value="AB">A-to-B (crossed, standard patch cord)</option><option value="AA">A-to-A (straight — Tx meets Tx)</option></select></label>}
+  {isLcFiber(t)&&<label>Duplex polarity <select aria-label="Duplex polarity" value={cable.cordPolarity??'A-B'} onChange={e=>setField({cordPolarity:e.target.value as 'A-B'|'A-A'},e.target.value==='A-A'?'A-to-A duplex: Tx lands on Tx at the far end.':'A-to-B duplex (crossed): Tx → Rx.')}>
+   <option value="A-B">A-to-B (crossed, standard patch cord)</option><option value="A-A">A-to-A (straight — Tx meets Tx)</option></select></label>}
   {mpo&&<label>MPO ends <select aria-label="MPO gender" value={cable.mpoGender??'FF'} onChange={e=>setField({mpoGender:e.target.value as 'FF'|'MF'|'MM'},`MPO ends set to ${e.target.value}.`)}>
    <option value="FF">Female–female (unpinned; optic receptacles are pinned)</option><option value="MF">Male–female (pinned one end)</option><option value="MM">Male–male (pinned both ends)</option></select></label>}
   <p className={ld.up?'ok':'warn'}>{ld.up?'Engine: link up.':`Engine: no link — ${ld.reason}`}</p>

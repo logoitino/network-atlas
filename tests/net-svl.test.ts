@@ -32,3 +32,13 @@ test('SVL down without DAD: dual-active — the server sees two partners and sus
 test('doctor + runtime: dual-active is an error, recovery mode a warning; rt.svl reports the role',async()=>{
  const {diagnose}=await import('../src/net/doctor.ts');assert.ok(diagnose(svl({svlUp:false}).b).findings.some(f=>f.id.startsWith('l2:svl-dual-active')&&f.severity==='error'));
  assert.ok(diagnose(svl({dad:true,svlUp:false}).b).findings.some(f=>f.id==='l2:svl-recovery:c2'));assert.equal(createNetRuntime().svl(svl().b,'c2').role,'standby');});
+
+test('enhanced PAgP dual-active detection: a trusted PAgP EtherChannel to a neighbour relays the active ID; recovery-reload-disable keeps the chassis in recovery until reloaded',()=>{
+ const mk=(o:{svlUp:boolean;rrd?:boolean})=>{const L=svl({svlUp:o.svlUp});place(L,'switch','ACC','c9500-48y4c');cable(L,'acc','Fo7','c1','Fo7');cable(L,'acc','Fo8','c2','Fo7');
+  for(const id of ['c1','c2']){const n=dev(L,id).net as {svl:{pagp?:object;recoveryReloadDisable?:boolean};ifaces:Record<string,object>};n.svl.pagp={trust:[20]};if(o.rrd)n.svl.recoveryReloadDisable=true;n.ifaces.Fo7={channelGroup:{id:20,mode:'desirable'}};}
+  dev(L,'acc').net={ifaces:{Fo7:{channelGroup:{id:20,mode:'desirable'}},Fo8:{channelGroup:{id:20,mode:'desirable'}}}} as never;return L;};
+ const L=mk({svlUp:false});const s=svlState(L.b,dev(L,'c2'));assert.ok(s.recovery&&/enhanced PAgP/.test(s.reason),s.reason);assert.ok(!svlState(L.b,dev(L,'c1')).dualActive);
+ // recovery reload disabled: healing the SVL does not bring the chassis back; a reload (power cycle) does
+ const R=mk({svlUp:false,rrd:true});assert.ok(svlState(R.b,dev(R,'c2')).recovery);
+ for(const id of ['c1','c2'])dev(R,id).disabled=[];const st=svlState(R.b,dev(R,'c2'));assert.ok(st.recovery&&/until it is reloaded/.test(st.reason),st.reason);
+ dev(R,'c2').power=false;svlState(R.b,dev(R,'c2'));dev(R,'c2').power=true;assert.ok(svlState(R.b,dev(R,'c2')).formed,'after reload it rejoins');});

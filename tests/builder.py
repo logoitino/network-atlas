@@ -349,7 +349,7 @@ def arrange_and_inspect(page):
  d={x['id']:x for x in snap()['devices']};assert d['practice-workstation']['x']==d['practice-access']['x'],(d['practice-workstation']['x'],d['practice-access']['x'])
  # shift-click multi-select then align tops
  for name in ['Select Access switch','Select Application server']:
-  bb=page.get_by_role('button',name=name,exact=True).bounding_box();page.keyboard.down('Shift');page.mouse.click(bb['x']+30,bb['y']+bb['height']/2);page.keyboard.up('Shift')
+  bb=page.get_by_role('button',name=name,exact=True).bounding_box();page.keyboard.down('Shift');page.mouse.click(bb['x']+8,bb['y']+bb['height']/2);page.keyboard.up('Shift')  # chassis edge: faceplates now put jacks near x+30
  expect(page.get_by_role('toolbar',name='Arrange selection')).to_contain_text('3 selected')
  click('Align tops');page.wait_for_timeout(600)
  d={x['id']:x for x in snap()['devices']};a,sv=d['practice-access'],d['practice-server']

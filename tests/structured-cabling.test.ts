@@ -38,7 +38,7 @@ test('structured cabling: keystone panels pass copper end to end, fibre cassette
  assert.equal(dataPorts(p).length,24);assert.equal(jackLegend(panelSpec(p).jacks[6]),'7');
  let b:Board={...blank(),devices:[p,s,pc]};b=plugCable(b,{device:'s',port:'Cu1'},{device:'pp',port:'Cu1'},'cat6a-ethernet').board!;b=plugCable(b,{device:'pp',port:'Cu2'},{device:'pc',port:'Cu1'},'cat6a-ethernet').board!;
  assert.ok(b.cables.every(c=>carrier(b,c)));
- const f={...make('patch',0),modelKey:'fhd-1u-4cas'} as Device;assert.equal(dataPorts(f).length,24);assert.equal(PATCH_SPEC['fhd-1u-4cas'].cassettes!.length,4);
+ const f={...make('patch',0),modelKey:'fhd-1u-4cas'} as Device;assert.equal(dataPorts(f).filter(p=>p.startsWith('Fo')).length,24);assert.deepEqual(dataPorts(f).filter(p=>p.startsWith('Mpo')),['Mpo1','Mpo2','Mpo3','Mpo4']);assert.equal(PATCH_SPEC['fhd-1u-4cas'].cassettes!.length,4);
  assert.equal(dataPorts({...make('patch',0),modelKey:'hcm-1u'} as Device).length,0);
  assert.equal(tia606Label('AB01',42,7,'1A'),'1A.AB01-42:07');
  const B=keystonePinout('T568B'),A=keystonePinout('T568A');assert.equal(B[0].colour,'white/orange');assert.equal(A[0].colour,'white/green');assert.equal(B[3].colour,A[3].colour,'pins 4/5 are the same blue pair');

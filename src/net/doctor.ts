@@ -38,7 +38,10 @@ const ifc=(d:Device,p:string):IfaceCfg=>{const n=netOf_(d);n.ifaces??={};return 
 const W={error:15,warning:6,tip:0} as const; /* tips are advice, not faults: they never lower the health score */
 
 const shortName=(d:Device,p:string)=>ifName(d,p).replace(/^GigabitEthernet/,'Gi').replace(/^TenGigabitEthernet/,'Te');
-export function diagnose(board:Board,opts:{rt?:NetRuntime}={}):Diagnosis{return withBoardCache(board,()=>diagnoseRaw(board,opts));}
+/* One edit cycle: the UI's Health tab, the advisor and the build plan all diagnose the same board revision. The topology context
+   is memoised by board content, so a diagnosis keyed by that context is shared by every caller (without a live runtime). */
+const diagMemo=new WeakMap<object,Diagnosis>();
+export function diagnose(board:Board,opts:{rt?:NetRuntime}={}):Diagnosis{return withBoardCache(board,()=>{if(opts.rt)return diagnoseRaw(board,opts);const c=buildCtx(board);const hit=diagMemo.get(c);if(hit)return hit;const d=diagnoseRaw(board,opts);diagMemo.set(c,d);return d;});}
 function diagnoseRaw(board:Board,opts:{rt?:NetRuntime}={}):Diagnosis{
  const c=buildCtx(board),F=new Map<string,Finding>(),add=(f:Finding)=>{if(!F.has(f.id))F.set(f.id,f);};
  const dv=(id:string)=>at(board,id)!,nm=(id:string)=>at(board,id)?.name??id,IF=(d:Device,p:string)=>ifName(d,p);
@@ -309,20 +312,32 @@ function l2checks(board:Board,c:Ctx,add:Add,IF:(d:Device,p:string)=>string,hosts
     cur=(l.a.dev.id===cur?l.b:l.a).dev.id;}}}
 }
 
+/* Return-route findings per site, cached by the site's own content: an edit elsewhere in a multi-site world does not re-trace this site. */
+type RR={rtr:string;net:string;mask:string;nh:string;host:string};
+const rrCache=new Map<string,RR[]>();
 function returnRoutes(board:Board,c:Ctx,add:Add,hosts:Device[]){
+ // group by address domain (replies never cross a NAT edge); the cache key covers every site the domain's hosts live in
+ const dom=(h:Device)=>{const nic=c.ifs.get(h.id)?.[0];return nic?domainOf(c,nic):'';};
+ const byDom=new Map<string,Device[]>();for(const h of hosts){const k=dom(h);byDom.set(k,[...(byDom.get(k)??[]),h]);}
+ for(const [site,hs0] of byDom){const sites=new Set(hs0.map(h=>h.site??''));const ids=new Set(board.devices.filter(d=>sites.has(d.site??'')||!d.site).map(d=>d.id));
+  const key=JSON.stringify([[...sites],board.devices.filter(d=>ids.has(d.id)),board.cables.filter(x=>ids.has(x.a.device)||ids.has(x.b.device)),(board as {netFaults?:unknown}).netFaults??null]);
+  let found=rrCache.get(key);if(!found){found=returnRoutesRaw(board,c,hs0);rrCache.set(key,found);if(rrCache.size>64)rrCache.delete(rrCache.keys().next().value!);}
+  for(const f of found){const rtr=at(board,f.rtr);if(!rtr)continue;const ml=maskLen(f.mask);
+   add({id:`l3:return-route:${rtr.id}:${f.net}`,severity:'error',area:'l3',title:`${rtr.name} has no route back to ${f.net}/${ml}`,detail:`Traffic from ${f.host} reaches its destination, but replies die at ${rtr.name}: it has no route to ${f.host}'s subnet. Pings time out even though the forward path works.`,devices:[rtr.id,...(board.devices.filter(d=>d.name===f.host).map(d=>d.id).slice(0,1))],learn:'Routing must work in both directions; every router on the return path needs a route (static, default or dynamic) back to the source subnet.',
+    fix:{label:`ip route ${f.net} ${f.mask} ${f.nh} on ${rtr.name}`,apply:edit(rtr.id,d=>{const n=netOf_(d);n.routes=[...(n.routes??[]),{prefix:f.net,mask:f.mask,nextHop:f.nh}];}),cli:[{device:rtr.id,lines:['configure terminal',`ip route ${f.net} ${f.mask} ${f.nh}`,'end']}]}});}}}
+function returnRoutesRaw(board:Board,c:Ctx,hosts:Device[]):RR[]{const out:RR[]=[];
  // one representative host per subnet (and address domain): a missing return route is a property of the subnet pair
  const rep=new Map<string,Device>();for(const h of hosts){const a=hostAddressOf(h);if(!a.ip||!a.mask||!a.gateway)continue;const nic=c.ifs.get(h.id)?.[0];const k=(nic?domainOf(c,nic):'')+'|'+netOf(a.ip,a.mask);if(!rep.has(k))rep.set(k,h);}
  const hs=[...rep.values()].slice(0,24);const flows:Flow[]=[];
  const dom=(h:Device)=>{const nic=c.ifs.get(h.id)?.[0];return nic?domainOf(c,nic):'';};
- for(let i=0;i<hs.length;i++)for(let j=i+1;j<hs.length;j++){const A=hostAddressOf(hs[i]),B=hostAddressOf(hs[j]);if(sameNet(A.ip!,B.ip!,A.mask!)||dom(hs[i])!==dom(hs[j]))continue; /* across NAT edges a reply never needs a route to the private source */flows.push({id:`f${i}-${j}`,src:hs[i].id,dst:hs[j].id,proto:'icmp',rateMbps:0},{id:`r${i}-${j}`,src:hs[j].id,dst:hs[i].id,proto:'icmp',rateMbps:0});}
- if(!flows.length)return;const res=simulateTraffic(board,flows.slice(0,80)).flows;const by=new Map(res.map(r=>[r.id,r]));
+ for(let i=0;i<hs.length;i++)for(let j=i+1;j<hs.length;j++){const A=hostAddressOf(hs[i]),B=hostAddressOf(hs[j]);if(sameNet(A.ip!,B.ip!,A.mask!)||dom(hs[i])!==dom(hs[j]))continue;flows.push({id:`f${i}-${j}`,src:hs[i].id,dst:hs[j].id,proto:'icmp',rateMbps:0},{id:`r${i}-${j}`,src:hs[j].id,dst:hs[i].id,proto:'icmp',rateMbps:0});}
+ if(!flows.length)return out;const res=simulateTraffic(board,flows.slice(0,80)).flows;const by=new Map(res.map(r=>[r.id,r]));
  for(const r of res){if(r.id[0]!=='f'||!r.ok)continue;const back=by.get('r'+r.id.slice(1));if(!back||back.ok)continue;const m=/^no route to ([\d.]+) on (.+)$/.exec(back.reason??'');if(!m)continue;
   const rtr=board.devices.find(d=>d.name===m[2]);if(!rtr)continue;const idx=r.path.findIndex(h=>h.device===rtr.id);if(idx<0)continue;
   let nh:string|undefined;for(let k=idx-1;k>=0&&!nh;k--){const d=at(board,r.path[k].device)!;if(!isRouterDev(d))continue;const mine=c.ifs.get(rtr.id)??[];nh=(c.ifs.get(d.id)??[]).find(i=>i.ip&&i.up&&mine.some(x=>x.ip&&x.mask&&sameNet(x.ip,i.ip!,x.mask)))?.ip;}
   const [i]=r.id.slice(1).split('-').map(Number),A=hostAddressOf(hs[i]),net=netOf(A.ip!,A.mask!);if(!nh)continue;
-  add({id:`l3:return-route:${rtr.id}:${net}`,severity:'error',area:'l3',title:`${rtr.name} has no route back to ${net}/${maskLen(A.mask!)}`,detail:`Traffic from ${hs[i].name} reaches its destination, but replies die at ${rtr.name}: it has no route to ${hs[i].name}'s subnet. Pings time out even though the forward path works.`,devices:[rtr.id,hs[i].id],learn:'Routing must work in both directions; every router on the return path needs a route (static, default or dynamic) back to the source subnet.',
-   fix:{label:`ip route ${net} ${A.mask} ${nh} on ${rtr.name}`,apply:edit(rtr.id,d=>{const n=netOf_(d);n.routes=[...(n.routes??[]),{prefix:net,mask:A.mask!,nextHop:nh!}];}),cli:[{device:rtr.id,lines:['configure terminal',`ip route ${net} ${A.mask} ${nh}`,'end']}]}});}
-}
+  out.push({rtr:rtr.id,net,mask:A.mask!,nh,host:hs[i].name});}
+ return out;}
 
 function spofInternet(board:Board,c:Ctx,add:Add){
  const inet=board.devices.filter(d=>providerOwned(d,board)&&/isp|internet/i.test(d.name));if(!inet.length)return;

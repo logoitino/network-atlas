@@ -13,7 +13,7 @@ import {HoverTools,LiveManageDrawer,type HoverAnchor} from './LiveManage';
 import {deleteDevice} from './manage';
 import {deviceOnline,hardwareCoach,linkDetail,seatedPhrase} from './hardware';
 import {placeOnStack,reorderInStack,stackAboveInRack,stackChain,stackRoot,stackTier,unstackDevice} from './stacking';
-import {blank,starter,trunkStarter,opticsStarter,stackStarter,catalog,deviceUnits,key,make,medium,at,ports,carrier,path,cableLabel,endpointConnectorText,cableTypeProblem,cableTypesForPair,CABLE_TYPES,mountIssue,parseBoard,MIN_X,MAX_X,MIN_Y,MAX_Y,type Board,type Device,type Kind,type Cable,type CableType,type Endpoint} from './board';
+import {blank,starter,trunkStarter,opticsStarter,stackStarter,catalog,deviceUnits,key,make,medium,at,ports,carrier,path,cableLabel,endpointConnectorText,cableTypeProblem,cableTypesForPair,CABLE_TYPES,mountIssue,parseBoard,MIN_X,MAX_X,MIN_Y,MAX_Y,type Board,type Device,type Kind,type Cable,type CableType,type Endpoint,ZERO_U_MODELS} from './board';
 import {ConfigurePanel,WiringPanel,endpointLabel} from './BuilderWorkflow';
 import {Faceplate,faceplatePort,jackFor,panelSpec} from './Faceplate';
 import {rackFaceW,rackUnitH,rackRuns} from './panels';
@@ -169,16 +169,21 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  /** Start a hands-on walkthrough of a procedure on the selected device (one guide at a time: it replaces the library and coach). */
  function startWalk(procId:string){resetWalkPins();setProcOpen(null);setDndCoach(null);setCareerOpen(false);setFailOpen(false);const dev=focus?('id' in focus?focus.id:focus.device):pick||board.devices[0]?.id;setWalk({procId,i:0,deviceId:dev});}
  const [why3d,setWhy3d]=useState('');
+ const [traceFull,setTraceFull]=useState(false),dcTraceOverlay=useRef<SVGGElement>(null);
+ // Data Center: cords run in front of the gear, but the cable layer sits under the rack faces; mirror the traced / walkthrough runs on top (display only).
+ useEffect(()=>{const g=dcTraceOverlay.current;if(!g)return;const src=[...document.querySelectorAll('.dc-cables .cable-route.trace-run, .dc-cables .cable-route.walk-cable')];g.replaceChildren(...src.map(p=>{const q=p.cloneNode(false) as SVGPathElement;q.removeAttribute('style');return q;}));});
  const [traceId,setTraceId]=useState(''),[routeHover,setRouteHover]=useState(''),routeDragged=useRef(false);
  /** Drag a cable onto a horizontal cable manager to route it through that manager (Data Center elevation). */
+ function setRouteVia(cableId:string,mgrId:string){const b=boardRef.current??board,c=b.cables.find(x=>x.id===cableId),m=at(b,mgrId);if(!c||!m)return;const rackOf=(id:string)=>at(b,id)?.rack,keep=((c as {routeVia?:string[]}).routeVia??[]).filter(v=>rackOf(v)!==m.rack);
+  update({...b,cables:b.cables.map(x=>x.id===cableId?{...x,routeVia:[...keep,m.id]} as Cable:x)},`Routed ${cableTitle(c)} through ${m.name}${b.racks.find(r=>r.id===m.rack)?` in ${b.racks.find(r=>r.id===m.rack)!.name}`:''}.`);}
  function routeDragStart(ev:React.PointerEvent,cableId:string){
   ev.stopPropagation();const sx=ev.clientX,sy=ev.clientY;let moved=false,over='';
-  const mgrAt=(x:number,y:number)=>{const el=document.elementFromPoint(x,y)?.closest('[data-device]'),id=el?.getAttribute('data-device')??'',d=id?at(boardRef.current??board,id):undefined;return d&&/^hcm-/.test(d.modelKey??'')?d.id:'';};
-  const mv=(e:PointerEvent)=>{if(!moved&&Math.hypot(e.clientX-sx,e.clientY-sy)<6)return;moved=true;routeDragged.current=true;const m=mgrAt(e.clientX,e.clientY);if(m!==over){over=m;setRouteHover(m);}};
-  const up=()=>{window.removeEventListener('pointermove',mv);window.removeEventListener('pointerup',up);setRouteHover('');if(!moved)return;const b=boardRef.current??board,c=b.cables.find(x=>x.id===cableId),m=over?at(b,over):undefined;
+  const mgrAt=(x:number,y:number)=>{for(const el of document.elementsFromPoint(x,y)){const id=el.closest('[data-device]')?.getAttribute('data-device')??'',d=id?at(boardRef.current??board,id):undefined;if(d&&/^hcm-/.test(d.modelKey??''))return d.id;}return '';};
+  let chip:HTMLDivElement|null=null;
+  const mv=(e:PointerEvent)=>{if(!moved&&Math.hypot(e.clientX-sx,e.clientY-sy)<6)return;if(!moved){chip=document.createElement('div');chip.className='dnd-route-chip';document.body.appendChild(chip);}moved=true;routeDragged.current=true;const m=mgrAt(e.clientX,e.clientY);if(m!==over){over=m;setRouteHover(m);}if(chip){chip.textContent=m?`Release to route through ${at(boardRef.current??board,m)?.name??'manager'}`:'Route this cable: release on a horizontal cable manager';chip.classList.toggle('ok',Boolean(m));chip.style.transform=`translate3d(${e.clientX+14}px,${e.clientY+12}px,0)`;}};
+  const up=()=>{window.removeEventListener('pointermove',mv);window.removeEventListener('pointerup',up);setRouteHover('');chip?.remove();if(!moved)return;const b=boardRef.current??board,c=b.cables.find(x=>x.id===cableId),m=over?at(b,over):undefined;
    if(!c)return;if(!m){note('Release the cable on a horizontal cable manager to route it through that manager.');return;}
-   const rackOf=(id:string)=>at(b,id)?.rack,keep=((c as {routeVia?:string[]}).routeVia??[]).filter(v=>rackOf(v)!==m.rack);
-   update({...b,cables:b.cables.map(x=>x.id===cableId?{...x,routeVia:[...keep,m.id]} as Cable:x)},`Routed ${cableTitle(c)} through ${m.name}${b.racks.find(r=>r.id===m.rack)?` in ${b.racks.find(r=>r.id===m.rack)!.name}`:''}.`);};
+   setRouteVia(cableId,m.id);};
   window.addEventListener('pointermove',mv);window.addEventListener('pointerup',up);
  }
  const [panning,setPanning]=useState(false),[opticsTray,setOpticsTray]=useState(false),[heldOptic,setHeldOptic]=useState<string|null>(null),[optTarget,setOptTarget]=useState<string>(''),opticGhost=useRef<HTMLDivElement>(null);
@@ -315,7 +320,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
   const moveOnly=view==='network'&&from.devices.length===target.devices.length&&from.devices.every((d,i)=>target.devices[i]?.id===d.id)&&from.devices.some((d,i)=>d.x!==target.devices[i].x||d.y!==target.devices[i].y)&&from.devices.length<=120&&strip(from)===strip(target);
   if(!moveOnly||motionReduced()){h.skip=true;setBoard(target);return;}
   const fm=new Map(from.devices.map(d=>[d.id,d]));gliding.current=true;
-  const tw=animate(k=>setBoard({...target,devices:target.devices.map(d=>{const f=fm.get(d.id)!;return f.x===d.x&&f.y===d.y?d:{...d,x:f.x+(d.x-f.x)*k,y:f.y+(d.y-f.y)*k};})}),{spring:SPRING.snappy});glideTw.current=tw;
+  const tw=animate(k=>setBoard({...target,devices:target.devices.map(d=>{const f=fm.get(d.id)!;return f.x===d.x&&f.y===d.y?d:{...d,x:f.x+(d.x-f.x)*k,y:f.y+(d.y-f.y)*k};})}),{spring:SPRING.settle});glideTw.current=tw;
   tw.done.then(()=>{gliding.current=false;h.skip=true;setBoard(target);});
  }
  const undo=()=>{const h=hist.current,top=h.past[h.past.length-1];if(top&&/^(Loaded|Exercise|Started|Built|Planned)/i.test(top.label||'')&&!window.confirm(`Undo “${top.label.slice(0,80)}”? This replaces the whole workspace with what you had before.`))return;const e=h.past.pop();if(!e){note('Nothing to undo.');return;}h.future.push({b:board,label:e.label,t:Date.now()});swapBoard(e.b);setHistTick(x=>x+1);note(`Undid: ${e.label||'last change'}`);};
@@ -375,7 +380,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
   }
  }
  function openPort(e:Endpoint){select(e.device);setConfigPort(e.port);setStep('configure');}
- function openLink(id:string){setChosenCable(id);setStep('inspect');setTraceId(id);}
+ function openLink(id:string){setChosenCable(id);setStep('inspect');setTraceId(id);setTraceFull(true);}
  function showChassis(id:string,disassemble=0){select(id);setInitialDisassemble(disassemble);setChassisOpen(true);setLiveOpen(false);dismissHoverNow();}
  function startWiring(id='',port=''){setStep('cables');setWireStart({device:id,port});setWireEnd(noEnd());}
  function openCLI(id:string){select(id);setFocus({kind:'device',id});setLiveOpen(true);dismissHoverNow();}
@@ -526,9 +531,11 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  const rackX0=(r:BoardRack,i:number)=>rackX(i)+(RACK_W-(fwOf(r)+RAIL*2))/2;
  /* 0U PDUs: vertical strips in the rack's rear side channels. `side` is as seen from the rear (where they are worked on):
     left = feed A, right = feed B; the front elevation mirrors them. Drawn at true length (AP8868 = 1,829 mm). */
- const ZERO_U_MM=1829,ZERO_U_W_MM=56,isZeroUDev=(d:Pick<Device,'modelKey'|'zeroU'>)=>Boolean(d.zeroU)||d.modelKey==='pdu-0u-ap8868';
+ const ZERO_U_MM=1829,isZeroUDev=(d:Pick<Device,'modelKey'|'zeroU'>)=>Boolean(d.zeroU)||ZERO_U_MODELS.has(d.modelKey??'');
+ // 0U side-channel widths: AP8868 PDU 56 mm; PatchRunner 2 vertical managers 152 / 254 mm (full rack height).
+ const zeroUWmm=(d:Device)=>d.modelKey==='vcm-10in'?254:d.modelKey==='vcm-6in'?152:56,zeroUHmm=(d:Device)=>d.modelKey?.startsWith('vcm-')?1e9:ZERO_U_MM;
  /** [x, y] scale that draws the strip at its real 56 × 1,829 mm in this rack's units (the panel art is not to scale). */
- const zeroUScale2=(r:BoardRack,d:Device):[number,number]=>{const ps=panelSpec(d),mmU=(r.standard==='orv3'?48:44.45)/uhOf(r);return [ZERO_U_W_MM/mmU/(ps.w||44),Math.min(r.units*uhOf(r),ZERO_U_MM/mmU)/(ps.h||600)];};
+ const zeroUScale2=(r:BoardRack,d:Device):[number,number]=>{const ps=panelSpec(d),mmU=(r.standard==='orv3'?48:44.45)/uhOf(r);return [zeroUWmm(d)/mmU/(ps.w||44),Math.min(r.units*uhOf(r),zeroUHmm(d)/mmU)/(ps.h||600)];};
  const zeroUScale=(r:BoardRack,d:Device)=>zeroUScale2(r,d)[1];
  const zeroUSideAt=(r:BoardRack,i:number,cx:number):'left'|'right'=>{const mid=rackX0(r,i)+(fwOf(r)+RAIL*2)/2,left=cx<mid;return dcSide==='rear'?(left?'left':'right'):(left?'right':'left');};
  const zeroUX=(r:BoardRack,i:number,side:'left'|'right',d:Device)=>{const w=panelSpec(d).w*zeroUScale2(r,d)[0],visLeft=dcSide==='rear'?side==='left':side==='right';return visLeft?rackX0(r,i)-w/2-4:rackX0(r,i)+fwOf(r)+RAIL*2+w/2+4;};
@@ -712,7 +719,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
   shiftRef.current=false;setPortSel([]);
   select(e.device);setConfigPort(e.port);setFocus({kind:'port',...e});setLiveOpen(false);setMulti([]);dismissHoverNow();
   // Clicking a cabled port traces its whole physical run (through patch panels); a free port clears the trace.
-  setTraceId(cableAt(board,e)?.id??'');
+  setTraceId(cableAt(board,e)?.id??'');setTraceFull(false);
  }
  function dropPalette(clientX:number,clientY:number,item:LibraryItem){
   const k=item.kind;const svg=diagram.current;if(!svg)return addDevice(k,undefined,item.model);
@@ -984,7 +991,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  const hovered=hoverDev||hover3d?.id||'';
  const guideCtx=focus?{device:focusDevice?.id,port:focus.kind==='port'?focus.port:undefined}:hovered?{device:hovered}:{};
  const suggestion=liveSuggestion(board,{...guideCtx,view:view==='dc'?'dc':'builder'});
- const quiet=Boolean(dragId||dcDrag||wireDrag||marquee||ghost||cableGhost||panning);
+ const quiet=Boolean(dragId||dcDrag||wireDrag||marquee||ghost||cableGhost||panning||routeHover);
  const allAdvice=useMemo<Advice[]>(()=>{if(!board.devices.length)return [];try{return nextBestActions(board,{rt,limit:80});}catch{return [];}},[board,rt]);
  const adviceByDevice=useMemo(()=>{const m=new Map<string,number>();for(const a of allAdvice)if((a.kind==='fix'||a.kind==='setup')&&a.priority>=60)m.set(a.target.device,(m.get(a.target.device)??0)+1);return m;},[allAdvice]);
  // While a cable is held, pulse the far-end port the advisor recommends for it.
@@ -1192,7 +1199,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
       onOpenSite={sid=>{const ids=devicesIn(board,sid).map(d=>d.id);onNavigate?.(board.sites?.find(s=>s.id===sid)?.kind==='datacenter'?'datacenter':'network');if(ids[0]){select(ids[0]);window.setTimeout(()=>fitRef.current(),60);}}}
       health={sid=>{const ids=new Set(devicesIn(board,sid).map(d=>d.id));const bad=allAdvice.some(a=>ids.has(a.target.device)&&a.kind==='fix'&&a.priority>=85),warn=allAdvice.some(a=>ids.has(a.target.device)&&(a.kind==='fix'||a.kind==='setup')&&a.priority>=60);return bad?'bad':warn?'warn':'ok';}}
       healthDetail={(sid:string)=>{const ids=new Set(devicesIn(board,sid).map(d=>d.id));return allAdvice.filter(a=>ids.has(a.target.device)&&(a.kind==='fix'||a.kind==='setup')&&a.priority>=60).slice(0,3).map(a=>a.title).concat(siteWarnings(board,sid).slice(0,3));}}/></div>
-    :view==='dc'&&dcFloor&&dcSiteId&&!chassisOpen?<div className="dc-floor-host"><DcFloor board={board} siteId={dcSiteId} insetLeft={buildGuide&&!careerOpen&&!failOpen?440:0} onChange={(nb,m)=>update(nb,m)} {...({onMessage:(m:string)=>note(m)} as object)} onOpenRack={rid=>{setDcFloor(false);const r=board.racks.find(x=>x.id===rid);if(r){setPlacement(r.id);note(`Rack ${r.name}: drag gear into it, or open the 3D racks view.`);}}} onOpenDevice={id=>{setDcFloor(false);select(id);setFocus({kind:'device',id});}} render3D={hallId=><DcHall3D board={board} siteId={dcSiteId} hallId={hallId} heatMap onPickRack={rid=>note(`Rack ${board.racks.find(r=>r.id===rid)?.name??rid}`)}/>}/></div>
+    :view==='dc'&&dcFloor&&dcSiteId&&!chassisOpen?<div className="dc-floor-host"><DcFloor board={board} siteId={dcSiteId} insetLeft={buildGuide&&!careerOpen&&!failOpen?440:0} onChange={(nb,m)=>update(nb,m)} {...({onMessage:(m:string)=>note(m)} as object)} onOpenRack={rid=>{setDcFloor(false);const r=board.racks.find(x=>x.id===rid);if(r){setPlacement(r.id);note(`Rack ${r.name}: drag gear into it, or open the 3D racks view.`);}}} onOpenDevice={id=>{setDcFloor(false);select(id);setFocus({kind:'device',id});}} render3D={hallId=><DcHall3D board={board} siteId={dcSiteId} hallId={hallId} {...({onOpenRack:(rid:string)=>{setDcFloor(false);setThree(false);const r=board.racks.find(x=>x.id===rid);if(r){setPlacement(r.id);note(`Rack ${r.name}: elevation open — drag gear into it, or switch to 3D racks.`);}}} as object)} heatMap onPickRack={rid=>note(`Rack ${board.racks.find(r=>r.id===rid)?.name??rid}`)}/>}/></div>
     :chassisOpen&&d?<><StoreView store={poseStore}>{sp=><ChassisViewer board={board} device={d} onComponent={sceneComponent} onPatch={(delta,msg)=>patch(d.id,delta,msg)} initialDisassemble={initialDisassemble} swapPose={sp} onPartDrag={onPartDrag3d}/>}</StoreView>{benchEl&&<div className="dnd-swap-3d">{benchEl}</div>}{carry3d}</>:!show2D?(view==='network'?<>{benchEl&&<div className="dnd-swap-3d">{benchEl}</div>}{carry3d}<StoreView store={poseStore}>{sp=><NetworkScene swapPose={sp} onPartDrag={onPartDrag3d}
       board={board}
       highlight={highlight}
@@ -1318,7 +1325,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
         const tb=t.why?null:{...board,devices:[...board.devices.filter(v=>v.id!==dev.id),{...dev,rack:r.id,unit:t.unit}]},warn=deep||(tb?(rackPower(tb,r.id).warnings[0]??rackThermal(tb,r.id).warnings[0]??''):''),mn=tb?mountNote(tb,{...dev,rack:r.id}):'',phys=[depth?`${depth} mm deep`:'',kg?`${kg} kg${kg>TEAM_LIFT_KG?' · two-person lift':''}`:''].filter(Boolean).join(' · ');
         return <g className={t.why?'slot-preview blocked':warn?'slot-preview caution':'slot-preview'} data-slot-preview={t.why?'blocked':warn?'caution':'ok'}><rect x={rackX0(r,t.i)+RAIL} y={y0} width={fwOf(r)} height={u*U_H}/><text x={rackX(t.i)+RACK_W+12} y={y0+u*U_H/2+4} className="slot-label">{t.why?t.why:`U${t.unit}${u>1?`–U${t.unit+u-1}`:''} · ${u}U fits ${r.name}${phys?` · ${phys}`:''}${mn?' · adapter brackets':''}`}</text>{warn&&<text x={rackX(t.i)+RACK_W+12} y={y0+u*U_H/2+20} className="slot-label slot-warn">{`⚠ ${warn}`}</text>}</g>;})()}
        {view==='dc'&&<g className="staging-bench"><text x={stagingX+RACK_W/2} y={RACK_TOP-22} textAnchor="middle" className="rack-name">Staging bench · not racked</text><rect x={stagingX-8} y={RACK_TOP-12} width={RACK_W+16} height={stagingBottom-RACK_TOP+12} rx="8" className="staging-area"/></g>}
-       {view==='dc'&&!board.racks.length&&<g className="dc-start" transform={`translate(${rackX(0)+RACK_W/2} ${RACK_TOP+100})`}><text textAnchor="middle" className="empty-board">Build a rack the way it's done on site</text>{['1 · Rack: “+ Rack” (42U, 19-inch) — level it, bolt it, bond it to ground','2 · Power: rack PDUs on separate A and B feeds before any gear','3 · Mount: heaviest gear lowest, on a green slot (depth, rails, power checked)','4 · Cable: through the vertical managers and overhead tray, then label both ends'].map((t,i)=><text key={i} y={30+i*20} textAnchor="middle" className="kind">{t}</text>)}</g>}
+       {view==='dc'&&!board.racks.length&&<g className="dc-start" transform={`translate(${rackX(0)+RACK_W/2} ${RACK_TOP+100})`}><text textAnchor="middle" className="empty-board">Build a rack the way it's done on site</text>{['1 · Rack: + Rack (42U) — level, bolt, bond to ground','2 · Power: PDU A and PDU B before any gear','3 · Mount: heaviest lowest, on a green slot','4 · Cable: through the managers; label both ends'].map((t,i)=><text key={i} y={30+i*20} textAnchor="middle" className="kind">{t}</text>)}</g>}
        {board.devices.length===0&&view==='network'&&<g className="empty-workbench" transform={`translate(${cam2d.x+vw/2} ${cam2d.y+vh/2})`}><text textAnchor="middle" className="empty-board">Add your first device</text><text textAnchor="middle" y="28" className="kind">Drag gear from the palette · drag between port dots to cable · click anything to configure</text></g>}
        {board.devices.filter(x=>Boolean(x.stackOn)).map(x=>{
         const under=at(board,x.stackOn!);if(!under)return null;
@@ -1407,6 +1414,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
        {wireDrag&&(()=>{const f=at(board,wireDrag.from.device);if(!f)return null;const [fx,fy]=portCoords(f,wireDrag.from.port),h=heldCablePath(wireType(f,wireDrag.from.port),[fx,fy],[wireDrag.x,wireDrag.y]);return <path className="wire-rubber dnd-held" d={h.d} style={{strokeWidth:`${h.width}px`}}/>;})()}
        {show2D&&lod>=2&&view==='network'&&board.cables.slice(0,60).map(c=>{const da=at(board,c.a.device),db=at(board,c.b.device);if(!da||!db||!ports(da).includes(c.a.port)||!ports(db).includes(c.b.port))return null;const [la,lb]=cableEndLabels(board,c);const fs=Math.max(2.4,7/kScale);
         return <g key={'el'+c.id} className="cable-end-labels" pointerEvents="none">{([[portCoords(da,c.a.port),la],[portCoords(db,c.b.port),lb]] as [[number,number],string][]).map(([[x,y],t],k)=><g key={k} transform={`translate(${x} ${y+fs*2.4})`}><rect x={-t.length*fs*.3-2} y={-fs*.9} width={t.length*fs*.6+4} height={fs*1.5} rx={fs*.3}/><text textAnchor="middle" y={fs*.25} style={{fontSize:`${fs.toFixed(2)}px`}}>{t}</text></g>)}</g>;})}
+       {view==='dc'&&<g ref={dcTraceOverlay} className="dc-trace-overlay" pointerEvents="none"/>}
        {show2D&&runTrace&&(()=>{const ends:[{device:string;port:string},string][]=[[runTrace.start,cableEndLabels(board,runTrace.hops[0].cable)[0]],[runTrace.end,cableEndLabels(board,runTrace.hops[runTrace.hops.length-1].cable)[1]]];const fs=Math.max(7,11/Math.max(.3,kScale));
         return <g className="trace-flags" pointerEvents="none">{ends.map(([e,t],k)=>{const d=at(board,e.device);if(!d||!ports(d).includes(e.port))return null;const [x,y]=portCoords(d,e.port);return <g key={k} transform={`translate(${x} ${y})`}><circle r={fs*.7} className="trace-end"/><g transform={`translate(0 ${-fs*2})`}><rect x={-t.length*fs*.31-4} y={-fs} width={t.length*fs*.62+8} height={fs*1.5} rx={fs*.35}/><text textAnchor="middle" y={fs*.2} style={{fontSize:`${fs.toFixed(1)}px`}}>{t}</text></g></g>;})}</g>;})()}
        {show2D&&walkTarget?.kind==='port'&&walkDev&&ports(walkDev).includes(String(walkTarget.slot))&&(()=>{const [x,y]=portCoords(walkDev,String(walkTarget.slot));return <g className="walk-ring" pointerEvents="none" transform={`translate(${x} ${y})`}><circle r={Math.max(9,16/Math.max(.4,kScale))}/><circle className="pulse" r={Math.max(9,16/Math.max(.4,kScale))}/></g>;})()}
@@ -1430,7 +1438,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
       {heldOptic&&optTarget&&(()=>{const i=optTarget.lastIndexOf(':'),dv=at(board,optTarget.slice(0,i)),pt=optTarget.slice(i+1);if(!dv||!ports(dv).includes(pt))return null;const f=opticFit(dv,pt,heldOptic),[px,py]=toScreen(...portCoords(dv,pt));return <div className={`dnd-why${f.ok?' ok':' bad'}`} role="tooltip" style={{left:px,top:py+14}}>{f.why}</div>;})()}
       {show2D&&!chassisOpen&&benchEl}
       {walk&&walkProc&&<WalkCard title={walkProc.title} step={walkProc.steps[walk.i]?.text??''} index={walk.i} total={walkProc.steps.length} targetText={walkTargetText} done={walkDone} canCheck={walkCanCheck} onBack={()=>setWalk(w=>w&&{...w,i:Math.max(0,w.i-1)})} onNext={()=>setWalk(w=>{if(!w)return w;const ticks=[...(w.ticks??[])];ticks[w.i]=true;if(w.i>=(walkProc.steps.length-1)){const steps=walkProc.steps.map((_,k)=>Boolean(ticks[k]));setProgressRaw(cur=>{const n=recordWalkthrough(cur as CareerProgress,w.procId,steps,walkProc.steps.length) as Progress;saveProgress(n);return n;});note(`Walkthrough complete: ${walkProc.title}. Recorded on your career path.`);return null;}return {...w,i:w.i+1,ticks};})} onShow={walkShow} onClose={()=>setWalk(null)}/>}
-      {show2D&&runTrace&&!swapJob&&<TraceCard board={board} run={runTrace} label={e=>endpointLabel(board,e)} lengthOf={id=>{const c=board.cables.find(x=>x.id===id);return c?runLengthLabel(runLength(board,c)).text:'';}} status={id=>{const c=board.cables.find(x=>x.id===id);return c?linkDetail(board,c):{up:false,reason:'removed'};}} endLabels={id=>{const c=board.cables.find(x=>x.id===id);return c?cableEndLabels(board,c):['',''];}} onClose={()=>setTraceId('')} onFocus={e=>inspectPort(e)}/>}
+      {show2D&&runTrace&&!swapJob&&<TraceCard compact={!traceFull} onExpand={()=>setTraceFull(true)} board={board} run={runTrace} label={e=>endpointLabel(board,e)} lengthOf={id=>{const c=board.cables.find(x=>x.id===id);return c?runLengthLabel(runLength(board,c)).text:'';}} status={id=>{const c=board.cables.find(x=>x.id===id);return c?linkDetail(board,c):{up:false,reason:'removed'};}} endLabels={id=>{const c=board.cables.find(x=>x.id===id);return c?cableEndLabels(board,c):['',''];}} onClose={()=>setTraceId('')} onFocus={e=>inspectPort(e)} {...(view==='dc'?{onRouteDrag:routeDragStart,managers:board.devices.filter(d=>/^hcm-/.test(d.modelKey??'')&&d.rack&&runTrace.hops.some(h=>[h.from.device,h.to.device].some(id=>at(board,id)?.rack===d.rack))).map(d=>({id:d.id,name:`${d.name} (${board.racks.find(r=>r.id===d.rack)?.name??''} U${d.unit})`})),onRouteVia:(cid:string,mid:string)=>setRouteVia(cid,mid),routeVia:(cid:string)=>((board.cables.find(c=>c.id===cid) as {routeVia?:string[]}|undefined)?.routeVia??[]).map(id=>at(board,id)?.name).filter(Boolean).join(', ')}:{})}/>}
       {dndCoach&&!walk&&!(buildGuide||careerOpen||failOpen||guideOpen)&&<CoachMark title={dndCoach.title} body={dndCoach.body} cancel={pendingCable?{label:`Put ${CABLE_TYPES[pendingCable.type].label} back (Esc)`,run:()=>{setPendingCable(null);setCablePt(null);note('Cable put back in the tray.');}}:undefined} onClose={()=>setDndCoach(null)} onMore={dndCoach.procId?()=>{openProcedures(dndCoach.procId);setDndCoach(null);}:undefined} onWalk={dndCoach.procId&&(STEP_TARGETS[dndCoach.procId]||WALK_BUILTIN[dndCoach.procId])?()=>startWalk(dndCoach.procId!):undefined}/>}
       {procOpen&&!careerOpen&&!failOpen&&<div className="dnd-proc-host" role="dialog" aria-label="Procedures" onPointerDown={e=>e.stopPropagation()}><ProcedureLibrary board={board} device={focusDevice} initialId={procOpen.id} onClose={()=>setProcOpen(null)} {...({onWalk:(id:string)=>startWalk(id)} as object)}/></div>}
      </div>

@@ -28,6 +28,33 @@ test('port mapping: a Type-B trunk with Type-A cassettes mirrors the LC position
  const wrong=path({casType:'A'});assert.equal(link(wrong),undefined,'nothing is patched at far port 6, so no link');
  const mirrored=path({casType:'A',farPort:6});assert.ok(link(mirrored)?.up,'the circuit really appears on far LC 6');assert.ok(fiberReports.get(link(mirrored)!.id)!.remapped);});
 
-test('loss budget: a long multimode trunk at 25G exceeds the 1.9 dB channel budget — no link; margin under 0.5 dB means CRC errors',()=>{
- const far=link(path({trunkM:300}))!;assert.equal(far.up,false);assert.match(far.reason,/exceeds the 1.9 dB channel budget/);
- const tight=link(path({trunkM:140}))!;assert.ok(tight.up&&(tight.eff??1)<1,`${tight.reason} eff=${tight.eff}`);});
+test('reach and loss: 25GBASE-SR stops at 100 m on OM4 (306 m: no link); within reach, a thin margin (< 0.5 dB) means CRC errors',()=>{
+ const far=link(path({trunkM:300}))!;assert.equal(far.up,false);assert.match(far.reason,/exceeds the 100 m 25GBASE-SR reach on OM4/);
+ const T=path({trunkM:60});(T.b as {fiberGrade?:string}).fiberGrade='standard';const tight=link(T)!;assert.ok(tight.up&&(tight.eff??1)<1,`${tight.reason} eff=${tight.eff}`);
+ const r=fiberReports.get(tight.id)!;assert.ok(r.notes.some(n=>/checked: TSB-6000/.test(n)),r.notes.join(' | '));});
+
+test('design grade toggle: TIA-568.3-D maxima fail a 25G two-cassette channel; vendor standard grade passes with little margin; low-loss passes — sources cited',()=>{
+ const g=(grade:string)=>{const L=path();(L.b as {fiberGrade?:string}).fiberGrade=grade;return L;};
+ const tia=link(g('tia-max'))!;assert.equal(tia.up,false);assert.match(tia.reason,/25GBASE-SR channel budget/);
+ const std=link(g('standard'))!;assert.ok(std.up&&(std.eff??1)<1,'standard grade: margin under 0.5 dB → CRC');
+ const ll=link(g('low-loss'))!;const r=fiberReports.get(ll.id)!;assert.ok(ll.up&&r.grade==='low-loss'&&r.phy==='25GBASE-SR');
+ assert.ok(r.notes.some(n=>/802\.3by/.test(n))&&r.notes.some(n=>/low-loss/.test(n)));
+ const rt=fiberReports.get(link(g('tia-max'))!.id)!;assert.ok(rt.notes.some(n=>/TIA-568\.3-D/.test(n)));assert.ok(Math.abs(rt.lossDb-(4*0.75+0.108))<0.02,String(rt.lossDb));});
+
+/** S1 Fo45 (100G QSFP28 SR4) ⇢ MPO trunk ⇢ cassette P1 rear Mpo1; front LC 1–4 → four 25G SFP28 ports on S2. */
+function breakout(o:{kind?:'breakout-4xLC'|'pairwise';trunk?:'A'|'B';cord?:'A-B'|'A-A'}={}):Lab{const L=newLab();
+ place(L,'switch','S1','c9500-48y4c');place(L,'switch','S2','c9500-48y4c');place(L,'patch','P1','fhd-1u-4cas' as never);
+ (L.b.devices.find(d=>d.id==='p1') as {hw?:object}).hw={cassetteKind:o.kind??'breakout-4xLC'};
+ L.b={...L.b,cables:[fib('s1','Fo45','p1','Mpo1',{polarity:o.trunk??'B'}),...[1,2,3,4].map(j=>fib('p1',`Fo${j}`,'s2',`Fo${2+j}`,{cordPolarity:o.cord??'A-B'}))]};return L;}
+const laneLinks=(L:Lab)=>buildCtx(L.b).links.filter(l=>[l.a,l.b].some(e=>e.dev.id==='s1'&&/^Fo45\/\d$/.test(e.port)));
+
+test('parallel optic breakout through a cassette: a 100G SR4 port becomes four 25G lanes, each an LC duplex channel to its own endpoint',()=>{
+ const L=breakout();const ls=laneLinks(L);assert.equal(ls.length,4,JSON.stringify(buildCtx(L.b).links.map(l=>l.a.port+'-'+l.b.port+' '+l.reason)));
+ assert.ok(ls.every(l=>l.up&&l.speed===25000),JSON.stringify(ls.map(l=>[l.up,l.speed,l.reason])));
+ assert.deepEqual(ls.map(l=>[l.a,l.b].find(e=>e.dev.id==='s1')!.port).sort(),['Fo45/1','Fo45/2','Fo45/3','Fo45/4']);
+ assert.deepEqual(ls.map(l=>[l.a,l.b].find(e=>e.dev.id==='s2')!.port).sort(),['Fo3','Fo4','Fo5','Fo6']);});
+
+test('breakout needs a breakout cassette and the matching polarity: a pair-wise 12-fibre cassette or an A-A cord on a Type-B trunk gives no light',()=>{
+ const pw=laneLinks(breakout({kind:'pairwise'}));assert.ok(pw.length===4&&pw.every(l=>!l.up&&/pair-wise 12-fibre cassette/.test(l.reason)),JSON.stringify(pw.map(l=>l.reason)));
+ const aa=laneLinks(breakout({cord:'A-A'}));assert.ok(aa.every(l=>!l.up&&/transmit lands on transmit/.test(l.reason)));
+ assert.ok(laneLinks(breakout({trunk:'A',cord:'A-A'})).every(l=>l.up),'Type-A trunk + A-A cords also works');});

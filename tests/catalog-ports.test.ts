@@ -24,6 +24,12 @@ const PEERS:Partial<Device>[]=[
 const TYPES=Object.keys(CABLE_TYPES) as CableType[];
 /** First cable type + peer port that plugs and comes up, or undefined. */
 export function cableFor(d:Device,slot:string):{type:CableType;peer:string;port:string}|undefined{
+ if(d.kind==='patch'&&physicalPortForSlot(d,slot)?.connector==='MPO'){
+  // Rear MPO (cassette, pinned) or MPO adapter side: an unpinned MPO-12 trunk to a cassette enclosure's rear plugs in.
+  const cas={...make('patch',1),id:'cas',name:'CAS',modelKey:'fhd-1u-4cas'} as Device,b:Board={...blank(),devices:[{...d},cas]};
+  const r=plugCable(b,{device:'dut',port:slot},{device:'cas',port:'Mpo1'},'mpo12-om4');
+  return r.board?{type:'mpo12-om4',peer:'patch/fhd-1u-4cas (cassette rear)',port:'Mpo1'}:undefined;
+ }
  if(d.kind==='patch'){
   // A passive panel only has carrier end to end: optic → this adapter → paired adapter → optic.
   const partner=patchPartner(slot)!,cu=slot.startsWith('Cu'),far=cu?'Cu1':'Fo1';

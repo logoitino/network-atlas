@@ -1,5 +1,5 @@
 import {serviceProblem} from './service.ts';
-import {hasMgmtPort} from './panels.ts';
+import {hasMgmtPort,PATCH_SPEC} from './panels.ts';
 import {at,medium,portMedium,ports,type Board,type Cable,type Device,type Endpoint} from './board.ts';
 import type {OpticKind} from './hardware.ts';
 import {endpointConnectorText,physicalPortForSlot,portSupportsSfp28Dac,type PhysicalPort} from './physicalPorts.ts';
@@ -224,15 +224,45 @@ function breakoutProblem(b:Board,c:Cable):string{
  return '';
 }
 /** Direct MPO trunk between two parallel optics needs Type B (key-up to key-up): Type A lands Tx on Tx, Type C swaps pairs. */
+/** MPO keying and fibre count: MPO-12 adapters/cassettes take MPO-12; MPO-16 (offset key, 16 fibres) never mates an
+    MPO-12 adapter; MPO-24 (2 × 12 rows) fits an MPO adapter but not an MPO-12 cassette. */
+function mpoSlotProblem(d:Device,e:Endpoint,type:CableType):string{
+ const cas=/pinned \(male\)/.test(physicalPortForSlot(d,e.port)?.label??''),label=CABLE_TYPES[type].label;
+ if(type==='mpo16-om4')return `${label} cannot mate ${title(d,e)}: MPO-16 has an offset key and 16 fibres; this is an MPO-12 ${cas?'cassette':'adapter'}.`;
+ if(type==='mpo24-om4'&&cas)return `${label} cannot mate ${title(d,e)}: an MPO-24 (2 rows × 12) does not fit an MPO-12 cassette.`;
+ return '';
+}
+/** MPO gender (IEC 61754-7): every mated pair is one pinned (male) and one unpinned (female) connector. Optic receptacles
+    and cassette rears are pinned, so trunk ends there must be unpinned; through an MPO adapter the two plugs must differ.
+    `mpoGender` names the a-end then the b-end: FF (default), MF (a pinned), MM. */
+export const mpoEndPinned=(c:Pick<Cable,'mpoGender'>,end:'a'|'b')=>c.mpoGender==='MM'||(c.mpoGender==='MF'&&end==='a');
+function mpoGenderProblem(b:Board,c:Cable):string{
+ if(!isMpoTrunk(c.type))return '';
+ for(const end of ['a','b'] as const){
+  const e=c[end],d=at(b,e.device);if(!d)continue;const pinned=mpoEndPinned(c,end),p=physicalPortForSlot(d,e.port);
+  if(d.kind!=='patch'){if(pinned)return `MPO gender: the pinned (male) end of this trunk cannot mate ${title(d,e)} — transceiver receptacles are pinned; use an unpinned (female) end.`;continue;}
+  if(p?.connector!=='MPO')continue;
+  if(/pinned \(male\)/.test(p.label)){if(pinned)return `MPO gender: ${title(d,e)} is a pinned cassette; a pinned trunk end collides with its guide pins — use an unpinned (female) end.`;continue;}
+  // adapter: compare with the plug on the other side of the same adapter
+  const n=Number(/^Mpo(\d+)$/.exec(e.port)?.[1]??0),other=n?`Mpo${n%2?n+1:n-1}`:'';
+  const oc=b.cables.find(x=>x.id!==c.id&&isMpoTrunk(x.type)&&((x.a.device===d.id&&x.a.port===other)||(x.b.device===d.id&&x.b.port===other)));
+  if(!oc)continue;const op=mpoEndPinned(oc,oc.a.device===d.id&&oc.a.port===other?'a':'b');
+  if(op===pinned)return pinned?`MPO gender: pinned meets pinned through ${title(d,e)} — the guide pins collide; one side of each adapter must be unpinned.`:`MPO gender: unpinned meets unpinned through ${title(d,e)} — no guide pins, so the fibres do not align; one side of each adapter must be pinned (e.g. a male-to-female trunk).`;
+ }
+ return '';
+}
 function mpoPolarityProblem(c:Cable):string{
- if(isMpoTrunk(c.type)&&c.mpoGender&&c.mpoGender!=='FF')return c.mpoGender==='MM'?'MPO gender: a pinned-to-pinned trunk cannot mate pinned transceivers — the guide pins collide. Optic-to-optic cords must be unpinned (female) at both ends.':'MPO gender: the pinned (male) end of this trunk cannot mate a pinned transceiver; use an unpinned (female) end on each optic.';
  const p=(c as {polarity?:'A'|'B'|'C'}).polarity;if(!isMpoTrunk(c.type)||!p||p==='B')return '';
  return p==='A'?'MPO polarity: a Type A trunk (key-up to key-down) used directly between two parallel optics lands transmit on transmit — no light received. Use a Type B trunk, or Type A with a flipped (A-to-A) patch cord at one end.'
   :'MPO polarity: Type C (pair-flipped) does not work for parallel optics such as SR4/DR4 — use a Type B trunk.';
 }
 function qsfpEndProblem(d:Device,e:Endpoint,type:CableType):string{
  const label=CABLE_TYPES[type].label;
- if(d.kind==='patch')return `${label} cannot run through the LC patch panel (no MPO cassettes or DAC pass-through modeled); connect the two QSFP cages directly.`;
+ if(d.kind==='patch'){
+  // Structured MPO: cassette rears (fhd-1u-4cas Mpo1–4) and MPO adapter panels (mpo-2u-adapter Mpo1–48) take MPO trunks.
+  if(physicalPortForSlot(d,e.port)?.connector==='MPO'&&isMpoTrunk(type))return mpoSlotProblem(d,e,type);
+  return physicalPortForSlot(d,e.port)?.connector==='MPO'?`${label} cannot plug into ${title(d,e)}: it is an MPO adapter; use an MPO-12 trunk.`:`${label} cannot run through the LC patch panel: plug MPO trunks into a cassette rear (Mpo1–Mpo4) or an MPO adapter panel, or connect the two QSFP cages directly.`;
+ }
  const cls=cageClass(d,e.port);
  if(!cls)return `${label} needs a QSFP28/QSFP56/QSFP-DD cage; ${title(d,e)} is ${endpointConnectorText(d,e.port)}.`;
  const optic=portOptic(d,e.port);
@@ -244,6 +274,7 @@ function qsfpEndProblem(d:Device,e:Endpoint,type:CableType):string{
 }
 const CAGE_TXT:Record<CageClass,string>={'QSFP+':'40G QSFP+',QSFP28:'100G QSFP28',QSFP56:'200G QSFP56','QSFP-DD':'400G QSFP-DD',OSFP:'800G OSFP',OSFP1600:'1.6T OSFP (twin-port 2 × 800G)'};
 function qsfpPairProblem(x:Device,a:Endpoint,y:Device,z:Endpoint):string{
+ if(x.kind==='patch'||y.kind==='patch')return ''; // structured MPO: optics are compared end to end by the engine (fiberPath)
  const ox=portOptic(x,a.port),oy=portOptic(y,z.port);
  if(ox===oy)return '';
  const r=(o:OpticKind)=>isQsfpOptic(o)?`${QSFP_OPTICS[o].short}, ${QSFP_OPTICS[o].rate} Gb/s`:o;
@@ -266,7 +297,7 @@ function fiberEndpointProblem(d:Device,e:Endpoint,type:FiberType):string{
  return '';
 }
 
-type FiberRun={segments:Cable[];active:Endpoint[];open:Endpoint[];loop:boolean};
+type FiberRun={segments:Cable[];active:Endpoint[];open:Endpoint[];loop:boolean;/** The run enters an MPO cassette: the engine (net/fiberPath) evaluates it end to end. */cassette?:boolean};
 /** The lab's two LC slots are the two sides of one passive through-run, not a switch. */
 function fiberRun(b:Board,c:Cable):FiberRun{
  const result:FiberRun={segments:[c],active:[],open:[],loop:false};
@@ -275,6 +306,7 @@ function fiberRun(b:Board,c:Cable):FiberRun{
   for(;;){
    const d=at(b,end.device);
    if(d?.kind!=='patch'){result.active.push(end);break;}
+   if(PATCH_SPEC[d.modelKey??'']?.cassettes?.length){result.cassette=true;break;} // LC → cassette → MPO trunk: structured path
    const other=patchPartner(end.port);
    if(!other){result.open.push(end);break;}
    const nextEnd={device:d.id,port:other},next=installedAt(b,nextEnd);
@@ -299,7 +331,7 @@ export function inspectCableCompatibility(b:Board,c:Cable,allowOpen=false):Cable
  if(c.type&&CABLE_TYPES[c.type].media!==c.media)return result('Cable slot lane does not match the named cable type.');
  if(isServiceCable(c.type))return result(`${CABLE_TYPES[c.type!].label} is a console/power cord: it belongs on board.serviceCables (service plane), not the data plane.`);
  // Duplex LC polarity: a straight (A-to-A) cord between two transceivers puts Tx on Tx — no light at either Rx.
- if(c.duplex==='AA'&&isLcFiber(c.type)&&x.kind!=='patch'&&y.kind!=='patch')return result('Duplex polarity A-to-A: transmit lands on transmit, so neither receiver sees light (Rx LOS). Use an A-to-B (crossed) duplex cord, or flip one uniboot connector.');
+ if(c.cordPolarity==='A-A'&&isLcFiber(c.type)&&x.kind!=='patch'&&y.kind!=='patch')return result('Duplex polarity A-to-A: transmit lands on transmit, so neither receiver sees light (Rx LOS). Use an A-to-B (crossed) duplex cord, or flip one uniboot connector.');
  if(c.type==='os2-sc-apc'||physicalPortForSlot(x,c.a.port)?.connector==='PON'||physicalPortForSlot(y,c.b.port)?.connector==='PON')return result(gponProblem(x,c.a,y,c.b,c.type),[c.a,c.b]);
  if(c.type==='stack-cable')return result(stackProblem(x,c.a)||stackProblem(y,c.b)||(stackFamily(x)!==stackFamily(y)?`Stack families do not mix: ${title(x,c.a)} is ${stackFamily(x)}, ${title(y,c.b)} is ${stackFamily(y)}.`:''));
  if(c.type&&isBreakout(c.type))return result(breakoutProblem(b,c));
@@ -311,7 +343,7 @@ export function inspectCableCompatibility(b:Board,c:Cable,allowOpen=false):Cable
   return result('');
  }
  if(c.type==='sfp28-dac')return result(dacProblem(x,c.a)||dacProblem(y,c.b));
- if(c.type&&QSFP_ONLY_CABLES.has(c.type))return result(qsfpEndProblem(x,c.a,c.type)||qsfpEndProblem(y,c.b,c.type)||qsfpPairProblem(x,c.a,y,c.b)||mpoPolarityProblem(c));
+ if(c.type&&QSFP_ONLY_CABLES.has(c.type))return result(qsfpEndProblem(x,c.a,c.type)||qsfpEndProblem(y,c.b,c.type)||qsfpPairProblem(x,c.a,y,c.b)||mpoGenderProblem(b,c)||(x.kind!=='patch'&&y.kind!=='patch'?mpoPolarityProblem(c):''));
 
  const run=fiberRun(b,c);
  const typed=run.segments.find(s=>s.type)?.type;
@@ -321,6 +353,7 @@ export function inspectCableCompatibility(b:Board,c:Cable,allowOpen=false):Cable
    if(segment.media!=='fiber'||(segment.type&&!(isLcFiber(segment.type)&&(segment.type==='os2-lc-lc')===(typed==='os2-lc-lc'))))return result(`Fiber family mismatch across passive LC run: ${cableLabel(segment)} cannot continue ${CABLE_TYPES[typed].label}. Use one fiber family from end to end.`);
   }
   if(run.loop)return result('Passive LC patch loop has no active optical endpoints.');
+  if(run.cassette){for(const e of run.active){const d=at(b,e.device);const pr=d?fiberEndpointProblem(d,e,typed):'';if(pr)return result(pr);}return result('');}
   const profiles:NonNullable<PhysicalPort['opticalRates']>[]=[];
   for(const e of run.active){
    const d=at(b,e.device);

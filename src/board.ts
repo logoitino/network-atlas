@@ -1,3 +1,4 @@
+import {PHYSICAL} from './specs/physical.ts';
 import {servicePort,syncPowerFeeds} from './service.ts';
 import type {NetConfig} from './net/types.ts';
 import {isReference,references,isApplianceModel,modelUnits,modelMount,type Reference,type ApplianceModel} from './references.ts';
@@ -11,7 +12,7 @@ export const W=860,H=420,MIN_X=-4000,MAX_X=24000,MIN_Y=-3000,MAX_Y=12000;
 export const catalog={switch:{name:'Ethernet switch',u:1,ports:['Cu1','Cu2','Cu3','Cu4','Fo1','Fo2']},router:{name:'Router',u:2,ports:['Cu1','Cu2','Fo1','Fo2']},server:{name:'Rack server',u:2,ports:['Cu1','Cu2','Fo1']},patch:{name:'Fiber patch panel',u:1,ports:['Fo1','Fo2']},workstation:{name:'Workstation',u:0,ports:['Cu1']},ap:{name:'Wireless AP',u:0,ports:['Cu1']},phone:{name:'IP phone',u:0,ports:['Cu1']},firewall:{name:'Firewall',u:1,ports:['Cu1','Cu2','Fo1']},power:{name:'Rack power shelf',u:1,ports:[]}} as const;
 export type PortProfile={mode:'access';vlan:number}|{mode:'trunk';allowed:number[]};
 export type Kind=keyof typeof catalog;
-export type Device={/** Mounted vertically in the rack's side channel (0U: rack PDUs); left = feed A, right = feed B. */zeroU?:{side:'left'|'right'};id:string;kind:Kind;name:string;x:number;y:number;power:boolean;vlan:number;rack:string;unit:number;disabled:string[];portProfiles?:Record<string,PortProfile>;reference?:Reference;optics?:Record<string,OpticKind>;psus?:[boolean,boolean];pulledFan?:number;stackOn?:string;stackBackplane?:boolean;yaw?:number;modelKey?:ApplianceModel;net?:NetConfig;/** Fan/PSU airflow override (default front-to-back = port-side intake). */airflow?:'front-to-back'|'back-to-front';/** Field-replaceable unit state (PSU/fan/module bays, ID beacon). Missing entries = installed and healthy. */hw?:HwState;site?:string;zone?:string};
+export type Device={/** Mounted vertically in the rack's side channel (0U: rack PDUs, vertical cable managers); left = feed A, right = feed B. */zeroU?:{side:'left'|'right'};/** Desktop unit standing on a rack shelf: the rack units it takes above the shelf tray (set by placeOnShelf). */shelfU?:number;id:string;kind:Kind;name:string;x:number;y:number;power:boolean;vlan:number;rack:string;unit:number;disabled:string[];portProfiles?:Record<string,PortProfile>;reference?:Reference;optics?:Record<string,OpticKind>;psus?:[boolean,boolean];pulledFan?:number;stackOn?:string;stackBackplane?:boolean;yaw?:number;modelKey?:ApplianceModel;net?:NetConfig;/** Fan/PSU airflow override (default front-to-back = port-side intake). */airflow?:'front-to-back'|'back-to-front';/** Field-replaceable unit state (PSU/fan/module bays, ID beacon). Missing entries = installed and healthy. */hw?:HwState;site?:string;zone?:string};
 /** airflow: module direction (port-side intake/exhaust); absent = matches the mounting. */
 export type ModuleAirflowDir='port-side-intake'|'port-side-exhaust';
 export type HwState={psus?:{slot:number;installed:boolean;failed?:boolean;model?:string;airflow?:ModuleAirflowDir;/** No powered cord on this PSU's inlet (derived from serviceCables by syncPowerFeeds). */unfed?:boolean}[];fans?:{slot:number;installed:boolean;failed?:boolean;airflow?:ModuleAirflowDir}[];modules?:{slot:string;model?:string;installed:boolean}[];beacon?:boolean};
@@ -22,7 +23,7 @@ export type Rack={id:string;name:string;units:number;standard?:RackStandard;/** 
 export type {RackStandard};
 export type Endpoint={device:string;port:string};
 /** `media` is the original simulator slot lane; labels and rendering should use the named cable type. */
-export type Cable={id:string;a:Endpoint;b:Endpoint;/** 'console' / 'power' only on board.serviceCables (never in board.cables). */media:'copper'|'fiber'|'console'|'power';type?:CableType;/** Epoch ms when the cable was plugged (drives link last-change); optional for old saves. */createdAt?:number;/** Breakout cables: which leg (1-based) of the head port this cable is. */lane?:number;/** Measured or planned cable length in metres (overrides the estimate). */lengthM?:number;/** Printed cable label (TIA-606-C, e.g. "NVL01-22:01 / FAB01-20:01"). */label?:string;/** MPO trunk polarity (TIA-568.3-D); default B. */polarity?:'A'|'B'|'C';/** Ordered jacket colour (#rrggbb) when it differs from the type's default (cableSpec JACKET_OPTIONS). */jacket?:string;/** Duplex LC polarity: A-to-B (crossed, default) or A-to-A (straight: Tx lands on Tx). */duplex?:'AB'|'AA';/** MPO end gender: FF (unpinned both ends, default for optic-to-optic), MF, MM. */mpoGender?:'FF'|'MF'|'MM'};
+export type Cable={id:string;a:Endpoint;b:Endpoint;/** 'console' / 'power' only on board.serviceCables (never in board.cables). */media:'copper'|'fiber'|'console'|'power';type?:CableType;/** Epoch ms when the cable was plugged (drives link last-change); optional for old saves. */createdAt?:number;/** Breakout cables: which leg (1-based) of the head port this cable is. */lane?:number;/** Measured or planned cable length in metres (overrides the estimate). */lengthM?:number;/** Printed cable label (TIA-606-C, e.g. "NVL01-22:01 / FAB01-20:01"). */label?:string;/** MPO trunk polarity (TIA-568.3-D); default B. */polarity?:'A'|'B'|'C';/** Ordered jacket colour (#rrggbb) when it differs from the type's default (cableSpec JACKET_OPTIONS). */jacket?:string;/** Duplex LC cord polarity: 'A-B' (crossed, default) or 'A-A' (straight: Tx lands on Tx). Saves from v29 stored this as duplex 'AB'|'AA'. */cordPolarity?:'A-B'|'A-A';/** MPO end gender: FF (unpinned both ends, default for optic-to-optic), MF, MM. */mpoGender?:'FF'|'MF'|'MM'};
 /** Optional design metadata for company mock-ups and exports. */
 export type Project={company?:string;site?:string;author?:string;revision?:string;notes?:string;currency?:string;prices?:Record<string,number> /* modelKey/cable type → unit price, user-entered */};
 /** A network site in the world view: a house, office, building or data-center campus drawn as an enclosure. */
@@ -54,7 +55,11 @@ const atIdx=new WeakMap<Device[],Map<string,number>>();
 export const at=(b:Board,id:string):Device|undefined=>{const arr=b.devices;let m=atIdx.get(arr);if(m){const i=m.get(id);if(i!==undefined&&arr[i]?.id===id)return arr[i];}
  if(arr.length<16)return arr.find(d=>d.id===id);m=new Map();for(let i=0;i<arr.length;i++)m.set(arr[i].id,i);atIdx.set(arr,m);const i=m.get(id);return i===undefined?undefined:arr[i];};
 /** Rack height for this exact model (falls back to the device family). */
-export const deviceUnits=(d:Pick<Device,'kind'|'modelKey'>&{zeroU?:Device['zeroU']})=>d.zeroU?0:modelUnits(d.kind,d.modelKey)??catalog[d.kind].u;
+export const deviceUnits=(d:Pick<Device,'kind'|'modelKey'>&{zeroU?:Device['zeroU'];shelfU?:number})=>d.zeroU?0:(modelUnits(d.kind,d.modelKey)??catalog[d.kind].u)||(d.shelfU??0);
+/** Rack shelves (desktop units stand on them). */
+export const isShelf=(d:Pick<Device,'modelKey'>)=>/^shelf-/.test(d.modelKey??'');
+/** Models that mount only in the rack's 0U side channel. */
+export const ZERO_U_MODELS=new Set(['pdu-0u-ap8868','vcm-6in','vcm-10in']);
 export const rackStandard=(r:Pick<Rack,'standard'>|undefined):RackStandard=>r?.standard==='orv3'?'orv3':'eia19';
 /** 19-inch gear in an ORv3 bay rides on EIA-19 adapter brackets (one EIA RU per 48 mm OpenU). */
 export const usesOrv3Adapter=(d:Pick<Device,'kind'|'modelKey'>,r:Pick<Rack,'standard'>|undefined)=>rackStandard(r)==='orv3'&&modelMount(d.kind,d.modelKey)==='eia19-adapter';
@@ -84,8 +89,9 @@ function rackDepth(r:Partial<Rack>):Pick<Rack,'depthMm'|'railSpanMm'>{
  return out;
 }
 /** Vertical ZeroU models (mount in the rack side channel, never in a U slot). */
-const isZeroUModel=(d:Pick<Device,'modelKey'>)=>d.modelKey==='pdu-0u-ap8868';
-export function mountIssue(board:Board,d:Device,rack:string,unit:number){if(!rack)return '';const r=board.racks.find(x=>x.id===rack),height=deviceUnits(d);if(!height)return d.zeroU&&r?'':`${d.name} is not rack-mountable${isZeroUModel(d)?' in a U slot — mount it 0U on the left (feed A) or right (feed B) side channel':''}.`;if(!r||!Number.isInteger(unit)||unit<1||unit+height-1>r.units)return 'The selected rack units do not fit.';
+const isZeroUModel=(d:Pick<Device,'modelKey'>)=>ZERO_U_MODELS.has(d.modelKey??'');
+export function mountIssue(board:Board,d:Device,rack:string,unit:number){if(!rack)return '';const r=board.racks.find(x=>x.id===rack),height=deviceUnits(d);if(!height)return d.zeroU&&r?'':`${d.name} is not rack-mountable${isZeroUModel(d)?' in a U slot — mount it 0U on the left'+(d.modelKey?.startsWith('vcm-')?' or right side channel between racks':' (feed A) or right (feed B) side channel'):' — stand it on a rack shelf (e.g. a 1U vented cantilever shelf) instead'}.`;
+ if(d.shelfU&&!(modelUnits(d.kind,d.modelKey)??catalog[d.kind].u)&&!board.devices.some(s=>s.id!==d.id&&isShelf(s)&&s.rack===rack&&s.unit+deviceUnits(s)===unit))return `${d.name} is a desktop unit: it needs a rack shelf directly below U${unit}.`;if(!r||!Number.isInteger(unit)||unit<1||unit+height-1>r.units)return 'The selected rack units do not fit.';
  const mount=modelMount(d.kind,d.modelKey),std=rackStandard(r);
  if(mount==='orv3'&&std!=='orv3')return `${d.name} is 21-inch Open Rack V3 equipment (48 mm OpenU, rear 48 V busbar power); it cannot mount in the 19-inch EIA rack ${r.name}. Use an ORv3 rack.`;
  if(mount==='eia19'&&std==='orv3')return `${d.name} is a 19-inch EIA chassis with no Open Rack adapter in this lab; it cannot mount in the ORv3 rack ${r.name}. Use a 19-inch network rack.`;if(board.devices.some(x=>x.id!==d.id&&x.rack===rack&&deviceUnits(x)>0&&unit<x.unit+deviceUnits(x)&&x.unit<unit+height))return 'Those rack units overlap another device.';return '';}
@@ -177,7 +183,7 @@ export function parseBoard(raw:string):Board{
   if(d.airflow!==undefined&&d.airflow!=='front-to-back'&&d.airflow!=='back-to-front')fail('Invalid airflow.');
   const hw=d.hw===undefined?undefined:parseHw(d.hw,d.name);
   const problem=mountIssue(b,d,d.rack,d.unit);if(problem)fail(problem);ids.add(d.id);
-  b.devices.push({...(d.zeroU&&(d.zeroU.side==='left'||d.zeroU.side==='right')?{zeroU:{side:d.zeroU.side}}:{}),...(typeof d.site==='string'&&d.site.length<=80?{site:d.site}:{}),...(typeof d.zone==='string'&&d.zone.length<=80?{zone:d.zone}:{}),id:d.id,name:d.name,kind:d.kind,x:d.x,y:d.y,power:d.power,vlan:d.vlan,unit:d.unit,rack:d.rack,disabled:[...new Set(d.disabled)],...(Object.keys(pp).length?{portProfiles:pp}:{}),...(d.reference?{reference:d.reference}:{}),...(Object.keys(op).length?{optics:op}:{}),...(psus?{psus}:{}),...(d.pulledFan?{pulledFan:d.pulledFan}:{}),...(d.stackOn?{stackOn:d.stackOn}:{}),...(d.stackBackplane!==undefined?{stackBackplane:d.stackBackplane}:{}),...(d.yaw?{yaw:d.yaw}:{}),...(d.modelKey?{modelKey:d.modelKey}:{}),...(d.airflow?{airflow:d.airflow}:{}),...(hw?{hw}:{}),...(sanitizeNet(d.net)?{net:sanitizeNet(d.net)}:{})});
+  b.devices.push({...(d.zeroU&&(d.zeroU.side==='left'||d.zeroU.side==='right')?{zeroU:{side:d.zeroU.side}}:{}),...(typeof d.shelfU==='number'&&Number.isInteger(d.shelfU)&&d.shelfU>=1&&d.shelfU<=8?{shelfU:d.shelfU}:{}),...(typeof d.site==='string'&&d.site.length<=80?{site:d.site}:{}),...(typeof d.zone==='string'&&d.zone.length<=80?{zone:d.zone}:{}),id:d.id,name:d.name,kind:d.kind,x:d.x,y:d.y,power:d.power,vlan:d.vlan,unit:d.unit,rack:d.rack,disabled:[...new Set(d.disabled)],...(Object.keys(pp).length?{portProfiles:pp}:{}),...(d.reference?{reference:d.reference}:{}),...(Object.keys(op).length?{optics:op}:{}),...(psus?{psus}:{}),...(d.pulledFan?{pulledFan:d.pulledFan}:{}),...(d.stackOn?{stackOn:d.stackOn}:{}),...(d.stackBackplane!==undefined?{stackBackplane:d.stackBackplane}:{}),...(d.yaw?{yaw:d.yaw}:{}),...(d.modelKey?{modelKey:d.modelKey}:{}),...(d.airflow?{airflow:d.airflow}:{}),...(hw?{hw}:{}),...(sanitizeNet(d.net)?{net:sanitizeNet(d.net)}:{})});
  }
  const claimed=new Set<string>();
  for(const d of b.devices){
@@ -198,7 +204,7 @@ export function parseBoard(raw:string):Board{
   if(rawType!==undefined&&!type)fail('Invalid or duplicate cable.');
   if(type&&CABLE_TYPES[type].media!==c.media)fail('Cable slot lane does not match the named cable type.');
   const why=cableIssue(b,c.a,c.b,c.media,type);if(why){const x=at(b,c.a?.device),y=at(b,c.b?.device);fail(`Cable ${x?.name??c.a?.device} ${c.a?.port} ↔ ${y?.name??c.b?.device} ${c.b?.port}: ${why}`);}
-  ids.add(c.id);b.cables.push({id:c.id,a:{device:c.a.device,port:c.a.port},b:{device:c.b.device,port:c.b.port},media:c.media,...(type?{type}:{}),...(int(c.createdAt,0,8.64e15)?{createdAt:c.createdAt}:{}),...(int(c.lane,1,8)?{lane:c.lane}:{}),...(c.polarity==='A'||c.polarity==='B'||c.polarity==='C'?{polarity:c.polarity}:{}),...(typeof c.jacket==='string'&&/^#[0-9a-f]{6}$/i.test(c.jacket)?{jacket:c.jacket}:{}),...(c.duplex==='AA'||c.duplex==='AB'?{duplex:c.duplex}:{}),...(c.mpoGender==='FF'||c.mpoGender==='MF'||c.mpoGender==='MM'?{mpoGender:c.mpoGender}:{}),...(typeof c.label==='string'&&c.label.length>0&&c.label.length<=80?{label:c.label}:{}),...(typeof c.lengthM==='number'&&Number.isFinite(c.lengthM)&&c.lengthM>0&&c.lengthM<=200000?{lengthM:Math.round(c.lengthM*10)/10}:{})});
+  ids.add(c.id);b.cables.push({id:c.id,a:{device:c.a.device,port:c.a.port},b:{device:c.b.device,port:c.b.port},media:c.media,...(type?{type}:{}),...(int(c.createdAt,0,8.64e15)?{createdAt:c.createdAt}:{}),...(int(c.lane,1,8)?{lane:c.lane}:{}),...(c.polarity==='A'||c.polarity==='B'||c.polarity==='C'?{polarity:c.polarity}:{}),...(typeof c.jacket==='string'&&/^#[0-9a-f]{6}$/i.test(c.jacket)?{jacket:c.jacket}:{}),...((cp=>cp?{cordPolarity:cp}:{})(c.cordPolarity==='A-A'||c.cordPolarity==='A-B'?c.cordPolarity:c.duplex==='AA'?'A-A':c.duplex==='AB'?'A-B':undefined)),...(c.mpoGender==='FF'||c.mpoGender==='MF'||c.mpoGender==='MM'?{mpoGender:c.mpoGender}:{}),...(typeof c.label==='string'&&c.label.length>0&&c.label.length<=80?{label:c.label}:{}),...(typeof c.lengthM==='number'&&Number.isFinite(c.lengthM)&&c.lengthM>0&&c.lengthM<=200000?{lengthM:Math.round(c.lengthM*10)/10}:{})});
  }
  // Service cords (console / power): lenient — a cord whose device or service port vanished is dropped, never a load error.
  if(Array.isArray(j.serviceCables)){const sv:Cable[]=[];
@@ -252,4 +258,15 @@ export function stackStarter():Board{
  const wire=(x:Device,y:Device,p:string,q:string,media:Cable['media']):Cable=>({id:key(),a:{device:x.id,port:p},b:{device:y.id,port:q},media});
  b.cables=[wire(client,sw1,'Cu1','Cu1','copper'),wire(sw3,srv2,'Fo1','Fo1','fiber')];
  for(const d of b.devices)d.vlan=10; /* lab design uses VLAN 10 (new tray devices default to VLAN 1) */return b;
+}
+
+/** Stand a desktop unit (UCG-Max, UX7, home router…) on a rack shelf: it takes the rack units its height needs above the tray. */
+export function shelfUnitsFor(d:Pick<Device,'modelKey'|'kind'>,heightMm?:number):number{return Math.max(1,Math.ceil((heightMm??PHYSICAL[d.modelKey??'']?.h??40)/44.45));}
+export function placeOnShelf(board:Board,deviceId:string,shelfId:string,heightMm?:number):{board?:Board;reason:string}{
+ const d=board.devices.find(x=>x.id===deviceId),s=board.devices.find(x=>x.id===shelfId);
+ if(!d||!s||!isShelf(s)||!s.rack)return {reason:'Choose a desktop unit and a racked shelf.'};
+ if(modelUnits(d.kind,d.modelKey)??catalog[d.kind].u)return {reason:`${d.name} is rack-mountable: mount it in its own rack units, not on a shelf.`};
+ const shelfU=shelfUnitsFor(d,heightMm),unit=s.unit+deviceUnits(s),next={...d,rack:s.rack,unit,shelfU};
+ const why=mountIssue(board,next,s.rack,unit);if(why)return {reason:why};
+ return {board:{...board,devices:board.devices.map(x=>x.id===d.id?next:x)},reason:''};
 }

@@ -144,6 +144,7 @@ const VERIFY:Record<string,Partial<Record<Fl,string>>>={
 const verify=(d:Device,k:keyof typeof VERIFY)=>({device:d.id,command:VERIFY[k][fl(d)]??VERIFY[k].ios??'show running-config'});
 
 // ------------------------------------------------------------------ the plan
+const planCache=new Map<string,ReturnType<typeof planFor>>();
 /** One plan per site (Device.site) — each site is its own design behind its own edge; boards without sites are one site. */
 export function buildPlan(full:Board):{design:Design;designs:Design[];steps:BuildStep[];active:boolean}{
  const c0=buildCtx(full),prov=new Set(full.devices.filter(d=>isProvider(c0,d)).map(d=>d.id));
@@ -152,7 +153,9 @@ export function buildPlan(full:Board):{design:Design;designs:Design[];steps:Buil
  for(const s of sites){const ids=new Set(full.devices.filter(d=>!prov.has(d.id)&&(d.site??'')===s).map(d=>d.id));
   for(const cb of full.cables){if(ids.has(cb.a.device)&&prov.has(cb.b.device))ids.add(cb.b.device);if(ids.has(cb.b.device)&&prov.has(cb.a.device))ids.add(cb.a.device);}
   const view:Board=sites.length===1?full:{...full,devices:full.devices.filter(d=>ids.has(d.id)),cables:full.cables.filter(cb=>ids.has(cb.a.device)&&ids.has(cb.b.device))};
-  out.push(planFor(view,full));}
+  // per-site plans are cached by the site's own content: an edit in one site of a world re-plans only that site
+  const key=JSON.stringify([view.devices,view.cables,(full as {netFaults?:unknown}).netFaults??null]);let pl=planCache.get(key);if(!pl){pl=planFor(view,full);planCache.set(key,pl);if(planCache.size>48)planCache.delete(planCache.keys().next().value!);}
+  out.push(pl);}
  const live=out.filter(p=>p.design.mode!=='none');
  return {design:live[0]?.design??out[0]?.design,designs:live.map(p=>p.design),steps:out.flatMap(p=>p.active?p.steps:[]),active:out.some(p=>p.active)};
 }

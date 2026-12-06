@@ -82,8 +82,7 @@ test('QA #20: IOS-XE rejects NX-OS mgmt0 (uses GigabitEthernet0/0); show redunda
  const r=show(b,'c','show redundancy',rt);for(const re of [/Hardware Mode = Simplex/,/Configured Redundancy Mode = sso/,/Operating Redundancy Mode = Non-redundant/,/Active Location = slot 1/,/Current Software state = ACTIVE/,/CAT9K_IOSXE/,/Peer \(slot: 2\) information is not available because it is in 'DISABLED' state/])assert.match(r,re);
  assert.match(show(b,'c','show redundancy states',rt),/my state = 13 -ACTIVE\n\s+peer state = 1  -DISABLED/);
  const sx=cli(b,'c',['configure terminal','stackwise-virtual','domain 10','exit','interface range Hu1/0/49-50','stackwise-virtual link 1','end'],rt);b=sx.b;assert.match(sx.out,/Please reload the switch for Stackwise Virtual configuration to take effect/);
- assert.equal(N(b.devices[0]).svl.domain,10);assert.match(runningConfig(b.devices[0]),/^stackwise-virtual\n domain 10/m);assert.match(show(b,'c','show stackwise-virtual',rt),/Stackwise Virtual : Enabled\nDomain Number : 10[\s\S]*not joined/);
- assert.match(show(b,'c','show redundancy',rt),/StackWise Virtual domain 10 is configured, but no peer has joined/);
+ assert.deepEqual(N(b.devices[0]).svl,{domain:10,links:['Fo45','Fo46']});assert.match(runningConfig(b.devices[0]),/^stackwise-virtual\n domain 10/m);assert.match(show(b,'c','show stackwise-virtual',rt),/Stackwise Virtual : Enabled\nDomain Number : 10[\s\S]*no peer in SVL domain 10/);
  assert.match(show(b,'g','show redundancy',rt),/Hardware Mode = (Simplex|Duplex)/);
 });
 
@@ -95,4 +94,26 @@ test('QA #27: UniFi first-run wizard validates and builds a ready site (name, co
  assert.deepEqual(setupProblems(u),[]);const s=siteFromSetup(b,gw,u);assert.equal(s.name,'Home');assert.equal(s.networks[0].subnet,'192.168.50.1/24');assert.deepEqual([s.networks[0].dhcp.start,s.networks[0].dhcp.end],['192.168.50.100','192.168.50.254']);assert.equal(s.wifi[0].name,'HomeNet');
  const c=compileUnifi(b,'g',s);assert.deepEqual(c.problems,[]);const n=N(c.board.devices[0]);assert.deepEqual(n.users,[{name:'admin',privilege:15,secret:'Lab-pass-2026'}]);assert.equal(n.timezone,'America/Denver');
  assert.ok(((c.board.devices[1].net?.ssids??[]) as {name:string}[]).some(x=>x.name==='HomeNet'));
+});
+
+test('v30 StackWise Virtual pair (engine rt.svl): SVL links + fast-hello DAD → one logical switch with SSO; priority/renumber; SVL loss → recovery mode on the standby',()=>{
+ const rt=newRt();let b=board([dev('switch','a','CORE-A','c9500-48y4c'),dev('switch','z','CORE-Z','c9500-48y4c')]);
+ for(const p of ['Hu1/0/49','Hu1/0/50','Twe1/0/48'])b=link(b,'a',p,'z',p);
+ const cfg=(sw:string,ex:string[]=[])=>['configure terminal','stackwise-virtual','domain 20',...ex,'exit','interface range Hu1/0/49-50','stackwise-virtual link 1','exit','interface Twe1/0/48','stackwise-virtual dual-active-detection','end'];
+ let r=cli(b,'a',cfg('a',['dual-active exclude interface Twe1/0/1','dual-active recovery-reload-disable']),rt);assert.deepEqual(r.errors,[]);b=r.b;r=cli(b,'z',cfg('z'),rt);assert.deepEqual(r.errors,[]);b=r.b;
+ assert.deepEqual(N(b.devices[0]).svl,{domain:20,links:['Fo45','Fo46'],recoveryExclude:['Cu1'],recoveryReloadDisable:true,dad:['Fo2']});
+ r=cli(b,'a',['switch 1 priority 15'],rt);b=r.b;assert.match(r.out,/Changing the switch priority/);r=cli(b,'z',['switch 1 renumber 2'],rt);b=r.b;assert.match(r.out,/New Switch Number will be effective after next reboot/);
+ assert.equal(N(b.devices[0]).svl.priority,15);assert.equal(N(b.devices[1]).svl.switchNumber,2);
+ assert.match(cli(b,'a',['switch 3 priority 5'],rt).out,/Switch 3 is not present/);
+ const sw=show(b,'a','show switch',rt);assert.match(sw,/\*1\s+Active\s+\S+\s+15\s+V02\s+Ready/);assert.match(sw,/ 2\s+Standby\s+\S+\s+1\s+V02\s+Ready/);
+ const red=show(b,'a','show redundancy',rt);for(const re of [/Hardware Mode = Duplex/,/Operating Redundancy Mode = sso/,/Active Location = switch 1/,/Standby Location = switch 2/,/STANDBY HOT/])assert.match(red,re);
+ assert.match(show(b,'z','show redundancy states',rt),/my state = 8  -STANDBY HOT\n\s+peer state = 13 -ACTIVE/);
+ assert.match(show(b,'a','show stackwise-virtual',rt),/1\s+1\s+HundredGigE1\/0\/49\n\s+HundredGigE1\/0\/50\n2\s+1\s+HundredGigE2\/0\/49/);
+ assert.match(show(b,'a','show stackwise-virtual link',rt),/HundredGigE1\/0\/49\s+U\s+R/);assert.match(show(b,'a','show stackwise-virtual dual-active-detection',rt),/TwentyFiveGigE1\/0\/48\s+up[\s\S]*TwentyFiveGigE2\/0\/48\s+up[\s\S]*Recovery mode excluded interfaces: TwentyFiveGigE1\/0\/1/);
+ // lose both SVL links: fast-hello DAD puts the standby (switch 2) into recovery mode
+ b={...b,cables:b.cables.filter(x=>!(['Fo45','Fo46'].includes(x.a.port)&&x.a.device!==x.b.device&&[x.a.device,x.b.device].every(id=>id==='a'||id==='z')))};
+ const rz=show(b,'z','show redundancy',rt);assert.match(rz,/Hardware Mode = Simplex/);assert.match(rz,/Switch is in recovery mode/);
+ assert.match(show(b,'z','show stackwise-virtual dual-active-detection',rt),/RECOVERY MODE/);assert.match(show(b,'a','show switch',rt),/ 2\s+Member\s+\S+\s+1\s+V02\s+Removed/);
+ // no DAD link either: dual-active
+ b={...b,cables:b.cables.filter(x=>!(x.a.port==='Fo2'&&x.b.port==='Fo2'))};assert.match(show(b,'a','show redundancy',rt),/Dual-active condition/);
 });

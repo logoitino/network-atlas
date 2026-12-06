@@ -683,7 +683,7 @@ type Ctx={d:Device;spec:PanelSpec;live:ChassisLive;online:boolean;kit:Kit;root:T
 
 const JACK_LOOK:Record<Jack['type'],{frame:number;bore:number;metal:number}>={
  rj45:{frame:FINISH.jackShield,bore:FINISH.jack,metal:.3},sfp:{frame:FINISH.cageMetal,bore:FINISH.jack,metal:.55},qsfp:{frame:FINISH.cageMetal,bore:FINISH.jack,metal:.55},
- lc:{frame:0x0f1113,bore:FINISH.lcAqua,metal:.2},usb:{frame:0x7a838a,bore:FINISH.jack,metal:.5},blank:{frame:0x1b1f22,bore:0x0d0f11,metal:.3},
+ lc:{frame:0x0f1113,bore:FINISH.lcAqua,metal:.2},mpo:{frame:0x121517,bore:FINISH.lcAqua,metal:.2},usb:{frame:0x7a838a,bore:FINISH.jack,metal:.5},blank:{frame:0x1b1f22,bore:0x0d0f11,metal:.3},
 };
 
 /** One jack: shield/cage frame, recessed bore (the cable-anchor socket for simulated slots), link LED, plugged module. */
@@ -706,7 +706,9 @@ function addJack(c:Ctx,s:Surface,j:Jack,pcx:number,pcy:number,below=false){
  if(c.detail&&j.type==='rj45')kit.on(s,grp,bw*.36,bh*.22,.5*q,pcx,pcy+bh*.3,1.3*q,0x22272b,'RJ45 latch notch',.1,.8);
  if(c.detail&&(j.type==='sfp'||j.type==='qsfp'))kit.on(s,grp,bw*.9,.6,.4*q,pcx,pcy-bh*.38,1.3*q,0x9aa4aa,'cage spring tab',.6,.3);
  if(c.detail&&j.type==='usb')kit.on(s,grp,bw*.7,bh*.35,.5*q,pcx,pcy-bh*.15,1.3*q,0x2f6fd6,'USB tongue',.2,.5);
- const rig=j.type==='rj45'?'rj45':j.type==='sfp'||j.type==='qsfp'?'cage':j.type==='lc'?'lc':undefined;
+ if(j.type==='mpo'){kit.on(s,grp,bw*.22,bh*.18,1.2*q,pcx,pcy-bh*.62,.4*q,0x4b5157,'MPO key slot',.2,.6);
+  if(c.detail&&/pinned \(male\)/.test(j.label))for(const dx of [-.4,.4])kit.on(s,grp,.5,.5,1.4*q,pcx+dx*bw,pcy,.6*q,0xd6dde2,'MPO guide pin',.8,.3);}
+ const rig=j.type==='rj45'?'rj45':j.type==='sfp'||j.type==='qsfp'?'cage':j.type==='lc'||j.type==='mpo'?'lc':undefined;
  if(!rig||(!slot&&!c.detail))return;
  const f:PortFrame={c:surfPoint(s,pcx,pcy,0),u:s.u.clone(),v:s.v.clone().negate(),n:s.n.clone(),w:j.w*s.su,h:j.h*s.sv,lift:(c.detail?2:1)*q};
  portRig(grp,f,{slot,kind:rig,below,poe:rig==='rj45'&&poeBudget(c.d)!==undefined,detail:c.detail,copperInCage:rig==='cage'&&Boolean(slot)&&!slot!.startsWith('Fo'),active:rig==='lc'&&c.d.kind!=='patch'});
@@ -1069,7 +1071,7 @@ export function addExtraSockets(root:T.Group,d:Device,detail:boolean){
   const px=cx+(j.x+j.w/2)*su*n,py=cy-(j.y+j.h/2)*sv,w=j.w*su*.8,h=j.h*sv*.7,t=Math.max(1e-4,Math.min(w,h)*.3),side=onRear?'rear':'front';
   const grp=new T.Group();grp.name=`port-${slot}`;grp.userData={slot,label:j.label,side,anchor:[px,py,z+n*t],physical:true,mapped:true};
   const bore=new T.Mesh(UNIT_BOX,mat);bore.scale.set(w,h,t);bore.position.set(px,py,z+n*t*.5);bore.name=`${slot} socket`;bore.userData={socket:slot,side};grp.add(bore);
-  portRig(grp,{c:new T.Vector3(px,py,z+n*t),u:new T.Vector3(n,0,0),v:new T.Vector3(0,1,0),n:new T.Vector3(0,0,n),w,h,lift:t*.3},{slot,kind:j.type==='rj45'?'rj45':j.type==='lc'?'lc':'cage',active:j.type==='lc'&&d.kind!=='patch',detail,copperInCage:j.type!=='rj45'&&slot.startsWith('Cu')});
+  portRig(grp,{c:new T.Vector3(px,py,z+n*t),u:new T.Vector3(n,0,0),v:new T.Vector3(0,1,0),n:new T.Vector3(0,0,n),w,h,lift:t*.3},{slot,kind:j.type==='rj45'?'rj45':j.type==='lc'||j.type==='mpo'?'lc':'cage',active:j.type==='lc'&&d.kind!=='patch',detail,copperInCage:j.type!=='rj45'&&slot.startsWith('Cu')});
   root.add(grp);
  }
 }

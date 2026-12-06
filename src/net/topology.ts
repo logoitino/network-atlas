@@ -19,6 +19,10 @@ export function breakoutLanes(b:Board):Map<string,Map<string,string[]>>{return s
 function breakoutLanesRaw(b:Board):Map<string,Map<string,string[]>>{const m=new Map<string,Map<string,string[]>>();
  for(const c of b.cables){const bo=c.type?BREAKOUT[c.type]:undefined;if(!bo)continue;const h=breakoutHead(b,c);if(!h)continue;let dm=m.get(h.device);if(!dm)m.set(h.device,dm=new Map());
   dm.set(h.port,Array.from({length:bo.legs},(_,i)=>`${h.port}/${i+1}`));LANE_RATE.set(h.device+'|'+h.port,bo.legRate);}
+ // a parallel optic (SR4/DR4/SR8) whose MPO trunk lands on a breakout cassette's rear: each lane is its own interface
+ for(const c of b.cables){for(const [h,o] of [[c.a,c.b],[c.b,c.a]] as const){const hd=b.devices.find(x=>x.id===h.device),od=b.devices.find(x=>x.id===o.device);if(!hd||!od||hd.kind==='patch'||od.kind!=='patch'||!/^Mpo\d+$/.test(o.port))continue;
+  const ci=cassetteInfo(od);if(!ci?.breakoutLanes)continue;let dm=m.get(hd.id);if(!dm)m.set(hd.id,dm=new Map());dm.set(h.port,Array.from({length:ci.breakoutLanes},(_,i)=>`${h.port}/${i+1}`));
+  LANE_RATE.set(hd.id+'|'+h.port,Math.round(portSpeed(hd,h.port)/ci.breakoutLanes/1000));}}
  laneCache.set(b,m);return m;}
 const useLanes=(b:Board)=>{LANES=breakoutLanes(b);};
 /** Ports of a device with breakout heads expanded into their lane interfaces. */
@@ -211,17 +215,18 @@ function buildLinks(b:Board){
   // structured fibre: walk from a terminal end so cassette lanes (LC position → MPO fibres → far LC position) are known in order
   const isPatch=(e:{device:string})=>at(b,e.device)?.kind==='patch';
   if(isPatch(c.a)&&isPatch(c.b))continue; /* panel-to-panel runs (trunks) are walked from the devices at the ends */
-  const crossed:{d:Device;kind:'cassette'|'lc'|'mpo'}[]=[];let remapped=false;
+  if([c.a,c.b].some(e=>isPatch(e)&&/^Mpo\d+$/.test(e.port))&&[c.a,c.b].some(e=>!isPatch(e)))continue; /* parallel optic → cassette rear: walked lane by lane from the LC side */
+  const crossed:{d:Device;kind:'cassette'|'lc'|'mpo'}[]=[];let remapped=false,bko:{lane:number;lanes:number}|undefined;
   const starts=isPatch(c.a)?[c.b,c.a]:[c.a,c.b];
   for(const [si,start] of starts.entries()){
-   let end=start,cur=c,lane:number|undefined,nearType:'A'|'B'|'C'|undefined;
+   let end=start,cur=c,lane:number|undefined,nearType:'A'|'B'|'C'|undefined,lastCas:ReturnType<typeof cassetteInfo>;
    if(si===0){const d=at(b,end.device);if(!d){ok=false;break;}ends.push({dev:d,port:end.port});continue;}
    for(let guard=0;guard<64;guard++){
     const d=at(b,end.device);if(!d){ok=false;break;}
-    if(d.kind!=='patch'){ends.push({dev:d,port:end.port});break;}
+    if(d.kind!=='patch'){if(lane!==undefined){bko={lane,lanes:lastCas?.breakoutLanes??0};ends.push({dev:d,port:`${end.port}/${lane}`});}else ends.push({dev:d,port:end.port});break;}
     let other:string|undefined;const ci=cassetteInfo(d);
     if(ci){const fm=/^Fo(\d+)$/.exec(end.port),rm=/^Mpo(\d+)$/.exec(end.port);
-     if(fm){const n=Number(fm[1]);lane=((n-1)%ci.lcPerCassette)+1;nearType=ci.type;other=`Mpo${Math.ceil(n/ci.lcPerCassette)}`;crossed.push({d,kind:'cassette'});}
+     if(fm){const n=Number(fm[1]);lane=((n-1)%ci.lcPerCassette)+1;nearType=ci.type;lastCas=ci;other=`Mpo${Math.ceil(n/ci.lcPerCassette)}`;crossed.push({d,kind:'cassette'});}
      else if(rm&&lane!==undefined){const k=Number(rm[1]);const l2=remapLane(lane,ci.lcPerCassette,trunkType(cur),nearType??ci.type,ci.type);if(l2!==lane)remapped=true;other=`Fo${(k-1)*ci.lcPerCassette+l2}`;crossed.push({d,kind:'cassette'});lane=undefined;}
      else{ok=false;break;}}
     else if(isMpoAdapter(d)){other=mpoPartner(end.port);crossed.push({d,kind:'mpo'});}
@@ -233,7 +238,9 @@ function buildLinks(b:Board){
    }
    if(!ok)break;
   }
-  const fiberRep=crossed.some(x=>x.kind==='cassette')&&ends.length===2?evaluatePath(b,segs,crossed,Math.min(portSpeed(ends[0].dev,ends[0].port),portSpeed(ends[1].dev,ends[1].port)),remapped):undefined;
+  const spd=(e:Ep)=>{const m=/^(.+)\/(\d)$/.exec(e.port);const lr=m?LANE_RATE.get(e.dev.id+'|'+m[1]):undefined;return lr?lr*1000:portSpeed(e.dev,e.port);};
+  const fiberRep=crossed.some(x=>x.kind==='cassette')&&ends.length===2?evaluatePath(b,segs,crossed,Math.min(spd(ends[0]),spd(ends[1])),remapped,bko):undefined;
+  if(bko&&bko.lanes&&bko.lane>bko.lanes){segs.forEach(x=>{if(x!==segs[segs.length-1])seen.add(x.id);});continue;} /* dark LC: no fibre behind it */
   segs.forEach(s=>seen.add(s.id));
   if(!ok||ends.length<2)continue;
   const det=segs.map(s=>linkDetail(b,s)),bad=det.find(x=>!x.up),hw=hwDown(ends[0].dev,ends[0].port)||hwDown(ends[1].dev,ends[1].port);
@@ -241,7 +248,7 @@ function buildLinks(b:Board){
   const bo=c.type?BREAKOUT[c.type]:undefined,head=bo?breakoutHead(b,c):undefined;
   if(bo&&head){const lane=`${head.port}/${c.lane??1}`;for(const e of ends)if(e.dev.id===head.device&&e.port===head.port)e.port=lane;}
   if(fiberRep)fiberReports.set(c.id,fiberRep);
-  links.push({id:c.id,cables:segs.map(s=>s.id),a:ends[0],b:ends[1],up:!bad&&!hw&&!fiberRep?.reason,reason:hw||(bad?bad.reason:fiberRep?.reason?fiberRep.reason:fiberRep&&fiberRep.marginDb<0.5?`${det[0].reason} Low optical margin through the cassettes (${fiberRep.marginDb} dB).`:det[0].reason),...(fiberRep&&!fiberRep.reason&&fiberRep.marginDb<0.5?{eff:0.97}:{}),speed:bo?bo.legRate*1000:Math.min(portSpeed(ends[0].dev,ends[0].port),portSpeed(ends[1].dev,ends[1].port)),stack:false});
+  links.push({id:c.id,cables:segs.map(s=>s.id),a:ends[0],b:ends[1],up:!bad&&!hw&&!fiberRep?.reason,reason:hw||(bad?bad.reason:fiberRep?.reason?fiberRep.reason:fiberRep&&fiberRep.marginDb<0.5?`${det[0].reason} Low optical margin through the cassettes (${fiberRep.marginDb} dB).`:det[0].reason),...(fiberRep&&!fiberRep.reason&&fiberRep.marginDb<0.5?{eff:0.97}:{}),speed:bo?bo.legRate*1000:bko?Math.min(spd(ends[0]),spd(ends[1])):Math.min(portSpeed(ends[0].dev,ends[0].port),portSpeed(ends[1].dev,ends[1].port)),stack:false});
  }
  // copper: category/length auto-negotiation (down-shift; >100 m no link)
  const cabById=new Map(b.cables.map(x=>[x.id,x] as [string,typeof x]));for(const l of links){if(l.cables.length!==1)continue;const cb=cabById.get(l.cables[0]);if(!cb||cb.media!=='copper')continue;const ea=at(b,cb.a.device),eb=at(b,cb.b.device);if(typeof (cb as {lengthM?:number}).lengthM!=='number'&&ea?.site&&eb?.site&&ea.site!==eb.site)continue; /* world map distance between sites is not a cable length (provider circuit) */
@@ -366,18 +373,30 @@ function buildIfs(b:Board,peer:Ctx['peer']){
 }
 /** Stack neighbours: the legacy backplane flag plus StackWise/Virtual-Chassis stacking cables with carrier. */
 /** StackWise Virtual (Catalyst 9500/9400): two chassis in one SVL domain joined by up SVL links form one logical switch. */
-export type SvlCfg={domain:number|string;links:string[];dad?:string[];priority?:number;switchNumber?:number;recoveryExclude?:string[]};
+export type SvlCfg={domain:number|string;links:string[];dad?:string[];priority?:number;switchNumber?:number;recoveryExclude?:string[];/** enhanced-PAgP dual-active detection over these trusted channel-group ids */pagp?:{trust?:number[]};/** stay in recovery after the SVL heals until a manual reload */recoveryReloadDisable?:boolean};
+/** chassis that entered recovery with recovery-reload disabled: they stay shut until reloaded (power cycle) */
+const svlLatch=new Set<string>();
 export const svlOf=(d:Device)=>(d.net as {svl?:SvlCfg}|undefined)?.svl;
 export function svlState(b:Board,d:Device):{peer?:Device;formed:boolean;role:'active'|'standby'|'standalone';dualActive?:boolean;recovery?:boolean;reason:string}{
  const me=svlOf(d);if(!me?.links?.length||d.kind!=='switch')return {formed:false,role:'standalone',reason:'StackWise Virtual not configured'};
+ if(!deviceOnline(d)){svlLatch.delete(d.id);return {formed:false,role:'standalone',reason:'powered off'};}
  const peer=b.devices.find(x=>x.id!==d.id&&x.kind==='switch'&&String(svlOf(x)?.domain)===String(me.domain));if(!peer)return {formed:false,role:'standalone',reason:`no peer in SVL domain ${me.domain}`};
  const pr=(x:Device)=>svlOf(x)?.priority??1,first=pr(d)!==pr(peer)?pr(d)>pr(peer):macFor(d.id,'bridge')<macFor(peer.id,'bridge');
  if(!deviceOnline(peer))return {peer,formed:false,role:'active',reason:`peer ${peer.name} is down — running as a single chassis`};
  const between=(ports:string[]|undefined,peerPorts:string[]|undefined)=>b.cables.some(c=>{const e=c.a.device===d.id?[c.a,c.b]:c.b.device===d.id?[c.b,c.a]:undefined;return !!e&&e[1].device===peer.id&&(ports??[]).includes(e[0].port)&&(peerPorts??[]).includes(e[1].port)&&linkDetail(b,c).up&&!d.disabled.includes(e[0].port)&&!peer.disabled.includes(e[1].port);});
- if(between(me.links,svlOf(peer)!.links))return {peer,formed:true,role:first?'active':'standby',reason:`StackWise Virtual domain ${me.domain} up — one logical switch with ${peer.name}`};
+ const healed=between(me.links,svlOf(peer)!.links);
+ if(healed&&svlLatch.has(d.id))return {peer,formed:false,role:'standby',recovery:true,reason:'SVL restored, but recovery reload is disabled: this chassis stays in recovery mode until it is reloaded manually'};
+ if(healed)return {peer,formed:true,role:first?'active':'standby',reason:`StackWise Virtual domain ${me.domain} up — one logical switch with ${peer.name}`};
+ // enhanced PAgP: a trusted PAgP EtherChannel with members on both chassis to the same neighbour switch relays the active's ID
+ const pagpDad=(()=>{const tr=me.pagp?.trust??[],tp=svlOf(peer)!.pagp?.trust??[];if(!tr.length||!tp.length)return false;
+  const nbrs=(x:Device,ids:number[])=>new Set(b.cables.flatMap(c=>{const e=c.a.device===x.id?[c.a,c.b]:c.b.device===x.id?[c.b,c.a]:undefined;if(!e)return [];const g=x.net?.ifaces?.[e[0].port]?.channelGroup;
+   if(!g||!ids.includes(g.id)||!['desirable','auto'].includes(g.mode)||!linkDetail(b,c).up||x.disabled.includes(e[0].port))return [];const o=at(b,e[1].device);return o&&o.kind==='switch'&&deviceOnline(o)?[o.id]:[];}));
+  const a=nbrs(d,tr),z=nbrs(peer,tp);return [...a].some(x=>z.has(x));})();
  // SVL lost while both chassis run: fast-hello DAD tells the old standby to go into recovery mode (all non-excluded ports shut);
  // without DAD both stay active with the same identity (dual-active)
- if(between(me.dad,svlOf(peer)!.dad))return {peer,formed:false,role:first?'active':'standby',recovery:!first,reason:first?`SVL down: dual-active detected via fast-hello, ${peer.name} is in recovery mode`:'SVL down: dual-active detected via fast-hello — this chassis is in recovery mode (all non-excluded ports shut down)'};
+ const fh=between(me.dad,svlOf(peer)!.dad);
+ if(fh||pagpDad){const how=fh?'fast-hello':'enhanced PAgP';if(!first&&me.recoveryReloadDisable)svlLatch.add(d.id);
+  return {peer,formed:false,role:first?'active':'standby',recovery:!first,reason:first?`SVL down: dual-active detected via ${how}, ${peer.name} is in recovery mode`:`SVL down: dual-active detected via ${how} — this chassis is in recovery mode (all non-excluded ports shut down)`};}
  return {peer,formed:false,role:'active',dualActive:true,reason:'SVL down and no dual-active detection link: both chassis are active (dual-active) — MEC partners see two different switches'};}
 export function stackPeers(b:Board,d:Device):Device[]{const I=idx(b);if(d.kind!=='switch'||!deviceOnline(d))return [];const out:Device[]=[];
  {const sv=svlState(b,d);if(sv.formed&&sv.peer)out.push(sv.peer);}
@@ -879,7 +898,7 @@ export function stackMemberNumber(b:Board,deviceId:string):number{return stackOf
 export function buildCtx(b:Board):Ctx{return withBoardCache(b,()=>scopeMemo(b,'net:ctx',()=>{const r=dtpResolve(b);return buildCtxRaw(r);}));} /* DTP: dynamic ports take their negotiated mode first */ /* one build per board per scope: the signature JSON is the expensive part */
 function buildCtxRaw(b:Board):Ctx{
  useLanes(b);STACK_MASTER=new Map();STACK_NO=stackNumbers(b);
- const sig=specVersion()+'|'+JSON.stringify(b)+(haLast.size?'|ha:'+JSON.stringify([...haLast]):''); /* HA election without preempt depends on who was active before */const hit=memo.get(sig);if(hit&&hit.b===b)return hit;if(hit){hit.b=b;return hit;}
+ const sig=specVersion()+'|'+JSON.stringify(b)+(haLast.size?'|ha:'+JSON.stringify([...haLast]):'')+(svlLatch.size?'|svl:'+[...svlLatch].join(','):''); /* HA election without preempt depends on who was active before */const hit=memo.get(sig);if(hit&&hit.b===b)return hit;if(hit){hit.b=b;return hit;}
  const links=buildLinks(b),peer=new Map<string,{link:Link;peer:Ep}>(),stackPorts=new Map<string,string[]>(),errDisabled=new Set<string>();
  const {channels,memberUp,mlag}=bundleChannels(links);
  // BPDU guard: a guarded port that hears BPDUs from a switch port goes err-disabled.

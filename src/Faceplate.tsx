@@ -80,6 +80,16 @@ function JackShape({j,stat,plug,lod,legendInk,spec}:{j:Jack;stat?:PortStat;plug?
    {num&&<text x={j.x+j.w/2} y={j.y+j.h+4.4} textAnchor="middle" className="fp-portno" style={{fill:legendInk}}>{num}</text>}
   </g>;
  }
+ if(j.type==='mpo'){
+  // MPO adapter: black housing, key slot on top, aqua (UPC) insert; pinned (male) cassette sides show two guide pins.
+  const col=plug?.color,pinned=/pinned \(male\)/.test(j.label);
+  return <g className="jack jack-mpo"><rect x={j.x} y={j.y} width={j.w} height={j.h} rx=".8" fill="#121517" stroke="#4b5157" strokeWidth=".5"/>
+   <rect x={j.x+j.w/2-1.4} y={j.y-.9} width="2.8" height="1.2" rx=".3" fill="#4b5157"/>
+   {col?<rect x={j.x+j.w*.12} y={j.y+j.h*.2} width={j.w*.76} height={j.h*.6} rx=".5" fill={col} stroke="#0c2a30" strokeWidth=".3"/>:<rect x={j.x+j.w*.18} y={j.y+j.h*.32} width={j.w*.64} height={j.h*.36} rx=".3" fill="#2bb5c7"/>}
+   {!col&&lod>=2&&pinned&&<><circle cx={j.x+j.w*.12} cy={j.y+j.h/2} r=".55" fill="#d6dde2"/><circle cx={j.x+j.w*.88} cy={j.y+j.h/2} r=".55" fill="#d6dde2"/></>}
+   {num&&<text x={j.x+j.w/2} y={j.y+j.h+4.4} textAnchor="middle" className="fp-portno" style={{fill:legendInk}}>{num}</text>}
+  </g>;
+ }
  if(j.type==='usb')return <g><rect x={j.x} y={j.y} width={j.w} height={j.h} rx=".8" fill="#0d1013" stroke="#7d868d" strokeWidth=".5"/>{lod>=1&&<rect x={j.x+1} y={j.y+1.4} width={j.w-2} height={j.h*.35} fill="#2f6fd6"/>}</g>;
  return <g><rect x={j.x} y={j.y} width={j.w} height={j.h} rx="1" fill="#1b2024" stroke="#6b737a" strokeWidth=".5"/>{lod>=2&&Array.from({length:3},(_,k)=><circle key={k} cx={j.x+2.5+k*(j.w-5)/2} cy={j.y+j.h/2} r=".45" fill="#8a9298"/>)}</g>;
 }

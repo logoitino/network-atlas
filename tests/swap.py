@@ -1,6 +1,6 @@
 """Offline Chromium checks for hands-on swaps (swap bench + 3D poses) and the optics tray."""
 from pathlib import Path
-import json,os,time
+import json,os,re,time
 from playwright.sync_api import sync_playwright, expect
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -21,7 +21,7 @@ with sync_playwright() as p:
  expect(page.locator('.dnd-why')).to_contain_text('already seated')  # default SR optic is in the cage
  page.mouse.up();page.get_by_role('button',name='Close optics tray').click()
  # 3D bench: pulling PSU 1 runs the bench over the 3D view; the board changes at "cord out", not on click
- d=page.locator('[data-device]').first.bounding_box();page.mouse.click(d['x']+30,d['y']+d['height']*.6)
+ d=page.get_by_role('button',name=re.compile('^Select ')).first.bounding_box();page.mouse.click(d['x']+8,d['y']+d['height']/2)  # the chassis body, clear of any jack
  page.locator('select:has(option[value="3d"])').first.select_option('3d');page.wait_for_timeout(1500)
  page.evaluate("document.querySelectorAll('details').forEach(x=>x.open=true)")
  page.locator('.an-hw button',has_text='Remove').first.click()

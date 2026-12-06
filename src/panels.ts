@@ -8,8 +8,8 @@ import {deviceUnits} from './board.ts';
 /* Front/rear panel layouts shared by the 2D map, Data Center racks, cabling connectors and 3D meshes.
    Port counts, grouping and numbering follow each model's published faceplate; proportions are
    compressed so ports stay clickable. Only jacks with a `slot` are simulated lab interfaces. */
-export type JackType='rj45'|'sfp'|'qsfp'|'lc'|'usb'|'blank';
-export type Conn='QSFP+'|'PON'|'OSFP1600'|'OSFP'|'STACK'|'SFP56'|'RJ45'|'SFP'|'SFP+'|'SFP28'|'QSFP'|'QSFP28'|'QSFP56'|'QSFP-DD'|'LC'|'USB'|'management';
+export type JackType='rj45'|'sfp'|'qsfp'|'lc'|'mpo'|'usb'|'blank';
+export type Conn='QSFP+'|'PON'|'OSFP1600'|'OSFP'|'STACK'|'SFP56'|'RJ45'|'SFP'|'SFP+'|'SFP28'|'QSFP'|'QSFP28'|'QSFP56'|'QSFP-DD'|'LC'|'MPO'|'USB'|'management';
 export type Jack={/** Field-replaceable module bay this jack belongs to. */module?:string;/** Copper line rate in Gb/s when it differs from 1G (mGig 2.5/5/10). */rate?:number;x:number;y:number;w:number;h:number;type:JackType;conn:Conn;label:string;slot?:string;simulated?:boolean;/** Silkscreen legend printed by the jack when it differs from the derived one (e.g. 'WAN1', 'SFP3'). */legend?:string};
 export type Extra={kind:'psu'|'module'|'vent'|'screen'|'led'|'text'|'button'|'ground';x:number;y:number;w:number;h:number;fill?:string;text?:string;/** Name of the part (not drawn on the faceplate; text is). */label?:string};
 export type Shape='rack'|'laptop'|'tower'|'ap'|'disk'|'phone';
@@ -97,6 +97,8 @@ export function panelSpec(d:D,o?:{side?:PanelSide}):PanelSpec{
 const faceCache=new Map<string,PanelSpec>();
 function otherFace(d:D,s:PanelSpec,side:PanelSide):PanelSpec{
  const base={...s,view:side==='rear'?'Rear':'Front',jacks:[] as Jack[],extras:[] as Extra[],legend:undefined,poe:false};
+ // Vendor-exact rear layouts (rearFull): the model lists every rear part itself.
+ if(side==='rear'&&s.rearFull)return {...base,view:'Rear',jacks:[...(s.rearJacks??[])],extras:[...(s.rearExtras??[])],legend:s.rearExtras?.filter(e=>e.kind==='led').map(e=>e.label??'LED'),note:s.rearNote??'Rear panel.'};
  if(s.shape!=='rack')return {...base,extras:[{kind:'text',x:-s.w/4,y:-6,w:s.w/2,h:12,text:side==='rear'?'Rear · no ports':'Front · no ports'}],note:'This face has no network ports.'};
  // Passive panels and cable managers: the rear is cable termination (keystone backs / cassette MPO ports), never service jacks.
  if(d.kind==='patch'){
@@ -118,8 +120,6 @@ function otherFace(d:D,s:PanelSpec,side:PanelSide):PanelSpec{
  }
  // UniFi rack gear (UDM, USW, UNVR): no console or OOB port on the chassis — the rear carries only the AC inlet,
  // the DC backup input for UniFi Power Backup / USP-RPS, and fan vents (Ubiquiti manuals and tech specs).
- // Vendor-exact rear layouts (rearFull): the model lists every rear part itself.
- if(side==='rear'&&s.rearFull)return {...base,view:'Rear',jacks:[...(s.rearJacks??[])],extras:[...(s.rearExtras??[])],legend:s.rearExtras?.filter(e=>e.kind==='led').map(e=>e.label??'LED'),note:s.rearNote??'Rear panel.'};
  if(s.brand==='Ubiquiti'&&s.u>0){
   const dcIn=d.modelKey!=='unvr';
   const jk:Jack[]=[{x:W/2-ear-30,y:-5,w:12,h:9,type:'blank',conn:'management',label:'AC power inlet (IEC C14, 100–240 V)'},...(dcIn?[{x:W/2-ear-56,y:-4,w:14,h:7,type:'blank' as const,conn:'management' as const,label:'DC power input (UniFi Power Backup / USP-RPS)'}]:[])];
@@ -682,22 +682,29 @@ function newSpec2(m:string|undefined):PanelSpec|undefined{
 }
 
 /* ───────────── v29 structured cabling: keystone copper panels, fibre enclosures, cable managers ───────────── */
-Object.assign(MODEL_SLOTS,{'cat6a-24-stp':[],'cat6-48-utp':[],'fhd-1u-4cas':[],'mpo-2u-adapter':[],'hcm-1u':[],'hcm-2u':[]});
+Object.assign(MODEL_SLOTS,{'cat6a-24-stp':[],'cat6-48-utp':[],'cat6-24-fixed':[],'fhd-1u-4cas':[],'mpo-2u-adapter':[],'hcm-1u':[],'hcm-2u':[],'vcm-6in':[],'vcm-10in':[],'blank-1u-toolless':[],'blank-2u-toolless':[],'shelf-1u-cantilever':[]});
 /** Structured-cabling detail per patch model (wiring scheme, shielding, cassettes and polarity). */
 export const PATCH_SPEC:Record<string,{kind:'copper'|'fibre'|'manager';ports:number;wiring?:'T568A'|'T568B';shielded?:boolean;category?:string;cassettes?:{model:string;mpo:'MPO-12'|'MPO-24';lcDuplex:number;polarity:'A'|'B'|'C'}[];note:string;source?:string;approx?:boolean}>={
  'cch-01u':{kind:'fibre',ports:24,note:'Corning CCH-01U: 1U housing for CCH adapter panels (24 LC shown).'},
  'cat6a-24-stp':{kind:'copper',ports:24,wiring:'T568B',shielded:true,category:'Cat6A',note:'1U 24-port shielded keystone panel (F/UTP jacks, bonded to the rack ground bar).',approx:true},
  'cat6-48-utp':{kind:'copper',ports:48,wiring:'T568B',shielded:false,category:'Cat6',note:'2U 48-port unshielded keystone panel with rear cable-support bar.',approx:true},
- 'fhd-1u-4cas':{kind:'fibre',ports:24,cassettes:[1,2,3,4].map(()=>({model:'MPO-12 → 6 × LC duplex cassette (OS2/OM4)',mpo:'MPO-12' as const,lcDuplex:6,polarity:'B' as const})),note:'1U fibre enclosure with 4 cassettes: each MPO-12 trunk breaks out to 6 LC duplex adapters (24 LC duplex total). Front LC adapters are lab ports; rear MPO trunks are shown, not simulated.',approx:true},
- 'mpo-2u-adapter':{kind:'fibre',ports:0,note:'2U enclosure with 4 MPO adapter panels (6 MPO-12 key-up/key-down adapters each) for MPO trunk pass-through. MPO pass-through is shown, not simulated (run the MPO between the two QSFP cages).',approx:true},
- 'hcm-1u':{kind:'manager',ports:0,note:'1U horizontal cable manager with D-rings and cover.'},
- 'hcm-2u':{kind:'manager',ports:0,note:'2U horizontal cable manager with finger duct and hinged cover.'},
+ 'fhd-1u-4cas':{kind:'fibre',ports:28,cassettes:[1,2,3,4].map(()=>({model:'MPO-12 → 6 × LC duplex cassette (OS2/OM4)',mpo:'MPO-12' as const,lcDuplex:6,polarity:'B' as const})),note:'1U fibre enclosure with 4 cassettes: each rear MPO-12 (pinned cassette, key-up) breaks out to 6 LC duplex adapters on the front (24 LC duplex). Front Fo1–Fo24, rear Mpo1–Mpo4; cassette type (A/B) per hw.cassetteType.',approx:true},
+ 'mpo-2u-adapter':{kind:'fibre',ports:48,note:'2U enclosure with 4 MPO adapter panels (6 key-up/key-up MPO adapters each, 24 adapters): front Mpo1/3/5…, rear Mpo2/4/6… pass through in pairs. A pinned MPO must meet an unpinned MPO through each adapter.',approx:true},
+ 'cat6-24-fixed':{kind:'copper',ports:24,wiring:'T568B',shielded:false,category:'Cat6',note:'1U 24-port fixed Cat6 panel: printed circuit board with 110-style IDC punch-down blocks on the rear (T568A/B colour code on the label); ports cannot be swapped like keystones.',approx:true},
+ 'hcm-1u':{kind:'manager',ports:0,note:'Panduit NetManager NM1: 1RU dual-sided horizontal manager, finger duct with pass-through holes front and rear, hinged covers.',approx:true,source:'Panduit NetManager datasheet'},
+ 'hcm-2u':{kind:'manager',ports:0,note:'Panduit NetManager NM2: 2RU high-capacity dual-sided horizontal manager (88.9 × 482.6 × 332.7 mm), finger duct front and rear with hinged covers.',source:'Panduit NM2 (3.5 × 19.0 × 13.1 in.)'},
+ 'vcm-6in':{kind:'manager',ports:0,note:'Panduit PatchRunner 2: 6 in. (152 mm) wide dual-sided vertical manager mounted in the 0U channel between racks; front and rear fingers, hinged doors, bend-radius spools.',approx:true,source:'Panduit PatchRunner 2 Enhanced (PE2VSD06xx)'},
+ 'vcm-10in':{kind:'manager',ports:0,note:'Panduit PatchRunner 2: 10 in. (254 mm) wide dual-sided vertical manager for high-density patching.',approx:true,source:'Panduit PatchRunner 2 Enhanced (PE2VSD10xx)'},
+ 'blank-1u-toolless':{kind:'manager',ports:0,note:'APC AR8136BLK: 1U tool-less modular blanking panel; snaps into square-hole rails to stop hot-aisle air recirculating to the cold aisle.',source:'APC AR8136BLK product page'},
+ 'blank-2u-toolless':{kind:'manager',ports:0,note:'Two APC AR8136BLK 1U tool-less blanking modules filling 2U.',source:'APC AR8136BLK product page'},
+ 'shelf-1u-cantilever':{kind:'manager',ports:0,note:'Tripp Lite SRSHELF2P1U: 1U vented cantilever (2-post front-mount) fixed shelf, 18.1 kg capacity, 305 mm deep — stand desktop units (UCG-Max, UX7, home routers) on it.',source:'Tripp Lite SRSHELF2P1U'},
 };
 function patchSpec2(m:string|undefined):PanelSpec|undefined{
  switch(m){
   case 'cat6a-24-stp':{
    const jacks:Jack[]=Array.from({length:24},(_,i):Jack=>({x:-134+i*10.6+Math.floor(i/6)*5,y:-4,w:8.4,h:8,type:'rj45',conn:'RJ45',label:`Port ${String(i+1).padStart(2,'0')} · Cat6A F/UTP keystone (T568B)`,legend:String(i+1)}));
-   return rack({u:1,body:'#2a2e32',bezel:'#4b5157',ink:'#e9eef0',brand:'Keystone',model:'24-port Cat6A shielded patch panel',view:'Front',jacks,extras:[{kind:'text',x:-150,y:-14,w:30,h:6,text:'CAT6A STP'},{kind:'text',x:-150,y:8,w:30,h:5,text:'T568B'}],fans:0,note:PATCH_SPEC['cat6a-24-stp'].note});
+   return rack({u:1,body:'#2a2e32',bezel:'#4b5157',ink:'#e9eef0',brand:'Keystone',model:'24-port Cat6A shielded patch panel',view:'Front',jacks,extras:[{kind:'text',x:-150,y:-14,w:30,h:6,text:'CAT6A STP'},{kind:'text',x:-150,y:8,w:30,h:5,text:'T568B'},{kind:'module',x:-134,y:-14,w:270,h:5,fill:'#f2f2ee',text:'',label:'write-on port label strip'}],fans:0,note:PATCH_SPEC['cat6a-24-stp'].note,
+    rearFull:true,rearJacks:[],rearExtras:[...Array.from({length:24},(_,i):Extra=>({kind:'module',x:134-(i*10.6+Math.floor(i/6)*5)-8.4,y:-6,w:8.4,h:10,fill:'#b8bec3',text:'',label:`keystone ${i+1} rear (shielded F/UTP, cable clamp)`})),{kind:'module',x:-150,y:12,w:300,h:4,fill:'#b87333',text:'',label:'ground bar (bonds every keystone shield)'},{kind:'ground',x:150,y:-4,w:7,h:7,fill:'#b87333',text:'⏚'}],rearNote:'Rear: 24 shielded keystones bonded to a copper ground bar with a lug to the rack TGB (TIA-607).'});
   }
   case 'cat6-48-utp':{
    const jacks:Jack[]=Array.from({length:48},(_,i):Jack=>{const row=Math.floor(i/24),c=i%24;return {x:-134+c*10.6+Math.floor(c/6)*5,y:row?6:-16,w:8.4,h:8,type:'rj45',conn:'RJ45',label:`Port ${String(i+1).padStart(2,'0')} · Cat6 U/UTP keystone (T568B)`,legend:String(i+1)};});
@@ -706,18 +713,52 @@ function patchSpec2(m:string|undefined):PanelSpec|undefined{
   case 'fhd-1u-4cas':{
    const jacks:Jack[]=[],extras:Extra[]=[];
    for(let c=0;c<4;c++){extras.push({kind:'module',x:-150+c*76,y:-14,w:72,h:28,fill:'#30363c',text:`Cassette ${c+1}`});
-    for(let k=0;k<6;k++){const n=c*6+k+1;jacks.push({x:-146+c*76+k*11.2,y:-4,w:9,h:8,type:'lc',conn:'LC',label:`C${c+1}-${k+1} · LC duplex (cassette ${c+1}, MPO-12 Method B)`,legend:`${n}`});}}
-   return rack({u:1,body:'#1c1f22',bezel:'#3b4045',ink:'#e9eef0',brand:'Fibre enclosure',model:'1U · 4 × MPO-12 cassettes · 24 LC duplex',view:'Front',jacks,extras,fans:0,note:PATCH_SPEC['fhd-1u-4cas'].note});
+    for(let k=0;k<6;k++){const n=c*6+k+1;jacks.push({x:-146+c*76+k*11.2,y:-4,w:9,h:8,type:'lc',conn:'LC',label:`C${c+1}-${k+1} · LC duplex (cassette ${c+1} position ${k+1})`,legend:`${n}`,slot:`Fo${n}`});}}
+   // Rear: each cassette's MPO-12 adapter (pinned / male cassette side, key-up), seen from the rear so cassette 1 is on the right.
+   const rearJacks:Jack[]=[],rearExtras:Extra[]=[];
+   for(let c=0;c<4;c++){const cx=150-c*76-36;rearExtras.push({kind:'module',x:cx-36,y:-14,w:72,h:28,fill:'#30363c',text:`Cassette ${c+1}`,label:`Cassette ${c+1} rear`});
+    rearJacks.push({x:cx-9,y:-4,w:18,h:7,type:'mpo',conn:'MPO',label:`Cassette ${c+1} rear · MPO-12 adapter, pinned (male) cassette, key-up · serves Fo${c*6+1}–Fo${c*6+6}`,legend:`MPO ${c+1}`,slot:`Mpo${c+1}`});}
+   return rack({u:1,body:'#1c1f22',bezel:'#3b4045',ink:'#e9eef0',brand:'Fibre enclosure',model:'1U · 4 × MPO-12 cassettes · 24 LC duplex',view:'Front',jacks,extras,fans:0,note:PATCH_SPEC['fhd-1u-4cas'].note,rearFull:true,rearJacks,rearExtras,rearNote:'Rear: four cassette MPO-12 adapters (pinned cassettes, key-up). Plug unpinned (female) MPO-12 trunks here; each cassette breaks out to 6 LC duplex positions on the front.'});
   }
   case 'mpo-2u-adapter':{
    const jacks:Jack[]=[],extras:Extra[]=[];
    for(let p=0;p<4;p++){extras.push({kind:'module',x:-150+p*76,y:-34,w:72,h:68,fill:'#2b3036',text:`Adapter panel ${p+1}`});
-    for(let k=0;k<6;k++)jacks.push({x:-144+p*76+(k%3)*22,y:-20+Math.floor(k/3)*22,w:16,h:8,type:'blank',conn:'management',label:`P${p+1}-${k+1} · MPO-12 adapter (key-up/key-down, Type B)`,legend:`${k+1}`});}
-   return rack({u:2,body:'#1c1f22',bezel:'#3b4045',ink:'#e9eef0',brand:'Fibre enclosure',model:'2U · 4 MPO adapter panels (24 × MPO-12)',view:'Front',jacks,extras,fans:0,note:PATCH_SPEC['mpo-2u-adapter'].note});
+    for(let k=0;k<6;k++){const a=p*6+k+1;jacks.push({x:-144+p*76+(k%3)*22,y:-20+Math.floor(k/3)*22,w:16,h:8,type:'mpo',conn:'MPO',label:`P${p+1}-${k+1} front · MPO adapter ${a} (key-up to key-up, Type B) — passes through to rear Mpo${2*a}`,legend:`${k+1}`,slot:`Mpo${2*a-1}`});}}
+   // Rear: the other side of each adapter (pass-through pairs Mpo1↔Mpo2, Mpo3↔Mpo4 …), mirrored as seen from the rear.
+   const rearJacks:Jack[]=jacks.map((j,i):Jack=>({...j,x:-(j.x+j.w),label:`${j.label.split(' front')[0]} rear · MPO adapter ${i+1} — passes through to front Mpo${2*i+1}`,slot:`Mpo${2*i+2}`}));
+   const rearExtras:Extra[]=extras.map(e=>({...e,x:-(e.x+e.w),label:`${e.text} rear`}));
+   return rack({u:2,body:'#1c1f22',bezel:'#3b4045',ink:'#e9eef0',brand:'Fibre enclosure',model:'2U · 4 MPO adapter panels (24 × MPO-12)',view:'Front',jacks,extras,fans:0,note:PATCH_SPEC['mpo-2u-adapter'].note,rearFull:true,rearJacks,rearExtras,rearNote:'Rear: the far side of each MPO adapter (pass-through Mpo1↔Mpo2, Mpo3↔Mpo4 …). A pinned connector must meet an unpinned one through each adapter.'});
   }
   case 'hcm-1u':case 'hcm-2u':{
-   const u=m==='hcm-1u'?1:2,extras:Extra[]=[];for(let i=0;i<5;i++)extras.push({kind:'module',x:-130+i*58,y:-u*16,w:12,h:u*32,fill:'#202427',text:''});
-   return rack({u,body:'#15181a',bezel:'#2f3438',ink:'#cfd6da',brand:'Cable manager',model:`${u}U horizontal cable manager`,view:'Front',jacks:[],extras,fans:0,note:PATCH_SPEC[m].note});
+   // NetManager finger duct: a row of flexible fingers with pass-through holes behind, same on the rear (dual-sided).
+   const u=m==='hcm-1u'?1:2,H=u*44,extras:Extra[]=[];
+   for(let i=0;i<24;i++)extras.push({kind:'module',x:-150+i*12.6,y:-H/2+5,w:5,h:H-10,fill:'#0f1214',text:'',label:'finger'});
+   for(let i=0;i<4;i++)extras.push({kind:'module',x:-120+i*72,y:-4,w:22,h:8,fill:'#050607',text:'',label:'pass-through hole'});
+   extras.push({kind:'text',x:-160,y:-H/2+1,w:40,h:5,text:'PANDUIT'});
+   return rack({u,body:'#15181a',bezel:'#2f3438',ink:'#cfd6da',brand:'Panduit',model:`NetManager NM${u} · ${u}RU horizontal manager`,view:'Front',jacks:[],extras,fans:0,note:PATCH_SPEC[m].note,rearFull:true,rearJacks:[],rearExtras:extras.map(e=>({...e,x:-(e.x+e.w)})),rearNote:'Rear: the same finger duct (dual-sided manager).'});
+  }
+  case 'vcm-6in':case 'vcm-10in':{
+   // Vertical manager in the 0U channel: drawn like a 0U strip (w ≈ width, h = 45RU); fingers both sides, door hinge, spools.
+   const w=m==='vcm-6in'?60:96,h=600,extras:Extra[]=[];
+   for(let i=0;i<45;i++){extras.push({kind:'module',x:-w/2+2,y:-h/2+6+i*13,w:7,h:4,fill:'#0f1214',text:'',label:'finger'});extras.push({kind:'module',x:w/2-9,y:-h/2+6+i*13,w:7,h:4,fill:'#0f1214',text:'',label:'finger'});}
+   for(const y of [-200,0,200])extras.push({kind:'module',x:-10,y,w:20,h:20,fill:'#2b3035',text:'',label:'bend-radius spool'});
+   extras.push({kind:'text',x:-w/2+4,y:h/2-14,w:w-8,h:8,text:m==='vcm-6in'?'6 in.':'10 in.'});
+   return {w,h,u:0,shape:'rack',body:'#15181a',bezel:'#2f3438',ink:'#cfd6da',brand:'Panduit',model:`PatchRunner 2 · ${m==='vcm-6in'?'6':'10'} in. vertical manager`,view:'Front',jacks:[],extras,fans:0,note:PATCH_SPEC[m].note,rearFull:true,rearJacks:[],rearExtras:extras,rearNote:'Rear: the same fingers (dual-sided).'};
+  }
+  case 'blank-1u-toolless':case 'blank-2u-toolless':{
+   const u=m==='blank-1u-toolless'?1:2,H=u*44,extras:Extra[]=[];
+   for(let k=0;k<u;k++){const y=-H/2+k*44;extras.push({kind:'module',x:-168,y:y+12,w:6,h:20,fill:'#2b2f33',text:'',label:'tool-less latch'},{kind:'module',x:162,y:y+12,w:6,h:20,fill:'#2b2f33',text:'',label:'tool-less latch'});if(k)extras.push({kind:'module',x:-160,y,w:320,h:1,fill:'#0b0d0e',text:'',label:'module seam'});}
+   return rack({u,body:'#111315',bezel:'#1d2023',ink:'#9aa3a9',brand:'APC',model:u===1?'AR8136BLK · 1U tool-less blanking panel':'2 × AR8136BLK · 2U tool-less blanking',view:'Front',jacks:[],extras,fans:0,note:PATCH_SPEC[m].note,rearFull:true,rearJacks:[],rearExtras:[],rearNote:'Rear: back of the blanking panel (solid — no airflow path).'});
+  }
+  case 'shelf-1u-cantilever':{
+   const extras:Extra[]=[];for(let i=0;i<18;i++)extras.push({kind:'module',x:-140+i*16,y:-3,w:10,h:6,fill:'#050607',text:'',label:'vent slot'});
+   return rack({u:1,body:'#1a1d20',bezel:'#2c3135',ink:'#cfd6da',brand:'Tripp Lite',model:'SRSHELF2P1U · 1U vented cantilever shelf',view:'Front',jacks:[],extras,fans:0,note:PATCH_SPEC[m].note,rearFull:true,rearJacks:[],rearExtras:[],rearNote:'Rear: open (cantilever shelf, front-mounted only).'});
+  }
+  case 'cat6-24-fixed':{
+   const jacks:Jack[]=Array.from({length:24},(_,i):Jack=>({x:-134+i*10.6+Math.floor(i/6)*5,y:-2,w:8.4,h:8,type:'rj45',conn:'RJ45',label:`Port ${String(i+1).padStart(2,'0')} · Cat6 fixed (110 IDC rear, T568B)`,legend:String(i+1)}));
+   const extras:Extra[]=[{kind:'text',x:-150,y:-14,w:30,h:6,text:'CAT6'},{kind:'module',x:-134,y:-14,w:270,h:6,fill:'#f2f2ee',text:'',label:'write-on port label strip'}];
+   const rearExtras:Extra[]=Array.from({length:4},(_,k):Extra=>({kind:'module',x:-140+k*72,y:-12,w:64,h:22,fill:'#e8e6df',text:`110 IDC ${k*6+1}–${k*6+6}`,label:`110-style punch-down block, ports ${k*6+1}–${k*6+6} (T568A/B colour code)`}));
+   return rack({u:1,body:'#24282c',bezel:'#454b51',ink:'#e9eef0',brand:'Generic',model:'24-port Cat6 fixed punch-down panel',view:'Front',jacks,extras,fans:0,note:PATCH_SPEC['cat6-24-fixed'].note,rearFull:true,rearJacks:[],rearExtras:[...rearExtras,{kind:'module',x:-150,y:14,w:300,h:3,fill:'#9aa3a9',text:'',label:'rear cable-support bar'}],rearNote:'Rear: 110-style IDC punch-down blocks (T568A/B colour-coded) and a cable-support bar.'});
   }
  }
  return undefined;

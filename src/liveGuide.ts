@@ -103,8 +103,13 @@ export function acceptsCable(b:Board,e:Endpoint,type:CableType):Accept{
  }
  if(portMedium(d,e.port)!=='fiber')return {ok:false,reason:`${name} is a copper RJ-45 jack. ${CABLE_TYPES[type].label} plugs into transceiver cages or LC adapters.`};
  const cls=cageClass(d,e.port);
+ // MPO adapters (cassette rears, MPO adapter panels) take MPO trunks only.
+ if(conn==='MPO'){if(!type.startsWith('mpo'))return {ok:false,reason:`${name} is an MPO-12 adapter; ${CABLE_TYPES[type].label} needs an LC adapter or a transceiver cage. Plug an MPO trunk here.`};
+  if(type==='mpo16-om4')return {ok:false,reason:`${name} is an MPO-12 adapter; MPO-16 has an offset key and does not mate.`};
+  if(type==='mpo24-om4'&&/pinned \(male\)/.test(p?.label??''))return {ok:false,reason:`${name} is an MPO-12 cassette; an MPO-24 does not fit.`};
+  return {ok:true,reason:''};}
  if(QSFP_ONLY_CABLES.has(type)&&!cls){
-  if(d.kind==='patch')return {ok:false,reason:type.startsWith('mpo')?`${name} is a duplex LC adapter; MPO-12 trunks need an MPO cassette (not modeled). Run the MPO directly between the two QSFP cages.`:`Patch panels pass light only; ${CABLE_TYPES[type].label} runs directly between two QSFP cages.`};
+  if(d.kind==='patch')return {ok:false,reason:type.startsWith('mpo')?`${name} is a duplex LC adapter; plug MPO trunks into a cassette rear (Mpo1–Mpo4 on a cassette enclosure) or an MPO adapter panel, or run the MPO directly between the two QSFP cages.`:`Patch panels pass light only; ${CABLE_TYPES[type].label} runs directly between two QSFP cages.`};
   return {ok:false,reason:`${CABLE_TYPES[type].label} needs a QSFP cage; ${name} is ${conn==='SFP28'||conn==='SFP+'||conn==='SFP'?`an ${conn} cage`:conn??'not a cage'}.`};
  }
  if(cls){
