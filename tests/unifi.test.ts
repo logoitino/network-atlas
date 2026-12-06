@@ -86,3 +86,10 @@ test('UniFi catalog: every UniFi gateway, switch and AP is adopted and configure
     assert.deepEqual(ss.bands,apBands(d),`${ap.key}: SSID on the AP's own bands`);rows.push(`${ap.key}: ✓ SSID Home on ${ss.bands.join('/')} GHz`);}}}
  console.log(rows.join('\n'));
 });
+
+test('UniFi QA: no IOS boot/prompts/next steps on UniFi gear',async()=>{
+ const {bootLog,nextCommands,consoleStartCli,explainCommand,runLiveCli}=await import('../src/manage.ts');
+ const b=board([dev('router','u','UDM','udm-pro'),dev('switch','s','USW','usw-pro-24-poe'),dev('ap','a','AP','u7-pro')]);
+ for(const d of b.devices){const boot=bootLog(d).join('\n');assert.doesNotMatch(boot,/%LINK|%SYS|IOS|Press RETURN/,d.modelKey);const nx=nextCommands(b,d.id,consoleStartCli(d)).map(x=>x.cmd).join(' ');assert.doesNotMatch(nx,/configure terminal|enable|show ip interface brief/,d.modelKey);
+  assert.match(runLiveCli(b,d.id,consoleStartCli(d),'?').output,/UniFi/);assert.match(explainCommand(d,'info'),/adopted/);}
+});

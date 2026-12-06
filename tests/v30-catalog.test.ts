@@ -90,3 +90,14 @@ test('cables: MPO polarity, OM5/MPO-24, AEC, armored OSP, 800G breakouts; consol
  assert.match(cableTypeProblem({...blank(),devices:[w,v]},{device:'w',port:'Fo1'},{device:'v',port:'Fo1'},'console-usbc'),/service port/);
  assert.equal(CABLE_SPEC['pwr-l630-c19'].connectors[0].name,'NEMA L6-30P (circuit receptacle)');
 });
+
+test('v28 QA: real PSU PIDs, airflow choices only with variants, empty cages, cable tooltip, MPO polarity setter', async ()=>{
+ const {airflowOptions}=await import('../src/psuSpec.ts');const {psuBays}=await import('../src/hardware.ts');const {cableTooltip}=await import('../src/cableSpec.ts');const {setCablePolarity,mpoPolarityChoices}=await import('../src/cabling.ts');
+ const k=dev('k','switch','c9407r');assert.equal(new Set(airflowOptions(k,'psu').map(o=>o.dir)).size,1);assert.equal(airflowOptions(k,'psu')[0].pid,'C9400-PWR-3200AC');
+ const bad={...k,hw:{psus:[{slot:1,installed:true,model:'PSU · port-side exhaust'}]}} as Device;assert.equal(psuBays(bad)[0].model,'C9400-PWR-3200AC');
+ assert.ok(new Set(airflowOptions(dev('n','switch','arista-7060x6-64pe'),'psu').map(o=>o.dir)).size>=2);
+ const x=dev('x','switch','arista-7060x6-64pe');assert.equal(portStat({...blank(),devices:[x]},x,'Fo1').dom,undefined);
+ assert.match(cableTooltip('om4-lc-lc'),/^OM4[^\n]*\nStandard: /);assert.equal(mpoPolarityChoices('om4-lc-lc').length,0);assert.equal(mpoPolarityChoices('mpo12-om4')[0].value,'B');
+ const w=dev('w','switch','wedge100s-32x'),v=dev('v','switch','wedge100s-32x',{id:'v'});let b={...blank(),devices:[{...w,optics:{Fo1:'SR4'}},{...v,optics:{Fo1:'SR4'}}]} as Board;b=plugCable(b,{device:'w',port:'Fo1'},{device:'v',port:'Fo1'},'mpo12-om4').board!;
+ const a=setCablePolarity(b,b.cables[0].id,'A');assert.equal(a.cables[0].polarity,'A');assert.equal(setCablePolarity(a,a.cables[0].id,'B').cables[0].polarity,undefined);
+});

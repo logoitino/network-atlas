@@ -20,7 +20,7 @@ export function liveFromBoard(b:Board,d:Device):ChassisLive{
  const map:Record<string,PortLive>={};
  for(const p of ports(d)){
   const c=b.cables.find(x=>(x.a.device===d.id&&x.a.port===p)||(x.b.device===d.id&&x.b.port===p));
-  map[p]={cabled:Boolean(c),up:c?carrier(b,c):false,disabled:d.disabled.includes(p),media:portMedium(d,p),optic:portOptic(d,p)};
+  map[p]={cabled:Boolean(c),up:c?carrier(b,c):false,disabled:d.disabled.includes(p),media:portMedium(d,p),optic:c||d.optics?.[p]?portOptic(d,p):'empty'};
  }
  const pb=psuBays(d),fb=fanBays(d);
  return {online:deviceOnline(d),ports:map,psus:pb.length?pb.map(x=>x.installed||Boolean(x.blank)):psuPair(d),psuBlank:pb.map(x=>Boolean(x.blank)),pulledFan:d.pulledFan,psuFailed:pb.map(x=>x.failed),fansOut:fb.filter(f=>!f.installed).map(f=>f.slot),fansFailed:fb.filter(f=>f.failed).map(f=>f.slot)};

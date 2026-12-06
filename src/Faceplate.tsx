@@ -74,7 +74,7 @@ function JackShape({j,stat,plug,lod,legendInk,spec}:{j:Jack;stat?:PortStat;plug?
 
 function plugFor(board:Board,device:Device,slot?:string):Plug|undefined{
  if(!slot)return;
- const c=cableAt(board,{device:device.id,port:slot}),opt=portMedium(device,slot)==='fiber'&&device.kind!=='patch'?portOptic(device,slot):undefined;
+ const c=cableAt(board,{device:device.id,port:slot}),opt=portMedium(device,slot)==='fiber'&&device.kind!=='patch'&&(c||device.optics?.[slot])?portOptic(device,slot):undefined;
  if(c){const col=CABLE_COL[c.type??c.media],ct=c.type??'';if(/dac/.test(ct)||/DAC/.test(opt??''))return {kind:'dac',color:col,tag:'DAC'};if(opt&&BAIL[opt])return {kind:'cable',color:col,bail:BAIL[opt],tag:opt.replace(/-\d+$/,'')};return {kind:'cable',color:col,tag:/cat6a/.test(ct)?'6A':/cat6/.test(ct)?'C6':/mpo/.test(ct)?'MPO':/aoc/.test(ct)?'AOC':undefined};}
  if(opt&&BAIL[opt])return {kind:'optic',color:'#0b0e10',bail:BAIL[opt],tag:opt.replace(/-\d+$/,'')};
  if(opt&&/DAC/.test(opt))return {kind:'dac',color:'#3d434a'};

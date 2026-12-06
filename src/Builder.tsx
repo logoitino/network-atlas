@@ -478,12 +478,12 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
    const box=(v:Device,cx:number,cy:number)=>{const ps=panelSpec(v);return [cx-ps.w/2-30,cy-ps.h/2-34,cx+ps.w/2+30,cy+ps.h/2+30];};
    const taken=board.devices.map(v=>box(v,v.x,v.y));
    for(let i=0;i<240;i++){
-    const px=300+(i%3)*400,py=120+Math.floor(i/3)*60,b=box(x,px,py);
+    const top=(()=>{try{return panelSpec(x).h/2+70;}catch{return 120;}})(),px=300+(i%3)*400,py=Math.max(120,top)+Math.floor(i/3)*60,b=box(x,px,py);
     if(!taken.some(t=>b[0]<t[2]&&b[2]>t[0]&&b[1]<t[3]&&b[3]>t[1])){x.x=px;x.y=py;break;}
    }
   }
   if(view==='dc'&&pos){const slot=rackSlotAt(x,pos.x,pos.y,board);if(typeof slot==='string')note(slot);else if(slot){x.rack=slot.rack;x.unit=slot.unit;}}
-  update({...board,devices:[...board.devices,x]},`${k==='router'?'Router interfaces start shut down, as on real IOS-XE — use no shutdown (Config tab or CLI). ':''}Added ${x.name}${x.rack?` in ${board.racks.find(r=>r.id===x.rack)?.name} at U${x.unit}`:''}. ${board.devices.length?'Drag from one of its port dots to another device to cable it.':'Add a second device, then drag between port dots to cable them.'}`);
+  update({...board,devices:[...board.devices,x]},`${k==='router'&&!isUnifi(x)?'Router interfaces start shut down, as on real IOS-XE — use no shutdown (Config tab or CLI). ':''}Added ${x.name}${x.rack?` in ${board.racks.find(r=>r.id===x.rack)?.name} at U${x.unit}`:''}. ${board.devices.length?'Drag from one of its port dots to another device to cable it.':'Add a second device, then drag between port dots to cable them.'}`);
   setPick(x.id);setConfigPort('');setChassisOpen(false);setPlacement('');setUnit('1');setFocus(null);
  }
  function add(){addDevice(kind);setTool('device');}
@@ -1193,7 +1193,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
     {pathFrom!==null&&!chassisOpen&&<div className="path-host"><PathInspector board={board} rt={rt} fromId={pathFrom||sel?.id} onChange={(nb,m)=>update(nb,m)} onFocus={id=>{select(id);zoomToDevice(id);}} onClose={()=>setPathFrom(null)}/></div>}
     {osiOpen&&!chassisOpen&&<OsiLens board={board} initialFrom={osiOpen.from} initialTo={osiOpen.to} onHighlight={id=>{select(id);zoomToDevice(id);}} onClose={()=>setOsiOpen(null)}/>}
     {exportOpen&&<ExportDialog date={new Date().toISOString().slice(0,10)} board={board} onProject={p=>update({...board,project:p},'Project details saved.')} onClose={()=>setExportOpen(false)}/>}
-    {explain&&!chassisOpen&&<ExplainPanel key={explain.kind==='cable'?explain.id:`${explain.e.device}:${explain.e.port}`} board={board} target={explain} onClose={()=>setExplain(null)}/>}
+    {explain&&!chassisOpen&&<ExplainPanel key={explain.kind==='cable'?explain.id:`${explain.e.device}:${explain.e.port}`} board={board} target={explain} onBoard={(nb,msg)=>update(nb,msg)} onClose={()=>setExplain(null)}/>}
     {showLegend&&show2D&&!chassisOpen&&!floorMode&&board.cables.length>0&&<div className="cable-legend" role="group" aria-label="Cable colour legend">
      <select aria-label="Colour cables by" value={cableMode} onChange={e=>setCableMode(e.target.value as CableColorMode)}><option value="type">Cable type</option><option value="vlan">VLAN</option><option value="speed">Speed</option><option value="status">Link status</option></select>
      <ul>{cableLegendItems(board,cableMode).slice(0,8).map(it=><li key={it.label}><svg width="22" height="8" aria-hidden="true"><line x1="1" y1="4" x2="21" y2="4" stroke={it.color} strokeWidth="3.5" strokeDasharray={it.dash} strokeLinecap="round"/></svg>{it.label}</li>)}</ul>

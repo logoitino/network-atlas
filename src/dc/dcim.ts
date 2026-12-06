@@ -184,7 +184,7 @@ export function dcimTelemetry(board:Board,site:Site|string,o:DcimOpts):Telemetry
  const utilityDown=Boolean(utilityFault),genStart=utilityFault?.startS??12,genOn=utilityDown&&since(utilityFault!,t)>=genStart&&genAvail>=genNeed;
  const ageYears=faults.filter(f=>f.kind==='battery-aging').reduce((a,f)=>Math.max(a,(f as {years:number}).years),0);
  const crahOut:CrahReading[]=[],hallOut:HallReading[]=[],rackOut:RackReading[]=[];
- const hallState=new Map<string,{supply:number;leak:number;cfmRatio:number;failNear:{x:number;y:number;since:number}[]}>();
+ const hallState=new Map<string,{supply:number;leak:number;cfmRatio:number;failNear:{x:number;y:number;since:number}[];tripped:boolean;trippedForS:number}>();
  for(const h of m.halls){
   const ws=work.filter(w=>w.p.hall===h),itKW=ws.reduce((a,w)=>a+w.outlets.reduce((b,x)=>b+x.watts,0),0)/1000;
   const liquid=(c?:string,rd?:boolean)=>liquidFraction(c,rd);
@@ -196,15 +196,20 @@ export function dcimTelemetry(board:Board,site:Site|string,o:DcimOpts):Telemetry
   // room temperature drift when heat exceeds cooling: dT/dt = (Q − C)/(m·cp), effective thermal mass ≈ 8× the air volume
   const vol=h.w*h.d*h.ceilingM,massKJ=vol*RHO*CP*8,deficit=Math.max(0,airKW-cap);
   const outageS=Math.max(0,...[...failedCrah.values()],crahDown?since(utilityFault!,t):0);
-  const rise=deficit>0?Math.min(25,deficit*Math.max(60,outageS)/massKJ):0;
+  // Energy balance: the room warms at deficit/mass until IT trips on inlet temperature (≈ 40 °C for servers), then the
+  // heat source is gone and the room relaxes toward ambient (τ ≈ 30 min). Devices stay off after a thermal trip.
+  const rate=deficit/massKJ,tripRise=Math.max(4,40-(h.supplyC??SUPPLY_SETPOINT_C)),tTrip=rate>0?tripRise/rate:Infinity,elapsed=Math.max(60,outageS);
+  const trippedHall=deficit>0&&elapsed>tTrip;
+  const rise=deficit<=0?0:trippedHall?Math.max(3,tripRise*Math.exp(-(elapsed-tTrip)/1800)):Math.min(25,rate*elapsed);
   const supply=dark?r1((h.supplyC??SUPPLY_SETPOINT_C)+3+6*Math.exp(-dark.sinceS/1800)):r1((h.supplyC??SUPPLY_SETPOINT_C)+rise),leak=LEAKAGE[h.containment];
   const cfmRatio=cfmNeed>0?cfmAvail/cfmNeed:2;
   const failNear=units.filter(x=>failedCrah.has(x.u.id)).map(x=>({x:x.u.x,y:x.u.y,since:failedCrah.get(x.u.id)!}));
-  hallState.set(h.id,{supply,leak,cfmRatio,failNear});
+  hallState.set(h.id,{supply,leak,cfmRatio,failNear,tripped:trippedHall,trippedForS:trippedHall?elapsed-tTrip:0});
   const dT=cfmAvail>0?airKW/(RHO*CP*cfmAvail*M3S_PER_CFM):0;
   for(const x of units){const share=x.ok&&cap>0?airKW*x.u.kW/cap:0;crahOut.push({id:x.u.id,hallId:h.id,ok:x.ok,kW:r1(share),loadPct:r0(share/x.u.kW*100),supplyC:x.ok?supply:r1(supply+dT),returnC:r1(supply+dT*(1+leak)+(h.containment==='none'?0:1.5)),cfm:x.ok?(x.spec?.cfm??x.u.kW*150):0});}
   hallOut.push({id:h.id,name:h.name,kW:r1(itKW),coolingKW:r1(airKW),capacityKW:cap,usedPct:cap?r0(airKW/cap*100):999,supplyC:supply,returnC:r1(supply+dT+leak*dT),leakage:leak,rows:[],hotSpots:[]});
-  if(deficit>0)alarm({id:`cool-${h.id}`,severity:'critical',source:h.name,message:`Cooling deficit ${r1(deficit)} kW: ${h.name} supply air rising ≈${r2(deficit*60/massKJ)} °C/min (now ${supply} °C).`,action:'Restore the failed CRAH / power, shed load, or open emergency ventilation.'});
+  if(trippedHall)alarm({id:`cool-${h.id}`,severity:'critical',source:h.name,message:`${h.name}: no cooling — IT tripped on inlet temperature ${r0((elapsed-tTrip)/60)} min ago; room relaxing toward ambient (${supply} °C).`,action:'Restore cooling (CRAH power / generators) before restarting equipment.'});
+  else if(deficit>0)alarm({id:`cool-${h.id}`,severity:'critical',source:h.name,message:`Cooling deficit ${r1(deficit)} kW: ${h.name} supply air rising ≈${r2(deficit*60/massKJ)} °C/min (now ${supply} °C).`,action:'Restore the failed CRAH / power, shed load, or open emergency ventilation.'});
  }
  // ── per rack thermal + device temps (+ throttling pass)
  const throttle=new Map<string,number>();
@@ -215,9 +220,9 @@ export function dcimTelemetry(board:Board,site:Site|string,o:DcimOpts):Telemetry
   const dT=airKW>0?airKW/(RHO*CP*Math.max(1,cfmNeeded)*M3S_PER_CFM):0;
   let leak=hs.leak+(noBlank.has(w.p.slot.rackId??'')?BLANKING_LEAK:0)+(w.p.slot.blanking===false||rackById.get(w.p.slot.rackId??'')?.blanking===false?BLANKING_LEAK*.6:0);
   if(w.p.slot.orientation==='front-hot')leak+=.6;
-  const anyCool=hs.cfmRatio>0,starve=anyCool&&hs.cfmRatio<1?(1-hs.cfmRatio)*6:0,maxAir=COOLING_TYPES[w.p.hall.coolingType].maxRackKW,over=cool==='air'&&kW>maxAir?(kW-maxAir)*.6:0;
+  const anyCool=hs.cfmRatio>0&&!hs.tripped,starve=anyCool&&hs.cfmRatio<1?(1-hs.cfmRatio)*6:0,maxAir=COOLING_TYPES[w.p.hall.coolingType].maxRackKW,over=cool==='air'&&kW>maxAir?(kW-maxAir)*.6:0;
   let near=0;if(anyCool){for(const f of hs.failNear){const dist=Math.hypot(r.x-f.x,r.y-f.y);near+=Math.max(0,1-dist/12)*Math.min(3,1+f.since/300);}near=Math.min(4,near);}
-  const inlet=r1(hs.supply+clamp(leak,0,.8)*dT/(1-clamp(leak,0,.8))+starve+over+near),strat=STRAT_C[w.p.hall.containment];
+  const inlet=hs.tripped?r1(hs.supply):r1(hs.supply+clamp(leak,0,.8)*dT/(1-clamp(leak,0,.8))+starve+over+near),strat=STRAT_C[w.p.hall.containment];
   const sensors={bottom:r1(inlet-.4),mid:inlet,top:r1(inlet+strat+leak*dT*.5)},exhaust=r1(inlet+dT);
   const units=rackById.get(w.p.slot.rackId??'')?.units??42;
   for(const d of w.dev){const dv=devById.get(d.id)!,pos=clamp((d.unit-1)/Math.max(1,units-1),0,1),devIn=r1(sensors.bottom+(sensors.top-sensors.bottom)*pos);
@@ -225,7 +230,8 @@ export function dcimTelemetry(board:Board,site:Site|string,o:DcimOpts):Telemetry
    const ddT=d.drawW>0?d.drawW/1000/(RHO*CP*flow*M3S_PER_CFM):0,lim=DEVICE_LIMITS[dv.kind];
    d.inletC=devIn;d.exhaustC=r1(devIn+Math.min(30,ddT));d.cpuC=d.online?r0(devIn+16+8*d.util+7*badFans):devIn;d.asicC=d.online?r0(devIn+24+14*d.util+11*badFans):devIn;
    const hot=Math.max(d.cpuC,d.asicC);
-   if(d.online&&(hot>=lim.shutdownC||devIn>=lim.maxInletC+5)){d.shutdown=true;d.online=false;d.alarms.push(`Thermal shutdown (${hot>=lim.shutdownC?`${hot} °C ≥ ${lim.shutdownC} °C`:`inlet ${devIn} °C`})`);}
+   if(d.online&&hs.tripped&&dv.kind!=='patch'){d.shutdown=true;d.online=false;d.alarms.push(`Thermal trip ${r0(hs.trippedForS/60)} min ago — stays off until cooling is restored and it is restarted`);}
+   else if(d.online&&(hot>=lim.shutdownC||devIn>=lim.maxInletC+5)){d.shutdown=true;d.online=false;d.alarms.push(`Thermal shutdown (${hot>=lim.shutdownC?`${hot} °C ≥ ${lim.shutdownC} °C`:`inlet ${devIn} °C`})`);}
    else if(d.online&&(hot>=lim.throttleC||devIn>lim.maxInletC)){throttle.set(d.id,.8);d.alarms.push(`Throttling (${hot} °C ≥ ${lim.throttleC} °C)`);}
    if(d.asicC>=85&&d.online)d.alarms.push(`ASIC ${d.asicC} °C above warning (85 °C)`);
   }
@@ -305,7 +311,7 @@ export function dcimTelemetry(board:Board,site:Site|string,o:DcimOpts):Telemetry
  const upsActive=Math.max(1,tp.multiplier===2?Math.floor(m.electrical.ups.count/2):m.electrical.ups.count),anyFeedLost=feeds.some(f=>f.lost);
  const perSide=tp.multiplier===2&&!anyFeedLost?itKW/2:itKW,upsFrac=perSide/(upsActive*ups.kW),upsEff=upsEfficiency(upsFrac),upsLoss=r1(itKW*(1/Math.max(.5,upsEff)-1));
  const health=ups.battery==='Li-ion'?Math.max(.6,1-.02*ageYears):ups.battery==='flywheel'?1:Math.max(.4,1-.06*ageYears);
- const runtime=r1(batteryRuntimeMin(ups.runtimeMin,upsActive*ups.kW,perSide)*health),blackout=utilityDown&&!genOn&&since(utilityFault!,t)/60>runtime,onBattery=utilityDown&&!genOn&&!blackout;
+ const runtime=r1(Math.min(999,batteryRuntimeMin(ups.runtimeMin,upsActive*ups.kW,Math.max(perSide,.01))*health)),blackout=utilityDown&&!genOn&&since(utilityFault!,t)/60>runtime,onBattery=utilityDown&&!genOn&&!blackout;
  const ch=CHILLERS.find(c=>c.key===m.mechanical.chiller.model)??CHILLERS[0],eco=ECONOMISERS.find(e=>e.key===m.mechanical.economiser),out=outdoorC(t);
  const ecoPct=eco&&eco.key!=='none'?clamp((SUPPLY_SETPOINT_C-4-out)/8,0,1)*(eco.freeHoursPct/100)*1.3:0;
  const heat=hallOut.reduce((a,h)=>a+h.coolingKW,0)+itKW*0+upsLoss,liquidHeat=rackOut.reduce((a,r)=>a,0)+Math.max(0,itKW-hallOut.reduce((a,h)=>a+h.coolingKW,0)/1.02);
@@ -422,7 +428,7 @@ function dcFactors(m:DcModel,racks:RackReading[],halls:HallReading[],crah:CrahRe
   {level:'Floor PDU main (300 kVA @ 208 V)',amps:Math.round(300000/(208*Math.sqrt(3))),kva:300},{level:`UPS output (${ups.kva} kVA @ 480 V)`,amps:Math.round(ups.kva*1000/(480*Math.sqrt(3))),kva:ups.kva},{level:'LV switchgear main (4000 A @ 480 V)',amps:4000,kva:kva(480,4000)}];
  const pairs=chain.slice(1).map((c,i)=>({down:chain[i].level,up:c.level,ratio:Math.round(c.kva/chain[i].kva*10)/10})),bad=pairs.filter(p=>p.ratio<2),okc=!bad.length;
  const coordination={chain,pairs,ok:okc,note:okc?'Every upstream device has ≥ 2:1 capacity over the one below (rule of thumb); confirm with time-current curves.':`Not selective: ${bad.map(p=>`${p.down.split(' (')[0]} → ${p.up.split(' (')[0]} only ${p.ratio}:1`).join('; ')}. A fault can trip the upstream device too — use electronic-trip breakers with zone-selective interlocking or re-rate.`};
- if(!okc)alarms.push({id:'coord',severity:'warn',source:'Power',message:`Breaker coordination: ${coordination.note.split('.')[0]}.`,action:'Review time-current curves; use electronic-trip breakers with zone-selective interlocking.'});
+ if(!okc)alarms.push({id:'coord',severity:'warn',source:'Power',message:`Breaker coordination: ${coordination.note.split(' A fault')[0]}`,action:'Review time-current curves; use electronic-trip breakers with zone-selective interlocking.'});
  const battery={healthPct:f.ups.healthPct,ageYears:f.ups.batteryAgeYears,runtimeMin:f.ups.runtimeMin,ratedMin:ups.runtimeMin,eol:f.ups.healthPct<80};
  if(battery.eol)alarms.push({id:'battery-eol',severity:'warn',source:'UPS batteries',message:`Batteries at ${battery.healthPct} % capacity (${battery.ageYears} yr): end of life below 80 %. Runtime now ${battery.runtimeMin} min.`,action:'Replace the strings (VRLA 4–5 yr design life; Li-ion 10–15 yr); run a discharge test.'});
  const generators={available:o.genAvail,needed:o.genNeed,failedToStart:o.genFail,ok:o.genAvail>=o.genNeed};
@@ -432,3 +438,6 @@ function dcFactors(m:DcModel,racks:RackReading[],halls:HallReading[],crah:CrahRe
  for(const x of flow)if(x.imbalancePct>=10&&x.worst)alarms.push({id:`flow-${x.cdu}`,severity:x.imbalancePct>=25?'critical':'warn',source:L(x.cdu),message:`TCS flow imbalance ${x.imbalancePct} %: ${x.worst.label} at ${x.worst.pct} % of design flow.`,action:'Check strainers / filters, balancing valves and quick-disconnects; re-balance the manifold.'});
  return {recirculation,bypass,condensation:cond,harmonics,coordination,battery,generators,flow,alarms};
 }
+
+/** Same kind + same target = the same fault (re-injecting it is a no-op). */
+export const faultKey=(f:Fault)=>{const x=f as Record<string,unknown>;return [f.kind,x.id,x.side,x.hallId,x.device,x.slot,x.rackId,x.cdu].filter(v=>v!==undefined).join('|');};

@@ -363,3 +363,13 @@ export function cableTypeProblem(b:Board,a:Endpoint,z:Endpoint,type:CableType):s
 export function cableCompatibilityProblem(b:Board,c:Cable):string{
  return inspectCableCompatibility(b,c).problem;
 }
+
+/** MPO polarity choices for a trunk (TIA-568.3-D); empty for other cable types. B is the default for parallel optics. */
+export const mpoPolarityChoices=(t:CableType|undefined):{value:'A'|'B'|'C';label:string;works:boolean}[]=>isMpoTrunk(t)?[
+ {value:'B',label:'Type B · key-up to key-up (parallel optics: SR4/DR4/SR8) — default',works:true},
+ {value:'A',label:'Type A · key-up to key-down (needs an A-to-A flip cord for parallel optics)',works:false},
+ {value:'C',label:'Type C · pair-flipped (duplex channels only; breaks parallel optics)',works:false}]:[];
+/** Set (or clear, with 'B') an MPO trunk's polarity; returns a new board. */
+export function setCablePolarity(b:Board,id:string,p:'A'|'B'|'C'):Board{
+ return {...b,cables:b.cables.map(c=>c.id!==id||!isMpoTrunk(c.type)?c:p==='B'?(({polarity:_p,...r})=>r)(c as Cable&{polarity?:string}) as Cable:{...c,polarity:p})};
+}

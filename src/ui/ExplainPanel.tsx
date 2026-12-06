@@ -1,3 +1,4 @@
+import {mpoPolarityChoices,setCablePolarity} from '../cabling';
 import {useRef,useState} from 'react';
 import type {Board,Endpoint} from '../board';
 import {explainCable,explainEndpoint,explainModule,type Explain} from '../explain';
@@ -18,7 +19,7 @@ function Section({ex,art,color}:{ex:Explain;art?:boolean;color?:string}){
 }
 
 /** Floating "why is it plugged in like this?" card: connector art, reasons, specs and install tips. */
-export function ExplainPanel({board,target,onClose}:{board:Board;target:{kind:'port';e:Endpoint}|{kind:'cable';id:string};onClose:()=>void}){
+export function ExplainPanel({board,target,onClose,onBoard}:{board:Board;target:{kind:'port';e:Endpoint}|{kind:'cable';id:string};onClose:()=>void;onBoard?:(b:Board,msg:string)=>void}){
  const cable=target.kind==='cable'?board.cables.find(c=>c.id===target.id):undefined;
  const [tab,setTab]=useState<'link'|'a'|'b'|'module'>(target.kind==='cable'?'link':'a');
  const [pos,setPos]=useState<{x:number;y:number}|null>(null);const drag=useRef<{dx:number;dy:number}|null>(null),box=useRef<HTMLElement>(null);
@@ -37,6 +38,7 @@ export function ExplainPanel({board,target,onClose}:{board:Board;target:{kind:'p
    onPointerMove={e=>{const d=drag.current;if(!d)return;setPos({x:Math.max(0,e.clientX-d.dx),y:Math.max(0,e.clientY-d.dy)});}} onPointerUp={()=>{drag.current=null;}}>
    <span className="lg-grip" aria-hidden="true">⋮⋮</span><div><strong>{head.title}</strong><small>{head.connector.name}{head.medium?` · ${head.medium}`:''}{target.kind==='cable'&&cable&&(cable as {label?:string}).label?` · Label ${(cable as {label?:string}).label}`:''}{target.kind==='cable'&&cable&&(cable as {lengthM?:number}).lengthM?` · ${(cable as {lengthM?:number}).lengthM} m`:''}</small></div><span className="lg-spacer"/><button onClick={onClose} aria-label="Close connection explainer">×</button>
   </header>
+  {target.kind==='cable'&&cable&&mpoPolarityChoices(cable.type).length>0&&onBoard&&<label className="ex-pol">MPO polarity <select value={(cable as {polarity?:string}).polarity??'B'} onChange={e=>onBoard(setCablePolarity(board,cable.id,e.target.value as 'A'|'B'|'C'),`MPO polarity set to Type ${e.target.value}`)}>{mpoPolarityChoices(cable.type).map(o=><option key={o.value} value={o.value}>{o.label}{o.works?'':' — no light on this link'}</option>)}</select></label>}
   <div className="pd-tabs ex-tabs" role="tablist">{tabs.filter(x=>x[2]).map(([k,l])=><button key={k} role="tab" aria-selected={cur[0]===k} onClick={()=>setTab(k)}>{l}</button>)}</div>
   <div className="ex-body"><Section ex={cur[2]!} art color={cable?JACKET[cable.type??'']:undefined}/></div>
  </section>;

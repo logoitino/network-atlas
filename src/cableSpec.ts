@@ -93,3 +93,9 @@ export function cableSpecLines(t:CableType):[string,string][]{
 }
 /** Gauge of a DAC of this length (SFF/vendor-typical). */
 export function dacAwg(t:CableType,lengthM:number):number|undefined{const r=CABLE_SPEC[t].awg?.byLengthM;return r?.find(x=>lengthM<=x.maxM)?.awg;}
+
+/** One-line-per-fact tooltip for a cable type (tray buttons, pickers): label, then the cableSpecLines facts. */
+export function cableTooltip(t:CableType):string{
+ const s=CABLE_SPEC[t];if(!s)return CABLE_TYPES[t]?.label??t;
+ return [s.label,...cableSpecLines(t).map(([k,v])=>`${k}: ${v}`)].join('\n');
+}

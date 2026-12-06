@@ -1,5 +1,6 @@
 /* CLI coaching: one-line "% Tip:" hints after errors, plain-English command explanations, and
    context-aware next-command suggestions. Pure functions over the board; never change config. */
+import {isUnifi,unifiRole} from './unifi.ts';
 import {at,type Board,type Device} from '../board.ts';
 import {portProfile} from '../switching.ts';
 import {cliName,longIf,flavorOf,extOf,orderedPorts,linkUp,mask2len,netOf,maskToWild,cableOn,type Flavor} from './common.ts';
@@ -243,6 +244,8 @@ const HOST_EX:Ex[]=[
 export function explainCommand(d:Device,line:string):string{
  const raw=line.trim().replace(/\s+/g,' ');if(!raw)return 'Type a command to see what it does.';
  const f=flavorOf(d);
+ if(isUnifi(d)){const U:[RegExp,string][]=[[/^info$/,'Shows the UniFi device model, firmware, IP and whether it is adopted (its inform URL). Read-only.'],[/^set-inform/,'Points the device at a UniFi Network controller (http://<gateway>:8080/inform) so it can be adopted; after adoption its whole configuration comes from the controller.'],[/^swctrl port show/,'Lists every switch port with link, speed, native/tagged VLANs and the port profile pushed by the controller.'],[/^swctrl poe show/,'Shows PoE mode, class and power per port.'],[/^swctrl vlan show/,'Shows which ports carry each network VLAN.'],[/^iwconfig/,'Lists the AP radios: one VAP per SSID per band (2.4/5/6 GHz) with its security.'],[/^wlanconfig/,'Lists associated Wi-Fi clients on that VAP.'],[/^ip (a|addr|route)/,'Linux view of the UniFi OS interfaces and routes (a bridge per network, WAN default routes).'],[/^ubnt-/,'UniFi system tool: hardware address, uptime, CPU temperature or device info.'],[/^mca-cli-op info/,'Same as info: adoption and firmware status.']];
+  for(const [re,t] of U)if(re.test(raw))return t;return `${d.name} runs UniFi firmware and is configured from the UniFi Network application (Config tab), not by CLI.`;}
  const tryEx=(list:Ex[],text:string)=>{for(const [re,fn] of list){const m=text.match(re);if(m)return fn(m,d);}return '';};
  if(f==='junos')return tryEx(JUNOS_EX,raw)||`\`${raw}\` is not a command this Junos lab understands — try \`?\`.`;
  if(f==='fboss')return tryEx(FBOSS_EX,raw)||`\`${raw}\` is not a command this FBOSS lab understands — try \`fboss2 --help\`.`;
@@ -261,6 +264,10 @@ export function nextCommands(board:Board,deviceId:string,session:CliSession):Nex
  const d=at(board,deviceId);if(!d)return [];const f:Flavor=flavorOf(d);const n=extOf(d);const last=(session.history??[]).at(-1)??'';
  const out:NextCmd[]=[];const add=(cmd:string,why:string)=>{if(out.length<5&&!out.some(x=>x.cmd===cmd))out.push({cmd,why});};
  if(session.setup){const st=session.setup.step;const ans:Record<number,NextCmd[]>={0:[{cmd:'yes',why:'run the setup wizard'},{cmd:'no',why:'skip it and configure by hand'}],1:[{cmd:'yes',why:'basic management setup'},{cmd:'no',why:'leave the wizard'}],2:[{cmd:'',why:`accept the default name [${d.kind==='router'?'Router':'Switch'}]`},{cmd:'SW1',why:'or type a hostname'}],3:[{cmd:'Class123',why:'enable secret (stored hashed)'}],4:[{cmd:'Enable123',why:'enable password — must differ from the secret'}],5:[{cmd:'Vty123',why:'password for telnet/ssh lines'}],6:[{cmd:'yes',why:'configure a management interface'},{cmd:'no',why:'skip the management interface'}],7:[{cmd:d.kind==='switch'?'Vlan1':cliName(d,orderedPorts(d)[0]),why:'interface for management'}],8:[{cmd:'10.0.0.2',why:'management IP address'}],9:[{cmd:'',why:'accept 255.255.255.0'}],10:[{cmd:'2',why:'save and exit (default)'},{cmd:'0',why:'go to the prompt without saving'},{cmd:'1',why:'start the questions again'}]};return ans[st]??[];}
+ if(isUnifi(d)){const r=unifiRole(d);const site=(d.net as {unifi?:unknown}|undefined)?.unifi;
+  if(r==='gateway')return [{cmd:'info',why:'UniFi OS, Network application and adoption status'},...(site?[]:[{cmd:'help',why:'set up the site in the Config tab (UniFi Network): networks, WiFi, WAN'}]),{cmd:'ip route',why:'WAN default route(s) and LAN networks'},{cmd:'ubnt-device-info summary',why:'model, firmware, serial'}];
+  if(r==='switch')return [{cmd:'info',why:'adoption state and inform URL'},{cmd:'swctrl port show',why:'link, speed, native/tagged VLANs and port profile per port'},{cmd:'swctrl poe show',why:'PoE mode and power per port'},{cmd:'set-inform http://192.168.1.1:8080/inform',why:'point the switch at the controller to adopt it'}];
+  return [{cmd:'info',why:'adoption state and inform URL'},{cmd:'iwconfig',why:'SSIDs broadcast per band'},{cmd:'wlanconfig ath0 list sta',why:'associated Wi-Fi clients'},{cmd:'set-inform http://192.168.1.1:8080/inform',why:'adopt the AP'}];}
  if(session.pending)return session.pending.stage==='user'?[{cmd:'admin',why:'the username configured on the target (username … secret …)'}]:[{cmd:'<password>',why:'the target\'s vty/line password or the user\'s secret'}];
  if(session.remote?.length){const hop=session.remote.at(-1)!;const inner=nextCommands({...board,devices:board.devices.map(x=>x.id===hop.deviceId?x:x)},hop.deviceId,hop.session);return [...inner.slice(0,4),{cmd:'exit',why:`close the ${hop.proto} session to ${hop.name}`}];}
  const ports=orderedPorts(d);const up=ports.filter(p=>linkUp(board,d,p)),down=ports.filter(p=>cableOn(board,d.id,p)&&!linkUp(board,d,p));

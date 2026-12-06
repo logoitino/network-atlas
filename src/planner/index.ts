@@ -2,6 +2,9 @@
    home, small business, commercial building, enterprise campus or data center — with a bill of
    materials, VLAN/IP plan, cabling plan, configuration steps and a fully cabled and configured board
    that is verified by DHCP and ping on a fresh simulation runtime. */
+import {designWifi,attachUnifi} from './wifi.ts';
+import {unifiRole} from '../cli/unifi.ts';
+import {addDcSite,adoptBoardRacks} from '../dc/model.ts';
 import {planHome,planSmall,planCampus,type Draft} from './campus.ts';
 import {planDataCenter} from './dc.ts';
 import {verify,type Check} from './verify.ts';
@@ -52,9 +55,17 @@ export function planNetwork(input:PlanRequest,opts:{unconfigured?:boolean}={}):P
   case 'enterprise':dr=planCampus(req,true);break;
   case 'data-center':{const d=planDataCenter(req);dr=d;extra=d.extra;break;}
  }
- enableDns(dr.k.b);secureMgmt(dr.k.b,req.tier);defaultLast(dr.k.b);
- const v=verify(layoutBoard(dr.k.b),dr.dhcp,dr.probes,extra);
- const board=markSaved(req.redundancy==='none'?v.board:installPsus(v.board));
+ enableDns(dr.k.b);secureMgmt(dr.k.b,req.tier);defaultLast(dr.k.b);designWifi(dr.k.b,req,dr.vlans);
+ // UniFi: the gateway hosts the UniFi Network site; home / SMB designs are the compiled site, larger ones carry it as the controller view
+ let v:ReturnType<typeof verify>|undefined;
+ if(dr.k.b.devices.some(d=>unifiRole(d)==='gateway')){
+  if(req.tier==='home'){const c=attachUnifi(dr.k.b,req,dr.vlans,true);const dh=dr.dhcp.filter(id=>c.board.devices.find(d=>d.id===id)?.net?.host?.mode!=='static');const t=verify(layoutBoard(c.board),dh,dr.probes,extra);
+   if(t.checks.every(x=>x.ok)){v=t;dr.dhcp=dh;dr.config.push('UniFi Network: networks, Wi-Fi and port profiles compiled from the site on the gateway.');}else dr.warnings.push(`UniFi site compile did not pass every check (${t.checks.filter(x=>!x.ok).map(x=>x.label).join('; ')}); the design keeps the planner configuration and stores the site for the UniFi Network screen.`);}
+  if(!v){const a=attachUnifi(dr.k.b,req,dr.vlans,false);dr.k.b=a.board;}
+ }
+ if(!v)v=verify(layoutBoard(dr.k.b),dr.dhcp,dr.probes,extra);
+ let board=markSaved(req.redundancy==='none'?v.board:installPsus(v.board));
+ if(req.tier==='data-center')board=dcFloor(board);
  const probeIps=dr.probes.map(p=>({label:p.label,from:p.from,expect:p.expect,ip:typeof p.to==='string'?p.to:addrOf(board,p.to.dev),...(typeof p.to!=='string'&&board.devices.find(d=>d.id===(p.to as {dev:string}).dev)?.net?.host?.mode==='dhcp'?{target:board.devices.find(d=>d.id===(p.to as {dev:string}).dev)!.name}:{})}));
  const guide=buildGuide(board,probeIps);
  return {title:dr.title,summary:dr.summary,topology:dr.topology,rationale:dr.rationale,bom:completeBom([...dr.k.bom.values()],board),vlans:dr.vlans,cabling:[...dr.k.cabling.values()],config:dr.config,warnings:[...new Set(dr.warnings)],scale:dr.scale,board:opts.unconfigured?factoryReset(board):board,checks:v.checks,buildGuide:guide,...(opts.unconfigured?{unconfigured:true}:{}),equipment:recommendEquipment(requestToRequirements(req)),layoutHint:req.tier==='data-center'?'racks':'rows'};
@@ -62,6 +73,11 @@ export function planNetwork(input:PlanRequest,opts:{unconfigured?:boolean}={}):P
 
 /** Out-of-the-box name resolution: every DNS server handed out by DHCP answers (local records) and forwards
    unknown names to the internet resolver (8.8.8.8 on the ISP node), like a home router / Windows DNS forwarder. */
+/** Data center: create the data-center Site with its floor plan and adopt the built racks into it (Data Center view). */
+function dcFloor(b:Board):Board{
+ try{const r=addDcSite(b,'Data center',{rowsPerHall:1,racksPerRow:1,maxBoardRacks:0,containment:'hot'});const x=adoptBoardRacks(r.board,r.siteId);
+  return {...x,racks:x.racks.map(k=>k.site?k:{...k,site:r.siteId})};}catch{return b;}
+}
 function enableDns(b:Board){
  const owns=(ip:string)=>b.devices.find(d=>{const n=d.net;if(!n)return false;return Object.values(n.ifaces??{}).some(f=>f.ip===ip||Object.values(f.sub??{}).some(x=>x.ip===ip))||Object.values(n.svis??{}).some(x=>x.ip===ip)||Object.values(n.loopbacks??{}).some(x=>x.ip===ip)||n.host?.ip===ip;});
  const upstream=owns('8.8.8.8')?'8.8.8.8':undefined;

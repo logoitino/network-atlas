@@ -87,7 +87,7 @@ export function runAppliance(b:Board,d:Device,session:CliSession,raw:string,rt?:
   if(line==='ubnt-device-info summary')return out([`Model:         ${String(d.modelKey)}`,`Serial:        ${serialOf(d,'')}`,`Firmware:      ${d.kind==='ap'?'6.6.77':'4.0.21'}`].join('\n'));
   if((m=line.match(/^ping (\S+)$/)))return ping(m[1],'linux');
   if(line==='help')return out('UniFi devices are configured from the UniFi Network application (controller).\nShell commands: info, set-inform <url>, ip a, ip route, ping <host>, ubnt-device-info summary');
-  return out(`-sh: ${line.split(' ')[0]}: not found\nTip: UniFi gear is controller-managed — adopt it with set-inform, then configure it in the Config tab.`);}
+  if(line==='?')return runAppliance(b,d,s,'help',rt);return out(`-sh: ${line.split(' ')[0]}: not found\nTip: ${unifiRole(d)==='gateway'?'this gateway hosts the UniFi Network application — configure networks, WiFi and WAN in the Config tab; type help for shell commands.':'UniFi gear is controller-managed — adopt it with set-inform, then configure it in the Config tab (UniFi Network).'}`);}
  const st=apStyle(d);
  if(st==='forti'){
   if(line==='cfg -s'){const c=n0.fapCfg??{};return out([`ADDR_MODE:=${h?.mode==='static'?'STATIC':'DHCP'}`,`AP_IPADDR:=${h?.ip??'192.168.1.2'}`,`AP_NETMASK:=${h?.mask??'255.255.255.0'}`,`IPGW:=${h?.gateway??'192.168.1.1'}`,`DNS_SERVER:=${h?.dns??'208.91.112.53'}`,`AC_DISCOVERY_TYPE:=${c.AC_DISCOVERY_TYPE??'0'}`,`AC_IPADDR_1:=${c.AC_IPADDR_1??''}`,`WTP_NAME:=${hostLabel(d)}`].join('\n'));}

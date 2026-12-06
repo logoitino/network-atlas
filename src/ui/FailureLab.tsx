@@ -1,3 +1,4 @@
+import {realPortName} from '../references';
 import {useMemo,useState} from 'react';
 import type {Board} from '../board';
 import {FAULT_CATALOG,faultsOf,injectFault,clearFault,catalogEntry,detectFor,type Cause,type FaultTarget,type CatalogEntry} from '../net/faults';
@@ -6,9 +7,10 @@ const LAYER:Record<number,string>={0:'Facility / power',1:'L1 physical',2:'L2 sw
 
 function targetsFor(b:Board,e:CatalogEntry):{label:string;t:FaultTarget}[]{
  const name=(id:string)=>b.devices.find(d=>d.id===id)?.name??id;
- if(e.needs==='cable')return b.cables.filter(c=>e.layer!==1||!/console|pwr-/.test(c.type??'')).filter(c=>!/dirty|bend|polarity|wavelength/.test(e.cause)||c.media==='fiber').map(c=>({label:`${name(c.a.device)} ${c.a.port} ↔ ${name(c.b.device)} ${c.b.port}`,t:{cable:c.id}}));
+ const pn=(id:string,port:string)=>{const d=b.devices.find(x=>x.id===id);try{return d?realPortName(d,port):port;}catch{return port;}};
+ if(e.needs==='cable')return b.cables.filter(c=>e.layer!==1||!/console|pwr-/.test(c.type??'')).filter(c=>!/dirty|bend|polarity|wavelength/.test(e.cause)||c.media==='fiber').map(c=>({label:`${name(c.a.device)} ${pn(c.a.device,c.a.port)} ↔ ${name(c.b.device)} ${pn(c.b.device,c.b.port)}`,t:{cable:c.id}}));
  if(e.needs==='rack')return b.racks.map(r=>({label:r.name,t:{rack:r.id}}));
- if(e.needs==='port')return b.cables.flatMap(c=>[c.a,c.b]).filter(x=>{const k=b.devices.find(d=>d.id===x.device)?.kind;return k==='switch'||k==='router'||k==='firewall';}).map(x=>({label:`${name(x.device)} ${x.port}`,t:{device:x.device,port:x.port}}));
+ if(e.needs==='port')return b.cables.flatMap(c=>[c.a,c.b]).filter(x=>{const k=b.devices.find(d=>d.id===x.device)?.kind;return k==='switch'||k==='router'||k==='firewall';}).map(x=>({label:`${name(x.device)} ${pn(x.device,x.port)}`,t:{device:x.device,port:x.port}}));
  const net=(k:string)=>k==='switch'||k==='router'||k==='firewall';
  const pool=b.devices.filter(d=>d.kind!=='patch'&&d.kind!=='power'&&!/^ISP|Internet|carrier/i.test(d.name));
  const want=/stp|mac-overflow|root|ecmp|ospf|bgp|nat|asym|microburst|mtu|udld|pfc/.test(e.cause)?pool.filter(d=>net(d.kind)):/dhcp/.test(e.cause)?pool.filter(d=>net(d.kind)||d.kind==='server'):/poe/.test(e.cause)?pool.filter(d=>d.kind==='switch'):/wifi/.test(e.cause)?pool.filter(d=>d.kind==='ap'||d.kind==='router'):/psu/.test(e.cause)?pool.filter(d=>d.kind!=='workstation'&&d.kind!=='phone'):pool;

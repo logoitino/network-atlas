@@ -124,6 +124,8 @@ function activeFaults(b:Board,ids:Set<string>,hopOf:(id:string)=>number):Failure
  const f=ns['faultsOf'];if(typeof f!=='function')return [];
  try{const list=(f as (b:Board)=>unknown)(b);if(!Array.isArray(list))return [];
   return (list as ActiveFault[]).filter(x=>x?.target&&(ids.has(x.target.device??'')||ids.has(x.target.cable??''))).map(x=>{const e=catalog().find(c=>c.cause===x.cause);const id=x.target.device??x.target.cable??'';
+   if((x as ActiveFault&{hidden?:boolean}).hidden){const sym=ns['symptomOf'];const t=typeof sym==='function'?String((sym as (b:Board,f:unknown)=>string)(b,x)):'Something is wrong on this path'; /* mystery fault: symptom only, never the cause or fix */
+    return {hop:hopOf(id),...(x.target.device?{deviceId:x.target.device}:{}),...(x.target.cable?{cableId:x.target.cable}:{}),layer:LAYER[e?.layer??1]??'L1',severity:'high' as const,title:t,detail:'Mystery fault: investigate with counters, logs and traceroute.',source:'engine' as const,active:true};}
    return {hop:hopOf(id),...(x.target.device?{deviceId:x.target.device}:{}),...(x.target.cable?{cableId:x.target.cable}:{}),layer:LAYER[e?.layer??1]??'L1',severity:'high' as const,title:`Active fault: ${e?.title??x.cause}`,detail:e?.rootCause??'Injected by the fault simulator.',source:'engine' as const,cause:x.cause,active:true,...(e?.symptoms?{symptoms:e.symptoms}:{}),...(e?.fix?{fix:e.fix}:{})};});}
  catch{return [];}
 }

@@ -151,15 +151,17 @@ export function xcvrType(d:Device,p:string,style:'ios'|'eos'|'nxos'|'aruba'|'jun
  const b=curBoard()??{version:1,devices:[d],racks:[],cables:[]} as unknown as Board;const st=portStat(b,d,p);const lab=String(panelSpec(d).jacks.find(j=>j.slot===p)?.label??'');
  if(portMedium(d,p)!=='fiber'){
   const sp=[...lab.matchAll(/(\d+(?:\.\d+)?)\s*(G|M)(?:bE|BASE-T|b)/gi)].map(m=>Number(m[1])*(m[2].toUpperCase()==='G'?1000:1));const max=Math.max(1000,...sp.filter(x=>x<=10000));
-  const g=max>=10000?'10':max>=5000?'5':max>=2500?'2.5':'';
+  const grp=(()=>{const gs=(specFor(d)?.ports??[]).filter((x:{connector:string})=>x.connector==='RJ45') as {count:number;speedsG:number[]}[];if(!gs.length)return 0;const cu=ports(d).filter(x=>portMedium(d,x)!=='fiber'&&!/^(Mg|Con|Sk)/.test(x));let i=cu.indexOf(p);for(const g2 of gs){if(i<g2.count)return Math.max(...g2.speedsG)*1000;i-=g2.count;}return 0;})();
+  const max2=Math.max(max,Math.min(10000,grp));
+  const g=max2>=10000?'10':max2>=5000?'5':max2>=2500?'2.5':'';
   if(style==='eos')return g?`${g}GBASE-T`:'10/100/1000';if(style==='aruba')return g?`${g==='2.5'?'2.5G':g+'G'}bT`:'1GbT';if(style==='nxos')return g?`${g}Gbase-T`:'1000base-T';
   return g?`100/1000/2.5G${+g>=5?'/5G':''}${+g>=10?'/10G':''}BaseTX`:st.connector==='RJ45'||st.connector==='—'?'10/100/1000BaseTX':st.connector;}
  const op=String(portOptic(d,p));const cab=b.cables?.some(c=>(c.a.device===d.id&&c.a.port===p)||(c.b.device===d.id&&c.b.port===p));
  if(op==='empty'||(!d.optics?.[p]&&!cab))return style==='eos'?'Not Present':style==='aruba'?'--':style==='nxos'?'--':'Not Present';
- const cage=String(st.connector??'SFP+').toUpperCase().replace('QSFP-DD800','QSFP-DD800');const m=op.match(/^(2x)?([A-Za-z]+?)(\d*)(?:-(\d+))?$/i);const twin=Boolean(m?.[1]);const fam=(m?.[2]??'SR').toUpperCase();const lanesInName=m?.[3]??'';
- const sp=Number(m?.[4])||Number(String(portTransceiverLabel(d,p)).match(/\((\d+) Gb\/s\)/)?.[1])||CAGE_G[cage]||10;
+ const cage=String(st.connector??'SFP+').toUpperCase().replace('QSFP-DD800','QSFP-DD800');const bidi=op.match(/^BIDI(\d+)?$/i);const m=bidi?null:op.match(/^(2x)?([A-Za-z]+?)(\d*)(?:-(\w+))?$/i);const twin=Boolean(m?.[1]);const fam=bidi?'SRBD':(m?.[2]??'SR').toUpperCase();const lanesInName=bidi?'':m?.[3]??'';
+ const sp=Number(bidi?.[1])||(/^\d+$/.test(m?.[4]??'')?Number(m![4]):0)||Number(String(portTransceiverLabel(d,p)).match(/\((\d+) Gb\/s\)/)?.[1])||CAGE_G[cage]||10;
  const multi=sp>=40&&!twin;const lanes=lanesInName||(multi?(sp>=800?'8':'4'):'');
- const med=fam==='DAC'?`CR${sp>=40?(sp>=800?'8':'4'):''}`:fam==='AOC'?`AOC`:`${fam}${lanes}`;
+ const med=fam==='SRBD'?'SRBD':fam==='DAC'?`CR${sp>=40?(sp>=800?'8':'4'):''}`:fam==='AOC'?`AOC`:`${fam}${lanes}`;
  if(style==='eos')return `${sp}GBASE-${twin?'2x':''}${med}`;
  if(style==='aruba')return `${cage.replace('-','')}${med}`;
  if(style==='junos')return `${sp}GBASE-${med}`;

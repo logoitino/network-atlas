@@ -6,7 +6,7 @@ import type {Board} from '../board.ts';
 import {CABINETS,CABINET_KEYS,COOLING_TYPES,COOLING_UNITS,TOPOLOGIES,TRAYS,TRAY_FILL_MAX_PCT,type CoolingType,type Topology,type TrayKind} from './catalog.ts';
 import {labelOf,crahRect,addCage,addDcSite,addRow,adoptBoardRacks,allSlots,autoRouteTrunks,calc,dcSite,ensureDc,issues,placeUnit,readDc,rowRect,setRedundancy,withDc,COLD_AISLE_M,HOT_AISLE_M,
  type DcCalc,type DcHall,type DcIssue,type DcModel,type Pt,type RackCalc,type Rect} from './model.ts';
-import {ClockBar,MonitorPanel,useDcimSim} from './DcMonitor.tsx';
+import {ClockBar,MonitorPanel,faultKey,faultLabel,useDcimSim} from './DcMonitor.tsx';
 import {CablingTab,FacilityTab} from './DcPanels.tsx';
 import {BringupPanel} from './DcBringup.tsx';
 import {allIssues} from './review.ts';
@@ -16,7 +16,7 @@ import {spaces} from './structured.ts';
 import {CDUS} from './catalog.ts';
 import './dc.css';
 
-export type DcFloorProps={board:Board;siteId:string;onChange:(b:Board,msg:string)=>void;onOpenRack:(rackId:string)=>void;onOpenDevice:(id:string)=>void;/** Optional: show the 3D hall toggle (lead passes DcHall3D). */render3D?:(hallId:string)=>ReactNode;/** Bring-up stage 9: open the planner build guide for this board. */onOpenGuide?:()=>void;/** Transient status line (fault injected, mode changed): '' clears the host's toast. */onMessage?:(msg:string)=>void};
+export type DcFloorProps={board:Board;siteId:string;onChange:(b:Board,msg:string)=>void;onOpenRack:(rackId:string)=>void;onOpenDevice:(id:string)=>void;/** Optional: show the 3D hall toggle (lead passes DcHall3D). */render3D?:(hallId:string)=>ReactNode;/** Pixels reserved on the left (e.g. a docked guide panel): the setup form, hint, clock bar and fit avoid them. */insetLeft?:number;/** Bring-up stage 9: open the planner build guide for this board. */onOpenGuide?:()=>void;/** Transient status line (fault injected, mode changed): '' clears the host's toast. */onMessage?:(msg:string)=>void};
 type Layer='power'|'cooling'|'liquid'|'cabling'|'facility'|'heat'|'weight';
 type Tool='select'|'hall'|'cage'|'crah'|'rpp'|'tray';
 const LAYERS:{id:Layer;label:string;swatch:string}[]=[{id:'power',label:'Power',swatch:'#d0473b'},{id:'cooling',label:'Cooling',swatch:'#2b7de9'},{id:'liquid',label:'Liquid (CDU / TCS)',swatch:'linear-gradient(90deg,#0ea5e9,#ef4444)'},{id:'cabling',label:'Cabling',swatch:'#e8b400'},{id:'facility',label:'Facility (entrances, grounding, security)',swatch:'#16a34a'},{id:'heat',label:'Airflow heat map',swatch:'linear-gradient(90deg,#3b82f6,#22c55e,#f59e0b,#ef4444)'},{id:'weight',label:'Floor weight',swatch:'linear-gradient(90deg,#e2e8f0,#7c3aed)'}];
@@ -28,16 +28,19 @@ const pct=(n:number)=>`${n} %`;
 export function DcFloor(p:DcFloorProps){
  const {board,siteId,onChange,onOpenRack,onOpenDevice,render3D}=p;
  const site=dcSite(board,siteId),model=readDc(site);
- if(!site||!model)return <DcSetup board={board} siteId={siteId} onChange={onChange}/>;
- return <DcEditor board={board} siteId={siteId} model={model} onChange={onChange} onOpenRack={onOpenRack} onOpenDevice={onOpenDevice} render3D={render3D} onMessage={p.onMessage} onOpenGuide={p.onOpenGuide}/>;
+ if(!site||!model)return <DcSetup board={board} siteId={siteId} onChange={onChange} insetLeft={p.insetLeft??0}/>;
+ return <DcEditor board={board} siteId={siteId} model={model} onChange={onChange} onOpenRack={onOpenRack} onOpenDevice={onOpenDevice} render3D={render3D} onMessage={p.onMessage} onOpenGuide={p.onOpenGuide} insetLeft={p.insetLeft}/>;
 }
 
-function DcSetup({board,siteId,onChange}:{board:Board;siteId:string;onChange:DcFloorProps['onChange']}){
- const site=dcSite(board,siteId);
+function DcSetup({board,siteId,onChange,insetLeft}:{board:Board;siteId:string;onChange:DcFloorProps['onChange'];insetLeft:number}){
+ const site=dcSite(board,siteId),placed=new Set((board.sites??[]).flatMap(x=>{const mm=readDc(x);return mm?allSlots(mm).map(p=>p.slot.rackId).filter(Boolean) as string[]:[];})),loose=board.racks.filter(r=>!placed.has(r.id)),rowsOf=[...new Set(loose.map(r=>r.row??'A'))].sort();
+ const adopt=()=>{const base=site?ensureDc(board,siteId,{rowsPerHall:1,racksPerRow:1,maxBoardRacks:0}):addDcSite(board,'Data center',{rowsPerHall:1,racksPerRow:1,maxBoardRacks:0,id:siteId}).board;const b=adoptBoardRacks(base,siteId);onChange(b,`Placed the board's ${loose.length} rack(s) on the floor in ${rowsOf.length} row(s) (${rowsOf.join(', ')}), with power, cooling and cabling sized to them.`);};
  const [o,setO]=useState({halls:1,rowsPerHall:4,racksPerRow:10,rackModel:'apc-ar3100',kWPerRack:8,containment:'hot' as const,redundancy:'2N' as Topology,coolingType:'crah-slab' as CoolingType});
  const set=(k:string,v:unknown)=>setO(x=>({...x,[k]:v}));
  const build=()=>{const b=site?ensureDc(board,siteId,o):addDcSite(board,'Data center',{...o,id:siteId}).board;onChange(b,`Built ${o.halls} hall(s), ${o.rowsPerHall*o.racksPerRow*o.halls} cabinet positions (${o.redundancy}).`);};
- return <div className="dc-setup"><h2>Construct a data center{site?` · ${site.name}`:''}</h2><p>Generate halls, cabinet rows, power chain, cooling and a fibre plant. Everything stays editable afterwards.</p>
+ return <div className="dc-setup-wrap" style={{paddingLeft:insetLeft}}><div className="dc-setup"><h2>Construct a data center{site?` · ${site.name}`:''}</h2>
+  {loose.length>0&&<div className="dc-adopt"><div><b>This board already has {loose.length} rack{loose.length>1?'s':''}</b><span>Rows {rowsOf.join(', ')} · {board.devices.filter(d=>loose.some(r=>r.id===d.rack)).length} devices. Put them on a data-hall floor (paired rows, containment, A/B power, cooling and trunks sized to the real gear).</span></div><button className="dc-primary" onClick={adopt}>Adopt the racks on this board</button></div>}
+  <p>{loose.length?'Or generate':'Generate'} halls, cabinet rows, power chain, cooling and a fibre plant. Everything stays editable afterwards.</p>
   <div className="dc-form">
    <label>Halls<input type="number" min={1} max={4} value={o.halls} onChange={e=>set('halls',+e.target.value)}/></label>
    <label>Rows per hall<input type="number" min={1} max={12} value={o.rowsPerHall} onChange={e=>set('rowsPerHall',+e.target.value)}/></label>
@@ -47,11 +50,11 @@ function DcSetup({board,siteId,onChange}:{board:Board;siteId:string;onChange:DcF
    <label>Containment<select value={o.containment} onChange={e=>set('containment',e.target.value)}><option value="hot">Hot aisle</option><option value="cold">Cold aisle</option><option value="none">None</option></select></label>
    <label>Redundancy<select value={o.redundancy} onChange={e=>set('redundancy',e.target.value)}>{Object.entries(TOPOLOGIES).map(([k,v])=><option key={k} value={k}>{v.label}</option>)}</select></label>
    <label>Cooling<select value={o.coolingType} onChange={e=>set('coolingType',e.target.value)}>{Object.entries(COOLING_TYPES).map(([k,v])=><option key={k} value={k}>{v.label}</option>)}</select></label>
-  </div><button className="dc-primary" onClick={build}>Build data center</button>
-  {board.racks.length>=48&&<p className="dc-note">The board already holds 48 racks: new positions are planned (not built) until racks are freed.</p>}</div>;
+  </div><button className={loose.length?'dc-secondary':'dc-primary'} onClick={build}>{loose.length?'Build a new hall instead':'Build data center'}</button>
+  {board.racks.length>=48&&<p className="dc-note">The board already holds 48 racks: new positions are planned (not built) until racks are freed.</p>}</div></div>;
 }
 
-function DcEditor({board,siteId,model,onChange,onOpenRack,onOpenDevice,render3D,onMessage,onOpenGuide}:DcFloorProps&{model:DcModel}){
+function DcEditor({board,siteId,model,onChange,onOpenRack,onOpenDevice,render3D,onMessage,onOpenGuide,insetLeft=0}:DcFloorProps&{model:DcModel}){
  const site=dcSite(board,siteId)!;
  const c=useMemo(()=>calc(board,siteId),[board,siteId])!,iss=useMemo(()=>allIssues(board,siteId,c),[board,siteId,c]),spc=useMemo(()=>new Map(spaces(board,siteId).map(x=>[x.slotId,x.kind])),[board,siteId]);
  const [layers,setLayers]=useState<Set<Layer>>(()=>new Set<Layer>(['power','cooling','cabling']));
@@ -67,7 +70,7 @@ function DcEditor({board,siteId,model,onChange,onOpenRack,onOpenDevice,render3D,
  const [show3D,setShow3D]=useState(false);
  const [notice,setNotice]=useState('');
  const [mode,setMode]=useState<'design'|'monitor'|'bringup'>('design');
- const sim0=useDcimSim(board,siteId,mode==='monitor'),sim={...sim0,addFault:(f:import('./dcim.ts').Fault)=>{sim0.addFault(f);onMessage?.(`Fault injected: ${f.kind.replace(/-/g,' ')}${'id' in f?` · ${labelOf(model,f.id)}`:''}${'side' in f?` · feed ${f.side}`:''} — press ▶ to watch the response.`);},clearFaults:()=>{sim0.clearFaults();onMessage?.('All faults cleared.');}},live=mode==='monitor'?new Map(sim.tel.racks.map(r=>[r.slotId,r])):undefined;
+ const sim0=useDcimSim(board,siteId,mode==='monitor'),sim={...sim0,addFault:(f:import('./dcim.ts').Fault)=>{const dup=sim0.faults.some(y=>faultKey(y)===faultKey(f));sim0.addFault(f);onMessage?.(dup?`Already active: ${faultLabel(f,board,sim0,id=>labelOf(model,id))}.`:`Fault injected: ${faultLabel(f,board,sim0,id=>labelOf(model,id))} — press ▶ to watch the response.`);},clearFaults:()=>{sim0.clearFaults();onMessage?.('All faults cleared.');}},live=mode==='monitor'?new Map(sim.tel.racks.map(r=>[r.slotId,r])):undefined;
  const [legendOpen,setLegendOpen]=useState(false);
  const [panelOpen,setPanelOpen]=useState(true);
  const svgRef=useRef<SVGSVGElement>(null);
@@ -95,10 +98,10 @@ function DcEditor({board,siteId,model,onChange,onOpenRack,onOpenDevice,render3D,
  const finishTray=()=>{if(trayPts.length<2){setTrayPts([]);return;}const h=hallAt(trayPts[0])??hall;const pts=trayPts.map((p,i)=>i?[p[0],trayPts[i-1][1]===p[1]||trayPts[i-1][0]===p[0]?p[1]:p[1]] as Pt:p);
   change(withDc(board,siteId,m=>{m.halls.find(x=>x.id===h.id)!.trays.push({id:`tray-${trayKind}-${Date.now().toString(36)}`,kind:trayKind,path:pts,widthMm:TRAYS[trayKind].widthsMm[1]??TRAYS[trayKind].widthsMm[0],fillPct:0});}),`Drew ${TRAYS[trayKind].label}.`);setTrayPts([]);};
  const wheel=(e:React.WheelEvent)=>{const r=svgRef.current!.getBoundingClientRect(),mx=e.clientX-r.left,my=e.clientY-r.top,k=e.deltaY<0?1.15:1/1.15;setView(v=>{const s=Math.max(4,Math.min(120,v.s*k)),f=s/v.s;return {s,x:mx-(mx-v.x)*f,y:my-(my-v.y)*f};});};
- const fitTo=(b:Rect)=>{const el=svgRef.current;if(!el)return;const r=el.getBoundingClientRect(),top=44,pad=24,s=Math.min((r.width-2*pad)/b.w,(r.height-top-pad)/b.d);setView({s,x:(r.width-b.w*s)/2-b.x*s,y:top+Math.min(40,(r.height-top-pad-b.d*s)/2)-b.y*s});};
+ const fitTo=(b:Rect)=>{const el=svgRef.current;if(!el)return;const r=el.getBoundingClientRect(),top=mode==='monitor'?64:44,pad=24,left=insetLeft+pad,w=r.width-left-pad,s=Math.min(w/b.w,(r.height-top-pad)/b.d);setView({s,x:left+(w-b.w*s)/2-b.x*s,y:top+Math.min(40,(r.height-top-pad-b.d*s)/2)-b.y*s});};
  const bounds=(hs:DcHall[]):Rect=>{const x0=Math.min(...hs.map(h=>h.x)),y0=Math.min(...hs.map(h=>h.y)),x1=Math.max(...hs.map(h=>h.x+h.w)),y1=Math.max(...hs.map(h=>h.y+h.d));return {x:x0-.8,y:y0-1.4,w:x1-x0+1.6,d:y1-y0+2.2};};
  const fit=()=>hall&&fitTo(bounds([hall])),fitAll=()=>model.halls.length&&fitTo(bounds(model.halls)),fitSite=()=>fitTo({x:-1,y:-1,w:site.w+2,d:site.h+2});
- useEffect(()=>{fitAll();},[model.halls.length,panelOpen]); // eslint-disable-line react-hooks/exhaustive-deps
+ useEffect(()=>{fitAll();},[model.halls.length,panelOpen,mode,insetLeft]); // eslint-disable-line react-hooks/exhaustive-deps
  useEffect(()=>{const el=svgRef.current;if(!el)return;let w=el.clientWidth;const ro=new ResizeObserver(()=>{if(Math.abs(el.clientWidth-w)>40){w=el.clientWidth;fitAll();}});ro.observe(el);return()=>ro.disconnect();},[model.halls.length]); // eslint-disable-line react-hooks/exhaustive-deps
  const setHall=(fn:(h:DcHall)=>void,msg:string)=>change(withDc(board,siteId,m=>{const h=m.halls.find(x=>x.id===hall.id);if(h)fn(h);}),msg);
  const setSlot=(slotId:string,fn:(s:import('./model.ts').DcRackSlot)=>void,msg:string)=>change(withDc(board,siteId,m=>{const p=allSlots(m).find(x=>x.slot.id===slotId);if(p)fn(p.slot);}),msg);
@@ -138,7 +141,7 @@ function DcEditor({board,siteId,model,onChange,onOpenRack,onOpenDevice,render3D,
    {mode==='monitor'&&<div className="dc-group"><span className="dc-seg"><button onClick={fitAll}>Fit halls</button><button onClick={fit}>Hall</button><button onClick={fitSite}>Site</button></span>{render3D&&<button className={show3D?'on':''} onClick={()=>setShow3D(x=>!x)}>3D hall</button>}<button className={panelOpen?'on':''} onClick={()=>setPanelOpen(x=>!x)}>Panel</button></div>}
   </div>
   <div className="dc-body">
-   <div className="dc-canvas">
+   <div className="dc-canvas" style={{['--dc-inset' as string]:`${insetLeft}px`}}>
     {show3D&&render3D?<div className="dc-3d">{render3D(hall.id)}</div>:<>
     <svg ref={svgRef} className={`dc-svg tool-${tool}`} onPointerDown={down} onPointerMove={move} onPointerUp={up} onWheel={wheel} onDoubleClick={()=>tool==='tray'&&finishTray()}>
      <defs>

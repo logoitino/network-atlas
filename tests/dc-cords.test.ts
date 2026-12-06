@@ -38,3 +38,26 @@ test('Bring-up stage 7 checks every PSU is corded to A and B PDUs, with a fix',(
  assert.equal(ck().ok,true);for(const d of board.devices.filter(x=>x.kind==='server'))assert.deepEqual([...new Set(psuFeeds(board,d)!.map(f=>f.feed))].sort(),['A','B']);
  void allSlots;
 });
+import {dcimTelemetry as tel2} from '../src/dc/dcim.ts';
+import {faultKey} from '../src/dc/dcim.ts';
+test('total outage: after the batteries run out IT goes to 0 and the room relaxes; single outage alarm',()=>{
+ const {board:b0,siteId}=addDcSite(blank(),'DC',{rowsPerHall:2,racksPerRow:4,kWPerRack:8});const board={...b0,devices:[...b0.devices]};
+ for(let i=0;i<8;i++)for(let u=1;u<=20;u+=2)board.devices.push({...make('server',u),id:`s${i}-${u}`,name:`srv-${i}-${u}`,rack:board.racks[i].id,unit:u});
+ const T=50000,F=[{kind:'utility-loss' as const,at:T},{kind:'gen-start-fail' as const,units:9,at:T},{kind:'battery-aging' as const,years:5},{kind:'humidity-high' as const,dewC:21}];
+ const at=(m:number)=>tel2(board,siteId,{t:T+m*60,load:.8,faults:F});
+ const a=at(2),late=at(60),later=at(120);
+ assert.ok(a.facility.itKW>0&&a.facility.ups.onBattery);
+ assert.equal(late.facility.itKW,0);assert.ok(late.racks.every(r=>r.devices.every(d=>!d.online)));
+ assert.ok(Math.max(...later.racks.map(r=>r.inletC))<Math.max(...late.racks.map(r=>r.inletC))||Math.max(...later.racks.map(r=>r.inletC))<=30,'room relaxes');
+ assert.ok(later.factors!.condensation.minSurfaceC<60,'coldest surface is not rack exhaust');
+ for(const x of [a,late,later]){assert.ok(x.alarms.filter(y=>/^Utility lost|^Total outage/.test(y.message)).length<=1);assert.ok(!x.alarms.some(y=>/generators carrying 0 kW/.test(y.message)));}
+ // batteries exhausted case (small battery) → dark
+ const fast=[...F,{kind:'battery-aging' as const,years:12}],d=tel2(board,siteId,{t:T+400*60,load:1,faults:fast});
+ if(d.facility.ups.blackout){assert.equal(d.facility.itKW,0);assert.equal(d.util,0);assert.equal(d.alarms.filter(y=>y.id==='blackout').length,1);}
+});
+test('breaker coordination ratio and fault de-dup key',()=>{
+ const {board,siteId}=addDcSite(blank(),'DC',{rowsPerHall:2,racksPerRow:2,kWPerRack:8});const f=tel2(board,siteId,{t:0}).factors!.coordination;
+ assert.equal(f.pairs.length,4);assert.equal(f.ok,f.pairs.every(p=>p.ratio>=2));assert.ok(f.pairs.every(p=>p.ratio>0));
+ assert.ok(!f.ok&&/Not selective/.test(f.note),'300 kVA floor PDU under a 500 kVA UPS is only 1.7:1');
+ assert.equal(faultKey({kind:'crah-fail',id:'x',at:5}),faultKey({kind:'crah-fail',id:'x',at:9}));assert.notEqual(faultKey({kind:'crah-fail',id:'x'}),faultKey({kind:'crah-fail',id:'y'}));
+});

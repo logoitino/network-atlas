@@ -1,3 +1,4 @@
+import {psuSpec} from './psuSpec.ts';
 import type {Board,Cable,Device,Endpoint,Kind} from './board.ts';
 import {at} from './board.ts';
 import {cableLabel,inspectCableCompatibility,portOptic} from './cabling.ts';
@@ -49,7 +50,7 @@ function psuBaysRaw(d:Device):PsuBay[]{
  const p=powerProfile(d),key=d.modelKey??(d.kind==='firewall'&&!d.reference?'fpr-1140':'');let n=p.feed==='busbar'||p.feed==='adapter'||p.feed==='poe'||(FIXED_PSU.has(key)&&!d.psus)?0:hasDualPsu(d.kind)?Math.max(p.psuCount>=1?p.psuCount:2,1):p.psuCount;if(d.psus&&n<2&&hasDualPsu(d.kind))n=2;
  return Array.from({length:n},(_,i)=>{const slot=i+1,h=d.hw?.psus?.find(x=>x.slot===slot),legacy=slot<=2&&d.psus?Boolean(d.psus[slot-1]):true;
   const blank=!h&&!d.psus&&Boolean(DEFAULT_BLANK_PSU[d.modelKey??'']?.includes(slot));
-  const installed=h?h.installed:blank?false:legacy,failed=Boolean(h?.failed),unfed=Boolean(h?.unfed);return {slot,installed,failed,ok:installed&&!failed&&!unfed,...(unfed?{unfed:true}:{}),ratingW:p.psuW,...(h?.model&&!/^(PSU|Fan) ·/.test(h.model)||PSU_PID[key]?{model:h?.model&&!/^(PSU|Fan) ·/.test(h.model)?h.model:PSU_PID[key]}:{}),...(blank?{blank:true}:{})};});
+  const installed=h?h.installed:blank?false:legacy,failed=Boolean(h?.failed),unfed=Boolean(h?.unfed);return {slot,installed,failed,ok:installed&&!failed&&!unfed,...(unfed?{unfed:true}:{}),ratingW:p.psuW,...((()=>{const real=h?.model&&!/^(PSU|Fan) ·/.test(h.model)?h.model:PSU_PID[key]??(h?.model?psuSpec(d)?.pid:undefined);return real?{model:real}:{};})()),...(blank?{blank:true}:{})};});
 }
 /** Fan trays of this model with legacy d.pulledFan and d.hw.fans applied. */
 export function fanBays(d:Device):FanBay[]{

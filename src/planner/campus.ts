@@ -35,8 +35,9 @@ export function hasConn(d:Device,conn:string):boolean{return ports(d).some(p=>ja
 const mConn=(m:M,conn:string)=>hasConn({...make(m.kind,0),...(m.reference?{reference:m.reference}:{modelKey:m.modelKey})} as Device,conn);
 export function unifiKit(){
  const usw=cat('switch','usw-pro-24-poe');
- const gwHome=pickModel('router',/ucg-?(max|ultra)|cloud gateway/i,cat('router','udm-pro')),gwSfp=cat('router','udm-pro-max',cat('router','udm-pro'));
- return {gwHome,gw:mConn(gwSfp,'SFP+')?gwSfp:cat('router','udm-pro'),access:pickModel('switch',/usw-?pro-?max|pro max/i,usw),
+ // home: a gateway with Wi-Fi built in (UDR7 / UniFi Express 7); SMB: Cloud Gateway (UCG-Max) + U7 APs; commercial: UDM-Pro-Max (SFP+ to the cores)
+ const gwHome=cat('router','udr7',cat('router','ux7',cat('router','ucg-ultra',cat('router','udm-pro')))),gwSmb=cat('router','ucg-max',cat('router','udm-pro')),gwSfp=cat('router','udm-pro-max',cat('router','udm-pro'));
+ return {gwHome,gwSmb,gw:mConn(gwSfp,'SFP+')?gwSfp:cat('router','udm-pro'),access:pickModel('switch',/usw-?pro-?max|pro max/i,usw),
   agg:pickModel('switch',/aggregation|usw-?agg/i,cat('switch','c9500-48y4c')),ap:pickModel('ap',/\bu7|u7-?pro/i,cat('ap','u6-pro',cat('ap','cw9166i'))),
   nvr:pickModel('server',/^unvr$|unvr/i,cat('server','r660')),camera:pickModel('workstation',/^g5-|\bg5\b/i,{kind:'workstation',modelKey:'optiplex-7010t',label:'IP camera'})};
 }
@@ -50,7 +51,7 @@ export function campusModels(req:PlanRequest){
  const v=req.vendor??'cisco',t=req.tier,small=t==='home'||t==='small-business',low=req.budget==='low',high=req.budget==='high';
  const C9200L=cat('switch','c9200l-24p-4x'),C9300=cat('switch','c9300-48p');
  let access:M,ap:M,fw:M;
- if(v==='unifi'&&t!=='enterprise'){const u=unifiKit();access=u.access;ap=u.ap;fw=u.gw;}
+ if(v==='unifi'&&t!=='enterprise'){const u=unifiKit();access=u.access;ap=u.ap;fw=t==='small-business'?u.gwSmb:u.gw;}
  else if(t==='small-business'){
   if(v==='juniper'){access=cat('switch','ex2300-48p',cat('switch','ex4300-48p'));ap=cat('ap','cw9166i');fw=cat('firewall','fortigate-100f');}
   else if(v==='aruba'){access=cat('switch','cx6100-48g',cat('switch','cx6300m-48p'));ap=cat('ap','ap-635');fw=cat('firewall','fortigate-100f');}

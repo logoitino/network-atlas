@@ -152,3 +152,41 @@ test('vendor options: UniFi (home/SMB/commercial) and Arista (campus/DC) build, 
  for(const t of ['commercial','enterprise','data-center'] as NetworkTier[]){const p=planNetwork({...defaultRequest(t),vendor:'arista'});assert.deepEqual(p.checks.filter(c=>!c.ok).map(c=>c.label),[],`${t}/arista`);
   assert.ok(p.board.devices.some(d=>/arista/.test(String(d.modelKey))&&flavorOf(d)==='eos'),`${t}: Arista EOS gear`);}
 });
+
+test('career levels: "Do the rest for me" on every unconfigured build meets every objective (DC floor-plan objectives aside)',async()=>{
+ const {levelStatus,CAREER_LEVELS}=await import('../src/learn/career.ts');
+ for(const L of CAREER_LEVELS){const t=(L.start as {tier?:NetworkTier}).tier;if(!t)continue;
+  for(const vendor of t==='home'?[undefined,'unifi' as const]:[undefined]){
+   const u=planNetwork({...defaultRequest(t),...(vendor?{vendor}:{})},{unconfigured:true}),r=applyGuide(u.board,u.buildGuide!);
+   const st=levelStatus(r.board,undefined,L.id) as {objectives:{id:string;ok:boolean;detail:string}[]};
+   const bad=st.objectives.filter(o=>!o.ok&&!(t==='data-center'&&['pull-list','pue'].includes(o.id)));
+   assert.deepEqual(bad.map(o=>`${o.id}: ${o.detail}`),[],`${L.id}${vendor?`/${vendor}`:''}`);}
+ }
+ // home guide has the Wi-Fi + admin steps the 'secure' objective needs
+ const g=planNetwork(defaultRequest('home'),{unconfigured:true}).buildGuide!;
+ assert.ok(g.some(s=>/Wi-Fi — HOME/.test(s.title)&&s.ui!.some(l=>/WPA2\/WPA3/.test(l))&&s.ui!.some(l=>/VLAN 30/.test(l))&&s.apply));
+ assert.ok(g.some(s=>/change the admin password/.test(s.title)&&s.apply));
+});
+
+test('UniFi: the gateway carries the UniFi Network site (networks, Wi-Fi, port profiles); home is the compiled site; guide steps say "In UniFi Network"',async()=>{
+ const {unifiRole}=await import('../src/cli/unifi.ts');
+ const home=planNetwork({...defaultRequest('home'),vendor:'unifi'}),gw=home.board.devices.find(d=>unifiRole(d)==='gateway')!;
+ assert.match(String(gw.modelKey),/^(udr7|ux7)$/,'home gateway has Wi-Fi built in');
+ const site=(gw.net as {unifi?:{networks:{name:string;vlan:number}[];wifi:{name:string;security:string}[]}}).unifi!;
+ assert.deepEqual(site.networks.map(n=>n.vlan),[1,30]);assert.ok(site.wifi.every(w=>w.security!=='open')&&site.wifi.length===2);
+ assert.ok((gw.net as {unifiNotes?:unknown}).unifiNotes,'home design is the compiled UniFi site');
+ const sb=planNetwork({...defaultRequest('small-business'),vendor:'unifi'}),sgw=sb.board.devices.find(d=>unifiRole(d)==='gateway')!;
+ assert.equal(sgw.modelKey,'ucg-max');assert.ok(sb.board.devices.some(d=>/^u7/.test(String(d.modelKey))));
+ const ss=(sgw.net as {unifi?:{networks:unknown[];wifi:unknown[];profiles:unknown[];ports:Record<string,unknown>}}).unifi!;
+ assert.ok(ss.networks.length>=5&&ss.wifi.length>=2&&Object.keys(ss.ports).length>=1);
+ const com=planNetwork({...defaultRequest('commercial'),vendor:'unifi'});assert.ok(com.board.devices.some(d=>(d.net as {unifi?:unknown})?.unifi));
+ for(const p of [home,sb,com])assert.ok(p.buildGuide!.some(s=>/^In UniFi Network: /.test(s.title)&&s.apply));
+});
+
+test('data center build has a data-center site with the racks on its floor plan',async()=>{
+ const {dcSite,readDc,allSlots}=await import('../src/dc/model.ts');
+ const b=planNetwork(defaultRequest('data-center')).board,s=(b.sites??[]).find(x=>x.kind==='datacenter');assert.ok(s,'datacenter site');
+ const placed=new Set(allSlots(readDc(dcSite(b,s!.id)!)!).map(p=>p.slot.rackId).filter(Boolean));
+ assert.ok(b.racks.every(r=>placed.has(r.id)),'every built rack sits on the floor plan');
+ assert.ok(b.racks.every(r=>r.site===s!.id));
+});

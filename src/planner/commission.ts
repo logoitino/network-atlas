@@ -12,7 +12,7 @@ import {psuBays} from '../hardware.ts';
 import {linkTable} from '../path/linkTable.ts';
 import {linkBudget} from '../path/budget.ts';
 import {deviceModelLabel} from '../references.ts';
-import {bom,cablingSchedule} from '../export/data.ts';
+import {cablingSchedule} from '../export/data.ts';
 import {designPack} from '../export/index.ts';
 import {capacityReport} from '../capacity.ts';
 
@@ -37,7 +37,7 @@ export function probeFailures(b:Board,probes:Probe[],skip?:(p:Probe)=>boolean):s
 const res=(bad:string[],okText:string):CheckResult=>bad.length?{ok:false,detail:bad.slice(0,6).join('; ')+(bad.length>6?` (+${bad.length-6} more)`:'')}:{ok:true,detail:okText};
 
 /** Commissioning steps for a designed board, keyed by where they go in the build guide. */
-export function commissioningSteps(target:Board,probes:Probe[]):{early:Step[];afterCable:Step[];afterConsole:Step[];late:Step[]}{
+export function commissioningSteps(target:Board,probes:Probe[],cabIn?:ReturnType<typeof cablingSchedule>):{early:Step[];afterCable:Step[];afterConsole:Step[];late:Step[]}{
  const devs=target.devices,net=devs.filter(isNet),racks=target.racks.filter(r=>devs.some(d=>d.rack===r.id));
  const early:Step[]=[],afterCable:Step[]=[],afterConsole:Step[]=[],late:Step[]=[];
  // ---- site survey
@@ -47,13 +47,14 @@ export function commissioningSteps(target:Board,probes:Probe[]):{early:Step[];af
   verify:'Rack power stays within usable capacity',apply:noop,
   check:b=>res(b.racks.filter(r=>b.devices.some(d=>d.rack===r.id)&&rackPower(b,r.id).overloaded).map(r=>`${r.name} is over its usable power`),'Every rack is within its usable power budget.')});
  // ---- receiving & inventory
- const rows=bom(target).rows.filter(r=>r.category==='Chassis');
+ const groups=new Map<string,{n:number;label:string}>();for(const d of devs){if(provider(d)||!(isNet(d)||['server','ap','phone','patch'].includes(d.kind)))continue;const k=String(d.modelKey??d.reference??d.kind);const g=groups.get(k)??{n:0,label:deviceModelLabel(d)};g.n++;groups.set(k,g);}
+ const rows=[...groups].map(([k,g])=>({qty:g.n,model:k,item:g.label}));
  early.push({phase:'receiving',title:'Receiving & inventory: check the delivery against the BOM',why:'Matching every box to the bill of materials (model, quantity, serial number) catches wrong SKUs and missing optics or PSUs before installation day, and the serials feed support contracts and the asset register.',
   ui:[...rows.map(r=>`${r.qty}× ${r.model} — ${r.item}: record serial numbers and asset tags`),'Open one unit of each model: confirm PSUs, fans (airflow direction!), rack kit and console cable; keep the boxes until acceptance.'],
   verify:'Every device on the map has a catalog model (SKU)',apply:noop,
   check:b=>res(b.devices.filter(d=>(isNet(d)||d.kind==='server')&&!d.modelKey&&!d.reference).map(d=>`${d.name} has no model`),`${b.devices.filter(d=>isNet(d)||d.kind==='server').length} network devices and servers all map to a SKU.`)});
  // ---- labeling (TIA-606)
- const cab=cablingSchedule(target);
+ const cab=cabIn??cablingSchedule(target);
  afterCable.push({phase:'label',title:'Label racks, devices, ports and both ends of every cable (TIA-606)',why:'Labels are how the next engineer finds a cable at 3 a.m.: TIA-606 identifiers name the space, rack, unit and port, and the same ID is printed on both ends of the cable and in the cabling schedule.',
   ui:[...net.slice(0,12).map(d=>{const r=target.racks.find(x=>x.id===d.rack);return `${d.name}: label "${r?`${r.name}-U${String(d.unit).padStart(2,'0')}`:'SHELF'} ${d.name}" on the front and rear`;}),...(net.length>12?[`… and ${net.length-12} more devices`]:[]),
    ...cab.slice(0,8).map(c=>`Cable label (both ends): ${c.label}`),...(cab.length>8?[`… ${cab.length-8} more cables — print all labels from the cabling schedule (cabling.csv)`]:[])],

@@ -119,7 +119,8 @@ export function portStat(b:Board,d:Device,p:string,traffic?:PortTraffic):PortSta
  const lengthM=c?cableLength(b,c):undefined;
  // Optics DOM (only for real optics, not DAC/RJ-45/LC panels)
  let dom:Dom|undefined;
- const optic=portMedium(d,p)==='fiber'&&d.kind!=='patch'?portOptic(d,p):undefined;
+ // An un-cabled cage is empty unless a module was explicitly seated (the SR default only applies to cabled legacy ports).
+ const optic=portMedium(d,p)==='fiber'&&d.kind!=='patch'&&(c||d.optics?.[p])?portOptic(d,p):undefined;
  const qo=optic&&isQsfpOptic(optic)&&QSFP_OPTICS[optic].dom?QSFP_OPTICS[optic]:optic&&isSfpOptic(optic)&&optic!=='SR'&&optic!=='LR'?SFP_OPTICS[optic]:undefined;
  if(qo&&optic){
   // QSFP module DOM (lane-average levels; teaching values in the range of the public MSA/OCP specs).

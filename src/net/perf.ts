@@ -7,11 +7,11 @@ import {simulateTraffic,defaultFlows,type Flow,type FlowResult} from './traffic.
 import {buildCtx} from './topology.ts';
 import {SPECS} from '../specs/data.ts';
 import type {DeviceSpec} from '../specs/types.ts';
-import {faultOn,faultsOf} from './faults.ts';
+import {faultOn,faultsOf,symptomOf} from './faults.ts';
 import {limitsOf} from './limits.ts';
 
 
-export type PerfFactor='unreachable'|'link speed'|'oversubscription'|'buffer (microbursts)'|'Wi-Fi airtime'|'firewall throughput'|'NAT/firewall sessions'|'TCP window (bandwidth-delay product)'|'MTU / fragmentation'|'PMTUD black hole'|'link errors'|'none';
+export type PerfFactor='under investigation'|'unreachable'|'link speed'|'oversubscription'|'buffer (microbursts)'|'Wi-Fi airtime'|'firewall throughput'|'NAT/firewall sessions'|'TCP window (bandwidth-delay product)'|'MTU / fragmentation'|'PMTUD black hole'|'link errors'|'none';
 export type PerfFlow={id:string;src:string;dst:string;app?:string;throughputMbps:number;offeredMbps:number;latencyMs:number;rttMs:number;jitterMs:number;lossPct:number;limit:{factor:PerfFactor;detail:string};suggestions:string[]};
 export type PerfReport={flows:PerfFlow[];summary:{flows:number;limited:Record<string,number>;worst?:{id:string;factor:PerfFactor;throughputMbps:number}};notes:string[]};
 
@@ -55,8 +55,12 @@ export function performanceReport(b:Board,flows0?:Flow[]):PerfReport{
   // shallow buffers: microburst tail drops at moderate average utilisation
   const mb=devs.find(d=>faultOn(b,'microburst',d.id));if(mb){const busy=r.path.some(h=>h.cable&&(tr.links[h.cable]?.util??0)>0.3);if(busy){loss+=1.5;jit+=3;if(f.proto==='tcp')thr*=0.7;factor='buffer (microbursts)';detail=`${mb.name} tail-drops microbursts (shallow buffer) even though average utilisation is moderate`;sugg.unshift('Deep-buffer switch for incast-heavy tiers, ECN/QoS buffer tuning, more uplinks.');}}
   if(factor==='none'){factor='link speed';detail='no constraint below the offered rate';}
+  // a hidden (mystery) fault on this path: report what is observed, never the cause or its remedy
+  {const hf=faultsOf(b).find(x=>x.hidden&&(devs.some(d=>d.id===x.target.device)||r.path.some(h=>h.cable===x.target.cable)));
+   if(hf&&['buffer (microbursts)','PMTUD black hole','NAT/firewall sessions','Wi-Fi airtime','link errors'].includes(factor)){factor='under investigation';detail=symptomOf(b,hf);sugg.length=0;sugg.push('Gather evidence: interface counters, logs and a traceroute along this path.');}}
   return {...base,throughputMbps:r3(Math.max(0,thr)),latencyMs:r3(lat),rttMs:r3(rtt),jitterMs:r3(jit),lossPct:r3(Math.min(100,loss)),limit:{factor,detail},suggestions:[...new Set(sugg)]};});
  const limited:Record<string,number>={};for(const f of out)limited[f.limit.factor]=(limited[f.limit.factor]??0)+1;
  const worst=[...out].filter(f=>f.offeredMbps>0).sort((x,y)=>x.throughputMbps/x.offeredMbps-y.throughputMbps/y.offeredMbps)[0];
- if(faultsOf(b).some(f=>f.cause==='ecmp-polarization')){const loads=Object.values(tr.links).map(l=>l.util).filter(u=>u>0);if(loads.length)notes.push(`ECMP polarization: busiest link ${Math.round(Math.max(...loads)*100)} % vs quietest ${Math.round(Math.min(...loads)*100)} % — vary the hash seed per device.`);}
+ if(faultsOf(b).some(f=>f.cause==='ecmp-polarization'&&f.hidden)){const loads=Object.values(tr.links).map(l=>l.util).filter(u=>u>0);if(loads.length)notes.push(`Uneven utilisation across equal-cost links: busiest ${Math.round(Math.max(...loads)*100)} %, quietest ${Math.round(Math.min(...loads)*100)} %.`);}
+ else if(faultsOf(b).some(f=>f.cause==='ecmp-polarization')){const loads=Object.values(tr.links).map(l=>l.util).filter(u=>u>0);if(loads.length)notes.push(`ECMP polarization: busiest link ${Math.round(Math.max(...loads)*100)} % vs quietest ${Math.round(Math.min(...loads)*100)} % — vary the hash seed per device.`);}
  return {flows:out,summary:{flows:out.length,limited,...(worst?{worst:{id:worst.id,factor:worst.limit.factor,throughputMbps:worst.throughputMbps}}:{})},notes};}

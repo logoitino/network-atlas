@@ -2,7 +2,7 @@
    alarms, per-rack drill-down (PDU phases, outlets, sensors, devices), power path, fault injection and the power plan. */
 import {useEffect,useMemo,useRef,useState} from 'react';
 import type {Board} from '../board.ts';
-import {dcimTelemetry,powerPath,type Fault,type RackReading,type Telemetry} from './dcim.ts';
+import {dcimTelemetry,faultKey,powerPath,type Fault,type RackReading,type Telemetry} from './dcim.ts';
 import {powerPlan} from './powerPlan.ts';
 import {dcSite,labelOf,readDc} from './model.ts';
 
@@ -21,7 +21,7 @@ export function useDcimSim(board:Board,siteId:string,enabled:boolean):Sim{
   const f=facHist.current;f.kW.push(tel.facility.itKW);f.pue.push(tel.facility.pue);f.inlet.push(Math.max(0,...tel.racks.map(r=>r.inletC)));for(const k of ['kW','pue','inlet'] as const)if(f[k].length>HIST)f[k].shift();},[tel,enabled]);
  useEffect(()=>{if(!enabled||!playing)return;let raf=0,last=performance.now(),acc=0;
   const step=(now:number)=>{const dt=(now-last)/1000;last=now;acc+=dt;if(acc>=.1){setT(x=>x+acc*speed);acc=0;}raf=requestAnimationFrame(step);};raf=requestAnimationFrame(step);return()=>cancelAnimationFrame(raf);},[enabled,playing,speed]);
- return {exc:exc.current,t,playing,speed,faults,tel,hist:hist.current,facHist:facHist.current,setPlaying,setSpeed,setT:(n:number)=>{setT(n);bump(x=>x+1);},addFault:f=>setFaults(x=>[...x,{...f,at:tRef.current}]),clearFaults:()=>setFaults([]),msPerSample:ms.current};
+ return {exc:exc.current,t,playing,speed,faults,tel,hist:hist.current,facHist:facHist.current,setPlaying,setSpeed,setT:(n:number)=>{setT(n);bump(x=>x+1);},addFault:f=>setFaults(x=>x.some(y=>faultKey(y)===faultKey(f))?x:[...x,{...f,at:tRef.current}]),clearFaults:()=>setFaults([]),msPerSample:ms.current};
 }
 const clock=(t:number)=>{const d=Math.floor(t/86400),h=Math.floor(t/3600)%24,m=Math.floor(t/60)%60;return `Day ${d+1} · ${String(h).padStart(2,'0')}:${String(m).padStart(2,'0')}`;};
 export function ClockBar({sim}:{sim:Sim}){
@@ -30,7 +30,7 @@ export function ClockBar({sim}:{sim:Sim}){
   <b>{clock(sim.t)}</b>
   <select value={sim.speed} onChange={e=>sim.setSpeed(+e.target.value)} aria-label="Speed">{SPEEDS.map(s=><option key={s} value={s}>{s}×</option>)}</select>
   <input type="range" min={0} max={86400} step={300} value={sim.t%86400} onChange={e=>sim.setT(Math.floor(sim.t/86400)*86400+ +e.target.value)} aria-label="Time of day"/>
-  <span className="dcm-util">IT load {Math.round(sim.tel.util*100)} %</span>
+  <span className="dcm-util" title="Demand = diurnal utilisation profile; IT = what is actually drawing power">Demand {Math.round(sim.tel.util*100)} % · IT {Math.round(sim.tel.facility.itKW)} kW</span>
   {sim.faults.length>0&&<span className="dcm-faultpill">{sim.faults.length} fault{sim.faults.length>1?'s':''}</span>}
  </div>;
 }
@@ -118,7 +118,7 @@ function PathView({board,siteId,tel,rack,dev,setDev}:{board:Board;siteId:string;
   <div className="dcm-paths">{paths.map(p=><div key={p.feed} className={`dcm-chain side-${p.feed}`}><h5>Feed {p.feed}</h5>{p.hops.map((h,i)=><div key={i} className={`dcm-hop k-${h.kind}${h.loadPct>=100?' bad':h.loadPct>=80?' warn':''}`}><span className="dcm-hop-l">{h.label}</span><span className="dcm-hop-d">{h.detail}</span><Bar v={h.loadPct} label={`${h.loadPct} % · ${h.capacity}`}/></div>)}</div>)}</div></div>;
 }
 function Faults({sim,rack,board,L}:{sim:Sim;rack?:RackReading;board:Board;L:(id:string)=>string}){
- const crahs=sim.tel.crah,[crah,setCrah]=useState(crahs[0]?.id??''),[cdu,setCdu]=useState(sim.tel.cdus[0]?.id??''),dev=rack?.devices[0];
+ const crahs=sim.tel.crah,[crah,setCrah]=useState(crahs[0]?.id??''),[cdu,setCdu]=useState(sim.tel.cdus[0]?.id??''),tgt=rack?.rackId?rack:sim.tel.racks.find(r=>r.rackId),dev=(rack??sim.tel.racks.find(r=>r.devices.length))?.devices[0],liqRack=rack?.liquid?rack:sim.tel.racks.find(r=>r.liquid&&r.rackId);
  const B=({label,f,disabled,hint}:{label:string;f:()=>Fault|undefined;disabled?:boolean;hint:string})=><button className="dcm-fault" disabled={disabled} title={hint} onClick={()=>{const x=f();if(x){sim.addFault(x);if(!sim.playing)sim.setPlaying(true);}}}>{label}<small>{hint}</small></button>;
  return <div><p className="dc-note">Faults start at the current simulated time; press ▶ to watch failover, inlet rise and alarms. Speed 60–300× shows minutes in seconds.</p>
   <div className="dcm-faults">
@@ -127,18 +127,18 @@ function Faults({sim,rack,board,L}:{sim:Sim;rack?:RackReading;board:Board;L:(id:
    <B label="Lose feed A" f={()=>({kind:'feed-loss',side:'A'})} hint="A-side UPS/PDU output lost"/>
    <B label="Lose feed B" f={()=>({kind:'feed-loss',side:'B'})} hint="B-side lost"/>
    <B label="Utility outage" f={()=>({kind:'utility-loss'})} hint="UPS battery → generators in 12 s"/>
-   <B label={`Fail PSU 1${dev?` · ${dev.name}`:''}`} disabled={!dev} f={()=>dev?{kind:'psu-fail',device:dev.id,slot:1}:undefined} hint="Select a rack first"/>
-   <B label={`Fail fan${dev?` · ${dev.name}`:''}`} disabled={!dev} f={()=>dev?{kind:'fan-fail',device:dev.id}:undefined} hint="Remaining fans to 100 %"/>
+   <B label={`Fail PSU 1${dev?` · ${dev.name}`:''}`} disabled={!dev} f={()=>dev?{kind:'psu-fail',device:dev.id,slot:1}:undefined} hint={dev?'Click a cabinet to pick another device':'No devices in the halls yet'}/>
+   <B label={`Fail fan${dev?` · ${dev.name}`:''}`} disabled={!dev} f={()=>dev?{kind:'fan-fail',device:dev.id}:undefined} hint={dev?'Remaining fans to 100 %':'No devices in the halls yet'}/>
    {sim.tel.cdus.length>0&&<><div className="dcm-fault-row"><select value={cdu} onChange={e=>setCdu(e.target.value)}>{sim.tel.cdus.map(c=><option key={c.id} value={c.id}>{L(c.id)}</option>)}</select><B label="CDU pump fail" f={()=>cdu?{kind:'cdu-pump-fail',id:cdu,pumps:1}:undefined} hint="1 of 2 pumps (N+1)"/><B label="CDU down" f={()=>cdu?{kind:'cdu-pump-fail',id:cdu,pumps:2}:undefined} hint="No TCS flow"/></div>
     <B label="Facility water +8 K" f={()=>({kind:'fws-high',deltaC:8})} hint="Chiller / dry-cooler issue"/>
-    <B label={`Leak${rack?.liquid?` · ${rack.label}`:''}`} disabled={!rack?.liquid} f={()=>rack?.liquid?{kind:'leak',rackId:rack.rackId}:undefined} hint="Select a liquid rack"/></>}
+    <B label={`Leak${liqRack?` · ${liqRack.label}`:''}`} disabled={!liqRack} f={()=>liqRack?{kind:'leak',rackId:liqRack.rackId}:undefined} hint="Rack manifold leak"/></>}
    <B label="Generator fails to start" f={()=>{sim.addFault({kind:'gen-start-fail',units:sim.tel.facility.generator.units});return {kind:'utility-loss'};}} hint="+ utility outage → battery countdown"/>
    <B label="Batteries 5 years old" f={()=>({kind:'battery-aging',years:5})} hint="Capacity fade → shorter runtime"/>
    <B label="Humid air (dew 21 °C)" f={()=>({kind:'humidity-high',dewC:21})} hint="Condensation on cold surfaces"/>
-   {sim.tel.cdus.length>0&&<B label="TCS flow imbalance 35 %" f={()=>({kind:'flow-imbalance',cdu:sim.tel.cdus.find(c=>c.loadKW>0)?.id??sim.tel.cdus[0].id,pct:35})} hint="Clogged strainer on one rack"/>}
-   <B label={`Remove blanking${rack?` · ${rack.label}`:''}`} disabled={!rack?.rackId} f={()=>rack?.rackId?{kind:'blanking-removed',rackId:rack.rackId}:undefined} hint="Exhaust recirculates"/>
+   <B label="TCS flow imbalance 35 %" disabled={!sim.tel.cdus.length} f={()=>sim.tel.cdus.length?({kind:'flow-imbalance',cdu:sim.tel.cdus.find(c=>c.loadKW>0)?.id??sim.tel.cdus[0].id,pct:35}):undefined} hint={sim.tel.cdus.length?'Clogged strainer on one rack':'Needs a liquid-cooled row (+ AI row)'}/>
+   <B label={`Remove blanking${tgt?` · ${tgt.label}`:''}`} disabled={!tgt} f={()=>tgt?{kind:'blanking-removed',rackId:tgt.rackId}:undefined} hint={tgt?'Exhaust recirculates':'No built racks yet'}/>
   </div>
-  {sim.faults.length>0&&<><h4>Active</h4><ul className="dcm-sugg">{sim.faults.map((f,i)=><li key={i}>{f.kind}{'id' in f?` ${L(f.id)}`:''}{'side' in f?` ${f.side}`:''}{'device' in f?` ${board.devices.find(d=>d.id===f.device)?.name??f.device}`:''}{'rackId' in f?` ${f.rackId}`:''} · since {Math.round(((sim.t-(f.at??0))/60))} min</li>)}</ul><button onClick={sim.clearFaults}>Clear all faults</button></>}
+  {sim.faults.length>0&&<><h4>Active</h4><ul className="dcm-sugg">{sim.faults.map((f,i)=><li key={i}>{faultLabel(f,board,sim,L)} · since {Math.max(0,Math.round(((sim.t-(f.at??0))/60)))} min</li>)}</ul><button onClick={sim.clearFaults}>Clear all faults</button></>}
  </div>;
 }
 
@@ -154,10 +154,10 @@ function FactorsView({sim,L}:{sim:Sim;L:(id:string)=>string}){
   </tbody></table>
   <h4>Thermal excursions <small>ASHRAE: recommended 18–27 °C · A1 ≤ 32 · A2 ≤ 35 · rate ≤ 20 °C/h</small></h4>
   {ex.length?<table className="dc-table"><thead><tr><th>Rack</th><th>&gt;27 °C</th><th>&gt;32 °C</th><th>&gt;35 °C</th><th>Max rate</th></tr></thead><tbody>{ex.slice(0,12).map(x=><tr key={x.id}><td>{x.label}</td><td className={x.above27S>0?'warn':''}>{mmss(x.above27S)}</td><td className={x.above32S>0?'bad':''}>{x.above32S?mmss(x.above32S):'—'}</td><td className={x.above35S>0?'bad':''}>{x.above35S?mmss(x.above35S):'—'}</td><td className={x.maxRateCph>20?'bad':x.maxRateCph>5?'warn':''}>{x.maxRateCph} °C/h</td></tr>)}</tbody></table>:<p className="dc-note">No excursions since the simulation started (press ▶; durations accumulate in simulated time).</p>}
-  <h4>Humidity</h4><table className="dc-table"><tbody><Row k="Dew point / RH" v={`${f.condensation.roomDewC} °C · ${f.condensation.roomRhPct} % RH`} tone={f.condensation.roomRhPct>70?'warn':''}/><Row k="Coldest surface" v={`${f.condensation.minSurfaceC} °C · margin ${f.condensation.marginC} K`} sub="CRAH coil / TCS supply must stay ≥ 2 K above dew point" tone={f.condensation.risk==='condensing'?'bad':f.condensation.risk==='watch'?'warn':''}/></tbody></table>
+  <h4>Humidity</h4><table className="dc-table"><tbody><Row k="Dew point / RH" v={`${f.condensation.roomDewC} °C · ${f.condensation.roomRhPct} % RH`} tone={f.condensation.roomRhPct>70?'warn':''}/><Row k="Coldest surface" v={`${f.condensation.minSurfaceC} °C · margin ${f.condensation.marginC} K`} sub={`${f.condensation.source} — must stay ≥ 2 K above dew point`} tone={f.condensation.risk==='condensing'?'bad':f.condensation.risk==='watch'?'warn':''}/></tbody></table>
   <h4>Power quality &amp; protection</h4><table className="dc-table"><tbody>
    <Row k="Harmonics / PF" v={`THDi ${f.harmonics.thdiPct} % · PF ${f.harmonics.pf}`} sub={f.harmonics.worst?`worst ${f.harmonics.worst.label} ${f.harmonics.worst.thdiPct} % · ${f.harmonics.note.split(';')[0]}`:undefined} tone={f.harmonics.thdiPct>15?'warn':''}/>
-   <Row k="Breaker coordination" v={f.coordination.ok?'selective (≥ 2:1)':'check time-current curves'} sub={f.coordination.chain.map(c=>`${c.level.split(' (')[0]} ${c.amps} A`).join(' → ')} tone={f.coordination.ok?'':'warn'}/>
+   <Row k="Breaker coordination" v={f.coordination.ok?'selective (every step ≥ 2:1)':`not selective at ${f.coordination.pairs.filter(p=>p.ratio<2).length} step(s)`} sub={f.coordination.pairs.map(p=>`${p.down.split(' (')[0]} → ${p.up.split(' (')[0]} ${p.ratio}:1${p.ratio<2?' ✖':''}`).join(' · ')} tone={f.coordination.ok?'':'warn'}/>
    <Row k="UPS batteries" v={`${f.battery.healthPct} % capacity · ${f.battery.runtimeMin} min (rated ${f.battery.ratedMin} min at full load)`} sub={f.battery.ageYears?`${f.battery.ageYears} years old${f.battery.eol?' — end of life':''}`:'new strings'} tone={f.battery.eol?'bad':''}/>
    <Row k="Generators" v={`${f.generators.available} available / ${f.generators.needed} needed`} sub={f.generators.failedToStart?`${f.generators.failedToStart} failed to start`:'all start on demand'} tone={f.generators.ok?'':'bad'}/>
   </tbody></table>
@@ -165,3 +165,12 @@ function FactorsView({sim,L}:{sim:Sim;L:(id:string)=>string}){
   <p className="dc-note">Failure causes injected under Faults show up here as they develop; each also raises an alarm with the suggested action.</p>
  </div>;
 }
+
+const FAULT_NAMES:Record<Fault['kind'],string>={'crah-fail':'Cooling unit failed','feed-loss':'Feed lost','utility-loss':'Utility outage','psu-fail':'PSU failed','fan-fail':'Fan tray failed','blanking-removed':'Blanking panels removed','cdu-pump-fail':'CDU pumps failed','fws-high':'Facility water high','leak':'Coolant leak','gen-start-fail':'Generators failed to start','battery-aging':'Aged UPS batteries','flow-imbalance':'TCS flow imbalance','humidity-high':'High humidity'};
+export function faultLabel(f:Fault,board:Board,sim:Sim,L:(id:string)=>string):string{
+ const name=FAULT_NAMES[f.kind],rk=(id:string)=>sim.tel.racks.find(r=>r.rackId===id)?.label??id,dv=(id:string)=>board.devices.find(d=>d.id===id)?.name??id;
+ switch(f.kind){case 'crah-fail':return `${name}: ${L(f.id)}`;case 'feed-loss':return `${name}: ${f.side}`;case 'psu-fail':return `${name}: ${dv(f.device)} PSU ${f.slot}`;case 'fan-fail':return `${name}: ${dv(f.device)}`;
+  case 'blanking-removed':return `${name}: ${rk(f.rackId)}`;case 'cdu-pump-fail':return `${name}: ${L(f.id)} (${f.pumps??1})`;case 'fws-high':return `${name}: +${f.deltaC} K`;case 'leak':return `${name}: ${f.rackId?rk(f.rackId):L(f.cdu??'')}`;
+  case 'gen-start-fail':return `${name}: ${f.units??1}`;case 'battery-aging':return `${name}: ${f.years} yr`;case 'flow-imbalance':return `${name}: ${f.rackId?rk(f.rackId):L(f.cdu??'')} −${f.pct} %`;case 'humidity-high':return `${name}: dew ${f.dewC} °C`;default:return name;}
+}
+export {faultKey};

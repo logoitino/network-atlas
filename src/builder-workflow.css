@@ -1073,3 +1073,4 @@ button{transition:background-color .12s,border-color .12s,color .12s,box-shadow 
 .fail-lab,.fail-lab p,.fail-lab .fine,.fail-lab small{color:#22343c}.fail-lab .fine{color:#3e525b}.fail-lab>header button,.ai-job>header button,.career-head button{color:#22343c;opacity:1;font-weight:600}
 .fl-active li{background:#fff}.fl-active code{color:#14232b}
 .unifi-host{width:min(1060px,calc(100% - 80px))}.unifi-wrap{padding:12px}
+.ex-pol{display:flex;gap:8px;align-items:center;padding:6px 12px;font-size:12px;color:#3e525b}.ex-pol select{min-height:26px;border:1px solid #c8d3d8;border-radius:6px;background:#fff;color:#14232b}

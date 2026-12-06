@@ -20,6 +20,7 @@ import {deviceModelLabel} from '../references.ts';
 import {deviceUnits} from '../board.ts';
 import {powerProfile} from '../power.ts';
 import {commissioningSteps} from './commission.ts';
+import {compileUnifi,isUnifi,type USite} from '../cli/unifi.ts';
 
 export type BuildPhase='survey'|'receiving'|'rack'|'power'|'cable'|'label'|'inspect'|'certify'|'console'|'firmware'|'base'|'l2'|'l3'|'services'|'endpoints'|'verify'|'save'|'burnin'|'failover'|'acceptance'|'handover';
 /** Guide order (commissioning phases around the configuration phases). */
@@ -210,7 +211,17 @@ export function buildGuide(target:Board,probes:{label:string;from:string;ip?:str
  for(const d of net){const c=configurableByCli(d)?deviceConfig(d):undefined;if(c)cfg.set(d.id,c);}
  for(const d of net){const c=cfg.get(d.id);
   if(c){if(c.pre.length)S.push({phase:'console',device:d.id,title:`Console into ${d.name}`,why:'Plug the console cable (RJ-45/USB) into the console port, 9600 8N1; on first boot skip the setup dialog and enter privileged mode.',cli:c.pre,verify:flavorOf(d)==='ftd'?'show version':'show version',check:(b:Board)=>{const dev=b.devices.find(x=>x.id===d.id),cs=dev?consoleSource(b,dev):undefined;if(cs)return {ok:true,detail:`Console cabled from ${cs.via}.`};const oob=b.devices.some(isTerminalServer);return oob?{ok:false,detail:`${d.name} has no console cable: the site has a console server — patch ${d.name}'s console port to a free serial port (Anatomy → Console).`}:{ok:true,detail:`No console cable patched: the CLI tab opens a virtual console. For realism patch a rollover cable from ${d.name}'s console port to a laptop or a console server.`};}});}
-  else S.push({phase:'console',device:d.id,title:`Adopt ${d.name} in its management app`,why:`${deviceModelLabel(d)} is configured from a web UI or controller (no full CLI), so its settings are entered there.`,ui:uiSteps(d),apply:(b)=>copyConfig(b,target,d.id)});
+  else{const site=unifiSiteOf(d),compiled=Boolean(site&&(d.net as {unifiNotes?:unknown}|undefined)?.unifiNotes);
+   if(site)S.push({phase:'console',device:d.id,title:`In UniFi Network: set up ${d.name} (internet, networks, DHCP)`,why:'UniFi gateways host the UniFi Network application: the site defines the WAN, every network (VLAN, subnet, DHCP) and the firewall zones; adopted switches and APs take their settings from it.',
+    ui:[`Open UniFi Network → Settings → Internet: WAN 1 on ${cliName(d,site.wan.wan1.port)} — ${site.wan.wan1.mode==='static'?`static ${site.wan.wan1.ip}/${mask2len(site.wan.wan1.mask??'255.255.255.252')} gateway ${site.wan.wan1.gw}`:'DHCP'}`,
+     ...site.networks.map(x=>`Settings → Networks → ${x.vlan===1?'Default':'New Virtual Network'}: ${x.name}, VLAN ${x.vlan}, gateway ${x.subnet}, ${x.purpose==='guest'?'Guest (hotspot zone, isolated from internal)':x.zone??'internal'}, DHCP ${x.dhcp.enabled?`${x.dhcp.start}–${x.dhcp.end}`:'off'}`),
+     ...site.profiles.map(x=>`Settings → Profiles → Ethernet Ports: ${x.name}`)],
+    apply:(b)=>compiled?compileSite(b,d.id,{...site,wifi:[]}):setSite(copyBase(b,target,d.id),d.id,{...site,wifi:[]})});
+   else S.push({phase:'console',device:d.id,title:`${isUnifi(d)?'In UniFi Network: adopt':'Adopt'} ${d.name}${isUnifi(d)?'':' in its management app'}`,why:`${deviceModelLabel(d)} is configured from a web UI or controller (no full CLI), so its settings are entered there.`,ui:uiSteps(d),apply:(b)=>copyBase(b,target,d.id)});
+   // admin protection on web-UI / controller gateways
+   if((d.kind==='router'||d.kind==='firewall')&&(d.net?.users??[]).length)S.push({phase:'base',device:d.id,title:`${d.name}: change the admin password`,why:'Default or blank admin passwords are the most common way home and small-office routers are taken over; set a long unique password (and keep remote management off).',
+    ui:[`${site?'UniFi OS → Admins & Users':'Web UI → System / Administration'}: set the ${d.net!.users![0].name} password to a strong passphrase (lab: ${d.net!.users![0].secret})`,'Disable remote (WAN-side) management and WPS; enable automatic firmware updates.'],
+    verify:'Log out and back in with the new password',apply:(b)=>({...b,devices:b.devices.map(x=>x.id===d.id?{...x,net:{...(x.net??{}),users:structuredClone(d.net!.users!)}}:x)})});}
  }
  const order:('base'|'l2'|'l3'|'services')[]=['base','l2','l3','services'];
  const TITLES={base:'Base settings (hostname, users, management access)',l2:'Layer 2 (VLANs, trunks, access ports, port-channels, spanning tree)',l3:'Layer 3 (interfaces, routing, NAT, ACLs)',services:'Services (DHCP, DNS, NTP, logging, SNMP)'};
@@ -221,8 +232,15 @@ export function buildGuide(target:Board,probes:{label:string;from:string;ip?:str
  // endpoints after services (DHCP must answer)
  for(const d of devs.filter(x=>HOST.has(x.kind)&&x.net?.host).sort((x,y)=>Number(Boolean(y.net?.dhcpPools?.length))-Number(Boolean(x.net?.dhcpPools?.length))||Number(y.net?.host?.mode==='static')-Number(x.net?.host?.mode==='static'))){const h=hostLines(target,d);
   S.push({phase:'endpoints',device:d.id,title:`${d.name}: ${d.net?.host?.mode==='static'?'static address':'get an address by DHCP'}`,why:d.net?.host?.mode==='static'?'Servers and infrastructure keep fixed addresses so clients and DNS always find them.':'Clients lease an address, gateway and DNS server from the DHCP pool of their VLAN.',cli:h.cli,shell:'host',verify:h.verify});}
+ // Wi-Fi: SSIDs mapped to VLANs with WPA2/WPA3 on every AP / radio gateway
+ const radios=devs.filter(d=>(d.net?.ssids??[]).length);
+ if(radios.length){const ss=radios[0].net!.ssids!,ugw=devs.find(d=>unifiSiteOf(d)),site=ugw?unifiSiteOf(ugw):undefined,compiled=Boolean(ugw&&(ugw.net as {unifiNotes?:unknown}).unifiNotes);
+  S.push({phase:'endpoints',device:radios[0].id,title:`${site?'In UniFi Network: ':''}Wi-Fi — ${ss.map(x=>x.name).join(', ')} with WPA2/WPA3`,why:'Each SSID is bridged to its VLAN, so wireless users land in the same subnet, policy and firewall zone as wired ones; WPA2/WPA3-Personal (or Enterprise with 802.1X) encrypts the air — open Wi-Fi exposes everything.',
+   ui:[...ss.map(x=>`SSID ${x.name} → VLAN ${x.vlan}, ${x.security==='wpa3'?'WPA3-Personal (SAE)':'WPA2/WPA3-Personal'}, passphrase ${x.psk??'(set one)'}`),`Broadcast on: ${radios.map(d=>d.name).join(', ')}`,...(site?['UniFi Network → Settings → WiFi → Create New for each SSID; pick its network and the AP group "All APs".']:['Router / AP web UI → Wireless: create each SSID with its VLAN tag; guest SSID with client isolation.'])],
+   verify:'A phone joins each SSID and gets an address in its VLAN',
+   apply:(b)=>compiled&&ugw&&site?compileSite(b,ugw.id,site):({...b,devices:b.devices.map(x=>{const t=radios.find(y=>y.id===x.id);return t?{...x,net:{...(x.net??{}),ssids:structuredClone(t.net!.ssids!)}}:x;})})});}
  // verify
- const cm=commissioningSteps(target,probes);
+ const cm=commissioningSteps(target,probes,cab);
  for(const p of probes){const d=at(target,p.from);if(!d||!p.ip)continue;const host=HOST.has(d.kind);
   S.push({phase:'verify',device:p.from,title:`${p.expect==='reach'?'Verify':'Verify blocked'}: ${p.label}`,why:p.expect==='reach'?'An end-to-end ping proves addressing, switching, routing and NAT all work.':'Security policy must stop this traffic.',cli:[`ping ${p.target??p.ip}`],shell:host?'host':'console',verify:p.expect==='reach'?'Replies (!!!!! / Reply from)':'Request timed out / U.U.U'});}
  // save
@@ -268,6 +286,13 @@ function uiSteps(d:Device):string[]{
  for(const r of n.routes??[])out.push(`Static route ${r.prefix}/${mask2len(r.mask)} via ${r.nextHop}`);
  return out.length?out:['Adopt the device; defaults are fine for this design.'];
 }
+/** Design config without the parts later steps set (SSIDs, admin users, the UniFi site). */
+function copyBase(b:Board,target:Board,id:string):Board{const t=at(target,id);if(!t)return b;
+ const {ssids:_s,users:_u,unifi:_f,unifiNotes:_n,...rest}=(t.net??{}) as Record<string,unknown>;void _s;void _u;void _f;void _n;
+ return {...b,devices:b.devices.map(d=>d.id===id?{...d,net:{...(structuredClone(rest) as Record<string,unknown>),...(d.net?.users?{users:d.net.users}:{})} as Device['net'],...(t.portProfiles?{portProfiles:structuredClone(t.portProfiles)}:{}),disabled:[...t.disabled]}:d)};}
+const unifiSiteOf=(d:Device):USite|undefined=>(d.net as {unifi?:USite}|undefined)?.unifi;
+const setSite=(b:Board,id:string,s:USite):Board=>({...b,devices:b.devices.map(d=>d.id===id?{...d,net:{...(d.net??{}),unifi:structuredClone(s)} as never}:d)});
+const compileSite=(b:Board,id:string,s:USite):Board=>{const r=compileUnifi(b,id,structuredClone(s));return r.problems.length?setSite(b,id,s):r.board;};
 function copyConfig(b:Board,target:Board,id:string):Board{const t=at(target,id);if(!t)return b;
  return {...b,devices:b.devices.map(d=>d.id===id?{...d,...(t.net?{net:structuredClone(t.net)}:{}),...(t.portProfiles?{portProfiles:structuredClone(t.portProfiles)}:{}),disabled:[...t.disabled]}:d)};}
 
