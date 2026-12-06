@@ -3,7 +3,7 @@
    what its states mean — positioned on the same panelSpec(front/rear) drawings the 2D and 3D use. LED looks
    are computed from live board state. LED meanings follow each vendor's public hardware guides; simplified. */
 import type {Board,Device} from './board.ts';
-import {panelSpec,C9407R_SLOTS,BEACON_LEGENDS,type Extra,type Jack,type PanelSpec,modSig,MODULE_BAYS,bayCard,moduleOptions as cardOptions} from './panels.ts';
+import {panelSpec,C9407R_SLOTS,BEACON_LEGENDS,type Extra,type Jack,type PanelSpec,modSig,modKey,MODULE_BAYS,bayCard,moduleOptions as cardOptions,type ModuleCard} from './panels.ts';
 import {deviceOnline,fanBays,psuBays} from './hardware.ts';
 import {powerProfile,PSU_PID} from './power.ts';
 import {airflowProblems,psuSpec} from './psuSpec.ts';
@@ -23,6 +23,7 @@ const GREEN='#2fd27a',AMBER='#f2a531',RED='#e0473a',BLUE='#3b82f6',OFF='#23292d'
 /** Field-replaceable module that carries this port, e.g. 'PIM3', 'LC5', 'NM', 'PIC2'; undefined for fixed ports. */
 export function moduleOfPort(d:D,port:string):string|undefined{
  const m=d.modelKey,j=panelSpec(d).jacks.find(x=>x.slot===port);if(!j)return;
+ if(j.module)return j.module;
  if(m==='minipack'||m==='minipack2'){const n=j.label.match(/^eth(\d+)\//)?.[1];return n?`PIM${n}`:undefined;}
  if(m==='backpack'){const n=j.label.match(/^eth(\d+)\//)?.[1];return n?`LC${n}`:undefined;}
  if(m==='arista-7368x4'){const n=j.label.match(/^Ethernet(\d+)\//)?.[1];return n?`LC${n}`:undefined;}
@@ -31,11 +32,12 @@ export function moduleOfPort(d:D,port:string):string|undefined{
  if(m==='c9200-48p'&&/^TenGigabitEthernet1\/1\//.test(j.label))return 'NM';
  if(m==='c9300x-48hx'&&/^TwentyFiveGigE1\/1\//.test(j.label))return 'NM';
  if(m==='ex4400-48p'&&/^xe-0\/2\//.test(j.label))return 'EM';
- if(m==='c9407r'){const s=Number(j.label.match(/^\D+(\d)\/0\//)?.[1]??0);const card=C9407R_SLOTS.find(x=>x.bay===s);return card&&card.kind!=='blank'?card.slot:undefined;}
  if(m==='ex4300-48p'&&/^xe-0\/2\//.test(j.label))return 'PIC2';
 }
 /** Module bays of a model with their default part numbers. */
 export function moduleSlots(d:D):{slot:string;model:string}[]{
+ const bays=MODULE_BAYS[modKey(d)];
+ if(bays)return bays.map(b=>{const c=bayCard(d,b.bay)!;return {slot:b.bay,model:c.kind==='blank'?`${c.pid} · ${c.label} (empty)`:`${c.pid} (${c.label})`};});
  const m=d.modelKey,range=(p:string,n:number,model:string)=>Array.from({length:n},(_,i)=>({slot:`${p}${i+1}`,model}));
  if(m==='minipack')return range('PIM',8,'PIM-16Q (16 × 100G QSFP28)');
  if(m==='minipack2')return range('PIM',8,'PIM-16Q2 (16 × 200G QSFP56)');
@@ -129,8 +131,9 @@ function faceComponents(d:D,s:PanelSpec,side:'front'|'rear'):Component[]{
   else if(e.kind==='module'&&/busbar/i.test(t))add({id:'power:busbar',kind:'power-inlet',label:t,x:e.x,y:e.y,w:e.w,h:e.h,what:'48 V DC busbar connector (Open Rack V3)',why:'Blind-mates to the rack busbar: no power cords, power comes from the rack power shelf.'});
   else if(e.kind==='module'&&/^\d+$/.test(t))add({id:`drive:${t}`,kind:'drive',label:`Drive bay ${t}`,x:e.x,y:e.y,w:e.w,h:e.h,what:'Hot-swap drive carrier',why:'Local boot/data storage; replaceable without opening the chassis.',hotSwap:true,failable:true});
   else if(e.kind==='module'){
+   const tl=t||(e.label?.match(/^((PIM|LC|SUP)\d+):/i)?.[1]??'');
    const blankBay=t.match(/^Slot (\d) · blank/i)?.[1];
-   const slot=blankBay?C9407R_SLOTS.find(x=>x.bay===Number(blankBay))?.slot:t.match(/^(PIM|LC|SUP)\s*(\d+)/i)?`${t.match(/^(PIM|LC|SUP)/i)![1].toUpperCase()}${t.match(/(\d+)/)![1]}`:/^(NIM|SM)\s*\d/i.test(t)?t.replace(/\s+/g,''):undefined;
+   const slot=blankBay?MODULE_BAYS[modKey(d)]?.find(x=>x.num===Number(blankBay))?.bay:tl.match(/^(PIM|LC|SUP)\s*(\d+)/i)?`${tl.match(/^(PIM|LC|SUP)/i)![1].toUpperCase()}${tl.match(/(\d+)/)![1]}`:/^(NIM|SM)\s*\d/i.test(t)?t.replace(/\s+/g,''):undefined;
    const mm=slot?mods.find(x=>x.slot===slot):!t&&mods.length===1?mods[0]:undefined;
    add({id:mm?`module:${mm.slot}`:id,kind:'module',label:mm?`${mm.slot} · ${mm.model}`:t||'Module',x:e.x,y:e.y,w:e.w,h:e.h,what:mm?'Field-replaceable port/expansion module':/ocp|nic/i.test(t)?'OCP NIC 3.0 mezzanine':/riser|pcie|slot/i.test(t)?'PCIe expansion slot':'Internal module / panel',why:mm?'Adds or replaces ports without replacing the chassis; ports on it go down when it is removed.':'Expansion for NICs, accelerators or storage controllers.',...(mm?{hotSwap:true,failable:true}:{})});
   }
@@ -253,7 +256,7 @@ export function partState(board:Board,d:Device,componentId:string):PartLook|unde
  if(kind==='module'){
   const m=moduleSlots(d).find(x=>x.slot===arg);if(!m)return;
   const h=d.hw?.modules?.find(x=>x.slot===arg);if(h&&!h.installed)return {look:'empty slot',color:OFF,meaning:`${arg} · Empty slot — its ports are down`};
-  if(/empty/i.test(h?.model??m.model))return {look:'blank',color:OFF,meaning:`${arg} · Blank cover (no module)`};
+  if(/empty|blank/i.test(m.model)||/BLANK/.test(h?.model??''))return {look:'blank',color:OFF,meaning:`${arg} · Blank cover (no module)`};
   return {look:on?'solid green':'off',color:on?GREEN:OFF,meaning:`${arg} · ${h?.model??m.model}${on?' · online':' · no power'}`};
  }
  if(kind==='drive')return {look:on?'solid green':'off',color:on?GREEN:OFF,meaning:on?`Drive ${arg} · healthy (example population)`:`Drive ${arg} · spun down`};
@@ -280,4 +283,13 @@ export function hwStatus(d:Device,o:{inletC?:number;traffic?:number}={}):HwStatu
  if(temps.asic>=85)alarms.push(`ASIC temperature ${temps.asic} °C above warning threshold (85 °C)`);
  alarms.push(...airflowProblems(d));
  return {psus,fans,modules,temps,alarms,redundant};
+}
+
+/** Cards a technician can seat in a bay (real PIDs), current first. Selecting one sets hw.modules[].model. */
+export function moduleChoices(d:D,slot:string):ModuleCard[]{const cur=bayCard(d,slot);const all=cardOptions(d,slot);return cur?[cur,...all.filter(c=>c.pid!==cur.pid)]:all;}
+/** Board change for seating a card: device patch plus the cables that lose their port (to remove). */
+export function seatModule(board:Board,d:Device,slot:string,pid:string):{device:Partial<Device>;dropCables:string[]}{
+ const mods=[...(d.hw?.modules??[]).filter(x=>x.slot!==slot),{slot,installed:true,model:pid}];
+ const next={...d,hw:{...d.hw,modules:mods}},keep=new Set(ports(next));
+ return {device:{hw:next.hw},dropCables:board.cables.filter(c=>(c.a.device===d.id&&!keep.has(c.a.port))||(c.b.device===d.id&&!keep.has(c.b.port))).map(c=>c.id)};
 }

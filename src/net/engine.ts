@@ -105,7 +105,7 @@ export function createNetRuntime():NetRuntimeX{
    const nbr=ownerNear(c,ip,me);if(nbr&&nbr.up&&nbr.dev.id!==me.dev.id)pair(me,nbr);}}
  };
  const macStore=(c:Ctx):MacStore=>({
-  lookup(d,vlan,mac){const m=macs.get(d.id),e=m?.get(vlan+'|'+mac);if(!e)return;if(!e.port.startsWith('Stack:')){const pe=c.peer.get(d.id+'|'+e.port);if(!pe?.link.up||!isL2Port(d,e.port)||egressTag(d,e.port,vlan)===undefined){m!.delete(vlan+'|'+mac);return;}}return e.port;},
+  lookup(d,vlan,mac){const m=macs.get(d.id),e=m?.get(vlan+'|'+mac);if(!e)return;if(e.port.startsWith('Vxlan1:'))return (c.vteps?.get(d.id)??[]).some(x=>x.peer.id===e.port.slice(7)&&x.vlan===vlan)?e.port:(m!.delete(vlan+'|'+mac),undefined);if(!e.port.startsWith('Stack:')){const pe=c.peer.get(d.id+'|'+e.port);if(!pe?.link.up||!isL2Port(d,e.port)||egressTag(d,e.port,vlan)===undefined){m!.delete(vlan+'|'+mac);return;}}return e.port;},
   secure(d,port,vlan,mac){const cfg=d.net?.ifaces?.[port]?.portSecurity;if(!cfg)return 'ok';const k=d.id+'|'+port;let set=secMacs.get(k);if(!set){set=new Set(cfg.macs??[]);secMacs.set(k,set);}if(set.has(mac))return 'ok';if(set.size<Math.max(1,cfg.max||1)){set.add(mac);return 'ok';}
    const n=ifName(d,port);secViol.set(k,(secViol.get(k)??0)+1);if(cfg.violation==='protect')return 'protect';log(d.id,`%PORT_SECURITY-2-PSECURE_VIOLATION: Security violation occurred, caused by MAC address ${mac} on port ${n}.`);if(cfg.violation==='restrict')return 'restrict';secDown.add(k);log(d.id,`%PM-4-ERR_DISABLE: psecure-violation error detected on ${shortIf(n)}, putting ${shortIf(n)} in err-disable state`);void vlan;return 'shutdown';},
   stormShutdown(d,port,level){const k=d.id+'|'+port;if(secDown.has(k))return;secDown.add(k);const n=ifName(d,port);log(d.id,`%STORM_CONTROL-3-SHUTDOWN: A packet storm was detected on ${n} (broadcast above ${level}%). The interface has been disabled.`);log(d.id,`%PM-4-ERR_DISABLE: storm-control error detected on ${shortIf(n)}, putting ${shortIf(n)} in err-disable state`);},
@@ -372,7 +372,7 @@ export function createNetRuntime():NetRuntimeX{
   return out.sort((x,y)=>ip2n(x.ip)-ip2n(y.ip));}
  function macTable(b:Board,id:string):MacEntry[]{const d=at(b,id);if(!d||d.kind!=='switch')return [];const c=ctxOf(b),ms=macStore(c),out:MacEntry[]=[];
   for(const i of ifsOf(c,d))if(i.kind==='svi')out.push({vlan:i.vlan!,mac:i.mac,port:'CPU',type:'static'});
-  for(const k of [...(macs.get(d.id)?.keys()??[])]){const [v,m]=[Number(k.split('|')[0]),k.split('|')[1]];const p=ms.lookup(d,v,m);if(p)out.push({vlan:v,mac:m,port:p.startsWith('Stack:')?`StackPort(${at(b,p.slice(6))?.name??'member'})`:shortIf(ifName(d,p)),type:'dynamic'});}
+  for(const k of [...(macs.get(d.id)?.keys()??[])]){const [v,m]=[Number(k.split('|')[0]),k.split('|')[1]];const p=ms.lookup(d,v,m);if(p)out.push({vlan:v,mac:m,port:p.startsWith('Stack:')?`StackPort(${at(b,p.slice(6))?.name??'member'})`:p.startsWith('Vxlan1:')?`Vx1 (${at(b,p.slice(7))?.name??'VTEP'})`:shortIf(ifName(d,p)),type:'dynamic'});}
   return out.sort((x,y)=>x.vlan-y.vlan||(x.mac<y.mac?-1:1));}
  function ipBrief(b:Board,id:string):IpBriefRow[]{const d=at(b,id);if(!d||d.kind==='patch')return [];const c=ctxOf(b),on=deviceOnline(d),rows:IpBriefRow[]=[];
   const l3=ifsOf(c,d);

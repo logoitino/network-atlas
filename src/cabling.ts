@@ -159,7 +159,7 @@ function takenProblem(b:Board,a:Endpoint,z:Endpoint,type?:CableType):string{
 function laneProblem(a:Endpoint,z:Endpoint,media:Cable['media'],b?:Board,typed=false):string{
  // Lenient on purpose: either the v1 slot lane or the physical port medium may match (old saves keep loading;
  // physical plug checks then decide carrier).
- const ok=(e:Endpoint)=>{if(medium(e.port)===media)return true;const d=typed&&b?at(b,e.device):undefined;return Boolean(d&&portMedium(d,e.port)===media);};
+ const ok=(e:Endpoint)=>{if(medium(e.port)===media)return true;const d=typed&&b?at(b,e.device):undefined;return Boolean(d&&(portMedium(d,e.port)===media||(media==='copper'&&SFP_OPTICS[portOptic(d,e.port) as SfpOptic]?.mode==='copper')));};
  return ok(a)&&ok(z)?'':'Cable medium must match both simulator slot lanes.';
 }
 /** Only the v1 save shape: model or optic changes may leave these endpoints incompatible at runtime. */
@@ -318,7 +318,7 @@ export function inspectCableCompatibility(b:Board,c:Cable,allowOpen=false):Cable
   if(qsfpEnds.length){
    if(qsfpEnds.length!==run.active.length&&run.active.length===2){const [p,q]=run.active.map(e=>at(b,e.device)!);return result(`Optic mismatch: ${title(p,run.active[0])} and ${title(q,run.active[1])} must both be QSFP optics of the same type (a QSFP CWDM4/FR4 does not talk to an SFP LR).`);}
    if(qsfpEnds.length===2){const problem=qsfpPairProblem(at(b,qsfpEnds[0].device)!,qsfpEnds[0],at(b,qsfpEnds[1].device)!,qsfpEnds[1]);if(problem)return result(problem);}
-  }else if(run.active.length===2&&(()=>{const [p,q]=run.active.map(e=>portOptic(at(b,e.device)!,e.port));return isSfpOptic(p)&&isSfpOptic(q)&&p!==q&&(SFP_OPTICS[p] as {pair?:string}).pair!==q;})()){const [p,q]=run.active;const op=portOptic(at(b,p.device)!,p.port),oq=portOptic(at(b,q.device)!,q.port);return result(`Optic mismatch: ${title(at(b,p.device)!,p)} has ${op} and ${title(at(b,q.device)!,q)} has ${oq}. Both ends need the same optic type (wavelength and rate).`);}
+  }else if(run.active.length===2&&(()=>{const [p,q]=run.active.map(e=>portOptic(at(b,e.device)!,e.port));const pr=(SFP_OPTICS[p as SfpOptic] as {pair?:string}|undefined)?.pair;return isSfpOptic(p)&&isSfpOptic(q)&&(pr?pr!==q:p!==q);})()){const [p,q]=run.active;const op=portOptic(at(b,p.device)!,p.port),oq=portOptic(at(b,q.device)!,q.port);return result(`Optic mismatch: ${title(at(b,p.device)!,p)} has ${op} and ${title(at(b,q.device)!,q)} has ${oq}. Both ends need the same optic type (wavelength and rate).`);}
   else if(profiles.length===2&&!profiles[0].some(rate=>profiles[1].includes(rate)))return result(`Optical line-rate mismatch (${profiles[0].join('/')} vs ${profiles[1].join('/')} Gb/s): use matching rates at both ends.`);
   if(!allowOpen&&run.open.length){const e=run.open[0];return result(`Passive LC run is open at ${title(at(b,e.device)!,e)}; connect it through to a matching active optic.`);}
   return result('',run.active);
@@ -355,6 +355,7 @@ export function cableTypesForPair(b:Board,a:Endpoint,z:Endpoint):CableType[]{
  return cableTypes.filter(type=>!takenProblem(b,a,z,type)&&!namedPairProblem(b,a,z,type));
 }
 export function cableTypeProblem(b:Board,a:Endpoint,z:Endpoint,type:CableType):string{
+ if(isServiceCable(type))return `${CABLE_TYPES[type].label} is a console/power cord: service jacks are not modeled as lab data ports, so it cannot be patched between data ports.`;
  return endpointProblem(b,a,z)||takenProblem(b,a,z,cableTypeIsValid(type)?type:undefined)||(!cableTypeIsValid(type)?'Choose a known cable type.':namedPairProblem(b,a,z,type));
 }
 /** A present-day compatibility error (including incomplete named LC runs), or an empty string. */

@@ -1,9 +1,10 @@
 /* Vendor renderers for the physical layer (environment, transceivers/DOM, TDR, PoE, error counters, alarms). */
 import type {Board,Device} from '../board.ts';
 import {envOf,domOf,domFlag,tdrOf,poeRow,errCounters,cableAt,macOf,type DomRow} from './physical.ts';
-import {orderedPorts,hostLabel,cliName} from './common.ts';
+import {orderedPorts,hostLabel,cliName,serialOf,uptimeOf} from './common.ts';
+import {applianceModels} from '../references.ts';
 import {portMedium} from '../board.ts';
-import {portStat,poeSummary} from '../portTelemetry.ts';
+import {portStat,poeSummary,fmtMac} from '../portTelemetry.ts';
 import {specFor,poeBudgetFor} from '../specs/index.ts';
 /** PoE only when the datasheet lists a PoE budget (else fall back to the telemetry model when no spec exists). */
 const hasPoe=(b:Board,d:Device)=>specFor(d)?Boolean(poeBudgetFor(d)):Boolean(poeSummary(b,d));
@@ -122,3 +123,16 @@ export function junosPoe(b:Board,d:Device,nm:Nm,only?:string):string{const ps=ha
 /** Junos `show chassis hardware` with the same PSU/fan population as `show chassis environment`. */
 export function junosChassisHardware(b:Board,d:Device,base:string[]):string{const e=envOf(b,d);const keep=base.filter(l=>!/^(Power Supply|Fan Tray)/.test(l));
  return [...keep,...e.psus.filter(p=>p.state!=='absent'&&p.state!=='blank').map(p=>`Power Supply ${p.slot-1}   REV 03   740-0${46873+p.slot}   ${p.serial.slice(0,12).padEnd(12)}      ${p.capW}W AC ${p.state==='failed'?'(failed)':''}`.trimEnd()),...e.fans.filter(f=>f.state!=='absent').map(f=>`Fan Tray ${f.slot-1}                                       Fan Module, Airflow ${f.airflow==='front-to-back'?'Out (AFO)':'In (AFI)'}`)].join('\n');}
+
+const catalogLabel=(d:Device)=>{try{for(const l of Object.values(applianceModels))for(const m of l as {key:string;model?:string;brand?:string}[])if(m.key===d.modelKey)return {brand:m.brand??'',model:m.model??String(d.modelKey)};}catch{/* */}return {brand:'',model:String(d.modelKey??d.kind)};};
+const eosPid=(d:Device)=>'DCS-'+String(d.modelKey??'').replace(/^arista-/i,'').toUpperCase();
+/** EOS `show inventory` for models without a datasheet entry: chassis, PSUs, fans and seated transceivers. */
+export function eosInventory(b:Board,d:Device,nm:Nm):string{const e=envOf(b,d);const lab=catalogLabel(d);const opt=orderedPorts(d).map(p=>({p,r:domOf(b,d,p)})).filter(x=>x.r?.present);
+ return ['System information','  Model                    Description','  ------------------------ ----------------------------------------------------',`  ${pad(eosPid(d),24)} ${lab.model}`,'',
+  `  HW Version  Serial Number  Mfg Date`,`  ----------- -------------- ----------`,`  11.02       ${pad(serialOf(d,'').slice(0,12),14)} 2025-03-11`,'',
+  `System has ${e.psus.length} power supply slots`,'  Slot Model            Serial Number','  ---- ---------------- ----------------',...e.psus.map(p=>`  ${pad(String(p.slot),4)} ${pad(p.state==='absent'||p.state==='blank'?'Not Inserted':p.pid,16)} ${p.state==='absent'||p.state==='blank'?'':p.serial}`),'',
+  `System has ${e.fans.length} fan modules`,'  Module  Number of Fans  Model            Serial Number','  ------- --------------- ---------------- ----------------',...e.fans.map(f=>`  ${pad(String(f.slot),7)} ${pad('1',15)} ${pad(f.state==='absent'?'Not Inserted':f.airflow==='front-to-back'?'FAN-7000H-F':'FAN-7000H-R',16)} ${f.state==='absent'?'':serialOf(d,'fan'+f.slot)}`),'',
+  `System has ${orderedPorts(d).length} ports`,'  Type             Count','  ---------------- ----',`  Switched         ${orderedPorts(d).length}`,'',
+  `System has ${opt.length} transceiver slots populated`,'  Port Manufacturer     Model            Serial Number    Rev','  ---- ---------------- ---------------- ---------------- ----',...opt.map(({p,r})=>`  ${pad(nm(p).replace(/^Ethernet/,''),4)} ${pad('Arista Networks',16)} ${pad(r!.pid,16)} ${pad(r!.serial,16)} 11`)].join('\n');}
+export function eosVersion(b:Board,d:Device):string{const lab=catalogLabel(d);const up=uptimeOf(d);
+ return [`Arista ${eosPid(d)}`,`Hardware version: 11.02`,`Serial number: ${serialOf(d,'')}`,`Hardware MAC address: ${fmtMac(macOf(b,d,'chassis'),'colon')}`,`System MAC address: ${fmtMac(macOf(b,d,'system'),'colon')}`,'',`Software image version: 4.33.1F`,`Architecture: x86_64`,`Internal build version: 4.33.1F-39879738.4331F`,'',`Uptime: ${up.days} days, ${up.h} hours and ${up.m} minutes`,`Total memory: 32458876 kB`,`Free memory: 25124108 kB`,'',`${lab.model}`].join('\n');}

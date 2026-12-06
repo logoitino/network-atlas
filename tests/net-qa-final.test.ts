@@ -63,3 +63,28 @@ test('live guide: routed / NVUE fabric ports and engine-addressed hosts count as
  let w=blank();for(const [t,n] of [['home','H1'],['home','H2']] as const)w=importAsSiteDetailed(w,planNetwork(defaultRequest(t)).board,t,{name:n}).board;
  const r=live.liveSuggestion(w,{});assert.doesNotMatch(r.body??'',/No cabled Layer 2 path/);
  const pc=w.devices.find(d=>d.site&&/PC-1/.test(d.name))!;for(const it of live.deviceChecklist(w,pc))assert.doesNotMatch(it.detail??'',/No cabled Layer 2 path/,'the PC is only compared with hosts in its own site');});
+
+test('static routes: a floating static (higher AD) whose next hop is on a connected up subnet is valid; an unresolvable next hop is flagged',()=>{
+ const L=newLab();place(L,'router','R1','c8300');place(L,'router','ISPA','c8300');place(L,'router','ISPB','c8300');cable(L,'r1','Cu1','ispa','Cu1');cable(L,'r1','Cu2','ispb','Cu1');
+ const ip=(id:string,p:string,a:string)=>{const d=L.b.devices.find(x=>x.id===id)!;d.net={...d.net,ifaces:{...d.net?.ifaces,[p]:{ip:a,mask:'255.255.255.254'}}};};
+ ip('r1','Cu1','10.0.0.0');ip('ispa','Cu1','10.0.0.1');ip('r1','Cu2','10.0.0.2');ip('ispb','Cu1','10.0.0.3');
+ const r1=L.b.devices.find(x=>x.id==='r1')!;r1.net={...r1.net,routes:[{prefix:'0.0.0.0',mask:'0.0.0.0',nextHop:'10.0.0.1'},{prefix:'0.0.0.0',mask:'0.0.0.0',nextHop:'10.0.0.3',ad:20}]} as never;
+ const st=(b:Board)=>diagnose(b).findings.filter(f=>f.id.startsWith('l3:static-nh:'));
+ assert.ok(L.rt.routes(L.b,'r1').some(r=>r.code==='S*'&&r.nextHop==='10.0.0.1')&&!L.rt.routes(L.b,'r1').some(r=>r.nextHop==='10.0.0.3'),'primary installed, floating backup held back');
+ assert.deepEqual(st(L.b).map(f=>f.title),[],'floating static is not an error');
+ // recursive resolution: 10.9.9.9 resolves through the default route, so it is installed like on IOS
+ r1.net={...r1.net,routes:[...(r1.net!.routes??[]),{prefix:'172.16.0.0',mask:'255.255.0.0',nextHop:'10.9.9.9'}]} as never;assert.deepEqual(st(L.b).map(f=>f.title),[]);
+ r1.net={...r1.net,routes:[{prefix:'172.16.0.0',mask:'255.255.0.0',nextHop:'10.9.9.9'}]} as never; // no default: nothing resolves it
+ assert.deepEqual(st(L.b).map(f=>f.title),['Switch: static route 172.16.0.0/16 has an unreachable next hop 10.9.9.9'.replace('Switch',r1.name)],'genuinely unresolvable next hop still flagged');});
+
+test('static next hop on a connected subnet whose interface is down → withdrawn (no recursion via default); recursive next hops resolve in any order',()=>{
+ const L=newLab();place(L,'router','R1','c8300');place(L,'router','ISPA','c8300');place(L,'router','ISPB','c8300');cable(L,'r1','Cu1','ispa','Cu1');cable(L,'r1','Cu2','ispb','Cu1');
+ const ip=(id:string,p:string,a:string)=>{const d=L.b.devices.find(x=>x.id===id)!;d.net={...d.net,ifaces:{...d.net?.ifaces,[p]:{ip:a,mask:'255.255.255.254'}}};};
+ ip('r1','Cu1','10.0.0.0');ip('ispa','Cu1','10.0.0.1');ip('r1','Cu2','10.0.0.2');ip('ispb','Cu1','10.0.0.3');
+ const r1=L.b.devices.find(x=>x.id==='r1')!;
+ for(const order of [0,1]){const routes=[{prefix:'172.16.0.0',mask:'255.255.0.0',nextHop:'10.0.0.3'},{prefix:'192.0.2.0',mask:'255.255.255.0',nextHop:'10.9.9.9'},{prefix:'0.0.0.0',mask:'0.0.0.0',nextHop:'10.0.0.1'}];
+  r1.net={...r1.net,routes:order?routes:[...routes].reverse()} as never;r1.disabled=[];
+  const rt=(b:Board)=>createNetRuntime().routes(b,'r1');
+  assert.ok(rt(L.b).some(r=>r.prefix==='172.16.0.0'&&r.nextHop==='10.0.0.3'),'up: installed');assert.ok(rt(L.b).some(r=>r.prefix==='192.0.2.0'),`recursive via default installed (order ${order})`);
+  r1.disabled=['Cu2'];const down=rt(L.b);assert.ok(!down.some(r=>r.prefix==='172.16.0.0'),`Cu2 down: 172.16/16 withdrawn, not recursed via the default (order ${order})`);
+  const f=diagnose(L.b).findings.find(x=>x.id.startsWith('l3:static-nh:r1:172.16.0.0'));assert.ok(f&&/withdrawn — next hop 10\.0\.0\.3 is on .* which is down/.test(f.title)&&f.severity==='warning',f?.title);}});

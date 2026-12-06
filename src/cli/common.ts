@@ -69,7 +69,7 @@ export const cliName=(d:Device,p:string):string=>{
 const cliNameRaw=(d:Device,p:string):string=>{
  const f=flavorOf(d);
  if(f==='fboss'){const j=jackFor(d,p)?.label;if(j&&/^eth\d/.test(j))return j;const i=ports(d).indexOf(p);return p.startsWith('Fo')?`eth1/${31+Math.max(0,ports(d).filter(x=>x.startsWith('Fo')).indexOf(p))}/1`:`eth1/${i+1}/1`;}
- if(f==='unifi'){const j=jackFor(d,p)?.label?.match(/^Port \d+/)?.[0];if(j)return j.replace(' ','');}
+ if(f==='unifi'&&(d.kind==='switch'||d.kind==='router')){const j=jackFor(d,p)?.label?.match(/^Port \d+/)?.[0];if(j)return j.replace(' ','');}
  if(f==='nvue'){const j=jackFor(d,p)?.label;if(j&&/^swp\d/.test(j))return j.split(/\s/)[0];const ps=ports(d).filter(x=>!/^(Sk|Mg|Con)/.test(x));const i=ps.indexOf(p);return i>=0?`swp${i+1}`:p.toLowerCase();}
  if(f==='eos'){const j=jackFor(d,p)?.label;if(j&&/^Et/.test(j))return j;const i=ports(d).indexOf(p);return `Ethernet${p.startsWith('Fo')?31+ports(d).filter(x=>x.startsWith('Fo')).indexOf(p):i+1}/1`;}
  if(d.kind==='server')return serverIfName(d,p);

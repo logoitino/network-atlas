@@ -38,7 +38,7 @@ test('EOS: MLAG pair active, VARP gateway, EVPN-VXLAN VTEPs and BGP EVPN, runnin
  // the VARP gateway answers from both MLAG peers' VLAN 10
  assert.ok(rt.ping(b,'l2','10.10.10.1').ok||rt.ping(b,'l2','10.10.10.1').ok);
  assert.match(cli(b,'l1',['enable','show mlag detail'],rt).out,/% Invalid input|state/);
- assert.match(cli(b,'sp',['enable','configure terminal','interface Vxlan1'],rt).out,/SPINE1\(config-if-Vx1\)#/);
+ assert.match(cli(b,'sp',['enable','configure terminal','interface Vxlan1','exit'],rt).out,/SPINE1\(config-if-Vx1\)#/);
 });
 
 test('EOS: modular 7804R4 Ethernet<slot>/<port>/1 naming and 800G 8×100G breakout on 7060X6',()=>{

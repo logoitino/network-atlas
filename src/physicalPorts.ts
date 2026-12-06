@@ -8,7 +8,7 @@ type D=Pick<Device,'kind'|'reference'|'modelKey'>;
 export function physicalPortPositions(d:D):PhysicalPort[]{
  if(usesPanelPorts(d)){
   // Newer models derive cabling connectors from the same panel layout the map and racks draw.
-  return panelSpec(d).jacks.map((j,i):PhysicalPort=>({label:j.label,family:j.type==='qsfp'?'QSFP28':'SFP28',index:i+1,x:j.x/40,y:-j.y/40,connector:j.conn,...(j.slot?{slot:j.slot}:{}),...(j.conn==='SFP'?{opticalRates:[1] as const}:j.conn==='SFP+'?{opticalRates:[1,10] as const}:j.conn==='SFP28'?{opticalRates:[1,10,25] as const}:j.conn==='SFP56'?{opticalRates:[1,10,25,50] as const}:{}),...(j.simulated?{simulated:true}:{})}));
+  return panelSpec(d).jacks.map((j,i):PhysicalPort=>({...(j.rate?{rate:j.rate}:{}),label:j.label,family:j.type==='qsfp'?'QSFP28':'SFP28',index:i+1,x:j.x/40,y:-j.y/40,connector:j.conn,...(j.slot?{slot:j.slot}:{}),...(j.conn==='SFP'?{opticalRates:[1] as const}:j.conn==='SFP+'?{opticalRates:[1,10] as const}:j.conn==='SFP28'?{opticalRates:[1,10,25] as const}:j.conn==='SFP56'?{opticalRates:[1,10,25,50] as const}:{}),...(j.simulated?{simulated:true}:{})}));
  }
  const p:PhysicalPort[]=[];
  const add=(label:string,family:PhysicalPort['family'],index:number,x:number,y:number,connector:PhysicalPort['connector'],slot?:string,options?:Pick<PhysicalPort,'opticalRates'|'simulated'>)=>p.push({label,family,index,x,y,connector,...(slot?{slot}:{}),...(connector==='SFP'?{opticalRates:[1] as const}:connector==='SFP+'?{opticalRates:[1,10] as const}:connector==='SFP28'?{opticalRates:[1,10,25] as const}:{}),...options});
@@ -72,7 +72,8 @@ export function physicalPortForSlot(d:D,slot:string):PhysicalPort|undefined{
  const profile=`${d.kind}/${d.reference??''}/${d.modelKey??''}/${modSig(d)}`;
  let mapped=mappedPorts.get(profile);
  if(!mapped){
-  mapped=new Map();for(const p of physicalPortPositions(d))if(p.slot)mapped.set(p.slot,p);
+  // Swapped modules: the panel is the only truth (legacy fixed positions describe the default module).
+  mapped=new Map();if(!modSig(d))for(const p of physicalPortPositions(d))if(p.slot)mapped.set(p.slot,p);
   // Full port maps: slots beyond the legacy list come from the shared panel layout.
   [...panelSpec(d).jacks,...(panelSpec(d).rearJacks??[])].forEach((j,i)=>{if(j.slot&&!mapped!.has(j.slot))mapped!.set(j.slot,{...(j.rate?{rate:j.rate}:{}),label:j.label,family:j.type==='qsfp'?'QSFP28':'SFP28',index:i+1,x:j.x/40,y:-j.y/40,connector:j.conn,slot:j.slot,...(j.conn==='SFP'?{opticalRates:[1] as const}:j.conn==='SFP+'?{opticalRates:[1,10] as const}:j.conn==='SFP28'?{opticalRates:[1,10,25] as const}:j.conn==='SFP56'?{opticalRates:[1,10,25,50] as const}:{})});});
   mappedPorts.set(profile,mapped);

@@ -16,7 +16,7 @@ const at=(b:Board,m:number)=>{const L=len(b,m);return linkDetail(L,L.cables[0]);
 
 test('every modelled optic carries public physical data and a pull-tab colour', ()=>{
  for(const [k,s] of [...Object.entries(SFP_OPTICS),...Object.entries(QSFP_OPTICS)]){
-  if(k.startsWith('DAC')||k==='AOC100')continue;
+  if(k.startsWith('DAC')||k.startsWith('AOC')||k.startsWith('AEC')||(s as {mode?:string}).mode==='copper')continue;
   assert.ok(s.wavelength>0&&s.reachM>0&&(s.powerW??0)>0&&s.connector&&s.fibre&&s.source,k);
   assert.ok(s.rxSens!==undefined&&s.txMin!==undefined&&s.txMax!==undefined&&s.rxSens<s.txMax!,`${k} Tx/Rx`);
   assert.match(OPTIC_TAB_COLOR[k],/^#[0-9a-f]{6}$/,k);assert.ok(OPTIC_INFO[k as keyof typeof OPTIC_INFO],`${k} explained`);
@@ -32,7 +32,7 @@ test('every modelled optic carries public physical data and a pull-tab colour', 
 
 test('SFP long-reach optics: ER/ZR are 10G, LX/ZX 1G; both ends must match; OM3/OM5 carry SR', ()=>{
  const a=sw('a','c9500-48y4c',0),z=sw('z','c9500-48y4c',1),fa=port(a,'SFP28')??'Fo1';
- assert.deepEqual(opticsForPort(a,'Fo1'),['SR','LR','LX','ZX','ER','ZR','GPON-OLT','GPON-ONT','DAC','empty']);
+ assert.deepEqual(opticsForPort(a,'Fo1'),['SR','LR','LX','ZX','ER','ZR','CWDM10','CWDM25','DWDM10T','DWDM25T','BX25-U','BX25-D','T1G','T10G','GPON-OLT','GPON-ONT','DAC','empty']);
  let b:Board={...blank(),devices:[{...a,optics:{Fo1:'ER'}},{...z,optics:{Fo1:'ER'}}]};void fa;
  b=plugCable(b,{device:'a',port:'Fo1'},{device:'z',port:'Fo1'},'os2-lc-lc').board!;assert.ok(carrier(b,b.cables[0]));
  assert.equal(portMaxRate(b.devices[0],'Fo1'),10000,'ER is a 10G optic in a 25G cage');

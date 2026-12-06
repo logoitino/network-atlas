@@ -102,7 +102,10 @@ export function plugCable(b:Board,a:Endpoint,z:Endpoint,type:CableType):{board?:
  const seated:string[]=[];let next=b;
  if(type==='os2-sc-apc'&&ea.choices&&ez.choices){ea.optic=portOptic(at(b,a.device)!,a.port)==='GPON-OLT'?undefined:'GPON-OLT';ez.optic=portOptic(at(b,z.device)!,z.port)==='GPON-ONT'?undefined:'GPON-ONT';ea.choices=undefined;ez.choices=undefined;}
  // Two QSFP cages: seat the fastest optic both cages accept (a QSFP56 cage meets a QSFP28 cage at 100G CWDM4).
- if(ea.choices&&ez.choices){
+ const seatedA=at(b,a.device)!.optics?.[a.port]??'',seatedZ=at(b,z.device)!.optics?.[z.port]??'',pairOf=(o:string)=>(SFP_OPTICS as Record<string,{pair?:string}>)[o]?.pair;
+ // Already-seated optics that work together stay (same type, or a BiDi U/D pair).
+ if(ea.choices&&ez.choices&&(ea.choices as string[]).includes(seatedA)&&(ez.choices as string[]).includes(seatedZ)&&(pairOf(seatedA)?pairOf(seatedA)===seatedZ:seatedA===seatedZ)){ea.optic=undefined;ez.optic=undefined;}
+ else if(ea.choices&&ez.choices){
   const common=ea.choices.find(o=>ez.choices!.includes(o));
   if(!common)return {reason:`No common ${CABLE_TYPES[type].label} optic for both cages.`,seated:[]};
   for(const [acc,e] of [[ea,a],[ez,z]] as const){const d=at(b,e.device)!;acc.optic=d.optics?.[e.port]===common?undefined:common;}
@@ -128,7 +131,9 @@ export function autoLink(b:Board,fromId:string,toId:string):{board?:Board;reason
  const order:CableType[]=sameRack?['qsfpdd-dac','qsfp56-dac','qsfp28-dac','sfp28-dac','os2-lc-lc','om4-lc-lc','mpo12-os2','mpo12-om4','qsfp28-aoc','cat6a-ethernet','cat6-ethernet']:['os2-lc-lc','om4-lc-lc','mpo12-os2','mpo12-om4','qsfp28-aoc','qsfpdd-dac','qsfp56-dac','qsfp28-dac','sfp28-dac','cat6a-ethernet','cat6-ethernet'];
  const fits=(d:Device)=>ports(d).filter(p=>!cableAt(b,{device:d.id,port:p})).map(p=>({p,t:new Set(cablesForPort(b,{device:d.id,port:p}))}));
  const fx=fits(x),fy=fits(y);let last='';
- for(const type of order)for(const pa of fx)if(pa.t.has(type))for(const pz of fy)if(pz.t.has(type)){
+ // Quick-link never improvises copper SFP modules: RJ-45 cords only between real RJ-45 jacks.
+ const rjOk=(d:Device,p:string)=>{const c=physicalPortForSlot(d,p)?.connector;return c==='RJ45'||c==='management';};
+ for(const type of order)for(const pa of fx)if(pa.t.has(type)&&(!isRj45Cable(type)||rjOk(x,pa.p)))for(const pz of fy)if(pz.t.has(type)&&(!isRj45Cable(type)||rjOk(y,pz.p))){
   const a={device:x.id,port:pa.p},z={device:y.id,port:pz.p},r=plugCable(b,a,z,type);
   if(r.board)return {...r,type,a,z};last=r.reason;
  }

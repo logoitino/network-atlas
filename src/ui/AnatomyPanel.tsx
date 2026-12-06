@@ -1,7 +1,7 @@
 import {useState,type KeyboardEvent as RKE} from 'react';
 import {createPortal} from 'react-dom';
 import type {Board,Device} from '../board';
-import {deviceComponents,ledState,hwStatus,partState,type Component} from '../anatomy';
+import {deviceComponents,ledState,hwStatus,partState,moduleChoices,seatModule,type Component} from '../anatomy';
 import {Faceplate} from '../Faceplate';
 import {panelSpec} from '../panels';
 import {psuBays,fanBays} from '../hardware';
@@ -10,7 +10,7 @@ import {airflowOptions,neededAirflow,type ModuleAirflow} from '../psuSpec';
 const KIND_LABEL:Record<string,string>={led:'Status lights',psu:'Power supplies',fan:'Fans & airflow',console:'Console',mgmt:'Management',usb:'USB',button:'Buttons',module:'Modules','port-group':'Ports','sfp-cage-group':'Uplink cages',drive:'Drives',bmc:'BMC',ground:'Grounding',airflow:'Airflow',label:'Labels','power-inlet':'Power inlets'};
 
 /** Every physical part of a device: where it is, what it does, what each light means, and hot-swap actions. */
-export function AnatomyPanel({board,device,booting,onPatch}:{board:Board;device:Device;booting?:boolean;onPatch:(delta:Partial<Device>,msg:string)=>void}){
+export function AnatomyPanel({board,device,booting,onPatch,onBoard}:{board:Board;device:Device;booting?:boolean;onPatch:(delta:Partial<Device>,msg:string)=>void;/** Whole-board edits (module swaps that unplug cables on removed ports). */onBoard?:(b:Board,msg:string)=>void}){
  const [side,setSide]=useState<'front'|'rear'>('front'),[sel,setSel]=useState<string>(''),[big,setBig]=useState(false);
  let comps:Component[]=[];try{comps=deviceComponents(device);}catch{comps=[];}
  const hs=(()=>{try{return hwStatus(device);}catch{return null;}})();
@@ -22,7 +22,10 @@ export function AnatomyPanel({board,device,booting,onPatch}:{board:Board;device:
  // Inserting a PSU/fan asks which airflow version: the part numbers differ (e.g. NXA-PAC-650W-PI burgundy vs -PE blue).
  const AirflowPick=({part,slot,installed}:{part:'psu'|'fan';slot:number;installed:boolean})=>{const opts=airflowOptions(device,part);return <span className="an-airflow">{opts.map(o=><button key={o.dir} aria-pressed={installed&&afOf(part,slot)===o.dir} title={`${o.pid} · ${dirTxt(o.dir)}${o.handle&&o.handle!=='—'?` · ${o.handle} handle`:''}${o.dir!==want?' — does not match how this device is mounted':''}`} onClick={()=>setModule(part,slot,o.dir,o.pid)}>{installed?(afOf(part,slot)===o.dir?'✓ ':'Swap to '):'Insert '}{o.pid.split(' (')[0]} · {dirTxt(o.dir)}{o.handle&&!['—','none','label'].includes(o.handle)?` (${o.handle})`:''}</button>)}</span>;};
  const partActions=(c:Component)=>{const n=slotOf(c);if(c.kind==='psu'){const b=bays.find(x=>x.slot===n);if(!b)return null;return <div className="an-act"><span>Now: <b>{b.blank?'Blank cover (optional PSU)':!b.installed?'Empty bay':b.failed?'Failed (amber fault LED)':`Installed · OK · ${b.ratingW} W${b.model?` · ${b.model}`:''} · ${dirTxt(afOf('psu',n))}`}</b></span>{b.installed&&<button onClick={()=>togglePsu(n,'installed')}>Remove PSU</button>}{b.installed&&<button onClick={()=>togglePsu(n,'failed')}>{b.failed?'Repair':'Simulate failure'}</button>}<AirflowPick part="psu" slot={n} installed={b.installed}/></div>;}
-  if(c.kind==='fan'){const f=fans.find(x=>x.slot===n)??fans[0];if(!f)return null;return <div className="an-act"><span>Now: <b>{!f.installed?'Empty':f.failed?'Failed':`Spinning · OK · ${dirTxt(afOf('fan',f.slot))}`}</b></span>{f.installed&&<button onClick={()=>toggleFan(f.slot,'installed')}>Remove fan</button>}{f.installed&&<button onClick={()=>toggleFan(f.slot,'failed')}>{f.failed?'Repair':'Simulate failure'}</button>}<AirflowPick part="fan" slot={f.slot} installed={f.installed}/></div>;}return null;};
+  if(c.kind==='fan'){const f=fans.find(x=>x.slot===n)??fans[0];if(!f)return null;return <div className="an-act"><span>Now: <b>{!f.installed?'Empty':f.failed?'Failed':`Spinning · OK · ${dirTxt(afOf('fan',f.slot))}`}</b></span>{f.installed&&<button onClick={()=>toggleFan(f.slot,'installed')}>Remove fan</button>}{f.installed&&<button onClick={()=>toggleFan(f.slot,'failed')}>{f.failed?'Repair':'Simulate failure'}</button>}<AirflowPick part="fan" slot={f.slot} installed={f.installed}/></div>;}if(c.kind==='module'){const slot=c.id.replace(/^module:/,''),opts=moduleChoices(device,slot);if(opts.length<2)return null;const cur=opts[0];
+   return <div className="an-act"><span>Seated: <b>{cur.pid}</b> · {cur.label}</span><select aria-label={`${slot} module`} value={cur.pid} onChange={e=>{const r=seatModule(board,device,slot,e.target.value),card=opts.find(o=>o.pid===e.target.value)!;const msg=`${device.name}: ${slot} is now ${card.pid} (${card.label})${r.dropCables.length?` — ${r.dropCables.length} cable${r.dropCables.length>1?'s':''} on removed ports unplugged`:''}.`;
+    if(r.dropCables.length&&onBoard){const drop=new Set(r.dropCables);onBoard({...board,cables:board.cables.filter(x=>!drop.has(x.id)),devices:board.devices.map(x=>x.id===device.id?{...x,...r.device}:x)},msg);}else onPatch(r.device,msg);}}>{opts.map(o=><option key={o.pid} value={o.pid}>{o.pid} · {o.label}</option>)}</select></div>;}
+  return null;};
  const groups=[...new Set(comps.map(c=>c.kind))];
  const hw=device.hw??{};
  const bays=psuBays(device),fans=fanBays(device);

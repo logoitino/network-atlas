@@ -3,7 +3,7 @@ import {at} from './board.ts';
 import {cableLabel,inspectCableCompatibility,portOptic} from './cabling.ts';
 import {endpointConnectorText,physicalPortForSlot,portSupportsSfp28Dac} from './physicalPorts.ts';
 import {FIXED_PSU,PSU_PID,powerProfile} from './power.ts';
-import {panelSpec} from './panels.ts';
+import {panelSpec,modSig} from './panels.ts';
 import {moduleOfPort,moduleInstalled} from './anatomy.ts';
 import {QSFP_OPTICS,QSFP_OPTIC_KEYS,isCageClass,isQsfpOptic,opticFitsCage,type QsfpOptic,SFP_OPTICS,cableFibre,opticReachOn,opticSpec,CAGE_RATE,isSfpOptic} from './optics.ts';
 import {copperChannelProblem} from './path/lengths.ts';
@@ -86,7 +86,7 @@ function offlineReason(b:Board,e:Endpoint):string{
 const LINK_MEMO=new Map<string,{up:boolean;reason:string}>();
 const devFp=(d:Device|undefined)=>d?`${d.kind}|${d.modelKey??''}|${d.reference??''}|${d.power}|${d.disabled.join(',')}|${JSON.stringify(d.psus??null)}|${JSON.stringify(d.optics??null)}|${JSON.stringify(d.hw??null)}|${d.name}`:'∅';
 function linkMemoKey(b:Board,c:Cable):string|undefined{const x=at(b,c.a.device),y=at(b,c.b.device);if(!x||!y||x.kind==='patch'||y.kind==='patch')return;
- return `${c.id}|L${(c as {lengthM?:number}).lengthM??''}|${c.type??''}|${c.media}|${c.a.device}:${c.a.port}|${c.b.device}:${c.b.port}|${(c as {lane?:number}).lane??''}|${devFp(x)}|${devFp(y)}${c.media==='copper'?`|${c.lengthM??''}|${x.x},${x.y},${x.rack},${x.unit},${x.site??''},${x.zone??''}|${y.x},${y.y},${y.rack},${y.unit},${y.site??''},${y.zone??''}`:''}`;}
+ return `${c.id}|P${c.polarity??''}|M${modSig(x)}/${modSig(y)}|L${(c as {lengthM?:number}).lengthM??''}|${c.type??''}|${c.media}|${c.a.device}:${c.a.port}|${c.b.device}:${c.b.port}|${(c as {lane?:number}).lane??''}|${devFp(x)}|${devFp(y)}${c.media==='copper'?`|${c.lengthM??''}|${x.x},${x.y},${x.rack},${x.unit},${x.site??''},${x.zone??''}|${y.x},${y.y},${y.rack},${y.unit},${y.site??''},${y.zone??''}`:''}`;}
 /** Reach of the optic/cable on a direct cable (m), or undefined when it does not apply (patch runs, untyped cables). */
 export function cableReachM(b:Board,c:Cable):{reachM:number;what:string}|undefined{
  const x=at(b,c.a.device),y=at(b,c.b.device);if(!x||!y||!c.type)return;

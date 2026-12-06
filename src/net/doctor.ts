@@ -2,7 +2,7 @@
    Reads the same topology model as the engine (buildCtx) so findings agree with ping/traffic results. */
 import type {Board,Device,Endpoint,CableType} from '../board.ts';
 import {voiceOf} from './topology.ts';
-import {domainOf,ownerNear,providerOwned} from './topology.ts';
+import {domainOf,ownerNear,providerOwned,staticOnDownIf} from './topology.ts';
 import {faultsOf,catalogEntry,clearFault,detectFor} from './faults.ts';
 import {deviceRole,ROLE_STYLE} from '../roles.ts';
 import {at,ports,cableTypesForPair} from '../board.ts';
@@ -105,6 +105,9 @@ function diagnoseRaw(board:Board,opts:{rt?:NetRuntime}={}):Diagnosis{
  // ---------- static routes
  for(const d of board.devices){if(!isRouterDev(d))continue;const rib=c.rib.get(d.id)??[];
   for(const s of d.net?.routes??[]){if(!isIp(s.nextHop)||!isIp(s.prefix)||!isIp(s.mask))continue;if(rib.some(r=>(r.code==='S'||r.code==='S*')&&r.nextHop===s.nextHop&&r.prefix===netOf(s.prefix,s.mask)))continue;
+   {const dn=staticOnDownIf(c,d,s.nextHop!);if(dn){add({id:`l3:static-nh:${d.id}:${s.prefix}/${s.mask}`,severity:'warning',area:'l3',title:`${d.name}: static route ${s.prefix}/${maskLen(s.mask)} withdrawn — next hop ${s.nextHop} is on ${dn.name}, which is down`,detail:`The next hop lives on a directly connected subnet whose interface is down, so the route is removed (it is not recursed through the default route). Traffic for ${s.prefix}/${maskLen(s.mask)} now follows ${rib.some(r=>r.prefix==='0.0.0.0')?'the default route':'no route'}.`,devices:[d.id],learn:'Static routes track their exit interface: when it goes down the route is withdrawn, which is how floating/backup statics take over.'});continue;}}
+   // a floating static (higher AD) loses to a better route but is still valid: only flag a next hop nothing else resolves
+   if(rib.some(r=>r.code!=='L'&&sameNet(s.nextHop!,r.prefix,r.mask)&&!(r.prefix===netOf(s.prefix,s.mask)&&r.mask===s.mask)))continue;
    add({id:`l3:static-nh:${d.id}:${s.prefix}/${s.mask}`,severity:'error',area:'l3',title:`${d.name}: static route ${s.prefix}/${maskLen(s.mask)} has an unreachable next hop ${s.nextHop}`,detail:`${s.nextHop} is not in any connected (or routed) subnet that is up, so the route is not installed.`,devices:[d.id],learn:'A static route\'s next hop must be reachable — normally an address in a directly connected subnet.'});}}
  returnRoutes(board,c,add,hosts);
  // ---------- DHCP

@@ -86,7 +86,7 @@ test('connector line rates match the published spec', ()=>{
  for(const d of catalogDevices()){
   for(const slot of ports(d)){
    const c=physicalPortForSlot(d,slot)?.connector;if(!c||!(c in RATE)||d.kind==='patch')continue;
-   const want=c==='RJ45'?(MGIG[d.modelKey??'']??1):RATE[c],got=portMaxRate(d,slot)/1000;
+   const want=c==='RJ45'?(physicalPortForSlot(d,slot)?.rate??MGIG[d.modelKey??'']??1):RATE[c],got=portMaxRate(d,slot)/1000;
    if(c.startsWith('QSFP')&&got<want)bad.push(`${tag(d)} ${slot} ${c}: ${got}G < ${want}G`);
    else if(!c.startsWith('QSFP')&&got!==want)bad.push(`${tag(d)} ${slot} ${c}: ${got}G ≠ ${want}G`);
   }

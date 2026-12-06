@@ -30,7 +30,7 @@ const IDENTITY=/^(design:hostname|sec:enable-secret)/;
 const shortNames=(t:string)=>t.replace(/TenGigabitEthernet/g,'Te').replace(/GigabitEthernet/g,'Gi').replace(/FastEthernet/g,'Fa');
 function niceTitle(t:string){t=shortNames(t);const m=/^no shutdown (\S+)$/i.exec(t);if(m)return `Bring up ${m[1]} (no shutdown)`;return t.replace(/^./,c=>c.toUpperCase());}
 function fromFinding(f:Finding):A{
- const pr=f.id.startsWith('phys:')?95:IDENTITY.test(f.id)?(f.id.startsWith('design:hostname')?40:39):f.severity==='error'?90:f.severity==='warning'?70:22;
+ const pr=f.id.startsWith('phys:')&&f.severity!=='tip'?95:IDENTITY.test(f.id)?(f.id.startsWith('design:hostname')?40:39):f.severity==='error'?90:f.severity==='warning'?70:22;
  const kind:Advice['kind']=IDENTITY.test(f.id)?'setup':f.severity==='tip'?'improve':'fix';
  // the device that owns the change: the fix's CLI device, else the finding's port owner, else the first device
  const owner=f.fix?.cli?.[0]?.device??f.port?.device??f.devices[0]??'';const target=f.port&&f.port.device===owner?f.port:{device:owner};
@@ -59,7 +59,7 @@ function nextRaw(board:Board,sel:{device?:string;port?:string;rt?:NetRuntime;lim
  if(plan.active){const P=new Set(plan.design.provider.map(d=>d.id));
   const healthy=!dg.findings.some(f=>f.severity==='error')&&board.devices.filter(d=>isHostDev(d)&&!P.has(d.id)).every(h=>!!hostAddressOf(h).ip);
   const todo=plan.steps.filter(s=>!s.done);
-  const list:A[]=[...physicalAdvice(board,c),...dg.findings.filter(f=>f.id.startsWith('phys:')).map(fromFinding),
+  const list:A[]=[...physicalAdvice(board,c),...dg.findings.filter(f=>f.id.startsWith('phys:')&&f.severity!=='tip').map(fromFinding), /* tips (e.g. a 1G host in a 10G cage) never preempt the build */
    ...todo.map((s,i)=>{const opt=healthy&&(s.phase==='wifi'||s.phase==='mgmt');return {id:s.id,title:cut(shortNames(s.title),72),why:s.why,kind:(opt?'improve':'setup') as Advice['kind'],priority:opt?Math.min(55,s.priority):s.priority-i*0.001,target:{device:s.device,...(s.port?{port:s.port}:{})},apply:s.apply,cli:s.cli,verify:s.verify,involves:s.cli.map(x=>x.device)};})];
   const rel=(a:A)=>sel.device&&(a.target.device===sel.device||a.involves?.includes(sel.device))?1:0;
   list.sort((x,y)=>Math.round(y.priority)-Math.round(x.priority)||rel(y)-rel(x)||y.priority-x.priority);
