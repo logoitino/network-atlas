@@ -120,7 +120,7 @@ export default function World3D(p:WorldViewProps){
     const lab=document.createElement('div');lab.className='w3d-label';lab.innerHTML=`<i style="background:${s.color??st.color}"></i><b></b><small></small><em></em>`;
     lab.querySelector('b')!.textContent=s.name;lab.querySelector('small')!.textContent=String(devicesIn(b,s.id).length);
     const hl=p.health?.(s.id);(lab.querySelector('em') as HTMLElement).style.background=hl==='bad'?'#dc2626':hl==='warn'?'#d97706':hl==='ok'?'#17a35f':'#b6c2c8';
-    lab.onclick=()=>{api.current?.setSel(s.id);api.current?.flyTo(s.id);};labelsRef.current?.appendChild(lab);labelEls.set(s.id,lab);
+    lab.title=[`${s.name} · ${st.label}`,...(p.healthDetail?.(s.id)??[]).slice(0,3).map(x=>'• '+x)].join('\n');lab.onclick=()=>{api.current?.setSel(s.id);api.current?.flyTo(s.id);};labelsRef.current?.appendChild(lab);labelEls.set(s.id,lab);
    }
    const inst=(geo:T.BufferGeometry,mat:T.Material,list:T.Matrix4[])=>{if(!list.length)return;const im=new T.InstancedMesh(geo,mat,list.length);list.forEach((m,i)=>im.setMatrixAt(i,m));im.instanceMatrix.needsUpdate=true;root.add(im);return im;};
    inst(new T.ConeGeometry(1,2.2,6),new T.MeshLambertMaterial({color:'#6f9e5a'}),trees);
@@ -172,7 +172,15 @@ export default function World3D(p:WorldViewProps){
    const cont=(window as unknown as {__world3dContinuous?:boolean}).__world3dContinuous;
    if(!needs&&!cont)return;needs=false;renderer.render(scene,cam);frames++;
    const r=renderer.domElement.getBoundingClientRect();
-   for(const [id,lab] of labelEls){const m=metas.get(id)!;v.copy(m.center).setY(m.top+3).project(cam);const vis=v.z<1&&v.x>-1.1&&v.x<1.1&&v.y>-1.1&&v.y<1.1;lab.style.display=vis?'':'none';if(vis)lab.style.transform=`translate(${((v.x+1)/2*r.width).toFixed(1)}px,${((1-v.y)/2*r.height).toFixed(1)}px) translate(-50%,-100%)`;lab.classList.toggle('sel',id===selRef.current);}
+   {const placed:{x:number;y:number;w:number;h:number}[]=[];
+    const order=[...labelEls.keys()].sort((x,y)=>{const pr=(id:string)=>id===selRef.current?1e9:id===hoverRef.current?1e8:metas.get(id)!.site.w*metas.get(id)!.site.h;return pr(y)-pr(x);});
+    for(const id of order){const lab=labelEls.get(id)!,m=metas.get(id)!;v.copy(m.center).setY(m.top+3).project(cam);
+     const vis=v.z<1&&v.x>-1.05&&v.x<1.05&&v.y>-1.05&&v.y<1.05;if(!vis){lab.style.display='none';continue;}
+     const sx=(v.x+1)/2*r.width,sy=(1-v.y)/2*r.height,w=(lab.dataset.w?Number(lab.dataset.w):(lab.dataset.w=String(lab.offsetWidth||120),lab.offsetWidth||120)),h=24;
+     const box={x:sx-w/2,y:sy-h,w,h},clash=placed.some(o=>box.x<o.x+o.w+4&&o.x<box.x+box.w+4&&box.y<o.y+o.h+2&&o.y<box.y+box.h+2);
+     const pin=id===selRef.current||id===hoverRef.current;
+     if(clash&&!pin){lab.style.display='none';continue;}
+     placed.push(box);lab.style.display='';lab.style.transform=`translate(${sx.toFixed(1)}px,${sy.toFixed(1)}px) translate(-50%,-100%)`;lab.classList.toggle('sel',id===selRef.current);}}
    if(now-fpsT>1000){window.__world3d={fps:Math.round(frames*1000/(now-fpsT)),drawCalls:renderer.info.render.calls,triangles:renderer.info.render.triangles};frames=0;fpsT=now;}};
   raf=requestAnimationFrame(loop);
   rebuild.current=()=>{build();needs=true;};fit.current=()=>{fitAll();needs=true;};
@@ -189,7 +197,7 @@ export default function World3D(p:WorldViewProps){
  if(fallback)return <div className="w3d w3d-fallback"><p>3D needs WebGL, which is unavailable here. The 2D world map has the same information.</p></div>;
  return <div className="w3d" ref={host}>
   <div className="w3d-labels" ref={labelsRef}/>
-  <div className="w3d-tools"><button onClick={()=>{api.current?.setSel(undefined);fit.current?.();}}>Fit all</button>{site&&<><button onClick={()=>api.current?.flyTo(site.id)}>Fly to {site.name}</button><button className="wv-primary" onClick={()=>p.onOpenSite(site.id)}>Open in network map</button></>}</div>
+  <div className="w3d-tools"><button onClick={()=>{api.current?.setSel(undefined);fit.current?.();}}>Fit all</button>{site&&<><button onClick={()=>api.current?.flyTo(site.id)} title={`Fly to ${site.name}`}>Fly to {site.name.length>18?site.name.slice(0,17)+'…':site.name}</button><button className="wv-primary" onClick={()=>p.onOpenSite(site.id)}>Open in network map</button></>}</div>
   {d&&<aside className="wv-callout w3d-callout"><div className="wv-devcard"><header><span className="wv-role" style={{background:roleStyle(d,p.board).color}}/><div><b>{d.name}</b><small>{roleStyle(d,p.board).label} · {p.board.sites?.find(s=>s.id===d.site)?.name??'Unassigned'}</small></div></header></div><footer><button onClick={()=>setDev(undefined)}>Close</button><button className="wv-primary" onClick={()=>p.onOpenDevice(d.id)}>Open in network map</button></footer></aside>}
   <div className="w3d-hint">Drag to orbit · right-drag to pan · scroll to zoom · click a building to see the network inside</div>
  </div>;

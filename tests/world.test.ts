@@ -7,7 +7,7 @@ import {planNetwork,defaultRequest} from '../src/planner/index.ts';
 import {createNetRuntime,hostAddressOf} from '../src/net/engine.ts';
 import {deviceRole} from '../src/roles.ts';
 import {leaseAll} from '../src/planner/verify.ts';
-import {siteTemplate,layoutWorld,rectsOverlap,importAsSiteDetailed,importAsSite,autoAssignSites,devicesIn,assignToSite,deleteSite,siteOf,siteSummary,interSiteCables,zonesOnFloor,addSite,cityPlan,mapBox} from '../src/world/sites.ts';
+import {connectSiteToIsp,placementHint,siteTemplate,layoutWorld,rectsOverlap,importAsSiteDetailed,importAsSite,autoAssignSites,devicesIn,assignToSite,deleteSite,siteOf,siteSummary,interSiteCables,zonesOnFloor,addSite,cityPlan,mapBox} from '../src/world/sites.ts';
 
 const ping=(b:Board,from:string,ip:string)=>Boolean(createNetRuntime().ping(b,from,ip,{count:3}).replies?.some(r=>r.type==='echo-reply'));
 
@@ -90,4 +90,43 @@ test('autoAssignSites groups devices split by ISP/WAN nodes',()=>{
  const kinds=a.sites!.map(s=>s.kind);assert.ok(kinds.includes('isp'));assert.equal(kinds.filter(k=>k==='home').length,2,`homes inferred: ${kinds}`);
  assert.ok(a.devices.filter(d=>d.site).every(d=>d.zone),'zoned');
  parseBoard(serializeBoard(a));
+});
+
+const publicIp=(b:Board,siteId:string)=>devicesIn(b,siteId).flatMap(d=>[...Object.values(d.net?.ifaces??{}).filter(f=>f.nat==='outside').map(f=>f.ip!),...Object.values(d.net?.loopbacks??{}).filter(l=>/^100\.64\./.test(l.ip)).map(l=>l.ip)])[0];
+test('every site public WAN address is reachable from every other site (POP routes each /24), incl. aggregation + DC edge',()=>{
+ let b:Board=blank();const ids:string[]=[];
+ for(const [tier,kind] of [['home','home'],['small-business','small-business'],['enterprise','enterprise'],['data-center','datacenter']] as const){const r=importAsSiteDetailed(b,planNetwork(defaultRequest(tier)).board,kind);b=r.board;ids.push(r.site.id);}
+ assert.ok(b.devices.some(d=>d.name.startsWith('ISP POP aggregation')),'copper handoff went through an aggregation switch');
+ const dc=ids[3];assert.ok(devicesIn(b,dc).some(d=>/edge router/.test(d.name)),'DC got an edge router');assert.equal(siteSummary(b,b.sites!.find(s=>s.id===dc)!).wanLinks,1,'DC has a WAN uplink');
+ b=leaseAll(b,b.devices.filter(d=>d.net?.host?.mode==='dhcp').map(d=>d.id)).board;
+ const pub=Object.fromEntries(ids.map(id=>[id,publicIp(b,id)]));for(const [id,ip] of Object.entries(pub))assert.ok(ip,`${id} has a public address`);
+ const pop=b.devices.find(d=>d.name==='ISP POP core')!;
+ for(const id of ids)assert.ok(ping(b,pop.id,pub[id]),`internet → ${id} ${pub[id]}`);
+ for(const a of ids.slice(0,3)){const pc=devicesIn(b,a).find(d=>d.kind==='workstation'&&/PC/.test(d.name)&&hostAddressOf(d).ip)!;
+  for(const z of ids)if(z!==a)assert.ok(ping(b,pc.id,pub[z]),`${pc.name} (${a}) → ${z} public ${pub[z]}`);}
+ assert.equal(connectSiteToIsp(b,dc).board,b,'connect is a no-op when already linked');
+});
+
+test('adding a site to an unsited network adopts it as a site (every device gets Device.site)',()=>{
+ const sb=planNetwork(defaultRequest('small-business')).board;
+ const r=importAsSiteDetailed(sb,planNetwork(defaultRequest('home')).board,'home');const b=r.board;
+ assert.ok(b.devices.every(d=>d.site&&b.sites!.some(s=>s.id===d.site)),'all devices sited');
+ const smb=b.sites!.find(s=>s.kind==='small-business');assert.ok(smb,`adopted kinds: ${b.sites!.map(s=>s.kind)}`);
+ assert.ok(siteSummary(b,smb!).devices>=sb.devices.length-1,`SB card counts ${siteSummary(b,smb!).devices}`);
+ for(const d of sb.devices)assert.ok(b.devices.some(x=>x.id===d.id),'ids kept');
+ assert.equal(b.devices.filter(d=>Object.values(d.net?.loopbacks??{}).some(l=>l.ip==='8.8.8.8')).length,1,'one internet');
+ const lb=leaseAll(b,b.devices.filter(d=>d.net?.host?.mode==='dhcp').map(d=>d.id)).board;
+ const home=r.site.id,hpc=devicesIn(lb,home).find(d=>d.kind==='workstation'&&hostAddressOf(d).ip)!;
+ assert.ok(ping(lb,hpc.id,publicIp(lb,smb!.id)),'home → adopted SB public address');
+ parseBoard(serializeBoard(b));
+});
+
+test('placement follows planner names: B2-* in building B, ACC/PC numbers spread floors',()=>{
+ const b=importAsSite(blank(),planNetwork(defaultRequest('enterprise')).board,'enterprise');const s=b.sites![0];
+ const zoneOf=(n:string)=>s.zones!.find(z=>z.id===b.devices.find(d=>d.name.endsWith(n))!.zone)!;
+ assert.match(zoneOf(' B2-AP-1').name,/^Bldg B/);assert.match(zoneOf(' B3-PC-2').name,/^Bldg C/);assert.match(zoneOf(' B1-PC-1').name,/^Bldg A/);
+ assert.notEqual(zoneOf(' B1-PC-1').floor,zoneOf(' B1-PC-2').floor,'floors spread');
+ const used=new Set(b.devices.filter(d=>d.site===s.id).map(d=>d.zone).filter(Boolean).map(z=>s.zones!.find(x=>x.id===z)!.name.split(' · ')[0]));for(const g of ['Bldg A','Bldg B','Bldg C'])assert.ok(used.has(g),`${g} used`);
+ assert.deepEqual(placementHint(s,'EH1 B2-AP-1').building,1);
+ assert.ok(!s.zones!.some(z=>/\d$/.test(z.name)&&/IDF|Open office|Offices|Conference/.test(z.name)),'room names carry no floor numbers');
 });

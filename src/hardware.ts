@@ -2,7 +2,7 @@ import type {Board,Cable,Device,Endpoint,Kind} from './board.ts';
 import {at} from './board.ts';
 import {cableLabel,inspectCableCompatibility,portOptic} from './cabling.ts';
 import {endpointConnectorText,physicalPortForSlot,portSupportsSfp28Dac} from './physicalPorts.ts';
-import {powerProfile} from './power.ts';
+import {FIXED_PSU,PSU_PID,powerProfile} from './power.ts';
 import {panelSpec} from './panels.ts';
 import {moduleOfPort,moduleInstalled} from './anatomy.ts';
 import {QSFP_OPTICS,QSFP_OPTIC_KEYS,isCageClass,isQsfpOptic,opticFitsCage,type QsfpOptic} from './optics.ts';
@@ -30,13 +30,18 @@ export type FanBay={slot:number;installed:boolean;failed:boolean;ok:boolean};
 type Scope={b:Board;links:Map<Cable,{up:boolean;reason:string}>;psus:WeakMap<Device,PsuBay[]>};
 let scope:Scope|null=null;
 export function withBoardCache<T>(b:Board,fn:()=>T):T{if(scope&&scope.b===b)return fn();const prev=scope;scope={b,links:new Map(),psus:new WeakMap()};try{return fn();}finally{scope=prev;}}
-export function psuBays(d:Device):PsuBay[]{if(scope){const h=scope.psus.get(d);if(h)return h;const v=psuBaysRaw(d);scope.psus.set(d,v);return v;}return psuBaysRaw(d);}
+/* UI render cache: the UI renders immutable boards, so it can opt in to keep one scope for the board it is drawing
+   (every faceplate, LED and port tooltip then shares link results). Tests and engines that edit in place never opt in. */
+let renderScope:Scope|null=null;
+export function useBoardForRender(b:Board){if(!renderScope||renderScope.b!==b)renderScope={b,links:new Map(),psus:new WeakMap()};}
+const active=(b:Board):Scope|null=>scope&&scope.b===b?scope:renderScope&&renderScope.b===b?renderScope:null;
+export function psuBays(d:Device):PsuBay[]{const sc=scope??renderScope;if(sc){const h=sc.psus.get(d);if(h)return h;const v=psuBaysRaw(d);sc.psus.set(d,v);return v;}return psuBaysRaw(d);}
 function psuBaysRaw(d:Device):PsuBay[]{
  // A model with one fixed PSU (or an external adapter) has that many bays; legacy saves with d.psus keep two.
- const p=powerProfile(d);let n=p.feed==='busbar'||p.feed==='adapter'||p.feed==='poe'?0:hasDualPsu(d.kind)?Math.max(p.psuCount>=1?p.psuCount:2,1):p.psuCount;if(d.psus&&n<2&&hasDualPsu(d.kind))n=2;
+ const p=powerProfile(d),key=d.modelKey??(d.kind==='firewall'&&!d.reference?'fpr-1140':'');let n=p.feed==='busbar'||p.feed==='adapter'||p.feed==='poe'||(FIXED_PSU.has(key)&&!d.psus)?0:hasDualPsu(d.kind)?Math.max(p.psuCount>=1?p.psuCount:2,1):p.psuCount;if(d.psus&&n<2&&hasDualPsu(d.kind))n=2;
  return Array.from({length:n},(_,i)=>{const slot=i+1,h=d.hw?.psus?.find(x=>x.slot===slot),legacy=slot<=2&&d.psus?Boolean(d.psus[slot-1]):true;
   const blank=!h&&!d.psus&&Boolean(DEFAULT_BLANK_PSU[d.modelKey??'']?.includes(slot));
-  const installed=h?h.installed:blank?false:legacy,failed=Boolean(h?.failed);return {slot,installed,failed,ok:installed&&!failed,ratingW:p.psuW,...(h?.model?{model:h.model}:{}),...(blank?{blank:true}:{})};});
+  const installed=h?h.installed:blank?false:legacy,failed=Boolean(h?.failed);return {slot,installed,failed,ok:installed&&!failed,ratingW:p.psuW,...(h?.model||PSU_PID[key]?{model:h?.model??PSU_PID[key]}:{}),...(blank?{blank:true}:{})};});
 }
 /** Fan trays of this model with legacy d.pulledFan and d.hw.fans applied. */
 export function fanBays(d:Device):FanBay[]{
@@ -74,7 +79,7 @@ const LINK_MEMO=new Map<string,{up:boolean;reason:string}>();
 const devFp=(d:Device|undefined)=>d?`${d.kind}|${d.modelKey??''}|${d.reference??''}|${d.power}|${d.disabled.join(',')}|${JSON.stringify(d.psus??null)}|${JSON.stringify(d.optics??null)}|${JSON.stringify(d.hw??null)}|${d.name}`:'∅';
 function linkMemoKey(b:Board,c:Cable):string|undefined{const x=at(b,c.a.device),y=at(b,c.b.device);if(!x||!y||x.kind==='patch'||y.kind==='patch')return;
  return `${c.id}|${c.type??''}|${c.media}|${c.a.device}:${c.a.port}|${c.b.device}:${c.b.port}|${(c as {lane?:number}).lane??''}|${devFp(x)}|${devFp(y)}`;}
-export function linkDetail(b:Board,c:Cable):{up:boolean;reason:string}{if(scope&&scope.b===b){const h=scope.links.get(c);if(h)return h;const v=linkDetailMemo(b,c);scope.links.set(c,v);return v;}return linkDetailMemo(b,c);}
+export function linkDetail(b:Board,c:Cable):{up:boolean;reason:string}{const sc=active(b);if(sc){const h=sc.links.get(c);if(h)return h;const v=linkDetailMemo(b,c);sc.links.set(c,v);return v;}return linkDetailMemo(b,c);}
 function linkDetailMemo(b:Board,c:Cable){const k=linkMemoKey(b,c);if(!k)return linkDetailRaw(b,c);const h=LINK_MEMO.get(k);if(h)return h;const v=linkDetailRaw(b,c);if(LINK_MEMO.size>20000)LINK_MEMO.clear();LINK_MEMO.set(k,v);return v;}
 function linkDetailRaw(b:Board,c:Cable):{up:boolean;reason:string}{
  const local=offlineReason(b,c.a)||offlineReason(b,c.b);

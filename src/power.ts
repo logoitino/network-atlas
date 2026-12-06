@@ -27,6 +27,10 @@ export const POWER:Record<string,PowerProfile>={
  'orv3-power-shelf':P(0,0,6,3000,'none',true),'orv3-bbu-shelf':P(0,0,0,0,'none',true),
 };
 const KIND_MODEL:Record<Device['kind'],string>={switch:'c9300-48p',router:'c8300-2n2s-4t2x',server:'r760',firewall:'fpr-1140',patch:'cch-01u',workstation:'precision-5680',ap:'cw9166i',phone:'cp-8841',power:'orv3-power-shelf'};
+/** Models whose PSU is internal and fixed (not field-replaceable, no hot-swap bays). */
+export const FIXED_PSU=new Set(['fpr-1140']);
+/** Default PSU part number per model (datasheet). */
+export const PSU_PID:Record<string,string>={'c9200l-24p-4x':'PWR-C5-600WAC','c9200-48p':'PWR-C5-1KWAC','c9300-48p':'PWR-C1-715WAC-P','c9300x-48hx':'PWR-C1-1900WAC-P'};
 export const powerProfile=(d:Pick<Device,'kind'|'reference'|'modelKey'>):PowerProfile=>POWER[d.reference??d.modelKey??KIND_MODEL[d.kind]]??POWER[KIND_MODEL[d.kind]];
 
 export type DevicePower={typicalW:number;maxW:number;actualW:number;psus:{count:number;installed:number;ratingW:number;redundant:boolean};feed:PowerProfile['feed'];illustrative:boolean};

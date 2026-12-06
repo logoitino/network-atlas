@@ -23,7 +23,7 @@ function demoWorld():Board{
 function App(){
  const [b,setB]=useState<Board>(demoWorld);const [log,setLog]=useState('');
  return <div style={{height:'100vh',display:'flex',flexDirection:'column'}}>
-  <div style={{flex:1,minHeight:0}}><WorldView board={b} initial3D={q.get('view')==='3d'} onChange={(nb,m)=>{setB(nb);setLog(m);}} onOpenDevice={id=>setLog('open device '+id)} onOpenSite={id=>setLog('open site '+id)} health={id=>id.startsWith('bldg')?'warn':id.startsWith('dc')?'bad':'ok'}/></div>
+  <div style={{flex:1,minHeight:0}}><WorldView board={b} initial3D={q.get('view')==='3d'} onChange={(nb,m)=>{setB(nb);setLog(m);}} onOpenDevice={id=>setLog('open device '+id)} onOpenSite={id=>setLog('open site '+id)} health={id=>id.startsWith('bldg')?'warn':id.startsWith('dc')?'bad':'ok'} healthDetail={id=>id.startsWith('dc')?['rsw001: 2 server links down','No route to 8.8.8.8 from the fabric','PSU 2 failed on fsw003','extra']:id.startsWith('bldg')?['AP-3 has no DHCP lease']:[]}/></div>
   <div id="demo-log" style={{font:'11px monospace',padding:'2px 8px',background:'#fff'}}>{log}</div>
  </div>;
 }

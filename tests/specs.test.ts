@@ -100,6 +100,35 @@ test('datasheet rows, comparison and CLI text',()=>{
  assert.ok(showVersionLines({kind:'switch',modelKey:'ex4300-48p'}).some(l=>/^Junos:/.test(l)));
  assert.ok(showVersionLines({kind:'switch',modelKey:'cx6300m-48p'}).some(l=>/ArubaOS-CX/.test(l)));
  assert.ok(showPlatformLines({kind:'switch',modelKey:'c9300-48p'}).some(l=>/C9300-NM-8X/.test(l)));
- assert.ok(showLicenseLines({kind:'switch',modelKey:'c9300-48p'}).some(l=>/network-advantage/.test(l)));
+ assert.ok(showLicenseLines({kind:'switch',modelKey:'c9300-48p'}).some(l=>/network-essentials/.test(l)));
  assert.equal(specFor({kind:'workstation'})?.model,'Precision 5680');
+});
+
+test('QA round: PoE/stacking derivation, MLAG audit, PSU PIDs, licence pairing, seated-optic inventory',async()=>{
+ const {psuInventory,showInventoryLines,transceiverPid,licenceOf}=await import('../src/specs/index.ts');
+ for(const k of ['c9300-48p','c9200l-24p-4x','usw-pro-24-poe','ex2300-48p','ex4300-48p','cx6300m-48p','c9300x-48hx','c9200-48p'])assert.equal(featureSupport(k,'PoE').supported,true,`${k} PoE`);
+ assert.equal(featureSupport('c9500-48y4c','PoE').supported,false);assert.match(featureSupport('cw9166i','PoE').note??'',/Powered device/);
+ assert.equal(featureSupport('c9200l-24p-4x','Stacking').supported,true);assert.equal(featureSupport('ex2300-48p','stacking').supported,true);
+ // MLAG audit
+ const mlag=(k:string)=>featureSupport(k,'MLAG').supported;
+ assert.deepEqual(['ex2300-48p','ex4400-48p','c9300-48p','c9200l-24p-4x','cx6300m-48p','cx6100-48g','fs-148f-poe','usw-pro-24-poe','ms120-48lp'].filter(mlag),[]);
+ assert.deepEqual(['nexus-93180yc-fx3','nexus-9336c-fx2','arista-7050cx3-32s','arista-7280sr3-48yc8','cx-8325-jl625a','c9500-48y4c','c9407r'].filter(k=>!mlag(k)),[]);
+ assert.match(featureSupport('ex2300-48p','mc-lag').note??'',/Virtual Chassis/);
+ // PSU PIDs follow the bays
+ const c93=dev('switch','c9300-48p');assert.ok(psuInventory(c93).length===2&&psuInventory(c93).every(p=>/^PWR-C1-715WAC/.test(p.pid)));
+ assert.ok(showPlatformLines(c93).some(l=>/PWR-C1-715WAC/.test(l))&&!showPlatformLines(c93).some(l=>/350WAC/.test(l)));
+ const c92=dev('switch','c9200l-24p-4x');assert.ok(psuInventory(c92).every(p=>/^PWR-C5-/.test(p.pid)));
+ assert.equal(psuInventory(dev('switch','cx6300m-48p'))[0].pid,'JL087A');
+ const fpr=psuInventory(dev('firewall','fpr-1140'));assert.equal(fpr.length,1);assert.match(SPECS['fpr-1140'].psu!.redundancy!,/single/);
+ // licence pairing: default essentials+dna-essentials; advantage pairs with dna-advantage, consistent across show version / show license
+ const ess=dev('switch','c9200l-24p-4x');assert.deepEqual(licenceOf(ess),{level:'network-essentials',addon:'dna-essentials'});
+ const both=(d:Device)=>[...showVersionLines(d),...showLicenseLines(d)].join('\n');
+ assert.ok(!/network-advantage|dna-advantage/.test(both(ess)));
+ const adv=dev('switch','c9300-48p',{net:{license:'network-advantage'} as never});assert.ok(/network-advantage/.test(both(adv))&&/dna-advantage/.test(both(adv))&&!/essentials/.test(both(adv)));
+ // inventory: only seated optics, correct PIDs per cage
+ const nx:Device={...dev('switch'),modelKey:undefined,reference:'nexus-93180yc-fx3'},srv=dev('server','r760');
+ const b:Board={version:1,devices:[nx,srv],racks:[],cables:[{id:'c1',a:{device:nx.id,port:'Cu1'},b:{device:srv.id,port:'Fo1'},media:'fiber',type:'om4-lc-lc'}]};
+ const inv=showInventoryLines(b,nx).join('\n');assert.match(inv,/SFP-25G-SR-S/);assert.equal((inv.match(/SFP-25G-SR-S|QSFP-100G/g)??[]).length,1,'only the cabled port has an optic');
+ const fw=dev('firewall','fpr-1140');const sfp=dataJacks(fw).find(j=>j.conn==='SFP')!.slot!;assert.equal(transceiverPid(fw,sfp)?.pid,'GLC-SX-MMD');
+ const q=dataJacks(nx).find(j=>j.conn==='QSFP28')!.slot!;assert.equal(transceiverPid(nx,q)?.pid,'QSFP-100G-SR4-S');
 });

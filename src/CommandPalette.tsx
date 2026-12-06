@@ -3,9 +3,12 @@ import {useEffect,useMemo,useRef,useState} from 'react';
 export type PaletteItem={id:string;group:string;label:string;hint?:string;run:()=>void};
 
 /** Score: all query words must appear; earlier/word-start matches rank higher. */
-function score(q:string,text:string){
- const t=text.toLowerCase();let s=0;
- for(const w of q.toLowerCase().split(/\s+/).filter(Boolean)){const i=t.indexOf(w);if(i<0)return -1;s+=i===0?30:/[\s·/\-(]/.test(t[i-1])?20:10-Math.min(9,i/10);}
+function score(q:string,text:string,label=''){
+ const t=text.toLowerCase(),l=label.toLowerCase().trim(),qq=q.toLowerCase().trim();let s=0;
+ for(const w of qq.split(/\s+/).filter(Boolean)){const i=t.indexOf(w);if(i<0)return -1;s+=i===0?30:/[\s·/\-(]/.test(t[i-1])?20:10-Math.min(9,i/10);
+  // whole-word matches beat substrings ("3" should prefer "Firewall 3" over "C9300")
+  if(new RegExp(`(^|[^a-z0-9])${w.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')}($|[^a-z0-9])`).test(l))s+=25;}
+ if(l===qq)s+=1000;else if(l.startsWith(qq))s+=200;else if(l.split(/\s·\s|\s+·/)[0]===qq)s+=600;
  return s;
 }
 
@@ -13,7 +16,7 @@ export function CommandPalette({items,onClose}:{items:PaletteItem[];onClose:()=>
  const [q,setQ]=useState(''),[sel,setSel]=useState(0),input=useRef<HTMLInputElement>(null),list=useRef<HTMLUListElement>(null);
  const shown=useMemo(()=>{
   if(!q.trim())return items.filter(i=>i.group!=='Ports'&&i.group!=='Add equipment').slice(0,40);
-  return items.map(i=>({i,s:score(q,`${i.label} ${i.hint??''} ${i.group}`)})).filter(x=>x.s>=0).sort((a,b)=>b.s-a.s).slice(0,40).map(x=>x.i);
+  return items.map(i=>({i,s:score(q,`${i.label} ${i.hint??''} ${i.group}`,i.label)})).filter(x=>x.s>=0).sort((a,b)=>b.s-a.s).slice(0,40).map(x=>x.i);
  },[q,items]);
  useEffect(()=>{input.current?.focus();},[]);
  useEffect(()=>{setSel(0);},[q]);

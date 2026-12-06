@@ -10,7 +10,7 @@ const MERAKI_SW={lldp:Y(),lacp:Y(),stp:Y('RSTP'),qos:Y(),dot1x:Y(),mab:Y(),'port
 
 export const ADDED_SPECS:Record<string,DeviceSpec>={
  'c9200-48p':{vendor:'Cisco',model:'Catalyst C9200-48P',sku:['C9200-48P-E','C9200-48P-A'],family:'Catalyst 9200',osFamily:'IOS-XE',licenceTiers:CAT_LIC,rackUnits:1,dimensionsMm:{w:445,d:350,h:44},airflow:['front-to-back'],operatingTempC:{min:-5,max:45},
-  psu:{slots:2,options:[{pid:'PWR-C6-600WAC',watts:600,type:'AC'},{pid:'PWR-C6-1KWAC',watts:1000,type:'AC'},{pid:'PWR-C6-715WDC',watts:715,type:'DC'}],redundancy:'1+1 FRU'},fans:{trays:2,hotSwap:true},
+  psu:{slots:2,options:[{pid:'PWR-C6-600WAC',watts:600,type:'AC'},{pid:'PWR-C6-1KWAC',watts:1000,type:'AC'},{pid:'PWR-C6-715WDC',watts:715,type:'DC'}],redundancy:'1+1 FRU',default:'PWR-C6-1KWAC'},fans:{trays:2,hotSwap:true},
   ports:[g(48,'RJ45',[0.01,0.1,1],{poe:'802.3at',role:'access'})],uplinkModules:[{pid:'C9200-NM-4X',ports:[g(4,'SFP+',[1,10],{role:'uplink'})]},{pid:'C9200-NM-4G',ports:[g(4,'SFP',[1],{role:'uplink'})]},{pid:'C9200-NM-2Y',ports:[g(2,'SFP28',[10,25],{role:'uplink'})]},{pid:'C9200-NM-2Q',ports:[g(2,'QSFP+',[40],{role:'uplink'})]}],modelledModule:'C9200-NM-4X',
   console:'RJ-45 / USB mini-B',mgmt:'1 × RJ-45 OOB',poeBudgetW:{1:740,2:1440},poeNote:'PWR-C6-1KWAC: 740 W; two 1 kW PSUs: 1,440 W',switchingCapacityGbps:176,forwardingMpps:130.95,
   macEntries:32000,ipv4Routes:14000,ipv6Routes:2000,multicastRoutes:1000,qosEntries:1000,aclEntries:1600,bufferMB:6,dramGB:4,flashGB:4,vlansMax:4094,vlanIdRange:[1,4094],reservedVlans:[[1002,1005]],stpInstances:128,svisMax:512,lagGroups:48,lagMembersMax:8,jumboMtu:9198,
@@ -21,7 +21,7 @@ export const ADDED_SPECS:Record<string,DeviceSpec>={
   psu:{slots:2,options:[{watts:1050,type:'AC'},{watts:1600,type:'AC'},{watts:920,type:'DC'}],redundancy:'1+1'},fans:{trays:2,hotSwap:true},
   ports:[g(48,'RJ45',[0.01,0.1,1],{poe:'802.3bt-t3',role:'access'}),g(2,'QSFP28',[40,100],{role:'Virtual Chassis / uplink (rear)'})],uplinkModules:[{pid:'EX4400-EM-4Y',ports:[g(4,'SFP28',[1,10,25],{role:'uplink'})]},{pid:'EX4400-EM-4S',ports:[g(4,'SFP+',[1,10],{role:'uplink'})]},{pid:'EX4400-EM-1C',ports:[g(1,'QSFP28',[40,100],{role:'uplink'})]}],modelledModule:'EX4400-EM-4Y',
   vlansMax:4093,vlanIdRange:[1,4094],jumboMtu:9216,stack:{technology:'Virtual Chassis',members:10},
-  features:{...FS_JUNOS_EX,ospf:L('Advanced licence'),vrrp:L('Advanced licence'),bgp:L('Premium licence'),isis:L('Premium licence'),vxlan:L('Advanced licence','VXLAN with EVPN',true),evpn:L('Advanced licence',undefined,true),macsec:Y('AES-256 MACsec')},
+  features:{...FS_JUNOS_EX,mlag:N('No MC-LAG on EX4400 — use Virtual Chassis, or EVPN-VXLAN ESI-LAG multihoming'),ospf:L('Advanced licence'),vrrp:L('Advanced licence'),bgp:L('Premium licence'),isis:L('Premium licence'),vxlan:L('Advanced licence','VXLAN with EVPN',true),evpn:L('Advanced licence',undefined,true),macsec:Y('AES-256 MACsec')},
   source:{title:'EX4400 Multigigabit Ethernet Switch Datasheet',url:'https://www.juniper.net/us/en/products/switches/ex-series/ex4400-multigigabit-ethernet-switch-datasheet.html'},confidence:'approx',
   notes:['Datasheet page did not load during research. PoE per port is 802.3bt (90 W class on select ports per Juniper); budget is PSU-dependent — left undefined.']},
  'ms120-48lp':{vendor:'Cisco Meraki',model:'MS120-48LP',sku:['MS120-48LP-HW'],family:'MS120',osFamily:'Meraki',licenceTiers:MERAKI_LIC,rackUnits:1,psu:{slots:1,options:[{watts:500,type:'AC'}],fixed:true},

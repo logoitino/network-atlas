@@ -1,6 +1,7 @@
 /* Cisco IOS-XE / NX-OS / Arista EOS command line (Packet Tracer-style behaviour). */
 import {fortiosConfig,panosConfig} from './firewall.ts';
-import {specFor,featureSupport,featureKey,FEATURES,showLicenseLines,showPlatformLines,showVersionLines} from '../specs/index.ts';
+import {ftdRunning} from './ftd.ts';
+import {specFor,featureSupport,featureKey,FEATURES,showLicenseLines,showPlatformLines,showVersionLines,licenceOf,showInventoryLines} from '../specs/index.ts';
 import {stackOf} from '../net/topology.ts';
 import type {AclRule} from '../net/types.ts';
 import {arubaRunning} from './aruba.ts';
@@ -22,7 +23,7 @@ import {etherChannels,ospfInterfaces,ospfDatabase as ospfDb,bgpNeighbors} from '
 import {typeCol} from './show.ts';
 
 export type CliMode='user'|'exec'|'config'|'if'|'if-range'|'subif'|'svi'|'loop'|'po'|'acl'|'vlan'|'router'|'bgp'|'bgpnbr'|'dhcp'|'line'|'hsrp';
-export type CliSession={mode:CliMode;port:string;fos?:{sec:string;edit?:string}[];hsrp?:string;ports?:string[];sub?:string;vlan?:number;vlans?:number[];pool?:string;line?:'con'|'vty';history?:string[];confirm?:'reload'|'password'|'rsa';tries?:number;nbr?:string;setup?:{step:number;vals:Record<string,string>};remote?:RemoteHop[];pending?:PendingLogin;acl?:string;aclKind?:'standard'|'extended';candidate?:string[]};
+export type CliSession={mode:CliMode;port:string;ftd?:'clish'|'diag';fos?:{sec:string;edit?:string}[];hsrp?:string;ports?:string[];sub?:string;vlan?:number;vlans?:number[];pool?:string;line?:'con'|'vty';history?:string[];confirm?:'reload'|'password'|'rsa';tries?:number;nbr?:string;setup?:{step:number;vals:Record<string,string>};remote?:RemoteHop[];pending?:PendingLogin;acl?:string;aclKind?:'standard'|'extended';candidate?:string[]};
 /** One hop of a nested ssh/telnet session: the device we are logged into and its console session. */
 export type RemoteHop={deviceId:string;name:string;proto:'ssh'|'telnet';session:CliSession;dev:Device};
 export type PendingLogin={proto:'ssh'|'telnet';target:string;targetId:string;user?:string;stage:'user'|'pass';tries:number};
@@ -86,7 +87,7 @@ export function prompt(d:Device,s:CliSession):string{
 
 // ------------------------------------------------------------------ running-config
 export function runningConfig(d:Device):string{
- {const f=flavorOf(d);if(f==='fortios')return fortiosConfig(d);if(f==='panos')return panosConfig(d);if(f==='aruba')return arubaRunning(d);}
+ {const f=flavorOf(d);if(f==='ftd')return ftdRunning(d);if(f==='fortios')return fortiosConfig(d);if(f==='panos')return panosConfig(d);if(f==='aruba')return arubaRunning(d);}
  const n=extOf(d),f=flavorOf(d),L:string[]=[];
  const intro=f==='nxos'?['!Command: show running-config',`!Running configuration last done at: ${new Date().toUTCString()}`,'','version 10.3(3) Bios:version 05.47',`hostname ${hostLabel(d)}`,...(n.features??[]).map(x=>`feature ${x}`),'']:f==='eos'?['! Command: show running-config',`! device: ${hostLabel(d)} (${deviceModelLabel(d)}, EOS-4.31.2F)`,'!',`hostname ${hostLabel(d)}`,'!']:['Building configuration...','','Current configuration : ####','!','version 17.9','service timestamps debug datetime msec','service timestamps log datetime msec',n.servicePwEnc?'service password-encryption':'no service password-encryption','!',`hostname ${hostLabel(d)}`,'!'];
  L.push(...intro);
@@ -102,12 +103,14 @@ export function runningConfig(d:Device):string{
  for(const e of n.dhcpExcluded??[])L.push(`ip dhcp excluded-address ${e.replace('-',' ')}`);
  for(const p of n.dhcpPools??[]){L.push('!',`ip dhcp pool ${p.name}`);if(p.network)L.push(` network ${p.network} ${p.mask}`);if(p.gateway)L.push(` default-router ${p.gateway}`);if(p.dns)L.push(` dns-server ${p.dns}`);const lm=(p as {leaseMin?:number}).leaseMin;if(lm!==undefined&&lm!==1440)L.push(lm>=36500*1440?' lease infinite':` lease ${Math.floor(lm/1440)} ${Math.floor(lm%1440/60)} ${lm%60}`);}
  L.push('!');
+ if(f==='nxos')for(const [p,bo] of Object.entries((n as NetExt&{breakout?:Record<string,{legs:number;speed:string}>}).breakout??{})){const nm=cliName(d,p).match(/^Ethernet(\d+)\/(\d+)/);if(nm)L.push(`interface breakout module ${nm[1]} port ${nm[2]} map ${bo.speed}-${bo.legs}x`);}
  if(isSw(d)){L.push(`spanning-tree mode ${n.stp?.mode??(f==='eos'?'mstp':f==='ios'?'rapid-pvst':'pvst')}`,'spanning-tree extend system-id');for(const v of ((n.stp??{}) as {disabledVlans?:number[]}).disabledVlans??[])L.push(`no spanning-tree vlan ${v}`);for(const [v,p] of Object.entries(n.stpVlan??{}))L.push(`spanning-tree vlan ${v} priority ${p}`);L.push('!');
   for(const [v,nm] of Object.entries(n.vlans??{}).sort((a,b)=>Number(a[0])-Number(b[0]))){L.push(`vlan ${v}`,` name ${nm}`,'!');}}
  for(const p of lanePorts(d).filter(x=>!/^Sk\d/.test(x))){
   const c=n.ifaces?.[p]??{},pf=d.portProfiles?.[p];
   L.push(`interface ${f==='ios'?longIf(d,p):cliName(d,p)}`);
   if(c.description)L.push(` description ${c.description}`);
+  {const bo=(n as NetExt&{breakout?:Record<string,{legs:number;speed:string}>}).breakout?.[p.split('/')[0]];if(bo&&f==='eos'&&p.endsWith('/1'))L.push(` speed ${bo.speed}-${bo.legs}`);}
   if(isSw(d)&&!c.routed){
    if(f==='nxos')L.push(' switchport');
    if(pf?.mode==='access'){if(pf.vlan!==1)L.push(` switchport access vlan ${pf.vlan}`);L.push(' switchport mode access');if(c.voiceVlan)L.push(` switchport voice vlan ${c.voiceVlan}`);}
@@ -199,7 +202,7 @@ function addShow(G:G,priv:boolean){
  sh('ip dhcp binding',c=>dhcpBinding(c));sh('ip dhcp pool',c=>dhcpPool(c));
  sh('cdp neighbors',c=>S.showCdp(c.b,c.d));sh('cdp neighbors detail',c=>S.showCdp(c.b,c.d,true));
  sh('lldp neighbors',c=>S.showLldp(c.b,c.d));sh('lldp neighbors detail',c=>S.showLldp(c.b,c.d,true));
- sh('version',c=>specFor(c.d)?showVersionLines({...c.d}).join('\n'):S.showVersion(c.b,c.d));sh('inventory',c=>S.showInventory(c.b,c.d));sh('environment',c=>S.showEnvironment(c.b,c.d));sh('environment all',c=>S.showEnvironment(c.b,c.d));sh('system power',c=>S.showEnvironment(c.b,c.d));
+ sh('version',c=>specFor(c.d)?showVersionLines({...c.d}).join('\n'):S.showVersion(c.b,c.d));sh('inventory',c=>specFor(c.d)?showInventoryLines(c.b,c.d,p=>c.f==='ios'?longIf(c.d,p):cliName(c.d,p)).join('\n'):S.showInventory(c.b,c.d));sh('environment',c=>S.showEnvironment(c.b,c.d));sh('environment all',c=>S.showEnvironment(c.b,c.d));sh('system power',c=>S.showEnvironment(c.b,c.d));
  sh('power inline',c=>powerInline(c));sh('power inline <IF>',(c,a)=>powerInline(c,a[0]));
  sh('clock',()=>{const t=new Date();return `*${t.toLocaleTimeString('en-US',{hour12:false,timeZone:'UTC'})}.${String(t.getMilliseconds()).padStart(3,'0')} UTC ${t.toUTCString().slice(0,3)} ${t.toUTCString().slice(8,11)} ${t.getUTCDate()} ${t.getUTCFullYear()}`;});
  sh('history',c=>(c.s.history??[]).slice(-20).map(h=>`  ${h}`).join('\n'));
@@ -285,7 +288,7 @@ const shut=(c:Ctx,down:boolean):R=>{
 };
 ifG.add('shutdown',c=>shut(c,true)).add('no shutdown',c=>shut(c,false));
 for(const sp of ['10','100','1000','10000','25000','40000','100000','auto'] as const)ifG.add(`speed ${sp}`,c=>edit(c,n=>{for(const p of targets(c))ifc(n,p).speed=sp;}));
-ifG.add('no speed',c=>edit(c,n=>{for(const p of targets(c))delete ifc(n,p).speed;}));
+ifG.add('no speed',c=>edit(c,n=>{for(const p of targets(c))delete ifc(n,p).speed;const bx=n as NetExt&{breakout?:Record<string,unknown>};delete bx.breakout?.[c.s.port.split('/')[0]];}));
 for(const dp of ['auto','full','half'] as const)ifG.add(`duplex ${dp}`,c=>edit(c,n=>{for(const p of targets(c))ifc(n,p).duplex=dp;}));
 ifG.add('no duplex',c=>edit(c,n=>{for(const p of targets(c))delete ifc(n,p).duplex;}));
 ifG.add('switchport',c=>edit(c,n=>{for(const p of targets(c))delete ifc(n,p).routed;}));
@@ -735,7 +738,7 @@ execG.add('show environment power',c=>{const hw=hwOf(c.d);if(hw?.psus)return ok(
 execG.add('show environment fan',c=>{const hw=hwOf(c.d);if(hw?.fans)return ok(['Switch   FAN     Speed   State   Airflow direction','---------------------------------------------------',...hw.fans.map(f2=>`  1      ${String(f2.id).padEnd(5)} ${String(f2.rpm??14240).padStart(5)}   ${f2.status.padEnd(7)} Front to Back`)].join('\n'));return ok(S.showEnvironment(c.b,c.d).split('\n').filter(l=>/FAN/.test(l)).join('\n'));});
 execG.add('show environment temperature',c=>{const hw=hwOf(c.d);if(hw?.temps)return ok(['Sensor               Value      State   Yellow Threshold  Red Threshold','-------------------  ---------  ------  ----------------  -------------',...hw.temps.map(t2=>`${t2.name.padEnd(20)} ${(t2.c+' C').padEnd(10)} ${(t2.status??(t2.c>70?'RED':t2.c>55?'YELLOW':'GREEN')).padEnd(7)} 55 C              70 C`)].join('\n'));return ok(S.showEnvironment(c.b,c.d).split('\n').filter(l=>/Temp|TEMPERATURE/i.test(l)).join('\n'));});
 execG.add('show power',c=>(execG.parse('show environment power') as {run:(c:Ctx,a:string[])=>R}).run(c,[]));
-execG.add('show platform',c=>{const hw=hwOf(c.d);return ok([`Chassis type: ${pidOf(c.d)}`,'','Slot      Type                State                 Insert time (ago)','--------- ------------------- --------------------- -----------------',`1         ${pidOf(c.d).padEnd(19)} ok                    ${uptimeOf(c.d).days}d${uptimeOf(c.d).h}h`,...(hw?.modules??[]).map((m,i)=>`1/${i}       ${(m.pid??m.name).padEnd(19)} ${(m.status??'ok').padEnd(21)} ${uptimeOf(c.d).days}d${uptimeOf(c.d).h}h`),...(hw?.psus??[]).map((p,i)=>`P${i}        ${(p.pid??'PWR-C1-715WAC-P').padEnd(19)} ${p.status==='OK'?'ok':p.status.toLowerCase()}`)].join('\n'));});
+execG.add('show system mtu',c=>{const m=(extOf(c.d) as NetExt&{systemMtu?:number}).systemMtu??1500;return ok(`Global Ethernet MTU is ${m} bytes.`);});
 
 // ---- ip default-gateway (L2 switch management plane; ignored while ip routing is on)
 confG.add('ip default-gateway <A.B.C.D>',(c,a)=>edit(c,n=>{n.defaultGateway=a[0];return n.ipRouting&&c.f==='ios'?'':undefined;})).add('no ip default-gateway',c=>edit(c,n=>{delete n.defaultGateway;})).add('no ip default-gateway <A.B.C.D>',c=>edit(c,n=>{delete n.defaultGateway;}));
@@ -887,7 +890,8 @@ function gateLine(d:Device,line:string,s:CliSession):{deny?:string;warn?:string}
  const spec=specFor(d);if(!spec)return;const n=extOf(d) as NetExt&{license?:string};
  for(const [re,f0] of GATES){const m=line.match(re);if(!m)continue;const feat=f0.startsWith('$')?(m[1]==='vpc'?'mlag':m[1]):f0;const fs=featureSupport(d,feat);
   if(!fs.supported){if(/not listed|No datasheet/.test(fs.note??''))return;return {deny:`${FEATURES[featureKey(feat)]??feat} isn't supported on ${spec.vendor} ${spec.model}${fs.note?` — ${fs.note}`:''}.`};}
-  if(fs.licence&&!(n.license&&(slug(fs.licence)===n.license||/advantage/.test(n.license)&&/advantage/i.test(fs.licence)&&!/dna/i.test(fs.licence))))return {warn:`%LICENSE-4-FEATURE_NOT_LICENSED: ${FEATURES[featureKey(feat)]??feat} requires ${fs.licence} (current: ${spec.licenceTiers?.[0]?.name??'base licence'}). Configure 'license boot level ${slug(fs.licence)}' and reload.`};
+  const lv=licenceOf(d);const need=slug(fs.licence??'');const rank=(x:string)=>/premier/.test(x)?3:/advantage/.test(x)?2:1;const have=/^dna-/.test(need)?lv.addon:lv.level;
+  if(fs.licence&&rank(have)<rank(need))return {warn:`%LICENSE-4-FEATURE_NOT_LICENSED: ${FEATURES[featureKey(feat)]??feat} requires ${fs.licence} (current: ${lv.level}${/^dna-/.test(need)?' + '+lv.addon:''}). Configure 'license boot level ${/^dna-/.test(slug(fs.licence))?'network-advantage addon '+slug(fs.licence):slug(fs.licence)}' and reload.`};
   return;}
  const vm=line.match(/^vlan ([\d,-]+)$/);if(vm&&isSw(d)){const vs=S.expandVlans(vm[1]);const f=flavorOf(d);const res=spec.reservedVlans??(f==='nxos'?[[3968,4095]]:f==='ios'?[[1002,1005]]:[]);
   const bad=vs.find(v=>res.some(([a,z])=>v>=a&&v<=z));if(bad!==undefined)return {deny:f==='nxos'?`VLAN ${bad} is reserved for internal use on NX-OS (${res.map(([a,z])=>`${a}-${z}`).join(', ')}).`:`VLAN ${bad} is a reserved default VLAN (${res.map(([a,z])=>`${a}-${z}`).join(', ')}) and cannot be configured.`};
@@ -897,13 +901,18 @@ function gateLine(d:Device,line:string,s:CliSession):{deny?:string;warn?:string}
 confG.add('license boot level <WORD>',(c,a)=>{if(!/^(network-advantage|network-essentials|network-premier|dna-advantage|dna-essentials)$/.test(a[0]))return ok(caretFor(c,c.raw.indexOf(a[0])));return edit(c,n=>{(n as NetExt&{license?:string}).license=a[0];return `% use 'write' command to make license boot config take effect on next boot`;});});
 confG.add('license boot level <WORD> addon <WORD>',(c,a)=>edit(c,n=>{(n as NetExt&{license?:string}).license=a[0];return `% use 'write' command to make license boot config take effect on next boot`;}));
 confG.add('system mtu <N>',(c,a)=>{const v=Number(a[0]);if(v<1500||v>9216)return ok(`% Invalid input: system MTU must be 1500-${specFor(c.d)?.jumboMtu??9198}`);return edit(c,n=>{(n as NetExt&{systemMtu?:number}).systemMtu=v;return 'Global Ethernet MTU is set to '+v+' bytes.\nNote: this is the Ethernet payload size, not the total\nEthernet frame size, which includes the Ethernet\nheader/trailer and possibly other tags, such as ISL or\n802.1q tags.';});});
-const licText=(c:Ctx)=>{const L=showLicenseLines({...c.d});const lic=(extOf(c.d) as NetExt&{license?:string}).license;if(c.f!=='ios')return L.join('\n');return L.map(l=>lic&&/advantage/.test(lic)||!/network-advantage|Network Advantage/.test(l)?l:l.replace(/network-advantage/g,'network-essentials').replace(/Network Advantage/g,'Network Essentials')).join('\n');};
+const licText=(c:Ctx)=>showLicenseLines({...c.d}).join('\n');
 for(const k of ['license summary','license usage','license status','license all'])execG.add(`show ${k}`,c=>ok(licText(c)));
 execG.add('show platform',c=>ok(showPlatformLines(c.d).join('\n')));execG.add('show module',c=>ok(showPlatformLines(c.d).join('\n')));
 // ---- breakout (no-op validations: lanes appear when a breakout cable is fitted)
-confG.add('interface breakout module <N> port <WORD> map <WORD>',(c,a)=>{if(c.f!=='nxos')return ok(caretFor(c,0));if(!/^(10g|25g|50g|100g)-[24]x$/.test(a[2]))return ok(caretFor(c,c.raw.indexOf(a[2])));const nums=a[1].split('-').map(Number);const ok2=nums.every(x=>resolveIf(c.d,`Ethernet${a[0]}/${x}`));if(!ok2)return ok(`ERROR: Invalid port ${a[1]} for breakout`);return ok('');});
-confG.add('no interface breakout module <N> port <WORD>',()=>ok(''));
-ifG.add('speed <WORD>',(c,a)=>{if(!/^\d+g-\d$/.test(a[0]))return ok(caretFor(c,c.raw.indexOf(a[0])));if(c.f!=='eos')return ok(caretFor(c,c.raw.indexOf(a[0])));return ok('');});
+type BoX=NetExt&{breakout?:Record<string,{legs:number;speed:string}>};
+const qsfpHead=(d:Device,p:string)=>portMedium(d,p)==='fiber'&&/QSFP/i.test(String((portStat as unknown as (b:Board,d:Device,p:string)=>{connector?:string})({version:1,devices:[d],racks:[],cables:[]} as never,d,p).connector??''));
+/* NX-OS `interface breakout module 1 port 49[-50] map 25g-4x` and EOS `speed 25g-4`: the legs exist (and keep their own config) before the breakout cable is fitted */
+confG.add('interface breakout module <N> port <WORD> map <WORD>',(c,a)=>{if(c.f!=='nxos')return ok(caretFor(c,0));const m=a[2].match(/^(10g|25g|50g|100g)-([24])x$/);if(!m)return ok(caretFor(c,c.raw.indexOf(a[2])));const [x,y]=a[1].split('-').map(Number);const nums=Array.from({length:(y??x)-x+1},(_,i)=>x+i);
+ const slots=nums.map(k=>resolveIf(c.d,`Ethernet${a[0]}/${k}`)?.split('/')[0]);if(slots.some(p=>!p||!qsfpHead(c.d,p!)))return ok(`ERROR: Invalid port ${a[1]} for breakout (QSFP ports only)`);
+ return edit(c,n=>{const bx=n as BoX;bx.breakout??={};for(const p of slots)bx.breakout[p!]={legs:Number(m[2]),speed:m[1]};});});
+confG.add('no interface breakout module <N> port <WORD>',(c,a)=>{const [x,y]=a[1].split('-').map(Number);return edit(c,n=>{const bx=n as BoX;for(let k=x;k<=(y??x);k++){const p=resolveIf(c.d,`Ethernet${a[0]}/${k}/1`)?.split('/')[0]??resolveIf(c.d,`Ethernet${a[0]}/${k}`);if(p)delete bx.breakout?.[p];}});});
+ifG.add('speed <WORD>',(c,a)=>{const m=a[0].match(/^(\d+g)-(\d)$/);if(!m||c.f!=='eos')return ok(caretFor(c,c.raw.indexOf(a[0])));const head=c.s.port.split('/')[0];if(!qsfpHead(c.d,head))return ok('% Breakout speeds are only valid on QSFP ports');return edit(c,n=>{const bx=n as BoX;bx.breakout??={};bx.breakout[head]={legs:Number(m[2]),speed:m[1]};});});
 // ---- stacking (IOS StackWise)
 execG.add('show switch',c=>{const st=stackOf(c.b,c.d.id);const ms=st?.members??[{device:c.d.id,number:1,role:'active' as const}];const mac=(id:string)=>fmtMac(portStat(c.b,c.b.devices.find(x=>x.id===id)!,ports(c.b.devices.find(x=>x.id===id)!)[0]).mac,'cisco');
  return ok([`Switch/Stack Mac Address : ${mac(ms[0].device)} - Local Mac Address`,'Mac persistency wait time: Indefinite','                                             H/W   Current','Switch#   Role    Mac Address     Priority Version  State','-------------------------------------------------------------',...ms.map(m=>`${m.device===c.d.id?'*':' '}${String(m.number).padEnd(8)}${(m.role==='active'?'Active':m.role==='standby'?'Standby':'Member').padEnd(8)}${mac(m.device).padEnd(16)}${String(m.role==='active'?15:m.role==='standby'?14:1).padEnd(9)}V01      Ready`)].join('\n'));});

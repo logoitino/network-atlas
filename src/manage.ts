@@ -10,6 +10,7 @@ import {runJunos,junosPrompt,completeJunos} from './cli/junos.ts';
 import {runFboss,fbossPrompt} from './cli/fboss.ts';
 import {runFortios,fosPrompt,runPanos,panosPrompt} from './cli/firewall.ts';
 import {runAruba,arubaPrompt} from './cli/aruba.ts';
+import {runFtdClish,ftdRunning} from './cli/ftd.ts';
 import {runAppliance,appliancePrompt,hasCli,cliAccess} from './cli/appliance.ts';
 import {bootLog,needsSetup,runSetup,type SetupState} from './cli/boot.ts';
 import {startRemote,continueLogin,closesHop,closeVty,sourceIp} from './cli/remote.ts';
@@ -25,7 +26,7 @@ export type {CliSession,CliMode,CliResult} from './cli/ios.ts';
 /** Privileged EXEC (`Hostname#`) so UI command batches run without `enable`. */
 export const initialCli:CliSession={mode:'exec',port:''};
 /** Where an interactive console starts: IOS/EOS user EXEC (`Switch>`) like Packet Tracer; NX-OS, Junos and FBOSS log in privileged. */
-export const consoleStartCli=(d:Device):CliSession=>{const f=flavorOf(d);if(needsSetup(d))return {mode:'user',port:'',setup:{step:0,vals:{}}};return f==='ios'||f==='eos'||f==='host'?{mode:'user',port:''}:f==='ap'&&/^cw|^c9\d|aironet/.test(String(d.modelKey??''))?{mode:'user',port:''}:initialCli;};
+export const consoleStartCli=(d:Device):CliSession=>{const f=flavorOf(d);if(f==='ftd')return {mode:'exec',port:'',ftd:'clish'};if(needsSetup(d))return {mode:'user',port:'',setup:{step:0,vals:{}}};return f==='ios'||f==='eos'||f==='host'?{mode:'user',port:''}:f==='ap'&&/^cw|^c9\d|aironet/.test(String(d.modelKey??''))?{mode:'user',port:''}:initialCli;};
 
 export function deleteDevice(b:Board,deviceId:string):{board:Board;removed?:Device;message:string}{
  const target=at(b,deviceId);
@@ -58,6 +59,7 @@ export function cliPrompt(d:Device,s:CliSession):string{
  const f=flavorOf(d);
  if(f==='junos')return junosPrompt(d,s);
  if(f==='fboss')return fbossPrompt(d,s);
+ if(f==='ftd'&&s.ftd==='clish')return '>';
  if(f==='fortios')return fosPrompt(d,s);
  if(f==='panos')return panosPrompt(d,s);
  if(f==='aruba')return arubaPrompt(d,s);
@@ -116,7 +118,12 @@ export function runLiveCli(b:Board,deviceId:string,session:CliSession,raw:string
  const rc=inExec?remoteCmd(raw):undefined;
  if(rc&&f==='ios'&&rc.proto==='ssh'&&!/-l\s/.test(raw)&&!rc.user)return {board:b,session,output:'% No user specified nor available for SSH client'};
  if(rc){const st=startRemote(b,d,session,rc.proto,rc.target,rc.user,rt);return {board:st.board??b,session:st.session,output:st.output};}
+ if(f==='ftd'){
+  if(session.ftd==='clish')return runFtdClish(b,d,session,raw,rt,runIos);
+  const tl=raw.trim();if(session.ftd==='diag'&&session.mode==='user'&&/^(exit|logout|quit)$/.test(tl))return {board:b,session:{mode:'exec',port:'',ftd:'clish',history:session.history},output:'Console connection detached.'};
+  if(/^(show running-config|show run|sh run)$/.test(tl)&&(session.mode==='exec'||session.mode==='user'))return {board:b,session,output:ftdRunning(d)};}
  const res=f==='junos'?runJunos(b,d,session,raw,rt):f==='fboss'?runFboss(b,d,session,raw,rt):f==='fortios'?runFortios(b,d,session,raw,rt):f==='panos'?runPanos(b,d,session,raw,rt):f==='aruba'?runAruba(b,d,session,raw,rt):f==='ap'||f==='unifi'||f==='meraki'||f==='webui'||f==='none'?runAppliance(b,d,session,raw,rt):runIos(b,d,session,raw,rt);
+ if(f==='ftd'&&session.ftd==='diag'&&!res.session.ftd)res.session={...res.session,ftd:'diag'};
  const tip=coachTip(d,session,raw,res.output);
  return tip?{...res,output:`${res.output}\n${tip}`}:res;
 }

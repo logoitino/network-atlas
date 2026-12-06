@@ -105,3 +105,19 @@ test('datasheet fixes: EX4300 VC ports, PSU-dependent PoE, SFP56, AP-635 E1 + Cl
  const fs={...make('switch',0),modelKey:'fs-148f-poe'} as Device,fp=ports(fs).filter(p=>physicalPortForSlot(fs,p)?.connector==='RJ45');assert.equal(fp.filter(p=>poePort(fs,p)).length,24);
  const fg=panelSpec({...make('firewall',0),modelKey:'fortigate-100f'} as Device);assert.ok(fg.jacks.some(j=>j.label==='dmz')&&fg.jacks.some(j=>j.label==='ha2'));
 });
+
+test('QA: jack legends, BMC only on servers, PSU part numbers, fixed FPR-1140 PSU', async ()=>{
+ const {jackLegend}=await import('../src/panels.ts');const {deviceComponents}=await import('../src/anatomy.ts');const {psuBays,deviceOnline}=await import('../src/hardware.ts');
+ const ar=panelSpec({...make('switch',0),modelKey:'arista-7050cx3-32s'} as Device),q=ar.jacks.filter(j=>j.type==='qsfp');
+ assert.deepEqual(q.map(j=>jackLegend(j)),Array.from({length:32},(_,i)=>String(i+1)));
+ assert.ok(q.filter((_,i)=>i%2===0).every(j=>j.y<0)&&q.filter((_,i)=>i%2===1).every(j=>j.y>0),'odd top / even bottom');
+ const leds=ar.extras.filter(e=>e.kind==='led');for(const j of ar.jacks)for(const e of leds)assert.ok(!(j.x<e.x+e.w&&e.x<j.x+j.w&&j.y<e.y+e.h&&e.y<j.y+j.h),`${j.label} overlaps an LED`);
+ const fg=panelSpec({...make('firewall',0),modelKey:'fortigate-100f'} as Device).jacks.map(j=>jackLegend(j));
+ for(const want of ['MGMT','HA1','HA2','DMZ','WAN1','WAN2','1','16','X1','X2','SFP1','SFP8'])assert.ok(fg.includes(want),`FortiGate 100F legend ${want}`);
+ assert.equal(fg.filter(x=>x==='MGMT').length,1);
+ const r760=panelSpec(make('server',0)).jacks.map(j=>jackLegend(j));assert.ok(!r760.includes('28'));assert.ok(r760.includes('OCP1')&&r760.includes('OCP2'));
+ for(const d of catalogDevices())if(d.kind!=='server')assert.ok(!deviceComponents(d).some(c=>c.kind==='bmc'),`${tag(d)} has no BMC`);
+ const c92={...make('switch',0),modelKey:'c9200l-24p-4x'} as Device;assert.equal(psuBays(c92)[0].model,'PWR-C5-600WAC');assert.match(deviceComponents(c92).find(c=>c.id==='psu:1')!.label,/PWR-C5-600WAC/);
+ const fpr={...make('firewall',0),modelKey:'fpr-1140'} as Device;assert.equal(psuBays(fpr).length,0);assert.ok(deviceOnline(fpr));
+ assert.ok(!deviceComponents(fpr).some(c=>c.kind==='psu'));assert.ok(deviceComponents(fpr).some(c=>c.kind==='power-inlet'&&/fixed/.test(c.label)));
+});

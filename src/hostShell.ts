@@ -270,14 +270,16 @@ function dnsLookup(b:Board,rt:NetRuntime,d:Device,name:string,server?:string):{s
  return {server:srv,ip:rec?.value??(recs.length?undefined:rt.resolve(b,name)),fqdn:rec?.name??name,authoritative:false};
 }
 /** HTTP(S) GET from a host: resolves the name, checks reachability and that the target runs the web service. */
+/** Failures that come back at once (ICMP unreachable / no route / no gateway / link down) — only silent drops time out. */
+const NOROUTE=/no route|unreachable|prohibited|no default gateway|link down|no IP address|not routing|transmit failed/i;
 function web(b:Board,rt:NetRuntime,d:Device,url:string):{ok:true;body:string}|{ok:false;code:number;err:string}{
  const m=url.match(/^(?:(https?):\/\/)?([^/:]+)(?::(\d+))?(\/.*)?$/i);if(!m)return {ok:false,code:3,err:'URL using bad/illegal format or missing URL'};
  const https=(m[1]??'http').toLowerCase()==='https',host=m[2];const port=Number(m[3]??(https?443:80));
  const req=reqOf(rt);
  if(req){const r=req(b,d.id,{app:https?'https':'http',target:host});if(r.app.ok){const title=r.app.details?.title??host;return {ok:true,body:`<!DOCTYPE html>\n<html>\n<head><title>${title}</title></head>\n<body>\n<h1>${title}</h1>\n<p>Served by ${r.app.details?.server??host} over ${https?'HTTPS':'HTTP'}.</p>\n</body>\n</html>`};}
-  const sm=r.app.summary;if(/Could not resolve|Unknown host/i.test(sm))return {ok:false,code:6,err:`Could not resolve host: ${host}`};if(/refused|RST|closed/i.test(sm))return {ok:false,code:7,err:`Failed to connect to ${host} port ${port}: Connection refused`};return {ok:false,code:28,err:`Failed to connect to ${host} port ${port} after 21000 ms: Timed out`};}
+  const sm=r.app.summary;if(/Could not resolve|Unknown host/i.test(sm))return {ok:false,code:6,err:`Could not resolve host: ${host}`};if(/refused|RST|closed/i.test(sm))return {ok:false,code:7,err:`Failed to connect to ${host} port ${port}: Connection refused`};if(NOROUTE.test(sm))return {ok:false,code:7,err:`Failed to connect to ${host} port ${port} after 3 ms: No route to host`};return {ok:false,code:28,err:`Failed to connect to ${host} port ${port} after 21000 ms: Timed out`};}
  const ip=isIp(host)?host:dnsLookup(b,rt,d,host).ip;if(!ip)return {ok:false,code:6,err:`Could not resolve host: ${host}`};
- try{if(!rt.ping(b,d.id,ip,{count:1}).ok)return {ok:false,code:28,err:`Failed to connect to ${host} port ${port} after 21000 ms: Timed out`};}catch{/* ignore */}
+ try{const pr=rt.ping(b,d.id,ip,{count:1});if(!pr.ok){const why=[...pr.output,...pr.events.map(e=>e.reason??'')].join(' ');return NOROUTE.test(why)?{ok:false,code:7,err:`Failed to connect to ${host} port ${port} after 3 ms: No route to host`}:{ok:false,code:28,err:`Failed to connect to ${host} port ${port} after 21000 ms: Timed out`};}}catch{/* ignore */}
  const t=b.devices.find(x=>ipsOf(x).includes(ip));const h=t?.net?.services?.http;
  const on=t&&(h?(https?h.https:h.enabled):t.kind==='server'&&!https);
  if(!on)return {ok:false,code:7,err:`Failed to connect to ${host} port ${port}: Connection refused`};

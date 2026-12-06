@@ -5,7 +5,7 @@
 import type {Board,Device} from './board.ts';
 import {panelSpec,C9407R_SLOTS,BEACON_LEGENDS,type Extra,type Jack,type PanelSpec} from './panels.ts';
 import {deviceOnline,fanBays,psuBays} from './hardware.ts';
-import {powerProfile} from './power.ts';
+import {powerProfile,PSU_PID} from './power.ts';
 import {poePort,poeSummary,portStat} from './portTelemetry.ts';
 import {carrier,ports} from './board.ts';
 import {physicalPortForSlot} from './physicalPorts.ts';
@@ -105,7 +105,7 @@ function faceComponents(d:D,s:PanelSpec,side:'front'|'rear'):Component[]{
  s.jacks.forEach((j,i)=>{
   const L=j.label,id=`${p}jack${i}`;
   if(/console|debug|vga/i.test(L)&&(j.conn==='management'||j.type==='usb'||j.type==='blank'||j.type==='rj45'))add({id,kind:'console',label:L,x:j.x,y:j.y,w:j.w,h:j.h,what:/vga/i.test(L)?'Local video console (VGA)':/usb/i.test(L)||j.type==='usb'?'USB console / debug port':'Serial console (RS-232 on RJ-45)',why:'Out-of-band CLI access for first boot, recovery and when the network is down. Use a rollover/USB serial cable; 9600 8N1 on Cisco, 115200 on many OCP boxes.'});
-  else if(/idrac|ilo|bmc/i.test(L))add({id,kind:'bmc',label:L,x:j.x,y:j.y,w:j.w,h:j.h,what:'Baseboard management controller NIC (iDRAC / iLO / OpenBMC)',why:'Remote power control, sensors, virtual console and firmware updates, independent of the host OS.'});
+  else if(d.kind==='server'&&/\b(idrac|ilo|bmc)\b/i.test(L))add({id,kind:'bmc',label:L,x:j.x,y:j.y,w:j.w,h:j.h,what:'Baseboard management controller NIC (iDRAC / iLO / OpenBMC)',why:'Remote power control, sensors, virtual console and firmware updates, independent of the host OS.'});
   else if(/inlet|power input|power cube|dc power|ac input|usb-c power/i.test(L))add({id,kind:'power-inlet',label:L,x:j.x,y:j.y,w:j.w,h:j.h,what:'Power input',why:'Where facility power enters the device. Feed PSU 1 and PSU 2 from different PDUs (A/B) for redundancy.'});
   else if(j.type==='usb')add({id,kind:'usb',label:L,x:j.x,y:j.y,w:j.w,h:j.h,what:'USB port',why:'Load images/configs, or recover the device from a USB stick; on some models it is also a console.'});
   else if(j.conn==='management')add({id,kind:'mgmt',label:L,x:j.x,y:j.y,w:j.w,h:j.h,what:'Out-of-band management Ethernet',why:'A separate management network keeps you in control when the data plane is broken. Connect it to the OOB switch, not to a production port.'});
@@ -119,7 +119,7 @@ function faceComponents(d:D,s:PanelSpec,side:'front'|'rear'):Component[]{
  const mods=moduleSlots(d);
  s.extras.forEach((e:Extra,i)=>{
   const t=e.text??'',id=`${p}x${i}`;
-  if(e.kind==='psu'){const n=Number(t.match(/(\d+)/)?.[1]??i+1),pr=powerProfile(d);add({id:`psu:${n}`,kind:'psu',label:`PSU ${n}${pr.psuW?` · ${pr.psuW} W`:''}`,x:e.x,y:e.y,w:e.w,h:e.h,what:'Hot-swap power supply',why:'Two or more supplies on separate feeds keep the device up when one PSU or one PDU fails (N+1 / A+B).',hotSwap:true,failable:true,states:[{state:'ok',look:'solid green',meaning:'Input OK, output OK'},{state:'noinput',look:'solid amber',meaning:'Installed but no AC input / failed'},{state:'off',look:'off',meaning:'Not installed or device off'}]});}
+  if(e.kind==='psu'){const n=Number(t.match(/(\d+)/)?.[1]??i+1),pr=powerProfile(d),pid=PSU_PID[d.modelKey??''];add({id:`psu:${n}`,kind:'psu',label:`PSU ${n}${pid?` · ${pid}`:''}${pr.psuW?` · ${pr.psuW} W`:''}`,x:e.x,y:e.y,w:e.w,h:e.h,what:'Hot-swap power supply',why:'Two or more supplies on separate feeds keep the device up when one PSU or one PDU fails (N+1 / A+B).',hotSwap:true,failable:true,states:[{state:'ok',look:'solid green',meaning:'Input OK, output OK'},{state:'noinput',look:'solid amber',meaning:'Installed but no AC input / failed'},{state:'off',look:'off',meaning:'Not installed or device off'}]});}
   else if(e.kind==='module'&&/^FAN\s*(\d+)/i.test(t)){const n=Number(t.match(/(\d+)/)![1]);add({id:`fan:${n}`,kind:'fan',label:`Fan tray ${n}`,x:e.x,y:e.y,w:e.w,h:e.h,what:'Hot-swap fan tray',why:'Moves air front-to-back (or back-to-front) through the chassis; one failed tray is tolerated, temperature rises until it is replaced.',hotSwap:true,failable:true,states:[{state:'ok',look:'solid green',meaning:'Spinning at speed'},{state:'fault',look:'solid amber',meaning:'Failed or removed'}]});}
   else if(e.kind==='module'&&/^BBU\s*(\d+)/i.test(t)){const n=Number(t.match(/(\d+)/)![1]);add({id:`psu:${n}`,kind:'psu',label:`BBU module ${n}`,x:e.x,y:e.y,w:e.w,h:e.h,what:'Lithium-ion battery backup module',why:'Holds the 48 V busbar up through utility interruptions until generators start.',hotSwap:true,failable:true});}
   else if(e.kind==='module'&&/busbar/i.test(t))add({id:'power:busbar',kind:'power-inlet',label:t,x:e.x,y:e.y,w:e.w,h:e.h,what:'48 V DC busbar connector (Open Rack V3)',why:'Blind-mates to the rack busbar: no power cords, power comes from the rack power shelf.'});

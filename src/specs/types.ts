@@ -22,7 +22,7 @@ export type DeviceSpec={
  vendor:string;model:string;sku?:string[];family?:string;osFamily?:OsFamily;licenceTiers?:LicenceTier[];
  // physical
  rackUnits?:number;dimensionsMm?:{w:number;d:number;h:number};weightKg?:number;airflow?:string[];operatingTempC?:{min:number;max:number};
- psu?:{slots:number;options:PsuOption[];redundancy?:string;fixed?:boolean};fans?:{trays:number;hotSwap:boolean};powerW?:{typical?:number;max?:number};mtbfHours?:number;
+ psu?:{slots:number;options:PsuOption[];redundancy?:string;fixed?:boolean;/** PID shipped by default (what the lab's PSU bays hold). */default?:string};fans?:{trays:number;hotSwap:boolean};powerW?:{typical?:number;max?:number};mtbfHours?:number;
  // ports
  ports?:PortGroup[];uplinkModules?:UplinkModule[];/** Module the faceplate draws in the uplink bay. */modelledModule?:string;/** `ports` already lists the full module population (modular chassis). */modulesCounted?:true;
  console?:string;mgmt?:string;usb?:string;

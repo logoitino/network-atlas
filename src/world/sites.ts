@@ -79,8 +79,8 @@ export function siteTemplate(kind:SiteKind,opts:TemplateOpts={}):Site{
   case 'commercial':{
    floors=Math.max(2,Math.min(60,floors));
    for(let f=1;f<=floors;f++){
-    const top:Cell[]=f===1?[{name:'Lobby',kind:'lobby',w:4},{name:'Security desk',kind:'room',w:1.6},{name:'MDF',kind:'mdf',w:1.8}]:[{name:`Open office ${f}A`,kind:'office',w:4},{name:'Conference',kind:'room',w:1.8},{name:`IDF ${f}`,kind:'idf',w:1.4}];
-    const bot:Cell[]=f===1?[{name:'Retail / café',kind:'room',w:3},{name:'Mail & loading',kind:'room',w:2},{name:'Electrical',kind:'power',w:1.4}]:[{name:`Open office ${f}B`,kind:'office',w:4},{name:'Offices',kind:'office',w:2},{name:'Core (lifts / stairs)',kind:'hall',w:1.4}];
+    const top:Cell[]=f===1?[{name:'Lobby',kind:'lobby',w:4},{name:'Security desk',kind:'room',w:1.6},{name:'MDF',kind:'mdf',w:1.8}]:[{name:'Open office A',kind:'office',w:4},{name:'Conference',kind:'room',w:1.8},{name:'IDF',kind:'idf',w:1.4}];
+    const bot:Cell[]=f===1?[{name:'Retail / café',kind:'room',w:3},{name:'Mail & loading',kind:'room',w:2},{name:'Electrical',kind:'power',w:1.4}]:[{name:'Open office B',kind:'office',w:4},{name:'Offices',kind:'office',w:2},{name:'Core (lifts / stairs)',kind:'hall',w:1.4}];
     zones.push(...bands('',f,M,M,w-2*M,h-2*M,[{h:3,cells:top},{h:2.4,cells:bot}]));
    }
    if(floors>=2){const t=zones.find(z=>z.floor===floors&&z.kind==='hall');if(t){t.name='Roof plant / core';t.kind='cooling';}}
@@ -92,9 +92,9 @@ export function siteTemplate(kind:SiteKind,opts:TemplateOpts={}):Site{
    for(let i=0;i<nb;i++){
     const L=String.fromCharCode(65+i),bx=M+(i%cols)*(bw+gx),by=M+Math.floor(i/cols)*(bh+gy);
     for(let f=1;f<=floors;f++){
-     const net:Cell=i===0&&f===1?{name:`Bldg ${L} · MDF`,kind:'mdf',w:1.4}:{name:`Bldg ${L} · IDF ${f}`,kind:'idf',w:1};
-     const top:Cell[]=i===0&&f===1?[{name:`Bldg ${L} · Lobby`,kind:'lobby',w:2.5},{name:`Bldg ${L} · NOC`,kind:'noc',w:2},net]:[{name:`Bldg ${L} · Open office ${f}`,kind:'office',w:4},net];
-     const bot:Cell[]=[{name:`Bldg ${L} · ${kind==='campus'&&i>0?'Classrooms':'Offices'} ${f}`,kind:'office',w:3},{name:`Bldg ${L} · Conference ${f}`,kind:'room',w:1.6},...(i===0&&f===1?[{name:`Bldg ${L} · Data room`,kind:'closet' as const,w:1.4}]:[])];
+     const net:Cell=i===0&&f===1?{name:`Bldg ${L} · MDF`,kind:'mdf',w:1.4}:{name:`Bldg ${L} · IDF`,kind:'idf',w:1};
+     const top:Cell[]=i===0&&f===1?[{name:`Bldg ${L} · Lobby`,kind:'lobby',w:2.5},{name:`Bldg ${L} · NOC`,kind:'noc',w:2},net]:[{name:`Bldg ${L} · Open office`,kind:'office',w:4},net];
+     const bot:Cell[]=[{name:`Bldg ${L} · ${kind==='campus'&&i>0?'Classrooms':'Offices'}`,kind:'office',w:3},{name:`Bldg ${L} · Conference`,kind:'room',w:1.6},...(i===0&&f===1?[{name:`Bldg ${L} · Data room`,kind:'closet' as const,w:1.4}]:[])];
      zones.push(...bands(`b${L.toLowerCase()}-`,f,bx,by,bw,bh,[{h:3,cells:top},{h:2.2,cells:bot}]));
     }
    }
@@ -230,16 +230,35 @@ export function zoneForRole(site:Site,role:Role,index=0,inRack=false):string|und
   default:{const list=zs.filter(z=>z.kind==='office'||z.kind==='room');return list.length?list[index%list.length].id:pick('lobby','noc','hall');}
  }
 }
-/** Give every device of a site (that has no zone yet) a sensible room, spreading endpoints across offices/rooms. */
+/** Building (0-based) and floor (1-based) a device belongs to from planner naming: "B2-PC-3" → building 1;
+    the trailing number of ACC/PC/AP/PHONE/CAM names spreads floors ((n-1) mod floors) + 1. */
+export function placementHint(site:Site,name:string):{building?:number;floor?:number}{
+ const floors=Math.max(1,site.floors??1),bm=name.match(/\bB(\d{1,2})-/),nm=name.match(/\b(?:ACC|PC|AP|PHONE|CAM|LAPTOP|IDF|DIST)-?(\d{1,3})\b/i);
+ const buildings=new Set((site.zones??[]).map(zoneGroup).filter(g=>/^Bldg /.test(g))).size;
+ return {...(bm&&buildings?{building:(Number(bm[1])-1)%buildings}:{}),...(nm&&floors>1&&!/DIST/i.test(name)?{floor:((Number(nm[1])-1)%floors)+1}:{})};
+}
+/** Give every device of a site (that has no zone yet) a sensible room: network gear → closets/IDF/MDF/rows,
+    people's devices spread evenly across offices/rooms; planner name hints pick the building and floor. */
 export function autoZone(board:Board,siteId:string,force=false):Board{
  const site=board.sites?.find(s=>s.id===siteId);if(!site?.zones?.length)return board;
- const counter=new Map<string,number>();const rackZone=new Map<string,string>();
- const racks=board.racks.map(r=>{if(r.site!==siteId||(r.zone&&!force))return r;const n=counter.get('rack')??0;counter.set('rack',n+1);const z=zoneForRole(site,'rsw',n,true);if(z)rackZone.set(r.id,z);return z?{...r,zone:z}:r;});
- for(const r of racks)if(r.site===siteId&&r.zone)rackZone.set(r.id,r.zone);
+ const zs=site.zones,groups=[...new Set(zs.map(zoneGroup).filter(g=>/^Bldg /.test(g)))].sort();
+ const counter=new Map<string,number>();const next=(k:string)=>{const n=counter.get(k)??0;counter.set(k,n+1);return n;};
+ const scoped=(h:{building?:number;floor?:number})=>{let list=zs;if(h.building!==undefined&&groups[h.building])list=list.filter(z=>zoneGroup(z)===groups[h.building!]);if(h.floor!==undefined){const f=list.filter(z=>(z.floor??1)===h.floor);if(f.length)list=f;}return list;};
+ const pickIn=(list:SiteZone[],role:Role,key:string,inRack:boolean)=>{const sub:Site={...site,zones:list};return zoneForRole(sub,role,next(key),inRack);};
+ const rackZone=new Map<string,string>();
+ const racks=board.racks.map(r=>{if(r.site!==siteId)return r;if(r.zone&&!force){rackZone.set(r.id,r.zone);return r;}
+  const members=board.devices.filter(d=>d.rack===r.id),hint=members.map(d=>placementHint(site,d.name)).find(h=>h.building!==undefined||h.floor!==undefined)??{};
+  const core=members.some(d=>/core|fw|edge|firewall/i.test(d.name));
+  let z:string|undefined;
+  if(site.kind==='datacenter'||site.kind==='isp')z=pickIn(zs,'rsw','rack',true);
+  else if(core||(hint.building===undefined&&hint.floor===undefined))z=zs.find(x=>x.kind==='mdf')?.id??zs.find(x=>x.kind==='closet')?.id??pickIn(zs,'switch','rack',true);
+  else{const list=scoped(hint);z=list.find(x=>x.kind==='idf')?.id??list.find(x=>x.kind==='mdf'||x.kind==='closet')?.id;}
+  if(z)rackZone.set(r.id,z);return z?{...r,zone:z}:r;});
  const b2={...board,racks};
  return {...b2,devices:board.devices.map(d=>{if(d.site!==siteId||(d.zone&&!force))return d;
   if(d.rack&&rackZone.has(d.rack))return {...d,zone:rackZone.get(d.rack)};
-  const role=deviceRole(d,b2),n=counter.get(role)??0;counter.set(role,n+1);const z=zoneForRole(site,role,n,Boolean(d.rack));return z?{...d,zone:z}:d;})};
+  const role=deviceRole(d,b2),h=placementHint(site,d.name),list=scoped(h),key=`${role}|${h.building??''}|${h.floor??''}`;
+  const z=pickIn(list,role,key,Boolean(d.rack))??zoneForRole(site,role,next(role),Boolean(d.rack));return z?{...d,zone:z}:d;})};
 }
 
 /* ------------------------------------------------------------------ auto-assign */
@@ -288,7 +307,7 @@ export function autoAssignSites(board:Board):Board{
 }
 
 /* ------------------------------------------------------------------ import a board as a new site */
-export type ImportOpts={at?:{x:number;y:number};name?:string;/** 'shared-isp' (default): re-home the imported ISP node(s) onto the world's ISP POP with renumbered WAN /30s; 'keep': import as-is (isolated copy of the internet). */wan?:'shared-isp'|'keep';/** Prefix device names with a short site code (default true). */prefixNames?:boolean;/** Network-map bounds to pack into (defaults to board.ts MIN/MAX). */mapBounds?:{minX:number;maxX:number;minY:number;maxY:number}};
+export type ImportOpts={at?:{x:number;y:number};name?:string;/** 'shared-isp' (default): re-home the imported ISP node(s) onto the world's ISP POP with renumbered WAN /30s; 'keep': import as-is (isolated copy of the internet). */wan?:'shared-isp'|'keep';/** Prefix device names with a short site code (default true). */prefixNames?:boolean;/** Network-map bounds to pack into (defaults to board.ts MIN/MAX). */mapBounds?:{minX:number;maxX:number;minY:number;maxY:number};/** Internal: keep device/rack/cable ids and map positions (used when adopting unassigned devices). */keepIds?:boolean;/** Leave unassigned devices alone (default: adopt them into their own site first so every device has a site). */noAdopt?:boolean;/** Data centers etc. with no ISP node get an edge router uplinked to the POP (default true). */connectWan?:boolean};
 export type ImportResult={board:Board;site:Site;warnings:string[];/** Network-map scale applied to the imported layout (1 = unchanged). */scale:number;region:{x:number;y:number;w:number;h:number}};
 
 const ID_RE=/^[a-zA-Z0-9-]{1,64}$/;
@@ -305,21 +324,22 @@ export function mapRegions(board:Board){const groups=new Map<string,Device[]>();
 export function importAsSite(board:Board,other:Board,kind:SiteKind,at0?:{x:number;y:number}|ImportOpts):Board{return importAsSiteDetailed(board,other,kind,at0&&'x' in at0?{at:at0}:(at0 as ImportOpts|undefined)).board;}
 export function importAsSiteDetailed(board:Board,other:Board,kind:SiteKind,opts:ImportOpts={}):ImportResult{
  const warnings:string[]=[];
+ if(!opts.noAdopt&&!opts.keepIds){const a=adoptUnassigned(board);board=a.board;warnings.push(...a.warnings);}
  let b:Board={...board,devices:[...board.devices],racks:[...board.racks],cables:[...board.cables],sites:[...(board.sites??[])]};
  const st=SITE_STYLE[kind],n=b.sites!.filter(s=>s.kind===kind).length+1;
- const siteId=uniqueSiteId(b,kind);
+ const siteId=uniqueSiteId(b,kind);void n;
  const tpl=siteTemplate(kind,{id:siteId,name:opts.name??`${st.label} ${n}`});
  const spot=opts.at??freeSpot(b,tpl.w,tpl.h);
  const site:Site={...tpl,...spot};b.sites!.push(site);
  // --- ids
  const used=new Set<string>([...b.devices.map(d=>d.id),...b.racks.map(r=>r.id),...b.cables.map(c=>c.id)]);
  const idMap=new Map<string,string>();
- const fresh=(old:string)=>{let id=`${siteId}-${old}`;if(!ID_RE.test(id)||used.has(id))id=`${siteId}-${hashId(old)}`;let i=2;while(used.has(id)||!ID_RE.test(id))id=`${siteId}-${hashId(old+i++)}`.slice(0,64);used.add(id);idMap.set(old,id);return id;};
+ const fresh=(old:string)=>{if(opts.keepIds){used.add(old);idMap.set(old,old);return old;}let id=`${siteId}-${old}`;if(!ID_RE.test(id)||used.has(id))id=`${siteId}-${hashId(old)}`;let i=2;while(used.has(id)||!ID_RE.test(id))id=`${siteId}-${hashId(old+i++)}`.slice(0,64);used.add(id);idMap.set(old,id);return id;};
  for(const x of [...other.devices,...other.racks,...other.cables])fresh(x.id);
  const rid=(id:string)=>idMap.get(id)??id;
  // --- network map region
  const bounds=opts.mapBounds??{minX:MIN_X,maxX:MAX_X,minY:MIN_Y,maxY:MAX_Y};
- const box=mapBox(other.devices),regions=mapRegions(board);
+ const box=mapBox(other.devices),regions=opts.keepIds?[]:mapRegions(board);
  let scale=1,origin={x:bounds.minX,y:bounds.minY},placed=false;
  for(const s of [1,0.8,0.65,0.5,0.4,0.3,0.22,0.16]){const w=box.w*s,h=box.h*s;
   if(w>bounds.maxX-bounds.minX||h>bounds.maxY-bounds.minY)continue;
@@ -330,6 +350,7 @@ export function importAsSiteDetailed(board:Board,other:Board,kind:SiteKind,opts:
   if(fit){scale=s;origin=fit;placed=true;break;}}
  if(!placed){warnings.push('The network map has no free region for this site; its devices overlap others on the 2D map (raise MIN/MAX map bounds).');scale=Math.min(1,(bounds.maxX-bounds.minX)/Math.max(1,box.w),(bounds.maxY-bounds.minY)/Math.max(1,box.h));}
  else if(scale<1)warnings.push(`Network map is crowded: this site's 2D layout was scaled to ${Math.round(scale*100)}% to fit (raise MIN/MAX map bounds to keep full size).`);
+ if(opts.keepIds){scale=1;origin={x:box.x,y:box.y};placed=true;warnings.splice(0);}
  const mx=(x:number)=>Math.round(Math.min(bounds.maxX,Math.max(bounds.minX,origin.x+(x-box.x)*scale)));
  const my=(y:number)=>Math.round(Math.min(bounds.maxY,Math.max(bounds.minY,origin.y+(y-box.y)*scale)));
  // --- copy racks, devices, cables
@@ -343,7 +364,8 @@ export function importAsSiteDetailed(board:Board,other:Board,kind:SiteKind,opts:
  if((opts.wan??'shared-isp')==='shared-isp'){
   const isps=newDevs.filter(d=>deviceRole(d,b)==='internet'||Object.values(d.net?.loopbacks??{}).some(l=>l.ip==='8.8.8.8'));
   if(isps.length){const r=rehomeWan(b,siteId,isps.map(d=>d.id),newDevs.map(d=>d.id));b=r.board;warnings.push(...r.warnings);}
-  else warnings.push(`${site.name} has no ISP/internet node; it is imported without a WAN link.`);
+  else if(kind!=='isp'&&opts.connectWan!==false){b=autoZone(b,siteId);const r=connectSiteToIsp(b,siteId);b=r.board;warnings.push(...r.warnings);}
+  else if(kind!=='isp')warnings.push(`${site.name} has no ISP/internet node; it is imported without a WAN link.`);
  }
  b=autoZone(b,siteId);
  return {board:b,site:b.sites!.find(s=>s.id===siteId)!,warnings,scale,region:{x:origin.x,y:origin.y,w:box.w*scale,h:box.h*scale}};
@@ -393,7 +415,7 @@ function addAggregation(b:Board,pop:string,ispSite:string):{board:Board;agg?:str
 /** Re-home imported ISP stand-ins onto the world POP: they become per-site ISP handoffs (demarc) with a renumbered
     public /24 (203.0.113.x → 100.64.k.x everywhere in the site) and an uplink /30 (100.65.0.0/16) to the POP core
     (fibre) or to an ISP aggregation switch (copper; added on demand and uplinked to the core). */
-function rehomeWan(board:Board,siteId:string,ispIds:string[],siteDevIds:string[]):{board:Board;warnings:string[]}{
+function rehomeWan(board:Board,siteId:string,ispIds:string[],siteDevIds:string[],o:{rename?:boolean;publicLoopback?:boolean}={}):{board:Board;warnings:string[]}{
  const warnings:string[]=[];const k=wanIndex(board);
  if(k>255){warnings.push('More than 255 sites share the ISP POP; WAN left as imported.');return {board,warnings};}
  let {board:b,pop,site:ispSite}=ensureIspPop(board);
@@ -403,7 +425,8 @@ function rehomeWan(board:Board,siteId:string,ispIds:string[],siteDevIds:string[]
  const site=b.sites!.find(s=>s.id===siteId)!;
  ispIds.forEach((ispId,i)=>{
   b=setNet(b,ispId,net=>{for(const [lk,l] of Object.entries(net.loopbacks??{}))if(l.ip==='8.8.8.8'||l.ip==='1.1.1.1')delete net.loopbacks![lk];});
-  b={...b,devices:b.devices.map(x=>x.id===ispId?{...x,name:`ISP handoff · ${siteCode(site)}${ispIds.length>1?`-${i+1}`:''}`.slice(0,40)}:x)};
+  if(o.rename!==false)b={...b,devices:b.devices.map(x=>x.id===ispId?{...x,name:`ISP handoff · ${siteCode(site)}${ispIds.length>1?`-${i+1}`:''}`.slice(0,40)}:x)};
+  if(o.publicLoopback)b=setNet(b,ispId,n=>{n.loopbacks={...n.loopbacks,'0':{ip:`100.64.${k}.1`,mask:'255.255.255.255',description:'Public address of the site'}};});
   const aggs=b.devices.filter(d=>d.site===ispSite&&d.name.startsWith(AGG_NAME)).map(d=>d.id);
   let via:string|undefined,plug:Plug|undefined,why='';
   for(const t of [pop,...aggs]){const r=plugAny(b,ispId,t);if(r.board){b=r.board;via=t;plug=r.plug;break;}why=r.why;}
@@ -416,6 +439,42 @@ function rehomeWan(board:Board,siteId:string,ispIds:string[],siteDevIds:string[]
   if(via!==pop){const up=Object.values(at(b,via)!.net?.ifaces??{}).find(f=>f.description==='Uplink to ISP POP core')?.ip;
    if(up)b=setNet(b,pop,n=>{n.routes=[...(n.routes??[]),{prefix:pfx,mask:'255.255.255.0',nextHop:up},{prefix:z.replace(/\d+$/,String(Number(z.split('.')[3])-1)),mask,nextHop:up}];});}
  });
+ return {board:b,warnings};
+}
+/** Give a site with no WAN link an edge router (Juniper MX204) in its MMR/MDF, uplinked on fibre to the world ISP POP,
+    with a public address 100.64.k.1 routed by the POP. No-op when the site already has a link to another site. */
+export function connectSiteToIsp(board:Board,siteId:string):{board:Board;warnings:string[];edge?:string}{
+ const site=board.sites?.find(s=>s.id===siteId);if(!site||site.kind==='isp')return {board,warnings:[]};
+ const ids=new Set(devicesIn(board,siteId).map(d=>d.id));
+ if(board.cables.some(c=>ids.has(c.a.device)!==ids.has(c.b.device)))return {board,warnings:[]};
+ const used=new Set([...board.devices.map(d=>d.id),...board.racks.map(r=>r.id),...board.cables.map(c=>c.id)]);let id=`${siteId}-edge`,i=2;while(used.has(id))id=`${siteId}-edge-${i++}`;
+ const box=mapBox(devicesIn(board,siteId));
+ const edge:Device={id,kind:'router',name:`${siteCode(site)} edge router`.slice(0,40),x:Math.round(clampN(box.w?box.x+box.w/2:0,MIN_X,MAX_X)),y:Math.round(clampN(box.w?box.y+40:0,MIN_Y,MAX_Y)),power:true,vlan:1,rack:'',unit:1,disabled:[],modelKey:'mx204',site:siteId,net:{ifaces:{}}};
+ let b:Board={...board,devices:[...board.devices,edge]};b=autoZone(b,siteId);
+ const r=rehomeWan(b,siteId,[id],[id],{rename:false,publicLoopback:true});
+ const warnings=[...r.warnings];if(!warnings.length)warnings.push(`${site.name} had no internet edge, so an edge router (${edge.name}) now uplinks it to the ISP POP on fibre; route its inside networks to it when you are ready.`);
+ return {board:r.board,warnings,edge:id};
+}
+const clampN=(v:number,a:number,z:number)=>Math.min(z,Math.max(a,v));
+/** Adopt devices with no (valid) site: each connected group becomes its own site, keeping ids and map positions, and
+    its ISP node is re-homed onto the world POP like any import. */
+export function adoptUnassigned(board:Board):{board:Board;warnings:string[]}{
+ const valid=new Set((board.sites??[]).map(s=>s.id)),un=board.devices.filter(d=>!d.site||!valid.has(d.site));
+ if(!un.length)return {board,warnings:[]};
+ const unIds=new Set(un.map(d=>d.id));
+ const view:Board={...board,sites:[],devices:un.map(({site:_s,zone:_z,...d})=>d),cables:board.cables.filter(c=>unIds.has(c.a.device)&&unIds.has(c.b.device)),racks:board.racks.filter(r=>un.some(d=>d.rack===r.id)).map(({site:_s,zone:_z,...r})=>r)};
+ const inferred=autoAssignSites(view);let b={...board,devices:board.devices.map(d=>unIds.has(d.id)?(({site:_s,zone:_z,...x})=>x)(d) as Device:d)};const warnings:string[]=[];
+ for(const s of inferred.sites!){if(s.kind==='isp')continue;
+  const grp=new Set(inferred.devices.filter(d=>d.site===s.id).map(d=>d.id));
+  for(const c of view.cables){if(grp.has(c.a.device)&&isWanNode(view,at(view,c.b.device)!))grp.add(c.b.device);if(grp.has(c.b.device)&&isWanNode(view,at(view,c.a.device)!))grp.add(c.a.device);}
+  const devs=b.devices.filter(d=>grp.has(d.id)&&!d.site);if(!devs.length)continue;const ds=new Set(devs.map(d=>d.id));
+  const rk=new Set(devs.map(d=>d.rack).filter(Boolean));
+  const sub:Board={version:1,devices:devs,racks:b.racks.filter(r=>rk.has(r.id)),cables:b.cables.filter(c=>ds.has(c.a.device)&&ds.has(c.b.device))};
+  const rest:Board={...b,devices:b.devices.filter(d=>!ds.has(d.id)),racks:b.racks.filter(r=>!rk.has(r.id)),cables:b.cables.filter(c=>!ds.has(c.a.device)&&!ds.has(c.b.device))};
+  const cross=b.cables.filter(c=>ds.has(c.a.device)!==ds.has(c.b.device));
+  const r=importAsSiteDetailed(rest,sub,s.kind,{keepIds:true,prefixNames:false,noAdopt:true});
+  b={...r.board,cables:[...r.board.cables,...cross]};warnings.push(`Your existing network became the site “${r.site.name}”.`,...r.warnings);
+ }
  return {board:b,warnings};
 }
 const portList=(d:Device)=>{try{return [...portsOf(d)];}catch{return [];}};

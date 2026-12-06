@@ -1,3 +1,4 @@
+import {memo} from 'react';
 import type {Board,Device} from './board';
 import {portMedium} from './board';
 import {carrier} from './board';
@@ -79,7 +80,9 @@ function plugFor(board:Board,device:Device,slot?:string):Plug|undefined{
 }
 
 /** Decorative chassis. Interactive port targets are layered on top by the caller. */
-export function Faceplate({board,device,selected,lod=1,side}:{board:Board;device:Device;selected?:boolean;lod?:number;side?:'front'|'rear'}){
+/** Memoised: a faceplate only re-renders when its board, device, selection, detail level or face changes. */
+export const Faceplate=memo(FaceplateImpl);
+function FaceplateImpl({board,device,selected,lod=1,side}:{board:Board;device:Device;selected?:boolean;lod?:number;side?:'front'|'rear'}){
  const s=side?panelSpec(device,{side}):panelSpec(device),x0=-s.w/2,y0=-s.h/2,on=deviceOnline(device);
  const legendInk=s.ink===('#1f2a2f')?'#3a464c':'#aab4ba';
  const jacks=s.jacks.map(j=><JackShape key={j.label} j={j} spec={s} lod={lod} legendInk={legendInk} stat={j.slot?portStat(board,device,j.slot):undefined} plug={plugFor(board,device,j.slot)}/>);

@@ -3,7 +3,7 @@ import {test} from 'node:test';
 import {blank,floorRows,make,parseBoard,rackLabel,type Board,type Device,type Kind} from '../src/board.ts';
 import {applianceModels,references,type ApplianceKind,type Reference} from '../src/references.ts';
 import {panelFace,panelSpec} from '../src/panels.ts';
-import {BTU_PER_W,ORV3_SHELF_W,PDU_FEED_W,deviceAirflow,devicePower,powerProfile,rackPower,rackThermal} from '../src/power.ts';
+import {FIXED_PSU,BTU_PER_W,ORV3_SHELF_W,PDU_FEED_W,deviceAirflow,devicePower,powerProfile,rackPower,rackThermal} from '../src/power.ts';
 import {metaPodPreset} from '../src/presets.ts';
 
 const all=():Device[]=>[...(Object.keys(applianceModels) as ApplianceKind[]).flatMap(kind=>applianceModels[kind].map(m=>({...make(kind as Kind,0),modelKey:m.key}))),...(Object.keys(references) as Reference[]).map(reference=>({...make('switch',0),reference,modelKey:undefined}))];
@@ -64,7 +64,7 @@ test('every model has both faces; default panelSpec is unchanged', ()=>{
   if(def.shape==='rack'&&face==='front'){
    const p=powerProfile(d);
    const fp=def.extras.filter(e=>e.kind==='psu').length,rp=other.extras.filter(e=>e.kind==='psu').length;
-   if(p.feed==='ac')assert.equal(fp+rp,fp?fp:Math.min(4,p.psuCount),`${tag} PSUs (front ${fp}, rear ${rp})`);
+   if(p.feed==='ac'&&!FIXED_PSU.has(d.modelKey??''))assert.equal(fp+rp,fp?fp:Math.min(4,p.psuCount),`${tag} PSUs (front ${fp}, rear ${rp})`);
    if(p.feed==='busbar')assert.ok(other.extras.some(e=>/busbar/.test(e.text??'')),tag);
   }
  }

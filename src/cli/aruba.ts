@@ -4,7 +4,8 @@
 import {ports,type Board,type Device,type PortProfile} from '../board.ts';
 import type {NetRuntime} from '../net/types.ts';
 import {resolveIf,cliName,extOf,cloneNet,patchDevice,isIp,netOf,mask2len,parseCidr,ip2n,hostLabel,serialOf,uptimeOf,hopsFrom,orderedPorts,type NetExt} from './common.ts';
-import {portStat,fmtMac} from '../portTelemetry.ts';
+import {portStat,fmtMac,poeSummary} from '../portTelemetry.ts';
+import {portMedium} from '../board.ts';
 import {specFor,showVersionLines,showPlatformLines,showLicenseLines} from '../specs/index.ts';
 import type {CliSession,CliResult} from './ios.ts';
 
@@ -108,6 +109,8 @@ export function arubaRunning(d:Device):string{const n=extOf(d);const L:string[]=
 function arubaShow(b:Board,d:Device,line:string,rt?:NetRuntime):string|CliResult|undefined{const n=extOf(d);let m:RegExpMatchArray|null;
  const pipe=line.match(/^(.*?) \| (include|exclude|begin) (.+)$/);if(pipe){const r=arubaShow(b,d,pipe[1],rt);const txt=typeof r==='string'?r:r?.output;if(txt===undefined)return;const re=new RegExp(pipe[3],'i');const ls=txt.split('\n');return pipe[2]==='include'?ls.filter(x=>re.test(x)).join('\n'):pipe[2]==='exclude'?ls.filter(x=>!re.test(x)).join('\n'):ls.slice(Math.max(0,ls.findIndex(x=>re.test(x)))).join('\n');}
  if(line==='write memory'||line==='copy running-config startup-config'){const nb=patchDevice(b,d.id,{net:{...cloneNet(d),saved:true,startup:arubaRunning(d)}});return {board:nb,session:{mode:'exec',port:''},output:'Copying configuration: [Success]'};}
+ if(line==='show power-over-ethernet'||line==='show power-over-ethernet brief'){const ps=poeSummary(b,d);if(!ps)return `PoE is not supported on ${hostLabel(d)}.`;const rows=orderedPorts(d).filter(p=>portMedium(d,p)!=='fiber').map(p=>{const st=portStat(b,d,p);const x=st.poe;const on=x?.status==='delivering';return `${ifName(d,p).padEnd(10)}${(d.disabled.includes(p)?'No':'Yes').padEnd(8)}${(on?'Delivering':'Searching').padEnd(12)}${'low'.padEnd(9)}${(x?.watts??0).toFixed(1).padStart(7)} W  ${(on&&x?.cls?`${x.cls}`:'-').padEnd(6)}${on?'802.3at':'-'}`;});
+  return ['',`  Product model     : ${String(d.modelKey).toUpperCase()}`,`  Total Available Power      : ${ps.budget.toFixed(2)} W`,`  Total Power Drawn          : ${ps.used.toFixed(2)} W`,`  Total Power Reserved       : ${ps.used.toFixed(2)} W`,`  Total Remaining Power      : ${(ps.budget-ps.used).toFixed(2)} W`,'','  PoE Power Information','','Port      Admin   Status      Priority  Drawn       Class PD Type','--------- ------- ----------- -------- ----------- ----- -------',...rows].join('\n');}
  if(line==='show running-config')return arubaRunning(d);
  if((m=line.match(/^show running-config interface (.+)$/))){const want=m[1].replace(/\s+/g,'').toLowerCase();const txt=arubaRunning(d).split('\n');const i=txt.findIndex(x=>x.replace(/\s+/g,'').toLowerCase()===`interface${want}`);if(i<0)return '';const j=txt.findIndex((x,k)=>k>i&&!x.startsWith('    '));return txt.slice(i,j<0?undefined:j).join('\n');}
  if(line==='show startup-config')return n.startup??'No saved configuration';

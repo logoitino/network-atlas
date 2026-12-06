@@ -1,12 +1,12 @@
 import type {Device} from './board.ts';
-import {powerProfile} from './power.ts';
+import {powerProfile,FIXED_PSU} from './power.ts';
 
 /* Front/rear panel layouts shared by the 2D map, Data Center racks, cabling connectors and 3D meshes.
    Port counts, grouping and numbering follow each model's published faceplate; proportions are
    compressed so ports stay clickable. Only jacks with a `slot` are simulated lab interfaces. */
 export type JackType='rj45'|'sfp'|'qsfp'|'lc'|'usb'|'blank';
 export type Conn='STACK'|'SFP56'|'RJ45'|'SFP'|'SFP+'|'SFP28'|'QSFP'|'QSFP28'|'QSFP56'|'QSFP-DD'|'LC'|'USB'|'management';
-export type Jack={x:number;y:number;w:number;h:number;type:JackType;conn:Conn;label:string;slot?:string;simulated?:boolean};
+export type Jack={x:number;y:number;w:number;h:number;type:JackType;conn:Conn;label:string;slot?:string;simulated?:boolean;/** Silkscreen legend printed by the jack when it differs from the derived one (e.g. 'WAN1', 'SFP3'). */legend?:string};
 export type Extra={kind:'psu'|'module'|'vent'|'screen'|'led'|'text'|'button'|'ground';x:number;y:number;w:number;h:number;fill?:string;text?:string;/** Name of the part (not drawn on the faceplate; text is). */label?:string};
 export type Shape='rack'|'laptop'|'tower'|'ap'|'disk'|'phone';
 export type PanelSpec={w:number;h:number;u:number;shape:Shape;body:string;bezel:string;ink:string;brand:string;model:string;view:string;jacks:Jack[];extras:Extra[];note?:string;legend?:string[];poe?:boolean;/** Hot-swap fan trays drawn at the rear (defaults per kind). */fans?:number;/** Front-I/O gear: data or stack ports on the REAR face (rear-face coordinates; carry slots). */rearJacks?:Jack[];/** Rack the gear is built for: 19-inch EIA (default) or 21-inch Open Rack V3. */rackStandard?:RackStandard};
@@ -120,7 +120,8 @@ function otherFace(d:D,s:PanelSpec,side:PanelSide):PanelSpec{
   extras.push({kind:'module',x:-22,y:-Math.min(H/2-3,20),w:44,h:Math.min(H-6,40),fill:'#b87333',text:'48 V busbar clip'});
  }else{
   // Gear whose PSUs are on the front face (modular chassis) has none at the rear.
-  const n=s.extras.some(e=>e.kind==='psu')?0:Math.min(4,prof.psuCount),pw=Math.min(52,(W/2-ear-24)/Math.max(1,n)-4),ph=Math.min(H-8,40);
+  if(FIXED_PSU.has(d.modelKey??(d.kind==='firewall'?'fpr-1140':''))){jacks.push({x:W/2-ear-20,y:-4,w:9,h:8,type:'blank',conn:'management',label:`AC power inlet · internal fixed ${prof.psuW} W PSU (C14)`});}
+  const n=s.extras.some(e=>e.kind==='psu')||FIXED_PSU.has(d.modelKey??(d.kind==='firewall'?'fpr-1140':''))?0:Math.min(4,prof.psuCount),pw=Math.min(52,(W/2-ear-24)/Math.max(1,n)-4),ph=Math.min(H-8,40);
   for(let i=0;i<n;i++){
    const x=W/2-ear-(n-i)*(pw+4),y=-ph/2;
    extras.push({kind:'psu',x,y,w:pw,h:ph,fill:'#8d969c',text:`PSU ${i+1}`});
@@ -142,15 +143,22 @@ function paintBeacon(extras:Extra[],legend?:string[]):Extra[]{
  return extras.map(e=>blue.has(e)?{...e,fill:'#3b82f6'}:e);
 }
 /** Short legend printed beside a jack: CON / MGMT / USB / BMC for service jacks, else the port number. */
-export function jackLegend(j:Pick<Jack,'label'|'type'|'conn'>):string{
- const l=j.label;
+export function jackLegend(j:Pick<Jack,'label'|'type'|'conn'>&{legend?:string}):string{
+ if(j.legend!==undefined)return j.legend;
+ const l=j.label,head=l.split(' · ')[0].replace(/\s*\([^)]*\)/g,'').trim();
  if(/console|debug/i.test(l))return 'CON';
  if(j.type==='usb')return 'USB';
- if(/idrac|ilo|bmc/i.test(l))return 'BMC';
+ if(/\b(idrac|ilo|bmc)\b/i.test(l))return 'BMC';
  if(j.conn==='management'&&/inlet|power|input/i.test(l))return '';
+ // Short single-token names are the silkscreen itself: mgmt → MGMT, ha1 → HA1, dmz → DMZ, wan1 → WAN1, x1 → X1.
+ if(/^(mgmt|ha\d|dmz|wan\d|x\d)$/i.test(head))return head.toUpperCase();
  if(j.conn==='management')return 'MGMT';
  if(j.type==='blank')return '';
- return l.split(' · ')[0].match(/(\d+)(?!.*\d)/)?.[1]??'';
+ const m=head.match(/^(LOM|OCP NIC) port (\d+)/i);if(m)return `${/^lom/i.test(m[1])?'LOM':'OCP'}${m[2]}`;
+ // Lane-suffixed names (EOS Ethernet29/1, FBOSS eth1/29/1): the port number is the one before the lane.
+ const nums=head.match(/\d+/g)??[];
+ if(j.type==='qsfp'&&nums.length>=2&&/\/1$/.test(head))return nums[nums.length-2];
+ return nums[nums.length-1]??'';
 }
 /** Where to print a plug tag (e.g. 'C6', 'DAC') so it never covers a jack: outside the port field, beyond the port number. */
 export function plugTagAnchor(spec:Pick<PanelSpec,'jacks'|'w'|'h'>,j:Pick<Jack,'x'|'y'|'w'|'h'>):{x:number;y:number}{
@@ -218,10 +226,10 @@ function baseSpec(d:D):PanelSpec{
    return rack({u:1,body:'#2b2e31',bezel:'#4b5055',ink:'#f2f5f6',brand:'Palo Alto Networks',model:'PA-3220',view:'Front',jacks,extras:[{kind:'screen',x:60,y:-12,w:0,h:0},...leds(120,3)]});
   }
   case 'fortigate-100f':{
-   const jacks:Jack[]=[{x:-150,y:-11,w:10,h:8,type:'rj45',conn:'RJ45',label:'wan1',slot:'Cu1'},{x:-150,y:1,w:10,h:8,type:'rj45',conn:'RJ45',label:'wan2'},{x:-136,y:-11,w:10,h:8,type:'rj45',conn:'management',label:'mgmt'},{x:-136,y:1,w:10,h:8,type:'rj45',conn:'management',label:'ha1'}];
+   const jacks:Jack[]=[{x:-150,y:-11,w:10,h:8,type:'rj45',conn:'RJ45',label:'wan1',slot:'Cu1',legend:'WAN1'},{x:-150,y:1,w:10,h:8,type:'rj45',conn:'RJ45',label:'wan2',legend:'WAN2'},{x:-136,y:-11,w:10,h:8,type:'rj45',conn:'management',label:'mgmt'},{x:-136,y:1,w:10,h:8,type:'rj45',conn:'management',label:'ha1'}];
    jacks.push({x:-124,y:-11,w:10,h:8,type:'rj45',conn:'management',label:'dmz'},{x:-124,y:1,w:10,h:8,type:'rj45',conn:'management',label:'ha2'});
    jacks.push(...field(16,{x0:-110,y0:-11,pitch:12,rowGap:12,block:4,blockGap:4,w:10,h:8,type:'rj45',conn:'RJ45',name:n=>`port${n}`,slot:n=>n===1?'Cu2':undefined}));
-   jacks.push(...cages(8,{x0:-6,y0:-10.5,pitch:12,rowGap:12,w:10,h:7,type:'sfp',conn:'SFP',name:i=>`port${16+i}`,slot:()=>undefined}));
+   jacks.push(...cages(8,{x0:-6,y0:-10.5,pitch:12,rowGap:12,w:10,h:7,type:'sfp',conn:'SFP',name:i=>`port${16+i}`,slot:()=>undefined}).map((j,i):Jack=>({...j,legend:`SFP${i+1}`})));
    jacks.push(...cages(2,{x0:52,y0:-10.5,pitch:12,rowGap:12,w:10,h:7,type:'sfp',conn:'SFP+',name:i=>`x${i}`,slot:i=>i===1?'Fo1':undefined}));
    return rack({u:1,body:'#2f3236',bezel:'#50555a',ink:'#f2f5f6',brand:'Fortinet',model:'FortiGate 100F',view:'Front',jacks,extras:[...leds(90,3),{kind:'text',x:110,y:-6,w:50,h:12,text:'FORTINET'}],note:'Front: wan1/wan2, mgmt, dmz, ha1/ha2, 16 × GE internal, 8 × GE SFP (4 shared with ports 13–16), 2 × 10G SFP+ (FortiLink). The DMZ port is drawn as a dedicated port (not a lab data slot); shared-port behaviour is simplified.'});
   }
@@ -517,9 +525,10 @@ function newSpec(m:string|undefined):PanelSpec|undefined{
   case 'fap-231f':
    return {w:150,h:150,u:0,shape:'ap',body:'#f4f6f7',bezel:'#c8d0d4',ink:'#1f2a2f',brand:'Fortinet',model:'FortiAP 231F · Wi-Fi 6 AP',view:'Ceiling AP',jacks:[{x:-6,y:62,w:12,h:9,type:'rj45',conn:'RJ45',label:'LAN1 GbE (802.3at PoE in)'}],extras:[{kind:'led',x:-3,y:-3,w:6,h:6,fill:'#3fd27c'}],note:'PoE-powered (802.3at); radios not simulated. Other rear connectors are not modeled.'};
   case 'arista-7050cx3-32s':{
-   const sfp=cages(2,{x0:-158,y0:-13,pitch:12,rowGap:11,w:10,h:7,type:'sfp',conn:'SFP+',name:i=>`Ethernet${32+i}`,slot:()=>undefined});
-   const q=grid(32,{x0:-142,y0:-15,pitch:18.6,rowGap:16,w:16,h:12,conn:'QSFP28',name:p=>`Ethernet${p}/1`});
-   return rack({u:1,body:'#2a2e33',bezel:'#474e55',ink:'#eef2f4',brand:'Arista',model:'7050CX3-32S · 32 × 100G QSFP28 + 2 × 10G SFP+',view:'Front',jacks:[...sfp,...q],extras:ledCol(-166,-15,4,7),fans:4,note:'32 × 100G QSFP28 and 2 × 10G SFP+ (Arista datasheet). Management/console/USB are on the rear in this model.'});
+   // Real layout: status LEDs at the far left, 32 QSFP28 (odd top / even bottom), then the two SFP+ ports at the right.
+   const q=grid(32,{x0:-152,y0:-15,pitch:18.2,rowGap:16,w:16,h:12,conn:'QSFP28',name:p=>`Ethernet${p}/1`});
+   const sfp=cages(2,{x0:146,y0:-12,pitch:12,rowGap:13,w:10,h:7,type:'sfp',conn:'SFP+',name:i=>`Ethernet${32+i}`,slot:()=>undefined});
+   return rack({u:1,body:'#2a2e33',bezel:'#474e55',ink:'#eef2f4',brand:'Arista',model:'7050CX3-32S · 32 × 100G QSFP28 + 2 × 10G SFP+',view:'Front',jacks:[...q,...sfp],extras:ledCol(-164,-15,4,7),fans:4,note:'32 × 100G QSFP28 and 2 × 10G SFP+ (Arista datasheet). Management/console/USB are on the rear in this model.'});
   }
   case 'arista-7280sr3-48yc8':{
    const sfp=field(48,{x0:-128,y0:-9,pitch:8.6,rowGap:10,block:6,blockGap:3.4,w:7.4,h:7,type:'sfp',conn:'SFP28',name:n=>`Ethernet${n}`,slot:()=>undefined});

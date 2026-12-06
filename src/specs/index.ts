@@ -2,8 +2,12 @@
    comparisons and realistic `show version` / `show platform` / `show license` text for the CLI. */
 import {catalog,ports as devicePorts,type Board,type Device} from '../board.ts';
 import {panelSpec,type Jack} from '../panels.ts';
-import {psuBays} from '../hardware.ts';
-import {moduleOfPort,moduleInstalled} from '../anatomy.ts';
+import {psuBays,type PsuBay} from '../hardware.ts';
+import {portOptic} from '../cabling.ts';
+import {QSFP_OPTICS,isQsfpOptic} from '../optics.ts';
+import {physicalPortForSlot} from '../physicalPorts.ts';
+import {portMedium} from '../board.ts';
+import {moduleOfPort,moduleInstalled,moduleSlots} from '../anatomy.ts';
 import {stackChain} from '../stacking.ts';
 import {wifiAssociations} from '../net/topology.ts';
 import type {NetRuntime} from '../net/types.ts';
@@ -28,6 +32,12 @@ export function featureSupport(d:D|string,feature:string):FeatureSupport{
  const s=typeof d==='string'?SPECS[d]:specFor(d),k=featureKey(feature),label=FEATURES[k]??feature;
  if(!s)return {supported:false,note:'No datasheet record for this model.'};
  const e=s.features?.[k];
+ if(!e&&k==='poe'){const all=[...(s.ports??[]),...(s.uplinkModules?.find(m=>m.pid===s.modelledModule)?.ports??[])].filter(g=>g.poe);
+  if(all.length){const n=all.reduce((a,g)=>a+g.count,0),stds=[...new Set(all.map(g=>g.poe))].join(' / '),b=s.poeBudgetW?Math.max(...Object.values(s.poeBudgetW)):undefined;
+   return {supported:true,note:`${n} PoE port${n>1?'s':''} (${stds})${b?`, up to ${b} W budget`:''}${s.poeNote?` — ${s.poeNote}`:''}`};}
+  if(s.pd)return {supported:false,note:`Powered device (Class ${s.pd.class}, ${s.pd.watts} W) — it consumes PoE but does not supply it.`};
+  return {supported:false,note:`${s.model} has no PoE ports.`};}
+ if(!e&&k==='stacking'&&s.stack)return {supported:!/virtual/i.test(s.stack.technology),note:`${s.stack.technology}, up to ${s.stack.members} members${s.stack.bandwidthGbps?` at ${s.stack.bandwidthGbps} Gb/s`:''}`};
  if(!e)return {supported:false,note:`${label} is not listed in the ${s.vendor} ${s.model} datasheet.`};
  return {supported:e.s!=='no',...(e.s==='licence'?{licence:e.licence}:{}),...(e.note?{note:e.note}:{}),...(e.approx?{approx:true}:{}),...(e.lab?{lab:e.lab}:{})};
 }
@@ -185,7 +195,24 @@ const serialOf=(d:Pick<Device,'id'>,p='SIM')=>`${p}${(h32(d.id).toString(36).toU
 const macOf=(d:Pick<Device,'id'>)=>{const h=h32(d.id+'mac');return `02${((h>>>16)&255).toString(16).padStart(2,'0')}.${((h>>>8)&255).toString(16).padStart(2,'0')}${(h&255).toString(16).padStart(2,'0')}.${((h>>>4)&0xffff).toString(16).padStart(4,'0')}`;};
 const pid=(s:DeviceSpec)=>s.sku?.[0]?.replace(/-[EA]$/,'')??s.model.replace(/^(Catalyst|Nexus) /,'');
 const hostOf=(d:Partial<Device>)=>(d.name??'Switch').replace(/[^A-Za-z0-9-]/g,'-').slice(0,40);
-type ShowDev=D&Partial<Pick<Device,'id'|'name'>>;
+type ShowDev=D&Partial<Pick<Device,'id'|'name'|'net'|'hw'|'psus'|'power'|'disabled'|'optics'|'vlan'|'rack'|'unit'|'x'|'y'>>;
+/** Licence level from `license boot level` (net.license); default Network Essentials, paired with the matching DNA tier. */
+export function licenceOf(d:ShowDev):{level:'network-essentials'|'network-advantage'|'network-premier';addon:'dna-essentials'|'dna-advantage'|'dna-premier'}{
+ const raw=String((d.net as {license?:string}|undefined)?.license??'').toLowerCase();
+ const level=/premier/.test(raw)?'network-premier':/advantage/.test(raw)?'network-advantage':'network-essentials';
+ return {level,addon:level==='network-premier'?'dna-premier':level==='network-advantage'?'dna-advantage':'dna-essentials'};
+}
+/** PSU bays with the PID each one holds: the bay's own model, else the spec option matching the bay rating, else the spec default. */
+export function psuInventory(d:ShowDev):{slot:number;installed:boolean;ok:boolean;pid:string;watts:number}[]{
+ const s=specFor(d);if(!s?.psu)return [];
+ const full=Array.isArray(d.disabled)&&typeof d.id==='string';
+ const synth=():PsuBay[]=>Array.from({length:s.psu!.fixed?1:Math.min(2,s.psu!.slots)},(_,i)=>({slot:i+1,installed:true,failed:false,ok:true,ratingW:s.psu!.options.find(o=>o.pid===s.psu!.default)?.watts??s.psu!.options[0].watts}));
+ const real=full?psuBays(d as Device):[];
+ const bays:PsuBay[]=real.length?real:full&&!s.psu.fixed?[]:synth();
+ const def=s.psu.options.find(o=>o.pid===s.psu!.default);
+ return bays.map(b=>{const o=b.model?s.psu!.options.find(x=>x.pid===b.model):def&&def.watts===b.ratingW?def:s.psu!.options.find(x=>x.watts===b.ratingW&&x.type==='AC')??def??s.psu!.options[0];
+  return {slot:b.slot,installed:b.installed,ok:b.ok,pid:b.model??o?.pid??`${o?.watts??b.ratingW}W AC${s.psu!.fixed?' (internal)':''}`,watts:o?.watts??b.ratingW};});
+}
 const devId=(d:ShowDev)=>({id:d.id??specKey(d)});
 export function showVersionLines(d:ShowDev):string[]{
  const s=specFor(d);if(!s)return ['% No platform information'];const host=hostOf(d),id=devId(d),mem=(s.dramGB??8)*1024*1024;
@@ -200,11 +227,11 @@ export function showVersionLines(d:ShowDev):string[]{
   case 'FTD':return [`---------------[ ${host} ]---------------`,`Model                     : Cisco ${s.model} Threat Defense (78) Version 7.4.2 (Build 172)`,`UUID                      : 0f2b1c3e-${(h32(id.id)>>>0).toString(16).padStart(8,'0')}`,'LSP version               : lsp-rel-20261201-1503','VDB version               : 395','----------------------------------------------------'];
   case 'FBOSS':return [`Hostname: ${host}`,`Platform: ${s.model}`,'Package: fboss_agent (open source)','Build: fboss.agent.2026-11-30 (simulated)','Linux kernel: 6.4 (CentOS Stream 9 BMC-lite)',`Uptime: 12 days`];
   case 'UniFi OS':return [`Model: ${s.model}`,'Version: 4.1.13',`Hostname: ${host}`,`Uptime: 12 days`];
-  case 'IOS-XE':{const router=d.kind==='router',img=router?'c8000be-universalk9':'CAT9K_IOSXE',lic=(SPECS[specKey(d)]?.licenceTiers?.[1]?.name??'Network Advantage').toLowerCase().replace(/\s+/g,'-');
+  case 'IOS-XE':{const router=d.kind==='router',img=router?'c8000be-universalk9':'CAT9K_IOSXE',{level:lic,addon}=licenceOf(d);
    const lines=['Cisco IOS XE Software, Version 17.12.04',`Cisco IOS Software [Dublin], ${router?'c8000be':'Catalyst L3 Switch'} Software (${img}), Version 17.12.4, RELEASE SOFTWARE (fc5)`,'Technical Support: http://www.cisco.com/techsupport','Copyright (c) 1986-2026 by Cisco Systems, Inc.','Compiled Tue 18-Nov-26 09:31 by mcpre','',
     'ROM: IOS-XE ROMMON',`${host} uptime is 2 weeks, 4 days, 3 hours, 12 minutes`,'Uptime for this control processor is 2 weeks, 4 days, 3 hours, 14 minutes','System returned to ROM by Reload Command',`System image file is "flash:packages.conf"`,'',
     'Technology Package License Information:','','------------------------------------------------------------------------------','Technology-package                                     Technology-package','Current                        Type                       Next reboot','------------------------------------------------------------------------------',
-    `${lic.padEnd(31)}Smart License              ${lic}`,...(router?[]:[`dna-advantage                  Subscription Smart License dna-advantage`]),'',
+    `${lic.padEnd(31)}Smart License              ${lic}`,`${addon.padEnd(31)}Subscription Smart License ${addon}`,'',
     `cisco ${pid(s)} (X86) processor with ${Math.round(mem*0.17)}K/6147K bytes of memory.`,`Processor board ID ${serialOf(id,'FOC')}`,`${(s.ports??[]).filter(g=>g.connector==='RJ45').reduce((a,g)=>a+g.count,0)} Gigabit Ethernet interfaces`,`${mem}K bytes of physical memory.`,'Configuration register is 0x102'];
    if(!router)lines.push('',`Base Ethernet MAC Address          : ${macOf(id).replace(/\./g,'').replace(/(..)(?=.)/g,'$1:')}`,`Model Number                       : ${pid(s)}`,`System Serial Number               : ${serialOf(id,'FOC')}`,'','Switch Ports Model              SW Version        SW Image              Mode','------ ----- -----              ----------        ----------            ----',
     `*    1 ${String(dataJacks(d).length).padEnd(5)} ${pid(s).padEnd(18)} 17.12.04          ${img.padEnd(21)} INSTALL`);
@@ -219,22 +246,53 @@ export function showPlatformLines(d:ShowDev):string[]{
    'Mod  Sw                       Hw    Slot','---  ----------------------- ------ ----','1    10.3(4a)                 1.0    NA','',`Power supplies: ${psus}  Fan trays: ${fans}`];
   case 'EOS':return ['Port Type','---- -----',...(s.ports??[]).map(g=>`${g.count} × ${g.connector} (${speeds(g)})`),'',`System has ${psus} power supply slots and ${fans} fan modules`];
   case 'Junos':return ['Hardware inventory:','Item             Version  Part number  Serial number     Description',`Chassis                                ${serialOf(id,'NX')}      ${s.model}`,`FPC 0            REV 12   650-044930   ${serialOf(id,'PE')}      ${s.model}`,`  PIC 0          REV 12   BUILTIN      BUILTIN           ${(s.ports??[])[0]?portGroupText(s.ports![0]):''}`,
-   ...(mods?[`  PIC 2          REV 05   711-055026   ${serialOf(id,'UM')}      ${mods.pid}`]:[]),...Array.from({length:psus},(_,i)=>`Power Supply ${i}   REV 03   740-046873   ${serialOf({id:id.id+i},'1EDE')}    ${s.psu!.options[s.psu!.options.length>2?2:0].watts}W AC`),...Array.from({length:fans},(_,i)=>`Fan Tray ${i}                                       Fan Module, Airflow Out (AFO)`)];
-  case 'AOS-CX':return ['Member   Type      Description                                  Status',`1        ${(s.sku?.[0]??'').padEnd(9)} ${s.model.padEnd(44).slice(0,44)} Ready`,'',...Array.from({length:psus},(_,i)=>`PSU 1/${i+1}   ${s.psu!.options[0].pid??''} ${s.psu!.options[0].watts}W   OK`),...Array.from({length:fans},(_,i)=>`Fan tray 1/${i+1}                                         OK`)];
+   ...(mods?[`  PIC 2          REV 05   711-055026   ${serialOf(id,'UM')}      ${mods.pid}`]:[]),...psuInventory(d).filter(p=>p.installed).map(p=>`Power Supply ${p.slot-1}   REV 03   740-046873   ${serialOf({id:id.id+p.slot},'1EDE')}    ${p.watts}W AC`),...Array.from({length:fans},(_,i)=>`Fan Tray ${i}                                       Fan Module, Airflow Out (AFO)`)];
+  case 'AOS-CX':return ['Member   Type      Description                                  Status',`1        ${(s.sku?.[0]??'').padEnd(9)} ${s.model.padEnd(44).slice(0,44)} Ready`,'',...psuInventory(d).map(p=>`PSU 1/${p.slot}   ${p.installed?`${p.pid} ${p.watts}W   ${p.ok?'OK':'Fault'}`:'Absent'}`),...Array.from({length:fans},(_,i)=>`Fan tray 1/${i+1}                                         OK`)];
   case 'IOS-XE':{const sw=d.kind!=='router';const L=['Chassis type: '+pid(s),'','Slot      Type                State                 Insert time (ago)','--------- ------------------- --------------------- -----------------',
    sw?`1         ${pid(s).padEnd(19)} ok                    2w4d`:`0         ${pid(s).padEnd(19)} ok                    2w4d`];
    if(mods)L.push(` 1/1      ${mods.pid.padEnd(19)} ok                    2w4d`);if(d.kind==='router')for(const m of s.uplinkModules??[])L.push(` 0/x      ${m.pid.padEnd(19)} empty                 -`);
-   for(let i=0;i<psus;i++)L.push(`P${i}        ${(s.psu!.options.find(o=>o.type==='AC')?.pid??`${s.psu!.options[0].watts}W AC`).padEnd(19)} ok                    2w4d`);
+   for(const p of psuInventory(d))L.push(`P${p.slot-1}        ${(p.installed?p.pid:'').padEnd(19)} ${(p.installed?p.ok?'ok':'faulty':'empty').padEnd(21)} ${p.installed?'2w4d':'-'}`);
    for(let i=0;i<fans;i++)L.push(`FAN${i}      FAN-T${i+1}              ok                    2w4d`);
    L.push('','Slot      Firmware Version','--------- ---------------------------------------',`${sw?'1':'R0'}         17.12.1r[FC2]`);return L;}
-  default:return [`${s.vendor} ${s.model}`,...(s.ports??[]).map(portGroupText),`PSU slots: ${psus}, fan trays: ${fans}`];
+  default:return [`${s.vendor} ${s.model}`,...(s.ports??[]).map(portGroupText),`PSU: ${s.psu?.fixed?'1 fixed internal supply (not field-replaceable)':`${psus} slots`}${psuInventory(d).length?` — ${psuInventory(d).map(p=>p.installed?p.pid:'empty').join(', ')}`:''}, fan trays: ${fans}`];
  }
+}
+
+/* ───────── transceivers & inventory ───────── */
+/** Orderable PID of the optic seated in a port (undefined for copper ports or empty cages). Cisco PIDs on Cisco gear, IEEE/MSA names elsewhere. */
+export function transceiverPid(d:Device,port:string):{pid:string;descr:string}|undefined{
+ if(portMedium(d,port)!=='fiber')return;const o=portOptic(d,port);if(o==='empty')return;
+ const conn=String(physicalPortForSlot(d,port)?.connector??''),cisco=/^Cisco/.test(specFor(d)?.vendor??''),meta=/OCP|Meta/.test(specFor(d)?.vendor??'');
+ if(isQsfpOptic(o)){const q=QSFP_OPTICS[o];const ciscoPid:Record<string,string>={SR4:'QSFP-100G-SR4-S',CWDM4:'QSFP-100G-CWDM4-S',PSM4:'QSFP-100G-PSM4-S'};
+  return {pid:cisco&&ciscoPid[o]?ciscoPid[o]:`${q.cls}-${q.rate}G-${o.replace(/-\d+$/,'')}${meta?' (OCP)':''}`,descr:q.label};}
+ const qsfp=/^QSFP/.test(conn),rate=qsfp?(conn==='QSFP28'?100:conn==='QSFP56'?200:conn==='QSFP-DD'?400:40):conn==='SFP28'?25:conn==='SFP'?1:10;
+ if(o==='DAC')return qsfp?{pid:cisco?`QSFP-${rate}G-CU1M`:`${rate}G QSFP passive DAC 1 m`,descr:`${rate}G QSFP passive copper (twinax)`}:{pid:cisco?(rate===25?'SFP-H25G-CU1M':'SFP-H10GB-CU1M'):`${rate}G SFP passive DAC 1 m`,descr:`${rate}G SFP passive copper (twinax)`};
+ const sr=o==='SR';
+ if(qsfp)return {pid:cisco?(rate===100?(sr?'QSFP-100G-SR4-S':'QSFP-100G-LR4-S'):sr?'QSFP-40G-SR4':'QSFP-40G-LR4'):`${rate}GBASE-${sr?'SR4':'LR4'} QSFP`,descr:`${rate}GBASE-${sr?'SR4 850 nm MMF':'LR4 1310 nm SMF'}`};
+ if(rate===1)return {pid:cisco?(sr?'GLC-SX-MMD':'GLC-LH-SMD'):`1000BASE-${sr?'SX':'LX'} SFP`,descr:`1000BASE-${sr?'SX 850 nm MMF':'LX/LH 1310 nm SMF'}`};
+ if(rate===25)return {pid:cisco?(sr?'SFP-25G-SR-S':'SFP-10/25G-LR-S'):`25GBASE-${sr?'SR':'LR'} SFP28`,descr:`25GBASE-${sr?'SR 850 nm MMF':'LR 1310 nm SMF'}`};
+ return {pid:cisco?(sr?'SFP-10G-SR':'SFP-10G-LR'):`10GBASE-${sr?'SR':'LR'} SFP+`,descr:`10GBASE-${sr?'SR 850 nm MMF':'LR 1310 nm SMF'}`};
+}
+/** Ports that physically hold an optic: cabled fiber ports, or cages where an optic was explicitly seated. */
+export function seatedOptics(board:Board,d:Device):{port:string;pid:string;descr:string}[]{
+ const cabled=new Set(board.cables.flatMap(c=>[c.a,c.b].filter(e=>e.device===d.id).map(e=>e.port)));
+ return devicePorts(d).filter(p=>cabled.has(p)||(d.optics?.[p]&&d.optics[p]!=='empty')).flatMap(p=>{const t=transceiverPid(d,p);return t?[{port:p,...t}]:[];});
+}
+/** `show inventory`-style lines: chassis, PSUs actually installed (with their PID), installed modules, seated optics only. */
+export function showInventoryLines(board:Board,d:Device,portName:(p:string)=>string=p=>p):string[]{
+ const s=specFor(d);if(!s)return ['% No inventory'];const id={id:d.id},L:string[]=[];
+ const item=(name:string,descr:string,p:string,sn:string)=>L.push(`NAME: "${name}", DESCR: "${descr}"`,`PID: ${p.padEnd(22)}, VID: V01  , SN: ${sn}`,'');
+ item(d.kind==='switch'?'Switch 1':'Chassis',`${s.vendor} ${s.model}`,pid(s),serialOf(id,'FOC'));
+ for(const p of psuInventory(d))if(p.installed)item(d.kind==='switch'?`Switch 1 - Power Supply ${'AB'[p.slot-1]??p.slot}`:`Power Supply Module ${p.slot-1}`,`${p.watts} W ${s.psu?.fixed?'internal ':''}power supply`,p.pid,serialOf({id:d.id+'psu'+p.slot},'DCB'));
+ for(const m of moduleSlots(d))if(moduleInstalled(d,m.slot))item(`${m.slot}`,m.model,m.model.split(' ')[0],serialOf({id:d.id+m.slot},'FOC'));
+ for(const o of seatedOptics(board,d))item(portName(o.port),o.descr,o.pid,serialOf({id:d.id+o.port},'AVD'));
+ return L;
 }
 export function showLicenseLines(d:ShowDev):string[]{
  const s=specFor(d);if(!s)return ['% No licence information'];const tiers=s.licenceTiers??[];
  switch(s.osFamily){
-  case 'IOS-XE':{const t=tiers[1]?.name??'Network Advantage',slug=(x:string)=>x.toLowerCase().replace(/\s+/g,'-').replace(/[^a-z0-9-]/g,'');return ['Account Information:','  Smart Account: <none>','  Virtual Account: <none>','','License Usage:','  License                 Entitlement Tag               Count Status','  -----------------------------------------------------------------------------',
-   `  ${slug(t).padEnd(23)} (${pid(s)} ${t})`.padEnd(70)+'    1 IN USE',...(d.kind==='router'?['  hseck9                  (C8300 HSEC)                      1 IN USE']:[`  dna-advantage           (${pid(s)} DNA Advantage)`.padEnd(70)+'    1 IN USE'])];}
+  case 'IOS-XE':{const {level,addon}=licenceOf(d),title=(x:string)=>x.replace(/^dna-/,'DNA ').replace(/^network-/,'Network ').replace(/(^|\s)\w/g,m=>m.toUpperCase());return ['Account Information:','  Smart Account: <none>','  Virtual Account: <none>','','License Usage:','  License                 Entitlement Tag               Count Status','  -----------------------------------------------------------------------------',
+   `  ${level.padEnd(23)} (${pid(s)} ${title(level)})`.padEnd(70)+'    1 IN USE',`  ${addon.padEnd(23)} (${pid(s)} ${title(addon)})`.padEnd(70)+'    1 IN USE',...(d.kind==='router'?['  hseck9                  (C8300 HSEC)'.padEnd(70)+'    1 IN USE']:[])];}
   case 'NX-OS':return ['Feature                      Ins  Lic   Status Expiry Date Comments','                                 Count','--------------------------------------------------------------------------------','NX-OS_ESSENTIALS_XF2          Yes   -   In use Never       -','NX-OS_ADVANTAGE_XF2           No    -   Unused             -','--------------------------------------------------------------------------------'];
   case 'EOS':return ['Feature    Licensed   Expiration','---------- ---------- ----------','E (Enhanced routing)  yes   never','FLX-Lite   no','MACsec     no'];
   case 'Junos':return ['License usage:','                                 Licenses     Licenses    Licenses    Expiry','  Feature name                       used    installed      needed','  ex-lite (EFL)                         1            1           0    permanent','  ex-standard (AFL)                     0            0           0    -'];

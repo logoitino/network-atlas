@@ -31,6 +31,7 @@ import {cableColor,cableLegendItems,type CableColorMode} from './cableColors';
 import {portStat as portStatFn} from './portTelemetry';
 import {PlannerPanel,type AssistantTab} from './ui/PlannerPanel';
 import {AnatomyPanel} from './ui/AnatomyPanel';
+import {useBoardForRender} from './hardware';
 import {DatasheetPanel} from './ui/DatasheetPanel';
 import {DcFloor} from './dc/DcFloor';
 import WorldView from './world/WorldView';
@@ -90,6 +91,7 @@ function read(){let s:string|null=null;try{s=localStorage.getItem(STORE);return 
 export function Builder({view:viewProp,onNavigate}:{view:'network'|'dc'|'world';onNavigate?:(p:'network'|'datacenter'|'world')=>void}){
  const worldMode=viewProp==='world',view:'network'|'dc'=worldMode?'network':viewProp;
  const [tools,setTools]=useState(true),[chosenCable,setChosenCable]=useState(''),[board,setBoard]=useState(read),[undoBoard,setUndoBoard]=useState<Board|null>(null),[pick,setPick]=useState(''),[kind,setKind]=useState<Kind>('switch'),[modelChoice,setModelChoice]=useState('c9300-48p'),[tool,setTool]=useState<Step>('device'),[notice,note]=useState('Add your equipment, or start wiring practice.'),[saved,setSaved]=useState(true),[three,setThree]=useState(false),[net3d,setNet3d]=useState(false),[chassisOpen,setChassisOpen]=useState(false),[liveOpen,setLiveOpen]=useState(false),[initialDisassemble,setInitialDisassemble]=useState(0),[hover,setHover]=useState<HoverAnchor|null>(null),[quickTools,setQuickTools]=useState(false),[stageWidth,setStageWidth]=useState(1100),[cam2d,setCam2d]=useState({x:0,y:0,zoom:1}),[rackName,setRackName]=useState(''),[height,setHeight]=useState(24),[placement,setPlacement]=useState(''),[unit,setUnit]=useState('1'),[stackTarget,setStackTarget]=useState(''),[file,setFile]=useState<Board|null>(null),[fileMessage,setFileMessage]=useState('');
+ useBoardForRender(board);
  const [wireStart,setWireStart]=useState<Endpoint>(noEnd),[wireEnd,setWireEnd]=useState<Endpoint>(noEnd),[preferredCable,setPreferredCable]=useState<CableType>('cat6-ethernet'),[configPort,setConfigPort]=useState(''),[traceFrom,setTraceFrom]=useState(''),[traceTo,setTraceTo]=useState(''),[highlight,setHighlight]=useState<string[]>([]),[hops,setHops]=useState<Hop[]>([]),[traceMessage,setTraceMessage]=useState('');
  const [multi,setMulti]=useState<string[]>([]),[guides,setGuides]=useState<{x?:number;y?:number}[]>([]),[marquee,setMarquee]=useState<{x0:number;y0:number;x1:number;y1:number}|null>(null),[hoverDev,setHoverDev]=useState(''),[layoutUndo,setLayoutUndo]=useState<Board|null>(null),[dragId,setDragId]=useState('');
  const [pendingCable,setPendingCable]=useState<{type:CableType;from:Endpoint|null}|null>(null),[cablePt,setCablePt]=useState<{x:number;y:number}|null>(null),[cableGhost,setCableGhost]=useState<{type:CableType;x:number;y:number}|null>(null),[cliQueue,setCliQueue]=useState<{id:number;lines:string[]}|null>(null),[hover3d,setHover3d]=useState<HoverAnchor|null>(null);
@@ -881,7 +883,7 @@ export function Builder({view:viewProp,onNavigate}:{view:'network'|'dc'|'world';
     <div className="workflow-view" role="group" aria-label="Workspace display controls">
      {chassisOpen?<button onClick={()=>setChassisOpen(false)}>Back to workspace</button>:<>
       <label><span>View</span><select aria-label="Workspace view" value={view==='network'?(net3d?'3d':'2d'):dcFloor?'floor':(three?'3d':'2d')} onChange={e=>{const v=e.target.value;if(view==='network')setNet3d(v==='3d');else{setDcFloor(v==='floor');setThree(v==='3d');if(v==='floor')openDcFloor();}dismissHoverNow();}}><option value="2d">{view==='network'?'2D map':'Rack elevation'}</option><option value="3d">{view==='network'?'3D bench':'3D racks'}</option>{view==='dc'&&<option value="floor">Data hall floor plan</option>}</select></label>
-      {view==='dc'&&show2D&&<button aria-pressed={dcSide==='rear'} onClick={()=>{setDcSide(s=>s==='front'?'rear':'front');note(dcSide==='front'?'Rear view: PSUs, fans and airflow. Data ports and cables are on the front.':'Front view.');}} title="Flip the racks">{dcSide==='front'?'Rear view':'Front view'}</button>}
+      {view==='dc'&&show2D&&!floorMode&&<button aria-pressed={dcSide==='rear'} onClick={()=>{setDcSide(s=>s==='front'?'rear':'front');note(dcSide==='front'?'Rear view: PSUs, fans and airflow. Data ports and cables are on the front.':'Front view.');}} title="Flip the racks">{dcSide==='front'?'Rear view':'Front view'}</button>}
       <button aria-controls="builder-workflow" aria-expanded={mountTools} onClick={()=>{setTools(!tools);dismissHoverNow();}}>{mountTools?'Hide tools':'Show tools'}</button>
      </>}
     </div>
@@ -910,7 +912,8 @@ export function Builder({view:viewProp,onNavigate}:{view:'network'|'dc'|'world';
     {worldMode&&!chassisOpen?<div className="world-host"><WorldView board={board} onChange={(nb,m)=>update(nb,m)} selectedDevice={sel?.id}
       onOpenDevice={id=>{select(id);setFocus({kind:'device',id});onNavigate?.('network');window.setTimeout(()=>zoomToDevice(id),60);}}
       onOpenSite={sid=>{const ids=devicesIn(board,sid).map(d=>d.id);onNavigate?.(board.sites?.find(s=>s.id===sid)?.kind==='datacenter'?'datacenter':'network');if(ids[0]){select(ids[0]);window.setTimeout(()=>fitRef.current(),60);}}}
-      health={sid=>{const ids=new Set(devicesIn(board,sid).map(d=>d.id));const bad=allAdvice.some(a=>ids.has(a.target.device)&&a.kind==='fix'&&a.priority>=85),warn=allAdvice.some(a=>ids.has(a.target.device)&&(a.kind==='fix'||a.kind==='setup')&&a.priority>=60);return bad?'bad':warn?'warn':'ok';}}/></div>
+      health={sid=>{const ids=new Set(devicesIn(board,sid).map(d=>d.id));const bad=allAdvice.some(a=>ids.has(a.target.device)&&a.kind==='fix'&&a.priority>=85),warn=allAdvice.some(a=>ids.has(a.target.device)&&(a.kind==='fix'||a.kind==='setup')&&a.priority>=60);return bad?'bad':warn?'warn':'ok';}}
+      {...({healthDetail:(sid:string)=>{const ids=new Set(devicesIn(board,sid).map(d=>d.id));return allAdvice.filter(a=>ids.has(a.target.device)&&(a.kind==='fix'||a.kind==='setup')&&a.priority>=60).slice(0,3).map(a=>a.title);}} as object)}/></div>
     :view==='dc'&&dcFloor&&dcSiteId&&!chassisOpen?<div className="dc-floor-host"><DcFloor board={board} siteId={dcSiteId} onChange={(nb,m)=>update(nb,m)} onOpenRack={rid=>{setDcFloor(false);const r=board.racks.find(x=>x.id===rid);if(r){setPlacement(r.id);note(`Rack ${r.name}: drag gear into it, or open the 3D racks view.`);}}} onOpenDevice={id=>{setDcFloor(false);select(id);setFocus({kind:'device',id});}} render3D={hallId=><DcHall3D board={board} siteId={dcSiteId} hallId={hallId} heatMap onPickRack={rid=>note(`Rack ${board.racks.find(r=>r.id===rid)?.name??rid}`)}/>}/></div>
     :chassisOpen&&d?<ChassisViewer board={board} device={d} onComponent={sceneComponent} onPatch={(delta,msg)=>patch(d.id,delta,msg)} initialDisassemble={initialDisassemble}/>:!show2D?(view==='network'?<NetworkScene
       board={board}

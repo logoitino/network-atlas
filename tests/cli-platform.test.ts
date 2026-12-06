@@ -1,7 +1,7 @@
 /* Breakout lanes, stacking and datasheet-driven platform behaviour in the CLI. */
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {dev,board,cli,show,host,newRt} from './enterprise-kit.ts';
+import {dev,board,cli,show,host,link,newRt} from './enterprise-kit.ts';
 import {plugCable} from '../src/liveGuide.ts';
 import type {Board} from '../src/board.ts';
 
@@ -51,4 +51,45 @@ test('datasheet: show version/platform/license, unsupported features refused, li
  assert.match(cli(b,'c',['configure terminal','vlan 1003'],rt).out,/reserved default VLAN/);
  assert.match(cli(b,'nx',['configure terminal','vlan 4000'],rt).out,/reserved for internal use/);
  assert.match(cli(b,'c',['configure terminal','interface Gi1/0/1','mtu 9999'],rt).out,/exceeds the .* maximum/);
+});
+
+test('QA: breakout legs configurable before the cable (EOS speed 25g-4, NX-OS interface breakout); extra platform shows',()=>{
+ const rt=newRt();let b=board([dev('switch','e','E','arista-7368x4'),dev('switch','nx','NX','nexus-93180yc-fx3'),dev('firewall','fg','FG','fortigate-100f'),dev('firewall','pa','PA','pa-3220'),dev('switch','cx','CX','cx6100-48g'),dev('switch','c','C','c9300-48p'),dev('server','s','S','r760')]);
+ let r=cli(b,'e',['enable','configure terminal','interface Ethernet1/1/1','speed 25g-4','exit','interface Ethernet1/1/2','no switchport','ip address 10.0.0.1/31','end'],rt);b=r.b;assert.deepEqual(r.errors,[]);
+ assert.equal(b.devices[0].net?.ifaces?.['Fo1/2']?.ip,'10.0.0.1');assert.match(show(b,'e','show running-config',rt),/interface Ethernet1\/1\/1\n speed 25g-4[\s\S]*interface Ethernet1\/1\/2\n no switchport\n ip address 10\.0\.0\.1\/31/);
+ assert.match(cli(b,'e',['enable','configure terminal','interface Ethernet1/1/7'],rt).out,/not found/);
+ r=cli(b,'nx',['configure terminal','interface breakout module 1 port 49 map 25g-4x','interface Ethernet1/49/3','no switchport','ip address 10.9.9.1/31','end'],rt);b=r.b;assert.deepEqual(r.errors,[]);
+ assert.equal(b.devices[1].net?.ifaces?.['Fo1/3']?.ip??Object.entries(b.devices[1].net?.ifaces??{}).find(([k])=>k.endsWith('/3'))?.[1]?.ip,'10.9.9.1');
+ assert.match(show(b,'nx','show running-config',rt),/interface breakout module 1 port 49 map 25g-4x/);
+ // the leg config takes effect once the breakout cable is fitted
+ const head=Object.keys(b.devices[0].net!.breakout as object)[0];b=plug(b,'s','Fo1','e',head,'qsfp28-4x25g-dac');b=plug(b,'s','Fo2','e',head,'qsfp28-4x25g-dac');
+ assert.ok(rt.ipBrief(b,'e').some(x=>/Ethernet1\/1\/2/.test(x.iface)&&x.ip==='10.0.0.1'),'leg 2 address active after the cable is fitted');
+ assert.match(show(b,'fg','get hardware status',rt),/Model name: FortiGate/);assert.match(show(b,'fg','get system performance status',rt),/CPU states:[\s\S]*Memory:/);
+ assert.match(show(b,'pa','show system environmentals',rt),/Thermal[\s\S]*Fan Speed[\s\S]*Power Supplies/);
+ assert.match(show(b,'cx','show power-over-ethernet',rt),/Total Available Power/);assert.match(show(b,'c','show system mtu',rt),/Global Ethernet MTU is 1500 bytes\./);
+});
+
+test('QA: FTD (FPR-1140) — no setup dialog, > CLISH, diagnostic CLI, ASA-style config; batches still configure it',async()=>{
+ const {consoleStartCli,cliPrompt,needsSetup,runLiveCli}=await import('../src/manage.ts');
+ const rt=newRt();let b=board([dev('firewall','fw','FW','fpr-1140'),dev('router','isp','ISP','c8300-2n2s-4t2x')]);b=link(b,'fw','Ethernet1/1','isp','Gi0/0/0');const d=b.devices[0];
+ assert.equal(needsSetup(d),false);const s0=consoleStartCli(d);assert.equal(cliPrompt(d,s0),'>');
+ let r=runLiveCli(b,'fw',s0,'show license summary',rt);assert.match(r.output,/Smart Licensing|Essentials/);assert.doesNotMatch(r.output,/enable/);
+ assert.match(runLiveCli(b,'fw',s0,'show version',rt).output,/Threat Defense/);
+ r=runLiveCli(b,'fw',s0,'configure network ipv4 manual 192.168.45.45 255.255.255.0 192.168.45.1',rt);b=r.board;assert.match(r.output,/Network settings changed/);
+ assert.match(runLiveCli(b,'fw',s0,'show network',rt).output,/Configuration\s+: Manual[\s\S]*192\.168\.45\.45/);
+ assert.match(runLiveCli(b,'fw',s0,'enable',rt).output,/Syntax error[\s\S]*diagnostic-cli/);
+ const c=cli(b,'fw',['configure terminal','hostname FW1','interface Ethernet1/1','description outside','ip address 203.0.113.2 255.255.255.252','ip nat outside','no shutdown','interface Ethernet1/2','ip address 10.0.0.1 255.255.255.0','ip nat inside','no shutdown','exit','ip route 0.0.0.0 0.0.0.0 203.0.113.1','access-list 1 permit 10.0.0.0 0.0.0.255','ip nat inside source list 1 interface Ethernet1/1 overload','end'],rt);b=c.b;assert.deepEqual(c.errors,[]);
+ const run=runLiveCli(b,'fw',s0,'show running-config',rt).output;assert.match(run,/NGFW Version/);assert.match(run,/interface Ethernet1\/1\n nameif outside\n security-level 0\n ip address 203\.0\.113\.2 255\.255\.255\.252/);assert.match(run,/route outside 0\.0\.0\.0 0\.0\.0\.0 203\.0\.113\.1 1/);assert.match(run,/nat \(any,outside\) source dynamic obj-any interface/);
+ assert.match(runLiveCli(b,'fw',s0,'show route',rt).output,/S\*\s+0\.0\.0\.0 0\.0\.0\.0 \[1\/0\] via 203\.0\.113\.1, outside/);
+ assert.match(runLiveCli(b,'fw',s0,'show nat',rt).output,/source dynamic obj-any interface/);
+ r=runLiveCli(b,'fw',s0,'system support diagnostic-cli',rt);assert.match(r.output,/Attaching to Diagnostic CLI/);let s=r.session;assert.equal(cliPrompt(b.devices[0],s),'FW1>');
+ r=runLiveCli(b,'fw',s,'enable',rt);s=r.session;assert.equal(cliPrompt(b.devices[0],s),'FW1#');assert.match(runLiveCli(b,'fw',s,'show running-config',rt).output,/nameif outside/);
+ r=runLiveCli(b,'fw',{...s,mode:'user'},'exit',rt);assert.equal(cliPrompt(b.devices[0],r.session),'>');
+});
+
+test('QA: curl fails fast on an unreachable network, times out only on silent drops',()=>{
+ const rt=newRt();let b=board([dev('server','h','H','r760'),dev('switch','s','S','c9300-48p')]);b=link(b,'h','eno1','s','Gi1/0/1');
+ let r=host(b,'h',['ip addr add 10.0.0.5/24 dev eno1'],rt);b=r.b;
+ assert.match(host(b,'h',['curl http://172.16.9.9'],rt).out,/curl: \(7\) Failed to connect to 172\.16\.9\.9 port 80 after \d+ ms: No route to host/);
+ assert.match(host(b,'h',['curl http://10.0.0.77'],rt).out,/after 21000 ms: Timed out/);
 });

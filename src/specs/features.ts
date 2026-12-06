@@ -12,7 +12,7 @@ export const FEATURES:Record<string,string>={
  'dhcp-snooping':'DHCP snooping',dai:'Dynamic ARP inspection',ipsg:'IP source guard',qos:'QoS',ptp:'PTP (IEEE 1588)',netflow:'NetFlow / IPFIX',sflow:'sFlow',
  lldp:'LLDP',cdp:'CDP','perpetual-poe':'Perpetual PoE','fast-poe':'Fast PoE',stacking:'Stacking',mlag:'MLAG / multi-chassis LAG',nat:'NAT',ipsec:'IPsec VPN',
  'ssl-vpn':'SSL / remote-access VPN',ips:'IPS',appid:'Application ID',url:'URL filtering',svi:'SVIs / inter-VLAN routing',lacp:'LACP',stp:'Spanning tree',
- ipv6:'IPv6',dhcp:'DHCP server',
+ ipv6:'IPv6',dhcp:'DHCP server',poe:'PoE (power sourcing)',
 };
 /** Aliases → canonical key (lower-case input). */
 export const FEATURE_ALIASES:Record<string,string>={
@@ -22,7 +22,7 @@ export const FEATURE_ALIASES:Record<string,string>={
  'stackwise':'stacking','stack':'stacking','vsf':'stacking','virtual chassis':'stacking','stackwise-80':'stacking','stackwise-480':'stacking',
  'app-id':'appid','application id':'appid','avc':'appid','url filtering':'url','url-filtering':'url','web filtering':'url','ssl vpn':'ssl-vpn','sslvpn':'ssl-vpn',
  'remote access vpn':'ssl-vpn','anyconnect':'ssl-vpn','globalprotect':'ssl-vpn','ipsec':'ipsec','vpn':'ipsec','pat':'nat','inter-vlan routing':'svi','ip routing':'svi',
- 'routing':'static','static route':'static','static routes':'static','perpetual poe':'perpetual-poe','fast poe':'fast-poe','1588':'ptp','ieee 1588':'ptp',
+ 'routing':'static','static route':'static','static routes':'static','perpetual poe':'perpetual-poe','power over ethernet':'poe','poe+':'poe','upoe':'poe','upoe+':'poe','pse':'poe','fast poe':'fast-poe','1588':'ptp','ieee 1588':'ptp',
 };
 
 const L2BASE:Record<string,FeatureEntry>={lldp:Y(),lacp:Y(),stp:Y('RSTP / MSTP'),qos:Y(),dot1x:Y(),mab:Y(),'port-security':Y(),'dhcp-snooping':Y(),dai:Y(),ipsg:Y(),ipv6:Y()};
@@ -58,7 +58,7 @@ export const FS_EOS:Record<string,FeatureEntry>={...L2BASE,...NO_SEC,svi:Y(),sta
 export const FS_JUNOS_EX:Record<string,FeatureEntry>={...L2BASE,...NO_SEC,svi:Y('IRB / RVI'),static:Y(),rip:Y(),ospf:L('Enhanced Feature Licence (EFL)'),ospfv3:L('Enhanced Feature Licence (EFL)'),
  isis:L('Advanced Feature Licence (AFL)'),bgp:L('Advanced Feature Licence (AFL)'),eigrp:N('Cisco-proprietary'),vrf:L('Enhanced Feature Licence (EFL)','Virtual routers',true),pbr:Y('Filter-based forwarding'),
  hsrp:N('Junos uses VRRP'),vrrp:L('Enhanced Feature Licence (EFL)'),vxlan:N(undefined),evpn:N(),mpls:L('Advanced Feature Licence (AFL)',undefined,true),macsec:Y('MACsec on supported ports',true),
- ptp:N(),netflow:N('sFlow only'),sflow:Y(),stacking:Y('Virtual Chassis'),mlag:Y('MC-LAG',true),cdp:N('LLDP only'),'perpetual-poe':Y(undefined,true),'fast-poe':Y(undefined,true)};
+ ptp:N(),netflow:N('sFlow only'),sflow:Y(),stacking:Y('Virtual Chassis'),mlag:Y('MC-LAG between two EX4300s (Virtual Chassis is the usual design)',true),cdp:N('LLDP only'),'perpetual-poe':Y(undefined,true),'fast-poe':Y(undefined,true)};
 export const FS_AOSCX:Record<string,FeatureEntry>={...L2BASE,...NO_SEC,svi:Y(),static:Y(),rip:N(),ospf:Y('No feature licence on AOS-CX'),ospfv3:Y(),bgp:Y(),isis:N(undefined),eigrp:N('Cisco-proprietary'),
  vrf:Y('256 VRFs'),pbr:Y(),hsrp:N('AOS-CX uses VRRP'),vrrp:Y(),vxlan:Y('VXLAN with BGP EVPN'),evpn:Y(),mpls:N(),macsec:Y('MACsec on supported ports',true),ptp:N(),netflow:Y('IPFIX',true),sflow:Y(),
  stacking:Y('VSF, up to 10 members'),mlag:N('VSX is on CX 6400/8xxx; 6300 uses VSF stacking'),cdp:Y('CDP receive',true),'perpetual-poe':Y(undefined,true),'fast-poe':Y(undefined,true),nat:N()};
@@ -66,7 +66,7 @@ export const FS_AOSCX_6100:Record<string,FeatureEntry>={...L2BASE,...NO_SEC,svi:
  vrf:N(),pbr:N(),hsrp:N(),vrrp:N(),vxlan:N(),evpn:N(),mpls:N(),macsec:N(),ptp:N(),netflow:N(),sflow:Y(),stacking:N('No VSF stacking on CX 6100'),mlag:N(),cdp:Y(undefined,true),'perpetual-poe':N(undefined),'fast-poe':N()};
 export const FS_AOSCX_8325:Record<string,FeatureEntry>={...FS_AOSCX,stacking:N('No stacking; pair with VSX'),mlag:Y('VSX (Virtual Switching Extension) active-active pair'),'perpetual-poe':N('No PoE'),'fast-poe':N('No PoE')};
 export const FS_FORTISWITCH:Record<string,FeatureEntry>={...L2BASE,...NO_SEC,svi:Y('Layer 3 static routing',true),static:Y(undefined,true),ospf:N('Layer 2 switch (FortiLink-managed)'),bgp:N(),eigrp:N(),isis:N(),rip:N(),
- vrf:N(),pbr:N(),hsrp:N(),vrrp:N(),vxlan:N(),evpn:N(),mpls:N(),macsec:N(),stacking:N('Managed as one fabric from FortiGate via FortiLink, no stacking'),mlag:Y('MCLAG on supported FortiSwitchOS releases',true),
+ vrf:N(),pbr:N(),hsrp:N(),vrrp:N(),vxlan:N(),evpn:N(),mpls:N(),macsec:N(),stacking:N('Managed as one fabric from FortiGate via FortiLink, no stacking'),mlag:N('MCLAG is a FortiSwitch 4xx-and-above feature; 1xx models use FortiLink trunks to the FortiGate'),
  sflow:Y(),netflow:N(),cdp:N(),'perpetual-poe':N(),'fast-poe':N()};
 export const FS_UNIFI_SW:Record<string,FeatureEntry>={lldp:Y('LLDP-MED'),lacp:Y(),stp:Y('STP & RSTP'),qos:Y('DSCP'),'port-security':Y('MAC-based port restriction'),'dhcp-snooping':Y(undefined,true),dot1x:Y(undefined,true),
  svi:Y('Inter-VLAN routing (local networks)'),static:Y('Static routing (local networks)'),ospf:N(),bgp:N(),eigrp:N(),rip:N(),isis:N(),vrf:N(),vxlan:N(),mpls:N(),hsrp:N(),vrrp:N(),stacking:N(),mlag:N(),macsec:N(),...NO_SEC};

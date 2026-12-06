@@ -1,4 +1,5 @@
 /* Show-command renderers shared by IOS-XE, NX-OS and EOS flavours. Pure: (board, device, runtime) → text. */
+import {specFor,showInventoryLines} from '../specs/index.ts';
 import {carrier,medium,type Board,type Device} from '../board.ts';
 import {portOptic,portTransceiverLabel,psuPair,hasDualPsu} from '../hardware.ts';
 import {portProfile} from '../switching.ts';
@@ -220,6 +221,7 @@ export function showVersion(b:Board,d:Device):string{
   `Configuration register is 0x102`,'',`(Simulated lab device — ${b.devices.length} devices in topology)`].join('\n');
 }
 export function showInventory(b:Board,d:Device):string{
+ if(specFor(d))return showInventoryLines(b,d,p=>longIf(d,p)).join('\n');
  const pid=pidOf(d),out=[`NAME: "${d.kind==='switch'?'Switch 1':'Chassis'}", DESCR: "${pid} chassis"`,`PID: ${pid.padEnd(18)}, VID: V02  , SN: ${serialOf(d)}`,''];
  if(hasDualPsu(d.kind))psuPair(d).forEach((ok,i)=>{if(ok)out.push(`NAME: "Power Supply ${'AB'[i]}", DESCR: "${d.kind==='switch'?'Switch 1 - Power Supply '+'AB'[i]:'Power Supply Module '+i}"`,`PID: ${d.kind==='switch'?'PWR-C1-715WAC-P':'PWR-CH1-750WACR'}   , VID: V01  , SN: ${serialOf({...d,id:d.id+'psu'+i},'DCB')}`,'');});
  for(const p of ports(d))if(portMedium(d,p)==='fiber'){const o=portOptic(d,p);if(o==='empty')continue;out.push(`NAME: "${longIf(d,p)}", DESCR: "${portTransceiverLabel(d,p)}"`,`PID: ${o==='DAC'?'SFP-H25G-CU1M':o==='LR'?'SFP-10G-LR':'SFP-10G-SR'}       , VID: V02  , SN: ${serialOf({...d,id:d.id+p},'AVD')}`,'');}

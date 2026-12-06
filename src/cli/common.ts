@@ -8,7 +8,7 @@ import type {NetConfig,SimEvent} from '../net/types.ts';
 import {hash} from '../portTelemetry.ts';
 import {portsWithLanes,stackMemberNumber} from '../net/topology.ts';
 
-export type Flavor='ios'|'nxos'|'eos'|'junos'|'fboss'|'aruba'|'fortios'|'panos'|'ap'|'unifi'|'meraki'|'webui'|'none'|'host';
+export type Flavor='ios'|'nxos'|'eos'|'junos'|'fboss'|'aruba'|'ftd'|'fortios'|'panos'|'ap'|'unifi'|'meraki'|'webui'|'none'|'host';
 
 /** Extra persisted fields the CLI keeps on Device.net beyond the shared contract (sanitizeNet keeps unknown keys). */
 export type NetExt=NetConfig&{
@@ -38,6 +38,7 @@ export function flavorOf(d:Device):Flavor{
  if(/^cx-?\d/.test(m)||r.startsWith('cx-'))return 'aruba';
  if(/^(fortigate|fg-|fs-\d)/.test(m))return 'fortios';
  if(/^pa-\d/.test(m))return 'panos';
+ if(/^fpr-?\d/.test(m))return 'ftd';
  if(/^(udm|usw|uxg|usg)/.test(m))return 'unifi';
  if(d.kind==='ap')return 'ap';
  if(/^(archer|deco)/.test(m))return 'webui';
@@ -53,7 +54,8 @@ const legacyName=(d:Device,p:string)=>d.reference?physicalPortName(d,p):cliPortA
 let CUR_B:Board|undefined;
 export const setCliBoard=(b?:Board)=>{CUR_B=b;};
 /** Ports with breakout heads expanded into their lane interfaces (Fo45/1…/4) when a breakout cable is fitted. */
-export const lanePorts=(d:Device):readonly string[]=>CUR_B&&CUR_B.devices.some(x=>x.id===d.id)?portsWithLanes(CUR_B,d):ports(d);
+export const lanePorts=(d:Device):readonly string[]=>{const base=CUR_B&&CUR_B.devices.some(x=>x.id===d.id)?portsWithLanes(CUR_B,d):ports(d);const bo=(d.net as {breakout?:Record<string,{legs:number}>}|undefined)?.breakout;
+ if(!bo)return base;return base.flatMap(p=>bo[p]&&!p.includes('/')?Array.from({length:bo[p].legs},(_,i)=>`${p}/${i+1}`):[p]);};
 const laneName=(d:Device,base:string,lane:number)=>{if(/^(eth|Ethernet)\d+\/\d+\/1$/.test(base))return base.replace(/\/1$/,`/${lane}`);if(/^(et|xe)-\d+\/\d+\/\d+$/.test(base))return `${base.replace(/^et-/,'xe-')}:${lane-1}`;return `${base}/${lane}`;};
 const stackNo=(d:Device)=>{if(!CUR_B||d.kind!=='switch')return 1;try{return stackMemberNumber(CUR_B,d.id);}catch{return 1;}};
 export const cliName=(d:Device,p:string):string=>{

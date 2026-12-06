@@ -1,0 +1,59 @@
+/* Cisco Secure Firewall Threat Defense (FTD, e.g. Firepower 1140): the `>` CLISH shell and the ASA-style
+   diagnostic CLI (`system support diagnostic-cli` → firepower>/firepower#). FTD is normally managed by FMC/FDM;
+   in the lab the diagnostic CLI also accepts IOS-style configuration (it runs the shared IOS engine), and
+   UI command batches (initialCli) land there. */
+import {ports,type Board,type Device} from '../board.ts';
+import type {NetRuntime} from '../net/types.ts';
+import {extOf,cloneNet,patchDevice,isIp,isMask,mask2len,hostLabel,cliName,resolveIf,type NetExt} from './common.ts';
+import {specFor,showVersionLines,showLicenseLines} from '../specs/index.ts';
+import type {CliSession,CliResult} from './ios.ts';
+
+type FtdX=NetExt&{ftdMgmt?:{mode:'manual'|'dhcp';ip?:string;mask?:string;gw?:string}};
+const nameif=(n:NetExt,key:string)=>{const [p,s]=key.split('.');const c=n.ifaces?.[p];const x=(s?c?.sub?.[s]:c) as {nat?:string;description?:string}|undefined;return x?.nat==='outside'?'outside':x?.nat==='inside'&&!s?'inside':(x?.description??(s?`vlan${s}`:`if${p.replace(/\D/g,'')}`)).toLowerCase().replace(/[^a-z0-9_-]/g,'-');};
+const secLevel=(nm:string)=>nm==='outside'?0:nm==='inside'?100:50;
+const wild2mask=(w?:string)=>w?w.split('.').map(x=>String(255-Number(x))).join('.'):'255.255.255.255';
+/** ASA-style running configuration rendered from NetConfig. */
+export function ftdRunning(d:Device):string{const n=extOf(d) as FtdX;const L=[': Saved',':',`: Serial Number: ${String(d.id).toUpperCase().slice(0,11)}`,`: Hardware:   ${specFor(d)?.model??'FPR-1140'}, 8192 MB RAM, CPU Atom C3000 series 2200 MHz, 1 CPU (8 cores)`,':','NGFW Version 7.4.2 ','!',`hostname ${hostLabel(d)}`,'enable password ***** encrypted','strong-encryption-disable','no asp load-balance per-packet auto','names','no mac-address auto','!'];
+ const keys:string[]=[];
+ for(const p of ports(d)){const c=n.ifaces?.[p];const nm=cliName(d,p);L.push(`interface ${nm}`);if(c?.ip){const ni=nameif(n,p);keys.push(p);L.push(` nameif ${ni}`,` security-level ${secLevel(ni)}`,` ip address ${c.ip} ${c.mask}`);}else L.push(' no nameif',' no security-level',' no ip address');if(d.disabled.includes(p))L.push(' shutdown');L.push('!');
+  for(const [k,s] of Object.entries(c?.sub??{})){const ni=nameif(n,`${p}.${k}`);keys.push(`${p}.${k}`);L.push(`interface ${nm}.${k}`,` vlan ${s.vlan}`,` nameif ${ni}`,` security-level ${secLevel(ni)}`,...(s.ip?[` ip address ${s.ip} ${s.mask}`]:[]),'!');}}
+ L.push('interface Management1/1',' management-only',' nameif diagnostic',' security-level 0',' no ip address','!','ftp mode passive','ngips conn-match vlan-id','no object-group-search access-control');
+ const ifOf=(ip:string)=>keys.find(k=>{const [p,s]=k.split('.');const c=n.ifaces?.[p];const x=s?c?.sub?.[s]:c;return x?.ip&&x.mask&&ip.split('.').every((o,i)=>(Number(o)&Number(x.mask!.split('.')[i]))===(Number(x.ip!.split('.')[i])&Number(x.mask!.split('.')[i])));});
+ for(const [name,acl] of Object.entries(n.acls??{})){if(/^ZONE-|^NAT-ZONE$/.test(name))continue;for(const r of acl.rules){const a=(x?:string,w?:string)=>!x||x==='any'?'any':x.startsWith('host ')?x:`${x} ${wild2mask(w)}`;L.push(acl.type==='standard'?`access-list ${name} standard ${r.action} ${a(r.src,r.srcWild)}`:`access-list ${name} extended ${r.action} ${r.proto??'ip'} ${a(r.src,r.srcWild)} ${a(r.dst,r.dstWild)}${r.dport?` eq ${r.dport}`:''}`);}}
+ if(n.nat?.overload){const out=nameif(n,resolveIf(d,n.nat.overload.iface)??n.nat.overload.iface);L.push('object network obj-any',' subnet 0.0.0.0 0.0.0.0',`nat (any,${out}) source dynamic obj-any interface`);}
+ for(const st of n.nat?.static??[])L.push(`object network obj-${st.inside}`,` host ${st.inside}`,` nat (inside,outside) static ${st.outside}`);
+ for(const k of keys){const [p,s]=k.split('.');const c=n.ifaces?.[p];const x=(s?c?.sub?.[s]:c) as {aclIn?:string;aclOut?:string}|undefined;if(x?.aclIn)L.push(`access-group ${x.aclIn} in interface ${nameif(n,k)}`);if(x?.aclOut)L.push(`access-group ${x.aclOut} out interface ${nameif(n,k)}`);}
+ for(const r of n.routes??[]){const k=ifOf(r.nextHop);L.push(`route ${k?nameif(n,k):'outside'} ${r.prefix} ${r.mask} ${r.nextHop} ${r.ad??1}`);}
+ for(const p of n.dhcpPools??[]){const k=p.gateway?ifOf(p.gateway):undefined;if(k)L.push(`dhcpd address ${p.network.replace(/\.\d+$/,'.100')}-${p.network.replace(/\.\d+$/,'.200')} ${nameif(n,k)}`,...(p.dns?[`dhcpd dns ${p.dns} interface ${nameif(n,k)}`]:[]),`dhcpd enable ${nameif(n,k)}`);}
+ {const sv=n.services??{};for(const h of sv.syslog?.hosts??[]){const k=ifOf(h);L.push(`logging host ${k?nameif(n,k):'inside'} ${h}`);}for(const x of sv.ntp?.servers??[])L.push(`ntp server ${x}`);for(const c of sv.snmp?.communities??[])L.push(`snmp-server community ***** ${c.mode}`.replace(' ro','').replace(' rw',''),`snmp-server host-group inside any community ${c.name}`);for(const u of n.users??[])L.push(`username ${u.name} password ***** pbkdf2 privilege ${u.privilege}`);if(sv.ssh?.enabled)L.push('ssh 0.0.0.0 0.0.0.0 inside','ssh version 2');}
+ L.push('timeout xlate 3:00:00','timeout conn 1:00:00','user-identity default-domain LOCAL','no snmp-server location','no snmp-server contact','crypto ca trustpool policy','telnet timeout 5','ssh stricthostkeycheck','ssh timeout 5','console timeout 0',`: end`);
+ return L.join('\n');}
+export const ftdPrompt=(d:Device,s:CliSession)=>s.ftd==='clish'?'>':'';
+export function runFtdClish(b:Board,d:Device,session:CliSession,raw:string,rt:NetRuntime|undefined,ios:(b:Board,d:Device,s:CliSession,raw:string,rt?:NetRuntime)=>CliResult):CliResult{
+ const line=raw.trim().replace(/\s+/g,' ');const s:CliSession={...session,history:line?[...(session.history??[]),line].slice(-50):session.history};
+ const out=(output:string,board=b,next:Partial<CliSession>={},extra:Partial<CliResult>={}):CliResult=>({board,session:{...s,...next},output,...extra});
+ if(!line)return out('');const n=extOf(d) as FtdX;let m:RegExpMatchArray|null;
+ const viaIos=(cmd:string)=>{const r=ios(b,d,{mode:'exec',port:''},cmd,rt);return out(r.output,r.board,{},r.events?{events:r.events}:{});};
+ if(line==='system support diagnostic-cli')return out("Attaching to Diagnostic CLI ... Click 'Ctrl+a then d' to detach.\nType help or '?' for a list of available commands.\n",b,{ftd:'diag',mode:'user',port:''});
+ if(line==='show version')return out(specFor(d)?showVersionLines({...d}).join('\n'):`Cisco Firepower Threat Defense ${String(d.modelKey)} Version 7.4.2`);
+ if(line==='show license summary'||line==='show license all')return out(showLicenseLines({...d}).join('\n'));
+ if(line==='show running-config'||line==='show run')return out(ftdRunning(d));
+ if(line==='show interface ip brief')return viaIos('show ip interface brief');
+ if(line==='show route')return out(ftdRoute(b,d,rt));
+ if(line==='show nat'){const ov=n.nat?.overload;const st=n.nat?.static??[];return out([...(st.length?['','Auto NAT Policies (Section 2)',...st.map((x,i)=>`${i+1} (inside) to (outside) source static obj-${x.inside} ${x.outside}\n    translate_hits = 0, untranslate_hits = 0`)]:[]),...(ov?['','Manual NAT Policies (Section 1)',`1 (any) to (${nameif(n,resolveIf(d,ov.iface)??ov.iface)}) source dynamic obj-any interface`,`    translate_hits = ${(rt as unknown as {natTranslations?:(b:Board,id:string)=>unknown[]})?.natTranslations?.(b,d.id)?.length??0}, untranslate_hits = 0`]:[])].join('\n')||'No NAT policies configured.');}
+ if(line==='show xlate'){const t=((rt as unknown as {natTranslations?:(b:Board,id:string)=>{proto:string;insideGlobal:string;insideLocal:string;outsideGlobal:string}[]})?.natTranslations?.(b,d.id))??[];return out([`${t.length} in use, ${t.length} most used`,'Flags: D - DNS, e - extended, I - identity, i - dynamic, r - portmap,','       s - static, T - twice, N - net-to-net',...t.map(x=>`${x.proto.toUpperCase()} PAT from inside:${x.insideLocal} to outside:${x.insideGlobal} flags ri idle 0:00:01 timeout 0:00:30`)].join('\n'));}
+ if((m=line.match(/^ping (?:system )?(\S+)$/)))return viaIos(`ping ${m[1]}`);
+ if((m=line.match(/^configure network ipv4 manual (\S+) (\S+) (\S+)$/))){if(!isIp(m[1])||!isMask(m[2])||!isIp(m[3]))return out('Syntax error: Illegal parameter');const nn=cloneNet(d) as FtdX;nn.ftdMgmt={mode:'manual',ip:m[1],mask:m[2],gw:m[3]};return out('Setting IPv4 network configuration.\nNetwork settings changed.\n',patchDevice(b,d.id,{net:nn}));}
+ if(line==='configure network ipv4 dhcp'){const nn=cloneNet(d) as FtdX;nn.ftdMgmt={mode:'dhcp'};return out('Setting IPv4 network configuration.\nNetwork settings changed.\n',patchDevice(b,d.id,{net:nn}));}
+ if(line==='show network'){const g=n.ftdMgmt;return out(['===============[ System Information ]===============',`Hostname                  : ${hostLabel(d)}`,`Management port           : 8305`,`IPv4 Default route`,`  Gateway                 : ${g?.gw??'192.168.45.1'}`,'','======================[ management0 ]======================','State                     : Enabled','Link                      : Up','Channels                  : Management & Events',`MTU                       : 1500`,'----------------------[ IPv4 ]----------------------',`Configuration             : ${g?.mode==='manual'?'Manual':'DHCP'}`,`Address                   : ${g?.ip??'192.168.45.45'}`,`Netmask                   : ${g?.mask??'255.255.255.0'}`].join('\n'));}
+ if(line==='configure manager show'||line==='show managers')return out('No managers configured. (Lab: configure this FTD from the Config tab or the diagnostic CLI.)');
+ if(line==='help'||line==='?')return out(['  configure          Change to Configuration mode','  exit               Exit this CLI session','  expert             Invoke a shell','  ping               Ping a host to check reachability','  show               Display system information. Enter show ? for options','  system             Control system operation (e.g. system support diagnostic-cli)','','show options: version, interface ip brief, running-config, route, nat, xlate, network, license summary'].join('\n'));
+ if(/^(exit|logout)$/.test(line))return out('');
+ if(/^(enable|conf t|configure terminal|interface |hostname |show ip )/.test(line))return out(`Syntax error: Illegal parameter\nTip: FTD's \`>\` prompt is the Threat Defense CLI. For ASA-style commands use \`system support diagnostic-cli\` (then \`enable\`); configuration is normally pushed by FMC/FDM (Config tab).`);
+ return out('Syntax error: Illegal parameter');
+}
+function ftdRoute(b:Board,d:Device,rt?:NetRuntime):string{const rs=rt?rt.routes(b,d.id):[];const n=extOf(d);const nmOf=(iface?:string)=>{if(!iface)return '';const key=resolveIf(d,iface.split('.')[0]);if(!key)return iface;const sub=iface.split('.')[1];return nameif(n,sub?`${key}.${sub}`:key);};
+ const def=rs.find(r=>r.prefix==='0.0.0.0'&&r.mask==='0.0.0.0');
+ return ['','Codes: L - local, C - connected, S - static, R - RIP, M - mobile, B - BGP','       D - EIGRP, EX - EIGRP external, O - OSPF, IA - OSPF inter area','       * - candidate default, U - per-user static route, o - ODR','',def?`Gateway of last resort is ${def.nextHop} to network 0.0.0.0`:'Gateway of last resort is not set','',
+  ...rs.map(r=>r.code==='C'||r.code==='L'?`${r.code.padEnd(8)} ${r.prefix} ${r.mask} is directly connected, ${nmOf(r.iface)}`:`${(r.code==='S*'?'S*':r.code).padEnd(8)} ${r.prefix} ${r.mask} [${r.ad}/${r.metric}] via ${r.nextHop}, ${nmOf(r.iface)}`)].join('\n');}
+void mask2len;
