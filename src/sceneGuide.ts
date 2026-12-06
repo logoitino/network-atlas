@@ -77,6 +77,7 @@ export function createGuide(ctx:GuideContext){
 
  function buildLabels(){
   disposeLocal(labels);disposeLocal(accents);if(!board)return;
+  const stripes=new Map<string|number,{p:T.Vector3;h:number}[]>();
   for(const d of board.devices){
    const c=ctx.centers.get(d.id),app=ctx.appliances.get(d.id);if(!c||!app)continue;
    const role=deviceRole(d,board),st=ROLE_STYLE[role];
@@ -88,7 +89,7 @@ export function createGuide(ctx:GuideContext){
     app.mesh.updateMatrixWorld(true);const box=new T.Box3().setFromObject(app.mesh),h=Math.max(.04,(box.max.y-box.min.y)*.8);
     const inv=app.mesh.matrixWorld.clone().invert(),lb=box.clone().applyMatrix4(inv);
     const p=app.mesh.localToWorld(new T.Vector3(lb.min.x,(lb.min.y+lb.max.y)/2,lb.max.z));
-    const s=new T.Mesh(STRIPE,roleMat(st.color,1));s.scale.set(1,h,1);s.position.copy(p);s.raycast=()=>{};s.name=`role stripe ${d.id}`;accents.add(s);
+    (stripes.get(st.color)??stripes.set(st.color,[]).get(st.color)!).push({p,h});
     // Racked gear: a compact label beside the rack ear instead of a tall stack of labels above the rack.
     if(sp){sp.userData.px=20;sp.center.set(1,.5);const ear=app.mesh.localToWorld(new T.Vector3(lb.min.x,(lb.min.y+lb.max.y)/2,lb.max.z));sp.position.copy(ear).addScaledVector(new T.Vector3(1,0,0).applyQuaternion(app.mesh.getWorldQuaternion(new T.Quaternion())),-.3);
      // Leader line from the label to the device's rack ear so it never floats unattached.
@@ -97,6 +98,8 @@ export function createGuide(ctx:GuideContext){
     const ring=new T.Mesh(RING,roleMat(st.color,.4));ring.position.set(c.pos.x,.006,c.pos.z);ring.raycast=()=>{};ring.name=`role halo ${d.id}`;accents.add(ring);
    }
   }
+  // role stripes: one instanced draw per role colour instead of one mesh per racked device
+  {const m4=new T.Matrix4(),q=new T.Quaternion(),sc=new T.Vector3();for(const [color,list] of stripes){const im=new T.InstancedMesh(STRIPE,roleMat(color as never,1),list.length);list.forEach(({p,h},i)=>im.setMatrixAt(i,m4.compose(p,q,sc.set(1,h,1))));im.instanceMatrix.needsUpdate=true;im.computeBoundingSphere();im.raycast=()=>{};im.name='role stripes';accents.add(im);}}
   labels.visible=accents.visible=showLabels;
  }
 

@@ -4,6 +4,7 @@
    Teaching values — see catalog.ts for sources and `approx` flags. */
 import {PDU_MODELS,isPdu,pduFeed} from '../service.ts';
 import {SPECS} from '../specs/data.ts';
+import {withBoardCache} from '../hardware.ts';
 import {deviceUnits,rackStandard,type Board,type Cable,type Device,type Rack,type Site,type SiteZone} from '../board.ts';
 import {CABLE_TYPES,portOptic} from '../cabling.ts';
 import {physicalPortForSlot} from '../physicalPorts.ts';
@@ -70,8 +71,11 @@ export const slotCooling=(slot:Pick<DcRackSlot,'cooling'>,devs:readonly Pick<Dev
 /** Plan footprint of a cooling unit (rot 90/270 = on a west/east wall, footprint turned). */
 export function crahRect(u:Pick<DcCrah,'model'|'x'|'y'|'rot'>):Rect{const s=COOLING_UNITS[u.model],w=(s?.widthMm??2550)/1000,d=(s?.depthMm??900)/1000,side=u.rot===90||u.rot===270;return {x:u.x,y:u.y,w:side?d:w,d:side?w:d};}
 /** Human label for an internal id: CRAH-07 · Hall 1, PDU A3 · Hall 1, CDU C-1 · Hall 1, row-A fibre raceway … */
+const labelCache=new WeakMap<DcModel,Map<string,string>>();
 export function labelOf(m:DcModel|undefined,id:string):string{
- if(!m)return id;
+ if(!m)return id;let lc=labelCache.get(m);if(!lc)labelCache.set(m,lc=new Map());const hit=lc.get(id);if(hit!==undefined)return hit;const v=labelOfRaw(m,id);lc.set(id,v);return v;
+}
+function labelOfRaw(m:DcModel,id:string):string{
  for(const [hi,h] of m.halls.entries()){const hn=`Hall ${hi+1}`;
   const ci=h.crah.findIndex(u=>u.id===id);if(ci>=0)return `CRAH-${String(ci+1).padStart(2,'0')} · ${hn}`;
   const p=h.pdus.find(x=>x.id===id);if(p){const same=h.pdus.filter(x=>x.side===p.side&&x.kind===p.kind);return `${p.kind==='rpp'?'RPP':'PDU'} ${p.side}${same.indexOf(p)+1} · ${hn}`;}
@@ -107,11 +111,22 @@ const centre=(r:Rect):Pt=>[r.x+r.w/2,r.y+r.d/2];
 export const overlaps=(a:Rect,b:Rect)=>a.x<b.x+b.w-1e-6&&b.x<a.x+a.w-1e-6&&a.y<b.y+b.d-1e-6&&b.y<a.y+a.d-1e-6;
 export const inside=(a:Rect,b:Rect)=>a.x>=b.x-1e-6&&a.y>=b.y-1e-6&&a.x+a.w<=b.x+b.w+1e-6&&a.y+a.d<=b.y+b.d+1e-6;
 export type PlacedSlot={hall:DcHall;row:DcRow;slot:DcRackSlot;rect:Rect};
-export function allSlots(m:DcModel):PlacedSlot[]{return m.halls.flatMap(hall=>hall.rows.flatMap(row=>row.racks.map(slot=>({hall,row,slot,rect:slotRect(row,slot)}))));}
+/** Every cabinet position with its floor rectangle — linear (accumulates x along each row). Cached per model object
+    while its row / cabinet layout signature is unchanged (models are cloned by withDc, so the cache is effectively by revision). */
+const slotCache=new WeakMap<DcModel,{sig:string;v:PlacedSlot[]}>();
+export function allSlots(m:DcModel):PlacedSlot[]{
+ let sig='';for(const h of m.halls)for(const r of h.rows){sig+=`${r.x},${r.y},${r.racks.length};`;}
+ const c=slotCache.get(m);if(c&&c.sig===sig&&c.v.every((p,i)=>p.slot===c.v[i].slot)){let ok=true,i=0;for(const h of m.halls){for(const r of h.rows)for(const sl of r.racks){const q=c.v[i++];if(!q||q.slot!==sl||q.row!==r||q.hall!==h){ok=false;break;}}if(!ok)break;}if(ok&&i===c.v.length)return c.v;}
+ const out:PlacedSlot[]=[];for(const hall of m.halls)for(const row of hall.rows){let x=row.x;for(const slot of row.racks){const cb=cabinetOf(slot),w=cb.widthMm/1000;out.push({hall,row,slot,rect:{x,y:row.y,w,d:cb.depthMm/1000}});x+=w;}}
+ slotCache.set(m,{sig,v:out});return out;
+}
 export const slotOfRack=(m:DcModel,rackId:string)=>allSlots(m).find(p=>p.slot.rackId===rackId);
 /** Cold side (front) aisle y-centre of a row and its row-tray y. */
 const frontY=(row:DcRow)=>{const r=rowRect(row);return row.facing==='south'?r.y+r.d:r.y;};
 const trayY=(row:DcRow)=>{const r=rowRect(row);return r.y+r.d/2;};
+/** Row fibre raceway centre line: 0.25 m from the row centre toward the cabinet rears (cable entry), so waterfalls drop
+    straight onto the top cable-entry brush; the copper ladder runs over the front half. */
+export const fibreY=(row:DcRow)=>trayY(row)+(row.facing==='south'?-.25:.25),ladderY=(row:DcRow)=>trayY(row)+(row.facing==='south'?.25:-.25);
 
 // ───────────────────────────── generator
 export type NewDcOpts={halls?:number;rowsPerHall?:number;racksPerRow?:number;rackModel?:string;kWPerRack?:number;containment?:'none'|'hot'|'cold';
@@ -149,8 +164,8 @@ export function newDcSite(name:string,opts:NewDcOpts={}):{site:Site;racks:Rack[]
     row.racks.push({id:`${row.id}-${i+1}`,rackId,cabinet:cab.key,position:i,orientation:'front-cold',powerFeedA:feedsA[fi%feedsA.length].id,powerFeedB:dual?feedsB[fi%feedsB.length].id:null,kWDesign:kW,rackPdu:opts.rackPdu??(kW>15?'servertech-pro3x-60':kW>9?'raritan-px3-5902v':'apc-ap8941'),cooling:coolingType==='dlc'?'dlc':coolingType==='rdhx'?'rdhx':coolingType==='immersion'?'immersion':'air',label});fi++;
    }
    hall.rows.push(row);
-   hall.trays.push({id:`tray-fibre-${row.id}`,kind:'fibre-raceway',path:[[row.x-.6,r2(trayY(row)-.25)],[r2(row.x+rowW+.6),r2(trayY(row)-.25)]],widthMm:300,fillPct:5,heightM:TRAY_HEIGHT_M});
-   hall.trays.push({id:`tray-ladder-${row.id}`,kind:'ladder',path:[[row.x-.6,r2(trayY(row)+.25)],[r2(row.x+rowW+.6),r2(trayY(row)+.25)]],widthMm:450,fillPct:10,heightM:TRAY_HEIGHT_M+.35});
+   hall.trays.push({id:`tray-fibre-${row.id}`,kind:'fibre-raceway',path:[[row.x-.6,r2(fibreY(row))],[r2(row.x+rowW+.6),r2(fibreY(row))]],widthMm:300,fillPct:5,heightM:TRAY_HEIGHT_M});
+   hall.trays.push({id:`tray-ladder-${row.id}`,kind:'ladder',path:[[row.x-.6,r2(ladderY(row))],[r2(row.x+rowW+.6),r2(ladderY(row))]],widthMm:450,fillPct:10,heightM:TRAY_HEIGHT_M+.35});
    hall.busways.push({id:`${hid}-bus-${L}-A`,model:'busway-800',side:'A',path:[[row.x,r2(trayY(row)-.1)],[r2(row.x+rowW),r2(trayY(row)-.1)]],tapOffs:perRow});
   }
   const spineX=r1(rx-1.2);
@@ -196,7 +211,7 @@ export function nextRowSlot(hall:DcHall,depthM:number):{y:number;facing:'north'|
  void depthM;
 }
 const freeLetters=(board:Board,m:DcModel)=>{const used=new Set([...board.racks.map(r=>r.row??'A'),...m.halls.flatMap(h=>h.rows.map(r=>r.name))]);return [...ROW_LETTERS].filter(l=>!used.has(l));};
-function rowTray(hall:DcHall,row:DcRow){const rw=rowRect(row),path:Pt[]=[[r2(row.x-.6),r2(trayY(row)-.25)],[r2(row.x+rw.w+.6),r2(trayY(row)-.25)]],t=hall.trays.find(x=>x.id===`tray-fibre-${row.id}`);
+function rowTray(hall:DcHall,row:DcRow){const rw=rowRect(row),path:Pt[]=[[r2(row.x-.6),r2(fibreY(row))],[r2(row.x+rw.w+.6),r2(fibreY(row))]],t=hall.trays.find(x=>x.id===`tray-fibre-${row.id}`);
  if(t)t.path=path;else hall.trays.push({id:`tray-fibre-${row.id}`,kind:'fibre-raceway',path,widthMm:300,fillPct:5,heightM:TRAY_HEIGHT_M});}
 /** Grow a hall to enclose its rows (+ hot aisle and wall clearance); south-wall CRAHs, the spine raceway and
     zones south of the hall move with the wall. Returns the growth in metres (depth, width). */
@@ -440,7 +455,7 @@ export function routeTrunk(m:DcModel,fromRack:string,toRack:string):Route|undefi
 }
 /** Route between two placed cabinet positions (built or planned). */
 export function routeSlots(a:PlacedSlot,b:PlacedSlot):Route{
- const [ax]=centre(a.rect),[bx]=centre(b.rect),ay=trayY(a.row)-.25,by=trayY(b.row)-.25;
+ const [ax]=centre(a.rect),[bx]=centre(b.rect),ay=fibreY(a.row),by=fibreY(b.row);
  let path:Pt[],trays:string[];
  if(a.row===b.row){path=[[ax,ay],[bx,by]];trays=[`tray-fibre-${a.row.id}`];}
  else{
@@ -543,7 +558,25 @@ export function cablingAllowanceKg(board:Board,rackId:string|null,pdus:number):n
 }
 /** Install count per topology for `n` units needed. */
 export const unitsFor=(n:number,t:Topology)=>t==='N'?n:t==='N+1'?n+1:t==='2N'?2*n:2*n+2;
+/** Board revision signature for caches: changes whenever a device, rack, cord or the DC model changes — including in-place
+    edits of the fields the DC maths reads (tests and engines edit boards in place; the UI replaces them). */
+export function boardSig(board:Board):string{
+ let s=`${board.racks.length}|${board.cables.length}|${(board.serviceCables??[]).length}|`;
+ for(const r of board.racks)s+=`${r.id}:${r.units}:${r.blanking}:${r.site};`;
+ for(const d of board.devices)s+=`${d.id}:${d.rack}:${d.unit}:${d.power}:${d.modelKey}:${d.reference}:${d.zeroU?.side}:${d.pulledFan}:${d.psus}:${d.hw?JSON.stringify(d.hw):''};`;
+ return s;
+}
+/** Cheap layout/design signature of a DC model (catches in-place edits of rows, cabinets, design load, feeds and plant). */
+function modelSig(m:DcModel):string{let s=`${m.electrical.topology}|${m.electrical.ups.model}${m.electrical.ups.count}${m.electrical.ups.modules}|${m.electrical.generator.count}|${m.mechanical.chiller.count}|${m.mechanical.economiser}|${m.structuredCabling.trunks.length}|${m.facility?.tier}|`;
+ for(const h of m.halls){s+=`${h.id}${h.x},${h.y},${h.w},${h.d},${h.containment},${h.coolingType},${h.raisedFloorMm},${h.crah.length},${h.pdus.length},${(h.cdus??[]).length},${h.trays.length};`;for(const r of h.rows){s+=`${r.x},${r.y},${r.facing}:`;for(const x of r.racks)s+=`${x.cabinet},${x.rackId},${x.kWDesign},${x.cooling},${x.powerFeedA},${x.powerFeedB},${x.pdus},${x.blanking},${x.orientation};`;}}
+ return s;}
+const calcCache=new WeakMap<Board,Map<string,{sig:string;dc:unknown;dcJson:string;v:DcCalc|undefined}>>();
 export function calc(board:Board,site:Site|string,o:{traffic?:number}={}):DcCalc|undefined{
+ const s=typeof site==='string'?dcSite(board,site):site,key=`${s?.id}|${o.traffic??''}`,sig=boardSig(board);let mm=calcCache.get(board);if(!mm)calcCache.set(board,mm=new Map());
+ const m=readDc(s),msig=m?modelSig(m):'',c=mm.get(key);if(c&&c.sig===sig&&c.dc===s?.dc&&c.dcJson===msig)return c.v;
+ const v=withBoardCache(board,()=>calcCore(board,site,o));mm.set(key,{sig,dc:s?.dc,dcJson:msig,v});return v;
+}
+function calcCore(board:Board,site:Site|string,o:{traffic?:number}={}):DcCalc|undefined{
  const s=typeof site==='string'?dcSite(board,site):site,m=readDc(s);if(!s||!m)return;
  const traffic=o.traffic??.5,topology=m.electrical.topology,tp=TOPOLOGIES[topology],racks:RackCalc[]=[];
  const slots=allSlots(m),feedLoad=new Map<string,{normal:number;fail:number}>();

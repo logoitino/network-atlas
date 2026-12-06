@@ -1,0 +1,79 @@
+import * as T from 'three';
+import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
+/* Live draw-call batching for 3D devices.
+   A built device keeps every part as its own mesh (picking, poses, swaps, LEDs need them), but draws them through a few
+   merged meshes, one per material: the originals stay in the graph, hidden (raycasting ignores visibility), flagged
+   `userData.batched`. Anything that animates on its own (blinking LEDs, cables, hit targets) stays separate. When a
+   device's parts change (plugs seated, LED colours, swap poses), call rebatch(root) — or unbatch(root) while a part is
+   being dragged, so it moves for real. */
+const matKey=(m:T.Material)=>{const s=m as T.MeshStandardMaterial;return `${m.uuid}`+(s.map?.uuid??'');};
+/** Same look = same key, across devices (each device builds its own material instances). */
+const lookKey=(m:T.Material)=>{const s=m as T.MeshStandardMaterial;return `${m.type}|${s.color?.getHex()}|${s.emissive?.getHex()}|${s.emissiveIntensity}|${s.metalness}|${s.roughness}|${m.side}|${s.map?.uuid??''}|${s.envMapIntensity}|${(m as T.MeshBasicMaterial).toneMapped}`;};
+const BATCH='live batch',CROSS='rack batch',DETAIL_R=.012,MEDIUM_R=.05;
+function eligible(o:T.Object3D,root:T.Object3D,cross=false):o is T.Mesh{
+ if(!(o instanceof T.Mesh)||o instanceof T.InstancedMesh||Array.isArray(o.material)||!o.geometry.index)return false;
+ const m=o.material as T.Material;if(m.visible===false||(m.transparent&&!(cross&&o.userData.decal))||(m as T.MeshBasicMaterial).wireframe||o.name===CROSS||(!cross&&(o.name===BATCH||o.name==='merged static')))return false;
+ const u=o.userData;if(u.cableId||u.portHit||u.blinkLed||u.statusLed||u.noBatch)return false;
+ if(u.portLed&&((u.blinkHz as number)>0||u.ledColor==='off'))return false;
+ for(let cur:T.Object3D|null=o;cur;cur=cur.parent){if(!cur.visible)return false;if(!cross&&cur!==root&&cur.userData?.deviceId)return false;if(cur===root)return true;}
+ return false;
+}
+/** Small part (jack, LED, screw, latch, plug): its world-space bounding radius is under DETAIL_R. Merged meshes carry the flag. */
+/** LOD tier of a part by its world-space bounding radius: 2 = small (jack, LED, screw, latch), 1 = medium (drive carrier,
+    PSU face, module plate), 0 = body. Merged meshes carry their tier. */
+export function lodTier(o:T.Mesh):0|1|2{if(o.userData.lodTier!==undefined)return o.userData.lodTier;const g=o.geometry;if(!g.boundingSphere)g.computeBoundingSphere();const r=g.boundingSphere!.radius*o.matrixWorld.getMaxScaleOnAxis();return r<DETAIL_R?2:r<MEDIUM_R?1:0;}
+export const isDetail=(o:T.Mesh)=>lodTier(o)>0;
+export function unbatch(root:T.Object3D){
+ const old:T.Object3D[]=[];root.traverse(o=>{if(o.name===BATCH)old.push(o);else if(o.userData?.batched){o.visible=true;delete o.userData.batched;}});
+ for(const o of old){o.removeFromParent();(o as T.Mesh).geometry.dispose();}
+ delete root.userData.batchedAt;
+}
+/** Merge the device's static-for-now meshes per material. Returns the number of meshes now drawn through batches. */
+export function rebatch(root:T.Object3D):number{
+ unbatch(root);root.updateMatrixWorld(true);const inv=root.matrixWorld.clone().invert(),groups=new Map<string,T.Mesh[]>();
+ root.traverse(o=>{if(eligible(o,root)){const k=matKey(o.material as T.Material)+'|'+lodTier(o);(groups.get(k)??groups.set(k,[]).get(k)!).push(o);}});
+ let n=0;const m4=new T.Matrix4();
+ for(const list of groups.values()){if(list.length<2)continue;
+  const geos=list.map(m=>{const g=m.geometry.clone();g.applyMatrix4(m4.multiplyMatrices(inv,m.matrixWorld));for(const k of Object.keys(g.attributes))if(!['position','normal','uv'].includes(k))g.deleteAttribute(k);if(!g.attributes.uv)g.setAttribute('uv',new T.BufferAttribute(new Float32Array(g.attributes.position.count*2),2));g.clearGroups();return g;});
+  const out=mergeGeometries(geos,false);geos.forEach(g=>g.dispose());if(!out)continue;
+  const b=new T.Mesh(out,list[0].material);b.name=BATCH;b.userData.lodTier=lodTier(list[0]);b.raycast=()=>{};b.castShadow=list[0].castShadow;b.receiveShadow=list[0].receiveShadow;b.matrixAutoUpdate=false;root.add(b);
+  for(const x of list){x.visible=false;x.userData.batched=true;}n+=list.length;}
+ root.userData.batchedAt=performance.now();return n;
+}
+
+/** Rack-level batching across devices (static rack scenes): every still-visible mesh in the rack — device batches,
+    merged statics, frame parts — merged per material. Device meshes point back here (userData.batchRoot) so a swap pose
+    releases the rack batch first and restores it afterwards. */
+export function unbatchRack(root:T.Object3D){
+ const old:T.Object3D[]=[];root.traverse(o=>{if(o.name===CROSS)old.push(o);else if(o.userData?.rackBatched){o.visible=true;delete o.userData.rackBatched;}});
+ for(const o of old){o.removeFromParent();(o as T.Mesh).geometry.dispose();}
+}
+export function rebatchRack(root:T.Object3D):number{
+ unbatchRack(root);root.updateMatrixWorld(true);const inv=root.matrixWorld.clone().invert(),groups=new Map<string,T.Mesh[]>();
+ const loose1:T.Object3D[]=[],loose2:T.Object3D[]=[];
+ root.traverse(o=>{if(o.userData?.deviceId&&o!==root)o.userData.batchRoot=root;
+  if(eligible(o,root,true)){const k=lookKey(o.material as T.Material)+'|'+lodTier(o);(groups.get(k)??groups.set(k,[]).get(k)!).push(o);return;}
+  // status LEDs blink in one shared phase (ledVisible): they merge into one blinking batch per colour
+  if(o instanceof T.Mesh&&(o.userData.blinkLed||o.userData.statusLed)&&!o.userData.portLed&&o.visible&&o.geometry.index&&!Array.isArray(o.material)){const k=`${o.userData.blinkLed?'blink':'status'}|${lookKey(o.material as T.Material)}`;(groups.get(k)??groups.set(k,[]).get(k)!).push(o);return;}
+  // unique small parts (texture decals, role stripes) cannot merge but still drop out with distance
+  if(o instanceof T.Mesh&&o.visible&&!o.userData.portLed&&!o.userData.portHit&&!o.userData.cableId&&o.name!==CROSS&&o.name!=='merged static'&&o.name!==BATCH){let inDev=false;for(let c:T.Object3D|null=o.parent;c&&c!==root;c=c.parent)if(c.userData?.deviceId){inDev=true;break;}if(inDev){const t=lodTier(o);if(t===2)loose2.push(o);else if(t===1)loose1.push(o);}}});
+ let n=0;const m4=new T.Matrix4();
+ for(const list of groups.values()){if(list.length<2)continue;
+  const geos=list.map(m=>{const g=m.geometry.clone();g.applyMatrix4(m4.multiplyMatrices(inv,m.matrixWorld));for(const k of Object.keys(g.attributes))if(!['position','normal','uv'].includes(k))g.deleteAttribute(k);if(!g.attributes.uv)g.setAttribute('uv',new T.BufferAttribute(new Float32Array(g.attributes.position.count*2),2));g.clearGroups();return g;});
+  // LOD: small parts (jacks, LEDs, screws, latches, plugs) form their own batch, hidden when the rack is far away.
+  const tier=lodTier(list[0]),out=mergeGeometries(geos,false);
+  if(out){const b=new T.Mesh(out,list[0].material);b.name=CROSS;b.userData.lodTier=tier;if(list[0].userData.blinkLed)b.userData.blinkLed=true;b.renderOrder=list[0].renderOrder;b.raycast=()=>{};b.castShadow=!tier&&list[0].castShadow;b.receiveShadow=list[0].receiveShadow;b.matrixAutoUpdate=false;root.add(b);}
+  geos.forEach(g=>g.dispose());
+  for(const x of list){x.visible=false;x.userData.rackBatched=true;}n+=list.length;}
+ root.userData.lod1=[...root.children.filter(c=>c.name===CROSS&&c.userData.lodTier===1&&!c.userData.blinkLed),...loose1];root.userData.lod2=[...root.children.filter(c=>c.name===CROSS&&c.userData.lodTier===2&&!c.userData.blinkLed),...loose2];
+ return n;
+}
+
+/** Show or hide each rack's detail batch by camera distance (call per frame; returns true when anything changed). */
+const LOD_P=new T.Vector3();
+export function rackLod(racks:readonly T.Object3D[],cam:T.Camera,near=7,far=18):boolean{
+ let changed=false;const p=LOD_P,c=cam.position;
+ for(const r of racks){p.setFromMatrixPosition(r.matrixWorld);const d=p.distanceTo(c);
+  for(const [list,max] of [[r.userData.lod2 as T.Object3D[]|undefined,near],[r.userData.lod1 as T.Object3D[]|undefined,far]] as const){if(!list?.length)continue;const show=d<max;if(list[0].visible!==show){for(const o of list)o.visible=show;changed=true;}}}
+ return changed;
+}

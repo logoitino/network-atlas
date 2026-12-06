@@ -13,7 +13,7 @@ import {CameraRig} from '../motion/camera.ts';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
 import type {Board} from '../board.ts';
 import {CABINETS,CDUS,COOLING_UNITS,TILE_AIRFLOW} from './catalog.ts';
-import {allSlots,calc,crahRect,dcSite,perfTilesOf,readDc,rowRect,serviceZone,COLD_AISLE_M,HOT_AISLE_M,TRAY_HEIGHT_M,type Rect} from './model.ts';
+import {allSlots,calc,crahRect,fibreY,dcSite,perfTilesOf,readDc,rowRect,serviceZone,COLD_AISLE_M,HOT_AISLE_M,TRAY_HEIGHT_M,type Rect} from './model.ts';
 import {dcimTelemetry} from './dcim.ts';
 import {alongPath,buildSteps,rollInPath,rollProgress} from './buildseq.ts';
 import {ironbow,irTemps,trayFillColor,walkMove} from './hall3d.ts';
@@ -36,14 +36,18 @@ let softGL:boolean|undefined;
 function isSoftwareGL():boolean{
  if(softGL!==undefined)return softGL;try{const c=document.createElement('canvas'),gl=c.getContext('webgl2')??c.getContext('webgl');const ext=gl?.getExtension('WEBGL_debug_renderer_info'),r=gl&&ext?String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL)):'';softGL=/swiftshader|llvmpipe|software/i.test(r);gl?.getExtension('WEBGL_lose_context')?.loseContext();}catch{softGL=false;}return softGL;
 }
-function mergeStatic(scene:T.Scene,root:T.Object3D,exclude:Set<T.Object3D>):number{
+const farTwin=new WeakMap<T.Material,T.Material>();
+type Lod={near:T.Mesh;far:T.Mesh;c:T.Vector3};
+function mergeStatic(scene:T.Scene,root:T.Object3D,exclude:Set<T.Object3D>,chunk:[number,number]=[4,8],lods:Lod[]=[]):number{
  root.updateMatrixWorld(true);const buckets=new Map<string,{mat:T.Material;geos:T.BufferGeometry[]}>(),v=new T.Vector3();let merged=0;
  root.traverse(o=>{const m=o as T.Mesh;if(!m.isMesh||(m as unknown as T.InstancedMesh).isInstancedMesh||!m.visible||exclude.has(m)||Array.isArray(m.material))return;
   for(let a:T.Object3D|null=m.parent;a;a=a.parent){if(!a.visible||exclude.has(a))return;}
-  m.getWorldPosition(v);const key=`${(m.material as T.Material).uuid}|${Math.floor(v.z/4)}|${Math.floor(v.x/8)}`;let b=buckets.get(key);if(!b){b={mat:m.material as T.Material,geos:[]};buckets.set(key,b);}
+  m.getWorldPosition(v);const key=`${(m.material as T.Material).uuid}|${Math.floor(v.z/chunk[0])}|${Math.floor(v.x/chunk[1])}`;let b=buckets.get(key);if(!b){b={mat:m.material as T.Material,geos:[]};buckets.set(key,b);}
   const gg=m.geometry.index?m.geometry.clone():m.geometry.clone();gg.applyMatrix4(m.matrixWorld);for(const k of Object.keys(gg.attributes))if(!['position','normal','uv','color'].includes(k))gg.deleteAttribute(k);b.geos.push(gg);m.visible=false;merged++;});
  for(const b of buckets.values()){const sig=(x:T.BufferGeometry)=>Object.keys(x.attributes).sort().join()+(x.index?'i':'n');const groups=new Map<string,T.BufferGeometry[]>();for(const x of b.geos){const k=sig(x);groups.set(k,[...(groups.get(k)??[]),x]);}
-  for(const gs of groups.values()){const mg=mergeGeometries(gs,false);gs.forEach(x=>x.dispose());if(!mg)continue;const mesh=new T.Mesh(mg,b.mat);mesh.userData.merged=true;scene.add(mesh);}}
+  for(const gs of groups.values()){const mg=mergeGeometries(gs,false);gs.forEach(x=>x.dispose());if(!mg)continue;const mesh=new T.Mesh(mg,b.mat);mesh.userData.merged=true;scene.add(mesh);
+   // LOD: alpha-tested perforations (doors, floor grates) are costly to rasterise; beyond ~14 m a solid twin draws instead
+   const am=b.mat as T.MeshLambertMaterial;if(am.alphaMap){let twin=farTwin.get(am);if(!twin){twin=new T.MeshLambertMaterial({color:am.color.clone().multiplyScalar(.92),side:am.side});farTwin.set(am,twin);}const far=new T.Mesh(mg,twin);far.visible=false;scene.add(far);mg.computeBoundingSphere();lods.push({near:mesh,far,c:mg.boundingSphere!.center.clone()});}}}
  return merged;
 }
 export function DcHall3D({board,siteId,hallId,heatMap:heat0=false,onPickRack,onOpenRack,fixedPixelRatio}:DcHall3DProps){
@@ -78,7 +82,7 @@ export function DcHall3D({board,siteId,hallId,heatMap:heat0=false,onPickRack,onO
   const tiles=perfTilesOf(hall);
   if(tiles){const tex=perfTexture(tiles.openPct,6,6),tm=new T.MeshLambertMaterial({color:IR?0x1d4ed8:0x9aa5b1,alphaMap:tex,alphaTest:.5,transparent:false}),under=mat(0x334155);
    for(const row of hall.rows){const rr=rowRect(row),fz=row.facing==='south'?rr.y+rr.d:rr.y-COLD_AISLE_M;let x=row.x;row.racks.forEach((s,i)=>{const w=CABINETS[s.cabinet].widthMm/1000;for(let k=0;k<tiles.perRack;k++){const tx=x+(w-.58)/2,tz=row.facing==='south'?fz+.02+k*.6:fz+COLD_AISLE_M-.6-k*.6+.02;if(k>=2)return;
-     stage(box(.58,.004,.58,tx,0,tz,under),1,i/row.racks.length);const t2=box(.58,.012,.58,tx,.004,tz,tm);t2.userData.tile=true;stage(t2,1,i/row.racks.length);}x+=w;});}}
+     stage(box(.58,.004,.58,tx,.002,tz,under),1,i/row.racks.length);const t2=box(.58,.012,.58,tx,.007,tz,tm);t2.userData.tile=true;stage(t2,1,i/row.racks.length);}x+=w;});}}
   // ── 2 cooling & electrical gear + service clearances ──
   const zoneMat=new T.MeshBasicMaterial({color:0xfacc15,transparent:true,opacity:IR?.1:.28,depthWrite:false}),zone=(r:Rect)=>{const p=new T.Mesh(new T.PlaneGeometry(r.w,r.d),zoneMat);p.rotation.x=-Math.PI/2;p.position.set(r.x+r.w/2,.006,r.y+r.d/2);g.add(p);stage(p,2);};
   // controller screens + status LEDs on each unit's service face (where the operator stands)
@@ -105,7 +109,7 @@ export function DcHall3D({board,siteId,hallId,heatMap:heat0=false,onPickRack,onO
    for(const [fx,fz] of [[.04,.04],[w-.1,.04],[.04,d-.08],[w-.1,d-.08]])box(.05,.04,.05,fx,0,fz,feetM,grp);
    const b=box(w-.02,h-.04,d-.04,.01,.04,.02,bm,grp);b.userData.rackId=s.rackId;pick.push(b);
    if(built){box(.012,h-.06,d-.06,0,.05,.03,side,grp);box(.012,h-.06,d-.06,w-.012,.05,.03,side,grp);
-    box(w*.5,.012,.12,w*.25,h,south?.08:d-.2,brush,grp);/* top cable-entry brush toward the rear */
+    {const rz=fibreY(row)-row.y;box(w*.5,.012,.14,w*.25,h,Math.max(.03,Math.min(d-.17,rz-.07)),brush,grp);}/* top cable-entry brush, under the fibre raceway drop */
     const fzD=south?d-.005:.005,rzD=south?.005:d-.005;
     if(IR&&ir?.get(s.id)){const t=ir.get(s.id)!,f=irFront(t.front,w-.06,h-.1);f.position.set(w/2,.04+(h-.1)/2,fzD+(south?.004:-.004));grp.add(f);const rr2=irFront([t.rear,t.rear,t.rear+1],w-.06,h-.1);rr2.position.set(w/2,.04+(h-.1)/2,rzD+(south?-.004:.004));grp.add(rr2);}
     for(const [zz,pct,out] of [[fzD,cab.perforationPct,south?1:-1],[rzD,cab.perforationPct,south?-1:1]] as const){const dp=new T.Mesh(new T.PlaneGeometry(w-.06,h-.1),doorMat(pct));dp.position.set(w/2,.04+(h-.1)/2,zz);if(out<0)dp.rotation.y=Math.PI;dp.userData.rackId=s.rackId;grp.add(dp);pick.push(dp);}
@@ -119,7 +123,7 @@ export function DcHall3D({board,siteId,hallId,heatMap:heat0=false,onPickRack,onO
    if(hall.containment==='cold'&&a.facing==='south'&&hall.rows[i+1]){z0=ra.y+ra.d;dz=rowRect(hall.rows[i+1]).y-z0;}
    if(hall.containment==='hot'&&a.facing==='south'){z0=ra.y-HOT_AISLE_M;dz=HOT_AISLE_M;}
    if(z0===undefined||dz<=0)continue;const aisle=`aisle-${a.id}`;
-   const roof=new T.Mesh(new T.PlaneGeometry(ra.w,dz),glass);roof.rotation.x=-Math.PI/2;roof.position.set(ra.x+ra.w/2,top+.01,z0+dz/2);g.add(roof);stage(roof,4);
+   const roof=new T.Mesh(new T.PlaneGeometry(ra.w,dz),glass);roof.rotation.x=-Math.PI/2;roof.position.set(ra.x+ra.w/2,top+.03,z0+dz/2);g.add(roof);stage(roof,4);
    for(const ex of [ra.x,ra.x+ra.w]){doorRects.push({aisle,r:{x:ex-.05,y:z0,w:.1,d:dz}});const frame=box(.05,top,.05,ex-.025,0,z0,mat(0x1f2937));stage(frame,4);stage(box(.05,top,.05,ex-.025,0,z0+dz-.05,mat(0x1f2937)),4);
     for(const dir of [-1,1]){const leaf=new T.Mesh(new T.PlaneGeometry(dz/2-.02,top-.1),leafMat);leaf.rotation.y=Math.PI/2;const cz2=z0+dz/2+dir*dz/4;leaf.position.set(ex,(top-.1)/2,cz2);leaf.userData.aisle=aisle;g.add(leaf);stage(leaf,4);pick.push(leaf);leaves.push({o:leaf,aisle,closedZ:cz2,dir,travel:dz/2-.05});}}}
   // ── 5 busway + tap-off boxes + whips ──
@@ -135,14 +139,15 @@ export function DcHall3D({board,siteId,hallId,heatMap:heat0=false,onPickRack,onO
     else{const base=new T.Mesh(new T.BoxGeometry(len,.01,w),tm);seg.add(base);for(const sz of [-w/2,w/2]){const wl=new T.Mesh(new T.BoxGeometry(len,.1,.01),tm);wl.position.set(0,.05,sz);seg.add(wl);}}}}
   for(const row of hall.rows){const tr=hall.trays.find(t=>t.id===`tray-fibre-${row.id}`);if(!tr)continue;const ty=tr.heightM??TRAY_HEIGHT_M,z=tr.path[0][1],dm=mat(overlay==='tray'?trayFillColor(fill.get(tr.id)??tr.fillPct):0xf2c200);let x=row.x;
    row.racks.forEach((s2,i)=>{const c2=CABINETS[s2.cabinet],w2=c2.widthMm/1000,top=Math.min(2.3,c2.heightMm/1000);if(s2.rackId){
-    const wf=new T.Mesh(new T.TorusGeometry(.08,.02,6,10,Math.PI/2),dm);wf.position.set(x+w2/2,ty-.08,z-.15+.08);wf.rotation.y=Math.PI/2;g.add(wf);stage(wf,6,i/row.racks.length);/* waterfall over the raceway edge */
-    const dl=Math.max(.05,ty-.16-top),dr=new T.Mesh(new T.CylinderGeometry(.04,.04,dl,8),dm);dr.position.set(x+w2/2,top+dl/2,z-.15);g.add(dr);stage(dr,6,i/row.racks.length);}x+=w2;});
+    const wf=new T.Mesh(new T.TorusGeometry(.08,.02,6,10,Math.PI/2),dm);wf.position.set(x+w2/2,ty-.09,z-.09);wf.rotation.y=Math.PI/2;g.add(wf);stage(wf,6,i/row.racks.length);/* waterfall over the raceway edge */
+    const dl=Math.max(.05,ty-.09-.02-top-.012),dr=new T.Mesh(new T.CylinderGeometry(.04,.04,dl,8),dm);dr.position.set(x+w2/2,top+.012+dl/2,z);g.add(dr);stage(dr,6,i/row.racks.length);}x+=w2;});
    // ── 7 trunks laid in the raceway ──
    const rr=rowRect(row),trunk=box(rr.w,.025,.06,rr.x,ty+.012,z-.03,mat(0x8e44ad));trunk.userData.trunk=true;stage(trunk,7);}
   // ── merge static geometry (not while the build timeline animates objects individually) ──
-  const merged=bref.current===null?mergeStatic(scene,g,new Set(leaves.map(l=>l.o))):0;
+  // orbit sees the whole hall: big chunks (few draw calls); walk sees a slice: small chunks (frustum culling works)
+  const lods:Lod[]=[],merged=bref.current===null?mergeStatic(scene,g,new Set(leaves.map(l=>l.o)),view==='walk'?[4,8]:[12,24],lods):0;
   // ── camera, controls, walk ──
-  const span=Math.max(hall.w,hall.d),cam=new T.PerspectiveCamera(view==='walk'?70:42,1,.05,span*20);
+  const span=Math.max(hall.w,hall.d),cam=new T.PerspectiveCamera(view==='walk'?70:42,1,.05,view==='walk'?Math.max(30,span*1.2):span*20);
   const blockers:Rect[]=[...slots.map(p=>p.rect),...hall.crah.map(crahRect),...hall.pdus.map(p=>({x:p.x,y:p.y,w:.8,d:1.2})),...(hall.cdus??[]).map(cd=>({x:cd.x,y:cd.y,w:.6,d:1.2}))],bounds={x:hall.x,y:hall.y,w:hall.w,d:hall.d};
   const blockNow=()=>[...blockers,...doorRects.filter(d=>!openAisles.has(d.aisle)).map(d=>d.r)];
   // walk starts at the end of the first cold aisle, looking down it (+x)
@@ -175,20 +180,22 @@ export function DcHall3D({board,siteId,hallId,heatMap:heat0=false,onPickRack,onO
   const ku=(e:KeyboardEvent)=>keys.delete(e.key.toLowerCase());
   const cv=renderer.domElement;cv.tabIndex=0;cv.addEventListener('pointerdown',pdown);window.addEventListener('pointermove',pmove);window.addEventListener('pointerup',pup);window.addEventListener('keydown',kd);window.addEventListener('keyup',ku);
   const ft:number[]=[],stats={calls:0,tris:0,pr,avgMs:0,merged};let prevT=performance.now();
-  let raf=0,last=performance.now();
+  let raf=0,last=performance.now(),lastPose='';
   const draw=(now:number)=>{const dt=Math.min(.1,(now-last)/1000);last=now;const bt=bref.current;
    if(bt!==null)for(const s of staged)s.o.visible=bt>=s.at;
    if(bt!==null)for(const r of roll){const q=rollProgress(bt,r.i,r.n),p=alongPath(r.path,reduced?(q>=1?1:q>0?0:0):ease(q));r.o.visible=q>0;r.o.position.set(p[0],0,p[1]);}
    for(const l of leaves){const target=openAisles.has(l.aisle)?l.travel:0,cur=(l.o.userData.off as number|undefined)??0,nx=reduced?target:cur+(target-cur)*Math.min(1,dt*6);l.o.userData.off=nx;l.o.position.z=l.closedZ+l.dir*nx;}
    if(vref.current==='walk'){if(!reduced){const f=(keys.has('w')||keys.has('arrowup')?1:0)-(keys.has('s')||keys.has('arrowdown')?1:0),s2=(keys.has('d')?1:0)-(keys.has('a')?1:0),turn=(keys.has('q')||keys.has('arrowleft')?1:0)-(keys.has('e')||keys.has('arrowright')?1:0);walker.yaw+=turn*dt*1.6;if(f||s2){const p=walkMove({x:walker.x,z:walker.z},walker.yaw,{f,s:s2},1.4*dt,blockNow(),bounds);walker.x=p.x;walker.z=p.z;}}
     cam.position.set(walker.x-cx,1.65,walker.z-cz);cam.rotation.set(walker.pitch,walker.yaw,0,'YXZ');}
+   if(lods.length){const cp=cam.position;let ch=false;for(const l of lods){const near=cp.distanceTo(l.c)<14;if(l.near.visible!==near){l.near.visible=near;l.far.visible=!near;ch=true;}}if(ch)needRender=true;}
+   const pose=`${walker.x.toFixed(3)},${walker.z.toFixed(3)},${walker.yaw.toFixed(4)},${walker.pitch.toFixed(4)}`,walkMoved=vref.current==='walk'&&pose!==lastPose;lastPose=pose;
    const movedCam=rig?rig.update(dt):false,leavesMoving=leaves.some(l=>Math.abs(((l.o.userData.off as number|undefined)??0)-(openAisles.has(l.aisle)?l.travel:0))>.002);
-   if(!(needRender||movedCam||bt!==null||leavesMoving||vref.current==='walk')){raf=requestAnimationFrame(draw);return;}needRender=false;
+   if(!(needRender||movedCam||bt!==null||leavesMoving||walkMoved)){raf=requestAnimationFrame(draw);return;}needRender=false;
    renderer.render(scene,cam);stats.calls=renderer.info.render.calls;stats.tris=renderer.info.render.triangles;
    ft.push(now-prevT);prevT=now;if(ft.length>=30&&fixedPixelRatio===undefined){const avg=ft.reduce((a,b)=>a+b,0)/ft.length;ft.length=0;const np=avg>20?Math.max(.5,pr-.25):avg<12?Math.min(maxPr,pr+.25):pr;if(np!==pr){pr=np;renderer.setPixelRatio(pr);resize();}stats.pr=pr;stats.avgMs=Math.round(avg);}
    raf=requestAnimationFrame(draw);};
   raf=requestAnimationFrame(draw);
-  (el as unknown as {__dc3d?:unknown}).__dc3d={walker,openAisles,staged:staged.length,stats};/* test/QA hook */
+  (el as unknown as {__dc3d?:unknown}).__dc3d={walker,openAisles,staged:staged.length,stats,scene,kick:()=>{needRender=true;}};/* test/QA hook */
   return()=>{cancelAnimationFrame(raf);ro.disconnect();rig?.dispose();rigRef.current=undefined;window.removeEventListener('pointermove',pmove);window.removeEventListener('pointerup',pup);window.removeEventListener('keydown',kd);window.removeEventListener('keyup',ku);
    scene.traverse(o=>{const mm=o as T.Mesh;mm.geometry?.dispose();const ms=mm.material;if(Array.isArray(ms))ms.forEach(x=>x.dispose());else (ms as T.Material|undefined)?.dispose();});renderer.dispose();cv.remove();};
  },[board,siteId,hallId,overlay,view,onPickRack,onOpenRack,reduced,buildT!==null]); // eslint-disable-line react-hooks/exhaustive-deps

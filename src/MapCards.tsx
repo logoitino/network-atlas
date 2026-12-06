@@ -1,3 +1,4 @@
+import {memo} from 'react';
 import {hasFacilityPanel} from './dc/devicePower';
 import {at,blank,make,carrier,cableLabel,cableTypesForPair,CABLE_TYPES,endpointConnectorText,medium,ports,type Board,type CableType,type Device,type Endpoint,type Kind,type PortProfile} from './board';
 import {portMedium} from './board';
@@ -36,11 +37,12 @@ const catalogLabel=(k:Kind)=>({switch:'Switch',router:'Router',firewall:'Firewal
 export const paletteItems:{kind:Kind;label:string;hint:string}[]=libraryGroups.flatMap(g=>g.kinds).map(kind=>({kind,label:catalogLabel(kind),hint:libraryItems(kind)[0].label}));
 
 /** Small to-scale-ish preview of the real panel, drawn with the same component as the map. */
-export function PanelPreview({kind,model}:{kind:Kind;model:string}){
+/** Memoised by kind+model (v32 perf): the tray shows dozens of these; re-drawing them on every Builder render cost ~100 ms. */
+export const PanelPreview=memo(function PanelPreview({kind,model}:{kind:Kind;model:string}){
  const d:Device={...make(kind,0),...(model.startsWith('reference:')?{reference:model.slice(10) as Reference,modelKey:undefined}:{modelKey:model as ApplianceModel})};
  const s=panelSpec(d),pad=8;
  return <svg className="panel-preview" viewBox={`${-s.w/2-pad} ${-s.h/2-pad} ${s.w+pad*2+(s.shape==='laptop'?20:0)} ${s.h+pad*2}`} aria-hidden="true" preserveAspectRatio="xMidYMid meet"><Faceplate board={previewBoard} device={d} lod={0}/></svg>;
-}
+})
 const previewBoard=blank();
 
 function Glyph({kind}:{kind:Kind}){

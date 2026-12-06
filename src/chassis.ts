@@ -3,6 +3,7 @@ import {PHYSICAL} from './specs/physical.ts';
 import {frontPortNumber} from './panels.ts';
 import {activityHz,disabledPort,ledFamily,linkColour} from './ledBehavior.ts';
 import * as T from 'three';
+import {rebatch,unbatch,rebatchRack,unbatchRack} from './batch.ts';
 import {applianceModels,deviceModelLabel,internalAssemblies,realPortName,references,type InternalPartInfo,type Reference} from './references.ts';
 import type {Board,Device,Kind} from './board.ts';
 import {basePorts,carrier,deviceUnits,portMedium,ports,isShelf} from './board.ts';
@@ -552,7 +553,12 @@ function buildPlug(plug:T.Group,v:PortView){
 }
 
 /** Swap LED materials and rebuild plug groups in place from per-slot views. */
+/** Refresh LEDs and plugs; a batched device (batch.ts) is re-batched so the merged draw matches. */
 export function applyPortViews(root:T.Object3D,views:ReadonlyMap<string,PortView>){
+ if(root.userData.wantBatch){unbatch(root);applyPortViewsRaw(root,views);if(!root.userData.posing)rebatch(root);return;}
+ applyPortViewsRaw(root,views);
+}
+function applyPortViewsRaw(root:T.Object3D,views:ReadonlyMap<string,PortView>){
  const plugs:T.Group[]=[];
  root.traverse(o=>{
   const L=o.userData?.portLed as {slot:string;role:'link'|'act'|'poe'}|undefined;
@@ -1184,6 +1190,8 @@ const isAncestor=(a:T.Object3D,o:T.Object3D)=>{for(let c=o.parent;c;c=c.parent)i
 export function worldPerMetre(root:T.Object3D):number{let k=root.userData?.worldPerM as number|undefined;if(!k)root.traverse(o=>{if(!k&&o.userData?.worldPerM)k=o.userData.worldPerM as number;});if(k){const s=new T.Vector3();root.getWorldScale(s);return k*s.x;}const b=new T.Box3().setFromObject(root);return b.isEmpty()?1:Math.max(1e-6,(b.max.x-b.min.x)/.44);}
 /** Show a pose: move the part pose.out metres along its insertion axis, rotate its latch, set its LED. null resets. */
 export function applySwapPose(root:T.Object3D,p:Pick<SwapPose,'part'|'slot'>&{pose:SwapPose['pose']|null}):number{
+ // the posed part moves for real: draw this device unbatched while a pose is applied
+ if(!root.userData.posing&&(root.userData.wantBatch||root.userData.batchRoot)){if(root.userData.batchRoot)unbatchRack(root.userData.batchRoot as T.Object3D);unbatch(root);root.userData.posing=true;}
  const {objects,axis}=swapTargets(root,p.part,p.slot),k=worldPerMetre(root),out=p.pose?p.pose.out:0;
  // The axis is a world direction; convert to each object's parent space.
  for(const o of objects){
@@ -1196,7 +1204,7 @@ export function applySwapPose(root:T.Object3D,p:Pick<SwapPose,'part'|'slot'>&{po
    if(p.pose?.led&&ch instanceof T.Mesh&&/LED/i.test(ch.name)&&ch.material instanceof T.MeshStandardMaterial){if(!ch.userData.ownMat){ch.material=ch.material.clone();ch.userData.ownMat=true;}ch.material.emissive.setHex(LED_HEX3[p.pose.led]);ch.material.emissiveIntensity=p.pose.led==='off'?0:1.2;ch.material.color.setHex(p.pose.led==='off'?0x2a2f33:LED_HEX3[p.pose.led]);}
   });
  }
- return objects.length;
+ root.updateMatrixWorld(true);return objects.length;
 }
 /** Swappable part under a raycast hit (walks up to the tagged group). */
 export function swapPartAt(o:T.Object3D|null):{part:SwapPart;slot:string}|undefined{
@@ -1209,4 +1217,5 @@ export function swapPartAt(o:T.Object3D|null):{part:SwapPart;slot:string}|undefi
  }
 }
 /** Put every posed part back where it was built (positions and latch angles). */
-export function resetSwapPoses(root:T.Object3D){root.traverse(o=>{const u=o.userData;if(u?.swapBase){o.position.copy(u.swapBase as T.Vector3);delete u.swapBase;}if(u?.latchBase!==undefined){o.rotation.x=u.latchBase as number;o.rotation.z=0;delete u.latchBase;}});}
+export function resetSwapPoses(root:T.Object3D){resetSwapPosesRaw(root);if(root.userData.posing){delete root.userData.posing;if(root.userData.wantBatch)rebatch(root);if(root.userData.batchRoot)rebatchRack(root.userData.batchRoot as T.Object3D);}}
+function resetSwapPosesRaw(root:T.Object3D){root.traverse(o=>{const u=o.userData;if(u?.swapBase){o.position.copy(u.swapBase as T.Vector3);delete u.swapBase;}if(u?.latchBase!==undefined){o.rotation.x=u.latchBase as number;o.rotation.z=0;delete u.latchBase;}});root.updateMatrixWorld(true);}

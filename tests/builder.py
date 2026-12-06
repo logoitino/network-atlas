@@ -304,7 +304,11 @@ def library(page):
  assert n>=20,n
  devs=snap()['devices'];assert len(devs)==n,(len(devs),n,page.locator('.hud-status').last.inner_text(),sorted(d.get('modelKey') or d.get('reference') or '' for d in devs))
  assert len({(d['kind'],d.get('modelKey') or d.get('reference')) for d in devs})==n
- expect(page.locator('[data-device] .faceplate')).to_have_count(n)
+ # v32: big boards cull off-screen gear and draw a far-LOD outline when the whole map is in view — fit first, then
+ # every device is on the map (full faceplate or far outline)
+ click('Fit map');page.wait_for_timeout(1200)
+ print('DBG',page.evaluate("()=>{const s=document.querySelector('svg.builder-diagram');return [s.getAttribute('viewBox'),document.querySelectorAll('[data-device]').length]}"),[ (d['name'],d['x'],d['y'],d.get('stackOn')) for d in snap()['devices'] if not page.locator(f'[data-device="{d["id"]}"]').count()][:6])
+ expect(page.locator('[data-device]:has(.faceplate, .far-face)')).to_have_count(n)
  # rendered gear never overlaps on the map
  boxes=page.locator('[data-device] > [role=button][aria-label^="Select "]').evaluate_all('els=>els.map(e=>{const r=e.getBoundingClientRect();return [r.left,r.top,r.right,r.bottom,e.getAttribute("aria-label")]})')
  for a in range(len(boxes)):

@@ -1,4 +1,5 @@
 import * as T from 'three';
+import {rebatch,lodTier} from './batch.ts';
 import {CABLE_STYLE,CABLE_TYPES,type CableType} from './cabling.ts';
 import {servicePorts,serviceCables} from './service.ts';
 import {CABLE_SPEC,minBendM} from './cableSpec.ts';
@@ -59,6 +60,8 @@ export function sceneAppliance(d:Device,b:Board):SceneAppliance{
   for(const p of sp){const m=new T.Mesh(SVC_GEO,HIDDEN);m.name=`service socket ${p.port}`;const fx=(p.face==='rear'?-p.x:p.x)/W+.5,fy=p.y/H+.5;
    m.position.set(box.min.x+fx*(box.max.x-box.min.x),box.max.y-fy*(box.max.y-box.min.y),p.face==='front'?box.max.z:box.min.z);m.userData.serviceSocket=p.port;m.raycast=()=>{};mesh.add(m);service.set(p.port,{mesh:m,side:p.face});}}}
  mergeStatic(mesh,new Set([...ordered.values(),...service.values()].map(s=>s.mesh)));
+ // draw-call batching: parts stay pickable/poseable, drawn through one merged mesh per material (batch.ts)
+ mesh.userData.wantBatch=true;rebatch(mesh);
  return {mesh,sockets:ordered,...(service.size?{service}:{})};
 }
 
@@ -75,16 +78,16 @@ export function mergeStatic(root:T.Object3D,keep:ReadonlySet<T.Object3D>=new Set
  root.updateMatrixWorld(true);const inv=root.matrixWorld.clone().invert(),groups=new Map<string,T.Mesh[]>(),sockGroups=new Map<string,T.Mesh[]>();
  const matKey=(m:T.Material)=>{const s=m as T.MeshStandardMaterial;return `${m.type}|${s.color?.getHex()}|${s.emissive?.getHex()}|${s.emissiveIntensity}|${s.metalness}|${s.roughness}|${m.transparent}|${m.opacity}|${s.map?.uuid??''}|${m.side}|${m.depthWrite}`;};
  const insideOtherDevice=(o:T.Object3D)=>{for(let cur:T.Object3D|null=o;cur&&cur!==root;cur=cur.parent)if(cur.userData?.deviceId||cur.userData?.sharedBlob)return true;return false;};
- root.traverse(o=>{if(o instanceof T.Mesh&&!(o instanceof T.InstancedMesh)&&!Array.isArray(o.material)&&o.visible&&o.geometry.index&&!o.userData.cableId&&!keep.has(o)&&!keepSeparate(o)&&!insideOtherDevice(o)){const k=matKey(o.material);const l=groups.get(k);if(l)l.push(o);else groups.set(k,[o]);}
+ root.traverse(o=>{if(o instanceof T.Mesh&&!(o instanceof T.InstancedMesh)&&!Array.isArray(o.material)&&o.visible&&o.geometry.index&&!o.userData.cableId&&!keep.has(o)&&!keepSeparate(o)&&!insideOtherDevice(o)){const k=matKey(o.material)+'|'+lodTier(o);const l=groups.get(k);if(l)l.push(o);else groups.set(k,[o]);}
   // Socket bores keep their mesh (anchor, picking, highlight parent) but draw through the merged copy.
-  else if(o instanceof T.Mesh&&keep.has(o)&&!Array.isArray(o.material)&&o.geometry.index&&o.material!==HIDDEN){const k=matKey(o.material);(sockGroups.get(k)??sockGroups.set(k,[]).get(k)!).push(o);}});
+  else if(o instanceof T.Mesh&&keep.has(o)&&!Array.isArray(o.material)&&o.geometry.index&&o.material!==HIDDEN){const k=matKey(o.material)+'|'+lodTier(o);(sockGroups.get(k)??sockGroups.set(k,[]).get(k)!).push(o);}});
  for(const [k,list] of sockGroups){const l=groups.get(k);if(l)l.push(...list);else groups.set(k,[...list]);}
  let merged=0;
  for(const list of groups.values()){const mat=list[0].material as T.Material;
   if(list.length<2)continue;
   const geos=list.map(m=>{const g=m.geometry.clone();g.applyMatrix4(inv.clone().multiply(m.matrixWorld));for(const k of Object.keys(g.attributes))if(!['position','normal','uv'].includes(k))g.deleteAttribute(k);g.clearGroups();return g;});
   const out=mergeGeometries(geos,false);geos.forEach(g=>g.dispose());if(!out)continue;
-  const m=new T.Mesh(out,mat);m.name='merged static';m.castShadow=list[0].castShadow;m.receiveShadow=list[0].receiveShadow;root.add(m);
+  const m=new T.Mesh(out,mat);m.name='merged static';m.userData.lodTier=lodTier(list[0]);m.castShadow=list[0].castShadow;m.receiveShadow=list[0].receiveShadow;root.add(m);
   for(const x of list){if(keep.has(x)){x.userData.visualMat=x.material;x.material=HIDDEN;}else x.parent?.remove(x);}merged+=list.length;
  }
  return merged;

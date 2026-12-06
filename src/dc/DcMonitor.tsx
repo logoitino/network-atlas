@@ -1,6 +1,6 @@
 /* DCIM "Monitor" mode for the DC floor plan: simulated clock (play/pause, 1×–3600×), live telemetry, sparklines,
    alarms, per-rack drill-down (PDU phases, outlets, sensors, devices), power path, fault injection and the power plan. */
-import {useEffect,useMemo,useRef,useState} from 'react';
+import {useEffect,useMemo,useRef,useState,useDeferredValue} from 'react';
 import type {Board} from '../board.ts';
 import {facilityUnits,type FacilityUnit} from './units.ts';
 import {FacilityDevicePanel,FacilityList} from './DcFacility.tsx';
@@ -14,11 +14,15 @@ export type Sim={units:FacilityUnit[];unitHist:Map<string,number[]>;exc:Map<stri
 export const SPEEDS=[1,10,60,300,900,3600];
 const HIST=120;
 /** Simulation hook: advances simulated time on animation frames; recomputes telemetry ≤ 10×/s (each sample ≈ 1–8 ms on 40 racks). */
-export function useDcimSim(board:Board,siteId:string,enabled:boolean):Sim{
+export function useDcimSim(board:Board,siteId:string,enabled:boolean,o:{units?:boolean}={}):Sim{
+ const wantUnits=enabled&&(o.units??true);
  const [t,setT]=useState(14*3600),[playing,setPlaying]=useState(false),[speed,setSpeed]=useState(60),[faults,setFaults]=useState<Fault[]>([]),[,bump]=useState(0);
  const exc=useRef(new Map<string,Excursion>()),hist=useRef(new Map<string,{kW:number[];inlet:number[]}>()),facHist=useRef({kW:[] as number[],pue:[] as number[],inlet:[] as number[]}),ms=useRef(0),tRef=useRef(t),unitHist=useRef(new Map<string,number[]>());tRef.current=t;
- const tel=useMemo(()=>{const a=performance.now(),x=dcimTelemetry(board,siteId,{t,faults});ms.current=performance.now()-a;return x;},[board,siteId,t,faults]);
- const units=useMemo(()=>enabled?facilityUnits(board,siteId,tel):[],[board,siteId,tel,enabled]);
+ // scrubbing / playback: the clock and slider update at once; the telemetry sample follows as a deferred (interruptible) render
+ const tLag=useDeferredValue(t);
+ const tel=useMemo(()=>{const a=performance.now(),x=dcimTelemetry(board,siteId,{t:tLag,faults});ms.current=performance.now()-a;return x;},[board,siteId,tLag,faults]);
+ // facility units (panel readouts) are only built while their panel is open: the floor badges read telemetry directly
+ const units=useMemo(()=>wantUnits?facilityUnits(board,siteId,tel):[],[board,siteId,tel,wantUnits]);
  useEffect(()=>{if(!enabled)return;for(const r of tel.racks){const e=exc.current.get(r.slotId);if(!e)exc.current.set(r.slotId,{above27S:0,above32S:0,above35S:0,maxRateCph:0,lastC:r.inletC,lastT:tel.t});else{const dt=tel.t-e.lastT;if(dt>0&&dt<7200){if(r.inletC>27)e.above27S+=dt;if(r.inletC>32)e.above32S+=dt;if(r.inletC>35)e.above35S+=dt;const rate=Math.abs(r.inletC-e.lastC)/(dt/3600);if(dt>=30)e.maxRateCph=Math.max(e.maxRateCph,Math.round(rate*10)/10);}else if(dt<0){Object.assign(e,{above27S:0,above32S:0,above35S:0,maxRateCph:0});}e.lastC=r.inletC;e.lastT=tel.t;}}
   for(const r of tel.racks){const h=hist.current.get(r.slotId)??{kW:[],inlet:[]};h.kW.push(r.kW);h.inlet.push(r.inletC);if(h.kW.length>HIST){h.kW.shift();h.inlet.shift();}hist.current.set(r.slotId,h);}
   const f=facHist.current;f.kW.push(tel.facility.itKW);f.pue.push(tel.facility.pue);f.inlet.push(Math.max(0,...tel.racks.map(r=>r.inletC)));for(const k of ['kW','pue','inlet'] as const)if(f[k].length>HIST)f[k].shift();

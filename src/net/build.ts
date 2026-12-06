@@ -4,7 +4,7 @@
 import type {Board,Device,PortProfile} from '../board.ts';
 import {ports} from '../board.ts';
 import type {NetConfig,IfaceCfg,DhcpPool,Acl} from './types.ts';
-import {buildCtx,ifName,isHostDev,voiceOf,type Ctx,type Link} from './topology.ts';
+import {topoKey,buildCtx,ifName,isHostDev,voiceOf,type Ctx,type Link} from './topology.ts';
 import {flavorOf} from '../cli/common.ts';
 import {portProfile} from '../switching.ts';
 import {ifExtra} from './features.ts';
@@ -154,7 +154,7 @@ export function buildPlan(full:Board):{design:Design;designs:Design[];steps:Buil
   for(const cb of full.cables){if(ids.has(cb.a.device)&&prov.has(cb.b.device))ids.add(cb.b.device);if(ids.has(cb.b.device)&&prov.has(cb.a.device))ids.add(cb.a.device);}
   const view:Board=sites.length===1?full:{...full,devices:full.devices.filter(d=>ids.has(d.id)),cables:full.cables.filter(cb=>ids.has(cb.a.device)&&ids.has(cb.b.device))};
   // per-site plans are cached by the site's own content: an edit in one site of a world re-plans only that site
-  const key=JSON.stringify([view.devices,view.cables,(full as {netFaults?:unknown}).netFaults??null]);let pl=planCache.get(key);if(!pl){pl=planFor(view,full);planCache.set(key,pl);if(planCache.size>48)planCache.delete(planCache.keys().next().value!);}
+  const key=topoKey(view)+JSON.stringify((full as {netFaults?:unknown}).netFaults??null);let pl=planCache.get(key);if(!pl){pl=planFor(view,full);planCache.set(key,pl);if(planCache.size>48)planCache.delete(planCache.keys().next().value!);}
   out.push(pl);}
  const live=out.filter(p=>p.design.mode!=='none');
  return {design:live[0]?.design??out[0]?.design,designs:live.map(p=>p.design),steps:out.flatMap(p=>p.active?p.steps:[]),active:out.some(p=>p.active)};

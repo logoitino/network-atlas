@@ -5,7 +5,7 @@
    80 PLUS-style PSU efficiency, Magnus dew point); constants are noted where used. */
 import {deviceUnits,rackStandard,type Board,type Device} from '../board.ts';
 import {devicePower,powerProfile} from '../power.ts';
-import {fanBays,psuBays} from '../hardware.ts';
+import {fanBays,psuBays,withBoardCache} from '../hardware.ts';
 import {CDUS,LIQUID,CHILLERS,COOLING_TYPES,COOLING_UNITS,DISTRIBUTION,ECONOMISERS,GENERATORS,RACK_PDUS,TOPOLOGIES,UPS_UNITS,type RackPdu} from './catalog.ts';
 import {sp} from './setpoints.ts';
 import {allSlots,dcSite,tileCfmPerRack,labelOf,pdusPerSide,readDc,rowRect,slotCooling,upsUnitKW,type DcHall,type DcModel,type PlacedSlot} from './model.ts';
@@ -110,7 +110,26 @@ const outletVolts=(p:RackPdu)=>p.volts>300?Math.round(p.volts/Math.sqrt(3)):p.vo
 const deviceMaxCfm=(d:Device)=>Math.max(30,powerProfile(d).maxW*.16);
 
 // ───────────────────────────── core
-export function dcimTelemetry(board:Board,site:Site|string,o:DcimOpts):Telemetry{
+export function dcimTelemetry(board:Board,site:Site|string,o:DcimOpts):Telemetry{return withBoardCache(board,()=>telemetryCore(board,site,o));}
+/** Outlet layout of n rack PDUs per side (pure; cached by PDU model and count — it is the same every tick). */
+type Lay={key:string;all:{id:string;type:'C13'|'C19';phase:string}[];C13:{id:string;type:'C13'|'C19';phase:string}[];C19:{id:string;type:'C13'|'C19';phase:string}[];designPick:{id:string;type:'C13'|'C19';phase:string}[]};
+const layCache=new Map<string,Lay>();
+function outletLayout(pdu:RackPdu,n:number):Lay{
+ const k=`${pdu.key}|${pdu.model}|${pdu.c13}|${pdu.c19}|${pdu.phases}|${n}`;let l=layCache.get(k);if(l)return l;
+ const all=Array.from({length:n},(_,i)=>pduOutlets(pdu).map(o=>({...o,id:n>1?`${i+1}.${o.id}`:o.id}))).flat();
+ const pick:Lay['designPick']=[],seen=new Set<string>();for(const o2 of all.filter(x=>x.type==='C19').concat(all.filter(x=>x.type==='C13'))){const kk=`${o2.id.split('.')[0]}|${o2.phase}`;if(!seen.has(kk)){seen.add(kk);pick.push(o2);}}
+ l={key:k,all,C13:all.filter(x=>x.type==='C13'),C19:all.filter(x=>x.type==='C19'),designPick:pick};if(layCache.size>200)layCache.clear();layCache.set(k,l);return l;
+}
+/** Per-device static facts (power profile, PSU / fan bays, online state) cached across ticks: they only change when the
+    device's own fields change (checked with a cheap signature), not with simulated time. Mirrors power.ts devicePower. */
+type DevStatic={sig:string;prof:ReturnType<typeof powerProfile>;bays:ReturnType<typeof psuBays>;fan:ReturnType<typeof fanBays>;on:boolean;hashK:number};
+const devCache=new WeakMap<Device,DevStatic>();
+function devStatic(d:Device):DevStatic{
+ const sig=`${d.power}|${d.kind}|${d.modelKey}|${d.reference}|${d.pulledFan}|${d.psus}|${d.hw?JSON.stringify(d.hw):''}`,c=devCache.get(d);if(c&&c.sig===sig)return c;
+ const prof=powerProfile(d),bays=psuBays(d).filter(b=>!(b as {blank?:boolean}).blank),fan=fanBays(d),on=devicePower(d,{traffic:0}).actualW>0||(prof.typicalW===0&&prof.maxW===0?false:devicePower(d,{traffic:1}).actualW>0);
+ const v={sig,prof,bays,fan,on,hashK:.8+.4*hash(d.id)};devCache.set(d,v);return v;
+}
+function telemetryCore(board:Board,site:Site|string,o:DcimOpts):Telemetry{
  const s=typeof site==='string'?dcSite(board,site):site,m=readDc(s);
  const empty:Telemetry={t:o.t,util:0,racks:[],halls:[],crah:[],cdus:[],feeds:[],facility:{itKW:0,coolingKW:0,upsLossKW:0,distLossKW:0,lightingKW:0,facilityKW:0,pue:1,wueLPerKWh:0,outdoorC:outdoorC(o.t),economiserPct:0,ups:{model:'',units:0,loadPct:0,onBattery:false,runtimeMin:0,efficiency:0,healthPct:100,batteryAgeYears:0,blackout:false},generator:{units:0,running:false,loadKW:0,loadPct:0,fuelHours:0},utility:true},alarms:[]};
  if(!s||!m)return empty;
@@ -128,13 +147,14 @@ export function dcimTelemetry(board:Board,site:Site|string,o:DcimOpts):Telemetry
   // real PDU devices in the rack (src/service.ts): capacity per side = their input rating; outlets come from the power cords
   const pdu=real.length?((()=>{const a=real.filter(x=>pduFeed(x)==='A'),side=a.length?a:real,pm=PDU_MODELS[side[0].modelKey??'']!;return {...pduOf(p.slot.rackPdu),key:'real',vendor:'',model:side.map(x=>x.name).join(' + '),phases:3 as const,volts:pm.volts,kW:r2(side.reduce((t,x)=>t+(PDU_MODELS[x.modelKey??'']?.inputW??0),0)/1000)};})()):pduOf(p.slot.rackPdu);
   return {...(real.length?{real}:{}),p,n:real.length?1:pdusPerSide(p.slot),cool:slotCooling(p.slot,devs),devs:[...devs].sort((a,b)=>a.unit-b.unit),pdu,volts:outletVolts(pdu),outlets:[],dev:[],designW:devs.length?0:p.slot.kWDesign*1000*(.55+.45*util)};});
+ const designOut=new Map<string,OutletReading[]>();
  const electrical=(w:Work,lost:{A:boolean;B:boolean},throttle:Map<string,number>)=>{
-  const dual=Boolean(w.p.slot.powerFeedB),multi=(side:string)=>Array.from({length:w.n},(_,k)=>pduOutlets(w.pdu).map(o=>({...o,id:w.n>1?`${k+1}.${o.id}`:o.id}))).flat(),layout={A:multi('A'),B:dual?multi('B'):[]},used={A:0,B:0},outlets:OutletReading[]=[],devs:DeviceReading[]=[];
-  const take=(side:'A'|'B',type:'C13'|'C19')=>{const free=layout[side].filter(x=>x.type===type);const o2=free[used[side]%Math.max(1,free.length)]??layout[side][0];used[side]++;return o2;};
+  const dual=Boolean(w.p.slot.powerFeedB),lay=outletLayout(w.pdu,w.n),layout={A:lay.all,B:dual?lay.all:[]},used={A:0,B:0},outlets:OutletReading[]=[],devs:DeviceReading[]=[];
+  const take=(side:'A'|'B',type:'C13'|'C19')=>{if(side==='B'&&!dual)return layout.B[0];const free=lay[type];const o2=free[used[side]%Math.max(1,free.length)]??lay.all[0];used[side]++;return o2;};
   const orv3=w.p.slot.rackId?rackStandard(rackById.get(w.p.slot.rackId))==='orv3':false;
   for(const d of w.devs){
-   const prof=powerProfile(d),u=clamp(o.traffic?.[d.id]??util*(.8+.4*hash(d.id)),0,1),base=devicePower(d,{traffic:u}),th=throttle.get(d.id)??1;
-   const bays=psuBays(d).filter(b=>!(b as {blank?:boolean}).blank),fan=fanBays(d),fanFail=failedFan.get(d.id);
+   const st=devStatic(d),prof=st.prof,u=clamp(o.traffic?.[d.id]??util*st.hashK,0,1),base={actualW:st.on?Math.round((prof.typicalW+(prof.maxW-prof.typicalW)*u)*10)/10:0},th=throttle.get(d.id)??1;
+   const bays=st.bays,fan=st.fan,fanFail=failedFan.get(d.id);
    const busbar=prof.feed==='busbar'||(orv3&&prof.feed==='none'&&d.kind==='power');
    let drawW=base.actualW*th;const psuR:PsuReading[]=[];let online=base.actualW>0;
    const cords=w.real?psuFeeds(board,d):undefined,cordOf=(slot:number)=>cords?.find(c=>c.psu===slot);
@@ -153,27 +173,29 @@ export function dcimTelemetry(board:Board,site:Site|string,o:DcimOpts):Telemetry
      psuR.push({slot:inputs.indexOf(f)+1,feed:f,phase:out?.phase??'L1',outlet:out?`${f}:${out.id}`:'',ok:alive.includes(f),outW:r1(share),inW:r1(inW),amps:r2(inW/w.volts),volts:w.volts,pf:.99,eff,loadPct:0,ratingW:0});
      if(out)outlets.push({id:`${f}:${out.id}`,type:'C19',phase:out.phase,feed:f,device:d.id,watts:r1(inW),amps:r2(inW/w.volts)});}
    }
-   const bad=fan.filter(f=>!f.ok).length+(fanFail?1:0),fans=fan.map(f=>{const okf=f.ok&&f.slot!==fanFail,pct=okf&&online?clamp(30+u*30+(bad?40:0),30,100):0;return {slot:f.slot,ok:okf,pct:r0(pct),rpm:r0(pct/100*(deviceUnits(d)<=1?18000:deviceUnits(d)<=2?13000:9000))};});
+   const bad=fan.filter(f=>!f.ok).length+(fanFail?1:0),du=deviceUnits(d),maxRpm=du<=1?18000:du<=2?13000:9000,fans=fan.map(f=>{const okf=f.ok&&f.slot!==fanFail,pct=okf&&online?clamp(30+u*30+(bad?40:0),30,100):0;return {slot:f.slot,ok:okf,pct:r0(pct),rpm:r0(pct/100*maxRpm)};});
    devs.push({id:d.id,name:d.name,rackId:d.rack,unit:d.unit,online,throttled:th<1,shutdown:false,util:r2(u),drawW:r1(drawW),psus:psuR,inletC:0,exhaustC:0,cpuC:0,asicC:0,fans,alarms:[]});
   }
   // design-only positions (no devices): one virtual 2-cord load
-  if(!w.devs.length&&w.designW>0){const inputs:('A'|'B')[]=dual?['A','B']:['A'],alive=inputs.filter(f=>!lost[f]);
-   for(const f of inputs){const pick:{id:string;type:'C13'|'C19';phase:string}[]=[],seen=new Set<string>();
-    for(const o2 of layout[f].filter(x=>x.type==='C19').concat(layout[f].filter(x=>x.type==='C13'))){const k=`${o2.id.split('.')[0]}|${o2.phase}`;if(!seen.has(k)){seen.add(k);pick.push(o2);}}
+  // (identical positions share one immutable outlet list per sample: same layout, design load, feeds and losses)
+  if(!w.devs.length&&w.designW>0){const dk=`${lay.key}|${dual}|${lost.A}|${lost.B}|${w.designW}|${w.volts}`,hit=designOut.get(dk);if(hit){w.outlets=hit;w.dev=devs;return;}
+   const inputs:('A'|'B')[]=dual?['A','B']:['A'],alive=inputs.filter(f=>!lost[f]);
+   for(const f of inputs){const pick=lay.designPick;
     const share=alive.includes(f)?w.designW/Math.max(1,alive.length)/Math.max(1,pick.length):0;
-    for(const o2 of pick)outlets.push({id:`${f}:${o2.id}`,type:o2.type,phase:o2.phase,feed:f,watts:r1(share/.95),amps:r2(share/.95/w.volts)});}}
+    for(const o2 of pick)outlets.push({id:`${f}:${o2.id}`,type:o2.type,phase:o2.phase,feed:f,watts:r1(share/.95),amps:r2(share/.95/w.volts)});}
+   designOut.set(dk,outlets);}
   w.outlets=outlets;w.dev=devs;
  };
  const noThrottle=new Map<string,number>();
  const hallLost=(h:DcHall)=>({A:lostSide(h.id,'A'),B:lostSide(h.id,'B')});
  for(const w of work)electrical(w,hallLost(w.p.hall),noThrottle);
  // floor PDU loading, failover and breaker trips (a surviving side > 100 % trips its breaker)
- const feedLoad=()=>{const map=new Map<string,number>();for(const w of work)for(const ol of w.outlets){const id=ol.feed==='A'?w.p.slot.powerFeedA:w.p.slot.powerFeedB;if(id)map.set(id,(map.get(id)??0)+ol.watts/1000);}return map;};
+ const feedLoad=()=>{const map=new Map<string,number>();for(const w of work){let a=0,b2=0;for(const ol of w.outlets){if(ol.feed==='A')a+=ol.watts;else b2+=ol.watts;}const ia=w.p.slot.powerFeedA,ib=w.p.slot.powerFeedB;if(ia&&a)map.set(ia,(map.get(ia)??0)+a/1000);if(ib&&b2)map.set(ib,(map.get(ib)??0)+b2/1000);}return map;};
  let fl=feedLoad();const tripped=new Set<string>(),tripPct=new Map<string,number>();
  for(const h of m.halls)for(const p of h.pdus){const cap=(DISTRIBUTION.find(x=>x.key===p.model)?.kva??300)*.9,kw=fl.get(p.id)??0;if(kw>cap){tripped.add(p.id);tripPct.set(p.id,r0(kw/cap*100));}}
  // rack PDU breaker (nameplate = derated kW / 0.8)
  const rackTrip=new Set<string>();
- for(const w of work)for(const side of ['A','B'] as const){const kw=w.outlets.filter(x=>x.feed===side).reduce((a,x)=>a+x.watts,0)/1000;if(kw>w.pdu.kW*w.n/.8+1e-6)rackTrip.add(`${w.p.slot.id}:${side}`);}
+ for(const w of work){let a=0,b2=0;for(const x of w.outlets){if(x.feed==='A')a+=x.watts;else b2+=x.watts;}const lim=w.pdu.kW*w.n/.8+1e-6;if(a/1000>lim)rackTrip.add(`${w.p.slot.id}:A`);if(b2/1000>lim)rackTrip.add(`${w.p.slot.id}:B`);}
  if(tripped.size||rackTrip.size){for(const w of work){const base=hallLost(w.p.hall);
   const lost={A:base.A||tripped.has(w.p.slot.powerFeedA)||rackTrip.has(`${w.p.slot.id}:A`),B:base.B||Boolean(w.p.slot.powerFeedB&&tripped.has(w.p.slot.powerFeedB))||rackTrip.has(`${w.p.slot.id}:B`)};
   if(lost.A!==base.A||lost.B!==base.B)electrical(w,lost,noThrottle);}fl=feedLoad();}
@@ -251,8 +273,9 @@ export function dcimTelemetry(board:Board,site:Site|string,o:DcimOpts):Telemetry
  if(throttle.size){work.forEach((w,i)=>{if(!w.devs.some(d=>throttle.has(d.id)))return;const keepShut=new Set(w.dev.filter(d=>d.shutdown).map(d=>d.id)),keepAl=new Map(w.dev.map(d=>[d.id,d.alarms]));
   const base=hallLost(w.p.hall);electrical(w,{A:base.A||tripped.has(w.p.slot.powerFeedA),B:base.B||Boolean(w.p.slot.powerFeedB&&tripped.has(w.p.slot.powerFeedB))},throttle);
   th[i]=thermal(w);for(const d of w.dev){if(keepShut.has(d.id)){d.shutdown=true;d.online=false;d.drawW=0;}d.alarms=[...new Set([...(keepAl.get(d.id)??[]),...d.alarms])];}});fl=feedLoad();}
- work.forEach((w,i)=>{const x=th[i],ph=(side:'A'|'B')=>{const names=w.pdu.phases===1?['L1-L2']:w.pdu.volts<300?['L1-L2','L2-L3','L3-L1']:['L1','L2','L3'];return names.map(n=>w.outlets.filter(o2=>o2.feed===side&&o2.phase===n).reduce((a,o2)=>a+o2.watts,0)/1000);};
-  const pA=ph('A'),pB=ph('B'),amps=(p:number[])=>p.map(k=>r1(k*1000/w.volts));
+ work.forEach((w,i)=>{const x=th[i],names=w.pdu.phases===1?['L1-L2']:w.pdu.volts<300?['L1-L2','L2-L3','L3-L1']:['L1','L2','L3'],acc={A:names.map(()=>0),B:names.map(()=>0)};
+  for(const o2 of w.outlets){const k=names.indexOf(o2.phase);if(k>=0)acc[o2.feed][k]+=o2.watts/1000;}
+  const pA=acc.A,pB=acc.B,amps=(p:number[])=>p.map(k=>r1(k*1000/w.volts));
   const fA=pA.reduce((a,b)=>a+b,0),fB=pB.reduce((a,b)=>a+b,0),risk:RackReading['risk']=x.inlet>ASHRAE_ALARM.A2C?'A2':x.inlet>ASHRAE_ALARM.A1C?'A1':x.inlet>ASHRAE_ALARM.recommendedC?'warn':'ok';
   const psuL=w.dev.flatMap(d=>d.psus.filter(p=>p.ok&&p.ratingW>0)),thd=psuL.length?psuL.reduce((a,p)=>a+thdOf(p.loadPct/100)*p.inW,0)/Math.max(1,psuL.reduce((a,p)=>a+p.inW,0)):thdOf(.45);
   rackOut.push({recircC:x.recirc,blankingMissing:x.blankMissing,thdiPct:r1(thd),rackId:w.p.slot.rackId??'',slotId:w.p.slot.id,label:w.p.slot.label??w.p.slot.id,hallId:w.p.hall.id,row:w.p.row.name,kW:r2(fA+fB),feedKW:{A:r2(fA),B:r2(fB)},phaseKW:{A:pA.map(r2),B:pB.map(r2)},phaseAmps:{A:amps(pA),B:amps(pB)},

@@ -3,6 +3,7 @@
    routing/ECMP rules as ping. Capacity sharing: UDP/ICMP are greedy (excess dropped proportionally),
    TCP backs off to a max-min fair share of what is left. */
 import type {Board,Device} from '../board.ts';
+import {cableLength as cableLenModel} from '../path/lengths.ts';
 import {at} from '../board.ts';
 import {deviceOnline,withBoardCache} from '../hardware.ts';
 import {portStat} from '../portTelemetry.ts';
@@ -149,7 +150,7 @@ function simRaw(board:Board,flows0:Flow[]):TrafficResult{
  }
  for(const r of resMap.values())r.tcp=r.flows.filter(i=>flows[i].proto==='tcp').reduce((s,i)=>s+(alloc.get(i)??0),0);
  const util=(r:Res)=>(r.udp+r.tcp)/r.cap;
- const lenOf=(l:Link)=>{let m=meta.get(l.id);if(!m){let lenM=2;try{lenM=portStat(board,l.a.dev,l.a.port).lengthM??2;}catch{lenM=2;}m={lenM};meta.set(l.id,m);}return m.lenM;};
+ const lenOf=(l:Link)=>{let m=meta.get(l.id);if(!m){let lenM=2;try{const cb=board.cables.find(x=>x.id===l.cables[0]);lenM=cb?(()=>{const L=cableLenModel(board,cb);return cb.media==='copper'&&(!cb.type||cb.type.startsWith('cat'))?L.premisesM:L.meters;})():2; /* same rule as portStat.lengthM */}catch{lenM=2;} /* only the length: portStat also walks MAC tables */m={lenM};meta.set(l.id,m);}return m.lenM;};
  const queue=(u:number)=>u<=1?10*u**4:Math.min(250,10+60*(u-1));
  const out:FlowResult[]=traced.map((t,i)=>{const f=flows[i];
   if(!t.ok)return {id:f.id,ok:false,reason:t.reason,path:t.path,hops:t.routed,latencyMs:0,jitterMs:0,lossPct:100,deliveredMbps:0};

@@ -1,7 +1,7 @@
 /* 2D data-center floor-plan builder: halls on a 600 mm tile grid, cabinet rows with cold/hot aisles and containment,
    cages, CRAH units, PDUs/busway, overhead trays and fibre raceway, trunks, MMR carriers; layers for power, cooling,
    cabling, airflow heat map and weight. Labels are drawn in screen pixels so they stay a constant size at any zoom. */
-import {useEffect,useMemo,useRef,useState,type PointerEvent as RPE,type ReactNode} from 'react';
+import {useEffect,useLayoutEffect,useMemo,useRef,useState,useSyncExternalStore,type PointerEvent as RPE,type ReactNode} from 'react';
 import type {Board} from '../board.ts';
 import {CABINETS,CABINET_KEYS,COOLING_TYPES,COOLING_UNITS,TOPOLOGIES,TRAYS,TRAY_FILL_MAX_PCT,type CoolingType,type Topology,type TrayKind} from './catalog.ts';
 import {perfTilesOf,setPerfTiles,setHallCooling,cabinetDrop,cabinetOf,placeCabinet,serviceZone,type CabinetDrop,labelOf,crahRect,addCage,addDcSite,addRow,adoptBoardRacks,allSlots,autoRouteTrunks,calc,dcSite,ensureDc,issues,placeUnit,readDc,rowRect,setRedundancy,withDc,COLD_AISLE_M,HOT_AISLE_M,
@@ -9,6 +9,7 @@ import {perfTilesOf,setPerfTiles,setHallCooling,cabinetDrop,cabinetOf,placeCabin
 import {ClockBar,MonitorPanel,faultKey,faultLabel,useDcimSim} from './DcMonitor.tsx';
 import {CablingTab,FacilityTab} from './DcPanels.tsx';
 import {BringupPanel} from './DcBringup.tsx';
+import {springStep} from './motion.ts';
 import {DcAirflow} from './DcAirflow.tsx';
 import {DcBuildSeq} from './DcBuildSeq.tsx';
 import {DcCoach} from './DcCoach.tsx';
@@ -65,6 +66,12 @@ function DcEditor({board,siteId,model,onChange,onOpenRack,onOpenDevice,render3D,
  const [sel,setSel]=useState<string|undefined>();
  const [hallId,setHallId]=useState(model.halls[0]?.id);
  const [view,setView]=useState({s:24,x:20,y:20});
+ // pan / zoom gestures: compositor-only CSS transform of the drawn layers while the gesture runs, one React render on commit
+ const gest=useRef<{base:{s:number;x:number;y:number};cur:{s:number;x:number;y:number};timer?:number}|null>(null);
+ const layersOf=()=>{const el=svgRef.current;return el?[el,...Array.from(el.parentElement?.querySelectorAll<HTMLElement>('.dc-airflow')??[])]:[];};
+ const paintGesture=()=>{const g=gest.current;if(!g)return;const k=g.cur.s/g.base.s,tx=g.cur.x-g.base.x*k,ty=g.cur.y-g.base.y*k;for(const el of layersOf()){(el as HTMLElement|SVGSVGElement).style.transformOrigin='0 0';(el as HTMLElement|SVGSVGElement).style.transform=`translate(${tx}px,${ty}px) scale(${k})`;}};
+ const commitGesture=()=>{const g=gest.current;if(!g)return;clearTimeout(g.timer);gest.current=null;if(g.cur.s===g.base.s&&g.cur.x===g.base.x&&g.cur.y===g.base.y){for(const el of layersOf())(el as HTMLElement).style.transform='';return;}setView(g.cur);};
+ useLayoutEffect(()=>{if(!gest.current)for(const el of layersOf())(el as HTMLElement).style.transform='';},[view]); // eslint-disable-line react-hooks/exhaustive-deps
  const [drag,setDrag]=useState<{start:Pt;cur:Pt;pan?:{x:number;y:number;cx:number;cy:number}}|undefined>();
  const [trayPts,setTrayPts]=useState<Pt[]>([]);
  const [trayKind,setTrayKind]=useState<TrayKind>('fibre-raceway');
@@ -73,12 +80,12 @@ function DcEditor({board,siteId,model,onChange,onOpenRack,onOpenDevice,render3D,
  const [show3D,setShow3D]=useState(false),[unitSel,setUnitSel]=useState<string|undefined>();
  const [notice,setNotice]=useState('');
  const [mode,setMode]=useState<'design'|'monitor'|'bringup'>('design');
- const sim0=useDcimSim(board,siteId,mode==='monitor'),sim={...sim0,addFault:(f:import('./dcim.ts').Fault)=>{const dup=sim0.faults.some(y=>faultKey(y)===faultKey(f));sim0.addFault(f);onMessage?.(dup?`Already active: ${faultLabel(f,board,sim0,id=>labelOf(model,id))}.`:`Fault injected: ${faultLabel(f,board,sim0,id=>labelOf(model,id))} — press ▶ to watch the response.`);},clearFaults:()=>{sim0.clearFaults();onMessage?.('All faults cleared.');}},live=mode==='monitor'?new Map(sim.tel.racks.map(r=>[r.slotId,r])):undefined;
+ const [panelBy,setPanelBy]=useState<Record<string,boolean>>({design:false,monitor:false,bringup:true}),[toolsOpen,setToolsOpen]=useState(false);
+ const sim0=useDcimSim(board,siteId,mode==='monitor',{units:panelBy.monitor??false}),sim={...sim0,addFault:(f:import('./dcim.ts').Fault)=>{const dup=sim0.faults.some(y=>faultKey(y)===faultKey(f));sim0.addFault(f);onMessage?.(dup?`Already active: ${faultLabel(f,board,sim0,id=>labelOf(model,id))}.`:`Fault injected: ${faultLabel(f,board,sim0,id=>labelOf(model,id))} — press ▶ to watch the response.`);},clearFaults:()=>{sim0.clearFaults();onMessage?.('All faults cleared.');}},live=mode==='monitor'?new Map(sim.tel.racks.map(r=>[r.slotId,r])):undefined;
  const [legendOpen,setLegendOpen]=useState(false);
- const [buildSeq,setBuildSeq]=useState(false),[dragCab,setDragCab]=useState<{cab:string;ghost?:CabinetDrop;at?:Pt}|undefined>();
+ const [buildSeq,setBuildSeq]=useState(false),[dragCab,setDragCab]=useState<{cab:string}|undefined>(),ghost=useRef(makeStore<GhostState>(undefined)).current,hover=useRef(makeStore<{id:string;press:boolean}|undefined>(undefined)).current;
  const reduced=useMemo(()=>typeof matchMedia!=='undefined'&&matchMedia('(prefers-reduced-motion: reduce)').matches,[]);
  // the floor plan gets the space by default: side panels open on demand (Bring-up keeps its checklist open)
- const [panelBy,setPanelBy]=useState<Record<string,boolean>>({design:false,monitor:false,bringup:true}),[toolsOpen,setToolsOpen]=useState(false);
  const panelOpen=panelBy[mode]??false,setPanelOpen=(v:boolean|((x:boolean)=>boolean))=>setPanelBy(o=>({...o,[mode]:typeof v==='function'?v(o[mode]??false):v}));
  const svgRef=useRef<SVGSVGElement>(null);
  const hall=model.halls.find(h=>h.id===hallId)??model.halls[0];
@@ -96,15 +103,17 @@ function DcEditor({board,siteId,model,onChange,onOpenRack,onOpenDevice,render3D,
   if(tool==='crah'||tool==='rpp'){const h=hallAt(p);if(!h){setNotice('Click inside a hall.');return;}const r=placeUnit(board,siteId,h.id,tool,p);if(r.ok){change(r.board,r.msg);setNotice(r.msg);}else setNotice(r.msg);}
   if(tool==='tray')setTrayPts(t=>[...t,p]);
  };
- const move=(e:RPE<SVGSVGElement>)=>{if(!drag)return;if(drag.pan){setView(v=>({...v,x:drag.pan!.x+e.clientX-drag.pan!.cx,y:drag.pan!.y+e.clientY-drag.pan!.cy}));return;}setDrag({...drag,cur:toM(e)});};
- const up=()=>{if(!drag)return;const d=drag;setDrag(undefined);if(d.pan)return;
+ const move=(e:RPE<SVGSVGElement>)=>{if(!drag&&!dragCab){const id=(e.target as Element).closest?.('.dc-cab')?.getAttribute('data-slot')??undefined,h=hover.get();if((h?.id)!==id)hover.set(id?{id,press:false}:undefined);}if(!drag)return;if(hover.get())hover.set(undefined);if(drag.pan){const dx=e.clientX-drag.pan.cx,dy=e.clientY-drag.pan.cy;if(!gest.current){if(Math.hypot(dx,dy)<3)return;gest.current={base:view,cur:view};}gest.current.cur={s:view.s,x:drag.pan.x+dx,y:drag.pan.y+dy};paintGesture();return;}setDrag({...drag,cur:toM(e)});};
+ const up=()=>{if(!drag)return;const d=drag;setDrag(undefined);if(d.pan){commitGesture();return;}
   const r:Rect={x:Math.min(d.start[0],d.cur[0]),y:Math.min(d.start[1],d.cur[1]),w:Math.abs(d.cur[0]-d.start[0]),d:Math.abs(d.cur[1]-d.start[1])};if(r.w<1.2||r.d<1.2)return;
   if(tool==='hall'){const id=`hall-${model.halls.length+1}-${Date.now().toString(36)}`;change(withDc(board,siteId,m=>{m.halls.push({id,name:`Data Hall ${m.halls.length+1}`,x:r.x,y:r.y,w:r.w,d:r.d,ceilingM:5.5,containment:'hot',coolingType:'crah-slab',rows:[],cages:[],crah:[],trays:[{id:`tray-fibre-spine-${id}`,kind:'fibre-raceway',path:[[r.x+2.4,r.y+.9],[r.x+2.4,r.y+r.d-.9]],widthMm:600,fillPct:5}],pdus:[{id:`${id}-pdu-a`,model:'pdu-300',side:'A',x:r.x+.4,y:r.y+r.d/2,kind:'pdu'},...(TOPOLOGIES[m.electrical.topology].feeds===2?[{id:`${id}-pdu-b`,model:'pdu-300',side:'B' as const,x:r.x+r.w-1.2,y:r.y+r.d/2,kind:'pdu' as const}]:[])],busways:[]});}),`Drew a ${r.w.toFixed(1)} × ${r.d.toFixed(1)} m hall.`);setHallId(id);setTool('select');}
   if(tool==='cage'){const h=hallAt([r.x+r.w/2,r.y+r.d/2]);if(!h)return;const n=(h.cages?.length??0)+1;change(addCage(board,siteId,h.id,{name:`Cage ${n}`,tenant:`Tenant ${String.fromCharCode(64+n)}`,rect:r,doorSide:'south'}),`Added cage ${n} in ${h.name}.`);setTool('select');}
  };
  const finishTray=()=>{if(trayPts.length<2){setTrayPts([]);return;}const h=hallAt(trayPts[0])??hall;const pts=trayPts.map((p,i)=>i?[p[0],trayPts[i-1][1]===p[1]||trayPts[i-1][0]===p[0]?p[1]:p[1]] as Pt:p);
   change(withDc(board,siteId,m=>{m.halls.find(x=>x.id===h.id)!.trays.push({id:`tray-${trayKind}-${Date.now().toString(36)}`,kind:trayKind,path:pts,widthMm:TRAYS[trayKind].widthsMm[1]??TRAYS[trayKind].widthsMm[0],fillPct:0});}),`Drew ${TRAYS[trayKind].label}.`);setTrayPts([]);};
- const wheel=(e:React.WheelEvent)=>{const r=svgRef.current!.getBoundingClientRect(),mx=e.clientX-r.left,my=e.clientY-r.top,k=e.deltaY<0?1.15:1/1.15;setView(v=>{const s=Math.max(4,Math.min(120,v.s*k)),f=s/v.s;return {s,x:mx-(mx-v.x)*f,y:my-(my-v.y)*f};});};
+ const wheel=(e:React.WheelEvent)=>{const host=svgRef.current?.parentElement;if(!host)return;const o=host.getBoundingClientRect(),g=gest.current??(gest.current={base:view,cur:view}),k=e.deltaY<0?1.15:1/1.15;
+  // cursor in untransformed layer pixels (the layers sit at the host's origin); zoom about it in the live gesture view
+  const px=e.clientX-o.left,py=e.clientY-o.top,v=g.cur,s2=Math.max(4,Math.min(120,v.s*k)),f=s2/v.s;g.cur={s:s2,x:px-(px-v.x)*f,y:py-(py-v.y)*f};paintGesture();clearTimeout(g.timer);g.timer=window.setTimeout(commitGesture,140);};
  const fitTo=(b:Rect)=>{const el=svgRef.current;if(!el)return;const r=el.getBoundingClientRect(),top=mode==='monitor'?64:44,pad=24,left=insetLeft+pad,w=r.width-left-pad,s=Math.min(w/b.w,(r.height-top-pad)/b.d);setView({s,x:left+(w-b.w*s)/2-b.x*s,y:top+Math.min(40,(r.height-top-pad-b.d*s)/2)-b.y*s});};
  const bounds=(hs:DcHall[]):Rect=>{const x0=Math.min(...hs.map(h=>h.x)),y0=Math.min(...hs.map(h=>h.y)),x1=Math.max(...hs.map(h=>h.x+h.w)),y1=Math.max(...hs.map(h=>h.y+h.d));return {x:x0-.8,y:y0-1.4,w:x1-x0+1.6,d:y1-y0+2.2};};
  const fit=()=>hall&&fitTo(bounds([hall])),fitAll=()=>model.halls.length&&fitTo(bounds(model.halls)),fitSite=()=>fitTo({x:-1,y:-1,w:site.w+2,d:site.h+2});
@@ -131,10 +140,37 @@ function DcEditor({board,siteId,model,onChange,onOpenRack,onOpenDevice,render3D,
         {S(.6)>=18&&t.kind==='fibre-raceway'&&!t.id.includes('spine')&&(()=>{const row=h.rows.find(r=>t.id.endsWith(r.id));return <>{row?.racks.map((sl,i)=>{const rr=rowRect(row),cx=rr.x+(i+.5)*rr.w/row.racks.length;return <circle key={sl.id} cx={X(cx)} cy={Y(t.path[0][1])} r={3} className="dc-drop"><title>Fibre drop into {sl.label}: {((t.heightM??2.75)-cabinetOf(sl).heightMm/1000).toFixed(2)} m from raceway to cabinet top</title></circle>;})}
          {showLabels&&<text x={X(t.path[t.path.length-1][0])+4} y={Y(t.path[0][1])+3} textAnchor="start" className="dc-traylab">raceway {(t.heightM??2.75).toFixed(2)} m · ladder {((t.heightM??2.75)+.35).toFixed(2)} m</text>}</>;})()}</g>;})}
      </g>)}</>,[model,view,layers,c.trays,hall.id]); // static under-layer: not re-rendered on monitor ticks
- useEffect(()=>{if(!dragCab)return;const mv=(e:PointerEvent)=>{const el=svgRef.current;if(!el)return;const r=el.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom){setDragCab(d=>d&&{cab:d.cab});return;}
-   const at:Pt=[(e.clientX-r.left-view.x)/view.s,(e.clientY-r.top-view.y)/view.s],h=model.halls.find(x=>at[0]>=x.x&&at[0]<=x.x+x.w&&at[1]>=x.y&&at[1]<=x.y+x.d)??hall;setDragCab(d=>d&&{cab:d.cab,at,ghost:cabinetDrop(model,h.id,d.cab,at)});};
-  const upw=()=>{setDragCab(d=>{if(d?.ghost&&d.at){const h=model.halls.find(x=>d.at![0]>=x.x&&d.at![0]<=x.x+x.w&&d.at![1]>=x.y&&d.at![1]<=x.y+x.d)??hall;if(d.ghost.ok){const r=placeCabinet(board,siteId,h.id,d.cab,d.at,rowForm.kW);if(r.ok){change(r.board,r.msg);setNotice(r.msg);}else setNotice(r.msg);}else setNotice(d.ghost.reason);}else setNotice('');return undefined;});};
-  window.addEventListener('pointermove',mv);window.addEventListener('pointerup',upw,{once:true});return()=>{window.removeEventListener('pointermove',mv);window.removeEventListener('pointerup',upw);};},[dragCab?.cab,view,model,board]); // eslint-disable-line react-hooks/exhaustive-deps
+ // cabinet drag: the ghost lives in a tiny store (only <GhostSvg>/<GhostHint> re-render per move); one board write on drop
+ useEffect(()=>{if(!dragCab)return;let raf=0,pending:PointerEvent|undefined;
+  const compute=(e:PointerEvent)=>{const el=svgRef.current;if(!el)return;const r=el.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom){ghost.set(undefined);return;}
+   const at:Pt=[(e.clientX-r.left-view.x)/view.s,(e.clientY-r.top-view.y)/view.s],h=model.halls.find(x=>at[0]>=x.x&&at[0]<=x.x+x.w&&at[1]>=x.y&&at[1]<=x.y+x.d)??hall;ghost.set({cab:dragCab.cab,at,ghost:cabinetDrop(model,h.id,dragCab.cab,at)});};
+  const mv=(e:PointerEvent)=>{pending=e;if(!raf)raf=requestAnimationFrame(()=>{raf=0;if(pending)compute(pending);});};
+  const upw=(e:PointerEvent)=>{cancelAnimationFrame(raf);raf=0;compute(e);const d=ghost.get();ghost.set(undefined);setDragCab(undefined);
+   if(d?.ghost&&d.at){const h=model.halls.find(x=>d.at![0]>=x.x&&d.at![0]<=x.x+x.w&&d.at![1]>=x.y&&d.at![1]<=x.y+x.d)??hall;if(d.ghost.ok){const r=placeCabinet(board,siteId,h.id,d.cab,d.at,rowForm.kW);if(r.ok){change(r.board,r.msg);setNotice(r.msg);}else setNotice(r.msg);}else setNotice(d.ghost.reason);}else setNotice('');};
+  window.addEventListener('pointermove',mv);window.addEventListener('pointerup',upw,{once:true});return()=>{cancelAnimationFrame(raf);window.removeEventListener('pointermove',mv);window.removeEventListener('pointerup',upw);};},[dragCab?.cab,view,model,board]); // eslint-disable-line react-hooks/exhaustive-deps
+ // static cabinet layer: never depends on telemetry (Monitor paints heat + live readouts on the overlay canvas)
+ const isLive=mode==='monitor',issueKey=[...issueSlots].join(',');
+ const cabLayer=useMemo(()=>new Map(model.halls.map(h=>[h.id,<>
+            {h.rows.map(row=>{const rr=rowRect(row);return <g key={row.id}>
+       <text x={X(Math.min(rr.x,...(h.cdus??[]).filter(c=>c.row===row.name).map(c=>c.x)))-8} y={Y(rr.y+rr.d/2)+4} textAnchor="end" className="dc-rowlabel">{row.name}</text>
+       {row.racks.map(s=>{const rc=rackCalc.get(s.id)!,r=rc.rect,cab=CABINETS[s.cabinet],fill=layers.has('heat')&&!isLive?heat(rc.inletC):layers.has('weight')?weightCol(rc.floorKgM2,c.floorLimitKgM2):s.rackId?(cab?.standard==='orv3'?'#eef2ff':'#ffffff'):'#f1f5f9';
+        const fy=row.facing==='south'?r.y+r.d:r.y,flip=s.orientation==='front-hot';
+        return <g key={s.id} data-slot={s.id} className={`dc-cab${sel===s.id?' sel':''}${!isLive&&issueSlots.has(s.id)?' bad':''}${s.rackId?'':' planned'}`} onPointerDown={e=>{if(tool!=='select')return;e.stopPropagation();hover.set({id:s.id,press:true});setSel(s.id);}} onPointerUp={()=>hover.set({id:s.id,press:false})} onDoubleClick={()=>s.rackId&&onOpenRack(s.rackId)}>
+         <rect x={X(r.x)+.5} y={Y(r.y)+.5} width={Math.max(1,S(r.w)-1)} height={Math.max(1,S(r.d)-1)} fill={fill}/>
+         <rect x={X(r.x)+.5} y={Y(flip?(row.facing==='south'?r.y:r.y+r.d-.08):(row.facing==='south'?fy-.08:fy))} width={Math.max(1,S(r.w)-1)} height={Math.max(1.5,S(.08))} className="dc-front"/>
+         {s.cooling&&s.cooling!=='air'&&<circle cx={X(r.x+r.w/2)} cy={Y(r.y+r.d/2)} r={Math.max(2,S(.12))} className={`dc-liq ${s.cooling}`}/>}
+         {showLabels&&<text x={X(r.x+r.w/2)} y={Y(r.y+r.d/2)+(s.cooling&&s.cooling!=='air'?-S(.18):3)} textAnchor="middle" className="dc-cablabel">{s.label}</text>}
+         {showLabels&&S(r.w)>=44&&(isLive?null:layers.has('power')&&<text x={X(r.x+r.w/2)} y={Y(r.y+r.d/2)+13} textAnchor="middle" className="dc-cabsub">{Math.max(rc.kW,rc.designKW)} kW</text>)}
+         <title>{`${s.label} · ${cab?.model}\n${Math.max(rc.kW,rc.designKW)} kW · inlet ${rc.inletC} °C · ${rc.uUsed}/${rc.uTotal} U`}</title>
+        </g>;})}
+      </g>;})}
+</>])),[model,view,layers,sel,c,showLabels,tool,isLive,issueKey]); // eslint-disable-line react-hooks/exhaustive-deps
+ // unit readout badges straight from telemetry (no facility-unit build per tick)
+ const badges=useMemo(()=>{if(!live||S(.6)<10)return [];const t=sim.tel,out:{x:number;y:number;text:string;color:string}[]=[],col=(bad:boolean,warn:boolean)=>bad?'#ef4444':warn?'#f59e0b':'#22c55e';
+  for(const h of model.halls){for(const u of h.crah){const r=t.crah.find(x=>x.id===u.id),cr=crahRect(u);if(r)out.push({x:cr.x,y:cr.y,text:`${r.supplyC}°`,color:col(!r.ok,r.supplyC>27)});}
+   for(const cd of h.cdus??[]){const r=t.cdus.find(x=>x.id===cd.id);if(r)out.push({x:cd.x,y:cd.y,text:`${r.supplyC}°`,color:col(r.pumpsOk===0||r.leak,r.pumpsOk<r.pumps)});}
+   for(const p of h.pdus){const r=t.feeds.find(x=>x.id===p.id);if(r)out.push({x:p.x,y:p.y,text:`${r.pct}%`,color:col(r.lost||r.tripped,r.pct>80)});}}
+  return out;},[live,sim.tel,model,view.s]); // eslint-disable-line react-hooks/exhaustive-deps
  const rubber=drag&&!drag.pan?{x:Math.min(drag.start[0],drag.cur[0]),y:Math.min(drag.start[1],drag.cur[1]),w:Math.abs(drag.cur[0]-drag.start[0]),d:Math.abs(drag.cur[1]-drag.start[1])}:undefined;
  return <div className="dc-root">
   <div className={`dc-toolbar${toolsOpen?' open':' compact'}`}>
@@ -165,7 +201,7 @@ function DcEditor({board,siteId,model,onChange,onOpenRack,onOpenDevice,render3D,
   <div className="dc-body">
    <div className="dc-canvas" style={{['--dc-inset' as string]:`${insetLeft}px`}}>
     {buildSeq&&mode==='design'&&<DcBuildSeq board={board} model={model} hallId={hall.id} onClose={()=>setBuildSeq(false)}/>}{show3D&&render3D&&!buildSeq?<div className="dc-3d">{render3D(hall.id)}</div>:<>
-    <svg ref={svgRef} className={`dc-svg tool-${tool}${mode==='monitor'?' live':''}${reduced?' reduced':''}${dragCab?' dragging':''}`} onPointerDown={down} onPointerMove={move} onPointerUp={up} onWheel={wheel} onDoubleClick={()=>tool==='tray'&&finishTray()}>
+    <svg ref={svgRef} className={`dc-svg tool-${tool}${mode==='monitor'?' live':''}${reduced?' reduced':''}${dragCab?' dragging':''}`} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerLeave={()=>hover.set(undefined)} onWheel={wheel} onDoubleClick={()=>tool==='tray'&&finishTray()}>
      <defs>
       <pattern id="dc-tile" width={S(.6)} height={S(.6)} patternUnits="userSpaceOnUse" x={view.x} y={view.y}><path d={`M ${S(.6)} 0 L 0 0 0 ${S(.6)}`} fill="none" stroke="#dbe2e8" strokeWidth={1}/></pattern>
       <pattern id="dc-fence" width={8} height={8} patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1={0} y1={0} x2={0} y2={8} stroke="#8b5cf6" strokeWidth={1} opacity={.35}/></pattern>
@@ -176,20 +212,7 @@ function DcEditor({board,siteId,model,onChange,onOpenRack,onOpenDevice,render3D,
      <Plant model={model} c={c} site={site} X={X} Y={Y} S={S}/>
      {underLayer}
      {model.halls.map(h=><g key={h.id} className="dc-hall-over">
-      {/* cabinets */}
-      {h.rows.map(row=>{const rr=rowRect(row);return <g key={row.id}>
-       <text x={X(Math.min(rr.x,...(h.cdus??[]).filter(c=>c.row===row.name).map(c=>c.x)))-8} y={Y(rr.y+rr.d/2)+4} textAnchor="end" className="dc-rowlabel">{row.name}</text>
-       {row.racks.map(s=>{const rc=rackCalc.get(s.id)!,r=rc.rect,cab=CABINETS[s.cabinet],lv=live?.get(s.id),fill=layers.has('heat')?heat(lv?lv.inletC:rc.inletC):layers.has('weight')?weightCol(rc.floorKgM2,c.floorLimitKgM2):s.rackId?(cab?.standard==='orv3'?'#eef2ff':'#ffffff'):'#f1f5f9';
-        const fy=row.facing==='south'?r.y+r.d:r.y,flip=s.orientation==='front-hot';
-        return <g key={s.id} className={`dc-cab${sel===s.id?' sel':''}${(live?lv&&lv.risk!=='ok':issueSlots.has(s.id))?' bad':''}${s.rackId?'':' planned'}`} onPointerDown={e=>{if(tool!=='select')return;e.stopPropagation();setSel(s.id);}} onDoubleClick={()=>s.rackId&&onOpenRack(s.rackId)}>
-         <rect x={X(r.x)+.5} y={Y(r.y)+.5} width={Math.max(1,S(r.w)-1)} height={Math.max(1,S(r.d)-1)} fill={fill}/>
-         <rect x={X(r.x)+.5} y={Y(flip?(row.facing==='south'?r.y:r.y+r.d-.08):(row.facing==='south'?fy-.08:fy))} width={Math.max(1,S(r.w)-1)} height={Math.max(1.5,S(.08))} className="dc-front"/>
-         {s.cooling&&s.cooling!=='air'&&<circle cx={X(r.x+r.w/2)} cy={Y(r.y+r.d/2)} r={Math.max(2,S(.12))} className={`dc-liq ${s.cooling}`}/>}
-         {showLabels&&<text x={X(r.x+r.w/2)} y={Y(r.y+r.d/2)+(s.cooling&&s.cooling!=='air'?-S(.18):3)} textAnchor="middle" className="dc-cablabel">{s.label}</text>}
-         {showLabels&&S(r.w)>=44&&(live&&lv?<text x={X(r.x+r.w/2)} y={Y(r.y+r.d/2)+13} textAnchor="middle" className="dc-cabsub">{lv.inletC}° · {lv.kW} kW</text>:layers.has('power')&&<text x={X(r.x+r.w/2)} y={Y(r.y+r.d/2)+13} textAnchor="middle" className="dc-cabsub">{Math.max(rc.kW,rc.designKW)} kW</text>)}
-         <title>{`${s.label} · ${cab?.model}\n${Math.max(rc.kW,rc.designKW)} kW · inlet ${rc.inletC} °C · ${rc.uUsed}/${rc.uTotal} U`}</title>
-        </g>;})}
-      </g>;})}
+      {cabLayer.get(h.id)}
       {(h.cages??[]).map(cg=><g key={cg.id} pointerEvents="none"><rect x={X(cg.rect.x)} y={Y(cg.rect.y)} width={S(cg.rect.w)} height={S(cg.rect.d)} className="dc-cage" fill="url(#dc-fence)"/><text x={X(cg.rect.x)+6} y={Y(cg.rect.y+cg.rect.d)-6} className="dc-cagelabel">{cg.name} · {cg.tenant}</text></g>)}
       {layers.has('cooling')&&h.crah.map(u=><g key={u.id} {...(mode==='monitor'?{onPointerDown:(e:RPE<SVGGElement>)=>{e.stopPropagation();setUnitSel(u.id);setPanelOpen(true);},style:{cursor:'pointer'}}:{})} className={`dc-crah${live&&sim.tel.crah.find(c=>c.id===u.id)?.ok===false?' failed':''}${unitSel===u.id&&mode==='monitor'?' sel':''}`}>{(()=>{const cr=crahRect(u),z=serviceZone(h,'crah',cr);return <>{mode==='design'&&<rect x={X(z.x)} y={Y(z.y)} width={S(z.w)} height={S(z.d)} className="dc-service"><title>1.2 m service clearance (filters, coil, fans)</title></rect>}<rect x={X(cr.x)} y={Y(cr.y)} width={S(cr.w)} height={S(cr.d)}/>{S(cr.w)>=64&&<text x={X(cr.x+cr.w/2)} y={Y(cr.y+cr.d/2)+4} textAnchor="middle">CRAH {u.kW} kW</text>}</>;})()}<title>{COOLING_UNITS[u.model]?.vendor} {COOLING_UNITS[u.model]?.model}</title></g>)}
       {layers.has('liquid')&&(h.cdus??[]).length>0&&<g className="dc-liquid">
@@ -213,16 +236,13 @@ function DcEditor({board,siteId,model,onChange,onOpenRack,onOpenDevice,render3D,
        {f.fire.vesda&&<line x1={X(h.x+.6)} y1={Y(h.y+.6)} x2={X(h.x+h.w-.6)} y2={Y(h.y+.6)} className="dc-vesda"/>}</g>)}
      </g>;})()}
      {layers.has('cabling')&&c.fibre.trunks.map(t=><polyline key={t.id} points={t.path.map(p=>`${X(p[0])},${Y(p[1])}`).join(' ')} className="dc-trunk"><title>{`${t.fromName} ↔ ${t.toName}: ${t.type}, ${t.lengthM} m`}</title></polyline>)}
-     {live&&S(.6)>=10&&sim.units.filter(u=>u.hallId&&(u.kind==='crah'||u.kind==='cdu'||u.kind==='pdu'||u.kind==='rpp')).map(u=>{const h=model.halls.find(x=>x.id===u.hallId)!,cr=h.crah.find(x=>x.id===u.id),cd=(h.cdus??[]).find(x=>x.id===u.id),pd=h.pdus.find(x=>x.id===u.id),r=cr?crahRect(cr):cd?{x:cd.x,y:cd.y}:pd?{x:pd.x,y:pd.y}:undefined;if(!r)return null;
-      const txt=u.kind==='crah'?`${u.readings.find(x=>x.key==='sup')?.value}°`:u.kind==='cdu'?`${u.readings.find(x=>x.key==='sup')?.value}°`:`${u.readings.find(x=>x.key==='load')?.value}%`,col=u.state==='alarm'||u.state==='off'?'#ef4444':u.state==='warning'?'#f59e0b':'#22c55e';
-      const top=Y(r.y)>34?Y(r.y)-17:Y(r.y)+2;return <g key={`disp-${u.id}`} className="dc-unit-disp" pointerEvents="none"><rect x={X(r.x)} y={top} width={40} height={14} rx={2}/><text x={X(r.x)+4} y={top+10}>{txt}</text><circle cx={X(r.x)+35} cy={top+7} r={2.6} fill={col}/></g>;})}
-     {dragCab?.ghost?.rect&&(()=>{const g=dragCab.ghost!,r=g.rect!,f=g.facing==='north'?r.y:r.y+r.d-.08;return <g className={`dc-ghost${g.ok?' ok':' bad'}`} pointerEvents="none"><rect x={X(r.x)} y={Y(r.y)} width={S(r.w)} height={S(r.d)}/><rect x={X(r.x)} y={Y(f)} width={S(r.w)} height={Math.max(2,S(.08))} className="front"/>{g.ok&&<><rect x={X(r.x)} y={Y(g.facing==='south'?r.y+r.d:r.y-COLD_AISLE_M)} width={S(r.w)} height={S(COLD_AISLE_M)} className="aisle cold"/><rect x={X(r.x)} y={Y(g.facing==='south'?r.y-HOT_AISLE_M:r.y+r.d)} width={S(r.w)} height={S(HOT_AISLE_M)} className="aisle hot"/></>}<text x={X(r.x+r.w/2)} y={Y(r.y)-6} textAnchor="middle">{g.ok?`${(CABINETS[g.cabinet].widthMm)}×${CABINETS[g.cabinet].depthMm} mm · ${g.mode==='new-row'?'new row':`row ${g.rowName}`}`:'✕ blocked'}</text></g>;})()}
      {rubber&&<rect x={X(rubber.x)} y={Y(rubber.y)} width={S(rubber.w)} height={S(rubber.d)} className="dc-rubber"/>}
      {trayPts.length>0&&<polyline points={trayPts.map(p=>`${X(p[0])},${Y(p[1])}`).join(' ')} className="dc-tray-draft"/>}
     </svg>
-    {mode==='monitor'&&<DcAirflow m={model} tel={sim.tel} view={view} on={layers.has('airflow')} reduced={reduced}/>}
+    <svg className="dc-ghostlayer" aria-hidden="true">{dragCab&&<GhostSvg store={ghost} X={X} Y={Y} S={S} reduced={reduced}/>}<HoverBox store={hover} rect={(id:string)=>rackCalc.get(id)?.rect} X={X} Y={Y} S={S}/></svg>
+    {mode==='monitor'&&<DcAirflow m={model} tel={sim.tel} view={view} on={layers.has('airflow')} reduced={reduced} heat={layers.has('heat')} labels={showLabels} badges={badges}/>}
     <Legend layers={layers} toggle={toggle} open={legendOpen} setOpen={setLegendOpen}/>
-    {mode==='monitor'?<ClockBar sim={sim}/>:<div className="dc-hint">{dragCab?.ghost?<span className={dragCab.ghost.ok?'dc-ok-n':'dc-notice'}>{dragCab.ghost.ok?dragCab.ghost.hints[0]:dragCab.ghost.reason}</span>:notice&&(tool!=='select'||dragCab)?<span className="dc-notice">{notice}</span>:TOOLS.find(t=>t.id===tool)?.hint}{tool==='tray'&&trayPts.length>1&&<button onClick={finishTray}>Finish tray</button>}</div>}
+    {mode==='monitor'?<ClockBar sim={sim}/>:<div className="dc-hint">{dragCab?<GhostHint store={ghost} fallback={notice}/>:notice&&tool!=='select'?<span className="dc-notice">{notice}</span>:TOOLS.find(t=>t.id===tool)?.hint}{tool==='tray'&&trayPts.length>1&&<button onClick={finishTray}>Finish tray</button>}</div>}
     {selRack&&mode==='design'&&<Callout r={selRack} X={X} Y={Y} S={S} board={board} onOpenRack={onOpenRack} onOpenDevice={onOpenDevice} close={()=>setSel(undefined)}
       onSlot={(fn,msg)=>setSlot(selRack.slotId,fn,msg)} slot={allSlots(model).find(p=>p.slot.id===selRack.slotId)!.slot}/>}
     </>}
@@ -334,3 +354,35 @@ function Dashboard({c,iss,model,tab,setTab,pick,board,siteId,onChange}:{c:DcCalc
  </aside>;
 }
 export default DcFloor;
+
+// ── cabinet-drag ghost: external store + spring glide (critically damped: same stiffness as the app's "snappy", no overshoot)
+type GhostState={cab:string;ghost?:CabinetDrop;at?:Pt}|undefined;
+function makeStore<T>(v:T){let cur=v;const ls=new Set<()=>void>();return {get:()=>cur,set:(n:T)=>{if(n===cur)return;cur=n;ls.forEach(f=>f());},sub:(f:()=>void)=>{ls.add(f);return()=>{ls.delete(f);};}};}
+type Store<T>=ReturnType<typeof makeStore<T>>;
+function GhostSvg({store,X,Y,S,reduced}:{store:Store<GhostState>;X:(x:number)=>number;Y:(y:number)=>number;S:(m:number)=>number;reduced:boolean}){
+ const st=useSyncExternalStore(store.sub,store.get),g=st?.ghost,ref=useRef<SVGGElement>(null),pos=useRef<{x:number;y:number;vx:number;vy:number}|null>(null);
+ const tx=g?.rect?X(g.rect.x):0,ty=g?.rect?Y(g.rect.y):0;
+ useEffect(()=>{const el=ref.current;if(!el||!g?.rect)return;const p=pos.current;
+  if(!p||reduced){pos.current={x:tx,y:ty,vx:0,vy:0};el.setAttribute('transform',`translate(${tx},${ty})`);return;}
+  let raf=0,last=performance.now();
+  const step=(now:number)=>{const dt=Math.min(.05,(now-last)/1000);last=now;const q=pos.current!,sx=springStep({x:q.x,v:q.vx},tx,dt),sy=springStep({x:q.y,v:q.vy},ty,dt);q.x=sx.x;q.vx=sx.v;q.y=sy.x;q.vy=sy.v;
+   if(Math.abs(q.x-tx)<.3&&Math.abs(q.y-ty)<.3&&Math.hypot(q.vx,q.vy)<5){q.x=tx;q.y=ty;q.vx=q.vy=0;}
+   el.setAttribute('transform',`translate(${q.x},${q.y})`);if(q.x!==tx||q.y!==ty)raf=requestAnimationFrame(step);};
+  raf=requestAnimationFrame(step);return()=>cancelAnimationFrame(raf);},[tx,ty,reduced,g?.rect]); // eslint-disable-line react-hooks/exhaustive-deps
+ if(!g?.rect){pos.current=null;return null;}
+ const r=g.rect,w=S(r.w),h=S(r.d),f=g.facing==='north'?0:h-Math.max(2,S(.08)),cold=g.facing==='south'?h:-S(COLD_AISLE_M),hot=g.facing==='south'?-S(HOT_AISLE_M):h;
+ return <g ref={ref} className={`dc-ghost${g.ok?' ok':' bad'}`} pointerEvents="none" transform={pos.current?`translate(${pos.current.x},${pos.current.y})`:`translate(${tx},${ty})`}>
+  <rect x={0} y={0} width={w} height={h}/><rect x={0} y={f} width={w} height={Math.max(2,S(.08))} className="front"/>
+  {g.ok&&<><rect x={0} y={cold} width={w} height={S(COLD_AISLE_M)} className="aisle cold"/><rect x={0} y={hot} width={w} height={S(HOT_AISLE_M)} className="aisle hot"/></>}
+  <text x={w/2} y={-6} textAnchor="middle">{g.ok?`${CABINETS[g.cabinet].widthMm}×${CABINETS[g.cabinet].depthMm} mm · ${g.mode==='new-row'?'new row':`row ${g.rowName}`}`:'✕ blocked'}</text></g>;
+}
+function GhostHint({store,fallback}:{store:Store<GhostState>;fallback:string}){
+ const g=useSyncExternalStore(store.sub,store.get)?.ghost;
+ return g?<span className={g.ok?'dc-ok-n':'dc-notice'}>{g.ok?g.hints[0]:g.reason}</span>:<span className="dc-notice">{fallback}</span>;
+}
+
+/** Hover / press outline for cabinets on the small overlay layer (the big floor SVG is never repainted for hover). */
+function HoverBox({store,rect,X,Y,S}:{store:Store<{id:string;press:boolean}|undefined>;rect:(id:string)=>{x:number;y:number;w:number;d:number}|undefined;X:(x:number)=>number;Y:(y:number)=>number;S:(m:number)=>number}){
+ const h=useSyncExternalStore(store.sub,store.get),r=h?rect(h.id):undefined;if(!h||!r)return null;
+ return <rect className={`dc-hoverbox${h.press?' press':''}`} x={X(r.x)-1} y={Y(r.y)-1} width={S(r.w)+2} height={S(r.d)+2}/>;
+}

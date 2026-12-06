@@ -13,6 +13,7 @@ import {applyPortLive,disposeGroup} from './chassis';
 import {ORV3_UNIT_3D} from './chassis';
 import {useEffect,useRef,useState} from 'react';
 import * as T from 'three';
+import {rebatchRack,rackLod} from './batch.ts';
 import {RigControls} from './rigControls';
 import {at,deviceUnits,floorRows,rackLabel,rackRow,rackStandard,usesOrv3Adapter,CABLE_TYPES,W,H,type Board,type Device} from './board';
 import {powerProfile} from './power';
@@ -339,6 +340,8 @@ export function RackScene({
  /** Cable being carried with its first end seated (3D plug + lead at that port). */
  heldCable?:HeldCable;
 }){
+ // render-on-demand: any prop change (selection, highlight, board, pose) asks the loop for a fresh frame
+ const demandRef=useRef({at:-1});useEffect(()=>{demandRef.current.at=-1;});
  const hovCb=useRef(onPortHover);hovCb.current=onPortHover; const swapRef=useRef(swapPose);swapRef.current=swapPose;const dragCb=useRef(onPartDrag);dragCb.current=onPartDrag;const appRef=useRef<Map<string,SceneAppliance>|null>(null);
  const ref=useRef<HTMLDivElement>(null),presetRef=useRef<(p:'iso'|'front'|'left'|'right'|'rear'|'focus')=>void>(()=>{});
  const guideRef=useRef<Guide|null>(null),gp=useRef({cableColorMode,labels,exerciseFocus,ghostCable,xray,onComponent});gp.current={cableColorMode,labels,exerciseFocus,ghostCable,xray,onComponent};const prevBoard=useRef<Board|undefined>(undefined);
@@ -409,7 +412,7 @@ export function RackScene({
   };
 
   const rackSlots=new Map<string,RackSlot>(),rackManagers=new Map<string,CableManager[]>();let rackTop=0;
-  const appliances=new Map<string,SceneAppliance>(),rearCenters=new Map<string,T.Vector3>(),pickables:T.Object3D[]=[],h=.09,base=.07;
+  const appliances=new Map<string,SceneAppliance>(),rearCenters=new Map<string,T.Vector3>(),pickables:T.Object3D[]=[],lodRacks:T.Object3D[]=[],h=.09,base=.07;
   const holeGeo=new T.BoxGeometry(.012,.012,.004),holeMat=new T.MeshBasicMaterial({color:0xa9b2b8});
   // Floor plan: rows of racks; odd rows turn 180° so fronts share a cold aisle (perforated tiles) and backs share a hot aisle.
   const rows=floorRows(board),rowZ=new Map<string,number>();
@@ -509,7 +512,9 @@ export function RackScene({
    // Move this rack into its row: translate to the row line and turn odd rows to face the shared cold aisle.
    const grp=new T.Group();grp.name=`rack ${r.name}`;grp.position.set(0,0,rz);if(flip)grp.rotation.y=Math.PI;
    for(const o of scene.children.slice(startIdx))grp.add(o);
-   scene.add(grp);grp.updateMatrixWorld(true);mergeStatic(grp);
+   scene.add(grp);grp.updateMatrixWorld(true);mergeStatic(grp);rebatchRack(grp);lodRacks.push(grp);
+   // static rack: skip the per-frame matrix walk over its thousands of parts (poses update their device explicitly)
+   grp.matrixWorldAutoUpdate=false;
    rackManagers.set(r.id,localMgrs.map(({m})=>{const p=new T.Vector3(m.x,m.y,0).applyMatrix4(grp.matrixWorld);return {...m,x:p.x,y:p.y};}));
    for(const d of board.devices.filter(v=>v.rack===r.id)){
     const c=centers.get(d.id);if(c)c.pos.applyMatrix4(grp.matrixWorld);
@@ -627,14 +632,17 @@ export function RackScene({
    if(pend){const g=partDragGate(pend,performance.now(),e.clientX,e.clientY);if(g==='orbit')pend=null;else if(g==='drag'){drag=pend;pend=null;portDown=null;controls.enabled=false;}else return;}
    if(drag){const dm=((e.clientX-drag.x)*drag.sx+(e.clientY-drag.y)*drag.sy)/drag.pxPerM;dragCb.current?.(drag.device,drag.part,drag.slot,Math.round(dm*1000)/1000);return;}
    if(controls.active)return; // camera moving: pause hover picking
-   const {device:hid,port}=pick(e);
+   // hover picking at most once per frame, on the latest pointer position
+   hoverEv=e;if(hoverRaf)return;hoverRaf=requestAnimationFrame(()=>{hoverRaf=0;const ev=hoverEv;if(!ev||controls.active)return;
+   const {device:hid,port}=pick(ev);
    overlay.hover(port);emitHover(port);
    renderer.domElement.style.cursor=port||hid?'pointer':cbRef.current.panMode?'move':'grab';
    if(hid&&centers.has(hid)){
     const c=centers.get(hid)!;
     cbRef.current.onHover?.(projectAnchor(hid,c.pos,c.halfH,cam,host));
-   }
+   }});
   };
+  let hoverEv:PointerEvent|null=null,hoverRaf=0;
   const pLeave=()=>{overlay.hover(null);emitHover(null);};
   const pUp=(e:PointerEvent)=>{pend=null;
    if(drag){drag=null;controls.enabled=true;down=null;return;}
@@ -656,6 +664,8 @@ export function RackScene({
   renderer.domElement.addEventListener('pointerleave',pLeave);
   renderer.domElement.addEventListener('dblclick',pDbl);
 
+  const lastCam=new Float32Array(16);let lastRender=-1e9;const demand=demandRef.current;demand.at=-1;const kick=()=>{demand.at=-1;};
+  for(const ev of ['pointermove','pointerdown','pointerup','wheel','keydown'])renderer.domElement.addEventListener(ev,kick,{passive:true});
   let raf=0;const perf=perfProbe('rack',renderer,scene);
   const draw=(ts:number)=>{
    controls.mouseButtons.LEFT=cbRef.current.panMode?T.MOUSE.PAN:T.MOUSE.ROTATE;
@@ -673,9 +683,15 @@ export function RackScene({
     pulse.position.copy(ordered[seg].getPointAt(u));
    }
    overlay.tick(ts);guideRef.current?.tick(ts);
-   for(const o of blinkers)o.visible=ledVisible(o,ts,reduced.matches);
-   controls.update();
-   renderer.render(scene,cam);perf.tick(ts);
+   let blinkChanged=false;for(const o of blinkers)if(!o.userData.batched&&!o.userData.rackBatched){const v=ledVisible(o,ts,reduced.matches);if(v!==o.visible){o.visible=v;blinkChanged=true;}}
+   controls.update();cam.updateMatrixWorld();
+   // Render on demand: only when the camera moved, something blinked or animates, or within 350 ms of any input or
+   // content change (damped motion, hover reactions); otherwise one refresh a second.
+   let camMoved=false;const e=cam.matrixWorld.elements;for(let i=0;i<16;i++)if(e[i]!==lastCam[i]){camMoved=true;lastCam[i]=e[i];}
+   if(camMoved)demand.at=ts;
+   if(rackLod(lodRacks,cam))demand.at=ts;
+   const animating=Boolean(move)||(ordered.length>0&&!reduced.matches)||controls.autoRotate;
+   if(blinkChanged||animating||demand.at<0||ts-demand.at<350||ts-lastRender>1000){if(demand.at<0)demand.at=ts;renderer.render(scene,cam);lastRender=ts;perf.tick(ts);}
    raf=requestAnimationFrame(draw);
   };
   raf=requestAnimationFrame(draw);
@@ -749,6 +765,8 @@ export function NetworkScene({
  /** Cable being carried with its first end seated (3D plug + lead at that port). */
  heldCable?:HeldCable;
 }){
+ // render-on-demand: any prop change (selection, highlight, board, pose) asks the loop for a fresh frame
+ const demandRef=useRef({at:-1});useEffect(()=>{demandRef.current.at=-1;});
  const hovCb=useRef(onPortHover);hovCb.current=onPortHover; const swapRef=useRef(swapPose);swapRef.current=swapPose;const dragCb=useRef(onPartDrag);dragCb.current=onPartDrag;const appRef=useRef<Map<string,SceneAppliance>|null>(null);
  useEffect(()=>{const apps=appRef.current;if(!apps)return;for(const [id,a] of apps){if(swapPose&&swapPose.deviceId===id)applySwapPose(a.mesh,swapPose);else resetSwapPoses(a.mesh);}},[swapPose]);
  const ref=useRef<HTMLDivElement>(null),presetRef=useRef<(p:'iso'|'top'|'front'|'left'|'right'|'rear'|'focus')=>void>(()=>{});
@@ -997,14 +1015,16 @@ export function NetworkScene({
     return;
    }
    if(controls.active)return; // camera moving: pause hover picking
-   const {device:hid,port}=pick(e);
+   hoverEv=e;if(hoverRaf)return;hoverRaf=requestAnimationFrame(()=>{hoverRaf=0;const ev=hoverEv;if(!ev||controls.active)return;
+   const {device:hid,port}=pick(ev);
    overlay.hover(port);emitHover(port);
    renderer.domElement.style.cursor=port?'pointer':hid?'grab':cb.current.panMode?'move':'default';
    if(hid&&centers.has(hid)){
     const c=centers.get(hid)!;
     cb.current.onHover?.(projectAnchor(hid,c.pos,c.halfH,cam,host));
-   }
+   }});
   };
+  let hoverEv:PointerEvent|null=null,hoverRaf=0;
   const endDrag=(e:PointerEvent)=>{
    netPend=null;
    if(partDrag){if(partDrag.pid!==e.pointerId)return;partDrag=null;controls.enabled=true;downPt=null;return;}
@@ -1033,6 +1053,8 @@ export function NetworkScene({
   renderer.domElement.addEventListener('pointerleave',onLeave);
   renderer.domElement.addEventListener('dblclick',onDbl);
 
+  const lastCam=new Float32Array(16);let lastRender=-1e9;const demand=demandRef.current;demand.at=-1;const kick=()=>{demand.at=-1;};
+  for(const ev of ['pointermove','pointerdown','pointerup','wheel','keydown'])renderer.domElement.addEventListener(ev,kick,{passive:true});
   let raf=0;const perf=perfProbe('network',renderer,scene);
   const draw=(ts:number)=>{
    controls.mouseButtons.LEFT=cb.current.panMode?T.MOUSE.PAN:T.MOUSE.ROTATE;
@@ -1051,9 +1073,14 @@ export function NetworkScene({
     pulse.position.copy(ordered[seg].getPointAt(u));
    }
    overlay.tick(ts);guideRef.current?.tick(ts);
-   for(const o of blinkers)o.visible=ledVisible(o,ts,reduced.matches);
-   controls.update();
-   renderer.render(scene,cam);perf.tick(ts);
+   let blinkChanged=false;for(const o of blinkers)if(!o.userData.batched&&!o.userData.rackBatched){const v=ledVisible(o,ts,reduced.matches);if(v!==o.visible){o.visible=v;blinkChanged=true;}}
+   controls.update();cam.updateMatrixWorld();
+   // Render on demand: only when the camera moved, something blinked or animates, or within 350 ms of any input or
+   // content change (damped motion, hover reactions); otherwise one refresh a second.
+   let camMoved=false;const e=cam.matrixWorld.elements;for(let i=0;i<16;i++)if(e[i]!==lastCam[i]){camMoved=true;lastCam[i]=e[i];}
+   if(camMoved)demand.at=ts;
+   const animating=Boolean(move)||(ordered.length>0&&!reduced.matches)||controls.autoRotate;
+   if(blinkChanged||animating||demand.at<0||ts-demand.at<350||ts-lastRender>1000){if(demand.at<0)demand.at=ts;renderer.render(scene,cam);lastRender=ts;perf.tick(ts);}
    raf=requestAnimationFrame(draw);
   };
   raf=requestAnimationFrame(draw);

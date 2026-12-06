@@ -3,6 +3,8 @@
    Network Doctor for overlapping checks. Pure and deterministic. */
 import type {Board,Device,Endpoint,CableType} from '../board.ts';
 import {mgmtOf} from './mgmt.ts';
+import {broadcastFrom} from './topology.ts';
+import {isPinned} from '../hardware.ts';
 import {cliAccess} from '../cli/appliance.ts';
 import {flavorOf} from '../cli/common.ts';
 import {ports as boardPorts} from '../board.ts';
@@ -44,8 +46,15 @@ function fromFinding(f:Finding):A{
 }
 
 /** running-config text, memoised per device state (rendering it for every device on every edit dominated advisor time) */
-const runMemo=new WeakMap<Device,{k:string;run:string}>();
-function runCfg(d:Device):string{const k=JSON.stringify([d.name,d.kind,d.modelKey,d.reference,d.disabled,d.portProfiles,d.net,d.vlan]);const m=runMemo.get(d);if(m&&m.k===k)return m.run;let run='';try{run=runningConfig(d);}catch{run='';}runMemo.set(d,{k,run});return run;}
+const runMemo=new WeakMap<Device,{k:string;run:string;net?:unknown}>();
+const heardMemo=new WeakMap<object,Map<string,ReturnType<typeof deliver>>>();
+function runCfg(d:Device,pinned=false):string{{const m=runMemo.get(d);if(pinned&&m&&m.net===d.net)return m.run;} /* pinned (immutable) boards: identity is enough */
+ const k=JSON.stringify([d.name,d.kind,d.modelKey,d.reference,d.disabled,d.portProfiles,d.net,d.vlan]);const m=runMemo.get(d);if(m&&m.k===k)return m.run;let run='';try{run=runningConfig(d);}catch{run='';}runMemo.set(d,{k,run,net:d.net});return run;}
+const finishAdvice=(board:Board,list:Advice[])=>{const seen=new Set<string>();return list.flatMap(a=>{const m=forManagement(board,a);if(!m||seen.has(m.target.device+'|'+m.title))return [];seen.add(m.target.device+'|'+m.title);return [m];});};
+/** Advisor in sections for idle-time scheduling (build plan, cabling, L3, L2, hosts, verify, rank); same result as nextBestActions. */
+export function nextBestActionsIncremental(board:Board,sel:{device?:string;port?:string;rt?:NetRuntime;limit?:number}={}):{next():{done:boolean;section?:string;value?:Advice[]}}{
+ const g=nextSteps(board,sel);let fin:Advice[]|undefined;
+ return {next(){if(fin)return {done:true,value:fin};const r=withBoardCache(board,()=>g.next());if(r.done){fin=withBoardCache(board,()=>finishAdvice(board,r.value));return {done:true,value:fin};}return {done:false,section:r.value};}};}
 export function nextBestActions(board:Board,sel:{device?:string;port?:string;rt?:NetRuntime;limit?:number}={}):Advice[]{return withBoardCache(board,()=>{const seen=new Set<string>();return nextRaw(board,sel).flatMap(a=>{const m=forManagement(board,a);if(!m||seen.has(m.target.device+'|'+m.title))return [];seen.add(m.target.device+'|'+m.title);return [m];});});}
 /** Controller- / web-managed gear (UniFi, Meraki, consumer routers) has no IOS CLI: drop IOS lines for it, verify with its
     own shell (`info`, `ip route`) or UI, and phrase show-command advice as the controller step. */
@@ -85,9 +94,11 @@ function physicalAdvice(board:Board,c:Ctx):A[]{const out:A[]=[];
   if(!l.up&&/multimode|single-mode|singlemode|optic|reach|wavelength/i.test(r))out.push({id:`path:optic:${l.cables[0]}`,kind:'fix',priority:93,target:{device:l.a.dev.id,port:l.a.port},involves:[l.a.dev.id,l.b.dev.id],title:cut(`Fix the optic/fibre on ${l.a.dev.name}–${l.b.dev.name}`),why:firstSentence(r)});}
  if(pathAdvisor){try{for(const a of pathAdvisor(board))out.push(a);}catch{/* optional module */}}
  return out;}
-function nextRaw(board:Board,sel:{device?:string;port?:string;rt?:NetRuntime;limit?:number}={}):Advice[]{
+function nextRaw(board:Board,sel:{device?:string;port?:string;rt?:NetRuntime;limit?:number}={}):Advice[]{const g=nextSteps(board,sel);for(;;){const r=g.next();if(r.done)return r.value;}}
+function* nextSteps(board:Board,sel:{device?:string;port?:string;rt?:NetRuntime;limit?:number}={}):Generator<string,Advice[],void>{const pinnedB=isPinned(board);
  const c=buildCtx(board),out=new Map<string,A>(),add=(a:A)=>{if(!out.has(a.id))out.set(a.id,a);};
  const dg=diagnose(board,{rt:sel.rt});
+ yield 'from-scratch build plan (facto';
  // ---- from-scratch build plan (factory-fresh boards, or boards built by the plan): ordered, per-vendor steps
  const plan=buildPlan(board);
  if(plan.active){const P=new Set(plan.design.provider.map(d=>d.id));
@@ -105,12 +116,14 @@ function nextRaw(board:Board,sel:{device?:string;port?:string;rt?:NetRuntime;lim
  const freeIn=(net:string,mask:string,from=10)=>{const base=ip2n(netOf(net,mask)),bc=ip2n(broadcastOf(net,mask));for(let n=base+from;n<bc;n++){const ip=n2ip(n);if(!used.has(ip))return ip;}for(let n=base+2;n<bc;n++){const ip=n2ip(n);if(!used.has(ip))return ip;}};
  const hosts=board.devices.filter(isHostDev);
  const nicOf=(h:Device)=>c.ifs.get(h.id)?.[0];
- const heardBy=(i:L3If)=>i.up?deliver(c,null,null,{...i,ip:i.ip??'0.0.0.0'},{src:i.mac,dst:BCAST,kind:'ARP',summary:'',l3:[]}):[];
+ const hbm=heardMemo.get(c)??new Map<string,ReturnType<typeof deliver>>();heardMemo.set(c,hbm); /* per topology revision */
+ const heardBy=(i:L3If)=>{if(!i.up)return [];const k=i.key+'|'+i.ip;let r=hbm.get(k);if(!r){r=deliver(c,null,null,{...i,ip:i.ip??'0.0.0.0'},{src:i.mac,dst:BCAST,kind:'ARP',summary:'',l3:[]});hbm.set(k,r);}return r;};
  // which VLAN does a subnet live in? (SVI / subinterface / DHCP pool on an SVI)
  const vlanForIp=(ip:string):number|undefined=>{for(const i of allIfs)if((i.kind==='svi'||i.kind==='sub')&&i.ip&&i.mask&&sameNet(ip,i.ip,i.mask))return i.vlan;};
  const usedNets=new Set(allIfs.filter(i=>i.ip&&i.mask).map(i=>netOf(i.ip!,i.mask!)));for(const h of hosts){const a=hostAddressOf(h);if(a.ip&&a.mask)usedNets.add(netOf(a.ip,a.mask));}
  const newNet=()=>{for(let k=10;k<250;k++){const n=`192.168.${k}.0`;if(!usedNets.has(n)){usedNets.add(n);return n;}}return '192.168.250.0';};
 
+ yield 'cabling';
  // ---- cabling: unconnected hosts → a switch access port; a router with no switch link → a switch uplink
  const usedPorts=new Set(board.cables.flatMap(cb=>[cb.a.device+'|'+cb.a.port,cb.b.device+'|'+cb.b.port]));
  const freePorts=(d:Device,rev=false)=>{const l=ports(d).filter(p=>!usedPorts.has(d.id+'|'+p)&&!d.disabled.includes(p));return rev?[...l].reverse():l;};
@@ -119,13 +132,16 @@ function nextRaw(board:Board,sel:{device?:string;port?:string;rt?:NetRuntime;lim
  const linkAdvice=(x:Device,y:Device,l:{a:Endpoint;b:Endpoint;type:CableType},why:string)=>add({id:`cable:${x.id}`,title:cut(`Connect ${x.name} to ${y.name} (${short(x,l.a.port)} → ${short(y,l.b.port)})`),why,kind:'setup',priority:88,target:{device:x.id,port:l.a.port},involves:[x.id,y.id],link:l,
   apply:(b:Board)=>{const r=plugCable(b,l.a,l.b,l.type);return r.board??b;}});
  const switches=board.devices.filter(d=>d.kind==='switch'&&deviceOnline(d));
- const linked=(d:Device,pred:(o:Device)=>boolean)=>board.cables.some(cb=>{const o=cb.a.device===d.id?cb.b.device:cb.b.device===d.id?cb.a.device:undefined;const od=o?at(board,o):undefined;return !!od&&pred(od);});
- if(switches.length){for(const h of hosts){if(h.net?.wifi||board.cables.some(cb=>cb.a.device===h.id||cb.b.device===h.id))continue;for(const s0 of switches){const l=findLink(h,s0,false);if(l){linkAdvice(h,s0,l,`${h.name} has no cable yet; plug it into an access port on ${s0.name}.`);break;}}}
+ const nbrIdx=new Map<string,string[]>();for(const cb of board.cables){(nbrIdx.get(cb.a.device)??nbrIdx.set(cb.a.device,[]).get(cb.a.device)!).push(cb.b.device);(nbrIdx.get(cb.b.device)??nbrIdx.set(cb.b.device,[]).get(cb.b.device)!).push(cb.a.device);}
+ const linked=(d:Device,pred:(o:Device)=>boolean)=>(nbrIdx.get(d.id)??[]).some(o=>{const od=at(board,o);return !!od&&pred(od);});
+ if(switches.length){for(const h of hosts){if(h.net?.wifi||nbrIdx.has(h.id))continue;for(const s0 of switches){const l=findLink(h,s0,false);if(l){linkAdvice(h,s0,l,`${h.name} has no cable yet; plug it into an access port on ${s0.name}.`);break;}}}
   for(const r of board.devices.filter(d=>(d.kind==='router'||d.kind==='firewall')&&deviceOnline(d))){if(linked(r,()=>true))continue;/* only a router with no cable at all: an ISP/WAN router legitimately has no switch */for(const s0 of switches){const l=findLink(r,s0,true);if(l){linkAdvice(r,s0,l,`${r.name} must connect to the LAN switch to be the hosts' gateway.`);break;}}}}
+ yield 'services';
  // ---- services: web server on servers
  for(const sv of hosts.filter(d=>d.kind==='server')){if(sv.net?.services?.http?.enabled!==false)continue; /* servers answer HTTP by default; only suggest when it was turned off */
   add({id:`svc:http:${sv.id}`,title:cut(`Turn on the web server on ${sv.name}`),why:'Clients can only browse a page if the server is listening on TCP port 80.',kind:'setup',priority:58,target:{device:sv.id},involves:[sv.id],
    apply:edit(sv.id,d=>{const n=netOf_(d);n.services={...(n.services??{}),http:{enabled:true,title:`${sv.name} web`}};}),cli:[{device:sv.id,lines:['systemctl enable --now nginx']}]});}
+ yield 'L3';
  // ---- L3: router interfaces facing hosts without an address (or shut)
  for(const r of board.devices){if(!(r.kind==='router'||r.kind==='firewall'))continue;
   for(const i of (c.ifs.get(r.id)??[]).filter(x=>x.kind==='phys')){if(i.ip||(r.net?.ifaces?.[i.port!]?.sub&&Object.keys(r.net.ifaces[i.port!].sub!).length))continue;const pe=c.peer.get(r.id+'|'+i.port);if(!pe)continue;
@@ -136,6 +152,7 @@ function nextRaw(board:Board,sel:{device?:string;port?:string;rt?:NetRuntime;lim
    add({id:`l3:router-ip:${r.id}:${i.port}`,title:cut(`Give ${r.name} ${short(r,i.port!)} ${gw}/${maskLen(mask)} (gateway for this LAN)`),why:`Hosts behind ${short(r,i.port!)} need a gateway in their subnet before they can leave it.`,kind:'setup',priority:74,target:{device:r.id,port:i.port},involves:[r.id],
     apply:edit(r.id,d=>{const f=ifc(d,i.port!);f.ip=gw;f.mask=mask;d.disabled=d.disabled.filter(p=>p!==i.port);}),cli:[{device:r.id,lines:['configure terminal',`interface ${ifName(r,i.port!)}`,` ip address ${gw} ${mask}`,' no shutdown','end']}],verify:{device:r.id,command:'show ip interface brief'}});}}
 
+ yield 'L2';
  // ---- L2: selected/edge switch ports — host VLAN, trunks towards routers/switches, PortFast
  for(const s of board.devices){if(s.kind!=='switch')continue;
   const accVlans=new Set<number>();for(const p of ports(s)){if(!isL2Port(s,p)||!c.peer.has(s.id+'|'+p))continue;const pr=portProfile(s,p);if(pr.mode==='access')accVlans.add(pr.vlan);}
@@ -159,6 +176,7 @@ function nextRaw(board:Board,sel:{device?:string;port?:string;rt?:NetRuntime;lim
       apply:edit(s.id,d=>{d.portProfiles={...d.portProfiles,[p]:{mode:'trunk',allowed}};}),cli:[{device:s.id,lines:['configure terminal',`interface ${ifName(s,p)}`,' switchport mode trunk',` switchport trunk allowed vlan ${allowed.join(',')}`,'end']}],verify:{device:s.id,command:'show interfaces trunk'}});}}
    if((o.kind==='router'||o.kind==='switch'||o.kind==='firewall')&&!s.net?.ifaces?.[p]?.description)add({id:`improve:desc:${s.id}:${p}`,title:cut(`Describe uplink ${short(s,p)} ("to ${o.name}")`),why:'Interface descriptions make show commands and troubleshooting much faster.',kind:'improve',priority:12,target:{device:s.id,port:p},involves:[s.id],apply:edit(s.id,d=>{ifc(d,p).description=`to ${o.name} ${short(o,pe.peer.port)}`;}),cli:[{device:s.id,lines:['configure terminal',`interface ${ifName(s,p)}`,` description to ${o.name} ${short(o,pe.peer.port)}`,'end']}]});}}
 
+ yield 'router-on-a-stick';
  // ---- router-on-a-stick: VLAN with hosts but no subinterface on a router that already uses subinterfaces
  for(const r of board.devices){if(r.kind!=='router')continue;for(const p of ports(r)){const subs=r.net?.ifaces?.[p]?.sub;if(!subs||!Object.keys(subs).length)continue;const pe=c.peer.get(r.id+'|'+p);if(!pe||pe.peer.dev.kind!=='switch')continue;
   const sw=pe.peer.dev,have=new Set(Object.values(subs).map(x=>x.vlan));const vls=new Set<number>();for(const q of ports(sw)){const pq=c.peer.get(sw.id+'|'+q);if(pq&&isHostDev(pq.peer.dev)&&isL2Port(sw,q)){const pr=portProfile(sw,q);if(pr.mode==='access')vls.add(pr.vlan);}}
@@ -166,9 +184,10 @@ function nextRaw(board:Board,sel:{device?:string;port?:string;rt?:NetRuntime;lim
    add({id:`l3:roas-sub:${r.id}:${p}:${v}`,title:cut(`Add subinterface ${short(r,p)}.${v} for VLAN ${v}`),why:`Hosts in VLAN ${v} have no gateway: the router has subinterfaces for other VLANs but not this one.`,kind:'setup',priority:71,target:{device:r.id,port:p},involves:[r.id,sw.id],
     apply:edit(r.id,d=>{const f=ifc(d,p);f.sub={...(f.sub??{}),[String(v)]:{vlan:v,ip,mask:'255.255.255.0'}};}),cli:[{device:r.id,lines:['configure terminal',`interface ${ifName(r,p)}.${v}`,` encapsulation dot1Q ${v}`,` ip address ${ip} 255.255.255.0`,'end']}]});}}}
 
+ yield 'hosts';
  // ---- hosts: address, gateway, DHCP pools
  for(const h of hosts){const a=hostAddressOf(h),nic=nicOf(h);if(!nic||!nic.up)continue;
-  const heard=heardBy({...nic,ip:a.ip??'0.0.0.0'}).filter(i=>!isHostDev(i.dev)&&i.ip&&i.mask);const gw=heard.find(i=>i.kind!=='loop');
+  const heard=broadcastFrom(c,{...nic,ip:a.ip??'0.0.0.0'}).filter(i=>!isHostDev(i.dev)&&i.ip&&i.mask);const gw=heard.find(i=>i.kind!=='loop');
   if(!a.ip){
    const pool=gw&&board.devices.some(d=>(d.net?.dhcpPools??[]).some(p=>isIp(p.network)&&isIp(p.mask)&&sameNet(gw.ip!,p.network,p.mask)))||(gw?.helper??[]).length;
    if(a.mode==='dhcp'&&gw&&!pool){const key=gw.kind==='svi'?gw.name:gw.kind==='sub'?`${gw.port}.${gw.vlan}`:gw.port!;void key;const net=netOf(gw.ip!,gw.mask!);
@@ -180,9 +199,11 @@ function nextRaw(board:Board,sel:{device?:string;port?:string;rt?:NetRuntime;lim
     add({id:`l3:host-static:${h.id}`,title:cut(`Give ${h.name} ${ip}/${maskLen(gw.mask!)}, gateway ${gw.ip}`),why:`${h.name} has no IP address; ${gw.dev.name} ${gw.name} (${gw.ip}) is the gateway in its VLAN.`,kind:'setup',priority:66,target:{device:h.id},involves:[h.id,gw.dev.id],
      apply:edit(h.id,d=>{netOf_(d).host={mode:'static',ip,mask:gw.mask!,gateway:gw.ip!};}),cli:[{device:h.id,lines:[`ip ${ip}/${maskLen(gw.mask!)} ${gw.ip}`]}],verify:{device:h.id,command:`ping ${gw.ip}`}});}
    continue;}
+  yield 'verify';
   // ---- verify: browse each web server from a workstation
   if(h.kind==='workstation'&&a.gateway&&heard.some(i=>i.ip===a.gateway))for(const sv of hosts.filter(d=>d.kind==='server'&&d.net?.services?.http?.enabled!==false&&hostAddressOf(d).ip)){const sip=hostAddressOf(sv).ip!;
    add({id:`verify:browse:${h.id}:${sv.id}`,title:cut(`Browse http://${sip} from ${h.name}`),why:'Proves the whole stack, from cable to HTTP, works end to end.',kind:'verify',priority:41,target:{device:h.id},involves:[h.id,sv.id],verify:{device:h.id,command:`curl http://${sip}`}});}
+  yield 'verify, once a host is address';
   // ---- verify, once a host is addressed and has a reachable gateway
   if(a.gateway&&heard.some(i=>i.ip===a.gateway)){add({id:`verify:ping-gw:${h.id}`,title:cut(`Ping the gateway ${a.gateway} from ${h.name}`),why:'Proves the host, its switch port, VLAN and gateway interface all work together.',kind:'verify',priority:44,target:{device:h.id},involves:[h.id],verify:{device:h.id,command:`ping ${a.gateway}`}});
    const other=hosts.find(o=>o.id!==h.id&&hostAddressOf(o).ip&&!sameNet(hostAddressOf(o).ip!,a.ip!,a.mask!))??hosts.find(o=>o.id!==h.id&&hostAddressOf(o).ip);
@@ -191,10 +212,12 @@ function nextRaw(board:Board,sel:{device?:string;port?:string;rt?:NetRuntime;lim
   if(d.kind==='switch')add({id:`verify:show-vlan:${d.id}`,title:cut(`Check VLANs and access ports on ${d.name}`),why:'`show vlan brief` confirms each access port is in the intended VLAN.',kind:'verify',priority:30,target:{device:d.id},involves:[d.id],verify:{device:d.id,command:'show vlan brief'}});
   if(d.kind==='switch'&&Object.values(d.portProfiles??{}).some(p=>p.mode==='trunk'))add({id:`verify:show-trunk:${d.id}`,title:cut(`Check trunks on ${d.name}`),why:'`show interfaces trunk` lists the VLANs each trunk carries and its native VLAN.',kind:'verify',priority:29,target:{device:d.id},involves:[d.id],verify:{device:d.id,command:'show interfaces trunk'}});
   if(isRouterDev(d))add({id:`verify:show-ipbrief:${d.id}`,title:cut(`Check interface status on ${d.name}`),why:'`show ip interface brief` shows each interface IP and whether it is up/up.',kind:'verify',priority:31,target:{device:d.id},involves:[d.id],verify:{device:d.id,command:'show ip interface brief'}});
+  yield 'save';
   // ---- save
-  const run=runCfg(d);
+  const run=runCfg(d,pinnedB);
   if(run&&d.net.startup!==run)add({id:`save:${d.id}`,title:cut(`Save ${d.name}'s configuration`),why:'The running config is lost on reload until you copy it to startup-config.',kind:'setup',priority:34,target:{device:d.id},involves:[d.id],apply:edit(d.id,x=>{netOf_(x).startup=run;netOf_(x).saved=true;}),cli:[{device:d.id,lines:['copy running-config startup-config']}]});}
 
+ yield 'rank';
  // ---- rank: selected port → selected device → advice involving the device → everything else; then priority
  const rel=(a:A)=>!sel.device?0:a.target.device===sel.device&&sel.port&&a.target.port===sel.port?3000:a.target.device===sel.device&&!sel.port?2000:a.target.device===sel.device?1500:a.involves?.includes(sel.device)?1000:0;
  const list=[...out.values()].sort((x,y)=>rel(y)+y.priority-(rel(x)+x.priority)||x.id.localeCompare(y.id));

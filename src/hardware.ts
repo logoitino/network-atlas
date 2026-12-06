@@ -38,12 +38,15 @@ export type FanBay={slot:number;installed:boolean;failed:boolean;ok:boolean};
 /** PSU bays of this model with legacy d.psus (slots 1–2) and d.hw.psus applied. Busbar/PoE gear has none. */
 /* Per-board memo scope: inside withBoardCache(board, fn) every linkDetail / psuBays result is computed once.
    A scope only lives for one synchronous call, so in-place board edits between calls are always seen. */
-type Scope={b:Board;links:Map<Cable,{up:boolean;reason:string}>;psus:WeakMap<Device,PsuBay[]>};
+type Scope={b:Board;links:Map<Cable,{up:boolean;reason:string}>;psus:WeakMap<Device,PsuBay[]>;fps?:WeakMap<Device,string>};
 let scope:Scope|null=null;
-/** Memoise any derived value for the board of the current withBoardCache scope (no-op outside a scope). */
+/** Memoise any derived value for the board of the current withBoardCache scope or the pinned (immutable, UI-rendered) board; no-op otherwise. */
+export const scopePeek=<T>(b:Board,key:string):T|undefined=>{const sc=active(b);return sc?scopeExtra.get(sc)?.get(key) as T|undefined:undefined;};
+/** True when `b` is the pinned immutable board (UI render / idle analysis): identity-keyed caches are safe. */
+export const isPinned=(b:Board)=>!!renderScope&&renderScope.b===b;
 const scopeExtra=new WeakMap<Scope,Map<string,unknown>>();
-export function scopeMemo<T>(b:Board,key:string,fn:()=>T):T{const sc=scope&&scope.b===b?scope:null;if(!sc)return fn();let m=scopeExtra.get(sc);if(!m)scopeExtra.set(sc,m=new Map());if(m.has(key))return m.get(key) as T;const v=fn();m.set(key,v);return v;}
-export function withBoardCache<T>(b:Board,fn:()=>T):T{if(scope&&scope.b===b)return fn();const prev=scope;scope={b,links:new Map(),psus:new WeakMap()};try{return fn();}finally{scope=prev;}}
+export function scopeMemo<T>(b:Board,key:string,fn:()=>T):T{const sc=active(b);if(!sc)return fn();let m=scopeExtra.get(sc);if(!m)scopeExtra.set(sc,m=new Map());if(m.has(key))return m.get(key) as T;const v=fn();m.set(key,v);return v;}
+export function withBoardCache<T>(b:Board,fn:()=>T):T{if(scope&&scope.b===b)return fn();const prev=scope;scope=renderScope&&renderScope.b===b?renderScope:{b,links:new Map(),psus:new WeakMap()};try{return fn();}finally{scope=prev;}} /* a pinned (immutable) board keeps its caches across calls */
 /* UI render cache: the UI renders immutable boards, so it can opt in to keep one scope for the board it is drawing
    (every faceplate, LED and port tooltip then shares link results). Tests and engines that edit in place never opt in. */
 let renderScope:Scope|null=null;
@@ -117,9 +120,10 @@ function offlineReason(b:Board,e:Endpoint):string{
 /* Cross-version memo for direct (non-patch) cables: keyed by the cable and the link-relevant state of both end devices,
    so an edit elsewhere on the board reuses every unaffected link's result (and in-place edits still invalidate it). */
 const LINK_MEMO=new Map<string,{up:boolean;reason:string}>();
-const devFp=(d:Device|undefined)=>d?`${d.kind}|${d.modelKey??''}|${d.reference??''}|${d.power}|${d.disabled.join(',')}|${JSON.stringify(d.psus??null)}|${JSON.stringify(d.optics??null)}|${JSON.stringify(d.hw??null)}|${d.name}`:'∅';
+const devFp=(d:Device|undefined)=>{if(!d)return '∅';const sc=scope??renderScope;if(sc){sc.fps??=new WeakMap();const h=sc.fps.get(d);if(h)return h;const v=devFpRaw(d);sc.fps.set(d,v);return v;}return devFpRaw(d);};
+const devFpRaw=(d:Device|undefined)=>d?`${d.kind}|${d.modelKey??''}|${d.reference??''}|${d.power}|${d.disabled.join(',')}|${JSON.stringify(d.psus??null)}|${JSON.stringify(d.optics??null)}|${JSON.stringify(d.hw??null)}|${d.name}`:'∅';
 function linkMemoKey(b:Board,c:Cable):string|undefined{const x=at(b,c.a.device),y=at(b,c.b.device);if(!x||!y||x.kind==='patch'||y.kind==='patch')return;
- return `${c.id}|P${c.polarity??''}|M${modSig(x)}/${modSig(y)}|L${(c as {lengthM?:number}).lengthM??''}|${c.type??''}|${c.media}|${c.a.device}:${c.a.port}|${c.b.device}:${c.b.port}|${(c as {lane?:number}).lane??''}|${devFp(x)}|${devFp(y)}${c.media==='copper'?`|${c.lengthM??''}|${x.x},${x.y},${x.rack},${x.unit},${x.site??''},${x.zone??''}|${y.x},${y.y},${y.rack},${y.unit},${y.site??''},${y.zone??''}`:''}`;}
+ return `${c.id}|P${c.polarity??''}|M${modSig(x)}/${modSig(y)}|L${(c as {lengthM?:number}).lengthM??''}|${c.type??''}|${c.media}|${c.a.device}:${c.a.port}|${c.b.device}:${c.b.port}|${(c as {lane?:number}).lane??''}|${devFp(x)}|${devFp(y)}${c.media==='copper'?`|${c.lengthM??''}|${x.rack},${x.unit},${x.site??''},${x.zone??''}|${y.rack},${y.unit},${y.site??''},${y.zone??''}|far${x.site&&x.site===y.site?0:(m=>m>90?m:0)(Math.round(Math.hypot(x.x-y.x,x.y-y.y)/40))}`:''}`;} /* map position only matters for a deliberate > 90 m drag (src/path/lengths.ts) */
 /** Reach of the optic/cable on a direct cable (m), or undefined when it does not apply (patch runs, untyped cables). */
 export function cableReachM(b:Board,c:Cable):{reachM:number;what:string}|undefined{
  const x=at(b,c.a.device),y=at(b,c.b.device);if(!x||!y||!c.type)return;
