@@ -73,3 +73,19 @@ test('Port forwarding on IOS (ip nat inside source static tcp), FortiOS VIP and 
   'set rulebase security rules allow-ssh from untrust to trust source any destination any application any service any action allow profile-setting profiles vulnerability strict','commit'],rt);assert.deepEqual(r.errors,[]);b=r.b;
  assert.deepEqual(b.devices[2].net?.nat?.forwards?.map(f=>[f.proto,f.outsidePort,f.inside,f.insidePort,f.outside]),[['tcp',2222,'10.2.2.20',22,'192.0.2.2']]);assert.equal(b.devices[2].net?.ips?.mode,'ips');
 });
+
+test('IPS disabled signatures: FortiOS sensor entries (status disable / action pass per rule), PAN-OS vulnerability threat-exceptions, UniFi signature suppression → ips.disabled',()=>{
+ const rt=newRt();let b=board([dev('firewall','f','FGT','fortigate-100f'),dev('firewall','p','PA','pa-3220'),dev('router','g','UDM','udm-pro')]);
+ const P=ports(b.devices[0]).map(p=>cliName(b.devices[0],p));
+ let r=cli(b,'f',['config system interface',`edit "${P[0]}"`,'set ip 198.51.100.2 255.255.255.0','next',`edit "${P[1]}"`,'set ip 10.1.1.1 255.255.255.0','next','end',
+  'config ips sensor','edit "lab"','config entries','edit 1','set severity high critical','set action block','next','edit 2','set rule 2019284','set status disable','next','edit 3','set rule 2010935','set action pass','next','end','next','end',
+  'config firewall policy','edit 1','set name out',`set srcintf "${P[1]}"`,`set dstintf "${P[0]}"`,'set srcaddr all','set dstaddr all','set action accept','set service ALL','set schedule always','set utm-status enable','set ips-sensor "lab"','next','end'],rt);assert.deepEqual(r.errors,[]);b=r.b;
+ assert.deepEqual(b.devices[0].net?.ips,{mode:'ips',disabled:['ssh.bruteforce','telnet.inbound']});
+ const Q=ports(b.devices[1]).map(p=>cliName(b.devices[1],p));
+ r=cli(b,'p',['configure',`set network interface ethernet ${Q[0]} layer3 ip 192.0.2.2/24`,`set network interface ethernet ${Q[1]} layer3 ip 10.2.2.1/24`,`set zone untrust network layer3 ${Q[0]}`,`set zone trust network layer3 ${Q[1]}`,
+  'set profiles vulnerability LAB-VP rules block-all action reset-both','set profiles vulnerability LAB-VP threat-exception 2001219 action allow',
+  'set rulebase security rules out from trust to untrust source any destination any application any service any action allow profile-setting profiles vulnerability LAB-VP','commit'],rt);assert.deepEqual(r.errors,[]);b=r.b;
+ assert.deepEqual(b.devices[1].net?.ips,{mode:'ips',disabled:['scan.portsweep']});
+ assert.match(cli(b,'p',['configure','set rulebase security rules out profile-setting profiles vulnerability NOPE','commit'],rt).out,/vulnerability 'NOPE' is not a valid reference/);
+ const s=defaultSite(b,b.devices[2]);s.ids='block';s.idsSuppress=['rdp.bruteforce'];const c=compileUnifi(b,'g',s);assert.deepEqual(c.board.devices[2].net?.ips,{mode:'ips',disabled:['rdp.bruteforce']});
+});

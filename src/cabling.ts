@@ -149,7 +149,9 @@ const title=(d:Device,e:Endpoint)=>`${d.name} ${e.port}`;
 
 function endpointProblem(b:Board,a:Endpoint,z:Endpoint):string{
  const x=at(b,a.device),y=at(b,z.device);
- return !x||!y||x.id===y.id||!ports(x).includes(a.port)||!ports(y).includes(z.port)?'Choose valid ports on two different devices.':'';
+ // the out-of-band management jack (Mgmt0, RJ-45 1G) exists on every managed switch/router/firewall faceplate
+ const ok=(d:Device,p:string)=>ports(d).includes(p)||(p==='Mgmt0'&&['switch','router','firewall'].includes(d.kind));
+ return !x||!y||x.id===y.id||!ok(x,a.port)||!ok(y,z.port)?'Choose valid ports on two different devices.':'';
 }
 function takenProblem(b:Board,a:Endpoint,z:Endpoint,type?:CableType):string{
  // A breakout head takes one cable per leg; every other port takes one cable.

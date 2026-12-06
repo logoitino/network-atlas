@@ -300,6 +300,18 @@ export function hwStatus(d:Device,o:{inletC?:number;traffic?:number}={}):HwStatu
 /** Cards a technician can seat in a bay (real PIDs), current first. Selecting one sets hw.modules[].model. */
 export function moduleChoices(d:D,slot:string):ModuleCard[]{const cur=bayCard(d,slot);const all=cardOptions(d,slot);return cur?[cur,...all.filter(c=>c.pid!==cur.pid)]:all;}
 /** Board change for seating a card: device patch plus the cables that lose their port (to remove). */
+/** Pull the card out of a bay: the slot keeps the OLD card's PID with installed:false (its ports go dark), so the
+    board never shows the replacement before it is inserted. */
+export function removeModule(d:Device,slot:string):Partial<Device>{
+ const cur=bayCard(d,slot)?.pid,mods=[...(d.hw?.modules??[]).filter(x=>x.slot!==slot),{slot,installed:false,...(cur?{model:cur}:{})}];
+ return {hw:{...d.hw,modules:mods}};
+}
+/** Whole swap as board-ready steps for the UX agent: open ejectors (old card, seated) → old card out (installed:false,
+    old PID) → new card in (installed:true, new PID, cables on vanished ports dropped). */
+export function moduleSwapSteps(board:Board,d:Device,slot:string,pid:string):{stage:'ejectors-open'|'out'|'inserted';device:Partial<Device>;dropCables:string[]}[]{
+ const out=removeModule(d,slot),inserted=seatModule(board,{...d,...out} as Device,slot,pid);
+ return [{stage:'ejectors-open',device:{},dropCables:[]},{stage:'out',device:out,dropCables:[]},{stage:'inserted',device:inserted.device,dropCables:inserted.dropCables}];
+}
 export function seatModule(board:Board,d:Device,slot:string,pid:string):{device:Partial<Device>;dropCables:string[]}{
  const mods=[...(d.hw?.modules??[]).filter(x=>x.slot!==slot),{slot,installed:true,model:pid}];
  const next={...d,hw:{...d.hw,modules:mods}},keep=new Set(ports(next));

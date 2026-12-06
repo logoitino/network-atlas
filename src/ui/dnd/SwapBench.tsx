@@ -6,9 +6,10 @@
 import {useEffect,useRef,useState} from 'react';
 import {opticPose,psuPose,fanPose,modulePose,type PartPose,type SwapPlan,type SwapStep,type OpticStage,type PsuStage,type FanStage,type ModuleStage} from '../../poses';
 import {animate,ease,reducedMotion,springElement,SPRING} from '../../motion/index';
+import {useStore,type Store} from '../../motion/store';
 
 export type SwapPart='optic'|'psu'|'fan'|'module';
-export interface SwapJob{id:number;part:SwapPart;dir:'remove'|'insert'|'replace';deviceName:string;slotLabel:string;plan:SwapPlan;
+export interface SwapJob{id:number;part:SwapPart;/** Device and slot for the 3D views (PSU/fan number, optic port, module bay). */deviceId:string;slot:string|number;dir:'remove'|'insert'|'replace';deviceName:string;slotLabel:string;plan:SwapPlan;
  /** Extra warnings computed by the host (e.g. remaining PSU capacity below load). */extra:string[];
  latch?:string;
  /** The part was already carried to the bay (optics-tray drop): skip the drag-in step. */skipDrag?:boolean;
@@ -30,7 +31,11 @@ const INSERT_TIP:Record<SwapPart,Record<string,string>>={
 const EFFECT_STAGE:Record<SwapPart,string>={optic:'cable-out',psu:'cord-out',fan:'sliding',module:'ejectors-open'};
 type Row=SwapStep&{ins:boolean};
 
-export function SwapBench({job,onCommit,onDone,onCancel,onSkipClean}:{job:SwapJob;onCommit:()=>void;onDone:()=>void;onCancel:()=>void;onSkipClean?:()=>void}){
+export type BenchPose={out:number;latch:{part:string;deg:number;open:boolean};led?:'off'|'green'|'amber'|'red'|'blue'};
+const NO_DRAG:Store<number|null>={get:()=>null,set(){},subscribe:()=>()=>{}};
+export function SwapBench({job,onCommit,onDone,onCancel,onSkipClean,onPose,drag3d=NO_DRAG}:{job:SwapJob;onCommit:()=>void;onDone:()=>void;onCancel:()=>void;onSkipClean?:()=>void;
+ /** Interpolated pose every frame, for the 3D views (null when the bench closes). */onPose?:(p:BenchPose|null)=>void;
+ /** Total metres dragged along the insertion axis in a 3D view since the press (+ = out). */drag3d?:Store<number|null>}){
  const rem:Row[]=job.plan.steps.map(s=>({...s,ins:false})),ins:Row[]=[...job.plan.steps].reverse().map(s=>({...s,ins:true}));
  const steps:Row[]=job.dir==='remove'?rem:job.dir==='insert'?ins:[...rem,...ins.slice(1)];
  const insertStart=job.dir==='insert'?0:job.dir==='replace'?rem.length-1:-1;// index of the 'out' pose the new part starts from
@@ -64,6 +69,12 @@ export function SwapBench({job,onCommit,onDone,onCancel,onSkipClean}:{job:SwapJo
  const outPose=poseFor(job.part,'out',job.latch),slidePose=poseFor(job.part,'sliding',job.latch);
  const dragging=phase==='drag';
  const out=dragging?(dragOut??outPose.out):cur.out+(nxt.out-cur.out)*p,deg=dragging?outPose.latch.deg:cur.latch.deg+(nxt.latch.deg-cur.latch.deg)*p,led=dragging?outPose.led:p<.5?cur.led:nxt.led;
+ const d3=useStore(drag3d),base3d=useRef<number|null>(null);
+ useEffect(()=>{if(!dragging||d3===null)return;if(Math.abs(d3)<1e-4||base3d.current===null){base3d.current=dragOut??outPose.out;}const o=Math.max(slidePose.out,Math.min(outPose.out+.02,base3d.current+d3));setDragOut(o);if(o<=slidePose.out+.002){base3d.current=null;startSlide();}
+ // eslint-disable-next-line react-hooks/exhaustive-deps
+ },[d3,dragging]);
+ useEffect(()=>{onPose?.({out,latch:{part:cur.latch.part,deg,open:deg>1},...(led?{led}:{})});},[out,deg,led]);// eslint-disable-line react-hooks/exhaustive-deps
+ useEffect(()=>()=>onPose?.(null),[]);// eslint-disable-line react-hooks/exhaustive-deps
  const startSlide=()=>{setDragOut(null);setIdx(insertStart+1);setP(0);setPhase('run');if(partRef.current)springElement(partRef.current,{translate:'4px 0px'},{translate:'0px 0px'},SPRING.seat);};
  const onDown=(e:React.PointerEvent<SVGGElement>)=>{if(!dragging)return;e.preventDefault();(e.currentTarget as Element).setPointerCapture(e.pointerId);dragRef.current={x:e.clientX,out:dragOut??outPose.out};};
  const onMove=(e:React.PointerEvent<SVGGElement>)=>{const d=dragRef.current;if(!d||!dragging)return;const svg=(e.currentTarget.ownerSVGElement)!;const k=svg.viewBox.baseVal.width/svg.getBoundingClientRect().width;const o=Math.max(slidePose.out,Math.min(outPose.out+.02,d.out+(e.clientX-d.x)*k/pxPerM));setDragOut(o);};

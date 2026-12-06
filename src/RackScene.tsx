@@ -1,6 +1,7 @@
 /** Port LEDs blink at their counter-driven activity rate (userData.blinkHz); status LEDs at 2 Hz; unlit LEDs stay hidden. */
 const ledVisible=(o:T.Object3D,ts:number,reduced:boolean):boolean=>{const u=o.userData;if(u.portLed){if(u.ledColor==='off')return false;const hz=u.blinkHz as number|undefined;return reduced||!hz||Math.floor(ts*hz*2/1000)%2===0;}return reduced||Math.floor(ts/250)%2===0;};
 import {serviceCables} from './service';
+import {applySwapPose,resetSwapPoses,swapPartAt,swapTargets,worldPerMetre,type SwapPart,type SwapPose} from './chassis';
 import {minBendM} from './cableSpec';
 import {curveMinRadius,BEND_WARNINGS} from './sceneCableAnchors';
 const BEND_GEO=new T.SphereGeometry(.012,10,8),BEND_MAT=new T.MeshBasicMaterial({color:0xef4444});
@@ -275,7 +276,7 @@ export function RackScene({
  onInspect360,
  onPort,
  selectedPort=null,
- cableColorMode,labels=true,exerciseFocus=null,ghostCable=null,xray=false,onComponent,
+ cableColorMode,labels=true,exerciseFocus=null,ghostCable=null,xray=false,onComponent,swapPose=null,onPartDrag,
 }:{
  board:Board;
  highlight?:string[];
@@ -299,10 +300,17 @@ export function RackScene({
  xray?:boolean;
  /** Click on an anatomy part (LED, PSU, fan, console, button, module…) — deviceComponents() id. Port clicks still go to onPort. */
  onComponent?:(device:string,componentId:string)=>void;
+ /** Pose one field-replaceable part of one racked device (poses.ts PartPose); null = all seated. */
+ swapPose?:SwapPose|null;
+ /** Fired while dragging a swappable part (PSU, fan, optic, line card) along its insertion axis: deltaM > 0 = pulled out. */
+ onPartDrag?:(deviceId:string,part:SwapPart,slot:string,deltaM:number)=>void;
 }){
+ const swapRef=useRef(swapPose);swapRef.current=swapPose;const dragCb=useRef(onPartDrag);dragCb.current=onPartDrag;const appRef=useRef<Map<string,SceneAppliance>|null>(null);
  const ref=useRef<HTMLDivElement>(null),presetRef=useRef<(p:'iso'|'front'|'left'|'right'|'rear'|'focus')=>void>(()=>{});
  const guideRef=useRef<Guide|null>(null),gp=useRef({cableColorMode,labels,exerciseFocus,ghostCable,xray,onComponent});gp.current={cableColorMode,labels,exerciseFocus,ghostCable,xray,onComponent};const prevBoard=useRef<Board|undefined>(undefined);
  const [fallback,setFallback]=useState(false),[spin,setSpin]=useState(false),[panMode,setPanMode]=useState(false);
+ // Swap pose changes without rebuilding the scene: pose the part on the live appliance mesh.
+ useEffect(()=>{const apps=appRef.current;if(!apps)return;for(const [id,a] of apps){if(swapPose&&swapPose.deviceId===id)applySwapPose(a.mesh,swapPose);else resetSwapPoses(a.mesh);}},[swapPose]);
  const cbRef=useRef({onSelect,onHover,onDismissHover,onInspect360,onPort,selected,spin,panMode});
  cbRef.current={onSelect,onHover,onDismissHover,onInspect360,onPort,selected,spin,panMode};
  const selPortRef=useRef<PortRef|null>(selectedPort);selPortRef.current=selectedPort;
@@ -535,7 +543,16 @@ export function RackScene({
   overlay.select(selPortRef.current);
   const unprobe=registerPortProbe('rack',appliances,cam,renderer.domElement,()=>pickables);
 
+  appRef.current=appliances;{const sp=swapRef.current;const m=sp?appliances.get(sp.deviceId)?.mesh:undefined;if(sp&&m)applySwapPose(m,sp);}
   const ray=new T.Raycaster();let down:[number,number]|null=null,portDown:PortRef|null=null;
+  let drag:{device:string;part:SwapPart;slot:string;x:number;y:number;sx:number;sy:number;pxPerM:number}|null=null;
+  const toPx=(v:T.Vector3)=>{const p=v.clone().project(cam),r=renderer.domElement.getBoundingClientRect();return new T.Vector2((p.x+1)/2*r.width,(1-p.y)/2*r.height);};
+  const startDrag=(e:PointerEvent):boolean=>{
+   if(!dragCb.current||e.button!==0)return false;const rect=renderer.domElement.getBoundingClientRect();ray.setFromCamera(new T.Vector2(((e.clientX-rect.left)/rect.width)*2-1,1-((e.clientY-rect.top)/rect.height)*2),cam);
+   for(const h of ray.intersectObjects(pickables,true)){const sp=swapPartAt(h.object);if(!sp)continue;let dev='';for(let c:T.Object3D|null=h.object;c;c=c.parent)if(c.userData?.deviceId){dev=String(c.userData.deviceId);break;}
+    const root=appliances.get(dev)?.mesh;if(!root)continue;const {axis}=swapTargets(root,sp.part,sp.slot),k=worldPerMetre(root),a=toPx(h.point),b=toPx(h.point.clone().addScaledVector(axis,k*.1)),d=b.clone().sub(a),len=d.length();if(len<1)return false;
+    drag={device:dev,...sp,x:e.clientX,y:e.clientY,sx:d.x/len,sy:d.y/len,pxPerM:len/.1};controls.enabled=false;return true;}
+   return false;};
   const pick=(e:MouseEvent|PointerEvent):{device:string;port:PortRef|null;component?:string}=>{
    const rect=renderer.domElement.getBoundingClientRect();
    ray.setFromCamera(new T.Vector2(((e.clientX-rect.left)/rect.width)*2-1,1-((e.clientY-rect.top)/rect.height)*2),cam);
@@ -548,8 +565,9 @@ export function RackScene({
    return {device:'',port,component};
   };
   const hitDevice=(e:MouseEvent|PointerEvent)=>pick(e).device;
-  const pDown=(e:PointerEvent)=>{down=[e.clientX,e.clientY];portDown=e.button===0?pick(e).port:null;};
+  const pDown=(e:PointerEvent)=>{down=[e.clientX,e.clientY];if(startDrag(e)){portDown=null;return;}portDown=e.button===0?pick(e).port:null;};
   const pMove=(e:PointerEvent)=>{
+   if(drag){const dm=((e.clientX-drag.x)*drag.sx+(e.clientY-drag.y)*drag.sy)/drag.pxPerM;dragCb.current?.(drag.device,drag.part,drag.slot,Math.round(dm*1000)/1000);return;}
    const {device:hid,port}=pick(e);
    overlay.hover(port);
    renderer.domElement.style.cursor=port||hid?'pointer':cbRef.current.panMode?'move':'grab';
@@ -560,6 +578,7 @@ export function RackScene({
   };
   const pLeave=()=>overlay.hover(null);
   const pUp=(e:PointerEvent)=>{
+   if(drag){drag=null;controls.enabled=true;down=null;return;}
    const pressed=portDown;portDown=null;
    if(!down||Math.hypot(e.clientX-down[0],e.clientY-down[1])>6)return;
    const {device:hid,port,component}=pick(e);

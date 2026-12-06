@@ -2,6 +2,7 @@
    about it. Builds on the traffic engine (paths, ECMP, link capacity incl. CRC/duplex/throttling efficiency) and adds the
    effects it does not model on its own: Wi-Fi airtime, firewall/NAT throughput and session limits, TCP window vs RTT
    (bandwidth-delay product), MTU/fragmentation and PMTUD black holes, shallow-buffer microbursts. */
+import {convergenceOf,type ConvItem} from './convergence.ts';
 import type {Board,Device} from '../board.ts';
 import {simulateTraffic,defaultFlows,type Flow,type FlowResult} from './traffic.ts';
 import {buildCtx,isHostDev} from './topology.ts';
@@ -15,7 +16,7 @@ import {limitsOf} from './limits.ts';
 
 export type PerfFactor='under investigation'|'unreachable'|'link speed'|'oversubscription'|'buffer (microbursts)'|'Wi-Fi airtime'|'firewall throughput'|'NAT/firewall sessions'|'TCP window (bandwidth-delay product)'|'MTU / fragmentation'|'PMTUD black hole'|'link errors'|'none';
 export type PerfFlow={/** cold caches: ARP resolutions on the path and the extra time to the first delivered packet (IOS routers drop the packet that triggers ARP; a lost TCP SYN waits the 1 s initial RTO) */coldStart:{arps:number;droppedAtRouters:number;firstPacketMs:number};id:string;src:string;dst:string;app?:string;throughputMbps:number;offeredMbps:number;latencyMs:number;rttMs:number;jitterMs:number;lossPct:number;limit:{factor:PerfFactor;detail:string};suggestions:string[]};
-export type PerfReport={flows:PerfFlow[];summary:{flows:number;limited:Record<string,number>;worst?:{id:string;factor:PerfFactor;throughputMbps:number}};notes:string[]};
+export type PerfReport={/** failover time of each redundancy mechanism (hello/hold, dead interval, heartbeat, reload-delay) */convergence:ConvItem[];flows:PerfFlow[];summary:{flows:number;limited:Record<string,number>;worst?:{id:string;factor:PerfFactor;throughputMbps:number}};notes:string[]};
 
 const specOf=(d:Device):DeviceSpec|undefined=>{try{return (SPECS as Record<string,DeviceSpec>)[String(d.reference??d.modelKey??'')];}catch{return undefined;}};
 const isInet=(d:Device)=>/\b(isp|internet)\b/i.test(d.name);
@@ -71,4 +72,5 @@ export function performanceReport(b:Board,flows0?:Flow[]):PerfReport{
  const worst=[...out].filter(f=>f.offeredMbps>0).sort((x,y)=>x.throughputMbps/x.offeredMbps-y.throughputMbps/y.offeredMbps)[0];
  if(faultsOf(b).some(f=>f.cause==='ecmp-polarization'&&f.hidden)){const loads=Object.values(tr.links).map(l=>l.util).filter(u=>u>0);if(loads.length)notes.push(`Uneven utilisation across equal-cost links: busiest ${Math.round(Math.max(...loads)*100)} %, quietest ${Math.round(Math.min(...loads)*100)} %.`);}
  else if(faultsOf(b).some(f=>f.cause==='ecmp-polarization')){const loads=Object.values(tr.links).map(l=>l.util).filter(u=>u>0);if(loads.length)notes.push(`ECMP polarization: busiest link ${Math.round(Math.max(...loads)*100)} % vs quietest ${Math.round(Math.min(...loads)*100)} % — vary the hash seed per device.`);}
- return {flows:out,summary:{flows:out.length,limited,...(worst?{worst:{id:worst.id,factor:worst.limit.factor,throughputMbps:worst.throughputMbps}}:{})},notes};}
+ const convergence=(()=>{try{return convergenceOf(b);}catch{return [];}})();for(const x of convergence)if(x.failoverMs>=10000&&(x.kind==='hsrp'||x.kind==='ospf'||x.kind==='bgp'))notes.push(`${x.scope}: a failure takes ${Math.round(x.failoverMs/1000)} s to converge (${x.detail}) — tune timers or add BFD.`);
+ return {convergence,flows:out,summary:{flows:out.length,limited,...(worst?{worst:{id:worst.id,factor:worst.limit.factor,throughputMbps:worst.throughputMbps}}:{})},notes};}

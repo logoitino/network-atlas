@@ -7,6 +7,7 @@ import {stackOf} from '../net/topology.ts';
 import type {AclRule} from '../net/types.ts';
 import {arubaRunning} from './aruba.ts';
 import {medium,ports,type Board,type Device,type PortProfile} from '../board.ts';
+import {dtpResolve} from '../net/dtp.ts';
 import {portOptic,portTransceiverLabel,linkDetail,type OpticKind} from '../hardware.ts';
 import {cableLabel,cableMaterial} from '../board.ts';
 import {endpointConnectorText,portSupportsSfp28Dac} from '../physicalPorts.ts';
@@ -130,7 +131,7 @@ export function runningConfig(d:Device):string{
   }else if(isSw(d))L.push(' no switchport');
   if(c.ip)L.push(f==='nxos'||f==='eos'?` ip address ${c.ip}/${mask2len(c.mask!)}`:` ip address ${c.ip} ${c.mask}`);else if(!isSw(d)||c.routed)L.push(' no ip address');
   for(const h of n.helpers?.[p]??[])L.push(` ip helper-address ${h}`);
-  if(c.nat)L.push(` ip nat ${c.nat}`);if(c.aclIn)L.push(` ip access-group ${c.aclIn} in`);if(c.aclOut)L.push(` ip access-group ${c.aclOut} out`);
+  if(c.nat)L.push(` ip nat ${c.nat}`);if((c as {natNvi?:boolean}).natNvi)L.push(' ip nat enable');if(c.aclIn)L.push(` ip access-group ${c.aclIn} in`);if(c.aclOut)L.push(` ip access-group ${c.aclOut} out`);
   if(c.channelGroup)L.push(` channel-group ${c.channelGroup.id} mode ${c.channelGroup.mode}`);if((c as {lacpRate?:string}).lacpRate==='fast')L.push(' lacp rate fast');
   if(c.ospfCost)L.push(` ip ospf cost ${c.ospfCost}`);
   L.push(...fhrpLines(f,c.standby));
@@ -668,6 +669,7 @@ for(const side of ['inside','outside'] as const){ifG.add(`ip nat ${side}`,c=>edi
 confG.add('ip nat inside source list <WORD> interface <IF> overload',(c,a)=>edit(c,n=>{n.nat={...n.nat,overload:{acl:a[0],iface:a[1]}};}));
 confG.add('no ip nat inside source list <WORD> interface <IF> overload',c=>edit(c,n=>{if(n.nat)delete n.nat.overload;}));
 confG.add('ip nat inside source static <A.B.C.D> <A.B.C.D>',(c,a)=>edit(c,n=>{n.nat??={};n.nat.static=[...(n.nat.static??[]).filter(r=>r.inside!==a[0]),{inside:a[0],outside:a[1]}];}));
+ifG.add('ip nat enable',c=>edit(c,n=>{for(const p of targets(c))(ifc(n,p) as {natNvi?:boolean}).natNvi=true;n.nat??={};n.nat.hairpin=Object.values(n.ifaces??{}).filter(x=>(x as {natNvi?:boolean}).natNvi).length>=2;})).add('no ip nat enable',c=>edit(c,n=>{for(const p of targets(c))delete (ifc(n,p) as {natNvi?:boolean}).natNvi;if(n.nat)n.nat.hairpin=Object.values(n.ifaces??{}).filter(x=>(x as {natNvi?:boolean}).natNvi).length>=2;}));
 for(const pr of ['tcp','udp'] as const){confG.add(`ip nat inside source static ${pr} <A.B.C.D> <N> interface <IF> <N>`,(c,a)=>{const ip=resolveIf(c.d,a[2]);if(!ip)return ok(caretFor(c,c.raw.indexOf(a[2])));const lp=Number(a[1]),gp=Number(a[3]);if(!(lp>=1&&lp<=65535&&gp>=1&&gp<=65535))return ok('% Invalid port');return edit(c,n=>{n.nat??={};n.nat.forwards=[...(n.nat.forwards??[]).filter(f=>!(f.proto===pr&&f.outsidePort===gp)),{proto:pr,outsidePort:gp,inside:a[0],insidePort:lp,outside:ip}];});})
  .add(`ip nat inside source static ${pr} <A.B.C.D> <N> <A.B.C.D> <N>`,(c,a)=>{const lp=Number(a[1]),gp=Number(a[3]);if(!(lp>=1&&lp<=65535&&gp>=1&&gp<=65535))return ok('% Invalid port');return edit(c,n=>{n.nat??={};n.nat.forwards=[...(n.nat.forwards??[]).filter(f=>!(f.proto===pr&&f.outsidePort===gp)),{proto:pr,outsidePort:gp,inside:a[0],insidePort:lp,outside:a[2]}];});})
  .add(`no ip nat inside source static ${pr} <A.B.C.D> <N> <WORD> <WORD> <N>`,(c,a)=>edit(c,n=>{if(n.nat?.forwards)n.nat.forwards=n.nat.forwards.filter(f=>!(f.proto===pr&&f.inside===a[0]&&f.outsidePort===Number(a[4])));}));}
@@ -1092,17 +1094,8 @@ execG.add('clear counters',c=>({session:{...c.s,confirm:'clearctr' as never},out
 const dtpOf=(d:Device,p:string)=>(extOf(d).ifaces?.[p] as {dtp?:string}|undefined)?.dtp;
 const dtpClear=(c:Ctx,r:R):R=>{if(!r.board)return r;const d=at(r.board,c.d.id)!;if(!targets(c).some(p=>dtpOf(d,p)))return r;const n=cloneNet(d);for(const p of targets(c)){const x=n.ifaces?.[p] as {dtp?:string;dtpAccessVlan?:number}|undefined;if(x){delete x.dtp;delete x.dtpAccessVlan;}}return {...r,board:dtpResolve(patchDevice(r.board,c.d.id,{net:n}))};};
 /** DTP: a dynamic port trunks when the neighbour is desirable, or (for desirable) when the neighbour is auto or a negotiating trunk; otherwise it is an access port. Writes the operational profile the engine forwards with. */
-export function dtpResolve(b:Board):Board{let out=b;
- const mode=(d:Device,p:string):'auto'|'desirable'|'trunk'|'trunk-nonegotiate'|'access'|'none'=>{if(d.kind!=='switch')return 'none';const x=d.net?.ifaces?.[p] as {dtp?:string;nonegotiate?:boolean;routed?:boolean}|undefined;if(x?.routed)return 'none';if(x?.dtp)return x.dtp as 'auto'|'desirable';
-  const pf=d.portProfiles?.[p];if(pf?.mode==='trunk')return x?.nonegotiate?'trunk-nonegotiate':'trunk';return 'access';};
- for(const d of b.devices){const dyn=Object.entries(d.net?.ifaces??{}).filter(([,x])=>(x as {dtp?:string}).dtp);if(!dyn.length)continue;const pp={...(at(out,d.id)!.portProfiles??{})};let changed=false;
-  for(const [p,x] of dyn){const c=b.cables.find(k=>(k.a.device===d.id&&k.a.port===p)||(k.b.device===d.id&&k.b.port===p));const far=c?(c.a.device===d.id?c.b:c.a):undefined;const fd=far?b.devices.find(z=>z.id===far.device):undefined;
-   const me=(x as {dtp:string}).dtp,them=fd&&fd.power!==false&&!fd.disabled.includes(far!.port)?mode(fd,far!.port):'none';
-   const trunk=(me==='desirable'&&['desirable','auto','trunk'].includes(them))||(me==='auto'&&['desirable','trunk'].includes(them));
-   const av=(x as {dtpAccessVlan?:number}).dtpAccessVlan??1;const want=trunk?{mode:'trunk' as const,allowed:Array.from({length:4094},(_,i)=>i+1)}:{mode:'access' as const,vlan:av};
-   if(JSON.stringify(pp[p])!==JSON.stringify(want)){pp[p]=want;changed=true;}}
-  if(changed)out=patchDevice(out,d.id,{portProfiles:pp});}
- return out;}
+// DTP resolution lives in src/net/dtp.ts (the engine resolves it inside topology; the CLI re-exports it)
+export {dtpResolve};
 
 // ------------------------------------------------------------------ IOS IPsec: ISAKMP policies/keys, transform sets, IPsec profiles, crypto maps, VTI tunnels
 type IosCrypto={isakmp:Record<string,{enc?:string;hash?:string;auth?:string;group?:number;lifetime?:number}>;keys:Record<string,string>;tsets:Record<string,{enc:string;hash:string;mode?:string}>;

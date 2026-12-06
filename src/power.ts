@@ -1,6 +1,7 @@
 /* Power and thermal model for the Data Center view. Typical/max watts and PSU ratings follow the public
    datasheets/OCP material for each model where published; values marked `illustrative` are reasonable
    class figures, not vendor numbers. All results are teaching values. */
+import {isPdu,pduFeed,pduSummary,PDU_MODELS} from './service.ts';
 import {airflowProblems} from './psuSpec.ts';
 import {LIQUID_SPEC} from './panels.ts';
 import {deviceUnits,rackStandard,usesOrv3Adapter,type Board,type Device,type Rack} from './board.ts';
@@ -18,7 +19,7 @@ export const POWER:Record<string,PowerProfile>={
  'r660':P(350,1100,2,1100,'ac',true),'r760':P(450,1400,2,1400,'ac',true),'dl380-g11':P(450,1600,2,1000,'ac',true),
  'fpr-1140':P(70,150,1,250,'ac',true),'pa-3220':P(160,260,2,650,'ac',true),'fortigate-100f':P(35,55,2,150,'ac',true),
  'cch-01u':P(0,0,0,0,'none'),
- 'pdu-1u-c13c19':P(12,18,0,0,'none',true),'pdu-1u-nema':P(2,4,0,0,'none',true),'opengear-cm8148':P(25,40,2,100,'ac',true),
+ 'pdu-1u-c13c19':P(12,18,0,0,'none',true),'pdu-0u-ap8868':P(14,20,0,0,'none'),'pdu-1u-nema':P(2,4,0,0,'none',true),'opengear-cm8148':P(25,40,2,100,'ac',true),
  'arista-7060x6-64pe':P(1100,2400,2,3000,'ac',true),'arista-7050dx4-32s':P(450,900,2,1100,'ac',true),'arista-7050cx4-24d8':P(420,850,2,1100,'ac',true),'arista-7280cr3a-32d4':P(400,700,2,800,'ac',true),'arista-7804r4':P(4000,6801,8,3000,'ac'),'arista-720xp-48zc2':P(141,2006,2,1050,'ac'),'arista-722xpm-48zy8':P(134,2026,2,1050,'ac'),'arista-710p-16p':P(25,300,0,0,'adapter',true),'nexus-9508':P(3200,9500,8,3000,'ac',true),
  'udm-pro-max':P(40,100,1,100,'ac',true),'ucg-ultra':P(4,6.2,0,0,'adapter',true),'ucg-max':P(8,16.1,0,0,'adapter',true),'udr7':P(14,26,0,0,'adapter',true),'ux7':P(8,20,0,0,'adapter',true),'usw-pro-max-24-poe':P(40,450,1,500,'ac',true),'usw-pro-max-48-poe':P(60,800,1,850,'ac',true),'usw-enterprise-24-poe':P(45,450,1,500,'ac',true),'usw-pro-aggregation':P(50,100,1,100,'ac',true),'usw-flex-25g-8-poe':P(14,210,0,0,'adapter',true),'usw-lite-8-poe':P(6,60,0,0,'adapter',true),'usw-lite-16-poe':P(10,60,1,60,'ac',true),
  'u7-pro':P(15,21,0,0,'poe',true),'u7-pro-max':P(18,25,0,0,'poe',true),'u7-pro-wall':P(15,22,0,0,'poe',true),'u7-outdoor':P(13,19,0,0,'poe',true),'unvr':P(40,105,1,120,'ac',true),'unvr-pro':P(70,220,1,250,'ac',true),'g5-bullet':P(3,4.5,0,0,'poe',true),'g5-dome':P(3,4.5,0,0,'poe',true),'gb300-compute-tray':P(6000,7400,0,0,'busbar',true),'gb300-nvswitch-tray':P(800,1100,0,0,'busbar',true),'gb300-power-shelf':P(0,0,6,5500,'none',true),'sn5600':P(1400,2200,2,3000,'ac',true),'q3400':P(2200,3300,4,3000,'ac',true),'cat6a-24-stp':P(0,0,0,0,'none'),'cat6-48-utp':P(0,0,0,0,'none'),'fhd-1u-4cas':P(0,0,0,0,'none'),'mpo-2u-adapter':P(0,0,0,0,'none'),'hcm-1u':P(0,0,0,0,'none'),'hcm-2u':P(0,0,0,0,'none'),'precision-5680':P(40,130,1,130,'adapter'),'optiplex-7010t':P(60,260,1,260),
@@ -57,7 +58,7 @@ export const PDU_FEED_W=4992;
 /** ORv3 power shelf: 6 × 3 kW rectifiers (18 kW nameplate, 15 kW with N+1); illustrative per the ORv3 spec family. */
 export const HPR_SHELF_W=33000,HPR_SHELF_N1_W=27500;
 export const ORV3_SHELF_W=18000,ORV3_SHELF_N1_W=15000,BBU_SHELF_HOLDUP_KWS=18*90;
-export type RackPower={drawW:number;capacityW:number;usableW:number;feeds:'A/B'|'busbar 48V';headroomW:number;overloaded:boolean;holdupS?:number;warnings:string[]};
+export type RackPower={drawW:number;capacityW:number;usableW:number;feeds:'A/B'|'busbar 48V';headroomW:number;overloaded:boolean;holdupS?:number;/** Per-feed load from corded rack PDUs (A = left 0U / 'A' PDUs, B = right / 'B'). */feedLoad?:{A:{watts:number;capacityW:number};B:{watts:number;capacityW:number}};warnings:string[]};
 export function rackPower(board:Board,rackId:string,o:{traffic?:number}={}):RackPower{
  const r=board.racks.find(x=>x.id===rackId),devs=board.devices.filter(d=>d.rack===rackId&&deviceUnits(d)>0),warnings:string[]=[];
  const orv3=rackStandard(r)==='orv3',pw=devs.map(d=>({d,p:devicePower(d,o)}));
@@ -80,6 +81,19 @@ export function rackPower(board:Board,rackId:string,o:{traffic?:number}={}):Rack
   if(!bbus&&busW>0)warnings.push('No BBU shelf: an AC interruption drops the busbar immediately.');
   const holdupS=bbus&&busW>0?Math.round(bbus*BBU_SHELF_HOLDUP_KWS*1000/busW):undefined;
   return {drawW,capacityW,usableW,feeds:'busbar 48V',headroomW:usableW-drawW,overloaded:busW>shelfW||acW>2*PDU_FEED_W,...(holdupS!==undefined?{holdupS}:{}),warnings};
+ }
+ // Rack PDUs present (1U or 0U): feed capacity comes from their input rating; a 0U strip's side decides its feed (left A, right B).
+ const pdus=board.devices.filter(d=>d.rack===rackId&&isPdu(d));
+ if(pdus.length){
+  const cap=(f:'A'|'B')=>pdus.filter(p=>pduFeed(p)===f).reduce((t,p)=>t+(PDU_MODELS[p.modelKey!]?.inputW??0),0),A=cap('A'),Bc=cap('B');
+  const load=(f:'A'|'B')=>pdus.filter(p=>pduFeed(p)===f).reduce((t,p)=>t+(pduSummary(board,p)?.watts??0),0),la=load('A'),lb=load('B');
+  if(!Bc)warnings.push('Only feed A PDUs in this rack: no A/B redundancy — add a feed B PDU (0U on the right side).');
+  if(!A)warnings.push('Only feed B PDUs in this rack: no A/B redundancy — add a feed A PDU (0U on the left side).');
+  if(la>A&&A)warnings.push(`Feed A PDUs carry ${la} W, over their ${A} W rating.`);if(lb>Bc&&Bc)warnings.push(`Feed B PDUs carry ${lb} W, over their ${Bc} W rating.`);
+  const usable=A&&Bc?Math.min(A,Bc):A+Bc;
+  if(A&&Bc&&drawW>usable)warnings.push(`Rack draws ${drawW} W: one feed (${usable} W) cannot carry it if the other fails.`);
+  for(const {d} of pw)if(modelMount(d.kind,d.modelKey)==='orv3')warnings.push(`${d.name} expects ORv3 busbar power, not a 19-inch PDU.`);
+  return {drawW,capacityW:A+Bc,usableW:usable,feeds:'A/B',headroomW:usable-drawW,overloaded:drawW>A+Bc,feedLoad:{A:{watts:la,capacityW:A},B:{watts:lb,capacityW:Bc}},warnings};
  }
  const capacityW=2*PDU_FEED_W,usableW=PDU_FEED_W;
  if(drawW>usableW&&drawW<=capacityW)warnings.push(`Rack draws ${drawW} W: A/B is not redundant — one feed (${PDU_FEED_W} W) cannot carry the load if the other fails.`);

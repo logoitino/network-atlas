@@ -56,6 +56,7 @@ export type NetConfig={
  vlans?:Record<string,string>;            // vlan id → name (vlan database)
  routes?:StaticRoute[];
  ipRouting?:boolean;                      // L3 switch `ip routing`
+ /** out-of-band management port (board port Mgmt0) in the management VRF */mgmt?:{ip?:string;mask?:string;gateway?:string;shutdown?:boolean};
  ospf?:OspfCfg;
  bgp?:{asn:number;routerId?:string;neighbors:{ip:string;remoteAs:number}[];networks:{prefix:string;mask:string}[]};
  dhcpPools?:DhcpPool[];
@@ -90,7 +91,7 @@ export type NetConfig={
  nat?:{overload?:{acl:string;iface:string};static?:{inside:string;outside:string}[];/** per-protocol/port destination NAT (port forwarding) */forwards?:PortForward[];/** NAT loopback for inside hosts using the public address */hairpin?:boolean};
 };
 
-export type PduKind='ARP'|'ICMP'|'DHCP'|'OSPF'|'BGP'|'STP'|'LLDP'|'DNS'|'TCP'|'UDP'|'HTTP'|'HTTPS'|'SSH'|'TELNET'|'NTP'|'SNMP'|'SYSLOG'|'TFTP'|'FTP'|'IKE'|'ESP'|'WireGuard';
+export type PduKind='ARP'|'ICMP'|'DHCP'|'OSPF'|'BGP'|'STP'|'LLDP'|'DNS'|'TCP'|'UDP'|'HTTP'|'HTTPS'|'SSH'|'TELNET'|'NTP'|'SNMP'|'SYSLOG'|'TFTP'|'FTP'|'IKE'|'ESP'|'WireGuard'|'HSRP'|'VRRP'|'LACP'|'HA';
 export type SimEvent={
  seq:number;time:number;                  // ms since start of the operation
  device:string;                           // where the event happens
@@ -119,7 +120,7 @@ export type StpResult={rootBridge:Record<number,string>;ports:StpPortRole[]};
 
 /** Engine surface the CLI and UI depend on (implemented in src/net/engine.ts). */
 export interface NetRuntime{
- ping(board:Board,from:string,target:string,opts?:{count?:number;size?:number;source?:string;df?:boolean /*don't-fragment bit*/}):SimResult;
+ ping(board:Board,from:string,target:string,opts?:{count?:number;size?:number;source?:string;df?:boolean /*don't-fragment bit*/;/** ping vrf management */vrf?:string}):SimResult;
  traceroute(board:Board,from:string,target:string):SimResult;
  dhcpRenew(board:Board,device:string):{board:Board;result:SimResult};
  arp(board:Board,device:string):ArpEntry[];

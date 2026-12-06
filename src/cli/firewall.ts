@@ -1,6 +1,7 @@
 /* Firewall CLIs: Fortinet FortiOS and Palo Alto PAN-OS. Both compile onto the shared NetConfig
    (ifaces/sub-interfaces, routes, DHCP pools, users, services, NAT) and turn zone security policy into
    stateful ACLs (inter-zone default deny, intra-zone allow on PAN-OS) so the engine enforces them. */
+import {SIGNATURES} from '../net/ips.ts';
 import type {IpsecTunnel,HaCfg} from '../net/types.ts';
 import * as V from './vpnshow.ts';
 import {ports,type Board,type Device} from '../board.ts';
@@ -44,6 +45,8 @@ export function compileZones(n:NetExt,m:ZoneModel){
  for(const A of Z){if(!m.zones[A].members.length)continue;const rules:Omit<AclRule,'seq'>[]=[];
   // 1) to the firewall itself: management access per interface (allowaccess / management profile)
   for(const x of nets){const svcs=m.mgmt[x.key]??[];if(m.zones[A].members.includes(x.key))for(const s2 of svcs)for(const sv of svcOf(s2))rules.push({action:'permit',proto:sv.proto==='ip'?undefined:sv.proto,src:'any',dst:`host ${x.ip}`,...(sv.dport?{dport:sv.dport}:{})});}
+  // NAT loopback (hairpin): inside hosts may use the public address of a port forward; the engine translates it like an inbound connection
+  if(n.nat?.hairpin)for(const fw of n.nat.forwards??[]){const oip=fw.outside&&isIp(fw.outside)?fw.outside:fw.outside?nets.find(x=>x.key===fw.outside)?.ip:nets.find(x=>dfltZone&&m.zones[dfltZone].members.includes(x.key))?.ip;if(!oip||(dfltZone&&dfltZone===A))continue;for(const pr of fw.proto==='both'?['tcp','udp'] as const:[fw.proto])rules.push({action:'permit',proto:pr,src:'any',dst:`host ${oip}`,dport:fw.outsidePort});}
   for(const ip of ownIps)rules.push({action:'deny',src:'any',dst:`host ${ip}`});
   const pol=(B:string,net?:{net:string;mask:string})=>{for(const p of m.policies){if(p.disabled)continue;const fromOk=p.from.some(z=>z==='any'||z===A),toOk=p.to.some(z=>z==='any'||z===B);if(!fromOk||!toOk)continue;
    for(const s1 of p.src)for(const d1 of p.dst)for(const sv of p.svc.flatMap(svcOf)){const S=wildRule(s1,m.addresses),D=wildRule(d1,m.addresses);if(!S||!D)continue;
@@ -207,7 +210,7 @@ function validateFos(d:Device,path:{sec:string;edit?:string}[],k:string,v:string
  if(['gateway','default-gateway','dns-server1','dns-server2','start-ip','end-ip','server','primary','secondary','netmask'].includes(k)&&!(k==='netmask'?isMask(v[0]):isIp(v[0])||(k==='server'&&/^[\w.-]+$/.test(v[0]))))return `value parse error before '${v[0]}'\nCommand fail. Return code -651`;
  if(['srcintf','dstintf','device'].includes(k)||(k==='interface'&&top!=='system interface')){const names=ifaceNames();const badIf=v.find(x=>!names.includes(x));if(badIf)return `entry not found in datasource\nvalue parse error before '${badIf}'\nCommand fail. Return code -3`;}
  if(top==='system interface'&&k==='interface'&&!resolveIf(d,v[0])&&!(d.kind==='switch'&&v[0]==='internal'))return `entry not found in datasource\nvalue parse error before '${v[0]}'\nCommand fail. Return code -3`;
- if(['srcaddr','dstaddr'].includes(k)){const names=['all',...Object.keys(root.sections['firewall address']?.edits??{})];const badA=v.find(x=>!names.includes(x));if(badA)return `entry not found in datasource\nvalue parse error before '${badA}'\nCommand fail. Return code -3`;}
+ if(['srcaddr','dstaddr'].includes(k)){const names=['all',...Object.keys(root.sections['firewall address']?.edits??{}),...Object.keys(root.sections['firewall vip']?.edits??{})];const badA=v.find(x=>!names.includes(x));if(badA)return `entry not found in datasource\nvalue parse error before '${badA}'\nCommand fail. Return code -3`;}
  if(k==='service'){const badS=v.find(x=>!knownService(x));if(badS)return `entry not found in datasource\nvalue parse error before '${badS}'\nCommand fail. Return code -3`;}
  if((k==='router-id'||(k==='area'&&top==='router ospf'))&&!isIp(v[0]))return `value parse error before '${v[0]}'\nCommand fail. Return code -651`;
  if(k==='prefix'&&!ipMask(v))return `invalid ip address ${v.join(' ')}\nvalue parse error before '${v[0]}'\nCommand fail. Return code -651`;
@@ -216,7 +219,7 @@ function validateFos(d:Device,path:{sec:string;edit?:string}[],k:string,v:string
  if(k==='members'&&top==='switch trunk'){const badM=v.find(x=>!resolveIf(d,x));if(badM)return `entry not found in datasource\nvalue parse error before '${badM}'\nCommand fail. Return code -3`;}
  if(k==='speed'&&!/^(auto|10half|10full|100half|100full|1000full|1000auto|2500auto|10000full|10000auto|25000full|40000full|100000full)$/.test(v[0]))return `value parse error before '${v[0]}'\nCommand fail. Return code -651`;
  if(k==='mtu'&&!(+v[0]>=68&&+v[0]<=9216))return `value parse error before '${v[0]}'\nCommand fail. Return code -651`;
- if(k==='action'&&!['accept','deny','ipsec'].includes(v[0]))return `value parse error before '${v[0]}'\nCommand fail. Return code -651`;
+ if(k==='action'&&!(top==='ips sensor'?['pass','block','reset','default','monitor']:['accept','deny','ipsec']).includes(v[0]))return `value parse error before '${v[0]}'\nCommand fail. Return code -651`;
  if(k==='allowaccess'){const bad=v.find(x=>!['ping','https','ssh','http','telnet','snmp','fgfm','radius-acct','probe-response','fabric','ftm'].includes(x));if(bad)return `value parse error before '${bad}'\nCommand fail. Return code -651`;}
  if(['nat','status','ntpsync','intrazone'].includes(k)&&!['enable','disable','allow','deny'].includes(v[0]))return `value parse error before '${v[0]}'\nCommand fail. Return code -651`;
  if((k==='native-vlan'||k==='vlanid')&&!(+v[0]>=1&&+v[0]<=4094))return `value parse error before '${v[0]}'\nCommand fail. Return code -651`;
@@ -288,8 +291,14 @@ export function compileFortios(d:Device,root:FosNode):NetExt&{fosHostname?:strin
   if(pf){const [ep,epe]=(st.extport?.[0]??'').split('-').map(Number);const mp=Number((st.mappedport?.[0]??'').split('-')[0])||undefined;if(ep)n.nat.forwards.push({name:vn,proto,outsidePort:ep,...(epe?{outsidePortEnd:epe}:{}),inside:mapped,...(mp?{insidePort:mp}:{}),...(ext&&isIp(ext)&&ext!=='0.0.0.0'?{outside:ext}:extIf?{outside:extIf}:{})});}
   else if(ext&&isIp(ext))n.nat.static=[...(n.nat.static??[]).filter(x=>x.inside!==mapped),{inside:mapped,outside:ext}];}
  if(!n.nat.forwards.length)delete n.nat.forwards;
+ n.nat.hairpin=Object.values(S('firewall policy')?.edits??{}).some(e=>e.settings.status?.[0]!=='disable'&&e.settings.action?.[0]==='accept'&&(e.settings.dstaddr??[]).some(a2=>vipAddr[a2])&&(e.settings.srcintf??[]).some(x=>(e.settings.dstintf??[]).includes(x)));
  // IPS: a UTM policy with an IPS sensor turns signature inspection on (block unless every sensor entry passes)
- {const pols=Object.values(S('firewall policy')?.edits??{}).filter(e=>e.settings['ips-sensor']&&e.settings.status?.[0]!=='disable');if(pols.length){const sens=pols.map(e=>S('ips sensor')?.edits[e.settings['ips-sensor']![0]]);const pass=sens.every(x=>x&&Object.values(x.sections.entries?.edits??{}).every(en=>en.settings.action?.[0]==='pass'));n.ips={mode:pass?'ids':'ips'};}else delete n.ips;}
+ {const pols=Object.values(S('firewall policy')?.edits??{}).filter(e=>e.settings['ips-sensor']&&e.settings.status?.[0]!=='disable');
+  if(pols.length){const sens=pols.map(e=>S('ips sensor')?.edits[e.settings['ips-sensor']![0]]);const ents=sens.flatMap(x=>Object.values(x?.sections.entries?.edits??{}));
+   // entries without a rule list are the sensor's catch-all filter; entries naming rules override those signatures
+   const generic=ents.filter(en=>!en.settings.rule?.length);const pass=generic.length>0&&generic.every(en=>en.settings.action?.[0]==='pass');
+   const off=new Set<string>();for(const en of ents)if(en.settings.rule?.length&&(en.settings.status?.[0]==='disable'||en.settings.action?.[0]==='pass'))for(const r of en.settings.rule)for(const sg of SIGNATURES)if(String(sg.sid)===r||sg.id===r)off.add(sg.id);
+   n.ips={mode:pass?'ids':'ips',...(off.size?{disabled:[...off]}:{})};}else delete n.ips;}
  // aggregate (802.3ad) interfaces: members, LACP mode/rate, min-links
  {let id=0;for(const [nm,e] of Object.entries(ifs)){const st=e.settings;if(st.type?.[0]!=='aggregate')continue;id++;const mode=st['lacp-mode']?.[0]??'active';const ms=(st.member??[]).map(x=>resolveIf(d,x)).filter((x):x is string=>!!x);
    for(const p of ms){n.ifaces??={};const c=n.ifaces[p]??={};c.channelGroup={id,mode:mode==='static'?'on':mode as 'active'|'passive'};if(st['lacp-speed']?.[0]==='fast')(c as {lacpRate?:string}).lacpRate='fast';else delete (c as {lacpRate?:string}).lacpRate;}
@@ -369,7 +378,7 @@ export function runPanos(b:Board,d:Device,session:CliSession,raw:string,rt?:NetR
  // configuration mode: candidate set statements, applied on commit
  const cand=s.candidate??[...panosCommitted(d)];
  const keep=(c:string[],output:string,extra:Partial<CliSession>={}):CliResult=>({board:b,session:{...s,candidate:c,...extra},output});
- if((m=line.match(/^set (.+)$/))){const st=`set ${m[1]}`;if(!/^set (deviceconfig|network|zone|rulebase|mgt-config|shared|address|service)\b/.test(st))return keep(cand,caret(m[1].split(' ')[0],'Invalid syntax'));
+ if((m=line.match(/^set (.+)$/))){const st=`set ${m[1]}`;if(!/^set (deviceconfig|network|zone|rulebase|mgt-config|shared|address|service|profiles)\b/.test(st))return keep(cand,caret(m[1].split(' ')[0],'Invalid syntax'));
   if(/^set deviceconfig /.test(st)&&!DEVCFG.test(st))return keep(cand,caret(st.split(' ').slice(2).find(w=>!/^(system|setting|high-availability)$/.test(w))??'deviceconfig','Invalid syntax'));
   return keep([...cand.filter(l=>l!==st&&!supersedes(st,l)),st],'[edit]');}
  if((m=line.match(/^delete (.+)$/))){const pfx=`set ${m[1]}`;const next=cand.filter(l=>!(l===pfx||l.startsWith(pfx+' ')));return keep(next,next.length===cand.length?'Invalid syntax.\n[edit]':'[edit]');}
@@ -403,7 +412,7 @@ export function compilePanos(d:Device,lines:string[]):{ok:true;net:NetExt;hostna
  let hostname:string|undefined;const zones:ZoneModel['zones']={};const profiles:Record<string,string[]>={};const ifProfile:Record<string,string>={};const rules:Record<string,Record<string,string>>={};const ruleOrder:string[]=[];const nats:Record<string,Record<string,string>>={};const natOrder:string[]=[];
  const addresses:Record<string,string>={};const routes:{prefix:string;mask:string;nextHop:string}[]=[];const dhcp:Record<string,Record<string,string>>={};const users:{name:string;privilege:number;secret?:string}[]=[];const disabled=new Set(d.disabled);
  n.services??={};const sv=n.services;sv.ssh={enabled:true,version:2};let ntp:string[]=[];const syslog:string[]=[];const comm:string[]=[];const dnsS:string[]=[];
- const haLines:string[]=[];const svcObj:Record<string,{proto:'tcp'|'udp';port:number}>={};const ifProfileExtra:Record<string,string[]>={};const ikeProf:Record<string,Record<string,string>>={},espProf:Record<string,Record<string,string>>={};const ikeGw:Record<string,{psk?:string;ver?:1|2;prof?:string;local?:string;localIp?:string;peer?:string}>={};const ipsecT:Record<string,{gw?:string;prof?:string;ifn?:string;off?:boolean;proxy:Record<string,{local?:string;remote?:string}>}>={};const tunUnits:Record<string,{ip?:string;mask?:string;profile?:string;mtu?:number}>={};const l2ports=new Set<string>();const l2units:Record<string,{parent:string;tag:number}>={};const vlansTmp:Record<string,{members:string[];vif?:string}>={};const vlanIfs:Record<string,{ip?:string;mask?:string;profile?:string}>={};const l2zone:Record<string,string[]>={};
+ const haLines:string[]=[];const vulnProf:Record<string,{exceptions:string[];actions:string[];alertOnly?:boolean}>={};const svcObj:Record<string,{proto:'tcp'|'udp';port:number}>={};const ifProfileExtra:Record<string,string[]>={};const ikeProf:Record<string,Record<string,string>>={},espProf:Record<string,Record<string,string>>={};const ikeGw:Record<string,{psk?:string;ver?:1|2;prof?:string;local?:string;localIp?:string;peer?:string}>={};const ipsecT:Record<string,{gw?:string;prof?:string;ifn?:string;off?:boolean;proxy:Record<string,{local?:string;remote?:string}>}>={};const tunUnits:Record<string,{ip?:string;mask?:string;profile?:string;mtu?:number}>={};const l2ports=new Set<string>();const l2units:Record<string,{parent:string;tag:number}>={};const vlansTmp:Record<string,{members:string[];vif?:string}>={};const vlanIfs:Record<string,{ip?:string;mask?:string;profile?:string}>={};const l2zone:Record<string,string[]>={};
  const errs:string[]=[];const keyFor=(nm:string)=>{if(/^vlan\.\d+$/.test(nm))return nm;if(/^tunnel\.\d+$/.test(nm))return `tun:${nm}`;const [p,s]=nm.split('.');const slot=resolveIf(d,p);return slot?(s?`${slot}.${s}`:slot):undefined;};
  for(const l of lines){const t=ptok(l).slice(1);const j=t.join(' ');let m:RegExpMatchArray|null;
   if((m=j.match(/^deviceconfig system hostname (\S+)$/)))hostname=m[1];
@@ -455,6 +464,8 @@ export function compilePanos(d:Device,lines:string[]):{ok:true;net:NetExt;hostna
   else if((m=j.match(/^address (\S+) ip-netmask (\S+)$/)))addresses[m[1]]=m[2];
   else if((m=j.match(/^rulebase security rules (\S+) (.+)$/))){const r=rules[m[1]]??={};if(!ruleOrder.includes(m[1]))ruleOrder.push(m[1]);const kv=ptok(m[2]);for(let i=0;i+1<kv.length;i+=2)r[kv[i]]=kv[i+1];}
   else if((m=j.match(/^service (\S+) protocol (tcp|udp) port (\d+)$/)))svcObj[m[1]]={proto:m[2] as 'tcp'|'udp',port:+m[3]};
+  else if((m=j.match(/^profiles vulnerability (\S+) (rules (\S+) (action (alert|block-ip|drop|reset-both|reset-client|reset-server|default)|severity \S+|threat-name \S+|category \S+)|threat-exception (\d+) action (allow|alert|default|drop|reset-both))$/))){const p=vulnProf[m[1]]??={exceptions:[],actions:[]};
+   if(m[5])p.actions.push(m[5]);if(m[6]&&(m[7]==='allow'||m[7]==='alert'))p.exceptions.push(m[6]);p.alertOnly=p.actions.length>0&&p.actions.every(a=>a==='alert');}
   else if((m=j.match(/^rulebase nat rules (\S+) (.+)$/))){const r=nats[m[1]]??={};if(!natOrder.includes(m[1]))natOrder.push(m[1]);const kv=ptok(m[2]);for(let i=0;i<kv.length;i++){if(kv[i]==='destination-translation'){const x=kv.slice(i+1);for(let k2=0;k2+1<x.length;k2+=2)if(x[k2]==='translated-address'||x[k2]==='translated-port')r['dt-'+x[k2]]=x[k2+1];break;}if(kv[i]==='source-translation'){r.st=kv.slice(i+1).join(' ');break;}if(i+1<kv.length){r[kv[i]]=kv[i+1];i++;}}}
   else if((m=j.match(/^network dhcp interface (\S+) server (ip-pool (\S+)|option gateway (\S+)|option subnet-mask (\S+)|option dns primary (\S+)|mode \S+)$/))){const r=dhcp[m[1]]??={};if(m[3])r.pool=m[3];if(m[4])r.gw=m[4];if(m[5])r.mask=m[5];if(m[6])r.dns=m[6];}
   else errs.push(` '${t.join(' ')}' is not a valid configuration statement`);
@@ -502,9 +513,15 @@ export function compilePanos(d:Device,lines:string[]):{ok:true;net:NetExt;hostna
    if(!isIp(inside)||!so){errs.push(` rulebase -> nat -> rules -> ${name}: destination-translation needs a translated-address and a TCP/UDP service (service-http, service-https or a service object)`);continue;}const dst=(addresses[r.destination??'']??r.destination??'').split('/')[0];
    fwds.push({name,proto:so.proto,outsidePort:so.port,inside,...(r['dt-translated-port']?{insidePort:Number(r['dt-translated-port'])}:{}),...(isIp(dst)?{outside:dst}:{})});addresses[`__dnat_${name}`]=`${inside}/32`;continue;}
   const mm=(r.st??'').match(/dynamic-ip-and-port interface-address interface (\S+)/);if(!mm){errs.push(` rulebase -> nat -> rules -> ${name}: only source-translation dynamic-ip-and-port interface-address is modelled`);continue;}const k=keyFor(mm[1]);if(!k){errs.push(` rulebase -> nat -> rules -> ${name} -> interface '${mm[1]}' is not a valid reference`);continue;}natRules.push({name,from:listOf(r.from),to:listOf(r.to),src:listOf(r.source??'any'),iface:k});}
+ const preNat=(dst:string)=>{const ip=(addresses[dst]??dst).split('/')[0];return fwds.filter(f=>f.outside===ip);};
+ for(const p of policies){const nd=p.dst.flatMap(x=>{const fs=preNat(x);return fs.length?fs.map(f=>`${f.inside}/32`):[x];});p.dst=[...new Set(nd)];}
+ const uturn=natOrder.some(nm=>nats[nm]['dt-translated-address']&&listOf(nats[nm].from??'any').some(z=>{const sv=(addresses[nats[nm]['dt-translated-address']]??nats[nm]['dt-translated-address']).split('/')[0];return z!=='any'&&(zones[z]?.members??[]).some(k=>{const x=ifNets(n).find(i=>i.key===k);return x?netOf(sv,x.mask)===netOf(x.ip,x.mask):false;});}));
  if(errs.length)return {ok:false,err:errs.join('\n')};
- n.nat={...(n.nat??{}),...(fwds.length?{forwards:fwds}:{})};if(!fwds.length&&n.nat)delete n.nat.forwards;
- {const vul=Object.values(rules).some(r=>r.vulnerability||r.group);if(vul)n.ips={mode:Object.values(rules).some(r=>r.vulnerability==='strict'||r.vulnerability==='default'||r.group)?'ips':'ids'};else delete n.ips;}
+ n.nat={...(n.nat??{}),...(fwds.length?{forwards:fwds}:{}),hairpin:uturn};if(!fwds.length&&n.nat)delete n.nat.forwards;
+ {const used=Object.values(rules).filter(r=>r.disabled!=='yes').map(r=>r.vulnerability).filter((x):x is string=>!!x);
+  if(used.length){for(const p of used)if(p!=='strict'&&p!=='default'&&!vulnProf[p])errs.push(` rulebase -> security -> profile-setting -> vulnerability '${p}' is not a valid reference`);
+   const custom=used.map(p=>vulnProf[p]).filter(Boolean);const alertOnly=used.every(p=>vulnProf[p]?.alertOnly);const off=new Set<string>();for(const c of custom)for(const t of c!.exceptions)for(const sg of SIGNATURES)if(String(sg.sid)===t||sg.id===t)off.add(sg.id);
+   if(errs.length)return {ok:false,err:errs.join('\n')};n.ips={mode:alertOnly?'ids':'ips',...(off.size?{disabled:[...off]}:{})};}else delete n.ips;}
  n.routes=routes;n.users=users;n.nameServers=dnsS;
  if(ntp.length)sv.ntp={...sv.ntp,servers:ntp};if(syslog.length)sv.syslog={...sv.syslog,hosts:syslog};if(comm.length)sv.snmp={...sv.snmp,communities:comm.map(x=>({name:x,mode:'ro' as const}))};
  n.rsaKeyBits=2048;n.domain=n.domain??'paloalto.local';

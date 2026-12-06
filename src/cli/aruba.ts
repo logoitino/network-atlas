@@ -33,7 +33,7 @@ function runAruba1(b:Board,d:Device,session:CliSession,raw:string,rt?:NetRuntime
  const n0=extOf(d);const edit=(fn:(n:NetExt,pp:Record<string,PortProfile>,dis:Set<string>)=>string|void,next:Partial<CliSession>={},name?:string):CliResult=>{const n=cloneNet(d);const pp={...(d.portProfiles??{})};const dis=new Set(d.disabled);const msg=fn(n,pp,dis);if(typeof msg==='string'&&msg.startsWith('%'))return out(msg);
   {const vv=(n as NetExt&{voiceVlans?:number[]}).voiceVlans??[];if(vv.length)for(const [p,pf] of Object.entries(pp)){if(pf.mode!=='trunk')continue;const v=pf.allowed.find(x=>vv.includes(x)&&x!==(n.ifaces?.[p]?.nativeVlan??1));if(v){n.ifaces??={};(n.ifaces[p]??={}).voiceVlan=v;}}}
   if(Object.values(n.svis??{}).filter(x=>x.ip).length>1||Object.values(n.ifaces??{}).some(x=>x.routed&&x.ip)||n.ospf||n.bgp)n.ipRouting=true;else delete n.ipRouting;return out(msg??'',patchDevice(b,d.id,{net:n,portProfiles:pp,disabled:[...dis],...(name?{name}:{})}),next);};
- const tgt=():string[]=>s.mode==='if-range'?(s.ports??[]):s.port?[s.port]:[];
+ const tgt=():string[]=>s.mode==='if-range'?(s.ports??[]):s.mode==='po'?ports(d).filter(p=>extOf(d).ifaces?.[p]?.channelGroup?.id===Number(String(s.port).replace(/\D/g,''))):s.port?[s.port]:[];
  let m:RegExpMatchArray|null;
  // ---- mode navigation
  if(line==='end')return out('',b,{mode:'exec',port:'',ports:undefined,vlan:undefined});

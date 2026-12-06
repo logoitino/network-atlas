@@ -10,7 +10,7 @@ import {panelSpec,usesPanelPorts} from './panels.ts';
 export type ApplianceKind='switch'|'router'|'server'|'patch'|'workstation'|'firewall'|'ap'|'phone'|'power';
 export type ApplianceModel='c9300-48p'|'c9200l-24p-4x'|'c9500-48y4c'|'ex4300-48p'|'cx6300m-48p'|'c8300-2n2s-4t2x'|'mx204'|'r760'|'r660'|'dl380-g11'|'fpr-1140'|'pa-3220'|'fortigate-100f'|'cch-01u'|'precision-5680'|'optiplex-7010t'|'cw9166i'|'ap-635'|'cp-8841'
  |'arista-7060x6-64pe'|'arista-7050dx4-32s'|'arista-7050cx4-24d8'|'arista-7280cr3a-32d4'|'arista-7804r4'|'arista-720xp-48zc2'|'arista-722xpm-48zy8'|'arista-710p-16p'|'nexus-9508'|'udm-pro-max'|'ucg-ultra'|'ucg-max'|'udr7'|'ux7'|'usw-pro-max-24-poe'|'usw-pro-max-48-poe'|'usw-enterprise-24-poe'|'usw-pro-aggregation'|'usw-flex-25g-8-poe'|'usw-lite-8-poe'|'usw-lite-16-poe'|'u7-pro'|'u7-pro-max'|'u7-pro-wall'|'u7-outdoor'|'unvr'|'unvr-pro'|'g5-bullet'|'g5-dome'
- |'opengear-cm8148'|'pdu-1u-c13c19'|'pdu-1u-nema'
+ |'opengear-cm8148'|'pdu-1u-c13c19'|'pdu-1u-nema'|'pdu-0u-ap8868'
  |'gb300-compute-tray'|'gb300-nvswitch-tray'|'gb300-power-shelf'|'sn5600'|'q3400'
  |'cat6a-24-stp'|'cat6-48-utp'|'fhd-1u-4cas'|'mpo-2u-adapter'|'hcm-1u'|'hcm-2u'
  |'c9200-48p'|'ex4400-48p'|'mx68'|'ms120-48lp'|'c9407r'
@@ -59,6 +59,7 @@ export const applianceModels:Record<ApplianceKind,{key:ApplianceModel;brand:stri
  ap:[{key:'cw9166i',brand:'Cisco',model:'Catalyst CW9166I Wi-Fi 6E AP'},{key:'ap-635',brand:'HPE Aruba',model:'AP-635 Wi-Fi 6E AP'},{key:'u6-pro',brand:'Ubiquiti',model:'UniFi U6 Pro Wi-Fi 6 AP',source:'https://techspecs.ui.com/unifi/wifi/u6-pro'},{key:'fap-231f',brand:'Fortinet',model:'FortiAP 231F Wi-Fi 6 AP',source:'https://www.fortinet.com/content/dam/fortinet/assets/data-sheets/fortiap-series.pdf'},{key:'u7-pro',brand:'Ubiquiti',model:'UniFi U7 Pro · Wi-Fi 7 tri-band, 2.5G PoE+',u:0,source:'https://techspecs.ui.com/unifi/wifi/u7-pro'},{key:'u7-pro-max',brand:'Ubiquiti',model:'UniFi U7 Pro Max · Wi-Fi 7 tri-band, 2.5G PoE+',u:0,source:'https://techspecs.ui.com/unifi/wifi/u7-pro-max'},{key:'u7-pro-wall',brand:'Ubiquiti',model:'UniFi U7 Pro Wall · Wi-Fi 7 wall AP',u:0,source:'https://techspecs.ui.com/unifi/wifi/u7-pro-wall'},{key:'u7-outdoor',brand:'Ubiquiti',model:'UniFi U7 Outdoor · Wi-Fi 7 IPX6',u:0,source:'https://techspecs.ui.com/unifi/wifi/u7-outdoor'}],
  phone:[{key:'cp-8841',brand:'Cisco',model:'IP Phone 8841'}],
  power:[
+  {key:'pdu-0u-ap8868',brand:'APC',model:'AP8868 Metered Rack PDU 2G · ZeroU · 36 × C13 + 6 × C19 (10 kVA 208 V, CS8365)',u:0,source:'https://www.se.com/us/en/product/AP8868/'},
   {key:'pdu-1u-c13c19',brand:'Rack PDU',model:'Metered rack PDU · 24 × C13 + 6 × C19 (A/B feed)',u:1,source:'https://www.apc.com/us/en/product-range/61799-rack-power-distribution-units-pdu/'},
   {key:'pdu-1u-nema',brand:'Rack PDU',model:'Basic PDU · 8 × NEMA 5-15R + 2 × L6-30R',u:1,source:'https://www.tripplite.com/products/pdu'},
   {key:'orv3-power-shelf',brand:'OCP',model:'Open Rack V3 power shelf (48 V)',u:1,mount:'orv3',meta:true,source:'https://www.opencompute.org/wiki/Open_Rack/SpecsAndDesigns'},

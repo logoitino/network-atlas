@@ -183,6 +183,8 @@ export function hardwareCoach(b:Board,d:Device|undefined,slot?:string):{title:st
 export function opticsForPort(d:Device,port:string):OpticKind[]{
  const c=physicalPortForSlot(d,port)?.connector;
  if(isCageClass(c))return [...QSFP_OPTIC_KEYS.filter(o=>opticFitsCage(o,c)),'empty'];
+ // Only pluggable cages take optics: RJ-45 jacks, stack ports, PON, LC adapters and management/USB ports never do.
+ if(c!=='SFP'&&c!=='SFP+'&&c!=='SFP28'&&c!=='SFP56')return [];
  // SR/LR run at any rate the cage supports; LX/ZX are 1G-only, ER/ZR 10G-only.
  const rates=physicalPortForSlot(d,port)?.opticalRates??[];
  const fixed=(['LX','ZX','ER','ZR','CWDM10','CWDM25','DWDM10T','DWDM25T','BX25-U','BX25-D','T1G','T10G','GPON-OLT','GPON-ONT'] as const).filter(o=>SFP_OPTICS[o].rates.some(r=>rates.includes(r)));

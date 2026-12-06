@@ -41,8 +41,10 @@ test('EtherChannel: LACP active/active bundles (one STP port, 2G capacity); pass
  assert.equal(rt.ping(b,a.id,'10.0.10.2').ok,true);
  s1.portProfiles!.Cu2={mode:'access',vlan:10};const s2b=b.devices.find(d=>d.name==='S2')!;s2b.portProfiles!.Cu2={mode:'access',vlan:10};
  const a2=pc(b,'A2','10.0.10.3'),z2=pc(b,'Z2','10.0.10.4');wire(b,a2,'Cu1',s1,'Cu2');wire(b,z2,'Cu1',s2b,'Cu2');
- const tr=simulateTraffic(b,[{id:'u',src:a.id,dst:z.id,proto:'udp',rateMbps:900},{id:'u2',src:a2.id,dst:z2.id,proto:'udp',rateMbps:900}]);
- assert.ok(tr.flows.every(f=>f.ok&&f.lossPct===0),JSON.stringify(tr.flows.map(f=>[f.lossPct,f.reason])));assert.ok(Object.values(tr.links).some(l=>l.capacityMbps===2000));
+ // per-flow hashing: each flow rides one 1G member, so the 2G bundle is used by many flows (L3/L4 hash), not by one
+ const many=Array.from({length:8},(_,i)=>({id:'u'+i,src:i%2?a2.id:a.id,dst:i%2?z2.id:z.id,proto:'udp' as const,dport:5000+i,rateMbps:200}));
+ const tr=simulateTraffic(b,many);const tot=tr.flows.reduce((t,f)=>t+f.deliveredMbps,0);assert.ok(tr.flows.every(f=>f.ok)&&tot>1000,`${tot} Mb/s over the bundle: ${JSON.stringify(tr.flows.map(f=>[f.lossPct,f.reason]))}`);
+ const one=simulateTraffic(b,[{id:'e',src:a.id,dst:z.id,proto:'udp',rateMbps:1800}]).flows[0];assert.ok(one.deliveredMbps<=1000.5,'a single flow is capped at one member');
  ({b,s1}=pair('passive','passive'));assert.deepEqual(etherChannels(b,s1.id)[0].members.map(m=>m.state),['I','I']);assert.equal(createNetRuntime().stp(b).ports.filter(p=>p.vlan===10&&p.state==='blocking').length,1);
  ({b,s1}=pair('on','active'));assert.deepEqual(etherChannels(b,s1.id)[0].members.map(m=>m.state),['s','s']);assert.equal(etherChannels(b,s1.id)[0].up,false);
  ({b,s1}=pair('on','on'));assert.equal(etherChannels(b,s1.id)[0].protocol,'none');assert.equal(etherChannels(b,s1.id)[0].up,true);

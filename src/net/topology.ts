@@ -37,6 +37,7 @@ import {faultOn,faultsOf} from './faults.ts';
 import {specFor} from '../specs/index.ts';
 import {rssiAt,wallsOf} from '../world/infra.ts';
 import {scopeMemo} from '../hardware.ts';
+import {dtpResolve} from './dtp.ts';
 import {ipsecOf,wgOf,ipsecMatch,wgMatch} from './vpn.ts';
 import type {IpsecTunnel,HaCfg} from './types.ts';
 
@@ -63,11 +64,11 @@ export type Ep={dev:Device;port:string};
 export type Link={id:string;cables:string[];a:Ep;b:Ep;up:boolean;reason:string;speed:number;stack:boolean;/** surviving share of line rate (CRC retransmits, collisions, throttling) */eff?:number;wifi?:{ssid:string;vlan:number};members?:{a:string;b:string;cable:string;aDev?:Device;bDev?:Device;speed?:number;eff?:number}[];channel?:number};
 export type MlagInfo={peer:string;domain:string;formed:boolean;primary:boolean;dualPrimary:boolean;peerLinkPorts:Set<string>;mlagPorts:Set<string>};
 export type Chan={dev:string;id:number;protocol:'LACP'|'PAgP'|'none';members:{port:string;state:'P'|'I'|'s'|'D'|'H';why?:string}[];layer:'L2'|'L3';up:boolean;peer?:string};
-export type L3If={key:string;dev:Device;name:string;kind:'nic'|'phys'|'sub'|'svi'|'loop'|'tun';port?:string;vlan?:number;ip?:string;mask?:string;mac:string;up:boolean;admin:boolean;speed:number;cost?:number;helper?:string[];method:'manual'|'DHCP'|'unset';vip?:boolean};
+export type L3If={key:string;dev:Device;name:string;kind:'nic'|'phys'|'sub'|'svi'|'loop'|'tun';port?:string;vlan?:number;ip?:string;mask?:string;mac:string;up:boolean;admin:boolean;speed:number;cost?:number;helper?:string[];method:'manual'|'DHCP'|'unset';vip?:boolean;/** VRF the interface belongs to (management = OOB mgmt0) — absent: global table */vrf?:string};
 export type StpState={role:StpPortRole['role'];state:StpPortRole['state'];cost:number;reason?:string};
 export type Adj={me:L3If;nbr:L3If;area:number;state:'FULL'|'2WAY';role:'DR'|'BDR'|'DROTHER'|'-';myRole:'DR'|'BDR'|'DROTHER'|'-';dr:string;bdr:string;priority:number};
 export type Vtep={peer:Device;vni:number;vlan:number;remoteVlan:number;src:string;dst:string;mtu:number};
-export type Ctx={/** MLAG pair state per member switch */mlag?:Map<string,MlagInfo>;/** VXLAN: per VTEP, the remote VTEPs sharing a VNI over a reachable underlay */vteps?:Map<string,Vtep[]>;b:Board;links:Link[];peer:Map<string,{link:Link;peer:Ep}>;stackPorts:Map<string,string[]>;ifs:Map<string,L3If[]>;macOwners:Map<string,L3If[]>;
+export type Ctx={/** control-plane CPU per device (storms) */cpu?:Map<string,{pct:number;pps:number;reason:string}>;/** MLAG pair state per member switch */mlag?:Map<string,MlagInfo>;/** VXLAN: per VTEP, the remote VTEPs sharing a VNI over a reachable underlay */vteps?:Map<string,Vtep[]>;b:Board;links:Link[];peer:Map<string,{link:Link;peer:Ep}>;stackPorts:Map<string,string[]>;ifs:Map<string,L3If[]>;macOwners:Map<string,L3If[]>;
  stp:Map<string,StpState>;stpRes:StpResult;vlans:number[];adj:Map<string,Adj[]>;rid:Map<string,string>;rib:Map<string,RouteEntry[]>;bgpUp:Map<string,string[]>;topo:string;sig:string;errDisabled:Set<string>;channels:Chan[];memberUp:Map<string,boolean>;bgpInfo:Map<string,{peer:string;remoteAs:number;state:'Established'|'Active'|'Idle';peerRouterId:string;pfxRcd:number;pfxSent:number}[]>;pvidMismatch:{dev:string;port:string;native:number;peer:string;peerPort:string;peerNative:number}[];poe:PoeGrant[];phys:PhysIssue[];ribOverflow:Map<string,{limit:number;dropped:RouteEntry[]}>;stpOverflow:Map<string,number[]>};
 
 /** Interface name as IOS/host CLIs print it; faceplate names with prose fall back to Cisco-style names. */
@@ -104,7 +105,7 @@ export function hostAddressOf(d:Device):{ip?:string;mask?:string;gateway?:string
 }
 
 const portSpeed=(d:Device,p:string)=>{const s=d.net?.ifaces?.[p]?.speed;if(s&&s!=='auto')return Number(s);const ov=limitsOf(d).portSpeedMax?.[p];if(ov)return ov;try{return portMaxRate(d,p)||1000;}catch{return 1000;}};
-export const isL2Port=(d:Device,p:string)=>{if(d.kind!=='switch'||p.startsWith('Stack:'))return false;const c=d.net?.ifaces?.[p];if(c?.routed)return false;
+export const isL2Port=(d:Device,p:string)=>{if(d.kind!=='switch'||p.startsWith('Stack:')||p==='Mgmt0')return false; /* the OOB management port is a routed host port, never switched */const c=d.net?.ifaces?.[p];if(c?.routed)return false;
  // Junos (family inet), FBOSS and NX-OS: an addressed port with no switchport profile is a routed port.
  if(c?.ip&&!d.portProfiles?.[p]&&['fboss','junos','nxos'].includes(flavorOf(d)))return false;return true;};
 export const nativeOf=(d:Device,p:string)=>d.net?.ifaces?.[p]?.nativeVlan??1;
@@ -272,6 +273,9 @@ export function fhrpSplits(b:Board):{vip:string;group:string;devices:string[];wh
  const out:{vip:string;group:string;devices:string[];why:string}[]=[];for(const [k,l] of by){if(new Set(l.map(x=>x.sig)).size<2)continue;const [g,vip]=k.split('|');const parts=l.map(x=>x.sig.split('|'));
   const why=new Set(parts.map(p=>p[1])).size>1?'version mismatch (HSRPv1 multicast 224.0.0.2 vs HSRPv2 224.0.0.102)':new Set(parts.map(p=>p[2])).size>1?'authentication mismatch — hellos are ignored':new Set(parts.map(p=>p[3])).size>1?'VRRP advertisement interval mismatch — adverts are discarded':'protocol mismatch';
   out.push({vip,group:g,devices:l.map(x=>x.dev),why});}return out;}
+/** The dedicated management Ethernet port (board port name) and its CLI name per platform. */
+export const MGMT_PORT='Mgmt0';
+export function mgmtIfName(d:Device):string{const f=flavorOf(d) as string;return f==='nxos'?'mgmt0':f==='eos'?'Management1':f==='junos'?'em0':f==='cumulus'||f==='sonic'||f==='fboss'?'eth0':f==='aoscx'?'mgmt':f==='ios'?(d.kind==='switch'?'GigabitEthernet0/0':'GigabitEthernet0'):'mgmt0';}
 export function haRoles(b:Board,linkUp:(d:Device,p:string)=>boolean):Map<string,HaRole>{const out=new Map<string,HaRole>(),groups=new Map<string,Device[]>();
  for(const d of b.devices){const h=d.net?.ha as HaCfg|undefined;if(h?.group&&h.mode==='active-passive')groups.set(h.group,[...(groups.get(h.group)??[]),d]);}
  for(const [g,ms] of groups){const cfg=(d:Device)=>d.net!.ha as HaCfg;const pickup=(d:Device)=>cfg(d).sessionPickup??(cfg(d).vendor==='unifi'||(cfg(d).vendor==='panos'&&cfg(d).hbPorts.length>=2));
@@ -331,6 +335,9 @@ function buildIfs(b:Board,peer:Ctx['peer']){
  for(const [k,arr] of groups){const win=arr.sort((a,b)=>b.prio-a.prio||ip2n(b.i.ip!)-ip2n(a.i.ip!))[0];const [g,vip,,proto,ver]=k.split('|');const gn=Number(g);
   const vmac=proto==='vrrp'?'00:00:5e:00:01:'+gn.toString(16).padStart(2,'0').slice(-2):ver==='2'?'00:00:0c:9f:f'+(gn>>8&15).toString(16)+':'+(gn&255).toString(16).padStart(2,'0'):'00:00:0c:07:ac:'+gn.toString(16).padStart(2,'0').slice(-2);
   out.get(win.i.dev.id)!.push({...win.i,key:win.i.key+'#hsrp'+g+'|'+k,ip:vip,mac:vmac,vip:true,helper:undefined});}
+ // Out-of-band management port (mgmt0 / Management1 / GigabitEthernet0/0 / em0) in its own management VRF
+ for(const d of b.devices){const m=(d.net as {mgmt?:{ip?:string;mask?:string;shutdown?:boolean}}|undefined)?.mgmt;if(!m||!isIp(m.ip)||!isIp(m.mask))continue;const l=out.get(d.id);if(!l)continue;
+  l.push({key:pk(d.id,MGMT_PORT),dev:d,name:mgmtIfName(d),kind:'phys',port:MGMT_PORT,ip:m.ip,mask:m.mask,mac:macFor(d.id,MGMT_PORT),up:deviceOnline(d)&&!m.shutdown&&linkUp(d,MGMT_PORT),admin:!m.shutdown,speed:1000,method:'manual',vrf:'management'});}
  // HA clusters (FortiGate FGCP, PAN-OS active/passive, UniFi Shadow Mode): only the active member forwards; the passive
  // keeps its data interfaces silent (no ARP, no routing) until it takes over
  for(const [dev,st] of haRoles(b,linkUp))if(st.role==='passive'){const l=out.get(dev);if(l)for(const i of l)if(!(i.port&&st.hb.includes(i.port))&&i.kind!=='loop')i.up=false;}
@@ -411,15 +418,19 @@ function buildStp(b:Board,links:Link[]):{stp:Map<string,StpState>;res:StpResult;
 export const stpStateOf=(c:Ctx,d:Device,p:string,v:number):StpState|undefined=>c.stp.get(`${d.id}|${p}|${v}`);
 /** VLANs whose forwarding switch links form a loop (spanning tree off): one broadcast becomes a storm. `limited` when
     storm-control on the looped ports caps it (traffic degrades but survives). */
-const stormMemo=new WeakMap<Ctx,Map<number,{devices:Set<string>;limited:boolean}>>();
-export function stormVlans(c:Ctx):Map<number,{devices:Set<string>;limited:boolean}>{let m=stormMemo.get(c);if(m)return m;m=new Map();
+const stormMemo=new WeakMap<Ctx,Map<number,{devices:Set<string>;limited:boolean;pps:number;levelPct:number}>>();
+export function stormVlans(c:Ctx):Map<number,{devices:Set<string>;limited:boolean;/** looping broadcast rate per switch (pps) */pps:number;levelPct:number}>{let m=stormMemo.get(c);if(m)return m;m=new Map();
  const fwd=(e:Ep,v:number)=>{const st=stpStateOf(c,e.dev,e.port,v);return isL2Port(e.dev,e.port)&&egressTag(e.dev,e.port,v)!==undefined&&(!st||st.state==='forwarding');};
  for(const v of c.vlans){const ls=c.links.filter(l=>!l.stack&&l.up&&l.a.dev.kind==='switch'&&l.b.dev.kind==='switch'&&fwd(l.a,v)&&fwd(l.b,v));if(ls.length<2)continue;
   const parent=new Map<string,string>(),find=(x:string):string=>{while(parent.has(x)&&parent.get(x)!==x)x=parent.get(x)!;return x;};let hit:Link|undefined;
   for(const l of ls){const a=find(l.a.dev.id),b=find(l.b.dev.id);if(a===b){hit=l;break;}parent.set(a,b);}
   if(!hit)continue;const root=find(hit.a.dev.id),devs=new Set<string>();for(const l of ls)for(const e of [l.a,l.b])if(find(e.dev.id)===root)devs.add(e.dev.id);
-  const lim=ls.some(l=>[l.a,l.b].some(e=>devs.has(e.dev.id)&&((e.dev.net?.ifaces?.[e.port] as {storm?:{broadcast?:number}}|undefined)?.storm?.broadcast??100)<100));
-  m.set(v,{devices:devs,limited:lim});}
+  // storm-control level for this VLAN: per-VLAN override (storm.vlans[v]) else the port's broadcast level; the loop keeps
+  // circulating at the lowest level on its path (64-byte frames → pps), unlimited = line rate
+  const lvl=(e:Ep)=>{const st=(e.dev.net?.ifaces?.[e.port] as {storm?:{broadcast?:number;vlans?:Record<string,number>}}|undefined)?.storm;return st?.vlans?.[String(v)]??st?.broadcast??100;};
+  let level=100,spd=0;for(const l of ls)for(const e of [l.a,l.b])if(devs.has(e.dev.id)){level=Math.min(level,lvl(e));spd=Math.max(spd,l.speed);}
+  const lim=level<100;const pps=Math.round(level/100*spd*1e6/8/84); /* 64 B frame + 20 B preamble/IFG */
+  m.set(v,{devices:devs,limited:lim,pps,levelPct:level});}
  stormMemo.set(c,m);return m;}
 
 /* ---------------- Layer 2 delivery ---------------- */
@@ -575,12 +586,20 @@ export const isPassive=(d:Device,i:L3If)=>{const L=(d.net?.ospf?.passive??[]).ma
 export function staticOnDownIf(c:Ctx,d:Device,nh:string):L3If|undefined{const own=(c.ifs.get(d.id)??[]).filter(i=>i.ip&&i.mask&&!i.vip&&sameNet(nh,i.ip,i.mask));return own.length&&!own.some(i=>i.up)?own[0]:undefined;}
 export function routerId(d:Device,ifs:L3If[]):string{const r=d.net?.ospf?.routerId??d.net?.bgp?.routerId;if(isIp(r))return r;const hi=(l:L3If[])=>l.filter(i=>i.ip&&i.up).map(i=>i.ip!).sort((x,y)=>ip2n(y)-ip2n(x))[0];return hi(ifs.filter(i=>i.kind==='loop'))??hi(ifs)??'0.0.0.0';}
 
+/** Control-plane CPU load from looping broadcasts punted to the CPU (ARP, unknown flooding); CoPP polices the punt rate.
+    Above 90 % the CPU misses OSPF hellos / BGP keepalives and adjacencies drop. */
+export function cpuLoad(c:Ctx):Map<string,{pct:number;pps:number;reason:string}>{const out=new Map<string,{pct:number;pps:number;reason:string}>();
+ for(const [v,s] of stormVlans(c))for(const id of s.devices){const d=c.b.devices.find(x=>x.id===id)!;const copp=(d.net as {copp?:{arpPps?:number}|boolean}|undefined)?.copp;
+  const punt=copp?Math.min(s.pps,typeof copp==='object'?copp.arpPps??1000:1000):s.pps;const cap=(specFor(d) as {cpuPps?:number}|undefined)?.cpuPps??(d.kind==='switch'&&isRouterDev(d)?60000:20000);
+  const prev=out.get(id);const pps=(prev?.pps??0)+punt;const pct=Math.min(100,Math.round(pps/cap*100+8));out.set(id,{pct,pps,reason:`broadcast loop in VLAN ${v}${s.limited?` held to ${s.levelPct} % by storm-control`:' (no storm-control)'}: ${pps} pps punted to the CPU${copp?' after CoPP':''}`});}
+ return out;}
 function buildRouting(c:Ctx){
+ const cpu=cpuLoad(c),busy=(id:string)=>(cpu.get(id)?.pct??0)>=90;c.cpu=cpu;
  const routers=c.b.devices.filter(d=>isRouterDev(d)&&deviceOnline(d));
  // OSPF adjacencies: hellos flooded in each segment; both ends must hear each other.
  const hears=new Map<string,Set<string>>();
  const oif=new Map<string,{i:L3If;area:number}>();
- for(const d of routers)for(const i of c.ifs.get(d.id)!){const a=ospfArea(d,i);if(a!==undefined)oif.set(i.key,{i,area:a});}
+ for(const d of routers)for(const i of c.ifs.get(d.id)!){if(i.vrf)continue;const a=ospfArea(d,i);if(a!==undefined)oif.set(i.key,{i,area:a});}
  for(const {i} of oif.values()){if(isPassive(i.dev,i))continue;const r=deliver(c,null,null,i,{src:i.mac,dst:'01:00:5e:00:00:05',kind:'OSPF',summary:'',l3:[]});hears.set(i.key,new Set(r.map(x=>x.key)));}
  for(const d of routers)c.rid.set(d.id,routerId(d,c.ifs.get(d.id)!));
  const prio=(i:L3If)=>i.dev.net?.ifaces?.[i.port??'']?.ospfPriority??1;
@@ -595,7 +614,7 @@ function buildRouting(c:Ctx){
    const seg=[i,...nbrs].filter(x=>prio(x)>0).sort((x,y)=>prio(y)-prio(x)||ip2n(c.rid.get(y.dev.id)!)-ip2n(c.rid.get(x.dev.id)!));
    const dr=p2p?undefined:seg[0],bdr=p2p?undefined:seg[1];
    const role=(x:L3If)=>p2p?'-' as const:x===dr?'DR' as const:x===bdr?'BDR' as const:'DROTHER' as const;
-   for(const n of nbrs){const mr=role(i),nr=role(n);adj.push({me:i,nbr:n,area:me.area,state:p2p||mr!=='DROTHER'||nr!=='DROTHER'?'FULL':'2WAY',role:nr,myRole:mr,dr:dr?.ip??'0.0.0.0',bdr:bdr?.ip??'0.0.0.0',priority:prio(n)});}}
+   for(const n of nbrs){if(busy(d.id)||busy(n.dev.id))continue; /* CPU saturated: hellos missed, dead timer expires */const mr=role(i),nr=role(n);adj.push({me:i,nbr:n,area:me.area,state:p2p||mr!=='DROTHER'||nr!=='DROTHER'?'FULL':'2WAY',role:nr,myRole:mr,dr:dr?.ip??'0.0.0.0',bdr:bdr?.ip??'0.0.0.0',priority:prio(n)});}}
   c.adj.set(d.id,adj.sort((x,y)=>ip2n(x.nbr.ip!)-ip2n(y.nbr.ip!)));
  }
  const ospfRoutes=new Map<string,RouteEntry[]>(),oifByDev=new Map<string,{i:L3If;area:number}[]>();for(const x of oif.values()){const l=oifByDev.get(x.i.dev.id)??[];l.push(x);oifByDev.set(x.i.dev.id,l);}
@@ -618,7 +637,7 @@ function buildRouting(c:Ctx){
    const m=dd+1,prev=best.get('0.0.0.0/0.0.0.0');if(!prev||m<prev.metric)best.set('0.0.0.0/0.0.0.0',{prefix:'0.0.0.0',mask:'0.0.0.0',metric:m,hops:[...first.get(t)!]});else if(m===prev.metric)prev.hops=mergeHops(prev.hops,first.get(t)!);}
   ospfRoutes.set(s.id,[...best.values()].flatMap(r=>r.hops.map(h=>({code:'O' as const,...(r.ia?{ia:true}:{}),prefix:r.prefix,mask:r.mask,nextHop:h.nbr.ip,iface:h.me.name,ad:110,metric:r.prefix==='0.0.0.0'&&r.mask==='0.0.0.0'?1:r.metric})))); /* external type-2 default: metric 1 (E2), path cost only breaks ties */
  }
- const connected=(d:Device)=>{const r:RouteEntry[]=[];for(const i of c.ifs.get(d.id)!){if(!i.ip||!i.mask||!i.up||i.vip)continue;r.push({code:'C',prefix:netOf(i.ip,i.mask),mask:i.mask,iface:i.name,ad:0,metric:0});if(i.mask!=='255.255.255.255')r.push({code:'L',prefix:i.ip,mask:'255.255.255.255',iface:i.name,ad:0,metric:0});}return r;};
+ const connected=(d:Device)=>{const r:RouteEntry[]=[];for(const i of c.ifs.get(d.id)!){if(!i.ip||!i.mask||!i.up||i.vip||i.vrf)continue; /* VRF interfaces live in their own table */r.push({code:'C',prefix:netOf(i.ip,i.mask),mask:i.mask,iface:i.name,ad:0,metric:0});if(i.mask!=='255.255.255.255')r.push({code:'L',prefix:i.ip,mask:'255.255.255.255',iface:i.name,ad:0,metric:0});}return r;};
  const viaIf=(list:RouteEntry[],nh:string)=>{let best:RouteEntry|undefined;for(const r of list)if(r.code!=='L'&&sameNet(nh,r.prefix,r.mask)&&(!best||maskLen(r.mask)>maskLen(best.mask)))best=r;return best?.iface;};
  const pre=new Map<string,RouteEntry[]>();
  for(const d of c.b.devices){
@@ -648,8 +667,8 @@ function buildRouting(c:Ctx){
  const bgpRouters=routers.filter(d=>d.net?.bgp);
  const owner=(ip:string)=>{for(const d of bgpRouters)for(const i of c.ifs.get(d.id)!)if(i.ip===ip&&i.up)return {d,i};};
  const sessions=new Map<string,{peer:Device;ip:string;ebgp:boolean;iface:string}[]>();
- for(const d of bgpRouters){const s:{peer:Device;ip:string;ebgp:boolean;iface:string}[]=[];
-  for(const n of d.net!.bgp!.neighbors??[]){if(!isIp(n.ip))continue;const o=owner(n.ip);if(!o||o.d.net!.bgp!.asn!==n.remoteAs)continue;if(faultOn(c.b,'bgp-flap',d.id,o.d.id))continue; /* session flapping: down at this instant, routes withdrawn */const direct=viaIf(pre.get(d.id)!.filter(r=>r.code==='C'),n.ip);const ebgp=n.remoteAs!==d.net!.bgp!.asn;
+ for(const d of bgpRouters){const s:{peer:Device;ip:string;ebgp:boolean;iface:string}[]=[];if(busy(d.id)){sessions.set(d.id,s);c.bgpUp.set(d.id,[]);continue;} /* keepalives missed under CPU saturation */
+  for(const n of d.net!.bgp!.neighbors??[]){if(!isIp(n.ip))continue;const o=owner(n.ip);if(!o||o.d.net!.bgp!.asn!==n.remoteAs||busy(o.d.id))continue;if(faultOn(c.b,'bgp-flap',d.id,o.d.id))continue; /* session flapping: down at this instant, routes withdrawn */const direct=viaIf(pre.get(d.id)!.filter(r=>r.code==='C'),n.ip);const ebgp=n.remoteAs!==d.net!.bgp!.asn;
    // the TCP session's source address: update-source interface, else the egress interface toward the neighbour (IGP/static route)
    const us=(n as {updateSource?:string}).updateSource;const usIf=us?c.ifs.get(d.id)!.find(i=>i.up&&(i.name===us||shortIf(i.name)===us||i.name.toLowerCase()===us.toLowerCase().replace(/^lo(?=\d)/,'loopback')||i.name.replace(/^Loopback/,'lo')===us)):undefined;
    const via=direct??viaIf(pre.get(d.id)!,n.ip);if(!via)continue;
@@ -691,8 +710,13 @@ function buildRouting(c:Ctx){
   c.rib.set(id,all.sort((x,y)=>ip2n(x.prefix)-ip2n(y.prefix)||maskLen(x.mask)-maskLen(y.mask)||(x.code==='L'?1:0)-(y.code==='L'?1:0)));}
 }
 /** Longest-prefix match; equal-cost paths are chosen per flow by a deterministic hash of src/dst. */
-export function lookupRoute(c:Ctx,d:Device,ip:string,src=''):RouteEntry|undefined{let best:RouteEntry[]=[];
- for(const r of c.rib.get(d.id)??[])if(sameNet(ip,r.prefix,r.mask)){const l=maskLen(r.mask),bl=best.length?maskLen(best[0].mask):-1;if(l>bl)best=[r];else if(l===bl&&r.code!=='L'&&best[0].code!=='L')best.push(r);}
+/** Management VRF table: the mgmt port's connected subnet + its default gateway (nothing leaks from the global table). */
+export function vrfRib(c:Ctx,d:Device,vrf:string):RouteEntry[]{const out:RouteEntry[]=[];const m=(d.net as {mgmt?:{gateway?:string}}|undefined)?.mgmt;
+ for(const i of c.ifs.get(d.id)??[]){if(i.vrf!==vrf||!i.up||!i.ip||!i.mask)continue;out.push({code:'C',prefix:netOf(i.ip,i.mask),mask:i.mask,iface:i.name,ad:0,metric:0},{code:'L',prefix:i.ip,mask:'255.255.255.255',iface:i.name,ad:0,metric:0});
+  if(isIp(m?.gateway)&&sameNet(m!.gateway!,i.ip,i.mask))out.push({code:'S*',prefix:'0.0.0.0',mask:'0.0.0.0',nextHop:m!.gateway,iface:i.name,ad:1,metric:0});}
+ return out;}
+export function lookupRoute(c:Ctx,d:Device,ip:string,src='',vrf?:string):RouteEntry|undefined{let best:RouteEntry[]=[];
+ for(const r of vrf?vrfRib(c,d,vrf):c.rib.get(d.id)??[])if(sameNet(ip,r.prefix,r.mask)){const l=maskLen(r.mask),bl=best.length?maskLen(best[0].mask):-1;if(l>bl)best=[r];else if(l===bl&&r.code!=='L'&&best[0].code!=='L')best.push(r);}
  return best.length<=1?best[0]:best[flowHash(src,ip,faultsOf(c.b).some(f=>f.cause==='ecmp-polarization')?'':c.rid.get(d.id)??d.name)%best.length];}
 /** All equal-cost routes a device holds toward `ip` (the ECMP set). */
 export function ecmpRoutes(c:Ctx,d:Device,ip:string):RouteEntry[]{let best:RouteEntry[]=[];
@@ -801,7 +825,7 @@ export function stackOf(b:Board,deviceId:string):StackInfo|undefined{const d=at(
  return {id:ord[0].id,members:ord.map((m,i)=>({device:m.id,number:nums.get(m.id)??i+1,role:i===0?'active':i===1?'standby':'member'})),ring:cables>=ms.length&&ms.length>2?'full':cables>=ms.length-1&&cables?'half':'none',via:cables&&bp?'mixed':cables?'cable':'backplane'};}
 /** Stack member number (1-based) of a switch, or 1 when standalone — the leading digit of its port names (Gi2/0/1). */
 export function stackMemberNumber(b:Board,deviceId:string):number{return stackOf(b,deviceId)?.members.find(m=>m.device===deviceId)?.number??1;}
-export function buildCtx(b:Board):Ctx{return withBoardCache(b,()=>scopeMemo(b,'net:ctx',()=>buildCtxRaw(b)));} /* one build per board per scope: the signature JSON is the expensive part */
+export function buildCtx(b:Board):Ctx{return withBoardCache(b,()=>scopeMemo(b,'net:ctx',()=>{const r=dtpResolve(b);return buildCtxRaw(r);}));} /* DTP: dynamic ports take their negotiated mode first */ /* one build per board per scope: the signature JSON is the expensive part */
 function buildCtxRaw(b:Board):Ctx{
  useLanes(b);STACK_MASTER=new Map();STACK_NO=stackNumbers(b);
  const sig=specVersion()+'|'+JSON.stringify(b)+(haLast.size?'|ha:'+JSON.stringify([...haLast]):''); /* HA election without preempt depends on who was active before */const hit=memo.get(sig);if(hit&&hit.b===b)return hit;if(hit){hit.b=b;return hit;}

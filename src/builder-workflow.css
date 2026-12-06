@@ -1182,3 +1182,6 @@ svg.builder-diagram.is-panning{background:transparent!important}
 .dnd-swap-art .cap.hint{fill:#0e8f6a;font-weight:700}
 .dnd-swap-art .part-module{fill:#334155}.dnd-swap-art .cage{fill:#0f172a;stroke:#94a3b8;stroke-width:.6}.dnd-swap-art .latch-ejector{fill:#f97316;stroke:#9a3412}
 @media (prefers-reduced-motion:reduce){.dnd-optics-tray{animation:none}}
+/* Swap bench over the 3D views (chassis 360°, 3D racks, 3D bench): same card, pinned over the canvas */
+.dnd-swap-3d{position:fixed;z-index:40;left:80px;bottom:24px;width:min(440px,calc(100vw - 110px));pointer-events:none}
+.dnd-swap-3d .dnd-swap{position:relative;left:0;bottom:0;width:100%;pointer-events:auto}

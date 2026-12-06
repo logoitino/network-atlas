@@ -168,4 +168,11 @@ export const V28_SPECS:Record<string,DeviceSpec>={
   features:{ssh:{s:'yes',note:'SSH / web access to every serial port'},ipsec:Y('IPsec / OpenVPN / WireGuard for OOB access',true),wireguard:Y(undefined,true),static:Y(),nat:Y('Masquerade for OOB',true),dot1x:N(),stacking:N(),mlag:N()},
   notes:['Out-of-band console server running Opengear OS (Linux); 48 serial ports reach device consoles when the production network is down. Serial ports are not simulated data ports.'],
   source:{title:'Opengear CM8100 console server',url:'https://opengear.com/products/cm8100-console-server/'},confidence:'approx'},
+
+ 'pdu-0u-ap8868':{vendor:'APC (Schneider Electric)',model:'AP8868 Rack PDU 2G, Metered, ZeroU',sku:['AP8868'],family:'NetShelter Rack PDU 2G (Metered)',osFamily:'none',rackUnits:0,
+  dimensionsMm:{w:56,d:51,h:1829},weightKg:8.52,rails:'0U vertical: tool-less mounting buttons into the rack side channel (brackets included)',
+  ports:[g(1,'RJ45',[0.01,0.1],{role:'Network management (Web / SNMP / CLI)'}),g(1,'RJ45-console',[],{role:'Serial configuration port',passive:true})],
+  powerW:{max:10000},
+  notes:['Input: 1 × CS8365 (3-phase 208 V, 50 A California Standard plug), max line current 35 A; load capacity 10,000 VA. Note: not NEMA L21-30P (the APC URL slug says L21-30, but the datasheet lists CS8365).','Outlets: 36 × IEC C13 + 6 × IEC C19 (passive). Metered: per-phase load display and remote monitoring/alarms, no per-outlet switching.','Planning: keep sustained load ≤ 80 % of the input rating; at 10 kVA rated, plan ≈ 8 kW continuous.'],
+  features:{},source:{title:'APC AP8868 product datasheet (Schneider Electric)',url:'https://www.apc.com/us/en/product/AP8868/'},confidence:'datasheet'},
 };

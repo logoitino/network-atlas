@@ -19,6 +19,7 @@ import {simulateTraffic,type Flow,type TrafficResult} from './traffic.ts';
 import {thermals,type Thermal} from './phys.ts';
 import {aclCheck,ifExtra,evalAcl,etherChannels as ecView,ospfInterfaces as ospfIfView,ospfDatabase as ospfDbView,bgpNeighbors as bgpView} from './features.ts';
 import {portsWithLanes,ownerNear} from './topology.ts';
+import {failTimeline,type ConvItem,type FailTimeline} from './convergence.ts';
 import {wifiAssociations,isDfs,haRoles,haFailoverCount,BCAST,buildCtx,deliver,egressTag,flavorOf,hostAddressOf,ifName,isHostDev,isL2Port,isRouterDev,lookupRoute,Rec,shortIf,type Ctx,type L3If,type MacStore} from './topology.ts';
 export {buildCtx,hostAddressOf,ifName,isHostDev,isRouterDev,stackOf,stackMemberNumber,type StackInfo} from './topology.ts';
 
@@ -48,6 +49,8 @@ export type WgPeerState={iface:string;publicKey:string;endpoint?:string;latestHa
 export type NetRuntimeX=NetRuntime&{syslog(device:string):string[];
  /** IPsec security associations of a device (show crypto ipsec sa / diagnose vpn tunnel list / show vpn ipsec-sa) */vpnSas(board:Board,device:string):VpnSa[];
  /** WireGuard peers (wg show) */wgPeers(board:Board,device:string):WgPeerState[];
+ /** control-plane CPU (show processes cpu): broadcast storms punted to the CPU */cpu(board:Board,device:string):{pct:number;pps:number;reason:string};
+ /** device failure at t=0 (optionally back after recoverAfterS): failover timeline from hello/hold, dead intervals, heartbeats, reload-delay */fail(board:Board,device:string,opts?:{recoverAfterS?:number}):{board:Board;items:ConvItem[];timeline:FailTimeline;outageMs:number;lostPings:number;events:SimEvent[]};
  /** move a Wi-Fi client and re-evaluate its association (RSSI, sticky threshold, 802.11r/k/v) */roam(board:Board,client:string,to:{x:number;y:number}):{board:Board;from?:string;to?:string;rssiBefore?:number;rssiAfter?:number;band?:string;rateMbps?:number;roamed:boolean;method:string;timeMs:number;note:string};
  /** radar detected on an AP's DFS channel: channel change (CSA) or a 60 s CAC on another DFS channel */radar(board:Board,ap:string,opts?:{toDfs?:boolean}):{board:Board;detected:boolean;from?:number;to?:number;cacS?:number;moved:string[];reason:string};
  /** HA cluster state (get system ha status / show high-availability state) */haStatus(board:Board,device:string):{role:'primary'|'secondary'|'standalone';peer?:string;state:'in-sync'|'out-of-sync'|'down';reason?:string;sessionSync?:boolean;failovers?:number};
@@ -224,9 +227,10 @@ export function createNetRuntime():NetRuntimeX{
    }
    // NAT loopback (hairpin): an inside host uses the public address of a forwarded service
    if(inIf&&!isHostDev(cur)&&cur.net?.nat?.hairpin&&ifExtra(inIf).nat==='inside'&&pkt.proto!=='icmp'){const outIf=own.find(i=>i.ip===pkt.dst&&ifExtra(i).nat==='outside');const fw=outIf?fwdMatch(cur,outIf,pkt):undefined;
-    const hin=inIf;if(fw&&hin.ip){const tp=(fw.insidePort??fw.outsidePort)+(pkt.dport!-fw.outsidePort);let t=natTable.get(nk(cur));if(!t)natTable.set(nk(cur),t=[]);let sp=pkt.sport??1024;while(t.some(x=>x.kind==='hairpin'&&x.insideGlobal===hin.ip&&x.globalPort===sp))sp++;
-     t.push({kind:'hairpin',client:pkt.src,clientPort:pkt.sport,proto:pkt.proto,insideLocal:fw.inside,insideGlobal:hin.ip,outsideLocal:pkt.dst,outsideGlobal:pkt.dst,localPort:tp,globalPort:sp});
-     natEvent(rec,cur,pkt,'dst',`${pkt.dst}:${pkt.dport}`,`${fw.inside}:${tp} (hairpin, source ${hin.ip})`);pkt={...pkt,src:hin.ip,sport:sp,dst:fw.inside,dport:tp};}}
+    const hin=inIf;if(fw&&hin.ip){const tp=(fw.insidePort??fw.outsidePort)+(pkt.dport!-fw.outsidePort);let t=natTable.get(nk(cur));if(!t)natTable.set(nk(cur),t=[]);const prev=t.find(x=>x.kind==='hairpin'&&x.client===pkt.src&&x.clientPort===pkt.sport&&x.outsideGlobal===pkt.dst&&x.proto===pkt.proto&&x.insideLocal===fw.inside);let sp=prev?.globalPort??pkt.sport??1024;if(!prev)while(t.some(x=>x.kind==='hairpin'&&x.insideGlobal===hin.ip&&x.globalPort===sp))sp++; /* one translation per connection: later segments reuse it */
+     if(!prev)t.push({kind:'hairpin',client:pkt.src,clientPort:pkt.sport,proto:pkt.proto,insideLocal:fw.inside,insideGlobal:hin.ip,outsideLocal:pkt.dst,outsideGlobal:pkt.dst,localPort:tp,globalPort:sp});
+     const h0dst=pkt.dst;natEvent(rec,cur,pkt,'dst',`${pkt.dst}:${pkt.dport}`,`${fw.inside}:${tp} (hairpin, source ${hin.ip})`);pkt={...pkt,src:hin.ip,sport:sp,dst:fw.inside,dport:tp};
+     /* the translated leg (firewall LAN address → server) is a session of its own: the server's reply re-enters the stateful zone ACL */if(Object.values(cur.net?.acls??{}).some(x=>x.stateful)){const pub=h0dst;for(const dd of [pkt.dst,pub])fwSess.set(`${nk(cur)}|${pkt.proto}|${pkt.src}|${dd}`,{dev:cur.id,proto:pkt.proto,src:pkt.src,dst:dd,sport:pkt.sport,dport:dd===pub?fw.outsidePort:pkt.dport,ingress:hin.name,t:clock,fp:'',acl:''});}}}
    // replies to a hairpinned connection: undo both translations
    if(inIf&&!isHostDev(cur)&&pkt.proto!=='icmp'){const h=(natTable.get(nk(cur))??[]).find(x=>x.kind==='hairpin'&&x.insideGlobal===pkt.dst&&x.globalPort===pkt.dport&&x.insideLocal===pkt.src&&x.proto===pkt.proto);
     if(h){natEvent(rec,cur,pkt,'src',`${pkt.src}:${pkt.sport}`,`${h.outsideGlobal}:${pkt.sport}`);const fw=(cur.net?.nat?.forwards??[]).find(f=>f.inside===h.insideLocal);pkt={...pkt,src:h.outsideGlobal,sport:fw?fw.outsidePort+(pkt.sport!-(fw.insidePort??fw.outsidePort)):pkt.sport,dst:h.client!,dport:h.clientPort};}}
@@ -244,7 +248,8 @@ export function createNetRuntime():NetRuntimeX{
     if(!eg.ip)return drop('no IP address configured (static or DHCP lease)');
     if(!eg.up)return drop(`${eg.name} link down (${eg.admin?'no carrier':'administratively down'})`);
    }else{
-    const r=lookupRoute(c,cur,pkt.dst,pkt.src||pkt0.src);
+    const vrf=inIf?.vrf??(cur===dev?own.find(i=>i.vrf&&i.ip===(pkt.src||pkt0.src))?.vrf:undefined); /* management VRF: own table, no leaking */
+    const r=lookupRoute(c,cur,pkt.dst,pkt.src||pkt0.src,vrf);
     const pv=pkt.kind!=='IKE'?vpnFor(c,cur,pkt,r?own.find(i=>i.name===r.iface):undefined):undefined;
     if(pv){ // ---- encrypt into the tunnel, carry across the underlay, decrypt at the peer
      const label=pv.kind==='wireguard'?`WireGuard ${pv.name}`:`IPsec ${pv.name}`;
@@ -348,14 +353,14 @@ export function createNetRuntime():NetRuntimeX{
  const resolveIn=(b:Board,n:string):string|undefined=>{if(isIp(n))return n;const q=String(n).trim().toLowerCase(),d=b.devices.find(x=>x.name.toLowerCase()===q||x.name.toLowerCase().replace(/\s+/g,'-')===q||x.id===n);if(!d)return;
   const c=buildCtx(b),list=ifsOf(c,d);return (list.find(i=>i.ip&&i.up)??list.find(i=>i.ip))?.ip;};
 
- function ping(b:Board,from:string,target:string,opts:{count?:number;size?:number;source?:string;df?:boolean}={}):SimResult{
+ function ping(b:Board,from:string,target:string,opts:{count?:number;size?:number;source?:string;df?:boolean;vrf?:string}={}):SimResult{
   clock+=1000;const d=at(b,from),rec=new Rec();
   if(!d)return {events:[],ok:false,output:['% Unknown device']};
   const st=styleOf(d),ip=resolveIn(b,target);
   if(!deviceOnline(d))return {events:[],ok:false,output:[`${d.name} is powered off.`]};
   if(!ip)return {events:[],ok:false,output:[st==='win'?`Ping request could not find host ${target}. Please check the name and try again.`:st==='linux'?`ping: ${target}: Name or service not known`:'% Unrecognized host or address, or protocol not running.']};
   const c=ctxOf(b),count=Math.max(1,Math.min(opts.count??(st==='ios'?5:4),100)),size=opts.size??(st==='win'?32:st==='linux'?56:100);
-  const src=srcFor(c,d,opts.source);const out:string[]=[],named=!isIp(target);
+  const src=opts.vrf?(ifsOf(c,d).find(i=>i.vrf===opts.vrf&&i.ip)?.ip??''):srcFor(c,d,opts.source);if(opts.vrf&&!src)return {events:[],ok:false,output:[`% VRF ${opts.vrf} has no usable interface (configure the management port address)`]};const out:string[]=[],named=!isIp(target);
   if(st==='win')out.push('',`Pinging ${named?`${target} [${ip}]`:ip} with ${size} bytes of data:`);
   else if(st==='linux')out.push(`PING ${named?target:ip} (${ip}) ${size}(${size+28}) bytes of data.`);
   else out.push('Type escape sequence to abort.',`Sending ${count}, ${size}-byte ICMP Echos to ${ip}, timeout is 2 seconds:`);
@@ -553,33 +558,36 @@ export function createNetRuntime():NetRuntimeX{
   const tx=(src:Device,from_:string,to:string,sp:number,dp:number,flags:string,lab?:string,l7?:{layer:string;fields:[string,string][]},len=0,mss?:number)=>{const p:Pkt={src:from_,dst:to,ttl:initTtl(src),proto:'tcp',sport:sp,dport:dp,tcp:{seq:src===d?cseq:sseq,ack:src===d?sseq:cseq,flags,window:src===d?64240:65535,...(mss?{mss}:{})},type:0,code:0,size:40+len,seq:1,kind:K,label:lab,l7};
    const o=src===d?xmit(src,p):sendR(src,p);if(src===d)cseq+=len||(flags.includes('SYN')||flags.includes('FIN')?1:0);else sseq+=len||(flags.includes('SYN')||flags.includes('FIN')?1:0);return o;};
   const syn=tx(d,'',dst,sport,dport,'SYN',undefined,undefined,0,1460);if(syn.status!=='delivered'||!syn.dev)return done({ok:false,summary:`${req.app.toUpperCase()} to ${dst}:${dport} failed: ${errText(syn)}`});
+  // the server sees the (possibly NAT/hairpin-translated) source `me`; the client keeps sending from its own address, so every
+  // later segment matches the same NAT/firewall session as the SYN
+  const mine=(isHostDev(d)?hostAddressOf(d).ip:undefined)??syn.pkt.src;
   const sv=syn.dev,me=syn.pkt.src,rsp=syn.pkt.sport??sport,back=(flags:string,lab?:string,l7?:{layer:string;fields:[string,string][]},len=0,mss?:number)=>tx(sv,dst,me,dport,rsp,flags,lab,l7,len,mss);
   const pubWeb=isInternetNode(c,sv)&&(req.app==='http'||req.app==='https')&&sameNet(dst,PUB_NET,PUB_MASK);
   if(!listening(sv,req.app)&&!pubWeb){back('RST, ACK');return done({ok:false,summary:`% Connection refused by remote host (${dst} port ${dport}/tcp closed — TCP RST)`});}
   const vtyAcl=sv.net?.vty?.acl;if((req.app==='ssh'||req.app==='telnet')&&vtyAcl&&sv.net?.acls?.[vtyAcl]&&!evalAcl(sv.net.acls[vtyAcl],{src:me,dst,proto:'tcp',dport}).permit){back('RST, ACK');return done({ok:false,summary:`% Connection refused by remote host (access-class ${vtyAcl} on the VTY lines)`});}
-  const sa=back('SYN, ACK',undefined,undefined,0,1460);if(sa.status!=='delivered')return done({ok:false,summary:'SYN-ACK lost: '+sa.reason});tx(d,me,dst,sport,dport,'ACK');out.push(`TCP connection established ${me}:${sport} → ${dst}:${dport}`);
+  const sa=back('SYN, ACK',undefined,undefined,0,1460);if(sa.status!=='delivered')return done({ok:false,summary:'SYN-ACK lost: '+sa.reason});tx(d,mine,dst,sport,dport,'ACK');out.push(`TCP connection established ${me}:${sport} → ${dst}:${dport}`);
   if(req.app==='http'||req.app==='https'){
    if(req.app==='https'&&(faultOn(c.b,'ntp-drift',d.id)||faultOn(c.b,'ntp-drift',sv.id)))return done({ok:false,summary:`TLS handshake failed: certificate is not yet valid (clock skew of about 7 hours on ${faultOn(c.b,'ntp-drift',d.id)?d.name:sv.name})`});
-   if(req.app==='https'){tx(d,me,dst,sport,dport,'PSH, ACK','TLS 1.3 ClientHello',{layer:'TLS',fields:[['Record','Handshake'],['Type','ClientHello'],['Version','TLS 1.3'],['SNI',req.target]]},220);back('PSH, ACK','TLS 1.3 ServerHello + Certificate',{layer:'TLS',fields:[['Type','ServerHello'],['Cipher','TLS_AES_128_GCM_SHA256'],['Certificate',`CN=${sv.name}`]]},1400);out.push('TLS 1.3 session established (TLS_AES_128_GCM_SHA256)');}
-   const title=pubWeb?`${isIp(req.target)?dst:req.target} (public web)`:svc(sv)?.http?.title??`${sv.name} — It works!`;tx(d,me,dst,sport,dport,'PSH, ACK',`HTTP GET / HTTP/1.1`,{layer:'HTTP',fields:[['Request','GET / HTTP/1.1'],['Host',req.target],['User-Agent','AtlasBrowser/1.0']]},120);
-   const r=back('PSH, ACK','HTTP/1.1 200 OK',{layer:'HTTP',fields:[['Status','200 OK'],['Content-Type','text/html'],['Title',title]]},900);tx(d,me,dst,sport,dport,'FIN, ACK');back('FIN, ACK');tx(d,me,dst,sport,dport,'ACK');
+   if(req.app==='https'){tx(d,mine,dst,sport,dport,'PSH, ACK','TLS 1.3 ClientHello',{layer:'TLS',fields:[['Record','Handshake'],['Type','ClientHello'],['Version','TLS 1.3'],['SNI',req.target]]},220);back('PSH, ACK','TLS 1.3 ServerHello + Certificate',{layer:'TLS',fields:[['Type','ServerHello'],['Cipher','TLS_AES_128_GCM_SHA256'],['Certificate',`CN=${sv.name}`]]},1400);out.push('TLS 1.3 session established (TLS_AES_128_GCM_SHA256)');}
+   const title=pubWeb?`${isIp(req.target)?dst:req.target} (public web)`:svc(sv)?.http?.title??`${sv.name} — It works!`;tx(d,mine,dst,sport,dport,'PSH, ACK',`HTTP GET / HTTP/1.1`,{layer:'HTTP',fields:[['Request','GET / HTTP/1.1'],['Host',req.target],['User-Agent','AtlasBrowser/1.0']]},120);
+   const r=back('PSH, ACK','HTTP/1.1 200 OK',{layer:'HTTP',fields:[['Status','200 OK'],['Content-Type','text/html'],['Title',title]]},900);tx(d,mine,dst,sport,dport,'FIN, ACK');back('FIN, ACK');tx(d,mine,dst,sport,dport,'ACK');
    return done(r.status==='delivered'?{ok:true,summary:`HTTP/1.1 200 OK — "${title}"`,details:{status:'200',title,server:dst,secure:String(req.app==='https')}}:{ok:false,summary:'HTTP response lost: '+r.reason});}
   if(req.app==='ssh'||req.app==='telnet'){
    const ios=!isHostDev(sv),vty=sv.net?.vty??(sv.net?.lines?.vty?{transport:(sv.net.lines.vty.transport??'ssh telnet').split(/\s+/).filter(x=>x==='ssh'||x==='telnet') as ('ssh'|'telnet')[],login:sv.net.lines.vty.login===false?'none' as const:'line' as const}:undefined);
    if(ios&&vty&&!vty.transport.includes(req.app)){back('RST, ACK');return done({ok:false,summary:`% Connection refused by remote host (transport input does not include ${req.app})`});}
    if(req.app==='ssh'){if(ios&&(!sv.net?.domain||(sv.net?.rsaKeyBits??0)<768)&&svc(sv)?.ssh?.version!==1){back('RST, ACK');return done({ok:false,summary:`% Connection refused: SSH v2 needs ip domain-name and an RSA key of at least 768 bits on ${sv.name}`});}
-    back('PSH, ACK','SSH-2.0-Cisco-1.25',{layer:'SSH',fields:[['Protocol','SSH-2.0'],['Software',ios?'Cisco-1.25':'OpenSSH_9.6']]},20);tx(d,me,dst,sport,dport,'PSH, ACK','SSH-2.0-AtlasSSH',{layer:'SSH',fields:[['Protocol','SSH-2.0']]},20);
+    back('PSH, ACK','SSH-2.0-Cisco-1.25',{layer:'SSH',fields:[['Protocol','SSH-2.0'],['Software',ios?'Cisco-1.25':'OpenSSH_9.6']]},20);tx(d,mine,dst,sport,dport,'PSH, ACK','SSH-2.0-AtlasSSH',{layer:'SSH',fields:[['Protocol','SSH-2.0']]},20);
     back('PSH, ACK','SSH key exchange (curve25519-sha256, aes128-ctr)',{layer:'SSH',fields:[['KEX','curve25519-sha256'],['Cipher','aes128-ctr'],['Host key',`ssh-rsa ${sv.net?.rsaKeyBits??2048} bits`]]},600);}
    else{back('PSH, ACK','Telnet IAC negotiation + Username:',{layer:'Telnet',fields:[['Options','WILL ECHO, WILL SUPPRESS-GO-AHEAD'],['Data','User Access Verification']]},40);out.push('Warning: Telnet sends the username and password in clear text.');}
    const login=vty?.login??(isHostDev(sv)?'local':'line'),users=sv.net?.users??[];let ok=false,why='';
    if(login==='none')ok=true;else if(login==='local'){const u=users.find(x=>x.name===req.user);ok=!!u&&(u.secret===undefined||u.secret===req.password);why=u?'% Authentication failed (wrong password)':`% Authentication failed (no local user "${req.user??''}")`;if(isHostDev(sv)&&!users.length){ok=!!req.user;why='% Permission denied';}}
    else{const pw=sv.net?.lines?.vty?.password;if(!pw){why='% Password required, but none set';}else{ok=pw===req.password;why='% Bad passwords';}}
-   tx(d,me,dst,sport,dport,'PSH, ACK',`${req.app.toUpperCase()} authentication (user ${req.user??'-'})`,{layer:req.app==='ssh'?'SSH':'Telnet',fields:[['Method',req.app==='ssh'?'password (encrypted)':'cleartext'],['User',req.user??''],...(req.app==='telnet'?[['Password',req.password??''] as [string,string]]:[])]},60);
+   tx(d,mine,dst,sport,dport,'PSH, ACK',`${req.app.toUpperCase()} authentication (user ${req.user??'-'})`,{layer:req.app==='ssh'?'SSH':'Telnet',fields:[['Method',req.app==='ssh'?'password (encrypted)':'cleartext'],['User',req.user??''],...(req.app==='telnet'?[['Password',req.password??''] as [string,string]]:[])]},60);
    if(!ok){back('FIN, ACK');return done({ok:false,summary:why});}
    back('PSH, ACK',`${req.app.toUpperCase()} session open: ${sv.name}${ios?'>':'$'}`,{layer:req.app==='ssh'?'SSH':'Telnet',fields:[['Result','success'],['Prompt',`${sv.name}${ios?'>':'$'}`]]},30);
    return done({ok:true,summary:`${req.app==='ssh'?'SSH':'Telnet'} session to ${sv.name} (${dst}) as ${req.user??'(line password)'}`,details:{server:dst,encrypted:String(req.app==='ssh')},session:{device:sv.id,user:req.user??''}});}
   // FTP
-  back('PSH, ACK','FTP 220 Service ready',{layer:'FTP',fields:[['Reply','220 (vsFTPd) ready']]},30);tx(d,me,dst,sport,dport,'PSH, ACK',`FTP USER ${req.user??'anonymous'}`,{layer:'FTP',fields:[['Command',`USER ${req.user??'anonymous'}`]]},20);
+  back('PSH, ACK','FTP 220 Service ready',{layer:'FTP',fields:[['Reply','220 (vsFTPd) ready']]},30);tx(d,mine,dst,sport,dport,'PSH, ACK',`FTP USER ${req.user??'anonymous'}`,{layer:'FTP',fields:[['Command',`USER ${req.user??'anonymous'}`]]},20);
   const u=(sv.net?.users??[]).find(x=>x.name===req.user),okF=req.user===undefined||req.user==='anonymous'?true:!!u&&(u.secret===undefined||u.secret===req.password);
   back('PSH, ACK',okF?'FTP 230 Login successful':'FTP 530 Login incorrect',{layer:'FTP',fields:[['Reply',okF?'230 Login successful.':'530 Login incorrect.']]},30);
   return done(okF?{ok:true,summary:`FTP: logged in to ${dst} as ${req.user??'anonymous'}`,session:{device:sv.id,user:req.user??'anonymous'}}:{ok:false,summary:'530 Login incorrect.'});
@@ -591,6 +599,13 @@ export function createNetRuntime():NetRuntimeX{
   clearErrDisable:(id:string,port:string)=>clearErr(id,port),
   request,
   syslog:(id:string)=>[...(logRing.get(id)??[])],
+  cpu:(b:Board,id:string)=>{const c=ctxOf(b);const x=c.cpu?.get(id);return x?{pct:x.pct,pps:x.pps,reason:x.reason}:{pct:6,pps:0,reason:'idle'};},
+  fail:(b:Board,id:string,opts:{recoverAfterS?:number}={})=>{const r=failTimeline(b,id,opts.recoverAfterS);
+   const board:Board={...b,devices:b.devices.map(d=>d.id===id?{...d,power:opts.recoverAfterS!==undefined}:d)};
+   for(const x of r.items){if(x.active!==id||!x.backup)continue;const msg=x.kind==='hsrp'?`%HSRP-5-STATECHANGE: ${x.scope} state Standby -> Active (after ${x.failoverMs/1000} s hold)`:x.kind==='vrrp'?`%VRRP-6-STATECHANGE: ${x.scope} state Backup -> Master (master-down ${x.failoverMs/1000} s)`:x.kind==='ha'?`HA: ${x.scope} failover — this unit is now primary (${x.failoverMs} ms)`:x.kind==='mlag'?`%MLAG-4-PEER_DOWN: ${x.scope} peer lost, forwarding on local members`:x.kind==='ospf'?`%OSPF-5-ADJCHG: ${x.scope} from FULL to DOWN, Neighbor Down: Dead timer expired`:`%BGP-5-ADJCHANGE: ${x.scope} Down - BGP Notification sent, hold time expired`;log(x.backup,msg);}
+   const kindOf=(e:string):PduKind=>/^HSRP/.test(e)?'HSRP':/^VRRP/.test(e)?'VRRP':/^OSPF/.test(e)?'OSPF':/^BGP/.test(e)?'BGP':/^MLAG/.test(e)?'LACP':/^HA/.test(e)?'HA':'ICMP';
+   const events:SimEvent[]=r.timeline.map((t,i)=>({seq:i,time:t.tMs,device:t.device??id,kind:kindOf(t.event),summary:t.event,layers:{in:[],out:[`Convergence: ${t.event}`]},action:i===0?'drop':'send'}));
+   return {board,...r,events};},
   roam:(b:Board,id:string,to:{x:number;y:number})=>{const before=wifiAssociations(b).find(w=>w.client.id===id);
    const moved:Board={...b,devices:b.devices.map(d=>d.id===id?{...d,x:to.x,y:to.y,net:{...d.net,wifi:{...d.net!.wifi!,...(before?.ap?{ap:before.ap.id}:{})}}} as Device:d)};
    const after=wifiAssociations(moved).find(w=>w.client.id===id);const roamed=!!after?.ap&&after.ap.id!==before?.ap?.id;

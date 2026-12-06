@@ -67,3 +67,36 @@ test('console cables: device console → terminal server / laptop; CLI source an
  const steps=buildGuide(pb).filter(s=>s.phase==='console'&&s.check);assert.ok(steps.length>0);assert.equal(steps[0].check!(pb).ok,true);assert.match(steps[0].check!(pb).detail,/virtual console/);
  const withTs={...pb,devices:[...pb.devices,{...make('server',9),id:'ts9',name:'TS9',modelKey:'opengear-cm8148'} as Device]};assert.equal(steps[0].check!(withTs).ok,false);
 });
+
+test('0U PDUs: AP8868 vertical strip, zeroU side sets the feed, deviceUnits 0, rackPower A/B from PDU ratings', async ()=>{
+ const {deviceUnits}=await import('../src/board.ts');const {rackPower}=await import('../src/power.ts');const {pduFeed}=await import('../src/service.ts');
+ const R2={id:'r2',name:'R2',units:42};
+ const a={...make('power',0),id:'za',name:'PDU 0U L',modelKey:'pdu-0u-ap8868',rack:'r2',unit:1,zeroU:{side:'left' as const}} as Device,bb={...make('power',1),id:'zb',name:'PDU 0U R',modelKey:'pdu-0u-ap8868',rack:'r2',unit:1,zeroU:{side:'right' as const}} as Device;
+ const sw={...make('switch',0),id:'s2',name:'SW2',modelKey:'arista-7050dx4-32s',rack:'r2',unit:20} as Device;
+ assert.equal(deviceUnits(a),0);assert.equal(pduFeed(a),'A');assert.equal(pduFeed(bb),'B');
+ assert.equal(servicePorts(a).filter(p=>p.conn==='C13').length,36);assert.equal(servicePorts(a).filter(p=>p.conn==='C19').length,6);assert.ok(servicePorts(a).some(p=>p.port==='Out42'&&p.conn==='C19'));
+ let b=syncPowerFeeds({...blank(),racks:[R2],devices:[a,bb,sw]} as Board);assert.equal(on(b,'s2'),false);
+ b=plugCable(b,{device:'s2',port:'Pwr1'},{device:'za',port:'Out1'},'pwr-c13-c14').board!;b=plugCable(b,{device:'s2',port:'Pwr2'},{device:'zb',port:'Out1'},'pwr-c13-c14').board!;
+ assert.equal(on(b,'s2'),true);const rp=rackPower(b,'r2');assert.equal(rp.capacityW,16000);assert.equal(rp.usableW,8000);assert.ok(rp.feedLoad!.A.watts>0&&rp.feedLoad!.B.watts>0);
+ const r=parseBoard(serializeBoard(b));assert.deepEqual(r.devices.find(d=>d.id==='zb')!.zeroU,{side:'right'});
+ const onlyA=syncPowerFeeds({...blank(),racks:[R2],devices:[a,sw]} as Board);assert.ok(rackPower(onlyA,'r2').warnings.some(w=>/no A\/B redundancy/.test(w)));
+});
+
+test('module swap: the slot keeps the old card (not installed) until the new one is inserted; optics only in real cages', async ()=>{
+ const {moduleSwapSteps}=await import('../src/anatomy.ts');const {opticsForPort}=await import('../src/hardware.ts');const {bayCard}=await import('../src/panels.ts');
+ const k={...make('switch',0),id:'k',modelKey:'c9407r'} as Device;const st=moduleSwapSteps({...blank(),devices:[k]},k,'LC2','C9400-LC-48HX');
+ const mid={...k,...st[1].device} as Device;assert.equal(bayCard(mid,'LC2')!.pid,'C9400-LC-48U');assert.equal(mid.hw!.modules![0].installed,false);
+ const fin={...k,...st[2].device} as Device;assert.equal(bayCard(fin,'LC2')!.pid,'C9400-LC-48HX');assert.equal(fin.hw!.modules![0].installed,true);
+ const c={...make('switch',0),modelKey:'c9300-48p'} as Device;assert.deepEqual(opticsForPort(c,'Cu1'),[]);assert.deepEqual(opticsForPort(c,'Sk1'),[]);assert.ok(opticsForPort(c,'Fo1').includes('LR'));
+ assert.ok(opticsForPort({...make('switch',0),modelKey:'arista-7060x6-64pe'} as Device,'Fo1').includes('DR8-800'));
+});
+
+test('3D swap pose: PSU slides out along its pull axis, latch rotates, reset restores', async ()=>{
+ const {applianceMesh,applySwapPose,resetSwapPoses,swapTargets}=await import('../src/chassis.ts');
+ const d={...make('switch',0),id:'n',modelKey:'nexus-93180yc-fx3'} as Device;const m=applianceMesh(d,{...blank(),devices:[d]});m.updateMatrixWorld(true);
+ const {objects,axis}=swapTargets(m,'psu',1);assert.ok(objects.length===1,'PSU 1 group found');const p0=objects[0].position.clone();
+ assert.equal(applySwapPose(m,{part:'psu',slot:1,pose:{out:.16,latch:{part:'release-tab',deg:20,open:true},led:'off'}}),1);
+ const moved=objects[0].position.clone().sub(p0);assert.ok(moved.length()>0);assert.ok(moved.clone().normalize().dot(axis)>.9,'moves along the pull axis');
+ resetSwapPoses(m);assert.ok(objects[0].position.distanceTo(p0)<1e-9);
+ assert.ok(swapTargets(m,'fan',1).objects.length>=1);
+});

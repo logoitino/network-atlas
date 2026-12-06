@@ -690,7 +690,7 @@ const JACK_LOOK:Record<Jack['type'],{frame:number;bore:number;metal:number}>={
 function addJack(c:Ctx,s:Surface,j:Jack,pcx:number,pcy:number,below=false){
  const {kit,q}=c,side:'front'|'rear'=s.n.z<0?'rear':'front',slot=j.slot,look=JACK_LOOK[j.type];
  const grp=new T.Group();grp.name=slot?`port-${slot}`:`jack ${j.label}`;
- grp.userData={slot:slot??j.label,label:j.label,side,anchor:surfPoint(s,pcx,pcy,2.4*q).toArray(),physical:true,mapped:Boolean(slot)};
+ grp.userData={slot:slot??j.label,label:j.label,side,anchor:surfPoint(s,pcx,pcy,2.4*q).toArray(),physical:true,mapped:Boolean(slot),...(j.module?{moduleBay:j.module,swappable:true}:{})};
  c.root.add(grp);
  const bw=j.w*.75,bh=j.h*.7;
  if(c.detail){
@@ -716,7 +716,7 @@ function addPsu(c:Ctx,s:Surface,cx:number,cy:number,w:number,h:number,fill:numbe
  const {kit,q}=c,side:'front'|'rear'=s.n.z<0?'rear':'front',seated=c.live.psus[n-1]??true,failed=Boolean(c.live.psuFailed?.[n-1]);
  const bay=new T.Group();bay.name=`PSU bay ${n}`;
  const pull=s.n.clone().multiplyScalar(26*q);
- bay.userData={slot:`PSU ${n}`,side,anchor:surfPoint(s,cx,cy,6*q).toArray(),pull:{dir:pull.toArray(),out:!seated}};
+ bay.userData={slot:`PSU ${n}`,side,anchor:surfPoint(s,cx,cy,6*q).toArray(),pull:{dir:pull.toArray(),out:!seated},swappable:true};
  if(!seated)bay.position.copy(pull);
  c.root.add(bay);
  kit.on(s,bay,w,h,1.4*q,cx,cy,0,fill,'PSU faceplate',.42,.36);
@@ -735,7 +735,9 @@ function addExtra(c:Ctx,s:Surface,e:Extra,psuIndex:number,bodyDepth:number){
  switch(e.kind){
   case 'psu':addPsu(c,s,cx,cy,e.w,e.h,hexColor(e.fill,0x8d969c),Number(e.text?.match(/(\d+)/)?.[1]??psuIndex),bodyDepth);return;
   case 'module':{
-   const fill=hexColor(e.fill,0x2b3034);kit.on(s,c.root,e.w,e.h,.9*q,cx,cy,0,fill,e.text?`module ${e.text}`:'module plate',.3,.5);
+   // Line cards / supervisors (label "LC3: PID — …") are their own group so a swap pose can slide them out.
+   const bay=e.label?.match(/^((?:LC|SUP|PIM|NM)\d*):/)?.[1],holder=bay?new T.Group():c.root;if(bay){holder.name=`card ${bay}`;holder.userData={swapModule:{slot:bay,dir:s.n.clone().multiplyScalar(30*q).toArray()},swappable:true};c.root.add(holder);}
+   const fill=hexColor(e.fill,0x2b3034);kit.on(s,holder,e.w,e.h,.9*q,cx,cy,0,fill,e.text?`module ${e.text}`:'module plate',.3,.5);if(bay){kit.on(s,holder,1.6,e.h*.7,1.2*q,cx-e.w/2+1.5,cy,.9*q,FINISH.silver,'card ejector lever',.6,.3);kit.on(s,holder,1.6,e.h*.7,1.2*q,cx+e.w/2-1.5,cy,.9*q,FINISH.silver,'card ejector lever',.6,.3);}
    if(e.text&&/slot|pcie|sm|nim/i.test(e.text)){
     for(let i=0;i<3;i++)kit.on(s,c.root,e.w*.6,.9,.3*q,cx+e.w*.08,cy-e.h*.25+i*e.h*.25,.9*q,0x15181b,'module vent slot');
     kit.on(s,c.root,1.4,1.4,.6*q,cx-e.w/2+2,cy,.9*q,FINISH.silver,'module thumbscrew',.6,.3);
@@ -765,7 +767,7 @@ function addExtra(c:Ctx,s:Surface,e:Extra,psuIndex:number,bodyDepth:number){
 function addFanTray(c:Ctx,s:Surface,i:number,cx:number,w:number,h:number){
  const {kit,q}=c,pulled=c.live.fansOut?c.live.fansOut.includes(i):c.live.pulledFan===i,failed=Boolean(c.live.fansFailed?.includes(i)),side:'front'|'rear'=s.n.z<0?'rear':'front';
  const pull=s.n.clone().multiplyScalar(22*q);
- const tray=new T.Group();tray.name=`Fan tray ${i}`;tray.userData={slot:`Fan ${i}`,side,anchor:surfPoint(s,cx,0,6*q).toArray(),pull:{dir:pull.toArray(),out:pulled}};
+ const tray=new T.Group();tray.name=`Fan tray ${i}`;tray.userData={slot:`Fan ${i}`,side,anchor:surfPoint(s,cx,0,6*q).toArray(),pull:{dir:pull.toArray(),out:pulled},swappable:true};
  if(pulled)tray.position.copy(pull);
  c.root.add(tray);
  kit.on(s,tray,w,h,1.2*q,cx,0,0,0x24282c,'fan faceplate',.3,.55);
@@ -812,7 +814,7 @@ function buildRack(c:Ctx,scale:'map'|'inspect'){
  const {spec,kit,d}=c,u=deviceUnits(d)||spec.u||spec.h/U_H;
  const sx=scale==='map'?MAP_RACK_W/RACK_FACE_W:INSPECT_RACK_S,sy=scale==='map'?(u*(spec.rackStandard==='orv3'?ORV3_UNIT_3D:.09)-.008)/spec.h:INSPECT_RACK_S;
  // Real chassis depth (mm, specs/physical.ts) where known; the class default otherwise.
- c.q=sx;const q=sx,W=spec.w*sx,H=spec.h*sy,depthU=Math.min(1000,PHYSICAL[d.modelKey??d.reference??'']?.d??RACK_DEPTH[d.kind]??260);
+ c.q=sx;c.root.userData.worldPerM=sx*spec.w/.44;const q=sx,W=spec.w*sx,H=spec.h*sy,depthU=Math.min(1000,PHYSICAL[d.modelKey??d.reference??'']?.d??RACK_DEPTH[d.kind]??260);
  const D=scale==='map'?depthU*(1.02/430):depthU*INSPECT_RACK_S,zc=scale==='map'?MAP_FRONT_Z-D/2:0,zF=zc+D/2,zR=zc-D/2;
  const body=hexColor(spec.body,0x2b3036),bezel=hexColor(spec.bezel,0x474e55),plate=.6*q;
  const front:Surface={o:V(0,0,zF+plate),u:V(1,0,0),v:V(0,-1,0),n:V(0,0,1),su:sx,sv:sy};
@@ -1069,3 +1071,51 @@ export function addExtraSockets(root:T.Group,d:Device,detail:boolean){
   root.add(grp);
  }
 }
+
+/* ───────── swap poses (UX agent animates poses.ts stages on these meshes) ───────── */
+export type SwapPart='optic'|'psu'|'fan'|'module';
+/** A pose to show on one field-replaceable part of one device (poses.ts PartPose). */
+export type SwapPose={deviceId:string;part:SwapPart;slot:string|number;pose:{out:number;latch:{part:string;deg:number;open:boolean};led?:'off'|'green'|'amber'|'red'|'blue'}};
+const LED_HEX3:Record<string,number>={off:0x000000,green:0x22c55e,amber:0xf59e0b,red:0xef4444,blue:0x3b82f6};
+/** Meshes/groups that make up a swappable part, with their insertion axis (world, unit vector pointing out of the bay). */
+export function swapTargets(root:T.Object3D,part:SwapPart,slot:string|number):{objects:T.Object3D[];axis:T.Vector3}{
+ const out:T.Object3D[]=[];let axis=new T.Vector3(0,0,1);const s=String(slot);
+ root.traverse(o=>{const u=o.userData??{};
+  if(part==='psu'&&u.slot===`PSU ${s}`){out.push(o);if(u.pull?.dir)axis=new T.Vector3(...(u.pull.dir as [number,number,number])).normalize();else if(u.side==='rear')axis=new T.Vector3(0,0,-1);}
+  else if(part==='fan'&&u.slot===`Fan ${s}`){out.push(o);if(u.pull?.dir)axis=new T.Vector3(...(u.pull.dir as [number,number,number])).normalize();else if(u.side==='rear')axis=new T.Vector3(0,0,-1);}
+  else if(part==='optic'&&u.plugRig?.slot===s){out.push(o);const n=u.plugRig.frame?.n as T.Vector3|undefined;if(n)axis=n.clone().normalize();}
+  else if(part==='module'&&(u.swapModule?.slot===s||u.moduleBay===s)){out.push(o);if(u.swapModule?.dir)axis=new T.Vector3(...(u.swapModule.dir as [number,number,number])).normalize();}
+ });
+ return {objects:out.filter(o=>!out.some(p=>p!==o&&isAncestor(p,o))),axis};
+}
+const isAncestor=(a:T.Object3D,o:T.Object3D)=>{for(let c=o.parent;c;c=c.parent)if(c===a)return true;return false;};
+/** World units per metre for a built appliance (19-in face ≈ 0.44 m wide). */
+export function worldPerMetre(root:T.Object3D):number{let k=root.userData?.worldPerM as number|undefined;if(!k)root.traverse(o=>{if(!k&&o.userData?.worldPerM)k=o.userData.worldPerM as number;});if(k){const s=new T.Vector3();root.getWorldScale(s);return k*s.x;}const b=new T.Box3().setFromObject(root);return b.isEmpty()?1:Math.max(1e-6,(b.max.x-b.min.x)/.44);}
+/** Show a pose: move the part pose.out metres along its insertion axis, rotate its latch, set its LED. null resets. */
+export function applySwapPose(root:T.Object3D,p:Pick<SwapPose,'part'|'slot'>&{pose:SwapPose['pose']|null}):number{
+ const {objects,axis}=swapTargets(root,p.part,p.slot),k=worldPerMetre(root),out=p.pose?p.pose.out:0;
+ // The axis is a world direction; convert to each object's parent space.
+ for(const o of objects){
+  const u=o.userData;
+  if(!u.swapBase){const base=o.position.clone();if(u.pull?.out&&u.pull?.dir)base.sub(new T.Vector3(...(u.pull.dir as [number,number,number])));u.swapBase=base;}
+  const parentInv=new T.Matrix3().getNormalMatrix(o.parent?.matrixWorld??new T.Matrix4()).invert(),local=axis.clone().applyMatrix3(parentInv).normalize();
+  o.position.copy(u.swapBase as T.Vector3).addScaledVector(local,out*k);delete u.tween;
+  o.traverse(ch=>{
+   if(/latch|bail|lever|ejector|thumbscrew|pull tab/i.test(ch.name)){if(ch.userData.latchBase===undefined)ch.userData.latchBase=ch.rotation.x;ch.rotation.x=(ch.userData.latchBase as number)+T.MathUtils.degToRad(p.pose?.latch.deg??0)*(ch.name.includes('thumbscrew')?0:1);if(ch.name.includes('thumbscrew'))ch.rotation.z=T.MathUtils.degToRad(p.pose?.latch.deg??0);}
+   if(p.pose?.led&&ch instanceof T.Mesh&&/LED/i.test(ch.name)&&ch.material instanceof T.MeshStandardMaterial){if(!ch.userData.ownMat){ch.material=ch.material.clone();ch.userData.ownMat=true;}ch.material.emissive.setHex(LED_HEX3[p.pose.led]);ch.material.emissiveIntensity=p.pose.led==='off'?0:1.2;ch.material.color.setHex(p.pose.led==='off'?0x2a2f33:LED_HEX3[p.pose.led]);}
+  });
+ }
+ return objects.length;
+}
+/** Swappable part under a raycast hit (walks up to the tagged group). */
+export function swapPartAt(o:T.Object3D|null):{part:SwapPart;slot:string}|undefined{
+ for(let c=o;c;c=c.parent){const u=c.userData??{};
+  if(typeof u.slot==='string'&&/^PSU \d+$/.test(u.slot))return {part:'psu',slot:u.slot.slice(4)};
+  if(typeof u.slot==='string'&&/^Fan \d+$/.test(u.slot))return {part:'fan',slot:u.slot.slice(4)};
+  if(u.plugRig?.slot)return {part:'optic',slot:u.plugRig.slot};
+  if(u.swapModule?.slot)return {part:'module',slot:u.swapModule.slot};
+  if(u.moduleBay)return {part:'module',slot:u.moduleBay};
+ }
+}
+/** Put every posed part back where it was built (positions and latch angles). */
+export function resetSwapPoses(root:T.Object3D){root.traverse(o=>{const u=o.userData;if(u?.swapBase){o.position.copy(u.swapBase as T.Vector3);delete u.swapBase;}if(u?.latchBase!==undefined){o.rotation.x=u.latchBase as number;o.rotation.z=0;delete u.latchBase;}});}

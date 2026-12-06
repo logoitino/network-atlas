@@ -23,7 +23,7 @@ export type UWan={port:string;mode:'dhcp'|'static'|'pppoe';ip?:string;mask?:stri
 export type USite={version:1;name:string;networks:UNetwork[];wifi:UWifi[];profiles:UPortProfile[];ports:Record<string,Record<string,UPort>>;
  rules:URule[];forwards:UForward[];wan:{wan1:UWan;wan2?:UWan;mode:'failover'|'load-balance'};lanPort?:string;
  vpn:{wireguard?:{enabled:boolean;port:number;subnet:string;peers:{name:string;ip:string;publicKey?:string;endpoint?:string}[]};siteToSite:{name:string;peer:string;psk?:string;remoteSubnets:string[];enabled:boolean}[];teleport:boolean};ha?:{peer:string;port:string};
- ids:'off'|'notify'|'block';natLoopback?:boolean;radios?:Record<string,{ch24?:number;ch5?:number;txDbm?:number}>;dns?:string[];adopted?:string[]};
+ ids:'off'|'notify'|'block';idsSuppress?:string[];natLoopback?:boolean;radios?:Record<string,{ch24?:number;ch5?:number;txDbm?:number}>;dns?:string[];adopted?:string[]};
 
 const IS_GW=/^(udm|ucg|udr|uxg|usg|ux\d|express|ucg-)/i;
 const IS_SW=/^(usw|us-|uswed|usw-)/i;
@@ -143,7 +143,7 @@ export function compileUnifi(b:Board,gwId:string,site?:USite):{board:Board;probl
  n.vpn.ipsec=s.vpn.siteToSite.filter(x=>x.enabled&&isIp(x.peer)).map(x=>({name:x.name.replace(/\s+/g,'-'),kind:'policy' as const,local:wan1.port,peer:x.peer,psk:x.psk??'',ike:{version:2 as const,enc:'aes256',hash:'sha256',dh:14,lifetime:28800},esp:{enc:'aes256',hash:'sha256',pfs:14,lifetime:3600},
   localNets:lanNets,remoteNets:x.remoteSubnets.map(r=>parseCidr(r)).filter(Boolean).map(c=>({prefix:netOf(c!.ip,c!.mask),mask:c!.mask})),vendor:'unifi'}));
  for(const x of s.vpn.siteToSite.filter(v=>v.enabled))if(!isIp(x.peer)||!x.psk)notes.push(`Site-to-site ${x.name}: needs the peer's public IP and a pre-shared key.`);
- if(s.ids!=='off')n.ips={mode:s.ids==='block'?'ips':'ids'};else delete n.ips;
+ if(s.ids!=='off')n.ips={mode:s.ids==='block'?'ips':'ids',...(s.idsSuppress?.length?{disabled:[...s.idsSuppress]}:{})};else delete n.ips;
  if(s.vpn.teleport)notes.push('Teleport relays through UniFi cloud (UI.com) — no internet relay exists in the lab, so Teleport clients cannot connect here; use the WireGuard server for remote access.');
  if(s.ha?.peer){const pd=b.devices.find(x=>x.id===s.ha!.peer);if(!pd||pd.modelKey!==gw0.modelKey)notes.push('Shadow Mode needs a second gateway of the same model.');else n.ha={mode:'active-passive',group:'unifi-shadow',priority:200,preempt:false,hbPorts:[s.ha.port],peerDevice:pd.id,sessionPickup:true,vendor:'unifi'};}else delete n.ha;
  n.unifiNotes=notes;n.saved=true;

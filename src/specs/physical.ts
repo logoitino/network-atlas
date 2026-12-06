@@ -106,6 +106,7 @@ export const PHYSICAL:Record<string,P>={
  'fhd-1u-4cas':{kg:3.5,d:400,ru:1,rails:'19-in brackets',a:true},'mpo-2u-adapter':{kg:4,d:300,ru:2,rails:'19-in brackets',a:true},
  'cat6a-24-stp':{kg:1.2,d:110,ru:1,rails:'19-in brackets',a:true},'cat6-48-utp':{kg:1.8,d:110,ru:2,rails:'19-in brackets',a:true},'hcm-1u':{kg:0.8,d:100,ru:1,rails:'19-in brackets',a:true},'hcm-2u':{kg:1.3,d:100,ru:2,rails:'19-in brackets',a:true},
  'pdu-1u-c13c19':{kg:7,d:300,ru:1,rails:'19-in brackets (real units of this outlet count are 0U vertical, toolless buttons)',a:true},
+ 'pdu-0u-ap8868':{kg:8.52,d:51,w:56,h:1829,ru:0,rails:'0U vertical: tool-less mounting buttons into the rack side channel'},
  'pdu-1u-nema':{kg:3.5,d:250,ru:1,rails:'19-in brackets',a:true},
  'opengear-cm8148':{kg:3.6,d:267,ru:1,rails:'Rack ears (2-post)',a:true},
  // modules

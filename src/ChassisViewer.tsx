@@ -1,3 +1,4 @@
+import {applySwapPose,resetSwapPoses,swapPartAt,swapTargets,worldPerMetre,type SwapPart,type SwapPose} from './chassis';
 import {useEffect,useMemo,useRef,useState} from 'react';
 import * as T from 'three';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
@@ -12,8 +13,8 @@ const cableAtPort=(b:Board,d:Device,p:string)=>b.cables.some(c=>(c.a.device===d.
 type View='orbit'|'front'|'left'|'right'|'rear'|'top'|'bottom'|'focus';
 type Category='all'|'ports'|'modules'|'internals'|'power';
 
-export function ChassisViewer({board,device,onPatch,initialDisassemble=0,onComponent,selectedComponent}:{board:Board;device:Device;onPatch:(delta:Partial<Device>,message:string)=>void;initialDisassemble?:number;/** Hover/click on any anatomy part (LED, PSU, fan, console, button, module…) by deviceComponents() id. */onComponent?:(device:string,componentId:string)=>void;/** Highlights this component id. */selectedComponent?:string}){
- const compCb=useRef(onComponent);compCb.current=onComponent;const selCompRef=useRef(selectedComponent);selCompRef.current=selectedComponent;
+export function ChassisViewer({board,device,onPatch,initialDisassemble=0,onComponent,selectedComponent,swapPose,onPartDrag}:{board:Board;device:Device;onPatch:(delta:Partial<Device>,message:string)=>void;initialDisassemble?:number;/** Pose one field-replaceable part (poses.ts stage → PartPose); null/undefined = everything seated. */swapPose?:SwapPose|null;/** Fired while the learner drags a swappable part (PSU, fan, optic, line card) along its insertion axis: deltaM > 0 = pulled out. */onPartDrag?:(deviceId:string,part:SwapPart,slot:string,deltaM:number)=>void;/** Hover/click on any anatomy part (LED, PSU, fan, console, button, module…) by deviceComponents() id. */onComponent?:(device:string,componentId:string)=>void;/** Highlights this component id. */selectedComponent?:string}){
+ const compCb=useRef(onComponent);compCb.current=onComponent;const swapRef=useRef(swapPose);swapRef.current=swapPose;const dragCb=useRef(onPartDrag);dragCb.current=onPartDrag;const selCompRef=useRef(selectedComponent);selCompRef.current=selectedComponent;
  const host=useRef<HTMLDivElement>(null),canvasLabels=useRef<Record<string,HTMLButtonElement|null>>({});
  const renderRef=useRef<{scene:T.Scene;camera:T.PerspectiveCamera;group:T.Group;renderer:T.WebGLRenderer;controls:OrbitControls}|null>(null),spinRef=useRef(false),labelsRef=useRef(false),physicalRef=useRef(physicalPortPositions(device));
  const [webglFailed,setWebglFailed]=useState(false),[view,setView]=useState<View>('orbit'),[spin,setSpin]=useState(false),[labels,setLabels]=useState(false),[explode,setExplode]=useState(initialDisassemble),[category,setCategory]=useState<Category>('ports'),[selected,setSelected]=useState('');
@@ -61,9 +62,20 @@ export function ChassisViewer({board,device,onPatch,initialDisassemble=0,onCompo
   const compAt=(e:PointerEvent|MouseEvent)=>{if(!compCb.current)return;const r=renderer.domElement.getBoundingClientRect();ray.setFromCamera(new T.Vector2(((e.clientX-r.left)/r.width)*2-1,1-((e.clientY-r.top)/r.height)*2),camera);
    for(const h of ray.intersectObject(group,true)){if(h.object.userData?.component)return h.object;}return undefined;};
   let down:[number,number]|null=null;
-  const onMove=(e:PointerEvent)=>{const o=compAt(e);fit(hover,o);renderer.domElement.style.cursor=o?'pointer':'';};
-  const onDown=(e:PointerEvent)=>{down=[e.clientX,e.clientY];};
-  const onUp=(e:PointerEvent)=>{if(!down||Math.hypot(e.clientX-down[0],e.clientY-down[1])>5){down=null;return;}down=null;const o=compAt(e);if(o)compCb.current?.(device.id,String(o.userData.component));};
+  // Part drag: project the pointer travel onto the part's insertion axis (screen space) and report metres.
+  let drag:{part:SwapPart;slot:string;x:number;y:number;sx:number;sy:number;pxPerM:number}|null=null;
+  const ndc=(e:PointerEvent)=>{const r=renderer.domElement.getBoundingClientRect();return new T.Vector2(((e.clientX-r.left)/r.width)*2-1,1-((e.clientY-r.top)/r.height)*2);};
+  const toPx=(v:T.Vector3)=>{const p=v.clone().project(camera),r=renderer.domElement.getBoundingClientRect();return new T.Vector2((p.x+1)/2*r.width,(1-p.y)/2*r.height);};
+  const onMove=(e:PointerEvent)=>{
+   if(drag){const dx=e.clientX-drag.x,dy=e.clientY-drag.y,dm=(dx*drag.sx+dy*drag.sy)/drag.pxPerM;dragCb.current?.(device.id,drag.part,drag.slot,Math.round(dm*1000)/1000);return;}
+   const o=compAt(e);fit(hover,o);renderer.domElement.style.cursor=o?'pointer':'';};
+  const onDown=(e:PointerEvent)=>{down=[e.clientX,e.clientY];
+   if(!dragCb.current)return;ray.setFromCamera(ndc(e),camera);
+   for(const h of ray.intersectObject(group,true)){const sp=swapPartAt(h.object);if(!sp)continue;const {axis}=swapTargets(group,sp.part,sp.slot),k=worldPerMetre(group);
+    const a=toPx(h.point),b=toPx(h.point.clone().addScaledVector(axis,k*.1)),d=b.clone().sub(a),len=d.length();if(len<1)break;
+    drag={...sp,x:e.clientX,y:e.clientY,sx:d.x/len,sy:d.y/len,pxPerM:len/.1};controls.enabled=false;renderer.domElement.setPointerCapture?.(e.pointerId);break;}
+  };
+  const onUp=(e:PointerEvent)=>{if(drag){drag=null;controls.enabled=true;down=null;return;}if(!down||Math.hypot(e.clientX-down[0],e.clientY-down[1])>5){down=null;return;}down=null;const o=compAt(e);if(o)compCb.current?.(device.id,String(o.userData.component));};
   renderer.domElement.addEventListener('pointermove',onMove);renderer.domElement.addEventListener('pointerdown',onDown);renderer.domElement.addEventListener('pointerup',onUp);
   let frame=0;
   const animate=()=>{const now=performance.now();
@@ -90,6 +102,8 @@ export function ChassisViewer({board,device,onPatch,initialDisassemble=0,onCompo
  },[structKey,webglFailed]);
  useEffect(()=>{const mesh=meshRef.current;if(mesh&&mesh.parent)applyPortLive(mesh,board,device);},[board,device]);
  useEffect(()=>{const api=renderRef.current;if(api)applyDisassembly(api.group,explode);},[explode]);
+ // Swap pose: re-applied whenever it changes or the chassis mesh is rebuilt (board/device change).
+ useEffect(()=>{const mesh=meshRef.current;if(!mesh)return;const sp=swapRef.current;if(sp&&sp.deviceId===device.id)applySwapPose(mesh,sp);else resetSwapPoses(mesh);},[swapPose,board,device]);
  useEffect(()=>{
   const api=renderRef.current;if(!api)return;
   const poses:Record<View,T.Vector3>={orbit:new T.Vector3(9,6,16),front:new T.Vector3(0,.05,18),left:new T.Vector3(-18,.1,0),right:new T.Vector3(18,.1,0),rear:new T.Vector3(0,.05,-18),top:new T.Vector3(0,18,.1),bottom:new T.Vector3(0,-18,.1),focus:new T.Vector3(0,.05,18)};
@@ -119,7 +133,7 @@ export function ChassisViewer({board,device,onPatch,initialDisassemble=0,onCompo
    <label className="category-select">Equipment group <select aria-label="Hardware scroll menu" value={category} onChange={e=>setCategory(e.target.value as Category)}>{categories.map(c=><option key={c.id} value={c.id}>{c.label} · {c.count}</option>)}</select></label>
    <div className="part-list-scroll">
     {(category==='ports'||category==='all')&&<section><h3>Physical ports &amp; interfaces</h3><div className="component-chip-scroll">{physical.map(p=><button key={p.label} onClick={()=>focus(p.slot??p.label)}>{p.label}{p.slot&&` · lab ${p.slot}`}</button>)}</div></section>}
-    {(category==='modules'||category==='all')&&<section><h3>Transceivers &amp; replaceable modules</h3><div className="component-chip-scroll">{available.filter(p=>p.startsWith('Fo')&&device.kind!=='patch').map(p=><label key={p}>{realPortName(device,p)}<select aria-label={`${realPortName(device,p)} transceiver`} value={device.optics?.[p]??(cableAtPort(board,device,p)?portOptic(device,p):'empty')} onChange={e=>onPatch({optics:{...device.optics,[p]:e.target.value as OpticKind}},`${device.name} ${realPortName(device,p)} optic changed.`)}>{/* every module that fits this cage (class, rate and connector), plus Empty */}{opticsForPort(device,p).map(id=><option key={id} value={id}>{transceivers[id].label}</option>)}</select></label>)}{categories.find(c=>c.id==='modules')?.children.map(item=><button key={item}>{item}</button>)}</div></section>}
+    {(category==='modules'||category==='all')&&<section><h3>Transceivers &amp; replaceable modules</h3><div className="component-chip-scroll">{available.filter(p=>device.kind!=='patch'&&opticsForPort(device,p).length>0).map(p=><label key={p}>{realPortName(device,p)}<select aria-label={`${realPortName(device,p)} transceiver`} value={device.optics?.[p]??(cableAtPort(board,device,p)?portOptic(device,p):'empty')} onChange={e=>onPatch({optics:{...device.optics,[p]:e.target.value as OpticKind}},`${device.name} ${realPortName(device,p)} optic changed.`)}>{/* every module that fits this cage (class, rate and connector), plus Empty */}{opticsForPort(device,p).map(id=><option key={id} value={id}>{transceivers[id].label}</option>)}</select></label>)}{categories.find(c=>c.id==='modules')?.children.map(item=><button key={item}>{item}</button>)}</div></section>}
     {(category==='internals'||category==='all')&&<section><h3>Internal assemblies · exploded view</h3><div className="component-chip-scroll">{parts.map(item=><button key={item.id} onClick={()=>{setSelected(item.id);setExplode(Math.max(explode,.72));}}><strong>{item.label}</strong><small> · {item.role}</small></button>)}</div></section>}
     {(category==='power'||category==='all')&&<section><h3>Power, cooling &amp; rack service</h3><div className="component-chip-scroll">{hasDualPsu(device.kind)&&psuBays(device).length>=2&&[0,1].map(i=><button key={i} onClick={()=>{const next:[boolean,boolean]=[psus[0],psus[1]];next[i]=!next[i];onPatch({psus:next},`${device.name} PSU ${i+1} ${next[i]?'seated':'removed'}.`);setSelected(`PSU ${i+1}`);}}>PSU {i+1} · {psus[i]?'Seated':'Removed'}</button>)}{Array.from({length:fanCount},(_,i)=>i+1).map(i=><button key={i} onClick={()=>setSelected(`Fan ${i}`)}>Fan tray {i} · {device.pulledFan===i?'Out':'In'}</button>)}{categories.find(c=>c.id==='power')?.children.map(item=><button key={item}>{item}</button>)}</div></section>}
    </div>
