@@ -61,3 +61,14 @@ test('breaker coordination ratio and fault de-dup key',()=>{
  assert.ok(!f.ok&&/Not selective/.test(f.note),'300 kVA floor PDU under a 500 kVA UPS is only 1.7:1');
  assert.equal(faultKey({kind:'crah-fail',id:'x',at:5}),faultKey({kind:'crah-fail',id:'x',at:9}));assert.notEqual(faultKey({kind:'crah-fail',id:'x'}),faultKey({kind:'crah-fail',id:'y'}));
 });
+import {planNetwork} from '../src/planner/index.ts';
+import {defaultRequest} from '../src/planner/types.ts';
+import {cableSchedule,cablingIssues} from '../src/dc/structured.ts';
+test('career level 5: the planner DC build adopted onto a floor has a clean pull list and PUE < 1.5 at 14:00',()=>{
+ for(const vendor of ['meta-ocp','cisco','juniper','arista'] as const){
+  const b=planNetwork({...defaultRequest('data-center'),vendor:vendor as never}).board,s=(b.sites??[]).find(x=>x.kind==='datacenter'&&x.dc);assert.ok(s,vendor);
+  const iss=cablingIssues(b,s!.id).filter(i=>i.severity!=='info');assert.deepEqual(iss.map(i=>i.title),[],vendor);
+  assert.ok(cableSchedule(b,s!.id).rows.length>0);
+  const f=tel2(b,s!.id,{t:14*3600}).facility;assert.ok(f.itKW>0&&f.pue<1.5,`${vendor} PUE ${f.pue}`);
+ }
+});

@@ -7,7 +7,7 @@ import {deviceUnits,rackStandard,type Board,type Device} from '../board.ts';
 import {devicePower,powerProfile} from '../power.ts';
 import {fanBays,psuBays} from '../hardware.ts';
 import {CDUS,LIQUID,CHILLERS,COOLING_TYPES,COOLING_UNITS,DISTRIBUTION,ECONOMISERS,GENERATORS,RACK_PDUS,TOPOLOGIES,UPS_UNITS,type RackPdu} from './catalog.ts';
-import {allSlots,dcSite,labelOf,pdusPerSide,readDc,rowRect,slotCooling,type DcHall,type DcModel,type PlacedSlot} from './model.ts';
+import {allSlots,dcSite,labelOf,pdusPerSide,readDc,rowRect,slotCooling,upsUnitKW,type DcHall,type DcModel,type PlacedSlot} from './model.ts';
 import type {Site} from '../board.ts';
 import {flowLpm,liquidFraction} from './liquid.ts';
 import {PDU_MODELS,isPdu,pduFeed,psuFeeds} from '../service.ts';
@@ -309,15 +309,15 @@ export function dcimTelemetry(board:Board,site:Site|string,o:DcimOpts):Telemetry
  // ── facility
  const itKW=r1(rackOut.reduce((a,r)=>a+r.kW,0)),tp=TOPOLOGIES[m.electrical.topology],ups=UPS_UNITS.find(u=>u.key===m.electrical.ups.model)??UPS_UNITS[0];
  const upsActive=Math.max(1,tp.multiplier===2?Math.floor(m.electrical.ups.count/2):m.electrical.ups.count),anyFeedLost=feeds.some(f=>f.lost);
- const perSide=tp.multiplier===2&&!anyFeedLost?itKW/2:itKW,upsFrac=perSide/(upsActive*ups.kW),upsEff=upsEfficiency(upsFrac),upsLoss=r1(itKW*(1/Math.max(.5,upsEff)-1));
+ const perSide=tp.multiplier===2&&!anyFeedLost?itKW/2:itKW,upsFrac=perSide/(upsActive*upsUnitKW(m.electrical)),upsEff=upsEfficiency(upsFrac),upsLoss=r1(itKW*(1/Math.max(.5,upsEff)-1));
  const health=ups.battery==='Li-ion'?Math.max(.6,1-.02*ageYears):ups.battery==='flywheel'?1:Math.max(.4,1-.06*ageYears);
- const runtime=r1(Math.min(999,batteryRuntimeMin(ups.runtimeMin,upsActive*ups.kW,Math.max(perSide,.01))*health)),blackout=utilityDown&&!genOn&&since(utilityFault!,t)/60>runtime,onBattery=utilityDown&&!genOn&&!blackout;
+ const runtime=r1(Math.min(999,batteryRuntimeMin(ups.runtimeMin,upsActive*upsUnitKW(m.electrical),Math.max(perSide,.01))*health)),blackout=utilityDown&&!genOn&&since(utilityFault!,t)/60>runtime,onBattery=utilityDown&&!genOn&&!blackout;
  const ch=CHILLERS.find(c=>c.key===m.mechanical.chiller.model)??CHILLERS[0],eco=ECONOMISERS.find(e=>e.key===m.mechanical.economiser),out=outdoorC(t);
  const ecoPct=eco&&eco.key!=='none'?clamp((SUPPLY_SETPOINT_C-4-out)/8,0,1)*(eco.freeHoursPct/100)*1.3:0;
  const heat=hallOut.reduce((a,h)=>a+h.coolingKW,0)+itKW*0+upsLoss,liquidHeat=rackOut.reduce((a,r)=>a,0)+Math.max(0,itKW-hallOut.reduce((a,h)=>a+h.coolingKW,0)/1.02);
  const crahFans=crahOut.filter(c=>c.ok).reduce((a,c)=>a+.015*Math.max(c.kW,COOLING_UNITS[m.halls.find(h=>h.id===c.hallId)!.crah.find(x=>x.id===c.id)!.model]?.kW*.3||0),0);
  const chillerKW=(heat+liquidHeat)*(1-Math.min(1,ecoPct))/ch.cop,pumps=(heat+liquidHeat)*.03;
- const coolingKW=r1(crahFans+chillerKW+pumps),distLoss=r1(itKW*.015),area=m.halls.reduce((a,h)=>a+h.w*h.d,0),lighting=r1(area*LIGHTING_W_M2/1000);
+ const coolingKW=r1(crahFans+chillerKW+pumps),distLoss=r1(itKW*.015),area=m.halls.reduce((a,h)=>a+h.w*h.d,0),lighting=r1(area*LIGHTING_W_M2/1000*(m.facility?.lighting.occupancySensors===false?1:.35));
  const facilityKW=r1(itKW+coolingKW+upsLoss+distLoss+lighting),pue=itKW>0?r2(facilityKW/itKW):0;
  const wue=ch.kind==='water-cooled'?r2(1.8*(heat+liquidHeat)*(1-ecoPct*.5)/Math.max(1,itKW)):0;
  const gen=GENERATORS.find(g=>g.key===m.electrical.generator.model)??GENERATORS[0],genActive=Math.max(1,tp.multiplier===2?Math.floor(m.electrical.generator.count/2):m.electrical.generator.count);

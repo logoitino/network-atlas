@@ -35,7 +35,7 @@ export function unifiSiteFor(b:Board,gwId:string,req:PlanRequest,vlans:{id:numbe
  const gw=at(b,gwId);if(!gw||unifiRole(gw)!=='gateway')return;const n=gw.net??{};
  const wanPort=Object.entries(n.ifaces??{}).find(([,c])=>c.nat==='outside')?.[0],lanPort=Object.entries(n.ifaces??{}).find(([,c])=>c.nat==='inside'||Object.keys(c.sub??{}).length)?.[0];
  const wanIf=wanPort?n.ifaces![wanPort]:undefined,wanGw=(n.routes??[]).find(r=>r.mask==='0.0.0.0')?.nextHop;
- const pools=n.dhcpPools??[];
+ const pools=b.devices.flatMap(d=>d.net?.dhcpPools??[]);
  const nets:UNetwork[]=vlans.map(v=>{const [net,l]=v.subnet.split('/'),size=2**(32-Number(l)),pool=pools.find(p=>p.network===net),ex=(pool?.excluded??[]).flatMap(e=>{const [a,z]=e.split('-');return [n2(a),n2(z??a)];});
   const start=ex.length?Math.max(...ex)+1:n2(net)+100;
   return {id:`net${v.id}`,name:v.name.replace(/-BR\d+$/,''),vlan:v.id,subnet:`${v.gateway}/${l}`,purpose:/guest/i.test(v.name)?'guest':/camera|iot/i.test(v.name)?'iot':'corporate',zone:/guest/i.test(v.name)?'hotspot':'internal',
@@ -49,7 +49,12 @@ export function unifiSiteFor(b:Board,gwId:string,req:PlanRequest,vlans:{id:numbe
    const nat=d.net?.ifaces?.[p]?.nativeVlan??1,tag=pr.allowed.filter(v=>v!==nat).map(netOfVlan).filter((x):x is string=>Boolean(x)),key=`trunk-${nat}-${tag.join('-')}`;
    if(!profiles.some(x=>x.id===key))profiles.push({id:key,name:`Trunk (native ${nat===1?'Default':nets.find(x=>x.vlan===nat)?.name??nat}; ${tag.length} tagged)`,native:netOfVlan(nat)??'none',tagged:tag});pp[p]={profile:key};}
   ports[d.id]=pp;}
- return {version:1,name:req.tier==='home'?'Home':'Default',networks:nets,wifi,profiles,ports,rules:[],forwards:[],
+ // cameras only talk to the recorder / servers (the planner's CAMERAS-IN policy as UniFi traffic rules)
+ const cam=nets.find(x=>x.vlan===40),srv=nets.find(x=>x.vlan===50),rules:USite['rules']=[];
+ if(cam){if(srv)rules.push({id:'r-cam-nvr',name:'Cameras → NVR / servers',action:'allow',from:cam.id,to:srv.id,enabled:true});
+  rules.push({id:'r-cam-int',name:'Cameras → internal blocked',action:'block',from:cam.id,to:'zone:internal',enabled:true});
+  for(const x of nets.filter(y=>y.zone==='internal'&&y!==cam&&y!==srv))rules.push({id:`r-${x.id}-cam`,name:`${x.name} → cameras blocked`,action:'block',from:x.id,to:cam.id,enabled:true});}
+ return {version:1,name:req.tier==='home'?'Home':'Default',networks:nets,wifi,profiles,ports,rules,forwards:[],
   wan:{wan1:{port:wanPort??'Cu1',mode:wanIf?.ip&&wanGw?'static':'dhcp',...(wanIf?.ip&&wanGw?{ip:wanIf.ip,mask:wanIf.mask,gw:wanGw}:{}),name:'Internet 1'},mode:'failover'},
   ...(lanPort?{lanPort}:{}),vpn:{siteToSite:[],teleport:false},ids:'notify',dns:['8.8.8.8'],adopted:b.devices.filter(x=>x.id!==gwId&&(unifiRole(x)==='switch'||unifiRole(x)==='ap')).map(x=>x.id)};
 }

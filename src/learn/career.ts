@@ -70,7 +70,7 @@ function guestIsolated(b:Board):ObjectiveResult{
  const isp=anyIp(ispDev(b));if(isp&&!reach(b,g.id,isp))return no(`${g.name} is isolated but has no internet — guests should still browse.`);
  return ok(`${g.name} cannot reach the LAN${isp?' but can reach the internet':''}.`);
 }
-const firewallPresent=(b:Board):ObjectiveResult=>{const f=b.devices.filter(d=>d.kind==='firewall');if(!f.length)return no('Add a firewall at the internet edge.');const cfg=f.some(d=>Object.values(d.net?.ifaces??{}).some(i=>(i as {zone?:string}).zone||(i as {aclIn?:string}).aclIn||i.nat)||d.net?.nat||d.net?.acls);return cfg?ok(`${f[0].name} filters traffic between zones.`):no(`${f[0].name} has no zones, NAT or ACLs configured yet.`);};
+const firewallPresent=(b:Board):ObjectiveResult=>{const ug=b.devices.find(d=>d.kind==='router'&&(d.net as {unifi?:{rules?:unknown[];networks?:unknown[]}}|undefined)?.unifi);if(ug)return ok(`${ug.name} is a UniFi gateway: its zone-based firewall and NAT protect every network.`);const f=b.devices.filter(d=>d.kind==='firewall');if(!f.length)return no('Add a firewall at the internet edge.');const cfg=f.some(d=>Object.values(d.net?.ifaces??{}).some(i=>(i as {zone?:string}).zone||(i as {aclIn?:string}).aclIn||i.nat)||d.net?.nat||d.net?.acls);return cfg?ok(`${f[0].name} filters traffic between zones.`):no(`${f[0].name} has no zones, NAT or ACLs configured yet.`);};
 function ospfFull(b:Board):ObjectiveResult{
  const rs=b.devices.filter(d=>d.net?.ospf);if(rs.length<2)return no('Run OSPF on at least two routers / L3 switches.');
  const lonely=rs.filter(d=>{const n=ospfNeighborsFor(b,d.id);return !n.length||n.some(x=>x.state!=='FULL'&&x.role!=='DROTHER');});

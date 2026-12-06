@@ -34,7 +34,7 @@ export type DcCarrier={name:string;demarc:string;crossConnects:number};
 export type DcTrunk={id:string;from:string;to:string;type:string;fibreCount:number;fibre:FibreType;lengthM:number;trays?:string[];cassette?:string;manual?:boolean};
 export type DcPanel={id:string;rackId:string;enclosure:string;cassettes:string[]};
 export type DcModel={version:1;halls:DcHall[];mmr:{rect:Rect;carriers:DcCarrier[]};
- electrical:{utility:string;transformers:number;generator:{model:string;count:number};ups:{model:string;count:number};switchgear:string;topology:Topology};
+ electrical:{utility:string;transformers:number;generator:{model:string;count:number};ups:{model:string;count:number;/** Modular UPS: power modules installed per frame (capacity = modules × module kVA). */modules?:number};switchgear:string;topology:Topology};
  mechanical:{chiller:{model:string;count:number};towers:number;economiser:EconomiserKind};
  structuredCabling:{trunks:DcTrunk[];panels:DcPanel[];polarity:'A'|'B'|'C';/** Network placement for server access switches. */layout?:'TOR'|'EOR'|'MOR';/** Cross-connect (separate patch field at the MDA/HDA) vs inter-connect. */crossConnect?:boolean;oob?:boolean};
  facility?:DcFacility;
@@ -82,6 +82,15 @@ export function labelOf(m:DcModel|undefined,id:string):string{
 }
 /** Tier implied by a power topology when the facility has not chosen one (single source for defaults). */
 export const defaultTier=(t:Topology):'I'|'II'|'III'|'IV'=>t==='2N'||t==='2N+1'?'IV':t==='N+1'?'III':'I';
+/** Effective capacity (kW) of one installed UPS frame: modular frames count their installed power modules. */
+export const upsUnitKW=(e:{ups:{model:string;modules?:number}}):number=>{const u=UPS_UNITS.find(x=>x.key===e.ups.model)??UPS_UNITS[0];return u.kind==='modular'&&u.moduleKva&&e.ups.modules?Math.min(u.kW,e.ups.modules*u.moduleKva):u.kW;};
+/** Right-size a UPS for `kW` of critical load per side: small loads get a modular frame with N+1 modules (high
+    efficiency at light load), large ones a big static/modular frame. Returns model, frames needed per side and modules. */
+export function pickUps(kW:number):{model:string;framesPerSide:number;modules?:number}{
+ if(kW<=400){const u=UPS_UNITS.find(x=>x.key==='eaton-93pm-500')!,mod=u.moduleKva!;return {model:u.key,framesPerSide:1,modules:Math.min(u.kW/mod,Math.max(2,Math.ceil(kW/mod)+1))};}
+ const u=kW<=900?UPS_UNITS.find(x=>x.key==='apc-galaxy-vm-500')!:kW<=2400?UPS_UNITS.find(x=>x.key==='vertiv-trinergy-1600')!:UPS_UNITS.find(x=>x.key==='apc-galaxy-vx-1500')!;
+ return {model:u.key,framesPerSide:Math.max(1,Math.ceil(kW/u.kW))};
+}
 export const cabinetOf=(slot:Pick<DcRackSlot,'cabinet'>):CabinetModel=>CABINETS[slot.cabinet]??CABINETS['apc-ar3100'];
 /** Plan footprint of one cabinet slot. */
 export function slotRect(row:DcRow,slot:DcRackSlot):Rect{
@@ -152,10 +161,10 @@ export function newDcSite(name:string,opts:NewDcOpts={}):{site:Site;racks:Rack[]
  }
  // plant sized to the topology: UPS for the critical load, generators for the facility load (≈ IT × est. PUE), chillers N+1
  {const it0=halls*rowsPerHall*perRow*kW,pue0=(COOLING_TYPES[coolingType].pue[0]+COOLING_TYPES[coolingType].pue[1])/2;
-  model.electrical.ups.model=it0<=900?'apc-galaxy-vm-500':it0<=2400?'vertiv-trinergy-1600':'apc-galaxy-vx-1500';model.electrical.generator.model=it0*pue0<=1800?'kohler-kd1000':'cat-3516c';model.mechanical.chiller.model=it0*1.05/KW_PER_TON<=900?'carrier-30xv-500':'trane-cvhf-1000';
+  {const pu=pickUps(it0);model.electrical.ups.model=pu.model;if(pu.modules)model.electrical.ups.modules=pu.modules;}model.electrical.generator.model=it0*pue0<=1800?'kohler-kd1000':'cat-3516c';model.mechanical.chiller.model=it0*1.05/KW_PER_TON<=900?'carrier-30xv-500':'trane-cvhf-1000';
   const it=it0,ups=UPS_UNITS.find(u=>u.key===model.electrical.ups.model)!,gen=GENERATORS.find(g=>g.key===model.electrical.generator.model)!,ch=CHILLERS.find(c=>c.key===model.mechanical.chiller.model)!;
   const pue=(COOLING_TYPES[coolingType].pue[0]+COOLING_TYPES[coolingType].pue[1])/2;
-  model.electrical.ups.count=unitsFor(Math.max(1,Math.ceil(it/ups.kW)),topology);model.electrical.generator.count=unitsFor(Math.max(1,Math.ceil(it*pue/gen.kW)),topology);
+  model.electrical.ups.count=unitsFor(Math.max(1,Math.ceil(it/upsUnitKW(model.electrical))),topology);model.electrical.generator.count=unitsFor(Math.max(1,Math.ceil(it*pue/gen.kW)),topology);
   model.mechanical.chiller.count=unitsFor(Math.max(1,Math.ceil(it*1.05/KW_PER_TON/ch.tons)),topology==='N'?'N':'N+1');model.electrical.transformers=Math.max(2,unitsFor(Math.ceil(it*pue/2500),topology==='N'?'N':'2N'));}
  const zones:SiteZone[]=[
   ...model.halls.map(h=>({id:h.id,name:h.name,kind:'hall' as const,x:h.x,y:h.y,w:h.w,h:h.d})),
@@ -456,8 +465,8 @@ export function calc(board:Board,site:Site|string,o:{traffic?:number}={}):DcCalc
  const crahCapacityKW=m.halls.reduce((a,h)=>a+h.crah.reduce((t,c)=>t+c.kW,0),0),crahInstalled=m.halls.reduce((a,h)=>a+h.crah.length,0),crahUnit=Math.max(1,...m.halls.flatMap(h=>h.crah.map(c=>c.kW)));
  const crahNeeded=Math.ceil(airKW/crahUnit);
  // UPS: modules needed for the critical load, installed per topology; runtime scales ~ (rated/load)^1.15 with the batteries of the active side.
- const needed=Math.max(1,Math.ceil(sizingKW/upsSpec.kW)),installed=m.electrical.ups.count,active=tp.multiplier===2?Math.floor(installed/2):installed;
- const runtimeMin=r1(sizingKW>0?upsSpec.runtimeMin*Math.pow(Math.max(.05,active*upsSpec.kW/sizingKW),1.15):upsSpec.runtimeMin);
+ const unitKW=upsUnitKW(m.electrical),needed=Math.max(1,Math.ceil(sizingKW/unitKW)),installed=m.electrical.ups.count,active=tp.multiplier===2?Math.floor(installed/2):installed;
+ const runtimeMin=r1(sizingKW>0?upsSpec.runtimeMin*Math.pow(Math.max(.05,active*unitKW/sizingKW),1.15):upsSpec.runtimeMin);
  const gen=GENERATORS.find(g=>g.key===m.electrical.generator.model)??GENERATORS[0],genLoad=r1(facilityKW),genNeeded=Math.max(1,Math.ceil(genLoad/gen.kW)),genActive=Math.max(1,tp.multiplier===2?Math.floor(m.electrical.generator.count/2):m.electrical.generator.count);
  const frac=Math.min(1,genLoad/(genActive*gen.kW)),fuelHours=r1(gen.tankL/(gen.burnLph*(.25+.75*frac)));
  const ch=CHILLERS.find(c=>c.key===m.mechanical.chiller.model)??CHILLERS[0];
@@ -467,7 +476,7 @@ export function calc(board:Board,site:Site|string,o:{traffic?:number}={}):DcCalc
  const uUsed=racks.reduce((a,x)=>a+x.uUsed,0),uTotal=racks.filter(x=>x.rackId).reduce((a,x)=>a+x.uTotal,0);
  return {itLoadKW,designKW,sizingKW,perRackKW:racks.length?r2(sizingKW/racks.length):0,pue,facilityKW,coolingKW,coolingTons,crahCapacityKW,crahNeeded,crahInstalled,
   airflowCFM:[Math.round(airKW*CFM_PER_KW[0]),Math.round(airKW*CFM_PER_KW[1])],
-  ups:{model:`${upsSpec.vendor} ${upsSpec.model}`,unitKW:upsSpec.kW,needed,installed,installedKVA:installed*upsSpec.kva,requiredKVA:Math.round(sizingKW/.95),runtimeMin,battery:upsSpec.battery},
+  ups:{model:`${upsSpec.vendor} ${upsSpec.model}${m.electrical.ups.modules&&upsSpec.moduleKva?` (${m.electrical.ups.modules} × ${upsSpec.moduleKva} kW modules)`:''}`,unitKW,needed,installed,installedKVA:Math.round(installed*unitKW*upsSpec.kva/upsSpec.kW),requiredKVA:Math.round(sizingKW/.95),runtimeMin,battery:upsSpec.battery},
   generator:{model:`${gen.vendor} ${gen.model}`,unitKW:gen.kW,needed:genNeeded,installed:m.electrical.generator.count,loadKW:genLoad,fuelHours},
   chiller:{model:ch.label,tons:ch.tons,installed:m.mechanical.chiller.count,needed:Math.max(1,Math.ceil(coolingTons/ch.tons))},
   feeds,racks,trays,fibre,uUsed,uTotal,uPct:uTotal?Math.round(uUsed/uTotal*100):0,maxFloorKgM2:Math.max(0,...racks.map(x=>x.floorKgM2)),floorLimitKgM2:m.halls.some(h=>h.raisedFloorMm)?1220:2440,topology};
@@ -480,9 +489,9 @@ export function resizePlant(board:Board,siteId:string):Board{
  let b=withDc(board,siteId,m=>{const t=m.electrical.topology,dual=TOPOLOGIES[t].feeds===2;
   for(const h of m.halls){if(!dual)h.pdus=h.pdus.filter(p=>p.side==='A'||p.kind==='rpp');sizeFloorPdus(h,dual);}
   const big=(list:{key:string;kW:number}[],cur:string,need:number)=>{const sorted=[...list].sort((x,y)=>x.kW-y.kW),now=list.find(x=>x.key===cur)??sorted[0];if(Math.ceil(need/now.kW)<=4)return now;return sorted.find(x=>Math.ceil(need/x.kW)<=4)??sorted.at(-1)!;};
-  const ups=big(UPS_UNITS.filter(u=>u.kind!=='rotary'),m.electrical.ups.model,c0.sizingKW),gen=big(GENERATORS,m.electrical.generator.model,c0.facilityKW);
-  m.electrical.ups.model=ups.key;m.electrical.generator.model=gen.key;
-  m.electrical.ups.count=unitsFor(Math.max(1,Math.ceil(c0.sizingKW/ups.kW)),t);m.electrical.generator.count=unitsFor(Math.max(1,Math.ceil(c0.facilityKW/gen.kW)),t);
+  const pu=pickUps(c0.sizingKW),gen=big(GENERATORS,m.electrical.generator.model,c0.facilityKW);
+  m.electrical.ups.model=pu.model;if(pu.modules)m.electrical.ups.modules=pu.modules;else delete m.electrical.ups.modules;m.electrical.generator.model=gen.key;
+  m.electrical.ups.count=unitsFor(pu.framesPerSide,t);m.electrical.generator.count=unitsFor(Math.max(1,Math.ceil(c0.facilityKW/gen.kW)),t);
   const ch=[...CHILLERS].sort((x,y)=>x.tons-y.tons).find(x=>Math.ceil(c0.coolingTons/x.tons)<=4)??CHILLERS.find(x=>x.tons===Math.max(...CHILLERS.map(y=>y.tons)))!;
   m.mechanical.chiller.model=ch.key;m.mechanical.chiller.count=unitsFor(Math.max(1,Math.ceil(c0.coolingTons/ch.tons)),t==='N'?'N':'N+1');m.mechanical.towers=Math.max(m.mechanical.towers,m.mechanical.chiller.count);
   m.electrical.transformers=Math.max(2,unitsFor(Math.ceil(c0.facilityKW/2500),t==='N'?'N':'2N'));});
@@ -526,7 +535,7 @@ const GROUPS:Record<string,{title:(n:number,first:DcIssue)=>string;note:(first:D
  'liq-nocdu':{title:n=>`${n} liquid racks without a CDU`,note:f=>f.detail},
  'liq-air':{title:n=>`${n} liquid racks with residual air heat above the air limit`,note:f=>f.detail.replace(/^.*?% of a/,'Part of a')},
  tia569:{title:n=>`${n} trays above the 40 % TIA-569 design fill`,note:f=>f.detail},
- panel:{title:n=>`${n} racks: top-of-rack panel position occupied`,note:()=>'Move equipment down 1–2 U or use a 0U / rear-mounted panel.'},
+ panel:{title:n=>`${n} racks: no rack space for patch panels`,note:()=>'Free 1–2 U or use 0U / rear-mounted panels.'},
 };
 /** Collapse per-rack issues of the same kind into one issue that lists every affected rack. */
 export function groupIssues(list:DcIssue[]):DcIssue[]{

@@ -109,7 +109,7 @@ export function commissioningSteps(target:Board,probes:Probe[],cabIn?:ReturnType
   late.push({phase:'failover',device:upl.d.id,title:`Failover: shut one uplink on ${upl.d.name}`,why:'Dual uplinks protect against a cable, optic or line-card failure; shutting one proves the redundant path (STP, LACP or ECMP) takes over.',
    ui:[`${upl.d.name}: interface ${port} → shutdown; ping across the network; then no shutdown`],verify:'All pings still succeed with the uplink down',apply:noop,
    check:b=>{const t={...b,devices:b.devices.map(d=>d.id===upl.d.id?{...d,disabled:[...new Set([...(d.disabled??[]),port])]}:d)};return res(probeFailures(t,reach),`${reach.length} reach tests pass with ${upl.d.name} ${port} down.`);}});}
- const cores=net.filter(d=>/^(CORE|spine)-?\d/i.test(d.name)).sort((a,z)=>a.name.localeCompare(z.name,'en',{numeric:true}));
+ const cores=net.filter(d=>/^(CORE|spine)-?\d/i.test(d.name)&&(d.net?.ipRouting||d.net?.bgp)).sort((a,z)=>a.name.localeCompare(z.name,'en',{numeric:true}));
  if(cores.length>=2){const c=cores[0];
   // probes to the core's own addresses, or from/to hosts single-homed to it, cannot survive its reload
   const own=new Set([...Object.values(c.net?.ifaces??{}).map(i=>i.ip),...Object.values(c.net?.svis??{}).map(i=>i.ip),...Object.values(c.net?.loopbacks??{}).map(i=>i.ip)].filter(Boolean) as string[]);

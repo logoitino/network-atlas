@@ -59,7 +59,7 @@ export function planNetwork(input:PlanRequest,opts:{unconfigured?:boolean}={}):P
  // UniFi: the gateway hosts the UniFi Network site; home / SMB designs are the compiled site, larger ones carry it as the controller view
  let v:ReturnType<typeof verify>|undefined;
  if(dr.k.b.devices.some(d=>unifiRole(d)==='gateway')){
-  if(req.tier==='home'){const c=attachUnifi(dr.k.b,req,dr.vlans,true);const dh=dr.dhcp.filter(id=>c.board.devices.find(d=>d.id===id)?.net?.host?.mode!=='static');const t=verify(layoutBoard(c.board),dh,dr.probes,extra);
+  if(req.tier==='home'||req.tier==='small-business'||req.tier==='commercial'){const c=attachUnifi(dr.k.b,req,dr.vlans,true);const dh=dr.dhcp.filter(id=>c.board.devices.find(d=>d.id===id)?.net?.host?.mode!=='static');const t=verify(layoutBoard(c.board),dh,dr.probes,extra);
    if(t.checks.every(x=>x.ok)){v=t;dr.dhcp=dh;dr.config.push('UniFi Network: networks, Wi-Fi and port profiles compiled from the site on the gateway.');}else dr.warnings.push(`UniFi site compile did not pass every check (${t.checks.filter(x=>!x.ok).map(x=>x.label).join('; ')}); the design keeps the planner configuration and stores the site for the UniFi Network screen.`);}
   if(!v){const a=attachUnifi(dr.k.b,req,dr.vlans,false);dr.k.b=a.board;}
  }

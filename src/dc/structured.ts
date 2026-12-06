@@ -55,10 +55,15 @@ export type PanelPos={slotId:string;rackId:string|null;label:string;fibreU:numbe
 /** Top-of-rack panel positions: fibre panel (1U, MPO cassettes) at the top U, copper/OOB panel below it; MDA racks get a 4U enclosure. */
 export function panelPositions(board:Board,m:DcModel,sp:Space[]=[]):PanelPos[]{
  return allSlots(m).map(p=>{const rk=p.slot.rackId?board.racks.find(r=>r.id===p.slot.rackId):undefined,units=rk?.units??Math.min(48,42),mda=sp.find(x=>x.slotId===p.slot.id)?.kind==='MDA';
-  const fibreU=mda?[units,units-1,units-2,units-3]:[units],copperU=[units-(mda?4:1)];
-  const used=new Set<number>();for(const d of board.devices)if(d.rack&&d.rack===p.slot.rackId)for(let u=d.unit;u<d.unit+deviceUnits(d);u++)used.add(u);
-  const clash=[...fibreU,...copperU].filter(u=>used.has(u));
-  return {slotId:p.slot.id,rackId:p.slot.rackId,label:p.slot.label??p.slot.id,fibreU,copperU,...(clash.length?{conflict:`U${clash.join(', U')} occupied by equipment — move gear down or use a 0U/rear panel`}:{})};});
+  const devs=board.devices.filter(d=>d.rack&&d.rack===p.slot.rackId),used=new Set<number>();for(const d of devs)for(let u=d.unit;u<d.unit+deviceUnits(d);u++)used.add(u);
+  const base={slotId:p.slot.id,rackId:p.slot.rackId,label:p.slot.label??p.slot.id};
+  // a fibre patch panel / enclosure already racked is the panel position
+  const pp=devs.filter(d=>d.kind==='patch');
+  if(pp.length){const f=pp.flatMap(d=>Array.from({length:Math.max(1,deviceUnits(d))},(_,i)=>d.unit+i)).sort((a,b)=>b-a);return {...base,fibreU:f,copperU:[]};}
+  // otherwise the top-most free U (top of rack preferred; any free U with a short drop is acceptable)
+  const need=(mda?4:1)+1,free=Array.from({length:units},(_,i)=>units-i).filter(u=>!used.has(u));
+  if(free.length<need)return {...base,fibreU:free.slice(0,need-1),copperU:free.slice(need-1,need),conflict:`only ${free.length} free U for ${need} U of patch panels — free rack space or use 0U / rear-mounted panels`};
+  return {...base,fibreU:free.slice(0,need-1).sort((a,b)=>b-a),copperU:[free[need-1]]};});
 }
 
 // ───────────────────────────── cable schedule
@@ -155,7 +160,7 @@ export function cablingIssues(board:Board,site:Site|string):DcIssue[]{
  const s=typeof site==='string'?dcSite(board,site):site,m=readDc(s),c=s?calc(board,s):undefined;if(!s||!m||!c)return [];
  const out:DcIssue[]=[],sp=spaces(board,s);
  for(const t of c.trays){if(t.fillPct>TRAY_FILL.recommended&&t.fillPct<=TRAY_FILL.max)out.push({id:`tia569-${t.id}`,group:'tia569',item:`${t.id.replace(/^tray-/,'')} · ${t.fillPct} %`,severity:'info',category:'cabling',title:`Tray ${t.id} at ${t.fillPct} % (> 40 % TIA-569 design)`,detail:'Plan new pathways at ≤ 40 % fill so growth stays under the 50 % maximum.'});}
- const pp=panelPositions(board,m,sp);for(const p of pp)if(p.conflict)out.push({id:`panel-${p.slotId}`,group:'panel',item:`${p.label} · ${p.conflict.split(' ')[0]}`,severity:'warn',category:'cabling',title:`Rack ${p.label}: top-of-rack panel position occupied`,detail:p.conflict,target:{slotId:p.slotId}});
+ const pp=panelPositions(board,m,sp);for(const p of pp)if(p.conflict)out.push({id:`panel-${p.slotId}`,group:'panel',item:`${p.label} · ${p.conflict.split(' ')[0]}`,severity:'warn',category:'cabling',title:`Rack ${p.label}: no rack space for patch panels`,detail:p.conflict,target:{slotId:p.slotId}});
  if(!sp.some(x=>x.kind==='MDA'))out.push({id:'no-mda',severity:'warn',category:'cabling',title:'No MDA identified',detail:'Mark a network row (spines / core) as the main distribution area (TIA-942).'});
  const lay=compareLayouts(board,s).find(x=>x.mode===(m.structuredCabling.layout??'TOR'));if(lay&&lay.mode!=='TOR'&&lay.longestServerM>7)out.push({id:'eor-reach',severity:'info',category:'cabling',title:`${lay.mode}: longest server run ${lay.longestServerM} m`,detail:`Beyond DAC/AEC reach — plan ${lay.serverMedia}.`});
  const oob=oobPlan(board,s);for(const r of oob?.rows??[])if(r.longestM>90)out.push({id:`oob-${r.row}`,severity:'warn',category:'cabling',title:`Row ${r.row} OOB copper run ${r.longestM} m`,detail:'Over the 90 m permanent-link limit (TIA-568): place the OOB switch mid-row.'});

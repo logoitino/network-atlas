@@ -8,7 +8,8 @@ import {hostAddressOf} from '../net/topology.ts';
 export type Probe={label:string;from:string;to:string|{dev:string};expect:'reach'|'block'};
 export type Check={label:string;ok:boolean};
 
-export const addrOf=(b:Board,id:string)=>{const d=at(b,id);return d?hostAddressOf(d).ip:undefined;};
+/** A device's address: the host address, else its first SVI (switch management), else its first interface address. */
+export const addrOf=(b:Board,id:string)=>{const d=at(b,id);if(!d)return undefined;return hostAddressOf(d).ip??Object.values(d.net?.svis??{}).find(x=>x.ip)?.ip??Object.values(d.net?.ifaces??{}).find(x=>x.ip)?.ip;};
 export function reachable(b:Board,from:string,ip:string):boolean{
  const r=createNetRuntime().ping(b,from,ip,{count:5});
  return Boolean(r.replies?.some(x=>x.type==='echo-reply'));

@@ -180,6 +180,11 @@ test('UniFi: the gateway carries the UniFi Network site (networks, Wi-Fi, port p
  const ss=(sgw.net as {unifi?:{networks:unknown[];wifi:unknown[];profiles:unknown[];ports:Record<string,unknown>}}).unifi!;
  assert.ok(ss.networks.length>=5&&ss.wifi.length>=2&&Object.keys(ss.ports).length>=1);
  const com=planNetwork({...defaultRequest('commercial'),vendor:'unifi'});assert.ok(com.board.devices.some(d=>(d.net as {unifi?:unknown})?.unifi));
+ // SMB and commercial are compiled UniFi sites too, managed on the Default network (VLAN 1, untagged)
+ for(const p of [sb,com]){const g=p.board.devices.find(d=>unifiRole(d)==='gateway')!,s=(g.net as {unifi:{networks:{vlan:number;name:string}[]}}).unifi;
+  assert.ok((g.net as {unifiNotes?:unknown}).unifiNotes,'compiled');assert.ok(s.networks.some(n=>n.vlan===1&&n.name==='Default')&&!s.networks.some(n=>n.vlan===99));
+  assert.deepEqual(p.checks.filter(c=>!c.ok).map(c=>c.label),[]);
+  for(const sw of p.board.devices.filter(d=>unifiRole(d)==='switch'))assert.ok(sw.net?.svis?.['1']?.ip,`${sw.name} managed on VLAN 1`);}
  for(const p of [home,sb,com])assert.ok(p.buildGuide!.some(s=>/^In UniFi Network: /.test(s.title)&&s.apply));
 });
 

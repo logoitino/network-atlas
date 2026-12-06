@@ -82,6 +82,8 @@ export function demand(req:PlanRequest,users=req.users){
  return {wired,phones,aps,cams,ports:wired+phones+aps+cams};
 }
 
+/** Management VLAN: 99 (MGMT) normally; UniFi manages switches and APs on the Default network (VLAN 1, untagged). */
+export const mgVlan=(req:PlanRequest)=>req.vendor==='unifi'&&req.tier!=='enterprise'?1:99;
 function vlanSet(req:PlanRequest,o2:number,users:number,servers:number):V[]{
  const d=demand(req,users),list:V[]=[];
  const add=(id:number,name:string,purpose:string,hosts:number)=>list.push({id,name,purpose,sn:subnet(`10.${o2}.${id}.0`,prefixFor(hosts))});
@@ -90,7 +92,8 @@ function vlanSet(req:PlanRequest,o2:number,users:number,servers:number):V[]{
  if(req.guestWifi&&req.wifi)add(30,'GUEST','Guest Wi-Fi SSID: internet only, denied to internal subnets by an ACL.',ceil(users/2));
  if(d.cams)add(40,'CAMERAS','PoE security cameras and the recorder; isolated so user PCs cannot reach video streams.',d.cams);
  if(servers)add(50,'SERVERS','On-site servers with static addresses.',servers*2);
- add(99,'MGMT','Switch and AP management: keeps device logins off user VLANs.',30+d.aps);
+ if(mgVlan(req)===1)add(1,'Default','UniFi Default network: switch and AP management (untagged native VLAN on uplinks and AP ports), like a real UniFi deployment.',30+d.aps);
+ else add(99,'MGMT','Switch and AP management: keeps device logins off user VLANs.',30+d.aps);
  return list;
 }
 const pool=(v:V,gw:string,dns:string):DhcpPool=>({name:v.name,network:v.sn.network,mask:v.sn.mask,gateway:gw,dns,excluded:[`${v.sn.host(1)}-${v.sn.host(20)}`]});
@@ -259,7 +262,7 @@ export function planSmall(req:PlanRequest):Draft{
  const xs=(i:number)=>shown===1?1100:Math.round(300+i*(1600/(shown-1)));
  for(let i=0;i<shown;i++){
   const id=k.add('switch',`ACC-${i+1}`,xs(i),380,{...mk(access),rack});sw.push(id);
-  const n=k.net(id),mg=V(99)!;n.vlans=Object.fromEntries(vl.map(v=>[String(v.id),v.name]));n.svis={'99':{ip:mg.sn.host(2+i),mask:mg.sn.mask,description:'management'}};
+  const MG=mgVlan(req),n=k.net(id),mg=V(MG)!;n.vlans=Object.fromEntries(vl.map(v=>[String(v.id),v.name]));n.svis={[String(MG)]:{ip:mg.sn.host(2+i),mask:mg.sn.mask,description:'management'}};
   if(i===0){n.stp={priority:4096};n.stpVlan=Object.fromEntries([1,...vl.map(v=>v.id)].map(v=>[String(v),4096]));const l=k.link(fw,id,['cat6-ethernet'],{pa:lanPort,conZ:['RJ45']});k.trunk(id,l.pz,all);k.run('Firewall LAN','ACC-1',l.type,'802.1Q trunk carrying every VLAN to the firewall subinterfaces (router-on-a-stick).');}
   else{
    const links=req.redundancy==='none'?1:2;
@@ -277,7 +280,7 @@ export function planSmall(req:PlanRequest):Draft{
  sw.forEach((s,i)=>{
   const eps:Ep[]=[{kind:'workstation',name:`PC-${i+1}`,vlan:10,model:m.pc}];
   if(req.voip)eps.push({kind:'phone',name:`PHONE-${i+1}`,vlan:20,model:m.phone});
-  if(req.wifi&&i<apsShown)eps.push({kind:'ap',name:`AP-${i+1}`,vlan:99,model:m.ap,trunk:[10,...(V(30)?[30]:[]),99]});
+  if(req.wifi&&i<apsShown)eps.push({kind:'ap',name:`AP-${i+1}`,vlan:mgVlan(req),model:m.ap,trunk:[...(mgVlan(req)===1?[1]:[]),10,...(V(30)?[30]:[]),...(mgVlan(req)===1?[]:[99])]});
   if(V(40)&&i===0)eps.push({kind:'workstation',name:'CAM-1 (IP camera)',vlan:40,model:req.vendor==='unifi'&&req.tier!=='enterprise'?unifiKit().camera:{kind:'workstation',modelKey:'optiplex-7010t',label:'IP camera'}});
   if(V(30)&&i===0)eps.push({kind:'workstation',name:'GUEST-LAPTOP-1',vlan:30,model:{kind:'workstation',modelKey:'precision-5680',label:'Guest'}});
   const ids=endpoints(k,dr,s,eps,xs(i)-90,620);
@@ -307,7 +310,7 @@ export function planSmall(req:PlanRequest):Draft{
  if(aps[0])dr.probes.push({label:'PC 1 reaches AP 1 management',from:pc,to:{dev:aps[0]},expect:'reach'});
  if(guests[0])dr.probes.push({label:'Guest laptop reaches the internet',from:guests[0],to:'8.8.8.8',expect:'reach'},{label:'Guest laptop → PC 1',from:guests[0],to:{dev:pc},expect:'block'});
  if(cams[0]){dr.probes.push({label:'PC 1 → camera (CAMERAS-IN isolates cameras)',from:pc,to:{dev:cams[0]},expect:'block'});if(servers[0])dr.probes.push({label:'Server/NVR reaches the camera',from:servers[0],to:{dev:cams[0]},expect:'reach'});}
- dr.probes.push({label:'Firewall reaches ACC-1 management',from:fw,to:V(99)!.sn.host(2),expect:'reach'});
+ dr.probes.push({label:'Firewall reaches ACC-1 management',from:fw,to:V(mgVlan(req))!.sn.host(2),expect:'reach'});
  dr.title='Small-business network';dr.topology=`Firewall router-on-a-stick + ${nAccess} PoE access switch${nAccess>1?'es':''}`+(nAccess>1&&req.redundancy!=='none'?' (LACP uplinks)':'');
  const repr=ceil(req.users/Math.max(1,pcs.length));
  dr.summary=`${req.users} users on ${vl.length} VLANs (${vl.map(v=>v.name).join(', ')}). A ${m.fw.label} is the internet edge, DHCP server and inter-VLAN router over one 802.1Q trunk; ${nAccess} × ${access.label} provide ${nAccess*cap} PoE ports${nAccess>shown?` (${shown} drawn)`:''}. Each PC icon represents about ${repr} users.`;
@@ -377,7 +380,7 @@ function block(k:Kit,dr:Draft,req:PlanRequest,o:{name:string;gwModel:M;rack:stri
   const x=Math.round(o.x0+w*(i+0.5));
   if(idfRack!==o.rack&&inFloor===1)k.panelPair(idfRack,`${o.ep??''}IDF-${floor}-FO`,x,o.yAcc+60); // fibre enclosure at the top of the IDF rack
   const sw=k.add('switch',`${o.ep??''}ACC-${floor}-${inFloor}`,x,o.yAcc,{...mk(o.accessModel),rack:idfRack});b.access.push(sw);
-  const an=k.net(sw),mg=V(99)!;an.vlans=Object.fromEntries(vl.map(v=>[String(v.id),v.name]));an.svis={'99':{ip:mg.sn.host(11+i),mask:mg.sn.mask,description:'management'}};
+  const MG=vl.some(v=>v.id===99)?99:1,an=k.net(sw),mg=V(MG)!;an.vlans=Object.fromEntries(vl.map(v=>[String(v.id),v.name]));an.svis={[String(MG)]:{ip:mg.sn.host(11+i),mask:mg.sn.mask,description:'management'}};
   const ups=o.pairs===2?gws:req.redundancy==='none'?[gws[0]]:[gws[0],gws[0]];
   ups.forEach((g,j)=>{
    // riser: access switch → IDF fibre enclosure → backbone fibre → MDF/distribution enclosure → gateway switch
@@ -389,7 +392,7 @@ function block(k:Kit,dr:Draft,req:PlanRequest,o:{name:string;gwModel:M;rack:stri
   const E=o.ep??'',eps:Ep[]=[{kind:'workstation',name:`${E}PC-${i+1}`,vlan:10,model:m.pc}];
   if(idfRack!==o.rack&&inFloor===1)k.item('Cat6A patch panel, 48-port (horizontal cabling, per IDF)','other',{},Math.max(1,ceil(Math.min(per,n-fl*per)*48*0.8/48)),'Terminates the horizontal runs from desks/APs (≤ 90 m) in each IDF; patch cords connect it to the access switches.');
   if(req.voip)eps.push({kind:'phone',name:`${E}PHONE-${i+1}`,vlan:20,model:m.phone});
-  if(req.wifi&&apPer>0)eps.push({kind:'ap',name:`${E}AP-${i+1}`,vlan:99,model:m.ap,trunk:[10,...(V(30)?[30]:[]),99]});
+  if(req.wifi&&apPer>0){const MG=vl.some(v=>v.id===99)?99:1;eps.push({kind:'ap',name:`${E}AP-${i+1}`,vlan:MG,model:m.ap,trunk:[...(MG===1?[1]:[]),10,...(V(30)?[30]:[]),...(MG===99?[99]:[])]});}
   if(V(40)&&i===0)eps.push({kind:'workstation',name:`${E}CAM-1 (IP camera)`,vlan:40,model:req.vendor==='unifi'&&req.tier!=='enterprise'?unifiKit().camera:{kind:'workstation',modelKey:'optiplex-7010t',label:'IP camera'}});
   if(V(30)&&i===n-1)eps.push({kind:'workstation',name:`${E}GUEST-LAPTOP-1`,vlan:30,model:{kind:'workstation',modelKey:'precision-5680',label:'Guest'}});
   const ids=endpoints(k,dr,sw,eps,x-Math.round(eps.length*23),o.yAcc+170);
@@ -469,6 +472,24 @@ function branches(k:Kit,dr:Draft,req:PlanRequest,cores:string[],count:number,sho
  return {pcs};
 }
 
+/** UniFi commercial edge: one UniFi gateway (UDM-Pro-Max) routes every network (UniFi Network site, router-on-a-stick on its
+    SFP+ LAN uplink to CORE-1); the USW-Pro-Aggregation pair is the layer-2 core. The planner's L3 core settings are removed so
+    the compiled UniFi site is the only router, DHCP server and firewall. */
+function unifiEdge(k:Kit,dr:Draft,req:PlanRequest,b:Block,rack:string,x:number){
+ const m=campusModels(req),net=isp(k,x),gw=k.add('router','GW-1',x,180,{...mk(m.fw),rack});
+ const wp=wan(k,net,gw,0,req.internetMbps??1000,req.users);
+ const l=k.link(gw,b.gws[0],['sfp28-dac','om4-lc-lc','os2-lc-lc','cat6-ethernet'],{conA:['SFP+','RJ45'],conZ:['SFP+','SFP28','RJ45']});
+ const all=b.vlans.map(v=>v.id);k.trunk(b.gws[0],l.pz,all);
+ const g=k.net(gw),lan=k.iface(gw,l.pa);Object.assign(lan,{nat:'inside',description:'LAN uplink to CORE-1 (all networks)'});lan.sub={};
+ for(const v of b.vlans)lan.sub[String(v.id)]={vlan:v.id,ip:v.sn.gw,mask:v.sn.mask} as never;
+ g.dhcpPools=b.gws.flatMap(id=>k.net(id).dhcpPools??[]);g.acls={NAT:natAcl('10.0.0.0',8)};g.nat={overload:{acl:'NAT',iface:wp}};
+ for(const id of b.gws){const n=k.net(id);const keep={vlans:Object.fromEntries(Object.entries(n.vlans??{}).filter(([v])=>v!=='900')),stp:n.stp,stpVlan:n.stpVlan};
+  for(const key of Object.keys(n))delete (n as Record<string,unknown>)[key];Object.assign(n,keep);}
+ for(const id of b.gws)for(const [p,pr] of Object.entries(k.d(id).portProfiles??{}))if(pr.mode==='trunk')pr.allowed=pr.allowed.filter(v=>v!==900);
+ k.item('UniFi gateway','router',mk(m.fw),1,'Routes every network, runs DHCP and the zone firewall, and hosts the UniFi Network application for the whole site.');
+ k.run('GW-1 LAN','CORE-1',l.type,'802.1Q uplink carrying every network: the gateway is the default gateway (router-on-a-stick) for all VLANs.');
+ dr.rationale.push('UniFi: the gateway hosts the UniFi Network site and routes all networks; the aggregation pair is a layer-2 core (UniFi switches take their port profiles from the site), management is on the Default network (VLAN 1, untagged).');
+}
 export function planCampus(req:PlanRequest,enterprise:boolean):Draft{
  p2pNext=0;
  const k=new Kit(),dr=draft(k),m=campusModels(req);
@@ -486,7 +507,8 @@ export function planCampus(req:PlanRequest,enterprise:boolean):Draft{
   const shown=Math.min(nAccess,8),idf=Array.from({length:ceil(shown/4)},(_,i)=>k.rack(`IDF-${i+1}`,{units:42}));
   const b=block(k,dr,req,{name:'CORE',ep:'',perIdf:4,mdfName:'MDF',riser:f=>14+4*f,gwModel:m.core,rack:mdf,idf,o2:20,users:hqUsers,servers:Math.min(req.servers,4),accessShown:shown,accessModel:m.access,x0,x1,yGw:340,yAcc:520,pairs,dhcp:'local'});
   blocks=[b];cores=b.gws;serverBlock=b;
-  firewalls(k,dr,req,{rack:mdf,cores,x:Math.round((x0+x1)/2),n:fwN});
+  if(req.vendor==='unifi')unifiEdge(k,dr,req,b,mdf,Math.round((x0+x1)/2));
+  else firewalls(k,dr,req,{rack:mdf,cores,x:Math.round((x0+x1)/2),n:fwN});
   repr.push(ceil(hqUsers/b.pcs.length));
   k.item('Core / distribution L3 switch','switch',mk(m.core),pairs,pairs===2?'Collapsed core pair: gateways for every VLAN (SVIs), DHCP, STP root and OSPF to the firewall. Two so a core failure does not take the building down.':'Single collapsed core — a single point of failure.','48×25G SFP28, 4×100G QSFP28');
   k.item('PoE access switch','switch',mk(m.access),nAccess,`${d.ports} edge ports (wired ${d.wired}, phones ${d.phones}, APs ${d.aps}, cameras ${d.cams}) at 80 % fill = ${per} per switch.`,'48×1G PoE+, 10G uplinks');
@@ -542,7 +564,7 @@ export function planCampus(req:PlanRequest,enterprise:boolean):Draft{
  if(g){probes.push({label:'Guest device reaches the internet',from:g,to:'8.8.8.8',expect:'reach'});if(serverBlock?.servers[0])probes.push({label:'Guest device → server',from:g,to:{dev:serverBlock.servers[0]},expect:'block'});else probes.push({label:'Guest device → PC',from:g,to:{dev:pc},expect:'block'});}
  if(b0.cams[0]){probes.push({label:'PC → camera (CAMERAS-IN isolates cameras)',from:pc,to:{dev:b0.cams[0]},expect:'block'});if(serverBlock?.servers[0])probes.push({label:'Server/NVR reaches the camera',from:serverBlock.servers[0],to:{dev:b0.cams[0]},expect:'reach'});}
  if(b0.aps[0])probes.push({label:'PC → AP management (VLAN 99)',from:pc,to:{dev:b0.aps[0]},expect:'reach'});
- probes.push({label:'Gateway switch reaches access switch management',from:b0.gws[0],to:b0.vlans.find(v=>v.id===99)!.sn.host(11),expect:'reach'});
+ probes.push({label:'Gateway switch reaches access switch management',from:b0.gws[0],to:b0.vlans.some(v=>v.id===99)?b0.vlans.find(v=>v.id===99)!.sn.host(11):{dev:b0.access[0]},expect:'reach'});
  if(br.pcs[0]){probes.push({label:'Branch 1 PC reaches HQ over the WAN',from:br.pcs[0],to:serverBlock?.servers[0]?{dev:serverBlock.servers[0]}:{dev:pc},expect:'reach'},{label:'Branch 1 PC reaches the internet via HQ',from:br.pcs[0],to:'8.8.8.8',expect:'reach'});}
  // narrative
  const nV=b0.vlans.length,upG=pairs===2?10:req.redundancy==='none'?10:20;

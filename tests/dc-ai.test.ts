@@ -70,7 +70,8 @@ test('structured cabling: spaces, polarity, labels, schedule, TOR/EOR/MOR, OOB, 
  const [tor,eor,mor]=lay;assert.ok(eor.longestServerM>tor.longestServerM&&mor.longestServerM<eor.longestServerM&&tor.switches>eor.switches);
  assert.ok(oobPlan(b,id)!.rows.every(x=>x.oobSwitches>=1&&x.consoleServers>=1));
  const rank=spinePlacement(big.board,big.siteId);assert.ok(rank[0].maxM<=rank.at(-1)!.maxM);
- assert.ok(panelPositions(b,readDc(dcSite(b,id))!).every(p=>p.fibreU[0]>=40));
+ {const pp=panelPositions(b,readDc(dcSite(b,id))!);assert.ok(pp.every(p=>!p.conflict&&p.fibreU.length>0));
+  for(const p of pp){const used=new Set(b.devices.filter(d=>d.rack===p.rackId&&d.kind!=='patch').flatMap(d=>Array.from({length:Math.max(1,d.kind==='server'?2:1)},(_,i)=>d.unit+i)));assert.ok(p.fibreU.every(u=>!used.has(u))||b.devices.some(d=>d.rack===p.rackId&&d.kind==='patch'),p.label);}}
  // review aggregates every rule set and groups duplicates
  const all=allIssues(b,id);assert.equal(new Set(all.map(i=>i.id)).size,all.length);
 });
