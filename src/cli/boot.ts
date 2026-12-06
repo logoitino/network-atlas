@@ -100,3 +100,15 @@ function summary(d:Device,v:Record<string,string>):string{
  L.push('end','','[0] Go to the IOS command prompt without saving this config.','[1] Return back to the setup without saving this config.','[2] Save this configuration to nvram and exit.','','Enter your selection [2]: ');
  return L.join('\n');
 }
+
+/** `reload`: the same platform boot as power-on, with SoftwareReload as reset cause, the StackWise Virtual / switch-number
+    lines the chassis prints while it applies saved rommon settings, and LINK up logs for every cabled, enabled port. */
+export function reloadLog(d:Device,o:{svl?:{domain:number;switchNumber:number;links:string[]}|null;applied:string[];linksUp:string[]}):string[]{
+ const L=bootLog(d).filter(l=>!/Configuration Dialog|initial configuration dialog/.test(l)).map(l=>l.replace('Last reset cause: PowerOn','Last reset cause: SoftwareReload').replace(/^Switch Ready$|^Router Ready$/,''));
+ const ts=()=>`*${new Date().toISOString().slice(11,23)}`;const fl=flavorOf(d);const head=fl==='nxos'||fl==='eos'?[`Broadcast message from root@${hostLabel(d)}`,`        (/dev/ttyS0) at ${new Date().toUTCString().slice(17,22)} ...`,'','The system is going down for reboot NOW!','']:['%SYS-5-RELOAD: Reload requested by console. Reload Reason: Reload Command.','',`Chassis ${o.svl?.switchNumber??1} reloading, reason - Reload command`,''];
+ const at=L.findIndex(l=>/^Waiting for 120 seconds/.test(l));
+ const svl=o.svl?[`Stackwise Virtual: domain ${o.svl.domain}, switch number ${o.svl.switchNumber}`,`Switch number is ${o.svl.switchNumber}`,o.svl.links.length?'Waiting for remote chassis to join':'No SVL links configured — booting as a standalone chassis','']:[];
+ if(at>=0)L.splice(at,2,...(svl.length?svl:['Waiting for 120 seconds for other switches to boot','#'.repeat(20)]));
+ const pr=L.findIndex(l=>/^Press RETURN to get started!/.test(l));const tail=[...o.applied.map(x=>`${ts()}: %SYS-6-PENDING_APPLIED: ${x}`),...o.linksUp.flatMap(n=>[`${ts()}: %LINK-3-UPDOWN: Interface ${n}, changed state to up`,`${ts()}: %LINEPROTO-5-UPDOWN: Line protocol on Interface ${n}, changed state to up`])];
+ if(pr>=0)L.splice(pr+2,0,...tail);else L.push(...tail);
+ return [...head,...L.filter((l,i,a)=>!(l===''&&a[i-1]===''))];}

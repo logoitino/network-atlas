@@ -53,7 +53,7 @@ test('panel sockets follow the 2D jack layout on the right face; rack height fol
      assert.equal(Math.sign(bx-a),Math.sign(((o.x+o.w/2)-(jack.x+jack.w/2))*mirror),`${tag(d)} ${slot}→${o.slot}`);
     }
    }
-   if(spec.shape==='rack'){
+   if(spec.shape==='rack'&&!/^shelf-/.test(d.modelKey??'')){ // cantilever shelves are a tray + lip, not a 1U box
     const chassis=appliance.mesh.getObjectByName('chassis') as T.Mesh;
     const size=new T.Box3().setFromObject(chassis).getSize(new T.Vector3());
     const orv3=spec.rackStandard==='orv3';

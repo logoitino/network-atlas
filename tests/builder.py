@@ -129,7 +129,8 @@ def free_build(page):
   select('Device type',role);click('Add device')
  w,s,z=[d['id'] for d in snap()['devices']]
  original=snap()['devices'][0]['x']
- page.get_by_role('button',name='Select Workstation 1',exact=True).press('ArrowRight')
+ nm={d['id']:d['name'] for d in snap()['devices']}  # tray devices take model-based hostnames (e.g. PC-1, C9300-48P-1)
+ page.get_by_role('button',name=f'Select {nm[w]}',exact=True).press('ArrowRight')
  assert snap()['devices'][0]['x']==original+10
  step('Connect')
  for a,p,b,q in [(w,'Cu1',s,'Cu1'),(s,'Fo1',z,'Fo1')]:
@@ -145,7 +146,7 @@ def free_build(page):
  expect(status).to_contain_text('overlap')
  page.get_by_label('Starting rack unit').fill('6');click('Apply rack placement')
  assert next(d for d in snap()['devices'] if d['id']==z)['unit']==6
- expect(page.locator(f'[data-device="{z}"] .dev-name')).to_contain_text('Rack server 1')
+ expect(page.locator(f'[data-device="{z}"] .dev-name')).to_contain_text(nm[z])
  select('Workspace view','3d');expect(page.locator('.rack-webgl canvas')).to_be_visible()
  assert page.locator('.rack-webgl canvas').evaluate('e => !!e.getContext("webgl2")')
  summary('More tools');summary('Sample, save and import')
@@ -194,7 +195,8 @@ def direct_build(page):
   expect(page.locator('.palette-ghost')).to_be_visible()
   page.mouse.up()
  drop('Add Catalyst C9300-48P',560,250);drop('Add Precision 5680 Workstation',330,380)
- sw,ws=[d['id'] for d in snap()['devices']]
+ sw,ws=[d['id'] for d in snap()['devices']];nm={d['id']:d['name'] for d in snap()['devices']}
+ assert nm[sw]=='C9300-48P-1' and nm[ws]=='PC-1',nm  # model-based hostnames
  assert abs(snap()['devices'][0]['x']-snap()['devices'][1]['x'])>150
  def drag_cable(a,b):
   s1=port(*a).locator('.port-hit').bounding_box();s2=port(*b).locator('.port-hit').bounding_box()
@@ -211,15 +213,15 @@ def direct_build(page):
  card=page.get_by_role('dialog',name='Port settings')
  expect(card).to_contain_text('Carrier up · Cat6 Ethernet');expect(card).to_contain_text('matches what this link needs')
  page.screenshot(path=str(ART/'atlas-v13-direct.png'))
- card.get_by_role('button',name='Back to Ethernet switch 1').click()
- dev=page.get_by_role('dialog',name='Device settings');expect(dev).to_contain_text('Up → Workstation 1')
+ card.get_by_role('button',name=f'Back to {nm[sw]}').click()
+ dev=page.get_by_role('dialog',name='Device settings');expect(dev).to_contain_text(f'Up → {nm[ws]}')
  dev.locator('.all-ports summary').click();dev.get_by_role('button',name='Te1/1/1',exact=True).click()
  page.get_by_role('dialog',name='Port settings').get_by_label('Card port optic').select_option('LR')
  assert snap()['devices'][0]['optics']['Fo1']=='LR'
  page.keyboard.press('Escape');expect(page.get_by_role('dialog')).to_have_count(0)
  port(sw,'Cu1').click();page.get_by_role('button',name='Unplug cable').click();assert snap()['cables']==[]
  # a device drag must not open a card; a plain click does
- body=page.get_by_role('button',name='Select Workstation 1',exact=True).bounding_box()
+ body=page.get_by_role('button',name=f'Select {nm[ws]}',exact=True).bounding_box()
  page.mouse.move(body['x']+body['width']/2,body['y']+body['height']/2);page.mouse.down();page.mouse.move(body['x']+body['width']/2+60,body['y']+body['height']/2+40,steps=5);page.mouse.up()
  expect(page.get_by_role('dialog')).to_have_count(0)
  page.get_by_label('Search equipment').fill('C8300');page.get_by_role('button',name='Add Catalyst C8300-2N2S-4T2X',exact=True).click();page.get_by_label('Search equipment').fill('');assert len(snap()['devices'])==3
@@ -386,10 +388,10 @@ def guide_and_tray(page):
  expect(guide).to_contain_text('Start building')
  page.get_by_label('Search equipment').fill('C9300');click('Add Catalyst C9300-48P')
  page.get_by_label('Search equipment').fill('Precision');click('Add Precision 5680 Workstation');page.get_by_label('Search equipment').fill('')
- sw,ws=[d['id'] for d in snap()['devices']];click('Tidy layout');page.wait_for_timeout(600)
+ sw,ws=[d['id'] for d in snap()['devices']];nm={d['id']:d['name'] for d in snap()['devices']};click('Tidy layout');page.wait_for_timeout(600)
  expect(only_guide()).to_contain_text("isn't connected")
  # hover shows a read-only status summary; it disappears on leave
- body=page.get_by_role('button',name='Select Ethernet switch 1',exact=True).bounding_box()
+ body=page.get_by_role('button',name=f'Select {nm[sw]}',exact=True).bounding_box()
  page.mouse.move(body['x']+8,body['y']+body['height']/2)
  tip=page.get_by_role('tooltip');expect(tip).to_contain_text('Cisco Catalyst C9300-48P');expect(tip).to_contain_text('Links');expect(tip).to_contain_text('Click to configure')
  page.mouse.move(5,5);expect(tip).to_have_count(0)
@@ -415,11 +417,11 @@ def guide_and_tray(page):
  # clicking a device shows a setup checklist with one-click fixes
  page.wait_for_timeout(1500)  # let the queued CLI lines finish typing (they re-open the console)
  page.get_by_role('tab',name='Physical').click();page.wait_for_timeout(200);page.keyboard.press('Escape')
- b2=page.get_by_role('button',name='Select Ethernet switch 1',exact=True).bounding_box();page.mouse.click(b2['x']+8,b2['y']+b2['height']/2)
+ b2=page.get_by_role('button',name=f'Select {nm[sw]}',exact=True).bounding_box();page.mouse.click(b2['x']+8,b2['y']+b2['height']/2)
  page.wait_for_timeout(300)
  if not page.get_by_role('region',name='Setup checklist').is_visible():page.get_by_role('tab',name='Physical').click();page.wait_for_timeout(300)  # queued CLI lines may re-open the console tab
  chk=page.get_by_role('region',name='Setup checklist')
- try: expect(chk).to_contain_text('Set up Ethernet switch 1')
+ try: expect(chk).to_contain_text(f'Set up {nm[sw]}')
  except Exception:
   page.screenshot(path='/tmp/atlas/qa/fail-guide.png');raise
  nxt=next(d for d in snap()['devices'] if d['id']==sw);assert nxt['power']

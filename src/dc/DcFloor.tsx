@@ -4,7 +4,7 @@
 import {useEffect,useMemo,useRef,useState,type PointerEvent as RPE,type ReactNode} from 'react';
 import type {Board} from '../board.ts';
 import {CABINETS,CABINET_KEYS,COOLING_TYPES,COOLING_UNITS,TOPOLOGIES,TRAYS,TRAY_FILL_MAX_PCT,type CoolingType,type Topology,type TrayKind} from './catalog.ts';
-import {perfTilesOf,setPerfTiles,cabinetDrop,cabinetOf,placeCabinet,serviceZone,type CabinetDrop,labelOf,crahRect,addCage,addDcSite,addRow,adoptBoardRacks,allSlots,autoRouteTrunks,calc,dcSite,ensureDc,issues,placeUnit,readDc,rowRect,setRedundancy,withDc,COLD_AISLE_M,HOT_AISLE_M,
+import {perfTilesOf,setPerfTiles,setHallCooling,cabinetDrop,cabinetOf,placeCabinet,serviceZone,type CabinetDrop,labelOf,crahRect,addCage,addDcSite,addRow,adoptBoardRacks,allSlots,autoRouteTrunks,calc,dcSite,ensureDc,issues,placeUnit,readDc,rowRect,setRedundancy,withDc,COLD_AISLE_M,HOT_AISLE_M,
  type DcCalc,type DcHall,type DcIssue,type DcModel,type Pt,type RackCalc,type Rect} from './model.ts';
 import {ClockBar,MonitorPanel,faultKey,faultLabel,useDcimSim} from './DcMonitor.tsx';
 import {CablingTab,FacilityTab} from './DcPanels.tsx';
@@ -137,12 +137,13 @@ function DcEditor({board,siteId,model,onChange,onOpenRack,onOpenDevice,render3D,
  return <div className="dc-root">
   <div className="dc-toolbar">
    <div className="dc-group"><span className="dc-seg"><button className={mode==='design'?'on':''} onClick={()=>{setMode('design');setNotice('');onMessage?.('');}}>Design</button><button className={mode==='monitor'?'on':''} onClick={()=>{setMode('monitor');setBuildSeq(false);setNotice('');onMessage?.('');setTool('select');setLayers(l=>new Set([...l,'heat','airflow']));}}>Monitor</button><button className={mode==='bringup'?'on':''} onClick={()=>{setMode('bringup');setNotice('');onMessage?.('');setTool('select');}}>Bring-up</button></span></div>
-   {mode==='design'&&<>
+   {mode==='design'&&show3D&&render3D&&!buildSeq&&<div className="dc-group"><span className="dc-lbl">Hall</span><select value={hall?.id} onChange={e=>setHallId(e.target.value)}>{model.halls.map(h=><option key={h.id} value={h.id}>{h.name}</option>)}</select><button className="on" onClick={()=>setShow3D(false)} title="Back to the 2D floor plan and its tools">3D hall ✓ · back to 2D</button></div>}
+   {mode==='design'&&!(show3D&&render3D&&!buildSeq)&&<>
    <div className="dc-group">{TOOLS.map(t=><button key={t.id} className={tool===t.id?'on':''} title={t.hint} onClick={()=>{setTool(t.id);setTrayPts([]);setNotice('');}}>{t.label}</button>)}
     {tool==='tray'&&<select value={trayKind} onChange={e=>setTrayKind(e.target.value as TrayKind)}>{(Object.keys(TRAYS) as TrayKind[]).filter(k=>k!=='busway').map(k=><option key={k} value={k}>{TRAYS[k].label}</option>)}</select>}</div>
    <div className="dc-group"><span className="dc-lbl">Hall</span><select value={hall?.id} onChange={e=>setHallId(e.target.value)}>{model.halls.map(h=><option key={h.id} value={h.id}>{h.name}</option>)}</select>
     <span className="dc-lbl">Containment</span><select value={hall?.containment} onChange={e=>setHall(h=>{h.containment=e.target.value as DcHall['containment'];},`${hall.name}: ${e.target.value} containment.`)}><option value="hot">Hot aisle</option><option value="cold">Cold aisle</option><option value="none">None</option></select>
-    <span className="dc-lbl">Cooling</span><select value={hall?.coolingType} onChange={e=>setHall(h=>{h.coolingType=e.target.value as CoolingType;},`${hall.name}: ${COOLING_TYPES[e.target.value as CoolingType].label}.`)}>{Object.entries(COOLING_TYPES).map(([k,v])=><option key={k} value={k}>{v.label}</option>)}</select>
+    <span className="dc-lbl">Cooling</span><select value={hall?.coolingType} onChange={e=>change(setHallCooling(board,siteId,hall.id,e.target.value as CoolingType),`${hall.name}: ${COOLING_TYPES[e.target.value as CoolingType].label}${e.target.value==='crah-raised-floor'?` — ${readDc(dcSite(setHallCooling(board,siteId,hall.id,e.target.value as CoolingType),siteId))?.halls.find(x=>x.id===hall.id)?.raisedFloorMm??600} mm raised floor with 56 % grates in the cold aisles (change them under Floor tiles).`:'.'}`)}>{Object.entries(COOLING_TYPES).map(([k,v])=><option key={k} value={k}>{v.label}</option>)}</select>
     <span className="dc-lbl">Redundancy</span><select value={model.electrical.topology} onChange={e=>change(setRedundancy(board,siteId,e.target.value as Topology),`Power topology ${e.target.value}: UPS, generators and feeds resized.`)}>{(Object.keys(TOPOLOGIES) as Topology[]).map(k=><option key={k} value={k}>{k}</option>)}</select></div>
    <div className="dc-group"><span className="dc-lbl">Add row</span><select value={rowForm.cabinet} onChange={e=>setRowForm(f=>({...f,cabinet:e.target.value}))}>{CABINET_KEYS.map(k=><option key={k} value={k}>{CABINETS[k].model}</option>)}</select>
     <input type="number" min={1} max={40} value={rowForm.count} title="Cabinets" onChange={e=>setRowForm(f=>({...f,count:+e.target.value}))}/><input type="number" min={1} max={150} value={rowForm.kW} title="kW per rack" onChange={e=>setRowForm(f=>({...f,kW:+e.target.value}))}/><span className="dc-unit">kW</span>
@@ -223,7 +224,7 @@ function DcEditor({board,siteId,model,onChange,onOpenRack,onOpenDevice,render3D,
    </div>
    {panelOpen&&mode==='bringup'&&<BringupPanel board={board} siteId={siteId} onChange={change} onOpenGuide={onOpenGuide}/>}
    {panelOpen&&mode==='monitor'&&<MonitorPanel board={board} siteId={siteId} sim={sim} selSlot={sel} setSel={setSel} onOpenRack={onOpenRack}/>}
-   {panelOpen&&mode==='design'&&<Dashboard board={board} siteId={siteId} onChange={change} c={c} iss={iss} model={model} tab={tab} setTab={setTab} pick={id=>{setSel(id);}}/>}
+   {panelOpen&&mode==='design'&&!(show3D&&render3D)&&<Dashboard board={board} siteId={siteId} onChange={change} c={c} iss={iss} model={model} tab={tab} setTab={setTab} pick={id=>{setSel(id);}}/>}
   </div>
  </div>;
 }

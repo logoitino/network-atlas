@@ -131,6 +131,11 @@ export function LiveManageDrawer({
  const [activePort,setActivePort]=useState<string>(ports(device)[0]||'Cu1');
  const [log,setLog]=useState(()=>`${consoleHead(board,device)} (${deviceModelLabel(device)}). Type ? or click a telemetry chip.`+(consoleBanner(device)?`\n\n${consoleBanner(device)}`:''));
  const outRef=useRef<HTMLPreElement>(null),inRef=useRef<HTMLInputElement>(null);
+ /* console playback (boot after `reload`): lines appear over sim time; any key or Skip finishes it */
+ const play=useRef<{rest:string[];timer?:number}|null>(null);const [booting,setBooting]=useState(false);
+ const finishPlay=()=>{const p=play.current;if(!p)return;if(p.timer)window.clearTimeout(p.timer);if(p.rest.length)setLog(prev=>(prev+'\n'+p.rest.join('\n')).slice(-18000));play.current=null;setBooting(false);window.setTimeout(()=>inRef.current?.focus(),0);};
+ const startPlay=(lines:string[],ms:number)=>{play.current={rest:[...lines]};setBooting(true);const tick=()=>{const p=play.current;if(!p)return;const n=Math.max(1,Math.ceil(p.rest.length/40));const chunk=p.rest.splice(0,n);setLog(prev=>(prev+'\n'+chunk.join('\n')).slice(-18000));if(!p.rest.length){finishPlay();return;}p.timer=window.setTimeout(tick,ms*n);};play.current.timer=window.setTimeout(tick,ms);};
+ useEffect(()=>()=>{if(play.current?.timer)window.clearTimeout(play.current.timer);},[]);
 
  useEffect(()=>{
   setSession(consoleStartCli(device));
@@ -162,7 +167,9 @@ export function LiveManageDrawer({
   const res=runLiveCli(board,device.id,baseSession,raw,rt);
   if(res.events?.length)onEvents?.(res.events,raw);
   setSession(res.session);
-  setLog(prev=>(prev+`\n\n${prompt} ${raw}\n${res.output}`).slice(-18000));
+  const st=(res as {stream?:{lines:string[];ms:number}}).stream;
+  if(st){setLog(prev=>(prev+`\n\n${prompt} ${raw}`).slice(-18000));startPlay(st.lines,st.ms);}
+  else setLog(prev=>(prev+`\n\n${prompt} ${raw}\n${res.output}`).slice(-18000));
   setHistory(h=>[raw,...h.filter(x=>x!==raw)].slice(0,25));
   setHistIdx(-1);
   setCmd('');
@@ -238,7 +245,8 @@ export function LiveManageDrawer({
   <pre ref={outRef} className="live-cli-log" role="log" aria-label="Live console output">{log.split('\n').map((ln,i)=><span key={i} className="hl-line">{(()=>{try{return highlightCli(ln,vendorOf(device)).map((sg,k)=><span key={k} className={`hl-${sg.cls}`}>{sg.text}</span>);}catch{return ln;}})()}{'\n'}</span>)}</pre>
   <form className="live-cli-form" onSubmit={e=>{e.preventDefault();setSugOpen(false);exec(cmd);}}>
    {sugOpen&&cmd.length>0&&sugs.length>0&&<ul className="cli-sugs" role="listbox" aria-label="Command suggestions">{sugs.slice(0,8).map((c,i)=><li key={c.word+i} role="option" aria-selected={i===sugIdx} className={i===sugIdx?'on':''} onMouseDown={ev=>{ev.preventDefault();acceptSug(c);}}><b className={`k-${c.kind}`}>{c.word}</b><span>{c.help}</span></li>)}<li className="cli-sugs-foot">↑↓ choose · Tab accept · Esc close</li></ul>}
-   <label htmlFor="live-cli-input">{cliPrompt(device,session)}</label>
+   {booting&&<button type="button" className="cli-skip" onClick={finishPlay} title="Show the rest of the boot output now">Booting… skip ⏭</button>}
+   <label htmlFor="live-cli-input">{booting?'':cliPrompt(device,session)}</label>
    <input
     ref={inRef}
     id="live-cli-input"
@@ -246,6 +254,7 @@ export function LiveManageDrawer({
     onChange={e=>{setCmd(e.target.value);setSugOpen(true);setSugIdx(0);}}
     onBlur={()=>window.setTimeout(()=>setSugOpen(false),150)}
     onKeyDown={e=>{
+     if(play.current){e.preventDefault();finishPlay();return;}
      const open=sugOpen&&sugs.length>0&&cmd.length>0;
      if(open&&(e.key==='ArrowDown'||e.key==='ArrowUp')){e.preventDefault();setSugIdx(i=>(i+(e.key==='ArrowDown'?1:-1)+sugs.length)%sugs.length);return;}
      if(e.key==='Tab'&&open){e.preventDefault();acceptSug(sugs[sugIdx]);return;}

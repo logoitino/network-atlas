@@ -4,7 +4,7 @@ import {activityHz,disabledPort,ledFamily,linkColour} from './ledBehavior.ts';
 import * as T from 'three';
 import {applianceModels,deviceModelLabel,internalAssemblies,realPortName,references,type InternalPartInfo,type Reference} from './references.ts';
 import type {Board,Device,Kind} from './board.ts';
-import {basePorts,carrier,deviceUnits,portMedium,ports} from './board.ts';
+import {basePorts,carrier,deviceUnits,portMedium,ports,isShelf} from './board.ts';
 import {panelSpec,usesPanelPorts,ledLegend,jackLegend,U_H,RACK_FACE_W,type Extra,type Jack,type PanelSpec
 ,modSig} from './panels.ts';
 import {deviceOnline,fanBays,hasDualPsu,portOptic,psuBays,psuPair,transceivers} from './hardware.ts';
@@ -635,6 +635,7 @@ export function panelFanCount(d:PanelDev):number{return meshUsesPanel(d)?panelSp
 /** Exploded-view assemblies for panel models whose kind has no rack-gear internals list. */
 export function panelAssemblies(d:PanelDev):InternalPartInfo[]|undefined{
  if(!meshUsesPanel(d))return undefined;
+ const mi=MODEL_INTERNALS[d.modelKey??''];if(mi)return mi.parts;
  const shape=panelSpec(panelDevice(d)).shape;
  if(shape==='tower')return [
   {id:'Side Panel',label:'Tool-less Side Panel',role:'Release latch at the rear lifts the steel side cover for service access.'},
@@ -810,6 +811,48 @@ function rackAssembly(c:Ctx,id:string,i:number,n:number,W:number,H:number,D:numb
  tagExplode(g,0,1+.15*i,0,.42+.06*i);c.root.add(g);
 }
 
+/** Model-specific chassis internals from public vendor documentation (part counts and placement). */
+const MODEL_INTERNALS:Record<string,{parts:InternalPartInfo[];build:(c:Ctx,W:number,H:number,D:number,zc:number,zF:number,zR:number)=>void}>={
+ // NVIDIA Q32xx/Q34xx XDR switch user manual: 144 × 800G over 72 twin-port OSFP cages, 8 hot-swap PSUs, 10 hot-swap fans,
+ // front management (2 × MGT, FNM, console, USB). Switch-silicon die count is not given there, so one ASIC complex is shown.
+ 'q3400':{
+  parts:[
+   {id:'Top Cover',label:'Service Lid',role:'Steel top cover; the 4U chassis is serviced from the front (cages) and rear (PSUs, fans).'},
+   {id:'OSFP Cage Array',label:'72 Twin-Port OSFP Cages & Retimer Board',role:'Four rows of 18 cages behind the front panel; each cage carries two 800 Gb/s XDR ports (swNp1/swNp2) over 200 Gb/s-per-lane SerDes.'},
+   {id:'Switch ASIC Complex',label:'Quantum-X800 Switch Silicon & Heat Sink',role:'115.2 Tb/s InfiniBand XDR switching under a tall finned heat sink in the airflow path (die count not published in the user manual).'},
+   {id:'Management CPU Module',label:'x86 Management CPU Module, DRAM & SSD',role:'Runs NVOS and the subnet-manager agent; drives the front MGT, FNM, console and USB ports.'},
+   {id:'Power Supplies',label:'8 × Hot-Swap AC PSUs',role:'N+N redundant supplies at the rear; any one can be replaced live.'},
+   {id:'Fan Modules',label:'10 × Hot-Swap Fan Modules',role:'Rear fan wall pulling air front-to-back across the cages and the ASIC heat sink.'},
+  ],
+  build:(c,W,H,D,zc,zF,zR)=>{
+   const {kit}=c,grp=(id:string)=>{const g=new T.Group();g.name=id;g.userData={slot:id,side:'front'};c.root.add(g);return g;},yF=-H/2+H*.04;
+   // OSFP cage array: 4 rows × 18 cages, right behind the front panel, on a retimer/cage board
+   const cages=grp('OSFP Cage Array'),cw=W*.86/18,ch=H*.17,cd=D*.16;
+   kit.box(cages,W*.9,H*.02,cd*1.2,0,yF,zF-cd*.6,0x17483d,'cage carrier board',.2,.65);
+   for(let r=0;r<4;r++)for(let k=0;k<18;k++)kit.box(cages,cw*.9,ch*.9,cd,-W*.43+cw*(k+.5),-H/2+H*.12+r*H*.2,zF-cd/2-.002,0x9aa4aa,'OSFP twin-port cage',.55,.35);
+   tagExplode(cages,0,0,1,.3);
+   // ASIC complex: board, package, tall finned heat sink mid-chassis
+   const asic=grp('Switch ASIC Complex'),az=zc+D*.05;
+   kit.box(asic,W*.8,H*.02,D*.45,0,yF,az,0x17483d,'switch main board',.2,.65);
+   kit.box(asic,W*.22,H*.03,W*.22,0,yF+H*.025,az,0x26343b,'Quantum-X800 package',.4,.48);
+   for(let k=0;k<22;k++)kit.box(asic,W*.012,H*.55,W*.26,-W*.15+k*W*.0143,yF+H*.04+H*.275,az,0xb57745,'ASIC heat-sink fin',.62,.3);
+   kit.box(asic,W*.34,H*.03,W*.28,0,yF+H*.04,az,0x9caeb2,'heat-sink base / vapour chamber',.6,.3);
+   tagExplode(asic,0,1.4,0,.45);
+   // management CPU module near the front-right (management ports side)
+   const cpu=grp('Management CPU Module'),mx=W*.36,mz=zF-D*.3;
+   kit.box(cpu,W*.16,H*.02,D*.18,mx,yF+H*.1,mz,0x1e4d6b,'CPU module board',.2,.6);
+   kit.box(cpu,W*.06,H*.12,W*.06,mx,yF+H*.18,mz,0x87959b,'CPU heat sink',.55,.34);
+   for(let k=0;k<2;k++)kit.box(cpu,W*.006,H*.1,D*.12,mx+W*.045+k*W*.012,yF+H*.16,mz,0x287454,'DIMM',.28,.52);
+   kit.box(cpu,W*.03,H*.008,D*.06,mx-W*.05,yF+H*.115,mz,0x275780,'M.2 SSD',.3,.5);
+   tagExplode(cpu,1,1,0,.35);
+   // 8 PSUs (rear, two rows of four) and 10 fan modules (rear fan wall)
+   const ps=grp('Power Supplies');for(let k=0;k<8;k++)kit.box(ps,W*.1,H*.18,D*.32,-W*.44+(k%4)*W*.11,-H/2+H*.12+Math.floor(k/4)*H*.2,zR+D*.16,0x5d666c,`PSU ${k+1} body`,.4,.5);
+   tagExplode(ps,-1,0,-1,.35);
+   const fans=grp('Fan Modules');for(let k=0;k<10;k++){const fx=W*.02+(k%5)*W*.09,fy=-H/2+H*.3+Math.floor(k/5)*H*.42;kit.box(fans,W*.085,H*.38,D*.1,fx,fy,zR+D*.05,0x24282c,`fan module ${k+1}`,.3,.55);kit.cyl(fans,W*.035,D*.02,fx,fy,zR+D*.1,0x0b0d0f,'fan rotor',.2,.6).rotation.x=Math.PI/2;}
+   tagExplode(fans,1,0,-1,.35);
+  }},
+};
+
 /** Server internals from vendor technical guides (CPU sockets, DIMM slots, riser count, fan modules). */
 const SERVER_INTERNALS:Record<string,{model:string;cpus:number;cpu:string;dimms:number;risers:number;fans:number}>={
  r760:{model:'Dell PowerEdge R760',cpus:2,cpu:'Intel Xeon 4th/5th Gen Scalable',dimms:32,risers:3,fans:6},
@@ -824,6 +867,20 @@ function buildRack(c:Ctx,scale:'map'|'inspect'){
  c.q=sx;c.root.userData.worldPerM=sx*spec.w/.44;const q=sx,W=spec.w*sx,H=spec.h*sy,depthU=Math.min(1000,PHYSICAL[d.modelKey??d.reference??'']?.d??RACK_DEPTH[d.kind]??260);
  const D=scale==='map'?depthU*(1.02/430):depthU*INSPECT_RACK_S,zc=scale==='map'?MAP_FRONT_Z-D/2:0,zF=zc+D/2,zR=zc-D/2;
  const body=hexColor(spec.body,0x2b3036),bezel=hexColor(spec.bezel,0x474e55),plate=.6*q;
+ if(isShelf(d)){
+  // Cantilever shelf (Tripp Lite SRSHELF2P1U): a 1U vented front lip with rack ears and a thin vented tray (305 mm deep)
+  // at the bottom of the U, low side flanges and a rear stop lip — not a solid 1U box.
+  const t=Math.max(.004,H*.07);
+  // The 1U height is only the mounting brackets at the sides; the tray's front edge is a low lip so the unit on it stays visible.
+  kit.box(c.root,W*.96,H*.3,t,0,-H/2+H*.15,zF-t/2,body,'shelf front lip',.45,.45);
+  for(let i=0;i<18;i++)kit.box(c.root,W*.035,H*.12,t*1.1,-W*.42+i*W*.049,-H/2+H*.15,zF-t/2,0x050607,'lip vent slot',.2,.7);
+  for(const sd of [-1,1]){kit.box(c.root,9*q,H,2*q,sd*(W/2-4.5*q),0,zF+q,bezel,'rack ear',.45,.4);kit.box(c.root,t,H,D*.25,sd*(W*.48-t/2),0,zF-D*.125,body,'shelf mounting bracket',.45,.45);}
+  kit.box(c.root,W*.96,t,D,0,-H/2+t/2,zc,body,'shelf tray',.45,.45);
+  for(let r=0;r<6;r++)for(let i=0;i<10;i++)kit.box(c.root,W*.05,t*1.1,D*.06,-W*.4+i*W*.09,-H/2+t/2,zF-D*.12-r*D*.14,0x050607,'tray vent slot',.2,.7);
+  for(const sd of [-1,1])kit.box(c.root,t,H*.35,D,sd*(W*.48-t/2),-H/2+H*.175,zc,body,'tray side flange',.45,.45);
+  kit.box(c.root,W*.96,H*.3,t,0,-H/2+H*.15,zR+t/2,body,'tray rear stop lip',.45,.45);
+  c.root.userData.shelfTop=-H/2+t;return;
+ }
  const front:Surface={o:V(0,0,zF+plate),u:V(1,0,0),v:V(0,-1,0),n:V(0,0,1),su:sx,sv:sy};
  const rear:Surface={o:V(0,0,zR-plate),u:V(-1,0,0),v:V(0,-1,0),n:V(0,0,-1),su:sx,sv:sy};
  const rearIO=/^rear/i.test(spec.view),io=rearIO?rear:front;
@@ -839,8 +896,10 @@ function buildRack(c:Ctx,scale:'map'|'inspect'){
   tagExplode(lid,0,3,0);c.root.add(lid);
   kit.box(c.root,W,H,.07,0,0,zF-.035,body,'front panel chassis wall',.3,.55);kit.box(c.root,W,H,.07,0,0,zR+.035,body,'rear panel chassis wall',.42,.48);
   for(const sd of [-1,1])for(let i=0;i<6;i++)kit.box(c.root,.03,H*.45,D*.06,sd*(W/2+.005),0,zc-D*.35+i*D*.14,0x1d282b,'side louver');
-  const parts=internalAssemblies(d.kind).filter(p=>p.id!=='Top Cover'&&p.id!=='Sliding Lid');
-  parts.forEach((p,i)=>rackAssembly(c,p.id,i,parts.length,W,H,D,zc));
+  const mi=MODEL_INTERNALS[d.modelKey??''];
+  if(mi)mi.build(c,W,H,D,zc,zF,zR);
+  else{const parts=internalAssemblies(d.kind).filter(p=>p.id!=='Top Cover'&&p.id!=='Sliding Lid');
+  parts.forEach((p,i)=>rackAssembly(c,p.id,i,parts.length,W,H,D,zc));}
  }else{
   kit.box(c.root,W,H,D,0,0,zc,body,'chassis',.3,.55);
   if((spec as {topVents?:boolean}).topVents)for(const x of [-.3,.3])for(let i=0;i<6;i++)kit.box(c.root,.28,.002,.014,x*W/1.08,H/2+.001,zc-D*.25+i*D*.08,0x17191c,'top vent slot',.2,.7);

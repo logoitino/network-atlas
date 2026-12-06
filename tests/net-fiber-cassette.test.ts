@@ -58,3 +58,24 @@ test('breakout needs a breakout cassette and the matching polarity: a pair-wise 
  const pw=laneLinks(breakout({kind:'pairwise'}));assert.ok(pw.length===4&&pw.every(l=>!l.up&&/pair-wise 12-fibre cassette/.test(l.reason)),JSON.stringify(pw.map(l=>l.reason)));
  const aa=laneLinks(breakout({cord:'A-A'}));assert.ok(aa.every(l=>!l.up&&/transmit lands on transmit/.test(l.reason)));
  assert.ok(laneLinks(breakout({trunk:'A',cord:'A-A'})).every(l=>l.up),'Type-A trunk + A-A cords also works');});
+
+test('QA #1/#7/#8: the run verdict is authoritative for every cable, port status, DOM and the trace; polarity changes it; trace labels the real cassette positions',async()=>{
+ const {linkDetail}=await import('../src/hardware.ts');const {portStat}=await import('../src/portTelemetry.ts');const {traceRun}=await import('../src/ui/dnd/trace.ts');
+ const far=path({trunkM:300});const s1=far.b.devices.find(d=>d.id==='s1')!;
+ for(const c of far.b.cables){const ld=linkDetail(far.b,c);assert.equal(ld.up,false,`cable ${c.a.port}-${c.b.port}`);assert.match(ld.reason,/reach/);}
+ const ps=portStat(far.b,s1,'Fo3');assert.equal(ps.state,'down');if(ps.dom)assert.ok(ps.dom.rx<=-30&&ps.dom.status==='los',JSON.stringify(ps.dom));
+ // polarity selector: Type-A trunk with Type-B cassettes and A-B cords → Tx on Tx everywhere; back to Type-B → up everywhere
+ const pa=path({trunk:'A',casType:'A'});for(const c of pa.b.cables)assert.match(linkDetail(pa.b,c).reason,/transmit lands on transmit/);
+ const mir=path({trunk:'A'});for(const c of mir.b.cables)assert.match(linkDetail(mir.b,c).reason,/mirrors the fibre order.*Fo6, where nothing is patched/);
+ const ok=path();for(const c of ok.b.cables)assert.ok(linkDetail(ok.b,c).up);
+ // trace: start at the S1 cord → cassette P1 front Fo1 → P1 rear Mpo1 → trunk → P2 Mpo1 → P2 front Fo1 → S2
+ const tr=traceRun(ok.b,ok.b.cables[0].id)!;assert.equal(tr.hops.length,3);assert.deepEqual(tr.hops.map(h=>`${h.from.device}:${h.from.port}>${h.to.device}:${h.to.port}`),['s1:Fo3>p1:Fo1','p1:Mpo1>p2:Mpo1','p2:Fo1>s2:Fo3']);
+ assert.deepEqual([tr.start,tr.end].map(e=>e.device+':'+e.port),['s1:Fo3','s2:Fo3']);});
+
+test('QA #3: parseBoard keeps the fibre design grade and cassette type/kind (validated); the verdict survives a save/load',async()=>{
+ const {serializeBoard,parseBoard}=await import('../src/board.ts');
+ const L=path({trunk:'A',casType:'A',cords:['A-B','A-A']});(L.b as {fiberGrade?:string}).fiberGrade='tia-max';(L.b.devices.find(d=>d.id==='p2') as {hw?:object}).hw={cassetteType:'A',cassetteKind:'pairwise'};
+ const back=parseBoard(serializeBoard(L.b));assert.equal(back.fiberGrade,'tia-max');assert.deepEqual(back.devices.find(d=>d.id==='p1')!.hw,{cassetteType:'A'});assert.equal(back.devices.find(d=>d.id==='p2')!.hw?.cassetteKind,'pairwise');
+ const BL={b:back} as Lab;assert.equal(link(BL)?.up,link(L)?.up);assert.match(link(BL)!.reason,/25GBASE-SR channel budget/,'tia-max survives reload');
+ assert.throws(()=>parseBoard(serializeBoard({...L.b,fiberGrade:'bogus'} as never)),/fibre design grade/);
+ const bad=JSON.parse(serializeBoard(L.b));bad.devices.find((d:{id:string})=>d.id==='p1').hw={cassetteType:'Z'};assert.throws(()=>parseBoard(JSON.stringify(bad)),/Invalid hardware state/);});

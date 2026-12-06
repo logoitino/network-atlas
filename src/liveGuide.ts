@@ -1,6 +1,6 @@
 import {hasMgmtPort} from './panels.ts';
 import {psuFeeds,plugService,servicePort,serviceTypesFor,isServicePort,serviceCables as svcCables,isPdu,pduFeed} from './service.ts';
-import {at,portMedium,cableLabel,cableTypeProblem,cableTypesForPair,carrier,CABLE_TYPES,medium,path,ports,type Board,type Cable,type CableType,type Device,type Endpoint,type PortProfile} from './board.ts';
+import {deviceUnits,at,portMedium,cableLabel,cableTypeProblem,cableTypesForPair,carrier,CABLE_TYPES,medium,path,ports,type Board,type Cable,type CableType,type Device,type Endpoint,type PortProfile} from './board.ts';
 import {powerProfile} from './power.ts';
 import {deviceOnline,hasDualPsu,linkDetail,portOptic,psuPair,type OpticKind,seatedPhrase} from './hardware.ts';
 import {physicalPortForSlot,portSupportsSfp28Dac} from './physicalPorts.ts';
@@ -35,6 +35,28 @@ const hostIp=(d:Device)=>d.net?.lease?.ip??d.net?.host?.ip;
 export const cliPort=(d:Device,p:string)=>{const j=jackFor(d,p)?.label;const n=j&&!/\s/.test(j)?j:realPortName(d,p);return /\s/.test(n)?p:n;};
 const prompt=(d:Device)=>d.kind==='switch'||d.kind==='router'||d.kind==='firewall';
 
+
+/* ───────── passive rack hardware (no power, no ports) ───────── */
+export type PassiveRole='blanking'|'horizontal-manager'|'vertical-manager'|'shelf';
+export function passiveRole(d:Pick<Device,'modelKey'>):PassiveRole|undefined{const m=String(d.modelKey??'');return /^blank-/.test(m)?'blanking':/^hcm-/.test(m)?'horizontal-manager':/^vcm-/.test(m)?'vertical-manager':/^shelf-/.test(m)?'shelf':undefined;}
+const sameRack=(b:Board,d:Device)=>d.rack?b.devices.filter(x=>x.id!==d.id&&x.rack===d.rack):[];
+/** Placement checklist for passive gear: what it is for, not "power / cable it". */
+export function passiveChecklist(b:Board,d:Device):CheckItem[]{
+ const role=passiveRole(d);if(!role)return [];const r=b.racks.find(x=>x.id===d.rack),items:CheckItem[]=[];
+ items.push({label:'Mounted in a rack',done:Boolean(r),detail:r?`${r.name}${(d as {zeroU?:{side:string}}).zeroU?` (${(d as {zeroU?:{side:string}}).zeroU!.side} 0U channel)`:` U${d.unit}`}`:'Drag it onto a rack'});
+ if(!r)return items;
+ const near=(x:Device,gap:number)=>Math.abs(x.unit-d.unit)<=gap;
+ if(role==='blanking')items.push({label:'Covers empty U for airflow',done:r.blanking!==false,detail:r.blanking===false?`${r.name} still has other open U — fill them too (or turn rack blanking on) so hot exhaust cannot recirculate.`:'Empty U are closed; front-to-back airflow is preserved.'});
+ if(role==='horizontal-manager'){const nb=sameRack(b,d).filter(x=>(x.kind==='switch'||(x.kind==='patch'&&!passiveRole(x)))&&near(x,2));
+  const cords=nb.flatMap(x=>b.cables.filter(c=>c.a.device===x.id||c.b.device===x.id)).length;
+  items.push({label:'Next to a switch or patch panel',done:nb.length>0,detail:nb.length?`Serves ${nb.map(x=>x.name).join(' and ')}`:'Mount it directly above/below a switch or patch panel'});
+  items.push({label:'Route cables through it',done:cords>0,detail:cords?`${cords} cord(s) from the adjacent ports run through its fingers to the vertical manager`:'Patch the neighbouring ports, then lay each cord into the nearest finger slot'});}
+ if(role==='vertical-manager'){const n=b.cables.filter(c=>{const a=b.devices.find(x=>x.id===c.a.device),z=b.devices.find(x=>x.id===c.b.device);return a?.rack===d.rack||z?.rack===d.rack;}).length;
+  items.push({label:'Route cables through it',done:n>0,detail:n?`${n} cord(s) in ${r.name} run up/down the vertical manager`:'Run patch cords from the horizontal managers into it, power on the other side'});}
+ if(role==='shelf'){const deskOn=sameRack(b,d).filter(x=>!(x as {zeroU?:unknown}).zeroU&&deviceUnits(x)===0&&!passiveRole(x));
+  items.push({label:'Place a desktop unit on it',done:deskOn.length>0,detail:deskOn.length?`${deskOn.map(x=>x.name).join(', ')} on the shelf`:'Put a desktop/wall-mount unit (gateway, modem, small router) on it, strap it and keep its vents clear'});}
+ return items;
+}
 
 /* ───────── rack power order (rack → power → mount → cable) ───────── */
 export type GuideView='builder'|'dc';
@@ -209,6 +231,7 @@ function linkFix(b:Board,e:Endpoint):{body:string;actions:GuideAction[];commands
 /* ---------------- per-device setup checklist ---------------- */
 export function deviceChecklist(b:Board,d:Device,view?:GuideView):CheckItem[]{
  const items:CheckItem[]=[];
+ if(passiveRole(d))return passiveChecklist(b,d);
  const attached=b.cables.filter(c=>c.a.device===d.id||c.b.device===d.id);
  if(isPdu(d)){
   items.push({label:'Powered on',done:deviceOnline(d),detail:deviceOnline(d)?`Feed ${pduFeed(d)} is live`:'The PDU has no input power',action:!d.power?{kind:'power',device:d.id,label:`Power on ${d.name}`}:undefined});
@@ -279,6 +302,9 @@ export function liveSuggestion(b:Board,ctx:{device?:string;port?:string;view?:Gu
   const far=opposite(c,e),peer=at(b,far.device)!;
   return {tone:'ok',title:`${pn} is up`,body:`${cableLabel(c)} to ${peer.name} ${realPortName(peer,far.port)}. Check neighbours or trace traffic to confirm.`,actions:[],commands:deviceCommands(b,d,ctx.port)};
  }
+ if(d&&passiveRole(d)){const list=passiveChecklist(b,d),next=list.find(i=>!i.done),role=passiveRole(d)!;
+  const what={blanking:'Blanking panel — covers empty U so hot exhaust cannot recirculate to the inlets.','horizontal-manager':'Horizontal cable manager — patch cords from the switch/panel beside it run through its fingers.','vertical-manager':'Vertical cable manager — carries patch cords up and down the rack side.',shelf:'Rack shelf — holds desktop / wall-mount units.'}[role];
+  return next?{tone:'info',title:`${d.name}: ${next.label.toLowerCase()}`,body:`${what} ${next.detail}.`,actions:[]}:{tone:'ok',title:`${d.name} is in place`,body:`${what} Nothing to power or configure.`,actions:[]};}
  if(d){
   const rp=rackPowerStep(b,d,ctx.view);if(rp)return {tone:'warn',title:rp.title,body:rp.body,actions:rp.action?[rp.action]:[]};
   const list=deviceChecklist(b,d,ctx.view),next=list.find(i=>!i.done);
@@ -290,7 +316,7 @@ export function liveSuggestion(b:Board,ctx:{device?:string;port?:string;view?:Gu
   :{tone:'info',title:'Start with a rack',body:'Add a rack from the equipment library (Racks), then power it: PDU A and PDU B first, then mount switches and servers, cord their PSUs, and cable last.',actions:[]};
  if(dc||b.devices.some(x=>isPdu(x))){const need=b.devices.find(x=>rackPowerStep(b,x,ctx.view));if(need){const st=rackPowerStep(b,need,ctx.view)!;return {tone:'warn',title:st.title,body:st.body,actions:st.action?[st.action]:[]};}}
  if(!b.devices.length)return {tone:'info',title:'Start building',body:'Drag a switch and an endpoint from the equipment library onto the map, then drag a cable from the tray between their ports.',actions:[]};
- const lonely=b.devices.find(v=>ports(v).length>0&&!isPdu(v)&&v.kind!=='power'&&!b.cables.some(c=>c.a.device===v.id||c.b.device===v.id));
+ const lonely=b.devices.find(v=>ports(v).length>0&&!passiveRole(v)&&!isPdu(v)&&v.kind!=='power'&&!b.cables.some(c=>c.a.device===v.id||c.b.device===v.id));
  if(lonely){const free=ports(lonely).find(p=>!cableAt(b,{device:lonely.id,port:p}));const t=free?cablesForPort(b,{device:lonely.id,port:free})[0]:undefined;return {tone:'info',title:`${lonely.name} isn't connected`,body:t?`Its ${realPortName(lonely,free!)} takes ${CABLE_TYPES[t].label}. Drag that cable from the tray onto it.`:'Click it to see its ports.',actions:[...(t?[{kind:'cable',type:t,from:{device:lonely.id,port:free!},label:`Plug ${CABLE_TYPES[t].label} into ${lonely.name}`} as GuideAction]:[]),{kind:'focus',device:lonely.id,label:`Open ${lonely.name}`}]};}
  const down=b.cables.find(c=>!carrier(b,c));
  if(down){const dv=at(b,down.a.device)!;const fix=linkFix(b,down.a);return {tone:'warn',title:'A link is down',body:`${dv.name} ${realPortName(dv,down.a.port)}: ${fix?.body??'no carrier'}`,actions:[...(fix?.actions??[]),{kind:'focus',device:dv.id,port:down.a.port,label:'Open port'}],commands:fix?.commands};}

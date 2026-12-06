@@ -11,7 +11,7 @@ export function Carry3D({type,fromLabel,why,onCancel}:{type:CableType;fromLabel?
  const m=cableMech(type);
  return <>
   <div ref={el} className="dnd-carry3d" aria-hidden="true" style={{opacity:0}}><ConnectorHead family={m.connector} color={m.color} scale={1.2}/></div>
-  <div className="dnd-carry3d-card" role="status">
+  <div className="dnd-carry3d-card" role="note" aria-live="polite">
    <b>{fromLabel?`${CABLE_TYPES[type].label} plugged into ${fromLabel}`:`Holding ${CABLE_TYPES[type].label}`}</b>
    <span>{fromLabel?'Click the far-end port in 3D to plug the other end.':'Click a port in 3D to plug it in.'}</span>
    {why&&<span className="why">Can't plug there: {why}</span>}

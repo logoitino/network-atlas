@@ -84,3 +84,16 @@ export function swapPlan(d:Device,part:'psu'|'fan'|'optic'|'module',slot?:number
  }
  return {allowed:true,hotSwap:true,reason:'Online insertion and removal (OIR) supported for this module type.',warnings:['Ports on the module go down while it is out.'],steps:(['seated','ejectors-open','sliding','out'] as ModuleStage[]).map((stage,i)=>({stage,action:modulePose(stage).tip,ms:[0,2500,2000,800][i]}))};
 }
+
+/* ───────── part-drag gate: orbiting must never pull a live part ───────── */
+export const HOLD_MS=400;
+/** Whether a press on a swappable part becomes a part drag. Immediately when the swap bench has that part open;
+    otherwise only after a still press-and-hold (≥ 400 ms, < 4 px) followed by movement along the insertion axis
+    (screen direction sx/sy). Any earlier movement, or movement across the axis, is an orbit. */
+export function partDragGate(p:{t0:number;x:number;y:number;sx:number;sy:number;open:boolean},now:number,x:number,y:number):'drag'|'wait'|'orbit'{
+ if(p.open)return 'drag';
+ const dx=x-p.x,dy=y-p.y,dist=Math.hypot(dx,dy);
+ if(now-p.t0<HOLD_MS)return dist>4?'orbit':'wait';
+ if(dist<6)return 'wait';
+ return Math.abs(dx*p.sx+dy*p.sy)/dist>=.7?'drag':'orbit';
+}

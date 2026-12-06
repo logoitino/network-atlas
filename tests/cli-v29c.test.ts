@@ -82,7 +82,7 @@ test('QA #20: IOS-XE rejects NX-OS mgmt0 (uses GigabitEthernet0/0); show redunda
  const r=show(b,'c','show redundancy',rt);for(const re of [/Hardware Mode = Simplex/,/Configured Redundancy Mode = sso/,/Operating Redundancy Mode = Non-redundant/,/Active Location = slot 1/,/Current Software state = ACTIVE/,/CAT9K_IOSXE/,/Peer \(slot: 2\) information is not available because it is in 'DISABLED' state/])assert.match(r,re);
  assert.match(show(b,'c','show redundancy states',rt),/my state = 13 -ACTIVE\n\s+peer state = 1  -DISABLED/);
  const sx=cli(b,'c',['configure terminal','stackwise-virtual','domain 10','exit','interface range Hu1/0/49-50','stackwise-virtual link 1','end'],rt);b=sx.b;assert.match(sx.out,/Please reload the switch for Stackwise Virtual configuration to take effect/);
- assert.deepEqual(N(b.devices[0]).svl,{domain:10,links:['Fo45','Fo46']});assert.match(runningConfig(b.devices[0]),/^stackwise-virtual\n domain 10/m);assert.match(show(b,'c','show stackwise-virtual',rt),/Stackwise Virtual : Enabled\nDomain Number : 10[\s\S]*no peer in SVL domain 10/);
+ assert.deepEqual(N(b.devices[0]).pendingReload.svl,{domain:10,links:['Fo45','Fo46']});assert.match(runningConfig(b.devices[0]),/^stackwise-virtual\n domain 10/m);assert.match(show(b,'c','show stackwise-virtual',rt),/Stackwise Virtual : Disabled[\s\S]*enabled after reload \(domain 10\)/);
  assert.match(show(b,'g','show redundancy',rt),/Hardware Mode = (Simplex|Duplex)/);
 });
 
@@ -96,14 +96,25 @@ test('QA #27: UniFi first-run wizard validates and builds a ready site (name, co
  assert.ok(((c.board.devices[1].net?.ssids??[]) as {name:string}[]).some(x=>x.name==='HomeNet'));
 });
 
-test('v30 StackWise Virtual pair (engine rt.svl): SVL links + fast-hello DAD → one logical switch with SSO; priority/renumber; SVL loss → recovery mode on the standby',()=>{
+test('v30 StackWise Virtual pair (engine rt.svl): config waits for write memory + reload; renumber renames only that chassis; SSO; SVL loss → recovery mode on the standby',()=>{
  const rt=newRt();let b=board([dev('switch','a','CORE-A','c9500-48y4c'),dev('switch','z','CORE-Z','c9500-48y4c')]);
  for(const p of ['Hu1/0/49','Hu1/0/50','Twe1/0/48'])b=link(b,'a',p,'z',p);
- const cfg=(sw:string,ex:string[]=[])=>['configure terminal','stackwise-virtual','domain 20',...ex,'exit','interface range Hu1/0/49-50','stackwise-virtual link 1','exit','interface Twe1/0/48','stackwise-virtual dual-active-detection','end'];
- let r=cli(b,'a',cfg('a',['dual-active exclude interface Twe1/0/1','dual-active recovery-reload-disable']),rt);assert.deepEqual(r.errors,[]);b=r.b;r=cli(b,'z',cfg('z'),rt);assert.deepEqual(r.errors,[]);b=r.b;
- assert.deepEqual(N(b.devices[0]).svl,{domain:20,links:['Fo45','Fo46'],recoveryExclude:['Cu1'],recoveryReloadDisable:true,dad:['Fo2']});
- r=cli(b,'a',['switch 1 priority 15'],rt);b=r.b;assert.match(r.out,/Changing the switch priority/);r=cli(b,'z',['switch 1 renumber 2'],rt);b=r.b;assert.match(r.out,/New Switch Number will be effective after next reboot/);
- assert.equal(N(b.devices[0]).svl.priority,15);assert.equal(N(b.devices[1]).svl.switchNumber,2);
+ const cfg=(ex:string[]=[])=>['configure terminal','stackwise-virtual','domain 20',...ex,'exit','interface range Hu1/0/49-50','stackwise-virtual link 1','exit','interface Twe1/0/48','stackwise-virtual dual-active-detection','end'];
+ const boot=(id:string,save=true)=>{const r=cli(b,id,[...(save?['write memory']:[]),'reload','','',''],rt);b=r.b;return r.out;};
+ let r=cli(b,'a',cfg(['dual-active exclude interface Twe1/0/1','dual-active recovery-reload-disable']),rt);assert.deepEqual(r.errors,[]);b=r.b;r=cli(b,'z',cfg(),rt);assert.deepEqual(r.errors,[]);b=r.b;
+ // typed, not active: running-config shows it, the engine does not form a pair, shows say "after reload"
+ assert.equal(N(b.devices[0]).svl,undefined);assert.deepEqual(N(b.devices[0]).pendingReload.svl,{domain:20,links:['Fo45','Fo46'],recoveryExclude:['Cu1'],recoveryReloadDisable:true,dad:['Fo2']});
+ assert.match(runningConfig(b.devices[0]),/^stackwise-virtual\n domain 20/m);assert.match(show(b,'a','show stackwise-virtual',rt),/Stackwise Virtual : Disabled[\s\S]*will be enabled after reload \(domain 20\)[\s\S]*write memory before reload/);
+ assert.doesNotMatch(show(b,'a','show switch',rt),/Standby/);
+ // reload without saving loses it (prompted Save? no)
+ const lost=cli(b,'z',['reload','no',''],rt);assert.match(lost.out,/System configuration has been modified\. Save\? \[yes\/no\]:/);assert.equal(N(lost.b.devices[1]).svl,undefined);assert.match(lost.out,/discarded \(write memory before reload\)/);
+ // renumber CORE-Z (pending), then save + reload both
+ r=cli(b,'z',['switch 1 renumber 2'],rt);b=r.b;assert.match(r.out,/New Switch Number will be effective after next reboot/);assert.match(show(b,'z','show switch',rt),/\*1\s+Active[\s\S]*Switch number will change to 2 after reload/);
+ assert.match(show(b,'z','show interfaces status',rt),/Twe1\/0\/1\b/,'ports keep switch 1 names until the reload');
+ const out=boot('z');assert.match(out,/Proceed with reload\? \[confirm\]/);assert.match(out,/System Bootstrap[\s\S]*Last reset cause: SoftwareReload[\s\S]*Switch number is 2[\s\S]*Press RETURN to get started!/);assert.match(out,/%SYS-6-PENDING_APPLIED: StackWise Virtual domain 20 is active/);
+ boot('a');assert.equal(N(b.devices[1]).svl.switchNumber,2);assert.equal(N(b.devices[0]).svl.switchNumber,undefined);
+ assert.match(show(b,'z','show interfaces status',rt),/Twe2\/0\/1\b/);assert.doesNotMatch(show(b,'a','show interfaces status',rt),/Twe2\/0\//,'the peer keeps its own switch-1 names');
+ r=cli(b,'a',['switch 1 priority 15'],rt);b=r.b;assert.match(r.out,/Changing the switch priority/);assert.equal(N(b.devices[0]).svl.priority,15);
  assert.match(cli(b,'a',['switch 3 priority 5'],rt).out,/Switch 3 is not present/);
  const sw=show(b,'a','show switch',rt);assert.match(sw,/\*1\s+Active\s+\S+\s+15\s+V02\s+Ready/);assert.match(sw,/ 2\s+Standby\s+\S+\s+1\s+V02\s+Ready/);
  const red=show(b,'a','show redundancy',rt);for(const re of [/Hardware Mode = Duplex/,/Operating Redundancy Mode = sso/,/Active Location = switch 1/,/Standby Location = switch 2/,/STANDBY HOT/])assert.match(red,re);
@@ -114,6 +125,11 @@ test('v30 StackWise Virtual pair (engine rt.svl): SVL links + fast-hello DAD →
  b={...b,cables:b.cables.filter(x=>!(['Fo45','Fo46'].includes(x.a.port)&&x.a.device!==x.b.device&&[x.a.device,x.b.device].every(id=>id==='a'||id==='z')))};
  const rz=show(b,'z','show redundancy',rt);assert.match(rz,/Hardware Mode = Simplex/);assert.match(rz,/Switch is in recovery mode/);
  assert.match(show(b,'z','show stackwise-virtual dual-active-detection',rt),/RECOVERY MODE/);assert.match(show(b,'a','show switch',rt),/ 2\s+Member\s+\S+\s+1\s+V02\s+Removed/);
- // no DAD link either: dual-active
  b={...b,cables:b.cables.filter(x=>!(x.a.port==='Fo2'&&x.b.port==='Fo2'))};assert.match(show(b,'a','show redundancy',rt),/Dual-active condition/);
+});
+
+test('v30: both chassis as switch 1 never form a pair (switch number conflict)',()=>{
+ const rt=newRt();let b=board([dev('switch','a','A','c9500-48y4c'),dev('switch','z','Z','c9500-48y4c')]);for(const p of ['Hu1/0/49','Hu1/0/50'])b=link(b,'a',p,'z',p);
+ for(const id of ['a','z'])b=cli(b,id,['configure terminal','stackwise-virtual','domain 5','exit','interface range Hu1/0/49-50','stackwise-virtual link 1','end','write memory','reload','',''],rt).b;
+ assert.match(show(b,'a','show switch',rt),/switch number conflict/);assert.match(show(b,'a','show redundancy',rt),/Hardware Mode = Simplex/);
 });

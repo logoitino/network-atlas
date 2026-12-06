@@ -71,7 +71,7 @@ export function DcHall3D({board,siteId,hallId,heatMap:heat0=false,onPickRack,onO
   stage(box(hall.w,.02,hall.d,hall.x,-.02,hall.y,mat(0xf4f6f8)),0);
   const pts:number[]=[];for(let x=0;x<=hall.w+1e-6;x+=.6)pts.push(hall.x+x,.002,hall.y,hall.x+x,.002,hall.y+hall.d);for(let z=0;z<=hall.d+1e-6;z+=.6)pts.push(hall.x,.002,hall.y+z,hall.x+hall.w,.002,hall.y+z);
   const gg=new T.BufferGeometry();gg.setAttribute('position',new T.Float32BufferAttribute(pts,3));stage(g.add(new T.LineSegments(gg,new T.LineBasicMaterial({color:IR?0x1e293b:0xcfd8df}))).children.at(-1)!,0);
-  const wall=mat(0xdfe5ea,{transparent:true,opacity:.6});for(const w of [box(hall.w,.6,.1,hall.x,0,hall.y-.1,wall),box(.1,.6,hall.d,hall.x-.1,0,hall.y,wall),box(.1,.6,hall.d,hall.x+hall.w,0,hall.y,wall)])stage(w,0);
+  const wall=IR?new T.MeshBasicMaterial({color:0x4b5563}):mat(0xdfe5ea,{transparent:true,opacity:.6});for(const w of [box(hall.w,.6,.1,hall.x,0,hall.y-.1,wall),box(.1,.6,hall.d,hall.x-.1,0,hall.y,wall),box(.1,.6,hall.d,hall.x+hall.w,0,hall.y,wall)])stage(w,0);
   // ── 1 raised-floor airflow tiles in each cold aisle (or sealed slab) ──
   const tiles=perfTilesOf(hall);
   if(tiles){const tex=perfTexture(tiles.openPct,6,6),tm=new T.MeshLambertMaterial({color:IR?0x1d4ed8:0x9aa5b1,alphaMap:tex,alphaTest:.5,transparent:false}),under=mat(0x334155);
@@ -79,7 +79,7 @@ export function DcHall3D({board,siteId,hallId,heatMap:heat0=false,onPickRack,onO
      stage(box(.58,.004,.58,tx,0,tz,under),1,i/row.racks.length);const t2=box(.58,.012,.58,tx,.004,tz,tm);t2.userData.tile=true;stage(t2,1,i/row.racks.length);}x+=w;});}}
   // ── 2 cooling & electrical gear + service clearances ──
   const zoneMat=new T.MeshBasicMaterial({color:0xfacc15,transparent:true,opacity:IR?.1:.28,depthWrite:false}),zone=(r:Rect)=>{const p=new T.Mesh(new T.PlaneGeometry(r.w,r.d),zoneMat);p.rotation.x=-Math.PI/2;p.position.set(r.x+r.w/2,.006,r.y+r.d/2);g.add(p);stage(p,2);};
-  hall.crah.forEach((u,i)=>{const spec=COOLING_UNITS[u.model],cr=crahRect(u),tc=tel?.crah.find(x=>x.id===u.id);const b=box(cr.w,1.95,cr.d,cr.x,0,cr.y,IR&&tc?irMat(tc.returnC):mat(0xe5edf3));stage(b,2,i*.1);
+  hall.crah.forEach((u,i)=>{const spec=COOLING_UNITS[u.model],cr=crahRect(u),tc=tel?.crah.find(x=>x.id===u.id);const b=box(cr.w,1.95,cr.d,cr.x,0,cr.y,IR?new T.MeshBasicMaterial({color:0x4b5563}):mat(0xe5edf3));stage(b,2,i*.1);
    if(!(u.rot===90||u.rot===270))stage(box((spec?.widthMm??2550)/1000-.1,1.4,.01,u.x+.05,.3,u.rot===180?u.y-.005:u.y+(spec?.depthMm??900)/1000,IR&&tc?irMat(tc.supplyC):mat(0x94a3b8)),2,i*.1);zone(serviceZone(hall,'crah',cr));});
   for(const cd of hall.cdus??[]){const sp=CDUS[cd.model],w=(sp?.widthMm??600)/1000,d=(sp?.depthMm??1200)/1000;stage(box(w,2,d,cd.x,0,cd.y,mat(0x67e8f9)),2);zone(serviceZone(hall,'cdu',{x:cd.x,y:cd.y,w,d}));}
   for(const p of hall.pdus){stage(box(.8,1.9,1.2,p.x,0,p.y,mat(p.side==='A'?0x93b4f5:0xf8b98a)),2);zone(serviceZone(hall,p.kind==='rpp'?'rpp':'pdu',{x:p.x,y:p.y,w:.8,d:1.2}));}
@@ -168,7 +168,7 @@ export function DcHall3D({board,siteId,hallId,heatMap:heat0=false,onPickRack,onO
   return()=>{cancelAnimationFrame(raf);ro.disconnect();controls.dispose();window.removeEventListener('pointermove',pmove);window.removeEventListener('pointerup',pup);window.removeEventListener('keydown',kd);window.removeEventListener('keyup',ku);
    scene.traverse(o=>{const mm=o as T.Mesh;mm.geometry?.dispose();const ms=mm.material;if(Array.isArray(ms))ms.forEach(x=>x.dispose());else (ms as T.Material|undefined)?.dispose();});renderer.dispose();cv.remove();};
  },[board,siteId,hallId,overlay,view,onPickRack,onOpenRack,reduced,buildT!==null]); // eslint-disable-line react-hooks/exhaustive-deps
- useEffect(()=>{if(!hint)return;const t=setTimeout(()=>setHint(''),9000);return()=>clearTimeout(t);},[hint]);
+ useEffect(()=>{if(!hint)return;const t=setTimeout(()=>setHint(''),6000);return()=>clearTimeout(t);},[hint]);
  const cur=buildT===null?0:Math.min(8,Math.floor(buildT)),tileTxt=hall&&perfTilesOf(hall)?`${perfTilesOf(hall)!.perRack} × ${TILE_AIRFLOW[perfTilesOf(hall)!.openPct].label} per cabinet`:'';
  return <div className="dc3-root">
   <div ref={host} className="dc3-host"/>
@@ -178,7 +178,7 @@ export function DcHall3D({board,siteId,hallId,heatMap:heat0=false,onPickRack,onO
    <span className="dc3-seg">{([['none','Plain'],['heat','Inlet heat'],['ir','IR thermography'],['tray','Tray fill']] as [Overlay,string][]).map(([k,l])=><button key={k} className={overlay===k?'on':''} onClick={()=>setOverlay(k)}>{l}</button>)}</span>
    <button className={buildT!==null?'on':''} onClick={()=>{if(buildT===null){setBuildT(0);setPlay(true);}else{setBuildT(null);setPlay(false);}}}>{buildT===null?'Watch it get built':'Exit build'}</button>
   </div>
-  {overlay==='ir'&&<div className="dc3-legend ir"><b>IR thermography</b><i/><span>18 °C</span><span>45 °C</span><small>Front doors: inlet sensors bottom→top · rear: exhaust · CRAH: return/supply. Bright tops = recirculation.</small></div>}
+  {overlay==='ir'&&<div className="dc3-legend ir"><b>IR thermography</b><span>18 °C</span><i/><span>45 °C</span><small>Front doors: inlet sensors bottom→top · rear: exhaust · CRAH: return/supply. Bright tops = recirculation.</small></div>}
   {overlay==='tray'&&<div className="dc3-legend"><b>Tray fill</b><span className="g">≤ 40 %</span><span className="a">40–50 %</span><span className="r">&gt; 50 %</span><small>TIA-569: design to 40 %, never above 50 %.</small></div>}
   {tileTxt&&overlay==='none'&&<div className="dc3-legend"><b>Raised floor</b><small>{tileTxt} in each cold aisle</small></div>}
   {hint&&<div className="dc3-hint">{hint}</div>}

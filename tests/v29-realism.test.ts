@@ -126,3 +126,19 @@ test('passive rack hardware: managers, blanks, shelf (desktop units stand on it)
  const curve=roundedPath(serviceLoop(pts,.03,3),.03);assert.ok(curveMinRadius(curve,800).radius>=.03*.85,`fillets/loop respect the 30 mm bend radius (${curveMinRadius(curve,800).radius})`);
  const straps=velcroStraps([routeVia(A(-.2,1.04),A(.2,.55),mgrs,0),routeVia(A(-.15,1.04),A(.15,.55),mgrs,1)],mgrs,.004);assert.ok(straps.length>0,'shared runs get velcro straps');
 });
+
+test('v30 QA: part drag needs press-and-hold along the axis; MPO trunks made to order 1–300 m; Q3400 real internals; cantilever shelf is a tray', async ()=>{
+ const {partDragGate,HOLD_MS}=await import('../src/poses.ts');const {lengthChoices,orderedLength}=await import('../src/cableSpec.ts');const {panelAssemblies,inspectMesh}=await import('../src/chassis.ts');const {powerProfile}=await import('../src/power.ts');
+ const p={t0:0,x:100,y:100,sx:1,sy:0,open:false};
+ assert.equal(partDragGate(p,100,110,100),'orbit','moving before the hold orbits');assert.equal(partDragGate(p,100,101,100),'wait');
+ assert.equal(partDragGate(p,HOLD_MS+10,112,101),'drag','after the hold, movement along the axis drags');assert.equal(partDragGate(p,HOLD_MS+10,101,112),'orbit','movement across the axis orbits');
+ assert.equal(partDragGate({...p,open:true},0,100,100),'drag','an open swap bench drags at once');
+ const mc=lengthChoices('mpo12-om4');assert.deepEqual(mc.custom,{min:1,max:300,step:.5});assert.ok(mc.lengths.includes(300));
+ assert.equal(orderedLength('mpo12-om4',27.3).lengthM,27.5);assert.equal(orderedLength('mpo12-om4',10,306).lengthM,300);assert.equal(orderedLength('mpo12-om4',10,306).sku,false);
+ const q={...make('switch',0),modelKey:'q3400'} as Device;const parts=panelAssemblies(q)!.map(x=>x.id);
+ for(const id of ['OSFP Cage Array','Switch ASIC Complex','Management CPU Module','Power Supplies','Fan Modules'])assert.ok(parts.includes(id),id);
+ assert.equal(powerProfile(q).psuCount,8);assert.equal(panelSpec(q).fans,10);assert.ok(panelSpec(q).jacks.some(j=>/FNM/.test(j.label))&&panelSpec(q).jacks.filter(j=>/MGT/.test(j.label)).length===2);
+ const m=inspectMesh(q,{...blank(),devices:[q]});let cages=0,psus=0;m.traverse(o=>{if(o.name==='OSFP twin-port cage')cages++;if(/^PSU \d+ body$/.test(o.name))psus++;});assert.equal(cages,72);assert.equal(psus,8);
+ const sh={...make('patch',0),modelKey:'shelf-1u-cantilever'} as Device;const sm=inspectMesh(sh,{...blank(),devices:[sh]});const names=new Set<string>();sm.traverse(o=>names.add(o.name));
+ assert.ok(names.has('shelf tray')&&names.has('shelf front lip')&&!names.has('chassis floor'),'tray, not a solid 1U box');
+});

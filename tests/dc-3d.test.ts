@@ -36,3 +36,10 @@ test('IR thermography and tray-fill palettes come from model temperatures',()=>{
  assert.equal(trayFillColor(30),0x22c55e);assert.equal(trayFillColor(45),0xf59e0b);assert.equal(trayFillColor(60),0xef4444);
  for(const k of ['tiles','cabinet3d','overhead','doors','walk','ir','trayfill','build3d'])assert.ok(COACH[k]?.body.length>=2,k);
 });
+import {setHallCooling} from '../src/dc/model.ts';
+test('choosing CRAH + raised floor gives the hall a 600 mm floor with default tiles; leaving it removes them',()=>{
+ const {board,siteId}=addDcSite(blank(),'S',{rowsPerHall:2,racksPerRow:4}),h0=readDc(dcSite(board,siteId))!.halls[0];assert.equal(h0.raisedFloorMm,undefined);
+ const b1=setHallCooling(board,siteId,h0.id,'crah-raised-floor'),h1=readDc(dcSite(b1,siteId))!.halls[0];assert.equal(h1.coolingType,'crah-raised-floor');assert.equal(h1.raisedFloorMm,600);assert.deepEqual(perfTilesOf(h1),{openPct:56,perRack:1});
+ const b2=setPerfTiles(b1,siteId,h0.id,{openPct:25,perRack:2}),b3=setHallCooling(b2,siteId,h0.id,'crah-slab'),h3=readDc(dcSite(b3,siteId))!.halls[0];assert.equal(h3.raisedFloorMm,undefined);assert.equal(h3.perfTiles,undefined);
+ const r=raised(),hr=readDc(dcSite(r.board,r.siteId))!.halls[0];assert.equal(readDc(dcSite(setHallCooling(r.board,r.siteId,hr.id,'crah-raised-floor'),r.siteId))!.halls[0].raisedFloorMm,900,'keeps an existing floor height');
+});

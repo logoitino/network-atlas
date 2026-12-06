@@ -144,7 +144,15 @@ export function reachProblem(b:Board,c:Cable):string{
  const r=cableReachM(b,c);if(!r||m<=r.reachM)return '';
  return `${Math.round(m*10)/10} m exceeds the ${r.reachM>=1000?`${r.reachM/1000} km`:`${r.reachM} m`} reach of ${r.what} (no link): ${r.what.startsWith('Cat8')?'Cat8 is a 30 m channel; use fibre or Cat6A for longer runs':r.what.includes('DAC')||r.what.includes('AOC')?'use optics and fibre for this distance':`use a longer-reach optic${r.what.includes(' on OM')?' or single-mode fibre':''}`}.`;
 }
-export function linkDetail(b:Board,c:Cable):{up:boolean;reason:string}{const sc=active(b);if(sc){const h=sc.links.get(c);if(h)return h;const v=linkDetailMemo(b,c);sc.links.set(c,v);return v;}return linkDetailMemo(b,c);}
+/** Multi-hop fibre verdict (engine: cassettes, MPO trunks, polarity method, reach, loss budget). Registered by src/net/topology;
+    applied on top of the per-cable result so every consumer (port status, DOM, trace, cable panel, CLI) agrees with the engine. */
+export type FibreVerdict={up:boolean;reason:string;lossDb?:number;dark?:boolean;crc?:boolean};
+let fibreHook:((b:Board,c:Cable)=>FibreVerdict|undefined)|undefined;
+export const setFibrePathHook=(f:(b:Board,c:Cable)=>FibreVerdict|undefined)=>{fibreHook=f;};
+export const fibrePathVerdict=(b:Board,c:Cable):FibreVerdict|undefined=>fibreHook?.(b,c);
+export function linkDetail(b:Board,c:Cable):{up:boolean;reason:string}{const v=linkDetailCached(b,c);if(!v.up||!fibreHook)return v;const f=fibreHook(b,c);if(!f)return v;
+ if(!f.up)return {up:false,reason:f.reason};return f.crc?{up:true,reason:`${v.reason} ${f.reason}`}:v;}
+function linkDetailCached(b:Board,c:Cable):{up:boolean;reason:string}{const sc=active(b);if(sc){const h=sc.links.get(c);if(h)return h;const v=linkDetailMemo(b,c);sc.links.set(c,v);return v;}return linkDetailMemo(b,c);}
 function linkDetailMemo(b:Board,c:Cable){const k=linkMemoKey(b,c);if(!k)return linkDetailRaw(b,c);const h=LINK_MEMO.get(k);if(h)return h;const v=linkDetailRaw(b,c);if(LINK_MEMO.size>20000)LINK_MEMO.clear();LINK_MEMO.set(k,v);return v;}
 function linkDetailRaw(b:Board,c:Cable):{up:boolean;reason:string}{
  const local=offlineReason(b,c.a)||offlineReason(b,c.b);

@@ -825,8 +825,9 @@ function aiSpec(m:string|undefined):PanelSpec|undefined{
   case 'q3400':{
    // 72 twin-port OSFP cages, each carrying two 800G XDR logical ports (NVOS names swNp1 / swNp2; splits swNp1s1…).
    const jacks:Jack[]=[];for(let c=0;c<72;c++){const col=Math.floor(c/4),row=c%4;for(const h of [1,2])jacks.push({x:-152+col*16.6,y:-70+row*36+(h-1)*15.5,w:14,h:14,type:'qsfp',conn:'OSFP',label:`sw${c+1}p${h} · 800G XDR (cage ${c+1}, ${h===1?'upper':'lower'} port)`,legend:h===1?String(c+1):''});}
-   jacks.push({x:150,y:-70,w:10,h:8,type:'rj45',conn:'management',label:'eth0 · OOB management (RJ-45)'},{x:150,y:-56,w:10,h:8,type:'rj45',conn:'management',label:'Console · RS-232 (RJ-45)'},{x:151,y:-42,w:8,h:5,type:'usb',conn:'USB',label:'USB'});
-   return rack({u:4,body:'#1d2226',bezel:'#3d454c',ink:'#76b900',brand:'NVIDIA',model:'Quantum-X800 Q3400-RA · 144 × 800G (72 twin-port OSFP)',view:'Front',jacks,extras:ledCol(-168,-70,4,7),fans:6,
+   // NVIDIA Q32xx/Q34xx user manual: front USB 2.0 type A, two MGT ports, the FNM (fabric management) port and the console.
+   jacks.push({x:150,y:-70,w:10,h:8,type:'rj45',conn:'management',label:'eth0 · MGT 1 OOB management (RJ-45)'},{x:150,y:-58,w:10,h:8,type:'rj45',conn:'management',label:'eth1 · MGT 2 (RJ-45)'},{x:150,y:-46,w:10,h:8,type:'rj45',conn:'management',label:'Console · RS-232 (RJ-45)'},{x:151,y:-34,w:8,h:5,type:'usb',conn:'USB',label:'USB 2.0 type A'},{x:149,y:-24,w:12,h:9,type:'blank',conn:'management',label:'FNM · fabric management port (UFM)'});
+   return rack({u:4,body:'#1d2226',bezel:'#3d454c',ink:'#76b900',brand:'NVIDIA',model:'Quantum-X800 Q3400-RA · 144 × 800G (72 twin-port OSFP)',view:'Front',jacks,extras:ledCol(-168,-70,4,7),fans:10,
     note:'Quantum-X800 InfiniBand XDR switch: 144 ports of 800 Gb/s through 72 twin-port OSFP cages (115.2 Tb/s); NVOS names each logical port swNp1/swNp2 (cage N), e.g. sw23p1.'});
   }
  }

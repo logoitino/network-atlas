@@ -12,6 +12,8 @@ import {sceneCableCurve,worldSocket,type SceneAnchor,type SceneAppliance} from '
 /** `zoom: true` = close-up on the port (second step); default frames the whole device with the port highlighted. */
 export type ExerciseFocus={device:string;port?:string;label?:string;zoom?:boolean}|null;
 export type GhostCable={a:Endpoint;b:Endpoint;type:CableType}|null;
+/** A cable being carried: its first end is already seated in a port (drawn as a real plug + dangling lead in 3D). */
+export type HeldCable={a:Endpoint;type:CableType}|null;
 export type GuideContext={scene:T.Scene;cam:T.PerspectiveCamera;controls:OrbitControls;appliances:Map<string,SceneAppliance>;centers:Map<string,{pos:T.Vector3;halfH:number}>;reduced:()=>boolean;racked:(id:string)=>boolean;/** Canvas height in CSS px (for constant screen-size labels). */viewportH?:()=>number;viewportW?:()=>number};
 
 /** One shared label texture per (role, name). */
@@ -64,8 +66,8 @@ const XRAY_NAMES=new Set(['chassis','removable top service cover','front panel c
 type Grow={mesh:T.Mesh;count:number;t0:number;a:T.Vector3;b:T.Vector3;flashA?:T.Mesh;flashB?:T.Mesh};
 export function createGuide(ctx:GuideContext){
  const root=new T.Group();root.name='guide overlay';ctx.scene.add(root);
- const labels=new T.Group(),accents=new T.Group(),focusG=new T.Group(),ghostG=new T.Group(),fx=new T.Group();root.add(labels,accents,focusG,ghostG,fx);
- let board:Board|undefined,showLabels=true,focus:ExerciseFocus=null,ghost:GhostCable=null,xray=false;
+ const labels=new T.Group(),accents=new T.Group(),focusG=new T.Group(),ghostG=new T.Group(),heldG=new T.Group(),fx=new T.Group();root.add(labels,accents,focusG,ghostG,heldG,fx);
+ let board:Board|undefined,showLabels=true,focus:ExerciseFocus=null,ghost:GhostCable=null,xray=false,held:HeldCable=null;
  let glide:{t0:number;from:T.Vector3;to:T.Vector3;tf:T.Vector3;tt:T.Vector3}|null=null,target:T.Vector3|null=null,normal=new T.Vector3(0,1,0);
  let dimmed:{light:T.Light;i:number}[]=[];let spot:T.PointLight|null=null,keyL:T.DirectionalLight|null=null;
  const grows:Grow[]=[];const pulses:T.Mesh[]=[];let frame=0,placedOnce=false;
@@ -158,6 +160,17 @@ export function createGuide(ctx:GuideContext){
   }
  }
 
+ // The carried cable's first end: plug seated in the socket (along the socket normal, never on top of the chassis)
+ // and a short lead drooping towards the floor, in the cable's jacket colour.
+ function applyHeld(){
+  disposeLocal(heldG);if(!held||!board)return;
+  const s=ctx.appliances.get(held.a.device)?.sockets.get(held.a.port);if(!s)return;const an=worldSocket(s);
+  const tmp:Cable={id:'held',a:held.a,b:held.a,media:CABLE_TYPES[held.type].media,type:held.type},col=cableColor(board,tmp,'type').color;
+  const boot=new T.Mesh(BOOT,roleMat(col,.95));boot.scale.setScalar(.6);boot.position.copy(an.point).addScaledVector(an.normal,.024);boot.lookAt(an.point.clone().addScaledVector(an.normal,2));boot.raycast=()=>{};boot.name='held plug';heldG.add(boot);
+  const out=an.point.clone().addScaledVector(an.normal,.05),low=out.clone().addScaledVector(an.normal,.12);low.y=Math.max(.01,an.point.y-.22);
+  const curve=new T.CubicBezierCurve3(out,out.clone().addScaledVector(an.normal,.1),low.clone().add(new T.Vector3(0,.08,0)),low);
+  const tube=new T.Mesh(new T.TubeGeometry(curve,24,.007,6,false),roleMat(col,.95));tube.userData.ownGeo=true;tube.raycast=()=>{};tube.name='held lead';heldG.add(tube);
+ }
  function applyXray(){
   for(const app of ctx.appliances.values())app.mesh.traverse(o=>{
    if(!(o instanceof T.Mesh)||!XRAY_NAMES.has(o.name)&&!XRAY_NAMES.has(o.parent?.name??''))return;
@@ -168,10 +181,11 @@ export function createGuide(ctx:GuideContext){
 
  return {
   /** After the scene content was (re)built: labels, accents, and re-anchor focus/ghost. */
-  refresh(next:Board){board=next;buildLabels();applyFocus(false,false);applyGhost();applyXray();},
+  refresh(next:Board){board=next;buildLabels();applyFocus(false,false);applyGhost();applyHeld();applyXray();},
   setLabels(on:boolean){showLabels=on;labels.visible=accents.visible=on;},
   setFocus(f:ExerciseFocus){const same=JSON.stringify(f)===JSON.stringify(focus);focus=f;if(!same)applyFocus(true);},
   setGhost(g:GhostCable){ghost=g;applyGhost();},
+  setHeld(h:HeldCable){held=h;applyHeld();},
   setXray(on:boolean){xray=on;applyXray();},
   /** Animate cable meshes whose ids were not on the previous board growing from end A to end B (~500 ms). */
   animateNew(layer:T.Object3D,newIds:ReadonlySet<string>){

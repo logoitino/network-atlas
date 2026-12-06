@@ -626,6 +626,12 @@ export const tileCfmPerRack=(h:Pick<DcHall,'perfTiles'|'raisedFloorMm'>):number|
 export function setPerfTiles(board:Board,siteId:string,hallId:string,t:{openPct:PerfOpenPct;perRack:number}):Board{
  return withDc(board,siteId,m=>{const h=m.halls.find(x=>x.id===hallId);if(h&&h.raisedFloorMm)h.perfTiles={openPct:t.openPct,perRack:Math.max(0,Math.min(4,Math.round(t.perRack)))};});
 }
+/** Change a hall's cooling type. Choosing "CRAH + raised floor" gives the hall a 600 mm raised floor (if it had none)
+    with the default cold-aisle grates; leaving it removes the floor and its tiles. */
+export function setHallCooling(board:Board,siteId:string,hallId:string,coolingType:CoolingType):Board{
+ return withDc(board,siteId,m=>{const h=m.halls.find(x=>x.id===hallId);if(!h)return;h.coolingType=coolingType;
+  if(coolingType==='crah-raised-floor'){if(!h.raisedFloorMm)h.raisedFloorMm=600;}else{delete h.raisedFloorMm;delete h.perfTiles;}});
+}
 export function setRedundancy(board:Board,siteId:string,topology:Topology):Board{
  const b=withDc(board,siteId,(m)=>{m.electrical.topology=topology;const dual=TOPOLOGIES[topology].feeds===2;
   for(const h of m.halls){if(dual&&!h.pdus.some(p=>p.side==='B'))h.pdus.push({id:`${h.id}-pdu-b`,model:'pdu-300',side:'B',x:h.x+h.w-1.2,y:h.y+h.d/2-.6,kind:'pdu'});

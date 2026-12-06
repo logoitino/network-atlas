@@ -237,3 +237,13 @@ test('"Do the rest for me" (UI runner): every step of home / SB / commercial fac
   assert.deepEqual(r.problems.map(x=>`${g[x.i].title}: ${x.reason}`),[],`${t}${v?'/'+v:''}`);assert.equal(r.done.size,g.length);
  }
 });
+
+test('layout: rendered labels (badge + bold name + view sub-line) never overlap on any tier × vendor build',async()=>{
+ const {overlaps}=await import('../src/planner/index.ts');const {labelBox,textW}=await import('../src/planner/layout.ts');
+ // metric sanity: the label covers the badge, the bold 11 px name and the 9.5 px sub-line
+ const mesh=planNetwork(defaultRequest('home')).board.devices.find(d=>/mesh|AP/.test(d.name))!;
+ assert.ok(labelBox(mesh).w>=22+textW(`● ${mesh.name}`,11,true),'label at least badge + name wide');assert.ok(labelBox(mesh).w>mesh.name.length*7+8,'wider than the old 7 px/char estimate');
+ for(const t of TIERS)for(const vendor of ['cisco','juniper','aruba','mixed','meta-ocp','unifi','arista'] as const){
+  const o=overlaps(planNetwork({...defaultRequest(t),vendor}).board,0,{labels:true});assert.deepEqual(o,[],`${t}/${vendor}: ${o.slice(0,2).join('; ')}`);}
+ for(const users of [12,80,250,1200]){const o=overlaps(planNetwork({...defaultRequest('enterprise'),users}).board,0,{labels:true});assert.deepEqual(o,[],`enterprise ${users}`);}
+});

@@ -2,6 +2,7 @@
    slab & grounding → floor → cooling & electrical gear set → cabinets roll in → containment → power whips → overhead
    trays & raceway → trunks pulled & terminated → devices racked & powered. Reduced motion: steps snap, no tweening. */
 import {useEffect,useMemo,useRef,useState} from 'react';
+import {createPortal} from 'react-dom';
 import type {Board} from '../board.ts';
 import {CDUS} from './catalog.ts';
 import {allSlots,crahRect,rowRect,routeSlots,COLD_AISLE_M,HOT_AISLE_M,type DcHall,type DcModel,type PlacedSlot,type Pt} from './model.ts';
@@ -23,7 +24,7 @@ export function DcBuildSeq({board,model,hallId,onClose}:{board:Board;model:DcMod
  const tiles:Pt[]=[];for(let x=hall.x;x<hall.x+hall.w-1e-6;x+=.6)for(let y=hall.y;y<hall.y+hall.d-1e-6;y+=.6)tiles.push([x,y]);
  const dash=(len:number,u:number)=>({strokeDasharray:len,strokeDashoffset:len*(1-u)});
  useEffect(()=>{const k=(e:KeyboardEvent)=>{if(e.key==='Escape')onClose();};window.addEventListener('keydown',k);return()=>window.removeEventListener('keydown',k);},[onClose]);
- return <div className="dcs-root" role="dialog" aria-modal="true" aria-label={`Watch ${hall.name} get built`}>
+ const ui=<div className="dcs-root" role="dialog" aria-modal="true" aria-label={`Watch ${hall.name} get built`}>
   <svg className="dcs-svg" viewBox={vb} preserveAspectRatio="xMidYMid meet">
    <rect x={hall.x-pad} y={hall.y-pad} width={hall.w+2*pad} height={hall.d+2*pad+1.5} fill="#f6f8fa"/>
    {/* 1 slab + survey + mesh bonding */}
@@ -62,7 +63,7 @@ export function DcBuildSeq({board,model,hallId,onClose}:{board:Board;model:DcMod
    <rect x={door[0]-.6} y={hall.y+hall.d-.05} width={1.2} height={.1} fill="#f59e0b"/><text x={door[0]} y={hall.y+hall.d+.55} textAnchor="middle" className="dcs-t">loading dock / ramp</text>
   </svg>
   <div className="dcs-panel">
-   <div className="dcs-head"><b>Watch it get built · {hall.name}</b><button onClick={onClose} aria-label="Close">×</button></div>
+   <div className="dcs-head"><b>Watch it get built · {hall.name}</b><button className="dcs-close" onClick={onClose} aria-label="Close the construction sequence" title="Close (Esc)">× Close</button></div>
    <div className="dcs-step"><span className="dcs-n">{cur+1}/{N}</span><b>{steps[cur].title}</b></div>
    <p className="dcs-crew"><b>Crew:</b> {steps[cur].crew}</p><p className="dcs-why">{steps[cur].detail}</p>
    <div className="dcs-ctl"><button onClick={()=>{if(t>=N)setT(0);setPlay(x=>!x);}} aria-label={play?'Pause':'Play'}>{play?'❚❚':'▶'}</button>
@@ -72,4 +73,5 @@ export function DcBuildSeq({board,model,hallId,onClose}:{board:Board;model:DcMod
    {reduced&&<p className="dcs-why">Reduced motion is on: steps change without animation.</p>}
   </div>
  </div>;
+ return typeof document!=='undefined'?createPortal(ui,document.body):ui;
 }

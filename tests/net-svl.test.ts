@@ -10,8 +10,8 @@ const dev=(L:Lab,id:string)=>L.b.devices.find(d=>d.id===id)!;
 function svl(opts:{dad?:boolean;svlUp?:boolean}={}):Lab{const L=newLab();place(L,'switch','C1','c9500-48y4c');place(L,'switch','C2','c9500-48y4c');place(L,'server','SRV','r760');place(L,'server','PC','r760');
  cable(L,'c1','Fo1','c2','Fo1');cable(L,'c1','Fo2','c2','Fo2');if(opts.dad)cable(L,'c1','Fo3','c2','Fo3');
  cable(L,'srv','Fo1','c1','Fo5');cable(L,'srv','Fo2','c2','Fo5');cable(L,'pc','Fo1','c1','Fo6');
- for(const [id,pr] of [['c1',15],['c2',1]] as const){const d=dev(L,id);d.portProfiles={Fo5:{mode:'access',vlan:10},Fo6:{mode:'access',vlan:10}};
-  d.net={vlans:{'10':'DATA'},svl:{domain:1,links:['Fo1','Fo2'],...(opts.dad?{dad:['Fo3']}:{}),priority:pr},ifaces:{Fo5:{channelGroup:{id:10,mode:'active'}}}} as never;if(opts.svlUp===false)d.disabled=['Fo1','Fo2'];}
+ for(const [id,pr,sn] of [['c1',15,1],['c2',1,2]] as const){const d=dev(L,id);d.portProfiles={Fo5:{mode:'access',vlan:10},Fo6:{mode:'access',vlan:10}};
+  d.net={vlans:{'10':'DATA'},svl:{domain:1,links:['Fo1','Fo2'],...(opts.dad?{dad:['Fo3']}:{}),priority:pr,switchNumber:sn},ifaces:{Fo5:{channelGroup:{id:10,mode:'active'}}}} as never;if(opts.svlUp===false)d.disabled=['Fo1','Fo2'];}
  dev(L,'srv').net={host:{mode:'static',ip:'10.0.10.20',mask:'255.255.255.0'},hostExtra:{bond:{name:'bond0',mode:'802.3ad',members:['Fo1','Fo2']}}} as never;
  dev(L,'pc').net={host:{mode:'static',ip:'10.0.10.10',mask:'255.255.255.0'}} as never;return L;}
 const mec=(L:Lab)=>buildCtx(L.b).channels.find(c=>c.dev==='srv')!;
@@ -42,3 +42,15 @@ test('enhanced PAgP dual-active detection: a trusted PAgP EtherChannel to a neig
  const R=mk({svlUp:false,rrd:true});assert.ok(svlState(R.b,dev(R,'c2')).recovery);
  for(const id of ['c1','c2'])dev(R,id).disabled=[];const st=svlState(R.b,dev(R,'c2'));assert.ok(st.recovery&&/until it is reloaded/.test(st.reason),st.reason);
  dev(R,'c2').power=false;svlState(R.b,dev(R,'c2'));dev(R,'c2').power=true;assert.ok(svlState(R.b,dev(R,'c2')).formed,'after reload it rejoins');});
+
+test('QA #5/#6: SVL forms only after both chassis saved + reloaded, needs distinct switch numbers, and switch 2 ports are named Twe2/0/x',async()=>{
+ const {ifName}=await import('../src/net/topology.ts');
+ const P=svl();(dev(P,'c2').net as {svlPendingReload?:boolean}).svlPendingReload=true;const sp=svlState(P.b,dev(P,'c1'));assert.ok(!sp.formed&&/must save the configuration and reload/.test(sp.reason),sp.reason);
+ assert.ok(!buildCtx(P.b).links.some(l=>l.stack),'no virtual stack link before the reload');
+ const C=svl();(dev(C,'c2').net as {svl:{switchNumber:number}}).svl.switchNumber=1;const sc=svlState(C.b,dev(C,'c2'));assert.ok(!sc.formed&&/switch number conflict/.test(sc.reason),sc.reason);
+ const ok=svl();buildCtx(ok.b);assert.match(ifName(dev(ok,'c2'),'Fo5'),/^TwentyFiveGigE2\/0\//);assert.match(ifName(dev(ok,'c1'),'Fo5'),/^TwentyFiveGigE1\/0\//,'renumbering C2 never renames C1');});
+
+test('recovery-reload-disable latch also clears on a CLI reload (new bootedAt), not only a power cycle',()=>{
+ const L=svl({dad:true,svlUp:false});(dev(L,'c2').net as {svl:{recoveryReloadDisable?:boolean};bootedAt?:number}).svl.recoveryReloadDisable=true;(dev(L,'c2').net as {bootedAt?:number}).bootedAt=1000;
+ assert.ok(svlState(L.b,dev(L,'c2')).recovery);for(const id of ['c1','c2'])dev(L,id).disabled=[];assert.ok(svlState(L.b,dev(L,'c2')).recovery,'still latched after the SVL heals');
+ (dev(L,'c2').net as {bootedAt?:number}).bootedAt=2000;assert.ok(svlState(L.b,dev(L,'c2')).formed,'reload clears it');});

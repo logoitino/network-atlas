@@ -7,11 +7,13 @@ import {useEffect,useRef,useState} from 'react';
 import {opticPose,psuPose,fanPose,modulePose,type PartPose,type SwapPlan,type SwapStep,type OpticStage,type PsuStage,type FanStage,type ModuleStage} from '../../poses';
 import {animate,ease,reducedMotion,springElement,SPRING} from '../../motion/index';
 import {useStore,type Store} from '../../motion/store';
+import {FibreScope} from './FibreScope';
 
 export type SwapPart='optic'|'psu'|'fan'|'module';
 export interface SwapJob{id:number;part:SwapPart;/** Device and slot for the 3D views (PSU/fan number, optic port, module bay). */deviceId:string;slot:string|number;dir:'remove'|'insert'|'replace';deviceName:string;slotLabel:string;plan:SwapPlan;
  /** Extra warnings computed by the host (e.g. remaining PSU capacity below load). */extra:string[];
  latch?:string;
+ /** Optic insert: whether the fibre end-face starts dirty (active fault or seeded), for the hands-on scope step. */startsDirty?:boolean;
  /** The part was already carried to the bay (optics-tray drop): skip the drag-in step. */skipDrag?:boolean;
  /** For 'replace': applied when the old part comes out (its ports go down) before the new one is seated. */mid?:()=>void}
 
@@ -33,7 +35,8 @@ type Row=SwapStep&{ins:boolean};
 
 export type BenchPose={out:number;latch:{part:string;deg:number;open:boolean};led?:'off'|'green'|'amber'|'red'|'blue'};
 const NO_DRAG:Store<number|null>={get:()=>null,set(){},subscribe:()=>()=>{}};
-export function SwapBench({job,onCommit,onDone,onCancel,onSkipClean,onPose,drag3d=NO_DRAG}:{job:SwapJob;onCommit:()=>void;onDone:()=>void;onCancel:()=>void;onSkipClean?:()=>void;
+export function SwapBench({job,onCommit,onDone,onCancel,onSkipClean,onCleanResult,onPose,drag3d=NO_DRAG}:{job:SwapJob;onCommit:()=>void;onDone:()=>void;onCancel:()=>void;onSkipClean?:()=>void;
+ /** true = mated without a clean pass (dirty end-face left in the path). */onCleanResult?:(dirtyLeft:boolean)=>void;
  /** Interpolated pose every frame, for the 3D views (null when the bench closes). */onPose?:(p:BenchPose|null)=>void;
  /** Total metres dragged along the insertion axis in a 3D view since the press (+ = out). */drag3d?:Store<number|null>}){
  const rem:Row[]=job.plan.steps.map(s=>({...s,ins:false})),ins:Row[]=[...job.plan.steps].reverse().map(s=>({...s,ins:true}));
@@ -106,7 +109,7 @@ export function SwapBench({job,onCommit,onDone,onCancel,onSkipClean,onPose,drag3
   {!job.plan.allowed&&<p className="dnd-swap-warn">⛔ {job.plan.reason}</p>}
   {phase!=='confirm'&&job.plan.allowed&&warn.length>0&&<p className="dnd-swap-note">ℹ {warn.join(' ')}</p>}
   {phase==='confirm'&&<div className="dnd-swap-gate"><p className="dnd-swap-warn">⚠ {warn.join(' ')}</p><button className="danger" onClick={()=>setPhase('run')}>Continue anyway</button><button onClick={onCancel}>Cancel</button></div>}
-  {phase==='clean'&&<div className="dnd-swap-gate"><p><b>Inspect &amp; clean first.</b> Scope both the optic's receptacle and the fibre end-face; clean with a one-click cleaner until the scope shows no debris, then mate.</p><button onClick={()=>setPhase(job.skipDrag?'run':'drag')}>Inspected &amp; cleaned</button><button className="danger" onClick={()=>{onSkipClean?.();setPhase(job.skipDrag?'run':'drag');}}>Skip (risk of dirty-fibre loss)</button><button onClick={onCancel}>Cancel</button></div>}
+  {phase==='clean'&&<FibreScope seed={job.id} startsDirty={Boolean(job.startsDirty)} onPass={()=>{onCleanResult?.(false);setPhase(job.skipDrag?'run':'drag');}} onSkip={()=>{onCleanResult?.(true);onSkipClean?.();setPhase(job.skipDrag?'run':'drag');}}/>}
   {dragging&&<div className="dnd-swap-gate"><p>Drag the part left into the {job.part==='optic'?'cage':'bay'} — or press the button.</p><button autoFocus onClick={startSlide}>Slide it in</button>{job.dir==='insert'&&<button onClick={onCancel}>Cancel</button>}</div>}
   {since!==null&&<p className={`dnd-swap-timer${elapsed>=60?' hot':''}`} role="timer">Fan out for {elapsed} s — replace within ~60–120 s or the switch may shut down on temperature.</p>}
   {phase==='done'&&<footer><span>{job.plan.allowed?(job.dir==='remove'?'Part out.':'Seated.'):''} {job.plan.reason}</span><button onClick={onDone}>Close</button></footer>}

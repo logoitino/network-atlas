@@ -15,12 +15,15 @@ let LANES=new Map<string,Map<string,string[]>>();
 /** device|head port → breakout leg rate (Gb/s) of the cable fitted there */
 let LANE_RATE=new Map<string,number>();
 const laneCache=new WeakMap<Board,Map<string,Map<string,string[]>>>();
-export function breakoutLanes(b:Board):Map<string,Map<string,string[]>>{return scopeMemo(b,'net:lanes',()=>breakoutLanesRaw(b));}
+/* per board revision: the lane map depends only on the cables, the devices' hardware (cassette kind) and their ports */
+const laneRev=new WeakMap<readonly unknown[],{devices:readonly unknown[];m:Map<string,Map<string,string[]>>}>();
+export function breakoutLanes(b:Board):Map<string,Map<string,string[]>>{const h=laneRev.get(b.cables);if(h&&h.devices===b.devices)return h.m;const m=breakoutLanesRaw(b);laneRev.set(b.cables,{devices:b.devices,m});return m;}
 function breakoutLanesRaw(b:Board):Map<string,Map<string,string[]>>{const m=new Map<string,Map<string,string[]>>();
  for(const c of b.cables){const bo=c.type?BREAKOUT[c.type]:undefined;if(!bo)continue;const h=breakoutHead(b,c);if(!h)continue;let dm=m.get(h.device);if(!dm)m.set(h.device,dm=new Map());
   dm.set(h.port,Array.from({length:bo.legs},(_,i)=>`${h.port}/${i+1}`));LANE_RATE.set(h.device+'|'+h.port,bo.legRate);}
  // a parallel optic (SR4/DR4/SR8) whose MPO trunk lands on a breakout cassette's rear: each lane is its own interface
- for(const c of b.cables){for(const [h,o] of [[c.a,c.b],[c.b,c.a]] as const){const hd=b.devices.find(x=>x.id===h.device),od=b.devices.find(x=>x.id===o.device);if(!hd||!od||hd.kind==='patch'||od.kind!=='patch'||!/^Mpo\d+$/.test(o.port))continue;
+ const byId=new Map(b.devices.map(x=>[x.id,x] as [string,Device]));
+ for(const c of b.cables){for(const [h,o] of [[c.a,c.b],[c.b,c.a]] as const){if(!/^Mpo\d+$/.test(o.port))continue;const hd=byId.get(h.device),od=byId.get(o.device);if(!hd||!od||hd.kind==='patch'||od.kind!=='patch')continue;
   const ci=cassetteInfo(od);if(!ci?.breakoutLanes)continue;let dm=m.get(hd.id);if(!dm)m.set(hd.id,dm=new Map());dm.set(h.port,Array.from({length:ci.breakoutLanes},(_,i)=>`${h.port}/${i+1}`));
   LANE_RATE.set(hd.id+'|'+h.port,Math.round(portSpeed(hd,h.port)/ci.breakoutLanes/1000));}}
  laneCache.set(b,m);return m;}
@@ -28,7 +31,7 @@ const useLanes=(b:Board)=>{LANES=breakoutLanes(b);};
 /** Ports of a device with breakout heads expanded into their lane interfaces. */
 export function ports(d:Pick<Device,'id'|'kind'|'modelKey'|'reference'>):readonly string[]{const dm=LANES.get((d as Device).id);const base=basePorts(d);if(!dm)return base;return base.flatMap(p=>dm.get(p)??[p]);}
 export function portsWithLanes(b:Board,d:Device):readonly string[]{useLanes(b);return ports(d);}
-import {linkDetail,deviceOnline,withBoardCache} from '../hardware.ts';
+import {linkDetail,deviceOnline,withBoardCache,setFibrePathHook} from '../hardware.ts';
 import {portProfile} from '../switching.ts';
 
 import {macFor,portMaxRate} from '../portTelemetry.ts';
@@ -66,14 +69,14 @@ export const bgpMaxPaths=(d:Device)=>(d.net?.bgp as {maxPaths?:number}|undefined
 const mergeHops=(a:Adj[],b:Adj[])=>{const m=[...a];for(const x of b)if(!m.some(y=>y.nbr.key===x.nbr.key))m.push(x);return m.sort((x,y)=>ip2n(x.nbr.ip!)-ip2n(y.nbr.ip!)).slice(0,MAX_PATHS);};
 
 export type Ep={dev:Device;port:string};
-export type Link={id:string;cables:string[];a:Ep;b:Ep;up:boolean;reason:string;speed:number;stack:boolean;/** surviving share of line rate (CRC retransmits, collisions, throttling) */eff?:number;wifi?:{ssid:string;vlan:number};members?:{a:string;b:string;cable:string;aDev?:Device;bDev?:Device;speed?:number;eff?:number}[];channel?:number};
+export type Link={/** cassette-path evaluation (polarity, reach, loss) when the run crosses MPO cassettes */fiber?:FiberPathReport;id:string;cables:string[];a:Ep;b:Ep;up:boolean;reason:string;speed:number;stack:boolean;/** surviving share of line rate (CRC retransmits, collisions, throttling) */eff?:number;wifi?:{ssid:string;vlan:number};members?:{a:string;b:string;cable:string;aDev?:Device;bDev?:Device;speed?:number;eff?:number}[];channel?:number};
 export type MlagInfo={peer:string;domain:string;formed:boolean;primary:boolean;dualPrimary:boolean;peerLinkPorts:Set<string>;mlagPorts:Set<string>};
 export type Chan={dev:string;id:number;protocol:'LACP'|'PAgP'|'none';members:{port:string;state:'P'|'I'|'s'|'D'|'H';why?:string}[];layer:'L2'|'L3';up:boolean;peer?:string};
 export type L3If={key:string;dev:Device;name:string;kind:'nic'|'phys'|'sub'|'svi'|'loop'|'tun';port?:string;vlan?:number;ip?:string;mask?:string;mac:string;up:boolean;admin:boolean;speed:number;cost?:number;helper?:string[];method:'manual'|'DHCP'|'unset';vip?:boolean;/** VRF the interface belongs to (management = OOB mgmt0) — absent: global table */vrf?:string};
 export type StpState={role:StpPortRole['role'];state:StpPortRole['state'];cost:number;reason?:string};
 export type Adj={me:L3If;nbr:L3If;area:number;state:'FULL'|'2WAY';role:'DR'|'BDR'|'DROTHER'|'-';myRole:'DR'|'BDR'|'DROTHER'|'-';dr:string;bdr:string;priority:number};
 export type Vtep={peer:Device;vni:number;vlan:number;remoteVlan:number;src:string;dst:string;mtu:number};
-export type Ctx={/** control-plane CPU per device (storms) */cpu?:Map<string,{pct:number;pps:number;reason:string}>;/** MLAG pair state per member switch */mlag?:Map<string,MlagInfo>;/** VXLAN: per VTEP, the remote VTEPs sharing a VNI over a reachable underlay */vteps?:Map<string,Vtep[]>;b:Board;links:Link[];peer:Map<string,{link:Link;peer:Ep}>;stackPorts:Map<string,string[]>;ifs:Map<string,L3If[]>;macOwners:Map<string,L3If[]>;
+export type Ctx={/** cables of a run whose light goes nowhere (unpatched far position) → reason */deadRuns?:Map<string,string>;/** control-plane CPU per device (storms) */cpu?:Map<string,{pct:number;pps:number;reason:string}>;/** MLAG pair state per member switch */mlag?:Map<string,MlagInfo>;/** VXLAN: per VTEP, the remote VTEPs sharing a VNI over a reachable underlay */vteps?:Map<string,Vtep[]>;b:Board;links:Link[];peer:Map<string,{link:Link;peer:Ep}>;stackPorts:Map<string,string[]>;ifs:Map<string,L3If[]>;macOwners:Map<string,L3If[]>;
  stp:Map<string,StpState>;stpRes:StpResult;vlans:number[];adj:Map<string,Adj[]>;rid:Map<string,string>;rib:Map<string,RouteEntry[]>;bgpUp:Map<string,string[]>;topo:string;sig:string;errDisabled:Set<string>;channels:Chan[];memberUp:Map<string,boolean>;bgpInfo:Map<string,{peer:string;remoteAs:number;state:'Established'|'Active'|'Idle';peerRouterId:string;pfxRcd:number;pfxSent:number}[]>;pvidMismatch:{dev:string;port:string;native:number;peer:string;peerPort:string;peerNative:number}[];poe:PoeGrant[];phys:PhysIssue[];ribOverflow:Map<string,{limit:number;dropped:RouteEntry[]}>;stpOverflow:Map<string,number[]>};
 
 /** Interface name as IOS/host CLIs print it; faceplate names with prose fall back to Cisco-style names. */
@@ -206,8 +209,9 @@ function idx(b:Board):BoardIdx{let x=idxCache.get(b);if(x)return x;x={byEnd:new 
  idxCache.set(b,x);return x;}
 /** Per link (first cable id): the cassette path evaluation (polarity, mated pairs, loss vs budget). */
 export const fiberReports=new Map<string,FiberPathReport>();
+let deadRuns=new Map<string,string>();
 function buildLinks(b:Board){
- fiberReports.clear();physOut=[];errDisPhys=new Set();
+ fiberReports.clear();deadRuns=new Map();physOut=[];errDisPhys=new Set();
  const links:Link[]=[],seen=new Set<string>(),I=idx(b);
  for(const c of b.cables){
   if(seen.has(c.id))continue;
@@ -216,7 +220,7 @@ function buildLinks(b:Board){
   const isPatch=(e:{device:string})=>at(b,e.device)?.kind==='patch';
   if(isPatch(c.a)&&isPatch(c.b))continue; /* panel-to-panel runs (trunks) are walked from the devices at the ends */
   if([c.a,c.b].some(e=>isPatch(e)&&/^Mpo\d+$/.test(e.port))&&[c.a,c.b].some(e=>!isPatch(e)))continue; /* parallel optic → cassette rear: walked lane by lane from the LC side */
-  const crossed:{d:Device;kind:'cassette'|'lc'|'mpo'}[]=[];let remapped=false,bko:{lane:number;lanes:number}|undefined;
+  let deadWhy:string|undefined;const crossed:{d:Device;kind:'cassette'|'lc'|'mpo'}[]=[];let remapped=false,bko:{lane:number;lanes:number}|undefined;
   const starts=isPatch(c.a)?[c.b,c.a]:[c.a,c.b];
   for(const [si,start] of starts.entries()){
    let end=start,cur=c,lane:number|undefined,nearType:'A'|'B'|'C'|undefined,lastCas:ReturnType<typeof cassetteInfo>;
@@ -233,7 +237,7 @@ function buildLinks(b:Board){
     // A patch panel joins each adapter to its through-run partner (Fo1↔Fo2, Fo3↔Fo4 …), not to any other port.
     else{other=patchPartner(end.port)??ports(d).find(p=>p!==end.port);crossed.push({d,kind:'lc'});}
     const cand=I.byEnd.get(d.id+'|'+other),next=cand&&cand!==cur?cand:b.cables.find(x=>x!==cur&&((x.a.device===d.id&&x.a.port===other)||(x.b.device===d.id&&x.b.port===other)));
-    if(!next||segs.includes(next)){ok=false;break;}
+    if(!next||segs.includes(next)){if(!next&&ci&&other)deadWhy=remapped?`no light at the far end: the Type-${trunkType(cur)} trunk on Type-${ci.type} cassettes mirrors the fibre order, so the signal arrives on ${d.name} ${other}, where nothing is patched`:`the light path continues on ${d.name} ${other}, where nothing is patched`;ok=false;break;}
     segs.push(next);cur=next;end=next.a.device===d.id&&next.a.port===other?next.b:next.a;
    }
    if(!ok)break;
@@ -241,6 +245,7 @@ function buildLinks(b:Board){
   const spd=(e:Ep)=>{const m=/^(.+)\/(\d)$/.exec(e.port);const lr=m?LANE_RATE.get(e.dev.id+'|'+m[1]):undefined;return lr?lr*1000:portSpeed(e.dev,e.port);};
   const fiberRep=crossed.some(x=>x.kind==='cassette')&&ends.length===2?evaluatePath(b,segs,crossed,Math.min(spd(ends[0]),spd(ends[1])),remapped,bko):undefined;
   if(bko&&bko.lanes&&bko.lane>bko.lanes){segs.forEach(x=>{if(x!==segs[segs.length-1])seen.add(x.id);});continue;} /* dark LC: no fibre behind it */
+  if(!ok&&deadWhy)for(const x of segs)deadRuns.set(x.id,deadWhy);
   segs.forEach(s=>seen.add(s.id));
   if(!ok||ends.length<2)continue;
   const det=segs.map(s=>linkDetail(b,s)),bad=det.find(x=>!x.up),hw=hwDown(ends[0].dev,ends[0].port)||hwDown(ends[1].dev,ends[1].port);
@@ -248,7 +253,7 @@ function buildLinks(b:Board){
   const bo=c.type?BREAKOUT[c.type]:undefined,head=bo?breakoutHead(b,c):undefined;
   if(bo&&head){const lane=`${head.port}/${c.lane??1}`;for(const e of ends)if(e.dev.id===head.device&&e.port===head.port)e.port=lane;}
   if(fiberRep)fiberReports.set(c.id,fiberRep);
-  links.push({id:c.id,cables:segs.map(s=>s.id),a:ends[0],b:ends[1],up:!bad&&!hw&&!fiberRep?.reason,reason:hw||(bad?bad.reason:fiberRep?.reason?fiberRep.reason:fiberRep&&fiberRep.marginDb<0.5?`${det[0].reason} Low optical margin through the cassettes (${fiberRep.marginDb} dB).`:det[0].reason),...(fiberRep&&!fiberRep.reason&&fiberRep.marginDb<0.5?{eff:0.97}:{}),speed:bo?bo.legRate*1000:bko?Math.min(spd(ends[0]),spd(ends[1])):Math.min(portSpeed(ends[0].dev,ends[0].port),portSpeed(ends[1].dev,ends[1].port)),stack:false});
+  links.push({...(fiberRep?{fiber:fiberRep}:{}),id:c.id,cables:segs.map(s=>s.id),a:ends[0],b:ends[1],up:!bad&&!hw&&!fiberRep?.reason,reason:hw||(bad?bad.reason:fiberRep?.reason?fiberRep.reason:fiberRep&&fiberRep.marginDb<0.5?`${det[0].reason} Low optical margin through the cassettes (${fiberRep.marginDb} dB).`:det[0].reason),...(fiberRep&&!fiberRep.reason&&fiberRep.marginDb<0.5?{eff:0.97}:{}),speed:bo?bo.legRate*1000:bko?Math.min(spd(ends[0]),spd(ends[1])):Math.min(portSpeed(ends[0].dev,ends[0].port),portSpeed(ends[1].dev,ends[1].port)),stack:false});
  }
  // copper: category/length auto-negotiation (down-shift; >100 m no link)
  const cabById=new Map(b.cables.map(x=>[x.id,x] as [string,typeof x]));for(const l of links){if(l.cables.length!==1)continue;const cb=cabById.get(l.cables[0]);if(!cb||cb.media!=='copper')continue;const ea=at(b,cb.a.device),eb=at(b,cb.b.device);if(typeof (cb as {lengthM?:number}).lengthM!=='number'&&ea?.site&&eb?.site&&ea.site!==eb.site)continue; /* world map distance between sites is not a cable length (provider circuit) */
@@ -373,16 +378,23 @@ function buildIfs(b:Board,peer:Ctx['peer']){
 }
 /** Stack neighbours: the legacy backplane flag plus StackWise/Virtual-Chassis stacking cables with carrier. */
 /** StackWise Virtual (Catalyst 9500/9400): two chassis in one SVL domain joined by up SVL links form one logical switch. */
-export type SvlCfg={domain:number|string;links:string[];dad?:string[];priority?:number;switchNumber?:number;recoveryExclude?:string[];/** enhanced-PAgP dual-active detection over these trusted channel-group ids */pagp?:{trust?:number[]};/** stay in recovery after the SVL heals until a manual reload */recoveryReloadDisable?:boolean};
+export type SvlCfg={domain:number|string;/** effective switch number (the CLI writes it when the renumber reload happens) */links:string[];dad?:string[];priority?:number;switchNumber?:number;recoveryExclude?:string[];/** enhanced-PAgP dual-active detection over these trusted channel-group ids */pagp?:{trust?:number[]};/** stay in recovery after the SVL heals until a manual reload */recoveryReloadDisable?:boolean};
 /** chassis that entered recovery with recovery-reload disabled: they stay shut until reloaded (power cycle) */
-const svlLatch=new Set<string>();
+const svlLatch=new Map<string,number|undefined>(); /* device → bootedAt when it entered recovery */
+const bootOf=(d:Device)=>(d.net as {bootedAt?:number}|undefined)?.bootedAt;
 export const svlOf=(d:Device)=>(d.net as {svl?:SvlCfg}|undefined)?.svl;
 export function svlState(b:Board,d:Device):{peer?:Device;formed:boolean;role:'active'|'standby'|'standalone';dualActive?:boolean;recovery?:boolean;reason:string}{
  const me=svlOf(d);if(!me?.links?.length||d.kind!=='switch')return {formed:false,role:'standalone',reason:'StackWise Virtual not configured'};
  if(!deviceOnline(d)){svlLatch.delete(d.id);return {formed:false,role:'standalone',reason:'powered off'};}
+ if(svlLatch.has(d.id)&&svlLatch.get(d.id)!==bootOf(d))svlLatch.delete(d.id); /* a CLI reload (new bootedAt) clears recovery */
  const peer=b.devices.find(x=>x.id!==d.id&&x.kind==='switch'&&String(svlOf(x)?.domain)===String(me.domain));if(!peer)return {formed:false,role:'standalone',reason:`no peer in SVL domain ${me.domain}`};
  const pr=(x:Device)=>svlOf(x)?.priority??1,first=pr(d)!==pr(peer)?pr(d)>pr(peer):macFor(d.id,'bridge')<macFor(peer.id,'bridge');
  if(!deviceOnline(peer))return {peer,formed:false,role:'active',reason:`peer ${peer.name} is down — running as a single chassis`};
+ // SVL configuration only takes effect after `write memory` + reload on BOTH chassis (CLI sets svlPendingReload until then)
+ const pend=(x:Device)=>!!((x.net as {svlPendingReload?:boolean}|undefined)?.svlPendingReload);
+ if(pend(d)||pend(peer)){const who=[d,peer].filter(pend).map(x=>x.name).join(' and ');return {formed:false,role:'standalone',peer,reason:`StackWise Virtual configured but not active yet: ${who} must save the configuration and reload`};}
+ // the two chassis must have different switch numbers (switch 1 renumber 2 + reload on one of them)
+ if((me.switchNumber??1)===(svlOf(peer)!.switchNumber??1))return {peer,formed:false,role:'standalone',reason:`switch number conflict: both chassis are switch ${me.switchNumber??1} — renumber one (switch ${me.switchNumber??1} renumber 2) and reload it`};
  const between=(ports:string[]|undefined,peerPorts:string[]|undefined)=>b.cables.some(c=>{const e=c.a.device===d.id?[c.a,c.b]:c.b.device===d.id?[c.b,c.a]:undefined;return !!e&&e[1].device===peer.id&&(ports??[]).includes(e[0].port)&&(peerPorts??[]).includes(e[1].port)&&linkDetail(b,c).up&&!d.disabled.includes(e[0].port)&&!peer.disabled.includes(e[1].port);});
  const healed=between(me.links,svlOf(peer)!.links);
  if(healed&&svlLatch.has(d.id))return {peer,formed:false,role:'standby',recovery:true,reason:'SVL restored, but recovery reload is disabled: this chassis stays in recovery mode until it is reloaded manually'};
@@ -395,7 +407,7 @@ export function svlState(b:Board,d:Device):{peer?:Device;formed:boolean;role:'ac
  // SVL lost while both chassis run: fast-hello DAD tells the old standby to go into recovery mode (all non-excluded ports shut);
  // without DAD both stay active with the same identity (dual-active)
  const fh=between(me.dad,svlOf(peer)!.dad);
- if(fh||pagpDad){const how=fh?'fast-hello':'enhanced PAgP';if(!first&&me.recoveryReloadDisable)svlLatch.add(d.id);
+ if(fh||pagpDad){const how=fh?'fast-hello':'enhanced PAgP';if(!first&&me.recoveryReloadDisable)svlLatch.set(d.id,bootOf(d));
   return {peer,formed:false,role:first?'active':'standby',recovery:!first,reason:first?`SVL down: dual-active detected via ${how}, ${peer.name} is in recovery mode`:`SVL down: dual-active detected via ${how} — this chassis is in recovery mode (all non-excluded ports shut down)`};}
  return {peer,formed:false,role:'active',dualActive:true,reason:'SVL down and no dual-active detection link: both chassis are active (dual-active) — MEC partners see two different switches'};}
 export function stackPeers(b:Board,d:Device):Device[]{const I=idx(b);if(d.kind!=='switch'||!deviceOnline(d))return [];const out:Device[]=[];
@@ -865,6 +877,9 @@ function bundleChannels(links:Link[]):{channels:Chan[];memberUp:Map<string,boole
 const memo=new Map<string,Ctx>();
 /** Stack member numbers (1 = active): members ordered by bridge MAC, like the StackWise election default. */
 function stackNumbers(b:Board):Map<string,number>{const out=new Map<string,number>(),done=new Set<string>();
+ // StackWise Virtual: each chassis keeps its own configured switch number (after the reload that applies it), paired or not
+ for(const d of b.devices){const sv=svlOf(d);if(d.kind!=='switch'||!sv?.links?.length)continue;done.add(d.id);out.set(d.id,sv.switchNumber??1);
+  const st=svlState(b,d);if(st.formed&&st.peer){const act=st.role==='active'?d:st.peer;STACK_MASTER.set(d.id,act.id);}}
  for(const d of b.devices){if(d.kind!=='switch'||done.has(d.id))continue;const ms=[d,...backplaneClosure(b,d)];ms.forEach(m=>done.add(m.id));if(ms.length<2)continue;
   ms.sort((x,y)=>macFor(x.id,'bridge')<macFor(y.id,'bridge')?-1:1).forEach((m,i)=>{out.set(m.id,i+1);STACK_MASTER.set(m.id,ms[0].id);});}
  return out;}
@@ -892,13 +907,33 @@ export type StackInfo={id:string;members:{device:string;number:number;role:'acti
 export function stackOf(b:Board,deviceId:string):StackInfo|undefined{const d=at(b,deviceId);if(!d||d.kind!=='switch')return;const ms=[d,...backplaneClosure(b,d)];if(ms.length<2)return;
  const nums=stackNumbers(b);const ord=[...ms].sort((x,y)=>(nums.get(x.id)??0)-(nums.get(y.id)??0));
  const cables=b.cables.filter(c=>c.type==='stack-cable'&&ms.some(m=>m.id===c.a.device)&&linkDetail(b,c).up).length,bp=ms.some(m=>m.stackBackplane);
- return {id:ord[0].id,members:ord.map((m,i)=>({device:m.id,number:nums.get(m.id)??i+1,role:i===0?'active':i===1?'standby':'member'})),ring:cables>=ms.length&&ms.length>2?'full':cables>=ms.length-1&&cables?'half':'none',via:cables&&bp?'mixed':cables?'cable':'backplane'};}
+ const svlRole=(m:Device)=>{const st=svlOf(m)?.links?.length?svlState(b,m):undefined;return st?.formed?st.role:undefined;}; /* SVL: active by priority, not by number */
+ const act=ord.find(m=>svlRole(m)==='active')??ord[0];
+ return {id:act.id,members:ord.map((m,i)=>({device:m.id,number:nums.get(m.id)??i+1,role:svlRole(m)==='active'||(!svlRole(m)&&i===0)?'active':svlRole(m)==='standby'||(!svlRole(m)&&i===1)?'standby':'member'})),ring:cables>=ms.length&&ms.length>2?'full':cables>=ms.length-1&&cables?'half':'none',via:cables&&bp?'mixed':cables?'cable':'backplane'};}
 /** Stack member number (1-based) of a switch, or 1 when standalone — the leading digit of its port names (Gi2/0/1). */
-export function stackMemberNumber(b:Board,deviceId:string):number{return stackOf(b,deviceId)?.members.find(m=>m.device===deviceId)?.number??1;}
+export function stackMemberNumber(b:Board,deviceId:string):number{{const d=at(b,deviceId);const sv=d?svlOf(d):undefined;if(sv?.links?.length)return sv.switchNumber??1;}return stackOf(b,deviceId)?.members.find(m=>m.device===deviceId)?.number??1;}
+/* Multi-hop runs: the engine's verdict for the whole run (through LC panels, cassettes and MPO trunks) is what every cable of the
+   run reports. Disabled while a context is being built (the build itself evaluates the raw cables). */
+let BUILDING=0;
+const runIndex=new WeakMap<Ctx,Map<string,Link[]>>();
+const hookRev=new WeakMap<readonly unknown[],{devices:readonly unknown[];sig:string;c:Ctx}>();
+/** context for the hook, cached per board revision (arrays identity + a cheap signature of what in-place edits change) */
+const hookCtx=(b:Board):Ctx=>{const sig=b.devices.map(d=>(d.power?1:0)+d.disabled.join(',')+(d.hw?JSON.stringify(d.hw):'')).join('|')+((b as {fiberGrade?:string}).fiberGrade??'')+b.cables.map(c=>`${(c as {polarity?:string}).polarity??''}${(c as {cordPolarity?:string}).cordPolarity??''}${c.lengthM??''}`).join(',');
+ const h=hookRev.get(b.cables);if(h&&h.devices===b.devices&&h.sig===sig)return h.c;const c=buildCtx(b);hookRev.set(b.cables,{devices:b.devices,sig,c});return c;};
+const runsOf=(c:Ctx,id:string)=>{let m=runIndex.get(c);if(!m){m=new Map();for(const l of c.links)if(l.cables.length>1||l.fiber)for(const x of l.cables)m.set(x,[...(m.get(x)??[]),l]);runIndex.set(c,m);}return m.get(id);};
+setFibrePathHook((b,cb)=>{if(BUILDING)return;const pa=b.devices.find(d=>d.id===cb.a.device),pb=b.devices.find(d=>d.id===cb.b.device);if(pa?.kind!=='patch'&&pb?.kind!=='patch')return;
+ const cx=hookCtx(b),ls=runsOf(cx,cb.id);if(!ls?.length){const why=cx.deadRuns?.get(cb.id);return {up:false,reason:why??'run is incomplete: the light path through the panel does not reach an active port at both ends',dark:true};}
+ const up=ls.find(l=>l.up);if(up){const f=up.fiber;return {up:true,reason:f&&f.marginDb<0.5?`Low optical margin through the cassettes (${f.marginDb} dB): CRC errors.`:'',lossDb:f?.lossDb,crc:!!f&&f.marginDb<0.5};}
+ const l=ls[0];return {up:false,reason:l.reason,lossDb:l.fiber?.lossDb,dark:!!l.fiber&&(!l.fiber.polarityOk||/exceeds|dark|pair-wise/.test(l.reason))};});
+/** Ordered cables and terminal ends of the multi-hop run through a cable (trace card). */
+export function fibreRunOf(b:Board,cableId:string):{cables:string[];ends:[{device:string;port:string},{device:string;port:string}]}|undefined{const l=runsOf(buildCtx(b),cableId)?.[0];if(!l)return;
+ const strip=(p:string)=>p.replace(/\/\d$/,'');return {cables:l.cables,ends:[{device:l.a.dev.id,port:strip(l.a.port)},{device:l.b.dev.id,port:strip(l.b.port)}]};}
 export function buildCtx(b:Board):Ctx{return withBoardCache(b,()=>scopeMemo(b,'net:ctx',()=>{const r=dtpResolve(b);return buildCtxRaw(r);}));} /* DTP: dynamic ports take their negotiated mode first */ /* one build per board per scope: the signature JSON is the expensive part */
 function buildCtxRaw(b:Board):Ctx{
+ BUILDING++;try{return buildCtxInner(b);}finally{BUILDING--;}}
+function buildCtxInner(b:Board):Ctx{
  useLanes(b);STACK_MASTER=new Map();STACK_NO=stackNumbers(b);
- const sig=specVersion()+'|'+JSON.stringify(b)+(haLast.size?'|ha:'+JSON.stringify([...haLast]):'')+(svlLatch.size?'|svl:'+[...svlLatch].join(','):''); /* HA election without preempt depends on who was active before */const hit=memo.get(sig);if(hit&&hit.b===b)return hit;if(hit){hit.b=b;return hit;}
+ const sig=specVersion()+'|'+JSON.stringify(b)+(haLast.size?'|ha:'+JSON.stringify([...haLast]):'')+(svlLatch.size?'|svl:'+[...svlLatch.keys()].join(','):''); /* HA election without preempt depends on who was active before */const hit=memo.get(sig);if(hit&&hit.b===b)return hit;if(hit){hit.b=b;return hit;}
  const links=buildLinks(b),peer=new Map<string,{link:Link;peer:Ep}>(),stackPorts=new Map<string,string[]>(),errDisabled=new Set<string>();
  const {channels,memberUp,mlag}=bundleChannels(links);
  // BPDU guard: a guarded port that hears BPDUs from a switch port goes err-disabled.
@@ -913,7 +948,7 @@ for(const list of ifs.values())for(const i of list)if(i.mac)macOwners.set(i.mac,
  const s=buildStp(b,links);
  // a gateway's LAN is a bridge that includes its radios: the LAN interface is up while Wi-Fi clients are associated
  for(const l of links)if(l.wifi&&l.b.dev.kind!=='ap'){const t=gwIfFor({ifs} as Ctx,l.b.dev,l.wifi.vlan);if(t)t.up=true;}
- const c:Ctx={mlag,b,links,peer,stackPorts,ifs,macOwners,stp:s.stp,stpRes:s.res,vlans:s.vlans,adj:new Map(),rid:new Map(),rib:new Map(),bgpUp:new Map(),topo:'',sig,errDisabled,channels,memberUp,bgpInfo:new Map(),pvidMismatch:[],poe:poeCache.get(b)??[],phys:physCache.get(b)??[],ribOverflow:new Map(),stpOverflow:stpOverflowOut};
+ const c:Ctx={deadRuns,mlag,b,links,peer,stackPorts,ifs,macOwners,stp:s.stp,stpRes:s.res,vlans:s.vlans,adj:new Map(),rid:new Map(),rib:new Map(),bgpUp:new Map(),topo:'',sig,errDisabled,channels,memberUp,bgpInfo:new Map(),pvidMismatch:[],poe:poeCache.get(b)??[],phys:physCache.get(b)??[],ribOverflow:new Map(),stpOverflow:stpOverflowOut};
  for(const l of links){if(l.stack||!l.up)continue;const [x,y]=[l.a,l.b];if(x.dev.kind!=='switch'||y.dev.kind!=='switch'||!isL2Port(x.dev,x.port)||!isL2Port(y.dev,y.port))continue;const px=portProfile(x.dev,x.port),py=portProfile(y.dev,y.port);if(px.mode==='trunk'&&py.mode==='trunk'&&nativeOf(x.dev,x.port)!==nativeOf(y.dev,y.port))c.pvidMismatch.push({dev:x.dev.id,port:x.port,native:nativeOf(x.dev,x.port),peer:y.dev.id,peerPort:y.port,peerNative:nativeOf(y.dev,y.port)});}
  // PVST+ detects the mismatch from the SSTP BPDU's PVID TLV and blocks the port in both VLANs (%SPANTREE-2-RECV_PVID_ERR) instead of leaking frames
  for(const m of c.pvidMismatch){for(const [dv,pt] of [[m.dev,m.port],[m.peer,m.peerPort]] as const){const d=at(b,dv);if(!d||(d.net?.stp as {mode?:string}|undefined)?.mode==='mst')continue;

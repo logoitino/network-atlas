@@ -15,7 +15,7 @@ export type Kind=keyof typeof catalog;
 export type Device={/** Mounted vertically in the rack's side channel (0U: rack PDUs, vertical cable managers); left = feed A, right = feed B. */zeroU?:{side:'left'|'right'};/** Desktop unit standing on a rack shelf: the rack units it takes above the shelf tray (set by placeOnShelf). */shelfU?:number;id:string;kind:Kind;name:string;x:number;y:number;power:boolean;vlan:number;rack:string;unit:number;disabled:string[];portProfiles?:Record<string,PortProfile>;reference?:Reference;optics?:Record<string,OpticKind>;psus?:[boolean,boolean];pulledFan?:number;stackOn?:string;stackBackplane?:boolean;yaw?:number;modelKey?:ApplianceModel;net?:NetConfig;/** Fan/PSU airflow override (default front-to-back = port-side intake). */airflow?:'front-to-back'|'back-to-front';/** Field-replaceable unit state (PSU/fan/module bays, ID beacon). Missing entries = installed and healthy. */hw?:HwState;site?:string;zone?:string};
 /** airflow: module direction (port-side intake/exhaust); absent = matches the mounting. */
 export type ModuleAirflowDir='port-side-intake'|'port-side-exhaust';
-export type HwState={psus?:{slot:number;installed:boolean;failed?:boolean;model?:string;airflow?:ModuleAirflowDir;/** No powered cord on this PSU's inlet (derived from serviceCables by syncPowerFeeds). */unfed?:boolean}[];fans?:{slot:number;installed:boolean;failed?:boolean;airflow?:ModuleAirflowDir}[];modules?:{slot:string;model?:string;installed:boolean}[];beacon?:boolean};
+export type HwState={psus?:{slot:number;installed:boolean;failed?:boolean;model?:string;airflow?:ModuleAirflowDir;/** No powered cord on this PSU's inlet (derived from serviceCables by syncPowerFeeds). */unfed?:boolean}[];fans?:{slot:number;installed:boolean;failed?:boolean;airflow?:ModuleAirflowDir}[];modules?:{slot:string;model?:string;installed:boolean}[];beacon?:boolean;/** Fibre enclosure: cassette polarity type (TIA-568.3-D) and kind (pair-wise 12-fibre, or MPO → 4/8 × LC breakout for parallel optics). */cassetteType?:'A'|'B'|'C';cassetteKind?:'pairwise'|'breakout-4xLC'|'breakout-8xLC'};
 /** `standard` defaults to 19-inch EIA; 'orv3' is a 21-inch Open Rack V3 bay counted in 48 mm OpenU. */
 export type Rack={id:string;name:string;units:number;standard?:RackStandard;/** Floor-plan row letter (default 'A'); rows alternate facing so fronts share a cold aisle. */row?:string;/** Blanking panels in empty U (default true). */blanking?:boolean;site?:string;zone?:string;
  /** Cabinet external depth in mm (from the DC cabinet model). */depthMm?:number;
@@ -32,7 +32,7 @@ export type SiteZoneKind='room'|'office'|'closet'|'idf'|'mdf'|'lobby'|'hall'|'ro
 export type SiteZone={id:string;name:string;kind:SiteZoneKind;x:number;y:number;w:number;h:number;floor?:number};
 export type Site={id:string;name:string;kind:SiteKind;x:number;y:number;w:number;h:number;color?:string;address?:string;notes?:string;floors?:number;zones?:SiteZone[];/** Data-center construction model (halls, power, cooling, structured cabling) — see src/dc. */dc?:Record<string,unknown>};
 export const SITE_KINDS:SiteKind[]=['home','small-business','commercial','enterprise','branch','campus','datacenter','isp'];
-export type Board={version:1;devices:Device[];racks:Rack[];cables:Cable[];/** Console cables and power cords (service plane; see service.ts). */serviceCables?:Cable[];project?:Project;sites?:Site[]};
+export type Board={version:1;devices:Device[];racks:Rack[];cables:Cable[];/** Console cables and power cords (service plane; see service.ts). */serviceCables?:Cable[];project?:Project;sites?:Site[];/** Fibre loss design grade: TIA-568.3-D maxima, vendor standard grade, or vendor low-loss (default). */fiberGrade?:'tia-max'|'standard'|'low-loss'};
 export const blank=():Board=>({version:1,devices:[],racks:[],cables:[]});
 /** Simulated slots: per-model for Meta/OCP gear (all QSFP cages are `Fo` lanes), else per kind. */
 export const modelPorts=(modelKey:string|undefined):readonly string[]|undefined=>!modelKey?undefined:Object.hasOwn(META_SLOTS,modelKey)?META_SLOTS[modelKey]:Object.hasOwn(MODEL_SLOTS,modelKey)?MODEL_SLOTS[modelKey]:undefined;
@@ -155,6 +155,8 @@ function parseHw(v:unknown,dev:string):HwState{
  const fs=arr(h.fans);if(fs)out.fans=fs.map(p=>{if(!p||!int(p.slot,1,16)||typeof p.installed!=='boolean'||(p.failed!==undefined&&typeof p.failed!=='boolean'))bad();return {slot:p.slot as number,installed:p.installed as boolean,...(p.failed?{failed:true}:{}),...af(p.airflow)};});
  const ms=arr(h.modules);if(ms)out.modules=ms.map(p=>{if(!p||typeof p.slot!=='string'||!/^[A-Za-z0-9 -]{1,12}$/.test(p.slot)||typeof p.installed!=='boolean')bad();const m=model(p.model);return {slot:p.slot as string,installed:p.installed as boolean,...(m?{model:m}:{})};});
  if(h.beacon!==undefined){if(typeof h.beacon!=='boolean')bad();if(h.beacon)out.beacon=true;}
+ if(h.cassetteType!==undefined){if(h.cassetteType!=='A'&&h.cassetteType!=='B'&&h.cassetteType!=='C')bad();out.cassetteType=h.cassetteType as 'A'|'B'|'C';}
+ if(h.cassetteKind!==undefined){if(h.cassetteKind!=='pairwise'&&h.cassetteKind!=='breakout-4xLC'&&h.cassetteKind!=='breakout-8xLC')bad();out.cassetteKind=h.cassetteKind as 'pairwise'|'breakout-4xLC'|'breakout-8xLC';}
  return out;
 }
 export function parseBoard(raw:string):Board{
@@ -220,6 +222,7 @@ export function parseBoard(raw:string):Board{
   b.sites=sites;for(const d of b.devices)if(d.site&&!sid.has(d.site))delete d.site;for(const r of b.racks)if(r.site&&!sid.has(r.site))delete r.site;}
  if(j.project&&typeof j.project==='object'&&!Array.isArray(j.project)){const pr:Project={};for(const k of ['company','site','author','revision','notes','currency'] as const){const v=j.project[k];if(typeof v==='string')pr[k]=v.slice(0,k==='notes'?4000:120);}if(j.project.prices&&typeof j.project.prices==='object'){const pc:Record<string,number>={};for(const [k,v] of Object.entries(j.project.prices).slice(0,500))if(typeof v==='number'&&Number.isFinite(v)&&v>=0&&v<1e8)pc[k.slice(0,80)]=v;pr.prices=pc;}b.project=pr;}
 
+ if(j.fiberGrade!==undefined){if(j.fiberGrade==='tia-max'||j.fiberGrade==='standard'||j.fiberGrade==='low-loss')b.fiberGrade=j.fiberGrade;else fail('Invalid fibre design grade (tia-max, standard or low-loss).');}
  // Injected faults (Failure lab): lenient — an entry whose snapshot does not validate as devices/cables is dropped
  if(Array.isArray(j.netFaults)){const out:unknown[]=[];
   for(const f of j.netFaults.slice(0,50)){try{if(!f||typeof f.id!=='string'||f.id.length>200||typeof f.cause!=='string'||!/^[a-z-]{2,40}$/.test(f.cause)||!f.target||typeof f.target!=='object'||!f.snap||typeof f.snap!=='object')continue;

@@ -11,11 +11,16 @@ const GAP=40,ROW_GAP=90,BLOCK_GAP=70;
 const ENDPOINT=new Set(['workstation','ap','phone']);
 type Box={id:string;w:number;h:number};
 const sizeCache=new WeakMap<Device,{w:number;h:number}>();
-/** Footprint for layout: the faceplate plus the name label the 2D map draws above its top-left corner
-    (≈7 px per character starting 20 px in, 22 px tall), padded symmetrically so the centre stays the device centre. */
-export const labelBox=(d:Device)=>{const s=panelSpec(d);return {x:d.x-s.w/2+20,y:d.y-s.h/2-24,w:d.name.length*7+8,h:18};};
+/* Rendered label metrics (Builder.tsx + builder-workflow.css at 100 % zoom): a role badge (r 9) at the faceplate's top-left
+   corner, then text starting 20 px in, baseline 8 px above the faceplate: "● NAME" in 600 11px system-ui, then two spaces and
+   the view sub-line ("Front" / "Ports (back of unit)" …) in 500 9.5px. Glyph widths are system-ui averages per class. */
+const glyphW=(ch:string,px:number,bold:boolean)=>{const k=/[A-Z0-9#@%&MW]/.test(ch)?(/[MW@%]/.test(ch)?.9:.66):/[a-z]/.test(ch)?(/[mw]/.test(ch)?.8:/[iljtf]/.test(ch)?.3:.55):/[ .,:;'|!]/.test(ch)?.28:/[-–·()\/]/.test(ch)?.36:ch==='●'?.62:.6;return k*px*(bold?1.05:1);};
+export const textW=(t:string,px:number,bold=false)=>[...t].reduce((a,c)=>a+glyphW(c,px,bold),0);
+/** Box of the device's label on the 2D map (badge + name + sub-line), in board coordinates. */
+export const labelBox=(d:Device)=>{const s=panelSpec(d),name=textW(`● ${d.name}`,11,true),sub=textW(`  ${s.view??''}`,9.5);
+ return {x:d.x-s.w/2-2,y:d.y-s.h/2-8-13,w:Math.ceil(22+name+sub+4),h:17};};
 let compact=false;const compactCache=new WeakMap<Device,{w:number;h:number}>();
-const size=(d:Device)=>{const c=compact?compactCache:sizeCache;let z=c.get(d);if(!z){const s=panelSpec(d);z=compact?{w:Math.ceil(s.w),h:Math.ceil(s.h)}:{w:Math.ceil(Math.max(s.w,2*(d.name.length*7+28)-s.w)),h:Math.ceil(s.h+52)};c.set(d,z);}return z;};
+const size=(d:Device)=>{const c=compact?compactCache:sizeCache;let z=c.get(d);if(!z){const s=panelSpec(d);z=compact?{w:Math.ceil(s.w),h:Math.ceil(s.h)}:{w:Math.ceil(Math.max(s.w,2*labelBox(d).w-s.w-4)),h:Math.ceil(s.h+52)};c.set(d,z);}return z;};
 export type Row='isp'|'edge'|'core'|'dist'|'server'|'access';
 
 export function layoutBoard(b:Board):Board{

@@ -1,3 +1,4 @@
+import {partDragGate} from './poses';
 import {applySwapPose,resetSwapPoses,swapPartAt,swapTargets,worldPerMetre,type SwapPart,type SwapPose} from './chassis';
 import {useEffect,useMemo,useRef,useState} from 'react';
 import * as T from 'three';
@@ -64,9 +65,12 @@ export function ChassisViewer({board,device,onPatch,initialDisassemble=0,onCompo
   let down:[number,number]|null=null;
   // Part drag: project the pointer travel onto the part's insertion axis (screen space) and report metres.
   let drag:{part:SwapPart;slot:string;x:number;y:number;sx:number;sy:number;pxPerM:number}|null=null;
+  // A press on a part only arms a drag (press-and-hold, then move along the insertion axis); otherwise the gesture orbits.
+  let pend:({part:SwapPart;slot:string;x:number;y:number;sx:number;sy:number;pxPerM:number}&{t0:number;open:boolean;pid:number})|null=null;
   const ndc=(e:PointerEvent)=>{const r=renderer.domElement.getBoundingClientRect();return new T.Vector2(((e.clientX-r.left)/r.width)*2-1,1-((e.clientY-r.top)/r.height)*2);};
   const toPx=(v:T.Vector3)=>{const p=v.clone().project(camera),r=renderer.domElement.getBoundingClientRect();return new T.Vector2((p.x+1)/2*r.width,(1-p.y)/2*r.height);};
   const onMove=(e:PointerEvent)=>{
+   if(pend){const g=partDragGate(pend,performance.now(),e.clientX,e.clientY);if(g==='orbit')pend=null;else if(g==='drag'){drag=pend;pend=null;controls.enabled=false;renderer.domElement.setPointerCapture?.(e.pointerId);}else return;}
    if(drag){const dx=e.clientX-drag.x,dy=e.clientY-drag.y,dm=(dx*drag.sx+dy*drag.sy)/drag.pxPerM;dragCb.current?.(device.id,drag.part,drag.slot,Math.round(dm*1000)/1000);return;}
    const o=compAt(e);fit(hover,o);
    // port hover: the socket bore (userData.socket) or its port group (userData.slot)
@@ -78,9 +82,11 @@ export function ChassisViewer({board,device,onPatch,initialDisassemble=0,onCompo
    if(!dragCb.current)return;ray.setFromCamera(ndc(e),camera);
    for(const h of ray.intersectObject(group,true)){const sp=swapPartAt(h.object);if(!sp)continue;const {axis}=swapTargets(group,sp.part,sp.slot),k=worldPerMetre(group);
     const a=toPx(h.point),b=toPx(h.point.clone().addScaledVector(axis,k*.1)),d=b.clone().sub(a),len=d.length();if(len<1)break;
-    drag={...sp,x:e.clientX,y:e.clientY,sx:d.x/len,sy:d.y/len,pxPerM:len/.1};controls.enabled=false;renderer.domElement.setPointerCapture?.(e.pointerId);break;}
+    const sp0=swapRef.current,open=Boolean(sp0&&sp0.part===sp.part&&String(sp0.slot)===String(sp.slot));
+    pend={...sp,x:e.clientX,y:e.clientY,sx:d.x/len,sy:d.y/len,pxPerM:len/.1,t0:performance.now(),open,pid:e.pointerId};
+    if(open){drag=pend;pend=null;controls.enabled=false;renderer.domElement.setPointerCapture?.(e.pointerId);}break;}
   };
-  const onUp=(e:PointerEvent)=>{if(drag){drag=null;controls.enabled=true;down=null;return;}if(!down||Math.hypot(e.clientX-down[0],e.clientY-down[1])>5){down=null;return;}down=null;const o=compAt(e);if(o)compCb.current?.(device.id,String(o.userData.component));};
+  const onUp=(e:PointerEvent)=>{pend=null;if(drag){drag=null;controls.enabled=true;down=null;return;}if(!down||Math.hypot(e.clientX-down[0],e.clientY-down[1])>5){down=null;return;}down=null;const o=compAt(e);if(o)compCb.current?.(device.id,String(o.userData.component));};
   renderer.domElement.addEventListener('pointermove',onMove);renderer.domElement.addEventListener('pointerdown',onDown);renderer.domElement.addEventListener('pointerup',onUp);
   let frame=0;
   const animate=()=>{const now=performance.now();

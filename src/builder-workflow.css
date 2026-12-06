@@ -1274,3 +1274,23 @@ svg.builder-diagram.is-panning{background:transparent!important}
 .builder-diagram .dc-trace-overlay .cable-route{fill:none;stroke:#f59e0b;stroke-width:4px;stroke-dasharray:10 6;animation:trace-march 1.2s linear infinite;filter:drop-shadow(0 0 3px rgba(250,204,21,.9));vector-effect:non-scaling-stroke}
 .builder-diagram .dc-trace-overlay .cable-route.walk-cable{stroke:#2563eb}
 @media (prefers-reduced-motion:reduce){.builder-diagram .dc-trace-overlay .cable-route{animation:none}}
+/* v30 QA: walkthrough docks bottom-right (the Live guide's spot — hidden during a walkthrough), clear of the legend */
+.dnd-walk{left:auto;right:12px;bottom:12px}
+.dnd-walk footer button.skip{border:0;background:none;color:#64748b;text-decoration:underline;font-weight:500}
+/* 3D carry card sits low-centre, clear of the 3D toolbar */
+.dnd-carry3d-card{top:auto;bottom:118px}
+.dnd-cable-order .row{display:flex;gap:5px}.dnd-cable-order .row input{width:90px}
+.dnd-cable-order .row{display:flex;gap:5px}.dnd-cable-order .row input{width:90px}
+.dnd-cassette{display:grid;gap:4px;margin:6px 0;padding:7px 8px;border:1px solid #dbe3ea;border-radius:8px;background:#f8fafc;font-size:12px;color:#0f172a}
+.dnd-cassette label{display:grid;gap:2px;font-weight:600;color:#334155}
+/* v30 QA #14: hands-on fibre scope */
+.dnd-scope{display:grid;grid-template-columns:132px 1fr;gap:10px;align-items:center;margin:6px 0}
+.dnd-scope .face{width:132px;height:132px}
+.dnd-scope .bg{fill:#0b1220}.dnd-scope .ferrule{fill:#d6c79a;opacity:.9}.dnd-scope .zone-c{fill:none;stroke:#94a3b8;stroke-dasharray:2 2;stroke-width:.6}.dnd-scope .zone-b{fill:none;stroke:#cbd5e1;stroke-width:.6}
+.dnd-scope .core{fill:#f8fafc;stroke:#22d3ee;stroke-width:.8}.dnd-scope .speck{fill:#3f2a14;opacity:.85}
+.dnd-scope .face text{font:700 6.5px system-ui}.dnd-scope .face text.ok{fill:#4ade80}.dnd-scope .face text.fail{fill:#f87171}.dnd-scope .face text.hint{fill:#94a3b8;font-weight:500}
+.dnd-scope .face.on .ferrule{animation:scope-focus .5s ease-out both}@keyframes scope-focus{from{filter:blur(4px);opacity:.3}to{filter:none;opacity:.9}}
+.dnd-scope .cleaner{fill:#1d4ed8}.dnd-scope .tape{fill:#e2e8f0}
+.dnd-scope .ctl p{margin:0 0 6px}.dnd-scope .row{display:flex;flex-wrap:wrap;gap:5px}
+@media (prefers-reduced-motion:reduce){.dnd-scope .face.on .ferrule{animation:none}}
+.dnd-swap button.primary{background:#2563eb;border-color:#2563eb;color:#fff}.dnd-swap button:disabled{opacity:.45;cursor:default}

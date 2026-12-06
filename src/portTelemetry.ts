@@ -1,5 +1,5 @@
 import {at,portMedium,carrier,deviceUnits,medium,ports,type Board,type Cable,type Device,type Endpoint} from './board.ts';
-import {deviceOnline,linkDetail,portOptic,psuBays,psuPair,hasDualPsu} from './hardware.ts';
+import {deviceOnline,linkDetail,portOptic,psuBays,psuPair,hasDualPsu,fibrePathVerdict} from './hardware.ts';
 import {physicalPortForSlot} from './physicalPorts.ts';
 import {realPortName,deviceModelLabel} from './references.ts';
 import {portProfile} from './switching.ts';
@@ -163,6 +163,9 @@ export function portStat(b:Board,d:Device,p:string,traffic?:PortTraffic):PortSta
  const counters={inPkts,outPkts,inBytes:inPkts*180,outBytes:outPkts*180,inErr:0,crc:dom?.status==='low'?hash(seed+'c')%90+5:0,drops:0,inRate:Math.round(inBps),outRate:Math.round(outBps),util:rate?Math.round(Math.max(inBps,outBps)/(rate*1e6)*1e5)/1000:0};
  const neighbor=fd&&far&&up?{device:fd.id,name:fd.name,port:far.end.port,portName:realPortName(fd,far.end.port),model:deviceModelLabel(fd),via:far.via}:undefined;
  const speedLabel=state!=='up'?(state==='notconnect'?'auto':'—'):rateLabel(rate);
+ // multi-hop fibre runs (cassettes/MPO trunks): no light at the receiver → LOS; lit runs show the engine's path loss
+ if(dom&&c){const f=fibrePathVerdict(b,c);if(f&&!f.up&&f.dark){dom={...dom,rx:-40,status:'los',...(dom.lanes?{lanes:dom.lanes.map(x=>({...x,rx:-40}))}:{})};}
+  else if(f?.up&&f.lossDb!==undefined&&dom.rx>-30){const rx=Math.round((dom.tx-f.lossDb)*10)/10;dom={...dom,rx,status:rx<dom.lowWarn?'low':'ok'};}}
  return {device:d.id,port:p,name,state,reason,connector:ph?.connector??'—',speed:rate,speedLabel,duplex:up?'full':'—',mtu:prof?.mode==='trunk'?9216:1500,mode,media:c?(c.type??c.media):'none',cable:c,lengthM,poe,dom,counters,neighbor,
   macs:d.kind==='switch'?macsBehind(b,d,p):[],mac:macFor(d.id,p),lastChange:c?.createdAt?ago(Date.now()-c.createdAt):'never',flaps};
 }

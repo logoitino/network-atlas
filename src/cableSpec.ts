@@ -197,8 +197,12 @@ export const breakoutLegLabel=(legs:number,lane:number)=>legs>4?String.fromCharC
 
 /** Lengths a technician can order for a cable type (m): fixed SKUs for DAC/AOC/AEC/stack; stocked patch lengths
     for copper and fibre cords (longer structured runs are cut to length on site). */
-export function lengthChoices(t:CableType):{lengths:number[];cutToLength:boolean}{
+/** MPO trunks and harnesses are made to order (factory-terminated to the exact length, typically 1–300 m). */
+export const isMadeToOrder=(t:CableType)=>/^mpo/.test(t)||/harness/.test(t);
+export const MADE_TO_ORDER={min:1,max:300,step:.5} as const;
+export function lengthChoices(t:CableType):{lengths:number[];cutToLength:boolean;custom?:{min:number;max:number;step:number}}{
  const f=FIXED_LENGTHS[t];if(f)return {lengths:f,cutToLength:false};
+ if(isMadeToOrder(t))return {lengths:[1,2,3,5,7,10,15,20,30,50,75,100,150,200,300],cutToLength:true,custom:{...MADE_TO_ORDER}};
  if(t.startsWith('pwr-'))return {lengths:[.6,1,1.5,2,3],cutToLength:false};
  if(t.startsWith('console-'))return {lengths:[1.8,3],cutToLength:false};
  // Stocked factory-terminated copper patch cords (Panduit / Belden / Leviton catalogues run 0.5 m to 30 m, some to 50 m);
@@ -210,6 +214,7 @@ export function lengthChoices(t:CableType):{lengths:number[];cutToLength:boolean
 }
 /** Length to order for a cable: the learner's pick, else the shortest stocked SKU spanning the measured run. */
 export function orderedLength(t:CableType,measuredM:number,picked?:number):{lengthM:number;sku:boolean;fits:boolean}{
+ if(isMadeToOrder(t)){const want=picked??Math.ceil(measuredM*2)/2,l=Math.min(MADE_TO_ORDER.max,Math.max(MADE_TO_ORDER.min,Math.round(want/MADE_TO_ORDER.step)*MADE_TO_ORDER.step));return {lengthM:l,sku:false,fits:l+.05>=measuredM};}
  if(picked!==undefined)return {lengthM:picked,sku:Boolean(FIXED_LENGTHS[t]?.includes(picked)),fits:picked+.05>=measuredM};
  const s=snapFixedLength(t,measuredM);return s?{lengthM:s,sku:true,fits:true}:{lengthM:Math.ceil(measuredM*2)/2,sku:false,fits:!FIXED_LENGTHS[t]};
 }

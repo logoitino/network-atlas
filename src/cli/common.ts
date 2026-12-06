@@ -62,9 +62,11 @@ export const lanePorts=(d:Device):readonly string[]=>{const base=CUR_B&&CUR_B.de
  if(!bo)return base;return base.flatMap(p=>bo[p]&&!p.includes('/')?Array.from({length:bo[p].legs},(_,i)=>`${p}/${i+1}`):[p]);};
 const laneName=(d:Device,base:string,lane:number)=>{if(/^swp\d+$/.test(base))return `${base}s${lane-1}`;if(/^(eth|Ethernet)\d+\/\d+\/1$/.test(base))return base.replace(/\/1$/,`/${lane}`);if(/^(et|xe)-\d+\/\d+\/\d+$/.test(base))return `${base.replace(/^et-/,'xe-')}:${lane-1}`;return `${base}/${lane}`;};
 const stackNo=(d:Device)=>{if(!CUR_B||d.kind!=='switch')return 1;try{return stackMemberNumber(CUR_B,d.id);}catch{return 1;}};
+/** Switch number applied at the last reload (StackWise Virtual / `switch N renumber M`); a pending renumber does not rename ports. */
+export const chassisNo=(d:Device):number=>{const n=d.net as {svl?:{switchNumber?:number};switchNumber?:number}|undefined;return flavorOf(d)==='ios'&&d.kind==='switch'?(n?.svl?.switchNumber??n?.switchNumber??1):1;};
 export const cliName=(d:Device,p:string):string=>{
  {const lm=/^(\w+)\/(\d)$/.exec(p);if(lm&&ports(d).includes(lm[1]))return laneName(d,cliName(d,lm[1]),Number(lm[2]));}
- const k=stackNo(d);if(k>1){const raw=cliNameRaw(d,p);return /^(ge|xe|et|mge)-0\//.test(raw)?raw.replace(/^(\w+)-0\//,`$1-${k-1}/`):raw.replace(/^([A-Za-z]+)1\//,`$1${k}/`);}
+ const k=stackNo(d)>1?stackNo(d):chassisNo(d);if(k>1){const raw=cliNameRaw(d,p);return /^(ge|xe|et|mge)-0\//.test(raw)?raw.replace(/^(\w+)-0\//,`$1-${k-1}/`):raw.replace(/^([A-Za-z]+)1\//,`$1${k}/`);}
  return cliNameRaw(d,p);};
 const cliNameRaw=(d:Device,p:string):string=>{
  if(p==='Mgmt0'){const f0=flavorOf(d);return f0==='nxos'?'mgmt0':f0==='eos'&&!/7804/.test(String(d.modelKey))?'Management1':f0==='junos'?(/^mx/.test(String(d.reference??d.modelKey))?'fxp0':'em0'):f0==='aruba'?'mgmt':mgmtCliName(d);}
@@ -147,7 +149,7 @@ export const linkUp=(b:Board,d:Device,p:string)=>{const c=cableOn(b,d.id,p);retu
 export const hostLabel=(d:Device)=>d.name.trim().replace(/\s+/g,'-')||'Device';
 export const isOcpHost=(d:Device)=>/^(yosemite|tioga|grand-teton|bryce)/.test(String(d.modelKey??''));
 export const serialOf=(d:Device,prefix='FOC')=>`${prefix}${(hash(d.id+'sn')%9000+1000)}${String.fromCharCode(65+hash(d.id)%26)}${String.fromCharCode(65+hash(d.id+'x')%26)}${(hash(d.id+'y')%90+10)}`;
-export const uptimeOf=(d:Device)=>{const days=hash(d.id+'up')%40+1,h=hash(d.id+'uph')%24,m=hash(d.id+'upm')%60;return {days,h,m,text:`${days} day${days===1?'':'s'}, ${h} hour${h===1?'':'s'}, ${m} minute${m===1?'':'s'}`};};
+export const uptimeOf=(d:Device)=>{const bt=(d.net as {bootedAt?:number}|undefined)?.bootedAt;if(bt){const mins=Math.max(0,Math.floor((Date.now()-bt)/60000));const days=Math.floor(mins/1440),h=Math.floor(mins%1440/60),m=mins%60;return {days,h,m,text:days?`${days} day${days===1?'':'s'}, ${h} hour${h===1?'':'s'}, ${m} minute${m===1?'':'s'}`:h?`${h} hour${h===1?'':'s'}, ${m} minute${m===1?'':'s'}`:`${m} minute${m===1?'':'s'}`};}const days=hash(d.id+'up')%40+1,h=hash(d.id+'uph')%24,m=hash(d.id+'upm')%60;return {days,h,m,text:`${days} day${days===1?'':'s'}, ${h} hour${h===1?'':'s'}, ${m} minute${m===1?'':'s'}`};};
 export {deviceModelLabel,at};
 /** Model PID as printed by show version / inventory. */
 export function pidOf(d:Device):string{
