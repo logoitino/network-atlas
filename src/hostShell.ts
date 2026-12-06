@@ -4,7 +4,7 @@ import {at,ports,type Board,type Device} from './board.ts';
 import {deviceOnline} from './hardware.ts';
 import {portStat,fmtMac,macFor} from './portTelemetry.ts';
 import type {NetRuntime,SimEvent} from './net/types.ts';
-import {serverIfName,cliName,hostLabel,mask2len,bcastOf,netOf,isIp,parseCidr,inSubnet,hopsFrom,pingTally,linkUp,extOf} from './cli/common.ts';
+import {isMask,ip2n,n2ip,serverIfName,cliName,hostLabel,mask2len,bcastOf,netOf,isIp,parseCidr,inSubnet,hopsFrom,pingTally,linkUp,extOf} from './cli/common.ts';
 import {neighbors} from './cli/show.ts';
 import {portTraffic} from './net/trafficStore.ts';
 import {cliTipsOn} from './cli/coach.ts';
@@ -140,6 +140,32 @@ function linux(b:Board,rt:NetRuntime,d:Device,raw:string,out:(o:string,b?:Board,
  if((m=low.match(/^dig\s+(?:\+short\s+)?(\S+)(?:\s+\+short)?$/))){const r=dnsLookup(b,rt,d,m[1]);if(low.includes('+short'))return out(r.ip??'');return out(`; <<>> DiG 9.16.23 <<>> ${m[1]}\n;; ->>HEADER<<- opcode: QUERY, status: ${r.ip?'NOERROR':'NXDOMAIN'}, id: ${(m[1].length*7919)%65535}\n;; QUESTION SECTION:\n;${m[1]}.\t\t\tIN\tA\n${r.ip?`\n;; ANSWER SECTION:\n${m[1]}.\t\t300\tIN\tA\t${r.ip}\n`:''}\n;; SERVER: ${r.server??'0.0.0.0'}#53(${r.server??'0.0.0.0'})`);}
  if((m=raw.match(/^curl\s+(?:-[a-zA-Z]+\s+)*(\S+)$/))){const w=web(b,rt,d,m[1]);return out(w.ok?w.body:`curl: (${w.code}) ${w.err}`+webTip(w.code));}
  if(/^(ntpdate -q|chronyc sources)/.test(low)){const ntp=b.devices.find(x=>x.net?.services?.ntp?.master);return out(ntp?`server ${ntpAddr(ntp)}, stratum ${ntp.net!.services!.ntp!.stratum??8}, offset -0.000213, delay 0.02563\n${new Date().toUTCString()} ntpdate: adjust time server ${ntpAddr(ntp)} offset -0.000213 sec`:'ntpdate: no server suitable for synchronization found');}
+ // systemd services on Linux servers (nginx/httpd, rsyslog, named/bind9, chronyd, tftpd, vsftpd, snmpd, sshd) → device services
+ if((m=low.match(/^(?:sudo\s+)?systemctl\s+(start|stop|restart|enable --now|disable --now|status|is-active)\s+(\S+?)(?:\.service)?$/))){
+  const SVC:Record<string,'http'|'syslog'|'dns'|'ntp'|'tftp'|'ftp'|'snmp'|'ssh'>={nginx:'http',httpd:'http',apache2:'http',rsyslog:'syslog','syslog-ng':'syslog',named:'dns',bind9:'dns',chronyd:'ntp',ntpd:'ntp','tftpd-hpa':'tftp',tftpd:'tftp',vsftpd:'ftp',snmpd:'snmp',sshd:'ssh',ssh:'ssh'};
+  const k=SVC[m[2]];if(!k)return out(`Failed to ${m[1].split(' ')[0]} ${m[2]}.service: Unit ${m[2]}.service not found.`);
+  const sv0=d.net?.services??{},isOn=k==='http'?(sv0.http?sv0.http.enabled:d.kind==='server'):k==='syslog'?!!sv0.syslog?.server:k==='ntp'?!!sv0.ntp?.master:k==='ssh'?(sv0.ssh?sv0.ssh.enabled:d.kind==='server'):k==='snmp'?!!sv0.snmp?.communities?.length:!!(sv0[k] as {enabled?:boolean}|undefined)?.enabled;
+  if(m[1]==='status'||m[1]==='is-active')return out(m[1]==='is-active'?(isOn?'active':'inactive'):`● ${m[2]}.service\n     Loaded: loaded (/usr/lib/systemd/system/${m[2]}.service; ${isOn?'enabled':'disabled'})\n     Active: ${isOn?'active (running)':'inactive (dead)'}`);
+  const on=m[1]!=='stop'&&!m[1].startsWith('disable');const n=structuredClone(d.net??{});const sv=(n.services??={});
+  if(k==='http')sv.http={...sv.http,enabled:on};else if(k==='syslog')sv.syslog={...sv.syslog,server:on};else if(k==='dns')sv.dns={enabled:on,records:sv.dns?.records??[]};
+  else if(k==='ntp')sv.ntp={...sv.ntp,master:on,stratum:sv.ntp?.stratum??3};else if(k==='snmp')sv.snmp={...sv.snmp,communities:on?(sv.snmp?.communities?.length?sv.snmp.communities:[{name:'public',mode:'ro'}]):[]};
+  else if(k==='ssh')sv.ssh={enabled:on,version:2};else sv[k]={enabled:on};
+  return out('',{...b,devices:b.devices.map(x=>x.id===d.id?{...x,net:n}:x)});}
+ // ---- Linux services (lab: systemd units + dnsmasq/hosts files map to net.services / net.dhcpPools)
+ if((m=low.match(/^(?:sudo )?systemctl (enable --now|start|restart|stop|disable --now|disable|is-active|status) (\S+?)(?:\.service)?$/))){const unit=m[2];const map:Record<string,string>={named:'dns',bind9:'dns',dnsmasq:'dns',unbound:'dns',httpd:'http',nginx:'http',apache2:'http',rsyslog:'syslog','syslog-ng':'syslog',chronyd:'ntp',ntpd:'ntp',sshd:'ssh',vsftpd:'ftp','tftp-server':'tftp','tftp.socket':'tftp',snmpd:'snmp'};const app=map[unit];
+  if(!app)return out(`Failed to ${m[1].split(' ')[0]} ${unit}.service: Unit ${unit}.service not found.`);
+  const sv=structuredClone(d.net?.services??{}) as NonNullable<NonNullable<Device['net']>['services']>;const on=/enable|start|restart/.test(m[1]);
+  if(/is-active|status/.test(m[1])){const act=app==='dns'?!!sv.dns?.enabled:app==='http'?(sv.http?sv.http.enabled:true):app==='syslog'?!!sv.syslog?.server:app==='ntp'?!!sv.ntp?.master:app==='ssh'?(sv.ssh?sv.ssh.enabled:true):app==='snmp'?!!sv.snmp?.communities?.length:app==='ftp'?!!sv.ftp?.enabled:!!sv.tftp?.enabled;return out(m[1]==='is-active'?(act?'active':'inactive'):`● ${unit}.service\n     Loaded: loaded (/usr/lib/systemd/system/${unit}.service; ${act?'enabled':'disabled'}; preset: disabled)\n     Active: ${act?'active (running)':'inactive (dead)'}`);}
+  if(app==='dns')sv.dns={enabled:on,records:sv.dns?.records??[]};else if(app==='http')sv.http={...sv.http,enabled:on};else if(app==='syslog')sv.syslog={...sv.syslog,server:on};else if(app==='ntp')sv.ntp=on?{...sv.ntp,master:true,stratum:sv.ntp?.stratum??3}:{...sv.ntp,master:false};else if(app==='ssh')sv.ssh={enabled:on,version:2};else if(app==='snmp')sv.snmp=on?{...sv.snmp,communities:sv.snmp?.communities?.length?sv.snmp.communities:[{name:'public',mode:'ro'}]}:{...sv.snmp,communities:[]};else if(app==='ftp')sv.ftp={enabled:on};else sv.tftp={enabled:on};
+  const nb={...b,devices:b.devices.map(x=>x.id===d.id?{...x,net:{...x.net,services:sv}}:x)};return out(/enable/.test(m[1])&&on?`Created symlink /etc/systemd/system/multi-user.target.wants/${unit}.service → /usr/lib/systemd/system/${unit}.service.`:'',nb);}
+ if((m=raw.match(/^echo\s+["']?(\d+\.\d+\.\d+\.\d+)\s+([\w.-]+)(?:\s+[\w.-]+)*["']?\s*>>\s*\/etc\/hosts$/))){const sv=structuredClone(d.net?.services??{}) as NonNullable<NonNullable<Device['net']>['services']>;sv.dns={enabled:sv.dns?.enabled??false,records:[...(sv.dns?.records??[]).filter(r=>r.name!==m![2]),{name:m[2],type:'A',value:m[1]}]};return out('',{...b,devices:b.devices.map(x=>x.id===d.id?{...x,net:{...x.net,services:sv}}:x)});}
+ if(low==='cat /etc/hosts')return out(['127.0.0.1   localhost localhost.localdomain','::1         localhost localhost.localdomain',...(d.net?.services?.dns?.records??[]).filter(r=>r.type==='A').map(r=>`${r.value.padEnd(11)} ${r.name}`)].join('\n'));
+ if((m=raw.match(/^echo\s+["']?dhcp-(range|option)=([\w-]+),(.+?)["']?\s*>>\s*\/etc\/dnsmasq\.conf$/))){const pools=structuredClone(d.net?.dhcpPools??[]);const tag=m[2],args=m[3].split(',').map(x=>x.trim());let p=pools.find(x=>x.name===tag);
+  if(m[1]==='range'){const [start,end,mask]=args;if(!isIp(start)||!isIp(end)||!isMask(mask??''))return out('dnsmasq: bad dhcp-range (expected tag,start,end,mask)');const net=netOf(start,mask);const excl:string[]=[];for(let x=ip2n(net)+1;x<ip2n(start)&&excl.length<1024;x++)excl.push(n2ip(x));const bc=ip2n(net)+2**(32-mask2len(mask))-1;for(let x=ip2n(end)+1;x<bc&&excl.length<2048;x++)excl.push(n2ip(x));
+   if(!p){p={name:tag,network:net,mask};pools.push(p);}p.network=net;p.mask=mask;p.excluded=excl;}
+  else{const [opt,val]=args;if(!p)return out(`dnsmasq: dhcp-option for unknown tag ${tag} (define dhcp-range first)`);if(!isIp(val??''))return out('dnsmasq: bad dhcp-option value');if(opt==='3'||opt==='option:router')p.gateway=val;else if(opt==='6'||opt==='option:dns-server')p.dns=val;else return out(`dnsmasq: option ${opt} not modelled (use 3=router or 6=dns-server)`);}
+  return out('',{...b,devices:b.devices.map(x=>x.id===d.id?{...x,net:{...x.net,dhcpPools:pools}}:x)});}
+ if(low==='cat /etc/dnsmasq.conf')return out((d.net?.dhcpPools??[]).flatMap(p=>{const hosts=2**(32-mask2len(p.mask));const ex=new Set(p.excluded??[]);let st='',en='';for(let x=ip2n(p.network)+1;x<ip2n(p.network)+hosts-1;x++)if(!ex.has(n2ip(x))){if(!st)st=n2ip(x);en=n2ip(x);}return [`dhcp-range=${p.name},${st},${en},${p.mask}`,...(p.gateway?[`dhcp-option=${p.name},3,${p.gateway}`]:[]),...(p.dns?[`dhcp-option=${p.name},6,${p.dns}`]:[])];}).join('\n'));
  if(low==='cat /etc/resolv.conf'){const a=addr(b,d,rt);return out(`# Generated by NetworkManager\n${extOf(d).domain?`search ${extOf(d).domain}\n`:''}${a.dns?`nameserver ${a.dns}`:''}`);}
  if(low==='cat /etc/hostname')return out(hostLabel(d).toLowerCase());
  if(low==='uname -a')return out(`Linux ${hostLabel(d).toLowerCase()} 5.14.0-427.el9.x86_64 #1 SMP PREEMPT_DYNAMIC x86_64 GNU/Linux`);
@@ -157,7 +183,11 @@ function appliance(b:Board,rt:NetRuntime,d:Device,raw:string,out:(o:string,b?:Bo
  let m=low.match(/^ping (\S+)$/);
  if(m){const ip=resolveT(b,rt,m[1]);if(!ip)return out(`Unknown host ${m[1]}`);const r=rt.ping(b,d.id,ip,{count:5}),t=pingTally(r.events,d.id,5,r.ok);return out(`Sending 5 ICMP echoes to ${ip}\n${t.marks}\nSuccess rate is ${t.replies*20} percent (${t.replies}/5)`,b,r.events);}
  m=low.match(/^(renew|dhcp renew)$/);if(m){const r=rt.dhcpRenew(b,d.id);return out(r.result.ok?'DHCP lease renewed.':'DHCP renew failed: no offer received.',r.board,r.result.events);}
- if(low==='help'||low==='?')return out('Commands: show ip | show network | status | ping HOST | renew');
+ let mm:RegExpMatchArray|null;
+ if((mm=low.match(/^ip address (\S+) (\S+)(?: (\S+))?$/))){if(!isIp(mm[1])||!isMask(mm[2])||(mm[3]&&!isIp(mm[3])))return out('% Invalid address, mask or gateway');return out('IP configuration saved. (static)',setHost(b,d,{mode:'static',ip:mm[1],mask:mm[2],gateway:mm[3],dns:extOf(d).host?.dns}));}
+ if(low==='ip address dhcp'){const r=rt.dhcpRenew(setHost(b,d,{mode:'dhcp'}),d.id);return out(r.result.ok?'DHCP enabled — lease obtained.':'DHCP enabled — no offer received yet.',r.board,r.result.events);}
+ if((mm=low.match(/^ip (?:dns|name-server) (\S+)$/))){if(!isIp(mm[1]))return out('% Invalid address');const h=extOf(d).host??{mode:'dhcp' as const};return out('DNS server saved.',setHost(b,d,{...h,dns:mm[1]}));}
+ if(low==='help'||low==='?')return out('Commands: show ip | ip address A M [GW] | ip address dhcp | ip dns A | show network | status | ping HOST | renew');
  return out(`% Unknown command "${raw}". Type help.`);
 }
 

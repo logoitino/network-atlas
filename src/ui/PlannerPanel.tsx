@@ -3,6 +3,9 @@ import type {Board} from '../board';
 import type {NetRuntime} from '../net/types';
 import type {Progress} from '../exercises/skills';
 import {HealthTab} from './HealthTab';
+import {CapacityTab} from './CapacityTab';
+import {deviceModelLabel} from '../references';
+const deviceLabelFor=(model:string)=>{try{return deviceModelLabel({kind:'switch',modelKey:model} as never)||model;}catch{return model;}};
 import {SkillsTab} from './SkillsTab';
 import {PLAN_QUESTIONS,defaultRequest,planNetwork,suggestionsFor,type NetworkTier,type Plan,type PlanRequest} from '../planner/index';
 
@@ -15,9 +18,9 @@ const TIERS:{id:NetworkTier;label:string;blurb:string;icon:string}[]=[
 ];
 
 /** Floating network planner: pick a tier, answer a few questions, review the design and build it. */
-export type AssistantTab='health'|'tips'|'plan'|'skills';
+export type AssistantTab='health'|'capacity'|'tips'|'plan'|'skills';
 export function PlannerPanel({board,rt,onBuild,onAdd,onClose,onApply,onFocus,onRunCli,progress,onStartExercise,initialTab}:{board:Board;rt:NetRuntime;onBuild:(p:Plan)=>void;onAdd:(kind:string,modelKey:string)=>void;onClose:()=>void;onApply:(b:Board,msg:string)=>void;onFocus:(f:{device:string;port?:string})=>void;onRunCli:(device:string,lines:string[])=>void;progress:Progress;onStartExercise:(id:string)=>void;initialTab?:AssistantTab}){
- const [tier,setTier]=useState<NetworkTier|null>(null),[req,setReq]=useState<PlanRequest|null>(null),[step,setStep]=useState<'tier'|'ask'|'plan'|'tips'|'health'|'skills'>(initialTab==='plan'?'tier':initialTab??(board.devices.length?'health':'tier'));
+ const [tier,setTier]=useState<NetworkTier|null>(null),[req,setReq]=useState<PlanRequest|null>(null),[step,setStep]=useState<'tier'|'ask'|'plan'|'tips'|'health'|'capacity'|'skills'>(initialTab==='plan'?'tier':initialTab??(board.devices.length?'health':'tier'));
  const [pos,setPos]=useState<{x:number;y:number}|null>(null);const drag=useRef<{dx:number;dy:number}|null>(null),box=useRef<HTMLElement>(null);
  const plan=useMemo(()=>{if(step!=='plan'||!req)return null;try{return planNetwork(req);}catch(e){return {error:(e as Error).message} as unknown as Plan;}},[step,req]);
  const tips=useMemo(()=>{try{return suggestionsFor(board);}catch{return [];}},[board]);
@@ -31,6 +34,7 @@ export function PlannerPanel({board,rt,onBuild,onAdd,onClose,onApply,onFocus,onR
    <span className="lg-grip" aria-hidden="true">⋮⋮</span><strong>Assistant</strong><span className="lg-spacer"/>
    <div className="pl-steps" role="tablist">
     <button role="tab" aria-selected={step==='health'} onClick={()=>setStep('health')}>Health</button>
+    <button role="tab" aria-selected={step==='capacity'} onClick={()=>setStep('capacity')}>Capacity</button>
     <button role="tab" aria-selected={step==='tips'} onClick={()=>setStep('tips')}>Suggestions{tips.length?` (${tips.length})`:''}</button>
     <button role="tab" aria-selected={step==='tier'||step==='ask'||step==='plan'} onClick={()=>setStep(tier?(req?'ask':'tier'):'tier')}>Plan a network</button>
     <button role="tab" aria-selected={step==='skills'} onClick={()=>setStep('skills')}>My skills</button>
@@ -39,6 +43,7 @@ export function PlannerPanel({board,rt,onBuild,onAdd,onClose,onApply,onFocus,onR
   </header>
   <div className="pl-body" key={step}>
    {step==='health'&&<HealthTab board={board} rt={rt} onApply={onApply} onFocus={onFocus} onRunCli={onRunCli}/>}
+   {step==='capacity'&&<CapacityTab board={board} onFocus={id=>onFocus({device:id})}/>}
    {step==='skills'&&<SkillsTab progress={progress} onStart={onStartExercise}/>}
    {step==='tips'&&<div className="pl-tips">
     {!tips.length?<p className="fine">No suggestions for this network right now. Plan a new network to get a full design.</p>:
@@ -63,6 +68,12 @@ export function PlannerPanel({board,rt,onBuild,onAdd,onClose,onApply,onFocus,onR
     {plan.warnings.length>0&&<ul className="ex-warn">{plan.warnings.map((w,i)=><li key={i}>{w}</li>)}</ul>}
     <h5>Why this design</h5><ul className="ex-why">{plan.rationale.map((r,i)=><li key={i}>{r}</li>)}</ul>
     <h5>Bill of materials</h5><table className="cfg-table pl-bom"><thead><tr><th>Role</th><th>Model</th><th>Qty</th></tr></thead><tbody>{plan.bom.map((it,i)=><tr key={i} title={it.why}><td>{it.role}</td><td>{it.label}{it.ports?<small> · {it.ports}</small>:null}</td><td>{it.qty}</td></tr>)}</tbody></table>
+    {plan.equipment&&<details className="pl-equip" open><summary>Equipment recommendations · {plan.equipment.items.length}</summary>
+     <ul className="eq-list">{plan.equipment.items.map((it,i)=><li key={i}><div><b>{it.qty}× {deviceLabelFor(it.model)}</b><span className="eq-role">{it.role}</span></div><p>{it.why}</p>{it.alternatives.length>0&&<p className="eq-alt">Alternatives: {it.alternatives.map((a,k)=><span key={k}><b>{deviceLabelFor(a.model)}</b> — {a.tradeoff}{k<it.alternatives.length-1?'; ':''}</span>)}</p>}</li>)}</ul>
+     {plan.equipment.limitations.length>0&&<><h6>Limitations to know</h6><ul className="ex-warn">{plan.equipment.limitations.map((l,i)=><li key={i}>{l}</li>)}</ul></>}
+     {plan.equipment.tips.length>0&&<><h6>Get the best performance</h6><ul className="ex-why">{plan.equipment.tips.map((l,i)=><li key={i}>{l}</li>)}</ul></>}
+     {plan.equipment.assumptions.length>0&&<details><summary>Assumptions</summary><ul className="ex-why">{plan.equipment.assumptions.map((l,i)=><li key={i}>{l}</li>)}</ul></details>}
+    </details>}
     <details><summary>Why each device</summary><ul className="ex-why">{plan.bom.map((it,i)=><li key={i}><b>{it.label}</b> — {it.why}</li>)}</ul></details>
     {plan.vlans.length>0&&<><h5>VLANs &amp; IP plan</h5><table className="cfg-table"><thead><tr><th>VLAN</th><th>Subnet</th><th>Gateway</th><th>Use</th></tr></thead><tbody>{plan.vlans.map((v,i)=><tr key={`${v.id}-${v.subnet}-${i}`}><td>{v.id} {v.name}</td><td>{v.subnet}</td><td>{v.gateway}</td><td>{v.purpose}</td></tr>)}</tbody></table></>}
     <details><summary>Cabling ({plan.cabling.length})</summary><ul className="ex-why">{plan.cabling.slice(0,30).map((c,i)=><li key={i}><b>{c.from} → {c.to}</b>: {c.cable} — {c.why}</li>)}</ul></details>

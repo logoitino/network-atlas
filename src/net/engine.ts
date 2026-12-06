@@ -13,7 +13,7 @@ import {aclCheck,ifExtra,evalAcl,etherChannels as ecView,ospfInterfaces as ospfI
 import {BCAST,buildCtx,deliver,egressTag,flavorOf,hostAddressOf,ifName,isHostDev,isL2Port,isRouterDev,lookupRoute,Rec,shortIf,type Ctx,type L3If,type MacStore} from './topology.ts';
 export {buildCtx,hostAddressOf,ifName,isHostDev,isRouterDev} from './topology.ts';
 
-type Pkt={src:string;dst:string;ttl:number;proto:'icmp'|'udp'|'tcp';type:number;code:number;size:number;seq:number;kind:PduKind;label?:string;sport?:number;dport?:number;tcp?:{seq:number;ack:number;flags:string;window:number;mss?:number};l7?:{layer:string;fields:[string,string][]}};
+type Pkt={src:string;dst:string;ttl:number;proto:'icmp'|'udp'|'tcp';type:number;code:number;size:number;seq:number;kind:PduKind;label?:string;ident?:number;sport?:number;dport?:number;tcp?:{seq:number;ack:number;flags:string;window:number;mss?:number};l7?:{layer:string;fields:[string,string][]}};
 type Out={status:'delivered'|'dropped';pkt:Pkt;dev?:Device;inIf?:L3If;reason?:string;hostArp?:boolean;err?:{pkt:Pkt;from:Device};hops:number};
 type Style='win'|'linux'|'ios';
 const hex16=(n:number)=>'0x'+(n&0xffff).toString(16).padStart(4,'0');
@@ -21,7 +21,7 @@ const round3=(n:number)=>Math.round(n*1000)/1000;
 const HOST_ARP_AGE=300_000,IOS_ARP_AGE=14_400_000;
 const initTtl=(d:Device)=>d.kind==='workstation'?128:isHostDev(d)||['junos','fboss'].includes(flavorOf(d))?64:255;
 const styleOf=(d:Device):Style=>d.kind==='workstation'?'win':isHostDev(d)?'linux':'ios';
-const pduOf=(p:Pkt):Pdu=>({ip:{src:p.src||'0.0.0.0',dst:p.dst,ttl:p.ttl,proto:p.proto==='udp'?17:p.proto==='tcp'?6:1,len:20+8+p.size},...(p.l7?{l7:p.l7}:{}),...(p.proto==='tcp'?{tcp:{sport:p.sport??0,dport:p.dport??0,...(p.tcp??{seq:0,ack:0,flags:'ACK',window:65535})}}:p.proto==='udp'?{udp:{sport:p.sport??67,dport:p.dport??67}}:{icmp:{type:p.type,code:p.code,id:hash(p.src+p.dst)%65536,seq:p.seq}})});
+const pduOf=(p:Pkt):Pdu=>({ip:{src:p.src||'0.0.0.0',dst:p.dst,ttl:p.ttl,proto:p.proto==='udp'?17:p.proto==='tcp'?6:1,len:20+8+p.size},...(p.l7?{l7:p.l7}:{}),...(p.proto==='tcp'?{tcp:{sport:p.sport??0,dport:p.dport??0,...(p.tcp??{seq:0,ack:0,flags:'ACK',window:65535})}}:p.proto==='udp'?{udp:{sport:p.sport??67,dport:p.dport??67}}:{icmp:{type:p.type,code:p.code,id:p.ident??hash(p.src+p.dst)%65536,seq:p.seq}})});
 const ipLines=(p:Pkt)=>p.proto==='tcp'?[...(p.label?[`Layer 7: ${p.label}`]:[]),`Layer 4: TCP Src Port ${p.sport} Dst Port ${p.dport}, ${p.tcp?.flags??''} seq ${p.tcp?.seq??0} ack ${p.tcp?.ack??0}`,`Layer 3: IP header Src ${p.src} Dest ${p.dst} TTL ${p.ttl}`]:p.proto==='udp'&&p.sport!==undefined?[`Layer 7: ${p.label??'UDP data'}`,`Layer 4: UDP Src Port ${p.sport} Dst Port ${p.dport}`,`Layer 3: IP header Src ${p.src} Dest ${p.dst} TTL ${p.ttl}`]:p.proto==='udp'?[`Layer 7: ${p.label??'UDP data'}`,`Layer 4: UDP`,`Layer 3: IP header Src ${p.src} Dest ${p.dst} TTL ${p.ttl}`]:[`Layer 3: IP header Src ${p.src} Dest ${p.dst} TTL ${p.ttl}, ICMP type ${p.type}${p.code?` code ${p.code}`:''}`];
 const icmpName=(p:Pkt)=>p.proto==='tcp'?`TCP ${p.tcp?.flags??''}${p.label?` ${p.label}`:''}`:p.proto==='udp'?(p.label??'UDP'):p.type===8?'ICMP echo request':p.type===0?'ICMP echo reply':p.type===11?'ICMP time exceeded':p.type===3?(p.code===0?'ICMP destination net unreachable':p.code===1?'ICMP destination host unreachable':'ICMP port unreachable'):`ICMP type ${p.type}`;
 
@@ -33,7 +33,7 @@ export type NetRuntimeX=NetRuntime&{clearErrDisable(device:string,port:string):v
  portSecurity(board:Board,device:string):{port:string;max:number;current:number;violations:number;action:'shutdown'|'restrict'|'protect';errDisabled:boolean}[]};
 export function createNetRuntime():NetRuntimeX{
  let clock=0,topo='';const lastUnreach=new Map<string,number>();
- const aclHits=new Map<string,number>(),natTable=new Map<string,{proto:string;insideLocal:string;insideGlobal:string;outsideLocal:string;outsideGlobal:string;id:number}[]>();
+ const aclHits=new Map<string,number>(),natTable=new Map<string,{proto:string;insideLocal:string;insideGlobal:string;outsideLocal:string;outsideGlobal:string;localPort:number;globalPort:number}[]>();
  const secMacs=new Map<string,Set<string>>(),secDown=new Set<string>(),secViol=new Map<string,number>(),bpduDown=new Set<string>();
  const clearErr=(dev:string,port:string)=>{const k=dev+'|'+port;secDown.delete(k);secMacs.delete(k);bpduDown.delete(k);};
  const logRing=new Map<string,string[]>(),routeSeen=new Map<string,number>(),bgpSeen=new Map<string,{up:boolean;t:number}>();
@@ -115,8 +115,8 @@ export function createNetRuntime():NetRuntimeX{
    const own=ifsOf(c,cur);
    if(inIf&&!isHostDev(cur)){
     const nat=cur.net?.nat;
-    if(nat&&ifExtra(inIf).nat==='outside'){const st=nat.static?.find(x=>x.outside===pkt.dst),dyn=(natTable.get(cur.id)??[]).find(e=>e.insideGlobal===pkt.dst&&e.outsideGlobal===pkt.src);
-     const to=st?.inside??dyn?.insideLocal;if(to){natEvent(rec,cur,pkt,'dst',pkt.dst,to);pkt={...pkt,dst:to};}}
+    if(nat&&ifExtra(inIf).nat==='outside'){const st=nat.static?.find(x=>x.outside===pkt.dst),gp=pkt.proto==='icmp'?pkt.ident:pkt.dport,dyn=st?undefined:(natTable.get(cur.id)??[]).find(e=>e.insideGlobal===pkt.dst&&e.outsideGlobal===pkt.src&&e.proto===pkt.proto&&(gp===undefined||e.globalPort===gp));
+     const to=st?.inside??dyn?.insideLocal;if(to){natEvent(rec,cur,pkt,'dst',pkt.dst,to);pkt={...pkt,dst:to,...(dyn?pkt.proto==='icmp'?{ident:dyn.localPort}:{dport:dyn.localPort}:{})};}}
     const a=aclCheck(inIf,'in',{src:pkt.src,dst:pkt.dst,proto:pkt.proto,dport:pkt.dport});if(a.acl)hit(cur,a.acl,a.seq);
     if(!a.permit)return icmpErr(3,13,a.reason!);
    }
@@ -145,8 +145,11 @@ export function createNetRuntime():NetRuntimeX{
     if(nat&&inIf&&ifExtra(inIf).nat==='inside'&&ifExtra(eg).nat==='outside'){
      const st=nat.static?.find(x=>x.inside===pkt.src);let glob=st?.outside;
      if(!glob&&nat.overload){const acl=cur.net?.acls?.[nat.overload.acl];if(acl&&evalAcl(acl,{src:pkt.src,dst:pkt.dst,proto:pkt.proto}).permit){const oi=own.find(i=>i.name===nat.overload!.iface||shortIf(i.name)===nat.overload!.iface||i.port===nat.overload!.iface)??eg;glob=oi.ip;}}
-     if(glob){if(!st){let t=natTable.get(cur.id);if(!t)natTable.set(cur.id,t=[]);const id=hash(pkt.src+pkt.dst)%65536;if(!t.some(e=>e.insideLocal===pkt.src&&e.outsideGlobal===pkt.dst))t.push({proto:pkt.proto,insideLocal:pkt.src,insideGlobal:glob,outsideLocal:pkt.dst,outsideGlobal:pkt.dst,id});}
-      natEvent(rec,cur,pkt,'src',pkt.src,glob);pkt={...pkt,src:glob};}}
+     if(glob){let port:number|undefined;if(!st){let t=natTable.get(cur.id);if(!t)natTable.set(cur.id,t=[]);const lp=(pkt.proto==='icmp'?pkt.ident:pkt.sport)??hash(pkt.src+pkt.dst)%65536;
+       // PAT: keep the inside port when it is free on the global address, else allocate the next free one
+       let e=t.find(x=>x.insideLocal===pkt.src&&x.localPort===lp&&x.outsideGlobal===pkt.dst&&x.proto===pkt.proto);
+       if(!e){let gp=lp;while(t.some(x=>x.insideGlobal===glob&&x.globalPort===gp&&x.proto===pkt.proto))gp=gp>=65535?1024:gp+1;e={proto:pkt.proto,insideLocal:pkt.src,insideGlobal:glob,outsideLocal:pkt.dst,outsideGlobal:pkt.dst,localPort:lp,globalPort:gp};t.push(e);}port=e.globalPort;}
+      natEvent(rec,cur,pkt,'src',pkt.src,glob);pkt={...pkt,src:glob,...(port!==undefined?pkt.proto==='icmp'?{ident:port}:{sport:port}:{})};}}
     const a=aclCheck(eg,'out',{src:pkt.src,dst:pkt.dst,proto:pkt.proto,dport:pkt.dport});if(a.acl)hit(cur,a.acl,a.seq);
     if(!a.permit)return inIf?icmpErr(3,13,a.reason!):drop(a.reason!);
    }
@@ -168,10 +171,10 @@ export function createNetRuntime():NetRuntimeX{
 
  /** One probe: send, let the destination answer, carry any ICMP error back. */
  function probe(c:Ctx,rec:Rec,d:Device,dst:string,ttl:number,seq:number,size:number,src?:string):{kind:'reply'|'ttl'|'unreach'|'hostArp'|'timeout'|'fail';from?:string;rtt:number;ttl?:number;code?:number;reason?:string}{
-  const t0=rec.t,o=sendIp(c,rec,d,{src:src??'',dst,ttl,proto:'icmp',type:8,code:0,size,seq,kind:'ICMP'});
+  const t0=rec.t,o=sendIp(c,rec,d,{src:src??'',dst,ttl,proto:'icmp',type:8,code:0,size,seq,kind:'ICMP',ident:hash(d.id)%65536});
   if(o.status==='delivered'&&o.dev){
    if(o.dev.id===d.id)return {kind:'reply',from:dst,rtt:rec.t-t0+0.02,ttl};
-   rec.t+=0.06;const r=sendIp(c,rec,o.dev,{src:dst,dst:o.pkt.src,ttl:initTtl(o.dev),proto:'icmp',type:0,code:0,size,seq,kind:'ICMP'});
+   rec.t+=0.06;const r=sendIp(c,rec,o.dev,{src:dst,dst:o.pkt.src,ttl:initTtl(o.dev),proto:'icmp',type:0,code:0,size,seq,kind:'ICMP',ident:o.pkt.ident});
    if(r.status==='delivered'&&r.dev?.id===d.id)return {kind:'reply',from:dst,rtt:rec.t-t0+0.06+jitter(d.id,dst,seq),ttl:r.pkt.ttl};
    return {kind:'timeout',rtt:0,reason:r.reason};
   }
@@ -348,7 +351,7 @@ export function createNetRuntime():NetRuntimeX{
    const o=xmit(d,q);if(o.status!=='delivered'||!o.dev)return {why:errText(o)};const sv=o.dev;
    if(!listening(sv,'dns')){const r=sendIp(c,rec,sv,{src:server,dst:o.pkt.src,ttl:initTtl(sv),proto:'icmp',type:3,code:3,size:56,seq:1,kind:'ICMP'});return {why:`${server} has no DNS service (ICMP port unreachable${r.status==='delivered'?'':', lost'})`};}
    const recs=svc(sv)!.dns!.records;let cur=name.toLowerCase(),hop=0,ans:string|undefined;while(hop++<8){const r=recs.find(x=>x.name.toLowerCase()===cur);if(!r)break;if(r.type==='A'){ans=r.value;break;}cur=r.value.toLowerCase();}
-   const resp=sendIp(c,rec,sv,{src:server,dst:o.pkt.src,ttl:initTtl(sv),proto:'udp',sport:53,dport:sport,type:0,code:0,size:60,seq:1,kind:'DNS',label:ans?`DNS response ${name} A ${ans}`:`DNS response ${name} NXDOMAIN`,l7:{layer:'DNS',fields:[['Transaction ID',hex16(hash(name+sport))],['Flags',ans?'0x8180 (response, no error)':'0x8183 (response, NXDOMAIN)'],['Answers',ans?'1':'0'],...(ans?[['Answer',`${name} A ${ans} TTL 3600`] as [string,string]]:[])]}});
+   const resp=sendIp(c,rec,sv,{src:server,dst:o.pkt.src,ttl:initTtl(sv),proto:'udp',sport:53,dport:o.pkt.sport??sport,type:0,code:0,size:60,seq:1,kind:'DNS',label:ans?`DNS response ${name} A ${ans}`:`DNS response ${name} NXDOMAIN`,l7:{layer:'DNS',fields:[['Transaction ID',hex16(hash(name+sport))],['Flags',ans?'0x8180 (response, no error)':'0x8183 (response, NXDOMAIN)'],['Answers',ans?'1':'0'],...(ans?[['Answer',`${name} A ${ans} TTL 3600`] as [string,string]]:[])]}});
    if(resp.status!=='delivered')return {why:'DNS response lost: '+resp.reason};return ans?{ip:ans}:{why:`NXDOMAIN: ${name} does not exist`};};
   if(req.app==='dns'){const server=isIp(req.target)?req.target:dnsServer(d);const name=req.name??(isIp(req.target)?'':req.target);if(!server)return done({ok:false,summary:'No DNS server configured.'});if(!name)return done({ok:false,summary:'No name to resolve.'});
    const r=dnsQuery(name,server);return done(r.ip?{ok:true,summary:`${name} → ${r.ip} (from ${server})`,details:{name,address:r.ip,server}}:{ok:false,summary:`DNS lookup for ${name} failed: ${r.why}`,details:{name,server}});}
@@ -359,7 +362,7 @@ export function createNetRuntime():NetRuntimeX{
   if(proto==='udp'){
    const L7:Record<string,[string,[string,string][]]>={ntp:['NTP mode 3 (client) request',[['LI/VN/Mode','0/4/3 (client)'],['Stratum','0'],['Poll','6']]],snmp:[`SNMP get-request community "${req.password??'public'}" sysName.0`,[['Version','2c'],['Community',req.password??'public'],['PDU','get-request'],['OID','1.3.6.1.2.1.1.5.0 (sysName)']]],syslog:[`Syslog <189> %SYS-5-CONFIG_I from ${d.name}`,[['Facility/Severity','local7.notice (189)'],['Message',`%SYS-5-CONFIG_I: Configured from console by console (${d.name})`]]],tftp:[`TFTP RRQ "${req.name??'startup-config'}" octet`,[['Opcode','1 (RRQ)'],['Filename',req.name??'startup-config'],['Mode','octet']]]};
    const [lab,fields]=L7[req.app];const o=xmit(d,{src:'',dst,ttl:initTtl(d),proto:'udp',sport:req.app==='ntp'?123:req.app==='syslog'?514:sport,dport,type:0,code:0,size:80,seq:1,kind:K,label:lab,l7:{layer:req.app.toUpperCase(),fields}});
-   if(o.status!=='delivered'||!o.dev)return done({ok:false,summary:`${req.app.toUpperCase()} to ${dst} failed: ${errText(o)}`});const sv=o.dev,reply=(lab2:string,f:[string,string][])=>sendIp(c,rec,sv,{src:dst,dst:o.pkt.src,ttl:initTtl(sv),proto:'udp',sport:dport,dport:req.app==='ntp'?123:sport,type:0,code:0,size:80,seq:1,kind:K,label:lab2,l7:{layer:req.app.toUpperCase(),fields:f}});
+   if(o.status!=='delivered'||!o.dev)return done({ok:false,summary:`${req.app.toUpperCase()} to ${dst} failed: ${errText(o)}`});const sv=o.dev,reply=(lab2:string,f:[string,string][])=>sendIp(c,rec,sv,{src:dst,dst:o.pkt.src,ttl:initTtl(sv),proto:'udp',sport:dport,dport:o.pkt.sport??sport,type:0,code:0,size:80,seq:1,kind:K,label:lab2,l7:{layer:req.app.toUpperCase(),fields:f}});
    if(!listening(sv,req.app)){if(req.app==='snmp'){return done({ok:false,summary:`SNMP: no response from ${dst} (agent not configured)`});}sendIp(c,rec,sv,{src:dst,dst:o.pkt.src,ttl:initTtl(sv),proto:'icmp',type:3,code:3,size:56,seq:1,kind:'ICMP'});return done({ok:false,summary:`${req.app.toUpperCase()}: ${dst} port ${dport}/udp unreachable (no ${req.app} service)`});}
    if(req.app==='syslog')return done({ok:true,summary:`Syslog message delivered to ${dst}:514 (UDP, no acknowledgement)`,details:{server:dst}});
    if(req.app==='ntp'){const st=svc(sv)!.ntp!.stratum??8;const r=reply(`NTP mode 4 (server) stratum ${st}`,[['LI/VN/Mode','0/4/4 (server)'],['Stratum',String(st)],['Reference ID',st===1?'GPS':ip0(sv)??'']]);return done(r.status==='delivered'?{ok:true,summary:`Clock synchronized to ${dst}, stratum ${st+1} (server stratum ${st})`,details:{server:dst,stratum:String(st)}}:{ok:false,summary:'NTP response lost: '+r.reason});}
@@ -371,7 +374,7 @@ export function createNetRuntime():NetRuntimeX{
   const tx=(src:Device,from_:string,to:string,sp:number,dp:number,flags:string,lab?:string,l7?:{layer:string;fields:[string,string][]},len=0,mss?:number)=>{const p:Pkt={src:from_,dst:to,ttl:initTtl(src),proto:'tcp',sport:sp,dport:dp,tcp:{seq:src===d?cseq:sseq,ack:src===d?sseq:cseq,flags,window:src===d?64240:65535,...(mss?{mss}:{})},type:0,code:0,size:40+len,seq:1,kind:K,label:lab,l7};
    const o=src===d?xmit(src,p):sendIp(c,rec,src,p);if(src===d)cseq+=len||(flags.includes('SYN')||flags.includes('FIN')?1:0);else sseq+=len||(flags.includes('SYN')||flags.includes('FIN')?1:0);return o;};
   const syn=tx(d,'',dst,sport,dport,'SYN',undefined,undefined,0,1460);if(syn.status!=='delivered'||!syn.dev)return done({ok:false,summary:`${req.app.toUpperCase()} to ${dst}:${dport} failed: ${errText(syn)}`});
-  const sv=syn.dev,me=syn.pkt.src,back=(flags:string,lab?:string,l7?:{layer:string;fields:[string,string][]},len=0,mss?:number)=>tx(sv,dst,me,dport,sport,flags,lab,l7,len,mss);
+  const sv=syn.dev,me=syn.pkt.src,rsp=syn.pkt.sport??sport,back=(flags:string,lab?:string,l7?:{layer:string;fields:[string,string][]},len=0,mss?:number)=>tx(sv,dst,me,dport,rsp,flags,lab,l7,len,mss);
   if(!listening(sv,req.app)){back('RST, ACK');return done({ok:false,summary:`% Connection refused by remote host (${dst} port ${dport}/tcp closed — TCP RST)`});}
   const vtyAcl=sv.net?.vty?.acl;if((req.app==='ssh'||req.app==='telnet')&&vtyAcl&&sv.net?.acls?.[vtyAcl]&&!evalAcl(sv.net.acls[vtyAcl],{src:me,dst,proto:'tcp',dport}).permit){back('RST, ACK');return done({ok:false,summary:`% Connection refused by remote host (access-class ${vtyAcl} on the VTY lines)`});}
   const sa=back('SYN, ACK',undefined,undefined,0,1460);if(sa.status!=='delivered')return done({ok:false,summary:'SYN-ACK lost: '+sa.reason});tx(d,me,dst,sport,dport,'ACK');out.push(`TCP connection established ${me}:${sport} → ${dst}:${dport}`);
@@ -412,7 +415,7 @@ export function createNetRuntime():NetRuntimeX{
   ospfDatabase:(b:Board,id:string)=>{ctxOf(b);return ospfDbView(b,id,Math.floor(clock/1000));},
   bgpNeighbors:(b:Board,id:string)=>{ctxOf(b);return bgpView(b,id,(peer,up)=>{const k=id+'|'+peer,e=bgpSeen.get(k);if(!e||e.up!==up){bgpSeen.set(k,{up,t:clock});return 0;}return Math.floor((clock-e.t)/1000);});},
   aclHits:(b:Board,id:string)=>{const d=at(b,id),out:{acl:string;seq:number|'implicit';hits:number}[]=[];for(const [name,acl] of Object.entries(d?.net?.acls??{})){for(const r of acl.rules)out.push({acl:name,seq:r.seq,hits:aclHits.get(`${id}|${name}|${r.seq}`)??0});out.push({acl:name,seq:'implicit',hits:aclHits.get(`${id}|${name}|implicit`)??0});}return out;},
-  natTranslations:(b:Board,id:string)=>{const d=at(b,id);return [...(d?.net?.nat?.static??[]).map(s=>({proto:'---',insideGlobal:s.outside,insideLocal:s.inside,outsideLocal:'---',outsideGlobal:'---'})),...(natTable.get(id)??[]).map(e=>({proto:e.proto,insideGlobal:`${e.insideGlobal}:${e.id}`,insideLocal:`${e.insideLocal}:${e.id}`,outsideLocal:`${e.outsideLocal}:${e.id}`,outsideGlobal:`${e.outsideGlobal}:${e.id}`}))];},
+  natTranslations:(b:Board,id:string)=>{const d=at(b,id);return [...(d?.net?.nat?.static??[]).map(s=>({proto:'---',insideGlobal:s.outside,insideLocal:s.inside,outsideLocal:'---',outsideGlobal:'---'})),...(natTable.get(id)??[]).map(e=>({proto:e.proto,insideGlobal:`${e.insideGlobal}:${e.globalPort}`,insideLocal:`${e.insideLocal}:${e.localPort}`,outsideLocal:`${e.outsideLocal}:${e.globalPort}`,outsideGlobal:`${e.outsideGlobal}:${e.globalPort}`}))];},
   portSecurity:(b:Board,id:string)=>{const d=at(b,id);return Object.entries(d?.net?.ifaces??{}).filter(([,c])=>c.portSecurity).map(([p,c])=>({port:shortIf(ifName(d!,p)),max:c.portSecurity!.max,current:secMacs.get(id+'|'+p)?.size??(c.portSecurity!.macs?.length??0),violations:secViol.get(id+'|'+p)??0,action:c.portSecurity!.violation,errDisabled:secDown.has(id+'|'+p)}));},stp:b=>stpFor(b),resolve:(b,n)=>resolveIn(b,n),
   hostAddress:(b,id)=>{const d=at(b,id);return d?hostAddressOf(d):{mode:'unset'};},
   clock:()=>clock,

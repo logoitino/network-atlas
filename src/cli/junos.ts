@@ -7,6 +7,7 @@ import type {NetRuntime,RouteEntry} from '../net/types.ts';
 import {cliName,resolveIf,extOf,cloneNet,patchDevice,hostLabel,mask2len,len2mask,netOf,isIp,parseCidr,inSubnet,ip2n,maskToWild,hopsFrom,pingTally,pidOf,serialOf,uptimeOf,linkUp,type NetExt} from './common.ts';
 import {orderedPorts as ports} from './common.ts';
 import * as S from './show.ts';
+import {bgpNeighbors} from '../net/features.ts';
 import type {CliSession,CliResult} from './ios.ts';
 
 export const junosPrompt=(d:Device,s:CliSession)=>`admin@${hostLabel(d)}${s.mode==='config'?'#':'>'}`;
@@ -16,7 +17,10 @@ const ifn=(d:Device,p:string)=>cliName(d,p);
 export function junosSet(d:Device):string[]{
  const n=extOf(d),L:string[]=[`set system host-name ${hostLabel(d)}`];
  if(n.enableSecret)L.push(`set system root-authentication encrypted-password "$6$${n.enableSecret.length}"`);
+ const aes=new Map<number,{mode:string;ports:string[]}>();for(const p of ports(d)){const cg=n.ifaces?.[p]?.channelGroup;if(cg){const e=aes.get(cg.id)??{mode:cg.mode,ports:[]};e.ports.push(p);aes.set(cg.id,e);}}
+ if(aes.size)L.push(`set chassis aggregated-devices ethernet device-count ${Math.max(...aes.keys())+1}`);
  for(const p of ports(d)){const c=n.ifaces?.[p]??{},I=ifn(d,p);
+  if(c.channelGroup){L.push(`set interfaces ${I} ${/^ge-/.test(I)?'ether':'ether'}-options 802.3ad ae${c.channelGroup.id}`);continue;}
   if(c.description)L.push(`set interfaces ${I} description "${c.description}"`);
   if(d.disabled.includes(p))L.push(`set interfaces ${I} disable`);
   if(c.ip&&c.mask)L.push(`set interfaces ${I} unit 0 family inet address ${c.ip}/${mask2len(c.mask)}`);
@@ -26,6 +30,7 @@ export function junosSet(d:Device):string[]{
    const names=(pf.mode==='access'?[pf.vlan]:pf.allowed.length>=4094?['all']:pf.allowed).map(v=>v==='all'?'all':vname(n,v as number));
    for(const v of names)L.push(`set interfaces ${I} unit 0 family ethernet-switching vlan members ${v}`);}
  }
+ for(const [id,e] of aes){if(e.mode==='active'||e.mode==='passive')L.push(`set interfaces ae${id} aggregated-ether-options lacp ${e.mode}`);const pf=d.portProfiles?.[e.ports[0]];if(pf){L.push(`set interfaces ae${id} unit 0 family ethernet-switching interface-mode ${pf.mode}`);for(const v of (pf.mode==='access'?[pf.vlan]:pf.allowed.length>=4094?['all']:pf.allowed))L.push(`set interfaces ae${id} unit 0 family ethernet-switching vlan members ${v==='all'?'all':vname(n,v as number)}`);}}
  for(const [v,s] of Object.entries(n.svis??{}))if(s.ip&&s.mask)L.push(`set interfaces irb unit ${v} family inet address ${s.ip}/${mask2len(s.mask)}`);
  for(const [k,l] of Object.entries(n.loopbacks??{}))if(l.ip&&l.mask)L.push(`set interfaces lo0 unit ${k} family inet address ${l.ip}/${mask2len(l.mask)}`);
  for(const [v,nm] of Object.entries(n.vlans??{})){L.push(`set vlans ${nm} vlan-id ${v}`);if(n.svis?.[v])L.push(`set vlans ${nm} l3-interface irb.${v}`);}
@@ -33,6 +38,10 @@ export function junosSet(d:Device):string[]{
  if(n.ospf){if(n.ospf.routerId)L.push(`set routing-options router-id ${n.ospf.routerId}`);
   for(const p of ports(d)){const c=n.ifaces?.[p];if(!c?.ip||!c.mask)continue;const nw=n.ospf.networks.find(x=>inSubnet(c.ip!,x.net,S.wildOk(x.wildcard)?len2mask(32-mask2len(x.wildcard==='0.0.0.0'?'255.255.255.255':maskToWild(x.wildcard))):'255.255.255.255'));
    if(nw)L.push(`set protocols ospf area ${areaDot(nw.area)} interface ${ifn(d,p)}.0${n.ospf.passive?.includes(p)?' passive':''}`);}}
+ if(n.ospf){for(const [k,l] of Object.entries(n.loopbacks??{})){const nw=l.ip&&n.ospf.networks.find(x=>x.net===l.ip||(x.wildcard!=='0.0.0.0'&&inSubnet(l.ip,x.net,len2mask(32-mask2len(maskToWild(x.wildcard))))));if(nw)L.push(`set protocols ospf area ${areaDot(nw.area)} interface lo0.${k}${n.ospf.passive?.includes('Loopback'+k)?' passive':''}`);}
+  for(const [v,sv] of Object.entries(n.svis??{})){const nw=sv.ip&&n.ospf.networks.find(x=>x.net===sv.ip);if(nw)L.push(`set protocols ospf area ${areaDot(nw.area)} interface irb.${v}`);}}
+ if(n.bgp){L.push(`set routing-options autonomous-system ${n.bgp.asn}`);if(n.bgp.routerId)L.push(`set protocols bgp router-id ${n.bgp.routerId}`);if(n.bgp.networks.length){for(const x of n.bgp.networks)L.push(`set policy-options policy-statement EXPORT term ${x.prefix.replace(/\./g,'-')} from route-filter ${x.prefix}/${mask2len(x.mask)} exact`);L.push('set policy-options policy-statement EXPORT then accept');}
+  for(const x of n.bgp.neighbors){const g2=x.remoteAs===n.bgp.asn?'IBGP':'EBGP';L.push(`set protocols bgp group ${g2} type ${g2==='IBGP'?'internal':'external'}`,`set protocols bgp group ${g2} neighbor ${x.ip}${g2==='EBGP'?` peer-as ${x.remoteAs}`:''}`);if(n.bgp.networks.length)L.push(`set protocols bgp group ${g2} export EXPORT`);}}
  if(n.stp?.priority!==undefined)L.push(`set protocols rstp bridge-priority ${n.stp.priority/1024}k`);
  {const sv=n.services??{};if(n.domain)L.push(`set system domain-name ${n.domain}`);for(const x of n.nameServers??[])L.push(`set system name-server ${x}`);if(sv.ssh?.enabled)L.push('set system services ssh');if(sv.telnet?.enabled)L.push('set system services telnet');if(sv.http?.enabled)L.push(`set system services web-management ${sv.http.https?'https':'http'}`);
   for(const x of sv.ntp?.servers??[])L.push(`set system ntp server ${x}`);for(const c of sv.snmp?.communities??[])L.push(`set snmp community ${c.name} authorization read-${c.mode==='ro'?'only':'write'}`);for(const h of sv.syslog?.hosts??[])L.push(`set system syslog host ${h} any notice`);
@@ -48,12 +57,25 @@ type Applied={name:string;disabled:string[];portProfiles:Record<string,PortProfi
 function parseSet(d:Device,lines:string[]):{ok:true;v:Applied}|{ok:false;err:string}{
  const n=cloneNet(d);n.ifaces={};n.svis={};n.vlans={};n.routes=[];n.loopbacks={};const keepOspf=n.ospf;delete n.ospf;delete n.nameServers;n.users=[] as NonNullable<NetExt["users"]>;if(n.services){delete n.services.ssh;delete n.services.telnet;delete n.services.ntp;delete n.services.snmp;delete n.services.syslog;delete n.services.http;}
  let name=d.name;const disabled:string[]=[],pp:Record<string,PortProfile>={},members:Record<string,string[]>={},modes:Record<string,'access'|'trunk'>={};
+ const aeMode:Record<string,'active'|'passive'>={},aeOf:Record<string,string>={};let asn:number|undefined;const groups:Record<string,{type?:string;peerAs?:number;nbrs:Record<string,number|undefined>;exports:string[]}>={};const policies:Record<string,{prefix:string;mask:string}[]>={};let bgpRid:string|undefined;delete n.bgp;
+ for(const p of Object.keys(n.ifaces??{}))void p;
  const vlanIds:Record<string,number>={};
  for(const l of lines){const m=l.match(/^set vlans (\S+) vlan-id (\d+)/);if(m)vlanIds[m[1]]=Number(m[2]);}
  const ordered=[...lines.filter(l=>!/^set protocols ospf/.test(l)),...lines.filter(l=>/^set protocols ospf/.test(l))];
  for(const l of ordered){
   const t=l.split(/\s+/).slice(1);let m:RegExpMatchArray|null;
   if((m=l.match(/^set system host-name (\S+)/)))name=m[1];
+  else if((m=l.match(/^set system root-authentication (?:plain-text-password-value|encrypted-password) "?([^"]+)"?/)))n.enableSecret=/^\$6\$/.test(m[1])?(d.net?.enableSecret??m[1]):m[1];
+  else if((m=l.match(/^set interfaces (ae\d+) aggregated-ether-options lacp (active|passive)/)))aeMode[m[1]]=m[2] as 'active'|'passive';
+  else if((m=l.match(/^set interfaces (ae\d+) unit 0 family ethernet-switching interface-mode (access|trunk)/)))modes[m[1]]=m[2] as 'access'|'trunk';
+  else if((m=l.match(/^set interfaces (ae\d+) unit 0 family ethernet-switching vlan members (\S+)/)))(members[m[1]]??=[]).push(m[2]);
+  else if(/^set interfaces ae\d+ /.test(l)||/^set chassis /.test(l))continue;
+  else if((m=l.match(/^set interfaces (\S+) (?:ether|gigether)-options 802\.3ad (ae\d+)/))){const p=resolveIf(d,m[1]);if(!p)return {ok:false,err:`[edit interfaces]\n  '${m[1]}'\n    error: device ${m[1]} not found\nerror: configuration check-out failed`};aeOf[p]=m[2];}
+  else if((m=l.match(/^set routing-options autonomous-system (\d+)/)))asn=Number(m[1]);
+  else if((m=l.match(/^set protocols bgp group (\S+) (type (internal|external)|peer-as (\d+)|neighbor (\S+)(?: peer-as (\d+))?|export (\S+))/))){const g2=groups[m[1]]??={nbrs:{},exports:[]};if(m[3])g2.type=m[3];else if(m[4])g2.peerAs=Number(m[4]);else if(m[5]){if(!isIp(m[5]))return {ok:false,err:bad(l,m[5])};g2.nbrs[m[5]]=m[6]?Number(m[6]):g2.nbrs[m[5]];}else if(m[7])g2.exports.push(m[7]);}
+  else if((m=l.match(/^set protocols bgp (?:local-as|router-id) (\S+)/))){if(/router-id/.test(l))bgpRid=m[1];else asn=Number(m[1]);}
+  else if((m=l.match(/^set policy-options policy-statement (\S+) term \S+ from route-filter (\S+) (exact|orlonger)/))){const cd=parseCidr(m[2]);if(!cd)return {ok:false,err:bad(l,m[2])};(policies[m[1]]??=[]).push({prefix:netOf(cd.ip,cd.mask),mask:cd.mask});}
+  else if(/^set policy-options /.test(l))continue;
   else if((m=l.match(/^set interfaces lo0 unit (\d+) family inet address (\S+)/))){const c=parseCidr(m[2]);if(!c)return {ok:false,err:bad(l,m[2])};n.loopbacks??={};n.loopbacks[m[1]]={ip:c.ip,mask:c.mask};}
   else if((m=l.match(/^set interfaces irb unit (\d+) family inet address (\S+)/))){const c=parseCidr(m[2]);if(!c)return {ok:false,err:bad(l,m[2])};n.svis![m[1]]={ip:c.ip,mask:c.mask};}
   else if((m=l.match(/^set interfaces (\S+) (.*)$/))){
@@ -70,6 +92,7 @@ function parseSet(d:Device,lines:string[]):{ok:true;v:Applied}|{ok:false;err:str
   else if((m=l.match(/^set vlans (\S+) vlan-id (\d+)/)))n.vlans![m[2]]=m[1];
   else if((m=l.match(/^set routing-options static route (\S+) next-hop (\S+)/))){const cd=parseCidr(m[1]);if(!cd||!isIp(m[2]))return {ok:false,err:bad(l,m[1])};n.routes!.push({prefix:netOf(cd.ip,cd.mask),mask:cd.mask,nextHop:m[2]});}
   else if((m=l.match(/^set routing-options router-id (\S+)/))){n.ospf??={pid:1,networks:[]};n.ospf.routerId=m[1];}
+  else if((m=l.match(/^set protocols ospf area (\S+) interface (lo0|irb)\.(\d+)( passive)?$/))){n.ospf??={pid:keepOspf?.pid??1,networks:[]};const area=isIp(m[1])?ip2n(m[1]):Number(m[1]);const ip=m[2]==='lo0'?n.loopbacks?.[m[3]]?.ip:n.svis?.[m[3]]?.ip;if(ip)n.ospf.networks.push({net:ip,wildcard:'0.0.0.0',area});if(m[4])n.ospf.passive=[...(n.ospf.passive??[]),m[2]==='lo0'?`Loopback${m[3]}`:`Vlan${m[3]}`];}
   else if((m=l.match(/^set protocols ospf area (\S+) interface (\S+?)(?:\.0)?( passive)?$/))){const p=resolveIf(d,m[2]);n.ospf??={pid:keepOspf?.pid??1,networks:[]};const area=isIp(m[1])?ip2n(m[1]):Number(m[1]);const c=p?n.ifaces?.[p]:undefined;
    if(p&&c?.ip)n.ospf.networks.push({net:c.ip,wildcard:'0.0.0.0',area});else if(p)n.ospf.networks.push({net:'0.0.0.0',wildcard:'255.255.255.255',area});if(p&&m[3])n.ospf.passive=[...(n.ospf.passive??[]),p];}
   else if((m=l.match(/^set system services (ssh|telnet)$/))){n.services??={};n.services[m[1] as 'ssh'|'telnet']={enabled:true};}
@@ -85,12 +108,18 @@ function parseSet(d:Device,lines:string[]):{ok:true;v:Applied}|{ok:false;err:str
   void t;
  }
  for(const p of new Set([...Object.keys(modes),...Object.keys(members)])){
+  if(/^ae\d+$/.test(p)&&!Object.values(aeOf).includes(p))return {ok:false,err:`[edit interfaces ${p}]\n  'unit 0'\n    error: ${p} has no member links (ether-options 802.3ad ${p})\nerror: configuration check-out failed`};
   const ids:number[]=[];for(const nm of members[p]??[]){if(nm==='all'){ids.push(...Array.from({length:4094},(_,i)=>i+1));continue;}const v=vlanIds[nm]??(/^\d+$/.test(nm)?Number(nm):undefined);
    if(v===undefined)return {ok:false,err:`[edit interfaces ${ifn(d,p)} unit 0 family ethernet-switching vlan]\n  'members ${nm}'\n    No vlan matches vlan tag ${nm} for interface ${ifn(d,p)}.0\nerror: configuration check-out failed`};ids.push(v);}
   const mode=modes[p]??'access';
   if(mode==='access'&&ids.length>1)return {ok:false,err:`[edit interfaces ${ifn(d,p)} unit 0 family ethernet-switching]\n  'interface-mode access'\n    Access interface ${ifn(d,p)}.0 cannot be member of multiple VLANs\nerror: configuration check-out failed`};
   pp[p]=mode==='access'?{mode:'access',vlan:ids[0]??1}:{mode:'trunk',allowed:[...new Set(ids)].sort((a,b)=>a-b)};
  }
+ for(const [p,ae] of Object.entries(aeOf)){const id=Number(ae.slice(2));(n.ifaces![p]??={} as never as NonNullable<NetExt['ifaces']>[string]).channelGroup={id,mode:aeMode[ae]??'on'};if(pp[ae])pp[p]=pp[ae];}
+ for(const k of Object.keys(pp))if(/^ae\d+$/.test(k))delete pp[k];
+ if(Object.keys(groups).length){if(asn===undefined)return {ok:false,err:'[edit protocols bgp]\n  error: routing-options autonomous-system must be configured for BGP\nerror: configuration check-out failed'};
+  const nb:{ip:string;remoteAs:number}[]=[],nets:{prefix:string;mask:string}[]=[];for(const [gn,g2] of Object.entries(groups)){for(const [ip,pa] of Object.entries(g2.nbrs)){const ra=pa??g2.peerAs??(g2.type==='internal'?asn:undefined);if(ra===undefined)return {ok:false,err:`[edit protocols bgp group ${gn}]\n  error: peer-as is required for external group ${gn}\nerror: configuration check-out failed`};nb.push({ip,remoteAs:ra});}for(const e of g2.exports)for(const x of policies[e]??[])if(!nets.some(y=>y.prefix===x.prefix&&y.mask===x.mask))nets.push(x);}
+  n.bgp={asn,...(bgpRid?{routerId:bgpRid}:{}),neighbors:nb,networks:nets};}
  n.saved=false;
  return {ok:true,v:{name,disabled,portProfiles:pp,net:n}};
 }
@@ -162,6 +191,8 @@ const OPS:[RegExp,(b:Board,d:Device,m:RegExpMatchArray,s:CliSession,rt?:NetRunti
  [/^sh(o(w)?)? chassis hardware$/,(_b,d)=>['Hardware inventory:','Item             Version  Part number  Serial number     Description',`Chassis                                ${serialOf(d,'WS37').padEnd(17)} ${pidOf(d)}`,`Pseudo CB 0`,`Routing Engine 0          BUILTIN      BUILTIN           RE-${pidOf(d)}`,`FPC 0            REV 22   650-084176   ${serialOf(d,'WZ').padEnd(17)} ${pidOf(d)}`,...ports(d).filter(p=>p.startsWith('Fo')).map((p,i)=>`  Xcvr ${i}         REV 01   740-031980   ${serialOf({...d,id:d.id+p},'ARM').padEnd(17)} ${d.optics?.[p]==='LR'?'SFP+-10G-LR':'SFP+-10G-SR'}`)].join('\n')],
  [/^sh(o(w)?)? chassis env\S*$/,(b,d)=>S.showEnvironment(b,d)],
  [/^sh(o(w)?)? ospf neighbor$/,(b,d,_m,_s,rt)=>{const ns=(rt?.ospfNeighbors(b,d.id)??[]) as {routerId:string;neighbor:string;iface:string;state:string;priority?:number;address?:string}[];return ['Address          Interface              State           ID               Pri  Dead',...ns.map(x=>`${(x.address??x.neighbor).padEnd(16)} ${((resolveIf(d,x.iface)?ifn(d,resolveIf(d,x.iface)!):x.iface)+'.0').padEnd(22)} ${x.state.split('/')[0][0]+x.state.split('/')[0].slice(1).toLowerCase().padEnd(15)} ${x.routerId.padEnd(16)} ${String(x.priority??128).padStart(3)}    3${x.routerId.length%10}`)].join('\n');}],
+ [/^sh(o(w)?)? bgp summary$/,(b,d,_m,_s,rt)=>{const bg=extOf(d).bgp;if(!bg)return 'BGP is not running';let rows:{peer:string;remoteAs:number;state:string;pfxRcd?:number;upDownS?:number}[]=[];try{rows=rt?bgpNeighbors(b,d.id) as typeof rows:[];}catch{rows=[];}return [`Threading mode: BGP I/O`,`Groups: ${new Set(bg.neighbors.map(x=>x.remoteAs===bg.asn?'i':'e')).size} Peers: ${bg.neighbors.length} Down peers: ${bg.neighbors.length-rows.filter(r=>r.state==='Established').length}`,'Table          Tot Paths  Act Paths Suppressed    History Damp State    Pending',`inet.0                 ${rows.reduce((a,r)=>a+(r.pfxRcd??0),0)}          ${rows.reduce((a,r)=>a+(r.pfxRcd??0),0)}          0          0          0          0`,'Peer                     AS      InPkt     OutPkt    OutQ   Flaps Last Up/Dwn State|#Active/Received/Accepted/Damped...',...bg.neighbors.map(x=>{const r=rows.find(y=>y.peer===x.ip);return `${x.ip.padEnd(20)} ${String(x.remoteAs).padStart(8)} ${'1203'.padStart(10)} ${'1199'.padStart(10)}       0       0 ${'1d 2:13:04'.padStart(11)} ${r?.state==='Established'?`Establ\n  inet.0: ${r.pfxRcd??0}/${r.pfxRcd??0}/${r.pfxRcd??0}/0`:r?.state??'Active'}`;})].join('\n');}],
+ [/^sh(o(w)?)? lacp interfaces$/,(b,d)=>{const L:string[]=[];const by=new Map<number,string[]>();for(const p of ports(d)){const cg=(extOf(d).ifaces?.[p] as {channelGroup?:{id:number}}|undefined)?.channelGroup;if(cg)by.set(cg.id,[...(by.get(cg.id)??[]),p]);}for(const [id,ps] of by){L.push(`Aggregated interface: ae${id}`,'    LACP state:       Role   Exp   Def  Dist  Col  Syn  Aggr  Timeout  Activity',...ps.map(p=>`      ${ifn(d,p).padEnd(12)} Actor    No    No   ${linkUp(b,d,p)?'Yes  Yes  Yes':'No   No   No '}   Yes     Fast    Active`),'    LACP protocol:        Receive State  Transmit State          Mux State',...ps.map(p=>`      ${ifn(d,p).padEnd(12)}            ${linkUp(b,d,p)?'Current':'Port disabled'}   Fast periodic ${linkUp(b,d,p)?'Collecting distributing':'Detached'}`));}return L.join('\n')||'warning: lacp subsystem not running - not needed by configuration.';}],
  [/^sh(o(w)?)? system commit$/,(_b,d)=>{const h=commits(d);return h.length?h.map((c,i)=>`${i}   ${c.at} UTC by admin via cli`).join('\n'):'0   (factory default) by root via other';}],
  [/^sh(o(w)?)? system uptime$/,(_b,d)=>`Current time: ${new Date().toISOString().replace('T',' ').slice(0,19)} UTC\nSystem booted: ${uptimeOf(d).text} ago\n${uptimeOf(d).text.split(',')[0]} up`],
  [/^sh(o(w)?)? interfaces (\S+)$/,(b,d,m)=>{const p=resolveIf(d,m[3]);if(!p)return `error: device ${m[3]} not found`;const st=portStat(b,d,p),C=st.counters;return [`Physical interface: ${ifn(d,p)}, ${d.disabled.includes(p)?'Administratively down':'Enabled'}, Physical link is ${st.state==='up'?'Up':'Down'}`,`  Interface index: ${650+ports(d).indexOf(p)}, SNMP ifIndex: ${510+ports(d).indexOf(p)}`,`  Link-level type: Ethernet, MTU: 1514, LAN-PHY mode, Speed: ${st.speedLabel==='auto'?'10Gbps':st.speedLabel.replace(' ','')}, Duplex: Full-Duplex`,`  Current address: ${fmtMac(st.mac)}, Hardware address: ${fmtMac(st.mac)}`,`  Last flapped   : ${st.lastChange}`,`  Input rate     : ${C.inRate} bps (${Math.round(C.inRate/4900)} pps)`,`  Output rate    : ${C.outRate} bps (${Math.round(C.outRate/5950)} pps)`].join('\n');}],
@@ -207,7 +238,7 @@ export function runJunos(b:Board,d:Device,session:CliSession,raw:string,rt?:NetR
  if(line==='?')return keep(cand,'Possible completions:\n  commit               Commit current set of changes\n  delete               Delete a data element\n  exit                 Exit from this level\n  rollback             Roll back to previous committed configuration\n  run                  Run an operational-mode command\n  set                  Set a parameter\n  show                 Show a parameter\n  top                  Exit to top level of configuration');
  let m=line.match(/^set (.+)$/);
  if(m){const st=`set ${m[1].replace(/\s+/g,' ')}`;
-  if(!/^set (system|interfaces|vlans|routing-options|protocols)\b/.test(st))return keep(cand,syntax(m[1].split(' ')[0],'syntax error.'));
+  if(!/^set (system|interfaces|vlans|routing-options|protocols|chassis|policy-options|snmp)\b/.test(st))return keep(cand,syntax(m[1].split(' ')[0],'syntax error.'));
   const unique=/ (host-name|interface-mode|vlan-id|description|router-id|bridge-priority) /;
   let next=cand;if(unique.test(st)){const head=st.replace(/ (\S+ ?"?[^"]*"?)$/,'');const key=st.match(unique)![0];next=cand.filter(l=>!(l.startsWith(st.split(key)[0]+key)));void head;}
   if(/ family inet address /.test(st)&&!parseCidr(st.split(' ').pop()!))return keep(cand,syntax(st.split(' ').pop()!,'error: invalid prefix length / address'));

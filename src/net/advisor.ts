@@ -59,7 +59,7 @@ export function nextBestActions(board:Board,sel:{device?:string;port?:string;rt?
  const switches=board.devices.filter(d=>d.kind==='switch'&&deviceOnline(d));
  const linked=(d:Device,pred:(o:Device)=>boolean)=>board.cables.some(cb=>{const o=cb.a.device===d.id?cb.b.device:cb.b.device===d.id?cb.a.device:undefined;const od=o?at(board,o):undefined;return !!od&&pred(od);});
  if(switches.length){for(const h of hosts){if(board.cables.some(cb=>cb.a.device===h.id||cb.b.device===h.id))continue;for(const s0 of switches){const l=findLink(h,s0,false);if(l){linkAdvice(h,s0,l,`${h.name} has no cable yet; plug it into an access port on ${s0.name}.`);break;}}}
-  for(const r of board.devices.filter(d=>(d.kind==='router'||d.kind==='firewall')&&deviceOnline(d))){if(linked(r,o=>o.kind==='switch'))continue;for(const s0 of switches){const l=findLink(r,s0,true);if(l){linkAdvice(r,s0,l,`${r.name} must connect to the LAN switch to be the hosts' gateway.`);break;}}}}
+  for(const r of board.devices.filter(d=>(d.kind==='router'||d.kind==='firewall')&&deviceOnline(d))){if(linked(r,()=>true))continue;/* only a router with no cable at all: an ISP/WAN router legitimately has no switch */for(const s0 of switches){const l=findLink(r,s0,true);if(l){linkAdvice(r,s0,l,`${r.name} must connect to the LAN switch to be the hosts' gateway.`);break;}}}}
  // ---- services: web server on servers
  for(const sv of hosts.filter(d=>d.kind==='server')){if(sv.net?.services?.http?.enabled)continue;
   add({id:`svc:http:${sv.id}`,title:cut(`Turn on the web server on ${sv.name}`),why:'Clients can only browse a page if the server is listening on TCP port 80.',kind:'setup',priority:58,target:{device:sv.id},involves:[sv.id],

@@ -1,0 +1,144 @@
+/* Equipment advisor: turns a few requirements into a parts list chosen from the models this lab
+   simulates, sized by ports (+growth), PoE budget, uplink cages, PSUs and redundancy. Every number
+   it quotes comes from the model data (ports by connector, PoE budget, PSU count, power); anything
+   the data does not hold is said so in `assumptions`. No prices. */
+import {make,ports,deviceUnits,type Device,type Kind} from '../board.ts';
+import {physicalPortForSlot} from '../physicalPorts.ts';
+import {poeBudget} from '../portTelemetry.ts';
+import {powerProfile} from '../power.ts';
+import {deviceModelLabel,isReference,type ApplianceModel,type Reference} from '../references.ts';
+
+export type RecTier='home'|'small-business'|'commercial'|'enterprise'|'datacenter';
+export type RecRequest={tier:RecTier;users:number;wiredPerUser?:number;wifi:boolean;voice?:boolean;cameras?:number;servers?:number;sites?:number;redundancy:'none'|'basic'|'full';wanMbps?:number;growthPct?:number;budget?:'low'|'mid'|'high';dcRacks?:number;serverNicG?:10|25|100};
+export type RecItem={role:string;model:string;qty:number;why:string;alternatives:{model:string;tradeoff:string}[]};
+export type Recommendation={items:RecItem[];assumptions:string[];limitations:string[];tips:string[];needs:{accessPorts:number;poeW:number;aps:number;phones:number;cameras:number;growthPct:number}};
+
+/** Facts about one model, read from the lab's model data. */
+export type ModelSpec={key:string;kind:Kind;label:string;rj45:number;sfp:number;sfp28:number;qsfp:number;poeW?:number;psus:number;typicalW:number;maxW:number;ru:number};
+const KIND:Record<string,Kind>={},SPEC_CACHE=new Map<string,ModelSpec>();
+export function modelSpec(key:string,kind?:Kind):ModelSpec{
+ const hit=SPEC_CACHE.get(key+'|'+(kind??''));if(hit)return hit;
+ const k:Kind=kind??KIND[key]??(isReference(key)?'switch':'switch');
+ const d:Device={...make(k,0),...(isReference(key)?{reference:key as Reference,modelKey:undefined}:{modelKey:key as ApplianceModel})};
+ if(isReference(key))delete d.modelKey;
+ let rj45=0,sfp=0,sfp28=0,qsfp=0;
+ for(const p of ports(d)){const c=String(physicalPortForSlot(d,p)?.connector??'');if(c==='RJ45')rj45++;else if(c==='SFP'||c==='SFP+')sfp++;else if(c==='SFP28')sfp28++;else if(/^QSFP/.test(c))qsfp++;}
+ const pw=powerProfile(d);
+ const out:ModelSpec={key,kind:k,label:deviceModelLabel(d),rj45,sfp,sfp28,qsfp,...(poeBudget(d)?{poeW:poeBudget(d)}:{}),psus:pw.psuCount,typicalW:pw.typicalW,maxW:pw.maxW,ru:deviceUnits(d)};
+ SPEC_CACHE.set(key+'|'+(kind??''),out);return out;
+}
+for(const [k,v] of Object.entries({'c8300-2n2s-4t2x':'router','mx204':'router','fpr-1140':'firewall','pa-3220':'firewall','fortigate-100f':'firewall','cw9166i':'ap','ap-635':'ap','cp-8841':'phone','r760':'server','r660':'server','dl380-g11':'server','yosemite-v3':'server','tioga-pass':'server','orv3-power-shelf':'power','orv3-bbu-shelf':'power'} as Record<string,Kind>))KIND[k]=v;
+
+/** PoE draw per powered device at the switch (class maximum used for budgeting). APs and phones from lab data; cameras assumed. */
+const AP_W:Record<string,number>={cw9166i:25.5,'ap-635':21.6},PHONE_W=6.5,CAMERA_W=13;
+const ceil=Math.ceil;
+
+function accessCandidates(req:RecRequest):string[]{
+ const v=req.budget==='low'?['c9200l-24p-4x','c9300-48p','ex4300-48p','cx6300m-48p']:['c9300-48p','ex4300-48p','cx6300m-48p','c9200l-24p-4x'];
+ return req.redundancy==='full'?v.filter(k=>modelSpec(k).psus>=2):v;
+}
+const alt=(key:string,tradeoff:string)=>({model:key,tradeoff});
+const spec=(k:string)=>modelSpec(k);
+
+export function recommendEquipment(req:RecRequest):Recommendation{
+ const items:RecItem[]=[],assumptions:string[]=[],limitations:string[]=[],tips:string[]=[];
+ const U=Math.max(0,Math.round(req.users)),g=Math.max(20,req.growthPct??20),grow=(n:number)=>ceil(n*(1+g/100));
+ const wired=Math.round(U*(req.wiredPerUser??1)),phones=req.voice?U:0,cameras=Math.max(0,req.cameras??0),aps=req.wifi?Math.max(1,ceil(U/25)):0,servers=Math.max(0,req.servers??0);
+ const apModel='cw9166i',poe=aps*AP_W[apModel]+phones*PHONE_W+cameras*CAMERA_W;
+ const accessPortsNeed=grow(wired+phones+aps+cameras);
+ const pair=req.redundancy==='none'?1:2,full=req.redundancy==='full';
+ assumptions.push(`Growth headroom ${g} % on every port count (minimum 20 %).`,`Wi-Fi sized at about 25 clients per AP (${aps} AP${aps===1?'':'s'} for ${U} users); dense spaces (lecture halls, events) need more.`);
+ if(cameras)assumptions.push(`IP cameras budgeted at ${CAMERA_W} W each (802.3af class 3); no camera model is in the lab catalog.`);
+ if(req.voice)assumptions.push(`One ${spec('cp-8841').label} per user at ${PHONE_W} W PoE (class 2, lab data).`);
+ assumptions.push('Firewall throughput, licence tiers, stacking bandwidth and routing feature sets are not in the lab model data — check vendor datasheets before ordering.','No prices are given; add yours in the project price list to cost the design.');
+ const tier=req.tier;
+ if(tier==='datacenter')return dc(req,{items,assumptions,limitations,tips,needs:{accessPorts:0,poeW:0,aps:0,phones:0,cameras:0,growthPct:g}});
+ // ---------------- access switching: enough ports and PoE with headroom
+ let best:{key:string;n:number}|undefined;
+ for(const k of accessCandidates(req)){const s=spec(k);if(!s.rj45)continue;
+  let n=Math.max(1,ceil(accessPortsNeed/s.rj45));
+  if(s.poeW)while(poe>0&&poe/(n*s.poeW)>0.8)n++;
+  if(!best||(tier==='home'||tier==='small-business'?n*s.rj45<best.n*spec(best.key).rj45:false))best={key:k,n};
+  if(tier!=='home'&&tier!=='small-business')break;
+ }
+ const acc=best!,as=spec(acc.key),accPoe=acc.n*(as.poeW??0);
+ items.push({role:'PoE access switch',model:acc.key,qty:acc.n,why:`${accessPortsNeed} edge ports needed (${wired} wired, ${phones} phones, ${aps} APs, ${cameras} cameras + ${g} % growth): ${acc.n} × ${as.label} give ${acc.n*as.rj45} RJ-45 ports and ${accPoe} W of PoE for about ${Math.round(poe)} W of APs/phones/cameras.`,
+  alternatives:[
+   ...(acc.key!=='c9200l-24p-4x'?[alt('c9200l-24p-4x',`${spec('c9200l-24p-4x').rj45} ports, ${spec('c9200l-24p-4x').poeW} W PoE, ${spec('c9200l-24p-4x').psus} PSU — cheaper access line; vendor positions it with less stacking bandwidth and a reduced L3 feature set.`)]:[]),
+   ...(acc.key!=='c9300-48p'?[alt('c9300-48p',`${spec('c9300-48p').rj45} ports, ${spec('c9300-48p').poeW} W PoE, ${spec('c9300-48p').psus} PSU bays, 10G uplink module — the enterprise access workhorse.`)]:[]),
+   ...(acc.key!=='ex4300-48p'?[alt('ex4300-48p',`Juniper: ${spec('ex4300-48p').poeW} W PoE (highest in this catalog) — best when many APs/cameras hang off one switch.`)]:[]),
+   ...(acc.key!=='cx6300m-48p'?[alt('cx6300m-48p',`HPE Aruba: ${spec('cx6300m-48p').poeW} W PoE with SFP28 uplinks.`)]:[]),
+  ]});
+ if(poe>accPoe*0.8)limitations.push(`PoE demand ${Math.round(poe)} W is above 80 % of the ${accPoe} W budget — add a switch or a second PSU.`);
+ if(full&&as.psus>=2)tips.push(`Order the second PSU for each ${as.label}: the model has ${as.psus} bays and one feed should be able to fail.`);
+ // ---------------- gateway / core
+ const fw=tier==='home'||tier==='small-business'?(req.budget==='low'?'fortigate-100f':'fpr-1140'):(req.wanMbps??1000)>2000||req.budget==='high'?'pa-3220':'fortigate-100f';
+ const fwN=full&&tier!=='home'?2:1;
+ items.push({role:tier==='home'?'Internet gateway / firewall':'Internet firewall',model:fw,qty:fwN,why:`${tier==='home'||tier==='small-business'?'Does NAT, firewalling, DHCP and (small sites) inter-VLAN routing in one box':'Stateful inspection and NAT at the internet edge'}${fwN===2?'; two so one can fail or reboot without cutting the internet':''}. It has ${spec(fw).rj45} RJ-45 and ${spec(fw).sfp+spec(fw).sfp28} SFP ports in the lab data.`,
+  alternatives:['fortigate-100f','fpr-1140','pa-3220'].filter(k=>k!==fw).map(k=>alt(k,`${spec(k).label}: ${spec(k).rj45}× RJ-45, ${spec(k).sfp} SFP/SFP+ cages, ${spec(k).psus} PSU${spec(k).psus===1?'':'s'} (lab data).`))});
+ if(req.wanMbps)assumptions.push(`WAN ${req.wanMbps} Mb/s: confirm the firewall's threat-inspection throughput on the vendor datasheet (not in lab data).`);
+ if(tier==='commercial'||tier==='enterprise'){
+  const core=req.budget==='low'?'c9500-48y4c':'c9500-48y4c',cs=spec(core);
+  const blocks=tier==='enterprise'?Math.max(1,ceil(acc.n/16)):0;
+  items.push({role:tier==='enterprise'?'Core switch':'Collapsed core / distribution',model:core,qty:pair,why:tier==='enterprise'?`Routed core with ${cs.sfp28} × 25G SFP28 and ${cs.qsfp} × 100G QSFP28 ports: one uplink from each of the ${blocks*pair} distribution switches, links to the firewalls and the other core${pair===2?'; a pair so either can fail':''}.`:`L3 gateway for every VLAN with ${cs.sfp28} × 25G SFP28 and ${cs.qsfp} × 100G QSFP28 ports — room for ${acc.n} access uplinks per core${pair===2?'; a pair so either can fail':''}.`,
+   alternatives:[alt('qfx5120-48y',`Juniper QFX5120-48Y: ${spec('qfx5120-48y').sfp28} × 25G + ${spec('qfx5120-48y').qsfp} × 100G — Junos shops.`),alt('cx-8325-jl625a',`HPE Aruba CX 8325: ${spec('cx-8325-jl625a').sfp28} × 25G + ${spec('cx-8325-jl625a').qsfp} × 100G — Aruba campus fabric.`)]});
+  if(blocks)items.push({role:'Distribution L3 switch',model:core,qty:blocks*pair,why:`${blocks} building/floor block${blocks===1?'':'s'} of up to 16 access switches each, ${pair===2?'as pairs ':''}so a building can grow or fail without touching the others.`,alternatives:[alt('c9300-48p','Smaller blocks can use a C9300 with its 10G uplink module as distribution (fewer and slower uplink ports).')]});
+  if(tier==='commercial'&&acc.n>cs.sfp28-4)limitations.push(`${acc.n} access uplinks exceed the ${cs.sfp28} SFP28 ports per core — use the Enterprise tier (distribution blocks).`);
+  if(tier==='enterprise'&&ceil(acc.n/blocks)>cs.sfp28-4)limitations.push('Too many access switches per distribution block for its SFP28 ports — add blocks.');
+ }
+ // ---------------- wireless, phones, servers, branches
+ if(aps)items.push({role:'Wi-Fi access point',model:apModel,qty:aps,why:`About one AP per 25 users; each draws ${AP_W[apModel]} W PoE (class 4) and has a multigigabit port, so plug it into a PoE+ port with Cat6A.`,alternatives:[alt('ap-635',`HPE Aruba AP-635: ${AP_W['ap-635']} W PoE — pairs with Aruba switching.`)]});
+ if(phones)items.push({role:'IP phone',model:'cp-8841',qty:phones,why:`One per user on a voice VLAN, ${PHONE_W} W PoE each.`,alternatives:[]});
+ if(servers){const sv=req.budget==='low'?'r660':'r760',ss=spec(sv);items.push({role:'Server',model:sv,qty:servers,why:`${ss.label}: ${ss.sfp28} × 25G SFP28 and ${ss.rj45} × RJ-45 data ports — connect it at 10/25G to the core/server switch, not to a 1G access port.`,alternatives:[alt(sv==='r660'?'r760':'r660',sv==='r660'?'2U R760: more drive and PCIe space, higher power.':`1U R660: half the rack space, ${spec('r660').typicalW} W typical vs ${ss.typicalW} W.`),alt('dl380-g11','HPE ProLiant DL380 Gen11 (2U) for HPE estates.')]});}
+ const sites=Math.max(1,req.sites??1);
+ if(sites>1)items.push({role:'Branch router',model:'c8300-2n2s-4t2x',qty:sites-1,why:`WAN edge for each of ${sites-1} branch${sites>2?'es':''}: ${spec('c8300-2n2s-4t2x').rj45} × RJ-45 and ${spec('c8300-2n2s-4t2x').sfp} × SFP+ for the WAN circuit and LAN trunk.`,alternatives:[alt('mx204','Juniper MX204: 100G-class router — oversized for most branches.')]});
+ // ---------------- limitations and tips
+ if(tier==='home'&&U>15)limitations.push(`${U} users is more than a home design handles well; consider the small-business tier.`);
+ if(tier==='small-business'&&U>50)limitations.push('Past ~50 users a firewall doing router-on-a-stick becomes the inter-VLAN bottleneck — move routing to an L3 core.');
+ if(req.redundancy==='none'&&tier!=='home')limitations.push('No redundancy: the firewall and core are single points of failure.');
+ if(!items.some(i=>i.role.includes('core'))&&tier==='commercial')limitations.push('Commercial sites normally need an L3 core.');
+ tips.push('Put PoE switches at the edge for APs, phones and cameras; keep routing (SVIs) on the core/distribution switches.','Bundle every switch-to-switch uplink pair with LACP so both links carry traffic.','Enable PortFast and BPDU guard on edge ports; put phones in a voice VLAN with QoS (DSCP EF).');
+ return {items,assumptions,limitations,tips,needs:{accessPorts:accessPortsNeed,poeW:Math.round(poe),aps,phones,cameras,growthPct:g}};
+}
+
+function dc(req:RecRequest,r:Recommendation):Recommendation{
+ const racks=Math.max(1,req.dcRacks??4),nic=req.serverNicG??100,spr=Math.max(1,ceil((req.servers??racks*8)/racks)),full=req.redundancy==='full',planes=req.redundancy==='none'?2:4;
+ if(nic===100){
+  const big=req.budget==='high',leaf=big?'wedge400':'wedge100s-32x',fab=big?'minipack2':'minipack',ls=spec(leaf),srv=spr>10?'tioga-pass':'yosemite-v3';
+  r.items.push({role:'Rack switch (RSW)',model:leaf,qty:racks,why:`One per Open Rack: ${ls.qsfp} QSFP cages cover ${spr} server downlinks + ${planes} fabric uplinks with ${Math.max(0,ls.qsfp-spr-planes)} spare.`,alternatives:[alt(big?'wedge100s-32x':'wedge400',big?'Wedge 100S-32X: 100G uplinks, lower power, half the uplink bandwidth.':'Wedge 400: 200G/400G uplinks for 2× the fabric bandwidth, more power.')]});
+  r.items.push({role:'Fabric switch (one per plane)',model:fab,qty:planes,why:`${planes} planes: every RSW uplinks once to each, so losing one costs 1/${planes} of capacity; ${spec(fab).qsfp} ports serve up to ${spec(fab).qsfp} racks.`,alternatives:[alt(fab==='minipack'?'minipack2':'minipack',fab==='minipack'?'Minipack2: 200G ports for Wedge 400 RSWs.':'Minipack: 100G ports, lower power.')]});
+  r.items.push({role:'Server',model:srv,qty:racks*spr,why:`${spec(srv).label}: 48 V busbar power in the rack and a 100G QSFP28 port on a short DAC to the RSW.`,alternatives:[alt(srv==='yosemite-v3'?'tioga-pass':'yosemite-v3',srv==='yosemite-v3'?'Tioga Pass (2 OU): twice as many per rack.':'Yosemite V3 (4 OU): multi-host sleds.')]});
+  r.items.push({role:'ORv3 power shelf',model:'orv3-power-shelf',qty:racks,why:'Feeds the rear 48 V busbar for every sled in the rack.',alternatives:[]},{role:'ORv3 battery shelf',model:'orv3-bbu-shelf',qty:racks,why:'Rides through utility blips and generator start.',alternatives:[]});
+  const ratio=spr*100/(planes*(big?200:100));
+  if(ratio>3)r.limitations.push(`Oversubscription ${ratio.toFixed(1)}:1 at the RSW — add planes or use Wedge 400.`);
+  r.tips.push('Keep east-west traffic inside the fabric: one /24 (or /64) per rack routed at the RSW, ECMP across all planes.','Use DAC inside the rack and duplex single-mode optics (CWDM4/FR4) to the fabric.');
+ }else{
+  const leaf:string=req.budget==='high'?'nexus-93180yc-fx3':'nexus-93180yc-fx3',ls=spec(leaf),spines=full?4:2,srv=req.budget==='low'?'r660':'r760';
+  r.items.push({role:'Leaf (TOR)',model:leaf,qty:racks*(full?2:1),why:`${ls.sfp28} × 25G SFP28 server ports and ${ls.qsfp} × 100G QSFP28 uplinks per leaf${full?'; a leaf pair per rack so servers can dual-home':''}.`,alternatives:[alt('qfx5120-48y',`Juniper QFX5120-48Y: ${spec('qfx5120-48y').qsfp} × 100G uplinks (more spines possible).`),alt('cx-8325-jl625a',`HPE Aruba CX 8325: ${spec('cx-8325-jl625a').qsfp} × 100G uplinks.`)]});
+  r.items.push({role:'Spine',model:leaf,qty:spines,why:`${spines} spines: each leaf uplinks once to each; a ${ls.label} spine has ${ls.qsfp} × 100G ports, so one spine layer serves up to ${ls.qsfp} leaves.`,alternatives:[alt('qfx5120-48y',`QFX5120 spine: ${spec('qfx5120-48y').qsfp} × 100G ports.`)]});
+  r.items.push({role:'Server',model:srv,qty:racks*spr,why:`${spec(srv).label} with ${spec(srv).sfp28} × 25G SFP28 on short DACs to the leaf.`,alternatives:[alt(srv==='r660'?'r760':'r660',srv==='r660'?'R760 (2U): more expansion.':'R660 (1U): denser.')]});
+  if(racks*(full?2:1)>ls.qsfp)r.limitations.push(`${racks*(full?2:1)} leaves exceed the ${ls.qsfp} spine ports of this model — a larger spine (not in the catalog) or a super-spine tier is needed.`);
+  if(nic===10)r.assumptions.push('10G server NICs on SFP28 ports assume the cages run at 10G (not modeled per optic here).');
+  r.tips.push('Run ECMP (BGP or OSPF) across every spine; use jumbo frames for storage traffic.');
+ }
+ r.assumptions.push(`${spr} servers per rack across ${racks} racks.`);
+ return r;
+}
+
+/** Questions for the equipment advisor (requirements-first, beginner wording). */
+export const planRequirementsQuestions:{id:keyof RecRequest;label:string;help:string;kind:'number'|'boolean'|'choice';choices?:{value:string;label:string}[];default:unknown}[]=[
+ {id:'users',label:'How many people?',help:'Sets switch ports, Wi-Fi APs and phones.',kind:'number',default:25},
+ {id:'wifi',label:'Wi-Fi?',help:'About one AP per 25 users, powered by PoE.',kind:'boolean',default:true},
+ {id:'voice',label:'Desk phones (VoIP)?',help:'Adds phones and PoE budget.',kind:'boolean',default:true},
+ {id:'cameras',label:'Security cameras',help:'PoE cameras on their own VLAN.',kind:'number',default:0},
+ {id:'servers',label:'Servers',help:'On-site servers connect at 10/25G.',kind:'number',default:1},
+ {id:'redundancy',label:'Redundancy',help:'none = cheapest; full = pairs everywhere and dual PSUs.',kind:'choice',choices:[{value:'none',label:'None'},{value:'basic',label:'Basic'},{value:'full',label:'Full'}],default:'basic'},
+ {id:'growthPct',label:'Growth headroom (%)',help:'Extra ports to leave free (at least 20 %).',kind:'number',default:20},
+ {id:'wanMbps',label:'Internet / WAN speed (Mb/s)',help:'Used to size the firewall and check bandwidth per user.',kind:'number',default:1000},
+];
+
+/** Map a planner request onto the advisor's requirements. */
+export function requestToRequirements(r:import('./types.ts').PlanRequest):RecRequest{
+ return {tier:r.tier==='data-center'?'datacenter':r.tier,users:r.users,wiredPerUser:r.users?(r.wiredDevices??r.users)/r.users:1,wifi:r.wifi,voice:r.voip,cameras:r.cameras??0,servers:r.tier==='data-center'?(r.racks??4)*(r.serversPerRack??8):r.servers,sites:r.sites??1,
+  redundancy:r.redundancy==='high'?'full':r.redundancy,...(r.internetMbps?{wanMbps:r.internetMbps}:{}),growthPct:r.growthPct??20,budget:r.budget==='medium'||!r.budget?'mid':r.budget,dcRacks:r.racks??4,serverNicG:(r.vendor??'meta-ocp')==='meta-ocp'?100:25};
+}

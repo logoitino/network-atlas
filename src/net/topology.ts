@@ -32,7 +32,7 @@ const mergeHops=(a:Adj[],b:Adj[])=>{const m=[...a];for(const x of b)if(!m.some(y
 export type Ep={dev:Device;port:string};
 export type Link={id:string;cables:string[];a:Ep;b:Ep;up:boolean;reason:string;speed:number;stack:boolean;members?:{a:string;b:string;cable:string}[];channel?:number};
 export type Chan={dev:string;id:number;protocol:'LACP'|'PAgP'|'none';members:{port:string;state:'P'|'I'|'s'|'D'}[];layer:'L2'|'L3';up:boolean;peer?:string};
-export type L3If={key:string;dev:Device;name:string;kind:'nic'|'phys'|'sub'|'svi'|'loop';port?:string;vlan?:number;ip?:string;mask?:string;mac:string;up:boolean;admin:boolean;speed:number;cost?:number;helper?:string[];method:'manual'|'DHCP'|'unset'};
+export type L3If={key:string;dev:Device;name:string;kind:'nic'|'phys'|'sub'|'svi'|'loop';port?:string;vlan?:number;ip?:string;mask?:string;mac:string;up:boolean;admin:boolean;speed:number;cost?:number;helper?:string[];method:'manual'|'DHCP'|'unset';vip?:boolean};
 export type StpState={role:StpPortRole['role'];state:StpPortRole['state'];cost:number;reason?:string};
 export type Adj={me:L3If;nbr:L3If;area:number;state:'FULL'|'2WAY';role:'DR'|'BDR'|'DROTHER'|'-';myRole:'DR'|'BDR'|'DROTHER'|'-';dr:string;bdr:string;priority:number};
 export type Ctx={b:Board;links:Link[];peer:Map<string,{link:Link;peer:Ep}>;stackPorts:Map<string,string[]>;ifs:Map<string,L3If[]>;macOwners:Map<string,L3If[]>;
@@ -138,6 +138,12 @@ function buildIfs(b:Board,peer:Ctx['peer']){
    }
   }
  }
+ // HSRP (standby): the highest-priority router whose interface is up owns the virtual IP (extra L3If flagged vip).
+ const groups=new Map<string,{i:L3If;prio:number}[]>();
+ for(const list of out.values())for(const i of [...list]){if(!i.ip||!i.mask||!i.up||(i.kind!=='phys'&&i.kind!=='svi'))continue;const n=i.dev.net;const sb=i.kind==='svi'?n?.svis?.[String(i.vlan)]?.standby:n?.ifaces?.[i.port??'']?.standby;
+  for(const [g,x] of Object.entries(sb??{})){if(!isIp(x.ip))continue;const k=`${g}|${x.ip}|${netOf(i.ip,i.mask)}`;const arr=groups.get(k)??[];arr.push({i,prio:x.priority??100});groups.set(k,arr);}}
+ for(const [k,arr] of groups){const win=arr.sort((a,b)=>b.prio-a.prio||ip2n(b.i.ip!)-ip2n(a.i.ip!))[0];const [g,vip]=k.split('|');
+  out.get(win.i.dev.id)!.push({...win.i,key:win.i.key+'#hsrp'+g,ip:vip,mac:'00:00:0c:07:ac:'+Number(g).toString(16).padStart(2,'0').slice(-2),vip:true,helper:undefined});}
  return out;
 }
 function backplaneClosure(b:Board,d:Device):Device[]{const seen=new Set([d.id]),q=[d],out:Device[]=[];while(q.length){for(const n of backplaneNeighbors(b,q.shift()!))if(!seen.has(n.id)){seen.add(n.id);out.push(n);q.push(n);}}return out;}
@@ -279,7 +285,7 @@ export function deliver(c:Ctx,mac:MacStore|null,rec:Rec|null,from:L3If,f:Frame):
 }
 
 /* ---------------- OSPF, BGP, RIB ---------------- */
-export function ospfArea(d:Device,i:L3If):number|undefined{const o=d.net?.ospf;if(!o||!i.ip||!i.up)return;for(const n of o.networks??[])if(isIp(n.net)&&isIp(n.wildcard)&&wildcardMatch(i.ip,n.net,n.wildcard))return n.area;}
+export function ospfArea(d:Device,i:L3If):number|undefined{const o=d.net?.ospf;if(!o||!i.ip||!i.up||i.vip)return;for(const n of o.networks??[])if(isIp(n.net)&&isIp(n.wildcard)&&wildcardMatch(i.ip,n.net,n.wildcard))return n.area;}
 export const isPassive=(d:Device,i:L3If)=>i.kind==='loop'||(d.net?.ospf?.passive??[]).some(p=>{const q=p.toLowerCase();return q==='default'||q===i.name.toLowerCase()||q===shortIf(i.name).toLowerCase()||q===(i.port??'').toLowerCase()||(i.kind==='sub'&&q===`${i.port}.${i.vlan}`.toLowerCase());});
 export function routerId(d:Device,ifs:L3If[]):string{const r=d.net?.ospf?.routerId??d.net?.bgp?.routerId;if(isIp(r))return r;const hi=(l:L3If[])=>l.filter(i=>i.ip&&i.up).map(i=>i.ip!).sort((x,y)=>ip2n(y)-ip2n(x))[0];return hi(ifs.filter(i=>i.kind==='loop'))??hi(ifs)??'0.0.0.0';}
 
@@ -317,9 +323,12 @@ function buildRouting(c:Ctx){
   for(const [t,dd] of dist){if(t===s.id)continue;const fhs=first.get(t)!;
    for(const {i} of oif.values()){if(i.dev.id!==t)continue;const mk=i.kind==='loop'?'255.255.255.255':i.mask!,k=netOf(i.ip!,mk)+'/'+mk;if(own.includes(k))continue;const m=dd+ospfCostOf(i),prev=best.get(k);
     if(!prev||m<prev.metric)best.set(k,{prefix:netOf(i.ip!,mk),mask:mk,metric:m,hops:[...fhs]});else if(m===prev.metric)prev.hops=mergeHops(prev.hops,fhs);}}
+  // default-information originate: an ASBR with a default route (or `always`) advertises 0.0.0.0/0 into OSPF.
+  for(const [t,dd] of dist){if(t===s.id)continue;const td=c.b.devices.find(x=>x.id===t);const o=td?.net?.ospf;if(!o?.defaultOriginate)continue;const hasDef=o.defaultOriginate==='always'||(td!.net!.routes??[]).some(r=>r.prefix==='0.0.0.0'&&r.mask==='0.0.0.0');if(!hasDef||s.net?.ospf?.defaultOriginate&&(s.net.routes??[]).some(r=>r.prefix==='0.0.0.0'))continue;
+   const m=dd+1,prev=best.get('0.0.0.0/0.0.0.0');if(!prev||m<prev.metric)best.set('0.0.0.0/0.0.0.0',{prefix:'0.0.0.0',mask:'0.0.0.0',metric:m,hops:[...first.get(t)!]});else if(m===prev.metric)prev.hops=mergeHops(prev.hops,first.get(t)!);}
   ospfRoutes.set(s.id,[...best.values()].flatMap(r=>r.hops.map(h=>({code:'O' as const,prefix:r.prefix,mask:r.mask,nextHop:h.nbr.ip,iface:h.me.name,ad:110,metric:r.metric}))));
  }
- const connected=(d:Device)=>{const r:RouteEntry[]=[];for(const i of c.ifs.get(d.id)!){if(!i.ip||!i.mask||!i.up)continue;r.push({code:'C',prefix:netOf(i.ip,i.mask),mask:i.mask,iface:i.name,ad:0,metric:0});if(i.mask!=='255.255.255.255')r.push({code:'L',prefix:i.ip,mask:'255.255.255.255',iface:i.name,ad:0,metric:0});}return r;};
+ const connected=(d:Device)=>{const r:RouteEntry[]=[];for(const i of c.ifs.get(d.id)!){if(!i.ip||!i.mask||!i.up||i.vip)continue;r.push({code:'C',prefix:netOf(i.ip,i.mask),mask:i.mask,iface:i.name,ad:0,metric:0});if(i.mask!=='255.255.255.255')r.push({code:'L',prefix:i.ip,mask:'255.255.255.255',iface:i.name,ad:0,metric:0});}return r;};
  const viaIf=(list:RouteEntry[],nh:string)=>{let best:RouteEntry|undefined;for(const r of list)if(r.code!=='L'&&sameNet(nh,r.prefix,r.mask)&&(!best||maskLen(r.mask)>maskLen(best.mask)))best=r;return best?.iface;};
  const pre=new Map<string,RouteEntry[]>();
  for(const d of c.b.devices){

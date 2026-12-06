@@ -3,9 +3,9 @@
    DACs in-rack, duplex single-mode CWDM4/FR4 to the fabric); the enterprise flavour uses Nexus / QFX /
    CX leaf-spine in 19-inch racks. Routing is OSPF ECMP over /31s so every rack-to-rack flow hashes
    across all planes. */
-import type {CableType} from '../board.ts';
+import type {CableType,Device} from '../board.ts';
 import type {ApplianceModel,Reference} from '../references.ts';
-import {rackPower} from '../power.ts';
+import {powerProfile,rackPower} from '../power.ts';
 import {routesFor} from '../net/engine.ts';
 import {simulateTraffic} from '../net/traffic.ts';
 import {Kit,subnet} from './kit.ts';
@@ -52,10 +52,12 @@ export function planDataCenter(req:PlanRequest):Draft&{extra:(b:import('../board
  if(spr>fitPorts)warnings.push(`${leaf.label} has ${leafPorts} ports: ${planes} uplinks leave ${fitPorts} server ports per rack.`);
  const drawn=Math.min(perRack,fitMap);
  // ---------------- build
- const net=k.rack('Network rack · spines',{units:42,standard:'eia19',row:'A'}),spines:string[]=[];
+ // spread the fabric over enough 19-inch network racks that one PDU feed (4.99 kW) carries each rack
+ const spineW=powerProfile({kind:'switch',...(spine.reference?{reference:spine.reference}:{modelKey:spine.modelKey})} as Device).typicalW,perNet=Math.max(1,Math.floor(4500/Math.max(1,spineW)));
+ const netRacks=Array.from({length:Math.ceil(planes/perNet)},(_,i)=>k.rack(`Network rack ${i+1} · ${meta?'fabric':'spines'}`,{units:42,standard:'eia19',row:'A'})),spines:string[]=[];
  const colW=2120/racks;
  for(let p=1;p<=planes;p++){
-  const id=k.add('switch',meta?`fsw00${p}.p001.f01`:`spine-${p}`,Math.round(80+(2120/(planes+1))*p),110,{...mk(spine),rack:net});spines.push(id);
+  const id=k.add('switch',meta?`fsw00${p}.p001.f01`:`spine-${p}`,Math.round(80+(2120/(planes+1))*p),110,{...mk(spine),rack:netRacks[Math.floor((p-1)/perNet)]});spines.push(id);
   const n=k.net(id);n.ipRouting=true;n.loopbacks={'0':{ip:`10.254.0.${p}`,mask:'255.255.255.255'}};n.ospf={pid:1,routerId:`10.254.0.${p}`,networks:[OSPF_ALL]};n.ifaces={};
  }
  const leaves:string[]=[],servers:string[][]=[],rackIds:string[]=[];

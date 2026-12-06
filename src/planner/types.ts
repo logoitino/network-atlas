@@ -3,10 +3,10 @@ import type {Board} from '../board.ts';
 import type {BomLine,CableRow} from './kit.ts';
 
 export type NetworkTier='home'|'small-business'|'commercial'|'enterprise'|'data-center';
-export type PlanRequest={tier:NetworkTier;users:number;wiredDevices?:number;wifi:boolean;voip:boolean;cameras?:number;servers:number;guestWifi?:boolean;redundancy:'none'|'basic'|'high';sites?:number;internetMbps?:number;budget?:'low'|'medium'|'high';vendor?:'cisco'|'juniper'|'aruba'|'meta-ocp'|'mixed';racks?:number;serversPerRack?:number;east_west_gbps?:number};
+export type PlanRequest={tier:NetworkTier;users:number;wiredDevices?:number;wifi:boolean;voip:boolean;cameras?:number;servers:number;guestWifi?:boolean;redundancy:'none'|'basic'|'high';sites?:number;internetMbps?:number;budget?:'low'|'medium'|'high';vendor?:'cisco'|'juniper'|'aruba'|'meta-ocp'|'mixed';racks?:number;serversPerRack?:number;east_west_gbps?:number;/** Spare-port headroom for growth, % (default and minimum 20). */growthPct?:number};
 export type PlanQuestion={id:keyof PlanRequest;label:string;help:string;kind:'number'|'boolean'|'choice';choices?:{value:string;label:string}[];min?:number;max?:number;default:unknown;tiers:NetworkTier[]};
 export type PlanItem=BomLine;
-export type Plan={title:string;summary:string;topology:string;rationale:string[];bom:PlanItem[];vlans:{id:number;name:string;subnet:string;gateway:string;purpose:string}[];cabling:CableRow[];config:string[];warnings:string[];scale:{maxUsers:number;uplinkGbps:number;oversubscription:string};board:Board;checks:{label:string;ok:boolean}[];/** 'rows' = 2D map laid out edge → core → distribution → access blocks; 'racks' = also mounted for the Data Center view. */layoutHint?:'rows'|'racks'};
+export type Plan={title:string;summary:string;topology:string;rationale:string[];bom:PlanItem[];vlans:{id:number;name:string;subnet:string;gateway:string;purpose:string}[];cabling:CableRow[];config:string[];warnings:string[];scale:{maxUsers:number;uplinkGbps:number;oversubscription:string};board:Board;checks:{label:string;ok:boolean}[];/** 'rows' = 2D map laid out edge → core → distribution → access blocks; 'racks' = also mounted for the Data Center view. */layoutHint?:'rows'|'racks';/** Equipment advisor output for the same requirements: parts with why + alternatives, assumptions, limitations, tips. */equipment?:import('./advisor.ts').Recommendation};
 
 export const TIERS:{value:NetworkTier;label:string;blurb:string}[]=[
  {value:'home',label:'Home',blurb:'One flat LAN behind a gateway that does NAT, DHCP and firewalling; one PoE switch and one Wi-Fi AP.'},
@@ -25,6 +25,7 @@ export const PLAN_QUESTIONS:PlanQuestion[]=[
  {id:'guestWifi',label:'Guest Wi-Fi?',help:'A separate guest VLAN that reaches the internet but is blocked from internal subnets by an ACL.',kind:'boolean',default:true,tiers:CAMPUS},
  {id:'voip',label:'IP phones (VoIP)?',help:'Adds a voice VLAN so calls can be prioritised and phones get PoE.',kind:'boolean',default:true,tiers:CAMPUS},
  {id:'cameras',label:'Security cameras',help:'PoE IP cameras go on their own VLAN so video cannot be reached from user PCs.',kind:'number',min:0,max:2000,default:0,tiers:CAMPUS},
+ {id:'growthPct',label:'Growth headroom (%)',help:'Spare ports to leave free for new desks and devices; at least 20 % is recommended.',kind:'number',min:20,max:200,default:20,tiers:CAMPUS},
  {id:'servers',label:'On-site servers',help:'File/app/DHCP servers. Commercial and larger plans put them in a server VLAN or server block.',kind:'number',min:0,max:500,default:1,tiers:CAMPUS},
  {id:'redundancy',label:'How much redundancy?',help:'none = cheapest, single points of failure; basic = dual uplinks / dual core; high = everything paired, including the firewall and fabric planes.',kind:'choice',choices:[{value:'none',label:'None'},{value:'basic',label:'Basic'},{value:'high',label:'High'}],default:'basic',tiers:ALL},
  {id:'sites',label:'Number of sites (HQ + branches)',help:'Branches get a router and a small PoE switch linked to HQ over a WAN circuit running OSPF.',kind:'number',min:1,max:20,default:1,tiers:['commercial','enterprise']},

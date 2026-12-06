@@ -14,7 +14,8 @@ export type IfaceCfg={
  nativeVlan?:number;                      // 802.1Q native VLAN on trunks (default 1)
  portfast?:boolean;bpduguard?:boolean;
  helper?:string[];                        // ip helper-address (DHCP relay targets)
- ospfPriority?:number;                    // ip ospf priority (default 1, 0 = never DR/BDR)
+ ospfPriority?:number;
+ standby?:Record<string,StandbyGroup>;      // standby N ip/priority/preempt (HSRP)                    // ip ospf priority (default 1, 0 = never DR/BDR)
  channelGroup?:{id:number;mode:'active'|'passive'|'on'|'desirable'|'auto'}; // channel-group N mode M
  aclIn?:string;aclOut?:string;            // ip access-group NAME in|out
  nat?:'inside'|'outside';                 // ip nat inside|outside
@@ -24,12 +25,14 @@ export type AclRule={seq:number;action:'permit'|'deny';proto?:'ip'|'icmp'|'tcp'|
 export type Acl={type:'standard'|'extended';rules:AclRule[]};
 export type StaticRoute={prefix:string;mask:string;nextHop:string;ad?:number};
 export type DhcpPool={name:string;network:string;mask:string;gateway?:string;dns?:string;excluded?:string[]};
-export type OspfCfg={pid:number;routerId?:string;networks:{net:string;wildcard:string;area:number}[];passive?:string[]};
+export type OspfCfg={pid:number;routerId?:string;networks:{net:string;wildcard:string;area:number}[];passive?:string[];defaultOriginate?:boolean|'always'};
+/** HSRP group on an interface/SVI: virtual gateway ip, priority (default 100), preempt. */
+export type StandbyGroup={ip?:string;priority?:number;preempt?:boolean};
 export type HostCfg={mode:'static'|'dhcp';ip?:string;mask?:string;gateway?:string;dns?:string};
 export type NetConfig={
  ifaces?:Record<string,IfaceCfg>;          // keyed by simulator slot (Cu1, Fo1 …)
  loopbacks?:Record<string,{ip:string;mask:string;description?:string;shutdown?:boolean}>; // interface Loopback N
- svis?:Record<string,{ip?:string;mask?:string;shutdown?:boolean;description?:string;helper?:string[]}>; // interface vlan N
+ svis?:Record<string,{ip?:string;mask?:string;shutdown?:boolean;description?:string;helper?:string[];standby?:Record<string,StandbyGroup>}>; // interface vlan N
  vlans?:Record<string,string>;            // vlan id → name (vlan database)
  routes?:StaticRoute[];
  ipRouting?:boolean;                      // L3 switch `ip routing`

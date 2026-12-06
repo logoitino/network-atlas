@@ -56,7 +56,8 @@ function vlanSet(req:PlanRequest,o2:number,users:number,servers:number):V[]{
  return list;
 }
 const pool=(v:V,gw:string,dns:string):DhcpPool=>({name:v.name,network:v.sn.network,mask:v.sn.mask,gateway:gw,dns,excluded:[`${v.sn.host(1)}-${v.sn.host(20)}`]});
-const guestAcl=(v:V,internal:string,len:number):Acl=>({type:'extended',rules:[{seq:10,action:'deny',proto:'ip',src:v.sn.network,srcWild:wildcard(v.sn.len),dst:internal,dstWild:wildcard(len)},{seq:20,action:'permit',proto:'ip',src:'any',dst:'any'}]});
+/* Guests may still reach their own gateway (ping, DHCP renew, DNS forwarder) before the internal deny. */
+const guestAcl=(v:V,internal:string,len:number):Acl=>({type:'extended',rules:[...[v.sn.gw,(v.sn as {gw2?:string}).gw2].filter(Boolean).map((g,i)=>({seq:5+i,action:'permit' as const,proto:'ip' as const,src:v.sn.network,srcWild:wildcard(v.sn.len),dst:`host ${g}`})),{seq:10,action:'deny',proto:'ip',src:v.sn.network,srcWild:wildcard(v.sn.len),dst:internal,dstWild:wildcard(len)},{seq:20,action:'permit',proto:'ip',src:'any',dst:'any'}]});
 const natAcl=(net:string,len:number):Acl=>({type:'standard',rules:[{seq:10,action:'permit',src:net,srcWild:wildcard(len)}]});
 
 /** ISP router standing in for the internet: Loopback0 8.8.8.8 is the test destination. */
@@ -103,7 +104,7 @@ export function planHome(req:PlanRequest):Draft{
  if(guest){
   (k.iface(gw,'Cu2').sub??={})['30']={vlan:30,ip:gst.gw,mask:gst.mask,aclIn:'GUEST-IN',nat:'inside'} as never;
   g.dhcpPools.push({name:'GUEST',network:gst.network,mask:gst.mask,gateway:gst.gw,dns:gst.gw,excluded:['192.168.30.1-192.168.30.20']});
-  g.acls['GUEST-IN']={type:'extended',rules:[{seq:10,action:'deny',proto:'ip',src:gst.network,srcWild:'0.0.0.255',dst:lan.network,dstWild:'0.0.0.255'},{seq:20,action:'permit',proto:'ip',src:'any',dst:'any'}]};
+  g.acls['GUEST-IN']={type:'extended',rules:[{seq:5,action:'permit',proto:'ip',src:gst.network,srcWild:'0.0.0.255',dst:`host ${gst.gw}`},{seq:10,action:'deny',proto:'ip',src:gst.network,srcWild:'0.0.0.255',dst:lan.network,dstWild:'0.0.0.255'},{seq:20,action:'permit',proto:'ip',src:'any',dst:'any'}]};
  }
  const swM=req.vendor==='juniper'||req.vendor==='aruba'?m.access:{kind:'switch' as const,modelKey:'c9200l-24p-4x' as ApplianceModel,label:'Cisco Catalyst C9200L-24P-4X'};
  const sw=k.add('switch','Home PoE switch',1100,400,{...mk(swM)});
