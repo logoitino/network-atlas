@@ -1,6 +1,16 @@
-# Network Atlas v28 · Latest Arista & UniFi, modules/optics/cables, failure lab, bring-up, career path from home to data center
+# Network Atlas v29 · Exact-to-real devices & cables, hands-on swaps, drag-and-drop motion, no shortcuts, guidance everywhere
 
 Offline TypeScript / React / Three.js networking practice. The Network Builder and Data Center share a locally saved lab; the separate Guided Exercises still teach uplink and VLAN fault repair. No real device, vendor OS, or production network is contacted.
+
+## v29 — what's new
+
+- **No shortcuts:** a 92-item realism audit; each fake or no-op was made real or removed. WireGuard and IPsec site-to-site tunnels (handshake only when keys and proposals match; overhead; routes), IDS/IPS signatures with per-signature disables, per-port forwarding and NAT loopback, dynamic NAT pools, firewall/UniFi Shadow Mode HA with session pickup, MLAG election and heartbeat, LACP timers and min-links, per-flow LAG hashing, Linux 802.3ad bonding, DTP, native VLAN, HSRP/VRRP/BGP/OSPF/BFD timers driving real failover times, storm control with CPU load and CoPP, mgmt0 out-of-band management in a management VRF, Wi-Fi association over RF with roaming (11r/k/v, band steering), PSU capacity, thermal shutdown and line-card power denial.
+- **CLI:** every accepted no-op command now takes effect or is refused as on the real OS. Show inventory/environment/counters/log timestamps reflect the hardware and traffic. Vendor VPN/HA/NAT/IPS config: IOS, FortiOS, PAN-OS, Junos, AOS-CX VRRP/VSX, UniFi. FBOSS config sessions with commit. `show redundancy`, StackWise Virtual config. A UniFi first-run wizard.
+- **Devices exact to datasheets:** weight, depth, RU and rail kit for every model (lift rule ≥18 kg team, ≥55 kg mechanical). Corrected 7804R4, C9200, USW-Pro-Max-24, PA-3220 2U, 710P. No fake rear ports or fan trays. Q3400 144×800G, vendor breakout names, server internals and fronts, real Mgmt0 jacks, verified C16 inlets with C15 cords, APC AP8868 0U PDU, rack cabinets with rail spans.
+- **Cables & optics:** stock SKU lengths (patch to 50 m, DAC, AOC) with an order plan; duplex A-to-B/A-to-A, MPO gender, TIA-598 colours, bend radius enforced and warned, per-lane DOM, vendor pull-tab colours, 40G DAC type, TIA-606 labels at both ends and "Label all cables".
+- **Drag-and-drop & motion:** true-scale device ghost with spring settle and keyboard carry. A connector head with a hanging cable, compatible-port highlights with reasons, seat pulse and real negotiation time. Rack U rails, cage nuts, depth/weight/lift preview, depth refusal, slide-in, 0U PDU side channels with feed checks and nearest-outlet cords. Hands-on swaps (optic bail, PSU lever, fan timer, line-card ejectors, inspect-and-clean gate, last-PSU warning) in 2D and 3D. Optics tray. One-layer pan at 60 fps; panel motion with reduced-motion support.
+- **Guidance:** a Procedures library of 21 real procedures with board checks, contextual coach marks, one guidance surface at a time. Data-center power-before-cabling guide. Career levels with procedure objectives. "Do the rest for me" now completes every step with reasons. Path tool assumptions banner. World empty states (2D and 3D).
+- **Data center:** cabinet drag with true footprints and clearances, "Watch it get built" timeline, airflow/recirculation and coolant animation from the model, coach panel, real cabinet loads, out-of-band management built through Mgmt0.
 
 ## v28 — what's new
 

@@ -376,11 +376,18 @@ def guide_and_tray(page):
  button,click,step,select,snap,port,summary,status,errors,_=run(page)
  click('Hide tools')
  guide=page.get_by_role('region',name='Live guide')
+ # One guidance surface at a time (coach mark > teaching message > Live guide): dismiss the others before reading the Live guide.
+ def only_guide():
+  for name in ('Got it','Close explanation'):
+   bt=page.get_by_role('button',name=name,exact=True)
+   for i in range(bt.count()):
+    if bt.nth(i).is_visible():bt.nth(i).click()
+  return guide
  expect(guide).to_contain_text('Start building')
  page.get_by_label('Search equipment').fill('C9300');click('Add Catalyst C9300-48P')
  page.get_by_label('Search equipment').fill('Precision');click('Add Precision 5680 Workstation');page.get_by_label('Search equipment').fill('')
  sw,ws=[d['id'] for d in snap()['devices']];click('Tidy layout');page.wait_for_timeout(600)
- expect(guide).to_contain_text("isn't connected")
+ expect(only_guide()).to_contain_text("isn't connected")
  # hover shows a read-only status summary; it disappears on leave
  body=page.get_by_role('button',name='Select Ethernet switch 1',exact=True).bounding_box()
  page.mouse.move(body['x']+8,body['y']+body['height']/2)
@@ -391,7 +398,7 @@ def guide_and_tray(page):
  tile=page.get_by_role('button',name='Cable Cat6 Ethernet',exact=True).bounding_box();dst=port(ws,'Cu1').locator('.port-hit').bounding_box()
  page.mouse.move(tile['x']+20,tile['y']+15);page.mouse.down();page.mouse.move(dst['x']+dst['width']/2,dst['y']+dst['height']/2,steps=10)
  expect(page.locator('.cable-ghost')).to_be_visible()
- page.mouse.up();expect(guide).to_contain_text('Holding Cat6 Ethernet from')
+ page.mouse.up();expect(only_guide()).to_contain_text('Holding Cat6 Ethernet from')
  port(sw,'Cu1').click()
  c=snap()['cables'];assert len(c)==1 and c[0]['type']=='cat6-ethernet',c
  # put the workstation in VLAN 20 from its port card, then open the switch port
@@ -429,11 +436,11 @@ def guide_and_tray(page):
  expect(status).to_contain_text('Seated LR optic')
  # 3D: hover summary and the guide stay available
  select('Workspace view','3d');page.wait_for_function('() => window.__atlas3dPorts && window.__atlas3dPorts().some(p=>p.visible)',timeout=20000)
- expect(guide.or_(page.locator('.guide-pill')).or_(page.get_by_label('Suggested next step')).first).to_be_visible()
+ expect(only_guide().or_(page.locator('.guide-pill')).or_(page.get_by_label('Suggested next step')).first).to_be_visible()
  t3=next(p for p in page.evaluate('window.__atlas3dPorts()') if p['visible'])
  page.mouse.move(t3['x'],t3['y']-6);page.mouse.move(t3['x']+2,t3['y']-8)
  page.wait_for_timeout(300);page.screenshot(path=str(ART/'atlas-v17-3d.png'))
- page.mouse.click(t3['x'],t3['y']);expect(guide.or_(page.get_by_label('Suggested next step')).first).to_be_visible()
+ page.mouse.click(t3['x'],t3['y']);expect(only_guide().or_(page.get_by_label('Suggested next step')).first).to_be_visible()
  assert not errors,errors
 
 

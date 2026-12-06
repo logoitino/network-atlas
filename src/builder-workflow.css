@@ -1213,3 +1213,9 @@ svg.builder-diagram.is-panning{background:transparent!important}
 .palette-ghost.dnd-device-ghost.is-zerou{background:transparent;border:0;box-shadow:none;padding:0;filter:drop-shadow(0 12px 14px rgba(15,23,42,.35))}
 .palette-ghost.dnd-device-ghost.is-zerou>span{background:rgba(15,23,42,.82);color:#fff;border-radius:999px;padding:2px 8px}
 .palette-ghost.dnd-device-ghost.is-zerou .dnd-ghost-panel .panel-preview{background:transparent}
+.tray-strip{flex:1 1 0;min-width:0}
+.dnd-carry-free .dnd-carry-headonly{left:20px;top:-74px}.dnd-carry-free .dnd-carry-tail{left:-52px;top:-42px}.dnd-carry-free .dnd-carry-chip{left:46px;top:-46px}
+.device-tray:has(.tray-arrow){grid-template-columns:auto auto minmax(0,1fr) auto auto}
+.tray-arrow{margin:8px 0}
+@media (max-width:860px){.tray-arrow{display:none}.device-tray:has(.tray-arrow){grid-template-columns:1fr}}
+.dnd-carry-free{width:1px;height:1px}
