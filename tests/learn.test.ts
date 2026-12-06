@@ -120,3 +120,19 @@ test('tryNext always fits on a button (≤ 42 chars, imperative); longer text go
   assert.match(c.tryNext,/^[A-Z]/,c.tryNext);assert.doesNotMatch(c.tryNext,/[.:]$/,c.tryNext);}
  assert.ok(SEEN.some(c=>c.tryWhy&&c.tryWhy.length>10));
 });
+
+test('placement moments name what each device really is (console server, power gear, passives, sleds, PoE)',async()=>{
+ const {explainChange,placedRole,TRY_NEXT_MAX}=await import('../src/learn/moments.ts');
+ const {applianceModels}=await import('../src/references.ts');
+ const {blank,make}=await import('../src/board.ts');
+ const add=(kind:string,modelKey:string)=>{const d={...make(kind as never,0),id:'n1',name:'NEW-1',modelKey:modelKey as never};return explainChange(blank(),{...blank(),devices:[d]})!;};
+ const cs=add('server','opengear-cm8148');assert.match(cs.what,/console server/i);assert.match(cs.tryWhy!,/rollover|USB-C/);assert.match(cs.tryWhy!,/OOB/);assert.doesNotMatch(cs.what,/new server/i);
+ assert.match(add('power','orv3-power-shelf').what,/busbar/);assert.match(add('power','orv3-bbu-shelf').what,/Battery/);assert.match(add('power','pdu-0u-ap8868').title,/feed/);
+ assert.match(add('patch','blank-1u-toolless').what,/Blanking/);assert.match(add('patch','hcm-1u').what,/Horizontal/);assert.match(add('patch','vcm-6in').what,/Vertical/);assert.match(add('patch','shelf-1u-cantilever').what,/shelf/);
+ assert.match(add('server','yosemite-v3').what,/busbar/);assert.match(add('workstation','g5-bullet').what,/PoE camera/);assert.match(add('server','unvr').what,/video recorder/);
+ // every catalog model gets a card whose wording does not mismatch its kind
+ for(const [kind,models] of Object.entries(applianceModels))for(const m of models){const r=placedRole({...make(kind as never,0),modelKey:m.key as never});
+  assert.ok(r.tryNext.length<=TRY_NEXT_MAX&&!/[.!]$/.test(r.tryNext),`${m.key}: ${r.tryNext}`);
+  if(kind==='patch'||kind==='power')assert.doesNotMatch(r.tryNext+r.what,/Cable it to a switch|New (server|switch)/,m.key);
+  if(m.key==='opengear-cm8148'||/power-shelf|bbu|^pdu/.test(m.key))assert.doesNotMatch(r.what,/^New /,m.key);}
+});
