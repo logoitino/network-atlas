@@ -34,3 +34,9 @@ test('CLI shapes: Junos device-level per-VLAN storm control; IOS-XE MQC CoPP cla
  assert.equal(coppArpPps({policy:'COPP',classes:{'CLASS-ARP':{pps:300,match:['protocol:arp']},'class-default':{pps:5000}}}),300);
  assert.equal(coppArpPps({policy:'COPP',classes:{'class-default':{bps:672000}}}),1000);assert.equal(coppArpPps({profile:'strict'}),400);
  const m=loop({broadcast:20});for(const id of ['s1','s2','s3'])(dev(m,id).net as {copp?:unknown}).copp={policy:'COPP',classes:{'CLASS-ARP':{pps:300,match:['protocol:arp']}}};assert.ok(full(m),'MQC CoPP polices the punt');});
+
+test('CPU overload is gradual: below 70 % no hellos are missed; between 70 and 100 % an adjacency survives or drops by the chance of missing a whole dead interval (deterministic per pair)',()=>{
+ const rt=createNetRuntime() as NetRuntimeX;
+ const mild=loop({broadcast:2.4});const c1=rt.cpu(mild.b,'s1').pct;assert.ok(c1>=60&&c1<75,`${c1} %`);assert.ok(full(mild),'a few missed hellos never kill the adjacency');
+ const heavy=loop({broadcast:3.6});const c2=rt.cpu(heavy.b,'s1').pct;assert.ok(c2>=90&&c2<100,`${c2} %`);const a=full(heavy),b2=full(loop({broadcast:3.6}));assert.equal(a,b2,'same board → same outcome');
+ assert.equal(full(loop({broadcast:20})),false,'100 % CPU: every hello lost');});

@@ -1,86 +1,166 @@
-/* 3D data hall: 600 mm floor tiles, cabinet rows with containment panels, CRAH units, overhead ladder rack and
-   yellow fibre raceway, busway with tap-offs, and an optional inlet-temperature heat map. Light studio look
-   (same palette as RackScene); own renderer, disposed on unmount. Props: {board, siteId, hallId?, heatMap?, onPickRack?}. */
-import {useEffect,useRef,useState} from 'react';
+/* 3D data hall. Built from the DC model only:
+   - cabinets with perforated front/rear doors (catalog perforation %), side panels, top cable-entry brushes, levelling feet;
+   - hot/cold-aisle containment with roof panels and sliding end doors that open (click a door);
+   - raised-floor airflow tiles (25 % perforated / 56 % grate) in the cold aisles; ladder rack with rungs, yellow fibre
+     raceway with waterfalls and drops; busway with tap-off boxes and whips; CRAH/CDU/PDU with service-clearance decals;
+   - overlays: inlet heat map, IR thermography (ironbow, from DCIM sensors) and tray-fill heat map;
+   - Orbit or Walk mode (first-person: WASD/arrows + drag to look; reduced motion: one tile per key press);
+   - "Watch it get built" in 3D: the same 9 steps as the 2D sequence, scrubbable, cabinets rolling in from the dock.
+   Props: {board, siteId, hallId?, heatMap?, onPickRack?, onOpenRack?} (onOpenRack wins over onPickRack: open the elevation). */
+import {useEffect,useMemo,useRef,useState} from 'react';
 import * as T from 'three';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import type {Board} from '../board.ts';
-import {CABINETS,COOLING_UNITS} from './catalog.ts';
-import {calc,crahRect,dcSite,readDc,rowRect,COLD_AISLE_M,HOT_AISLE_M,TRAY_HEIGHT_M} from './model.ts';
+import {CABINETS,CDUS,COOLING_UNITS,TILE_AIRFLOW} from './catalog.ts';
+import {allSlots,calc,crahRect,dcSite,perfTilesOf,readDc,rowRect,serviceZone,COLD_AISLE_M,HOT_AISLE_M,TRAY_HEIGHT_M,type Rect} from './model.ts';
+import {dcimTelemetry} from './dcim.ts';
+import {alongPath,buildSteps,rollInPath,rollProgress} from './buildseq.ts';
+import {ironbow,irTemps,trayFillColor,walkMove} from './hall3d.ts';
 
-export type DcHall3DProps={board:Board;siteId:string;hallId?:string;heatMap?:boolean;onPickRack?:(rackId:string)=>void};
+export type DcHall3DProps={board:Board;siteId:string;hallId?:string;heatMap?:boolean;onPickRack?:(rackId:string)=>void;onOpenRack?:(rackId:string)=>void};
+type Overlay='none'|'heat'|'ir'|'tray';
 const heatColor=(c:number)=>{const t=Math.max(0,Math.min(1,(c-18)/17));return new T.Color().setHSL((1-t)*.62,.75,.55);};
-
-export function DcHall3D({board,siteId,hallId,heatMap:heat0=false,onPickRack}:DcHall3DProps){
- const host=useRef<HTMLDivElement>(null),[heat,setHeat]=useState(heat0),[fallback,setFallback]=useState(false);
+const ease=(x:number)=>x<=0?0:x>=1?1:x*x*(3-2*x);
+/** Perforated sheet as an alpha map: `openPct` % of the area is holes. */
+function perfTexture(openPct:number,cols=8,rows=16):T.Texture|undefined{
+ if(typeof document==='undefined')return;const cv=document.createElement('canvas');cv.width=128;cv.height=256;const x=cv.getContext('2d');if(!x)return;
+ x.fillStyle='#fff';x.fillRect(0,0,128,256);x.fillStyle='#000';const cw=128/cols,ch=256/rows,r=Math.sqrt(Math.max(.05,openPct/100)*cw*ch/Math.PI);
+ for(let i=0;i<cols;i++)for(let j=0;j<rows;j++){x.beginPath();x.arc((i+.5)*cw+(j%2?cw/2:0)-(j%2?cw/4:0),(j+.5)*ch,Math.min(r,cw*.48),0,Math.PI*2);x.fill();}
+ const t=new T.CanvasTexture(cv);t.wrapS=t.wrapT=T.RepeatWrapping;return t;
+}
+export function DcHall3D({board,siteId,hallId,heatMap:heat0=false,onPickRack,onOpenRack}:DcHall3DProps){
+ const host=useRef<HTMLDivElement>(null),[overlay,setOverlay]=useState<Overlay>(heat0?'heat':'none'),[fallback,setFallback]=useState(false);
+ const [view,setView]=useState<'orbit'|'walk'>('orbit'),[buildT,setBuildT]=useState<number|null>(null),[play,setPlay]=useState(false),[hint,setHint]=useState('');
+ const reduced=useMemo(()=>typeof matchMedia!=='undefined'&&matchMedia('(prefers-reduced-motion: reduce)').matches,[]);
+ const bref=useRef<number|null>(null);bref.current=buildT;const vref=useRef(view);vref.current=view;
+ const m=readDc(dcSite(board,siteId)),hall=m?.halls.find(h=>h.id===hallId)??m?.halls[0],steps=useMemo(()=>hall?buildSteps(hall):[],[hall]);
+ // build playback clock
+ useEffect(()=>{if(!play||buildT===null)return;let raf=0,last=performance.now();const f=(now:number)=>{const dt=(now-last)/1000;last=now;setBuildT(t=>{const n=Math.min(9,(t??0)+dt*.3);if(n>=9)setPlay(false);return reduced?Math.ceil(n):n;});raf=requestAnimationFrame(f);};raf=requestAnimationFrame(f);return()=>cancelAnimationFrame(raf);},[play,buildT===null,reduced]); // eslint-disable-line react-hooks/exhaustive-deps
  useEffect(()=>{
-  const el=host.current,m=readDc(dcSite(board,siteId));if(!el||!m)return;
-  const hall=m.halls.find(h=>h.id===hallId)??m.halls[0];if(!hall)return;
-  const c=calc(board,siteId),rc=new Map(c?.racks.map(r=>[r.slotId,r]));
+  const el=host.current;if(!el||!m||!hall)return;
+  const c=calc(board,siteId),rc=new Map(c?.racks.map(r=>[r.slotId,r])),tel=overlay==='ir'?dcimTelemetry(board,siteId,{t:14*3600}):undefined,ir=tel?irTemps(tel):undefined;
   let renderer:T.WebGLRenderer;try{renderer=new T.WebGLRenderer({antialias:true});}catch{setFallback(true);return;}
   renderer.setPixelRatio(Math.min(2,window.devicePixelRatio));el.appendChild(renderer.domElement);
-  const scene=new T.Scene();scene.background=new T.Color(0xe9eef2);
-  scene.add(new T.HemisphereLight(0xffffff,0xc5ced3,1.5));const key=new T.DirectionalLight(0xffffff,1.6);key.position.set(20,40,25);scene.add(key);
+  const IR=overlay==='ir',scene=new T.Scene();scene.background=new T.Color(IR?0x05060a:0xe9eef2);
+  scene.add(new T.HemisphereLight(0xffffff,0xc5ced3,IR?.4:1.5));const key=new T.DirectionalLight(0xffffff,IR?.3:1.6);key.position.set(20,40,25);scene.add(key);
   const cx=hall.x+hall.w/2,cz=hall.y+hall.d/2,g=new T.Group();g.position.set(-cx,0,-cz);scene.add(g);
-  const mat=(color:number,o:Partial<T.MeshStandardMaterialParameters>={})=>new T.MeshStandardMaterial({color,roughness:.75,metalness:.05,...o});
-  const box=(w:number,h:number,d:number,x:number,y:number,z:number,mt:T.Material)=>{const b=new T.Mesh(new T.BoxGeometry(w,h,d),mt);b.position.set(x+w/2,y+h/2,z+d/2);g.add(b);return b;};
-  // floor + tile grid (600 mm)
-  box(hall.w,.02,hall.d,hall.x,-.02,hall.y,mat(0xf4f6f8));
+  const mats=new Map<string,T.Material>(),mat=(color:number,o:Partial<T.MeshStandardMaterialParameters>={})=>{const k=`${color}|${JSON.stringify(o)}`;let mm=mats.get(k);if(!mm){mm=IR&&!o.vertexColors?new T.MeshBasicMaterial({color:o.transparent?color:0x101624,transparent:o.transparent,opacity:o.opacity,side:o.side}):new T.MeshStandardMaterial({color,roughness:.75,metalness:.05,...o});mats.set(k,mm);}return mm;};
+  const irMat=(c2:number)=>new T.MeshBasicMaterial({color:new T.Color(...ironbow(c2))});
+  const staged:{o:T.Object3D;at:number}[]=[],roll:{o:T.Object3D;path:[number,number][];i:number;n:number}[]=[];
+  const stage=(o:T.Object3D,step:number,frac=0)=>{staged.push({o,at:step+Math.min(.95,frac)});return o;};
+  const box=(w:number,h:number,d:number,x:number,y:number,z:number,mt:T.Material,parent:T.Object3D=g)=>{const b=new T.Mesh(new T.BoxGeometry(w,h,d),mt);b.position.set(x+w/2,y+h/2,z+d/2);parent.add(b);return b;};
+  // ── 0 slab, grid, mesh bonding ──
+  stage(box(hall.w,.02,hall.d,hall.x,-.02,hall.y,mat(0xf4f6f8)),0);
   const pts:number[]=[];for(let x=0;x<=hall.w+1e-6;x+=.6)pts.push(hall.x+x,.002,hall.y,hall.x+x,.002,hall.y+hall.d);for(let z=0;z<=hall.d+1e-6;z+=.6)pts.push(hall.x,.002,hall.y+z,hall.x+hall.w,.002,hall.y+z);
-  const gg=new T.BufferGeometry();gg.setAttribute('position',new T.Float32BufferAttribute(pts,3));g.add(new T.LineSegments(gg,new T.LineBasicMaterial({color:0xcfd8df})));
-  // low perimeter walls
-  const wall=mat(0xdfe5ea,{transparent:true,opacity:.6});box(hall.w,.6,.1,hall.x,0,hall.y-.1,wall);box(.1,.6,hall.d,hall.x-.1,0,hall.y,wall);box(.1,.6,hall.d,hall.x+hall.w,0,hall.y,wall);
-  const pick:T.Object3D[]=[],body=mat(0x2b3138,{metalness:.3,roughness:.5}),door=mat(0x3b434c,{metalness:.4,roughness:.45}),planned=mat(0xcbd5e1,{transparent:true,opacity:.45});
-  for(const row of hall.rows){let x=row.x;const rr=rowRect(row);
-   for(const s of row.racks){const cab=CABINETS[s.cabinet],w=cab.widthMm/1000,d=cab.depthMm/1000,h=Math.min(2.3,cab.heightMm/1000),r=rc.get(s.id);
-    const feet=mat(0x111827);for(const [fx,fz] of [[.04,.04],[w-.1,.04],[.04,d-.08],[w-.1,d-.08]])box(.05,.04,.05,x+fx,0,row.y+fz,feet);
-    const b=box(w-.02,h-.04,d,x+.01,.04,row.y,s.rackId?(heat&&r?mat(heatColor(r.inletC).getHex()):body):planned);b.userData.rackId=s.rackId;pick.push(b);
-    if(s.rackId){const fz=row.facing==='south'?row.y+d:row.y-.01;box(w-.06,h-.08,.012,x+.03,.04,fz,door);}
-    x+=w;}
-   // busway above the row, tap-offs per cabinet
-   const by=TRAY_HEIGHT_M-.25,bus=mat(0xd0473b,{metalness:.4});box(rr.w,.12,.15,rr.x,by,rr.y+rr.d/2-.18,bus);
-   for(let i=0;i<row.racks.length;i++)box(.18,.16,.2,rr.x+i*(rr.w/row.racks.length)+rr.w/row.racks.length/2-.09,by-.16,rr.y+rr.d/2-.2,mat(0x9ca3af));
-  }
-  // containment panels
-  const glass=new T.MeshStandardMaterial({color:hall.containment==='hot'?0xfca5a5:0x93c5fd,transparent:true,opacity:.22,side:T.DoubleSide,depthWrite:false});
-  for(let i=0;i<hall.rows.length;i++){const a=hall.rows[i],ra=rowRect(a),top=Math.min(2.3,CABINETS[a.racks[0]?.cabinet]?.heightMm/1000||2.1);
-   let z0:number|undefined,dz=0;
+  const gg=new T.BufferGeometry();gg.setAttribute('position',new T.Float32BufferAttribute(pts,3));stage(g.add(new T.LineSegments(gg,new T.LineBasicMaterial({color:IR?0x1e293b:0xcfd8df}))).children.at(-1)!,0);
+  const wall=mat(0xdfe5ea,{transparent:true,opacity:.6});for(const w of [box(hall.w,.6,.1,hall.x,0,hall.y-.1,wall),box(.1,.6,hall.d,hall.x-.1,0,hall.y,wall),box(.1,.6,hall.d,hall.x+hall.w,0,hall.y,wall)])stage(w,0);
+  // ── 1 raised-floor airflow tiles in each cold aisle (or sealed slab) ──
+  const tiles=perfTilesOf(hall);
+  if(tiles){const tex=perfTexture(tiles.openPct,6,6),tm=new T.MeshStandardMaterial({color:IR?0x1d4ed8:0x9aa5b1,metalness:.5,roughness:.4,alphaMap:tex,alphaTest:.5,transparent:false}),under=mat(0x334155);
+   for(const row of hall.rows){const rr=rowRect(row),fz=row.facing==='south'?rr.y+rr.d:rr.y-COLD_AISLE_M;let x=row.x;row.racks.forEach((s,i)=>{const w=CABINETS[s.cabinet].widthMm/1000;for(let k=0;k<tiles.perRack;k++){const tx=x+(w-.58)/2,tz=row.facing==='south'?fz+.02+k*.6:fz+COLD_AISLE_M-.6-k*.6+.02;if(k>=2)return;
+     stage(box(.58,.004,.58,tx,0,tz,under),1,i/row.racks.length);const t2=box(.58,.012,.58,tx,.004,tz,tm);t2.userData.tile=true;stage(t2,1,i/row.racks.length);}x+=w;});}}
+  // ── 2 cooling & electrical gear + service clearances ──
+  const zoneMat=new T.MeshBasicMaterial({color:0xfacc15,transparent:true,opacity:IR?.1:.28,depthWrite:false}),zone=(r:Rect)=>{const p=new T.Mesh(new T.PlaneGeometry(r.w,r.d),zoneMat);p.rotation.x=-Math.PI/2;p.position.set(r.x+r.w/2,.006,r.y+r.d/2);g.add(p);stage(p,2);};
+  hall.crah.forEach((u,i)=>{const spec=COOLING_UNITS[u.model],cr=crahRect(u),tc=tel?.crah.find(x=>x.id===u.id);const b=box(cr.w,1.95,cr.d,cr.x,0,cr.y,IR&&tc?irMat(tc.returnC):mat(0xe5edf3));stage(b,2,i*.1);
+   if(!(u.rot===90||u.rot===270))stage(box((spec?.widthMm??2550)/1000-.1,1.4,.01,u.x+.05,.3,u.rot===180?u.y-.005:u.y+(spec?.depthMm??900)/1000,IR&&tc?irMat(tc.supplyC):mat(0x94a3b8)),2,i*.1);zone(serviceZone(hall,'crah',cr));});
+  for(const cd of hall.cdus??[]){const sp=CDUS[cd.model],w=(sp?.widthMm??600)/1000,d=(sp?.depthMm??1200)/1000;stage(box(w,2,d,cd.x,0,cd.y,mat(0x67e8f9)),2);zone(serviceZone(hall,'cdu',{x:cd.x,y:cd.y,w,d}));}
+  for(const p of hall.pdus){stage(box(.8,1.9,1.2,p.x,0,p.y,mat(p.side==='A'?0x93b4f5:0xf8b98a)),2);zone(serviceZone(hall,p.kind==='rpp'?'rpp':'pdu',{x:p.x,y:p.y,w:.8,d:1.2}));}
+  // ── 3 cabinets roll in (groups: body, side panels, perforated doors, top brush, feet; 8 equipment + LEDs) ──
+  const pick:T.Object3D[]=[],slots=allSlots(m).filter(p=>p.hall.id===hall.id),body=mat(0x2b3138,{metalness:.3,roughness:.5}),side=mat(0x353d46,{metalness:.35,roughness:.5}),planned=mat(0xcbd5e1,{transparent:true,opacity:.45}),brush=mat(0x0b0f14),feetM=mat(0x111827),equip=mat(0x1f2937),led=new T.MeshBasicMaterial({color:0x22c55e});
+  const doorMats=new Map<number,T.Material>(),doorMat=(pct:number)=>{let d=doorMats.get(pct);if(!d){d=new T.MeshStandardMaterial({color:IR?0x101624:0x3b434c,metalness:.45,roughness:.45,alphaMap:(()=>{const tx=perfTexture(pct||1);tx?.repeat.set(3,8);return tx;})(),alphaTest:.5,side:T.DoubleSide});doorMats.set(pct,d);}return d;};
+  const irFront=(t:[number,number,number],w:number,h:number)=>{const geo=new T.PlaneGeometry(w,h,1,2),cols:number[]=[];const pos=geo.attributes.position;for(let i=0;i<pos.count;i++){const yy=pos.getY(i)/h+.5,c2=yy<.25?t[0]:yy<.75?t[1]:t[2];cols.push(...ironbow(c2));}geo.setAttribute('color',new T.Float32BufferAttribute(cols,3));return new T.Mesh(geo,new T.MeshBasicMaterial({vertexColors:true,side:T.DoubleSide}));};
+  slots.forEach((p,i)=>{const s=p.slot,row=p.row,cab=CABINETS[s.cabinet],w=cab.widthMm/1000,d=cab.depthMm/1000,h=Math.min(2.3,cab.heightMm/1000),r=rc.get(s.id),grp=new T.Group(),south=row.facing==='south';
+   g.add(grp);grp.position.set(p.rect.x,0,p.rect.y);stage(grp,3,i/Math.max(1,slots.length));roll.push({o:grp,path:rollInPath(hall,p),i,n:slots.length});
+   const built=Boolean(s.rackId),bm=!built?planned:overlay==='heat'&&r?mat(heatColor(r.inletC).getHex()):body;
+   for(const [fx,fz] of [[.04,.04],[w-.1,.04],[.04,d-.08],[w-.1,d-.08]])box(.05,.04,.05,fx,0,fz,feetM,grp);
+   const b=box(w-.02,h-.04,d-.04,.01,.04,.02,bm,grp);b.userData.rackId=s.rackId;pick.push(b);
+   if(built){box(.012,h-.06,d-.06,0,.05,.03,side,grp);box(.012,h-.06,d-.06,w-.012,.05,.03,side,grp);
+    box(w*.5,.012,.12,w*.25,h,south?.08:d-.2,brush,grp);/* top cable-entry brush toward the rear */
+    const fzD=south?d-.005:.005,rzD=south?.005:d-.005;
+    if(IR&&ir?.get(s.id)){const t=ir.get(s.id)!,f=irFront(t.front,w-.06,h-.1);f.position.set(w/2,.04+(h-.1)/2,fzD+(south?.004:-.004));grp.add(f);const rr2=irFront([t.rear,t.rear,t.rear+1],w-.06,h-.1);rr2.position.set(w/2,.04+(h-.1)/2,rzD+(south?-.004:.004));grp.add(rr2);}
+    for(const [zz,pct] of [[fzD,cab.perforationPct],[rzD,cab.perforationPct]] as const){const dp=new T.Mesh(new T.PlaneGeometry(w-.06,h-.1),doorMat(pct));dp.position.set(w/2,.04+(h-.1)/2,zz);dp.userData.rackId=s.rackId;grp.add(dp);pick.push(dp);}
+    const eq=box(w-.12,(h-.3)*Math.min(1,Math.max(.2,(r?.uUsed??10)/Math.max(1,r?.uTotal??42))),d-.3,.06,.15,.15,equip,grp);stage(eq,8,i/Math.max(1,slots.length));
+    for(let k=0;k<4;k++){const l=new T.Mesh(new T.BoxGeometry(.02,.02,.005),led);l.position.set(w-.12,.3+k*.25,south?d-.02:.02);grp.add(l);stage(l,8,i/Math.max(1,slots.length));}}
+  });
+  // ── 4 containment: roof + sliding end doors (click to open) ──
+  const glass=new T.MeshStandardMaterial({color:hall.containment==='hot'?0xfca5a5:0x93c5fd,transparent:true,opacity:IR?.08:.22,side:T.DoubleSide,depthWrite:false}),leafMat=new T.MeshStandardMaterial({color:0x64748b,transparent:true,opacity:.55,side:T.DoubleSide,depthWrite:false});
+  const leaves:{o:T.Object3D;aisle:string;closedZ:number;dir:number;travel:number}[]=[],openAisles=new Set<string>(),doorRects:{aisle:string;r:Rect}[]=[];
+  for(let i=0;i<hall.rows.length;i++){const a=hall.rows[i],ra=rowRect(a),top=Math.min(2.3,CABINETS[a.racks[0]?.cabinet]?.heightMm/1000||2.1);let z0:number|undefined,dz=0;
    if(hall.containment==='cold'&&a.facing==='south'&&hall.rows[i+1]){z0=ra.y+ra.d;dz=rowRect(hall.rows[i+1]).y-z0;}
-   if(hall.containment==='hot'&&(a.facing==='south'?i===0||true:false)){z0=ra.y-HOT_AISLE_M;dz=HOT_AISLE_M;}
-   if(z0===undefined)continue;
-   const roof=new T.Mesh(new T.PlaneGeometry(ra.w,dz),glass);roof.rotation.x=-Math.PI/2;roof.position.set(ra.x+ra.w/2,top+.01,z0+dz/2);g.add(roof);
-   for(const ex of [ra.x,ra.x+ra.w]){const end=new T.Mesh(new T.PlaneGeometry(dz,top),glass);end.rotation.y=Math.PI/2;end.position.set(ex,top/2,z0+dz/2);g.add(end);}
-  }
-  // trays: fibre raceway (yellow) and ladder (grey) at their heights
-  for(const t of hall.trays){const y=t.heightM??TRAY_HEIGHT_M,w=t.widthMm/1000,col=t.kind==='fibre-raceway'?0xf2c200:t.kind==='ladder'?0x8a96a3:0x94a3b8;
-   for(let i=1;i<t.path.length;i++){const [a,b]=[t.path[i-1],t.path[i]],dx=b[0]-a[0],dz2=b[1]-a[1],len=Math.hypot(dx,dz2);if(len<.01)continue;
-    const seg=new T.Mesh(new T.BoxGeometry(len,t.kind==='fibre-raceway'?.1:.05,w),mat(col,{roughness:.6}));seg.position.set((a[0]+b[0])/2,y,(a[1]+b[1])/2);seg.rotation.y=-Math.atan2(dz2,dx);g.add(seg);}}
-  // fibre drops: raceway → each cabinet top
-  for(const row of hall.rows){const tr=hall.trays.find(t=>t.id===`tray-fibre-${row.id}`);if(!tr)continue;const ty=tr.heightM??TRAY_HEIGHT_M,z=tr.path[0][1];let x=row.x;for(const s2 of row.racks){const c2=CABINETS[s2.cabinet],w2=c2.widthMm/1000,top=Math.min(2.3,c2.heightMm/1000);if(s2.rackId)box(.08,Math.max(.05,ty-top),.08,x+w2/2-.04,top,z-.04,mat(0xf2c200));x+=w2;}}
-  // CRAH units
-  for(const u of hall.crah){const spec=COOLING_UNITS[u.model],cr=crahRect(u);box(cr.w,1.95,cr.d,cr.x,0,cr.y,mat(0xe5edf3));if(u.rot===90||u.rot===270)continue;box((spec?.widthMm??2550)/1000-.1,1.4,.01,u.x+.05,.3,u.rot===180?u.y-.005:u.y+(spec?.depthMm??900)/1000,mat(0x94a3b8));}
-  // CDUs (in-row) with blue/red TCS headers along liquid rows
-  for(const c of hall.cdus??[])box(.6,2,1.2,c.x,0,c.y,mat(0x67e8f9));
-  for(const row of hall.rows.filter(r=>r.racks.some(x=>x.cooling==='dlc'))){const rr=rowRect(row),fz=row.facing==='south'?rr.y+rr.d+.1:rr.y-.2;box(rr.w,.08,.08,rr.x,.15,fz,mat(0x0ea5e9));box(rr.w,.08,.08,rr.x,.3,fz,mat(0xef4444));}
-  // PDUs
-  for(const p of hall.pdus)box(.8,1.9,1.2,p.x,0,p.y,mat(p.side==='A'?0x93b4f5:0xf8b98a));
-  // cold aisles tint on the floor
-  for(const row of hall.rows){const rr=rowRect(row),fz=row.facing==='south'?rr.y+rr.d:rr.y-COLD_AISLE_M/2;box(rr.w,.004,COLD_AISLE_M/2,rr.x,0,fz,mat(0xbfdbfe,{transparent:true,opacity:.7}));}
-  const span=Math.max(hall.w,hall.d),cam=new T.PerspectiveCamera(42,1,.1,span*20);cam.position.set(span*.62,span*.72,span*.95);
-  const controls=new OrbitControls(cam,renderer.domElement);controls.target.set(0,1,0);controls.enableDamping=true;controls.maxPolarAngle=Math.PI*.49;
+   if(hall.containment==='hot'&&a.facing==='south'){z0=ra.y-HOT_AISLE_M;dz=HOT_AISLE_M;}
+   if(z0===undefined||dz<=0)continue;const aisle=`aisle-${a.id}`;
+   const roof=new T.Mesh(new T.PlaneGeometry(ra.w,dz),glass);roof.rotation.x=-Math.PI/2;roof.position.set(ra.x+ra.w/2,top+.01,z0+dz/2);g.add(roof);stage(roof,4);
+   for(const ex of [ra.x,ra.x+ra.w]){doorRects.push({aisle,r:{x:ex-.05,y:z0,w:.1,d:dz}});const frame=box(.05,top,.05,ex-.025,0,z0,mat(0x1f2937));stage(frame,4);stage(box(.05,top,.05,ex-.025,0,z0+dz-.05,mat(0x1f2937)),4);
+    for(const dir of [-1,1]){const leaf=new T.Mesh(new T.PlaneGeometry(dz/2-.02,top-.1),leafMat);leaf.rotation.y=Math.PI/2;const cz2=z0+dz/2+dir*dz/4;leaf.position.set(ex,(top-.1)/2,cz2);leaf.userData.aisle=aisle;g.add(leaf);stage(leaf,4);pick.push(leaf);leaves.push({o:leaf,aisle,closedZ:cz2,dir,travel:dz/2-.05});}}}
+  // ── 5 busway + tap-off boxes + whips ──
+  for(const bw of hall.busways){const [a,b2]=[bw.path[0],bw.path.at(-1)!],len=Math.hypot(b2[0]-a[0],b2[1]-a[1]),by=TRAY_HEIGHT_M-.25;stage(box(len,.12,.15,Math.min(a[0],b2[0]),by,a[1]-.075,mat(0xd0473b,{metalness:.4})),5);
+   const row=hall.rows.find(r=>bw.id.endsWith(`-${r.name}-${bw.side}`)||bw.id.includes(`-bus-${r.name}-`));if(!row)continue;let x=row.x;row.racks.forEach((s,i)=>{const w=CABINETS[s.cabinet].widthMm/1000,top=Math.min(2.3,CABINETS[s.cabinet].heightMm/1000);
+    stage(box(.18,.16,.2,x+w/2-.09,by-.16,a[1]-.1,mat(0x9ca3af)),5,i/row.racks.length);if(s.rackId){const wl=by-.16-top;if(wl>.05){const cyl=new T.Mesh(new T.CylinderGeometry(.012,.012,wl,6),mat(0x111827));cyl.position.set(x+w/2,top+wl/2,a[1]);g.add(cyl);stage(cyl,5,i/row.racks.length);}}x+=w;});}
+  // ── 6 ladder rack (rails + rungs) and fibre raceway (channel, waterfalls, drops); tray-fill heat map ──
+  const fill=new Map(c?.trays.map(t=>[t.id,t.fillPct])??[]);
+  for(const t of hall.trays){const y=t.heightM??TRAY_HEIGHT_M,w=t.widthMm/1000,col=overlay==='tray'?trayFillColor(fill.get(t.id)??t.fillPct):t.kind==='fibre-raceway'?0xf2c200:0x8a96a3,tm=mat(col,{roughness:.6});
+   for(let i=1;i<t.path.length;i++){const [a,b2]=[t.path[i-1],t.path[i]],dx=b2[0]-a[0],dz2=b2[1]-a[1],len=Math.hypot(dx,dz2);if(len<.01)continue;const seg=new T.Group();seg.position.set((a[0]+b2[0])/2,y,(a[1]+b2[1])/2);seg.rotation.y=-Math.atan2(dz2,dx);g.add(seg);stage(seg,6,i/t.path.length);
+    if(t.kind==='ladder'){for(const sz of [-w/2,w/2]){const rail=new T.Mesh(new T.BoxGeometry(len,.08,.02),tm);rail.position.z=sz;seg.add(rail);}const rungs=Math.max(1,Math.floor(len/.3)),rg=new T.InstancedMesh(new T.BoxGeometry(.025,.02,w),tm,rungs),mx=new T.Matrix4();for(let k=0;k<rungs;k++){mx.makeTranslation(-len/2+(k+.5)*len/rungs,-.03,0);rg.setMatrixAt(k,mx);}seg.add(rg);}
+    else{const base=new T.Mesh(new T.BoxGeometry(len,.01,w),tm);seg.add(base);for(const sz of [-w/2,w/2]){const wl=new T.Mesh(new T.BoxGeometry(len,.1,.01),tm);wl.position.set(0,.05,sz);seg.add(wl);}}}}
+  for(const row of hall.rows){const tr=hall.trays.find(t=>t.id===`tray-fibre-${row.id}`);if(!tr)continue;const ty=tr.heightM??TRAY_HEIGHT_M,z=tr.path[0][1],dm=mat(overlay==='tray'?trayFillColor(fill.get(tr.id)??tr.fillPct):0xf2c200);let x=row.x;
+   row.racks.forEach((s2,i)=>{const c2=CABINETS[s2.cabinet],w2=c2.widthMm/1000,top=Math.min(2.3,c2.heightMm/1000);if(s2.rackId){
+    const wf=new T.Mesh(new T.TorusGeometry(.08,.02,6,10,Math.PI/2),dm);wf.position.set(x+w2/2,ty-.08,z-.15+.08);wf.rotation.y=Math.PI/2;g.add(wf);stage(wf,6,i/row.racks.length);/* waterfall over the raceway edge */
+    const dl=Math.max(.05,ty-.16-top),dr=new T.Mesh(new T.CylinderGeometry(.04,.04,dl,8),dm);dr.position.set(x+w2/2,top+dl/2,z-.15);g.add(dr);stage(dr,6,i/row.racks.length);}x+=w2;});
+   // ── 7 trunks laid in the raceway ──
+   const rr=rowRect(row),trunk=box(rr.w,.025,.06,rr.x,ty+.012,z-.03,mat(0x8e44ad));trunk.userData.trunk=true;stage(trunk,7);}
+  // ── camera, controls, walk ──
+  const span=Math.max(hall.w,hall.d),cam=new T.PerspectiveCamera(view==='walk'?70:42,1,.05,span*20);
+  const controls=new OrbitControls(cam,renderer.domElement);controls.enableDamping=!reduced;controls.maxPolarAngle=Math.PI*.49;
+  const blockers:Rect[]=[...slots.map(p=>p.rect),...hall.crah.map(crahRect),...hall.pdus.map(p=>({x:p.x,y:p.y,w:.8,d:1.2})),...(hall.cdus??[]).map(cd=>({x:cd.x,y:cd.y,w:.6,d:1.2}))],bounds={x:hall.x,y:hall.y,w:hall.w,d:hall.d};
+  const blockNow=()=>[...blockers,...doorRects.filter(d=>!openAisles.has(d.aisle)).map(d=>d.r)];
+  // walk starts at the end of the first cold aisle, looking down it (+x)
+  const r0=hall.rows.find(r=>r.facing==='south')??hall.rows[0],rr0=r0?rowRect(r0):undefined,startZ=rr0?(r0.facing==='south'?rr0.y+rr0.d+COLD_AISLE_M/2:rr0.y-COLD_AISLE_M/2):hall.y+hall.d-.6;
+  const walker={x:rr0?Math.max(hall.x+.5,rr0.x-1.2):hall.x+hall.w/2,z:startZ,yaw:rr0?-Math.PI/2:0,pitch:-.12},keys=new Set<string>();
+  if(view==='walk'){controls.enabled=false;}else{cam.position.set(span*.62,span*.72,span*.95);controls.target.set(0,1,0);}
   const resize=()=>{const w=el.clientWidth||800,h=el.clientHeight||500;renderer.setSize(w,h);cam.aspect=w/h;cam.updateProjectionMatrix();};
   const ro=new ResizeObserver(resize);ro.observe(el);resize();
-  const ray=new T.Raycaster(),ndc=new T.Vector2();
-  const click=(e:MouseEvent)=>{const r=renderer.domElement.getBoundingClientRect();ndc.set((e.clientX-r.left)/r.width*2-1,-(e.clientY-r.top)/r.height*2+1);ray.setFromCamera(ndc,cam);const hit=ray.intersectObjects(pick)[0];const id=hit?.object.userData.rackId;if(id&&onPickRack)onPickRack(id);};
-  renderer.domElement.addEventListener('dblclick',click);
-  let raf=0;const draw=()=>{controls.update();renderer.render(scene,cam);raf=requestAnimationFrame(draw);};draw();
-  return()=>{cancelAnimationFrame(raf);ro.disconnect();controls.dispose();renderer.domElement.removeEventListener('dblclick',click);
-   scene.traverse(o=>{const mm=o as T.Mesh;mm.geometry?.dispose();const ms=mm.material;if(Array.isArray(ms))ms.forEach(x=>x.dispose());else (ms as T.Material|undefined)?.dispose();});renderer.dispose();renderer.domElement.remove();};
- },[board,siteId,hallId,heat,onPickRack]);
- return <div style={{position:'relative',width:'100%',height:'100%',minHeight:420}}>
-  <div ref={host} style={{position:'absolute',inset:0}}/>
+  const ray=new T.Raycaster(),ndc=new T.Vector2();let down:{x:number;y:number;yaw:number;pitch:number}|undefined,moved=false;
+  const pickAt=(e:MouseEvent)=>{const r=renderer.domElement.getBoundingClientRect();ndc.set((e.clientX-r.left)/r.width*2-1,-(e.clientY-r.top)/r.height*2+1);ray.setFromCamera(ndc,cam);return ray.intersectObjects(pick,false)[0]?.object;};
+  const act=(o:T.Object3D|undefined)=>{if(!o)return;if(o.userData.aisle){const a=o.userData.aisle as string;openAisles.has(a)?openAisles.delete(a):openAisles.add(a);setHint(openAisles.has(a)?'Containment doors open: cold/hot air now mixes at the aisle end — close them after you pass.':'Doors closed: containment sealed.');return;}
+   const id=o.userData.rackId as string|null|undefined;if(id){(onOpenRack??onPickRack)?.(id);}else if(o.userData.rackId===null)setHint('Planned position: no cabinet built yet.');};
+  const pdown=(e:PointerEvent)=>{down={x:e.clientX,y:e.clientY,yaw:walker.yaw,pitch:walker.pitch};moved=false;};
+  const pmove=(e:PointerEvent)=>{if(!down)return;const dx=e.clientX-down.x,dy=e.clientY-down.y;if(Math.hypot(dx,dy)>4)moved=true;if(vref.current==='walk'&&moved){walker.yaw=down.yaw-dx*.005;walker.pitch=Math.max(-1.2,Math.min(1.2,down.pitch-dy*.005));}};
+  const pup=(e:PointerEvent)=>{if(down&&!moved)act(pickAt(e));down=undefined;};
+  const kd=(e:KeyboardEvent)=>{if(vref.current!=='walk')return;const k=e.key.toLowerCase();if(!['w','a','s','d','q','e','arrowup','arrowdown','arrowleft','arrowright'].includes(k))return;e.preventDefault();
+   if(reduced){const turn=k==='q'||k==='arrowleft'?1:k==='e'||k==='arrowright'?-1:0;if(turn){walker.yaw+=turn*Math.PI/12;return;}const f=k==='w'||k==='arrowup'?1:k==='s'||k==='arrowdown'?-1:0,s2=k==='d'?1:k==='a'?-1:0;const p=walkMove({x:walker.x,z:walker.z},walker.yaw,{f,s:s2},.6,blockNow(),bounds);walker.x=p.x;walker.z=p.z;return;}
+   keys.add(k);};
+  const ku=(e:KeyboardEvent)=>keys.delete(e.key.toLowerCase());
+  const cv=renderer.domElement;cv.tabIndex=0;cv.addEventListener('pointerdown',pdown);window.addEventListener('pointermove',pmove);window.addEventListener('pointerup',pup);cv.addEventListener('dblclick',e=>act(pickAt(e)));window.addEventListener('keydown',kd);window.addEventListener('keyup',ku);
+  let raf=0,last=performance.now();
+  const draw=(now:number)=>{const dt=Math.min(.1,(now-last)/1000);last=now;const bt=bref.current;
+   for(const s of staged)s.o.visible=bt===null||bt>=s.at;
+   for(const r of roll){if(bt===null){r.o.position.set(r.path.at(-1)![0],0,r.path.at(-1)![1]);continue;}const q=rollProgress(bt,r.i,r.n),p=alongPath(r.path,reduced?(q>=1?1:q>0?0:0):ease(q));r.o.visible=q>0;r.o.position.set(p[0],0,p[1]);}
+   for(const l of leaves){const target=openAisles.has(l.aisle)?l.travel:0,cur=(l.o.userData.off as number|undefined)??0,nx=reduced?target:cur+(target-cur)*Math.min(1,dt*6);l.o.userData.off=nx;l.o.position.z=l.closedZ+l.dir*nx;}
+   if(vref.current==='walk'){if(!reduced){const f=(keys.has('w')||keys.has('arrowup')?1:0)-(keys.has('s')||keys.has('arrowdown')?1:0),s2=(keys.has('d')?1:0)-(keys.has('a')?1:0),turn=(keys.has('q')||keys.has('arrowleft')?1:0)-(keys.has('e')||keys.has('arrowright')?1:0);walker.yaw+=turn*dt*1.6;if(f||s2){const p=walkMove({x:walker.x,z:walker.z},walker.yaw,{f,s:s2},1.4*dt,blockNow(),bounds);walker.x=p.x;walker.z=p.z;}}
+    cam.position.set(walker.x-cx,1.65,walker.z-cz);cam.rotation.set(walker.pitch,walker.yaw,0,'YXZ');}
+   else controls.update();
+   renderer.render(scene,cam);raf=requestAnimationFrame(draw);};
+  raf=requestAnimationFrame(draw);
+  (el as unknown as {__dc3d?:unknown}).__dc3d={walker,openAisles,staged:staged.length};/* test/QA hook */
+  return()=>{cancelAnimationFrame(raf);ro.disconnect();controls.dispose();window.removeEventListener('pointermove',pmove);window.removeEventListener('pointerup',pup);window.removeEventListener('keydown',kd);window.removeEventListener('keyup',ku);
+   scene.traverse(o=>{const mm=o as T.Mesh;mm.geometry?.dispose();const ms=mm.material;if(Array.isArray(ms))ms.forEach(x=>x.dispose());else (ms as T.Material|undefined)?.dispose();});renderer.dispose();cv.remove();};
+ },[board,siteId,hallId,overlay,view,onPickRack,onOpenRack,reduced]); // eslint-disable-line react-hooks/exhaustive-deps
+ useEffect(()=>{if(!hint)return;const t=setTimeout(()=>setHint(''),9000);return()=>clearTimeout(t);},[hint]);
+ const cur=buildT===null?0:Math.min(8,Math.floor(buildT)),tileTxt=hall&&perfTilesOf(hall)?`${perfTilesOf(hall)!.perRack} × ${TILE_AIRFLOW[perfTilesOf(hall)!.openPct].label} per cabinet`:'';
+ return <div className="dc3-root">
+  <div ref={host} className="dc3-host"/>
   {fallback&&<p style={{padding:20}}>3D needs WebGL; use the 2D floor plan.</p>}
-  <label style={{position:'absolute',right:12,top:10,background:'#fff',border:'1px solid #e3e8ee',borderRadius:8,padding:'4px 10px',font:'12px system-ui'}}><input type="checkbox" checked={heat} onChange={e=>setHeat(e.target.checked)}/> Inlet heat map</label>
+  <div className="dc3-bar">
+   <span className="dc3-seg"><button className={view==='orbit'?'on':''} onClick={()=>{setView('orbit');setHint('');}}>Orbit</button><button className={view==='walk'?'on':''} onClick={()=>{setView('walk');setHint(reduced?'Walk: W/S step one tile, A/D sidestep, Q/E turn 15°, drag to look, click a cabinet to open it.':'Walk: WASD or arrows to move, Q/E turn, drag to look, click a cabinet to open its elevation, click a containment door to open it.');}}>Walk</button></span>
+   <span className="dc3-seg">{([['none','Plain'],['heat','Inlet heat'],['ir','IR thermography'],['tray','Tray fill']] as [Overlay,string][]).map(([k,l])=><button key={k} className={overlay===k?'on':''} onClick={()=>setOverlay(k)}>{l}</button>)}</span>
+   <button className={buildT!==null?'on':''} onClick={()=>{if(buildT===null){setBuildT(0);setPlay(true);}else{setBuildT(null);setPlay(false);}}}>{buildT===null?'Watch it get built':'Exit build'}</button>
+  </div>
+  {overlay==='ir'&&<div className="dc3-legend ir"><b>IR thermography</b><i/><span>18 °C</span><span>45 °C</span><small>Front doors: inlet sensors bottom→top · rear: exhaust · CRAH: return/supply. Bright tops = recirculation.</small></div>}
+  {overlay==='tray'&&<div className="dc3-legend"><b>Tray fill</b><span className="g">≤ 40 %</span><span className="a">40–50 %</span><span className="r">&gt; 50 %</span><small>TIA-569: design to 40 %, never above 50 %.</small></div>}
+  {tileTxt&&overlay==='none'&&<div className="dc3-legend"><b>Raised floor</b><small>{tileTxt} in each cold aisle</small></div>}
+  {hint&&<div className="dc3-hint">{hint}</div>}
+  {buildT!==null&&steps.length>0&&<div className="dc3-build"><div className="dcs-step"><span className="dcs-n">{cur+1}/9</span><b>{steps[cur].title}</b></div><p className="dcs-crew"><b>Crew:</b> {steps[cur].crew}</p>
+   <div className="dcs-ctl"><button onClick={()=>{if((buildT??0)>=9)setBuildT(0);setPlay(x=>!x);}} aria-label={play?'Pause':'Play'}>{play?'❚❚':'▶'}</button><input type="range" min={0} max={9} step={reduced?1:.01} value={buildT} onChange={e=>{setPlay(false);setBuildT(+e.target.value);}} aria-label="Build timeline"/></div></div>}
  </div>;
 }
 export default DcHall3D;

@@ -16,3 +16,19 @@ export function buildSteps(h:DcHall):BuildStep[]{
   {id:'devices',title:'Devices racked & powered',crew:'Switches and servers are racked on rails, PSUs corded to PDU A and B, and powered up one rack at a time.',detail:'Bring-up then configures the fabric and runs the integrated systems test.'},
  ];
 }
+
+import {rowRect,COLD_AISLE_M,type PlacedSlot,type Pt} from './model.ts';
+/** The path a cabinet rolls in along (top-left corner, metres): loading dock → lane in front of the last row →
+    end aisle → down its own cold aisle → into position. Never crosses another row. */
+export function rollInPath(hall:DcHall,p:PlacedSlot):Pt[]{
+ const r=p.rect,door:Pt=[hall.x+hall.w/2,hall.y+hall.d+1],aisleY=p.row.facing==='south'?r.y+r.d+COLD_AISLE_M/2:r.y-COLD_AISLE_M/2;
+ const rw=rowRect(p.row),lane=Math.max(...hall.rows.map(x=>rowRect(x).y+rowRect(x).d))+.2,endX=rw.x-1.1-r.w/2;
+ return [[door[0]-r.w/2,door[1]],[door[0]-r.w/2,lane],[endX,lane],[endX,aisleY-r.d/2],[r.x,aisleY-r.d/2],[r.x,r.y]];
+}
+/** Point at fraction u (0..1) along a polyline. */
+export function alongPath(path:Pt[],u:number):Pt{
+ const seg=path.slice(1).map((q,j)=>Math.hypot(q[0]-path[j][0],q[1]-path[j][1])),tot=seg.reduce((a,b)=>a+b,0)||1;let d=Math.max(0,Math.min(1,u))*tot,j=0;
+ while(j<seg.length-1&&d>seg[j]){d-=seg[j];j++;}const f=seg[j]?Math.min(1,d/seg[j]):1,a=path[j],b=path[j+1]??a;return [a[0]+(b[0]-a[0])*f,a[1]+(b[1]-a[1])*f];
+}
+/** Roll-in progress (0..1) of cabinet i of n at build time t (step 3 = cabinets, finished by t = 4). */
+export const rollProgress=(t:number,i:number,n:number,spread=1.5)=>Math.max(0,Math.min(1,(t-3)*(1+spread)-spread*i/Math.max(1,n-1)));

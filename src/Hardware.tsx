@@ -3,64 +3,90 @@ import * as T from 'three';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import type {Lab,NodeId} from './model';
 import {link,focusPort} from './model';
+import {blank,make,type Board,type Device} from './board';
+import {inspectMesh,applyDisassembly,applyPortLive,disposeGroup} from './chassis';
+import {deviceComponents} from './anatomy';
+import {psuSpec} from './psuSpec';
 import './guided-hardware.css';
 
-const mat=(color:number,metalness=.16)=>new T.MeshStandardMaterial({color,roughness:.57,metalness});
-type PartId='cover'|'access-ports'|'uplink'|'fans'|'power-bay';
-const parts:Record<PartId,{label:string;note:string;offset:T.Vector3Tuple;functional:boolean}>={
- cover:{label:'Top cover',note:'Schematic removable enclosure panel',offset:[0,1.05,0],functional:false},
- 'access-ports':{label:'Gi1/0/1 modeled · 11 visual-only RJ-45 openings',note:'12 visual RJ-45 openings; only Gi1/0/1 behavior is modeled',offset:[0,0,1.28],functional:true},
- uplink:{label:'Te1/1/1 · modeled 10G SFP+ uplink',note:'Te1/1/1 · modeled 10G SFP+ cage and simulated optic',offset:[1.25,.52,1.05],functional:true},
- fans:{label:'Rear fan area',note:'Schematic vents only; fan count and hot-swap are not modeled',offset:[0,-.95,-1.04],functional:false},
- 'power-bay':{label:'Power-supply bay',note:'Schematic panel only; PSU hardware is not modeled',offset:[-1.2,.35,-.92],functional:false},
-};
-const partNames=Object.keys(parts) as PartId[];
-function makeLabel(text:string){
- const canvas=document.createElement('canvas');canvas.width=1024;canvas.height=112;const ctx=canvas.getContext('2d');
- if(ctx){ctx.fillStyle='rgba(8,18,24,.94)';ctx.strokeStyle='#88d8c0';ctx.lineWidth=4;ctx.beginPath();ctx.roundRect(3,3,1018,106,20);ctx.fill();ctx.stroke();ctx.fillStyle='#eaf8f3';ctx.font='600 34px system-ui,sans-serif';ctx.fillText(text,22,70);}
- const texture=new T.CanvasTexture(canvas);texture.colorSpace=T.SRGBColorSpace;const sprite=new T.Sprite(new T.SpriteMaterial({map:texture,transparent:true,depthTest:false}));sprite.scale.set(4.25,.47,1);sprite.renderOrder=10;return sprite;
+/* Guided Hardware bench: the real Catalyst C9300-48P (same panel-driven model as the rest of the lab) instead of a
+   schematic box. The guided lab drives it: Gi1/0/1 = Cu1 to the laptop, Te1/1/1 = the NM-8X cage Fo1 to the core,
+   with the lab's optic (SR/LR/empty), maintenance (power) and admin state reflected on the faceplate LEDs. */
+const MODEL='c9300-48p';
+function benchBoard(lab:Lab):Board{
+ const sw:Device={...make('switch',0),id:'access',name:'ACCESS-1',modelKey:MODEL,power:lab.power,disabled:lab.admin?[]:['Fo1'],optics:{Fo1:lab.optic==='empty'?'empty':lab.optic}} as Device;
+ const pc:Device={...make('workstation',1),id:'host',name:'LAPTOP'} as Device;
+ const core:Device={...make('switch',2),id:'core',name:'CORE-1',modelKey:'c9500-48y4c',optics:{Fo1:lab.optic==='empty'?'LR':lab.optic}} as Device;
+ const fibre=lab.optic==='SR'?'om4-lc-lc':'os2-lc-lc';
+ return {...blank(),devices:[sw,pc,core],cables:[
+  {id:'b-host',a:{device:'host',port:'Cu1'},b:{device:'access',port:'Cu1'},media:'copper',type:'cat6-ethernet'},
+  ...(lab.optic==='empty'?[]:[{id:'b-up',a:{device:'access',port:'Fo1'},b:{device:'core',port:'Fo1'},media:'fiber' as const,type:fibre as 'om4-lc-lc'}]),
+ ]};
+}
+type Part={id:string;label:string;note:string;find:(o:T.Object3D)=>boolean};
+function partsFor(d:Device):Part[]{
+ const comps=deviceComponents(d),psu=psuSpec(d);
+ const ps=comps.filter(c=>c.kind==='psu').map(c=>{const n=c.id.split(':')[1];return {id:c.id,label:`PSU ${n}`,note:`${psu?.pid??'AC PSU'} · ${psu?.watts??''} W · hot-swap`,find:(o:T.Object3D)=>o.userData?.slot===`PSU ${n}`};});
+ const fans=comps.filter(c=>c.kind==='fan').map(c=>{const n=c.id.split(':')[1];return {id:c.id,label:`Fan ${n}`,note:`${psu?.fanTray?.pid??'fan module'} · hot-swap`,find:(o:T.Object3D)=>o.userData?.slot===`Fan ${n}`};});
+ return [
+  {id:'Gi1/0/1',label:'Gi1/0/1 · access port to the laptop',note:'RJ-45 1G PoE+ (modelled)',find:o=>o.userData?.slot==='Cu1'&&o.userData?.physical},
+  {id:'Te1/1/1',label:'Te1/1/1 · C9300-NM-8X SFP+ uplink',note:'10G SFP+ cage with the lab optic (modelled)',find:o=>o.userData?.slot==='Fo1'&&o.userData?.physical},
+  ...ps,...fans,
+  {id:'stack',label:'StackWise-480 ports',note:'Rear stack ports (Sk1/Sk2) and StackPower',find:o=>o.userData?.slot==='Sk1'&&o.userData?.physical},
+ ];
 }
 export function Hardware({lab,selected,onSelect}:{lab:Lab;selected:NodeId;onSelect:(id:NodeId)=>void}){
- const mount=useRef<HTMLDivElement>(null),state=useRef({lab,selected,onSelect}),cameraAction=useRef<(rear:boolean)=>void>(()=>{}),explodedAction=useRef<()=>void>(()=>{}),explodedRef=useRef(false),[gpu,setGpu]=useState(true),[inspected,setInspected]=useState<string|null>(null),[exploded,setExploded]=useState(false),[partChoice,setPartChoice]=useState<PartId>('uplink');state.current={lab,selected,onSelect};
+ const mount=useRef<HTMLDivElement>(null),state=useRef({lab,selected,onSelect}),cameraAction=useRef<(rear:boolean)=>void>(()=>{}),explodedAction=useRef<()=>void>(()=>{}),focusAction=useRef<(id:string)=>void>(()=>{});
+ const [gpu,setGpu]=useState(true),[inspected,setInspected]=useState<string|null>(null),[exploded,setExploded]=useState(false),[partChoice,setPartChoice]=useState('Te1/1/1');
+ state.current={lab,selected,onSelect};
+ const parts=partsFor(benchBoard(lab).devices[0]);
  useEffect(()=>{const root=mount.current;if(!root)return;let renderer:T.WebGLRenderer;try{renderer=new T.WebGLRenderer({antialias:true,alpha:false});}catch{setGpu(false);return;}
-  setGpu(true);const scene=new T.Scene();scene.background=new T.Color(0x101921);const camera=new T.PerspectiveCamera(41,1,.1,80);camera.position.set(5.6,4.2,7.4);renderer.setPixelRatio(Math.min(devicePixelRatio,1.65));renderer.outputColorSpace=T.SRGBColorSpace;renderer.domElement.setAttribute('aria-label','Orbitable 3D schematic access switch');root.appendChild(renderer.domElement);
-  const controls=new OrbitControls(camera,renderer.domElement);controls.target.set(0,.25,0);controls.enableDamping=true;controls.screenSpacePanning=true;controls.minDistance=1.4;controls.maxDistance=28;controls.minPolarAngle=0;controls.maxPolarAngle=Math.PI;
-  const reduce=matchMedia('(prefers-reduced-motion: reduce)');let move:{t:number;from:T.Vector3;to:T.Vector3}|null=null;const cancel=()=>{move=null;};controls.addEventListener('start',cancel);
-  cameraAction.current=(rear)=>{const dest=new T.Vector3(rear?-4.1:4.4,2.8,rear?-6.4:6.5);if(reduce.matches){camera.position.copy(dest);controls.update();}else move={t:performance.now(),from:camera.position.clone(),to:dest};};
-  scene.add(new T.HemisphereLight(0xc4e4ff,0x344035,2.4));const key=new T.DirectionalLight(0xdfedff,2.1);key.position.set(4,8,6);scene.add(key);const fill=new T.DirectionalLight(0x80dec8,.85);fill.position.set(-3,4,-4);scene.add(fill);
-  const metal=mat(0x485b63,.55),dark=mat(0x182a30),rim=mat(0x859e9d,.32),face=mat(0x344c50),bronze=mat(0xe5b15c),white=mat(0xc1d7cc),opticMat=mat(0xb18be5),ledMat=new T.MeshStandardMaterial({color:0xe76558,emissive:0xb1342b,emissiveIntensity:.7});
-  function box(parent:T.Object3D,w:number,h:number,d:number,x:number,y:number,z:number,material:T.Material){const mesh=new T.Mesh(new T.BoxGeometry(w,h,d),material);mesh.position.set(x,y,z);parent.add(mesh);return mesh;}
-  box(scene,16,.08,13,0,-1.1,0,dark);const grid=new T.GridHelper(16,32,0x49786d,0x28443d);grid.position.y=-1.047;scene.add(grid);
-  const assembly=new T.Group();scene.add(assembly);const chassis=new T.Group();assembly.add(chassis);const groups=Object.fromEntries(partNames.map(id=>{const g=new T.Group();assembly.add(g);return[id,g];})) as Record<PartId,T.Group>;
-  // Enclosure body and top panel are separate schematic parts so the teardown can be reversed.
-  box(chassis,4.58,.47,2.05,0,-.13,0,metal);box(chassis,4.58,.5,.09,0,-.14,-1.05,dark);
-  box(groups.cover,4.46,.12,2.0,0,.205,0,rim);
-  for(const x of [-2.45,2.45]){box(chassis,.23,.6,.13,x,-.12,1.055,rim);for(const y of [-.28,.03])box(chassis,.057,.054,.025,x,y,1.132,dark);}
-  // Twelve openings are a visual bank; only the first has modeled Gi1/0/1 state.
-  const copper=groups['access-ports'];for(let i=0;i<12;i++){const x=-1.97+(i%6)*.45,y=i<6?-.03:-.22;box(copper,.35,.145,.045,x,y,1.11,rim);box(copper,.292,.102,.057,x,y,1.138,dark);if(i===0){box(copper,.19,.045,.065,x,y-.055,1.17,bronze);}}
-  for(let i=0;i<14;i++)box(groups.fans,.026,.23,.012,-2+i*.135,-.12,-1.1,rim);
-  for(let i=0;i<2;i++){box(groups['power-bay'],.86,.35,.065,.37+i*1.02,-.12,-1.12,rim);box(groups['power-bay'],.24,.15,.08,.37+i*1.02,-.12,-1.16,dark);}
-  const uplink=groups.uplink;box(uplink,.85,.27,.075,1.32,-.13,1.12,bronze);box(uplink,.69,.19,.082,1.32,-.13,1.167,dark);box(uplink,.15,.09,.065,1.94,-.13,1.15,ledMat);
-  const module=new T.Group();module.position.set(1.32,-.13,1.12);uplink.add(module);box(module,.57,.15,.43,0,0,.13,opticMat);box(module,.18,.11,.08,0,0,.385,white);
-  const cable=new T.Mesh(new T.TubeGeometry(new T.CatmullRomCurve3([new T.Vector3(1.32,-.13,1.55),new T.Vector3(1.58,-.25,2.08),new T.Vector3(2.73,-.47,2.1),new T.Vector3(3.19,-.79,1.2)]),28,.028,8,false),mat(0x67caba));scene.add(cable);
-  const marker=new T.Mesh(new T.TorusGeometry(.54,.018,8,32),new T.MeshBasicMaterial({color:0xffca76}));marker.position.set(1.32,-.13,1.29);assembly.add(marker);
-  const labels=Object.fromEntries(partNames.map(id=>{const label=makeLabel(parts[id].label);assembly.add(label);return[id,label];})) as Record<PartId,T.Sprite>;
-  const destinations=Object.fromEntries(partNames.map(id=>[id,new T.Vector3(...parts[id].offset)])) as Record<PartId,T.Vector3>;
-  let partTransition:{started:number;from:Record<PartId,T.Vector3>;to:Record<PartId,T.Vector3>}|null=null;
-  explodedAction.current=()=>{const open=!explodedRef.current;explodedRef.current=open;partTransition={started:performance.now(),from:Object.fromEntries(partNames.map(id=>[id,groups[id].position.clone()])) as Record<PartId,T.Vector3>,to:Object.fromEntries(partNames.map(id=>[id,open?destinations[id].clone():new T.Vector3()])) as Record<PartId,T.Vector3>};setExploded(open);};
+  setGpu(true);const scene=new T.Scene();scene.background=new T.Color(0x101921);const camera=new T.PerspectiveCamera(36,1,.05,200);renderer.setPixelRatio(Math.min(devicePixelRatio,1.65));renderer.outputColorSpace=T.SRGBColorSpace;root.appendChild(renderer.domElement);
+  const controls=new OrbitControls(camera,renderer.domElement);controls.enableDamping=true;controls.screenSpacePanning=true;
+  scene.add(new T.HemisphereLight(0xdfeaf2,0x2a3438,2.2));const key=new T.DirectionalLight(0xffffff,2.2);key.position.set(6,10,8);scene.add(key);const fill=new T.DirectionalLight(0x9fd9ff,.8);fill.position.set(-6,4,-8);scene.add(fill);
+  // the switch on a bench mat
+  let b=benchBoard(state.current.lab),dev=b.devices[0];const sw=inspectMesh(dev,b);scene.add(sw);sw.updateMatrixWorld(true);
+  const box=new T.Box3().setFromObject(sw),size=box.getSize(new T.Vector3()),c=box.getCenter(new T.Vector3()),R=size.length();
+  const mat=new T.Mesh(new T.BoxGeometry(size.x*1.6,R*.01,size.z*2.4),new T.MeshStandardMaterial({color:0x1d2a30,roughness:.9}));mat.position.set(c.x,box.min.y-R*.006,c.z);scene.add(mat);
+  controls.target.copy(c);controls.minDistance=R*.15;controls.maxDistance=R*4;
+  const front=()=>new T.Vector3(c.x+R*.25,c.y+R*.32,c.z+R*.95),rear=()=>new T.Vector3(c.x-R*.25,c.y+R*.32,c.z-R*.95);camera.position.copy(front());
+  const reduce=matchMedia('(prefers-reduced-motion: reduce)');let move:{t:number;from:T.Vector3;to:T.Vector3;tf:T.Vector3;tt:T.Vector3}|null=null;controls.addEventListener('start',()=>{move=null;});
+  const glide=(pos:T.Vector3,target=c.clone())=>{if(reduce.matches){camera.position.copy(pos);controls.target.copy(target);controls.update();}else move={t:performance.now(),from:camera.position.clone(),to:pos,tf:controls.target.clone(),tt:target};};
+  cameraAction.current=(r)=>glide(r?rear():front());
+  // focus / selection outlines
+  const outline=(col:number)=>{const m=new T.Mesh(new T.BoxGeometry(1,1,1),new T.MeshBasicMaterial({color:col,wireframe:true,transparent:true,opacity:.95,depthTest:false}));m.renderOrder=30;m.visible=false;scene.add(m);return m;};
+  const focusBox=outline(0xffca76),selBox=outline(0x38bdf8);
+  const fit=(m:T.Mesh,t:T.Object3D|undefined)=>{if(!t){m.visible=false;return;}const bb=new T.Box3().setFromObject(t,true);if(bb.isEmpty()){m.visible=false;return;}const s=bb.getSize(new T.Vector3());m.scale.set(s.x*1.3+R*.004,s.y*1.3+R*.004,s.z*1.3+R*.004);bb.getCenter(m.position);m.visible=true;};
+  const findIn=(p:Part)=>{let hit:T.Object3D|undefined;sw.traverse(o=>{if(!hit&&p.find(o))hit=o;});return hit;};
+  let selPart:Part|undefined=parts.find(p=>p.id==='Te1/1/1');
+  focusAction.current=(id)=>{selPart=parts.find(p=>p.id===id);const t=selPart?findIn(selPart):undefined;if(t){const bb=new T.Box3().setFromObject(t,true),pc=bb.getCenter(new T.Vector3()),rearSide=pc.z<c.z;glide(new T.Vector3(pc.x+R*.12,pc.y+R*.18,pc.z+(rearSide?-1:1)*R*.45),pc);}};
+  let opened=false;explodedAction.current=()=>{opened=!opened;setExploded(opened);};let ex=0;
   function measure(){if(!root)return;const w=root.clientWidth,h=root.clientHeight;if(w&&h){camera.aspect=w/h;camera.updateProjectionMatrix();renderer.setSize(w,h,false);}}const ro=new ResizeObserver(measure);ro.observe(root);measure();
-  const ray=new T.Raycaster();let down:[number,number]|null=null;const press=(e:PointerEvent)=>{down=[e.clientX,e.clientY];};const tap=(e:PointerEvent)=>{if(!down||Math.hypot(e.clientX-down[0],e.clientY-down[1])>6)return;const r=renderer.domElement.getBoundingClientRect();ray.setFromCamera(new T.Vector2((e.clientX-r.left)/r.width*2-1,1-(e.clientY-r.top)/r.height*2),camera);const hits=ray.intersectObjects([uplink,copper],true);if(hits.length){let o:T.Object3D|null=hits[0].object;while(o&&o!==uplink&&o!==copper)o=o.parent;const id=o===copper?'access-ports':'uplink';setPartChoice(id);state.current.onSelect('access');setInspected(id==='access-ports'?'Gi1/0/1 · modeled access port':'Te1/1/1 · modeled optical uplink');}};renderer.domElement.addEventListener('pointerdown',press);renderer.domElement.addEventListener('pointerup',tap);
-  let raf=0,prior=state.current.lab.optic,changedAt=-1000;const draw=(time:number)=>{const {lab:s,selected:id}=state.current;if(prior!==s.optic){prior=s.optic;changedAt=time;}const value=Math.min(1,Math.max(0,(time-changedAt)/330));module.position.z=1.12+(reduce.matches?0:.65*(1-value)**2);module.visible=s.optic!=='empty';opticMat.color.setHex(s.optic==='SR'?0x73d3a3:0xb18be5);cable.visible=s.power&&s.optic!=='empty';marker.visible=id==='access';const focused=focusPort(s)==='Gi1/0/1';marker.position.set(focused?-1.97:1.32,focused?-.03:-.13,1.29);marker.scale.setScalar(focused?.47:1);const up=link(s).up;ledMat.color.setHex(up?0x7bf1a0:s.power?0xfa7669:0x535c59);ledMat.emissive.setHex(up?0x20834f:s.power?0x9c362a:0x000000);
-   const transition=partTransition;if(transition){const n=reduce.matches?1:Math.min(1,(time-transition.started)/360);const eased=n*n*(3-2*n);for(const id of partNames)groups[id].position.lerpVectors(transition.from[id],transition.to[id],eased);if(n===1)partTransition=null;}for(const id of partNames){const p=groups[id],label=labels[id];label.visible=explodedRef.current;label.position.copy(p.position).add(new T.Vector3(id==='uplink'?1.2:id==='power-bay'?-1.25:0,id==='cover'?.48:id==='fans'?-.42:.23,id==='fans'?-0.35:0));}
-   controls.enableDamping=!reduce.matches;if(move){const n=Math.min(1,(time-move.t)/400);camera.position.lerpVectors(move.from,move.to,n*n*(3-2*n));if(n===1)move=null;}controls.update();renderer.render(scene,camera);raf=requestAnimationFrame(draw);};raf=requestAnimationFrame(draw);
-  return()=>{cancelAnimationFrame(raf);ro.disconnect();controls.dispose();renderer.domElement.removeEventListener('pointerdown',press);renderer.domElement.removeEventListener('pointerup',tap);const geometries=new Set<T.BufferGeometry>(),materials=new Set<T.Material>(),textures=new Set<T.Texture>();scene.traverse(o=>{if(o instanceof T.Mesh||o instanceof T.LineSegments||o instanceof T.Sprite){if('geometry'in o)geometries.add(o.geometry);const ms='material'in o?(Array.isArray(o.material)?o.material:[o.material]):[];for(const m of ms){materials.add(m);if(m instanceof T.SpriteMaterial&&m.map)textures.add(m.map);}}});geometries.forEach(v=>v.dispose());materials.forEach(v=>v.dispose());textures.forEach(v=>v.dispose());renderer.dispose();renderer.domElement.remove();};
+  // click a port to inspect it
+  const ray=new T.Raycaster();let down:[number,number]|null=null;
+  const press=(e:PointerEvent)=>{down=[e.clientX,e.clientY];};
+  const tap=(e:PointerEvent)=>{if(!down||Math.hypot(e.clientX-down[0],e.clientY-down[1])>6)return;const r=renderer.domElement.getBoundingClientRect();ray.setFromCamera(new T.Vector2((e.clientX-r.left)/r.width*2-1,1-(e.clientY-r.top)/r.height*2),camera);
+   for(const h of ray.intersectObject(sw,true)){let o:T.Object3D|null=h.object;while(o&&o!==sw){const p=parts.find(x=>x.find(o!));if(p){selPart=p;setPartChoice(p.id);state.current.onSelect('access');setInspected(`${p.label} · ${p.note}`);return;}o=o.parent;}}};
+  renderer.domElement.addEventListener('pointerdown',press);renderer.domElement.addEventListener('pointerup',tap);
+  // live state: rebuild LEDs/plugs when the lab changes (optic, maintenance, admin)
+  let liveKey='';
+  let raf=0;const draw=(time:number)=>{const s=state.current.lab,k=`${s.optic}|${s.power}|${s.admin}`;
+   if(k!==liveKey){liveKey=k;b=benchBoard(s);dev=b.devices[0];applyPortLive(sw,b,dev);}
+   const target=opened?1:0;ex+=reduce.matches?(target-ex):(target-ex)*.12;if(Math.abs(target-ex)<.002)ex=target;applyDisassembly(sw,ex);
+   fit(focusBox,findIn(parts.find(p=>p.id===focusPort(s))!));focusBox.visible=focusBox.visible&&state.current.selected==='access';fit(selBox,selPart?findIn(selPart):undefined);
+   sw.traverse(o=>{if(o.userData?.blinkLed)o.visible=reduce.matches||Math.floor(time/250)%2===0;});
+   controls.enableDamping=!reduce.matches;if(move){const n=Math.min(1,(time-move.t)/420),e=n*n*(3-2*n);camera.position.lerpVectors(move.from,move.to,e);controls.target.lerpVectors(move.tf,move.tt,e);if(n===1)move=null;}
+   controls.update();renderer.render(scene,camera);raf=requestAnimationFrame(draw);};raf=requestAnimationFrame(draw);
+  return()=>{cancelAnimationFrame(raf);ro.disconnect();controls.dispose();renderer.domElement.removeEventListener('pointerdown',press);renderer.domElement.removeEventListener('pointerup',tap);disposeGroup(scene);renderer.dispose();renderer.domElement.remove();};
+ // eslint-disable-next-line react-hooks/exhaustive-deps
  },[]);
- const inspect=(value:string)=>{if(value==='Te1/1/1'){setPartChoice('uplink');setInspected('Te1/1/1 · modeled optical uplink');onSelect('access');}else if(value==='Gi1/0/1'){setPartChoice('access-ports');setInspected('Gi1/0/1 · modeled access port');onSelect('access');}else{const id=value as PartId;setPartChoice(id);setInspected(parts[id].label+' · '+parts[id].note);}};
- const toggleExploded=()=>explodedAction.current();
- return <div className="hardware"><div className="hardware-view" ref={mount} data-testid="hardware-view" aria-label="3D access-switch schematic">{!gpu&&<div className="hardware-fallback" role="status"><strong>3D view unavailable</strong><span>WebGL could not start. The laptop and core gateway are topology placeholders, not modeled hardware. Continue with the guided controls and simulated console.</span></div>}</div><div className="hardware-caption"><strong>ACCESS SWITCH · ILLUSTRATIVE 1U SCHEMATIC</strong><span>Laptop and core gateway are topology placeholders; this is the only modeled device in Guided Hardware.</span></div><div className="hardware-tools">
+ const inspect=(id:string)=>{setPartChoice(id);const p=parts.find(x=>x.id===id);if(!p)return;onSelect('access');setInspected(`${p.label} · ${p.note}`);focusAction.current(id);};
+ const up=link(lab).up;
+ return <div className="hardware"><div className="hardware-view" ref={mount} data-testid="hardware-view" aria-label="3D Catalyst C9300-48P">{!gpu&&<div className="hardware-fallback" role="status"><strong>3D view unavailable</strong><span>WebGL could not start. Continue with the guided controls and simulated console; the switch state is the same.</span></div>}</div>
+  <div className="hardware-caption"><strong>ACCESS SWITCH · CISCO CATALYST C9300-48P</strong><span>48 × 1G PoE+, C9300-NM-8X uplinks, 2 × PWR-C1-715WAC, 3 fan modules, StackWise-480 · uplink {up?'up':'down'}</span></div><div className="hardware-tools">
   <div className="hardware-tool-group" role="group" aria-label="Camera orientation"><span className="hardware-group-label">VIEW</span><button onClick={()=>cameraAction.current(false)} disabled={!gpu}>Front</button><button onClick={()=>cameraAction.current(true)} disabled={!gpu}>Rear</button></div>
-  <div className="hardware-tool-group" role="group" aria-label="Teardown controls"><span className="hardware-group-label">TEARDOWN</span><button aria-pressed={exploded} onClick={toggleExploded} disabled={!gpu}>{exploded?'Reassemble':'Explode schematic'}</button></div>
-  <div className="hardware-tool-group hardware-inspect" role="group" aria-label="Component inspection"><label className="hardware-group-label" htmlFor="hardware-part">INSPECT</label><select id="hardware-part" value={partChoice} onChange={e=>inspect(e.target.value)}><optgroup label="Modeled ports"><option value="access-ports">Gi1/0/1 modeled · 11 visual-only openings</option><option value="uplink">Te1/1/1 · 10G SFP+ uplink</option></optgroup><optgroup label="Schematic-only parts">{partNames.filter(id=>!parts[id].functional).map(id=><option key={id} value={id}>{parts[id].label}</option>)}</optgroup></select><button onClick={()=>{onSelect('access');setInspected(partChoice==='access-ports'?'Gi1/0/1 · modeled access port':partChoice==='uplink'?'Te1/1/1 · modeled optical uplink':parts[partChoice as PartId].label+' · '+parts[partChoice as PartId].note);}}>Inspect selected</button></div>
-  <span className="hardware-inspection-status" aria-live="polite">{inspected||`${focusPort(lab)} · highlighted · drag to orbit`}</span>
- </div><p className="hardware-note">Schematic geometry is illustrative, not a manufacturer-specific chassis. Port behavior is simulated only for Gi1/0/1 and Te1/1/1.</p></div>;
+  <div className="hardware-tool-group" role="group" aria-label="Teardown controls"><span className="hardware-group-label">TEARDOWN</span><button aria-pressed={exploded} onClick={()=>explodedAction.current()} disabled={!gpu}>{exploded?'Reassemble':'Open chassis'}</button></div>
+  <div className="hardware-tool-group hardware-inspect" role="group" aria-label="Component inspection"><label className="hardware-group-label" htmlFor="hardware-part">INSPECT</label><select id="hardware-part" value={partChoice} onChange={e=>inspect(e.target.value)}>{parts.map(p=><option key={p.id} value={p.id}>{p.label}</option>)}</select><button onClick={()=>inspect(partChoice)}>Inspect selected</button></div>
+  <span className="hardware-inspection-status" aria-live="polite">{inspected||`${focusPort(lab)} · highlighted · drag to orbit, click a part`}</span>
+ </div><p className="hardware-note">Panel-accurate C9300-48P model shared with the builder; Gi1/0/1 and Te1/1/1 follow the guided lab (optic, maintenance, shutdown).</p></div>;
 }

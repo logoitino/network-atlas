@@ -245,6 +245,10 @@ export const TRAYS:Record<TrayKind,{label:string;color:string;widthsMm:number[];
 };
 /** TIA-569 / NEC guidance: plan trays to ≤ 50 % fill (40 % for new pathways leaves growth). */
 export const TRAY_FILL_MAX_PCT=50;
+/** Raised-floor airflow tiles (600 × 600 mm) at a typical 0.05 in. w.c. (12.5 Pa) under-floor static pressure (approx,
+    vendor airflow curves, e.g. Tate / ASM): a 25 % perforated tile passes ≈ 500 CFM, a 56 % open grate ≈ 1,500 CFM. */
+export const TILE_AIRFLOW={25:{label:'25 % perforated tile',cfm:500,approx:true},56:{label:'56 % open grate',cfm:1500,approx:true}} as const;
+export type PerfOpenPct=keyof typeof TILE_AIRFLOW;
 /** Cable outside diameters (mm) for fill estimation. */
 export const CABLE_OD_MM:Record<string,number>={'LC-duplex':2*1.6,'MPO-12':3.0,'MPO-24':3.8,'trunk-48':6.5,'trunk-144':10.5,'trunk-288':14.5,cat6:6.1,cat6a:7.5,dac:5.5};
 

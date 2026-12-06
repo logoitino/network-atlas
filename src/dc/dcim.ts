@@ -7,7 +7,7 @@ import {deviceUnits,rackStandard,type Board,type Device} from '../board.ts';
 import {devicePower,powerProfile} from '../power.ts';
 import {fanBays,psuBays} from '../hardware.ts';
 import {CDUS,LIQUID,CHILLERS,COOLING_TYPES,COOLING_UNITS,DISTRIBUTION,ECONOMISERS,GENERATORS,RACK_PDUS,TOPOLOGIES,UPS_UNITS,type RackPdu} from './catalog.ts';
-import {allSlots,dcSite,labelOf,pdusPerSide,readDc,rowRect,slotCooling,upsUnitKW,type DcHall,type DcModel,type PlacedSlot} from './model.ts';
+import {allSlots,dcSite,tileCfmPerRack,labelOf,pdusPerSide,readDc,rowRect,slotCooling,upsUnitKW,type DcHall,type DcModel,type PlacedSlot} from './model.ts';
 import type {Site} from '../board.ts';
 import {flowLpm,liquidFraction} from './liquid.ts';
 import {PDU_MODELS,isPdu,pduFeed,psuFeeds} from '../service.ts';
@@ -216,11 +216,13 @@ export function dcimTelemetry(board:Board,site:Site|string,o:DcimOpts):Telemetry
  const thermal=(w:Work)=>{
   const hs=hallState.get(w.p.hall.id)!,r=w.p.rect,kW=w.outlets.reduce((a,x)=>a+x.watts,0)/1000,cool=w.cool;
   const airFrac=1-liquidFraction(cool,w.p.slot.liquid?.rdhx),airKW=kW*airFrac;
-  const cfmNeeded=r0(kW*CFM_PER_KW_DESIGN*Math.max(.2,airFrac)),cfmAvailable=r0(cfmNeeded*Math.min(1.5,hs.cfmRatio)*(w.p.hall.containment==='none'?.85:1));
+  const tileCfm=tileCfmPerRack(w.p.hall),cfmNeeded=r0(kW*CFM_PER_KW_DESIGN*Math.max(.2,airFrac)),cfmRoom=cfmNeeded*Math.min(1.5,hs.cfmRatio)*(w.p.hall.containment==='none'?.85:1),cfmAvailable=r0(tileCfm!==undefined?Math.min(cfmRoom,tileCfm):cfmRoom);
+  // raised floor: a rack drawing more than its tiles deliver pulls the shortfall from the room / hot aisle over the top
+  const tileShort=tileCfm!==undefined&&cfmNeeded>0&&airKW>.05?clamp(1-tileCfm/cfmNeeded,0,1):0;
   const dT=airKW>0?airKW/(RHO*CP*Math.max(1,cfmNeeded)*M3S_PER_CFM):0;
   let leak=hs.leak+(noBlank.has(w.p.slot.rackId??'')?BLANKING_LEAK:0)+(w.p.slot.blanking===false||rackById.get(w.p.slot.rackId??'')?.blanking===false?BLANKING_LEAK*.6:0);
   if(w.p.slot.orientation==='front-hot')leak+=.6;
-  const anyCool=hs.cfmRatio>0&&!hs.tripped,starve=anyCool&&hs.cfmRatio<1?(1-hs.cfmRatio)*6:0,maxAir=COOLING_TYPES[w.p.hall.coolingType].maxRackKW,over=cool==='air'&&kW>maxAir?(kW-maxAir)*.6:0;
+  const anyCool=hs.cfmRatio>0&&!hs.tripped,starve=(anyCool&&hs.cfmRatio<1?(1-hs.cfmRatio)*6:0)+(anyCool?tileShort*Math.min(8,dT*.6+2):0),maxAir=COOLING_TYPES[w.p.hall.coolingType].maxRackKW,over=cool==='air'&&kW>maxAir?(kW-maxAir)*.6:0;
   let near=0;if(anyCool){for(const f of hs.failNear){const dist=Math.hypot(r.x-f.x,r.y-f.y);near+=Math.max(0,1-dist/12)*Math.min(3,1+f.since/300);}near=Math.min(4,near);}
   const inlet=hs.tripped?r1(hs.supply):r1(hs.supply+clamp(leak,0,.8)*dT/(1-clamp(leak,0,.8))+starve+over+near),strat=STRAT_C[w.p.hall.containment];
   const sensors={bottom:r1(inlet-.4),mid:inlet,top:r1(inlet+strat+leak*dT*.5)},exhaust=r1(inlet+dT);

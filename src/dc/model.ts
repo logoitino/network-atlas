@@ -8,7 +8,7 @@ import {deviceUnits,rackStandard,type Board,type Cable,type Device,type Rack,typ
 import {CABLE_TYPES,portOptic} from '../cabling.ts';
 import {physicalPortForSlot} from '../physicalPorts.ts';
 import {rackPower,rackThermal} from '../power.ts';
-import {RACK_U_MAX,LIQUID_MODEL_RE,TIERS,CDUS,ASHRAE,CABINETS,CASSETTES,CFM_PER_KW,COOLING_TYPES,COOLING_UNITS,ECONOMISERS,FIBRES,GENERATORS,KW_PER_TON,LOSS_DEFAULTS,OPTICS,RACK_PDUS,TILE_MM,TOPOLOGIES,TRAY_FILL_MAX_PCT,TRUNKS,UPS_UNITS,CHILLERS,DISTRIBUTION,
+import {TILE_AIRFLOW,type PerfOpenPct,RACK_U_MAX,LIQUID_MODEL_RE,TIERS,CDUS,ASHRAE,CABINETS,CASSETTES,CFM_PER_KW,COOLING_TYPES,COOLING_UNITS,ECONOMISERS,FIBRES,GENERATORS,KW_PER_TON,LOSS_DEFAULTS,OPTICS,RACK_PDUS,TILE_MM,TOPOLOGIES,TRAY_FILL_MAX_PCT,TRUNKS,UPS_UNITS,CHILLERS,DISTRIBUTION,
  connectorFitsOptic,opticFibreProblem,opticForSim,opticReach,type CabinetModel,type Connector,type CoolingType,type EconomiserKind,type FibreType,type OpticSpec,type Topology,type TrayKind} from './catalog.ts';
 
 export type Pt=[number,number];
@@ -25,6 +25,7 @@ export type DcTray={id:string;kind:TrayKind;path:Pt[];widthMm:number;/** Baselin
 export type DcPdu={id:string;model:string;side:'A'|'B';x:number;y:number;kind:'pdu'|'rpp'};
 export type DcBusway={id:string;model:string;side:'A'|'B';path:Pt[];tapOffs:number};
 export type DcHall={id:string;name:string;x:number;y:number;w:number;d:number;ceilingM:number;raisedFloorMm?:number;containment:'none'|'hot'|'cold';coolingType:CoolingType;
+ /** Raised floor only: airflow tiles in each cold aisle, per cabinet (default 1 × 56 % grate). */perfTiles?:{openPct:PerfOpenPct;perRack:number};
  rows:DcRow[];cages?:DcCage[];crah:DcCrah[];cdus?:DcCdu[];trays:DcTray[];pdus:DcPdu[];busways:DcBusway[];supplyC?:number};
 export type DcCdu={id:string;model:string;kind:'in-row'|'in-rack'|'facility';kW:number;x:number;y:number;row?:string};
 export type DcEntrance={id:string;name:string;x:number;y:number;carriers:string[];conduits:number};
@@ -619,6 +620,12 @@ export function resizePlant(board:Board,siteId:string):Board{
  return b;
 }
 /** Change the power topology (A/B feeds) and re-size the plant. */
+/** Perforated tiles in front of each cabinet (raised floor): their open area caps the cold air a rack can draw. */
+export const perfTilesOf=(h:Pick<DcHall,'perfTiles'|'raisedFloorMm'>)=>h.raisedFloorMm?{openPct:h.perfTiles?.openPct??56,perRack:h.perfTiles?.perRack??1}:undefined;
+export const tileCfmPerRack=(h:Pick<DcHall,'perfTiles'|'raisedFloorMm'>):number|undefined=>{const t=perfTilesOf(h);return t?TILE_AIRFLOW[t.openPct].cfm*t.perRack:undefined;};
+export function setPerfTiles(board:Board,siteId:string,hallId:string,t:{openPct:PerfOpenPct;perRack:number}):Board{
+ return withDc(board,siteId,m=>{const h=m.halls.find(x=>x.id===hallId);if(h&&h.raisedFloorMm)h.perfTiles={openPct:t.openPct,perRack:Math.max(0,Math.min(4,Math.round(t.perRack)))};});
+}
 export function setRedundancy(board:Board,siteId:string,topology:Topology):Board{
  const b=withDc(board,siteId,(m)=>{m.electrical.topology=topology;const dual=TOPOLOGIES[topology].feeds===2;
   for(const h of m.halls){if(dual&&!h.pdus.some(p=>p.side==='B'))h.pdus.push({id:`${h.id}-pdu-b`,model:'pdu-300',side:'B',x:h.x+h.w-1.2,y:h.y+h.d/2-.6,kind:'pdu'});
@@ -642,6 +649,7 @@ const GROUPS:Record<string,{title:(n:number,first:DcIssue)=>string;note:(first:D
  blank:{title:n=>`${n} racks missing blanking panels in a contained aisle`,note:()=>'Open U let hot air short-circuit the containment: fit 1U blanking panels.'},
  load:{title:n=>`${n} racks exceed their cabinet static rating`,note:()=>'Move heavy gear or choose a cabinet with a higher static load rating.'},
  floor:{title:n=>`${n} racks exceed the floor loading`,note:f=>f.detail},
+ tiles:{title:n=>`${n} racks: perforated tiles deliver less air than the rack draws`,note:f=>f.detail},
  hot:{title:n=>`${n} hot spots (≥ 2× the hall average)`,note:f=>f.detail},
  'liq-nocdu':{title:n=>`${n} liquid racks without a CDU`,note:f=>f.detail},
  'liq-air':{title:n=>`${n} liquid racks with residual air heat above the air limit`,note:f=>f.detail.replace(/^.*?% of a/,'Part of a')},
@@ -679,6 +687,7 @@ export function issues(board:Board,site:Site|string,pre?:DcCalc,o:{grouped?:bool
   const rack=r.rackId?board.racks.find(x=>x.id===r.rackId):undefined;
   if(p.hall.containment!=='none'&&(rack?.blanking===false||p.slot.blanking===false)&&r.uUsed<r.uTotal)add({id:`blank-${r.slotId}`,group:'blank',item:`${r.label} · ${r.uTotal-r.uUsed} U open`,severity:'warn',category:'cooling',title:`Rack ${r.label}: missing blanking panels in a contained aisle`,detail:`${r.uTotal-r.uUsed} open U let hot air short-circuit the ${p.hall.containment}-aisle containment.`,target:{slotId:r.slotId,...(r.rackId?{rackId:r.rackId}:{})}});
   if(r.weightKg>cabinetOf(p.slot).staticKg)add({id:`load-${r.slotId}`,group:'load',item:`${r.label} · ${r.weightKg} kg`,severity:'error',category:'structure',title:`Rack ${r.label} exceeds cabinet static rating`,detail:`${r.weightKg} kg > ${cabinetOf(p.slot).staticKg} kg.`,target:{slotId:r.slotId}});
+  {const h=m.halls.find(x=>x.id===r.hallId),tc=h?tileCfmPerRack(h):undefined,kw=Math.max(r.kW,r.designKW),need=Math.round(kw*140*(r.cooling==='air'?1:r.cooling==='rdhx'?.1:.15));if(h&&tc!==undefined&&kw>.05&&need>tc){const t=perfTilesOf(h)!;add({id:`tiles-${r.slotId}`,group:'tiles',item:`${r.label} · needs ${need} CFM, tiles ${tc} CFM`,severity:'warn',category:'cooling',title:`Rack ${r.label}: tile airflow ${tc} CFM < ${need} CFM needed`,detail:`${t.perRack} × ${TILE_AIRFLOW[t.openPct].label} in front of the cabinet. The shortfall is pulled over the top from the hot aisle. Use 56 % grates, add tiles in the cold aisle, or contain the aisle.`});}}
   if(r.floorKgM2>c.floorLimitKgM2)add({id:`floor-${r.slotId}`,group:'floor',item:`${r.label} · ${r.floorKgM2} kg/m²`,severity:'warn',category:'structure',title:`Rack ${r.label} floor load ${r.floorKgM2} kg/m²`,detail:`Above the ${c.floorLimitKgM2} kg/m² ${m.halls.some(h=>h.raisedFloorMm)?'raised-floor':'slab'} rating — spread load or use plinths.`,target:{slotId:r.slotId}});
  }
  // hot spots: racks ≥ 2× the hall average and > 10 kW

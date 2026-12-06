@@ -38,9 +38,12 @@ function mlag(b:Board):ConvItem[]{const c=buildCtx(b);const out:ConvItem[]=[];co
   out.push({kind:'mlag',scope:`MLAG ${m.domain}`,active:m.primary?id:m.peer,backup:m.primary?m.peer:id,failoverMs:500, /* LACP members on the dead peer go down with carrier; the survivor keeps forwarding */
    recoverMs:rd*1000,detail:`the surviving peer keeps forwarding on its own members (carrier loss, < 1 s); a peer that reloads holds its MLAG ports down for reload-delay ${rd} s so its tables and the peer-link converge first`});}
  return out;}
-function routing(b:Board):ConvItem[]{const c=buildCtx(b);const out:ConvItem[]=[];
+/** OSPF SPF throttle (ms): the first run after a quiet period waits `start`; each further run within the back-off window waits
+    hold, 2×hold, 4×hold … capped at `max` (IOS-XE defaults 50 / 200 / 5000). */
+export function spfDelay(spf:{start?:number;hold?:number;max?:number}|undefined,recentRuns:number):number{const st=spf?.start??50,h=spf?.hold??200,mx=spf?.max??5000;return recentRuns<=0?st:Math.min(mx,h*Math.pow(2,recentRuns-1));}
+function routing(b:Board,runs:(dev:string)=>number=()=>0):ConvItem[]{const c=buildCtx(b);const out:ConvItem[]=[];
  for(const d of b.devices){if(!isRouterDev(d))continue;const o=d.net?.ospf as {hello?:number;dead?:number;bfd?:boolean}|undefined;
-  const spf=((d.net?.ospf as {spf?:{start?:number}}|undefined)?.spf?.start)??50; /* timers throttle spf start (ms) */
+  const spf=spfDelay((d.net?.ospf as {spf?:{start?:number;hold?:number;max?:number}}|undefined)?.spf,runs(d.id)); /* timers throttle spf start/hold/max (ms) */
   for(const a of c.adj.get(d.id)??[]){if(a.nbr.dev.id<d.id)continue;const ic=d.net?.ifaces?.[a.me.port??''] as {ospfHello?:number;ospfDead?:number;bfd?:boolean;bfdTimers?:{tx?:number;rx?:number;mult?:number}}|undefined;
    const dead=ic?.ospfDead??o?.dead??(ic?.ospfHello??o?.hello??10)*4,bfd=ic?.bfd||o?.bfd;
    out.push({kind:'ospf',scope:`OSPF ${d.name} ↔ ${a.nbr.dev.name}`,active:d.id,backup:a.nbr.dev.id,failoverMs:bfd?bfdMs(ic?.bfdTimers)+spf:dead*1000+spf,
@@ -50,12 +53,12 @@ function routing(b:Board):ConvItem[]{const c=buildCtx(b);const out:ConvItem[]=[]
  return out;}
 const bfdMs=(x?:{tx?:number;rx?:number;mult?:number})=>Math.max(x?.tx??50,x?.rx??50)*(x?.mult??3);
 const bfdTxt=(x?:{tx?:number;rx?:number;mult?:number})=>`${Math.max(x?.tx??50,x?.rx??50)} ms × ${x?.mult??3}`;
-export function convergenceOf(b:Board):ConvItem[]{return [...fhrp(b),...ha(b),...mlag(b),...routing(b)];}
+export function convergenceOf(b:Board,opts:{spfRuns?:(dev:string)=>number}={}):ConvItem[]{return [...fhrp(b),...ha(b),...mlag(b),...routing(b,opts.spfRuns)];}
 
 export type FailTimeline={tMs:number;device?:string;event:string}[];
 /** What happens when `device` fails at t = 0 (and optionally returns at recoverAtS): timeline, worst outage, lost 1/s pings. */
-export function failTimeline(b:Board,device:string,recoverAtS?:number):{items:ConvItem[];timeline:FailTimeline;outageMs:number;lostPings:number}{
- const items=convergenceOf(b).filter(x=>x.active===device||x.backup===device);const d=at(b,device);const tl:FailTimeline=[{tMs:0,device,event:`${d?.name??device} fails (power/link lost)`}];let outage=0;
+export function failTimeline(b:Board,device:string,recoverAtS?:number,spfRuns?:(dev:string)=>number):{items:ConvItem[];timeline:FailTimeline;outageMs:number;lostPings:number}{
+ const items=convergenceOf(b,{spfRuns}).filter(x=>x.active===device||x.backup===device);const d=at(b,device);const tl:FailTimeline=[{tMs:0,device,event:`${d?.name??device} fails (power/link lost)`}];let outage=0;
  for(const x of items){if(x.active===device){outage=Math.max(outage,x.failoverMs);tl.push({tMs:x.failoverMs,device:x.backup,event:`${x.scope}: ${at(b,x.backup!)?.name} takes over (${x.detail})`});}
   else tl.push({tMs:0,device:x.active,event:`${x.scope}: peer ${d?.name} lost — ${at(b,x.active)?.name} keeps forwarding`});}
  if(recoverAtS!==undefined){const t0=recoverAtS*1000;tl.push({tMs:t0,device,event:`${d?.name} back online`});

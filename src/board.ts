@@ -42,7 +42,7 @@ export const ports=(d:Pick<Device,'kind'|'modelKey'|'reference'>):readonly strin
 /** Data ports only: ports(d) minus the out-of-band management jack Mgmt0 (capacity, utilisation, datasheet counts). */
 export const dataPorts=(d:Device):readonly string[]=>ports(d).filter(p=>p!=='Mgmt0');
 /** Legacy slot lane from the slot name (Fo = transceiver/fiber lane, Cu = copper lane). Prefer portMedium for physical behaviour. */
-export const medium=(p:string)=>p.startsWith('Fo')?'fiber':'copper';
+export const medium=(p:string)=>p.startsWith('Fo')||/^Mpo\d/.test(p)?'fiber':'copper';
 /** Physical medium of a slot on this model: RJ-45 jacks are copper; SFP/QSFP cages and LC adapters take optics/DAC
     (so Nexus/QFX/CX Cu1–Cu4 aliases behave as the SFP28 cages they are). Falls back to the slot lane. */
 export function portMedium(d:Pick<Device,'kind'|'reference'|'modelKey'>,p:string):'copper'|'fiber'{

@@ -33,13 +33,13 @@ export function CareerPath({board,rt,progress,onStartLevel,onOpen}:Props){
       <span className="career-dot" aria-hidden="true">{complete?<svg viewBox="0 0 24 24"><path d={l.badge.icon}/></svg>:state==='locked'?<svg viewBox="0 0 24 24"><path d="M7 11V8a5 5 0 0 1 10 0v3M5 11h14v10H5z"/></svg>:l.n}</span>
       <span className="career-node-text"><strong>{l.title}</strong><small>{complete?`Badge: ${l.badge.name}`:l.role}</small></span>
      </button>
-     {open===l.id&&<LevelCard level={l} status={status} unlocked={unlocked} complete={complete} onStart={()=>onStartLevel(l.id)} onOpen={onOpen}/>}
+     {open===l.id&&<LevelCard level={l} status={status} unlocked={unlocked} complete={complete} handsOn={!!r?.handsOnBadge} onStart={()=>onStartLevel(l.id)} onOpen={onOpen}/>}
     </li>;})}
   </ol>
  </section>;
 }
 
-function LevelCard({level:l,status,unlocked,complete,onStart,onOpen}:{level:CareerLevel;status:ReturnType<typeof levelStatus>;unlocked:boolean;complete:boolean;onStart:()=>void;onOpen:(t:string)=>void}){
+function LevelCard({level:l,status,unlocked,complete,handsOn,onStart,onOpen}:{level:CareerLevel;status:ReturnType<typeof levelStatus>;unlocked:boolean;complete:boolean;handsOn?:boolean;onStart:()=>void;onOpen:(t:string)=>void}){
  const pct=Math.round(status.done/status.total*100);
  return <div className="career-card">
   <p className="career-summary">{l.summary}</p>
@@ -56,6 +56,7 @@ function LevelCard({level:l,status,unlocked,complete,onStart,onOpen}:{level:Care
   <div className="career-extras">
    <div className="career-drill"><strong>Failure drill · {l.drill.title}</strong><small>{l.drill.scenario}</small><button disabled={!unlocked} onClick={()=>onOpen(`drill:${l.id}`)}>Run drill</button></div>
    <div className="career-quiz"><strong>Quick quiz</strong><small>3 questions on {l.quiz.slice(0,3).join(', ')}.</small><button disabled={!unlocked} onClick={()=>onOpen(`quiz:${l.id}`)}>Take quiz</button></div>
+   {l.handsOn&&<div className={`career-quiz career-handson${handsOn?' earned':''}`}><strong>{handsOn?'✓ ':''}{l.handsOn.badge.name}</strong><small>Optional badge: complete the walkthrough step by step on the board.</small><button disabled={!unlocked} onClick={()=>onOpen(`procedure:${l.handsOn!.procedure}`)}>{handsOn?'Replay walkthrough':'Start walkthrough'}</button></div>}
   </div>
   {complete?<p className="career-next"><strong>Next:</strong> {l.next}</p>:null}
   <div className="career-actions">

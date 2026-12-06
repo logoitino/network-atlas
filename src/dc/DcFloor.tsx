@@ -4,7 +4,7 @@
 import {useEffect,useMemo,useRef,useState,type PointerEvent as RPE,type ReactNode} from 'react';
 import type {Board} from '../board.ts';
 import {CABINETS,CABINET_KEYS,COOLING_TYPES,COOLING_UNITS,TOPOLOGIES,TRAYS,TRAY_FILL_MAX_PCT,type CoolingType,type Topology,type TrayKind} from './catalog.ts';
-import {cabinetDrop,cabinetOf,placeCabinet,serviceZone,type CabinetDrop,labelOf,crahRect,addCage,addDcSite,addRow,adoptBoardRacks,allSlots,autoRouteTrunks,calc,dcSite,ensureDc,issues,placeUnit,readDc,rowRect,setRedundancy,withDc,COLD_AISLE_M,HOT_AISLE_M,
+import {perfTilesOf,setPerfTiles,cabinetDrop,cabinetOf,placeCabinet,serviceZone,type CabinetDrop,labelOf,crahRect,addCage,addDcSite,addRow,adoptBoardRacks,allSlots,autoRouteTrunks,calc,dcSite,ensureDc,issues,placeUnit,readDc,rowRect,setRedundancy,withDc,COLD_AISLE_M,HOT_AISLE_M,
  type DcCalc,type DcHall,type DcIssue,type DcModel,type Pt,type RackCalc,type Rect} from './model.ts';
 import {ClockBar,MonitorPanel,faultKey,faultLabel,useDcimSim} from './DcMonitor.tsx';
 import {CablingTab,FacilityTab} from './DcPanels.tsx';
@@ -16,7 +16,7 @@ import {allIssues} from './review.ts';
 import {addAiRow} from './liquid.ts';
 import {facilityOf,tierStatus} from './facility.ts';
 import {spaces} from './structured.ts';
-import {CDUS} from './catalog.ts';
+import {CDUS,TILE_AIRFLOW,type PerfOpenPct} from './catalog.ts';
 import './dc.css';
 
 export type DcFloorProps={board:Board;siteId:string;onChange:(b:Board,msg:string)=>void;onOpenRack:(rackId:string)=>void;onOpenDevice:(id:string)=>void;/** Optional: show the 3D hall toggle (lead passes DcHall3D). */render3D?:(hallId:string)=>ReactNode;/** Pixels reserved on the left (e.g. a docked guide panel): the setup form, hint, clock bar and fit avoid them. */insetLeft?:number;/** Bring-up stage 9: open the planner build guide for this board. */onOpenGuide?:()=>void;/** Transient status line (fault injected, mode changed): '' clears the host's toast. */onMessage?:(msg:string)=>void};
@@ -120,6 +120,7 @@ function DcEditor({board,siteId,model,onChange,onOpenRack,onOpenDevice,render3D,
       {/* aisles */}
       {h.rows.map(row=>{const rr=rowRect(row),front=row.facing==='south'?{y:rr.y+rr.d,d:COLD_AISLE_M/2}:{y:rr.y-COLD_AISLE_M/2,d:COLD_AISLE_M/2},back=row.facing==='south'?{y:rr.y-HOT_AISLE_M/2,d:HOT_AISLE_M/2}:{y:rr.y+rr.d,d:HOT_AISLE_M/2};
        return <g key={`a-${row.id}`} pointerEvents="none"><rect x={X(rr.x)} y={Y(front.y)} width={S(rr.w)} height={S(front.d)} className="dc-cold"/><rect x={X(rr.x)} y={Y(back.y)} width={S(rr.w)} height={S(back.d)} className="dc-hot"/>
+        {perfTilesOf(h)&&row.racks.map((sl,i)=>{const t=perfTilesOf(h)!,w=rr.w/row.racks.length,fy=row.facing==='south'?rr.y+rr.d:rr.y-COLD_AISLE_M;return Array.from({length:Math.min(2,t.perRack)},(_,k)=><rect key={`t-${sl.id}-${k}`} x={X(rr.x+i*w+(w-.58)/2)} y={Y(row.facing==='south'?fy+.02+k*.6:fy+COLD_AISLE_M-.6-k*.6+.02)} width={S(.56)} height={S(.56)} className={`dc-tile p${t.openPct}`}><title>{TILE_AIRFLOW[t.openPct].label} (≈{TILE_AIRFLOW[t.openPct].cfm} CFM)</title></rect>);})}
         {S(.6)>=14&&row.racks.map((sl,i)=>{const cx=X(rr.x+(i+.5)*rr.w/row.racks.length),fy=Y(front.y+front.d/2),by=Y(back.y+back.d/2),up=row.facing==='south',a=6;return <g key={sl.id}>
          <path d={up?`M ${cx} ${fy-a} l ${a} ${a*1.4} l ${-2*a} 0 z`:`M ${cx} ${fy+a} l ${a} ${-a*1.4} l ${-2*a} 0 z`} className="dc-arrow cold"/>
          <path d={up?`M ${cx} ${by-a} l ${a} ${a*1.4} l ${-2*a} 0 z`:`M ${cx} ${by+a} l ${a} ${-a*1.4} l ${-2*a} 0 z`} className="dc-arrow hot"/></g>;})}</g>;})}
@@ -152,6 +153,7 @@ function DcEditor({board,siteId,model,onChange,onOpenRack,onOpenDevice,render3D,
     {render3D&&<button className={show3D&&!buildSeq?'on':''} disabled={buildSeq} title={buildSeq?'The construction sequence is 2D: close it to use the 3D hall':'3D view of this hall'} onClick={()=>setShow3D(x=>!x)}>3D hall</button>}<span className="dc-seg"><button onClick={fitAll} title="Fit every hall">Fit halls</button><button onClick={fit} title="Fit the selected hall">Hall</button><button onClick={fitSite} title="Whole site incl. MMR, plant and generator yard">Site</button></span><button className={panelOpen?'on':''} onClick={()=>setPanelOpen(x=>!x)} title="Show or hide the engineering panel">Panel</button></div>
    <div className="dc-group dc-palette"><span className="dc-lbl">Drag a cabinet</span>{([['apc-ar3100','600 × 1070'],['apc-ar3300','600 × 1200'],['vertiv-vr3300','800 × 1100'],['cpi-f-series-45','800 × 1200'],['ocp-orv3','ORv3 600 × 1068'],['nvidia-gb300-nvl72','NVL72 600 × 1200']] as [string,string][]).map(([k,l])=><button key={k} className={`dc-chip${dragCab?.cab===k?' on':''}`} title={`${CABINETS[k].vendor} ${CABINETS[k].model} — drag onto the floor`} onPointerDown={e=>{e.preventDefault();setDragCab({cab:k});setNotice('Drop it at a row end to extend the row, or in open floor to start a paired row.');}}><i style={{width:CABINETS[k].widthMm/80,height:CABINETS[k].depthMm/80}}/>{l}</button>)}
     <button className={buildSeq?'on':''} onClick={()=>{setShow3D(false);setBuildSeq(x=>!x);}} title="Animated construction sequence for this hall (full screen)">Watch it get built</button></div>
+   {hall.raisedFloorMm&&<div className="dc-group"><span className="dc-lbl">Floor tiles</span><select value={perfTilesOf(hall)!.openPct} title="Airflow tile in front of each cabinet" onChange={e=>change(setPerfTiles(board,siteId,hall.id,{openPct:+e.target.value as PerfOpenPct,perRack:perfTilesOf(hall)!.perRack}),`Cold-aisle tiles: ${TILE_AIRFLOW[+e.target.value as PerfOpenPct].label} (≈${TILE_AIRFLOW[+e.target.value as PerfOpenPct].cfm} CFM each).`)}><option value={25}>25 % perforated (≈500 CFM)</option><option value={56}>56 % grate (≈1500 CFM)</option></select><select value={perfTilesOf(hall)!.perRack} title="Tiles per cabinet" onChange={e=>change(setPerfTiles(board,siteId,hall.id,{openPct:perfTilesOf(hall)!.openPct,perRack:+e.target.value}),`${e.target.value} airflow tile(s) per cabinet.`)}>{[0,1,2].map(n=><option key={n} value={n}>{n} per cabinet</option>)}</select></div>}
    </>}
    {mode==='bringup'&&<div className="dc-group"><span className="dc-seg"><button onClick={fitAll}>Fit halls</button><button onClick={fitSite}>Site</button></span><button className={panelOpen?'on':''} onClick={()=>setPanelOpen(x=>!x)}>Panel</button></div>}
    {mode==='monitor'&&<div className="dc-group"><span className="dc-seg"><button onClick={fitAll}>Fit halls</button><button onClick={fit}>Hall</button><button onClick={fitSite}>Site</button></span>{render3D&&<button className={show3D?'on':''} onClick={()=>setShow3D(x=>!x)}>3D hall</button>}<button className={panelOpen?'on':''} onClick={()=>setPanelOpen(x=>!x)}>Panel</button></div>}
@@ -217,7 +219,7 @@ function DcEditor({board,siteId,model,onChange,onOpenRack,onOpenDevice,render3D,
     {selRack&&mode==='design'&&<Callout r={selRack} X={X} Y={Y} S={S} board={board} onOpenRack={onOpenRack} onOpenDevice={onOpenDevice} close={()=>setSel(undefined)}
       onSlot={(fn,msg)=>setSlot(selRack.slotId,fn,msg)} slot={allSlots(model).find(p=>p.slot.id===selRack.slotId)!.slot}/>}
     </>}
-    {!(buildSeq&&mode==='design')&&<DcCoach mode={mode} tool={dragCab?'palette':tool}/>}
+    {!(buildSeq&&mode==='design')&&<DcCoach mode={show3D&&render3D&&mode==='design'?'3d':mode} tool={dragCab?'palette':tool}/>}
    </div>
    {panelOpen&&mode==='bringup'&&<BringupPanel board={board} siteId={siteId} onChange={change} onOpenGuide={onOpenGuide}/>}
    {panelOpen&&mode==='monitor'&&<MonitorPanel board={board} siteId={siteId} sim={sim} selSlot={sel} setSel={setSel} onOpenRack={onOpenRack}/>}

@@ -45,3 +45,17 @@ test('CLI shapes: BFD timers {tx,rx,mult}, OSPF spf throttle start, BGP timers {
  dev(L,'r1').net={ifaces:{Cu1:{ip:'10.1.0.1',mask:'255.255.255.252',bfd:true,bfdTimers:{tx:300,rx:300,mult:3}}},ospf:{pid:1,spf:{start:100},networks:[{net:'10.1.0.0',wildcard:'0.0.0.3',area:0}]},bgp:{asn:65001,neighbors:[nb('10.1.0.2',65002)],networks:[]}} as never;
  dev(L,'r2').net={ifaces:{Cu1:{ip:'10.1.0.2',mask:'255.255.255.252'}},ospf:{pid:1,networks:[{net:'10.1.0.0',wildcard:'0.0.0.3',area:0}]},bgp:{asn:65002,neighbors:[nb('10.1.0.1',65001)],networks:[]}} as never;
  const cv=convergenceOf(L.b);assert.equal(cv.find(x=>x.kind==='ospf')!.failoverMs,900+100);assert.equal(cv.find(x=>x.kind==='bgp')!.failoverMs,9000);});
+
+test('rt.fail drives the sim clock: pings right after the failure are lost until the HSRP hold time expires, then flow via the standby',()=>{
+ const L=fhrp({hello:1,hold:3},{hello:1,hold:3});const rt=createNetRuntime() as NetRuntimeX;assert.ok(rt.ping(L.b,'pc','10.0.0.1',{count:2}).ok);
+ const f=rt.fail(L.b,'r1');const r=rt.ping(f.board,'pc','10.0.0.1',{count:6});const got=r.replies!.map(x=>x.type);
+ assert.equal(got[0],'timeout','first echo lost: hold timer still running');assert.ok(got.slice(-2).every(t=>t==='echo-reply'),JSON.stringify(got));
+ const lost=got.filter(t=>t==='timeout').length;assert.ok(lost>=2&&lost<=3,`${lost} lost of 6 at 1/s with a 3 s hold`);assert.ok(r.events.some(e=>e.action==='drop'&&/failover in progress|hold time/.test(e.reason??'')));
+ // default 10 s hold: a 4-echo ping right after the failure loses everything
+ const D=fhrp({},{});const rd=createNetRuntime() as NetRuntimeX;rd.ping(D.b,'pc','10.0.0.1',{count:1});const fd=rd.fail(D.b,'r1');assert.equal(rd.ping(fd.board,'pc','10.0.0.1',{count:4}).ok,false);});
+
+test('SPF throttle: repeated failures back off — start, then hold, 2×hold … capped at max',async()=>{
+ const {spfDelay}=await import('../src/net/convergence.ts');assert.deepEqual([0,1,2,3,10].map(n=>spfDelay({start:50,hold:200,max:5000},n)),[50,200,400,800,5000]);
+ const L=newLab();place(L,'router','R1','c8300');place(L,'router','R2','c8300');cable(L,'r1','Cu1','r2','Cu1');
+ for(const [id,ip] of [['r1','10.1.0.1'],['r2','10.1.0.2']] as const)dev(L,id).net={ifaces:{Cu1:{ip,mask:'255.255.255.252',bfd:true}},ospf:{pid:1,spf:{start:50,hold:200,max:5000},networks:[{net:'10.1.0.0',wildcard:'0.0.0.3',area:0}]}} as never;
+ const rt=createNetRuntime() as NetRuntimeX;const t=[1,2,3].map(()=>rt.fail(L.b,'r2').items.find(x=>x.kind==='ospf')!.failoverMs);assert.deepEqual(t,[150+50,150+200,150+400]);});

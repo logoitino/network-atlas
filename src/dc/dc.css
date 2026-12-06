@@ -262,3 +262,19 @@ i.k.cold{background:#dbeafe}i.k.hot{background:#fee2e2}i.k.front{background:#1f2
 .dcs-list{margin:6px 0;padding-left:20px;color:#52606d}.dcs-list li{cursor:pointer;padding:2px 0}.dcs-list li.done{color:#15803d}.dcs-list li.cur{font-weight:700;color:#1f5fbf}
 @media (prefers-reduced-motion: reduce){.dc-cab rect:first-child{transition:none}.dc-svg.live .dc-cab.bad rect:first-child,.dc-crah.failed rect{animation:none;stroke-width:3}.dc-tcs.flow{animation:none}}
 .dc-svg.reduced .dc-cab rect:first-child{transition:none}.dc-svg.reduced .dc-cab.bad rect:first-child{animation:none}.dc-svg.reduced .dc-tcs.flow{animation:none}
+
+/* ── v30 3D hall */
+.dc3-root{position:relative;width:100%;height:100%;min-height:420px}
+.dc3-host{position:absolute;inset:0}.dc3-host canvas{outline:none}
+.dc3-bar{position:absolute;left:10px;top:10px;display:flex;gap:6px;flex-wrap:wrap;z-index:2}
+.dc3-bar button{font:12px system-ui;border:1px solid #d3dae2;background:#fff;border-radius:7px;padding:4px 9px;cursor:pointer}
+.dc3-bar button.on{background:#1f5fbf;color:#fff;border-color:#1f5fbf}
+.dc3-seg{display:inline-flex}.dc3-seg button{border-radius:0}.dc3-seg button:first-child{border-radius:7px 0 0 7px}.dc3-seg button:last-child{border-radius:0 7px 7px 0}
+.dc3-legend{position:absolute;right:10px;top:10px;z-index:2;background:rgba(255,255,255,.96);border:1px solid #e3e8ee;border-radius:9px;padding:6px 10px;font:12px system-ui;display:flex;flex-wrap:wrap;gap:6px;align-items:center;max-width:300px}
+.dc3-legend small{flex-basis:100%;color:#52606d}
+.dc3-legend.ir{background:rgba(10,12,20,.92);color:#e2e8f0;border-color:#334155}.dc3-legend.ir small{color:#cbd5e1}
+.dc3-legend.ir i{display:inline-block;width:120px;height:10px;border-radius:3px;background:linear-gradient(90deg,#05050f,#59088c,#d92640,#ff8c0d,#ffd933,#fffff0)}
+.dc3-legend .g{color:#15803d;font-weight:700}.dc3-legend .a{color:#b45309;font-weight:700}.dc3-legend .r{color:#b91c1c;font-weight:700}
+.dc3-hint{position:absolute;left:50%;transform:translateX(-50%);top:46px;z-index:2;background:rgba(255,255,255,.96);border:1px solid #e3e8ee;border-radius:9px;padding:6px 10px;font:12px system-ui;max-width:460px}
+.dc3-build{position:absolute;right:10px;bottom:10px;z-index:2;width:340px;background:#fff;border:1px solid #e3e8ee;border-radius:10px;padding:8px 10px;font:12px system-ui;box-shadow:0 6px 18px rgba(15,23,42,.08)}
+.dc-tile{fill:#cbd5e1;stroke:#64748b;stroke-width:.5;pointer-events:auto}.dc-tile.p56{fill:#94a3b8;stroke-dasharray:2 1}

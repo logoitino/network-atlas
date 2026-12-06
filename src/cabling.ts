@@ -157,7 +157,7 @@ function endpointProblem(b:Board,a:Endpoint,z:Endpoint):string{
  // the out-of-band management jack (Mgmt0, RJ-45 1G) exists on every managed switch/router/firewall faceplate
  // Mgmt0 is a service port on every switch/router/firewall that physically has an OOB jack (panels.withMgmt /
  // hasMgmtPort); cloud-managed and desktop gear (UniFi, Meraki, home routers) has none.
- const ok=(d:Device,p:string)=>ports(d).includes(p)||(p==='Mgmt0'&&hasMgmtPort(d));
+ const ok=(d:Device,p:string)=>ports(d).includes(p)||(p==='Mgmt0'&&hasMgmtPort(d))||(d.kind==='patch'&&/^Mpo\d+$/.test(p)&&Number(p.slice(3))<=(d.modelKey==='mpo-2u-adapter'?48:d.modelKey==='fhd-1u-4cas'?4:0)); /* cassette rear MPO / MPO adapter ports (until the faceplate models them as slots) */
  return !x||!y||x.id===y.id||!ok(x,a.port)||!ok(y,z.port)?'Choose valid ports on two different devices.':'';
 }
 function takenProblem(b:Board,a:Endpoint,z:Endpoint,type?:CableType):string{

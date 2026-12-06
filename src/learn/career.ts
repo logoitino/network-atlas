@@ -25,7 +25,9 @@ export type CareerDrill={title:string;scenario:string;cause:string;look:string;f
 export type CareerLevel={id:CareerLevelId;n:number;title:string;role:string;summary:string;
  start:{kind:'planner';tier:'home'|'small-business'|'commercial'|'enterprise'|'data-center';unconfigured:true}|{kind:'preset';id:string}|{kind:'world';site:string};
  objectives:CareerObjective[];concepts:{label:string;skill?:SkillId;exercise?:string}[];drill:CareerDrill;quiz:string[];
- badge:{id:string;name:string;icon:string};next:string};
+ badge:{id:string;name:string;icon:string};next:string;
+ /** Optional "Hands-on" badge: earned by completing this procedure's interactive walkthrough (every step ticked). */
+ handsOn?:{procedure:string;badge:{id:string;name:string;icon:string}}};
 
 // ---------------------------------------------------------------- board helpers
 const ok=(detail=''):ObjectiveResult=>({ok:true,detail});
@@ -243,7 +245,20 @@ export const CAREER_LEVELS:CareerLevel[]=[
   quiz:['optics','traffic','hardware'].filter(t=>QUIZ[t]).concat(['routing']),badge:{id:'ai-infra',name:'AI infrastructure engineer',icon:P},
   next:'You have built networks from a living room to an AI cluster. Keep practising in the sandbox or replay any level for a perfect score.'},
 ];
+const HANDS_ON:Record<CareerLevelId,[string,string]>={home:['patch-cord','Hands-on: patch cords'],'small-business':['desktop-shelf','Hands-on: rack & shelf'],commercial:['cable-managers','Hands-on: cable management'],enterprise:['console','Hands-on: console & first boot'],'data-center':['pdu','Hands-on: A/B power'],'ai-pod':['optic','Hands-on: optics']};
+const HAND='M7 11V5a1.5 1.5 0 0 1 3 0v5m0-6a1.5 1.5 0 0 1 3 0v6m0-5a1.5 1.5 0 0 1 3 0v6m0-3a1.5 1.5 0 0 1 3 0v5c0 4-3 7-7 7h-1c-3 0-5-2-6-4l-2-4a1.5 1.5 0 0 1 2.6-1.5L7 13';
+for(const l of CAREER_LEVELS){const [proc,name]=HANDS_ON[l.id];l.handsOn={procedure:proc,badge:{id:`hands-on-${l.id}`,name,icon:HAND}};}
 export const careerLevel=(id:string)=>CAREER_LEVELS.find(l=>l.id===id);
+/** Record a finished procedure walkthrough. `steps` are the ticked steps (all must be true); every level whose
+    Hands-on procedure this is earns its Hands-on badge (optional — it never gates level completion). Pure. */
+export function recordWalkthrough(p:CareerProgress,procedureId:string,steps:boolean[],total?:number,now=Date.now()):CareerProgress{
+ const complete=steps.length>0&&steps.every(Boolean)&&(total===undefined||steps.length>=total);if(!complete)return p;void now;
+ const levels={...(p.career?.levels??{})};
+ for(const l of CAREER_LEVELS){if(l.handsOn?.procedure!==procedureId)continue;const r={...(levels[l.id]??{})};r.walkthroughs=[...new Set([...(r.walkthroughs??[]),procedureId])];r.handsOnBadge=l.handsOn.badge.id;levels[l.id]=r;}
+ return {...p,career:{...(p.career??{}),levels}};
+}
+/** Whether a level's optional Hands-on badge is earned. */
+export const handsOnEarned=(p:CareerProgress,id:CareerLevelId)=>Boolean(p.career?.levels?.[id]?.handsOnBadge);
 
 // ---------------------------------------------------------------- status & progress
 export type LevelStatus={level:CareerLevelId;objectives:{id:string;label:string;ok:boolean;detail:string}[];done:number;total:number;complete:boolean};
@@ -253,7 +268,8 @@ export function levelStatus(board:Board,rt:NetRuntime|undefined,level:CareerLeve
  const objectives=L.objectives.map(o=>{let r:ObjectiveResult;try{r=o.check({board,rt});}catch(e){r=no(`Could not evaluate: ${(e as Error).message}`);}return {id:o.id,label:o.label,ok:r.ok,detail:r.detail};});
  const done=objectives.filter(o=>o.ok).length;return {level:L.id,objectives,done,total:objectives.length,complete:done===objectives.length};
 }
-export type LevelRecord={startedAt?:number;completedAt?:number;objectives?:string[];drillPassed?:boolean;quizScore?:number;badge?:string};
+export type LevelRecord={startedAt?:number;completedAt?:number;objectives?:string[];drillPassed?:boolean;quizScore?:number;badge?:string;
+ /** Procedure walkthroughs completed (procedure ids) and the Hands-on badge once earned. */walkthroughs?:string[];handsOnBadge?:string};
 export type CareerProgress=Progress&{career?:{current?:CareerLevelId;levels:Partial<Record<CareerLevelId,LevelRecord>>}};
 const rec=(p:CareerProgress,id:CareerLevelId)=>p.career?.levels?.[id];
 /** A level is unlocked when every earlier level is completed. */

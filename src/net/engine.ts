@@ -19,6 +19,7 @@ import {simulateTraffic,type Flow,type TrafficResult} from './traffic.ts';
 import {thermals,type Thermal} from './phys.ts';
 import {aclCheck,ifExtra,evalAcl,etherChannels as ecView,ospfInterfaces as ospfIfView,ospfDatabase as ospfDbView,bgpNeighbors as bgpView} from './features.ts';
 import {portsWithLanes,ownerNear} from './topology.ts';
+import {svlState} from './topology.ts';
 import {failTimeline,type ConvItem,type FailTimeline} from './convergence.ts';
 import {wifiAssociations,isDfs,haRoles,haFailoverCount,BCAST,buildCtx,deliver,egressTag,flavorOf,hostAddressOf,ifName,isHostDev,isL2Port,isRouterDev,lookupRoute,Rec,shortIf,type Ctx,type L3If,type MacStore} from './topology.ts';
 export {buildCtx,hostAddressOf,ifName,isHostDev,isRouterDev,stackOf,stackMemberNumber,type StackInfo} from './topology.ts';
@@ -49,6 +50,7 @@ export type WgPeerState={iface:string;publicKey:string;endpoint?:string;latestHa
 export type NetRuntimeX=NetRuntime&{syslog(device:string):string[];
  /** IPsec security associations of a device (show crypto ipsec sa / diagnose vpn tunnel list / show vpn ipsec-sa) */vpnSas(board:Board,device:string):VpnSa[];
  /** WireGuard peers (wg show) */wgPeers(board:Board,device:string):WgPeerState[];
+ /** StackWise Virtual state (show stackwise-virtual) */svl(board:Board,device:string):{formed:boolean;role:'active'|'standby'|'standalone';peer?:string;dualActive?:boolean;recovery?:boolean;reason:string};
  /** control-plane CPU (show processes cpu): broadcast storms punted to the CPU */cpu(board:Board,device:string):{pct:number;pps:number;reason:string};
  /** device failure at t=0 (optionally back after recoverAfterS): failover timeline from hello/hold, dead intervals, heartbeats, reload-delay */fail(board:Board,device:string,opts?:{recoverAfterS?:number}):{board:Board;items:ConvItem[];timeline:FailTimeline;outageMs:number;lostPings:number;events:SimEvent[]};
  /** move a Wi-Fi client and re-evaluate its association (RSSI, sticky threshold, 802.11r/k/v) */roam(board:Board,client:string,to:{x:number;y:number}):{board:Board;from?:string;to?:string;rssiBefore?:number;rssiAfter?:number;band?:string;rateMbps?:number;roamed:boolean;method:string;timeMs:number;note:string};
@@ -155,6 +157,9 @@ export function createNetRuntime():NetRuntimeX{
 
  // ---------------- site-to-site VPN: SA state (config match + underlay probe) and per-SA counters
  const haHist=new Map<string,{last:string;failovers:number}>();
+ /** failover windows opened by rt.fail (sim clock, ms): the backup does not forward until its timer fires */
+ const spfRuns=new Map<string,number[]>();
+ const outages:{start:number;end:number;backups:Set<string>;failed:string;why:string}[]=[];
  const saStats=new Map<string,{enc:number;dec:number;bEnc:number;bDec:number;up?:number}>();
  const vpnMemo=new WeakMap<Ctx,Map<string,VpnPath>>();
  type VpnPath={dev:Device;name:string;kind:'ipsec'|'wireguard';peer?:Device;peerIfName?:string;outerSrc?:string;outerDst?:string;port:number;overhead:number;mtu:number;reason?:string;natT?:boolean;allowIn:(src:string)=>boolean;sa:string;peerSa?:string};
@@ -367,7 +372,9 @@ export function createNetRuntime():NetRuntimeX{
   const rtts:number[]=[],replies:PingReply[]=[];let marks='',received=0,errors=0;
   for(let s=1;s<=count;s++){
    if(s>1){const gap=st==='ios'?300:1000;clock+=gap;rec.t=Math.max(rec.t,(s-1)*gap);}
-   const p=probe(c,rec,d,ip,initTtl(d),s,size,src,!!opts.df);
+   const ev0=rec.events.length;let p=probe(c,rec,d,ip,initTtl(d),s,size,src,!!opts.df);
+   // failover in progress (rt.fail): until the backup's timer fires (hold time, dead interval, heartbeat) it does not forward for the failed unit
+   {const w=outages.find(o=>clock>=o.start&&clock<o.end);if(w&&p.kind!=='timeout'){const via=rec.events.slice(ev0).find(e=>w.backups.has(e.device));if(via){rec.emit({device:via.device,kind:'ICMP',summary:`echo ${s} lost: failover in progress`,layers:{in:[],out:[]},action:'drop',reason:`${w.why} — ${Math.ceil((w.end-clock)/1000)} s until takeover`});p={kind:'timeout',rtt:0,reason:w.why} as typeof p;}}}
    if(p.kind==='localDf'){replies.push({seq:s,from:'',type:'frag-needed'});marks+='M';if(st==='win')out.push('Packet needs to be fragmented but DF set.');else if(st==='linux')out.push(`ping: local error: message too long, mtu=${p.mtu}`);continue;}
    if(p.kind==='unreach'&&p.code===4){errors++;replies.push({seq:s,from:p.from!,type:'frag-needed',ttl:p.ttl});marks+='M';if(st==='win')out.push('Packet needs to be fragmented but DF set.');else if(st==='linux')out.push(`From ${p.from} icmp_seq=${s} Frag needed and DF set (mtu = ${p.mtu})`);continue;}
    replies.push(p.kind==='reply'?{seq:s,from:ip,type:'echo-reply',ttl:p.ttl,rtt:round3(p.rtt)}:p.kind==='ttl'?{seq:s,from:p.from!,type:'ttl-exceeded',ttl:p.ttl,rtt:round3(p.rtt)}:p.kind==='unreach'?{seq:s,from:p.from!,type:p.code===1?'unreachable-host':p.code===3?'unreachable-port':p.code===13?'admin-prohibited':'unreachable-net',ttl:p.ttl,rtt:round3(p.rtt)}:p.kind==='hostArp'?{seq:s,from:ifsOf(c,d)[0]?.ip??'',type:'unreachable-host'}:{seq:s,from:'',type:'timeout'});
@@ -599,8 +606,13 @@ export function createNetRuntime():NetRuntimeX{
   clearErrDisable:(id:string,port:string)=>clearErr(id,port),
   request,
   syslog:(id:string)=>[...(logRing.get(id)??[])],
+  svl:(b:Board,id:string)=>{const d=at(b,id);if(!d)return {formed:false,role:'standalone' as const,reason:'unknown device'};const x=svlState(b,d);return {formed:x.formed,role:x.role,peer:x.peer?.id,dualActive:x.dualActive,recovery:x.recovery,reason:x.reason};},
   cpu:(b:Board,id:string)=>{const c=ctxOf(b);const x=c.cpu?.get(id);return x?{pct:x.pct,pps:x.pps,reason:x.reason}:{pct:6,pps:0,reason:'idle'};},
-  fail:(b:Board,id:string,opts:{recoverAfterS?:number}={})=>{const r=failTimeline(b,id,opts.recoverAfterS);
+  fail:(b:Board,id:string,opts:{recoverAfterS?:number}={})=>{
+   // SPF back-off: runs within the throttle window (max wait × 2) escalate the next SPF delay
+   const recent=(dev:string)=>{const mx=((at(b,dev)?.net?.ospf as {spf?:{max?:number}}|undefined)?.spf?.max)??5000;return (spfRuns.get(dev)??[]).filter(t=>clock-t<mx*2).length;};
+   const r=failTimeline(b,id,opts.recoverAfterS,recent);for(const x of r.items)if(x.kind==='ospf')for(const dv of [x.active,x.backup!])spfRuns.set(dv,[...(spfRuns.get(dv)??[]),clock]);
+   for(const x of r.items)if(x.active===id&&x.backup)outages.push({start:clock,end:clock+x.failoverMs,backups:new Set([x.backup]),failed:id,why:`${x.scope}: ${x.detail}`});
    const board:Board={...b,devices:b.devices.map(d=>d.id===id?{...d,power:opts.recoverAfterS!==undefined}:d)};
    for(const x of r.items){if(x.active!==id||!x.backup)continue;const msg=x.kind==='hsrp'?`%HSRP-5-STATECHANGE: ${x.scope} state Standby -> Active (after ${x.failoverMs/1000} s hold)`:x.kind==='vrrp'?`%VRRP-6-STATECHANGE: ${x.scope} state Backup -> Master (master-down ${x.failoverMs/1000} s)`:x.kind==='ha'?`HA: ${x.scope} failover — this unit is now primary (${x.failoverMs} ms)`:x.kind==='mlag'?`%MLAG-4-PEER_DOWN: ${x.scope} peer lost, forwarding on local members`:x.kind==='ospf'?`%OSPF-5-ADJCHG: ${x.scope} from FULL to DOWN, Neighbor Down: Dead timer expired`:`%BGP-5-ADJCHANGE: ${x.scope} Down - BGP Notification sent, hold time expired`;log(x.backup,msg);}
    const kindOf=(e:string):PduKind=>/^HSRP/.test(e)?'HSRP':/^VRRP/.test(e)?'VRRP':/^OSPF/.test(e)?'OSPF':/^BGP/.test(e)?'BGP':/^MLAG/.test(e)?'LACP':/^HA/.test(e)?'HA':'ICMP';

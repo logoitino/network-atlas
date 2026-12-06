@@ -12,6 +12,7 @@ export type ProcCategory='Rack & power'|'Hardware'|'Optics & cabling'|'Console &
 export type ProcCheck={ok:boolean;detail:string};
 export type ProcCtx={board:Board;device?:Device};
 export type ProcStep={text:string;detail?:string;
+ /** Where this step happens in the UI (see resolveStepTarget). */target?:{kind:'port'|'psu'|'fan'|'rack-u'|'menu'|'tab'|'cable'|'optic';menu?:string};
  /** Optional per-step check (only where the board can show it). */check?:(c:ProcCtx)=>ProcCheck|null};
 export type Procedure={id:string;title:string;category:ProcCategory;summary:string;tools:string[];safety:string[];steps:ProcStep[];mistakes:string[];
  /** Words/actions that should open this procedure (used by procedureFor). */triggers:string[];
@@ -249,7 +250,7 @@ export const PROCEDURE_CATEGORIES:ProcCategory[]=['Rack & power','Hardware','Opt
 export const procedureById=(id:string)=>PROCEDURES.find(p=>p.id===id);
 
 export type ProcContext={action?:string;device?:Device|string;port?:string;cableType?:string;text?:string;board?:Board};
-const ACTION_MAP:Record<string,string>={'drag-to-rack':'rack-mount',mount:'rack-mount',rack:'rack-mount','insert-psu':'psu-hot-swap','remove-psu':'psu-hot-swap',psu:'psu-hot-swap','swap-fan':'fan-swap',fan:'fan-swap','insert-module':'line-card',module:'line-card',
+const ACTION_MAP:Record<string,string>={'install-blanking':'blanking',blanking:'blanking','cable-manager':'cable-managers',shelf:'desktop-shelf','place-desktop':'desktop-shelf',keystone:'keystone-panel',cassette:'mpo-cassette',trace:'trace-cable','unifi-firmware':'unifi-firmware','drag-to-rack':'rack-mount',mount:'rack-mount',rack:'rack-mount','insert-psu':'psu-hot-swap','remove-psu':'psu-hot-swap',psu:'psu-hot-swap','swap-fan':'fan-swap',fan:'fan-swap','insert-module':'line-card',module:'line-card',
  'seat-optic':'optic',optic:'optic','plug-cable':'patch-cord',cable:'patch-cord',patch:'patch-cord',terminate:'copper','punch-down':'copper',crimp:'copper',console:'console','power-on':'power-on',power:'power-on','first-boot':'first-boot',firmware:'firmware',upgrade:'firmware',adopt:'unifi-adopt','place-ap':'ap-mount',ap:'ap-mount',
  cabinet:'cabinet',ground:'grounding',containment:'containment',pdu:'pdu','power-cord':'pdu',structured:'structured',label:'dress',commission:'commissioning'};
 /** The procedure to show for what the learner is doing (action, device, cable type or free text). */
@@ -292,3 +293,190 @@ export function autoLabelCables(board:Board):{board:Board;labelled:number}{
  const cables=board.cables.map(lab),svcCables=board.serviceCables?.map(lab);
  return {board:{...board,cables,...(svcCables?{serviceCables:svcCables}:{})},labelled:n};
 }
+
+// ================================================================ v30: passive-hardware procedures
+import {psuFeeds,isPdu,pduFeed,serviceCables as svcCablesOf} from '../service.ts';
+const modelIn=(b:Board,re:RegExp)=>b.devices.filter(d=>re.test(String(d.modelKey??'')));
+const rackOf=(b:Board,d?:Device)=>d?.rack?b.racks.find(r=>r.id===d.rack):b.racks[0];
+function managersCheck(c:ProcCtx):ProcCheck|null{if(!c.board.racks.length)return null;const m=modelIn(c.board,/^hcm-/);const racks=new Set(m.map(d=>d.rack).filter(Boolean));const need=c.board.racks.filter(r=>c.board.devices.some(d=>d.rack===r.id&&['switch','patch'].includes(d.kind)&&!/^hcm-/.test(String(d.modelKey??''))));const miss=need.filter(r=>!racks.has(r.id));return !need.length?null:miss.length?no(`${miss[0].name} has no horizontal cable manager next to its switch/patch panel.`):ok(`${m.length} cable manager(s) installed in ${racks.size} rack(s).`);}
+function blankingCheck(c:ProcCtx):ProcCheck|null{const r=c.board.racks.filter(x=>!c.device||x.id===c.device.rack);if(!r.length)return null;const open=r.filter(x=>x.blanking===false);return open.length?no(`${open[0].name} has open U without blanking panels — hot exhaust recirculates to the inlets.`):ok(`Blanking panels fitted in ${r.length} rack(s).`);}
+function shelfCheck(c:ProcCtx):ProcCheck|null{const desk=listOrAll(c).filter(d=>isDesktopUnit(d)&&!d.zeroU&&['router','firewall','switch'].includes(d.kind));if(!desk.length)return null;const off=desk.filter(d=>!deviceOnline(d));return off.length?no(`${off[0].name} is placed but not powered — connect its adapter / cord.`):ok(`${desk.map(d=>d.name).slice(0,3).join(', ')} on a shelf and powered.`);}
+function keystoneCheck(c:ProcCtx):ProcCheck|null{const p=modelIn(c.board,/^(cat6a-24-stp|cat6-48-utp)$/);if(!p.length)return null;const loose=p.filter(d=>!d.rack);if(loose.length)return no(`${loose[0].name} is not mounted in a rack.`);const used=p.filter(d=>cables(c.board).some(x=>x.a.device===d.id||x.b.device===d.id));return used.length?ok(`${p.length} keystone panel(s) mounted; ${used.length} patched.`):no(`${p[0].name} is mounted but nothing is patched to it yet.`);}
+function cassetteCheck(c:ProcCtx):ProcCheck|null{const p=modelIn(c.board,/^(fhd-1u-4cas|mpo-2u-adapter)$/);const mpo=cables(c.board).filter(x=>/mpo/i.test(x.type??''));if(!p.length&&!mpo.length)return null;const pol=new Set(mpo.map(x=>x.polarity??'B'));if(pol.size>1)return no(`MPO trunks mix polarity methods (${[...pol].join(', ')}) — use one TIA-568.3 method (usually B) end to end.`);const down=mpo.filter(x=>!linkDetail(c.board,x).up);return down.length?no(`MPO link dark: ${linkDetail(c.board,down[0]).reason}`):ok(`${p.length} cassette enclosure(s); ${mpo.length} MPO trunk(s) on method ${[...pol][0]??'B'}.`);}
+function traceCheck(c:ProcCtx):ProcCheck|null{const l=linksOf(c,()=>true);if(!l.length)return null;const un=l.filter(x=>!x.label);if(un.length)return no(`${un.length} cable(s) have no label — you cannot trace what is not labelled.`);const down=l.filter(x=>!linkDetail(c.board,x).up);return down.length?no(`Traced: ${linkDetail(c.board,down[0]).reason}`):ok(`${l.length} cable(s) labelled and lit end to end.`);}
+function thermalCheck(c:ProcCtx):ProcCheck|null{const r=fanCheck(c);if(!r)return null;const hot=listOrAll(c).filter(d=>hwStatus(d).fans.length&&hwStatus(d).fans.every(f=>!f.ok));return hot.length?no(`${hot[0].name} is in thermal shutdown — every fan tray is out.`):r;}
+function unifiFwCheck(c:ProcCtx):ProcCheck|null{const a=adoptCheck(c);if(!a)return null;if(!a.ok)return a;const off=(c.device?[c.device]:c.board.devices).filter(d=>flavorOf(d)==='unifi'&&!deviceOnline(d));return off.length?no(`${off[0].name} is offline — it must stay powered while upgrading.`):ok('All adopted UniFi devices online.');}
+PROCEDURES.push(
+ {id:'cable-managers',title:'Install horizontal and vertical cable managers',category:'Optics & cabling',summary:'Fit 1–2 U horizontal managers next to switches and patch panels, and vertical managers on the rack sides, before patching.',
+  tools:['1U/2U horizontal cable managers (finger duct / D-rings)','Vertical cable managers (per rack side)','Cage nuts and M6 screws','Cage nut tool'],
+  safety:['Mind sharp duct fingers.','Do not block front-to-back airflow with oversized managers.'],
+  steps:[{text:'Plan one horizontal manager for every 1–2 U of patch panel or 48-port switch (panel – manager – switch).'},
+   {text:'Mount the horizontal managers at the planned U with cage nuts and screws.'},
+   {text:'Fit vertical managers on both rack sides (or between bayed racks), sized for the cable count.'},
+   {text:'Route patch cords: out of the port, into the nearest horizontal manager, then to the vertical manager.'},
+   {text:'Close the covers; check nothing blocks fans or PSUs.',check:c=>managersCheck(c)}],
+  mistakes:['No managers — cords hang across ports and fans.','Managers too small for the cord count.','Zip-tying bundles to the duct.'],triggers:['cable manager','horizontal manager','vertical manager','finger duct','d-ring'],check:managersCheck},
+ {id:'blanking',title:'Install blanking panels (airflow)',category:'Data center',summary:'Close every empty U so hot exhaust cannot recirculate to the cold-aisle inlets.',
+  tools:['1U/2U tool-less or screw-in blanking panels','Brush grommets for cable cut-outs'],safety:['Keep panels clear of rails that equipment will slide on.'],
+  steps:[{text:'Identify every empty U on the rack front (elevation view).'},{text:'Snap or screw a blanking panel into each empty U.'},
+   {text:'Seal cable cut-outs and gaps beside the rails with brush grommets / side strips.'},{text:'Re-check inlet temperatures after closing the gaps.',check:c=>blankingCheck(c)}],
+  mistakes:['Leaving a few U open "for later" (they recirculate hot air).','Removing blanks to look inside and not putting them back.'],triggers:['blanking','blank panel','empty u'],check:blankingCheck},
+ {id:'desktop-shelf',title:'Mount a desktop unit on a vented shelf',category:'Rack & power',summary:'Place desktop / wall-mount gear (UniFi gateways, small routers, modems) on a vented rack shelf, secured, with its adapter managed.',
+  tools:['Vented cantilever or 4-post rack shelf','Velcro or a shelf strap','Cage nuts and screws'],safety:['Use a 4-post shelf for anything heavy; cantilever shelves have a weight limit.','Keep the unit\'s vents unobstructed.'],
+  steps:[{text:'Mount the vented shelf at the planned U (cantilever on the front posts, or 4-post for heavy loads).'},
+   {text:'Place the unit with its vents clear and ports facing the patching side.'},{text:'Strap it to the shelf so cords cannot pull it off.'},
+   {text:'Secure the power adapter (shelf tray or Velcro) and cord it to the PDU / outlet.'},{text:'Power on and confirm it boots.',check:c=>shelfCheck(c)}],
+  mistakes:['Stacking gear directly on top of a hot switch.','Leaving the power brick dangling from the outlet.','Blocking side vents against the rack wall.'],triggers:['shelf','desktop','vented shelf','wall mount','ucg'],check:shelfCheck},
+ {id:'keystone-panel',title:'Install a keystone patch panel and ground a shielded panel',category:'Optics & cabling',summary:'Mount a keystone panel, punch down the horizontal cables to T568B jacks, and bond a shielded (STP) panel to the rack ground.',
+  tools:['Keystone patch panel (UTP or shielded STP)','Keystone jacks of the same category','Punch-down tool','Ground wire and lug (shielded panels)','Cable certifier'],
+  safety:['Bond shielded panels to ground — an unbonded shield can carry noise or fault current.'],
+  steps:[{text:'Mount the panel at the planned U, usually above a horizontal cable manager.'},
+   {text:'Dress the horizontal cables to the rear bar and cut to length with a small service loop.'},
+   {text:'Terminate each cable to a keystone jack (T568B) and snap it into its numbered position.'},
+   {text:'Shielded panel: bond the panel ground stud to the rack ground bar (and terminate the cable drain wire on the jack).'},
+   {text:'Label the panel ports and certify every permanent link before patching.',check:c=>keystoneCheck(c)}],
+  mistakes:['Unbonded shielded panel (shield becomes an antenna).','Mixing T568A and T568B jacks.','Jack category lower than the cable.'],triggers:['keystone','patch panel','stp panel','shielded panel'],check:keystoneCheck},
+ {id:'mpo-cassette',title:'Install an MPO cassette (polarity)',category:'Optics & cabling',summary:'Fit MPO-to-LC cassettes in a fibre enclosure so trunks break out to LC with the right polarity.',
+  tools:['Fibre enclosure (e.g. 1U, 4 cassettes)','MPO-12 to LC cassettes','MPO trunk (method B typical)','Inspection scope and MPO cleaner'],
+  safety:['Never look into an MPO end-face — 12 lasers at once.'],
+  steps:[{text:'Mount the enclosure and open the cassette tray.'},
+   {text:'Check the polarity method: method B trunks (key up–key up) with matching cassettes; keep one method end to end.'},
+   {text:'Inspect and clean the trunk MPO and the cassette rear MPO.'},{text:'Connect the trunk to the cassette rear (key orientation as the cassette marks).'},
+   {text:'Slide the cassette in until it locks; LC fronts face the patching side.'},{text:'Patch LC cords and confirm the links come up.',check:c=>cassetteCheck(c)}],
+  mistakes:['Mixed polarity methods (Tx meets Tx).','Pinned-to-pinned MPO (damages pins).','Dirty MPO end-faces.'],triggers:['mpo','cassette','polarity','breakout'],check:cassetteCheck},
+ {id:'trace-cable',title:'Trace a cable end to end',category:'Optics & cabling',summary:'Follow a link from one port to the other through patch panels using labels, LEDs and a toner/VFL.',
+  tools:['Cable labels / documentation','Tone generator and probe (copper)','Visual fault locator (fibre)','Flashlight'],safety:['Never look into a fibre with a VFL connected — look at the end-face from the side.'],
+  steps:[{text:'Read the label at the near end: it names both ends (cabinet-U:port / cabinet-U:port).'},
+   {text:'Find the port on the far device (or patch panel) from the label.'},
+   {text:'If unlabelled: copper — tone it; fibre — shine a visual fault locator and look for the red glow.'},
+   {text:'Through a patch panel, follow the front port to its rear through-run and on to the next segment.'},
+   {text:'Confirm with the link LED / show interfaces / LLDP neighbours, and fix or add labels.',check:c=>traceCheck(c)}],
+  mistakes:['Trusting the drawing instead of the label.','Unplugging live cords to "see which one goes dark".'],triggers:['trace','toner','tone','vfl','which cable'],check:traceCheck},
+ {id:'fan-thermal',title:'Replace a failed fan tray within the thermal window',category:'Hardware',summary:'Swap a failed fan tray before the chassis overheats — most switches allow only 1–3 minutes with a tray out.',
+  tools:['Replacement fan tray (same airflow)','ESD strap','Timer'],safety:['Have the spare out of its bag before pulling the old tray.','If two trays fail, plan a shutdown instead of racing the clock.'],
+  steps:[{text:'Confirm which tray failed (amber FAN LED, show environment fan) and that the others run.'},
+   {text:'Check the hardware guide for the time limit with a tray removed (typically 1–3 minutes) and start a timer.'},
+   {text:'Pull the failed tray.'},{text:'Insert the replacement immediately until it latches.'},
+   {text:'Confirm fan speeds and inlet temperature return to normal.',check:c=>thermalCheck(c)}],
+  mistakes:['Pulling the tray before the spare is ready.','Wrong airflow tray.','Pulling a working tray by mistake.'],triggers:['fan thermal','thermal window','fan failed'],check:thermalCheck},
+ {id:'unifi-firmware',title:'Upgrade UniFi firmware from the controller',category:'Software',summary:'Upgrade adopted UniFi switches, APs and the gateway from UniFi Network, in a safe order.',
+  tools:['UniFi Network application (gateway / controller)','Release notes','Maintenance window'],safety:['Back up the UniFi Network settings first.','Upgrade the gateway last — it hosts the controller.'],
+  steps:[{text:'Back up UniFi Network (Settings → System → Backups).'},{text:'Read the release notes; check controller-to-firmware compatibility.'},
+   {text:'Devices → filter "Upgradable"; upgrade APs, then switches (they reboot one at a time).'},{text:'Upgrade the gateway / console last.'},
+   {text:'Confirm every device is back online and adopted.',check:c=>unifiFwCheck(c)}],
+  mistakes:['Upgrading every switch at once (whole site down).','Upgrading the gateway first and losing the controller mid-rollout.'],triggers:['unifi firmware','unifi upgrade','controller upgrade'],check:unifiFwCheck},
+);
+
+// ================================================================ v30: walkthrough targets
+export type StepTargetKind='port'|'psu'|'fan'|'rack-u'|'menu'|'tab'|'cable'|'optic';
+/** Static description of where a step happens; `menu` names a menu path or inspector tab. */
+export type StepTargetSpec={kind:StepTargetKind;menu?:string};
+/** Resolved UI target for the walkthrough: what to highlight on the current board. */
+export type StepTarget={kind:StepTargetKind;deviceId?:string;slot?:string;rack?:string;u?:number;menu?:string;cableId?:string;label:string};
+const T=(kind:StepTargetKind,menu?:string):StepTargetSpec=>({kind,...(menu?{menu}:{})});
+/** Where each step happens, by procedure id (one entry per step). */
+export const STEP_TARGETS:Record<string,StepTargetSpec[]>={
+ 'rack-mount':[T('rack-u'),T('rack-u'),T('tab','Physical'),T('rack-u'),T('rack-u'),T('tab','Physical · Rear'),T('tab','Physical · Rear'),T('rack-u')],
+ 'psu-hot-swap':[T('tab','CLI'),T('tab','Datasheet'),T('psu'),T('psu'),T('psu'),T('psu'),T('psu')],
+ 'fan-swap':[T('fan'),T('tab','Datasheet'),T('fan'),T('fan'),T('fan')],
+ 'line-card':[T('tab','Datasheet'),T('tab','Physical'),T('tab','Physical'),T('tab','Physical'),T('tab','CLI'),T('tab','Physical')],
+ optic:[T('optic'),T('optic'),T('optic'),T('optic'),T('cable'),T('tab','CLI')],
+ 'patch-cord':[T('port'),T('cable'),T('cable'),T('port'),T('cable'),T('port'),T('cable'),T('cable'),T('port')],
+ copper:[T('cable'),T('cable'),T('cable'),T('port'),T('cable'),T('cable'),T('port')],
+ fiber:[T('cable'),T('cable'),T('port'),T('cable'),T('port')],
+ dress:[T('cable'),T('cable'),T('cable'),T('tab','Physical · Rear'),T('cable')],
+ console:[T('port'),T('tab','CLI'),T('tab','CLI'),T('tab','CLI')],
+ 'power-on':[T('psu'),T('tab','CLI'),T('psu'),T('tab','Physical'),T('tab','CLI')],
+ 'first-boot':[T('tab','CLI'),T('tab','CLI'),T('tab','CLI'),T('tab','CLI')],
+ firmware:[T('tab','Datasheet'),T('tab','CLI'),T('tab','CLI'),T('tab','CLI'),T('tab','CLI'),T('tab','CLI')],
+ 'unifi-adopt':[T('port'),T('tab','CLI'),T('tab','Config'),T('tab','Config')],
+ 'ap-mount':[T('menu','Tools › Wi-Fi survey'),T('rack-u'),T('port'),T('tab','Config'),T('menu','Tools › Wi-Fi survey')],
+ cabinet:[T('rack-u'),T('rack-u'),T('rack-u'),T('rack-u'),T('rack-u')],
+ grounding:[T('rack-u'),T('rack-u'),T('tab','Physical · Rear'),T('rack-u')],
+ containment:[T('menu','View › Data Center'),T('menu','View › Data Center'),T('rack-u'),T('menu','View › Data Center · Monitor')],
+ pdu:[T('rack-u'),T('psu'),T('menu','View › Data Center · Monitor'),T('psu')],
+ structured:[T('menu','View › Data Center · Cabling'),T('cable'),T('cable'),T('cable')],
+ commissioning:[T('menu','View › Data Center · Bring-up'),T('menu','View › Data Center · Bring-up'),T('psu'),T('menu','View › Data Center · Monitor'),T('menu','Tools › Health check')],
+ 'cable-managers':[T('rack-u'),T('rack-u'),T('rack-u'),T('cable'),T('rack-u')],
+ blanking:[T('rack-u'),T('rack-u'),T('rack-u'),T('menu','View › Data Center · Monitor')],
+ 'desktop-shelf':[T('rack-u'),T('rack-u'),T('rack-u'),T('psu'),T('tab','Physical')],
+ 'keystone-panel':[T('rack-u'),T('cable'),T('port'),T('tab','Physical · Rear'),T('port')],
+ 'mpo-cassette':[T('rack-u'),T('cable'),T('port'),T('port'),T('rack-u'),T('cable')],
+ 'trace-cable':[T('cable'),T('port'),T('cable'),T('port'),T('port')],
+ 'fan-thermal':[T('fan'),T('tab','Datasheet'),T('fan'),T('fan'),T('fan')],
+ 'unifi-firmware':[T('tab','Config'),T('tab','Datasheet'),T('tab','Config'),T('tab','Config'),T('tab','Config')],
+};
+for(const p of PROCEDURES){const t=STEP_TARGETS[p.id];if(t)p.steps.forEach((s,i)=>{if(t[i])(s as ProcStep&{target?:StepTargetSpec}).target=t[i];});}
+
+// Subject device for a procedure: the one the learner should act on (a problem first, else the first relevant device).
+const firstWith=(b:Board,f:(d:Device)=>boolean)=>b.devices.find(f);
+function subjectOf(b:Board,id:string):Device|undefined{
+ const net=(d:Device)=>['switch','router','firewall','server'].includes(d.kind);
+ const badPsu=(d:Device)=>{try{return hwStatus(d).psus.some(p=>!p.ok);}catch{return false;}},badFan=(d:Device)=>{try{return hwStatus(d).fans.some(f=>!f.ok);}catch{return false;}};
+ const downFiber=cables(b).find(x=>x.media==='fiber'&&!linkDetail(b,x).up);
+ switch(id){
+  case 'psu-hot-swap':case 'pdu':case 'power-on':return firstWith(b,d=>net(d)&&badPsu(d))??firstWith(b,d=>net(d)&&!!d.rack)??firstWith(b,net);
+  case 'fan-swap':case 'fan-thermal':return firstWith(b,d=>net(d)&&badFan(d))??firstWith(b,net);
+  case 'optic':case 'fiber':return downFiber?at(b,downFiber.a.device):firstWith(b,d=>net(d)&&cables(b).some(x=>x.media==='fiber'&&(x.a.device===d.id||x.b.device===d.id)))??firstWith(b,net);
+  case 'rack-mount':return firstWith(b,d=>net(d)&&!d.rack&&!isDesktopUnit(d))??firstWith(b,d=>net(d)&&!!d.rack);
+  case 'desktop-shelf':return firstWith(b,d=>isDesktopUnit(d)&&!d.zeroU&&net(d));
+  case 'keystone-panel':return modelIn(b,/^(cat6a-24-stp|cat6-48-utp)$/)[0]??firstWith(b,d=>d.kind==='patch');
+  case 'mpo-cassette':return modelIn(b,/^(fhd-1u-4cas|mpo-2u-adapter)$/)[0]??firstWith(b,d=>d.kind==='patch');
+  case 'cable-managers':return modelIn(b,/^hcm-/)[0]??firstWith(b,d=>d.kind==='switch'&&!!d.rack);
+  case 'unifi-adopt':case 'unifi-firmware':return firstWith(b,d=>flavorOf(d)==='unifi');
+  case 'ap-mount':return firstWith(b,d=>d.kind==='ap');
+  case 'console':case 'first-boot':case 'firmware':case 'line-card':return firstWith(b,d=>['switch','router','firewall'].includes(d.kind));
+  default:return firstWith(b,d=>net(d)&&!!d.rack)??firstWith(b,net);
+ }
+}
+const cableFor=(b:Board,id:string,d?:Device)=>{const mine=(x:Board['cables'][number])=>!d||x.a.device===d.id||x.b.device===d.id;
+ const pick=id==='dress'||id==='structured'||id==='trace-cable'||id==='patch-cord'?cables(b).find(x=>mine(x)&&!x.label):id==='mpo-cassette'?cables(b).find(x=>/mpo/i.test(x.type??'')):cables(b).find(x=>mine(x)&&!linkDetail(b,x).up);
+ return pick??cables(b).find(mine);};
+const nm=(b:Board,id?:string)=>id?at(b,id)?.name??id:'';
+/** Resolve a procedure step's walkthrough target on the current board (null when the step has none or the board has nothing to point at). */
+export function resolveStepTarget(board:Board,procedureId:string,stepIndex:number,deviceId?:string):StepTarget|null{
+ const p=procedureById(procedureId);const step=p?.steps[stepIndex] as (ProcStep&{target?:StepTargetSpec})|undefined;const spec=step?.target;if(!p||!spec)return null;
+ const d=deviceId?at(board,deviceId):subjectOf(board,procedureId);
+ switch(spec.kind){
+  case 'menu':case 'tab':return {kind:spec.kind,menu:spec.menu,...(d&&spec.kind==='tab'?{deviceId:d.id}:{}),label:spec.kind==='tab'&&d?`${d.name} → ${spec.menu}`:spec.menu??''};
+  case 'psu':{if(!d)return null;let slot=1;try{const ps=hwStatus(d).psus;const f=psuFeeds(board,d);slot=(ps.find(x=>!x.ok)?.slot)??(f?.find(x=>!x.fed)?.psu)??1;}catch{/* default */}return {kind:'psu',deviceId:d.id,slot:String(slot),label:`${d.name} PSU ${slot}`};}
+  case 'fan':{if(!d)return null;let slot=1;try{slot=hwStatus(d).fans.find(x=>!x.ok)?.slot??1;}catch{/* default */}return {kind:'fan',deviceId:d.id,slot:String(slot),label:`${d.name} fan tray ${slot}`};}
+  case 'rack-u':{const r=rackOf(board,d);if(!r)return null;let u=d?.rack===r.id?d.unit:undefined;
+   if(u===undefined){const used=new Set<number>();for(const x of board.devices)if(x.rack===r.id)for(let k=0;k<Math.max(1,deviceUnits(x));k++)used.add(x.unit+k);for(let k=r.units;k>=1;k--)if(!used.has(k)){u=k;break;}}
+   return {kind:'rack-u',rack:r.id,...(u!==undefined?{u}:{}),...(d?{deviceId:d.id}:{}),label:`${r.name}${u!==undefined?` U${u}`:''}`};}
+  case 'cable':{const c=cableFor(board,procedureId,d);if(!c)return null;return {kind:'cable',cableId:c.id,deviceId:c.a.device,slot:c.a.port,label:c.label??`${nm(board,c.a.device)} ${c.a.port} ↔ ${nm(board,c.b.device)} ${c.b.port}`};}
+  case 'port':case 'optic':{
+   const c=cableFor(board,procedureId,d);const dev=d??(c?at(board,c.a.device):undefined);if(!dev)return null;
+   let slot=c&&(c.a.device===dev.id?c.a.port:c.b.device===dev.id?c.b.port:undefined);
+   if(!slot){const ps=slotPorts(dev);slot=spec.kind==='optic'?ps.find(x=>x.startsWith('Fo')&&!cables(board).some(y=>(y.a.device===dev.id&&y.a.port===x)||(y.b.device===dev.id&&y.b.port===x))):ps.find(x=>!cables(board).some(y=>(y.a.device===dev.id&&y.a.port===x)||(y.b.device===dev.id&&y.b.port===x)));}
+   if(procedureId==='console'){const con=svcCablesOf(board).find(x=>x.media==='console'&&(x.a.device===dev.id||x.b.device===dev.id));slot=con?(con.a.device===dev.id?con.a.port:con.b.port):'Con1';}
+   return slot?{kind:spec.kind,deviceId:dev.id,slot,label:`${dev.name} ${slot}`}:{kind:spec.kind,deviceId:dev.id,label:dev.name};}
+ }
+}
+
+// ================================================================ v30: per-step board checks
+const psuSlot=(b:Board,d?:Device)=>{if(!d)return 1;try{return hwStatus(d).psus.find(x=>!x.ok)?.slot??1;}catch{return 1;}};
+const STEP_CHECKS:Record<string,Record<number,(c:ProcCtx)=>ProcCheck|null>>={
+ 'rack-mount':{0:c=>{const d=c.device??subjectOf(c.board,'rack-mount');if(!d)return null;return d.rack?ok(`${d.name} is at ${rackOf(c.board,d)?.name} U${d.unit}.`):no(`${d.name} has no U position yet — drop it on the rack elevation.`);},3:c=>{const d=c.device??subjectOf(c.board,'rack-mount');if(!d)return null;return d.rack&&!mountIssue(c.board,d,d.rack,d.unit)?ok(`${d.name} occupies U${d.unit}${deviceUnits(d)>1?`–U${d.unit+deviceUnits(d)-1}`:''}.`):no(d.rack?mountIssue(c.board,d,d.rack,d.unit):`${d.name} is not in the rack yet.`);}},
+ 'psu-hot-swap':{
+  2:c=>{const d=c.device??subjectOf(c.board,'psu-hot-swap');if(!d)return null;const s=psuSlot(c.board,d);const f=psuFeeds(c.board,d);if(!f)return null;const x=f.find(y=>y.psu===s);return x&&!x.pdu?ok(`PSU ${s} cord unplugged.`):no(`PSU ${s} still has its cord — unplug it before pulling the PSU.`);},
+  3:c=>{const d=c.device??subjectOf(c.board,'psu-hot-swap');if(!d)return null;const p=hwStatus(d).psus;const out=p.find(x=>!x.installed);return out?ok(`PSU ${out.slot} is out of the chassis.`):no('Every PSU bay is still occupied.');},
+  4:c=>{const d=c.device??subjectOf(c.board,'psu-hot-swap');if(!d)return null;const p=hwStatus(d).psus;return p.every(x=>x.installed&&!x.failed)?ok('Every PSU bay holds a working PSU.'):no(`PSU ${p.find(x=>!x.installed||x.failed)!.slot} is ${p.find(x=>!x.installed||x.failed)!.installed?'failed':'still empty'}.`);},
+  5:c=>{const d=c.device??subjectOf(c.board,'psu-hot-swap');if(!d)return null;const f=psuFeeds(c.board,d);if(!f)return null;const m=f.find(x=>!x.fed);return m?no(`PSU ${m.psu} has no cord to a powered PDU outlet.`):ok(`PSUs fed from ${[...new Set(f.map(x=>`feed ${x.feed}`))].join(' and ')}.`);}},
+ 'fan-swap':{2:c=>{const d=c.device??subjectOf(c.board,'fan-swap');if(!d)return null;const o=hwStatus(d).fans.find(x=>!x.installed);return o?ok(`Fan tray ${o.slot} removed.`):no('All fan trays are still in.');},3:c=>fanCheck(c)},
+ 'fan-thermal':{2:c=>{const d=c.device??subjectOf(c.board,'fan-thermal');if(!d)return null;const o=hwStatus(d).fans.find(x=>!x.installed);return o?ok(`Fan tray ${o.slot} removed — the clock is running.`):no('All fan trays are still in.');},3:c=>thermalCheck(c)},
+ optic:{1:c=>{const t=resolveStepTarget(c.board,'optic',1,c.device?.id);const d=t?.deviceId?at(c.board,t.deviceId):undefined;if(!d||!t?.slot)return null;const o=d.optics?.[t.slot];return o&&o!=='empty'?ok(`${o} module seated in ${d.name} ${t.slot}.`):no(`${d.name} ${t.slot} has no transceiver yet.`);},4:c=>{const t=resolveStepTarget(c.board,'optic',4,c.device?.id);return t?.cableId?ok('Fibre connected.'):no('No fibre connected yet.');}},
+ 'patch-cord':{5:c=>{const l=linksOf(c,()=>true);return l.length?ok(`${l.length} cord(s) seated.`):no('No cord plugged in yet.');}},
+ console:{0:c=>consoleCheck(c)},
+ 'power-on':{0:c=>abCheck(c),2:c=>poweredCheck(c)},
+ 'line-card':{2:c=>moduleCheck(c)},
+ pdu:{0:c=>{const r=rackOf(c.board,c.device);if(!r)return null;const p=c.board.devices.filter(d=>d.rack===r.id&&isPdu(d));const f=new Set(p.map(x=>pduFeed(x)));return f.has('A')&&f.has('B')?ok(`${r.name} has PDU A and PDU B.`):no(`${r.name} needs ${!f.has('A')?'PDU A':''}${!f.has('A')&&!f.has('B')?' and ':''}${!f.has('B')?'PDU B':''}.`);},1:c=>abCheck(c)},
+ blanking:{1:c=>blankingCheck(c)},
+ 'cable-managers':{1:c=>managersCheck(c)},
+ 'mpo-cassette':{1:c=>cassetteCheck(c)},
+ 'trace-cable':{0:c=>labelCheck(c)},
+ 'keystone-panel':{0:c=>{const p=modelIn(c.board,/^(cat6a-24-stp|cat6-48-utp)$/)[0];return p?(p.rack?ok(`${p.name} at U${p.unit}.`):no(`${p.name} is not mounted yet.`)):null;}},
+};
+for(const p of PROCEDURES){const m=STEP_CHECKS[p.id];if(m)p.steps.forEach((s,i)=>{if(m[i]&&!s.check)s.check=m[i];});}
+/** Run one step's board check (null when the step is not observable). */
+export function checkStep(procedureId:string,stepIndex:number,c:ProcCtx):ProcCheck|null{const s=procedureById(procedureId)?.steps[stepIndex];if(!s?.check)return null;try{return s.check(c);}catch(e){return no(`Could not evaluate: ${(e as Error).message}`);}}

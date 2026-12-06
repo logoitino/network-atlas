@@ -1219,3 +1219,50 @@ svg.builder-diagram.is-panning{background:transparent!important}
 .tray-arrow{margin:8px 0}
 @media (max-width:860px){.tray-arrow{display:none}.device-tray:has(.tray-arrow){grid-template-columns:1fr}}
 .dnd-carry-free{width:1px;height:1px}
+
+/* ===== v30: cable trace, guide/legend reflow ===== */
+.builder-diagram .cable-route.trace-run{stroke-width:4.5px!important;filter:drop-shadow(0 0 4px rgba(250,204,21,.9));stroke-dasharray:10 6;animation:trace-march 1.2s linear infinite}
+@keyframes trace-march{to{stroke-dashoffset:-32}}
+.builder-diagram .trace-flags .trace-end{fill:none;stroke:#f59e0b;stroke-width:2.5;vector-effect:non-scaling-stroke}
+.builder-diagram .trace-flags rect{fill:#fffbe6;stroke:#a16207;stroke-width:1;vector-effect:non-scaling-stroke}
+.builder-diagram .trace-flags text{fill:#422006;font-family:ui-monospace,monospace;font-weight:700}
+.dnd-trace{position:absolute;z-index:9;top:10px;right:12px;width:min(340px,calc(100% - 100px));max-height:calc(100% - 140px);overflow:auto;padding:9px 11px;border-radius:12px;background:#fff;border:1px solid #cbd5e1;box-shadow:0 14px 32px rgba(15,23,42,.18);font-size:12px;color:#0f172a;will-change:transform;animation:atlas-panel-in .3s var(--atlas-spring-snappy,ease-out) both}
+.dnd-trace header{display:flex;justify-content:space-between;align-items:center;gap:8px}.dnd-trace header button{border:0;background:none;font-size:17px;cursor:pointer;color:#334155}
+.dnd-trace p{margin:4px 0}.dnd-trace p.ok{color:#047857}.dnd-trace p.warn{color:#9f1239;font-weight:600}
+.dnd-trace ol{list-style:none;margin:4px 0 0;padding:0 0 0 12px;border-left:3px solid #f59e0b}
+.dnd-trace li{margin:3px 0}.dnd-trace li button{border:0;background:none;padding:0;color:#0f172a;font:inherit;font-weight:700;cursor:pointer;text-align:left}
+.dnd-trace li.hop .cab{display:block;color:#475569}.dnd-trace li.hop.down .cab{color:#9f1239}
+.dnd-trace li.hop button.panel{font-weight:600;color:#334155}.dnd-trace li .flag{display:block;font-family:ui-monospace,monospace;color:#a16207}
+@media (prefers-reduced-motion:reduce){.builder-diagram .cable-route.trace-run{animation:none}.dnd-trace{animation:none}}
+/* (4) the docked build guide pushes the cable legend right instead of covering it */
+.full-canvas:has(.guide-host) .cable-legend,.lab-stage:has(.guide-host) .cable-legend{left:calc(64px + min(420px,100% - 120px) + 12px);max-width:min(560px,calc(100% - 900px))}
+.builder-diagram .schematic-device.route-target{filter:drop-shadow(0 0 6px #22c55e)}
+.builder-diagram .schematic-device.route-target rect{stroke:#16a34a}
+/* v30 walkthrough */
+.dnd-walk{position:absolute;z-index:10;left:70px;bottom:14px;width:min(400px,calc(100% - 90px));padding:10px 12px;border-radius:12px;background:#fff;border:2px solid #2563eb;box-shadow:0 16px 36px rgba(15,23,42,.22);font-size:12.5px;color:#0f172a;will-change:transform;animation:atlas-panel-in .3s var(--atlas-spring-snappy,ease-out) both}
+.dnd-walk.is-done{border-color:#16a34a}
+.dnd-walk header{display:flex;align-items:baseline;gap:8px}.dnd-walk header small{color:#64748b;margin-left:auto}.dnd-walk header button{border:0;background:none;font-size:17px;cursor:pointer;color:#334155}
+.dnd-walk .bar{height:4px;border-radius:2px;background:#e2e8f0;margin:6px 0}.dnd-walk .bar i{display:block;height:100%;border-radius:2px;background:#2563eb;transition:width .4s var(--atlas-spring-snappy,ease-out)}
+.dnd-walk.is-done .bar i{background:#16a34a}
+.dnd-walk p{margin:4px 0}.dnd-walk .step{font-weight:600}.dnd-walk .where{color:#1d4ed8}.dnd-walk .how{color:#64748b;font-size:11.5px}
+.dnd-walk footer{display:flex;gap:6px;justify-content:flex-end;margin-top:6px}.dnd-walk footer button{border:1px solid #cbd5e1;border-radius:7px;background:#f8fafc;color:#0f172a;padding:4px 10px;font-weight:600;cursor:pointer}
+.dnd-walk footer button.primary{background:#2563eb;border-color:#2563eb;color:#fff}.dnd-walk footer button:disabled{opacity:.45;cursor:default}
+.builder-diagram .walk-ring circle{fill:none;stroke:#2563eb;stroke-width:3;vector-effect:non-scaling-stroke}
+.builder-diagram .walk-ring circle.pulse{transform-box:fill-box;transform-origin:center;animation:walk-pulse 1.4s ease-out infinite}
+@keyframes walk-pulse{from{opacity:.9;transform:scale(1)}to{opacity:0;transform:scale(2.2)}}
+.builder-diagram .walk-band rect{fill:rgba(37,99,235,.18);stroke:#2563eb;stroke-width:2;stroke-dasharray:6 3;vector-effect:non-scaling-stroke;animation:walk-blink 1.2s ease-in-out infinite}
+.builder-diagram .walk-band text{fill:#1d4ed8;font-weight:800}
+@keyframes walk-blink{50%{fill-opacity:.4}}
+.walk-target{outline:3px solid #2563eb!important;outline-offset:2px;border-radius:6px;box-shadow:0 0 0 6px rgba(37,99,235,.18)!important;animation:walk-outline 1.4s ease-in-out infinite}
+@keyframes walk-outline{50%{box-shadow:0 0 0 10px rgba(37,99,235,.05)}}
+@media (prefers-reduced-motion:reduce){.dnd-walk,.builder-diagram .walk-ring circle.pulse,.builder-diagram .walk-band rect,.walk-target{animation:none}}
+.dnd-coach button.cancel{border-color:#9f1239;color:#9f1239}
+.builder-diagram .cable-route.walk-cable{stroke:#2563eb!important;stroke-width:5px!important;filter:drop-shadow(0 0 5px rgba(37,99,235,.8))}
+.dnd-trace{width:min(300px,calc(100% - 100px));font-size:11.5px;padding:8px 10px}
+.dnd-trace ol{max-height:260px;overflow:auto}
+/* v30: carrying a cable over the 3D views */
+.dnd-carry3d{position:fixed;left:0;top:0;z-index:45;pointer-events:none;filter:drop-shadow(0 6px 7px rgba(15,23,42,.4));will-change:transform;transition:opacity .15s}
+.dnd-carry3d-card{position:fixed;z-index:44;left:50%;top:136px;transform:translateX(-50%);display:flex;flex-direction:column;gap:3px;max-width:min(460px,calc(100vw - 40px));padding:8px 12px;border-radius:10px;background:rgba(15,23,42,.9);color:#f8fafc;font-size:12px;box-shadow:0 10px 24px rgba(0,0,0,.3)}
+.dnd-carry3d-card .why{color:#fda4af;font-weight:600}
+.dnd-carry3d-card button{align-self:flex-start;margin-top:3px;border:1px solid #94a3b8;border-radius:7px;background:transparent;color:#f8fafc;padding:3px 9px;cursor:pointer;font-weight:600}
+.dnd-carry3d-card .row{display:flex;flex-wrap:wrap;gap:5px}

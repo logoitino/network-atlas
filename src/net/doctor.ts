@@ -2,7 +2,7 @@
    Reads the same topology model as the engine (buildCtx) so findings agree with ping/traffic results. */
 import type {Board,Device,Endpoint,CableType} from '../board.ts';
 import {voiceOf} from './topology.ts';
-import {domainOf,ownerNear,providerOwned,staticOnDownIf,tunnelCfgMatch,lookupRoute,haRoles,fhrpSplits} from './topology.ts';
+import {domainOf,ownerNear,providerOwned,staticOnDownIf,tunnelCfgMatch,lookupRoute,haRoles,fhrpSplits,svlState} from './topology.ts';
 import {ipsecOf,wgOf,wgMatch} from './vpn.ts';
 import {faultsOf,catalogEntry,clearFault,detectFor,symptomOf} from './faults.ts';
 import {deviceRole,ROLE_STYLE} from '../roles.ts';
@@ -198,6 +198,10 @@ for(const d of board.devices){const p=poeFromPlan(c,d);if(p&&p.used>p.budget)add
  const RANK={error:2,warning:1,tip:0} as const;
  // ---------- control-plane CPU saturated by a storm
  for(const [id,x] of c.cpu??[])if(x.pct>=70)add({id:`l2:storm-cpu:${id}`,severity:x.pct>=90?'error':'warning',area:'l2',title:`${dv(id).name} CPU at ${x.pct} %`,detail:`${x.reason}.${x.pct>=90?' OSPF hellos and BGP keepalives are being missed — adjacencies drop.':''}`,devices:[id],learn:'Storm-control caps the looping rate but does not remove the loop; CoPP protects the CPU; fix the loop (STP/BPDU guard).'});
+ // ---------- StackWise Virtual: dual-active / recovery mode
+ {const seen=new Set<string>();for(const d of board.devices){const sv=svlState(board,d);if(!sv.peer||seen.has(d.id))continue;seen.add(sv.peer.id);
+  if(sv.dualActive)add({id:`l2:svl-dual-active:${d.id}`,severity:'error',area:'l2',title:`${d.name} and ${sv.peer.name}: StackWise Virtual dual-active`,detail:sv.reason+'. Both chassis use the same identity; MEC partners suspend links and traffic blackholes.',devices:[d.id,sv.peer.id],learn:'Restore the SVL links and configure a dual-active detection link (fast-hello) so the standby goes into recovery mode instead.'});
+  else if(sv.recovery||svlState(board,sv.peer).recovery){const r=sv.recovery?d:sv.peer;add({id:`l2:svl-recovery:${r.id}`,severity:'warning',area:'l2',title:`${r.name} is in StackWise Virtual recovery mode`,detail:'The SVL links are down; fast-hello detected dual-active, so this chassis shut its ports. The pair runs on one chassis until the SVL is restored (then it reloads to rejoin).',devices:[d.id,sv.peer.id]});}}}
  // ---------- FHRP partitions: both routers active for one virtual IP
  for(const f of fhrpSplits(board))add({id:`l3:fhrp-split:${f.group}:${f.vip}`,severity:'error',area:'l3',title:`Group ${f.group} (${f.vip}): two active gateways`,detail:`${f.devices.map(nm).join(' and ')} do not hear each other's hellos: ${f.why}. Each elects itself active, so ARP for ${f.vip} flips between them.`,devices:f.devices,learn:'HSRP/VRRP peers must agree on version, authentication and (VRRP) advertisement interval; timers are learned from the active router in HSRP.'});
  // ---------- HA clusters: split brain, missing peer, standby not ready

@@ -1,0 +1,34 @@
+/* StackWise Virtual: two Catalyst 9500s in one SVL domain are one logical switch (one control plane, MEC across both chassis);
+   SVL loss with fast-hello DAD puts the standby into recovery mode; without DAD both go active (dual-active). */
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {buildCtx,svlState} from '../src/net/topology.ts';
+import {createNetRuntime} from '../src/net/engine.ts';
+import {newLab,place,cable,type Lab} from './scenario-net-kit.ts';
+
+const dev=(L:Lab,id:string)=>L.b.devices.find(d=>d.id===id)!;
+function svl(opts:{dad?:boolean;svlUp?:boolean}={}):Lab{const L=newLab();place(L,'switch','C1','c9500-48y4c');place(L,'switch','C2','c9500-48y4c');place(L,'server','SRV','r760');place(L,'server','PC','r760');
+ cable(L,'c1','Fo1','c2','Fo1');cable(L,'c1','Fo2','c2','Fo2');if(opts.dad)cable(L,'c1','Fo3','c2','Fo3');
+ cable(L,'srv','Fo1','c1','Fo5');cable(L,'srv','Fo2','c2','Fo5');cable(L,'pc','Fo1','c1','Fo6');
+ for(const [id,pr] of [['c1',15],['c2',1]] as const){const d=dev(L,id);d.portProfiles={Fo5:{mode:'access',vlan:10},Fo6:{mode:'access',vlan:10}};
+  d.net={vlans:{'10':'DATA'},svl:{domain:1,links:['Fo1','Fo2'],...(opts.dad?{dad:['Fo3']}:{}),priority:pr},ifaces:{Fo5:{channelGroup:{id:10,mode:'active'}}}} as never;if(opts.svlUp===false)d.disabled=['Fo1','Fo2'];}
+ dev(L,'srv').net={host:{mode:'static',ip:'10.0.10.20',mask:'255.255.255.0'},hostExtra:{bond:{name:'bond0',mode:'802.3ad',members:['Fo1','Fo2']}}} as never;
+ dev(L,'pc').net={host:{mode:'static',ip:'10.0.10.10',mask:'255.255.255.0'}} as never;return L;}
+const mec=(L:Lab)=>buildCtx(L.b).channels.find(c=>c.dev==='srv')!;
+
+test('SVL up: one logical switch (active/standby by priority), the server MEC bundles across both chassis',()=>{
+ const L=svl();const a=svlState(L.b,dev(L,'c1')),s=svlState(L.b,dev(L,'c2'));assert.ok(a.formed&&a.role==='active'&&s.role==='standby',JSON.stringify([a,s]));
+ const m=mec(L);assert.ok(m.up&&m.members.every(x=>x.state==='P'),JSON.stringify(m.members));assert.ok(buildCtx(L.b).links.some(l=>l.stack&&l.id.includes('c1')&&l.id.includes('c2')),'one control plane (virtual stack link)');
+ assert.ok(createNetRuntime().ping(L.b,'pc','10.0.10.20',{count:3}).ok);});
+
+test('SVL down with fast-hello DAD: the standby goes into recovery mode — its ports shut, the MEC keeps the active member',()=>{
+ const L=svl({dad:true,svlUp:false});const s=svlState(L.b,dev(L,'c2'));assert.ok(s.recovery&&/recovery mode/.test(s.reason));
+ const m=mec(L);assert.ok(m.members.some(x=>x.state==='P')&&m.members.some(x=>x.state==='D'),JSON.stringify(m.members));assert.ok(createNetRuntime().ping(L.b,'pc','10.0.10.20',{count:3}).ok,'traffic stays up via the active chassis');});
+
+test('SVL down without DAD: dual-active — the server sees two partners and suspends one member',()=>{
+ const L=svl({svlUp:false});assert.ok(svlState(L.b,dev(L,'c1')).dualActive&&svlState(L.b,dev(L,'c2')).dualActive);
+ const m=mec(L);assert.ok(m.members.some(x=>x.state==='s'),JSON.stringify(m.members));});
+
+test('doctor + runtime: dual-active is an error, recovery mode a warning; rt.svl reports the role',async()=>{
+ const {diagnose}=await import('../src/net/doctor.ts');assert.ok(diagnose(svl({svlUp:false}).b).findings.some(f=>f.id.startsWith('l2:svl-dual-active')&&f.severity==='error'));
+ assert.ok(diagnose(svl({dad:true,svlUp:false}).b).findings.some(f=>f.id==='l2:svl-recovery:c2'));assert.equal(createNetRuntime().svl(svl().b,'c2').role,'standby');});

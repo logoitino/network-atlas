@@ -13,7 +13,7 @@ export type Conn='QSFP+'|'PON'|'OSFP1600'|'OSFP'|'STACK'|'SFP56'|'RJ45'|'SFP'|'S
 export type Jack={/** Field-replaceable module bay this jack belongs to. */module?:string;/** Copper line rate in Gb/s when it differs from 1G (mGig 2.5/5/10). */rate?:number;x:number;y:number;w:number;h:number;type:JackType;conn:Conn;label:string;slot?:string;simulated?:boolean;/** Silkscreen legend printed by the jack when it differs from the derived one (e.g. 'WAN1', 'SFP3'). */legend?:string};
 export type Extra={kind:'psu'|'module'|'vent'|'screen'|'led'|'text'|'button'|'ground';x:number;y:number;w:number;h:number;fill?:string;text?:string;/** Name of the part (not drawn on the faceplate; text is). */label?:string};
 export type Shape='rack'|'laptop'|'tower'|'ap'|'disk'|'phone';
-export type PanelSpec={w:number;h:number;u:number;shape:Shape;body:string;bezel:string;ink:string;brand:string;model:string;view:string;jacks:Jack[];extras:Extra[];note?:string;legend?:string[];poe?:boolean;/** Hot-swap fan trays drawn at the rear (defaults per kind). */fans?:number;/** Front-I/O gear: data or stack ports on the REAR face (rear-face coordinates; carry slots). */rearJacks?:Jack[];/** Extra rear-face drawing (coolant QDs, NVLink spine) for front-I/O gear. */rearExtras?:Extra[];/** Rack the gear is built for: 19-inch EIA (default) or 21-inch Open Rack V3. */rackStandard?:RackStandard};
+export type PanelSpec={w:number;h:number;u:number;shape:Shape;body:string;bezel:string;ink:string;brand:string;model:string;view:string;jacks:Jack[];extras:Extra[];note?:string;legend?:string[];poe?:boolean;/** Hot-swap fan trays drawn at the rear (defaults per kind). */fans?:number;/** rearJacks/rearExtras describe the COMPLETE rear face (vendor rear layout), not just extra ports. */rearFull?:boolean;/** Note shown for the rear face when rearFull. */rearNote?:string;/** Front-I/O gear: data or stack ports on the REAR face (rear-face coordinates; carry slots). */rearJacks?:Jack[];/** Extra rear-face drawing (coolant QDs, NVLink spine) for front-I/O gear. */rearExtras?:Extra[];/** Rack the gear is built for: 19-inch EIA (default) or 21-inch Open Rack V3. */rackStandard?:RackStandard};
 export type RackStandard='eia19'|'orv3';
 type D=Pick<Device,'kind'|'reference'|'modelKey'>;
 
@@ -118,6 +118,8 @@ function otherFace(d:D,s:PanelSpec,side:PanelSide):PanelSpec{
  }
  // UniFi rack gear (UDM, USW, UNVR): no console or OOB port on the chassis — the rear carries only the AC inlet,
  // the DC backup input for UniFi Power Backup / USP-RPS, and fan vents (Ubiquiti manuals and tech specs).
+ // Vendor-exact rear layouts (rearFull): the model lists every rear part itself.
+ if(side==='rear'&&s.rearFull)return {...base,view:'Rear',jacks:[...(s.rearJacks??[])],extras:[...(s.rearExtras??[])],legend:s.rearExtras?.filter(e=>e.kind==='led').map(e=>e.label??'LED'),note:s.rearNote??'Rear panel.'};
  if(s.brand==='Ubiquiti'&&s.u>0){
   const dcIn=d.modelKey!=='unvr';
   const jk:Jack[]=[{x:W/2-ear-30,y:-5,w:12,h:9,type:'blank',conn:'management',label:'AC power inlet (IEC C14, 100–240 V)'},...(dcIn?[{x:W/2-ear-56,y:-4,w:14,h:7,type:'blank' as const,conn:'management' as const,label:'DC power input (UniFi Power Backup / USP-RPS)'}]:[])];
@@ -306,7 +308,7 @@ function baseSpec(d:D):PanelSpec{
   // Catalyst C9300-48P: 48 × 1G RJ-45 in four blocks of 12 (odd top, even bottom) + C9300-NM-8X module.
   const rj=field(48,{x0:-126,y0:-9,pitch:8.9,rowGap:10.5,block:6,blockGap:3.6,w:7.8,h:7.4,type:'rj45',conn:'RJ45',name:n=>`Gi1/0/${n}`,slot:cu4});
   const up=cages(8,{x0:119,y0:-9,pitch:10.5,rowGap:10.5,w:9,h:6.4,type:'sfp',conn:'SFP+',name:i=>`Te1/1/${i}`,slot:fo2});
-  return rack({u:1,body:'#1f2327',bezel:'#3a4047',ink:'#e9eef0',brand:'Cisco',model:'C9300-48P',view:'Front',jacks:[...rj,...up],extras:[{kind:'module',x:116,y:-13,w:46,h:27,fill:'#2b3035'},...leds(-158,3),beaconLed(-158),{kind:'led',x:-146,y:-8,w:3,h:3,fill:'#3fd27c',label:'STACK'}],rearExtras:STACKPOWER,rearJacks:stackRear(STACK_FAMILY['c9300-48p'])});
+  return rack({u:1,body:'#1f2327',bezel:'#3a4047',ink:'#e9eef0',brand:'Cisco',model:'C9300-48P',view:'Front',jacks:[...rj,...up,...C9300_FRONT_USB],extras:[{kind:'module',x:116,y:-13,w:46,h:27,fill:'#2b3035'},...leds(-158,3),beaconLed(-158),{kind:'led',x:-146,y:-8,w:3,h:3,fill:'#3fd27c',label:'STACK'}],...c9300Rear(STACK_FAMILY['c9300-48p'],'PWR-C1-715WAC-P','FAN-T1')});
  }
  if(d.kind==='router'){
   // Catalyst 8300-2N2S-4T2X (2RU): two NIM + two SM bays, 4 × 1G RJ-45, 2 × 10G SFP+.
@@ -570,7 +572,7 @@ function newSpec(m:string|undefined):PanelSpec|undefined{
   case 'c9300x-48hx':{
    const rj=field(48,{x0:-126,y0:-9,pitch:8.9,rowGap:10.5,block:6,blockGap:3.6,w:7.8,h:7.4,type:'rj45',conn:'RJ45',name:n=>`TenGigabitEthernet1/0/${n}`,slot:()=>undefined});
    const nm=cages(8,{x0:119,y0:-9,pitch:10.5,rowGap:10.5,w:9,h:6.4,type:'sfp',conn:'SFP28',name:i=>`TwentyFiveGigE1/1/${i}`,slot:()=>undefined});
-   return rack({u:1,body:'#1f2327',bezel:'#3a4047',ink:'#e9eef0',brand:'Cisco',model:'Catalyst C9300X-48HX · 48 × mGig UPOE+, C9300X-NM-8Y',view:'Front',jacks:[...rj,...nm],extras:[{kind:'module',x:116,y:-13,w:46,h:27,fill:'#2b3035'},...leds(-158,3),{kind:'led',x:-158,y:10,w:3,h:3,fill:'#3b82f6',label:'BEACON'},{kind:'led',x:-146,y:-8,w:3,h:3,fill:'#3fd27c',label:'STACK'}],rearExtras:STACKPOWER,rearJacks:stackRear(STACK_FAMILY['c9300x-48hx']),fans:3,
+   return rack({u:1,body:'#1f2327',bezel:'#3a4047',ink:'#e9eef0',brand:'Cisco',model:'Catalyst C9300X-48HX · 48 × mGig UPOE+, C9300X-NM-8Y',view:'Front',jacks:[...rj,...nm,...C9300_FRONT_USB],extras:[{kind:'module',x:116,y:-13,w:46,h:27,fill:'#2b3035'},...leds(-158,3),{kind:'led',x:-158,y:10,w:3,h:3,fill:'#3b82f6',label:'BEACON'},{kind:'led',x:-146,y:-8,w:3,h:3,fill:'#3fd27c',label:'STACK'}],...c9300Rear(STACK_FAMILY['c9300x-48hx'],'PWR-C1-1900WAC-P','FAN-T4'),fans:3,
     note:'48 × 100M–10G multigigabit UPOE+ (90 W) RJ-45; uplinks shown with the C9300X-NM-8Y (8 × 1/10/25G SFP28) network module. Stacking and power-stack ports at the rear are not modeled.'});
   }
   case 'cx6100-48g':{
@@ -629,6 +631,22 @@ const NO_REAR_SERVICE=new Set(['ms120-48lp','mx68','pdu-1u-nema']);
 export const STACK_FAMILY:Record<string,string>={'c9300-48p':'StackWise-480','c9300x-48hx':'StackWise-1T','c9200-48p':'StackWise-160','ex4300-48p':'Virtual Chassis (QSFP+ VC ports)'};
 /** StackPower connectors (C9300 / C9300X rear, beside the StackWise ports): power sharing across a stack. */
 export const STACKPOWER:Extra[]=[{kind:'module',x:18,y:2,w:11,h:8,fill:'#3d4a57',text:'SP1',label:'StackPower 1 (CAB-SPWR cable)'},{kind:'module',x:31,y:2,w:11,h:8,fill:'#3d4a57',text:'SP2',label:'StackPower 2 (CAB-SPWR cable)'}];
+/** C9300 front: USB mini-B console (5-pin) and USB 2.0 Type-A beside the LED block (Cisco C9300 HIG). */
+const C9300_FRONT_USB:Jack[]=[{x:-136,y:-12,w:6,h:3.5,type:'usb',conn:'USB',label:'USB mini-B console (5-pin)'},{x:-137,y:6,w:8,h:3.5,type:'usb',conn:'USB',label:'USB 2.0 Type-A (images, config)'}];
+/** Catalyst 9300 / 9300X rear panel, left to right (Cisco C9300 Hardware Installation Guide, Figure 5): USB 3.0 SSD
+    port, MGMT RJ-45, StackWise ports, PSU 1 and PSU 2, BEACON LED, RJ-45 CONSOLE, three fan modules, StackPower. */
+function c9300Rear(family:string,psuPid:string,fanPid:string):{rearJacks:Jack[];rearExtras:Extra[];rearFull:true;rearNote:string}{
+ return {rearFull:true,
+  rearJacks:[{x:-152,y:-13,w:8,h:5,type:'usb',conn:'USB',label:'USB 3.0 (SSD storage)'},{x:-153,y:0,w:10,h:8,type:'rj45',conn:'management',label:'GigabitEthernet0/0 · MGMT (RJ-45 10/100/1000)'},
+   {x:-137,y:-14,w:12,h:9,type:'qsfp',conn:'STACK',label:`Stack 1 · ${family}`,slot:'Sk1'},{x:-137,y:3,w:12,h:9,type:'qsfp',conn:'STACK',label:`Stack 2 · ${family}`,slot:'Sk2'},
+   {x:4,y:2,w:10,h:8,type:'rj45',conn:'management',label:'Console · RS-232 (RJ-45)'}],
+  rearExtras:[{kind:'psu',x:-120,y:-19,w:58,h:38,fill:'#8d969c',text:'PSU 1',label:`PSU 1 · ${psuPid}`},{kind:'psu',x:-58,y:-19,w:58,h:38,fill:'#8d969c',text:'PSU 2',label:`PSU 2 · ${psuPid}`},
+   {kind:'led',x:8,y:-12,w:3,h:3,fill:'#4f8cff',label:'BEACON'},
+   ...[1,2,3].map((n,i):Extra=>({kind:'module',x:22+i*32,y:-19,w:30,h:38,fill:'#2b3035',text:`FAN ${n}`,label:`Fan module ${n} · ${fanPid}`})),
+   {kind:'module',x:122,y:-15,w:14,h:10,fill:'#3d4a57',text:'SP1',label:'StackPower 1 (CAB-SPWR cable)'},{kind:'module',x:122,y:3,w:14,h:10,fill:'#3d4a57',text:'SP2',label:'StackPower 2 (CAB-SPWR cable)'},
+   {kind:'ground',x:144,y:-4,w:7,h:7,fill:'#b87333',text:'⏚'},{kind:'text',x:-2,y:12,w:18,h:7,text:'⊙ front-to-back',label:'Airflow: exhaust at the rear (front-to-back)'}],
+  rearNote:`Rear (Cisco C9300 HIG): USB 3.0 SSD port, MGMT, StackWise ports, two ${psuPid} PSUs, BEACON, RJ-45 console, three ${fanPid} fan modules, StackPower connectors, ground lug.`};
+}
 const stackRear=(family:string):Jack[]=>[{x:18,y:-10,w:10,h:8,type:'qsfp',conn:'STACK',label:`Stack 1 · ${family}`,slot:'Sk1'},{x:31,y:-10,w:10,h:8,type:'qsfp',conn:'STACK',label:`Stack 2 · ${family}`,slot:'Sk2'}];
 function newSpec2(m:string|undefined):PanelSpec|undefined{
  switch(m){

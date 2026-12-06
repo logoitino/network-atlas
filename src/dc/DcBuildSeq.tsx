@@ -6,7 +6,7 @@ import type {Board} from '../board.ts';
 import {CDUS} from './catalog.ts';
 import {allSlots,crahRect,rowRect,routeSlots,COLD_AISLE_M,HOT_AISLE_M,type DcHall,type DcModel,type PlacedSlot,type Pt} from './model.ts';
 
-import {buildSteps} from './buildseq.ts';
+import {alongPath,buildSteps,rollInPath,rollProgress} from './buildseq.ts';
 export {buildSteps};
 const ease=(x:number)=>x<=0?0:x>=1?1:x*x*(3-2*x);
 export function DcBuildSeq({board,model,hallId,onClose}:{board:Board;model:DcModel;hallId:string;onClose:()=>void}){
@@ -40,11 +40,8 @@ export function DcBuildSeq({board,model,hallId,onClose}:{board:Board;model:DcMod
    {hall.pdus.map((pd,i)=>{const q=ease(k(2)*1.4-i*.05),p=lerp(door,[pd.x,pd.y],q);return q>0&&<rect key={pd.id} x={p[0]} y={p[1]} width={.8} height={1.2} fill={pd.side==='A'?'#dbeafe':'#ffedd5'} stroke={pd.side==='A'?'#2563eb':'#ea580c'} strokeWidth={.04}/>;})}
    {(hall.cdus??[]).map((c,i)=>{const q=ease(k(2)*1.4-i*.05),sp=CDUS[c.model],p=lerp(door,[c.x,c.y],q);return q>0&&<rect key={c.id} x={p[0]} y={p[1]} width={(sp?.widthMm??600)/1000} height={(sp?.depthMm??1200)/1000} fill="#e0f7fa" stroke="#0891b2" strokeWidth={.04}/>;})}
    {/* 4 cabinets roll in (staggered from the door, along the aisle, then into place) */}
-   {slots.map((p,i)=>{const sp=1.5,q=Math.max(0,Math.min(1,(t-3)*(1+sp)-sp*i/Math.max(1,slots.length-1)));const r=p.rect,aisleY=p.row.facing==='south'?r.y+r.d+COLD_AISLE_M/2:r.y-COLD_AISLE_M/2;
-    // roll in along the end aisle (never through other rows): dock → end aisle → down the row's aisle → into position
-    const rw=rowRect(p.row),lane=Math.max(...hall.rows.map(x=>rowRect(x).y+rowRect(x).d))+.2,endX=rw.x-1.1-r.w/2,path:Pt[]=[[door[0]-r.w/2,door[1]],[door[0]-r.w/2,lane],[endX,lane],[endX,aisleY-r.d/2],[r.x,aisleY-r.d/2],[r.x,r.y]];
-    const seg=path.slice(1).map((q2,j)=>Math.hypot(q2[0]-path[j][0],q2[1]-path[j][1])),tot=seg.reduce((x,y)=>x+y,0)||1;let dd=ease(q)*tot,j=0;while(j<seg.length-1&&dd>seg[j]){dd-=seg[j];j++;}
-    const pos=lerp(path[j],path[j+1],seg[j]?Math.min(1,dd/seg[j]):1);if(q<=0)return null;
+   {slots.map((p,i)=>{const q=rollProgress(t,i,slots.length);const r=p.rect,aisleY=p.row.facing==='south'?r.y+r.d+COLD_AISLE_M/2:r.y-COLD_AISLE_M/2;
+    const pos=alongPath(rollInPath(hall,p),ease(q));if(q<=0)return null;
     const fill=t>=8?used(p)*Math.min(1,t-8):0;
     return <g key={p.slot.id}><rect x={pos[0]+.02} y={pos[1]} width={r.w-.04} height={r.d} fill="#334155" stroke="#0f172a" strokeWidth={.02}/>
      {q>=1&&<rect x={r.x+.02} y={p.row.facing==='south'?r.y+r.d-.06:r.y} width={r.w-.04} height={.06} fill="#94a3b8"/>}

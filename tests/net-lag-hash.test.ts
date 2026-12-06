@@ -28,3 +28,13 @@ test('many flows spread over both members (L3/L4 hash); a MAC-only policy pins o
  const M2=lab('src-dst-mac');const same:Flow[]=[0,1,2,3,4,5].map(i=>({id:'p'+i,src:'a1',dst:'b1',proto:'tcp',rateMbps:400}));
  const r2=simulateTraffic(M2.b,same);assert.equal(sp(M2).map(id=>r2.links[id].aToBMbps).filter(x=>x>0).length,1,'one MAC pair → one member');assert.ok(r2.flows.reduce((t,f)=>t+f.deliveredMbps,0)<=1000.5);
  const L4=lab();const r3=simulateTraffic(L4.b,same);assert.ok(sp(L4).map(id=>r3.links[id].aToBMbps).every(x=>x>0),'L4 ports separate the same host pair');});
+
+test('engine ping/traceroute pick the bundle member with the same policy as the traffic simulator',async()=>{
+ const {createNetRuntime}=await import('../src/net/engine.ts');const {buildCtx,lagMember}=await import('../src/net/topology.ts');
+ for(const pol of ['src-dst-ip','src-ip','dst-mac']){const L=lab(pol);const c=buildCtx(L.b);const po=c.links.find(l=>l.members&&l.members.length===2)!;const s1=c.b.devices.find(d=>d.id==='s1')!;
+  for(const [a,b] of [['a1','b1'],['a2','b3'],['a4','b2']]){const r=createNetRuntime().ping(L.b,a,'10.0.0.2'+b.slice(1),{count:2});assert.ok(r.ok,r.output.join('|'));
+   const ev=r.events.find(e=>e.device==='s1'&&e.summary.includes('echo request')&&e.cable&&po.members!.some(m=>m.cable===e.cable))!;assert.ok(ev,'request crosses the bundle');
+   const ia=c.ifs.get(a)![0],ib=c.ifs.get(b)![0];const mi=lagMember(po,s1,{srcMac:ia.mac,dstMac:ib.mac,srcIp:ia.ip!,dstIp:ib.ip!,proto:'icmp',sport:0,dport:0});
+   assert.equal(ev.cable,po.members![mi].cable,`${pol} ${a}→${b}`);}}
+ // a MAC-only policy keeps one host pair on one member for every packet; traceroute takes the same member as ping
+ const M=lab('src-dst-mac');const rt=createNetRuntime();const p1=rt.ping(M.b,'a1','10.0.0.21',{count:3}).events.filter(e=>e.device==='s1'&&/echo request/.test(e.summary)).map(e=>e.cable);assert.equal(new Set(p1).size,1);});
