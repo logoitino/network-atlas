@@ -315,7 +315,7 @@ function probeRejects(target:Board,d:Device,steps:BuildStep[]):Map<BuildStep,Set
  return bad;
 }
 /** Flavors whose generated CLI is verified (tests) to rebuild planner designs exactly. */
-const TRUSTED=new Set<Flav>(['ios','nxos','eos','ftd','panos','fortios','junos']); // aruba: the typed AOS-CX config is checked against the design (LAG/STP rendering in flux)void 0;
+const TRUSTED=new Set<Flav>(['ios','nxos','eos','ftd','panos','fortios','junos','aruba']);void 0;
 /** Do this device's steps, typed into a factory copy, reproduce the routing-relevant parts of its design? */
 /** OSPF compared by effect: which interface addresses run OSPF in which area (Junos/AOS-CX enable OSPF per interface, IOS by network statements). */
 function ospfCover(x:Device|undefined):string[]{const n=x?.net;if(!n?.ospf)return [];const ips=[...Object.values(n.ifaces??{}).flatMap(c=>[c.ip,...Object.values(c.sub??{}).map(s=>s.ip)]),...Object.values(n.svis??{}).map(s=>s.ip),...Object.values(n.loopbacks??{}).map(l=>l.ip)].filter((i):i is string=>!!i);

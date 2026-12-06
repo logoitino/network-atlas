@@ -17,11 +17,12 @@ const compress=(vs:number[])=>{const s=[...new Set(vs)].sort((a,b)=>a-b);const o
 const ifName=(d:Device,p:string)=>cliName(d,p);
 const range=(d:Device,spec:string):string[]|undefined=>{const out:string[]=[];for(const part of spec.split(',')){const m=part.match(/^(\d+\/\d+\/)(\d+)-(?:\d+\/\d+\/)?(\d+)$/);if(m){for(let i=+m[2];i<=+m[3];i++){const p=resolveIf(d,`${m[1]}${i}`);if(!p)return;out.push(p);}}else{const p=resolveIf(d,part);if(!p)return;out.push(p);}}return out;};
 export function arubaPrompt(d:Device,s:CliSession):string{const h=hostLabel(d);
- const tag:Record<string,string>={config:'config',if:'config-if','if-range':'config-if-<range>',vlan:`config-vlan-${s.vlan??''}`,svi:'config-if-vlan',router:`config-ospf-${extOf(d).ospf?.pid??1}`,acl:'config-acl-ip',dhcp:s.pool?'config-dhcp-server-pool':'config-dhcp-server',bgp:'config-bgp',loop:'config-loopback-if',line:'config-user',po:'config-lag-if'};
+ const tag:Record<string,string>={config:'config',if:'config-if','if-range':'config-if-<range>',vlan:`config-vlan-${s.vlan??''}`,svi:'config-if-vlan',router:`config-ospf-${extOf(d).ospf?.pid??1}`,acl:'config-acl-ip',dhcp:s.pool?'config-dhcp-server-pool':'config-dhcp-server',bgp:'config-bgp',loop:'config-loopback-if',line:'config-user',po:'config-lag-if',hsrp:'config-if-vrrp',mlag:'config-vsx'};
  return s.mode==='exec'||s.mode==='user'?`${h}#`:`${h}(${tag[s.mode]??s.mode})#`;}
 /** Like IOS, a global command typed inside a sub-context leaves the context and runs in global configuration. */
 export function runAruba(b:Board,d:Device,session:CliSession,raw:string,rt?:NetRuntime):CliResult{
  const r=runAruba1(b,d,session,raw,rt);
+ if(session.mode==='hsrp'&&/% Invalid input detected/.test(r.output)){const v=Number((session.port??'').split('|')[0]);const r1=runAruba1(b,d,{...session,mode:'svi',vlan:v,port:''},raw,rt);if(!/% Invalid input detected/.test(r1.output))return r1;}
  if(!['exec','user','config'].includes(session.mode)&&/% Invalid input detected/.test(r.output)){const r2=runAruba1(b,d,{...session,mode:'config',pool:undefined,port:'',ports:undefined},raw,rt);if(!/% Invalid input detected/.test(r2.output))return r2;}
  return r;}
 function runAruba1(b:Board,d:Device,session:CliSession,raw:string,rt?:NetRuntime):CliResult{
@@ -36,7 +37,7 @@ function runAruba1(b:Board,d:Device,session:CliSession,raw:string,rt?:NetRuntime
  let m:RegExpMatchArray|null;
  // ---- mode navigation
  if(line==='end')return out('',b,{mode:'exec',port:'',ports:undefined,vlan:undefined});
- if(line==='exit'){if(s.mode==='exec')return out('');if(s.mode==='dhcp'&&s.pool)return out('',b,{pool:undefined});return out('',b,{mode:s.mode==='config'?'exec':'config',port:'',ports:undefined,vlan:undefined});}
+ if(line==='exit'){if(s.mode==='exec')return out('');if(s.mode==='dhcp'&&s.pool)return out('',b,{pool:undefined});if(s.mode==='hsrp')return out('',b,{mode:'svi',vlan:Number((s.port??'').split('|')[0]),port:''});return out('',b,{mode:s.mode==='config'?'exec':'config',port:'',ports:undefined,vlan:undefined});}
  if(/^(conf|config|configure)( t| term| terminal)?$/.test(line)&&s.mode==='exec')return out('',b,{mode:'config'});
  if(line==='enable')return out('');
  // ---- show / exec commands work in every mode
@@ -44,6 +45,9 @@ function runAruba1(b:Board,d:Device,session:CliSession,raw:string,rt?:NetRuntime
  if(s.mode==='exec')return bad(line.split(' ')[0]);
  // ---- global config
  if((m=line.match(/^hostname (\S+)$/)))return edit(()=>{},{},m[1]);
+ if(line==='router vrrp enable'||line==='no router vrrp enable')return edit(n=>{(n as NetExt&{vrrpOn?:boolean}).vrrpOn=line==='router vrrp enable';deriveFhrp(n);});
+ if(line==='vsx')return edit(n=>{(n as NetExt&{vsx?:Vsx}).vsx??={};},{mode:'mlag',port:''});
+ if(line==='no vsx')return edit(n=>{delete (n as NetExt&{vsx?:Vsx}).vsx;deriveFhrp(n);});
  if((m=line.match(/^vlan ([\d,-]+)$/))){const vs=vlist(m[1]);if(!vs)return bad(m[1]);return edit(n=>{n.vlans??={};for(const v of vs)n.vlans[String(v)]??=`VLAN${String(v).padStart(4,'0')}`;},{mode:'vlan',vlan:vs[0],vlans:vs});}
  if((m=line.match(/^no vlan ([\d,-]+)$/))){const vs=vlist(m[1]);if(!vs)return bad(m[1]);return edit(n=>{for(const v of vs)delete n.vlans?.[String(v)];});}
  if((m=line.match(/^interface vlan ?(\d+)$/))){const v=+m[1];return edit(n=>{n.svis??={};n.svis[String(v)]??={};},{mode:'svi',vlan:v,port:''});}
@@ -124,12 +128,33 @@ function runAruba1(b:Board,d:Device,session:CliSession,raw:string,rt?:NetRuntime
   if(line==='loop-protect'||line==='no loop-protect')return px(x=>{(x as {loopProtect?:boolean}).loopProtect=!line.startsWith('no')||undefined;});
   if((m=line.match(/^(no )?lldp med (\S+)/)))return px(x=>{(x as {lldpMed?:boolean}).lldpMed=!m![1]||undefined;});
   return bad(line.split(' ')[0]);}
+ if(s.mode==='hsrp'){const [k,g]=(s.port??'').split('|');const grp=(n:NetExt)=>(((n.svis![k]??={}) as SviX).vrrp??={})[g]??={priority:100,preempt:true,shutdown:true};
+  if((m=line.match(/^address (\S+)(?: (primary|secondary))?$/))){if(!isIp(m[1]))return bad(m[1]);const ip=m[1];return edit(n=>{grp(n).address=ip;deriveFhrp(n);});}
+  if((m=line.match(/^priority (\d+)$/))){const v=+m[1];if(!(v>=1&&v<=254))return out(`Invalid priority ${v}. Valid range is 1-254.`);return edit(n=>{grp(n).priority=v;deriveFhrp(n);});}
+  if(line==='preempt'||line==='no preempt')return edit(n=>{grp(n).preempt=line==='preempt';deriveFhrp(n);});
+  if(line==='shutdown'||line==='no shutdown')return edit(n=>{grp(n).shutdown=line==='shutdown';deriveFhrp(n);});
+  if((m=line.match(/^timers advertise (\d+)$/))){const v=+m[1];return edit(n=>{grp(n).adv=v;});}
+  if((m=line.match(/^version (2|3)$/))){const v=+m[1];return edit(n=>{grp(n).version=v;});}
+  if(line==='exit')return out('',b,{mode:'svi',vlan:+k,port:''});
+  return bad(line.split(' ')[0]);}
+ if(s.mode==='mlag'){const vx=(n:NetExt)=>((n as NetExt&{vsx?:Vsx}).vsx??={});
+  if((m=line.match(/^inter-switch-link lag (\d+)$/))){const id=m[1];return edit(n=>{vx(n).isl=+id;deriveFhrp(n);});}
+  if((m=line.match(/^role (primary|secondary)$/))){const r=m[1] as 'primary'|'secondary';return edit(n=>{vx(n).role=r;deriveFhrp(n);});}
+  if((m=line.match(/^keepalive peer (\S+) source (\S+)(?: vrf \S+)?$/))){if(!isIp(m[1])||!isIp(m[2]))return bad(m[1]);const pr2=m[1],src=m[2];return edit(n=>{vx(n).keepalive={peer:pr2,source:src};});}
+  if((m=line.match(/^system-mac (\S+)$/))){const mac=m[1];return edit(n=>{vx(n).systemMac=mac;});}
+  if(line==='vsx-sync vsx-global'||/^vsx-sync /.test(line))return edit(n=>{vx(n).sync=true;});
+  if(line==='exit')return out('',b,{mode:'config',port:''});
+  return bad(line.split(' ')[0]);}
  if(s.mode==='svi'){const k=String(s.vlan);
   if((m=line.match(/^ip address (\S+)$/))){const c=parseCidr(m[1]);if(!c)return bad(m[1]);return edit(n=>{const x=n.svis![k]??={};x.ip=c.ip;x.mask=c.mask;n.ipRouting=true;n.vlans??={};n.vlans[k]??=`VLAN${k.padStart(4,'0')}`;});}
   if(line==='no shutdown'||line==='shutdown')return edit(n=>{const x=n.svis![k]??={};if(line==='shutdown')x.shutdown=true;else delete x.shutdown;});
   if((m=line.match(/^ip helper-address (\S+)$/)))return edit(n=>{const x=n.svis![k]??={};x.helper=[...new Set([...(x.helper??[]),m![1]])];n.helpers??={};n.helpers[`Vlan${k}`]=x.helper;});
   if((m=line.match(/^ip ospf (\d+) area (\S+)$/))){const ip=n0.svis?.[k]?.ip;if(!ip)return out('IP address must be configured before enabling OSPF.');const area=isIp(m[2])?ip2n(m[2]):+m[2];return edit(n=>{n.ospf??={pid:+m![1],networks:[]};n.ospf.networks=[...n.ospf.networks.filter(x=>x.net!==ip),{net:ip,wildcard:'0.0.0.0',area}];});}
-  if((m=line.match(/^active-gateway ip (\S+)(?: mac \S+)?$/)))return edit(n=>{const x=n.svis![k]??={};x.standby={...(x.standby??{}),[k]:{...(x.standby?.[k]??{}),ip:m![1],preempt:true}};});
+  if((m=line.match(/^active-gateway ip mac (\S+)$/))){const mac=m[1];return edit(n=>{const x=(n.svis![k]??={}) as SviX;x.ag={...(x.ag??{ip:''}),mac};deriveFhrp(n);});}
+  if((m=line.match(/^active-gateway ip (\S+)(?: mac (\S+))?$/))){if(!isIp(m[1]))return bad(m[1]);const ag=m;return edit(n=>{const x=(n.svis![k]??={}) as SviX;x.ag={ip:ag[1],...(ag[2]?{mac:ag[2]}:x.ag?.mac?{mac:x.ag.mac}:{})};deriveFhrp(n);});}
+  if(line==='no active-gateway ip')return edit(n=>{const x=(n.svis![k]??={}) as SviX;delete x.ag;deriveFhrp(n);});
+  if((m=line.match(/^vrrp (\d+) address-family ipv4$/))){const g=+m[1];if(!(g>=1&&g<=255))return bad(m[1]);return edit(n=>{const x=(n.svis![k]??={}) as SviX;x.vrrp??={};x.vrrp[String(g)]??={priority:100,preempt:true,shutdown:true};deriveFhrp(n);},{mode:'hsrp',port:`${k}|${g}`});}
+  if((m=line.match(/^no vrrp (\d+) address-family ipv4$/))){const g=m[1];return edit(n=>{const x=(n.svis![k]??={}) as SviX;delete x.vrrp?.[g];deriveFhrp(n);});}
   if((m=line.match(/^description (.+)$/)))return edit(n=>{(n.svis![k]??={}).description=m![1];});
   return bad(line.split(' ')[0]);}
  if(s.mode==='loop'){if((m=line.match(/^ip ospf (\d+) area (\S+)$/))){const ip=n0.loopbacks?.[s.port]?.ip;if(!ip)return out('IP address must be configured before enabling OSPF.');const area=isIp(m[2])?ip2n(m[2]):+m[2];return edit(n=>{n.ospf??={pid:+m![1],networks:[]};n.ospf.networks=[...n.ospf.networks.filter(x=>x.net!==ip),{net:ip,wildcard:'0.0.0.0',area}];});}
@@ -150,6 +175,8 @@ export function arubaRunning(d:Device):string{const n=extOf(d);const L:string[]=
  for(const x of n.services?.ntp?.servers??[])L.push(`ntp server ${x} iburst`);if(n.services?.ntp?.servers?.length)L.push('ntp enable');
  for(const x of n.services?.syslog?.hosts??[])L.push(`logging ${x}`);for(const c of n.services?.snmp?.communities??[])L.push(`snmp-server community ${c.name}`);
  if(n.services?.ssh?.enabled)L.push('ssh server vrf default');for(const x of n.nameServers??[])L.push(`ip dns server-address ${x}`);
+ {const vx=vsxOf(n);if(vx){L.push('vsx');if(vx.systemMac)L.push(`    system-mac ${vx.systemMac}`);if(vx.isl!==undefined)L.push(`    inter-switch-link lag ${vx.isl}`);if(vx.role)L.push(`    role ${vx.role}`);if(vx.keepalive)L.push(`    keepalive peer ${vx.keepalive.peer} source ${vx.keepalive.source}`);if(vx.sync)L.push('    vsx-sync vsx-global');}
+  const anyVrrp=Object.values(n.svis??{}).some(x=>Object.keys((x as SviX).vrrp??{}).length)||(!vx&&Object.values(n.svis??{}).some(x=>!(x as SviX).ag&&Object.values(x.standby??{}).some(g=>g.ip)));if((n as NetExt&{vrrpOn?:boolean}).vrrpOn||(anyVrrp&&(n as NetExt&{vrrpOn?:boolean}).vrrpOn!==false))L.push('router vrrp enable');}
  {const st=n.stp as {priority?:number;mode?:string}|undefined;const pv=Object.entries(n.stpVlan??{}).filter(([,p])=>p!==32768);if(st?.mode!=='none')L.push('spanning-tree');if(pv.length||st?.mode==='rapid-pvst')L.push('spanning-tree mode rpvst');if(st?.priority!==undefined&&st.priority!==32768)L.push(`spanning-tree priority ${Math.round(st.priority/4096)}`);
   const byP=new Map<number,number[]>();for(const [v,p] of pv)byP.set(p,[...(byP.get(p)??[]),+v]);for(const [p,vs] of byP)L.push(`spanning-tree vlan ${vs.sort((a,z)=>a-z).join(',')} priority ${Math.round(p/4096)}`);}
  for(const [v,nm] of Object.entries(n.vlans??{}).sort((a,z)=>+a[0]-+z[0]))L.push(`vlan ${v}`,`    name ${nm}`);if(!n.vlans?.['1'])L.splice(L.length-2*Object.keys(n.vlans??{}).length,0,'vlan 1');
@@ -163,7 +190,10 @@ export function arubaRunning(d:Device):string{const n=extOf(d);const L:string[]=
    for(const k of ['broadcast','multicast','unicast'] as const)if(x?.storm?.[k]!==undefined)L.push(`    rate-limit ${k==='unicast'?'unknown-unicast':k} ${x.storm[k]} ${(x.storm as {unit?:string}).unit??'percent'}`);}
   if(c?.channelGroup)L.push(`    lag ${c.channelGroup.id}`);const ar=c?.ip?n.ospf?.networks.find(x=>x.net===c.ip||(isIp(x.wildcard)&&inSubnet(c.ip!,x.net,maskToWild(x.wildcard)))):undefined;if(ar)L.push(`    ip ospf ${n.ospf!.pid} area ${[24,16,8,0].map(sh=>Math.floor(ar.area/2**sh)%256).join('.')}`);}
  for(const [k,lb] of Object.entries(n.loopbacks??{}))if(lb.ip){L.push(`interface loopback ${k.replace(/\D/g,'')}`,`    ip address ${lb.ip}/${mask2len(lb.mask)}`);const ar=n.ospf?.networks.find(y=>y.net===lb.ip||(isIp(y.wildcard)&&inSubnet(lb.ip,y.net,maskToWild(y.wildcard))));if(ar)L.push(`    ip ospf ${n.ospf!.pid} area ${[24,16,8,0].map(sh=>Math.floor(ar.area/2**sh)%256).join('.')}`);}
- for(const [v,x] of Object.entries(n.svis??{}).sort((a,z)=>+a[0]-+z[0])){L.push(`interface vlan ${v}`);if(x.description)L.push(`    description ${x.description}`);if(x.ip)L.push(`    ip address ${x.ip}/${mask2len(x.mask!)}`);for(const g of Object.values(x.standby??{}))if(g.ip)L.push(`    active-gateway ip ${g.ip} mac 00:00:5e:00:01:${String(v).padStart(2,'0').slice(-2)}`);for(const h of x.helper??n.helpers?.[`Vlan${v}`]??[])L.push(`    ip helper-address ${h}`);{const ax=x as {aclIn?:string};if(ax.aclIn)L.push(`    apply access-list ip ${ax.aclIn} in`);}const ar=x.ip?n.ospf?.networks.find(y=>y.net===x.ip||(isIp(y.wildcard)&&inSubnet(x.ip!,y.net,maskToWild(y.wildcard)))):undefined;if(ar)L.push(`    ip ospf ${n.ospf!.pid} area ${[24,16,8,0].map(sh=>Math.floor(ar.area/2**sh)%256).join('.')}`);if(x.shutdown)L.push('    shutdown');}
+ for(const [v,x] of Object.entries(n.svis??{}).sort((a,z)=>+a[0]-+z[0])){L.push(`interface vlan ${v}`);if(x.description)L.push(`    description ${x.description}`);if(x.ip)L.push(`    ip address ${x.ip}/${mask2len(x.mask!)}`);const F:string[]=[];{const sx=x as SviX;const legacy=!sx.ag&&!sx.vrrp?Object.values(x.standby??{}).find(g=>g.ip):undefined;
+  if(sx.ag?.ip){F.push(`    active-gateway ip mac ${sx.ag.mac??agMac(v)}`,`    active-gateway ip ${sx.ag.ip}`);}
+  for(const [g,r] of Object.entries(sx.vrrp??{}).sort((a2,z2)=>+a2[0]-+z2[0])){F.push(`    vrrp ${g} address-family ipv4`);if(r.address)F.push(`        address ${r.address} primary`);if(r.priority!==100)F.push(`        priority ${r.priority}`);if(!r.preempt)F.push('        no preempt');if(r.adv)F.push(`        timers advertise ${r.adv}`);if(r.version)F.push(`        version ${r.version}`);F.push(r.shutdown?'        shutdown':'        no shutdown');}
+  if(legacy){if(vsxOf(n)){F.push(`    active-gateway ip mac ${agMac(v)}`,`    active-gateway ip ${legacy.ip}`);}else{F.push(`    vrrp ${v} address-family ipv4`,`        address ${legacy.ip} primary`,...((legacy.priority??100)!==100?[`        priority ${legacy.priority}`]:[]),...(legacy.preempt===false?['        no preempt']:[]),'        no shutdown');}}}for(const h of x.helper??n.helpers?.[`Vlan${v}`]??[])L.push(`    ip helper-address ${h}`);{const ax=x as {aclIn?:string};if(ax.aclIn)L.push(`    apply access-list ip ${ax.aclIn} in`);}const ar=x.ip?n.ospf?.networks.find(y=>y.net===x.ip||(isIp(y.wildcard)&&inSubnet(x.ip!,y.net,maskToWild(y.wildcard)))):undefined;if(ar)L.push(`    ip ospf ${n.ospf!.pid} area ${[24,16,8,0].map(sh=>Math.floor(ar.area/2**sh)%256).join('.')}`);if(x.shutdown)L.push('    shutdown');L.push(...F);}
  for(const r of n.routes??[])L.push(`ip route ${r.prefix}/${mask2len(r.mask)} ${r.nextHop}`);
  if(n.dhcpPools?.length){L.push('dhcp-server vrf default');for(const p of n.dhcpPools){const ex=new Set(p.excluded??[]);const hosts=2**(32-mask2len(p.mask));let lo='',hi='';for(let x=ip2n(p.network)+1;x<ip2n(p.network)+hosts-1;x++){const ip=n2ip(x);if(!ex.has(ip)){if(!lo)lo=ip;hi=ip;}}
   L.push(`    pool ${p.name}`,`        range ${lo} ${hi} prefix-len ${mask2len(p.mask)}`,...(p.gateway?[`        default-router ${p.gateway}`]:[]),...(p.dns?[`        dns-server ${p.dns}`]:[]),'        exit');}L.push('    authoritative','    enable');}
@@ -206,3 +236,17 @@ function arubaShow(b:Board,d:Device,line:string,rt?:NetRuntime):string|CliResult
  return undefined;}
 const compressIfs=(ifs:string[])=>ifs.join(', ').slice(0,60);
 const shortIfAruba=(d:Device,n:string)=>{const p=resolveIf(d,n);return p?cliName(d,p):n.replace(/^Vlan/,'vlan');};
+
+type VrrpG={address?:string;priority:number;preempt:boolean;shutdown:boolean;adv?:number;version?:number};
+type SviX={ag?:{ip:string;mac?:string};vrrp?:Record<string,VrrpG>;standby?:Record<string,{ip?:string;priority?:number;preempt?:boolean;proto?:'hsrp'|'vrrp'}>};
+type Vsx={isl?:number;role?:'primary'|'secondary';keepalive?:{peer:string;source:string};systemMac?:string;sync?:boolean};
+const vsxOf=(n:NetExt)=>(n as NetExt&{vsx?:Vsx}).vsx;
+const agMac=(v:string|number)=>`00:00:5e:00:01:${(Number(v)%256).toString(16).padStart(2,'0')}`;
+/** First-hop redundancy the engine runs, derived from the AOS-CX objects:
+    VRRP groups (need `router vrrp enable` and `no shutdown`) keep their priority/preempt;
+    active-gateway answers for the VIP — with VSX both peers are active (primary carries the higher priority), standalone it is the owner. */
+function deriveFhrp(n:NetExt){const vx=vsxOf(n);const on=(n as NetExt&{vrrpOn?:boolean}).vrrpOn===true;
+ for(const x of Object.values(n.svis??{}) as SviX[]){if(!x.vrrp&&!x.ag)continue;const sb:NonNullable<SviX['standby']>={};
+  for(const [g,r] of Object.entries(x.vrrp??{}))if(on&&!r.shutdown&&r.address)sb[g]={ip:r.address,priority:r.priority,preempt:r.preempt,proto:'vrrp'};
+  if(x.ag?.ip)sb.ag={ip:x.ag.ip,priority:vx?.role==='secondary'?100:110,preempt:true,proto:'vrrp'};
+  if(Object.keys(sb).length)x.standby=sb;else delete x.standby;}}

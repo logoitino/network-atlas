@@ -4,14 +4,14 @@
    airflow mismatch). Pure: the topology builder applies the verdicts to its links. */
 import type {Board,Cable,Device} from '../board.ts';
 import {at} from '../board.ts';
-import {fanBays,psuBays} from '../hardware.ts';
+import {fanBays,psuBays,scopeMemo} from '../hardware.ts';
 import {SPECS} from '../specs/data.ts';
 import {portMaxRate} from '../portTelemetry.ts';
 import type {DeviceSpec} from '../specs/types.ts';
 import * as budget from '../path/budget.ts';
 import * as dcim from '../dc/dcim.ts';
 
-export type PhysKind='fec'|'speed'|'duplex'|'optical'|'flap'|'copper'|'poe-cycle'|'thermal'|'airflow';
+export type PhysKind='fec'|'speed'|'duplex'|'optical'|'flap'|'copper'|'poe-cycle'|'thermal'|'airflow'|'power';
 export type PhysIssue={kind:PhysKind;severity:'error'|'warning';device:string;port?:string;peer?:string;cable?:string;title:string;detail:string;log:string;
  /** link verdict */down?:boolean;errDisabled?:boolean;/** share of line rate that survives (CRC retransmits, collisions, throttling) */eff?:number;crcPerMin?:number};
 type End={dev:Device;port:string};
@@ -66,7 +66,8 @@ export type Thermal={inletC:number;fanPct:number;asicC:number;maxInletC:number;s
 const specOf=(d:Device):DeviceSpec|undefined=>{try{return (SPECS as Record<string,DeviceSpec>)[String(d.reference??d.modelKey??'')];}catch{return undefined;}};
 const thermCache=new WeakMap<Board,Map<string,Thermal>>();
 /** Inlet temperature: per-device override → DCIM device reading (data-centre sites) → board ambient (+8 °C when its airflow fights the rack). */
-export function thermals(b:Board):Map<string,Thermal>{let m=thermCache.get(b);if(m)return m;m=new Map();
+export function thermals(b:Board):Map<string,Thermal>{return scopeMemo(b,'net:thermals',()=>thermalsRaw(b));} /* per-scope: in-place edits between calls are always seen */
+function thermalsRaw(b:Board):Map<string,Thermal>{const m=new Map<string,Thermal>();
  const amb=(b as unknown as {ambientC?:number}).ambientC??24;const dc=new Map<string,dcim.DeviceReading>();
  for(const s of new Set(b.devices.map(d=>d.site).filter(Boolean) as string[])){const site=b.sites?.find(x=>x.id===s);if(!site||site.kind!=='datacenter')continue;
   try{const t=dcim.dcimTelemetry(b,site,{t:14*3600});for(const r of t.racks)for(const d of r.devices)dc.set(d.id,d);}catch{/* optional */}}
@@ -99,3 +100,13 @@ export function discoveryOn(proto:'lldp'|'cdp',d:Device,p:string,peer:Device,pee
  if(proto==='cdp')return n(d).cdpRun!==false&&n(peer).cdpRun!==false&&i(d,p).cdp!==false&&i(peer,peerPort).cdp!==false;
  const on=(x:Device,q:string,dir:'tx'|'rx')=>{const l=i(x,q).lldp;return n(x).lldpRun!==false&&n(x).lldp!==false&&l!==false&&!(typeof l==='object'&&l[dir]===false);};
  return on(d,p,'rx')&&on(peer,peerPort,'tx');}
+
+/** Power budget: a device whose working PSUs together deliver less than its draw cannot stay up (it boots into a power
+    deny / reboot loop); a redundant pair that lost one PSU but still covers the draw keeps running with an alarm. */
+export function powerIssues(b:Board):PhysIssue[]{const out:PhysIssue[]=[];
+ for(const d of b.devices){if(!d.power||d.kind==='patch')continue;let bays:ReturnType<typeof psuBays>=[];try{bays=psuBays(d);}catch{bays=[];}const inst=bays.filter(x=>x.installed&&!x.blank);if(!inst.length)continue;
+  const ok=inst.filter(x=>x.ok),cap=ok.reduce((t,x)=>t+(x.ratingW||0),0);const pw=(specOf(d) as {powerW?:{typical?:number;max?:number}}|undefined)?.powerW;const draw=pw?.typical??(pw?.max?Math.round(pw.max*0.6):undefined);
+  if(!ok.length||draw===undefined||cap<=0)continue;
+  if(cap<draw)out.push({kind:'power',severity:'error',device:d.id,title:`${d.name} has too little PSU capacity`,detail:`Working PSUs deliver ${cap} W but the device draws about ${draw} W: it cannot boot fully (power-deny / reboot loop).`,down:true,log:`%PLATFORM_ENV-1-PWR_INSUFFICIENT: available power ${cap} W below required ${draw} W`});
+  else if(ok.length<inst.length&&cap<draw*1.0+1)out.push({kind:'power',severity:'warning',device:d.id,title:`${d.name} lost PSU redundancy`,detail:`${inst.length-ok.length} PSU(s) failed or unfed; the remaining ${cap} W just covers the ${draw} W draw — another failure takes it down.`,log:`%PLATFORM_ENV-1-PWR_REDUNDANCY_LOST: PSU redundancy lost`});}
+ return out;}

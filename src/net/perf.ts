@@ -14,7 +14,7 @@ import {limitsOf} from './limits.ts';
 
 
 export type PerfFactor='under investigation'|'unreachable'|'link speed'|'oversubscription'|'buffer (microbursts)'|'Wi-Fi airtime'|'firewall throughput'|'NAT/firewall sessions'|'TCP window (bandwidth-delay product)'|'MTU / fragmentation'|'PMTUD black hole'|'link errors'|'none';
-export type PerfFlow={id:string;src:string;dst:string;app?:string;throughputMbps:number;offeredMbps:number;latencyMs:number;rttMs:number;jitterMs:number;lossPct:number;limit:{factor:PerfFactor;detail:string};suggestions:string[]};
+export type PerfFlow={/** cold caches: ARP resolutions on the path and the extra time to the first delivered packet (IOS routers drop the packet that triggers ARP; a lost TCP SYN waits the 1 s initial RTO) */coldStart:{arps:number;droppedAtRouters:number;firstPacketMs:number};id:string;src:string;dst:string;app?:string;throughputMbps:number;offeredMbps:number;latencyMs:number;rttMs:number;jitterMs:number;lossPct:number;limit:{factor:PerfFactor;detail:string};suggestions:string[]};
 export type PerfReport={flows:PerfFlow[];summary:{flows:number;limited:Record<string,number>;worst?:{id:string;factor:PerfFactor;throughputMbps:number}};notes:string[]};
 
 const specOf=(d:Device):DeviceSpec|undefined=>{try{return (SPECS as Record<string,DeviceSpec>)[String(d.reference??d.modelKey??'')];}catch{return undefined;}};
@@ -26,7 +26,7 @@ export function performanceReport(b:Board,flows0?:Flow[]):PerfReport{
  const flows=flows0??defaultFlows(b),tr=simulateTraffic(b,flows),c=buildCtx(b),notes:string[]=[];const dv=(id:string)=>b.devices.find(d=>d.id===id)!;
  const out:PerfFlow[]=tr.flows.map((r:FlowResult,i)=>{const f=flows[i];const sugg:string[]=[];
   const base={id:f.id,src:f.src,dst:f.dst,...(f.app?{app:f.app}:{}),offeredMbps:f.rateMbps};
-  if(!r.ok)return {...base,throughputMbps:0,latencyMs:0,rttMs:0,jitterMs:0,lossPct:100,limit:{factor:'unreachable' as PerfFactor,detail:r.reason??'no path'},suggestions:['Fix reachability first (Network Doctor / traceroute).']};
+  if(!r.ok)return {...base,coldStart:{arps:0,droppedAtRouters:0,firstPacketMs:0},throughputMbps:0,latencyMs:0,rttMs:0,jitterMs:0,lossPct:100,limit:{factor:'unreachable' as PerfFactor,detail:r.reason??'no path'},suggestions:['Fix reachability first (Network Doctor / traceroute).']};
   const devs=r.path.map(h=>dv(h.device)).filter(Boolean);const wifi=r.path.some(h=>/^(WLAN|SSID:)/.test(h.inPort??'')||/^(WLAN|SSID:)/.test(h.outPort??''));
   const inet=devs.some(isInet);let thr=r.deliveredMbps,lat=r.latencyMs,jit=r.jitterMs,loss=r.lossPct;let factor:PerfFactor='none',detail='';
   const set=(f2:PerfFactor,d:string,cap?:number)=>{if(cap!==undefined&&cap<thr){thr=cap;factor=f2;detail=d;}else if(cap===undefined&&factor==='none'){factor=f2;detail=d;}};
@@ -65,7 +65,8 @@ export function performanceReport(b:Board,flows0?:Flow[]):PerfReport{
   // a hidden (mystery) fault on this path: report what is observed, never the cause or its remedy
   {const hf=faultsOf(b).find(x=>x.hidden&&(devs.some(d=>d.id===x.target.device)||r.path.some(h=>h.cable===x.target.cable)));
    if(hf&&['buffer (microbursts)','PMTUD black hole','NAT/firewall sessions','Wi-Fi airtime','link errors'].includes(factor)){factor='under investigation';detail=symptomOf(b,hf);sugg.length=0;sugg.push('Gather evidence: interface counters, logs and a traceroute along this path.');}}
-  return {...base,throughputMbps:r3(Math.max(0,thr)),latencyMs:r3(lat),rttMs:r3(rtt),jitterMs:r3(jit),lossPct:r3(Math.min(100,loss)),limit:{factor,detail},suggestions:[...new Set(sugg)]};});
+  const routers=r.hops,arps=routers+1,cold=routers>0?(f.proto==='tcp'?1000:0)+rtt*(f.proto==='tcp'?1.5:1):rtt*0.5+0.5;
+  return {...base,coldStart:{arps,droppedAtRouters:routers,firstPacketMs:r3(cold)},throughputMbps:r3(Math.max(0,thr)),latencyMs:r3(lat),rttMs:r3(rtt),jitterMs:r3(jit),lossPct:r3(Math.min(100,loss)),limit:{factor,detail},suggestions:[...new Set(sugg)]};});
  const limited:Record<string,number>={};for(const f of out)limited[f.limit.factor]=(limited[f.limit.factor]??0)+1;
  const worst=[...out].filter(f=>f.offeredMbps>0).sort((x,y)=>x.throughputMbps/x.offeredMbps-y.throughputMbps/y.offeredMbps)[0];
  if(faultsOf(b).some(f=>f.cause==='ecmp-polarization'&&f.hidden)){const loads=Object.values(tr.links).map(l=>l.util).filter(u=>u>0);if(loads.length)notes.push(`Uneven utilisation across equal-cost links: busiest ${Math.round(Math.max(...loads)*100)} %, quietest ${Math.round(Math.min(...loads)*100)} %.`);}

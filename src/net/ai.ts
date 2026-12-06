@@ -9,6 +9,7 @@ import {portMaxRate} from '../portTelemetry.ts';
 import {physicalPortForSlot} from '../physicalPorts.ts';
 import {buildCtx,ifName,ecmpRoutes} from './topology.ts';
 import {cliPortName} from '../cli/common.ts';
+import {specFor} from '../specs/index.ts';
 import {faultOn} from './faults.ts';
 import {simulateTraffic,type Flow,type TrafficResult} from './traffic.ts';
 
@@ -66,7 +67,7 @@ export function aiJob(b:Board,o:AiJobOpts):AiJobResult{
  const pairsFor=(shift:number)=>{const f:{flow:Flow;host:Device;rail:number;mbps:number}[]=[];doms.forEach((d,i)=>{const nx=doms[(i+shift)%K];d.forEach((h,j)=>{const peer=nx[j%nx.length];if(peer.id===h.id)return;rails(h).forEach((r,ri)=>f.push({flow:{id:`${h.name}>${peer.name}#${ri}` /* names, not generated ids: ECMP hashing is identical every time the pod is built */,src:h.id,dst:peer.id,proto:'udp',dport:4791,rateMbps:1,label:'RoCEv2'},host:h,rail:ri,mbps:r.mbps}));});});return f;};
  const plans=pattern==='ring'?[{name:`ring all-reduce across ${K} domains`,f:pairsFor(1),dataMb:2*(K-1)/K*S/Math.max(1,doms[0].length)}]
   :Array.from({length:Math.max(1,Math.ceil(Math.log2(K)))},(_,k)=>({name:`tree step ${k+1} (distance ${2**k})`,f:pairsFor(2**k),dataMb:2*S/Math.max(1,doms[0].length)/Math.max(1,Math.ceil(Math.log2(K)))}));
- let pauses=0,marks=0,drops=0,lossless=true,fabricLoad=0,total=nvMs;let worst:{util:number;cable?:string;detail:string;kind:'nic'|'fabric'}={util:0,detail:'host NIC line rate',kind:'nic'};
+ const headroomNotes=new Set<string>();let pauses=0,marks=0,drops=0,lossless=true,fabricLoad=0,total=nvMs;let worst:{util:number;cable?:string;detail:string;kind:'nic'|'fabric'}={util:0,detail:'host NIC line rate',kind:'nic'};
  const hostIds=new Set(hosts.map(h=>h.id));
  const unrouted:string[]=[];let offeredX=0;
  for(const st0 of plans){const tr0=simulateTraffic(b,st0.f.map(x=>x.flow));
@@ -103,7 +104,13 @@ export function aiJob(b:Board,o:AiJobOpts):AiJobResult{
    const tx=b.devices.find(d=>d.id===from)!,cb=b.cables.find(x=>x.id===cab)!,rx=b.devices.find(d=>d.id===(cb.a.device===from?cb.b.device:cb.a.device))!;
    const ecn=ecnOn(rx)||ecnOn(tx),excessPkts=(offered.get(k)!-cap(cab))*1e6/8/4096/1000; // excess 4 KB packets per ms
    const upstream=fl.reduce((t,fi)=>t+hopsOf[fi].findIndex(h=>h.key===k)+1,0)/fl.length; // pause frames hop back toward the senders
-   if(e2e){pauses+=Math.round(excessPkts*(ecn?0.3:1)*upstream);if(ecn)marks+=Math.round(excessPkts*20);}
+   // PFC headroom: after sending PAUSE the receiver must still absorb what is in flight on the cable and in the sender's pipeline
+   // (≈ 2 × cable delay × rate + 2 MTU + response time); a long 400/800G link can need more than the port's buffer share → drops despite PFC
+   let headroomShort=false;if(e2e){const len=(cb as {lengthM?:number}).lengthM??3; /* fabric DAC/AOC/fibre run length (default rack-scale 3 m) */const gbps=cap(cab)/1000;
+    const needKB=(gbps*1e9*2*len*5e-9/8+2*9216+gbps*1e9*1e-6/8)/1024;const sp=specFor(rx) as {bufferMB?:number}|undefined;const nports=Math.max(8,ports(rx).length);const haveKB=sp?.bufferMB?sp.bufferMB*1024*0.2/nports:Infinity; /* ~20 % of the shared buffer reserved as headroom, split across ports */
+    if(needKB>haveKB){headroomShort=true;headroomNotes.add(`${rx.name}: PFC headroom ${Math.round(needKB)} KB needed for a ${Math.round(len)} m ${gbps}G link but only ~${Math.round(haveKB)} KB per priority available — pauses arrive too late and packets drop`);}}
+   if(e2e&&headroomShort){drops+=Math.round(excessPkts*50);pauses+=Math.round(excessPkts*upstream);lossless=false;}
+   else if(e2e){pauses+=Math.round(excessPkts*(ecn?0.3:1)*upstream);if(ecn)marks+=Math.round(excessPkts*20);}
    else{lossless=false;drops+=Math.round(excessPkts*1000);{const loss=(u-1)/u;goodput=Math.min(goodput,1/(1+4*loss));} /* go-back-N: every lost packet re-sends the window behind it */if(ecn)marks+=Math.round(excessPkts*20);}}
   // each rail flow runs at its line rate divided by the worst oversubscription on its path; the collective waits for the slowest host
   const hostRate=new Map<string,number>();st.f.forEach((x,fi)=>{const m=Math.max(1,...hopsOf[fi].map(h=>flowUtil(fi,h.key)));hostRate.set(x.host.id,(hostRate.get(x.host.id)??0)+x.mbps/m);});
@@ -111,6 +118,7 @@ export function aiJob(b:Board,o:AiJobOpts):AiJobResult{
   if(worst.util<=1)worst={util:worst.util,cable:worst.cable,kind:'nic',detail:`host NICs (${Math.round(Math.min(...hosts.map(nicMbps))/1000)}G per host) — the fabric has headroom (${Math.round(worst.util*100)} % peak)`};
   const ms=st.dataMb/Math.max(1,rate)*1000;steps.push({name:st.name,ms:r3(ms)});total+=ms;}
  if(worst.detail.includes('%PAUSE%'))worst.detail=worst.detail.replace('%PAUSE%',lossless?', excess held back by PFC pauses':', excess dropped');
+ for(const h of headroomNotes)notes.push(h);
  if(unrouted.length)notes.push(`${unrouted.length} host pair${unrouted.length>1?'s':''} lost a rail (BGP withdrew the path); traffic rehashed onto the remaining rails.`);
  if(!lossless)notes.push('A congested hop has no PFC on the RoCE priority: packets drop and RoCE go-back-N retransmits collapse goodput. Enable PFC (priority 3) on every switch hop and on the host NICs (mlnx_qos).');
  else if(pauses){const fmt=(n:number)=>n>=1e6?`${(n/1e6).toFixed(1)} M`:n>=1e3?`${Math.round(n/1e3)} k`:String(n);

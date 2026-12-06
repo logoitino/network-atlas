@@ -1164,3 +1164,21 @@ svg.builder-diagram.is-panning{overflow:visible}
 svg.builder-diagram.is-panning{background:transparent!important}
 .dnd-swap-note{margin:4px 0;color:#92400e}
 .dnd-swap button{color:#0f172a}.dnd-swap button.danger{color:#9f1239}.dnd-swap footer button{color:#fff}
+/* Panel presence (src/motion/Presence): spring in, quick ease out; individual translate/scale compose with each panel's own transform */
+.atlas-presence.is-in>*{animation:atlas-panel-in .38s var(--atlas-spring-snappy,cubic-bezier(.2,.9,.3,1.1)) both}
+.atlas-presence.is-out>*{animation:atlas-panel-out .2s cubic-bezier(.4,0,1,1) both;pointer-events:none}
+@keyframes atlas-panel-in{from{opacity:0;translate:0 14px;scale:.985}to{opacity:1;translate:0 0;scale:1}}
+@keyframes atlas-panel-out{from{opacity:1;translate:0 0}to{opacity:0;translate:0 10px}}
+.teach-toast,.wv-card,.wv-callout{animation:atlas-panel-in .34s var(--atlas-spring-snappy,cubic-bezier(.2,.9,.3,1.1)) both}
+.wv-toast{animation:atlas-toast-in .3s var(--atlas-spring-settle,cubic-bezier(.2,.9,.3,1.2)) both}
+@keyframes atlas-toast-in{from{opacity:0;translate:0 12px}to{opacity:1;translate:0 0}}
+@media (prefers-reduced-motion:reduce){.atlas-presence>*,.teach-toast,.wv-card,.wv-callout,.wv-toast{animation:none!important}}
+/* Optics tray + carried optic + bench drag/module art */
+.dnd-optics-tray{position:absolute;z-index:9;top:10px;left:70px;display:flex;align-items:center;gap:6px;padding:6px 8px;border-radius:10px;background:#fff;border:1px solid #cbd5e1;box-shadow:0 10px 24px rgba(15,23,42,.16);font-size:11px;color:#0f172a;will-change:transform;animation:atlas-panel-in .3s var(--atlas-spring-snappy,ease-out) both}
+.dnd-optics-tray button{display:flex;flex-direction:column;align-items:center;gap:1px;border:1px solid #e2e8f0;border-radius:7px;background:#f8fafc;padding:3px 5px;cursor:grab;color:#0f172a;touch-action:none}
+.dnd-optics-tray button:active{cursor:grabbing}.dnd-optics-tray button.close{flex-direction:row;font-size:15px;padding:2px 8px;cursor:pointer}
+.dnd-optic-ghost{position:absolute;z-index:12;pointer-events:none;transform:translate(-90%,-50%);filter:drop-shadow(0 6px 6px rgba(15,23,42,.35));will-change:transform}
+.dnd-swap-art .dnd-swap-part.draggable{cursor:grab}.dnd-swap-art .dnd-swap-part.draggable:active{cursor:grabbing}
+.dnd-swap-art .cap.hint{fill:#0e8f6a;font-weight:700}
+.dnd-swap-art .part-module{fill:#334155}.dnd-swap-art .cage{fill:#0f172a;stroke:#94a3b8;stroke-width:.6}.dnd-swap-art .latch-ejector{fill:#f97316;stroke:#9a3412}
+@media (prefers-reduced-motion:reduce){.dnd-optics-tray{animation:none}}

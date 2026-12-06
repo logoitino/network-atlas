@@ -14,7 +14,8 @@ let LANES=new Map<string,Map<string,string[]>>();
 /** device|head port → breakout leg rate (Gb/s) of the cable fitted there */
 let LANE_RATE=new Map<string,number>();
 const laneCache=new WeakMap<Board,Map<string,Map<string,string[]>>>();
-export function breakoutLanes(b:Board):Map<string,Map<string,string[]>>{let m=laneCache.get(b);if(m)return m;m=new Map();
+export function breakoutLanes(b:Board):Map<string,Map<string,string[]>>{return scopeMemo(b,'net:lanes',()=>breakoutLanesRaw(b));}
+function breakoutLanesRaw(b:Board):Map<string,Map<string,string[]>>{const m=new Map<string,Map<string,string[]>>();
  for(const c of b.cables){const bo=c.type?BREAKOUT[c.type]:undefined;if(!bo)continue;const h=breakoutHead(b,c);if(!h)continue;let dm=m.get(h.device);if(!dm)m.set(h.device,dm=new Map());
   dm.set(h.port,Array.from({length:bo.legs},(_,i)=>`${h.port}/${i+1}`));LANE_RATE.set(h.device+'|'+h.port,bo.legRate);}
  laneCache.set(b,m);return m;}
@@ -31,7 +32,7 @@ import type {PduKind,RouteEntry,SimEvent,StpPortRole,StpResult} from './types.ts
 import {isIp,ip2n,n2ip,netOf,sameNet,wildcardMatch,maskLen,defaultMask} from './ip.ts';
 import {headers,type Pdu} from './pdu.ts';
 import {limitsOf,poePlan,copperCap,specVersion,type PoeGrant} from './limits.ts';
-import {linkPhys,copperLength as physCopper,thermalIssues,type PhysIssue} from './phys.ts';
+import {linkPhys,copperLength as physCopper,thermalIssues,powerIssues,type PhysIssue} from './phys.ts';
 import {faultOn,faultsOf} from './faults.ts';
 import {specFor} from '../specs/index.ts';
 import {rssiAt,wallsOf} from '../world/infra.ts';
@@ -224,7 +225,7 @@ function buildLinks(b:Board){
    l.reason=udld?'err-disabled by UDLD: unidirectional link detected (the far end never echoes our probes).':'Unidirectional link: one fibre strand is broken, so frames only cross one way (the port may still show up/up; enable UDLD).';if(udld){errDisPhys.add(pk(l.a.dev.id,l.a.port));}continue;}
   for(const x of linkPhys(b,l.a,l.b,cb,l.speed,flapDetect)){physOut.push(x);if(x.down){l.up=false;l.reason=x.title+(x.errDisabled?' (err-disabled)':'')+'.';if(x.errDisabled)errDisPhys.add(pk(x.device,x.port!));}else if(x.eff!==undefined){l.eff=(l.eff??1)*x.eff;l.reason=`${l.reason} ${x.title}.`;}}}
  // thermal: shutdown takes the device's links down, throttling halves their forwarding rate
- for(const x of thermalIssues(b)){physOut.push(x);for(const l of links){if(l.a.dev.id!==x.device&&l.b.dev.id!==x.device)continue;if(x.down&&l.up){l.up=false;l.reason=x.title+'.';}else if(x.eff!==undefined&&l.up){l.eff=(l.eff??1)*x.eff;}}}
+ for(const x of [...thermalIssues(b),...powerIssues(b)]){physOut.push(x);for(const l of links){if(l.a.dev.id!==x.device&&l.b.dev.id!==x.device)continue;if(x.down&&l.up){l.up=false;l.reason=x.title+'.';}else if(x.eff!==undefined&&l.up){l.eff=(l.eff??1)*x.eff;}}}
  // PoE: class vs port standard and budget; an unpowered PD has no link, a reduced one runs degraded
  const linkAt0=new Map<string,Link>();for(const l of links){linkAt0.set(l.a.dev.id+'|'+l.a.port,l);linkAt0.set(l.b.dev.id+'|'+l.b.port,l);}
  const upEnd=new Map<string,Ep>();for(const l of links)if(l.up){upEnd.set(l.a.dev.id+'|'+l.a.port,l.b);upEnd.set(l.b.dev.id+'|'+l.b.port,l.a);}
