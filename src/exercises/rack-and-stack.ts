@@ -31,7 +31,7 @@ export const exercise:Exercise={
  ],[],[{id:R,name:'Rack 1',units:42}]),
  tasks:[...PLAN.map(mountTask),
   {id:'power',title:'Power on SW1, SRV1 and SRV2',why:'Both PSUs of each device plug into the rack\'s A and B PDUs.',
-   check:({board:b})=>problems(['sw1','srv1','srv2'].map(id=>!D(b,id)?.power&&`${D(b,id)?.name} is off.`)),hint:'Select each device and press its power button.',
+   check:({board:b})=>problems(['sw1','srv1','srv2'].map(id=>!D(b,id)?.power&&`${D(b,id)?.name} is off.`)),hint:'Select each device → Physical → Power on.',
    solution:[{device:'sw1',mode:'ui',lines:['Power on SW1, SRV1 and SRV2']}],focus:{device:'sw1'}},
  ],
  debrief:'A clean elevation: passive panel on top, switch under it, servers lower with a gap — every device at a known U.',

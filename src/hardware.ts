@@ -1,11 +1,11 @@
 import {MODULE_BAYS,bayCard} from './panels.ts';
 import {cableLength as routeLength} from './path/lengths.ts';
-import {psuSpec} from './psuSpec.ts';
+import {psuSpec,psuSpec as psuSpecOf,defaultPsuPid} from './psuSpec.ts';
 import type {Board,Cable,Device,Endpoint,Kind} from './board.ts';
 import {at} from './board.ts';
 import {cableLabel,inspectCableCompatibility,portOptic} from './cabling.ts';
 import {endpointConnectorText,physicalPortForSlot,portSupportsSfp28Dac} from './physicalPorts.ts';
-import {FIXED_PSU,PSU_PID,powerProfile} from './power.ts';
+import {FIXED_PSU,powerProfile} from './power.ts';
 import {panelSpec,modSig} from './panels.ts';
 import {moduleOfPort,moduleInstalled} from './anatomy.ts';
 import {QSFP_OPTICS,QSFP_OPTIC_KEYS,isCageClass,isQsfpOptic,opticFitsCage,type QsfpOptic,SFP_OPTICS,cableFibre,opticReachOn,opticSpec,CAGE_RATE,isSfpOptic} from './optics.ts';
@@ -50,12 +50,15 @@ let renderScope:Scope|null=null;
 export function useBoardForRender(b:Board){if(!renderScope||renderScope.b!==b)renderScope={b,links:new Map(),psus:new WeakMap()};}
 const active=(b:Board):Scope|null=>scope&&scope.b===b?scope:renderScope&&renderScope.b===b?renderScope:null;
 export function psuBays(d:Device):PsuBay[]{const sc=scope??renderScope;if(sc){const h=sc.psus.get(d);if(h)return h;const v=psuBaysRaw(d);sc.psus.set(d,v);return v;}return psuBaysRaw(d);}
+/** Whether a stored PSU part number belongs to this model's family (its spec PID or one of its airflow variants). */
+function psuFamilyOk(d:Device,pid?:string):boolean{if(!pid)return false;const s=psuSpecOf(d);if(!s||s.pid==='generic')return true;return pid===s.pid||s.airflow.some(a=>a.pid===pid);}
 function psuBaysRaw(d:Device):PsuBay[]{
  // A model with one fixed PSU (or an external adapter) has that many bays; legacy saves with d.psus keep two.
  const p=powerProfile(d),key=d.modelKey??(d.kind==='firewall'&&!d.reference?'fpr-1140':'');let n=p.feed==='busbar'||p.feed==='adapter'||p.feed==='poe'||(FIXED_PSU.has(key)&&!d.psus)?0:hasDualPsu(d.kind)?Math.max(p.psuCount>=1?p.psuCount:2,1):p.psuCount;if(d.psus&&n<2&&hasDualPsu(d.kind))n=2;
  return Array.from({length:n},(_,i)=>{const slot=i+1,h=d.hw?.psus?.find(x=>x.slot===slot),legacy=slot<=2&&d.psus?Boolean(d.psus[slot-1]):true;
   const blank=!h&&!d.psus&&Boolean(DEFAULT_BLANK_PSU[d.modelKey??'']?.includes(slot));
-  const installed=h?h.installed:blank?false:legacy,failed=Boolean(h?.failed),unfed=Boolean(h?.unfed);return {slot,installed,failed,ok:installed&&!failed&&!unfed,...(unfed?{unfed:true}:{}),ratingW:p.psuW,...((()=>{const real=h?.model&&!/^(PSU|Fan) ·/.test(h.model)?h.model:PSU_PID[key]??(h?.model?psuSpec(d)?.pid:undefined);return real?{model:real}:{};})()),...(blank?{blank:true}:{})};});
+  const installed=h?h.installed:blank?false:legacy,failed=Boolean(h?.failed),unfed=Boolean(h?.unfed);return {slot,installed,failed,ok:installed&&!failed&&!unfed,...(unfed?{unfed:true}:{}),ratingW:p.psuW,...((()=>{// the model's own PSU family: an installed PID from another family (e.g. a Catalyst PSU on a Nexus) is replaced by the default
+  const own=defaultPsuPid(d),fam=psuFamilyOk(d,h?.model),real=h?.model&&!/^(PSU|Fan) ·/.test(h.model)&&fam?h.model:own;return real?{model:real}:{};})()),...(blank?{blank:true}:{})};});
 }
 /** Fan trays of this model with legacy d.pulledFan and d.hw.fans applied. */
 export function fanBays(d:Device):FanBay[]{
@@ -175,7 +178,7 @@ export function hardwareCoach(b:Board,d:Device|undefined,slot?:string):{title:st
  if(d.kind==='patch')return {title:'Passive fiber patch panel',body:'Patch panels pass light without retiming or VLAN tagging. Use a continuous OM4 run with SR optics or an OS2 run with LR optics. Copper DAC bypasses patch panels.'};
  const [p1,p2]=psuPair(d);
  if(d.power&&hasDualPsu(d.kind)&&!p1&&!p2)return {title:'Chassis power lost (0/2 PSUs)',body:`${d.name} has both PSU 1 and PSU 2 unseated. Reseat at least one power supply to restore link carrier.`};
- if(!d.power)return {title:'Chassis powered off',body:`${d.name} is switched off. Power it on in Toolbox → Devices before testing links.`};
+ if(!d.power)return {title:'Chassis powered off',body:`${d.name} is switched off. Power it on before testing links: select it → Physical → Power on, or right-click it → Power.`};
  const attached=b.cables.filter(c=>c.a.device===d.id||c.b.device===d.id);
  for(const c of attached){
   const status=linkDetail(b,c);
@@ -184,7 +187,7 @@ export function hardwareCoach(b:Board,d:Device|undefined,slot?:string):{title:st
  if(hasDualPsu(d.kind)&&(p1!==p2))return {title:'Degraded PSU redundancy (1/2)',body:`${d.name} stays online on ${p1?'PSU 1':'PSU 2'}, but N+1 protection is lost. Reseat ${p1?'PSU 2':'PSU 1'} to restore full redundancy.`};
  if(d.pulledFan)return {title:`Fan tray ${d.pulledFan} unseated`,body:`${d.name} continues forwarding with degraded cooling airflow. Reseat Fan tray ${d.pulledFan} after inspection.`};
  if(slot&&slot.startsWith('Fo'))return {title:`${slot} · ${portTransceiverLabel(d,slot)}`,body:`${endpointConnectorText(d,slot)}. Match SR with OM4 or LR with OS2 where supported; DAC is copper twinax for 25 Gb/s SFP28-capable slots only. QSFP cages take CWDM4/FR4 on duplex LC OS2, SR4 on MPO-12 OM4, PSM4/DR4 on MPO-12 OS2, or a QSFP DAC of the cage's speed.`};
- return {title:`${d.name} healthy`,body:attached.length?`${attached.length} attached cable${attached.length===1?'':'s'} with active carrier. Open Path check to watch frames cross the lab.`:'All seated modules nominal. Connect copper or fiber ports in Toolbox → Cables.'};
+ return {title:`${d.name} healthy`,body:attached.length?`${attached.length} attached cable${attached.length===1?'':'s'} with active carrier. Open Path check to watch frames cross the lab.`:'All seated modules nominal. Connect copper or fiber ports: pick a cable from the tray (Connect) and click two ports.'};
 }
 
 /** Optics the picker should offer for one port: QSFP-family modules that fit a QSFP cage, else the SFP set. */

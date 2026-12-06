@@ -237,7 +237,7 @@ function vlans(b:Board,d:Device):string{
  return ['Routing instance        VLAN name             Tag          Interfaces',...[...ids].sort((a,b)=>a-b).map(v=>{const mem=ports(d).filter(p=>{const pr=portProfile(d,p);return pr.mode==='access'?pr.vlan===v:pr.allowed.includes(v);}).map(p=>`${ifn(d,p)}.0${linkUp(b,d,p)?'*':''}`);return `default-switch          ${(v===1?'default':vname(n,v)).padEnd(21)} ${String(v).padEnd(12)} ${mem.join('\n'+' '.repeat(59))}`;})].join('\n');
 }
 function lldp(b:Board,d:Device):string{
- const ns=S.neighbors(b,d);return ['Local Interface    Parent Interface    Chassis Id          Port info          System Name',...ns.map(x=>`${ifn(d,x.p).padEnd(18)} -                   ${fmtMac(portStat(b,x.peer,x.peerPort).mac).padEnd(19)} ${cliName(x.peer,x.peerPort).padEnd(18)} ${x.peer.name}`)].join('\n');
+ const ns=S.neighbors(b,d);return ['Local Interface    Parent Interface    Chassis Id          Port info          System Name',...ns.map(x=>`${ifn(d,x.p).padEnd(18)} -                   ${fmtMac(portStat(b,x.peer,x.peerPort).mac).padEnd(19)} ${cliName(x.peer,x.peerPort).padEnd(18)} ${hostLabel(x.peer)}`)].join('\n');
 }
 
 const OPS:[RegExp,(b:Board,d:Device,m:RegExpMatchArray,s:CliSession,rt?:NetRuntime)=>Partial<CliResult>|string][]=[

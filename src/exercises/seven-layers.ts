@@ -40,7 +40,7 @@ export const exercise:Exercise={
    solution:[{device:'pc1',mode:'host',lines:['ipconfig','netsh interface ip set address "Ethernet" static 192.168.10.11 255.255.255.0 192.168.10.1']},{device:'pc1',mode:'ui',lines:['Or: Select PC1 → Desktop → IP Configuration → Default Gateway 192.168.10.1']}],focus:{device:'pc1',port:'Cu1'}},
   {id:'l7',title:'Layers 4–7: load http://198.51.100.10 from PC1 (TCP 80 through R1\'s NAT)',why:'With the lower layers fixed, TCP reaches port 80 and HTTP answers; R1 rewrites PC1\'s private source address to 203.0.113.2 on the way out.',
    check:({board:b})=>{const f=webFlow(b);if(!f.ok)return fail(`The HTTP request fails: ${f.reason}.`);const h=svc(b,'pc1','http',WEB);return h.ok?pass():fail(`HTTP does not complete: ${h.detail} (check NAT on R1).`);},
-   hint:'Open the Layers lens on the PC1 → WEB flow to watch each header.',solution:[{device:'pc1',mode:'host',lines:['tracert 198.51.100.10','curl http://198.51.100.10']}],focus:{device:'pc1',port:'Cu1'}},
+   hint:'Learn → OSI layers for a flow… (O), PC1 → WEB, shows each header.',solution:[{device:'pc1',mode:'host',lines:['tracert 198.51.100.10','curl http://198.51.100.10']}],focus:{device:'pc1',port:'Cu1'}},
  ],
  debrief:'Physical, data link, network, then transport and application — fixing faults bottom-up is how engineers troubleshoot anything.',
 };

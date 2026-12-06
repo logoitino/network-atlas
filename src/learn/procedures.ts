@@ -390,7 +390,7 @@ export const STEP_TARGETS:Record<string,StepTargetSpec[]>={
  'first-boot':[T('tab','CLI'),T('tab','CLI'),T('tab','CLI'),T('tab','CLI')],
  firmware:[T('tab','Datasheet'),T('tab','CLI'),T('tab','CLI'),T('tab','CLI'),T('tab','CLI'),T('tab','CLI')],
  'unifi-adopt':[T('port'),T('tab','CLI'),T('tab','Config'),T('tab','Config')],
- 'ap-mount':[T('menu','Tools › Wi-Fi survey'),T('rack-u'),T('port'),T('tab','Config'),T('menu','Tools › Wi-Fi survey')],
+ 'ap-mount':[T('tab','Config · Wireless'),T('rack-u'),T('port'),T('tab','Config · Wireless'),T('tab','Config · Wireless')],
  cabinet:[T('rack-u'),T('rack-u'),T('rack-u'),T('rack-u'),T('rack-u')],
  grounding:[T('rack-u'),T('rack-u'),T('tab','Physical · Rear'),T('rack-u')],
  containment:[T('menu','View › Data Center'),T('menu','View › Data Center'),T('rack-u'),T('menu','View › Data Center · Monitor')],

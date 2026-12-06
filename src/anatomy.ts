@@ -6,7 +6,7 @@ import {activityHz,disabledPort,ledFamily,linkColour,statusLedAt} from './ledBeh
 import type {Board,Device} from './board.ts';
 import {panelSpec,C9407R_SLOTS,BEACON_LEGENDS,type Extra,type Jack,type PanelSpec,modSig,modKey,MODULE_BAYS,bayCard,moduleOptions as cardOptions,type ModuleCard} from './panels.ts';
 import {deviceOnline,fanBays,psuBays,thermalShutdown,psuUnderpowered,psuCapacity,poweredDownModules} from './hardware.ts';
-import {powerProfile,PSU_PID} from './power.ts';
+import {powerProfile} from './power.ts';
 import {airflowProblems,psuSpec} from './psuSpec.ts';
 import {poePort,poeSummary,portStat} from './portTelemetry.ts';
 import {carrier,ports} from './board.ts';
@@ -126,7 +126,7 @@ function faceComponents(d:D,s:PanelSpec,side:'front'|'rear'):Component[]{
  const mods=moduleSlots(d);
  s.extras.forEach((e:Extra,i)=>{
   const t=e.text??'',id=`${p}x${i}`;
-  if(e.kind==='psu'){const n=Number(t.match(/(\d+)/)?.[1]??i+1),pr=powerProfile(d),ps=psuSpec(d),pid=PSU_PID[d.modelKey??'']??(ps&&ps.pid!=='generic'?ps.pid:undefined);add({id:`psu:${n}`,kind:'psu',label:`PSU ${n}${pid?` · ${pid}`:''}${pr.psuW?` · ${pr.psuW} W`:''}`,x:e.x,y:e.y,w:e.w,h:e.h,what:'Hot-swap power supply',why:'Two or more supplies on separate feeds keep the device up when one PSU or one PDU fails (N+1 / A+B).',hotSwap:true,failable:true,states:[{state:'ok',look:'solid green',meaning:'Input OK, output OK'},{state:'noinput',look:'solid amber',meaning:'Installed but no AC input / failed'},{state:'off',look:'off',meaning:'Not installed or device off'}]});}
+  if(e.kind==='psu'){const n=Number(t.match(/(\d+)/)?.[1]??i+1),pr=powerProfile(d),ps=psuSpec(d),pid=ps&&ps.pid!=='generic'?ps.pid:undefined;add({id:`psu:${n}`,kind:'psu',label:`PSU ${n}${pid?` · ${pid}`:''}${pr.psuW?` · ${pr.psuW} W`:''}`,x:e.x,y:e.y,w:e.w,h:e.h,what:'Hot-swap power supply',why:'Two or more supplies on separate feeds keep the device up when one PSU or one PDU fails (N+1 / A+B).',hotSwap:true,failable:true,states:[{state:'ok',look:'solid green',meaning:'Input OK, output OK'},{state:'noinput',look:'solid amber',meaning:'Installed but no AC input / failed'},{state:'off',look:'off',meaning:'Not installed or device off'}]});}
   else if(e.kind==='module'&&/^FAN\s*(\d+)/i.test(t)){const n=Number(t.match(/(\d+)/)![1]);add({id:`fan:${n}`,kind:'fan',label:`Fan tray ${n}`,x:e.x,y:e.y,w:e.w,h:e.h,what:'Hot-swap fan tray',why:'Moves air front-to-back (or back-to-front) through the chassis; one failed tray is tolerated, temperature rises until it is replaced.',hotSwap:true,failable:true,states:[{state:'ok',look:'solid green',meaning:'Spinning at speed'},{state:'fault',look:'solid amber',meaning:'Failed or removed'}]});}
   else if(e.kind==='module'&&/^BBU\s*(\d+)/i.test(t)){const n=Number(t.match(/(\d+)/)![1]);add({id:`psu:${n}`,kind:'psu',label:`BBU module ${n}`,x:e.x,y:e.y,w:e.w,h:e.h,what:'Lithium-ion battery backup module',why:'Holds the 48 V busbar up through utility interruptions until generators start.',hotSwap:true,failable:true});}
   else if(e.kind==='module'&&/busbar/i.test(t))add({id:'power:busbar',kind:'power-inlet',label:t,x:e.x,y:e.y,w:e.w,h:e.h,what:'48 V DC busbar connector (Open Rack V3)',why:'Blind-mates to the rack busbar: no power cords, power comes from the rack power shelf.'});

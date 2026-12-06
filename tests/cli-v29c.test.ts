@@ -152,3 +152,13 @@ test('reload replays startup-config: unsaved changes are lost (IOS, NX-OS, EOS, 
  // erase startup-config → factory defaults → setup dialog on the console
  r=cli(b,'c',['erase startup-config','','reload','no',''],rt);b=r.b;assert.match(r.out,/factory defaults/);assert.equal(N(b.devices[0]).vlans,undefined);assert.match(consoleBanner(b.devices[0]),/System Configuration Dialog/);
 });
+
+test('hostnames: prompt / running-config / CDP+LLDP use a valid hostname (net.hostname, else the sanitised display name)',async()=>{
+ const {toHostname}=await import('../src/cli/common.ts');const {cliPrompt}=await import('../src/manage.ts');
+ assert.equal(toHostname('Leaf-1 · Nexus'),'Leaf-1');assert.equal(toHostname('Core Switch 2'),'Core-Switch-2');assert.equal(toHostname('Büro_AP (3rd floor)'),'Buro-AP-3rd-floor');assert.equal(toHostname('x'.repeat(80)).length,63);
+ const rt=newRt();let b=board([dev('switch','n','Leaf-1 · Nexus','nexus-93180yc-fx3'),dev('switch','c','Access 1 · C9300','c9300-48p')]);b=link(b,'n','Eth1/1','c','Gi1/0/1');
+ assert.equal(cliPrompt(b.devices[0],{mode:'exec',port:''} as never),'Leaf-1#');assert.match(runningConfig(b.devices[0]),/^hostname Leaf-1$/m);
+ assert.match(show(b,'c','show cdp neighbors',rt),/^Leaf-1\s/m);assert.match(show(b,'c','show lldp neighbors',rt),/^Leaf-1\s/m);
+ assert.match(cli(b,'c',['configure terminal','hostname bad_name'],rt).out,/illegal characters/);
+ b=cli(b,'c',['configure terminal','hostname ACC-01','end'],rt).b;assert.equal(N(b.devices[1]).hostname,'ACC-01');assert.equal(cliPrompt(b.devices[1],{mode:'exec',port:''} as never),'ACC-01#');
+});

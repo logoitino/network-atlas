@@ -26,7 +26,7 @@ export const exercise:Exercise={
    check:({board:b})=>{const c=cableOn(b,'sled','Fo1');if(!c)return fail('twshared101 has no cable.');const o=c.a.device==='sled'?c.b:c.a;return o.device!=='rsw'||o.port!=='Fo1'?fail('Land the DAC on rsw001 eth1/1/1.'):c.type!=='qsfp28-dac'?fail('Use a QSFP28 DAC.'):(()=>{const l=linkProblem(b,'sled','Fo1');return l?fail(l):pass();})();},
    hint:'Pick QSFP28 100G passive DAC.',solution:[{device:'sled',mode:'ui',lines:['Pick QSFP28 100G passive DAC','Connect twshared101 eth0 → rsw001 eth1/1/1']}],focus:{device:'sled',port:'Fo1'},ghost:{a:{device:'sled',port:'Fo1'},b:{device:'rsw',port:'Fo1'},type:'qsfp28-dac'}},
   {id:'verify',title:'Verify the rack shows BBU hold-up and no power or thermal warnings',check:({board:b})=>{const p=rackPower(b,R);return problems([!(p.holdupS&&p.holdupS>0)&&'No BBU hold-up on the busbar.',...p.warnings,...rackThermal(b,R).warnings]);},
-   hint:'Open the rack power bar.',solution:[{device:'pwr',mode:'ui',lines:['Data Center → Rack elevation: the rack power bar shows draw, headroom and hold-up']}],focus:{device:'pwr'}},
+   hint:'Data Center → Rack elevation: read the rack power bar.',solution:[{device:'pwr',mode:'ui',lines:['Data Center → Rack elevation: the rack power bar shows draw, headroom and hold-up']}],focus:{device:'pwr'}},
  ],
  debrief:'Power shelf, BBU, sled on the busbar and a DAC to the RSW — that is a server in service in an Open Rack.',
 };

@@ -60,6 +60,8 @@ export function psuSpec(d:Pick<Device,'kind'|'modelKey'|'reference'>):PsuSpec|un
  const p=powerProfile(d as Device);if(p.feed!=='ac'||!p.psuCount)return undefined;
  return {pid:'generic',watts:p.psuW,rating:'unrated',input:AC,connector:p.psuW>=2000?'IEC C20 inlet':'IEC C14 inlet',hotSwap:p.psuCount>1&&!FIXED_PSU.has(k),airflow:[{dir:'port-side-intake',pid:'generic',handle:'none'}],approx:true};
 }
+/** Default installed PSU part number of this exact model (reference models win over a stale tray modelKey), or undefined. */
+export function defaultPsuPid(d:Pick<Device,'kind'|'modelKey'|'reference'>):string|undefined{const s=psuSpec(d);return s&&s.pid!=='generic'?s.pid:undefined;}
 /** Airflow the chassis needs given how it is mounted: front-to-back (ports at the cold-aisle front) = port-side intake. */
 export const neededAirflow=(d:Pick<Device,'airflow'|'kind'>):ModuleAirflow=>d.kind==='server'?(d.airflow==='back-to-front'?'port-side-intake':'port-side-exhaust'):(d.airflow==='back-to-front'?'port-side-exhaust':'port-side-intake');
 /** Installed PSU/fan airflow per module (hw.psus[n].airflow / hw.fans[n].airflow, defaulting to what the mounting needs). */

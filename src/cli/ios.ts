@@ -261,7 +261,7 @@ execG.add('clear arp-cache',c=>{c.rt?.clearArp(c.d.id);return ok();}).add('clear
 const cfgI=(c:Ctx):R=>({...goto(c,'exec'),output:c.f==='ios'?`*${new Date().toISOString().slice(11,23)}: %SYS-5-CONFIG_I: Configured from console by console`:''});
 const confG=g();
 confG.add('end',c=>cfgI(c)).add('exit',c=>cfgI(c));
-confG.add('hostname <WORD>',(c,a)=>({board:patchDevice(c.b,c.d.id,{name:a[0].slice(0,40),net:{...cloneNet(c.d),saved:false}})}));
+confG.add('hostname <WORD>',(c,a)=>{if(!/^[A-Za-z][A-Za-z0-9-]{0,62}$/.test(a[0])||a[0].endsWith('-'))return ok(c.f==='nxos'?'% Invalid hostname: letters, digits and hyphen, starting with a letter (max 63)':'% Hostname contains one or more illegal characters.');return {board:patchDevice(c.b,c.d.id,{name:a[0],net:{...cloneNet(c.d),hostname:a[0],saved:false} as never})};});
 confG.add('no hostname',c=>({board:patchDevice(c.b,c.d.id,{name:c.f==='nxos'?'switch':c.d.kind==='router'?'Router':'Switch'})}));
 confG.add('enable secret <LINE>',(c,a)=>edit(c,n=>{n.enableSecret=a[0].replace(/^[05]\s+/,'');})).add('no enable secret',c=>edit(c,n=>{delete n.enableSecret;}));
 confG.add('enable password <LINE>',(c,a)=>edit(c,n=>{n.enablePassword=a[0];})).add('no enable password',c=>edit(c,n=>{delete n.enablePassword;}));

@@ -37,7 +37,7 @@ test('live CLI inspects optics, edits transceiver and hostname on the shared boa
  }
  assert.equal(b.devices[1].name,'Core-Leaf-A');
  const lldp=runLiveCli(b,leafA.id,s,'show lldp neighbors');
- assert.match(lldp.output,/Leaf-2 · QFX/);
+ assert.match(lldp.output,/^Leaf-2\s/m,"LLDP system name is the hostname (display-name model suffix dropped)");
  const ping=runLiveCli(b,b.devices[0].id,initialCli,`ping ${srv.name}`);
  assert.match(ping.output,/100 percent/);
  assert.equal(ping.trace?.links.length,3);

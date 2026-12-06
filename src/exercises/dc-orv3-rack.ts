@@ -30,7 +30,7 @@ export const exercise:Exercise={
    hint:'Pick QSFP28 100G passive DAC in the tray.',solution:[{device:'rsw',mode:'ui',lines:['Pick QSFP28 100G passive DAC','Connect twshared101 eth0 → rsw001 eth1/1/1, twshared102 → eth1/2/1, twshared103 → eth1/3/1']}],focus:{device:'sled1',port:'Fo1'},ghost:{a:{device:'sled1',port:'Fo1'},b:{device:'rsw',port:'Fo1'},type:'qsfp28-dac'}},
   {id:'verify',title:'Verify the rack shows power hold-up and no power or thermal warnings',
    check:({board:b})=>{const p=rackPower(b,R),t=rackThermal(b,R);return problems([!(p.holdupS&&p.holdupS>0)&&'No BBU hold-up time on the busbar.',...p.warnings,...t.warnings]);},
-   hint:'Open the rack power bar in Data Center.',solution:[{device:'pwr',mode:'ui',lines:['Data Center → Rack elevation: the rack power bar shows draw, N+1 headroom and BBU hold-up']}],focus:{device:'pwr'}},
+   hint:'Data Center → Rack elevation: read the rack power bar.',solution:[{device:'pwr',mode:'ui',lines:['Data Center → Rack elevation: the rack power bar shows draw, N+1 headroom and BBU hold-up']}],focus:{device:'pwr'}},
  ],
  debrief:'A complete ORv3 rack: rectifiers and BBU on the busbar, sleds drawing 48 V, and the RSW top-of-rack on adapters with every sled on a short DAC.',
 };

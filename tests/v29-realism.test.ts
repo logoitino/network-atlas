@@ -142,3 +142,10 @@ test('v30 QA: part drag needs press-and-hold along the axis; MPO trunks made to 
  const sh={...make('patch',0),modelKey:'shelf-1u-cantilever'} as Device;const sm=inspectMesh(sh,{...blank(),devices:[sh]});const names=new Set<string>();sm.traverse(o=>names.add(o.name));
  assert.ok(names.has('shelf tray')&&names.has('shelf front lip')&&!names.has('chassis floor'),'tray, not a solid 1U box');
 });
+
+test('PSU part numbers follow the model family (reference model beats a stale tray modelKey); no stale "Toolbox →" paths', async ()=>{
+ const {psuBays,healthHint}=await import('../src/hardware.ts') as any;const {opticsStarter}=await import('../src/board.ts');const {psuSpec}=await import('../src/psuSpec.ts');
+ const b=opticsStarter(),nx=b.devices.find(d=>d.name==='Leaf-1 · Nexus')!;assert.ok(psuBays(nx).every((x:any)=>/^NXA-PAC/.test(x.model)),JSON.stringify(psuBays(nx)));
+ const wrong={...nx,hw:{psus:[{slot:1,installed:true,model:'PWR-C1-715WAC-P'}]}} as Device;assert.equal(psuBays(wrong)[0].model,psuSpec(nx)!.pid,'a foreign-family PID is replaced by the model default');
+ const fs=await import('node:fs');for(const f of ['src/hardware.ts','src/anatomy.ts','src/panels.ts','src/service.ts','src/power.ts'])assert.ok(!/Toolbox →/.test(fs.readFileSync(f,'utf8')),f);
+});

@@ -146,7 +146,12 @@ export const extOf=(d:Device):NetExt=>(d.net??{}) as NetExt;
 export function patchDevice(b:Board,id:string,delta:Partial<Device>):Board{return {...b,devices:b.devices.map(x=>x.id===id?{...x,...delta}:x)};}
 export function cableOn(b:Board,id:string,p:string){return b.cables.find(x=>(x.a.device===id&&x.a.port===p)||(x.b.device===id&&x.b.port===p));}
 export const linkUp=(b:Board,d:Device,p:string)=>{const c=cableOn(b,d.id,p);return Boolean(c&&carrier(b,c))&&!d.disabled.includes(p);};
-export const hostLabel=(d:Device)=>d.name.trim().replace(/\s+/g,'-')||'Device';
+/** Valid hostname (RFC 1123 label: letters, digits, hyphen; ≤63) from a free-form display name: the part before a
+    "·"/"|"/"—" model suffix, spaces and other characters → hyphen, no leading/trailing hyphen ("Leaf-1 · Nexus" → "Leaf-1"). */
+export function toHostname(name:string,fallback='Device',dots=false):string{const base=name.split(/\s*[·•|—–]\s*|\s+-\s+/)[0]??'';
+ const h=base.normalize('NFKD').replace(/[\u0300-\u036f]/g,'').replace(dots?/[^A-Za-z0-9.-]+/g:/[^A-Za-z0-9-]+/g,'-').replace(/-{2,}/g,'-').replace(/^[-.]+|[-.]+$/g,'').slice(0,dots?253:63).replace(/[-.]+$/,'');return h||fallback;}
+/** CLI hostname: net.hostname when configured, else the sanitised display name — used by prompts, running-config and LLDP/CDP system names. */
+export const hostLabel=(d:Device)=>{const h=(d.net as {hostname?:string}|undefined)?.hostname;const dots=['fboss','host','nvue','nvos'].includes(flavorOf(d) as string);return h&&(dots?/^[A-Za-z0-9][A-Za-z0-9.-]{0,252}$/:/^[A-Za-z0-9][A-Za-z0-9-]{0,62}$/).test(h)?h:toHostname(d.name,d.kind==='router'?'Router':d.kind==='switch'?'Switch':'Device',dots);};
 export const isOcpHost=(d:Device)=>/^(yosemite|tioga|grand-teton|bryce)/.test(String(d.modelKey??''));
 export const serialOf=(d:Device,prefix='FOC')=>`${prefix}${(hash(d.id+'sn')%9000+1000)}${String.fromCharCode(65+hash(d.id)%26)}${String.fromCharCode(65+hash(d.id+'x')%26)}${(hash(d.id+'y')%90+10)}`;
 export const uptimeOf=(d:Device)=>{const bt=(d.net as {bootedAt?:number}|undefined)?.bootedAt;if(bt){const mins=Math.max(0,Math.floor((Date.now()-bt)/60000));const days=Math.floor(mins/1440),h=Math.floor(mins%1440/60),m=mins%60;return {days,h,m,text:days?`${days} day${days===1?'':'s'}, ${h} hour${h===1?'':'s'}, ${m} minute${m===1?'':'s'}`:h?`${h} hour${h===1?'':'s'}, ${m} minute${m===1?'':'s'}`:`${m} minute${m===1?'':'s'}`};}const days=hash(d.id+'up')%40+1,h=hash(d.id+'uph')%24,m=hash(d.id+'upm')%60;return {days,h,m,text:`${days} day${days===1?'':'s'}, ${h} hour${h===1?'':'s'}, ${m} minute${m===1?'':'s'}`};};

@@ -12,7 +12,7 @@ export const exercise:Exercise={
   host('pc1','PC1',300,440,'192.168.10.11',LAN,'192.168.10.1'),dev('srv1','server','SRV1',860,440,{net:{host:{mode:'static',ip:'10.0.0.80',mask:LAN,gateway:'10.0.0.1'},services:{http:{enabled:false}}}})],
   [wire('a','pc1','Cu1','r1','Cu1','cat6-ethernet'),wire('b','srv1','Cu2','r1','Cu2','cat6-ethernet')]),
  tasks:[
-  {id:'serve',title:'Start the HTTP service on SRV1',check:({board:b})=>{const s=svc(b,'pc1','http','10.0.0.80');return s.ok?pass():fail(`http://10.0.0.80 does not answer: ${s.detail}`);},hint:'Select SRV1 → Services → HTTP: on.',
+  {id:'serve',title:'Start the HTTP service on SRV1',check:({board:b})=>{const s=svc(b,'pc1','http','10.0.0.80');return s.ok?pass():fail(`http://10.0.0.80 does not answer: ${s.detail}`);},hint:'Select SRV1 → Config → Access, DNS, web, time & monitoring → tick HTTP server (80).',
    solution:[{device:'srv1',mode:'ui',lines:['Select SRV1 → Config → Access, DNS, web, time & monitoring → tick HTTP server (80)']}],focus:{device:'srv1'}},
   {id:'browse',title:'Browse to http://10.0.0.80 from PC1',check:({board:b})=>svc(b,'pc1','http','10.0.0.80').ok?pass():fail('PC1 cannot load the page.'),hint:'curl http://10.0.0.80 on PC1.',
    solution:[{device:'pc1',mode:'host',lines:['curl http://10.0.0.80']}],focus:{device:'pc1',port:'Cu1'}},
