@@ -4,6 +4,8 @@
 import type {Board,Device} from '../board.ts';
 import {ports} from '../board.ts';
 import {psuBays} from '../hardware.ts';
+import {SPECS} from '../specs/data.ts';
+import type {DeviceSpec} from '../specs/types.ts';
 
 export type PoeStd='af'|'at'|'bt';
 export type DeviceLimits={
@@ -14,7 +16,7 @@ export type DeviceLimits={
  lagMembersMax?:number;     // active members per LACP bundle (extra → hot-standby)
  stpInstances?:number;      // PVST+/Rapid-PVST instances
  maxSessions?:number;       // firewall concurrent connections
- poe?:{standard:PoeStd;budgetW:number};          // PSE: port standard and total budget with all PSUs healthy
+ poe?:{standard:PoeStd;budgetW:number;byPsus?:Record<number,number>}; // byPsus: datasheet budget by working PSU count          // PSE: port standard and total budget with all PSUs healthy
  poeNeed?:{standard:PoeStd;watts:number;reduced?:{standard:PoeStd;watts:number;note:string}}; // PD requirement
  portSpeedMax?:Record<string,number>;            // per-slot max Mb/s override (mGig etc.)
 };
@@ -37,12 +39,21 @@ function defaults(d:Device):DeviceLimits{
  if(PD[m])out.poeNeed=PD[m];else if(isCamera(d)&&d.kind==='workstation')out.poeNeed={standard:'at',watts:25.5};
  return out;
 }
-export function limitsOf(d:Device):DeviceLimits{let s:Partial<DeviceLimits>|undefined;try{s=api.limitsFor?.(d);}catch{s=undefined;}const base=defaults(d);return s&&typeof s==='object'?{...base,...s}:base;}
+/** Datasheet values (src/specs SPECS, keyed by reference or model) mapped onto the engine's limits. */
+const STD=(x?:string):PoeStd|undefined=>!x?undefined:/af/.test(x)?'af':/at/.test(x)?'at':'bt';
+function fromSpecs(d:Device):Partial<DeviceLimits>{let sp:DeviceSpec|undefined;try{sp=(SPECS as Record<string,DeviceSpec>|undefined)?.[String(d.reference??d.modelKey??'')];}catch{sp=undefined;}if(!sp)return {};
+ const o:Partial<DeviceLimits>={};if(sp.macEntries)o.macTable=sp.macEntries;if(sp.ipv4Routes)o.ipv4Routes=sp.ipv4Routes;if(sp.stpInstances)o.stpInstances=sp.stpInstances;if(sp.lagMembersMax)o.lagMembersMax=sp.lagMembersMax;if(sp.jumboMtu)o.jumboMtu=sp.jumboMtu;
+ if(d.kind==='firewall'&&sp.firewall?.maxSessions)o.maxSessions=sp.firewall.maxSessions;
+ const stds=(sp.ports??[]).map(p=>STD(p.poe)).filter(Boolean) as PoeStd[];
+ if(stds.length&&sp.poeBudgetW){const top=stds.sort((a,b)=>RANK[b]-RANK[a])[0],tbl=Object.fromEntries(Object.entries(sp.poeBudgetW).map(([k,v])=>[Number(k),v]));o.poe={standard:top,budgetW:Math.max(...Object.values(tbl)),byPsus:tbl};}
+ if(sp.pd){const full=STD(sp.pd.fullFunction)!,min=STD(sp.pd.minimum)!;o.poeNeed={standard:full,watts:sp.pd.watts,...(min&&RANK[min]<RANK[full]?{reduced:{standard:min,watts:Math.min(sp.pd.watts,POE_W[min]),note:sp.pd.reduced??'reduced function'}}:{})};}
+ return o;}
+export function limitsOf(d:Device):DeviceLimits{let s:Partial<DeviceLimits>|undefined;try{s=api.limitsFor?.(d);}catch{s=undefined;}const base={...defaults(d),...fromSpecs(d)};return s&&typeof s==='object'?{...base,...s}:base;}
 
 export const POE_W:Record<PoeStd,number>={af:15.4,at:30,bt:60};
 const RANK:Record<PoeStd,number>={af:1,at:2,bt:3};
 /** PoE budget available now: scaled by working PSUs (one of two PSUs = half the budget). */
-export function poeBudgetNow(d:Device):number|undefined{const p=limitsOf(d).poe;if(!p)return;const bays=psuBays(d);if(!bays.length)return p.budgetW;const ok=bays.filter(x=>x.ok).length;return Math.round(p.budgetW*ok/bays.length*10)/10;}
+export function poeBudgetNow(d:Device):number|undefined{const p=limitsOf(d).poe;if(!p)return;const bays=psuBays(d);if(!bays.length)return p.budgetW;const real=bays.filter(x=>!(x as {blank?:boolean}).blank),ok=real.filter(x=>x.ok).length;if(p.byPsus){if(!ok)return 0;const ks=Object.keys(p.byPsus).map(Number).filter(k=>k<=ok);return ks.length?p.byPsus[Math.max(...ks)]:0;}return Math.round(p.budgetW*ok/Math.max(1,real.length)*10)/10;}
 export type PoeGrant={switch:string;port:string;device:string;grant:'full'|'reduced'|'none';watts:number;reason:string;priority:number};
 /** Per powered device on a PoE switch: class vs port standard, then the budget (lowest-priority, highest port number lose first). */
 export function poePlan(b:Board,peerOf:(sw:string,port:string)=>{dev:Device;port:string}|undefined):PoeGrant[]{

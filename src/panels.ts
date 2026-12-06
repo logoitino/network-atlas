@@ -5,7 +5,7 @@ import {powerProfile} from './power.ts';
    Port counts, grouping and numbering follow each model's published faceplate; proportions are
    compressed so ports stay clickable. Only jacks with a `slot` are simulated lab interfaces. */
 export type JackType='rj45'|'sfp'|'qsfp'|'lc'|'usb'|'blank';
-export type Conn='STACK'|'RJ45'|'SFP'|'SFP+'|'SFP28'|'QSFP'|'QSFP28'|'QSFP56'|'QSFP-DD'|'LC'|'USB'|'management';
+export type Conn='STACK'|'SFP56'|'RJ45'|'SFP'|'SFP+'|'SFP28'|'QSFP'|'QSFP28'|'QSFP56'|'QSFP-DD'|'LC'|'USB'|'management';
 export type Jack={x:number;y:number;w:number;h:number;type:JackType;conn:Conn;label:string;slot?:string;simulated?:boolean};
 export type Extra={kind:'psu'|'module'|'vent'|'screen'|'led'|'text'|'button'|'ground';x:number;y:number;w:number;h:number;fill?:string;text?:string;/** Name of the part (not drawn on the faceplate; text is). */label?:string};
 export type Shape='rack'|'laptop'|'tower'|'ap'|'disk'|'phone';
@@ -198,12 +198,12 @@ function baseSpec(d:D):PanelSpec{
   case 'ex4300-48p':{
    const rj=field(48,{x0:-128,y0:-9,pitch:8.9,rowGap:10.5,block:6,blockGap:3.6,w:7.8,h:7.4,type:'rj45',conn:'RJ45',name:n=>`ge-0/0/${n-1}`,slot:cu4});
    const up=cages(4,{x0:122,y0:-9,pitch:11,rowGap:10.5,w:9,h:6.4,type:'sfp',conn:'SFP+',name:i=>`xe-0/2/${i-1}`,slot:fo2});
-   return rack({u:1,body:'#2a2d30',bezel:'#4a4f54',ink:'#e9eef0',brand:'Juniper',model:'EX4300-48P',view:'Front',jacks:[...rj,...up],extras:[{kind:'module',x:118,y:-13,w:26,h:27,fill:'#33373b'},...leds(-158)],rearJacks:stackRear(STACK_FAMILY['ex4300-48p']),note:'Two of the four rear 40G QSFP+ Virtual Chassis ports are modeled as stack ports.'});
+   return rack({u:1,body:'#2a2d30',bezel:'#4a4f54',ink:'#e9eef0',brand:'Juniper',model:'EX4300-48P',view:'Front',jacks:[...rj,...up],extras:[{kind:'module',x:118,y:-13,w:26,h:27,fill:'#33373b'},...leds(-158)],rearJacks:Array.from({length:4},(_,i):Jack=>({x:4+i*13,y:-10,w:11,h:8,type:'qsfp',conn:'STACK',label:`et-0/1/${i} · rear 40G QSFP+ (Virtual Chassis port)`,slot:`Sk${i+1}`})),note:'Four rear 40G QSFP+ ports are Virtual Chassis ports by default; joining members with a VC cable (QSFP+ DAC) is modeled as a stacking cable. Converting them to 40G network uplinks is not modeled.'});
   }
   case 'cx6300m-48p':{
    const rj=field(48,{x0:-128,y0:-9,pitch:8.9,rowGap:10.5,block:6,blockGap:3.6,w:7.8,h:7.4,type:'rj45',conn:'RJ45',name:n=>`1/1/${n}`,slot:cu4});
-   const up=cages(4,{x0:122,y0:-9,pitch:11,rowGap:10.5,w:9,h:6.4,type:'sfp',conn:'SFP28',name:i=>`1/1/${48+i}`,slot:fo2});
-   return rack({u:1,body:'#d9dcd9',bezel:'#a9b0ac',ink:'#1f2a2f',brand:'HPE Aruba',model:'CX 6300M 48G · JL661A',view:'Front',jacks:[...rj,...up],extras:[{kind:'module',x:-138,y:-14,w:250,h:28,fill:'#2b2f33'},...leds(-158)],note:'SFP56 uplinks are modeled at 10/25 Gb/s.'});
+   const up=cages(4,{x0:122,y0:-9,pitch:11,rowGap:10.5,w:9,h:6.4,type:'sfp',conn:'SFP56',name:i=>`1/1/${48+i}`,slot:fo2});
+   return rack({u:1,body:'#d9dcd9',bezel:'#a9b0ac',ink:'#1f2a2f',brand:'HPE Aruba',model:'CX 6300M 48G Class 4 PoE 4SFP56 · JL661A',view:'Front',jacks:[...rj,...up],extras:[{kind:'module',x:-138,y:-14,w:250,h:28,fill:'#2b2f33'},...leds(-158)],note:'4 × SFP56 uplinks run 1/10/25/50 Gb/s; SFP/SFP+/SFP28 optics and SFP28 DAC fit. 50G (SFP56) optics are not in the lab optic list, so links run at the optic\'s rate.'});
   }
   case 'mx204':{
    const q=cages(4,{x0:-60,y0:-10,pitch:15,rowGap:11,w:13,h:9,type:'qsfp',conn:'QSFP28',name:i=>`et-0/0/${i-1}`,slot:i=>i<=2?`Cu${i}`:undefined});
@@ -219,10 +219,11 @@ function baseSpec(d:D):PanelSpec{
   }
   case 'fortigate-100f':{
    const jacks:Jack[]=[{x:-150,y:-11,w:10,h:8,type:'rj45',conn:'RJ45',label:'wan1',slot:'Cu1'},{x:-150,y:1,w:10,h:8,type:'rj45',conn:'RJ45',label:'wan2'},{x:-136,y:-11,w:10,h:8,type:'rj45',conn:'management',label:'mgmt'},{x:-136,y:1,w:10,h:8,type:'rj45',conn:'management',label:'ha1'}];
-   jacks.push(...field(16,{x0:-112,y0:-11,pitch:12,rowGap:12,block:4,blockGap:4,w:10,h:8,type:'rj45',conn:'RJ45',name:n=>`port${n}`,slot:n=>n===1?'Cu2':undefined}));
+   jacks.push({x:-124,y:-11,w:10,h:8,type:'rj45',conn:'management',label:'dmz'},{x:-124,y:1,w:10,h:8,type:'rj45',conn:'management',label:'ha2'});
+   jacks.push(...field(16,{x0:-110,y0:-11,pitch:12,rowGap:12,block:4,blockGap:4,w:10,h:8,type:'rj45',conn:'RJ45',name:n=>`port${n}`,slot:n=>n===1?'Cu2':undefined}));
    jacks.push(...cages(8,{x0:-6,y0:-10.5,pitch:12,rowGap:12,w:10,h:7,type:'sfp',conn:'SFP',name:i=>`port${16+i}`,slot:()=>undefined}));
    jacks.push(...cages(2,{x0:52,y0:-10.5,pitch:12,rowGap:12,w:10,h:7,type:'sfp',conn:'SFP+',name:i=>`x${i}`,slot:i=>i===1?'Fo1':undefined}));
-   return rack({u:1,body:'#2f3236',bezel:'#50555a',ink:'#f2f5f6',brand:'Fortinet',model:'FortiGate 100F',view:'Front',jacks,extras:[...leds(90,3),{kind:'text',x:110,y:-6,w:50,h:12,text:'FORTINET'}],note:'Shared port and SFP cage options are simplified.'});
+   return rack({u:1,body:'#2f3236',bezel:'#50555a',ink:'#f2f5f6',brand:'Fortinet',model:'FortiGate 100F',view:'Front',jacks,extras:[...leds(90,3),{kind:'text',x:110,y:-6,w:50,h:12,text:'FORTINET'}],note:'Front: wan1/wan2, mgmt, dmz, ha1/ha2, 16 × GE internal, 8 × GE SFP (4 shared with ports 13–16), 2 × 10G SFP+ (FortiLink). The DMZ port is drawn as a dedicated port (not a lab data slot); shared-port behaviour is simplified.'});
   }
   case 'r660':{
    const jacks:Jack[]=[
@@ -254,7 +255,7 @@ function baseSpec(d:D):PanelSpec{
   case 'cw9166i':
    return {w:150,h:150,u:0,shape:'ap',body:'#f4f6f7',bezel:'#c8d0d4',ink:'#1f2a2f',brand:'Cisco',model:'Catalyst CW9166I',view:'Ceiling AP',jacks:[{x:-6,y:62,w:12,h:9,type:'rj45',conn:'RJ45',label:'mGig Ethernet (PoE in)',slot:'Cu1'},{x:-30,y:62,w:9,h:7,type:'rj45',conn:'management',label:'Console port (service)'},{x:18,y:63,w:10,h:6,type:'blank',conn:'management',label:'DC power input (optional; PoE normally)'}],extras:[{kind:'led',x:-3,y:-3,w:6,h:6,fill:'#3fd27c'}],note:'PoE power is assumed on; Wi-Fi radios are not simulated.'};
   case 'ap-635':
-   return {w:150,h:150,u:0,shape:'disk',body:'#f4f6f7',bezel:'#c8d0d4',ink:'#1f2a2f',brand:'HPE Aruba',model:'AP-635',view:'Ceiling AP',jacks:[{x:-6,y:62,w:12,h:9,type:'rj45',conn:'RJ45',label:'E0 Ethernet (PoE in)',slot:'Cu1'},{x:-30,y:63,w:9,h:6,type:'usb',conn:'USB',label:'Console (USB, service)'},{x:18,y:63,w:10,h:6,type:'blank',conn:'management',label:'DC power input (optional; PoE normally)'}],extras:[{kind:'led',x:-3,y:-3,w:6,h:6,fill:'#3fd27c'}],note:'PoE power is assumed on; Wi-Fi radios are not simulated.'};
+   return {w:150,h:150,u:0,shape:'disk',body:'#f4f6f7',bezel:'#c8d0d4',ink:'#1f2a2f',brand:'HPE Aruba',model:'AP-635',view:'Ceiling AP',jacks:[{x:-6,y:62,w:12,h:9,type:'rj45',conn:'RJ45',label:'E0 Ethernet 2.5 GbE (802.3bt PoE in)',slot:'Cu1'},{x:8,y:62,w:12,h:9,type:'rj45',conn:'RJ45',label:'E1 Ethernet 2.5 GbE (PoE/data failover)',slot:'Cu2'},{x:-30,y:63,w:9,h:6,type:'usb',conn:'USB',label:'Console (USB, service)'},{x:24,y:63,w:10,h:6,type:'blank',conn:'management',label:'DC power input (optional; PoE normally)'}],extras:[{kind:'led',x:-3,y:-3,w:6,h:6,fill:'#3fd27c'}],note:'802.3bt Class 5 PD (runs restricted on 802.3at). E1 is the second 2.5 GbE port for hitless PoE/data failover. Wi-Fi radios are not simulated.'};
   case 'cp-8841':
    return {w:160,h:120,u:0,shape:'phone',body:'#2b2f33',bezel:'#4b5156',ink:'#e9eef0',brand:'Cisco',model:'IP Phone 8841',view:'Desk phone',jacks:[{x:58,y:20,w:11,h:9,type:'rj45',conn:'RJ45',label:'SW network port (PoE)',slot:'Cu1'},{x:58,y:34,w:11,h:9,type:'rj45',conn:'RJ45',label:'PC port (passthrough)',slot:'Cu2'},{x:58,y:6,w:9,h:6,type:'blank',conn:'management',label:'Power cube input (optional; PoE normally)'}],extras:[{kind:'led',x:62,y:-50,w:5,h:3,fill:'#e0473a'}],note:'PoE power is assumed on; voice VLAN is taught as an access VLAN.'};
  }

@@ -16,11 +16,11 @@ type ApExt=NetExt&{wlans?:Record<string,Wlan>;inform?:string;fapCfg?:Record<stri
 type Reply={type?:string;ttl?:number;rtt?:number};
 export type CliAccess='cli'|'shell'|'webui'|'controller'|'none';
 /** How a device is managed from the console: full CLI, host shell, controller-managed shell, web UI only, or no CLI. */
-export function cliAccess(d:Device):CliAccess{const f=flavorOf(d);if(d.kind==='patch'||d.kind==='power'||f==='none')return 'none';if(f==='webui')return 'webui';if(f==='unifi'||/^u\d|^uap|^u6/.test(String(d.modelKey??'')))return 'controller';if(f==='host')return 'shell';return 'cli';}
+export function cliAccess(d:Device):CliAccess{const f=flavorOf(d);if(d.kind==='patch'||d.kind==='power'||f==='none')return 'none';if(f==='webui')return 'webui';if(f==='unifi'||f==='meraki'||/^u\d|^uap|^u6/.test(String(d.modelKey??'')))return 'controller';if(f==='host')return 'shell';return 'cli';}
 export const hasCli=(d:Device)=>cliAccess(d)!=='none';
 const apStyle=(d:Device):'cisco'|'aruba'|'unifi'|'forti'=>{const m=String(d.modelKey??'');return /^ap-\d/.test(m)?'aruba':/^(u\d|u6|uap)/.test(m)?'unifi':/^fap/.test(m)?'forti':'cisco';};
 export function appliancePrompt(d:Device,s:CliSession):string{const f=flavorOf(d),h=hostLabel(d);
- if(f==='none')return '';if(f==='webui')return `${h}>`;
+ if(f==='none')return '';if(f==='webui'||f==='meraki')return `${h}>`;
  if(f==='unifi')return d.kind==='switch'||d.kind==='ap'?`${h}-US.v7.1.26#`:`root@${h}:~#`;
  const st=apStyle(d);if(st==='unifi')return `${h}-BZ.v6.6.77#`;if(st==='forti')return `${h} #`;if(st==='aruba')return s.mode==='exec'||s.mode==='user'?`${h}#`:s.mode==='line'?`${h}(SSID Profile "${s.pool??''}")#`:`${h}(config)#`;
  return s.mode==='user'?`${h}>`:`${h}#`;}
@@ -37,6 +37,9 @@ export function runAppliance(b:Board,d:Device,session:CliSession,raw:string,rt?:
  const ping=(target:string,style:'ios'|'linux'):CliResult=>{if(!rt)return out('% network engine not loaded');const r=rt.ping(b,d.id,target,{count:style==='ios'?5:4});const reps=((r as {replies?:Reply[]}).replies)??[];const good=reps.filter(x=>x.type==='echo-reply');const c=style==='ios'?5:4;
   return out(style==='ios'?`Type escape sequence to abort.\nSending ${c}, 100-byte ICMP Echos to ${target}, timeout is 2 seconds:\n${reps.map(x=>x.type==='echo-reply'?'!':'.').join('').padEnd(c,'.')}\nSuccess rate is ${Math.round(good.length/c*100)} percent (${good.length}/${c})`
    :[`PING ${target} (${target}): 56 data bytes`,...good.map((x,i)=>`64 bytes from ${target}: seq=${i} ttl=${x.ttl??64} time=${(x.rtt??1).toFixed(3)} ms`),'',`--- ${target} ping statistics ---`,`${c} packets transmitted, ${good.length} packets received, ${Math.round((c-good.length)/c*100)}% packet loss`].join('\n'),b,{},{events:r.events});};
+ if(f==='meraki'){
+  if(/^(show )?(status|system)$/.test(line)||line==='show'||line==='help'||line==='?')return out([`${hostLabel(d)} — Cisco Meraki, cloud-managed from the Meraki dashboard (no local configuration CLI).`,'',`Model        : ${String(d.modelKey).toUpperCase()}`,`Serial       : Q2XX-${serialOf(d,'').slice(0,4)}-${serialOf(d,'').slice(4,8)}`,`Firmware     : ${d.kind==='switch'?'MS 16.9':'MX 18.211'}`,`Uplink IP    : ${ipLine}`,`Dashboard    : ${n0.inform?'connected':'not claimed — add the serial to a dashboard network'}`,'','Configure VLANs, ports, routing and security in the Config tab (dashboard view).'].join('\n'));
+  return out(`${hostLabel(d)} is cloud-managed from the Meraki dashboard and has no configuration CLI. Type 'status' for the local status page summary.`);}
  if(f==='webui'){
   if(/^(show )?(status|system)$/.test(line)||line==='show'||line==='help'||line==='?')return out([`${hostLabel(d)} — managed through its web interface (http://${n0.ifaces?Object.values(n0.ifaces).find(x=>x.ip&&/^192\.168\./.test(x.ip))?.ip??'192.168.0.1':'192.168.0.1'}). Use the Config tab for WAN, LAN, Wi-Fi and DHCP settings.`,'',`Model         : ${String(d.modelKey)}`,`Firmware      : 1.3.2 Build 20260514 rel.61012`,`Uptime        : ${uptimeOf(d).text}`,...Object.entries(n0.ifaces??{}).filter(([,x])=>x.ip).map(([k,x])=>`${k.padEnd(14)}: ${x.ip}/${mask2len(x.mask!)}`),`Wi-Fi         : ${(n0.ssids??[]).map(x=>`${x.name} (${x.security})`).join(', ')||'not configured'}`,`DHCP server   : ${(n0.dhcpPools??[]).length?'on':'off'}`].join('\n'));
   return out(`This device has no command-line configuration: it is managed through its web interface (Config tab). Type 'status' for a summary.`);}
@@ -86,7 +89,8 @@ export function runAppliance(b:Board,d:Device,session:CliSession,raw:string,rt?:
    if(/^(type employee|type guest|rf-band .+|dtim-period \d+)$/.test(line))return out('');}
   return out(`% Parse error: '${line.split(' ')[0]}'`);}
  // ---- Cisco AP
- if(s.mode==='user'){if(line==='enable'||line==='en')return out('',b,{mode:'exec'});if(/^(show version|show ip interface brief|ping \S+)$/.test(line)){/* allowed below */}else return out(`                ^\n% Invalid input detected at '^' marker.\nTip: type \`enable\` first.`);}
+ if(line==='enable'||line==='en')return out('',b,{mode:'exec'});
+ if(s.mode==='user'){if(/^(show version|show ip interface brief|ping \S+)$/.test(line)){/* allowed below */}else return out(`                ^\n% Invalid input detected at '^' marker.\nTip: type \`enable\` first.`);}
  if(line==='disable')return out('',b,{mode:'user'});
  if(line==='show version')return out([`Cisco AP Software, (ap1g7), C9166, RELEASE SOFTWARE`,`Technical Support: http://www.cisco.com/techsupport`,`Copyright (c) 1986-2026 by Cisco Systems, Inc.`,`ROM: Bootstrap program is U-Boot boot loader`,`BOOTLDR: U-Boot boot loader Version 108`,'',`${hostLabel(d)} uptime is ${uptimeOf(d).text}`,`Last reload time   : ${new Date(Date.now()-uptimeOf(d).days*86400000).toUTCString()}`,`cisco ${String(d.modelKey).toUpperCase()} ARMv8 Processor rev 4 (v8l) with 1797816/1171544K bytes of memory.`,`Processor board ID ${serialOf(d,'FJC')}`,`AP Running Image     : 17.12.3.0`,`Primary Boot Image   : 17.12.3.0`,`Backup Boot Image    : 17.9.4.27`,`AP Image type        : MOBILITY EXPRESS IMAGE`,`AP Configuration     : MOBILITY EXPRESS CAPABLE`,`1 Multi-Gigabit Ethernet interfaces`,`2 802.11 Radios`,`Base ethernet MAC Address            : ${fmtMac(macFor(d.id,'Cu1'))}`].join('\n'));
  if(line==='show ip interface brief')return out(`Interface                  IP-Address      Method Status                Protocol    Speed  Duplex\nwired0                     ${ipLine.padEnd(16)}${(h?.mode==='static'?'manual':'DHCP').padEnd(7)}up                    up          2500   full\nwired1                     unassigned      unset  administratively down down        auto   auto\nauxiliary-client           unassigned      unset  up                    up          1000   full`);

@@ -19,14 +19,18 @@ export type OpticKind='SR'|'LR'|'DAC'|'empty'|QsfpOptic;
 export const isOptic=(v:unknown):v is OpticKind=>typeof v==='string'&&Object.hasOwn(transceivers,v);
 
 export const hasDualPsu=(kind:Kind)=>kind==='switch'||kind==='router'||kind==='server'||kind==='firewall';
-export type PsuBay={slot:number;installed:boolean;failed:boolean;ok:boolean;model?:string;ratingW:number};
+/** `blank`: an optional bay shipped with a blank cover (not a fault). */
+export type PsuBay={slot:number;installed:boolean;failed:boolean;ok:boolean;model?:string;ratingW:number;blank?:boolean};
+/** PSU bays that ship with a blank cover by default (the second PSU is an orderable option). */
+const DEFAULT_BLANK_PSU:Record<string,number[]>={'c9200l-24p-4x':[2]};
 export type FanBay={slot:number;installed:boolean;failed:boolean;ok:boolean};
 /** PSU bays of this model with legacy d.psus (slots 1–2) and d.hw.psus applied. Busbar/PoE gear has none. */
 export function psuBays(d:Device):PsuBay[]{
  // A model with one fixed PSU (or an external adapter) has that many bays; legacy saves with d.psus keep two.
  const p=powerProfile(d);let n=p.feed==='busbar'||p.feed==='adapter'||p.feed==='poe'?0:hasDualPsu(d.kind)?Math.max(p.psuCount>=1?p.psuCount:2,1):p.psuCount;if(d.psus&&n<2&&hasDualPsu(d.kind))n=2;
  return Array.from({length:n},(_,i)=>{const slot=i+1,h=d.hw?.psus?.find(x=>x.slot===slot),legacy=slot<=2&&d.psus?Boolean(d.psus[slot-1]):true;
-  const installed=h?h.installed:legacy,failed=Boolean(h?.failed);return {slot,installed,failed,ok:installed&&!failed,ratingW:p.psuW,...(h?.model?{model:h.model}:{})};});
+  const blank=!h&&!d.psus&&Boolean(DEFAULT_BLANK_PSU[d.modelKey??'']?.includes(slot));
+  const installed=h?h.installed:blank?false:legacy,failed=Boolean(h?.failed);return {slot,installed,failed,ok:installed&&!failed,ratingW:p.psuW,...(h?.model?{model:h.model}:{}),...(blank?{blank:true}:{})};});
 }
 /** Fan trays of this model with legacy d.pulledFan and d.hw.fans applied. */
 export function fanBays(d:Device):FanBay[]{

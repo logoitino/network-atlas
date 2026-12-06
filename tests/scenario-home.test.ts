@@ -11,7 +11,7 @@ test('home network: build, cable, configure by CLI, verify like an engineer',()=
  const L=newLab();
  // 1) gear (planner kit models for the home tier)
  place(L,'router','ISP','c8300-2n2s-4t2x');place(L,'server','WEB','r760');
- place(L,'firewall','HOME-GW','fortigate-100f');place(L,'switch','HOME-SW','c9200l-24p-4x');
+ place(L,'router','HOME-GW','c8300-2n2s-4t2x') /* IOS edge router (the planner's FortiGate now speaks FortiOS; this scenario is written in IOS) */;place(L,'switch','HOME-SW','c9200l-24p-4x');
  place(L,'ap','WIFI-AP','cw9166i');place(L,'workstation','PC1','optiplex-7010t');place(L,'workstation','PC2','optiplex-7010t');
  place(L,'workstation','LAPTOP','precision-5680');place(L,'workstation','PRINTER','optiplex-7010t');place(L,'phone','IOT-HUB','cp-8841');
  // 2) cabling

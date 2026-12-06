@@ -88,7 +88,13 @@ export function simulateTraffic(board:Board,flows:Flow[]):TrafficResult{
  // offered UDP/ICMP per resource; TCP demand caps
  traced.forEach((t,i)=>{if(!t.ok)return;for(const r of t.res){r.flows.push(i);if(flows[i].proto!=='tcp')r.udp+=Math.max(0,flows[i].rateMbps);}});
  // UDP delivery: proportional drop at each oversubscribed resource along the path
- const udpOut=traced.map((t,i)=>{if(!t.ok||flows[i].proto==='tcp')return 0;let rate=Math.max(0,flows[i].rateMbps);for(const r of t.res)rate*=Math.min(1,r.cap/Math.max(r.udp,1e-9));return rate;});
+ // UDP: a downstream link only sees what survived the upstream ones — iterate the per-hop arrival rates to a fixed point
+ const offered=new Map<Res,number>();for(const r of resMap.values())offered.set(r,r.udp);
+ let udpOut:number[]=traced.map(()=>0);
+ for(let pass=0;pass<6;pass++){const arr=new Map<Res,number>();
+  udpOut=traced.map((t,i)=>{if(!t.ok||flows[i].proto==='tcp')return 0;let rate=Math.max(0,flows[i].rateMbps);for(const r of t.res){arr.set(r,(arr.get(r)??0)+rate);rate*=Math.min(1,r.cap/Math.max(offered.get(r)!,1e-9));}return rate;});
+  for(const [r,v] of arr)offered.set(r,v);}
+ for(const r of resMap.values())r.udp=offered.get(r)??r.udp;
  // TCP: max-min fair water-filling on residual capacity
  const resid=new Map<Res,number>();for(const r of resMap.values())resid.set(r,Math.max(0,r.cap-Math.min(r.cap,r.udp)));
  const tcpIdx=traced.map((t,i)=>t.ok&&flows[i].proto==='tcp'?i:-1).filter(i=>i>=0);

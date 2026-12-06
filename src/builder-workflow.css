@@ -1019,3 +1019,16 @@ button{transition:background-color .12s,border-color .12s,color .12s,box-shadow 
 /* labels and device bodies win over cable hit areas */
 .builder-diagram .cable-hit{stroke-width:9}
 .builder-diagram .dev-name,.builder-diagram .role-badge{pointer-events:auto}
+/* v27 datasheet */
+.ds-wrap>.datasheet{padding:0 10px 10px}
+.datasheet{display:grid;gap:8px;font-size:12px}
+.ds-head{display:grid;gap:2px}.ds-head strong{font-size:13px}.ds-head small{color:#5b6d76}.ds-head a{color:#1d4fa8}
+.ds-approx{margin-left:6px;font:600 10px system-ui;padding:1px 6px;border-radius:8px;background:#fff4dc;color:#8a5a00}
+.ds-feat{display:flex;flex-wrap:wrap;gap:4px}.ds-chip{font-size:11px;padding:1px 8px;border-radius:10px;border:1px solid #d3dde2;background:#fbfcfd}
+.ds-chip.yes{background:#e9f8f0;border-color:#9fd3b8;color:#147a46}.ds-chip.lic{background:#fff8e6;border-color:#f0d9a0;color:#7a5200}.ds-chip.no{background:#f4f6f7;color:#8a9aa2;text-decoration:line-through}
+.ds-sec>summary{font-weight:650;cursor:pointer;padding:3px 0}.ds-sec th{width:45%;font-weight:500;color:#4f626b;text-align:left}
+.ds-cmp label{display:flex;gap:6px;align-items:center}.ds-cmp select{flex:1;min-height:26px;border:1px solid #c8d3d8;border-radius:6px;background:#fff;color:#14232b}
+.ds-cmp-t tr.diff td{background:#fffbea}.ds-lim .f-head{cursor:default}
+.dc-floor-host{position:absolute;inset:0;overflow:hidden;background:#f6f9fa}
+.dc-floor-host input,.dc-floor-host select,.dc-floor-host textarea{background:#fff!important;color:#14232b!important;border:1px solid #c8d3d8!important}
+.dc-floor-host{z-index:3}

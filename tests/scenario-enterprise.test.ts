@@ -112,7 +112,7 @@ test('enterprise: two sites, multi-area OSPF, HSRP, LACP, DHCP relay, central se
  assert.match(a2.ip??'',/^10\.10\.20\.1\d\d$/);assert.match(b1.ip??'',/^10\.20\.30\.1\d\d$/);assert.equal(b1.gateway,'10.20.30.1');
  // OSPF adjacencies FULL and inter-area routes
  const nb=show(b,'core1','show ip ospf neighbor',rt);for(const rid of ['10.255.0.2','10.255.1.1','10.255.1.2','10.255.2.1','10.255.2.2','10.255.3.1','10.255.3.2','10.255.4.1'])assert.match(nb,new RegExp(`${rid.replace(/\./g,'\\.')}\\s+\\d+\\s+FULL`),`CORE1 ↔ ${rid}`);
- const ra=show(b,'da1','show ip route',rt);assert.match(ra,/O\s+10\.20\.30\.0\/24/);assert.match(ra,/O\s+10\.100\.0\.0\/24/);assert.match(ra,/O\*E2\s+0\.0\.0\.0\/0/);assert.match(ra,/Gateway of last resort is 10\.0\.1\.\d to network 0\.0\.0\.0/);
+ const ra=show(b,'da1','show ip route',rt);assert.match(ra,/O IA\s+10\.20\.30\.0\/24/,'site B VLAN is inter-area from area 1');assert.match(ra,/O IA\s+10\.100\.0\.0\/24/);assert.match(ra,/O\s+10\.10\.20\.0\/24|C\s+10\.10\.20\.0\/24/);assert.match(ra,/O\*E2\s+0\.0\.0\.0\/0/);assert.match(ra,/Gateway of last resort is 10\.0\.1\.\d to network 0\.0\.0\.0/);
  assert.match(show(b,'agg1','show ip ospf neighbors',rt),/FULL/);assert.match(show(b,'accb1','show lacp interfaces',rt),/ae0[\s\S]*Collecting distributing/);
  assert.match(show(b,'da1','show standby brief',rt),/Vl10\s+10\s+110 P Active\s+local\s+10\.10\.10\.3\s+10\.10\.10\.1/);
  assert.match(show(b,'da1','show etherchannel summary',rt),/Po1\(SU\)\s+LACP\s+Gi1\/0\/23\(P\) Gi1\/0\/24\(P\)/);

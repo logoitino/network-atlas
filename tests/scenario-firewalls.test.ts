@@ -79,6 +79,6 @@ test('PAN-OS: zones, security rules (inter-zone deny / intra-zone allow), NAT, c
  assert.match(show(b,'fw','show interface all',rt),/ethernet1\/2\s+\d+\s+default\s+0\s+trust\s+192\.168\.1\.1\/24/);
  assert.match(show(b,'fw','test security-policy-match from dmz to trust source 172.16.0.10 destination 192.168.1.100 protocol 1',rt),/interzone-default[\s\S]*deny/);
  assert.match(show(b,'fw','test security-policy-match from trust to dmz source 192.168.1.100 destination 172.16.0.10 protocol 6 destination-port 80',rt),/dmz-web[\s\S]*action allow/);
- assert.match(show(b,'fw','ping source 192.168.1.1 host 198.51.100.10',rt),/5 packets transmitted, 5 received/);
+ assert.match(show(b,'fw','ping host 198.51.100.10',rt),/5 packets transmitted, 5 received/);
  assert.match(show(b,'fw','show system info',rt),/hostname: PA1[\s\S]*model: PA-3220/i);
 });

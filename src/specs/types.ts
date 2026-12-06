@@ -1,7 +1,7 @@
 /* Datasheet capability model types (owned by src/specs). Every number is a vendor public-datasheet value unless the
    spec's `confidence` is 'approx' or the field is listed in `approx` — those are class figures or OCP-public estimates. */
 
-export type OsFamily='IOS-XE'|'NX-OS'|'EOS'|'Junos'|'AOS-CX'|'FortiOS'|'FortiSwitchOS'|'PAN-OS'|'FTD'|'FBOSS'|'UniFi OS'|'Linux'|'Windows'|'Cisco PhoneOS'|'AP firmware'|'Router firmware'|'BMC firmware'|'none';
+export type OsFamily='IOS-XE'|'NX-OS'|'EOS'|'Junos'|'AOS-CX'|'FortiOS'|'FortiSwitchOS'|'PAN-OS'|'FTD'|'FBOSS'|'UniFi OS'|'Linux'|'Windows'|'Cisco PhoneOS'|'AP firmware'|'Router firmware'|'BMC firmware'|'Meraki'|'none';
 export type PoeStd='802.3af'|'802.3at'|'802.3bt-t3'|'802.3bt-t4'|'UPOE'|'UPOE+';
 export type Connector='RJ45'|'SFP'|'SFP+'|'SFP28'|'SFP56'|'QSFP'|'QSFP+'|'QSFP28'|'QSFP56'|'QSFP-DD'|'OSFP'|'LC'|'SC/APC'|'USB'|'RJ45-console'|'USB-C';
 
@@ -14,7 +14,7 @@ export type PortGroup={
 };
 export type UplinkModule={pid:string;ports:PortGroup[];note?:string};
 export type PsuOption={pid?:string;watts:number;type:'AC'|'DC';efficiency?:string};
-export type FeatureEntry={s:'yes'|'no'|'licence';licence?:string;note?:string;approx?:boolean};
+export type FeatureEntry={s:'yes'|'no'|'licence';licence?:string;note?:string;approx?:boolean;/** Simulator stand-in: the lab lets you configure it even though the real platform does not (reported as info). */lab?:string};
 export type LicenceTier={name:string;unlocks:string};
 export type Confidence='datasheet'|'approx';
 
@@ -24,7 +24,7 @@ export type DeviceSpec={
  rackUnits?:number;dimensionsMm?:{w:number;d:number;h:number};weightKg?:number;airflow?:string[];operatingTempC?:{min:number;max:number};
  psu?:{slots:number;options:PsuOption[];redundancy?:string;fixed?:boolean};fans?:{trays:number;hotSwap:boolean};powerW?:{typical?:number;max?:number};mtbfHours?:number;
  // ports
- ports?:PortGroup[];uplinkModules?:UplinkModule[];/** Module the faceplate draws in the uplink bay. */modelledModule?:string;
+ ports?:PortGroup[];uplinkModules?:UplinkModule[];/** Module the faceplate draws in the uplink bay. */modelledModule?:string;/** `ports` already lists the full module population (modular chassis). */modulesCounted?:true;
  console?:string;mgmt?:string;usb?:string;
  /** PoE budget (W) by installed PSU count (index 1 = one PSU, 2 = two PSUs). */poeBudgetW?:{[psus:number]:number};poeNote?:string;
  // performance

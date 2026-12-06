@@ -9,7 +9,7 @@ export type PowerProfile={typicalW:number;maxW:number;psuCount:number;psuW:numbe
 const P=(typicalW:number,maxW:number,psuCount:number,psuW:number,feed:PowerProfile['feed']='ac',illustrative=false):PowerProfile=>({typicalW,maxW,psuCount,psuW,feed,illustrative});
 /** Per-model power: typical draw, maximum draw, PSU bays × rating, and how it is fed. */
 export const POWER:Record<string,PowerProfile>={
- 'c9300-48p':P(150,590,2,715),'c9200l-24p-4x':P(55,440,1,600,'ac',true),'c9500-48y4c':P(260,450,2,650),
+ 'c9300-48p':P(150,590,2,715),'c9200l-24p-4x':P(55,440,2,600,'ac',true),'c9500-48y4c':P(260,450,2,650),
  'ex4300-48p':P(175,1100,2,1100),'cx6300m-48p':P(120,880,2,1050,'ac',true),
  'nexus-93180yc-fx3':P(260,425,2,650),'qfx5120-48y':P(250,360,2,650),'cx-8325-jl625a':P(270,470,2,800,'ac',true),
  'c8300-2n2s-4t2x':P(120,500,2,650,'ac',true),'mx204':P(290,400,2,650),
@@ -19,7 +19,7 @@ export const POWER:Record<string,PowerProfile>={
  'cw9166i':P(20,25.5,0,0,'poe'),'ap-635':P(17,21.6,0,0,'poe'),'cp-8841':P(5,6.5,0,0,'poe'),
  'c9200-48p':P(110,1000,2,1000,'ac',true),'ex4400-48p':P(160,1600,2,1600,'ac',true),'mx68':P(15,100,0,0,'adapter',true),'ms120-48lp':P(45,450,1,500,'ac',true),'c9407r':P(1200,9000,8,3200,'ac',true),
  'archer-ax55':P(10,18,0,0,'adapter',true),'nokia-g-010g-p':P(5,7,0,0,'adapter',true),'udm-pro':P(20,50,1,100,'ac',true),'usw-pro-24-poe':P(40,450,1,500,'ac',true),'u6-pro':P(10.5,13,0,0,'poe'),
- 'c9300x-48hx':P(260,2100,2,1900,'ac',true),'cx6100-48g':P(60,480,1,500,'ac',true),'ex2300-48p':P(75,880,1,920,'ac',true),'fs-148f-poe':P(50,450,1,500,'ac',true),'fap-231f':P(12,18.5,0,0,'poe',true),
+ 'c9300x-48hx':P(260,2100,2,1900,'ac',true),'cx6100-48g':P(60,480,1,500,'ac',true),'ex2300-48p':P(75,880,1,920,'ac',true),'fs-148f-poe':P(50,476,1,500,'ac',true),'fap-231f':P(12,18.5,0,0,'poe',true),
  'arista-7050cx3-32s':P(280,450,2,500,'ac',true),'arista-7280sr3-48yc8':P(330,500,2,600,'ac',true),'nexus-9336c-fx2':P(380,550,2,1100,'ac',true),
  'wedge100s-32x':P(250,400,2,650,'ac',true),'wedge400':P(650,1100,2,1500,'ac',true),
  'minipack':P(1300,2000,4,1500,'ac',true),'minipack2':P(1600,2600,4,2000,'ac',true),'backpack':P(2200,3400,4,2000,'ac',true),'arista-7368x4':P(1100,2000,4,1900,'ac',true),

@@ -30,10 +30,11 @@ export type StaticRoute={prefix:string;mask:string;nextHop:string;ad?:number};
 export type DhcpPool={name:string;network:string;mask:string;gateway?:string;dns?:string;excluded?:string[]};
 export type OspfCfg={pid:number;routerId?:string;networks:{net:string;wildcard:string;area:number}[];passive?:string[];defaultOriginate?:boolean|'always'};
 /** HSRP group on an interface/SVI: virtual gateway ip, priority (default 100), preempt. */
-export type StandbyGroup={ip?:string;priority?:number;preempt?:boolean};
+export type StandbyGroup={ip?:string;priority?:number;preempt?:boolean;proto?:'hsrp'|'vrrp'};
 export type HostCfg={mode:'static'|'dhcp';ip?:string;mask?:string;gateway?:string;dns?:string};
 export type NetConfig={
  ifaces?:Record<string,IfaceCfg>;          // keyed by simulator slot (Cu1, Fo1 …)
+ hostExtra?:{routes?:StaticRoute[];vlans?:{vlan:number;ip:string;mask:string}[];bond?:{name:string;mode:'active-backup'|'802.3ad'|'balance-rr';members:string[]}}; // Linux host: static routes, 802.1Q sub-interfaces, bonding (modelled active-backup)
  loopbacks?:Record<string,{ip:string;mask:string;description?:string;shutdown?:boolean}>; // interface Loopback N
  svis?:Record<string,{ip?:string;mask?:string;shutdown?:boolean;description?:string;helper?:string[];standby?:Record<string,StandbyGroup>}>; // interface vlan N
  vlans?:Record<string,string>;            // vlan id → name (vlan database)
@@ -91,7 +92,7 @@ export type SimResult={events:SimEvent[];ok:boolean;output:string[];
 };
 export type ArpEntry={ip:string;mac:string;iface:string;age:number;type:'dynamic'|'static'|'self'};
 export type MacEntry={vlan:number;mac:string;port:string;type:'dynamic'|'static'};
-export type RouteEntry={code:'C'|'L'|'S'|'O'|'B'|'S*';prefix:string;mask:string;nextHop?:string;iface?:string;ad:number;metric:number;age?:number /*seconds since the route appeared (runtime clock)*/};
+export type RouteEntry={code:'C'|'L'|'S'|'O'|'B'|'S*';ia?:boolean /*OSPF inter-area*/;prefix:string;mask:string;nextHop?:string;iface?:string;ad:number;metric:number;age?:number /*seconds since the route appeared (runtime clock)*/};
 export type IpBriefRow={iface:string;ip:string;ok:'YES'|'NO';method:'manual'|'DHCP'|'unset';status:'up'|'down'|'administratively down';protocol:'up'|'down'};
 export type StpPortRole={device:string;port:string;vlan:number;role:'root'|'designated'|'alternate'|'disabled';state:'forwarding'|'blocking'|'learning'|'disabled';cost:number;portId?:string /*128.N*/};
 export type StpResult={rootBridge:Record<number,string>;ports:StpPortRole[]};

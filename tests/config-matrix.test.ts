@@ -57,12 +57,53 @@ function plan(d:Device):Plan{
    byDesign:['mgmt','access','trunk','ssh','ntp','syslog','snmp','save'],
    checks:{hostname:common.hostname,vlan:x=>n(x).vlans?.['10']==='USERS',l3:x=>Object.values(n(x).ifaces??{}).some(i=>i.ip==='10.10.0.1'),static:x=>!!n(x).routes?.some(r=>r.prefix==='10.50.0.0')}};
  }
+ const svcChecks={...common};
+ if(f==='aruba'){
+  const lines=['configure terminal','hostname MX1','vlan 99','name MGMT','exit','interface vlan 99','ip address 10.99.0.2/24','exit','ip route 0.0.0.0/0 10.99.0.1',
+   'vlan 10','name USERS','exit',`interface ${p2}`,'no shutdown','vlan access 10','exit',`interface ${p3}`,'no shutdown','vlan trunk native 1','vlan trunk allowed 10,99','exit',
+   'interface vlan 10','ip address 10.10.0.1/24','exit','ip route 10.50.0.0/16 10.99.0.1','ssh server vrf default','user netops group administrators password plaintext N3tops!',
+   'ntp server 10.99.0.10 iburst','ntp enable','logging 10.99.0.10','snmp-server community MXRO','end','write memory'];
+  return {lines,byDesign:[],checks:{...svcChecks,mgmt:x=>n(x).svis?.['99']?.ip==='10.99.0.2'&&!!n(x).routes?.some(r=>r.prefix==='0.0.0.0'),vlan:x=>n(x).vlans?.['10']==='USERS',access:x=>JSON.stringify(x.portProfiles?.[ps[1]])===JSON.stringify({mode:'access',vlan:10}),
+   trunk:x=>x.portProfiles?.[ps[2]]?.mode==='trunk',l3:x=>n(x).svis?.['10']?.ip==='10.10.0.1',static:x=>!!n(x).routes?.some(r=>r.prefix==='10.50.0.0'),save:x=>!!n(x).saved&&!!n(x).startup}};
+ }
+ if(f==='fortios'){const sw=d.kind==='switch';
+  const lines=['config system global','set hostname MX1','end',
+   ...(sw?['config switch vlan','edit 10','set description "USERS"','next','edit 99','set description "MGMT"','next','end','config system interface','edit "mgmt99"','set vlanid 99','set interface "internal"','set ip 10.99.0.2 255.255.255.0','set allowaccess ping https ssh','next','end',
+     'config switch interface',`edit "${p2}"`,'set native-vlan 10','next',`edit "${p3}"`,'set native-vlan 1','set allowed-vlans 10 99','next','end']
+    :['config system interface',`edit "${p1}"`,'set ip 10.99.0.2 255.255.255.0','set allowaccess ping https ssh','next','edit "vlan10"','set vdom "root"',`set interface "${p2}"`,'set vlanid 10','set ip 10.10.0.1 255.255.255.0','next',`edit "${p3}"`,'set ip 10.20.0.1 255.255.255.0','next','end']),
+   'config router static','edit 1','set gateway 10.99.0.1','next','edit 2','set dst 10.50.0.0 255.255.0.0','set gateway 10.99.0.1','next','end',
+   'config system admin','edit "netops"','set accprofile "super_admin"','set password N3tops!','next','end',
+   'config system ntp','set ntpsync enable','set type custom','config ntpserver','edit 1','set server "10.99.0.10"','next','end','end',
+   'config log syslogd setting','set status enable','set server "10.99.0.10"','end','config system snmp community','edit 1','set name "MXRO"','next','end'];
+  return {lines,byDesign:sw?['l3']:['vlan','access'],checks:{...svcChecks,
+   mgmt:x=>(sw?n(x).svis?.['99']?.ip==='10.99.0.2':Object.values(n(x).ifaces??{}).some(i=>i.ip==='10.99.0.2'))&&!!n(x).routes?.some(r=>r.prefix==='0.0.0.0'),
+   vlan:x=>n(x).vlans?.['10']==='USERS',access:x=>JSON.stringify(x.portProfiles?.[ps[1]])===JSON.stringify({mode:'access',vlan:10}),
+   trunk:x=>sw?x.portProfiles?.[ps[2]]?.mode==='trunk':Object.values(n(x).ifaces??{}).some(i=>i.sub?.['10']?.ip==='10.10.0.1'),l3:x=>Object.values(n(x).ifaces??{}).some(i=>i.ip==='10.20.0.1'),
+   static:x=>!!n(x).routes?.some(r=>r.prefix==='10.50.0.0'),save:x=>!!n(x).saved}};
+ }
+ if(f==='panos'){
+  const lines=['configure','set deviceconfig system hostname MX1','set network profiles interface-management-profile mgmt ping yes','set network profiles interface-management-profile mgmt ssh yes',
+   `set network interface ethernet ${p1} layer3 ip 10.99.0.2/24`,`set network interface ethernet ${p1} layer3 interface-management-profile mgmt`,`set network interface ethernet ${p2} layer3 units ${p2}.10 tag 10`,`set network interface ethernet ${p2} layer3 units ${p2}.10 ip 10.10.0.1/24`,`set network interface ethernet ${p3} layer3 ip 10.20.0.1/24`,
+   `set zone mgmt network layer3 ${p1}`,`set zone users network layer3 ${p2}.10`,`set zone servers network layer3 ${p3}`,
+   'set network virtual-router default routing-table ip static-route default destination 0.0.0.0/0 nexthop ip-address 10.99.0.1','set network virtual-router default routing-table ip static-route lab destination 10.50.0.0/16 nexthop ip-address 10.99.0.1',
+   'set mgt-config users netops password N3tops!','set mgt-config users netops permissions role-based superuser yes','set deviceconfig system ntp-servers primary-ntp-server ntp-server-address 10.99.0.10',
+   'set shared log-settings syslog LAB server s1 server 10.99.0.10','set deviceconfig system snmp-setting access-setting version v2c snmp-community-string MXRO','commit'];
+  return {lines,byDesign:['vlan','access'],checks:{...svcChecks,mgmt:x=>Object.values(n(x).ifaces??{}).some(i=>i.ip==='10.99.0.2')&&!!n(x).routes?.some(r=>r.prefix==='0.0.0.0'),
+   trunk:x=>Object.values(n(x).ifaces??{}).some(i=>i.sub?.['10']?.ip==='10.10.0.1'),l3:x=>Object.values(n(x).ifaces??{}).some(i=>i.ip==='10.20.0.1'),static:x=>!!n(x).routes?.some(r=>r.prefix==='10.50.0.0'),save:x=>!!n(x).saved}};
+ }
+ if(f==='ap'){const m=String(d.modelKey);const style=/^ap-\d/.test(m)?'aruba':/^(u\d|u6|uap)/.test(m)?'unifi':/^fap/.test(m)?'forti':'cisco';
+  const host=(x:Device)=>n(x).host?.ip==='10.99.0.40'&&n(x).host?.gateway==='10.99.0.1';const byDesign:F[]=['vlan','access','trunk','l3','static','ssh','ntp','syslog','snmp','save'];
+  if(style==='unifi')return {lines:['info'],byDesign:[...FEATURES],checks:{}};
+  if(style==='cisco')return {lines:['enable','capwap ap hostname MX1','capwap ap ip address 10.99.0.40 255.255.255.0','capwap ap ip default-gateway 10.99.0.1','config wlan create 1 CORP CORP','config wlan interface 1 10','config wlan security wpa akm psk set-key ascii Corp-Pass-123 1','config wlan enable 1'],byDesign,checks:{hostname:common.hostname,mgmt:host}};
+  if(style==='aruba')return {lines:['configure terminal','hostname MX1','ip-address 10.99.0.40 255.255.255.0 10.99.0.1 10.99.0.10','wlan ssid-profile CORP','essid CORP','vlan 10','opmode wpa2-psk-aes','wpa-passphrase Corp-Pass-123','enable','exit','end','commit apply'],byDesign,checks:{hostname:common.hostname,mgmt:host}};
+  return {lines:['cfg -a WTP_NAME=MX1','cfg -a ADDR_MODE=STATIC','cfg -a AP_IPADDR=10.99.0.40','cfg -a AP_NETMASK=255.255.255.0','cfg -a IPGW=10.99.0.1','cfg -c'],byDesign,checks:{hostname:common.hostname,mgmt:host}};
+ }
  // end devices
  if(d.kind==='server')return {host:true,lines:['hostnamectl set-hostname MX1',`ip addr add 10.99.0.20/24 dev ${p1}`,'ip route add default via 10.99.0.1','systemctl enable --now sshd','systemctl enable --now chronyd','systemctl enable --now rsyslog','systemctl enable --now snmpd'],
   byDesign:['vlan','access','trunk','l3','static','save'],checks:{hostname:common.hostname,mgmt:x=>n(x).host?.ip==='10.99.0.20'&&n(x).host?.gateway==='10.99.0.1',ssh:x=>!!n(x).services?.ssh?.enabled,ntp:x=>!!n(x).services?.ntp?.master,syslog:x=>!!n(x).services?.syslog?.server,snmp:x=>!!n(x).services?.snmp?.communities?.length}};
  if(d.kind==='workstation')return {host:true,lines:['Rename-Computer -NewName MX1','netsh interface ip set address "Ethernet" static 10.99.0.30 255.255.255.0 10.99.0.1','netsh interface ip set dns "Ethernet" static 10.99.0.10'],
   byDesign:['vlan','access','trunk','l3','static','ssh','ntp','syslog','snmp','save'],checks:{hostname:common.hostname,mgmt:x=>n(x).host?.ip==='10.99.0.30'&&n(x).host?.gateway==='10.99.0.1'&&n(x).host?.dns==='10.99.0.10'}};
- if(d.kind==='ap'||d.kind==='phone')return {host:true,lines:['ip address 10.99.0.40 255.255.255.0 10.99.0.1','ip dns 10.99.0.10'],
+ if(d.kind==='phone')return {host:true,lines:['ip address 10.99.0.40 255.255.255.0 10.99.0.1','ip dns 10.99.0.10'],
   byDesign:['hostname','vlan','access','trunk','l3','static','ssh','ntp','syslog','snmp','save'],checks:{mgmt:x=>n(x).host?.ip==='10.99.0.40'&&n(x).host?.dns==='10.99.0.10'}};
  return {lines:[],byDesign:[...FEATURES],checks:{}};
 }
@@ -76,9 +117,9 @@ test('config matrix: every model accepts the baseline through its own CLI and re
   if(m.kind==='patch'){d0.net=undefined;}
   let b=board([d0]);const p=plan(d0);const errs:string[]=[];
   if(p.lines.length){const r=p.host?host(b,'mx',p.lines,rt):cli(b,'mx',p.lines,rt);b=r.b;errs.push(...r.errors);}
-  const d=b.devices[0];const run=d.kind==='patch'||!p.lines.length?'':p.host?'':show(b,'mx',flavorOf(d)==='fboss'?'fboss2 config show':flavorOf(d)==='junos'?'show configuration | display set':'show running-config',rt);
+  const d=b.devices[0];const ff=flavorOf(d);const run=d.kind==='patch'||!p.lines.length||ff==='ap'?'':p.host?'':show(b,'mx',ff==='fboss'?'fboss2 config show':ff==='junos'?'show configuration | display set':ff==='fortios'?'show':ff==='panos'?'show config running':'show running-config',rt);
   const f2=flavorOf(d);const hostShow=p.host&&p.lines.length?host(b,'mx',[d.kind==='workstation'?'netsh interface ip show config':d.kind==='server'?'ip a':'show ip'],rt).out:'';
-  const R:Partial<Record<F,RegExp>>=f2==='junos'?{hostname:/set system host-name MX1/,static:/static route 10\.50\.0\.0\/16 next-hop 10\.99\.0\.1/,ntp:/set system ntp server 10\.99\.0\.10/,syslog:/syslog host 10\.99\.0\.10/,snmp:/set snmp community MXRO authorization read-only/,ssh:/set system services ssh/}
+  const R:Partial<Record<F,RegExp>>=f2==='ap'||f2==='unifi'||f2==='meraki'||f2==='webui'||f2==='none'?{}:f2==='fortios'?{hostname:/set hostname "MX1"/,static:/set dst 10\.50\.0\.0 255\.255\.0\.0/,ntp:/set server "10\.99\.0\.10"/,snmp:/set name "MXRO"/}:f2==='panos'?{hostname:/hostname MX1;/,static:/destination 10\.50\.0\.0\/16;/,snmp:/snmp-community-string MXRO;/}:f2==='aruba'?{hostname:/hostname MX1/,static:/ip route 10\.50\.0\.0\/16 10\.99\.0\.1/,ntp:/ntp server 10\.99\.0\.10/,syslog:/logging 10\.99\.0\.10/,snmp:/snmp-server community MXRO/,ssh:/ssh server vrf default/,vlan:/vlan 10\n    name USERS/,l3:/ip address 10\.10\.0\.1\/24/}:f2==='junos'?{hostname:/set system host-name MX1/,static:/static route 10\.50\.0\.0\/16 next-hop 10\.99\.0\.1/,ntp:/set system ntp server 10\.99\.0\.10/,syslog:/syslog host 10\.99\.0\.10/,snmp:/set snmp community MXRO authorization read-only/,ssh:/set system services ssh/}
    :f2==='fboss'?{l3:/"10\.10\.0\.1\/24"/,static:/10\.50\.0\.0\/16/}
    :p.host?{mgmt:/10\.99\.0\.(20|30|40)/}
    :{hostname:/hostname MX1/,static:/ip route 10\.50\.0\.0(\/16| 255\.255\.0\.0) 10\.99\.0\.1/,ntp:/ntp server 10\.99\.0\.10/,syslog:/logging host 10\.99\.0\.10/,snmp:/snmp-server community MXRO/,ssh:/username netops privilege 15/,vlan:/vlan 10\n name USERS/,l3:/ip address 10\.(10|20)\.0\.1/};

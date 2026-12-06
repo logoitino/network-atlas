@@ -1,5 +1,5 @@
 import {at,portMedium,carrier,deviceUnits,medium,ports,type Board,type Cable,type Device,type Endpoint} from './board.ts';
-import {deviceOnline,linkDetail,portOptic,psuPair,hasDualPsu} from './hardware.ts';
+import {deviceOnline,linkDetail,portOptic,psuBays,psuPair,hasDualPsu} from './hardware.ts';
 import {physicalPortForSlot} from './physicalPorts.ts';
 import {realPortName,deviceModelLabel} from './references.ts';
 import {portProfile} from './switching.ts';
@@ -33,8 +33,22 @@ export function macFor(id:string,port=''){const h=hash(id+'|'+port),g=hash(port+
 export const fmtMac=(m:string,style:'cisco'|'colon'='colon')=>style==='colon'?m:m.replace(/:/g,'').replace(/(.{4})(?=.)/g,'$1.');
 
 const POE_SWITCHES:Record<string,number>={'c9200-48p':740,'ex4400-48p':740,'ms120-48lp':370,'c9407r':4800,'usw-pro-24-poe':400,'c9300x-48hx':1440,'cx6100-48g':370,'ex2300-48p':740,'fs-148f-poe':370,'c9300-48p':437,'c9200l-24p-4x':370,'ex4300-48p':900,'cx6300m-48p':740};
-const POE_DEMAND:Record<string,{cls:number;watts:number}>={'u6-pro':{cls:4,watts:13},'fap-231f':{cls:4,watts:18.5},'cw9166i':{cls:4,watts:25.5},'ap-635':{cls:4,watts:21.6},'cp-8841':{cls:2,watts:6.5}};
-export const poeBudget=(d:Device)=>d.kind==='switch'&&d.modelKey?POE_SWITCHES[d.modelKey]:undefined;
+const POE_DEMAND:Record<string,{cls:number;watts:number}>={'u6-pro':{cls:4,watts:13},'fap-231f':{cls:4,watts:18.5},'cw9166i':{cls:4,watts:25.5},'ap-635':{cls:5,watts:21.6},'cp-8841':{cls:2,watts:6.5}};
+/** PoE budget by number of working PSUs, where it depends on PSUs (datasheet). */
+const POE_BY_PSUS:Record<string,Record<number,number>>={'c9200l-24p-4x':{1:370,2:740}};
+/** Ports that can source PoE, where only some do (FortiSwitch 148F-POE: ports 1–24; Meraki MX68: ports 11–12). */
+const POE_PORTS:Record<string,(n:number)=>boolean>={'fs-148f-poe':n=>n<=24,'mx68':n=>n===11||n===12};
+export const poeBudget=(d:Device)=>{
+ if(d.kind!=='switch'||!d.modelKey)return undefined;
+ const t=POE_BY_PSUS[d.modelKey];if(t){const ok=psuBays(d).filter(b=>b.ok).length;return ok?t[Math.min(ok,Math.max(...Object.keys(t).map(Number)))]:0;}
+ return POE_SWITCHES[d.modelKey];
+};
+/** Can this port source PoE on this model? */
+export function poePort(d:Device,p:string):boolean{
+ if(!poeBudget(d)||physicalPortForSlot(d,p)?.connector!=='RJ45')return false;
+ const only=POE_PORTS[d.modelKey??''];if(!only)return true;
+ const n=Number(realPortName(d,p).match(/(\d+)(?!.*\d)/)?.[1]??0);return only(n);
+}
 
 /** Copper ports faster (or slower) than 1 GbE, by model, in Mb/s (datasheet). */
 const RJ45_RATE:Record<string,number>={'cw9166i':5000,'ap-635':2500,'c9300x-48hx':10000};
@@ -45,6 +59,7 @@ export function portMaxRate(d:Device,p:string):number{
  if(d.kind==='ap'&&!d.modelKey)return 2500;
  if(isCageClass(c)){const o=portOptic(d,p);return (isQsfpOptic(o)&&opticFitsCage(o,c)?Math.min(QSFP_OPTICS[o].rate,CAGE_RATE[c]):CAGE_RATE[c])*1000;}
  if(c==='QSFP')return 100000;
+ if(c==='SFP56')return 50000;
  if(c==='SFP28')return 25000;
  if(c==='SFP+')return 10000;
  if(c==='SFP')return 1000;
@@ -124,7 +139,7 @@ export function portStat(b:Board,d:Device,p:string,traffic?:PortTraffic):PortSta
  }
  // PoE
  let poe:Poe|undefined;const budget=poeBudget(d);
- if(budget&&ph?.connector==='RJ45'&&medium(p)==='copper'){
+ if(budget&&ph?.connector==='RJ45'&&medium(p)==='copper'&&poePort(d,p)){
   const dem=fd&&fd.modelKey?POE_DEMAND[fd.modelKey]:undefined;
   poe=!dem?{cls:0,watts:0,max:30,status:'none',device:''}:state==='disabled'||!deviceOnline(d)?{cls:dem.cls,watts:0,max:30,status:'disabled',device:fd!.name}:c&&far?{cls:dem.cls,watts:Math.round(dem.watts*(.86+frac(seed+'w')*.1)*10)/10,max:30,status:'delivering',device:fd!.name}:{cls:0,watts:0,max:30,status:'off',device:''};
  }

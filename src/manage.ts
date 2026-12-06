@@ -4,7 +4,7 @@ import {autoLink} from './liveGuide.ts';
 import {realPortName as physicalPortName} from './physicalPorts.ts';
 import {detachFromStack} from './stacking.ts';
 import type {NetRuntime} from './net/types.ts';
-import {cliName,flavorOf} from './cli/common.ts';
+import {cliName,flavorOf,setCliBoard} from './cli/common.ts';
 import {runIos,completeIos,prompt as iosPrompt,type CliSession,type CliResult} from './cli/ios.ts';
 import {runJunos,junosPrompt,completeJunos} from './cli/junos.ts';
 import {runFboss,fbossPrompt} from './cli/fboss.ts';
@@ -61,14 +61,14 @@ export function cliPrompt(d:Device,s:CliSession):string{
  if(f==='fortios')return fosPrompt(d,s);
  if(f==='panos')return panosPrompt(d,s);
  if(f==='aruba')return arubaPrompt(d,s);
- if(f==='ap'||f==='unifi'||f==='webui'||f==='none')return appliancePrompt(d,s);
+ if(f==='ap'||f==='unifi'||f==='meraki'||f==='webui'||f==='none')return appliancePrompt(d,s);
  return iosPrompt(d,s);
 }
 
 export function autocompleteCli(d:Device,s:CliSession,raw:string):string{
  const hop=s.remote?.at(-1);if(hop)return autocompleteCli(hop.dev,hop.session,raw);
  const f=flavorOf(d);
- if(f==='fboss'||f==='fortios'||f==='panos'||f==='ap'||f==='unifi'||f==='webui'||f==='none'||f==='aruba')return raw;
+ if(f==='fboss'||f==='fortios'||f==='panos'||f==='ap'||f==='unifi'||f==='meraki'||f==='webui'||f==='none'||f==='aruba')return raw;
  if(f==='junos')return completeJunos(d,s,raw);
  return completeIos(d,s,raw);
 }
@@ -86,7 +86,7 @@ function remoteCmd(line:string):{proto:'ssh'|'telnet';user?:string;target:string
 
 /** Run one console line on a device. `rt` (the L2/L3 engine) powers ping/traceroute/ARP/MAC/routes when supplied. */
 export function runLiveCli(b:Board,deviceId:string,session:CliSession,raw:string,rt?:NetRuntime):CliResult{
- const d=at(b,deviceId);
+ const d=at(b,deviceId);setCliBoard(b);
  if(!d)return {board:b,session,output:'Device no longer exists.'};
  if(d.kind==='patch')return {board:b,session:initialCli,output:'Passive patch panel has no management CPU or CLI.'};
  if(!deviceOnline(d))return {board:b,session:initialCli,output:`No console response: ${d.name} has no power (check power button and seated PSUs).`};
@@ -116,7 +116,7 @@ export function runLiveCli(b:Board,deviceId:string,session:CliSession,raw:string
  const rc=inExec?remoteCmd(raw):undefined;
  if(rc&&f==='ios'&&rc.proto==='ssh'&&!/-l\s/.test(raw)&&!rc.user)return {board:b,session,output:'% No user specified nor available for SSH client'};
  if(rc){const st=startRemote(b,d,session,rc.proto,rc.target,rc.user,rt);return {board:st.board??b,session:st.session,output:st.output};}
- const res=f==='junos'?runJunos(b,d,session,raw,rt):f==='fboss'?runFboss(b,d,session,raw,rt):f==='fortios'?runFortios(b,d,session,raw,rt):f==='panos'?runPanos(b,d,session,raw,rt):f==='aruba'?runAruba(b,d,session,raw,rt):f==='ap'||f==='unifi'||f==='webui'||f==='none'?runAppliance(b,d,session,raw,rt):runIos(b,d,session,raw,rt);
+ const res=f==='junos'?runJunos(b,d,session,raw,rt):f==='fboss'?runFboss(b,d,session,raw,rt):f==='fortios'?runFortios(b,d,session,raw,rt):f==='panos'?runPanos(b,d,session,raw,rt):f==='aruba'?runAruba(b,d,session,raw,rt):f==='ap'||f==='unifi'||f==='meraki'||f==='webui'||f==='none'?runAppliance(b,d,session,raw,rt):runIos(b,d,session,raw,rt);
  const tip=coachTip(d,session,raw,res.output);
  return tip?{...res,output:`${res.output}\n${tip}`}:res;
 }

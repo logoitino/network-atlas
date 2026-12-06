@@ -22,7 +22,7 @@ export function cable(L:Lab,a:string,pa:string,z:string,pz:string,prefer?:CableT
  const A={device:a,port:pa},Z={device:z,port:pz};const types=[...(prefer?[prefer]:[]),...cableTypesForPair(L.b,A,Z)];
  for(const t of types){const r=plugCable(L.b,A,Z,t);if(!r.board)continue;const nc=r.board.cables.find(c=>!L.b.cables.some(o=>o.id===c.id))!;if(linkDetail(r.board,nc).up){L.b=r.board;return t;}}
  assert.fail(`no working cable between ${a} ${pa} and ${z} ${pz} (tried ${types.join(', ')||'none'})`);}
-const BAD=/^% (Invalid|Incomplete|Ambiguous|Unrecognized|Unknown)|% Invalid input|Command rejected/m;
+const BAD=/^% (Invalid|Incomplete|Ambiguous|Unrecognized|Unknown)|% Invalid input|Command rejected|^Command fail|^Unknown action|^Invalid syntax|^Unknown command/m;
 /** Type lines into a device console from privileged EXEC; fails on any IOS error. Returns all output. */
 export function cli(L:Lab,dev:string,lines:string[],opts:{allowErrors?:boolean}={}):string{let s:CliSession=initialCli,out='';
  for(const line of lines){const r=runLiveCli(L.b,dev,s,line,L.rt);L.b=r.board;s=r.session;out+=r.output+'\n';L.log.push(`${dev}# ${line}\n${r.output}`);

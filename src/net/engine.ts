@@ -11,8 +11,9 @@ export {etherChannels,ospfInterfaces,ospfDatabase,bgpNeighbors,evalAcl,aclCheck}
 export {osiView,type OsiLayer} from './osi.ts';
 import {limitsOf} from './limits.ts';
 import {aclCheck,ifExtra,evalAcl,etherChannels as ecView,ospfInterfaces as ospfIfView,ospfDatabase as ospfDbView,bgpNeighbors as bgpView} from './features.ts';
+import {portsWithLanes} from './topology.ts';
 import {BCAST,buildCtx,deliver,egressTag,flavorOf,hostAddressOf,ifName,isHostDev,isL2Port,isRouterDev,lookupRoute,Rec,shortIf,type Ctx,type L3If,type MacStore} from './topology.ts';
-export {buildCtx,hostAddressOf,ifName,isHostDev,isRouterDev} from './topology.ts';
+export {buildCtx,hostAddressOf,ifName,isHostDev,isRouterDev,stackOf,stackMemberNumber,type StackInfo} from './topology.ts';
 
 type Pkt={src:string;dst:string;ttl:number;proto:'icmp'|'udp'|'tcp';type:number;code:number;size:number;seq:number;kind:PduKind;df?:boolean;label?:string;ident?:number;sport?:number;dport?:number;orig?:{src:string;dst:string;proto:'icmp'|'udp'|'tcp';ident?:number;sport?:number;dport?:number};tcp?:{seq:number;ack:number;flags:string;window:number;mss?:number};l7?:{layer:string;fields:[string,string][]}};
 type Out={localDf?:number;status:'delivered'|'dropped';pkt:Pkt;dev?:Device;inIf?:L3If;reason?:string;hostArp?:boolean;err?:{pkt:Pkt;from:Device};hops:number};
@@ -141,7 +142,8 @@ export function createNetRuntime():NetRuntimeX{
     const sAcl=a.acl?cur.net?.acls?.[a.acl]:undefined;
     if(sAcl?.stateful){const fp=JSON.stringify(sAcl.rules);if(a.permit)fwSess.set(`${cur.id}|${pkt.proto}|${pkt.src}|${pkt.dst}`,{dev:cur.id,proto:pkt.proto,src:pkt.src,dst:pkt.dst,sport:pkt.sport,dport:pkt.dport,ingress:inIf.name,t:clock,fp,acl:a.acl!});
      else{const rv=fwSess.get(`${cur.id}|${pkt.proto}|${pkt.dst}|${pkt.src}`),o=pkt.proto==='icmp'&&(pkt.type===3||pkt.type===11)?pkt.orig:undefined,rel=o?fwSess.get(`${cur.id}|${o.proto}|${o.src}|${o.dst}`):undefined;
-      if(!((rv&&rv.fp===JSON.stringify(cur.net?.acls?.[rv.acl]?.rules))||rel))return icmpErr(3,13,a.reason!);}}
+      const isReply=!!rv&&(pkt.proto==='icmp'?pkt.type===0:pkt.proto==='tcp'?pkt.tcp?.flags!=='SYN'&&(rv.sport===undefined||pkt.dport===rv.sport):(rv.sport===undefined||pkt.dport===rv.sport)&&(rv.dport===undefined||pkt.sport===rv.dport));
+      if(!((isReply&&(rv!.fp===''||rv!.fp===JSON.stringify(cur.net?.acls?.[rv!.acl]?.rules)))||rel))return icmpErr(3,13,a.reason!);}}
     else if(!a.permit)return icmpErr(3,13,a.reason!);
    }
    if(own.some(i=>i.ip===pkt.dst&&(i.up||!inIf))||(isInternetNode(c,cur)&&sameNet(pkt.dst,PUB_NET,PUB_MASK))){rec.emit({device:cur.id,kind:pkt.kind,summary:`${icmpName(pkt)} ${pkt.src} → ${pkt.dst} received`,layers:{in:ipLines(pkt),out:[]},headers:headers(pduOf(pkt)),action:'receive'});return {status:'delivered',pkt,dev:cur,inIf,hops};}
@@ -152,10 +154,11 @@ export function createNetRuntime():NetRuntimeX{
    }
    let eg:L3If|undefined,nh:string;
    if(isHostDev(cur)){
-    eg=own[0];if(!eg?.ip)return drop('no IP address configured (static or DHCP lease)');
+    eg=own.find(i=>i.ip&&i.mask&&sameNet(pkt.dst,i.ip,i.mask))??own[0];if(!eg?.ip&&!own.some(i=>i.ip))return drop('no IP address configured (static or DHCP lease)');
+    const gw=hostAddressOf(cur).gateway;const hr=(cur.net?.hostExtra?.routes??[]).filter(r=>isIp(r.prefix)&&isIp(r.mask)&&sameNet(pkt.dst,r.prefix,r.mask)).sort((a,z)=>ip2n(z.mask)-ip2n(a.mask))[0];
+    if(eg.ip&&eg.mask&&sameNet(pkt.dst,eg.ip,eg.mask))nh=pkt.dst;else if(hr){nh=hr.nextHop;eg=own.find(i=>i.ip&&i.mask&&sameNet(nh,i.ip,i.mask))??eg;}else if(isIp(gw)){nh=gw;eg=own.find(i=>i.ip&&i.mask&&sameNet(gw,i.ip,i.mask))??eg;}else return drop('no default gateway configured for an off-subnet destination');
+    if(!eg.ip)return drop('no IP address configured (static or DHCP lease)');
     if(!eg.up)return drop(`${eg.name} link down (${eg.admin?'no carrier':'administratively down'})`);
-    const gw=hostAddressOf(cur).gateway;
-    if(sameNet(pkt.dst,eg.ip,eg.mask!))nh=pkt.dst;else if(isIp(gw))nh=gw;else return drop('no default gateway configured for an off-subnet destination');
    }else{
     const r=lookupRoute(c,cur,pkt.dst,pkt.src||pkt0.src);
     if(!r)return icmpErr(3,0,`no route to ${pkt.dst} in the routing table`);
@@ -350,7 +353,7 @@ export function createNetRuntime():NetRuntimeX{
   return out.sort((x,y)=>x.vlan-y.vlan||(x.mac<y.mac?-1:1));}
  function ipBrief(b:Board,id:string):IpBriefRow[]{const d=at(b,id);if(!d||d.kind==='patch')return [];const c=ctxOf(b),on=deviceOnline(d),rows:IpBriefRow[]=[];
   const l3=ifsOf(c,d);
-  for(const port of catalogPorts(d)){
+  for(const port of portsWithLanes(b,d)){
    const i=l3.find(x=>x.port===port&&(x.kind==='phys'||x.kind==='nic'));
    const admin=!d.disabled.includes(port),up=on&&!!c.peer.get(d.id+'|'+port)?.link.up;
    const mem=c.memberUp.get(d.id+'|'+port),status=!admin?'administratively down':(mem??up)&&!c.errDisabled.has(d.id+'|'+port)&&!secDown.has(d.id+'|'+port)&&!bpduDown.has(d.id+'|'+port)?'up':'down';

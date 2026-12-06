@@ -13,7 +13,7 @@ export const cliTipsOn=()=>TIPS;
 // ------------------------------------------------------------------ helpers
 function lev(a:string,b:string):number{const m=a.length,n=b.length;const dp=Array.from({length:m+1},(_,i)=>[i,...Array(n).fill(0)]);for(let j=1;j<=n;j++)dp[0][j]=j;
  for(let i=1;i<=m;i++)for(let j=1;j<=n;j++){dp[i][j]=Math.min(dp[i-1][j]+1,dp[i][j-1]+1,dp[i-1][j-1]+(a[i-1]===b[j-1]?0:1));if(i>1&&j>1&&a[i-1]===b[j-2]&&a[i-2]===b[j-1])dp[i][j]=Math.min(dp[i][j],dp[i-2][j-2]+1);}return dp[m][n];}
-const firstPort=(d:Device)=>{const ps=orderedPorts(d);return ps.find(p=>cableOn({version:1,devices:[d],racks:[],cables:[]},d.id,p))??ps[0];};
+const firstPort=(d:Device)=>{const ps=orderedPorts(d);const front=ps.filter(p=>!/^(Sk|Mg|Con)/.test(p));return front.find(p=>cableOn({version:1,devices:[d],racks:[],cables:[]},d.id,p))??front[0]??ps[0];};
 const ifExample=(d:Device)=>{const p=firstPort(d);return p?cliName(d,p):'GigabitEthernet1/0/1';};
 const MODE_ENTRY:Partial<Record<CliMode,(d:Device)=>string>>={
  if:d=>`interface ${ifExample(d)}`,vlan:()=>'vlan 10',router:()=>'router ospf 1',dhcp:()=>'ip dhcp pool LAN',line:()=>'line vty 0 4',svi:()=>'interface vlan 10',loop:()=>'interface loopback 0',acl:()=>'ip access-list extended NAME',po:()=>'interface port-channel 1',
@@ -55,7 +55,10 @@ export function coachTip(d:Device,s:CliSession,line:string,output:string):string
  const f=flavorOf(d);
  if(f==='junos'){for(const [re,eq] of JUNOS_EQUIV)if(re.test(raw))return `% Tip: on Junos use \`${eq}\`.`;return '% Tip: Junos commands: `show interfaces terse`, `show route`, `configure` → `set …` → `commit`. Type `?` for the list.';}
  if(f==='fboss'){for(const [re,eq] of FBOSS_EQUIV)if(re.test(raw))return `% Tip: FBOSS is a Linux shell — use \`${eq}\`.`;return /^fboss2/.test(raw)?'% Tip: try `fboss2 show port`, `fboss2 show interface`, `fboss2 show lldp`, `fboss2 show route`.':'';}
- if(f==='host')return '';
+ if(f==='host'||f==='ap'||f==='unifi'||f==='meraki'||f==='webui'||f==='none')return '';
+ if(f==='fortios'){if(/^(interface|ip address|hostname|show run|show ip|conf(igure)? t|enable|no shut)/.test(raw))return '% Tip: FortiOS is object based: `config system interface` → `edit "port1"` → `set ip 192.168.1.1 255.255.255.0` → `next` → `end`. Policies live under `config firewall policy`.';return /^config /.test(raw)?'% Tip: sections include `system interface`, `router static`, `firewall policy`, `firewall address`, `system dhcp server`, `system admin`.':'';}
+ if(f==='panos'){if(/^(interface|ip address|hostname|show run|show ip|conf t|enable)/.test(raw))return '% Tip: PAN-OS uses `configure` → `set network interface ethernet ethernet1/1 layer3 ip 192.168.1.1/24` → `set zone trust network layer3 ethernet1/1` → `commit`.';return /^set /.test(raw)?'% Tip: set statements need configuration mode — type `configure` first.':'';}
+ if(f==='aruba'){if(/^switchport/.test(raw))return '% Tip: on AOS-CX use `vlan access 10` or `vlan trunk allowed 10,20` under the interface.';if(/^ip address \S+ \S+$/.test(raw))return '% Tip: AOS-CX takes CIDR addresses: `ip address 10.0.10.1/24` (physical ports need `routing` first).';if(/^enable$/.test(raw))return '';return '';}
  if(f==='nxos'){for(const [re,eq] of NX_EQUIV)if(re.test(raw))return `% Tip: on NX-OS use \`${eq}\`.`;
   if(/^router ospf/.test(raw))return '% Tip: NX-OS needs `feature ospf` before `router ospf`.';
   if(/^int(erface)? vlan/.test(raw))return '% Tip: NX-OS needs `feature interface-vlan` before SVIs.';
@@ -68,7 +71,9 @@ export function coachTip(d:Device,s:CliSession,line:string,output:string):string
   if((mode==='user'||mode==='exec')&&okIn('config'))return `% Tip: \`${raw.split(/\s+/)[0]}\` is a configuration command — type \`configure terminal\` first.`;
   if(mode!=='user'&&mode!=='exec'&&okIn('exec'))return `% Tip: that is an EXEC command — prefix it with \`do\` (\`do ${raw}\`) or type \`end\` first.`;
   for(const m of ['if','vlan','router','dhcp','line','acl'] as CliMode[]){if(m===mode||(m==='if'&&['if','if-range','subif','svi','loop','po'].includes(mode)))continue;
-   if(okIn(m)){const kw=raw.split(/\s+/)[0];return `% Tip: \`${kw}\` is ${MODE_NAME[m]} command — enter \`${MODE_ENTRY[m]!(d)}\` first.`;}}
+   if(okIn(m)){const tk=raw.trim().split(/\s+/);const kw=(/^(ip|no|spanning-tree|channel-group|standby)$/.test(tk[0])&&tk[1]?tk.slice(0,tk[0]==='ip'&&tk[2]&&!/^\d/.test(tk[2])?3:2):tk.slice(0,1)).join(' ');
+    if(tk[0]==='switchport'&&d.kind!=='switch')return `% Tip: \`switchport\` only exists on switch ports — ${d.name}'s interfaces are routed: use \`interface ${MODE_ENTRY.if!(d).replace(/^interface /,'')}\` then \`ip address …\` (or a dot1Q sub-interface for VLANs).`;
+    return `% Tip: \`${kw}\` is ${MODE_NAME[m]} command — enter \`${MODE_ENTRY[m]!(d)}\` first.`;}}
   if(['if','if-range'].includes(mode)&&d.kind!=='switch'&&/^(sw|switchport)/.test(raw))return '% Tip: routers have no switchports — give the interface an `ip address`, or use a subinterface (`interface g0/0/0.10` + `encapsulation dot1Q 10`).';
   if(mode==='if'&&d.kind==='switch'&&/^ip addr/.test(raw)&&!extOf(d).ifaces?.[s.port]?.routed)return '% Tip: a switchport has no IP — use `no switchport` first, or put the address on an SVI (`interface vlan 10`).';
  }

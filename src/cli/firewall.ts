@@ -5,6 +5,7 @@ import {ports,type Board,type Device} from '../board.ts';
 import type {NetRuntime,AclRule} from '../net/types.ts';
 import {resolveIf,cliName,extOf,cloneNet,patchDevice,isIp,isMask,netOf,mask2len,len2mask,parseCidr,maskToWild,ip2n,n2ip,hostLabel,serialOf,uptimeOf,pidOf,hopsFrom,linkUp,type NetExt} from './common.ts';
 import {portStat,fmtMac,macFor} from '../portTelemetry.ts';
+import {specFor,showVersionLines,showLicenseLines} from '../specs/index.ts';
 import type {CliSession,CliResult} from './ios.ts';
 
 // ================================================================== zone policy → stateful ACLs
@@ -78,6 +79,10 @@ const FOS:Record<string,{keys:string[];table:boolean;subs?:Record<string,string[
  'system snmp community':{table:true,keys:['name','status','query-v2c-status'],subs:{hosts:['ip']}},
  'system snmp sysinfo':{table:false,keys:['status','location','contact-info','description']},
  'system dns':{table:false,keys:['primary','secondary','domain']},
+ 'switch vlan':{table:true,keys:['description','dhcp-snooping','igmp-snooping']},
+ 'switch interface':{table:true,keys:['native-vlan','allowed-vlans','untagged-vlans','description','stp-state','edge-port','snmp-index']},
+ 'switch-controller managed-switch':{table:true,keys:['fsw-wan1-peer','fsw-wan1-admin','description','name']},
+ 'wireless-controller wtp':{table:true,keys:['admin','wtp-profile','name']},
 };
 const fosRoot=(d:Device):FosNode=>structuredClone(((d.net??{}) as {fos?:FosNode}).fos??decompileFos(d));
 /** NetConfig → FortiOS object tree (for gear built by the planner or configured before the FortiOS CLI). Keeps the old permissive behaviour. */
@@ -108,11 +113,12 @@ export function runFortios(b:Board,d:Device,session:CliSession,raw:string,rt?:Ne
  if(!line)return out('');
  const err=(t:string)=>out(`command parse error before '${t}'\nCommand fail. Return code -61`);
  const t=tok(line);const path=s.fos!;let root=fosRoot(d);
- const save=(r:FosNode,msg=''):CliResult=>{const n=compileFortios(d,r);return out(msg,patchDevice(b,d.id,{net:n,name:n.fosHostname??d.name}));};
+ const save=(r:FosNode,msg=''):CliResult=>{const n=compileFortios(d,r) as NetExt&{fosHostname?:string;__pp?:Device['portProfiles']};const pp=n.__pp;delete n.__pp;return out(msg,patchDevice(b,d.id,{net:n,name:n.fosHostname??d.name,...(pp?{portProfiles:pp}:{})}));};
  if(path.length===0){
   if(t[0]==='config'){const sec=t.slice(1).join(' ');if(!FOS[sec])return err(t[1]??'');s.fos=FOS[sec].table?[{sec}]:[{sec,edit:''}];fosCtx(root,s.fos);return out('');}
   if(line==='show'||line==='show full-configuration')return out(renderFos(root,'',FOS));
   if(t[0]==='show'){const sec=t.slice(1).join(' ');if(!FOS[sec])return err(t[1]);const sub:FosNode={settings:{},sections:{[sec]:root.sections[sec]??secNew()}};return out(renderFos(sub,'',FOS));}
+  if(line==='get system status'&&specFor(d))return out(showVersionLines({...d}).join('\n'));
   if(line==='get system status')return out([`Version: FortiGate-${pidOf(d).replace(/^FORTIGATE-/,'')} v7.4.3,build2573,240201 (GA.M)`,'Security Level: 1','Firmware Signature: certified','Virus-DB: 92.01234(2026-12-05 10:00)',`Serial-Number: FG100FTK${serialOf(d,'').slice(0,8)}`,'BIOS version: 05000016','Log hard disk: Available',`Hostname: ${hostLabel(d)}`,'Private Encryption: Disable','Operation Mode: NAT','Current virtual domain: root','Max number of virtual domains: 10','Virtual domains status: 1 in NAT mode, 0 in TP mode','Virtual domain configuration: disable','FIPS-CC mode: disable','Current HA mode: standalone',`Branch point: 2573`,`Release Version Information: GA`,`System time: ${new Date().toUTCString()}`,`Last reboot reason: power cycle`,`Uptime: ${uptimeOf(d).text}`].join('\n'));
   if(/^get router info routing-table( all| details)?$/.test(line)){const rs=rt?rt.routes(b,d.id):[];const nm=(k?:string)=>k?(fosIfName(d,k)):'';
    return out(['Codes: K - kernel, C - connected, S - static, R - RIP, B - BGP','       O - OSPF, IA - OSPF inter area','       N1 - OSPF NSSA external type 1, N2 - OSPF NSSA external type 2','       E1 - OSPF external type 1, E2 - OSPF external type 2','       i - IS-IS, L1 - IS-IS level-1, L2 - IS-IS level-2, ia - IS-IS inter area','       * - candidate default','','Routing table for VRF=0',...rs.filter(r=>r.code!=='L').map(r=>r.code==='C'?`C       ${r.prefix}/${mask2len(r.mask)} is directly connected, ${nm(r.iface)}`:`${(r.code==='S*'?'S*':r.code).padEnd(8)}${r.prefix}/${mask2len(r.mask)} [${r.ad===1?10:r.ad}/${r.metric}] via ${r.nextHop}, ${nm(r.iface)}, [1/0]`)].join('\n'));}
@@ -126,6 +132,7 @@ export function runFortios(b:Board,d:Device,session:CliSession,raw:string,rt?:Ne
   if((m=line.match(/^execute traceroute (\S+)$/))){if(!rt)return out('% network engine not loaded');const r=rt.traceroute(b,d.id,m[1]);return out([`traceroute to ${m[1]} (${m[1]}), 32 hops max, 3 probe packets per hop, 84 byte packets`,...hopsFrom(r.output,r.events,r).map((h,i)=>` ${i+1}  ${h?`${h}  0.${300+i*90} ms  0.${280+i*90} ms  0.${270+i*90} ms`:'*  *  *'}`)].join('\n'),b,{events:r.events});}
   if(line==='execute dhcp lease-list')return out((extOf(d).dhcpPools??[]).map(p=>`${fosIfName(d,poolIface(d,p.network,p.mask)??'')}\n  IP                MAC-Address          Hostname   VCI  Expiry\n`+b.devices.filter(x=>x.net?.lease&&p.network&&netOf(x.net.lease.ip,p.mask)===p.network).map(x=>`  ${x.net!.lease!.ip.padEnd(17)} ${fmtMac(macFor(x.id,'Cu1')).padEnd(20)} ${hostLabel(x).padEnd(10)}      ${new Date(Date.now()+86400000).toUTCString().slice(0,25)}`).join('\n')).join('\n'));
   if(/^execute (backup|reboot|factoryreset)/.test(line))return out(line.includes('reboot')?'This operation will reboot the system !\nDo you want to continue? (y/n)y\n\nSystem is rebooting...':'Command completed.');
+  if(line==='get system license'||line==='get license status'||line==='diagnose autoupdate versions')return out(showLicenseLines({...d}).join('\n'));
   if(/^(exit|quit)$/.test(line))return out('');
   if(/^(enable|configure|conf t|show running|show ip|interface |hostname )/.test(line))return err(t[0]==='show'?t[1]:t[0]);
   return err(t[0]);
@@ -155,13 +162,16 @@ function validateFos(d:Device,path:{sec:string;edit?:string}[],k:string,v:string
  const ipMask=(x:string[])=>x.length>=2?isIp(x[0])&&isMask(x[1]):Boolean(parseCidr(x[0]??''));
  if((k==='ip'&&top==='system interface')||k==='subnet'||(k==='dst'&&top==='router static'))if(!ipMask(v))return `invalid ip address ${v.join(' ')}\nvalue parse error before '${v[0]}'\nCommand fail. Return code -651`;
  if(['gateway','default-gateway','dns-server1','dns-server2','start-ip','end-ip','server','primary','secondary','netmask'].includes(k)&&!(k==='netmask'?isMask(v[0]):isIp(v[0])||(k==='server'&&/^[\w.-]+$/.test(v[0]))))return `value parse error before '${v[0]}'\nCommand fail. Return code -651`;
- if(['srcintf','dstintf','device','interface'].includes(k)&&!(top==='system interface'&&k==='interface'?resolveIf(d,v[0]):true)){const names=ifaceNames();const badIf=v.find(x=>!names.includes(x));if(badIf)return `entry not found in datasource\nvalue parse error before '${badIf}'\nCommand fail. Return code -3`;}
- if(top==='system interface'&&k==='interface'&&!resolveIf(d,v[0]))return `entry not found in datasource\nvalue parse error before '${v[0]}'\nCommand fail. Return code -3`;
+ if(['srcintf','dstintf','device'].includes(k)||(k==='interface'&&top!=='system interface')){const names=ifaceNames();const badIf=v.find(x=>!names.includes(x));if(badIf)return `entry not found in datasource\nvalue parse error before '${badIf}'\nCommand fail. Return code -3`;}
+ if(top==='system interface'&&k==='interface'&&!resolveIf(d,v[0])&&!(d.kind==='switch'&&v[0]==='internal'))return `entry not found in datasource\nvalue parse error before '${v[0]}'\nCommand fail. Return code -3`;
  if(['srcaddr','dstaddr'].includes(k)){const names=['all',...Object.keys(root.sections['firewall address']?.edits??{})];const badA=v.find(x=>!names.includes(x));if(badA)return `entry not found in datasource\nvalue parse error before '${badA}'\nCommand fail. Return code -3`;}
  if(k==='service'){const badS=v.find(x=>!knownService(x));if(badS)return `entry not found in datasource\nvalue parse error before '${badS}'\nCommand fail. Return code -3`;}
  if(k==='action'&&!['accept','deny','ipsec'].includes(v[0]))return `value parse error before '${v[0]}'\nCommand fail. Return code -651`;
  if(k==='allowaccess'){const bad=v.find(x=>!['ping','https','ssh','http','telnet','snmp','fgfm','radius-acct','probe-response','fabric','ftm'].includes(x));if(bad)return `value parse error before '${bad}'\nCommand fail. Return code -651`;}
  if(['nat','status','ntpsync','intrazone'].includes(k)&&!['enable','disable','allow','deny'].includes(v[0]))return `value parse error before '${v[0]}'\nCommand fail. Return code -651`;
+ if((k==='native-vlan'||k==='vlanid')&&!(+v[0]>=1&&+v[0]<=4094))return `value parse error before '${v[0]}'\nCommand fail. Return code -651`;
+ if((k==='allowed-vlans'||k==='untagged-vlans')&&v.some(x=>!/^\d+(-\d+)?$/.test(x)))return `value parse error before '${v.find(x=>!/^\d+(-\d+)?$/.test(x))}'\nCommand fail. Return code -651`;
+ if(top==='switch interface'&&path[0].edit&&!resolveIf(d,path[0].edit))return `entry not found in datasource\nCommand fail. Return code -3`;
  if(k==='vlanid'&&!(+v[0]>=1&&+v[0]<=4094))return `value parse error before '${v[0]}'\nCommand fail. Return code -651`;
  return '';
 }
@@ -175,9 +185,15 @@ export function compileFortios(d:Device,root:FosNode):NetExt&{fosHostname?:strin
  const ifs=S('system interface')?.edits??{};const keyOf:Record<string,string>={};const mgmt:Record<string,string[]>={};const disabled=new Set(d.disabled);
  for(const p of ports(d)){const c=n.ifaces?.[p];if(c){delete c.ip;delete c.mask;delete c.sub;}}
  for(const [nm,node] of Object.entries(ifs)){const st=node.settings;let key:string|undefined;
+  if(st.vlanid&&st.interface&&st.interface[0]==='internal'&&d.kind==='switch'){const vid=st.vlanid[0];const ip=st.ip?(st.ip.length>=2?{ip:st.ip[0],mask:st.ip[1]}:parseCidr(st.ip[0])!):undefined;n.svis??={};n.svis[vid]={...(n.svis[vid]??{}),...(ip?{ip:ip.ip,mask:ip.mask}:{})};if(st.status?.[0]==='down')n.svis[vid].shutdown=true;n.vlans??={};n.vlans[vid]??=`VLAN${vid}`;key=`Vlan${vid}`;keyOf[nm]=key;mgmt[key]=st.allowaccess??[];continue;}
   if(st.vlanid&&st.interface){const parent=resolveIf(d,st.interface[0]);if(!parent)continue;const vid=st.vlanid[0];key=`${parent}.${vid}`;n.ifaces??={};const c=n.ifaces[parent]??={};c.sub??={};const ip=st.ip?(st.ip.length>=2?{ip:st.ip[0],mask:st.ip[1]}:(()=>{const x=parseCidr(st.ip[0])!;return {ip:x.ip,mask:x.mask};})()):undefined;c.sub[vid]={vlan:Number(vid),ip:ip?.ip??'',mask:ip?.mask??''};}
   else{const p=resolveIf(d,nm);if(!p)continue;key=p;n.ifaces??={};const c=n.ifaces[p]??={};if(st.ip){const x=st.ip.length>=2?{ip:st.ip[0],mask:st.ip[1]}:parseCidr(st.ip[0])!;c.ip=x.ip;c.mask=x.mask;}if(st.alias)c.description=st.alias[0];if(st.status?.[0]==='down')disabled.add(p);else disabled.delete(p);}
   keyOf[nm]=key;mgmt[key]=(st.allowaccess??[]);}
+ if(d.kind==='switch'){const vl=S('switch vlan')?.edits??{};n.vlans??={};for(const [id,e] of Object.entries(vl))n.vlans[id]=e.settings.description?.[0]??`VLAN${id}`;
+  const pp:Record<string,{mode:'access';vlan:number}|{mode:'trunk';allowed:number[]}>={...(d.portProfiles??{})};const expand=(v:string[])=>v.flatMap(x=>{const [a,z]=x.split('-').map(Number);return Array.from({length:(z??a)-a+1},(_,i)=>a+i);});
+  for(const [pn,e] of Object.entries(S('switch interface')?.edits??{})){const p=resolveIf(d,pn);if(!p)continue;const nat=Number(e.settings['native-vlan']?.[0]??1);const al=expand(e.settings['allowed-vlans']??[]);n.ifaces??={};const c=n.ifaces[p]??={};if(e.settings.description)c.description=e.settings.description[0];
+   if(al.length){pp[p]={mode:'trunk',allowed:[...new Set([nat,...al])].sort((a,b)=>a-b)};c.nativeVlan=nat;}else{pp[p]={mode:'access',vlan:nat};delete c.nativeVlan;}}
+  (n as {__pp?:unknown}).__pp=pp;}
  n.routes=Object.values(S('router static')?.edits??{}).filter(e=>e.settings.status?.[0]!=='disable'&&e.settings.gateway).map(e=>{const dst=e.settings.dst;const x=dst?(dst.length>=2?{ip:dst[0],mask:dst[1]}:parseCidr(dst[0])!):{ip:'0.0.0.0',mask:'0.0.0.0'};return {prefix:netOf(x.ip,x.mask),mask:x.mask,nextHop:e.settings.gateway![0],...(e.settings.distance?{ad:Number(e.settings.distance[0])}:{})};});
  n.dhcpPools=Object.entries(S('system dhcp server')?.edits??{}).flatMap(([id,e])=>{const st=e.settings;const key=keyOf[st.interface?.[0]??''];const ifn=key?ifNets(n).find(x=>x.key===key):undefined;const mask=st.netmask?.[0]??ifn?.mask;if(!ifn||!mask)return [];const net=netOf(ifn.ip,mask);
   const ranges=Object.values(e.sections['ip-range']?.edits??{}).map(r=>[ip2n(r.settings['start-ip']?.[0]??'0.0.0.0'),ip2n(r.settings['end-ip']?.[0]??'0.0.0.0')]);const hosts=2**(32-mask2len(mask));const excl:string[]=[];
@@ -198,6 +214,7 @@ export function compileFortios(d:Device,root:FosNode):NetExt&{fosHostname?:strin
  const policies:FwPolicy[]=[];const natRules:ZoneModel['natRules']=[];
  for(const id of S('firewall policy')?.order??[]){const e=S('firewall policy')!.edits[id];if(!e)continue;const st=e.settings;const p:FwPolicy={name:st.name?.[0]??id,from:st.srcintf??[],to:st.dstintf??[],src:st.srcaddr??['all'],dst:st.dstaddr??['all'],svc:st.service??['ALL'],action:st.action?.[0]==='accept'?'allow':'deny',nat:st.nat?.[0]==='enable',disabled:st.status?.[0]==='disable'};policies.push(p);
   if(p.nat&&p.action==='allow'&&!p.disabled&&p.to[0]&&keyOf[p.to[0]])natRules.push({name:p.name,from:p.from,to:p.to,src:p.src,iface:keyOf[p.to[0]]});}
+ if(d.kind==='switch'){const dg=n.routes.find(r=>r.mask==='0.0.0.0');if(dg)n.defaultGateway=dg.nextHop;else delete n.defaultGateway;n.services.ssh={enabled:anyAccess('ssh')||Object.keys(mgmt).length===0,version:2};return n;}
  compileZones(n,{vendor:'fortios',zones,policies,addresses,mgmt,natRules});
  return n;
 }
@@ -236,6 +253,8 @@ export function runPanos(b:Board,d:Device,session:CliSession,raw:string,rt?:NetR
  let m:RegExpMatchArray|null;
  if(s.mode!=='config'){
   if(line==='configure')return {board:b,session:{...s,mode:'config',port:'',candidate:[...panosCommitted(d)]},output:'Entering configuration mode\n[edit]'};
+  if(line==='show system info'&&specFor(d))return out(showVersionLines({...d}).join('\n'));
+  if(line==='show license info'||line==='request license info')return out(showLicenseLines({...d}).join('\n'));
   if(line==='show system info')return out([`hostname: ${hostLabel(d)}`,`ip-address: ${ifNets(extOf(d))[0]?.ip??'unknown'}`,'netmask: 255.255.255.0',`mac-address: ${fmtMac(macFor(d.id,'mgmt'))}`,`time: ${new Date().toUTCString()}`,`uptime: ${uptimeOf(d).days} days, ${uptimeOf(d).h}:${String(uptimeOf(d).m).padStart(2,'0')}:00`,'family: 3200',`model: ${pidOf(d)}`,`serial: 0120010${serialOf(d,'').slice(0,5)}`,'sw-version: 10.2.7-h3','app-version: 8812-8612','threat-version: 8812-8612','operational-mode: normal'].join('\n'));
   if(line==='show interface all'){const n=extOf(d);const z=(n as {fwModel?:ZoneModel}).fwModel?.zones??{};const zoneOf=(k:string)=>Object.entries(z).find(([,x])=>x.members.includes(k))?.[0]??'';
    const phys=ports(d).map((p,i)=>{const st=portStat(b,d,p);return `${cliName(d,p).padEnd(20)}${String(16+i).padEnd(6)}${(st.state==='up'?`${st.speed>=1000?st.speed/1000+'G':st.speed}/full/up`:'ukn/ukn/down(autoneg)').padEnd(28)}${fmtMac(st.mac)}`;});
@@ -279,7 +298,10 @@ function supersedes(nw:string,old:string){const single=/^(set deviceconfig syste
 const pName=(d:Device,key:string)=>{if(!key)return '';const [p,s]=key.split('.');const base=ports(d).includes(p)?cliName(d,p):p;return s?`${base}.${s}`:base;};
 const zoneFor=(d:Device,ifName:string)=>{const fm=(extOf(d) as {fwModel?:ZoneModel}).fwModel;const key=resolveIf(d,ifName.split('.')[0]);return Object.entries(fm?.zones??{}).find(([,z])=>z.members.some(k=>k===key||k===ifName))?.[0]??'';};
 const zoneForIp=(d:Device,ip:string)=>{const fm=(extOf(d) as {fwModel?:ZoneModel}).fwModel;const x=ifNets(extOf(d)).find(i=>netOf(ip,i.mask)===netOf(i.ip,i.mask));if(x)return Object.entries(fm?.zones??{}).find(([,z])=>z.members.includes(x.key))?.[0]??'';const r=(extOf(d).routes??[]).find(rr=>rr.mask==='0.0.0.0');const k=r&&ifNets(extOf(d)).find(i=>netOf(r.nextHop,i.mask)===netOf(i.ip,i.mask))?.key;return Object.entries(fm?.zones??{}).find(([,z])=>k&&z.members.includes(k))?.[0]??'';};
-function panosTree(lines:string[]):string{type T={kids:Map<string,T>;leaves:string[]};const root:T={kids:new Map(),leaves:[]};
+/** Split one-line multi-attribute statements (rules, NAT, static routes) into one statement per attribute, as PAN-OS displays them. */
+function explode(l:string):string[]{const m=l.match(/^(set (?:rulebase (?:security|nat) rules \S+|network virtual-router \S+ routing-table ip static-route \S+) )(.+)$/);if(!m)return [l];const t=ptok(m[2]);const out:string[]=[];
+ for(let i=0;i<t.length;i++){if(t[i]==='source-translation'){out.push(m[1]+t.slice(i).join(' '));break;}if(t[i]==='nexthop'&&t[i+1]==='ip-address'){out.push(`${m[1]}nexthop ip-address ${t[i+2]}`);i+=2;continue;}if(i+1<t.length){out.push(`${m[1]}${t[i]} ${t[i+1]}`);i++;}else out.push(m[1]+t[i]);}return out;}
+function panosTree(lines0:string[]):string{type T={kids:Map<string,T>;leaves:string[]};const root:T={kids:new Map(),leaves:[]};const lines=lines0.flatMap(explode);
  for(const l of lines){const t=ptok(l).slice(1);const path=t.slice(0,-1),leaf=t.at(-1)!;let n=root;for(const p of path){let k=n.kids.get(p);if(!k){k={kids:new Map(),leaves:[]};n.kids.set(p,k);}n=k;}n.leaves.push(leaf);}
  const out:string[]=[];const walk=(n:T,ind:string)=>{for(const [k,v] of n.kids){if(!v.kids.size&&v.leaves.length===1){out.push(`${ind}${k} ${v.leaves[0]};`);continue;}out.push(`${ind}${k} {`);for(const l of v.leaves)out.push(`${ind}  ${l};`);walk(v,ind+'  ');out.push(`${ind}}`);}};walk(root,'');return out.join('\n');}
 /** Parse committed PAN-OS set statements into NetConfig. */
@@ -309,7 +331,7 @@ export function compilePanos(d:Device,lines:string[]):{ok:true;net:NetExt;hostna
   else if((m=j.match(/^network interface ethernet (\S+) layer3$/))){}
   else if((m=j.match(/^network profiles interface-management-profile (\S+) (ping|ssh|https|http|telnet|snmp|response-pages) (yes|no)$/))){if(m[3]==='yes')(profiles[m[1]]??=[]).push(m[2]);}
   else if((m=j.match(/^network virtual-router \S+ interface (.+)$/))){}
-  else if((m=j.match(/^network virtual-router \S+ routing-table ip static-route (\S+) (destination (\S+)|nexthop ip-address (\S+)|interface \S+|metric \d+)$/))){const r=(nats as never as Record<string,never>)&&(routesTmp[m[1]]??={});if(m[3])r.dst=m[3];if(m[4])r.nh=m[4];}
+  else if((m=j.match(/^network virtual-router \S+ routing-table ip static-route (\S+) (.+)$/))){const r=routesTmp[m[1]]??={};const kv=m[2].split(' ');for(let i=0;i<kv.length;i++){if(kv[i]==='destination')r.dst=kv[++i];else if(kv[i]==='nexthop'&&kv[i+1]==='ip-address'){r.nh=kv[i+2];i+=2;}else if(kv[i]==='interface'||kv[i]==='metric')i++;else{errs.push(` static-route ${m[1]}: unexpected '${kv[i]}'`);break;}}}
   else if((m=j.match(/^zone (\S+) network layer3 (.+)$/))){const ms=listOf(m[2]).map(keyFor);if(ms.some(x=>!x)){errs.push(` zone -> ${m[1]} -> network -> layer3 '${m[2]}' is not a valid reference`);continue;}zones[m[1]]={members:[...new Set([...(zones[m[1]]?.members??[]),...ms as string[]])],intra:true};}
   else if((m=j.match(/^address (\S+) ip-netmask (\S+)$/)))addresses[m[1]]=m[2];
   else if((m=j.match(/^rulebase security rules (\S+) (.+)$/))){const r=rules[m[1]]??={};if(!ruleOrder.includes(m[1]))ruleOrder.push(m[1]);const kv=ptok(m[2]);for(let i=0;i+1<kv.length;i+=2)r[kv[i]]=kv[i+1];}

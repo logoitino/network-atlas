@@ -11,7 +11,7 @@ export function DatasheetPanel({board,device,rt,catalog}:{board:Board;device:Dev
  const rows=useMemo(()=>{try{return datasheetRows(device);}catch{return [];}},[device]);
  const lim=useMemo(()=>{try{return checkLimits(board,device,rt);}catch{return [];}},[board,device,rt]);
  const [open,setOpen]=useState<string>(''),[cmp,setCmp]=useState<string>('');
- const cmpRows=useMemo(()=>{if(!cmp||!device.modelKey)return null;try{return compareSpecs([device.modelKey,cmp]);}catch{return null;}},[cmp,device.modelKey]);
+ const cmpRows=useMemo(()=>{if(!cmp||!device.modelKey)return null;try{return compareSpecs([device.reference??device.modelKey,cmp]).rows;}catch{return null;}},[cmp,device.modelKey,device.reference]);
  if(!spec)return <p className="fine">No datasheet modelled for this device yet.</p>;
  const s=spec as {vendor?:string;model?:string;source?:{title?:string;url?:string;date?:string};confidence?:string};
  return <section className="datasheet" aria-label="Datasheet">
@@ -23,6 +23,6 @@ export function DatasheetPanel({board,device,rt,catalog}:{board:Board;device:Dev
   {rows.map(sec=><details key={sec.section} className="ds-sec" open={open===sec.section||sec.section===rows[0]?.section} onToggle={e=>{if((e.target as HTMLDetailsElement).open)setOpen(sec.section);}}><summary>{sec.section}</summary>
    <table className="cfg-table"><tbody>{sec.rows.map(([k,v],i)=><tr key={i}><th>{k}</th><td>{v}</td></tr>)}</tbody></table></details>)}
   <div className="ds-cmp"><label><span>Compare with</span><select value={cmp} onChange={e=>setCmp(e.target.value)}><option value="">Choose a model…</option>{catalog.filter(c=>c.key!==device.modelKey).map(c=><option key={c.key} value={c.key}>{c.label}</option>)}</select></label>
-   {cmpRows&&<table className="cfg-table ds-cmp-t"><tbody>{(cmpRows as {label:string;values:string[]}[]).map((r,i)=><tr key={i} className={r.values[0]!==r.values[1]?'diff':''}><th>{r.label}</th><td>{r.values[0]}</td><td>{r.values[1]}</td></tr>)}</tbody></table>}</div>
+   {cmpRows&&<table className="cfg-table ds-cmp-t"><tbody>{cmpRows.map((r,i)=><tr key={i} className={r.values[0]!==r.values[1]?'diff':''}><th>{r.label}</th><td>{r.values[0]}</td><td>{r.values[1]}</td></tr>)}</tbody></table>}</div>
  </section>;
 }

@@ -63,7 +63,8 @@ test('every model has both faces; default panelSpec is unchanged', ()=>{
   for(const r of [...other.jacks,...other.extras])assert.ok(r.x>=-other.w/2-.01&&r.x+r.w<=other.w/2+.01&&r.y>=-other.h/2-.01&&r.y+r.h<=other.h/2+.01,`${tag} ${'label' in r?r.label:r.text} out of bounds`);
   if(def.shape==='rack'&&face==='front'){
    const p=powerProfile(d);
-   if(p.feed==='ac')assert.equal(other.extras.filter(e=>e.kind==='psu').length+def.extras.filter(e=>e.kind==='psu').length>0?Math.min(4,p.psuCount)||def.extras.filter(e=>e.kind==='psu').length:0,def.extras.some(e=>e.kind==='psu')?def.extras.filter(e=>e.kind==='psu').length:Math.min(4,p.psuCount),tag);
+   const fp=def.extras.filter(e=>e.kind==='psu').length,rp=other.extras.filter(e=>e.kind==='psu').length;
+   if(p.feed==='ac')assert.equal(fp+rp,fp?fp:Math.min(4,p.psuCount),`${tag} PSUs (front ${fp}, rear ${rp})`);
    if(p.feed==='busbar')assert.ok(other.extras.some(e=>/busbar/.test(e.text??'')),tag);
   }
  }

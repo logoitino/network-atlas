@@ -1,0 +1,29 @@
+/* Dev-only harness for screenshots: /src/dc/preview/index.html?mode=floor|3d|setup|planner */
+import {createRoot} from 'react-dom/client';
+import {useState} from 'react';
+import {blank,make,type Board} from '../../board.ts';
+import {addDcSite,adoptBoardRacks,allSlots,readDc,dcSite,withDc} from '../model.ts';
+import {DcFloor} from '../DcFloor.tsx';
+import {DcHall3D} from '../DcHall3D.tsx';
+import {planNetwork} from '../../planner/index.ts';
+import {defaultRequest} from '../../planner/types.ts';
+const q=new URLSearchParams(location.search),mode=q.get('mode')??'floor';
+function seed():{board:Board;siteId:string}{
+ if(mode==='planner'){const b=planNetwork(defaultRequest('data-center')).board;const r=addDcSite(b,'Prineville F16 pod',{rowsPerHall:1,racksPerRow:1,maxBoardRacks:0,rackModel:'ocp-orv3',kWPerRack:12,coolingType:'crah-slab'});return {board:adoptBoardRacks(r.board,r.siteId),siteId:r.siteId};}
+ if(mode==='setup')return {board:blank(),siteId:'new-dc'};
+ let {board,siteId}=addDcSite(blank(),'Ashburn DC1',{rowsPerHall:4,racksPerRow:10,kWPerRack:8,containment:'hot',redundancy:'2N'});
+ for(let i=0;i<6;i++){const rk=board.racks[i].id;for(let u=1;u<=30;u+=2)board.devices.push({...make('server',u),id:`s${i}-${u}`,name:`srv-${i}-${u}`,rack:rk,unit:u});}
+ const sw=(id:string,rack:string,unit:number,optics:Record<string,string>)=>({...make('switch',0),id,name:id,modelKey:'wedge100s-32x' as const,rack,unit,optics:optics as never});
+ board.devices.push(sw('leaf-a01',board.racks[0].id,40,{Fo1:'SR4',Fo2:'CWDM4'}),sw('spine-d10',board.racks[39].id,40,{Fo1:'SR4',Fo2:'CWDM4'}),sw('leaf-b05',board.racks[14].id,40,{Fo1:'CWDM4'}),sw('leaf-c07',board.racks[26].id,40,{Fo1:'CWDM4'}));
+ board.cables.push({id:'k1',a:{device:'leaf-a01',port:'Fo1'},b:{device:'spine-d10',port:'Fo1'},media:'fiber',type:'mpo12-om4'},{id:'k2',a:{device:'leaf-a01',port:'Fo2'},b:{device:'spine-d10',port:'Fo2'},media:'fiber',type:'os2-lc-lc'},{id:'k3',a:{device:'leaf-b05',port:'Fo1'},b:{device:'leaf-c07',port:'Fo1'},media:'fiber',type:'os2-lc-lc'});
+ board=withDc(board,siteId,m=>{const s=allSlots(m);s[13].slot.kWDesign=25;s[22].slot.orientation='front-hot';m.halls[0].cages=[{id:'cg1',name:'Cage 1',tenant:'Acme Cloud',rect:{x:s[25].rect.x-.3,y:s[25].rect.y-1.5,w:4.5,d:5.4}}];});
+ return {board,siteId};
+}
+function App(){
+ const [st,setSt]=useState(seed),[msg,setMsg]=useState('');
+ const on=(b:Board,m:string)=>{setSt(s=>({...s,board:b}));setMsg(m);};
+ (window as unknown as {__dc:unknown}).__dc={readDc,dcSite,st};
+ if(mode==='3d')return <DcHall3D board={st.board} siteId={st.siteId} heatMap={q.has('heat')}/>;
+ return <div style={{height:'100vh',display:'flex',flexDirection:'column'}}><div style={{flex:1,minHeight:0}}><DcFloor board={st.board} siteId={st.siteId} onChange={on} onOpenRack={id=>setMsg('open rack '+id)} onOpenDevice={id=>setMsg('open device '+id)} render3D={h=><DcHall3D board={st.board} siteId={st.siteId} hallId={h}/>}/></div><div id="msg" style={{font:'12px system-ui',padding:'4px 10px',background:'#fff',borderTop:'1px solid #e3e8ee'}}>{msg||'ready'}</div></div>;
+}
+createRoot(document.getElementById('root')!).render(<App/>);

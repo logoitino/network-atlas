@@ -1,0 +1,250 @@
+/* 2D data-center floor-plan builder: halls on a 600 mm tile grid, cabinet rows with cold/hot aisles and containment,
+   cages, CRAH units, PDUs/busway, overhead trays and fibre raceway, trunks, MMR carriers; layers for power, cooling,
+   cabling, airflow heat map and weight. Labels are drawn in screen pixels so they stay a constant size at any zoom. */
+import {useEffect,useMemo,useRef,useState,type PointerEvent as RPE,type ReactNode} from 'react';
+import type {Board} from '../board.ts';
+import {CABINETS,CABINET_KEYS,COOLING_TYPES,COOLING_UNITS,TOPOLOGIES,TRAYS,TRAY_FILL_MAX_PCT,type CoolingType,type Topology,type TrayKind} from './catalog.ts';
+import {addCage,addDcSite,addRow,adoptBoardRacks,allSlots,autoRouteTrunks,calc,dcSite,ensureDc,issues,readDc,rowRect,setRedundancy,withDc,COLD_AISLE_M,HOT_AISLE_M,
+ type DcCalc,type DcHall,type DcIssue,type DcModel,type Pt,type RackCalc,type Rect} from './model.ts';
+import './dc.css';
+
+export type DcFloorProps={board:Board;siteId:string;onChange:(b:Board,msg:string)=>void;onOpenRack:(rackId:string)=>void;onOpenDevice:(id:string)=>void;/** Optional: show the 3D hall toggle (lead passes DcHall3D). */render3D?:(hallId:string)=>ReactNode};
+type Layer='power'|'cooling'|'cabling'|'heat'|'weight';
+type Tool='select'|'hall'|'cage'|'crah'|'rpp'|'tray';
+const LAYERS:{id:Layer;label:string;swatch:string}[]=[{id:'power',label:'Power',swatch:'#d0473b'},{id:'cooling',label:'Cooling',swatch:'#2b7de9'},{id:'cabling',label:'Cabling',swatch:'#e8b400'},{id:'heat',label:'Airflow heat map',swatch:'linear-gradient(90deg,#3b82f6,#22c55e,#f59e0b,#ef4444)'},{id:'weight',label:'Floor weight',swatch:'linear-gradient(90deg,#e2e8f0,#7c3aed)'}];
+const TOOLS:{id:Tool;label:string;hint:string}[]=[{id:'select',label:'Select',hint:'Click a cabinet, drag to pan, wheel to zoom.'},{id:'hall',label:'Draw hall',hint:'Drag a rectangle for a new data hall.'},{id:'cage',label:'Add cage',hint:'Drag a fence rectangle inside a hall.'},{id:'crah',label:'Place CRAH',hint:'Click inside a hall to place a cooling unit.'},{id:'rpp',label:'Place RPP',hint:'Click to place a remote power panel (alternates A/B).'},{id:'tray',label:'Draw tray',hint:'Click points; double-click to finish the tray.'}];
+const heat=(c:number)=>{const t=Math.max(0,Math.min(1,(c-18)/(35-18)));const stops=[[59,130,246],[34,197,94],[245,158,11],[239,68,68]],i=Math.min(2,Math.floor(t*3)),f=t*3-i,a=stops[i],b=stops[i+1];return `rgb(${a.map((v,k)=>Math.round(v+(b[k]-v)*f)).join(',')})`;};
+const weightCol=(kg:number,limit:number)=>{const t=Math.max(0,Math.min(1,kg/limit));return `rgb(${Math.round(226-102*t)},${Math.round(232-174*t)},${Math.round(240-3*t)})`;};
+const pct=(n:number)=>`${n} %`;
+
+export function DcFloor({board,siteId,onChange,onOpenRack,onOpenDevice,render3D}:DcFloorProps){
+ const site=dcSite(board,siteId),model=readDc(site);
+ if(!site||!model)return <DcSetup board={board} siteId={siteId} onChange={onChange}/>;
+ return <DcEditor board={board} siteId={siteId} model={model} onChange={onChange} onOpenRack={onOpenRack} onOpenDevice={onOpenDevice} render3D={render3D}/>;
+}
+
+function DcSetup({board,siteId,onChange}:{board:Board;siteId:string;onChange:DcFloorProps['onChange']}){
+ const site=dcSite(board,siteId);
+ const [o,setO]=useState({halls:1,rowsPerHall:4,racksPerRow:10,rackModel:'apc-ar3100',kWPerRack:8,containment:'hot' as const,redundancy:'2N' as Topology,coolingType:'crah-slab' as CoolingType});
+ const set=(k:string,v:unknown)=>setO(x=>({...x,[k]:v}));
+ const build=()=>{const b=site?ensureDc(board,siteId,o):addDcSite(board,'Data center',{...o,id:siteId}).board;onChange(b,`Built ${o.halls} hall(s), ${o.rowsPerHall*o.racksPerRow*o.halls} cabinet positions (${o.redundancy}).`);};
+ return <div className="dc-setup"><h2>Construct a data center{site?` · ${site.name}`:''}</h2><p>Generate halls, cabinet rows, power chain, cooling and a fibre plant. Everything stays editable afterwards.</p>
+  <div className="dc-form">
+   <label>Halls<input type="number" min={1} max={4} value={o.halls} onChange={e=>set('halls',+e.target.value)}/></label>
+   <label>Rows per hall<input type="number" min={1} max={12} value={o.rowsPerHall} onChange={e=>set('rowsPerHall',+e.target.value)}/></label>
+   <label>Cabinets per row<input type="number" min={1} max={40} value={o.racksPerRow} onChange={e=>set('racksPerRow',+e.target.value)}/></label>
+   <label>Cabinet<select value={o.rackModel} onChange={e=>set('rackModel',e.target.value)}>{CABINET_KEYS.map(k=><option key={k} value={k}>{CABINETS[k].vendor} {CABINETS[k].model}</option>)}</select></label>
+   <label>kW per rack<input type="number" min={1} max={150} value={o.kWPerRack} onChange={e=>set('kWPerRack',+e.target.value)}/></label>
+   <label>Containment<select value={o.containment} onChange={e=>set('containment',e.target.value)}><option value="hot">Hot aisle</option><option value="cold">Cold aisle</option><option value="none">None</option></select></label>
+   <label>Redundancy<select value={o.redundancy} onChange={e=>set('redundancy',e.target.value)}>{Object.entries(TOPOLOGIES).map(([k,v])=><option key={k} value={k}>{v.label}</option>)}</select></label>
+   <label>Cooling<select value={o.coolingType} onChange={e=>set('coolingType',e.target.value)}>{Object.entries(COOLING_TYPES).map(([k,v])=><option key={k} value={k}>{v.label}</option>)}</select></label>
+  </div><button className="dc-primary" onClick={build}>Build data center</button>
+  {board.racks.length>=48&&<p className="dc-note">The board already holds 48 racks: new positions are planned (not built) until racks are freed.</p>}</div>;
+}
+
+function DcEditor({board,siteId,model,onChange,onOpenRack,onOpenDevice,render3D}:DcFloorProps&{model:DcModel}){
+ const site=dcSite(board,siteId)!;
+ const c=useMemo(()=>calc(board,siteId),[board,siteId])!,iss=useMemo(()=>issues(board,siteId,c),[board,siteId,c]);
+ const [layers,setLayers]=useState<Set<Layer>>(()=>new Set<Layer>(['power','cooling','cabling']));
+ const [tool,setTool]=useState<Tool>('select');
+ const [sel,setSel]=useState<string|undefined>();
+ const [hallId,setHallId]=useState(model.halls[0]?.id);
+ const [view,setView]=useState({s:24,x:20,y:20});
+ const [drag,setDrag]=useState<{start:Pt;cur:Pt;pan?:{x:number;y:number;cx:number;cy:number}}|undefined>();
+ const [trayPts,setTrayPts]=useState<Pt[]>([]);
+ const [trayKind,setTrayKind]=useState<TrayKind>('fibre-raceway');
+ const [rowForm,setRowForm]=useState({cabinet:'apc-ar3100',count:10,kW:8});
+ const [tab,setTab]=useState<'summary'|'fibre'|'issues'>('summary');
+ const [show3D,setShow3D]=useState(false);
+ const svgRef=useRef<SVGSVGElement>(null);
+ const hall=model.halls.find(h=>h.id===hallId)??model.halls[0];
+ const toggle=(l:Layer)=>setLayers(s=>{const n=new Set(s);if(n.has(l))n.delete(l);else n.add(l);return n;});
+ const X=(m:number)=>view.x+m*view.s,Y=(m:number)=>view.y+m*view.s,S=(m:number)=>m*view.s;
+ const toM=(e:{clientX:number;clientY:number}):Pt=>{const r=svgRef.current!.getBoundingClientRect();return [Math.round(((e.clientX-r.left-view.x)/view.s)/.6)*.6,Math.round(((e.clientY-r.top-view.y)/view.s)/.6)*.6];};
+ const rackCalc=new Map(c.racks.map(r=>[r.slotId,r])),selRack=sel?rackCalc.get(sel):undefined;
+ const issueSlots=new Set(iss.filter(i=>i.severity==='error').map(i=>i.target?.slotId).filter(Boolean));
+ const change=(b:Board,msg:string)=>onChange(b,msg);
+ const hallAt=(p:Pt)=>model.halls.find(h=>p[0]>=h.x&&p[0]<=h.x+h.w&&p[1]>=h.y&&p[1]<=h.y+h.d);
+
+ const down=(e:RPE<SVGSVGElement>)=>{const p=toM(e);(e.target as Element).setPointerCapture?.(e.pointerId);
+  if(tool==='select'){setDrag({start:p,cur:p,pan:{x:view.x,y:view.y,cx:e.clientX,cy:e.clientY}});return;}
+  if(tool==='hall'||tool==='cage')setDrag({start:p,cur:p});
+  if(tool==='crah'){const h=hallAt(p);if(!h)return;const u=COOLING_UNITS['liebert-pex4-100'];change(withDc(board,siteId,m=>{m.halls.find(x=>x.id===h.id)!.crah.push({id:`${h.id}-crah-${Date.now().toString(36)}`,model:u.key,kW:u.kW,x:p[0],y:p[1]});}),`Placed ${u.vendor} ${u.model} in ${h.name}.`);}
+  if(tool==='rpp'){const h=hallAt(p);if(!h)return;const side=h.pdus.filter(x=>x.kind==='rpp').length%2?'B':'A';change(withDc(board,siteId,m=>{m.halls.find(x=>x.id===h.id)!.pdus.push({id:`${h.id}-rpp-${side.toLowerCase()}${Date.now().toString(36)}`,model:'rpp-225',side,x:p[0],y:p[1],kind:'rpp'});}),`Placed RPP (feed ${side}).`);}
+  if(tool==='tray')setTrayPts(t=>[...t,p]);
+ };
+ const move=(e:RPE<SVGSVGElement>)=>{if(!drag)return;if(drag.pan){setView(v=>({...v,x:drag.pan!.x+e.clientX-drag.pan!.cx,y:drag.pan!.y+e.clientY-drag.pan!.cy}));return;}setDrag({...drag,cur:toM(e)});};
+ const up=()=>{if(!drag)return;const d=drag;setDrag(undefined);if(d.pan)return;
+  const r:Rect={x:Math.min(d.start[0],d.cur[0]),y:Math.min(d.start[1],d.cur[1]),w:Math.abs(d.cur[0]-d.start[0]),d:Math.abs(d.cur[1]-d.start[1])};if(r.w<1.2||r.d<1.2)return;
+  if(tool==='hall'){const id=`hall-${model.halls.length+1}-${Date.now().toString(36)}`;change(withDc(board,siteId,m=>{m.halls.push({id,name:`Data Hall ${m.halls.length+1}`,x:r.x,y:r.y,w:r.w,d:r.d,ceilingM:5.5,containment:'hot',coolingType:'crah-slab',rows:[],cages:[],crah:[],trays:[{id:`tray-fibre-spine-${id}`,kind:'fibre-raceway',path:[[r.x+2.4,r.y+.9],[r.x+2.4,r.y+r.d-.9]],widthMm:600,fillPct:5}],pdus:[{id:`${id}-pdu-a`,model:'pdu-300',side:'A',x:r.x+.4,y:r.y+r.d/2,kind:'pdu'},...(TOPOLOGIES[m.electrical.topology].feeds===2?[{id:`${id}-pdu-b`,model:'pdu-300',side:'B' as const,x:r.x+r.w-1.2,y:r.y+r.d/2,kind:'pdu' as const}]:[])],busways:[]});}),`Drew a ${r.w.toFixed(1)} × ${r.d.toFixed(1)} m hall.`);setHallId(id);setTool('select');}
+  if(tool==='cage'){const h=hallAt([r.x+r.w/2,r.y+r.d/2]);if(!h)return;const n=(h.cages?.length??0)+1;change(addCage(board,siteId,h.id,{name:`Cage ${n}`,tenant:`Tenant ${String.fromCharCode(64+n)}`,rect:r,doorSide:'south'}),`Added cage ${n} in ${h.name}.`);setTool('select');}
+ };
+ const finishTray=()=>{if(trayPts.length<2){setTrayPts([]);return;}const h=hallAt(trayPts[0])??hall;const pts=trayPts.map((p,i)=>i?[p[0],trayPts[i-1][1]===p[1]||trayPts[i-1][0]===p[0]?p[1]:p[1]] as Pt:p);
+  change(withDc(board,siteId,m=>{m.halls.find(x=>x.id===h.id)!.trays.push({id:`tray-${trayKind}-${Date.now().toString(36)}`,kind:trayKind,path:pts,widthMm:TRAYS[trayKind].widthsMm[1]??TRAYS[trayKind].widthsMm[0],fillPct:0});}),`Drew ${TRAYS[trayKind].label}.`);setTrayPts([]);};
+ const wheel=(e:React.WheelEvent)=>{const r=svgRef.current!.getBoundingClientRect(),mx=e.clientX-r.left,my=e.clientY-r.top,k=e.deltaY<0?1.15:1/1.15;setView(v=>{const s=Math.max(4,Math.min(120,v.s*k)),f=s/v.s;return {s,x:mx-(mx-v.x)*f,y:my-(my-v.y)*f};});};
+ const fitTo=(b:Rect)=>{const el=svgRef.current;if(!el)return;const r=el.getBoundingClientRect(),s=Math.min((r.width-80)/b.w,(r.height-90)/b.d);setView({s,x:(r.width-b.w*s)/2-b.x*s,y:(r.height-b.d*s)/2-b.y*s+10});};
+ const fit=()=>hall&&fitTo({x:hall.x-1,y:hall.y-1.5,w:hall.w+2,d:hall.d+2.5}),fitSite=()=>fitTo({x:-1,y:-1,w:site.w+2,d:site.h+2});
+ useEffect(()=>{fit();},[hall?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+ const setHall=(fn:(h:DcHall)=>void,msg:string)=>change(withDc(board,siteId,m=>{const h=m.halls.find(x=>x.id===hall.id);if(h)fn(h);}),msg);
+ const setSlot=(slotId:string,fn:(s:import('./model.ts').DcRackSlot)=>void,msg:string)=>change(withDc(board,siteId,m=>{const p=allSlots(m).find(x=>x.slot.id===slotId);if(p)fn(p.slot);}),msg);
+
+ const rubber=drag&&!drag.pan?{x:Math.min(drag.start[0],drag.cur[0]),y:Math.min(drag.start[1],drag.cur[1]),w:Math.abs(drag.cur[0]-drag.start[0]),d:Math.abs(drag.cur[1]-drag.start[1])}:undefined;
+ const showLabels=view.s*.6>=24;
+ return <div className="dc-root">
+  <div className="dc-toolbar">
+   <div className="dc-group">{TOOLS.map(t=><button key={t.id} className={tool===t.id?'on':''} title={t.hint} onClick={()=>{setTool(t.id);setTrayPts([]);}}>{t.label}</button>)}
+    {tool==='tray'&&<select value={trayKind} onChange={e=>setTrayKind(e.target.value as TrayKind)}>{(Object.keys(TRAYS) as TrayKind[]).filter(k=>k!=='busway').map(k=><option key={k} value={k}>{TRAYS[k].label}</option>)}</select>}</div>
+   <div className="dc-group"><span className="dc-lbl">Hall</span><select value={hall?.id} onChange={e=>setHallId(e.target.value)}>{model.halls.map(h=><option key={h.id} value={h.id}>{h.name}</option>)}</select>
+    <span className="dc-lbl">Containment</span><select value={hall?.containment} onChange={e=>setHall(h=>{h.containment=e.target.value as DcHall['containment'];},`${hall.name}: ${e.target.value} containment.`)}><option value="hot">Hot aisle</option><option value="cold">Cold aisle</option><option value="none">None</option></select>
+    <span className="dc-lbl">Cooling</span><select value={hall?.coolingType} onChange={e=>setHall(h=>{h.coolingType=e.target.value as CoolingType;},`${hall.name}: ${COOLING_TYPES[e.target.value as CoolingType].label}.`)}>{Object.entries(COOLING_TYPES).map(([k,v])=><option key={k} value={k}>{v.label}</option>)}</select>
+    <span className="dc-lbl">Redundancy</span><select value={model.electrical.topology} onChange={e=>change(setRedundancy(board,siteId,e.target.value as Topology),`Power topology ${e.target.value}: UPS, generators and feeds resized.`)}>{(Object.keys(TOPOLOGIES) as Topology[]).map(k=><option key={k} value={k}>{k}</option>)}</select></div>
+   <div className="dc-group"><span className="dc-lbl">Add row</span><select value={rowForm.cabinet} onChange={e=>setRowForm(f=>({...f,cabinet:e.target.value}))}>{CABINET_KEYS.map(k=><option key={k} value={k}>{CABINETS[k].model}</option>)}</select>
+    <input type="number" min={1} max={40} value={rowForm.count} title="Cabinets" onChange={e=>setRowForm(f=>({...f,count:+e.target.value}))}/><input type="number" min={1} max={150} value={rowForm.kW} title="kW per rack" onChange={e=>setRowForm(f=>({...f,kW:+e.target.value}))}/><span className="dc-unit">kW</span>
+    <button onClick={()=>change(addRow(board,siteId,hall.id,rowForm),`Added a row of ${rowForm.count} ${CABINETS[rowForm.cabinet].model} to ${hall.name}.`)}>+ Row</button>
+    <button onClick={()=>change(autoRouteTrunks(board,siteId),`Routed ${c.fibre.trunks.length} trunk(s) along the fibre raceway.`)}>Auto-route trunks</button>
+    <button onClick={()=>change(adoptBoardRacks(board,siteId),'Placed unplaced board racks into rows by row letter.')} title="Put existing board racks (e.g. from the planner) onto the floor">Adopt racks</button>
+    {render3D&&<button className={show3D?'on':''} onClick={()=>setShow3D(x=>!x)}>3D hall</button>}<button onClick={fit}>Fit hall</button><button onClick={fitSite}>Whole site</button></div>
+  </div>
+  <div className="dc-body">
+   <div className="dc-canvas">
+    {show3D&&render3D?<div className="dc-3d">{render3D(hall.id)}</div>:<>
+    <svg ref={svgRef} className={`dc-svg tool-${tool}`} onPointerDown={down} onPointerMove={move} onPointerUp={up} onWheel={wheel} onDoubleClick={()=>tool==='tray'&&finishTray()}>
+     <defs>
+      <pattern id="dc-tile" width={S(.6)} height={S(.6)} patternUnits="userSpaceOnUse" x={view.x} y={view.y}><path d={`M ${S(.6)} 0 L 0 0 0 ${S(.6)}`} fill="none" stroke="#dbe2e8" strokeWidth={1}/></pattern>
+      <pattern id="dc-fence" width={8} height={8} patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1={0} y1={0} x2={0} y2={8} stroke="#8b5cf6" strokeWidth={1} opacity={.35}/></pattern>
+      <pattern id="dc-yard" width={10} height={10} patternUnits="userSpaceOnUse"><circle cx={2} cy={2} r={1} fill="#cbd5e1"/></pattern>
+     </defs>
+     <rect x={X(0)} y={Y(0)} width={S(site.w)} height={S(site.h)} className="dc-site"/>
+     {(site.zones??[]).filter(z=>z.kind!=='hall'&&z.kind!=='row').map(z=><g key={z.id}><rect x={X(z.x)} y={Y(z.y)} width={S(z.w)} height={S(z.h)} className={`dc-zone z-${z.kind}`} fill={z.kind==='yard'?'url(#dc-yard)':undefined}/>{<text x={X(z.x)+8} y={Y(z.y)+16} className="dc-zlabel">{z.name}</text>}</g>)}
+     <Plant model={model} c={c} site={site} X={X} Y={Y} S={S}/>
+     {model.halls.map(h=><g key={h.id} className={h.id===hall.id?'dc-hall sel':'dc-hall'} onPointerDown={()=>setHallId(h.id)}>
+      <rect x={X(h.x)} y={Y(h.y)} width={S(h.w)} height={S(h.d)} className="dc-hallbg"/>
+      <rect x={X(h.x)} y={Y(h.y)} width={S(h.w)} height={S(h.d)} fill="url(#dc-tile)" pointerEvents="none"/>
+      <rect x={X(h.x)} y={Y(h.y)} width={S(h.w)} height={S(h.d)} className="dc-hallwall"/>
+      <text x={X(h.x)+8} y={Y(h.y)-6} className="dc-hlabel">{h.name} · {h.w.toFixed(1)} × {h.d.toFixed(1)} m · {h.raisedFloorMm?`raised floor ${h.raisedFloorMm} mm`:'slab'} · {h.containment==='none'?'no containment':`${h.containment}-aisle containment`}</text>
+      {/* aisles */}
+      {h.rows.map(row=>{const rr=rowRect(row),front=row.facing==='south'?{y:rr.y+rr.d,d:COLD_AISLE_M/2}:{y:rr.y-COLD_AISLE_M/2,d:COLD_AISLE_M/2},back=row.facing==='south'?{y:rr.y-HOT_AISLE_M/2,d:HOT_AISLE_M/2}:{y:rr.y+rr.d,d:HOT_AISLE_M/2};
+       return <g key={`a-${row.id}`} pointerEvents="none"><rect x={X(rr.x)} y={Y(front.y)} width={S(rr.w)} height={S(front.d)} className="dc-cold"/><rect x={X(rr.x)} y={Y(back.y)} width={S(rr.w)} height={S(back.d)} className="dc-hot"/></g>;})}
+      <Containment h={h} X={X} Y={Y} S={S}/>
+      {layers.has('cabling')&&h.trays.map(t=>{const tc=c.trays.find(x=>x.id===t.id),over=(tc?.fillPct??0)>TRAY_FILL_MAX_PCT;return <g key={t.id} pointerEvents="none"><polyline points={t.path.map(p=>`${X(p[0])},${Y(p[1])}`).join(' ')} className={`dc-tray k-${t.kind}${over?' over':''}`} strokeWidth={Math.max(2,S(t.widthMm/1000))}/></g>;})}
+      {/* cabinets */}
+      {h.rows.map(row=>{const rr=rowRect(row);return <g key={row.id}>
+       <text x={X(rr.x)-8} y={Y(rr.y+rr.d/2)+4} textAnchor="end" className="dc-rowlabel">{row.name}</text>
+       {row.racks.map(s=>{const rc=rackCalc.get(s.id)!,r=rc.rect,cab=CABINETS[s.cabinet],fill=layers.has('heat')?heat(rc.inletC):layers.has('weight')?weightCol(rc.floorKgM2,c.floorLimitKgM2):s.rackId?(cab?.standard==='orv3'?'#eef2ff':'#ffffff'):'#f1f5f9';
+        const fy=row.facing==='south'?r.y+r.d:r.y,flip=s.orientation==='front-hot';
+        return <g key={s.id} className={`dc-cab${sel===s.id?' sel':''}${issueSlots.has(s.id)?' bad':''}${s.rackId?'':' planned'}`} onPointerDown={e=>{if(tool!=='select')return;e.stopPropagation();setSel(s.id);}} onDoubleClick={()=>s.rackId&&onOpenRack(s.rackId)}>
+         <rect x={X(r.x)+.5} y={Y(r.y)+.5} width={Math.max(1,S(r.w)-1)} height={Math.max(1,S(r.d)-1)} fill={fill}/>
+         <rect x={X(r.x)+.5} y={Y(flip?(row.facing==='south'?r.y:r.y+r.d-.08):(row.facing==='south'?fy-.08:fy))} width={Math.max(1,S(r.w)-1)} height={Math.max(1.5,S(.08))} className="dc-front"/>
+         {s.cooling&&s.cooling!=='air'&&<circle cx={X(r.x+r.w/2)} cy={Y(r.y+r.d/2)} r={Math.max(2,S(.12))} className={`dc-liq ${s.cooling}`}/>}
+         {showLabels&&<text x={X(r.x+r.w/2)} y={Y(r.y+r.d/2)+(s.cooling&&s.cooling!=='air'?-S(.18):3)} textAnchor="middle" className="dc-cablabel">{s.label}</text>}
+         {showLabels&&layers.has('power')&&view.s>=30&&<text x={X(r.x+r.w/2)} y={Y(r.y+r.d/2)+13} textAnchor="middle" className="dc-cabsub">{Math.max(rc.kW,rc.designKW)} kW</text>}
+         <title>{`${s.label} · ${cab?.model}\n${Math.max(rc.kW,rc.designKW)} kW · inlet ${rc.inletC} °C · ${rc.uUsed}/${rc.uTotal} U`}</title>
+        </g>;})}
+      </g>;})}
+      {(h.cages??[]).map(cg=><g key={cg.id} pointerEvents="none"><rect x={X(cg.rect.x)} y={Y(cg.rect.y)} width={S(cg.rect.w)} height={S(cg.rect.d)} className="dc-cage" fill="url(#dc-fence)"/><text x={X(cg.rect.x)+6} y={Y(cg.rect.y+cg.rect.d)-6} className="dc-cagelabel">{cg.name} · {cg.tenant}</text></g>)}
+      {layers.has('cooling')&&h.crah.map(u=><g key={u.id} className="dc-crah"><rect x={X(u.x)} y={Y(u.y)} width={S((COOLING_UNITS[u.model]?.widthMm??2550)/1000)} height={S((COOLING_UNITS[u.model]?.depthMm??900)/1000)}/>{view.s>=12&&<text x={X(u.x+(COOLING_UNITS[u.model]?.widthMm??2550)/2000)} y={Y(u.y+(COOLING_UNITS[u.model]?.depthMm??900)/2000)+4} textAnchor="middle">CRAH {u.kW} kW</text>}<title>{COOLING_UNITS[u.model]?.vendor} {COOLING_UNITS[u.model]?.model}</title></g>)}
+      {layers.has('power')&&<>{h.busways.map(b=><g key={b.id} pointerEvents="none"><polyline points={b.path.map(p=>`${X(p[0])},${Y(p[1])}`).join(' ')} className="dc-busway"/>{b.path.length>1&&Array.from({length:b.tapOffs},(_,i)=>{const [a,z]=b.path,t=(i+.5)/b.tapOffs;return <rect key={i} x={X(a[0]+(z[0]-a[0])*t)-2.5} y={Y(a[1]+(z[1]-a[1])*t)-2.5} width={5} height={5} className="dc-tap"/>;})}</g>)}
+       {h.pdus.map(p=><g key={p.id} className={`dc-pdu side-${p.side}`}><rect x={X(p.x)} y={Y(p.y)} width={S(.8)} height={S(1.2)}/><text x={X(p.x+.4)} y={Y(p.y+.6)+4} textAnchor="middle">{p.kind==='rpp'?'RPP':'PDU'} {p.side}</text><title>{p.id}: {c.feeds.find(f=>f.id===p.id)?`${c.feeds.find(f=>f.id===p.id)!.normalPct} % normal / ${c.feeds.find(f=>f.id===p.id)!.failoverPct} % on failover`:''}</title></g>)}</>}
+     </g>)}
+     {layers.has('cabling')&&c.fibre.trunks.map(t=><polyline key={t.id} points={t.path.map(p=>`${X(p[0])},${Y(p[1])}`).join(' ')} className="dc-trunk"><title>{`${t.fromName} ↔ ${t.toName}: ${t.type}, ${t.lengthM} m`}</title></polyline>)}
+     {rubber&&<rect x={X(rubber.x)} y={Y(rubber.y)} width={S(rubber.w)} height={S(rubber.d)} className="dc-rubber"/>}
+     {trayPts.length>0&&<polyline points={trayPts.map(p=>`${X(p[0])},${Y(p[1])}`).join(' ')} className="dc-tray-draft"/>}
+    </svg>
+    <Legend layers={layers} toggle={toggle}/>
+    <div className="dc-hint">{TOOLS.find(t=>t.id===tool)?.hint}{tool==='tray'&&trayPts.length>1&&<button onClick={finishTray}>Finish tray</button>}</div>
+    {selRack&&<Callout r={selRack} X={X} Y={Y} S={S} board={board} onOpenRack={onOpenRack} onOpenDevice={onOpenDevice} close={()=>setSel(undefined)}
+      onSlot={(fn,msg)=>setSlot(selRack.slotId,fn,msg)} slot={allSlots(model).find(p=>p.slot.id===selRack.slotId)!.slot}/>}
+    </>}
+   </div>
+   <Dashboard c={c} iss={iss} model={model} tab={tab} setTab={setTab} pick={id=>{setSel(id);setTab('summary');}}/>
+  </div>
+ </div>;
+}
+
+function Containment({h,X,Y,S}:{h:DcHall;X:(m:number)=>number;Y:(m:number)=>number;S:(m:number)=>number}){
+ if(h.containment==='none')return null;const out:ReactNode[]=[];
+ for(let i=0;i<h.rows.length;i++){const a=h.rows[i],ra=rowRect(a);
+  // contained aisle: cold → between a south-facing row and the north-facing row after it; hot → behind rows
+  if(h.containment==='cold'&&a.facing==='south'&&h.rows[i+1]){const b=rowRect(h.rows[i+1]),x=Math.min(ra.x,b.x),w=Math.max(ra.x+ra.w,b.x+b.w)-x;out.push(<rect key={a.id} x={X(x)} y={Y(ra.y+ra.d)} width={S(w)} height={S(b.y-ra.y-ra.d)} className="dc-contain cold"/>);}
+  if(h.containment==='hot'){const y=a.facing==='south'?ra.y-HOT_AISLE_M:ra.y+ra.d,pair=h.rows.find(r=>r!==a&&Math.abs((r.facing==='south'?rowRect(r).y-HOT_AISLE_M:rowRect(r).y+rowRect(r).d)-y)<.05);
+   if(pair&&h.rows.indexOf(pair)<i)continue;out.push(<rect key={a.id} x={X(ra.x)} y={Y(y)} width={S(ra.w)} height={S(HOT_AISLE_M)} className="dc-contain hot"/>);}
+ }
+ return <g pointerEvents="none">{out}</g>;
+}
+
+function Plant({model,c,site,X,Y}:{model:DcModel;c:DcCalc;site:import('../board.ts').Site;X:(m:number)=>number;Y:(m:number)=>number;S:(m:number)=>number}){
+ const z=(k:string)=>site.zones?.find(x=>x.kind===k);const mmr=z('mmr'),el=z('power'),me=z('cooling'),yard=z('yard');
+ return <g className="dc-plant" pointerEvents="none">
+  {mmr&&model.mmr.carriers.map((cr,i)=><text key={cr.name} x={X(mmr.x)+8} y={Y(mmr.y)+34+i*15}>◆ {cr.name} · {cr.demarc} · {cr.crossConnects} XC</text>)}
+  {el&&<><text x={X(el.x)+8} y={Y(el.y)+34}>UPS {c.ups.installed} × {c.ups.model} ({c.ups.battery})</text><text x={X(el.x)+8} y={Y(el.y)+49}>{model.electrical.transformers} transformers · {c.topology} · {c.feeds.length} floor PDUs</text></>}
+  {me&&<text x={X(me.x)+8} y={Y(me.y)+34}>{c.chiller.installed} × {c.chiller.tons} t chillers · {model.mechanical.towers} towers</text>}
+  {yard&&<text x={X(yard.x)+8} y={Y(yard.y)+34}>{c.generator.installed} × {c.generator.model} · {c.generator.fuelHours} h fuel</text>}
+ </g>;
+}
+
+function Legend({layers,toggle}:{layers:Set<Layer>;toggle:(l:Layer)=>void}){
+ return <div className="dc-legend"><div className="dc-legend-h">Layers</div>{LAYERS.map(l=><label key={l.id}><input type="checkbox" checked={layers.has(l.id)} onChange={()=>toggle(l.id)}/><i style={{background:l.swatch}}/>{l.label}</label>)}
+  <div className="dc-legend-keys"><span><i className="k cold"/>Cold aisle</span><span><i className="k hot"/>Hot aisle</span><span><i className="k front"/>Cabinet front</span><span><i className="k fibre"/>Fibre raceway</span><span><i className="k ladder"/>Ladder rack</span><span><i className="k trunk"/>Trunk</span><span><i className="k bus"/>Busway</span><span><i className="k pa"/>Feed A</span><span><i className="k pb"/>Feed B</span></div></div>;
+}
+
+function Callout({r,X,Y,S,board,slot,onOpenRack,onOpenDevice,onSlot,close}:{r:RackCalc;X:(m:number)=>number;Y:(m:number)=>number;S:(m:number)=>number;board:Board;slot:import('./model.ts').DcRackSlot;onOpenRack:(id:string)=>void;onOpenDevice:(id:string)=>void;onSlot:(fn:(s:import('./model.ts').DcRackSlot)=>void,msg:string)=>void;close:()=>void}){
+ const devs=r.rackId?board.devices.filter(d=>d.rack===r.rackId).sort((a,b)=>b.unit-a.unit):[],cab=CABINETS[slot.cabinet];
+ const bar=(p:number)=><span className="dc-bar"><i style={{width:`${Math.min(100,p)}%`,background:p>80?'#ef4444':p>60?'#f59e0b':'#22c55e'}}/></span>;
+ return <div className="dc-callout" style={{left:X(r.rect.x+r.rect.w)+10,top:Math.max(8,Y(r.rect.y)-20)}} onPointerDown={e=>e.stopPropagation()}>
+  <div className="dc-callout-h"><b>{r.label}</b><span>{cab?.vendor} {cab?.model}</span><button onClick={close} aria-label="Close">×</button></div>
+  <div className="dc-kv"><span>U used</span><b>{r.uUsed} / {r.uTotal} U</b></div>
+  <div className="dc-kv"><span>Load</span><b>{r.kW} kW live · {r.designKW} kW design</b></div>
+  <div className="dc-kv"><span>Feed A</span><b>{bar(r.feedAPct)}{r.feedAPct} %</b></div>
+  <div className="dc-kv"><span>Feed B</span><b>{r.feedB?<>{bar(r.feedBPct)}{r.feedBPct} %</>:'— none'}</b></div>
+  <div className="dc-kv"><span>Inlet</span><b className={`risk-${r.risk}`}>{r.inletC} °C {r.risk!=='ok'?`(${r.risk})`:''}</b></div>
+  <div className="dc-kv"><span>Weight</span><b>{r.weightKg} kg · {r.floorKgM2} kg/m²</b></div>
+  <div className="dc-edit"><label>kW design<input type="number" min={0} max={200} value={slot.kWDesign} onChange={e=>onSlot(s=>{s.kWDesign=+e.target.value;},`${r.label}: design ${e.target.value} kW.`)}/></label>
+   <label>Cooling<select value={slot.cooling??'air'} onChange={e=>onSlot(s=>{s.cooling=e.target.value as typeof s.cooling;},`${r.label}: ${e.target.value} cooling.`)}><option value="air">Air</option><option value="rdhx">Rear-door HX</option><option value="dlc">Direct-to-chip</option><option value="immersion">Immersion</option></select></label>
+   <button onClick={()=>onSlot(s=>{s.orientation=s.orientation==='front-cold'?'front-hot':'front-cold';},`${r.label}: cabinet turned.`)}>Turn cabinet</button></div>
+  {devs.length>0&&<ul className="dc-devs">{devs.slice(0,8).map(d=><li key={d.id}><button onClick={()=>onOpenDevice(d.id)}>U{d.unit} · {d.name}</button></li>)}{devs.length>8&&<li className="dc-more">+{devs.length-8} more</li>}</ul>}
+  {r.rackId?<button className="dc-primary" onClick={()=>onOpenRack(r.rackId!)}>Open rack</button>:<p className="dc-note">Planned position — no board rack yet.</p>}
+ </div>;
+}
+
+function Dashboard({c,iss,model,tab,setTab,pick}:{c:DcCalc;iss:DcIssue[];model:DcModel;tab:'summary'|'fibre'|'issues';setTab:(t:'summary'|'fibre'|'issues')=>void;pick:(slotId:string)=>void}){
+ const errs=iss.filter(i=>i.severity==='error').length,warns=iss.filter(i=>i.severity==='warn').length;
+ const K=({l,v,s,tone}:{l:string;v:string;s?:string;tone?:'ok'|'warn'|'bad'})=><div className={`dc-kpi ${tone??''}`}><span>{l}</span><b>{v}</b>{s&&<small>{s}</small>}</div>;
+ return <aside className="dc-side">
+  <div className="dc-tabs">{(['summary','fibre','issues'] as const).map(t=><button key={t} className={tab===t?'on':''} onClick={()=>setTab(t)}>{t==='summary'?'Engineering':t==='fibre'?`Fibre plan (${c.fibre.trunks.length})`:<>Issues {errs>0&&<em className="bad">{errs}</em>}{warns>0&&<em className="warn">{warns}</em>}</>}</button>)}</div>
+  {tab==='summary'&&<div className="dc-dash">
+   <div className="dc-kpis"><K l="IT load (live)" v={`${c.itLoadKW} kW`} s={`design ${c.designKW} kW`}/><K l="Per rack" v={`${c.perRackKW} kW`} s={`${c.racks.length} positions`}/><K l="PUE (est.)" v={c.pue.toFixed(2)} s={`facility ${c.facilityKW} kW`} tone={c.pue<1.4?'ok':c.pue<1.6?'warn':'bad'}/><K l="Rack U" v={`${c.uPct} %`} s={`${c.uUsed} / ${c.uTotal} U`}/></div>
+   <h4>Power chain · {c.topology} <small>{TOPOLOGIES[c.topology].uptimeTier}</small></h4>
+   <table className="dc-table"><tbody>
+    <tr><td>UPS</td><td>{c.ups.installed} × {c.ups.model}</td><td className={c.ups.installed<({N:1,'N+1':1,'2N':2,'2N+1':2}[c.topology]*c.ups.needed)?'bad':''}>{c.ups.installedKVA} kVA · need {c.ups.requiredKVA} kVA</td></tr>
+    <tr><td>Runtime</td><td>{c.ups.battery}</td><td className={c.ups.runtimeMin<5?'warn':''}>{c.ups.runtimeMin} min</td></tr>
+    <tr><td>Generators</td><td>{c.generator.installed} × {c.generator.model}</td><td>{c.generator.loadKW} kW · {c.generator.fuelHours} h fuel</td></tr>
+    {c.feeds.map(f=><tr key={f.id}><td>Feed {f.side}</td><td>{f.id}</td><td className={f.normalPct>80||f.failoverPct>100?'bad':''}>{pct(f.normalPct)} · failover {pct(f.failoverPct)}</td></tr>)}
+   </tbody></table>
+   <h4>Cooling</h4>
+   <table className="dc-table"><tbody>
+    <tr><td>Heat load</td><td>{c.coolingKW} kW</td><td>{c.coolingTons} tons</td></tr>
+    <tr><td>Airflow</td><td colSpan={2}>{c.airflowCFM[0].toLocaleString()}–{c.airflowCFM[1].toLocaleString()} CFM</td></tr>
+    <tr><td>CRAH</td><td>{c.crahInstalled} units · {c.crahCapacityKW} kW</td><td className={c.crahInstalled<c.crahNeeded+1?'warn':''}>need {c.crahNeeded}+1</td></tr>
+    <tr><td>Chillers</td><td>{c.chiller.installed} × {c.chiller.tons} t</td><td>need {c.chiller.needed}</td></tr>
+    <tr><td>Hottest inlet</td><td colSpan={2}>{Math.max(...c.racks.map(r=>r.inletC))} °C (ASHRAE 18–27 °C)</td></tr>
+   </tbody></table>
+   <h4>Structure &amp; pathways</h4>
+   <table className="dc-table"><tbody>
+    <tr><td>Floor</td><td>max {c.maxFloorKgM2} kg/m²</td><td className={c.maxFloorKgM2>c.floorLimitKgM2?'bad':''}>limit {c.floorLimitKgM2}</td></tr>
+    {c.trays.filter(t=>t.trunks||t.fillPct>TRAY_FILL_MAX_PCT).slice(0,6).map(t=><tr key={t.id}><td>Tray</td><td>{t.id.replace(/^tray-/,'')}</td><td className={t.fillPct>TRAY_FILL_MAX_PCT?'bad':''}>{t.fillPct} % fill</td></tr>)}
+    <tr><td>Carriers</td><td colSpan={2}>{model.mmr.carriers.map(x=>x.name).join(', ')}</td></tr>
+   </tbody></table>
+  </div>}
+  {tab==='fibre'&&<div className="dc-dash">
+   {c.fibre.virtual&&<p className="dc-note">Racks are not on the floor yet — lengths use a virtual row layout. Use “Adopt racks”.</p>}
+   {!c.fibre.trunks.length&&<p className="dc-note">No inter-rack optical links on the board yet.</p>}
+   {c.fibre.trunks.length>0&&<table className="dc-table dc-fibre"><thead><tr><th>Trunk</th><th>Type</th><th>Cassette</th><th>Fibre</th><th>Length</th><th>Loss</th></tr></thead><tbody>
+    {c.fibre.trunks.map(t=><tr key={t.id}><td>{t.fromName} ↔ {t.toName}<small>{t.links} link(s)</small></td><td>{t.fibreCount}f {t.type.includes('MPO-24')?'MPO-24':'MPO-12'}</td><td>{t.cassette.replace(/ \(.*\)$/,'').replace(' cassette','').replace(' adapter panel','')}</td><td>{t.fibresUsed}/{t.fibreCount} {t.fibre}</td><td>{t.lengthM} m</td><td>{t.lossDb} dB</td></tr>)}</tbody></table>}
+   {c.fibre.links.length>0&&<><h4>Link budgets</h4><table className="dc-table"><thead><tr><th>Optic</th><th>Length / reach</th><th>Loss / budget</th></tr></thead><tbody>
+    {c.fibre.links.slice(0,40).map(l=><tr key={l.cableId} className={l.problems.length?'bad':''}><td>{l.optic?.standard??l.cableType}</td><td>{l.lengthM} / {l.reachM} m</td><td>{l.fibres?`${l.lossDb} / ${l.budgetDb} dB`:'—'}</td></tr>)}</tbody></table></>}
+  </div>}
+  {tab==='issues'&&<div className="dc-dash">{!iss.length&&<p className="dc-ok">No design issues. ✓</p>}
+   <ul className="dc-issues">{iss.map(i=><li key={i.id} className={i.severity} onClick={()=>i.target?.slotId&&pick(i.target.slotId)}><span className="tag">{i.category}</span><b>{i.title}</b><p>{i.detail}</p></li>)}</ul></div>}
+ </aside>;
+}
+export default DcFloor;

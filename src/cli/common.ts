@@ -6,8 +6,9 @@ import {realPortName as cliPortAlias,deviceModelLabel} from '../references.ts';
 import {jackFor} from '../panels.ts';
 import type {NetConfig,SimEvent} from '../net/types.ts';
 import {hash} from '../portTelemetry.ts';
+import {portsWithLanes,stackMemberNumber} from '../net/topology.ts';
 
-export type Flavor='ios'|'nxos'|'eos'|'junos'|'fboss'|'aruba'|'fortios'|'panos'|'ap'|'unifi'|'webui'|'none'|'host';
+export type Flavor='ios'|'nxos'|'eos'|'junos'|'fboss'|'aruba'|'fortios'|'panos'|'ap'|'unifi'|'meraki'|'webui'|'none'|'host';
 
 /** Extra persisted fields the CLI keeps on Device.net beyond the shared contract (sanitizeNet keeps unknown keys). */
 export type NetExt=NetConfig&{
@@ -30,6 +31,7 @@ const modelKey=(d:Device)=>String(d.modelKey??'');
 export function flavorOf(d:Device):Flavor{
  const m=modelKey(d),r=String(d.reference??'');
  if(/^(wedge|minipack|backpack)/.test(m))return 'fboss';
+ if(/^(ms\d|mr\d|mg\d|mv\d|mx(6[4-8]|75|8[45]|95|105|250|450)\b)/.test(m))return 'meraki';
  if(r.startsWith('nexus')||/^(n9k|nexus)/.test(m))return 'nxos';
  if(r.startsWith('qfx')||/^(ex|qfx|mx|srx)\d/.test(m))return 'junos';
  if(/7368|arista|^dcs-/.test(m))return 'eos';
@@ -47,7 +49,18 @@ export function flavorOf(d:Device):Flavor{
 // ---------------------------------------------------------------- interface names
 const legacyName=(d:Device,p:string)=>d.reference?physicalPortName(d,p):cliPortAlias(d,p);
 /** Short interface name the device prints (Gi1/0/1, Ethernet1/49, xe-0/0/0, eth1/1/1 …). */
+// The board the CLI is currently running against (set by runLiveCli): breakout lanes and stack member numbers depend on it.
+let CUR_B:Board|undefined;
+export const setCliBoard=(b?:Board)=>{CUR_B=b;};
+/** Ports with breakout heads expanded into their lane interfaces (Fo45/1…/4) when a breakout cable is fitted. */
+export const lanePorts=(d:Device):readonly string[]=>CUR_B&&CUR_B.devices.some(x=>x.id===d.id)?portsWithLanes(CUR_B,d):ports(d);
+const laneName=(d:Device,base:string,lane:number)=>{if(/^(eth|Ethernet)\d+\/\d+\/1$/.test(base))return base.replace(/\/1$/,`/${lane}`);if(/^(et|xe)-\d+\/\d+\/\d+$/.test(base))return `${base.replace(/^et-/,'xe-')}:${lane-1}`;return `${base}/${lane}`;};
+const stackNo=(d:Device)=>{if(!CUR_B||d.kind!=='switch')return 1;try{return stackMemberNumber(CUR_B,d.id);}catch{return 1;}};
 export const cliName=(d:Device,p:string):string=>{
+ {const lm=/^(\w+)\/(\d)$/.exec(p);if(lm&&ports(d).includes(lm[1]))return laneName(d,cliName(d,lm[1]),Number(lm[2]));}
+ const k=stackNo(d);if(k>1){const raw=cliNameRaw(d,p);return /^(ge|xe|et|mge)-0\//.test(raw)?raw.replace(/^(\w+)-0\//,`$1-${k-1}/`):raw.replace(/^([A-Za-z]+)1\//,`$1${k}/`);}
+ return cliNameRaw(d,p);};
+const cliNameRaw=(d:Device,p:string):string=>{
  const f=flavorOf(d);
  if(f==='fboss'){const j=jackFor(d,p)?.label;if(j&&/^eth\d/.test(j))return j;const i=ports(d).indexOf(p);return p.startsWith('Fo')?`eth1/${31+Math.max(0,ports(d).filter(x=>x.startsWith('Fo')).indexOf(p))}/1`:`eth1/${i+1}/1`;}
  if(f==='eos'){const j=jackFor(d,p)?.label;if(j&&/^Et/.test(j))return j;const i=ports(d).indexOf(p);return `Ethernet${p.startsWith('Fo')?31+ports(d).filter(x=>x.startsWith('Fo')).indexOf(p):i+1}/1`;}
@@ -68,9 +81,14 @@ export function longIf(d:Device,p:string):string{
 const splitIf=(n:string):[string,string]=>{const m=n.trim().match(/^([A-Za-z][A-Za-z-]*?)\s*(\d[\d/:.-]*)?$/);if(m)return [m[1].toLowerCase(),m[2]??''];return ['',n.trim()];};
 /** Resolve any typed interface form (GigabitEthernet1/0/1, gi1/0/1, g1/0/1, Te1/1/1, e1/49, eth1/1, xe-0/0/0, Cu1) to a simulator slot. */
 export function resolveIf(d:Device,tok:string):string|undefined{
+ const r=resolveIf0(d,tok);if(r)return r;
+ // stacked switch: also accept the member-local name (Gi1/0/24 typed on member 2 = Gi2/0/24)
+ const k=stackNo(d);if(k>1){const m=tok.trim().match(/^([A-Za-z-]*?)\s*1\/(\d+\/\d+.*)$/);if(m)return resolveIf0(d,`${m[1]}${k}/${m[2]}`);const j=tok.trim().match(/^(ge|xe|et|mge)-0\/(.*)$/);if(j)return resolveIf0(d,`${j[1]}-${k-1}/${j[2]}`);}
+}
+function resolveIf0(d:Device,tok:string):string|undefined{
  const t=tok.trim();if(!t)return;
  const [ta,tn]=splitIf(t);
- for(const p of ports(d)){
+ for(const p of lanePorts(d)){
   if(p.toLowerCase()===t.toLowerCase())return p;
   for(const name of [longIf(d,p),cliName(d,p)]){
    if(name.toLowerCase()===t.toLowerCase())return p;
@@ -150,7 +168,7 @@ export function pingTally(ev:SimEvent[],from:string,count:number,ok:boolean):{re
 export function orderedPorts(d:Device):string[]{
  const key=(p:string)=>(cliName(d,p).match(/\d+/g)??['999']).map(Number);
  const pre=(p:string)=>/^(Te|Tw|Hu|Fo|xe|et|Eth.*\/(49|5\d))/.test(cliName(d,p))?1:0;
- return [...ports(d)].sort((a,b)=>{const ka=key(a),kb=key(b);for(let i=0;i<Math.max(ka.length,kb.length);i++){const x=(ka[i]??-1)-(kb[i]??-1);if(x)return x;}return pre(a)-pre(b);});
+ return [...lanePorts(d)].filter(p=>!/^Sk\d/.test(p)).sort((a,b)=>{const ka=key(a),kb=key(b);for(let i=0;i<Math.max(ka.length,kb.length);i++){const x=(ka[i]??-1)-(kb[i]??-1);if(x)return x;}return pre(a)-pre(b);});
 }
 
 /** Linux interface name for a server port, derived from the faceplate label so the OS view and the UI agree:

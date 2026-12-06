@@ -1,5 +1,8 @@
 /* Cisco IOS-XE / NX-OS / Arista EOS command line (Packet Tracer-style behaviour). */
 import {fortiosConfig,panosConfig} from './firewall.ts';
+import {specFor,featureSupport,featureKey,FEATURES,showLicenseLines,showPlatformLines,showVersionLines} from '../specs/index.ts';
+import {stackOf} from '../net/topology.ts';
+import type {AclRule} from '../net/types.ts';
 import {arubaRunning} from './aruba.ts';
 import {medium,ports,type Board,type Device,type PortProfile} from '../board.ts';
 import {portOptic,portTransceiverLabel,linkDetail,type OpticKind} from '../hardware.ts';
@@ -10,7 +13,7 @@ import {stackChain} from '../stacking.ts';
 import {portStat,poeSummary,fmtMac,hash} from '../portTelemetry.ts';
 import type {NetRuntime,SimEvent} from '../net/types.ts';
 import {Grammar,ARGS,type Arg,type ParseResult} from './parser.ts';
-import {classfulLen,type IfExt,orderedPorts,pidOf,uptimeOf,cliName,longIf,resolveIf,resolveRange,cloneNet,extOf,patchDevice,flavorOf,hostLabel,isMask,netOf,mask2len,inSubnet,ip2n,n2ip,isIp,hopsFrom,pingTally,cableOn,at,deviceModelLabel,type NetExt,type Flavor} from './common.ts';
+import {lanePorts,len2mask,classfulLen,type IfExt,orderedPorts,pidOf,uptimeOf,cliName,longIf,resolveIf,resolveRange,cloneNet,extOf,patchDevice,flavorOf,hostLabel,isMask,netOf,mask2len,inSubnet,ip2n,n2ip,isIp,hopsFrom,pingTally,cableOn,at,deviceModelLabel,type NetExt,type Flavor} from './common.ts';
 import {portMedium} from '../board.ts';
 import * as S from './show.ts';
 import {configDiff} from './diff.ts';
@@ -18,7 +21,7 @@ import {portTraffic} from '../net/trafficStore.ts';
 import {etherChannels,ospfInterfaces,ospfDatabase as ospfDb,bgpNeighbors} from '../net/features.ts';
 import {typeCol} from './show.ts';
 
-export type CliMode='user'|'exec'|'config'|'if'|'if-range'|'subif'|'svi'|'loop'|'po'|'acl'|'vlan'|'router'|'bgp'|'bgpnbr'|'dhcp'|'line';
+export type CliMode='user'|'exec'|'config'|'if'|'if-range'|'subif'|'svi'|'loop'|'po'|'acl'|'vlan'|'router'|'bgp'|'bgpnbr'|'dhcp'|'line'|'hsrp';
 export type CliSession={mode:CliMode;port:string;fos?:{sec:string;edit?:string}[];hsrp?:string;ports?:string[];sub?:string;vlan?:number;vlans?:number[];pool?:string;line?:'con'|'vty';history?:string[];confirm?:'reload'|'password'|'rsa';tries?:number;nbr?:string;setup?:{step:number;vals:Record<string,string>};remote?:RemoteHop[];pending?:PendingLogin;acl?:string;aclKind?:'standard'|'extended';candidate?:string[]};
 /** One hop of a nested ssh/telnet session: the device we are logged into and its console session. */
 export type RemoteHop={deviceId:string;name:string;proto:'ssh'|'telnet';session:CliSession;dev:Device};
@@ -45,6 +48,7 @@ const ifxArg:Arg={name:'WORD',help:'Interface (physical, subinterface Gi0/0/0.10
  const po=t[i].match(/^(?:po|port-channel)(\d+)$/i);if(po)return {tokens:1,value:'Port-channel'+po[1]};
  if(/^(po|port|port-|port-c\w*)$/i.test(t[i])&&/^\d+$/.test(t[i+1]??''))return {tokens:2,value:'Port-channel'+t[i+1]};
  if(/^(lo|loo|loop|loopb|loopba|loopbac|loopback)$/i.test(t[i])&&/^\d+$/.test(t[i+1]??''))return {tokens:2,value:'Loopback'+t[i+1]};
+ if(/^(vl|vla|vlan)$/i.test(t[i])&&/^\d+$/.test(t[i+1]??'')&&Number(t[i+1])>=1&&Number(t[i+1])<=4094)return {tokens:2,value:'Vlan'+t[i+1]};
  const sm=t[i].match(/^(.*)\.(\d+)$/);if(sm&&resolveIf(CUR,sm[1]))return {tokens:1,value:resolveIf(CUR,sm[1])+'.'+sm[2]};
  return ifArg.match(t,i,'',[]);}};
 const rangeArg:Arg={name:'WORD',help:'Interface range (e.g. Gi1/0/1 - 4, Gi1/0/6)',match:(t,i,raw,starts)=>{if(!CUR||i>=t.length)return null;const rest=raw.slice(starts[i]);const r=resolveRange(CUR,rest);return r.ports?{tokens:t.length-i,value:r.ports.join(',')}:null;}};
@@ -75,7 +79,7 @@ function syncExcluded(n:NetExt){
 
 export function prompt(d:Device,s:CliSession):string{
  const h=flavorOf(d)==='nxos'&&!d.name?'switch':hostLabel(d);
- const sub:Record<CliMode,string>={user:'>',exec:'#',config:'(config)#',if:'(config-if)#','if-range':'(config-if-range)#',subif:'(config-subif)#',svi:'(config-if)#',loop:'(config-if)#',po:'(config-if)#',bgp:'(config-router)#',bgpnbr:'(config-router-neighbor)#',acl:s.aclKind==='extended'?'(config-ext-nacl)#':'(config-std-nacl)#',vlan:'(config-vlan)#',router:'(config-router)#',dhcp:'(dhcp-config)#',line:'(config-line)#'};
+ const sub:Record<CliMode,string>={user:'>',exec:'#',config:'(config)#',if:'(config-if)#','if-range':'(config-if-range)#',subif:'(config-subif)#',svi:'(config-if)#',loop:'(config-if)#',po:'(config-if)#',bgp:'(config-router)#',bgpnbr:'(config-router-neighbor)#',hsrp:'(config-if-hsrp)#',acl:s.aclKind==='extended'?'(config-ext-nacl)#':'(config-std-nacl)#',vlan:'(config-vlan)#',router:'(config-router)#',dhcp:'(dhcp-config)#',line:'(config-line)#'};
  if(flavorOf(d)==='eos'&&s.mode==='if')return `${h}(config-if-${cliName(d,s.port).replace('Ethernet','Et')})#`;
  return h+sub[s.mode];
 }
@@ -100,7 +104,7 @@ export function runningConfig(d:Device):string{
  L.push('!');
  if(isSw(d)){L.push(`spanning-tree mode ${n.stp?.mode??(f==='eos'?'mstp':f==='ios'?'rapid-pvst':'pvst')}`,'spanning-tree extend system-id');for(const v of ((n.stp??{}) as {disabledVlans?:number[]}).disabledVlans??[])L.push(`no spanning-tree vlan ${v}`);for(const [v,p] of Object.entries(n.stpVlan??{}))L.push(`spanning-tree vlan ${v} priority ${p}`);L.push('!');
   for(const [v,nm] of Object.entries(n.vlans??{}).sort((a,b)=>Number(a[0])-Number(b[0]))){L.push(`vlan ${v}`,` name ${nm}`,'!');}}
- for(const p of ports(d)){
+ for(const p of lanePorts(d).filter(x=>!/^Sk\d/.test(x))){
   const c=n.ifaces?.[p]??{},pf=d.portProfiles?.[p];
   L.push(`interface ${f==='ios'?longIf(d,p):cliName(d,p)}`);
   if(c.description)L.push(` description ${c.description}`);
@@ -111,8 +115,10 @@ export function runningConfig(d:Device):string{
   }else if(isSw(d))L.push(' no switchport');
   if(c.ip)L.push(f==='nxos'||f==='eos'?` ip address ${c.ip}/${mask2len(c.mask!)}`:` ip address ${c.ip} ${c.mask}`);else if(!isSw(d)||c.routed)L.push(' no ip address');
   for(const h of n.helpers?.[p]??[])L.push(` ip helper-address ${h}`);
+  if(c.nat)L.push(` ip nat ${c.nat}`);if(c.aclIn)L.push(` ip access-group ${c.aclIn} in`);if(c.aclOut)L.push(` ip access-group ${c.aclOut} out`);
+  if(c.channelGroup)L.push(` channel-group ${c.channelGroup.id} mode ${c.channelGroup.mode}`);
   if(c.ospfCost)L.push(` ip ospf cost ${c.ospfCost}`);
-  for(const [g2,sb] of Object.entries(c.standby??{})){if(sb.ip)L.push(` standby ${g2} ip ${sb.ip}`);if(sb.priority!==undefined&&sb.priority!==100)L.push(` standby ${g2} priority ${sb.priority}`);if(sb.preempt)L.push(` standby ${g2} preempt`);}
+  L.push(...fhrpLines(f,c.standby));
   {const x=c as IfExt;if(f==='nxos'&&x.ospfArea!==undefined)L.push(` ip router ospf ${x.ospfPid??n.ospf?.pid??1} area ${[24,16,8,0].map(sh=>Math.floor(x.ospfArea!/2**sh)%256).join('.')}`);}
   if(c.speed&&c.speed!=='auto')L.push(` speed ${c.speed}`);if(c.duplex&&c.duplex!=='auto')L.push(` duplex ${c.duplex}`);
   {const x=c.portSecurity;if(x){L.push(' switchport port-security');if(x.max!==1)L.push(` switchport port-security maximum ${x.max}`);if(x.violation!=='shutdown')L.push(` switchport port-security violation ${x.violation}`);if(x.sticky)L.push(' switchport port-security mac-address sticky');for(const m of x.macs??[])L.push(x.sticky?` switchport port-security mac-address sticky ${fmtMac(m,'cisco')}`:` switchport port-security mac-address ${fmtMac(m,'cisco')}`);}}
@@ -124,11 +130,17 @@ export function runningConfig(d:Device):string{
  }
  for(const [k,l] of Object.entries(n.loopbacks??{}).sort((a,b)=>Number(a[0])-Number(b[0]))){L.push(`interface ${f==='nxos'?'loopback':'Loopback'}${k}`);if(l.description)L.push(` description ${l.description}`);L.push(l.ip?(f==='ios'?` ip address ${l.ip} ${l.mask}`:` ip address ${l.ip}/${mask2len(l.mask)}`):' no ip address');if(l.shutdown)L.push(' shutdown');L.push('!');}
  if(isSw(d)){const svis={...(n.svis??{})};if(f==='ios'&&!svis['1'])svis['1']={shutdown:true};
-  for(const [v,s] of Object.entries(svis).sort((a,b)=>Number(a[0])-Number(b[0]))){L.push(`interface ${f==='nxos'?'vlan':'Vlan'}${v}`);if(s.description)L.push(` description ${s.description}`);L.push(s.ip?(f==='ios'?` ip address ${s.ip} ${s.mask}`:` ip address ${s.ip}/${mask2len(s.mask!)}`):' no ip address');for(const h of n.helpers?.['Vlan'+v]??[])L.push(` ip helper-address ${h}`);for(const [g2,sb] of Object.entries(s.standby??{})){if(sb.ip)L.push(` standby ${g2} ip ${sb.ip}`);if(sb.priority!==undefined&&sb.priority!==100)L.push(` standby ${g2} priority ${sb.priority}`);if(sb.preempt)L.push(` standby ${g2} preempt`);}if(s.shutdown)L.push(' shutdown');else if(f==='nxos')L.push(' no shutdown');L.push('!');}}
- if(n.ospf){L.push(`router ospf ${n.ospf.pid}`);if(n.ospf.routerId)L.push(` router-id ${n.ospf.routerId}`);for(const p of n.ospf.passive??[])L.push(` passive-interface ${ports(d).includes(p)?(f==='ios'?longIf(d,p):cliName(d,p)):p}`);const perIf=new Set(f==='nxos'?ports(d).map(p=>(n.ifaces?.[p] as IfExt|undefined)?.ospfArea!==undefined?n.ifaces?.[p]?.ip:undefined).filter(Boolean):[]);for(const x of n.ospf.networks)if(!(perIf.has(x.net)&&x.wildcard==='0.0.0.0'))L.push(` network ${x.net} ${x.wildcard} area ${x.area}`);if(n.ospf.defaultOriginate)L.push(` default-information originate${n.ospf.defaultOriginate==='always'?' always':''}`);L.push('!');}
+  for(const [v,s] of Object.entries(svis).sort((a,b)=>Number(a[0])-Number(b[0]))){L.push(`interface ${f==='nxos'?'vlan':'Vlan'}${v}`);if(s.description)L.push(` description ${s.description}`);L.push(s.ip?(f==='ios'?` ip address ${s.ip} ${s.mask}`:` ip address ${s.ip}/${mask2len(s.mask!)}`):' no ip address');for(const h of n.helpers?.['Vlan'+v]??[])L.push(` ip helper-address ${h}`);{const sx=s as {nat?:string;aclIn?:string;aclOut?:string};if(sx.nat)L.push(` ip nat ${sx.nat}`);if(sx.aclIn)L.push(` ip access-group ${sx.aclIn} in`);if(sx.aclOut)L.push(` ip access-group ${sx.aclOut} out`);}L.push(...fhrpLines(f,s.standby));if(s.shutdown)L.push(' shutdown');else if(f==='nxos')L.push(' no shutdown');L.push('!');}}
+ if(n.ospf){L.push(`router ospf ${n.ospf.pid}`);if(n.ospf.routerId)L.push(` router-id ${n.ospf.routerId}`);{const nm=(p:string)=>ports(d).includes(p.split('.')[0])?(f==='ios'?longIf(d,p.split('.')[0]):cliName(d,p.split('.')[0]))+(p.includes('.')?'.'+p.split('.')[1]:''):p;const P=n.ospf.passive??[];if(P.includes('default'))L.push(' passive-interface default');for(const p of P.filter(x=>x!=='default'))L.push(p.startsWith('!')?` no passive-interface ${nm(p.slice(1))}`:` passive-interface ${nm(p)}`);}const perIf=new Set(f==='nxos'?ports(d).map(p=>(n.ifaces?.[p] as IfExt|undefined)?.ospfArea!==undefined?n.ifaces?.[p]?.ip:undefined).filter(Boolean):[]);for(const x of n.ospf.networks)if(!(perIf.has(x.net)&&x.wildcard==='0.0.0.0'))L.push(` network ${x.net} ${x.wildcard} area ${x.area}`);if(n.ospf.defaultOriginate)L.push(` default-information originate${n.ospf.defaultOriginate==='always'?' always':''}`);L.push('!');}
  if(n.bgp){const bg=n.bgp;L.push(`router bgp ${bg.asn}`);if(bg.routerId)L.push(` bgp router-id ${bg.routerId}`);if(f==='nxos'){for(const x of bg.neighbors)L.push(`  neighbor ${x.ip}`,`    remote-as ${x.remoteAs}`,'    address-family ipv4 unicast');if(bg.networks.length){L.push('  address-family ipv4 unicast');for(const x of bg.networks)L.push(`    network ${x.prefix}/${mask2len(x.mask)}`);}}else{for(const x of bg.neighbors)L.push(` neighbor ${x.ip} remote-as ${x.remoteAs}`);for(const x of bg.networks)L.push(f==='eos'?` network ${x.prefix}/${mask2len(x.mask)}`:` network ${x.prefix} mask ${x.mask}`);}L.push('!');}
  if(f==='ios')L.push('ip forward-protocol nd');
+ {const nx=n as NetExt&{natPools?:{name:string;start:string;end:string;mask:string}[];natDynamic?:{acl:string;pool:string;overload?:boolean}[]};
+  for(const pl of nx.natPools??[])L.push(`ip nat pool ${pl.name} ${pl.start} ${pl.end} netmask ${pl.mask}`);
+  for(const dy of nx.natDynamic??[])L.push(`ip nat inside source list ${dy.acl} pool ${dy.pool}${dy.overload?' overload':''}`);
+  const ov=n.nat?.overload;if(ov){const oi=resolveIf(d,ov.iface);L.push(`ip nat inside source list ${ov.acl} interface ${oi?(f==='ios'?longIf(d,oi):cliName(d,oi)):ov.iface} overload`);}
+  for(const st of n.nat?.static??[])L.push(`ip nat inside source static ${st.inside} ${st.outside}`);}
  for(const r of n.routes??[])L.push(f==='ios'?`ip route ${r.prefix} ${r.mask} ${r.nextHop}${r.ad&&r.ad!==1?' '+r.ad:''}`:`ip route ${r.prefix}/${mask2len(r.mask)} ${r.nextHop}`);
+ L.push(...aclLines(n));
  L.push('!');
  {const sv=n.services??{};if(sv.http?.enabled)L.push('ip http server');if(sv.http?.https)L.push('ip http secure-server');if(sv.ssh?.version)L.push(`ip ssh version ${sv.ssh.version}`);
   for(const h of sv.syslog?.hosts??[])L.push(`logging host ${h}`);if(sv.syslog?.level!==undefined)L.push(`logging trap ${['emergencies','alerts','critical','errors','warnings','notifications','informational','debugging'][sv.syslog.level]??sv.syslog.level}`);
@@ -187,8 +199,8 @@ function addShow(G:G,priv:boolean){
  sh('ip dhcp binding',c=>dhcpBinding(c));sh('ip dhcp pool',c=>dhcpPool(c));
  sh('cdp neighbors',c=>S.showCdp(c.b,c.d));sh('cdp neighbors detail',c=>S.showCdp(c.b,c.d,true));
  sh('lldp neighbors',c=>S.showLldp(c.b,c.d));sh('lldp neighbors detail',c=>S.showLldp(c.b,c.d,true));
- sh('version',c=>S.showVersion(c.b,c.d));sh('inventory',c=>S.showInventory(c.b,c.d));sh('environment',c=>S.showEnvironment(c.b,c.d));sh('environment all',c=>S.showEnvironment(c.b,c.d));sh('system power',c=>S.showEnvironment(c.b,c.d));
- sh('power inline',c=>powerInline(c));
+ sh('version',c=>specFor(c.d)?showVersionLines({...c.d}).join('\n'):S.showVersion(c.b,c.d));sh('inventory',c=>S.showInventory(c.b,c.d));sh('environment',c=>S.showEnvironment(c.b,c.d));sh('environment all',c=>S.showEnvironment(c.b,c.d));sh('system power',c=>S.showEnvironment(c.b,c.d));
+ sh('power inline',c=>powerInline(c));sh('power inline <IF>',(c,a)=>powerInline(c,a[0]));
  sh('clock',()=>{const t=new Date();return `*${t.toLocaleTimeString('en-US',{hour12:false,timeZone:'UTC'})}.${String(t.getMilliseconds()).padStart(3,'0')} UTC ${t.toUTCString().slice(0,3)} ${t.toUTCString().slice(8,11)} ${t.getUTCDate()} ${t.getUTCFullYear()}`;});
  sh('history',c=>(c.s.history??[]).slice(-20).map(h=>`  ${h}`).join('\n'));
  sh('stack',c=>stackOut(c));sh('switch',c=>stackOut(c));sh('virtual-chassis',c=>stackOut(c));
@@ -329,8 +341,9 @@ const osp=(c:Ctx,fn:(o:NonNullable<NetExt['ospf']>)=>string|void)=>edit(c,n=>{if
 rtrG.add('network <A.B.C.D> <WILD> area <AREA>',(c,a)=>osp(c,o=>{const area=isIp(a[2])?ip2n(a[2]):Number(a[2]);o.networks=o.networks.filter(x=>!(x.net===a[0]&&x.wildcard===a[1]));o.networks.push({net:a[0],wildcard:a[1],area});}));
 rtrG.add('no network <A.B.C.D> <WILD> area <AREA>',(c,a)=>osp(c,o=>{o.networks=o.networks.filter(x=>!(x.net===a[0]&&x.wildcard===a[1]));}));
 rtrG.add('router-id <A.B.C.D>',(c,a)=>{const had=(extOf(c.d).ospf?.networks.length??0)>0;const r=osp(c,o=>{o.routerId=a[0];});if(!had)return r;return {...r,output:r.output||'% OSPF: Reload or use "clear ip ospf process" command, for this to take effect'};}).add('no router-id',c=>osp(c,o=>{delete o.routerId;}));
-rtrG.add('passive-interface <IFX>',(c,a)=>osp(c,o=>{o.passive=[...new Set([...(o.passive??[]),a[0]])];})).add('no passive-interface <IFX>',(c,a)=>osp(c,o=>{o.passive=(o.passive??[]).filter(x=>x!==a[0]);}));
-rtrG.add('passive-interface default',c=>osp(c,o=>{o.passive=[...ports(c.d)];}));
+rtrG.add('passive-interface <IFX>',(c,a)=>osp(c,o=>{const L=(o.passive??[]).filter(x=>x!=='!'+a[0]);o.passive=L.includes('default')?L:[...new Set([...L,a[0]])];})).add('no passive-interface <IFX>',(c,a)=>osp(c,o=>{const L=(o.passive??[]).filter(x=>x!==a[0]);o.passive=L.includes('default')?[...new Set([...L,'!'+a[0]])]:L;}));
+rtrG.add('no passive-interface default',c=>osp(c,o=>{o.passive=[];}));
+rtrG.add('passive-interface default',c=>osp(c,o=>{o.passive=['default'];}));
 rtrG.add('default-information originate',c=>osp(c,o=>{o.defaultOriginate=true;})).add('default-information originate always',c=>osp(c,o=>{o.defaultOriginate='always';})).add('no default-information originate',c=>osp(c,o=>{delete o.defaultOriginate;})).add('auto-cost reference-bandwidth <N>',()=>ok()).add('log-adjacency-changes',()=>ok());
 const dhcpG=g();dhcpG.add('exit',c=>goto(c,'config')).add('end',c=>cfgI(c));
 const pool=(c:Ctx,fn:(p:NonNullable<NetExt['dhcpPools']>[number])=>string|void)=>edit(c,n=>{const p=n.dhcpPools?.find(x=>x.name===c.s.pool);if(!p)return '% Pool removed';const r=fn(p);syncExcluded(n);return r;});
@@ -353,8 +366,8 @@ lineG.add('transport input ssh telnet',c=>vtyE(c,v=>{v.transport=['ssh','telnet'
 lineG.add('access-class <WORD> in',(c,a)=>vtyE(c,v=>{v.acl=a[0];})).add('no access-class <WORD> in',c=>vtyE(c,v=>{delete v.acl;}));
 lineG.add('exec-timeout <N> <N>',(c,a)=>lin(c,l=>{(l as {timeout?:string}).timeout=`${a[0]} ${a[1]}`;})).add('logging synchronous',c=>lin(c,l=>{(l as {sync?:boolean}).sync=true;}));
 
-const aclG=g();const bgpG=g(),bgpNbrG=g();aclG.add('exit',c=>goto(c,'config')).add('end',c=>cfgI(c));
-const grammarFor:Record<CliMode,G>={user:userG,exec:execG,config:confG,if:ifG,'if-range':ifG,subif:ifG,svi:ifG,loop:ifG,po:ifG,acl:aclG,vlan:vlanG,router:rtrG,bgp:bgpG,bgpnbr:bgpNbrG,dhcp:dhcpG,line:lineG};
+const aclG=g();const bgpG=g(),bgpNbrG=g(),hsrpG=g();aclG.add('exit',c=>goto(c,'config')).add('end',c=>cfgI(c));
+const grammarFor:Record<CliMode,G>={user:userG,exec:execG,config:confG,if:ifG,'if-range':ifG,subif:ifG,svi:ifG,loop:ifG,po:ifG,acl:aclG,vlan:vlanG,router:rtrG,bgp:bgpG,bgpnbr:bgpNbrG,hsrp:hsrpG,dhcp:dhcpG,line:lineG};
 
 // ------------------------------------------------------------------ handlers needing more code
 function ospfNb(c:Ctx){const ns=(c.rt?.ospfNeighbors(c.b,c.d.id)??[]) as {routerId:string;neighbor:string;iface:string;state:string;role?:string;priority?:number;address?:string}[];
@@ -416,9 +429,12 @@ function showIf(c:Ctx,p:string){const d=c.d,st=portStat(c.b,d,p),C=st.counters,c
   `     ${up?C.inPkts%9000+120:0} packets input, ${up?(C.inPkts%9000+120)*78:0} bytes, 0 no buffer`,`     Received ${up?C.inPkts%400+20:0} broadcasts (${up?C.inPkts%300+10:0} multicasts)`,'     0 runts, 0 giants, 0 throttles ',`     ${st.state==='down'?C.inErr:0} input errors, ${C.crc} CRC, 0 frame, 0 overrun, 0 ignored`,
   `     ${up?C.outPkts%12000+300:0} packets output, ${up?(C.outPkts%12000+300)*92:0} bytes, 0 underruns`,'     0 output errors, 0 collisions, 0 interface resets',
   ...(isSwp?[]:[]),...(st.poe&&st.poe.status==='delivering'?[`  PoE: delivering ${st.poe.watts} W, class ${st.poe.cls} to ${st.poe.device}`]:[]),...(c.f==='ios'?[]:[`  Last link flapped ${last}`])].join('\n');}
-function powerInline(c:Ctx){const ps=poeSummary(c.b,c.d);if(!ps)return `% ${c.d.name} does not supply PoE.`;const d=c.d;
- return ['Module   Available     Used     Remaining','          (Watts)     (Watts)    (Watts)','------   ---------   --------   ---------',`1          ${ps.budget.toFixed(1).padStart(6)}   ${ps.used.toFixed(1).padStart(8)}   ${(ps.budget-ps.used).toFixed(1).padStart(9)}`,'','Interface  Admin  Oper       Power   Device              Class Max','                             (Watts)                            ','---------- ------ ---------- ------- ------------------- ----- ----',
-  ...ps.rows.map(s=>`${cliName(d,s.port).padEnd(10)} auto   ${(s.poe!.status==='delivering'?'on':'off').padEnd(10)} ${s.poe!.watts.toFixed(1).padStart(7)} ${(s.poe!.device||'n/a').slice(0,19).padEnd(19)} ${(s.poe!.cls?String(s.poe!.cls):'n/a').padEnd(5)} 30.0`),'','(Simulated lab ports only. Budget is an example for this model.)'].join('\n');}
+function powerInline(c:Ctx,only?:string){const ps=poeSummary(c.b,c.d);if(!ps)return `% ${c.d.name} does not supply PoE.`;const d=c.d;
+ const poePorts=orderedPorts(d).filter(p=>portMedium(d,p)!=='fiber'&&!/^(Mg|Con|Sk)/.test(p)&&(!only||p===only));
+ const row=(p:string)=>{const st=portStat(c.b,d,p);const x=st.poe;const on=x?.status==='delivering';return `${cliName(d,p).padEnd(10)} ${(d.disabled.includes(p)?'off':'auto').padEnd(6)} ${(on?'on':'off').padEnd(10)} ${(x?.watts??0).toFixed(1).padStart(7)} ${(on?(x?.device||'Ieee PD'):'n/a').slice(0,19).padEnd(19)} ${(on&&x?.cls?String(x.cls):'n/a').padEnd(5)} ${(x as {max?:number}|undefined)?.max?.toFixed(1)??'30.0'}`;};
+ const head=['Interface  Admin  Oper       Power   Device              Class Max','                             (Watts)                            ','---------- ------ ---------- ------- ------------------- ----- ----'];
+ if(only)return [...head,...poePorts.map(row)].join('\n');
+ return ['Module   Available     Used     Remaining','          (Watts)     (Watts)    (Watts)','------   ---------   --------   ---------',`1          ${ps.budget.toFixed(1).padStart(6)}   ${ps.used.toFixed(1).padStart(8)}   ${(ps.budget-ps.used).toFixed(1).padStart(9)}`,'',...head,...poePorts.map(row)].join('\n');}
 function dhcpPool(c:Ctx){const n=extOf(c.d);return (n.dhcpPools??[]).map(p=>{if(!p.network)return `\nPool ${p.name} :\n Utilization mark (high/low)    : 100 / 0\n Subnet size (first/next)       : 0 / 0 \n Total addresses                : 0\n Leased addresses               : 0`;
  const total=2**(32-mask2len(p.mask))-2,leased=bindings(c).filter(x=>inSubnet(x.ip,p.network,p.mask)).length,first=n2ip(ip2n(p.network)+1),last=n2ip(ip2n(p.network)+total);
  return [``,`Pool ${p.name} :`,' Utilization mark (high/low)    : 100 / 0',' Subnet size (first/next)       : 0 / 0 ',` Total addresses                : ${total}`,` Leased addresses               : ${leased}`,' Pending event                  : none',' 1 subnet is currently in the pool :',' Current index        IP address range                    Leased addresses',` ${n2ip(ip2n(first)+leased).padEnd(20)} ${first.padEnd(16)} - ${last.padEnd(16)}  ${leased}`].join('\n');}).join('\n');}
@@ -465,6 +481,12 @@ function trace(c:Ctx,target:string):R{
 // ------------------------------------------------------------------ entry
 const FLAV_MSG={ios:{inv:"% Invalid input detected at '^' marker.",inc:'% Incomplete command.'},nxos:{inv:"% Invalid command at '^' marker.",inc:"% Incomplete command at '^' marker."},eos:{inv:"% Invalid input",inc:'% Incomplete command'}} as const;
 export function runIos(b:Board,d:Device,session:CliSession,raw:string,rt?:NetRuntime):CliResult{
+ // datasheet enforcement: unsupported features are refused like the real OS; licence-gated ones warn
+ if(session.mode!=='user'&&session.mode!=='exec'){const g=gateLine(d,raw.trim(),session);if(g?.deny){const pr0=prompt(d,session);return {board:b,session:{...session,history:[...(session.history??[]),raw.trim()].slice(-50)},output:`${' '.repeat(pr0.length+1)}^\n% Invalid input detected at '^' marker.\n% Tip: ${g.deny}`};}
+  if(g?.warn){const r=runIos0(b,d,session,raw,rt);return /% /.test(r.output)?r:{...r,output:[r.output,g.warn].filter(Boolean).join('\n')};}}
+ return runIos0(b,d,session,raw,rt);
+}
+function runIos0(b:Board,d:Device,session:CliSession,raw:string,rt?:NetRuntime):CliResult{
  const f=flavorOf(d)==='nxos'?'nxos':flavorOf(d)==='eos'?'eos':'ios';
  const msgs=FLAV_MSG[f];
  const s:CliSession={...session};
@@ -810,3 +832,80 @@ for(const g2 of ['network-operator','network-admin'])confG.add(`snmp-server comm
 confG.add('ntp server <A.B.C.D> use-vrf <WORD>',(c,a)=>svc(c,sv=>{const x=ntp(sv);x.servers=[...new Set([...(x.servers??[]),a[0]])];}));
 confG.add('management ssh',c=>{if(c.f!=='eos')return ok(caretFor(c,0));const r=svc(c,sv=>{sv.ssh={enabled:true,version:2};});return {...r,session:{mode:'line',port:'',line:'vty',history:c.s.history}};});
 lineG.add('no shutdown',()=>ok()).add('idle-timeout <N>',()=>ok());
+
+const PORTN:Record<number,string>={80:'www',23:'telnet',53:'domain',25:'smtp',21:'ftp',69:'tftp',161:'snmp',123:'ntp',110:'pop3',514:'syslog',179:'bgp'};
+/** ACLs as IOS prints them: numbered `access-list N …` and named `ip access-list standard|extended NAME` blocks. */
+function aclLines(n:NetExt):string[]{const L:string[]=[];const named:string[]=[],numbered:string[]=[];
+ const addr=(a?:string,w?:string)=>!a||a==='any'?'any':a.startsWith('host ')?a:w&&w!=='0.0.0.0'?`${a} ${w}`:`host ${a}`;
+ for(const [name,acl] of Object.entries(n.acls??{})){if(/^ZONE-|^NAT-ZONE$/.test(name))continue;const std=acl.type==='standard';
+  const rule=(r:AclRule)=>std?`${r.action} ${!r.src||r.src==='any'?'any':r.src.startsWith('host ')?r.src.slice(5):r.srcWild&&r.srcWild!=='0.0.0.0'?`${r.src} ${r.srcWild}`:r.src}${r.log?' log':''}`
+   :`${r.action} ${r.proto??'ip'} ${addr(r.src,r.srcWild)} ${addr(r.dst,r.dstWild)}${r.dport!==undefined?` eq ${PORTN[r.dport]??r.dport}`:''}${r.log?' log':''}`;
+  const rules=[...acl.rules].sort((a,b)=>a.seq-b.seq);
+  if(/^\d+$/.test(name))numbered.push(...rules.map(r=>`access-list ${name} ${rule(r)}`));
+  else named.push(`ip access-list ${acl.type} ${name}`,...rules.map((r,i)=>` ${r.seq!==(i+1)*10?`${r.seq} `:''}${rule(r)}`));}
+ if(named.length)L.push('!',...named);if(numbered.length)L.push('!',...numbered);return L;}
+
+/** First-hop redundancy lines per vendor (one standby model: HSRP on IOS/NX-OS, VRRP on EOS or `vrrp` on IOS). */
+function fhrpLines(f:string,groups?:Record<string,{ip?:string;priority?:number;preempt?:boolean;proto?:'hsrp'|'vrrp'}>):string[]{const L:string[]=[];
+ for(const [g,x] of Object.entries(groups??{})){
+  if(f==='nxos'){L.push(`  hsrp ${g}`);if(x.priority!==undefined&&x.priority!==100)L.push(`    priority ${x.priority}`);if(x.preempt)L.push('    preempt');if(x.ip)L.push(`    ip ${x.ip}`);}
+  else if(f==='eos'||x.proto==='vrrp'){const kw=f==='eos'?'ipv4':'ip';if(x.ip)L.push(` vrrp ${g} ${kw} ${x.ip}`);if(x.priority!==undefined&&x.priority!==100)L.push(` vrrp ${g} ${f==='eos'?'priority-level':'priority'} ${x.priority}`);if(x.preempt===false)L.push(` no vrrp ${g} preempt`);}
+  else{if(x.ip)L.push(` standby ${g} ip ${x.ip}`);if(x.priority!==undefined&&x.priority!==100)L.push(` standby ${g} priority ${x.priority}`);if(x.preempt)L.push(` standby ${g} preempt`);}}
+ return L;}
+
+// ---- VRRP (IOS `vrrp N ip`, EOS `vrrp N ipv4` / `priority-level`) and NX-OS `hsrp N` sub-mode, all onto the standby model
+ifG.add('vrrp <N> ip <A.B.C.D>',(c,a)=>c.f==='ios'?sbEdit(c,a[0],x=>{x.ip=a[1];x.proto='vrrp';}):ok(caretFor(c,c.raw.indexOf('ip'))));
+ifG.add('vrrp <N> ipv4 <A.B.C.D>',(c,a)=>c.f==='eos'?sbEdit(c,a[0],x=>{x.ip=a[1];x.proto='vrrp';x.preempt??=true;}):ok(caretFor(c,c.raw.indexOf('ipv4'))));
+ifG.add('vrrp <N> priority <N>',(c,a)=>sbEdit(c,a[0],x=>{x.priority=Number(a[1]);x.proto='vrrp';})).add('vrrp <N> priority-level <N>',(c,a)=>c.f==='eos'?sbEdit(c,a[0],x=>{x.priority=Number(a[1]);x.proto='vrrp';}):ok(caretFor(c,c.raw.indexOf('priority-level'))));
+ifG.add('vrrp <N> preempt',(c,a)=>sbEdit(c,a[0],x=>{x.preempt=true;x.proto='vrrp';})).add('no vrrp <N> preempt',(c,a)=>sbEdit(c,a[0],x=>{x.preempt=false;}));
+ifG.add('no vrrp <N>',(c,a)=>edit(c,n=>{const t=c.s.mode==='svi'?n.svis?.[sviKey(c)]:n.ifaces?.[c.s.port];if(t?.standby)delete t.standby[a[0]];}));
+ifG.add('vrrp <N> description <LINE>',()=>ok()).add('vrrp <N> timers advertise <N>',()=>ok());
+ifG.add('hsrp <N>',(c,a)=>{if(c.f!=='nxos')return ok(caretFor(c,0));const e=needFeature(c,'hsrp',0);if(e)return ok(e);if(c.s.mode!=='svi'&&c.s.mode!=='if')return ok('% HSRP is supported on SVIs and routed ports');const r=sbEdit(c,a[0],()=>{});return {...r,session:{...c.s,mode:'hsrp',hsrp:`${a[0]}|${c.s.mode}`}};});
+const hsrpParent=(c:Ctx):Ctx=>{const [g2,prev]=(c.s.hsrp??'0|svi').split('|');void g2;return {...c,s:{...c.s,mode:prev as CliMode}};};
+const hsrpGrp=(c:Ctx)=>(c.s.hsrp??'0|svi').split('|')[0];
+hsrpG.add('ip <A.B.C.D>',(c,a)=>({...sbEdit(hsrpParent(c),hsrpGrp(c),x=>{x.ip=a[0];}),session:c.s}));
+hsrpG.add('priority <N>',(c,a)=>({...sbEdit(hsrpParent(c),hsrpGrp(c),x=>{x.priority=Number(a[0]);}),session:c.s}));
+hsrpG.add('preempt',c=>({...sbEdit(hsrpParent(c),hsrpGrp(c),x=>{x.preempt=true;}),session:c.s})).add('no preempt',c=>({...sbEdit(hsrpParent(c),hsrpGrp(c),x=>{x.preempt=false;}),session:c.s}));
+hsrpG.add('authentication <LINE>',()=>ok()).add('timers <N> <N>',()=>ok()).add('name <WORD>',()=>ok());
+hsrpG.add('exit',c=>({session:{...c.s,mode:hsrpParent(c).s.mode,hsrp:undefined},output:''})).add('end',c=>cfgI(c));
+execG.add('show hsrp brief',c=>hsrpBrief(c,'nxos'));execG.add('show hsrp',c=>hsrpBrief(c,'nxos'));execG.add('show vrrp brief',c=>hsrpBrief(c,'vrrp'));execG.add('show vrrp',c=>hsrpBrief(c,'vrrp'));
+function hsrpBrief(c:Ctx,kind:'nxos'|'vrrp'):R{const rows=hsrpState(c.b,c.d);if(kind==='nxos')return ok(['*:IPv6 group   #:group belongs to a bundle','                     P indicates configured to preempt.','                     |','Interface   Grp  Prio P State    Active addr      Standby addr     Group addr',...rows.map(r=>`${S.ifDisplay(c.d,r.iface,false).replace(/^Vlan/,'Vlan').padEnd(12)}${r.group.padEnd(5)}${String(r.priority).padEnd(5)}${r.preempt?'P':' '} ${r.state.padEnd(9)}${(r.state==='Active'?'local':r.active).padEnd(17)}${(r.standby||'unknown').padEnd(17)}${r.vip}`)].join('\n'));
+ return ok(['Interface        Id  Ver  Pri  Time   State    VrIps','---------------- --- ---- ---- ------ -------- ----------------',...rows.map(r=>`${S.ifDisplay(c.d,r.iface,false).padEnd(17)}${r.group.padEnd(4)}${'3'.padEnd(5)}${String(r.priority).padEnd(5)}${'3609'.padEnd(7)}${(r.state==='Active'?'Master':'Backup').padEnd(9)}${r.vip}`)].join('\n'));}
+
+// ---- NAT pools (shown in running-config; the engine translates interface overload and static NAT)
+type NatX=NetExt&{natPools?:{name:string;start:string;end:string;mask:string}[];natDynamic?:{acl:string;pool:string;overload?:boolean}[]};
+confG.add('ip nat pool <WORD> <A.B.C.D> <A.B.C.D> netmask <A.B.C.D>',(c,a)=>edit(c,n=>{const x=n as NatX;x.natPools=[...(x.natPools??[]).filter(p=>p.name!==a[0]),{name:a[0],start:a[1],end:a[2],mask:a[3]}];}));
+confG.add('ip nat pool <WORD> <A.B.C.D> <A.B.C.D> prefix-length <N>',(c,a)=>edit(c,n=>{const x=n as NatX;x.natPools=[...(x.natPools??[]).filter(p=>p.name!==a[0]),{name:a[0],start:a[1],end:a[2],mask:len2mask(Number(a[3]))}];}));
+confG.add('no ip nat pool <WORD>',(c,a)=>edit(c,n=>{const x=n as NatX;x.natPools=(x.natPools??[]).filter(p=>p.name!==a[0]);}));
+for(const ov of [false,true])confG.add(`ip nat inside source list <WORD> pool <WORD>${ov?' overload':''}`,(c,a)=>{const x=extOf(c.d) as NatX;if(!(x.natPools??[]).some(p=>p.name===a[1]))return ok(`%Pool ${a[1]} not found`);return edit(c,n=>{const y=n as NatX;y.natDynamic=[...(y.natDynamic??[]).filter(z=>z.acl!==a[0]),{acl:a[0],pool:a[1],...(ov?{overload:true}:{})}];return 'Lab note: pool-based NAT is shown in the configuration; the simulator translates `interface … overload` and static NAT.';});});
+
+// ---- datasheet enforcement (src/specs): features, licences, reserved VLANs, VLAN count, MTU
+const GATES:[RegExp,string][]=[[/^router bgp\b/,'bgp'],[/^router ospf\b/,'ospf'],[/^router eigrp\b/,'eigrp'],[/^router isis\b/,'isis'],[/^router rip\b/,'rip'],[/^standby \d+ ip\b/,'hsrp'],[/^vrrp \d+ ipv?4?\b/,'vrrp'],[/^hsrp \d+/,'hsrp'],
+ [/^ip nat (inside|outside|pool)/,'nat'],[/^channel-group \d+ mode (active|passive)/,'lacp'],[/^(ip vrf|vrf definition|vrf context)\b/,'vrf'],[/^feature (bgp|ospf|hsrp|vrrp|lacp|nat|vpc)\b/,'$1'],[/^ipv6 unicast-routing/,'ipv6'],[/^ip dhcp snooping\b/,'dhcp-snooping'],[/^ip dhcp pool\b/,'dhcp']];
+const slug=(x:string)=>x.toLowerCase().replace(/\s+/g,'-').replace(/[^a-z0-9-]/g,'');
+function gateLine(d:Device,line:string,s:CliSession):{deny?:string;warn?:string}|undefined{
+ const spec=specFor(d);if(!spec)return;const n=extOf(d) as NetExt&{license?:string};
+ for(const [re,f0] of GATES){const m=line.match(re);if(!m)continue;const feat=f0.startsWith('$')?(m[1]==='vpc'?'mlag':m[1]):f0;const fs=featureSupport(d,feat);
+  if(!fs.supported){if(/not listed|No datasheet/.test(fs.note??''))return;return {deny:`${FEATURES[featureKey(feat)]??feat} isn't supported on ${spec.vendor} ${spec.model}${fs.note?` — ${fs.note}`:''}.`};}
+  if(fs.licence&&!(n.license&&(slug(fs.licence)===n.license||/advantage/.test(n.license)&&/advantage/i.test(fs.licence)&&!/dna/i.test(fs.licence))))return {warn:`%LICENSE-4-FEATURE_NOT_LICENSED: ${FEATURES[featureKey(feat)]??feat} requires ${fs.licence} (current: ${spec.licenceTiers?.[0]?.name??'base licence'}). Configure 'license boot level ${slug(fs.licence)}' and reload.`};
+  return;}
+ const vm=line.match(/^vlan ([\d,-]+)$/);if(vm&&isSw(d)){const vs=S.expandVlans(vm[1]);const f=flavorOf(d);const res=spec.reservedVlans??(f==='nxos'?[[3968,4095]]:f==='ios'?[[1002,1005]]:[]);
+  const bad=vs.find(v=>res.some(([a,z])=>v>=a&&v<=z));if(bad!==undefined)return {deny:f==='nxos'?`VLAN ${bad} is reserved for internal use on NX-OS (${res.map(([a,z])=>`${a}-${z}`).join(', ')}).`:`VLAN ${bad} is a reserved default VLAN (${res.map(([a,z])=>`${a}-${z}`).join(', ')}) and cannot be configured.`};
+  const have=Object.keys(n.vlans??{}).length,add=vs.filter(v=>!n.vlans?.[String(v)]).length;if(spec.vlansMax&&have+add>spec.vlansMax)return {deny:`VLAN limit reached: ${spec.vendor} ${spec.model} supports ${spec.vlansMax} VLANs (${have} configured).`};}
+ const mm=line.match(/^(?:system )?mtu (\d+)$/);if(mm&&spec.jumboMtu&&Number(mm[1])>spec.jumboMtu)return {deny:`MTU ${mm[1]} exceeds the ${spec.vendor} ${spec.model} maximum of ${spec.jumboMtu} bytes.`};
+ void s;return;}
+confG.add('license boot level <WORD>',(c,a)=>{if(!/^(network-advantage|network-essentials|network-premier|dna-advantage|dna-essentials)$/.test(a[0]))return ok(caretFor(c,c.raw.indexOf(a[0])));return edit(c,n=>{(n as NetExt&{license?:string}).license=a[0];return `% use 'write' command to make license boot config take effect on next boot`;});});
+confG.add('license boot level <WORD> addon <WORD>',(c,a)=>edit(c,n=>{(n as NetExt&{license?:string}).license=a[0];return `% use 'write' command to make license boot config take effect on next boot`;}));
+confG.add('system mtu <N>',(c,a)=>{const v=Number(a[0]);if(v<1500||v>9216)return ok(`% Invalid input: system MTU must be 1500-${specFor(c.d)?.jumboMtu??9198}`);return edit(c,n=>{(n as NetExt&{systemMtu?:number}).systemMtu=v;return 'Global Ethernet MTU is set to '+v+' bytes.\nNote: this is the Ethernet payload size, not the total\nEthernet frame size, which includes the Ethernet\nheader/trailer and possibly other tags, such as ISL or\n802.1q tags.';});});
+const licText=(c:Ctx)=>{const L=showLicenseLines({...c.d});const lic=(extOf(c.d) as NetExt&{license?:string}).license;if(c.f!=='ios')return L.join('\n');return L.map(l=>lic&&/advantage/.test(lic)||!/network-advantage|Network Advantage/.test(l)?l:l.replace(/network-advantage/g,'network-essentials').replace(/Network Advantage/g,'Network Essentials')).join('\n');};
+for(const k of ['license summary','license usage','license status','license all'])execG.add(`show ${k}`,c=>ok(licText(c)));
+execG.add('show platform',c=>ok(showPlatformLines(c.d).join('\n')));execG.add('show module',c=>ok(showPlatformLines(c.d).join('\n')));
+// ---- breakout (no-op validations: lanes appear when a breakout cable is fitted)
+confG.add('interface breakout module <N> port <WORD> map <WORD>',(c,a)=>{if(c.f!=='nxos')return ok(caretFor(c,0));if(!/^(10g|25g|50g|100g)-[24]x$/.test(a[2]))return ok(caretFor(c,c.raw.indexOf(a[2])));const nums=a[1].split('-').map(Number);const ok2=nums.every(x=>resolveIf(c.d,`Ethernet${a[0]}/${x}`));if(!ok2)return ok(`ERROR: Invalid port ${a[1]} for breakout`);return ok('');});
+confG.add('no interface breakout module <N> port <WORD>',()=>ok(''));
+ifG.add('speed <WORD>',(c,a)=>{if(!/^\d+g-\d$/.test(a[0]))return ok(caretFor(c,c.raw.indexOf(a[0])));if(c.f!=='eos')return ok(caretFor(c,c.raw.indexOf(a[0])));return ok('');});
+// ---- stacking (IOS StackWise)
+execG.add('show switch',c=>{const st=stackOf(c.b,c.d.id);const ms=st?.members??[{device:c.d.id,number:1,role:'active' as const}];const mac=(id:string)=>fmtMac(portStat(c.b,c.b.devices.find(x=>x.id===id)!,ports(c.b.devices.find(x=>x.id===id)!)[0]).mac,'cisco');
+ return ok([`Switch/Stack Mac Address : ${mac(ms[0].device)} - Local Mac Address`,'Mac persistency wait time: Indefinite','                                             H/W   Current','Switch#   Role    Mac Address     Priority Version  State','-------------------------------------------------------------',...ms.map(m=>`${m.device===c.d.id?'*':' '}${String(m.number).padEnd(8)}${(m.role==='active'?'Active':m.role==='standby'?'Standby':'Member').padEnd(8)}${mac(m.device).padEnd(16)}${String(m.role==='active'?15:m.role==='standby'?14:1).padEnd(9)}V01      Ready`)].join('\n'));});
+execG.add('show switch stack-ports',c=>{const st=stackOf(c.b,c.d.id);const ms=st?.members??[{device:c.d.id,number:1,role:'active' as const}];const up=(id:string,p:string)=>c.b.cables.some(x=>x.type==='stack-cable'&&((x.a.device===id&&x.a.port===p)||(x.b.device===id&&x.b.port===p)));
+ return ok(['  Switch#    Port1       Port2','  -------    -----       -----',...ms.map(m=>`    ${String(m.number).padEnd(9)}${(up(m.device,'Sk1')?'OK':'DOWN').padEnd(12)}${up(m.device,'Sk2')?'OK':'DOWN'}`)].join('\n'));});

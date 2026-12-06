@@ -1,0 +1,373 @@
+/* World view: every network on the board drawn as a physical place — homes along a residential street,
+   offices downtown, the ISP POP in the middle, data-center campuses at the edge — with semantic zoom:
+   CITY (buildings + network enclosures + WAN fibre) → SITE (walls, rooms, racks, devices, conduit) → DEVICE (callout).
+   SVG only, React state only. Labels are drawn in screen space so they stay readable at every zoom. */
+import {lazy,Suspense,useCallback,useEffect,useMemo,useRef,useState,type PointerEvent as RPointerEvent,type ReactNode} from 'react';
+import {SITE_KINDS,deviceUnits,type Board,type Device,type Site,type SiteKind,type SiteZone} from '../board.ts';
+import {deviceRole,roleStyle,ROLE_STYLE} from '../roles.ts';
+import {hostAddressOf} from '../net/engine.ts';
+import {SITE_STYLE,ZONE_STYLE,addSite,assignToSite,autoAssignSites,cityPlan,deleteSite,devicesIn,interSiteCables,layoutWorld,siteSummary,updateSite,zoneGroup,zonesOnFloor} from './sites.ts';
+
+export type Health='ok'|'warn'|'bad';
+export type WorldViewProps={board:Board;onChange:(b:Board,msg:string)=>void;onOpenDevice:(id:string)=>void;onOpenSite:(siteId:string)=>void;selectedDevice?:string;health?:(siteId:string)=>Health;/** Start in the 3D city (lazy-loaded). */initial3D?:boolean};
+type View={cx:number;cy:number;k:number};
+type Rect={x:number;y:number;w:number;h:number};
+type Drag={kind:'pan';sx:number;sy:number;v:View}|{kind:'site';id:string;sx:number;sy:number;orig:Rect;edge:string}|{kind:'device';id:string;sx:number;sy:number;x:number;y:number;moved:boolean};
+
+const World3D=lazy(()=>import('./World3D.tsx'));
+const HEALTH_COLOR:Record<Health,string>={ok:'#17a35f',warn:'#d97706',bad:'#dc2626'};
+const MIN_K=0.02,MAX_K=8;
+const reduced=()=>typeof matchMedia==='function'&&matchMedia('(prefers-reduced-motion: reduce)').matches;
+const clamp=(v:number,a:number,b:number)=>Math.min(b,Math.max(a,v));
+
+/** Positions of devices/racks inside a site (world coordinates), deterministic grid per zone. */
+export function placeDevices(board:Board,site:Site,floor:number):{dev:Map<string,{x:number;y:number}>;rack:Map<string,Rect>;hidden:Set<string>}{
+ const dev=new Map<string,{x:number;y:number}>(),rack=new Map<string,Rect>(),hidden=new Set<string>();
+ const zones=new Map((site.zones??[]).map(z=>[z.id,z])),onFloor=new Set(zonesOnFloor(site,floor).map(z=>z.id));
+ const ds=devicesIn(board,site.id),racks=board.racks.filter(r=>r.site===site.id);
+ const byZone=new Map<string,{racks:typeof racks;devs:Device[]}>();
+ const slot=(z:string)=>byZone.get(z)??byZone.set(z,{racks:[],devs:[]}).get(z)!;
+ for(const r of racks)slot(r.zone&&zones.has(r.zone)?r.zone:'').racks.push(r);
+ for(const d of ds){if(d.rack&&racks.some(r=>r.id===d.rack))continue;slot(d.zone&&zones.has(d.zone)?d.zone:'').devs.push(d);}
+ for(const [zid,g] of byZone){
+  const z:Rect=zid?zones.get(zid)!:{x:8,y:site.h+14,w:site.w-16,h:60};
+  if(zid&&!onFloor.has(zid)){for(const d of g.devs)hidden.add(d.id);for(const r of g.racks)for(const d of ds)if(d.rack===r.id)hidden.add(d.id);continue;}
+  const pad=Math.min(10,z.w*0.08,z.h*0.08),ix=site.x+z.x+pad,iy=site.y+z.y+pad,iw=z.w-2*pad,ih=z.h-2*pad;
+  // racks: a row along the top of the zone (6 m deep rows in halls → vertical racks)
+  const rw=Math.max(5,Math.min(22,iw/Math.max(1,g.racks.length)-4)),rh=Math.max(8,Math.min(46,ih*(g.devs.length?0.55:0.9)));
+  g.racks.forEach((r,i)=>{const rr={x:ix+i*(rw+4),y:iy,w:rw,h:rh};rack.set(r.id,rr);
+   // rack-mounted gear at its rack unit (U1 at the bottom)
+   for(const d of ds)if(d.rack===r.id){const u=Math.max(1,deviceUnits(d)),top=d.unit+u-1;dev.set(d.id,{x:rr.x+rr.w/2,y:rr.y+1+(rr.h-2)*(1-(top-u/2)/r.units)});}});
+  const top=g.racks.length?iy+rh+6:iy,area=ih-(top-iy),n=g.devs.length;
+  if(!n)continue;const cols=Math.max(1,Math.ceil(Math.sqrt(n*iw/Math.max(1,area)))),rows=Math.ceil(n/cols);
+  g.devs.forEach((d,i)=>dev.set(d.id,{x:ix+iw*((i%cols)+0.5)/cols,y:top+area*(Math.floor(i/cols)+0.5)/rows}));
+ }
+ return {dev,rack,hidden};
+}
+
+export default function WorldView(p:WorldViewProps){
+ const {board}=p,sites=board.sites??[];
+ const wrap=useRef<HTMLDivElement>(null),svg=useRef<SVGSVGElement>(null);
+ const [size,setSize]=useState({w:900,h:560,measured:false});
+ const [view,setView]=useState<View>({cx:0,cy:0,k:0.1});
+ const viewRef=useRef(view);viewRef.current=view;
+ const anim=useRef(0);
+ const [selSite,setSelSite]=useState<string>();
+ const [focus,setFocus]=useState<string>(); // site entered (floor selector + interior always on)
+ const [floor,setFloor]=useState(1);
+ const [selDev,setSelDev]=useState<string|undefined>(p.selectedDevice);
+ const [hoverZone,setHoverZone]=useState<string>();
+ const [drag,setDrag]=useState<Drag>();
+ const [preview,setPreview]=useState<{id:string;rect:Rect}|{dev:string;x:number;y:number}>();
+ const [renaming,setRenaming]=useState<string>();
+ const [query,setQuery]=useState('');
+ const [addKind,setAddKind]=useState<SiteKind>('home');
+ const [mode3d,setMode3d]=useState(Boolean(p.initial3D));
+ const [toast,setToast]=useState('');
+ useEffect(()=>{if(p.selectedDevice)setSelDev(p.selectedDevice);},[p.selectedDevice]);
+
+ useEffect(()=>{const el=wrap.current;if(!el)return;const ro=new ResizeObserver(()=>{const r=el.getBoundingClientRect();setSize({w:Math.max(320,r.width),h:Math.max(260,r.height-46),measured:true});});ro.observe(el);return ()=>ro.disconnect();},[]);
+ const plan=useMemo(()=>cityPlan(board),[board]);
+ const fitRect=useCallback((r:Rect,margin=1.12):View=>({cx:r.x+r.w/2,cy:r.y+r.h/2,k:clamp(Math.min(size.w/(r.w*margin),(size.h-20)/(r.h*margin)),MIN_K,MAX_K)}),[size]);
+ const allRect=useMemo<Rect>(()=>{if(!sites.length)return plan.bounds.w>0?plan.bounds:{x:-500,y:-300,w:1000,h:600};const x=Math.min(...sites.map(s=>s.x))-150,y=Math.min(...sites.map(s=>s.y))-150;return {x,y,w:Math.max(...sites.map(s=>s.x+s.w))+150-x,h:Math.max(...sites.map(s=>s.y+s.h))+150-y};},[sites,plan]);
+ const animateTo=useCallback((t:View)=>{cancelAnimationFrame(anim.current);const s=viewRef.current;
+  if(reduced()){setView(t);return;}
+  const t0=performance.now(),dur=520,lk0=Math.log(s.k),lk1=Math.log(t.k);
+  const step=(now:number)=>{const u=Math.min(1,(now-t0)/dur),e=u<.5?4*u*u*u:1-Math.pow(-2*u+2,3)/2;
+   setView({cx:s.cx+(t.cx-s.cx)*e,cy:s.cy+(t.cy-s.cy)*e,k:Math.exp(lk0+(lk1-lk0)*e)});if(u<1)anim.current=requestAnimationFrame(step);};
+  anim.current=requestAnimationFrame(step);},[]);
+ const fitted=useRef(false);
+ useEffect(()=>{if(!fitted.current&&size.measured){fitted.current=true;setView(fitRect(allRect));}},[size,allRect,fitRect]);
+ useEffect(()=>()=>cancelAnimationFrame(anim.current),[]);
+
+ const toScreen=(x:number,y:number)=>({x:(x-view.cx)*view.k+size.w/2,y:(y-view.cy)*view.k+size.h/2});
+ const toWorld=useCallback((sx:number,sy:number)=>{const v=viewRef.current;return {x:(sx-size.w/2)/v.k+v.cx,y:(sy-size.h/2)/v.k+v.cy};},[size]);
+ const local=(e:{clientX:number;clientY:number})=>{const r=svg.current!.getBoundingClientRect();return {x:e.clientX-r.left,y:e.clientY-r.top};};
+ const zoomAt=useCallback((f:number,sx=size.w/2,sy=size.h/2)=>{cancelAnimationFrame(anim.current);setView(v=>{const k=clamp(v.k*f,MIN_K,MAX_K),wx=(sx-size.w/2)/v.k+v.cx,wy=(sy-size.h/2)/v.k+v.cy;return {k,cx:wx-(sx-size.w/2)/k,cy:wy-(sy-size.h/2)/k};});},[size]);
+ useEffect(()=>{const el=svg.current;if(!el)return;const h=(e:WheelEvent)=>{e.preventDefault();const r=el.getBoundingClientRect();zoomAt(Math.exp(-e.deltaY*(e.ctrlKey?0.01:0.0015)),e.clientX-r.left,e.clientY-r.top);};el.addEventListener('wheel',h,{passive:false});return ()=>el.removeEventListener('wheel',h);},[zoomAt,mode3d]);
+
+ const siteById=(id?:string)=>sites.find(s=>s.id===id);
+ const screenW=(s:Site)=>s.w*view.k;
+ const interior=(s:Site)=>focus===s.id||screenW(s)>520;
+ const level:'City'|'Site'|'Device'=selDev&&view.k>1.6?'Device':sites.some(s=>interior(s)&&s.x+s.w>view.cx-size.w/2/view.k&&s.x<view.cx+size.w/2/view.k)?'Site':'City';
+ const enter=(s:Site)=>{setSelSite(s.id);setFocus(s.id);setFloor(1);animateTo(fitRect({x:s.x,y:s.y,w:s.w,h:s.h+80},1.08));};
+ const fitAll=()=>{setFocus(undefined);animateTo(fitRect(allRect));};
+ const flash=(m:string)=>{setToast(m);setTimeout(()=>setToast(t=>t===m?'':t),2600);};
+ const change=(b:Board,m:string)=>{p.onChange(b,m);flash(m);};
+
+ // keyboard: +/−/0, arrows, Enter enters selected site, Escape goes up a level
+ const onKey=(e:React.KeyboardEvent)=>{if((e.target as HTMLElement).tagName==='INPUT'||(e.target as HTMLElement).tagName==='SELECT')return;
+  const pan=80/view.k;let used=true;
+  switch(e.key){case '+':case '=':zoomAt(1.25);break;case '-':case '_':zoomAt(0.8);break;case '0':fitAll();break;
+   case 'ArrowLeft':setView(v=>({...v,cx:v.cx-pan}));break;case 'ArrowRight':setView(v=>({...v,cx:v.cx+pan}));break;case 'ArrowUp':setView(v=>({...v,cy:v.cy-pan}));break;case 'ArrowDown':setView(v=>({...v,cy:v.cy+pan}));break;
+   case 'Enter':{const s=siteById(selSite);if(s)enter(s);else used=false;break;}
+   case 'Escape':if(selDev)setSelDev(undefined);else if(focus)fitAll();else setSelSite(undefined);break;
+   case 'Delete':{const s=siteById(selSite);if(s&&!renaming){change(deleteSite(board,s.id),`Deleted site ${s.name} (its devices stay on the board, unassigned)`);setSelSite(undefined);}else used=false;break;}
+   default:used=false;}
+  if(used)e.preventDefault();};
+
+ // pointer interaction
+ const onBgDown=(e:RPointerEvent)=>{if(e.button!==0)return;(e.currentTarget as Element).setPointerCapture?.(e.pointerId);setDrag({kind:'pan',sx:e.clientX,sy:e.clientY,v:view});};
+ const onMove=(e:RPointerEvent)=>{if(!drag)return;const dx=e.clientX-drag.sx,dy=e.clientY-drag.sy;
+  if(drag.kind==='pan'){cancelAnimationFrame(anim.current);setView({...drag.v,cx:drag.v.cx-dx/drag.v.k,cy:drag.v.cy-dy/drag.v.k});}
+  else if(drag.kind==='site'){const o=drag.orig,wx=dx/view.k,wy=dy/view.k,r={...o};
+   if(drag.edge==='move'){r.x=o.x+wx;r.y=o.y+wy;}else{if(drag.edge.includes('e'))r.w=Math.max(80,o.w+wx);if(drag.edge.includes('s'))r.h=Math.max(60,o.h+wy);if(drag.edge.includes('w')){r.x=o.x+Math.min(wx,o.w-80);r.w=o.w-Math.min(wx,o.w-80);}if(drag.edge.includes('n')){r.y=o.y+Math.min(wy,o.h-60);r.h=o.h-Math.min(wy,o.h-60);}}
+   setPreview({id:drag.id,rect:r});}
+  else if(drag.kind==='device'){if(Math.hypot(dx,dy)>4){const w=toWorld(local(e).x,local(e).y);setPreview({dev:drag.id,x:w.x,y:w.y});setDrag({...drag,moved:true});const hit=hitZone(w.x,w.y);setHoverZone(hit?.zone?.id);}}};
+ const hitZone=(x:number,y:number):{site:Site;zone?:SiteZone}|undefined=>{for(const s of [...sites].reverse()){if(x<s.x||y<s.y||x>s.x+s.w||y>s.y+s.h)continue;const fl=focus===s.id?floor:1;const z=zonesOnFloor(s,fl).find(z=>x>=s.x+z.x&&x<=s.x+z.x+z.w&&y>=s.y+z.y&&y<=s.y+z.y+z.h);return {site:s,zone:z};}};
+ const onUp=()=>{if(drag?.kind==='site'&&preview&&'rect' in preview){const s=siteById(drag.id)!,r=preview.rect;
+   if(Math.abs(r.x-s.x)>0.5||Math.abs(r.y-s.y)>0.5||Math.abs(r.w-s.w)>0.5||Math.abs(r.h-s.h)>0.5){
+    const sx=r.w/s.w,sy=r.h/s.h,zones=drag.edge==='move'?s.zones:s.zones?.map(z=>({...z,x:Math.round(z.x*sx*10)/10,y:Math.round(z.y*sy*10)/10,w:Math.round(z.w*sx*10)/10,h:Math.round(z.h*sy*10)/10}));
+    change(updateSite(board,s.id,{x:Math.round(r.x),y:Math.round(r.y),w:Math.round(r.w),h:Math.round(r.h),...(zones?{zones}:{})}),drag.edge==='move'?`Moved ${s.name}`:`Resized ${s.name} to ${(r.w/10).toFixed(0)} × ${(r.h/10).toFixed(0)} m`);}}
+  if(drag?.kind==='device'&&drag.moved&&preview&&'dev' in preview){const hit=hitZone(preview.x,preview.y),d=board.devices.find(x=>x.id===drag.id);
+   if(hit&&d){const nb=assignToSite(board,[d.id],hit.site.id,hit.zone?.id);change(nb,`${d.name} → ${hit.site.name}${hit.zone?` · ${hit.zone.name}`:''}`);}}
+  setDrag(undefined);setPreview(undefined);setHoverZone(undefined);};
+
+ const addNew=()=>{const c=toWorld(size.w/2,size.h/2);const st=SITE_STYLE[addKind];const r=addSite(board,addKind,{});let s=r.site;
+  // prefer a spot near the view centre
+  const near=r.board.sites!.filter(x=>x.id!==s.id);const ok=(x:number,y:number)=>!near.some(o=>x<o.x+o.w+80&&o.x<x+s.w+80&&y<o.y+o.h+80&&o.y<y+s.h+80);
+  for(let ring=0;ring<30;ring++){let found=false;for(let a=0;a<Math.max(1,ring*8);a++){const t=a/Math.max(1,ring*8)*Math.PI*2,x=Math.round(c.x-s.w/2+Math.cos(t)*ring*150),y=Math.round(c.y-s.h/2+Math.sin(t)*ring*150);if(ok(x,y)){s={...s,x,y};found=true;break;}}if(found)break;}
+  const nb={...r.board,sites:r.board.sites!.map(x=>x.id===s.id?s:x)};change(nb,`Added ${st.label.toLowerCase()} “${s.name}”`);setSelSite(s.id);animateTo(fitRect({x:s.x-s.w,y:s.y-s.h,w:s.w*3,h:s.h*3}));};
+ const matches=query.trim()?sites.filter(s=>(s.name+' '+SITE_STYLE[s.kind].label+' '+(s.address??'')).toLowerCase().includes(query.trim().toLowerCase())):[];
+
+ const selected=siteById(selSite),focused=siteById(focus);
+ const wan=useMemo(()=>{const m=new Map<string,{a:string;b:string;n:number;fibre:boolean}>();for(const x of interSiteCables(board)){const k=[x.from,x.to].sort().join('|');const e=m.get(k)??{a:x.from,b:x.to,n:0,fibre:false};e.n++;e.fibre||=x.cable.media==='fiber';m.set(k,e);}return [...m.values()];},[board]);
+ const counts=useMemo(()=>{const m=new Map<string,number>();for(const d of board.devices)if(d.site)m.set(d.site,(m.get(d.site)??0)+1);return m;},[board]);
+ const unassigned=board.devices.filter(d=>!d.site||!sites.some(s=>s.id===d.site)).length;
+
+ const vis=(r:Rect)=>{const x0=view.cx-size.w/2/view.k,y0=view.cy-size.h/2/view.k;return r.x+r.w>x0&&r.x<x0+size.w/view.k&&r.y+r.h>y0&&r.y<y0+size.h/view.k;};
+ const px=1/view.k; // one screen pixel in world units
+
+ const labels:ReactNode[]=[],taken:Rect[]=[];
+ const order=[...sites].sort((a,b)=>(b.id===selSite?1e12:b.w*b.h)-(a.id===selSite?1e12:a.w*a.h));
+ const siteLayers=order.map(s0=>{
+  const s=preview&&'rect' in preview&&preview.id===s0.id?{...s0,...preview.rect}:s0;
+  if(!vis({x:s.x-60,y:s.y-60,w:s.w+120,h:s.h+160}))return null;
+  const st=SITE_STYLE[s.kind],color=s.color??st.color,inside=interior(s),isSel=selSite===s.id;
+  const hl=p.health?.(s.id),fl=focus===s.id?floor:1;
+  const tl=toScreen(s.x,s.y);
+  const lw=Math.min(260,Math.max(90,s.name.length*7+58)),ly=Math.max(tl.y-8,24);
+  const full={x:tl.x,y:ly-18,w:lw+16,h:22},compact={x:tl.x,y:ly-18,w:40,h:22};
+  const hit=(r:Rect)=>taken.some(t=>r.x<t.x+t.w&&t.x<r.x+r.w&&r.y<t.y+t.h&&t.y<r.y+r.h);
+  const mode=isSel||!hit(full)?'full':!hit(compact)?'compact':'none';
+  if(mode!=='none'){taken.push(mode==='full'?full:compact);
+  const W=mode==='full'?lw:22;
+  labels.push(<g key={'l'+s.id} className="wv-site-label" transform={`translate(${tl.x},${ly})`} onPointerDown={e=>{e.stopPropagation();setSelSite(s.id);if(e.button===0)setDrag({kind:'site',id:s.id,sx:e.clientX,sy:e.clientY,orig:{x:s0.x,y:s0.y,w:s0.w,h:s0.h},edge:'move'});}} onDoubleClick={e=>{e.stopPropagation();enter(s0);}}>
+   <title>{`${s.name} · ${st.label} · ${counts.get(s.id)??0} devices`}</title>
+   <rect x={0} y={-17} rx={9} width={W} height={20} fill="#fff" stroke={color} strokeWidth={isSel?2:1}/>
+   <path d={st.icon} transform="translate(5,-15) scale(0.66)" fill="none" stroke={color} strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round"/>
+   {mode==='full'&&<><text x={24} y={-3} className="wv-label-name">{s.name.length>24?s.name.slice(0,23)+'…':s.name}</text>
+   <text x={lw-8} y={-3} textAnchor="end" className="wv-label-count">{counts.get(s.id)??0}</text></>}
+   <circle cx={W+8} cy={-7} r={5} fill={hl?HEALTH_COLOR[hl]:'#b6c2c8'} stroke="#fff" strokeWidth={1.5}><title>{hl?`Health: ${hl}`:'Health unknown'}</title></circle>
+  </g>);}
+  if(inside)labels.push(...interiorLabels(board,s,fl,view.k,selDev,toScreen));
+  return <g key={s.id} className={`wv-site${isSel?' sel':''}`} onPointerDown={e=>{if(e.button!==0)return;e.stopPropagation();setSelSite(s.id);setDrag({kind:'pan',sx:e.clientX,sy:e.clientY,v:view});}} onDoubleClick={e=>{e.stopPropagation();enter(s0);}}>
+   {inside?<SiteInterior board={board} site={s} floor={fl} px={px} sel={selDev} hoverZone={hoverZone} drag={preview&&'dev' in preview?preview:undefined}
+     onDevDown={(id,e)=>{e.stopPropagation();if(e.button!==0)return;setSelDev(id);setSelSite(s.id);const w=toWorld(local(e).x,local(e).y);setDrag({kind:'device',id,sx:e.clientX,sy:e.clientY,x:w.x,y:w.y,moved:false});}}
+/>
+    :<BuildingArt site={s} px={px}/>}
+   <rect className="wv-enclosure" x={s.x-12} y={s.y-12} width={s.w+24} height={s.h+24} rx={10} fill="none" stroke={color} strokeWidth={(isSel?3:2)*px} strokeDasharray={`${10*px} ${6*px}`}/>
+   {isSel&&['nw','n','ne','e','se','s','sw','w'].map(h=>{const hx=s.x-12+(h.includes('e')?s.w+24:h.includes('w')?0:(s.w+24)/2),hy=s.y-12+(h.includes('s')?s.h+24:h.includes('n')?0:(s.h+24)/2);
+    return <rect key={h} className={`wv-handle wv-h-${h}`} x={hx-5*px} y={hy-5*px} width={10*px} height={10*px} rx={2*px} onPointerDown={e=>{e.stopPropagation();(e.currentTarget as Element).setPointerCapture?.(e.pointerId);setDrag({kind:'site',id:s.id,sx:e.clientX,sy:e.clientY,orig:{x:s0.x,y:s0.y,w:s0.w,h:s0.h},edge:h});}}/>;})}
+  </g>;
+ });
+
+ const dev=selDev?board.devices.find(d=>d.id===selDev):undefined;
+ const devSite=dev?siteById(dev.site):undefined;
+ const devPos=dev&&devSite?placeDevices(board,devSite,focus===devSite.id?floor:1).dev.get(dev.id):undefined;
+ const devScreen=devPos?toScreen(devPos.x,devPos.y):undefined;
+ const sum=selected?siteSummary(board,selected):undefined;
+ const floors=focused?.floors??1;
+
+ if(mode3d)return <div className="world-view wv-3d" ref={wrap}>
+  <div className="wv-toolbar"><div className="wv-seg"><button onClick={()=>setMode3d(false)}>2D map</button><button className="on" aria-pressed>3D city</button></div><span className="wv-level">{sites.length} sites · drag to orbit · click a building to fly in</span></div>
+  <Suspense fallback={<div className="wv-loading">Loading 3D city…</div>}><World3D board={board} onChange={p.onChange} onOpenDevice={p.onOpenDevice} onOpenSite={p.onOpenSite} selectedDevice={selDev} health={p.health}/></Suspense>
+ </div>;
+
+ return <div className="world-view" ref={wrap} tabIndex={0} onKeyDown={onKey} aria-label="World view: networks as places">
+  <div className="wv-toolbar" role="toolbar">
+   <div className="wv-seg"><button className="on" aria-pressed>2D map</button><button onClick={()=>setMode3d(true)} title="3D city (orbit camera)">3D city</button></div>
+   <span className={`wv-level lvl-${level.toLowerCase()}`} title="Level of detail follows the zoom">{level}</span>
+   <div className="wv-group">
+    <select aria-label="Site kind" value={addKind} onChange={e=>setAddKind(e.target.value as SiteKind)}>{SITE_KINDS.map(k=><option key={k} value={k}>{SITE_STYLE[k].label}</option>)}</select>
+    <button className="wv-primary" onClick={addNew}>+ Add site</button>
+   </div>
+   {selected&&<div className="wv-group">
+    {renaming===selected.id?<input autoFocus defaultValue={selected.name} aria-label="Site name" maxLength={60} onKeyDown={e=>{if(e.key==='Enter'){const v=(e.target as HTMLInputElement).value.trim();if(v&&v!==selected.name)change(updateSite(board,selected.id,{name:v}),`Renamed site to ${v}`);setRenaming(undefined);}if(e.key==='Escape')setRenaming(undefined);}} onBlur={e=>{const v=e.target.value.trim();if(v&&v!==selected.name)change(updateSite(board,selected.id,{name:v}),`Renamed site to ${v}`);setRenaming(undefined);}}/>
+     :<button onClick={()=>setRenaming(selected.id)} title="Rename site">Rename</button>}
+    <button onClick={()=>enter(selected)} title="Zoom into the building (double-click)">Enter</button>
+    <button onClick={()=>p.onOpenSite(selected.id)} title="Open this site in the network map">Network map</button>
+    <button className="wv-danger" onClick={()=>{change(deleteSite(board,selected.id),`Deleted site ${selected.name} (its devices stay on the board, unassigned)`);setSelSite(undefined);setFocus(undefined);}} title="Delete site (devices are kept, unassigned)">Delete</button>
+   </div>}
+   <div className="wv-group wv-right">
+    <div className="wv-search"><input type="search" placeholder="Search sites" aria-label="Search sites" value={query} onChange={e=>setQuery(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&matches[0]){enter(matches[0]);setQuery('');}}}/>
+     {matches.length>0&&<ul className="wv-results">{matches.slice(0,8).map(s=><li key={s.id}><button onClick={()=>{enter(s);setQuery('');}}><i style={{background:s.color??SITE_STYLE[s.kind].color}}/>{s.name}<small>{SITE_STYLE[s.kind].label}</small></button></li>)}</ul>}</div>
+    <button onClick={()=>{const b=autoAssignSites(board);change(b,`Auto-assigned devices into ${b.sites?.length??0} sites`);}} title="Infer sites from the topology (groups split at ISP/WAN nodes)" disabled={!unassigned}>Auto-assign{unassigned?` (${unassigned})`:''}</button>
+    <button onClick={()=>{change(layoutWorld(board),'Laid out the city: homes on the residential street, offices downtown, ISP POP in the middle, data centers at the edge');setTimeout(fitAll,30);}} disabled={!sites.length}>Tidy city</button>
+    <button onClick={()=>zoomAt(1/1.3)} aria-label="Zoom out">−</button><button onClick={()=>zoomAt(1.3)} aria-label="Zoom in">+</button><button onClick={fitAll} title="Fit all (0)">Fit all</button>
+   </div>
+  </div>
+  <svg ref={svg} className={`wv-svg${drag?.kind==='pan'?' panning':''}`} width={size.w} height={size.h} onPointerDown={onBgDown} onPointerMove={onMove} onPointerUp={onUp} onPointerLeave={onUp} onDoubleClick={e=>{const l=local(e),w=toWorld(l.x,l.y),h=hitZone(w.x,w.y);if(h)enter(h.site);else zoomAt(1.6,l.x,l.y);}}>
+   <defs>
+    <pattern id="wv-grass" width="24" height="24" patternUnits="userSpaceOnUse"><rect width="24" height="24" fill="#e4eedb"/><circle cx="6" cy="7" r="1" fill="#cfdfc2"/><circle cx="17" cy="16" r="1" fill="#cfdfc2"/></pattern>
+    <pattern id="wv-water" width="40" height="16" patternUnits="userSpaceOnUse"><rect width="40" height="16" fill="#cfe5f2"/><path d="M0 8q10-5 20 0t20 0" fill="none" stroke="#b5d6ea" strokeWidth="1.5"/></pattern>
+    <filter id="wv-shadow" x="-10%" y="-10%" width="130%" height="130%"><feDropShadow dx="0" dy="2" stdDeviation="2" floodColor="#14232b" floodOpacity=".18"/></filter>
+   </defs>
+   <rect className="wv-ground" width={size.w} height={size.h}/>
+   <g transform={`translate(${size.w/2},${size.h/2}) scale(${view.k}) translate(${-view.cx},${-view.cy})`}>
+    <rect x={plan.bounds.x} y={plan.bounds.y} width={plan.bounds.w} height={plan.bounds.h} fill="#f3f1ea" rx={40}/>
+    {plan.blocks.map((b,i)=><rect key={i} x={b.x} y={b.y} width={b.w} height={b.h} rx={30} fill={b.kind==='park'?'url(#wv-grass)':b.kind==='water'?'url(#wv-water)':'#ece9e0'}/>)}
+    {plan.roads.map((r,i)=><g key={i}><line x1={r.x1} y1={r.y1} x2={r.x2} y2={r.y2} stroke={r.kind==='highway'?'#c9ccc9':'#d9dbd6'} strokeWidth={r.w} strokeLinecap="round"/>
+     {view.k>0.06&&<line x1={r.x1} y1={r.y1} x2={r.x2} y2={r.y2} stroke="#fff" strokeWidth={Math.max(1.2*px,r.w*0.04)} strokeDasharray={`${r.w*0.4} ${r.w*0.4}`} opacity={.9}/>}</g>)}
+    {wan.map(l=>{const a=siteById(l.a),b=siteById(l.b);if(!a||!b)return null;const ax=a.x+a.w/2,ay=a.y+a.h/2,bx=b.x+b.w/2,by=b.y+b.h/2,mx=(ax+bx)/2,my=(ay+by)/2-Math.hypot(bx-ax,by-ay)*0.12;
+     return <g key={l.a+l.b} className="wv-wan"><path d={`M${ax} ${ay}Q${mx} ${my} ${bx} ${by}`} fill="none" stroke="#fff" strokeWidth={9*px} strokeLinecap="round"/><path d={`M${ax} ${ay}Q${mx} ${my} ${bx} ${by}`} fill="none" stroke={l.fibre?'#eab308':'#0369a1'} strokeWidth={4.5*px} strokeLinecap="round" strokeDasharray={l.fibre?undefined:`${10*px} ${6*px}`}><title>{`${a.name} ↔ ${b.name}: ${l.n} ${l.fibre?'fibre':'copper'} WAN link${l.n>1?'s':''}`}</title></path></g>;})}
+    {siteLayers}
+    {preview&&'dev' in preview&&<circle cx={preview.x} cy={preview.y} r={12*px} fill="#17a35f" opacity={.5}/>}
+   </g>
+   <g className="wv-labels" pointerEvents="none">{labels.filter(l=>!(l as {key?:string}).key?.startsWith('l'))}</g>
+   <g className="wv-labels-sites">{labels.filter(l=>(l as {key?:string}).key?.startsWith('l'))}</g>
+   {wan.length>0&&view.k<0.5&&wan.map(l=>{const a=siteById(l.a),b=siteById(l.b);if(!a||!b)return null;const m=toScreen((a.x+a.w/2+b.x+b.w/2)/2,(a.y+a.h/2+b.y+b.h/2)/2-Math.hypot(b.x-a.x,b.y-a.y)*0.06);return l.n>1?<g key={'w'+l.a+l.b} transform={`translate(${m.x},${m.y})`} pointerEvents="none"><rect x={-11} y={-9} width={22} height={16} rx={8} fill="#fff" stroke="#eab308"/><text y={3} textAnchor="middle" className="wv-label-count">{l.n}</text></g>:null;})}
+  </svg>
+  {focused&&floors>1&&<div className="wv-floors" role="radiogroup" aria-label={`Floors of ${focused.name}`}>{Array.from({length:floors},(_,i)=>floors-i).map(f=><button key={f} role="radio" aria-checked={f===floor} className={f===floor?'on':''} onClick={()=>setFloor(f)}>{f===1?'G':f}</button>)}<small>Floor</small></div>}
+  {selected&&sum&&!dev&&<aside className="wv-card" aria-label={`${selected.name} summary`}>
+   <header><i style={{background:selected.color??SITE_STYLE[selected.kind].color}}/><div><b>{selected.name}</b><small>{SITE_STYLE[selected.kind].label}{selected.floors&&selected.floors>1?` · ${selected.floors} floors`:''} · {(selected.w/10).toFixed(0)} × {(selected.h/10).toFixed(0)} m</small></div></header>
+   <dl><div><dt>Devices</dt><dd>{sum.devices}</dd></div><div><dt>Racks</dt><dd>{sum.racks}</dd></div><div><dt>Cables</dt><dd>{sum.cables}</dd></div><div><dt>WAN links</dt><dd>{sum.wanLinks}</dd></div></dl>
+   {sum.subnets.length>0&&<p><b>Subnets</b> {sum.subnets.slice(0,4).join(', ')}{sum.subnets.length>4?` +${sum.subnets.length-4}`:''}</p>}
+   {sum.vlans.length>0&&<p><b>VLANs</b> {sum.vlans.slice(0,10).join(', ')}{sum.vlans.length>10?' …':''}</p>}
+   <div className="wv-roles">{Object.entries(sum.byRole).map(([r,n])=><span key={r} title={ROLE_STYLE[r as keyof typeof ROLE_STYLE].label}><i style={{background:ROLE_STYLE[r as keyof typeof ROLE_STYLE].color}}/>{n}</span>)}</div>
+   {!sum.devices&&<p className="wv-hint">Empty site. Select devices in the network map and assign them here, drag a device icon onto a room, or use Auto-assign.</p>}
+   <footer><button onClick={()=>enter(selected)}>Enter building</button><button className="wv-primary" onClick={()=>p.onOpenSite(selected.id)}>Open in network map</button></footer>
+  </aside>}
+  {dev&&<aside className="wv-callout" style={devScreen&&level!=='City'?{left:clamp(devScreen.x+18,8,size.w-300),top:clamp(devScreen.y-30,50,size.h-230)}:undefined} aria-label={`${dev.name} details`}>
+   <DeviceCard board={board} d={dev} site={devSite}/>
+   <footer><button onClick={()=>setSelDev(undefined)}>Close</button>{devSite&&devPos&&<button onClick={()=>animateTo({cx:devPos.x,cy:devPos.y,k:Math.max(view.k,2.4)})}>Zoom to</button>}<button className="wv-primary" onClick={()=>p.onOpenDevice(dev.id)}>Open in network map</button></footer>
+  </aside>}
+  <Minimap sites={sites} bounds={plan.bounds} view={view} size={size} sel={selSite} onJump={(x,y)=>animateTo({...viewRef.current,cx:x,cy:y})}/>
+  {!sites.length&&<div className="wv-empty"><b>No sites yet</b><p>Add a home, office or data center, or let Atlas infer sites from your topology.</p><div><button className="wv-primary" onClick={addNew}>+ Add {SITE_STYLE[addKind].label.toLowerCase()}</button><button onClick={()=>{const b=autoAssignSites(board);change(b,`Auto-assigned devices into ${b.sites?.length??0} sites`);setTimeout(fitAll,40);}} disabled={!board.devices.length}>Auto-assign from topology</button></div></div>}
+  {toast&&<div className="wv-toast" role="status">{toast}</div>}
+  <div className="wv-legend" aria-hidden><span><i className="fibre"/>Fibre WAN</span><span><i className="copper"/>Copper WAN</span><span><i className="enc"/>Network boundary</span></div>
+ </div>;
+}
+
+/* ---------------------------------------------------------------- building art (CITY level) */
+function BuildingArt({site:s,px}:{site:Site;px:number}){
+ const st=SITE_STYLE[s.kind],c=s.color??st.color,z=s.zones??[];
+ const yard=z.filter(x=>x.kind==='yard'&&(x.floor===undefined||x.floor===1));
+ const groups=new Map<string,Rect>();
+ for(const x of z){if(x.kind==='yard'||/vault/i.test(x.name)||(x.floor!==undefined&&x.floor!==1))continue;const g=s.kind==='enterprise'||s.kind==='campus'?zoneGroup(x):'main';const r=groups.get(g);const nx=Math.min(r?.x??Infinity,x.x),ny=Math.min(r?.y??Infinity,x.y);groups.set(g,{x:nx,y:ny,w:Math.max((r?r.x+r.w:0),x.x+x.w)-nx,h:Math.max((r?r.y+r.h:0),x.y+x.h)-ny});}
+ const blds=[...groups.values()].map(r=>({x:s.x+r.x,y:s.y+r.y,w:r.w,h:r.h}));
+ const depth=Math.min(40,6+(s.floors??st.art.floors)*5);
+ const trees=(r:Rect,n:number,seed:number)=>Array.from({length:n},(_,i)=>{const a=(Math.sin(seed*13+i*7.3)+1)/2,b=(Math.cos(seed*7+i*3.1)+1)/2;return <g key={i}><circle cx={r.x+8+a*(r.w-16)} cy={r.y+8+b*(r.h-16)} r={Math.min(10,r.w*0.08)} fill="#7fb069"/><circle cx={r.x+6+a*(r.w-16)} cy={r.y+6+b*(r.h-16)} r={Math.min(6,r.w*0.05)} fill="#9cc987"/></g>;});
+ return <g className="wv-art">
+  <rect x={s.x} y={s.y} width={s.w} height={s.h} rx={6} fill={st.fill} opacity={.75}/>
+  {yard.map(y=>{const r={x:s.x+y.x,y:s.y+y.y,w:y.w,h:y.h};
+   if(/garden|quad/i.test(y.name))return <g key={y.id}><rect {...r} rx={6} fill="url(#wv-grass)"/>{trees(r,s.kind==='home'?3:8,r.x)}</g>;
+   if(/parking/i.test(y.name))return <g key={y.id}><rect {...r} rx={4} fill="#dcdcd6"/>{Array.from({length:Math.floor(r.w/26)},(_,i)=><line key={i} x1={r.x+8+i*26} y1={r.y+3} x2={r.x+8+i*26} y2={r.y+r.h*0.45} stroke="#fff" strokeWidth={1.5}/>)}{Array.from({length:Math.floor(r.w/70)},(_,i)=><rect key={'c'+i} x={r.x+11+i*70} y={r.y+5} width={18} height={Math.min(r.h*0.38,30)} rx={4} fill={['#6b8bbd','#d1d5db','#b45a5a','#3f4c58'][i%4]}/>)}</g>;
+   if(/generator|fuel/i.test(y.name))return <g key={y.id}><rect {...r} rx={4} fill="#e2e3dc"/>{Array.from({length:Math.max(1,Math.floor(r.w/70))},(_,i)=><g key={i}><rect x={r.x+12+i*70} y={r.y+r.h*0.2} width={50} height={r.h*0.55} rx={4} fill="#a8b0b6" stroke="#7a848b"/><rect x={r.x+16+i*70} y={r.y+r.h*0.24} width={42} height={r.h*0.1} fill="#e8b84a"/></g>)}</g>;
+   if(/antenna/i.test(y.name))return <g key={y.id}><rect {...r} rx={4} fill="#e2e3dc"/><path d={`M${r.x+r.w*0.7} ${r.y+r.h*0.9}L${r.x+r.w*0.75} ${r.y+r.h*0.1}L${r.x+r.w*0.8} ${r.y+r.h*0.9}M${r.x+r.w*0.72} ${r.y+r.h*0.6}H${r.x+r.w*0.78}M${r.x+r.w*0.735} ${r.y+r.h*0.35}H${r.x+r.w*0.765}`} stroke="#5b6670" strokeWidth={2} fill="none"/><circle cx={r.x+r.w*0.3} cy={r.y+r.h*0.5} r={Math.min(r.h*0.3,24)} fill="#f3f4f1" stroke="#9aa3a9"/></g>;
+   return <rect key={y.id} {...r} rx={4} fill="#e6e7e0"/>;})}
+  {s.kind==='home'&&yard.length>0&&<rect x={s.x+s.w*0.62} y={s.y+s.h-30} width={s.w*0.36} height={22} rx={3} fill="#d6d3cb"/>}
+  {blds.map((b,i)=><g key={i} filter="url(#wv-shadow)">
+   {/* extrusion (south/east faces) for an isometric-ish read */}
+   <path d={`M${b.x+b.w} ${b.y}l${depth*0.5} ${depth*0.5}v${b.h}h${-b.w}l${-depth*0.5} ${-depth*0.5}`} fill={shade(c,-0.25)} opacity={.55}/>
+   {st.art.roof==='pitched'?<>
+    <rect x={b.x} y={b.y} width={b.w} height={b.h} fill="#f6efe4" stroke="#8c6f55" strokeWidth={1.5}/>
+    <path d={`M${b.x} ${b.y}L${b.x+b.w*0.5} ${b.y+b.h*0.5}L${b.x+b.w} ${b.y}Z`} fill="#b5543c"/><path d={`M${b.x} ${b.y+b.h}L${b.x+b.w*0.5} ${b.y+b.h*0.5}L${b.x+b.w} ${b.y+b.h}Z`} fill="#9a4532"/>
+    <path d={`M${b.x} ${b.y}L${b.x+b.w*0.5} ${b.y+b.h*0.5}L${b.x} ${b.y+b.h}Z`} fill="#c4634a"/><path d={`M${b.x+b.w} ${b.y}L${b.x+b.w*0.5} ${b.y+b.h*0.5}L${b.x+b.w} ${b.y+b.h}Z`} fill="#a84d37"/>
+    <line x1={b.x+b.w*0.25} y1={b.y+b.h*0.5} x2={b.x+b.w*0.75} y2={b.y+b.h*0.5} stroke="#7d3626" strokeWidth={2}/>
+    <rect x={b.x+b.w*0.72} y={b.y+b.h*0.12} width={b.w*0.07} height={b.h*0.14} fill="#7b6a5c"/>
+   </>:st.art.roof==='tower'?<>
+    <rect x={b.x} y={b.y} width={b.w} height={b.h} fill="#dbe7f6" stroke="#5b7fae" strokeWidth={1.5}/>
+    {Array.from({length:Math.min(14,s.floors??6)},(_,f)=><line key={f} x1={b.x} y1={b.y+b.h*(f+1)/(Math.min(14,s.floors??6)+1)} x2={b.x+b.w} y2={b.y+b.h*(f+1)/(Math.min(14,s.floors??6)+1)} stroke="#a9c1e0" strokeWidth={1.2}/>)}
+    {Array.from({length:6},(_,j)=><line key={'m'+j} x1={b.x+b.w*(j+1)/7} y1={b.y} x2={b.x+b.w*(j+1)/7} y2={b.y+b.h} stroke="#c3d5ec" strokeWidth={1}/>)}
+    <rect x={b.x+b.w*0.35} y={b.y+b.h*0.35} width={b.w*0.3} height={b.h*0.3} fill="#b9c8d9" stroke="#7d93ad"/>
+    <circle cx={b.x+b.w*0.5} cy={b.y+b.h*0.5} r={Math.min(b.w,b.h)*0.07} fill="none" stroke="#fff" strokeWidth={2}/>
+   </>:<>
+    <rect x={b.x} y={b.y} width={b.w} height={b.h} fill={s.kind==='datacenter'?'#e9ecef':s.kind==='isp'?'#e4edf3':'#eef0f2'} stroke={shade(c,-0.1)} strokeWidth={1.5}/>
+    <rect x={b.x+5} y={b.y+5} width={b.w-10} height={b.h-10} fill="none" stroke="#c6ccd1" strokeWidth={1.5}/>
+    {s.kind==='datacenter'?Array.from({length:Math.max(2,Math.floor(b.w/120))},(_,i)=>Array.from({length:3},(_,j)=><g key={i+'-'+j}><rect x={b.x+40+i*((b.w-80)/Math.max(2,Math.floor(b.w/120)))} y={b.y+b.h*(0.18+j*0.28)} width={64} height={38} rx={3} fill="#cfd5da" stroke="#9aa4ac"/><circle cx={b.x+56+i*((b.w-80)/Math.max(2,Math.floor(b.w/120)))} cy={b.y+b.h*(0.18+j*0.28)+19} r={11} fill="#b7c0c7" stroke="#7d8890"/><circle cx={b.x+88+i*((b.w-80)/Math.max(2,Math.floor(b.w/120)))} cy={b.y+b.h*(0.18+j*0.28)+19} r={11} fill="#b7c0c7" stroke="#7d8890"/></g>))
+     :<>{Array.from({length:Math.max(1,Math.floor(b.w/90))},(_,i)=><rect key={i} x={b.x+20+i*90} y={b.y+16} width={34} height={22} rx={2} fill="#d3d8dc" stroke="#a7afb5"/>)}
+      {(s.kind==='small-business'||s.kind==='branch')&&<rect x={b.x} y={b.y+b.h-10} width={b.w} height={10} fill={c} opacity={.85}/>}
+      {(s.kind==='small-business'||s.kind==='branch')&&Array.from({length:Math.floor(b.w/16)},(_,i)=><rect key={'a'+i} x={b.x+i*16} y={b.y+b.h-10} width={8} height={10} fill="#fff" opacity={.6}/>)}</>}
+   </>}
+  </g>)}
+  {st.art.fence&&<rect x={s.x+3} y={s.y+3} width={s.w-6} height={s.h-6} rx={6} fill="none" stroke="#6b7680" strokeWidth={Math.max(1.2,1.6*px)} strokeDasharray={`${3*Math.max(1,px)} ${3*Math.max(1,px)}`}/>}
+  {(s.floors??0)>1&&<g transform={`translate(${s.x+s.w-8},${s.y+8})`}><rect x={-Math.max(30,34*px)} y={0} width={Math.max(30,34*px)} height={Math.max(16,18*px)} rx={4} fill="#14232b"/><text x={-Math.max(15,17*px)} y={Math.max(12,13*px)} textAnchor="middle" fontSize={Math.max(10,11*px)} fill="#fff" fontWeight={700}>{s.floors}F</text></g>}
+ </g>;
+}
+const shade=(hex:string,f:number)=>{const n=parseInt(hex.slice(1,7),16);const ch=(s:number)=>Math.round(clamp(((n>>s)&255)*(1+f),0,255));return `rgb(${ch(16)},${ch(8)},${ch(0)})`;};
+
+/* ---------------------------------------------------------------- interior (SITE level) */
+function SiteInterior({board,site:s,floor,px,sel,hoverZone,drag,onDevDown}:{board:Board;site:Site;floor:number;px:number;sel?:string;hoverZone?:string;drag?:{dev:string;x:number;y:number};onDevDown:(id:string,e:RPointerEvent)=>void}){
+ const zones=zonesOnFloor(s,floor),pl=useMemo(()=>placeDevices(board,s,floor),[board,s,floor]);
+ const ds=devicesIn(board,s.id).filter(d=>!pl.hidden.has(d.id)&&pl.dev.has(d.id));
+ const ids=new Set(ds.map(d=>d.id));
+ const groups=new Map<string,Rect>();for(const z of zones){const g=zoneGroup(z);if(!g)continue;const r=groups.get(g);const nx=Math.min(r?.x??Infinity,z.x),ny=Math.min(r?.y??Infinity,z.y);groups.set(g,{x:nx,y:ny,w:Math.max(r?r.x+r.w:0,z.x+z.w)-nx,h:Math.max(r?r.y+r.h:0,z.y+z.h)-ny});}
+ const unz=devicesIn(board,s.id).some(d=>!d.zone);
+ const icon=Math.min(22*px,26);
+ return <g className="wv-interior">
+  <rect x={s.x} y={s.y} width={s.w} height={s.h} fill="#fdfcf9" stroke="#14232b" strokeWidth={Math.max(2,3*px)} rx={2}/>
+  {[...groups.values()].map((r,i)=><rect key={i} x={s.x+r.x-3} y={s.y+r.y-3} width={r.w+6} height={r.h+6} fill="none" stroke="#14232b" strokeWidth={Math.max(1.5,2.5*px)}/>)}
+  {zones.map(z=>{const zs=ZONE_STYLE[z.kind],hov=hoverZone===z.id;return <g key={z.id}>
+   <rect className={`wv-zone k-${z.kind}${hov?' drop':''}`} x={s.x+z.x} y={s.y+z.y} width={z.w} height={z.h} fill={hov?'#d5f2e2':zs.fill} stroke={hov?'#17a35f':zs.stroke} strokeWidth={(hov?2.5:1.2)*px}><title>{`${z.name} (${zs.label})`}</title></rect>
+   {z.kind==='row'&&<g opacity={.5}>{Array.from({length:Math.max(1,Math.floor(z.w/16))},(_,i)=><rect key={i} x={s.x+z.x+4+i*16} y={s.y+z.y+z.h*0.15} width={12} height={z.h*0.7} fill="#cdd5dd" stroke="#8a98a6" strokeWidth={0.6*px}/>)}</g>}
+   {/* door gap on the bottom wall */}
+   {z.kind!=='yard'&&z.w>30&&<line x1={s.x+z.x+z.w*0.42} y1={s.y+z.y+z.h} x2={s.x+z.x+z.w*0.42+Math.min(18,z.w*0.2)} y2={s.y+z.y+z.h} stroke="#fdfcf9" strokeWidth={3*px}/>}
+  </g>;})}
+  {unz&&<g><rect x={s.x+8} y={s.y+s.h+14} width={s.w-16} height={60} rx={6} fill="#fff8e6" stroke="#d97706" strokeDasharray={`${6*px} ${4*px}`} strokeWidth={1.2*px}/></g>}
+  {[...pl.rack].map(([id,r])=><g key={id}><rect x={r.x} y={r.y} width={r.w} height={r.h} rx={1} fill="#1f2d36" stroke="#0b151b" strokeWidth={px}><title>{board.racks.find(x=>x.id===id)?.name}</title></rect></g>)}
+  {board.cables.filter(c=>ids.has(c.a.device)&&ids.has(c.b.device)).map(c=>{const a=pl.dev.get(c.a.device)!,b=pl.dev.get(c.b.device)!;const mx=(a.x+b.x)/2;
+   return <path key={c.id} className={`wv-conduit ${c.media}`} d={`M${a.x} ${a.y}C${mx} ${a.y} ${mx} ${b.y} ${b.x} ${b.y}`} fill="none" strokeWidth={(c.media==='fiber'?2.2:1.5)*px}/>;})}
+  {ds.map(d=>{const q=drag?.dev===d.id?drag:pl.dev.get(d.id)!,rs=roleStyle(d,board),isSel=d.id===sel,r=icon/2;
+   const rk=d.rack&&drag?.dev!==d.id?pl.rack.get(d.rack):undefined;
+   if(rk){const units=board.racks.find(x=>x.id===d.rack)?.units??42,bh=Math.max(1.2*px*2,(rk.h-2)*Math.max(1,deviceUnits(d))/units);
+    return <g key={d.id} className={`wv-dev in-rack${isSel?' sel':''}`} onPointerDown={e=>onDevDown(d.id,e)}><rect x={rk.x+0.8} y={q.y-bh/2} width={rk.w-1.6} height={bh} rx={0.4} fill={rs.color} stroke={isSel?'#17a35f':'#0b151b'} strokeWidth={(isSel?2:0.5)*px}/><title>{`${d.name} · ${rs.label} · U${d.unit}`}</title></g>;}
+   return <g key={d.id} className={`wv-dev${isSel?' sel':''}`} transform={`translate(${q.x},${q.y})`} onPointerDown={e=>onDevDown(d.id,e)}>
+    {isSel&&<circle r={r*1.7} fill="none" stroke="#17a35f" strokeWidth={2.5*px}/>}
+    <rect x={-r} y={-r} width={2*r} height={2*r} rx={r*0.35} fill={rs.color} stroke="#fff" strokeWidth={1.5*px} opacity={d.power?1:.45}/>
+    <path d={rs.icon} transform={`translate(${-r*0.72},${-r*0.72}) scale(${r*1.44/24})`} fill="none" stroke={rs.ink} strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round"/>
+    <title>{`${d.name} · ${rs.label}`}</title>
+   </g>;})}
+ </g>;
+}
+/** Screen-space labels for a site interior (rooms, building/hall groups, device names). */
+function interiorLabels(board:Board,s:Site,floor:number,k:number,sel:string|undefined,toScreen:(x:number,y:number)=>{x:number;y:number}):ReactNode[]{
+ const labels:ReactNode[]=[],px=1/k,zones=zonesOnFloor(s,floor),pl=placeDevices(board,s,floor);
+ const ds=devicesIn(board,s.id).filter(d=>!pl.hidden.has(d.id)&&pl.dev.has(d.id));
+ const groups=new Map<string,Rect>();for(const z of zones){const g=zoneGroup(z);if(!g)continue;const r=groups.get(g);const nx=Math.min(r?.x??Infinity,z.x),ny=Math.min(r?.y??Infinity,z.y);groups.set(g,{x:nx,y:ny,w:Math.max(r?r.x+r.w:0,z.x+z.w)-nx,h:Math.max(r?r.y+r.h:0,z.y+z.h)-ny});}
+  const icon=Math.min(22*px,26);
+ for(const z of zones){const sw=z.w*k,sh=z.h*k;if(sw<46||sh<22)continue;const c=toScreen(s.x+z.x+4*px,s.y+z.y+4*px);
+  labels.push(<text key={`z${s.id}${z.id}`} x={c.x} y={c.y+11} className={`wv-room-label${ZONE_STYLE[z.kind].network?' net':''}`}>{fit(zoneGroup(z)?z.name.split(' · ')[1]:z.name,sw/6.4)}</text>);}
+ for(const [g,r] of groups){const c=toScreen(s.x+r.x,s.y+r.y);if(r.w*k>80)labels.push(<text key={`g${s.id}${g}`} x={c.x} y={c.y-4} className="wv-group-label">{g}</text>);}
+ if(k>1.1)for(const d of ds){const q=pl.dev.get(d.id)!,c=toScreen(q.x,q.y);if(d.id===sel||k>2.2)labels.push(<text key={`d${d.id}`} x={c.x} y={c.y+icon*k/2+12} textAnchor="middle" className="wv-dev-label">{fit(d.name,18)}</text>);}
+ return labels;
+}
+const fit=(t:string,n:number)=>t.length>n?t.slice(0,Math.max(1,Math.floor(n)-1))+'…':t;
+
+function DeviceCard({board,d,site}:{board:Board;d:Device;site?:Site}){
+ const rs=roleStyle(d,board),a=hostAddressOf(d),z=site?.zones?.find(x=>x.id===d.zone),rack=board.racks.find(r=>r.id===d.rack);
+ const links=board.cables.filter(c=>c.a.device===d.id||c.b.device===d.id);
+ const ifIps=Object.entries(d.net?.ifaces??{}).filter(([,f])=>f.ip).slice(0,3).map(([k,f])=>`${k} ${f.ip}`);
+ return <div className="wv-devcard">
+  <header><span className="wv-role" style={{background:rs.color}}><svg viewBox="0 0 24 24" width="18" height="18"><path d={rs.icon} fill="none" stroke={rs.ink} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round"/></svg></span><div><b>{d.name}</b><small>{rs.label}{d.modelKey||d.reference?` · ${d.reference??d.modelKey}`:''}</small></div></header>
+  <dl>
+   <div><dt>Place</dt><dd>{site?site.name:'Unassigned'}{z?` · ${z.name}`:''}</dd></div>
+   {rack&&<div><dt>Rack</dt><dd>{rack.name} U{d.unit}</dd></div>}
+   <div><dt>Address</dt><dd>{a.ip?`${a.ip}${a.gateway?` → gw ${a.gateway}`:''}`:ifIps.length?ifIps.join(', '):'—'}</dd></div>
+   <div><dt>Links</dt><dd>{links.length} cable{links.length===1?'':'s'}</dd></div>
+   <div><dt>Power</dt><dd>{d.power?'On':'Off'}</dd></div>
+  </dl>
+ </div>;
+}
+
+function Minimap({sites,bounds,view,size,sel,onJump}:{sites:Site[];bounds:Rect;view:View;size:{w:number;h:number};sel?:string;onJump:(x:number,y:number)=>void}){
+ const W=170,H=Math.max(70,Math.min(130,W*bounds.h/Math.max(1,bounds.w))),sc=Math.min(W/bounds.w,H/bounds.h);
+ const vx=(view.cx-size.w/2/view.k-bounds.x)*sc,vy=(view.cy-size.h/2/view.k-bounds.y)*sc,vw=size.w/view.k*sc,vh=size.h/view.k*sc;
+ const jump=(e:React.PointerEvent<SVGSVGElement>)=>{const r=e.currentTarget.getBoundingClientRect();onJump((e.clientX-r.left)/sc+bounds.x,(e.clientY-r.top)/sc+bounds.y);};
+ return <svg className="wv-minimap" width={W} height={H} onPointerDown={e=>{e.stopPropagation();jump(e);}} onPointerMove={e=>{if(e.buttons===1)jump(e);}} aria-label="Minimap">
+  <rect width={W} height={H} fill="#f3f1ea"/>
+  {sites.map(s=><rect key={s.id} x={(s.x-bounds.x)*sc} y={(s.y-bounds.y)*sc} width={Math.max(2,s.w*sc)} height={Math.max(2,s.h*sc)} fill={s.color??SITE_STYLE[s.kind].color} opacity={s.id===sel?1:.7}/>)}
+  <rect x={vx} y={vy} width={vw} height={vh} fill="rgba(23,163,95,.08)" stroke="#17a35f" strokeWidth={1.5}/>
+ </svg>;
+}
+export {deviceRole};

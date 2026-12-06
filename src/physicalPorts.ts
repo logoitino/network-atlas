@@ -1,14 +1,14 @@
 import type {Device} from './board.ts';
 import {panelSpec,usesPanelPorts} from './panels.ts';
 
-export type PhysicalPort={label:string;family:'SFP28'|'QSFP28';index:number;x:number;y:number;slot?:string;connector:'STACK'|'RJ45'|'SFP'|'SFP+'|'SFP28'|'QSFP'|'QSFP28'|'QSFP56'|'QSFP-DD'|'LC'|'USB'|'bay'|'management';opticalRates?:readonly (1|10|25)[];simulated?:boolean};
+export type PhysicalPort={label:string;family:'SFP28'|'QSFP28';index:number;x:number;y:number;slot?:string;connector:'STACK'|'SFP56'|'RJ45'|'SFP'|'SFP+'|'SFP28'|'QSFP'|'QSFP28'|'QSFP56'|'QSFP-DD'|'LC'|'USB'|'bay'|'management';opticalRates?:readonly (1|10|25|50)[];simulated?:boolean};
 type D=Pick<Device,'kind'|'reference'|'modelKey'>;
 
 /** Full long-form manufacturer-facing label; only verified host OS aliases are shown as such. */
 export function physicalPortPositions(d:D):PhysicalPort[]{
  if(usesPanelPorts(d)){
   // Newer models derive cabling connectors from the same panel layout the map and racks draw.
-  return panelSpec(d).jacks.map((j,i):PhysicalPort=>({label:j.label,family:j.type==='qsfp'?'QSFP28':'SFP28',index:i+1,x:j.x/40,y:-j.y/40,connector:j.conn,...(j.slot?{slot:j.slot}:{}),...(j.conn==='SFP'?{opticalRates:[1] as const}:j.conn==='SFP+'?{opticalRates:[1,10] as const}:j.conn==='SFP28'?{opticalRates:[1,10,25] as const}:{}),...(j.simulated?{simulated:true}:{})}));
+  return panelSpec(d).jacks.map((j,i):PhysicalPort=>({label:j.label,family:j.type==='qsfp'?'QSFP28':'SFP28',index:i+1,x:j.x/40,y:-j.y/40,connector:j.conn,...(j.slot?{slot:j.slot}:{}),...(j.conn==='SFP'?{opticalRates:[1] as const}:j.conn==='SFP+'?{opticalRates:[1,10] as const}:j.conn==='SFP28'?{opticalRates:[1,10,25] as const}:j.conn==='SFP56'?{opticalRates:[1,10,25,50] as const}:{}),...(j.simulated?{simulated:true}:{})}));
  }
  const p:PhysicalPort[]=[];
  const add=(label:string,family:PhysicalPort['family'],index:number,x:number,y:number,connector:PhysicalPort['connector'],slot?:string,options?:Pick<PhysicalPort,'opticalRates'|'simulated'>)=>p.push({label,family,index,x,y,connector,...(slot?{slot}:{}),...(connector==='SFP'?{opticalRates:[1] as const}:connector==='SFP+'?{opticalRates:[1,10] as const}:connector==='SFP28'?{opticalRates:[1,10,25] as const}:{}),...options});
@@ -74,7 +74,7 @@ export function physicalPortForSlot(d:D,slot:string):PhysicalPort|undefined{
  if(!mapped){
   mapped=new Map();for(const p of physicalPortPositions(d))if(p.slot)mapped.set(p.slot,p);
   // Full port maps: slots beyond the legacy list come from the shared panel layout.
-  [...panelSpec(d).jacks,...(panelSpec(d).rearJacks??[])].forEach((j,i)=>{if(j.slot&&!mapped!.has(j.slot))mapped!.set(j.slot,{label:j.label,family:j.type==='qsfp'?'QSFP28':'SFP28',index:i+1,x:j.x/40,y:-j.y/40,connector:j.conn,slot:j.slot,...(j.conn==='SFP'?{opticalRates:[1] as const}:j.conn==='SFP+'?{opticalRates:[1,10] as const}:j.conn==='SFP28'?{opticalRates:[1,10,25] as const}:{})});});
+  [...panelSpec(d).jacks,...(panelSpec(d).rearJacks??[])].forEach((j,i)=>{if(j.slot&&!mapped!.has(j.slot))mapped!.set(j.slot,{label:j.label,family:j.type==='qsfp'?'QSFP28':'SFP28',index:i+1,x:j.x/40,y:-j.y/40,connector:j.conn,slot:j.slot,...(j.conn==='SFP'?{opticalRates:[1] as const}:j.conn==='SFP+'?{opticalRates:[1,10] as const}:j.conn==='SFP28'?{opticalRates:[1,10,25] as const}:j.conn==='SFP56'?{opticalRates:[1,10,25,50] as const}:{})});});
   mappedPorts.set(profile,mapped);
  }
  return mapped.get(slot);
@@ -82,7 +82,7 @@ export function physicalPortForSlot(d:D,slot:string):PhysicalPort|undefined{
 
 export function portSupportsSfp28Dac(d:D,slot:string):boolean{
  const p=physicalPortForSlot(d,slot);
- return p?.connector==='SFP28'&&p.opticalRates?.includes(25)===true;
+ return (p?.connector==='SFP28'||p?.connector==='SFP56')&&p.opticalRates?.includes(25)===true;
 }
 
 export function endpointConnectorText(d:D,slot:string):string{
@@ -90,6 +90,7 @@ export function endpointConnectorText(d:D,slot:string):string{
  switch(p?.connector){
   case 'RJ45':return d.kind==='workstation'&&p.simulated!==false&&!usesPanelPorts(d)?'RJ-45 via simulated USB-C Ethernet adapter':p.simulated?'RJ-45 Ethernet jack (simulated lab port)':'RJ-45 Ethernet jack';
   case 'SFP+':return `SFP+ cage · 10 Gb/s (1 Gb/s SFP optics accepted)${p.simulated?' (simulated lab port)':''}`;
+  case 'SFP56':return 'SFP56 cage · 1/10/25/50 Gb/s · SFP/SFP+/SFP28 optics or SFP28 DAC';
   case 'SFP28':return p.opticalRates?(d.kind==='server'?'SFP28 cage · 10/25 Gb/s (example OCP card)':'SFP28 cage · 1/10/25 Gb/s · optics or DAC, not Cat6'):'SFP28 cage (legacy copper alias; not an RJ-45 jack)';
   case 'QSFP':return 'QSFP28 cage (no compatible module modeled for named cables)';
   case 'QSFP28':return 'QSFP28 cage · 100 Gb/s · CWDM4/SR4/PSM4 optics or 100G DAC/AOC';

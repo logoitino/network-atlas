@@ -31,6 +31,11 @@ import {cableColor,cableLegendItems,type CableColorMode} from './cableColors';
 import {portStat as portStatFn} from './portTelemetry';
 import {PlannerPanel,type AssistantTab} from './ui/PlannerPanel';
 import {AnatomyPanel} from './ui/AnatomyPanel';
+import {DatasheetPanel} from './ui/DatasheetPanel';
+import {DcFloor} from './dc/DcFloor';
+import {DcHall3D} from './dc/DcHall3D';
+import './dc/dc.css';
+import {SPECS} from './specs/data';
 import {BulkPortPanel} from './ui/BulkPortPanel';
 import {NextStepCard} from './ui/NextStepCard';
 import {capacityReport} from './capacity';
@@ -42,6 +47,7 @@ import {nextBestActions,type Advice} from './net/advisor';
 import {WelcomeBack,loadUi,saveUi,type UiMemory} from './ui/WelcomeBack';
 import {recommend} from './exercises/skills';
 import {ConfigDiffDialog,unsavedCount} from './ui/ConfigDiffDialog';
+import {cliAccess} from './manage';
 import {HistoryPanel,type HistEntry} from './ui/HistoryPanel';
 import {deviceComponents,type Component} from './anatomy';
 import {OsiLens} from './ui/OsiLens';
@@ -109,6 +115,9 @@ export function Builder({view}:{view:'network'|'dc'}){
  const [tourOpen,setTourOpen]=useState(()=>{try{return !localStorage.getItem('network-atlas-tour-done')&&!(navigator as {webdriver?:boolean}).webdriver&&!localStorage.getItem('network-atlas-builder-v1');}catch{return false;}});
  const closeTour=()=>{setTourOpen(false);try{localStorage.setItem('network-atlas-tour-done','1');}catch{/* */}};
  const [welcome,setWelcome]=useState<UiMemory|null>(()=>{const m=loadUi();return m&&Date.now()-m.at>120000&&!loadExerciseState()?.fresh?m:null;});
+ const [dcFloor,setDcFloor]=useState(false);
+ const dcSiteId=board.sites?.find(s=>s.kind==='datacenter')?.id,floorMode=view==='dc'&&dcFloor&&Boolean(dcSiteId);
+ function openDcFloor(){if(dcSiteId)return;const id='dc-'+key().slice(0,8);update({...board,sites:[...(board.sites??[]),{id,name:'Data center',kind:'datacenter',x:0,y:0,w:120,h:80}]},'Created a data-center site: set up halls, rows, power and cooling in the floor plan.');}
  const [diffFor,setDiffFor]=useState<string>(''),[portSel,setPortSel]=useState<string[]>([]),shiftRef=useRef(false);
  const [anatomyOpen,setAnatomyOpen]=useState(true),[osiOpen,setOsiOpen]=useState<{from?:string;to?:string}|null>(null),[exportOpen,setExportOpen]=useState(false),[booting,setBooting]=useState<Record<string,number>>({});
  const [exZoom,setExZoom]=useState(false),[exTask,setExTask]=useState<ExerciseTask|null>(null),[labels3d,setLabels3d]=useState(true),[xray,setXray]=useState(false);
@@ -814,18 +823,19 @@ export function Builder({view}:{view:'network'|'dc'}){
    onResume={()=>{const m=welcome;setWelcome(null);if(!m.device||!at(board,m.device))return;select(m.device);setFocus(m.port?{kind:'port',device:m.device,port:m.port}:{kind:'device',id:m.device});if(m.tab==='cli')setLiveOpen(true);else{setLiveOpen(false);if(m.tab)setInspTab(m.tab);}window.setTimeout(()=>fitRef.current(),0);}}
    onExercise={()=>{setWelcome(null);setGuideOpen(true);}}
    onNext={()=>{setWelcome(null);if(recEx)startExercise(recEx);}}/>;})():null;
- const guide=!chassisOpen&&portSel.length<2&&!(focus&&!(exState&&guideOpen)&&level!=='expert'&&allAdvice.some(a=>a.target.device===('id' in focus?focus.id:focus.device)&&!adviceDone.has(a.id)))&&!(quiet&&!pendingCable)&&<GuidePanel s={suggestion} armed={pendingCable?`Holding ${CABLE_TYPES[pendingCable.type].label}${pendingCable.from?` from ${endpointLabel(board,pendingCable.from)}`:''}`:undefined} onAction={runAction} onRun={runCommands} onCancelCable={()=>{setPendingCable(null);setCablePt(null);}}/>;
+ const guide=!chassisOpen&&!floorMode&&portSel.length<2&&!(focus&&!(exState&&guideOpen)&&level!=='expert'&&allAdvice.some(a=>a.target.device===('id' in focus?focus.id:focus.device)&&!adviceDone.has(a.id)))&&!(quiet&&!pendingCable)&&<GuidePanel s={suggestion} armed={pendingCable?`Holding ${CABLE_TYPES[pendingCable.type].label}${pendingCable.from?` from ${endpointLabel(board,pendingCable.from)}`:''}`:undefined} onAction={runAction} onRun={runCommands} onCancelCable={()=>{setPendingCable(null);setCablePt(null);}}/>;
  if(focus&&focusDevice&&!chassisOpen){
   const patchFocus=(delta:Partial<Device>,msg:string)=>patch(focusDevice.id,delta,msg);
-  const cliOK=focusDevice.kind!=='patch',cli=liveOpen&&cliOK;
+  const devCli=(()=>{try{return cliAccess(focusDevice);}catch{return 'cli';}})();
+  const cliOK=focusDevice.kind!=='patch'&&devCli!=='none',cli=liveOpen&&cliOK;
   const tab=inspTab==='desktop'&&!isHost(focusDevice)?'physical':inspTab==='config'&&focusDevice.kind==='patch'?'physical':inspTab;
   const setNet=(net:NetConfig,cmds:string[]|string)=>patch(focusDevice.id,{net},Array.isArray(cmds)?`${focusDevice.name}: ${cmds.filter(c=>!c.startsWith(' ')&&!/^(Destination|Building|\[OK)/.test(c)).slice(-1)[0]??'configuration updated'}`:cmds);
   focusCard=<section className="dock-inspector" role="dialog" aria-modal="false" aria-label={cli?'Device CLI':focus.kind==='port'?'Port settings':'Device settings'}>
    <div className="inspector-bar" role="tablist" aria-label="Inspector views">
     <button role="tab" aria-selected={!cli&&tab==='physical'} onClick={()=>{setLiveOpen(false);setInspTab('physical');}}>Physical</button>
     {focusDevice.kind!=='patch'&&<button role="tab" aria-selected={!cli&&tab==='config'} onClick={()=>{setLiveOpen(false);setInspTab('config');}}>Config</button>}
-    {cliOK&&!isHost(focusDevice)&&<button role="tab" aria-selected={cli} onClick={()=>setLiveOpen(true)}>CLI</button>}
-    {isHost(focusDevice)&&<button role="tab" aria-selected={!cli&&tab==='desktop'} onClick={()=>{setLiveOpen(false);setInspTab('desktop');}}>Desktop</button>}
+    {cliOK&&(!isHost(focusDevice)||devCli==='cli')&&<button role="tab" aria-selected={cli} onClick={()=>setLiveOpen(true)} title={devCli==='webui'?'Managed through its web interface — status only':devCli==='controller'?'Controller/cloud-managed — status shell only':undefined}>{devCli==='webui'?'Status':devCli==='controller'?'Shell':'CLI'}</button>}
+    {isHost(focusDevice)&&focusDevice.kind!=='ap'&&<button role="tab" aria-selected={!cli&&tab==='desktop'} onClick={()=>{setLiveOpen(false);setInspTab('desktop');}}>Desktop</button>}
     <button onClick={()=>showChassis(focusDevice.id)}>360°</button>
     <button onClick={()=>zoomToDevice(focusDevice.id)} title="Zoom to device (F)" aria-label="Zoom to device">⤢</button>
     <button aria-pressed={wideDock} onClick={()=>setWideDock(w=>!w)} title="Widen the inspector (more room for the CLI)" aria-label="Widen inspector">⇔</button>
@@ -846,7 +856,7 @@ export function Builder({view}:{view:'network'|'dc'}){
       onOpenChassis={()=>showChassis(focusDevice.id)} onDeleteDevice={id=>{setFocus(null);setLiveOpen(false);removeById(id);}} onClose={()=>setLiveOpen(false)} queued={cliQueue} rt={rt} onEvents={(ev,line)=>{const m=line.match(/(?:ping|traceroute|tracert)\s+(\S+)/i);const dst=m?board.devices.find(v=>targetIp(v.id)===m[1]||v.name.toLowerCase()===m[1].toLowerCase())?.id:undefined;recordTraffic(focusDevice.id,dst??focusDevice.id,/trace/i.test(line)?'TRACE':'ICMP',{events:ev,ok:ev.some(e=>e.action==='reply'||e.action==='receive'&&/reply/i.test(e.summary)),output:[]});}}/>
     :tab==='config'?<ConfigTab board={board} device={focusDevice} onNet={setNet} onPatch={patchFocus} note={note} initialPort={focus.kind==='port'?focus.port:undefined} onRunCli={lines=>runCommands({device:focusDevice.id,lines})}/>
     :tab==='desktop'?<DesktopTab board={board} device={focusDevice} rt={rt} onNet={(n,m)=>setNet(n,m)} onBoard={(b,m)=>update(b,m)} run={line=>hostCommand(board,rt,focusDevice.id,line)} onEvents={(ev,label)=>{recordTraffic(focusDevice.id,focusDevice.id,label.includes('DHCP')?'DHCP':/trac/i.test(label)?'TRACE':'ICMP',{events:ev,ok:ev.some(e=>/reply|ack/i.test(e.summary)&&e.action!=='drop'),output:[]});}}/>
-    :focus.kind==='device'?<><details className="anatomy-wrap" open={anatomyOpen} onToggle={e=>setAnatomyOpen((e.target as HTMLDetailsElement).open)}><summary>Anatomy — every part, light and module</summary><AnatomyPanel board={board} device={focusDevice} booting={Boolean(booting[focusDevice.id])} onPatch={patchFocus}/></details><SetupChecklist board={board} device={focusDevice} onAction={runAction} onRun={runCommands} commands={deviceCommands(board,focusDevice)}/><DeviceCard board={board} device={focusDevice} onPatch={patchFocus} onPort={port=>{setConfigPort(port);setFocus({kind:'port',device:focusDevice.id,port});}} onClose={()=>setFocus(null)} onChassis={()=>showChassis(focusDevice.id)} onCLI={()=>setLiveOpen(true)} onDelete={()=>{setFocus(null);removeById(focusDevice.id);}}/></>
+    :focus.kind==='device'?<><details className="anatomy-wrap ds-wrap"><summary>Datasheet — specs, limits &amp; licensed features</summary><DatasheetPanel board={board} device={focusDevice} rt={rt} catalog={Object.entries(SPECS).map(([k,v])=>({key:k,label:`${(v as {vendor?:string}).vendor??''} ${(v as {model?:string}).model??k}`.trim()})).sort((a,b)=>a.label.localeCompare(b.label))}/></details><details className="anatomy-wrap" open={anatomyOpen} onToggle={e=>setAnatomyOpen((e.target as HTMLDetailsElement).open)}><summary>Anatomy — every part, light and module</summary><AnatomyPanel board={board} device={focusDevice} booting={Boolean(booting[focusDevice.id])} onPatch={patchFocus}/></details><SetupChecklist board={board} device={focusDevice} onAction={runAction} onRun={runCommands} commands={deviceCommands(board,focusDevice)}/><DeviceCard board={board} device={focusDevice} onPatch={patchFocus} onPort={port=>{setConfigPort(port);setFocus({kind:'port',device:focusDevice.id,port});}} onClose={()=>setFocus(null)} onChassis={()=>showChassis(focusDevice.id)} onCLI={()=>setLiveOpen(true)} onDelete={()=>{setFocus(null);removeById(focusDevice.id);}}/></>
     :portSel.length>1&&focus.kind==='port'?<BulkPortPanel board={board} device={focusDevice} ports={portSel} onClear={()=>setPortSel([])} onSelect={w=>bulkSelect(focusDevice.id,w)} onRun={lines=>runCommands({device:focusDevice.id,lines})}/>
     :ports(focusDevice).includes(focus.port)?<PortCard board={board} device={focusDevice} port={focus.port} onPatch={patchFocus} onBoard={(next,msg)=>update(next,msg)} onBack={()=>setFocus({kind:'device',id:focusDevice.id})} onClose={()=>setFocus(null)} note={note} onExplain={e=>setExplain({kind:'port',e})}/>:null}
     {!cli&&focus.kind==='port'&&suggestion.commands&&<details className="guide-cmd-toggle inspector-cmds" open><summary>Suggested commands for this port</summary><CommandBlock cmds={suggestion.commands} onRun={runCommands}/></details>}
@@ -866,7 +876,7 @@ export function Builder({view}:{view:'network'|'dc'}){
     </div>
     <div className="workflow-view" role="group" aria-label="Workspace display controls">
      {chassisOpen?<button onClick={()=>setChassisOpen(false)}>Back to workspace</button>:<>
-      <label><span>View</span><select aria-label="Workspace view" value={view==='network'?(net3d?'3d':'2d'):(three?'3d':'2d')} onChange={e=>{if(view==='network')setNet3d(e.target.value==='3d');else setThree(e.target.value==='3d');dismissHoverNow();}}><option value="2d">{view==='network'?'2D map':'Rack elevation'}</option><option value="3d">{view==='network'?'3D bench':'3D racks'}</option></select></label>
+      <label><span>View</span><select aria-label="Workspace view" value={view==='network'?(net3d?'3d':'2d'):dcFloor?'floor':(three?'3d':'2d')} onChange={e=>{const v=e.target.value;if(view==='network')setNet3d(v==='3d');else{setDcFloor(v==='floor');setThree(v==='3d');if(v==='floor')openDcFloor();}dismissHoverNow();}}><option value="2d">{view==='network'?'2D map':'Rack elevation'}</option><option value="3d">{view==='network'?'3D bench':'3D racks'}</option>{view==='dc'&&<option value="floor">Data hall floor plan</option>}</select></label>
       {view==='dc'&&show2D&&<button aria-pressed={dcSide==='rear'} onClick={()=>{setDcSide(s=>s==='front'?'rear':'front');note(dcSide==='front'?'Rear view: PSUs, fans and airflow. Data ports and cables are on the front.':'Front view.');}} title="Flip the racks">{dcSide==='front'?'Rear view':'Front view'}</button>}
       <button aria-controls="builder-workflow" aria-expanded={mountTools} onClick={()=>{setTools(!tools);dismissHoverNow();}}>{mountTools?'Hide tools':'Show tools'}</button>
      </>}
@@ -893,7 +903,8 @@ export function Builder({view}:{view:'network'|'dc'}){
      onDelete={id=>removeById(id)}
     />}
 
-    {chassisOpen&&d?<ChassisViewer board={board} device={d} onComponent={sceneComponent} onPatch={(delta,msg)=>patch(d.id,delta,msg)} initialDisassemble={initialDisassemble}/>:!show2D?(view==='network'?<NetworkScene
+    {view==='dc'&&dcFloor&&dcSiteId&&!chassisOpen?<div className="dc-floor-host"><DcFloor board={board} siteId={dcSiteId} onChange={(nb,m)=>update(nb,m)} onOpenRack={rid=>{setDcFloor(false);const r=board.racks.find(x=>x.id===rid);if(r){setPlacement(r.id);note(`Rack ${r.name}: drag gear into it, or open the 3D racks view.`);}}} onOpenDevice={id=>{setDcFloor(false);select(id);setFocus({kind:'device',id});}} render3D={hallId=><DcHall3D board={board} siteId={dcSiteId} hallId={hallId} heatMap onPickRack={rid=>note(`Rack ${board.racks.find(r=>r.id===rid)?.name??rid}`)}/>}/></div>
+    :chassisOpen&&d?<ChassisViewer board={board} device={d} onComponent={sceneComponent} onPatch={(delta,msg)=>patch(d.id,delta,msg)} initialDisassemble={initialDisassemble}/>:!show2D?(view==='network'?<NetworkScene
       board={board}
       highlight={highlight}
       selected={pick}
@@ -1094,7 +1105,7 @@ export function Builder({view}:{view:'network'|'dc'}){
      </div>
     )}
 
-    {!chassisOpen&&<ToolRail mode={toolMode} setMode={chooseTool} actions={[
+    {!chassisOpen&&!floorMode&&<ToolRail mode={toolMode} setMode={chooseTool} actions={[
      {id:'zin',label:'Zoom in',icon:'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-4-4M8 11h6M11 8v6',run:()=>zoomMap(1.2),hidden:!show2D},
      {id:'zout',label:'Zoom out',icon:'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-4-4M8 11h6',run:()=>zoomMap(.83),hidden:!show2D},
      {id:'fit',label:'Fit map',key:'0',icon:'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5',run:fitMap,hidden:!show2D},
@@ -1122,14 +1133,14 @@ export function Builder({view}:{view:'network'|'dc'}){
     {osiOpen&&!chassisOpen&&<OsiLens board={board} initialFrom={osiOpen.from} initialTo={osiOpen.to} onHighlight={id=>{select(id);zoomToDevice(id);}} onClose={()=>setOsiOpen(null)}/>}
     {exportOpen&&<ExportDialog date={new Date().toISOString().slice(0,10)} board={board} onProject={p=>update({...board,project:p},'Project details saved.')} onClose={()=>setExportOpen(false)}/>}
     {explain&&!chassisOpen&&<ExplainPanel key={explain.kind==='cable'?explain.id:`${explain.e.device}:${explain.e.port}`} board={board} target={explain} onClose={()=>setExplain(null)}/>}
-    {showLegend&&show2D&&!chassisOpen&&board.cables.length>0&&<div className="cable-legend" role="group" aria-label="Cable colour legend">
+    {showLegend&&show2D&&!chassisOpen&&!floorMode&&board.cables.length>0&&<div className="cable-legend" role="group" aria-label="Cable colour legend">
      <select aria-label="Colour cables by" value={cableMode} onChange={e=>setCableMode(e.target.value as CableColorMode)}><option value="type">Cable type</option><option value="vlan">VLAN</option><option value="speed">Speed</option><option value="status">Link status</option></select>
      <ul>{cableLegendItems(board,cableMode).slice(0,8).map(it=><li key={it.label}><svg width="22" height="8" aria-hidden="true"><line x1="1" y1="4" x2="21" y2="4" stroke={it.color} strokeWidth="3.5" strokeDasharray={it.dash} strokeLinecap="round"/></svg>{it.label}</li>)}</ul>
      <div className="role-legend">{[...new Set(board.devices.map(v=>deviceRole(v,board)))].slice(0,10).map(r=>{const s=ROLE_STYLE[r as Role];return <span key={r} title={s.label}><svg width="16" height="16" viewBox="-9 -9 18 18" aria-hidden="true"><circle r="9" fill={s.color}/><g transform="translate(-6.5 -6.5) scale(.54)"><path d={s.icon} fill="none" stroke={s.ink} strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"/></g></svg>{s.label}</span>;})}</div>
      <button className="legend-x" aria-label="Hide legend" onClick={()=>setShowLegend(false)}>×</button>
     </div>}
     {ctx&&ctxItems.length>0&&<ContextMenu x={ctx.x} y={ctx.y} title={ctxTitle} items={ctxItems} onClose={()=>setCtx(null)}/>}
-    {!chassisOpen&&<DeviceTray labs={LAB_PRESETS.map(l=>({id:l.id,label:l.label,sub:l.sub,run:()=>loadLab(l.id)}))} open={trayOpen} onToggle={()=>setTrayOpen(o=>!o)} kinds={libraryGroups.flatMap(g=>g.kinds)} itemProps={trayItemProps} cableProps={trayCableProps} armedCable={pendingCable?.type} autoArmed={autoCable!==undefined} onAuto={()=>{if(autoCable!==undefined){setAutoCable(undefined);note('Automatic connection off.');}else{setPendingCable(null);setAutoCable(null);note('Automatic connection: click any port, then the far-end port. The compatible cable and optics are picked for you.');}}} view={view} onRack={quickRack} onOpenRack={()=>quickRack('orv3')} onAutoRack={autoRack} racks={board.racks.length}
+    {!chassisOpen&&!floorMode&&<DeviceTray labs={LAB_PRESETS.map(l=>({id:l.id,label:l.label,sub:l.sub,run:()=>loadLab(l.id)}))} open={trayOpen} onToggle={()=>setTrayOpen(o=>!o)} kinds={libraryGroups.flatMap(g=>g.kinds)} itemProps={trayItemProps} cableProps={trayCableProps} armedCable={pendingCable?.type} autoArmed={autoCable!==undefined} onAuto={()=>{if(autoCable!==undefined){setAutoCable(undefined);note('Automatic connection off.');}else{setPendingCable(null);setAutoCable(null);note('Automatic connection: click any port, then the far-end port. The compatible cable and optics are picked for you.');}}} view={view} onRack={quickRack} onOpenRack={()=>quickRack('orv3')} onAutoRack={autoRack} racks={board.racks.length}
      right={<><PduList pdus={pdus} selected={selPdu} onSelect={id=>{setSelPdu(id);const r=pdus.find(x=>x.id===id);if(r){showEvents(r.events);setHighlight([...new Set(r.events.filter(e=>e.cable&&e.action!=='drop').map(e=>e.cable!))]);}}} onDelete={id=>setPdus(p=>p.filter(x=>x.id!==id))} onClear={()=>{setPdus([]);setSimEvents([]);setSimCursor(-1);setHighlight([]);}}/><ModeSwitch mode={simMode} setMode={m=>{setSimMode(m);setSimPlaying(false);if(m==='simulation')setSimCursor(-1);else{setHighlight([]);setPdus(v=>v.map(x=>x.pending?{...x,pending:false}:x));}note(m==='simulation'?'Simulation mode: traffic pauses at every hop. Use Add simple PDU (P) or ping from a device.':'Realtime mode.');}}/></>}/>}
     <div className="hud-status-bar">
      <div className={`notice hud-status${noticeStale?' stale':''}${noticeOpen?' open':''}`} role="status" title={notice} onClick={()=>setNoticeOpen(o=>!o)}>{notice}</div>

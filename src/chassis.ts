@@ -13,7 +13,7 @@ import {QSFP_OPTICS,isQsfpOptic} from './optics.ts';
 import {cageClass} from './cabling.ts';
 
 export type PortLive={cabled:boolean;up:boolean;disabled:boolean;media:'copper'|'fiber';optic:OpticKind};
-export type ChassisLive={online:boolean;ports:Record<string,PortLive>;psus:boolean[];pulledFan?:number;psuFailed?:boolean[];fansOut?:number[];fansFailed?:number[]};
+export type ChassisLive={online:boolean;ports:Record<string,PortLive>;psus:boolean[];psuBlank?:boolean[];pulledFan?:number;psuFailed?:boolean[];fansOut?:number[];fansFailed?:number[]};
 
 export function liveFromBoard(b:Board,d:Device):ChassisLive{
  const map:Record<string,PortLive>={};
@@ -22,7 +22,7 @@ export function liveFromBoard(b:Board,d:Device):ChassisLive{
   map[p]={cabled:Boolean(c),up:c?carrier(b,c):false,disabled:d.disabled.includes(p),media:portMedium(d,p),optic:portOptic(d,p)};
  }
  const pb=psuBays(d),fb=fanBays(d);
- return {online:deviceOnline(d),ports:map,psus:pb.length?pb.map(x=>x.installed):psuPair(d),pulledFan:d.pulledFan,psuFailed:pb.map(x=>x.failed),fansOut:fb.filter(f=>!f.installed).map(f=>f.slot),fansFailed:fb.filter(f=>f.failed).map(f=>f.slot)};
+ return {online:deviceOnline(d),ports:map,psus:pb.length?pb.map(x=>x.installed||Boolean(x.blank)):psuPair(d),psuBlank:pb.map(x=>Boolean(x.blank)),pulledFan:d.pulledFan,psuFailed:pb.map(x=>x.failed),fansOut:fb.filter(f=>!f.installed).map(f=>f.slot),fansFailed:fb.filter(f=>f.failed).map(f=>f.slot)};
 }
 
 export function applyDisassembly(root:T.Object3D,amount:number){
@@ -713,7 +713,7 @@ function addPsu(c:Ctx,s:Surface,cx:number,cy:number,w:number,h:number,fill:numbe
  kit.on(s,bay,w*.3,Math.min(h*.36,13),.6*q,cx+w*.08,cy-h*.12,1.4*q,0x11181b,'power inlet',.1,.8);
  kit.on(s,bay,Math.max(1.4,w*.06),h*.36,.8*q,cx+w*.4,cy+h*.12,1.4*q,0xc8622e,'PSU release latch',.2,.45);
  for(let i=0;i<3;i++)kit.on(s,bay,w*.42,.9,.3*q,cx+w*.08,cy+h*.14+i*2.4,1.4*q,0x1d2226,'PSU grille');
- const pLed=!seated?FINISH.ledOff:failed?FINISH.ledWarn:c.online?FINISH.ledUp:FINISH.ledWarn;
+ const pLed=!seated||c.live.psuBlank?.[n-1]?FINISH.ledOff:failed?FINISH.ledWarn:c.online?FINISH.ledUp:FINISH.ledWarn;
  kit.on(s,bay,1.8,1.4,.8*q,cx-w*.22,cy+h*.36,1.4*q,pLed,'PSU LED',.15,.35,pLed,.5);
  if(c.detail)kit.on(s,bay,w*.96,h*.94,bodyDepth,cx,cy,-bodyDepth,0x8d969c,'PSU casing',.5,.38);
 }

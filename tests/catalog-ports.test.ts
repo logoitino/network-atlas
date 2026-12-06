@@ -79,7 +79,7 @@ test('console, management, USB and power jacks are never simulated data slots', 
 });
 
 /** Published port speeds (Gb/s) by connector, per model where it differs from the connector default. */
-const RATE:Record<string,number>={RJ45:1,'SFP':1,'SFP+':10,SFP28:25,QSFP:100,QSFP28:100,QSFP56:200,'QSFP-DD':400};
+const RATE:Record<string,number>={RJ45:1,'SFP':1,'SFP+':10,SFP28:25,SFP56:50,QSFP:100,QSFP28:100,QSFP56:200,'QSFP-DD':400};
 test('connector line rates match the published spec', ()=>{
  const bad:string[]=[];
  for(const d of catalogDevices()){
@@ -94,3 +94,14 @@ test('connector line rates match the published spec', ()=>{
 });
 /** RJ-45 models whose copper ports are multi-gig (Gb/s). */
 const MGIG:Record<string,number>={'cw9166i':5,'ap-635':2.5,'c9300x-48hx':10};
+
+test('datasheet fixes: EX4300 VC ports, PSU-dependent PoE, SFP56, AP-635 E1 + Class 5, FS-148F PoE ports, FortiGate DMZ/HA2', async ()=>{
+ const {poeBudget,poePort,portStat}=await import('../src/portTelemetry.ts');const {psuBays}=await import('../src/hardware.ts');
+ const ex={...make('switch',0),modelKey:'ex4300-48p'} as Device;assert.equal(panelSpec(ex,{side:'rear'}).jacks.filter(j=>j.conn==='STACK').length,4);assert.equal(psuBays(ex).length,2);
+ const c92={...make('switch',0),modelKey:'c9200l-24p-4x'} as Device;assert.equal(psuBays(c92).length,2);assert.equal(psuBays(c92)[1].blank,true,'ships with one PSU, slot 2 blank');assert.equal(poeBudget(c92),370);assert.equal(poeBudget({...c92,hw:{psus:[{slot:2,installed:true}]}}),740);
+ const cx={...make('switch',0),modelKey:'cx6300m-48p'} as Device;assert.equal(physicalPortForSlot(cx,'Fo1')?.connector,'SFP56');assert.equal(portMaxRate(cx,'Fo1'),50000);
+ const ap={...make('ap',0),modelKey:'ap-635'} as Device;assert.deepEqual([...ports(ap)],['Cu1','Cu2']);
+ const sw={...make('switch',1),id:'sw',name:'SW'} as Device,apd={...ap,id:'ap',name:'AP'};let b={...blank(),devices:[sw,apd]};b=plugCable(b,{device:'sw',port:'Cu1'},{device:'ap',port:'Cu1'},'cat6a-ethernet').board!;assert.equal(portStat(b,sw,'Cu1').poe?.cls,5);
+ const fs={...make('switch',0),modelKey:'fs-148f-poe'} as Device,fp=ports(fs).filter(p=>physicalPortForSlot(fs,p)?.connector==='RJ45');assert.equal(fp.filter(p=>poePort(fs,p)).length,24);
+ const fg=panelSpec({...make('firewall',0),modelKey:'fortigate-100f'} as Device);assert.ok(fg.jacks.some(j=>j.label==='dmz')&&fg.jacks.some(j=>j.label==='ha2'));
+});

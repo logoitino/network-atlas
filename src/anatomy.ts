@@ -6,7 +6,7 @@ import type {Board,Device} from './board.ts';
 import {panelSpec,C9407R_SLOTS,BEACON_LEGENDS,type Extra,type Jack,type PanelSpec} from './panels.ts';
 import {deviceOnline,fanBays,psuBays} from './hardware.ts';
 import {powerProfile} from './power.ts';
-import {poeSummary,portStat} from './portTelemetry.ts';
+import {poePort,poeSummary,portStat} from './portTelemetry.ts';
 import {carrier,ports} from './board.ts';
 import {physicalPortForSlot} from './physicalPorts.ts';
 
@@ -165,7 +165,7 @@ export function ledState(board:Board,d:Device,ledId:string,opts:{booting?:boolea
  const name=ledId.replace(/^led:/,'').replace(/#\d+$/,''),on=deviceOnline(d);
  if(name==='BEACON'&&on)return d.hw?.beacon?L('blinking blue',BLUE,true,'Beacon on — locate this device'):L('off',OFF,false,'Beacon off');
  if(!on)return L('off',OFF,false,d.power?'No working power supply':'Powered off');
- const ps=psuBays(d),fans=fanBays(d),psuBad=ps.some(x=>!x.ok),fanBad=fans.some(x=>!x.ok),fault=psuBad||fanBad;
+ const ps=psuBays(d),fans=fanBays(d),psuBad=ps.some(x=>!x.ok&&!x.blank),fanBad=fans.some(x=>!x.ok),fault=psuBad||fanBad;
  const poe=poeSummary(board,d),poeFault=Boolean(poe&&poe.used>poe.budget),beacon=Boolean(d.hw?.beacon);
  const sys=(okMeaning:string)=>opts.booting?L('blinking green',GREEN,true,'Booting'):fault?L('solid amber',AMBER,false,`Fault: ${psuBad?'PSU redundancy lost':''}${psuBad&&fanBad?', ':''}${fanBad?'fan tray failed or missing':''}`):L('solid green',GREEN,false,okMeaning);
  switch(name){
@@ -174,13 +174,13 @@ export function ledState(board:Board,d:Device,ledId:string,opts:{booting?:boolea
   case 'ENV':return fault?L('solid amber',AMBER,false,'A fan or PSU has failed or is missing'):L('solid green',GREEN,false,'Fans and PSUs OK');
   case 'FAN':return fanBad?L('solid amber',AMBER,false,'A fan tray failed or is missing'):L('solid green',GREEN,false,'All fans OK');
   case 'PSU':return psuBad?L('solid amber',AMBER,false,'A PSU failed or is missing'):L('solid green',GREEN,false,'All PSUs OK');
-  case 'PSU1':case 'PSU2':{const b=ps[Number(name.slice(3))-1];return !b||b.ok?L('solid green',GREEN,false,`${name} OK`):L('solid amber',AMBER,false,`${name} ${b.installed?'failed / no input':'missing'}`);}
+  case 'PSU1':case 'PSU2':{const b=ps[Number(name.slice(3))-1];if(b?.blank)return L('off',OFF,false,`${name} bay blank (optional PSU not installed)`);return !b||b.ok?L('solid green',GREEN,false,`${name} OK`):L('solid amber',AMBER,false,`${name} ${b.installed?'failed / no input':'missing'}`);}
   case 'STAT':return L('solid green',GREEN,false,'Port LEDs show link status');
   case 'SPD':return L('off',OFF,false,'Speed mode not selected');
   case 'PoE':return poeFault?L('blinking amber',AMBER,true,'PoE fault'):L('off',OFF,false,'No PoE fault; PoE mode not selected');
   case 'BCN':case 'BEACON':case 'LOCATOR':case 'LOC':case 'ID':case 'UID':return beacon?L('blinking blue',BLUE,true,'Beacon on — locate this device'):L('off',OFF,false,'Beacon off');
   case 'MST':return L('solid green',GREEN,false,'Primary / standalone member');
-  case 'STACK':{const s=stackStatus(board,d);return s.up===2?L('solid green',GREEN,false,'Stack ring complete (both stack ports up)'):s.up===1?L('solid amber',AMBER,false,'Half ring: one stack link down — no stack-link redundancy'):s.backplane?L('solid green',GREEN,false,'Stacked over the backplane'):L('off',OFF,false,s.ports?'Standalone (no stack cables connected)':'No stack ports');}
+  case 'STACK':{const s=stackStatus(board,d);return s.up>=2?L('solid green',GREEN,false,'Stack ring complete (both stack ports up)'):s.up===1?L('solid amber',AMBER,false,'Half ring: one stack link down — no stack-link redundancy'):s.backplane?L('solid green',GREEN,false,'Stacked over the backplane'):L('off',OFF,false,s.ports?'Standalone (no stack cables connected)':'No stack ports');}
   case 'BKP':return L('off',OFF,false,'On utility power');
   case 'CHG':return L('solid green',GREEN,false,'Batteries charged');
   case 'ALARM':return fault?L('solid red',RED,false,'Alarm'):L('off',OFF,false,'No alarm');
@@ -211,7 +211,7 @@ export type PortLeds={link:LedLook;poe?:LedLook};
 const SPEED_COLOUR_MODELS=new Set(['ms120-48lp','usw-pro-24-poe']);
 /** Port LED looks from live state: link/activity, link-fault, speed colour where the vendor uses it, PoE delivery/fault. */
 export function portLedState(board:Board,d:Device,port:string):PortLeds{
- const st=portStat(board,d,port),cisco=/cisco|catalyst/i.test(panelSpec(d).brand),poeOn=Boolean(panelSpec(d).poe)&&physicalPortForSlot(d,port)?.connector==='RJ45';
+ const st=portStat(board,d,port),cisco=/cisco|catalyst/i.test(panelSpec(d).brand),poeOn=poePort(d,port);
  let link:LedLook;
  if(st.state==='up'){
   const slow=st.speed>0&&st.speed<1000;
@@ -232,6 +232,7 @@ export function partState(board:Board,d:Device,componentId:string):PartLook|unde
  if(kind==='psu'){
   const n=Number(arg),b=psuBays(d).find(x=>x.slot===n);
   if(!b){const bbu=d.modelKey==='orv3-bbu-shelf';return bbu?{look:on?'solid green':'off',color:on?GREEN:OFF,meaning:on?`BBU ${n} · charged, standing by`:`BBU ${n} · shelf off`}:undefined;}
+  if(b.blank)return {look:'blank cover',color:OFF,meaning:`PSU ${n} · Blank cover (optional second PSU not installed)`};
   if(!b.installed)return {look:'empty bay',color:OFF,meaning:`PSU ${n} · Empty bay (blank or missing)`};
   if(b.failed)return {look:'solid amber',color:AMBER,meaning:`PSU ${n} · Failed — amber fault LED, no output`};
   if(!d.power)return {look:'off',color:OFF,meaning:`PSU ${n} · Installed, chassis switched off`};
@@ -266,9 +267,9 @@ export function hwStatus(d:Device,o:{inletC?:number;traffic?:number}={}):HwStatu
  const inlet=o.inletC??24,t=o.traffic??0;
  const temps=on?{inlet,cpu:Math.round(inlet+16+8*t+7*bad),asic:Math.round(inlet+24+14*t+11*bad)}:{inlet,cpu:inlet,asic:inlet};
  const alarms:string[]=[];
- for(const p of psus)if(!p.installed)alarms.push(`PSU ${p.slot} not present`);else if(p.failed)alarms.push(`PSU ${p.slot} failed / no input`);
+ for(const p of psus)if(p.blank)continue;else if(!p.installed)alarms.push(`PSU ${p.slot} not present`);else if(p.failed)alarms.push(`PSU ${p.slot} failed / no input`);
  const okP=psus.filter(p=>p.ok).length,redundant=psus.length<2||okP>=2;
- if(psus.length>=2&&okP===1)alarms.push('Power redundancy lost (running on one PSU)');
+ if(psus.length>=2&&okP===1&&!psus.some(p=>p.blank))alarms.push('Power redundancy lost (running on one PSU)');
  if(psus.length&&okP===0&&d.power)alarms.push('No working PSU: device is down');
  for(const f of fanList)if(!f.installed)alarms.push(`Fan tray ${f.slot} not present`);else if(f.failed)alarms.push(`Fan tray ${f.slot} failed`);
  for(const m of modules)if(!m.installed)alarms.push(`Module ${m.slot} removed: its ports are down`);

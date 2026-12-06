@@ -1,0 +1,418 @@
+/* Data-center construction model stored in Site.dc (a site of kind 'datacenter'), plus pure helpers:
+   site generation, rows/cages, trunk routing, the fibre plan derived from the board's cables, the engineering
+   calculator and the design-issue checker. Coordinates are metres relative to the site origin (x east, y south).
+   Teaching values — see catalog.ts for sources and `approx` flags. */
+import {deviceUnits,rackStandard,type Board,type Cable,type Device,type Rack,type Site,type SiteZone} from '../board.ts';
+import {CABLE_TYPES,portOptic} from '../cabling.ts';
+import {physicalPortForSlot} from '../physicalPorts.ts';
+import {rackPower,rackThermal} from '../power.ts';
+import {ASHRAE,CABINETS,CASSETTES,CFM_PER_KW,COOLING_TYPES,COOLING_UNITS,ECONOMISERS,FIBRES,GENERATORS,KW_PER_TON,LOSS_DEFAULTS,OPTICS,RACK_PDUS,TILE_MM,TOPOLOGIES,TRAY_FILL_MAX_PCT,TRUNKS,UPS_UNITS,CHILLERS,DISTRIBUTION,
+ connectorFitsOptic,opticFibreProblem,opticForSim,opticReach,type CabinetModel,type Connector,type CoolingType,type EconomiserKind,type FibreType,type OpticSpec,type Topology,type TrayKind} from './catalog.ts';
+
+export type Pt=[number,number];
+export type Rect={x:number;y:number;w:number;d:number};
+export type Orientation='front-cold'|'front-hot';
+export type RackCooling='air'|'rdhx'|'dlc'|'immersion';
+export type DcRackSlot={id:string;/** Board rack id, or null for a planned (not yet built) position. */rackId:string|null;cabinet:string;/** Index in the row (0 = west end). */position:number;
+ orientation:Orientation;powerFeedA:string;powerFeedB:string|null;kWDesign:number;rackPdu?:string;cooling?:RackCooling;blanking?:boolean;label?:string};
+/** A row runs west→east from (x,y); `facing` is the direction its fronts (cold side) face. */
+export type DcRow={id:string;name:string;x:number;y:number;facing:'north'|'south';racks:DcRackSlot[]};
+export type DcCage={id:string;name:string;tenant:string;rect:Rect;doorSide?:'north'|'south'|'east'|'west'};
+export type DcCrah={id:string;model:string;kW:number;x:number;y:number;rot?:number};
+export type DcTray={id:string;kind:TrayKind;path:Pt[];widthMm:number;/** Baseline fill (pre-existing cable), %. */fillPct:number;heightM?:number};
+export type DcPdu={id:string;model:string;side:'A'|'B';x:number;y:number;kind:'pdu'|'rpp'};
+export type DcBusway={id:string;model:string;side:'A'|'B';path:Pt[];tapOffs:number};
+export type DcHall={id:string;name:string;x:number;y:number;w:number;d:number;ceilingM:number;raisedFloorMm?:number;containment:'none'|'hot'|'cold';coolingType:CoolingType;
+ rows:DcRow[];cages?:DcCage[];crah:DcCrah[];trays:DcTray[];pdus:DcPdu[];busways:DcBusway[];supplyC?:number};
+export type DcCarrier={name:string;demarc:string;crossConnects:number};
+export type DcTrunk={id:string;from:string;to:string;type:string;fibreCount:number;fibre:FibreType;lengthM:number;trays?:string[];cassette?:string;manual?:boolean};
+export type DcPanel={id:string;rackId:string;enclosure:string;cassettes:string[]};
+export type DcModel={version:1;halls:DcHall[];mmr:{rect:Rect;carriers:DcCarrier[]};
+ electrical:{utility:string;transformers:number;generator:{model:string;count:number};ups:{model:string;count:number};switchgear:string;topology:Topology};
+ mechanical:{chiller:{model:string;count:number};towers:number;economiser:EconomiserKind};
+ structuredCabling:{trunks:DcTrunk[];panels:DcPanel[];polarity:'A'|'B'|'C'}};
+
+const r1=(n:number)=>Math.round(n*10)/10,r2=(n:number)=>Math.round(n*100)/100;
+const ROW_LETTERS='ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+export const COLD_AISLE_M=1.2,HOT_AISLE_M=1.2,END_AISLE_M=2.4,WALL_M=1.8,TRAY_HEIGHT_M=2.75;
+const uid=(p:string)=>`${p}-${Math.random().toString(36).slice(2,8)}`;
+const slug=(s:string)=>s.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'').slice(0,20)||'dc';
+
+// ───────────────────────────── storage
+export function readDc(site:Site|undefined):DcModel|undefined{
+ const v=site?.dc as Partial<DcModel>|undefined;
+ if(!v||v.version!==1||!Array.isArray(v.halls)||!v.electrical||!v.mechanical||!v.structuredCabling||!v.mmr)return;
+ return v as DcModel;
+}
+export const writeDc=(site:Site,model:DcModel):Site=>({...site,dc:model as unknown as Record<string,unknown>});
+export const dcSite=(board:Board,siteId:string)=>board.sites?.find(s=>s.id===siteId);
+export function withDc(board:Board,siteId:string,fn:(m:DcModel,site:Site)=>DcModel|void):Board{
+ const site=dcSite(board,siteId),m=readDc(site);if(!site||!m)return board;
+ const next=structuredClone(m),out=fn(next,site)??next;
+ return {...board,sites:(board.sites??[]).map(s=>s.id===siteId?writeDc(s,out):s)};
+}
+
+// ───────────────────────────── geometry
+export const cabinetOf=(slot:Pick<DcRackSlot,'cabinet'>):CabinetModel=>CABINETS[slot.cabinet]??CABINETS['apc-ar3100'];
+/** Plan footprint of one cabinet slot. */
+export function slotRect(row:DcRow,slot:DcRackSlot):Rect{
+ let x=row.x;for(const s of row.racks){if(s===slot)break;x+=cabinetOf(s).widthMm/1000;}
+ const c=cabinetOf(slot);return {x,y:row.y,w:c.widthMm/1000,d:c.depthMm/1000};
+}
+export function rowRect(row:DcRow):Rect{
+ const w=row.racks.reduce((s,x)=>s+cabinetOf(x).widthMm/1000,0),d=Math.max(1,...row.racks.map(x=>cabinetOf(x).depthMm/1000));
+ return {x:row.x,y:row.y,w,d};
+}
+const centre=(r:Rect):Pt=>[r.x+r.w/2,r.y+r.d/2];
+export const overlaps=(a:Rect,b:Rect)=>a.x<b.x+b.w-1e-6&&b.x<a.x+a.w-1e-6&&a.y<b.y+b.d-1e-6&&b.y<a.y+a.d-1e-6;
+export const inside=(a:Rect,b:Rect)=>a.x>=b.x-1e-6&&a.y>=b.y-1e-6&&a.x+a.w<=b.x+b.w+1e-6&&a.y+a.d<=b.y+b.d+1e-6;
+export type PlacedSlot={hall:DcHall;row:DcRow;slot:DcRackSlot;rect:Rect};
+export function allSlots(m:DcModel):PlacedSlot[]{return m.halls.flatMap(hall=>hall.rows.flatMap(row=>row.racks.map(slot=>({hall,row,slot,rect:slotRect(row,slot)}))));}
+export const slotOfRack=(m:DcModel,rackId:string)=>allSlots(m).find(p=>p.slot.rackId===rackId);
+/** Cold side (front) aisle y-centre of a row and its row-tray y. */
+const frontY=(row:DcRow)=>{const r=rowRect(row);return row.facing==='south'?r.y+r.d:r.y;};
+const trayY=(row:DcRow)=>{const r=rowRect(row);return r.y+r.d/2;};
+
+// ───────────────────────────── generator
+export type NewDcOpts={halls?:number;rowsPerHall?:number;racksPerRow?:number;rackModel?:string;kWPerRack?:number;containment?:'none'|'hot'|'cold';
+ redundancy?:Topology;coolingType?:CoolingType;x?:number;y?:number;rackPdu?:string;/** Cap on board racks created (the rest are planned positions). */maxBoardRacks?:number;
+ /** First row letter (continue after existing board rows). */firstRow?:string;id?:string};
+/** Build a data-center Site (zones for halls, MMR, electrical, mechanical, NOC, generator yard) with its DcModel and board racks in lettered rows. */
+export function newDcSite(name:string,opts:NewDcOpts={}):{site:Site;racks:Rack[]}{
+ const halls=Math.max(1,Math.min(4,Math.round(opts.halls??1))),rowsPerHall=Math.max(1,Math.min(12,Math.round(opts.rowsPerHall??4))),perRow=Math.max(1,Math.min(40,Math.round(opts.racksPerRow??10)));
+ const cab=CABINETS[opts.rackModel??'apc-ar3100']??CABINETS['apc-ar3100'],kW=Math.max(0,opts.kWPerRack??8),containment=opts.containment??'hot',topology=opts.redundancy??'2N';
+ const coolingType=opts.coolingType??(kW>25?'dlc':kW>15?'rdhx':'crah-slab'),siteId=opts.id??`dc-${slug(name)}-${Math.random().toString(36).slice(2,6)}`;
+ const cw=cab.widthMm/1000,cd=cab.depthMm/1000,rowW=perRow*cw,pairPitch=cd*2+COLD_AISLE_M+HOT_AISLE_M;
+ const hallW=r1(Math.ceil((rowW+2*END_AISLE_M+2*WALL_M)/.6)*.6),hallD=r1(Math.ceil((WALL_M*2+HOT_AISLE_M+Math.ceil(rowsPerHall/2)*pairPitch)/.6)*.6);
+ const ox=opts.x??0,oy=opts.y??0,support=10,yard=10,siteW=r1(Math.max(halls*(hallW+2)+2,44)),siteD=r1(hallD+support+yard+4);
+ const racks:Rack[]=[],maxRacks=opts.maxBoardRacks??48,first=Math.max(0,ROW_LETTERS.indexOf(opts.firstRow??'A'));
+ const model:DcModel={version:1,halls:[],mmr:{rect:{x:2,y:hallD+3,w:9,d:support-2},carriers:[{name:'Carrier 1',demarc:'MMR-DEMARC-01',crossConnects:4},{name:'Carrier 2',demarc:'MMR-DEMARC-02',crossConnects:4}]},
+  electrical:{utility:'mv-13.8',transformers:2,generator:{model:'cat-3516c',count:2},ups:{model:'apc-galaxy-vx-1500',count:2},switchgear:'swgr-4000',topology},
+  mechanical:{chiller:{model:'trane-cvhf-1000',count:2},towers:2,economiser:'waterside'},structuredCabling:{trunks:[],panels:[],polarity:'B'}};
+ let letter=first;
+ for(let h=0;h<halls;h++){
+  const hx=2+h*(hallW+2),hy=2,hid=`hall-${h+1}`;
+  const hall:DcHall={id:hid,name:`Data Hall ${h+1}`,x:hx,y:hy,w:hallW,d:hallD,ceilingM:coolingType==='crah-raised-floor'?4.5:5.5,...(coolingType==='crah-raised-floor'?{raisedFloorMm:900}:{}),containment,coolingType,rows:[],cages:[],crah:[],trays:[],pdus:[],busways:[]};
+  // PDUs / busways: A on the west wall, B on the east (2N/2N+1/N+1 have both; N has A only)
+  const dual=TOPOLOGIES[topology].feeds===2;
+  hall.pdus.push({id:`${hid}-pdu-a`,model:'pdu-300',side:'A',x:hx+.4,y:hy+hallD/2-.6,kind:'pdu'});
+  if(dual)hall.pdus.push({id:`${hid}-pdu-b`,model:'pdu-300',side:'B',x:hx+hallW-1.2,y:hy+hallD/2-.6,kind:'pdu'});
+  const rx=hx+WALL_M+END_AISLE_M,hallKW=rowsPerHall*perRow*kW,perSide=Math.max(1,Math.ceil(hallKW/(300*.9*.8)));
+  for(let i=1;i<perSide;i++){hall.pdus.push({id:`${hid}-pdu-a${i+1}`,model:'pdu-300',side:'A',x:hx+.4,y:r1(hy+hallD/2-.6+(i%2?1:-1)*Math.ceil(i/2)*1.6),kind:'pdu'});if(dual)hall.pdus.push({id:`${hid}-pdu-b${i+1}`,model:'pdu-300',side:'B',x:hx+hallW-1.2,y:r1(hy+hallD/2-.6+(i%2?1:-1)*Math.ceil(i/2)*1.6),kind:'pdu'});}
+  const feedsA=hall.pdus.filter(p=>p.side==='A'),feedsB=hall.pdus.filter(p=>p.side==='B');let fi=0;
+  for(let r=0;r<rowsPerHall&&letter<ROW_LETTERS.length;r++,letter++){
+   const pair=Math.floor(r/2),y=hy+WALL_M+HOT_AISLE_M+pair*pairPitch+(r%2?cd+COLD_AISLE_M:0),facing:'north'|'south'=r%2?'north':'south',L=ROW_LETTERS[letter];
+   const row:DcRow={id:`${hid}-row-${L}`,name:L,x:r1(rx),y:r2(y),facing,racks:[]};
+   for(let i=0;i<perRow;i++){
+    const label=`${L}${String(i+1).padStart(2,'0')}`,build=racks.length<maxRacks,rackId=build?`${siteId}-${label}`.slice(0,64):null;
+    if(build)racks.push({id:rackId!,name:`${hall.name} ${label}`.slice(0,40),units:Math.min(48,cab.units),...(cab.standard==='orv3'?{standard:'orv3' as const}:{}),row:L,site:siteId,zone:hid});
+    row.racks.push({id:`${row.id}-${i+1}`,rackId,cabinet:cab.key,position:i,orientation:'front-cold',powerFeedA:feedsA[fi%feedsA.length].id,powerFeedB:dual?feedsB[fi%feedsB.length].id:null,kWDesign:kW,rackPdu:opts.rackPdu??(kW>15?'servertech-pro3x-60':kW>9?'raritan-px3-5902v':'apc-ap8941'),cooling:coolingType==='dlc'?'dlc':coolingType==='rdhx'?'rdhx':coolingType==='immersion'?'immersion':'air',label});fi++;
+   }
+   hall.rows.push(row);
+   hall.trays.push({id:`tray-fibre-${row.id}`,kind:'fibre-raceway',path:[[row.x-.6,r2(trayY(row)-.25)],[r2(row.x+rowW+.6),r2(trayY(row)-.25)]],widthMm:300,fillPct:5,heightM:TRAY_HEIGHT_M});
+   hall.trays.push({id:`tray-ladder-${row.id}`,kind:'ladder',path:[[row.x-.6,r2(trayY(row)+.25)],[r2(row.x+rowW+.6),r2(trayY(row)+.25)]],widthMm:450,fillPct:10,heightM:TRAY_HEIGHT_M+.35});
+   hall.busways.push({id:`${hid}-bus-${L}-A`,model:'busway-800',side:'A',path:[[row.x,r2(trayY(row)-.1)],[r2(row.x+rowW),r2(trayY(row)-.1)]],tapOffs:perRow});
+  }
+  const spineX=r1(rx-1.2);
+  hall.trays.push({id:`tray-fibre-spine-${hid}`,kind:'fibre-raceway',path:[[spineX,hy+.9],[spineX,r1(hy+hallD-.9)]],widthMm:600,fillPct:5,heightM:TRAY_HEIGHT_M});
+  // CRAH / cooling units along the north and south walls, sized N+1 for the hall design load
+  const designKW=hall.rows.reduce((s,r)=>s+r.racks.reduce((t,x)=>t+x.kWDesign,0),0),airKW=coolingType==='dlc'?designKW*.25:coolingType==='immersion'?designKW*.05:designKW;
+  const unit=airKW>1200?COOLING_UNITS['stulz-cybercool-200']:COOLING_UNITS['liebert-pex4-100'],n=Math.max(2,Math.ceil(airKW/unit.kW)+1),uw=unit.widthMm/1000;
+  for(let i=0;i<n;i++){const north=i%2===0,k=Math.floor(i/2),per=Math.ceil(n/2),span=hallW-2*WALL_M;hall.crah.push({id:`${hid}-crah-${i+1}`,model:unit.key,kW:unit.kW,x:r1(hx+WALL_M+(span/per)*(k+.5)-uw/2),y:north?hy+.15:r1(hy+hallD-.15-unit.depthMm/1000),rot:north?0:180});}
+  model.halls.push(hall);
+ }
+ // plant sized to the topology: UPS for the critical load, generators for the facility load (≈ IT × est. PUE), chillers N+1
+ {const it0=halls*rowsPerHall*perRow*kW,pue0=(COOLING_TYPES[coolingType].pue[0]+COOLING_TYPES[coolingType].pue[1])/2;
+  model.electrical.ups.model=it0<=900?'apc-galaxy-vm-500':it0<=2400?'vertiv-trinergy-1600':'apc-galaxy-vx-1500';model.electrical.generator.model=it0*pue0<=1800?'kohler-kd1000':'cat-3516c';model.mechanical.chiller.model=it0*1.05/KW_PER_TON<=900?'carrier-30xv-500':'trane-cvhf-1000';
+  const it=it0,ups=UPS_UNITS.find(u=>u.key===model.electrical.ups.model)!,gen=GENERATORS.find(g=>g.key===model.electrical.generator.model)!,ch=CHILLERS.find(c=>c.key===model.mechanical.chiller.model)!;
+  const pue=(COOLING_TYPES[coolingType].pue[0]+COOLING_TYPES[coolingType].pue[1])/2;
+  model.electrical.ups.count=unitsFor(Math.max(1,Math.ceil(it/ups.kW)),topology);model.electrical.generator.count=unitsFor(Math.max(1,Math.ceil(it*pue/gen.kW)),topology);
+  model.mechanical.chiller.count=unitsFor(Math.max(1,Math.ceil(it*1.05/KW_PER_TON/ch.tons)),topology==='N'?'N':'N+1');model.electrical.transformers=Math.max(2,unitsFor(Math.ceil(it*pue/2500),topology==='N'?'N':'2N'));}
+ const zones:SiteZone[]=[
+  ...model.halls.map(h=>({id:h.id,name:h.name,kind:'hall' as const,x:h.x,y:h.y,w:h.w,h:h.d})),
+  ...model.halls.flatMap(h=>h.rows.map(r=>{const rr=rowRect(r);return {id:r.id,name:`Row ${r.name}`,kind:'row' as const,x:rr.x,y:rr.y,w:r1(rr.w),h:r2(rr.d)};})),
+  {id:'mmr',name:'Meet-me room (MMR)',kind:'mmr',x:2,y:hallD+3,w:9,h:support-2},
+  {id:'noc',name:'NOC',kind:'noc',x:12,y:hallD+3,w:7,h:support-2},
+  {id:'electrical',name:'Electrical room (UPS / switchgear)',kind:'power',x:20,y:hallD+3,w:r1(siteW-33),h:support-2},
+  {id:'mechanical',name:'Mechanical plant (chillers)',kind:'cooling',x:r1(siteW-12),y:hallD+3,w:10,h:support-2},
+  {id:'gen-yard',name:'Generator yard',kind:'yard',x:2,y:r1(hallD+support+3),w:r1(siteW-4),h:yard-1},
+ ];
+ const site:Site={id:siteId,name:name.slice(0,60),kind:'datacenter',x:ox,y:oy,w:siteW,h:siteD,zones,notes:`Generated DC: ${halls} hall(s) × ${rowsPerHall} rows × ${perRow} ${cab.model}, ${kW} kW/rack, ${topology}, ${COOLING_TYPES[coolingType].label}. Units: metres.`};
+ return {site:writeDc(site,model),racks};
+}
+/** newDcSite + append the site and its racks to a board (rows continue after existing board row letters). */
+export function addDcSite(board:Board,name:string,opts:NewDcOpts={}):{board:Board;siteId:string}{
+ const used=new Set(board.racks.map(r=>r.row??'A')),next=[...ROW_LETTERS].find(l=>!used.has(l))??'Z';
+ const {site,racks}=newDcSite(name,{firstRow:board.racks.length?next:'A',maxBoardRacks:Math.max(0,48-board.racks.length),...opts});
+ return {board:{...board,racks:[...board.racks,...racks],sites:[...(board.sites??[]),site]},siteId:site.id};
+}
+/** Place existing board racks (e.g. a planner board) that are not in any hall into rows of the first hall, by row letter.
+    Empty planned positions are reused first; new rows are appended and the hall grows (south-wall units move with it). */
+export function adoptBoardRacks(board:Board,siteId:string):Board{
+ const b=withDc(board,siteId,m=>{
+  const placed=new Set(allSlots(m).map(p=>p.slot.rackId).filter(Boolean)),hall=m.halls[0];if(!hall)return;
+  const todo=board.racks.filter(r=>!placed.has(r.id));if(!todo.length)return;
+  // drop rows that hold only planned positions so the adopted layout starts clean
+  if(hall.rows.every(r=>r.racks.every(s=>!s.rackId))){hall.trays=hall.trays.filter(t=>!hall.rows.some(r=>t.id.endsWith(r.id)));hall.busways=[];hall.rows=[];}
+  const oldD=hall.d,cab0=(r:Rack)=>rackStandard(r)==='orv3'?'ocp-orv3':'apc-ar3100';
+  for(const L of [...new Set(todo.map(r=>r.row??'A'))].sort()){
+   let row=hall.rows.find(x=>x.name===L);
+   if(!row){const last=hall.rows.at(-1),facing:'north'|'south'=hall.rows.length%2?'north':'south',y=last?r2(last.y+rowRect(last).d+(facing==='north'?COLD_AISLE_M:HOT_AISLE_M)):hall.y+WALL_M+HOT_AISLE_M;
+    row={id:`${hall.id}-row-${L}`,name:L,x:r1(hall.x+WALL_M+END_AISLE_M),y,facing,racks:[]};hall.rows.push(row);}
+   for(const r of todo.filter(x=>(x.row??'A')===L)){const n=row.racks.length+1;
+    row.racks.push({id:`${row.id}-${n}`,rackId:r.id,cabinet:cab0(r),position:n-1,orientation:'front-cold',powerFeedA:hall.pdus.find(p=>p.side==='A')?.id??'',powerFeedB:hall.pdus.find(p=>p.side==='B')?.id??null,kWDesign:Math.max(1,r1(rackPower(board,r.id).drawW/1000)),label:`${L}${String(n).padStart(2,'0')}`,cooling:'air'});}
+   const rw=rowRect(row);
+   if(!hall.trays.some(t=>t.id===`tray-fibre-${row!.id}`))hall.trays.push({id:`tray-fibre-${row.id}`,kind:'fibre-raceway',path:[[row.x-.6,r2(trayY(row)-.25)],[r2(row.x+rw.w+.6),r2(trayY(row)-.25)]],widthMm:300,fillPct:5,heightM:TRAY_HEIGHT_M});
+   else{const t=hall.trays.find(t=>t.id===`tray-fibre-${row!.id}`)!;t.path=[[row.x-.6,r2(trayY(row)-.25)],[r2(row.x+rw.w+.6),r2(trayY(row)-.25)]];}
+  }
+  const bottom=Math.max(...hall.rows.map(r=>rowRect(r).y+rowRect(r).d))+HOT_AISLE_M+WALL_M,right=Math.max(...hall.rows.map(r=>rowRect(r).x+rowRect(r).w))+END_AISLE_M+WALL_M;
+  hall.d=r1(Math.max(hall.y+hall.d,Math.ceil((bottom-hall.y)/.6)*.6+hall.y)-hall.y);hall.w=r1(Math.max(hall.w,right-hall.x));
+  const dy=hall.d-oldD;if(dy>0)for(const u of hall.crah)if(u.y>hall.y+oldD/2)u.y=r1(u.y+dy);
+  const spine=hall.trays.find(t=>t.id===`tray-fibre-spine-${hall.id}`);if(spine)spine.path=[[spine.path[0][0],hall.y+.9],[spine.path[0][0],r1(hall.y+hall.d-.9)]];
+ });
+ const m=readDc(dcSite(b,siteId));if(!m)return b;
+ const where=new Map(allSlots(m).filter(p=>p.slot.rackId).map(p=>[p.slot.rackId!,p.hall.id]));
+ return {...b,racks:b.racks.map(r=>where.has(r.id)&&!r.site?{...r,site:siteId,zone:where.get(r.id)}:r)};
+}
+export function addRow(board:Board,siteId:string,hallId:string,o:{cabinet?:string;count?:number;kW?:number;createRacks?:boolean}={}):Board{
+ let created:Rack[]=[];
+ const b=withDc(board,siteId,m=>{
+  const hall=m.halls.find(h=>h.id===hallId);if(!hall)return;
+  const used=new Set([...board.racks.map(r=>r.row??'A'),...m.halls.flatMap(h=>h.rows.map(r=>r.name))]),L=[...ROW_LETTERS].find(l=>!used.has(l));if(!L)return;
+  const cab=CABINETS[o.cabinet??'apc-ar3100']??CABINETS['apc-ar3100'],n=Math.max(1,Math.min(40,o.count??10)),last=hall.rows.at(-1);
+  const facing:'north'|'south'=hall.rows.length%2?'north':'south',y=last?r2(last.y+rowRect(last).d+(facing==='north'?COLD_AISLE_M:HOT_AISLE_M)):hall.y+WALL_M+HOT_AISLE_M;
+  const row:DcRow={id:`${hall.id}-row-${L}`,name:L,x:r1(hall.x+WALL_M+END_AISLE_M),y,facing,racks:[]},cap=48-board.racks.length;
+  for(let i=0;i<n;i++){const label=`${L}${String(i+1).padStart(2,'0')}`,build=(o.createRacks??true)&&created.length<cap,rackId=build?`${siteId}-${label}`.slice(0,64):null;
+   if(build)created.push({id:rackId!,name:`${hall.name} ${label}`.slice(0,40),units:Math.min(48,cab.units),...(cab.standard==='orv3'?{standard:'orv3' as const}:{}),row:L,site:siteId,zone:hall.id});
+   row.racks.push({id:`${row.id}-${i+1}`,rackId,cabinet:cab.key,position:i,orientation:'front-cold',powerFeedA:hall.pdus.find(p=>p.side==='A')?.id??'',powerFeedB:hall.pdus.find(p=>p.side==='B')?.id??null,kWDesign:o.kW??8,label});}
+  hall.rows.push(row);
+  const rw=rowRect(row);hall.trays.push({id:`tray-fibre-${row.id}`,kind:'fibre-raceway',path:[[row.x-.6,r2(trayY(row)-.25)],[r2(row.x+rw.w+.6),r2(trayY(row)-.25)]],widthMm:300,fillPct:5,heightM:TRAY_HEIGHT_M});
+  if(rw.y+rw.d>hall.y+hall.d-WALL_M)hall.d=r1(Math.ceil((rw.y+rw.d+WALL_M+HOT_AISLE_M-hall.y)/.6)*.6);
+ });
+ return created.length?{...b,racks:[...b.racks,...created]}:b;
+}
+export function addCage(board:Board,siteId:string,hallId:string,cage:{name:string;tenant:string;rect:Rect;doorSide?:DcCage['doorSide']}):Board{
+ return withDc(board,siteId,m=>{const h=m.halls.find(x=>x.id===hallId);if(!h)return;(h.cages??=[]).push({id:uid('cage'),...cage});});
+}
+
+// ───────────────────────────── structured cabling
+export type Route={path:Pt[];lengthM:number;trays:string[]};
+const plen=(p:Pt[])=>p.slice(1).reduce((s,q,i)=>s+Math.abs(q[0]-p[i][0])+Math.abs(q[1]-p[i][1]),0);
+/** Route between two rack slots (or panel ids = rack ids) along the row raceways and the hall spine raceway.
+    Length adds two vertical drops (tray → patch panel), service loops (3 m per end) and 10 % slack. */
+export function routeTrunk(m:DcModel,fromRack:string,toRack:string):Route|undefined{
+ const a=slotOfRack(m,fromRack),b=slotOfRack(m,toRack);if(!a||!b)return;
+ const [ax]=centre(a.rect),[bx]=centre(b.rect),ay=trayY(a.row)-.25,by=trayY(b.row)-.25;
+ let path:Pt[],trays:string[];
+ if(a.row===b.row){path=[[ax,ay],[bx,by]];trays=[`tray-fibre-${a.row.id}`];}
+ else{
+  const spineA=a.hall.trays.find(t=>t.id===`tray-fibre-spine-${a.hall.id}`)?.path[0][0]??a.hall.x+WALL_M;
+  if(a.hall===b.hall){path=[[ax,ay],[spineA,ay],[spineA,by],[bx,by]];trays=[`tray-fibre-${a.row.id}`,`tray-fibre-spine-${a.hall.id}`,`tray-fibre-${b.row.id}`];}
+  else{const spineB=b.hall.trays.find(t=>t.id===`tray-fibre-spine-${b.hall.id}`)?.path[0][0]??b.hall.x+WALL_M,cy=a.hall.y+a.hall.d+1;
+   path=[[ax,ay],[spineA,ay],[spineA,cy],[spineB,cy],[spineB,by],[bx,by]];trays=[`tray-fibre-${a.row.id}`,`tray-fibre-spine-${a.hall.id}`,`tray-fibre-spine-${b.hall.id}`,`tray-fibre-${b.row.id}`];}
+ }
+ const drop=(TRAY_HEIGHT_M-cabinetOf(a.slot).heightMm/1000)+(TRAY_HEIGHT_M-cabinetOf(b.slot).heightMm/1000)+2*1.5;
+ return {path:path.map(([x,y])=>[r2(x),r2(y)] as Pt),lengthM:r1((plen(path)+drop+6)*1.1),trays:trays.filter(t=>[a.hall,b.hall].some(h=>h.trays.some(x=>x.id===t)))};
+}
+export type PlanLink={cableId:string;fromRack:string;toRack:string;fromDevice:string;toDevice:string;cableType:string;optic?:OpticSpec;fibre?:FibreType;connector:Connector|'twinax';fibres:number;lengthM:number;lossDb:number;budgetDb:number;reachM:number;problems:string[]};
+export type PlanTrunk={id:string;from:string;to:string;fromName:string;toName:string;fibre:FibreType;fibreCount:number;fibresUsed:number;type:string;cassette:string;lengthM:number;lossDb:number;trays:string[];links:number;path:Pt[]};
+export type FibrePlan={trunks:PlanTrunk[];links:PlanLink[];virtual:boolean};
+const cableFibre=(c:Cable):FibreType|undefined=>{const t=c.type;if(!t)return c.media==='fiber'?'OM4':undefined;if(t==='os2-lc-lc'||t==='mpo12-os2')return 'OS2';if(t==='om4-lc-lc'||t==='mpo12-om4')return 'OM4';};
+function endOptic(d:Device|undefined,port:string):OpticSpec|undefined{
+ if(!d)return;const k=portOptic(d,port);if(k==='empty')return;const rates=physicalPortForSlot(d,port)?.opticalRates;
+ return opticForSim(k,rates&&!rates.includes(25)?10:25);
+}
+/** Virtual DC used when a board has no DC site (e.g. the planner board): one hall, rows from rack row letters. */
+function virtualModel(board:Board):DcModel{
+ const rows=[...new Set(board.racks.map(r=>r.row??'A'))].sort(),perRow=Math.max(1,...rows.map(L=>board.racks.filter(r=>(r.row??'A')===L).length));
+ const {site}=newDcSite('virtual',{rowsPerHall:Math.max(1,rows.length),racksPerRow:perRow,maxBoardRacks:0,id:'virtual'});const m=readDc(site)!;
+ rows.forEach((L,i)=>{const row=m.halls[0].rows[i];const rs=board.racks.filter(r=>(r.row??'A')===L);row.racks.forEach((s,j)=>{s.rackId=rs[j]?.id??null;if(rs[j]&&rackStandard(rs[j])==='orv3')s.cabinet='ocp-orv3';});});
+ return m;
+}
+/** Structured-cabling plan for the board's inter-rack links: one trunk per rack pair (MPO-12/24/48/144 sized to the fibres
+    needed ×2 for growth), MPO-LC (or MPO-SN / pass-through) cassettes at each end, length via routeTrunk, and a loss budget per link. */
+export function fibrePlan(board:Board,siteId?:string):FibrePlan{
+ const site=siteId?dcSite(board,siteId):undefined,stored=readDc(site),known=stored&&board.racks.some(r=>slotOfRack(stored,r.id)),m=known?stored!:virtualModel(board);
+ const dev=new Map(board.devices.map(d=>[d.id,d])),links:PlanLink[]=[],groups=new Map<string,PlanLink[]>();
+ for(const c of board.cables){
+  const A=dev.get(c.a.device),B=dev.get(c.b.device);if(!A||!B||!A.rack||!B.rack||A.rack===B.rack)continue;
+  if(!slotOfRack(m,A.rack)||!slotOfRack(m,B.rack))continue;
+  const [from,to]=A.rack<B.rack?[A.rack,B.rack]:[B.rack,A.rack],route=routeTrunk(m,from,to)!,manual=m.structuredCabling.trunks.find(t=>t.manual&&(t.from===from&&t.to===to||t.from===to&&t.to===from));
+  const lengthM=manual?.lengthM??route.lengthM,t=c.type,material=t?CABLE_TYPES[t].material:c.media==='fiber'?'fiber':'copper';
+  const oa=endOptic(A,c.a.port),ob=endOptic(B,c.b.port),optic=oa??ob,problems:string[]=[];
+  if(material==='copper'||t==='qsfp28-aoc'){ // DAC / AOC / copper: point-to-point, no structured trunk
+   const reach=t==='qsfp28-aoc'?30:t&&t.includes('dac')?(t==='qsfpdd-dac'?2.5:t==='sfp28-dac'?5:5):100;
+   const direct=r1(Math.abs(centre(slotOfRack(m,A.rack)!.rect)[0]-centre(slotOfRack(m,B.rack)!.rect)[0])+Math.abs(centre(slotOfRack(m,A.rack)!.rect)[1]-centre(slotOfRack(m,B.rack)!.rect)[1])+2);
+   if(direct>reach)problems.push(`${t??c.media} between ${A.name} and ${B.name} needs ≈${direct} m but reaches ${reach} m — use optics over structured fibre.`);
+   links.push({cableId:c.id,fromRack:from,toRack:to,fromDevice:A.id,toDevice:B.id,cableType:t??c.media,connector:'twinax',fibres:0,lengthM:direct,lossDb:0,budgetDb:0,reachM:reach,problems});continue;
+  }
+  const fibre=cableFibre(c)??manual?.fibre??'OM4',parallel=optic?optic.connector.startsWith('MPO'):Boolean(t?.startsWith('mpo')),fibres=optic&&optic.connector!=='twinax'?(optic.connector==='MPO-16'?16:parallel?8:2):parallel?8:2;
+  if(oa&&ob&&oa.key!==ob.key)problems.push(`Mismatched optics: ${oa.standard} ↔ ${ob.standard}.`);
+  let budget=optic?.budgetDb??3,reach=optic?opticReach(optic,fibre):fibre==='OS2'?10000:400;
+  if(optic){const fp=opticFibreProblem(optic,fibre);if(fp){problems.push(`${A.name}–${B.name}: ${fp}`);reach=0;}}
+  const conn:Connector=optic&&optic.connector!=='twinax'?optic.connector:parallel?'MPO-12':'LC';
+  if(optic&&!connectorFitsOptic(optic,conn))problems.push(`${optic.standard} does not mate with ${conn}.`);
+  // Channel: patch cord → cassette (front LC / MPO) → trunk → cassette → patch cord.
+  const mates=parallel?2:2,cassettes=parallel?0:2,mateDb=parallel?LOSS_DEFAULTS.mpoConnectorDb:LOSS_DEFAULTS.connectorDb;
+  const lossDb=r2(lengthM/1000*FIBRES[fibre].dbPerKm+mates*mateDb+cassettes*LOSS_DEFAULTS.cassetteDb);
+  if(optic&&lossDb>budget)problems.push(`${A.name}–${B.name}: channel loss ${lossDb} dB exceeds the ${optic.standard} budget ${budget} dB.`);
+  if(optic&&reach>0&&lengthM>reach)problems.push(`${A.name}–${B.name}: ${lengthM} m exceeds ${optic.standard} reach on ${fibre} (${reach} m).`);
+  const l:PlanLink={cableId:c.id,fromRack:from,toRack:to,fromDevice:A.id,toDevice:B.id,cableType:t??c.media,...(optic?{optic}:{}),fibre,connector:conn,fibres,lengthM,lossDb,budgetDb:budget,reachM:reach,problems};
+  links.push(l);const g=`${from}|${to}|${fibre}`;groups.set(g,[...(groups.get(g)??[]),l]);
+ }
+ const name=(id:string)=>board.racks.find(r=>r.id===id)?.name??id;
+ const trunks:PlanTrunk[]=[...groups.entries()].map(([g,ls])=>{
+  const [from,to,fibre]=g.split('|') as [string,string,FibreType],used=ls.reduce((s,l)=>s+l.fibres,0),want=used*2;
+  const size=([12,24,48,144,288] as const).find(n=>n>=want)??288,tr=TRUNKS.find(t=>t.fibre===fibre&&t.fibreCount===size)!,route=routeTrunk(m,from,to)!;
+  const par=ls.some(l=>l.connector.startsWith('MPO')),sn=ls.some(l=>l.optic?.connector==='SN'||l.optic?.connector==='CS');
+  const cas=CASSETTES.find(c=>c.fibre===fibre&&(par?c.front.startsWith('MPO'):sn?c.front==='SN':size>=24?c.rear==='MPO-24':c.rear==='MPO-12'&&c.front==='LC'))??CASSETTES[0];
+  return {id:`trunk-${from}-${to}-${fibre}`.slice(0,90),from,to,fromName:name(from),toName:name(to),fibre,fibreCount:size,fibresUsed:used,type:tr.label,cassette:cas.label,lengthM:ls[0].lengthM,lossDb:Math.max(...ls.map(l=>l.lossDb)),trays:route.trays,links:ls.length,path:route.path};
+ });
+ return {trunks,links,virtual:!known};
+}
+/** Persist the auto fibre plan into the site's structured cabling (manual trunks are kept). */
+export function autoRouteTrunks(board:Board,siteId:string):Board{
+ const plan=fibrePlan(board,siteId);
+ return withDc(board,siteId,m=>{
+  const manual=m.structuredCabling.trunks.filter(t=>t.manual);
+  m.structuredCabling.trunks=[...manual,...plan.trunks.filter(t=>!manual.some(x=>x.from===t.from&&x.to===t.to)).map(t=>({id:t.id,from:t.from,to:t.to,type:t.type,fibreCount:t.fibreCount,fibre:t.fibre,lengthM:t.lengthM,trays:t.trays,cassette:t.cassette}))];
+  const racks=new Set(plan.trunks.flatMap(t=>[t.from,t.to]));
+  m.structuredCabling.panels=[...racks].map(r=>({id:`panel-${r}`.slice(0,90),rackId:r,enclosure:plan.trunks.filter(t=>t.from===r||t.to===r).length>4?'enc-2u':'enc-1u',cassettes:plan.trunks.filter(t=>t.from===r||t.to===r).map(t=>t.cassette)}));
+ });
+}
+const TRUNK_OD:Record<number,number>={12:3,24:3.8,48:6.5,72:7.5,96:8.5,144:10.5,288:14.5};
+
+// ───────────────────────────── calculator
+export type RackCalc={slotId:string;rackId:string|null;label:string;hallId:string;row:string;kW:number;designKW:number;uUsed:number;uTotal:number;feedA:string;feedB:string|null;
+ feedAPct:number;feedBPct:number;rackPduKW:number;inletC:number;risk:'ok'|'watch'|'high';weightKg:number;floorKgM2:number;cooling:RackCooling;rect:Rect};
+export type FeedCalc={id:string;side:'A'|'B';model:string;capacityKW:number;normalKW:number;failoverKW:number;normalPct:number;failoverPct:number};
+export type TrayCalc={id:string;kind:TrayKind;fillPct:number;trunks:number};
+export type DcCalc={itLoadKW:number;designKW:number;sizingKW:number;perRackKW:number;pue:number;facilityKW:number;coolingKW:number;coolingTons:number;crahCapacityKW:number;crahNeeded:number;crahInstalled:number;
+ airflowCFM:[number,number];ups:{model:string;unitKW:number;needed:number;installed:number;installedKVA:number;requiredKVA:number;runtimeMin:number;battery:string};
+ generator:{model:string;unitKW:number;needed:number;installed:number;loadKW:number;fuelHours:number};chiller:{model:string;tons:number;installed:number;needed:number};
+ feeds:FeedCalc[];racks:RackCalc[];trays:TrayCalc[];fibre:FibrePlan;uUsed:number;uTotal:number;uPct:number;maxFloorKgM2:number;floorLimitKgM2:number;topology:Topology};
+const DEVICE_KG_PER_U:Record<string,number>={server:14,switch:7,router:9,firewall:7,patch:2,power:22};
+const deviceKg=(d:Device)=>(DEVICE_KG_PER_U[d.kind]??8)*Math.max(1,deviceUnits(d));
+/** Install count per topology for `n` units needed. */
+export const unitsFor=(n:number,t:Topology)=>t==='N'?n:t==='N+1'?n+1:t==='2N'?2*n:2*n+2;
+export function calc(board:Board,site:Site|string,o:{traffic?:number}={}):DcCalc|undefined{
+ const s=typeof site==='string'?dcSite(board,site):site,m=readDc(s);if(!s||!m)return;
+ const traffic=o.traffic??.5,topology=m.electrical.topology,tp=TOPOLOGIES[topology],racks:RackCalc[]=[];
+ const slots=allSlots(m),feedLoad=new Map<string,{normal:number;fail:number}>();
+ for(const p of slots){
+  const r=p.slot.rackId?board.racks.find(x=>x.id===p.slot.rackId):undefined,devs=r?board.devices.filter(d=>d.rack===r.id&&deviceUnits(d)>0):[];
+  const kW=r?r2(rackPower(board,r.id,{traffic}).drawW/1000):0,load=Math.max(kW,p.slot.kWDesign);
+  const cab=cabinetOf(p.slot),uTotal=r?.units??Math.min(48,cab.units),uUsed=devs.reduce((a,d)=>a+deviceUnits(d),0);
+  const pdu=RACK_PDUS[p.slot.rackPdu??'apc-ap8941']??RACK_PDUS['apc-ap8941'],dual=Boolean(p.slot.powerFeedB);
+  for(const [id,share,fail] of [[p.slot.powerFeedA,dual?.5:1,1],...(dual?[[p.slot.powerFeedB!,.5,1] as const]:[])] as [string,number,number][]){const f=feedLoad.get(id)??{normal:0,fail:0};f.normal+=load*share;f.fail+=load*fail;feedLoad.set(id,f);}
+  const cooling=p.slot.cooling??'air',maxAir=COOLING_TYPES[p.hall.coolingType].maxRackKW;
+  let inlet=r?rackThermal(board,r.id,{traffic,supplyC:p.hall.supplyC??22}).inletC:(p.hall.supplyC??22);
+  if(p.slot.orientation==='front-hot')inlet+=8;
+  if(p.hall.containment==='none'&&load>5)inlet+=Math.min(6,(load-5)*.5);
+  if(cooling==='air'&&load>maxAir)inlet+=Math.min(10,(load-maxAir)*.6);
+  if((p.slot.blanking===false||r?.blanking===false)&&p.hall.containment!=='none')inlet+=1.5;
+  inlet=r1(inlet);
+  const weightKg=Math.round(cab.weightKg+devs.reduce((a,d)=>a+deviceKg(d),0)+(devs.length?0:load*25)),floor=Math.round(weightKg/((cab.widthMm/1000)*(cab.depthMm/1000)));
+  racks.push({slotId:p.slot.id,rackId:p.slot.rackId,label:p.slot.label??p.slot.id,hallId:p.hall.id,row:p.row.name,kW,designKW:p.slot.kWDesign,uUsed,uTotal,feedA:p.slot.powerFeedA,feedB:p.slot.powerFeedB,
+   feedAPct:Math.round(load*(dual?.5:1)/pdu.kW*100),feedBPct:dual?Math.round(load*.5/pdu.kW*100):0,rackPduKW:pdu.kW,inletC:inlet,risk:inlet>ASHRAE.classes.A1.maxC?'high':inlet>ASHRAE.recommended.maxC?'watch':'ok',weightKg,floorKgM2:floor,cooling,rect:p.rect});
+ }
+ const itLoadKW=r1(racks.reduce((a,x)=>a+x.kW,0)),designKW=r1(racks.reduce((a,x)=>a+x.designKW,0)),sizingKW=r1(racks.reduce((a,x)=>a+Math.max(x.kW,x.designKW),0));
+ const feeds:FeedCalc[]=m.halls.flatMap(h=>h.pdus.map(p=>{const d=DISTRIBUTION.find(x=>x.key===p.model)??DISTRIBUTION[0],cap=r1(d.kva*.9),f=feedLoad.get(p.id)??{normal:0,fail:0};
+  return {id:p.id,side:p.side,model:d.label,capacityKW:cap,normalKW:r1(f.normal),failoverKW:r1(f.fail),normalPct:Math.round(f.normal/cap*100),failoverPct:Math.round(f.fail/cap*100)};}));
+ // PUE: midpoint of the cooling type's range, adjusted by economiser hours and containment; plus UPS/distribution losses.
+ const ct=m.halls[0]?.coolingType??'crah-slab',[lo,hi]=COOLING_TYPES[ct].pue,eco=ECONOMISERS.find(e=>e.key===m.mechanical.economiser)?.freeHoursPct??0;
+ const uncontained=m.halls.some(h=>h.containment==='none')?.08:0,upsSpec=UPS_UNITS.find(u=>u.key===m.electrical.ups.model)??UPS_UNITS[0];
+ const pue=r2(Math.min(2,Math.max(1.03,(lo+hi)/2-(hi-lo)*eco/100*.8+uncontained+(1-upsSpec.efficiency)*1.5)));
+ const facilityKW=r1(sizingKW*pue),coolingKW=r1(sizingKW*1.05),coolingTons=r1(coolingKW/KW_PER_TON);
+ const airKW=racks.reduce((a,x)=>a+Math.max(x.kW,x.designKW)*(x.cooling==='dlc'?.25:x.cooling==='immersion'?.05:x.cooling==='rdhx'?.1:1),0);
+ const crahCapacityKW=m.halls.reduce((a,h)=>a+h.crah.reduce((t,c)=>t+c.kW,0),0),crahInstalled=m.halls.reduce((a,h)=>a+h.crah.length,0),crahUnit=Math.max(1,...m.halls.flatMap(h=>h.crah.map(c=>c.kW)));
+ const crahNeeded=Math.ceil(airKW/crahUnit);
+ // UPS: modules needed for the critical load, installed per topology; runtime scales ~ (rated/load)^1.15 with the batteries of the active side.
+ const needed=Math.max(1,Math.ceil(sizingKW/upsSpec.kW)),installed=m.electrical.ups.count,active=tp.multiplier===2?Math.floor(installed/2):installed;
+ const runtimeMin=r1(sizingKW>0?upsSpec.runtimeMin*Math.pow(Math.max(.05,active*upsSpec.kW/sizingKW),1.15):upsSpec.runtimeMin);
+ const gen=GENERATORS.find(g=>g.key===m.electrical.generator.model)??GENERATORS[0],genLoad=r1(facilityKW),genNeeded=Math.max(1,Math.ceil(genLoad/gen.kW)),genActive=Math.max(1,tp.multiplier===2?Math.floor(m.electrical.generator.count/2):m.electrical.generator.count);
+ const frac=Math.min(1,genLoad/(genActive*gen.kW)),fuelHours=r1(gen.tankL/(gen.burnLph*(.25+.75*frac)));
+ const ch=CHILLERS.find(c=>c.key===m.mechanical.chiller.model)??CHILLERS[0];
+ // Tray fill: baseline + trunk cross-sections routed through it.
+ const fibre=fibrePlan(board,s.id),trays:TrayCalc[]=m.halls.flatMap(h=>h.trays.map(t=>{const ts=fibre.trunks.filter(x=>x.trays.includes(t.id)),area=ts.reduce((a,x)=>a+Math.PI*(TRUNK_OD[x.fibreCount]??6)**2/4,0),cap=t.widthMm*(t.kind==='basket'?54:100);
+  return {id:t.id,kind:t.kind,fillPct:r1(t.fillPct+area/cap*100),trunks:ts.length};}));
+ const uUsed=racks.reduce((a,x)=>a+x.uUsed,0),uTotal=racks.filter(x=>x.rackId).reduce((a,x)=>a+x.uTotal,0);
+ return {itLoadKW,designKW,sizingKW,perRackKW:racks.length?r2(sizingKW/racks.length):0,pue,facilityKW,coolingKW,coolingTons,crahCapacityKW,crahNeeded,crahInstalled,
+  airflowCFM:[Math.round(airKW*CFM_PER_KW[0]),Math.round(airKW*CFM_PER_KW[1])],
+  ups:{model:`${upsSpec.vendor} ${upsSpec.model}`,unitKW:upsSpec.kW,needed,installed,installedKVA:installed*upsSpec.kva,requiredKVA:Math.round(sizingKW/.95),runtimeMin,battery:upsSpec.battery},
+  generator:{model:`${gen.vendor} ${gen.model}`,unitKW:gen.kW,needed:genNeeded,installed:m.electrical.generator.count,loadKW:genLoad,fuelHours},
+  chiller:{model:ch.label,tons:ch.tons,installed:m.mechanical.chiller.count,needed:Math.max(1,Math.ceil(coolingTons/ch.tons))},
+  feeds,racks,trays,fibre,uUsed,uTotal,uPct:uTotal?Math.round(uUsed/uTotal*100):0,maxFloorKgM2:Math.max(0,...racks.map(x=>x.floorKgM2)),floorLimitKgM2:m.halls.some(h=>h.raisedFloorMm)?1220:2440,topology};
+}
+/** Size the UPS / generator / chiller counts to the topology for the current sizing load. */
+export function setRedundancy(board:Board,siteId:string,topology:Topology):Board{
+ const b=withDc(board,siteId,(m)=>{m.electrical.topology=topology;const dual=TOPOLOGIES[topology].feeds===2;
+  for(const h of m.halls){if(dual&&!h.pdus.some(p=>p.side==='B'))h.pdus.push({id:`${h.id}-pdu-b`,model:'pdu-300',side:'B',x:h.x+h.w-1.2,y:h.y+h.d/2-.6,kind:'pdu'});
+   if(!dual)h.pdus=h.pdus.filter(p=>p.side==='A');
+   for(const r of h.rows)for(const s of r.racks)s.powerFeedB=dual?h.pdus.find(p=>p.side==='B')!.id:null;}});
+ const c=calc(b,siteId);if(!c)return b;
+ const dual=TOPOLOGIES[topology].feeds===2;
+ return withDc(b,siteId,m=>{m.electrical.ups.count=unitsFor(c.ups.needed,topology);m.electrical.generator.count=unitsFor(c.generator.needed,topology);m.mechanical.chiller.count=unitsFor(c.chiller.needed,topology==='N'?'N':'N+1');
+  for(const h of m.halls){const pduNeeded=Math.max(1,Math.ceil(h.rows.reduce((a,r)=>a+r.racks.reduce((t,s)=>t+s.kWDesign,0),0)/(300*.9)));
+   for(const side of dual?['A','B'] as const:['A'] as const){const have=h.pdus.filter(p=>p.side===side);for(let i=have.length;i<pduNeeded;i++)h.pdus.push({id:`${h.id}-pdu-${side.toLowerCase()}${i+1}`,model:'pdu-300',side,x:side==='A'?h.x+.4:h.x+h.w-1.2,y:h.y+1+i*1.6,kind:'pdu'});}
+   // spread racks over the PDUs of each side
+   const A=h.pdus.filter(p=>p.side==='A'),B=h.pdus.filter(p=>p.side==='B');let i=0;
+   for(const r of h.rows)for(const s of r.racks){s.powerFeedA=A[i%A.length].id;s.powerFeedB=B.length?B[i%B.length].id:null;i++;}}});
+}
+
+// ───────────────────────────── issues
+export type DcIssue={id:string;severity:'error'|'warn'|'info';category:'power'|'cooling'|'cabling'|'space'|'structure'|'security';title:string;detail:string;target?:{rackId?:string;slotId?:string;trayId?:string;cableId?:string;feedId?:string}};
+export function issues(board:Board,site:Site|string,pre?:DcCalc):DcIssue[]{
+ const s=typeof site==='string'?dcSite(board,site):site,m=readDc(s),c=pre??(s?calc(board,s):undefined);if(!s||!m||!c)return [];
+ const out:DcIssue[]=[],add=(i:DcIssue)=>out.push(i),tp=TOPOLOGIES[c.topology];
+ for(const f of c.feeds){
+  if(f.normalPct>80)add({id:`feed-${f.id}`,severity:'error',category:'power',title:`Feed ${f.side} ${f.id} overloaded (${f.normalPct} %)`,detail:`${f.normalKW} kW on ${f.capacityKW} kW: keep normal load under 80 % of rating.`,target:{feedId:f.id}});
+  else if(tp.feeds===2&&f.failoverPct>100)add({id:`feed-fail-${f.id}`,severity:'error',category:'power',title:`Feed ${f.side} cannot carry the load if the other side fails`,detail:`On failover ${f.id} would carry ${f.failoverKW} kW = ${f.failoverPct} % of ${f.capacityKW} kW. ${c.topology} needs each side able to take 100 %.`,target:{feedId:f.id}});
+ }
+ if(tp.feeds===2){const noB=c.racks.filter(r=>!r.feedB);if(noB.length)add({id:'no-b-feed',severity:'error',category:'power',title:`${noB.length} rack(s) have no B feed under ${c.topology}`,detail:`${noB.slice(0,6).map(r=>r.label).join(', ')} — single-corded racks break the ${c.topology} promise.`,target:{slotId:noB[0].slotId}});}
+ if(c.ups.installed<unitsFor(c.ups.needed,c.topology))add({id:'ups-redundancy',severity:'error',category:'power',title:`UPS below ${c.topology}`,detail:`${c.ups.needed} × ${c.ups.unitKW} kW needed for ${c.sizingKW} kW; ${c.topology} wants ${unitsFor(c.ups.needed,c.topology)}, ${c.ups.installed} installed.`});
+ if(c.generator.installed<unitsFor(c.generator.needed,c.topology))add({id:'gen-redundancy',severity:'error',category:'power',title:`Generators below ${c.topology}`,detail:`${c.generator.needed} × ${c.generator.unitKW} kW needed for ${c.generator.loadKW} kW facility load; ${unitsFor(c.generator.needed,c.topology)} required, ${c.generator.installed} installed.`});
+ if(c.ups.runtimeMin<5)add({id:'ups-runtime',severity:'warn',category:'power',title:`UPS runtime ${c.ups.runtimeMin} min`,detail:'Under 5 min leaves little margin for generator start + transfer retries (typical design 5–10 min).'});
+ if(c.generator.fuelHours<24)add({id:'fuel',severity:'warn',category:'power',title:`Generator fuel ${c.generator.fuelHours} h`,detail:'Most designs keep ≥ 24–48 h on site at full load (Tier III/IV often 12 h minimum + refuel contract).'});
+ for(const r of c.racks){
+  const load=Math.max(r.kW,r.designKW);
+  if(r.feedAPct>80||r.feedBPct>80)add({id:`rpdu-${r.slotId}`,severity:'error',category:'power',title:`Rack ${r.label} PDU at ${Math.max(r.feedAPct,r.feedBPct)} %`,detail:`${load} kW per rack on ${r.rackPduKW} kW rack PDUs${r.feedB?' (A/B share)':''}. ${r.feedB&&load>r.rackPduKW?'One PDU cannot carry the rack alone on failover.':'Choose a higher-amp or 3-phase PDU.'}`,target:{slotId:r.slotId,...(r.rackId?{rackId:r.rackId}:{})}});
+  else if(r.feedB&&load>r.rackPduKW)add({id:`rpdu-fail-${r.slotId}`,severity:'warn',category:'power',title:`Rack ${r.label}: no PDU failover headroom`,detail:`${load} kW > one ${r.rackPduKW} kW PDU: losing feed A or B trips the other.`,target:{slotId:r.slotId,...(r.rackId?{rackId:r.rackId}:{})}});
+  const p=allSlots(m).find(x=>x.slot.id===r.slotId)!,maxAir=COOLING_TYPES[p.hall.coolingType].maxRackKW;
+  if(r.cooling==='air'&&load>maxAir)add({id:`air-${r.slotId}`,severity:'error',category:'cooling',title:`Rack ${r.label} ${load} kW is beyond air cooling (${maxAir} kW)`,detail:`${COOLING_TYPES[p.hall.coolingType].label} handles ≈${maxAir} kW/rack. Above ~15 kW use a rear-door heat exchanger; above ~40 kW direct-to-chip liquid (CDU).`,target:{slotId:r.slotId,...(r.rackId?{rackId:r.rackId}:{})}});
+  if(r.risk!=='ok')add({id:`inlet-${r.slotId}`,severity:r.risk==='high'?'error':'warn',category:'cooling',title:`Rack ${r.label} inlet ${r.inletC} °C`,detail:`ASHRAE recommended ${ASHRAE.recommended.minC}–${ASHRAE.recommended.maxC} °C; A1 allowable to ${ASHRAE.classes.A1.maxC} °C.`,target:{slotId:r.slotId,...(r.rackId?{rackId:r.rackId}:{})}});
+  if(p.slot.orientation==='front-hot')add({id:`orient-${r.slotId}`,severity:'error',category:'cooling',title:`Rack ${r.label} faces the hot aisle`,detail:'Its intake draws exhaust air. Turn the cabinet so the front faces the cold aisle.',target:{slotId:r.slotId,...(r.rackId?{rackId:r.rackId}:{})}});
+  const rack=r.rackId?board.racks.find(x=>x.id===r.rackId):undefined;
+  if(p.hall.containment!=='none'&&(rack?.blanking===false||p.slot.blanking===false)&&r.uUsed<r.uTotal)add({id:`blank-${r.slotId}`,severity:'warn',category:'cooling',title:`Rack ${r.label}: missing blanking panels in a contained aisle`,detail:`${r.uTotal-r.uUsed} open U let hot air short-circuit the ${p.hall.containment}-aisle containment.`,target:{slotId:r.slotId,...(r.rackId?{rackId:r.rackId}:{})}});
+  if(r.weightKg>cabinetOf(p.slot).staticKg)add({id:`load-${r.slotId}`,severity:'error',category:'structure',title:`Rack ${r.label} exceeds cabinet static rating`,detail:`${r.weightKg} kg > ${cabinetOf(p.slot).staticKg} kg.`,target:{slotId:r.slotId}});
+  if(r.floorKgM2>c.floorLimitKgM2)add({id:`floor-${r.slotId}`,severity:'warn',category:'structure',title:`Rack ${r.label} floor load ${r.floorKgM2} kg/m²`,detail:`Above the ${c.floorLimitKgM2} kg/m² ${m.halls.some(h=>h.raisedFloorMm)?'raised-floor':'slab'} rating — spread load or use plinths.`,target:{slotId:r.slotId}});
+ }
+ // hot spots: racks ≥ 2× the hall average and > 10 kW
+ for(const h of m.halls){const rs=c.racks.filter(r=>r.hallId===h.id),avg=rs.reduce((a,r)=>a+Math.max(r.kW,r.designKW),0)/Math.max(1,rs.length);
+  for(const r of rs){const l=Math.max(r.kW,r.designKW);if(l>10&&l>=2*avg)add({id:`hot-${r.slotId}`,severity:'warn',category:'cooling',title:`Hot spot at ${r.label}: ${l} kW (hall average ${r1(avg)} kW)`,detail:'Spread high-density racks, add in-row cooling or an RDHx at this position.',target:{slotId:r.slotId}});}
+  if(h.containment==='none'&&avg>6)add({id:`contain-${h.id}`,severity:'warn',category:'cooling',title:`${h.name}: no aisle containment at ${r1(avg)} kW/rack`,detail:'Above ~5–6 kW/rack, hot/cold aisle containment stops recirculation and lets supply temperature rise.'});
+  for(const cg of h.cages??[]){
+   if(!inside(cg.rect,{x:h.x,y:h.y,w:h.w,d:h.d}))add({id:`cage-out-${cg.id}`,severity:'warn',category:'security',title:`Cage ${cg.name} extends outside ${h.name}`,detail:'Fence must sit within the hall walls.'});
+   for(const row of h.rows){const rr=rowRect(row);if(!overlaps(rr,cg.rect))continue;const ins=row.racks.filter(s=>inside(slotRect(row,s),cg.rect)).length,cut=row.racks.filter(s=>{const sr=slotRect(row,s);return overlaps(sr,cg.rect)&&!inside(sr,cg.rect);});
+    if(cut.length)add({id:`cage-cut-${cg.id}-${row.id}`,severity:'error',category:'security',title:`Cage ${cg.name} fence cuts through row ${row.name}`,detail:`${cut.map(s=>s.label).join(', ')} straddle the fence line — cabinets must be fully inside or outside.`});
+    else if(ins&&ins<row.racks.length){const fy=frontY(row),aisle=row.facing==='south'?{x:rr.x,y:fy,w:rr.w,d:COLD_AISLE_M}:{x:rr.x,y:fy-COLD_AISLE_M,w:rr.w,d:COLD_AISLE_M};
+     if(!overlaps(aisle,cg.rect))add({id:`cage-access-${cg.id}-${row.id}`,severity:'warn',category:'security',title:`Cage ${cg.name}: tenant racks in row ${row.name} have no front access inside the fence`,detail:'Include the cold aisle in front of caged cabinets (or add a fence door) so the tenant can reach their equipment.'});}}
+  }
+ }
+ if(c.crahNeeded+1>c.crahInstalled&&c.crahNeeded>0)add({id:'crah',severity:c.crahNeeded>c.crahInstalled?'error':'warn',category:'cooling',title:`Cooling units: ${c.crahInstalled} installed, ${c.crahNeeded}+1 needed`,detail:`${r1(c.airflowCFM[0]/CFM_PER_KW[0])} kW of air-side heat. Keep at least N+1 CRAH/in-row units.`});
+ if(c.chiller.installed<c.chiller.needed+(c.topology==='N'?0:1))add({id:'chiller',severity:'warn',category:'cooling',title:`Chillers: ${c.chiller.installed} × ${c.chiller.tons} t for ${c.coolingTons} t`,detail:`Needed ${c.chiller.needed}${c.topology==='N'?'':' + 1 spare'}.`});
+ for(const t of c.trays)if(t.fillPct>TRAY_FILL_MAX_PCT)add({id:`tray-${t.id}`,severity:'error',category:'cabling',title:`Tray ${t.id} at ${t.fillPct} % fill`,detail:`Above the ${TRAY_FILL_MAX_PCT} % design fill: add a parallel tray or widen it.`,target:{trayId:t.id}});
+ for(const l of c.fibre.links)for(const p of l.problems)add({id:`link-${l.cableId}-${out.length}`,severity:'error',category:'cabling',title:p.split(':')[0].slice(0,80),detail:p,target:{cableId:l.cableId,rackId:l.fromRack}});
+ // racks that are in the model but whose board rack vanished
+ for(const p of allSlots(m))if(p.slot.rackId&&!board.racks.some(r=>r.id===p.slot.rackId))add({id:`stale-${p.slot.id}`,severity:'info',category:'space',title:`Position ${p.slot.label} points at a deleted rack`,detail:'Re-link the cabinet or clear it.'});
+ return out;
+}
+export {OPTICS,CABINETS,TILE_MM};
+/** Give an existing site (any kind) a generated DC model: it becomes kind 'datacenter', keeps its id/position, gains DC zones and racks. */
+export function ensureDc(board:Board,siteId:string,opts:NewDcOpts={}):Board{
+ const site=dcSite(board,siteId);if(!site)return addDcSite(board,'Data center',{...opts,id:siteId}).board;
+ if(readDc(site))return board;
+ const used=new Set(board.racks.map(r=>r.row??'A')),next=[...ROW_LETTERS].find(l=>!used.has(l))??'Z';
+ const {site:gen,racks}=newDcSite(site.name,{firstRow:board.racks.length?next:'A',maxBoardRacks:Math.max(0,48-board.racks.length),...opts,id:siteId,x:site.x,y:site.y});
+ return {...board,racks:[...board.racks,...racks],sites:(board.sites??[]).map(s=>s.id===siteId?{...s,kind:'datacenter',w:Math.max(s.w,gen.w),h:Math.max(s.h,gen.h),zones:[...(s.zones??[]),...(gen.zones??[])],dc:gen.dc,notes:s.notes??gen.notes}:s)};
+}
