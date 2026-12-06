@@ -3,10 +3,12 @@
    what its states mean — positioned on the same panelSpec(front/rear) drawings the 2D and 3D use. LED looks
    are computed from live board state. LED meanings follow each vendor's public hardware guides; simplified. */
 import type {Board,Device} from './board.ts';
-import {panelSpec,BEACON_LEGENDS,type Extra,type Jack,type PanelSpec} from './panels.ts';
+import {panelSpec,C9407R_SLOTS,BEACON_LEGENDS,type Extra,type Jack,type PanelSpec} from './panels.ts';
 import {deviceOnline,fanBays,psuBays} from './hardware.ts';
 import {powerProfile} from './power.ts';
-import {poeSummary} from './portTelemetry.ts';
+import {poeSummary,portStat} from './portTelemetry.ts';
+import {carrier,ports} from './board.ts';
+import {physicalPortForSlot} from './physicalPorts.ts';
 
 export type ComponentKind='led'|'psu'|'fan'|'console'|'mgmt'|'usb'|'button'|'module'|'port-group'|'label'|'ground'|'airflow'|'sfp-cage-group'|'drive'|'bmc'|'power-inlet';
 export type ComponentState={state:string;look:string;meaning:string};
@@ -24,6 +26,10 @@ export function moduleOfPort(d:D,port:string):string|undefined{
  if(m==='backpack'){const n=j.label.match(/^eth(\d+)\//)?.[1];return n?`LC${n}`:undefined;}
  if(m==='arista-7368x4'){const n=j.label.match(/^Ethernet(\d+)\//)?.[1];return n?`LC${n}`:undefined;}
  if((m==='c9300-48p'||(!m&&d.kind==='switch'&&!d.reference))&&/^Te1\/1\//.test(j.label))return 'NM';
+ if(m==='c9200-48p'&&/^TenGigabitEthernet1\/1\//.test(j.label))return 'NM';
+ if(m==='c9300x-48hx'&&/^TwentyFiveGigE1\/1\//.test(j.label))return 'NM';
+ if(m==='ex4400-48p'&&/^xe-0\/2\//.test(j.label))return 'EM';
+ if(m==='c9407r'){const s=Number(j.label.match(/^\D+(\d)\/0\//)?.[1]??0);const card=C9407R_SLOTS.find(x=>x.bay===s);return card&&card.kind!=='blank'?card.slot:undefined;}
  if(m==='ex4300-48p'&&/^xe-0\/2\//.test(j.label))return 'PIC2';
 }
 /** Module bays of a model with their default part numbers. */
@@ -35,6 +41,10 @@ export function moduleSlots(d:D):{slot:string;model:string}[]{
  if(m==='arista-7368x4')return range('LC',8,'7368X4-16C (16 × 100G QSFP28)');
  if(m==='c9300-48p'||(!m&&d.kind==='switch'&&!d.reference))return [{slot:'NM',model:'C9300-NM-8X (8 × 10G SFP+)'}];
  if(m==='ex4300-48p')return [{slot:'PIC2',model:'EX-UM-4X4SFP (4 × 10G SFP+)'}];
+ if(m==='c9200-48p')return [{slot:'NM',model:'C9200-NM-4X (4 × 10G SFP+)'}];
+ if(m==='c9300x-48hx')return [{slot:'NM',model:'C9300X-NM-8Y (8 × 1/10/25G SFP28)'}];
+ if(m==='ex4400-48p')return [{slot:'EM',model:'EX4400-EM-4Y (4 × 1/10/25G SFP28)'}];
+ if(m==='c9407r')return C9407R_SLOTS.map(s=>({slot:s.slot,model:s.kind==='blank'?`${s.model} (empty)`:s.model}));
  if(m==='c8300-2n2s-4t2x')return [{slot:'NIM1',model:'NIM (empty)'},{slot:'NIM2',model:'NIM (empty)'},{slot:'SM1',model:'SM (empty)'},{slot:'SM2',model:'SM (empty)'}];
  return [];
 }
@@ -71,6 +81,7 @@ const LED_INFO:Record<string,{what:string;states:ComponentState[]}>={
  GPU:{what:'GPU tray status LED',states:[{state:'ok',look:'solid green',meaning:'All accelerators healthy'},{state:'fault',look:'solid amber',meaning:'An accelerator reports an error'}]},
  NIC:{what:'Network activity LED',states:[{state:'ok',look:'solid green',meaning:'Links up'},{state:'off',look:'off',meaning:'No link'}]},
  HDD:{what:'Drive activity/fault LED',states:[{state:'ok',look:'solid green',meaning:'Drives healthy'},{state:'fault',look:'solid amber',meaning:'A drive failed'}]},
+ STACK:{what:'Stack LED (ring health, simplified)',states:[{state:'full',look:'solid green',meaning:'Both stack ports up: stack ring complete'},{state:'half',look:'solid amber',meaning:'One stack link down: half ring, no stack-link redundancy'},{state:'off',look:'off',meaning:'Standalone (no stack cables)'}]},
  AC:{what:'AC input LED',states:[{state:'ok',look:'solid green',meaning:'AC input present'},{state:'off',look:'off',meaning:'No AC input'}]},
  DC:{what:'48 V DC output LED',states:[{state:'ok',look:'solid green',meaning:'Busbar energised'},{state:'off',look:'off',meaning:'No output'}]},
  CHG:{what:'BBU charge LED',states:[{state:'ok',look:'solid green',meaning:'Batteries charged'},{state:'charging',look:'blinking green',meaning:'Charging'}]},
@@ -114,7 +125,8 @@ function faceComponents(d:D,s:PanelSpec,side:'front'|'rear'):Component[]{
   else if(e.kind==='module'&&/busbar/i.test(t))add({id:'power:busbar',kind:'power-inlet',label:t,x:e.x,y:e.y,w:e.w,h:e.h,what:'48 V DC busbar connector (Open Rack V3)',why:'Blind-mates to the rack busbar: no power cords, power comes from the rack power shelf.'});
   else if(e.kind==='module'&&/^\d+$/.test(t))add({id:`drive:${t}`,kind:'drive',label:`Drive bay ${t}`,x:e.x,y:e.y,w:e.w,h:e.h,what:'Hot-swap drive carrier',why:'Local boot/data storage; replaceable without opening the chassis.',hotSwap:true,failable:true});
   else if(e.kind==='module'){
-   const slot=t.match(/^(PIM|LC)\s*(\d+)/i)?`${t.match(/^(PIM|LC)/i)![1].toUpperCase()}${t.match(/(\d+)/)![1]}`:/^(NIM|SM)\s*\d/i.test(t)?t.replace(/\s+/g,''):undefined;
+   const blankBay=t.match(/^Slot (\d) · blank/i)?.[1];
+   const slot=blankBay?C9407R_SLOTS.find(x=>x.bay===Number(blankBay))?.slot:t.match(/^(PIM|LC|SUP)\s*(\d+)/i)?`${t.match(/^(PIM|LC|SUP)/i)![1].toUpperCase()}${t.match(/(\d+)/)![1]}`:/^(NIM|SM)\s*\d/i.test(t)?t.replace(/\s+/g,''):undefined;
    const mm=slot?mods.find(x=>x.slot===slot):!t&&mods.length===1?mods[0]:undefined;
    add({id:mm?`module:${mm.slot}`:id,kind:'module',label:mm?`${mm.slot} · ${mm.model}`:t||'Module',x:e.x,y:e.y,w:e.w,h:e.h,what:mm?'Field-replaceable port/expansion module':/ocp|nic/i.test(t)?'OCP NIC 3.0 mezzanine':/riser|pcie|slot/i.test(t)?'PCIe expansion slot':'Internal module / panel',why:mm?'Adds or replaces ports without replacing the chassis; ports on it go down when it is removed.':'Expansion for NICs, accelerators or storage controllers.',...(mm?{hotSwap:true,failable:true}:{})});
   }
@@ -168,11 +180,48 @@ export function ledState(board:Board,d:Device,ledId:string,opts:{booting?:boolea
   case 'PoE':return poeFault?L('blinking amber',AMBER,true,'PoE fault'):L('off',OFF,false,'No PoE fault; PoE mode not selected');
   case 'BCN':case 'BEACON':case 'LOCATOR':case 'LOC':case 'ID':case 'UID':return beacon?L('blinking blue',BLUE,true,'Beacon on — locate this device'):L('off',OFF,false,'Beacon off');
   case 'MST':return L('solid green',GREEN,false,'Primary / standalone member');
+  case 'STACK':{const s=stackStatus(board,d);return s.up===2?L('solid green',GREEN,false,'Stack ring complete (both stack ports up)'):s.up===1?L('solid amber',AMBER,false,'Half ring: one stack link down — no stack-link redundancy'):s.backplane?L('solid green',GREEN,false,'Stacked over the backplane'):L('off',OFF,false,s.ports?'Standalone (no stack cables connected)':'No stack ports');}
   case 'BKP':return L('off',OFF,false,'On utility power');
   case 'CHG':return L('solid green',GREEN,false,'Batteries charged');
   case 'ALARM':return fault?L('solid red',RED,false,'Alarm'):L('off',OFF,false,'No alarm');
   default:return opts.booting?L('blinking green',GREEN,true,'Booting'):L('solid green',GREEN,false,(LED_INFO[name]?.states[0]?.meaning)??'OK');
  }
+}
+
+/* ---------------- stacking ---------------- */
+/** Stack-port health: how many dedicated stack ports have a stacking cable with carrier, and the peers they reach. */
+export function stackStatus(board:Board,d:Device):{ports:number;up:number;peers:string[];backplane:boolean}{
+ const sp=ports(d).filter(p=>physicalPortForSlot(d,p)?.connector==='STACK'),peers:string[]=[];let up=0;
+ for(const p of sp){const c=board.cables.find(x=>x.type==='stack-cable'&&((x.a.device===d.id&&x.a.port===p)||(x.b.device===d.id&&x.b.port===p)));if(c&&carrier(board,c)){up++;peers.push(c.a.device===d.id?c.b.device:c.a.device);}}
+ const backplane=Boolean(d.stackBackplane)||board.devices.some(x=>x.stackOn===d.id&&x.stackBackplane);
+ return {ports:sp.length,up,peers:[...new Set(peers)],backplane};
+}
+/** Members of the stack this device belongs to (connected by stacking cables with carrier), including itself. */
+export function stackMembers(board:Board,d:Device):string[]{
+ const seen=new Set([d.id]),q=[d.id];
+ while(q.length){const id=q.shift()!,x=board.devices.find(v=>v.id===id);if(!x)continue;for(const p of stackStatus(board,x).peers)if(!seen.has(p)){seen.add(p);q.push(p);}}
+ return [...seen];
+}
+/** Ports that physically exist right now (ports on a removed module/line card are hidden). Save files keep using ports(d). */
+export const availablePorts=(d:Device)=>ports(d).filter(p=>{const m=moduleOfPort(d,p);return !m||moduleInstalled(d,m);});
+
+/* ---------------- per-port LEDs ---------------- */
+export type PortLeds={link:LedLook;poe?:LedLook};
+/** Vendors whose copper port LED colour shows speed: green = 1 Gb/s+, amber = 10/100 Mb/s (Meraki MS, UniFi). */
+const SPEED_COLOUR_MODELS=new Set(['ms120-48lp','usw-pro-24-poe']);
+/** Port LED looks from live state: link/activity, link-fault, speed colour where the vendor uses it, PoE delivery/fault. */
+export function portLedState(board:Board,d:Device,port:string):PortLeds{
+ const st=portStat(board,d,port),cisco=/cisco|catalyst/i.test(panelSpec(d).brand),poeOn=Boolean(panelSpec(d).poe)&&physicalPortForSlot(d,port)?.connector==='RJ45';
+ let link:LedLook;
+ if(st.state==='up'){
+  const slow=st.speed>0&&st.speed<1000;
+  link=SPEED_COLOUR_MODELS.has(d.modelKey??'')&&slow?L('solid amber',AMBER,false,`Link up at ${st.speedLabel} (amber = 10/100 on this vendor)`):L(st.counters.util>1?'blinking green':'solid green',GREEN,st.counters.util>1,`Link up at ${st.speedLabel}${st.counters.util>1?', passing traffic':''}`);
+ }else if(st.state==='down')link=cisco?L('alternating green/amber',AMBER,true,`Link fault: ${st.reason}`):L('off',OFF,false,`No link: ${st.reason}`);
+ else link=L('off',OFF,false,st.state==='disabled'?'Administratively down (shutdown)':st.state==='off'?'Device off':'No cable');
+ if(!poeOn)return {link};
+ const sum=poeSummary(board,d),over=Boolean(sum&&sum.used>sum.budget);
+ const poe=st.poe?.status==='delivering'?(over?L('blinking amber',AMBER,true,`PoE fault: budget exceeded (${sum!.used} W of ${sum!.budget} W)`):L('solid green',GREEN,false,`Delivering ${st.poe.watts} W (class ${st.poe.cls})`)):st.poe?.status==='disabled'?L('off',OFF,false,'PoE disabled'):L('off',OFF,false,'No powered device');
+ return {link,poe};
 }
 
 /* ---------------- non-LED part state ---------------- */

@@ -466,10 +466,16 @@ export function Builder({view}:{view:'network'|'dc'}){
  }
 
  function rack(){const n=rackName.trim()||`Rack ${board.racks.length+1}`;if(board.racks.length>=12||!Number.isInteger(height)||height<6||height>48)return note('Use 6–48 U, with a maximum of 12 racks.');update({...board,racks:[...board.racks,{id:key(),name:n,units:height}]},'Added '+n+'. Select a rack-mountable device to choose its starting unit or stack.');setRackName('');}
+ const CABLE_TYPE_KEYS=Object.keys(CABLE_TYPES);
  function connect(a:Endpoint,b:Endpoint,preferred?:CableType):Endpoint|undefined{
   if(board.cables.length>=160){note('This workspace supports at most 160 cables.');return;}
   const fits=cableTypesForPair(board,a,b),t=preferred&&fits.includes(preferred)?preferred:fits[0];
-  if(!t){note(cableTypeProblem(board,a,b,portMedium(at(board,a.device)!,a.port)==='fiber'&&portMedium(at(board,b.device)!,b.port)==='fiber'?'om4-lc-lc':'cat6-ethernet'));return;}
+  if(!t){
+   // Automatic: like a tech with a full tray — try each cable type and seat the optics/DAC plugs it needs at both ends.
+   const da=at(board,a.device),db=at(board,b.device),sameRack=Boolean(da?.rack&&da.rack===db?.rack);
+   const order=[...CABLE_TYPE_KEYS].sort((p,q)=>{const s=(k:string)=>/dac/.test(k)?(sameRack?0:3):/aoc/.test(k)?2:/om4|os2|mpo/.test(k)?(sameRack?2:1):0;return s(p)-s(q);});
+   for(const ct of order){const r=plugCable(board,a,b,ct as CableType);if(r.board){const pref=at(board,b.device)?.kind==='switch'?b:a;update(r.board,`Connected ${endpointLabel(board,a)} ↔ ${endpointLabel(board,b)} with ${CABLE_TYPES[ct as CableType].label}${r.seated.length?` · seated ${r.seated.join(', ')}`:''}.`);select(pref.device);setConfigPort(pref.port);return pref;}}
+   note(cableTypeProblem(board,a,b,portMedium(at(board,a.device)!,a.port)==='fiber'&&portMedium(at(board,b.device)!,b.port)==='fiber'?'om4-lc-lc':'cat6-ethernet'));return;}
   const spec=CABLE_TYPES[t];
   const next={...board,cables:[...board.cables,{id:key(),a,b,media:spec.media,type:t} as Cable]};
   const pref=at(board,b.device)?.kind==='switch'?b:a;
@@ -800,6 +806,7 @@ export function Builder({view}:{view:'network'|'dc'}){
    </div>;}}
  useEffect(()=>{const tm=window.setTimeout(()=>{const dev=focus?('id' in focus?focus.id:focus.device):pick||undefined;saveUi({at:Date.now(),device:dev,port:focus?.kind==='port'?focus.port:undefined,tab:liveOpen?'cli':inspTab,view,lastAction:notice});},800);return()=>window.clearTimeout(tm);},[focus,pick,liveOpen,inspTab,view,notice]);
  useEffect(()=>{if(!welcome)return;const f=(e:PointerEvent)=>{if(!(e.target instanceof Element&&e.target.closest('.welcome-back')))setWelcome(null);};window.addEventListener('pointerdown',f,true);return()=>window.removeEventListener('pointerdown',f,true);},[welcome]);
+ useEffect(()=>{setTeach(t0=>t0&&focus?t0:null);},[focus&&('id' in focus?focus.id:focus.device)]);
  const tryTeach=()=>{if(!teach)return;const m=teach.card.tryNext?.match(/ping\s+(\S+?)\s+from\s+([\w.-]+)/i);setTeach(null);if(!m){note(teach.card.tryNext??'');return;}const dv=board.devices.find(d=>d.name.toLowerCase()===m[2].toLowerCase());if(!dv){note(teach.card.tryNext??'');return;}if(isHost(dv)){const r=hostCommand(board,rt,dv.id,`ping ${m[1].replace(/[.,]$/,'')}`);update(r.board,`${dv.name}: ping ${m[1]} → ${r.output.split('\n').filter(Boolean).slice(-2).join(' ')}`);}else runCommands({device:dv.id,lines:[`ping ${m[1].replace(/[.,]$/,'')}`]});};
  const welcomeCard=welcome&&board.devices.length>0&&!chassisOpen&&level!=='expert'?(()=>{const ex=exState?findEx(exState.id):undefined;const pr=ex?progress.exercises[ex.id]:undefined;let rec:{exercise:string;reason:string}|undefined;try{rec=recommend(progress)[0];}catch{rec=undefined;}const recEx=rec?findEx(rec.exercise):undefined;
   return <WelcomeBack board={board} mem={welcome} exercise={ex&&!pr?.completedAt?{title:ex.title,done:Math.round((pr?.best??0)*ex.tasks.length),total:ex.tasks.length}:undefined} next={recEx&&!ex?{title:recEx.title,why:rec!.reason}:undefined}
@@ -1108,7 +1115,7 @@ export function Builder({view}:{view:'network'|'dc'}){
     {hoverSummary3d}
     {paletteOpen&&<CommandPalette items={paletteItems} onClose={()=>setPaletteOpen(false)}/>}
     {helpOpen&&<ShortcutsHelp onClose={()=>setHelpOpen(false)}/>}
-    {plannerOpen&&!chassisOpen&&<PlannerPanel key={assistTab??'x'} initialTab={assistTab} board={board} rt={rt} progress={progress} onApply={(nb,m)=>update(nb,m)} onFocus={f=>exerciseFocus(f)} onRunCli={(dev,lines)=>runCommands({device:dev,lines})} onStartExercise={id=>{const ex=findEx(id);if(ex){setPlannerOpen(false);startExercise(ex);}}} onClose={()=>setPlannerOpen(false)} onAdd={(k,m)=>addDevice(k as Kind,undefined,m)} onBuild={plan=>{tidyNext.current=false;setPlannerOpen(false);replace(plan.board,`Built: ${plan.title}. ${plan.summary} Undo delete restores your previous workspace.`);setPdus([]);setSimEvents([]);setSimCursor(-1);rt.clearArp();window.setTimeout(()=>fitRef.current(),80);}}/>}
+    {plannerOpen&&!chassisOpen&&<PlannerPanel key={assistTab??'x'} initialTab={assistTab} board={board} rt={rt} progress={progress} onApply={(nb,m)=>update(nb,m)} onFocus={f=>exerciseFocus(f)} onRunCli={(dev,lines)=>runCommands({device:dev,lines})} onStartExercise={id=>{const ex=findEx(id);if(ex){setPlannerOpen(false);startExercise(ex);}}} onClose={()=>setPlannerOpen(false)} onAdd={(k,m)=>addDevice(k as Kind,undefined,m)} onBuild={plan=>{tidyNext.current=false;setPlannerOpen(false);setStep('test');replace(plan.board,`Built: ${plan.title}. ${plan.summary} Undo delete restores your previous workspace.`);setPdus([]);setSimEvents([]);setSimCursor(-1);rt.clearArp();window.setTimeout(()=>fitRef.current(),80);}}/>}
     {diffFor&&at(board,diffFor)&&<ConfigDiffDialog device={at(board,diffFor)!} onClose={()=>setDiffFor('')} onSave={()=>{runCommands({device:diffFor,lines:['end','write memory']});setDiffFor('');}}/>}
     {tourOpen&&<Tour onClose={closeTour}/>}
     {historyOpen&&<HistoryPanel past={hist.current.past} future={hist.current.future} onJump={jumpHistory} onClose={()=>setHistoryOpen(false)}/>}

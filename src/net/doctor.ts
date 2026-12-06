@@ -10,6 +10,9 @@ import {plugCable} from '../liveGuide.ts';
 import type {NetRuntime,NetConfig,IfaceCfg} from './types.ts';
 import {buildCtx,deliver,ifName,isHostDev,isRouterDev,isL2Port,nativeOf,egressTag,stpOff,hostAddressOf,ospfArea,isPassive,BCAST,type Ctx,type L3If,type Link} from './topology.ts';
 import {ifExtra} from './features.ts';
+import {wifiAssociations} from './topology.ts';
+import {portMaxRate} from '../portTelemetry.ts';
+import {physicalPortForSlot} from '../physicalPorts.ts';
 import {simulateTraffic,type Flow} from './traffic.ts';
 import {isIp,ip2n,n2ip,netOf,sameNet,maskLen,wildcardMatch,broadcastOf} from './ip.ts';
 
@@ -22,7 +25,7 @@ const clone=(b:Board):Board=>JSON.parse(JSON.stringify(b));
 const edit=(id:string,fn:(d:Device,b:Board)=>void)=>(b:Board)=>{const c=clone(b),d=c.devices.find(x=>x.id===id);if(d)fn(d,c);return c;};
 const netOf_=(d:Device):NetConfig=>(d.net??=({} as NetConfig));
 const ifc=(d:Device,p:string):IfaceCfg=>{const n=netOf_(d);n.ifaces??={};return (n.ifaces[p]??={});};
-const W={error:15,warning:6,tip:1} as const;
+const W={error:15,warning:6,tip:0} as const; /* tips are advice, not faults: they never lower the health score */
 
 const shortName=(d:Device,p:string)=>ifName(d,p).replace(/^GigabitEthernet/,'Gi').replace(/^TenGigabitEthernet/,'Te');
 export function diagnose(board:Board,opts:{rt?:NetRuntime}={}):Diagnosis{
@@ -67,7 +70,7 @@ export function diagnose(board:Board,opts:{rt?:NetRuntime}={}):Diagnosis{
    const pm=portProfile(S,me.port);if(pm.mode!=='trunk')continue;const pp=P.kind==='switch'&&isL2Port(P,peer.port)?portProfile(P,peer.port):undefined;
    const localV=new Set<number>();for(const p of ports(S)){if(p===me.port||!isL2Port(S,p))continue;const pe=c.peer.get(S.id+'|'+p);if(!pe?.link.up)continue;const pr=portProfile(S,p);if(pr.mode==='access'&&pr.vlan!==1)localV.add(pr.vlan);}
    for(const v of localV){const sideOk=pm.allowed.includes(v),peerOk=!pp||pp.mode!=='trunk'||pp.allowed.includes(v);if(sideOk&&peerOk)continue;
-    const carries=!!P.net?.vlans?.[String(v)]||!!P.net?.svis?.[String(v)]||Object.values(P.net?.ifaces??{}).some(f=>Object.values(f.sub??{}).some(x=>x.vlan===v))||ports(P).some(p=>p!==peer.port&&P.kind==='switch'&&isL2Port(P,p)&&c.peer.get(P.id+'|'+p)?.link.up&&egressTag(P,p,v)!==undefined);
+    const carries=!!P.net?.svis?.[String(v)]||Object.values(P.net?.ifaces??{}).some(f=>Object.values(f.sub??{}).some(x=>x.vlan===v))||ports(P).some(p=>p!==peer.port&&P.kind==='switch'&&isL2Port(P,p)&&c.peer.get(P.id+'|'+p)?.link.up&&egressTag(P,p,v)!==undefined);
     if(!carries&&!isRouterDev(P))continue;
     const id=`l2:trunk-vlan:${l.id}:${v}`;if(F.has(`l2:trunk-allowed:${S.id}:${me.port}:${v}`)||F.has(`l2:trunk-allowed:${P.id}:${peer.port}:${v}`))continue;
     const bad=[...(!sideOk?[me]:[]),...(pp&&pp.mode==='trunk'&&!pp.allowed.includes(v)?[peer]:[])];
@@ -129,12 +132,35 @@ export function diagnose(board:Board,opts:{rt?:NetRuntime}={}):Diagnosis{
  for(const d of board.devices){const p=poeSummary(board,d);if(p&&p.used>p.budget)add({id:`power:poe:${d.id}`,severity:'warning',area:'power',title:`${d.name} PoE budget exceeded (${p.used} W of ${p.budget} W)`,detail:'Some powered devices will not get power or will be denied higher PoE classes.',devices:[d.id],learn:'Sum the class power of attached APs/phones against the switch PoE budget.'});}
  for(const r of board.racks){try{const pw=rackPower(board,r.id),th=rackThermal(board,r.id);if(pw.overloaded)add({id:`power:rack:${r.id}`,severity:'error',area:'power',title:`Rack ${r.name} power overloaded`,detail:`${Math.round(pw.drawW)} W drawn on ${Math.round(pw.usableW)} W usable.`,devices:[],learn:'Keep rack draw under the usable (N+1/A-B redundant) feed capacity.'});
   pw.warnings.forEach((w,k)=>add({id:`power:rackw:${r.id}:${k}`,severity:'warning',area:'power',title:`Rack ${r.name}: ${w}`,detail:w,devices:[]}));th.warnings.forEach((w,k)=>add({id:`power:thermal:${r.id}:${k}`,severity:'warning',area:'power',title:`Rack ${r.name}: ${w}`,detail:w,devices:[]}));}catch{/* power model optional */}}
+ // ---------- voice VLAN: an IP phone on an access port with no voice VLAN while a voice VLAN exists
+ for(const sw of board.devices){if(sw.kind!=='switch')continue;const voiceV=Object.entries(sw.net?.vlans??{}).find(([,nm])=>/voice|voip/i.test(nm))?.[0];
+  for(const p of ports(sw)){const pe=c.peer.get(sw.id+'|'+p);if(!pe||pe.peer.dev.kind!=='phone'||!isL2Port(sw,p))continue;const pr=portProfile(sw,p),cfg=sw.net?.ifaces?.[p];if(pr.mode!=='access'||cfg?.voiceVlan)continue;
+   const vv=voiceV?Number(voiceV):undefined;if(!vv||vv===pr.vlan)continue;
+   add({id:`l2:voice-vlan:${sw.id}:${p}`,severity:'warning',area:'l2',title:`${sw.name} ${IF(sw,p)}: IP phone ${pe.peer.dev.name} has no voice VLAN`,detail:`The phone sends its traffic untagged in data VLAN ${pr.vlan} instead of voice VLAN ${vv}, so voice is not separated or prioritised from PC traffic.`,devices:[sw.id,pe.peer.dev.id],port:{device:sw.id,port:p},learn:'`switchport voice vlan N` lets the phone tag voice traffic in VLAN N while the PC behind it stays untagged in the access VLAN.',
+    fix:{label:`switchport voice vlan ${vv} on ${shortName(sw,p)}`,apply:edit(sw.id,d=>{ifc(d,p).voiceVlan=vv;}),cli:[{device:sw.id,lines:['configure terminal',`interface ${IF(sw,p)}`,` switchport voice vlan ${vv}`,'end']}]}});}}
+ // ---------- Wi-Fi: failed associations and AP client load
+ const assoc=wifiAssociations(board);
+ for(const w of assoc){if(w.ap)continue;const want=board.devices.find(a=>a.kind==='ap'&&(a.net?.ssids??[]).some(x=>x.name===w.ssid))?.net?.ssids?.find(x=>x.name===w.ssid);const wrongKey=/pre-shared key/.test(w.reason);
+  add({id:`svc:wifi-assoc:${w.client.id}`,severity:'error',area:'services',title:`${w.client.name} cannot join Wi-Fi "${w.ssid}"`,detail:w.reason.replace(/^./,ch=>ch.toUpperCase())+'.',devices:[w.client.id],learn:'A wireless client must use an SSID an AP broadcasts and, for WPA2/WPA3-Personal, the same pre-shared key.',
+   ...(wrongKey&&want?.psk?{fix:{label:`Use the PSK configured for "${w.ssid}"`,apply:edit(w.client.id,d=>{d.net!.wifi={...d.net!.wifi!,psk:want.psk};})}}:{})});}
+ for(const ap of board.devices.filter(d=>d.kind==='ap')){const n=assoc.filter(w=>w.ap?.id===ap.id).length;if(n>30)add({id:`design:ap-load:${ap.id}`,severity:'warning',area:'design',title:`${ap.name} has ${n} Wi-Fi clients`,detail:`Plan for about 25–30 active clients per AP; ${n} clients share one radio's airtime, so throughput and voice quality drop.`,devices:[ap.id],learn:'Add APs (about one per 25 users) so clients spread across radios.'});}
+ // ---------- speed step-down on optical links (1G SFP in a 10/25G cage)
+ for(const l of c.links){if(l.stack||l.wifi||!l.up||l.members)continue;let ra=0,rb=0;try{ra=portMaxRate(l.a.dev,l.a.port);rb=portMaxRate(l.b.dev,l.b.port);}catch{continue;}const hi=Math.max(ra,rb);
+  if(l.speed<hi&&hi>=10000&&l.speed<=1000&&(l.a.port.startsWith('Fo')||l.b.port.startsWith('Fo')||/SFP/.test(physicalPortForSlot(l.a.dev,l.a.port)?.connector??'')))add({id:`phys:speed-step:${l.id}`,severity:'tip',area:'physical',title:`${l.a.dev.name}–${l.b.dev.name} runs at ${l.speed>=1000?l.speed/1000+' Gb/s':l.speed+' Mb/s'} (one end supports ${hi/1000} Gb/s)`,detail:`The ${ra<rb?l.a.dev.name:l.b.dev.name} end is a ${Math.min(ra,rb)>=1000?Math.min(ra,rb)/1000+' Gb/s':Math.min(ra,rb)+' Mb/s'} port, so the dual-rate cage on the other side drops to that speed.`,devices:[l.a.dev.id,l.b.dev.id],cable:l.cables[0],learn:'SFP+/SFP28 cages accept 1G SFP optics, but the link then runs at 1 Gb/s.'});}
+ // ---------- datasheet limits (src/net/limits.ts / src/specs)
+ for(const g of c.poe){const sw=dv(g.switch),pd=dv(g.device);if(g.grant==='full')continue;
+  add({id:`power:poe-${g.grant}:${g.switch}:${g.port}`,severity:g.grant==='none'?'error':'tip',area:'power',title:g.grant==='none'?`${pd.name} gets no PoE on ${sw.name} ${IF(sw,g.port)}`:`${pd.name} runs in PoE reduced-power mode`,detail:g.reason.replace(/^./,ch=>ch.toUpperCase())+'.',devices:[sw.id,pd.id],port:{device:sw.id,port:g.port},learn:'Each powered device has a PoE class (802.3af 15.4 W, at 30 W, bt 60–90 W); the switch port standard and the total PoE budget (which shrinks when a PSU fails) decide whether it gets full, reduced or no power.',
+   ...(/budget/.test(g.reason)?{fix:{label:`power inline priority high on ${shortName(sw,g.port)}`,apply:edit(sw.id,d=>{(ifc(d,g.port) as {poePriority?:string}).poePriority='high';}),cli:[{device:sw.id,lines:['configure terminal',`interface ${IF(sw,g.port)}`,' power inline priority high','end']}]}}:{})});}
+ for(const [id,o] of c.ribOverflow)add({id:`l3:rib-limit:${id}`,severity:'error',area:'l3',title:`${dv(id).name}: routing table full (${o.limit} routes)`,detail:`${o.dropped.length} route(s) were not installed, e.g. ${o.dropped[0].prefix}/${maskLen(o.dropped[0].mask)}. Traffic to those prefixes follows a less specific route or is dropped.`,devices:[id],learn:'Every platform has a fixed FIB size; summarise routes or use a larger router.'});
+ for(const [id,vs] of c.stpOverflow)add({id:`l2:stp-instances:${id}`,severity:'warning',area:'l2',title:`${dv(id).name}: spanning-tree instance limit reached`,detail:`VLAN ${vs.join(', ')} run without spanning tree on this switch, so a loop in those VLANs would cause a broadcast storm.`,devices:[id],learn:'PVST+ runs one STP instance per VLAN; platforms cap the count. Prune VLANs from trunks or move to MST.'});
+ for(const ch of c.channels){const h=ch.members.filter(m=>m.state==='H');if(h.length)add({id:`l2:lacp-standby:${ch.dev}:${ch.id}`,severity:'tip',area:'l2',title:`${dv(ch.dev).name} Port-channel${ch.id}: ${h.length} member(s) in hot-standby`,detail:'The platform bundles only its maximum number of active LACP members; the rest wait as standby links.',devices:[ch.dev],learn:'Hot-standby members take over when an active member fails.'});}
  // ---------- design tips: single points of failure
  const sws=board.devices.filter(d=>d.kind==='switch');
  if(sws.length>=2)for(const s of sws){const up=c.links.filter(l=>!l.stack&&(l.a.dev.id===s.id||l.b.dev.id===s.id)).filter(l=>{const o=l.a.dev.id===s.id?l.b.dev:l.a.dev;return o.kind==='switch'||o.kind==='router'||o.kind==='firewall';});
-  const hostsOn=c.links.some(l=>(l.a.dev.id===s.id&&isHostDev(l.b.dev))||(l.b.dev.id===s.id&&isHostDev(l.a.dev)));if(hostsOn&&up.length===1)add({id:`design:single-uplink:${s.id}`,severity:'tip',area:'design',title:`${s.name} has a single uplink`,detail:'If that link or the upstream port fails, every host on this switch is cut off.',devices:[s.id],learn:'Dual-home access switches (two uplinks, ideally to two distribution switches, or an EtherChannel).'});}
+  const hostsOn=c.links.some(l=>(l.a.dev.id===s.id&&isHostDev(l.b.dev))||(l.b.dev.id===s.id&&isHostDev(l.a.dev)));if(hostsOn&&up.reduce((n,l)=>n+(l.members?.length??1),0)===1)add({id:`design:single-uplink:${s.id}`,severity:'tip',area:'design',title:`${s.name} has a single uplink`,detail:'If that link or the upstream port fails, every host on this switch is cut off.',devices:[s.id],learn:'Dual-home access switches (two uplinks, ideally to two distribution switches, or an EtherChannel).'});}
  const l3=board.devices.filter(d=>isRouterDev(d));if(l3.length===1&&sws.length>=3)add({id:`design:single-core`,severity:'tip',area:'design',title:`${l3[0].name} is the only Layer 3 device`,detail:'All inter-VLAN routing depends on one box.',devices:[l3[0].id],learn:'Add a second core/distribution switch with an FHRP (HSRP/VRRP) for gateway redundancy.'});
- const findings=[...F.values()].sort((x,y)=>W[y.severity]-W[x.severity]||x.id.localeCompare(y.id));
+ const RANK={error:2,warning:1,tip:0} as const;
+ const findings=[...F.values()].sort((x,y)=>RANK[y.severity]-RANK[x.severity]||x.id.localeCompare(y.id));
  const score=Math.max(0,100-findings.reduce((s,f)=>s+W[f.severity],0));
  const n=(sev:Finding['severity'])=>findings.filter(f=>f.severity===sev).length;
  const summary=findings.length?`${n('error')} error${n('error')===1?'':'s'}, ${n('warning')} warning${n('warning')===1?'':'s'}, ${n('tip')} tip${n('tip')===1?'':'s'} — start with: ${findings[0].title}`:'No problems found — the network looks healthy.';

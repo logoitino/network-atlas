@@ -71,7 +71,7 @@ export class Kit{
   throw new Error(`planner: cannot cable ${a} ↔ ${z}: ${why}`);
  }
  /** Record a BOM line (qty adds up per role+model). */
- item(role:string,kind:Kind|'optic'|'camera'|'cable',model:{modelKey?:ApplianceModel;reference?:Reference},qty:number,why:string,ports?:string){
+ item(role:string,kind:Kind|'optic'|'camera'|'cable'|'module'|'other',model:{modelKey?:ApplianceModel;reference?:Reference},qty:number,why:string,ports?:string){
   if(qty<=0)return;
   const real=Object.hasOwn(catalog,kind);
   const key=role+'|'+(model.reference??model.modelKey??kind),label=real?deviceModelLabel({kind,...model} as Parameters<typeof deviceModelLabel>[0]):role;

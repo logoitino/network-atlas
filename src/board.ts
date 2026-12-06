@@ -1,6 +1,6 @@
 import type {NetConfig} from './net/types.ts';
 import {isReference,references,isApplianceModel,modelUnits,modelMount,type Reference,type ApplianceModel} from './references.ts';
-import {META_SLOTS,panelSlots,type RackStandard} from './panels.ts';
+import {META_SLOTS,MODEL_SLOTS,panelSlots,type RackStandard} from './panels.ts';
 import {isOptic,hasDualPsu,linkDetail,type OpticKind} from './hardware.ts';
 import {CABLE_TYPES,cableIssue,cableTypeIsValid,type CableType} from './cabling.ts';
 export {CABLE_TYPES,cableIssue,cableTypeIsValid,cableTypesForPair,cableTypeProblem,cableCompatibilityProblem,cableLabel,cableMaterial,type CableType} from './cabling.ts';
@@ -10,20 +10,26 @@ export const W=860,H=420,MIN_X=-2400,MAX_X=3200,MIN_Y=-1600,MAX_Y=2000;
 export const catalog={switch:{name:'Ethernet switch',u:1,ports:['Cu1','Cu2','Cu3','Cu4','Fo1','Fo2']},router:{name:'Router',u:2,ports:['Cu1','Cu2','Fo1','Fo2']},server:{name:'Rack server',u:2,ports:['Cu1','Cu2','Fo1']},patch:{name:'Fiber patch panel',u:1,ports:['Fo1','Fo2']},workstation:{name:'Workstation',u:0,ports:['Cu1']},ap:{name:'Wireless AP',u:0,ports:['Cu1']},phone:{name:'IP phone',u:0,ports:['Cu1']},firewall:{name:'Firewall',u:1,ports:['Cu1','Cu2','Fo1']},power:{name:'Rack power shelf',u:1,ports:[]}} as const;
 export type PortProfile={mode:'access';vlan:number}|{mode:'trunk';allowed:number[]};
 export type Kind=keyof typeof catalog;
-export type Device={id:string;kind:Kind;name:string;x:number;y:number;power:boolean;vlan:number;rack:string;unit:number;disabled:string[];portProfiles?:Record<string,PortProfile>;reference?:Reference;optics?:Record<string,OpticKind>;psus?:[boolean,boolean];pulledFan?:number;stackOn?:string;stackBackplane?:boolean;yaw?:number;modelKey?:ApplianceModel;net?:NetConfig;/** Fan/PSU airflow override (default front-to-back = port-side intake). */airflow?:'front-to-back'|'back-to-front';/** Field-replaceable unit state (PSU/fan/module bays, ID beacon). Missing entries = installed and healthy. */hw?:HwState};
+export type Device={id:string;kind:Kind;name:string;x:number;y:number;power:boolean;vlan:number;rack:string;unit:number;disabled:string[];portProfiles?:Record<string,PortProfile>;reference?:Reference;optics?:Record<string,OpticKind>;psus?:[boolean,boolean];pulledFan?:number;stackOn?:string;stackBackplane?:boolean;yaw?:number;modelKey?:ApplianceModel;net?:NetConfig;/** Fan/PSU airflow override (default front-to-back = port-side intake). */airflow?:'front-to-back'|'back-to-front';/** Field-replaceable unit state (PSU/fan/module bays, ID beacon). Missing entries = installed and healthy. */hw?:HwState;site?:string;zone?:string};
 export type HwState={psus?:{slot:number;installed:boolean;failed?:boolean;model?:string}[];fans?:{slot:number;installed:boolean;failed?:boolean}[];modules?:{slot:string;model?:string;installed:boolean}[];beacon?:boolean};
 /** `standard` defaults to 19-inch EIA; 'orv3' is a 21-inch Open Rack V3 bay counted in 48 mm OpenU. */
-export type Rack={id:string;name:string;units:number;standard?:RackStandard;/** Floor-plan row letter (default 'A'); rows alternate facing so fronts share a cold aisle. */row?:string;/** Blanking panels in empty U (default true). */blanking?:boolean};
+export type Rack={id:string;name:string;units:number;standard?:RackStandard;/** Floor-plan row letter (default 'A'); rows alternate facing so fronts share a cold aisle. */row?:string;/** Blanking panels in empty U (default true). */blanking?:boolean;site?:string;zone?:string};
 export type {RackStandard};
 export type Endpoint={device:string;port:string};
 /** `media` is the original simulator slot lane; labels and rendering should use the named cable type. */
-export type Cable={id:string;a:Endpoint;b:Endpoint;media:'copper'|'fiber';type?:CableType;/** Epoch ms when the cable was plugged (drives link last-change); optional for old saves. */createdAt?:number};
+export type Cable={id:string;a:Endpoint;b:Endpoint;media:'copper'|'fiber';type?:CableType;/** Epoch ms when the cable was plugged (drives link last-change); optional for old saves. */createdAt?:number;/** Breakout cables: which leg (1-based) of the head port this cable is. */lane?:number};
 /** Optional design metadata for company mock-ups and exports. */
 export type Project={company?:string;site?:string;author?:string;revision?:string;notes?:string;currency?:string;prices?:Record<string,number> /* modelKey/cable type → unit price, user-entered */};
-export type Board={version:1;devices:Device[];racks:Rack[];cables:Cable[];project?:Project};
+/** A network site in the world view: a house, office, building or data-center campus drawn as an enclosure. */
+export type SiteKind='home'|'small-business'|'commercial'|'enterprise'|'branch'|'campus'|'datacenter'|'isp';
+export type SiteZoneKind='room'|'office'|'closet'|'idf'|'mdf'|'lobby'|'hall'|'row'|'cage'|'mmr'|'power'|'cooling'|'noc'|'yard'|'floor';
+export type SiteZone={id:string;name:string;kind:SiteZoneKind;x:number;y:number;w:number;h:number;floor?:number};
+export type Site={id:string;name:string;kind:SiteKind;x:number;y:number;w:number;h:number;color?:string;address?:string;notes?:string;floors?:number;zones?:SiteZone[];/** Data-center construction model (halls, power, cooling, structured cabling) — see src/dc. */dc?:Record<string,unknown>};
+export const SITE_KINDS:SiteKind[]=['home','small-business','commercial','enterprise','branch','campus','datacenter','isp'];
+export type Board={version:1;devices:Device[];racks:Rack[];cables:Cable[];project?:Project;sites?:Site[]};
 export const blank=():Board=>({version:1,devices:[],racks:[],cables:[]});
 /** Simulated slots: per-model for Meta/OCP gear (all QSFP cages are `Fo` lanes), else per kind. */
-export const modelPorts=(modelKey:string|undefined):readonly string[]|undefined=>modelKey&&Object.hasOwn(META_SLOTS,modelKey)?META_SLOTS[modelKey]:undefined;
+export const modelPorts=(modelKey:string|undefined):readonly string[]|undefined=>!modelKey?undefined:Object.hasOwn(META_SLOTS,modelKey)?META_SLOTS[modelKey]:Object.hasOwn(MODEL_SLOTS,modelKey)?MODEL_SLOTS[modelKey]:undefined;
 /** Slots that existed before full port maps (legacy meshes bind only these). */
 export const basePorts=(d:Pick<Device,'kind'|'modelKey'>):readonly string[]=>modelPorts(d.modelKey)??catalog[d.kind].ports;
 /** Every simulated data port of this exact model: legacy slots first, then Cu5…/Fo3… for the rest of the faceplate. */
@@ -67,7 +73,7 @@ export function mountIssue(board:Board,d:Device,rack:string,unit:number){if(!rac
 export function carrier(b:Board,c:Cable){return linkDetail(b,c).up;}
 export {diagnosePath as path} from './switching.ts';
 export const key=()=>crypto.randomUUID();
-export function make(kind:Kind,count:number):Device{return {id:key(),kind,name:catalog[kind].name+' '+(count+1),x:90+(count%6)*135,y:65+Math.floor(count/6)%5*72,power:true,vlan:1,rack:'',unit:1,disabled:[],...(kind==='power'?{modelKey:'orv3-power-shelf' as const}:kind==='switch'?{modelKey:'c9300-48p' as const}:kind==='ap'?{modelKey:'cw9166i' as const}:kind==='phone'?{modelKey:'cp-8841' as const}:{})};}
+export function make(kind:Kind,count:number):Device{return {id:key(),kind,name:catalog[kind].name+' '+(count+1),x:90+(count%6)*135,y:65+Math.floor(count/6)%5*72,power:true,vlan:1,rack:'',unit:1,disabled:[],...(kind==='power'?{modelKey:'orv3-power-shelf' as const}:kind==='switch'?{modelKey:'c9300-48p' as const}:kind==='ap'?{modelKey:'cw9166i' as const,net:{host:{mode:'dhcp' as const}}}:kind==='phone'?{modelKey:'cp-8841' as const,net:{host:{mode:'dhcp' as const}}}:{})};} /* phones and APs ship as DHCP clients */
 export function starter():Board{const board=blank(),r={id:key(),name:'Rack A',units:24};const laptop=make('workstation',0),sw={...make('switch',2),rack:r.id,unit:18},server={...make('server',4),rack:r.id,unit:8};board.racks=[r];board.devices=[laptop,sw,server];board.cables=[{id:key(),a:{device:laptop.id,port:'Cu1'},b:{device:sw.id,port:'Cu1'},media:'copper',type:'cat6-ethernet'},{id:key(),a:{device:sw.id,port:'Fo1'},b:{device:server.id,port:'Fo1'},media:'fiber',type:'om4-lc-lc'}];for(const d of board.devices)d.vlan=10; /* lab design uses VLAN 10 (new tray devices default to VLAN 1) */return board;}
 const fail=(message:string):never=>{throw new Error(message);};
 const IPV4=/^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}$/;
@@ -136,7 +142,7 @@ export function parseBoard(raw:string):Board{
  if(j.devices.length>MAX_DEVICES)fail(`Layout has ${j.devices.length} devices; the limit is ${MAX_DEVICES}.`);
  if(j.cables.length>MAX_CABLES)fail(`Layout has ${j.cables.length} cables; the limit is ${MAX_CABLES}.`);
  const b=blank(),ids=new Set<string>();
- for(const r of j.racks){if(!r||!id(r.id)||ids.has(r.id)||!name(r.name)||!int(r.units,6,48))fail(`Invalid or duplicate rack ${JSON.stringify(r?.name??r?.id)}: needs a unique id, a 1–40 character name and 6–48 units.`);ids.add(r.id);if(r.standard!==undefined&&r.standard!=='eia19'&&r.standard!=='orv3')fail('Invalid rack standard.');if(r.row!==undefined&&!(typeof r.row==='string'&&/^[A-Z]$/.test(r.row)))fail('Invalid rack row.');if(r.blanking!==undefined&&typeof r.blanking!=='boolean')fail('Invalid rack blanking.');b.racks.push({id:r.id,name:r.name,units:r.units,...(r.standard==='orv3'?{standard:'orv3' as const}:{}),...(r.row?{row:r.row}:{}),...(r.blanking===false?{blanking:false}:{})});}
+ for(const r of j.racks){if(!r||!id(r.id)||ids.has(r.id)||!name(r.name)||!int(r.units,6,48))fail(`Invalid or duplicate rack ${JSON.stringify(r?.name??r?.id)}: needs a unique id, a 1–40 character name and 6–48 units.`);ids.add(r.id);if(r.standard!==undefined&&r.standard!=='eia19'&&r.standard!=='orv3')fail('Invalid rack standard.');if(r.row!==undefined&&!(typeof r.row==='string'&&/^[A-Z]$/.test(r.row)))fail('Invalid rack row.');if(r.blanking!==undefined&&typeof r.blanking!=='boolean')fail('Invalid rack blanking.');b.racks.push({id:r.id,name:r.name,units:r.units,...(r.standard==='orv3'?{standard:'orv3' as const}:{}),...(r.row?{row:r.row}:{}),...(r.blanking===false?{blanking:false}:{}),...(typeof r.site==='string'&&r.site.length<=80?{site:r.site}:{}),...(typeof r.zone==='string'&&r.zone.length<=80?{zone:r.zone}:{})});}
  for(const v of j.devices){const d=v as Device;if(!d||!id(d.id)||ids.has(d.id)||!Object.hasOwn(catalog,d.kind)||!name(d.name)||!int(d.x,MIN_X,MAX_X)||!int(d.y,MIN_Y,MAX_Y)||typeof d.power!=='boolean'||!int(d.vlan,1,4094)||!int(d.unit,1,48)||typeof d.rack!=='string'||!Array.isArray(d.disabled)||d.disabled.length>ports(d).length||d.disabled.some(p=>!ports(d).includes(p)))fail(`Invalid or duplicate device ${JSON.stringify(d?.name??d?.id)} (${d?.kind}): check its id, kind, name, position, VLAN, rack unit and disabled ports.`);
   const pp:Record<string,PortProfile>={};if(d.portProfiles!==undefined){if(d.kind!=='switch'||!d.portProfiles||typeof d.portProfiles!=='object'||Array.isArray(d.portProfiles))fail('Invalid port profiles.');for(const [k,v] of Object.entries(d.portProfiles)){const allowed=v?.mode==='trunk'?parseVlanList(v.allowed):undefined;if(!ports(d).includes(k)||!v||!((v.mode==='access'&&int(v.vlan,1,4094))||(v.mode==='trunk'&&allowed)))fail(`Invalid switch port profile on ${d.name} ${k}.`);pp[k]=v.mode==='access'?{mode:'access',vlan:v.vlan}:{mode:'trunk',allowed:allowed!};}}
   if(d.reference!==undefined&&(d.kind!=='switch'||!isReference(d.reference)))fail('Unsupported chassis reference.');
@@ -151,7 +157,7 @@ export function parseBoard(raw:string):Board{
   if(d.airflow!==undefined&&d.airflow!=='front-to-back'&&d.airflow!=='back-to-front')fail('Invalid airflow.');
   const hw=d.hw===undefined?undefined:parseHw(d.hw,d.name);
   const problem=mountIssue(b,d,d.rack,d.unit);if(problem)fail(problem);ids.add(d.id);
-  b.devices.push({id:d.id,name:d.name,kind:d.kind,x:d.x,y:d.y,power:d.power,vlan:d.vlan,unit:d.unit,rack:d.rack,disabled:[...new Set(d.disabled)],...(Object.keys(pp).length?{portProfiles:pp}:{}),...(d.reference?{reference:d.reference}:{}),...(Object.keys(op).length?{optics:op}:{}),...(psus?{psus}:{}),...(d.pulledFan?{pulledFan:d.pulledFan}:{}),...(d.stackOn?{stackOn:d.stackOn}:{}),...(d.stackBackplane!==undefined?{stackBackplane:d.stackBackplane}:{}),...(d.yaw?{yaw:d.yaw}:{}),...(d.modelKey?{modelKey:d.modelKey}:{}),...(d.airflow?{airflow:d.airflow}:{}),...(hw?{hw}:{}),...(sanitizeNet(d.net)?{net:sanitizeNet(d.net)}:{})});
+  b.devices.push({...(typeof d.site==='string'&&d.site.length<=80?{site:d.site}:{}),...(typeof d.zone==='string'&&d.zone.length<=80?{zone:d.zone}:{}),id:d.id,name:d.name,kind:d.kind,x:d.x,y:d.y,power:d.power,vlan:d.vlan,unit:d.unit,rack:d.rack,disabled:[...new Set(d.disabled)],...(Object.keys(pp).length?{portProfiles:pp}:{}),...(d.reference?{reference:d.reference}:{}),...(Object.keys(op).length?{optics:op}:{}),...(psus?{psus}:{}),...(d.pulledFan?{pulledFan:d.pulledFan}:{}),...(d.stackOn?{stackOn:d.stackOn}:{}),...(d.stackBackplane!==undefined?{stackBackplane:d.stackBackplane}:{}),...(d.yaw?{yaw:d.yaw}:{}),...(d.modelKey?{modelKey:d.modelKey}:{}),...(d.airflow?{airflow:d.airflow}:{}),...(hw?{hw}:{}),...(sanitizeNet(d.net)?{net:sanitizeNet(d.net)}:{})});
  }
  const claimed=new Set<string>();
  for(const d of b.devices){
@@ -172,8 +178,14 @@ export function parseBoard(raw:string):Board{
   if(rawType!==undefined&&!type)fail('Invalid or duplicate cable.');
   if(type&&CABLE_TYPES[type].media!==c.media)fail('Cable slot lane does not match the named cable type.');
   const why=cableIssue(b,c.a,c.b,c.media,type);if(why){const x=at(b,c.a?.device),y=at(b,c.b?.device);fail(`Cable ${x?.name??c.a?.device} ${c.a?.port} ↔ ${y?.name??c.b?.device} ${c.b?.port}: ${why}`);}
-  ids.add(c.id);b.cables.push({id:c.id,a:{device:c.a.device,port:c.a.port},b:{device:c.b.device,port:c.b.port},media:c.media,...(type?{type}:{}),...(int(c.createdAt,0,8.64e15)?{createdAt:c.createdAt}:{})});
+  ids.add(c.id);b.cables.push({id:c.id,a:{device:c.a.device,port:c.a.port},b:{device:c.b.device,port:c.b.port},media:c.media,...(type?{type}:{}),...(int(c.createdAt,0,8.64e15)?{createdAt:c.createdAt}:{}),...(int(c.lane,1,4)?{lane:c.lane}:{})});
  }
+ if(Array.isArray(j.sites)){const sites:Site[]=[],sid=new Set<string>();const num=(v:unknown)=>typeof v==='number'&&Number.isFinite(v)&&Math.abs(v)<1e7;
+  for(const x of j.sites.slice(0,200)){if(!x||typeof x.id!=='string'||!x.id||x.id.length>80||sid.has(x.id)||typeof x.name!=='string'||!SITE_KINDS.includes(x.kind)||![x.x,x.y,x.w,x.h].every(num)||x.w<=0||x.h<=0)fail(`Invalid site ${JSON.stringify(x?.name??x?.id)}.`);sid.add(x.id);
+   const zones=Array.isArray(x.zones)?x.zones.slice(0,400).filter((z:SiteZone)=>z&&typeof z.id==='string'&&typeof z.name==='string'&&[z.x,z.y,z.w,z.h].every(num)).map((z:SiteZone)=>({id:z.id.slice(0,80),name:z.name.slice(0,60),kind:z.kind,x:z.x,y:z.y,w:z.w,h:z.h,...(typeof z.floor==='number'?{floor:z.floor}:{})})):undefined;
+   const dc=x.dc&&typeof x.dc==='object'&&!Array.isArray(x.dc)&&JSON.stringify(x.dc).length<400_000?x.dc:undefined;
+   sites.push({id:x.id,name:x.name.slice(0,60),kind:x.kind,x:x.x,y:x.y,w:x.w,h:x.h,...(typeof x.color==='string'&&/^#[0-9a-f]{3,8}$/i.test(x.color)?{color:x.color}:{}),...(typeof x.address==='string'?{address:x.address.slice(0,160)}:{}),...(typeof x.notes==='string'?{notes:x.notes.slice(0,2000)}:{}),...(typeof x.floors==='number'&&x.floors>=1&&x.floors<=200?{floors:Math.round(x.floors)}:{}),...(zones?.length?{zones}:{}),...(dc?{dc}:{})});}
+  b.sites=sites;for(const d of b.devices)if(d.site&&!sid.has(d.site))delete d.site;for(const r of b.racks)if(r.site&&!sid.has(r.site))delete r.site;}
  if(j.project&&typeof j.project==='object'&&!Array.isArray(j.project)){const pr:Project={};for(const k of ['company','site','author','revision','notes','currency'] as const){const v=j.project[k];if(typeof v==='string')pr[k]=v.slice(0,k==='notes'?4000:120);}if(j.project.prices&&typeof j.project.prices==='object'){const pc:Record<string,number>={};for(const [k,v] of Object.entries(j.project.prices).slice(0,500))if(typeof v==='number'&&Number.isFinite(v)&&v>=0&&v<1e8)pc[k.slice(0,80)]=v;pr.prices=pc;}b.project=pr;}
  return b;
 }

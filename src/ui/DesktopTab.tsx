@@ -15,7 +15,7 @@ export function DesktopTab({board,device,rt,onNet,onBoard,run,onEvents}:{board:B
    <button role="tab" aria-selected={app==='cmd'} onClick={()=>setApp('cmd')}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4zM7 10l3 2-3 2M12 15h5" fill="none" stroke="currentColor" strokeWidth="1.7"/></svg>{linux?'Terminal':'Command Prompt'}</button>
    <button role="tab" aria-selected={app==='web'} onClick={()=>setApp('web')}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18" fill="none" stroke="currentColor" strokeWidth="1.7"/></svg>Web Browser</button>
   </div>
-  {app==='web'&&rt?<WebBrowser board={board} device={device} rt={rt} onEvents={onEvents}/>:app==='ip'?<IpConfig board={board} device={device} rt={rt} onNet={onNet} onBoard={onBoard} onEvents={onEvents}/>:<Prompt device={device} run={run} onBoard={onBoard} onEvents={onEvents} linux={linux}/>}
+  {app==='web'&&rt?<WebBrowser board={board} device={device} rt={rt} onEvents={onEvents}/>:app==='ip'?<IpConfig board={board} device={device} rt={rt} onNet={onNet} onBoard={onBoard} onEvents={onEvents}/>:<Prompt key={device.id} device={device} run={run} onBoard={onBoard} onEvents={onEvents} linux={linux}/>}
  </section>;
 }
 

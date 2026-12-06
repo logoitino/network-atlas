@@ -9,10 +9,12 @@ export function isReference(v:unknown):v is Reference{return typeof v==='string'
 import {panelSpec,usesPanelPorts} from './panels.ts';
 export type ApplianceKind='switch'|'router'|'server'|'patch'|'workstation'|'firewall'|'ap'|'phone'|'power';
 export type ApplianceModel='c9300-48p'|'c9200l-24p-4x'|'c9500-48y4c'|'ex4300-48p'|'cx6300m-48p'|'c8300-2n2s-4t2x'|'mx204'|'r760'|'r660'|'dl380-g11'|'fpr-1140'|'pa-3220'|'fortigate-100f'|'cch-01u'|'precision-5680'|'optiplex-7010t'|'cw9166i'|'ap-635'|'cp-8841'
+ |'c9200-48p'|'ex4400-48p'|'mx68'|'ms120-48lp'|'c9407r'
+ |'archer-ax55'|'nokia-g-010g-p'|'udm-pro'|'usw-pro-24-poe'|'u6-pro'|'c9300x-48hx'|'cx6100-48g'|'ex2300-48p'|'fs-148f-poe'|'fap-231f'|'arista-7050cx3-32s'|'arista-7280sr3-48yc8'|'nexus-9336c-fx2'
  |'wedge100s-32x'|'wedge400'|'minipack'|'minipack2'|'backpack'|'arista-7368x4'|'yosemite-v3'|'tioga-pass'|'grand-teton'|'bryce-canyon'|'orv3-power-shelf'|'orv3-bbu-shelf';
 /** How a model mounts: 21-inch Open Rack V3 only, 19-inch EIA only, or 19-inch that also fits an ORv3 bay with adapter brackets (default). */
 export type MountStandard='orv3'|'eia19'|'eia19-adapter';
-export const applianceModels:Record<ApplianceKind,{key:ApplianceModel;brand:string;model:string;u?:number;source?:string;mount?:MountStandard;meta?:boolean}[]>={
+export const applianceModels:Record<ApplianceKind,{key:ApplianceModel;brand:string;model:string;u?:number;source?:string;mount?:MountStandard;meta?:boolean;/** 'cloud' = configured from a cloud dashboard (Meraki); no local CLI. */managedBy?:'cloud'}[]>={
  switch:[
   {key:'wedge100s-32x',brand:'Meta · OCP',model:'Wedge 100S-32X · RSW/TOR · 32×100G QSFP28',u:1,meta:true,source:'https://engineering.fb.com/2016/10/18/data-center-engineering/wedge-100-more-open-and-versatile-than-ever/'},
   {key:'wedge400',brand:'Meta · OCP',model:'Wedge 400 · RSW · 32×200G QSFP56 + 16×400G QSFP-DD',u:2,meta:true,source:'https://www.opencompute.org/documents/wedge400c-ocp-specification-2-pdf'},
@@ -20,8 +22,25 @@ export const applianceModels:Record<ApplianceKind,{key:ApplianceModel;brand:stri
   {key:'minipack2',brand:'Meta · OCP',model:'Minipack2 · fabric · 8 PIM × 16×200G QSFP56',u:4,mount:'eia19',meta:true,source:'https://www.opencompute.org/documents/minipack2-generic-ocp-specification-rev1-0-pdf/'},
   {key:'backpack',brand:'Meta · OCP',model:'Backpack · modular fabric · 128×100G',u:8,mount:'eia19',meta:true,source:'https://engineering.fb.com/2016/11/08/data-center-engineering/introducing-backpack-our-second-generation-modular-open-switch/'},
   {key:'arista-7368x4',brand:'Arista',model:'7368X4 · Meta co-designed 4RU modular',u:4,mount:'eia19',meta:true,source:'https://www.arista.com/assets/data/pdf/Datasheets/7368X4-Datasheet.pdf'},
-  {key:'c9300-48p',brand:'Cisco',model:'Catalyst C9300-48P · 48×1G RJ45, optional C9300-NM-8X1 uplink module'},{key:'c9200l-24p-4x',brand:'Cisco',model:'Catalyst C9200L-24P-4X · 24×1G PoE+, 4×10G SFP+'},{key:'c9500-48y4c',brand:'Cisco',model:'Catalyst C9500-48Y4C · 48×25G SFP28, 4×100G QSFP28'},{key:'ex4300-48p',brand:'Juniper',model:'EX4300-48P · 48×1G PoE+, 4×10G SFP+ module'},{key:'cx6300m-48p',brand:'HPE Aruba',model:'CX 6300M 48G PoE · JL661A'}],
- router:[{key:'mx204',brand:'Juniper',model:'MX204 · 4×100G QSFP28, 8×10G SFP+',u:1},{key:'c8300-2n2s-4t2x',brand:'Cisco',model:'Catalyst C8300-2N2S-4T2X',source:'https://www.cisco.com/c/en/us/products/collateral/routers/catalyst-8300-series-edge-platforms/datasheet-c78-744088.html'}],
+  {key:'c9300-48p',brand:'Cisco',model:'Catalyst C9300-48P · 48×1G RJ45, optional C9300-NM-8X1 uplink module'},
+  {key:'c9200l-24p-4x',brand:'Cisco',model:'Catalyst C9200L-24P-4X · 24×1G PoE+, 4×10G SFP+'},
+  {key:'c9500-48y4c',brand:'Cisco',model:'Catalyst C9500-48Y4C · 48×25G SFP28, 4×100G QSFP28'},
+  {key:'ex4300-48p',brand:'Juniper',model:'EX4300-48P · 48×1G PoE+, 4×10G SFP+ module'},
+  {key:'cx6300m-48p',brand:'HPE Aruba',model:'CX 6300M 48G PoE · JL661A'},
+  {key:'c9200-48p',brand:'Cisco',model:'Catalyst C9200-48P · 48×1G PoE+, C9200-NM-4X, StackWise-160 (commercial)',u:1,source:'https://www.cisco.com/c/en/us/products/collateral/switches/catalyst-9200-series-switches/nb-06-cat9200-ser-data-sheet-cte-en.html'},
+  {key:'ex4400-48p',brand:'Juniper',model:'EX4400-48P · 48×1G PoE+, 2×100G rear, EM-4Y (enterprise)',u:1,source:'https://www.juniper.net/us/en/products/switches/ex-series/ex4400-multigigabit-ethernet-switch-datasheet.html'},
+  {key:'ms120-48lp',brand:'Cisco Meraki',model:'MS120-48LP · 48×GbE PoE+, 4×1G SFP (cloud-managed, SMB)',u:1,managedBy:'cloud',source:'https://documentation.meraki.com/MS/MS_Overviews_and_Datasheets/MS120_Datasheet'},
+  {key:'c9407r',brand:'Cisco',model:'Catalyst C9407R · 7-slot modular chassis (enterprise core/access)',u:10,source:'https://www.cisco.com/c/en/us/products/collateral/switches/catalyst-9400-series-switches/nb-06-cat9400-ser-data-sheet-cte-en.html'},
+  {key:'usw-pro-24-poe',brand:'Ubiquiti',model:'UniFi Switch Pro 24 PoE · 24×GbE PoE+/++, 2×10G SFP+ (SMB)',u:1,source:'https://techspecs.ui.com/unifi/switching/usw-pro-24-poe'},
+  {key:'c9300x-48hx',brand:'Cisco',model:'Catalyst C9300X-48HX · 48×mGig UPOE+, C9300X-NM-8Y (enterprise)',u:1,source:'https://www.cisco.com/c/en/us/products/collateral/switches/catalyst-9300-series-switches/nb-06-cat9300-ser-data-sheet-cte-en.html'},
+  {key:'cx6100-48g',brand:'HPE Aruba',model:'CX 6100 48G Class4 PoE 4SFP+ · JL675A (commercial)',u:1,source:'https://www.hpe.com/psnow/doc/a50002589enw'},
+  {key:'ex2300-48p',brand:'Juniper',model:'EX2300-48P · 48×1G PoE+, 4×10G SFP+ (commercial)',u:1,source:'https://www.juniper.net/us/en/products/switches/ex-series/ex2300-ethernet-switch-datasheet.html'},
+  {key:'fs-148f-poe',brand:'Fortinet',model:'FortiSwitch 148F-POE · 48×GE PoE+, 4×10GE SFP+ (commercial)',u:1,source:'https://www.fortinet.com/content/dam/fortinet/assets/data-sheets/fortiswitch-secure-access.pdf'},
+  {key:'arista-7050cx3-32s',brand:'Arista',model:'7050CX3-32S · 32×100G QSFP28 (DC leaf/spine)',u:1,source:'https://www.arista.com/assets/data/pdf/Datasheets/7050X3-Datasheet.pdf'},
+  {key:'arista-7280sr3-48yc8',brand:'Arista',model:'7280SR3-48YC8 · 48×25G + 8×100G (DC deep-buffer leaf)',u:1,source:'https://www.arista.com/assets/data/pdf/Datasheets/7280R3-Data-Sheet.pdf'},
+  {key:'nexus-9336c-fx2',brand:'Cisco',model:'Nexus N9K-C9336C-FX2 · 36×100G QSFP28 (DC spine)',u:1,source:'https://www.cisco.com/c/en/us/products/collateral/switches/nexus-9000-series-switches/datasheet-c78-742282.html'}
+ ],
+ router:[{key:'mx204',brand:'Juniper',model:'MX204 · 4×100G QSFP28, 8×10G SFP+',u:1},{key:'c8300-2n2s-4t2x',brand:'Cisco',model:'Catalyst C8300-2N2S-4T2X',source:'https://www.cisco.com/c/en/us/products/collateral/routers/catalyst-8300-series-edge-platforms/datasheet-c78-744088.html'},{key:'archer-ax55',brand:'TP-Link',model:'Archer AX55 · Wi-Fi 6 home router (1×WAN, 4×LAN GbE)',u:0,source:'https://www.tp-link.com/us/home-networking/wifi-router/archer-ax55/'},{key:'nokia-g-010g-p',brand:'Nokia',model:'G-010G-P · GPON fibre ONT (home)',u:0,source:'https://www.nokia.com/networks/fixed-networks/fiber-broadband/'},{key:'mx68',brand:'Cisco Meraki',model:'MX68 · cloud-managed security appliance (2×WAN, 10×LAN, 2 PoE+)',u:0,managedBy:'cloud',source:'https://documentation.meraki.com/MX/MX_Overviews_and_Specifications/MX67_and_MX68_Datasheet'},{key:'udm-pro',brand:'Ubiquiti',model:'UniFi Dream Machine Pro · SMB gateway (8×GbE, 2×10G SFP+)',u:1,source:'https://techspecs.ui.com/unifi/cloud-gateways/udm-pro'}],
  server:[
   {key:'yosemite-v3',brand:'Meta · OCP',model:'Yosemite V3 · 4 × Delta Lake 1S multi-host sled',u:4,mount:'orv3',meta:true,source:'https://www.opencompute.org/documents/ocp-yosemite-v3-platform-design-specification-1v16-pdf/'},
   {key:'tioga-pass',brand:'Meta · OCP',model:'Tioga Pass · 2S compute',u:2,mount:'orv3',meta:true,source:'https://www.opencompute.org/documents/facebook-2s-server-tioga-pass-specification/'},
@@ -31,7 +50,7 @@ export const applianceModels:Record<ApplianceKind,{key:ApplianceModel;brand:stri
  firewall:[{key:'fpr-1140',brand:'Cisco',model:'Secure Firewall FPR-1140'},{key:'pa-3220',brand:'Palo Alto Networks',model:'PA-3220'},{key:'fortigate-100f',brand:'Fortinet',model:'FortiGate 100F'}],
  patch:[{key:'cch-01u',brand:'Corning',model:'LANscape CCH-01U 24-LC'}],
  workstation:[{key:'precision-5680',brand:'Dell',model:'Precision 5680 Workstation'},{key:'optiplex-7010t',brand:'Dell',model:'OptiPlex 7010 Tower'}],
- ap:[{key:'cw9166i',brand:'Cisco',model:'Catalyst CW9166I Wi-Fi 6E AP'},{key:'ap-635',brand:'HPE Aruba',model:'AP-635 Wi-Fi 6E AP'}],
+ ap:[{key:'cw9166i',brand:'Cisco',model:'Catalyst CW9166I Wi-Fi 6E AP'},{key:'ap-635',brand:'HPE Aruba',model:'AP-635 Wi-Fi 6E AP'},{key:'u6-pro',brand:'Ubiquiti',model:'UniFi U6 Pro Wi-Fi 6 AP',source:'https://techspecs.ui.com/unifi/wifi/u6-pro'},{key:'fap-231f',brand:'Fortinet',model:'FortiAP 231F Wi-Fi 6 AP',source:'https://www.fortinet.com/content/dam/fortinet/assets/data-sheets/fortiap-series.pdf'}],
  phone:[{key:'cp-8841',brand:'Cisco',model:'IP Phone 8841'}],
  power:[
   {key:'orv3-power-shelf',brand:'OCP',model:'Open Rack V3 power shelf (48 V)',u:1,mount:'orv3',meta:true,source:'https://www.opencompute.org/wiki/Open_Rack/SpecsAndDesigns'},
@@ -182,4 +201,15 @@ export function internalAssemblies(kind:ApplianceKind):InternalPartInfo[]{
   {id:'Vapor Chamber',label:'CPU/GPU Die & Dual-Fan Copper Vapor Chamber',role:'Transfers heat from processor package to side fin stacks.'},
   {id:'Memory & NVMe',label:'DDR5 SO-DIMMs, M.2 2280 NVMe & Battery Pack',role:'Field-replaceable memory, solid-state storage, and 86 Wh Li-ion cell array.'},
  ];
+}
+
+/** Sub-interface name of one breakout leg on a head port, in the platform's own naming
+    (NX-OS Ethernet1/49/2, EOS Ethernet29/2, FBOSS eth1/29/2, Junos et-0/0/48:1, IOS-XE HundredGigE1/0/49/2 — IOS-XE form simplified). */
+export function breakoutPortName(d:{kind:ApplianceKind;reference?:Reference;modelKey?:ApplianceModel},port:string,lane:number):string{
+ const full=realPortName(d,port).split(' · ')[0];
+ if(/^eth\d+\/\d+\/\d+$/.test(full))return full.replace(/\/\d+$/,`/${lane}`);          // FBOSS eth1/29/1
+ if(/^Ethernet\d+\/\d+$/.test(full)&&/arista/i.test(deviceModelLabel(d)))return full.replace(/\/\d+$/,`/${lane}`); // EOS Ethernet29/1
+ if(/^Ethernet\d+\/\d+\/1$/.test(full))return full.replace(/\/1$/,`/${lane}`);
+ if(/^(et|xe)-\d+\/\d+\/\d+$/.test(full))return `${full.replace(/^et-/,'xe-')}:${lane-1}`;
+ return `${full}/${lane}`;
 }

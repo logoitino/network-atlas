@@ -1,7 +1,7 @@
 import {at,portMedium,cableLabel,cableTypeProblem,cableTypesForPair,carrier,CABLE_TYPES,medium,path,ports,type Board,type CableType,type Device,type Endpoint,type PortProfile} from './board.ts';
 import {deviceOnline,hasDualPsu,linkDetail,portOptic,psuPair,type OpticKind} from './hardware.ts';
 import {physicalPortForSlot,portSupportsSfp28Dac} from './physicalPorts.ts';
-import {cageClass,opticChoicesFor} from './cabling.ts';
+import {BREAKOUT,breakoutHead,cageClass,isBreakout,nextBreakoutLane,opticChoicesFor} from './cabling.ts';
 import {QSFP_ONLY_CABLES,QSFP_OPTICS,CAGE_RATE} from './optics.ts';
 import {realPortName} from './references.ts';
 import {portProfile} from './switching.ts';
@@ -33,18 +33,30 @@ export const cliPort=(d:Device,p:string)=>{const j=jackFor(d,p)?.label;const n=j
 const prompt=(d:Device)=>d.kind==='switch'||d.kind==='router'||d.kind==='firewall';
 
 /* ---------------- cable tray rules ---------------- */
-export const TRAY:CableType[]=['cat6-ethernet','cat6a-ethernet','om4-lc-lc','os2-lc-lc','sfp28-dac','qsfp28-dac','qsfp56-dac','qsfpdd-dac','qsfp28-aoc','mpo12-om4','mpo12-os2'];
+export const TRAY:CableType[]=['cat6-ethernet','cat6a-ethernet','om4-lc-lc','os2-lc-lc','sfp28-dac','qsfp28-dac','qsfp56-dac','qsfpdd-dac','qsfp28-aoc','mpo12-om4','mpo12-os2','qsfp28-4x25g-dac','qsfpdd-2x100g-dac','stack-cable'];
 /** `optic` is the module to seat (undefined = keep what is there); `choices` are every QSFP optic that fits, preferred first. */
 export type Accept={ok:boolean;reason:string;optic?:OpticKind;choices?:OpticKind[]};
 /** Can one end of this cable type plug into this port? Seats the transceiver a real tech would insert. */
 export function acceptsCable(b:Board,e:Endpoint,type:CableType):Accept{
  const d=at(b,e.device);if(!d||!ports(d).includes(e.port))return {ok:false,reason:'Unknown port.'};
  const name=`${d.name} ${realPortName(d,e.port)}`;
+ const p=physicalPortForSlot(d,e.port),conn=p?.connector,cls0=cageClass(d,e.port),bo=BREAKOUT[type];
+ // Breakout: a head port takes one cable per leg; a leg port takes one cable.
+ if(bo){
+  const on=b.cables.filter(c=>(c.a.device===e.device&&c.a.port===e.port)||(c.b.device===e.device&&c.b.port===e.port));
+  const isHead=Boolean(cls0&&bo.head.includes(cls0)),isLeg=Boolean((cls0??conn)&&bo.leg.includes((cls0??conn)!));
+  if(!isHead&&!isLeg)return {ok:false,reason:`${CABLE_TYPES[type].label} plugs into a ${bo.head.join('/')} head port or a ${bo.leg.join('/')} leg port; ${name} is ${conn??'not a cage'}.`};
+  if(on.length&&!(isHead&&on.every(c=>c.type===type)&&on.length<bo.legs))return {ok:false,reason:`${name} already has a cable.`};
+  const want:OpticKind=isHead?(cls0==='QSFP-DD'?'DAC400':'DAC100'):cls0==='QSFP28'||cls0==='QSFP56'?'DAC100':'DAC';
+  return {ok:true,reason:'',optic:portOptic(d,e.port)===want?undefined:want};
+ }
  if(cableAt(b,e))return {ok:false,reason:`${name} already has a cable.`};
- const p=physicalPortForSlot(d,e.port),conn=p?.connector;
+ if(type==='stack-cable')return conn==='STACK'?{ok:true,reason:''}:{ok:false,reason:`A stacking cable plugs only into a dedicated rear stack port; ${name} is ${conn??'a different port'}.`};
+ if(conn==='STACK')return {ok:false,reason:`${name} is a dedicated stack port: use a stacking cable.`};
  if(type==='cat6-ethernet'||type==='cat6a-ethernet'){
   if(portMedium(d,e.port)==='copper'&&conn==='RJ45')return {ok:true,reason:''};
-  if(conn==='management')return {ok:false,reason:`${name} is a dedicated management jack, not a lab data port.`};
+  // A management jack that is a simulated slot (server BMC/iDRAC/iLO NIC) is a real RJ-45 1G port: cable it to the OOB switch.
+  if(conn==='management')return {ok:true,reason:''};
   return {ok:false,reason:`${CABLE_TYPES[type].label} needs an RJ-45 jack; ${name} is ${conn==='LC'?'an LC fiber adapter':`a${conn==='SFP28'||conn==='SFP'||conn==='SFP+'?'n':''} ${conn??'different'} cage`}.`};
  }
  if(portMedium(d,e.port)!=='fiber')return {ok:false,reason:`${name} is a copper RJ-45 jack. ${CABLE_TYPES[type].label} plugs into transceiver cages or LC adapters.`};
@@ -89,7 +101,8 @@ export function plugCable(b:Board,a:Endpoint,z:Endpoint,type:CableType):{board?:
  }
  const why=cableTypeProblem(next,a,z,type);
  if(why)return {reason:why,seated:[]};
- return {board:{...next,cables:[...next.cables,{id:crypto.randomUUID(),a,b:z,media:CABLE_TYPES[type].media,type,createdAt:Date.now()}]},reason:'',seated};
+ const head=isBreakout(type)?breakoutHead(next,{a,b:z,type}):undefined,lane=head?nextBreakoutLane(next,head,type):undefined;
+ return {board:{...next,cables:[...next.cables,{id:crypto.randomUUID(),a,b:z,media:CABLE_TYPES[type].media,type,createdAt:Date.now(),...(lane?{lane}:{})}]},reason:'',seated};
 }
 /** Automatic cabling between two devices, like a tech with a full tray: picks the best free port pair and cable
     (DAC inside one rack, fiber between racks, copper for RJ-45) and seats/swaps the optic or DAC plug at BOTH ends

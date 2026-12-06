@@ -7,7 +7,7 @@ import {jackFor} from '../panels.ts';
 import type {NetConfig,SimEvent} from '../net/types.ts';
 import {hash} from '../portTelemetry.ts';
 
-export type Flavor='ios'|'nxos'|'eos'|'junos'|'fboss'|'aruba'|'host';
+export type Flavor='ios'|'nxos'|'eos'|'junos'|'fboss'|'aruba'|'fortios'|'panos'|'ap'|'unifi'|'webui'|'none'|'host';
 
 /** Extra persisted fields the CLI keeps on Device.net beyond the shared contract (sanitizeNet keeps unknown keys). */
 export type NetExt=NetConfig&{
@@ -33,6 +33,13 @@ export function flavorOf(d:Device):Flavor{
  if(r.startsWith('nexus')||/^(n9k|nexus)/.test(m))return 'nxos';
  if(r.startsWith('qfx')||/^(ex|qfx|mx|srx)\d/.test(m))return 'junos';
  if(/7368|arista|^dcs-/.test(m))return 'eos';
+ if(/^cx-?\d/.test(m)||r.startsWith('cx-'))return 'aruba';
+ if(/^(fortigate|fg-|fs-\d)/.test(m))return 'fortios';
+ if(/^pa-\d/.test(m))return 'panos';
+ if(/^(udm|usw|uxg|usg)/.test(m))return 'unifi';
+ if(d.kind==='ap')return 'ap';
+ if(/^(archer|deco)/.test(m))return 'webui';
+ if(/^nokia-g|ont/.test(m))return 'none';
  if(d.kind==='switch'||d.kind==='router'||d.kind==='firewall')return 'ios';
  return 'host';
 }
@@ -49,7 +56,7 @@ export const cliName=(d:Device,p:string):string=>{
  if(/\s/.test(n)){
 
   const i=Math.max(0,ports(d).indexOf(p));
-  return d.kind==='workstation'?'Ethernet':d.kind==='ap'||d.kind==='phone'?'GigabitEthernet0':d.kind==='firewall'?`Ethernet1/${i+1}`:`Ethernet${i}`;
+  return d.kind==='workstation'?'Ethernet':d.kind==='phone'?(p==='Cu2'?'GigabitEthernet1':'GigabitEthernet0'):d.kind==='ap'?'GigabitEthernet0':d.kind==='firewall'?`Ethernet1/${i+1}`:`Ethernet${i}`;
  }
  return n.replace('TenGigabitEthernet','Te').replace(/^TenGi(?=\d)/,'Te').replace('GigabitEthernet','Gi').replace('TwentyFiveGigE','Twe').replace('HundredGigE','Hu');
 };

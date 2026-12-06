@@ -1,4 +1,6 @@
 /* Cisco IOS-XE / NX-OS / Arista EOS command line (Packet Tracer-style behaviour). */
+import {fortiosConfig,panosConfig} from './firewall.ts';
+import {arubaRunning} from './aruba.ts';
 import {medium,ports,type Board,type Device,type PortProfile} from '../board.ts';
 import {portOptic,portTransceiverLabel,linkDetail,type OpticKind} from '../hardware.ts';
 import {cableLabel,cableMaterial} from '../board.ts';
@@ -17,7 +19,7 @@ import {etherChannels,ospfInterfaces,ospfDatabase as ospfDb,bgpNeighbors} from '
 import {typeCol} from './show.ts';
 
 export type CliMode='user'|'exec'|'config'|'if'|'if-range'|'subif'|'svi'|'loop'|'po'|'acl'|'vlan'|'router'|'bgp'|'bgpnbr'|'dhcp'|'line';
-export type CliSession={mode:CliMode;port:string;ports?:string[];sub?:string;vlan?:number;vlans?:number[];pool?:string;line?:'con'|'vty';history?:string[];confirm?:'reload'|'password'|'rsa';tries?:number;nbr?:string;setup?:{step:number;vals:Record<string,string>};remote?:RemoteHop[];pending?:PendingLogin;acl?:string;aclKind?:'standard'|'extended';candidate?:string[]};
+export type CliSession={mode:CliMode;port:string;fos?:{sec:string;edit?:string}[];hsrp?:string;ports?:string[];sub?:string;vlan?:number;vlans?:number[];pool?:string;line?:'con'|'vty';history?:string[];confirm?:'reload'|'password'|'rsa';tries?:number;nbr?:string;setup?:{step:number;vals:Record<string,string>};remote?:RemoteHop[];pending?:PendingLogin;acl?:string;aclKind?:'standard'|'extended';candidate?:string[]};
 /** One hop of a nested ssh/telnet session: the device we are logged into and its console session. */
 export type RemoteHop={deviceId:string;name:string;proto:'ssh'|'telnet';session:CliSession;dev:Device};
 export type PendingLogin={proto:'ssh'|'telnet';target:string;targetId:string;user?:string;stage:'user'|'pass';tries:number};
@@ -80,6 +82,7 @@ export function prompt(d:Device,s:CliSession):string{
 
 // ------------------------------------------------------------------ running-config
 export function runningConfig(d:Device):string{
+ {const f=flavorOf(d);if(f==='fortios')return fortiosConfig(d);if(f==='panos')return panosConfig(d);if(f==='aruba')return arubaRunning(d);}
  const n=extOf(d),f=flavorOf(d),L:string[]=[];
  const intro=f==='nxos'?['!Command: show running-config',`!Running configuration last done at: ${new Date().toUTCString()}`,'','version 10.3(3) Bios:version 05.47',`hostname ${hostLabel(d)}`,...(n.features??[]).map(x=>`feature ${x}`),'']:f==='eos'?['! Command: show running-config',`! device: ${hostLabel(d)} (${deviceModelLabel(d)}, EOS-4.31.2F)`,'!',`hostname ${hostLabel(d)}`,'!']:['Building configuration...','','Current configuration : ####','!','version 17.9','service timestamps debug datetime msec','service timestamps log datetime msec',n.servicePwEnc?'service password-encryption':'no service password-encryption','!',`hostname ${hostLabel(d)}`,'!'];
  L.push(...intro);
@@ -103,7 +106,7 @@ export function runningConfig(d:Device):string{
   if(c.description)L.push(` description ${c.description}`);
   if(isSw(d)&&!c.routed){
    if(f==='nxos')L.push(' switchport');
-   if(pf?.mode==='access'){if(pf.vlan!==1)L.push(` switchport access vlan ${pf.vlan}`);L.push(' switchport mode access');}
+   if(pf?.mode==='access'){if(pf.vlan!==1)L.push(` switchport access vlan ${pf.vlan}`);L.push(' switchport mode access');if(c.voiceVlan)L.push(` switchport voice vlan ${c.voiceVlan}`);}
    if(pf?.mode==='trunk'){if(c.nativeVlan&&c.nativeVlan!==1)L.push(` switchport trunk native vlan ${c.nativeVlan}`);L.push(` switchport trunk allowed vlan ${S.compressVlans(pf.allowed)}`,' switchport mode trunk');}
   }else if(isSw(d))L.push(' no switchport');
   if(c.ip)L.push(f==='nxos'||f==='eos'?` ip address ${c.ip}/${mask2len(c.mask!)}`:` ip address ${c.ip} ${c.mask}`);else if(!isSw(d)||c.routed)L.push(' no ip address');
@@ -176,7 +179,7 @@ function addShow(G:G,priv:boolean){
  sh('interfaces <IF>',(c,a)=>showIf(c,a[0]));sh('interfaces <IF> status',(c,a)=>isSw(c.d)?S.showIntStatus(c.b,c.d).split('\n').filter((l,i)=>i<2||l.startsWith(cliName(c.d,a[0])+' ')).join('\n'):caretFor(c,c.raw.lastIndexOf('status')));
  sh('interfaces loopback <N>',(c,a)=>loShow(c,a[0]));sh('interfaces <WORD>',(c,a)=>{const m=a[0].match(/^(?:lo|loopback)(\d+)$/i);return m?loShow(c,m[1]):caretFor(c,c.raw.toLowerCase().indexOf(a[0].toLowerCase()));});sh('interfaces',c=>ports(c.d).map(p=>showIf(c,p)).join('\n'));
  sh('interfaces <IF> transceiver',(c,a)=>dom(c,a[0]));sh('interfaces <IF> transceiver detail',(c,a)=>dom(c,a[0]));
- sh('interfaces <IF> switchport',(c,a)=>{const pr=portProfile(c.d,a[0]);return [`Name: ${cliName(c.d,a[0])}`,`Switchport: ${needSwitchport(c,a[0])?'Disabled':'Enabled'}`,`Administrative Mode: ${pr.mode==='trunk'?'trunk':'static access'}`,`Operational Mode: ${pr.mode==='trunk'?'trunk':'static access'}`,'Administrative Trunking Encapsulation: dot1q',`Access Mode VLAN: ${pr.mode==='access'?`${pr.vlan} (${S.vlanName(c.d,pr.vlan)})`:'1 (default)'}`,`Trunking Native Mode VLAN: ${extOf(c.d).ifaces?.[a[0]]?.nativeVlan??1} (default)`,`Trunking VLANs Enabled: ${pr.mode==='trunk'?S.compressVlans(pr.allowed):'ALL'}`].join('\n');});
+ sh('interfaces <IF> switchport',(c,a)=>{const pr=portProfile(c.d,a[0]);return [`Name: ${cliName(c.d,a[0])}`,`Switchport: ${needSwitchport(c,a[0])?'Disabled':'Enabled'}`,`Administrative Mode: ${pr.mode==='trunk'?'trunk':'static access'}`,`Operational Mode: ${pr.mode==='trunk'?'trunk':'static access'}`,'Administrative Trunking Encapsulation: dot1q',`Access Mode VLAN: ${pr.mode==='access'?`${pr.vlan} (${S.vlanName(c.d,pr.vlan)})`:'1 (default)'}`,`Trunking Native Mode VLAN: ${extOf(c.d).ifaces?.[a[0]]?.nativeVlan??1} (default)`,`Voice VLAN: ${extOf(c.d).ifaces?.[a[0]]?.voiceVlan?`${extOf(c.d).ifaces![a[0]].voiceVlan} (${S.vlanName(c.d,extOf(c.d).ifaces![a[0]].voiceVlan!)})`:'none'}`,`Trunking VLANs Enabled: ${pr.mode==='trunk'?S.compressVlans(pr.allowed):'ALL'}`].join('\n');});
  sh('spanning-tree',c=>S.showSpanningTree(c.b,c.d,c.rt));sh('spanning-tree vlan <VLAN>',(c,a)=>S.showSpanningTree(c.b,c.d,c.rt,Number(a[0])));
  sh('ip ospf neighbor',c=>ospfNb(c));
  sh('ip ospf',c=>{const o=extOf(c.d).ospf;return o?` Routing Process "ospf ${o.pid}" with ID ${o.routerId??highestIp(c.d)??'0.0.0.0'}\n Start time: 00:00:12.345, Time elapsed: 1d02h\n Supports only single TOS(TOS0) routes\n Number of areas in this router is ${new Set(o.networks.map(x=>x.area)).size}. ${new Set(o.networks.map(x=>x.area)).size} normal 0 stub 0 nssa`:'%OSPF: No router process is configured';});
@@ -278,6 +281,7 @@ ifG.add('no switchport',c=>!isSw(c.d)?ok(caretFor(c,3)):edit(c,n=>{for(const p o
 ifG.add('switchport mode access',c=>setProfiles(c,cur=>({mode:'access',vlan:cur.mode==='access'?cur.vlan:1})));
 ifG.add('switchport mode trunk',c=>setProfiles(c,cur=>({mode:'trunk',allowed:cur.mode==='trunk'?cur.allowed:Array.from({length:4094},(_,i)=>i+1)})));
 ifG.add('no switchport mode',c=>setProfiles(c,cur=>({mode:'access',vlan:cur.mode==='access'?cur.vlan:1})));
+ifG.add('switchport voice vlan <VLAN>',(c,a)=>edit(c,n=>{const v=Number(a[0]);ensureVlan(n,v);for(const p of targets(c))ifx(n,p).voiceVlan=v;})).add('no switchport voice vlan',c=>edit(c,n=>{for(const p of targets(c))delete ifx(n,p).voiceVlan;}));
 ifG.add('switchport access vlan <VLAN>',(c,a)=>{const v=Number(a[0]);let created=false;const r=setProfiles(c,()=>({mode:'access',vlan:v}));if(!r.board)return r;const d2=at(r.board,c.d.id)!;const n=cloneNet(d2);created=ensureVlan(n,v);return {board:patchDevice(r.board,c.d.id,{net:n}),output:created&&c.f==='ios'?`% Access VLAN does not exist. Creating vlan ${v}`:''};});
 ifG.add('no switchport access vlan',c=>setProfiles(c,()=>({mode:'access',vlan:1})));
 const trunkSet=(c:Ctx,fn:(cur:number[])=>number[])=>setProfiles(c,cur=>({mode:'trunk',allowed:fn(cur.mode==='trunk'?cur.allowed:Array.from({length:4094},(_,i)=>i+1))}));
@@ -795,5 +799,14 @@ export function hsrpState(b:Board,d:Device):{iface:string;group:string;vip:strin
 }
 const portStatUp=(b:Board,x:Device,p:string)=>portStat(b,x,p).state==='up';
 const deviceUp=(x:Device)=>x.power!==false;
-execG.add('show standby brief',c=>{const rows=hsrpState(c.b,c.d);return ok(['                     P indicates configured to preempt.','                     |','Interface   Grp  Pri P State   Active          Standby         Virtual IP',...rows.map(r=>`${S.ifDisplay(c.d,r.iface,false).padEnd(11)} ${r.group.padStart(3)}  ${String(r.priority).padStart(3)} ${r.preempt?'P':' '} ${r.state.padEnd(7)} ${r.active.padEnd(15)} ${r.standby.padEnd(15)} ${r.vip}`)].join('\n'));});
+execG.add('show standby brief',c=>{const rows=hsrpState(c.b,c.d);return ok(['                     P indicates configured to preempt.','                     |','Interface   Grp  Pri P State   Active          Standby         Virtual IP',...rows.map(r=>`${S.ifDisplay(c.d,r.iface,false).replace(/^Vlan/,'Vl').padEnd(11)} ${r.group.padStart(3)}  ${String(r.priority).padStart(3)} ${r.preempt?'P':' '} ${r.state.padEnd(7)} ${r.active.padEnd(15)} ${r.standby.padEnd(15)} ${r.vip}`)].join('\n'));});
 execG.add('show standby',c=>ok(hsrpState(c.b,c.d).map(r=>`${S.ifDisplay(c.d,r.iface)} - Group ${r.group}\n  State is ${r.state}\n  Virtual IP address is ${r.vip}\n  Active virtual MAC address is 0000.0c07.ac${Number(r.group).toString(16).padStart(2,'0')}\n  Preemption ${r.preempt?'enabled':'disabled'}\n  Active router is ${r.active}\n  Standby router is ${r.standby}\n  Priority ${r.priority} (${r.priority===100?'default 100':'configured '+r.priority})`).join('\n')));
+
+// ---- NX-OS / EOS management syntax
+confG.add('username <WORD> password <WORD> role <WORD>',(c,a)=>userAdd(c,a[0],/admin/.test(a[2])?15:1,'secret',a[1])).add('username <WORD> password <N> <WORD> role <WORD>',(c,a)=>userAdd(c,a[0],/admin/.test(a[3])?15:1,'secret',a[2]));
+confG.add('ssh key rsa <N>',(c,a)=>{const bits=Number(a[0]);if(bits<1024||bits>4096)return ok(caretFor(c,c.raw.indexOf(a[0])));return edit(c,n=>{n.rsaKeyBits=bits;n.services??={};n.services.ssh={enabled:true,version:2};});});
+confG.add('logging server <A.B.C.D>',(c,a)=>svc(c,sv=>{const x=sys(sv);x.hosts=[...new Set([...(x.hosts??[]),a[0]])];})).add('logging server <A.B.C.D> <N>',(c,a)=>svc(c,sv=>{const x=sys(sv);x.hosts=[...new Set([...(x.hosts??[]),a[0]])];x.level=Number(a[1]);}));
+for(const g2 of ['network-operator','network-admin'])confG.add(`snmp-server community <WORD> group ${g2}`,(c,a)=>comm(c,a[0],g2==='network-admin'?'rw':'ro'));
+confG.add('ntp server <A.B.C.D> use-vrf <WORD>',(c,a)=>svc(c,sv=>{const x=ntp(sv);x.servers=[...new Set([...(x.servers??[]),a[0]])];}));
+confG.add('management ssh',c=>{if(c.f!=='eos')return ok(caretFor(c,0));const r=svc(c,sv=>{sv.ssh={enabled:true,version:2};});return {...r,session:{mode:'line',port:'',line:'vty',history:c.s.history}};});
+lineG.add('no shutdown',()=>ok()).add('idle-timeout <N>',()=>ok());

@@ -40,12 +40,13 @@ test('panel sockets follow the 2D jack layout on the right face; rack height fol
   try{
    const rearIO=/^rear/i.test(spec.view);
    for(const [slot,s] of appliance.sockets){
-    const jack=spec.jacks.find(j=>j.slot===slot)!;
-    if(spec.shape==='rack'||spec.shape==='tower')assert.equal(s.side,rearIO?'rear':'front',`${tag(d)} ${slot}`);
+    const jack=[...spec.jacks,...(spec.rearJacks??[])].find(j=>j.slot===slot)!;
+    const onRear=Boolean(spec.rearJacks?.some(j=>j.slot===slot));
+    if(spec.shape==='rack'||spec.shape==='tower')assert.equal(s.side,onRear?'rear':rearIO?'rear':'front',`${tag(d)} ${slot}`);
     if(spec.shape==='ap'||spec.shape==='disk')assert.equal(s.side,'front');
     if(spec.shape==='phone')assert.equal(s.side,'rear');
     // Horizontal order matches the panel; a rear face is seen mirrored from the front of the chassis.
-    const others=spec.jacks.filter(j=>j.slot&&j.slot!==slot&&Math.abs((j.x+j.w/2)-(jack.x+jack.w/2))>1);
+    const others=(onRear?spec.rearJacks??[]:spec.jacks).filter(j=>j.slot&&j.slot!==slot&&Math.abs((j.x+j.w/2)-(jack.x+jack.w/2))>1);
     for(const o of others){
      const a=worldSocket(s).point.x,bx=worldSocket(appliance.sockets.get(o.slot!)!).point.x;
      const mirror=s.side==='rear'&&spec.shape!=='phone'?-1:1;
@@ -56,7 +57,7 @@ test('panel sockets follow the 2D jack layout on the right face; rack height fol
     const chassis=appliance.mesh.getObjectByName('chassis') as T.Mesh;
     const size=new T.Box3().setFromObject(chassis).getSize(new T.Vector3());
     const orv3=spec.rackStandard==='orv3';
-    assert.ok(Math.abs(size.y-(deviceUnits(d)*(orv3?ORV3_UNIT_3D:.09)-.008))<1e-6,`${tag(d)} height`);
+    assert.ok(Math.abs(size.y-((deviceUnits(d)||spec.h/44)*(orv3?ORV3_UNIT_3D:.09)-.008))<1e-6,`${tag(d)} height`);
     assert.ok(Math.abs(size.x-1.08*spec.w/RACK_FACE_W)<1e-6,`${tag(d)} width`);
     const front=new T.Box3().setFromObject(chassis).max.z;
     assert.ok(Math.abs(front-.505)<1e-6,'rack gear mounts flush at the front rails');

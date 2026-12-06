@@ -8,6 +8,9 @@ import {cliName,flavorOf} from './cli/common.ts';
 import {runIos,completeIos,prompt as iosPrompt,type CliSession,type CliResult} from './cli/ios.ts';
 import {runJunos,junosPrompt,completeJunos} from './cli/junos.ts';
 import {runFboss,fbossPrompt} from './cli/fboss.ts';
+import {runFortios,fosPrompt,runPanos,panosPrompt} from './cli/firewall.ts';
+import {runAruba,arubaPrompt} from './cli/aruba.ts';
+import {runAppliance,appliancePrompt,hasCli,cliAccess} from './cli/appliance.ts';
 import {bootLog,needsSetup,runSetup,type SetupState} from './cli/boot.ts';
 import {startRemote,continueLogin,closesHop,closeVty,sourceIp} from './cli/remote.ts';
 import {runHostCommand,hostPrompt} from './hostShell.ts';
@@ -17,12 +20,12 @@ import {coachTip,setCliTips,cliTipsOn,explainCommand,nextCommands,type NextCmd} 
 export {completions,cliContextHelp,highlightCli,configDiff,unsavedChanges,currentConfig,type Completion,type Seg,type DiffLine} from './cli/assist.ts';
 export {setCliTips,cliTipsOn,explainCommand,nextCommands,type NextCmd};
 
-export {cliName};
+export {cliName,hasCli,cliAccess};
 export type {CliSession,CliMode,CliResult} from './cli/ios.ts';
 /** Privileged EXEC (`Hostname#`) so UI command batches run without `enable`. */
 export const initialCli:CliSession={mode:'exec',port:''};
 /** Where an interactive console starts: IOS/EOS user EXEC (`Switch>`) like Packet Tracer; NX-OS, Junos and FBOSS log in privileged. */
-export const consoleStartCli=(d:Device):CliSession=>{const f=flavorOf(d);if(needsSetup(d))return {mode:'user',port:'',setup:{step:0,vals:{}}};return f==='ios'||f==='eos'||f==='host'?{mode:'user',port:''}:initialCli;};
+export const consoleStartCli=(d:Device):CliSession=>{const f=flavorOf(d);if(needsSetup(d))return {mode:'user',port:'',setup:{step:0,vals:{}}};return f==='ios'||f==='eos'||f==='host'?{mode:'user',port:''}:f==='ap'&&/^cw|^c9\d|aironet/.test(String(d.modelKey??''))?{mode:'user',port:''}:initialCli;};
 
 export function deleteDevice(b:Board,deviceId:string):{board:Board;removed?:Device;message:string}{
  const target=at(b,deviceId);
@@ -55,13 +58,17 @@ export function cliPrompt(d:Device,s:CliSession):string{
  const f=flavorOf(d);
  if(f==='junos')return junosPrompt(d,s);
  if(f==='fboss')return fbossPrompt(d,s);
+ if(f==='fortios')return fosPrompt(d,s);
+ if(f==='panos')return panosPrompt(d,s);
+ if(f==='aruba')return arubaPrompt(d,s);
+ if(f==='ap'||f==='unifi'||f==='webui'||f==='none')return appliancePrompt(d,s);
  return iosPrompt(d,s);
 }
 
 export function autocompleteCli(d:Device,s:CliSession,raw:string):string{
  const hop=s.remote?.at(-1);if(hop)return autocompleteCli(hop.dev,hop.session,raw);
  const f=flavorOf(d);
- if(f==='fboss')return raw;
+ if(f==='fboss'||f==='fortios'||f==='panos'||f==='ap'||f==='unifi'||f==='webui'||f==='none'||f==='aruba')return raw;
  if(f==='junos')return completeJunos(d,s,raw);
  return completeIos(d,s,raw);
 }
@@ -105,11 +112,11 @@ export function runLiveCli(b:Board,deviceId:string,session:CliSession,raw:string
   const nd=at(r.board,td.id)??td;
   return {...r,session:{...session,remote:[...session.remote!.slice(0,-1),{...hop,name:hostLabel(nd),dev:nd,session:r.session}]}};
  }
- const inExec=f==='junos'||f==='fboss'||session.mode==='user'||session.mode==='exec';
+ const inExec=f==='junos'||f==='fboss'||f==='fortios'||session.mode==='user'||session.mode==='exec';
  const rc=inExec?remoteCmd(raw):undefined;
  if(rc&&f==='ios'&&rc.proto==='ssh'&&!/-l\s/.test(raw)&&!rc.user)return {board:b,session,output:'% No user specified nor available for SSH client'};
  if(rc){const st=startRemote(b,d,session,rc.proto,rc.target,rc.user,rt);return {board:st.board??b,session:st.session,output:st.output};}
- const res=f==='junos'?runJunos(b,d,session,raw,rt):f==='fboss'?runFboss(b,d,session,raw,rt):runIos(b,d,session,raw,rt);
+ const res=f==='junos'?runJunos(b,d,session,raw,rt):f==='fboss'?runFboss(b,d,session,raw,rt):f==='fortios'?runFortios(b,d,session,raw,rt):f==='panos'?runPanos(b,d,session,raw,rt):f==='aruba'?runAruba(b,d,session,raw,rt):f==='ap'||f==='unifi'||f==='webui'||f==='none'?runAppliance(b,d,session,raw,rt):runIos(b,d,session,raw,rt);
  const tip=coachTip(d,session,raw,res.output);
  return tip?{...res,output:`${res.output}\n${tip}`}:res;
 }

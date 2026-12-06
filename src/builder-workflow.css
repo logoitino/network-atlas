@@ -1016,3 +1016,6 @@ button{transition:background-color .12s,border-color .12s,color .12s,box-shadow 
 .eq-list li>div{display:flex;gap:8px;align-items:baseline}.eq-role{font-size:11px;color:#5b6d76}.eq-list p{margin:3px 0 0;font-size:11.5px;line-height:1.4}.eq-alt{color:#5b6d76}
 .pl-equip h6{margin:6px 0 2px;font-size:10.5px;text-transform:uppercase;color:#5b6d76}
 .cap-inline{padding:6px 10px;font-size:11.5px;background:#fff8e6;border-bottom:1px solid #f0dfae;color:#5c4300;line-height:1.4}.cap-inline button{min-height:20px!important;padding:0 6px!important;margin-left:6px;font-size:11px;background:none!important;border:0!important;color:#1d4fa8!important;text-decoration:underline}
+/* labels and device bodies win over cable hit areas */
+.builder-diagram .cable-hit{stroke-width:9}
+.builder-diagram .dev-name,.builder-diagram .role-badge{pointer-events:auto}

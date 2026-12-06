@@ -8,6 +8,7 @@ import {isMask,ip2n,n2ip,serverIfName,cliName,hostLabel,mask2len,bcastOf,netOf,i
 import {neighbors} from './cli/show.ts';
 import {portTraffic} from './net/trafficStore.ts';
 import {cliTipsOn} from './cli/coach.ts';
+import {wifiAssociations} from './net/topology.ts';
 
 export type HostOs='windows'|'linux'|'appliance';
 export function hostOs(d:Device):HostOs{
@@ -47,7 +48,7 @@ function windows(b:Board,rt:NetRuntime,d:Device,raw:string,out:(o:string,b?:Boar
  const block=(all:boolean,bb=b,released=false)=>{const a=addr(bb,d,rt),n=extOf(at(bb,d.id)!);const L=['','Windows IP Configuration',''];
   if(all)L.push(`   Host Name . . . . . . . . . . . . : ${hostLabel(d)}`,'   Primary Dns Suffix  . . . . . . . : ','   Node Type . . . . . . . . . . . . : Hybrid','   IP Routing Enabled. . . . . . . . : No','   WINS Proxy Enabled. . . . . . . . : No','');
   L.push('','Ethernet adapter Ethernet:','');
-  if(!up){L.push('   Media State . . . . . . . . . . . : Media disconnected','   Connection-specific DNS Suffix  . : ',...(all?['   Description . . . . . . . . . . . : Intel(R) Ethernet Connection (17) I219-LM',`   Physical Address. . . . . . . . . : ${winMac(mac)}`,'   DHCP Enabled. . . . . . . . . . . : Yes','   Autoconfiguration Enabled . . . . : Yes']:[]));return L.join('\n');}
+  if(!up){L.push('   Media State . . . . . . . . . . . : Media disconnected','   Connection-specific DNS Suffix  . : ',...(all?['   Description . . . . . . . . . . . : Intel(R) Ethernet Connection (17) I219-LM',`   Physical Address. . . . . . . . . : ${winMac(mac)}`,`   DHCP Enabled. . . . . . . . . . . : ${a.mode==='static'?'No':'Yes'}`,'   Autoconfiguration Enabled . . . . : Yes']:[]));return L.join('\n');}
   const hx=(at(bb,d.id)!.net??{}) as {apipa?:boolean};const dhcp=a.mode!=='static';const apipa=!a.ip&&dhcp&&!released&&Boolean(hx.apipa);
   L.push('   Connection-specific DNS Suffix  . : ');
   if(all)L.push('   Description . . . . . . . . . . . : Intel(R) Ethernet Connection (17) I219-LM',`   Physical Address. . . . . . . . . : ${winMac(mac)}`,`   DHCP Enabled. . . . . . . . . . . : ${dhcp?'Yes':'No'}`,'   Autoconfiguration Enabled . . . . : Yes');
@@ -67,9 +68,17 @@ function windows(b:Board,rt:NetRuntime,d:Device,raw:string,out:(o:string,b?:Boar
  if((m=raw.match(/^netsh\s+interface\s+ip(?:v4)?\s+set\s+address\s+(?:name=)?"?([^"]+?)"?\s+(?:source=)?static\s+(\S+)\s+(\S+)(?:\s+(\S+))?\s*$/i))){if(m[1].toLowerCase()!=='ethernet')return out(`The interface "${m[1]}" could not be found.`);if(!isIp(m[2])||!isIp(m[3])||(m[4]&&!isIp(m[4])))return out('The parameter is incorrect.');return out('',setHost(b,d,{mode:'static',ip:m[2],mask:m[3],gateway:m[4],dns:extOf(d).host?.dns}));}
  if((m=raw.match(/^netsh\s+interface\s+ip(?:v4)?\s+set\s+address\s+(?:name=)?"?([^"]+?)"?\s+(?:source=)?dhcp\s*$/i)))return out(extOf(d).host?.mode==='dhcp'?'DHCP is already enabled on this interface.':'',setHost(b,d,{mode:'dhcp'}));
  if((m=raw.match(/^netsh\s+interface\s+ip(?:v4)?\s+set\s+dns(?:servers)?\s+(?:name=)?"?([^"]+?)"?\s+(?:source=)?static\s+(\S+)/i))){if(!isIp(m[2]))return out('The parameter is incorrect.');const h=extOf(d).host??{mode:'dhcp' as const};return out('',setHost(b,d,{...h,dns:m[2]}));}
+ if((m=raw.trim().match(/^netsh\s+wlan\s+connect\s+(?:name|ssid)=("[^"]+"|\S+)(?:\s+key=(\S+))?/i)))return wifiJoin(b,rt,d,m[1].replace(/"/g,''),m[2],out,'Connection request was completed successfully.');
+ if(/^netsh\s+wlan\s+disconnect/i.test(raw))return out('Disconnection request was completed successfully for interface "Wi-Fi".',setWifi(b,d,undefined));
+ if(/^netsh\s+wlan\s+show\s+interfaces?/i.test(raw))return out(`\nThere is 1 interface on the system:\n\n    Name                   : Wi-Fi\n    ${wifiStatus(b,d)}`);
  if(/^netsh\s+interface\s+ip(?:v4)?\s+show\s+(config|addresses)/i.test(raw)){const a=addr(b,d,rt);return out(['','Configuration for interface "Ethernet"',`    DHCP enabled:                         ${a.mode==='static'?'No':'Yes'}`,...(a.ip?[`    IP Address:                           ${a.ip}`,`    Subnet Prefix:                        ${netOf(a.ip,a.mask??'255.255.255.0')}/${mask2len(a.mask??'255.255.255.0')} (mask ${a.mask})`]:[]),...(a.gateway?[`    Default Gateway:                      ${a.gateway}`,'    Gateway Metric:                       0']:[]),'    InterfaceMetric:                      25',`    ${a.mode==='static'?'Statically Configured DNS Servers:':'DNS servers configured through DHCP:'}    ${a.dns??'None'}`,'    Register with which suffix:           Primary only'].join('\n'));}
  if(low==='w32tm /query /status'){const ntp=b.devices.find(x=>x.net?.services?.ntp?.master);return out(`Leap Indicator: 0(no warning)\nStratum: ${ntp?(ntp.net!.services!.ntp!.stratum??8)+1:0} (${ntp?'secondary reference - syncd by (S)NTP':'unspecified'})\nPrecision: -23 (119.209ns per tick)\nLast Successful Sync Time: ${ntp?new Date().toLocaleString():'unspecified'}\nSource: ${ntp?ntpAddr(ntp):'Local CMOS Clock'}\nPoll Interval: 10 (1024s)`);}
+ if((m=raw.match(/^(?:rename-computer\s+(?:-newname\s+)?|netdom renamecomputer \S+ \/newname:)(\S+?)(?:\s+-(?:restart|force))*$/i))){const nm=m[1].replace(/^"|"$/g,'');if(!/^[A-Za-z0-9-]{1,15}$/.test(nm))return out(`Rename-Computer : The specified computer name "${nm}" is not valid (1-15 letters, digits or hyphens).`);return out(`WARNING: The changes will take effect after you restart the computer ${hostLabel(d)}.`,{...b,devices:b.devices.map(x=>x.id===d.id?{...x,name:nm}:x)});}
  if(low==='ipconfig /flushdns')return out('\nWindows IP Configuration\n\nSuccessfully flushed the DNS Resolver Cache.');
+ if((m=raw.match(/^netsh\s+interface\s+ipv4\s+set\s+subinterface\s+"?([^"]+?)"?\s+mtu=(\d+)(?:\s+store=\S+)?$/i))){const v=Number(m[2]);if(v<576||v>9216)return out('The parameter is incorrect.');return out('Ok.',setMtu(b,d,v));}
+ if(/^ping\s/i.test(raw)&&/\s-[lf]\b/i.test(raw)){const tk=raw.trim().split(/\s+/).slice(1);let n=4,size=32,df=false,t='';for(let i=0;i<tk.length;i++){const k=tk[i].toLowerCase();if(k==='-n')n=Number(tk[++i]);else if(k==='-l')size=Number(tk[++i]);else if(k==='-f')df=true;else t=tk[i];}
+  const ip=resolveT(b,rt,t);if(!ip)return out(`Ping request could not find host ${t}. Please check the name and try again.`);if(!Number.isFinite(size)||size<0||size>65500)return out('Bad value for option -l, valid range is from 0 to 65500.');
+  const r=rt.ping(b,d.id,ip,{count:Math.min(100,n||4),size,df});return out(r.output.join('\n'),b,r.events);}
  if((m=raw.match(/^ping(?:\s+-n\s+(\d+))?\s+(\S+)(?:\s+-n\s+(\d+))?$/i))){const n=Math.min(100,Number(m[1]??m[3]??4)),t=m[2],ip=resolveT(b,rt,t);
   if(!ip)return out(`Ping request could not find host ${t}. Please check the name and try again.`);
   if(!addr(b,d,rt).ip)return out('PING: transmit failed. General failure.');
@@ -115,6 +124,9 @@ function linux(b:Board,rt:NetRuntime,d:Device,raw:string,out:(o:string,b?:Board,
  if(/^ip (r|route)( show)?$/.test(low)){const a=addr(b,d,rt),nm=ifName(d,p0);if(!a.ip||!a.mask)return out('');return out([...(a.gateway?[`default via ${a.gateway} dev ${nm} proto ${a.mode==='dhcp'?'dhcp':'static'} metric 100`]:[]),`${netOf(a.ip,a.mask)}/${mask2len(a.mask)} dev ${nm} proto kernel scope link src ${a.ip} metric 100`].join('\n'));}
  if(/^ip (n|neigh|neighbor|neighbour)( show)?$/.test(low))return out(rt.arp(b,d.id).map(e=>`${e.ip} dev ${ifName(d,ports(d).includes(e.iface)?e.iface:p0)} lladdr ${fmtMac(e.mac)} ${e.age>3?'STALE':'REACHABLE'}`).join('\n'));
  if(/^ip link( show)?$/.test(low))return out(ports(d).map((p,i)=>`${i+2}: ${ifName(d,p)}: <BROADCAST,MULTICAST${linkUp(b,d,p)?',UP,LOWER_UP':''}> mtu 1500 qdisc mq state ${linkUp(b,d,p)?'UP':'DOWN'} mode DEFAULT group default qlen 1000\n    link/ether ${fmtMac(macFor(d.id,p))} brd ff:ff:ff:ff:ff:ff`).join('\n'));
+ if((m=low.match(/^(?:sudo\s+)?ip link set (?:dev )?(\S+) mtu (\d+)$/))){const v=Number(m[2]);if(v<68||v>9216)return out('Error: mtu less than device minimum.');return out('',setMtu(b,d,v));}
+ if(/^ping\s/.test(low)&&/\s-(s|m)\s/i.test(raw)){const tk=raw.trim().split(/\s+/).slice(1);let n=4,size=56,df=false,t='';for(let i=0;i<tk.length;i++){const k=tk[i];if(k==='-c')n=Number(tk[++i]);else if(k==='-s')size=Number(tk[++i]);else if(k==='-M'){df=tk[++i]==='do';}else t=tk[i];}
+  const ip=resolveT(b,rt,t);if(!ip)return out(`ping: ${t}: Name or service not known`);const r=rt.ping(b,d.id,ip,{count:Math.min(100,n||4),size,df});return out(r.output.join('\n'),b,r.events);}
  if((m=low.match(/^ping(?: -c ?(\d+))? (\S+)(?: -c ?(\d+))?$/))){const n=Math.min(100,Number(m[1]??m[3]??4)),ip=resolveT(b,rt,m[2]);if(!ip)return out(`ping: ${m[2]}: Name or service not known`);
   const r=rt.ping(b,d.id,ip,{count:n,size:56});if(r.output.length)return out(r.output.join('\n'),b,r.events);const t=pingTally(r.events,d.id,n,r.ok);const L=[`PING ${m[2]} (${ip}) 56(84) bytes of data.`];
   for(let i=0;i<n;i++)if(i>=n-t.replies)L.push(`64 bytes from ${ip}: icmp_seq=${i+1} ttl=${ip===addr(b,d,rt).gateway?255:62} time=0.${(312+i*41)%900} ms`);else if(t.unreachable)L.push(`From ${addr(b,d,rt).ip??'0.0.0.0'} icmp_seq=${i+1} Destination Host Unreachable`);
@@ -130,6 +142,7 @@ function linux(b:Board,rt:NetRuntime,d:Device,raw:string,out:(o:string,b?:Board,
  if(/^ss -(tuln|lntu|ltn|tln|lnt)$/.test(low))return out(['Netid State  Recv-Q Send-Q Local Address:Port  Peer Address:Port','udp   UNCONN 0      0            0.0.0.0:68         0.0.0.0:*','udp   UNCONN 0      0          127.0.0.1:323        0.0.0.0:*','tcp   LISTEN 0      128          0.0.0.0:22         0.0.0.0:*','tcp   LISTEN 0      4096       127.0.0.1:631        0.0.0.0:*','tcp   LISTEN 0      128             [::]:22            [::]:*'].join('\n'));
  if((m=low.match(/^mtr (?:-r )?(?:-c ?(\d+) )?(?:-r )?(\S+)$/))){const ip=resolveT(b,rt,m[2]);if(!ip)return out(`mtr: Failed to resolve host: ${m[2]}: Name or service not known`);const r=rt.traceroute(b,d.id,ip),h=hopsFrom(r.output,r.events,r),c=Number(m[1]??10);
   return out([`Start: ${new Date().toISOString().replace('T',' ').slice(0,19)}+0000`,`HOST: ${hostLabel(d).toLowerCase().padEnd(26)} Loss%   Snt   Last   Avg  Best  Wrst StDev`,...h.map((x,i)=>`  ${String(i+1).padStart(2)}.|-- ${(x??'???').padEnd(26)} ${x?'  0.0%':'100.0%'} ${String(c).padStart(5)}  ${x?(0.4+i*0.3).toFixed(1).padStart(5):'  0.0'} ${x?(0.5+i*0.3).toFixed(1).padStart(5):'  0.0'} ${x?(0.3+i*0.3).toFixed(1).padStart(5):'  0.0'} ${x?(0.8+i*0.3).toFixed(1).padStart(5):'  0.0'}   0.1`)].join('\n'),b,r.events);}
+ if((m=raw.match(/^(?:sudo\s+)?hostnamectl set-hostname (\S+)$/))){const nm=m[1];return out('',{...b,devices:b.devices.map(x=>x.id===d.id?{...x,name:nm}:x)});}
  if(low==='hostname')return out(hostLabel(d).toLowerCase());
  if((m=low.match(/^dhclient(?: -v)?(?: (\S+))?$/))){const r=rt.dhcpRenew(b,d.id);const a=addr(r.board,d,rt);const nm=m[1]??ifName(d,p0);
   if(!low.includes('-v'))return out(r.result.ok?'':`dhclient: No DHCPOFFERS received.`,r.board,r.result.events);
@@ -142,7 +155,7 @@ function linux(b:Board,rt:NetRuntime,d:Device,raw:string,out:(o:string,b?:Board,
  if(/^(ntpdate -q|chronyc sources)/.test(low)){const ntp=b.devices.find(x=>x.net?.services?.ntp?.master);return out(ntp?`server ${ntpAddr(ntp)}, stratum ${ntp.net!.services!.ntp!.stratum??8}, offset -0.000213, delay 0.02563\n${new Date().toUTCString()} ntpdate: adjust time server ${ntpAddr(ntp)} offset -0.000213 sec`:'ntpdate: no server suitable for synchronization found');}
  // systemd services on Linux servers (nginx/httpd, rsyslog, named/bind9, chronyd, tftpd, vsftpd, snmpd, sshd) → device services
  if((m=low.match(/^(?:sudo\s+)?systemctl\s+(start|stop|restart|enable --now|disable --now|status|is-active)\s+(\S+?)(?:\.service)?$/))){
-  const SVC:Record<string,'http'|'syslog'|'dns'|'ntp'|'tftp'|'ftp'|'snmp'|'ssh'>={nginx:'http',httpd:'http',apache2:'http',rsyslog:'syslog','syslog-ng':'syslog',named:'dns',bind9:'dns',chronyd:'ntp',ntpd:'ntp','tftpd-hpa':'tftp',tftpd:'tftp',vsftpd:'ftp',snmpd:'snmp',sshd:'ssh',ssh:'ssh'};
+  const SVC:Record<string,'http'|'syslog'|'dns'|'ntp'|'tftp'|'ftp'|'snmp'|'ssh'>={nginx:'http',httpd:'http',apache2:'http',rsyslog:'syslog','syslog-ng':'syslog',named:'dns',bind9:'dns',dnsmasq:'dns',unbound:'dns',chronyd:'ntp',ntpd:'ntp','tftpd-hpa':'tftp',tftpd:'tftp',vsftpd:'ftp',snmpd:'snmp',sshd:'ssh',ssh:'ssh'};
   const k=SVC[m[2]];if(!k)return out(`Failed to ${m[1].split(' ')[0]} ${m[2]}.service: Unit ${m[2]}.service not found.`);
   const sv0=d.net?.services??{},isOn=k==='http'?(sv0.http?sv0.http.enabled:d.kind==='server'):k==='syslog'?!!sv0.syslog?.server:k==='ntp'?!!sv0.ntp?.master:k==='ssh'?(sv0.ssh?sv0.ssh.enabled:d.kind==='server'):k==='snmp'?!!sv0.snmp?.communities?.length:!!(sv0[k] as {enabled?:boolean}|undefined)?.enabled;
   if(m[1]==='status'||m[1]==='is-active')return out(m[1]==='is-active'?(isOn?'active':'inactive'):`● ${m[2]}.service\n     Loaded: loaded (/usr/lib/systemd/system/${m[2]}.service; ${isOn?'enabled':'disabled'})\n     Active: ${isOn?'active (running)':'inactive (dead)'}`);
@@ -152,12 +165,6 @@ function linux(b:Board,rt:NetRuntime,d:Device,raw:string,out:(o:string,b?:Board,
   else if(k==='ssh')sv.ssh={enabled:on,version:2};else sv[k]={enabled:on};
   return out('',{...b,devices:b.devices.map(x=>x.id===d.id?{...x,net:n}:x)});}
  // ---- Linux services (lab: systemd units + dnsmasq/hosts files map to net.services / net.dhcpPools)
- if((m=low.match(/^(?:sudo )?systemctl (enable --now|start|restart|stop|disable --now|disable|is-active|status) (\S+?)(?:\.service)?$/))){const unit=m[2];const map:Record<string,string>={named:'dns',bind9:'dns',dnsmasq:'dns',unbound:'dns',httpd:'http',nginx:'http',apache2:'http',rsyslog:'syslog','syslog-ng':'syslog',chronyd:'ntp',ntpd:'ntp',sshd:'ssh',vsftpd:'ftp','tftp-server':'tftp','tftp.socket':'tftp',snmpd:'snmp'};const app=map[unit];
-  if(!app)return out(`Failed to ${m[1].split(' ')[0]} ${unit}.service: Unit ${unit}.service not found.`);
-  const sv=structuredClone(d.net?.services??{}) as NonNullable<NonNullable<Device['net']>['services']>;const on=/enable|start|restart/.test(m[1]);
-  if(/is-active|status/.test(m[1])){const act=app==='dns'?!!sv.dns?.enabled:app==='http'?(sv.http?sv.http.enabled:true):app==='syslog'?!!sv.syslog?.server:app==='ntp'?!!sv.ntp?.master:app==='ssh'?(sv.ssh?sv.ssh.enabled:true):app==='snmp'?!!sv.snmp?.communities?.length:app==='ftp'?!!sv.ftp?.enabled:!!sv.tftp?.enabled;return out(m[1]==='is-active'?(act?'active':'inactive'):`● ${unit}.service\n     Loaded: loaded (/usr/lib/systemd/system/${unit}.service; ${act?'enabled':'disabled'}; preset: disabled)\n     Active: ${act?'active (running)':'inactive (dead)'}`);}
-  if(app==='dns')sv.dns={enabled:on,records:sv.dns?.records??[]};else if(app==='http')sv.http={...sv.http,enabled:on};else if(app==='syslog')sv.syslog={...sv.syslog,server:on};else if(app==='ntp')sv.ntp=on?{...sv.ntp,master:true,stratum:sv.ntp?.stratum??3}:{...sv.ntp,master:false};else if(app==='ssh')sv.ssh={enabled:on,version:2};else if(app==='snmp')sv.snmp=on?{...sv.snmp,communities:sv.snmp?.communities?.length?sv.snmp.communities:[{name:'public',mode:'ro'}]}:{...sv.snmp,communities:[]};else if(app==='ftp')sv.ftp={enabled:on};else sv.tftp={enabled:on};
-  const nb={...b,devices:b.devices.map(x=>x.id===d.id?{...x,net:{...x.net,services:sv}}:x)};return out(/enable/.test(m[1])&&on?`Created symlink /etc/systemd/system/multi-user.target.wants/${unit}.service → /usr/lib/systemd/system/${unit}.service.`:'',nb);}
  if((m=raw.match(/^echo\s+["']?(\d+\.\d+\.\d+\.\d+)\s+([\w.-]+)(?:\s+[\w.-]+)*["']?\s*>>\s*\/etc\/hosts$/))){const sv=structuredClone(d.net?.services??{}) as NonNullable<NonNullable<Device['net']>['services']>;sv.dns={enabled:sv.dns?.enabled??false,records:[...(sv.dns?.records??[]).filter(r=>r.name!==m![2]),{name:m[2],type:'A',value:m[1]}]};return out('',{...b,devices:b.devices.map(x=>x.id===d.id?{...x,net:{...x.net,services:sv}}:x)});}
  if(low==='cat /etc/hosts')return out(['127.0.0.1   localhost localhost.localdomain','::1         localhost localhost.localdomain',...(d.net?.services?.dns?.records??[]).filter(r=>r.type==='A').map(r=>`${r.value.padEnd(11)} ${r.name}`)].join('\n'));
  if((m=raw.match(/^echo\s+["']?dhcp-(range|option)=([\w-]+),(.+?)["']?\s*>>\s*\/etc\/dnsmasq\.conf$/))){const pools=structuredClone(d.net?.dhcpPools??[]);const tag=m[2],args=m[3].split(',').map(x=>x.trim());let p=pools.find(x=>x.name===tag);
@@ -166,6 +173,9 @@ function linux(b:Board,rt:NetRuntime,d:Device,raw:string,out:(o:string,b?:Board,
   else{const [opt,val]=args;if(!p)return out(`dnsmasq: dhcp-option for unknown tag ${tag} (define dhcp-range first)`);if(!isIp(val??''))return out('dnsmasq: bad dhcp-option value');if(opt==='3'||opt==='option:router')p.gateway=val;else if(opt==='6'||opt==='option:dns-server')p.dns=val;else return out(`dnsmasq: option ${opt} not modelled (use 3=router or 6=dns-server)`);}
   return out('',{...b,devices:b.devices.map(x=>x.id===d.id?{...x,net:{...x.net,dhcpPools:pools}}:x)});}
  if(low==='cat /etc/dnsmasq.conf')return out((d.net?.dhcpPools??[]).flatMap(p=>{const hosts=2**(32-mask2len(p.mask));const ex=new Set(p.excluded??[]);let st='',en='';for(let x=ip2n(p.network)+1;x<ip2n(p.network)+hosts-1;x++)if(!ex.has(n2ip(x))){if(!st)st=n2ip(x);en=n2ip(x);}return [`dhcp-range=${p.name},${st},${en},${p.mask}`,...(p.gateway?[`dhcp-option=${p.name},3,${p.gateway}`]:[]),...(p.dns?[`dhcp-option=${p.name},6,${p.dns}`]:[])];}).join('\n'));
+ if((m=raw.trim().match(/^(?:sudo\s+)?nmcli\s+(?:dev|device)\s+wifi\s+connect\s+("[^"]+"|\S+)(?:\s+password\s+(\S+))?$/)))return wifiJoin(b,rt,d,m[1].replace(/"/g,''),m[2],out,`Device 'wlan0' successfully activated.`);
+ if(/^(?:sudo\s+)?nmcli\s+(?:dev|device)\s+disconnect\s+wlan0$/.test(low))return out(`Device 'wlan0' successfully disconnected.`,setWifi(b,d,undefined));
+ if(/^iw\s+dev\s+wlan0\s+link$/.test(low)||low==='iwconfig')return out(wifiStatus(b,d));
  if(low==='cat /etc/resolv.conf'){const a=addr(b,d,rt);return out(`# Generated by NetworkManager\n${extOf(d).domain?`search ${extOf(d).domain}\n`:''}${a.dns?`nameserver ${a.dns}`:''}`);}
  if(low==='cat /etc/hostname')return out(hostLabel(d).toLowerCase());
  if(low==='uname -a')return out(`Linux ${hostLabel(d).toLowerCase()} 5.14.0-427.el9.x86_64 #1 SMP PREEMPT_DYNAMIC x86_64 GNU/Linux`);
@@ -177,6 +187,18 @@ function linux(b:Board,rt:NetRuntime,d:Device,raw:string,out:(o:string,b?:Board,
  return out(`-bash: ${raw.split(/\s+/)[0]}: command not found`);
 }
 
+/* ---- Wi-Fi: clients associate by SSID (net.wifi); APs map SSIDs to VLANs (net.ssids) ---- */
+function setWifi(b:Board,d:Device,w:{ssid:string;psk?:string}|undefined):Board{return {...b,devices:b.devices.map(x=>{if(x.id!==d.id)return x;const n={...(x.net??{})};if(w)n.wifi=w;else delete n.wifi;delete n.lease;return {...x,net:n};})};}
+function wifiJoin(b:Board,rt:NetRuntime,d:Device,ssid:string,psk:string|undefined,out:(o:string,b?:Board,e?:SimEvent[])=>Out,ok:string):Out{
+ const nb=setWifi(b,d,{ssid,...(psk?{psk}:{})}),st=wifiAssociations(nb).find(w=>w.client.id===d.id);
+ if(!st?.ap)return out(`${d.kind==='workstation'&&!/linux/i.test(String(d.modelKey))?'There is no profile/network matching':'Error: Connection activation failed:'} ${st?.reason??'not associated'}`,nb);
+ if(nb.devices.find(x=>x.id===d.id)!.net?.host?.mode==='static')return out(`${ok} (${st.reason})`,nb);
+ const r=rt.dhcpRenew(nb,d.id);return out(`${ok} (${st.reason})${r.result.ok?'':'\nDHCP: no offer received on this SSID/VLAN.'}`,r.board,r.result.events);}
+function wifiStatus(b:Board,d:Device):string{const st=wifiAssociations(b).find(w=>w.client.id===d.id);if(!st)return 'Wi-Fi: not configured';return st.ap?`SSID ${st.ssid} · AP ${st.ap.name} · ${st.security?.toUpperCase()} · VLAN ${st.vlan} · state connected`:`SSID ${st.ssid} · state disconnected (${st.reason})`;}
+
+/** Host NIC MTU (ip link set … mtu N / netsh … mtu=N). */
+function setMtu(b:Board,d:Device,mtu:number):Board{const p=nic(b,d);return {...b,devices:b.devices.map(x=>x.id!==d.id?x:{...x,net:{...(x.net??{}),ifaces:{...(x.net?.ifaces??{}),[p]:{...(x.net?.ifaces?.[p]??{}),mtu}}}})};}
+
 function appliance(b:Board,rt:NetRuntime,d:Device,raw:string,out:(o:string,b?:Board,e?:SimEvent[])=>Out):Out{
  const low=raw.toLowerCase().replace(/\s+/g,' ');const a=addr(b,d,rt),p=nic(b,d);
  if(/^show (ip|network|status)( interface)?$/.test(low)||low==='status')return out([`${d.kind==='phone'?'Network Configuration':'AP Management Interface'} (${hostLabel(d)})`,`  Link            : ${linkUp(b,d,p)?'Up':'Down'}${portStat(b,d,p).poe?.status==='delivering'?' (PoE powered)':''}`,`  MAC Address     : ${fmtMac(macFor(d.id,p),'cisco')}`,`  DHCP            : ${a.mode==='static'?'Disabled':'Enabled'}`,`  IP Address      : ${a.ip??'0.0.0.0'}`,`  Subnet Mask     : ${a.mask??'0.0.0.0'}`,`  Default Router  : ${a.gateway??'0.0.0.0'}`,`  DNS Server      : ${a.dns??'0.0.0.0'}`].join('\n'));
@@ -187,7 +209,15 @@ function appliance(b:Board,rt:NetRuntime,d:Device,raw:string,out:(o:string,b?:Bo
  if((mm=low.match(/^ip address (\S+) (\S+)(?: (\S+))?$/))){if(!isIp(mm[1])||!isMask(mm[2])||(mm[3]&&!isIp(mm[3])))return out('% Invalid address, mask or gateway');return out('IP configuration saved. (static)',setHost(b,d,{mode:'static',ip:mm[1],mask:mm[2],gateway:mm[3],dns:extOf(d).host?.dns}));}
  if(low==='ip address dhcp'){const r=rt.dhcpRenew(setHost(b,d,{mode:'dhcp'}),d.id);return out(r.result.ok?'DHCP enabled — lease obtained.':'DHCP enabled — no offer received yet.',r.board,r.result.events);}
  if((mm=low.match(/^ip (?:dns|name-server) (\S+)$/))){if(!isIp(mm[1]))return out('% Invalid address');const h=extOf(d).host??{mode:'dhcp' as const};return out('DNS server saved.',setHost(b,d,{...h,dns:mm[1]}));}
- if(low==='help'||low==='?')return out('Commands: show ip | ip address A M [GW] | ip address dhcp | ip dns A | show network | status | ping HOST | renew');
+ if(d.kind==='ap'){const ss=d.net?.ssids??[];const save=(list:typeof ss)=>({...b,devices:b.devices.map(x=>x.id===d.id?{...x,net:{...(x.net??{}),ssids:list}}:x)});
+  if((mm=raw.trim().match(/^wlan\s+(\S+)\s+(\d{1,4})(?:\s+(open|wpa2|wpa3)(?:\s+(\S+))?)?$/i))){const v=Number(mm[2]),sec=(mm[3]??'wpa2').toLowerCase() as 'open'|'wpa2'|'wpa3',psk=mm[4];
+   if(v<1||v>4094)return out('% VLAN must be 1-4094');if(sec!=='open'&&(!psk||psk.length<8))return out('% WPA2/WPA3 needs a pre-shared key of at least 8 characters: wlan NAME VLAN wpa2 PSK');
+   return out(`WLAN ${mm[1]} → VLAN ${v} (${sec.toUpperCase()}) enabled.`,save([...ss.filter(x=>x.name!==mm![1]),{name:mm[1],vlan:v,security:sec,...(psk&&sec!=='open'?{psk}:{})}]));}
+  if((mm=raw.trim().match(/^no\s+wlan\s+(\S+)$/i)))return ss.some(x=>x.name===mm![1])?out(`WLAN ${mm[1]} removed.`,save(ss.filter(x=>x.name!==mm![1]))):out(`% WLAN ${mm[1]} does not exist`);
+  if(/^show (wlan|wlan summary|ssid)$/.test(low)){const as=wifiAssociations(b).filter(w=>w.ap?.id===d.id);return out(['WLAN  SSID                 VLAN  Security  Clients','----  -------------------  ----  --------  -------',...ss.map((x,i)=>`${String(i+1).padEnd(4)}  ${x.name.padEnd(19)}  ${String(x.vlan).padEnd(4)}  ${x.security.toUpperCase().padEnd(8)}  ${as.filter(w=>w.ssid===x.name).length}`)].join('\n'));}
+  if(/^show (wireless )?clients?( summary)?$/.test(low)){const as=wifiAssociations(b).filter(w=>w.ap?.id===d.id);return out([`Number of clients: ${as.length}${as.length>30?'  (above the 25–30 clients-per-AP guidance)':''}`,'Client           SSID                 VLAN  IP',...as.map(w=>`${w.client.name.padEnd(16)} ${w.ssid.padEnd(20)} ${String(w.vlan).padEnd(5)} ${addr(b,w.client,rt).ip??'-'}`)].join('\n'));}
+ }
+ if(low==='help'||low==='?')return out(`Commands: show ip | ip address A M [GW] | ip address dhcp | ip dns A | show network | status | ping HOST | renew${d.kind==='ap'?' | wlan SSID VLAN [open|wpa2|wpa3] [PSK] | no wlan SSID | show wlan summary | show clients':''}`);
  return out(`% Unknown command "${raw}". Type help.`);
 }
 

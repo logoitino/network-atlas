@@ -1,7 +1,7 @@
 import {at,medium,portMedium,ports,type Board,type Cable,type Device,type Endpoint} from './board.ts';
 import type {OpticKind} from './hardware.ts';
 import {endpointConnectorText,physicalPortForSlot,portSupportsSfp28Dac,type PhysicalPort} from './physicalPorts.ts';
-import {META_SLOTS,patchPartner} from './panels.ts';
+import {META_SLOTS,STACK_FAMILY,patchPartner} from './panels.ts';
 import {DEFAULT_CAGE_OPTIC,QSFP_ONLY_CABLES,QSFP_OPTICS,isCageClass,isQsfpOptic,opticFitsCage,qsfpChoices,type CageClass,type QsfpOptic} from './optics.ts';
 
 // `media` is the v1 slot lane. A DAC goes in a transceiver (Fo) slot but is copper.
@@ -17,6 +17,9 @@ export const CABLE_TYPES={
  'qsfp28-aoc':{label:'QSFP28 100G active optical cable',media:'fiber',material:'fiber',connector:'QSFP28 to QSFP28 (integrated fiber)',category:'Active optical'},
  'mpo12-om4':{label:'MPO-12 OM4 multimode trunk',media:'fiber',material:'fiber',connector:'MPO-12 to MPO-12 (Type B)',category:'Fiber'},
  'mpo12-os2':{label:'MPO-12 OS2 single-mode trunk',media:'fiber',material:'fiber',connector:'MPO-12 APC to MPO-12 APC (Type B)',category:'Fiber'},
+ 'stack-cable':{label:'Stacking cable (StackWise / Virtual Chassis)',media:'copper',material:'copper',connector:'Stack port to stack port',category:'Stacking'},
+ 'qsfp28-4x25g-dac':{label:'QSFP28 → 4 × SFP28 breakout DAC',media:'fiber',material:'copper',connector:'QSFP28 to 4 × SFP28',category:'Breakout'},
+ 'qsfpdd-2x100g-dac':{label:'QSFP-DD → 2 × QSFP28 breakout DAC',media:'fiber',material:'copper',connector:'QSFP-DD to 2 × QSFP28',category:'Breakout'},
 } as const satisfies Record<string,{label:string;media:Cable['media'];material:Cable['media'];connector:string;category:string}>;
 export type CableType=keyof typeof CABLE_TYPES;
 type FiberType='om4-lc-lc'|'os2-lc-lc';
@@ -37,7 +40,26 @@ export const CABLE_STYLE:Record<CableType,{color:string;connector:string;label:s
  'qsfp28-aoc':{color:'#ff7a1a',connector:'QSFP28',label:CABLE_TYPES['qsfp28-aoc'].label,short:'100G AOC'},
  'mpo12-om4':{color:'#8e44ad',connector:'MPO-12',label:CABLE_TYPES['mpo12-om4'].label,short:'MPO OM4'},
  'mpo12-os2':{color:'#c99a00',connector:'MPO-12 APC',label:CABLE_TYPES['mpo12-os2'].label,short:'MPO OS2'},
+ 'stack-cable':{color:'#4b5563',connector:'Stack',label:CABLE_TYPES['stack-cable'].label,short:'Stack'},
+ 'qsfp28-4x25g-dac':{color:'#1f2937',connector:'QSFP28 ⇉ 4×SFP28',label:CABLE_TYPES['qsfp28-4x25g-dac'].label,short:'4×25G BO'},
+ 'qsfpdd-2x100g-dac':{color:'#111827',connector:'QSFP-DD ⇉ 2×QSFP28',label:CABLE_TYPES['qsfpdd-2x100g-dac'].label,short:'2×100G BO'},
 };
+/** Breakout cable legs: one high-speed cage on the head end fans out to N lower-speed cages. */
+export const BREAKOUT:Partial<Record<CableType,{legs:number;head:CageClass[];leg:string[];legRate:number}>>={
+ 'qsfp28-4x25g-dac':{legs:4,head:['QSFP28','QSFP56','QSFP-DD'],leg:['SFP28'],legRate:25},
+ 'qsfpdd-2x100g-dac':{legs:2,head:['QSFP-DD'],leg:['QSFP28','QSFP56'],legRate:100},
+};
+export const isBreakout=(t:CableType|undefined):boolean=>Boolean(t&&BREAKOUT[t]);
+/** Which end of a breakout cable is the head (the high-speed cage). */
+export function breakoutHead(b:Board,c:Pick<Cable,'a'|'b'|'type'>):Endpoint|undefined{
+ const bo=c.type?BREAKOUT[c.type]:undefined;if(!bo)return;
+ for(const e of [c.a,c.b]){const d=at(b,e.device),cls=d?cageClass(d,e.port):undefined;if(cls&&bo.head.includes(cls)&&!(bo.leg.includes(cls)&&e===c.b))return e;}
+}
+/** Next free breakout lane on a head port (1-based), or undefined when all legs are used. */
+export function nextBreakoutLane(b:Board,head:Endpoint,type:CableType):number|undefined{
+ const bo=BREAKOUT[type];if(!bo)return;const used=new Set(b.cables.filter(c=>c.type===type&&(same(c.a,head)||same(c.b,head))).map(c=>c.lane??1));
+ for(let l=1;l<=bo.legs;l++)if(!used.has(l))return l;
+}
 /** QSFP cage class of a slot (QSFP28 / QSFP56 / QSFP-DD), undefined for SFP/RJ-45/LC/legacy QSFP. */
 export function cageClass(d:Pick<Device,'kind'|'reference'|'modelKey'>,port:string):CageClass|undefined{const c=physicalPortForSlot(d,port)?.connector;return isCageClass(c)?c:undefined;}
 /** Seated optic; an unset QSFP cage on Meta/OCP gear holds its OCP duplex-LC default, older models keep the legacy 'SR' default so existing labs link as before. */
@@ -57,8 +79,12 @@ function endpointProblem(b:Board,a:Endpoint,z:Endpoint):string{
  const x=at(b,a.device),y=at(b,z.device);
  return !x||!y||x.id===y.id||!ports(x).includes(a.port)||!ports(y).includes(z.port)?'Choose valid ports on two different devices.':'';
 }
-function takenProblem(b:Board,a:Endpoint,z:Endpoint):string{
- return installedAt(b,a)||installedAt(b,z)?'One of these ports already has a cable.':'';
+function takenProblem(b:Board,a:Endpoint,z:Endpoint,type?:CableType):string{
+ // A breakout head takes one cable per leg; every other port takes one cable.
+ const busy=(e:Endpoint)=>{const on=b.cables.filter(c=>same(c.a,e)||same(c.b,e));if(!on.length)return false;
+  if(type&&isBreakout(type)&&on.every(c=>c.type===type)){const d=at(b,e.device),cls=d?cageClass(d,e.port):undefined;if(cls&&BREAKOUT[type]!.head.includes(cls))return on.length>=BREAKOUT[type]!.legs;}
+  return true;};
+ return busy(a)||busy(z)?'One of these ports already has a cable.':'';
 }
 /** Typed cables follow the physical port (portMedium); untyped legacy cables keep the v1 slot-lane rule. */
 function laneProblem(a:Endpoint,z:Endpoint,media:Cable['media'],b?:Board,typed=false):string{
@@ -69,7 +95,7 @@ function laneProblem(a:Endpoint,z:Endpoint,media:Cable['media'],b?:Board,typed=f
 }
 /** Only the v1 save shape: model or optic changes may leave these endpoints incompatible at runtime. */
 export function cableIssue(b:Board,a:Endpoint,z:Endpoint,media:Cable['media'],type?:CableType):string{
- return endpointProblem(b,a,z)||laneProblem(a,z,media,b,Boolean(type))||takenProblem(b,a,z)||(type?plugShapeProblem(b,a,z,type):'');
+ return endpointProblem(b,a,z)||laneProblem(a,z,media,b,Boolean(type))||takenProblem(b,a,z,type)||(type?plugShapeProblem(b,a,z,type):'');
 }
 /** Physically impossible plugs for QSFP-era hardware, rejected at import (same verdict as inspectCableCompatibility).
    Legacy SFP/RJ-45 combinations stay loadable as down links, as before. */
@@ -92,6 +118,19 @@ function dacProblem(d:Device,e:Endpoint):string{
  return optic==='DAC'?'':`${title(d,e)} has ${optic==='empty'?'an empty cage':`${optic} selected`}. Select DAC at both ends; the integrated twinax plugs take the place of optical modules.`;
 }
 
+/** Stacking family of a model (StackWise-480, StackWise-1T, Virtual Chassis …), from its rear stack ports. */
+export const stackFamily=(d:Pick<Device,'kind'|'reference'|'modelKey'>)=>STACK_FAMILY[d.modelKey??(d.kind==='switch'&&!d.reference?'c9300-48p':'')]??'';
+function stackProblem(d:Device,e:Endpoint):string{
+ return physicalPortForSlot(d,e.port)?.connector==='STACK'?'':`A stacking cable only fits a dedicated stack port; ${title(d,e)} is ${endpointConnectorText(d,e.port)}.`;
+}
+function breakoutProblem(b:Board,c:Cable):string{
+ const bo=BREAKOUT[c.type!]!,label=CABLE_TYPES[c.type!].label,head=breakoutHead(b,c);
+ if(!head){const [x,y]=[at(b,c.a.device)!,at(b,c.b.device)!];return `${label} needs a ${bo.head.join('/')} cage on one end; ${title(x,c.a)} is ${endpointConnectorText(x,c.a.port)} and ${title(y,c.b)} is ${endpointConnectorText(y,c.b.port)}.`;}
+ const legE=same(head,c.a)?c.b:c.a,ld=at(b,legE.device)!,cls=cageClass(ld,legE.port)??physicalPortForSlot(ld,legE.port)?.connector;
+ if(!cls||!bo.leg.includes(cls))return `The leg of ${label} plugs into a ${bo.leg.join('/')} cage; ${title(ld,legE)} is ${endpointConnectorText(ld,legE.port)}.`;
+ if(c.lane!==undefined&&(c.lane<1||c.lane>bo.legs))return `${label} has ${bo.legs} legs; lane ${c.lane} does not exist.`;
+ return '';
+}
 function qsfpEndProblem(d:Device,e:Endpoint,type:CableType):string{
  const label=CABLE_TYPES[type].label;
  if(d.kind==='patch')return `${label} cannot run through the LC patch panel (no MPO cassettes or DAC pass-through modeled); connect the two QSFP cages directly.`;
@@ -155,10 +194,12 @@ export function inspectCableCompatibility(b:Board,c:Cable,allowOpen=false):Cable
  if(invalid)return result(invalid);
  const [x,y]=ends.map(e=>at(b,e.device)!);
  if(c.type&&CABLE_TYPES[c.type].media!==c.media)return result('Cable slot lane does not match the named cable type.');
+ if(c.type==='stack-cable')return result(stackProblem(x,c.a)||stackProblem(y,c.b)||(stackFamily(x)!==stackFamily(y)?`Stack families do not mix: ${title(x,c.a)} is ${stackFamily(x)}, ${title(y,c.b)} is ${stackFamily(y)}.`:''));
+ if(c.type&&isBreakout(c.type))return result(breakoutProblem(b,c));
  if(c.media==='copper'){
   if(!c.type)return result(''); // Historical copper aliases deliberately stay virtual on old boards.
   for(const [d,e] of [[x,c.a],[y,c.b]] as const){
-   if(physicalPortForSlot(d,e.port)?.connector!=='RJ45')return result(`Port types do not mate: Cat6/Cat6A requires an RJ-45 Ethernet data jack; ${title(d,e)} is ${endpointConnectorText(d,e.port)}.`);
+   const cc=physicalPortForSlot(d,e.port)?.connector;if(cc!=='RJ45'&&cc!=='management')return result(`Port types do not mate: Cat6/Cat6A requires an RJ-45 Ethernet data jack; ${title(d,e)} is ${endpointConnectorText(d,e.port)}.`);
   }
   return result('');
  }
@@ -217,11 +258,11 @@ function namedPairProblem(b:Board,a:Endpoint,z:Endpoint,type:CableType):string{
  return inspectCableCompatibility(b,{id:'',a,b:z,media,type},true).problem;
 }
 export function cableTypesForPair(b:Board,a:Endpoint,z:Endpoint):CableType[]{
- if(endpointProblem(b,a,z)||takenProblem(b,a,z))return [];
- return cableTypes.filter(type=>!namedPairProblem(b,a,z,type));
+ if(endpointProblem(b,a,z))return [];
+ return cableTypes.filter(type=>!takenProblem(b,a,z,type)&&!namedPairProblem(b,a,z,type));
 }
 export function cableTypeProblem(b:Board,a:Endpoint,z:Endpoint,type:CableType):string{
- return endpointProblem(b,a,z)||takenProblem(b,a,z)||(!cableTypeIsValid(type)?'Choose a known cable type.':namedPairProblem(b,a,z,type));
+ return endpointProblem(b,a,z)||takenProblem(b,a,z,cableTypeIsValid(type)?type:undefined)||(!cableTypeIsValid(type)?'Choose a known cable type.':namedPairProblem(b,a,z,type));
 }
 /** A present-day compatibility error (including incomplete named LC runs), or an empty string. */
 export function cableCompatibilityProblem(b:Board,c:Cable):string{

@@ -13,7 +13,10 @@ export type IfaceCfg={
  ospfCost?:number;
  nativeVlan?:number;                      // 802.1Q native VLAN on trunks (default 1)
  portfast?:boolean;bpduguard?:boolean;
+ poePriority?:'low'|'high'|'critical';     // power inline priority (budget shortfall sheds low first)
+ mtu?:number;                             // interface MTU (bytes)
  helper?:string[];                        // ip helper-address (DHCP relay targets)
+ voiceVlan?:number;                       // switchport voice vlan N (IP phone tags voice; the PC behind it stays in the access VLAN)
  ospfPriority?:number;
  standby?:Record<string,StandbyGroup>;      // standby N ip/priority/preempt (HSRP)                    // ip ospf priority (default 1, 0 = never DR/BDR)
  channelGroup?:{id:number;mode:'active'|'passive'|'on'|'desirable'|'auto'}; // channel-group N mode M
@@ -22,7 +25,7 @@ export type IfaceCfg={
  portSecurity?:{max:number;violation:'shutdown'|'restrict'|'protect';sticky?:boolean;macs?:string[]};
 };
 export type AclRule={seq:number;action:'permit'|'deny';proto?:'ip'|'icmp'|'tcp'|'udp';src:string;srcWild?:string;dst?:string;dstWild?:string;dport?:number;log?:boolean};
-export type Acl={type:'standard'|'extended';rules:AclRule[]};
+export type Acl={type:'standard'|'extended';rules:AclRule[];stateful?:boolean /*zone-firewall policy: return traffic of permitted sessions passes*/};
 export type StaticRoute={prefix:string;mask:string;nextHop:string;ad?:number};
 export type DhcpPool={name:string;network:string;mask:string;gateway?:string;dns?:string;excluded?:string[]};
 export type OspfCfg={pid:number;routerId?:string;networks:{net:string;wildcard:string;area:number}[];passive?:string[];defaultOriginate?:boolean|'always'};
@@ -57,6 +60,8 @@ export type NetConfig={
   ntp?:{master?:boolean;stratum?:number;servers?:string[]};snmp?:{communities?:{name:string;mode:'ro'|'rw'}[];location?:string;contact?:string};syslog?:{server?:boolean;hosts?:string[];level?:number};tftp?:{enabled:boolean};ftp?:{enabled:boolean}};
  users?:{name:string;privilege:number;secret?:string}[];
  vty?:{transport:('ssh'|'telnet')[];login:'local'|'line'|'none';acl?:string};
+ ssids?:{name:string;vlan:number;security:'open'|'wpa2'|'wpa3';psk?:string}[]; // AP: SSID → VLAN map (wlan NAME VLAN)
+ wifi?:{ssid:string;psk?:string;ap?:string}; // wireless client: associate to an AP broadcasting this SSID (instead of a cable)
  nameServers?:string[];                   // ip name-server
  rsaKeyBits?:number;                      // crypto key generate rsa modulus N (SSH needs domain + key on IOS)
  clock?:{timezone?:string;offsetH?:number};
@@ -77,7 +82,7 @@ export type SimEvent={
  /** Packet Tracer "PDU Formats" view: header fields per layer, outermost first. */
  headers?:{layer:string;fields:[string,string][]}[];
 };
-export type PingReply={seq:number;from:string;type:'echo-reply'|'unreachable-net'|'unreachable-host'|'unreachable-port'|'admin-prohibited'|'ttl-exceeded'|'timeout';ttl?:number;rtt?:number};
+export type PingReply={seq:number;from:string;type:'echo-reply'|'unreachable-net'|'unreachable-host'|'unreachable-port'|'admin-prohibited'|'frag-needed'|'ttl-exceeded'|'timeout';ttl?:number;rtt?:number};
 export type TraceHop={ttl:number;from?:string;rtts:(number|null)[]};
 export type SimResult={events:SimEvent[];ok:boolean;output:string[];
  replies?:PingReply[];                    // ping: one per echo sent (from = real ICMP sender, ttl = TTL as received)
@@ -93,7 +98,7 @@ export type StpResult={rootBridge:Record<number,string>;ports:StpPortRole[]};
 
 /** Engine surface the CLI and UI depend on (implemented in src/net/engine.ts). */
 export interface NetRuntime{
- ping(board:Board,from:string,target:string,opts?:{count?:number;size?:number;source?:string}):SimResult;
+ ping(board:Board,from:string,target:string,opts?:{count?:number;size?:number;source?:string;df?:boolean /*don't-fragment bit*/}):SimResult;
  traceroute(board:Board,from:string,target:string):SimResult;
  dhcpRenew(board:Board,device:string):{board:Board;result:SimResult};
  arp(board:Board,device:string):ArpEntry[];
@@ -105,7 +110,8 @@ export interface NetRuntime{
  ospfNeighbors(board:Board,device:string):{routerId:string;neighbor:string;iface:string;state:'FULL'|'2WAY'|'INIT'|'DOWN';role:'DR'|'BDR'|'DROTHER'|'-';priority:number}[];
  resolve(board:Board,nameOrIp:string):string|undefined;  // hostname → IP
  hostAddress(board:Board,device:string):{ip?:string;mask?:string;gateway?:string;dns?:string;mode:'static'|'dhcp'|'unset'};
- logs?(board:Board,device:string):string[];  // IOS-style syslog buffer (newest last)
+ logs?(board:Board,device:string):string[];
+ syslog?(device:string):string[];             // the device's syslog ring as last computed (show logging)  // IOS-style syslog buffer (newest last)
  clearErrDisable?(device:string,port:string):void; // shutdown clears port-security / BPDU-guard err-disable
 }
 export type {Endpoint};

@@ -228,7 +228,7 @@ export function LiveManageDrawer({
    <button onClick={()=>exec('show lldp neighbors',initialCli)}>LLDP Neighbors</button>
    <button onClick={()=>exec('show vlan brief',initialCli)}>VLANs</button>
    <button onClick={()=>exec('show environment',initialCli)}>Power &amp; Temp</button>
-   <button onClick={()=>exec('show stack',initialCli)}>Stack</button>
+   {vendorOf(device)==='ios'&&device.kind==='switch'&&<button onClick={()=>exec('show stack',initialCli)}>Stack</button>}
    {peers[0]&&<button onClick={()=>exec(`ping ${peers[0].name}`,initialCli)}>Ping {peers[0].name}</button>}
   </div>
 

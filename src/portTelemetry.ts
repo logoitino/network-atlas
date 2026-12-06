@@ -32,15 +32,17 @@ const frac=(s:string)=>hash(s)/4294967296;
 export function macFor(id:string,port=''){const h=hash(id+'|'+port),g=hash(port+'|'+id);const b=[0x02,(h>>>24)&255,(h>>>16)&255,(h>>>8)&255,h&255,g&255];return b.map(x=>x.toString(16).padStart(2,'0')).join(':');}
 export const fmtMac=(m:string,style:'cisco'|'colon'='colon')=>style==='colon'?m:m.replace(/:/g,'').replace(/(.{4})(?=.)/g,'$1.');
 
-const POE_SWITCHES:Record<string,number>={'c9300-48p':437,'c9200l-24p-4x':370,'ex4300-48p':900,'cx6300m-48p':740};
-const POE_DEMAND:Record<string,{cls:number;watts:number}>={'cw9166i':{cls:4,watts:25.5},'ap-635':{cls:4,watts:21.6},'cp-8841':{cls:2,watts:6.5}};
+const POE_SWITCHES:Record<string,number>={'c9200-48p':740,'ex4400-48p':740,'ms120-48lp':370,'c9407r':4800,'usw-pro-24-poe':400,'c9300x-48hx':1440,'cx6100-48g':370,'ex2300-48p':740,'fs-148f-poe':370,'c9300-48p':437,'c9200l-24p-4x':370,'ex4300-48p':900,'cx6300m-48p':740};
+const POE_DEMAND:Record<string,{cls:number;watts:number}>={'u6-pro':{cls:4,watts:13},'fap-231f':{cls:4,watts:18.5},'cw9166i':{cls:4,watts:25.5},'ap-635':{cls:4,watts:21.6},'cp-8841':{cls:2,watts:6.5}};
 export const poeBudget=(d:Device)=>d.kind==='switch'&&d.modelKey?POE_SWITCHES[d.modelKey]:undefined;
 
+/** Copper ports faster (or slower) than 1 GbE, by model, in Mb/s (datasheet). */
+const RJ45_RATE:Record<string,number>={'cw9166i':5000,'ap-635':2500,'c9300x-48hx':10000};
 /** Max line rate of a port in Mb/s from its physical connector. */
 export function portMaxRate(d:Device,p:string):number{
  const ph=physicalPortForSlot(d,p),c=ph?.connector;
- if(d.kind==='ap'&&d.modelKey==='cw9166i')return 5000;
- if(d.kind==='ap')return 2500;
+ const cu=RJ45_RATE[d.modelKey??''];if(cu&&c==='RJ45')return cu;
+ if(d.kind==='ap'&&!d.modelKey)return 2500;
  if(isCageClass(c)){const o=portOptic(d,p);return (isQsfpOptic(o)&&opticFitsCage(o,c)?Math.min(QSFP_OPTICS[o].rate,CAGE_RATE[c]):CAGE_RATE[c])*1000;}
  if(c==='QSFP')return 100000;
  if(c==='SFP28')return 25000;

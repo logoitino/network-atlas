@@ -9,6 +9,8 @@ import {powerProfile,rackPower} from '../power.ts';
 import {routesFor} from '../net/engine.ts';
 import {simulateTraffic} from '../net/traffic.ts';
 import {Kit,subnet} from './kit.ts';
+import {modelSpec} from './advisor.ts';
+import {applianceModels} from '../references.ts';
 import type {Draft,M} from './campus.ts';
 import type {Check} from './verify.ts';
 import type {PlanRequest} from './types.ts';
@@ -35,19 +37,27 @@ export function planDataCenter(req:PlanRequest):Draft&{extra:(b:import('../board
  }else{
   const ref:Reference=req.vendor==='juniper'?'qfx5120-48y':req.vendor==='aruba'?'cx-8325-jl625a':'nexus-93180yc-fx3';
   const name=ref==='qfx5120-48y'?'Juniper QFX5120-48Y':ref==='cx-8325-jl625a'?'HPE Aruba CX 8325':'Cisco Nexus 93180YC-FX3';
-  leaf={kind:'switch',reference:ref,label:`${name} leaf`};spine={kind:'switch',reference:ref,label:`${name} spine`};
+  const has=(k:string)=>applianceModels.switch.some(x=>x.key===k);
+  // leaf: 48×25G per rack; spine: a dedicated 100G spine when the catalog has one (36×100G Nexus 9336C-FX2, 32×100G Arista 7050CX3)
+  if(req.vendor==='mixed'&&has('arista-7280sr3-48yc8')){leaf={kind:'switch',modelKey:'arista-7280sr3-48yc8',label:'Arista 7280SR3-48YC8 leaf'};spine=has('arista-7050cx3-32s')?{kind:'switch',modelKey:'arista-7050cx3-32s',label:'Arista 7050CX3-32S spine'}:{kind:'switch',modelKey:'arista-7280sr3-48yc8',label:'Arista 7280SR3 spine'};}
+  else{leaf={kind:'switch',reference:ref,label:`${name} leaf`};spine=ref==='nexus-93180yc-fx3'&&has('nexus-9336c-fx2')?{kind:'switch',modelKey:'nexus-9336c-fx2',label:'Cisco Nexus 9336C-FX2 spine'}:{kind:'switch',reference:ref,label:`${name} spine`};}
   server=req.vendor==='aruba'?{kind:'server',modelKey:'dl380-g11',label:'HPE ProLiant DL380 Gen11'}:{kind:'server',modelKey:'r760',label:'Dell PowerEdge R760'};
   planes=req.redundancy==='high'?4:2;
-  leafPorts=48;spineDown=ref==='nexus-93180yc-fx3'?6:8;upG=100;srvG=25;rackUnits=42;orv3=false;downType='sfp28-dac';
+  const ls=modelSpec(String(leaf.reference??leaf.modelKey),'switch'),ss=modelSpec(String(spine.reference??spine.modelKey),'switch');
+  leafPorts=ls.sfp28||48;spineDown=ss.qsfp||6;upG=100;srvG=25;rackUnits=42;orv3=false;downType='sfp28-dac';
   downConn=['SFP28'];upConnLeaf=['QSFP28'];upConnSpine=['QSFP28'];
-  if(ref==='nexus-93180yc-fx3'&&planes>4)planes=4;
+  planes=Math.min(planes,ls.qsfp||4);
  }
  const racks=Math.min(racksWanted,spineDown);
- if(racks<racksWanted)warnings.push(`${leaf.label.replace(/ leaf$/,'')} spines have ${spineDown} 100G ports, so one spine layer serves at most ${spineDown} leaves; ${racks} of ${racksWanted} racks are built. Larger fabrics need a 64-port spine (e.g. Nexus 9364C) or a super-spine tier — not modeled here.`);
+ if(racks<racksWanted)warnings.push(`${leaf.label.replace(/ leaf$/,'')} spines have ${spineDown} 100G ports, so one spine layer serves at most ${spineDown} leaves; ${racks} of ${racksWanted} racks are built. Larger fabrics need a bigger spine or a super-spine tier — not modeled here.`);
  // ---------------- per-rack sizing (physical U, ports, map budget)
  const srvU=server.modelKey==='yosemite-v3'?4:2,leafU=leaf.modelKey==='wedge400'?2:1;
  const fitU=Math.floor((rackUnits-leafU-(orv3?2:0))/srvU),fitPorts=leafPorts-planes,fitMap=Math.floor((240-planes)/racks)-(orv3?3:1);
- const perRack=Math.max(1,Math.min(spr,fitU,fitPorts,fitMap));
+ // power: 19-inch racks must run on one 4.99 kW PDU feed (A/B redundant); ORv3 sleds on the N+1 busbar (15 kW per shelf)
+ const pw=(m:M)=>powerProfile({kind:m.kind,...(m.reference?{reference:m.reference}:{modelKey:m.modelKey})} as Device).typicalW;
+ const fitPower=orv3?Math.floor(15000/Math.max(1,pw(server))):Math.floor((4500-pw(leaf))/Math.max(1,pw(server)));
+ const perRack=Math.max(1,Math.min(spr,fitU,fitPorts,fitMap,fitPower));
+ if(spr>fitPower)warnings.push(`Power: ${spr} × ${server.label} per rack would exceed ${orv3?'the N+1 power-shelf capacity (15 kW)':'one 4.99 kW PDU feed, so A/B redundancy would be lost'}; ${fitPower} per rack keep both feeds redundant — plan ${Math.ceil(racksWanted*spr/fitPower)} racks for ${racksWanted*spr} servers.`);
  if(spr>fitU)warnings.push(`${spr} × ${server.label} need ${spr*srvU} U; a ${rackUnits}-U rack holds ${fitU} after the switch${orv3?', power shelf and BBU':''}. Plan more racks or a denser server.`);
  if(spr>fitPorts)warnings.push(`${leaf.label} has ${leafPorts} ports: ${planes} uplinks leave ${fitPorts} server ports per rack.`);
  const drawn=Math.min(perRack,fitMap);

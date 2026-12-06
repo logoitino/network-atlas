@@ -11,6 +11,13 @@ export {recommendEquipment,requestToRequirements,planRequirementsQuestions,model
 export {layoutBoard,overlaps} from './layout.ts';
 import {defaultRequest,PLAN_QUESTIONS,TIERS,type NetworkTier,type Plan,type PlanItem,type PlanQuestion,type PlanRequest} from './types.ts';
 import type {Board} from '../board.ts';
+import {flavorOf} from '../cli/common.ts';
+import {runningConfig} from '../cli/ios.ts';
+import {junosSet} from '../cli/junos.ts';
+import {ROLE_STYLE,deviceRole} from '../roles.ts';
+import {powerProfile} from '../power.ts';
+import {deviceModelLabel} from '../references.ts';
+import {moduleOfPort,moduleSlots} from '../anatomy.ts';
 
 export {defaultRequest,PLAN_QUESTIONS,TIERS};
 export type {NetworkTier,Plan,PlanItem,PlanQuestion,PlanRequest};
@@ -40,6 +47,51 @@ export function planNetwork(input:PlanRequest):Plan{
   case 'enterprise':dr=planCampus(req,true);break;
   case 'data-center':{const d=planDataCenter(req);dr=d;extra=d.extra;break;}
  }
+ enableDns(dr.k.b);
  const v=verify(layoutBoard(dr.k.b),dr.dhcp,dr.probes,extra);
- return {title:dr.title,summary:dr.summary,topology:dr.topology,rationale:dr.rationale,bom:[...dr.k.bom.values()],vlans:dr.vlans,cabling:[...dr.k.cabling.values()],config:dr.config,warnings:[...new Set(dr.warnings)],scale:dr.scale,board:v.board,checks:v.checks,equipment:recommendEquipment(requestToRequirements(req)),layoutHint:req.tier==='data-center'?'racks':'rows'};
+ const board=markSaved(v.board);
+ return {title:dr.title,summary:dr.summary,topology:dr.topology,rationale:dr.rationale,bom:completeBom([...dr.k.bom.values()],board),vlans:dr.vlans,cabling:[...dr.k.cabling.values()],config:dr.config,warnings:[...new Set(dr.warnings)],scale:dr.scale,board,checks:v.checks,equipment:recommendEquipment(requestToRequirements(req)),layoutHint:req.tier==='data-center'?'racks':'rows'};
+}
+
+/** Out-of-the-box name resolution: every DNS server handed out by DHCP answers (local records) and forwards
+   unknown names to the internet resolver (8.8.8.8 on the ISP node), like a home router / Windows DNS forwarder. */
+function enableDns(b:Board){
+ const owns=(ip:string)=>b.devices.find(d=>{const n=d.net;if(!n)return false;return Object.values(n.ifaces??{}).some(f=>f.ip===ip||Object.values(f.sub??{}).some(x=>x.ip===ip))||Object.values(n.svis??{}).some(x=>x.ip===ip)||Object.values(n.loopbacks??{}).some(x=>x.ip===ip)||n.host?.ip===ip;});
+ const upstream=owns('8.8.8.8')?'8.8.8.8':undefined;
+ const servers=new Set<string>();for(const d of b.devices)for(const p of d.net?.dhcpPools??[])if(p.dns)servers.add(p.dns);
+ for(const ip of servers){const d=owns(ip);if(!d||ip===upstream)continue;const n=d.net!;n.services={...(n.services??{}),dns:{enabled:true,records:n.services?.dns?.records??[]}};if(upstream&&!(n.nameServers??[]).length)n.nameServers=[upstream];}
+}
+
+/** A fresh build is a finished install: running-config is saved to startup-config on every network device. */
+function markSaved(b:Board):Board{
+ return {...b,devices:b.devices.map(d=>{if(d.kind!=='switch'&&d.kind!=='router'&&d.kind!=='firewall')return d;const f=flavorOf(d);if(f==='host')return d;
+  let startup:string|undefined;try{startup=f==='junos'?junosSet(d).join('\n'):f==='fboss'?undefined:runningConfig(d);}catch{startup=undefined;}
+  return {...d,net:{...d.net,saved:true,...(startup!==undefined?{startup}:{})}};})};
+}
+/** Every device on the built map appears in the BOM (quantities never below what is drawn), and modules that the
+    cabled ports need (e.g. C9300-NM-8X for SFP+ uplinks, Minipack PIMs) are added. */
+function completeBom(bom:PlanItem[],b:Board):PlanItem[]{
+ const out=bom.map(x=>({...x}));
+ const key=(d:Board['devices'][number])=>String(d.reference??d.modelKey??d.kind);
+ const notPurchased=(d:Board['devices'][number])=>deviceRole(d,b)==='internet'||/carrier/i.test(d.name);
+ const onMap=new Map<string,Board['devices'][number][]>();for(const d of b.devices){if(notPurchased(d))continue;const k=key(d);(onMap.get(k)??onMap.set(k,[]).get(k)!).push(d);}
+ for(const [k,list] of onMap){
+  const lines=out.filter(x=>x.modelKey===k),have=lines.reduce((s,x)=>s+x.qty,0),d=list[0];
+  if(!lines.length){
+   const host=['workstation','phone','ap','server'].includes(d.kind),role=ROLE_STYLE[deviceRole(d,b)].label;
+   let powerW:number|undefined;try{powerW=powerProfile(d).typicalW||undefined;}catch{powerW=undefined;}
+   out.push({role:host&&d.kind==='workstation'?`${role} (on the map)`:role,kind:d.kind,modelKey:k,label:deviceModelLabel(d),qty:list.length,why:d.kind==='workstation'?'Representative user/camera device drawn on the map; usually already owned, listed so the bill of materials matches the map.':'Drawn on the map.',...(powerW?{powerW}:{})});
+  }else if(have<list.length)lines[0].qty+=list.length-have;
+ }
+ const carrier=b.devices.filter(notPurchased);
+ if(carrier.length&&!out.some(x=>/ISP|carrier/i.test(x.role)))out.push({role:'ISP / carrier equipment (not purchased)',kind:'router',modelKey:'provided-by-carrier',label:carrier.map(d=>d.name).join(', '),qty:carrier.length,why:'Owned by the ISP/carrier; drawn so the design can be tested end to end.'});
+ // modules required by cabled ports
+ const need=new Map<string,{part:string;text:string;perDevice:number;model:string;users:number}>();
+ for(const d of b.devices){const used=new Set<string>();for(const c of b.cables)for(const e of [c.a,c.b])if(e.device===d.id){const m=moduleOfPort(d,e.port);if(m)used.add(m);}
+  if(!used.size)continue;const slot=moduleSlots(d).find(x=>used.has(x.slot)||x.slot.replace(/\d+$/,'')===[...used][0].replace(/\d+$/,''));if(!slot||/\(empty\)/i.test(slot.model))continue;
+  const mm=slot.model.match(/^(\S+)\s*\((.*)\)$/),k=key(d),prev=need.get(k);need.set(k,{part:mm?mm[1]:slot.model,text:mm?mm[2]:slot.model,perDevice:Math.max(prev?.perDevice??0,used.size),model:k,users:(prev?.users??0)+1});}
+ for(const [k,n] of need){const host=out.filter(x=>x.modelKey===k).reduce((s,x)=>s+x.qty,0);if(!host||out.some(x=>x.modelKey===n.part))continue;
+  const share=n.users/Math.max(1,b.devices.filter(d=>key(d)===k).length); // only the chassis whose cabled ports sit on the module
+  out.push({role:'Uplink / port module',kind:'module',modelKey:n.part,label:`${n.part} (${n.text})`,qty:Math.max(n.users,Math.round(host*share))*n.perDevice,why:`Required: the cabled uplink/optic ports on the ${k} sit on this module (${n.perDevice} per chassis).`});}
+ return out;
 }

@@ -11,7 +11,11 @@ const GAP=40,ROW_GAP=90,BLOCK_GAP=70;
 const ENDPOINT=new Set(['workstation','ap','phone']);
 type Box={id:string;w:number;h:number};
 const sizeCache=new WeakMap<Device,{w:number;h:number}>();
-const size=(d:Device)=>{let z=sizeCache.get(d);if(!z){const s=panelSpec(d);z={w:Math.ceil(s.w),h:Math.ceil(s.h)};sizeCache.set(d,z);}return z;};
+/** Footprint for layout: the faceplate plus the name label the 2D map draws above its top-left corner
+    (≈7 px per character starting 20 px in, 22 px tall), padded symmetrically so the centre stays the device centre. */
+export const labelBox=(d:Device)=>{const s=panelSpec(d);return {x:d.x-s.w/2+20,y:d.y-s.h/2-24,w:d.name.length*7+8,h:18};};
+let compact=false;const compactCache=new WeakMap<Device,{w:number;h:number}>();
+const size=(d:Device)=>{const c=compact?compactCache:sizeCache;let z=c.get(d);if(!z){const s=panelSpec(d);z=compact?{w:Math.ceil(s.w),h:Math.ceil(s.h)}:{w:Math.ceil(Math.max(s.w,2*(d.name.length*7+28)-s.w)),h:Math.ceil(s.h+52)};c.set(d,z);}return z;};
 export type Row='isp'|'edge'|'core'|'dist'|'server'|'access';
 
 export function layoutBoard(b:Board):Board{
@@ -113,20 +117,23 @@ export function layoutBoard(b:Board):Board{
  // Wrap rows at ~2200 px, widening the wrap only when that gives a drawing closer to a landscape screen
  // (≈1.8:1, what fit-to-view shows best) and the result stays inside the board's coordinate range.
  const bboxW=()=>{let l=Infinity,r=-Infinity;for(const [id,[x]] of pos){const w=size(at(b,id)!).w;l=Math.min(l,x-w/2);r=Math.max(r,x+w/2);}return r-l;};
- const widths=[2200,2600,3000,3400,3800,4400,5000,spanX];let pick=widths[0],best=Infinity;
- for(const w of widths){const h=fits(w),bw=bboxW();if(h>spanY||bw>spanX)continue;const score=Math.abs(Math.log(bw/Math.max(1,h)/1.8))+(w-2200)/20000;if(score<best){best=score;pick=w;}}
+ const widths=[2200,2600,3000,3400,3800,4400,5000,spanX];
+ const choose=()=>{let pick:number|undefined,best=Infinity;for(const w of widths){const h=fits(w),bw=bboxW();if(h>spanY||bw>spanX)continue;const score=Math.abs(Math.log(bw/Math.max(1,h)/1.8))+(w-2200)/20000;if(score<best){best=score;pick=w;}}return pick;};
+ // label room first; very large boards fall back to faceplate-only spacing so everything still fits the board's coordinates
+ compact=false;let pick=choose();if(pick===undefined){compact=true;pick=choose()??widths[widths.length-1];}
  fits(pick);
  // bounding box → translate so the drawing starts at (80, 60) when it fits, else centre it in the legal area
  const xs=[...pos].map(([id,[x]])=>[x-size(at(b,id)!).w/2,x+size(at(b,id)!).w/2]).flat(),ys=[...pos].map(([id,[,y]])=>[y-size(at(b,id)!).h/2,y+size(at(b,id)!).h/2]).flat();
  const x0=Math.min(...xs),x1=Math.max(...xs),y0=Math.min(...ys),y1=Math.max(...ys);
  const dx=x1-x0+80<=MAX_X-40?80-x0:Math.max(MIN_X+100,MAX_X-100-(x1-x0))-x0,dy=y1-y0+60<=MAX_Y-40?60-y0:Math.max(MIN_Y+100,MAX_Y-100-(y1-y0))-y0;
  const clamp=(v:number,lo:number,hi:number)=>Math.round(Math.min(hi,Math.max(lo,v)));
+ compact=false;
  return {...b,devices:b.devices.map(d=>{const p=pos.get(d.id);return p?{...d,x:clamp(p[0]+dx,MIN_X,MAX_X),y:clamp(p[1]+dy,MIN_Y,MAX_Y)}:d;})};
 }
 
 /** Axis-aligned footprint overlaps on the 2D map (pairs of device names). */
-export function overlaps(b:Board,pad=0):[string,string][]{
- const box=b.devices.map(d=>{const s=size(d);return {n:d.name,l:d.x-s.w/2-pad,r:d.x+s.w/2+pad,t:d.y-s.h/2-pad,bt:d.y+s.h/2+pad};}),out:[string,string][]=[];
+export function overlaps(b:Board,pad=0,o:{labels?:boolean}={}):[string,string][]{
+ const box=b.devices.flatMap(d=>{const s=panelSpec(d),L=labelBox(d);return [{n:d.name,l:d.x-s.w/2-pad,r:d.x+s.w/2+pad,t:d.y-s.h/2-pad,bt:d.y+s.h/2+pad},...(o.labels?[{n:`${d.name} (label)`,l:L.x,r:L.x+L.w,t:L.y,bt:L.y+L.h}]:[])];}),out:[string,string][]=[];
  for(let i=0;i<box.length;i++)for(let j=i+1;j<box.length;j++){const a=box[i],c=box[j];if(a.l<c.r&&c.l<a.r&&a.t<c.bt&&c.t<a.bt)out.push([a.n,c.n]);}
  return out;
 }

@@ -36,9 +36,9 @@ test('every socket gets one forgiving, invisible hit target that a frontal click
      ray.set(aim.clone().addScaledVector(normal,3),normal.clone().negate());
      assert.deepEqual(portFromHits(ray.intersectObject(root,true)),{device:d.id,port},`${d.reference??d.kind} ${port}`);
     }
-    // From behind the chassis, the body is nearer: no port hit.
+    // From behind the chassis the body is nearer: never this port (gear with ports on both faces may hit a port of the other face).
     ray.set(point.clone().addScaledVector(normal,-3),normal.clone());
-    if(d.kind!=='workstation')assert.equal(portFromHits(ray.intersectObject(root,true)),null);
+    if(d.kind!=='workstation'){const r=portFromHits(ray.intersectObject(root,true));assert.ok(!r||(r.port!==port&&appliance.sockets.get(r.port)?.side!==s.side),`${d.reference??d.kind} ${port} reachable from behind`);}
    }
    // The hit box is larger than the bore in both face dimensions.
    const s=appliance.sockets.get(ports(d)[0])!,t=targets[0];

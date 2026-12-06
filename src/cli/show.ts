@@ -100,9 +100,11 @@ export function showArp(b:Board,d:Device,rt?:NetRuntime):string{
  return ['Protocol  Address          Age (min)  Hardware Addr   Type   Interface',...all.map(r=>`Internet  ${r.ip.padEnd(16)} ${(r.type==='self'?'-':String(r.age)).padStart(9)}   ${fmtMac(r.mac,'cisco')}  ARPA   ${ifDisplay(d,r.iface)}`)].join('\n');
 }
 
+import {egressTag} from '../net/topology.ts';
 export function macRows(b:Board,d:Device,rt?:NetRuntime):MacEntry[]{
  const out:MacEntry[]=rt?[...rt.macTable(b,d.id)]:[];
- for(const p of ports(d))for(const m of portStat(b,d,p).macs)if(!out.some(e=>e.mac===m.mac&&e.vlan===m.vlan))out.push({vlan:m.vlan,mac:m.mac,port:p,type:'dynamic'});
+ /* synthetic 'already learned' neighbours only where the port really carries that VLAN (trunk allowed list / access VLAN) */
+ for(const p of ports(d))for(const m of portStat(b,d,p).macs)if(egressTag(d,p,m.vlan)!==undefined&&!out.some(e=>e.mac===m.mac))out.push({vlan:m.vlan,mac:m.mac,port:p,type:'dynamic'});
  return out.sort((x,y)=>x.vlan-y.vlan||x.mac.localeCompare(y.mac));
 }
 export function showMac(b:Board,d:Device,rt?:NetRuntime):string{
@@ -115,7 +117,7 @@ export function showMac(b:Board,d:Device,rt?:NetRuntime):string{
 export function vlanMembers(b:Board,d:Device):Map<number,string[]>{
  const m=new Map<number,string[]>();m.set(1,[]);
  for(const v of Object.keys(extOf(d).vlans??{}))m.set(Number(v),[]);
- for(const p of ports(d)){if(isL3Port(d,p))continue;const pr=portProfile(d,p);if(pr.mode==='access')m.set(pr.vlan,[...(m.get(pr.vlan)??[]),cliName(d,p)]);}
+ for(const p of ports(d)){if(isL3Port(d,p))continue;const pr=portProfile(d,p);if(pr.mode==='access'){m.set(pr.vlan,[...(m.get(pr.vlan)??[]),cliName(d,p)]);const vv=extOf(d).ifaces?.[p]?.voiceVlan;if(vv&&vv!==pr.vlan)m.set(vv,[...(m.get(vv)??[]),cliName(d,p)]);}}
  return new Map([...m].sort((a,b)=>a[0]-b[0]));
 }
 export function showVlanBrief(b:Board,d:Device):string{

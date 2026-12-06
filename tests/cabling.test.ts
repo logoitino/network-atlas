@@ -19,7 +19,8 @@ test('Cat6 and Cat6A mate only to RJ-45 Ethernet data ports; the workstation use
  assert.equal(physicalPortForSlot(pc,'Cu1')?.simulated,true);
  assert.match(cableTypeProblem(board,a,z,'om4-lc-lc'),/do not mate.*RJ-45/);
  assert.match(cableTypeProblem(board,a,end(sw,'Fo1'),'cat6-ethernet'),/do not mate.*SFP\+/);
- assert.match(cableTypeProblem(board,z,end(srv,'Cu1'),'cat6-ethernet'),/not a lab data port/);
+ // The server's dedicated BMC/iDRAC NIC is a real 1G RJ-45 port: it cables to the out-of-band switch.
+ assert.deepEqual(cableTypesForPair(board,z,end(srv,'Cu1')),['cat6-ethernet','cat6a-ethernet']);
  assert.deepEqual(cableTypesForPair(board,z,end(srv,'Cu2')),['cat6-ethernet','cat6a-ethernet']);
 });
 

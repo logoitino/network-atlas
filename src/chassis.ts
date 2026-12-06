@@ -2,7 +2,7 @@ import * as T from 'three';
 import {applianceModels,deviceModelLabel,internalAssemblies,realPortName,references,type InternalPartInfo,type Reference} from './references.ts';
 import type {Board,Device,Kind} from './board.ts';
 import {basePorts,carrier,deviceUnits,portMedium,ports} from './board.ts';
-import {panelSpec,usesPanelPorts,ledLegend,jackLegend,RACK_FACE_W,type Extra,type Jack,type PanelSpec} from './panels.ts';
+import {panelSpec,usesPanelPorts,ledLegend,jackLegend,U_H,RACK_FACE_W,type Extra,type Jack,type PanelSpec} from './panels.ts';
 import {deviceOnline,fanBays,hasDualPsu,portOptic,psuBays,psuPair,transceivers} from './hardware.ts';
 import {deviceComponents,ledState} from './anatomy.ts';
 import {physicalPortPositions} from './physicalPorts.ts';
@@ -454,7 +454,7 @@ const noRay=()=>{};
 const SHARED=new Map<string,T.MeshStandardMaterial>();
 function sharedMat(c:number,em=0,ei=0,metal=.2,rough=.5){const k=`${c}/${em}/${ei}/${metal}/${rough}`;let m=SHARED.get(k);if(!m){m=new T.MeshStandardMaterial({color:c,emissive:em,emissiveIntensity:ei,metalness:metal,roughness:rough});SHARED.set(k,m);}return m;}
 /** Boot/jacket colours by cable type, optic bail colours by optic class. */
-export const PLUG_COLORS={'cat6-ethernet':0x2f6fd6,'cat6a-ethernet':0x5b4fd0,'om4-lc-lc':0x12a5b8,'os2-lc-lc':0xd9a400,'sfp28-dac':0x3d434a,'qsfp28-dac':0x2b3036,'qsfp56-dac':0x3a3340,'qsfpdd-dac':0x1f2a33,'qsfp28-aoc':0xff7a1a,'mpo12-om4':0x8e44ad,'mpo12-os2':0xc99a00,SR:0xd8c9a3,LR:0x3b6fd6,dacShell:0xc3cad0,optic:0xb7c0c6} as const;
+export const PLUG_COLORS={'cat6-ethernet':0x2f6fd6,'cat6a-ethernet':0x5b4fd0,'om4-lc-lc':0x12a5b8,'os2-lc-lc':0xd9a400,'sfp28-dac':0x3d434a,'qsfp28-dac':0x2b3036,'qsfp56-dac':0x3a3340,'qsfpdd-dac':0x1f2a33,'qsfp28-aoc':0xff7a1a,'mpo12-om4':0x8e44ad,'mpo12-os2':0xc99a00,'stack-cable':0x4b5563,'qsfp28-4x25g-dac':0x1f2937,'qsfpdd-2x100g-dac':0x111827,SR:0xd8c9a3,LR:0x3b6fd6,dacShell:0xc3cad0,optic:0xb7c0c6} as const;
 export const LED_COLORS={off:0x23292d,green:0x2fd27a,amber:0xf2a531} as const;
 export type LedColor=keyof typeof LED_COLORS;
 export const ledMaterial=(c:LedColor)=>c==='off'?sharedMat(LED_COLORS.off,0,0,.1,.4):sharedMat(LED_COLORS[c],LED_COLORS[c],c==='green'?1.1:1,.1,.3);
@@ -503,7 +503,7 @@ function buildPlug(plug:T.Group,v:PortView){
  if(kind==='rj45'){rj45(f.lift*.4);return;}
  if(kind==='lc'){if(cab)for(const k of detail?[-1,1]:[0])part(k*W*.2,0,f.lift+s*.55,detail?W*.3:W*.62,H*.55,s*1.1,cab,'LC boot',true);return;}
  const q=v.optic!=='none'&&isQsfpOptic(v.optic)?QSFP_OPTICS[v.optic]:undefined;
- const dac=v.cable==='sfp28-dac'||(!copperInCage&&v.optic==='DAC')||Boolean(q&&!q.dom);
+ const dac=v.cable==='sfp28-dac'||v.cable==='stack-cable'||v.cable==='qsfp28-4x25g-dac'||v.cable==='qsfpdd-2x100g-dac'||(!copperInCage&&v.optic==='DAC')||Boolean(q&&!q.dom);
  if(dac){
   part(0,0,s*.45,W*.88,H*.76,s*.9,sharedMat(PLUG_COLORS.dacShell,0,0,.7,.28),'DAC SFP shell');
   if(detail)part(0,-H*.3,s*.95,W*.5,H*.14,s*.25,sharedMat(0x2b3034,0,0,.2,.6),'DAC pull tab');
@@ -791,7 +791,8 @@ function rackAssembly(c:Ctx,id:string,i:number,n:number,W:number,H:number,D:numb
 }
 
 function buildRack(c:Ctx,scale:'map'|'inspect'){
- const {spec,kit,d}=c,u=deviceUnits(d)||spec.u||1;
+ // Desktop units (u = 0: home routers, ONTs) keep their drawn height instead of a full rack unit.
+ const {spec,kit,d}=c,u=deviceUnits(d)||spec.u||spec.h/U_H;
  const sx=scale==='map'?MAP_RACK_W/RACK_FACE_W:INSPECT_RACK_S,sy=scale==='map'?(u*(spec.rackStandard==='orv3'?ORV3_UNIT_3D:.09)-.008)/spec.h:INSPECT_RACK_S;
  c.q=sx;const q=sx,W=spec.w*sx,H=spec.h*sy,depthU=RACK_DEPTH[d.kind]??260;
  const D=scale==='map'?depthU*(1.02/430):depthU*INSPECT_RACK_S,zc=scale==='map'?MAP_FRONT_Z-D/2:0,zF=zc+D/2,zR=zc-D/2;

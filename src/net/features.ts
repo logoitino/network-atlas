@@ -33,7 +33,7 @@ export function aclCheck(i:L3If,dir:'in'|'out',p:AclPkt):{permit:boolean;acl?:st
  const r=evalAcl(acl,p);
  return {permit:r.permit,acl:name,seq:r.seq,...(r.permit?{}:{reason:`denied by ACL ${name} ${r.seq==='implicit'?'implicit deny':`line ${r.seq}`} on ${shortIf(i.name)} ${dir}`})};}
 
-export type EtherChannelRow={id:number;protocol:'LACP'|'PAgP'|'none';members:{port:string;name:string;state:'P'|'I'|'s'|'D'}[];layer:'L2'|'L3';up:boolean;peer?:string};
+export type EtherChannelRow={id:number;protocol:'LACP'|'PAgP'|'none';members:{port:string;name:string;state:'P'|'I'|'s'|'D'|'H'}[];layer:'L2'|'L3';up:boolean;peer?:string};
 export function etherChannels(board:Board,device:string):EtherChannelRow[]{const c=buildCtx(board),d=at(board,device);if(!d)return [];
  return c.channels.filter(ch=>ch.dev===device).sort((a,b)=>a.id-b.id).map(ch=>({id:ch.id,protocol:ch.protocol,layer:ch.layer,up:ch.up,...(ch.peer?{peer:ch.peer}:{}),members:ch.members.map(m=>({...m,name:shortIf(ifName(d,m.port))}))}));}
 

@@ -23,7 +23,8 @@ export type PsuBay={slot:number;installed:boolean;failed:boolean;ok:boolean;mode
 export type FanBay={slot:number;installed:boolean;failed:boolean;ok:boolean};
 /** PSU bays of this model with legacy d.psus (slots 1–2) and d.hw.psus applied. Busbar/PoE gear has none. */
 export function psuBays(d:Device):PsuBay[]{
- const p=powerProfile(d);let n=hasDualPsu(d.kind)&&p.feed!=='busbar'?Math.max(2,p.psuCount):p.psuCount;if(d.psus&&n<2&&hasDualPsu(d.kind))n=2;
+ // A model with one fixed PSU (or an external adapter) has that many bays; legacy saves with d.psus keep two.
+ const p=powerProfile(d);let n=p.feed==='busbar'||p.feed==='adapter'||p.feed==='poe'?0:hasDualPsu(d.kind)?Math.max(p.psuCount>=1?p.psuCount:2,1):p.psuCount;if(d.psus&&n<2&&hasDualPsu(d.kind))n=2;
  return Array.from({length:n},(_,i)=>{const slot=i+1,h=d.hw?.psus?.find(x=>x.slot===slot),legacy=slot<=2&&d.psus?Boolean(d.psus[slot-1]):true;
   const installed=h?h.installed:legacy,failed=Boolean(h?.failed);return {slot,installed,failed,ok:installed&&!failed,ratingW:p.psuW,...(h?.model?{model:h.model}:{})};});
 }

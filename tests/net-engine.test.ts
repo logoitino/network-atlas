@@ -70,7 +70,7 @@ test('static routing across three routers incl. default routes; traceroute hop l
  r2.net!.routes=[{prefix:'192.168.3.0',mask:'255.255.255.0',nextHop:'10.0.23.2'},{prefix:'192.168.1.0',mask:'255.255.255.0',nextHop:'10.0.12.1'}];
  r3.net!.routes=[{prefix:'0.0.0.0',mask:'0.0.0.0',nextHop:'10.0.23.1'}];
  assert.equal(rt.routes(b,r1.id).find(x=>x.prefix==='0.0.0.0')!.code,'S*');
- const p=rt.ping(b,a.id,'192.168.3.10');assert.equal(p.output.filter(l=>l==='Request timed out.').length,3,p.output.join('\n'));
+ const p=rt.ping(b,a.id,'192.168.3.10');assert.equal(p.output.filter(l=>l==='Request timed out.').length,1,p.output.join('\n')); // only the first echo is lost to ARP, even across 3 routers
  assert.ok(rt.ping(b,a.id,'192.168.3.10').output.filter(l=>/TTL=61/.test(l)).length===4);
  const t=rt.traceroute(b,a.id,'192.168.3.10');
  const hops=t.output.filter(l=>/^\s+\d+ /.test(l)).map(l=>l.trim().split(/\s+/).at(-1));

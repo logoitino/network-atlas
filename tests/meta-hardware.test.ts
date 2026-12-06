@@ -125,7 +125,7 @@ test('parseBoard rejects physically impossible QSFP cables (cableIssue agrees wi
 
 test('full port maps: legacy slots keep their jacks, every faceplate data port is simulated', ()=>{
  const c9300={...make('switch',0)},w100=devOf('wedge100s-32x'),mp2=devOf('minipack2');
- assert.equal(ports(c9300).length,56);assert.deepEqual(ports(c9300).slice(0,5),['Cu1','Cu2','Cu3','Cu4','Cu5']);assert.deepEqual(ports(c9300).slice(48,50),['Fo1','Fo2'],'faceplate order: 48 RJ-45 then the NM-8X uplinks');
+ assert.equal(ports(c9300).length,58,'48 RJ-45 + 8 SFP+ + 2 rear StackWise ports');assert.deepEqual(ports(c9300).slice(0,5),['Cu1','Cu2','Cu3','Cu4','Cu5']);assert.deepEqual(ports(c9300).slice(48,50),['Fo1','Fo2'],'faceplate order: 48 RJ-45 then the NM-8X uplinks');
  assert.equal(ports(w100).length,32);assert.equal(ports(mp2).length,128);
  assert.equal(panelSpec(w100).jacks.find(j=>j.slot==='Fo5')!.label,'eth1/29/1');
  assert.equal(panelSpec(w100).jacks.find(j=>j.slot==='Fo9')!.label,'eth1/5/1');

@@ -18,7 +18,7 @@ export type CapacityReport={devices:CapacityDevice[];limits:Limit[];performance:
 const HOST=new Set(['workstation','server','ap','phone']);
 const NET=new Set(['switch','router','firewall']);
 /** PoE draw at the switch by powered-device model (class maximum; lab data). Cameras are workstation stand-ins named "camera". */
-const POE_DRAW:Record<string,number>={cw9166i:25.5,'ap-635':21.6,'cp-8841':6.5};
+const POE_DRAW:Record<string,number>={cw9166i:25.5,'ap-635':21.6,'u6-pro':13,'fap-231f':18.5,'cp-8841':6.5};
 const drawOf=(d:Device)=>POE_DRAW[String(d.modelKey)]??(d.kind==='workstation'&&/camera/i.test(d.name)?13:0);
 const rate=(d:Device,p:string)=>{try{return portMaxRate(d,p)||1000;}catch{return 1000;}};
 /** Tier rank: lower = closer to the core. Uplinks go to a lower rank. */
@@ -46,6 +46,7 @@ export function capacityReport(b:Board):CapacityReport{
  const ranks=new Map(b.devices.map(d=>[d.id,rank(b,d)]));
  const dc=b.racks.some(r=>r.standard==='orv3')||b.devices.some(d=>{const r=deviceRole(d,b);return r==='rsw'||r==='fabric';});
  for(const d of net){
+  if(deviceRole(d,b)==='internet'||/carrier/i.test(d.name))continue; // ISP / carrier gear is not yours to size
   const my=ranks.get(d.id)!,ls=links(d.id),total=ports(d).length,used=new Set(ls.map(l=>l.port)).size,pct=total?Math.round(used/total*100):0,notes:string[]=[];
   const upL=ls.filter(l=>NET.has(l.peer.kind)&&ranks.get(l.peer.id)!<my),accL=ls.filter(l=>HOST.has(l.peer.kind)||(NET.has(l.peer.kind)&&ranks.get(l.peer.id)!>my));
   const g=(list:Link[])=>Math.round(list.reduce((s,l)=>s+Math.min(rate(d,l.port),rate(l.peer,l.peerPort)),0)/100)/10;
@@ -70,7 +71,7 @@ export function capacityReport(b:Board):CapacityReport{
   // SPOF: single uplink where a second path exists
   if(hostG&&upL.length===1&&!leaf2(d)){
    // a real alternative path: the upstream switch has a partner at its own tier (a core/distribution pair)
-   const up0=upL[0].peer,peers=up0.kind==='switch'?[up0,...links(up0.id).map(l=>l.peer).filter(x=>x.kind==='switch'&&ranks.get(x.id)===ranks.get(up0.id))]:[up0];
+   const up0=upL[0].peer,peers=up0.kind==='switch'?[up0,...links(up0.id).map(l=>l.peer).filter(x=>x.kind==='switch'&&ranks.get(x.id)===ranks.get(up0.id)&&links(x.id).some(y=>ranks.get(y.peer.id)!>ranks.get(x.id)!))]:[up0];
    lim({severity:peers.length>=2?'warning':'info',title:`${d.name} has a single uplink`,detail:peers.length>=2?`${d.name} reaches only ${upL[0].peer.name}; if that switch or cable fails everyone on ${d.name} is offline even though ${peers.find(x=>x.id!==upL[0].peer.id)?.name} could carry them.`:'One uplink is fine for a small site, but it is a single point of failure.',device:d.id,fix:peers.length>=2?`Add an uplink to ${peers.find(x=>x.id!==upL[0].peer.id)?.name}.`:'Add a second uplink as an LACP bundle when uptime matters.'});
   }
   // PSUs

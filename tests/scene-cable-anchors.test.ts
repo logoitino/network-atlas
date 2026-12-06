@@ -27,7 +27,7 @@ test('every simulated port has a distinct corresponding socket on the rendered m
      // Panel-driven AP/phone defaults: the bore carries its slot and face (the desk phone's jacks are on its back).
      assert.equal(socket.mesh.userData.socket,slot);assert.equal(socket.mesh.name,`${slot} socket`);
      near(normal,new T.Vector3(0,0,socket.side==='rear'?-1:1));
-     assert.equal(socket.side,d.kind==='phone'||/^rear/i.test(panelSpec(d).view)?'rear':'front');
+     assert.equal(socket.side,d.kind==='phone'||/^rear/i.test(panelSpec(d).view)||panelSpec(d).rearJacks?.some(j=>j.slot===slot)?'rear':'front');
      continue;
     }
     assert.equal(socket.side,d.kind==='workstation'?'rear':'front');

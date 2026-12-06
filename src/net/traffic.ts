@@ -10,6 +10,7 @@ import {buildCtx,deliver,hostAddressOf,isHostDev,isRouterDev,isL2Port,lookupRout
 import {isIp,sameNet} from './ip.ts';
 import {portProfile} from '../switching.ts';
 import {aclCheck} from './features.ts';
+import {limitsOf} from './limits.ts';
 
 export type Flow={id:string;src:string;dst:string;proto:'icmp'|'tcp'|'udp';dport?:number;rateMbps:number;label?:string;dscp?:number;app?:'web'|'video'|'voice'|'backup'|'storage'|'custom'};
 export type FlowHop={device:string;inPort?:string;outPort?:string;cable?:string;vlan?:number};
@@ -31,7 +32,7 @@ function l2Path(c:Ctx,from:L3If,to:L3If,memo:Map<string,{hops:{dev:string;out:st
  const rec=new Rec();const recv=deliver(c,null,rec,from,{src:from.mac,dst:to.mac,kind:'ICMP',summary:'',l3:[]});
  if(!recv.some(i=>i.key===to.key)){const why=rec.events.filter(e=>e.action==='drop'&&!/does not match this interface/.test(e.reason??'')).map(e=>e.reason).at(-1);const r=why??'destination not reachable in this broadcast domain';memo.set(k,r);return r;}
  const inc=new Map<string,typeof rec.events[number]>();
- for(const e of rec.events)if(e.nextDevice&&e.cable!==undefined||e.nextDevice&&e.toPort?.startsWith('Stack:')){if(!inc.has(e.nextDevice!))inc.set(e.nextDevice!,e);}
+ for(const e of rec.events)if(e.nextDevice&&(e.cable!==undefined||e.toPort?.startsWith('Stack:')||e.toPort==='WLAN'||e.toPort?.startsWith('SSID:'))){if(!inc.has(e.nextDevice!))inc.set(e.nextDevice!,e);}
  const hops:{dev:string;out:string;cable:string;next:string;inPort:string;vlan?:number}[]=[];let cur=to.dev.id;const seen=new Set<string>();
  while(cur!==from.dev.id&&!seen.has(cur)){seen.add(cur);const e=inc.get(cur);if(!e)break;const vid=e.headers?.find(h=>h.layer==='Ethernet 802.1Q')?.fields.find(f=>f[0]==='VID')?.[1];
   const dv=at(c.b,e.device);let vlan=vid?Number(vid):undefined;if(vlan===undefined&&dv&&dv.kind==='switch'&&e.fromPort&&isL2Port(dv,e.fromPort)){const v=classify(dv,e.fromPort,null);if(typeof v==='number')vlan=v;}
@@ -82,6 +83,8 @@ export function simulateTraffic(board:Board,flows:Flow[]):TrafficResult{
  const meta=new Map<string,{lenM:number}>();
  const resOf=(l:Link,fromDev:string):Res=>{const dir=l.a.dev.id===fromDev?'ab':'ba',key=l.id+'|'+dir;let r=resMap.get(key);if(!r){r={key,link:l,dir,cap:Math.max(1,l.speed),udp:0,tcp:0,flows:[]};resMap.set(key,r);}return r;};
  const traced=flows.map(f=>trace(c,f,resOf,memo));
+ // firewall connection capacity: flows beyond maxSessions on any firewall they cross fail (first come, first served)
+ const fwCount=new Map<string,number>();traced.forEach((t,i)=>{if(!t.ok)return;for(const h of t.path){const d=board.devices.find(x=>x.id===h.device);if(d?.kind!=='firewall')continue;const lim=limitsOf(d).maxSessions;if(!lim)continue;const n=(fwCount.get(d.id)??0)+1;fwCount.set(d.id,n);if(n>lim){traced[i]={...t,ok:false,reason:`connection limit exceeded on ${d.name} (${lim} sessions)`,res:[]};break;}}});
  // offered UDP/ICMP per resource; TCP demand caps
  traced.forEach((t,i)=>{if(!t.ok)return;for(const r of t.res){r.flows.push(i);if(flows[i].proto!=='tcp')r.udp+=Math.max(0,flows[i].rateMbps);}});
  // UDP delivery: proportional drop at each oversubscribed resource along the path
@@ -111,7 +114,7 @@ export function simulateTraffic(board:Board,flows:Flow[]):TrafficResult{
   const loss=f.rateMbps<=0?0:f.proto==='tcp'?(tcpSat?0.5:0):Math.max(0,(1-delivered/f.rateMbps)*100);
   return {id:f.id,ok:true,path:t.path,hops:t.routed,latencyMs:r3(lat),jitterMs:r3(Math.sqrt(jit2)),lossPct:r3(loss),deliveredMbps:r3(delivered),...(bott&&util(bott)>=0.999?{bottleneck:{cable:bott.link.cables[0]??bott.link.id,capacityMbps:bott.cap}}:{})};});
  const links:Record<string,LinkLoad>={},ports:Record<string,PortLoad>={};
- for(const l of c.links){if(l.stack)continue;const ab=resMap.get(l.id+'|ab'),ba=resMap.get(l.id+'|ba');const cap=Math.max(1,l.speed);
+ for(const l of c.links){if(l.stack||l.wifi)continue;const ab=resMap.get(l.id+'|ab'),ba=resMap.get(l.id+'|ba');const cap=Math.max(1,l.speed);
   const carried=(r?:Res)=>r?Math.min(r.cap,r.udp+r.tcp):0,excess=(r?:Res)=>r?Math.max(0,r.udp+r.tcp-r.cap):0;
   const ll:LinkLoad={cable:l.cables[0]??l.id,aToBMbps:r3(carried(ab)),bToAMbps:r3(carried(ba)),capacityMbps:cap,util:r3(Math.max(ab?util(ab):0,ba?util(ba):0)),dropsPps:Math.round((excess(ab)+excess(ba))*1e6/8/1000)};
   for(const cid of l.cables)links[cid]={...ll,cable:cid};

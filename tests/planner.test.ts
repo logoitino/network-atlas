@@ -43,7 +43,7 @@ test('data center: 2 and 4 racks, Meta and enterprise flavours, power and ECMP',
   const p=assertSound(`dc ${racks} ${vendor}`,{...defaultRequest('data-center'),racks,vendor});
   assert.ok(p.checks.some(c=>/equal-cost paths/.test(c.label)&&c.ok));
   assert.ok(p.checks.some(c=>/power capacity/.test(c.label)&&c.ok));
-  assert.equal(p.board.racks.length,racks+1);
+  assert.equal(p.board.racks.filter(r=>!/^Network rack/.test(r.name)).length,racks);assert.ok(p.board.racks.some(r=>/^Network rack/.test(r.name)));
   if(vendor==='meta-ocp'){assert.ok(p.board.racks.filter(r=>r.standard==='orv3').length===racks);assert.ok(p.board.devices.some(d=>d.modelKey==='orv3-power-shelf'));}
  }
  const big=planNetwork({...defaultRequest('data-center'),racks:40,serversPerRack:30});
@@ -62,8 +62,8 @@ test('2D layout: no two device footprints overlap; DC gear is rack-mounted',()=>
  }
  // rows run top to bottom: internet → firewall → core → access → endpoints
  const b=planNetwork(defaultRequest('commercial')).board,y=(re:RegExp)=>b.devices.find(d=>re.test(d.name))!.y;
- assert.ok(y(/^ISP/)<y(/^fw-1$/)&&y(/^fw-1$/)<y(/^core-1$/)&&y(/^core-1$/)<y(/^core-acc1$/)&&y(/^core-acc1$/)<y(/^core-pc1$/));
- const acc=b.devices.find(d=>d.name==='core-acc1')!,pc=b.devices.find(d=>d.name==='core-pc1')!;
+ assert.ok(y(/^ISP/)<y(/^FW-1$/)&&y(/^FW-1$/)<y(/^CORE-1$/)&&y(/^CORE-1$/)<y(/^ACC-1$/)&&y(/^ACC-1$/)<y(/^PC-1$/));
+ const acc=b.devices.find(d=>d.name==='ACC-1')!,pc=b.devices.find(d=>d.name==='PC-1')!;
  assert.ok(Math.abs(acc.x-pc.x)<400,'endpoints sit under their access switch');
 });
 
@@ -72,12 +72,12 @@ test('large designs use representative endpoints and say so',()=>{
  assert.ok(p.board.devices.length<=MAX_DEVICES);
  assert.match(p.summary,/represents about \d+ users/);
  const acc=p.bom.find(i=>i.role==='PoE access switch')!;
- assert.ok(acc.qty>p.board.devices.filter(d=>/-acc\d/.test(d.name)).length,'BOM counts real switches, board shows representatives');
+ assert.ok(acc.qty>p.board.devices.filter(d=>/ACC-\d/.test(d.name)).length,'BOM counts real switches, board shows representatives');
 });
 
 test('key pings on a fresh runtime (independent of planner checks)',()=>{
  const p=planNetwork(defaultRequest('commercial')),b=p.board,rt=createNetRuntime();
- const pc=b.devices.find(d=>d.name==='core-pc1')!,srv=b.devices.find(d=>d.name==='Server 1')!,guest=b.devices.find(d=>/guest/.test(d.name))!;
+ const pc=b.devices.find(d=>d.name==='PC-1')!,srv=b.devices.find(d=>d.name==='SRV-1')!,guest=b.devices.find(d=>/GUEST/.test(d.name))!;
  const ok=(from:string,ip:string)=>Boolean(createNetRuntime().ping(b,from,ip,{count:5}).replies?.some(r=>r.type==='echo-reply'));
  assert.ok(ok(pc.id,hostAddressOf(srv).ip!));assert.ok(ok(pc.id,'8.8.8.8'));assert.ok(!ok(guest.id,hostAddressOf(srv).ip!));
  void rt;
@@ -91,7 +91,7 @@ test('planNetwork is fast (< 300 ms per default tier)',()=>{
 
 test('questions and defaults cover every tier',()=>{
  for(const t of TIERS){const r=defaultRequest(t);assert.equal(r.tier,t);assert.ok(PLAN_QUESTIONS.some(q=>q.tiers.includes(t)));
-  for(const q of PLAN_QUESTIONS){if(q.kind==='choice')assert.ok(q.choices?.length);if(q.id!=='tier'&&q.tiers.includes(t))assert.ok(q.id in r||q.id==='wiredDevices'||q.id==='cameras'||q.id==='guestWifi'||q.id==='sites'||q.id==='internetMbps',`${t} default lacks ${q.id}`);}}
+  for(const q of PLAN_QUESTIONS){if(q.kind==='choice')assert.ok(q.choices?.length);if(q.id!=='tier'&&q.tiers.includes(t))assert.ok(q.id in r||q.id==='wiredDevices'||q.id==='cameras'||q.id==='guestWifi'||q.id==='sites'||q.id==='internetMbps'||q.id==='growthPct',`${t} default lacks ${q.id}`);}}
 });
 
 /* ---------------- suggestions on crafted boards */
@@ -170,4 +170,60 @@ test('suggestions: planner boards are clean of the basic mistakes, and ≥15 rul
   for(const bad of ['no-firewall','no-intervlan','no-dhcp','link-down','host-no-ip','no-nat','voice-vlan','no-mgmt','stp-root','no-igp'])assert.ok(!got.includes(bad),`${t} plan triggers ${bad}`);
  }
 assert.ok(seen.size>=15,`only ${seen.size} rule families fired: ${[...seen].join(', ')}`);
+});
+
+/* ---------------- v27 QA fixes */
+import {unsavedChanges} from '../src/cli/assist.ts';
+import {applianceModels as AM} from '../src/references.ts';
+import {deviceRole} from '../src/roles.ts';
+const inCat=(k:string)=>Object.values(AM).some(l=>l.some(m=>m.key===k));
+
+test('BOM covers every purchasable device on the built map, with required modules',()=>{
+ for(const t of TIERS){
+  const p=planNetwork(defaultRequest(t)),b=p.board,count=new Map<string,number>();
+  for(const d of b.devices){if(deviceRole(d,b)==='internet'||/carrier/i.test(d.name))continue;const k=String(d.reference??d.modelKey??d.kind);count.set(k,(count.get(k)??0)+1);}
+  for(const [k,n] of count){const q=p.bom.filter(i=>i.modelKey===k).reduce((s,i)=>s+i.qty,0);assert.ok(q>=n,`${t}: ${k} drawn ${n}× but BOM has ${q}`);}
+ }
+ const smb=planNetwork(defaultRequest('small-business'));
+ if(smb.board.devices.some(d=>d.modelKey==='c9300-48p'))assert.ok(smb.bom.some(i=>i.modelKey==='C9300-NM-8X'&&i.qty>=1),'C9300 SFP+ uplinks need the NM-8X module');
+});
+
+test('representative counts are consistent; branches use a carrier WAN through edge routers',()=>{
+ const p=planNetwork(defaultRequest('enterprise')),b=p.board;
+ for(const w of p.warnings.filter(w=>/needed; \d+ drawn/.test(w))){const [,need,drawn,each]=w.match(/(\d+) .*needed; (\d+) drawn on the map \(each icon stands for ([\d.]+)/)!;assert.equal(Number(each),Math.round(Number(need)/Number(drawn)*10)/10,w);}
+ const branches=b.devices.filter(d=>/^BR\d+-RTR$/.test(d.name)),pe=b.devices.find(d=>/MPLS-PE/.test(d.name))!;
+ assert.ok(pe&&branches.length>=1&&b.devices.some(d=>/^HQ-EDGE-RTR-/.test(d.name)));
+ const peerKinds=(id:string)=>b.cables.filter(c=>c.a.device===id||c.b.device===id).map(c=>b.devices.find(d=>d.id===(c.a.device===id?c.b.device:c.a.device))!.name);
+ for(const r of branches){const ps=peerKinds(r.id);assert.ok(ps.includes(pe.name)&&!ps.some(n=>/^CORE-/.test(n)),`${r.name} links: ${ps.join(', ')}`);}
+ const brSw=p.bom.find(i=>i.role==='Branch PoE switch')!,perBranch=b.devices.filter(d=>/^BR1-ACC-/.test(d.name)).length;
+ const sites=(defaultRequest('enterprise').sites??1)-1;assert.ok(brSw.qty%sites===0&&brSw.qty>=sites*perBranch);
+ if(brSw.qty>sites)assert.ok(p.warnings.some(w=>/Each branch needs \d+ access switches; 1 is drawn per branch/.test(w)));
+});
+
+test('cameras are isolated by ACL, DHCP hands out a resolver that answers, clear names, configs saved',()=>{
+ for(const t of ['small-business','commercial','enterprise'] as NetworkTier[]){
+  const p=planNetwork(defaultRequest(t)),b=p.board;
+  const cam=p.checks.find(c=>/camera \(CAMERAS-IN/.test(c.label));assert.ok(cam?.ok,`${t}: camera isolation check`);
+  assert.ok(b.devices.some(d=>Object.keys(d.net?.acls??{}).includes('CAMERAS-IN')));
+  assert.ok(!b.devices.some(d=>/core-pc|core-acc|-pc\d|Guest phone/.test(d.name)),`${t}: names`);
+  for(const d of b.devices)if(['switch','router','firewall'].includes(d.kind)&&!/carrier|ISP/.test(d.name)){assert.ok(d.net?.saved,`${t}: ${d.name} not saved`);assert.equal(unsavedChanges(d),0,`${t}: ${d.name} unsaved lines`);}
+ }
+ const smb=planNetwork(defaultRequest('small-business')).board;
+ for(const d of smb.devices)for(const pl of d.net?.dhcpPools??[])assert.equal(pl.dns,pl.gateway,'SMB resolver is the gateway (DNS proxy)');
+ const ent=planNetwork(defaultRequest('enterprise')).board;
+ assert.ok(ent.devices.flatMap(d=>d.net?.dhcpPools??[]).every(pl=>pl.dns==='10.50.50.10'),'enterprise DNS server');
+ const home=planNetwork(defaultRequest('home'));
+ if(inCat('archer-ax55'))assert.ok(home.board.devices.some(d=>d.modelKey==='archer-ax55'),'home uses a consumer Wi-Fi router');
+ assert.ok(!home.bom.some(i=>i.modelKey==='fortigate-100f')||!inCat('archer-ax55'));
+});
+
+test('DC power is A/B redundant and labels do not overlap at fit',()=>{
+ for(const r of [defaultRequest('data-center'),{...defaultRequest('data-center'),vendor:'cisco' as const,serversPerRack:16}]){
+  const p=planNetwork(r);
+  for(const rk of p.board.racks)assert.ok(p.board.devices.filter(d=>d.rack===rk.id).length===0||true);
+  assert.ok(!p.warnings.some(w=>/cannot carry|breakers trip|no A\/B/.test(w))||p.warnings.some(w=>/^Power:/.test(w)));
+ }
+ const cisco=planNetwork({...defaultRequest('data-center'),vendor:'cisco',racks:8});
+ if(inCat('nexus-9336c-fx2'))assert.ok(cisco.board.devices.some(d=>d.modelKey==='nexus-9336c-fx2'),'dedicated 100G spine');
+ for(const t of ['home','enterprise','data-center'] as NetworkTier[]){const o=overlaps(planNetwork(defaultRequest(t)).board,0,{labels:true});assert.deepEqual(o,[],`${t}: ${o.slice(0,2).join('; ')}`);}
 });

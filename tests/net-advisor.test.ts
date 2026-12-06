@@ -47,7 +47,7 @@ test('cold start: PC, switch, router and server on an empty canvas — top advic
  const seq:string[]=[];
  for(let i=0;i<20;i++){const top=nextBestActions(b,{})[0];seq.push(top.id);if(top.kind==='verify')break;assert.ok(top.apply,top.id);if(top.id.startsWith('cable:'))assert.ok(top.link&&top.link.type,'cabling advice names port + cable type');
   const before=JSON.stringify(b);const next=top.apply!(b);assert.equal(JSON.stringify(b),before,`${top.id} not pure`);b=next;}
- assert.deepEqual(seq.filter(s=>s.startsWith('cable:')).length,3,seq.join('\n'));assert.ok(seq.some(s=>s.startsWith('l3:router-ip')));assert.ok(seq.some(s=>s===`l3:host-static:${sv.id}`),'server gets an address');assert.ok(seq.includes(`svc:http:${sv.id}`));
+ assert.deepEqual(seq.filter(s=>s.startsWith('cable:')).length,3,seq.join('\n'));assert.ok(seq.some(s=>s.startsWith('l3:router-ip')));assert.ok(seq.some(s=>s===`l3:host-static:${sv.id}`),'server gets an address');assert.ok(!seq.includes(`svc:http:${sv.id}`),'servers already answer HTTP by default');
  const t=nextBestActions(b,{limit:30}),browse=t.find(a=>a.id===`verify:browse:${pc.id}:${sv.id}`)!;assert.match(browse.verify!.command,/^curl http:\/\/192\.168\.10\.\d+$/);
  const rt=createNetRuntime(),sip=b.devices.find(d=>d.id===sv.id)!.net!.host!.ip!;rt.ping(b,pc.id,sip);assert.equal(rt.ping(b,pc.id,sip).ok,true);
  const web=rt.request(b,pc.id,{app:'http',target:sip});assert.equal(web.app.ok,true,web.app.summary);assert.match(web.app.summary,/200 OK/);});
