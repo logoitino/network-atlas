@@ -103,3 +103,37 @@ test('NVIDIA Spectrum-X (SN5600, NVUE): interfaces, eBGP with remote-as external
  assert.match(host(b,'g1',['show_gids'],rt).out,/mlx5_0\t1\t3\t.*10\.1\.1\.10\s+\tv2\tens1f0/);
  assert.match(host(b,'g1',['ethtool -m ens1f0'],rt).out,/Identifier\s+: 0x03 \(SFP\)[\s\S]*Rcvr signal avg optical power\(Channel 1\) : [\d.]+ mW \/ -?[\d.]+ dBm/);assert.match(host(b,'gt',['ethtool -m beth3'],rt).out,/Module not present|Identifier/);
 });
+
+test('QA: NVUE apply on a preset only changes what was edited (applied config imported first)',async()=>{
+ const {gb300Nvl72PodPreset}=await import('../src/presets.ts');const {runLiveCli,initialCli}=await import('../src/manage.ts');
+ let b=gb300Nvl72PodPreset();const leaf=b.devices.find(d=>/^leaf1\./.test(d.name))!;
+ const key=(d:Device)=>JSON.stringify({ifs:Object.entries(d.net?.ifaces??{}).filter(([,c])=>c.ip).map(([p,c])=>p+c.ip).sort(),svis:d.net?.svis,bgp:d.net?.bgp,pp:d.portProfiles,vlans:d.net?.vlans,roce:(d.net as {roce?:unknown}).roce});
+ const before=key(leaf);let s=initialCli;
+ assert.match(runLiveCli(b,leaf.id,s,'nv config show -o commands').output,/nv set vrf default router bgp neighbor \S+ remote-as 65000/);
+ for(const l of ['nv set interface swp37 link state down','nv config apply -y']){const r=runLiveCli(b,leaf.id,s,l);b=r.board;s=r.session;}
+ const after=b.devices.find(d=>d.id===leaf.id)!;assert.equal(key(after),before,'addresses, BGP, VLANs, port profiles and RoCE unchanged');
+ assert.deepEqual(after.disabled.filter(p=>!leaf.disabled.includes(p)).length,1,'only swp37 went down');
+});
+
+test('QA: vendor-correct environment, Junos PoE and hardware/environment consistency, transceiver lists, per-device temperatures',()=>{
+ const rt=newRt();let b=board([dev('switch','e','E','arista-7050cx3-32s'),dev('switch','j','J','ex4300-48p'),dev('switch','q','Q','qfx5120-48y'),dev('switch','nx','NX','nexus-9336c-fx2'),dev('switch','c1','C1','c9300-48p'),dev('switch','c2','C2','c9500-48y4c')]);
+ const ea=show(b,'e','show environment all',rt);assert.match(ea,/System cooling status is[\s\S]*Total power consumption[\s\S]*System temperature status/);assert.doesNotMatch(ea,/PoE/);
+ assert.match(show(b,'j','show poe interface',rt),/Interface\s+Admin[\s\S]*ge-0\/0\/0/);assert.match(show(b,'q','show poe interface',rt),/error: PoE is not supported/);
+ const env=show(b,'j','show chassis environment',rt),hw=show(b,'j','show chassis hardware',rt);
+ assert.equal((env.match(/Power Supply \d/g)??[]).length,(hw.match(/^Power Supply \d/gm)??[]).length,'same PSU count');assert.equal((env.match(/Fan Tray \d/g)??[]).length,(hw.match(/^Fan Tray \d/gm)??[]).length,'same fan count');
+ const nx=show(b,'nx','show interface transceiver details',rt);assert.ok((nx.match(/transceiver is not present/g)??[]).length===0,nx.slice(0,300));
+ assert.match(show(b,'e','show interfaces transceiver',rt),/No transceivers|Port/);
+ const t=(id:string)=>Number((show(b,id,'show environment temperature',rt).match(/ASIC Temperature Value: (\d+)/)??[])[1]);assert.notEqual(t('c1'),t('c2'),'temperatures differ per model/device');
+});
+
+test('QA: Windows ping statistics, tracert names the ISP hop, server ip addr shows inet',()=>{
+ const rt=newRt();let b=board([dev('workstation','pc','PC','optiplex-7010t'),dev('router','r','R','c8300-2n2s-4t2x'),dev('router','isp','ISP / Internet','c8300-2n2s-4t2x'),dev('server','s','S','r760'),dev('switch','sw','SW','c9300-48p')]);
+ b=link(b,'pc','Ethernet','sw','Gi1/0/1');b=link(b,'s','eno1','sw','Gi1/0/2');b=link(b,'r','Gi0/0/1','sw','Gi1/0/3');b=link(b,'r','Gi0/0/0','isp','Gi0/0/0');
+ b=cli(b,'r',['configure terminal','interface Gi0/0/1','ip address 10.0.0.1 255.255.255.0','no shutdown','interface Gi0/0/0','ip address 203.0.113.2 255.255.255.252','no shutdown','exit','ip route 0.0.0.0 0.0.0.0 203.0.113.1','end'],rt).b;
+ b=cli(b,'isp',['configure terminal','interface Gi0/0/0','ip address 203.0.113.1 255.255.255.252','no shutdown','interface Loopback0','ip address 8.8.8.8 255.255.255.255','exit','ip route 10.0.0.0 255.0.0.0 203.0.113.2','end'],rt).b;
+ b=host(b,'pc',['netsh interface ip set address "Ethernet" static 10.0.0.10 255.255.255.0 10.0.0.1'],rt).b;b=host(b,'s',['ip addr add 10.0.0.20/24 dev eno1','ip route add default via 10.0.0.1'],rt).b;host(b,'pc',['ping 8.8.8.8'],rt);
+ const p=host(b,'pc',['ping 8.8.8.8'],rt).out;assert.match(p,/Packets: Sent = 4, Received = 4, Lost = 0 \(0% loss\),\nApproximate round trip times in milli-seconds:\n    Minimum = 0ms, Maximum = 0ms, Average = 0ms/);
+ const tr=host(b,'pc',['tracert 8.8.8.8'],rt).out;assert.match(tr,/1\s+<1 ms\s+<1 ms\s+<1 ms\s+10\.0\.0\.1\n\s+2\s+<1 ms\s+<1 ms\s+<1 ms\s+isp-internet\.net \[8\.8\.8\.8\]\n\nTrace complete\./);
+ assert.match(host(b,'pc',['tracert -d 8.8.8.8'],rt).out,/\s8\.8\.8\.8\n/);
+ assert.match(host(b,'s',['ip addr'],rt).out,/inet 10\.0\.0\.20\/24 brd 10\.0\.0\.255 scope global eno1/);
+});

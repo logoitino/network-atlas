@@ -46,7 +46,7 @@ export const PSU_SPECS:Record<string,PsuSpec>={
 };
 /** PSU detail for a device (falls back to the power profile, marked approx). */
 export function psuSpec(d:Pick<Device,'kind'|'modelKey'|'reference'>):PsuSpec|undefined{
- const k=d.modelKey??d.reference??'';const s=PSU_SPECS[k];if(s)return s;
+ const k=d.reference??d.modelKey??'';const s=PSU_SPECS[k];if(s)return s;
  const p=powerProfile(d as Device);if(p.feed!=='ac'||!p.psuCount)return undefined;
  return {pid:'generic',watts:p.psuW,rating:'unrated',input:AC,connector:p.psuW>=2000?'IEC C20 inlet':'IEC C14 inlet',hotSwap:p.psuCount>1&&!FIXED_PSU.has(k),airflow:[{dir:'port-side-intake',pid:'generic',handle:'none'}],approx:true};
 }
@@ -69,3 +69,28 @@ export function airflowProblems(d:Device):string[]{
  return out;
 }
 export function boardAirflowProblems(b:Board):{device:string;problem:string}[]{return b.devices.flatMap(d=>airflowProblems(d).map(problem=>({device:d.id,problem})));}
+
+/** Fan-module airflow options per model (part number + handle colour). Cisco Nexus (hardware installation guides):
+    NXA-FAN-30CFM-B = port-side intake (burgundy), NXA-FAN-30CFM-F = port-side exhaust (blue); PSU -PI burgundy / -PE blue.
+    Arista: -F/RED = forward (port-side intake), -R/BLUE = reverse. Juniper: AFO = port-side intake, AFI = port-side exhaust. */
+export const FAN_AIRFLOW:Record<string,{dir:ModuleAirflow;pid:string;handle:string}[]>={
+ 'nexus-93180yc-fx3':[{dir:'port-side-intake',pid:'NXA-FAN-30CFM-B',handle:'burgundy'},{dir:'port-side-exhaust',pid:'NXA-FAN-30CFM-F',handle:'blue'}],
+ 'nexus-9336c-fx2':[{dir:'port-side-intake',pid:'NXA-FAN-65CFM-PI',handle:'burgundy'},{dir:'port-side-exhaust',pid:'NXA-FAN-65CFM-PE',handle:'blue'}],
+ 'arista-7050cx3-32s':[{dir:'port-side-intake',pid:'FAN-7000-F',handle:'red'},{dir:'port-side-exhaust',pid:'FAN-7000-R',handle:'blue'}],
+ 'arista-7280sr3-48yc8':[{dir:'port-side-intake',pid:'FAN-7002H-RED',handle:'red'},{dir:'port-side-exhaust',pid:'FAN-7002H-BLUE',handle:'blue'}],
+ 'arista-7368x4':[{dir:'port-side-intake',pid:'FAN-7012H-RED',handle:'red'},{dir:'port-side-exhaust',pid:'FAN-7012H-BLUE',handle:'blue'}],
+ 'qfx5120-48y':[{dir:'port-side-intake',pid:'QFX5110-FANAO',handle:'AFO label'},{dir:'port-side-exhaust',pid:'QFX5110-FANAI',handle:'AFI label'}],
+ 'ex4300-48p':[{dir:'port-side-intake',pid:'EX4300-FAN',handle:'AFO label'},{dir:'port-side-exhaust',pid:'EX4300-FAN-AFI',handle:'AFI label'}],
+ 'ex4400-48p':[{dir:'port-side-intake',pid:'EX4400-FAN-AFO',handle:'AFO label'},{dir:'port-side-exhaust',pid:'EX4400-FAN-AFI',handle:'AFI label'}],
+ 'cx-8325-jl625a':[{dir:'port-side-intake',pid:'JL630A (port-to-power)',handle:'label'},{dir:'port-side-exhaust',pid:'JL629A (power-to-port)',handle:'label'}],
+};
+/** Airflow choices when inserting a PSU or fan: model-specific part numbers, else the generic pair. */
+export function airflowOptions(d:Pick<Device,'kind'|'modelKey'|'reference'|'airflow'>,part:'psu'|'fan'):{dir:ModuleAirflow;pid:string;handle:string}[]{
+ const k=d.reference??d.modelKey??'',src=part==='psu'?psuSpec(d)?.airflow:FAN_AIRFLOW[k];
+ const opts=src&&src.length?src:[];
+ const generic:{dir:ModuleAirflow;pid:string;handle:string}[]=[{dir:'port-side-intake',pid:part==='psu'?'PSU · port-side intake':'Fan · port-side intake',handle:'—'},{dir:'port-side-exhaust',pid:part==='psu'?'PSU · port-side exhaust':'Fan · port-side exhaust',handle:'—'}];
+ const out=[...opts];for(const g of generic)if(!out.some(o=>o.dir===g.dir))out.push(g);
+ const want=neededAirflow(d as Device);return out.sort((a,b)=>(a.dir===want?0:1)-(b.dir===want?0:1));
+}
+/** Default module part number for a slot (matches the airflow the mounting needs). */
+export const defaultModulePid=(d:Pick<Device,'kind'|'modelKey'|'reference'|'airflow'>,part:'psu'|'fan')=>airflowOptions(d,part)[0];

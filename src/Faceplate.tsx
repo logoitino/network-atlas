@@ -1,3 +1,4 @@
+import {deviceRole} from './roles';
 import {memo} from 'react';
 import type {Board,Device} from './board';
 import {portMedium} from './board';
@@ -126,6 +127,13 @@ function FaceplateImpl({board,device,selected,lod=1,side}:{board:Board;device:De
   {jacks}
   {sel(4)}
  </g>;
+ // Provider / internet nodes are not gear you own: draw them as a cloud (ports stay where cables attach).
+ if(!side&&!device.rack&&deviceRole(device)==='internet'){const w=s.w,h=s.h,B:[number,number,number][]=[[.18,.62,.38],[.36,.38,.5],[.6,.32,.56],[.82,.58,.4]];
+  const cloud=(inset:number,fill:string)=><g fill={fill}>{B.map(([cx,cy,r],k)=><circle key={k} cx={x0+w*cx} cy={y0+h*cy} r={h*r-inset}/>)}<rect x={x0+w*.14+inset} y={y0+h*.45+inset} width={w*.72-inset*2} height={h*.55-inset*2} rx={h*.25}/></g>;
+  return <g className="faceplate fp-cloud">{cloud(0,'#9bbbe0')}{cloud(1.6,'#eaf2fb')}
+   <text x={0} y={y0+h*.42} textAnchor="middle" className="fp-cloud-title" style={{fill:'#1e3a5f',fontWeight:700,fontSize:`${Math.min(22,h*.24)}px`}}>☁ Internet / ISP</text>
+   <text x={0} y={y0+h*.42+Math.min(16,h*.17)} textAnchor="middle" style={{fill:'#3b5b80',fontSize:`${Math.min(12,h*.13)}px`}}>provider network · not your equipment</text>
+   {jacks}{sel(4)}</g>;}
  return <g className="faceplate">
   <rect x={x0-6} y={y0} width="6" height={s.h} fill="#7d868c"/><rect x={x0+s.w} y={y0} width="6" height={s.h} fill="#7d868c"/>
   {Array.from({length:Math.max(2,s.h/U_H*2)},(_,i)=><g key={i}><circle cx={x0-3} cy={y0+U_H/4+i*U_H/2} r="1.4" fill="#3b4247"/><circle cx={x0+s.w+3} cy={y0+U_H/4+i*U_H/2} r="1.4" fill="#3b4247"/></g>)}

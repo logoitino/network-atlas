@@ -4,7 +4,7 @@
 import {useMemo,useState} from 'react';
 import type {Board} from '../board.ts';
 import {FIRE_SYSTEMS,SEISMIC_ZONES,TIERS,TRAY_FILL_MAX_PCT,type FireSystem,type PolarityMethod,type Tier} from './catalog.ts';
-import {dcSite,readDc,withDc,type DcCalc,type DcModel} from './model.ts';
+import {dcSite,labelOf,readDc,withDc,type DcCalc,type DcModel} from './model.ts';
 import {cableSchedule,compareLayouts,oobPlan,polarityMap,setCrossConnect,setLayout,setPolarity,spaces,spinePlacement,TRAY_FILL} from './structured.ts';
 import {applyTier,facilityOf,facilitySummary,setFacility} from './facility.ts';
 import {liquidPlan} from './liquid.ts';
@@ -38,7 +38,7 @@ export function CablingTab({board,siteId,model,c,onChange}:{board:Board;siteId:s
   <table className="dc-table"><tbody><tr><td>Trunk</td><td>{pol.trunk}</td></tr><tr><td>Cassettes</td><td>{pol.cassettes}</td></tr><tr><td>Cords</td><td>{pol.cords}</td></tr>
    <tr><td>Fibre map</td><td className="dcp-map">{pol.map.map((f,i)=><span key={i}>{i+1}→{f}</span>)}</td></tr></tbody></table>
   <h4>Pathways <small>TIA-569: ≤ {TRAY_FILL.recommended} % design, {TRAY_FILL_MAX_PCT} % max</small></h4>
-  <table className="dc-table"><tbody>{c.trays.filter(t=>t.trunks||t.fillPct>10).slice(0,10).map(t=><tr key={t.id}><td>{t.kind}</td><td>{t.id.replace(/^tray-(fibre-)?/,'')}</td><td className={t.fillPct>TRAY_FILL_MAX_PCT?'bad':t.fillPct>TRAY_FILL.recommended?'warn':''}><span className="dcp-fill"><i style={{width:`${Math.min(100,t.fillPct)}%`}}/><b style={{left:'40%'}}/><b style={{left:'50%'}}/></span>{t.fillPct} %</td></tr>)}</tbody></table>
+  <table className="dc-table"><tbody>{c.trays.filter(t=>t.trunks||t.fillPct>10).slice(0,10).map(t=><tr key={t.id}><td colSpan={2}>{labelOf(model,t.id)}</td><td className={t.fillPct>TRAY_FILL_MAX_PCT?'bad':t.fillPct>TRAY_FILL.recommended?'warn':''}><span className="dcp-fill"><i style={{width:`${Math.min(100,t.fillPct)}%`}}/><b style={{left:'40%'}}/><b style={{left:'50%'}}/></span>{t.fillPct} %</td></tr>)}</tbody></table>
   <h4>OOB management <label className="dcp-inline"><input type="checkbox" checked={sc.oob!==false} onChange={e=>onChange(withDc(board,siteId,m=>{m.structuredCabling.oob=e.target.checked;}),e.target.checked?'OOB network per row included.':'OOB network excluded.')}/> per row</label></h4>
   {sc.oob!==false&&oob&&<><p className="dc-note">{oob.model.switch} + {oob.model.console}, one set per row at the row end.</p><table className="dc-table"><thead><tr><th>Row</th><th>Mgmt ports</th><th>OOB sw</th><th>Console</th><th>Longest</th></tr></thead><tbody>{oob.rows.map(r=><tr key={r.hallId+r.row}><td>{r.row}</td><td>{r.devices}</td><td>{r.oobSwitches}</td><td>{r.consoleServers}</td><td className={r.longestM>90?'bad':''}>{r.longestM} m</td></tr>)}</tbody></table></>}
   <h4>Cable schedule <small>{sched.rows.length} cables · TIA-606 labels</small> <button className="dcp-dl" onClick={download}>Download CSV</button></h4>
@@ -81,7 +81,7 @@ export function FacilityTab({board,siteId,model,onChange}:{board:Board;siteId:st
   <details className="dcp-details"><summary>{sum?.bmsPoints.length} BMS / EPMS integration points</summary><ul>{sum?.bmsPoints.map(p=><li key={p}>{p}</li>)}</ul></details>
   {lp&&lp.racks.length>0&&<><h4>Liquid cooling <label className="dcp-inline"><input type="checkbox" checked={f.leakDetection} onChange={e=>set(x=>{x.leakDetection=e.target.checked;},e.target.checked?'Leak detection rope + rack drip-tray sensors added.':'Leak detection removed.')}/> leak detection</label></h4>
    <table className="dc-table"><tbody><tr><td>Heat split</td><td>{lp.totalLiquidKW} kW liquid · {lp.totalAirKW} kW air</td></tr><tr><td>TCS / FWS</td><td>supply {lp.tcsSupplyC} °C · FWS {lp.fwsSupplyC} °C · facility flow {lp.fwsFlowLpm.toLocaleString()} L/min</td></tr></tbody></table>
-   <table className="dc-table"><thead><tr><th>CDU</th><th>Load</th><th>Flow</th><th>Racks</th></tr></thead><tbody>{lp.cdus.map(cd=><tr key={cd.id}><td>{cd.id.replace(/^hall-\d+-row-/,'')}<small>{cd.model}</small></td><td className={cd.loadPct>100?'bad':cd.loadPct>80?'warn':''}>{cd.loadKW}/{cd.kW} kW</td><td>{cd.flowLpm}/{cd.flowMaxLpm} L/min</td><td>{cd.racks||'spare'}</td></tr>)}</tbody></table>
+   <table className="dc-table"><thead><tr><th>CDU</th><th>Load</th><th>Flow</th><th>Racks</th></tr></thead><tbody>{lp.cdus.map(cd=><tr key={cd.id}><td>{labelOf(model,cd.id)}<small>{cd.model}</small></td><td className={cd.loadPct>100?'bad':cd.loadPct>80?'warn':''}>{cd.loadKW}/{cd.kW} kW</td><td>{cd.flowLpm}/{cd.flowMaxLpm} L/min</td><td>{cd.racks||'spare'}</td></tr>)}</tbody></table>
    <p className="dc-note">Per rack ≈ {lp.racks[0].flowLpm} L/min at ΔT 10 K ({lp.racks[0].supplyC}→{lp.racks[0].returnC} °C), {lp.racks[0].airKW} kW to air{lp.racks[0].rdhx?' (rear-door HX)':''}.</p>
    <button onClick={()=>onChange(withDc(board,siteId,m=>{for(const h of m.halls)for(const r of h.rows)for(const s of r.racks)if(s.cooling==='dlc')s.liquid={...s.liquid,rdhx:!lp.racks[0].rdhx};}),lp.racks[0].rdhx?'Rear-door HX removed from liquid racks.':'Rear-door HX added to liquid racks: residual air heat neutralised at the rack.')}>{lp.racks[0].rdhx?'Remove':'Add'} rear-door HX on liquid racks</button></>}
  </div>;

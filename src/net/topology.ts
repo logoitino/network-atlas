@@ -33,6 +33,8 @@ import {linkPhys,copperLength as physCopper,thermalIssues,type PhysIssue} from '
 
 export const BCAST='ff:ff:ff:ff:ff:ff';
 export const HOST_KINDS=new Set(['workstation','server','ap','phone']);
+/** Provider-owned gear (same rule as planner/guide providerOwned, plus devices in an ISP site): never given configuration or hardening advice. */
+export const providerOwned=(d:Device,b?:Board)=>/^(ISP|MPLS-PE)/.test(d.name)||/carrier|internet/i.test(d.name)||!!(b&&d.site&&b.sites?.some(s=>s.id===d.site&&s.kind==='isp'));
 export const isHostDev=(d:Device)=>HOST_KINDS.has(d.kind);
 export type Flavor='ios'|'nxos'|'junos'|'eos'|'fboss'|'host';
 /** Vendor OS by model (mirrors src/cli flavorOf). */
@@ -44,6 +46,8 @@ export function flavorOf(d:Device):Flavor{const m=String(d.modelKey??''),r=Strin
 export const isRouterDev=(d:Device)=>d.kind==='router'||d.kind==='firewall'||(d.kind==='switch'&&(!!d.net?.ipRouting||['fboss','junos','nxos'].includes(flavorOf(d))));
 export const pk=(id:string,p:string)=>id+'|'+p;
 export const MAX_PATHS=4;
+/** BGP maximum-paths: configured value, else 64 on fabric switches (Spectrum/Nexus/Arista/FBOSS fabrics run wide ECMP), else 4. */
+export const bgpMaxPaths=(d:Device)=>(d.net?.bgp as {maxPaths?:number}|undefined)?.maxPaths??(d.kind==='switch'?64:MAX_PATHS);
 const mergeHops=(a:Adj[],b:Adj[])=>{const m=[...a];for(const x of b)if(!m.some(y=>y.nbr.key===x.nbr.key))m.push(x);return m.sort((x,y)=>ip2n(x.nbr.ip!)-ip2n(y.nbr.ip!)).slice(0,MAX_PATHS);};
 
 export type Ep={dev:Device;port:string};
@@ -501,10 +505,10 @@ function buildRouting(c:Ctx){
  for(const d of bgpRouters)c.bgpInfo.set(d.id,cfgNbrs(d).map(n=>{const s=sessions.get(d.id)!.find(x=>x.ip===n.ip),o=owner(n.ip);return s?{peer:n.ip,remoteAs:n.remoteAs,state:'Established' as const,peerRouterId:routerId(s.peer,c.ifs.get(s.peer.id)!),pfxRcd:offered(s.peer,d,s.ebgp),pfxSent:offered(d,s.peer,s.ebgp)}:{peer:n.ip,remoteAs:n.remoteAs,state:o?'Active' as const:'Idle' as const,peerRouterId:'0.0.0.0',pfxRcd:0,pfxSent:0};}));
  for(const d of bgpRouters)for(const [k,r] of loc.get(d.id)!){if(!r.nh)continue;const myAs=d.net!.bgp!.asn,alts:BR[]=[];
   for(const s of sessions.get(d.id)!){const pr=loc.get(s.peer.id)!.get(k);if(!pr||(pr.ibgp&&!s.ebgp)||s.ebgp===r.ibgp)continue;const path=s.ebgp?[s.peer.net!.bgp!.asn,...pr.path]:pr.path;if(path.includes(myAs)||path.length!==r.path.length)continue;alts.push({...r,path,nh:s.ip,iface:s.iface});}
-  const all=(alts.some(x=>x.nh===r.nh)?alts:[r,...alts]).sort((x,y)=>ip2n(x.nh!)-ip2n(y.nh!)).slice(0,MAX_PATHS);
+  const all=(alts.some(x=>x.nh===r.nh)?alts:[r,...alts]).sort((x,y)=>ip2n(x.nh!)-ip2n(y.nh!)).slice(0,bgpMaxPaths(d));
   for(const x of all)pre.get(d.id)!.push({code:'B',prefix:x.prefix,mask:x.mask,nextHop:x.nh,iface:x.iface,ad:x.ibgp?200:20,metric:0});}
  // best per prefix by AD then metric (equal-cost entries kept)
- for(const [id,list] of pre){const by=new Map<string,RouteEntry[]>();for(const r of list){const k=r.prefix+'/'+r.mask+(r.code==='L'?'L':'');const cur=by.get(k);if(!cur||r.ad<cur[0].ad||(r.ad===cur[0].ad&&r.metric<cur[0].metric))by.set(k,[r]);else if(r.ad===cur[0].ad&&r.metric===cur[0].metric&&r.code!=='C'&&r.code!=='L'&&!cur.some(x=>x.nextHop===r.nextHop)&&cur.length<MAX_PATHS)cur.push(r);}
+ for(const [id,list] of pre){const by=new Map<string,RouteEntry[]>();for(const r of list){const k=r.prefix+'/'+r.mask+(r.code==='L'?'L':'');const cur=by.get(k);if(!cur||r.ad<cur[0].ad||(r.ad===cur[0].ad&&r.metric<cur[0].metric))by.set(k,[r]);else if(r.ad===cur[0].ad&&r.metric===cur[0].metric&&r.code!=='C'&&r.code!=='L'&&!cur.some(x=>x.nextHop===r.nextHop)&&cur.length<(r.code==='B'&&at(c.b,id)?bgpMaxPaths(at(c.b,id)!):MAX_PATHS))cur.push(r);}
   let all=[...by.values()].flat();const dv0=at(c.b,id),lim=dv0?limitsOf(dv0).ipv4Routes:undefined;
   if(lim&&all.length>lim){const pri=(r:RouteEntry)=>r.code==='C'||r.code==='L'?0:r.code==='S'||r.code==='S*'?1:2;const ord=[...all].sort((x,y)=>pri(x)-pri(y)||x.ad-y.ad||maskLen(y.mask)-maskLen(x.mask)||ip2n(x.prefix)-ip2n(y.prefix));c.ribOverflow.set(id,{limit:lim,dropped:ord.slice(lim)});all=ord.slice(0,lim);}
   c.rib.set(id,all.sort((x,y)=>ip2n(x.prefix)-ip2n(y.prefix)||maskLen(x.mask)-maskLen(y.mask)||(x.code==='L'?1:0)-(y.code==='L'?1:0)));}
@@ -513,6 +517,10 @@ function buildRouting(c:Ctx){
 export function lookupRoute(c:Ctx,d:Device,ip:string,src=''):RouteEntry|undefined{let best:RouteEntry[]=[];
  for(const r of c.rib.get(d.id)??[])if(sameNet(ip,r.prefix,r.mask)){const l=maskLen(r.mask),bl=best.length?maskLen(best[0].mask):-1;if(l>bl)best=[r];else if(l===bl&&r.code!=='L'&&best[0].code!=='L')best.push(r);}
  return best.length<=1?best[0]:best[flowHash(src,ip,c.rid.get(d.id)??d.name)%best.length];}
+/** All equal-cost routes a device holds toward `ip` (the ECMP set). */
+export function ecmpRoutes(c:Ctx,d:Device,ip:string):RouteEntry[]{let best:RouteEntry[]=[];
+ for(const r of c.rib.get(d.id)??[])if(sameNet(ip,r.prefix,r.mask)){const l=maskLen(r.mask),bl=best.length?maskLen(best[0].mask):-1;if(l>bl)best=[r];else if(l===bl&&r.code!=='L'&&best[0].code!=='L')best.push(r);}
+ return best;}
 export const flowHash=(src:string,dst:string,salt:string)=>{let h=2166136261;for(const ch of src+'>'+dst+'@'+salt){h^=ch.charCodeAt(0);h=Math.imul(h,16777619);}return h>>>0;};
 
 /** EtherChannel: bundle compatible member links between the same two devices into one logical link

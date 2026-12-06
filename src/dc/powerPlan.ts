@@ -3,7 +3,7 @@
    overhead trays, and headroom: how many more racks fit before each limit (feed, phase, UPS, generator, cooling). */
 import type {Board,Site} from '../board.ts';
 import {CHILLERS,COOLING_UNITS,DISTRIBUTION,GENERATORS,KW_PER_TON,RACK_PDUS,TOPOLOGIES,UPS_UNITS,type RackPdu,type Topology} from './catalog.ts';
-import {allSlots,calc,dcSite,readDc,rowRect,unitsFor,TRAY_HEIGHT_M} from './model.ts';
+import {allSlots,calc,dcSite,labelOf,readDc,rowRect,unitsFor,TRAY_HEIGHT_M} from './model.ts';
 import {batteryRuntimeMin,circuitKW} from './dcim.ts';
 
 export type Circuit={label:string;volts:number;amps:number;phases:1|3;kW:number;conductor:string;receptacle:string};
@@ -49,14 +49,14 @@ export function powerPlan(board:Board,site:Site|string):PowerPlan|undefined{
  // headroom: how many more average racks before each limit
  const avg=Math.max(.5,c.perRackKW),lim=(name:string,usedKW:number,capKW:number):Limit=>({name,usedKW:Math.round(usedKW*10)/10,capacityKW:Math.round(capKW*10)/10,headroomKW:Math.round((capKW-usedKW)*10)/10,racksMore:Math.max(0,Math.floor((capKW-usedKW)/avg))});
  const limits:Limit[]=[
-  ...c.feeds.map(f=>lim(`Floor PDU ${f.id} (80 % of ${f.capacityKW} kW${tp.feeds===2?', failover':''})`,tp.feeds===2?f.failoverKW:f.normalKW,f.capacityKW*.8)),
+  ...c.feeds.map(f=>lim(`${labelOf(m,f.id)} (80 % of ${f.capacityKW} kW${tp.feeds===2?', failover':''})`,tp.feeds===2?f.failoverKW:f.normalKW,f.capacityKW*.8)),
   lim(`UPS ${activeUps} × ${ups.kW} kW (${m.electrical.topology})`,it,activeUps*ups.kW*(m.electrical.topology==='N+1'||m.electrical.topology==='2N+1'?(activeUps-1)/activeUps:1)),
   lim(`Generators ${genI} × ${gen.kW} kW`,c.facilityKW,(tp.multiplier===2?genI/2:genI-(m.electrical.topology==='N'?0:1))*gen.kW),
   lim(`CRAH ${c.crahInstalled} × ${crah.kW} kW (N+1)`,airKW,(c.crahInstalled-1)*crah.kW),
   lim(`Chillers ${c.chiller.installed} × ${ch.tons} t (N+1)`,coolKW,Math.max(0,c.chiller.installed-1)*ch.tons*KW_PER_TON),
  ];
  // per-phase: a 3-phase floor PDU panel carries one third per phase
- for(const f of c.feeds)limits.push(lim(`${f.id} per phase (⅓ of ${f.capacityKW} kW)`,(tp.feeds===2?f.failoverKW:f.normalKW)/3*1.1,f.capacityKW*.8/3));
+ for(const f of c.feeds)limits.push(lim(`${labelOf(m,f.id)} per phase (⅓ of ${f.capacityKW} kW)`,(tp.feeds===2?f.failoverKW:f.normalKW)/3*1.1,f.capacityKW*.8/3));
  const binding=[...limits].sort((a,b)=>a.racksMore-b.racksMore)[0];
  if(binding)sug.push(`First limit as racks are added: ${binding.name} — ${binding.racksMore} more ${avg} kW rack(s) (${binding.headroomKW} kW headroom).`);
  if(m.electrical.ups.count<install)sug.push(`UPS: install ${install} × ${ups.kva} kVA for ${m.electrical.topology} (${m.electrical.ups.count} now).`);

@@ -59,7 +59,8 @@ test('unconfigured variant + typing every guide step into the consoles rebuilds 
   for(const d of r.board.devices)if(configurableByCli(d)&&flavorOf(d)==='ios')assert.equal(unsavedChanges(d),0,`${t}: ${d.name} saved`);
   const crit=capacityReport(r.board).limits.filter(l=>l.severity==='critical');assert.deepEqual(crit.map(l=>l.title),[],`${t}: capacity`);
   // UI-only devices (web UI / controller) are the only steps that use apply
-  for(const s of p.buildGuide!.filter(x=>x.apply)){const d=p.board.devices.find(x=>x.id===s.device)!;assert.ok(!configurableByCli(d),`${t}: ${d.name} (${flavorOf(d)}) needs a UI/apply step`);}
+  for(const s of p.buildGuide!.filter(x=>x.apply&&x.device&&!['rack','power','cable'].includes(x.phase))){const d=p.board.devices.find(x=>x.id===s.device)!;assert.ok(!configurableByCli(d)||(flavorOf(d)==='ftd'&&/firewall policy/.test(s.title)),`${t}: ${d.name} (${flavorOf(d)}) needs a UI/apply step`);}
+  for(const s of p.buildGuide!)assert.ok(s.apply||(s.cli&&s.cli.length),`${t}: step '${s.title}' has neither CLI nor apply`);
  }
 });
 
@@ -83,4 +84,38 @@ test('campus racks: one IDF per floor with access switches, fibre enclosure and 
   assert.ok(cabLines.some(l=>/IDF-1-FO .* → .*MDF-FO/.test(l)||/MDF-FO .* → .*IDF-1-FO/.test(l)),'riser line in the guide');
   assert.ok(p.bom.some(i=>/48-port/.test(i.role)),'copper patch panels in the BOM');
  }
+});
+
+test('final QA: FTD flow, Catalyst base hardening, hands-off finish, labels, redundant edge, WAN users, DC internet',async()=>{
+ const {applyRemaining,suggestionsFor,factoryName}=await import('../src/planner/index.ts');
+ // FTD: Threat Defense CLI → diagnostic CLI → ASA-style; never IOS-only syntax
+ const sb=planNetwork(defaultRequest('small-business')),fw=sb.board.devices.find(d=>d.kind==='firewall')!;
+ const fsteps=sb.buildGuide!.filter(s=>s.device===fw.id&&s.cli),flines=fsteps.flatMap(s=>s.cli!);
+ assert.deepEqual(fsteps.find(s=>s.phase==='console')!.cli!.slice(0,4),['show version','configure network ipv4 manual 192.168.45.45 255.255.255.0 192.168.45.1','system support diagnostic-cli','enable']);
+ assert.ok(!flines.some(l=>/ip nat (inside|outside)|ip dhcp pool|ip access-group/.test(l)),'no IOS-only lines on FTD');
+ const fin=sb.buildGuide!.find(s=>s.device===fw.id&&/finish the firewall policy/.test(s.title));
+ if(fin)assert.ok(fin.ui!.some(l=>/^nameif |^route outside 0.0.0.0 0.0.0.0|^nat \(any,outside\) dynamic interface|^dhcpd address/.test(l))&&fin.apply);
+ // Catalyst base: secrets, local admin, domain, RSA, SSH v2, VTY local login over SSH, factory hostname differs
+ const acc=sb.board.devices.find(d=>/^ACC-/.test(d.name))!,base=sb.buildGuide!.find(s=>s.device===acc.id&&s.phase==='base')!.cli!;
+ for(const re of [/^enable secret \S+$/,/^username admin privilege 15 secret \S+$/,/^ip domain name /,/^crypto key generate rsa modulus 2048$/,/^ip ssh version 2$/,/^line vty 0 4$/,/^ login local$/,/^ transport input ssh$/])assert.ok(base.some(l=>re.test(l)),`base lacks ${re}`);
+ assert.equal(factoryName(acc),'Switch');assert.equal(planNetwork(defaultRequest('small-business'),{unconfigured:true}).board.devices.find(d=>d.id===acc.id)!.name,'Switch');
+ // hands-off: do the first few steps by hand, the rest automatically → healthy
+ for(const t of TIERS){const p=planNetwork(defaultRequest(t),{unconfigured:true}),g=p.buildGuide!,k=Math.floor(g.length/3);
+  const first=applyGuide(p.board,g.slice(0,k)),rest=applyRemaining(first.board,g,k);
+  assert.deepEqual([...first.log,...rest.log].filter(x=>x.error).map(x=>`${x.device}: ${x.line}`),[],t);
+  for(const s of g.filter(x=>x.phase==='verify'))assert.equal(pingOk(rest.board,s.device!,s.cli![0].slice(5)),!/blocked/.test(s.title),`${t}: ${s.title}`);
+  // suggestions on the factory build say "not configured yet", never design flaws
+  const sg=suggestionsFor(p.board,{guide:g});assert.ok(!sg.some(s=>/^(flat-vlan|voice-vlan|guest-vlan|no-mgmt|no-dhcp|no-intervlan)$/.test(s.id)&&!/not configured yet/.test(s.title)),t);
+  assert.ok(!suggestionsFor(p.board).some(s=>/^(voice-vlan|guest-vlan|no-mgmt)$/.test(s.id)),`${t}: no design-flaw tips on a factory build`);
+ }
+ // equipment cards carry the real model names
+ const home=planNetwork(defaultRequest('home')).equipment!;assert.ok(home.items.every(i=>i.title&&!/C9300-48P \/ Nexus/.test(i.title)));assert.ok(home.items.some(i=>/Archer AX55/.test(i.title!)));
+ // commercial: redundant edge = two firewalls, two ISP circuits; WAN line uses the planned users
+ const com=planNetwork(defaultRequest('commercial'));assert.equal(com.board.devices.filter(d=>d.kind==='firewall').length,2);
+ assert.ok(com.board.devices.flatMap(d=>Object.values(d.net?.ifaces??{})).filter(i=>/WAN to ISP \(.*150 users\)/.test(i.description??'')).length===2);
+ // data center: border leaf + edge router + ISP; servers reach the internet
+ const dc=planNetwork(defaultRequest('data-center')).board;assert.ok(dc.devices.some(d=>d.name==='border-leaf-1')&&dc.devices.some(d=>d.name==='EDGE-RTR-1')&&dc.devices.some(d=>/^ISP/.test(d.name)));
+ assert.ok(pingOk(dc,dc.devices.find(d=>d.name==='srv-04-01')!.id,'8.8.8.8'));
+ // enterprise branch switches are not mounted in HQ racks
+ const ent=planNetwork(defaultRequest('enterprise')).board;assert.ok(ent.devices.filter(d=>/^BR\d/.test(d.name)).every(d=>!d.rack));
 });

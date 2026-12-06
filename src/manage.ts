@@ -23,6 +23,7 @@ export {completions,cliContextHelp,highlightCli,configDiff,unsavedChanges,curren
 export {setCliTips,cliTipsOn,explainCommand,nextCommands,type NextCmd};
 
 export {cliName,hasCli,cliAccess};
+export {cliPortName} from './cli/common.ts';
 export type {CliSession,CliMode,CliResult} from './cli/ios.ts';
 /** Privileged EXEC (`Hostname#`) so UI command batches run without `enable`. */
 export const initialCli:CliSession={mode:'exec',port:''};

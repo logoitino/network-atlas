@@ -15,7 +15,31 @@ export type Roce={enable:boolean;mode:'lossless'|'lossy';pfcPrio:number[];ecn:{t
 type NvX=NetExt&{nvue?:string[];roce?:Roce;breakout?:Record<string,{legs:number;speed:string}>};
 const DEFAULT_ROCE:Roce={enable:true,mode:'lossless',pfcPrio:[3],ecn:{tc:3,minKB:150,maxKB:1500,prob:100},trust:'dscp'};
 export const nvuePrompt=(d:Device)=>`cumulus@${hostLabel(d).toLowerCase()}:mgmt:~$`;
-const applied=(d:Device)=>(extOf(d) as NvX).nvue??[];
+/** The applied revision: the stored `nv set` list, or — for gear configured elsewhere (presets, planner, Config tab) — that config imported as NVUE commands, so an apply only changes what was edited. */
+const applied=(d:Device)=>(extOf(d) as NvX).nvue??nvueFromNet(d);
+const lenOf=(m:string)=>mask2len(m);
+export function nvueFromNet(d:Device):string[]{const n=extOf(d) as NvX;const L:string[]=[];if(!d.net)return L;
+ const nm=(p:string)=>cliName(d,p);L.push(`system hostname ${hostLabel(d)}`);
+ for(const [p,bo] of Object.entries(n.breakout??{}))L.push(`interface ${nm(p)} link breakout ${bo.legs}x`);
+ for(const [k,l] of Object.entries(n.loopbacks??{}))if(l.ip)L.push(`interface lo ip address ${l.ip}/${lenOf(l.mask)}`),void k;
+ const bv=new Set<number>(Object.keys(n.vlans??{}).map(Number));
+ for(const p of lanePorts(d)){const c=n.ifaces?.[p] as (IfExt&{ip?:string;mask?:string;description?:string;speed?:string;nativeVlan?:number})|undefined;const pf=d.portProfiles?.[p];
+  if(c?.description)L.push(`interface ${nm(p)} description "${c.description}"`);
+  if(c?.ip&&c.mask)L.push(`interface ${nm(p)} ip address ${c.ip}/${lenOf(c.mask)}`);
+  if(d.disabled.includes(p))L.push(`interface ${nm(p)} link state down`);
+  if(c?.speed&&c.speed!=='auto')L.push(`interface ${nm(p)} link speed ${Number(c.speed)/1000}G`);
+  if(c?.mtu)L.push(`interface ${nm(p)} link mtu ${c.mtu}`);
+  if(c?.fec)L.push(`interface ${nm(p)} link fec ${c.fec==='rs'?'rs':c.fec==='fc'?'baser':'off'}`);
+  if(pf?.mode==='access'){bv.add(pf.vlan);L.push(`interface ${nm(p)} bridge domain br_default access ${pf.vlan}`);}
+  else if(pf?.mode==='trunk'){pf.allowed.forEach(v=>bv.add(v));L.push(`interface ${nm(p)} bridge domain br_default vlan ${pf.allowed.join(',')}`);if(c?.nativeVlan)L.push(`interface ${nm(p)} bridge domain br_default untagged ${c.nativeVlan}`);}}
+ for(const [v,x] of Object.entries(n.svis??{})){bv.add(Number(v));if(x.ip&&x.mask)L.push(`interface vlan${v} ip address ${x.ip}/${lenOf(x.mask)}`);for(const g of Object.values(x.standby??{}))if(g.ip)L.push(`interface vlan${v} ip vrr address ${g.ip}/${lenOf(x.mask??'255.255.255.0')}`);}
+ if(bv.size)L.push(`bridge domain br_default vlan ${[...bv].sort((a,z)=>a-z).join(',')}`);
+ if(n.bgp){L.push(`router bgp autonomous-system ${n.bgp.asn}`);if(n.bgp.routerId)L.push(`router bgp router-id ${n.bgp.routerId}`);for(const x of n.bgp.neighbors)L.push(`vrf default router bgp neighbor ${x.ip} remote-as ${x.remoteAs}`);for(const x of n.bgp.networks)L.push(`vrf default router bgp address-family ipv4-unicast network ${x.prefix}/${lenOf(x.mask)}`);}
+ for(const r of n.routes??[])L.push(`vrf default router static ${r.prefix}/${lenOf(r.mask)} via ${r.nextHop}`);
+ if(n.roce){L.push(`qos roce mode ${n.roce.mode}`);if(!n.roce.enable)L.push('qos roce enable off');L.push(`qos pfc default-global switch-priority ${n.roce.pfcPrio.join(',')}`,`qos congestion-control default-global traffic-class ${n.roce.ecn.tc} min-threshold ${n.roce.ecn.minKB}KB`,`qos congestion-control default-global traffic-class ${n.roce.ecn.tc} max-threshold ${n.roce.ecn.maxKB}KB`,`qos congestion-control default-global traffic-class ${n.roce.ecn.tc} probability ${n.roce.ecn.prob}`);}
+ const sv=n.services;for(const x of sv?.ntp?.servers??[])L.push(`service ntp mgmt server ${x}`);for(const x of sv?.syslog?.hosts??[])L.push(`service syslog mgmt server ${x}`);for(const c of sv?.snmp?.communities??[])L.push(`service snmp-server readonly-community ${c.name} access any`);if(sv?.ssh?.enabled)L.push('service ssh');
+ for(const u of n.users??[]){if(u.secret)L.push(`system aaa user ${u.name} password ${u.secret}`);L.push(`system aaa user ${u.name} role ${u.privilege===15?'system-admin':'nvue-monitor'}`);}
+ return L;}
 /** `swp1-4,swp6`, `swp1s0-3`, `lo`, `vlan10`, `eth0` → interface names. */
 function expandIfs(spec:string):string[]{const out:string[]=[];for(const part of spec.split(',')){const m=part.match(/^(swp\d+s|swp|vlan)(\d+)-(\d+)$/);if(m){for(let i=+m[2];i<=+m[3];i++)out.push(`${m[1]}${i}`);}else out.push(part);}return out;}
 const slotOf=(d:Device,nm:string)=>{const m=nm.match(/^(swp\d+)s(\d)$/);if(m){const head=resolveIf(d,m[1]);return head?`${head.split('/')[0]}/${+m[2]+1}`:undefined;}return resolveIf(d,nm);};
@@ -23,7 +47,7 @@ const SPEEDS:Record<string,string>={'1G':'1000','10G':'10000','25G':'25000','40G
 
 /** Compile applied `nv set` lines (prefix-less) into NetConfig. Returns an error string on invalid config. */
 export function compileNvue(d:Device,lines:string[]):{ok:true;net:NvX;name:string;pp:Record<string,PortProfile>;disabled:string[]}|{ok:false;err:string}{
- const n=cloneNet(d) as NvX;n.nvue=[...lines];n.ifaces={};n.svis={};n.loopbacks={};n.routes=[];n.vlans={};delete n.bgp;delete n.roce;n.breakout={};n.ipRouting=true;
+ const oldVlans={...(extOf(d).vlans??{})};const n=cloneNet(d) as NvX;n.nvue=[...lines];n.ifaces={};n.svis={};n.loopbacks={};n.routes=[];n.vlans={};delete n.bgp;delete n.roce;n.breakout={};n.ipRouting=true;
  let name=d.name;const pp:Record<string,PortProfile>={},disabled:string[]=[];const brVlans=new Set<number>();const bgp:{asn?:number;rid?:string;nb:{ip:string;ra:string}[];nets:{prefix:string;mask:string}[]}={nb:[],nets:[]};
  const access:Record<string,number>={},trunk:Record<string,number[]>={},untag:Record<string,number>={};const sv=(n.services??={});
  // breakout first: it creates the lane interfaces later lines refer to
@@ -32,8 +56,8 @@ export function compileNvue(d:Device,lines:string[]):{ok:true;net:NvX;name:strin
  for(const l of lines){let m:RegExpMatchArray|null;
   if((m=l.match(/^system hostname (\S+)$/)))name=m[1];
   else if((m=l.match(/^interface (lo) ip address (\S+)$/))){const c=parseCidr(m[2]);if(!c)return {ok:false,err:`Error: invalid address ${m[2]}`};n.loopbacks!['0']={ip:c.ip,mask:c.mask};}
-  else if((m=l.match(/^interface vlan(\d+) ip address (\S+)$/))){const c=parseCidr(m[2]);if(!c)return {ok:false,err:`Error: invalid address ${m[2]}`};n.svis![m[1]]={ip:c.ip,mask:c.mask};n.vlans![m[1]]??=`vlan${m[1]}`;}
-  else if((m=l.match(/^interface vlan(\d+) ip vrr (address (\S+)|mac-address \S+|state up)$/))){const sx=n.svis![m[1]]??={};if(m[3]){const c=parseCidr(m[3]);if(c)sx.standby={[m[1]]:{ip:c.ip,priority:100,preempt:true}};}}
+  else if((m=l.match(/^interface vlan(\d+) ip address (\S+)$/))){const c=parseCidr(m[2]);if(!c)return {ok:false,err:`Error: invalid address ${m[2]}`};n.svis![m[1]]={...n.svis![m[1]],ip:c.ip,mask:c.mask};n.vlans![m[1]]??=oldVlans[m[1]]??`vlan${m[1]}`;}
+  else if((m=l.match(/^interface vlan(\d+) ip vrr (address (\S+)|mac-address \S+|state up)$/))){const sx=n.svis![m[1]]??={};void 0;if(m[3]){const c=parseCidr(m[3]);if(c)sx.standby={[m[1]]:{ip:c.ip,priority:100,preempt:true}};}}
   else if((m=l.match(/^interface (\S+) (.+)$/))&&!/^(lo|vlan\d+)$/.test(m[1])){const rest=m[2];
    for(const nm of expandIfs(m[1])){const p=slotOf(dd,nm);if(!p)return {ok:false,err:`Error: interface ${nm} does not exist on this platform`};const c=(n.ifaces![p]??={}) as IfExt&{speed?:string;ip?:string;mask?:string;routed?:boolean;description?:string};let r:RegExpMatchArray|null;
     if((r=rest.match(/^ip address (\S+)$/))){const x=parseCidr(r[1]);if(!x)return {ok:false,err:`Error: invalid address ${r[1]}`};c.ip=x.ip;c.mask=x.mask;c.routed=true;}
@@ -72,7 +96,7 @@ export function compileNvue(d:Device,lines:string[]):{ok:true;net:NvX;name:strin
  }
  for(const [p,v] of Object.entries(access)){if(brVlans.size&&!brVlans.has(v))return {ok:false,err:`Error: access vlan ${v} on ${cliName(d,p)} is not in bridge domain br_default`};pp[p]={mode:'access',vlan:v};}
  for(const [p,vs] of Object.entries(trunk)){const al=(vs.length?vs:[...brVlans]).sort((a,b)=>a-b);pp[p]={mode:'trunk',allowed:untag[p]!==undefined?[...new Set([untag[p],...al])].sort((a,b)=>a-b):al};if(untag[p]&&untag[p]!==1)(n.ifaces![p]??={}).nativeVlan=untag[p];}
- for(const v of brVlans)n.vlans![String(v)]??=`vlan${v}`;
+ for(const v of brVlans)n.vlans![String(v)]??=oldVlans[String(v)]??`vlan${v}`;
  if(bgp.nb.length||bgp.asn){if(!bgp.asn)return {ok:false,err:'Error: router bgp autonomous-system must be set before neighbors'};
   const nbs=bgp.nb.map(x=>({ip:x.ip,remoteAs:/^\d+$/.test(x.ra)?+x.ra:x.ra==='internal'?bgp.asn!:0})).filter(x=>isIp(x.ip));
   n.bgp={asn:bgp.asn,...(bgp.rid?{routerId:bgp.rid}:{}),neighbors:nbs.map(x=>x.remoteAs?x:{...x,remoteAs:bgp.asn!+1}),networks:bgp.nets};

@@ -1,4 +1,5 @@
 import {at,portMedium,cableLabel,cableTypeProblem,cableTypesForPair,carrier,CABLE_TYPES,medium,path,ports,type Board,type CableType,type Device,type Endpoint,type PortProfile} from './board.ts';
+import {powerProfile} from './power.ts';
 import {deviceOnline,hasDualPsu,linkDetail,portOptic,psuPair,type OpticKind} from './hardware.ts';
 import {physicalPortForSlot,portSupportsSfp28Dac} from './physicalPorts.ts';
 import {BREAKOUT,breakoutHead,cageClass,isBreakout,nextBreakoutLane,opticChoicesFor,isRj45Cable} from './cabling.ts';
@@ -33,7 +34,7 @@ export const cliPort=(d:Device,p:string)=>{const j=jackFor(d,p)?.label;const n=j
 const prompt=(d:Device)=>d.kind==='switch'||d.kind==='router'||d.kind==='firewall';
 
 /* ---------------- cable tray rules ---------------- */
-export const TRAY:CableType[]=['cat5e-ethernet','cat6-ethernet','cat6a-ethernet','cat8-ethernet','om3-lc-lc','om4-lc-lc','om5-lc-lc','os2-lc-lc','sfp28-dac','qsfp28-dac','qsfp56-dac','qsfpdd-dac','qsfp28-aoc','mpo12-om4','mpo12-os2','mpo16-om4','osfp-dac','qsfp28-4x25g-dac','qsfpdd-2x100g-dac','stack-cable'];
+export const TRAY:CableType[]=['cat6-ethernet','cat6a-ethernet','cat5e-ethernet','cat8-ethernet','om3-lc-lc','om4-lc-lc','om5-lc-lc','os2-lc-lc','sfp28-dac','qsfp28-dac','qsfp56-dac','qsfpdd-dac','qsfp28-aoc','mpo12-om4','mpo12-os2','mpo16-om4','osfp-dac','qsfp28-4x25g-dac','qsfpdd-2x100g-dac','stack-cable'];
 /** `optic` is the module to seat (undefined = keep what is there); `choices` are every QSFP optic that fits, preferred first. */
 export type Accept={ok:boolean;reason:string;optic?:OpticKind;choices?:OpticKind[]};
 /** Can one end of this cable type plug into this port? Seats the transceiver a real tech would insert. */
@@ -155,7 +156,9 @@ export function deviceChecklist(b:Board,d:Device):CheckItem[]{
  const attached=b.cables.filter(c=>c.a.device===d.id||c.b.device===d.id);
  if(d.kind!=='patch'){
   items.push({label:'Powered on',done:deviceOnline(d),detail:d.power?(deviceOnline(d)?'Running':'Both PSUs are unseated'):'Power switch is off',action:!d.power?{kind:'power',device:d.id,label:'Power on'}:!deviceOnline(d)?{kind:'psu',device:d.id,label:'Reseat PSU 1'}:undefined});
-  if(hasDualPsu(d.kind)){const [a,z]=psuPair(d);items.push({label:'Redundant power',done:a&&z,detail:a&&z?'Both PSUs seated':'One PSU is out — no N+1 redundancy',action:a&&z?undefined:{kind:'psu',device:d.id,label:'Reseat PSU'}});}
+  const feed=powerProfile(d).feed;
+  if(feed==='busbar'){const shelf=b.devices.some(x=>x.rack===d.rack&&d.rack&&(x.modelKey==='orv3-power-shelf'||x.modelKey==='gb300-power-shelf')&&x.power);items.push({label:'Busbar connected',done:shelf&&deviceOnline(d),detail:shelf?'Fed from the rack 48/50 V busbar by the power shelves (no PSUs in the tray)':'No powered shelf in this rack: the busbar is dead'});}
+  else if(hasDualPsu(d.kind)&&feed==='ac'){const [a,z]=psuPair(d);items.push({label:'Redundant power',done:a&&z,detail:a&&z?'Both PSUs seated':'One PSU is out — no N+1 redundancy',action:a&&z?undefined:{kind:'psu',device:d.id,label:'Reseat PSU'}});}
  }
  const free=ports(d).find(p=>!cableAt(b,{device:d.id,port:p})),freeTypes=free?cablesForPort(b,{device:d.id,port:free}):[];
  items.push({label:'Cabled',done:attached.length>0,detail:attached.length?`${attached.length} link${attached.length===1?'':'s'}`:`No links yet${freeTypes[0]?` — ${realPortName(d,free!)} takes ${CABLE_TYPES[freeTypes[0]].label}`:''}`,action:!attached.length&&free&&freeTypes[0]?{kind:'cable',type:freeTypes[0],from:{device:d.id,port:free},label:`Cable ${realPortName(d,free)} with ${CABLE_TYPES[freeTypes[0]].label}`}:undefined});
@@ -169,7 +172,7 @@ export function deviceChecklist(b:Board,d:Device):CheckItem[]{
   items.push({label:'Ports configured',done:!wrong,detail:wrong?`${realPortName(d,wrong.p)}: ${wrong.w!.why}`:'Access and trunk ports match their links',action:wrong?{kind:'profile',device:d.id,port:wrong.p,profile:wrong.w!.profile,label:wrong.w!.profile.mode==='access'?`Set ${cliPort(d,wrong.p)} access VLAN ${wrong.w!.profile.vlan}`:`Set ${cliPort(d,wrong.p)} trunk ${wrong.w!.profile.allowed.join(',')}`}:undefined});
  }
  if(endpointKinds.has(d.kind)&&attached.length){
-  const peer=b.devices.find(v=>v.id!==d.id&&endpointKinds.has(v.kind)&&v.vlan===d.vlan);
+  const peer=b.devices.find(v=>v.id!==d.id&&endpointKinds.has(v.kind)&&v.vlan===d.vlan&&(v.site??'')===(d.site??'')); // another site's host is reached by routing (internet/NAT), not Layer 2
   if(peer&&!(hostIp(d)&&hostIp(peer)&&d.vlan!==peer.vlan)){const r=path(b,d.id,peer.id),ok=r.hops.length>0&&r.hops.every(h=>h.ok);items.push({label:`Reaches ${peer.name}`,done:ok,detail:ok?`VLAN ${d.vlan} path passes`:r.message,action:{kind:'verify',from:d.id,to:peer.id,label:ok?'Show path':'Trace path'}});}
  }
  // One button per fix: a later step that would repeat an earlier fix just explains itself.
@@ -223,7 +226,8 @@ export function liveSuggestion(b:Board,ctx:{device?:string;port?:string}):Sugges
   if(wrong)return {tone:'warn',title:`${sw.name} ${realPortName(sw,wrong.p)} needs configuring`,body:wrong.w!.why,actions:[{kind:'profile',device:sw.id,port:wrong.p,profile:wrong.w!.profile,label:wrong.w!.profile.mode==='access'?`Apply access VLAN ${wrong.w!.profile.vlan}`:`Set trunk · allow ${wrong.w!.profile.allowed.join(', ')}`},{kind:'focus',device:sw.id,port:wrong.p,label:'Open port'}]};
  }
  const eps=b.devices.filter(v=>endpointKinds.has(v.kind));
- if(eps.length>=2){const [x,y]=eps;const ipx=hostIp(x),ipy=hostIp(y);
+ if(eps.length>=2){const x=eps[0],y=eps.find(v=>v!==x&&(v.site??'')===(x.site??''))??eps[1];const ipx=hostIp(x),ipy=hostIp(y);
+  if((x.site??'')!==(y.site??''))return {tone:'info',title:'Test the routed path between sites',body:`${x.name} and ${y.name} are in different sites, so there is no Layer 2 path between them: traffic is routed through each site's edge (and NAT) across the internet. Ping ${y.name}'s public/NAT address from ${x.name}, or trace a path within one site.`,actions:[]};
   if(ipx&&ipy&&x.vlan!==y.vlan)return {tone:'info',title:'Test the routed path',body:`${x.name} (${ipx}) and ${y.name} (${ipy}) are in different VLANs, so traffic has to be routed by a router or Layer 3 switch. Press P, click ${x.name} then ${y.name} — or open ${x.name} → Desktop → Command Prompt and ping ${ipy}. Switch to Simulation to watch each hop.`,actions:[]};
   const r=path(b,x.id,y.id),ok=r.hops.length>0&&r.hops.every(h=>h.ok);return {tone:ok?'ok':'warn',title:ok?'Network passes traffic':'Trace a path',body:ok?`${x.name} reaches ${y.name}. Try Tidy layout, or open a device's CLI.`:r.message,actions:[{kind:'verify',from:x.id,to:y.id,label:`Trace ${x.name} → ${y.name}`},...(ok?[{kind:'tidy',label:'Tidy layout'} as GuideAction]:[])]};}
  return {tone:'ok',title:'Looking good',body:'All links are up and switch ports match their links. Add an endpoint to test reachability.',actions:[]};

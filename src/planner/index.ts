@@ -8,7 +8,7 @@ import {verify,type Check} from './verify.ts';
 import {layoutBoard} from './layout.ts';
 import {buildGuide,factoryReset} from './guide.ts';
 import {addrOf} from './verify.ts';
-export {buildGuide,factoryReset,applyGuide,configurableByCli,type BuildStep,type BuildPhase} from './guide.ts';
+export {buildGuide,factoryReset,factoryName,applyGuide,applyRemaining,stepFor,configurableByCli,type BuildStep,type BuildPhase} from './guide.ts';
 import {recommendEquipment,requestToRequirements} from './advisor.ts';
 export {recommendEquipment,requestToRequirements,planRequirementsQuestions,modelSpec,type RecRequest,type RecItem,type Recommendation,type ModelSpec} from './advisor.ts';
 export {layoutBoard,overlaps} from './layout.ts';
@@ -25,7 +25,7 @@ import {psuBays} from '../hardware.ts';
 
 export {defaultRequest,PLAN_QUESTIONS,TIERS};
 export type {NetworkTier,Plan,PlanItem,PlanQuestion,PlanRequest};
-export {suggestionsFor,guessTier,type PlannerSuggestion} from './suggest.ts';
+export {suggestionsFor,guessTier,isUnconfiguredBuild,type PlannerSuggestion} from './suggest.ts';
 
 const TIER_SET=new Set<NetworkTier>(['home','small-business','commercial','enterprise','data-center']);
 /** Fill missing fields from the tier defaults and clamp numbers to sane ranges. */
@@ -52,7 +52,7 @@ export function planNetwork(input:PlanRequest,opts:{unconfigured?:boolean}={}):P
   case 'enterprise':dr=planCampus(req,true);break;
   case 'data-center':{const d=planDataCenter(req);dr=d;extra=d.extra;break;}
  }
- enableDns(dr.k.b);
+ enableDns(dr.k.b);secureMgmt(dr.k.b,req.tier);
  const v=verify(layoutBoard(dr.k.b),dr.dhcp,dr.probes,extra);
  const board=markSaved(req.redundancy==='none'?v.board:installPsus(v.board));
  const probeIps=dr.probes.map(p=>({label:p.label,from:p.from,expect:p.expect,ip:typeof p.to==='string'?p.to:addrOf(board,p.to.dev),...(typeof p.to!=='string'&&board.devices.find(d=>d.id===(p.to as {dev:string}).dev)?.net?.host?.mode==='dhcp'?{target:board.devices.find(d=>d.id===(p.to as {dev:string}).dev)!.name}:{})}));
@@ -87,7 +87,7 @@ function completeBom(bom:PlanItem[],b:Board):PlanItem[]{
   if(!lines.length){
    const host=['workstation','phone','ap','server'].includes(d.kind),role=ROLE_STYLE[deviceRole(d,b)].label;
    let powerW:number|undefined;try{powerW=powerProfile(d).typicalW||undefined;}catch{powerW=undefined;}
-   out.push({role:host&&d.kind==='workstation'?`${role} (on the map)`:role,kind:d.kind,modelKey:k,label:deviceModelLabel(d),qty:list.length,why:d.kind==='workstation'?'Representative user/camera device drawn on the map; usually already owned, listed so the bill of materials matches the map.':'Drawn on the map.',...(powerW?{powerW}:{})});
+   out.push({role:host&&d.kind==='workstation'?`${role} (on the map)`:d.kind==='patch'?'Fibre enclosure (riser)':role,kind:d.kind,modelKey:k,label:deviceModelLabel(d),qty:list.length,why:d.kind==='workstation'?'Representative user/camera device drawn on the map; usually already owned, listed so the bill of materials matches the map.':d.kind==='patch'?'Fibre enclosure: terminates the riser/backbone fibre in each IDF and MDF; LC patch cords connect it to the switches.':'Drawn on the map.',...(powerW?{powerW}:{})});
   }else if(have<list.length)lines[0].qty+=list.length-have;
  }
  const carrier=b.devices.filter(notPurchased);
@@ -107,4 +107,13 @@ function completeBom(bom:PlanItem[],b:Board):PlanItem[]{
 function installPsus(b:Board):Board{
  return {...b,devices:b.devices.map(d=>{if(d.kind!=='switch'&&d.kind!=='router'&&d.kind!=='firewall')return d;const bays=psuBays(d);if(bays.length<2||bays.every(x=>x.installed))return d;
   return {...d,hw:{...d.hw,psus:bays.map(x=>({slot:x.slot,installed:true}))}};})};
+}
+
+/** Management-plane hardening on every Cisco-style device (IOS / NX-OS / EOS): enable secret, a local admin, a domain
+    name (needed for RSA keys), SSH v2 only on the VTY lines. The DC fabric already sets its own netadmin account. */
+function secureMgmt(b:Board,tier:string){
+ const dom=tier==='home'?'home.lan':tier==='small-business'?'office.lan':tier==='data-center'?'dc.lab':'corp.lan';
+ for(const d of b.devices){if(!['switch','router','firewall'].includes(d.kind)||/^(ISP|MPLS-PE)/.test(d.name))continue;const f=flavorOf(d);if(!['ios','nxos','eos'].includes(f))continue;
+  const n=(d.net??={});n.enableSecret??='Enable-2026!';n.users??=[{name:'admin',privilege:15,secret:'Admin-2026!'}];n.domain??=dom;
+  n.services={...n.services,ssh:{enabled:true,version:2}};n.vty={transport:['ssh'],login:'local'};}
 }

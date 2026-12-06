@@ -9,7 +9,7 @@ test('cable tray: Cat6 fits RJ-45 only; fiber seats the matching optic; DAC need
  const {b}=two();
  assert.equal(acceptsCable(b,{device:'sw',port:'Cu1'},'cat6-ethernet').ok,true);
  assert.match(acceptsCable(b,{device:'sw',port:'Fo1'},'cat6-ethernet').reason,/RJ-45/);
- assert.deepEqual(cablesForPort(b,{device:'ws',port:'Cu1'}),['cat5e-ethernet','cat6-ethernet','cat6a-ethernet','cat8-ethernet']);
+ assert.deepEqual(cablesForPort(b,{device:'ws',port:'Cu1'}),['cat6-ethernet','cat6a-ethernet','cat5e-ethernet','cat8-ethernet']);
  const os2=acceptsCable(b,{device:'sw',port:'Fo1'},'os2-lc-lc');assert.equal(os2.ok,true);assert.equal(os2.optic,'LR');
  assert.match(acceptsCable(b,{device:'sw',port:'Fo1'},'sfp28-dac').reason,/does not take an SFP28 DAC/);
  const s1={...make('server',0),id:'s1'},s2={...make('server',1),id:'s2'},b2={...blank(),devices:[s1,s2]};

@@ -136,15 +136,16 @@ test('AI fabric: hosts with 400G NICs are GPU hosts; cross-leaf ring all-reduce 
 
 test('AI fabric: PFC on every hop + host → lossless (pauses, no drops); one hop without PFC → drops and a slower job; ECN marks reduce pauses',()=>{
  const L=aiFabric(1);lossless(L);const a=createNetRuntime().aiJob(L.b,{gpus:32,sizeMB:1024});assert.ok(a.lossless);assert.equal(a.drops,0);assert.ok(a.pfcPauses>0,'congested uplinks pause upstream');
- const N=aiFabric(1);lossless(N);(N.b.devices.find(d=>d.id==='sp1')!.net as {roce?:unknown}).roce=undefined;const n=createNetRuntime().aiJob(N.b,{gpus:32,sizeMB:1024});
+ const N=aiFabric(1);lossless(N);(N.b.devices.find(d=>d.id==='l1')!.net as {roce?:unknown}).roce=undefined; /* leaf1's congested uplinks have no PFC */const n=createNetRuntime().aiJob(N.b,{gpus:32,sizeMB:1024});
  assert.equal(n.lossless,false);assert.ok(n.drops>0);assert.ok(n.jctMs>a.jctMs,'go-back-N retransmits slow the job');assert.match(n.notes.join(' '),/no PFC/);
  const H=aiFabric(1);lossless(H);delete (H.b.devices.find(d=>d.id==='g1')!.net as {qos?:unknown}).qos;assert.equal(createNetRuntime().aiJob(H.b,{gpus:32,sizeMB:1024}).lossless,false,'host NIC without PFC breaks end-to-end lossless');
  const E=aiFabric(1);lossless(E,true);const e=createNetRuntime().aiJob(E.b,{gpus:32,sizeMB:1024});assert.ok(e.ecnMarks>0);assert.ok(e.pfcPauses<a.pfcPauses,'DCQCN backs off before PFC');});
 
 test('AI fabric: a failed fabric link slows the job; GB300 NVL72 rack keeps all-reduce on NVLink (no fabric load)',()=>{
- const L=aiFabric(2);const ok=createNetRuntime().aiJob(L.b,{gpus:32,sizeMB:512}).jctMs;
- const up=L.b.cables.find(c=>c.a.device==='l1'&&c.b.device==='sp1')!;const sp=L.b.devices.find(d=>d.id==='sp1')!;sp.disabled=[up.b.port];
- const failed=createNetRuntime().aiJob(L.b,{gpus:32,sizeMB:512});assert.ok(failed.jctMs>ok,`${failed.jctMs} > ${ok}`);
+ const L=aiFabric(1);const r0=createNetRuntime().aiJob(L.b,{gpus:32,sizeMB:512}),ok=r0.jctMs; // 2 uplinks per leaf
+ // fail the busiest uplink: BGP withdraws it and the flows rehash onto the remaining equal-cost uplinks
+ const up=L.b.cables.find(c=>c.id===r0.bottleneck.cable)!;const sp=L.b.devices.find(d=>d.id===up.b.device)!;sp.disabled=[up.b.port];
+ const failed=createNetRuntime().aiJob(L.b,{gpus:32,sizeMB:512});assert.ok(failed.ok&&Number.isFinite(failed.jctMs)&&failed.jctMs>ok,`${failed.jctMs} > ${ok}`);
  const N=aiFabric(1);N.b={...N.b,racks:[{id:'nvl',name:'GB300 NVL72 rack',units:48}],devices:N.b.devices.map(d=>d.kind==='server'?{...d,rack:'nvl'}:d)};
  const r=createNetRuntime().aiJob(N.b,{gpus:32,sizeMB:1024});assert.equal(r.domains.length,1);assert.equal(r.fabricLoadMbps,0);assert.equal(r.bottleneck.kind,'nvlink');assert.ok(r.jctMs<ok);});
 

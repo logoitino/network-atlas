@@ -8,7 +8,7 @@ import {FIBRE_REACH,FIBRES,LOSS_DEFAULTS,OPTICS,opticForSim,opticReach,type Fibr
 import {portMaxRate,portStat,poePort} from '../portTelemetry.ts';
 import {linkDetail} from '../hardware.ts';
 import {QSFP_OPTICS,isQsfpOptic} from '../optics.ts';
-import {cableLength,type CableLength} from './lengths.ts';
+import {cableLength,ACCESS_LABEL,type AccessKind,type CableLength} from './lengths.ts';
 
 export type Medium='cat5e'|'cat6'|'cat6a'|'cat8'|'dac'|'aec'|'aoc'|'om3'|'om4'|'om5'|'os2'|'stack'|'wifi';
 export type Verdict='pass'|'warn'|'fail'|'unknown';
@@ -103,6 +103,15 @@ export function gponBudget(ospM:number,o:{split?:number;cls?:keyof typeof GPON_C
  return {...b,cls,split};
 }
 
+// ─────────────────────────────── DSL loop (ITU-T G.993.2 VDSL2 17a / G.992.5 ADSL2+), typical attainable downstream
+/** Typical attainable downstream rate (Mb/s) on a 0.4–0.5 mm telephone pair; teaching values, line quality varies widely. */
+export function dslRateMbps(loopM:number):{vdsl2:number;adsl2:number}{
+ const pts:[number,number,number][]=[[0,150,24],[300,100,24],[500,80,23],[1000,50,20],[1500,25,15],[2000,12,10],[3000,4,6],[4000,1,3],[5500,0,1]];
+ const at=(i:1|2)=>{for(let k=1;k<pts.length;k++)if(loopM<=pts[k][0]){const [a,b]=[pts[k-1],pts[k]],t=(loopM-a[0])/(b[0]-a[0]);return Math.round((a[i]+(b[i]-a[i])*t)*10)/10;}return 0;};
+ return {vdsl2:at(1),adsl2:at(2)};
+}
+export type AccessBudget={kind:AccessKind;label:string;providerM:number;verdict:Verdict;marginDb?:number;rateMbps?:number;note:string};
+
 // ─────────────────────────────── PoE (IEEE 802.3af/at/bt)
 export type PoeClassRow={cls:number;type:1|2|3|4;pseW:number;pdW:number;pseMinV:number;pdMinV:number;pairs:2|4;std:string};
 export const POE_CLASSES:PoeClassRow[]=[
@@ -146,7 +155,7 @@ export function maxPoeClassAt(lengthM:number,awg:22|23|24=24):number|undefined{
 }
 
 // ─────────────────────────────── per-cable link budget
-export type LinkBudget={cableId:string;medium:Medium;mediumLabel:string;cableType?:CableType;speedMbps:number;duplex:string;reach:ReachCheck;optical?:OpticalBudget;gpon?:GponBudget;poe?:PoeCalc;
+export type LinkBudget={/** Provider access network beyond our hand-off (WAN links only). */access?:AccessBudget;cableId:string;medium:Medium;mediumLabel:string;cableType?:CableType;speedMbps:number;duplex:string;reach:ReachCheck;optical?:OpticalBudget;gpon?:GponBudget;poe?:PoeCalc;
  copperNote?:string;verdict:Verdict;notes:string[];assumptions:string[];length:CableLength;optic?:OpticSpec};
 
 export function mediumOfType(t:CableType|undefined,media:'copper'|'fiber',simOptic?:string):Medium{
@@ -198,9 +207,14 @@ export function linkBudget(b:Board,c:Cable,len:CableLength=cableLength(b,c)):Lin
  }
  if(len.wan){
   if(len.wan.gpon){gpon=gponBudget(len.wan.ospM+len.wan.dropM);}
-  else if(!fibreMedium){const isp=speed>=10000?OPTICS['sfp-10g-lr']:OPTICS['sfp-1g-lx'];optical=opticBudget(isp,'OS2',len.wan.ospM+len.wan.dropM,{connectors:4,splices:Math.ceil(len.wan.ospM/2000)+2});
+  else if(!fibreMedium&&len.wan.access==='fibre'){const isp=speed>=10000?OPTICS['sfp-10g-lr']:OPTICS['sfp-1g-lx'];optical=opticBudget(isp,'OS2',len.wan.ospM+len.wan.dropM,{connectors:4,splices:Math.ceil(len.wan.ospM/2000)+2});
    optical.assumptions.push(`Provider access assumed point-to-point ${isp.standard} on OS2 (no ONT on the board); 4 connector pairs, a splice every 2 km + 2.`);assumptions.push(...optical.assumptions);}
  }
- const verdict=worst([reach.verdict,optical?.verdict??'pass',gpon?.verdict??'pass',poe?.verdict??'pass']);
- return {cableId:c.id,medium:m,mediumLabel:MEDIUM_LABEL[m],...(c.type?{cableType:c.type}:{}),speedMbps:speed,duplex,reach,...(optical?{optical}:{}),...(gpon?{gpon}:{}),...(poe?{poe}:{}),...(copperNote?{copperNote}:{}),verdict,notes,assumptions:[...new Set(assumptions)],length:len,...(opt?{optic:opt}:{})};
+ let access:AccessBudget|undefined;
+ if(len.wan){const w=len.wan,providerM=Math.max(0,len.meters-w.handoffM);
+  if(w.access==='dsl'){const r=dslRateMbps(w.ospM+w.dropM),rate=r.vdsl2||r.adsl2;access={kind:'dsl',label:ACCESS_LABEL.dsl,providerM,rateMbps:rate,verdict:rate>=25?'pass':rate>=10?'warn':'fail',note:`${(providerM/1000).toFixed(2)} km loop: VDSL2 ≈ ${r.vdsl2} Mb/s, ADSL2+ ≈ ${r.adsl2} Mb/s downstream (typical; noise and bridged taps lower it).`};}
+  else if(w.access==='coax')access={kind:'coax',label:ACCESS_LABEL.coax,providerM,verdict:'pass',note:'Amplified HFC plant: distance is not the limit; the provider tier and node sharing set the rate (DOCSIS 3.1 up to ~1–10 Gb/s shared).'};
+  else{const ob=gpon??optical;access={kind:w.access,label:ACCESS_LABEL[w.access],providerM,verdict:ob?.verdict??'unknown',...(ob?{marginDb:ob.marginDb}:{}),note:ob?`${ob.standard}: ${ob.lossDb} dB loss of ${ob.budgetDb} dB, margin ${ob.marginDb} dB.`:'No optical budget.'};}}
+ const verdict=worst([reach.verdict,optical?.verdict??'pass',gpon?.verdict??'pass',poe?.verdict??'pass',access?.verdict==='unknown'?'pass':access?.verdict??'pass']);
+ return {...(access?{access}:{}),cableId:c.id,medium:m,mediumLabel:MEDIUM_LABEL[m],...(c.type?{cableType:c.type}:{}),speedMbps:speed,duplex,reach,...(optical?{optical}:{}),...(gpon?{gpon}:{}),...(poe?{poe}:{}),...(copperNote?{copperNote}:{}),verdict,notes,assumptions:[...new Set(assumptions)],length:len,...(opt?{optic:opt}:{})};
 }

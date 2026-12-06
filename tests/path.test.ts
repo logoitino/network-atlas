@@ -114,7 +114,7 @@ test('pathReport: every planner tier traces end user → internet / edge with to
   assert.ok(r.ok,`${t}: ${r.reason}`);assert.ok(r.hops.length>=3,`${t}: ${r.hops.length} hops`);
   assert.equal(r.hops[0].deviceId,src.id);
   const last=r.hops.at(-1)!;
-  if(t==='data-center')assert.ok(['fabric','router','firewall','core'].includes(last.role),`${t} edge ${last.role}`);
+  if(t==='data-center')assert.ok(['internet','fabric','router','firewall','core'].includes(last.role),`${t} edge ${last.role}`);
   else assert.equal(last.role,'internet',`${t} ends at ${last.name}`);
   for(const h of r.hops.slice(0,-1)){assert.ok(h.link,`${t}: ${h.name} has no link`);assert.ok(h.link!.length.meters>0||h.link!.wireless);assert.ok(h.link!.speedMbps>0,`${t}: ${h.name} speed`);assert.ok(h.outPortName,`${t}: ${h.name} out port`);}
   for(const h of r.hops.slice(1))assert.ok(h.inPortName,`${t}: ${h.name} in port`);
@@ -276,4 +276,40 @@ test('world sites: home runs stay inside the house, copper never spans buildings
   if(c.media==='copper')assert.ok(L.premisesM<=100,`in-site copper ${L.premisesM} m ${a.name}–${z.name}: ${L.notes[0]}`);
  }
  assert.ok(b.cables.filter(c=>c.media==='copper').every(c=>linkDetail(b,c).up),'no estimated copper run takes a link down');
+});
+
+import {cableDescription} from '../src/path/describe.ts';
+import {portLabel} from '../src/path/portNames.ts';
+
+test('ISP link: our cable is the short hand-off; provider access is separate and never passes copper reach at km',()=>{
+ for(const t of ['home','small-business','commercial'] as NetworkTier[]){
+  const b=planNetwork(defaultRequest(t)).board;
+  const row=linkTable(b).find(r=>r.access)!;assert.ok(row,`${t}: ISP row`);
+  assert.ok(row.lengthM<=5,`${t}: our cable ${row.lengthM} m`);assert.ok((row.providerM??0)>500,`${t}: provider access ${row.providerM}`);
+  if(/^cat/.test(row.typeKey)){assert.ok(row.reachPct<=5);assert.match(row.type,/hand-off/);}
+  const csv=linkTableCsv([row]);assert.match(csv.split('\n')[0],/Our cable \(m\),.*Provider access,Provider access \(m\)/);
+  const r=pathReport(b,b.devices.find(d=>d.kind==='workstation')!.id,'internet');const wan=r.hops.at(-2)!.link!;
+  assert.ok(wan.length.wan&&wan.length.wan.handoffM<=5&&wan.budget!.access,'path view carries the access budget');
+ }
+ // DSL access: the loop length sets the rate
+ const b=planNetwork(defaultRequest('home')).board;const cpe=b.devices.find(d=>/Wi-Fi router/.test(d.name))!;cpe.name='VDSL Wi-Fi router';
+ const c=b.cables.find(x=>x.a.device===cpe.id&&/ISP/.test(b.devices.find(d=>d.id===x.b.device)!.name)||x.b.device===cpe.id&&/ISP/.test(b.devices.find(d=>d.id===x.a.device)!.name))!;
+ const lb=linkBudget(b,c);assert.equal(lb.access?.kind,'dsl');assert.ok((lb.access?.rateMbps??0)>0);assert.equal(lb.gpon,undefined);
+});
+
+test('reporting: endpoints vs planned users, oversubscription tiers, split margin columns, descriptions, port names',()=>{
+ const b=planNetwork(defaultRequest('commercial')).board,pc=b.devices.find(d=>d.name==='PC-1')!;
+ const r=pathReport(b,pc.id,'internet');assert.equal(r.totals.usersSource,'endpoints');
+ assert.ok(r.suggestions.some(s=>/for \d+ endpoints/.test(s.text)));
+ const withPlan={...b,project:{...(b.project??{}),users:300} as typeof b.project};
+ const rp=pathReport(withPlan,pc.id,'internet');assert.equal(rp.totals.users,300);assert.ok(rp.suggestions.some(s=>/300 planned users/.test(s.text)));
+ for(const o of r.totals.oversub){assert.ok(['access','leaf','other'].includes(o.tier));if(o.tier==='access')assert.equal(o.limit,20);}
+ assert.ok(r.totals.health.reason.length>0);
+ const dc=planNetwork(defaultRequest('data-center')).board,srv=dc.devices.find(d=>d.kind==='server')!;
+ const leaf=pathReport(dc,srv.id,'internet').totals.oversub.find(o=>o.tier==='leaf');if(leaf)assert.equal(leaf.limit,3);
+ const cols=LINK_COLUMNS.map(c=>c[1]);assert.ok(cols.includes('Optical margin (dB)')&&cols.includes('PoE drop (V)'));
+ // duplex LC jumpers are never described as MPO trunks
+ const {b:rb,d}=rackBoard();const j=wire(d.s1,'Fo1',d.s2,'Fo1','os2-lc-lc','fiber');const rb2={...rb,cables:[j]};
+ const txt=cableDescription(rb2,j,cableLength(rb2,j));assert.match(txt,/duplex LC jumper/);assert.doesNotMatch(txt,/MPO/);
+ assert.ok(portLabel(b,pc,'Cu1').length>0);
 });

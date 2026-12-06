@@ -6,7 +6,7 @@ import {allSlots,calc,dcSite,readDc} from './model.ts';
 import {dcimTelemetry} from './dcim.ts';
 import {liquidPlan} from './liquid.ts';
 import {cableSchedule,compareLayouts,spaces} from './structured.ts';
-import {facilityOf,facilitySummary} from './facility.ts';
+import {facilityOf,facilitySummary,tierStatus} from './facility.ts';
 import {powerPlan} from './powerPlan.ts';
 import {allIssues} from './review.ts';
 
@@ -22,7 +22,7 @@ export function dcSummaryData(board:Board,site:Site|string,o:{pullListRows?:numb
  const blocks:Block[]=[
   {h:'Site & Tier',rows:[['Rating',`${T.label} · ${T.tia}`],['Availability',`${T.availability} (≈ ${T.downtimeH} h/yr)`],['Halls',m.halls.map(h=>`${h.name} ${n1(h.w)} × ${n1(h.d)} m, ${h.raisedFloorMm?`raised floor ${h.raisedFloorMm} mm`:'slab'}, ${h.containment}-aisle containment`).join('; ')],
    ['Cabinets',`${slots.length} positions (${slots.filter(p=>p.slot.rackId).length} built) in ${m.halls.reduce((a,h)=>a+h.rows.length,0)} rows`],['Entrances',fs.entrances.map(e=>`${e.name} → MMR ${e.toMmrM} m (${e.carriers.join(', ')})`).join('; ')+(fs.entrances.length>1?` · ${fs.entranceSeparationM} m apart`:'')]]},
-  {h:'Power chain',rows:[['Topology',`${TOPOLOGIES[c.topology].label} (${TOPOLOGIES[c.topology].uptimeTier})`],['IT load',`${n1(c.sizingKW)} kW design · ${n1(liveKW)} kW live (15:00)`],['UPS',`${c.ups.installed} × ${c.ups.model} (${c.ups.battery}) · ${n0(c.ups.installedKVA)} kVA for ${n0(c.ups.requiredKVA)} kVA · ${c.ups.runtimeMin} min`],
+  {h:'Power chain',rows:[['Topology',`${TOPOLOGIES[c.topology].label} · ${tierStatus(s,m).text}`],['IT load',`${n1(c.sizingKW)} kW design · ${n1(liveKW)} kW live (15:00)`],['UPS',`${c.ups.installed} × ${c.ups.model} (${c.ups.battery}) · ${n0(c.ups.installedKVA)} kVA for ${n0(c.ups.requiredKVA)} kVA · ${c.ups.runtimeMin} min`],
    ['Generators',`${c.generator.installed} × ${c.generator.model} · ${n1(c.generator.loadKW)} kW · ${c.generator.fuelHours} h fuel`],['Floor PDUs',`${c.feeds.filter(x=>x.side==='A').length} per side · worst failover ${Math.max(0,...c.feeds.map(x=>x.failoverPct))} %`],
    ...(pp?[['First limit',pp.binding?`${pp.binding.name}: ${pp.binding.headroomKW} kW headroom (≈ +${pp.binding.racksMore} average racks)`:'—'] as [string,string]]:[])]},
   {h:'Cooling',rows:[['Heat',`${n1(c.coolingKW)} kW · ${n1(c.coolingTons)} t · ${n0(c.airflowCFM[0])}–${n0(c.airflowCFM[1])} CFM air`],['CRAH',`${c.crahInstalled} units · ${n0(c.crahCapacityKW)} kW (need ${c.crahNeeded} + ${T.cooling==='2N'?c.crahNeeded:T.cooling==='N+1'?1:0})`],
@@ -35,8 +35,8 @@ export function dcSummaryData(board:Board,site:Site|string,o:{pullListRows?:numb
    `Seismic zone ${f.seismic.zone} · ${f.seismic.bracing?'☑':'☐'} bracing`,`Floor ${fs.floor.maxKgM2} / ${fs.floor.ratingKgM2} kg/m²`,`Lighting ${f.lighting.lux} lx ${f.lighting.occupancySensors?'(occupancy sensors)':''}`,`${f.bms?'☑':'☐'} BMS · ${f.epms?'☑':'☐'} EPMS (${fs.bmsPoints.length} integration points)`,`${fs.entrances.length>=T.entrances?'☑':'☐'} ${fs.entrances.length} fibre entrance(s) (Tier ${tier} needs ${T.entrances})`]},
   {h:`Issues (${iss.filter(i=>i.severity==='error').length} errors · ${iss.filter(i=>i.severity==='warn').length} warnings)`,list:iss.length?iss.slice(0,25).map(i=>`${i.severity==='error'?'✖':i.severity==='warn'?'⚠':'ℹ'} ${i.title}`):['✓ No design issues.']},
  ];
- return {title:`${s.name} — data center design summary`,subtitle:`${T.label} · ${c.topology} power · ${m.halls.length} hall(s)`,
-  kpis:[['IT load',`${n0(c.sizingKW)} kW`],['PUE',c.pue.toFixed(2)],['UPS',`${c.ups.installed} × ${c.ups.unitKW} kW`],['Generators',`${c.generator.installed} × ${c.generator.unitKW} kW`],['Cooling',`${n0(c.coolingTons)} t`],['Cables',`${sched.rows.length}`]],blocks};
+ return {title:`${s.name} — data center design summary`,subtitle:`${tierStatus(s,m).text} · ${m.halls.length} hall(s)`,
+  kpis:[['IT load',`${n0(c.sizingKW)} kW`],['PUE',c.pue.toFixed(2)],['UPS',`${c.ups.installed} × ${n0(c.ups.installedKVA/Math.max(1,c.ups.installed))} kVA`],['Generators',`${c.generator.installed} × ${c.generator.unitKW} kW`],['Cooling',`${n0(c.coolingTons)} t`],['Cables',`${sched.rows.length}`]],blocks};
 }
 const esc=(x:string)=>x.replace(/[&<>"]/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[ch]!));
 const mdCell=(x:string)=>x.replace(/\|/g,'\\|');

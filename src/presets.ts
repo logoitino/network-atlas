@@ -88,7 +88,7 @@ function labelled(rackCode:Record<string,string>,a:Device,p:string,z:Device,q:st
  const c=wire(a,p,z,q,type),ta=tia606Label(rackCode[a.rack]??'R',a.unit,portNo(a,p)),tz=tia606Label(rackCode[z.rack]??'R',z.unit,portNo(z,q));return {...c,label:`${ta} / ${tz}`};
 }
 function nvl72Rack(b:Board,n:number,x0:number):Nvl{
- const code=`NVL${String(n).padStart(2,'0')}`,rack:Rack={id:key(),name:`${code} · GB300 NVL72 · MGX rack (ORv3-based, approx)`,units:48,standard:'orv3'};b.racks.push(rack);
+ const code=`NVL${String(n).padStart(2,'0')}`,rack:Rack={id:key(),name:`${code} · GB300 NVL72 (MGX/ORv3)`,units:48,standard:'orv3'};b.racks.push(rack);
  const tag=`r${n}.nvl72`;
  const shelves=[1,2,3,4,32,33,34,35].map((u,i)=>dev('power',`ps${String(i+1).padStart(2,'0')}.${tag}`,x0,40+i*30,{modelKey:'gb300-power-shelf',rack:rack.id,unit:u}));
  const bbu=dev('power',`bbu01.${tag}`,x0,300,{modelKey:'orv3-bbu-shelf',rack:rack.id,unit:36});

@@ -4,18 +4,18 @@
 import {useEffect,useMemo,useRef,useState,type PointerEvent as RPE,type ReactNode} from 'react';
 import type {Board} from '../board.ts';
 import {CABINETS,CABINET_KEYS,COOLING_TYPES,COOLING_UNITS,TOPOLOGIES,TRAYS,TRAY_FILL_MAX_PCT,type CoolingType,type Topology,type TrayKind} from './catalog.ts';
-import {crahRect,addCage,addDcSite,addRow,adoptBoardRacks,allSlots,autoRouteTrunks,calc,dcSite,ensureDc,issues,placeUnit,readDc,rowRect,setRedundancy,withDc,COLD_AISLE_M,HOT_AISLE_M,
+import {labelOf,crahRect,addCage,addDcSite,addRow,adoptBoardRacks,allSlots,autoRouteTrunks,calc,dcSite,ensureDc,issues,placeUnit,readDc,rowRect,setRedundancy,withDc,COLD_AISLE_M,HOT_AISLE_M,
  type DcCalc,type DcHall,type DcIssue,type DcModel,type Pt,type RackCalc,type Rect} from './model.ts';
 import {ClockBar,MonitorPanel,useDcimSim} from './DcMonitor.tsx';
 import {CablingTab,FacilityTab} from './DcPanels.tsx';
 import {allIssues} from './review.ts';
 import {addAiRow} from './liquid.ts';
-import {facilityOf} from './facility.ts';
+import {facilityOf,tierStatus} from './facility.ts';
 import {spaces} from './structured.ts';
 import {CDUS} from './catalog.ts';
 import './dc.css';
 
-export type DcFloorProps={board:Board;siteId:string;onChange:(b:Board,msg:string)=>void;onOpenRack:(rackId:string)=>void;onOpenDevice:(id:string)=>void;/** Optional: show the 3D hall toggle (lead passes DcHall3D). */render3D?:(hallId:string)=>ReactNode};
+export type DcFloorProps={board:Board;siteId:string;onChange:(b:Board,msg:string)=>void;onOpenRack:(rackId:string)=>void;onOpenDevice:(id:string)=>void;/** Optional: show the 3D hall toggle (lead passes DcHall3D). */render3D?:(hallId:string)=>ReactNode;/** Transient status line (fault injected, mode changed): '' clears the host's toast. */onMessage?:(msg:string)=>void};
 type Layer='power'|'cooling'|'liquid'|'cabling'|'facility'|'heat'|'weight';
 type Tool='select'|'hall'|'cage'|'crah'|'rpp'|'tray';
 const LAYERS:{id:Layer;label:string;swatch:string}[]=[{id:'power',label:'Power',swatch:'#d0473b'},{id:'cooling',label:'Cooling',swatch:'#2b7de9'},{id:'liquid',label:'Liquid (CDU / TCS)',swatch:'linear-gradient(90deg,#0ea5e9,#ef4444)'},{id:'cabling',label:'Cabling',swatch:'#e8b400'},{id:'facility',label:'Facility (entrances, grounding, security)',swatch:'#16a34a'},{id:'heat',label:'Airflow heat map',swatch:'linear-gradient(90deg,#3b82f6,#22c55e,#f59e0b,#ef4444)'},{id:'weight',label:'Floor weight',swatch:'linear-gradient(90deg,#e2e8f0,#7c3aed)'}];
@@ -24,10 +24,11 @@ const heat=(c:number)=>{const t=Math.max(0,Math.min(1,(c-18)/(35-18)));const sto
 const weightCol=(kg:number,limit:number)=>{const t=Math.max(0,Math.min(1,kg/limit));return `rgb(${Math.round(226-102*t)},${Math.round(232-174*t)},${Math.round(240-3*t)})`;};
 const pct=(n:number)=>`${n} %`;
 
-export function DcFloor({board,siteId,onChange,onOpenRack,onOpenDevice,render3D}:DcFloorProps){
+export function DcFloor(p:DcFloorProps){
+ const {board,siteId,onChange,onOpenRack,onOpenDevice,render3D}=p;
  const site=dcSite(board,siteId),model=readDc(site);
  if(!site||!model)return <DcSetup board={board} siteId={siteId} onChange={onChange}/>;
- return <DcEditor board={board} siteId={siteId} model={model} onChange={onChange} onOpenRack={onOpenRack} onOpenDevice={onOpenDevice} render3D={render3D}/>;
+ return <DcEditor board={board} siteId={siteId} model={model} onChange={onChange} onOpenRack={onOpenRack} onOpenDevice={onOpenDevice} render3D={render3D} onMessage={p.onMessage}/>;
 }
 
 function DcSetup({board,siteId,onChange}:{board:Board;siteId:string;onChange:DcFloorProps['onChange']}){
@@ -49,7 +50,7 @@ function DcSetup({board,siteId,onChange}:{board:Board;siteId:string;onChange:DcF
   {board.racks.length>=48&&<p className="dc-note">The board already holds 48 racks: new positions are planned (not built) until racks are freed.</p>}</div>;
 }
 
-function DcEditor({board,siteId,model,onChange,onOpenRack,onOpenDevice,render3D}:DcFloorProps&{model:DcModel}){
+function DcEditor({board,siteId,model,onChange,onOpenRack,onOpenDevice,render3D,onMessage}:DcFloorProps&{model:DcModel}){
  const site=dcSite(board,siteId)!;
  const c=useMemo(()=>calc(board,siteId),[board,siteId])!,iss=useMemo(()=>allIssues(board,siteId,c),[board,siteId,c]),spc=useMemo(()=>new Map(spaces(board,siteId).map(x=>[x.slotId,x.kind])),[board,siteId]);
  const [layers,setLayers]=useState<Set<Layer>>(()=>new Set<Layer>(['power','cooling','cabling']));
@@ -65,7 +66,7 @@ function DcEditor({board,siteId,model,onChange,onOpenRack,onOpenDevice,render3D}
  const [show3D,setShow3D]=useState(false);
  const [notice,setNotice]=useState('');
  const [mode,setMode]=useState<'design'|'monitor'>('design');
- const sim=useDcimSim(board,siteId,mode==='monitor'),live=mode==='monitor'?new Map(sim.tel.racks.map(r=>[r.slotId,r])):undefined;
+ const sim0=useDcimSim(board,siteId,mode==='monitor'),sim={...sim0,addFault:(f:import('./dcim.ts').Fault)=>{sim0.addFault(f);onMessage?.(`Fault injected: ${f.kind.replace(/-/g,' ')}${'id' in f?` · ${labelOf(model,f.id)}`:''}${'side' in f?` · feed ${f.side}`:''} — press ▶ to watch the response.`);},clearFaults:()=>{sim0.clearFaults();onMessage?.('All faults cleared.');}},live=mode==='monitor'?new Map(sim.tel.racks.map(r=>[r.slotId,r])):undefined;
  const [legendOpen,setLegendOpen]=useState(false);
  const [panelOpen,setPanelOpen]=useState(true);
  const svgRef=useRef<SVGSVGElement>(null);
@@ -116,7 +117,7 @@ function DcEditor({board,siteId,model,onChange,onOpenRack,onOpenDevice,render3D}
  const showLabels=view.s*.6>=24;
  return <div className="dc-root">
   <div className="dc-toolbar">
-   <div className="dc-group"><span className="dc-seg"><button className={mode==='design'?'on':''} onClick={()=>setMode('design')}>Design</button><button className={mode==='monitor'?'on':''} onClick={()=>{setMode('monitor');setTool('select');setLayers(l=>new Set([...l,'heat']));}}>Monitor</button></span></div>
+   <div className="dc-group"><span className="dc-seg"><button className={mode==='design'?'on':''} onClick={()=>{setMode('design');setNotice('');onMessage?.('');}}>Design</button><button className={mode==='monitor'?'on':''} onClick={()=>{setMode('monitor');setNotice('');onMessage?.('');setTool('select');setLayers(l=>new Set([...l,'heat']));}}>Monitor</button></span></div>
    {mode==='design'&&<>
    <div className="dc-group">{TOOLS.map(t=><button key={t.id} className={tool===t.id?'on':''} title={t.hint} onClick={()=>{setTool(t.id);setTrayPts([]);setNotice('');}}>{t.label}</button>)}
     {tool==='tray'&&<select value={trayKind} onChange={e=>setTrayKind(e.target.value as TrayKind)}>{(Object.keys(TRAYS) as TrayKind[]).filter(k=>k!=='busway').map(k=><option key={k} value={k}>{TRAYS[k].label}</option>)}</select>}</div>
@@ -127,7 +128,7 @@ function DcEditor({board,siteId,model,onChange,onOpenRack,onOpenDevice,render3D}
    <div className="dc-group"><span className="dc-lbl">Add row</span><select value={rowForm.cabinet} onChange={e=>setRowForm(f=>({...f,cabinet:e.target.value}))}>{CABINET_KEYS.map(k=><option key={k} value={k}>{CABINETS[k].model}</option>)}</select>
     <input type="number" min={1} max={40} value={rowForm.count} title="Cabinets" onChange={e=>setRowForm(f=>({...f,count:+e.target.value}))}/><input type="number" min={1} max={150} value={rowForm.kW} title="kW per rack" onChange={e=>setRowForm(f=>({...f,kW:+e.target.value}))}/><span className="dc-unit">kW</span>
     <button onClick={()=>{const nb=addRow(board,siteId,hall.id,rowForm),added=(readDc(dcSite(nb,siteId))?.halls.find(h=>h.id===hall.id)?.rows.length??0)-hall.rows.length;change(nb,added?`Added ${added===2?'a row pair':'a row'} of ${rowForm.count} ${CABINETS[rowForm.cabinet].model} to ${hall.name} — fronts face the shared cold aisle${hall.containment!=='none'?`, ${hall.containment}-aisle containment extended`:''}.`:'No free row letters (A–Z) left.');}}>+ Row pair</button>
-    <button title="Add a pair of GB300 NVL72-class liquid-cooled rows (~135 kW/rack) with in-row CDUs (N+1)" onClick={()=>{const nb=addAiRow(board,siteId,hall.id,{count:Math.min(8,rowForm.count)});change(nb,`Added an AI row pair: ${Math.min(8,rowForm.count)} × GB300 NVL72-class racks per row (~135 kW, ~85 % to liquid) with in-row CDUs (N+1).`);}}>+ AI row</button>
+    <button title="Add a pair of GB300 NVL72-class liquid-cooled rows (~135 kW/rack) with in-row CDUs (N+1)" onClick={()=>{const n=Math.min(8,rowForm.count),nb=addAiRow(board,siteId,hall.id,{count:n}),nh=readDc(dcSite(nb,siteId))?.halls.find(x=>x.id===hall.id),rows=(nh?.rows.length??0)-hall.rows.length,cdus=(nh?.cdus?.length??0)-(hall.cdus?.length??0);change(nb,rows?`Added ${rows} AI row${rows>1?'s':''} (${rows*n} GB300 NVL72-class racks, ~135 kW each, 4 × 415 V 3Φ 60 A PDUs per side) with ${cdus} in-row CDUs (N+1); UPS, generators, floor PDUs and cooling re-sized.`:'No free row letters left.');}}>+ AI row</button>
     <button onClick={()=>change(autoRouteTrunks(board,siteId),`Routed ${c.fibre.trunks.length} trunk(s) along the fibre raceway.`)}>Auto-route trunks</button>
     <button onClick={()=>change(adoptBoardRacks(board,siteId),'Placed unplaced board racks into rows by row letter.')} title="Put existing board racks (e.g. from the planner) onto the floor">Adopt racks</button>
     {render3D&&<button className={show3D?'on':''} onClick={()=>setShow3D(x=>!x)}>3D hall</button>}<span className="dc-seg"><button onClick={fitAll} title="Fit every hall">Fit halls</button><button onClick={fit} title="Fit the selected hall">Hall</button><button onClick={fitSite} title="Whole site incl. MMR, plant and generator yard">Site</button></span><button className={panelOpen?'on':''} onClick={()=>setPanelOpen(x=>!x)} title="Show or hide the engineering panel">Panel</button></div>
@@ -260,12 +261,12 @@ function Dashboard({c,iss,model,tab,setTab,pick,board,siteId,onChange}:{c:DcCalc
   <div className="dc-tabs dcm-tabs">{(['summary','fibre','cabling','facility','issues'] as const).map(t=><button key={t} className={tab===t?'on':''} onClick={()=>setTab(t)}>{t==='summary'?'Engineering':t==='fibre'?`Fibre (${c.fibre.trunks.length})`:t==='cabling'?'Cabling':t==='facility'?'Facility':<>Issues {errs>0&&<em className="bad">{errs}</em>}{warns>0&&<em className="warn">{warns}</em>}</>}</button>)}</div>
   {tab==='summary'&&<div className="dc-dash">
    <div className="dc-kpis"><K l="IT load (live)" v={`${c.itLoadKW} kW`} s={`design ${c.designKW} kW`}/><K l="Per rack" v={`${c.perRackKW} kW`} s={`${c.racks.length} positions`}/><K l="PUE (est.)" v={c.pue.toFixed(2)} s={`facility ${c.facilityKW} kW`} tone={c.pue<1.4?'ok':c.pue<1.6?'warn':'bad'}/><K l="Rack U" v={`${c.uPct} %`} s={`${c.uUsed} / ${c.uTotal} U`}/></div>
-   <h4>Power chain · {c.topology} <small>{TOPOLOGIES[c.topology].uptimeTier}</small></h4>
+   <h4>Power chain · {c.topology} <small>{tierStatus(dcSite(board,siteId),model).text}</small></h4>
    <table className="dc-table"><tbody>
     <tr><td>UPS</td><td>{c.ups.installed} × {c.ups.model}</td><td className={c.ups.installed<({N:1,'N+1':1,'2N':2,'2N+1':2}[c.topology]*c.ups.needed)?'bad':''}>{c.ups.installedKVA} kVA · need {c.ups.requiredKVA} kVA</td></tr>
     <tr><td>Runtime</td><td>{c.ups.battery}</td><td className={c.ups.runtimeMin<5?'warn':''}>{c.ups.runtimeMin} min</td></tr>
     <tr><td>Generators</td><td>{c.generator.installed} × {c.generator.model}</td><td>{c.generator.loadKW} kW · {c.generator.fuelHours} h fuel</td></tr>
-    {(['A','B'] as const).map(side=>{const fs=c.feeds.filter(f=>f.side===side);if(!fs.length)return null;const worst=fs.reduce((a,f)=>f.failoverPct>a.failoverPct?f:a,fs[0]);return <tr key={side}><td>Feed {side}</td><td>{fs.length} floor PDU{fs.length>1?'s':''} · {Math.round(fs.reduce((a,f)=>a+f.normalKW,0))} kW</td><td className={worst.normalPct>80||worst.failoverPct>=100?'bad':worst.failoverPct>=80?'warn':''}>worst {worst.id.replace(/^hall-\d+-/,'')}: {pct(worst.normalPct)} · failover {pct(worst.failoverPct)}</td></tr>;})}
+    {(['A','B'] as const).map(side=>{const fs=c.feeds.filter(f=>f.side===side);if(!fs.length)return null;const worst=fs.reduce((a,f)=>f.failoverPct>a.failoverPct?f:a,fs[0]);return <tr key={side}><td>Feed {side}</td><td>{fs.length} floor PDU{fs.length>1?'s':''} · {Math.round(fs.reduce((a,f)=>a+f.normalKW,0))} kW</td><td className={worst.normalPct>80||worst.failoverPct>=100?'bad':worst.failoverPct>=80?'warn':''}>worst {labelOf(model,worst.id)}: {pct(worst.normalPct)} · failover {pct(worst.failoverPct)}</td></tr>;})}
    </tbody></table>
    <h4>Cooling</h4>
    <table className="dc-table"><tbody>

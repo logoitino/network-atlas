@@ -367,6 +367,16 @@ export function importAsSiteDetailed(board:Board,other:Board,kind:SiteKind,opts:
   else if(kind!=='isp'&&opts.connectWan!==false){b=autoZone(b,siteId);const r=connectSiteToIsp(b,siteId);b=r.board;warnings.push(...r.warnings);}
   else if(kind!=='isp')warnings.push(`${site.name} has no ISP/internet node; it is imported without a WAN link.`);
  }
+ // enterprise/campus planner builds carry their branch offices (BR1-*, BR2-* …) and the carrier MPLS PE: branches are
+ // separate buildings, so each becomes its own branch site next to HQ; the carrier PE lives in the ISP site when there is one
+ if(kind==='enterprise'||kind==='campus'){
+  const groups=new Map<string,string[]>();for(const d of devicesIn(b,siteId)){const m=d.name.match(/\bBR(\d+)-/);if(m)(groups.get(m[1])??groups.set(m[1],[]).get(m[1])!).push(d.id);}
+  const hq=b.sites!.find(x=>x.id===siteId)!;
+  for(const [n,ids] of [...groups].sort((x,y)=>Number(x[0])-Number(y[0]))){const tpl=SITE_STYLE.branch.size,spot=freeSpot(b,tpl.w,tpl.h,{x:hq.x+hq.w+150,y:hq.y+(Number(n)-1)*(tpl.h+120)});
+   const r=addSite(b,'branch',{x:spot.x,y:spot.y,name:`${hq.name.replace(/\s+\d+$/,'')} branch ${n}`});b=assignToSite(r.board,ids,r.site.id);b=autoZone(b,r.site.id);}
+  const pe=devicesIn(b,siteId).filter(d=>/carrier|\bMPLS-PE\b/i.test(d.name)).map(d=>d.id),isp=b.sites!.find(x=>x.kind==='isp');
+  if(pe.length&&isp){b=assignToSite(b,pe,isp.id);b=autoZone(b,isp.id);}
+ }
  b=autoZone(b,siteId);
  return {board:b,site:b.sites!.find(s=>s.id===siteId)!,warnings,scale,region:{x:origin.x,y:origin.y,w:box.w*scale,h:box.h*scale}};
 }

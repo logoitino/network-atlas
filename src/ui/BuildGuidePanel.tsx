@@ -1,35 +1,80 @@
-import {useMemo,useState} from 'react';
+import {useMemo,useRef,useState} from 'react';
 import type {Board} from '../board';
-import type {BuildStep,BuildPhase} from '../planner/guide';
+import type {NetRuntime} from '../net/types';
+import {type BuildStep,type BuildPhase,type ApplyLog} from '../planner/guide';
+import type {CliSession} from '../cli/ios';
+import {typeGuideStep} from './guideRunner';
+import {runLiveCli,consoleStartCli} from '../manage';
+import {runHostCommand} from '../hostShell';
 
 const PHASE:Record<BuildPhase,string>={rack:'Rack & mount',power:'Power',cable:'Cabling',console:'Console in',base:'Base config',l2:'Switching (L2)',l3:'Routing (L3)',services:'Services',endpoints:'End devices',verify:'Verify',save:'Save'};
 export const GUIDE_KEY='network-atlas-build-guide';
+const ERR=/^%|Invalid input|Unknown command|command parse error|Syntax error|Incomplete command|Ambiguous command|not supported|Validation Error|Commit failed/im;
+const BENIGN=/LICENSE-4|% use 'write'|% The key modulus|% Generating|%LINK|%LINEPROTO|%SYS-5|%OSPF-5|%EC-5|%BGP-5|%HSRP-5|%DUAL-5|%PLATFORM/;
+const VERIFY_FAIL=/timed out|unreachable|General failure|transmit failed|% ?Invalid|not found|0 received|100% (packet )?loss|Lost = 4|could not|failed/i;
 
-/** Step-by-step build guide: physical work first, then each device's config in its own CLI, verified as you go. */
-export function BuildGuidePanel({board,steps,title,onRunCli,onApply,onFocus,onClose}:{board:Board;steps:BuildStep[];title:string;onRunCli:(device:string,lines:string[],shell:'console'|'host')=>void;onApply:(s:BuildStep)=>void;onFocus:(device:string)=>void;onClose:()=>void}){
- const [done,setDone]=useState<Set<number>>(()=>{try{const v=JSON.parse(sessionStorage.getItem(GUIDE_KEY+':'+title)||'[]');return new Set(v);}catch{return new Set();}});
+type Out={lines:{line:string;output:string;error:boolean}[];ok:boolean;kind:'run'|'verify'};
+
+/** Step-by-step build guide: physical work first, then each device's config typed into its own console or shell, verified as you go. */
+export function BuildGuidePanel({board,rt,steps,title,onBoard,onOpenCli,onFocus,onClose}:{board:Board;rt:NetRuntime;steps:BuildStep[];title:string;onBoard:(b:Board,msg:string)=>void;onOpenCli:(device:string,shell:'console'|'host')=>void;onFocus:(device:string)=>void;onClose:()=>void}){
+ const [done,setDone]=useState<Set<number>>(()=>{try{return new Set(JSON.parse(sessionStorage.getItem(GUIDE_KEY+':'+title)||'[]'));}catch{return new Set();}});
  const [open,setOpen]=useState<number>(()=>steps.findIndex((_,i)=>!done.has(i)));
- const mark=(i:number,v:boolean)=>setDone(s=>{const n=new Set(s);if(v)n.add(i);else n.delete(i);try{sessionStorage.setItem(GUIDE_KEY+':'+title,JSON.stringify([...n]));}catch{/* */}return n;});
+ const [out,setOut]=useState<Record<number,Out>>({});
+ const mark=(i:number,v:boolean)=>setDone(s=>{const n=new Set(s);if(v)n.add(i);else n.delete(i);try{sessionStorage.setItem(GUIDE_KEY+':'+title,JSON.stringify([...n]));}catch{/* private mode */}return n;});
  const phases=useMemo(()=>{const m=new Map<BuildPhase,number[]>();steps.forEach((s,i)=>{const a=m.get(s.phase)??[];a.push(i);m.set(s.phase,a);});return [...m.entries()];},[steps]);
  const name=(id?:string)=>board.devices.find(d=>d.id===id)?.name??id??'';
+ const next=(i:number,d=done)=>steps.findIndex((_,k)=>k>i&&!d.has(k));
  const pct=Math.round(done.size/Math.max(1,steps.length)*100);
+
+ const sessions=useRef(new Map<string,CliSession>());
+ const typeStep=(b0:Board,st:BuildStep,i:number)=>typeGuideStep(b0,st,i,rt,sessions.current);
+ function run(i:number){
+  const s=steps[i];let log:ApplyLog=[];let b=board;
+  try{const r=typeStep(board,s,i);b=r.board;log=r.log;}catch(e){log=[{step:i,line:'(step)',output:(e as Error).message,error:true}];}
+  let ok=log.every(l=>!l.error);
+  if(s.phase==='verify'){const all=log.map(l=>l.output).join('\n'),failed=VERIFY_FAIL.test(all),expectBlocked=/timed out|U\.U|unreachable|blocked/i.test(s.verify??'')||/blocked/i.test(s.title);ok=expectBlocked?failed:!failed;
+   setOut(o=>({...o,[i]:{kind:'verify',ok,lines:log.map(l=>({line:l.line,output:l.output,error:false}))}}));if(ok){mark(i,true);const n=next(i,new Set([...done,i]));if(n>=0)setOpen(n);}return;}
+  setOut(o=>({...o,[i]:{kind:'run',ok,lines:log.map(l=>({line:l.line,output:l.output,error:l.error}))}}));
+  if(b!==board)onBoard(b,`${ok?'Done':'Ran with errors'}: ${s.title}${s.device?` on ${name(s.device)}`:''}`);
+  if(ok){mark(i,true);const n=next(i,new Set([...done,i]));if(n>=0)setOpen(n);}
+ }
+ function verify(i:number){
+  const s=steps[i];if(!s.verify||!s.device)return;let output='';
+  try{if(s.shell==='host')output=runHostCommand(board,rt,s.device,s.verify).output;else{const d=board.devices.find(x=>x.id===s.device);output=d?runLiveCli(board,s.device,consoleStartCli(d),s.verify,rt).output:'';}}catch(e){output=(e as Error).message;}
+  const ok=!VERIFY_FAIL.test(output);
+  setOut(o=>({...o,[i]:{kind:'verify',ok,lines:[{line:s.verify!,output,error:!ok}]}}));
+ }
+ function doRest(){
+  const rest=steps.map((s,i)=>({s,i})).filter(x=>!done.has(x.i));if(!rest.length)return;
+  let b=board;const bad=new Set<number>();
+  for(const x of rest){try{const r=typeStep(b,x.s,x.i);b=r.board;if(r.log.some(l=>l.error))bad.add(x.i);}catch{bad.add(x.i);}}
+  const nd=new Set(done);rest.forEach(x=>{if(!bad.has(x.i)&&x.s.phase!=='verify')nd.add(x.i);});
+  setDone(nd);try{sessionStorage.setItem(GUIDE_KEY+':'+title,JSON.stringify([...nd]));}catch{/* */}
+  onBoard(b,bad.size?`Built the rest: ${bad.size} step${bad.size===1?'':'s'} had errors — open them to see the output.`:'Built the rest of the network from the guide. Run the Verify steps to check it.');
+  if(bad.size){const first=[...bad][0];if(first!==undefined)setOpen(first);}
+ }
+
  return <section className="build-guide" role="dialog" aria-label="Build guide">
   <header><div><strong>Build guide</strong><small>{title}</small></div><span className="lg-spacer"/><button onClick={onClose} aria-label="Close build guide">×</button></header>
-  <div className="bg-progress"><div className="sk-bar"><span style={{width:`${pct}%`}}/></div><span>{done.size}/{steps.length} steps</span></div>
+  <div className="bg-progress"><div className="sk-bar"><span style={{width:`${pct}%`}}/></div><span>{done.size}/{steps.length} steps</span><button onClick={doRest} disabled={done.size>=steps.length} title="Type every remaining step into its device for you (you can still read each one)">Do the rest for me</button></div>
   <ol className="bg-phases">{phases.map(([ph,idx])=>{const pd=idx.filter(i=>done.has(i)).length;return <li key={ph} className={pd===idx.length?'done':''}>
    <h5>{PHASE[ph]??ph} <small>{pd}/{idx.length}</small></h5>
-   <ul>{idx.map(i=>{const s=steps[i],o=open===i;return <li key={i} className={`bg-step${done.has(i)?' done':''}${o?' open':''}`}>
+   <ul>{idx.map(i=>{const s=steps[i],o=open===i,res=out[i];const typed=Boolean(s.cli?.length&&s.device),isV=s.phase==='verify';return <li key={i} className={`bg-step${done.has(i)?' done':''}${o?' open':''}${res&&!res.ok?' err':''}`}>
     <div className="bg-head"><input type="checkbox" aria-label={`Done: ${s.title}`} checked={done.has(i)} onChange={e=>mark(i,e.target.checked)}/><button className="bg-title" onClick={()=>{setOpen(o?-1:i);if(s.device)onFocus(s.device);}}>{s.title}</button>{s.device&&<span className="bg-dev">{name(s.device)}</span>}</div>
     {o&&<div className="bg-body"><p>{s.why}</p>
      {s.ui&&<ol className="bg-ui">{s.ui.map((u,k)=><li key={k}>{u}</li>)}</ol>}
      {s.cli&&s.cli.length>0&&<pre className="f-cli">{s.cli.join('\n')}</pre>}
      <div className="lg-actions">
-      {s.cli&&s.cli.length>0&&s.device&&<button className="primary" onClick={()=>{onRunCli(s.device!,s.cli!,s.shell??'console');mark(i,true);setOpen(steps.findIndex((_,k)=>k>i&&!done.has(k)));}}>Type it in the {s.shell==='host'?'shell':'CLI'}</button>}
-      {s.apply&&<button className={s.cli?.length?'':'primary'} onClick={()=>{onApply(s);mark(i,true);setOpen(steps.findIndex((_,k)=>k>i&&!done.has(k)));}}>{s.ui?'Do it for me':'Apply'}</button>}
-      {s.cli?.length&&<button onClick={()=>navigator.clipboard?.writeText(s.cli!.join('\n'))}>Copy</button>}
-      {s.verify&&s.device&&<button onClick={()=>onRunCli(s.device!,[s.verify!],s.shell??'console')}>Verify: <code>{s.verify}</code></button>}
-      {!s.cli?.length&&!s.apply&&<button className="primary" onClick={()=>{mark(i,true);setOpen(steps.findIndex((_,k)=>k>i&&!done.has(k)));}}>Mark done</button>}
-     </div></div>}
+      {typed&&<button className="primary" onClick={()=>run(i)}>{isV?'Run the check':`Type it in the ${s.shell==='host'?'shell':'CLI'}`}</button>}{isV&&s.verify&&<span className="fine">Expected: <code>{s.verify}</code></span>}
+      {s.apply&&<button className={typed?'':'primary'} onClick={()=>run(i)}>{s.ui?'Do it for me':'Apply'}</button>}
+      {s.cli?.length?<button onClick={()=>navigator.clipboard?.writeText(s.cli!.join('\n'))}>Copy</button>:null}
+      {s.device&&(typed||s.verify)&&<button onClick={()=>onOpenCli(s.device!,s.shell??'console')}>Open {s.shell==='host'?'Desktop':'CLI'}</button>}
+      {!isV&&s.verify&&s.device&&<button onClick={()=>verify(i)}>Verify: <code>{s.verify}</code></button>}
+      {!typed&&!s.apply&&<button className="primary" onClick={()=>{mark(i,true);const n=next(i,new Set([...done,i]));if(n>=0)setOpen(n);}}>Mark done</button>}
+     </div>
+     {res&&<div className={`bg-out ${res.ok?'ok':'bad'}`} role="status"><strong>{res.kind==='verify'?(res.ok?'✓ Verified':'✕ Not working yet'):(res.ok?'✓ Applied':'✕ Some lines failed — fix them, then try again')}</strong>
+      <pre>{res.lines.map(l=>`${l.error?'✕ ':''}${l.line}${l.output?`\n${l.output.trim().split('\n').slice(0,12).join('\n')}`:''}`).join('\n')}</pre></div>}
+    </div>}
    </li>;})}</ul></li>;})}</ol>
  </section>;
 }

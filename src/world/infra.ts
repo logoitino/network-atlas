@@ -32,7 +32,7 @@ export type Run={id:string;kind:RunKind;floor:number;points:Pt[];m:number;ok:boo
 export type AccessPoint={id:string;name:string;x:number;y:number;floor:number;planned:boolean;device?:string;ch:Record<Band,number>;mesh?:{parent?:string;rssi:number;quality:'excellent'|'good'|'fair'|'poor'}};
 export type IdfStat={zone:string;name:string;floor:number;switches:{id:string;name:string;budgetW:number}[];loads:{name:string;w:number;kind:string}[];poeW:number;budgetW:number;itW:number;upsVA:number;upsWh:number;runtimeMin:number;heatBtuH:number;coolingBtuH:number;ok:boolean;notes:string[]};
 export type Demarc={kind:'fibre'|'coax'|'dsl';x:number;y:number;label:string;entries:Pt[];diverse:boolean};
-export type SiteInfra={site:string;floors:number;fixtures:Fixture[];runs:Run[];walls:Wall[];aps:AccessPoint[];idfs:IdfStat[];demarc?:Demarc;warnings:string[];clients:Fixture[]};
+export type SiteInfra={site:string;floors:number;/** Advisory design notes (not problems), e.g. a room partly beyond 90 m of its IDF. */designNotes:string[];fixtures:Fixture[];runs:Run[];walls:Wall[];aps:AccessPoint[];idfs:IdfStat[];demarc?:Demarc;warnings:string[];clients:Fixture[]};
 export type WhatIf={moveAp?:Record<string,Pt>;walls?:Wall[]};
 
 /* same rules as src/path/lengths.ts (route factor, floor height, TIA permanent link) so both agree */
@@ -102,7 +102,7 @@ export function channelPlan(aps:{id:string;x:number;y:number;floor:number}[]):Re
 /* ---------------------------------------------------------------- the model */
 const POE_W:Record<string,number>={ap:25.5,phone:6.5,camera:12.95,'badge-reader':6,printer:0};
 export function siteInfra(board:Board,s:Site,whatIf:WhatIf={},devPos?:(id:string)=>Pt|undefined):SiteInfra{
- const floors=Math.max(1,s.floors??1),fixtures:Fixture[]=[],runs:Run[]=[],warnings:string[]=[],clients:Fixture[]=[];
+ const floors=Math.max(1,s.floors??1),fixtures:Fixture[]=[],runs:Run[]=[],warnings:string[]=[],clients:Fixture[]=[],designNotes:string[]=[];
  const walls=wallsOf(s,whatIf.walls??[]),zones=s.zones??[],ds=devicesIn(board,s.id);
  const zf=(z?:SiteZone)=>z?.floor??1,byId=new Map(zones.map(z=>[z.id,z]));
  const add=(f:Fixture)=>{fixtures.push(f);return f;};
@@ -171,7 +171,12 @@ export function siteInfra(board:Board,s:Site,whatIf:WhatIf={},devPos?:(id:string
   for(const z of zones.filter(z=>z.kind==='office'||z.kind==='room'||z.kind==='lobby')){const idf=servingIdf(z);if(!idf)continue;
    const area=z.w*z.h*M_PER_UNIT*M_PER_UNIT,n=Math.max(1,Math.min(z.kind==='office'?12:4,Math.round(area/(z.kind==='office'?9:20))));
    const cols=Math.ceil(Math.sqrt(n*z.w/Math.max(1,z.h))),rows=Math.ceil(n/cols),ic=centre(s,idf);
-   for(let i=0;i<n;i++){const p={x:s.x+z.x+z.w*((i%cols)+0.5)/cols,y:s.y+z.y+z.h*(Math.floor(i/cols)+0.5)/rows};
+   const reach=(TIA_M-3)/ROUTE/M_PER_UNIT*0.98; // tray distance (world units) an outlet may sit from its IDF
+   for(let i=0;i<n;i++){let p={x:s.x+z.x+z.w*((i%cols)+0.5)/cols,y:s.y+z.y+z.h*(Math.floor(i/cols)+0.5)/rows};
+    // designed like a real building: outlets are placed within 90 m of the serving IDF (pulled toward it, kept in the room)
+    const span=Math.abs(p.x-ic.x)+Math.abs(p.y-ic.y);
+    if(span>reach){const t=reach/span;p={x:Math.min(s.x+z.x+z.w-2,Math.max(s.x+z.x+2,ic.x+(p.x-ic.x)*t)),y:Math.min(s.y+z.y+z.h-2,Math.max(s.y+z.y+2,ic.y+(p.y-ic.y)*t))};
+     if(Math.abs(p.x-ic.x)+Math.abs(p.y-ic.y)>reach){designNotes.push(`${z.name}: part of this room is beyond 90 m of ${idf.name}; a real design adds an IDF here.`);continue;}}
     const fx=add({id:`wao-${z.id}-${i}`,kind:'wall-plate',name:`Work-area outlet ${idf.name.replace(/^.* · /,'')}-${z.name.replace(/^.* · /,'').slice(0,10)}-${i+1}`,x:p.x,y:p.y,floor:zf(z),zone:z.id,detail:'2 × Cat6A, TIA-568 T568B'});
     // horizontal: ceiling tray from the IDF along the corridor, then drop to the outlet (+ 3 m slack/drop)
     const m=Math.round((Math.abs(p.x-ic.x)+Math.abs(p.y-ic.y))*M_PER_UNIT*ROUTE+3);
@@ -225,7 +230,7 @@ export function siteInfra(board:Board,s:Site,whatIf:WhatIf={},devPos?:(id:string
   }
   const long=runs.filter(r=>r.kind==='horizontal'&&!r.ok);if(long.length)warnings.push(`${long.length} horizontal run${long.length>1?'s':''} exceed${long.length>1?'':'s'} 90 m (TIA-568 permanent link).`);
  }
- return {site:s.id,floors,fixtures,runs,walls,aps,idfs,...(demarc?{demarc}:{}),warnings,clients};
+ return {site:s.id,floors,designNotes:[...new Set(designNotes)],fixtures,runs,walls,aps,idfs,...(demarc?{demarc}:{}),warnings,clients};
 }
 function homeLoad(board:Board,ds:Device[]){return Math.max(10,Math.round(ds.filter(d=>{const r=deviceRole(d,board);return r==='router'||r==='firewall'||r==='switch'||r==='core'||r==='internet'||r==='ap';}).reduce((x,d)=>x+powerProfile(d).typicalW,0)*0.35+8));}
 /** Signal a client fixture or device location receives (best AP on its floor) — for tooltips. */

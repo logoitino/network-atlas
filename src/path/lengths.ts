@@ -16,6 +16,8 @@ import {readDc,slotOfRack,routeTrunk} from '../dc/model.ts';
 
 export type LengthPart='patch cord'|'horizontal'|'riser/backbone'|'tray route'|'slack'|'service loop'|'outside plant'|'drop';
 export type LengthBasis='explicit'|'rack'|'zone'|'site'|'map'|'wan';
+export type AccessKind='gpon'|'fibre'|'dsl'|'coax';
+export const ACCESS_LABEL:Record<AccessKind,string>={gpon:'GPON fibre (provider)',fibre:'Point-to-point fibre (provider)',dsl:'DSL copper loop (provider)',coax:'HFC coax / DOCSIS (provider)'};
 export type Environment='home'|'office'|'campus'|'datacenter';
 export type LengthSegment={part:LengthPart;m:number};
 export type CableLength={
@@ -30,7 +32,9 @@ export type CableLength={
  premisesM:number;
  env:Environment;notes:string[];
  /** WAN / access-network detail when this cable reaches the ISP. */
- wan?:{ospM:number;dropM:number;gpon:boolean;geometric:boolean;popSite?:string};
+ wan?:{ospM:number;dropM:number;gpon:boolean;geometric:boolean;popSite?:string;
+  /** Provider access medium (provider-owned): GPON / point-to-point fibre / DSL copper loop / HFC coax. */access:AccessKind;
+  /** Our cable: the hand-off cord from our router/firewall to the provider's CPE / ONT / NTE (m). */handoffM:number};
 };
 
 /** Metres per world unit (sites, zones). */
@@ -268,6 +272,8 @@ function typicalRun(b:Board,c:Cable,a:Device,z:Device,env:Environment):CableLeng
 /** Cable to the ISP / WAN node: hand-off cord at the demarc + building entrance / drop + provider outside plant. */
 function wanLength(b:Board,c:Cable,cpe:Device,wan:Device,env:Environment,ex?:number):CableLength{
  const gpon=boardHasOnt(b);
+ const txt=(d:Device)=>d.name+' '+(d.modelKey??'');
+ const access:AccessKind=[cpe,wan].some(d=>/\b(v?dsl|adsl2?\+?|g\.fast)\b/i.test(txt(d)))?'dsl':[cpe,wan].some(d=>/docsis|cable modem|coax|hfc/i.test(txt(d)))?'coax':gpon?'gpon':'fibre';
  const s=siteOfDev(b,cpe),pop=siteOfDev(b,wan)??b.sites?.find(x=>x.kind==='isp');
  let osp:number,geometric=false;const notes:string[]=[];
  if(ex!==undefined){osp=Math.max(0,ex-2-(env==='home'?30:40)-20);notes.push('Measured / user-entered end-to-end length (POP → CPE); split into hand-off, drop and outside plant.');}
@@ -275,9 +281,12 @@ function wanLength(b:Board,c:Cable,cpe:Device,wan:Device,env:Environment,ex?:num
  else{osp=DEFAULT_OSP_M[env];notes.push(`Assumed ${(osp/1000).toFixed(1)} km provider fibre route to the ISP POP (no site geometry — place the site and the ISP POP on the world map for a computed distance).`);}
  const drop=env==='home'?30:40,handoff=2,loop=20;
  notes.push(env==='home'?`${gpon?'ONT':'Provider NTE'} hand-off: 2 m cord to the router; 30 m aerial/buried drop from the street terminal.`:'Demarc: 2 m hand-off cord in the MDF; 40 m building-entrance conduit to the property line.');
- if(gpon)notes.push('GPON passive optical network: 1:32 splitter in the street cabinet (see the access budget).');
+ if(access==='gpon')notes.push('GPON passive optical network: 1:32 splitter in the street cabinet (see the access budget).');
+ else if(access==='dsl')notes.push('DSL: the provider loop is twisted-pair telephone copper from the street cabinet / exchange; rate falls with loop length.');
+ else if(access==='coax')notes.push('Cable broadband: amplified HFC coax plant (DOCSIS); rate is set by the provider tier and node sharing, not by distance.');
+ notes.push(`Only the ${handoff} m hand-off cord is our cable; the ${access==='gpon'||access==='fibre'?'fibre':access==='dsl'?'copper loop':'coax'} beyond the demarc is provider-owned.`);
  const parts:LengthSegment[]=[{part:'patch cord',m:handoff},{part:'drop',m:drop},{part:'outside plant',m:osp},{part:'service loop',m:loop}];
- const out=make('wan',parts,env,notes,{wan:{ospM:r1(osp),dropM:drop,gpon,geometric,...(pop?{popSite:pop.name}:{})}});
+ const out=make('wan',parts,env,notes,{wan:{ospM:r1(osp),dropM:drop,gpon:access==='gpon',geometric,access,handoffM:handoff,...(pop?{popSite:pop.name}:{})}});
  out.premisesM=handoff;
  return out;
 }

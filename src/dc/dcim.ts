@@ -7,7 +7,7 @@ import {deviceUnits,rackStandard,type Board,type Device} from '../board.ts';
 import {devicePower,powerProfile} from '../power.ts';
 import {fanBays,psuBays} from '../hardware.ts';
 import {CDUS,LIQUID,CHILLERS,COOLING_TYPES,COOLING_UNITS,DISTRIBUTION,ECONOMISERS,GENERATORS,RACK_PDUS,TOPOLOGIES,UPS_UNITS,type RackPdu} from './catalog.ts';
-import {allSlots,dcSite,pdusPerSide,readDc,rowRect,slotCooling,type DcHall,type DcModel,type PlacedSlot} from './model.ts';
+import {allSlots,dcSite,labelOf,pdusPerSide,readDc,rowRect,slotCooling,type DcHall,type DcModel,type PlacedSlot} from './model.ts';
 import type {Site} from '../board.ts';
 import {flowLpm,liquidFraction} from './liquid.ts';
 
@@ -72,7 +72,7 @@ export type OutletReading={id:string;type:'C13'|'C19';phase:string;feed:'A'|'B';
 export type RackReading={rackId:string;slotId:string;label:string;hallId:string;row:string;kW:number;feedKW:{A:number;B:number};phaseKW:{A:number[];B:number[]};phaseAmps:{A:number[];B:number[]};imbalancePct:{A:number;B:number};
  pdu:{model:string;kW:number;breakerKW:number;loadPct:{A:number;B:number}};outlets:OutletReading[];sensors:{bottom:number;mid:number;top:number};inletC:number;exhaustC:number;deltaT:number;
  cfmNeeded:number;cfmAvailable:number;rh:number;dewC:number;devices:DeviceReading[];risk:'ok'|'warn'|'A1'|'A2';
- liquid?:{cdu?:string;cduOk:boolean;liquidKW:number;flowLpm:number;designFlowLpm:number;supplyC:number;returnC:number;gpuC:number;leak:boolean;throttled:boolean;shutdown:boolean}};
+ liquid?:{cdu?:string;/** Racks moved off a failed CDU: the primary they came from. */failoverFrom?:string;cduOk:boolean;liquidKW:number;flowLpm:number;designFlowLpm:number;supplyC:number;returnC:number;gpuC:number;leak:boolean;throttled:boolean;shutdown:boolean}};
 export type CrahReading={id:string;hallId:string;ok:boolean;kW:number;loadPct:number;supplyC:number;returnC:number;cfm:number};
 export type HallReading={id:string;name:string;kW:number;coolingKW:number;capacityKW:number;usedPct:number;supplyC:number;returnC:number;leakage:number;rows:{name:string;kW:number;maxInletC:number}[];hotSpots:string[]};
 export type FeedReading={id:string;hallId:string;side:'A'|'B';capacityKW:number;kW:number;pct:number;lost:boolean;tripped:boolean;/** Load that tripped the breaker, %. */tripPct?:number};
@@ -232,26 +232,40 @@ export function dcimTelemetry(board:Board,site:Site|string,o:DcimOpts):Telemetry
  const leakRack=new Set(faults.filter(f=>f.kind==='leak'&&f.rackId).map(f=>(f as {rackId:string}).rackId)),leakCdu=new Set(faults.filter(f=>f.kind==='leak'&&f.cdu).map(f=>(f as {cdu:string}).cdu));
  const leakSince=(rk:string,cdu?:string)=>{const f=faults.find(x=>x.kind==='leak'&&((x.rackId&&x.rackId===rk)||(x.cdu&&x.cdu===cdu)));return f?since(f,t):0;};
  for(const h of m.halls)for(const c of h.cdus??[]){const spec=CDUS[c.model],pumps=spec?.pumps??2,pf=faults.filter(f=>f.kind==='cdu-pump-fail'&&f.id===c.id).reduce((a,f)=>a+((f as {pumps?:number}).pumps??1),0),ok=Math.max(0,pumps-pf);
-  const rs=rackOut.filter(r=>allSlots(m).find(p=>p.slot.id===r.slotId)?.slot.liquid?.cdu===c.id),load=rs.reduce((a,r)=>a+r.kW*liquidFraction('dlc'),0);
-  const supply=r1(30+fwsRise+Math.max(0,load/c.kW-1)*8);
-  cduOut.push({id:c.id,hallId:h.id,model:spec?`${spec.vendor} ${spec.model}`:c.model,pumpsOk:ok,pumps,loadKW:r1(load),loadPct:r0(load/c.kW*100),flowLpm:0,supplyC:supply,returnC:supply,leak:leakCdu.has(c.id)});}
+  cduOut.push({id:c.id,hallId:h.id,model:spec?`${spec.vendor} ${spec.model}`:c.model,pumpsOk:ok,pumps,loadKW:0,loadPct:0,flowLpm:0,supplyC:30,returnC:30,leak:leakCdu.has(c.id)});}
  const slotById=new Map(slots.map(p=>[p.slot.id,p]));
  const coolBySlot=new Map(work.map(w=>[w.p.slot.id,w.cool]));
+ // N+1 failover: racks on a failed CDU move to a working CDU (same row first, then same hall) with spare capacity.
+ const cduKW=new Map(m.halls.flatMap(h=>(h.cdus??[]).map(c=>[c.id,c.kW] as [string,number]))),cduRow=new Map(m.halls.flatMap(h=>(h.cdus??[]).map(c=>[c.id,c.row] as [string,string|undefined])));
+ const works=(c?:CduReading)=>Boolean(c&&c.pumpsOk>0&&!c.leak),serve=new Map<string,{cdu?:CduReading;failover?:string}>(),liq:{r:RackReading;kw:number;primary?:CduReading}[]=[];
+ for(const r of rackOut){const p=slotById.get(r.slotId)!,cl=coolBySlot.get(r.slotId)??'air',frac=liquidFraction(cl,p.slot.liquid?.rdhx);if(!frac||cl==='rdhx'||cl==='air')continue;liq.push({r,kw:r.kW*frac,primary:cduOut.find(c=>c.id===p.slot.liquid?.cdu)});}
+ for(const x of liq)if(works(x.primary)){x.primary!.loadKW+=x.kw;serve.set(x.r.slotId,{cdu:x.primary});}
+ const failoverS=20;
+ for(const x of liq)if(!serve.has(x.r.slotId)){const p=slotById.get(x.r.slotId)!,row=p.row.name;
+  const cands=cduOut.filter(c=>c.hallId===p.hall.id&&works(c)&&c!==x.primary).sort((a,b)=>(cduRow.get(a.id)===row?0:1)-(cduRow.get(b.id)===row?0:1)||(a.loadKW/(cduKW.get(a.id)??1))-(b.loadKW/(cduKW.get(b.id)??1)));
+  const to=cands.find(c=>c.loadKW+x.kw<=(cduKW.get(c.id)??0)+1e-6);
+  if(to){to.loadKW+=x.kw;serve.set(x.r.slotId,{cdu:to,failover:x.primary?.id});}else serve.set(x.r.slotId,{...(x.primary?{failover:x.primary.id}:{})});}
+ for(const c of cduOut){const cap=cduKW.get(c.id)??1;c.loadKW=r1(c.loadKW);c.loadPct=r0(c.loadKW/cap*100);c.supplyC=r1(30+fwsRise+Math.max(0,c.loadKW/cap-1)*8);c.returnC=c.supplyC;}
  for(const r of rackOut){const p=slotById.get(r.slotId)!,cl=coolBySlot.get(r.slotId)??'air',frac=liquidFraction(cl,p.slot.liquid?.rdhx);if(!frac||cl==='rdhx'||cl==='air')continue;
-  const cdu=cduOut.find(c=>c.id===p.slot.liquid?.cdu),liqKW=r.kW*frac,design=flowLpm(p.slot.kWDesign*frac);
-  const leak=leakRack.has(r.rackId)||Boolean(cdu?.leak),ratio=!cdu||leak||cdu.pumpsOk===0?0:1,flow=r1(design*ratio),supply=cdu?.supplyC??30;
-  const pumpF=faults.find(f=>f.kind==='cdu-pump-fail'&&f.id===cdu?.id),el=leak?leakSince(r.rackId,cdu?.id):pumpF?since(pumpF,t):Math.max(60,t);
+  const sv=serve.get(r.slotId)??{},cdu=sv.cdu,primary=cduOut.find(c=>c.id===p.slot.liquid?.cdu),liqKW=r.kW*frac,design=flowLpm(p.slot.kWDesign*frac);
+  const pumpF=faults.find(f=>f.kind==='cdu-pump-fail'&&f.id===(sv.failover??cdu?.id)),leakF=leakRack.has(r.rackId);
+  const sinceFail=leakF?leakSince(r.rackId,cdu?.id):pumpF?since(pumpF,t):sv.failover&&primary?.leak?leakSince(r.rackId,primary.id):Math.max(60,t);
+  const transferring=Boolean(sv.failover&&cdu&&sinceFail<failoverS);
+  const leak=leakF||Boolean(primary?.leak&&!cdu),ratio=!cdu||leakF||transferring?0:1,flow=r1(design*ratio),supply=cdu?.supplyC??30;
+  const el=transferring||!cdu||leakF?sinceFail:Math.max(60,t);
   const ret=r1(ratio>0?supply+liqKW/(LIQUID.tcsRho/1000*LIQUID.tcsCp*Math.max(1,flow)/60):supply+Math.min(55,liqKW*el/120));
   const gpu=r0(ret+12),shutdown=gpu>=LIQUID.gpuThrottleC+12||ret>LIQUID.coldPlateMaxReturnC+5,throttled=!shutdown&&gpu>=LIQUID.gpuThrottleC;
   if(shutdown||throttled){const k=shutdown?(1-frac)*.3:.7;r.kW=r2(r.kW*k);r.feedKW={A:r2(r.feedKW.A*k),B:r2(r.feedKW.B*k)};r.phaseKW={A:r.phaseKW.A.map(x=>r2(x*k)),B:r.phaseKW.B.map(x=>r2(x*k))};
    for(const d of r.devices){if(shutdown){d.online=false;d.shutdown=true;d.drawW=0;d.alarms.push(`Liquid cooling lost: GPU ${gpu} °C — emergency shutdown`);}else{d.throttled=true;d.drawW=r1(d.drawW*.7);d.alarms.push(`GPU ${gpu} °C ≥ ${LIQUID.gpuThrottleC} °C: power capped`);}}}
   if(cdu){cdu.flowLpm=r0(cdu.flowLpm+flow);cdu.returnC=Math.max(cdu.returnC,ret);}
-  r.liquid={...(cdu?{cdu:cdu.id}:{}),cduOk:Boolean(cdu&&cdu.pumpsOk>0&&!cdu.leak),liquidKW:r1(liqKW),flowLpm:flow,designFlowLpm:design,supplyC:supply,returnC:ret,gpuC:gpu,leak,throttled,shutdown};
+  r.liquid={...(cdu?{cdu:cdu.id}:{}),...(sv.failover&&cdu?{failoverFrom:sv.failover}:{}),cduOk:Boolean(cdu&&cdu.pumpsOk>0&&!cdu.leak),liquidKW:r1(liqKW),flowLpm:flow,designFlowLpm:design,supplyC:supply,returnC:ret,gpuC:gpu,leak,throttled,shutdown};
  }
- for(const c of cduOut){if(c.pumpsOk===0)alarm({id:`cdu-down-${c.id}`,severity:'critical',source:c.id,message:`CDU ${c.id}: no pumps running — TCS flow stopped, cold-plate return ${c.returnC} °C.`,action:'Start the standby CDU / cross-connect the loop; GPUs cap power within seconds and shut down within ~1 min.'});
-  else if(c.pumpsOk<c.pumps)alarm({id:`cdu-pump-${c.id}`,severity:'warn',source:c.id,message:`CDU ${c.id}: pump failed (${c.pumpsOk}/${c.pumps} running) — no pump redundancy.`,action:'Replace the pump; the remaining pump carries 100 % flow.'});
-  if(c.leak)alarm({id:`cdu-leak-${c.id}`,severity:'critical',source:c.id,message:`Leak detected at CDU ${c.id}: isolation valves closed, its racks have no liquid flow.`,action:'Dispatch with spill kit; switch racks to the spare CDU; inspect quick-disconnects.'});
-  if(c.loadPct>100)alarm({id:`cdu-over-${c.id}`,severity:'warn',source:c.id,message:`CDU ${c.id} at ${c.loadPct} % — TCS supply ${c.supplyC} °C.`,action:'Move racks to another CDU or add one.'});}
+ const L=(id:string)=>labelOf(m,id);
+ for(const c of cduOut){const moved=rackOut.filter(r=>r.liquid?.failoverFrom===c.id),stranded=liq.filter(x=>x.primary?.id===c.id&&!serve.get(x.r.slotId)?.cdu).map(x=>x.r.label),to=[...new Set(moved.map(r=>r.liquid!.cdu!))].map(L);
+  if(!works(c)&&(c.pumpsOk===0||c.leak))alarm({id:`cdu-down-${c.id}`,severity:stranded.length?'critical':'warn',source:L(c.id),message:`${L(c.id)} ${c.leak?'isolated (leak)':'down (no pumps)'}: ${moved.length} rack(s) failed over to ${to.join(', ')||'—'}${stranded.length?`; ${stranded.length} rack(s) have no spare CDU capacity (${stranded.slice(0,6).join(', ')})`:''}.`,action:stranded.length?'Shed GPU load or bring another CDU online; stranded racks throttle within seconds.':'Repair the CDU; the spare is now carrying the load (no redundancy left).'});
+  else if(c.pumpsOk<c.pumps)alarm({id:`cdu-pump-${c.id}`,severity:'warn',source:L(c.id),message:`${L(c.id)}: pump failed (${c.pumpsOk}/${c.pumps} running) — no pump redundancy.`,action:'Replace the pump; the remaining pump carries 100 % flow.'});
+  if(c.leak)alarm({id:`cdu-leak-${c.id}`,severity:'critical',source:L(c.id),message:`Leak detected at ${L(c.id)}: isolation valves closed.`,action:'Dispatch with spill kit; switch racks to the spare CDU; inspect quick-disconnects.'});
+  if(c.loadPct>100)alarm({id:`cdu-over-${c.id}`,severity:'warn',source:L(c.id),message:`${L(c.id)} at ${c.loadPct} % — TCS supply ${c.supplyC} °C.`,action:'Move racks to another CDU or add one.'});}
  for(const r of rackOut)if(r.liquid){const L=r.liquid;
   if(L.leak&&!cduOut.find(c=>c.id===L.cdu)?.leak)alarm({id:`leak-${r.slotId}`,severity:'critical',source:r.label,message:`Leak detected in rack ${r.label}: rack manifold isolated, GPU ${L.gpuC} °C.`,action:'Isolate power to the affected trays, clean up, replace the failed hose/QD.'});
   if(L.shutdown)alarm({id:`liq-shut-${r.slotId}`,severity:'critical',source:r.label,message:`${r.label}: liquid-cooled rack shut down (return ${L.returnC} °C).`,action:'Restore CDU flow before power-on.'});
@@ -283,15 +297,15 @@ export function dcimTelemetry(board:Board,site:Site|string,o:DcimOpts):Telemetry
   generator:{units:m.electrical.generator.count,running:genOn,loadKW:r1(genLoad),loadPct:r0(genFrac*100),fuelHours:r1(gen.tankL*genActive/(gen.burnLph*genActive*(.25+.75*Math.max(genFrac,.3))))},utility:!utilityDown};
  // ── alarms
  for(const f of faults){
-  if(f.kind==='crah-fail')alarm({id:`f-crah-${f.id}`,severity:'warn',source:f.id,message:`CRAH ${f.id} failed ${r0(since(f,t)/60)} min ago.`,action:'Dispatch HVAC; verify the standby unit started; check nearby rack inlets.'});
+  if(f.kind==='crah-fail')alarm({id:`f-crah-${f.id}`,severity:'warn',source:labelOf(m,f.id),message:`${labelOf(m,f.id)} failed ${r0(since(f,t)/60)} min ago.`,action:'Dispatch HVAC; verify the standby unit started; check nearby rack inlets.'});
   if(f.kind==='feed-loss')alarm({id:`f-feed-${f.side}`,severity:'critical',source:`Feed ${f.side}`,message:`Feed ${f.side} lost${f.hallId?` in ${f.hallId}`:''}: dual-corded load moved to feed ${f.side==='A'?'B':'A'}.`,action:'Check the upstream breaker/UPS output; keep load on the surviving side under 80 %.'});
   if(f.kind==='utility-loss')alarm({id:'f-utility',severity:'critical',source:'Utility',message:onBattery?`Utility lost: UPS on battery (${runtime} min at ${r0(upsFrac*100)} %), generators starting.`:`Utility lost: generators carrying ${r1(genLoad)} kW (${r0(genFrac*100)} %).`,action:onBattery?'Confirm generator start and ATS transfer.':'Monitor fuel; arrange refuel if outage > 12 h.'});
   if(f.kind==='psu-fail')alarm({id:`f-psu-${f.device}-${f.slot}`,severity:'warn',source:board.devices.find(d=>d.id===f.device)?.name??f.device,message:`PSU ${f.slot} failed: power redundancy lost.`,action:'Replace the PSU (hot-swap); confirm the other PSU is on the opposite feed.'});
   if(f.kind==='fan-fail')alarm({id:`f-fan-${f.device}`,severity:'warn',source:board.devices.find(d=>d.id===f.device)?.name??f.device,message:`Fan tray ${f.slot??1} failed: remaining fans at 100 %.`,action:'Replace the fan tray within the vendor window (often 2–5 min for hot-swap).'});
   if(f.kind==='blanking-removed')alarm({id:`f-blank-${f.rackId}`,severity:'info',source:rackOut.find(r=>r.rackId===f.rackId)?.label??f.rackId,message:'Blanking panels removed: exhaust recirculating to the inlet.',action:'Refit blanking panels in every empty U.'});
  }
- for(const fd of feeds){if(fd.tripped)alarm({id:`trip-${fd.id}`,severity:'critical',source:fd.id,message:`Breaker tripped: ${fd.id} reached ${tripPct.get(fd.id)??fd.pct} % after failover — racks on it lost both feeds.`,action:'Shed load and reclose; redesign so each side can carry 100 % (≤ 50 % normal load per side).'});
-  else if(fd.pct>=80&&!fd.lost)alarm({id:`feed80-${fd.id}`,severity:fd.pct>=100?'critical':'warn',source:fd.id,message:`${fd.id} at ${fd.pct} % (${fd.kW} kW of ${fd.capacityKW} kW).`,action:'Above 80 % continuous: move racks to another PDU.'});}
+ for(const fd of feeds){if(fd.tripped)alarm({id:`trip-${fd.id}`,severity:'critical',source:labelOf(m,fd.id),message:`Breaker tripped: ${labelOf(m,fd.id)} reached ${tripPct.get(fd.id)??fd.pct} % after failover — racks on it lost both feeds.`,action:'Shed load and reclose; redesign so each side can carry 100 % (≤ 50 % normal load per side).'});
+  else if(fd.pct>=80&&!fd.lost)alarm({id:`feed80-${fd.id}`,severity:fd.pct>=100?'critical':'warn',source:labelOf(m,fd.id),message:`${labelOf(m,fd.id)} at ${fd.pct} % (${fd.kW} kW of ${fd.capacityKW} kW).`,action:'Above 80 % continuous: move racks to another PDU.'});}
  const worst=(arr:RackReading[],pick:(r:RackReading)=>boolean)=>arr.filter(pick).map(r=>r.label);
  const a2=worst(rackOut,r=>r.risk==='A2'),a1=worst(rackOut,r=>r.risk==='A1'),rec=worst(rackOut,r=>r.risk==='warn');
  if(a2.length)alarm({id:'ashrae-a2',severity:'critical',source:a2.slice(0,6).join(', '),message:`${a2.length} rack(s) above ASHRAE A2 allowable (35 °C).`,action:'Equipment throttles/shuts down: restore cooling or shed load now.'});
@@ -321,7 +335,9 @@ export type PathHop={label:string;detail:string;loadPct:number;capacity:string;k
 /** Utility → transformer → switchgear → UPS → floor PDU/RPP → busway → rack PDU (phase, outlet) → PSU for one device, with each hop's loading. */
 export function powerPath(board:Board,site:Site|string,deviceId:string,tel:Telemetry):{feed:'A'|'B';hops:PathHop[]}[]{
  const s=typeof site==='string'?dcSite(board,site):site,m=readDc(s);if(!m)return [];
- const rack=tel.racks.find(r=>r.devices.some(d=>d.id===deviceId)),dev=rack?.devices.find(d=>d.id===deviceId);if(!rack||!dev)return [];
+ const byDev=tel.racks.find(r=>r.devices.some(d=>d.id===deviceId)),rack=byDev??tel.racks.find(r=>r.slotId===deviceId||(r.rackId&&r.rackId===deviceId));if(!rack)return [];
+ // planned / empty racks: the path ends at the rack PDUs with the design load split over the outlets in use
+ const dev=byDev?.devices.find(d=>d.id===deviceId)??{id:rack.slotId,psus:(['A','B'] as const).filter(sd=>rack.outlets.some(o=>o.feed===sd)).map((sd,i)=>{const os=rack.outlets.filter(o=>o.feed===sd),w=os.reduce((a,o)=>a+o.watts,0);return {slot:i+1,feed:sd,phase:[...new Set(os.map(o=>o.phase))].join('/'),outlet:`${os.length} outlets`,ok:w>0,outW:r1(w*.95),inW:r1(w),amps:r2(os.reduce((a,o)=>a+o.amps,0)),volts:os[0]?.amps?r0(w/os.reduce((a,o)=>a+o.amps,0)):0,pf:.99,eff:.95,loadPct:rack.pdu.loadPct[sd],ratingW:0};})};
  const slot=allSlots(m).find(p=>p.slot.id===rack.slotId)!,f=tel.facility,ups=UPS_UNITS.find(u=>u.key===m.electrical.ups.model)??UPS_UNITS[0];
  return (['A','B'] as const).filter(side=>dev.psus.some(p=>p.feed===side)).map(side=>{
   const feedId=side==='A'?slot.slot.powerFeedA:slot.slot.powerFeedB,fd=tel.feeds.find(x=>x.id===feedId),bus=slot.hall.busways.find(b=>b.id.includes(`-bus-${slot.row.name}-`)),psus=dev.psus.filter(p=>p.feed===side);
@@ -331,10 +347,10 @@ export function powerPath(board:Board,site:Site|string,deviceId:string,tel:Telem
    {kind:'transformer',label:`Transformer ${side}`,detail:'MV → 480 V',loadPct:r0(f.facilityKW/(TOPOLOGIES[m.electrical.topology].multiplier)/xfmrKVA/.9*100),capacity:`${xfmrKVA} kVA`},
    {kind:'switchgear',label:`Switchgear ${side}`,detail:m.electrical.switchgear,loadPct:r0(sideKW/(4000*480*Math.sqrt(3)*.8/1000)*100),capacity:'4000 A'},
    {kind:'ups',label:`UPS ${side}`,detail:`${ups.vendor} ${ups.model}${f.ups.onBattery?' · ON BATTERY':''}`,loadPct:f.ups.loadPct,capacity:`${ups.kW} kW × ${Math.max(1,Math.floor(m.electrical.ups.count/(TOPOLOGIES[m.electrical.topology].multiplier)))}`},
-   {kind:'pdu',label:feedId??'—',detail:fd?.tripped?'BREAKER TRIPPED':fd?.lost?'FEED LOST':'Floor PDU',loadPct:fd?.pct??0,capacity:`${fd?.capacityKW??0} kW`},
-   ...(bus&&side==='A'?[{kind:'busway' as const,label:bus.id,detail:`Tap-off ${slot.slot.position+1} of ${bus.tapOffs}`,loadPct:r0(rack.feedKW.A/(575*.8)*100),capacity:'800 A'}]:[]),
+   {kind:'pdu',label:feedId?labelOf(m,feedId):'—',detail:fd?.tripped?'BREAKER TRIPPED':fd?.lost?'FEED LOST':'Floor PDU',loadPct:fd?.pct??0,capacity:`${fd?.capacityKW??0} kW`},
+   ...(bus&&side==='A'?[{kind:'busway' as const,label:labelOf(m,bus.id),detail:`Tap-off ${slot.slot.position+1} of ${bus.tapOffs}`,loadPct:r0(rack.feedKW.A/(575*.8)*100),capacity:'800 A'}]:[]),
    {kind:'rpdu',label:`Rack PDU ${side} · ${rack.label}`,detail:`${rack.pdu.model} · ${psus.map(p=>`${p.outlet} (${p.phase})`).join(', ')}`,loadPct:rack.pdu.loadPct[side],capacity:`${rack.pdu.kW} kW cont. / ${rack.pdu.breakerKW} kW breaker`},
-   ...psus.map(p=>({kind:'psu' as const,label:`PSU ${p.slot}`,detail:p.ok?`${p.outW} W out · ${p.inW} W in · ${p.amps} A @ ${p.volts} V · PF ${p.pf} · η ${Math.round(p.eff*100)} %`:'FAILED / no input',loadPct:p.loadPct,capacity:p.ratingW?`${p.ratingW} W`:'busbar'})),
+   ...psus.map(p=>({kind:'psu' as const,label:byDev?`PSU ${p.slot}`:`Design load (feed ${p.feed})`,detail:p.ok?`${p.outW} W out · ${p.inW} W in · ${p.amps} A @ ${p.volts} V · PF ${p.pf} · η ${Math.round(p.eff*100)} %`:'FAILED / no input',loadPct:p.loadPct,capacity:p.ratingW?`${p.ratingW} W`:'busbar'})),
   ];
   return {feed:side,hops};
  });

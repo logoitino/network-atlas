@@ -88,16 +88,16 @@ export function pickModel(kind:Kind,re:RegExp,fallback:M):M{
 const natAcl=(net:string,len:number):Acl=>({type:'standard',rules:[{seq:10,action:'permit',src:net,srcWild:wildcard(len)}]});
 
 /** ISP router standing in for the internet: Loopback0 8.8.8.8 is the test destination. */
-function isp(k:Kit,x:number):string{
+export function isp(k:Kit,x:number):string{
  return k.add('router','ISP / Internet',x,60,{modelKey:'c8300-2n2s-4t2x',net:{loopbacks:{'0':{ip:'8.8.8.8',mask:'255.255.255.255',description:'Internet test host'}},ifaces:{}}});
 }
 /** Internet circuit: a /30 from the ISP. Above 1 Gb/s the handoff is single-mode fibre (10G SFP+ LR), else copper from the ONT. Returns the firewall's WAN port. */
-function wan(k:Kit,ispId:string,fw:string,n:number,mbps=1000):string{
+export function wan(k:Kit,ispId:string,fw:string,n:number,mbps=1000,users?:number):string{
  const base=4*n;let l:{pa:string;pz:string;type:CableType};
  try{l=mbps>1000?k.link(ispId,fw,['os2-lc-lc'],{conA:['SFP+'],conZ:['SFP+']}):k.link(ispId,fw,['cat6-ethernet'],{pa:`Cu${n+1}`,pz:'Cu1'});}
  catch{l=k.link(ispId,fw,['cat6-ethernet'],{conA:['RJ45'],conZ:['RJ45']});}
  k.iface(ispId,l.pa).ip=`203.0.113.${base+1}`;k.iface(ispId,l.pa).mask=WAN30;
- Object.assign(k.iface(fw,l.pz),{ip:`203.0.113.${base+2}`,mask:WAN30,nat:'outside',description:`WAN to ISP (${mbps>=1000?`${mbps/1000} Gb/s`:`${mbps} Mb/s`} circuit)`});
+ Object.assign(k.iface(fw,l.pz),{ip:`203.0.113.${base+2}`,mask:WAN30,nat:'outside',description:`WAN to ISP (${mbps>=1000?`${mbps/1000} Gb/s`:`${mbps} Mb/s`} circuit${users?`, ${users} users`:''})`});
  const net=k.net(fw);net.routes=[...(net.routes??[]),{prefix:'0.0.0.0',mask:'0.0.0.0',nextHop:`203.0.113.${base+1}`}];
  k.run('Firewall WAN','ISP handoff',l.type,l.type==='os2-lc-lc'?`${mbps/1000} Gb/s internet circuit on single-mode fibre (10G LR) from the ISP; the firewall NATs every inside subnet to this public address.`:'Copper handoff from the ISP modem/ONT; the firewall NATs every inside subnet to this one public address.');
  return l.pz;
@@ -114,6 +114,7 @@ function endpoints(k:Kit,dr:Draft,sw:string,list:Ep[],x0:number,y:number):string
   // horizontal cabling (TIA-568, ≤ 90 m from the IDF) and riser lengths come from the shared floor-plan model (src/path/lengths.ts)
   const l=e.kind==='server'?k.link(id,sw,(['cat6-ethernet'] as CableType[]).concat(FIBER_UP),{conA:['RJ45','SFP28'],conZ:['RJ45','SFP28','SFP+','SFP56']}):k.link(id,sw,[type],{conA:['RJ45'],conZ:['RJ45'],...(powered&&poeBudget(k.d(sw))?{filterZ:(d:Device,p:string)=>poePort(d,p)}:{})});
   if(e.trunk)k.trunk(sw,l.pz,e.trunk,e.vlan);else k.access(sw,l.pz,e.vlan);
+  if(e.kind==='server'||e.kind==='ap')k.iface(sw,l.pz).description=`${e.kind==='ap'?'AP':'server'} ${e.name}`;
   if(e.kind!=='server'&&!e.staticIp)dr.dhcp.push(id);
   ids.push(id);
  });
@@ -130,7 +131,7 @@ export function planHome(req:PlanRequest):Draft{
  const fallbackGw:M=req.budget==='high'?m.fw:{kind:'firewall',modelKey:'fortigate-100f',label:'Fortinet FortiGate 100F'};
  const gwM=pickModel('router',/wi-?fi\s*\d?.*router|home|consumer|gateway|archer|nighthawk|eero|unifi.*(dream|gateway)|meraki\s*z/i,pickModel('firewall',/home|consumer|wi-?fi|meraki\s*mx6|fortigate\s*(40|60)/i,fallbackGw));
  const gw=k.add(gwM.kind,'Wi-Fi router',1100,220,{...mk(gwM)});
- wan(k,net,gw,0,req.internetMbps??500);
+ wan(k,net,gw,0,req.internetMbps??500,req.users);
  const lan=subnet('192.168.1.0',24),gst=subnet('192.168.30.0',24);
  Object.assign(k.iface(gw,'Cu2'),{ip:lan.gw,mask:lan.mask,nat:'inside',description:'Home LAN'});
  const g=k.net(gw);
@@ -196,7 +197,7 @@ export function planSmall(req:PlanRequest):Draft{
  const vl=vlanSet(req,10,req.users,req.servers),V=(id:number)=>vl.find(v=>v.id===id);
  const rack=k.rack('Comms cabinet',{units:24});
  const net=isp(k,1100),fw=k.add(m.fw.kind,m.fw.kind==='router'?'GW-1':'FW-1',1100,190,{...mk(m.fw),rack});
- const wanPort=wan(k,net,fw,0,req.internetMbps??500);
+ const wanPort=wan(k,net,fw,0,req.internetMbps??500,req.users);
  // Router-on-a-stick on the LAN port: one 802.1Q subinterface per VLAN.
  const lanPort='Cu2';
  const f=k.net(fw),parent=k.iface(fw,lanPort);parent.nat='inside';parent.description='LAN trunk (router-on-a-stick)';parent.sub={};
@@ -332,6 +333,7 @@ function block(k:Kit,dr:Draft,req:PlanRequest,o:{name:string;gwModel:M;rack:stri
   ups.forEach((g,j)=>{
    // riser: access switch → IDF fibre enclosure → backbone fibre → MDF/distribution enclosure → gateway switch
    const l=idfRack===o.rack?k.link(sw,g,FIBER_UP,{conA:FIBER_CONN,conZ:FIBER_CONN}):k.linkVia(sw,g,FIBER_UP,{conA:FIBER_CONN,conZ:FIBER_CONN,near:{rack:idfRack,name:`${o.ep??''}IDF-${floor}-FO`},far:{rack:o.rack,name:`${o.mdfName??o.name}-FO`},riserM:(o.riser??(f=>12+4*f))(floor)});k.trunk(sw,l.pa,all);k.trunk(g,l.pz,all);
+   k.iface(sw,l.pa).description=`uplink to ${k.d(g).name}`;k.iface(g,l.pz).description=`downlink to ${k.d(sw).name} (${k.b.racks.find(x=>x.id===k.d(sw).rack)?.name??'IDF'})`;
    if(o.pairs===1&&ups.length===2){k.iface(sw,l.pa).channelGroup={id:1,mode:'active'};k.iface(g,l.pz).channelGroup={id:10+i,mode:'active'};}
    if(i===0&&j===0)k.run('Access switches (IDF)',o.pairs===2?`${o.name}-1 and ${o.name}-2`:`${o.name}-1`,l.type,'Fibre riser: 2 m LC patch cord to the IDF fibre enclosure, the backbone fibre up/down the riser, then a patch cord at the MDF/distribution enclosure. '+(o.pairs===2?'Each access switch has one 10G uplink to each gateway switch; STP (root on -1) blocks the second for loop-free L2 and unblocks it in seconds if the first fails.':ups.length===2?'Two 10G uplinks bundled with LACP.':'Single 10G uplink — no redundancy.'),'10G SR SFP+ ↔ SFP28');
   });
@@ -361,7 +363,7 @@ function firewalls(k:Kit,dr:Draft,req:PlanRequest,ids:{rack:string;cores:string[
  const m=campusModels(req),net=isp(k,ids.x),fws:string[]=[];
  for(let f=0;f<ids.n;f++){
   const fw=k.add('firewall',`FW-${f+1}`,ids.x+(ids.n===1?0:f===0?-180:180),180,{...mk(m.fw),rack:ids.rack});fws.push(fw);
-  const wp=wan(k,net,fw,f,req.internetMbps??1000);
+  const wp=wan(k,net,fw,f,req.internetMbps??1000,req.users);
   const n=k.net(fw);n.acls={NAT:natAcl('10.0.0.0',8)};n.nat={overload:{acl:'NAT',iface:wp}};
   // FortiOS / PAN-OS firewalls use static routes back to the cores (the usual design: dynamic routing stays inside);
   // IOS-engine firewalls (FTD diagnostic CLI) run OSPF with the cores.
@@ -421,7 +423,8 @@ export function planCampus(req:PlanRequest,enterprise:boolean):Draft{
  const sites=Math.max(1,Math.min(20,req.sites??1)),branchN=sites-1;
  const hqUsers=branchN?Math.max(Math.round(req.users*0.5),req.users-Math.round(req.users*0.08)*branchN):req.users;
  const d=demand(req,hqUsers),cap=m.accessPorts,per=Math.floor(cap*0.8),nAccess=Math.max(1,ceil(d.ports/per));
- const pairs=req.redundancy==='none'?1:2,fwN=req.redundancy==='high'?2:1;
+ // redundant edge = two firewalls, each with its own ISP circuit (any redundancy above 'none')
+ const pairs=req.redundancy==='none'?1:2,fwN=req.redundancy==='none'?1:2;
  const mdf=k.rack('MDF',{units:42}),width=branchN?1700:2120;
  const x0=80,x1=x0+width;
  const ex:string[]=[],probes=dr.probes;

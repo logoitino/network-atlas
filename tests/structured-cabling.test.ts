@@ -74,3 +74,19 @@ test('GB300 NVL72 pod: 144 GPUs, 2 NVLink domains, lossless RoCE fabric → cros
  const r=rt.aiJob(b,{gpus:144,pattern:'ring',sizeMB:1024});assert.ok(r.ok,r.reason);assert.equal(r.domains.length,2);assert.equal(r.bottleneck.kind,'fabric',r.bottleneck.detail);
  assert.ok(r.lossless,r.notes.join(' '));assert.equal(r.drops,0);
 });
+
+test('GB300 labs survive save → reload (names and labels within parse limits)', async ()=>{
+ const {gb300Nvl72Preset,gb300Nvl72PodPreset}=await import('../src/presets.ts');const {parseBoard,serializeBoard}=await import('../src/board.ts');
+ for(const mk of [gb300Nvl72Preset,gb300Nvl72PodPreset]){const b=mk(),r=parseBoard(serializeBoard(b));assert.equal(r.devices.length,b.devices.length);assert.equal(r.cables.length,b.cables.length);assert.ok(r.cables.every(c=>c.label));}
+});
+
+test('QA: busbar trays check "Busbar connected"; shelves report their share of output and efficiency; airflow options follow Cisco part numbers', async ()=>{
+ const {gb300Nvl72Preset}=await import('../src/presets.ts');const {devicePower,shelfLoad}=await import('../src/power.ts');const {deviceChecklist}=await import('../src/liveGuide.ts');const {airflowOptions}=await import('../src/psuSpec.ts');
+ const b=gb300Nvl72Preset(),tray=b.devices.find(d=>d.modelKey==='gb300-compute-tray')!,shelf=b.devices.find(d=>d.modelKey==='gb300-power-shelf')!;
+ const items=deviceChecklist(b,tray).map(i=>i.label);assert.ok(items.includes('Busbar connected'));assert.ok(!items.includes('Redundant power'));
+ const s=shelfLoad(b,shelf)!;assert.equal(s.shelves,8);assert.ok(s.outputW>12000&&s.outputW<18000,String(s.outputW));assert.ok(s.efficiencyPct>94&&s.efficiencyPct<98);assert.ok(s.inputW>s.outputW);
+ const p=devicePower(shelf,{board:b});assert.equal(p.shelf?.outputW,s.outputW);assert.equal(p.actualW,s.lossW);
+ const nx={...make('switch',0),reference:'nexus-93180yc-fx3'} as Device;assert.deepEqual(airflowOptions(nx,'fan').map(o=>o.pid),['NXA-FAN-30CFM-B','NXA-FAN-30CFM-F']);
+ assert.deepEqual(airflowOptions(nx,'psu').map(o=>o.pid),['NXA-PAC-650W-PI','NXA-PAC-650W-PE']);
+ assert.equal(airflowOptions({...nx,airflow:'back-to-front'} as Device,'psu')[0].pid,'NXA-PAC-650W-PE','reversed mounting prefers port-side exhaust');
+});

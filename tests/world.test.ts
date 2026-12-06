@@ -98,7 +98,7 @@ test('every site public WAN address is reachable from every other site (POP rout
  let b:Board=blank();const ids:string[]=[];
  for(const [tier,kind] of [['home','home'],['small-business','small-business'],['enterprise','enterprise'],['data-center','datacenter']] as const){const r=importAsSiteDetailed(b,planNetwork(defaultRequest(tier)).board,kind);b=r.board;ids.push(r.site.id);}
  assert.ok(b.devices.some(d=>d.name.startsWith('ISP POP aggregation')),'copper handoff went through an aggregation switch');
- const dc=ids[3];assert.ok(devicesIn(b,dc).some(d=>/edge router/.test(d.name)),'DC got an edge router');assert.equal(siteSummary(b,b.sites!.find(s=>s.id===dc)!).wanLinks,1,'DC has a WAN uplink');
+ const dc=ids[3];assert.ok(devicesIn(b,dc).some(d=>/edge router|EDGE-RTR|border/i.test(d.name)),'DC has an internet edge (its own or one added on import)');assert.equal(siteSummary(b,b.sites!.find(s=>s.id===dc)!).wanLinks,1,'DC has a WAN uplink');
  b=leaseAll(b,b.devices.filter(d=>d.net?.host?.mode==='dhcp').map(d=>d.id)).board;
  const pub=Object.fromEntries(ids.map(id=>[id,publicIp(b,id)]));for(const [id,ip] of Object.entries(pub))assert.ok(ip,`${id} has a public address`);
  const pop=b.devices.find(d=>d.name==='ISP POP core')!;
@@ -222,4 +222,14 @@ test('infra horizontal runs for real cables use the shared cable-length model; s
  assert.ok(siteWarnings(withDev,home.id).some(w=>/No WAN uplink/.test(w)),'a site with devices but no WAN is reported');
  const long={...s,w:s.w*4,zones:s.zones!.map(z=>({...z,x:z.x*4,w:z.w*4}))};
  assert.ok(siteWarnings({...b,sites:[long]},s.id).some(w=>/90 m/.test(w)),'over-length runs reach the health detail');
+});
+test('planner designs never report > 90 m generated runs; enterprise branches become their own branch sites',()=>{
+ for(const [t,k] of [['commercial','commercial'],['enterprise','enterprise'],['small-business','small-business']] as const){
+  const b=importAsSite(blank(),planNetwork(defaultRequest(t)).board,k),s=b.sites!.find(x=>x.kind===k)!,inf=siteInfra(b,s);
+  for(const r of inf.runs.filter(r=>r.kind==='horizontal'&&!r.cable))assert.ok(r.ok&&r.m<=90,`${k}: generated run ${r.m} m`);
+  for(const r of inf.runs.filter(r=>r.cable)){const c=b.cables.find(x=>x.id===r.cable)!;assert.equal(r.ok,cableLength(b,c).premisesM<=90,'real cables agree with the Lengths table');}
+  if(k==='enterprise'){assert.ok(!devicesIn(b,s.id).some(d=>/\bBR\d+-/.test(d.name)),'no branch gear inside HQ');
+   const br=b.sites!.filter(x=>x.kind==='branch');assert.equal(br.length,2,'two branch sites');for(const x of br){const ds=devicesIn(b,x.id);assert.ok(ds.length>=3&&ds.every(d=>/\bBR\d+-/.test(d.name)&&d.zone),`${x.name} holds its own gear`);}
+   assert.ok(interSiteCables(b).some(c=>br.some(x=>x.id===c.from||x.id===c.to)),'branches link over the WAN');}
+ }
 });

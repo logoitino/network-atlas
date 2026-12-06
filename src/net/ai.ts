@@ -7,12 +7,13 @@ import type {Board,Device} from '../board.ts';
 import {ports} from '../board.ts';
 import {portMaxRate} from '../portTelemetry.ts';
 import {physicalPortForSlot} from '../physicalPorts.ts';
-import {buildCtx,ifName} from './topology.ts';
+import {buildCtx,ifName,ecmpRoutes} from './topology.ts';
+import {cliPortName} from '../cli/common.ts';
 import {simulateTraffic,type Flow,type TrafficResult} from './traffic.ts';
 
-export type AiJobOpts={gpus:number|string[];pattern?:'ring'|'tree';sizeMB:number;/** priority the RoCE traffic class uses (default 3) */prio?:number};
+export type AiJobOpts={/** GPU count or host ids; default: every GPU host's GPUs */gpus?:number|string[];pattern?:'ring'|'tree';sizeMB:number;/** priority the RoCE traffic class uses (default 3) */prio?:number};
 export type AiJobResult={ok:boolean;reason?:string;jctMs:number;bottleneck:{kind:'nvlink'|'nic'|'fabric'|'none';cable?:string;device?:string;util?:number;detail:string};
- pfcPauses:number;ecnMarks:number;drops:number;lossless:boolean;gpus:number;hosts:string[];domains:string[][];fabricLoadMbps:number;steps:{name:string;ms:number}[];notes:string[]};
+ pfcPauses:number;ecnMarks:number;drops:number;lossless:boolean;gpus:number;/** GPUs available on the board */maxGpus:number;/** worst offered load ÷ capacity on any fabric link (util is capped at 1) */offeredX:number;/** flows that could not be routed, summarised */unrouted:string[];hosts:string[];domains:string[][];fabricLoadMbps:number;steps:{name:string;ms:number}[];notes:string[]};
 
 const NVLINK_GBPS_PER_GPU=900*8; // NVLink 5: 900 GB/s per direction per GPU
 /** Frontend / storage / DPU ports (BlueField-3, BF3, DPU, "frontend", "storage") never carry the collective. */
@@ -40,38 +41,57 @@ const ifNameHost=(d:Device,p:string)=>ifName(d,p);
 export function aiJob(b:Board,o:AiJobOpts):AiJobResult{
  const prio=o.prio??3,pattern=o.pattern??'ring',notes:string[]=[];
  const all=b.devices.filter(isGpuHost).sort((x,y)=>x.name<y.name?-1:1);
- let hosts:Device[];if(Array.isArray(o.gpus))hosts=o.gpus.map(id=>b.devices.find(d=>d.id===id)!).filter(Boolean);else{hosts=[];let n=0;for(const h of all){if(n>=o.gpus)break;hosts.push(h);n+=gpusPerHost(h);}}
- const fail=(reason:string):AiJobResult=>({ok:false,reason,jctMs:Infinity,bottleneck:{kind:'none',detail:reason},pfcPauses:0,ecnMarks:0,drops:0,lossless:false,gpus:0,hosts:hosts.map(h=>h.id),domains:[],fabricLoadMbps:0,steps:[],notes});
+ const maxGpus=all.reduce((t,h)=>t+gpusPerHost(h),0);const want=o.gpus??maxGpus;
+ let hosts:Device[];if(Array.isArray(want))hosts=want.map(id=>b.devices.find(d=>d.id===id)!).filter(Boolean);else{hosts=[];let n=0;for(const h of all){if(n>=want)break;hosts.push(h);n+=gpusPerHost(h);}}
+ const fail=(reason:string,unrouted:string[]=[]):AiJobResult=>{const gp=hosts.reduce((t,h)=>t+gpusPerHost(h),0),dd=hosts.length?domainsOf(b,hosts):[];return {ok:false,reason,jctMs:Infinity,bottleneck:{kind:'none',detail:reason},pfcPauses:0,ecnMarks:0,drops:0,lossless:false,gpus:typeof want==='number'?Math.min(want,gp):gp,maxGpus,offeredX:0,unrouted,hosts:hosts.map(h=>h.id),domains:dd.map(x=>x.map(h=>h.id)),fabricLoadMbps:0,steps:[],notes};};
  if(!hosts.length)return fail('no GPU hosts on the board (servers with 400/800G NICs or GB200/GB300/HGX trays)');
- const G=Math.min(typeof o.gpus==='number'?o.gpus:Infinity,hosts.reduce((t,h)=>t+gpusPerHost(h),0)),S=o.sizeMB*8; // megabits
+ const G=Math.min(typeof want==='number'?want:Infinity,hosts.reduce((t,h)=>t+gpusPerHost(h),0)),S=o.sizeMB*8; // megabits
  const doms=domainsOf(b,hosts),K=doms.length,gpd=G/K,steps:AiJobResult['steps']=[];
  // 1) intra-domain over NVLink: reduce-scatter + all-gather of the domain's share
  const nvMs=gpd>1?(2*(gpd-1)/gpd)*S/(NVLINK_GBPS_PER_GPU*1000)*1000:0;steps.push({name:`NVLink ${pattern} inside ${K===1?'the domain':`${K} domains`} (${Math.round(gpd)} GPUs each)`,ms:r3(nvMs)});
  if(K===1){notes.push('All GPUs share one NVLink domain: the collective never touches the Ethernet fabric.');
-  return {ok:true,jctMs:r3(nvMs),bottleneck:{kind:'nvlink',detail:`NVLink ${NVLINK_GBPS_PER_GPU/8} GB/s per GPU`},pfcPauses:0,ecnMarks:0,drops:0,lossless:true,gpus:G,hosts:hosts.map(h=>h.id),domains:doms.map(d=>d.map(h=>h.id)),fabricLoadMbps:0,steps,notes};}
+  return {ok:true,jctMs:r3(nvMs),bottleneck:{kind:'nvlink',detail:`NVLink ${NVLINK_GBPS_PER_GPU/8} GB/s per GPU`},pfcPauses:0,ecnMarks:0,drops:0,lossless:true,gpus:G,maxGpus,offeredX:0,unrouted:[],hosts:hosts.map(h=>h.id),domains:doms.map(d=>d.map(h=>h.id)),fabricLoadMbps:0,steps,notes};}
  // 2) inter-domain over the RoCE fabric: rail-matched host pairs between domains
  const c=buildCtx(b);const upNic=(h:Device)=>nicPorts(h).filter(p=>c.peer.get(h.id+'|'+p)?.link.up);
- for(const h of hosts)if(!upNic(h).length)return fail(`${h.name} has no working fabric NIC link`);
+ {const dead=hosts.filter(h=>!upNic(h).length);if(dead.length)return fail(`${dead.map(h=>h.name).slice(0,3).join(', ')}${dead.length>3?` and ${dead.length-3} more`:''} ${dead.length>1?'have':'has'} no working fabric NIC link`);}
  const nicMbps=(h:Device)=>upNic(h).reduce((t,p)=>t+(c.peer.get(h.id+'|'+p)!.link.speed),0);
  // rail-optimised: every host pair exchanges one flow per rail (NIC); rail r leaves on NIC r, so host links are never the
  // shared resource — the fabric is. Paths (ECMP-hashed per rail) come from the traffic engine; rates are then shared per link.
  const rails=(h:Device)=>upNic(h).map(p=>({p,mbps:c.peer.get(h.id+'|'+p)!.link.speed}));
- const pairsFor=(shift:number)=>{const f:{flow:Flow;host:Device;rail:number;mbps:number}[]=[];doms.forEach((d,i)=>{const nx=doms[(i+shift)%K];d.forEach((h,j)=>{const peer=nx[j%nx.length];if(peer.id===h.id)return;rails(h).forEach((r,ri)=>f.push({flow:{id:`${h.id}>${peer.id}#${ri}`,src:h.id,dst:peer.id,proto:'udp',dport:4791,rateMbps:1,label:'RoCEv2'},host:h,rail:ri,mbps:r.mbps}));});});return f;};
+ const pairsFor=(shift:number)=>{const f:{flow:Flow;host:Device;rail:number;mbps:number}[]=[];doms.forEach((d,i)=>{const nx=doms[(i+shift)%K];d.forEach((h,j)=>{const peer=nx[j%nx.length];if(peer.id===h.id)return;rails(h).forEach((r,ri)=>f.push({flow:{id:`${h.name}>${peer.name}#${ri}` /* names, not generated ids: ECMP hashing is identical every time the pod is built */,src:h.id,dst:peer.id,proto:'udp',dport:4791,rateMbps:1,label:'RoCEv2'},host:h,rail:ri,mbps:r.mbps}));});});return f;};
  const plans=pattern==='ring'?[{name:`ring all-reduce across ${K} domains`,f:pairsFor(1),dataMb:2*(K-1)/K*S/Math.max(1,doms[0].length)}]
   :Array.from({length:Math.max(1,Math.ceil(Math.log2(K)))},(_,k)=>({name:`tree step ${k+1} (distance ${2**k})`,f:pairsFor(2**k),dataMb:2*S/Math.max(1,doms[0].length)/Math.max(1,Math.ceil(Math.log2(K)))}));
  let pauses=0,marks=0,drops=0,lossless=true,fabricLoad=0,total=nvMs;let worst:{util:number;cable?:string;detail:string;kind:'nic'|'fabric'}={util:0,detail:'host NIC line rate',kind:'nic'};
  const hostIds=new Set(hosts.map(h=>h.id));
- for(const st of plans){const tr=simulateTraffic(b,st.f.map(x=>x.flow));const bad=tr.flows.find(f=>!f.ok);if(bad)return fail(`flow ${bad.id} cannot cross the fabric: ${bad.reason}`);
+ const unrouted:string[]=[];let offeredX=0;
+ for(const st0 of plans){const tr0=simulateTraffic(b,st0.f.map(x=>x.flow));
+  // a rail whose flow cannot be routed is left out (the collective rehashes onto the remaining rails); summarise per host pair
+  const badIdx=new Set(tr0.flows.map((f,i)=>f.ok?-1:i).filter(i=>i>=0));
+  if(badIdx.size){const by=new Map<string,{n:number;why:string}>();for(const i of badIdx){const x=st0.f[i],peer=b.devices.find(d=>d.id===x.flow.dst)!,k=`${x.host.name} → ${peer.name}`;const e=by.get(k)??{n:0,why:String(tr0.flows[i].reason??'unroutable').replace(/flow \S+ /,'')};e.n++;by.set(k,e);}
+   for(const [k,e] of by)unrouted.push(`${k}: ${e.n} rail${e.n>1?'s':''} unroutable (${e.why})`);}
+  const st={...st0,f:st0.f.filter((_,i)=>!badIdx.has(i))};
+  const lost=hosts.filter(h=>st0.f.some(x=>x.host.id===h.id)&&!st.f.some(x=>x.host.id===h.id));
+  if(lost.length)return fail(`${lost.map(h=>h.name).slice(0,3).join(', ')}${lost.length>3?` and ${lost.length-3} more`:''} cannot reach ${lost.length>1?'their':'its'} ring peer on any rail — ${unrouted[0]??'no route'}`,unrouted);
+  const tr={...tr0,flows:tr0.flows.filter((_,i)=>!badIdx.has(i))};
   // fabric hops of each flow (host links excluded: rail r leaves and arrives on NIC r)
   const hostCable=(cab:string)=>{const cb=b.cables.find(x=>x.id===cab);return !!cb&&(hostIds.has(cb.a.device)||hostIds.has(cb.b.device));};
   const hopsOf=tr.flows.map(f=>f.path.filter(h=>h.cable&&!hostIds.has(h.device)&&!hostCable(h.cable)).map(h=>({key:h.cable+'|'+h.device,cable:h.cable!,from:h.device})));
   const offered=new Map<string,number>(),users=new Map<string,number[]>();
   hopsOf.forEach((hs,fi)=>hs.forEach(h=>{offered.set(h.key,(offered.get(h.key)??0)+st.f[fi].mbps);(users.get(h.key)??users.set(h.key,[]).get(h.key)!).push(fi);}));
   const cap=(cab:string)=>{const l=c.links.find(x=>x.cables.includes(cab)||x.members?.some(m=>m.cable===cab));return Math.max(1,(l?.speed??1)*(l?.eff??1));};
+  // adaptive routing (Spectrum-X / DLB-style): on a routed hop, traffic spreads over the whole equal-cost group toward its
+  // destination, so a member's load is the group's offered load ÷ the group's capacity (a failed member shrinks the group)
+  const groupOf=new Map<string,string>();const gOff=new Map<string,number>(),gCap=new Map<string,number>();
+  hopsOf.forEach((hs,fi)=>{const dstIp=c.ifs.get(st.f[fi].flow.dst)?.find(i=>i.ip)?.ip;hs.forEach(h=>{const dev=b.devices.find(d=>d.id===h.from)!;let key=h.key;
+    if(dstIp&&dev.kind==='switch'){const rs=ecmpRoutes(c,dev,dstIp);if(rs.length>1){const cabs=rs.map(r=>{const i=(c.ifs.get(dev.id)??[]).find(x=>x.name===r.iface);return i?.port?c.peer.get(dev.id+'|'+i.port)?.link:undefined;}).filter((l):l is NonNullable<typeof l>=>!!l&&l.up).map(l=>l.cables[0]).sort();
+     if(cabs.includes(h.cable)){key='G|'+h.from+'|'+cabs.join(',');if(!gCap.has(key))gCap.set(key,cabs.reduce((t,cb)=>t+cap(cb),0));}}}
+    groupOf.set(h.key+'#'+fi,key);gOff.set(key,(gOff.get(key)??0)+st.f[fi].mbps);});});
   const util=new Map<string,number>();for(const [k,off] of offered)util.set(k,off/cap(k.split('|')[0]));
+  const flowUtil=(fi:number,hk:string)=>{const g=groupOf.get(hk+'#'+fi)??hk;return g.startsWith('G|')?gOff.get(g)!/gCap.get(g)!:util.get(hk)??0;};
+  for(const [g,off] of gOff)if(g.startsWith('G|')){const u=off/gCap.get(g)!;for(const cb of g.split('|')[2].split(','))for(const k of util.keys())if(k.startsWith(cb+'|'))util.set(k,u);}
   let goodput=1;
-  for(const [k,u] of util){fabricLoad+=Math.min(offered.get(k)!,cap(k.split('|')[0]));const [cab,from]=k.split('|');
-   if(u>worst.util){const cb=b.cables.find(x=>x.id===cab);const a=b.devices.find(d=>d.id===cb?.a.device),z=b.devices.find(d=>d.id===cb?.b.device);worst={util:u,cable:cab,kind:'fabric',detail:`${a?.name} ${cb?.a.port} ↔ ${z?.name} ${cb?.b.port} at ${Math.round(u*100)} % of its capacity`};}
+  for(const [k,u] of util){fabricLoad+=Math.min(offered.get(k)!,cap(k.split('|')[0]));const [cab,from]=k.split('|');offeredX=Math.max(offeredX,u);
+   if(u>worst.util){const cb=b.cables.find(x=>x.id===cab);const a=b.devices.find(d=>d.id===cb?.a.device),z=b.devices.find(d=>d.id===cb?.b.device);worst={util:u,cable:cab,kind:'fabric',detail:`${a?.name} ${a&&cb?cliPortName(b,a,cb.a.port):''} ↔ ${z?.name} ${z&&cb?cliPortName(b,z,cb.b.port):''}: offered load ${u>1?`${r1(u)}× its capacity (link at 100 %${'%PAUSE%'})`:`${Math.round(u*100)} % of capacity`}`};}
    if(u<=1)continue;
    const fl=users.get(k)!,pathDevs=new Set(fl.flatMap(fi=>tr.flows[fi].path.map(h=>h.device)));
    const e2e=[...pathDevs].every(id=>{const d=b.devices.find(x=>x.id===id)!;return d.kind==='server'?hostPfcOn(b,d,prio):pfcOn(d,prio);});
@@ -81,11 +101,13 @@ export function aiJob(b:Board,o:AiJobOpts):AiJobResult{
    if(e2e){pauses+=Math.round(excessPkts*(ecn?0.3:1)*upstream);if(ecn)marks+=Math.round(excessPkts*20);}
    else{lossless=false;drops+=Math.round(excessPkts*1000);{const loss=(u-1)/u;goodput=Math.min(goodput,1/(1+4*loss));} /* go-back-N: every lost packet re-sends the window behind it */if(ecn)marks+=Math.round(excessPkts*20);}}
   // each rail flow runs at its line rate divided by the worst oversubscription on its path; the collective waits for the slowest host
-  const hostRate=new Map<string,number>();st.f.forEach((x,fi)=>{const m=Math.max(1,...hopsOf[fi].map(h=>util.get(h.key)??0));hostRate.set(x.host.id,(hostRate.get(x.host.id)??0)+x.mbps/m);});
+  const hostRate=new Map<string,number>();st.f.forEach((x,fi)=>{const m=Math.max(1,...hopsOf[fi].map(h=>flowUtil(fi,h.key)));hostRate.set(x.host.id,(hostRate.get(x.host.id)??0)+x.mbps/m);});
   const rate=Math.min(...hostRate.values())*goodput*(lossless&&marks?0.97:1);
   if(worst.util<=1)worst={util:worst.util,cable:worst.cable,kind:'nic',detail:`host NICs (${Math.round(Math.min(...hosts.map(nicMbps))/1000)}G per host) — the fabric has headroom (${Math.round(worst.util*100)} % peak)`};
   const ms=st.dataMb/Math.max(1,rate)*1000;steps.push({name:st.name,ms:r3(ms)});total+=ms;}
+ if(worst.detail.includes('%PAUSE%'))worst.detail=worst.detail.replace('%PAUSE%',lossless?', excess held back by PFC pauses':', excess dropped');
+ if(unrouted.length)notes.push(`${unrouted.length} host pair${unrouted.length>1?'s':''} lost a rail (BGP withdrew the path); traffic rehashed onto the remaining rails.`);
  if(!lossless)notes.push('A congested hop has no PFC on the RoCE priority: packets drop and RoCE go-back-N retransmits collapse goodput. Enable PFC (priority 3) on every switch hop and on the host NICs (mlnx_qos).');
  else if(pauses)notes.push(marks?'ECN marks slow the senders (DCQCN) so PFC rarely has to pause.':'Congestion is absorbed by PFC pauses that propagate upstream; enable ECN so senders back off before the fabric pauses.');
- return {ok:true,jctMs:r3(total),bottleneck:worst.util>0?{kind:worst.kind,cable:worst.cable,util:r3(worst.util),detail:worst.detail}:{kind:'nic',detail:'host NIC line rate'},pfcPauses:pauses,ecnMarks:marks,drops,lossless,gpus:G,hosts:hosts.map(h=>h.id),domains:doms.map(d=>d.map(h=>h.id)),fabricLoadMbps:Math.round(fabricLoad),steps,notes};}
-const r3=(x:number)=>Math.round(x*1000)/1000;
+ return {ok:true,jctMs:r3(total),bottleneck:worst.util>0?{kind:worst.kind,cable:worst.cable,util:r3(Math.min(1,worst.util)),detail:worst.detail}:{kind:'nic',detail:'host NIC line rate'},pfcPauses:pauses,ecnMarks:marks,drops,lossless,gpus:G,maxGpus,offeredX:r3(offeredX),unrouted,hosts:hosts.map(h=>h.id),domains:doms.map(d=>d.map(h=>h.id)),fabricLoadMbps:Math.round(fabricLoad),steps,notes};}
+const r3=(x:number)=>Math.round(x*1000)/1000,r1=(x:number)=>Math.round(x*10)/10;

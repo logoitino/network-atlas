@@ -9,6 +9,7 @@ import {rackPower} from '../power.ts';
 import {deviceModelLabel} from '../references.ts';
 import {deviceRole} from '../roles.ts';
 import type {NetworkTier} from './types.ts';
+import {factoryName,configurableByCli} from './guide.ts';
 
 export type PlannerSuggestion={id:string;tier:NetworkTier;title:string;detail:string;action?:{kind:'add-device';deviceKind:string;modelKey:string}|{kind:'open-planner';tier:NetworkTier}};
 
@@ -52,7 +53,31 @@ export function guessTier(b:Board,chosen?:NetworkTier):NetworkTier{
 const hasWan=(b:Board)=>b.devices.some(d=>deviceRole(d,b)==='internet'||(d.kind==='router'&&/\b(wan|isp|internet|mpls|edge)\b/i.test(d.name))||Object.values(d.net?.ifaces??{}).some(i=>i.nat==='outside'));
 
 /** `opts.tier`: the tier the user chose in the planner (otherwise guessed from the board, never 'home'). */
-export function suggestionsFor(b:Board,opts:{tier?:NetworkTier}={}):PlannerSuggestion[]{
+/** Rule ids that judge configuration (VLANs, routing, services) rather than hardware, and the build-guide phase that configures them. */
+const CONFIG_RULES:Record<string,'base'|'l2'|'l3'|'services'|'endpoints'>={'flat-vlan':'l2','voice-vlan':'l2','guest-vlan':'l2','no-mgmt':'l2','stp-root':'l2','lacp':'l2','no-intervlan':'l3','no-nat':'l3','no-igp':'l3','single-uplink':'l2','host-no-ip':'endpoints','no-dhcp':'services','link-down':'l3'};
+/** A planner board fresh out of the box: cabled, but (almost) no network device carries configuration yet. */
+export function isUnconfiguredBuild(b:Board):boolean{
+ const net=b.devices.filter(d=>(d.kind==='switch'||d.kind==='router'||d.kind==='firewall')&&!/^(ISP|MPLS-PE)/.test(d.name)&&!/carrier|internet/i.test(d.name));
+ if(!net.length||!b.cables.length)return false;
+ const bare=net.filter(d=>!d.portProfiles&&!Object.keys(d.net??{}).some(k=>!['saved','startup','setupDone'].includes(k)));
+ // a planner factory build: bare gear still carrying its out-of-the-box hostname (Switch, Router, switch, localhost, firepower …)
+ return bare.length/net.length>=0.5&&bare.filter(d=>(d.name===factoryName(d)&&/^(Switch|Router|switch|localhost|firepower|FortiGate|FortiSwitch|PA-)/.test(d.name))||(!configurableByCli(d)&&/archer|unifi|udm|usw|eero|nighthawk/i.test(String(d.modelKey??d.reference??'')))).length>=Math.max(1,bare.length/2);
+}
+type GuideRef={phase:string;device?:string;title:string}[];
+/** `opts.guide`: the build guide being followed — configuration findings then read "not configured yet (step N)". */
+export function suggestionsFor(b:Board,opts:{tier?:NetworkTier;guide?:GuideRef;pending?:boolean}={}):PlannerSuggestion[]{
+ const raw=suggestionsForRaw(b,opts);
+ if(!(opts.pending||opts.guide||isUnconfiguredBuild(b)))return raw;
+ const g=opts.guide,out:PlannerSuggestion[]=[];let said=false;
+ for(const s of raw){const base=s.id.replace(/-[A-Za-z0-9]{6,}.*$/,'').replace(/-(sw|a\d|core|rsw|leaf).*$/,'');const ph=CONFIG_RULES[s.id]??CONFIG_RULES[base]??(s.id.startsWith('single-uplink')||s.id.startsWith('lacp-')?'l2':undefined);
+  if(!ph){out.push(s);continue;}
+  const i=g?g.findIndex(x=>x.phase===ph):-1;
+  if(i>=0)out.push({...s,title:`${s.title} — not configured yet (step ${i+1})`,detail:`The design includes this; the build guide configures it in step ${i+1} (${g![i].title}). ${s.detail}`});
+  else if(!said){said=true;out.unshift({id:'unconfigured',tier:s.tier,title:'Network not configured yet',detail:'Devices are placed and cabled with factory configurations. Follow the build guide (or "Do the rest for me") — VLAN, routing and DHCP tips will reflect the finished design once it is configured.'});}
+ }
+ return out;
+}
+function suggestionsForRaw(b:Board,opts:{tier?:NetworkTier}={}):PlannerSuggestion[]{
  const out:PlannerSuggestion[]=[],v=view(b),tier=guessTier(b,opts.tier);
  const add=(s:PlannerSuggestion)=>{if(!out.some(x=>x.id===s.id))out.push(s);};
  const devs=b.devices,hosts=devs.filter(d=>HOST.has(d.kind)),switches=devs.filter(d=>d.kind==='switch');

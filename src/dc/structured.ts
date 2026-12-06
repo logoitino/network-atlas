@@ -4,8 +4,9 @@
    comparison, OOB management per row and spine placement. */
 import {deviceUnits,type Board,type Device,type Site} from '../board.ts';
 import {CABLE_TYPES} from '../cabling.ts';
-import {CONSOLE_SERVERS,OOB_SWITCHES,POLARITY,TRAY_FILL_MAX_PCT,TRAYS,type PolarityMethod} from './catalog.ts';
-import {allSlots,calc,dcSite,fibrePlan,readDc,rowRect,slotOfRack,withDc,type DcIssue,type DcModel,type PlacedSlot} from './model.ts';
+import {CONSOLE_SERVERS,OOB_SWITCHES,POLARITY,RACK_PDUS,TRAY_FILL_MAX_PCT,TRAYS,type PolarityMethod} from './catalog.ts';
+import {circuitForPdu} from './powerPlan.ts';
+import {allSlots,calc,dcSite,fibrePlan,labelOf,pdusPerSide,readDc,routeSlots,rowRect,slotOfRack,withDc,type DcIssue,type DcModel,type PlacedSlot} from './model.ts';
 
 const r1=(n:number)=>Math.round(n*10)/10;
 export const U_M=.04445;
@@ -61,14 +62,14 @@ export function panelPositions(board:Board,m:DcModel,sp:Space[]=[]):PanelPos[]{
 }
 
 // ───────────────────────────── cable schedule
-export type ScheduleRow={id:string;kind:'trunk'|'patch'|'jumper'|'dac'|'copper'|'oob'|'console';labelA:string;labelB:string;from:string;to:string;type:string;connector:string;fibres:number;polarity:string;lengthM:number;slackM:number;route:string;notes:string};
+export type ScheduleRow={id:string;kind:'trunk'|'patch'|'jumper'|'dac'|'copper'|'oob'|'console'|'power';/** From the design (no board cable yet). */planned?:boolean;labelA:string;labelB:string;from:string;to:string;type:string;connector:string;fibres:number;polarity:string;lengthM:number;slackM:number;route:string;notes:string};
 export function cableSchedule(board:Board,site:Site|string):{rows:ScheduleRow[];csv:string;totals:{kind:string;count:number;metres:number}[]}{
  const s=typeof site==='string'?dcSite(board,site):site,m=readDc(s);if(!s||!m)return {rows:[],csv:'',totals:[]};
  const fp=fibrePlan(board,s.id),sp=spaces(board,s),panels=panelPositions(board,m,sp),rows:ScheduleRow[]=[],pol=m.structuredCabling.polarity,cc=m.structuredCabling.crossConnect??false;
  const slotOf=(rk:string)=>slotOfRack(m,rk),code=(rk:string)=>{const p=slotOf(rk);return p?hallCode(m,p.hall.id):'DH?';},lab=(rk:string)=>slotOf(rk)?.slot.label??rk;
  const panelU=(rk:string)=>panels.find(x=>x.rackId===rk)?.fibreU[0]??42,dev=new Map(board.devices.map(d=>[d.id,d]));
  const mda=sp.find(x=>x.kind==='MDA');
- fp.trunks.forEach((t,i)=>{rows.push({id:`T${String(i+1).padStart(3,'0')}`,kind:'trunk',labelA:tia606(code(t.from),lab(t.from),panelU(t.from)),labelB:tia606(code(t.to),lab(t.to),panelU(t.to)),from:`${lab(t.from)} fibre panel`,to:`${lab(t.to)} fibre panel`,type:t.type,connector:t.type.includes('MPO-24')?'MPO-24':'MPO-12',fibres:t.fibreCount,polarity:`Method ${pol}`,lengthM:t.lengthM,slackM:6,route:t.trays.join(' → '),notes:`${t.cassette}; ${t.fibresUsed}/${t.fibreCount} fibres used`});});
+ fp.trunks.forEach((t,i)=>{rows.push({id:`T${String(i+1).padStart(3,'0')}`,kind:'trunk',labelA:tia606(code(t.from),lab(t.from),panelU(t.from)),labelB:tia606(code(t.to),lab(t.to),panelU(t.to)),from:`${lab(t.from)} fibre panel`,to:`${lab(t.to)} fibre panel`,type:t.type,connector:t.type.includes('MPO-24')?'MPO-24':'MPO-12',fibres:t.fibreCount,polarity:`Method ${pol}`,lengthM:t.lengthM,slackM:6,route:t.trays.map(x=>labelOf(m,x)).join(' → '),notes:`${t.cassette}; ${t.fibresUsed}/${t.fibreCount} fibres used`});});
  // patch cords device ↔ top-of-rack panel, both ends of every structured link (+ MDA cross-connect jumpers)
  let pc=0;
  for(const l of fp.links){const c=board.cables.find(x=>x.id===l.cableId)!,A=dev.get(c.a.device)!,B=dev.get(c.b.device)!;
@@ -80,6 +81,16 @@ export function cableSchedule(board:Board,site:Site|string):{rows:ScheduleRow[];
  // intra-rack DACs / copper
  for(const c of board.cables){const A=dev.get(c.a.device),B=dev.get(c.b.device);if(!A||!B||!A.rack||A.rack!==B.rack||!slotOf(A.rack))continue;const t=c.type?CABLE_TYPES[c.type]:undefined,len=stdLen(Math.abs(A.unit-B.unit)*U_M+.5,t?.material==='copper'&&c.type!=='cat6-ethernet'&&c.type!=='cat6a-ethernet'?DAC_LENGTHS:PATCH_LENGTHS);
   rows.push({id:`D${String(++pc).padStart(4,'0')}`,kind:t?.material==='copper'&&c.type?.includes('dac')?'dac':t?.material==='copper'?'copper':'patch',labelA:tia606(code(A.rack),lab(A.rack),A.unit,c.a.port),labelB:tia606(code(B.rack),lab(B.rack),B.unit,c.b.port),from:`${A.name} ${c.a.port}`,to:`${B.name} ${c.b.port}`,type:t?.label??c.media,connector:t?.connector??'—',fibres:t?.material==='fiber'?2:0,polarity:'—',lengthM:len,slackM:r1(len-Math.abs(A.unit-B.unit)*U_M),route:'in-rack',notes:''});}
+ // planned plant from the design when the board has no inter-rack links yet: one uplink trunk per rack to the MDA + its patch cords
+ const slotsAll=allSlots(m),mdaSlot=slotsAll.find(p=>p.slot.id===mda?.slotId)??slotsAll.find(p=>p.row.role==='network')??slotsAll[0];
+ if(!fp.trunks.length&&mdaSlot){let n=0;
+  for(const p of slotsAll){if(p===mdaSlot||spaces0(sp,p.slot.id)==='MDA')continue;const rt=routeSlots(p,mdaSlot),code=hallCode(m,p.hall.id),lab=p.slot.label??p.slot.id,mlab=mdaSlot.slot.label??'MDA';
+   rows.push({id:`T${String(++n).padStart(3,'0')}`,kind:'trunk',planned:true,labelA:tia606(code,lab,42),labelB:tia606(hallCode(m,mdaSlot.hall.id),mlab,42),from:`${lab} fibre panel`,to:`${mlab} (MDA)`,type:'OS2 24-fibre MPO-24 trunk',connector:'MPO-24',fibres:24,polarity:`Method ${pol}`,lengthM:rt.lengthM,slackM:6,route:rt.trays.map(t=>labelOf(m,t)).join(' → '),notes:'Planned: TOR uplinks (4 × duplex) + growth'});
+   for(let k=1;k<=2;k++)rows.push({id:`P${String(++pc).padStart(4,'0')}`,kind:'patch',planned:true,labelA:tia606(code,lab,40,k),labelB:tia606(code,lab,42,k),from:`${lab} TOR uplink ${k}`,to:`${lab} panel U42`,type:'OS2 duplex patch cord',connector:'LC',fibres:2,polarity:'A-to-B duplex',lengthM:2,slackM:1.3,route:'in-rack (vertical manager)',notes:'Planned'});}}
+ // power whips: A/B from the floor PDU / RPP to every rack (each rack PDU), routed overhead
+ let w=0;for(const p of slotsAll){const pdu=RACK_PDUS[p.slot.rackPdu??'apc-ap8941']??RACK_PDUS['apc-ap8941'],c=circuitForPdu(pdu),n=pdusPerSide(p.slot),r=p.rect,cx=r.x+r.w/2,ty=rowRect(p.row).y+rowRect(p.row).d/2,code=hallCode(m,p.hall.id),lab=p.slot.label??p.slot.id;
+  for(const [side,id] of [['A',p.slot.powerFeedA],['B',p.slot.powerFeedB]] as [string,string|null][]){const f=id?p.hall.pdus.find(x=>x.id===id):undefined;if(!f)continue;const len=Math.ceil((Math.abs(f.x+.4-cx)+Math.abs(f.y+.6-ty)+2*2.45+3)*1.1);
+   for(let k=1;k<=n;k++)rows.push({id:`W${String(++w).padStart(4,'0')}`,kind:'power',planned:!p.slot.rackId,labelA:`${code}.${labelOf(m,f.id).split(' · ')[0].replace(/\s+/g,'-')}.CB${String(w).padStart(2,'0')}`,labelB:`${code}.${lab}.PDU-${side}${n>1?k:''}`,from:labelOf(m,f.id),to:`${lab} rack PDU ${side}${n>1?k:''}`,type:`${c.label} whip (${c.conductor})`,connector:c.receptacle,fibres:0,polarity:'—',lengthM:len,slackM:3,route:`overhead ladder → row ${p.row.name}`,notes:`${pdu.vendor} ${pdu.model}`});}}
  // OOB copper + console per device
  if(m.structuredCabling.oob!==false)for(const o of oobPlan(board,s)?.cables??[])rows.push(o);
  const kinds=[...new Set(rows.map(r=>r.kind))],totals=kinds.map(k=>({kind:k,count:rows.filter(r=>r.kind===k).length,metres:r1(rows.filter(r=>r.kind===k).reduce((a,r)=>a+r.lengthM,0))}));
@@ -88,6 +99,7 @@ export function cableSchedule(board:Board,site:Site|string):{rows:ScheduleRow[];
  return {rows,csv:[cols.join(','),...rows.map(r=>cols.map(k=>esc(r[k])).join(','))].join('\n'),totals};
 }
 
+const spaces0=(sp:Space[],slotId:string)=>sp.find(x=>x.slotId===slotId)?.kind;
 // ───────────────────────────── OOB
 export type OobRow={row:string;hallId:string;devices:number;consoleServers:number;oobSwitches:number;placement:string;longestM:number};
 const MGMT_KINDS=new Set(['switch','router','firewall','server','power']);
@@ -100,6 +112,8 @@ export function oobPlan(board:Board,site:Site|string):{rows:OobRow[];cables:Sche
   for(const d of devs){const p=slotOfRack(m,d.rack)!,len=Math.ceil((Math.abs(p.rect.x+p.rect.w/2-endX)+2*(2.6-d.unit*U_M)+2)*1.1);longest=Math.max(longest,len);const code=hallCode(m,h.id);
    cables.push({id:`M${String(++n).padStart(4,'0')}`,kind:'oob',labelA:tia606(code,p.slot.label??'',d.unit,'MGMT'),labelB:`${code}.${row.name}-OOB.P${String(n).padStart(2,'0')}`,from:`${d.name} mgmt`,to:`Row ${row.name} OOB switch`,type:'Cat6 U/UTP',connector:'RJ-45',fibres:0,polarity:'—',lengthM:len,slackM:1,route:`row ${row.name} ladder`,notes:len>90?'Over 90 m permanent link: move OOB switch closer':''});
    if(d.kind!=='server')cables.push({id:`C${String(n).padStart(4,'0')}`,kind:'console',labelA:tia606(code,p.slot.label??'',d.unit,'CON'),labelB:`${code}.${row.name}-CS.P${String(n).padStart(2,'0')}`,from:`${d.name} console`,to:`Row ${row.name} console server`,type:'Cat6 rollover (RJ-45)',connector:'RJ-45',fibres:0,polarity:'—',lengthM:len,slackM:1,route:`row ${row.name} ladder`,notes:''});}
+  if(!devs.length){const code=hallCode(m,h.id);for(const sl of row.racks){const r=allSlots(m).find(p=>p.slot.id===sl.id)!.rect,len=Math.ceil((Math.abs(r.x+r.w/2-endX)+2*1.6+2)*1.1);longest=Math.max(longest,len);
+   cables.push({id:`M${String(++n).padStart(4,'0')}`,kind:'oob',planned:true,labelA:tia606(code,sl.label??'',41,'OOB'),labelB:`${code}.${row.name}-OOB.P${String(n).padStart(2,'0')}`,from:`${sl.label} OOB panel`,to:`Row ${row.name} OOB switch`,type:'Cat6 U/UTP (6-pack bundle)',connector:'RJ-45',fibres:0,polarity:'—',lengthM:len,slackM:1,route:`row ${row.name} ladder`,notes:'Planned: mgmt + console drops for the rack'});}}
   out.push({row:row.name,hallId:h.id,devices:design,consoleServers:Math.max(1,Math.ceil(devs.filter(d=>d.kind!=='server').length/cs.ports)),oobSwitches:Math.max(1,Math.ceil(design/sw.ports)),placement:`${end?.label??'row end'} (end of row ${row.name})`,longestM:longest});}
  return {rows:out,cables,model:{console:cs.label,switch:sw.label}};
 }

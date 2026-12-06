@@ -117,3 +117,5 @@
 .pi-lt-bar{display:inline-block;width:44px;height:6px;border-radius:3px;background:#e2e8f0;margin-right:6px;vertical-align:1px;overflow:hidden}
 .pi-lt-bar i{display:block;height:100%;background:var(--pi-pass)}.pi-lt-bar i.warn{background:var(--pi-warn)}.pi-lt-bar i.fail{background:var(--pi-fail)}
 .pi-lt-table .pi-dot{display:inline-block;vertical-align:0}
+.pi-why{font-size:12px;font-weight:600;margin:0 0 6px;padding:6px 8px;border-radius:6px}
+.pi-why.warn{background:#fffbeb;color:#92400e}.pi-why.fail{background:#fef2f2;color:#991b1b}

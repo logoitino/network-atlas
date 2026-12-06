@@ -10,7 +10,7 @@ import {applianceModels,deviceModelLabel,isReference,type ApplianceModel,type Re
 
 export type RecTier='home'|'small-business'|'commercial'|'enterprise'|'datacenter';
 export type RecRequest={tier:RecTier;/** Optional vendor preference (default: best fit per tier/budget). */vendor?:'cisco'|'juniper'|'aruba'|'meta-ocp'|'mixed';users:number;wiredPerUser?:number;wifi:boolean;voice?:boolean;cameras?:number;servers?:number;sites?:number;redundancy:'none'|'basic'|'full';wanMbps?:number;growthPct?:number;budget?:'low'|'mid'|'high';dcRacks?:number;serverNicG?:10|25|100};
-export type RecItem={role:string;model:string;qty:number;why:string;alternatives:{model:string;tradeoff:string}[]};
+export type RecItem={role:string;model:string;qty:number;why:string;alternatives:{model:string;tradeoff:string;label?:string}[];/** Display name from the catalog (brand + model), e.g. 'TP-Link Archer AX55'. */label?:string;/** Card title, e.g. '1× TP-Link Archer AX55'. */title?:string;kind?:string};
 export type Recommendation={items:RecItem[];assumptions:string[];limitations:string[];tips:string[];needs:{accessPorts:number;poeW:number;aps:number;phones:number;cameras:number;growthPct:number}};
 
 /** Facts about one model, read from the lab's model data. */
@@ -46,7 +46,15 @@ const alt=(key:string,tradeoff:string)=>({model:key,tradeoff});
 const typicalHome=(s:ModelSpec)=>s.typicalW;
 const spec=(k:string)=>modelSpec(k);
 
-export function recommendEquipment(req:RecRequest):Recommendation{
+/** Catalog kind and display label of a model key (never guessed from a default kind). */
+export function catalogLabel(key:string):{kind:string;label:string}{
+ for(const [kind,list] of Object.entries(applianceModels as Record<string,{key:string;brand:string;model:string}[]>)){const m=list.find(x=>x.key===key);if(m)return {kind,label:`${m.brand} ${m.model.split(' · ')[0]}`};}
+ if(isReference(key))return {kind:'switch',label:modelSpec(key,'switch').label.split(' · ')[0]};
+ return {kind:'other',label:key};
+}
+const labelled=(r:Recommendation):Recommendation=>({...r,items:r.items.map(it=>{const c=catalogLabel(it.model);return {...it,kind:c.kind,label:c.label,title:`${it.qty}× ${c.label}`,alternatives:it.alternatives.map(a=>({...a,label:catalogLabel(a.model).label}))};})});
+export function recommendEquipment(req:RecRequest):Recommendation{return labelled(recommendEquipmentRaw(req));}
+function recommendEquipmentRaw(req:RecRequest):Recommendation{
  const items:RecItem[]=[],assumptions:string[]=[],limitations:string[]=[],tips:string[]=[];
  const U=Math.max(0,Math.round(req.users)),g=Math.max(20,req.growthPct??20),grow=(n:number)=>ceil(n*(1+g/100));
  const wired=Math.round(U*(req.wiredPerUser??1)),phones=req.voice?U:0,cameras=Math.max(0,req.cameras??0),aps=req.wifi?Math.max(1,ceil(U/25)):0,servers=Math.max(0,req.servers??0);
@@ -133,12 +141,14 @@ function dc(req:RecRequest,r:Recommendation):Recommendation{
  }else{
   // fully CLI-configurable fabric (NX-OS / EOS / Junos / AOS-CX): 25G servers on a 48×25G leaf, 100G servers on a 32/36×100G leaf
   const leaf:string=nic===100?(req.vendor==='mixed'&&inCatalog('switch','arista-7050cx3-32s')?'arista-7050cx3-32s':inCatalog('switch','nexus-9336c-fx2')?'nexus-9336c-fx2':'nexus-93180yc-fx3'):req.vendor==='mixed'&&inCatalog('switch','arista-7280sr3-48yc8')?'arista-7280sr3-48yc8':req.vendor==='juniper'?'qfx5120-48y':req.vendor==='aruba'?'cx-8325-jl625a':'nexus-93180yc-fx3',ls=spec(leaf),spines=full?4:2,srv=req.budget==='low'?'r660':'r760';
-  r.items.push({role:'Leaf (TOR)',model:leaf,qty:racks*(full?2:1),why:`${nic===100?`${ls.qsfp} × 100G QSFP28 ports (servers + uplinks)`:`${ls.sfp28} × 25G SFP28 server ports and ${ls.qsfp} × 100G QSFP28 uplinks`} per leaf, configured from the CLI with an eBGP underlay${full?'; a leaf pair per rack so servers can dual-home':''}.`,alternatives:[alt('qfx5120-48y',`Juniper QFX5120-48Y: ${spec('qfx5120-48y').qsfp} × 100G uplinks (more spines possible).`),alt('cx-8325-jl625a',`HPE Aruba CX 8325: ${spec('cx-8325-jl625a').qsfp} × 100G uplinks.`)]});
+  r.items.push({role:'Leaf (TOR)',model:leaf,qty:racks,why:`${nic===100?`${ls.qsfp} × 100G QSFP28 ports (servers + uplinks)`:`${ls.sfp28} × 25G SFP28 server ports and ${ls.qsfp} × 100G QSFP28 uplinks`} per leaf, configured from the CLI with an eBGP underlay.`,alternatives:[alt('qfx5120-48y',`Juniper QFX5120-48Y: ${spec('qfx5120-48y').qsfp} × 100G uplinks (more spines possible).`),alt('cx-8325-jl625a',`HPE Aruba CX 8325: ${spec('cx-8325-jl625a').qsfp} × 100G uplinks.`)]});
   const sp=req.vendor==='mixed'&&inCatalog('switch','arista-7050cx3-32s')?'arista-7050cx3-32s':inCatalog('switch','nexus-9336c-fx2')?'nexus-9336c-fx2':leaf,sps=spec(sp);
   r.items.push({role:'Spine',model:sp,qty:spines,why:`${spines} spines: each leaf uplinks once to each; a ${sps.label} spine has ${sps.qsfp} × 100G ports, so one spine layer serves up to ${sps.qsfp} leaves.`,alternatives:[...['nexus-9336c-fx2','arista-7050cx3-32s'].filter(k=>k!==sp&&inCatalog('switch',k)).map(k=>alt(k,`${spec(k).label}: ${spec(k).qsfp} × 100G.`)),alt('qfx5120-48y',`QFX5120 spine: ${spec('qfx5120-48y').qsfp} × 100G ports.`)]});
+  r.items.push({role:'Border leaf',model:leaf,qty:1,why:'Peers with every spine and originates the default route; the edge router behind it connects the fabric to the internet.',alternatives:[]},{role:'Edge router',model:'c8300-2n2s-4t2x',qty:1,why:'Internet edge for the fabric: NAT and the ISP hand-off on 10G SFP+ (add a firewall pair in production).',alternatives:[alt('mx204','Juniper MX204: 100G-class edge router for large DC internet circuits.')]});
+  if(full)r.tips.push('For server dual-homing add a second leaf per rack (vPC / MC-LAG / EVPN multihoming); the plan builds one leaf per rack.');
   r.items.push({role:'Management switch + NMS',model:'c9300-48p',qty:1,why:'Management network for the NMS (NTP, syslog, SNMP, SSH jump host); production fabrics wire every switch mgmt0 port here.',alternatives:[]});
   r.items.push({role:'Server',model:srv,qty:racks*spr,why:`${spec(srv).label} with ${spec(srv).sfp28} × 25G SFP28 on short DACs to the leaf.`,alternatives:[alt(srv==='r660'?'r760':'r660',srv==='r660'?'R760 (2U): more expansion.':'R660 (1U): denser.')]});
-  if(racks*(full?2:1)>sps.qsfp)r.limitations.push(`${racks*(full?2:1)} leaves exceed the ${sps.qsfp} spine ports of this model — add a super-spine tier or split into pods.`);
+  if(racks+1>sps.qsfp)r.limitations.push(`${racks+1} leaves exceed the ${sps.qsfp} spine ports of this model — add a super-spine tier or split into pods.`);
   if(nic===10)r.assumptions.push('10G server NICs on SFP28 ports assume the cages run at 10G (not modeled per optic here).');
   r.tips.push('Run ECMP (BGP or OSPF) across every spine; use jumbo frames for storage traffic.');
  }

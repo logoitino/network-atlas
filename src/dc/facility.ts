@@ -3,13 +3,13 @@
    cage access), seismic, lighting, BMS/EPMS integration and diverse fibre entrances to the meet-me room. */
 import type {Board,Site} from '../board.ts';
 import {BMS_POINTS,FIRE_SYSTEMS,TIERS,TOPOLOGIES,type Tier} from './catalog.ts';
-import {allSlots,calc,dcSite,readDc,resizePlant,setRedundancy,unitsFor,withDc,type DcFacility,type DcIssue,type DcModel} from './model.ts';
+import {allSlots,calc,dcSite,defaultTier,readDc,resizePlant,setRedundancy,unitsFor,withDc,type DcFacility,type DcIssue,type DcModel} from './model.ts';
 
 const r1=(n:number)=>Math.round(n*10)/10;
 /** Facility defaults for a site: entrances A/B on opposite sides of the site, TMGB in the electrical room, one TGB per hall. */
 export function defaultFacility(site:Site,m:DcModel):DcFacility{
  const el=site.zones?.find(z=>z.kind==='power'),mmr=m.mmr.rect;
- return {tier:'III',grounding:{tmgb:el?{x:r1(el.x+1),y:r1(el.y+el.h-1)}:{x:1,y:1},tgbs:m.halls.map(h=>({hallId:h.id,x:r1(h.x+.5),y:r1(h.y+h.d-1)})),rackBonding:true},
+ return {tier:defaultTier(m.electrical.topology),grounding:{tmgb:el?{x:r1(el.x+1),y:r1(el.y+el.h-1)}:{x:1,y:1},tgbs:m.halls.map(h=>({hallId:h.id,x:r1(h.x+.5),y:r1(h.y+h.d-1)})),rackBonding:true},
   fire:{system:'pre-action',vesda:true,zones:m.halls.length+2},security:{mantrap:true,cageAccess:'badge+pin',zones:['Perimeter','Lobby / mantrap','Data halls','MMR','Cages'],cctv:true},
   seismic:{zone:'2A',bracing:true},lighting:{lux:500,occupancySensors:true},bms:true,epms:true,leakDetection:m.halls.some(h=>(h.cdus??[]).length>0),
   entrances:[{id:'ent-a',name:'Entrance A (west)',x:0,y:r1(mmr.y+mmr.d*.25),carriers:[m.mmr.carriers[0]?.name??'Carrier 1'],conduits:4},{id:'ent-b',name:'Entrance B (south-east)',x:r1(site.w-2),y:r1(site.h),carriers:[m.mmr.carriers[1]?.name??'Carrier 2'],conduits:4}]};
@@ -59,4 +59,11 @@ export function facilityIssues(board:Board,site:Site|string):DcIssue[]{
  if(!f.bms||!f.epms)add({severity:'info',category:'power',title:`No ${!f.bms?'BMS':''}${!f.bms&&!f.epms?' / ':''}${!f.epms?'EPMS':''} integration`,detail:'Integrate CRAH/CDU/chiller (BMS, BACnet/Modbus) and UPS/PDU/RPP (EPMS) telemetry for alarms and capacity planning.'});
  if(f.lighting.lux<300)add({severity:'info',category:'space',title:`Aisle lighting ${f.lighting.lux} lx`,detail:'TIA-942 recommends ≈ 500 lx horizontal in aisles (1 m above floor).'});
  void allSlots;return out;
+}
+
+/** The single source of truth for the Tier: the facility's chosen Tier (defaults from the power topology). */
+export function tierStatus(site:Site|undefined,m:DcModel):{tier:Tier;label:string;tia:string;power:string;requiredPower:string;meets:boolean;exceeds:boolean;text:string}{
+ const f=facilityOf(site,m),tier=f.tier??'III',T=TIERS[tier],order={'N':0,'N+1':1,'2N':2,'2N+1':3} as const,p=m.electrical.topology;
+ const meets=order[p]>=order[T.power],exceeds=order[p]>order[T.power];
+ return {tier,label:T.label,tia:T.tia,power:p,requiredPower:T.power,meets,exceeds,text:`Tier ${tier} design · ${p} power${exceeds?` (above the ${T.power} Tier ${tier} minimum)`:meets?'':` — below the ${T.power} Tier ${tier} needs`}`};
 }

@@ -66,7 +66,7 @@ test('issues fire on crafted problems',()=>{
  const t=issues(board,siteId).map(i=>i.detail+' '+i.title).join('\n');
  assert.match(t,/150 m exceeds 100GBASE-SR4 reach on OM4 \(100 m\)/);
  assert.match(t,/25 kW is beyond air cooling/);assert.match(t,/rear-door heat exchanger/);
- assert.match(t,/tray-fibre-hall-1-row-A at \d+(\.\d)? % fill/);
+ assert.match(t,/Fibre raceway row A · Hall 1 at \d+(\.\d)? % fill/);
  // SR on OS2
  const b3=structuredClone(board);b3.cables[0].type='mpo12-os2';b3.cables[0].media='fiber';
  assert.match(issues(b3,siteId).map(i=>i.detail).join('\n'),/needs multi-mode fibre/);

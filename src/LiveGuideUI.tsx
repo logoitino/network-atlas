@@ -1,6 +1,7 @@
+import {powerProfile} from './power';
 import {useState} from 'react';
 import {at,carrier,CABLE_TYPES,ports,type Board,type CableType,type Device} from './board';
-import {deviceOnline,hasDualPsu,psuPair} from './hardware';
+import {deviceOnline,hasDualPsu,psuPair,psuBays} from './hardware';
 import {deviceModelLabel} from './references';
 import {portProfile} from './switching';
 import {deviceChecklist,TRAY,type GuideAction,type GuideCommands,type Suggestion} from './liveGuide';
@@ -48,7 +49,7 @@ export function DeviceSummary({board,device,x,y,below,advice}:{board:Board;devic
   <div className="hs-head"><span className={`hs-dot ${d.kind==='patch'?'passive':deviceOnline(d)?'on':'off'}`}/><strong>{d.name}</strong></div>
   <div className="hs-model">{deviceModelLabel(d)}</div>
   <dl>
-   <div><dt>Status</dt><dd>{d.kind==='patch'?'Passive':deviceOnline(d)?'Online':d.power?'No PSU':'Powered off'}{hasDualPsu(d.kind)?` · PSU ${psuPair(d).filter(Boolean).length}/2`:''}</dd></div>
+   <div><dt>Status</dt><dd>{d.kind==='patch'?'Passive':deviceOnline(d)?'Online':d.power?'No PSU':'Powered off'}{psuBays(d).length>=2?` · PSU ${psuBays(d).filter(b=>b.ok).length}/${psuBays(d).length}`:powerProfile(d).feed==='busbar'?' · busbar-fed':''}</dd></div>
    <div><dt>Links</dt><dd>{att.length?`${up}/${att.length} up`:'None'}</dd></div>
    {d.kind!=='patch'&&<div><dt>VLANs</dt><dd>{vlans.length?vlans.join(' · '):'—'}</dd></div>}
   </dl>

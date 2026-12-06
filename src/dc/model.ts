@@ -65,6 +65,21 @@ export const pdusPerSide=(slot:Pick<DcRackSlot,'pdus'|'kWDesign'|'rackPdu'>)=>sl
 export const slotCooling=(slot:Pick<DcRackSlot,'cooling'>,devs:readonly Pick<Device,'modelKey'|'reference'>[]):RackCooling=>{const c=slot.cooling??'air';return c==='air'&&devs.some(d=>LIQUID_MODEL_RE.test(`${d.modelKey??''} ${d.reference??''}`))?'dlc':c;};
 /** Plan footprint of a cooling unit (rot 90/270 = on a west/east wall, footprint turned). */
 export function crahRect(u:Pick<DcCrah,'model'|'x'|'y'|'rot'>):Rect{const s=COOLING_UNITS[u.model],w=(s?.widthMm??2550)/1000,d=(s?.depthMm??900)/1000,side=u.rot===90||u.rot===270;return {x:u.x,y:u.y,w:side?d:w,d:side?w:d};}
+/** Human label for an internal id: CRAH-07 · Hall 1, PDU A3 · Hall 1, CDU C-1 · Hall 1, row-A fibre raceway … */
+export function labelOf(m:DcModel|undefined,id:string):string{
+ if(!m)return id;
+ for(const [hi,h] of m.halls.entries()){const hn=`Hall ${hi+1}`;
+  const ci=h.crah.findIndex(u=>u.id===id);if(ci>=0)return `CRAH-${String(ci+1).padStart(2,'0')} · ${hn}`;
+  const p=h.pdus.find(x=>x.id===id);if(p){const same=h.pdus.filter(x=>x.side===p.side&&x.kind===p.kind);return `${p.kind==='rpp'?'RPP':'PDU'} ${p.side}${same.indexOf(p)+1} · ${hn}`;}
+  const cd=(h.cdus??[]).find(x=>x.id===id);if(cd){const same=(h.cdus??[]).filter(x=>x.row===cd.row);return `CDU ${cd.row??''}-${same.indexOf(cd)+1} · ${hn}`;}
+  const t=h.trays.find(x=>x.id===id);if(t){const row=h.rows.find(r=>t.id.endsWith(r.id));return `${t.kind==='fibre-raceway'?'Fibre raceway':t.kind==='ladder'?'Ladder rack':'Tray'} ${row?`row ${row.name}`:t.id.includes('spine')?'(spine)':''} · ${hn}`.replace(/\s+/g,' ');}
+  const b=h.busways.find(x=>x.id===id);if(b)return `Busway ${b.id.split('-bus-')[1]?.replace('-',' ')??''} · ${hn}`;
+  const sl=h.rows.flatMap(r=>r.racks).find(x=>x.id===id);if(sl)return `${sl.label??id} · ${hn}`;
+  if(h.id===id)return h.name;}
+ return id;
+}
+/** Tier implied by a power topology when the facility has not chosen one (single source for defaults). */
+export const defaultTier=(t:Topology):'I'|'II'|'III'|'IV'=>t==='2N'||t==='2N+1'?'IV':t==='N+1'?'III':'I';
 export const cabinetOf=(slot:Pick<DcRackSlot,'cabinet'>):CabinetModel=>CABINETS[slot.cabinet]??CABINETS['apc-ar3100'];
 /** Plan footprint of one cabinet slot. */
 export function slotRect(row:DcRow,slot:DcRackSlot):Rect{
@@ -309,7 +324,10 @@ const plen=(p:Pt[])=>p.slice(1).reduce((s,q,i)=>s+Math.abs(q[0]-p[i][0])+Math.ab
 /** Route between two rack slots (or panel ids = rack ids) along the row raceways and the hall spine raceway.
     Length adds two vertical drops (tray → patch panel), service loops (3 m per end) and 10 % slack. */
 export function routeTrunk(m:DcModel,fromRack:string,toRack:string):Route|undefined{
- const a=slotOfRack(m,fromRack),b=slotOfRack(m,toRack);if(!a||!b)return;
+ const a=slotOfRack(m,fromRack),b=slotOfRack(m,toRack);if(!a||!b)return;return routeSlots(a,b);
+}
+/** Route between two placed cabinet positions (built or planned). */
+export function routeSlots(a:PlacedSlot,b:PlacedSlot):Route{
  const [ax]=centre(a.rect),[bx]=centre(b.rect),ay=trayY(a.row)-.25,by=trayY(b.row)-.25;
  let path:Pt[],trays:string[];
  if(a.row===b.row){path=[[ax,ay],[bx,by]];trays=[`tray-fibre-${a.row.id}`];}
@@ -467,10 +485,15 @@ export function resizePlant(board:Board,siteId:string):Board{
   m.mechanical.chiller.model=ch.key;m.mechanical.chiller.count=unitsFor(Math.max(1,Math.ceil(c0.coolingTons/ch.tons)),t==='N'?'N':'N+1');m.mechanical.towers=Math.max(m.mechanical.towers,m.mechanical.chiller.count);
   m.electrical.transformers=Math.max(2,unitsFor(Math.ceil(c0.facilityKW/2500),t==='N'?'N':'2N'));});
  // cooling units to the Tier's redundancy (default N+1)
- const m=readDc(dcSite(b,siteId))!,tier=m.facility?.tier,level=tier?TIERS[tier].cooling:'N+1',c=calc(b,siteId)!;
+ const m=readDc(dcSite(b,siteId))!,tier=m.facility?.tier??defaultTier(m.electrical.topology),level=TIERS[tier].cooling,c=calc(b,siteId)!;
  for(const h of m.halls){const unit=h.crah[0];if(!unit)continue;const air=c.racks.filter(r=>r.hallId===h.id).reduce((a,r)=>a+Math.max(r.kW,r.designKW)*(r.cooling==='air'?1:r.cooling==='dlc'?.15:r.cooling==='immersion'?.03:.1),0);
-  const n=Math.max(1,Math.ceil(air/unit.kW)),want=level==='2N'?2*n:level==='N+1'?n+1:n;let have=readDc(dcSite(b,siteId))!.halls.find(x=>x.id===h.id)!.crah.length,guard=0;
-  while(have<want&&guard++<40){const k=have,north=k%2===0,pt:Pt=[h.x+2+((Math.floor(k/2)*3.1)%Math.max(3,h.w-4)),north?h.y+.6:h.y+h.d-.6];const r=placeUnit(b,siteId,h.id,'crah',pt,unit.model);if(!r.ok)break;b=r.board;have++;}}
+  // try the current unit, then larger units (more kW per metre of wall) until the Tier's redundancy fits on the walls
+  const models=[unit.model,...['liebert-pex4-100','stulz-cybercool-200','fanwall-400'].filter(k=>k!==unit.model&&(COOLING_UNITS[k]?.kW??0)>(COOLING_UNITS[unit.model]?.kW??0))];
+  for(const [mi,model] of models.entries()){const kw=COOLING_UNITS[model]?.kW??unit.kW,n=Math.max(1,Math.ceil(air/kw)),want=level==='2N'?2*n:level==='N+1'?n+1:n;
+   let trial=mi===0?b:withDc(b,siteId,mm=>{mm.halls.find(x=>x.id===h.id)!.crah=[];});
+   let have=readDc(dcSite(trial,siteId))!.halls.find(x=>x.id===h.id)!.crah.length,guard=0;
+   while(have<want&&guard++<60){const k=have,north=k%2===0,pt:Pt=[h.x+2+((Math.floor(k/2)*3.1)%Math.max(3,h.w-4)),north?h.y+.6:h.y+h.d-.6];const r=placeUnit(trial,siteId,h.id,'crah',pt,model);if(!r.ok)break;trial=r.board;have++;}
+   if(have>=want||mi===models.length-1){b=trial;break;}}}
  return b;
 }
 /** Change the power topology (A/B feeds) and re-size the plant. */
@@ -490,7 +513,7 @@ const GROUPS:Record<string,{title:(n:number,first:DcIssue)=>string;note:(first:D
  'feed-fail-crit':{title:n=>`${n} floor PDUs cannot carry the load if the other side fails`,note:()=>'Each side must take 100 % of its racks on failover: add PDUs per side or rebalance racks.'},
  'feed-fail-warn':{title:n=>`${n} floor PDUs above 80 % on failover`,note:()=>'Above 80 % continuous on failover leaves no headroom (breakers are rated for 80 % continuous).'},
  rpdu:{title:n=>`${n} racks overload their rack PDUs (> 80 %)`,note:()=>'Choose higher-amp or 3-phase rack PDUs (e.g. Server Technology PRO3X 60 A) or spread the load.'},
- 'rpdu-fail':{title:n=>`${n} racks have no rack-PDU failover headroom`,note:()=>'Each rack draws more than one PDU can carry: losing feed A or B trips the other.'},
+ 'rpdu-fail':{title:n=>`${n} racks: rack PDU capacity below load`,note:()=>'Each side must carry the whole rack on failover: add PDUs per side (415 V 3Φ 60 A × N) or use power shelves / busway tap-offs.'},
  air:{title:(n,f)=>`${n} racks beyond air cooling (${/≈(\d+) kW/.exec(f.detail)?.[0]??'> 15 kW'}/rack)`,note:f=>f.detail},
  inlet:{title:n=>`${n} racks with inlet above the ASHRAE recommended 27 °C`,note:f=>f.detail},
  orient:{title:n=>`${n} cabinets face the hot aisle`,note:f=>f.detail},
@@ -515,8 +538,8 @@ export function issues(board:Board,site:Site|string,pre?:DcCalc,o:{grouped?:bool
  const s=typeof site==='string'?dcSite(board,site):site,m=readDc(s),c=pre??(s?calc(board,s):undefined);if(!s||!m||!c)return [];
  const out:DcIssue[]=[],add=(i:DcIssue)=>out.push(i),tp=TOPOLOGIES[c.topology];
  for(const f of c.feeds){
-  if(f.normalPct>80)add({id:`feed-${f.id}`,severity:'error',category:'power',title:`Feed ${f.side} ${f.id} overloaded (${f.normalPct} %)`,detail:`${f.normalKW} kW on ${f.capacityKW} kW: keep normal load under 80 % of rating.`,target:{feedId:f.id}});
-  else if(tp.feeds===2&&f.failoverPct>=80)add({id:`feed-fail-${f.id}`,group:f.failoverPct>=100?'feed-fail-crit':'feed-fail-warn',item:`${f.id} · ${f.failoverPct} %`,severity:f.failoverPct>=100?'error':'warn',category:'power',title:f.failoverPct>=100?`Feed ${f.side} cannot carry the load if the other side fails`:`Feed ${f.side} at ${f.failoverPct} % on failover`,detail:`On failover ${f.id} would carry ${f.failoverKW} kW = ${f.failoverPct} % of ${f.capacityKW} kW. ${f.failoverPct>=100?`${c.topology} needs each side able to take 100 %.`:'Above 80 % continuous on failover leaves no headroom (breakers are rated for 80 % continuous).'}`,target:{feedId:f.id}});
+  if(f.normalPct>80)add({id:`feed-${f.id}`,severity:'error',category:'power',title:`${labelOf(m,f.id)} overloaded (${f.normalPct} %)`,detail:`${f.normalKW} kW on ${f.capacityKW} kW: keep normal load under 80 % of rating.`,target:{feedId:f.id}});
+  else if(tp.feeds===2&&f.failoverPct>=80)add({id:`feed-fail-${f.id}`,group:f.failoverPct>=100?'feed-fail-crit':'feed-fail-warn',item:`${labelOf(m,f.id)} · ${f.failoverPct} %`,severity:f.failoverPct>=100?'error':'warn',category:'power',title:f.failoverPct>=100?`Feed ${f.side} cannot carry the load if the other side fails`:`Feed ${f.side} at ${f.failoverPct} % on failover`,detail:`On failover ${f.id} would carry ${f.failoverKW} kW = ${f.failoverPct} % of ${f.capacityKW} kW. ${f.failoverPct>=100?`${c.topology} needs each side able to take 100 %.`:'Above 80 % continuous on failover leaves no headroom (breakers are rated for 80 % continuous).'}`,target:{feedId:f.id}});
  }
  if(tp.feeds===2){const noB=c.racks.filter(r=>!r.feedB);if(noB.length)add({id:'no-b-feed',severity:'error',category:'power',title:`${noB.length} rack(s) have no B feed under ${c.topology}`,detail:`${noB.slice(0,6).map(r=>r.label).join(', ')} — single-corded racks break the ${c.topology} promise.`,target:{slotId:noB[0].slotId}});}
  if(c.ups.installed<unitsFor(c.ups.needed,c.topology))add({id:'ups-redundancy',severity:'error',category:'power',title:`UPS below ${c.topology}`,detail:`${c.ups.needed} × ${c.ups.unitKW} kW needed for ${c.sizingKW} kW; ${c.topology} wants ${unitsFor(c.ups.needed,c.topology)}, ${c.ups.installed} installed.`});
@@ -526,7 +549,7 @@ export function issues(board:Board,site:Site|string,pre?:DcCalc,o:{grouped?:bool
  for(const r of c.racks){
   const load=Math.max(r.kW,r.designKW);
   if(r.feedAPct>80||r.feedBPct>80)add({id:`rpdu-${r.slotId}`,group:'rpdu',item:`${r.label} · ${Math.max(r.feedAPct,r.feedBPct)} %`,severity:'error',category:'power',title:`Rack ${r.label} PDU at ${Math.max(r.feedAPct,r.feedBPct)} %`,detail:`${load} kW per rack on ${r.rackPduKW} kW rack PDUs${r.feedB?' (A/B share)':''}. ${r.feedB&&load>r.rackPduKW?'One PDU cannot carry the rack alone on failover.':'Choose a higher-amp or 3-phase PDU.'}`,target:{slotId:r.slotId,...(r.rackId?{rackId:r.rackId}:{})}});
-  else if(r.feedB&&load>r.rackPduKW)add({id:`rpdu-fail-${r.slotId}`,group:'rpdu-fail',item:`${r.label} · ${load} kW`,severity:'warn',category:'power',title:`Rack ${r.label}: no PDU failover headroom`,detail:`${load} kW > one ${r.rackPduKW} kW PDU: losing feed A or B trips the other.`,target:{slotId:r.slotId,...(r.rackId?{rackId:r.rackId}:{})}});
+  if(load>r.rackPduKW)add({id:`rpdu-fail-${r.slotId}`,group:'rpdu-fail',item:`${r.label} · ${load} kW on ${r.rackPduKW} kW`,severity:'error',category:'power',title:`Rack ${r.label}: rack PDU capacity ${r.rackPduKW} kW < load ${load} kW`,detail:`${r.feedB?'Each side must carry the whole rack on failover':'The rack PDUs cannot carry the load'}: add PDUs per side (e.g. 4 × 415 V 3Φ 60 A for a 135 kW rack) or feed it from power shelves / busway tap-offs.`,target:{slotId:r.slotId,...(r.rackId?{rackId:r.rackId}:{})}});
   const p=allSlots(m).find(x=>x.slot.id===r.slotId)!,maxAir=COOLING_TYPES[p.hall.coolingType].maxRackKW;
   if(r.cooling==='air'&&load>maxAir)add({id:`air-${r.slotId}`,group:'air',item:`${r.label} · ${load} kW`,severity:'error',category:'cooling',title:`Rack ${r.label} ${load} kW is beyond air cooling (${maxAir} kW)`,detail:`${COOLING_TYPES[p.hall.coolingType].label} handles ≈${maxAir} kW/rack. Above ~15 kW use a rear-door heat exchanger; above ~40 kW direct-to-chip liquid (CDU).`,target:{slotId:r.slotId,...(r.rackId?{rackId:r.rackId}:{})}});
   if(r.risk!=='ok')add({id:`inlet-${r.slotId}`,group:'inlet',item:`${r.label} · ${r.inletC} °C`,severity:r.risk==='high'?'error':'warn',category:'cooling',title:`Rack ${r.label} inlet ${r.inletC} °C`,detail:`ASHRAE recommended ${ASHRAE.recommended.minC}–${ASHRAE.recommended.maxC} °C; A1 allowable to ${ASHRAE.classes.A1.maxC} °C.`,target:{slotId:r.slotId,...(r.rackId?{rackId:r.rackId}:{})}});
@@ -550,7 +573,7 @@ export function issues(board:Board,site:Site|string,pre?:DcCalc,o:{grouped?:bool
  }
  if(c.crahNeeded+1>c.crahInstalled&&c.crahNeeded>0)add({id:'crah',severity:c.crahNeeded>c.crahInstalled?'error':'warn',category:'cooling',title:`Cooling units: ${c.crahInstalled} installed, ${c.crahNeeded}+1 needed`,detail:`${r1(c.airflowCFM[0]/CFM_PER_KW[0])} kW of air-side heat. Keep at least N+1 CRAH/in-row units.`});
  if(c.chiller.installed<c.chiller.needed+(c.topology==='N'?0:1))add({id:'chiller',severity:'warn',category:'cooling',title:`Chillers: ${c.chiller.installed} × ${c.chiller.tons} t for ${c.coolingTons} t`,detail:`Needed ${c.chiller.needed}${c.topology==='N'?'':' + 1 spare'}.`});
- for(const t of c.trays)if(t.fillPct>TRAY_FILL_MAX_PCT)add({id:`tray-${t.id}`,severity:'error',category:'cabling',title:`Tray ${t.id} at ${t.fillPct} % fill`,detail:`Above the ${TRAY_FILL_MAX_PCT} % design fill: add a parallel tray or widen it.`,target:{trayId:t.id}});
+ for(const t of c.trays)if(t.fillPct>TRAY_FILL_MAX_PCT)add({id:`tray-${t.id}`,severity:'error',category:'cabling',title:`${labelOf(m,t.id)} at ${t.fillPct} % fill`,detail:`Above the ${TRAY_FILL_MAX_PCT} % design fill: add a parallel tray or widen it.`,target:{trayId:t.id}});
  for(const l of c.fibre.links)for(const p of l.problems)add({id:`link-${l.cableId}-${out.length}`,severity:'error',category:'cabling',title:p.split(':')[0].slice(0,80),detail:p,target:{cableId:l.cableId,rackId:l.fromRack}});
  // racks that are in the model but whose board rack vanished
  for(const p of allSlots(m))if(p.slot.rackId&&!board.racks.some(r=>r.id===p.slot.rackId))add({id:`stale-${p.slot.id}`,severity:'info',category:'space',title:`Position ${p.slot.label} points at a deleted rack`,detail:'Re-link the cabinet or clear it.'});

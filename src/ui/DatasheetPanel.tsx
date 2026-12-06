@@ -3,6 +3,8 @@ import type {Board,Device} from '../board';
 import type {NetRuntime} from '../net/types';
 import {specFor,datasheetRows,checkLimits,featureSupport,compareSpecs} from '../specs/index';
 
+/** Hosts, GPU trays and APs only show features that apply to an endpoint; routing/switching chips would be noise. Power and patch gear show none. */
+const HOST_KINDS=new Set(['server','workstation','ap','phone']),HOST_FEATURES=['802.1X','MACsec','IPsec','PTP'];
 const FEATURES=['OSPF','BGP','EIGRP','VRF','HSRP','VXLAN','MPLS','MACsec','802.1X','NAT','IPsec','PoE','Stacking','MLAG','NetFlow','PTP'];
 
 /** Datasheet: the real specs, limits and licensed features of this model — and where this build is pushing them. */
@@ -18,8 +20,8 @@ export function DatasheetPanel({board,device,rt,catalog}:{board:Board;device:Dev
   <header className="ds-head"><div><strong>{s.vendor} {s.model}</strong>{s.confidence==='approx'&&<span className="ds-approx" title="Some values are approximations where no public datasheet figure was available">approx.</span>}</div>
    {s.source?.title&&<small>Source: {s.source.url?<a href={s.source.url} target="_blank" rel="noreferrer">{s.source.title}</a>:s.source.title}{s.source.date?` (${s.source.date})`:''}</small>}</header>
   {lim.length>0&&<ul className="findings ds-lim">{lim.map(l=><li key={l.id} className={l.severity==='critical'?'sev-err':l.severity==='warning'?'sev-warn':'sev-tip'}><div className="f-head"><span className="f-sev">{l.severity==='critical'?'Over limit':l.severity==='warning'?'Near limit':'Note'}</span><span className="f-title">{l.title}</span><span className="f-area">{l.actual} / {l.limit}</span></div><div className="f-body"><p>{l.detail}</p>{l.fix&&<p className="f-learn">➜ {l.fix}</p>}</div></li>)}</ul>}
-  <div className="ds-feat" role="list" aria-label="Feature support">{FEATURES.map(f=>{let r:{supported:boolean;licence?:string;note?:string};try{r=featureSupport(device,f);}catch{r={supported:false,note:'unknown'};}
-   return <span key={f} role="listitem" className={`ds-chip ${r.supported?(r.licence?'lic':'yes'):'no'}`} title={[r.licence?`Requires ${r.licence}`:'',r.note??''].filter(Boolean).join(' · ')||(r.supported?'Supported':'Not supported')}>{r.supported?(r.licence?'◐':'✓'):'✕'} {f}</span>;})}</div>
+  {(device.kind==='switch'||device.kind==='router'||device.kind==='firewall'||HOST_KINDS.has(device.kind))&&<div className="ds-feat" role="list" aria-label="Feature support">{(HOST_KINDS.has(device.kind)?HOST_FEATURES:FEATURES).map(f=>{let r:{supported:boolean;licence?:string;note?:string};try{r=featureSupport(device,f);}catch{r={supported:false,note:'unknown'};}
+   return <span key={f} role="listitem" className={`ds-chip ${r.supported?(r.licence?'lic':'yes'):'no'}`} title={[r.licence?`Requires ${r.licence}`:'',r.note??''].filter(Boolean).join(' · ')||(r.supported?'Supported':'Not supported')}>{r.supported?(r.licence?'◐':'✓'):'✕'} {f}</span>;})}</div>}
   {rows.map(sec=><details key={sec.section} className="ds-sec" open={open===sec.section||sec.section===rows[0]?.section} onToggle={e=>{if((e.target as HTMLDetailsElement).open)setOpen(sec.section);}}><summary>{sec.section}</summary>
    <table className="cfg-table"><tbody>{sec.rows.map(([k,v],i)=><tr key={i}><th>{k}</th><td>{v}</td></tr>)}</tbody></table></details>)}
   <div className="ds-cmp"><label><span>Compare with</span><select value={cmp} onChange={e=>setCmp(e.target.value)}><option value="">Choose a model…</option>{catalog.filter(c=>c.key!==device.modelKey).map(c=><option key={c.key} value={c.key}>{c.label}</option>)}</select></label>

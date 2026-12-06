@@ -2,7 +2,8 @@
    Reads the same topology model as the engine (buildCtx) so findings agree with ping/traffic results. */
 import type {Board,Device,Endpoint,CableType} from '../board.ts';
 import {voiceOf} from './topology.ts';
-import {domainOf,ownerNear} from './topology.ts';
+import {domainOf,ownerNear,providerOwned} from './topology.ts';
+import {deviceRole,ROLE_STYLE} from '../roles.ts';
 import {at,ports,cableTypesForPair} from '../board.ts';
 import {deviceOnline,linkDetail} from '../hardware.ts';
 import {portProfile} from '../switching.ts';
@@ -167,6 +168,14 @@ for(const d of board.devices){const p=poeFromPlan(c,d);if(p&&p.used>p.budget)add
  for(const [id,o] of c.ribOverflow)add({id:`l3:rib-limit:${id}`,severity:'error',area:'l3',title:`${dv(id).name}: routing table full (${o.limit} routes)`,detail:`${o.dropped.length} route(s) were not installed, e.g. ${o.dropped[0].prefix}/${maskLen(o.dropped[0].mask)}. Traffic to those prefixes follows a less specific route or is dropped.`,devices:[id],learn:'Every platform has a fixed FIB size; summarise routes or use a larger router.'});
  for(const [id,vs] of c.stpOverflow)add({id:`l2:stp-instances:${id}`,severity:'warning',area:'l2',title:`${dv(id).name}: spanning-tree instance limit reached`,detail:`VLAN ${vs.join(', ')} run without spanning tree on this switch, so a loop in those VLANs would cause a broadcast storm.`,devices:[id],learn:'PVST+ runs one STP instance per VLAN; platforms cap the count. Prune VLANs from trunks or move to MST.'});
  for(const ch of c.channels){const h=ch.members.filter(m=>m.state==='H');if(h.length)add({id:`l2:lacp-standby:${ch.dev}:${ch.id}`,severity:'tip',area:'l2',title:`${dv(ch.dev).name} Port-channel${ch.id}: ${h.length} member(s) in hot-standby`,detail:'The platform bundles only its maximum number of active LACP members; the rest wait as standby links.',devices:[ch.dev],learn:'Hot-standby members take over when an active member fails.'});}
+ // ---------- oversubscription vs design targets (same accounting as the Path tool: host-facing vs upstream link speed)
+ for(const s of board.devices){if(s.kind!=='switch'||providerOwned(s,board))continue;let acc=0,up=0,servers=false,fabric=false;
+  for(const l of c.links){if(!l.up||l.stack||l.wifi)continue;const me=l.a.dev.id===s.id?l.a:l.b.dev.id===s.id?l.b:undefined;if(!me)continue;const peer=me===l.a?l.b.dev:l.a.dev,sp=l.speed;
+   if(isHostDev(peer)){acc+=sp;if(peer.kind==='server')servers=true;}else{up+=sp;if(peer.kind==='switch'&&isRouterDev(peer))fabric=true;}}
+  if(!acc||!up)continue;const ratio=Math.round(acc/up*10)/10,dc=servers&&fabric,target=dc?3:20;
+  if(ratio>target)add({id:`design:oversub:${s.id}`,severity:'warning',area:'design',title:`${s.name} oversubscribed ${ratio}:1 (target ≤ ${target}:1)`,detail:`${Math.round(acc/1000)} Gb/s of ${dc?'server':'access'} ports share ${Math.round(up/1000)} Gb/s of uplinks. ${dc?'Data-centre leaves are normally designed at 3:1 or better (1:1 for storage/AI).':'Campus access is normally designed at 20:1 or better.'}`,devices:[s.id],learn:'Oversubscription = host-facing bandwidth ÷ uplink bandwidth. Add uplinks (or faster ones) to lower it; the Path tool shows the same ratio per hop.'});}
+ // ---------- single points of failure on the internet path, when the design claims redundancy
+ spofInternet(board,c,add);
  // ---------- design tips: single points of failure
  const sws=board.devices.filter(d=>d.kind==='switch');
  if(sws.length>=2)for(const s of sws){const up=c.links.filter(l=>!l.stack&&(l.a.dev.id===s.id||l.b.dev.id===s.id)).filter(l=>{const o=l.a.dev.id===s.id?l.b.dev:l.a.dev;return o.kind==='switch'||o.kind==='router'||o.kind==='firewall';});
@@ -183,7 +192,7 @@ for(const d of board.devices){const p=poeFromPlan(c,d);if(p&&p.used>p.budget)add
 type Add=(f:Finding)=>void;
 /** Device hardening checks (IOS-style): VTY login/transport, enable secret, HTTP server, SNMP communities, password encryption, default hostname, SSH v1. */
 function hardening(board:Board,add:Add){
- board.devices.forEach((d,idx)=>{if(d.kind!=='switch'&&d.kind!=='router'&&d.kind!=='firewall')return;const n=d.net??({} as NetConfig);
+ board.devices.forEach((d,idx)=>{if(d.kind!=='switch'&&d.kind!=='router'&&d.kind!=='firewall')return;if(providerOwned(d,board))return; /* the provider configures its own gear */const n=d.net??({} as NetConfig);
   const lv=n.lines?.vty,vtyT:string[]=n.vty?.transport??(lv?.transport?String(lv.transport).split(/\s+/):[]),login=n.vty?.login??(lv?(lv.login===false?'none':lv.login?'line':undefined):undefined);
   const sshPrep=['configure terminal',...(n.domain?[]:['ip domain-name lab.local']),...((n.rsaKeyBits??0)>=768?[]:['crypto key generate rsa modulus 2048']),...((n.users??[]).length?[]:['username admin privilege 15 secret <choose-a-secret>'])];
   const toSsh=edit(d.id,x=>{const m=netOf_(x);m.domain??='lab.local';if((m.rsaKeyBits??0)<768)m.rsaKeyBits=2048;if(!(m.users??[]).length)m.users=[{name:'admin',privilege:15,secret:'Ch@ngeMe-Lab1'}];m.vty={...(m.vty??{transport:['ssh'],login:'local'}),transport:['ssh'],login:'local'};if(m.lines?.vty)m.lines={...m.lines,vty:{...m.lines.vty,transport:'ssh',login:true}};});
@@ -269,6 +278,23 @@ function returnRoutes(board:Board,c:Ctx,add:Add,hosts:Device[]){
    fix:{label:`ip route ${net} ${A.mask} ${nh} on ${rtr.name}`,apply:edit(rtr.id,d=>{const n=netOf_(d);n.routes=[...(n.routes??[]),{prefix:net,mask:A.mask!,nextHop:nh!}];}),cli:[{device:rtr.id,lines:['configure terminal',`ip route ${net} ${A.mask} ${nh}`,'end']}]}});}
 }
 
+function spofInternet(board:Board,c:Ctx,add:Add){
+ const inet=board.devices.filter(d=>providerOwned(d,board)&&/isp|internet/i.test(d.name));if(!inet.length)return;
+ const adj=new Map<string,Set<string>>();for(const l of c.links){if(!l.up||l.wifi)continue;const a=l.a.dev.id,z=l.b.dev.id;(adj.get(a)??adj.set(a,new Set()).get(a)!).add(z);(adj.get(z)??adj.set(z,new Set()).get(z)!).add(a);}
+ const reach=(from:string,skip:string)=>{const seen=new Set([from]),q=[from];while(q.length){const x=q.shift()!;for(const y of adj.get(x)??[])if(y!==skip&&!seen.has(y)){seen.add(y);q.push(y);}}return seen;};
+ const bySite=new Map<string,Device[]>();for(const d of board.devices)if(!providerOwned(d,board)&&!isHostDev(d)&&d.kind!=='patch'&&d.kind!=='power')bySite.set(d.site??'',[...(bySite.get(d.site??'')??[]),d]);
+ for(const [site,devs] of bySite){const role=(d:Device)=>d.kind==='firewall'?'firewall':d.kind==='router'?'router':d.kind==='switch'&&(d.net?.ipRouting||isRouterDev(d)&&Object.values(d.net?.svis??{}).some(x=>x.ip))?'core':'';
+  const cnt=new Map<string,number>();for(const d of devs){const r=role(d);if(r)cnt.set(r,(cnt.get(r)??0)+1);}
+  const kind=board.sites?.find(x=>x.id===site)?.kind,claims=[...cnt.values()].some(n=>n>=2)||kind==='enterprise'||kind==='datacenter';if(!claims)continue;
+  const src=inet.find(i=>reach(i.id,'').has(devs[0].id));if(!src)continue;const base=reach(src.id,'');
+  const need=devs.filter(d=>base.has(d.id)&&d.kind==='switch');
+  for(const x of devs){if(!role(x)||!base.has(x.id))continue;const r=reach(src.id,x.id);const cut=need.filter(d=>d.id!==x.id&&!r.has(d.id));
+   // only where the design intended redundancy: something cut off is itself multi-homed (≥ 2 network uplinks)
+   if(!cut.some(d=>[...(adj.get(d.id)??[])].filter(y=>{const yd=at(board,y);return yd&&!isHostDev(yd);}).length>=2))continue;
+   add({id:`design:spof-internet:${x.id}`,severity:'warning',area:'design',title:`${x.name} is a single point of failure on the internet path`,detail:`The design is redundant elsewhere, but if ${x.name} fails ${cut.length} switch${cut.length>1?'es':''} (${cut.slice(0,3).map(d=>d.name).join(', ')}${cut.length>3?' …':''}) lose internet access.`,devices:[x.id,...cut.slice(0,3).map(d=>d.id)],learn:'Redundant designs pair every device on the path (two firewalls/edges, two cores, dual-homed distribution) so any single failure leaves a path; the Path tool lists the same single points of failure.'});}
+  // a single internet circuit
+  const edges=devs.filter(d=>(adj.get(d.id)??new Set()).has(src.id));if(edges.length===1&&c.links.filter(l=>l.up&&((l.a.dev.id===edges[0].id&&l.b.dev.id===src.id)||(l.b.dev.id===edges[0].id&&l.a.dev.id===src.id))).length===1&&(cnt.get('core')??0)>=2)
+   add({id:`design:spof-circuit:${edges[0].id}`,severity:'warning',area:'design',title:`${edges[0].name} has a single internet circuit`,detail:'The inside of the network is redundant but everything leaves on one ISP link: a fibre cut or provider outage takes the whole site offline.',devices:[edges[0].id],learn:'Add a second circuit (ideally a second provider) or a second edge device.'});}}
 function stpDesign(board:Board,c:Ctx,add:Add){
  const sws=board.devices.filter(d=>d.kind==='switch'&&deviceOnline(d));if(sws.length<2)return;
  const nb=new Map<string,number>(),hh=new Set<string>();
@@ -277,7 +303,7 @@ function stpDesign(board:Board,c:Ctx,add:Add){
  const core=[...sws].sort((x,y)=>swNbrs(y)-swNbrs(x)||Number(hasHosts(x))-Number(hasHosts(y))||x.name.localeCompare(y.name))[0];
  const bad=Object.entries(c.stpRes.rootBridge).map(([vs,root])=>({v:Number(vs),r:at(board,root)})).filter(x=>x.r&&x.r.id!==core.id&&hasHosts(x.r)&&swNbrs(core)>swNbrs(x.r));
  if(bad.length){const vl=bad.map(x=>x.v),names=[...new Set(bad.map(x=>x.r!.name))];
-  add({id:`design:stp-root:${core.id}`,severity:'tip',area:'design',title:`STP root for VLAN ${vl.join(', ')} is access switch ${names.join(', ')}`,detail:`The root was elected by lowest MAC, so traffic between access switches may detour through ${names.join(', ')}. ${core.name} is better connected.`,devices:[...new Set(bad.map(x=>x.r!.id)),core.id],learn:'Pin the root bridge on the core/distribution switch with a lower priority (e.g. 24576).',
+  add({id:`design:stp-root:${core.id}`,severity:'tip',area:'design',title:`STP root for VLAN ${vl.join(', ')} is ${[...new Set(bad.map(x=>ROLE_STYLE[deviceRole(x.r!,board)]?.label.toLowerCase()??'switch'))].join('/')} ${names.join(', ')}`,detail:`The root was elected by lowest MAC, so traffic between access switches may detour through ${names.join(', ')}. ${core.name} is better connected.`,devices:[...new Set(bad.map(x=>x.r!.id)),core.id],learn:'Pin the root bridge on the core/distribution switch with a lower priority (e.g. 24576).',
    fix:{label:`spanning-tree vlan ${vl.join(',')} priority 24576 on ${core.name}`,apply:edit(core.id,d=>{const n=netOf_(d);n.stpVlan={...(n.stpVlan??{}),...Object.fromEntries(vl.map(v=>[String(v),24576]))};}),cli:[{device:core.id,lines:['configure terminal',`spanning-tree vlan ${vl.join(',')} priority 24576`,'end']}]}});}
  // loops in a VLAN with STP disabled somewhere on the loop
  const vlans=new Set<number>();for(const s of sws)for(const v of s.net?.stp?.disabledVlans??[])vlans.add(v);

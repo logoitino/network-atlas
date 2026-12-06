@@ -46,10 +46,10 @@ export const RACK_ACCESSORIES:RackAccessory[]=[
 // ───────────────────────────── power chain
 export type Topology='N'|'N+1'|'2N'|'2N+1';
 export const TOPOLOGIES:Record<Topology,{label:string;uptimeTier:string;feeds:1|2;spare:number;multiplier:number;notes:string}>={
- 'N':{label:'N — no redundancy',uptimeTier:'Tier I',feeds:1,spare:0,multiplier:1,notes:'Exactly enough capacity; any failure or maintenance is an outage.'},
- 'N+1':{label:'N+1 — one spare module',uptimeTier:'Tier II/III',feeds:2,spare:1,multiplier:1,notes:'One spare UPS module/generator; one distribution path (or A/B from one source).'},
- '2N':{label:'2N — two independent systems',uptimeTier:'Tier IV',feeds:2,spare:0,multiplier:2,notes:'Two complete A and B paths; either carries 100 % of the IT load. Each side is loaded ≤ 50 %.'},
- '2N+1':{label:'2N+1 — two systems, each with a spare',uptimeTier:'Tier IV+',feeds:2,spare:1,multiplier:2,notes:'2N with a spare module on each side; survives a failure during maintenance.'},
+ 'N':{label:'N — no redundancy',uptimeTier:'typical of Tier I',feeds:1,spare:0,multiplier:1,notes:'Exactly enough capacity; any failure or maintenance is an outage.'},
+ 'N+1':{label:'N+1 — one spare module',uptimeTier:'typical of Tier II/III',feeds:2,spare:1,multiplier:1,notes:'One spare UPS module/generator; one distribution path (or A/B from one source).'},
+ '2N':{label:'2N — two independent systems',uptimeTier:'typical of Tier IV',feeds:2,spare:0,multiplier:2,notes:'Two complete A and B paths; either carries 100 % of the IT load. Each side is loaded ≤ 50 %.'},
+ '2N+1':{label:'2N+1 — two systems, each with a spare',uptimeTier:'typical of Tier IV',feeds:2,spare:1,multiplier:2,notes:'2N with a spare module on each side; survives a failure during maintenance.'},
 };
 export type UtilityFeed={key:string;label:string;kV:number;mva:number;approx:true};
 export const UTILITY_FEEDS:UtilityFeed[]=[

@@ -10,7 +10,7 @@ import {createNetRuntime} from '../src/net/engine.ts';
 export type Rt=ReturnType<typeof createNetRuntime>;
 export const newRt=()=>createNetRuntime();
 export function dev(kind:Kind,id:string,name:string,model?:string,extra:Partial<Device>={}):Device{
- const d=make(kind,0);return {...d,id,name,...(model?(model.includes('nexus')||model.includes('qfx5120')||model.includes('cx-8325')?{reference:model as never}:{modelKey:model as never}):{}),...extra};
+ const d=make(kind,0);return {...d,id,name,...(model?(['nexus-93180yc-fx3','qfx5120-48y','cx-8325-jl625a'].includes(model)?{reference:model as never}:{modelKey:model as never}):{}),...extra};
 }
 export const board=(devices:Device[]):Board=>({...blank(),devices});
 /** Cable two named ports (real CLI names), seating compatible optics when needed. */

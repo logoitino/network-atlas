@@ -1,3 +1,4 @@
+import {sameNet} from './net/ip.ts';
 import {at,blank,catalog,make,ports,type Board,type Cable,type Device,type Endpoint,type PortProfile} from './board.ts';
 import {portProfile} from './switching.ts';
 
@@ -36,7 +37,12 @@ export function wantedProfile(b:Board,d:Device,port:string):{profile:PortProfile
  if(d.kind!=='switch')return undefined;
  const end={device:d.id,port},link=cableAt(b,end);if(!link)return undefined;
  const far=opposite(link,end),peer=at(b,far.device);if(!peer)return undefined;
+ // a routed port (no switchport / NVUE address / channel member) is configured by definition
+ const ic=d.net?.ifaces?.[port] as {routed?:boolean;ip?:string;channelGroup?:unknown}|undefined;if(ic?.routed||ic?.ip||ic?.channelGroup)return undefined;
  if(peer.kind==='server'||peer.kind==='workstation'||peer.kind==='ap'||peer.kind==='phone'){
+  // engine-addressed hosts (IP / DHCP): an explicitly configured access port whose VLAN routes the host's subnet is correct, whatever the legacy device VLAN says
+  const pf=d.portProfiles?.[port],hip=peer.net?.host?.ip??peer.net?.lease?.ip;
+  if(pf&&pf.mode==='access'&&(peer.net?.host||peer.net?.lease)){const svi=d.net?.svis?.[String(pf.vlan)];if(!hip||!svi?.ip||!svi.mask||sameNet(hip,svi.ip,svi.mask)||!Object.values(d.net?.svis??{}).some(x=>x.ip&&x.mask&&sameNet(hip,x.ip,x.mask)))return undefined;}
   // A trunk whose native VLAN carries the host's untagged frames is valid (APs and phones are often trunked this way).
   const cur=portProfile(d,port);if(cur.mode==='trunk'&&((d.net?.ifaces?.[port]?.nativeVlan??1)===peer.vlan||peer.kind==='ap'||peer.kind==='phone'))return undefined;
   return {profile:{mode:'access',vlan:peer.vlan},why:`${peer.name} sends untagged frames in this lab. Give the switch port access VLAN ${peer.vlan}.`};

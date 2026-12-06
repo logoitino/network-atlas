@@ -4,6 +4,7 @@ import {useEffect,useMemo,useRef,useState} from 'react';
 import type {Board} from '../board.ts';
 import {dcimTelemetry,powerPath,type Fault,type RackReading,type Telemetry} from './dcim.ts';
 import {powerPlan} from './powerPlan.ts';
+import {dcSite,labelOf,readDc} from './model.ts';
 
 export type Sim={t:number;playing:boolean;speed:number;faults:Fault[];tel:Telemetry;hist:Map<string,{kW:number[];inlet:number[]}>;facHist:{kW:number[];pue:number[];inlet:number[]};
  setPlaying:(b:boolean)=>void;setSpeed:(n:number)=>void;setT:(n:number)=>void;addFault:(f:Fault)=>void;clearFaults:()=>void;msPerSample:number};
@@ -39,7 +40,7 @@ export function Sparkline({data,w=90,h=22,color='#1f5fbf',max,min}:{data:number[
 const sevIcon={critical:'●',warn:'▲',info:'ℹ'};
 type MTab='overview'|'alarms'|'rack'|'path'|'faults'|'plan';
 export function MonitorPanel({board,siteId,sim,selSlot,setSel,onOpenRack}:{board:Board;siteId:string;sim:Sim;selSlot?:string;setSel:(id:string)=>void;onOpenRack:(id:string)=>void}){
- const [tab,setTab]=useState<MTab>('overview'),[dev,setDev]=useState<string|undefined>(),tel=sim.tel,f=tel.facility;
+ const [tab,setTab]=useState<MTab>('overview'),[dev,setDev]=useState<string|undefined>(),tel=sim.tel,f=tel.facility,mdl=readDc(dcSite(board,siteId)),L=(id:string)=>labelOf(mdl,id);
  const rack=tel.racks.find(r=>r.slotId===selSlot);
  useEffect(()=>{if(selSlot)setTab(t=>t==='overview'||t==='alarms'?'rack':t);},[selSlot]);
  const plan=useMemo(()=>tab==='plan'?powerPlan(board,siteId):undefined,[tab,board,siteId]);
@@ -59,19 +60,20 @@ export function MonitorPanel({board,siteId,sim,selSlot,setSel,onOpenRack}:{board
     <tr><td>Generators</td><td>{f.generator.running?`running · ${f.generator.loadKW} kW (${f.generator.loadPct} %)`:'standby'}</td><td>{f.generator.fuelHours} h fuel</td></tr>
     {f.wueLPerKWh>0&&<tr><td>WUE</td><td colSpan={2}>{f.wueLPerKWh} L/kWh</td></tr>}
     {tel.halls.map(h=><tr key={h.id}><td>{h.name}</td><td>{h.kW} kW · {h.capacityKW?`cooling ${h.usedPct} % of ${h.capacityKW} kW`:'NO COOLING'}</td><td className={h.supplyC>25?'bad':''}>supply {h.supplyC} / return {h.returnC} °C</td></tr>)}
-    {tel.cdus.map(cd=><tr key={cd.id}><td>CDU</td><td>{cd.id.replace(/^hall-\d+-row-/,'')} · {cd.pumpsOk}/{cd.pumps} pumps</td><td className={cd.pumpsOk===0||cd.leak?'bad':cd.loadPct>100?'warn':''}>{cd.loadKW} kW · {cd.flowLpm} L/min · {cd.supplyC}→{cd.returnC} °C</td></tr>)}
-    {tel.feeds.map(fd=><tr key={fd.id}><td>Feed {fd.side}</td><td>{fd.id}</td><td className={fd.tripped||fd.lost||fd.pct>=100?'bad':fd.pct>=80?'warn':''}>{fd.tripped?'TRIPPED':fd.lost?'LOST':`${fd.kW} kW · ${fd.pct} %`}</td></tr>)}
+    {tel.cdus.map(cd=><tr key={cd.id}><td>CDU</td><td>{L(cd.id)} · {cd.pumpsOk}/{cd.pumps} pumps</td><td className={cd.pumpsOk===0||cd.leak?'bad':cd.loadPct>100?'warn':''}>{cd.loadKW} kW · {cd.flowLpm} L/min · {cd.supplyC}→{cd.returnC} °C</td></tr>)}
+    {(['A','B'] as const).map(side=>{const fs=tel.feeds.filter(x=>x.side===side);if(!fs.length)return null;const worst=fs.reduce((a,x)=>x.pct>a.pct?x:a,fs[0]),bad=fs.filter(x=>x.tripped||x.lost);
+     return <tr key={side}><td>Feed {side}</td><td>{fs.length} PDU{fs.length>1?'s':''} · {Math.round(fs.reduce((a,x)=>a+x.kW,0))} kW</td><td className={bad.length||worst.pct>=100?'bad':worst.pct>=80?'warn':''}>{bad.length?`${bad.filter(x=>x.tripped).length?`${bad.filter(x=>x.tripped).length} TRIPPED`:''}${bad.filter(x=>x.lost).length?` ${bad.filter(x=>x.lost).length} LOST`:''}`:`worst ${L(worst.id).split(' · ')[0]} ${worst.pct} %`}</td></tr>;})}
    </tbody></table>
    <h4>Racks <small>kW · inlet °C (last {sim.hist.values().next().value?.kW.length??0} samples)</small></h4>
    <div className="dcm-grid">{tel.racks.map(r=>{const h=sim.hist.get(r.slotId);return <button key={r.slotId} className={`dcm-cell risk-${r.risk}${selSlot===r.slotId?' sel':''}`} onClick={()=>setSel(r.slotId)}>
     <span className="l">{r.label}</span><span className="v">{r.kW} kW · {r.inletC}°</span><Sparkline data={h?.kW??[]} w={78} h={14}/><Sparkline data={h?.inlet??[]} w={78} h={14} color="#dc2626" min={18}/></button>;})}</div>
   </>}
-  {tab==='alarms'&&<>{!tel.alarms.length&&<p className="dc-ok">No active alarms. ✓</p>}<ul className="dc-issues">{tel.alarms.map(a=><li key={a.id} className={a.severity==='critical'?'error':a.severity}><span className="tag">{a.source.slice(0,32)}</span><b>{sevIcon[a.severity]} {a.message}</b><p>→ {a.action}</p></li>)}</ul></>}
-  {tab==='rack'&&(rack?<RackDrill r={rack} hist={sim.hist.get(rack.slotId)} onDev={id=>{setDev(id);setTab('path');}} onOpenRack={onOpenRack}/>:<p className="dc-note">Click a cabinet on the floor to drill down.</p>)}
+  {tab==='alarms'&&<>{!tel.alarms.length&&<p className="dc-ok">No active alarms. ✓</p>}<ul className="dc-issues">{tel.alarms.map(a=><li key={a.id} className={a.severity==='critical'?'error':a.severity}><span className="tag">{a.source.slice(0,40)}</span><b>{sevIcon[a.severity]} {a.message}</b><p>→ {a.action}</p></li>)}</ul></>}
+  {tab==='rack'&&(rack?<RackDrill L={L} r={rack} hist={sim.hist.get(rack.slotId)} onDev={id=>{setDev(id);setTab('path');}} onOpenRack={onOpenRack}/>:<p className="dc-note">Click a cabinet on the floor to drill down.</p>)}
   {tab==='path'&&<PathView board={board} siteId={siteId} tel={tel} rack={rack} dev={dev} setDev={setDev}/>}
-  {tab==='faults'&&<Faults sim={sim} rack={rack} board={board}/>}
+  {tab==='faults'&&<Faults sim={sim} rack={rack} board={board} L={L}/>}
   {tab==='plan'&&plan&&<>
-   <div className="dc-kpis"><K l="UPS" v={`${plan.ups.install} × ${plan.ups.kva} kVA`} s={`${plan.topology} · ${plan.ups.runtimeMin} min`}/><K l="Generators" v={`${plan.generator.install} × ${plan.generator.kW} kW`} s={`${plan.generator.fuelHours} h fuel`}/><K l="Cooling" v={`${plan.cooling.tons} t`} s={`${plan.cooling.crahCount} CRAH (N+1) · ${plan.cooling.chillers} chillers`}/><K l="First limit" v={`+${plan.binding?.racksMore??0} racks`} s={plan.binding?.name} tone={(plan.binding?.racksMore??0)<2?'bad':'ok'}/></div>
+   <div className="dc-kpis"><K l="UPS" v={`${plan.ups.install} × ${plan.ups.kva} kVA`} s={`${plan.topology} · ${plan.ups.runtimeMin} min`}/><K l="Generators" v={`${plan.generator.install} × ${plan.generator.kW} kW`} s={`${plan.generator.fuelHours} h fuel`}/><K l="Cooling" v={`${plan.cooling.tons} t`} s={`${plan.cooling.crahCount} CRAH (N+1) · ${plan.cooling.chillers} chillers`}/><K l="First limit" v={`${plan.binding?.headroomKW??0} kW`} s={`${plan.binding?.name??''} · ≈ +${plan.binding?.racksMore??0} average racks`} tone={(plan.binding?.headroomKW??0)<=0?'bad':(plan.binding?.racksMore??0)<2?'warn':'ok'}/></div>
    {plan.suggestions.length>0&&<ul className="dcm-sugg">{plan.suggestions.slice(0,8).map((s,i)=><li key={i}>{s}</li>)}{plan.suggestions.length>8&&<li>… {plan.suggestions.length-8} more</li>}</ul>}
    <h4>Headroom</h4><table className="dc-table"><tbody>{plan.limits.map(l=><tr key={l.name}><td>{l.name}</td><td>{l.usedKW} / {l.capacityKW} kW</td><td className={l.racksMore<2?'bad':l.racksMore<6?'warn':''}>+{l.racksMore}</td></tr>)}</tbody></table>
    <h4>Per rack</h4><div className="dc-scroll"><table className="dc-table dc-fibre"><thead><tr><th>Rack</th><th>kW/cord</th><th>Whip</th><th>Rack PDU</th><th>Whip A / B</th></tr></thead><tbody>{plan.racks.map(r=><tr key={r.slotId}><td>{r.label}</td><td>{r.perFeedKW}</td><td>{r.circuit.label}<small>{r.circuit.conductor} · {r.circuit.receptacle} · {r.circuit.kW} kW</small></td><td>{r.pdu}<small>{r.pdusPerRack} per rack</small></td><td>{r.whipA} m / {r.whipB??'—'} m</td></tr>)}</tbody></table></div>
@@ -81,14 +83,14 @@ export function MonitorPanel({board,siteId,sim,selSlot,setSel,onOpenRack}:{board
  </aside>;
 }
 function Bar({v,max=100,label}:{v:number;max?:number;label?:string}){const p=Math.min(100,v/max*100);return <span className="dcm-bar"><i style={{width:`${p}%`,background:p>=100?'#dc2626':p>=80?'#f59e0b':'#22c55e'}}/>{label&&<em>{label}</em>}</span>;}
-function RackDrill({r,hist,onDev,onOpenRack}:{r:RackReading;hist?:{kW:number[];inlet:number[]};onDev:(id:string)=>void;onOpenRack:(id:string)=>void}){
+function RackDrill({L,r,hist,onDev,onOpenRack}:{L:(id:string)=>string;r:RackReading;hist?:{kW:number[];inlet:number[]};onDev:(id:string)=>void;onOpenRack:(id:string)=>void}){
  const names=r.phaseKW.A.length===1?['L1-L2']:r.outlets.some(o=>o.phase==='L1')?['L1','L2','L3']:['L1-L2','L2-L3','L3-L1'];
  return <div className="dcm-rack">
   <div className="dcm-rack-h"><b>{r.label}</b><span>{r.kW} kW · {r.pdu.model}</span>{r.rackId&&<button onClick={()=>onOpenRack(r.rackId)}>Open rack</button>}</div>
   <div className="dcm-sens"><div className="dcm-cab"><span style={{background:heatCss(r.sensors.top)}}>Top {r.sensors.top}°</span><span style={{background:heatCss(r.sensors.mid)}}>Mid {r.sensors.mid}°</span><span style={{background:heatCss(r.sensors.bottom)}}>Bottom {r.sensors.bottom}°</span></div>
    <table className="dc-table"><tbody><tr><td>Inlet / exhaust</td><td>{r.inletC} / {r.exhaustC} °C (ΔT {r.deltaT})</td></tr><tr><td>Airflow</td><td className={r.cfmAvailable<r.cfmNeeded?'bad':''}>{r.cfmAvailable.toLocaleString()} of {r.cfmNeeded.toLocaleString()} CFM</td></tr><tr><td>RH / dew point</td><td>{r.rh} % / {r.dewC} °C</td></tr>
     <tr><td>Trend</td><td><Sparkline data={hist?.kW??[]} w={110}/> <Sparkline data={hist?.inlet??[]} w={110} color="#dc2626" min={18}/></td></tr></tbody></table></div>
-  {r.liquid&&<><h4>Liquid loop (TCS){r.liquid.cdu?` · ${r.liquid.cdu.replace(/^hall-\d+-row-/,'')}`:''}</h4>
+  {r.liquid&&<><h4>Liquid loop (TCS){r.liquid.cdu?` · ${L(r.liquid.cdu)}`:''}{r.liquid.failoverFrom?` (failed over from ${L(r.liquid.failoverFrom)})`:''}</h4>
    <table className="dc-table"><tbody><tr><td>Heat to liquid</td><td>{r.liquid.liquidKW} kW ({Math.round(r.liquid.liquidKW/Math.max(.01,r.kW)*100)} %)</td></tr>
     <tr><td>Flow</td><td className={r.liquid.flowLpm<r.liquid.designFlowLpm*.9?'bad':''}>{r.liquid.flowLpm} / {r.liquid.designFlowLpm} L/min</td></tr>
     <tr><td>Supply → return</td><td className={r.liquid.returnC>50?'bad':r.liquid.returnC>45?'warn':''}>{r.liquid.supplyC} → {r.liquid.returnC} °C</td></tr>
@@ -106,29 +108,29 @@ function RackDrill({r,hist,onDev,onOpenRack}:{r:RackReading;hist?:{kW:number[];i
 }
 const heatCss=(c:number)=>{const t=Math.max(0,Math.min(1,(c-18)/17));return `hsl(${(1-t)*220},70%,${88-t*20}%)`;};
 function PathView({board,siteId,tel,rack,dev,setDev}:{board:Board;siteId:string;tel:Telemetry;rack?:RackReading;dev?:string;setDev:(id:string)=>void}){
- const id=dev&&tel.racks.some(r=>r.devices.some(d=>d.id===dev))?dev:rack?.devices[0]?.id;
- if(!id)return <p className="dc-note">Select a rack with devices (click a cabinet), then a device.</p>;
- const paths=powerPath(board,siteId,id,tel),d=tel.racks.flatMap(r=>r.devices).find(x=>x.id===id)!;
- return <div className="dcm-path"><div className="dcm-rack-h"><b>{d.name}</b>{rack&&<select value={id} onChange={e=>setDev(e.target.value)}>{rack.devices.map(x=><option key={x.id} value={x.id}>{x.name}</option>)}</select>}</div>
+ const id=dev&&tel.racks.some(r=>r.devices.some(d=>d.id===dev))?dev:rack?.devices[0]?.id??rack?.slotId;
+ if(!id)return <p className="dc-note">Click a cabinet on the floor to trace its power path.</p>;
+ const paths=powerPath(board,siteId,id,tel),d=tel.racks.flatMap(r=>r.devices).find(x=>x.id===id);
+ return <div className="dcm-path"><div className="dcm-rack-h"><b>{d?.name??`${rack?.label} (design load)`}</b>{rack&&rack.devices.length>0&&<select value={id} onChange={e=>setDev(e.target.value)}>{rack.devices.map(x=><option key={x.id} value={x.id}>{x.name}</option>)}</select>}</div>
   <div className="dcm-paths">{paths.map(p=><div key={p.feed} className={`dcm-chain side-${p.feed}`}><h5>Feed {p.feed}</h5>{p.hops.map((h,i)=><div key={i} className={`dcm-hop k-${h.kind}${h.loadPct>=100?' bad':h.loadPct>=80?' warn':''}`}><span className="dcm-hop-l">{h.label}</span><span className="dcm-hop-d">{h.detail}</span><Bar v={h.loadPct} label={`${h.loadPct} % · ${h.capacity}`}/></div>)}</div>)}</div></div>;
 }
-function Faults({sim,rack,board}:{sim:Sim;rack?:RackReading;board:Board}){
+function Faults({sim,rack,board,L}:{sim:Sim;rack?:RackReading;board:Board;L:(id:string)=>string}){
  const crahs=sim.tel.crah,[crah,setCrah]=useState(crahs[0]?.id??''),[cdu,setCdu]=useState(sim.tel.cdus[0]?.id??''),dev=rack?.devices[0];
  const B=({label,f,disabled,hint}:{label:string;f:()=>Fault|undefined;disabled?:boolean;hint:string})=><button className="dcm-fault" disabled={disabled} title={hint} onClick={()=>{const x=f();if(x){sim.addFault(x);if(!sim.playing)sim.setPlaying(true);}}}>{label}<small>{hint}</small></button>;
  return <div><p className="dc-note">Faults start at the current simulated time; press ▶ to watch failover, inlet rise and alarms. Speed 60–300× shows minutes in seconds.</p>
   <div className="dcm-faults">
-   <div className="dcm-fault-row"><select value={crah} onChange={e=>setCrah(e.target.value)}>{crahs.map(c=><option key={c.id} value={c.id}>{c.id}</option>)}</select><B label="Fail CRAH" f={()=>crah?{kind:'crah-fail',id:crah}:undefined} hint="Cooling unit trips"/></div>
+   <div className="dcm-fault-row"><select value={crah} onChange={e=>setCrah(e.target.value)}>{crahs.map(c=><option key={c.id} value={c.id}>{L(c.id)}</option>)}</select><B label="Fail CRAH" f={()=>crah?{kind:'crah-fail',id:crah}:undefined} hint="Cooling unit trips"/></div>
    <B label="Fail all CRAHs" f={()=>{for(const c of crahs.slice(1))sim.addFault({kind:'crah-fail',id:c.id});return crahs[0]?{kind:'crah-fail',id:crahs[0].id}:undefined;}} hint="Total cooling loss"/>
    <B label="Lose feed A" f={()=>({kind:'feed-loss',side:'A'})} hint="A-side UPS/PDU output lost"/>
    <B label="Lose feed B" f={()=>({kind:'feed-loss',side:'B'})} hint="B-side lost"/>
    <B label="Utility outage" f={()=>({kind:'utility-loss'})} hint="UPS battery → generators in 12 s"/>
    <B label={`Fail PSU 1${dev?` · ${dev.name}`:''}`} disabled={!dev} f={()=>dev?{kind:'psu-fail',device:dev.id,slot:1}:undefined} hint="Select a rack first"/>
    <B label={`Fail fan${dev?` · ${dev.name}`:''}`} disabled={!dev} f={()=>dev?{kind:'fan-fail',device:dev.id}:undefined} hint="Remaining fans to 100 %"/>
-   {sim.tel.cdus.length>0&&<><div className="dcm-fault-row"><select value={cdu} onChange={e=>setCdu(e.target.value)}>{sim.tel.cdus.map(c=><option key={c.id} value={c.id}>{c.id.replace(/^hall-\d+-row-/,'')}</option>)}</select><B label="CDU pump fail" f={()=>cdu?{kind:'cdu-pump-fail',id:cdu,pumps:1}:undefined} hint="1 of 2 pumps (N+1)"/><B label="CDU down" f={()=>cdu?{kind:'cdu-pump-fail',id:cdu,pumps:2}:undefined} hint="No TCS flow"/></div>
+   {sim.tel.cdus.length>0&&<><div className="dcm-fault-row"><select value={cdu} onChange={e=>setCdu(e.target.value)}>{sim.tel.cdus.map(c=><option key={c.id} value={c.id}>{L(c.id)}</option>)}</select><B label="CDU pump fail" f={()=>cdu?{kind:'cdu-pump-fail',id:cdu,pumps:1}:undefined} hint="1 of 2 pumps (N+1)"/><B label="CDU down" f={()=>cdu?{kind:'cdu-pump-fail',id:cdu,pumps:2}:undefined} hint="No TCS flow"/></div>
     <B label="Facility water +8 K" f={()=>({kind:'fws-high',deltaC:8})} hint="Chiller / dry-cooler issue"/>
     <B label={`Leak${rack?.liquid?` · ${rack.label}`:''}`} disabled={!rack?.liquid} f={()=>rack?.liquid?{kind:'leak',rackId:rack.rackId}:undefined} hint="Select a liquid rack"/></>}
    <B label={`Remove blanking${rack?` · ${rack.label}`:''}`} disabled={!rack?.rackId} f={()=>rack?.rackId?{kind:'blanking-removed',rackId:rack.rackId}:undefined} hint="Exhaust recirculates"/>
   </div>
-  {sim.faults.length>0&&<><h4>Active</h4><ul className="dcm-sugg">{sim.faults.map((f,i)=><li key={i}>{f.kind}{'id' in f?` ${f.id}`:''}{'side' in f?` ${f.side}`:''}{'device' in f?` ${board.devices.find(d=>d.id===f.device)?.name??f.device}`:''}{'rackId' in f?` ${f.rackId}`:''} · since {Math.round(((sim.t-(f.at??0))/60))} min</li>)}</ul><button onClick={sim.clearFaults}>Clear all faults</button></>}
+  {sim.faults.length>0&&<><h4>Active</h4><ul className="dcm-sugg">{sim.faults.map((f,i)=><li key={i}>{f.kind}{'id' in f?` ${L(f.id)}`:''}{'side' in f?` ${f.side}`:''}{'device' in f?` ${board.devices.find(d=>d.id===f.device)?.name??f.device}`:''}{'rackId' in f?` ${f.rackId}`:''} · since {Math.round(((sim.t-(f.at??0))/60))} min</li>)}</ul><button onClick={sim.clearFaults}>Clear all faults</button></>}
  </div>;
 }

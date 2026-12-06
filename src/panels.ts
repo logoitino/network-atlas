@@ -1,5 +1,6 @@
 import type {Device} from './board.ts';
 import {powerProfile,FIXED_PSU} from './power.ts';
+import {deviceUnits} from './board.ts';
 
 /* Front/rear panel layouts shared by the 2D map, Data Center racks, cabling connectors and 3D meshes.
    Port counts, grouping and numbering follow each model's published faceplate; proportions are
@@ -686,15 +687,16 @@ function aiSpec(m:string|undefined):PanelSpec|undefined{
    for(let i=0;i<4;i++)jacks.push({x:30+i*30,y:-8,w:24,h:15,type:'qsfp',conn:'OSFP',label:`CX8 ${i+1} · ConnectX-8 SuperNIC 800G OSFP (backend scale-out, GPU ${i+1})`,legend:`CX${i+1}`});
    for(let i=0;i<2;i++)jacks.push({x:-40+i*24,y:-7,w:20,h:13,type:'qsfp',conn:'QSFP56',label:`DPU p${i} · BlueField-3 200G (frontend; QSFP112 modelled as 200G QSFP56-class)`,legend:`DPU${i}`});
    jacks.push({x:-62,y:-6,w:11,h:9,type:'rj45',conn:'management',label:'BMC · 1GbE OOB management (RJ-45)'},{x:-74,y:-4,w:8,h:5,type:'usb',conn:'USB',label:'USB · service console'});
-   for(let i=0;i<8;i++)extras.push({kind:'module',x:-184+i*13,y:-18,w:11,h:36,fill:'#2b3138',text:'',label:`E1.S NVMe bay ${i+1}`});
-   extras.push(...ledRow(160,-12,3,7),{kind:'button',x:176,y:6,w:6,h:6,fill:'#c9d1d6',label:'POWER'},{kind:'text',x:-80,y:10,w:100,h:8,text:'2 × Grace · 4 × Blackwell Ultra'});
+   for(let i=0;i<8;i++)extras.push({kind:'module',x:-184+i*13,y:-19,w:11,h:27,fill:'#2b3138',text:'',label:`E1.S NVMe bay ${i+1}`});
+   // LEDs in a column with their legends to the right (clear of each other); power button below them.
+   extras.push(...ledCol(158,-16,3,8),{kind:'button',x:176,y:9,w:6,h:6,fill:'#c9d1d6',label:'POWER'});
    return orv3({u:1,body:'#3b444c',bezel:'#8d979f',ink:'#76b900',brand:'NVIDIA',model:'GB300 NVL72 compute tray · 2 × Grace + 4 × Blackwell Ultra',view:'Front I/O',jacks,extras,fans:0,legend:['PWR','STAT','BEACON'],
     rearExtras:[QD(-170,-12,'Coolant supply quick-disconnect (blue)',true),QD(-156,-12,'Coolant return quick-disconnect (red)',false),{kind:'module',x:40,y:-18,w:130,h:36,fill:'#6b7280',text:'NVLink spine connectors',label:'NVLink 5 blind-mate connectors to the rack cable cartridges (1.8 TB/s per GPU)'}],
     note:'1U liquid-cooled tray: 2 Grace CPUs and 4 Blackwell Ultra GPUs on cold plates, 4 × ConnectX-8 800G (one per GPU, backend), BlueField-3 2 × 200G (frontend), BMC 1GbE, 8 × E1.S. Rear: NVLink spine blind-mate, coolant QDs, busbar clip. Faceplate positions illustrative (approx).'});
   }
   case 'gb300-nvswitch-tray':{
    const jacks:Jack[]=[{x:-62,y:-6,w:11,h:9,type:'rj45',conn:'RJ45',label:'MGMT · 1GbE OOB (RJ-45)'},{x:-48,y:-6,w:11,h:9,type:'rj45',conn:'management',label:'Console · RS-232 (RJ-45)'},{x:-34,y:-4,w:8,h:5,type:'usb',conn:'USB',label:'USB · service'}];
-   const extras:Extra[]=[{kind:'module',x:0,y:-16,w:80,h:32,fill:'#22302a',text:'NVLink switch',label:'NVLink 5 switch ASIC 1'},{kind:'module',x:86,y:-16,w:80,h:32,fill:'#22302a',text:'NVLink switch',label:'NVLink 5 switch ASIC 2'},...ledRow(-170,-6,3,7)];
+   const extras:Extra[]=[{kind:'module',x:0,y:-16,w:80,h:32,fill:'#22302a',text:'NVLink switch',label:'NVLink 5 switch ASIC 1'},{kind:'module',x:86,y:-16,w:80,h:32,fill:'#22302a',text:'NVLink switch',label:'NVLink 5 switch ASIC 2'},...ledCol(-180,-16,3,8)];
    return orv3({u:1,body:'#323a33',bezel:'#7f8a80',ink:'#76b900',brand:'NVIDIA',model:'GB300 NVL72 NVLink switch tray · 2 × NVLink 5 switch',view:'Front',jacks,extras,fans:0,legend:['PWR','STAT','BEACON'],
     rearExtras:[QD(-170,-12,'Coolant supply quick-disconnect (blue)',true),QD(-156,-12,'Coolant return quick-disconnect (red)',false),{kind:'module',x:34,y:-18,w:140,h:36,fill:'#6b7280',text:'NVLink cable cartridge',label:'NVLink spine: copper cable cartridge (field-replaceable)'}],
     note:'9 switch trays form the NVLink 5 domain (72 GPUs, ≈ 130 TB/s). All NVLink cabling is the rear copper spine (cable cartridges), not front ports; the front has only management. Layout illustrative (approx).'});
@@ -725,3 +727,22 @@ export const LIQUID_SPEC:Record<string,{coldPlates:string;flowLpm:number;qd:stri
  'gb300-compute-tray':{coldPlates:'2 × Grace CPU + 4 × Blackwell Ultra GPU + ConnectX-8',flowLpm:11,qd:'Blind-mate / UQD-style supply (blue) & return (red) to the rack manifold',note:'≈ 80–90 % of tray heat to liquid; the rest by rack/row air (approx).'},
  'gb300-nvswitch-tray':{coldPlates:'2 × NVLink 5 switch ASIC',flowLpm:2,qd:'UQD-style supply & return',note:'approx'},
 };
+
+/* ───────────── rack elevation level of detail ───────────── */
+const SHORT_MODEL:Record<string,string>={'gb300-compute-tray':'compute tray','gb300-nvswitch-tray':'NVLink switch tray','gb300-power-shelf':'power shelf','orv3-power-shelf':'power shelf','orv3-bbu-shelf':'BBU shelf','yosemite-v3':'Yosemite V3 sled','tioga-pass':'Tioga Pass sled'};
+/** Short human name of a device's model for group labels ("compute tray", "Catalyst C9300-48P"). */
+export const shortModelName=(d:D)=>SHORT_MODEL[d.modelKey??'']??panelSpec(d).model.split(' · ')[0];
+export type RackRun={rack:string;model:string;label:string;count:number;total:number;topUnit:number;bottomUnit:number;devices:string[]};
+/** Consecutive same-model runs in each rack (top → bottom), for low-zoom elevation labels. `total` counts that model in the whole rack. */
+export function rackRuns(board:{racks:{id:string}[];devices:(D&{id:string;rack:string;unit:number})[]},minRun=3):RackRun[]{
+ const out:RackRun[]=[];
+ for(const r of board.racks){
+  const devs=board.devices.filter(d=>d.rack===r.id&&deviceUnits(d)>0).sort((a,b)=>b.unit-a.unit);let cur:RackRun|undefined;
+  for(const d of devs){const m=d.modelKey??d.kind,top=d.unit+deviceUnits(d)-1;
+   if(cur&&cur.model===m&&cur.bottomUnit===top+1){cur.count++;cur.bottomUnit=d.unit;cur.devices.push(d.id);continue;}
+   if(cur&&cur.count>=minRun)out.push(cur);cur={rack:r.id,model:m,label:shortModelName(d),count:1,total:0,topUnit:top,bottomUnit:d.unit,devices:[d.id]};}
+  if(cur&&cur.count>=minRun)out.push(cur);
+  for(const run of out.filter(x=>x.rack===r.id))run.total=devs.filter(d=>(d.modelKey??d.kind)===run.model).length;
+ }
+ return out;
+}

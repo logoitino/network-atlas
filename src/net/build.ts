@@ -34,7 +34,8 @@ const DC_FLAV=new Set(['fboss','nxos','eos']);
 /** Edges that serve DHCP to relayed (remote) subnets; firewalls (FortiOS, PAN-OS, FTD) serve only their own interfaces, so the block's first gateway hosts the pools instead. */
 const RELAY_SERVER=new Set(['ios','nxos','eos','junos','aruba']);
 const isGuest=(d:Device)=>/guest/i.test(d.name);
-const byName=(a:Device,b:Device)=>a.name<b.name?-1:a.name>b.name?1:0;
+/** Stable order by id: hostnames change during the build (factory 'Switch' → CORE-1), the design must not. */
+const byName=(a:Device,b:Device)=>a.id<b.id?-1:a.id>b.id?1:0;
 
 function neighbours(c:Ctx):Map<string,Nb[]>{const m=new Map<string,Nb[]>();const add=(x:Link['a'],y:Link['a'])=>{const l=m.get(x.dev.id)??[];l.push({peer:y.dev,port:x.port,peerPort:y.port});m.set(x.dev.id,l);};
  for(const l of c.links){if(l.stack||l.wifi)continue;if(l.members?.length){for(const mm of l.members){add({dev:l.a.dev,port:mm.a},{dev:l.b.dev,port:mm.b});add({dev:l.b.dev,port:mm.b},{dev:l.a.dev,port:mm.a});}continue;}add(l.a,l.b);add(l.b,l.a);}
@@ -272,8 +273,8 @@ function planFor(b:Board,full:Board):{design:Design;steps:BuildStep[];active:boo
  for(const d of b.devices.filter(x=>(x.kind==='switch'||x.kind==='router'||x.kind==='firewall')&&!prov.has(x.id)&&['ios','nxos','eos','junos','aruba','fortios','panos'].includes(fl(x))))
   step({check:()=>{const n=dv(d.id).net;return !!n&&(n.users??[]).length>0&&((n.vty?.transport??[]).includes('ssh')||!!n.services?.ssh?.enabled);},id:`build:mgmt:${d.id}`,phase:'mgmt',priority:65,device:d.id,title:`SSH-only management on ${d.name}`,
    why:'A local admin account, an enable secret, RSA keys and SSH-only VTY lines: management sessions are encrypted and authenticated instead of open or in clear text.',
-   cli:[{device:d.id,lines:cfgWrap(d,mgmtCli(d))}],verify:verify(d,'ssh'),
-   apply:edit([d.id],g=>{const n=net(g(d.id));n.enableSecret??='Ch@ngeMe-Lab1';n.domain??='lab.local';if((n.rsaKeyBits??0)<2048)n.rsaKeyBits=2048;if(!(n.users??[]).length)n.users=[{name:'admin',privilege:15,secret:'Ch@ngeMe-Lab1'}];n.vty={transport:['ssh'],login:'local'};})});
+   cli:[{device:d.id,lines:cfgWrap(d,mgmtCli(d,hostnameFor(full,d)))}],verify:verify(d,'ssh'),
+   apply:edit([d.id],g=>{const x0=g(d.id);if(FACTORY.test(x0.name.trim()))x0.name=hostnameFor(full,d);const n=net(x0);n.enableSecret??='Ch@ngeMe-Lab1';n.domain??='lab.local';if((n.rsaKeyBits??0)<2048)n.rsaKeyBits=2048;if(!(n.users??[]).length)n.users=[{name:'admin',privilege:15,secret:'Ch@ngeMe-Lab1'}];n.vty={transport:['ssh'],login:'local'};})});
  const active=consistent(b,D)&&steps.some(s=>!s.done);
  return {design:D,steps,active};
 }
@@ -395,14 +396,20 @@ function natCli(d:Device,wan:string,inside:{port:string;sub?:string}[]):string[]
  case 'gui':return ['Web UI › Advanced › NAT: enabled (default on consumer routers)'];
  default:return ['ip access-list standard NAT',' permit 10.0.0.0 0.255.255.255',' permit 172.16.0.0 0.15.255.255',' permit 192.168.0.0 0.0.255.255','exit',
   ...inside.flatMap(i=>[`interface ${ifName(d,i.port)}${i.sub?'.'+i.sub:''}`,' ip nat inside','exit']),`interface ${w}`,' ip nat outside','exit',`ip nat inside source list NAT interface ${w} overload`];}}
-function mgmtCli(d:Device):string[]{switch(fl(d)){
+/** Hostname for a device: its own name unless that is a factory default (Switch/Router/FortiGate…), else its planner id (core-1 → CORE-1), else role + index. */
+const FACTORY=/^(switch|router|fortigate|firewall|pa-vm|localhost|juniper|cx|leaf|spine)$/i;
+export function hostnameFor(b:Board,d:Device):string{const clean=(x:string)=>x.replace(/[^A-Za-z0-9._-]+/g,'-').replace(/^-+|-+$/g,'').slice(0,40);
+ if(d.name&&!FACTORY.test(d.name.trim()))return clean(d.name);
+ if(/^[a-z][a-z0-9-]{1,30}$/i.test(d.id)&&!/^[0-9a-f]{8}-/.test(d.id))return clean(d.id.toUpperCase());
+ const pre=d.kind==='firewall'?'FW':d.kind==='router'?'RTR':'SW',same=b.devices.filter(x=>x.kind===d.kind);return `${pre}-${same.indexOf(d)+1}`;}
+function mgmtCli(d:Device,hn:string):string[]{switch(fl(d)){
  case 'junos':return ['set system root-authentication plain-text-password-value Ch@ngeMe-Lab1','set system login user admin class super-user authentication plain-text-password-value Ch@ngeMe-Lab1','set system services ssh'];
  case 'fortios':return ['config system admin',' edit "admin"','  set password Ch@ngeMe-Lab1','  set accprofile "super_admin"',' next','end'];
  case 'panos':return ['set mgt-config users admin password Ch@ngeMe-Lab1','set mgt-config users admin permissions role-based superuser yes','set deviceconfig system service disable-telnet yes','set deviceconfig system service disable-http yes'];
- case 'nxos':return ['username admin password Ch@ngeMe-Lab1 role network-admin','feature ssh','ssh key rsa 2048'];
- case 'eos':return ['username admin privilege 15 secret Ch@ngeMe-Lab1','enable secret Ch@ngeMe-Lab1','management ssh','exit'];
+ case 'nxos':return [`hostname ${hn}`,'username admin password Ch@ngeMe-Lab1 role network-admin','feature ssh','ssh key rsa 2048'];
+ case 'eos':return [`hostname ${hn}`,'username admin privilege 15 secret Ch@ngeMe-Lab1','enable secret Ch@ngeMe-Lab1','management ssh','exit'];
  case 'aruba':return ['user admin group administrators password plaintext Ch@ngeMe-Lab1','ssh server vrf default'];
- default:return ['enable secret Ch@ngeMe-Lab1','username admin privilege 15 secret Ch@ngeMe-Lab1','ip domain-name lab.local','crypto key generate rsa modulus 2048','ip ssh version 2','line vty 0 4',' transport input ssh',' login local','exit'];}}
+ default:return [`hostname ${hn}`,'enable secret Ch@ngeMe-Lab1','username admin privilege 15 secret Ch@ngeMe-Lab1','ip domain-name lab.local','crypto key generate rsa modulus 2048','ip ssh version 2','line vty 0 4',' transport input ssh',' login local','exit'];}}
 const hostDhcpCli=(b:Board,h:Device)=>h.kind==='phone'||h.kind==='ap'?'ip address dhcp':/windows/i.test(hostOs(h))?'netsh interface ip set address "Ethernet" dhcp':`dhclient ${hostNicName(b,h)}`;
 /** Border routing for an already-built site whose edge router has an ISP uplink but no routed path into the site
     (e.g. a data centre the world connected to the ISP POP): cable it in, address /31s, join the site's routing

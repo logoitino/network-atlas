@@ -191,3 +191,7 @@ export function serverIfName(d:Device,p:string):string{
  if(isOcpHost(d))return `eth${idx}`;
  return ({Cu1:'eno1',Cu2:'eno2',Fo1:'ens1f0',Fo2:'ens1f1'} as Record<string,string>)[p]??`eth${idx}`;
 }
+
+/** The interface name a device's CLI prints for a port (swp12, eno1, Gi1/0/1, Ethernet1/49/2, ge-1/0/3 …) — breakout
+    lanes and stack member numbers included. Use this from the path inspector / link tables so names match the console. */
+export function cliPortName(b:Board,d:Device,port:string):string{const prev=CUR_B;CUR_B=b;try{return cliName(d,port);}finally{CUR_B=prev;}}

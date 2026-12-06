@@ -2,7 +2,7 @@
    cold plates) and FWS (CDU ↔ plant) loops, flow per rack (Q = ṁ·cp·ΔT), air/liquid heat split, rear-door HX for the
    air residual, leak detection and the related design checks. Values are approx teaching values. */
 import type {Board,Site} from '../board.ts';
-import {CDUS,CABINETS,COOLING_TYPES,LIQUID,LIQUID_FRACTION} from './catalog.ts';
+import {CDUS,CABINETS,COOLING_TYPES,LIQUID,LIQUID_FRACTION,RACK_PDUS} from './catalog.ts';
 import {rackPower} from '../power.ts';
 import {addRow,allSlots,dcSite,readDc,resizePlant,rowRect,slotCooling,withDc,type DcHall,type DcIssue,type DcModel} from './model.ts';
 
@@ -21,7 +21,7 @@ export function addAiRow(board:Board,siteId:string,hallId:string,o:{count?:numbe
    const liq=row.racks.length*kW*liquidFraction('dlc',o.rdhx),n=Math.max(1,Math.ceil(liq/cdu.kW))+1,rr=rowRect(row);(h.cdus??=[]);
    const ids:string[]=[];for(let i=0;i<n;i++){const east=i%2===1,k=Math.floor(i/2),id=`${row.id}-cdu-${i+1}`;ids.push(id);
     h.cdus.push({id,model:cdu.key,kind:cdu.kind==='facility'?'facility':'in-row',kW:cdu.kW,x:Math.round((east?rr.x+rr.w+.2+k*(cdu.widthMm/1000+.1):rr.x-.2-(k+1)*(cdu.widthMm/1000+.1)+.1)*10)/10,y:rr.y,row:row.name});}
-   row.racks.forEach((s,i)=>{s.cooling='dlc';s.liquid={cdu:ids[i%Math.max(1,n-1)],...(o.rdhx?{rdhx:true}:{})};s.rackPdu='servertech-pro3x-60';});
+   row.racks.forEach((s,i)=>{s.cooling='dlc';s.liquid={cdu:ids[i%Math.max(1,n-1)],...(o.rdhx?{rdhx:true}:{})};s.rackPdu='servertech-pro3x-60';s.pdus=Math.max(1,Math.ceil(kW/RACK_PDUS['servertech-pro3x-60'].kW));});
   }
   const right=Math.max(...h.cdus!.map(c=>c.x+1.4)),left=Math.min(...h.cdus!.map(c=>c.x));
   if(right>h.x+h.w-1.8)h.w=Math.round((right-h.x+1.8)*10)/10;

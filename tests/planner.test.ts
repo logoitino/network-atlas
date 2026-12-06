@@ -58,7 +58,7 @@ test('2D layout: no two device footprints overlap; DC gear is rack-mounted',()=>
   const p=planNetwork(r),o=overlaps(p.board);
   assert.deepEqual(o,[],`${n}: overlapping footprints ${o.slice(0,3).map(x=>x.join(' / ')).join('; ')}`);
   assert.equal(p.layoutHint,r.tier==='data-center'?'racks':'rows');
-  if(r.tier==='data-center')for(const d of p.board.devices)assert.ok(d.rack&&d.unit>=1,`${n}: ${d.name} is not rack-mounted`);
+  if(r.tier==='data-center')for(const d of p.board.devices)if(!/^ISP/.test(d.name))assert.ok(d.rack&&d.unit>=1,`${n}: ${d.name} is not rack-mounted`);
  }
  // rows run top to bottom: internet → firewall → core → access → endpoints
  const b=planNetwork(defaultRequest('commercial')).board,y=(re:RegExp)=>b.devices.find(d=>re.test(d.name))!.y;

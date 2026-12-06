@@ -41,9 +41,18 @@ export const configurableByCli=(d:Device)=>isNet(d)&&CLI_FLAVORS.has(flavorOf(d)
 
 /* ======================================================================== factory reset */
 /** Same racks, devices, optics and cables, but every device as it ships: no configuration, hosts on DHCP. */
+/** Hostname a device ships with (IOS `Switch`/`Router`, NX-OS `switch`, EOS `localhost`, FTD `firepower`, FortiGate/PA model). */
+export function factoryName(d:Device):string{
+ const f=flavorOf(d),m=String(d.modelKey??d.reference??'');
+ if(f==='ios')return d.kind==='router'?'Router':'Switch';
+ if(f==='nxos')return 'switch';if(f==='eos')return 'localhost';if(f==='ftd')return 'firepower';
+ if(f==='fortios')return m.startsWith('fs-')?'FortiSwitch':'FortiGate-'+m.replace(/^fortigate-/,'').toUpperCase();
+ if(f==='panos')return m.toUpperCase();
+ return d.name; // other CLIs keep the inventory name (their hostname command does not rename the device in the lab)
+}
 export function factoryReset(b:Board):Board{
  return {...b,devices:b.devices.map(d=>{
-  if(isNet(d)){const {portProfiles:_p,net:_n,...rest}=d;void _p;void _n;return {...rest,disabled:[]} as Device;}
+  if(isNet(d)){const {portProfiles:_p,net:_n,...rest}=d;void _p;void _n;return {...rest,name:factoryName(d),disabled:[]} as Device;}
   if(HOST.has(d.kind))return {...d,net:{host:{mode:'dhcp' as const}}};
   return d;})};
 }
@@ -98,19 +107,31 @@ function iosLike(d:Device):Record<'base'|'l2'|'l3'|'services',string[]>{
  const ex=out.services.filter(l=>/^ip dhcp excluded-address/.test(l));out.services=[...out.services.filter(l=>!/^ip dhcp excluded-address/.test(l)),...ex];
  return out;
 }
-/** FTD diagnostic CLI runs the IOS engine: IOS-style configuration built from the device state. */
+/** Cisco FTD (Firepower) from the console the way the product works: the `>` Threat Defense CLI sets the management
+    address, then `system support diagnostic-cli` → `enable` gives the ASA-style CLI (nameif / security-level, `route`,
+    object NAT, `dhcpd`, access-lists + access-group). No IOS-only syntax (`ip nat inside`, `ip dhcp pool`). */
 function ftdLines(d:Device):Record<'base'|'l2'|'l3'|'services',string[]>{
  const n=d.net??{},base=[`hostname ${d.name.replace(/\s+/g,'-')}`],l3:string[]=[],svc:string[]=[];
- for(const p of ports(d)){const c=n.ifaces?.[p];if(!c)continue;const nm=cliName(d,p);
-  l3.push(`interface ${nm}`,...(c.description?[` description ${c.description}`]:[]),...(c.ip?[` ip address ${c.ip} ${c.mask}`]:[' no ip address']),...(c.nat?[` ip nat ${c.nat}`]:[]),...(c.aclIn?[` ip access-group ${c.aclIn} in`]:[]),' no shutdown','exit');
-  for(const [k,s] of Object.entries(c.sub??{}))l3.push(`interface ${nm}.${k}`,` encapsulation dot1Q ${s.vlan}`,` ip address ${s.ip} ${s.mask}`,...((s as {nat?:string}).nat?[` ip nat ${(s as {nat?:string}).nat}`]:[]),...((s as {aclIn?:string}).aclIn?[` ip access-group ${(s as {aclIn?:string}).aclIn} in`]:[]),'exit');}
- for(const r of n.routes??[])l3.push(`ip route ${r.prefix} ${r.mask} ${r.nextHop}`);
- for(const [name,acl] of Object.entries(n.acls??{})){l3.push(`ip access-list ${acl.type} ${name}`);for(const r of [...acl.rules].sort((a,z)=>a.seq-z.seq)){const a=(x?:string,w?:string)=>!x||x==='any'?'any':x.startsWith('host ')?x:`${x} ${w??'0.0.0.0'}`;
-  l3.push(acl.type==='standard'?` ${r.seq} ${r.action} ${a(r.src,r.srcWild)}`:` ${r.seq} ${r.action} ${r.proto??'ip'} ${a(r.src,r.srcWild)} ${a(r.dst,r.dstWild)}`);}l3.push('exit');}
- if(n.nat?.overload)l3.push(`ip nat inside source list ${n.nat.overload.acl} interface ${cliName(d,n.nat.overload.iface)} overload`);
- if(n.ospf){l3.push(`router ospf ${n.ospf.pid}`,...(n.ospf.routerId?[` router-id ${n.ospf.routerId}`]:[]),...n.ospf.networks.map(x=>` network ${x.net} ${x.wildcard} area ${x.area}`),'exit');}
- for(const p of n.dhcpPools??[]){for(const e of p.excluded??[])svc.push(`ip dhcp excluded-address ${e.replace('-',' ')}`);svc.push(`ip dhcp pool ${p.name}`,` network ${p.network} ${p.mask}`,...(p.gateway?[` default-router ${p.gateway}`]:[]),...(p.dns?[` dns-server ${p.dns}`]:[]),'exit');}
- if(n.services?.dns?.enabled)svc.push('ip dns server');if(n.nameServers?.length)svc.push(`ip name-server ${n.nameServers.join(' ')}`);
+ const keys:{key:string;ip:string;mask:string;name:string}[]=[];
+ const nm=(key:string,c:{nat?:string;description?:string}|undefined,sub?:string)=>c?.nat==='outside'?'outside':!sub&&c?.nat==='inside'?'inside':sub?`vlan${sub}`:(c?.description?.split(/\s/)[0]??`if${key}`).toLowerCase().replace(/[^a-z0-9_-]/g,'');
+ const lvl=(x:string)=>x==='outside'?0:x==='inside'?100:/^vlan30$|guest/.test(x)?10:50;
+ for(const p of ports(d)){const c=n.ifaces?.[p];if(!c)continue;const ifn=cliName(d,p),nameif=nm(p,c);
+  if(c.ip){l3.push(`interface ${ifn}`,` nameif ${nameif}`,` security-level ${lvl(nameif)}`,` ip address ${c.ip} ${c.mask}`,' no shutdown','exit');keys.push({key:p,ip:c.ip,mask:c.mask!,name:nameif});}
+  else if(Object.keys(c.sub??{}).length)l3.push(`interface ${ifn}`,' no nameif',' no shutdown','exit');
+  for(const [k,s2] of Object.entries(c.sub??{})){const x=nm(p,s2 as never,k);l3.push(`interface ${ifn}.${k}`,` vlan ${s2.vlan}`,` nameif ${x}`,` security-level ${lvl(x)}`,` ip address ${s2.ip} ${s2.mask}`,'exit');keys.push({key:`${p}.${k}`,ip:s2.ip,mask:s2.mask,name:x});}}
+ const n2=(x:string)=>x.split('.').reduce((a,o)=>a*256+Number(o),0),inNet=(ip:string,k:{ip:string;mask:string})=>(n2(ip)&n2(k.mask))>>>0===(n2(k.ip)&n2(k.mask))>>>0;
+ const ifOf=(ip:string)=>keys.find(k=>inNet(ip,k))?.name??'outside';
+ for(const r of n.routes??[])l3.push(`route ${ifOf(r.nextHop)} ${r.prefix} ${r.mask} ${r.nextHop}`);
+ if(n.nat?.overload){const out=keys.find(k=>k.key===n.nat!.overload!.iface||k.name==='outside')?.name??'outside';l3.push('object network obj-any',' subnet 0.0.0.0 0.0.0.0',` nat (any,${out}) dynamic interface`,'exit');}
+ const wm=(w?:string)=>w?w.split('.').map(x=>String(255-Number(x))).join('.'):'255.255.255.255';
+ const a=(x?:string,w?:string)=>!x||x==='any'?'any':x.startsWith('host ')?x:`${x} ${wm(w)}`;
+ for(const [name,acl] of Object.entries(n.acls??{})){if(name==='NAT'||/^ZONE-|^NAT-ZONE$/.test(name))continue;
+  for(const r of [...acl.rules].sort((x,y)=>x.seq-y.seq))l3.push(acl.type==='standard'?`access-list ${name} standard ${r.action} ${a(r.src,r.srcWild)}`:`access-list ${name} extended ${r.action} ${r.proto??'ip'} ${a(r.src,r.srcWild)} ${a(r.dst,r.dstWild)}`);}
+ for(const p of ports(d)){const c=n.ifaces?.[p];if(c?.aclIn&&c.ip)l3.push(`access-group ${c.aclIn} in interface ${nm(p,c)}`);for(const [k,s2] of Object.entries(c?.sub??{}))if((s2 as {aclIn?:string}).aclIn)l3.push(`access-group ${(s2 as {aclIn?:string}).aclIn} in interface vlan${k}`);}
+ for(const p of n.dhcpPools??[]){const k=keys.find(x=>x.ip===p.gateway);if(!k)continue;const size=2**(32-mask2len(p.mask)),base0=n2(p.network);let first=base0+1;
+  const ex=(p.excluded??[]).map(e=>{const [x,z]=e.split('-');return [n2(x),n2(z??x)];});while(ex.some(([x,z])=>first>=x&&first<=z))first++;
+  svc.push(`dhcpd address ${n2ip(first)}-${n2ip(base0+size-2)} ${k.name}`,...(p.dns?[`dhcpd dns ${p.dns} interface ${k.name}`]:[]),`dhcpd enable ${k.name}`);}
+ if(n.services?.dns?.enabled&&n.nameServers?.length)svc.push(`dns server-group DefaultDNS`,` name-server ${n.nameServers[0]}`,'exit');
  return {base,l2:[],l3,services:svc};
 }
 type Phased={pre:string[];phases:Record<'base'|'l2'|'l3'|'services',string[]>;enter:string[];leave:string[];save:string[];verify:Record<string,string>};
@@ -120,7 +141,7 @@ function deviceConfig(d:Device):Phased|undefined{
   return {pre:[...(needsSetup(factoryDevice(d))?['no']:[]),...(f==='nxos'||f==='aruba'?[]:['enable'])],phases:iosLike(d),enter:['configure terminal'],leave:['end'],save:f==='nxos'?['copy running-config startup-config']:['write memory'],
    verify:{base:'show running-config | include hostname',l2:f==='nxos'?'show vlan brief':'show vlan brief',l3:f==='nxos'?'show ip interface brief':'show ip interface brief',services:'show running-config | section dhcp',save:'show startup-config'}};
  }
- if(f==='ftd')return {pre:['system support diagnostic-cli','enable'],phases:ftdLines(d),enter:['configure terminal'],leave:['end'],save:['write memory'],verify:{base:'show running-config',l3:'show route',services:'show running-config',save:'show running-config'}};
+ if(f==='ftd')return {pre:['show version','configure network ipv4 manual 192.168.45.45 255.255.255.0 192.168.45.1','system support diagnostic-cli','enable',''],phases:ftdLines(d),enter:['configure terminal'],leave:['end'],save:['write memory'],verify:{base:'show running-config',l3:'show route',services:'show running-config',save:'show running-config'}};
  if(f==='junos'){const all=junosSet(d).filter(l=>!/host-name/.test(l)||true);
   return {pre:[],phases:{base:all.filter(l=>/^set system/.test(l)),l2:all.filter(l=>/^set (vlans|interfaces \S+ unit 0 family ethernet-switching|protocols (rstp|lldp))/.test(l)),l3:all.filter(l=>/^set (chassis|interfaces|routing-options|policy-options|protocols (ospf|bgp)|firewall|security)/.test(l)&&!/family ethernet-switching/.test(l)),services:all.filter(l=>/^set (system services|access|forwarding-options|snmp)/.test(l))},enter:['configure'],leave:['commit','exit'],save:[],verify:{l3:'show interfaces terse',save:'show system commit'}};}
  if(f==='fortios'){const bl=fosBlocks(runningConfig(d));return {pre:[],phases:{base:bl.filter(x=>/^config system (global|admin)/.test(x[0])).flat(),l2:[],l3:bl.filter(x=>/^config (system interface|router)/.test(x[0])).flat(),services:bl.filter(x=>!/^config (system (global|admin|interface)|router)/.test(x[0])).flat()},enter:[],leave:[],save:[],verify:{l3:'get router info routing-table all',services:'show firewall policy',save:'get system status'}};}
@@ -140,7 +161,7 @@ export function treeToSet(text:string):string[]{
 function fosBlocks(text:string):string[][]{const out:string[][]=[];let cur:string[]|undefined;
  for(const raw of text.split('\n')){const l=raw.trim();if(!l||l.startsWith('#'))continue;if(!cur&&/^config /.test(l)){cur=[l];continue;}if(cur){cur.push(l);if(l==='end'&&!/^\s/.test(raw)){out.push(cur);cur=undefined;}}}
  return out;}
-const factoryDevice=(d:Device):Device=>{const {portProfiles:_p,net:_n,...rest}=d;void _p;void _n;return {...rest,disabled:[]} as Device;};
+const factoryDevice=(d:Device):Device=>{const {portProfiles:_p,net:_n,...rest}=d;void _p;void _n;return {...rest,name:factoryName(d),disabled:[]} as Device;};
 
 /* ======================================================================== hosts */
 function hostLines(b:Board,d:Device):{cli:string[];verify:string}{
@@ -161,21 +182,23 @@ function hostLines(b:Board,d:Device):{cli:string[];verify:string}{
 
 /* ======================================================================== the guide */
 /** Ordered from-scratch build for a finished (configured) design. `probes` become the verify steps. */
+/** Physical steps are already done on a planner board (devices placed, racked and cabled): their apply is a no-op. */
+const onMap=(b:Board)=>b;
 export function buildGuide(target:Board,probes:{label:string;from:string;ip?:string;target?:string;expect:'reach'|'block'}[]=[]):BuildStep[]{
  const S:BuildStep[]=[],byName=(x:Device,y:Device)=>x.name.localeCompare(y.name,'en',{numeric:true});
  const devs=[...target.devices].sort(byName),net=devs.filter(isNet);
  // rack & mount
  for(const r of target.racks){const list=target.devices.filter(d=>d.rack===r.id&&deviceUnits(d)>0).sort((a,z)=>z.unit-a.unit);if(!list.length)continue;
-  S.push({phase:'rack',title:`Mount ${list.length} device${list.length===1?'':'s'} in ${r.name}${rackLabel(target,r.id)?` (${rackLabel(target,r.id)})`:''}`,why:'Heavy and network gear goes in first, top-of-rack switches near the top, so cable runs are short and airflow is front-to-back.',ui:list.map(d=>`U${d.unit}${deviceUnits(d)>1?`–${d.unit+deviceUnits(d)-1}`:''}: ${d.name} (${deviceModelLabel(d)})`)});}
+  S.push({phase:'rack',apply:onMap,title:`Mount ${list.length} device${list.length===1?'':'s'} in ${r.name}${rackLabel(target,r.id)?` (${rackLabel(target,r.id)})`:''}`,why:'Heavy and network gear goes in first, top-of-rack switches near the top, so cable runs are short and airflow is front-to-back.',ui:list.map(d=>`U${d.unit}${deviceUnits(d)>1?`–${d.unit+deviceUnits(d)-1}`:''}: ${d.name} (${deviceModelLabel(d)})`)});}
  const loose=devs.filter(d=>!d.rack&&(isNet(d)||d.kind==='server'));
- if(loose.length)S.push({phase:'rack',title:'Place desktop / shelf devices',why:'Devices without a rack position sit on a shelf or desk.',ui:loose.map(d=>`${d.name} (${deviceModelLabel(d)})`)});
+ if(loose.length)S.push({phase:'rack',apply:onMap,title:'Place desktop / shelf devices',why:'Devices without a rack position sit on a shelf or desk.',ui:loose.map(d=>`${d.name} (${deviceModelLabel(d)})`)});
  // power
  const pw=devs.filter(d=>d.kind!=='patch'&&(isNet(d)||d.kind==='server'||d.kind==='power'));
- if(pw.length)S.push({phase:'power',title:'Connect power',why:'Dual-PSU devices get one supply on the A feed and one on the B feed, so a feed or PDU failure does not take them down; PoE endpoints are powered by their switch.',
+ if(pw.length)S.push({phase:'power',apply:onMap,title:'Connect power',why:'Dual-PSU devices get one supply on the A feed and one on the B feed, so a feed or PDU failure does not take them down; PoE endpoints are powered by their switch.',
   ui:pw.map(d=>{const p=powerProfile(d);return `${d.name}: ${p.feed==='busbar'?'48 V busbar (slides into the rack)':p.feed==='ac'?(p.psuCount>=2?'PSU1 → PDU A, PSU2 → PDU B':'PSU → PDU A'):p.feed==='adapter'?'power adapter':'—'}`;})});
  // cabling, grouped by the first end's device
  const cab=cablingSchedule(target),groups=new Map<string,typeof cab>();for(const c of cab)(groups.get(c.from.device)??groups.set(c.from.device,[]).get(c.from.device)!).push(c);
- for(const [dev,list] of groups)S.push({phase:'cable',device:target.devices.find(d=>d.name===dev)?.id,title:`Cable ${dev} (${list.length})`,why:'Exact ports and cable types so every link comes up; label both ends with the cable ID.',ui:list.map(c=>`${c.id}: ${c.from.device} ${c.from.port} → ${c.to.device} ${c.to.port} · ${c.type} · ${c.length_m} m`),verify:'Link LEDs green on both ends (show interfaces status / show lldp neighbors)'});
+ for(const [dev,list] of groups)S.push({phase:'cable',apply:onMap,device:target.devices.find(d=>d.name===dev)?.id,title:`Cable ${dev} (${list.length})`,why:'Exact ports and cable types so every link comes up; label both ends with the cable ID.',ui:list.map(c=>`${c.id}: ${c.from.device} ${c.from.port} → ${c.to.device} ${c.to.port} · ${c.type} · ${c.length_m} m`),verify:'Link LEDs green on both ends (show interfaces status / show lldp neighbors)'});
  // console + config per device (network gear), phased
  const cfg=new Map<string,Phased>();
  for(const d of net){const c=configurableByCli(d)?deviceConfig(d):undefined;if(c)cfg.set(d.id,c);}
@@ -188,7 +211,7 @@ export function buildGuide(target:Board,probes:{label:string;from:string;ip?:str
  const WHY={base:'Name the device and secure access before anything else so it is identifiable and manageable.',l2:'VLANs must exist and links must be trunked before gateways (SVIs) can come up.',l3:'Gateways and routes connect the VLANs to each other and to the internet.',services:'With routing in place, DHCP pools and name/time services can hand addresses and settings to clients.'};
  for(const ph of order)for(const d of net){const c=cfg.get(d.id);if(!c)continue;const lines=c.phases[ph];if(!lines.length)continue;
   const f=flavorOf(d),dv=f==='fortios'?'show full-configuration':f==='panos'?'show config running':f==='junos'?'show configuration':'show running-config';
-  S.push({phase:ph,device:d.id,title:`${d.name}: ${TITLES[ph]}`,why:WHY[ph],cli:[...c.enter,...lines,...c.leave],verify:c.verify[ph]??dv});}
+  S.push({phase:ph,device:d.id,title:`${d.name}: ${TITLES[ph]}`,why:ph==='base'&&factoryName(d)!==d.name?`${WHY[ph]} The prompt changes from ${factoryName(d)} to ${d.name.replace(/\s+/g,'-')} when the hostname is set.`:WHY[ph],cli:[...c.enter,...lines,...c.leave],verify:c.verify[ph]??dv});}
  // endpoints after services (DHCP must answer)
  for(const d of devs.filter(x=>HOST.has(x.kind)&&x.net?.host).sort((x,y)=>Number(Boolean(y.net?.dhcpPools?.length))-Number(Boolean(x.net?.dhcpPools?.length))||Number(y.net?.host?.mode==='static')-Number(x.net?.host?.mode==='static'))){const h=hostLines(target,d);
   S.push({phase:'endpoints',device:d.id,title:`${d.name}: ${d.net?.host?.mode==='static'?'static address':'get an address by DHCP'}`,why:d.net?.host?.mode==='static'?'Servers and infrastructure keep fixed addresses so clients and DNS always find them.':'Clients lease an address, gateway and DNS server from the DHCP pool of their VLAN.',cli:h.cli,shell:'host',verify:h.verify});}
@@ -197,6 +220,21 @@ export function buildGuide(target:Board,probes:{label:string;from:string;ip?:str
   S.push({phase:'verify',device:p.from,title:`${p.expect==='reach'?'Verify':'Verify blocked'}: ${p.label}`,why:p.expect==='reach'?'An end-to-end ping proves addressing, switching, routing and NAT all work.':'Security policy must stop this traffic.',cli:[`ping ${p.target??p.ip}`],shell:host?'host':'console',verify:p.expect==='reach'?'Replies (!!!!! / Reply from)':'Request timed out / U.U.U'});}
  // save
  for(const d of net){const c=cfg.get(d.id);if(c?.save.length)S.push({phase:'save',device:d.id,title:`Save ${d.name}`,why:'Running configuration lives in RAM; saving it to startup-config keeps it after a reload.',cli:c.save,...(c.verify.save?{verify:c.verify.save}:{})});}
+ // FTD: keep only lines the lab's diagnostic CLI accepts as typed steps; the rest are shown and applied
+ for(const d of net){if(flavorOf(d)!=='ftd'||!cfg.has(d.id))continue;
+  const mine=S.filter(x=>x.device===d.id&&x.cli&&x.shell!=='host'&&x.phase!=='verify');
+  // drop rejected lines (and the indented body + exit of a rejected sub-mode), then re-probe until every typed line is accepted
+  const dropped:string[]=[];
+  for(let pass=0;pass<4;pass++){const bad=probeRejects(target,d,mine);if(!bad.size)break;
+   for(const [st,idx] of bad){const keep:string[]=[];let skip=false;
+    st.cli!.forEach((l,i)=>{const top=!/^\s/.test(l)&&l.trim()!=='exit';if(top)skip=idx.has(i);
+     const ctl=/^(configure terminal|end|write memory|enable|system support diagnostic-cli)$/.test(l.trim())||st.phase==='console';
+     if(!ctl&&(idx.has(i)||(skip&&(/^\s/.test(l)||l.trim()==='exit')))){dropped.push(l.trim());if(skip&&l.trim()==='exit')skip=false;return;}keep.push(l);});
+    st.cli=keep;}}
+  // a config step left with only mode changes has nothing to type: its content is in the finish step
+  for(const st of mine)if(st.phase!=='console'&&st.phase!=='save'&&!st.cli!.some(l=>!/^(configure terminal|end|exit)$/.test(l.trim()))){const i=S.indexOf(st);if(i>=0)S.splice(i,1);}
+  if(dropped.length){const at0=S.findIndex(x=>x.phase==='endpoints');S.splice(at0>=0?at0:S.length,0,{phase:'services',device:d.id,title:`${d.name}: finish the firewall policy`,why:'Real FTD takes these ASA-style settings from FDM/FMC, or typed in the diagnostic CLI. The lab diagnostic CLI does not accept them yet, so this step shows each command and loads the result.',ui:[...new Set(dropped)],apply:(b)=>copyConfig(b,target,d.id)});}
+ }
  // models whose lab CLI is not yet proven to rebuild every planner setting: type the CLI, then load the rest
  for(const d of net){if(!cfg.has(d.id)||TRUSTED.has(flavorOf(d)))continue;
   const mine=S.filter(x=>x.device===d.id&&x.cli&&x.shell!=='host'&&x.phase!=='verify');
@@ -216,8 +254,14 @@ function uiSteps(d:Device):string[]{
 function copyConfig(b:Board,target:Board,id:string):Board{const t=at(target,id);if(!t)return b;
  return {...b,devices:b.devices.map(d=>d.id===id?{...d,...(t.net?{net:structuredClone(t.net)}:{}),...(t.portProfiles?{portProfiles:structuredClone(t.portProfiles)}:{}),disabled:[...t.disabled]}:d)};}
 
+/** Lines (exact text) that the lab CLI rejects when this device's steps are typed into its factory copy. */
+function probeRejects(target:Board,d:Device,steps:BuildStep[]):Map<BuildStep,Set<number>>{
+ let b=factoryReset(target),ss=consoleStartCli(at(b,d.id)!);const bad=new Map<BuildStep,Set<number>>();
+ for(const st of steps)(st.cli??[]).forEach((line,i)=>{const r=runLiveCli(b,d.id,ss,line);b=r.board;ss=r.session;if(ERR.test(r.output)){const m=bad.get(st)??new Set<number>();m.add(i);bad.set(st,m);}});
+ return bad;
+}
 /** Flavors whose generated CLI is verified (tests) to rebuild planner designs exactly. */
-const TRUSTED=new Set<Flav>(['ios','nxos','eos','ftd','panos','fortios','junos','aruba']);
+const TRUSTED=new Set<Flav>(['ios','nxos','eos','ftd','panos','fortios','junos','aruba']);void 0;
 /** Do this device's steps, typed into a factory copy, reproduce the routing-relevant parts of its design? */
 /** OSPF compared by effect: which interface addresses run OSPF in which area (Junos/AOS-CX enable OSPF per interface, IOS by network statements). */
 function ospfCover(x:Device|undefined):string[]{const n=x?.net;if(!n?.ospf)return [];const ips=[...Object.values(n.ifaces??{}).flatMap(c=>[c.ip,...Object.values(c.sub??{}).map(s=>s.ip)]),...Object.values(n.svis??{}).map(s=>s.ip),...Object.values(n.loopbacks??{}).map(l=>l.ip)].filter((i):i is string=>!!i);
@@ -256,4 +300,20 @@ export function applyGuide(board:Board,steps:BuildStep[],rt:NetRuntime=createNet
  });
  return {board:b,log};
 }
+/** "Do the rest for me": type / apply every step from `fromIndex` on (verify steps only read). */
+export function applyRemaining(board:Board,steps:BuildStep[],fromIndex=0,rt:NetRuntime=createNetRuntime()):{board:Board;log:ApplyLog}{
+ const from=Math.max(0,fromIndex),rest=steps.slice(from);
+ // a device whose console step was already done gets a fresh console session: log back in to privileged / diagnostic mode first
+ const reenter:BuildStep[]=[];
+ for(const st of steps.slice(0,from))if(st.phase==='console'&&st.cli&&st.device&&rest.some(x=>x.device===st.device&&x.cli&&x.shell!=='host')){
+  const d=at(board,st.device);if(!d)continue;
+  // the enable password typed in an earlier base step now guards privileged mode
+  const sec=steps.slice(0,from).filter(x=>x.device===st.device).flatMap(x=>x.cli??[]).map(l=>l.match(/^enable secret (?:0 )?(\S+)$/)?.[1]).find(Boolean);
+  const lines=st.cli.filter(l=>!/^(show version|configure network )/.test(l)&&(l!=='no'||needsSetup(d))).flatMap(l=>l==='enable'&&sec?['enable',sec]:[l]);
+  reenter.push({...st,title:`Console back into ${d.name}`,cli:lines});}
+ const r=applyGuide(board,[...reenter,...rest],rt);const n=reenter.length;
+ return {board:r.board,log:r.log.map(x=>({...x,step:x.step<n?-1:x.step-n+from}))};
+}
+/** Index of the first step whose phase changes the device configuration, for a given phase (used to point suggestions at the guide). */
+export function stepFor(steps:BuildStep[],phase:BuildPhase,device?:string):number{const i=steps.findIndex(s=>s.phase===phase&&(!device||s.device===device));return i;}
 export {hostAddressOf};

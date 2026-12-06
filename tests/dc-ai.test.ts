@@ -30,17 +30,19 @@ test('liquid DCIM: pump N+1, CDU loss → throttle → shutdown, leak isolation,
  assert.ok(r0.liquid!.returnC>r0.liquid!.supplyC&&r0.liquid!.returnC<r0.liquid!.supplyC+15&&!r0.liquid!.throttled);
  const one=dcimTelemetry(board,siteId,{t:T+60,load:.8,faults:[{kind:'cdu-pump-fail',id:cdu,pumps:1,at:T}]}),r1=one.racks.find(r=>r.slotId===r0.slotId)!;
  assert.equal(r1.liquid!.flowLpm,r0.liquid!.flowLpm);assert.ok(one.alarms.some(a=>a.severity==='warn'&&/pump failed/.test(a.message)));
- const at=(s:number)=>dcimTelemetry(board,siteId,{t:T+s,load:.8,faults:[{kind:'cdu-pump-fail',id:cdu,pumps:2,at:T}]}).racks.find(r=>r.slotId===r0.slotId)!;
+ // every CDU down: no spare left → racks throttle then shut down
+ const allDown=m.halls[0].cdus!.map(c=>({kind:'cdu-pump-fail' as const,id:c.id,pumps:2 as const,at:T}));
+ const at=(s:number)=>dcimTelemetry(board,siteId,{t:T+s,load:.8,faults:allDown}).racks.find(r=>r.slotId===r0.slotId)!;
  const a10=at(10),a60=at(60),a300=at(300);
  assert.equal(a10.liquid!.flowLpm,0);assert.ok(a60.liquid!.returnC>a10.liquid!.returnC);assert.ok(a60.liquid!.throttled||a60.liquid!.shutdown);assert.ok(a300.liquid!.shutdown&&a300.kW<r0.kW*.2);
- assert.ok(dcimTelemetry(board,siteId,{t:T+300,load:.8,faults:[{kind:'cdu-pump-fail',id:cdu,pumps:2,at:T}]}).alarms.some(a=>a.severity==='critical'&&/no pumps/.test(a.message)));
+ assert.ok(dcimTelemetry(board,siteId,{t:T+300,load:.8,faults:allDown}).alarms.some(a=>a.severity==='critical'&&/down \(no pumps\)/.test(a.message)));
  const lk=dcimTelemetry(board,siteId,{t:T+120,load:.8,faults:[{kind:'leak',rackId:r0.rackId,at:T}]}),rl=lk.racks.find(r=>r.slotId===r0.slotId)!;
  assert.ok(rl.liquid!.leak&&rl.liquid!.flowLpm===0);assert.ok(lk.alarms.some(a=>/Leak detected/.test(a.message)));
  const other=lk.racks.find(r=>r.liquid&&r.slotId!==r0.slotId)!;assert.ok(other.liquid!.flowLpm>0,'leak isolates only its rack');
  const hot=dcimTelemetry(board,siteId,{t:T,load:.8,faults:[{kind:'fws-high',deltaC:8}]}).racks.find(r=>r.slotId===r0.slotId)!;assert.equal(hot.liquid!.supplyC,r0.liquid!.supplyC+8);
 });
 test('Tier selector drives redundancy and validation',()=>{
- const {board,siteId}=addDcSite(blank(),'T',{rowsPerHall:2,racksPerRow:6,kWPerRack:6,redundancy:'N'});
+ const s0=addDcSite(blank(),'T',{rowsPerHall:2,racksPerRow:6,kWPerRack:6,redundancy:'N'}),siteId=s0.siteId,board=setFacility(s0.board,siteId,f=>{f.tier='III';});
  assert.ok(facilityIssues(board,siteId).some(i=>/Tier III needs N\+1 power|two distribution paths/.test(i.title)));
  const t4=applyTier(board,siteId,'IV'),m=readDc(dcSite(t4,siteId))!;
  assert.equal(m.electrical.topology,'2N');assert.equal(m.facility?.tier,'IV');assert.ok(m.facility!.entrances.length>=2);

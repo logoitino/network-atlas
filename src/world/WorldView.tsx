@@ -84,22 +84,22 @@ export default function WorldView(p:WorldViewProps){
  const plan=useMemo(()=>cityPlan(board),[board]);
  const fitRect=useCallback((r:Rect,_margin=1,inset=0):View=>{void _margin;return fitView(r,size,inset);},[size]);
  const allRect=useMemo<Rect>(()=>sitesBounds(sites)??(plan.bounds.w>0?plan.bounds:{x:-500,y:-300,w:1000,h:600}),[sites,plan]);
- const animateTo=useCallback((t:View)=>{touched.current=true;cancelAnimationFrame(anim.current);const s=viewRef.current;
+ const animateTo=useCallback((t:View)=>{cancelAnimationFrame(anim.current);const s=viewRef.current;
   if(reduced()){setView(t);return;}
   const t0=performance.now(),dur=520,lk0=Math.log(s.k),lk1=Math.log(t.k);
   const step=(now:number)=>{const u=Math.min(1,(now-t0)/dur),e=u<.5?4*u*u*u:1-Math.pow(-2*u+2,3)/2;
    setView({cx:s.cx+(t.cx-s.cx)*e,cy:s.cy+(t.cy-s.cy)*e,k:Math.exp(lk0+(lk1-lk0)*e)});if(u<1)anim.current=requestAnimationFrame(step);};
   anim.current=requestAnimationFrame(step);},[]);
  const fitted=useRef(false);
- const touched=useRef(false);
- useEffect(()=>{if(size.measured&&(!fitted.current||!touched.current)){fitted.current=true;cancelAnimationFrame(anim.current);setView(fitRect(allRect));}},[size,allRect,fitRect]);
+ const touched=useRef(false),fitMode=useRef(true);
+ useEffect(()=>{if(size.measured&&(!fitted.current||fitMode.current)){fitted.current=true;cancelAnimationFrame(anim.current);setView(fitRect(allRect,1,(selSite||selDev)&&size.w>900&&!focus?PANEL:0));}},[size,allRect,fitRect]);// eslint-disable-line react-hooks/exhaustive-deps
  const prevCount=useRef(sites.length);useEffect(()=>{if(sites.length>prevCount.current&&!selSite&&fitted.current)animateTo(fitRect(allRect));prevCount.current=sites.length;},[sites.length]);// eslint-disable-line react-hooks/exhaustive-deps
  useEffect(()=>()=>cancelAnimationFrame(anim.current),[]);
 
  const toScreen=(x:number,y:number)=>({x:(x-view.cx)*view.k+size.w/2,y:(y-view.cy)*view.k+size.h/2});
  const toWorld=useCallback((sx:number,sy:number)=>{const v=viewRef.current;return {x:(sx-size.w/2)/v.k+v.cx,y:(sy-size.h/2)/v.k+v.cy};},[size]);
  const local=(e:{clientX:number;clientY:number})=>{const r=svg.current!.getBoundingClientRect();return {x:e.clientX-r.left,y:e.clientY-r.top};};
- const zoomAt=useCallback((f:number,sx=size.w/2,sy=size.h/2)=>{touched.current=true;cancelAnimationFrame(anim.current);setView(v=>{const k=clamp(v.k*f,MIN_K,MAX_K),wx=(sx-size.w/2)/v.k+v.cx,wy=(sy-size.h/2)/v.k+v.cy;return {k,cx:wx-(sx-size.w/2)/k,cy:wy-(sy-size.h/2)/k};});},[size]);
+ const zoomAt=useCallback((f:number,sx=size.w/2,sy=size.h/2)=>{touched.current=true;fitMode.current=false;cancelAnimationFrame(anim.current);setView(v=>{const k=clamp(v.k*f,MIN_K,MAX_K),wx=(sx-size.w/2)/v.k+v.cx,wy=(sy-size.h/2)/v.k+v.cy;return {k,cx:wx-(sx-size.w/2)/k,cy:wy-(sy-size.h/2)/k};});},[size]);
  useEffect(()=>{const el=svg.current;if(!el)return;const h=(e:WheelEvent)=>{e.preventDefault();const r=el.getBoundingClientRect();zoomAt(Math.exp(-e.deltaY*(e.ctrlKey?0.01:0.0015)),e.clientX-r.left,e.clientY-r.top);};el.addEventListener('wheel',h,{passive:false});return ()=>el.removeEventListener('wheel',h);},[zoomAt,mode3d]);
 
  const siteById=(id?:string)=>sites.find(s=>s.id===id);
@@ -109,8 +109,8 @@ export default function WorldView(p:WorldViewProps){
  const screenW=(s:Site)=>s.w*view.k;
  const interior=(s:Site)=>focus===s.id||screenW(s)>520;
  const level:'City'|'Site'|'Device'=selDev&&view.k>1.6?'Device':sites.some(s=>interior(s)&&s.x+s.w>view.cx-size.w/2/view.k&&s.x<view.cx+size.w/2/view.k)?'Site':'City';
- const enter=(s:Site)=>{if(focus!==s.id)setWhatIf({});setSelSite(s.id);setFocus(s.id);setFloor(1);animateTo(fitRect({x:s.x-20,y:s.y-40,w:s.w+40,h:s.h+(devicesIn(board,s.id).some(d=>!d.zone)?110:60)},1,size.w>900?PANEL:0));};
- const fitAll=()=>{setFocus(undefined);animateTo(fitRect(allRect,1,(selSite||selDev)&&size.w>900?PANEL:0));};
+ const enter=(s:Site)=>{fitMode.current=false;if(focus!==s.id)setWhatIf({});setSelSite(s.id);setFocus(s.id);setFloor(1);animateTo(fitRect({x:s.x-20,y:s.y-40,w:s.w+40,h:s.h+(devicesIn(board,s.id).some(d=>!d.zone)?110:60)},1,size.w>900?PANEL:0));};
+ const fitAll=()=>{fitMode.current=true;setFocus(undefined);animateTo(fitRect(allRect,1,(selSite||selDev)&&size.w>900?PANEL:0));};
  useEffect(()=>{if(sites.length)fitAll();},[sites.length]); // new site added → show the whole city
  const flash=(m:string)=>{setToast(m);setTimeout(()=>setToast(t=>t===m?'':t),2600);};
  const change=(b:Board,m:string)=>{p.onChange(b,m);flash(m);};
@@ -127,12 +127,12 @@ export default function WorldView(p:WorldViewProps){
   if(used)e.preventDefault();};
 
  // pointer interaction
- const onBgDown=(e:RPointerEvent)=>{if(e.button!==0)return;touched.current=true;if(ov.whatif&&wallMat&&focused){const w=toWorld(local(e).x,local(e).y);(e.currentTarget as Element).setPointerCapture?.(e.pointerId);setDrag({kind:'wall',x:w.x,y:w.y,x2:w.x,y2:w.y});return;}(e.currentTarget as Element).setPointerCapture?.(e.pointerId);setDrag({kind:'pan',sx:e.clientX,sy:e.clientY,v:view});};
+ const onBgDown=(e:RPointerEvent)=>{if(e.button!==0)return;touched.current=true;fitMode.current=false;if(ov.whatif&&wallMat&&focused){const w=toWorld(local(e).x,local(e).y);(e.currentTarget as Element).setPointerCapture?.(e.pointerId);setDrag({kind:'wall',x:w.x,y:w.y,x2:w.x,y2:w.y});return;}(e.currentTarget as Element).setPointerCapture?.(e.pointerId);setDrag({kind:'pan',sx:e.clientX,sy:e.clientY,v:view});};
  const onMove=(e:RPointerEvent)=>{if(!drag)return;
   if(drag.kind==='wall'){const w=toWorld(local(e).x,local(e).y);const horiz=Math.abs(w.x-drag.x)>=Math.abs(w.y-drag.y);setDrag({...drag,x2:horiz?w.x:drag.x,y2:horiz?drag.y:w.y});return;}
   if(drag.kind==='ap'){const w=toWorld(local(e).x,local(e).y);setWhatIf(o=>({...o,moveAp:{...o.moveAp,[drag.id]:{x:w.x,y:w.y}}}));if(!drag.moved)setDrag({...drag,moved:true});return;}
   const dx=e.clientX-drag.sx,dy=e.clientY-drag.sy;
-  if(drag.kind==='pan'){cancelAnimationFrame(anim.current);setView({...drag.v,cx:drag.v.cx-dx/drag.v.k,cy:drag.v.cy-dy/drag.v.k});}
+  if(drag.kind==='pan'){if(Math.abs(dx)+Math.abs(dy)>3)fitMode.current=false;cancelAnimationFrame(anim.current);setView({...drag.v,cx:drag.v.cx-dx/drag.v.k,cy:drag.v.cy-dy/drag.v.k});}
   else if(drag.kind==='site'){const o=drag.orig,wx=dx/view.k,wy=dy/view.k,r={...o};
    if(drag.edge==='move'){r.x=o.x+wx;r.y=o.y+wy;}else{if(drag.edge.includes('e'))r.w=Math.max(80,o.w+wx);if(drag.edge.includes('s'))r.h=Math.max(60,o.h+wy);if(drag.edge.includes('w')){r.x=o.x+Math.min(wx,o.w-80);r.w=o.w-Math.min(wx,o.w-80);}if(drag.edge.includes('n')){r.y=o.y+Math.min(wy,o.h-60);r.h=o.h-Math.min(wy,o.h-60);}}
    setPreview({id:drag.id,rect:r});}
@@ -148,9 +148,9 @@ export default function WorldView(p:WorldViewProps){
    if(hit&&d){const nb=assignToSite(board,[d.id],hit.site.id,hit.zone?.id);change(nb,`${d.name} → ${hit.site.name}${hit.zone?` · ${hit.zone.name}`:''}`);}}
   setDrag(undefined);setPreview(undefined);setHoverZone(undefined);};
 
- const addNew=()=>{const c=toWorld((size.w-(selSite?PANEL:0))/2,size.h/2);const st=SITE_STYLE[addKind];const n=sites.filter(x=>x.kind===addKind).length+1;
-  const tpl=SITE_STYLE[addKind].size,spot=freeSpot(board,tpl.w,tpl.h,{x:Math.round(c.x-tpl.w/2),y:Math.round(c.y-tpl.h/2)});
-  const r=addSite(board,addKind,{x:spot.x,y:spot.y,name:`${st.label} ${n}`});const s=r.site;
+ const addNew=(kind:SiteKind=addKind)=>{fitMode.current=false;const c=toWorld((size.w-(selSite?PANEL:0))/2,size.h/2);const st=SITE_STYLE[kind];const n=sites.filter(x=>x.kind===kind).length+1;
+  const tpl=SITE_STYLE[kind].size,spot=freeSpot(board,tpl.w,tpl.h,{x:Math.round(c.x-tpl.w/2),y:Math.round(c.y-tpl.h/2)});
+  const r=addSite(board,kind,{x:spot.x,y:spot.y,name:`${st.label} ${n}`});const s=r.site;
   change(r.board,`Added ${st.label} “${s.name}”`);setSelSite(s.id);animateTo(fitRect({x:s.x-s.w,y:s.y-s.h,w:s.w*3,h:s.h*3},1,size.w>900?PANEL:0));};
  const matches=query.trim()?sites.filter(s=>(s.name+' '+SITE_STYLE[s.kind].label+' '+(s.address??'')).toLowerCase().includes(query.trim().toLowerCase())):[];
 
@@ -160,6 +160,10 @@ export default function WorldView(p:WorldViewProps){
   return siteInfra(board,focused,whatIf,id=>pos.get(id));},[board,focused,whatIf]);
  const heat=useMemo(()=>infra&&focused&&ov.wifi?heatmap(focused,infra.aps,band,floor,infra.walls):undefined,[infra,focused,ov.wifi,band,floor]);
  const wan=useMemo(()=>{const m=new Map<string,{a:string;b:string;n:number;fibre:boolean}>();for(const x of interSiteCables(board)){const k=[x.from,x.to].sort().join('|');const e=m.get(k)??{a:x.from,b:x.to,n:0,fibre:false};e.n++;e.fibre||=x.cable.media==='fiber';m.set(k,e);}return [...m.values()];},[board]);
+ const infraWarn=useMemo(()=>{const m=new Map<string,string[]>();for(const x of sites)m.set(x.id,siteWarnings(board,x.id));return m;},[board,sites]);
+ /** Health shown to the user: the caller's colour, but never 'ok' while infrastructure findings exist. */
+ const healthOf=(id:string):Health|undefined=>{const h=p.health?.(id),w=infraWarn.get(id)?.length??0;return h==='bad'?'bad':w&&(h==='ok'||!h)?'warn':h;};
+ const reasonsOf=(id:string)=>[...(p.healthDetail?.(id)??[]),...(infraWarn.get(id)??[])];
  const counts=useMemo(()=>{const m=new Map<string,number>();for(const d of board.devices)if(d.site)m.set(d.site,(m.get(d.site)??0)+1);return m;},[board]);
  const unassigned=board.devices.filter(d=>!d.site||!sites.some(s=>s.id===d.site)).length;
 
@@ -172,17 +176,17 @@ export default function WorldView(p:WorldViewProps){
   const s=preview&&'rect' in preview&&preview.id===s0.id?{...s0,...preview.rect}:s0;
   if(!vis({x:s.x-60,y:s.y-60,w:s.w+120,h:s.h+160}))return null;
   const st=SITE_STYLE[s.kind],color=s.color??st.color,inside=interior(s),isSel=selSite===s.id;
-  const hl=p.health?.(s.id),fl=focus===s.id?floor:1;
+  const hl=healthOf(s.id),fl=focus===s.id?floor:1;
   const tl=toScreen(s.x,s.y);
   const fullW=Math.min(260,Math.max(90,s.name.length*7+58)),sw=s.w*view.k,code=siteCode(s),shortW=code.length*8+48;
   const hit=(r:Rect)=>taken.some(t=>r.x<t.x+t.w+4&&t.x<r.x+r.w+4&&r.y<t.y+t.h+2&&t.y<r.y+r.h+2);
   // constant-size label: full name above the enclosure (or one lane up with a leader); in crowded blocks a short code
   const tryAt=(w:number,lanes:number[])=>{for(const dy of lanes)for(const dx of [0,-(w+16)/2+sw/2,-(w+16)+sw]){const c={x:tl.x+dx,y:Math.max(tl.y-8-dy,24)};if(!hit({x:c.x,y:c.y-18,w:w+16,h:22}))return c;}};
-  let lw=fullW,short=false,pos=tryAt(fullW,isSel?[0]:[0,26]);
+  let lw=fullW,short=false,pos=tryAt(fullW,isSel?[0,26,52,78]:[0,26]);
   if(isSel&&!pos)pos={x:tl.x,y:Math.max(tl.y-8,24)};
   if(!pos){short=true;lw=shortW;pos=tryAt(shortW,[0,22,44]);}
   if(!pos){// dense block: the short code sits on the building itself (still constant size, never hidden)
-   const c=toScreen(s.x+s.w/2,s.y+s.h/2);
+   let c=toScreen(s.x+s.w/2,s.y+s.h/2);{const cw=code.length*8+16,box=(q:{x:number;y:number})=>({x:q.x-cw/2,y:q.y-9,w:cw,h:16});for(const dy of [0,-14,14,-28,28])if(!hit(box({x:c.x,y:c.y+dy}))){c={x:c.x,y:c.y+dy};break;}taken.push(box(c));}
    labels.push(<g key={'l'+s.id} className="wv-site-label on-site" transform={`translate(${c.x},${c.y})`} onPointerDown={e=>{e.stopPropagation();selectSite(s0);}} onDoubleClick={e=>{e.stopPropagation();enter(s0);}}><title>{`${s.name} · ${st.label} · ${counts.get(s.id)??0} devices`}</title><text textAnchor="middle" y={4} className="wv-label-code">{code}</text><circle cx={code.length*3.6+7} cy={-4} r={3.5} fill={hl?HEALTH_COLOR[hl]:'#b6c2c8'} stroke="#fff"/></g>);
   }
   if(pos){
@@ -196,7 +200,7 @@ export default function WorldView(p:WorldViewProps){
    <path d={st.icon} transform="translate(5,-15) scale(0.66)" fill="none" stroke={color} strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round"/>
    {mode==='full'&&<><text x={24} y={-3} className="wv-label-name">{short?code:s.name.length>24?s.name.slice(0,23)+'…':s.name}</text>
    <text x={lw-8} y={-3} textAnchor="end" className="wv-label-count">{counts.get(s.id)??0}</text></>}
-   <circle cx={W+8} cy={-7} r={5} fill={hl?HEALTH_COLOR[hl]:'#b6c2c8'} stroke="#fff" strokeWidth={1.5}><title>{(hl?`Health: ${hl==='ok'?'healthy':hl==='warn'?'warnings':'problems'}`:'Health unknown')+(p.healthDetail?.(s.id)?.length?'\n• '+p.healthDetail(s.id).slice(0,3).join('\n• '):'')}</title></circle>
+   <circle cx={W+8} cy={-7} r={5} fill={hl?HEALTH_COLOR[hl]:'#b6c2c8'} stroke="#fff" strokeWidth={1.5}><title>{(hl?`Health: ${hl==='ok'?'healthy':hl==='warn'?'warnings':'problems'}`:'Health unknown')+(reasonsOf(s.id).length?'\n• '+reasonsOf(s.id).slice(0,3).join('\n• '):'')}</title></circle>
   </g>);}}
   if(inside)labels.push(...interiorLabels(board,s,fl,view.k,selDev,toScreen));
   return <g key={s.id} className={`wv-site${isSel?' sel':''}`} onPointerDown={e=>{if(e.button!==0)return;e.stopPropagation();if(ov.whatif&&wallMat&&focus===s.id){onBgDown(e);return;}selectSite(s0);setDrag({kind:'pan',sx:e.clientX,sy:e.clientY,v:view});}} onDoubleClick={e=>{e.stopPropagation();enter(s0);}}>
@@ -230,8 +234,7 @@ export default function WorldView(p:WorldViewProps){
    <div className="wv-seg"><button className="on" aria-pressed>2D map</button><button onClick={()=>setMode3d(true)} title="3D city (orbit camera)">3D city</button></div>
    <span className={`wv-level lvl-${level.toLowerCase()}`} title="Level of detail follows the zoom">{level}</span>
    <div className="wv-group">
-    <select aria-label="Site kind" value={addKind} onChange={e=>setAddKind(e.target.value as SiteKind)}>{SITE_KINDS.map(k=><option key={k} value={k}>{SITE_STYLE[k].label}</option>)}</select>
-    <button className="wv-primary" onClick={addNew}>+ Add site</button>
+    <select aria-label="Add a site" className="wv-add" value="" onChange={e=>{const k=e.target.value as SiteKind;if(k){setAddKind(k);addNew(k);}}}><option value="">+ Add site…</option>{SITE_KINDS.map(k=><option key={k} value={k}>{SITE_STYLE[k].label}</option>)}</select>
    </div>
    {selected&&<div className="wv-group">
     {renaming===selected.id?<input autoFocus defaultValue={selected.name} aria-label="Site name" maxLength={60} onKeyDown={e=>{if(e.key==='Enter'){const v=(e.target as HTMLInputElement).value.trim();if(v&&v!==selected.name)change(updateSite(board,selected.id,{name:v}),`Renamed site to ${v}`);setRenaming(undefined);}if(e.key==='Escape')setRenaming(undefined);}} onBlur={e=>{const v=e.target.value.trim();if(v&&v!==selected.name)change(updateSite(board,selected.id,{name:v}),`Renamed site to ${v}`);setRenaming(undefined);}}/>
@@ -293,7 +296,7 @@ export default function WorldView(p:WorldViewProps){
    {sum.subnets.length>0&&<p><b>Subnets</b> {sum.subnets.slice(0,4).join(', ')}{sum.subnets.length>4?` +${sum.subnets.length-4}`:''}</p>}
    {sum.vlans.length>0&&<p><b>VLANs</b> {sum.vlans.slice(0,10).join(', ')}{sum.vlans.length>10?' …':''}</p>}
    <div className="wv-roles">{Object.entries(sum.byRole).map(([r,n])=><span key={r} title={ROLE_STYLE[r as keyof typeof ROLE_STYLE].label}><i style={{background:ROLE_STYLE[r as keyof typeof ROLE_STYLE].color}}/>{n}</span>)}</div>
-   {(()=>{const hl=p.health?.(selected.id),why=p.healthDetail?.(selected.id)??[];return hl||why.length?<div className={`wv-health h-${hl??'none'}`}><b><i style={{background:hl?HEALTH_COLOR[hl]:'#b6c2c8'}}/>{hl==='bad'?'Problems':hl==='warn'?'Warnings':hl==='ok'?'Healthy':'Health'}</b>{why.length>0?<ul>{why.slice(0,3).map((w,i)=><li key={i}>{w}</li>)}</ul>:hl&&hl!=='ok'?<p className="wv-hint">No details reported for this site.</p>:null}</div>:null;})()}
+   {(()=>{const hl=healthOf(selected.id),why=p.healthDetail?.(selected.id)??[];return hl||why.length?<div className={`wv-health h-${hl??'none'}`}><b><i style={{background:hl?HEALTH_COLOR[hl]:'#b6c2c8'}}/>{hl==='bad'?'Problems':hl==='warn'?'Warnings':hl==='ok'?'Healthy':'Health'}</b>{why.length>0?<ul>{why.slice(0,3).map((w,i)=><li key={i}>{w}</li>)}</ul>:hl&&hl!=='ok'?<p className="wv-hint">{selWarn.length?'See the infrastructure findings below.':'No details reported for this site.'}</p>:null}</div>:null;})()}
    {selWarn.length>0&&<details className="wv-findings" open={selWarn.length<=3}><summary>{selWarn.length} infrastructure finding{selWarn.length>1?'s':''}</summary><ul>{selWarn.slice(0,6).map((w,i)=><li key={i}>{w}</li>)}</ul></details>}
    {selected.kind!=='isp'&&sum.wanLinks===0&&<div className="wv-nowan"><span>No WAN uplink — this site cannot reach the internet or other sites.</span><button className="wv-primary" onClick={()=>{const r=connectSiteToIsp(board,selected.id);change(r.board,r.warnings[0]??`Connected ${selected.name} to the ISP`);}}>Connect to ISP</button></div>}
    {!sum.devices&&<p className="wv-hint">Empty site. Select devices in the network map and assign them here, drag a device icon onto a room, or use Auto-assign.</p>}
@@ -304,7 +307,7 @@ export default function WorldView(p:WorldViewProps){
    <footer><button onClick={()=>setSelDev(undefined)}>Close</button>{devSite&&devPos&&<button onClick={()=>animateTo({cx:devPos.x,cy:devPos.y,k:Math.max(view.k,2.4)})}>Zoom to</button>}<button className="wv-primary" onClick={()=>p.onOpenDevice(dev.id)}>Open in network map</button></footer>
   </aside>}
   <Minimap sites={sites} bounds={plan.bounds} view={view} size={size} sel={selSite} onJump={(x,y)=>animateTo({...viewRef.current,cx:x,cy:y})}/>
-  {!sites.length&&<div className="wv-empty"><b>No sites yet</b><p>Add a home, office or data center, or let Atlas infer sites from your topology.</p><div><button className="wv-primary" onClick={addNew}>+ Add {SITE_STYLE[addKind].label}</button><button onClick={()=>{const b=autoAssignSites(board);change(b,`Auto-assigned devices into ${b.sites?.length??0} sites`);setTimeout(fitAll,40);}} disabled={!board.devices.length}>Auto-assign from topology</button></div></div>}
+  {!sites.length&&<div className="wv-empty"><b>No sites yet</b><p>Add a home, office or data center, or let Atlas infer sites from your topology.</p><div><button className="wv-primary" onClick={()=>addNew()}>+ Add {SITE_STYLE[addKind].label}</button><button onClick={()=>{const b=autoAssignSites(board);change(b,`Auto-assigned devices into ${b.sites?.length??0} sites`);setTimeout(fitAll,40);}} disabled={!board.devices.length}>Auto-assign from topology</button></div></div>}
   {toast&&<div className="wv-toast" role="status">{toast}</div>}
   <div className="wv-legend" aria-hidden><span><i className="fibre"/>Fibre WAN</span><span><i className="copper"/>Copper WAN</span><span><i className="enc"/>Network boundary</span></div>
   </div>

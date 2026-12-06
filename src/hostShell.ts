@@ -86,10 +86,10 @@ function windows(b:Board,rt:NetRuntime,d:Device,raw:string,out:(o:string,b?:Boar
  if((m=raw.match(/^ping(?:\s+-n\s+(\d+))?\s+(\S+)(?:\s+-n\s+(\d+))?$/i))){const n=Math.min(100,Number(m[1]??m[3]??4)),t=m[2],ip=resolveT(b,rt,t);
   if(!ip)return out(`Ping request could not find host ${t}. Please check the name and try again.`);
   if(!addr(b,d,rt).ip)return out('PING: transmit failed. General failure.');
-  const r=rt.ping(b,d.id,ip,{count:n,size:32});if(r.output.length)return out(r.output.join('\n'),b,r.events);const tl=pingTally(r.events,d.id,n,r.ok);const gw=addr(b,d,rt).ip;
+  const r=rt.ping(b,d.id,ip,{count:n,size:32});if(r.output.length)return out(winPingFix(r.output.join('\n'),n,ip),b,r.events);const tl=pingTally(r.events,d.id,n,r.ok);const gw=addr(b,d,rt).ip;
   const lines=Array.from({length:n},(_,i)=>i<n-tl.replies?(tl.unreachable&&gw?`Reply from ${gw}: Destination host unreachable.`:'Request timed out.'):`Reply from ${ip}: bytes=32 time${i%3?'=1ms':'<1ms'} TTL=${(r as {replies?:{ttl?:number}[]}).replies?.[i]?.ttl??128}`);
   return out(['',`Pinging ${isIp(t)?ip:`${t} [${ip}]`} with 32 bytes of data:`,...lines,'',`Ping statistics for ${ip}:`,`    Packets: Sent = ${n}, Received = ${tl.unreachable?n:tl.replies}, Lost = ${tl.unreachable?0:n-tl.replies} (${tl.unreachable?0:Math.round((n-tl.replies)/n*100)}% loss),`,...(tl.replies?['Approximate round trip times in milli-seconds:','    Minimum = 0ms, Maximum = 1ms, Average = 0ms']:[])].join('\n'),b,r.events);}
- if((m=raw.match(/^tracert\s+(?:-d\s+)?(\S+)$/i))){const ip=resolveT(b,rt,m[1]);if(!ip)return out(`Unable to resolve target system name ${m[1]}.`);if(!addr(b,d,rt).ip)return out('Unable to contact IP driver. General failure.');const r=rt.traceroute(b,d.id,ip);if(r.output.length)return out(r.output.join('\n'),b,r.events);const hops=hopsFrom(r.output,r.events,r);
+ if((m=raw.match(/^tracert\s+(?:-d\s+)?(\S+)$/i))){const ip=resolveT(b,rt,m[1]);if(!ip)return out(`Unable to resolve target system name ${m[1]}.`);if(!addr(b,d,rt).ip)return out('Unable to contact IP driver. General failure.');const r=rt.traceroute(b,d.id,ip);if(r.output.length)return out(/-d\s/i.test(raw)?r.output.join('\n'):winTraceNames(b,r.output.join('\n')),b,r.events);const hops=hopsFrom(r.output,r.events,r);
   return out(['',`Tracing route to ${isIp(m[1])?ip:`${m[1]} [${ip}]`}`,'over a maximum of 30 hops:','',...hops.map((h,i)=>`  ${String(i+1).padStart(2)}    ${h?'<1 ms    <1 ms    <1 ms':'*        *        *   '}  ${h??'Request timed out.'}`),'','Trace complete.'].join('\n'),b,r.events);}
  if(low==='arp -a'||low==='arp -g'){const a=rt.arp(b,d.id),me=addr(b,d,rt).ip;if(!a.length)return out('No ARP Entries Found.');return out(['',`Interface: ${me??'0.0.0.0'} --- 0xc`,'  Internet Address      Physical Address      Type',...a.map(e=>`  ${e.ip.padEnd(21)} ${winMac(e.mac).toLowerCase().padEnd(21)} ${e.type==='static'?'static':'dynamic'}`)].join('\n'));}
  if(low==='arp -d'||low==='arp -d *'){rt.clearArp(d.id);return out('');}
@@ -309,3 +309,16 @@ function reqOf(rt:NetRuntime):((b:Board,from:string,q:AppQ)=>AppR)|undefined{con
 const tip=(t:string)=>cliTipsOn()?`\nTip: ${t}`:'';
 
 const webTip=(code:number)=>code===7?tip('the server refused the connection — enable HTTP/HTTPS on it (Config → Services & access, or `ip http server`).'):code===6?tip('the name did not resolve — check the DNS server and its A record (nslookup <name>).'):code===28?tip('no answer — check the path with ping/tracert and any ACL in between.'):'';
+
+/** Windows ping summary: always the Packets line; sub-millisecond replies give Minimum/Average 0 ms like real Windows. */
+function winPingFix(txt:string,n:number,ip:string):string{
+ const rep=[...txt.matchAll(/^Reply from \S+: bytes=\d+ time([<=])(\d+)ms/gm)];const lost=(txt.match(/^(Request timed out\.|General failure\.|PING: transmit failed)/gm)??[]).length;const unr=(txt.match(/Destination (host|net) unreachable/g)??[]).length;
+ if(!/Packets: Sent =/.test(txt))txt=txt.replace(/\s*$/,'')+`\n\nPing statistics for ${ip}:\n    Packets: Sent = ${n}, Received = ${rep.length+unr}, Lost = ${n-rep.length-unr} (${Math.round((n-rep.length-unr)/n*100)}% loss),`;
+ if(rep.length){const ms=rep.map(m=>m[1]==='<'?0:Number(m[2]));const mn=Math.min(...ms),mx=Math.max(...ms),av=Math.round(ms.reduce((a,x)=>a+x,0)/ms.length);const line=`    Minimum = ${mn}ms, Maximum = ${mx}ms, Average = ${av}ms`;
+  txt=/Minimum = /.test(txt)?txt.replace(/^\s*Minimum = .*$/m,line):txt.replace(/\s*$/,'')+`\nApproximate round trip times in milli-seconds:\n${line}`;}
+ return txt;}
+/** Windows tracert resolves hop names (reverse DNS) unless -d: a DNS A record or the provider's own device name. */
+function winTraceNames(b:Board,txt:string):string{
+ const ptr=new Map<string,string>();for(const x of b.devices){for(const r of x.net?.services?.dns?.records??[])if(r.type==='A'&&isIp(r.value))ptr.set(r.value,r.name);}
+ const owner=(ip:string)=>b.devices.find(x=>Object.values(x.net?.ifaces??{}).some(c=>c.ip===ip||Object.values(c.sub??{}).some(sb=>sb.ip===ip))||Object.values(x.net?.loopbacks??{}).some(l=>l.ip===ip)||Object.values(x.net?.svis??{}).some(v=>v.ip===ip));
+ return txt.replace(/^([ \t]+\d+[ \t]+.*?ms[ \t]+)(\d+\.\d+\.\d+\.\d+)[ \t]*$/gm,(all,pre:string,ip:string)=>{const nm=ptr.get(ip)??((o=>o&&/^(ISP|MPLS|carrier|internet)/i.test(o.name)?o.name.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'')+'.net':undefined)(owner(ip)));return nm?`${pre}${nm} [${ip}]`:all;});}

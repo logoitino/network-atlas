@@ -35,10 +35,13 @@ export const FIXED_PSU=new Set(['fpr-1140']);
 export const PSU_PID:Record<string,string>={'c9200l-24p-4x':'PWR-C5-600WAC','c9200-48p':'PWR-C5-1KWAC','c9300-48p':'PWR-C1-715WAC-P','c9300x-48hx':'PWR-C1-1900WAC-P'};
 export const powerProfile=(d:Pick<Device,'kind'|'reference'|'modelKey'>):PowerProfile=>POWER[d.reference??d.modelKey??KIND_MODEL[d.kind]]??POWER[KIND_MODEL[d.kind]];
 
-export type DevicePower={typicalW:number;maxW:number;actualW:number;psus:{count:number;installed:number;ratingW:number;redundant:boolean};feed:PowerProfile['feed'];illustrative:boolean};
+/** `shelf`: a rack power shelf's share of the busbar load (output), its AC input and conversion efficiency. */
+export type DevicePower={typicalW:number;maxW:number;actualW:number;psus:{count:number;installed:number;ratingW:number;redundant:boolean};feed:PowerProfile['feed'];illustrative:boolean;shelf?:ShelfLoad};
+export type ShelfLoad={outputW:number;inputW:number;lossW:number;efficiencyPct:number;loadPct:number;sharePct:number;shelves:number;capacityW:number};
 /** Draw of one device. `traffic` 0..1 moves the draw from typical toward max; powered-off or PSU-less devices draw 0. */
-export function devicePower(d:Device,o:{traffic?:number}={}):DevicePower{
+export function devicePower(d:Device,o:{traffic?:number;board?:Board}={}):DevicePower{
  const p=powerProfile(d),t=Math.min(1,Math.max(0,o.traffic??0));
+ if(o.board&&isShelf(d)){const s=shelfLoad(o.board,d,o);return {typicalW:0,maxW:0,actualW:s?s.lossW:0,psus:{count:p.psuCount,installed:psuBays(d).filter(b=>b.ok).length,ratingW:p.psuW,redundant:true},feed:p.feed,illustrative:true,...(s?{shelf:s}:{})};}
  const installed=psuBays(d).filter(b=>b.ok).length;
  const on=d.kind==='patch'?false:deviceOnline(d);
  const actualW=on?Math.round((p.typicalW+(p.maxW-p.typicalW)*t)*10)/10:0;
@@ -114,4 +117,17 @@ export function rackLiquid(board:Board,rackId:string,o:{supplyC?:number;traffic?
  if(returnC>65)warnings.push(`Coolant return ${returnC} °C is above a typical 65 °C limit: raise flow or lower supply temperature.`);
  if(supplyC>45)warnings.push(`Supply ${supplyC} °C is above the ASHRAE W45 class.`);
  return {liquidKW:Math.round(liquidW/100)/10,airKW:Math.round(airW/100)/10,flowLpm:Math.round(flow),supplyC,returnC,trays:devs.length,warnings};
+}
+
+const isShelf=(d:Pick<Device,'modelKey'>)=>d.modelKey==='orv3-power-shelf'||d.modelKey==='gb300-power-shelf';
+/** Titanium-class rectifier efficiency vs load (approx): 94 % at 10 %, 96 % at 20 %, 97.5 % at 50 %, 97 % at 100 %. */
+export function rectifierEfficiency(loadFrac:number):number{const pts:[number,number][]=[[0,.9],[.1,.94],[.2,.96],[.5,.975],[1,.97]];const x=Math.max(0,Math.min(1,loadFrac));for(let i=1;i<pts.length;i++)if(x<=pts[i][0]){const [x0,y0]=pts[i-1],[x1,y1]=pts[i];return y0+(y1-y0)*(x-x0)/(x1-x0);}return .97;}
+/** A power shelf's share of its rack's busbar load: shelves share the load equally (active current sharing). */
+export function shelfLoad(board:Board,d:Device,o:{traffic?:number}={}):ShelfLoad|undefined{
+ if(!isShelf(d)||!d.rack)return;
+ const devs=board.devices.filter(x=>x.rack===d.rack&&deviceUnits(x)>0),shelves=devs.filter(x=>isShelf(x)&&x.power&&deviceOnline(x));
+ if(!d.power||!shelves.some(x=>x.id===d.id))return {outputW:0,inputW:0,lossW:0,efficiencyPct:0,loadPct:0,sharePct:0,shelves:shelves.length,capacityW:d.modelKey==='gb300-power-shelf'?HPR_SHELF_W:ORV3_SHELF_W};
+ const bus=devs.reduce((t,x)=>{const p=powerProfile(x);return p.feed==='busbar'?t+devicePower(x,o).actualW:t;},0);
+ const cap=d.modelKey==='gb300-power-shelf'?HPR_SHELF_W:ORV3_SHELF_W,outputW=Math.round(bus/shelves.length),eff=rectifierEfficiency(outputW/cap),inputW=Math.round(outputW/eff);
+ return {outputW,inputW,lossW:inputW-outputW,efficiencyPct:Math.round(eff*1000)/10,loadPct:Math.round(outputW/cap*1000)/10,sharePct:Math.round(1000/shelves.length)/10,shelves:shelves.length,capacityW:cap};
 }

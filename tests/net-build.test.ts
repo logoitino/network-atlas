@@ -72,7 +72,7 @@ for(const [t,v,max,label] of VARIANTS)
  test(`from scratch — ${t}${v?` (${v})`:''}: ${label} — every step through the device's own CLI, healthy at the end`,()=>{const r=build(t,max,v);healthy(t,r.b,r.rt);
   console.log(`${t}/${v??"default"}: steps ${r.steps}, via CLI ${r.viaCli}, GUI ${r.gui}, fallbacks ${r.fallbacks.length}`);for(const f of [...new Set(r.fallbacks.map(x=>x.slice(0,230)))].slice(0,6))console.log("   FB",f);
   assert.deepEqual(r.fallbacks,[],`${t}/${v}: every non-GUI step applied through its CLI`);
-  {const left=nextBestActions(r.b,{limit:20,rt:r.rt}).filter(a=>a.priority>=60&&(a.kind==="setup"||a.kind==="fix")&&!a.id.startsWith("doctor:power:")); /* rack power redundancy is a hardware purchase, not configuration */assert.deepEqual(left.map(a=>`${a.priority} ${a.id} ${a.title}`),[],`${t}: nothing important left`);}});
+  {const left=nextBestActions(r.b,{limit:20,rt:r.rt}).filter(a=>a.priority>=60&&(a.kind==="setup"||a.kind==="fix")&&!/^doctor:(power:|design:(spof|oversub))/.test(a.id)); /* rack power redundancy, single points of failure and oversubscription are design/hardware choices, not configuration */assert.deepEqual(left.map(a=>`${a.priority} ${a.id} ${a.title}`),[],`${t}: nothing important left`);}});
 
 test('build advice speaks each device\'s own CLI (IOS, NX-OS, EOS, Junos, AOS-CX, FortiOS, PAN-OS, FTD, GUI)',()=>{
  const pick=(t:Tier,v:Vendor|undefined,re:RegExp)=>{const st=buildPlan(unconfigured(t,v)).steps.find(s=>re.test(s.id));assert.ok(st,`${t}/${v}: step ${re}`);return st!.cli.map(c=>c.lines.join('\n')).join('\n');};

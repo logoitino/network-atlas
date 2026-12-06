@@ -95,7 +95,12 @@ function capacityReportInner(b:Board):CapacityReport{
  if(aps&&users/aps>30)lim({severity:'warning',title:`${Math.round(users/aps)} clients per Wi-Fi AP`,detail:`${users} user devices share ${aps} AP${aps===1?'':'s'}; above ~25–30 clients per AP airtime runs out and calls/video stutter.`,fix:`Add APs (about ${Math.ceil(users/25)} for ${users} users).`});
  if(!aps&&users>=10)lim({severity:'info',title:`${users} users and no Wi-Fi`,detail:'Most offices need Wi-Fi coverage; plan about one AP per 25 users.',fix:'Add PoE+ APs on trunk ports carrying the SSID VLANs.'});
  const wan=b.cables.map(c=>{const x=at(b,c.a.device),y=at(b,c.b.device);if(!x||!y)return 0;const i=[x,y].find(d=>deviceRole(d,b)==='internet');if(!i)return 0;const o=i===x?y:x,p=i===x?c.b.port:c.a.port;return rate(o,p);}).reduce((s,v)=>s+v,0);
- if(wan&&users){const per=wan/users;if(per<2)lim({severity:'warning',title:`About ${per.toFixed(1)} Mb/s of WAN per user`,detail:`${wan} Mb/s of internet/WAN for ${users} user devices: video calls need ~2–4 Mb/s each.`,fix:'Increase the WAN circuit or add a second ISP.'});}
+ // planner boards carry the real circuit and user count on the WAN interface ("WAN to ISP (1 Gb/s circuit, 150 users)"):
+ // icons on the map are representatives, so the planned numbers win
+ const circ=b.devices.flatMap(d=>Object.values(d.net?.ifaces??{}).map(i=>i.description??'').map(t=>t.match(/\(([\d.]+) (Gb|Mb)\/s circuit(?:, (\d+) users)?\)/)).filter((m):m is RegExpMatchArray=>Boolean(m)));
+ const planned=circ.length?{mbps:circ.reduce((a,m)=>a+Number(m[1])*(m[2]==='Gb'?1000:1),0),users:Math.max(0,...circ.map(m=>Number(m[3]??0)))}:undefined;
+ const wanM=planned?.mbps??wan,wanUsers=planned?.users||users;
+ if(wanM&&wanUsers){const wan=wanM,users=wanUsers;const per=wan/users;if(per<2)lim({severity:'warning',title:`About ${per.toFixed(1)} Mb/s of WAN per user`,detail:`${wan} Mb/s of internet/WAN for ${users} user devices: video calls need ~2–4 Mb/s each.`,fix:'Increase the WAN circuit or add a second ISP.'});}
  // rack power and cooling
  for(const r of b.racks){if(!b.devices.some(d=>d.rack===r.id))continue;const p=rackPower(b,r.id),t=rackThermal(b,r.id);
   if(p.overloaded)lim({severity:'critical',title:`${r.name} exceeds its power capacity`,detail:`${p.drawW} W against ${p.capacityW} W. ${p.warnings[0]??''}`,fix:'Move devices to another rack or add power shelves/PDUs.'});

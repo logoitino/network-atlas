@@ -705,6 +705,7 @@ export function NetworkScene({
 
   const nodes:T.Group[]=[],appliances=new Map<string,SceneAppliance>();
   const poses:{id:string;rootId:string;grp:T.Group;centerY:number;selBox:T.Mesh}[]=[];
+  const rackFrames:{grp:T.Group;rootId:string}[]=[];
   const equipment=new T.Group(),wires=new T.Group();scene.add(equipment,wires);
   const pulse=new T.Mesh(new T.SphereGeometry(.075,14,14),new T.MeshBasicMaterial({color:PULSE}));
   pulse.visible=false;scene.add(pulse);
@@ -718,8 +719,30 @@ export function NetworkScene({
     // Cable plugged/unplugged, port shut, optic swapped: refresh LEDs and plugs on the existing meshes.
     for(const d of next.devices){const a=appliances.get(d.id);if(a)applyPortLive(a.mesh,next,d);}
    }else if(!renderedBoard||!sameNetworkHardware(renderedBoard,next)){
-    disposeGroup(equipment);equipment.clear();nodes.length=0;poses.length=0;appliances.clear();centers.clear();overlay.forget();
-    for(const root of next.devices.filter(d=>!d.stackOn)){
+    disposeGroup(equipment);equipment.clear();nodes.length=0;poses.length=0;rackFrames.length=0;appliances.clear();centers.clear();overlay.forget();
+    // Racked gear renders racked: every device in a rack stacks by unit on that rack's anchor (its lowest-unit device),
+    // inside a simple open frame, instead of being scattered across the bench.
+    const rackedIn=new Map<string,Device[]>();
+    for(const d of next.devices)if(d.rack&&!d.stackOn&&deviceUnits(d)>0&&next.racks.some(r=>r.id===d.rack))(rackedIn.get(d.rack)??rackedIn.set(d.rack,[]).get(d.rack)!).push(d);
+    for(const [rid,devs] of [...rackedIn]){if(devs.length<2){rackedIn.delete(rid);continue;}devs.sort((a,b)=>a.unit-b.unit);}
+    const rackedIds=new Set([...rackedIn.values()].flat().map(d=>d.id));
+    for(const [rid,devs] of rackedIn){
+     const anchor=devs[0],rk=next.racks.find(r=>r.id===rid)!;
+     const built=devs.map(d=>{const appliance=sceneAppliance(d,next),{mesh}=appliance;if(d.reference)mesh.scale.set(.125,.14,.11);else mesh.scale.set(1.08,1.55,.95);mesh.updateMatrixWorld(true);const hgt=new T.Box3().setFromObject(mesh).getSize(new T.Vector3()).y;return {d,appliance,mesh,hgt};});
+     const U3=Math.max(.05,...built.map(b=>b.hgt/Math.max(1,deviceUnits(b.d))))*1.02,top=(rk.units??42)*U3;
+     const frame=new T.Group();frame.userData.rackFrame=anchor.id;
+     for(const [fx,fz] of [[-.62,-.5],[.62,-.5],[-.62,.5],[.62,.5]]){const post=new T.Mesh(new T.BoxGeometry(.04,top+.06,.04),new T.MeshStandardMaterial({color:0x2b3136,metalness:.5,roughness:.45}));post.position.set(fx,top/2,fz);post.raycast=()=>{};frame.add(post);}
+     for(const y of [0,top+.03]){const bar=new T.Mesh(new T.BoxGeometry(1.28,.04,1.04),new T.MeshStandardMaterial({color:0x1e2327,metalness:.4,roughness:.5,transparent:true,opacity:y?0.35:1}));bar.position.y=y;bar.raycast=()=>{};frame.add(bar);}
+     frame.add(blobShadow(1.7,1.4,0,0));equipment.add(frame);rackFrames.push({grp:frame,rootId:anchor.id});
+     for(const {d,appliance,mesh} of built){
+      const grp=new T.Group(),u=Math.max(1,deviceUnits(d)),centerY=(d.unit-1)*U3+u*U3/2,th=u*U3;
+      mesh.position.y=centerY;grp.add(mesh);castShadows(grp);addPortHitTargets(appliance,d.id);
+      const selBox=new T.Mesh(new T.BoxGeometry(1.36,th+.01,1.12),new T.MeshBasicMaterial({color:DEVICE_SELECTED,wireframe:true}));selBox.position.y=centerY;selBox.raycast=()=>{};grp.add(selBox);
+      grp.userData.deviceId=d.id;equipment.add(grp);nodes.push(grp);appliances.set(d.id,appliance);
+      poses.push({id:d.id,rootId:anchor.id,grp,centerY,selBox});centers.set(d.id,{pos:new T.Vector3(0,centerY,0),halfH:th/2+.05});
+     }
+    }
+    for(const root of next.devices.filter(d=>!d.stackOn&&!rackedIds.has(d.id))){
      let yCursor=0;
      stackChain(next,root.id).forEach((d,tierIdx)=>{
       const yawRad=T.MathUtils.degToRad(d.yaw??root.yaw??0);
@@ -757,6 +780,7 @@ export function NetworkScene({
    const prevB=renderedBoard;renderedBoard=next;renderedHighlight=lit;renderedMode=gp.current.cableColorMode;
    const coords=new Map(next.devices.map(d=>[d.id,toWorld(d.x,d.y)]));
    const rearCenters=new Map<string,T.Vector3>();
+   for(const {grp,rootId} of rackFrames){const [wx,wz]=coords.get(rootId)!;grp.position.set(wx,0,wz);}
    for(const {id,rootId,grp,centerY} of poses){
     const [wx,wz]=coords.get(rootId)!;
     grp.position.set(wx,0,wz);

@@ -8,6 +8,8 @@ import {cableLength} from '../path/lengths.ts';
 import {linkBudget} from '../path/budget.ts';
 import {deviceAirflow,rackThermal} from '../power.ts';
 import {specFor} from '../specs/index.ts';
+import {thermals} from '../net/phys.ts';
+import {portTraffic} from '../net/trafficStore.ts';
 import {serialOf} from './common.ts';
 
 const r1=(x:number)=>Math.round(x*10)/10,r2=(x:number)=>Math.round(x*100)/100;
@@ -20,17 +22,28 @@ export type FanRow={slot:number;state:'ok'|'failed'|'absent';rpm:number;pct:numb
 export type TempRow={name:string;value:number;warn:number;crit:number;state:'ok'|'warning'|'critical'};
 export type Env={psus:PsuRow[];fans:FanRow[];temps:TempRow[];alarms:{sev:'critical'|'major'|'minor';source:string;text:string}[];airflow:'front-to-back'|'back-to-front'|'none';rackAirflowBad:boolean;powerW:number;inletC:number};
 export function envOf(b:Board,d:Device):Env{
- const inletC=d.rack?(()=>{try{return rackThermal(b,d.rack).inletC;}catch{return 24;}})():24;
- const h=hwStatus(d,{inletC});const spec=specFor(d);const af=deviceAirflow(d);
+ const th=(()=>{try{return thermals(b).get(d.id);}catch{return undefined;}})();
+ const jitter=(k:string)=>((hash(d.id+k)%31)-15)/10; // ±1.5 °C per device and sensor: no two boxes read the same
+ const load=(()=>{try{const us=ports(d).map(p=>portTraffic(d.id,p)?.util??0);return us.length?Math.min(1,us.reduce((a,x)=>a+x,0)/Math.max(1,us.filter(x=>x>0).length||1)):0;}catch{return 0;}})();
+ const inletC=r1(th?.inletC??(d.rack?(()=>{try{return rackThermal(b,d.rack).inletC;}catch{return 24;}})():24)+jitter('in')*.4);
+ const h=hwStatus(d,{inletC,traffic:load});const spec=specFor(d);const af=deviceAirflow(d);
+ // model-specific heat: high-power ASICs (DC switches, 400G/800G) run hotter than campus access switches
+ const watts=spec?.powerW?.typical??180,heat=Math.min(30,watts/60);
+ if(th){h.temps.asic=Math.round(Math.max(th.asicC,inletC+12+heat)+jitter('asic'));h.temps.cpu=Math.round(inletC+10+heat*.5+8*load+jitter('cpu'));}
+ else{h.temps.cpu=Math.round(h.temps.cpu+heat*.4+jitter('cpu'));h.temps.asic=Math.round(h.temps.asic+heat*.7+jitter('asic'));}
+ h.temps.inlet=inletC;
+ const fanPct=th?.fanPct??Math.min(100,Math.round(30+heat*1.5+40*load+(h.fans.some(f=>!f.ok)?25:0)));
+ h.fans=h.fans.map(f=>({...f,rpm:f.ok&&d.power?Math.round(16000*fanPct/100+f.slot*37+((hash(d.id+'f'+f.slot)%120)-60)):0}));
  const share=(()=>{const live=h.psus.filter(p=>p.ok).length||1;return Math.round((spec?.powerW?.typical??180)/live);})();
  const psuPid=(cap:number)=>spec?.psu?.options?.find(o=>o.watts===cap)?.pid??spec?.psu?.options?.[0]?.pid??`PWR-${cap}W-AC`;
  const psus:PsuRow[]=h.psus.map(p=>({slot:p.slot,state:p.blank?'blank':!p.installed?'absent':p.failed?'failed':'ok',pid:p.model??psuPid(p.ratingW),serial:serialOf({...d,id:`${d.id}psu${p.slot}`},'DTN'),capW:p.ratingW,inW:p.ok&&d.power?Math.round(share*1.08):0,outW:p.ok&&d.power?share:0,inV:p.ok?230:0}));
- const fans:FanRow[]=h.fans.map(f=>({slot:f.slot,state:!f.installed?'absent':f.failed?'failed':'ok',rpm:f.rpm,pct:f.rpm?Math.round(f.rpm/16000*100):0,airflow:af==='none'?'front-to-back':af}));
+ const fans:FanRow[]=h.fans.map(f=>({slot:f.slot,state:!f.installed?'absent':f.failed?'failed':'ok',rpm:f.rpm,pct:f.rpm?fanPct:0,airflow:af==='none'?'front-to-back':af}));
  const st=(v:number,w:number,c:number):TempRow['state']=>v>=c?'critical':v>=w?'warning':'ok';
  const temps:TempRow[]=[{name:'Inlet',value:h.temps.inlet,warn:42,crit:56},{name:'CPU',value:h.temps.cpu,warn:80,crit:96},{name:'ASIC',value:h.temps.asic,warn:85,crit:105}].map(t=>({...t,state:st(t.value,t.warn,t.crit)}));
  const alarms:Env['alarms']=h.alarms.map(a=>({sev:/No working PSU|down/.test(a)?'critical':/PSU|Power|Fan|Module/.test(a)?'major':'minor',source:/PSU|Power/.test(a)?'Power Supply':/Fan/.test(a)?'Fan Tray':/Module/.test(a)?'Module':'Temperature',text:a}));
  const rackAirflowBad=af==='back-to-front';
  if(rackAirflowBad)alarms.push({sev:'major',source:'Fan Tray',text:'Airflow direction mismatch: fans exhaust port-side (back-to-front) in a front-to-back rack — hot air recirculates into the cold aisle'});
+ if(th&&th.state!=='ok'&&th.reason)alarms.push({sev:th.state==='shutdown'||th.state==='throttle'?'critical':'minor',source:'Temperature',text:th.reason});
  for(const t of temps)if(t.state!=='ok')alarms.push({sev:t.state==='critical'?'critical':'minor',source:'Temperature',text:`${t.name} temperature ${t.value} C exceeds ${t.state} threshold (${t.state==='critical'?t.crit:t.warn} C)`});
  return {psus,fans,temps,alarms,airflow:af,rackAirflowBad,powerW:psus.reduce((s,p)=>s+p.outW,0),inletC};
 }

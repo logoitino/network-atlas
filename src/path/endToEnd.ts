@@ -4,14 +4,16 @@
    The hop order comes from the traffic engine's real forwarding decision (VLAN/STP/routing/ECMP, src/net/traffic.ts);
    when forwarding fails the report falls back to a topology BFS over cables and says so. */
 import {at,type Board,type Cable,type Device} from '../board.ts';
-import {CABLE_TYPES,CABLE_STYLE,cableLabel,inspectCableCompatibility,cageClass,portOptic,type CableType} from '../cabling.ts';
+import {CABLE_TYPES,CABLE_STYLE,inspectCableCompatibility,cageClass,portOptic,type CableType} from '../cabling.ts';
 import {transceivers,type OpticKind} from '../hardware.ts';
 import {QSFP_OPTICS,QSFP_OPTIC_KEYS,opticFitsCage} from '../optics.ts';
 import {linkDetail,deviceOnline} from '../hardware.ts';
-import {realPortName,deviceModelLabel} from '../references.ts';
+import {deviceModelLabel} from '../references.ts';
+import {portLabel} from './portNames.ts';
+import {cableDescription} from './describe.ts';
 import {deviceRole,ROLE_STYLE,type Role} from '../roles.ts';
 import {specFor} from '../specs/index.ts';
-import {portStat,rateLabel} from '../portTelemetry.ts';
+import {portMaxRate,rateLabel} from '../portTelemetry.ts';
 import {simulateTraffic} from '../net/traffic.ts';
 import {buildCtx,hostAddressOf,isRouterDev} from '../net/topology.ts';
 import {isIp} from '../net/ip.ts';
@@ -28,14 +30,15 @@ export type PathLink={cableId?:string;wireless:boolean;label:string;cableType?:C
 export type PathHop={index:number;deviceId:string;name:string;role:Role;roleLabel:string;model:string;kind:Device['kind'];
  inPort?:string;inPortName?:string;outPort?:string;outPortName?:string;l3:PathL3;forwardUs:number;forwardBasis:'spec'|'typical';
  /** Link from this hop to the next one (absent on the last hop). */link?:PathLink};
-export type Oversub={deviceId:string;name:string;accessMbps:number;uplinkMbps:number;ratio:number};
+export type Oversub={deviceId:string;name:string;accessMbps:number;uplinkMbps:number;ratio:number;/** access = campus access switch (warn > 20:1), leaf = DC leaf / rack switch (warn > 3:1), other = distribution / core (shown, not judged). */tier:'access'|'leaf'|'other';limit?:number};
 export type Spof={kind:'device'|'link';id:string;name:string;note:string};
 /** Safe automatic changes: re-type a cable (Cat6 → Cat6A), or swap the optics at both ends together with the cable
     (SR → LR/FR4/CWDM4 beyond reach, OM4 → OS2, passive DAC → AOC or optics beyond 5 m). Always re-validated on apply. */
 export type FixAction={kind:'cable-type';cableId:string;to:CableType;label:string}|{kind:'optics';cableId:string;/** null = keep the legacy untyped fibre record */to:CableType|null;optic:OpticKind;label:string};
 export type Suggestion={severity:'critical'|'warning'|'info'|'ok';text:string;deviceId?:string;cableId?:string;fix?:FixAction};
 export type PathTotals={lengthM:number;premisesM:number;oneWayMs:number;rttMs:number;hops:number;
- bottleneck?:{mbps:number;label:string;hop:number;cableId?:string};oversub:Oversub[];spofs:Spof[];users:number};
+ bottleneck?:{mbps:number;label:string;hop:number;cableId?:string};oversub:Oversub[];spofs:Spof[];users:number;/** 'plan' = the planned user count on the board; 'endpoints' = counted PCs, laptops, phones, cameras and Wi-Fi clients. */usersSource:'plan'|'endpoints';
+ health:{verdict:Verdict;reason:string}};
 export type PathReport={ok:boolean;from:string;fromName:string;to:string;toName:string;target:'internet'|'device';
  source:'engine'|'topology';reason?:string;env:Environment;hops:PathHop[];totals:PathTotals;suggestions:Suggestion[];notes:string[]};
 
@@ -51,7 +54,7 @@ const cableById=(b:Board,id?:string)=>id?b.cables.find(c=>c.id===id):undefined;
 const cablesOf=(b:Board,id:string)=>b.cables.filter(c=>c.a.device===id||c.b.device===id);
 const otherEnd=(c:Cable,id:string)=>c.a.device===id?c.b:c.a;
 const myEnd=(c:Cable,id:string)=>c.a.device===id?c.a:c.b;
-const portName=(d:Device,p?:string)=>{if(!p)return undefined;try{return realPortName(d,p);}catch{return p;}};
+const portName=(b:Board,d:Device,p?:string)=>p?portLabel(b,d,p):undefined;
 const modelOf=(d:Device)=>{try{return deviceModelLabel(d);}catch{return d.modelKey??d.kind;}};
 
 /** The Internet / ISP node on this board, if any. */
@@ -60,6 +63,8 @@ export function internetNode(b:Board):Device|undefined{
 }
 const ROLE_RANK:Partial<Record<Role,number>>={internet:9,router:7,firewall:6,fabric:5,core:4,rsw:3,switch:2};
 
+const TIER:Partial<Record<Role,number>>={internet:9,router:7,firewall:6,fabric:5,core:4,rsw:3,switch:2,ap:1};
+const tierRank=(b:Board,d:Device)=>TIER[deviceRole(d,b)]??0;
 type RawHop={device:string;inPort?:string;outPort?:string;cable?:string;vlan?:number};
 
 /** Topology BFS over cables (carrier-up first, then any cable). Returns hops with ports and cables. */
@@ -102,7 +107,7 @@ function l3For(b:Board,d:Device,h:RawHop,ctx:ReturnType<typeof buildCtx>):PathL3
 /** Engineering report for the path from `fromDeviceId` to the Internet, a device id, an IP, or a hostname. Never throws. */
 export function pathReport(b:Board,fromDeviceId:string,toTarget:'internet'|string,rt?:NetRuntime):PathReport{
  const src=at(b,fromDeviceId),env=environmentOf(b,src);
- const empty=(reason:string):PathReport=>({ok:false,from:fromDeviceId,fromName:src?.name??fromDeviceId,to:toTarget,toName:toTarget,target:toTarget==='internet'?'internet':'device',source:'topology',reason,env,hops:[],totals:{lengthM:0,premisesM:0,oneWayMs:0,rttMs:0,hops:0,oversub:[],spofs:[],users:0},suggestions:[{severity:'warning',text:reason}],notes:[]});
+ const empty=(reason:string):PathReport=>({ok:false,from:fromDeviceId,fromName:src?.name??fromDeviceId,to:toTarget,toName:toTarget,target:toTarget==='internet'?'internet':'device',source:'topology',reason,env,hops:[],totals:{lengthM:0,premisesM:0,oneWayMs:0,rttMs:0,hops:0,oversub:[],spofs:[],users:0,usersSource:'endpoints',health:{verdict:'unknown',reason}},suggestions:[{severity:'warning',text:reason}],notes:[]});
  if(!src)return empty(`Unknown device ${fromDeviceId}.`);
  const tgt=resolveTarget(b,toTarget,rt),notes:string[]=[];
  let raw:RawHop[]|undefined,source:'engine'|'topology'='engine',reason:string|undefined;
@@ -140,7 +145,7 @@ export function pathReport(b:Board,fromDeviceId:string,toTarget:'internet'|strin
   const h=raw[i],d=at(b,h.device);if(!d)continue;
   const role=deviceRole(d,b),spec=specFor(d),fwd=i===0||i===raw.length-1?0:(spec?.latencyUs??TYPICAL_FWD_US[d.kind]??5);
   const hop:PathHop={index:hops.length,deviceId:d.id,name:d.name,role,roleLabel:ROLE_STYLE[role].label,model:modelOf(d),kind:d.kind,
-   ...(h.inPort?{inPort:h.inPort,inPortName:portName(d,h.inPort)}:{}),...(h.outPort?{outPort:h.outPort,outPortName:portName(d,h.outPort)}:{}),
+   ...(h.inPort?{inPort:h.inPort,inPortName:portName(b,d,h.inPort)}:{}),...(h.outPort?{outPort:h.outPort,outPortName:portName(b,d,h.outPort)}:{}),
    l3:l3For(b,d,h,ctx),forwardUs:fwd,forwardBasis:spec?.latencyUs!==undefined&&fwd?'spec':'typical'};
   sumUs+=fwd;
   const nxt=raw[i+1];
@@ -149,7 +154,7 @@ export function pathReport(b:Board,fromDeviceId:string,toTarget:'internet'|strin
    if(!c&&h.outPort)c=b.cables.find(x=>(x.a.device===d.id&&x.a.port===h.outPort&&x.b.device===nxt.device)||(x.b.device===d.id&&x.b.port===h.outPort&&x.a.device===nxt.device));
    if(!c)c=b.cables.find(x=>(x.a.device===d.id&&x.b.device===nxt.device)||(x.b.device===d.id&&x.a.device===nxt.device));
    hop.link=c?wiredLink(b,c):wirelessLink(b,d,at(b,nxt.device));
-   if(c){if(!hop.outPort){hop.outPort=myEnd(c,d.id).port;hop.outPortName=portName(d,hop.outPort);}if(!nxt.inPort)nxt.inPort=otherEnd(c,d.id).port;}
+   if(c){if(!hop.outPort){hop.outPort=myEnd(c,d.id).port;hop.outPortName=portName(b,d,hop.outPort);}if(!nxt.inPort)nxt.inPort=otherEnd(c,d.id).port;}
    sumUs+=hop.link.latency.totalUs-hop.link.latency.forwardingUs;
    lengthM+=hop.link.length.meters;premisesM+=hop.link.length.premisesM;
    suggestions.push(...linkSuggestions(b,hop,at(b,nxt.device)!));
@@ -160,30 +165,38 @@ export function pathReport(b:Board,fromDeviceId:string,toTarget:'internet'|strin
  // bottleneck
  let bottleneck:PathTotals['bottleneck'];
  for(const h of hops)if(h.link&&h.link.speedMbps>0&&(!bottleneck||h.link.speedMbps<bottleneck.mbps))bottleneck={mbps:h.link.speedMbps,label:`${h.name} ${h.outPortName??''} → ${hops[h.index+1]?.name??''}`.trim(),hop:h.index,...(h.link.cableId?{cableId:h.link.cableId}:{})};
- // oversubscription at each forwarding hop
+ // oversubscription at each forwarding hop: access = links to lower tiers, uplink = links to higher tiers (all ECMP/LAG members),
+ // judged like the engine's doctor rules: campus access uplink > 20:1 and DC leaf > 3:1 warn; other tiers are listed only.
  const oversub:Oversub[]=[];
  for(const h of hops.slice(1,-1)){const d=at(b,h.deviceId)!;if(!['switch','router','firewall'].includes(d.kind)||!h.outPort)continue;
-  const nextId=hops[h.index+1]?.deviceId;let up=0,acc=0;
-  for(const c of cablesOf(b,d.id)){if(!linkDetail(b,c).up)continue;const e=myEnd(c,d.id),far=otherEnd(c,d.id);let s=0;try{s=portStat(b,d,e.port).speed;}catch{s=0;}
-   if(far.device===nextId)up+=s;else acc+=s;}
-  if(up>0&&acc>0)oversub.push({deviceId:d.id,name:d.name,accessMbps:acc,uplinkMbps:up,ratio:r1(acc/up)});}
+  const me=tierRank(b,d);let up=0,acc=0,hasEndpoint=false,hasServer=false;
+  for(const c of cablesOf(b,d.id)){if(!linkDetail(b,c).up)continue;const e=myEnd(c,d.id),f=otherEnd(c,d.id),fd=at(b,f.device);if(!fd||fd.kind==='patch'||fd.kind===POWER_KIND)continue;
+   const s=Math.min(portMaxRate(d,e.port),portMaxRate(fd,f.port)),r=tierRank(b,fd);
+   if(r>me)up+=s;else if(r<me){acc+=s;if(ENDPOINT_ROLES.has(deviceRole(fd,b)))hasEndpoint=true;if(fd.kind==='server')hasServer=true;}}
+  if(up>0&&acc>0){const role=deviceRole(d,b),tier:Oversub['tier']=role==='rsw'||(env==='datacenter'&&hasServer)?'leaf':hasEndpoint?'access':'other';
+   oversub.push({deviceId:d.id,name:d.name,accessMbps:acc,uplinkMbps:up,ratio:r1(acc/up),tier,...(tier==='leaf'?{limit:3}:tier==='access'?{limit:20}:{})});}}
  // single points of failure (forwarding devices and links between the first and last hop)
  const spofs:Spof[]=[];
  if(hops.length>2){const s=hops[0].deviceId,t=last.deviceId;
   for(const h of hops.slice(1,-1)){if(!reachable(b,s,t,h.deviceId))spofs.push({kind:'device',id:h.deviceId,name:h.name,note:`Losing ${h.name} cuts ${hops[0].name} off from ${last.name}.`});}
   for(const h of hops.slice(1,-1)){const c=h.link?.cableId;if(c&&!reachable(b,s,t,undefined,c))spofs.push({kind:'link',id:c,name:`${h.name} ${h.outPortName??''} → ${hops[h.index+1].name}`,note:'No parallel cable or alternate path.'});}}
- const users=b.devices.filter(d=>['pc','laptop','phone'].includes(deviceRole(d,b))).length;
- const totals:PathTotals={lengthM:r1(lengthM),premisesM:r1(premisesM),oneWayMs:r3(sumUs/1000),rttMs:r3(2*sumUs/1000),hops:hops.length,...(bottleneck?{bottleneck}:{}),oversub,spofs,users};
+ const planned=(b.project as {users?:unknown}|undefined)?.users;
+ const usersSource:PathTotals['usersSource']=typeof planned==='number'&&planned>0?'plan':'endpoints';
+ const users=usersSource==='plan'?planned as number:b.devices.filter(d=>['pc','laptop','phone','camera'].includes(deviceRole(d,b))||(d.net?.wifi&&d.kind!=='ap')).length;
+ const who=usersSource==='plan'?'planned users':'endpoints';
  // path-level suggestions
  const isInternet=toTarget==='internet'&&last&&deviceRole(at(b,last.deviceId)!,b)==='internet';
- if(isInternet&&bottleneck){const wan=hops[hops.length-2]?.link;if(wan&&users>0){const per=wan.speedMbps/users;
-   if(wan.speedMbps<=bottleneck.mbps&&per<50)suggestions.push({severity:per<10?'critical':'warning',text:`ISP ${rateLabel(wan.speedMbps)} is the bottleneck for ${users} users (≈ ${r1(per)} Mb/s each when all are busy): order more WAN bandwidth or add a second circuit.`,deviceId:hops[hops.length-2].deviceId});
-   else suggestions.push({severity:'info',text:`WAN hand-off ${rateLabel(wan.speedMbps)} for ${users} users ≈ ${r1(per)} Mb/s each at full contention.`});}}
- for(const o of oversub)if(o.ratio>20&&o.uplinkMbps<40000)suggestions.push({severity:'warning',text:`${o.name}: ${r1(o.ratio)}:1 oversubscription (${rateLabel(o.accessMbps)} access vs ${rateLabel(o.uplinkMbps)} uplink) — add uplinks or a faster uplink (campus target ≤ 20:1 access, ≤ 4:1 distribution; DC ≤ 3:1).`,deviceId:o.deviceId});
+ if(isInternet&&bottleneck){const wan=hops[hops.length-2]?.link;if(wan&&users>0&&wan.speedMbps>0){const per=wan.speedMbps/users;
+   if(wan.speedMbps<=bottleneck.mbps&&per<50)suggestions.push({severity:per<10?'critical':'warning',text:`ISP ${rateLabel(wan.speedMbps)} is the bottleneck for ${users} ${who} (≈ ${r1(per)} Mb/s each when all are busy): order more WAN bandwidth or add a second circuit.`,deviceId:hops[hops.length-2].deviceId});
+   else suggestions.push({severity:'info',text:`WAN hand-off ${rateLabel(wan.speedMbps)} for ${users} ${who} ≈ ${r1(per)} Mb/s each at full contention.`});}}
+ for(const o of oversub)if(o.limit&&o.ratio>o.limit)suggestions.push({severity:'warning',text:`${o.name}: ${r1(o.ratio)}:1 oversubscription (${rateLabel(o.accessMbps)} ${o.tier==='leaf'?'server':'access'} ports vs ${rateLabel(o.uplinkMbps)} uplinks) is above the ${o.limit}:1 ${o.tier==='leaf'?'data-center leaf':'campus access'} guideline — add or speed up uplinks.`,deviceId:o.deviceId});
  for(const s of spofs.slice(0,6))suggestions.push({severity:'info',text:`Single point of failure: ${s.name}. ${s.note}`,...(s.kind==='device'?{deviceId:s.id}:{cableId:s.id})});
  if(source==='topology'&&reason)suggestions.unshift({severity:'warning',text:`Traffic would not be forwarded: ${reason}.`});
  if(!suggestions.some(s=>s.severity==='critical'||s.severity==='warning'))suggestions.push({severity:'ok',text:'Every link on this path is within its medium, reach and power budget.'});
  const order={critical:0,warning:1,info:2,ok:3};suggestions.sort((a,b)=>order[a.severity]-order[b.severity]);
+ const firstOf=(sev:Suggestion['severity'])=>suggestions.find(x=>x.severity===sev)?.text;
+ const health:PathTotals['health']=firstOf('critical')?{verdict:'fail',reason:firstOf('critical')!}:firstOf('warning')?{verdict:'warn',reason:firstOf('warning')!}:{verdict:'pass',reason:'Every link is within its medium, reach and power budget.'};
+ const totals:PathTotals={lengthM:r1(lengthM),premisesM:r1(premisesM),oneWayMs:r3(sumUs/1000),rttMs:r3(2*sumUs/1000),hops:hops.length,...(bottleneck?{bottleneck}:{}),oversub,spofs,users,usersSource,health};
  notes.push(`Latency = Σ serialization of a ${FRAME_BYTES} B frame at each link rate + ${PROP_NS_PER_M} ns/m propagation + device forwarding (datasheet latency where known, else typical) + Wi-Fi airtime; queueing and Internet transit beyond the ISP POP are not included.`);
  return {ok:Boolean(last)&&(tgt.device?last.deviceId===tgt.device.id:true),from:src.id,fromName:src.name,to:last?.deviceId??toTarget,toName:last?.name??tgt.label,target:toTarget==='internet'?'internet':'device',source,...(reason?{reason}:{}),env,hops,totals,suggestions,notes};
 }
@@ -195,7 +208,7 @@ function lat(speedMbps:number,meters:number,wifi=0,fwd=0):PathLatency{
 function wiredLink(b:Board,c:Cable):PathLink{
  const len=cableLength(b,c),bud=linkBudget(b,c,len),ld=linkDetail(b,c),st=c.type?CABLE_STYLE[c.type]:undefined;
  const poe=bud.poe?{cls:bud.poe.cls,watts:bud.poe.pdW,dropV:bud.poe.dropV,pdV:bud.poe.pdV,verdict:bud.poe.verdict}:undefined;
- return {cableId:c.id,wireless:false,label:cableLabel(c),...(c.type?{cableType:c.type}:{}),color:st?.color??(c.media==='fiber'?'#12a5b8':'#2f6fd6'),connector:c.type?CABLE_TYPES[c.type].connector:c.media==='fiber'?'LC-LC':'RJ-45',
+ return {cableId:c.id,wireless:false,label:cableDescription(b,c,len),...(c.type?{cableType:c.type}:{}),color:st?.color??(c.media==='fiber'?'#12a5b8':'#2f6fd6'),connector:c.type?CABLE_TYPES[c.type].connector:c.media==='fiber'?'LC-LC':'RJ-45',
   length:len,budget:bud,speedMbps:ld.up?bud.speedMbps:0,speedLabel:ld.up&&bud.speedMbps?rateLabel(bud.speedMbps):'no link',duplex:bud.duplex,up:ld.up,reason:ld.reason,...(poe?{poe}:{}),latency:lat(ld.up?bud.speedMbps:0,len.meters)};
 }
 function wirelessLink(b:Board,a:Device,z?:Device):PathLink{
