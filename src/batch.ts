@@ -69,11 +69,21 @@ export function rebatchRack(root:T.Object3D):number{
  return n;
 }
 
-/** Show or hide each rack's detail batch by camera distance (call per frame; returns true when anything changed). */
+/** Show or hide each rack LOD tier by camera distance: small parts (≈2.4 cm) go below ~1.5 px beyond 14 units, medium parts (≈10 cm) beyond 50 (45° FOV, 720 px). Returns true when anything changed. */
 const LOD_P=new T.Vector3();
-export function rackLod(racks:readonly T.Object3D[],cam:T.Camera,near=7,far=18):boolean{
+export function rackLod(racks:readonly T.Object3D[],cam:T.Camera,near=14,far=50):boolean{
  let changed=false;const p=LOD_P,c=cam.position;
  for(const r of racks){p.setFromMatrixPosition(r.matrixWorld);const d=p.distanceTo(c);
   for(const [list,max] of [[r.userData.lod2 as T.Object3D[]|undefined,near],[r.userData.lod1 as T.Object3D[]|undefined,far]] as const){if(!list?.length)continue;const show=d<max;if(list[0].visible!==show){for(const o of list)o.visible=show;changed=true;}}}
+ return changed;
+}
+/** Per-device LOD for scenes where devices move (3D bench): hide each device's medium/small batches by distance. */
+export function deviceLod(apps:Iterable<{mesh:T.Object3D}>,cam:T.Camera,near=14,far=50):boolean{
+ let changed=false;const p=LOD_P,c=cam.position;
+ for(const {mesh:r} of apps){
+  if(r.userData.lodAt!==r.userData.batchedAt){r.userData.lodAt=r.userData.batchedAt;const l1:T.Object3D[]=[],l2:T.Object3D[]=[];
+   for(const o of r.children)if((o.name===BATCH||o.name==='merged static')&&o.userData.lodTier)(o.userData.lodTier===2?l2:l1).push(o);r.userData.lod1=l1;r.userData.lod2=l2;r.userData.lodShow=undefined;}
+  p.setFromMatrixPosition(r.matrixWorld);const d=p.distanceTo(c),s1=d<far,s2=d<near,key=(s1?1:0)+(s2?2:0);if(r.userData.lodShow===key)continue;r.userData.lodShow=key;
+  for(const o of r.userData.lod1 as T.Object3D[])o.visible=s1;for(const o of r.userData.lod2 as T.Object3D[])o.visible=s2;changed=true;}
  return changed;
 }

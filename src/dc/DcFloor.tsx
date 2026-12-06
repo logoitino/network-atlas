@@ -166,8 +166,8 @@ function DcEditor({board,siteId,model,onChange,onOpenRack,onOpenDevice,render3D,
       </g>;})}
 </>])),[model,view,layers,sel,c,showLabels,tool,isLive,issueKey]); // eslint-disable-line react-hooks/exhaustive-deps
  // unit readout badges straight from telemetry (no facility-unit build per tick)
- const badges=useMemo(()=>{if(!live||S(.6)<10)return [];const t=sim.tel,out:{x:number;y:number;text:string;color:string}[]=[],col=(bad:boolean,warn:boolean)=>bad?'#ef4444':warn?'#f59e0b':'#22c55e';
-  for(const h of model.halls){for(const u of h.crah){const r=t.crah.find(x=>x.id===u.id),cr=crahRect(u);if(r)out.push({x:cr.x,y:cr.y,text:`${r.supplyC}°`,color:col(!r.ok,r.supplyC>27)});}
+ const badges=useMemo(()=>{if(!live||S(.6)<10)return [];const t=sim.tel,out:{x:number;y:number;w?:number;d?:number;below?:boolean;text:string;color:string}[]=[],col=(bad:boolean,warn:boolean)=>bad?'#ef4444':warn?'#f59e0b':'#22c55e';
+  for(const h of model.halls){for(const u of h.crah){const r=t.crah.find(x=>x.id===u.id),cr=crahRect(u);if(r)out.push({x:cr.x,y:cr.y,w:cr.w,d:cr.d,below:cr.y<h.y+h.d/2,text:`${r.supplyC}°`,color:col(!r.ok,r.supplyC>27)});}
    for(const cd of h.cdus??[]){const r=t.cdus.find(x=>x.id===cd.id);if(r)out.push({x:cd.x,y:cd.y,text:`${r.supplyC}°`,color:col(r.pumpsOk===0||r.leak,r.pumpsOk<r.pumps)});}
    for(const p of h.pdus){const r=t.feeds.find(x=>x.id===p.id);if(r)out.push({x:p.x,y:p.y,text:`${r.pct}%`,color:col(r.lost||r.tripped,r.pct>80)});}}
   return out;},[live,sim.tel,model,view.s]); // eslint-disable-line react-hooks/exhaustive-deps

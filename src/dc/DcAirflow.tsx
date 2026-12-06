@@ -10,7 +10,7 @@ import {airflowStreams,at,heatColor,liveMarks} from './airflow.ts';
 export {airflowStreams,heatColor};
 
 /** Monitor overlay canvas: airflow particles (when `on`), pulsing alarm rings and coolant flow — all drawn on one canvas so the SVG never repaints per frame. */
-export type Badge={x:number;y:number;text:string;color:string};
+export type Badge={x:number;y:number;text:string;color:string;/** Unit footprint (m): wide units carry the badge inside their top-right corner; others go on their room side (`below` for units on the top wall) so hall titles stay clear. */w?:number;d?:number;below?:boolean};
 const BUCKETS=24,bucketCol=Array.from({length:BUCKETS},(_,i)=>heatColor(18+(40-18)*i/(BUCKETS-1))),bucketOf=(c:number)=>Math.max(0,Math.min(BUCKETS-1,Math.round((c-18)/(40-18)*(BUCKETS-1))));
 /** Monitor overlay: one canvas for everything that changes with simulated time — inlet heat map + live rack readouts and
     unit badges (redrawn into an offscreen layer only when telemetry or the view changes), coolant flow, alarm pulses and
@@ -31,7 +31,7 @@ export function DcAirflow({m,tel,view,on,reduced,heat=false,labels=false,badges=
    if(L.heat){for(let b=0;b<BUCKETS;b++){g.fillStyle=bucketCol[b];g.beginPath();let any=false;for(const p of slots){const r=by.get(p.slot.id);if(!r||bucketOf(r.inletC)!==b)continue;const x=X(p.rect.x),y=Y(p.rect.y),w=p.rect.w*S,h=p.rect.d*S;if(x+w<0||y+h<0||x>W||y>H)continue;g.rect(x+.5,y+.5,Math.max(1,w-1),Math.max(1,h-1));any=true;}if(any){g.globalAlpha=.9;g.fill();g.globalAlpha=1;}}}
    if(L.labels){g.textAlign='center';g.fillStyle='#0f172a';for(const p of slots){const r=by.get(p.slot.id);if(!r)continue;const w=p.rect.w*S;if(w<44)continue;const cx=X(p.rect.x+p.rect.w/2),cy=Y(p.rect.y+p.rect.d/2);if(cx<-40||cy<-20||cx>W+40||cy>H+20)continue;
      if(L.heat){g.font='600 10px system-ui';g.fillText(p.slot.label??'',cx,cy+3);}g.font='9px system-ui';g.fillStyle='#334155';g.fillText(`${r.inletC}° · ${r.kW} kW`,cx,cy+13);g.fillStyle='#0f172a';}}
-   g.textAlign='left';for(const b of L.badges){const x=X(b.x),y0=Y(b.y),y=y0>34?y0-17:y0+2;if(x<-50||y<-20||x>W||y>H)continue;g.fillStyle='rgba(11,31,51,.92)';g.fillRect(x,y,40,14);g.fillStyle='#7dd3fc';g.font='600 9px ui-monospace,Menlo,monospace';g.fillText(b.text,x+4,y+10);g.fillStyle=b.color;g.beginPath();g.arc(x+35,y+7,2.6,0,Math.PI*2);g.fill();}
+   g.textAlign='left';for(const b of L.badges){const bw=(b.w??0)*S,bd=(b.d??0)*S,inside=bw>=130||(bw>=44&&bd>=40),x=inside?Math.max(X(b.x)+2,X(b.x)+bw-43):X(b.x),y0=Y(b.y),y=inside?y0+3:b.below?Y(b.y+(b.d??0))+3:y0>34?y0-17:y0+2;if(x<-50||y<-20||x>W||y>H)continue;g.fillStyle='rgba(11,31,51,.92)';g.fillRect(x,y,40,14);g.fillStyle='#7dd3fc';g.font='600 9px ui-monospace,Menlo,monospace';g.fillText(b.text,x+4,y+10);g.fillStyle=b.color;g.beginPath();g.arc(x+35,y+7,2.6,0,Math.PI*2);g.fill();}
   };paint();const ro=new ResizeObserver(paint);ro.observe(lc.parentElement!);return()=>ro.disconnect();},[tel,view,heat,labels,badges,slots]);
  useEffect(()=>{const cv=ref.current;if(!cv)return;const ctx=cv.getContext('2d');if(!ctx)return;let raf=0,last=performance.now(),dpr=1,W=0,H=0;
   const size=()=>{const r=cv.parentElement!.getBoundingClientRect();dpr=Math.min(2,window.devicePixelRatio||1);W=r.width;H=r.height;cv.width=Math.round(W*dpr);cv.height=Math.round(H*dpr);cv.style.width=`${W}px`;cv.style.height=`${H}px`;ctx.setTransform(dpr,0,0,dpr,0,0);};

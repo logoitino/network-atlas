@@ -199,6 +199,16 @@ let physOut:PhysIssue[]=[];let errDisPhys=new Set<string>();
 const flapDetect=(d:Device)=>!!(d.net as {errdisable?:{linkFlap?:boolean}}|undefined)?.errdisable?.linkFlap;
 /** Same physical length the port inspector, BOM and Path Inspector use (src/path/lengths.ts): measured lengthM, rack/tray, zone geometry;
     a copper WAN hand-off counts only its premises cord. */
+/* optical/FEC/duplex evaluation of one link: a pure function of the cable, its two end devices, the negotiated speed and the
+   cable geometry (racks / sites / deliberate over-length) — memoised on exactly those (boards without sites synthesize a floor
+   plan from the whole board, so they are not memoised) */
+const PHYS_MEMO=new Map<string,PhysIssue[]>();
+function physMemo(b:Board,l:Link,cb:import('../board.ts').Cable):PhysIssue[]{const run=()=>linkPhys(LB??b,l.a,l.b,cb,l.speed,flapDetect,!!l.fiber);const B=LB??b;if(!(B.sites?.length))return run();
+ const f=revFps(B),x=l.a.dev,y=l.b.dev,rk=(id?:string)=>id?f.rack.get(id)??'':'',st=(id?:string)=>id?f.site.get(id)??'':'';
+ const k=`${f.cab.get(cb.id)}|${l.a.port}|${l.b.port}|${f.dev.get(x.id)}|${f.dev.get(y.id)}|${l.speed}|${!!l.fiber}|${rk(x.rack)}|${rk(y.rack)}|${st(x.site)}|${st(y.site)}|${f.far.get(cb.id)??0}|${f.rest}`;
+ const h=PHYS_MEMO.get(k);if(h)return h.map(i=>({...i}));const v=run();if(PHYS_MEMO.size>20000)PHYS_MEMO.clear();PHYS_MEMO.set(k,v.map(i=>({...i})));return v;}
+/** component builds evaluate per-link physics, lengths, thermals and power against the whole board (set while building a component) */
+let LB:Board|undefined;
 const LEN_MEMO=new Map<string,number>();
 function copperLength(b:Board,c:import('../board.ts').Cable):number{if(typeof c.lengthM==='number')return c.lengthM;
  // memoised on what the length model reads: the two devices' placement (rack/unit/site/zone), their racks and sites, and a deliberate map over-length
@@ -276,7 +286,7 @@ function* buildLinksSteps(b:Board):Generator<string,Link[],void>{
   if(faultOn(b,'wavelength-mismatch',cb.id)){l.up=false;l.reason='Optic mismatch: 850 nm SR on one end, 1310 nm LR on the other — no PCS lock.';continue;}
   if(faultOn(b,'unidirectional',cb.id)){const udld=[l.a,l.b].some(e=>(e.dev.net?.ifaces?.[e.port] as {udld?:string}|undefined)?.udld||(e.dev.net as {udld?:string}|undefined)?.udld);l.up=false;
    l.reason=udld?'err-disabled by UDLD: unidirectional link detected (the far end never echoes our probes).':'Unidirectional link: one fibre strand is broken, so frames only cross one way (the port may still show up/up; enable UDLD).';if(udld){errDisPhys.add(pk(l.a.dev.id,l.a.port));}continue;}
-  for(const x of linkPhys(b,l.a,l.b,cb,l.speed,flapDetect,!!l.fiber)){physOut.push(x);if(x.down){l.up=false;l.reason=x.title+(x.errDisabled?' (err-disabled)':'')+'.';if(x.errDisabled)errDisPhys.add(pk(x.device,x.port!));}else if(x.eff!==undefined){l.eff=(l.eff??1)*x.eff;l.reason=`${l.reason} ${x.title}.`;}}}
+  for(const x of physMemo(b,l,cb)){physOut.push(x);if(x.down){l.up=false;l.reason=x.title+(x.errDisabled?' (err-disabled)':'')+'.';if(x.errDisabled)errDisPhys.add(pk(x.device,x.port!));}else if(x.eff!==undefined){l.eff=(l.eff??1)*x.eff;l.reason=`${l.reason} ${x.title}.`;}}}
  yield 'links: thermal';
  // thermal: shutdown takes the device's links down, throttling halves their forwarding rate
  for(const x of [...thermalIssues(b),...powerIssues(b)]){physOut.push(x);for(const l of links){if(l.a.dev.id!==x.device&&l.b.dev.id!==x.device)continue;if(x.down&&l.up){l.up=false;l.reason=x.title+'.';}else if(x.eff!==undefined&&l.up){l.eff=(l.eff??1)*x.eff;}}}
@@ -930,9 +940,17 @@ let BUILDING=0,ISOLATED=0;
 /** Content key for topology caches. Map positions (device x/y) never change the network — except a deliberate over-length run
     (a cable whose ends were dragged > 90 m apart, src/path/lengths.ts), which is kept as its own term. */
 export function topoKey(b:Board):string{return scopeMemo(b,'net:topoKey',()=>topoKeyRaw(b));}
-function topoKeyRaw(b:Board):string{
- const far:string[]=[];for(const c of b.cables){const a=devOf(b,c.a.device),z=devOf(b,c.b.device);if(!a||!z||(a.site&&a.site===z.site))continue;const m=Math.round(Math.hypot(a.x-z.x,a.y-z.y)/40);if(m>90)far.push(c.id+':'+m);}
- return JSON.stringify({...b,devices:b.devices.map(d=>({...d,x:0,y:0}))})+(far.length?'|far:'+far.join(','):'');} /* shallow copies: far cheaper than a JSON replacer */
+/** Per-revision content strings of every board object (devices without map x/y unless the position matters for RF), the
+    building block of every topology cache key. Computed once per board revision. */
+export type RevFps={dev:Map<string,string>;cab:Map<string,string>;rack:Map<string,string>;site:Map<string,string>;far:Map<string,number>;rest:string;svc:string};
+/** map position matters for Wi-Fi RF (sited clients and radios) */
+const rfPositioned=(d:Device)=>!!d.net?.wifi||d.kind==='ap'||!!(d.net?.ssids?.length);
+export function revFps(b:Board):RevFps{return scopeMemo(b,'net:fps',()=>{const dev=new Map<string,string>(),cab=new Map<string,string>(),rack=new Map<string,string>(),site=new Map<string,string>(),far=new Map<string,number>();
+ for(const d of b.devices)dev.set(d.id,JSON.stringify(rfPositioned(d)?d:{...d,x:0,y:0}));for(const c of b.cables)cab.set(c.id,JSON.stringify(c));for(const r of b.racks)rack.set(r.id,JSON.stringify(r));for(const x of b.sites??[])site.set(x.id,JSON.stringify(x));
+ for(const c of b.cables){const a=devOf(b,c.a.device),z=devOf(b,c.b.device);if(!a||!z||(a.site&&a.site===z.site))continue;const m=Math.round(Math.hypot(a.x-z.x,a.y-z.y)/40);if(m>90)far.set(c.id,m);}
+ const {devices:_d,cables:_c,racks:_r,sites:_s,serviceCables:_sc,...rest}=b;return {dev,cab,rack,site,far,rest:JSON.stringify(rest),svc:JSON.stringify(b.serviceCables??null)};});}
+function topoKeyRaw(b:Board):string{const f=revFps(b);
+ return f.rest+'|D'+[...f.dev.values()].join(',')+'|C'+[...f.cab.values()].join(',')+'|R'+[...f.rack.values()].join(',')+'|S'+[...f.site.values()].join(',')+'|V'+f.svc+(f.far.size?'|far:'+[...f.far].map(([k,m])=>k+':'+m).join(','):'');}
 /* per cables-array index of the passive-panel components (run sub-boards), rebuilt when the array changes */
 const compIdx=new WeakMap<readonly unknown[],{n:number;devices:readonly unknown[];byEnd:Map<string,Board['cables']>}>();
 /** The cables of one physical run (the cable plus everything reachable through passive panels) and the devices they touch. */

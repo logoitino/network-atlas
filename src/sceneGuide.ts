@@ -77,7 +77,7 @@ export function createGuide(ctx:GuideContext){
 
  function buildLabels(){
   disposeLocal(labels);disposeLocal(accents);if(!board)return;
-  const stripes=new Map<string|number,{p:T.Vector3;h:number}[]>();
+  const stripes=new Map<string,{p:T.Vector3;h:number}[]>();
   for(const d of board.devices){
    const c=ctx.centers.get(d.id),app=ctx.appliances.get(d.id);if(!c||!app)continue;
    const role=deviceRole(d,board),st=ROLE_STYLE[role];
@@ -99,7 +99,7 @@ export function createGuide(ctx:GuideContext){
    }
   }
   // role stripes: one instanced draw per role colour instead of one mesh per racked device
-  {const m4=new T.Matrix4(),q=new T.Quaternion(),sc=new T.Vector3();for(const [color,list] of stripes){const im=new T.InstancedMesh(STRIPE,roleMat(color as never,1),list.length);list.forEach(({p,h},i)=>im.setMatrixAt(i,m4.compose(p,q,sc.set(1,h,1))));im.instanceMatrix.needsUpdate=true;im.computeBoundingSphere();im.raycast=()=>{};im.name='role stripes';accents.add(im);}}
+  {const m4=new T.Matrix4(),q=new T.Quaternion(),sc=new T.Vector3();for(const [color,list] of stripes){const im=new T.InstancedMesh(STRIPE,roleMat(String(color),1),list.length);list.forEach(({p,h},i)=>im.setMatrixAt(i,m4.compose(p,q,sc.set(1,h,1))));im.instanceMatrix.needsUpdate=true;im.computeBoundingSphere();im.raycast=()=>{};im.name='role stripes';accents.add(im);}}
   labels.visible=accents.visible=showLabels;
  }
 

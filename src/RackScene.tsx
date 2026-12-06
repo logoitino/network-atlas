@@ -13,7 +13,8 @@ import {applyPortLive,disposeGroup} from './chassis';
 import {ORV3_UNIT_3D} from './chassis';
 import {useEffect,useRef,useState} from 'react';
 import * as T from 'three';
-import {rebatchRack,rackLod} from './batch.ts';
+import {useBoardForRender} from './hardware.ts';
+import {rebatchRack,rackLod,deviceLod} from './batch.ts';
 import {RigControls} from './rigControls';
 import {at,deviceUnits,floorRows,rackLabel,rackRow,rackStandard,usesOrv3Adapter,CABLE_TYPES,W,H,type Board,type Device} from './board';
 import {powerProfile} from './power';
@@ -412,6 +413,8 @@ export function RackScene({
   };
 
   const rackSlots=new Map<string,RackSlot>(),rackManagers=new Map<string,CableManager[]>();let rackTop=0;
+  // one link/port cache for the whole build (every port's LED asks for its link state)
+  useBoardForRender(board);
   const appliances=new Map<string,SceneAppliance>(),rearCenters=new Map<string,T.Vector3>(),pickables:T.Object3D[]=[],lodRacks:T.Object3D[]=[],h=.09,base=.07;
   const holeGeo=new T.BoxGeometry(.012,.012,.004),holeMat=new T.MeshBasicMaterial({color:0xa9b2b8});
   // Floor plan: rows of racks; odd rows turn 180° so fronts share a cold aisle (perforated tiles) and backs share a hot aisle.
@@ -664,7 +667,7 @@ export function RackScene({
   renderer.domElement.addEventListener('pointerleave',pLeave);
   renderer.domElement.addEventListener('dblclick',pDbl);
 
-  const lastCam=new Float32Array(16);let lastRender=-1e9;const demand=demandRef.current;demand.at=-1;const kick=()=>{demand.at=-1;};
+  const lastCam=new Float32Array(16);let lastRender=-1e9,lastBlink=-1e9;const demand=demandRef.current;demand.at=-1;const kick=()=>{demand.at=-1;};
   for(const ev of ['pointermove','pointerdown','pointerup','wheel','keydown'])renderer.domElement.addEventListener(ev,kick,{passive:true});
   let raf=0;const perf=perfProbe('rack',renderer,scene);
   const draw=(ts:number)=>{
@@ -683,11 +686,12 @@ export function RackScene({
     pulse.position.copy(ordered[seg].getPointAt(u));
    }
    overlay.tick(ts);guideRef.current?.tick(ts);
-   let blinkChanged=false;for(const o of blinkers)if(!o.userData.batched&&!o.userData.rackBatched){const v=ledVisible(o,ts,reduced.matches);if(v!==o.visible){o.visible=v;blinkChanged=true;}}
+   // LED blink states update at most 15 times a second (fastest real activity blink ≈ 8 Hz), so idle scenes stay idle
+   let blinkChanged=false;if(ts-lastBlink>=66){lastBlink=ts;for(const o of blinkers)if(!o.userData.batched&&!o.userData.rackBatched){const v=ledVisible(o,ts,reduced.matches);if(v!==o.visible){o.visible=v;blinkChanged=true;}}}
    controls.update();cam.updateMatrixWorld();
    // Render on demand: only when the camera moved, something blinked or animates, or within 350 ms of any input or
    // content change (damped motion, hover reactions); otherwise one refresh a second.
-   let camMoved=false;const e=cam.matrixWorld.elements;for(let i=0;i<16;i++)if(e[i]!==lastCam[i]){camMoved=true;lastCam[i]=e[i];}
+   let camMoved=false;const e=cam.matrixWorld.elements;for(let i=0;i<16;i++)if(Math.abs(e[i]-lastCam[i])>1e-5){camMoved=true;break;}if(camMoved)lastCam.set(e);
    if(camMoved)demand.at=ts;
    if(rackLod(lodRacks,cam))demand.at=ts;
    const animating=Boolean(move)||(ordered.length>0&&!reduced.matches)||controls.autoRotate;
@@ -846,6 +850,7 @@ export function NetworkScene({
   const focusProbe=()=>guide.probe();(window as unknown as {__atlas3dFocus?:()=>unknown}).__atlas3dFocus=focusProbe;
   // Keep the canvas, pointer capture, camera and controls alive across selection and drag updates.
   syncContent.current=(next,lit,pick)=>{
+   useBoardForRender(next);
    if(renderedBoard&&!sameNetworkHardware(renderedBoard,next)&&samePhysicalLayout(renderedBoard,next)){
     // Cable plugged/unplugged, port shut, optic swapped: refresh LEDs and plugs on the existing meshes.
     for(const d of next.devices){const a=appliances.get(d.id);if(a)applyPortLive(a.mesh,next,d);}
@@ -1053,7 +1058,7 @@ export function NetworkScene({
   renderer.domElement.addEventListener('pointerleave',onLeave);
   renderer.domElement.addEventListener('dblclick',onDbl);
 
-  const lastCam=new Float32Array(16);let lastRender=-1e9;const demand=demandRef.current;demand.at=-1;const kick=()=>{demand.at=-1;};
+  const lastCam=new Float32Array(16);let lastRender=-1e9,lastBlink=-1e9;const demand=demandRef.current;demand.at=-1;const kick=()=>{demand.at=-1;};
   for(const ev of ['pointermove','pointerdown','pointerup','wheel','keydown'])renderer.domElement.addEventListener(ev,kick,{passive:true});
   let raf=0;const perf=perfProbe('network',renderer,scene);
   const draw=(ts:number)=>{
@@ -1073,12 +1078,14 @@ export function NetworkScene({
     pulse.position.copy(ordered[seg].getPointAt(u));
    }
    overlay.tick(ts);guideRef.current?.tick(ts);
-   let blinkChanged=false;for(const o of blinkers)if(!o.userData.batched&&!o.userData.rackBatched){const v=ledVisible(o,ts,reduced.matches);if(v!==o.visible){o.visible=v;blinkChanged=true;}}
+   // LED blink states update at most 15 times a second (fastest real activity blink ≈ 8 Hz), so idle scenes stay idle
+   let blinkChanged=false;if(ts-lastBlink>=66){lastBlink=ts;for(const o of blinkers)if(!o.userData.batched&&!o.userData.rackBatched){const v=ledVisible(o,ts,reduced.matches);if(v!==o.visible){o.visible=v;blinkChanged=true;}}}
    controls.update();cam.updateMatrixWorld();
    // Render on demand: only when the camera moved, something blinked or animates, or within 350 ms of any input or
    // content change (damped motion, hover reactions); otherwise one refresh a second.
-   let camMoved=false;const e=cam.matrixWorld.elements;for(let i=0;i<16;i++)if(e[i]!==lastCam[i]){camMoved=true;lastCam[i]=e[i];}
+   let camMoved=false;const e=cam.matrixWorld.elements;for(let i=0;i<16;i++)if(Math.abs(e[i]-lastCam[i])>1e-5){camMoved=true;break;}if(camMoved)lastCam.set(e);
    if(camMoved)demand.at=ts;
+   if(deviceLod(appliances.values(),cam))demand.at=ts;
    const animating=Boolean(move)||(ordered.length>0&&!reduced.matches)||controls.autoRotate;
    if(blinkChanged||animating||demand.at<0||ts-demand.at<350||ts-lastRender>1000){if(demand.at<0)demand.at=ts;renderer.render(scene,cam);lastRender=ts;perf.tick(ts);}
    raf=requestAnimationFrame(draw);

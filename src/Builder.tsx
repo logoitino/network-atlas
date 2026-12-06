@@ -89,6 +89,8 @@ import {FacilityPanel} from './dc/DcFacility';
 import {hasFacilityPanel} from './dc/devicePower';
 import {ViewCube} from './motion/ViewCube';
 import {rigs} from './motion/camera';
+import {runAnalysisIdle} from './net/idle';
+import {linkStateOf} from './net/topology';
 import {SwapBench,type SwapJob} from './ui/dnd/SwapBench';
 import {swapPlan} from './poses';
 import {psuBays as psuBaysOf,fanBays as fanBaysOf,psuCapacity,opticsForPort,portOptic} from './hardware';
@@ -254,7 +256,17 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
   const st=dragDom.current;
   for(const d of st.devs){const base=at(board,d.id),q=next.get(d.id);if(!base||!q)continue;d.el.setAttribute('transform',`translate(${q.x-base.x} ${q.y-base.y}) ${d.orig}`);}
   if(view==='network')for(const k of st.cables){const da=at(board,k.c.a.device),db=at(board,k.c.b.device);if(!da||!db)continue;const qa=next.get(da.id),qb=next.get(db.id);
-   const [x1,y1]=portCoords(qa?{...da,...qa}:da,k.c.a.port),[x2,y2]=portCoords(qb?{...db,...qb}:db,k.c.b.port),d=netRoute(x1,y1,x2,y2,k.i);for(const p of k.paths)p.el.setAttribute('d',d);}
+   const [ax,ay]=portCoords(da,k.c.a.port),[bx,by]=portCoords(db,k.c.b.port),x1=ax+(qa?qa.x-da.x:0),y1=ay+(qa?qa.y-da.y:0),x2=bx+(qb?qb.x-db.x:0),y2=by+(qb?qb.y-db.y:0);
+   const d=cableRoute(k.c,x1,y1,x2,y2,k.i,qa?{x:qa.x-da.x,y:qa.y-da.y}:undefined,qb?{x:qb.x-db.x,y:qb.y-db.y}:undefined);for(const p of k.paths)p.el.setAttribute('d',d);}
+ }
+ /** Glide a set of devices from → to with DOM transforms (stack members follow their root), then call done(). */
+ function glideDom(from:Map<string,{x:number;y:number}>,to:Map<string,{x:number;y:number}>,ms:number,done:()=>void):Tween{
+  dragDomEnd();
+  const members=(id:string)=>{const d=at(board,id);return d?stackChain(board,d.id).map(m=>m.id):[id];};
+  const tw=animate(k=>{const m=new Map<string,{x:number;y:number}>();for(const [id,a] of from){const b=to.get(id)!,p={x:a.x+(b.x-a.x)*k,y:a.y+(b.y-a.y)*k};for(const mid of members(id))m.set(mid,p);}dragDomMove(m);},{ease:motionEase.inOutCubic,duration:ms});
+  let fin=false;const finish=()=>{if(fin)return;fin=true;dragDomEnd();done();};  /* a cancelled glide still commits its target (history stays consistent) */
+  const cancel=tw.cancel.bind(tw);tw.cancel=()=>{cancel();finish();};
+  tw.done.then(finish);return tw;
  }
  function dragDomEnd(){const st=dragDom.current;dragDom.current=null;if(!st)return;
   if(st.ov){st.ov.remove();for(const e of st.orig)if(e)(e as SVGElement).style.visibility='';for(const k of st.cables)for(const h of k.hide)(h as SVGElement).style.visibility='';return;}
@@ -359,7 +371,14 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  const cableType=fits.includes(preferredCable)?preferredCable:fits[0]??preferredCable;
  const mountTools=(worldMode?Boolean(focus):(tools||Boolean(focus)))&&!chassisOpen;
 
- useEffect(()=>{try{localStorage.setItem(STORE,serializeBoard(board));setSaved(true);}catch{setSaved(false);}},[board]);
+ // v32 perf: auto-save. A discrete edit saves at once; a burst of edits (< 100 ms apart: glides, keyboard nudges, bulk
+ // changes) saves at most every 500 ms, and always on blur / tab hide / unload. Drags write the board once, on drop.
+ const saveState=useRef({last:0,lastChange:0,t:0,dirty:false}),latestBoard=useRef(board);latestBoard.current=board;
+ const flushSave=useCallback(()=>{const st=saveState.current;window.clearTimeout(st.t);st.t=0;if(!st.dirty)return;st.dirty=false;st.last=performance.now();try{localStorage.setItem(STORE,serializeBoard(latestBoard.current));setSaved(true);}catch{setSaved(false);}},[]);
+ useEffect(()=>{const st=saveState.current,now=performance.now(),burst=now-st.lastChange<100;st.lastChange=now;st.dirty=true;
+  if(!burst&&!st.t){flushSave();return;}
+  if(!st.t)st.t=window.setTimeout(flushSave,Math.max(0,500-(now-st.last)));},[board,flushSave]);
+ useEffect(()=>{const f=()=>flushSave(),v=()=>{if(document.visibilityState==='hidden')flushSave();};window.addEventListener('beforeunload',f);window.addEventListener('blur',f);document.addEventListener('visibilitychange',v);return()=>{window.removeEventListener('beforeunload',f);window.removeEventListener('blur',f);document.removeEventListener('visibilitychange',v);f();};},[flushSave]);
  useEffect(()=>{
   const el=canvasRef.current;if(!el)return;
   const sync=()=>setStageWidth(el.clientWidth||1100);
@@ -411,9 +430,10 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
   const strip=(b:Board)=>JSON.stringify({...b,devices:b.devices.map(d=>({...d,x:0,y:0}))});
   const moveOnly=view==='network'&&from.devices.length===target.devices.length&&from.devices.every((d,i)=>target.devices[i]?.id===d.id)&&from.devices.some((d,i)=>d.x!==target.devices[i].x||d.y!==target.devices[i].y)&&from.devices.length<=120&&strip(from)===strip(target);
   if(!moveOnly||motionReduced()){h.skip=true;setBoard(target);return;}
-  const fm=new Map(from.devices.map(d=>[d.id,d]));gliding.current=true;
-  const tw=animate(k=>setBoard({...target,devices:target.devices.map(d=>{const f=fm.get(d.id)!;return f.x===d.x&&f.y===d.y?d:{...d,x:f.x+(d.x-f.x)*k,y:f.y+(d.y-f.y)*k};})}),{ease:motionEase.inOutCubic,duration:360});glideTw.current=tw;
-  tw.done.then(()=>{gliding.current=false;h.skip=true;setBoard(target);});
+  // v32 perf: the undo/redo glide moves the real groups with DOM transforms (one layer) and writes the board once at the end
+  const fm=new Map(from.devices.map(d=>[d.id,d])),a=new Map<string,{x:number;y:number}>(),z=new Map<string,{x:number;y:number}>();
+  for(const d of target.devices){const f=fm.get(d.id)!;if(f.x!==d.x||f.y!==d.y){a.set(d.id,{x:f.x,y:f.y});z.set(d.id,{x:d.x,y:d.y});}}
+  gliding.current=true;glideTw.current=glideDom(a,z,360,()=>{gliding.current=false;h.skip=true;setBoard(target);});
  }
  const undo=()=>{const h=hist.current,top=h.past[h.past.length-1];if(top&&/^(Loaded|Exercise|Started|Built|Planned)/i.test(top.label||'')&&!window.confirm(`Undo “${top.label.slice(0,80)}”? This replaces the whole workspace with what you had before.`))return;const e=h.past.pop();if(!e){note('Nothing to undo.');return;}h.future.push({b:board,label:e.label,t:Date.now()});swapBoard(e.b);setHistTick(x=>x+1);note(`Undid: ${e.label||'last change'}`);};
  const redo=()=>{const h=hist.current,e=h.future.pop();if(!e){note('Nothing to redo.');return;}h.past.push({b:board,label:e.label,t:Date.now()});swapBoard(e.b);setHistTick(x=>x+1);note(`Redid: ${e.label||'change'}`);};
@@ -565,8 +585,11 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
   const start=new Map(board.devices.map(v=>[v.id,[v.x,v.y] as [number,number]]));
   const apply=(t:number)=>setBoard(old=>({...old,devices:old.devices.map(v=>{const to=target.get(v.id),from=start.get(v.id);if(!to||!from)return v;return {...v,x:Math.round(from[0]+(to[0]-from[0])*t),y:Math.round(from[1]+(to[1]-from[1])*t)};})}));
   window.cancelAnimationFrame(tween.current);layoutTw.current?.cancel();
-  // Shared motion library: same easing/duration family as every other glide, and it honours reduced motion itself.
-  const tw=animate(apply,{ease:motionEase.inOutCubic,duration:420});layoutTw.current=tw;tw.done.then(()=>{if(layoutTw.current===tw)note(message);});
+  // Shared motion library glide, transform-only (v32): the groups slide on their own layer, the board is written once at the end.
+  const a=new Map<string,{x:number;y:number}>(),z=new Map<string,{x:number;y:number}>();
+  for(const [id,to] of target){const f=start.get(id);if(f&&(f[0]!==to[0]||f[1]!==to[1])){a.set(id,{x:f[0],y:f[1]});z.set(id,{x:Math.round(to[0]),y:Math.round(to[1])});}}
+  if(motionReduced()||view!=='network'){apply(1);note(message);return;}
+  const tw=glideDom(a,z,420,()=>{apply(1);if(layoutTw.current===tw)note(message);});layoutTw.current=tw;
  }
  const layoutTw=useRef<Tween|null>(null),camTw=useRef<Tween|null>(null);
  const camTween=useRef(0);
@@ -928,6 +951,34 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  const portCoords=(dev:Device,port:string):[number,number]=>{
   const [x,y]=nodeCoords(dev),[dx,dy]=faceplatePort(dev,port),[kx,ky]=devScale2(dev);return [x+dx*kx,y+dy*ky];
  };
+ /** v32 2D cable router (network map). Cords leave every jack straight down (the way a front-panel cord hangs), drop
+  into a shared channel in the open gap between the two devices' rows — or, for gear in the same row, a channel just
+  below it — run along it and rise/drop into the far jack, with rounded bends. Cords sharing a channel are bundled on
+  parallel lanes 5 units apart, ordered by position so they do not cross each other, and never cut through a chassis. */
+ const routeBox=(d:Device,off?:{x:number;y:number})=>{const [cx,cy]=nodeCoords(d),ps=panelSpec(d),ox=off?.x??0,oy=off?.y??0;return {top:cy+oy-ps.h/2,bot:cy+oy+ps.h/2,cx:cx+ox};};
+ const cableLanes=useMemo(()=>{
+  const groups=new Map<string,{id:string;k:number}[]>();
+  if(view!=='network')return new Map<string,{lane:number;n:number}>();
+  for(const c of board.cables){const da=at(board,c.a.device),db=at(board,c.b.device);if(!da||!db)continue;const A=routeBox(da),B=routeBox(db);
+   const [u,l]=A.top<=B.top?[A,B]:[B,A],key=l.top-u.bot>40?`g${Math.round(u.bot/40)}:${Math.round(l.top/40)}`:`r${Math.round(Math.max(A.bot,B.bot)/40)}`;
+   const [pa]=portCoords(da,c.a.port),[pb]=portCoords(db,c.b.port);(groups.get(key)??groups.set(key,[]).get(key)!).push({id:c.id,k:(pa+pb)/2});}
+  const out=new Map<string,{lane:number;n:number}>();for(const g of groups.values()){g.sort((a,b)=>a.k-b.k);g.forEach((m,i)=>out.set(m.id,{lane:i%14,n:Math.min(14,g.length)}));}
+  return out;
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+ },[board.devices,board.cables,view]);
+ function cableRoute(c:Cable,x1:number,y1:number,x2:number,y2:number,i:number,offA?:{x:number;y:number},offB?:{x:number;y:number}):string{
+  const da=at(board,c.a.device),db=at(board,c.b.device);if(view!=='network'||!da||!db)return netRoute(x1,y1,x2,y2,i);
+  const A=routeBox(da,offA),B=routeBox(db,offB),ln=cableLanes.get(c.id)??{lane:i%3,n:3},lo=(ln.lane-(ln.n-1)/2)*5;
+  const upperIsA=A.top<=B.top,[xu,yu,U,xl,yl,Lw]=upperIsA?[x1,y1,A,x2,y2,B]:[x2,y2,B,x1,y1,A];
+  const gap=Lw.top-U.bot,ch=gap>40?(U.bot+Lw.top)/2+lo:Math.max(A.bot,B.bot)+26+Math.abs(lo)+ln.lane*1.5;
+  const r=Math.max(2,Math.min(14,Math.abs(xl-xu)/2,Math.abs(ch-yu)-1,Math.abs(ch-yl)-1));
+  if(Math.abs(xl-xu)<2)return `M${xu} ${yu} V${yl}`;
+  const sx=xl>xu?1:-1,dl=yl>ch?1:-1;
+  return `M${xu} ${yu} V${(ch-r).toFixed(1)} Q${xu} ${ch.toFixed(1)} ${(xu+sx*r).toFixed(1)} ${ch.toFixed(1)} H${(xl-sx*r).toFixed(1)} Q${xl} ${ch.toFixed(1)} ${xl} ${(ch+dl*r).toFixed(1)} V${yl}`;
+ }
+ /** Label anchor for a routed cable: the middle of its channel run. */
+ function cableMid(c:Cable,x1:number,y1:number,x2:number,y2:number):[number,number]{const da=at(board,c.a.device),db=at(board,c.b.device);if(!da||!db)return [(x1+x2)/2,(y1+y2)/2];const A=routeBox(da),B=routeBox(db),ln=cableLanes.get(c.id)??{lane:0,n:1},lo=(ln.lane-(ln.n-1)/2)*5,[U,L]=A.top<=B.top?[A,B]:[B,A],gap=L.top-U.bot;return [(x1+x2)/2,gap>40?(U.bot+L.top)/2+lo:Math.max(A.bot,B.bot)+26+Math.abs(lo)+ln.lane*1.5];}
+
  const stackCandidates=d?board.devices.filter(x=>x.id!==d.id&&!chain.some(m=>m.id===x.id)):[];
  const benchStacks=board.devices.filter(x=>!x.rack&&(!x.stackOn||Boolean(at(board,x.stackOn)?.rack)));
  const reduceMotion=typeof window!=='undefined'&&window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -945,6 +996,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  const cullRect=view==='network'&&board.devices.length>80&&mapSize.w>0?(()=>{const vw0=BASE_W/cam2d.zoom,vh0=BASE_H/cam2d.zoom,k=Math.min(mapSize.w/vw0,mapSize.h/vh0)||1,w=mapSize.w/k,h=mapSize.h/k,cx=cam2d.x+vw0/2,cy=cam2d.y+vh0/2;
   /* the SVG letterboxes (meet): the visible area can be wider/taller than the camera box — cull against what is on screen */
   return {x0:cx-w*.9,x1:cx+w*.9,y0:cy-h*.9,y1:cy+h*.9};})():null;
+ const inCull=(d:Device)=>{if(!cullRect)return true;const [cx,cy]=nodeCoords(d),ps=panelSpec(d);return cx+ps.w/2>=cullRect.x0&&cx-ps.w/2<=cullRect.x1&&cy+ps.h/2>=cullRect.y0&&cy-ps.h/2<=cullRect.y1;};
  // v32 perf: device groups (with their ~30 port hit targets each) are cached elements — reused as-is while nothing they
  // draw changed, so hovers, drags, pans and inspector edits do not re-create ~25k SVG nodes. Handlers read the latest
  // state/functions through `live` at event time, so a reused element never acts on stale state.
@@ -952,7 +1004,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
         if(cullRect){const da=at(board,c.a.device),db=at(board,c.b.device);if(da&&db){const [ax,ay]=nodeCoords(da),[bx,by]=nodeCoords(db);if(Math.max(ax,bx)<cullRect.x0||Math.min(ax,bx)>cullRect.x1||Math.max(ay,by)+200<cullRect.y0||Math.min(ay,by)>cullRect.y1)return null;}}
         const [x1,y1]=portCoords(at(board,c.a.device)!,c.a.port),[x2,y2]=portCoords(at(board,c.b.device)!,c.b.port);
         const verified=highlight.includes(c.id),down=!carrier(board,c)||hops.some(h=>h.cable===c.id&&!h.ok);
-        let route=netRoute(x1,y1,x2,y2,i);
+        let route=cableRoute(c,x1,y1,x2,y2,i);
         if(view==='dc'){
          // Structured cabling: out to the rack's vertical manager, up into the overhead tray, across, and down.
          const da=at(board,c.a.device)!,db=at(board,c.b.device)!,ra=board.racks.findIndex(r=>r.id===da.rack&&deviceUnits(da)>0),rb=board.racks.findIndex(r=>r.id===db.rack&&deviceUnits(db)>0);
@@ -1130,12 +1182,19 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  const quiet=Boolean(dragId||dcDrag||wireDrag||marquee||ghost||cableGhost||panning||routeHover);
  // Any drag clears hover cards at once (a lingering device card must never cover the rack you are dropping into).
  useEffect(()=>{if(quiet){dismissHoverNow();setHoverDev('');}},[quiet,dismissHoverNow]);
- const allAdvice=useMemo<Advice[]>(()=>{if(!board.devices.length)return [];try{return nextBestActions(board,{rt,limit:80});}catch{return [];}},[board,rt]);
+ // v32 perf: health + next-step analysis runs in idle slices (≤10 ms each) and restarts only when the board's logic
+ // changes (positions never invalidate it); partial results show as they arrive with a "checking…" state.
+ const [analysis,setAnalysis]=useState<{advice:Advice[];errors:number;checking:boolean}>({advice:[],errors:0,checking:false});
+ useEffect(()=>{const b=latestBoard.current;if(!b.devices.length){setAnalysis({advice:[],errors:0,checking:false});return;}
+  setAnalysis(a=>a.checking?a:{...a,checking:true});
+  let run:{cancel():void}|null=null;try{run=runAnalysisIdle(b,{sel:{rt,limit:80},budgetMs:10,onUpdate:snap=>{if(snap.done||snap.advice)setAnalysis({advice:snap.advice??[],errors:(snap.diagnosis?.findings??snap.findings).filter(f=>f.severity==='error').length,checking:!snap.done});}});}catch{setAnalysis({advice:[],errors:0,checking:false});}
+  return()=>run?.cancel();},[logicVersion,rt]);
+ const allAdvice=analysis.advice;
  const adviceByDevice=useMemo(()=>{const m=new Map<string,number>();for(const a of allAdvice)if((a.kind==='fix'||a.kind==='setup')&&a.priority>=60)m.set(a.target.device,(m.get(a.target.device)??0)+1);return m;},[allAdvice]);
  // While a cable is held, pulse the far-end port the advisor recommends for it.
  const recFar=useMemo<Endpoint|null>(()=>{const s=pendingCable?.from??(autoCable||null);if(!s)return null;for(const a of allAdvice){const l=(a as Advice&{link?:{a:Endpoint;b:Endpoint}}).link;if(!l)continue;if(l.a.device===s.device)return l.b;if(l.b.device===s.device)return l.a;}return null;},[pendingCable,autoCable,allAdvice]);
  const capacity=useMemo(()=>{if(!board.devices.length)return null;try{return capacityReport(board);}catch{return null;}},[board]);
- const healthCount=useMemo(()=>{if(!board.devices.length)return 0;try{return diagnose(board,{rt}).findings.filter(f=>f.severity==='error').length;}catch{return 0;}},[board,rt]);
+ const healthCount=analysis.errors;
  const quietTips=quiet||tipsHidden||Boolean(ctx);
  let hoverSummary2d=null,hoverSummary3d=null;
  // Drag & drop helpers (render-time, cheap): carried connector position, incompatible-port reason, link FX inputs.
@@ -1150,7 +1209,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  }}
  if(show2D&&portFlash){const fd=at(board,portFlash.e.device);if(fd&&ports(fd).includes(portFlash.e.port)){const [px,py]=toScreen(...portCoords(fd,portFlash.e.port));whyTag=<>{whyTag}<div key={portFlash.n} className="dnd-why bad flash" role="alert" style={{left:px,top:py+14}}>{`Can't plug in here: ${portFlash.why}`}</div><div key={'r'+portFlash.n} className="dnd-port-flash" style={{left:px,top:py}} aria-hidden="true"/></>;}}
  const fxNow=Date.now();
- const linkFxItems:LinkFxItem[]=show2D?board.cables.filter(c=>c.createdAt&&fxNow-c.createdAt<negotiationMs(c.type??(c.media==='copper'?'cat6-ethernet':'om4-lc-lc'))+LINK_FX_WINDOW_MS).slice(0,8).flatMap(c=>{const da=at(board,c.a.device),db=at(board,c.b.device);if(!da||!db)return [];const ld=linkDetail(board,c);return [{id:c.id,type:c.type??(c.media==='copper'?'cat6-ethernet':'om4-lc-lc'),createdAt:c.createdAt!,up:ld.up,reason:ld.reason,ends:[portCoords(da,c.a.port),portCoords(db,c.b.port)]}];}):[];
+ const linkFxItems:LinkFxItem[]=show2D?board.cables.filter(c=>c.createdAt&&fxNow-c.createdAt<negotiationMs(c.type??(c.media==='copper'?'cat6-ethernet':'om4-lc-lc'))+LINK_FX_WINDOW_MS).slice(0,8).flatMap(c=>{const da=at(board,c.a.device),db=at(board,c.b.device);if(!da||!db)return [];const ld=linkStateOf(board,c.id)??linkDetail(board,c); /* cached per topology revision (~1 ms) */return [{id:c.id,type:c.type??(c.media==='copper'?'cat6-ethernet':'om4-lc-lc'),createdAt:c.createdAt!,up:ld.up,reason:ld.reason,ends:[portCoords(da,c.a.port),portCoords(db,c.b.port)]}];}):[];
  const unplugItems:UnplugItem[]=show2D?unplugged.current.filter(u=>fxNow-u.t<700).flatMap(({c,t})=>{const da=at(board,c.a.device),db=at(board,c.b.device);if(!da||!db||!ports(da).includes(c.a.port)||!ports(db).includes(c.b.port))return [];return [{id:c.id+':'+t,t,ends:[portCoords(da,c.a.port),portCoords(db,c.b.port)],color:c.type?cableMech(c.type).color:'#64748b'}];}):[];
  const carry3d=(!show2D||chassisOpen)&&pendingCable?<Carry3D key={pendingCable.type} type={pendingCable.type} fromLabel={pendingCable.from?endpointLabel(board,pendingCable.from):undefined} why={why3d} onCancel={()=>{setPendingCable(null);setCablePt(null);setWhy3d('');note('Cable put back in the tray.');}}/>
   :(!show2D||chassisOpen)&&focus?.kind==='port'&&!cableAt(board,focus)&&(()=>{const e={device:focus.device,port:focus.port},ts=cablesForPort(board,e);return ts.length?<div className="dnd-carry3d-card start"><b>{endpointLabel(board,e)}</b><span>Carry a cable from this port, then click the far end in 3D.</span><div className="row">{ts.slice(0,4).map(t=><button key={t} type="button" onClick={()=>{setPendingCable({type:t,from:e});setWhy3d('');coachForCable(t);note(`${CABLE_TYPES[t].label} plugged into ${endpointLabel(board,e)}. Click the far-end port in 3D.`);}}>{CABLE_TYPES[t].label}</button>)}</div></div>:null;})();
@@ -1502,7 +1561,8 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
        {notes.filter(n=>n.view===view).map(n=><g key={n.id} className="map-note" transform={`translate(${n.x} ${n.y})`} onPointerDown={e=>{e.stopPropagation();if(toolMode==='delete'){setNotes(v=>v.filter(x=>x.id!==n.id));}}} onDoubleClick={()=>{const t=window.prompt('Edit note',n.text);if(t!==null)setNotes(v=>v.map(x=>x.id===n.id?{...x,text:t.slice(0,240)||'Note'}:x));}}>
         <rect x="0" y="0" width={Math.min(220,Math.max(60,n.text.length*6.4+16))} height="26" rx="4"/><text x="8" y="17">{n.text.length>34?n.text.slice(0,33)+'…':n.text}</text></g>)}
        {view==='dc'&&dcSide==='front'&&<g className="dc-cables">{cableLayer}</g>}
-       {[...(cullRect?board.devices.filter(d=>{const [cx,cy]=nodeCoords(d),ps=panelSpec(d);return cx+ps.w/2>=cullRect.x0&&cx-ps.w/2<=cullRect.x1&&cy+ps.h/2>=cullRect.y0&&cy-ps.h/2<=cullRect.y1;}):board.devices)].sort((u,v)=>{const lift=(d:Device)=>(dragId===d.id||dcDrag?.id===d.id?4:0)+(focusDevice?.id===d.id?2:0); /* v32: no hover lift — re-ordering a 20k-node SVG on every hover repainted the whole map */return stackTier(board,u).index-stackTier(board,v).index||lift(u)-lift(v);}).map(x=>devEl(x,()=>{
+       {cullRect&&board.devices.filter(d=>!inCull(d)).map(d=><g key={'culled-'+d.id} data-device={d.id} className="culled" aria-hidden="true"/>)}
+       {[...(cullRect?board.devices.filter(inCull):board.devices)].sort((u,v)=>{const lift=(d:Device)=>(dragId===d.id||dcDrag?.id===d.id?4:0)+(focusDevice?.id===d.id?2:0); /* v32: no hover lift — re-ordering a 20k-node SVG on every hover repainted the whole map */return stackTier(board,u).index-stackTier(board,v).index||lift(u)-lift(v);}).map(x=>devEl(x,()=>{
         const [nx,ny]=nodeCoords(x),tier=stackTier(board,x),base=stackRoot(board,x),inRack=view==='dc'&&board.racks.some(r=>r.id===x.rack)&&Boolean(deviceUnits(x))&&dcDrag?.id!==x.id;
         return <g key={x.id} data-device={x.id} className={`schematic-device${dragId===x.id||dcDrag?.id===x.id?' is-dragging':''}${multi.includes(stackRoot(board,x).id)?' is-multi':''}${routeHover===x.id?' route-target':''}`} transform={`translate(${nx} ${ny})${devScale2(x)[1]!==1?` scale(${devScale2(x).map(v=>v.toFixed(4)).join(' ')})`:''}`} onPointerEnter={e=>{const {anchorFromDom}=live.current;if(drag.current?.moved||panDrag.current||wireRef.current)return;setHoverDev(x.id);anchorFromDom(x.id,e.currentTarget);}} onPointerMove={clearHoverTimer} onPointerLeave={()=>{if(drag.current?.moved)return;setHoverDev(h=>h===x.id?'':h);scheduleHoverClose();}}>
          <g onContextMenu={e=>live.current.onCtx(e,{kind:'device',id:x.id})} role="button" tabIndex={0} aria-label={'Select '+x.name} aria-pressed={pick===x.id} onDoubleClick={()=>{const {connecting,showChassis}=live.current;if(!connecting)showChassis(x.id);}}
@@ -1556,8 +1616,8 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
        <g ref={guideLayer} className="snap-guides" pointerEvents="none"/>
        {guides.map((gd,i)=>gd.x!==undefined?<line key={i} className="snap-guide" x1={gd.x} x2={gd.x} y1={cam2d.y-50} y2={cam2d.y+vh+50}/>:<line key={i} className="snap-guide" y1={gd.y} y2={gd.y} x1={cam2d.x-50} x2={cam2d.x+vw+50}/>)}
        {show2D&&!quiet&&level!=='expert'&&!(exState&&guideOpen)&&board.devices.filter(x=>(adviceByDevice.get(x.id)??0)>0).map(x=>{const [cx,cy]=nodeCoords(x),ps=panelSpec(x),sc=kScale>1.5?1.5/kScale:kScale<.95?Math.min(2.7,1/kScale):1,n=adviceByDevice.get(x.id)!;return <g key={'adv'+x.id} data-advice={x.id} className="advice-badge" transform={`translate(${cx+ps.w/2+6*sc} ${cy-ps.h/2-12*sc}) scale(${sc})`} onPointerDown={e=>{e.stopPropagation();select(x.id);setFocus({kind:'device',id:x.id});setLiveOpen(false);}} onPointerUp={e=>e.stopPropagation()} onClick={e=>e.stopPropagation()}><title>{n} suggested step{n===1?'':'s'} — click to see them</title><circle r="8.5"/><path d="M-2.2 3.2h4.4M-1.6 5h3.2M0-5.2a3.6 3.6 0 0 1 2.2 6.4c-.5.4-.8.9-.8 1.5h-2.8c0-.6-.3-1.1-.8-1.5A3.6 3.6 0 0 1 0-5.2z"/></g>;})}
-       {view==='network'&&show2D&&board.cables.filter(c=>[hoverDev,focusDevice?.id].some(id=>id&&(c.a.device===id||c.b.device===id))).slice(0,12).map((c,i)=>{const da=at(board,c.a.device),db=at(board,c.b.device);if(!da||!db)return null;const [x1,y1]=portCoords(da,c.a.port),[x2,y2]=portCoords(db,c.b.port),sag=46+Math.min(140,Math.abs(x2-x1)*.18+Math.abs(y2-y1)*.12)+6*(i%3);
-        const mx=(x1+x2)/2,my=(y1+y2)/2+sag*.75,lbl=`${cableTitle(c)}${carrier(board,c)?'':' · down'}`,sc=kScale<.95?Math.min(2.5,1/kScale):kScale>1.5?1.5/kScale:1,w=(lbl.length*5.8+12)*sc,h=16*sc;
+       {view==='network'&&show2D&&board.cables.filter(c=>[hoverDev,focusDevice?.id].some(id=>id&&(c.a.device===id||c.b.device===id))).slice(0,12).map((c,i)=>{const da=at(board,c.a.device),db=at(board,c.b.device);if(!da||!db)return null;const [x1,y1]=portCoords(da,c.a.port),[x2,y2]=portCoords(db,c.b.port),[lmx,lmy]=cableMid(c,x1,y1,x2,y2);void i;
+        const mx=lmx,my=lmy,lbl=`${cableTitle(c)}${carrier(board,c)?'':' · down'}`,sc=kScale<.95?Math.min(2.5,1/kScale):kScale>1.5?1.5/kScale:1,w=(lbl.length*5.8+12)*sc,h=16*sc;
         if(board.devices.some(v=>{const [vx,vy]=nodeCoords(v),ps=panelSpec(v);return Math.abs(vx-mx)<(ps.w+w)/2&&Math.abs(vy-my)<(ps.h+h)/2;}))return null;
         return <g key={'cl'+c.id} data-cable-label={c.id} className="cable-label" pointerEvents="none" transform={`translate(${mx} ${my}) scale(${sc})`}><title>{lbl}</title><rect x={-(lbl.length*5.8+12)/2} y="-8" width={lbl.length*5.8+12} height="16" rx="8"/><text y="3.5" textAnchor="middle">{lbl}</text></g>;})}
        {simCursor>=0&&simEvents[simCursor]&&(()=>{const ev=simEvents[simCursor],dv=at(board,ev.device);if(!dv)return null;
@@ -1622,7 +1682,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
      {id:'tidy',label:'Tidy layout',icon:'M4 5h6v6H4zM14 5h6v6h-6zM4 15h6v4H4zM14 15h6v4h-6z',run:tidyLayout,hidden:!(show2D&&view==='network'&&board.devices.length>1)},
      {id:'undo',label:'Undo layout',icon:'M9 14L4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3',run:()=>{if(layoutUndo){setBoard(layoutUndo);setLayoutUndo(null);note('Layout restored.');}},hidden:!layoutUndo},
      {id:'search',label:'Search devices, ports, actions',key:'Ctrl/⌘ K',icon:'M9 9V6.5A2.5 2.5 0 1 0 6.5 9H9zm0 0h6m-6 0v6m6-6V6.5A2.5 2.5 0 1 1 17.5 9H15zm0 0v6m0 0h2.5a2.5 2.5 0 1 1-2.5 2.5V15zm0 0H9m0 0v2.5A2.5 2.5 0 1 1 6.5 15H9z',run:()=>setPaletteOpen(true)},
-     {id:'health',label:`Health check${healthCount?` · ${healthCount} problem${healthCount===1?'':'s'}`:''}`,key:'K',icon:'M12 21s-7-4.5-9.5-9A5 5 0 0 1 12 6a5 5 0 0 1 9.5 6C19 16.5 12 21 12 21zM8 12h2l1-2 2 4 1-2h2',badge:healthCount,run:()=>{setAssistTab('health');setPlannerOpen(true);}},
+     {id:'health',label:`Health check${analysis.checking?' · checking…':healthCount?` · ${healthCount} problem${healthCount===1?'':'s'}`:''}`,key:'K',icon:'M12 21s-7-4.5-9.5-9A5 5 0 0 1 12 6a5 5 0 0 1 9.5 6C19 16.5 12 21 12 21zM8 12h2l1-2 2 4 1-2h2',badge:healthCount,run:()=>{setAssistTab('health');setPlannerOpen(true);}},
      {id:'planner',label:'Assistant',key:'L',icon:'M4 6h16M4 12h10M4 18h6M17 14l3 3-3 3',run:()=>setPlannerOpen(o=>!o)},
      {id:'osi',label:'OSI layers',key:'O',icon:'M4 4h16v3H4zM4 10.5h16v3H4zM4 17h16v3H4z',run:()=>setOsiOpen(o=>o?null:{from:sel?.id})},
      {id:'traffic',label:'Traffic generator',key:'T',icon:'M3 12h4l3-8 4 16 3-8h4',run:()=>setTrafficOpen(o=>!o)},
