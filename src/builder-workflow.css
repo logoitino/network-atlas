@@ -1285,7 +1285,7 @@ svg.builder-diagram.is-panning{background:transparent!important}
 .dnd-cassette label{display:grid;gap:2px;font-weight:600;color:#334155}
 /* v30 QA #14: hands-on fibre scope */
 .dnd-scope{display:grid;grid-template-columns:132px 1fr;gap:10px;align-items:center;margin:6px 0}
-.dnd-scope .face{width:132px;height:132px}
+.dnd-scope .face{width:132px;height:148px}.dnd-scope .face text.ok,.dnd-scope .face text.fail{font-size:9px}
 .dnd-scope .bg{fill:#0b1220}.dnd-scope .ferrule{fill:#d6c79a;opacity:.9}.dnd-scope .zone-c{fill:none;stroke:#94a3b8;stroke-dasharray:2 2;stroke-width:.6}.dnd-scope .zone-b{fill:none;stroke:#cbd5e1;stroke-width:.6}
 .dnd-scope .core{fill:#f8fafc;stroke:#22d3ee;stroke-width:.8}.dnd-scope .speck{fill:#3f2a14;opacity:.85}
 .dnd-scope .face text{font:700 6.5px system-ui}.dnd-scope .face text.ok{fill:#4ade80}.dnd-scope .face text.fail{fill:#f87171}.dnd-scope .face text.hint{fill:#94a3b8;font-weight:500}
@@ -1294,3 +1294,4 @@ svg.builder-diagram.is-panning{background:transparent!important}
 .dnd-scope .ctl p{margin:0 0 6px}.dnd-scope .row{display:flex;flex-wrap:wrap;gap:5px}
 @media (prefers-reduced-motion:reduce){.dnd-scope .face.on .ferrule{animation:none}}
 .dnd-swap button.primary{background:#2563eb;border-color:#2563eb;color:#fff}.dnd-swap button:disabled{opacity:.45;cursor:default}
+.map-stage:has(> .dnd-swap) .dnd-walk{bottom:auto;top:10px}

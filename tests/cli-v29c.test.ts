@@ -133,3 +133,22 @@ test('v30: both chassis as switch 1 never form a pair (switch number conflict)',
  for(const id of ['a','z'])b=cli(b,id,['configure terminal','stackwise-virtual','domain 5','exit','interface range Hu1/0/49-50','stackwise-virtual link 1','end','write memory','reload','',''],rt).b;
  assert.match(show(b,'a','show switch',rt),/switch number conflict/);assert.match(show(b,'a','show redundancy',rt),/Hardware Mode = Simplex/);
 });
+
+test('reload replays startup-config: unsaved changes are lost (IOS, NX-OS, EOS, AOS-CX), saved ones survive, a never-touched device keeps its deployed config, erase → factory defaults',async()=>{
+ const {consoleBanner}=await import('../src/manage.ts');
+ const rt=newRt();let b=board([dev('switch','c','CAT','c9300-48p'),dev('switch','n','N9K','nexus-93180yc-fx3'),dev('switch','e','EOS','arista-7050cx3-32s'),dev('switch','a','CX','cx-8325-jl625a')]);
+ b=cli(b,'c',['configure terminal','vlan 10','name USERS','end','write memory'],rt).b;
+ let r=cli(b,'c',['configure terminal','vlan 20','name TEMP','hostname EDGE-1','end','reload','no',''],rt);b=r.b;assert.match(r.out,/Save\? \[yes\/no\]:/);assert.match(r.out,/unsaved running-config changes were discarded; booted from startup-config/);
+ let d=b.devices[0];assert.equal(N(d).vlans['10'],'USERS');assert.equal(N(d).vlans['20'],undefined,'unsaved VLAN lost');assert.equal(d.name,'CAT','hostname back to the saved one');
+ r=cli(b,'c',['configure terminal','vlan 30','end','reload','yes',''],rt);b=r.b;assert.match(r.out,/Building configuration/);assert.ok(N(b.devices[0]).vlans['30']!==undefined||'30' in (N(b.devices[0]).vlans??{}),'saved at the prompt → kept');
+ // NX-OS
+ b=cli(b,'n',['configure terminal','feature interface-vlan','vlan 40','end'],rt).b;r=cli(b,'n',['reload','y'],rt);b=r.b;assert.match(r.out,/!!!WARNING! there is unsaved configuration!!!\nThis command will reboot the system\. \(y\/n\)\?  \[n\]/);assert.equal(N(b.devices[1]).vlans?.['40'],undefined);
+ // EOS: save survives
+ b=cli(b,'e',['enable','configure terminal','vlan 50','end','write memory','reload',''],rt).b;assert.ok('50' in (N(b.devices[2]).vlans??{}));
+ // AOS-CX boot system
+ b=cli(b,'a',['configure terminal','vlan 60','end'],rt).b;r=cli(b,'a',['boot system','n','y'],rt);b=r.b;assert.match(r.out,/Do you want to save the current configuration \(y\/n\)\?[\s\S]*Continue \(y\/n\)\?[\s\S]*Booting primary software image/);assert.equal(N(b.devices[3]).vlans?.['60'],undefined);
+ // a deployed (never CLI-edited) device boots with the config it has
+ {let p=board([dev('switch','p','DEPLOYED','c9300-48p')]);p={...p,devices:p.devices.map(x=>({...x,net:{vlans:{'70':'CAMERAS'}}}))} as typeof p;p=cli(p,'p',['reload',''],rt).b;assert.equal(N(p.devices[0]).vlans['70'],'CAMERAS');}
+ // erase startup-config → factory defaults → setup dialog on the console
+ r=cli(b,'c',['erase startup-config','','reload','no',''],rt);b=r.b;assert.match(r.out,/factory defaults/);assert.equal(N(b.devices[0]).vlans,undefined);assert.match(consoleBanner(b.devices[0]),/System Configuration Dialog/);
+});

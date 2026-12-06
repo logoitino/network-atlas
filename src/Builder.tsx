@@ -663,7 +663,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
    }
   }
   if(view==='dc'&&pos){const slot=rackSlotAt(x,pos.x,pos.y,board);if(typeof slot==='string')note(slot);else if(slot){x.rack=slot.rack;x.unit=slot.unit;if(slot.shelf){x.shelfU=shelfUnitsFor(x);}if(slot.side){x.zeroU={side:slot.side};x.name=`PDU ${slot.side==='left'?'A':'B'}${board.devices.filter(v=>v.zeroU?.side===slot.side).length+1}`;}}}
-  update({...board,devices:[...board.devices,x]},`${k==='router'&&!isUnifi(x)?'Router interfaces start shut down, as on real IOS-XE — use no shutdown (Config tab or CLI). ':''}Added ${x.name}${x.rack?` in ${board.racks.find(r=>r.id===x.rack)?.name} ${x.zeroU?`0U in the ${x.zeroU.side==='left'?'left rear channel (feed A)':'right rear channel (feed B)'}`:`at U${x.unit}`}`:''}. ${board.devices.length?'Drag from one of its port dots to another device to cable it.':'Add a second device, then drag between port dots to cable them.'}`);
+  update({...board,devices:[...board.devices,x]},`${k==='router'&&!isUnifi(x)?'Router interfaces start shut down, as on real IOS-XE — use no shutdown (Config tab or CLI). ':''}Added ${x.name}${x.rack?` in ${board.racks.find(r=>r.id===x.rack)?.name} ${x.zeroU?`0U in the ${x.zeroU.side==='left'?'left rear channel (feed A)':'right rear channel (feed B)'}`:x.shelfU?`at U${x.unit}, standing on the shelf below (keep its vents clear)`:`at U${x.unit}`}`:''}. ${board.devices.length?'Drag from one of its port dots to another device to cable it.':'Add a second device, then drag between port dots to cable them.'}`);
   setPick(x.id);setConfigPort('');setChassisOpen(false);setPlacement('');setUnit('1');setFocus(null);
   return x.id;
  }

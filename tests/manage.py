@@ -54,12 +54,13 @@ with sync_playwright() as p:
 
  click('Add device')
  assert count_devs()==5
- sw_new=page.get_by_role('button',name='Select Ethernet switch 5',exact=True)
+ NEW=page.evaluate('JSON.parse(localStorage.getItem("network-atlas-builder-v1")).devices.at(-1).name')  # v30: tray devices get model-based hostnames
+ sw_new=page.get_by_role('button',name=f'Select {NEW}',exact=True)
  sw_new.hover()
- page.get_by_role('toolbar',name='Quick tools for Ethernet switch 5').get_by_role('button',name='Quick link',exact=True).click()
+ page.get_by_role('toolbar',name=f'Quick tools for {NEW}').get_by_role('button',name='Quick link',exact=True).click()
  node.hover()
  page.get_by_role('toolbar',name='Quick tools for Leaf-1 · Nexus').get_by_role('button',name='Link here',exact=True).click()
- assert 'Linked Ethernet switch 5' in page.get_by_role('status').inner_text()
+ assert f'Linked {NEW}' in page.get_by_role('status').inner_text()
 
  page.set_viewport_size({'width':390,'height':844})
  assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')

@@ -69,17 +69,18 @@ export function phyFor(speedMbps:number,sm:boolean,parallel:boolean,hint=''):Phy
 export const gradeRow=(r:PhyRow,g:FibreGradeName)=>g==='os2'?r.os2:g==='om3'?(r.om3??r.om4):(r.om4??r.om3);
 /** Channel insertion-loss budget (dB) of the optic class used at this speed over MM (OM4) / SM. */
 export function opticBudget(speedMbps:number,sm:boolean,parallel=true):number{const r=phyFor(speedMbps,sm,parallel);return gradeRow(r,sm?'os2':'om4')?.db??1.9;}
-export type FiberPathReport={grade:FiberGrade;phy:string;fibre:FibreGradeName;notes:string[];cassettes:number;trunks:number;lcPairs:number;mpoPairs:number;fibreM:number;lossDb:number;budgetDb:number;marginDb:number;polarityOk:boolean;reason?:string;remapped?:boolean};
+export type FiberPathReport={dirty?:string[];grade:FiberGrade;phy:string;fibre:FibreGradeName;notes:string[];cassettes:number;trunks:number;lcPairs:number;mpoPairs:number;fibreM:number;lossDb:number;budgetDb:number;marginDb:number;polarityOk:boolean;reason?:string;remapped?:boolean};
 /** Evaluate a cassette path: segments (cables, in order) and the patch devices crossed. */
 export function evaluatePath(b:Board,segs:Cable[],crossed:{d:Device;kind:'cassette'|'lc'|'mpo'}[],speedMbps:number,remapped:boolean,breakout?:{lanes:number;lane:number}):FiberPathReport{
+ const dirtyEnds=segs.flatMap(c=>[c.a,c.b]).filter(e=>{const d=b.devices.find(x=>x.id===e.device);return !!d&&!!(d as {hw?:{dirty?:Record<string,boolean>}}).hw?.dirty?.[e.port];});
  let cords=0,flips=0,trunks=0,fibreM=0,sm=false;
  for(const c of segs){const mpo=isMpoPort(c.a.port)||isMpoPort(c.b.port)||/^mpo/i.test(String(c.type??''));const ty=String(c.type??'');if(/os2|sm|lr|dr|fr/i.test(ty))sm=true;
   if(mpo){trunks++;if(trunkType(c)!=='A')flips++;fibreM+=c.lengthM??30;}else{cords++;if(cordType(c)==='A-B')flips++;fibreM+=c.lengthM??3;}}
  const cas=crossed.filter(x=>x.kind==='cassette').length,lcPairs=crossed.filter(x=>x.kind!=='mpo').length,mpoPairs=cas+crossed.filter(x=>x.kind==='mpo').length;
  const grade=gradeOf(b),G=LOSS_GRADES[grade],phy=phyFor(speedMbps,sm,trunks>0,segs.map(c=>String(c.type??'')).join(' '));
  const fg:FibreGradeName=sm?'os2':segs.some(c=>/om3/i.test(String(c.type??''))||(c as {fibre?:string}).fibre==='om3')?'om3':'om4',row=gradeRow(phy,fg)??{m:Infinity,db:1.9};
- const lossDb=Math.round((lcPairs*G.lcPair+mpoPairs*(sm?G.mpoPairSm:G.mpoPairMm)+fibreM/1000*(sm?G.smPerKm:G.mmPerKm))*100)/100,budgetDb=row.db,marginDb=Math.round((budgetDb-lossDb)*100)/100;
- const notes=[`Design grade: ${grade} — ${G.source}.`,`Channel budget ${row.db} dB: IEEE ${phy.clause} ${phy.phy} on ${fg.toUpperCase()} up to ${row.m} m (${phy.verified?'checked: '+phy.src:'UNVERIFIED — '+phy.src}${phy.note?'; '+phy.note:''}).`];
+ const lossDb=Math.round((dirtyEnds.length*0.75+lcPairs*G.lcPair+mpoPairs*(sm?G.mpoPairSm:G.mpoPairMm)+fibreM/1000*(sm?G.smPerKm:G.mmPerKm))*100)/100,budgetDb=row.db,marginDb=Math.round((budgetDb-lossDb)*100)/100;
+ const notes=[...(dirtyEnds.length?[`Dirty connector on ${dirtyEnds.map(e=>`${b.devices.find(x=>x.id===e.device)?.name} ${e.port}`).join(', ')}: fails IEC 61300-3-35 end-face inspection, +0.75 dB per contaminated mated pair — inspect & clean.`]:[]),`Design grade: ${grade} — ${G.source}.`,`Channel budget ${row.db} dB: IEEE ${phy.clause} ${phy.phy} on ${fg.toUpperCase()} up to ${row.m} m (${phy.verified?'checked: '+phy.src:'UNVERIFIED — '+phy.src}${phy.note?'; '+phy.note:''}).`];
  // a breakout cassette pairs fibres 1-12, 2-11 … so a Type-B trunk from the parallel optic plus an A-B cord (or A trunk + A-A cord) is the working combination
  const polarityOk=breakout?(breakout.lanes>0&&flips%2===0):flips%2===1;void cords;const overReach=fibreM>row.m;
  const reason=breakout&&!breakout.lanes?'a pair-wise 12-fibre cassette cannot break out a parallel optic: its LC pairs join two transmit (or two receive) lanes — use an MPO-8 → 4 × LC breakout cassette'
@@ -87,5 +88,5 @@ export function evaluatePath(b:Board,segs:Cable[],crossed:{d:Device;kind:'casset
   :!polarityOk&&breakout?`fibre polarity: a breakout cassette needs a Type-B trunk with A-B cords (or Type-A with A-A) — transmit lands on transmit`
   :!polarityOk?`fibre polarity: transmit lands on transmit across the cassette path (${trunks} MPO trunk${trunks===1?'':'s'}, ${segs.length-trunks} LC cord${segs.length-trunks===1?'':'s'}: ${flips} pair flips — need an odd number; Method A uses one A-A cord, Methods B/C use A-B cords both ends)`
   :overReach?`${Math.round(fibreM)} m exceeds the ${row.m} m ${phy.phy} reach on ${fg.toUpperCase()} (modal bandwidth) — no link`
-  :marginDb<0?`optical loss ${lossDb} dB exceeds the ${budgetDb} dB ${phy.phy} channel budget (${lcPairs} LC + ${mpoPairs} MPO mated pairs, ${Math.round(fibreM)} m fibre) — no link`:undefined;
- return {grade,phy:phy.phy,fibre:fg,notes,cassettes:cas,trunks,lcPairs,mpoPairs,fibreM:Math.round(fibreM),lossDb,budgetDb,marginDb,polarityOk,...(reason?{reason}:{}),...(remapped?{remapped}:{})};}
+  :marginDb<0?`optical loss ${lossDb} dB${dirtyEnds.length?' (incl. dirty connectors)':''} exceeds the ${budgetDb} dB ${phy.phy} channel budget (${lcPairs} LC + ${mpoPairs} MPO mated pairs, ${Math.round(fibreM)} m fibre) — no link`:undefined;
+ return {...(dirtyEnds.length?{dirty:dirtyEnds.map(e=>e.device+'|'+e.port)}:{}),grade,phy:phy.phy,fibre:fg,notes,cassettes:cas,trunks,lcPairs,mpoPairs,fibreM:Math.round(fibreM),lossDb,budgetDb,marginDb,polarityOk,...(reason?{reason}:{}),...(remapped?{remapped}:{})};}

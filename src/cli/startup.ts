@@ -20,6 +20,6 @@ export function eraseStartup(d:Device):NonNullable<Device['net']>{const n={...(d
 /** Reload: the device comes back with its startup configuration. Returns the restored device and what was discarded. */
 export function bootFromStartup(d:Device):{device:Device;lost:boolean;factory:boolean}{const n=(d.net??{}) as NS;
  if(n.saved!==false)return {device:d,lost:false,factory:false};const snap=n.startupSnap;
- if(snap==='factory')return {device:{...d,net:{saved:false} as never,portProfiles:{},disabled:[]},lost:true,factory:true};
+ if(snap==='factory')return {device:{...d,name:d.kind==='router'?'Router':'Switch',net:{saved:false} as never,portProfiles:{},disabled:[]},lost:true,factory:true}; /* factory hostname, as the real box */
  if(!snap)return {device:d,lost:false,factory:false};
  return {device:{...d,net:{...structuredClone(snap.net),saved:true,startupSnap:snap,...(n.startup?{startup:n.startup}:{})} as never,portProfiles:structuredClone(snap.portProfiles??{}),disabled:[...snap.disabled],...(snap.name?{name:snap.name}:{})},lost:true,factory:false};}

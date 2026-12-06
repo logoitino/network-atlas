@@ -22,7 +22,10 @@ export function arubaPrompt(d:Device,s:CliSession):string{const h=hostLabel(d);
  return s.mode==='exec'||s.mode==='user'?`${h}#`:`${h}(${tag[s.mode]??s.mode})#`;}
 /** Like IOS, a global command typed inside a sub-context leaves the context and runs in global configuration. */
 export function runAruba(b:Board,d:Device,session:CliSession,raw:string,rt?:NetRuntime):CliResult{
- const r0=runAruba1(b,d,session,raw,rt);const r={...r0,board:keepBaseline(r0.board??b,d)};
+ const r00=runAruba1(b,d,session,raw,rt);const nd0=r00.board?.devices.find(x=>x.id===d.id);
+ /* any configuration change makes the running-config differ from startup (write memory / boot paths manage `saved` themselves) */
+ const changed=nd0&&nd0!==d&&!/^(write memory|copy running-config startup-config|erase startup-config|boot system|y|yes|n|no)\b/i.test(raw.trim())&&(JSON.stringify({...(nd0.net??{}),saved:0,bootedAt:0})!==JSON.stringify({...(d.net??{}),saved:0,bootedAt:0})||JSON.stringify(nd0.portProfiles)!==JSON.stringify(d.portProfiles)||JSON.stringify(nd0.disabled)!==JSON.stringify(d.disabled)||nd0.name!==d.name);
+ const r0=changed?{...r00,board:patchDevice(r00.board,d.id,{net:{...(nd0!.net??{}),saved:false} as never})}:r00;const r={...r0,board:keepBaseline(r0.board??b,d)};
  if(session.mode==='hsrp'&&/% Invalid input detected/.test(r.output)){const v=Number((session.port??'').split('|')[0]);const r1=runAruba1(b,d,{...session,mode:'svi',vlan:v,port:''},raw,rt);if(!/% Invalid input detected/.test(r1.output))return r1;}
  if(!['exec','user','config'].includes(session.mode)&&/% Invalid input detected/.test(r.output)){const r2=runAruba1(b,d,{...session,mode:'config',pool:undefined,port:'',ports:undefined},raw,rt);if(!/% Invalid input detected/.test(r2.output))return r2;}
  return r;}

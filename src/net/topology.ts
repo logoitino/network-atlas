@@ -266,7 +266,7 @@ function buildLinks(b:Board){
   if(faultOn(b,'wavelength-mismatch',cb.id)){l.up=false;l.reason='Optic mismatch: 850 nm SR on one end, 1310 nm LR on the other — no PCS lock.';continue;}
   if(faultOn(b,'unidirectional',cb.id)){const udld=[l.a,l.b].some(e=>(e.dev.net?.ifaces?.[e.port] as {udld?:string}|undefined)?.udld||(e.dev.net as {udld?:string}|undefined)?.udld);l.up=false;
    l.reason=udld?'err-disabled by UDLD: unidirectional link detected (the far end never echoes our probes).':'Unidirectional link: one fibre strand is broken, so frames only cross one way (the port may still show up/up; enable UDLD).';if(udld){errDisPhys.add(pk(l.a.dev.id,l.a.port));}continue;}
-  for(const x of linkPhys(b,l.a,l.b,cb,l.speed,flapDetect)){physOut.push(x);if(x.down){l.up=false;l.reason=x.title+(x.errDisabled?' (err-disabled)':'')+'.';if(x.errDisabled)errDisPhys.add(pk(x.device,x.port!));}else if(x.eff!==undefined){l.eff=(l.eff??1)*x.eff;l.reason=`${l.reason} ${x.title}.`;}}}
+  for(const x of linkPhys(b,l.a,l.b,cb,l.speed,flapDetect,!!l.fiber)){physOut.push(x);if(x.down){l.up=false;l.reason=x.title+(x.errDisabled?' (err-disabled)':'')+'.';if(x.errDisabled)errDisPhys.add(pk(x.device,x.port!));}else if(x.eff!==undefined){l.eff=(l.eff??1)*x.eff;l.reason=`${l.reason} ${x.title}.`;}}}
  // thermal: shutdown takes the device's links down, throttling halves their forwarding rate
  for(const x of [...thermalIssues(b),...powerIssues(b)]){physOut.push(x);for(const l of links){if(l.a.dev.id!==x.device&&l.b.dev.id!==x.device)continue;if(x.down&&l.up){l.up=false;l.reason=x.title+'.';}else if(x.eff!==undefined&&l.up){l.eff=(l.eff??1)*x.eff;}}}
  // PoE: class vs port standard and budget; an unpowered PD has no link, a reduced one runs degraded

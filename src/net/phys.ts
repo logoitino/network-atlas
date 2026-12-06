@@ -20,7 +20,10 @@ const isOptic=(c:Cable)=>c.media==='fiber'||/dac|aoc|sfp|qsfp/i.test(String(c.ty
 
 /** IEEE default FEC per lane rate: 25G → RS (CL108) [FC CL74 optional], 50/100G-4 lanes → RS (CL91), 200/400G PAM4 → RS (KP4, mandatory). */
 function fecOf(e:End,mbps:number):'rs'|'fc'|'none'{const f=cfg(e.dev,e.port).fec as string|undefined;if(f==='off'||f==='none')return 'none';if(f==='rs'||f==='fc')return f;return mbps>=25000?'rs':'none';}
-export function linkPhys(b:Board,a:End,z:End,c:Cable,speedMbps:number,errFlapDetect:(d:Device)=>boolean):PhysIssue[]{
+/** Contaminated connector end face (fails IEC 61300-3-35 inspection): typical 0.5–1.0 dB extra insertion loss per mated pair. */
+export const DIRTY_DB=0.75;
+export const isDirty=(d:Device,p:string)=>!!(d as {hw?:{dirty?:Record<string,boolean>}}).hw?.dirty?.[p];
+export function linkPhys(b:Board,a:End,z:End,c:Cable,speedMbps:number,errFlapDetect:(d:Device)=>boolean,skipDirty=false):PhysIssue[]{
  const out:PhysIssue[]=[],nm=(e:End)=>`${e.dev.name} ${e.port}`;
  // ---- FEC (25G and faster)
  if(speedMbps>=25000&&isOptic(c)){const fa=fecOf(a,speedMbps),fz=fecOf(z,speedMbps);
@@ -40,8 +43,9 @@ export function linkPhys(b:Board,a:End,z:End,c:Cable,speedMbps:number,errFlapDet
     log:`%CDP-4-DUPLEX_MISMATCH: duplex mismatch discovered on ${half.port} (not half duplex), with ${full.dev.name} ${full.port} (full duplex)`});}}}
  // ---- optical margin (path/budget.ts) and damage
  if(c.media==='fiber'&&!/dac|aoc/i.test(String(c.type??''))){let margin:number|undefined;try{margin=budget.linkBudget(b,c).optical?.marginDb;}catch{margin=undefined;}
-  const dmg=(c as unknown as {damage?:{lossDb?:number;bend?:boolean}}).damage,extra=(dmg?.lossDb??0)+(dmg?.bend?(String(c.type).includes('om')?2.5:1.5):0);
-  if(margin!==undefined||extra){const m=(margin??3)-extra,why=extra?` (${dmg?.bend?'over-bent':'damaged'} fibre adds ${extra.toFixed(1)} dB)`:'';
+  const dmg=(c as unknown as {damage?:{lossDb?:number;bend?:boolean}}).damage,dmgDb=(dmg?.lossDb??0)+(dmg?.bend?(String(c.type).includes('om')?2.5:1.5):0);
+  const dirty=skipDirty?[]:[a,z].filter(e=>isDirty(e.dev,e.port)),dirtyDb=dirty.length*DIRTY_DB,extra=dmgDb+dirtyDb;
+  if(margin!==undefined||extra){const m=(margin??3)-extra,why=(dmgDb?` (${dmg?.bend?'over-bent':'damaged'} fibre adds ${dmgDb.toFixed(1)} dB)`:'')+(dirtyDb?` (dirty connector on ${dirty.map(e=>`${e.dev.name} ${e.port}`).join(' and ')} — fails IEC 61300-3-35 end-face inspection, +${dirtyDb.toFixed(2)} dB)`:'');
    if(m<-3)out.push({kind:'optical',severity:'error',device:a.dev.id,port:a.port,peer:z.dev.id,cable:c.id,down:true,title:`Loss of signal on ${nm(a)} ↔ ${nm(z)}`,detail:`Rx power is ${(-m).toFixed(1)} dB below receiver sensitivity${why}.`,log:`%SFF8472-5-THRESHOLD_VIOLATION: ${a.port}: Rx power low alarm; %LINK-3-UPDOWN: Interface ${a.port}, changed state to down`});
    else if(m<0){const ed=errFlapDetect(a.dev)||errFlapDetect(z.dev);out.push({kind:'flap',severity:'error',device:a.dev.id,port:a.port,peer:z.dev.id,cable:c.id,eff:0.25,crcPerMin:5000,down:ed,errDisabled:ed,title:`Link flapping on ${nm(a)} ↔ ${nm(z)}${ed?' (err-disabled)':''}`,detail:`Optical margin is ${m.toFixed(1)} dB${why}: the receiver loses lock intermittently, so the link bounces and every bounce drops traffic.${ed?' errdisable detect cause link-flap shut the port.':''}`,log:ed?`%PM-4-ERR_DISABLE: link-flap error detected on ${a.port}, putting ${a.port} in err-disable state`:`%LINK-3-UPDOWN: Interface ${a.port}, changed state to down (flapping)`});}
    else if(m<0.3)out.push({kind:'optical',severity:'warning',device:a.dev.id,port:a.port,peer:z.dev.id,cable:c.id,eff:0.97,crcPerMin:40,title:`Low optical margin on ${nm(a)} ↔ ${nm(z)}`,detail:`Only ${m.toFixed(1)} dB of margin${why}: bit errors show up as input CRC errors and retransmits.`,log:`%SFF8472-5-THRESHOLD_VIOLATION: ${a.port}: Rx power low warning`});}}

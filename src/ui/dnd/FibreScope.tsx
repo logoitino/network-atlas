@@ -16,12 +16,12 @@ export function FibreScope({seed,startsDirty,onPass,onSkip}:{seed:number;startsD
  useEffect(()=>{if(stage==='cleaning'&&cleanP>=1){/* a heavily contaminated face may need a second clean */setDirty(cleans===0&&r()<.15);setCleans(c=>c+1);setInspected(false);setStage('idle');}},[cleanP,stage]);// eslint-disable-line react-hooks/exhaustive-deps
  const pass=inspected&&!dirty;
  return <div className="dnd-scope" aria-label="Fibre inspection scope">
-  <svg viewBox="-60 -60 120 120" className={`face${stage==='viewing'?' on':''}`} aria-hidden="true">
+  <svg viewBox="-60 -60 120 134" className={`face${stage==='viewing'?' on':''}`} aria-hidden="true">
    <circle r="58" className="bg"/>
    {stage==='viewing'||inspected?<>
     <circle r="50" className="ferrule"/><circle r="25" className="zone-c"/><circle r="12.5" className="zone-b"/><circle r="4.6" className="core"/>
     {dirty&&specks.map((p,i)=><circle key={i} cx={p.x*(p.zone<.4?.25:1)} cy={p.y*(p.zone<.4?.25:1)} r={p.s} className="speck"/>)}
-    <text y="54" textAnchor="middle" className={dirty?'fail':'ok'}>{dirty?'FAIL · debris in zone A/B':'PASS · IEC 61300-3-35'}</text>
+    <text y="70" textAnchor="middle" className={dirty?'fail':'ok'}>{dirty?'FAIL · debris in zone A/B':'PASS · IEC 61300-3-35'}</text>
    </>:stage==='cleaning'?<g><rect x="-40" y="-10" width="80" height="20" rx="4" className="cleaner"/><rect x={-38+cleanP*60} y="-8" width="16" height="16" rx="2" className="tape"/><text y="34" textAnchor="middle" className="hint">one-click cleaner · {Math.round(cleanP*100)}%</text></g>
    :<text y="4" textAnchor="middle" className="hint">scope off</text>}
   </svg>

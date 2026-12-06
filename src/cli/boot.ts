@@ -39,7 +39,7 @@ export function needsSetup(d:Device):boolean{
  const f=flavorOf(d);if(f!=='ios')return false;const n=extOf(d);
  if(n.setupDone)return false;
  const stockName=/^(Ethernet switch|Router|Firewall|Switch)\s*\d*$/i.test(d.name);
- const hasNet=Boolean(d.net&&Object.keys(d.net).length);const hasProfiles=Boolean(d.portProfiles&&Object.keys(d.portProfiles).length);
+ const hasNet=Boolean(d.net&&Object.keys(d.net).filter(k=>!['saved','bootedAt','startup','startupSnap','pendingReload','svlPendingReload'].includes(k)).length);const hasProfiles=Boolean(d.portProfiles&&Object.keys(d.portProfiles).length);
  return stockName&&!hasNet&&!hasProfiles&&!d.disabled.length;
 }
 
@@ -104,7 +104,7 @@ function summary(d:Device,v:Record<string,string>):string{
 /** `reload`: the same platform boot as power-on, with SoftwareReload as reset cause, the StackWise Virtual / switch-number
     lines the chassis prints while it applies saved rommon settings, and LINK up logs for every cabled, enabled port. */
 export function reloadLog(d:Device,o:{svl?:{domain:number;switchNumber:number;links:string[]}|null;applied:string[];linksUp:string[]}):string[]{
- const L=bootLog(d).filter(l=>!/Configuration Dialog|initial configuration dialog/.test(l)).map(l=>l.replace('Last reset cause: PowerOn','Last reset cause: SoftwareReload').replace(/^Switch Ready$|^Router Ready$/,''));
+ const L=bootLog(d).filter(l=>needsSetup(d)||!/Configuration Dialog|initial configuration dialog/.test(l)).map(l=>l.replace('Last reset cause: PowerOn','Last reset cause: SoftwareReload').replace(/^Switch Ready$|^Router Ready$/,''));
  const ts=()=>`*${new Date().toISOString().slice(11,23)}`;const fl=flavorOf(d);const head=fl==='nxos'||fl==='eos'?[`Broadcast message from root@${hostLabel(d)}`,`        (/dev/ttyS0) at ${new Date().toUTCString().slice(17,22)} ...`,'','The system is going down for reboot NOW!','']:['%SYS-5-RELOAD: Reload requested by console. Reload Reason: Reload Command.','',`Chassis ${o.svl?.switchNumber??1} reloading, reason - Reload command`,''];
  const at=L.findIndex(l=>/^Waiting for 120 seconds/.test(l));
  const svl=o.svl?[`Stackwise Virtual: domain ${o.svl.domain}, switch number ${o.svl.switchNumber}`,`Switch number is ${o.svl.switchNumber}`,o.svl.links.length?'Waiting for remote chassis to join':'No SVL links configured — booting as a standalone chassis','']:[];

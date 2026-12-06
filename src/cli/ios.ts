@@ -1,5 +1,5 @@
 /* Cisco IOS-XE / NX-OS / Arista EOS command line (Packet Tracer-style behaviour). */
-import {reloadLog} from './boot.ts';
+import {reloadLog,needsSetup} from './boot.ts';
 import {keepBaseline,saveStartup,eraseStartup,bootFromStartup,snapOf} from './startup.ts';
 import {fortiosConfig,panosConfig} from './firewall.ts';
 import {ftdRunning} from './ftd.ts';
@@ -540,7 +540,7 @@ function runIos0(b:Board,d:Device,session:CliSession,raw:string,rt?:NetRuntime):
  const done=(r:R):CliResult=>({board:r.board??b,session:{...(r.session??s),history:hist},output:r.output??'',...(r.trace?{trace:r.trace}:{}),...(r.events?{events:r.events}:{})});
  if((s.confirm as string)==='clearctr'){delete s.confirm;if(/^(n|no)$/i.test(trimmed))return done({output:'',session:s});PH.clearCounters(d);return done({session:s,output:`${syslogStamp(d)}%CLEAR-5-COUNTERS: Clear counter on all interfaces by console`});}
  if(s.confirm==='reloadsave'){delete s.confirm;if(/^(y|ye|yes)$/i.test(trimmed)){const r=save({b,d,s,f:flavorOf(d),raw:'',rt} as never);return done({board:r.board,session:{...s,confirm:'reload'},output:'Building configuration...\n[OK]\nProceed with reload? [confirm]'});}if(/^(n|no)$/i.test(trimmed))return done({board:b,session:{...s,confirm:'reload'},output:'Proceed with reload? [confirm]'});if(/^(c|cancel)$/i.test(trimmed))return done({board:b,session:s,output:''});return done({board:b,session:{...s,confirm:'reloadsave'},output:'% Please answer \'yes\' or \'no\'.\nSystem configuration has been modified. Save? [yes/no]: '});}
- if(s.confirm==='reload'){delete s.confirm;if(/^(n|no)$/i.test(trimmed)||(flavorOf(d)==='nxos'&&!/^(y|yes)$/i.test(trimmed)))return done({output:'',session:s});const r=doReload(b,d);return {board:r.board,session:{mode:'user',port:'',history:s.history},output:r.lines.join('\n'),stream:{lines:r.lines,ms:Math.round(4000/r.lines.length)}};}
+ if(s.confirm==='reload'){delete s.confirm;if(/^(n|no)$/i.test(trimmed)||(flavorOf(d)==='nxos'&&!/^(y|yes)$/i.test(trimmed)))return done({output:'',session:s});const r=doReload(b,d);const nd=at(r.board,d.id)!;return {board:r.board,session:{mode:'user',port:'',history:s.history,...(needsSetup(nd)?{setup:{step:0,vals:{}}}:{})} as CliSession,output:r.lines.join('\n'),stream:{lines:r.lines,ms:Math.round(4000/r.lines.length)}};}
  if(s.confirm==='rsa'){delete s.confirm;const bits=trimmed?Number(trimmed):512;if(!(bits>=360&&bits<=4096))return {board:b,session:s,output:'% Value out of range (360-4096)\nHow many bits in the modulus [512]: ',...{}};const r=genKeys(b,d,bits);return {board:r.board,session:{...s,history:s.history},output:r.output};}
  if(s.confirm==='password'){const n=extOf(d);delete s.confirm;const good=trimmed===(n.enableSecret??n.enablePassword);if(good)return {board:b,session:{mode:'exec',port:'',history:s.history},output:''};const tries=(s.tries??0)+1;if(tries>=3)return {board:b,session:{mode:'user',port:'',history:s.history},output:'% Bad secrets\n'};return {board:b,session:{...s,confirm:'password',tries},output:'Password: '};}
  if(!trimmed)return done({});
