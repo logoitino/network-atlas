@@ -41,8 +41,9 @@ with sync_playwright() as p:
  for c in ['conf t','int Fo1','transceiver sr','end','show lldp neighbors']:
   cli_in.fill(c)
   cli_in.press('Enter')
+ expect(drawer.get_by_role('log')).to_contain_text('Leaf-2',timeout=10000)  # v31: LLDP prints the peer's hostname (Leaf-2), not its display name
  log_txt=drawer.get_by_role('log').inner_text()
- assert 'changed state to up' in log_txt and 'Leaf-2 · QFX' in log_txt,log_txt[-800:]  # optic swap brings the link up; LLDP sees the peer
+ assert 'changed state to up' in log_txt and 'Leaf-2' in log_txt,log_txt[-800:]  # optic swap brings the link up; LLDP sees the peer
  assert L.dev('Leaf-1 · Nexus')['optics']['Fo1']=='SR'
  page.screenshot(path=str(ROOT/'pilot-live-manage.png'))
  click('Close live console')
