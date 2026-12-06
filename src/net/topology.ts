@@ -151,6 +151,19 @@ export const rateFor=(rssi:number,band:'2.4'|'5')=>band==='5'?(rssi>=-55?1200:rs
 export type RfPick={ap?:Device;rssi:number;band:'2.4'|'5';rate:number;reason:string;sticky?:boolean};
 /** Best AP for a sited client by RSSI: 5 GHz when band steering applies and the signal is ≥ −70 dBm; a client stays on its
     current AP until it drops below −75 dBm (−70 with 802.11k/v assistance); 5 GHz is unavailable on an AP in a DFS CAC. */
+/** Port-channel load-balance policy: configured (`port-channel load-balance …`, Linux xmit_hash_policy) or the platform default. */
+export type LagHash='src-mac'|'dst-mac'|'src-dst-mac'|'src-ip'|'dst-ip'|'src-dst-ip'|'src-dst-ip-l4port'|'src-dst-mixed-ip-port'|'layer2'|'layer2+3'|'layer3+4';
+export function lagHashOf(d:Device):LagHash{const cfg=(d.net as {lagHash?:LagHash}|undefined)?.lagHash;if(cfg)return cfg;
+ if(isHostDev(d))return ((d.net?.hostExtra?.bond as {xmitHashPolicy?:LagHash}|undefined)?.xmitHashPolicy)??'layer2';
+ const f=flavorOf(d) as string;return f==='ios'?'src-dst-mixed-ip-port':f==='nxos'||f==='eos'||f==='junos'||f==='cumulus'||f==='fboss'||f==='sonic'?'src-dst-ip-l4port':'src-dst-ip';}
+/** The bundle member a frame leaves on: hash of the policy's fields (MACs of this L2 segment, IPs, L4 ports) over the sender's
+    local members — one flow always rides one member, so it can never exceed that member's speed. */
+export function lagMember(l:Link,fromDev:Device,k:{srcMac:string;dstMac:string;srcIp:string;dstIp:string;proto:string;sport:number;dport:number}):number{
+ const ms=l.members??[];const local=ms.map((m,i)=>({m,i})).filter(({m})=>(m.aDev??l.a.dev).id===fromDev.id||(m.bDev??l.b.dev).id===fromDev.id);if(!local.length)return 0;
+ const h=lagHashOf(fromDev);const L4=h==='src-dst-ip-l4port'||h==='src-dst-mixed-ip-port'||h==='layer3+4';const L3=L4||/ip/.test(h)||h==='layer2+3';const L2=/mac/.test(h)||h==='layer2'||h==='layer2+3';
+ const parts:string[]=[];if(L2)parts.push(h==='dst-mac'?'':k.srcMac,h==='src-mac'?'':k.dstMac);if(L3)parts.push(h==='dst-ip'?'':k.srcIp,h==='src-ip'?'':k.dstIp);if(L4&&k.proto!=='icmp')parts.push(k.proto,String(k.sport),String(k.dport));
+ let x=0x811c9dc5;for(const ch of parts.join('|')){x^=ch.charCodeAt(0);x=Math.imul(x,16777619)>>>0;}x^=x>>>16;x=Math.imul(x,0x45d9f3b)>>>0;x^=x>>>16; // FNV-1a + avalanche
+ return local[(x>>>0)%local.length].i;}
 export function rfPick(b:Board,cl:Device,aps:Device[]):RfPick{const w=cl.net!.wifi!;const site=b.sites?.find(x=>x.id===cl.site);const walls=site?wallsOf(site):[];
  const P={x:cl.x,y:cl.y,floor:apFloor(b,cl)};const sig=(a:Device,band:'2.4'|'5')=>Math.round(rssiAt({x:a.x,y:a.y,floor:apFloor(b,a)},P,band,walls));
  const cand=aps.map(a=>{const ss=a.net!.ssids!.find(x=>x.name===w.ssid)! as {bandSteering?:boolean;rrm?:boolean;btm?:boolean};const r=a.net?.radio as {ch5?:number;cacUntil?:number}|undefined;const five=!(r?.cacUntil);

@@ -13,7 +13,7 @@ import {aclCheck} from './features.ts';
 import {limitsOf} from './limits.ts';
 import {ipsHits,ipsCfgOf,ipsCapMbps} from './ips.ts';
 import {ipsecOf,wgOf,policyMatches,espOverhead,wgMatch,localIpOf,inPrefixList} from './vpn.ts';
-import {tunnelCfgMatch} from './topology.ts';
+import {tunnelCfgMatch,lagMember} from './topology.ts';
 
 export type Flow={/** DNS name the flow resolves / connects to (IPS threat feed) */domain?:string;/** connection attempts per minute (brute force) */attempts?:number;/** distinct destination ports probed (scan) */ports?:number;id:string;src:string;dst:string;proto:'icmp'|'tcp'|'udp';dport?:number;rateMbps:number;/** flooded traffic: subject to storm-control on the ingress port */cast?:'broadcast'|'multicast'|'unknown-unicast';label?:string;dscp?:number;app?:'web'|'video'|'voice'|'backup'|'storage'|'custom'};
 export type FlowHop={device:string;inPort?:string;outPort?:string;cable?:string;vlan?:number};
@@ -51,7 +51,7 @@ export function tunnelFor(c:Ctx,d:Device,src:string,dst:string,egName?:string):{
  if(t){const m=tunnelCfgMatch(c.b,d,t);const oh=espOverhead(t,!!m.natT);return {label:`IPsec ${t.name}`,peer:m.peerDev??d,peerIf:m.peerT?.kind==='vti'?m.peerT.name:undefined,outerSrc:m.localIp??'',outerDst:t.peer,port:m.natT?4500:500,mtu:t.mtu??1500-oh,...(m.reason?{reason:m.reason}:{})};}
  const w=eg?wgOf(d).find(x=>x.iface===eg.name):undefined;if(!w)return undefined;const pe=w.peers.find(x=>inPrefixList(dst,x.allowedIps));if(!pe)return {label:`WireGuard ${w.iface}`,peer:d,outerSrc:'',outerDst:'',port:w.listenPort,mtu:w.mtu??1420,reason:'no peer allows this destination'};
  const m=wgMatch(c.b,d,w,pe);return {label:`WireGuard ${w.iface}`,peer:m.peerDev??d,peerIf:m.peerIf?.iface,outerSrc:localIpOf(d)??'',outerDst:m.endpoint??(m.peerDev?localIpOf(m.peerDev)??'':''),port:m.port??w.listenPort,mtu:w.mtu??1420,...(m.reason?{reason:m.reason}:{})};}
-function trace(c:Ctx,f:Flow,resOf:(l:Link,fromDev:string)=>Res,memo:Map<string,never>):Traced{
+function trace(c:Ctx,f:Flow,resOf:(l:Link,fromDev:string,member?:number)=>Res,memo:Map<string,never>):Traced{
  const srcDev=at(c.b,f.src)??[...c.ifs.values()].flat().find(i=>i.ip===f.src)?.dev;
  const fail=(reason:string,path:FlowHop[]=[],res:Res[]=[],routed=0):Traced=>({ok:false,reason,path,res,routed,srcName:srcDev?.name??f.src,dstName:f.dst});
  if(!srcDev)return fail(`unknown source ${f.src}`);
@@ -91,7 +91,10 @@ function trace(c:Ctx,f:Flow,resOf:(l:Link,fromDev:string)=>Res,memo:Map<string,n
   if(typeof l2==='string')return {...fail(`${cur.name} → ${nh}: ${l2}`,path,res,routed),dstName};
   for(const h of l2.hops){const last=path[path.length-1];if(last.device===h.dev){last.outPort=h.out;last.cable=h.cable.startsWith('stack:')?undefined:h.cable;if(h.vlan!==undefined)last.vlan=h.vlan;}else path.push({device:h.dev,outPort:h.out,cable:h.cable.startsWith('stack:')?undefined:h.cable,vlan:h.vlan});
    path.push({device:h.next,inPort:h.inPort,vlan:undefined});
-   const pe=c.peer.get(h.dev+'|'+h.out);if(pe&&!pe.link.stack)res.push(resOf(pe.link,h.dev));}
+   const pe=c.peer.get(h.dev+'|'+h.out);if(pe&&!pe.link.stack){let mi:number|undefined;
+    if(pe.link.members&&pe.link.members.length>1){const fd=at(c.b,h.dev);if(fd){const sport=49152+(flowHash(f.id,f.src,'sport')%16000);mi=lagMember(pe.link,fd,{srcMac:eg.mac,dstMac:tgt.mac,srcIp,dstIp:dst,proto:f.proto,sport,dport:f.dport??(f.proto==='tcp'?443:f.proto==='udp'?5001:0)});
+     const m=pe.link.members[mi!];const last=path[path.length-2];if(last&&last.device===h.dev){const aSide=(m.aDev??pe.link.a.dev).id===h.dev;last.outPort=aSide?m.a:m.b;last.cable=m.cable;path[path.length-1]={...path[path.length-1],inPort:aSide?m.b:m.a};}}}
+    res.push(resOf(pe.link,h.dev,mi));}}
   // collapse consecutive duplicates (a device both receiving and sending)
   for(let i=path.length-1;i>0;i--)if(path[i].device===path[i-1].device){path[i-1]={...path[i-1],...path[i],inPort:path[i-1].inPort??path[i].inPort,outPort:path[i].outPort??path[i-1].outPort};path.splice(i,1);}
   cur=tgt.dev;inIf=tgt;
@@ -109,7 +112,8 @@ function simRaw(board:Board,flows0:Flow[]):TrafficResult{
   const st=(sw.dev.net?.ifaces?.[sw.port] as {storm?:{broadcast?:number;multicast?:number;unicast?:number;action?:string}}|undefined)?.storm,lvl=st?.[f.cast==='unknown-unicast'?'unicast':f.cast];if(lvl===undefined)return f;
   const capM=pe![1].link.speed*lvl/100;if(f.rateMbps<=capM)return f;if(st!.action==='shutdown'){stormFail.set(i,`storm-control shut ${sw.dev.name} ${sw.port}: ${f.cast} above ${lvl}% (err-disabled)`);return f;}return {...f,rateMbps:capM};});
  const meta=new Map<string,{lenM:number}>();
- const resOf=(l:Link,fromDev:string):Res=>{const dir=l.a.dev.id===fromDev?'ab':'ba',key=l.id+'|'+dir;let r=resMap.get(key);if(!r){r={key,link:l,dir,cap:Math.max(1,l.speed*(l.eff??1)),udp:0,tcp:0,flows:[]};resMap.set(key,r);}return r;};
+ const resOf=(l:Link,fromDev:string,mi?:number):Res=>{const m=mi!==undefined?l.members?.[mi]:undefined;const aSide=m?(m.aDev??l.a.dev).id===fromDev:l.a.dev.id===fromDev;const dir=aSide?'ab':'ba',key=l.id+'|'+dir+(m?'#m'+mi:'');
+  let r=resMap.get(key);if(!r){r={key,link:l,dir,cap:Math.max(1,m?(m.speed??l.speed/(l.members!.length))*(m.eff??1):l.speed*(l.eff??1)),udp:0,tcp:0,flows:[]};resMap.set(key,r);}return r;}; /* a bundle member is its own resource: one flow, one member */
  const traced=flows.map((f,i)=>{const t=trace(c,f,resOf,memo);return stormFail.has(i)?{...t,ok:false,reason:stormFail.get(i)!,res:[]}:t;});
  // IDS/IPS: signatures on every device with inspection the flow crosses; IPS blocks, IDS alerts; inline IPS capped at its datasheet throughput
  const security:SecurityEvent[]=[];
@@ -156,10 +160,15 @@ function simRaw(board:Board,flows0:Flow[]):TrafficResult{
   const loss=f.rateMbps<=0?0:f.proto==='tcp'?(tcpSat?0.5:0):Math.max(0,(1-delivered/f.rateMbps)*100);
   return {id:f.id,ok:true,path:t.path,hops:t.routed,latencyMs:r3(lat),jitterMs:r3(Math.sqrt(jit2)),lossPct:r3(loss),deliveredMbps:r3(delivered),...(bott&&util(bott)>=0.999?{bottleneck:{cable:bott.link.cables[0]??bott.link.id,capacityMbps:bott.cap}}:{})};});
  const links:Record<string,LinkLoad>={},ports:Record<string,PortLoad>={};
- for(const l of c.links){if(l.stack||l.wifi)continue;const ab=resMap.get(l.id+'|ab'),ba=resMap.get(l.id+'|ba');const cap=Math.max(1,l.speed*(l.eff??1));
+ const memRes=(l:Link,dir:'ab'|'ba'):Res|undefined=>{const base=resMap.get(l.id+'|'+dir);const ms=[...resMap.values()].filter(r=>r.key.startsWith(l.id+'|'+dir+'#m'));if(!ms.length)return base;
+  const all=base?[base,...ms]:ms;return {key:l.id+'|'+dir,link:l,dir,cap:Math.max(1,l.speed*(l.eff??1)),udp:all.reduce((t,r)=>t+r.udp,0),tcp:all.reduce((t,r)=>t+r.tcp,0),flows:all.flatMap(r=>r.flows)};};
+ for(const l of c.links){if(l.stack||l.wifi)continue;const ab=l.members?memRes(l,'ab'):resMap.get(l.id+'|ab'),ba=l.members?memRes(l,'ba'):resMap.get(l.id+'|ba');const cap=Math.max(1,l.speed*(l.eff??1));
   const carried=(r?:Res)=>r?Math.min(r.cap,r.udp+r.tcp):0,excess=(r?:Res)=>r?Math.max(0,r.udp+r.tcp-r.cap):0;
   const ll:LinkLoad={cable:l.cables[0]??l.id,aToBMbps:r3(carried(ab)),bToAMbps:r3(carried(ba)),capacityMbps:cap,util:r3(Math.max(ab?util(ab):0,ba?util(ba):0)),dropsPps:Math.round((excess(ab)+excess(ba))*1e6/8/1000)};
   for(const cid of l.cables)links[cid]={...ll,cable:cid};
+  // per member: each cable of a bundle carries only what was hashed onto it
+  if(l.members)l.members.forEach((m,i)=>{const mab=resMap.get(l.id+'|ab#m'+i),mba=resMap.get(l.id+'|ba#m'+i);if(!mab&&!mba&&!ab?.udp&&!ab?.tcp)return;const mc=Math.max(1,(m.speed??l.speed/l.members!.length)*(m.eff??1));
+   const share=(x?:Res,base?:Res)=>x?carried(x):0;void share;links[m.cable]={cable:m.cable,aToBMbps:r3(carried(mab)),bToAMbps:r3(carried(mba)),capacityMbps:mc,util:r3(Math.max(mab?util(mab):0,mba?util(mba):0)),dropsPps:Math.round((excess(mab)+excess(mba))*1e6/8/1000)};});
   const pa=l.a.dev.id+':'+l.a.port,pb=l.b.dev.id+':'+l.b.port;
   ports[pa]={outBps:Math.round(carried(ab)*1e6),inBps:Math.round(carried(ba)*1e6),dropsPps:Math.round(excess(ab)*1e6/8/1000),util:r3(Math.max(carried(ab),carried(ba))/cap)};
   ports[pb]={outBps:Math.round(carried(ba)*1e6),inBps:Math.round(carried(ab)*1e6),dropsPps:Math.round(excess(ba)*1e6/8/1000),util:r3(Math.max(carried(ab),carried(ba))/cap)};}

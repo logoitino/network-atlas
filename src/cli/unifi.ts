@@ -13,7 +13,7 @@ import {applianceModels} from '../references.ts';
 export type UZone='internal'|'hotspot'|'dmz'|'external'|'vpn'|'gateway';
 export type UNetwork={id:string;name:string;vlan:number;subnet:string;purpose:'corporate'|'guest'|'iot';zone?:UZone;
  dhcp:{enabled:boolean;start?:string;end?:string;dns?:string[];leaseH?:number;domain?:string;options?:{code:number;value:string}[]};isolate?:boolean;igmpSnooping?:boolean};
-export type UWifi={id:string;name:string;network:string;security:'open'|'wpa2'|'wpa3'|'wpa2-wpa3';psk?:string;bands:('2.4'|'5'|'6')[];hidden?:boolean;enabled:boolean;clientIsolation?:boolean;bandSteering?:boolean};
+export type UWifi={id:string;name:string;network:string;security:'open'|'wpa2'|'wpa3'|'wpa2-wpa3';psk?:string;bands:('2.4'|'5'|'6')[];hidden?:boolean;enabled:boolean;fastRoaming?:boolean;rrm?:boolean;bssTransition?:boolean;clientIsolation?:boolean;bandSteering?:boolean};
 export type UPoe='auto'|'off'|'pasv24'|'passthrough';
 export type UPortProfile={id:string;name:string;native:string|'none';tagged:'all'|'none'|string[];poe?:UPoe;isolation?:boolean;stormControl?:boolean};
 export type UPort={profile?:string;poe?:UPoe;name?:string;disabled?:boolean};
@@ -23,7 +23,7 @@ export type UWan={port:string;mode:'dhcp'|'static'|'pppoe';ip?:string;mask?:stri
 export type USite={version:1;name:string;networks:UNetwork[];wifi:UWifi[];profiles:UPortProfile[];ports:Record<string,Record<string,UPort>>;
  rules:URule[];forwards:UForward[];wan:{wan1:UWan;wan2?:UWan;mode:'failover'|'load-balance'};lanPort?:string;
  vpn:{wireguard?:{enabled:boolean;port:number;subnet:string;peers:{name:string;ip:string;publicKey?:string;endpoint?:string}[]};siteToSite:{name:string;peer:string;psk?:string;remoteSubnets:string[];enabled:boolean}[];teleport:boolean};ha?:{peer:string;port:string};
- ids:'off'|'notify'|'block';dns?:string[];adopted?:string[]};
+ ids:'off'|'notify'|'block';natLoopback?:boolean;radios?:Record<string,{ch24?:number;ch5?:number;txDbm?:number}>;dns?:string[];adopted?:string[]};
 
 const IS_GW=/^(udm|ucg|udr|uxg|usg|ux\d|express|ucg-)/i;
 const IS_SW=/^(usw|us-|uswed|usw-)/i;
@@ -115,7 +115,7 @@ export function compileUnifi(b:Board,gwId:string,site?:USite):{board:Board;probl
  n.services={...(n.services??{}),dns:{enabled:true,records:n.services?.dns?.records??[]},ssh:{enabled:true,version:2}};
  // NAT: masquerade every internal network out of whichever WAN carries the flow
  n.acls['UNIFI-NAT']={type:'standard',rules:s.networks.map((x,i)=>{const c=parseCidr(x.subnet)!;return {seq:(i+1)*10,action:'permit' as const,src:netOf(c.ip,c.mask),srcWild:maskToWild(c.mask)};})};
- n.nat={overload:{acl:'UNIFI-NAT',iface:'(egress)'}};
+ n.nat={overload:{acl:'UNIFI-NAT',iface:'(egress)'},hairpin:s.natLoopback!==false}; // UniFi enables NAT loopback (hairpin) by default
  ifc(lan).nat='inside';for(const sb of Object.values(ifc(lan).sub??{}))(sb as {nat?:string}).nat='inside';
  n.nat.forwards=s.forwards.filter(x=>x.enabled).map(f=>({name:f.name,proto:f.proto,outsidePort:f.port,inside:f.dst,...(f.dstPort?{insidePort:f.dstPort}:{}),...(f.wan==='wan2'&&w2?{outside:w2.ip}:f.wan==='wan1'&&w1?{outside:w1.ip}:{})}));
 
@@ -161,8 +161,8 @@ export function compileUnifi(b:Board,gwId:string,site?:USite):{board:Board;probl
     if(u?.name)ifs[p]={...(ifs[p]??{}),description:u.name};}
    const mg=mgmtIp(s,def,b,d.id);
    return {...d,portProfiles:pp,disabled:dis,net:{...(d.net??{}),ifaces:ifs as never,vlans:Object.fromEntries(s.networks.map(x=>[String(x.vlan),x.name])),svis:{'1':{ip:mg.ip,mask:mg.mask}},defaultGateway:mg.gw,inform:`http://${mg.gw}:8080/inform`,unifiSite:gwId} as NetConfig};}
-  if(role==='ap'){const bands=apBands(d);const ssids=s.wifi.filter(w=>w.enabled&&w.bands.some(x=>bands.includes(x))).map(w=>({name:w.name,vlan:netById(s,w.network)!.vlan,security:(w.security==='wpa2-wpa3'?'wpa2':w.security==='wpa3'?'wpa3':w.security==='open'?'open':'wpa2') as 'open'|'wpa2'|'wpa3',...(w.psk?{psk:w.psk}:{}),bands:w.bands.filter(x=>bands.includes(x))}));
-   const mg=mgmtIp(s,def,b,d.id);return {...d,net:{...(d.net??{}),ssids,host:{mode:'static',ip:mg.ip,mask:mg.mask,gateway:mg.gw,dns:mg.gw},inform:`http://${mg.gw}:8080/inform`,unifiSite:gwId} as NetConfig};}
+  if(role==='ap'){const bands=apBands(d);const ssids=s.wifi.filter(w=>w.enabled&&w.bands.some(x=>bands.includes(x))).map(w=>({name:w.name,vlan:netById(s,w.network)!.vlan,security:(w.security==='wpa2-wpa3'?'wpa2':w.security==='wpa3'?'wpa3':w.security==='open'?'open':'wpa2') as 'open'|'wpa2'|'wpa3',...(w.psk?{psk:w.psk}:{}),bands:w.bands.filter(x=>bands.includes(x)),...(w.fastRoaming?{ft:true}:{}),...(w.rrm?{rrm:true}:{}),...(w.bssTransition?{btm:true}:{}),bandSteering:w.bandSteering!==false}));
+   const mg=mgmtIp(s,def,b,d.id);const rad=s.radios?.[d.id];return {...d,net:{...(d.net??{}),ssids,...(rad?{radio:{...((d.net as {radio?:object}|undefined)?.radio??{}),...rad}}:{}),host:{mode:'static',ip:mg.ip,mask:mg.mask,gateway:mg.gw,dns:mg.gw},inform:`http://${mg.gw}:8080/inform`,unifiSite:gwId} as NetConfig};}
   return d;});
  return {board:{...b,devices},problems:[],notes};
 }
