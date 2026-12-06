@@ -21,13 +21,21 @@ def run(page):
  page.on('request',lambda r:requests.append(r.url))
  page.goto(URL)
  def button(name): return page.get_by_role('button',name=name,exact=True)
- def click(name): button(name).last.click()
+ def click(name):
+  # v31: the tools panel starts closed and closes again on reload; hiding an already-hidden panel is a no-op
+  if name=='Hide tools' and not button(name).count() and button('Show tools').count():return
+  # v31: map actions (Fit map, Tidy layout, Assistant…) fold into the rail's 'More map tools'; open it when needed
+  if not button(name).count() and button('More map tools').count() and button('More map tools').get_attribute('aria-expanded')=='false':button('More map tools').click()
+  button(name).last.click()
  def step(name): page.get_by_role('navigation',name='Build steps').get_by_role('button',name=name).click()
  def select(label,value): page.get_by_label(label,exact=True).select_option(value)
  def snap(): return page.evaluate('JSON.parse(localStorage.getItem("network-atlas-builder-v1"))')
  def port(dev,slot):return page.locator(f'[data-port="{dev}:{slot}"]')
  def summary(name):page.locator('summary').filter(has_text=name).first.click()
  status=page.locator('.builder [role=status]')
+ # v31: the map opens canvas-first (tools panel closed); these flows drive the workflow panel, so open it like a learner would
+ expect(page.get_by_role('complementary',name='Build workflow')).to_have_count(0)
+ if button('Show tools').count():click('Show tools')
  expect(page.locator('main.builder')).to_be_visible()
  return button,click,step,select,snap,port,summary,status,errors,requests
 
@@ -608,6 +616,7 @@ def colors_and_3d_exercise(page):
  click('Hide tools')
  # every device has a role badge; cables follow the colour mode and a legend explains them
  assert page.locator('.schematic-device .role-badge').count()==4
+ page.get_by_role('button',name='Show cable colour legend').click()  # v31: the legend is a pill until opened
  leg=page.get_by_role('group',name='Cable colour legend');expect(leg).to_contain_text('OM4 multimode (aqua')
  col=page.locator('g.direct-link path.cable-route').first.evaluate('e=>getComputedStyle(e).stroke')
  page.get_by_label('Colour cables by').select_option('status');expect(leg).to_contain_text('Link up')
@@ -651,7 +660,9 @@ def anatomy_osi_export(page):
  an.get_by_role('button',name='Enlarge').click();page.locator('.an-stage.big .an-hot').first.click();expect(page.locator('.an-big-detail')).to_be_visible()
  page.screenshot(path=str(ART/'atlas-v24-anatomy.png'));page.get_by_role('button',name='Close large view').click()
  # OSI lens for PC1 -> PC2 over ICMP shows all seven layers
- page.keyboard.press('Escape');page.get_by_role('button',name='OSI layers').first.click()
+ page.keyboard.press('Escape')
+ if page.get_by_role('button',name='More map tools').get_attribute('aria-expanded')=='false':page.get_by_role('button',name='More map tools').click()  # v31 folded rail
+ page.get_by_role('button',name='OSI layers').first.click()
  osi=page.get_by_role('dialog',name='OSI layers');expect(osi.locator('.osi-row')).to_have_count(7)
  page.screenshot(path=str(ART/'atlas-v24-osi.png'));osi.get_by_role('button',name='Close OSI layers').click()
  # design export: project name flows into BOM/export tabs

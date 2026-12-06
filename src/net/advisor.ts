@@ -2,6 +2,7 @@
    natural build order (physical → identity → L2 → L3 → services → verify → save → improve). Reuses the
    Network Doctor for overlapping checks. Pure and deterministic. */
 import type {Board,Device,Endpoint,CableType} from '../board.ts';
+import {mgmtOf} from './mgmt.ts';
 import {cliAccess} from '../cli/appliance.ts';
 import {flavorOf} from '../cli/common.ts';
 import {ports as boardPorts} from '../board.ts';
@@ -50,7 +51,7 @@ export function nextBestActions(board:Board,sel:{device?:string;port?:string;rt?
     own shell (`info`, `ip route`) or UI, and phrase show-command advice as the controller step. */
 function forManagement(b:Board,a:Advice):Advice|undefined{
  const acc=(id?:string)=>{const d=id?b.devices.find(x=>x.id===id):undefined;return d&&d.kind!=='workstation'&&d.kind!=='server'&&d.kind!=='phone'?cliAccess(d):'cli';};
- const ui=(d:Device)=>cliAccess(d)==='controller'?(flavorOf(d)==='meraki'?'the Meraki dashboard':flavorOf(d)==='nvos'?'the UFM / NVOS controller':'UniFi Network'):'its web UI';
+ const ui=(d:Device)=>{const t=mgmtOf(d)?.tool;return t==='UniFi Network'||!t?(flavorOf(d)==='unifi'||/^u\d|^uap|^u6/.test(String(d.modelKey??''))?'UniFi Network':t??'its web UI'):t;};
  const tgt=b.devices.find(x=>x.id===a.target.device);let out=a;
  if(tgt&&!['cli','shell'].includes(acc(tgt.id))){
   // UniFi / Meraki switches run RSTP with automatic edge ports: no PortFast / BPDU-guard knob to suggest
@@ -65,8 +66,8 @@ function forManagement(b:Board,a:Advice):Advice|undefined{
  const IOSL=/^\s*(configure terminal|interface |ip (address|route|dhcp|nat|routing|helper)|no shutdown|switchport|spanning-tree|router |hostname |enable secret|line vty|username |crypto |show )/;
  const iosFor=(c:{device:string;lines:string[]})=>!['cli','shell'].includes(acc(c.device))&&c.lines.some(l=>IOSL.test(l));
  if(a.cli?.some(iosFor)){const keep=a.cli.filter(c=>!iosFor(c));out={...out,cli:keep.length?keep:undefined};}
- if(a.verify&&!['cli','shell'].includes(acc(a.verify.device))&&/^(show|display) /.test(a.verify.command)){const d=b.devices.find(x=>x.id===a.verify!.device)!;const sh=cliAccess(d)==='controller'&&flavorOf(d)!=='meraki';
-  out=sh?{...out,verify:{device:d.id,command:d.kind==='router'||d.kind==='firewall'?'ip route':'info'}}:(({verify:_v,...r})=>r)(out);}
+ if(a.verify&&!['cli','shell'].includes(acc(a.verify.device))&&/^(show|display) /.test(a.verify.command)){const d=b.devices.find(x=>x.id===a.verify!.device)!;const fl=flavorOf(d) as string,sh=fl==='unifi'||(cliAccess(d)==='controller'&&/^u\d|^uap|^u6/.test(String(d.modelKey??'')));
+  out=sh?{...out,verify:{device:d.id,command:d.kind==='router'||d.kind==='firewall'?'ip route':'info'}}:fl==='nvos'?{...out,verify:{device:d.id,command:'nv show interface'}}:(({verify:_v,...r})=>r)(out);}
  if(tgt&&!['cli','shell'].includes(acc(tgt.id))&&(/^verify:show-|^verify:/.test(a.id)||/`(show|display|nv show) [^`]+`/.test(a.why)||/(show (ip|vlan|interfaces|running)|configure terminal)/i.test(a.title))){const where=ui(tgt);
   const what=tgt.kind==='switch'?'port profiles and VLANs':tgt.kind==='ap'?'Wi-Fi networks (SSIDs)':'networks and interfaces';
   out={...out,title:a.id.startsWith('verify:')?`Check ${tgt.name}'s ${what} in ${where}`:a.title.replace(/(show [a-z ]+|configure terminal)/gi,`${where}`),

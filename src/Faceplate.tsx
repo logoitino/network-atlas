@@ -1,9 +1,9 @@
 import {pullTabColour} from './optics';
-import {frontPortNumber} from './panels';
+import {frontPortNumber,jackRow} from './panels';
 import {cableConnectors,type ConnectorSpec} from './cableSpec';
 import {CABLE_STYLE,breakoutHead,isBreakout} from './cabling';
 import {activityHz,disabledPort,familyOfBrand,LED_HEX,linkColour} from './ledBehavior';
-import {deviceRole} from './roles';
+import {deviceRole,ROLE_STYLE} from './roles';
 import {memo} from 'react';
 import type {Board,Device} from './board';
 import {portMedium} from './board';
@@ -23,9 +23,18 @@ const CABLE_COL:Record<string,string>={'cat6-ethernet':'#2f6fd6','cat6a-ethernet
 const BAIL:Record<string,string>={SR:'#d8c9a3',SR4:'#d8c9a3',LR:'#3b6fd6',LR4:'#3b6fd6',CWDM4:'#2f9e6a',FR4:'#e6e6e6',DR4:'#8e5bc6',DR:'#8e5bc6'};
 export const portNo=(label:string)=>{const n=frontPortNumber(label);return Number.isFinite(n)?String(n):'';};
 
+/** Where the model label goes: the first free spot (bottom-left, top-left, bottom-right) that clears every jack, its
+    port number and LEDs; a smaller label at bottom-left when nothing is free. */
+function brandPlace(s:PanelSpec,x0:number,y0:number,server:boolean):{x:number;y:number;size?:number}{
+ const text=`${s.brand} ${s.model.split(' · ')[0]}`,cw=3.25,bw=text.length*cw,bh=5.6;
+ const hit=(x:number,yb:number,w:number)=>s.jacks.some(j=>x<j.x+j.w+1&&x+w>j.x-1&&yb-bh<j.y+j.h+6.2&&yb>j.y-7.2)||s.extras.some(e=>e.kind!=='vent'&&x<e.x+e.w&&x+w>e.x&&yb-bh<e.y+e.h&&yb>e.y);
+ const cands:[number,number][]=[[x0+(server?50:8),y0+s.h-4],[x0+14,y0+7.2],[x0+s.w-bw-34,y0+s.h-4],[x0+s.w-bw-14,y0+7.2]];
+ for(const [x,y] of cands)if(x>x0+4&&x+bw<x0+s.w-4&&!hit(x,y,bw))return {x,y};
+ return {x:x0+(server?50:8),y:y0+s.h-2.2,size:4};
+}
 /** One jack, drawn like the real part: shield/cage, contacts or LC bores, latch, LEDs, and what's plugged in. */
 function JackShape({j,stat,plug,lod,legendInk,spec}:{j:Jack;stat?:PortStat;plug?:Plug;lod:number;legendInk:string;spec:PanelSpec}){
- const st=stat?.state,top=j.y<0;
+ const row=jackRow(spec.jacks,j),st=stat?.state,top=row==='top'||(row==='single'&&j.y+j.h/2<=0);
  // Vendor LED tables: link colour by speed (UniFi), disabled = yellow on Arista; activity blinks at a rate set by the port counters.
  const fam=familyOfBrand(spec.brand),hz=st==='up'?activityHz(stat?.counters?.util??0):0;
  const link=st==='up'?LED_HEX[linkColour(fam,stat?.speed??1000).colour]:st==='down'?'#f2a33a':st==='disabled'?LED_HEX[disabledPort(fam).colour]:'#141a1e';
@@ -42,7 +51,13 @@ function JackShape({j,stat,plug,lod,legendInk,spec}:{j:Jack;stat?:PortStat;plug?
    <rect x={j.x} y={j.y} width={j.w} height={j.h} rx=".7" fill="#07090b" stroke="#5f6870" strokeWidth=".35"/>
    <rect x={j.x+j.w*.3} y={latchY} width={j.w*.4} height="1.6" fill="#1f262c"/>
    {lod>=2&&!plug&&Array.from({length:8},(_,k)=><rect key={k} x={j.x+.9+k*(j.w-1.8)/8} y={top?j.y+j.h-2:j.y+.6} width={(j.w-1.8)/8*.55} height="1.4" fill="#c9a34a"/>)}
-   {plug&&<g><rect x={j.x+.5} y={j.y+.5} width={j.w-1} height={j.h-1} rx=".5" fill="#e8eef2" opacity=".92"/><rect x={j.x+.9} y={top?j.y+j.h-2.4:j.y+.9} width={j.w-1.8} height="1.5" fill="#c9a34a"/><rect x={j.x+j.w*.3} y={latchY} width={j.w*.4} height="1.8" fill="#cfd8de"/><rect x={j.x-.4} y={top?j.y-1:j.y+j.h-.6} width={j.w+.8} height="1.6" rx=".6" fill={plug.color}/></g>}
+   {plug&&/* Seated RJ-45 seen head-on: the moulded boot fills the aperture, the snagless latch cover shows on the latch side
+      (up on the top row, down on the bottom row of a stacked pair) and the round jacket leaves the boot centre. */
+    <g className="plug-rj45"><rect x={j.x+.35} y={j.y+.35} width={j.w-.7} height={j.h-.7} rx={Math.min(1.2,j.w*.14)} fill={plug.color} stroke="#0b0e10" strokeWidth=".3"/>
+     <rect x={j.x+.8} y={top?j.y+.7:j.y+j.h-.7-j.h*.2} width={j.w-1.6} height={j.h*.2} rx=".4" fill="#eef3f6" opacity=".55"/>
+     <rect x={j.x+j.w*.28} y={top?j.y-.6:j.y+j.h-.5} width={j.w*.44} height="1.1" rx=".4" fill={plug.color} stroke="#0b0e10" strokeWidth=".2"/>
+     <circle cx={j.x+j.w/2} cy={j.y+j.h*(top?.6:.4)} r={Math.min(j.w,j.h)*.27} fill={plug.color} stroke="#0b0e10" strokeWidth=".3"/>
+     {lod>=2&&<circle cx={j.x+j.w/2-Math.min(j.w,j.h)*.09} cy={j.y+j.h*(top?.6:.4)-Math.min(j.w,j.h)*.09} r={Math.min(j.w,j.h)*.08} fill="#ffffff" opacity=".35"/>}</g>}
    <rect x={j.x+.4} y={ledY} width="1.7" height="1.1" rx=".3" fill={link}/>
    <rect x={j.x+j.w-2.1} y={ledY} width="1.7" height="1.1" rx=".3" fill={poe?'#f2c14a':act} className={!poe?blinkCls:''} style={!poe?blinkSt:undefined}/>
    {numEl}{tagEl}
@@ -111,11 +126,12 @@ function plugFor(board:Board,device:Device,slot?:string):Plug|undefined{
 export const Faceplate=memo(FaceplateImpl);
 function FaceplateImpl({board,device,selected,lod=1,side}:{board:Board;device:Device;selected?:boolean;lod?:number;side?:'front'|'rear'}){
  const s=side?panelSpec(device,{side}):panelSpec(device),x0=-s.w/2,y0=-s.h/2,on=deviceOnline(device);
- const legendInk=s.ink===('#1f2a2f')?'#3a464c':'#aab4ba';
+ const legendInk=s.ink===('#1f2a2f')?'#3a464c':'#aab4ba',role=ROLE_STYLE[deviceRole(device,board)];
+ const roleDot=<circle className="fp-role" cx={x0+4} cy={y0+4} r="2.2" fill={role.color} stroke="#ffffff" strokeWidth=".5"><title>{role.label}</title></circle>;
  const jacks=s.jacks.map(j=><JackShape key={j.label} j={j} spec={s} lod={lod} legendInk={legendInk} stat={j.slot?portStat(board,device,j.slot):undefined} plug={plugFor(board,device,j.slot)}/>);
  let li=0;
  const sel=(pad=6)=>selected&&<rect x={x0-pad} y={y0-pad} width={s.w+pad*2} height={s.h+pad*2} rx="8" className="fp-selected"/>;
- if(s.shape==='laptop')return <g className="faceplate">
+ if(s.shape==='laptop')return <g className="faceplate">{roleDot}
   <path d={`M${x0+12} ${y0+2} h${s.w-24} a4 4 0 0 1 4 4 v72 h-${s.w-16} v-72 a4 4 0 0 1 4-4z`} fill="#b9c0c5" stroke="#7f888f" strokeWidth="1"/>
   <rect x={x0+18} y={y0+8} width={s.w-36} height="66" rx="2" fill={on?'#1d4f5c':'#141a1e'}/>
   <path d={`M${x0} ${y0+80} h${s.w} l-8 12 h-${s.w-16}z`} fill={s.body} stroke="#8a939a" strokeWidth="1"/>
@@ -126,7 +142,7 @@ function FaceplateImpl({board,device,selected,lod=1,side}:{board:Board;device:De
   <text x={x0+s.w/2} y={y0+44} textAnchor="middle" className="fp-screen">{on?s.model:'Off'}</text>
   {selected&&<rect x={x0-5} y={y0-5} width={s.w+28} height={s.h+10} rx="6" className="fp-selected"/>}
  </g>;
- if(s.shape==='tower')return <g className="faceplate">
+ if(s.shape==='tower')return <g className="faceplate">{roleDot}
   <rect x={x0} y={y0} width={s.w} height={s.h} rx="5" fill={s.body} stroke={s.bezel} strokeWidth="1.2"/>
   {Array.from({length:8},(_,k)=><rect key={k} x={x0+10} y={y0+12+k*4} width={s.w-20} height="1.6" fill="#000" opacity=".3"/>)}
   {s.extras.map((e,i)=><g key={i}><rect x={e.x} y={e.y} width={e.w} height={e.h} rx="2" fill={e.fill} stroke="#555c63" strokeWidth=".6"/>{e.kind==='module'&&Array.from({length:4},(_,k)=><rect key={k} x={e.x+6} y={e.y+8+k*15} width={e.w-12} height="9" rx="1" fill="#33393e"/>)}<text x={e.x+e.w/2} y={e.y+e.h-4} textAnchor="middle" className="fp-module">{e.text}</text></g>)}
@@ -134,7 +150,7 @@ function FaceplateImpl({board,device,selected,lod=1,side}:{board:Board;device:De
   <text x={0} y={y0+s.h-6} textAnchor="middle" className="fp-brand" style={{fill:s.ink}}>{s.brand} {s.model.split(' · ')[0]}</text>
   {sel()}
  </g>;
- if(s.shape==='ap'||s.shape==='disk')return <g className="faceplate">
+ if(s.shape==='ap'||s.shape==='disk')return <g className="faceplate">{roleDot}
   {s.shape==='ap'?<rect x={x0+6} y={y0+6} width={s.w-12} height={s.h-24} rx="26" fill={s.body} stroke={s.bezel} strokeWidth="1.4"/>:<circle cx="0" cy={-6} r={s.w/2-8} fill={s.body} stroke={s.bezel} strokeWidth="1.4"/>}
   <circle cx="0" cy={-6} r={s.w/2-30} fill="none" stroke="#e1e6e9" strokeWidth="1.2"/>
   <circle cx="0" cy={-6} r="5" fill={on?'#2aa36b':'#9aa3a8'}/>
@@ -143,7 +159,7 @@ function FaceplateImpl({board,device,selected,lod=1,side}:{board:Board;device:De
   {jacks}
   {sel(4)}
  </g>;
- if(s.shape==='phone')return <g className="faceplate">
+ if(s.shape==='phone')return <g className="faceplate">{roleDot}
   <path d={`M${x0+6} ${y0+8} h${s.w-46} l10 ${s.h-16} h-${s.w-36}z`} fill={s.body} stroke={s.bezel} strokeWidth="1.2"/>
   <rect x={x0+14} y={y0+14} width="70" height="40" rx="3" fill={on?'#2a5568':'#14191c'}/>
   <rect x={x0+12} y={y0+58} width="22" height="52" rx="10" fill="#1d2023" stroke="#454b50" strokeWidth=".8"/>
@@ -162,6 +178,8 @@ function FaceplateImpl({board,device,selected,lod=1,side}:{board:Board;device:De
    {jacks}{sel(4)}</g>;}
  return <g className="faceplate">
   <rect x={x0-6} y={y0} width="6" height={s.h} fill="#7d868c"/><rect x={x0+s.w} y={y0} width="6" height={s.h} fill="#7d868c"/>
+  {/* role accent: a slim role-colour edge on the left rack ear (the chassis keeps its real colour) */}
+  <rect className="fp-role" x={x0-6} y={y0} width="1.6" height={s.h} fill={role.color}><title>{role.label}</title></rect>
   {Array.from({length:Math.max(2,s.h/U_H*2)},(_,i)=><g key={i}><circle cx={x0-3} cy={y0+U_H/4+i*U_H/2} r="1.4" fill="#3b4247"/><circle cx={x0+s.w+3} cy={y0+U_H/4+i*U_H/2} r="1.4" fill="#3b4247"/></g>)}
   <rect x={x0} y={y0} width={s.w} height={s.h} rx="1.5" fill={s.body} stroke={s.bezel} strokeWidth="1"/>
   <rect x={x0+1.5} y={y0+1.5} width={s.w-3} height="2" fill="#ffffff" opacity=".07"/>
@@ -174,7 +192,7 @@ function FaceplateImpl({board,device,selected,lod=1,side}:{board:Board;device:De
      {e.text&&<text x={e.x+e.w/2} y={e.y+(e.kind==='psu'?e.h-4:e.h/2+2)} textAnchor="middle" className="fp-module">{e.text}</text>}</g>)}
   {s.h>s.w*4?/* tall 0U strips (PDUs, vertical managers): the model runs along the strip at a readable size even at rack fit */
    <text transform={`translate(${x0+s.w-3.5} ${y0+s.h-6}) rotate(-90)`} className="fp-brand" style={{fill:s.ink,fontSize:`${Math.max(5.6,s.w*.16)}px`}}>{s.brand} {s.model.split(" · ")[0]}</text>
-   :<text x={x0+(device.kind==='server'?50:8)} y={y0+s.h-4} className="fp-brand" style={{fill:s.ink}}>{s.brand} {s.model.split(" · ")[0]}</text>}
+   :(()=>{const p=brandPlace(s,x0,y0,device.kind==='server');return <text x={p.x} y={p.y} className="fp-brand" style={{fill:s.ink,...(p.size?{fontSize:`${p.size}px`}:{})}}>{s.brand} {s.model.split(" · ")[0]}</text>;})()}
   {lod>=2&&<text x={x0+s.w-3} y={y0+s.h-2.4} textAnchor="end" className="fp-serial" style={{fill:legendInk}}>S/N LAB-{(device.id.replace(/[^a-z0-9]/gi,'').slice(-6)||'000000').toUpperCase()}</text>}
   {lod>=1&&s.poe&&<text x={x0+s.w-3} y={y0+5.4} textAnchor="end" className="fp-legend" style={{fill:legendInk}}>PoE+ · 802.3at</text>}
   {jacks}

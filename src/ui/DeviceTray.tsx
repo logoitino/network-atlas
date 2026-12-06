@@ -1,5 +1,5 @@
 import {cableTooltip} from '../cableSpec';
-import {useMemo,useRef,useState,type HTMLAttributes,type ReactElement} from 'react';
+import {useEffect,useMemo,useRef,useState,type HTMLAttributes,type ReactElement} from 'react';
 import {make,type CableType,type Kind,type Device} from '../board';
 import {roleStyle} from '../roles';
 const itemRole=(it:LibraryItem)=>{const d={...make(it.kind,0),...(it.model.startsWith('reference:')?{reference:it.model.slice(10)}:{modelKey:it.model}),name:it.label} as Device;return roleStyle(d);};
@@ -71,9 +71,13 @@ export function ToolRail({mode,setMode,actions}:{mode:ToolMode;setMode:(m:ToolMo
   ['inspect','Inspect (tables)','I','M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-4-4'],['delete','Delete','D','M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13'],
   ['note','Place note','N','M5 4h14v12l-4 4H5zM15 20v-4h4'],['pdu','Add simple PDU (ping)','P','M3 6h18v12H3zM3 7l9 6 9-6'],
  ];
- return <nav className="tool-rail" aria-label="Tools">
+ const [more,setMore]=useState(()=>{try{return localStorage.getItem('atlas.rail.more')==='1';}catch{return false;}});
+ useEffect(()=>{try{localStorage.setItem('atlas.rail.more',more?'1':'0');}catch{/* private mode */}},[more]);
+ return <nav className={`tool-rail${more?' rail-open':''}`} aria-label="Tools">
   {tools.map(([m,label,k,d])=><button key={m} aria-pressed={mode===m} title={`${label} (${k})`} aria-label={label} onClick={()=>setMode(m)}>{I(d)}</button>)}
   <span className="rail-sep"/>
-  {actions.filter(a=>!a.hidden).map(a=><button key={a.id} title={`${a.label}${a.key?` (${a.key})`:''}`} aria-label={a.label} onClick={a.run}>{I(a.icon)}{a.badge?<span className="rail-badge">{a.badge>9?'9+':a.badge}</span>:null}</button>)}
+  {/* v31: map actions fold away so the rail stays a 6-tool cluster over the canvas; every action is also in the top menus and Ctrl+K */}
+  <button className={`rail-more${more?' open':''}`} aria-expanded={more} aria-label="More map tools" title="More map tools (zoom, fit, tidy, assistant…)" onClick={()=>setMore(m=>!m)}>{I(more?'M6 15l6-6 6 6':'M6 9l6 6 6-6')}</button>
+  {more&&actions.filter(a=>!a.hidden).map(a=><button key={a.id} title={`${a.label}${a.key?` (${a.key})`:''}`} aria-label={a.label} onClick={a.run}>{I(a.icon)}{a.badge?<span className="rail-badge">{a.badge>9?'9+':a.badge}</span>:null}</button>)}
  </nav>;
 }

@@ -6,6 +6,7 @@ import {domainOf,ownerNear,providerOwned,staticOnDownIf,tunnelCfgMatch,lookupRou
 import {ipsecOf,wgOf,wgMatch} from './vpn.ts';
 import {faultsOf,catalogEntry,clearFault,detectFor,symptomOf} from './faults.ts';
 import {deviceRole,ROLE_STYLE} from '../roles.ts';
+import {mgmtOf} from './mgmt.ts';
 import {cliAccess} from '../cli/appliance.ts';
 import {flavorOf} from '../cli/common.ts';
 import {at,ports,cableTypesForPair} from '../board.ts';
@@ -235,10 +236,15 @@ type Add=(f:Finding)=>void;
 /** Device hardening checks (IOS-style): VTY login/transport, enable secret, HTTP server, SNMP communities, password encryption, default hostname, SSH v1. */
 function hardening(board:Board,add:Add){
  board.devices.forEach((d,idx)=>{if(d.kind!=='switch'&&d.kind!=='router'&&d.kind!=='firewall')return;if(providerOwned(d,board))return; /* the provider configures its own gear */const n=d.net??({} as NetConfig);
-  // controller / web-UI managed gear (UniFi, Meraki, consumer routers): no IOS-style hardening — one admin-password step in its own UI
-  {const acc=cliAccess(d);if(acc!=='cli'){if(acc!=='none'&&!n.enableSecret){const where=acc==='controller'?(flavorOf(d)==='meraki'?'the Meraki dashboard':'the UniFi Network controller'):'its web UI';
-   add({id:`sec:admin-password:${d.id}`,severity:'tip',area:'security',title:`${d.name}: set a strong admin password in ${where}`,detail:`${d.name} is managed from ${where}, not a CLI: change the default admin credentials there (and keep remote management off the WAN).`,devices:[d.id],learn:'Controller- and web-managed devices are hardened from their management UI; there is no enable secret or VTY line to configure.',
-    fix:{label:`Set the admin password in ${where}`,apply:edit(d.id,x=>{netOf_(x).enableSecret='Ch@ngeMe-Lab1';})}});}return;}}
+  // every platform gets the credential step of its own management model; only IOS gets the IOS line/enable hardening below
+  {const f=flavorOf(d) as string,mg=mgmtOf(d);if(f!=='ios'){
+   const done=!!(n.enableSecret||(n.users??[]).length||(n as {adminPasswordSet?:boolean}).adminPasswordSet);
+   if(mg&&!done)add({id:`sec:admin-password:${d.id}`,severity:'tip',area:'security',title:`${d.name}: ${mg.cred.title}`,detail:mg.cred.detail,devices:[d.id],learn:`Credentials for this platform are set in ${mg.tool}.`,
+    fix:{label:mg.cred.label,apply:edit(d.id,x=>{netOf_(x).enableSecret='Ch@ngeMe-Lab1';}),...(mg.cred.lines?{cli:[{device:d.id,lines:mg.cred.lines}]}:{})}});
+   if(mg?.hostname&&/^(switch|router)$/i.test(d.name.trim())){const nn=`${d.kind==='router'?'R':'SW'}${idx+1}`;add({id:`design:hostname:${d.id}`,severity:'tip',area:'design',title:`${d.name} still has the default hostname`,detail:'Default names make logs, LLDP neighbours and SSH prompts ambiguous.',devices:[d.id],learn:'Give every device a unique, meaningful hostname.',fix:{label:`Rename to ${nn}`,apply:edit(d.id,x=>{x.name=nn;}),cli:[{device:d.id,lines:mg.hostname(nn)}]}});}
+   for(const cm of n.services?.snmp?.communities??[]){if(!['public','private'].includes(cm.name.toLowerCase()))continue;const lines=f==='nxos'||f==='eos'?['configure terminal',`no snmp-server community ${cm.name}`,'end']:f==='junos'?['configure',`delete snmp community ${cm.name}`,'commit']:undefined;
+    add({id:`sec:snmp-community:${d.id}:${cm.name}`,severity:cm.mode==='rw'?'warning':'tip',area:'security',title:`${d.name}: SNMP community "${cm.name}" (${cm.mode.toUpperCase()}) is a well-known default`,detail:'Well-known community strings are tried first by scanners; use SNMPv3 or a long random community.',devices:[d.id],learn:'Prefer SNMPv3 (authPriv).',fix:{label:`Remove SNMP community ${cm.name}`,apply:edit(d.id,x=>{const sn=netOf_(x).services!.snmp!;sn.communities=(sn.communities??[]).filter(y=>y.name!==cm.name);}),...(lines?{cli:[{device:d.id,lines}]}:{})}});}
+   return;}}
   const lv=n.lines?.vty,vtyT:string[]=n.vty?.transport??(lv?.transport?String(lv.transport).split(/\s+/):[]),login=n.vty?.login??(lv?(lv.login===false?'none':lv.login?'line':undefined):undefined);
   const sshPrep=['configure terminal',...(n.domain?[]:['ip domain-name lab.local']),...((n.rsaKeyBits??0)>=768?[]:['crypto key generate rsa modulus 2048']),...((n.users??[]).length?[]:['username admin privilege 15 secret <choose-a-secret>'])];
   const toSsh=edit(d.id,x=>{const m=netOf_(x);m.domain??='lab.local';if((m.rsaKeyBits??0)<768)m.rsaKeyBits=2048;if(!(m.users??[]).length)m.users=[{name:'admin',privilege:15,secret:'Ch@ngeMe-Lab1'}];m.vty={...(m.vty??{transport:['ssh'],login:'local'}),transport:['ssh'],login:'local'};if(m.lines?.vty)m.lines={...m.lines,vty:{...m.lines.vty,transport:'ssh',login:true}};});

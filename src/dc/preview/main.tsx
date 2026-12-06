@@ -7,6 +7,9 @@ import {addDcSite,adoptBoardRacks,allSlots,readDc,dcSite,withDc,ensureDc} from '
 import {DcFloor} from '../DcFloor.tsx';
 import {addAiRow} from '../liquid.ts';
 import {DcHall3D} from '../DcHall3D.tsx';
+import {FacilityPanel} from '../DcFacility.tsx';
+import {LAB_PRESETS} from '../../labs.ts';
+import '../dc.css';
 import {planNetwork} from '../../planner/index.ts';
 import {defaultRequest} from '../../planner/types.ts';
 const q=new URLSearchParams(location.search),mode=q.get('mode')??'floor';
@@ -32,7 +35,12 @@ function App(){
  const [st,setSt]=useState(seed),[msg,setMsg]=useState('');
  const on=(b:Board,m:string)=>{setSt(s=>({...s,board:b}));setMsg(m);};
  (window as unknown as {__dc:unknown}).__dc={readDc,dcSite,st};
+ if(mode==='devpanel')return <DevPanels/>;
  if(mode==='3d'||mode==='3draised')return <div style={{height:'100vh'}}><DcHall3D board={st.board} siteId={st.siteId} heatMap={q.has('heat')} fixedPixelRatio={q.get('pr')?+q.get('pr')!:undefined} onOpenRack={id=>setMsg(`open rack ${id}`)}/><div id="msg" style={{position:'fixed',bottom:0,right:0}}>{msg}</div></div>;
  return <div style={{height:'100vh',display:'flex',flexDirection:'column',width:q.get('w')?+q.get('w')!:undefined}}><div style={{flex:1,minHeight:0}}><DcFloor insetLeft={q.get('inset')?+q.get('inset')!:0} board={st.board} siteId={st.siteId} onChange={on} onOpenRack={id=>setMsg('open rack '+id)} onOpenDevice={id=>setMsg('open device '+id)} render3D={h=><DcHall3D board={st.board} siteId={st.siteId} hallId={h}/>}/></div><div id="msg" style={{font:'12px system-ui',padding:'4px 10px',background:'#fff',borderTop:'1px solid #e3e8ee'}}>{msg||'ready'}</div></div>;
 }
 createRoot(document.getElementById('root')!).render(<App/>);
+
+function DevPanels(){const [b,setB]=useState(()=>LAB_PRESETS.find(p=>p.id==='gb300-pod')!.make()),[msg,setMsg]=useState('');
+ const pick=['pdu-1u-c13c19','gb300-power-shelf','orv3-bbu-shelf'].map(k=>b.devices.find(d=>d.modelKey===k)!);
+ return <div style={{display:'grid',gridTemplateColumns:'repeat(3,1fr)',gap:16,padding:16,font:'13px system-ui',background:'#f6f8fa',minHeight:'100vh'}}>{pick.map(d=><div key={d.id} className="dcf-card" style={{background:'#fff',border:'1px solid #e3e8ee',borderRadius:12,padding:12}}><FacilityPanel board={b} device={b.devices.find(x=>x.id===d.id)!} onChange={(nb,m)=>{setB(nb);setMsg(m);}}/></div>)}<div id="msg" style={{gridColumn:'1/-1'}}>{msg}</div></div>;}

@@ -2,26 +2,30 @@
    alarms, per-rack drill-down (PDU phases, outlets, sensors, devices), power path, fault injection and the power plan. */
 import {useEffect,useMemo,useRef,useState} from 'react';
 import type {Board} from '../board.ts';
+import {facilityUnits,type FacilityUnit} from './units.ts';
+import {FacilityDevicePanel,FacilityList} from './DcFacility.tsx';
 import {dcimTelemetry,faultKey,powerPath,type Fault,type RackReading,type Telemetry} from './dcim.ts';
 import {powerPlan} from './powerPlan.ts';
 import {dcSite,labelOf,readDc} from './model.ts';
 
 export type Excursion={above27S:number;above32S:number;above35S:number;maxRateCph:number;lastC:number;lastT:number};
-export type Sim={exc:Map<string,Excursion>;t:number;playing:boolean;speed:number;faults:Fault[];tel:Telemetry;hist:Map<string,{kW:number[];inlet:number[]}>;facHist:{kW:number[];pue:number[];inlet:number[]};
+export type Sim={units:FacilityUnit[];unitHist:Map<string,number[]>;exc:Map<string,Excursion>;t:number;playing:boolean;speed:number;faults:Fault[];tel:Telemetry;hist:Map<string,{kW:number[];inlet:number[]}>;facHist:{kW:number[];pue:number[];inlet:number[]};
  setPlaying:(b:boolean)=>void;setSpeed:(n:number)=>void;setT:(n:number)=>void;addFault:(f:Fault)=>void;clearFaults:()=>void;msPerSample:number};
 export const SPEEDS=[1,10,60,300,900,3600];
 const HIST=120;
 /** Simulation hook: advances simulated time on animation frames; recomputes telemetry ≤ 10×/s (each sample ≈ 1–8 ms on 40 racks). */
 export function useDcimSim(board:Board,siteId:string,enabled:boolean):Sim{
  const [t,setT]=useState(14*3600),[playing,setPlaying]=useState(false),[speed,setSpeed]=useState(60),[faults,setFaults]=useState<Fault[]>([]),[,bump]=useState(0);
- const exc=useRef(new Map<string,Excursion>()),hist=useRef(new Map<string,{kW:number[];inlet:number[]}>()),facHist=useRef({kW:[] as number[],pue:[] as number[],inlet:[] as number[]}),ms=useRef(0),tRef=useRef(t);tRef.current=t;
+ const exc=useRef(new Map<string,Excursion>()),hist=useRef(new Map<string,{kW:number[];inlet:number[]}>()),facHist=useRef({kW:[] as number[],pue:[] as number[],inlet:[] as number[]}),ms=useRef(0),tRef=useRef(t),unitHist=useRef(new Map<string,number[]>());tRef.current=t;
  const tel=useMemo(()=>{const a=performance.now(),x=dcimTelemetry(board,siteId,{t,faults});ms.current=performance.now()-a;return x;},[board,siteId,t,faults]);
+ const units=useMemo(()=>enabled?facilityUnits(board,siteId,tel):[],[board,siteId,tel,enabled]);
  useEffect(()=>{if(!enabled)return;for(const r of tel.racks){const e=exc.current.get(r.slotId);if(!e)exc.current.set(r.slotId,{above27S:0,above32S:0,above35S:0,maxRateCph:0,lastC:r.inletC,lastT:tel.t});else{const dt=tel.t-e.lastT;if(dt>0&&dt<7200){if(r.inletC>27)e.above27S+=dt;if(r.inletC>32)e.above32S+=dt;if(r.inletC>35)e.above35S+=dt;const rate=Math.abs(r.inletC-e.lastC)/(dt/3600);if(dt>=30)e.maxRateCph=Math.max(e.maxRateCph,Math.round(rate*10)/10);}else if(dt<0){Object.assign(e,{above27S:0,above32S:0,above35S:0,maxRateCph:0});}e.lastC=r.inletC;e.lastT=tel.t;}}
   for(const r of tel.racks){const h=hist.current.get(r.slotId)??{kW:[],inlet:[]};h.kW.push(r.kW);h.inlet.push(r.inletC);if(h.kW.length>HIST){h.kW.shift();h.inlet.shift();}hist.current.set(r.slotId,h);}
-  const f=facHist.current;f.kW.push(tel.facility.itKW);f.pue.push(tel.facility.pue);f.inlet.push(Math.max(0,...tel.racks.map(r=>r.inletC)));for(const k of ['kW','pue','inlet'] as const)if(f[k].length>HIST)f[k].shift();},[tel,enabled]);
+  const f=facHist.current;f.kW.push(tel.facility.itKW);f.pue.push(tel.facility.pue);f.inlet.push(Math.max(0,...tel.racks.map(r=>r.inletC)));for(const k of ['kW','pue','inlet'] as const)if(f[k].length>HIST)f[k].shift();
+  for(const u of units)for(const r of u.readings)if(typeof r.n==='number'){const k=`${u.id}:${r.key}`,h=unitHist.current.get(k)??[];h.push(r.n);if(h.length>HIST)h.shift();unitHist.current.set(k,h);}},[tel,enabled]);
  useEffect(()=>{if(!enabled||!playing)return;let raf=0,last=performance.now(),acc=0;
   const step=(now:number)=>{const dt=(now-last)/1000;last=now;acc+=dt;if(acc>=.1){setT(x=>x+acc*speed);acc=0;}raf=requestAnimationFrame(step);};raf=requestAnimationFrame(step);return()=>cancelAnimationFrame(raf);},[enabled,playing,speed]);
- return {exc:exc.current,t,playing,speed,faults,tel,hist:hist.current,facHist:facHist.current,setPlaying,setSpeed,setT:(n:number)=>{setT(n);bump(x=>x+1);},addFault:f=>setFaults(x=>x.some(y=>faultKey(y)===faultKey(f))?x:[...x,{...f,at:tRef.current}]),clearFaults:()=>setFaults([]),msPerSample:ms.current};
+ return {units,unitHist:unitHist.current,exc:exc.current,t,playing,speed,faults,tel,hist:hist.current,facHist:facHist.current,setPlaying,setSpeed,setT:(n:number)=>{setT(n);bump(x=>x+1);},addFault:f=>setFaults(x=>x.some(y=>faultKey(y)===faultKey(f))?x:[...x,{...f,at:tRef.current}]),clearFaults:()=>setFaults([]),msPerSample:ms.current};
 }
 const clock=(t:number)=>{const d=Math.floor(t/86400),h=Math.floor(t/3600)%24,m=Math.floor(t/60)%60;return `Day ${d+1} · ${String(h).padStart(2,'0')}:${String(m).padStart(2,'0')}`;};
 export function ClockBar({sim}:{sim:Sim}){
@@ -40,17 +44,20 @@ export function Sparkline({data,w=90,h=22,color='#1f5fbf',max,min}:{data:number[
  return <svg width={w} height={h} className="dcm-spark"><polyline points={pts} fill="none" stroke={color} strokeWidth={1.4}/><circle cx={w} cy={h-2-(data.at(-1)!-lo)/(hi-lo)*(h-4)} r={2} fill={color}/></svg>;
 }
 const sevIcon={critical:'●',warn:'▲',info:'ℹ'};
-type MTab='overview'|'alarms'|'factors'|'rack'|'path'|'faults'|'plan';
-export function MonitorPanel({board,siteId,sim,selSlot,setSel,onOpenRack}:{board:Board;siteId:string;sim:Sim;selSlot?:string;setSel:(id:string)=>void;onOpenRack:(id:string)=>void}){
+type MTab='overview'|'facility'|'alarms'|'factors'|'rack'|'path'|'faults'|'plan';
+export function MonitorPanel({board,siteId,sim,selSlot,setSel,onOpenRack,onChange,unitSel,setUnitSel}:{board:Board;siteId:string;sim:Sim;selSlot?:string;setSel:(id:string)=>void;onOpenRack:(id:string)=>void;onChange?:(b:Board,msg:string)=>void;unitSel?:string;setUnitSel?:(id:string|undefined)=>void}){
  const [tab,setTab]=useState<MTab>('overview'),[dev,setDev]=useState<string|undefined>(),tel=sim.tel,f=tel.facility,mdl=readDc(dcSite(board,siteId)),L=(id:string)=>labelOf(mdl,id);
  const rack=tel.racks.find(r=>r.slotId===selSlot);
- useEffect(()=>{if(selSlot)setTab(t=>t==='overview'||t==='alarms'?'rack':t);},[selSlot]);
+ useEffect(()=>{if(selSlot)setTab(t=>t==='overview'||t==='alarms'||t==='facility'?'rack':t);},[selSlot]);
+ useEffect(()=>{if(unitSel)setTab('facility');},[unitSel]);
+ const unit=sim.units.find(u=>u.id===unitSel);
  const plan=useMemo(()=>tab==='plan'?powerPlan(board,siteId):undefined,[tab,board,siteId]);
  const crit=tel.alarms.filter(a=>a.severity==='critical').length,warn=tel.alarms.filter(a=>a.severity==='warn').length;
  const K=({l,v,s,tone,spark,color}:{l:string;v:string;s?:string;tone?:string;spark?:number[];color?:string})=><div className={`dc-kpi ${tone??''}`}><span>{l}</span><b>{v}</b>{s&&<small>{s}</small>}{spark&&<Sparkline data={spark} w={140} h={20} color={color}/>}</div>;
  return <aside className="dc-side dcm">
-  <div className="dc-tabs dcm-tabs">{([['overview','Live'],['alarms','Alarms'],['factors','Factors'],['rack','Rack'],['path','Power path'],['faults','Faults'],['plan','Plan']] as [MTab,string][]).map(([k,l])=><button key={k} className={tab===k?'on':''} onClick={()=>setTab(k)}>{l}{k==='alarms'&&crit>0&&<em className="bad">{crit}</em>}{k==='alarms'&&warn>0&&<em className="warn">{warn}</em>}</button>)}</div>
+  <div className="dc-tabs dcm-tabs">{([['overview','Live'],['facility','Facility'],['alarms','Alarms'],['factors','Factors'],['rack','Rack'],['path','Power path'],['faults','Faults'],['plan','Plan']] as [MTab,string][]).map(([k,l])=><button key={k} className={tab===k?'on':''} onClick={()=>setTab(k)}>{l}{k==='alarms'&&crit>0&&<em className="bad">{crit}</em>}{k==='alarms'&&warn>0&&<em className="warn">{warn}</em>}</button>)}</div>
   <div className="dc-dash">
+  {tab==='facility'&&(unit&&onChange?<FacilityDevicePanel unit={unit} board={board} siteId={siteId} onChange={onChange} hist={sim.unitHist} onBack={()=>setUnitSel?.(undefined)}/>:<><p className="dc-note">Every non-network unit: adjust setpoints, watch live readouts and what each one feeds. Click a unit here or on the floor.</p><FacilityList units={sim.units} onPick={id=>setUnitSel?.(id)}/></>)}
   {tab==='overview'&&<>
    <div className="dc-kpis">
     <K l="IT load" v={`${f.itKW} kW`} s={`facility ${f.facilityKW} kW`} spark={sim.facHist.kW}/>

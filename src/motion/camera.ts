@@ -1,0 +1,136 @@
+/* Unified 3D camera controller for every Network Atlas scene (ChassisViewer, RackScene, NetworkScene, DcHall3D).
+
+   Input model (same in every view):
+     left drag            orbit around the target            (touch: one finger)
+     right / shift drag   pan the target in the view plane   (touch: two-finger drag)
+     wheel                dolly toward the point under the cursor (touchpad pinch = ctrl+wheel, touch pinch)
+     F / double-click     frame the selection / the clicked point, animated
+     1 2 3 4 5 6 0        front · rear · left · right · top · bottom · isometric preset views
+     arrows / WASD        orbit (Shift = pan); Q / E dolly out / in
+   Motion: velocities decay with frame-rate-independent damping (inertia); presets and framing glide with an ease;
+   prefers-reduced-motion snaps. Near/far follow the scene bounds; distance is clamped so the camera never enters the
+   framed object (min distance = its radius × minFactor) nor loses it (max = bounds radius × maxFactor).
+
+   Usage:
+     const rig=new CameraRig(camera,renderer.domElement,{onChange:()=>render()});
+     rig.setBounds(sceneBox);          // auto near/far + max distance
+     rig.frame(box,{view:'iso'});      // initial framing
+     animate: rig.update(dt) each frame (returns true while moving → render)
+     on select: rig.follow(selectedBox) // orbit target follows selection (animated frame)
+     part focus: rig.focusPart(box)    // zoom to a port / PSU / latch
+     rig.dispose() on unmount            */
+import {Box3,MathUtils,PerspectiveCamera,Plane,Raycaster,Sphere,Spherical,Vector2,Vector3} from 'three';
+import {reducedMotion,ease} from './index.ts';
+
+export type ViewPreset='front'|'rear'|'left'|'right'|'top'|'bottom'|'iso';
+export interface CameraRigOptions{
+ /** Fraction of velocity kept after 1/60 s (0.8 ≈ smooth inertia; 0 = none). */damping?:number;
+ rotateSpeed?:number;panSpeed?:number;zoomSpeed?:number;
+ /** min distance = framed radius × minFactor (never clip into the chassis). */minFactor?:number;
+ /** max distance = bounds radius × maxFactor. */maxFactor?:number;
+ /** Polar limits (radians from +Y): keep the camera off the exact poles. */minPolar?:number;maxPolar?:number;
+ /** World "front" direction of the content (the camera sits on this side for the 'front' preset). */front?:Vector3;
+ keys?:boolean;onChange?:()=>void;
+ /** Return false to let the scene keep a press (part drag, port click) instead of orbiting. */canDrag?:(e:PointerEvent)=>boolean;
+ /** F frames this (the scene's current selection). */selection?:()=>Box3|Sphere|undefined;
+ /** Double-click: what is under the cursor (part, device or ground point) — framed with an animated glide. */pick?:(clientX:number,clientY:number)=>Box3|Sphere|undefined;
+}
+const PRESET_DIR:Record<ViewPreset,[number,number,number]>={front:[0,0,1],rear:[0,0,-1],left:[-1,0,0],right:[1,0,0],top:[0,1,0.0001],bottom:[0,-1,0.0001],iso:[.62,.48,.62]};
+
+/** Distance at which a sphere of `radius` fills the view (vertical fov in degrees), with padding (1.15 = 15 % margin). */
+export function framingDistance(radius:number,fovDeg:number,aspect:number,padding=1.15):number{
+ const v=MathUtils.degToRad(fovDeg)/2,h=Math.atan(Math.tan(v)*aspect),half=Math.min(v,h);
+ return radius*padding/Math.sin(Math.max(1e-3,half));
+}
+/** Near/far planes that keep depth precision for content of `boundsRadius` seen from `distance`. */
+export function clipPlanes(distance:number,boundsRadius:number):{near:number;far:number}{
+ const far=distance+boundsRadius*3+1,near=Math.max(far/20000,Math.min(distance-boundsRadius*1.2,distance*.1),0.002);
+ return {near,far};
+}
+/** Frame-rate-independent damping: velocity factor after dt seconds for a per-1/60 s keep factor. */
+export const dampFactor=(keep:number,dt:number)=>Math.pow(Math.max(0,Math.min(.999,keep)),dt*60);
+
+export class CameraRig{
+ readonly camera:PerspectiveCamera;readonly dom:HTMLElement;readonly target=new Vector3();
+ private sph=new Spherical(10,Math.PI/3,Math.PI/4);private vTheta=0;private vPhi=0;private vPan=new Vector3();private vZoom=0;private zoomPoint:Vector3|null=null;
+ private o:Required<Omit<CameraRigOptions,'onChange'|'front'|'selection'|'pick'|'canDrag'>>&{onChange?:()=>void;front:Vector3;selection?:CameraRigOptions['selection'];pick?:CameraRigOptions['pick'];canDrag?:CameraRigOptions['canDrag']};
+ private bounds=new Sphere(new Vector3(),5);private minDist=0.05;private maxDist=200;
+ private drag:{id:number;mode:'orbit'|'pan';x:number;y:number}|null=null;private touches=new Map<number,{x:number;y:number}>();private pinch=0;
+ private glide:{t0:number;dur:number;fromT:Vector3;toT:Vector3;fromS:Spherical;toS:Spherical}|null=null;
+ private off:(()=>void)[]=[];private dirty=true;
+ constructor(camera:PerspectiveCamera,dom:HTMLElement,opts:CameraRigOptions={}){
+  this.camera=camera;this.dom=dom;
+  this.o={damping:.86,rotateSpeed:1,panSpeed:1,zoomSpeed:1,minFactor:1.25,maxFactor:6,minPolar:.02,maxPolar:Math.PI-.02,keys:true,...opts,front:opts.front??new Vector3(0,0,1)} as typeof this.o;
+  this.sph.setFromVector3(camera.position.clone().sub(this.target));this.attach();
+ }
+ // ───────── public API ─────────
+ /** Scene bounds: drives auto near/far and the max distance. */
+ setBounds(box:Box3|Sphere){const s=box instanceof Box3?box.getBoundingSphere(new Sphere()):box.clone();this.bounds=s;this.maxDist=Math.max(this.minDist*4,s.radius*this.o.maxFactor);this.dirty=true;}
+ /** Frame a box/sphere from a preset (or the current direction), animated unless reduced motion. */
+ frame(box:Box3|Sphere,opts:{view?:ViewPreset;padding?:number;animate?:boolean;duration?:number}={}){
+  const s=box instanceof Box3?box.getBoundingSphere(new Sphere()):box;
+  const r=Math.max(1e-3,s.radius),dist=framingDistance(r,this.camera.fov,this.camera.aspect||1,opts.padding??1.15);
+  this.minDist=Math.max(1e-3,r*this.o.minFactor*.4);
+  const to=new Spherical().setFromVector3(opts.view?this.presetDir(opts.view).multiplyScalar(dist):this.camera.position.clone().sub(this.target).setLength(dist));
+  this.glideTo(s.center.clone(),to,opts.animate!==false?(opts.duration??520):0);
+ }
+ /** Orbit target follows a new selection (keeps the current viewing direction). */
+ follow(box:Box3|Sphere){this.frame(box,{padding:1.6});}
+ /** Zoom to a small part (port, PSU, latch): tighter padding, min distance from the part's own size. */
+ focusPart(box:Box3|Sphere,view?:ViewPreset){const s=box instanceof Box3?box.getBoundingSphere(new Sphere()):box;this.frame(new Sphere(s.center,Math.max(s.radius,.02)),{padding:2.4,view});this.minDist=Math.max(.005,s.radius*.8);}
+ setView(v:ViewPreset){this.frame(new Sphere(this.target.clone(),this.radiusInView()),{view:v});}
+ /** Advance damping/inertia/glides; returns true when the camera moved (render this frame). */
+ update(dt:number):boolean{
+  dt=Math.min(.1,Math.max(0,dt));let moved=this.dirty;this.dirty=false;
+  if(this.glide){const g=this.glide,p=g.dur<=0?1:Math.min(1,(performance.now()-g.t0)/g.dur),k=ease.inOutCubic(p);
+   this.target.lerpVectors(g.fromT,g.toT,k);this.sph.radius=MathUtils.lerp(g.fromS.radius,g.toS.radius,k);this.sph.phi=MathUtils.lerp(g.fromS.phi,g.toS.phi,k);this.sph.theta=g.fromS.theta+shortestAngle(g.fromS.theta,g.toS.theta)*k;
+   if(p>=1)this.glide=null;moved=true;}
+  const f=reducedMotion()?0:dampFactor(this.o.damping,dt);
+  if(Math.abs(this.vTheta)>1e-5||Math.abs(this.vPhi)>1e-5){this.sph.theta+=this.vTheta;this.sph.phi+=this.vPhi;this.vTheta*=f;this.vPhi*=f;moved=true;}
+  if(this.vPan.lengthSq()>1e-12){this.target.add(this.vPan);this.vPan.multiplyScalar(f);moved=true;}
+  if(Math.abs(this.vZoom)>1e-5){const scale=Math.exp(this.vZoom),before=this.sph.radius;this.sph.radius=MathUtils.clamp(before*scale,this.minDist,this.maxDist);
+   // dolly toward the cursor: move the target along with the radius change so the point under the cursor stays put
+   if(this.zoomPoint){const frac=1-this.sph.radius/before;this.target.lerp(this.zoomPoint,frac);}
+   this.vZoom*=f;if(Math.abs(this.vZoom)<=1e-5)this.zoomPoint=null;moved=true;}
+  if(!moved)return false;
+  this.sph.phi=MathUtils.clamp(this.sph.phi,this.o.minPolar,this.o.maxPolar);this.sph.radius=MathUtils.clamp(this.sph.radius,this.minDist,this.maxDist);
+  this.camera.position.setFromSpherical(this.sph).add(this.target);this.camera.lookAt(this.target);
+  const d=this.camera.position.distanceTo(this.bounds.center),{near,far}=clipPlanes(this.sph.radius,Math.max(this.bounds.radius,d-this.sph.radius+this.bounds.radius));
+  if(Math.abs(this.camera.near-near)>near*.05||Math.abs(this.camera.far-far)>far*.05){this.camera.near=near;this.camera.far=far;this.camera.updateProjectionMatrix();}
+  this.o.onChange?.();return true;
+ }
+ /** True while orbiting/panning/zooming/gliding (scenes can pause hover picking). */
+ get active(){return Boolean(this.drag||this.glide||Math.abs(this.vTheta)+Math.abs(this.vPhi)+Math.abs(this.vZoom)>1e-4||this.vPan.lengthSq()>1e-10);}
+ dispose(){for(const f of this.off)f();this.off=[];}
+ // ───────── internals ─────────
+ private radiusInView(){return Math.max(this.minDist,this.sph.radius*Math.sin(MathUtils.degToRad(this.camera.fov)/2)/1.15);}
+ private presetDir(v:ViewPreset){const [x,y,z]=PRESET_DIR[v];const f=this.o.front.clone().setY(0).normalize(),r=new Vector3().crossVectors(new Vector3(0,1,0),f).normalize();return new Vector3().addScaledVector(r,x).addScaledVector(new Vector3(0,1,0),y).addScaledVector(f,z).normalize();}
+ private glideTo(t:Vector3,s:Spherical,dur:number){this.vTheta=this.vPhi=this.vZoom=0;this.vPan.set(0,0,0);if(reducedMotion()||dur<=0){this.target.copy(t);this.sph.copy(s);this.glide=null;this.dirty=true;return;}this.glide={t0:performance.now(),dur,fromT:this.target.clone(),toT:t,fromS:this.sph.clone(),toS:s};}
+ private cursorPoint(cx:number,cy:number):Vector3|null{
+  const r=this.dom.getBoundingClientRect(),ndc=new Vector2(((cx-r.left)/r.width)*2-1,-((cy-r.top)/r.height)*2+1),ray=new Raycaster();ray.setFromCamera(ndc,this.camera);
+  const n=this.camera.getWorldDirection(new Vector3()),plane=new Plane().setFromNormalAndCoplanarPoint(n,this.target),hit=new Vector3();return ray.ray.intersectPlane(plane,hit)?hit:null;
+ }
+ private panBy(dx:number,dy:number){const r=this.dom.getBoundingClientRect(),h=r.height||1,dist=this.sph.radius,world=2*dist*Math.tan(MathUtils.degToRad(this.camera.fov)/2)/h*this.o.panSpeed;
+  const right=new Vector3().setFromMatrixColumn(this.camera.matrix,0),up=new Vector3().setFromMatrixColumn(this.camera.matrix,1);this.vPan.addScaledVector(right,-dx*world).addScaledVector(up,dy*world);}
+ private orbitBy(dx:number,dy:number){const r=this.dom.getBoundingClientRect(),k=2*Math.PI/(r.height||1)*this.o.rotateSpeed;this.vTheta-=dx*k*.6;this.vPhi-=dy*k*.6;}
+ private zoomBy(delta:number,cx?:number,cy?:number){this.vZoom+=delta*.0015*this.o.zoomSpeed;if(cx!==undefined&&cy!==undefined)this.zoomPoint=delta<0?this.cursorPoint(cx,cy):null;}
+ private attach(){
+  const el=this.dom,on=<K extends keyof HTMLElementEventMap>(t:K,f:(e:HTMLElementEventMap[K])=>void,o?:AddEventListenerOptions)=>{el.addEventListener(t,f as EventListener,o);this.off.push(()=>el.removeEventListener(t,f as EventListener,o));};
+  on('contextmenu',e=>{if(this.drag?.mode==='pan')e.preventDefault();});
+  on('pointerdown',e=>{if(e.pointerType==='touch'){this.touches.set(e.pointerId,{x:e.clientX,y:e.clientY});if(this.touches.size===2){const [a,b]=[...this.touches.values()];this.pinch=Math.hypot(a.x-b.x,a.y-b.y);this.drag=null;return;}}
+   if(this.o.canDrag&&!this.o.canDrag(e))return;
+   const mode=e.button===2||e.shiftKey||e.button===1?'pan':'orbit';this.drag={id:e.pointerId,mode,x:e.clientX,y:e.clientY};this.glide=null;el.setPointerCapture?.(e.pointerId);});
+  on('pointermove',e=>{if(this.touches.has(e.pointerId)){this.touches.set(e.pointerId,{x:e.clientX,y:e.clientY});if(this.touches.size===2){const [a,b]=[...this.touches.values()],d=Math.hypot(a.x-b.x,a.y-b.y);if(this.pinch){this.zoomBy((this.pinch-d)*3,(a.x+b.x)/2,(a.y+b.y)/2);}this.pinch=d;return;}}
+   const g=this.drag;if(!g||g.id!==e.pointerId)return;const dx=e.clientX-g.x,dy=e.clientY-g.y;g.x=e.clientX;g.y=e.clientY;if(g.mode==='orbit')this.orbitBy(dx,dy);else this.panBy(dx,dy);});
+  const end=(e:PointerEvent)=>{this.touches.delete(e.pointerId);if(this.touches.size<2)this.pinch=0;if(this.drag?.id===e.pointerId)this.drag=null;};
+  on('pointerup',end);on('pointercancel',end);
+  on('dblclick',e=>{const b=this.o.pick?.(e.clientX,e.clientY);if(b)this.follow(b);else{const pt=this.cursorPoint(e.clientX,e.clientY);if(pt)this.glideTo(pt,this.sph.clone(),420);}});
+  on('wheel',e=>{e.preventDefault();const d=e.deltaMode===1?e.deltaY*16:e.deltaY;this.zoomBy(e.ctrlKey?d*4:d,e.clientX,e.clientY);},{passive:false});
+  if(this.o.keys){if(!el.hasAttribute('tabindex'))el.tabIndex=0;on('keydown',e=>{const k=e.key.toLowerCase(),s=e.shiftKey,step=24;
+   const map:Record<string,()=>void>={arrowleft:()=>s?this.panBy(-step,0):this.orbitBy(-step,0),a:()=>s?this.panBy(-step,0):this.orbitBy(-step,0),arrowright:()=>s?this.panBy(step,0):this.orbitBy(step,0),d:()=>s?this.panBy(step,0):this.orbitBy(step,0),
+    arrowup:()=>s?this.panBy(0,-step):this.orbitBy(0,-step),w:()=>s?this.panBy(0,-step):this.orbitBy(0,-step),arrowdown:()=>s?this.panBy(0,step):this.orbitBy(0,step),s:()=>s?this.panBy(0,step):this.orbitBy(0,step),
+    f:()=>{const b=this.o.selection?.();if(b)this.follow(b);},q:()=>this.zoomBy(160),e:()=>this.zoomBy(-160),'1':()=>this.setView('front'),'2':()=>this.setView('rear'),'3':()=>this.setView('left'),'4':()=>this.setView('right'),'5':()=>this.setView('top'),'6':()=>this.setView('bottom'),'0':()=>this.setView('iso')};
+   const f=map[k];if(f&&!e.ctrlKey&&!e.metaKey&&!e.altKey){e.preventDefault();f();}});}
+ }
+}
+const shortestAngle=(a:number,b:number)=>{let d=(b-a)%(Math.PI*2);if(d>Math.PI)d-=Math.PI*2;if(d<-Math.PI)d+=Math.PI*2;return d;};

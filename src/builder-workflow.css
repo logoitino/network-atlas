@@ -1295,3 +1295,46 @@ svg.builder-diagram.is-panning{background:transparent!important}
 @media (prefers-reduced-motion:reduce){.dnd-scope .face.on .ferrule{animation:none}}
 .dnd-swap button.primary{background:#2563eb;border-color:#2563eb;color:#fff}.dnd-swap button:disabled{opacity:.45;cursor:default}
 .map-stage:has(> .dnd-swap) .dnd-walk{bottom:auto;top:10px}
+
+/* ===== v31: chrome consolidation — one header row (menus · status · counter · view), no separate status bar,
+   tools panel closed by default, slimmer workspace bar and device tray. Every function stays in the top menus. ===== */
+.workspaces{min-height:34px;padding:2px 10px;gap:4px}
+.workspaces button{min-height:28px;padding:2px 9px;font-size:11.5px}
+.lab-stage.workflow-stage{grid-template-rows:auto minmax(0,1fr)!important;height:calc(100dvh - 34px)}
+.v31-hud{display:flex;flex-wrap:nowrap;align-items:center;gap:8px;padding:0 8px 0 0!important;min-height:38px;background:#f4f7f8;border-bottom:1px solid #d3dde2}
+.v31-hud .menu-bar{grid-column:auto;border:0;background:transparent;padding:0 4px;flex:0 0 auto}
+.v31-hud .hud-title{flex:0 0 auto;gap:6px}
+.v31-hud .hud-title h1{font-size:13px;margin:0;color:#14232b;white-space:nowrap}
+.v31-hud .workspace-counter{font-size:11px;color:#5b6d76;white-space:nowrap}
+.v31-hud .workflow-view{flex:0 0 auto;display:flex;align-items:center;gap:6px}
+.v31-hud .workflow-view label span{display:none}
+.v31-hud .workflow-view select,.v31-hud .workflow-view button{min-height:28px;padding:2px 8px;font-size:12px}
+.v31-hud .v31-status{flex:1 1 auto;min-width:0;display:flex;align-items:center;gap:6px;background:transparent;border:0;padding:0}
+.v31-hud .v31-status .hud-status{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12px;color:#22343c;background:#fff;border:1px solid #dbe3e7;border-radius:7px;padding:4px 9px;cursor:pointer}
+.v31-hud .v31-status .hud-status.stale{color:#6b7c84}
+.v31-hud .v31-status .hud-status.open{position:absolute;z-index:40;left:20%;right:20%;top:36px;white-space:normal;box-shadow:0 12px 28px rgba(15,23,42,.2)}
+.v31-hud .v31-status .undo-btn{min-height:26px;padding:2px 9px;font-size:12px}
+.device-tray{height:76px}
+.lab-stage.workflow-stage:not(.tools-closed) .hud-status-bar{padding-right:0}
+@media (max-width:1100px){.v31-hud .workspace-counter{display:none}}
+@media (max-width:860px){.v31-hud{flex-wrap:wrap}.v31-hud .v31-status{order:5;flex-basis:100%}}
+.lab-stage.workflow-stage .lab-hud-top.v31-hud{flex-wrap:nowrap;background:#f4f7f8;color:#14232b;border-bottom:1px solid #d3dde2;padding:0 8px 0 0;min-height:38px}
+.lab-stage.workflow-stage .v31-hud .hud-title h1{color:#14232b;font-size:13px}
+.lab-stage.workflow-stage .v31-hud .v31-status .hud-status{min-height:0;max-height:28px;line-height:18px;padding:4px 9px;font-size:12px}
+.lab-stage.workflow-stage .v31-hud .v31-status .hud-status.open{max-height:none;white-space:normal;overflow:visible}
+.lab-stage.workflow-stage .v31-hud .workflow-view button,.lab-stage.workflow-stage .v31-hud .workflow-view select{color:#14232b;background:#fff;border:1px solid #cfd9de;border-radius:7px}
+@media (max-width:1300px){.lab-stage.workflow-stage .v31-hud .workspace-counter{display:none}}
+@media (max-width:860px){.lab-stage.workflow-stage .lab-hud-top.v31-hud{flex-wrap:wrap}}
+@media (max-height:780px){.device-tray{height:66px}.device-tray .dtray-tile{padding-top:3px;padding-bottom:3px}.workspaces{min-height:32px}.lab-stage.workflow-stage{height:calc(100dvh - 32px)}}
+.builder-diagram .cable-boots path{vector-effect:non-scaling-stroke}
+/* v31: compact rail (6 tools + fold-out actions), legend pill, closed-dock stepper */
+.tool-rail button.rail-more{min-height:20px;height:20px;opacity:.75}.tool-rail button.rail-more.open{opacity:1}
+.legend-pill{position:absolute;z-index:5;left:60px;bottom:84px;display:flex;align-items:center;gap:3px;padding:3px 9px 3px 7px;border:1px solid #cfd9de;border-radius:999px;background:rgba(255,255,255,.95);color:#24363f;font-size:11px;font-weight:600;cursor:pointer;box-shadow:0 4px 10px rgba(15,30,38,.1)}
+.legend-pill i{display:inline-block;width:12px;height:4px;border-radius:2px}.legend-pill span{margin-left:4px}
+@media (max-height:780px){.legend-pill{bottom:74px}}
+.dock-stepper{position:absolute;z-index:6;right:10px;top:84px;display:flex;flex-direction:column;gap:3px;padding:4px;background:rgba(255,255,255,.95);border:1px solid #cfd9de;border-radius:10px;box-shadow:0 6px 18px rgba(15,30,38,.12)}
+.dock-stepper button{display:flex;flex-direction:column;align-items:center;gap:0;width:52px;min-height:38px;padding:3px 2px;border:1px solid transparent;border-radius:7px;background:transparent;color:#14232b;font-size:10px;cursor:pointer}
+.dock-stepper button b{font:700 10px ui-monospace,monospace;color:#5b6d76}.dock-stepper button:hover{background:#eef5f2;border-color:#9fdcc6}
+@media (max-width:860px){.dock-stepper{display:none}}
+.lab-stage.workflow-stage{position:relative}.dock-stepper{top:48px}
+.dock-stepper{z-index:3}

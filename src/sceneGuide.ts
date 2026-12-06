@@ -3,7 +3,8 @@
    animation for new cables and an x-ray toggle. Everything lives in one overlay group on top of the built
    scene, so focus/ghost/label changes never rebuild the hardware. Textures and geometries are shared. */
 import * as T from 'three';
-import type {OrbitControls} from 'three/addons/controls/OrbitControls.js';
+/** The camera controller the guide nudges (RigControls / OrbitControls both fit). */
+type GuideControls={target:T.Vector3;update:()=>unknown};
 import {at,CABLE_TYPES,type Board,type Cable,type CableType,type Endpoint} from './board.ts';
 import {deviceRole,ROLE_STYLE,type Role} from './roles.ts';
 import {cableColor} from './cableColors.ts';
@@ -14,7 +15,7 @@ export type ExerciseFocus={device:string;port?:string;label?:string;zoom?:boolea
 export type GhostCable={a:Endpoint;b:Endpoint;type:CableType}|null;
 /** A cable being carried: its first end is already seated in a port (drawn as a real plug + dangling lead in 3D). */
 export type HeldCable={a:Endpoint;type:CableType}|null;
-export type GuideContext={scene:T.Scene;cam:T.PerspectiveCamera;controls:OrbitControls;appliances:Map<string,SceneAppliance>;centers:Map<string,{pos:T.Vector3;halfH:number}>;reduced:()=>boolean;racked:(id:string)=>boolean;/** Canvas height in CSS px (for constant screen-size labels). */viewportH?:()=>number;viewportW?:()=>number};
+export type GuideContext={scene:T.Scene;cam:T.PerspectiveCamera;controls:GuideControls;appliances:Map<string,SceneAppliance>;centers:Map<string,{pos:T.Vector3;halfH:number}>;reduced:()=>boolean;racked:(id:string)=>boolean;/** Canvas height in CSS px (for constant screen-size labels). */viewportH?:()=>number;viewportW?:()=>number};
 
 /** One shared label texture per (role, name). */
 export const labelTextureKey=(role:Role,name:string)=>`${role}|${name}`;

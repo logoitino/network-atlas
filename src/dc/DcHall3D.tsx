@@ -9,7 +9,7 @@
    Props: {board, siteId, hallId?, heatMap?, onPickRack?, onOpenRack?} (onOpenRack wins over onPickRack: open the elevation). */
 import {useEffect,useMemo,useRef,useState} from 'react';
 import * as T from 'three';
-import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
+import {CameraRig} from '../motion/camera.ts';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
 import type {Board} from '../board.ts';
 import {CABINETS,CDUS,COOLING_UNITS,TILE_AIRFLOW} from './catalog.ts';
@@ -50,6 +50,8 @@ export function DcHall3D({board,siteId,hallId,heatMap:heat0=false,onPickRack,onO
  const host=useRef<HTMLDivElement>(null),[overlay,setOverlay]=useState<Overlay>(heat0?'heat':'none'),[fallback,setFallback]=useState(false);
  const [view,setView]=useState<'orbit'|'walk'>('orbit'),[buildT,setBuildT]=useState<number|null>(null),[play,setPlay]=useState(false),[hint,setHint]=useState('');
  const reduced=useMemo(()=>typeof matchMedia!=='undefined'&&matchMedia('(prefers-reduced-motion: reduce)').matches,[]);
+ const [selRack,setSelRack]=useState<{rackId:string|null;label:string}|null>(null),selRef=useRef(selRack);selRef.current=selRack;
+ const rigRef=useRef<{frameSel:()=>void;frameHall:()=>void}|undefined>(undefined);
  const bref=useRef<number|null>(null);bref.current=buildT;const vref=useRef(view);vref.current=view;
  const m=readDc(dcSite(board,siteId)),hall=m?.halls.find(h=>h.id===hallId)??m?.halls[0],steps=useMemo(()=>hall?buildSteps(hall):[],[hall]);
  // build playback clock
@@ -79,16 +81,22 @@ export function DcHall3D({board,siteId,hallId,heatMap:heat0=false,onPickRack,onO
      stage(box(.58,.004,.58,tx,0,tz,under),1,i/row.racks.length);const t2=box(.58,.012,.58,tx,.004,tz,tm);t2.userData.tile=true;stage(t2,1,i/row.racks.length);}x+=w;});}}
   // ── 2 cooling & electrical gear + service clearances ──
   const zoneMat=new T.MeshBasicMaterial({color:0xfacc15,transparent:true,opacity:IR?.1:.28,depthWrite:false}),zone=(r:Rect)=>{const p=new T.Mesh(new T.PlaneGeometry(r.w,r.d),zoneMat);p.rotation.x=-Math.PI/2;p.position.set(r.x+r.w/2,.006,r.y+r.d/2);g.add(p);stage(p,2);};
+  // controller screens + status LEDs on each unit's service face (where the operator stands)
+  const scr=new T.MeshBasicMaterial({color:0x0b1f33}),scrTxt=new T.MeshBasicMaterial({color:0x38bdf8}),ledOk=new T.MeshBasicMaterial({color:0x22c55e}),ledBad=new T.MeshBasicMaterial({color:0xef4444});
+  const panel=(b:Rect,z:Rect,y:number,bad:boolean,step:number)=>{const nx=z.x>=b.x+b.w-1e-6?1:z.x+z.w<=b.x+1e-6?-1:0,nz=z.y>=b.y+b.d-1e-6?1:z.y+z.d<=b.y+1e-6?-1:0,cx2=b.x+b.w/2+nx*(b.w/2+.006),cz2=b.y+b.d/2+nz*(b.d/2+.006),rot=nx?Math.PI/2*nx:nz<0?Math.PI:0;
+   const grpP=new T.Group();grpP.position.set(cx2+(nz?-.2:0),y,cz2+(nx?.2:0));grpP.rotation.y=rot;g.add(grpP);stage(grpP,step);
+   const sc=new T.Mesh(new T.PlaneGeometry(.26,.16),scr);grpP.add(sc);const line=new T.Mesh(new T.PlaneGeometry(.18,.025),scrTxt);line.position.set(-.02,.03,.001);grpP.add(line);const line2=line.clone();line2.position.set(-.04,-.02,.001);line2.scale.x=.6;grpP.add(line2);
+   const led=new T.Mesh(new T.CircleGeometry(.018,10),bad?ledBad:ledOk);led.position.set(.17,0,.001);grpP.add(led);};
   hall.crah.forEach((u,i)=>{const spec=COOLING_UNITS[u.model],cr=crahRect(u),tc=tel?.crah.find(x=>x.id===u.id);const b=box(cr.w,1.95,cr.d,cr.x,0,cr.y,IR?new T.MeshBasicMaterial({color:0x4b5563}):mat(0xe5edf3));stage(b,2,i*.1);
-   if(!(u.rot===90||u.rot===270))stage(box((spec?.widthMm??2550)/1000-.1,1.4,.01,u.x+.05,.3,u.rot===180?u.y-.005:u.y+(spec?.depthMm??900)/1000,IR&&tc?irMat(tc.supplyC):mat(0x94a3b8)),2,i*.1);zone(serviceZone(hall,'crah',cr));});
-  for(const cd of hall.cdus??[]){const sp=CDUS[cd.model],w=(sp?.widthMm??600)/1000,d=(sp?.depthMm??1200)/1000;stage(box(w,2,d,cd.x,0,cd.y,mat(0x67e8f9)),2);zone(serviceZone(hall,'cdu',{x:cd.x,y:cd.y,w,d}));}
-  for(const p of hall.pdus){stage(box(.8,1.9,1.2,p.x,0,p.y,mat(p.side==='A'?0x93b4f5:0xf8b98a)),2);zone(serviceZone(hall,p.kind==='rpp'?'rpp':'pdu',{x:p.x,y:p.y,w:.8,d:1.2}));}
+   if(!(u.rot===90||u.rot===270))stage(box((spec?.widthMm??2550)/1000-.1,1.4,.01,u.x+.05,.3,u.rot===180?u.y-.005:u.y+(spec?.depthMm??900)/1000,IR&&tc?irMat(tc.supplyC):mat(0x94a3b8)),2,i*.1);const zc=serviceZone(hall,'crah',cr);zone(zc);if(!IR)panel(cr,zc,1.45,false,2);});
+  for(const cd of hall.cdus??[]){const sp=CDUS[cd.model],w=(sp?.widthMm??600)/1000,d=(sp?.depthMm??1200)/1000;stage(box(w,2,d,cd.x,0,cd.y,mat(0x67e8f9)),2);const zc=serviceZone(hall,'cdu',{x:cd.x,y:cd.y,w,d});zone(zc);if(!IR)panel({x:cd.x,y:cd.y,w,d},zc,1.5,false,2);}
+  for(const p of hall.pdus){stage(box(.8,1.9,1.2,p.x,0,p.y,mat(p.side==='A'?0x93b4f5:0xf8b98a)),2);{const zc=serviceZone(hall,p.kind==='rpp'?'rpp':'pdu',{x:p.x,y:p.y,w:.8,d:1.2});zone(zc);if(!IR)panel({x:p.x,y:p.y,w:.8,d:1.2},zc,1.5,false,2);}}
   // ── 3 cabinets roll in (groups: body, side panels, perforated doors, top brush, feet; 8 equipment + LEDs) ──
   const pick:T.Object3D[]=[],slots=allSlots(m).filter(p=>p.hall.id===hall.id),body=mat(0x2b3138,{metalness:.3,roughness:.5}),side=mat(0x353d46,{metalness:.35,roughness:.5}),planned=mat(0xcbd5e1,{transparent:true,opacity:.45}),brush=mat(0x0b0f14),feetM=mat(0x111827),equip=mat(0x1f2937),led=new T.MeshBasicMaterial({color:0x22c55e});
   const doorMats=new Map<number,T.Material>(),doorMat=(pct:number)=>{let d=doorMats.get(pct);if(!d){d=new T.MeshLambertMaterial({color:IR?0x101624:0x3b434c,alphaMap:(()=>{const tx=perfTexture(pct||1);tx?.repeat.set(3,8);return tx;})(),alphaTest:.5,side:T.FrontSide});doorMats.set(pct,d);}return d;};
   const irFront=(t:[number,number,number],w:number,h:number)=>{const geo=new T.PlaneGeometry(w,h,1,2),cols:number[]=[];const pos=geo.attributes.position;for(let i=0;i<pos.count;i++){const yy=pos.getY(i)/h+.5,c2=yy<.25?t[0]:yy<.75?t[1]:t[2];cols.push(...ironbow(c2));}geo.setAttribute('color',new T.Float32BufferAttribute(cols,3));return new T.Mesh(geo,irVc);};
   slots.forEach((p,i)=>{const s=p.slot,row=p.row,cab=CABINETS[s.cabinet],w=cab.widthMm/1000,d=cab.depthMm/1000,h=Math.min(2.3,cab.heightMm/1000),r=rc.get(s.id),grp=new T.Group(),south=row.facing==='south';
-   g.add(grp);grp.position.set(p.rect.x,0,p.rect.y);stage(grp,3,i/Math.max(1,slots.length));roll.push({o:grp,path:rollInPath(hall,p),i,n:slots.length});
+   g.add(grp);grp.userData.slot={rackId:s.rackId,label:s.label??s.id};grp.position.set(p.rect.x,0,p.rect.y);stage(grp,3,i/Math.max(1,slots.length));roll.push({o:grp,path:rollInPath(hall,p),i,n:slots.length});
    const built=Boolean(s.rackId),bm=!built?planned:overlay==='heat'&&r?mat(heatColor(r.inletC).getHex()):body;
    for(const [fx,fz] of [[.04,.04],[w-.1,.04],[.04,d-.08],[w-.1,d-.08]])box(.05,.04,.05,fx,0,fz,feetM,grp);
    const b=box(w-.02,h-.04,d-.04,.01,.04,.02,bm,grp);b.userData.rackId=s.rackId;pick.push(b);
@@ -130,27 +138,37 @@ export function DcHall3D({board,siteId,hallId,heatMap:heat0=false,onPickRack,onO
   const merged=bref.current===null?mergeStatic(scene,g,new Set(leaves.map(l=>l.o))):0;
   // ── camera, controls, walk ──
   const span=Math.max(hall.w,hall.d),cam=new T.PerspectiveCamera(view==='walk'?70:42,1,.05,span*20);
-  const controls=new OrbitControls(cam,renderer.domElement);controls.enableDamping=!reduced;controls.maxPolarAngle=Math.PI*.49;
   const blockers:Rect[]=[...slots.map(p=>p.rect),...hall.crah.map(crahRect),...hall.pdus.map(p=>({x:p.x,y:p.y,w:.8,d:1.2})),...(hall.cdus??[]).map(cd=>({x:cd.x,y:cd.y,w:.6,d:1.2}))],bounds={x:hall.x,y:hall.y,w:hall.w,d:hall.d};
   const blockNow=()=>[...blockers,...doorRects.filter(d=>!openAisles.has(d.aisle)).map(d=>d.r)];
   // walk starts at the end of the first cold aisle, looking down it (+x)
   const r0=hall.rows.find(r=>r.facing==='south')??hall.rows[0],rr0=r0?rowRect(r0):undefined,startZ=rr0?(r0.facing==='south'?rr0.y+rr0.d+COLD_AISLE_M/2:rr0.y-COLD_AISLE_M/2):hall.y+hall.d-.6;
   const walker={x:rr0?Math.max(hall.x+.5,rr0.x-1.2):hall.x+hall.w/2,z:startZ,yaw:rr0?-Math.PI/2:0,pitch:-.12},keys=new Set<string>();
-  if(view==='walk'){controls.enabled=false;}else{cam.position.set(span*.62,span*.72,span*.95);controls.target.set(0,1,0);}
-  const resize=()=>{const w=el.clientWidth||800,h=el.clientHeight||500;renderer.setSize(w,h);cam.aspect=w/h;cam.updateProjectionMatrix();};
+  let needRender=true;const resize=()=>{const w=el.clientWidth||800,h=el.clientHeight||500;renderer.setSize(w,h);cam.aspect=w/h;cam.updateProjectionMatrix();needRender=true;};
   const ro=new ResizeObserver(resize);ro.observe(el);resize();
+  // orbit: the shared camera rig (left orbit, right/shift pan, wheel dolly-to-cursor, F / double-click frame, 1–6 presets, 0 iso)
+  const slotGroupOf=(o:T.Object3D|null|undefined):T.Object3D|undefined=>{for(let x=o;x;x=x.parent)if(x.userData.slot)return x;return undefined;};
+  const sel={box:undefined as T.Box3|undefined,helper:undefined as T.Box3Helper|undefined};
+  const hallBox=new T.Box3(new T.Vector3(hall.x-cx,0,hall.y-cz),new T.Vector3(hall.x+hall.w-cx,3,hall.y+hall.d-cz));
+  const rig=view==='orbit'?new CameraRig(cam,renderer.domElement,{onChange:()=>{needRender=true;},front:new T.Vector3(0,0,1),maxPolar:Math.PI*.49,keys:true,
+   selection:()=>sel.box??hallBox,pick:(x,y)=>{const o=pickXY(x,y),gq=slotGroupOf(o);return gq?new T.Box3().setFromObject(gq):undefined;}}):undefined;
+  if(rig){rig.setBounds(hallBox);cam.position.set(span*.62,span*.72,span*.95);rig.frame(hallBox,{view:'iso',animate:false});}
+  rigRef.current=rig?{frameSel:()=>{if(sel.box)rig.follow(sel.box);},frameHall:()=>rig.frame(hallBox,{view:'iso'})}:undefined;
   const ray=new T.Raycaster(),ndc=new T.Vector2();let down:{x:number;y:number;yaw:number;pitch:number}|undefined,moved=false;
-  const pickAt=(e:MouseEvent)=>{const r=renderer.domElement.getBoundingClientRect();ndc.set((e.clientX-r.left)/r.width*2-1,-(e.clientY-r.top)/r.height*2+1);ray.setFromCamera(ndc,cam);return ray.intersectObjects(pick,false)[0]?.object;};
+  const pickXY=(x:number,y:number)=>{const r=renderer.domElement.getBoundingClientRect();ndc.set((x-r.left)/r.width*2-1,-(y-r.top)/r.height*2+1);ray.setFromCamera(ndc,cam);return ray.intersectObjects(pick,false)[0]?.object;},pickAt=(e:MouseEvent)=>pickXY(e.clientX,e.clientY);
   const act=(o:T.Object3D|undefined)=>{if(!o)return;if(o.userData.aisle){const a=o.userData.aisle as string;openAisles.has(a)?openAisles.delete(a):openAisles.add(a);setHint(openAisles.has(a)?'Containment doors open: cold/hot air now mixes at the aisle end — close them after you pass.':'Doors closed: containment sealed.');return;}
-   const id=o.userData.rackId as string|null|undefined;if(id){(onOpenRack??onPickRack)?.(id);}else if(o.userData.rackId===null)setHint('Planned position: no cabinet built yet.');};
+   const id=o.userData.rackId as string|null|undefined,gq=slotGroupOf(o);
+   if(vref.current==='walk'){if(id)(onOpenRack??onPickRack)?.(id);else if(o.userData.rackId===null)setHint('Planned position: no cabinet built yet.');return;}
+   // orbit: single click selects (the camera follows); "Open elevation" on the card or Enter opens it
+   if(gq){sel.box=new T.Box3().setFromObject(gq);if(sel.helper){scene.remove(sel.helper);sel.helper.dispose();}sel.helper=new T.Box3Helper(sel.box.clone().expandByScalar(.03),new T.Color(0x1f5fbf));scene.add(sel.helper);rig?.follow(sel.box);needRender=true;
+    const sl=gq.userData.slot as {rackId:string|null;label:string};setSelRack(sl);onPickRack?.(sl.rackId??'');}};
   const pdown=(e:PointerEvent)=>{down={x:e.clientX,y:e.clientY,yaw:walker.yaw,pitch:walker.pitch};moved=false;};
   const pmove=(e:PointerEvent)=>{if(!down)return;const dx=e.clientX-down.x,dy=e.clientY-down.y;if(Math.hypot(dx,dy)>4)moved=true;if(vref.current==='walk'&&moved){walker.yaw=down.yaw-dx*.005;walker.pitch=Math.max(-1.2,Math.min(1.2,down.pitch-dy*.005));}};
   const pup=(e:PointerEvent)=>{if(down&&!moved)act(pickAt(e));down=undefined;};
-  const kd=(e:KeyboardEvent)=>{if(vref.current!=='walk')return;const k=e.key.toLowerCase();if(!['w','a','s','d','q','e','arrowup','arrowdown','arrowleft','arrowright'].includes(k))return;e.preventDefault();
+  const kd=(e:KeyboardEvent)=>{if(vref.current!=='walk'){if(e.key==='Enter'&&selRef.current?.rackId&&document.activeElement===cv)(onOpenRack??onPickRack)?.(selRef.current.rackId);return;}const k=e.key.toLowerCase();if(!['w','a','s','d','q','e','arrowup','arrowdown','arrowleft','arrowright'].includes(k))return;e.preventDefault();
    if(reduced){const turn=k==='q'||k==='arrowleft'?1:k==='e'||k==='arrowright'?-1:0;if(turn){walker.yaw+=turn*Math.PI/12;return;}const f=k==='w'||k==='arrowup'?1:k==='s'||k==='arrowdown'?-1:0,s2=k==='d'?1:k==='a'?-1:0;const p=walkMove({x:walker.x,z:walker.z},walker.yaw,{f,s:s2},.6,blockNow(),bounds);walker.x=p.x;walker.z=p.z;return;}
    keys.add(k);};
   const ku=(e:KeyboardEvent)=>keys.delete(e.key.toLowerCase());
-  const cv=renderer.domElement;cv.tabIndex=0;cv.addEventListener('pointerdown',pdown);window.addEventListener('pointermove',pmove);window.addEventListener('pointerup',pup);cv.addEventListener('dblclick',e=>act(pickAt(e)));window.addEventListener('keydown',kd);window.addEventListener('keyup',ku);
+  const cv=renderer.domElement;cv.tabIndex=0;cv.addEventListener('pointerdown',pdown);window.addEventListener('pointermove',pmove);window.addEventListener('pointerup',pup);window.addEventListener('keydown',kd);window.addEventListener('keyup',ku);
   const ft:number[]=[],stats={calls:0,tris:0,pr,avgMs:0,merged};let prevT=performance.now();
   let raf=0,last=performance.now();
   const draw=(now:number)=>{const dt=Math.min(.1,(now-last)/1000);last=now;const bt=bref.current;
@@ -159,13 +177,14 @@ export function DcHall3D({board,siteId,hallId,heatMap:heat0=false,onPickRack,onO
    for(const l of leaves){const target=openAisles.has(l.aisle)?l.travel:0,cur=(l.o.userData.off as number|undefined)??0,nx=reduced?target:cur+(target-cur)*Math.min(1,dt*6);l.o.userData.off=nx;l.o.position.z=l.closedZ+l.dir*nx;}
    if(vref.current==='walk'){if(!reduced){const f=(keys.has('w')||keys.has('arrowup')?1:0)-(keys.has('s')||keys.has('arrowdown')?1:0),s2=(keys.has('d')?1:0)-(keys.has('a')?1:0),turn=(keys.has('q')||keys.has('arrowleft')?1:0)-(keys.has('e')||keys.has('arrowright')?1:0);walker.yaw+=turn*dt*1.6;if(f||s2){const p=walkMove({x:walker.x,z:walker.z},walker.yaw,{f,s:s2},1.4*dt,blockNow(),bounds);walker.x=p.x;walker.z=p.z;}}
     cam.position.set(walker.x-cx,1.65,walker.z-cz);cam.rotation.set(walker.pitch,walker.yaw,0,'YXZ');}
-   else controls.update();
+   const movedCam=rig?rig.update(dt):false,leavesMoving=leaves.some(l=>Math.abs(((l.o.userData.off as number|undefined)??0)-(openAisles.has(l.aisle)?l.travel:0))>.002);
+   if(!(needRender||movedCam||bt!==null||leavesMoving||vref.current==='walk')){raf=requestAnimationFrame(draw);return;}needRender=false;
    renderer.render(scene,cam);stats.calls=renderer.info.render.calls;stats.tris=renderer.info.render.triangles;
    ft.push(now-prevT);prevT=now;if(ft.length>=30&&fixedPixelRatio===undefined){const avg=ft.reduce((a,b)=>a+b,0)/ft.length;ft.length=0;const np=avg>20?Math.max(.5,pr-.25):avg<12?Math.min(maxPr,pr+.25):pr;if(np!==pr){pr=np;renderer.setPixelRatio(pr);resize();}stats.pr=pr;stats.avgMs=Math.round(avg);}
    raf=requestAnimationFrame(draw);};
   raf=requestAnimationFrame(draw);
   (el as unknown as {__dc3d?:unknown}).__dc3d={walker,openAisles,staged:staged.length,stats};/* test/QA hook */
-  return()=>{cancelAnimationFrame(raf);ro.disconnect();controls.dispose();window.removeEventListener('pointermove',pmove);window.removeEventListener('pointerup',pup);window.removeEventListener('keydown',kd);window.removeEventListener('keyup',ku);
+  return()=>{cancelAnimationFrame(raf);ro.disconnect();rig?.dispose();rigRef.current=undefined;window.removeEventListener('pointermove',pmove);window.removeEventListener('pointerup',pup);window.removeEventListener('keydown',kd);window.removeEventListener('keyup',ku);
    scene.traverse(o=>{const mm=o as T.Mesh;mm.geometry?.dispose();const ms=mm.material;if(Array.isArray(ms))ms.forEach(x=>x.dispose());else (ms as T.Material|undefined)?.dispose();});renderer.dispose();cv.remove();};
  },[board,siteId,hallId,overlay,view,onPickRack,onOpenRack,reduced,buildT!==null]); // eslint-disable-line react-hooks/exhaustive-deps
  useEffect(()=>{if(!hint)return;const t=setTimeout(()=>setHint(''),6000);return()=>clearTimeout(t);},[hint]);
@@ -182,6 +201,7 @@ export function DcHall3D({board,siteId,hallId,heatMap:heat0=false,onPickRack,onO
   {overlay==='tray'&&<div className="dc3-legend"><b>Tray fill</b><span className="g">≤ 40 %</span><span className="a">40–50 %</span><span className="r">&gt; 50 %</span><small>TIA-569: design to 40 %, never above 50 %.</small></div>}
   {tileTxt&&overlay==='none'&&<div className="dc3-legend"><b>Raised floor</b><small>{tileTxt} in each cold aisle</small></div>}
   {hint&&<div className="dc3-hint">{hint}</div>}
+  {selRack&&view==='orbit'&&buildT===null&&<div className="dc3-card"><b>{selRack.label}</b><small>{selRack.rackId?'Built cabinet':'Planned position'}</small><div><button onClick={()=>rigRef.current?.frameSel()} title="F">Frame</button>{selRack.rackId&&(onOpenRack??onPickRack)&&<button className="on" onClick={()=>(onOpenRack??onPickRack)!(selRack.rackId!)} title="Enter">Open elevation</button>}<button onClick={()=>{setSelRack(null);rigRef.current?.frameHall();}} aria-label="Clear selection">×</button></div></div>}
   {buildT!==null&&steps.length>0&&<div className="dc3-build"><div className="dcs-step"><span className="dcs-n">{cur+1}/9</span><b>{steps[cur].title}</b></div><p className="dcs-crew"><b>Crew:</b> {steps[cur].crew}</p>
    <div className="dcs-ctl"><button onClick={()=>{if((buildT??0)>=9)setBuildT(0);setPlay(x=>!x);}} aria-label={play?'Pause':'Play'}>{play?'❚❚':'▶'}</button><input type="range" min={0} max={9} step={reduced?1:.01} value={buildT} onChange={e=>{setPlay(false);setBuildT(+e.target.value);}} aria-label="Build timeline"/></div></div>}
  </div>;

@@ -1,3 +1,4 @@
+import {deviceRole,ROLE_STYLE} from './roles.ts';
 import {PHYSICAL} from './specs/physical.ts';
 import {frontPortNumber} from './panels.ts';
 import {activityHz,disabledPort,ledFamily,linkColour} from './ledBehavior.ts';
@@ -916,6 +917,8 @@ function buildRack(c:Ctx,scale:'map'|'inspect'){
    if(c.detail)screwHead(c.root,{c:surfPoint(front,sd*(spec.w/2-4.5),y,2.4*q),u:front.u,v:front.v.clone().negate(),n:front.n,w:1,h:1,lift:0},1.5*q);
   }
  }
+ // Role accent: a slim role-colour strip on the left rack ear's outer edge (the chassis keeps its real finish).
+ if(c.board&&spec.rackStandard!=='orv3'){const col=hexColor(ROLE_STYLE[deviceRole(d,c.board)].color,0x888888);kit.on(front,c.root,1.3,spec.h-2,.5*q,-(spec.w/2-.75),0,2.4*q,col,'role accent',.1,.5,col,.25);}
  const psuBody=c.detail?D*.42:0;let psuN=0;setLedNames(c,spec);
  for(const e of spec.extras)addExtra(c,io,e,e.kind==='psu'?++psuN:0,psuBody);
  for(const j of spec.jacks)addJack(c,io,j,j.x+j.w/2,j.y+j.h/2,belowOf(spec.jacks,j));

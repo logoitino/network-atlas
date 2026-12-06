@@ -29,7 +29,7 @@ test('STP loop: a broadcast storm takes the looped VLANs down for ping AND trace
 test('controller / web-managed devices get an admin-password step in their own UI, never "enable secret" CLI advice',()=>{
  const b=planNetwork(defaultRequest('home')).board;const gui=b.devices.filter(d=>['switch','router','firewall'].includes(d.kind)&&!/isp|internet/i.test(d.name));
  const fs=diagnose(b).findings;for(const d of gui){assert.ok(!fs.some(f=>f.devices.includes(d.id)&&/^sec:(enable-secret|vty|pw-encryption|http-server|ssh)/.test(f.id)),d.name);}
- const ap=fs.find(f=>f.id.startsWith('sec:admin-password:'));assert.ok(ap&&/set a strong admin password in (the UniFi Network controller|its web UI|the Meraki dashboard)/.test(ap.title)&&!ap.fix?.cli,ap?.title);
+ const ap=fs.find(f=>f.id.startsWith('sec:admin-password:'));assert.ok(ap&&/(set a strong admin password in (UniFi Network|its web UI)|Meraki dashboard)/.test(ap.title)&&!ap.fix?.cli,ap?.title);
  assert.ok(!nextBestActions(b,{limit:40}).some(a=>/enable secret/i.test(a.title)&&gui.some(d=>d.id===a.target.device)));});
 
 const BOARDS=()=>({sb:leased('small-business').b,com:leased('commercial').b,dc:planNetwork(defaultRequest('data-center')).board,pod:gb300Nvl72PodPreset()});

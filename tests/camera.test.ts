@@ -1,0 +1,51 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {Box3,PerspectiveCamera,Sphere,Vector3} from 'three';
+import {CameraRig,framingDistance,clipPlanes,dampFactor} from '../src/motion/camera.ts';
+
+type L=(e:any)=>void;
+function fakeDom(){const ls=new Map<string,L[]>();return {el:{addEventListener:(t:string,f:L)=>{ls.set(t,[...(ls.get(t)??[]),f]);},removeEventListener:(t:string,f:L)=>{ls.set(t,(ls.get(t)??[]).filter(x=>x!==f));},
+ getBoundingClientRect:()=>({left:0,top:0,width:800,height:600}),hasAttribute:()=>true,setPointerCapture:()=>{},tabIndex:0} as unknown as HTMLElement,
+ fire:(t:string,e:any)=>{for(const f of ls.get(t)??[])f({preventDefault(){},shiftKey:false,ctrlKey:false,metaKey:false,altKey:false,button:0,pointerType:'mouse',pointerId:1,deltaMode:0,...e});},count:()=>[...ls.values()].reduce((a,b)=>a+b.length,0)};}
+const run=(rig:CameraRig,ms:number)=>{const t0=performance.now();let n=0;while(performance.now()-t0<ms){rig.update(1/60);n++;}};
+
+test('framing distance fits the sphere and clip planes bracket it', ()=>{
+ const d=framingDistance(1,50,1.5);assert.ok(d>2&&d<3.5,String(d));
+ const {near,far}=clipPlanes(d,1);assert.ok(near<d-1&&far>d+1&&near>0);
+ assert.ok(dampFactor(.86,1/30)<dampFactor(.86,1/60));assert.equal(dampFactor(0,1/60),0);
+});
+
+test('frame() puts the object centred at the framing distance; presets look from the right side', ()=>{
+ const cam=new PerspectiveCamera(50,4/3,.1,100);cam.position.set(5,5,5);const {el}=fakeDom();
+ const rig=new CameraRig(cam,el);const box=new Box3(new Vector3(-.22,0,-.25),new Vector3(.22,.044,.25));rig.setBounds(new Box3(new Vector3(-3,-1,-3),new Vector3(3,3,3)));
+ rig.frame(box,{view:'front',animate:false});rig.update(1/60);
+ const c=box.getCenter(new Vector3());assert.ok(rig.target.distanceTo(c)<1e-6);
+ const dir=cam.position.clone().sub(c).normalize();assert.ok(dir.z>.99,`front preset looks along -Z: ${dir.toArray()}`);
+ rig.setView('top');run(rig,700);const d2=cam.position.clone().sub(rig.target).normalize();assert.ok(d2.y>.99,`top: ${d2.toArray()}`);
+ assert.ok(cam.near>0&&cam.far>cam.position.distanceTo(c));
+});
+
+test('wheel zoom is clamped: never inside the object, never beyond the bounds', ()=>{
+ const cam=new PerspectiveCamera(50,4/3,.1,100);const dom=fakeDom();const rig=new CameraRig(cam,dom.el);
+ const box=new Box3(new Vector3(-.2,-.05,-.25),new Vector3(.2,.05,.25));rig.setBounds(new Sphere(new Vector3(),4));rig.frame(box,{view:'iso',animate:false});rig.update(1/60);
+ const r=box.getBoundingSphere(new Sphere()).radius;
+ for(let i=0;i<80;i++){dom.fire('wheel',{deltaY:-400,clientX:400,clientY:300});run(rig,20);}
+ run(rig,400);assert.ok(cam.position.distanceTo(rig.target)>=r*.4-1e-6,`dist ${cam.position.distanceTo(rig.target)} vs radius ${r}`);
+ for(let i=0;i<200;i++){dom.fire('wheel',{deltaY:800});run(rig,5);}
+ run(rig,400);assert.ok(cam.position.distanceTo(rig.target)<=4*6+1e-6);
+});
+
+test('orbit drag rotates with inertia that decays; pan moves the target; dispose removes listeners', ()=>{
+ const cam=new PerspectiveCamera(50,4/3,.1,100);const dom=fakeDom();const rig=new CameraRig(cam,dom.el);rig.setBounds(new Sphere(new Vector3(),5));rig.frame(new Sphere(new Vector3(),1),{view:'front',animate:false});rig.update(1/60);
+ const p0=cam.position.clone();dom.fire('pointerdown',{clientX:400,clientY:300});dom.fire('pointermove',{clientX:460,clientY:300});dom.fire('pointerup',{});
+ rig.update(1/60);const p1=cam.position.clone();assert.ok(p1.distanceTo(p0)>1e-3,'moved');run(rig,1500);const p2=cam.position.clone();run(rig,300);assert.ok(cam.position.distanceTo(p2)<1e-4,'inertia settled');
+ const t0=rig.target.clone();dom.fire('pointerdown',{clientX:400,clientY:300,button:2});dom.fire('pointermove',{clientX:300,clientY:300});dom.fire('pointerup',{});run(rig,800);assert.ok(rig.target.distanceTo(t0)>1e-3,'panned');
+ assert.ok(dom.count()>0);rig.dispose();assert.equal(dom.count(),0);
+});
+
+test('keyboard presets and focusPart', ()=>{
+ const cam=new PerspectiveCamera(50,1,.1,100);const dom=fakeDom();const rig=new CameraRig(cam,dom.el);rig.setBounds(new Sphere(new Vector3(),3));rig.frame(new Sphere(new Vector3(),1),{animate:false});rig.update(1/60);
+ dom.fire('keydown',{key:'2'});run(rig,700);assert.ok(cam.position.clone().sub(rig.target).normalize().z<-.99,'rear');
+ const part=new Box3(new Vector3(.1,.0,.24),new Vector3(.112,.01,.25));rig.focusPart(part,'front');run(rig,700);
+ assert.ok(rig.target.distanceTo(part.getCenter(new Vector3()))<1e-4);assert.ok(cam.position.distanceTo(rig.target)<.2,'close on the part');
+});

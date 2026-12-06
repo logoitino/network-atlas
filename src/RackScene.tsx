@@ -1,5 +1,6 @@
 /** Port LEDs blink at their counter-driven activity rate (userData.blinkHz); status LEDs at 2 Hz; unlit LEDs stay hidden. */
 const ledVisible=(o:T.Object3D,ts:number,reduced:boolean):boolean=>{const u=o.userData;if(u.portLed){if(u.ledColor==='off')return false;const hz=u.blinkHz as number|undefined;return reduced||!hz||Math.floor(ts*hz*2/1000)%2===0;}return reduced||Math.floor(ts/250)%2===0;};
+import {applyStudio,shadowCasting} from './studioLight';
 import {partDragGate} from './poses';
 import {serviceCables} from './service';
 import {applySwapPose,resetSwapPoses,swapPartAt,swapTargets,worldPerMetre,type SwapPart,type SwapPose} from './chassis';
@@ -12,7 +13,7 @@ import {applyPortLive,disposeGroup} from './chassis';
 import {ORV3_UNIT_3D} from './chassis';
 import {useEffect,useRef,useState} from 'react';
 import * as T from 'three';
-import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
+import {RigControls} from './rigControls';
 import {at,deviceUnits,floorRows,rackLabel,rackRow,rackStandard,usesOrv3Adapter,CABLE_TYPES,W,H,type Board,type Device} from './board';
 import {powerProfile} from './power';
 import {cableColor,type CableColorMode} from './cableColors';
@@ -30,14 +31,9 @@ const BACKGROUND=0xe6ecef,PORT_HOVER=0xf59e0b,PORT_SELECTED=0x12b76a,DEVICE_SELE
 function lightStage(scene:T.Scene,renderer:T.WebGLRenderer,span:number){
  scene.background=new T.Color(BACKGROUND);
  scene.fog=new T.Fog(BACKGROUND,span*3.2,span*9);
- // Real shadow maps double the draw calls in software GL; devices get cheap blob contact shadows instead.
- renderer.shadowMap.enabled=false;
- scene.add(new T.HemisphereLight(0xffffff,0xc5ced3,1.45));
- const key=new T.DirectionalLight(0xffffff,1.9),fill=new T.DirectionalLight(0xf1f5ff,.75),front=new T.DirectionalLight(0xffffff,.8);
- key.position.set(span*.5,span*1.1,span*.7);fill.position.set(-7,6,-6);front.position.set(0,3,14);
- key.castShadow=false;key.shadow.mapSize.set(1024,1024);key.shadow.bias=-.0004;key.shadow.normalBias=.02;
- Object.assign(key.shadow.camera,{left:-span,right:span,top:span,bottom:-span,near:.5,far:span*4});
- scene.add(key,fill,front);
+ // Studio light (key/fill/rim + room environment, ACES). Soft shadow maps only on hardware GL; software GL keeps the
+ // cheap blob contact shadows.
+ const st=applyStudio(scene,renderer,{span:Math.max(3,span),exposure:1.1});SHADOWS.on=st.shadows;
  const floor=new T.Mesh(new T.PlaneGeometry(span*14,span*14),new T.MeshStandardMaterial({color:0xf3f5f6,roughness:.95,metalness:0}));
  floor.rotation.x=-Math.PI/2;floor.position.y=-.002;floor.receiveShadow=true;floor.raycast=()=>{};floor.name='light floor';
  const grid=new T.GridHelper(span*4,Math.round(span*2),0xc4ced3,0xdfe5e8);
@@ -61,7 +57,8 @@ export function softwareGL():boolean{
  try{const gl=document.createElement('canvas').getContext('webgl2')??document.createElement('canvas').getContext('webgl');const ext=gl?.getExtension('WEBGL_debug_renderer_info');const name=ext&&gl?String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL)):'';softGL=/swiftshader|llvmpipe|software|softpipe/i.test(name);gl?.getExtension('WEBGL_lose_context')?.loseContext();}catch{softGL=false;}
  return softGL;
 }
-function castShadows(_root:T.Object3D){/* shadow maps disabled; see blobShadow */}
+const SHADOWS={on:false};
+function castShadows(root:T.Object3D){if(SHADOWS.on)shadowCasting(root);}
 const BLOB_GEO=new T.PlaneGeometry(1,1).rotateX(-Math.PI/2);let BLOB_MAT:T.MeshBasicMaterial|undefined;
 /** Soft radial contact shadow on the floor under a device or rack (one shared texture/material). */
 function blobShadow(w:number,d:number,x:number,z:number,y=.003):T.Mesh{
@@ -250,7 +247,10 @@ function projectAnchor(id:string,center:T.Vector3,halfH:number,cam:T.Camera,cont
  return {id,x,y:(yTop+yBot)/2,topEdge:Math.min(yTop,yBot),bottomEdge:Math.max(yTop,yBot)};
 }
 
-function attachCameraPanKeys(cam:T.PerspectiveCamera,controls:OrbitControls){
+/** WASD/arrows, Q/E, F and 1–6/0 now come from the shared CameraRig (focus the 3D view); kept as a no-op for callers. */
+function attachCameraPanKeys(_cam:T.PerspectiveCamera,_controls:RigControls){return ()=>{};
+}
+function legacyPanKeys(cam:T.PerspectiveCamera,controls:RigControls){
  const onKey=(e:KeyboardEvent)=>{
   const tag=(document.activeElement?.tagName||'').toUpperCase();
   if(tag==='INPUT'||tag==='SELECT'||tag==='TEXTAREA')return;
@@ -346,7 +346,8 @@ export function RackScene({
   host.appendChild(renderer.domElement);
   renderer.domElement.setAttribute('aria-label','Orbitable rack preview');
 
-  const controls=new OrbitControls(cam,renderer.domElement);
+  const cb3={current:()=>cbRef.current.selected};let pickBox=(_x:number,_y:number):T.Box3|undefined=>undefined;
+  const controls=new RigControls(cam,renderer.domElement,{front:new T.Vector3(0,0,1),selection:()=>{const id=cb3.current();const a=id?appliances.get(id):undefined;return a?new T.Box3().setFromObject(a.mesh):undefined;},pick:(x,y)=>pickBox(x,y)});
   controls.target.copy(savedView?.target??defaultTarget);
   controls.maxDistance=160;controls.minDistance=.75;
   controls.minPolarAngle=0;controls.maxPolarAngle=Math.PI;
@@ -552,6 +553,7 @@ export function RackScene({
    for(const rw of rows)for(const k of rw.racks.keys()){const x=(k-(rw.racks.length-1)/2)*1.74;for(const z of [-.2,.2])box(.015,trayY-rackTop-.05,.015,x,rackTop+(trayY-rackTop)/2,rowZ.get(rw.row)!+z,0x6d777d,.5,.4,'tray hanger');}
   }
   const guide=createGuide({scene,cam,controls,appliances,centers,reduced:()=>reduced.matches,racked:id=>rackSlots.has(id),viewportH:()=>renderer.domElement.clientHeight||host.clientHeight,viewportW:()=>renderer.domElement.clientWidth||host.clientWidth});guideRef.current=guide;
+  {const bb=new T.Box3();for(const m of pickables)bb.expandByObject(m);if(!bb.isEmpty())controls.setBounds(bb.expandByScalar(1));}
   addPhysicalCables(scene,board,appliances,highlight,curves,.011,{racks:rackSlots,trayY,managers:rackManagers},{mode:gp.current.cableColorMode,onDown:m=>guide.registerPulse(m)});
   guide.refresh(board);guide.setLabels(gp.current.labels!==false);guide.setXray(Boolean(gp.current.xray));guide.setGhost(gp.current.ghostCable??null);guide.setFocus(gp.current.exerciseFocus??null);
   guide.animateNew(scene,newCableIds(prevBoard.current,board));prevBoard.current=board;
@@ -595,6 +597,7 @@ export function RackScene({
    }
    return {device:'',port,component};
   };
+  pickBox=(x,y)=>{const r=pick({clientX:x,clientY:y} as MouseEvent);if(r.port){const sk=appliances.get(r.port.device)?.sockets.get(r.port.port);if(sk)return new T.Box3().setFromObject(sk.mesh).expandByScalar(.02);}const a=r.device?appliances.get(r.device):undefined;return a?new T.Box3().setFromObject(a.mesh):undefined;};
   const hitDevice=(e:MouseEvent|PointerEvent)=>pick(e).device;
   let lastHov='';const emitHover=(p:PortRef|null)=>{const k=p?`${p.device}|${p.port}`:'';if(k===lastHov)return;const prev=lastHov;lastHov=k;if(p)hovCb.current?.(p.device,p.port);else if(prev)hovCb.current?.(prev.split('|')[0],null);};
   const pDown=(e:PointerEvent)=>{down=[e.clientX,e.clientY];if(startDrag(e)){portDown=null;return;}portDown=e.button===0?pick(e).port:null;};
@@ -750,7 +753,8 @@ export function NetworkScene({
   renderer.domElement.setAttribute('aria-label','Interactive 3D network topology');
   host.appendChild(renderer.domElement);
 
-  const controls=new OrbitControls(cam,renderer.domElement);
+  const cb3={current:()=>cb.current.selected};let pickBox=(_x:number,_y:number):T.Box3|undefined=>undefined;
+  const controls=new RigControls(cam,renderer.domElement,{front:new T.Vector3(0,0,1),selection:()=>{const id=cb3.current();const a=id?appliances.get(id):undefined;return a?new T.Box3().setFromObject(a.mesh):undefined;},pick:(x,y)=>pickBox(x,y)});
   controls.target.copy(defaultTarget);
   controls.maxDistance=160;controls.minDistance=.75;
   controls.minPolarAngle=0;controls.maxPolarAngle=Math.PI;
@@ -891,6 +895,7 @@ export function NetworkScene({
     stack.castShadow=true;stack.raycast=()=>{};wires.add(stack);
    }
    {appRef.current=appliances;const sp=swapRef.current,m=sp?appliances.get(sp.deviceId)?.mesh:undefined;if(sp&&m){m.updateMatrixWorld(true);applySwapPose(m,sp);}}
+   {const bb=new T.Box3();for(const g of nodes)bb.expandByObject(g);if(!bb.isEmpty())controls.setBounds(bb.expandByScalar(1.5));}
    addPhysicalCables(wires,next,appliances,lit,curves,.018,undefined,{mode:gp.current.cableColorMode,onDown:m=>guide.registerPulse(m)});
    ordered=verifiedCurves(lit,curves);
    guide.refresh(next);guide.animateNew(wires,newCableIds(prevB,next));
@@ -920,6 +925,7 @@ export function NetworkScene({
    }
    return {device:'',port,component};
   };
+  pickBox=(x,y)=>{const r=pick({clientX:x,clientY:y} as MouseEvent);if(r.port){const sk=appliances.get(r.port.device)?.sockets.get(r.port.port);if(sk)return new T.Box3().setFromObject(sk.mesh).expandByScalar(.02);}const a=r.device?appliances.get(r.device):undefined;return a?new T.Box3().setFromObject(a.mesh):undefined;};
   const hitNode=(e:MouseEvent|PointerEvent)=>pick(e).device;
   let lastHov='';const emitHover=(p:PortRef|null)=>{const k=p?`${p.device}|${p.port}`:'';if(k===lastHov)return;const prev=lastHov;lastHov=k;if(p)hovCb.current?.(p.device,p.port);else if(prev)hovCb.current?.(prev.split('|')[0],null);};
   const onDown=(e:PointerEvent)=>{

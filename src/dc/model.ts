@@ -35,7 +35,7 @@ export type DcFacility={tier?:'I'|'II'|'III'|'IV';grounding:{tmgb?:{x:number;y:n
 export type DcCarrier={name:string;demarc:string;crossConnects:number};
 export type DcTrunk={id:string;from:string;to:string;type:string;fibreCount:number;fibre:FibreType;lengthM:number;trays?:string[];cassette?:string;manual?:boolean};
 export type DcPanel={id:string;rackId:string;enclosure:string;cassettes:string[]};
-export type DcModel={version:1;halls:DcHall[];mmr:{rect:Rect;carriers:DcCarrier[]};
+export type DcModel={/** Operator setpoints / alarm thresholds for facility units (see setpoints.ts). */setpoints?:import('./setpoints.ts').SetpointMap;version:1;halls:DcHall[];mmr:{rect:Rect;carriers:DcCarrier[]};
  electrical:{utility:string;transformers:number;generator:{model:string;count:number};ups:{model:string;count:number;/** Modular UPS: power modules installed per frame (capacity = modules × module kVA). */modules?:number};switchgear:string;topology:Topology};
  mechanical:{chiller:{model:string;count:number};towers:number;economiser:EconomiserKind};
  structuredCabling:{trunks:DcTrunk[];panels:DcPanel[];polarity:'A'|'B'|'C';/** Network placement for server access switches. */layout?:'TOR'|'EOR'|'MOR';/** Cross-connect (separate patch field at the MDA/HDA) vs inter-connect. */crossConnect?:boolean;oob?:boolean};

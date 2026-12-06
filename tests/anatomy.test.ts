@@ -21,7 +21,8 @@ test('every model exposes status LED + power (+ console on rack gear); component
    assert.ok(kinds.has('led'),`${tag(d)} status LED`);
    assert.ok(kinds.has('psu')||kinds.has('power-inlet')||spec.jacks.some(j=>/PoE (in|\+ in)|PoE\)|802\.3a[tf] PoE/i.test(j.label)),`${tag(d)} power`);
    // A basic (unmetered) PDU is a passive power strip with no management console.
-   if(spec.shape==='rack'&&spec.u>0&&!['pdu-1u-nema','ms120-48lp'].includes(d.modelKey??'')&&spec.brand!=='Ubiquiti')assert.ok(kinds.has('console'),`${tag(d)} console`);
+   // ORv3 power/BBU shelves are managed over the shelf-manager port, not a serial console (QA31a F-3).
+   if(spec.shape==='rack'&&spec.u>0&&!['pdu-1u-nema','ms120-48lp'].includes(d.modelKey??'')&&spec.brand!=='Ubiquiti'&&!(d.kind==='power'&&!/^pdu-/.test(d.modelKey??'')))assert.ok(kinds.has('console'),`${tag(d)} console`);
   }
   for(const side of ['front','rear'] as const){
    const s=spec.shape==='rack'?panelSpec(d,{side}):spec;

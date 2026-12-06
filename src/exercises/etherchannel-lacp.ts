@@ -27,7 +27,7 @@ export const exercise:Exercise={
   {id:'verify',title:'Verify Po1 is up (SU) with both members bundled (P) and PC1 reaches PC2',
    check:({board:b})=>{const po=etherChannels(b,'sw1').find(x=>x.id===1);if(!po)return fail('SW1 has no Port-channel1.');const unb=po.members.filter(m=>m.state!=='P');return problems([!po.up&&'Po1 is down.',po.protocol!=='LACP'&&'Po1 is not running LACP.',unb.length>0&&`${unb.map(m=>m.name).join(', ')} not bundled (${unb.map(m=>m.state).join('/')}).`,!reach(b,'pc1','10.0.0.12')&&'PC1 cannot ping PC2.']);},
    hint:'show etherchannel summary — look for Po1(SU) and Gi1/0/23(P) Gi1/0/24(P).',
-   solution:[{device:'sw1',mode:'cli',lines:['show interfaces status']},{device:'pc1',mode:'host',lines:['ping 10.0.0.12']}],focus:{device:'sw1',port:'Cu23'}},
+   solution:[{device:'sw1',mode:'cli',lines:['show etherchannel summary']},{device:'pc1',mode:'host',lines:['ping 10.0.0.12']}],focus:{device:'sw1',port:'Cu23'}},
  ],
  debrief:'Two links, one logical port: STP sees a single Po1, LACP keeps both members forwarding and hashes flows across them.',
 };

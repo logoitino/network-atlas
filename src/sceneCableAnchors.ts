@@ -156,10 +156,18 @@ function socketBounds(socket:PortSocket){
  */
 export function addPortHitTargets(appliance:SceneAppliance,deviceId:string):T.Mesh[]{
  const out:T.Mesh[]=[];
+ // Forgiving targets (1.45 × bore wide, 1.8 × tall) clamped to half the gap to the nearest port on the same face, so a
+ // click at 48-port pitch never lands on the neighbour.
+ appliance.mesh.updateMatrixWorld(true);
+ const all=[...appliance.sockets].map(([p,s])=>{const b=socketBounds(s);return {p,s,c:b.getCenter(new T.Vector3()),z:b.getSize(new T.Vector3())};});
  for(const [port,socket] of appliance.sockets){
   const bounds=socketBounds(socket),size=bounds.getSize(new T.Vector3()),center=bounds.getCenter(new T.Vector3());
+  let hx=size.x*.725,hy=size.y*.9;
+  for(const o of all){if(o.p===port||o.s.side!==socket.side)continue;const dx=Math.abs(o.c.x-center.x),dy=Math.abs(o.c.y-center.y);
+   // neighbours split the space between their centres: hit boxes tile, never overlap
+   if(dy<(o.z.y+size.y)*.45&&dx>1e-6)hx=Math.min(hx,Math.max(size.x*.5,dx/2-1e-5));if(dx<(o.z.x+size.x)*.45&&dy>1e-6)hy=Math.min(hy,Math.max(size.y*.5,dy/2-1e-5));}
   const depth=Math.max(size.z*3,size.y*.9),out_=socket.side==='front'?1:-1;
-  const hit=new T.Mesh(new T.BoxGeometry(size.x*1.45,size.y*1.8,depth),new T.MeshBasicMaterial({color:0xffffff}));
+  const hit=new T.Mesh(new T.BoxGeometry(hx*2,hy*2,depth),new T.MeshBasicMaterial({color:0xffffff}));
   hit.position.set(center.x,center.y,(socket.side==='front'?bounds.max.z:bounds.min.z)+out_*(depth/2-size.z*.9));
   hit.visible=false;hit.castShadow=false;hit.name=`${port} hit target`;
   hit.userData={portHit:true,deviceId,port} satisfies PortHitData;

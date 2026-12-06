@@ -13,7 +13,7 @@ export type Conn='QSFP+'|'PON'|'OSFP1600'|'OSFP'|'STACK'|'SFP56'|'RJ45'|'SFP'|'S
 export type Jack={/** Field-replaceable module bay this jack belongs to. */module?:string;/** Copper line rate in Gb/s when it differs from 1G (mGig 2.5/5/10). */rate?:number;x:number;y:number;w:number;h:number;type:JackType;conn:Conn;label:string;slot?:string;simulated?:boolean;/** Silkscreen legend printed by the jack when it differs from the derived one (e.g. 'WAN1', 'SFP3'). */legend?:string};
 export type Extra={kind:'psu'|'module'|'vent'|'screen'|'led'|'text'|'button'|'ground';x:number;y:number;w:number;h:number;fill?:string;text?:string;/** Name of the part (not drawn on the faceplate; text is). */label?:string};
 export type Shape='rack'|'laptop'|'tower'|'ap'|'disk'|'phone';
-export type PanelSpec={w:number;h:number;u:number;shape:Shape;body:string;bezel:string;ink:string;brand:string;model:string;view:string;jacks:Jack[];extras:Extra[];note?:string;legend?:string[];poe?:boolean;/** Hot-swap fan trays drawn at the rear (defaults per kind). */fans?:number;/** rearJacks/rearExtras describe the COMPLETE rear face (vendor rear layout), not just extra ports. */rearFull?:boolean;/** Note shown for the rear face when rearFull. */rearNote?:string;/** Front-I/O gear: data or stack ports on the REAR face (rear-face coordinates; carry slots). */rearJacks?:Jack[];/** Extra rear-face drawing (coolant QDs, NVLink spine) for front-I/O gear. */rearExtras?:Extra[];/** Rack the gear is built for: 19-inch EIA (default) or 21-inch Open Rack V3. */rackStandard?:RackStandard};
+export type PanelSpec={w:number;h:number;u:number;shape:Shape;body:string;bezel:string;ink:string;brand:string;model:string;view:string;jacks:Jack[];extras:Extra[];note?:string;legend?:string[];poe?:boolean;/** Hot-swap fan trays drawn at the rear (defaults per kind). */fans?:number;/** Jacks already resized to real aperture proportions (trueScaleJacks). */trueScale?:boolean;/** rearJacks/rearExtras describe the COMPLETE rear face (vendor rear layout), not just extra ports. */rearFull?:boolean;/** Note shown for the rear face when rearFull. */rearNote?:string;/** Front-I/O gear: data or stack ports on the REAR face (rear-face coordinates; carry slots). */rearJacks?:Jack[];/** Extra rear-face drawing (coolant QDs, NVLink spine) for front-I/O gear. */rearExtras?:Extra[];/** Rack the gear is built for: 19-inch EIA (default) or 21-inch Open Rack V3. */rackStandard?:RackStandard};
 export type RackStandard='eia19'|'orv3';
 type D=Pick<Device,'kind'|'reference'|'modelKey'>;
 
@@ -130,12 +130,18 @@ function otherFace(d:D,s:PanelSpec,side:PanelSide):PanelSpec{
  // Central service strip: console / management / USB the front face does not already carry, plus the ground lug.
  const hasFront=(re:RegExp)=>s.jacks.some(j=>re.test(j.label));
  const sy=-Math.min(H/2-3,15);
- const deskUnit=s.u===0;
+ const deskUnit=s.u===0,CONSUMER_REAR=new Set(['g5-bullet','nokia-g-010g-p','ucg-max','usw-flex-25g-8-poe','usw-lite-8-poe','usw-lite-16-poe']);
  const noSvc=NO_REAR_SERVICE.has(d.modelKey??'');
- if(!deskUnit&&!noSvc&&!hasFront(/console|debug|vga/i))jacks.push({x:-18,y:sy,w:10,h:8,type:'rj45',conn:'management',label:'Console · RS-232 (RJ-45)'});
- if(!deskUnit&&!noSvc&&!hasFront(/mgmt|management|em0|eth0|ma1|\bmgt\b|fxp0|idrac|ilo|bmc/i)&&!(s.rearJacks??[]).some(j=>j.slot==='Mgmt0')&&d.kind!=='power')jacks.push({x:-6,y:sy,w:10,h:8,type:'rj45',conn:'management',label:`${['switch','router','firewall'].includes(d.kind)?mgmtCliName(d,s.brand):'Mgmt0'} · OOB management (RJ-45)`});
- if(!noSvc&&!s.jacks.some(j=>j.type==='usb'))jacks.push({x:6,y:sy+1.5,w:8,h:5,type:'usb',conn:'USB',label:'USB · image / config / console'});
- extras.push({kind:'ground',x:-18,y:Math.min(H/2-10,sy+11),w:7,h:7,fill:'#b87333',text:'⏚'});
+ // Only rack-mount network and server gear gets the generic service strip; cameras, ONTs, desktop/consumer gear and power
+ // shelves list their own rear parts (no phantom USB/console/ground).
+ const svcOk=s.shape==='rack'&&!deskUnit&&!noSvc&&['switch','router','firewall','server'].includes(d.kind)&&!CONSUMER_REAR.has(d.modelKey??'');
+ if(svcOk&&!hasFront(/console|debug|vga/i))jacks.push({x:-18,y:sy,w:10,h:8,type:'rj45',conn:'management',label:'Console · RS-232 (RJ-45)'});
+ if(svcOk&&!hasFront(/mgmt|management|em0|eth0|ma1|\bmgt\b|fxp0|idrac|ilo|bmc/i)&&!(s.rearJacks??[]).some(j=>j.slot==='Mgmt0')&&d.kind!=='power')jacks.push({x:-6,y:sy,w:10,h:8,type:'rj45',conn:'management',label:`${['switch','router','firewall'].includes(d.kind)?mgmtCliName(d,s.brand):'Mgmt0'} · OOB management (RJ-45)`});
+ if(svcOk&&!s.jacks.some(j=>j.type==='usb'))jacks.push({x:6,y:sy+1.5,w:8,h:5,type:'usb',conn:'USB',label:'USB · image / config / console'});
+ if(svcOk)extras.push({kind:'ground',x:-18,y:Math.min(H/2-10,sy+11),w:7,h:7,fill:'#b87333',text:'⏚'});
+ // keep the strip clear of the model's own rear ports / modules (e.g. EX4300 QSFP+ VC ports)
+ {const own=[...(s.rearJacks??[]),...(s.rearExtras??[])],hit=(a:{x:number;y:number;w:number;h:number})=>own.some(o=>a.x<o.x+o.w+1&&a.x+a.w>o.x-1&&a.y<o.y+o.h+1&&a.y+a.h>o.y-1);
+  for(const j of [...jacks,...extras.filter(e=>e.kind==='ground')]){let g=0;while(hit(j)&&g++<20)j.x-=12;}}
  jacks.push(...(s.rearJacks??[]));extras.push(...(s.rearExtras??[]));
  if(d.modelKey==='pdu-0u-ap8868')return {...base,view:'Rear · mounting',jacks:[{x:-6,y:-296,w:12,h:9,type:'blank',conn:'management',label:'Power input cord (CS8365 3-phase 208 V 50 A, 1.83 m, exits at the top)'}],extras:[{kind:'module',x:-10,y:-250,w:20,h:10,fill:'#2a2f34',text:'',label:'Tool-less mounting button (upper)'},{kind:'module',x:-10,y:240,w:20,h:10,fill:'#2a2f34',text:'',label:'Tool-less mounting button (lower)'},{kind:'ground',x:-4,y:280,w:7,h:7,fill:'#b87333',text:'⏚'}],note:'Back of a ZeroU PDU: two tool-less mounting buttons that lock into the rack side channel; input cord leaves at the top.'};
  if(d.kind==='power'&&/^pdu-/.test(d.modelKey??'')){
@@ -144,6 +150,9 @@ function otherFace(d:D,s:PanelSpec,side:PanelSide):PanelSpec{
  }
  if(d.kind==='power'){
   extras.push({kind:'module',x:22,y:-Math.min(H/2-3,18),w:60,h:Math.min(H-6,36),fill:'#b87333',text:'48 V busbar clip'});
+  // A BBU shelf charges from and discharges onto the 48 V busbar: no AC input. Power shelves take 3-phase AC.
+  if(/bbu/.test(d.modelKey??''))return {...base,view:'Rear · busbar',jacks:[],extras:[...extras,{kind:'ground',x:-W/2+ear+6,y:-4,w:7,h:7,fill:'#b87333',text:'⏚'}],note:'Rear: the clip that charges from and discharges onto the rack\'s 48 V busbar (no AC input).'};
+  extras.push({kind:'ground',x:-W/2+ear+20,y:-4,w:7,h:7,fill:'#b87333',text:'⏚'});
   jacks.push({x:-W/2+ear+4,y:-4,w:9,h:8,type:'blank',conn:'management',label:'AC input · 3-phase inlet'});
   return {...base,view:'Rear · busbar & AC input',jacks,extras,note:'Rear: AC input and the clip that drives the rack\'s 48 V busbar.'};
  }
@@ -168,6 +177,7 @@ function otherFace(d:D,s:PanelSpec,side:PanelSide):PanelSpec{
  for(let i=0;i<fans;i++)extras.push({kind:'module',x:fanLeft?-W/2+ear+i*(fw+3):W/2-ear-(fans-i)*(fw+3),y:-fh/2,w:fw,h:fh,fill:'#2b3035',text:`FAN ${i+1} ${flow==='back-to-front'?'⊗':'⊙'}`});
  // Airflow legend in the free centre strip under the ground lug (clear of the brand line at the bottom-left).
  if(s.fans!==0)extras.push({kind:'text',x:-26,y:Math.min(H/2-8,sy+19),w:50,h:7,text:flow==='back-to-front'?'⊗ back-to-front':'⊙ front-to-back',label:flow==='back-to-front'?'Airflow: intake at the rear (back-to-front)':'Airflow: exhaust at the rear (front-to-back)'});
+ if(!extras.length)extras.push({kind:'text',x:-W/4,y:-6,w:W/2,h:12,text:jacks.length?'Rear · power input only':'Rear · no ports'});
  return {...base,view:'Rear · power & cooling',jacks,extras,note:`Rear: ${prof.feed==='busbar'?'48 V busbar connection':`${prof.psuCount} × ${prof.psuW} W PSUs`}${fans?`, ${fans} fan trays`:''}. ⊙ = air leaves toward you, ⊗ = air enters. ${prof.illustrative?'Power figures are typical, illustrative.':''}`.trim()};
 }
 /** Front-panel buttons the real gear has (Cisco MODE, recessed RESET on Meta/OCP switches and firewalls). */
@@ -214,10 +224,45 @@ function serviceButtons(d:D,s:PanelSpec):Extra[]{
  for(const [x,y] of [[minX,maxY+2],[minX,minY-6],[minX+6,maxY+2],[minX-6,maxY+2],[minX+6,minY]])if(free(x,y,4,4))return [{kind:'button',x,y,w:4,h:4,fill:'#c9d1d6',label}];
  return [];
 }
+/* ───────── true-scale jacks (v31): every aperture keeps its real width:height ───────── */
+/** Real connector sizes (mm, W × H) as seen on the faceplate (QA31a table): RJ-45 jack housing 14 × 13, SFP cage
+    14 × 8.6, QSFP cage 18.4 × 8.6, QSFP-DD 18.75 × 8.6, OSFP 22.6 × 13, LC duplex adapter 12.7 × 9.5, MPO adapter
+    12.6 × 7.6, USB-A 12 × 4.5, USB mini/micro-B 7 × 3.5. One size per connector across every faceplate. */
+export const JACK_MM:Record<string,[number,number]>={RJ45:[14,13],management:[14,13],SFP:[14,8.6],'SFP+':[14,8.6],SFP28:[14,8.6],SFP56:[14,8.6],PON:[14,8.6],
+ QSFP:[18.4,8.6],'QSFP+':[18.4,8.6],QSFP28:[18.4,8.6],QSFP56:[18.4,8.6],'QSFP-DD':[18.75,8.6],OSFP:[22.6,13],OSFP1600:[22.6,13],STACK:[18.4,8.6],LC:[12.7,9.5],MPO:[12.6,7.6],USB:[12,4.5]};
+/** Panel units per mm on both axes (340 units = 482.6 mm): jacks keep their true shape in the uniformly-scaled 2D view. */
+export const UNIT_MM=RACK_FACE_W/482.6,UNIT_X=UNIT_MM,UNIT_Y=UNIT_MM;
+const realSize=(j:Jack):[number,number]|undefined=>{if(j.type==='blank')return;const mm=j.type==='usb'?(/mini|micro|type-c|usb-c/i.test(j.label)?[7,3.5] as [number,number]:JACK_MM.USB):JACK_MM[j.conn as string];if(!mm)return;
+ // Cages mounted on their side (2RU 64 × OSFP: vertical cages in two rows of 32) keep that orientation.
+ const portrait=j.h>j.w*1.15,rot=j.type!=='rj45'&&portrait&&mm[0]>mm[1];return rot?[mm[1]*UNIT_MM,mm[0]*UNIT_MM]:[mm[0]*UNIT_MM,mm[1]*UNIT_MM];};
+/** Which row of a stacked pair a jack is in (stacked RJ-45 / cages): top row latches/bails up, bottom row down. */
+export function jackRow(jacks:readonly Jack[],j:Jack):'top'|'bottom'|'single'{
+ const cx=j.x+j.w/2,cy=j.y+j.h/2;let above=false,below=false;
+ for(const o of jacks){if(o===j)continue;const ox=o.x+o.w/2,oy=o.y+o.h/2;if(Math.abs(ox-cx)>Math.max(o.w,j.w)/2)continue;if(oy<cy-j.h*.5&&cy-oy<(o.h+j.h)*.9)above=true;if(oy>cy+j.h*.5&&oy-cy<(o.h+j.h)*.9)below=true;}
+ return above&&!below?'bottom':below&&!above?'top':'single';
+}
+/** Resize every jack of a rack face to its real size (centres stay put). A family only shrinks (uniformly, on that
+    face) when true scale would touch a neighbour or leave the face. */
+export function trueScaleJacks(jacks:Jack[],w:number,h:number):Jack[]{
+ const keyOf=(j:Jack)=>`${j.type}|${JACK_MM[j.conn as string]?j.conn:j.type}`;
+ const t=jacks.map(j=>realSize(j)),k=new Map<string,number>();
+ for(let i=0;i<jacks.length;i++){const r=t[i];if(!r)continue;const key=keyOf(jacks[i]);if(!k.has(key))k.set(key,1);k.set(key,Math.min(k.get(key)!,(h-2)/r[1],(w-4)/r[0]));}
+ const cx=(j:Jack)=>j.x+j.w/2,cy=(j:Jack)=>j.y+j.h/2,gap=.9;
+ for(let pass=0;pass<6;pass++){let changed=false;
+  for(let i=0;i<jacks.length;i++)for(let n=i+1;n<jacks.length;n++){const a=jacks[i],b=jacks[n],ra=t[i],rb=t[n];if(!ra&&!rb)continue;
+   const ka=ra?k.get(keyOf(a))!:1,kb=rb?k.get(keyOf(b))!:1,wa=ra?ra[0]*ka:a.w,ha=ra?ra[1]*ka:a.h,wb=rb?rb[0]*kb:b.w,hb=rb?rb[1]*kb:b.h;
+   const ox=(wa+wb)/2+gap-Math.abs(cx(a)-cx(b)),oy=(ha+hb)/2+gap-Math.abs(cy(a)-cy(b));if(ox<=0||oy<=0)continue;
+   // shrink along the axis that needs the least change, both families proportionally
+   const fx=Math.max(.05,(Math.abs(cx(a)-cx(b))-gap)/((wa+wb)/2)),fy=Math.max(.05,(Math.abs(cy(a)-cy(b))-gap)/((ha+hb)/2)),f=Math.min(1,Math.max(fx,fy));
+   if(f<.999){if(ra)k.set(keyOf(a),ka*f);if(rb&&keyOf(b)!==keyOf(a))k.set(keyOf(b),kb*f);changed=true;}}
+  if(!changed)break;}
+ return jacks.map((j,i)=>{const r=t[i];if(!r)return j;const kk=k.get(keyOf(j))!,nw=+(r[0]*kk).toFixed(3),nh=+(r[1]*kk).toFixed(3);return {...j,x:+(cx(j)-nw/2).toFixed(3),y:+(cy(j)-nh/2).toFixed(3),w:nw,h:nh};});
+}
 function primarySpec(d:D):PanelSpec{
  const k=`${d.kind}|${d.reference??''}|${defaultPanelModel(d)??''}|${modSig(d)}`;
  let hit=specCache.get(k);
  if(!hit){const base=baseSpec(d),m=d.reference??defaultPanelModel(d)??(d.kind==='router'?'c8300-2n2s-4t2x':d.kind==='firewall'?'fpr-1140':d.kind==='switch'?'c9300-48p':'');const legend=LEGEND[m]??(base.extras.some(e=>e.kind==='led')?ledLegend(base.brand,base.model,d.kind):undefined);hit={...base,...withMgmt(d,{...base,jacks:assignSlots(base.jacks,d.kind)}),extras:paintBeacon([...base.extras,...serviceButtons(d,base)],legend),legend,poe:POE_MODELS.has(m)};specCache.set(k,hit);}
+ if(hit.shape==='rack'&&!hit.trueScale){hit={...hit,trueScale:true,jacks:trueScaleJacks(hit.jacks,hit.w,hit.h),...(hit.rearJacks?{rearJacks:trueScaleJacks(hit.rearJacks,hit.w,hit.h)}:{})};specCache.set(k,hit);}
  return hit;
 }
 function baseSpec(d:D):PanelSpec{
@@ -253,10 +298,10 @@ function baseSpec(d:D):PanelSpec{
   case 'mx204':{
    const q=cages(4,{x0:-60,y0:-10,pitch:15,rowGap:11,w:13,h:9,type:'qsfp',conn:'QSFP28',name:i=>`et-0/0/${i-1}`,slot:i=>i<=2?`Cu${i}`:undefined});
    const x=cages(8,{x0:10,y0:-9,pitch:12,rowGap:10.5,w:10,h:6.6,type:'sfp',conn:'SFP+',name:i=>`xe-0/1/${i-1}`,slot:fo2});
-   return rack({u:1,body:'#2a2d30',bezel:'#4a4f54',ink:'#e9eef0',brand:'Juniper',model:'MX204',view:'Front',jacks:[...q,...x,{x:-120,y:-4,w:10,h:8,type:'rj45',conn:'management',label:'fxp0 · management (RJ-45)'}],extras:[{kind:'vent',x:-160,y:-12,w:30,h:24},...leds(110)],note:'No RJ-45 data ports: cable it with optics or DAC.'});
+   return rack({u:1,body:'#2a2d30',bezel:'#4a4f54',ink:'#e9eef0',brand:'Juniper',model:'MX204',view:'Front',jacks:[...q,...x,{x:-120,y:-11,w:10,h:8,type:'rj45',conn:'management',label:'fxp0 · management (RJ-45)'},{x:-120,y:1,w:10,h:8,type:'rj45',conn:'management',label:'CON · console RS-232 (RJ-45)'},{x:-104,y:-3,w:8,h:4,type:'usb',conn:'USB',label:'USB (front, port side)'}],extras:[{kind:'vent',x:-160,y:-12,w:30,h:24},...leds(110)],note:'No RJ-45 data ports: cable it with optics or DAC.'});
   }
   case 'pa-3220':{
-   const jacks:Jack[]=[{x:-150,y:-11,w:10,h:8,type:'rj45',conn:'management',label:'MGT'},{x:-150,y:1,w:10,h:8,type:'rj45',conn:'management',label:'HA1-A'}];
+   const jacks:Jack[]=[{x:-150,y:-11,w:10,h:8,type:'rj45',conn:'management',label:'MGT'},{x:-150,y:1,w:10,h:8,type:'rj45',conn:'management',label:'HA1-A'},{x:-150,y:13,w:10,h:8,type:'rj45',conn:'management',label:'Console · RS-232 (RJ-45)'},{x:-163,y:13,w:5,h:3,type:'usb',conn:'USB',label:'Micro-USB console'},{x:-164,y:4,w:8,h:4,type:'usb',conn:'USB',label:'USB (front)'}];
    jacks.push(...field(12,{x0:-118,y0:-11,pitch:12.5,rowGap:12,block:3,blockGap:4,w:10,h:8,type:'rj45',conn:'RJ45',name:n=>`ethernet1/${n}`,slot:n=>n<=2?`Cu${n}`:undefined}));
    jacks.push(...cages(4,{x0:-28,y0:-10.5,pitch:12.5,rowGap:12,w:10,h:7,type:'sfp',conn:'SFP',name:i=>`ethernet1/${12+i}`,slot:()=>undefined}));
    jacks.push(...cages(4,{x0:6,y0:-10.5,pitch:12.5,rowGap:12,w:10,h:7,type:'sfp',conn:'SFP+',name:i=>`ethernet1/${16+i}`,slot:i=>i===1?'Fo1':undefined}));
@@ -264,7 +309,7 @@ function baseSpec(d:D):PanelSpec{
   }
   case 'fortigate-100f':{
    const jacks:Jack[]=[{x:-150,y:-11,w:10,h:8,type:'rj45',conn:'RJ45',label:'wan1',slot:'Cu1',legend:'WAN1'},{x:-150,y:1,w:10,h:8,type:'rj45',conn:'RJ45',label:'wan2',legend:'WAN2'},{x:-136,y:-11,w:10,h:8,type:'rj45',conn:'management',label:'mgmt'},{x:-136,y:1,w:10,h:8,type:'rj45',conn:'management',label:'ha1'}];
-   jacks.push({x:-124,y:-11,w:10,h:8,type:'rj45',conn:'management',label:'dmz'},{x:-124,y:1,w:10,h:8,type:'rj45',conn:'management',label:'ha2'});
+   jacks.push({x:-124,y:-11,w:10,h:8,type:'rj45',conn:'management',label:'dmz'},{x:-124,y:1,w:10,h:8,type:'rj45',conn:'management',label:'ha2'},{x:-162,y:-11,w:9,h:8,type:'rj45',conn:'management',label:'Console · RS-232 (RJ-45)'},{x:-162,y:3,w:8,h:4,type:'usb',conn:'USB',label:'USB (front)'});
    jacks.push(...field(16,{x0:-110,y0:-11,pitch:12,rowGap:12,block:4,blockGap:4,w:10,h:8,type:'rj45',conn:'RJ45',name:n=>`port${n}`,slot:n=>n===1?'Cu2':undefined}));
    jacks.push(...cages(8,{x0:-6,y0:-10.5,pitch:12,rowGap:12,w:10,h:7,type:'sfp',conn:'SFP',name:i=>`port${16+i}`,slot:()=>undefined}).map((j,i):Jack=>({...j,legend:`SFP${i+1}`})));
    jacks.push(...cages(2,{x0:52,y0:-10.5,pitch:12,rowGap:12,w:10,h:7,type:'sfp',conn:'SFP+',name:i=>`x${i}`,slot:i=>i===1?'Fo1':undefined}));
@@ -371,6 +416,17 @@ export const patchPartner=(port:string)=>{const m=port.match(/^(Cu|Fo)(\d+)$/),n
 /** The device has a real RJ-45 out-of-band management jack (board slot Mgmt0, CLI name mgmtCliName). */
 export const hasMgmtPort=(d:D)=>['switch','router','firewall'].includes(d.kind)&&Boolean(jackFor(d,'Mgmt0'));
 export function jackFor(d:D,slot:string){const s=panelSpec(d);return s.jacks.find(j=>j.slot===slot)??s.rearJacks?.find(j=>j.slot===slot);}
+/** The jack of a slot only if it sits on the face being drawn (rear ports never get a box on the front view). */
+export function faceJack(d:D,slot:string,side?:PanelSide):Jack|undefined{return panelSpec(d,side?{side}:undefined).jacks.find(j=>j.slot===slot);}
+/** Click/highlight box for a port on a face: generous (≥ 14 units) where space allows, clamped to half the gap to the
+    nearest neighbour so it never covers the next port. */
+export function portHitBox(d:D,slot:string,side?:PanelSide):{x:number;y:number;w:number;h:number}|undefined{
+ const s=panelSpec(d,side?{side}:undefined),j=s.jacks.find(x=>x.slot===slot);if(!j)return;
+ const cx=j.x+j.w/2,cy=j.y+j.h/2;let hx=Math.max(7,j.w/2+2.5),hy=Math.max(7,j.h/2+2.5);
+ for(const o of s.jacks){if(o===j)continue;const ox=o.x+o.w/2,oy=o.y+o.h/2,dx=Math.abs(ox-cx),dy=Math.abs(oy-cy);
+  if(dy<(o.h+j.h)/2)hx=Math.min(hx,Math.max(j.w/2+.2,dx-o.w/2-.2));if(dx<(o.w+j.w)/2)hy=Math.min(hy,Math.max(j.h/2+.2,dy-o.h/2-.2));}
+ return {x:cx-hx,y:cy-hy,w:hx*2,h:hy*2};
+}
 /** Center of a simulated port relative to the device center. */
 /** CLI name of the out-of-band management port by platform (board slot Mgmt0). */
 export function mgmtCliName(d:D,brand?:string):string{
@@ -632,7 +688,7 @@ export const STACK_FAMILY:Record<string,string>={'c9300-48p':'StackWise-480','c9
 /** StackPower connectors (C9300 / C9300X rear, beside the StackWise ports): power sharing across a stack. */
 export const STACKPOWER:Extra[]=[{kind:'module',x:18,y:2,w:11,h:8,fill:'#3d4a57',text:'SP1',label:'StackPower 1 (CAB-SPWR cable)'},{kind:'module',x:31,y:2,w:11,h:8,fill:'#3d4a57',text:'SP2',label:'StackPower 2 (CAB-SPWR cable)'}];
 /** C9300 front: USB mini-B console (5-pin) and USB 2.0 Type-A beside the LED block (Cisco C9300 HIG). */
-const C9300_FRONT_USB:Jack[]=[{x:-136,y:-12,w:6,h:3.5,type:'usb',conn:'USB',label:'USB mini-B console (5-pin)'},{x:-137,y:6,w:8,h:3.5,type:'usb',conn:'USB',label:'USB 2.0 Type-A (images, config)'}];
+const C9300_FRONT_USB:Jack[]=[{x:-139,y:4,w:6,h:3.5,type:'usb',conn:'USB',label:'USB mini-B console (5-pin)'},{x:-140,y:11,w:8,h:3.5,type:'usb',conn:'USB',label:'USB 2.0 Type-A (images, config)'}];
 /** Catalyst 9300 / 9300X rear panel, left to right (Cisco C9300 Hardware Installation Guide, Figure 5): USB 3.0 SSD
     port, MGMT RJ-45, StackWise ports, PSU 1 and PSU 2, BEACON LED, RJ-45 CONSOLE, three fan modules, StackPower. */
 function c9300Rear(family:string,psuPid:string,fanPid:string):{rearJacks:Jack[];rearExtras:Extra[];rearFull:true;rearNote:string}{
@@ -703,7 +759,7 @@ function patchSpec2(m:string|undefined):PanelSpec|undefined{
  switch(m){
   case 'cat6a-24-stp':{
    const jacks:Jack[]=Array.from({length:24},(_,i):Jack=>({x:-134+i*10.6+Math.floor(i/6)*5,y:-4,w:8.4,h:8,type:'rj45',conn:'RJ45',label:`Port ${String(i+1).padStart(2,'0')} · Cat6A F/UTP keystone (T568B)`,legend:String(i+1)}));
-   return rack({u:1,body:'#2a2e32',bezel:'#4b5157',ink:'#e9eef0',brand:'Keystone',model:'24-port Cat6A shielded patch panel',view:'Front',jacks,extras:[{kind:'text',x:-150,y:-14,w:30,h:6,text:'CAT6A STP'},{kind:'text',x:-150,y:8,w:30,h:5,text:'T568B'},{kind:'module',x:-134,y:-14,w:270,h:5,fill:'#f2f2ee',text:'',label:'write-on port label strip'}],fans:0,note:PATCH_SPEC['cat6a-24-stp'].note,
+   return rack({u:1,body:'#2a2e32',bezel:'#4b5157',ink:'#e9eef0',brand:'Keystone',model:'24-port Cat6A shielded patch panel',view:'Front',jacks,extras:[{kind:'text',x:-150,y:-14,w:30,h:6,text:'CAT6A STP'},{kind:'text',x:-150,y:8,w:30,h:5,text:'T568B'},{kind:'module',x:-134,y:-20.5,w:270,h:4,fill:'#f2f2ee',text:'',label:'write-on port label strip'}],fans:0,note:PATCH_SPEC['cat6a-24-stp'].note,
     rearFull:true,rearJacks:[],rearExtras:[...Array.from({length:24},(_,i):Extra=>({kind:'module',x:134-(i*10.6+Math.floor(i/6)*5)-8.4,y:-12,w:8.4,h:10,fill:'#b8bec3',text:'',label:`keystone ${i+1} rear (shielded F/UTP, cable clamp)`})),{kind:'module',x:-150,y:6,w:300,h:3,fill:'#b87333',text:'',label:'ground bar (bonds every keystone shield)'},{kind:'ground',x:150,y:-4,w:7,h:7,fill:'#b87333',text:'⏚'}],rearNote:'Rear: 24 shielded keystones bonded to a copper ground bar with a lug to the rack TGB (TIA-607).'});
   }
   case 'cat6-48-utp':{
@@ -712,7 +768,7 @@ function patchSpec2(m:string|undefined):PanelSpec|undefined{
   }
   case 'fhd-1u-4cas':{
    const jacks:Jack[]=[],extras:Extra[]=[];
-   for(let c=0;c<4;c++){extras.push({kind:'module',x:-150+c*76,y:-14,w:72,h:28,fill:'#30363c',text:`Cassette ${c+1}`});
+   for(let c=0;c<4;c++){extras.push({kind:'module',x:-150+c*76,y:-14,w:72,h:28,fill:'#30363c',text:'',label:`Cassette ${c+1}`},{kind:'text',x:-148+c*76,y:-20,w:40,h:5,text:`CASSETTE ${c+1}`});
     for(let k=0;k<6;k++){const n=c*6+k+1;jacks.push({x:-146+c*76+k*11.2,y:-4,w:9,h:8,type:'lc',conn:'LC',label:`C${c+1}-${k+1} · LC duplex (cassette ${c+1} position ${k+1})`,legend:`${n}`,slot:`Fo${n}`});}}
    // Rear: each cassette's MPO-12 adapter (pinned / male cassette side, key-up), seen from the rear so cassette 1 is on the right.
    const rearJacks:Jack[]=[],rearExtras:Extra[]=[];

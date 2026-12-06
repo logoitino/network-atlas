@@ -283,7 +283,8 @@ export function deviceCommands(b:Board,d:Device,port?:string):GuideCommands|unde
 }
 
 /* ---------------- the live suggestion for the current context ---------------- */
-export function liveSuggestion(b:Board,ctx:{device?:string;port?:string;view?:GuideView}):Suggestion{
+/** `exercise`: a guided exercise is open — its own task order wins, so the rack-power-first nag is held back (QA D-12). */
+export function liveSuggestion(b:Board,ctx:{device?:string;port?:string;view?:GuideView;exercise?:boolean}):Suggestion{
  const d=ctx.device?at(b,ctx.device):undefined;
  if(d&&ctx.port&&ports(d).includes(ctx.port)){
   const e={device:d.id,port:ctx.port},c=cableAt(b,e),pn=realPortName(d,ctx.port);
@@ -306,15 +307,15 @@ export function liveSuggestion(b:Board,ctx:{device?:string;port?:string;view?:Gu
   const what={blanking:'Blanking panel — covers empty U so hot exhaust cannot recirculate to the inlets.','horizontal-manager':'Horizontal cable manager — patch cords from the switch/panel beside it run through its fingers.','vertical-manager':'Vertical cable manager — carries patch cords up and down the rack side.',shelf:'Rack shelf — holds desktop / wall-mount units.'}[role];
   return next?{tone:'info',title:`${d.name}: ${next.label.toLowerCase()}`,body:`${what} ${next.detail}.`,actions:[]}:{tone:'ok',title:`${d.name} is in place`,body:`${what} Nothing to power or configure.`,actions:[]};}
  if(d){
-  const rp=rackPowerStep(b,d,ctx.view);if(rp)return {tone:'warn',title:rp.title,body:rp.body,actions:rp.action?[rp.action]:[]};
+  const rp=ctx.exercise?undefined:rackPowerStep(b,d,ctx.view);if(rp)return {tone:'warn',title:rp.title,body:rp.body,actions:rp.action?[rp.action]:[]};
   const list=deviceChecklist(b,d,ctx.view),next=list.find(i=>!i.done);
   if(next)return {tone:'warn',title:`${d.name}: ${next.label.toLowerCase()}`,body:next.detail,actions:next.action?[next.action]:[],commands:next.action?.kind==='profile'?{device:d.id,lines:['configure terminal',`interface ${cliPort(d,next.action.port)}`,...(next.action.profile.mode==='access'?['switchport mode access',`switchport access vlan ${next.action.profile.vlan}`]:['switchport mode trunk',`switchport trunk allowed vlan ${next.action.profile.allowed.join(',')}`]),'end']}:deviceCommands(b,d)};
   return {tone:'ok',title:`${d.name} is set up`,body:`${list.length} checks pass. Try a show command or trace a path.`,actions:[],commands:deviceCommands(b,d)};
  }
- const dc=dcContext(b,ctx.view);
+ const dc=!ctx.exercise&&dcContext(b,ctx.view);
  if(!b.devices.length&&(dc||b.racks.length))return b.racks.length?{tone:'info',title:'Power the rack first',body:'Data-center order: rack → power → mount → cable. Drag PDU A and PDU B into the rack\'s rear zero-U channels (one per feed), mount the heaviest gear lowest, cord every PSU to A and B — and only then run network cables.',actions:[]}
   :{tone:'info',title:'Start with a rack',body:'Add a rack from the equipment library (Racks), then power it: PDU A and PDU B first, then mount switches and servers, cord their PSUs, and cable last.',actions:[]};
- if(dc||b.devices.some(x=>isPdu(x))){const need=b.devices.find(x=>rackPowerStep(b,x,ctx.view));if(need){const st=rackPowerStep(b,need,ctx.view)!;return {tone:'warn',title:st.title,body:st.body,actions:st.action?[st.action]:[]};}}
+ if(!ctx.exercise&&(dc||b.devices.some(x=>isPdu(x)))){const need=b.devices.find(x=>rackPowerStep(b,x,ctx.view));if(need){const st=rackPowerStep(b,need,ctx.view)!;return {tone:'warn',title:st.title,body:st.body,actions:st.action?[st.action]:[]};}}
  if(!b.devices.length)return {tone:'info',title:'Start building',body:'Drag a switch and an endpoint from the equipment library onto the map, then drag a cable from the tray between their ports.',actions:[]};
  const lonely=b.devices.find(v=>ports(v).length>0&&!passiveRole(v)&&!isPdu(v)&&v.kind!=='power'&&!b.cables.some(c=>c.a.device===v.id||c.b.device===v.id));
  if(lonely){const free=ports(lonely).find(p=>!cableAt(b,{device:lonely.id,port:p}));const t=free?cablesForPort(b,{device:lonely.id,port:free})[0]:undefined;return {tone:'info',title:`${lonely.name} isn't connected`,body:t?`Its ${realPortName(lonely,free!)} takes ${CABLE_TYPES[t].label}. Drag that cable from the tray onto it.`:'Click it to see its ports.',actions:[...(t?[{kind:'cable',type:t,from:{device:lonely.id,port:free!},label:`Plug ${CABLE_TYPES[t].label} into ${lonely.name}`} as GuideAction]:[]),{kind:'focus',device:lonely.id,label:`Open ${lonely.name}`}]};}

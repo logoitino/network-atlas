@@ -1,6 +1,7 @@
+import {applyStudio,shadowCasting} from './studioLight';
 import {useEffect,useRef,useState} from 'react';
 import * as T from 'three';
-import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
+import {RigControls} from './rigControls';
 import type {Lab,NodeId} from './model';
 import {link,focusPort} from './model';
 import {blank,make,type Board,type Device} from './board';
@@ -42,13 +43,14 @@ export function Hardware({lab,selected,onSelect}:{lab:Lab;selected:NodeId;onSele
  const parts=partsFor(benchBoard(lab).devices[0]);
  useEffect(()=>{const root=mount.current;if(!root)return;let renderer:T.WebGLRenderer;try{renderer=new T.WebGLRenderer({antialias:true,alpha:false});}catch{setGpu(false);return;}
   setGpu(true);const scene=new T.Scene();scene.background=new T.Color(0x101921);const camera=new T.PerspectiveCamera(36,1,.05,200);renderer.setPixelRatio(Math.min(devicePixelRatio,1.65));renderer.outputColorSpace=T.SRGBColorSpace;root.appendChild(renderer.domElement);
-  const controls=new OrbitControls(camera,renderer.domElement);controls.enableDamping=true;controls.screenSpacePanning=true;
-  scene.add(new T.HemisphereLight(0xdfeaf2,0x2a3438,2.2));const key=new T.DirectionalLight(0xffffff,2.2);key.position.set(6,10,8);scene.add(key);const fill=new T.DirectionalLight(0x9fd9ff,.8);fill.position.set(-6,4,-8);scene.add(fill);
+  const controls=new RigControls(camera,renderer.domElement,{front:new T.Vector3(0,0,1)});
+
   // the switch on a bench mat
   let b=benchBoard(state.current.lab),dev=b.devices[0];const sw=inspectMesh(dev,b);scene.add(sw);sw.updateMatrixWorld(true);
+  const studio=applyStudio(scene,renderer,{span:new T.Box3().setFromObject(sw).getSize(new T.Vector3()).length(),exposure:1.05});if(studio.shadows)shadowCasting(sw);
   const box=new T.Box3().setFromObject(sw),size=box.getSize(new T.Vector3()),c=box.getCenter(new T.Vector3()),R=size.length();
   const mat=new T.Mesh(new T.BoxGeometry(size.x*1.6,R*.01,size.z*2.4),new T.MeshStandardMaterial({color:0x1d2a30,roughness:.9}));mat.position.set(c.x,box.min.y-R*.006,c.z);scene.add(mat);
-  controls.target.copy(c);controls.minDistance=R*.15;controls.maxDistance=R*4;
+  controls.target.copy(c);controls.setBounds(box.clone().expandByScalar(R));
   const front=()=>new T.Vector3(c.x+R*.25,c.y+R*.32,c.z+R*.95),rear=()=>new T.Vector3(c.x-R*.25,c.y+R*.32,c.z-R*.95);camera.position.copy(front());
   const reduce=matchMedia('(prefers-reduced-motion: reduce)');let move:{t:number;from:T.Vector3;to:T.Vector3;tf:T.Vector3;tt:T.Vector3}|null=null;controls.addEventListener('start',()=>{move=null;});
   const glide=(pos:T.Vector3,target=c.clone())=>{if(reduce.matches){camera.position.copy(pos);controls.target.copy(target);controls.update();}else move={t:performance.now(),from:camera.position.clone(),to:pos,tf:controls.target.clone(),tt:target};};
