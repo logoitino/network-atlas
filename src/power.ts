@@ -2,7 +2,7 @@
    datasheets/OCP material for each model where published; values marked `illustrative` are reasonable
    class figures, not vendor numbers. All results are teaching values. */
 import {PHYSICAL} from './specs/physical.ts';
-import {isPdu,pduFeed,pduSummary,PDU_MODELS} from './service.ts';
+import {isPdu,pduFeed,pduSummary,pduLoad,PDU_MODELS} from './service.ts';
 import {airflowProblems} from './psuSpec.ts';
 import {LIQUID_SPEC} from './panels.ts';
 import {deviceUnits,rackStandard,usesOrv3Adapter,type Board,type Device,type Rack} from './board.ts';
@@ -90,14 +90,18 @@ export function rackPower(board:Board,rackId:string,o:{traffic?:number}={}):Rack
   const load=(f:'A'|'B')=>pdus.filter(p=>pduFeed(p)===f).reduce((t,p)=>t+(pduSummary(board,p)?.watts??0),0),la=load('A'),lb=load('B');
   if(!Bc)warnings.push('Only feed A PDUs in this rack: no A/B redundancy — add a feed B PDU (0U on the right side).');
   if(!A)warnings.push('Only feed B PDUs in this rack: no A/B redundancy — add a feed A PDU (0U on the left side).');
-  if(la>A&&A)warnings.push(`Feed A PDUs carry ${la} W, over their ${A} W rating.`);if(lb>Bc&&Bc)warnings.push(`Feed B PDUs carry ${lb} W, over their ${Bc} W rating.`);
+  // 80 % rule (NEC 210.20 / UL listing practice): continuous load ≤ 80 % of the circuit's rated capacity. PDU_MODELS.inputW
+  // is that continuous limit; ratedW is the 100 % circuit capacity.
+  const rated=(f:'A'|'B')=>pdus.filter(p=>pduFeed(p)===f).reduce((t,p)=>t+(PDU_MODELS[p.modelKey!]?.ratedW??0),0);
+  for(const [f,l,c] of [['A',la,A],['B',lb,Bc]] as const)if(c&&l<=c&&l>c*.9)warnings.push(`Feed ${f} PDUs at ${Math.round(l/c*100)} % of their 80 % continuous limit (${l} W of ${c} W): little headroom.`);
+  if(la>A&&A)warnings.push(`Feed A PDUs carry ${la} W, over the 80 % continuous limit (${A} W of ${rated('A')} W rated).`);if(lb>Bc&&Bc)warnings.push(`Feed B PDUs carry ${lb} W, over the 80 % continuous limit (${Bc} W of ${rated('B')} W rated).`);
   const usable=A&&Bc?Math.min(A,Bc):A+Bc;
   if(A&&Bc&&drawW>usable)warnings.push(`Rack draws ${drawW} W: one feed (${usable} W) cannot carry it if the other fails.`);
   for(const {d} of pw)if(modelMount(d.kind,d.modelKey)==='orv3')warnings.push(`${d.name} expects ORv3 busbar power, not a 19-inch PDU.`);
   return {drawW,capacityW:A+Bc,usableW:usable,feeds:'A/B',headroomW:usable-drawW,overloaded:drawW>A+Bc,feedLoad:{A:{watts:la,capacityW:A},B:{watts:lb,capacityW:Bc}},warnings};
  }
  const capacityW=2*PDU_FEED_W,usableW=PDU_FEED_W;
- if(drawW>usableW&&drawW<=capacityW)warnings.push(`Rack draws ${drawW} W: A/B is not redundant — one feed (${PDU_FEED_W} W) cannot carry the load if the other fails.`);
+ if(drawW>usableW&&drawW<=capacityW)warnings.push(`Rack draws ${drawW} W: A/B is not redundant — one feed (${PDU_FEED_W} W, 80 % of a 208 V 30 A circuit) cannot carry the load if the other fails.`);
  if(drawW>capacityW)warnings.push(`Rack draws ${drawW} W, more than both PDU feeds (${capacityW} W): breakers trip.`);
  for(const {d} of pw)if(modelMount(d.kind,d.modelKey)==='orv3')warnings.push(`${d.name} expects ORv3 busbar power, not a 19-inch PDU.`);
  return {drawW,capacityW,usableW,feeds:'A/B',headroomW:usableW-drawW,overloaded:drawW>capacityW,warnings};
@@ -161,15 +165,36 @@ export function deviceKg(d:Pick<Device,'modelKey'|'reference'>):number|undefined
 export function rackStabilityWarnings(board:Board,rackId:string):string[]{
  // ORv3 racks centre their power shelves / BBUs on the busbar by design; rack PDUs and power gear are excluded.
  const rk=board.racks.find(r=>r.id===rackId);if(rackStandard(rk)==='orv3')return [];
- const devs=board.devices.filter(d=>d.rack===rackId&&deviceUnits(d)>0&&d.kind!=='power').map(d=>({d,kg:deviceKg(d)})).filter((x):x is {d:Device;kg:number}=>x.kg!==undefined).sort((a,b)=>a.d.unit-b.d.unit);
+ const devs=board.devices.filter(d=>d.rack===rackId&&deviceUnits(d)>0&&d.kind!=='power'&&d.kind!=='patch').map(d=>({d,kg:deviceKg(d)})).filter((x):x is {d:Device;kg:number}=>x.kg!==undefined).sort((a,b)=>a.d.unit-b.d.unit);
  const out:string[]=[];
  for(let i=0;i<devs.length;i++)for(let j=0;j<i;j++){const hi=devs[i],lo=devs[j];if(topHeavy(hi.kg,lo.kg)){out.push(`${hi.d.name} (${hi.kg} kg, U${hi.d.unit}) is mounted above lighter ${lo.d.name} (${lo.kg} kg, U${lo.d.unit}): load the heaviest gear at the bottom so the rack stays stable.`);break;}}
  return out;
 }
 /** Stability advice for mounting `d` at `unit` (non-blocking; '' when fine). */
 export function mountWarning(board:Board,d:Device,rack:string,unit:number):string{
- if(!rack||d.kind==='power'||rackStandard(board.racks.find(r=>r.id===rack))==='orv3')return '';const kg=deviceKg(d);if(kg===undefined)return '';
- const below=board.devices.filter(x=>x.id!==d.id&&x.rack===rack&&x.kind!=='power'&&deviceUnits(x)>0&&x.unit<unit).map(x=>({x,kg:deviceKg(x)})).filter(v=>v.kg!==undefined&&topHeavy(kg,v.kg!));
+ if(!rack||d.kind==='power'||d.kind==='patch'||rackStandard(board.racks.find(r=>r.id===rack))==='orv3')return '';const kg=deviceKg(d);if(kg===undefined)return '';
+ const below=board.devices.filter(x=>x.id!==d.id&&x.rack===rack&&x.kind!=='power'&&x.kind!=='patch'&&deviceUnits(x)>0&&x.unit<unit).map(x=>({x,kg:deviceKg(x)})).filter(v=>v.kg!==undefined&&topHeavy(kg,v.kg!));
  if(below.length){const w=below.sort((a,b)=>a.kg!-b.kg!)[0];return `Rack stability: ${d.name} (${kg} kg) would sit above lighter ${w.x.name} (${w.kg} kg) — mount the heaviest gear lowest.`;}
  return '';
+}
+
+/* ───────── facility data hooks (rack PDUs, ORv3 power/BBU shelves): what the DC facility panel shows instead of a network
+   Config/CLI — outlets, feeds, loads, ratings, alarms. ───────── */
+export type FacilityData=
+ {type:'pdu';metered:boolean;feed:'A'|'B';input:{volts:number;continuousW:number;ratedW:number;plug:string};loadW:number;loadPct:number;outlets:{outlet:string;conn:string;device?:string;watts:number;maxW:number}[];alarms:string[]}
+|{type:'power-shelf';outputW:number;capacityW:number;n1W:number;loadPct:number;efficiencyPct:number;busbarV:number;psus:number;alarms:string[]}
+|{type:'bbu';holdUpS:number;loadW:number;socPct:number;alarms:string[]};
+export function facilityData(board:Board,d:Device):FacilityData|undefined{
+ if(d.kind!=='power')return;
+ const m=PDU_MODELS[d.modelKey??''];
+ if(m){const outs=pduLoad(board,d),loadW=outs.reduce((t,o)=>t+o.watts,0),pct=Math.round(loadW/m.inputW*100),alarms:string[]=[];
+  if(loadW>m.inputW)alarms.push(`Overload: ${loadW} W over the 80 % continuous limit (${m.inputW} W).`);else if(loadW>m.inputW*.9)alarms.push(`Near overload: ${pct} % of the continuous limit.`);
+  for(const o of outs)if(o.watts>o.maxW)alarms.push(`${o.outlet}: ${o.watts} W over the outlet rating (${o.maxW} W).`);
+  const plug=/CS8365/.test(m.note)?'CS8365 (3-phase 208 V 50 A)':/60 A/.test(m.note)?'IEC 60309 3-phase 60 A':'NEMA L5-30P';
+  return {type:'pdu',metered:d.modelKey!=='pdu-1u-nema',feed:pduFeed(d),input:{volts:m.volts,continuousW:m.inputW,ratedW:m.ratedW,plug},loadW,loadPct:pct,outlets:outs.map(o=>({outlet:o.outlet,conn:String(o.conn),...(o.device?{device:o.device}:{}),watts:o.watts,maxW:o.maxW})),alarms};}
+ if(/bbu/.test(d.modelKey??'')){const rp=d.rack?rackPower(board,d.rack):undefined,load=rp?.drawW??0,cap=powerProfile(d).psuW*Math.max(1,powerProfile(d).psuCount)||6000,hold=load?Math.round(cap*90/load):0;
+  return {type:'bbu',holdUpS:Math.min(900,hold),loadW:load,socPct:100,alarms:hold&&hold<90?[`Hold-up ${hold} s below the 90 s target at ${load} W.`]:[]};}
+ const sl=shelfLoad(board,d);if(!sl)return;
+ const n1=sl.capacityW*(1-1/Math.max(2,powerProfile(d).psuCount)),alarms:string[]=[];if(sl.outputW>sl.capacityW)alarms.push('Shelf overloaded.');else if(sl.outputW>n1)alarms.push('Below N+1: one rectifier failure overloads the shelf.');
+ return {type:'power-shelf',outputW:sl.outputW,capacityW:sl.capacityW,n1W:Math.round(n1),loadPct:sl.loadPct,efficiencyPct:sl.efficiencyPct,busbarV:51,psus:powerProfile(d).psuCount,alarms};
 }

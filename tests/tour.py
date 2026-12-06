@@ -18,6 +18,8 @@ with sync_playwright() as p:
    # the Connections tab is open after auto-cable; go back to a device category to add one
    pg.locator('.tray-cats [role="tab"][aria-label="Switches"]').click()
   prep.get(s['id'],lambda:None)()
+  # v31: rail actions fold behind 'More map tools'; the running tour forces it open (ToolRail forceOpen), so open it here too
+  if '.tool-rail' in s['target'] and pg.get_by_role('button',name='More map tools').get_attribute('aria-expanded')=='false':pg.get_by_role('button',name='More map tools').click()
   pg.wait_for_timeout(250)
   loc=pg.locator(s['target'])
   if loc.count()==0 or not loc.first.is_visible():bad.append(f"{s['id']}: {s['target']}")

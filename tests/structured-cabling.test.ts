@@ -56,7 +56,7 @@ test('GB300 NVL72 rack: trays, NVLink switch trays, HPR shelves, liquid loop, 80
  assert.equal(b.cables.length,72+36+35+1,'72 backend 800G, 36 frontend 200G, 35 OOB Cat6, 1 OOB uplink');const down=b.cables.filter(c=>!carrier(b,c));assert.deepEqual(down.map(c=>c.label),[]);
  assert.ok(b.cables.every(c=>/^[A-Z0-9]+-\d\d:\d\d \/ [A-Z0-9]+-\d\d:\d\d$/.test(c.label??'')),'TIA-606-C labels');
  const {liveSuggestion}=await import('../src/liveGuide.ts');assert.doesNotMatch(liveSuggestion(b,{}).title,/isn't connected/);
- assert.equal(b.cables.filter(c=>c.type==='cat6-ethernet').length,35);
+ assert.equal(b.cables.filter(c=>c.type==='cat6-ethernet').length,36); // 35 OOB drops + leaf-a eth0 (Mgmt0) to the OOB switch
  const tray=b.devices.find(d=>d.modelKey==='gb300-compute-tray')!;assert.equal(portMaxRate(tray,'Fo1'),800000);assert.equal(moduleOfPort(tray,'Fo3'),'CX8-3');
  assert.ok(moduleSlots(tray).some(m=>m.slot==='DPU'));assert.ok(deviceComponents(tray).some(c=>c.kind==='bmc'));
  assert.equal(ports({...make('switch',0),modelKey:'sn5600'} as Device).filter(p=>p.startsWith('Fo')).length,65);

@@ -210,7 +210,8 @@ export function jackLegend(j:Pick<Jack,'label'|'type'|'conn'>&{legend?:string}):
 export function plugTagAnchor(spec:Pick<PanelSpec,'jacks'|'w'|'h'>,j:Pick<Jack,'x'|'y'|'w'|'h'>):{x:number;y:number}{
  const above=spec.jacks.some(o=>o!==j&&Math.abs(o.x-j.x)<Math.max(1,j.w*.3)&&o.y<j.y-.5),below=spec.jacks.some(o=>o!==j&&Math.abs(o.x-j.x)<Math.max(1,j.w*.3)&&o.y>j.y+.5);
  const x=j.x+j.w/2;
- if(!above)return {x,y:Math.max(-spec.h/2+2.6,j.y-5.6)};
+ // above the port number (which sits at j.y-3), never on the legend line
+ if(!above)return {x,y:Math.max(-spec.h/2+2.6,j.y-6.9)};
  if(!below)return {x,y:Math.min(spec.h/2-.6,j.y+j.h+8)};
  return {x:j.x+j.w+1.2,y:j.y+j.h/2+1};
 }

@@ -136,7 +136,7 @@ export function chassis(key:Reference,detail=true,live?:ChassisLive){
   }
   // Map-scale meshes keep link LEDs (and plugs) on the six simulated cages only.
   if(!detail&&!mapped)return;
-  portRig(grp,{c:new T.Vector3(x,y,front+.052),u:new T.Vector3(1,0,0),v:new T.Vector3(0,1,0),n:new T.Vector3(0,0,1),w:w-.032,h:.182,lift:0},{slot:mapped,kind:'cage',below:i%2===0,detail,copperInCage:Boolean(mapped)&&!mapped!.startsWith('Fo')});
+  portRig(grp,{c:new T.Vector3(x,y,front+.052),u:new T.Vector3(1,0,0),v:new T.Vector3(0,1,0),n:new T.Vector3(0,0,1),w:w-.032,h:.182,lift:0},{slot:mapped,kind:'cage',below:y<0,detail,copperInCage:Boolean(mapped)&&!mapped!.startsWith('Fo')});
  }
  const portLabels:{x:number;y:number;n:number;top:boolean;qsfp:boolean}[]=[];
 
@@ -490,7 +490,7 @@ export function portRig(parent:T.Object3D,f:PortFrame,o:RigOptions):T.Group{
  if(o.kind==='rj45'){const lw=f.w*.17,lh=f.h*.12;led(-f.w*.33,f.h*.37,lw,lh,'link',`${id} link LED`);led(f.w*.33,f.h*.37,lw,lh,o.poe?'poe':'act',o.poe?`${id} PoE LED`:`${id} activity LED`);}
  else if(o.kind==='lc'&&o.active){const lh=Math.min(f.h*.14,f.w*.14),lw=Math.min(f.w*.3,lh*2.4);led(0,f.h/2+lh*.9,lw,lh,'link',`${id} PON LED`);}
  else if(o.kind==='cage'){const lh=Math.min(f.h*.14,f.w*.12),lw=Math.min(f.w*.26,lh*2.4);led(-f.w*.28,(o.below?-1:1)*(f.h/2+lh*.85),lw,lh,'link',`${id} link LED`);}
- if(o.slot){const plug=new T.Group();plug.name=`module-${o.slot}`;plug.userData.plugRig={slot:o.slot,frame:f,kind:o.kind,detail:o.detail,copperInCage:Boolean(o.copperInCage)};g.add(plug);}
+ if(o.slot){const plug=new T.Group();plug.name=`module-${o.slot}`;plug.userData.plugRig={slot:o.slot,frame:f,kind:o.kind,detail:o.detail,copperInCage:Boolean(o.copperInCage),below:Boolean(o.below)};g.add(plug);}
  return g;
 }
 
@@ -500,9 +500,12 @@ const ledFor=(role:'link'|'act'|'poe',v:PortView):LedColor=>role==='poe'?(v.poe?
 
 function buildPlug(plug:T.Group,v:PortView){
  plug.clear();
- const {frame:f,kind,detail,copperInCage,slot}=plug.userData.plugRig as {frame:PortFrame;kind:RigKind;detail:boolean;copperInCage:boolean;slot:string};
+ const {frame:f,kind,detail,copperInCage,slot,below}=plug.userData.plugRig as {frame:PortFrame;kind:RigKind;detail:boolean;copperInCage:boolean;slot:string;below?:boolean};
  const W=f.w,H=f.h,s=Math.min(W,H);
- const part=(du:number,dv:number,dn:number,sw:number,sh:number,sd:number,mat:T.Material,name:string,boot=false)=>{const m=fbox(plug,f,du,dv,dn,sw,sh,sd,mat,name);if(boot)m.userData.plugBoot=slot;return m;};
+ // Bottom row of a stacked pair: the plug is mounted upside down — RJ-45 latch down, SFP bail / QSFP pull tab at the bottom
+ // edge flips to the top (mirror every vertical offset).
+ const flip=below?-1:1;
+ const part=(du:number,dv:number,dn:number,sw:number,sh:number,sd:number,mat:T.Material,name:string,boot=false)=>{const m=fbox(plug,f,du,dv*flip,dn,sw,sh,sd,mat,name);if(boot)m.userData.plugBoot=slot;return m;};
  const cab=v.cable?sharedMat((PLUG_COLORS as Record<string,number>)[v.cable]??parseInt(CABLE_STYLE[v.cable].color.slice(1),16),0,0,.12,.6):undefined;
  const rj45=(z0:number)=>{
   if(!cab)return;const d=s*1.1;
@@ -866,7 +869,9 @@ function buildRack(c:Ctx,scale:'map'|'inspect'){
  const sx=scale==='map'?MAP_RACK_W/RACK_FACE_W:INSPECT_RACK_S,sy=scale==='map'?(u*(spec.rackStandard==='orv3'?ORV3_UNIT_3D:.09)-.008)/spec.h:INSPECT_RACK_S;
  // Real chassis depth (mm, specs/physical.ts) where known; the class default otherwise.
  c.q=sx;c.root.userData.worldPerM=sx*spec.w/.44;const q=sx,W=spec.w*sx,H=spec.h*sy,depthU=Math.min(1000,PHYSICAL[d.modelKey??d.reference??'']?.d??RACK_DEPTH[d.kind]??260);
- const D=scale==='map'?depthU*(1.02/430):depthU*INSPECT_RACK_S,zc=scale==='map'?MAP_FRONT_Z-D/2:0,zF=zc+D/2,zR=zc-D/2;
+ // Map scale: the 3D cabinet is ~1 world unit deep; deep chassis (servers, 2RU 64-port switches) are clamped to the
+ // cabinet's inside depth so nothing pokes through the rear doors/sides (QA31a C-1).
+ const D=scale==='map'?Math.min(depthU*(1.02/430),.97):depthU*INSPECT_RACK_S,zc=scale==='map'?MAP_FRONT_Z-D/2:0,zF=zc+D/2,zR=zc-D/2;
  const body=hexColor(spec.body,0x2b3036),bezel=hexColor(spec.bezel,0x474e55),plate=.6*q;
  if(isShelf(d)){
   // Cantilever shelf (Tripp Lite SRSHELF2P1U): a 1U vented front lip with rack ears and a thin vented tray (305 mm deep)

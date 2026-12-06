@@ -18,10 +18,11 @@ export type ServicePort={port:string;kind:'console'|'serial'|'usb'|'inlet'|'outl
  /** Panel position (panel units) and face, for 2D/3D cable anchors. */x:number;y:number;face:'front'|'rear'};
 
 /** Rack PDU models: outlet plan, feed and per-outlet rating. */
-export const PDU_MODELS:Record<string,{outlets:{conn:'C13'|'C19'|'5-15R'|'L6-30R';n:number;maxW:number}[];volts:number;inputW:number;note:string}>={
- 'pdu-1u-c13c19':{outlets:[{conn:'C13',n:24,maxW:2080},{conn:'C19',n:6,maxW:3330}],volts:208,inputW:17300,note:'Metered rack PDU, 208 V 3-phase 48 A input (≈17.3 kW), 24 × C13 + 6 × C19. Real units of this outlet mix are 0U vertical; drawn as a strip in the elevation.'},
- 'pdu-0u-ap8868':{outlets:[{conn:'C13',n:36,maxW:2080},{conn:'C19',n:6,maxW:3330}],volts:208,inputW:8000,note:'APC NetShelter AP8868 Metered Rack PDU 2G, ZeroU: 10,000 VA, 208 V 3-phase, 35 A max line current, CS8365 (50 A California-style) input on a 1.83 m cord; ≈ 8 kW usable at the 80 % continuous rating; 36 × C13 + 6 × C19; 1829 × 56 × 51 mm, 8.52 kg (APC product data sheet).'},
- 'pdu-1u-nema':{outlets:[{conn:'5-15R',n:8,maxW:1440},{conn:'L6-30R',n:2,maxW:4990}],volts:120,inputW:5760,note:'Basic 1U power distribution: 8 × NEMA 5-15R (120 V 15 A) and 2 × NEMA L6-30R (208 V 30 A) receptacles (illustrative).'},
+/** inputW = continuous limit (80 % of the circuit, NEC 210.20 practice); ratedW = 100 % circuit capacity. */
+export const PDU_MODELS:Record<string,{outlets:{conn:'C13'|'C19'|'5-15R'|'L6-30R';n:number;maxW:number}[];volts:number;inputW:number;ratedW:number;note:string}>={
+ 'pdu-1u-c13c19':{outlets:[{conn:'C13',n:24,maxW:2080},{conn:'C19',n:6,maxW:3330}],volts:208,inputW:17300,ratedW:21600,note:'Metered rack PDU, 208 V 3-phase 60 A input (21.6 kVA rated; 48 A / ≈17.3 kW continuous at 80 %), 24 × C13 + 6 × C19. Real units of this outlet mix are 0U vertical; drawn as a strip in the elevation.'},
+ 'pdu-0u-ap8868':{outlets:[{conn:'C13',n:36,maxW:2080},{conn:'C19',n:6,maxW:3330}],volts:208,inputW:8000,ratedW:10000,note:'APC NetShelter AP8868 Metered Rack PDU 2G, ZeroU: 10,000 VA, 208 V 3-phase, 35 A max line current, CS8365 (50 A California-style) input on a 1.83 m cord; ≈ 8 kW usable at the 80 % continuous rating; 36 × C13 + 6 × C19; 1829 × 56 × 51 mm, 8.52 kg (APC product data sheet).'},
+ 'pdu-1u-nema':{outlets:[{conn:'5-15R',n:8,maxW:1440},{conn:'L6-30R',n:2,maxW:4990}],volts:120,inputW:5760,ratedW:7200,note:'Basic 1U power distribution: 8 × NEMA 5-15R (120 V 15 A) and 2 × NEMA L6-30R (208 V 30 A) receptacles (illustrative).'},
 };
 export const isPdu=(d:Pick<Device,'modelKey'>|undefined)=>Boolean(d?.modelKey&&PDU_MODELS[d.modelKey]);
 export const isTerminalServer=(d:Pick<Device,'modelKey'>|undefined)=>d?.modelKey==='opengear-cm8148';

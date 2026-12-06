@@ -33,7 +33,7 @@ function lightStage(scene:T.Scene,renderer:T.WebGLRenderer,span:number){
  scene.fog=new T.Fog(BACKGROUND,span*3.2,span*9);
  // Studio light (key/fill/rim + room environment, ACES). Soft shadow maps only on hardware GL; software GL keeps the
  // cheap blob contact shadows.
- const st=applyStudio(scene,renderer,{span:Math.max(3,span),exposure:1.1});SHADOWS.on=st.shadows;
+ const st=applyStudio(scene,renderer,{span:Math.max(3,span),exposure:1.3,env:.7});SHADOWS.on=st.shadows;
  const floor=new T.Mesh(new T.PlaneGeometry(span*14,span*14),new T.MeshStandardMaterial({color:0xf3f5f6,roughness:.95,metalness:0}));
  floor.rotation.x=-Math.PI/2;floor.position.y=-.002;floor.receiveShadow=true;floor.raycast=()=>{};floor.name='light floor';
  const grid=new T.GridHelper(span*4,Math.round(span*2),0xc4ced3,0xdfe5e8);
@@ -342,7 +342,7 @@ export function RackScene({
   // Board edits rebuild this scene; keep the user's orbit instead of snapping back to the default view.
   const savedView=rackView.current;if(savedView)cam.position.copy(savedView.pos);
   renderer.setPixelRatio(Math.min(window.devicePixelRatio,2));
-  renderer.outputColorSpace=T.SRGBColorSpace;renderer.toneMapping=T.ACESFilmicToneMapping;renderer.toneMappingExposure=1.15;
+  renderer.outputColorSpace=T.SRGBColorSpace;renderer.toneMapping=T.ACESFilmicToneMapping;renderer.toneMappingExposure=1.3;
   host.appendChild(renderer.domElement);
   renderer.domElement.setAttribute('aria-label','Orbitable rack preview');
 
@@ -749,7 +749,7 @@ export function NetworkScene({
   const cam=new T.PerspectiveCamera(40,1,.1,240),defaultTarget=new T.Vector3(0,.3,0);
   cam.position.set(0,6.8,10.2);
   renderer.setPixelRatio(Math.min(window.devicePixelRatio,2));
-  renderer.outputColorSpace=T.SRGBColorSpace;renderer.toneMapping=T.ACESFilmicToneMapping;renderer.toneMappingExposure=1.15;
+  renderer.outputColorSpace=T.SRGBColorSpace;renderer.toneMapping=T.ACESFilmicToneMapping;renderer.toneMappingExposure=1.3;
   renderer.domElement.setAttribute('aria-label','Interactive 3D network topology');
   host.appendChild(renderer.domElement);
 

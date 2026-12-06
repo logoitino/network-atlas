@@ -28,7 +28,7 @@ export interface CameraRigOptions{
  rotateSpeed?:number;panSpeed?:number;zoomSpeed?:number;
  /** min distance = framed radius × minFactor (never clip into the chassis). */minFactor?:number;
  /** max distance = bounds radius × maxFactor. */maxFactor?:number;
- /** Polar limits (radians from +Y): keep the camera off the exact poles. */minPolar?:number;maxPolar?:number;
+ /** Polar limits (radians from +Y). Default max 0.495π keeps the camera above the floor (audit C-2); pass Math.PI-.02 for a free-floating chassis inspect view. */minPolar?:number;maxPolar?:number;
  /** World "front" direction of the content (the camera sits on this side for the 'front' preset). */front?:Vector3;
  keys?:boolean;onChange?:()=>void;
  /** Return false to let the scene keep a press (part drag, port click) instead of orbiting. */canDrag?:(e:PointerEvent)=>boolean;
@@ -60,7 +60,7 @@ export class CameraRig{
  private off:(()=>void)[]=[];private dirty=true;
  constructor(camera:PerspectiveCamera,dom:HTMLElement,opts:CameraRigOptions={}){
   this.camera=camera;this.dom=dom;
-  this.o={damping:.86,rotateSpeed:1,panSpeed:1,zoomSpeed:1,minFactor:1.25,maxFactor:6,minPolar:.02,maxPolar:Math.PI-.02,keys:true,...opts,front:opts.front??new Vector3(0,0,1)} as typeof this.o;
+  this.o={damping:.86,rotateSpeed:1,panSpeed:1,zoomSpeed:1,minFactor:1.25,maxFactor:6,minPolar:.02,maxPolar:Math.PI*.495,keys:true,...opts,front:opts.front??new Vector3(0,0,1)} as typeof this.o;
   this.sph.setFromVector3(camera.position.clone().sub(this.target));this.attach();
  }
  // ───────── public API ─────────

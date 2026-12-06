@@ -49,3 +49,9 @@ test('keyboard presets and focusPart', ()=>{
  const part=new Box3(new Vector3(.1,.0,.24),new Vector3(.112,.01,.25));rig.focusPart(part,'front');run(rig,700);
  assert.ok(rig.target.distanceTo(part.getCenter(new Vector3()))<1e-4);assert.ok(cam.position.distanceTo(rig.target)<.2,'close on the part');
 });
+
+test('orbit is clamped above the floor by default (no under-floor views)', ()=>{
+ const cam=new PerspectiveCamera(50,1,.1,100);const dom=fakeDom();const rig=new CameraRig(cam,dom.el);rig.setBounds(new Sphere(new Vector3(),3));rig.frame(new Sphere(new Vector3(0,1,0),1),{view:'front',animate:false});rig.update(1/60);
+ dom.fire('pointerdown',{clientX:400,clientY:100});for(let y=100;y<2000;y+=50)dom.fire('pointermove',{clientX:400,clientY:y});dom.fire('pointerup',{});run(rig,1200);
+ assert.ok(cam.position.y>=rig.target.y-1e-6,`camera ${cam.position.y} below target ${rig.target.y}`);
+});

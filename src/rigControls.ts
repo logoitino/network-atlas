@@ -15,7 +15,13 @@ export class RigControls{
  /** OrbitControls-style button maps: LEFT/ONE = PAN turns the left button / one finger into pan (Pan mode). */
  mouseButtons:{LEFT:number;MIDDLE?:number;RIGHT?:number}={LEFT:T.MOUSE.ROTATE};touches:{ONE:number;TWO?:number}={ONE:T.TOUCH.ROTATE};panSpeed=1;
  // OrbitControls fields some scenes still assign; the rig owns these behaviours.
- enableDamping=true;dampingFactor=.08;screenSpacePanning=true;enablePan=true;enableZoom=true;enableRotate=true;minDistance=0;maxDistance=Infinity;minPolarAngle=0;maxPolarAngle=Math.PI;
+ enableDamping=true;dampingFactor=.08;screenSpacePanning=true;enablePan=true;enableZoom=true;enableRotate=true;minPolarAngle=0;maxPolarAngle=Math.PI;
+ private minD=0;
+ /** Closest the camera may get to its target (never inside a chassis). Kept across setBounds/frame. */
+ get minDistance(){return this.minD;}
+ set minDistance(v:number){this.minD=v;(this.rig as unknown as {minDist:number}).minDist=Math.max(v,1e-3);}
+ get maxDistance(){return (this.rig as unknown as {maxDist:number}).maxDist;}
+ set maxDistance(v:number){if(Number.isFinite(v))(this.rig as unknown as {maxDist:number}).maxDist=v;}
  private cam:T.PerspectiveCamera;private last=performance.now();private lastPos=new T.Vector3();private lastTarget=new T.Vector3();private start:(()=>void)[]=[];private off:(()=>void)[]=[];
  constructor(camera:T.PerspectiveCamera,dom:HTMLElement,opts:CameraRigOptions={}){
   this.cam=camera;
@@ -40,9 +46,11 @@ export class RigControls{
   if(this.autoRotate&&!this.rig.active){const r=this.rig as unknown as RigInternals;r.sph.theta+=2*Math.PI/60*this.autoRotateSpeed*dt;r.dirty=true;}
   const moved=this.rig.update(dt);this.lastPos.copy(this.cam.position);this.lastTarget.copy(this.rig.target);return moved;
  }
- frame(box:T.Box3|T.Sphere,view?:ViewPreset){this.rig.frame(box,{view});}
+ private keepMin(){const r=this.rig as unknown as {minDist:number};if(this.minD&&r.minDist<this.minD)r.minDist=this.minD;}
+ frame(box:T.Box3|T.Sphere,view?:ViewPreset){this.rig.frame(box,{view});this.keepMin();}
+ /** Part focus may come closer than the scene minimum (a port), but never inside the part. */
  focusPart(box:T.Box3|T.Sphere,view?:ViewPreset){this.rig.focusPart(box,view);}
- setBounds(box:T.Box3|T.Sphere){this.rig.setBounds(box);}
+ setBounds(box:T.Box3|T.Sphere){this.rig.setBounds(box);this.keepMin();}
  /** Stop the rig's current pointer gesture (a press that turned into a part drag). */
  cancelGesture(dom:HTMLElement,pointerId:number){(this.rig as unknown as {drag:unknown}).drag=null;void dom;void pointerId;}
  dispose(){for(const f of this.off)f();this.rig.dispose();}

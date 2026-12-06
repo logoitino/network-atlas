@@ -84,6 +84,8 @@ import {traceRun} from './ui/dnd/trace';
 import {TraceCard} from './ui/dnd/TraceCard';
 import {cableLength as runLength,lengthLabel as runLengthLabel} from './path/lengths';
 import {Carry3D} from './ui/dnd/Carry3D';
+import {FacilityPanel} from './dc/DcFacility';
+import {hasFacilityPanel} from './dc/devicePower';
 import {SwapBench,type SwapJob} from './ui/dnd/SwapBench';
 import {swapPlan} from './poses';
 import {psuBays as psuBaysOf,fanBays as fanBaysOf,psuCapacity,opticsForPort,portOptic} from './hardware';
@@ -229,7 +231,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  const rt=useMemo(()=>createRuntime(),[]);
  const [toolMode,setToolMode]=useState<ToolMode>('select'),[trayOpen,setTrayOpen]=useState(true),[simMode,setSimMode]=useState<'realtime'|'simulation'>('realtime');
  const [pdus,setPdus]=useState<PduRecord[]>([]),[selPdu,setSelPdu]=useState<number|undefined>(),[simEvents,setSimEvents]=useState<SimEvent[]>([]),[simCursor,setSimCursor]=useState(-1),[simPlaying,setSimPlaying]=useState(false);
- const [pduFrom,setPduFrom]=useState(''),[inspectId,setInspectId]=useState(''),[notes,setNotes]=useState<MapNote[]>(loadNotes),[inspTab,setInspTab]=useState<'physical'|'config'|'desktop'>('physical');
+ const [pduFrom,setPduFrom]=useState(''),[inspectId,setInspectId]=useState(''),[notes,setNotes]=useState<MapNote[]>(loadNotes),[inspTab,setInspTab]=useState<'physical'|'config'|'desktop'|'facility'>('physical');
  useEffect(()=>{try{localStorage.setItem(NOTES_KEY,JSON.stringify(notes));}catch{/* storage full */}},[notes]);
  const pduSeq=useRef(1),tidyNext=useRef(false);
  const [autoCable,setAutoCable]=useState<Endpoint|null|undefined>(undefined);
@@ -1022,7 +1024,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  const dcRuns=view==='dc'?rackRuns(board).filter(r=>{const rk=board.racks.find(x=>x.id===r.rack);return rk?rackUnitH(rk.standard)*kScale<22:false;}):[],dcGrouped=new Set(dcRuns.flatMap(r=>r.devices));
  const hovered=hoverDev||hover3d?.id||'';
  const guideCtx=focus?{device:focusDevice?.id,port:focus.kind==='port'?focus.port:undefined}:hovered?{device:hovered}:{};
- const suggestion=liveSuggestion(board,{...guideCtx,view:view==='dc'?'dc':'builder'});
+ const suggestion=liveSuggestion(board,{...guideCtx,view:view==='dc'?'dc':'builder',exercise:Boolean(exState&&guideOpen)});
  const quiet=Boolean(dragId||dcDrag||wireDrag||marquee||ghost||cableGhost||panning||routeHover);
  // Any drag clears hover cards at once (a lingering device card must never cover the rack you are dropping into).
  useEffect(()=>{if(quiet){dismissHoverNow();setHoverDev('');}},[quiet,dismissHoverNow]);
@@ -1136,7 +1138,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
     {ip&&B('Layers','M4 5h16v3H4zM4 10.5h16v3H4zM4 16h16v3H4z',()=>setOsiOpen({from:sel.id}),'OSI layers from this device')}
     {B('Health','M12 21s-7-4.5-9.5-9A5 5 0 0 1 12 6a5 5 0 0 1 9.5 6C19 16.5 12 21 12 21z',()=>{setAssistTab('health');setPlannerOpen(true);},'Health check')}
    </div>;}}
- useEffect(()=>{const tm=window.setTimeout(()=>{const dev=focus?('id' in focus?focus.id:focus.device):pick||undefined;saveUi({at:Date.now(),device:dev,port:focus?.kind==='port'?focus.port:undefined,tab:liveOpen?'cli':inspTab,view,lastAction:notice});},800);return()=>window.clearTimeout(tm);},[focus,pick,liveOpen,inspTab,view,notice]);
+ useEffect(()=>{const tm=window.setTimeout(()=>{const dev=focus?('id' in focus?focus.id:focus.device):pick||undefined;saveUi({at:Date.now(),device:dev,port:focus?.kind==='port'?focus.port:undefined,tab:liveOpen?'cli':inspTab==='facility'?'physical':inspTab,view,lastAction:notice});},800);return()=>window.clearTimeout(tm);},[focus,pick,liveOpen,inspTab,view,notice]);
  useEffect(()=>{if(!welcome)return;const f=(e:PointerEvent)=>{if(!(e.target instanceof Element&&e.target.closest('.welcome-back')))setWelcome(null);};window.addEventListener('pointerdown',f,true);return()=>window.removeEventListener('pointerdown',f,true);},[welcome]);
  useEffect(()=>{setTeach(t0=>t0&&focus?t0:null);},[focus&&('id' in focus?focus.id:focus.device)]);
  const tryTeach=()=>{if(!teach)return;const m=teach.card.tryNext?.match(/ping\s+(\S+?)\s+from\s+([\w.-]+)/i);setTeach(null);if(!m){note(teach.card.tryNext??'');return;}const dv=board.devices.find(d=>d.name.toLowerCase()===m[2].toLowerCase());if(!dv){note(teach.card.tryNext??'');return;}if(isHost(dv)){const r=hostCommand(board,rt,dv.id,`ping ${m[1].replace(/[.,]$/,'')}`);update(r.board,`${dv.name}: ping ${m[1]} → ${r.output.split('\n').filter(Boolean).slice(-2).join(' ')}`);}else runCommands({device:dv.id,lines:[`ping ${m[1].replace(/[.,]$/,'')}`]});};
@@ -1152,13 +1154,16 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
   const patchFocus=(delta:Partial<Device>,msg:string)=>patch(focusDevice.id,delta,msg);
   const devCli=(()=>{try{return cliAccess(focusDevice);}catch{return 'cli';}})();
   const cliOK=!noNetCfg(focusDevice)&&devCli!=='none',cli=liveOpen&&cliOK;
-  const tab=inspTab==='desktop'&&!isHost(focusDevice)?'physical':inspTab==='config'&&noNetCfg(focusDevice)?'physical':inspTab;
+  // Facility gear (rack PDUs, power/BBU shelves) and passive patch gear get a Facility tab instead of Config/CLI.
+  const facility=hasFacilityPanel(focusDevice)||focusDevice.kind==='patch';
+  const tab=inspTab==='desktop'&&!isHost(focusDevice)?'physical':inspTab==='config'&&noNetCfg(focusDevice)?(facility?'facility':'physical'):inspTab==='facility'&&!facility?'physical':inspTab;
   const setNet=(net:NetConfig,cmds:string[]|string)=>patch(focusDevice.id,{net},Array.isArray(cmds)?`${focusDevice.name}: ${cmds.filter(c=>!c.startsWith(' ')&&!/^(Destination|Building|\[OK)/.test(c)).slice(-1)[0]??'configuration updated'}`:cmds);
   focusCard=<section className="dock-inspector" role="dialog" aria-modal="false" aria-label={cli?'Device CLI':focus.kind==='port'?'Port settings':'Device settings'}>
    <div className="inspector-bar" role="tablist" aria-label="Inspector views">
     <button role="tab" aria-selected={!cli&&tab==='physical'} onClick={()=>{setLiveOpen(false);setInspTab('physical');}}>Physical</button>
     {!noNetCfg(focusDevice)&&<button role="tab" aria-selected={!cli&&tab==='config'} onClick={()=>{setLiveOpen(false);setInspTab('config');}}>Config</button>}
-    {cliOK&&(!isHost(focusDevice)||devCli==='cli')&&<button role="tab" aria-selected={cli} onClick={()=>setLiveOpen(true)} title={devCli==='webui'?'Managed through its web interface — status only':devCli==='controller'?'Controller/cloud-managed — status shell only':undefined}>{devCli==='webui'?'Status':devCli==='controller'?'Shell':'CLI'}</button>}
+    {facility&&<button role="tab" aria-selected={!cli&&tab==='facility'} onClick={()=>{setLiveOpen(false);setInspTab('facility');}}>{focusDevice.kind==='patch'?'Fibre map':'Facility'}</button>}
+    {cliOK&&!hasFacilityPanel(focusDevice)&&(!isHost(focusDevice)||devCli==='cli')&&<button role="tab" aria-selected={cli} onClick={()=>setLiveOpen(true)} title={devCli==='webui'?'Managed through its web interface — status only':devCli==='controller'?'Controller/cloud-managed — status shell only':undefined}>{devCli==='webui'?'Status':devCli==='controller'?'Shell':'CLI'}</button>}
     {isHost(focusDevice)&&focusDevice.kind!=='ap'&&<button role="tab" aria-selected={!cli&&tab==='desktop'} onClick={()=>{setLiveOpen(false);setInspTab('desktop');}}>Desktop</button>}
     <button onClick={()=>showChassis(focusDevice.id)}>360°</button>
     <button onClick={()=>zoomToDevice(focusDevice.id)} title="Zoom to device (F)" aria-label="Zoom to device">Zoom</button>
@@ -1179,6 +1184,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
       onTraceResult={(links,nextHops,msg)=>{setHighlight(links);setHops(nextHops);setTraceMessage(msg);note(msg);}}
       onOpenChassis={()=>showChassis(focusDevice.id)} onDeleteDevice={id=>{setFocus(null);setLiveOpen(false);removeById(id);}} onClose={()=>setLiveOpen(false)} queued={cliQueue} rt={rt} onEvents={(ev,line)=>{const m=line.match(/(?:ping|traceroute|tracert)\s+(\S+)/i);const dst=m?board.devices.find(v=>targetIp(v.id)===m[1]||v.name.toLowerCase()===m[1].toLowerCase())?.id:undefined;recordTraffic(focusDevice.id,dst??focusDevice.id,/trace/i.test(line)?'TRACE':'ICMP',{events:ev,ok:ev.some(e=>e.action==='reply'||e.action==='receive'&&/reply/i.test(e.summary)),output:[]});}}/>
     :tab==='config'&&isUnifi(focusDevice)?<div className="unifi-wrap"><p className="fine">{focusDevice.name} is managed by the UniFi Network application, like the real gear.</p><button className="primary" onClick={()=>setUnifiFor(focusDevice.id)}>Open UniFi Network</button></div>
+    :tab==='facility'?<FacilityPanel board={board} device={focusDevice} onChange={(nb,m)=>update(nb,m)}/>
     :tab==='config'?<ConfigTab board={board} device={focusDevice} onNet={setNet} onPatch={patchFocus} note={note} initialPort={focus.kind==='port'?focus.port:undefined} onRunCli={lines=>runCommands({device:focusDevice.id,lines})}/>
     :tab==='desktop'?<DesktopTab board={board} device={focusDevice} rt={rt} onNet={(n,m)=>setNet(n,m)} onBoard={(b,m)=>update(b,m)} run={line=>hostCommand(board,rt,focusDevice.id,line)} onEvents={(ev,label)=>{recordTraffic(focusDevice.id,focusDevice.id,label.includes('DHCP')?'DHCP':/trac/i.test(label)?'TRACE':'ICMP',{events:ev,ok:ev.some(e=>/reply|ack/i.test(e.summary)&&e.action!=='drop'),output:[]});}}/>
     :focus.kind==='device'?<><details className="anatomy-wrap ds-wrap"><summary>Datasheet — specs, limits &amp; licensed features</summary><DatasheetPanel board={board} device={focusDevice} rt={rt} catalog={Object.entries(SPECS).map(([k,v])=>({key:k,label:`${(v as {vendor?:string}).vendor??''} ${(v as {model?:string}).model??k}`.trim()})).sort((a,b)=>a.label.localeCompare(b.label))}/></details>{/^(fhd-|mpo-)/.test(focusDevice.modelKey??'')&&(()=>{const hw=(focusDevice.hw??{}) as {cassetteType?:'A'|'B'|'C';cassetteKind?:'pairwise'|'breakout-4xLC'|'breakout-8xLC'};const set=(d:Partial<typeof hw>,msg:string)=>patchFocus({hw:{...focusDevice.hw,...d} as Device['hw']},msg);
@@ -1487,7 +1493,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
      </div>
     )}
 
-    {!chassisOpen&&!floorMode&&<ToolRail mode={toolMode} setMode={chooseTool} actions={[
+    {!chassisOpen&&!floorMode&&<ToolRail mode={toolMode} setMode={chooseTool} forceOpen={tourOpen} actions={[
      {id:'zin',label:'Zoom in',icon:'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-4-4M8 11h6M11 8v6',run:()=>zoomMap(1.2),hidden:!show2D},
      {id:'zout',label:'Zoom out',icon:'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-4-4M8 11h6',run:()=>zoomMap(.83),hidden:!show2D},
      {id:'fit',label:'Fit map',key:'0',icon:'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5',run:fitMap,hidden:!show2D},

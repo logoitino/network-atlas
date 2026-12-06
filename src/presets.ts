@@ -100,7 +100,8 @@ function nvl72Rack(b:Board,n:number,x0:number):Nvl{
 function oob(b:Board,codes:Record<string,string>,nvl:Nvl,fab:Rack,unit:number,y:number,uplink?:{dev:Device;port:string}):Device{
  const sw=dev('switch',`oob-${nvl.code.toLowerCase()}`,1300,y,{modelKey:'c9300-48p',rack:fab.id,unit});b.devices.push(sw);let p=1;
  for(const d of [...nvl.trays,...nvl.nvsw,...nvl.shelves])b.cables.push(labelled(codes,d,'Cu1',sw,`Cu${p++}`,'cat6-ethernet'));
- if(uplink){seat(sw,'Fo1','SR');seat(uplink.dev,uplink.port,'SR');b.cables.push(labelled(codes,sw,'Fo1',uplink.dev,uplink.port,'om4-lc-lc'));}
+ // The fabric switch's out-of-band port (SN5600 eth0 = board Mgmt0, RJ-45) joins the OOB switch — never a data port.
+ if(uplink)b.cables.push(labelled(codes,uplink.dev,uplink.port,sw,`Cu${p++}`,'cat6-ethernet'));
  return sw;
 }
 /** Frontend: BlueField-3 p0 → leaf A, p1 → leaf B (200G FR4 on OS2 duplex LC). */
@@ -120,7 +121,7 @@ export function gb300Nvl72Preset():Board{
  b.devices.push(leafA,leafB,feA,feB);
  nvl.trays.forEach((t,i)=>{(['Fo1','Fo2','Fo3','Fo4'] as const).forEach((port,k)=>{const leaf=k%2?leafB:leafA,lp=`Fo${i*2+(k>>1)+1}`;seat(t,port,'2xDR4-800');seat(leaf,lp,'2xDR4-800');b.cables.push(labelled(codes,t,port,leaf,lp,'mpo12-os2'));});});
  frontend(b,codes,nvl.trays,feA,feB);
- oob(b,codes,nvl,fab,40,320,{dev:leafA,port:'Fo65'});
+ oob(b,codes,nvl,fab,40,320,{dev:leafA,port:'Mgmt0'});
  return b;
 }
 
@@ -150,7 +151,7 @@ export function gb300Nvl72PodPreset():Board{
     const ln=leaf.net as unknown as {ifaces:Record<string,unknown>;bgp:{neighbors:unknown[]}},sn=sp.net as unknown as {ifaces:Record<string,unknown>;bgp:{neighbors:unknown[]}};
     ln.ifaces[a]={routed:true,ip:ipA,mask:'255.255.255.254'};sn.ifaces[z]={routed:true,ip:ipZ,mask:'255.255.255.254'};ln.bgp.neighbors.push({ip:ipZ,remoteAs:65000});sn.bgp.neighbors.push({ip:ipA,remoteAs:65100+L});}});
   }
-  oob(b,codes,r,fab,36+ri*3,300+ri*200,{dev:spines[ri],port:'Fo65'});
+  oob(b,codes,r,fab,36+ri*3,300+ri*200,{dev:spines[ri],port:'Mgmt0'});
  });
  // Frontend/storage: BlueField-3 p0 → fe-a, p1 → fe-b (200G FR4); Wedge 400 takes FR4-200 in its QSFP56 and QSFP-DD cages.
  const feA=dev('switch','fe-a.front',3200,80,{modelKey:'wedge400',rack:fab.id,unit:26}),feB=dev('switch','fe-b.front',3200,220,{modelKey:'wedge400',rack:fab.id,unit:30});

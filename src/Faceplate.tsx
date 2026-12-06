@@ -26,11 +26,13 @@ export const portNo=(label:string)=>{const n=frontPortNumber(label);return Numbe
 /** Where the model label goes: the first free spot (bottom-left, top-left, bottom-right) that clears every jack, its
     port number and LEDs; a smaller label at bottom-left when nothing is free. */
 function brandPlace(s:PanelSpec,x0:number,y0:number,server:boolean):{x:number;y:number;size?:number}{
- const text=`${s.brand} ${s.model.split(' · ')[0]}`,cw=3.25,bw=text.length*cw,bh=5.6;
- const hit=(x:number,yb:number,w:number)=>s.jacks.some(j=>x<j.x+j.w+1&&x+w>j.x-1&&yb-bh<j.y+j.h+6.2&&yb>j.y-7.2)||s.extras.some(e=>e.kind!=='vent'&&x<e.x+e.w&&x+w>e.x&&yb-bh<e.y+e.h&&yb>e.y);
+ // silkscreen size: 4.4 on 1 RU faces (QA31a A-3), 5.6 on taller faces
+ const fs=s.h<=U_H?4.4:5.6,text=`${s.brand} ${s.model.split(' · ')[0]}`,cw=fs*.58,bw=text.length*cw,bh=fs;
+ // LED extras carry a legend to their right (~22 units); cable tags sit up to 8.6 below a bottom-row jack
+ const hit=(x:number,yb:number,w:number)=>s.jacks.some(j=>x<j.x+j.w+1&&x+w>j.x-1&&yb-bh<j.y+j.h+8.6&&yb>j.y-9.8)||s.extras.some(e=>{const ew=e.kind==='led'?e.w+24:e.w;return e.kind!=='vent'&&x<e.x+ew&&x+w>e.x&&yb-bh<e.y+e.h+1&&yb>e.y-1;});
  const cands:[number,number][]=[[x0+(server?50:8),y0+s.h-4],[x0+14,y0+7.2],[x0+s.w-bw-34,y0+s.h-4],[x0+s.w-bw-14,y0+7.2]];
- for(const [x,y] of cands)if(x>x0+4&&x+bw<x0+s.w-4&&!hit(x,y,bw))return {x,y};
- return {x:x0+(server?50:8),y:y0+s.h-2.2,size:4};
+ for(const [x,y] of cands)if(x>x0+4&&x+bw<x0+s.w-4&&!hit(x,y,bw))return {x,y,...(fs!==5.6?{size:fs}:{})};
+ return {x:x0+(server?50:8),y:y0+s.h-2.2,size:Math.min(fs,4)};
 }
 /** One jack, drawn like the real part: shield/cage, contacts or LC bores, latch, LEDs, and what's plugged in. */
 function JackShape({j,stat,plug,lod,legendInk,spec}:{j:Jack;stat?:PortStat;plug?:Plug;lod:number;legendInk:string;spec:PanelSpec}){

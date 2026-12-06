@@ -65,7 +65,7 @@ export function DeviceTray({autoArmed,onAuto,labs=[],open,onToggle,kinds,itemPro
 
 /* Slim vertical tool rail (Packet Tracer's common tools bar). */
 export type ToolMode='select'|'pan'|'inspect'|'delete'|'note'|'pdu';
-export function ToolRail({mode,setMode,actions}:{mode:ToolMode;setMode:(m:ToolMode)=>void;actions:{id:string;label:string;key?:string;icon:string;run:()=>void;hidden?:boolean;badge?:number}[]}){
+export function ToolRail({mode,setMode,actions,forceOpen}:{mode:ToolMode;setMode:(m:ToolMode)=>void;forceOpen?:boolean;actions:{id:string;label:string;key?:string;icon:string;run:()=>void;hidden?:boolean;badge?:number}[]}){
  const tools:[ToolMode,string,string,string][]=[
   ['select','Select / move','V','M5 3l13 8-6 1.5L9.5 19z'],['pan','Pan the view','H','M8 13V5.5a1.5 1.5 0 0 1 3 0V12M11 11V4.5a1.5 1.5 0 0 1 3 0V12M14 11.5V6a1.5 1.5 0 0 1 3 0v8a6 6 0 0 1-6 6h-1a6 6 0 0 1-5-3l-2-4a1.5 1.5 0 0 1 2.5-1.5L8 14'],
   ['inspect','Inspect (tables)','I','M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-4-4'],['delete','Delete','D','M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13'],
@@ -73,11 +73,12 @@ export function ToolRail({mode,setMode,actions}:{mode:ToolMode;setMode:(m:ToolMo
  ];
  const [more,setMore]=useState(()=>{try{return localStorage.getItem('atlas.rail.more')==='1';}catch{return false;}});
  useEffect(()=>{try{localStorage.setItem('atlas.rail.more',more?'1':'0');}catch{/* private mode */}},[more]);
- return <nav className={`tool-rail${more?' rail-open':''}`} aria-label="Tools">
+ const open=more||Boolean(forceOpen);
+ return <nav className={`tool-rail${open?' rail-open':''}`} aria-label="Tools">
   {tools.map(([m,label,k,d])=><button key={m} aria-pressed={mode===m} title={`${label} (${k})`} aria-label={label} onClick={()=>setMode(m)}>{I(d)}</button>)}
   <span className="rail-sep"/>
   {/* v31: map actions fold away so the rail stays a 6-tool cluster over the canvas; every action is also in the top menus and Ctrl+K */}
-  <button className={`rail-more${more?' open':''}`} aria-expanded={more} aria-label="More map tools" title="More map tools (zoom, fit, tidy, assistant…)" onClick={()=>setMore(m=>!m)}>{I(more?'M6 15l6-6 6 6':'M6 9l6 6 6-6')}</button>
-  {more&&actions.filter(a=>!a.hidden).map(a=><button key={a.id} title={`${a.label}${a.key?` (${a.key})`:''}`} aria-label={a.label} onClick={a.run}>{I(a.icon)}{a.badge?<span className="rail-badge">{a.badge>9?'9+':a.badge}</span>:null}</button>)}
+  <button className={`rail-more${more?' open':''}`} aria-expanded={open} aria-label="More map tools" title="More map tools (zoom, fit, tidy, assistant…)" onClick={()=>setMore(m=>!m)}>{I(open?'M6 15l6-6 6 6':'M6 9l6 6 6-6')}</button>
+  {open&&actions.filter(a=>!a.hidden).map(a=><button key={a.id} title={`${a.label}${a.key?` (${a.key})`:''}`} aria-label={a.label} onClick={a.run}>{I(a.icon)}{a.badge?<span className="rail-badge">{a.badge>9?'9+':a.badge}</span>:null}</button>)}
  </nav>;
 }
