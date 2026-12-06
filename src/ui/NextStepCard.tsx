@@ -1,0 +1,27 @@
+import {useState} from 'react';
+import type {Board} from '../board';
+import type {Advice} from '../net/advisor';
+
+const KIND:Record<Advice['kind'],{label:string;cls:string}>={setup:{label:'Next step',cls:'k-setup'},fix:{label:'Fix',cls:'k-fix'},verify:{label:'Check it',cls:'k-verify'},learn:{label:'Learn',cls:'k-learn'},improve:{label:'Improve',cls:'k-improve'}};
+
+/** The single most useful next action for what is selected, placed at the top of the inspector — apply it, do it in the CLI to learn, or verify. */
+export function NextStepCard({board,advice,onApply,onCli,onVerify,onFocus,level}:{board:Board;advice:Advice[];onApply:(a:Advice)=>void;onCli:(a:Advice)=>void;onVerify:(a:Advice)=>void;onFocus:(a:Advice)=>void;level:'beginner'|'intermediate'|'expert'}){
+ const [more,setMore]=useState(false),[hidden,setHidden]=useState<string[]>([]);
+ const list=advice.filter(a=>!hidden.includes(a.id));
+ if(!list.length)return null;
+ const show=more?list.slice(0,5):list.slice(0,1);
+ const name=(id:string)=>board.devices.find(d=>d.id===id)?.name??id;
+ return <section className="next-step" aria-label="Suggested next step">
+  {show.map((a,i)=><div key={a.id} className={`ns-item ${KIND[a.kind].cls}${i?' ns-more':''}`}>
+   <div className="ns-head"><span className="ns-kind">{KIND[a.kind].label}</span><button className="ns-title" onClick={()=>onFocus(a)} title={`Show ${name(a.target.device)}${a.target.port?` ${a.target.port}`:''}`}>{a.title}</button><button className="ns-x" aria-label="Not now" title="Not now" onClick={()=>setHidden(h=>[...h,a.id])}>×</button></div>
+   {level!=='expert'&&<p className="ns-why">{a.why}</p>}
+   <div className="ns-act">
+    {a.cli&&a.cli.length>0&&<button className={level==='beginner'?'':'primary'} onClick={()=>onCli(a)} title={a.cli.map(c=>c.lines.join('\n')).join('\n')}>Do it in the CLI</button>}
+    {a.apply&&<button className={level==='beginner'||!a.cli?.length?'primary':''} onClick={()=>onApply(a)}>{a.kind==='verify'?'Run check':'Apply for me'}</button>}
+    {a.verify&&!a.apply&&<button className="primary" onClick={()=>onVerify(a)}>Run <code>{a.verify.command}</code></button>}
+    {a.cli&&a.cli.length>0&&level!=='beginner'&&<code className="ns-peek">{a.cli[0].lines.find(l=>!/^(configure terminal|end)$/.test(l))??''}</code>}
+   </div>
+  </div>)}
+  {list.length>1&&<button className="ns-toggle" onClick={()=>setMore(m=>!m)}>{more?'Show less':`${list.length-1} more suggestion${list.length===2?'':'s'}`}</button>}
+ </section>;
+}

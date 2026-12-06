@@ -1,0 +1,117 @@
+/* Teaching moments: turn a board change into a short, beginner-friendly card (what happened, why it matters,
+   OSI layer, one concept and something to try next). Pure: compares two boards, touches no runtime. */
+import {CABLE_TYPES,type Board,type Cable,type Device} from '../board.ts';
+import {realPortName} from '../references.ts';
+import type {NetConfig} from '../net/types.ts';
+
+export type Layer=1|2|3|4|7;
+export type TeachingCard={title:string;what:string;why:string;layer:Layer;concept?:string;tryNext?:string;topics?:string[]};
+
+const eq=(a:unknown,b:unknown)=>JSON.stringify(a??null)===JSON.stringify(b??null);
+const pn=(d:Device,p:string)=>{try{return realPortName(d,p);}catch{return p;}};
+const card=(c:TeachingCard)=>c;
+const n=(d?:Device):NetConfig=>d?.net??{};
+const hostIp=(d:Device)=>d.net?.host?.ip??d.net?.lease?.ip;
+/** A useful ping target from this device: its gateway, else any other host with an address. */
+function pingTarget(b:Board,d:Device):string|undefined{
+ const gw=d.net?.host?.gateway??d.net?.lease?.gateway;if(gw)return gw;
+ return b.devices.map(x=>x.id!==d.id?hostIp(x):undefined).find(Boolean);
+}
+const firstHostWithIp=(b:Board)=>b.devices.find(x=>['workstation','server'].includes(x.kind)&&hostIp(x));
+
+function cableCard(b:Board,c:Cable,added:boolean):TeachingCard{
+ const a=b.devices.find(d=>d.id===c.a.device),z=b.devices.find(d=>d.id===c.b.device);
+ const label=c.type?CABLE_TYPES[c.type].label:c.media==='fiber'?'fiber':'copper';
+ const ends=`${a?.name??'?'} ${a?pn(a,c.a.port):c.a.port} ↔ ${z?.name??'?'} ${z?pn(z,c.b.port):c.b.port}`;
+ const fiber=c.media==='fiber'||/dac|om4|os2|mpo|aoc/i.test(c.type??'');
+ const why=!added?'Without a cable there is no carrier: everything above Layer 1 on that link stops.':
+  /dac/i.test(c.type??'')?'A DAC is a copper cable with transceivers built in: cheapest and fastest for a few metres inside a rack.':
+  /os2/i.test(c.type??'')?'Single-mode OS2 fiber with LR-type optics reaches kilometres — use it between rooms or buildings.':
+  /om4|mpo/i.test(c.type??'')?'Multimode OM4 with SR optics is the cheap choice for runs up to a few hundred metres in one room.':
+  'Twisted-pair copper (Cat6) connects RJ-45 ports up to 100 m — the usual cable for desks, phones and access points.';
+ const h=[a,z].find(d=>d&&['workstation','server'].includes(d.kind)&&hostIp(d))??firstHostWithIp(b),t=h&&pingTarget(b,h);
+ return card({title:added?`Cable connected: ${label}`:`Cable removed: ${label}`,what:`${added?'Connected':'Disconnected'} ${ends}.`,why,layer:1,
+  concept:'Layer 1 is the physical signal: the right cable and optics at both ends give a link (green LED).',
+  tryNext:added?(h&&t?`Check both port LEDs are green, then ping ${t} from ${h.name}.`:'Check that both port LEDs turn green.'):'Notice the link LEDs go dark and pings across this link fail.',topics:[fiber?'optics':'cabling']});
+}
+
+function deviceCard(before:Board,after:Board,a:Device|undefined,z:Device|undefined):TeachingCard|null{
+ if(!z)return a?card({title:`Removed ${a.name}`,what:`${a.name} and its cables are gone from the design.`,why:'Anything that depended on it (links, routes, gateways) now has to go another way or fails.',layer:1,topics:['cabling']}):null;
+ if(!a)return card({title:`Added ${z.name}`,what:`Placed a new ${z.kind} on the canvas.`,why:'New gear does nothing until it is powered, cabled and configured.',layer:1,concept:'Build networks bottom-up: power and cables first, then addresses and protocols.',tryNext:`Open the device tray's Connections and cable ${z.name} to a switch.`,topics:['cabling']});
+ const A=n(a),Z=n(z),name=z.name;
+ // hardware & power (Layer 1)
+ if(a.power!==z.power)return card({title:z.power?`${name} powered on`:`${name} powered off`,what:z.power?`${name} is booting; its status LED blinks then turns solid green.`:`${name} has no power: all its links are down.`,why:'Every link, protocol and service depends on the device being powered.',layer:1,concept:'Check power and status LEDs first when nothing works.',tryNext:z.power?`Open ${name}'s console and watch the boot messages.`:undefined,topics:['hardware']});
+ if(!eq(a.psus,z.psus)||!eq(a.hw?.psus,z.hw?.psus))return card({title:`Power supplies changed on ${name}`,what:`PSU bays: ${JSON.stringify(z.hw?.psus??z.psus??'default')}.`,why:'Two power supplies on separate A/B feeds let the device survive one PSU or one feed failing.',layer:1,concept:'Redundant (1+1) power removes a single point of failure.',tryNext:`Run show environment on ${name}.`,topics:['hardware']});
+ if(!eq(a.hw?.fans,z.hw?.fans)||a.pulledFan!==z.pulledFan)return card({title:`Fan trays changed on ${name}`,what:`Fan trays now: ${JSON.stringify(z.hw?.fans??'default')}.`,why:'A failed or missing fan makes the device run hot and turns the SYST/ALM LED amber.',layer:1,concept:'Hot-swappable fans and PSUs can be replaced without powering off.',tryNext:`Check the SYST LED and show environment on ${name}.`,topics:['hardware']});
+ if(!eq(a.hw?.modules,z.hw?.modules))return card({title:`Module changed on ${name}`,what:'A line card / network module was inserted or removed.',why:'Ports on a missing module disappear; their links go down.',layer:1,topics:['hardware']});
+ if(!eq(a.hw?.beacon,z.hw?.beacon))return card({title:z.hw?.beacon?`Beacon on for ${name}`:`Beacon off for ${name}`,what:'The blue locator LED is '+(z.hw?.beacon?'blinking':'off')+'.',why:'In a room of identical racks, the beacon tells a field technician exactly which box to touch.',layer:1,topics:['hardware']});
+ if(!eq(a.optics,z.optics)){const p=Object.keys({...a.optics,...z.optics}).find(k=>a.optics?.[k]!==z.optics?.[k])!;return card({title:`Transceiver changed in ${name} ${pn(z,p)}`,what:`${pn(z,p)} now has ${z.optics?.[p]??'no module'} (was ${a.optics?.[p]??'none'}).`,why:'Both ends of a fiber link need matching optics (same type and speed) and the right fiber: SR↔OM4, LR↔OS2.',layer:1,concept:'Optics convert electrical signals to light; mismatched optics = no link.',tryNext:`Check the port LED, or show interfaces transceiver on ${name}.`,topics:['optics']});}
+ const shut=z.disabled.filter(p=>!a.disabled.includes(p)),noshut=a.disabled.filter(p=>!z.disabled.includes(p));
+ if(shut.length)return card({title:`${name} ${pn(z,shut[0])} shut down`,what:`${shut.map(p=>pn(z,p)).join(', ')} administratively down.`,why:'A shut port sends nothing even with a perfect cable — "administratively down" in show interfaces.',layer:1,concept:'shutdown / no shutdown turn a port off and on in software.',tryNext:'Run show ip interface brief and find the port marked administratively down.',topics:['interfaces']});
+ if(noshut.length)return card({title:`${name} ${pn(z,noshut[0])} enabled`,what:`no shutdown on ${noshut.map(p=>pn(z,p)).join(', ')}.`,why:'Router interfaces start shut down; the port can now bring up a link if it is cabled.',layer:1,concept:'Status up / protocol up means Layers 1 and 2 are working on that interface.',tryNext:'Run show ip interface brief: the port should be up/up.',topics:['interfaces']});
+ // Layer 2
+ const ports=[...new Set([...Object.keys(a.portProfiles??{}),...Object.keys(z.portProfiles??{})])];
+ for(const p of ports){const x=a.portProfiles?.[p],y=z.portProfiles?.[p];if(eq(x,y))continue;
+  if(y?.mode==='trunk'&&x?.mode!=='trunk')return card({title:`${name} ${pn(z,p)} is now a trunk`,what:`Trunk carrying VLAN ${y.allowed.join(', ')}.`,why:'A trunk tags each frame with its VLAN ID (802.1Q) so one link can carry many VLANs between switches or to a router.',layer:2,concept:'Access ports carry one untagged VLAN; trunks carry many tagged VLANs.',tryNext:`Run show interfaces trunk on ${name}.`,topics:['trunk']});
+  if(y?.mode==='trunk'&&x?.mode==='trunk')return card({title:`Allowed VLANs changed on ${name} ${pn(z,p)}`,what:`Trunk now allows VLAN ${y.allowed.join(', ')} (was ${x.allowed.join(', ')}).`,why:'A VLAN missing from the allowed list is dropped on that trunk — a common reason one VLAN cannot cross.',layer:2,concept:'Both ends of a trunk should allow the same VLANs.',tryNext:`Run show interfaces trunk on ${name}.`,topics:['trunk']});
+  if(y?.mode==='access')return card({title:`${name} ${pn(z,p)} is in VLAN ${y.vlan}`,what:`Access port${x?.mode==='access'?` moved from VLAN ${x.vlan}`:''} to VLAN ${y.vlan}.`,why:'Devices only talk directly (at Layer 2) with others in the same VLAN; different VLANs need a router.',layer:2,concept:'A VLAN is a separate broadcast domain on the same switch.',tryNext:`Run show vlan brief on ${name}, then ping a host in VLAN ${y.vlan}.`,topics:['vlan']});
+ }
+ const newV=Object.keys(Z.vlans??{}).filter(v=>!A.vlans?.[v]);
+ if(newV.length)return card({title:`VLAN ${newV[0]} created on ${name}`,what:`VLAN ${newV.join(', ')}${Z.vlans?.[newV[0]]?` (${Z.vlans[newV[0]]})`:''} added to the VLAN database.`,why:'A VLAN must exist on the switch before ports can use it.',layer:2,concept:'VLANs split one physical switch into several logical ones.',tryNext:`Assign a port: interface Gi1/0/2 → switchport access vlan ${newV[0]}.`,topics:['vlan']});
+ const ifs=[...new Set([...Object.keys(A.ifaces??{}),...Object.keys(Z.ifaces??{})])];
+ for(const p of ifs){const x=A.ifaces?.[p]??{},y=Z.ifaces?.[p]??{};if(eq(x,y))continue;
+  if(x.nativeVlan!==y.nativeVlan)return card({title:`Native VLAN ${y.nativeVlan??1} on ${name} ${pn(z,p)}`,what:'Untagged frames on this trunk now belong to VLAN '+(y.nativeVlan??1)+'.',why:'Both ends must use the same native VLAN, or untagged traffic leaks into the wrong VLAN.',layer:2,tryNext:`Compare show interfaces trunk on both ends.`,topics:['trunk']});
+  if(!eq(x.channelGroup,y.channelGroup))return card({title:`${name} ${pn(z,p)} joined Port-channel ${y.channelGroup?.id??'—'}`,what:`EtherChannel member (${y.channelGroup?.mode??'removed'}).`,why:'Bundled links act as one: more bandwidth and no spanning-tree blocking between them.',layer:2,concept:'LACP (mode active/passive) negotiates the bundle with the other switch.',tryNext:`Run show etherchannel summary on ${name}.`,topics:['etherchannel']});
+  if(x.portfast!==y.portfast||x.bpduguard!==y.bpduguard)return card({title:`Edge-port protection on ${name} ${pn(z,p)}`,what:`PortFast ${y.portfast?'on':'off'}, BPDU Guard ${y.bpduguard?'on':'off'}.`,why:'PortFast brings host ports up immediately; BPDU Guard shuts the port if someone plugs in a switch.',layer:2,topics:['stp']});
+  if(!eq(x.portSecurity,y.portSecurity))return card({title:`Port security on ${name} ${pn(z,p)}`,what:`Max ${y.portSecurity?.max??'-'} MAC, violation ${y.portSecurity?.violation??'-'}${y.portSecurity?.sticky?', sticky':''}.`,why:'Only known devices may use the port; an unknown MAC can shut it down (err-disabled).',layer:2,topics:['port-security']});
+  if(x.ip!==y.ip||x.mask!==y.mask||x.routed!==y.routed)return card({title:`${name} ${pn(z,p)} has address ${y.ip??'none'}`,what:y.ip?`IP ${y.ip} ${y.mask} on ${pn(z,p)}${y.routed?' (routed port)':''}.`:'IP address removed.',why:'An interface address puts the device on that subnet; it becomes the gateway or next hop for it.',layer:3,concept:'The mask decides which addresses are on the same subnet (reachable without a router).',tryNext:`Run show ip interface brief on ${name}.`,topics:['ip-addressing']});
+  if(!eq(x.sub,y.sub)){const k=Object.keys(y.sub??{}).find(s=>!x.sub?.[s]);const s=k?y.sub![k]:undefined;return card({title:`Subinterface ${pn(z,p)}.${k??''} for VLAN ${s?.vlan??''}`,what:s?`dot1Q ${s.vlan}, ${s.ip} ${s.mask}.`:'Subinterface changed.',why:'Router-on-a-stick: one physical port, one tagged subinterface per VLAN, each the gateway of its VLAN.',layer:3,tryNext:s?`Ping ${s.ip} from a host in VLAN ${s.vlan}.`:undefined,topics:['routing']});}
+  const hx=[...(x.helper??[]),...((A as {helpers?:Record<string,string[]>}).helpers?.[p]??[])],hy=[...(y.helper??[]),...((Z as {helpers?:Record<string,string[]>}).helpers?.[p]??[])];
+  if(!eq(hx,hy))return card({title:`DHCP relay on ${name} ${pn(z,p)}`,what:`ip helper-address ${hy.join(', ')}.`,why:'DHCP discovers are broadcasts that routers drop; the helper forwards them to the server as unicast.',layer:7,tryNext:'Run ipconfig /renew on a client.',topics:['dhcp']});
+  if(!eq((x as {aclIn?:string}).aclIn,(y as {aclIn?:string}).aclIn)||!eq((x as {aclOut?:string}).aclOut,(y as {aclOut?:string}).aclOut))return card({title:`Access list applied on ${name} ${pn(z,p)}`,what:`Inbound ${(y as {aclIn?:string}).aclIn??'none'}, outbound ${(y as {aclOut?:string}).aclOut??'none'}.`,why:'Packets are checked against the ACL lines in order; anything not permitted is dropped by the implicit deny.',layer:4,tryNext:'Run show access-lists and test allowed and blocked traffic.',topics:['acl']});
+  if(x.nat!==y.nat)return card({title:`NAT ${y.nat??'off'} on ${name} ${pn(z,p)}`,what:`Interface marked ip nat ${y.nat??'(none)'}.`,why:'NAT rewrites addresses between inside (private) and outside (public) interfaces.',layer:3,topics:['nat']});
+ }
+ const svis=[...new Set([...Object.keys(A.svis??{}),...Object.keys(Z.svis??{})])];
+ for(const v of svis){const x=A.svis?.[v],y=Z.svis?.[v];if(eq(x,y))continue;
+  if(!eq(x?.helper,y?.helper)||!eq((A as {helpers?:Record<string,string[]>}).helpers?.[`Vlan${v}`],(Z as {helpers?:Record<string,string[]>}).helpers?.[`Vlan${v}`]))return card({title:`DHCP relay on ${name} Vlan${v}`,what:'ip helper-address configured.',why:'DHCP broadcasts from VLAN '+v+' are forwarded to the DHCP server on another subnet.',layer:7,tryNext:'Run ipconfig /renew on a client in that VLAN.',topics:['dhcp']});
+  return card({title:`Interface Vlan${v} on ${name}`,what:y?.ip?`Vlan${v} = ${y.ip} ${y.mask}${y.shutdown?' (shut down)':''}.`:'SVI removed or address cleared.',why:z.net?.ipRouting?`With ip routing on, Vlan${v} is the default gateway for every host in VLAN ${v}.`:`On a Layer 2 switch, Vlan${v} is just the management address.`,layer:3,concept:'An SVI is a virtual routed interface for a whole VLAN.',tryNext:y?.ip?`Ping ${y.ip} from a host in VLAN ${v}.`:undefined,topics:[z.net?.ipRouting?'routing':'ip-addressing']});}
+ for(const [helperKey,hs] of Object.entries((Z as {helpers?:Record<string,string[]>}).helpers??{}))if(!eq(hs,(A as {helpers?:Record<string,string[]>}).helpers?.[helperKey]))return card({title:`DHCP relay on ${name} ${helperKey}`,what:`ip helper-address ${hs.join(', ')}.`,why:'DHCP discovers are broadcasts that routers drop; the helper forwards them to the server as unicast.',layer:7,tryNext:'Run ipconfig /renew on a client.',topics:['dhcp']});
+ if(!eq(A.stp,Z.stp)||!eq(A.stpVlan,Z.stpVlan))return card({title:`Spanning-tree priority on ${name}`,what:`Bridge priority ${Z.stp?.priority??32768}.`,why:'The lowest bridge priority becomes root; all paths are built towards it and redundant links are blocked.',layer:2,concept:'STP prevents Layer 2 loops (broadcast storms).',tryNext:`Run show spanning-tree on ${name}.`,topics:['stp']});
+ // hosts (Layer 3)
+ if(!eq(A.host,Z.host)||!eq(A.lease,Z.lease)){const h=Z.host,l=Z.lease;
+  if(l&&!eq(A.lease,l))return card({title:`${name} got a DHCP lease`,what:`${l.ip} ${l.mask}, gateway ${l.gateway??'-'} from ${l.server}.`,why:'DHCP (Discover, Offer, Request, Ack) gives hosts an address, mask, gateway and DNS automatically.',layer:7,tryNext:l.gateway?`Ping ${l.gateway} from ${name}.`:undefined,topics:['dhcp']});
+  if(h?.dns!==A.host?.dns)return card({title:`${name} DNS server set to ${h?.dns??'none'}`,what:'The host will ask this server to turn names into addresses.',why:'Without DNS you must type IP addresses; with it, names like files.lab.local work.',layer:7,tryNext:`Run nslookup on ${name}.`,topics:['dns']});
+  const t=h?.gateway??pingTarget(after,z);
+  return card({title:`${name} IP settings changed`,what:h?.mode==='dhcp'?'The host now asks DHCP for its address.':`${h?.ip??'-'} / ${h?.mask??'-'}, gateway ${h?.gateway??'none'}.`,why:'The mask decides which addresses are local; everything else goes to the default gateway.',layer:3,concept:'IP address + mask + gateway: the three settings every host needs.',tryNext:t?`Ping ${t} from ${name}.`:undefined,topics:[h?.gateway!==A.host?.gateway?'gateway':'ip-addressing']});}
+ if(A.ipRouting!==Z.ipRouting)return card({title:Z.ipRouting?`IP routing enabled on ${name}`:`IP routing disabled on ${name}`,what:Z.ipRouting?`${name} now routes between its VLAN interfaces.`:`${name} only switches now.`,why:'A Layer 3 switch routes between VLANs in hardware once ip routing is on.',layer:3,tryNext:`Run show ip route on ${name}.`,topics:['routing']});
+ if(!eq(A.routes,Z.routes)){const added=(Z.routes??[]).find(r=>!(A.routes??[]).some(x=>eq(x,r)));const def=added?.prefix==='0.0.0.0';
+  return card({title:added?(def?`Default route on ${name}`:`Static route to ${added.prefix} on ${name}`):`Static route removed on ${name}`,what:added?`${added.prefix} ${added.mask} via ${added.nextHop}.`:'A static route was deleted.',why:def?'Packets to any network not in the table follow the default route (gateway of last resort).':'A router only knows directly connected networks; static routes tell it how to reach the others.',layer:3,concept:'Routes must exist in both directions for replies to come back.',tryNext:`Run show ip route on ${name}${added?` and ping something in ${added.prefix}`:''}.`,topics:[def?'gateway':'static-route']});}
+ if(!eq(A.ospf,Z.ospf))return card({title:`OSPF changed on ${name}`,what:Z.ospf?`OSPF ${Z.ospf.pid}, router-id ${Z.ospf.routerId??'auto'}, ${Z.ospf.networks.length} network statement(s).`:'OSPF removed.',why:'OSPF routers discover neighbors and share link-state information so every router computes best paths automatically.',layer:3,concept:'network statements choose which interfaces run OSPF and in which area.',tryNext:`Run show ip ospf neighbor on ${name}.`,topics:['ospf']});
+ if(!eq(A.bgp,Z.bgp))return card({title:`BGP changed on ${name}`,what:`AS ${Z.bgp?.asn??'-'}, ${Z.bgp?.neighbors.length??0} neighbor(s).`,why:'BGP exchanges routes between autonomous systems — and between rack and fabric switches in Meta data centers.',layer:3,topics:['routing']});
+ if(!eq(A.dhcpPools,Z.dhcpPools)||!eq((A as {dhcpExcluded?:unknown}).dhcpExcluded,(Z as {dhcpExcluded?:unknown}).dhcpExcluded)){const p=(Z.dhcpPools??[]).at(-1);return card({title:`DHCP pool ${p?.name??''} on ${name}`,what:p?`${p.network} ${p.mask}, gateway ${p.gateway??'-'}, DNS ${p.dns??'-'}.`:'DHCP pools changed.',why:'Clients on that subnet can now get addresses automatically.',layer:7,concept:'Exclude addresses used by routers, servers and printers so they are never leased.',tryNext:'Run ipconfig /renew on a client in that subnet.',topics:['dhcp']});}
+ if(!eq(A.acls,Z.acls))return card({title:`Access list changed on ${name}`,what:`${Object.keys(Z.acls??{}).length} access list(s) defined.`,why:'ACL lines are checked top to bottom; the first match wins and an implicit deny ends every list.',layer:4,tryNext:'Apply it to an interface with ip access-group and test.',topics:['acl']});
+ if(!eq(A.nat,Z.nat))return card({title:`NAT/PAT on ${name}`,what:Z.nat?.overload?`Inside addresses (ACL ${Z.nat.overload.acl}) share the outside interface address (overload).`:'NAT translations changed.',why:'Private addresses are not routed on the internet; PAT lets many hosts share one public address.',layer:3,tryNext:'Ping an outside address, then show ip nat translations.',topics:['nat']});
+ // management & services (Layer 7)
+ if(a.name!==z.name)return card({title:`Hostname is now ${z.name}`,what:`${a.name} → ${z.name}.`,why:'A unique hostname appears in the prompt, logs and neighbor tables so you always know which box you are on.',layer:7,tryNext:'Save it: copy running-config startup-config.',topics:['save-config']});
+ if(!eq(A.users,Z.users)||!eq(A.vty,Z.vty)||A.rsaKeyBits!==Z.rsaKeyBits||!eq(A.services?.ssh,Z.services?.ssh)||A.domain!==Z.domain)return card({title:`Remote access changed on ${name}`,what:`SSH ${Z.services?.ssh?.enabled?`v${Z.services.ssh.version??2} on`:'off'}, VTY ${Z.vty?.transport?.join('/')??'default'} with ${Z.vty?.login??'line'} login, ${(Z.users??[]).length} local user(s).`,why:'SSH encrypts the management session; Telnet sends passwords in clear text.',layer:7,concept:'RSA keys need a hostname and a domain name; login local checks the username database.',tryNext:'From a PC: ssh -l <user> <switch address>.',topics:['ssh']});
+ if(!eq(A.services,Z.services)||!eq(A.nameServers,Z.nameServers)){const s=Z.services??{};const what=[s.dns?.enabled&&`DNS (${s.dns.records.length} record(s))`,s.http?.enabled&&'HTTP',(s as {ntp?:{master?:boolean}}).ntp?.master&&'NTP master'].filter(Boolean).join(', ');
+  return card({title:`Services changed on ${name}`,what:what?`Now serving: ${what}.`:'Service settings changed.',why:'Applications (DNS, web, time, logging) run on top of a working network — Layer 7.',layer:7,tryNext:s.dns?.enabled?'Run nslookup from a client.':s.http?.enabled?'Run curl http://<server> from a client.':undefined,topics:[s.dns?.enabled?'dns':'services']});}
+ if(A.enableSecret!==Z.enableSecret||A.banner!==Z.banner||!eq((A as {lines?:unknown}).lines,(Z as {lines?:unknown}).lines))return card({title:`Device security changed on ${name}`,what:'Enable secret, banner or line passwords updated.',why:'Protect privileged mode and the console/VTY lines; use strong secrets.',layer:7,tryNext:'Save it: copy running-config startup-config.',topics:['save-config']});
+ if(!A.saved&&Z.saved)return card({title:`${name} configuration saved`,what:'running-config copied to startup-config.',why:'Changes live in RAM until saved; a reload would lose unsaved work.',layer:7,concept:'running-config = now (RAM); startup-config = after reboot (NVRAM).',topics:['save-config']});
+ if(A.setupDone!==Z.setupDone)return card({title:`${name} initial setup finished`,what:'The initial configuration dialog was answered.',why:'You can now configure the device from the CLI.',layer:7,tryNext:'enable → configure terminal → hostname …',topics:['save-config']});
+ return null;
+}
+
+/** Teaching card for the most significant change between two boards (optionally only for one device). */
+export function explainChange(before:Board,after:Board,deviceId?:string):TeachingCard|null{
+ const touches=(c:Cable)=>!deviceId||c.a.device===deviceId||c.b.device===deviceId;
+ const added=after.cables.filter(c=>touches(c)&&!before.cables.some(x=>x.id===c.id));
+ if(added.length)return cableCard(after,added[0],true);
+ const removed=before.cables.filter(c=>touches(c)&&!after.cables.some(x=>x.id===c.id));
+ if(removed.length)return cableCard(before,removed[0],false);
+ const changed=after.cables.find(c=>touches(c)&&before.cables.some(x=>x.id===c.id&&x.type!==c.type));
+ if(changed)return cableCard(after,changed,true);
+ const ids=deviceId?[deviceId]:[...new Set([...before.devices.map(d=>d.id),...after.devices.map(d=>d.id)])];
+ for(const id of ids){const a=before.devices.find(d=>d.id===id),z=after.devices.find(d=>d.id===id);if(eq(a,z))continue;const c=deviceCard(before,after,a,z);if(c)return c;}
+ return null;
+}

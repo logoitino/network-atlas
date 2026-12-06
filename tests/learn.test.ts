@@ -1,0 +1,101 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {explainChange,type TeachingCard} from '../src/learn/moments.ts';
+import {quizFor,topicsFromCard,resetQuiz,QUIZ,QUIZ_TOPICS} from '../src/learn/quiz.ts';
+import {levelPolicy,LEARNER_LEVELS,shouldQuiz} from '../src/learn/levels.ts';
+import {TOUR_STEPS} from '../src/learn/tour.ts';
+import {board,dev,host,wire,plug,patch,seat} from '../src/exercises/kit.ts';
+import {runLiveCli,initialCli} from '../src/manage.ts';
+import {runHostCommand} from '../src/hostShell.ts';
+import {createNetRuntime} from '../src/net/engine.ts';
+import type {Board} from '../src/board.ts';
+
+const base=()=>board([dev('sw1','switch','SW1',400,200,{net:{setupDone:true}}),dev('r1','router','R1',700,200,{net:{setupDone:true}}),host('pc1','PC1',300,450,'10.0.10.11','255.255.255.0','10.0.10.1'),host('pc2','PC2',500,450,'10.0.10.12','255.255.255.0','10.0.10.1')],
+ [wire('c1','pc1','Cu1','sw1','Cu1','cat6-ethernet'),wire('c3','sw1','Cu24','r1','Cu1','cat6-ethernet')]);
+function cli(b:Board,d:string,lines:string[]):Board{let s=initialCli;const rt=createNetRuntime();for(const l of ['configure terminal',...lines,'end']){const r=runLiveCli(b,d,s,l,rt);b=r.board;s=r.session;}return b;}
+function expectCard(c:TeachingCard|null,layer:number,re:RegExp,topic?:string){
+ assert.ok(c,'expected a teaching card');assert.equal(c!.layer,layer,`${c!.title}: layer`);assert.match(c!.title,re);
+ assert.ok(c!.what.length>5&&c!.why.length>15,`${c!.title}: what/why`);if(topic)assert.ok(topicsFromCard(c!).includes(topic),`${c!.title}: topic ${topic} in ${topicsFromCard(c!)}`);
+ assert.ok(quizFor(c!,0),`${c!.title}: has a quiz question`);
+}
+
+test('no change → no card',()=>{const b=base();assert.equal(explainChange(b,structuredClone(b)),null);});
+test('cables: added (with type and try-next ping) and removed',()=>{
+ const b=base(),a=plug(b,'pc2','Cu1','sw1','Cu2','cat6-ethernet');const c=explainChange(b,a);expectCard(c,1,/Cable connected: Cat6/,'cabling');assert.match(c!.what,/PC2 .* ↔ SW1 GigabitEthernet1\/0\/2/);assert.match(c!.tryNext??'',/ping 10\.0\.10\.1/);
+ expectCard(explainChange(a,b),1,/Cable removed/);
+ const f=board([dev('s1','switch','S1',100,100),dev('s2','switch','S2',300,100)]);expectCard(explainChange(f,plug(f,'s1','Fo1','s2','Fo1','os2-lc-lc')),1,/OS2|single-mode/i,'optics');
+});
+test('hardware: power, PSU, fan, optic, shutdown/no shutdown',()=>{
+ const b=base();
+ expectCard(explainChange(b,patch(b,'sw1',d=>({...d,power:false}))),1,/powered off/,'hardware');
+ expectCard(explainChange(b,patch(b,'sw1',d=>({...d,psus:[true,false]}))),1,/Power supplies/,'hardware');
+ expectCard(explainChange(b,patch(b,'sw1',d=>({...d,hw:{fans:[{slot:1,installed:true,failed:true}]}}))),1,/Fan/,'hardware');
+ expectCard(explainChange(b,seat(b,'sw1','Fo1','LR')),1,/Transceiver changed in SW1 TenGigabitEthernet1\/1\/1/,'optics');
+ const s=cli(b,'sw1',['interface GigabitEthernet1/0/1','shutdown']);expectCard(explainChange(b,s),1,/shut down/,'interfaces');expectCard(explainChange(s,cli(s,'sw1',['interface GigabitEthernet1/0/1','no shutdown'])),1,/enabled/,'interfaces');
+});
+test('Layer 2: VLAN create, access VLAN, trunk, allowed list, native, STP, EtherChannel, port security',()=>{
+ const b=base();
+ const v=cli(b,'sw1',['vlan 10','name SALES']);const c=explainChange(b,v);expectCard(c,2,/VLAN 10 created/,'vlan');assert.match(c!.what,/SALES/);
+ const ac=cli(v,'sw1',['interface Gi1/0/1','switchport mode access','switchport access vlan 10']);expectCard(explainChange(v,ac),2,/VLAN 10/,'vlan');
+ const tr=cli(ac,'sw1',['interface Gi1/0/24','switchport mode trunk','switchport trunk allowed vlan 10,20']);expectCard(explainChange(ac,tr),2,/trunk/,'trunk');
+ expectCard(explainChange(tr,cli(tr,'sw1',['interface Gi1/0/24','switchport trunk allowed vlan 10'])),2,/Allowed VLANs/,'trunk');
+ expectCard(explainChange(tr,cli(tr,'sw1',['interface Gi1/0/24','switchport trunk native vlan 99'])),2,/Native VLAN 99/,'trunk');
+ expectCard(explainChange(b,cli(b,'sw1',['spanning-tree vlan 1 priority 4096'])),2,/Spanning-tree/,'stp');
+ expectCard(explainChange(b,cli(b,'sw1',['interface Gi1/0/1','spanning-tree portfast'])),2,/Edge-port/,'stp');
+ expectCard(explainChange(b,cli(b,'sw1',['interface range Gi1/0/23 - 24','channel-group 1 mode active'])),2,/Port-channel 1/,'etherchannel');
+ expectCard(explainChange(b,cli(b,'sw1',['interface Gi1/0/1','switchport mode access','switchport port-security'])),2,/Port security|VLAN/);
+});
+test('Layer 3: host IP/gateway, interface IP, sub-interface, SVI, ip routing, static/default routes, OSPF, NAT',()=>{
+ const b=base();
+ const h=runHostCommand(b,createNetRuntime(),'pc1','netsh interface ip set address "Ethernet" static 10.0.10.11 255.255.255.0 10.0.10.254').board;const c=explainChange(b,h);expectCard(c,3,/PC1 IP settings/,'gateway');assert.match(c!.tryNext??'',/ping 10\.0\.10\.254/i);
+ expectCard(explainChange(b,cli(b,'r1',['interface Gi0/0/1','ip address 192.168.1.1 255.255.255.0'])),3,/has address 192\.168\.1\.1/,'ip-addressing');
+ expectCard(explainChange(b,cli(b,'r1',['interface Gi0/0/0.10','encapsulation dot1Q 10','ip address 10.0.10.1 255.255.255.0'])),3,/Subinterface/,'routing');
+ const r=cli(b,'sw1',['ip routing']);expectCard(explainChange(b,r),3,/IP routing enabled/,'routing');
+ expectCard(explainChange(r,cli(r,'sw1',['interface vlan 10','ip address 10.0.10.1 255.255.255.0'])),3,/Interface Vlan10/,'routing');
+ expectCard(explainChange(b,cli(b,'r1',['ip route 0.0.0.0 0.0.0.0 10.0.0.2'])),3,/Default route/,'gateway');
+ expectCard(explainChange(b,cli(b,'r1',['ip route 192.168.3.0 255.255.255.0 10.0.0.2'])),3,/Static route to 192\.168\.3\.0/,'static-route');
+ expectCard(explainChange(b,cli(b,'r1',['router ospf 1','network 10.0.0.0 0.0.0.255 area 0'])),3,/OSPF/,'ospf');
+ expectCard(explainChange(b,cli(b,'r1',['interface Gi0/0/0','ip nat inside'])),3,/NAT inside/,'nat');
+});
+test('services: DHCP pool + relay, ACL, SSH, DNS/HTTP services, hostname, saved config',()=>{
+ const b=base();
+ expectCard(explainChange(b,cli(b,'r1',['ip dhcp pool USERS','network 10.0.10.0 255.255.255.0','default-router 10.0.10.1'])),7,/DHCP pool USERS/,'dhcp');
+ const rr=cli(b,'sw1',['ip routing','interface vlan 10','ip address 10.0.10.1 255.255.255.0']);expectCard(explainChange(rr,cli(rr,'sw1',['interface vlan 10','ip helper-address 10.0.0.1'])),7,/DHCP relay/,'dhcp');
+ expectCard(explainChange(b,cli(b,'r1',['access-list 110 permit tcp any any eq 443'])),4,/Access list/,'acl');
+ expectCard(explainChange(b,cli(b,'r1',['interface Gi0/0/0','ip access-group 110 in'])),4,/Access list applied/,'acl');
+ expectCard(explainChange(b,cli(b,'sw1',['username admin privilege 15 secret Str0ng!Lab'])),7,/Remote access/,'ssh');
+ expectCard(explainChange(b,cli(b,'r1',['ip dns server'])),7,/Services|Remote/);
+ expectCard(explainChange(b,cli(b,'sw1',['hostname ACC-SW1'])),7,/Hostname is now ACC-SW1/,'save-config');
+ const s=cli(b,'sw1',['hostname ACC-SW1']);let ss=initialCli;const sv=runLiveCli(s,'sw1',ss,'copy running-config startup-config').board;expectCard(explainChange(s,sv),7,/saved/,'save-config');
+});
+test('deviceId restricts the explanation to one device',()=>{
+ const b=base(),a=cli(plug(b,'pc2','Cu1','sw1','Cu2','cat6-ethernet'),'r1',['ip route 0.0.0.0 0.0.0.0 10.0.0.2']);
+ expectCard(explainChange(b,a,'r1'),3,/Default route/);expectCard(explainChange(b,a,'pc2'),1,/Cable connected/);
+});
+
+test('quiz bank: ≥40 questions over ≥20 topics, well-formed',()=>{
+ const all=Object.values(QUIZ).flat();assert.ok(all.length>=40,`${all.length} questions`);assert.ok(QUIZ_TOPICS.length>=20,`${QUIZ_TOPICS.length} topics`);
+ assert.equal(new Set(all.map(q=>q.q)).size,all.length,'no duplicate questions');
+ for(const q of all){assert.ok(q.choices.length>=2&&q.answer>=0&&q.answer<q.choices.length&&q.explain.length>10,q.q);assert.equal(new Set(q.choices).size,q.choices.length,q.q);}
+});
+test('quiz: deterministic by seed, never the same question twice in a row, null for unknown topics',()=>{
+ resetQuiz();const a=quizFor('vlan',3);resetQuiz();assert.deepEqual(quizFor('vlan',3),a);
+ resetQuiz();let prev='';for(let i=0;i<60;i++){const t=QUIZ_TOPICS[i%QUIZ_TOPICS.length];for(const seed of [0,0,1,1]){const q=quizFor(t,seed)!;assert.notEqual(q.q,prev,`${t} repeated`);prev=q.q;}}
+ assert.equal(quizFor('no-such-topic'),null);
+ const card:TeachingCard={title:'Native VLAN 99 on SW1 Te1/1/1',what:'x',why:'y',layer:2};assert.deepEqual(topicsFromCard(card).includes('nat'),false);assert.ok(topicsFromCard(card).includes('trunk'));
+});
+
+test('levels: beginner shows the most help, expert the least',()=>{
+ const [b,i,e]=LEARNER_LEVELS.map(levelPolicy);
+ assert.ok(b.showWhy&&b.showConcept&&b.cliTips&&b.explainToasts&&b.autoQuiz==='often');
+ assert.ok(!e.showWhy&&!e.showConcept&&!e.explainToasts&&e.autoQuiz==='never');
+ assert.ok(b.hintAfterFails<=i.hintAfterFails&&i.hintAfterFails<=e.hintAfterFails);assert.ok(b.suggestionsLimit<=i.suggestionsLimit&&i.suggestionsLimit<=e.suggestionsLimit);
+ assert.equal(i.autoQuiz,'sometimes');assert.ok(shouldQuiz('beginner',2)&&!shouldQuiz('expert',2)&&shouldQuiz('intermediate',5)&&!shouldQuiz('intermediate',4));
+});
+
+test('tour: covers the required areas with unique ids and valid placements',()=>{
+ const ids=TOUR_STEPS.map(s=>s.id);assert.equal(new Set(ids).size,ids.length);
+ for(const need of ['menu','tray','add-device','connections','auto-cable','select','inspector','assistant','health','exercises','undo','osi','export'])assert.ok(ids.includes(need),need);
+ for(const s of TOUR_STEPS){assert.ok(s.target&&s.title&&s.body.length>20,s.id);assert.ok(['top','bottom','left','right'].includes(s.placement));if(s.requires)assert.ok(ids.indexOf(s.requires)>=0&&ids.indexOf(s.requires)<ids.indexOf(s.id),`${s.id} requires an earlier step`);}
+ assert.match(TOUR_STEPS.find(s=>s.id==='assistant')!.title,/\(L\)/);assert.match(TOUR_STEPS.find(s=>s.id==='health')!.title,/\(K\)/);assert.match(TOUR_STEPS.find(s=>s.id==='osi')!.title,/\(O\)/);assert.match(TOUR_STEPS.find(s=>s.id==='export')!.title,/Ctrl\+E/);
+});

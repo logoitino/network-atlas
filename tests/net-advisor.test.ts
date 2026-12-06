@@ -1,0 +1,44 @@
+import assert from 'node:assert/strict';import {test} from 'node:test';
+import {blank,make,type Board,type Device,type Cable} from '../src/board.ts';
+import {nextBestActions} from '../src/net/advisor.ts';
+import {createNetRuntime} from '../src/net/engine.ts';
+
+let n=0;const M='255.255.255.0';
+const dev=(b:Board,kind:Device['kind'],name:string,extra:Partial<Device>={}):Device=>{const d={...make(kind,n++),id:`${kind}-${name}`,name,...extra};b.devices.push(d);return d;};
+const wire=(b:Board,x:Device,p:string,y:Device,q:string)=>{const c:Cable={id:`c${b.cables.length+1}`,a:{device:x.id,port:p},b:{device:y.id,port:q},media:'copper',type:'cat6-ethernet'};b.cables.push(c);return c;};
+function office(){const b=blank(),r=dev(b,'router','R1'),s=dev(b,'switch','SW1'),a=dev(b,'workstation','PC1'),z=dev(b,'workstation','PC2');wire(b,a,'Cu1',s,'Cu1');wire(b,z,'Cu1',s,'Cu2');wire(b,s,'Cu4',r,'Cu1');return {b,r,s,a,z};}
+
+test('empty office lab: advice follows the build order until verification, every apply is pure, and the result really pings',()=>{
+ let {b}=office();const seq:string[]=[];
+ for(let i=0;i<15;i++){const top=nextBestActions(b,{})[0];seq.push(top.id);if(top.kind==='verify')break;assert.ok(top.apply,`${top.id} has no apply`);assert.ok(top.title.length<=60&&top.why.length>10);
+  const before=JSON.stringify(b),next=top.apply!(b);assert.equal(JSON.stringify(b),before,`${top.id} apply mutated the board`);b=next;}
+ const idx=(p:string)=>seq.findIndex(s=>s.startsWith(p));
+ assert.deepEqual(seq.map(s=>s.replace(/:.*$/,'')),['l3','l3','l3','verify'],seq.join('\n'));
+ assert.deepEqual(seq.slice(0,3),['l3:router-ip:router-R1:Cu1','l3:host-static:workstation-PC1','l3:host-static:workstation-PC2']);
+ assert.ok(idx('l3:router-ip')<idx('l3:host-static')&&idx('l3:host-static')<idx('verify:ping-gw'));
+ const v=nextBestActions(b,{})[0];assert.match(v.verify!.command,/^ping 192\.168\.10\.1$/);
+ const rt=createNetRuntime(),pc1=b.devices.find(d=>d.name==='PC1')!;rt.ping(b,pc1.id,'192.168.10.1');assert.equal(rt.ping(b,pc1.id,'192.168.10.1').ok,true);
+ assert.ok(nextBestActions(b,{limit:40}).some(a=>a.id.startsWith('save:')&&a.cli![0].lines[0]==='copy running-config startup-config'));
+ const all=nextBestActions(b,{limit:40}),es=all.findIndex(x=>x.id==='doctor:sec:enable-secret:router-R1');
+ assert.ok(es>all.findIndex(x=>x.id.startsWith('verify:ping-gw')),'identity comes after verification');
+ const secret=all[es].apply!(b).devices.find(d=>d.id==='router-R1')!.net!.enableSecret!;assert.equal(secret,'Ch@ngeMe-Lab1');assert.notEqual(secret.toLowerCase(),'changeme');
+ const saved=nextBestActions(b,{limit:40}).find(a=>a.id==='save:router-R1')!.apply!(b);assert.ok(!nextBestActions(saved,{limit:40}).some(a=>a.id==='save:router-R1'));});
+test('selected port first: a host in the VLAN 20 subnet on an access port in VLAN 1 → "Make Gi1/0/2 an access port in VLAN 20"; trunk to router-on-a-stick',()=>{
+ const {b,s,r}=office();r.net={ifaces:{Cu1:{sub:{'10':{vlan:10,ip:'10.0.10.1',mask:M},'20':{vlan:20,ip:'10.0.20.1',mask:M}}}}};
+ b.devices.find(d=>d.name==='PC1')!.net={host:{mode:'static',ip:'10.0.10.11',mask:M,gateway:'10.0.10.1'}};b.devices.find(d=>d.name==='PC2')!.net={host:{mode:'static',ip:'10.0.20.11',mask:M,gateway:'10.0.20.1'}};
+ const top=nextBestActions(b,{device:s.id,port:'Cu2'})[0];assert.equal(top.title,'Make Gi1/0/2 an access port in VLAN 20');assert.deepEqual(top.target,{device:s.id,port:'Cu2'});assert.equal(top.verify!.command,'show vlan brief');
+ let bb=top.apply!(b);bb=nextBestActions(bb,{device:s.id,port:'Cu1'})[0].apply!(bb);
+ const tr=nextBestActions(bb,{device:s.id,port:'Cu4'})[0];assert.match(tr.title,/^Make Gi1\/0\/4 a trunk \(VLANs 10,20\)$/);bb=tr.apply!(bb);
+ const rt=createNetRuntime(),pc1=bb.devices.find(d=>d.name==='PC1')!;rt.ping(bb,pc1.id,'10.0.20.11');assert.equal(rt.ping(bb,pc1.id,'10.0.20.11').ok,true);
+ assert.equal(nextBestActions(bb,{device:pc1.id})[0].target.device,pc1.id,'device selection ranks that device first');});
+test('services and router-on-a-stick: DHCP pool for DHCP hosts, then DHCP on the host; missing subinterface for a VLAN with hosts',()=>{
+ const {b,r,a}=office();r.net={ifaces:{Cu1:{ip:'192.168.50.1',mask:M}}};a.net={host:{mode:'dhcp'}};
+ const p=nextBestActions(b,{device:a.id}).find(x=>x.id.startsWith('svc:pool'))!;assert.match(p.title,/Create DHCP pool for 192\.168\.50\.0\/24 on R1/);const b2=p.apply!(b);
+ assert.equal(createNetRuntime().dhcpRenew(b2,a.id).result.ok,true);
+ const o=office();o.r.net={ifaces:{Cu1:{sub:{'10':{vlan:10,ip:'10.0.10.1',mask:M}}}}};o.s.portProfiles={Cu1:{mode:'access',vlan:10},Cu2:{mode:'access',vlan:30},Cu4:{mode:'trunk',allowed:[10,30]}};
+ const sub=nextBestActions(o.b,{device:o.r.id}).find(x=>x.id.startsWith('l3:roas-sub'))!;assert.match(sub.title,/Add subinterface Gi0\/0\/0\.30 for VLAN 30/);assert.ok(sub.apply!(o.b).devices.find(d=>d.id===o.r.id)!.net!.ifaces!.Cu1.sub!['30']);});
+test('improve suggestions (PortFast, uplink descriptions) and doctor reuse; fast on 60 devices',()=>{
+ const {b,s}=office();const l=nextBestActions(b,{device:s.id,limit:50});assert.ok(l.some(x=>x.id==='improve:portfast:switch-SW1:Cu1'));assert.ok(l.some(x=>x.id==='improve:desc:switch-SW1:Cu4'));
+ s.disabled=['Cu1'];assert.equal(nextBestActions(b,{})[0].id.startsWith('doctor:phys:down'),true);assert.match(nextBestActions(b,{})[0].title,/No shutdown/i);
+ const big=blank(),core=dev(big,'switch','C60');for(let i=0;i<6;i++){const e=dev(big,'switch','E'+i);wire(big,core,i<4?'Cu'+(i+1):'Fo'+(i-3),e,'Fo1');for(let k=1;k<=4;k++)wire(big,dev(big,'workstation',`H${i}${k}`),'Cu1',e,'Cu'+k);}
+ while(big.devices.length<60)dev(big,'workstation','X'+big.devices.length);nextBestActions(big,{});const t=performance.now();nextBestActions(big,{device:core.id});assert.ok(performance.now()-t<20,`${(performance.now()-t).toFixed(1)}ms`);});

@@ -38,7 +38,7 @@ export const SHORTCUTS:[string,string][]=[
  ['F','Zoom to the selected device'],['0','Fit the whole map'],
  ['Shift + click / Shift + drag','Select several devices'],['Arrow keys','Nudge the focused device'],
  ['Delete','Remove the selected device (Undo in the status bar)'],['Esc','Put back a held cable · close the inspector · clear selection'],
- ['Double-click','360° hardware view'],['Right-click','Actions for a device, port, cable or the map'],['G · T · L','Exercises · Traffic generator · Network planner'],['Ctrl/⌘ O · S','Open · download layout'],['?','Show this list'],
+ ['Double-click','360° hardware view'],['Right-click','Actions for a device, port, cable or the map'],['Shift/Ctrl + click ports','Select several ports and configure them together'],['Ctrl/⌘ Z · Ctrl/⌘ Shift Z','Undo · redo any change (Edit → Change history to jump back)'],['G · T · L · K · O','Exercises · Traffic · Assistant · Health check · OSI layers'],['Ctrl/⌘ E','Project details & export'],['Tab · ↑↓ (CLI)','Accept a suggestion · choose suggestion / history'],['Ctrl/⌘ O · S','Open · download layout'],['?','Show this list'],
 ];
 export function ShortcutsHelp({onClose}:{onClose:()=>void}){
  return <div className="palette-backdrop" onPointerDown={e=>{if(e.target===e.currentTarget)onClose();}}>

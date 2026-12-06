@@ -1,0 +1,34 @@
+/* First-run onboarding tour. Targets are CSS selectors that exist in the built app (verified by tests/tour.py
+   against network-atlas-uplink-pilot.html). `action` says what the learner (or the tour) must do first so the
+   target is on screen; `requires` names the earlier step whose action makes it visible. */
+export type TourStep={id:string;target:string;title:string;body:string;placement:'top'|'bottom'|'left'|'right';action?:string;requires?:string};
+
+export const TOUR_STEPS:TourStep[]=[
+ {id:'menu',target:'nav.menu-bar[role="menubar"]',title:'Menu bar',placement:'bottom',
+  body:'Everything lives here: File (open, save, export), Edit (undo, history), View, Insert, Tools, Simulation and Learn.'},
+ {id:'tray',target:'section.device-tray',title:'Device tray',placement:'top',
+  body:'Real hardware by category — switches, routers, firewalls, Meta DC gear, servers, wireless and end devices.'},
+ {id:'add-device',target:'section.device-tray .tray-strip .palette-tile',title:'Add a device',placement:'top',action:'Click a tile (or drag it onto the canvas) to add that device.',
+  body:'Click or drag any tile onto the canvas. Start with a switch and a couple of PCs.'},
+ {id:'connections',target:'.tray-cats [role="tab"][aria-label="Connections"]',title:'Connections',placement:'top',action:'Open the Connections tab.',
+  body:'Cables live here: copper, multimode and single-mode fiber, DACs. Pick one, then click two ports.'},
+ {id:'auto-cable',target:'.tray-strip [aria-label="Automatic connection"]',title:'Automatic cable',placement:'top',requires:'connections',action:'Pick Automatic connection, then click two devices.',
+  body:'Not sure which cable? Automatic picks a compatible cable and free ports for you — then explains its choice.'},
+ {id:'select',target:'svg g.schematic-device',title:'Select a device',placement:'right',requires:'add-device',action:'Click a device on the canvas.',
+  body:'Click any device to open it in the inspector on the right.'},
+ {id:'inspector',target:'.inspector-bar[role="tablist"]',title:'Inspector: Physical · Config · CLI',placement:'left',requires:'select',
+  body:'Physical shows the real faceplate and ports, Config lets you set things with forms, and CLI is a full console (IOS, NX-OS, Junos, FBOSS).'},
+ {id:'assistant',target:'.tool-rail button[aria-label="Assistant"]',title:'Assistant (L)',placement:'right',
+  body:'Ask what to do next, get suggestions for your design and plain-English explanations.'},
+ {id:'health',target:'.tool-rail button[aria-label="Health check"]',title:'Health check (K)',placement:'right',
+  body:'Finds problems — dark links, VLAN mismatches, missing gateways — and offers a fix for each.'},
+ {id:'exercises',target:'.tool-rail button[aria-label="Guided exercises"]',title:'Guided exercises (G)',placement:'right',
+  body:'Step-by-step labs from "Meet your switch" to data-center fabrics, with hints and live checks.'},
+ {id:'undo',target:'.menu-bar .menu-top:nth-child(2) > [role="menuitem"]',title:'Undo and history',placement:'bottom',action:'Open Edit to see Undo, Redo and Change history.',
+  body:'Every change can be undone (Ctrl+Z). Edit → Change history shows each step and lets you jump back.'},
+ {id:'osi',target:'.tool-rail button[aria-label="OSI layers"]',title:'OSI layers (O)',placement:'right',
+  body:'Follow a packet through all 7 layers and see exactly where — and why — it stops.'},
+ {id:'export',target:'.menu-bar .menu-top:nth-child(1) > [role="menuitem"]',title:'Export (Ctrl+E)',placement:'bottom',action:'Open File → Project details & export…',
+  body:'Export your design: diagrams, bill of materials, cabling schedule and device configs.'},
+];
+export const tourStep=(id:string)=>TOUR_STEPS.find(s=>s.id===id);
