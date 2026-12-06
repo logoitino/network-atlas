@@ -1,4 +1,5 @@
 import {pullTabColour} from './optics';
+import {frontPortNumber} from './panels';
 import {cableConnectors,type ConnectorSpec} from './cableSpec';
 import {CABLE_STYLE,breakoutHead,isBreakout} from './cabling';
 import {activityHz,disabledPort,familyOfBrand,LED_HEX,linkColour} from './ledBehavior';
@@ -20,7 +21,7 @@ type Plug={kind:'cable'|'optic'|'dac';color:string;bail?:string;lc?:boolean;tag?
 const CABLE_COL:Record<string,string>={'cat6-ethernet':'#2f6fd6','cat6a-ethernet':'#5b4fd0','om4-lc-lc':'#12a5b8','os2-lc-lc':'#d9a400','sfp28-dac':'#3d434a','qsfp28-dac':'#3d434a','qsfp56-dac':'#3d434a','qsfpdd-dac':'#3d434a','mpo12-om4':'#12a5b8','mpo12-os2':'#e8c21a','qsfp28-aoc':'#22b8cf',copper:'#2f6fd6',fiber:'#12a5b8'};
 /* Bail colours: SR beige and LR blue follow common MSA practice; others are illustrative. */
 const BAIL:Record<string,string>={SR:'#d8c9a3',SR4:'#d8c9a3',LR:'#3b6fd6',LR4:'#3b6fd6',CWDM4:'#2f9e6a',FR4:'#e6e6e6',DR4:'#8e5bc6',DR:'#8e5bc6'};
-export const portNo=(label:string)=>label.match(/(\d+)(?!.*\d)/)?.[1]??'';
+export const portNo=(label:string)=>{const n=frontPortNumber(label);return Number.isFinite(n)?String(n):'';};
 
 /** One jack, drawn like the real part: shield/cage, contacts or LC bores, latch, LEDs, and what's plugged in. */
 function JackShape({j,stat,plug,lod,legendInk,spec}:{j:Jack;stat?:PortStat;plug?:Plug;lod:number;legendInk:string;spec:PanelSpec}){
@@ -161,7 +162,7 @@ function FaceplateImpl({board,device,selected,lod=1,side}:{board:Board;device:De
    :<g key={i}><rect x={e.x} y={e.y} width={e.w} height={e.h} rx="1.2" fill={e.fill} stroke={e.kind==='psu'?'#5d666c':'#555c63'} strokeWidth=".6"/>
      {e.kind==='psu'&&<><rect x={e.x+4} y={e.y+e.h/2-Math.min(9,e.h/3)} width="5" height={Math.min(18,e.h*.6)} rx="2" fill="#5d666c"/>{Array.from({length:e.h>50?6:2},(_,k)=><circle key={k} cx={e.x+20+(k%2)*10} cy={e.y+(e.h>50?14+Math.floor(k/2)*16:e.h/2)} r="4" fill="#5b646a"/>)}<circle cx={e.x+e.w-6} cy={e.y+6} r="1.6" fill={on?'#3fd27c':'#3a3f43'}/></>}
      {e.text&&<text x={e.x+e.w/2} y={e.y+(e.kind==='psu'?e.h-4:e.h/2+2)} textAnchor="middle" className="fp-module">{e.text}</text>}</g>)}
-  <text x={x0+(device.kind==='server'?50:8)} y={y0+s.h-4} className="fp-brand" style={{fill:s.ink}}>{s.brand} {s.model}</text>
+  <text x={x0+(device.kind==='server'?50:8)} y={y0+s.h-4} className="fp-brand" style={{fill:s.ink}}>{s.brand} {s.model.split(" · ")[0]}</text>
   {lod>=2&&<text x={x0+s.w-3} y={y0+s.h-2.4} textAnchor="end" className="fp-serial" style={{fill:legendInk}}>S/N LAB-{(device.id.replace(/[^a-z0-9]/gi,'').slice(-6)||'000000').toUpperCase()}</text>}
   {lod>=1&&s.poe&&<text x={x0+s.w-3} y={y0+5.4} textAnchor="end" className="fp-legend" style={{fill:legendInk}}>PoE+ · 802.3at</text>}
   {jacks}

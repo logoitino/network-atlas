@@ -64,3 +64,20 @@ test('floor loading uses specs weights + cabinet + cabling allowance',()=>{
  assert.equal(r.weightSource,'datasheet');assert.equal(r.weightKg,Math.round(cab.weightKg+w.kg+cablingAllowanceKg(b,rk.id,2*pdusPerSide(readDc(dcSite(b,siteId))!.halls[0].rows[0].racks[0]))));
  assert.equal(deviceWeight({...(dev as object),modelKey:'no-such-model'} as never).source,'estimate');
 });
+import {parseBoard} from '../src/board.ts';
+import {adoptBoardRacks as adopt2,ensureDc} from '../src/dc/model.ts';
+import {planNetwork as plan2} from '../src/planner/index.ts';
+import {defaultRequest as req2} from '../src/planner/types.ts';
+test('board racks carry cabinet depth + vendor rail span; parseBoard validates and round-trips them',()=>{
+ const {board}=addDcSite(blank(),'DC',{rowsPerHall:1,racksPerRow:2,rackModel:'apc-ar3100',maxBoardRacks:2});
+ assert.ok(board.racks.every(r=>r.depthMm===1070&&r.railSpanMm?.min===191&&r.railSpanMm?.max===915),JSON.stringify(board.racks[0]));
+ const b2=addDcSite(blank(),'DC',{rowsPerHall:1,racksPerRow:1,rackModel:'apc-ar3300',maxBoardRacks:1}).board;assert.deepEqual([b2.racks[0].depthMm,b2.racks[0].railSpanMm],[1200,{min:191,max:1048}]);
+ // adopted planner racks get their slot cabinet's depth
+ const p=plan2(req2('data-center')).board;assert.ok(p.racks.every(r=>r.depthMm&&r.railSpanMm&&r.railSpanMm.max<=r.depthMm),JSON.stringify(p.racks.map(r=>[r.depthMm,r.railSpanMm])));
+ const loose={...p,sites:[],racks:p.racks.map(({site:_s,zone:_z,depthMm:_d,railSpanMm:_r,...r})=>r)},ad=adopt2(ensureDc(loose,'dcx',{rowsPerHall:1,racksPerRow:1,maxBoardRacks:0}),'dcx');assert.ok(ad.racks.every(r=>r.depthMm!==undefined));
+ // parseBoard
+ const rt=parseBoard(JSON.stringify(board));assert.deepEqual(rt.racks.map(r=>[r.depthMm,r.railSpanMm]),board.racks.map(r=>[r.depthMm,r.railSpanMm]));
+ const bad=(x:object)=>JSON.stringify({...board,racks:[{...board.racks[0],...x}]});
+ assert.throws(()=>parseBoard(bad({depthMm:50})),/depthMm/);assert.throws(()=>parseBoard(bad({railSpanMm:{min:900,max:800}})),/railSpanMm/);assert.throws(()=>parseBoard(bad({depthMm:1000,railSpanMm:{min:200,max:1100}})),/railSpanMm/);
+ assert.equal(parseBoard(bad({depthMm:undefined,railSpanMm:undefined})).racks[0].depthMm,undefined);
+});

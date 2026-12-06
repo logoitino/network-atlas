@@ -57,3 +57,15 @@ test('optics DOM per lane; swap poses and hot-swap rules; power health (fans, PS
  const k=dev('k','switch','nexus-9508');const onePsu={...k,hw:{psus:[1,2,3,4,5,6,7,8].map(slot=>({slot,installed:slot===1}))}} as Device;assert.ok(poweredDownModules(onePsu).length>0||!deviceOnline(onePsu));
  assert.ok(hwStatus(onePsu).alarms.some(a=>/power/i.test(a)));
 });
+
+test('v29b: printed port numbers ignore label notes (PoE per port), vendor breakout names, Q3400 twin ports, pull tabs, bend radius', async ()=>{
+ const {frontPortNumber}=await import('../src/panels.ts');const {poePort}=await import('../src/portTelemetry.ts');const {breakoutPortName}=await import('../src/references.ts');
+ const {pullTabColour}=await import('../src/optics.ts');const {sceneCableCurve,curveMinRadius}=await import('../src/sceneCableAnchors.ts');const T=await import('three');const {ports}=await import('../src/board.ts');
+ assert.equal(frontPortNumber('Port 3 (GbE PoE+ 30 W)'),3);assert.equal(frontPortNumber('Ethernet15 (5G · PoE PD in, up to 90 W)'),15);
+ const u=dev('u','switch','usw-pro-max-24-poe');assert.ok(['Cu1','Cu9','Cu24'].every(p=>poePort(u,p)));const l8=dev('l','switch','usw-lite-8-poe');assert.equal(poePort(l8,'Cu4'),true);assert.equal(poePort(l8,'Cu5'),false);
+ const q=dev('q','switch','q3400');assert.equal(ports(q).length,144);assert.match(panelSpec(q).jacks.find(j=>j.slot==='Fo46')!.label,/^sw23p2 /);
+ assert.equal(breakoutPortName({kind:'switch',modelKey:'q3400'} as never,'Fo45',1),'sw23p1s1');
+ assert.equal(breakoutPortName({kind:'switch',modelKey:'arista-7050dx4-32s'} as never,'Fo1',3),'Ethernet1/3');
+ assert.equal(pullTabColour('LR4','cisco').name,'blue');assert.equal(pullTabColour('SR4','arista').name,'black (SR/SR4)');assert.equal(pullTabColour('CWDM4','generic').name,'green');
+ const a={point:new T.Vector3(0,.3,0),normal:new T.Vector3(0,0,1)},b={point:new T.Vector3(.6,.25,0),normal:new T.Vector3(0,0,1)};assert.ok(curveMinRadius(sceneCableCurve(a,b,false,.03)).radius>=.03*.9);
+});

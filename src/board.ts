@@ -16,7 +16,9 @@ export type Device={id:string;kind:Kind;name:string;x:number;y:number;power:bool
 export type ModuleAirflowDir='port-side-intake'|'port-side-exhaust';
 export type HwState={psus?:{slot:number;installed:boolean;failed?:boolean;model?:string;airflow?:ModuleAirflowDir;/** No powered cord on this PSU's inlet (derived from serviceCables by syncPowerFeeds). */unfed?:boolean}[];fans?:{slot:number;installed:boolean;failed?:boolean;airflow?:ModuleAirflowDir}[];modules?:{slot:string;model?:string;installed:boolean}[];beacon?:boolean};
 /** `standard` defaults to 19-inch EIA; 'orv3' is a 21-inch Open Rack V3 bay counted in 48 mm OpenU. */
-export type Rack={id:string;name:string;units:number;standard?:RackStandard;/** Floor-plan row letter (default 'A'); rows alternate facing so fronts share a cold aisle. */row?:string;/** Blanking panels in empty U (default true). */blanking?:boolean;site?:string;zone?:string};
+export type Rack={id:string;name:string;units:number;standard?:RackStandard;/** Floor-plan row letter (default 'A'); rows alternate facing so fronts share a cold aisle. */row?:string;/** Blanking panels in empty U (default true). */blanking?:boolean;site?:string;zone?:string;
+ /** Cabinet external depth in mm (from the DC cabinet model). */depthMm?:number;
+ /** Front-to-rear rail mounting depth the rails adjust across, mm (vendor "min/max mounting depth"). A device deeper than `max` does not fit. */railSpanMm?:{min:number;max:number}};
 export type {RackStandard};
 export type Endpoint={device:string;port:string};
 /** `media` is the original simulator slot lane; labels and rendering should use the named cable type. */
@@ -71,6 +73,13 @@ export function floorRows(board:Board):{row:string;racks:Rack[];flipped:boolean;
 export function mountNote(board:Board,d:Pick<Device,'kind'|'modelKey'|'rack'>,rack=d.rack):string{
  const r=board.racks.find(x=>x.id===rack);if(!r)return '';
  return usesOrv3Adapter(d,r)?'Mounted on 19-inch adapter brackets in a 21-inch Open Rack bay (one EIA RU per 48 mm OpenU; its own PSUs plug into a rack PDU, not the busbar).':'';
+}
+/** parseBoard: optional cabinet depth (300–1500 mm) and rail span ({min,max} 100–1300 mm, min ≤ max ≤ depth). */
+function rackDepth(r:Partial<Rack>):Pick<Rack,'depthMm'|'railSpanMm'>{
+ const ok=(v:unknown,lo:number,hi:number)=>Number.isInteger(v)&&(v as number)>=lo&&(v as number)<=hi,out:Pick<Rack,'depthMm'|'railSpanMm'>={};
+ if(r.depthMm!==undefined){if(!ok(r.depthMm,300,1500))throw new Error('Invalid rack depthMm (300–1500 mm).');out.depthMm=r.depthMm;}
+ if(r.railSpanMm!==undefined){const x=r.railSpanMm;if(!x||typeof x!=='object'||!ok(x.min,100,1300)||!ok(x.max,100,1300)||x.min>x.max||(out.depthMm!==undefined&&x.max>out.depthMm))throw new Error('Invalid rack railSpanMm: {min,max} in 100–1300 mm, min ≤ max ≤ depthMm.');out.railSpanMm={min:x.min,max:x.max};}
+ return out;
 }
 export function mountIssue(board:Board,d:Device,rack:string,unit:number){if(!rack)return '';const r=board.racks.find(x=>x.id===rack),height=deviceUnits(d);if(!height)return `${d.name} is not rack-mountable.`;if(!r||!Number.isInteger(unit)||unit<1||unit+height-1>r.units)return 'The selected rack units do not fit.';
  const mount=modelMount(d.kind,d.modelKey),std=rackStandard(r);
@@ -149,7 +158,7 @@ export function parseBoard(raw:string):Board{
  if(j.devices.length>MAX_DEVICES)fail(`Layout has ${j.devices.length} devices; the limit is ${MAX_DEVICES}.`);
  if(j.cables.length>MAX_CABLES)fail(`Layout has ${j.cables.length} cables; the limit is ${MAX_CABLES}.`);
  const b=blank(),ids=new Set<string>();
- for(const r of j.racks){if(!r||!id(r.id)||ids.has(r.id)||!name(r.name)||!int(r.units,6,48))fail(`Invalid or duplicate rack ${JSON.stringify(r?.name??r?.id)}: needs a unique id, a 1–40 character name and 6–48 units.`);ids.add(r.id);if(r.standard!==undefined&&r.standard!=='eia19'&&r.standard!=='orv3')fail('Invalid rack standard.');if(r.row!==undefined&&!(typeof r.row==='string'&&/^[A-Z]$/.test(r.row)))fail('Invalid rack row.');if(r.blanking!==undefined&&typeof r.blanking!=='boolean')fail('Invalid rack blanking.');b.racks.push({id:r.id,name:r.name,units:r.units,...(r.standard==='orv3'?{standard:'orv3' as const}:{}),...(r.row?{row:r.row}:{}),...(r.blanking===false?{blanking:false}:{}),...(typeof r.site==='string'&&r.site.length<=80?{site:r.site}:{}),...(typeof r.zone==='string'&&r.zone.length<=80?{zone:r.zone}:{})});}
+ for(const r of j.racks){if(!r||!id(r.id)||ids.has(r.id)||!name(r.name)||!int(r.units,6,48))fail(`Invalid or duplicate rack ${JSON.stringify(r?.name??r?.id)}: needs a unique id, a 1–40 character name and 6–48 units.`);ids.add(r.id);if(r.standard!==undefined&&r.standard!=='eia19'&&r.standard!=='orv3')fail('Invalid rack standard.');if(r.row!==undefined&&!(typeof r.row==='string'&&/^[A-Z]$/.test(r.row)))fail('Invalid rack row.');if(r.blanking!==undefined&&typeof r.blanking!=='boolean')fail('Invalid rack blanking.');b.racks.push({id:r.id,name:r.name,units:r.units,...(r.standard==='orv3'?{standard:'orv3' as const}:{}),...(r.row?{row:r.row}:{}),...(r.blanking===false?{blanking:false}:{}),...(typeof r.site==='string'&&r.site.length<=80?{site:r.site}:{}),...(typeof r.zone==='string'&&r.zone.length<=80?{zone:r.zone}:{}),...rackDepth(r)});}
  for(const v of j.devices){const d=v as Device;if(!d||!id(d.id)||ids.has(d.id)||!Object.hasOwn(catalog,d.kind)||!name(d.name)||!int(d.x,MIN_X,MAX_X)||!int(d.y,MIN_Y,MAX_Y)||typeof d.power!=='boolean'||!int(d.vlan,1,4094)||!int(d.unit,1,48)||typeof d.rack!=='string'||!Array.isArray(d.disabled)||d.disabled.length>ports(d).length||d.disabled.some(p=>!ports(d).includes(p)))fail(`Invalid or duplicate device ${JSON.stringify(d?.name??d?.id)} (${d?.kind}): check its id, kind, name, position, VLAN, rack unit and disabled ports.`);
   const pp:Record<string,PortProfile>={};if(d.portProfiles!==undefined){if(d.kind!=='switch'||!d.portProfiles||typeof d.portProfiles!=='object'||Array.isArray(d.portProfiles))fail('Invalid port profiles.');for(const [k,v] of Object.entries(d.portProfiles)){const allowed=v?.mode==='trunk'?parseVlanList(v.allowed):undefined;if(!ports(d).includes(k)||!v||!((v.mode==='access'&&int(v.vlan,1,4094))||(v.mode==='trunk'&&allowed)))fail(`Invalid switch port profile on ${d.name} ${k}.`);pp[k]=v.mode==='access'?{mode:'access',vlan:v.vlan}:{mode:'trunk',allowed:allowed!};}}
   if(d.reference!==undefined&&(d.kind!=='switch'||!isReference(d.reference)))fail('Unsupported chassis reference.');

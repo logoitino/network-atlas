@@ -31,8 +31,8 @@ test('UniFi: networks, DHCP per VLAN, guest isolation, port profiles + PoE, zone
  const r=compileUnifi(b,'udm',s);assert.deepEqual(r.problems,[]);b=r.board;
  const udm=b.devices.find(d=>d.id==='udm')!;assert.ok(siteOf(udm),'site stored on the gateway');
  const usw=b.devices.find(d=>d.id==='usw')!;assert.deepEqual(usw.portProfiles?.Cu3,{mode:'access',vlan:10});assert.deepEqual(usw.portProfiles?.Cu4,{mode:'access',vlan:40});assert.equal(usw.portProfiles?.Cu1?.mode,'trunk');assert.ok(usw.disabled.includes('Cu24'));
- b=wifiClient(b,'lap','Office','Office-Pass-1');b=wifiClient(b,'guest','Office-Guest','Guest-Pass-1');
- for(const h of ['pc','lap','guest'])b=host(b,h,['ipconfig /renew'],rt).b;b=host(b,'cam',['renew'],rt).b;
+ b=host(b,'lap',['netsh wlan connect name=Office key=Office-Pass-1'],rt).b;b=host(b,'guest',['netsh wlan connect name=Office-Guest key=Guest-Pass-1'],rt).b;
+ b=host(b,'pc',['ipconfig /renew'],rt).b;b=host(b,'cam',['renew'],rt).b;
  const ip=(id:string)=>hostAddressOf(b.devices.find(d=>d.id===id)!).ip??'';
  assert.match(ip('pc'),/^10\.10\.10\.\d+$/);assert.match(ip('lap'),/^10\.10\.10\.\d+$/);assert.match(ip('guest'),/^10\.10\.30\.\d+$/);assert.match(ip('cam'),/^10\.10\.40\.\d+$/);
  const ping=(f:string,t:string)=>{rt.ping(b,f,t,{count:1});return rt.ping(b,f,t).ok;};

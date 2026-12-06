@@ -4,7 +4,7 @@ import {physicalPortForSlot} from './physicalPorts.ts';
 import {realPortName,deviceModelLabel} from './references.ts';
 import {portProfile} from './switching.ts';
 import {cableAt,opposite} from './builderGuide.ts';
-import {patchPartner} from './panels.ts';
+import {patchPartner,frontPortNumber,panelSpec} from './panels.ts';
 import {cableLength as sharedCableLength} from './path/lengths.ts';
 import {CAGE_RATE,QSFP_OPTICS,isCageClass,isQsfpOptic,opticFitsCage,SFP_OPTICS,isSfpOptic} from './optics.ts';
 
@@ -50,7 +50,8 @@ export const poeBudget=(d:Device)=>{
 export function poePort(d:Device,p:string):boolean{
  if(!poeBudget(d)||physicalPortForSlot(d,p)?.connector!=='RJ45')return false;
  const only=POE_PORTS[d.modelKey??''];if(!only)return true;
- const n=Number(realPortName(d,p).match(/(\d+)(?!.*\d)/)?.[1]??0);return only(n);
+ // Printed port number from the panel jack (labels carry notes like "(GbE PoE+ 30 W)" whose numbers must be ignored).
+ const j=panelSpec(d).jacks.find(x=>x.slot===p),n=frontPortNumber(j?.label??realPortName(d,p));return only(Number.isFinite(n)?n:0);
 }
 
 /** Copper ports faster (or slower) than 1 GbE, by model, in Mb/s (datasheet). */

@@ -112,7 +112,7 @@ export type SimResult={events:SimEvent[];ok:boolean;output:string[];
 };
 export type ArpEntry={ip:string;mac:string;iface:string;age:number;type:'dynamic'|'static'|'self'};
 export type MacEntry={vlan:number;mac:string;port:string;type:'dynamic'|'static'};
-export type RouteEntry={code:'C'|'L'|'S'|'O'|'B'|'S*';ia?:boolean /*OSPF inter-area*/;prefix:string;mask:string;nextHop?:string;iface?:string;ad:number;metric:number;age?:number /*seconds since the route appeared (runtime clock)*/};
+export type RouteEntry={code:'C'|'L'|'S'|'O'|'B'|'S*';ia?:boolean /*OSPF inter-area*/;prefix:string;mask:string;nextHop?:string;iface?:string;ad:number;metric:number;age?:number /*seconds since the route appeared (runtime clock)*/;/** recursive next hop actually used for forwarding (BGP next hop learned over a loopback session) */via?:string};
 export type IpBriefRow={iface:string;ip:string;ok:'YES'|'NO';method:'manual'|'DHCP'|'unset';status:'up'|'down'|'administratively down';protocol:'up'|'down'};
 export type StpPortRole={device:string;port:string;vlan:number;role:'root'|'designated'|'alternate'|'disabled';state:'forwarding'|'blocking'|'learning'|'disabled';cost:number;portId?:string /*128.N*/};
 export type StpResult={rootBridge:Record<number,string>;ports:StpPortRole[]};

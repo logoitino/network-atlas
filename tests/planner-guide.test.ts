@@ -61,7 +61,7 @@ test('unconfigured variant + typing every guide step into the consoles rebuilds 
   for(const d of r.board.devices)if(configurableByCli(d)&&flavorOf(d)==='ios')assert.equal(unsavedChanges(d),0,`${t}: ${d.name} saved`);
   const crit=capacityReport(r.board).limits.filter(l=>l.severity==='critical');assert.deepEqual(crit.map(l=>l.title),[],`${t}: capacity`);
   // UI-only devices (web UI / controller) are the only steps that use apply
-  for(const s of p.buildGuide!.filter(x=>x.apply&&x.device&&['console','base','l2','l3','services','endpoints'].includes(x.phase))){const d=p.board.devices.find(x=>x.id===s.device)!;assert.ok(!configurableByCli(d)||(flavorOf(d)==='ftd'&&/firewall policy/.test(s.title)),`${t}: ${d.name} (${flavorOf(d)}) needs a UI/apply step`);}
+  for(const s of p.buildGuide!.filter(x=>x.apply&&x.device&&['console','base','l2','l3','services','endpoints'].includes(x.phase))){const d=p.board.devices.find(x=>x.id===s.device)!;assert.ok(!configurableByCli(d)||(flavorOf(d)==='ftd'&&/firewall policy/.test(s.title))||(flavorOf(d)==='aruba'&&/remaining settings/.test(s.title)),`${t}: ${d.name} (${flavorOf(d)}) needs a UI/apply step`);}
   for(const s of p.buildGuide!)assert.ok(s.apply||(s.cli&&s.cli.length),`${t}: step '${s.title}' has neither CLI nor apply`);
  }
 });

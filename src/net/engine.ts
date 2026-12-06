@@ -19,7 +19,7 @@ import {simulateTraffic,type Flow,type TrafficResult} from './traffic.ts';
 import {thermals,type Thermal} from './phys.ts';
 import {aclCheck,ifExtra,evalAcl,etherChannels as ecView,ospfInterfaces as ospfIfView,ospfDatabase as ospfDbView,bgpNeighbors as bgpView} from './features.ts';
 import {portsWithLanes,ownerNear} from './topology.ts';
-import {haRoles,haFailoverCount,BCAST,buildCtx,deliver,egressTag,flavorOf,hostAddressOf,ifName,isHostDev,isL2Port,isRouterDev,lookupRoute,Rec,shortIf,type Ctx,type L3If,type MacStore} from './topology.ts';
+import {wifiAssociations,isDfs,haRoles,haFailoverCount,BCAST,buildCtx,deliver,egressTag,flavorOf,hostAddressOf,ifName,isHostDev,isL2Port,isRouterDev,lookupRoute,Rec,shortIf,type Ctx,type L3If,type MacStore} from './topology.ts';
 export {buildCtx,hostAddressOf,ifName,isHostDev,isRouterDev,stackOf,stackMemberNumber,type StackInfo} from './topology.ts';
 
 type Pkt={src:string;dst:string;ttl:number;proto:'icmp'|'udp'|'tcp';type:number;code:number;size:number;seq:number;kind:PduKind;df?:boolean;label?:string;ident?:number;sport?:number;dport?:number;orig?:{src:string;dst:string;proto:'icmp'|'udp'|'tcp';ident?:number;sport?:number;dport?:number};tcp?:{seq:number;ack:number;flags:string;window:number;mss?:number};l7?:{layer:string;fields:[string,string][]}};
@@ -48,6 +48,8 @@ export type WgPeerState={iface:string;publicKey:string;endpoint?:string;latestHa
 export type NetRuntimeX=NetRuntime&{syslog(device:string):string[];
  /** IPsec security associations of a device (show crypto ipsec sa / diagnose vpn tunnel list / show vpn ipsec-sa) */vpnSas(board:Board,device:string):VpnSa[];
  /** WireGuard peers (wg show) */wgPeers(board:Board,device:string):WgPeerState[];
+ /** move a Wi-Fi client and re-evaluate its association (RSSI, sticky threshold, 802.11r/k/v) */roam(board:Board,client:string,to:{x:number;y:number}):{board:Board;from?:string;to?:string;rssiBefore?:number;rssiAfter?:number;band?:string;rateMbps?:number;roamed:boolean;method:string;timeMs:number;note:string};
+ /** radar detected on an AP's DFS channel: channel change (CSA) or a 60 s CAC on another DFS channel */radar(board:Board,ap:string,opts?:{toDfs?:boolean}):{board:Board;detected:boolean;from?:number;to?:number;cacS?:number;moved:string[];reason:string};
  /** HA cluster state (get system ha status / show high-availability state) */haStatus(board:Board,device:string):{role:'primary'|'secondary'|'standalone';peer?:string;state:'in-sync'|'out-of-sync'|'down';reason?:string;sessionSync?:boolean;failovers?:number};
  /** inject a failure cause (see FAULT_CATALOG) — returns the changed board; hidden → mystery mode */inject(board:Board,f:{cause:Cause;target:FaultTarget;hidden?:boolean}):Board;
  /** clear one fault (id or cause+target) or all */clear(board:Board,which?:string|{cause:Cause;target?:FaultTarget}):Board;
@@ -257,6 +259,8 @@ export function createNetRuntime():NetRuntimeX{
      const o=sendIp(c,rec,cur,outer,true);
      if(o.status!=='delivered'||o.dev?.id!==pv.peer?.id)return drop(`${label}: encrypted packet lost in the underlay (${o.reason??'not delivered to the peer'})`);
      if(!pv.allowIn(pkt.src))return {...drop(`${label}: ${pv.peer!.name} drops the decrypted packet — source ${pkt.src} is outside the peer's allowed networks`),dev:pv.peer};
+     {const pt=ipsecOf(pv.peer!).find(x=>pv.peerSa?.endsWith('|'+x.name)) as (IpsecTunnel&{aclIn?:string})|undefined;const acl=pt?.aclIn?pv.peer!.net?.acls?.[pt.aclIn]:undefined; /* zone policy on the tunnel interface (FortiOS/PAN-OS) */
+      if(acl&&!evalAcl(acl,{src:pkt.src,dst:pkt.dst,proto:pkt.proto,dport:pkt.dport}).permit)return {...drop(`${label}: decrypted packet denied by ${pt!.aclIn} on ${pv.peer!.name} (tunnel zone policy)`),dev:pv.peer};}
      if(pv.peerSa){const ps=saStats.get(pv.peerSa)??{enc:0,dec:0,bEnc:0,bDec:0};ps.dec++;ps.bDec+=outer.size+28;ps.up??=clock;saStats.set(pv.peerSa,ps);}
      cur=pv.peer!;inIf=(c.ifs.get(cur.id)??[]).find(i=>i.kind==='tun'&&i.name===pv.peerIfName)??{key:`${cur.id}|vpn:${pv.name}`,dev:cur,name:`${pv.kind==='wireguard'?'wg':'IPsec'} ${pv.name}`,kind:'tun',mac:'',up:true,admin:true,speed:1000,method:'manual'};
      rec.emit({device:cur.id,kind:pkt.kind,summary:`${icmpName(pkt)} ${pkt.src} → ${pkt.dst} decrypted from ${label}`,layers:{in:ipLines(pkt),out:[]},headers:headers(pduOf(pkt)),action:'forward'});
@@ -264,7 +268,7 @@ export function createNetRuntime():NetRuntimeX{
     if(!r)return icmpErr(3,0,`no route to ${pkt.dst} in the routing table`);
     eg=own.find(i=>i.name===r.iface);if(!eg||!eg.up||!eg.ip)return drop(`egress interface ${r.iface} is down`);
     if(eg.kind==='loop')return drop(`${pkt.dst} is not reachable out of ${eg.name} (loopback)`);
-    nh=r.nextHop??pkt.dst;
+    nh=r.via??r.nextHop??pkt.dst;
    }
    if(!pkt.src)pkt.src=eg.ip!;
    let egMtu=1500;{ // MTU: L3 packet length = payload + IP/ICMP headers; DF set → drop / ICMP frag-needed, else fragment
@@ -587,6 +591,22 @@ export function createNetRuntime():NetRuntimeX{
   clearErrDisable:(id:string,port:string)=>clearErr(id,port),
   request,
   syslog:(id:string)=>[...(logRing.get(id)??[])],
+  roam:(b:Board,id:string,to:{x:number;y:number})=>{const before=wifiAssociations(b).find(w=>w.client.id===id);
+   const moved:Board={...b,devices:b.devices.map(d=>d.id===id?{...d,x:to.x,y:to.y,net:{...d.net,wifi:{...d.net!.wifi!,...(before?.ap?{ap:before.ap.id}:{})}}} as Device:d)};
+   const after=wifiAssociations(moved).find(w=>w.client.id===id);const roamed=!!after?.ap&&after.ap.id!==before?.ap?.id;
+   const ss=after?.ap?.net?.ssids?.find(x=>x.name===after.ssid) as {ft?:boolean;security?:string;rrm?:boolean;btm?:boolean}|undefined;const ent=/enterprise|802\.1x|eap/i.test(String(ss?.security??''));
+   const method=!roamed?'none':ss?.ft?'FT (802.11r) fast transition':ent?'full 802.1X/EAP authentication':'WPA2/3-PSK 4-way handshake';const timeMs=!roamed?0:ss?.ft?40:ent?450:120;
+   const board:Board={...moved,devices:moved.devices.map(d=>d.id===id&&after?.ap?{...d,net:{...d.net,wifi:{...d.net!.wifi!,ap:after.ap.id}}} as Device:d)};
+   if(roamed)log(after!.ap!.id,`%DOT11-6-ROAMED: ${at(b,id)?.name} roamed from ${before?.ap?.name??'(none)'} (${before?.rssi??'?'} dBm) to ${after!.ap!.name} (${after!.rssi} dBm) using ${method} in ${timeMs} ms`);
+   return {board,from:before?.ap?.id,to:after?.ap?.id,rssiBefore:before?.rssi,rssiAfter:after?.rssi,band:after?.band,rateMbps:after?.rateMbps,roamed,method,timeMs,
+    note:!after?.ap?after?.reason??'not associated':roamed?(timeMs>100?`${timeMs} ms gap: a voice call hears a glitch; enable 802.11r (fast transition) for roams under 50 ms`:'seamless for voice'):(before?.ap&&(after?.rssi??0)<-70?`sticky client: stays on ${after?.ap?.name} at ${after?.rssi} dBm (no 802.11k/v steering)`:'no roam needed')};},
+  radar:(b:Board,apId:string,opts:{toDfs?:boolean}={})=>{const ap=at(b,apId);const r=(ap?.net?.radio??{}) as {ch5?:number;cacUntil?:number};const ch=r.ch5??36;
+   if(!ap||!isDfs(ch))return {board:b,detected:false,reason:`radar detection only applies on DFS channels (52–144); ${ap?.name??apId} is on channel ${ch}`,moved:[] as string[]};
+   const to=opts.toDfs?(ch===100?52:100):36;const before=wifiAssociations(b);
+   const board:Board={...b,devices:b.devices.map(d=>d.id===apId?{...d,net:{...d.net,radio:{...r,ch5:to,...(isDfs(to)?{cacUntil:60}:{cacUntil:undefined})}}} as Device:d)};
+   const after=wifiAssociations(board);const moved=before.filter(x=>x.ap?.id===apId&&x.band==='5').map(x=>{const y=after.find(z=>z.client.id===x.client.id);return `${x.client.name}: ${y?.ap?`${y.ap.name} ${y.band} GHz`:'disconnected'}`;});
+   log(apId,`%DOT11-4-RADAR_DETECTED: radar on channel ${ch} — ${isDfs(to)?`moving to DFS channel ${to}: 60 s channel availability check, 5 GHz off`:`channel switch announcement to ${to}`}`);
+   return {board,detected:true,from:ch,to,cacS:isDfs(to)?60:0,moved,reason:isDfs(to)?'5 GHz radio silent for the 60 s CAC: clients fall back to 2.4 GHz or neighbouring APs':'clients follow the channel switch announcement (802.11h)'};},
   haStatus:(b:Board,id:string)=>{const c=ctxOf(b);const d=at(b,id);if(!d)return {role:'standalone' as const,state:'down' as const,reason:'unknown device'};const roles=haRoles(b,(x,p)=>!!c.peer.get(x.id+'|'+p)?.link.up);const r=roles.get(id);
    if(!r||r.role==='standalone')return {role:'standalone' as const,state:'down' as const,reason:r?.reason??'HA not configured'};
    const g={failovers:haFailoverCount(r.group)};

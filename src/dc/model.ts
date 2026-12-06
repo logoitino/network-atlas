@@ -144,7 +144,7 @@ export function newDcSite(name:string,opts:NewDcOpts={}):{site:Site;racks:Rack[]
    const row:DcRow={id:`${hid}-row-${L}`,name:L,x:r1(rx),y:r2(y),facing,racks:[]};
    for(let i=0;i<perRow;i++){
     const label=`${L}${String(i+1).padStart(2,'0')}`,build=racks.length<maxRacks,rackId=build?`${siteId}-${label}`.slice(0,64):null;
-    if(build)racks.push({id:rackId!,name:`${hall.name} ${label}`.slice(0,40),units:Math.min(RACK_U_MAX,cab.units),...(cab.standard==='orv3'?{standard:'orv3' as const}:{}),row:L,site:siteId,zone:hid});
+    if(build)racks.push({id:rackId!,name:`${hall.name} ${label}`.slice(0,40),units:Math.min(RACK_U_MAX,cab.units),...rackDims(cab),...(cab.standard==='orv3'?{standard:'orv3' as const}:{}),row:L,site:siteId,zone:hid});
     row.racks.push({id:`${row.id}-${i+1}`,rackId,cabinet:cab.key,position:i,orientation:'front-cold',powerFeedA:feedsA[fi%feedsA.length].id,powerFeedB:dual?feedsB[fi%feedsB.length].id:null,kWDesign:kW,rackPdu:opts.rackPdu??(kW>15?'servertech-pro3x-60':kW>9?'raritan-px3-5902v':'apc-ap8941'),cooling:coolingType==='dlc'?'dlc':coolingType==='rdhx'?'rdhx':coolingType==='immersion'?'immersion':'air',label});fi++;
    }
    hall.rows.push(row);
@@ -244,6 +244,15 @@ const feedFor=(hall:DcHall,side:'A'|'B',i:number)=>{const f=hall.pdus.filter(p=>
 /** Place existing board racks (e.g. a planner board) that are not on the floor into the first hall. Each board row letter
     becomes its own row (letters are kept); new rows go to the next free position as cold-aisle pairs, inside containment.
     Rows that only held planned positions are reused. The hall (and the site around it) grows to fit. */
+/** Board-rack depth fields from a DC cabinet model: external depth and the rail mounting span (vendor min/max). */
+export function rackDims(cab:CabinetModel):Pick<Rack,'depthMm'|'railSpanMm'>{
+ const span=cab.railSpanMm;return {depthMm:cab.depthMm,...(span?{railSpanMm:{min:span.min,max:Math.min(span.max,cab.depthMm)}}:{})};
+}
+/** Fill depth / rail span on every board rack placed in this site's halls that lacks them (adopted racks take their slot's cabinet). */
+export function withRackDims(board:Board,siteId:string):Board{
+ const m=readDc(dcSite(board,siteId));if(!m)return board;const by=new Map(allSlots(m).filter(p=>p.slot.rackId).map(p=>[p.slot.rackId!,cabinetOf(p.slot)]));let changed=false;
+ const racks=board.racks.map(r=>{const c=by.get(r.id);if(!c||r.depthMm!==undefined)return r;changed=true;return {...r,...rackDims(c)};});return changed?{...board,racks}:board;
+}
 export function adoptBoardRacks(board:Board,siteId:string):Board{
  let growth:ReturnType<typeof growHall>&{hallId:string}|undefined;
  const b=withDc(board,siteId,m=>{
@@ -264,7 +273,7 @@ export function adoptBoardRacks(board:Board,siteId:string):Board{
  const out=growth?relayoutSite(b,siteId,[growth]):b,m=readDc(dcSite(out,siteId));if(!m)return out;
  const where=new Map(allSlots(m).filter(p=>p.slot.rackId).map(p=>[p.slot.rackId!,p.hall.id]));
  const tagged={...out,racks:out.racks.map(r=>where.has(r.id)&&!r.site?{...r,site:siteId,zone:where.get(r.id)}:r)};
- return growth?resizePlant(tagged,siteId):tagged;
+ const dimmed=withRackDims(tagged,siteId);return growth?resizePlant(dimmed,siteId):dimmed;
 }
 /** Add cabinet rows to a hall in hot/cold-aisle pairs: if the last row is unpaired it gets its partner, otherwise a full
     pair is added (`pair:false` adds one row). Fronts face the shared cold aisle; containment extends with the rows. */
@@ -279,7 +288,7 @@ export function addRow(board:Board,siteId:string,hallId:string,o:{cabinet?:strin
   for(let k=0;k<rows&&letters.length;k++){
    const L=letters.shift()!,at=k===0&&fresh?{y:r2(rowRect(last!).y+rowRect(last!).d+COLD_AISLE_M+HOT_AISLE_M),facing:'south' as const}:nextRowSlot(hall,cab.depthMm/1000),row=newRow(hall,L,cab.key,at.facing,at.y);if(o.role)row.role=o.role;
    for(let j=0;j<n;j++){const label=`${L}${String(j+1).padStart(2,'0')}`,build=(o.createRacks??true)&&created.length<cap,rackId=build?`${siteId}-${label}`.slice(0,64):null;
-    if(build)created.push({id:rackId!,name:`${hall.name} ${label}`.slice(0,40),units:Math.min(RACK_U_MAX,cab.units),...(cab.standard==='orv3'?{standard:'orv3' as const}:{}),row:L,site:siteId,zone:hall.id});
+    if(build)created.push({id:rackId!,name:`${hall.name} ${label}`.slice(0,40),units:Math.min(RACK_U_MAX,cab.units),...rackDims(cab),...(cab.standard==='orv3'?{standard:'orv3' as const}:{}),row:L,site:siteId,zone:hall.id});
     row.racks.push({id:`${row.id}-${j+1}`,rackId,cabinet:cab.key,position:j,orientation:'front-cold',powerFeedA:feedFor(hall,'A',i)??'',powerFeedB:feedFor(hall,'B',i),kWDesign:o.kW??8,label,cooling:hall.coolingType==='dlc'?'dlc':hall.coolingType==='rdhx'?'rdhx':'air'});i++;}
    rowTray(hall,row);
    hall.busways.push({id:`${hall.id}-bus-${L}-A`,model:'busway-800',side:'A',path:[[row.x,r2(trayY(row)-.1)],[r2(row.x+rowRect(row).w),r2(trayY(row)-.1)]],tapOffs:n});
@@ -343,7 +352,7 @@ export function placeCabinet(board:Board,siteId:string,hallId:string,cabinet:str
   else{row=hall.rows.find(r=>r.id===drop.rowId)!;if(drop.mode==='extend-start')row.x=r2(row.x-cab.widthMm/1000);}
   const n=Math.max(0,...row.racks.map(s=>Number(/\d+$/.exec(s.label??'')?.[0]??0)))+1;label=`${row.name}${String(n).padStart(2,'0')}`;
   const build=board.racks.length+created.length<48,rackId=build?`${siteId}-${label}`.slice(0,64):null;
-  if(build)created.push({id:rackId!,name:`${hall.name} ${label}`.slice(0,40),units:Math.min(RACK_U_MAX,cab.units),...(cab.standard==='orv3'?{standard:'orv3' as const}:{}),row:row.name,site:siteId,zone:hall.id});
+  if(build)created.push({id:rackId!,name:`${hall.name} ${label}`.slice(0,40),units:Math.min(RACK_U_MAX,cab.units),...rackDims(cab),...(cab.standard==='orv3'?{standard:'orv3' as const}:{}),row:row.name,site:siteId,zone:hall.id});
   const slot:DcRackSlot={id:`${row.id}-${n}`,rackId,cabinet,position:0,orientation:'front-cold',powerFeedA:feedFor(hall,'A',n)??'',powerFeedB:feedFor(hall,'B',n),kWDesign:kW,label,cooling:'air'};
   if(drop.mode==='extend-start')row.racks.unshift(slot);else row.racks.push(slot);row.racks.forEach((s,i)=>s.position=i);
   rowTray(hall,row);

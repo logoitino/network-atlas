@@ -360,6 +360,8 @@ export function panelSlots(d:D,base:readonly string[]):readonly string[]{
 export const patchPartner=(port:string)=>{const m=port.match(/^(Cu|Fo)(\d+)$/),n=Number(m?.[2]);return m&&Number.isInteger(n)&&n>0?`${m[1]}${n%2?n+1:n-1}`:undefined;};
 export function jackFor(d:D,slot:string){const s=panelSpec(d);return s.jacks.find(j=>j.slot===slot)??s.rearJacks?.find(j=>j.slot===slot);}
 /** Center of a simulated port relative to the device center. */
+/** Front-panel port number from a jack label: ignores parenthetical notes and ' · ' suffixes ("Port 3 (GbE PoE+ 30 W)" → 3, "Ethernet15 (5G · PD)" → 15, "ge-0/0/7" → 7). */
+export function frontPortNumber(label:string):number{const l=label.replace(/\([^)]*\)/g,'').split(' · ')[0].trim();const m=l.match(/(\d+)(?!.*\d)/);return m?Number(m[1]):NaN;}
 export function faceplatePort(d:D,slot:string):[number,number]{const j=jackFor(d,slot);if(j)return [j.x+j.w/2,j.y+j.h/2];const s=isServicePort(slot)?servicePort(d as Device,slot):undefined;return s?[s.x,s.y]:[0,0];}
 
 /* ───────────── Meta / OCP data-center hardware ─────────────

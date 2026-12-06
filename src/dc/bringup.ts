@@ -14,7 +14,7 @@ import {buildGuide} from '../planner/guide.ts';
 import {planNetwork} from '../planner/index.ts';
 import {defaultRequest} from '../planner/types.ts';
 import {RACK_U_MAX,CDUS,OPTICS,RACK_PDUS,TIERS,TOPOLOGIES,type Tier} from './catalog.ts';
-import {adoptBoardRacks,allSlots,autoRouteTrunks,calc,dcSite,defaultTier,fibrePlan,labelOf,readDc,resizePlant,rowRect,slotOfRack,withDc,type DcModel} from './model.ts';
+import {adoptBoardRacks,allSlots,cabinetOf,rackDims,autoRouteTrunks,calc,dcSite,defaultTier,fibrePlan,labelOf,readDc,resizePlant,rowRect,slotOfRack,withDc,type DcModel} from './model.ts';
 import {dcimTelemetry,type Fault,type Telemetry} from './dcim.ts';
 import {allIssues} from './review.ts';
 import {applyTier,facilityOf,setFacility} from './facility.ts';
@@ -164,7 +164,7 @@ export function applyBringupFix(board:Board,siteId:string,fixId:string):{board:B
     liq.forEach((s,i)=>{s.liquid={...s.liquid,cdu:ids[i%Math.max(1,n-1)]};});}}),msg:'Added in-row CDUs (N+1) for liquid racks without one.'};
   case 'enable-leak':return {board:setFacility(board,siteId,f=>{f.leakDetection=true;}),msg:'Leak-detection rope under CDUs / manifolds and rack drip-tray sensors added.'};
   case 'build-racks':{const free=48-board.racks.length;let made=0;const racks=[...board.racks];const b=withDc(board,siteId,mm=>{for(const p of allSlots(mm)){if(p.slot.rackId||made>=free)continue;const id=`${siteId}-${p.slot.label??p.slot.id}`.slice(0,64);if(racks.some(r=>r.id===id))continue;
-    const cab=mm.halls.length&&p.slot.cabinet;void cab;racks.push({id,name:`${p.hall.name} ${p.slot.label}`.slice(0,40),units:Math.min(RACK_U_MAX,42),row:p.row.name,site:siteId,zone:p.hall.id});p.slot.rackId=id;made++;}});
+    const cab=mm.halls.length&&p.slot.cabinet;void cab;racks.push({id,name:`${p.hall.name} ${p.slot.label}`.slice(0,40),units:Math.min(RACK_U_MAX,cabinetOf(p.slot).units),...rackDims(cabinetOf(p.slot)),row:p.row.name,site:siteId,zone:p.hall.id});p.slot.rackId=id;made++;}});
    return {board:{...b,racks},msg:made?`Set ${made} cabinet(s) on the floor.`:'Board rack limit (48) reached: remaining positions stay planned.'};}
   case 'bond':return {board:setFacility(board,siteId,f=>{f.grounding.rackBonding=true;if(!f.grounding.tmgb)f.grounding.tmgb={x:1,y:1};for(const h of m.halls)if(!f.grounding.tgbs.some(g=>g.hallId===h.id))f.grounding.tgbs.push({hallId:h.id,x:h.x+.5,y:h.y+h.d-1});}),msg:'TMGB, a TGB per hall and #6 AWG rack bonding installed.'};
   case 'brace':return {board:setFacility(board,siteId,f=>{f.seismic.bracing=true;}),msg:'Racks anchored and overhead tray / busway braced.'};

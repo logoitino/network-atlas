@@ -14,9 +14,9 @@ export const COACH_TEXT:Record<'device'|'rack'|'optic'|'psu',{title:string;body:
  psu:{title:'Hot-swap PSU',body:'Confirm the other PSU is OK first (green LED, show environment power). Unplug that PSU\'s cord, release the latch, pull the handle straight out. Insert the new one until the latch clicks, then reconnect power and confirm OK.'},
 };
 
-export function CoachMark({title,body,onClose,style}:{title:string;body:string;onClose:()=>void;style?:React.CSSProperties}){
+export function CoachMark({title,body,onClose,onMore,style}:{title:string;body:string;onClose:()=>void;onMore?:()=>void;style?:React.CSSProperties}){
  return <div className="dnd-coach" role="note" aria-live="polite" style={style} onPointerDown={e=>e.stopPropagation()}>
   <b>{title}</b><p>{body}</p>
-  <button type="button" onClick={onClose}>Got it</button>
+  <button type="button" onClick={onClose}>Got it</button>{onMore&&<button type="button" className="more" onClick={onMore}>Open the full procedure</button>}
  </div>;
 }

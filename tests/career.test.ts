@@ -74,3 +74,23 @@ test('level quiz: 3 distinct questions, deterministic',()=>{
  for(const l of CAREER_LEVELS){const a=levelQuiz(l,0),b=levelQuiz(l.id,0);assert.equal(a.length,3,l.id);assert.equal(new Set(a.map(q=>q.q)).size,3);assert.deepEqual(a,b);}
  assert.notDeepEqual(levelQuiz('home',0),levelQuiz('home',1));
 });
+
+import {board,dev,host,wire} from '../src/exercises/kit.ts';
+test('guest objective resolves wireless guests through their SSID → VLAN (and still wired ports)',()=>{
+ const home=boardFor('home');const wifiGuest=home.devices.find(d=>/guest/i.test(d.name)&&d.net?.wifi&&!home.cables.some(c=>c.a.device===d.id||c.b.device===d.id));
+ const g=levelStatus(home,undefined,'small-business').objectives.find(o=>o.id==='guest')!;
+ if(wifiGuest){assert.equal(g.ok,true,g.detail);assert.match(g.detail,new RegExp(wifiGuest.name.replace(/[()]/g,'.')));assert.match(g.detail,/on "|Wi-Fi "/);}
+ // Minimal lab: an AP with CORP (VLAN 10) and GUEST (VLAN 30) SSIDs, a wireless guest and a wired LAN PC, no isolation → leak reported.
+ const LAN='255.255.255.0';
+ const b=board([dev('r1','router','R1',500,100,{net:{ifaces:{Cu1:{sub:{'10':{vlan:10,ip:'10.0.10.1',mask:LAN},'30':{vlan:30,ip:'10.0.30.1',mask:LAN}}}}}}),
+  dev('sw','switch','SW1',500,260,{portProfiles:{Cu24:{mode:'trunk',allowed:[10,30]},Cu2:{mode:'trunk',allowed:[10,30]},Cu1:{mode:'access',vlan:10}},net:{vlans:{'10':'CORP','30':'GUEST'}}}),
+  dev('ap','ap','AP1',700,400,{net:{host:{mode:'static',ip:'10.0.10.5',mask:LAN,gateway:'10.0.10.1'},ssids:[{name:'CORP',vlan:10,security:'wpa3',psk:'Str0ng!Lab'},{name:'GUEST',vlan:30,security:'wpa2',psk:'Gu3st!Lab'}]}}),
+  host('pc1','PC1',300,450,'10.0.10.11',LAN,'10.0.10.1'),
+  dev('gl','workstation','GUEST-LAPTOP',800,520,{net:{host:{mode:'static',ip:'10.0.30.20',mask:LAN,gateway:'10.0.30.1'},wifi:{ssid:'GUEST',psk:'Gu3st!Lab'}}}),
+ ],[wire('u','sw','Cu24','r1','Cu1','cat6-ethernet'),wire('a','ap','Cu1','sw','Cu2','cat6a-ethernet'),wire('p','pc1','Cu1','sw','Cu1','cat6-ethernet')]);
+ const leak=levelStatus(b,undefined,'small-business').objectives.find(o=>o.id==='guest')!;
+ assert.equal(leak.ok,false);assert.match(leak.detail,/GUEST-LAPTOP .*can reach PC1/,leak.detail);
+ // Wrong PSK → the guest never associates; the check says why instead of claiming isolation.
+ const bad={...b,devices:b.devices.map(d=>d.id==='gl'?{...d,net:{...d.net,wifi:{ssid:'GUEST',psk:'wrong'}}}:d)};
+ const why=levelStatus(bad,undefined,'small-business').objectives.find(o=>o.id==='guest')!;assert.equal(why.ok,false);assert.match(why.detail,/cannot join Wi-Fi "GUEST"|Put a guest device/);
+});

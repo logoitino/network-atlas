@@ -1124,3 +1124,43 @@ button{transition:background-color .12s,border-color .12s,color .12s,box-shadow 
 .palette-ghost,.dnd-carry-head,.dnd-why,.dnd-coach{will-change:transform}
 .workflow-stage svg.builder-diagram,svg.builder-diagram{will-change:transform}
 .builder-diagram .rack-cagenut{fill:#cbd5e1;stroke:#475569;stroke-width:.4;vector-effect:non-scaling-stroke}
+/* Swap bench (optic / PSU / fan / module hands-on motions) */
+.dnd-swap{position:absolute;z-index:10;left:70px;bottom:14px;width:min(440px,calc(100% - 90px));padding:10px 12px;border-radius:12px;background:#fff;border:1px solid #cbd5e1;box-shadow:0 18px 40px rgba(15,23,42,.22);font-size:12px;color:#0f172a;will-change:transform;animation:dnd-coach-in .3s cubic-bezier(.2,.9,.3,1.2) both}
+.dnd-swap header{display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-bottom:4px}.dnd-swap header small{color:#64748b}
+.dnd-swap-art{width:100%;height:120px;background:linear-gradient(#f8fafc,#eef2f7);border-radius:8px}
+.dnd-swap-art .bay{fill:#1f2937;stroke:#0f172a}.dnd-swap-art .cap{font-size:8px;fill:#64748b}
+.dnd-swap-art .part{fill:#9aa5b1;stroke:#475569;stroke-width:1}.dnd-swap-art .part-optic{fill:#cbd5e1}.dnd-swap-art .part-psu{fill:#4b5563}.dnd-swap-art .part-fan{fill:#374151}
+.dnd-swap-art .vent{stroke:#1f2937;stroke-width:3}.dnd-swap-art .vent-ring{fill:#111827;stroke:#4b5563}.dnd-swap-art .blade{fill:#6b7280}
+.dnd-swap-art .rotor.spin{animation:dnd-spin .25s linear infinite}@keyframes dnd-spin{to{transform:rotate(360deg)}}
+.dnd-swap-art .latch{fill:#f59e0b;stroke:#92400e}.dnd-swap-art .latch-bail{fill:#0ea5e9}.dnd-swap-art .latch-pull-tab{fill:#16a34a}.dnd-swap-art .latch-lever,.dnd-swap-art .latch-release-tab{fill:#e11d48}
+.dnd-swap-art .cord{fill:none;stroke:#111827;stroke-width:5;stroke-linecap:round}.dnd-swap-art .cord-optic{stroke:#00a3a1;stroke-width:3}
+.dnd-swap-art .led-green{fill:#22c55e}.dnd-swap-art .led-amber{fill:#f59e0b}.dnd-swap-art .led-red{fill:#ef4444}.dnd-swap-art .led-off{fill:#334155}.dnd-swap-art .led-blue{fill:#3b82f6}
+.dnd-swap-steps{margin:6px 0;padding-left:18px;max-height:120px;overflow:auto}.dnd-swap-steps li{margin:2px 0;color:#64748b}.dnd-swap-steps li span{margin-left:6px;font-size:10px;color:#94a3b8}
+.dnd-swap-steps li.now{color:#0f172a;font-weight:700}.dnd-swap-steps li.done{color:#047857}.dnd-swap-steps li.done::marker{content:'✓ '}
+.dnd-swap-warn{margin:4px 0;color:#9f1239;font-weight:600}
+.dnd-swap-gate{display:flex;flex-wrap:wrap;gap:6px;align-items:center}.dnd-swap-gate p{flex-basis:100%;margin:2px 0}
+.dnd-swap button{border:1px solid #cbd5e1;border-radius:7px;background:#f8fafc;padding:4px 10px;font-weight:600;cursor:pointer}.dnd-swap button.danger{background:#fff1f2;border-color:#fda4af;color:#9f1239}
+.dnd-swap footer{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:4px}
+.dnd-swap-timer{margin:4px 0;font-weight:700;color:#b45309}.dnd-swap-timer.hot{color:#b91c1c}
+@media (prefers-reduced-motion:reduce){.dnd-swap{animation:none}.dnd-swap-art .rotor.spin{animation:none}}
+.dnd-swap footer button{background:#0f172a;color:#fff;border-color:#0f172a}
+svg.builder-diagram.is-panning{overflow:visible}
+.dnd-cable-order{display:grid;gap:5px;margin:6px 0;padding:7px 8px;border:1px solid #dbe3ea;border-radius:8px;background:#f8fafc;font-size:12px}
+.dnd-cable-order label{display:grid;gap:2px;font-weight:600}.dnd-cable-order select{font-weight:400}
+.dnd-cable-order .warn{margin:0;color:#9f1239}.dnd-cable-order .ok{margin:0;color:#047857}.dnd-cable-order .fine{margin:0;color:#64748b}
+.builder-diagram .cable-end-labels rect{fill:#fffbe6;stroke:#a16207;stroke-width:.6;vector-effect:non-scaling-stroke}.builder-diagram .cable-end-labels text{fill:#422006;font-family:ui-monospace,monospace}
+.dnd-coach button.more{margin-left:6px;background:transparent;color:#92400e;border:1px solid #d97706}
+.dnd-proc-host{position:absolute;z-index:11;top:10px;right:10px;bottom:10px;width:min(440px,calc(100% - 90px));overflow:auto;background:#fff;border:1px solid #cbd5e1;border-radius:12px;box-shadow:0 18px 40px rgba(15,23,42,.22);will-change:transform;animation:dnd-coach-in .28s cubic-bezier(.2,.9,.3,1.1) both}
+@media (prefers-reduced-motion:reduce){.dnd-proc-host{animation:none}}
+/* Shared motion vocabulary (springs injected by src/motion as CSS linear() easings) */
+.next-step{animation:atlas-card-in .42s var(--atlas-spring-settle,cubic-bezier(.2,.9,.3,1.2)) both}
+.builder-diagram .fp-selected{animation:atlas-sel-pulse 1.6s ease-in-out 2}
+@keyframes atlas-card-in{from{opacity:0;translate:0 8px}to{opacity:1;translate:0 0}}
+@keyframes atlas-sel-pulse{0%,100%{stroke-opacity:1}50%{stroke-opacity:.35}}
+.sel-toolbar{transition:opacity .16s,translate .28s var(--atlas-spring-snappy,ease-out)}
+@media (prefers-reduced-motion:reduce){.next-step,.builder-diagram .fp-selected{animation:none}.sel-toolbar{transition:none}}
+.builder-diagram .schematic-device.dnd-settle{transform-box:fill-box;transform-origin:center}
+.dnd-cable-order{color:#0f172a}.dnd-cable-order label{color:#334155}
+svg.builder-diagram.is-panning{background:transparent!important}
+.dnd-swap-note{margin:4px 0;color:#92400e}
+.dnd-swap button{color:#0f172a}.dnd-swap button.danger{color:#9f1239}.dnd-swap footer button{color:#fff}

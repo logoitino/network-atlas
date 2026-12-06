@@ -2,7 +2,7 @@
    Reads the same topology model as the engine (buildCtx) so findings agree with ping/traffic results. */
 import type {Board,Device,Endpoint,CableType} from '../board.ts';
 import {voiceOf} from './topology.ts';
-import {domainOf,ownerNear,providerOwned,staticOnDownIf,tunnelCfgMatch,lookupRoute,haRoles} from './topology.ts';
+import {domainOf,ownerNear,providerOwned,staticOnDownIf,tunnelCfgMatch,lookupRoute,haRoles,fhrpSplits} from './topology.ts';
 import {ipsecOf,wgOf,wgMatch} from './vpn.ts';
 import {faultsOf,catalogEntry,clearFault,detectFor,symptomOf} from './faults.ts';
 import {deviceRole,ROLE_STYLE} from '../roles.ts';
@@ -196,6 +196,8 @@ for(const d of board.devices){const p=poeFromPlan(c,d);if(p&&p.used>p.budget)add
   const hostsOn=c.links.some(l=>(l.a.dev.id===s.id&&isHostDev(l.b.dev))||(l.b.dev.id===s.id&&isHostDev(l.a.dev)));if(hostsOn&&up.reduce((n,l)=>n+(l.members?.length??1),0)===1)add({id:`design:single-uplink:${s.id}`,severity:'tip',area:'design',title:`${s.name} has a single uplink`,detail:'If that link or the upstream port fails, every host on this switch is cut off.',devices:[s.id],learn:'Dual-home access switches (two uplinks, ideally to two distribution switches, or an EtherChannel).'});}
  const l3=board.devices.filter(d=>isRouterDev(d));if(l3.length===1&&sws.length>=3)add({id:`design:single-core`,severity:'tip',area:'design',title:`${l3[0].name} is the only Layer 3 device`,detail:'All inter-VLAN routing depends on one box.',devices:[l3[0].id],learn:'Add a second core/distribution switch with an FHRP (HSRP/VRRP) for gateway redundancy.'});
  const RANK={error:2,warning:1,tip:0} as const;
+ // ---------- FHRP partitions: both routers active for one virtual IP
+ for(const f of fhrpSplits(board))add({id:`l3:fhrp-split:${f.group}:${f.vip}`,severity:'error',area:'l3',title:`Group ${f.group} (${f.vip}): two active gateways`,detail:`${f.devices.map(nm).join(' and ')} do not hear each other's hellos: ${f.why}. Each elects itself active, so ARP for ${f.vip} flips between them.`,devices:f.devices,learn:'HSRP/VRRP peers must agree on version, authentication and (VRRP) advertisement interval; timers are learned from the active router in HSRP.'});
  // ---------- HA clusters: split brain, missing peer, standby not ready
  for(const [id,r] of haRoles(board,(d,p)=>!!c.peer.get(d.id+'|'+p)?.link.up)){const d=dv(id);
   if(r.split)add({id:`ha:split:${r.group}`,severity:'error',area:'services',title:`HA cluster ${r.group}: split brain — both units are active`,detail:`${r.reason}. Both answer for the same addresses, so ARP flips between them and sessions break.`,devices:[id,...(r.peer?[r.peer]:[])],learn:'HA peers exchange heartbeats on dedicated links (FortiGate HA heartbeat, PAN-OS HA1/HA2, UniFi Shadow Mode link); with matching group/password they elect one active unit.'});

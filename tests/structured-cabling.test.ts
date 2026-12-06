@@ -60,7 +60,7 @@ test('GB300 NVL72 rack: trays, NVLink switch trays, HPR shelves, liquid loop, 80
  const tray=b.devices.find(d=>d.modelKey==='gb300-compute-tray')!;assert.equal(portMaxRate(tray,'Fo1'),800000);assert.equal(moduleOfPort(tray,'Fo3'),'CX8-3');
  assert.ok(moduleSlots(tray).some(m=>m.slot==='DPU'));assert.ok(deviceComponents(tray).some(c=>c.kind==='bmc'));
  assert.equal(ports({...make('switch',0),modelKey:'sn5600'} as Device).filter(p=>p.startsWith('Fo')).length,65);
- assert.equal(ports({...make('switch',0),modelKey:'q3400'} as Device).length,72);
+ assert.equal(ports({...make('switch',0),modelKey:'q3400'} as Device).length,144,'72 twin-port OSFP cages × 2 logical 800G ports (NVOS swNp1/swNp2)');
 });
 
 test('GB300 NVL72 pod: 144 GPUs, 2 NVLink domains, lossless RoCE fabric → cross-rack collective is fabric-bound with PFC, no drops', async ()=>{

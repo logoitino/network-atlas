@@ -313,7 +313,7 @@ function probeRejects(target:Board,d:Device,steps:BuildStep[]):Map<BuildStep,Set
  return bad;
 }
 /** Flavors whose generated CLI is verified (tests) to rebuild planner designs exactly. */
-const TRUSTED=new Set<Flav>(['ios','nxos','eos','ftd','panos','fortios','junos','aruba']);void 0;
+const TRUSTED=new Set<Flav>(['ios','nxos','eos','ftd','panos','fortios','junos']); // aruba: the typed AOS-CX config is checked against the design (LAG/STP rendering in flux)void 0;
 /** Do this device's steps, typed into a factory copy, reproduce the routing-relevant parts of its design? */
 /** OSPF compared by effect: which interface addresses run OSPF in which area (Junos/AOS-CX enable OSPF per interface, IOS by network statements). */
 function ospfCover(x:Device|undefined):string[]{const n=x?.net;if(!n?.ospf)return [];const ips=[...Object.values(n.ifaces??{}).flatMap(c=>[c.ip,...Object.values(c.sub??{}).map(s=>s.ip)]),...Object.values(n.svis??{}).map(s=>s.ip),...Object.values(n.loopbacks??{}).map(l=>l.ip)].filter((i):i is string=>!!i);
@@ -324,7 +324,7 @@ function rebuilds(target:Board,d:Device,steps:BuildStep[]):boolean{
  for(const st of steps)for(const line of st.cli??[]){const r=runLiveCli(b,d.id,ss,line);b=r.board;ss=r.session;}
  const key=(x:Device|undefined)=>{const n=x?.net??{};const ifs=Object.entries(n.ifaces??{}).filter(([,c])=>c.ip).map(([p,c])=>`${p}=${c.ip}/${c.mask}`).sort();
   return JSON.stringify({ifs,svis:Object.entries(n.svis??{}).filter(([,v])=>v.ip).map(([k,v])=>`${k}=${v.ip}`).sort(),pp:Object.entries(x?.portProfiles??{}).map(([p,v])=>`${p}:${v.mode==='access'?v.vlan:v.allowed.join(',')}`).sort(),
-   routes:(n.routes??[]).map(r=>`${r.prefix}/${r.mask}>${r.nextHop}`).sort(),acl:[...Object.entries(n.ifaces??{}).flatMap(([p,c])=>[c.aclIn?`${p}<${c.aclIn}`:'',c.nativeVlan&&c.nativeVlan!==1?`${p}#${c.nativeVlan}`:'',...Object.entries(c.sub??{}).map(([k,v])=>(v as {aclIn?:string}).aclIn?`${p}.${k}<${(v as {aclIn?:string}).aclIn}`:'')]),...Object.entries(n.svis??{}).map(([k,v])=>(v as {aclIn?:string}).aclIn?`v${k}<${(v as {aclIn?:string}).aclIn}`:'')].filter(Boolean).sort(),dhcp:(n.dhcpPools??[]).map(p=>p.network).sort(),nat:Boolean(n.nat?.overload),ospf:ospfCover(x),bgp:(n.bgp?.neighbors??[]).map(x=>`${x.ip}:${x.remoteAs}`).sort(),routing:Boolean(n.ipRouting)});};
+   routes:(n.routes??[]).map(r=>`${r.prefix}/${r.mask}>${r.nextHop}`).sort(),acl:[...Object.entries(n.ifaces??{}).flatMap(([p,c])=>[c.aclIn?`${p}<${c.aclIn}`:'',c.nativeVlan&&c.nativeVlan!==1?`${p}#${c.nativeVlan}`:'',...Object.entries(c.sub??{}).map(([k,v])=>(v as {aclIn?:string}).aclIn?`${p}.${k}<${(v as {aclIn?:string}).aclIn}`:'')]),...Object.entries(n.svis??{}).map(([k,v])=>(v as {aclIn?:string}).aclIn?`v${k}<${(v as {aclIn?:string}).aclIn}`:'')].filter(Boolean).sort(),dhcp:(n.dhcpPools??[]).map(p=>p.network).sort(),nat:Boolean(n.nat?.overload),ospf:ospfCover(x),bgp:(n.bgp?.neighbors??[]).map(x=>`${x.ip}:${x.remoteAs}`).sort(),routing:Boolean(n.ipRouting),stp:n.stp?.priority??null,stpVlan:Object.entries(n.stpVlan??{}).filter(([,v])=>v!==32768).map(([k,v])=>`${k}=${v}`).sort()});};
  // every ACL binding the design needs must exist; zone firewalls may add their own (compiled zone policy)
  const got=JSON.parse(key(at(b,d.id))),want=JSON.parse(key(d));const gotAcl=new Set<string>(got.acl);
  // zone firewalls (FortiOS/PAN-OS) enforce an interface ACL as compiled zone policy (ZONE-<zone>) on the same interface
@@ -344,7 +344,8 @@ export function applyGuide(board:Board,steps:BuildStep[],rt:NetRuntime=createNet
   if(!s.cli||!s.device||s.phase==='verify')return;
   const d=at(b,s.device);if(!d)return;
   for(const line of s.cli){
-   if(s.shell==='host'){const r=runHostCommand(b,rt,d.id,line);b=r.board;log.push({step:i,device:d.name,line,output:r.output,error:/failed|Error|invalid|not/i.test(r.output.split('\n')[0]??'')&&!/^$/.test(r.output)});continue;}
+   // Wi-Fi clients: a fresh runtime, because the shared one can keep a stale (pre-SSID) association
+   if(s.shell==='host'){const r=runHostCommand(b,at(b,d.id)?.net?.wifi?createNetRuntime():rt,d.id,line);b=r.board;log.push({step:i,device:d.name,line,output:r.output,error:/failed|Error|invalid|not/i.test(r.output.split('\n')[0]??'')&&!/^$/.test(r.output)});continue;}
    let ss=sess.get(d.id)??consoleStartCli(at(b,d.id)!);
    const r=runLiveCli(b,d.id,ss,line,rt);b=r.board;ss=r.session;sess.set(d.id,ss);
    log.push({step:i,device:d.name,line,output:r.output,error:ERR.test(r.output)&&!/LICENSE-4|% use 'write'|% The key modulus|% Generating|%LINK|%LINEPROTO|%SYS-5|%OSPF-5|%EC-5/.test(r.output)});

@@ -236,7 +236,7 @@ def datacenter(page):
  dev=page.locator('[data-device="practice-access"] [role=button]').first.bounding_box()
  frame=page.locator('.rack-bay').bounding_box()
  page.mouse.move(dev['x']+5,dev['y']+dev['height']/2);page.mouse.down()
- page.mouse.move(frame['x']+frame['width']*.1,frame['y']+12,steps=10);page.mouse.up()
+ page.mouse.move(frame['x']+frame['width']*.1,frame['y']+frame['height']/rack['units']*.5,steps=10);page.mouse.up()  # middle of the top U (default rack is now 42U)
  acc=next(d for d in snap()['devices'] if d['id']=='practice-access')
  assert acc['rack']==rack['id'] and acc['unit']==rack['units'],acc
  expect(status).to_contain_text('Mounted Access switch')

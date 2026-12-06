@@ -21,7 +21,15 @@ export function reachable(b:Board,from:string,ip:string):boolean{
       again on that one board (one host per pool) — the server must confirm the address it handed out. */
 export function leaseAll(b:Board,ids:string[]):{board:Board;ok:number;failed:string[]}{
  const rt=createNetRuntime(),failed:string[]=[],first=new Map<string,NonNullable<NonNullable<Board['devices'][number]['net']>['lease']>>();
- for(const id of ids){const r=rt.dhcpRenew(b,id),l=at(r.board,id)?.net?.lease;if(r.result.ok&&l)first.set(id,l);else failed.push(at(b,id)?.name??id);}
+ // hosts on the same switch and VLAN (or the same AP and SSID) share a pool and a path beyond their own port: one real
+ // DHCP exchange per attachment group proves it; the others take the same pool (their own port is checked by the cable checks)
+ const grp=(id:string):string|undefined=>{const d=at(b,id);if(!d)return;const w=d.net?.wifi;if(w)return `wifi|${w.ap??''}|${w.ssid}`;
+  const c=b.cables.find(x=>x.a.device===id||x.b.device===id);if(!c)return;const o=c.a.device===id?c.b:c.a,sw=at(b,o.device);if(!sw||sw.kind!=='switch')return;
+  const pp=sw.portProfiles?.[o.port];return pp?.mode==='access'?`${sw.id}|a${pp.vlan}`:pp?.mode==='trunk'?`${sw.id}|n${sw.net?.ifaces?.[o.port]?.nativeVlan??1}`:`${sw.id}|a1`;};
+ const rep=new Map<string,NonNullable<NonNullable<Board['devices'][number]['net']>['lease']>|null>();
+ for(const id of ids){const g=grp(id);const known=g?rep.get(g):undefined;
+  if(known){first.set(id,known);continue;}if(known===null){failed.push(at(b,id)?.name??id);continue;}
+  const r=rt.dhcpRenew(b,id),l=at(r.board,id)?.net?.lease;if(r.result.ok&&l){first.set(id,l);if(g)rep.set(g,l);}else{failed.push(at(b,id)?.name??id);if(g)rep.set(g,null);}}
  const used=new Set<string>();
  for(const d of b.devices){if(d.net?.host?.ip)used.add(d.net.host.ip);for(const f of Object.values(d.net?.ifaces??{})){if(f.ip)used.add(f.ip);for(const s of Object.values(f.sub??{}))used.add(s.ip);}for(const s of Object.values(d.net?.svis??{}))if(s.ip)used.add(s.ip);}
  const next=new Map<string,number>(),assigned=new Map<string,string>();

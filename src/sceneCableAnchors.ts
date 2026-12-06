@@ -197,11 +197,12 @@ export function portHighlight(socket:PortSocket,color:number,selected:boolean):T
 /** minBend (m): the straight lead out of each connector is at least the cable's minimum bend radius, so the
     first turn can't kink tighter than the spec (cableSpec.minBendM). */
 export function sceneCableCurve(a:SceneAnchor,b:SceneAnchor,twinax=false,minBend=0):T.CurvePath<T.Vector3>{
- const span=a.point.distanceTo(b.point),lead=Math.max(T.MathUtils.clamp(span*.21,.032,.31),minBend*1.15);
+ const span=a.point.distanceTo(b.point),tight=minBend>0&&span<5*minBend,lead=Math.max(T.MathUtils.clamp(span*.21,.032,.31),minBend*(tight?2.2:1.15));
  const head=a.point.clone().addScaledVector(a.normal,lead),tail=b.point.clone().addScaledVector(b.normal,lead);
  const middle=head.clone().lerp(tail,.5);
  // Limit droop near the network floor, in particular for a workstation's low adapter.
- middle.y-=Math.min(twinax?.08:.17,span*(twinax?.029:.055),Math.max(0,middle.y-.036));
+ middle.y-=Math.min(Math.max(twinax?.08:.17,tight?minBend*2:0),Math.max(span*(twinax?.029:.055),tight?minBend*1.8:0),Math.max(0,middle.y-.036));
+ // A short patch forms a service loop (out, down and back) so its bends stay at or above the minimum radius.
  const tangent=tail.clone().sub(head).multiplyScalar(.19);
  const floorClearance=Math.max(0,middle.y-.036);
  tangent.y=T.MathUtils.clamp(tangent.y,-floorClearance,floorClearance);

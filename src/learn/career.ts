@@ -8,6 +8,7 @@ import {ospfNeighborsFor,routesFor,hostAddressOf} from '../net/engine.ts';
 import {bgpNeighbors} from '../net/features.ts';
 import {reach} from '../exercises/kit.ts';
 import {portProfile} from '../switching.ts';
+import {wifiAssociations,type WifiAssoc} from '../net/topology.ts';
 import {flavorOf} from '../cli/common.ts';
 import {QUIZ,type QuizQuestion} from './quiz.ts';
 import {checkProcedure} from './procedures.ts';
@@ -35,7 +36,13 @@ const ispDev=(b:Board)=>b.devices.find(d=>/^(ISP|MPLS-PE)|carrier|internet/i.tes
 const gateways=(b:Board)=>b.devices.filter(d=>d.kind==='router'||d.kind==='firewall');
 const ipOf=(d:Device)=>{try{return hostAddressOf(d).ip;}catch{return undefined;}};
 const anyIp=(d:Device|undefined)=>{if(!d)return undefined;const n=d.net??{};return Object.values(n.ifaces??{}).find(i=>i.ip)?.ip??Object.values(n.loopbacks??{})[0]?.ip??Object.values(n.svis??{}).find(s=>s.ip)?.ip;};
-const vlanOfHost=(b:Board,h:Device):number|undefined=>{const c=b.cables.find(x=>x.a.device===h.id||x.b.device===h.id);if(!c)return;const o=c.a.device===h.id?c.b:c.a;const sw=b.devices.find(d=>d.id===o.device);if(!sw||sw.kind!=='switch')return;const p=portProfile(sw,o.port);return p.mode==='access'?p.vlan:undefined;};
+/** VLAN of a host: its switch access port when wired, else the VLAN its SSID maps to on the AP it associated with. */
+const vlanOfHost=(b:Board,h:Device,assoc?:WifiAssoc[]):number|undefined=>{
+ const c=b.cables.find(x=>x.a.device===h.id||x.b.device===h.id);
+ if(c){const o=c.a.device===h.id?c.b:c.a;const sw=b.devices.find(d=>d.id===o.device);if(sw?.kind==='switch'){const p=portProfile(sw,o.port);if(p.mode==='access')return p.vlan;}}
+ if(!h.net?.wifi)return undefined;
+ const w=(assoc??wifiAssociations(b)).find(a=>a.client.id===h.id);return w?.ap?w.vlan:undefined;
+};
 const allVlans=(b:Board)=>{const m=new Map<string,string>();for(const d of b.devices)for(const [id,name] of Object.entries(d.net?.vlans??{}))m.set(id,name);return m;};
 const sample=<T,>(xs:T[],n=3)=>xs.slice(0,n);
 const isSpineDev=(d:Device)=>/spine|fsw|minipack|9336c|7050cx|7368|backpack|super/i.test(`${d.name} ${d.modelKey??''} ${d.reference??''}`);
@@ -63,13 +70,20 @@ const secured=(b:Board):ObjectiveResult=>{const ss=b.devices.flatMap(d=>((d.net 
 const saved=(b:Board):ObjectiveResult=>{const g=b.devices.filter(d=>(d.kind==='router'||d.kind==='firewall'||d.kind==='switch')&&d.net&&Object.keys(d.net).length&&!/^(ISP|MPLS-PE)/.test(d.name));const u=g.filter(d=>!d.net?.saved);return !g.length?no('Configure a device first.'):u.length?no(`Unsaved config on ${sample(u).map(d=>d.name).join(', ')}${u.length>3?` +${u.length-3}`:''} — copy running-config startup-config.`):ok('All configurations saved.');};
 function vlans(min:number):(c:{board:Board})=>ObjectiveResult{return ({board:b})=>{const v=[...allVlans(b).keys()].filter(x=>x!=='1');return v.length>=min?ok(`${v.length} VLANs: ${v.slice(0,6).join(', ')}.`):no(`Create at least ${min} VLANs (e.g. USERS, VOICE, GUEST); found ${v.length}.`);};}
 function guestIsolated(b:Board):ObjectiveResult{
- const gv=[...allVlans(b)].find(([,n])=>/guest/i.test(n))?.[0];if(!gv)return no('Create a GUEST VLAN.');
- const guests=b.devices.filter(d=>isHost(d)&&vlanOfHost(b,d)===Number(gv)),lan=b.devices.filter(d=>isHost(d)&&vlanOfHost(b,d)!==undefined&&vlanOfHost(b,d)!==Number(gv)&&ipOf(d));
- if(!guests.length)return no(`Put a guest device on an access port in VLAN ${gv}.`);if(!lan.length)return no('Add a LAN host to test against.');
- const g=guests[0],leak=sample(lan).filter(h=>reach(b,g.id,ipOf(h)!));
- if(leak.length)return no(`${g.name} (guest) can reach ${leak.map(h=>h.name).join(', ')} on the LAN — block guest → LAN with an ACL or firewall zone.`);
- const isp=anyIp(ispDev(b));if(isp&&!reach(b,g.id,isp))return no(`${g.name} is isolated but has no internet — guests should still browse.`);
- return ok(`${g.name} cannot reach the LAN${isp?' but can reach the internet':''}.`);
+ const assoc=wifiAssociations(b),vlan=(h:Device)=>vlanOfHost(b,h,assoc);
+ // Guest VLAN: a VLAN named GUEST, or the VLAN of a guest SSID (Wi-Fi guests on home/campus networks).
+ const guestSsid=b.devices.flatMap(d=>(d.net?.ssids??[]).filter(s=>/guest/i.test(s.name)));
+ const gv=Number([...allVlans(b)].find(([,n])=>/guest/i.test(n))?.[0]??guestSsid[0]?.vlan??NaN);
+ if(!Number.isFinite(gv))return no('Create a GUEST VLAN (or a guest SSID mapped to its own VLAN).');
+ const hosts=b.devices.filter(d=>isHost(d)&&d.kind!=='ap');
+ const guests=hosts.filter(d=>vlan(d)===gv),lan=hosts.filter(d=>{const v=vlan(d);return v!==undefined&&v!==gv&&ipOf(d);});
+ if(!guests.length){const failed=assoc.filter(a=>!a.ap&&/guest/i.test(a.ssid));return no(failed.length?`${failed[0].client.name} cannot join Wi-Fi "${failed[0].ssid}": ${failed[0].reason}.`:`Put a guest device in VLAN ${gv} — a wired access port or the guest SSID.`);}
+ if(!lan.length)return no('Add a LAN host to test against.');
+ const g=guests[0],how=g.net?.wifi&&!b.cables.some(x=>x.a.device===g.id||x.b.device===g.id)&&!/wi-?fi/i.test(g.name)?` (Wi-Fi "${g.net.wifi.ssid}")`:g.net?.wifi&&!b.cables.some(x=>x.a.device===g.id||x.b.device===g.id)?` on "${g.net.wifi.ssid}"`:'';
+ const leak=sample(lan).filter(h=>reach(b,g.id,ipOf(h)!));
+ if(leak.length)return no(`${g.name}${how} (guest) can reach ${leak.map(h=>h.name).join(', ')} on the LAN — block guest → LAN with an ACL or firewall zone.`);
+ const isp=anyIp(ispDev(b));if(isp&&!reach(b,g.id,isp))return no(`${g.name}${how} is isolated but has no internet — guests should still browse.`);
+ return ok(`${g.name}${how} cannot reach the LAN${isp?' but can reach the internet':''}.`);
 }
 const firewallPresent=(b:Board):ObjectiveResult=>{const ug=b.devices.find(d=>d.kind==='router'&&(d.net as {unifi?:{rules?:unknown[];networks?:unknown[]}}|undefined)?.unifi);if(ug)return ok(`${ug.name} is a UniFi gateway: its zone-based firewall and NAT protect every network.`);const f=b.devices.filter(d=>d.kind==='firewall');if(!f.length)return no('Add a firewall at the internet edge.');const cfg=f.some(d=>Object.values(d.net?.ifaces??{}).some(i=>(i as {zone?:string}).zone||(i as {aclIn?:string}).aclIn||i.nat)||d.net?.nat||d.net?.acls);return cfg?ok(`${f[0].name} filters traffic between zones.`):no(`${f[0].name} has no zones, NAT or ACLs configured yet.`);};
 function ospfFull(b:Board):ObjectiveResult{

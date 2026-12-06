@@ -290,7 +290,9 @@ export function planSmall(req:PlanRequest):Draft{
   if(req.voip)eps.push({kind:'phone',name:`PHONE-${i+1}`,vlan:20,model:m.phone});
   if(req.wifi&&i<apsShown)eps.push({kind:'ap',name:`AP-${i+1}`,vlan:mgVlan(req),model:m.ap,trunk:[...(mgVlan(req)===1?[1]:[]),10,...(V(30)?[30]:[]),...(mgVlan(req)===1?[]:[99])]});
   if(V(40)&&i===0)eps.push({kind:'workstation',name:'CAM-1 (IP camera)',vlan:40,model:req.vendor==='unifi'&&req.tier!=='enterprise'?unifiKit().camera:{kind:'workstation',modelKey:'optiplex-7010t',label:'IP camera'}});
-  if(V(30)&&i===0)eps.push({kind:'workstation',name:'GUEST-LAPTOP-1',vlan:30,model:{kind:'workstation',modelKey:'precision-5680',label:'Guest'}});
+  const wl=req.wifi&&i<apsShown;
+  if(wl&&i===0)eps.push({kind:'workstation',name:'LAPTOP-1 (Wi-Fi)',vlan:10,model:{kind:'workstation',modelKey:'precision-5680',label:'Laptop'},wifi:{ssid:'CORP',psk:'Corp-WiFi-2026'}});
+  if(V(30)&&i===0)eps.push({kind:'workstation',name:wl?'GUEST-LAPTOP-1 (Wi-Fi)':'GUEST-LAPTOP-1',vlan:30,model:{kind:'workstation',modelKey:'precision-5680',label:'Guest'},...(wl?{wifi:{ssid:'GUEST',psk:'Guest-WiFi-2026'}}:{})});
   const ids=endpoints(k,dr,s,eps,xs(i)-90,620);
   eps.forEach((e,j)=>{(e.kind==='phone'?phones:e.kind==='ap'?aps:e.vlan===30?guests:e.vlan===40?cams:e.vlan===10?pcs:[]).push(ids[j]);});
  });
@@ -402,7 +404,9 @@ function block(k:Kit,dr:Draft,req:PlanRequest,o:{name:string;gwModel:M;rack:stri
   if(req.voip)eps.push({kind:'phone',name:`${E}PHONE-${i+1}`,vlan:20,model:m.phone});
   if(req.wifi&&apPer>0){const MG=vl.some(v=>v.id===99)?99:1;eps.push({kind:'ap',name:`${E}AP-${i+1}`,vlan:MG,model:m.ap,trunk:[...(MG===1?[1]:[]),10,...(V(30)?[30]:[]),...(MG===99?[99]:[])]});}
   if(V(40)&&i===0)eps.push({kind:'workstation',name:`${E}CAM-1 (IP camera)`,vlan:40,model:req.vendor==='unifi'&&req.tier!=='enterprise'?unifiKit().camera:{kind:'workstation',modelKey:'optiplex-7010t',label:'IP camera'}});
-  if(V(30)&&i===n-1)eps.push({kind:'workstation',name:`${E}GUEST-LAPTOP-1`,vlan:30,model:{kind:'workstation',modelKey:'precision-5680',label:'Guest'}});
+  const wl=req.wifi&&apPer>0;
+  if(wl&&i===0)eps.push({kind:'workstation',name:`${E}LAPTOP-1 (Wi-Fi)`,vlan:10,model:{kind:'workstation',modelKey:'precision-5680',label:'Laptop'},wifi:{ssid:'CORP',psk:'Corp-WiFi-2026'}});
+  if(V(30)&&i===n-1)eps.push({kind:'workstation',name:wl?`${E}GUEST-LAPTOP-1 (Wi-Fi)`:`${E}GUEST-LAPTOP-1`,vlan:30,model:{kind:'workstation',modelKey:'precision-5680',label:'Guest'},...(wl?{wifi:{ssid:'GUEST',psk:'Guest-WiFi-2026'}}:{})});
   const ids=endpoints(k,dr,sw,eps,x-Math.round(eps.length*23),o.yAcc+170);
   eps.forEach((e,j)=>{(e.kind==='phone'?b.phones:e.kind==='ap'?b.aps:e.vlan===30?b.guests:e.vlan===40?b.cams:e.vlan===10?b.pcs:[]).push(ids[j]);});
  }

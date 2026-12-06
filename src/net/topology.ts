@@ -11,10 +11,12 @@ import {breakoutPortName} from '../references.ts';
 /* Breakout heads: a QSFP head port carrying a breakout cable becomes one interface per lane ('Fo45/1' … 'Fo45/4');
    the active lane map is set per board (buildCtx / deliver) so every port walk below sees the lanes. */
 let LANES=new Map<string,Map<string,string[]>>();
+/** device|head port → breakout leg rate (Gb/s) of the cable fitted there */
+let LANE_RATE=new Map<string,number>();
 const laneCache=new WeakMap<Board,Map<string,Map<string,string[]>>>();
 export function breakoutLanes(b:Board):Map<string,Map<string,string[]>>{let m=laneCache.get(b);if(m)return m;m=new Map();
  for(const c of b.cables){const bo=c.type?BREAKOUT[c.type]:undefined;if(!bo)continue;const h=breakoutHead(b,c);if(!h)continue;let dm=m.get(h.device);if(!dm)m.set(h.device,dm=new Map());
-  dm.set(h.port,Array.from({length:bo.legs},(_,i)=>`${h.port}/${i+1}`));}
+  dm.set(h.port,Array.from({length:bo.legs},(_,i)=>`${h.port}/${i+1}`));LANE_RATE.set(h.device+'|'+h.port,bo.legRate);}
  laneCache.set(b,m);return m;}
 const useLanes=(b:Board)=>{LANES=breakoutLanes(b);};
 /** Ports of a device with breakout heads expanded into their lane interfaces. */
@@ -32,6 +34,7 @@ import {limitsOf,poePlan,copperCap,specVersion,type PoeGrant} from './limits.ts'
 import {linkPhys,copperLength as physCopper,thermalIssues,type PhysIssue} from './phys.ts';
 import {faultOn,faultsOf} from './faults.ts';
 import {specFor} from '../specs/index.ts';
+import {rssiAt,wallsOf} from '../world/infra.ts';
 import {scopeMemo} from '../hardware.ts';
 import {ipsecOf,wgOf,ipsecMatch,wgMatch} from './vpn.ts';
 import type {IpsecTunnel,HaCfg} from './types.ts';
@@ -56,13 +59,14 @@ export const bgpMaxPaths=(d:Device)=>(d.net?.bgp as {maxPaths?:number}|undefined
 const mergeHops=(a:Adj[],b:Adj[])=>{const m=[...a];for(const x of b)if(!m.some(y=>y.nbr.key===x.nbr.key))m.push(x);return m.sort((x,y)=>ip2n(x.nbr.ip!)-ip2n(y.nbr.ip!)).slice(0,MAX_PATHS);};
 
 export type Ep={dev:Device;port:string};
-export type Link={id:string;cables:string[];a:Ep;b:Ep;up:boolean;reason:string;speed:number;stack:boolean;/** surviving share of line rate (CRC retransmits, collisions, throttling) */eff?:number;wifi?:{ssid:string;vlan:number};members?:{a:string;b:string;cable:string}[];channel?:number};
-export type Chan={dev:string;id:number;protocol:'LACP'|'PAgP'|'none';members:{port:string;state:'P'|'I'|'s'|'D'|'H'}[];layer:'L2'|'L3';up:boolean;peer?:string};
+export type Link={id:string;cables:string[];a:Ep;b:Ep;up:boolean;reason:string;speed:number;stack:boolean;/** surviving share of line rate (CRC retransmits, collisions, throttling) */eff?:number;wifi?:{ssid:string;vlan:number};members?:{a:string;b:string;cable:string;aDev?:Device;bDev?:Device;speed?:number;eff?:number}[];channel?:number};
+export type MlagInfo={peer:string;domain:string;formed:boolean;primary:boolean;dualPrimary:boolean;peerLinkPorts:Set<string>;mlagPorts:Set<string>};
+export type Chan={dev:string;id:number;protocol:'LACP'|'PAgP'|'none';members:{port:string;state:'P'|'I'|'s'|'D'|'H';why?:string}[];layer:'L2'|'L3';up:boolean;peer?:string};
 export type L3If={key:string;dev:Device;name:string;kind:'nic'|'phys'|'sub'|'svi'|'loop'|'tun';port?:string;vlan?:number;ip?:string;mask?:string;mac:string;up:boolean;admin:boolean;speed:number;cost?:number;helper?:string[];method:'manual'|'DHCP'|'unset';vip?:boolean};
 export type StpState={role:StpPortRole['role'];state:StpPortRole['state'];cost:number;reason?:string};
 export type Adj={me:L3If;nbr:L3If;area:number;state:'FULL'|'2WAY';role:'DR'|'BDR'|'DROTHER'|'-';myRole:'DR'|'BDR'|'DROTHER'|'-';dr:string;bdr:string;priority:number};
 export type Vtep={peer:Device;vni:number;vlan:number;remoteVlan:number;src:string;dst:string;mtu:number};
-export type Ctx={/** VXLAN: per VTEP, the remote VTEPs sharing a VNI over a reachable underlay */vteps?:Map<string,Vtep[]>;b:Board;links:Link[];peer:Map<string,{link:Link;peer:Ep}>;stackPorts:Map<string,string[]>;ifs:Map<string,L3If[]>;macOwners:Map<string,L3If[]>;
+export type Ctx={/** MLAG pair state per member switch */mlag?:Map<string,MlagInfo>;/** VXLAN: per VTEP, the remote VTEPs sharing a VNI over a reachable underlay */vteps?:Map<string,Vtep[]>;b:Board;links:Link[];peer:Map<string,{link:Link;peer:Ep}>;stackPorts:Map<string,string[]>;ifs:Map<string,L3If[]>;macOwners:Map<string,L3If[]>;
  stp:Map<string,StpState>;stpRes:StpResult;vlans:number[];adj:Map<string,Adj[]>;rid:Map<string,string>;rib:Map<string,RouteEntry[]>;bgpUp:Map<string,string[]>;topo:string;sig:string;errDisabled:Set<string>;channels:Chan[];memberUp:Map<string,boolean>;bgpInfo:Map<string,{peer:string;remoteAs:number;state:'Established'|'Active'|'Idle';peerRouterId:string;pfxRcd:number;pfxSent:number}[]>;pvidMismatch:{dev:string;port:string;native:number;peer:string;peerPort:string;peerNative:number}[];poe:PoeGrant[];phys:PhysIssue[];ribOverflow:Map<string,{limit:number;dropped:RouteEntry[]}>;stpOverflow:Map<string,number[]>};
 
 /** Interface name as IOS/host CLIs print it; faceplate names with prose fall back to Cisco-style names. */
@@ -72,7 +76,7 @@ export function voiceOf(d:Device,p:string):number|undefined{const c=d.net?.iface
  const lc=c?.lldp as boolean|{tx?:boolean;rx?:boolean}|undefined,off=lc===false||(typeof lc==='object'&&(lc.tx===false||lc.rx===false));
  if(!med?.voiceVlan||off||(d.net as {lldp?:boolean;lldpRun?:boolean}).lldp===false||(d.net as {lldpRun?:boolean}).lldpRun===false)return;return portProfile(d,p).mode==='access'?med.voiceVlan:undefined;}
 export function ifName(d:Device,port:string):string{
- const lm=/^(\w+)\/(\d)$/.exec(port);if(lm&&BREAKOUT_LANE_OK(d,lm[1]))return breakoutPortName(d,lm[1],Number(lm[2]));
+ const lm=/^(\w+)\/(\d)$/.exec(port);if(lm&&BREAKOUT_LANE_OK(d,lm[1]))return breakoutPortName(d,lm[1],Number(lm[2]),LANE_RATE.get(d.id+'|'+lm[1]));
  const k=STACK_NO.get(d.id);if(k&&k>1)return ifNameRaw(d,port).replace(/^(\w+?Ethernet|TwentyFiveGigE|HundredGigE)1\//,`$1${k}/`);
  return ifNameRaw(d,port);
 }
@@ -103,6 +107,10 @@ export const isL2Port=(d:Device,p:string)=>{if(d.kind!=='switch'||p.startsWith('
  // Junos (family inet), FBOSS and NX-OS: an addressed port with no switchport profile is a routed port.
  if(c?.ip&&!d.portProfiles?.[p]&&['fboss','junos','nxos'].includes(flavorOf(d)))return false;return true;};
 export const nativeOf=(d:Device,p:string)=>d.net?.ifaces?.[p]?.nativeVlan??1;
+/** The VLAN an AP treats as untagged: configured, else what its switch port sends untagged (APs learn their management VLAN
+    untagged; an SSID mapped to that VLAN is bridged untagged). */
+export function apNative(c:Ctx,d:Device):number{const cfg=d.net?.ifaces?.Cu1?.nativeVlan;if(cfg!==undefined)return cfg;const up=ports(d).find(p=>c.peer.get(pk(d.id,p))?.link.up)??'Cu1';const pe=c.peer.get(pk(d.id,up));
+ if(!pe||pe.peer.dev.kind!=='switch'||!isL2Port(pe.peer.dev,pe.peer.port))return 1;const pr=portProfile(pe.peer.dev,pe.peer.port);return pr.mode==='access'?pr.vlan:nativeOf(pe.peer.dev,pe.peer.port);}
 /** Tag a switch port puts on a frame of `vlan`; undefined = the port does not carry it. */
 export function egressTag(d:Device,p:string,vlan:number):number|null|undefined{
  const pr=portProfile(d,p);
@@ -128,22 +136,40 @@ export function hwDown(d:Device,port:string):string{const hw=(d as unknown as {h
  const m=hw.modules?.find(x=>(x.removed||x.present===false)&&x.ports?.includes(port));return m?`${d.name} ${port} has no carrier (module ${m.slot??m.id??''} removed).`:'';}
 /** Wi-Fi association: a client with net.wifi joins a powered AP broadcasting that SSID (PSK checked for WPA2/WPA3).
    Clients spread across APs with the same SSID (fewest clients first), like band/load steering. */
-export type WifiAssoc={client:Device;ssid:string;ap?:Device;vlan?:number;security?:string;reason:string};
+export type WifiAssoc={client:Device;ssid:string;ap?:Device;vlan?:number;security?:string;reason:string;/** RF (sited clients only) */rssi?:number;band?:'2.4'|'5';rateMbps?:number};
 /** A device that radiates Wi-Fi: an AP, or a gateway with built-in radios in its datasheet (UniFi UDR7 / Express 7…). */
 export const hasRadio=(d:Device)=>d.kind==='ap'||((d.kind==='router'||d.kind==='firewall')&&!!(specFor(d) as {wireless?:unknown}|undefined)?.wireless);
 /** The gateway interface an SSID's VLAN lands on: dot1Q sub/SVI for that VLAN, else the inside/LAN interface. */
 export function gwIfFor(c:Ctx,d:Device,vlan?:number):L3If|undefined{const own=(c.ifs.get(d.id)??[]).filter(i=>i.ip&&i.kind!=='loop');
  return own.find(i=>(i.kind==='sub'||i.kind==='svi')&&i.vlan===vlan)??own.find(i=>i.kind==='phys'&&(d.net?.ifaces?.[i.port??''] as {nat?:string}|undefined)?.nat==='inside')??own.find(i=>i.kind==='phys'&&(d.net?.dhcpPools??[]).some(p=>isIp(p.network)&&sameNet(i.ip!,p.network,p.mask)))??own.find(i=>i.kind==='phys'&&(d.net?.ifaces?.[i.port??''] as {nat?:string}|undefined)?.nat!=='outside');}
+/** DFS channels (radar detection, 60 s channel availability check). */
+export const isDfs=(ch?:number)=>ch!==undefined&&ch>=52&&ch<=144;
+const apFloor=(b:Board,d:Device)=>{const st=b.sites?.find(x=>x.id===d.site);return st?.zones?.find(z=>z.id===d.zone)?.floor??1;};
+/** PHY rate for a 2×2 client by RSSI (80 MHz on 5 GHz, 20 MHz on 2.4 GHz). */
+export const rateFor=(rssi:number,band:'2.4'|'5')=>band==='5'?(rssi>=-55?1200:rssi>=-62?866:rssi>=-67?600:rssi>=-72?300:rssi>=-78?150:54):(rssi>=-60?287:rssi>=-70?144:rssi>=-78?72:24);
+export type RfPick={ap?:Device;rssi:number;band:'2.4'|'5';rate:number;reason:string;sticky?:boolean};
+/** Best AP for a sited client by RSSI: 5 GHz when band steering applies and the signal is ≥ −70 dBm; a client stays on its
+    current AP until it drops below −75 dBm (−70 with 802.11k/v assistance); 5 GHz is unavailable on an AP in a DFS CAC. */
+export function rfPick(b:Board,cl:Device,aps:Device[]):RfPick{const w=cl.net!.wifi!;const site=b.sites?.find(x=>x.id===cl.site);const walls=site?wallsOf(site):[];
+ const P={x:cl.x,y:cl.y,floor:apFloor(b,cl)};const sig=(a:Device,band:'2.4'|'5')=>Math.round(rssiAt({x:a.x,y:a.y,floor:apFloor(b,a)},P,band,walls));
+ const cand=aps.map(a=>{const ss=a.net!.ssids!.find(x=>x.name===w.ssid)! as {bandSteering?:boolean;rrm?:boolean;btm?:boolean};const r=a.net?.radio as {ch5?:number;cacUntil?:number}|undefined;const five=!(r?.cacUntil);
+  const r5=five?sig(a,'5'):-120,r24=sig(a,'2.4');const band:'2.4'|'5'=r5>=-70&&ss.bandSteering!==false?'5':r5>=r24+8?'5':'2.4';const rssi=band==='5'?r5:r24;return {a,rssi,band,kv:!!(ss.rrm||ss.btm)};}).filter(x=>x.rssi>=-82);
+ if(!cand.length){const best=Math.max(...aps.map(a=>sig(a,'2.4')),-120);return {rssi:best,band:'2.4',rate:0,reason:`out of range: best signal ${best} dBm on SSID "${w.ssid}" (needs about −82 dBm)`};}
+ cand.sort((x,y)=>y.rssi-x.rssi);const cur=cand.find(x=>x.a.id===w.ap||x.a.name===w.ap);const thr=cur?.kv?-70:-75;
+ const pick=cur&&cur.rssi>=thr?cur:cand[0];return {ap:pick.a,rssi:pick.rssi,band:pick.band,rate:rateFor(pick.rssi,pick.band),reason:'',sticky:!!cur&&pick===cur&&cur!==cand[0]};}
 export function wifiAssociations(b:Board):WifiAssoc[]{
  const out:WifiAssoc[]=[],load=new Map<string,number>();
  for(const cl of [...b.devices].filter(d=>d.net?.wifi&&isHostDev(d)&&d.kind!=='ap').sort((x,y)=>x.id<y.id?-1:1)){const w=cl.net!.wifi!;
   if(!deviceOnline(cl)){out.push({client:cl,ssid:w.ssid,reason:`${cl.name} is powered off`});continue;}
-  const aps=b.devices.filter(d=>hasRadio(d)&&deviceOnline(d)&&(d.net?.ssids??[]).some(s=>s.name===w.ssid)&&(!w.ap||d.id===w.ap||d.name===w.ap));
+  const aps=b.devices.filter(d=>hasRadio(d)&&deviceOnline(d)&&(d.net?.ssids??[]).some(s=>s.name===w.ssid)&&(cl.site&&d.site===cl.site||!w.ap||d.id===w.ap||d.name===w.ap)); /* sited: any AP in range (w.ap = current AP, sticky) */
   if(!aps.length){out.push({client:cl,ssid:w.ssid,reason:`SSID "${w.ssid}" not found — no powered AP${w.ap?` named ${w.ap}`:''} broadcasts it`});continue;}
   const ok=aps.filter(a=>{const s=a.net!.ssids!.find(x=>x.name===w.ssid)!;return s.security==='open'||(!!s.psk&&s.psk===w.psk);});
   if(!ok.length){out.push({client:cl,ssid:w.ssid,reason:`authentication failed on SSID "${w.ssid}": wrong pre-shared key (WPA 4-way handshake timed out)`});continue;}
-  const ap=[...ok].sort((x,y)=>(load.get(x.id)??0)-(load.get(y.id)??0)||(x.id<y.id?-1:1))[0];load.set(ap.id,(load.get(ap.id)??0)+1);
-  const s=ap.net!.ssids!.find(x=>x.name===w.ssid)!;out.push({client:cl,ssid:w.ssid,ap,vlan:s.vlan,security:s.security,reason:`associated to ${ap.name} on SSID "${w.ssid}" (${s.security.toUpperCase()}, VLAN ${s.vlan})`});}
+  // RF: a client sited in the world associates by received signal (walls, floors), sticky to its AP until the roam threshold
+  const rfc=cl.site?rfPick(b,cl,ok.filter(a=>a.site===cl.site)):undefined;
+  if(rfc&&!rfc.ap){out.push({client:cl,ssid:w.ssid,reason:rfc.reason});continue;}
+  const ap=rfc?.ap??[...ok].sort((x,y)=>(load.get(x.id)??0)-(load.get(y.id)??0)||(x.id<y.id?-1:1))[0];load.set(ap.id,(load.get(ap.id)??0)+1);
+  const s=ap.net!.ssids!.find(x=>x.name===w.ssid)!;out.push({client:cl,ssid:w.ssid,ap,vlan:s.vlan,security:s.security,...(rfc?{rssi:rfc.rssi,band:rfc.band,rateMbps:rfc.rate}:{}),reason:`associated to ${ap.name} on SSID "${w.ssid}" (${s.security.toUpperCase()}, VLAN ${s.vlan})${rfc?` at ${rfc.rssi} dBm on ${rfc.band} GHz (${rfc.rate} Mb/s)`:''}`});}
  return out;}
 const poeCache=new WeakMap<Board,PoeGrant[]>(),physCache=new WeakMap<Board,PhysIssue[]>();
 let physOut:PhysIssue[]=[];let errDisPhys=new Set<string>();
@@ -208,7 +234,7 @@ function buildLinks(b:Board){
  for(const g of poe){if(g.grant==='none'){const l=linkAt.get(g.switch+'|'+g.port);if(l&&l.up){l.up=false;l.reason=`No PoE power for ${b.devices.find(d=>d.id===g.device)?.name}: ${g.reason}.`;}}}
  const unpoweredAp=new Set(poe.filter(g=>g.grant==='none').map(g=>g.device)),reducedAp=new Set(poe.filter(g=>g.grant==='reduced').map(g=>g.device));
  for(const w of wifiAssociations(b)){if(!w.ap||unpoweredAp.has(w.ap.id))continue;const cci=faultOn(b,'wifi-interference',w.ap.id);const cabled=ports(w.client).some(p=>upEnd.has(w.client.id+'|'+p));if(cabled)continue;
-  links.push({id:`wifi:${w.client.id}`,cables:[],a:{dev:w.client,port:'WLAN'},b:{dev:w.ap,port:`SSID:${w.ssid}`},up:true,reason:`Wi-Fi ${w.reason}${reducedAp.has(w.ap.id)?' (AP in PoE reduced-power mode: fewer radios)':''}`,speed:reducedAp.has(w.ap.id)?600:1200,...(cci?{eff:0.2}:{}),stack:false,wifi:{ssid:w.ssid,vlan:w.vlan!}});}
+  links.push({id:`wifi:${w.client.id}`,cables:[],a:{dev:w.client,port:'WLAN'},b:{dev:w.ap,port:`SSID:${w.ssid}`},up:true,reason:`Wi-Fi ${w.reason}${reducedAp.has(w.ap.id)?' (AP in PoE reduced-power mode: fewer radios)':''}`,speed:w.rateMbps?Math.min(w.rateMbps,reducedAp.has(w.ap.id)?600:1200):reducedAp.has(w.ap.id)?600:1200,...(cci?{eff:0.2}:{}),stack:false,wifi:{ssid:w.ssid,vlan:w.vlan!}});}
  for(const d of b.devices)for(const p of stackPeers(b,d))if(d.id<p.id)links.push({id:`stack:${d.id}:${p.id}`,cables:[],a:{dev:d,port:'Stack:'+p.id},b:{dev:p,port:'Stack:'+d.id},up:true,reason:'Stack backplane up.',speed:480000,stack:true});
  return links;
 }
@@ -222,6 +248,16 @@ const haLast=new Map<string,string>(),haFailovers=new Map<string,number>();
 export const haFailoverCount=(g:string)=>haFailovers.get(g)??0;
 /** HA election: eligible = powered and every monitored port up; highest priority wins (ties: lowest system MAC);
     without preempt the current active keeps the role; heartbeat links down while both run → split brain (both active). */
+/** FHRP groups whose routers cannot hear each other (version / authentication / VRRP advert interval mismatch): every
+    partition elects its own active, so two routers answer for the same virtual IP. */
+export function fhrpSplits(b:Board):{vip:string;group:string;devices:string[];why:string}[]{const by=new Map<string,{dev:string;sig:string;sigTxt:string}[]>();
+ for(const d of b.devices){const n=d.net;if(!n)continue;const sbs=[...Object.entries(n.svis??{}).map(([v,x])=>[`Vlan${v}`,x.standby,x.ip,x.mask] as const),...Object.entries(n.ifaces??{}).map(([p,x])=>[p,x.standby,x.ip,x.mask] as const)];
+  for(const [,sb,ip,mask] of sbs)for(const [g,x] of Object.entries(sb??{})){if(!isIp(x.ip)||!isIp(ip)||!isIp(mask))continue;const xx=x as {proto?:string;version?:number;auth?:string;advert?:number;adv?:number;hello?:number};const proto=xx.proto??'hsrp';
+   const sig=`${proto}|${proto==='hsrp'?xx.version??1:3}|${xx.auth??(proto==='hsrp'?'cisco':'')}|${proto==='vrrp'?xx.adv??xx.advert??1:0}`;const k=`${g}|${x.ip}|${netOf(ip,mask)}`;
+   by.set(k,[...(by.get(k)??[]),{dev:d.id,sig,sigTxt:proto==='hsrp'?`HSRP v${xx.version??1}${xx.auth?' auth':''}`:`VRRP advert ${xx.adv??xx.advert??1}s`}]);}}
+ const out:{vip:string;group:string;devices:string[];why:string}[]=[];for(const [k,l] of by){if(new Set(l.map(x=>x.sig)).size<2)continue;const [g,vip]=k.split('|');const parts=l.map(x=>x.sig.split('|'));
+  const why=new Set(parts.map(p=>p[1])).size>1?'version mismatch (HSRPv1 multicast 224.0.0.2 vs HSRPv2 224.0.0.102)':new Set(parts.map(p=>p[2])).size>1?'authentication mismatch — hellos are ignored':new Set(parts.map(p=>p[3])).size>1?'VRRP advertisement interval mismatch — adverts are discarded':'protocol mismatch';
+  out.push({vip,group:g,devices:l.map(x=>x.dev),why});}return out;}
 export function haRoles(b:Board,linkUp:(d:Device,p:string)=>boolean):Map<string,HaRole>{const out=new Map<string,HaRole>(),groups=new Map<string,Device[]>();
  for(const d of b.devices){const h=d.net?.ha as HaCfg|undefined;if(h?.group&&h.mode==='active-passive')groups.set(h.group,[...(groups.get(h.group)??[]),d]);}
  for(const [g,ms] of groups){const cfg=(d:Device)=>d.net!.ha as HaCfg;const pickup=(d:Device)=>cfg(d).sessionPickup??(cfg(d).vendor==='unifi'||(cfg(d).vendor==='panos'&&cfg(d).hbPorts.length>=2));
@@ -274,9 +310,13 @@ function buildIfs(b:Board,peer:Ctx['peer']){
  // HSRP (standby): the highest-priority router whose interface is up owns the virtual IP (extra L3If flagged vip).
  const groups=new Map<string,{i:L3If;prio:number}[]>();
  for(const list of out.values())for(const i of [...list]){if(!i.ip||!i.mask||!i.up||(i.kind!=='phys'&&i.kind!=='svi'))continue;const n=i.dev.net;const sb=i.kind==='svi'?n?.svis?.[String(i.vlan)]?.standby:n?.ifaces?.[i.port??'']?.standby;
-  for(const [g,x] of Object.entries(sb??{})){if(!isIp(x.ip))continue;const k=`${g}|${x.ip}|${netOf(i.ip,i.mask)}`;const arr=groups.get(k)??[];arr.push({i,prio:x.priority??100});groups.set(k,arr);}}
- for(const [k,arr] of groups){const win=arr.sort((a,b)=>b.prio-a.prio||ip2n(b.i.ip!)-ip2n(a.i.ip!))[0];const [g,vip]=k.split('|');
-  out.get(win.i.dev.id)!.push({...win.i,key:win.i.key+'#hsrp'+g,ip:vip,mac:'00:00:0c:07:ac:'+Number(g).toString(16).padStart(2,'0').slice(-2),vip:true,helper:undefined});}
+  for(const [g,x] of Object.entries(sb??{})){if(!isIp(x.ip))continue;
+   // routers only hear each other with the same protocol + version + authentication (VRRP also discards adverts with another interval)
+   const xx=x as {proto?:string;version?:number;auth?:string;advert?:number;adv?:number;hello?:number};const proto=xx.proto??'hsrp',ver=proto==='hsrp'?(xx.version??1):3,auth=xx.auth??(proto==='hsrp'?'cisco':''),adv=proto==='vrrp'?(xx.adv??xx.advert??1):0;
+   const k=`${g}|${x.ip}|${netOf(i.ip,i.mask)}|${proto}|${ver}|${auth}|${adv}`;const arr=groups.get(k)??[];arr.push({i,prio:x.priority??100});groups.set(k,arr);}}
+ for(const [k,arr] of groups){const win=arr.sort((a,b)=>b.prio-a.prio||ip2n(b.i.ip!)-ip2n(a.i.ip!))[0];const [g,vip,,proto,ver]=k.split('|');const gn=Number(g);
+  const vmac=proto==='vrrp'?'00:00:5e:00:01:'+gn.toString(16).padStart(2,'0').slice(-2):ver==='2'?'00:00:0c:9f:f'+(gn>>8&15).toString(16)+':'+(gn&255).toString(16).padStart(2,'0'):'00:00:0c:07:ac:'+gn.toString(16).padStart(2,'0').slice(-2);
+  out.get(win.i.dev.id)!.push({...win.i,key:win.i.key+'#hsrp'+g+'|'+k,ip:vip,mac:vmac,vip:true,helper:undefined});}
  // HA clusters (FortiGate FGCP, PAN-OS active/passive, UniFi Shadow Mode): only the active member forwards; the passive
  // keeps its data interfaces silent (no ARP, no routing) until it takes over
  for(const [dev,st] of haRoles(b,linkUp))if(st.role==='passive'){const l=out.get(dev);if(l)for(const i of l)if(!(i.port&&st.hb.includes(i.port))&&i.kind!=='loop')i.up=false;}
@@ -400,9 +440,12 @@ export function deliver(c:Ctx,mac:MacStore|null,rec:Rec|null,from:L3If,f:Frame):
   if(!pe.link.up){drop(d,port,`Interface down: ${pe.link.reason}`,tag,last);return;}
   if(f.size&&d.kind==='switch'&&isL2Port(d,port)){const m=Math.min((d.net?.ifaces?.[port] as {mtu?:number}|undefined)?.mtu??limitsOf(d).mtu??1500,limitsOf(d).jumboMtu??9216);if(f.size>m){drop(d,port,`giant: ${f.size}-byte packet exceeds MTU ${m} on ${ifName(d,port)} (configure jumbo MTU)`,tag,last);return;}}
   if(mac?.down?.(d,port)||mac?.down?.(pe.peer.dev,pe.peer.port)){drop(d,port,'Interface err-disabled (port-security violation)',tag,last);return;}
-  rec?.emit({device:d.id,...(last?{lastDevice:last}:{}),cable:pe.link.stack?undefined:pe.link.members?pe.link.members[flowHash(f.src,f.dst,'po')%pe.link.members.length].cable:pe.link.cables[0],fromPort:port,toPort:pe.peer.port,nextDevice:pe.peer.dev.id,kind:f.kind,summary:f.summary,layers:{in:inL,out:[...f.l3,l2line(f,tag),`Layer 1: Port ${portLabel(d,port)}${pe.link.cables.length>1?' (via passive patch panel)':''}`]},headers:H(tag),action});
+  let far=pe.peer,mcab=pe.link.cables[0];
+  if(pe.link.members){const mine=pe.link.members.filter(m=>(m.aDev??pe.link.a.dev).id===d.id||(m.bDev??pe.link.b.dev).id===d.id);if(mine.length){const m=mine[flowHash(f.src,f.dst,'po')%mine.length];const aSide=(m.aDev??pe.link.a.dev).id===d.id;
+    far={dev:aSide?(m.bDev??pe.link.b.dev):(m.aDev??pe.link.a.dev),port:aSide?m.b:m.a};mcab=m.cable;port=aSide?m.a:m.b;}}
+  rec?.emit({device:d.id,...(last?{lastDevice:last}:{}),cable:pe.link.stack?undefined:mcab,fromPort:port,toPort:pe.peer.port,nextDevice:pe.peer.dev.id,kind:f.kind,summary:f.summary,layers:{in:inL,out:[...f.l3,l2line(f,tag),`Layer 1: Port ${portLabel(d,port)}${pe.link.cables.length>1?' (via passive patch panel)':''}`]},headers:H(tag),action});
   if(rec)rec.t+=hopDelay(pe.link);
-  arrive(pe.peer,tag,pe.link,d.id);
+  arrive(far,tag,pe.link,d.id);
  };
  const arrive=(ep:Ep,tag:number|null,link:Link,last:string)=>{
   if(--budget<0)return;const d=ep.dev,inL=inLayers(d,ep.port,tag);
@@ -431,7 +474,7 @@ export function deliver(c:Ctx,mac:MacStore|null,rec:Rec|null,from:L3If,f:Frame):
    if(vt===null&&own&&accept(own)){toCpu();if(!bcast)return;}
    sendOut(d,'Cu1',null,inL,bcast?'flood':'forward',last);return;}
   // Wi-Fi AP with SSIDs: bridges each SSID to its VLAN on the uplink (tagged unless it is the AP's native VLAN)
-  if(d.kind==='ap'&&(d.net?.ssids?.length)){const nat=d.net.ifaces?.Cu1?.nativeVlan??1,own=ifs(d).find(i=>i.kind==='nic');
+  if(d.kind==='ap'&&(d.net?.ssids?.length)){const nat=apNative(c,d),own=ifs(d).find(i=>i.kind==='nic');
    const assoc=c.links.filter(l=>l.wifi&&l.b.dev.id===d.id);
    const toClient=(l:Link)=>{rec?.emit({device:d.id,lastDevice:last,fromPort:l.b.port,toPort:'WLAN',nextDevice:l.a.dev.id,kind:f.kind,summary:f.summary,layers:{in:inL,out:[...f.l3,l2line(f,null),`Layer 1: 802.11ax radio, SSID ${l.wifi!.ssid}`]},headers:H(null),action:bcast?'flood':'forward'});if(rec)rec.t+=hopDelay(l);arrive(l.a,null,l,d.id);};
    const macOf=(l:Link)=>c.ifs.get(l.a.dev.id)?.[0]?.mac;
@@ -446,7 +489,9 @@ export function deliver(c:Ctx,mac:MacStore|null,rec:Rec|null,from:L3If,f:Frame):
   // a gateway with built-in Wi-Fi: the SSID is bridged straight onto its LAN/VLAN interface
   if(ep.port.startsWith('SSID:')&&link.wifi&&d.kind!=='ap'){const t=gwIfFor(c,d,link.wifi.vlan);if(!t){drop(d,ep.port,'no LAN interface for this SSID',tag,last);return;}
    if(!accept(t)){drop(d,ep.port,'destination MAC does not match this interface (frame ignored)',tag,last);return;}rec?.emit({device:d.id,lastDevice:last,fromPort:ep.port,kind:f.kind,summary:f.summary,layers:{in:inL,out:[]},headers:H(tag),action:'receive'});push(t);return;}
-  const cand=ifs(d).filter(i=>i.port===ep.port&&i.kind!=='svi'&&i.kind!=='loop');
+  let cand=ifs(d).filter(i=>i.port===ep.port&&i.kind!=='svi'&&i.kind!=='loop');
+  // a frame on any member of a bundle reaches the bundle's interface (bond0 / Port-channel)
+  if(!cand.length&&link.members){const mem=(i:L3If)=>link.members!.some(m=>(m.a===i.port&&(m.aDev??link.a.dev).id===d.id)||(m.b===i.port&&(m.bDev??link.b.dev).id===d.id));cand=ifs(d).filter(i=>i.kind!=='svi'&&i.kind!=='loop'&&mem(i));}
   const t=tag===null?cand.find(i=>i.kind==='nic'||i.kind==='phys'):cand.find(i=>i.kind==='sub'&&i.vlan===tag);
   if(!t||(!t.ip&&t.kind!=='nic')){drop(d,ep.port,tag===null?(cand.some(i=>i.kind==='sub')?'untagged frame: no IP on the physical interface (only dot1Q subinterfaces)':'no IP address on the receiving interface'):isHostDev(d)?`host NIC discards 802.1Q-tagged frame (VLAN ${tag})`:`no subinterface with encapsulation dot1Q ${tag}`,tag,last);return;}
   if(!accept(t)){rec?.emit({device:d.id,lastDevice:last,fromPort:ep.port,kind:f.kind,summary:f.summary,layers:{in:inL,out:[]},headers:H(tag),action:'drop',reason:'destination MAC does not match this interface (frame ignored)'});return;}
@@ -468,10 +513,16 @@ export function deliver(c:Ctx,mac:MacStore|null,rec:Rec|null,from:L3If,f:Frame):
   if(inPort!=='CPU')for(const x of svis)if(x!==svi&&x.vip&&accept(x))push(x); // HSRP virtual gateway on the same SVI
   if(svi&&inPort!=='CPU'&&accept(svi)){rec?.emit({device:d.id,...(last?{lastDevice:last}:{}),fromPort:inPort,kind:f.kind,summary:f.summary+` (to ${svi.name})`,layers:{in:inL,out:[]},headers:H(null),action:'receive'});push(svi);if(!bcast)return;}
   const fwdOk=(p:string)=>{if(p.startsWith('Stack:')||p.startsWith('Vxlan1:'))return true;if(!isL2Port(d,p)||egressTag(d,p,v)===undefined)return false;const st=stpStateOf(c,d,p,v);return !st||st.state==='forwarding';};
-  const known=!bcast&&mac?mac.lookup(d,v,f.dst):undefined;
+  const ml=c.mlag?.get(d.id);
+  let known=!bcast&&mac?mac.lookup(d,v,f.dst):undefined;
+  // MLAG MAC sync: a MAC learned behind the peer-link that sits on an MLAG port-channel with a local member is forwarded locally
+  if(known&&ml?.formed&&ml.peerLinkPorts.has(known)){const own=c.macOwners.get(f.dst)?.[0]?.dev;if(own){const loc=[...ml.mlagPorts].find(p=>c.peer.get(pk(d.id,p))?.peer.dev.id===own.id&&c.peer.get(pk(d.id,p))!.link.up);if(loc)known=loc;}}
   if(known){if(known===inPort){drop(d,inPort,'filtered: destination MAC is on the ingress port',null,last);return;}if(fwdOk(known)){egress(d,known,v,inL,'forward',last);return;}}
-  const outs=[...ports(d).filter(p=>p!==inPort&&c.peer.has(pk(d.id,p))&&fwdOk(p)),...(c.stackPorts.get(d.id)??[]).filter(p=>p!==inPort),
+  const outs=[...ports(d).filter(p=>p!==inPort&&c.peer.has(pk(d.id,p))&&fwdOk(p)&&!(ml?.formed&&ml.peerLinkPorts.has(inPort)&&ml.mlagPorts.has(p))), /* MLAG split horizon: frames from the peer-link never go out a dual-homed MLAG port */...(c.stackPorts.get(d.id)??[]).filter(p=>p!==inPort),
    ...(inPort.startsWith('Vxlan1:')?[]:(c.vteps?.get(d.id)??[]).filter(x=>x.vlan===v).map(x=>'Vxlan1:'+x.peer.id))]; /* head-end replication; split horizon: never back into the overlay */
+  // a bundle is one logical port: flood out one member per Port-channel (the hashing in sendOut spreads the traffic), never back into the bundle it came from
+  {const inL2=c.peer.get(pk(d.id,inPort))?.link,seen=new Set<Link>();for(let i=outs.length-1;i>=0;i--){const lk=c.peer.get(pk(d.id,outs[i]))?.link;if(!lk?.members)continue;if(lk===inL2){outs.splice(i,1);continue;}}
+   const keep:string[]=[];for(const p of outs){const lk=c.peer.get(pk(d.id,p))?.link;if(lk?.members){if(seen.has(lk))continue;seen.add(lk);const rep=lk.a.dev.id===d.id?lk.a.port:lk.b.dev.id===d.id?lk.b.port:p;keep.push(outs.includes(rep)?rep:p);}else keep.push(p);}outs.length=0;outs.push(...keep);}
   if(!rec?.storm)for(const p of ports(d))if(p!==inPort&&c.peer.has(pk(d.id,p))&&isL2Port(d,p)&&egressTag(d,p,v)!==undefined&&!fwdOk(p)){const st=stpStateOf(c,d,p,v);drop(d,p,`not flooded out ${ifName(d,p)}: ${st?.reason??'port blocked by STP'}`,null,last);}
   for(const p of outs)egress(d,p,v,inL,'flood',last);
  };
@@ -584,8 +635,18 @@ function buildRouting(c:Ctx){
  const owner=(ip:string)=>{for(const d of bgpRouters)for(const i of c.ifs.get(d.id)!)if(i.ip===ip&&i.up)return {d,i};};
  const sessions=new Map<string,{peer:Device;ip:string;ebgp:boolean;iface:string}[]>();
  for(const d of bgpRouters){const s:{peer:Device;ip:string;ebgp:boolean;iface:string}[]=[];
-  for(const n of d.net!.bgp!.neighbors??[]){if(!isIp(n.ip))continue;const o=owner(n.ip);if(!o||o.d.net!.bgp!.asn!==n.remoteAs)continue;if(faultOn(c.b,'bgp-flap',d.id,o.d.id))continue; /* session flapping: down at this instant, routes withdrawn */const iface=viaIf(pre.get(d.id)!.filter(r=>r.code==='C'),n.ip);if(!iface)continue;
-   const myIp=c.ifs.get(d.id)!.find(i=>i.name===iface)?.ip;if(!o.d.net!.bgp!.neighbors?.some(x=>x.ip===myIp&&x.remoteAs===d.net!.bgp!.asn))continue;s.push({peer:o.d,ip:n.ip,ebgp:n.remoteAs!==d.net!.bgp!.asn,iface});}
+  for(const n of d.net!.bgp!.neighbors??[]){if(!isIp(n.ip))continue;const o=owner(n.ip);if(!o||o.d.net!.bgp!.asn!==n.remoteAs)continue;if(faultOn(c.b,'bgp-flap',d.id,o.d.id))continue; /* session flapping: down at this instant, routes withdrawn */const direct=viaIf(pre.get(d.id)!.filter(r=>r.code==='C'),n.ip);const ebgp=n.remoteAs!==d.net!.bgp!.asn;
+   // the TCP session's source address: update-source interface, else the egress interface toward the neighbour (IGP/static route)
+   const us=(n as {updateSource?:string}).updateSource;const usIf=us?c.ifs.get(d.id)!.find(i=>i.up&&(i.name===us||shortIf(i.name)===us||i.name.toLowerCase()===us.toLowerCase().replace(/^lo(?=\d)/,'loopback')||i.name.replace(/^Loopback/,'lo')===us)):undefined;
+   const via=direct??viaIf(pre.get(d.id)!,n.ip);if(!via)continue;
+   if(!direct&&ebgp&&!(n as {ebgpMultihop?:number}).ebgpMultihop)continue; /* eBGP to a non-connected address needs ebgp-multihop (TTL 1 otherwise) */
+   {type NX={shutdown?:boolean;password?:string;maxPrefix?:number};const me=n as NX,them=(o.d.net!.bgp!.neighbors??[]).find(x=>x.remoteAs===d.net!.bgp!.asn) as NX|undefined;
+    if(me.shutdown||them?.shutdown)continue; /* Idle (Admin) */
+    if((me.password??'')!==(them?.password??''))continue; /* TCP MD5 signature mismatch: the SYN is dropped */
+    if(me.maxPrefix!==undefined&&(o.d.net!.bgp!.networks??[]).length>me.maxPrefix)continue;} /* maximum-prefix exceeded: session torn down (Idle PfxCt) */
+   const myIp=usIf?.ip??c.ifs.get(d.id)!.find(i=>i.name===via)?.ip;
+   if(!o.d.net!.bgp!.neighbors?.some(x=>x.ip===myIp&&x.remoteAs===d.net!.bgp!.asn))continue; /* the peer only accepts the session from the address it is configured for */
+   s.push({peer:o.d,ip:n.ip,ebgp,iface:direct??via});}
   sessions.set(d.id,s);c.bgpUp.set(d.id,s.map(x=>x.ip));}
  const cfgNbrs=(d:Device)=>(d.net!.bgp!.neighbors??[]).filter(n=>isIp(n.ip));
  type BR={prefix:string;mask:string;path:number[];nh?:string;iface?:string;ibgp:boolean};
@@ -606,7 +667,9 @@ function buildRouting(c:Ctx){
  for(const d of bgpRouters)for(const [k,r] of loc.get(d.id)!){if(!r.nh)continue;const myAs=d.net!.bgp!.asn,alts:BR[]=[];
   for(const s of sessions.get(d.id)!){const pr=loc.get(s.peer.id)!.get(k);if(!pr||(pr.ibgp&&!s.ebgp)||s.ebgp===r.ibgp)continue;const path=s.ebgp?[s.peer.net!.bgp!.asn,...pr.path]:pr.path;if(path.includes(myAs)||path.length!==r.path.length)continue;alts.push({...r,path,nh:s.ip,iface:s.iface});}
   const all=(alts.some(x=>x.nh===r.nh)?alts:[r,...alts]).sort((x,y)=>ip2n(x.nh!)-ip2n(y.nh!)).slice(0,bgpMaxPaths(d));
-  for(const x of all)pre.get(d.id)!.push({code:'B',prefix:x.prefix,mask:x.mask,nextHop:x.nh,iface:x.iface,ad:x.ibgp?200:20,metric:0});}
+  for(const x of all){let via:string|undefined;const own=c.ifs.get(d.id)!;if(x.nh&&!own.some(i=>i.ip&&i.mask&&i.up&&sameNet(x.nh!,i.ip,i.mask))){ // recursive: resolve the BGP next hop through the IGP
+    let best:RouteEntry|undefined;for(const r of pre.get(d.id)!)if(r.code!=='B'&&r.code!=='L'&&sameNet(x.nh,r.prefix,r.mask)&&(!best||maskLen(r.mask)>maskLen(best.mask)))best=r;if(best?.nextHop)via=best.nextHop;}
+   pre.get(d.id)!.push({code:'B',prefix:x.prefix,mask:x.mask,nextHop:x.nh,iface:x.iface,ad:x.ibgp?200:20,metric:0,...(via?{via}:{})});}}
  // best per prefix by AD then metric (equal-cost entries kept)
  for(const [id,list] of pre){const by=new Map<string,RouteEntry[]>();for(const r of list){const k=r.prefix+'/'+r.mask+(r.code==='L'?'L':'');const cur=by.get(k);if(!cur||r.ad<cur[0].ad||(r.ad===cur[0].ad&&r.metric<cur[0].metric))by.set(k,[r]);else if(r.ad===cur[0].ad&&r.metric===cur[0].metric&&r.code!=='C'&&r.code!=='L'&&!cur.some(x=>x.nextHop===r.nextHop)&&cur.length<(r.code==='B'&&at(c.b,id)?bgpMaxPaths(at(c.b,id)!):MAX_PATHS))cur.push(r);}
   let all=[...by.values()].flat();const dv0=at(c.b,id),lim=dv0?limitsOf(dv0).ipv4Routes:undefined;
@@ -625,48 +688,70 @@ export const flowHash=(src:string,dst:string,salt:string)=>{let h=2166136261;for
 
 /** EtherChannel: bundle compatible member links between the same two devices into one logical link
    (represented by its lowest member slot); negotiate LACP/PAgP/static and suspend inconsistent members. */
-function bundleChannels(links:Link[]):{channels:Chan[];memberUp:Map<string,boolean>}{
- const cg=(e:Ep)=>e.dev.net?.ifaces?.[e.port]?.channelGroup;
+function bundleChannels(links:Link[]):{channels:Chan[];memberUp:Map<string,boolean>;mlag:Map<string,MlagInfo>}{
+ // channel-group config; a Linux bond is LACP (802.3ad) or a static bundle (balance-rr / balance-xor) towards the switch
+ const bondCg=(e:Ep)=>{const bd=e.dev.net?.hostExtra?.bond;if(!bd||!bd.members.includes(e.port))return undefined;const m=bd.mode as string;return m==='802.3ad'?{id:1,mode:'active' as const}:m==='balance-rr'||m==='balance-xor'?{id:1,mode:'on' as const}:undefined;};
+ const cg=(e:Ep)=>e.dev.net?.ifaces?.[e.port]?.channelGroup??bondCg(e);
  const proto=(m:string)=>m==='active'||m==='passive'?'LACP' as const:m==='desirable'||m==='auto'?'PAgP' as const:'none' as const;
- const chans=new Map<string,Chan>(),memberUp=new Map<string,boolean>(),groups=new Map<string,Link[]>();
+ const rate=(e:Ep)=>(e.dev.net?.ifaces?.[e.port] as {lacpRate?:string}|undefined)?.lacpRate??(e.dev.net?.hostExtra?.bond?.members.includes(e.port)?'slow':'slow');
+ const chans=new Map<string,Chan>(),memberUp=new Map<string,boolean>(),groups=new Map<string,{l:Link;a:Ep;b:Ep}[]>(),why=new Map<Link,string>();
  const chanOf=(e:Ep)=>{const g=cg(e)!,k=e.dev.id+'|'+g.id;let ch=chans.get(k);if(!ch){ch={dev:e.dev.id,id:g.id,protocol:proto(g.mode),members:[],layer:isL2Port(e.dev,e.port)?'L2':'L3',up:false};chans.set(k,ch);}return ch;};
  const state=new Map<Link,'P'|'I'|'s'|'D'|'H'>();
- // MLAG (Arista): two switches in one domain whose peer-link is up present one LACP system for Port-Channels with the same `mlag <id>`
- type Eos={mlag?:{domain?:string;peerLink?:string;shutdown?:boolean};mlagIds?:Record<string,number>};
+ // ---- MLAG (Arista): peers in one domain with the peer-link up form one LACP system for Port-Channels with the same `mlag <id>`.
+ // Primary = lower system MAC. Peer-link down: with a working dual-primary detection heartbeat (peer-address heartbeat) the secondary
+ // err-disables its MLAG ports; without it both stay primary and the partner sees two system IDs (it keeps one side, suspends the other).
+ type Eos={mlag?:{domain?:string;peerLink?:string;shutdown?:boolean;heartbeat?:string;reloadDelay?:number};mlagIds?:Record<string,number>};
  const eosOf=(d:Device)=>(d.net as {eos?:Eos}|undefined)?.eos;
- const mlagIdOf=(e:Ep)=>{const g=cg(e);if(!g)return undefined;const ids=eosOf(e.dev)?.mlagIds??{};const hit=Object.entries(ids).find(([k])=>(k.match(/(\d+)$/)?.[1])===String(g.id));return hit?.[1];};
- const mlagPeer=new Map<string,{peer:string;domain:string;formed:boolean;primary:boolean}>();
- {const ms=[...new Set(links.flatMap(l=>[l.a.dev,l.b.dev]))].filter(d=>eosOf(d)?.mlag?.domain&&!eosOf(d)!.mlag!.shutdown);
+ const mlagIdOf=(e:Ep)=>{const g=e.dev.net?.ifaces?.[e.port]?.channelGroup;if(!g)return undefined;const ids=eosOf(e.dev)?.mlagIds??{};const hit=Object.entries(ids).find(([k])=>(k.match(/(\d+)$/)?.[1])===String(g.id));return hit?.[1];};
+ const mlag=new Map<string,MlagInfo>();
+ {const ms=[...new Set(links.flatMap(l=>[l.a.dev,l.b.dev]))].filter(d=>eosOf(d)?.mlag?.domain&&!eosOf(d)!.mlag!.shutdown&&deviceOnline(d));
   for(const a of ms)for(const z of ms){if(a.id>=z.id||eosOf(a)!.mlag!.domain!==eosOf(z)!.mlag!.domain)continue;const pl=(d:Device)=>eosOf(d)!.mlag!.peerLink?.match(/(\d+)$/)?.[1];
    const between=links.filter(l=>!l.stack&&((l.a.dev.id===a.id&&l.b.dev.id===z.id)||(l.a.dev.id===z.id&&l.b.dev.id===a.id)));
-   const formed=between.some(l=>l.up&&(!pl(a)||String(cg(l.a.dev.id===a.id?l.a:l.b)?.id)===pl(a))&&(!pl(z)||String(cg(l.a.dev.id===z.id?l.a:l.b)?.id)===pl(z)));
-   const dom=eosOf(a)!.mlag!.domain!;mlagPeer.set(a.id,{peer:z.id,domain:dom,formed,primary:true});mlagPeer.set(z.id,{peer:a.id,domain:dom,formed,primary:false});}}
- const sysKey=(e:Ep)=>{const m=mlagPeer.get(e.dev.id),id=mlagIdOf(e);return m&&m.formed&&id!==undefined?`mlag:${m.domain}|m${id}`:undefined;};
+   const onPl=(l:Link,d:Device)=>{const e=l.a.dev.id===d.id?l.a:l.b;return !pl(d)||String(e.dev.net?.ifaces?.[e.port]?.channelGroup?.id)===pl(d);};
+   const plLinks=between.filter(l=>onPl(l,a)&&onPl(l,z)),formed=plLinks.some(l=>l.up);
+   const hb=!!(eosOf(a)!.mlag!.heartbeat&&eosOf(z)!.mlag!.heartbeat);
+   const [pri,sec]=macFor(a.id,'bridge')<macFor(z.id,'bridge')?[a,z]:[z,a];const dom=eosOf(a)!.mlag!.domain!;
+   const plPorts=(d:Device)=>new Set(plLinks.map(l=>l.a.dev.id===d.id?l.a.port:l.b.port));
+   mlag.set(pri.id,{peer:sec.id,domain:dom,formed,primary:true,dualPrimary:!formed&&!hb,peerLinkPorts:plPorts(pri),mlagPorts:new Set()});
+   mlag.set(sec.id,{peer:pri.id,domain:dom,formed,primary:false,dualPrimary:!formed&&!hb,peerLinkPorts:plPorts(sec),mlagPorts:new Set()});}}
+ const sysKey=(e:Ep)=>{const m=mlag.get(e.dev.id),id=mlagIdOf(e);if(!m||id===undefined)return undefined;m.mlagPorts.add(e.port);return m.formed?`mlag:${m.domain}|m${id}`:undefined;};
  for(const l of links){if(l.stack)continue;const ga=cg(l.a),gb=cg(l.b);if(!ga&&!gb)continue;
-  // peer-link down while both peers live: the secondary err-disables its MLAG ports (split-brain protection)
-  {const sec=[l.a,l.b].find(e=>{const m=mlagPeer.get(e.dev.id);return m&&!m.formed&&!m.primary&&mlagIdOf(e)!==undefined;});if(sec){l.up=false;l.reason=`MLAG peer-link down: secondary ${sec.dev.name} disables its MLAG interfaces (avoids dual-active)`;state.set(l,'D');continue;}}
-  if(!ga||!gb){state.set(l,!l.up?'D':'I');continue;}
+  {const sec=[l.a,l.b].find(e=>{const m=mlag.get(e.dev.id);return m&&!m.formed&&!m.primary&&!m.dualPrimary&&mlagIdOf(e)!==undefined;});
+   if(sec){mlag.get(sec.dev.id)!.mlagPorts.add(sec.port);l.up=false;l.reason=`MLAG peer-link down, peer still alive (dual-primary detection heartbeat up): secondary ${sec.dev.name} err-disables its MLAG interfaces`;state.set(l,'D');continue;}}
+  if(!ga||!gb){state.set(l,!l.up?'D':ga?.mode==='active'||gb?.mode==='active'?'s':'I');if(l.up&&(ga?.mode==='active'||gb?.mode==='active'))why.set(l,'no LACPDUs from the partner (it is not running LACP) — member suspended');continue;}
   const pa=proto(ga.mode),pb=proto(gb.mode);let st:'P'|'I'|'s'|'D'='P';
-  if(!l.up)st='D';else if(pa!==pb)st='s';else if(pa==='LACP'&&ga.mode==='passive'&&gb.mode==='passive')st='I';else if(pa==='PAgP'&&ga.mode==='auto'&&gb.mode==='auto')st='I';
-  state.set(l,st);if(st==='P'){const k=[sysKey(l.a)??stackKey(l.a.dev)+'|'+ga.id,sysKey(l.b)??stackKey(l.b.dev)+'|'+gb.id].join('>'); /* cross-member EtherChannel: a stack is one logical switch */groups.set(k,[...(groups.get(k)??[]),l]);}}
+  if(!l.up)st='D';else if(pa!==pb){st='s';why.set(l,`protocol mismatch (${ga.mode} vs ${gb.mode})`);}else if(pa==='LACP'&&ga.mode==='passive'&&gb.mode==='passive')st='I';else if(pa==='PAgP'&&ga.mode==='auto'&&gb.mode==='auto')st='I';
+  // a degraded member: LACPDUs ride the same errored link — with fast timers (1 s, 3 s timeout) CRC loss or flaps time the partner out
+  // and the member is suspended; with slow timers (30 s / 90 s) it usually stays bundled and silently drops the traffic hashed onto it
+  if(st==='P'&&pa==='LACP'){const flap=/flap/i.test(l.reason),crc=(l.eff??1)<1;const fast=rate(l.a)==='fast'||rate(l.b)==='fast';
+   if(flap||(crc&&fast)){st='s';why.set(l,flap?'link flapping: LACPDUs lost, partner timed out (member suspended)':`CRC errors: LACPDUs lost with fast timers (3 s timeout) — member suspended`);}}
+  state.set(l,st);
+  if(st==='P'){let a=l.a,b=l.b;let ka=sysKey(a)??stackKey(a.dev)+'|'+ga.id,kb=sysKey(b)??stackKey(b.dev)+'|'+gb.id;if(ka>kb){[a,b]=[b,a];[ka,kb]=[kb,ka];}
+   const k=ka+'>'+kb;groups.set(k,[...(groups.get(k)??[]),{l,a,b}]);}}
+ // dual primary: the LACP partner of an MLAG pair sees two system IDs and keeps only the bundle towards one of them
+ for(const [k,ls] of groups){const sides=[...new Set(ls.map(x=>x.b.dev.id))].concat([...new Set(ls.map(x=>x.a.dev.id))]);void sides;}
  // members whose group already bundles towards another device are suspended
  const peerOfGroup=new Map<string,string>();
- for(const [k,ls] of [...groups.entries()].sort((x,y)=>y[1].length-x[1].length)){const [ka,kb]=k.split('>');
-  for(const [mine,peer] of [[ka,kb],[kb,ka]]){const prev=peerOfGroup.get(mine);if(prev&&prev!==peer.split('|')[0]){ls.forEach(l=>state.set(l,'s'));groups.delete(k);break;}peerOfGroup.set(mine,peer.split('|')[0]);}}
+ for(const [k,ls] of [...groups.entries()].sort((x,y)=>y[1].length-x[1].length||(x[0]<y[0]?-1:1))){const [ka,kb]=k.split('>');
+  for(const [mine,peer] of [[ka,kb],[kb,ka]]){const prev=peerOfGroup.get(mine);if(prev&&prev!==peer.split('|')[0]){ls.forEach(x=>{state.set(x.l,'s');why.set(x.l,[...mlag.values()].some(m=>m.dualPrimary)?'LACP partner system ID differs (MLAG dual primary: no peer-link, no heartbeat) — member suspended':'members connect to different partners — suspended');});groups.delete(k);break;}peerOfGroup.set(mine,peer.split('|')[0]);}}
  for(const ls of groups.values()){
-  ls.sort((x,y)=>ports(x.a.dev).indexOf(x.a.port)-ports(y.a.dev).indexOf(y.a.port));
+  ls.sort((x,y)=>x.a.dev.id<y.a.dev.id?-1:x.a.dev.id>y.a.dev.id?1:ports(x.a.dev).indexOf(x.a.port)-ports(y.a.dev).indexOf(y.a.port));
   const sig=(e:Ep)=>JSON.stringify([e.dev.portProfiles?.[e.port]??null,nativeOf(e.dev,e.port),isL2Port(e.dev,e.port)]);const ref=ls[0];
-  const ok0=ls.filter(l=>l.speed===ref.speed&&sig(l.a)===sig(ref.a)&&sig(l.b)===sig(ref.b));
-  for(const l of ls)if(!ok0.includes(l))state.set(l,'s');
+  const ok0=ls.filter(x=>x.l.speed===ref.l.speed&&sig(x.a)===sig(ref.a)&&sig(x.b)===sig(ref.b));
+  for(const x of ls)if(!ok0.includes(x)){state.set(x.l,'s');why.set(x.l,'speed or switchport configuration differs from the other members');}
   const maxM=Math.min(limitsOf(ref.a.dev).lagMembersMax??Infinity,limitsOf(ref.b.dev).lagMembersMax??Infinity),ok=ok0.slice(0,maxM);
-  for(const l of ok0.slice(maxM)){state.set(l,'H');links.splice(links.indexOf(l),1);} /* LACP hot-standby: beyond the active-member limit */
-  const po:Link={...ref,id:`po:${ref.a.dev.id}:${cg(ref.a)!.id}`,cables:ok.flatMap(l=>l.cables),speed:ok.reduce((t,l)=>t+l.speed,0),members:ok.map(l=>({a:l.a.port,b:l.b.port,cable:l.cables[0]})),channel:cg(ref.a)!.id,reason:`Port-channel${cg(ref.a)!.id} up (${ok.length} member${ok.length>1?'s':''} bundled).`};
-  for(const l of ok)links.splice(links.indexOf(l),1);links.push(po);
-  for(const l of ok){chanOf(l.a).peer=l.b.dev.id;chanOf(l.b).peer=l.a.dev.id;chanOf(l.a).up=true;chanOf(l.b).up=true;}} /* an MLAG bundle spans both peers */
- for(const [l,st] of state){for(const e of [l.a,l.b]){if(!cg(e))continue;chanOf(e).members.push({port:e.port,state:st});memberUp.set(pk(e.dev.id,e.port),st==='P'||st==='H'||(st==='I'&&l.up));}
-  if(st==='s'&&links.includes(l)){l.up=false;l.reason=`EtherChannel member suspended (%EC-5-L3DONTBNDL/mode or config mismatch)`;}}
+  for(const x of ok0.slice(maxM)){state.set(x.l,'H');links.splice(links.indexOf(x.l),1);} /* LACP hot-standby: beyond the active-member limit */
+  // min-links: the Port-channel stays down until enough members bundle
+  const ml=Math.max(...[ref.a,ref.b].map(e=>{const g=cg(e);return (e.dev.net?.portChannels?.[String(g?.id)]?.minLinks)??1;}));
+  if(ok.length<ml){for(const x of ok){state.set(x.l,'D');why.set(x.l,`Port-channel below min-links (${ok.length}/${ml}) — kept down`);x.l.up=false;x.l.reason=`Port-channel${cg(ref.a)!.id} down: ${ok.length} of the required ${ml} members (min-links)`;}continue;}
+  const po:Link={...ref.l,a:ref.a,b:ref.b,id:`po:${ref.a.dev.id}:${cg(ref.a)!.id}`,cables:ok.flatMap(x=>x.l.cables),speed:ok.reduce((t,x)=>t+x.l.speed,0),eff:Math.min(...ok.map(x=>x.l.eff??1)),
+   members:ok.map(x=>({a:x.a.port,b:x.b.port,cable:x.l.cables[0],aDev:x.a.dev,bDev:x.b.dev,speed:x.l.speed,eff:x.l.eff??1})),channel:cg(ref.a)!.id,reason:`Port-channel${cg(ref.a)!.id} up (${ok.length} member${ok.length>1?'s':''} bundled${new Set(ok.map(x=>x.b.dev.id)).size>1||new Set(ok.map(x=>x.a.dev.id)).size>1?' across an MLAG pair':''}).`};
+  for(const x of ok)links.splice(links.indexOf(x.l),1);links.push(po);
+  for(const x of ok){chanOf(x.a).peer=x.b.dev.id;chanOf(x.b).peer=x.a.dev.id;chanOf(x.a).up=true;chanOf(x.b).up=true;}}
+ for(const [l,st] of state){for(const e of [l.a,l.b]){if(!cg(e))continue;chanOf(e).members.push({port:e.port,state:st,...(why.get(l)?{why:why.get(l)}:{})});memberUp.set(pk(e.dev.id,e.port),st==='P'||st==='H'||(st==='I'&&l.up));}
+  if(st==='s'&&links.includes(l)){l.up=false;l.reason=`EtherChannel member suspended: ${why.get(l)??'mode or config mismatch'} (%EC-5-SUSPENDED)`;}}
  for(const ch of chans.values())ch.members.sort((x,y)=>x.port<y.port?-1:1);
- return {channels:[...chans.values()],memberUp};
+ return {channels:[...chans.values()],memberUp,mlag};
 }
 
 const memo=new Map<string,Ctx>();
@@ -707,20 +792,24 @@ function buildCtxRaw(b:Board):Ctx{
  useLanes(b);STACK_MASTER=new Map();STACK_NO=stackNumbers(b);
  const sig=specVersion()+'|'+JSON.stringify(b)+(haLast.size?'|ha:'+JSON.stringify([...haLast]):''); /* HA election without preempt depends on who was active before */const hit=memo.get(sig);if(hit&&hit.b===b)return hit;if(hit){hit.b=b;return hit;}
  const links=buildLinks(b),peer=new Map<string,{link:Link;peer:Ep}>(),stackPorts=new Map<string,string[]>(),errDisabled=new Set<string>();
- const {channels,memberUp}=bundleChannels(links);
+ const {channels,memberUp,mlag}=bundleChannels(links);
  // BPDU guard: a guarded port that hears BPDUs from a switch port goes err-disabled.
  for(const l of links){if(l.stack||!l.up)continue;for(const [x,y] of [[l.a,l.b],[l.b,l.a]] as const){
   if(!x.dev.net?.ifaces?.[x.port]?.bpduguard||!(y.dev.kind==='switch'&&isL2Port(y.dev,y.port)&&deviceOnline(y.dev)))continue;
   const pr=portProfile(y.dev,y.port),vl=pr.mode==='access'?[pr.vlan]:pr.allowed;if(vl.every(v=>stpOff(y.dev,v)))continue;
   l.up=false;l.reason=`%SPANTREE-2-BLOCK_BPDUGUARD: Received BPDU on port ${ifName(x.dev,x.port)} with BPDU Guard enabled. Disabling port (err-disabled).`;errDisabled.add(pk(x.dev.id,x.port));}}
- for(const l of links){peer.set(pk(l.a.dev.id,l.a.port),{link:l,peer:l.b});if(!l.wifi)peer.set(pk(l.b.dev.id,l.b.port),{link:l,peer:l.a});if(l.stack){for(const e of [l.a,l.b])stackPorts.set(e.dev.id,[...(stackPorts.get(e.dev.id)??[]),e.port]);}}
+ for(const l of links){if(l.members)for(const m of l.members){const ad=m.aDev??l.a.dev,bd=m.bDev??l.b.dev;peer.set(pk(ad.id,m.a),{link:l,peer:{dev:bd,port:m.b}});peer.set(pk(bd.id,m.b),{link:l,peer:{dev:ad,port:m.a}});}
+  peer.set(pk(l.a.dev.id,l.a.port),{link:l,peer:l.b});if(!l.wifi)peer.set(pk(l.b.dev.id,l.b.port),{link:l,peer:l.a});if(l.stack){for(const e of [l.a,l.b])stackPorts.set(e.dev.id,[...(stackPorts.get(e.dev.id)??[]),e.port]);}}
  const ifs=buildIfs(b,peer),macOwners=new Map<string,L3If[]>();
 for(const list of ifs.values())for(const i of list)if(i.mac)macOwners.set(i.mac,[...(macOwners.get(i.mac)??[]),i]);
  const s=buildStp(b,links);
  // a gateway's LAN is a bridge that includes its radios: the LAN interface is up while Wi-Fi clients are associated
  for(const l of links)if(l.wifi&&l.b.dev.kind!=='ap'){const t=gwIfFor({ifs} as Ctx,l.b.dev,l.wifi.vlan);if(t)t.up=true;}
- const c:Ctx={b,links,peer,stackPorts,ifs,macOwners,stp:s.stp,stpRes:s.res,vlans:s.vlans,adj:new Map(),rid:new Map(),rib:new Map(),bgpUp:new Map(),topo:'',sig,errDisabled,channels,memberUp,bgpInfo:new Map(),pvidMismatch:[],poe:poeCache.get(b)??[],phys:physCache.get(b)??[],ribOverflow:new Map(),stpOverflow:stpOverflowOut};
+ const c:Ctx={mlag,b,links,peer,stackPorts,ifs,macOwners,stp:s.stp,stpRes:s.res,vlans:s.vlans,adj:new Map(),rid:new Map(),rib:new Map(),bgpUp:new Map(),topo:'',sig,errDisabled,channels,memberUp,bgpInfo:new Map(),pvidMismatch:[],poe:poeCache.get(b)??[],phys:physCache.get(b)??[],ribOverflow:new Map(),stpOverflow:stpOverflowOut};
  for(const l of links){if(l.stack||!l.up)continue;const [x,y]=[l.a,l.b];if(x.dev.kind!=='switch'||y.dev.kind!=='switch'||!isL2Port(x.dev,x.port)||!isL2Port(y.dev,y.port))continue;const px=portProfile(x.dev,x.port),py=portProfile(y.dev,y.port);if(px.mode==='trunk'&&py.mode==='trunk'&&nativeOf(x.dev,x.port)!==nativeOf(y.dev,y.port))c.pvidMismatch.push({dev:x.dev.id,port:x.port,native:nativeOf(x.dev,x.port),peer:y.dev.id,peerPort:y.port,peerNative:nativeOf(y.dev,y.port)});}
+ // PVST+ detects the mismatch from the SSTP BPDU's PVID TLV and blocks the port in both VLANs (%SPANTREE-2-RECV_PVID_ERR) instead of leaking frames
+ for(const m of c.pvidMismatch){for(const [dv,pt] of [[m.dev,m.port],[m.peer,m.peerPort]] as const){const d=at(b,dv);if(!d||(d.net?.stp as {mode?:string}|undefined)?.mode==='mst')continue;
+   for(const v of [m.native,m.peerNative]){if(stpOff(d,v))continue;{const row=c.stpRes.ports.find(r=>r.device===dv&&r.port===pt&&r.vlan===v);if(row){row.state='blocking';row.role='alternate';}}c.stp.set(`${dv}|${pt}|${v}`,{role:'alternate',state:'blocking',cost:0,reason:`PVID inconsistent: native VLAN ${m.native} on one end, ${m.peerNative} on the other (%SPANTREE-2-BLOCK_PVID_LOCAL) — port blocked in VLAN ${v}`});}}}
  c.topo=links.map(l=>l.id+(l.up?'1':'0')).join()+'|'+JSON.stringify(b.devices.filter(d=>d.kind==='switch').map(d=>[d.id,d.vlan,d.portProfiles,d.net?.ifaces,d.net?.stp]))+'|'+s.res.ports.filter(p=>p.state!=='forwarding').map(p=>p.device+p.port+p.vlan).join();
  buildRouting(c);c.vteps=buildVteps(c);
  if(memo.size>24)memo.delete(memo.keys().next().value!); /* room for the per-site views the build planner inspects */

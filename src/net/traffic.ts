@@ -70,7 +70,10 @@ function trace(c:Ctx,f:Flow,resOf:(l:Link,fromDev:string)=>Res,memo:Map<string,n
   if(inIf&&!isHostDev(cur)){const a=aclCheck(inIf,'in',{src:srcIp,dst,proto:f.proto,dport:f.dport});if(!a.permit)return {...fail(a.reason!,path,res,routed),dstName};}
   if(inIf){if(!isRouterDev(cur))return {...fail(`${cur.name} does not route (packet not addressed to it)`,path,res,routed),dstName};routed++;}
   let eg:L3If|undefined,nh:string;
-  if(isHostDev(cur)){eg=mine[0];if(!eg?.ip)return {...fail(`${cur.name} has no IP address`,path,res,routed),dstName};if(!eg.up)return {...fail(`${cur.name} ${eg.name} link down`,path,res,routed),dstName};
+  if(isHostDev(cur)){eg=mine[0];
+   // Linux balance-alb / balance-tlb: each flow leaves on one slave chosen by hash/load (no switch configuration needed)
+   {const bd=cur.net?.hostExtra?.bond;if(eg&&bd&&(bd.mode as string)!=='802.3ad'&&(bd.mode==='balance-rr'||['balance-alb','balance-tlb'].includes(bd.mode as string))){const up=bd.members.filter(p=>c.peer.get(cur.id+'|'+p)?.link.up);if(up.length>1){/* tlb/alb place each new flow on the least-loaded slave: round-robin across this host's flows */const mm=memo as unknown as Map<string,number>;const n=mm.get('alb:'+cur.id)??0;mm.set('alb:'+cur.id,n+1);const p=up[n%up.length];eg={...eg,port:p,key:eg.key+'@'+p};}}}
+   if(!eg?.ip)return {...fail(`${cur.name} has no IP address`,path,res,routed),dstName};if(!eg.up)return {...fail(`${cur.name} ${eg.name} link down`,path,res,routed),dstName};
    const gw=hostAddressOf(cur).gateway;if(sameNet(dst,eg.ip,eg.mask!))nh=dst;else if(isIp(gw))nh=gw;else return {...fail(`${cur.name} has no default gateway`,path,res,routed),dstName};}
   else{const r=lookupRoute(c,cur,dst,tuple);
    // site-to-site VPN: the flow rides an outer UDP flow across the underlay to the tunnel peer
@@ -81,7 +84,7 @@ function trace(c:Ctx,f:Flow,resOf:(l:Link,fromDev:string)=>Res,memo:Map<string,n
     for(let i=path.length-1;i>0;i--)if(path[i].device===path[i-1].device){path[i-1]={...path[i-1],...path[i],inPort:path[i].inPort??path[i-1].inPort,outPort:path[i].outPort??path[i-1].outPort};path.splice(i,1);}
     cur=tv.peer;inIf=(c.ifs.get(cur.id)??[]).find(i=>i.kind==='tun'&&i.name===tv.peerIf)??{key:`${cur.id}|vpn`,dev:cur,name:tv.label,kind:'tun',mac:'',up:true,admin:true,speed:1000,method:'manual'};continue;}}
    if(!r)return {...fail(`no route to ${dst} on ${cur.name}`,path,res,routed),dstName};eg=mine.find(i=>i.name===r.iface);
-   if(!eg||!eg.up||eg.kind==='loop')return {...fail(`egress ${r.iface} on ${cur.name} is down`,path,res,routed),dstName};nh=r.nextHop??dst;}
+   if(!eg||!eg.up||eg.kind==='loop')return {...fail(`egress ${r.iface} on ${cur.name} is down`,path,res,routed),dstName};nh=r.via??r.nextHop??dst;}
   if(!isHostDev(cur)){const a=aclCheck(eg,'out',{src:srcIp,dst,proto:f.proto,dport:f.dport});if(!a.permit)return {...fail(a.reason!,path,res,routed),dstName};}
   const tgt=ownerNear(c,nh,eg);if(!tgt||!tgt.up)return {...fail(`next hop ${nh} from ${cur.name} is unreachable (no ARP reply)`,path,res,routed),dstName};
   const l2=l2Path(c,eg,tgt,memo as never);

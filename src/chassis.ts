@@ -1,4 +1,5 @@
 import {PHYSICAL} from './specs/physical.ts';
+import {frontPortNumber} from './panels.ts';
 import {activityHz,disabledPort,ledFamily,linkColour} from './ledBehavior.ts';
 import * as T from 'three';
 import {applianceModels,deviceModelLabel,internalAssemblies,realPortName,references,type InternalPartInfo,type Reference} from './references.ts';
@@ -600,7 +601,7 @@ function decal(parent:T.Object3D,key:string,f:PortFrame,pxW:number,draw:Draw){
 }
 /** Status-LED legends by product family, top to bottom (tiny engraved labels beside each LED). */
 export {ledLegend};
-const portNumber=(label:string)=>{const l=label.split(' · ')[0];return l.match(/(\d+)(?!.*\d)/)?.[1]??l;};
+const portNumber=(label:string)=>{const n=frontPortNumber(label);return Number.isFinite(n)?String(n):label.split(' · ')[0];};
 /** Jacks in a two-row field: true when another jack sits directly above this one (label and LED go below). */
 function belowOf(jacks:readonly {x:number;y:number;w?:number}[],j:{x:number;y:number;w?:number},yDown=true){const tol=yDown?.5:1e-3;return jacks.some(o=>o!==j&&Math.abs(o.x-j.x)<Math.max(yDown?1:.01,(j.w??0)*.3)&&(yDown?o.y<j.y-tol:o.y>j.y+tol));}
 
