@@ -46,6 +46,8 @@ export const CABLE_TYPES={
  'console-rollover':{media:'console',label:'RJ-45 rollover console cable (RS-232)',material:'copper',connector:'RJ-45 console to DB9 / USB-serial',category:'Service'},
  'console-usbc':{media:'console',label:'USB-C console cable',material:'copper',connector:'USB-C to USB-A/USB-C',category:'Service'},
  'pwr-c13-c14':{media:'power',label:'Power cord IEC C13 → C14 (10 A)',material:'copper',connector:'C13 to C14',category:'Power'},
+ 'pwr-c15-c14':{media:'power',label:'Power cord IEC C15 → C14 (15 A, 120 °C hot-condition)',material:'copper',connector:'C15 to C14',category:'Power'},
+ 'pwr-c15-c20':{media:'power',label:'Power cord IEC C15 → C20 (15 A, 120 °C hot-condition)',material:'copper',connector:'C15 to C20',category:'Power'},
  'pwr-c19-c20':{media:'power',label:'Power cord IEC C19 → C20 (16 A)',material:'copper',connector:'C19 to C20',category:'Power'},
  'pwr-nema515-c13':{media:'power',label:'Power cord NEMA 5-15P → C13 (wall outlet)',material:'copper',connector:'NEMA 5-15P to C13',category:'Power'},
  'pwr-l630-c19':{media:'power',label:'Power cord NEMA L6-30P → C19 (208 V 30 A)',material:'copper',connector:'NEMA L6-30P to C19',category:'Power'},
@@ -106,6 +108,8 @@ export const CABLE_STYLE:Record<CableType,{color:string;connector:string;label:s
  'pwr-nema515-c13':{color:'#374151',connector:'NEMA 5-15P',label:CABLE_TYPES['pwr-nema515-c13'].label,short:'NEMA 5-15'},
  'pwr-l630-c19':{color:'#4b5563',connector:'L6-30P',label:CABLE_TYPES['pwr-l630-c19'].label,short:'L6-30/C19'},
  'qsfpp-dac':{color:'#4b5563',connector:'QSFP+',label:CABLE_TYPES['qsfpp-dac'].label,short:'40G DAC'},
+ 'pwr-c15-c14':{color:'#1f2937',connector:'C15',label:CABLE_TYPES['pwr-c15-c14'].label,short:'C15/C14'},
+ 'pwr-c15-c20':{color:'#111827',connector:'C15',label:CABLE_TYPES['pwr-c15-c20'].label,short:'C15/C20'},
 };
 /** Breakout cable legs: one high-speed cage on the head end fans out to N lower-speed cages. */
 /** headOptic / legOptic: the module each end needs (harnesses use real optics; DACs default to DAC plugs). */

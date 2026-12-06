@@ -12,7 +12,7 @@ import {panelSpec} from './panels.ts';
 import {powerProfile} from './power.ts';
 import {psuSpec} from './psuSpec.ts';
 
-export type ServiceConn='RJ45-console'|'USB-console'|'USB'|'C14'|'C20'|'adapter'|'C13'|'C19'|'5-15R'|'L6-30R';
+export type ServiceConn='RJ45-console'|'USB-console'|'USB'|'C14'|'C16'|'C20'|'adapter'|'C13'|'C19'|'5-15R'|'L6-30R';
 export type ServicePort={port:string;kind:'console'|'serial'|'usb'|'inlet'|'outlet';conn:ServiceConn;label:string;
  /** PSU bay an inlet feeds. */psu?:number;
  /** Panel position (panel units) and face, for 2D/3D cable anchors. */x:number;y:number;face:'front'|'rear'};
@@ -47,9 +47,9 @@ export function servicePorts(d:Device):ServicePort[]{
  // PSU inlets: one per PSU bay (rear PSU drawing), or a single inlet for adapter / fixed-PSU gear.
  const p=powerProfile(d);
  if(p.feed!=='busbar'&&p.feed!=='poe'&&p.feed!=='none'&&d.kind!=='patch'&&!isPdu(d)){
-  const rear=faces[1].s,psuEx=rear.extras.filter(e=>e.kind==='psu'),inlet:ServiceConn=p.feed==='adapter'?'adapter':/C20|C19/i.test(psuSpec(d)?.connector??'')?'C20':'C14';
+  const rear=faces[1].s,psuEx=rear.extras.filter(e=>e.kind==='psu'),inlet:ServiceConn=p.feed==='adapter'?'adapter':/C20|C19/i.test(psuSpec(d)?.connector??'')?'C20':/C16/i.test(psuSpec(d)?.connector??'')&&!/C14\/C16/i.test(psuSpec(d)?.connector??'')?'C16':'C14';
   const n=p.feed==='adapter'?1:Math.max(1,p.psuCount);
-  for(let i=1;i<=n;i++){const e=psuEx[i-1];out.push({port:`Pwr${i}`,kind:'inlet',conn:inlet,psu:i,label:`${p.feed==='adapter'?'Power adapter input':`PSU ${i} inlet`} (${inlet==='adapter'?'external adapter, NEMA 5-15 cord':`IEC ${inlet}`})`,x:e?e.x+e.w*.85:120,y:e?e.y+e.h*.5:0,face:'rear'});}
+  for(let i=1;i<=n;i++){const e=psuEx[i-1];out.push({port:`Pwr${i}`,kind:'inlet',conn:inlet,psu:i,label:`${p.feed==='adapter'?'Power adapter input':`PSU ${i} inlet`} (${inlet==='adapter'?'external adapter, NEMA 5-15 cord':inlet==='C16'?'IEC C16 — needs a C15 cord':`IEC ${inlet}`})`,x:e?e.x+e.w*.85:120,y:e?e.y+e.h*.5:0,face:'rear'});}
  }
  // PDU outlets.
  const pm=d.modelKey?PDU_MODELS[d.modelKey]:undefined;
@@ -66,7 +66,9 @@ const busy=(b:Board,e:Endpoint)=>serviceCables(b).some(c=>(c.a.device===e.device
 const MATES:Partial<Record<CableType,[ServiceConn[],ServiceConn[]]>>={
  'console-rollover':[['RJ45-console'],['RJ45-console','USB']],
  'console-usbc':[['USB-console'],['USB']],
- 'pwr-c13-c14':[['C14'],['C13']],
+ 'pwr-c13-c14':[['C14'],['C13']],              // C13 fits C14 only (a C16 inlet's ridge rejects it)
+ 'pwr-c15-c14':[['C14','C16'],['C13']],        // notched C15 fits C16 and C14 inlets
+ 'pwr-c15-c20':[['C14','C16'],['C19']],
  'pwr-c19-c20':[['C20'],['C19']],
  'pwr-nema515-c13':[['C14','adapter'],['5-15R']],
  'pwr-l630-c19':[['C20'],['L6-30R']],

@@ -658,7 +658,7 @@ export function NetworkScene({
  onInspect360,
  onPort,
  selectedPort=null,
- cableColorMode,labels=true,exerciseFocus=null,ghostCable=null,xray=false,onComponent,
+ cableColorMode,labels=true,exerciseFocus=null,ghostCable=null,xray=false,onComponent,swapPose=null,onPartDrag,
 }:{
  board:Board;
  highlight:string[];
@@ -683,7 +683,13 @@ export function NetworkScene({
  xray?:boolean;
  /** Click on an anatomy part (LED, PSU, fan, console, button, module…) — deviceComponents() id. Port clicks still go to onPort. */
  onComponent?:(device:string,componentId:string)=>void;
+ /** Pose one field-replaceable part of one bench device (poses.ts PartPose); null = all seated. */
+ swapPose?:SwapPose|null;
+ /** Fired while dragging a swappable part (PSU, fan, optic, line card) along its insertion axis: deltaM > 0 = pulled out. */
+ onPartDrag?:(deviceId:string,part:SwapPart,slot:string,deltaM:number)=>void;
 }){
+ const swapRef=useRef(swapPose);swapRef.current=swapPose;const dragCb=useRef(onPartDrag);dragCb.current=onPartDrag;const appRef=useRef<Map<string,SceneAppliance>|null>(null);
+ useEffect(()=>{const apps=appRef.current;if(!apps)return;for(const [id,a] of apps){if(swapPose&&swapPose.deviceId===id)applySwapPose(a.mesh,swapPose);else resetSwapPoses(a.mesh);}},[swapPose]);
  const ref=useRef<HTMLDivElement>(null),presetRef=useRef<(p:'iso'|'top'|'front'|'left'|'right'|'rear'|'focus')=>void>(()=>{});
  const guideRef=useRef<Guide|null>(null),gp=useRef({cableColorMode,labels,exerciseFocus,ghostCable,xray,onComponent});gp.current={cableColorMode,labels,exerciseFocus,ghostCable,xray,onComponent};
  const [fallback,setFallback]=useState(false),[spin,setSpin]=useState(false),[panMode,setPanMode]=useState(false);
@@ -839,6 +845,7 @@ export function NetworkScene({
     const stack=new T.Mesh(new T.TubeGeometry(curve,16,isVer?.032:.022,7,false),new T.MeshStandardMaterial({color:isVer?CABLE_COLORS.verified:STACK_CABLE,roughness:.45,emissive:isVer?CABLE_COLORS.verified:0,emissiveIntensity:isVer?.32:0}));
     stack.castShadow=true;stack.raycast=()=>{};wires.add(stack);
    }
+   {appRef.current=appliances;const sp=swapRef.current,m=sp?appliances.get(sp.deviceId)?.mesh:undefined;if(sp&&m){m.updateMatrixWorld(true);applySwapPose(m,sp);}}
    addPhysicalCables(wires,next,appliances,lit,curves,.018,undefined,{mode:gp.current.cableColorMode,onDown:m=>guide.registerPulse(m)});
    ordered=verifiedCurves(lit,curves);
    guide.refresh(next);guide.animateNew(wires,newCableIds(prevB,next));
@@ -849,6 +856,9 @@ export function NetworkScene({
 
   const ray=new T.Raycaster(),plane=new T.Plane(new T.Vector3(0,1,0),0),hitPt=new T.Vector3();
   let drag:{id:string;pid:number;dx:number;dz:number;last?:[number,number]}|null=null,downPt:[number,number]|null=null,portDown:PortRef|null=null;
+  // Part drag (PSU / fan / optic / line card) along its insertion axis, reported in metres through onPartDrag.
+  let partDrag:{device:string;part:SwapPart;slot:string;pid:number;x:number;y:number;sx:number;sy:number;pxPerM:number}|null=null;
+  const toPx=(v:T.Vector3)=>{const p=v.clone().project(cam),r=renderer.domElement.getBoundingClientRect();return new T.Vector2((p.x+1)/2*r.width,(1-p.y)/2*r.height);};
   const unprobe=registerPortProbe('network',appliances,cam,renderer.domElement,()=>nodes);
   const setRay=(e:MouseEvent|PointerEvent)=>{
    const r=renderer.domElement.getBoundingClientRect();
@@ -866,9 +876,12 @@ export function NetworkScene({
   };
   const hitNode=(e:MouseEvent|PointerEvent)=>pick(e).device;
   const onDown=(e:PointerEvent)=>{
-   if(drag)return;
+   if(drag||partDrag)return;
    downPt=[e.clientX,e.clientY];portDown=null;
    if(e.button!==0||cb.current.panMode||e.shiftKey)return;
+   if(dragCb.current){setRay(e);for(const h of ray.intersectObjects(nodes,true)){const sp=swapPartAt(h.object);if(!sp)continue;let dev='';for(let c:T.Object3D|null=h.object;c;c=c.parent)if(c.userData?.deviceId){dev=String(c.userData.deviceId);break;}
+    const root=appliances.get(dev)?.mesh;if(!root)break;const {axis}=swapTargets(root,sp.part,sp.slot),k=worldPerMetre(root),a=toPx(h.point),b2=toPx(h.point.clone().addScaledVector(axis,k*.1)),dd=b2.clone().sub(a),len=dd.length();if(len<1)break;
+    partDrag={device:dev,...sp,pid:e.pointerId,x:e.clientX,y:e.clientY,sx:dd.x/len,sy:dd.y/len,pxPerM:len/.1};controls.enabled=false;renderer.domElement.setPointerCapture(e.pointerId);return;}}
    const {device:hid,port}=pick(e);
    // A press on a port is a port click candidate: never start a device drag from it.
    if(port){portDown=port;return;}
@@ -883,6 +896,7 @@ export function NetworkScene({
    }
   };
   const onMovePtr=(e:PointerEvent)=>{
+   if(partDrag){if(partDrag.pid!==e.pointerId)return;const dm=((e.clientX-partDrag.x)*partDrag.sx+(e.clientY-partDrag.y)*partDrag.sy)/partDrag.pxPerM;dragCb.current?.(partDrag.device,partDrag.part,partDrag.slot,Math.round(dm*1000)/1000);return;}
    if(drag){
     if(drag.pid!==e.pointerId)return;
     if(!drag.last&&downPt&&Math.hypot(e.clientX-downPt[0],e.clientY-downPt[1])<=5)return;
@@ -905,6 +919,7 @@ export function NetworkScene({
    }
   };
   const endDrag=(e:PointerEvent)=>{
+   if(partDrag){if(partDrag.pid!==e.pointerId)return;partDrag=null;controls.enabled=true;downPt=null;return;}
    if(drag&&drag.pid!==e.pointerId)return;
    const wasDrag=Boolean(drag);
    if(drag){drag=null;controls.enabled=true;}
