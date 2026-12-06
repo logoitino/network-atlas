@@ -102,3 +102,5 @@
 .w3d-fallback{display:grid;place-items:center;color:#5c6f78}
 @media (prefers-reduced-motion:reduce){.world-view *{animation:none!important;transition:none!important}}
 @media (max-width:720px){.wv-right{margin-left:0}.wv-search input{width:120px}.wv-card,.wv-callout{width:auto;left:0;right:0;top:auto;bottom:0;max-height:45%;border-left:0;border-top:1px solid #e0e4e2}.wv-minimap{display:none}}
+
+.wv-label-code{font:700 11px Inter,system-ui,sans-serif;fill:#14232b;paint-order:stroke;stroke:#fff;stroke-width:3.5px;cursor:pointer}

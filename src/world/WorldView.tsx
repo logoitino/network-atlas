@@ -6,6 +6,7 @@ import {Component,lazy,Suspense,useCallback,useEffect,useMemo,useRef,useState,ty
 import {SITE_KINDS,deviceUnits,type Board,type Device,type Site,type SiteKind,type SiteZone} from '../board.ts';
 import {deviceRole,roleStyle,ROLE_STYLE} from '../roles.ts';
 import {hostAddressOf} from '../net/engine.ts';
+import {MIN_K,MAX_K,PANEL,fitView,sitesBounds} from './viewMath.ts';
 import {SITE_STYLE,ZONE_STYLE,addSite,connectSiteToIsp,freeSpot,siteCode,assignToSite,autoAssignSites,cityPlan,deleteSite,devicesIn,interSiteCables,layoutWorld,siteSummary,updateSite,zoneGroup,zonesOnFloor} from './sites.ts';
 
 export type Health='ok'|'warn'|'bad';
@@ -25,7 +26,6 @@ class Guard3D extends Component<{children:ReactNode;onFail:()=>void},{failed:boo
  render(){return this.state.failed?<div className="wv-loading">The 3D city could not start here; showing the 2D map.</div>:this.props.children;}
 }
 const HEALTH_COLOR:Record<Health,string>={ok:'#17a35f',warn:'#d97706',bad:'#dc2626'};
-const MIN_K=0.02,MAX_K=8;
 const reduced=()=>typeof matchMedia==='function'&&matchMedia('(prefers-reduced-motion: reduce)').matches;
 const clamp=(v:number,a:number,b:number)=>Math.min(b,Math.max(a,v));
 
@@ -77,27 +77,30 @@ export default function WorldView(p:WorldViewProps){
 
  useEffect(()=>{const el=stage.current;if(!el)return;const ro=new ResizeObserver(()=>{const r=el.getBoundingClientRect();if(r.width>0&&r.height>0)setSize({w:Math.max(320,r.width),h:Math.max(200,r.height),measured:true});});ro.observe(el);return ()=>ro.disconnect();},[mode3d]);
  const plan=useMemo(()=>cityPlan(board),[board]);
- const PANEL=336,PAD=48;
- const fitRect=useCallback((r:Rect,_margin=1.12,inset=0):View=>{void _margin;const aw=Math.max(120,size.w-inset-2*PAD),ah=Math.max(120,size.h-2*PAD-30),k=clamp(Math.min(aw/Math.max(1,r.w),ah/Math.max(1,r.h)),MIN_K,MAX_K);return {cx:r.x+r.w/2+inset/2/k,cy:r.y+r.h/2+12/k,k};},[size]);
- const allRect=useMemo<Rect>(()=>{if(!sites.length)return plan.bounds.w>0?plan.bounds:{x:-500,y:-300,w:1000,h:600};const x=Math.min(...sites.map(s=>s.x))-30,y=Math.min(...sites.map(s=>s.y))-60,r=Math.max(...sites.map(s=>s.x+s.w))+30,bt=Math.max(...sites.map(s=>s.y+s.h))+30;return {x,y,w:r-x,h:bt-y};},[sites,plan]);
- const animateTo=useCallback((t:View)=>{cancelAnimationFrame(anim.current);const s=viewRef.current;
+ const fitRect=useCallback((r:Rect,_margin=1,inset=0):View=>{void _margin;return fitView(r,size,inset);},[size]);
+ const allRect=useMemo<Rect>(()=>sitesBounds(sites)??(plan.bounds.w>0?plan.bounds:{x:-500,y:-300,w:1000,h:600}),[sites,plan]);
+ const animateTo=useCallback((t:View)=>{touched.current=true;cancelAnimationFrame(anim.current);const s=viewRef.current;
   if(reduced()){setView(t);return;}
   const t0=performance.now(),dur=520,lk0=Math.log(s.k),lk1=Math.log(t.k);
   const step=(now:number)=>{const u=Math.min(1,(now-t0)/dur),e=u<.5?4*u*u*u:1-Math.pow(-2*u+2,3)/2;
    setView({cx:s.cx+(t.cx-s.cx)*e,cy:s.cy+(t.cy-s.cy)*e,k:Math.exp(lk0+(lk1-lk0)*e)});if(u<1)anim.current=requestAnimationFrame(step);};
   anim.current=requestAnimationFrame(step);},[]);
  const fitted=useRef(false);
- useEffect(()=>{if(!fitted.current&&size.measured){fitted.current=true;setView(fitRect(allRect));}},[size,allRect,fitRect]);
+ const touched=useRef(false);
+ useEffect(()=>{if(size.measured&&(!fitted.current||!touched.current)){fitted.current=true;cancelAnimationFrame(anim.current);setView(fitRect(allRect));}},[size,allRect,fitRect]);
  const prevCount=useRef(sites.length);useEffect(()=>{if(sites.length>prevCount.current&&!selSite&&fitted.current)animateTo(fitRect(allRect));prevCount.current=sites.length;},[sites.length]);// eslint-disable-line react-hooks/exhaustive-deps
  useEffect(()=>()=>cancelAnimationFrame(anim.current),[]);
 
  const toScreen=(x:number,y:number)=>({x:(x-view.cx)*view.k+size.w/2,y:(y-view.cy)*view.k+size.h/2});
  const toWorld=useCallback((sx:number,sy:number)=>{const v=viewRef.current;return {x:(sx-size.w/2)/v.k+v.cx,y:(sy-size.h/2)/v.k+v.cy};},[size]);
  const local=(e:{clientX:number;clientY:number})=>{const r=svg.current!.getBoundingClientRect();return {x:e.clientX-r.left,y:e.clientY-r.top};};
- const zoomAt=useCallback((f:number,sx=size.w/2,sy=size.h/2)=>{cancelAnimationFrame(anim.current);setView(v=>{const k=clamp(v.k*f,MIN_K,MAX_K),wx=(sx-size.w/2)/v.k+v.cx,wy=(sy-size.h/2)/v.k+v.cy;return {k,cx:wx-(sx-size.w/2)/k,cy:wy-(sy-size.h/2)/k};});},[size]);
+ const zoomAt=useCallback((f:number,sx=size.w/2,sy=size.h/2)=>{touched.current=true;cancelAnimationFrame(anim.current);setView(v=>{const k=clamp(v.k*f,MIN_K,MAX_K),wx=(sx-size.w/2)/v.k+v.cx,wy=(sy-size.h/2)/v.k+v.cy;return {k,cx:wx-(sx-size.w/2)/k,cy:wy-(sy-size.h/2)/k};});},[size]);
  useEffect(()=>{const el=svg.current;if(!el)return;const h=(e:WheelEvent)=>{e.preventDefault();const r=el.getBoundingClientRect();zoomAt(Math.exp(-e.deltaY*(e.ctrlKey?0.01:0.0015)),e.clientX-r.left,e.clientY-r.top);};el.addEventListener('wheel',h,{passive:false});return ()=>el.removeEventListener('wheel',h);},[zoomAt,mode3d]);
 
  const siteById=(id?:string)=>sites.find(s=>s.id===id);
+ /** Select a site and keep it clear of the docked side panel. */
+ const selectSite=(s:Site)=>{setSelSite(s.id);if(size.w<=900)return;const r=(s.x+s.w-view.cx)*view.k+size.w/2,l=(s.x-view.cx)*view.k+size.w/2,lim=size.w-PANEL-24;
+  if(r>lim){const shift=Math.min(r-lim,Math.max(0,l-24));if(shift>4)animateTo({...view,cx:view.cx+shift/view.k});}};
  const screenW=(s:Site)=>s.w*view.k;
  const interior=(s:Site)=>focus===s.id||screenW(s)>520;
  const level:'City'|'Site'|'Device'=selDev&&view.k>1.6?'Device':sites.some(s=>interior(s)&&s.x+s.w>view.cx-size.w/2/view.k&&s.x<view.cx+size.w/2/view.k)?'Site':'City';
@@ -119,7 +122,7 @@ export default function WorldView(p:WorldViewProps){
   if(used)e.preventDefault();};
 
  // pointer interaction
- const onBgDown=(e:RPointerEvent)=>{if(e.button!==0)return;(e.currentTarget as Element).setPointerCapture?.(e.pointerId);setDrag({kind:'pan',sx:e.clientX,sy:e.clientY,v:view});};
+ const onBgDown=(e:RPointerEvent)=>{if(e.button!==0)return;touched.current=true;(e.currentTarget as Element).setPointerCapture?.(e.pointerId);setDrag({kind:'pan',sx:e.clientX,sy:e.clientY,v:view});};
  const onMove=(e:RPointerEvent)=>{if(!drag)return;const dx=e.clientX-drag.sx,dy=e.clientY-drag.sy;
   if(drag.kind==='pan'){cancelAnimationFrame(anim.current);setView({...drag.v,cx:drag.v.cx-dx/drag.v.k,cy:drag.v.cy-dy/drag.v.k});}
   else if(drag.kind==='site'){const o=drag.orig,wx=dx/view.k,wy=dy/view.k,r={...o};
@@ -163,21 +166,26 @@ export default function WorldView(p:WorldViewProps){
   const tryAt=(w:number,lanes:number[])=>{for(const dy of lanes)for(const dx of [0,-(w+16)/2+sw/2,-(w+16)+sw]){const c={x:tl.x+dx,y:Math.max(tl.y-8-dy,24)};if(!hit({x:c.x,y:c.y-18,w:w+16,h:22}))return c;}};
   let lw=fullW,short=false,pos=tryAt(fullW,isSel?[0]:[0,26]);
   if(isSel&&!pos)pos={x:tl.x,y:Math.max(tl.y-8,24)};
-  if(!pos){short=true;lw=shortW;pos=tryAt(shortW,[0,22,44,66])??{x:tl.x,y:Math.max(tl.y-8,24)};}
+  if(!pos){short=true;lw=shortW;pos=tryAt(shortW,[0,22,44]);}
+  if(!pos){// dense block: the short code sits on the building itself (still constant size, never hidden)
+   const c=toScreen(s.x+s.w/2,s.y+s.h/2);
+   labels.push(<g key={'l'+s.id} className="wv-site-label on-site" transform={`translate(${c.x},${c.y})`} onPointerDown={e=>{e.stopPropagation();selectSite(s0);}} onDoubleClick={e=>{e.stopPropagation();enter(s0);}}><title>{`${s.name} · ${st.label} · ${counts.get(s.id)??0} devices`}</title><text textAnchor="middle" y={4} className="wv-label-code">{code}</text><circle cx={code.length*3.6+7} cy={-4} r={3.5} fill={hl?HEALTH_COLOR[hl]:'#b6c2c8'} stroke="#fff"/></g>);
+  }
+  if(pos){
   const ly=pos.y,lx=pos.x,lifted=ly<tl.y-12||lx!==tl.x;taken.push({x:lx,y:ly-18,w:lw+16,h:22});
   {const mode='full' as const;
   const W=lw;const wanless=s.kind!=='isp'&&!wan.some(l=>l.a===s.id||l.b===s.id);
   if(lifted)labels.push(<line key={'k'+s.id} x1={lx+14} y1={ly+3} x2={tl.x+Math.min(14,sw/2)} y2={tl.y-2} stroke={color} strokeWidth={1.2} strokeDasharray="3 2" pointerEvents="none"/>);
-  labels.push(<g key={'l'+s.id} className={`wv-site-label${wanless?' wanless':''}`} transform={`translate(${lx},${ly})`} onPointerDown={e=>{e.stopPropagation();setSelSite(s.id);if(e.button===0)setDrag({kind:'site',id:s.id,sx:e.clientX,sy:e.clientY,orig:{x:s0.x,y:s0.y,w:s0.w,h:s0.h},edge:'move'});}} onDoubleClick={e=>{e.stopPropagation();enter(s0);}}>
+  labels.push(<g key={'l'+s.id} className={`wv-site-label${wanless?' wanless':''}`} transform={`translate(${lx},${ly})`} onPointerDown={e=>{e.stopPropagation();selectSite(s0);if(e.button===0)setDrag({kind:'site',id:s.id,sx:e.clientX,sy:e.clientY,orig:{x:s0.x,y:s0.y,w:s0.w,h:s0.h},edge:'move'});}} onDoubleClick={e=>{e.stopPropagation();enter(s0);}}>
    <title>{`${s.name} · ${st.label} · ${counts.get(s.id)??0} devices${wanless?' · no WAN uplink':''}`}</title>
    <rect x={0} y={-17} rx={9} width={W} height={20} fill="#fff" stroke={color} strokeWidth={isSel?2:1}/>
    <path d={st.icon} transform="translate(5,-15) scale(0.66)" fill="none" stroke={color} strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round"/>
    {mode==='full'&&<><text x={24} y={-3} className="wv-label-name">{short?code:s.name.length>24?s.name.slice(0,23)+'…':s.name}</text>
    <text x={lw-8} y={-3} textAnchor="end" className="wv-label-count">{counts.get(s.id)??0}</text></>}
    <circle cx={W+8} cy={-7} r={5} fill={hl?HEALTH_COLOR[hl]:'#b6c2c8'} stroke="#fff" strokeWidth={1.5}><title>{(hl?`Health: ${hl==='ok'?'healthy':hl==='warn'?'warnings':'problems'}`:'Health unknown')+(p.healthDetail?.(s.id)?.length?'\n• '+p.healthDetail(s.id).slice(0,3).join('\n• '):'')}</title></circle>
-  </g>);}
+  </g>);}}
   if(inside)labels.push(...interiorLabels(board,s,fl,view.k,selDev,toScreen));
-  return <g key={s.id} className={`wv-site${isSel?' sel':''}`} onPointerDown={e=>{if(e.button!==0)return;e.stopPropagation();setSelSite(s.id);setDrag({kind:'pan',sx:e.clientX,sy:e.clientY,v:view});}} onDoubleClick={e=>{e.stopPropagation();enter(s0);}}>
+  return <g key={s.id} className={`wv-site${isSel?' sel':''}`} onPointerDown={e=>{if(e.button!==0)return;e.stopPropagation();selectSite(s0);setDrag({kind:'pan',sx:e.clientX,sy:e.clientY,v:view});}} onDoubleClick={e=>{e.stopPropagation();enter(s0);}}>
    {inside?<SiteInterior board={board} site={s} floor={fl} px={px} sel={selDev} hoverZone={hoverZone} drag={preview&&'dev' in preview?preview:undefined}
      onDevDown={(id,e)=>{e.stopPropagation();if(e.button!==0)return;setSelDev(id);setSelSite(s.id);const w=toWorld(local(e).x,local(e).y);setDrag({kind:'device',id,sx:e.clientX,sy:e.clientY,x:w.x,y:w.y,moved:false});}}
 />
@@ -359,7 +367,7 @@ function interiorLabels(board:Board,s:Site,floor:number,k:number,sel:string|unde
  for(const z of zones){const sw=z.w*k,sh=z.h*k;if(sw<46||sh<22)continue;const c=toScreen(s.x+z.x+4*px,s.y+z.y+4*px);
   labels.push(<text key={`z${s.id}${z.id}`} x={c.x} y={c.y+11} className={`wv-room-label${ZONE_STYLE[z.kind].network?' net':''}`}>{fit(zoneGroup(z)?z.name.split(' · ')[1]:z.name,sw/6.4)}</text>);}
  for(const [g,r] of groups){const c=toScreen(s.x+r.x,s.y+r.y);if(r.w*k>80)labels.push(<text key={`g${s.id}${g}`} x={c.x} y={c.y-4} className="wv-group-label">{g}</text>);}
- const showAll=k>(ds.length>60?1.8:0.9);if(k>0.6)for(const d of ds){if(d.rack&&pl.rack.has(d.rack)&&d.id!==sel)continue;const q=pl.dev.get(d.id)!,c=toScreen(q.x,q.y);if(d.id===sel||showAll)labels.push(<text key={`d${d.id}`} x={c.x} y={c.y+icon*k/2+12} textAnchor="middle" className="wv-dev-label">{fit(d.name,18)}</text>);}
+ const loose=ds.filter(d=>!(d.rack&&pl.rack.has(d.rack))).length,showAll=k>(loose>60?1.8:0.85);if(k>0.6)for(const d of ds){if(d.rack&&pl.rack.has(d.rack)&&d.id!==sel)continue;const q=pl.dev.get(d.id)!,c=toScreen(q.x,q.y);if(d.id===sel||showAll)labels.push(<text key={`d${d.id}`} x={c.x} y={c.y+icon*k/2+12} textAnchor="middle" className="wv-dev-label">{fit(d.name,18)}</text>);}
  return labels;
 }
 const fit=(t:string,n:number)=>t.length>n?t.slice(0,Math.max(1,Math.floor(n)-1))+'…':t;

@@ -1,6 +1,7 @@
 /* Network Doctor: deterministic diagnosis of a board with plain-English findings and pure one-click fixes.
    Reads the same topology model as the engine (buildCtx) so findings agree with ping/traffic results. */
 import type {Board,Device,Endpoint,CableType} from '../board.ts';
+import {domainOf,ownerNear} from './topology.ts';
 import {at,ports,cableTypesForPair} from '../board.ts';
 import {deviceOnline,linkDetail} from '../hardware.ts';
 import {portProfile} from '../switching.ts';
@@ -36,27 +37,29 @@ function diagnoseRaw(board:Board,opts:{rt?:NetRuntime}={}):Diagnosis{
  const c=buildCtx(board),F=new Map<string,Finding>(),add=(f:Finding)=>{if(!F.has(f.id))F.set(f.id,f);};
  const dv=(id:string)=>at(board,id)!,nm=(id:string)=>at(board,id)?.name??id,IF=(d:Device,p:string)=>ifName(d,p);
  const allIfs=[...c.ifs.values()].flat();
- const owner=(ip:string)=>allIfs.find(i=>i.ip===ip);
+ const owner=(ip:string,near?:L3If|Device)=>ownerNear(c,ip,near);
  const hosts=board.devices.filter(isHostDev);
  physical(board,c,add,IF);
  // ---------- duplicate IPs
- const byIp=new Map<string,L3If[]>();for(const i of allIfs)if(i.ip)byIp.set(i.ip,[...(byIp.get(i.ip)??[]),i]);
- for(const [ip,list] of byIp){const devs=[...new Set(list.map(i=>i.dev.id))];if(list.length<2)continue;
+ // scoped per address domain: private space reused behind different NAT edges (other sites) is not a conflict
+ const byIp=new Map<string,L3If[]>();for(const i of allIfs)if(i.ip&&!i.vip){const k=domainOf(c,i)+'#'+i.ip;byIp.set(k,[...(byIp.get(k)??[]),i]);}
+ const byIpDomains=(ip:string)=>[...byIp].filter(([k,l])=>l.length>1&&k.endsWith('#'+ip)).length;
+ for(const [key,list] of byIp){const ip=key.slice(key.lastIndexOf('#')+1);const devs=[...new Set(list.map(i=>i.dev.id))];if(list.length<2)continue;
   const victim=list.slice(1).find(i=>i.kind==='nic'&&i.dev.net?.host?.mode==='static');
-  let fix:Finding['fix'];if(victim&&victim.mask){const used=new Set(allIfs.map(i=>i.ip));let free:string|undefined;const base=ip2n(netOf(ip,victim.mask)),bc=ip2n(broadcastOf(ip,victim.mask));for(let n=base+2;n<bc&&!free;n++)if(!used.has(n2ip(n)))free=n2ip(n);
+  let fix:Finding['fix'];if(victim&&victim.mask){const vd=domainOf(c,victim),used=new Set(allIfs.filter(i=>domainOf(c,i)===vd).map(i=>i.ip));let free:string|undefined;const base=ip2n(netOf(ip,victim.mask)),bc=ip2n(broadcastOf(ip,victim.mask));for(let n=base+2;n<bc&&!free;n++)if(!used.has(n2ip(n)))free=n2ip(n);
    if(free)fix={label:`Give ${victim.dev.name} ${free}`,apply:edit(victim.dev.id,d=>{d.net!.host!.ip=free;}),cli:[{device:victim.dev.id,lines:[`netsh interface ip set address "Ethernet" static ${free} ${victim.mask} ${hostAddressOf(victim.dev).gateway??''}`.trim()]}]};}
-  add({id:`l3:dup-ip:${ip}`,severity:'error',area:'l3',title:`Duplicate IP address ${ip}`,detail:`${list.map(i=>`${i.dev.name} ${i.name}`).join(' and ')} all use ${ip}. ARP replies will race and traffic goes to whichever device answered last.`,devices:devs,learn:'Every interface in a subnet needs a unique IP address; duplicates cause intermittent, hard-to-trace loss.',fix});}
+  add({id:`l3:dup-ip:${ip}${byIpDomains(ip)>1?':'+list[0].dev.id:''}`,severity:'error',area:'l3',title:`Duplicate IP address ${ip}`,detail:`${list.map(i=>`${i.dev.name} ${i.name}`).join(' and ')} all use ${ip}. ARP replies will race and traffic goes to whichever device answered last.`,devices:devs,learn:'Every interface in a subnet needs a unique IP address; duplicates cause intermittent, hard-to-trace loss.',fix});}
  // ---------- host addressing / gateway
  const gwIfs=allIfs.filter(i=>!isHostDev(i.dev)&&i.ip&&i.up&&i.kind!=='loop'&&i.mask);
  const gwByNet=new Map<string,L3If[]>(),gwMasks=[...new Set(gwIfs.map(i=>i.mask!))];for(const i of gwIfs){const k=netOf(i.ip!,i.mask!)+'/'+i.mask;const l=gwByNet.get(k)??[];l.push(i);gwByNet.set(k,l);}
- const gwCandidates=(ip:string,mask:string)=>{void mask;return gwMasks.flatMap(m=>gwByNet.get(netOf(ip,m)+'/'+m)??[]);};
+ const gwCandidates=(ip:string,mask:string,near?:L3If)=>{void mask;const all=gwMasks.flatMap(m=>gwByNet.get(netOf(ip,m)+'/'+m)??[]);if(!near||all.length<2)return all;const dom=domainOf(c,near);const mine=all.filter(i=>domainOf(c,i)===dom);return mine.length?mine:all.filter(i=>i.dev.site===near.dev.site).length?all.filter(i=>i.dev.site===near.dev.site):all;};
  const subnets=new Set<string>();
  for(const h of hosts){const a=hostAddressOf(h),nic=c.ifs.get(h.id)?.[0];if(!a.ip||!a.mask||!nic)continue;subnets.add(netOf(a.ip,a.mask)+'/'+a.mask);
-  const cands=gwCandidates(a.ip,a.mask),st=h.net?.host?.mode==='static';
+  const cands=gwCandidates(a.ip,a.mask,nic),st=h.net?.host?.mode==='static';
   const setGw=(gw:string,mask?:string)=>st?{label:`Set ${h.name} gateway to ${gw}${mask?` and mask ${mask}`:''}`,apply:edit(h.id,d=>{d.net!.host!.gateway=gw;if(mask)d.net!.host!.mask=mask;}),cli:[{device:h.id,lines:[`ip ${a.ip}/${maskLen(mask??a.mask!)} ${gw}`]}]}:undefined;
   if(!a.gateway){if(cands.length||hosts.some(o=>{const x=hostAddressOf(o);return x.ip&&x.mask&&!sameNet(x.ip,a.ip!,a.mask!);}))add({id:`l3:no-gw:${h.id}`,severity:cands.length?'warning':'tip',area:'l3',title:`${h.name} has no default gateway`,detail:`${h.name} (${a.ip}) can only reach its own subnet. Anything off-subnet fails with "General failure".`,devices:[h.id],learn:'A host sends off-subnet traffic to its default gateway — the router or SVI address in its own subnet.',fix:cands[0]?setGw(cands[0].ip!):undefined});continue;}
   if(!sameNet(a.gateway,a.ip,a.mask)){add({id:`l3:gw-off-subnet:${h.id}`,severity:'error',area:'l3',title:`${h.name}'s gateway ${a.gateway} is outside its subnet`,detail:`${a.ip}/${maskLen(a.mask)} cannot ARP for ${a.gateway}; every off-subnet packet fails.`,devices:[h.id],learn:'The default gateway must be in the same subnet as the host so the host can ARP for it.',fix:cands[0]?setGw(cands[0].ip!):undefined});continue;}
-  const g=owner(a.gateway);
+  const g=owner(a.gateway,nic);
   if(!g){add({id:`l3:gw-missing:${h.id}`,severity:'error',area:'l3',title:`Nothing owns ${h.name}'s gateway ${a.gateway}`,detail:`No router interface or SVI is configured with ${a.gateway}, so ${h.name} gets "Destination host unreachable" for anything off-subnet.`,devices:[h.id],learn:'Configure the gateway address on a router interface, subinterface or SVI in the host VLAN.',fix:cands[0]&&cands[0].ip!==a.gateway?setGw(cands[0].ip!):undefined});continue;}
   if(g.mask&&g.mask!==a.mask&&sameNet(a.ip,g.ip!,g.mask))add({id:`l3:mask:${h.id}`,severity:'warning',area:'l3',title:`${h.name} mask /${maskLen(a.mask)} differs from its gateway's /${maskLen(g.mask)}`,detail:`${g.dev.name} ${g.name} uses ${g.mask}; mismatched masks make some neighbours look off-subnet.`,devices:[h.id,g.dev.id],learn:'All devices in one subnet must agree on the mask.',fix:st?setGw(a.gateway,g.mask):undefined});
   else if(g.mask&&!sameNet(a.ip,g.ip!,g.mask))add({id:`l3:host-not-in-gw-subnet:${h.id}`,severity:'error',area:'l3',title:`${h.name} (${a.ip}) is not in ${g.dev.name}'s subnet`,detail:`${g.name} is ${g.ip}/${maskLen(g.mask)}; the router will not answer ARP from ${a.ip}.`,devices:[h.id,g.dev.id],learn:'The host address must fall inside the gateway interface subnet.'});
@@ -110,7 +113,7 @@ function diagnoseRaw(board:Board,opts:{rt?:NetRuntime}={}):Diagnosis{
   const sip=server&&(c.ifs.get(server.id)??[]).find(i=>i.ip&&i.up)?.ip;const key=gw?(gw.kind==='svi'?gw.name:gw.kind==='sub'?`${gw.port}.${gw.vlan}`:gw.port!):'';
   add({id:`svc:dhcp-none:${h.id}`,severity:'error',area:'services',title:`${h.name} cannot get a DHCP lease`,detail:gw?`DHCP DISCOVER reaches ${gw.dev.name} ${gw.name}, which has no matching pool and no ip helper-address.`:`No router or L3 switch interface is in ${h.name}'s broadcast domain.`,devices:[h.id,...(gw?[gw.dev.id]:[])],learn:'DHCP DISCOVER is a broadcast; a remote server needs `ip helper-address` on the gateway interface to relay it.',
    fix:gw&&sip?{label:`Add ip helper-address ${sip} on ${gw.dev.name} ${gw.name}`,apply:edit(gw.dev.id,d=>{const n=netOf_(d);n.helpers={...(n.helpers??{}),[key]:[...new Set([...(n.helpers?.[key]??[]),sip])]};}),cli:[{device:gw.dev.id,lines:['configure terminal',`interface ${gw.name}`,` ip helper-address ${sip}`,'end']}]}:undefined});}
- for(const d of board.devices)for(const p of d.net?.dhcpPools??[]){if(!p.gateway||owner(p.gateway))continue;const cand=(c.ifs.get(d.id)??[]).find(i=>i.ip&&i.mask&&isIp(p.network)&&sameNet(i.ip,p.network,p.mask));
+ for(const d of board.devices)for(const p of d.net?.dhcpPools??[]){if(!p.gateway)continue;{const o=owner(p.gateway,d);if(o&&(o.dev.id===d.id||(c.ifs.get(d.id)??[]).some(i=>domainOf(c,i)===domainOf(c,o))))continue;}const cand=(c.ifs.get(d.id)??[]).find(i=>i.ip&&i.mask&&isIp(p.network)&&sameNet(i.ip,p.network,p.mask));
   add({id:`svc:pool-gw:${d.id}:${p.name}`,severity:'warning',area:'services',title:`DHCP pool ${p.name} hands out gateway ${p.gateway}, which no interface owns`,detail:'Clients get an address but cannot leave their subnet.',devices:[d.id],learn:'`default-router` in a pool must be the router/SVI address in that subnet.',
    fix:cand?{label:`Set default-router ${cand.ip}`,apply:edit(d.id,x=>{const q=x.net!.dhcpPools!.find(y=>y.name===p.name)!;q.gateway=cand.ip;}),cli:[{device:d.id,lines:['configure terminal',`ip dhcp pool ${p.name}`,` default-router ${cand.ip}`,'end']}]}:undefined});}
  // ---------- security: ACL / NAT / port-security / BPDU guard

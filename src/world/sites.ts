@@ -429,8 +429,10 @@ function rehomeWan(board:Board,siteId:string,ispIds:string[],siteDevIds:string[]
   if(o.publicLoopback)b=setNet(b,ispId,n=>{n.loopbacks={...n.loopbacks,'0':{ip:`100.64.${k}.1`,mask:'255.255.255.255',description:'Public address of the site'}};});
   const aggs=b.devices.filter(d=>d.site===ispSite&&d.name.startsWith(AGG_NAME)).map(d=>d.id);
   let via:string|undefined,plug:Plug|undefined,why='';
-  for(const t of [pop,...aggs]){const r=plugAny(b,ispId,t);if(r.board){b=r.board;via=t;plug=r.plug;break;}why=r.why;}
+  // sites attach to aggregation switches (48 × RJ-45 + 7 × SFP+ each); the core's 12 fibre ports uplink aggregations
+  for(const t of aggs){const r=plugAny(b,ispId,t);if(r.board){b=r.board;via=t;plug=r.plug;break;}why=r.why;}
   if(!via){const a=addAggregation(b,pop,ispSite);if(a.agg){b=a.board;const r=plugAny(b,ispId,a.agg);if(r.board){b=r.board;via=a.agg;plug=r.plug;}else why=r.why;}else why=a.why;}
+  if(!via){const r=plugAny(b,ispId,pop);if(r.board){b=r.board;via=pop;plug=r.plug;}else why=r.why;}
   if(!via||!plug){warnings.push(`Could not cable ${at(b,ispId)!.name} to the ISP POP (${why}).`);return;}
   const sub=k*4+i,mask=MASK30,a=`100.65.${Math.floor(sub/64)}.${(sub%64)*4+2}`,z=`100.65.${Math.floor(sub/64)}.${(sub%64)*4+1}`,pfx=`100.64.${k}.0`;
   const viaDev=at(b,via)!,routed=viaDev.kind==='switch';

@@ -161,7 +161,8 @@ function buildLinks(b:Board){
   links.push({id:c.id,cables:segs.map(s=>s.id),a:ends[0],b:ends[1],up:!bad&&!hw,reason:hw||(bad??det[0]).reason,speed:bo?bo.legRate*1000:Math.min(portSpeed(ends[0].dev,ends[0].port),portSpeed(ends[1].dev,ends[1].port)),stack:false});
  }
  // copper: category/length auto-negotiation (down-shift; >100 m no link)
- const cabById=new Map(b.cables.map(x=>[x.id,x] as [string,typeof x]));for(const l of links){if(l.cables.length!==1)continue;const cb=cabById.get(l.cables[0]);if(!cb||cb.media!=='copper')continue;const cap=copperCap(cb.type,copperLength(b,cb));
+ const cabById=new Map(b.cables.map(x=>[x.id,x] as [string,typeof x]));for(const l of links){if(l.cables.length!==1)continue;const cb=cabById.get(l.cables[0]);if(!cb||cb.media!=='copper')continue;const ea=at(b,cb.a.device),eb=at(b,cb.b.device);if(typeof (cb as {lengthM?:number}).lengthM!=='number'&&ea?.site&&eb?.site&&ea.site!==eb.site)continue; /* world map distance between sites is not a cable length (provider circuit) */
+  const cap=copperCap(cb.type,copperLength(b,cb));
   if(cap.mbps===0&&l.up){l.up=false;l.reason=cap.reason!;}else if(cap.mbps<l.speed){l.speed=cap.mbps;if(cap.reason)l.reason=`${l.reason} ${cap.reason}.`;}}
  // PoE: class vs port standard and budget; an unpowered PD has no link, a reduced one runs degraded
  const upEnd=new Map<string,Ep>();for(const l of links)if(l.up){upEnd.set(l.a.dev.id+'|'+l.a.port,l.b);upEnd.set(l.b.dev.id+'|'+l.b.port,l.a);}
@@ -533,6 +534,25 @@ function stackNumbers(b:Board):Map<string,number>{const out=new Map<string,numbe
  for(const d of b.devices){if(d.kind!=='switch'||done.has(d.id))continue;const ms=[d,...backplaneClosure(b,d)];ms.forEach(m=>done.add(m.id));if(ms.length<2)continue;
   ms.sort((x,y)=>macFor(x.id,'bridge')<macFor(y.id,'bridge')?-1:1).forEach((m,i)=>{out.set(m.id,i+1);STACK_MASTER.set(m.id,ms[0].id);});}
  return out;}
+/* Address domains: overlapping private space across NAT boundaries is normal. A domain is everything reachable over
+   up links without crossing a NAT inside/outside boundary (an interface marked `ip nat outside` is its own side). */
+const domCache=new WeakMap<Ctx,{ofPort:(d:Device,p:string)=>string;find:(k:string)=>string}>();
+const natOutside=(d:Device,p:string)=>(d.net?.ifaces?.[p] as {nat?:string}|undefined)?.nat==='outside';
+function domains(c:Ctx){let x=domCache.get(c);if(x)return x;const par=new Map<string,string>();
+ const find=(k:string):string=>{let r=k;while(par.has(r)&&par.get(r)!==r)r=par.get(r)!;let y=k;while(par.has(y)&&par.get(y)!==r){const n=par.get(y)!;par.set(y,r);y=n;}return r;};
+ const ofPort=(d:Device,p:string)=>natOutside(d,p)?`${d.id}|out|${p}`:`${d.id}|in`;
+ for(const l of c.links){if(!l.up)continue;const A=find(ofPort(l.a.dev,l.a.port)),B=find(ofPort(l.b.dev,l.b.port));if(A!==B)par.set(A,B);}
+ x={ofPort,find};domCache.set(c,x);return x;}
+/** Address domain of an interface (NAT boundaries split domains; disconnected sites are separate). */
+export function domainOf(c:Ctx,i:L3If):string{const D=domains(c);let out=false;const n=i.dev.net;
+ if(i.kind==='svi')out=(n?.svis?.[String(i.vlan)] as {nat?:string}|undefined)?.nat==='outside';
+ else if(i.kind==='sub'&&i.port){const parent=n?.ifaces?.[i.port] as {nat?:string;sub?:Record<string,{vlan?:number;nat?:string}>}|undefined;const sb=Object.values(parent?.sub??{}).find(s=>s.vlan===i.vlan);out=(sb?.nat??parent?.nat)==='outside';}
+ else if(i.port)out=natOutside(i.dev,i.port);
+ return D.find(out&&i.port?`${i.dev.id}|out|${i.port}`:`${i.dev.id}|in`);}
+/** The interface owning `ip`, preferring one in `near`'s address domain, then its site, then any (up first). */
+export function ownerNear(c:Ctx,ip:string,near?:L3If|Device):L3If|undefined{const all:L3If[]=[];for(const l of c.ifs.values())for(const i of l)if(i.ip===ip)all.push(i);if(all.length<2||!near)return all.find(i=>i.up)??all[0];
+ const nearIf='key' in near?near:(c.ifs.get(near.id)??[]).find(i=>i.ip)??(c.ifs.get(near.id)??[])[0],dom=nearIf?domainOf(c,nearIf):undefined,site=('key' in near?near.dev:near).site;
+ const rank=(i:L3If)=>(dom&&domainOf(c,i)===dom?0:2)+(site&&i.dev.site===site?0:1);return [...all].sort((x,y)=>rank(x)-rank(y)||Number(y.up)-Number(x.up))[0];}
 export type StackInfo={id:string;members:{device:string;number:number;role:'active'|'standby'|'member'}[];ring:'full'|'half'|'none';via:'cable'|'backplane'|'mixed'};
 /** The stack this device belongs to (undefined when standalone). Member 1 = active, 2 = standby (lowest bridge MACs). */
 export function stackOf(b:Board,deviceId:string):StackInfo|undefined{const d=at(b,deviceId);if(!d||d.kind!=='switch')return;const ms=[d,...backplaneClosure(b,d)];if(ms.length<2)return;

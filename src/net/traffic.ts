@@ -6,7 +6,7 @@ import type {Board,Device} from '../board.ts';
 import {at} from '../board.ts';
 import {deviceOnline,withBoardCache} from '../hardware.ts';
 import {portStat} from '../portTelemetry.ts';
-import {buildCtx,deliver,hostAddressOf,isHostDev,isRouterDev,isL2Port,lookupRoute,flowHash,Rec,classify,type Ctx,type L3If,type Link} from './topology.ts';
+import {buildCtx,deliver,hostAddressOf,isHostDev,isRouterDev,isL2Port,lookupRoute,flowHash,Rec,classify,type Ctx,type L3If,type Link,ownerNear} from './topology.ts';
 import {isIp,sameNet} from './ip.ts';
 import {portProfile} from '../switching.ts';
 import {aclCheck} from './features.ts';
@@ -23,7 +23,7 @@ type Res={key:string;link:Link;dir:'ab'|'ba';cap:number;udp:number;tcp:number;fl
 type Traced={ok:boolean;reason?:string;path:FlowHop[];res:Res[];routed:number;srcName:string;dstName:string};
 const r3=(n:number)=>Math.round(n*1000)/1000;
 
-function ownerOf(c:Ctx,ip:string):L3If|undefined{for(const l of c.ifs.values())for(const i of l)if(i.ip===ip&&i.up)return i;for(const l of c.ifs.values())for(const i of l)if(i.ip===ip)return i;}
+function ownerOf(c:Ctx,ip:string,near?:L3If|Device):L3If|undefined{if(near)return ownerNear(c,ip,near);for(const l of c.ifs.values())for(const i of l)if(i.ip===ip&&i.up)return i;for(const l of c.ifs.values())for(const i of l)if(i.ip===ip)return i;}
 function primaryIp(c:Ctx,d:Device){const l=c.ifs.get(d.id)??[];return (l.find(i=>i.ip&&i.up&&i.kind!=='loop')??l.find(i=>i.ip&&i.up)??l.find(i=>i.ip))?.ip;}
 
 /** Unicast Layer 2 path from an L3 interface to a target interface (flood with learning off, then backtrack). */
@@ -64,7 +64,7 @@ function trace(c:Ctx,f:Flow,resOf:(l:Link,fromDev:string)=>Res,memo:Map<string,n
   else{const r=lookupRoute(c,cur,dst,tuple);if(!r)return {...fail(`no route to ${dst} on ${cur.name}`,path,res,routed),dstName};eg=mine.find(i=>i.name===r.iface);
    if(!eg||!eg.up||eg.kind==='loop')return {...fail(`egress ${r.iface} on ${cur.name} is down`,path,res,routed),dstName};nh=r.nextHop??dst;}
   if(!isHostDev(cur)){const a=aclCheck(eg,'out',{src:srcIp,dst,proto:f.proto,dport:f.dport});if(!a.permit)return {...fail(a.reason!,path,res,routed),dstName};}
-  const tgt=ownerOf(c,nh);if(!tgt||!tgt.up)return {...fail(`next hop ${nh} from ${cur.name} is unreachable (no ARP reply)`,path,res,routed),dstName};
+  const tgt=ownerNear(c,nh,eg);if(!tgt||!tgt.up)return {...fail(`next hop ${nh} from ${cur.name} is unreachable (no ARP reply)`,path,res,routed),dstName};
   const l2=l2Path(c,eg,tgt,memo as never);
   if(typeof l2==='string')return {...fail(`${cur.name} → ${nh}: ${l2}`,path,res,routed),dstName};
   for(const h of l2.hops){const last=path[path.length-1];if(last.device===h.dev){last.outPort=h.out;last.cable=h.cable.startsWith('stack:')?undefined:h.cable;if(h.vlan!==undefined)last.vlan=h.vlan;}else path.push({device:h.dev,outPort:h.out,cable:h.cable.startsWith('stack:')?undefined:h.cable,vlan:h.vlan});

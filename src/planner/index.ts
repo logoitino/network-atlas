@@ -6,6 +6,9 @@ import {planHome,planSmall,planCampus,type Draft} from './campus.ts';
 import {planDataCenter} from './dc.ts';
 import {verify,type Check} from './verify.ts';
 import {layoutBoard} from './layout.ts';
+import {buildGuide,factoryReset} from './guide.ts';
+import {addrOf} from './verify.ts';
+export {buildGuide,factoryReset,applyGuide,configurableByCli,type BuildStep,type BuildPhase} from './guide.ts';
 import {recommendEquipment,requestToRequirements} from './advisor.ts';
 export {recommendEquipment,requestToRequirements,planRequirementsQuestions,modelSpec,type RecRequest,type RecItem,type Recommendation,type ModelSpec} from './advisor.ts';
 export {layoutBoard,overlaps} from './layout.ts';
@@ -38,7 +41,8 @@ export function normalizeRequest(req:Partial<PlanRequest>&{tier:NetworkTier}):Pl
  return r;
 }
 
-export function planNetwork(input:PlanRequest):Plan{
+/** `unconfigured`: devices placed and cabled with factory configs (hosts on DHCP), to build from scratch with `plan.buildGuide`. */
+export function planNetwork(input:PlanRequest,opts:{unconfigured?:boolean}={}):Plan{
  const req=normalizeRequest(input);
  let dr:Draft,extra:(b:Board)=>Check[]=()=>[];
  switch(req.tier){
@@ -51,7 +55,9 @@ export function planNetwork(input:PlanRequest):Plan{
  enableDns(dr.k.b);
  const v=verify(layoutBoard(dr.k.b),dr.dhcp,dr.probes,extra);
  const board=markSaved(req.redundancy==='none'?v.board:installPsus(v.board));
- return {title:dr.title,summary:dr.summary,topology:dr.topology,rationale:dr.rationale,bom:completeBom([...dr.k.bom.values()],board),vlans:dr.vlans,cabling:[...dr.k.cabling.values()],config:dr.config,warnings:[...new Set(dr.warnings)],scale:dr.scale,board,checks:v.checks,equipment:recommendEquipment(requestToRequirements(req)),layoutHint:req.tier==='data-center'?'racks':'rows'};
+ const probeIps=dr.probes.map(p=>({label:p.label,from:p.from,expect:p.expect,ip:typeof p.to==='string'?p.to:addrOf(board,p.to.dev)}));
+ const guide=buildGuide(board,probeIps);
+ return {title:dr.title,summary:dr.summary,topology:dr.topology,rationale:dr.rationale,bom:completeBom([...dr.k.bom.values()],board),vlans:dr.vlans,cabling:[...dr.k.cabling.values()],config:dr.config,warnings:[...new Set(dr.warnings)],scale:dr.scale,board:opts.unconfigured?factoryReset(board):board,checks:v.checks,buildGuide:guide,...(opts.unconfigured?{unconfigured:true}:{}),equipment:recommendEquipment(requestToRequirements(req)),layoutHint:req.tier==='data-center'?'racks':'rows'};
 }
 
 /** Out-of-the-box name resolution: every DNS server handed out by DHCP answers (local records) and forwards

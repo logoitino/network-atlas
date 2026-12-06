@@ -11,7 +11,7 @@ export {etherChannels,ospfInterfaces,ospfDatabase,bgpNeighbors,evalAcl,aclCheck}
 export {osiView,type OsiLayer} from './osi.ts';
 import {limitsOf} from './limits.ts';
 import {aclCheck,ifExtra,evalAcl,etherChannels as ecView,ospfInterfaces as ospfIfView,ospfDatabase as ospfDbView,bgpNeighbors as bgpView} from './features.ts';
-import {portsWithLanes} from './topology.ts';
+import {portsWithLanes,ownerNear} from './topology.ts';
 import {BCAST,buildCtx,deliver,egressTag,flavorOf,hostAddressOf,ifName,isHostDev,isL2Port,isRouterDev,lookupRoute,Rec,shortIf,type Ctx,type L3If,type MacStore} from './topology.ts';
 export {buildCtx,hostAddressOf,ifName,isHostDev,isRouterDev,stackOf,stackMemberNumber,type StackInfo} from './topology.ts';
 
@@ -87,7 +87,7 @@ export function createNetRuntime():NetRuntimeX{
   const pair=(me:L3If,nbr:L3If)=>{if(me.ip&&nbr.ip&&me.up&&nbr.up){arpPut(me.dev,nbr.ip,nbr.mac,me.name);arpPut(nbr.dev,me.ip,me.mac,nbr.name);}};
   for(const list of c.adj.values())for(const a of list)pair(a.me,a.nbr);
   for(const [id,peers] of c.bgpUp){const mine=c.ifs.get(id)??[];for(const ip of peers){const me=mine.find(i=>i.ip&&i.mask&&i.up&&sameNet(i.ip,ip,i.mask));if(!me)continue;
-   for(const list of c.ifs.values()){const nbr=list.find(i=>i.ip===ip&&i.up);if(nbr){pair(me,nbr);break;}}}}
+   const nbr=ownerNear(c,ip,me);if(nbr&&nbr.up&&nbr.dev.id!==me.dev.id)pair(me,nbr);}}
  };
  const macStore=(c:Ctx):MacStore=>({
   lookup(d,vlan,mac){const m=macs.get(d.id),e=m?.get(vlan+'|'+mac);if(!e)return;if(!e.port.startsWith('Stack:')){const pe=c.peer.get(d.id+'|'+e.port);if(!pe?.link.up||!isL2Port(d,e.port)||egressTag(d,e.port,vlan)===undefined){m!.delete(vlan+'|'+mac);return;}}return e.port;},

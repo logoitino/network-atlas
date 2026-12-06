@@ -7,7 +7,8 @@ import {planNetwork,defaultRequest} from '../src/planner/index.ts';
 import {createNetRuntime,hostAddressOf} from '../src/net/engine.ts';
 import {deviceRole} from '../src/roles.ts';
 import {leaseAll} from '../src/planner/verify.ts';
-import {connectSiteToIsp,placementHint,siteTemplate,layoutWorld,rectsOverlap,importAsSiteDetailed,importAsSite,autoAssignSites,devicesIn,assignToSite,deleteSite,siteOf,siteSummary,interSiteCables,zonesOnFloor,addSite,cityPlan,mapBox} from '../src/world/sites.ts';
+import {fitView,sitesBounds,toScreen,PANEL} from '../src/world/viewMath.ts';
+import {freeSpot,connectSiteToIsp,placementHint,siteTemplate,layoutWorld,rectsOverlap,importAsSiteDetailed,importAsSite,autoAssignSites,devicesIn,assignToSite,deleteSite,siteOf,siteSummary,interSiteCables,zonesOnFloor,addSite,cityPlan,mapBox} from '../src/world/sites.ts';
 
 const ping=(b:Board,from:string,ip:string)=>Boolean(createNetRuntime().ping(b,from,ip,{count:3}).replies?.some(r=>r.type==='echo-reply'));
 
@@ -129,4 +130,41 @@ test('placement follows planner names: B2-* in building B, ACC/PC numbers spread
  const used=new Set(b.devices.filter(d=>d.site===s.id).map(d=>d.zone).filter(Boolean).map(z=>s.zones!.find(x=>x.id===z)!.name.split(' · ')[0]));for(const g of ['Bldg A','Bldg B','Bldg C'])assert.ok(used.has(g),`${g} used`);
  assert.deepEqual(placementHint(s,'EH1 B2-AP-1').building,1);
  assert.ok(!s.zones!.some(z=>/\d$/.test(z.name)&&/IDF|Open office|Offices|Conference/.test(z.name)),'room names carry no floor numbers');
+});
+
+test('e2e world (2 homes + SB + commercial + enterprise + DC): internet, public names, public WAN across sites, private LANs stay private',()=>{
+ let b:Board=blank();const ids:string[]=[];
+ for(const [tier,kind] of [['home','home'],['home','home'],['small-business','small-business'],['commercial','commercial'],['enterprise','enterprise'],['data-center','datacenter']] as const){const r=importAsSiteDetailed(b,planNetwork(defaultRequest(tier)).board,kind);b=r.board;ids.push(r.site.id);}
+ assert.ok(b.devices.every(d=>d.site),'every device has Device.site');
+ for(const id of ids)assert.equal(siteSummary(b,b.sites!.find(s=>s.id===id)!).wanLinks>=1,true,`${id} has a WAN link`);
+ b=leaseAll(b,b.devices.filter(d=>d.net?.host?.mode==='dhcp').map(d=>d.id)).board;parseBoard(serializeBoard(b));
+ const rt=createNetRuntime(),pub=Object.fromEntries(ids.map(id=>[id,publicIp(b,id)]));
+ const pcOf=(id:string)=>devicesIn(b,id).find(d=>d.kind==='workstation'&&/PC/.test(d.name)&&hostAddressOf(d).ip);
+ for(const a of ids){const pc=pcOf(a);if(!pc){assert.match(a,/^dc-/,`${a} has a PC`);continue;}
+  assert.ok(ping(b,pc.id,'8.8.8.8'),`${a}: PC → 8.8.8.8`);
+  rt.ping(b,pc.id,'8.8.8.8',{count:2}); // warm ARP along the multi-hop ISP path (the engine's DNS forwarder retries one ARP miss only)
+  const dns=rt.request(b,pc.id,{app:'dns',target:'www.example.com'});assert.equal(dns.app.ok,true,`${a}: resolve a public name: ${dns.app.summary}`);
+  for(const z of ids){if(z===a)continue;assert.ok(ping(b,pc.id,pub[z]),`${a} → ${z} public ${pub[z]}`);
+   const priv=pcOf(z);if(priv&&!hostAddressOf(priv).ip!.startsWith(hostAddressOf(pc).ip!.split('.').slice(0,3).join('.')))assert.equal(ping(b,pc.id,hostAddressOf(priv).ip!),false,`${a} must not reach ${z} private ${hostAddressOf(priv).ip}`);}
+ }
+});
+
+test('addSite / freeSpot never overlap (40 sites, with and without a preferred spot)',()=>{
+ let b:Board=blank();
+ for(let i=0;i<40;i++){const kind=SITE_KINDS[(i*5)%SITE_KINDS.length],size=siteTemplate(kind);const near=i%2?{x:(i%7)*300,y:(i%5)*200}:undefined;const p=freeSpot(b,size.w,size.h,near);b=addSite(b,kind,{x:p.x,y:p.y}).board;}
+ b=addSite(b,'home').board;const s=b.sites!;
+ for(let i=0;i<s.length;i++)for(let j=i+1;j<s.length;j++)assert.ok(!rectsOverlap(s[i],s[j]),`${s[i].name} overlaps ${s[j].name}`);
+});
+
+test('fitView keeps every site (and its label band) inside the viewport, with and without the docked panel',()=>{
+ for(const n of [6,20,31]){let b:Board=blank();for(let i=0;i<n;i++)b=addSite(b,SITE_KINDS[i%SITE_KINDS.length],{x:0,y:0}).board;b=layoutWorld(b);
+  for(const size of [{w:1440,h:850},{w:1024,h:640},{w:800,h:900}])for(const inset of [0,PANEL]){
+   const v=fitView(sitesBounds(b.sites!)!,size,inset);
+   for(const s of b.sites!){const a=toScreen(v,size,s.x,s.y),z=toScreen(v,size,s.x+s.w,s.y+s.h);
+    assert.ok(a.x>=0&&a.y-30>=0&&z.x<=size.w-inset+0.5&&z.y<=size.h+0.5,`${n} sites ${size.w}x${size.h} inset ${inset}: ${s.name} at ${a.x|0},${a.y|0}–${z.x|0},${z.y|0}`);}
+  }}
+});
+
+test('deleteSite returns a new board object (history/undo sees the change)',()=>{
+ const b=addSite(blank(),'home').board,d=deleteSite(b,b.sites![0].id);assert.notEqual(d,b);assert.notEqual(d.sites,b.sites);assert.equal(b.sites!.length,1);
 });
