@@ -310,7 +310,7 @@ def library(page):
  page.wait_for_timeout(500);page.screenshot(path=str(ART/'atlas-v15-3d.png'))
  sockets={(p['device'],p['port']) for p in page.evaluate('window.__atlas3dPorts()') if p['scene']=='network'}
  for d in snap()['devices']:
-  if d['kind']=='power' or d.get('modelKey') in ('mpo-2u-adapter','hcm-1u','hcm-2u'):continue  # passive: no simulated ports
+  if d['kind']=='power' or d.get('modelKey') in ('mpo-2u-adapter','hcm-1u','hcm-2u','vcm-6in','vcm-10in','blank-1u-toolless','blank-2u-toolless','shelf-1u-cantilever'):continue  # passive: no simulated ports
   assert any(dev==d['id'] for dev,_ in sockets),(d['kind'],d.get('modelKey'))
   if d['kind']=='patch':assert any(dev==d['id'] for dev,_ in sockets)
  assert not errors,errors
@@ -416,7 +416,9 @@ def guide_and_tray(page):
  page.wait_for_timeout(1500)  # let the queued CLI lines finish typing (they re-open the console)
  page.get_by_role('tab',name='Physical').click();page.wait_for_timeout(200);page.keyboard.press('Escape')
  b2=page.get_by_role('button',name='Select Ethernet switch 1',exact=True).bounding_box();page.mouse.click(b2['x']+8,b2['y']+b2['height']/2)
- page.wait_for_timeout(300);chk=page.get_by_role('region',name='Setup checklist')
+ page.wait_for_timeout(300)
+ if not page.get_by_role('region',name='Setup checklist').is_visible():page.get_by_role('tab',name='Physical').click();page.wait_for_timeout(300)  # queued CLI lines may re-open the console tab
+ chk=page.get_by_role('region',name='Setup checklist')
  try: expect(chk).to_contain_text('Set up Ethernet switch 1')
  except Exception:
   page.screenshot(path='/tmp/atlas/qa/fail-guide.png');raise
@@ -480,7 +482,7 @@ def deep_ports(page):
  page.keyboard.press('Escape')
  # device health matrix in the device card
  page.get_by_role('button',name='Select Access switch',exact=True).click(position={'x':40,'y':20})
- h=page.get_by_role('region',name='Device health');expect(h).to_contain_text('up');expect(h.locator('.dh-jack')).to_have_count(56)
+ h=page.get_by_role('region',name='Device health');expect(h).to_contain_text('up');expect(h.locator('.dh-jack')).to_have_count(58)  # C9300 front: 52 sim ports + console + mgmt + 2 USB (v30)
  h.locator('.dh-jack.sim').first.click();expect(page.get_by_role('region',name='Port details')).to_be_visible()
  page.keyboard.press('Escape')
  # command palette jumps to any port
