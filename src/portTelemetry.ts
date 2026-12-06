@@ -164,9 +164,10 @@ export function portStat(b:Board,d:Device,p:string,traffic?:PortTraffic):PortSta
  const neighbor=fd&&far&&up?{device:fd.id,name:fd.name,port:far.end.port,portName:realPortName(fd,far.end.port),model:deviceModelLabel(fd),via:far.via}:undefined;
  const speedLabel=state!=='up'?(state==='notconnect'?'auto':'—'):rateLabel(rate);
  // multi-hop fibre runs (cassettes/MPO trunks): no light at the receiver → LOS; lit runs show the engine's path loss
- if(dom&&c&&dom.rx>-30&&!fibrePathVerdict(b,c)){const fd2=at(b,c.a.device===d.id?c.b.device:c.a.device);const fp=c.a.device===d.id?c.b.port:c.a.port;const n=[[d,p],[fd2,fp]].filter(([x,q])=>x&&((x as Device&{hw?:{dirty?:Record<string,boolean>}}).hw?.dirty?.[q as string])).length;
+ const viaPanel=!!c&&[c.a.device,c.b.device].some(id=>at(b,id)?.kind==='patch');
+ if(dom&&c&&dom.rx>-30&&!viaPanel){const fd2=at(b,c.a.device===d.id?c.b.device:c.a.device);const fp=c.a.device===d.id?c.b.port:c.a.port;const n=[[d,p],[fd2,fp]].filter(([x,q])=>x&&((x as Device&{hw?:{dirty?:Record<string,boolean>}}).hw?.dirty?.[q as string])).length;
   if(n){const rx=Math.round((dom.rx-n*0.75)*10)/10;dom={...dom,rx,status:rx<=-30?'los':rx<dom.lowWarn?'low':'ok',...(dom.lanes?{lanes:dom.lanes.map(x=>({...x,rx:Math.round((x.rx-n*0.75)*10)/10}))}:{})};}}
- if(dom&&c){const f=fibrePathVerdict(b,c);if(f&&!f.up&&f.dark){dom={...dom,rx:-40,status:'los',...(dom.lanes?{lanes:dom.lanes.map(x=>({...x,rx:-40}))}:{})};}
+ if(dom&&c&&viaPanel){const f=fibrePathVerdict(b,c);if(f&&!f.up&&f.dark){dom={...dom,rx:-40,status:'los',...(dom.lanes?{lanes:dom.lanes.map(x=>({...x,rx:-40}))}:{})};}
   else if(f?.up&&f.lossDb!==undefined&&dom.rx>-30){const rx=Math.round((dom.tx-f.lossDb)*10)/10;dom={...dom,rx,status:rx<dom.lowWarn?'low':'ok'};}}
  return {device:d.id,port:p,name,state,reason,connector:ph?.connector??'—',speed:rate,speedLabel,duplex:up?'full':'—',mtu:prof?.mode==='trunk'?9216:1500,mode,media:c?(c.type??c.media):'none',cable:c,lengthM,poe,dom,counters,neighbor,
   macs:d.kind==='switch'?macsBehind(b,d,p):[],mac:macFor(d.id,p),lastChange:c?.createdAt?ago(Date.now()-c.createdAt):'never',flaps};

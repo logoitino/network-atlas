@@ -1,6 +1,18 @@
-# Network Atlas v29 · Exact-to-real devices & cables, hands-on swaps, drag-and-drop motion, no shortcuts, guidance everywhere
+# Network Atlas v30 · 3D device realism, rack hardware, cable routing & trace, guided walkthroughs, sourced fibre physics
 
 Offline TypeScript / React / Three.js networking practice. The Network Builder and Data Center share a locally saved lab; the separate Guided Exercises still teach uplink and VLAN fault repair. No real device, vendor OS, or production network is contacted.
+
+## v30 — what's new
+
+- **3D realism:** every model's 3D is generated from its real faceplate, with bezels, ears, vents, handles, labels and rear PSU/fan details. LEDs in 3D match 2D. NVIDIA Q3400 internals follow the user manual (8 PSUs, 10 fans). Server fronts. Part drags need a hold so orbiting never pulls a live part.
+- **Passive rack hardware:** Panduit NM1/NM2 horizontal and PatchRunner 2 vertical managers, tool-less blanking panels, a vented cantilever shelf (desktop units sit on it), Cat6A shielded panels with ground bar, Cat6 punch-down, MPO cassettes with real rear Mpo1–4 slots, MPO adapter panels. MPO gender and keying are enforced.
+- **Cables:** 3D routing through managers with rounded bends, service loops and velcro straps. The 3D held plug seats in the port. A Trace card follows the run end to end through patch panels, with "Route via manager" saved with the board. You can carry cables in 3D. Custom MPO trunk lengths run 1–300 m.
+- **Fibre physics:** loss is checked per mated pair and per km with a design grade (TIA-568.3 max / standard / low-loss). IEEE channel budgets and reach per PHY and fibre grade come from TIA-TSB-6000 sources; 3 values are marked unverified. MPO cassette paths with polarity methods A/B/C, mirrored-port mapping, and breakout cassettes (SR4 → 4×LC). Hands-on end-face scope and clean; a dirty connector adds 0.75 dB. The verdict drives port state, DOM, CLI, trace and cable panel alike.
+- **Engine:** ping and traceroute follow per-vendor LAG hashing; failover convergence is felt in pings; CPU overload causes gradual hello loss; OSPF SPF backs off. StackWise Virtual covers pairing after save and reload, MEC, fast-hello and PAgP dual-active detection, recovery mode, and renumbering. The advisor caches per site.
+- **CLI:** StackWise Virtual config and shows; real reload with Save prompts and a vendor boot sequence. Startup-config replay: unsaved changes are lost on reload, and erase gives factory defaults with the setup dialog.
+- **Guidance:** interactive "Walk me through it" for all 30 procedures. Each step highlights its port, PSU bay, rack U, menu or cable and auto-advances when the simulator sees it done. Hands-on badges per career level. 8 new procedures (managers, blanking, shelf, keystone panel, MPO cassette, trace, fan thermal window, UniFi firmware). Passive items get placement checklists. One guide at a time.
+- **Data center 3D hall:** perforated doors, containment doors, ladder rack, fibre raceway, busway tap-offs, and floor tiles (25 % / 56 %) that change airflow. Walk mode, "Watch it get built" in 3D, IR thermography and tray fill. 60 fps on software rendering via merging and adaptive resolution.
+- **Polish:** model-based hostnames from the tray (C9300-48P-1…), undo glide, rack elevation fit, planner label boxes measured from the real rendering, and a favicon.
 
 ## v29 — what's new
 

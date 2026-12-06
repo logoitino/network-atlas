@@ -258,6 +258,12 @@ function hardening(board:Board,add:Add){
 }
 
 function physical(board:Board,c:Ctx,add:Add,IF:(d:Device,p:string)=>string){
+ // dirty fibre connectors (failed / skipped end-face inspection)
+ for(const d of board.devices){const dirt=(d as {hw?:{dirty?:Record<string,boolean>}}).hw?.dirty;if(!dirt)continue;for(const p of Object.keys(dirt)){if(!dirt[p])continue;const cb=board.cables.find(x=>(x.a.device===d.id&&x.a.port===p)||(x.b.device===d.id&&x.b.port===p));if(!cb)continue;
+  const ld=linkDetail(board,cb);const sev=!ld.up?'error':/margin|flap|CRC/i.test(ld.reason)?'warning':'tip';
+  add({id:`phys:dirty:${d.id}:${p}`,severity:sev,area:'physical',title:`Dirty connector on ${d.name} ${IF(d,p)} — inspect & clean`,detail:`The connector end face fails IEC 61300-3-35 inspection (contamination adds about 0.75 dB per mated pair).${!ld.up?` The link is down: ${ld.reason}`:sev==='warning'?' The extra loss eats the optical margin: expect input CRC errors.':' The link still has margin, but contamination gets worse each time it is re-mated.'}`,devices:[d.id],
+   learn:'Inspect every fibre end face with a scope before mating; clean with a one-click cleaner or lint-free wipe and re-inspect (IEC 61300-3-35 pass/fail zones).',
+   fix:{label:`Inspect & clean ${d.name} ${IF(d,p)}`,apply:edit(d.id,x=>{const h=(x as {hw?:{dirty?:Record<string,boolean>}}).hw;if(h?.dirty){delete h.dirty[p];if(!Object.keys(h.dirty).length)delete h.dirty;}})}});}}
  for(const cb of board.cables){const det=linkDetail(board,cb);if(det.up)continue;const a=at(board,cb.a.device),z=at(board,cb.b.device);if(!a||!z)continue;
   const ends=[[a,cb.a.port],[z,cb.b.port]] as [Device,string][];const devs=[a.id,z.id];
   const adm=ends.find(([d,p])=>d.disabled.includes(p)),off=ends.find(([d])=>!d.power),psu=ends.find(([d])=>d.power&&!deviceOnline(d));

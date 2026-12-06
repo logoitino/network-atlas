@@ -40,7 +40,7 @@ import type {PduKind,RouteEntry,SimEvent,StpPortRole,StpResult} from './types.ts
 import {isIp,ip2n,n2ip,netOf,sameNet,wildcardMatch,maskLen,defaultMask} from './ip.ts';
 import {headers,type Pdu} from './pdu.ts';
 import {limitsOf,poePlan,copperCap,specVersion,type PoeGrant} from './limits.ts';
-import {linkPhys,copperLength as physCopper,thermalIssues,powerIssues,type PhysIssue} from './phys.ts';
+import {linkPhys,copperLength as physCopper,thermalIssues,powerIssues,isDirty,type PhysIssue} from './phys.ts';
 import {faultOn,faultsOf} from './faults.ts';
 import {specFor} from '../specs/index.ts';
 import {rssiAt,wallsOf} from '../world/infra.ts';
@@ -921,7 +921,10 @@ const hookRev=new WeakMap<readonly unknown[],{devices:readonly unknown[];sig:str
 const hookCtx=(b:Board):Ctx=>{const sig=b.devices.map(d=>(d.power?1:0)+d.disabled.join(',')+(d.hw?JSON.stringify(d.hw):'')).join('|')+((b as {fiberGrade?:string}).fiberGrade??'')+b.cables.map(c=>`${(c as {polarity?:string}).polarity??''}${(c as {cordPolarity?:string}).cordPolarity??''}${c.lengthM??''}`).join(',');
  const h=hookRev.get(b.cables);if(h&&h.devices===b.devices&&h.sig===sig)return h.c;const c=buildCtx(b);hookRev.set(b.cables,{devices:b.devices,sig,c});return c;};
 const runsOf=(c:Ctx,id:string)=>{let m=runIndex.get(c);if(!m){m=new Map();for(const l of c.links)if(l.cables.length>1||l.fiber)for(const x of l.cables)m.set(x,[...(m.get(x)??[]),l]);runIndex.set(c,m);}return m.get(id);};
-setFibrePathHook((b,cb)=>{if(BUILDING)return;const pa=b.devices.find(d=>d.id===cb.a.device),pb=b.devices.find(d=>d.id===cb.b.device);if(pa?.kind!=='patch'&&pb?.kind!=='patch')return;
+setFibrePathHook((b,cb)=>{if(BUILDING)return;const pa=b.devices.find(d=>d.id===cb.a.device),pb=b.devices.find(d=>d.id===cb.b.device);
+ if(pa?.kind!=='patch'&&pb?.kind!=='patch'){ // a plain fibre cable: only a dirty connector changes the per-cable verdict
+  if(!(pa&&isDirty(pa,cb.a.port))&&!(pb&&isDirty(pb,cb.b.port)))return;const l=hookCtx(b).links.find(x=>x.cables.includes(cb.id));if(!l)return;
+  const why=l.reason.match(/(Loss of signal|Link flapping|Low optical margin)[^.]*\.?/)?.[0]??'';return l.up?{up:true,reason:why,crc:/margin|flap/i.test(why)}:{up:false,reason:l.reason,dark:/Loss of signal/.test(l.reason)};}
  const cx=hookCtx(b),ls=runsOf(cx,cb.id);if(!ls?.length){const why=cx.deadRuns?.get(cb.id);return {up:false,reason:why??'run is incomplete: the light path through the panel does not reach an active port at both ends',dark:true};}
  const up=ls.find(l=>l.up);if(up){const f=up.fiber;return {up:true,reason:f&&f.marginDb<0.5?`Low optical margin through the cassettes (${f.marginDb} dB): CRC errors.`:'',lossDb:f?.lossDb,crc:!!f&&f.marginDb<0.5};}
  const l=ls[0];return {up:false,reason:l.reason,lossDb:l.fiber?.lossDb,dark:!!l.fiber&&(!l.fiber.polarityOk||/exceeds|dark|pair-wise/.test(l.reason))};});
