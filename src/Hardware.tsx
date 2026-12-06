@@ -43,7 +43,7 @@ export function Hardware({lab,selected,onSelect}:{lab:Lab;selected:NodeId;onSele
  const parts=partsFor(benchBoard(lab).devices[0]);
  useEffect(()=>{const root=mount.current;if(!root)return;let renderer:T.WebGLRenderer;try{renderer=new T.WebGLRenderer({antialias:true,alpha:false});}catch{setGpu(false);return;}
   setGpu(true);const scene=new T.Scene();scene.background=new T.Color(0x101921);const camera=new T.PerspectiveCamera(36,1,.05,200);renderer.setPixelRatio(Math.min(devicePixelRatio,1.65));renderer.outputColorSpace=T.SRGBColorSpace;root.appendChild(renderer.domElement);
-  const controls=new RigControls(camera,renderer.domElement,{front:new T.Vector3(0,0,1)});
+  const controls=new RigControls(camera,renderer.domElement,{surfaces:()=>scene,front:new T.Vector3(0,0,1)});
 
   // the switch on a bench mat
   let b=benchBoard(state.current.lab),dev=b.devices[0];const sw=inspectMesh(dev,b);scene.add(sw);sw.updateMatrixWorld(true);

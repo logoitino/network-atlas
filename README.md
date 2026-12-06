@@ -1,6 +1,18 @@
-# Network Atlas v30 · 3D device realism, rack hardware, cable routing & trace, guided walkthroughs, sourced fibre physics
+# Network Atlas v31 · Pixel-perfect devices, real plugs in 2D/3D, better 3D movement & lighting, accurate labs, facility devices with setpoints
 
 Offline TypeScript / React / Three.js networking practice. The Network Builder and Data Center share a locally saved lab; the separate Guided Exercises still teach uplink and VLAN fault repair. No real device, vendor OS, or production network is contacted.
+
+## v31 — what's new (no new devices; perfecting the current ones)
+
+- **Faceplates down to the pixel:** one real-millimetre jack table for all faces (RJ-45 11.7×13.5 mm opening, SFP, QSFP, OSFP), re-spaced to vendor pitch so every jack is true size. Per-model rear jacks only; no phantom console, ground or inlets. LED and serial labels are placed clear of ports.
+- **Model fixes:** C9300/C9300X front order per Cisco (beacon, SYST, ACTV, STCK, SPED, PoE, MODE, console, USB); C8300 I/O side; MX204 et-0/0/0–3 + xe-0/1/0–7 at their real sizes; MX204/PA-3220/100F console on the front; FortiGate 100F built-in PSUs; EX4300 rear per Juniper; SN5600/7060X6 belly-to-belly OSFP; landscape line-card cages; UniFi DC inputs per model; model-family PSU defaults.
+- **Real plugs, 2D and 3D:** plug bodies at every zoom (RJ-45 boot and latch flipped by row, SFP bails, DAC/AOC heads, LC uniboot/duplex, MPO). Power cords seated with retention clips, routed from rear inlets. 360° view shows every cord. Desk PCs drop to a floor box. Vendor pull-tab colours come from one table.
+- **3D movement:** one camera rig for every 3D view. Orbit, pan, zoom-to-cursor that stops at the surface (never inside a chassis or below the floor), F/double-click framing, view cube, keys and pinch, part focus. 3D bench with racks, PDUs in side channels, desks.
+- **Lighting & colour:** studio key/fill/rim with ACES tone mapping, lifted dark finishes, and role-colour edges in 2D/3D that keep the real chassis colour.
+- **More room for devices:** the canvas takes 81–96% of the screen in every view (was 47–77%). One top row of menus, a folded tool rail, the tray as the only add path, and collapsible panels.
+- **Non-network devices:** a Facility panel (Setpoints · Monitoring · Supply · Alarms) replaces config/CLI for PDUs, power and BBU shelves, UPS, CRAH, CDU, chillers, generators, switchgear, RPP and busway. Setpoints drive the physics (hall supply-air reset, fan cube law, CDU flow/dew point, UPS ECO/transfer time, generator auto-start). The console server keeps its CLI. The 80 % continuous rule is applied to PDU feeds.
+- **Exercises & labs:** an automated audit runs every exercise's model answer; wording, port names, cable names and UI paths now match the app. Labs get sized A/B PDUs. ORv3 busbar racks are recognised by the guide. Vendor-correct health tips. Real hostnames in prompts and LLDP. Reload with Save prompts, a boot sequence and startup-config replay.
+- **Tests:** the seven legacy browser suites are ported and join the release suite (11 suites).
 
 ## v30 — what's new
 

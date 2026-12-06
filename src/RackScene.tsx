@@ -369,7 +369,7 @@ export function RackScene({
   renderer.domElement.setAttribute('aria-label','Orbitable rack preview');
 
   const cb3={current:()=>cbRef.current.selected};let pickBox=(_x:number,_y:number):T.Box3|undefined=>undefined;
-  const controls=new RigControls(cam,renderer.domElement,{front:new T.Vector3(0,0,1),selection:()=>{const id=cb3.current();const a=id?appliances.get(id):undefined;return a?new T.Box3().setFromObject(a.mesh):undefined;},pick:(x,y)=>pickBox(x,y)});
+  const controls=new RigControls(cam,renderer.domElement,{surfaces:()=>scene,front:new T.Vector3(0,0,1),selection:()=>{const id=cb3.current();const a=id?appliances.get(id):undefined;return a?new T.Box3().setFromObject(a.mesh):undefined;},pick:(x,y)=>pickBox(x,y)});
   controls.target.copy(savedView?.target??defaultTarget);
   controls.maxDistance=160;controls.minDistance=.75;
   controls.minPolarAngle=0;controls.maxPolarAngle=Math.PI;
@@ -775,7 +775,7 @@ export function NetworkScene({
   host.appendChild(renderer.domElement);
 
   const cb3={current:()=>cb.current.selected};let pickBox=(_x:number,_y:number):T.Box3|undefined=>undefined;
-  const controls=new RigControls(cam,renderer.domElement,{front:new T.Vector3(0,0,1),selection:()=>{const id=cb3.current();const a=id?appliances.get(id):undefined;return a?new T.Box3().setFromObject(a.mesh):undefined;},pick:(x,y)=>pickBox(x,y)});
+  const controls=new RigControls(cam,renderer.domElement,{surfaces:()=>scene,front:new T.Vector3(0,0,1),selection:()=>{const id=cb3.current();const a=id?appliances.get(id):undefined;return a?new T.Box3().setFromObject(a.mesh):undefined;},pick:(x,y)=>pickBox(x,y)});
   controls.target.copy(defaultTarget);
   controls.maxDistance=160;controls.minDistance=.75;
   controls.minPolarAngle=0;controls.maxPolarAngle=Math.PI;
