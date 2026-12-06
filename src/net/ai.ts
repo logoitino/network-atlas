@@ -6,6 +6,7 @@
 import type {Board,Device} from '../board.ts';
 import {ports} from '../board.ts';
 import {portMaxRate} from '../portTelemetry.ts';
+import {physicalPortForSlot} from '../physicalPorts.ts';
 import {buildCtx,ifName} from './topology.ts';
 import {simulateTraffic,type Flow,type TrafficResult} from './traffic.ts';
 
@@ -14,8 +15,12 @@ export type AiJobResult={ok:boolean;reason?:string;jctMs:number;bottleneck:{kind
  pfcPauses:number;ecnMarks:number;drops:number;lossless:boolean;gpus:number;hosts:string[];domains:string[][];fabricLoadMbps:number;steps:{name:string;ms:number}[];notes:string[]};
 
 const NVLINK_GBPS_PER_GPU=900*8; // NVLink 5: 900 GB/s per direction per GPU
-const nicPorts=(d:Device)=>ports(d).filter(p=>portMaxRate(d,p)>=200000);
-export const isGpuHost=(d:Device)=>d.kind==='server'&&(/gb[23]00|grand-teton|dgx|hgx|nvl/i.test(String(d.modelKey??d.reference??''))||ports(d).some(p=>portMaxRate(d,p)>=400000));
+/** Frontend / storage / DPU ports (BlueField-3, BF3, DPU, "frontend", "storage") never carry the collective. */
+const FRONTEND=/bluefield|\bbf-?3\b|\bdpu\b|front-?end|storage/i;
+export const isFrontendPort=(d:Device,p:string)=>{let lbl='';try{lbl=physicalPortForSlot(d,p)?.label??'';}catch{lbl='';}const role=String((d.net?.ifaces?.[p] as {role?:string;description?:string}|undefined)?.role??'')+' '+String(d.net?.ifaces?.[p]?.description??'');return FRONTEND.test(lbl)||FRONTEND.test(role);};
+/** Backend RDMA rails: ConnectX ports at 200G+ that are not frontend/DPU/storage ports. */
+export const nicPorts=(d:Device)=>ports(d).filter(p=>portMaxRate(d,p)>=200000&&!isFrontendPort(d,p));
+export const isGpuHost=(d:Device)=>d.kind==='server'&&(/gb[23]00|grand-teton|dgx|hgx|nvl/i.test(String(d.modelKey??d.reference??''))||ports(d).some(p=>portMaxRate(d,p)>=400000&&!isFrontendPort(d,p)));
 export const gpusPerHost=(d:Device)=>/gb[23]00/i.test(String(d.modelKey??''))?4:8;
 /** NVLink domain: every GPU host in an NVL72-style rack (rack name or model says NVL / GB200 / GB300), otherwise the host alone. */
 function domainsOf(b:Board,hosts:Device[]):Device[][]{const by=new Map<string,Device[]>();

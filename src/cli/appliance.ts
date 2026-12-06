@@ -5,7 +5,7 @@
    - FortiAP: `cfg -s|-a K=V|-c`, managed by a FortiGate
    - UniFi (U6, UDM Pro, USW): controller-managed UniFi OS shell (`info`, `set-inform`, `ip a`)
    - Consumer Wi-Fi router (Archer): web-UI managed, minimal status only; ONT: no user CLI */
-import type {Board,Device} from '../board.ts';
+import {ports,type Board,type Device} from '../board.ts';
 import type {NetRuntime} from '../net/types.ts';
 import {flavorOf,extOf,cloneNet,patchDevice,isIp,isMask,mask2len,hostLabel,serialOf,uptimeOf,type NetExt} from './common.ts';
 import {fmtMac,macFor} from '../portTelemetry.ts';
@@ -16,11 +16,11 @@ type ApExt=NetExt&{wlans?:Record<string,Wlan>;inform?:string;fapCfg?:Record<stri
 type Reply={type?:string;ttl?:number;rtt?:number};
 export type CliAccess='cli'|'shell'|'webui'|'controller'|'none';
 /** How a device is managed from the console: full CLI, host shell, controller-managed shell, web UI only, or no CLI. */
-export function cliAccess(d:Device):CliAccess{const f=flavorOf(d);if(d.kind==='patch'||d.kind==='power'||f==='none')return 'none';if(f==='webui')return 'webui';if(f==='unifi'||f==='meraki'||/^u\d|^uap|^u6/.test(String(d.modelKey??'')))return 'controller';if(f==='host')return 'shell';return 'cli';}
+export function cliAccess(d:Device):CliAccess{const f=flavorOf(d);if(d.kind==='patch'||d.kind==='power'||f==='none')return 'none';if(f==='webui')return 'webui';if(f==='unifi'||f==='meraki'||f==='nvos'||/^u\d|^uap|^u6/.test(String(d.modelKey??'')))return 'controller';if(f==='host')return 'shell';return 'cli';}
 export const hasCli=(d:Device)=>cliAccess(d)!=='none';
 const apStyle=(d:Device):'cisco'|'aruba'|'unifi'|'forti'=>{const m=String(d.modelKey??'');return /^ap-\d/.test(m)?'aruba':/^(u\d|u6|uap)/.test(m)?'unifi':/^fap/.test(m)?'forti':'cisco';};
 export function appliancePrompt(d:Device,s:CliSession):string{const f=flavorOf(d),h=hostLabel(d);
- if(f==='none')return '';if(f==='webui'||f==='meraki')return `${h}>`;
+ if(f==='none')return '';if(f==='webui'||f==='meraki')return `${h}>`;if(f==='nvos')return `admin@${h.toLowerCase()}:~$`;
  if(f==='unifi')return d.kind==='switch'||d.kind==='ap'?`${h}-US.v7.1.26#`:`root@${h}:~#`;
  const st=apStyle(d);if(st==='unifi')return `${h}-BZ.v6.6.77#`;if(st==='forti')return `${h} #`;if(st==='aruba')return s.mode==='exec'||s.mode==='user'?`${h}#`:s.mode==='line'?`${h}(SSID Profile "${s.pool??''}")#`:`${h}(config)#`;
  return s.mode==='user'?`${h}>`:`${h}#`;}
@@ -37,6 +37,13 @@ export function runAppliance(b:Board,d:Device,session:CliSession,raw:string,rt?:
  const ping=(target:string,style:'ios'|'linux'):CliResult=>{if(!rt)return out('% network engine not loaded');const r=rt.ping(b,d.id,target,{count:style==='ios'?5:4});const reps=((r as {replies?:Reply[]}).replies)??[];const good=reps.filter(x=>x.type==='echo-reply');const c=style==='ios'?5:4;
   return out(style==='ios'?`Type escape sequence to abort.\nSending ${c}, 100-byte ICMP Echos to ${target}, timeout is 2 seconds:\n${reps.map(x=>x.type==='echo-reply'?'!':'.').join('').padEnd(c,'.')}\nSuccess rate is ${Math.round(good.length/c*100)} percent (${good.length}/${c})`
    :[`PING ${target} (${target}): 56 data bytes`,...good.map((x,i)=>`64 bytes from ${target}: seq=${i} ttl=${x.ttl??64} time=${(x.rtt??1).toFixed(3)} ms`),'',`--- ${target} ping statistics ---`,`${c} packets transmitted, ${good.length} packets received, ${Math.round((c-good.length)/c*100)}% packet loss`].join('\n'),b,{},{events:r.events});};
+ if(f==='nvos'){const isTray=/nvswitch/.test(String(d.modelKey));
+  if(line==='nv show system')return out(['            operational','----------  --------------------------------',`hostname    ${hostLabel(d)}`,`product     ${isTray?'NVIDIA GB300 NVLink Switch Tray (NVLink 5)':'NVIDIA Quantum-X800 Q3400 (XDR InfiniBand)'}`,`version     NVOS 25.02.2002`,`uptime      ${uptimeOf(d).text}`,`managed-by  ${isTray?'NMX-M / NVLink fabric manager':'UFM Enterprise (subnet manager)'}`].join('\n'));
+  if(line==='nv show interface'||line==='nv show interface ib')return out(['Interface  State  Speed   Type  Remote',...ports(d).slice(0,8).map((p,i)=>`${(isTray?`nvl${i+1}`:`sw1p${i+1}`).padEnd(10)} ${(b.cables.some(c=>(c.a.device===d.id&&c.a.port===p)||(c.b.device===d.id&&c.b.port===p))?'up':'down').padEnd(6)} ${(isTray?'NVL5':'XDR').padEnd(7)} ${isTray?'nvlink':'ib'}`)].join('\n'));
+  if(line==='nv show ib sm'||line==='sminfo')return out(isTray?'NVLink switches have no InfiniBand subnet manager (managed by NMX-M).':'sminfo: sm lid 1 sm guid 0xb83fd2030012ab01, activity count 18421 priority 15 state 3 SMINFO_MASTER (UFM Enterprise)');
+  if(line==='help'||line==='nv'||line==='?')return out(`${hostLabel(d)} runs NVIDIA NVOS. Routing/fabric configuration is done by ${isTray?'NMX-M (NVLink fabric manager)':'UFM (InfiniBand subnet manager)'}, not per-port CLI.\nCommands: nv show system | nv show interface | nv show ib sm`);
+  if(/^(nv set|nv config|configure|conf t|interface|ip )/.test(line))return out(`Error: ${hostLabel(d)} is fabric-managed: ${isTray?'NVLink partitions and routing are pushed by NMX-M':'InfiniBand routing, partitions (PKeys) and QoS are pushed by UFM / the subnet manager'}. Use the Config tab.`);
+  return out(`Error: Invalid command: ${line}. Type 'help'.`);}
  if(f==='meraki'){
   if(/^(show )?(status|system)$/.test(line)||line==='show'||line==='help'||line==='?')return out([`${hostLabel(d)} — Cisco Meraki, cloud-managed from the Meraki dashboard (no local configuration CLI).`,'',`Model        : ${String(d.modelKey).toUpperCase()}`,`Serial       : Q2XX-${serialOf(d,'').slice(0,4)}-${serialOf(d,'').slice(4,8)}`,`Firmware     : ${d.kind==='switch'?'MS 16.9':'MX 18.211'}`,`Uplink IP    : ${ipLine}`,`Dashboard    : ${n0.inform?'connected':'not claimed — add the serial to a dashboard network'}`,'','Configure VLANs, ports, routing and security in the Config tab (dashboard view).'].join('\n'));
   return out(`${hostLabel(d)} is cloud-managed from the Meraki dashboard and has no configuration CLI. Type 'status' for the local status page summary.`);}

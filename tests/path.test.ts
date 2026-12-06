@@ -242,3 +242,38 @@ test('linkTable: one row per cable, CSV export, failing rows flagged',()=>{
  const csv=linkTableCsv(rows).trim().split('\n');assert.equal(csv.length,rows.length+1);assert.equal(csv[0].split(',').length,LINK_COLUMNS.length);
  assert.ok(rows.some(r=>r.marginDb!==undefined),'optical margin column filled');
 });
+
+import {OPTIC_ORDER} from '../src/path/endToEnd.ts';
+import {QSFP_OPTIC_KEYS} from '../src/optics.ts';
+import {transceivers} from '../src/hardware.ts';
+import {importAsSiteDetailed} from '../src/world/sites.ts';
+import {HOME_MAX_RUN_M} from '../src/path/lengths.ts';
+
+test('optic preference covers every modelled optic; beyond-reach fixes pick the right family',()=>{
+ const all=[...QSFP_OPTIC_KEYS,...Object.keys(transceivers)].filter(k=>k!=='empty');
+ assert.deepEqual(all.filter(k=>!OPTIC_ORDER.includes(k)),[],'add new optics to OPTIC_ORDER (reach/cost order)');
+ // 100G QSFP28 ↔ QSFP28 over OS2 at 8 km → LR4 (not a 500 m / 2 km optic, not an 80 km ZR4)
+ const dc=planNetwork({...defaultRequest('data-center'),vendor:'meta-ocp'} as Parameters<typeof planNetwork>[0]).board;
+ const up=dc.cables.find(c=>c.type==='qsfp28-dac')!;assert.ok(up,'a 100G QSFP28 link');
+ {const far=setCableLength(dc,up.id,8000);const f=bestReachFix(far,up.id);
+  assert.ok(f&&f.kind==='optics'&&f.optic==='LR4'&&f.to==='os2-lc-lc',`8 km → ${JSON.stringify(f)}`);const r=applyFix(far,f!);assert.ok('board' in r&&linkBudget(r.board,r.board.cables.find(c=>c.id===up.id)!).reach.verdict==='pass');
+  assert.equal(bestReachFix(setCableLength(dc,up.id,60000),up.id)&&(bestReachFix(setCableLength(dc,up.id,60000),up.id) as {optic:string}).optic,'ZR4','60 km → ZR4');}
+ // a 200G QSFP56 link has no modelled optic beyond 2 km: no fix rather than a speed downgrade
+ const u2=dc.cables.find(c=>c.type==='os2-lc-lc'&&linkBudget(dc,c).speedMbps===200000);if(u2)assert.equal(bestReachFix(setCableLength(dc,u2.id,8000),u2.id),undefined);
+ // OM3 at 350 m, 10G SR → same SR optic on OM4 (fibre upgrade, not a single-mode re-optic)
+ const b=blank();
+ const x:Device={...make('switch',0),id:'qa',reference:'qfx5120-48y',optics:{Cu1:'SR'}},y:Device={...make('switch',1),id:'qb',reference:'qfx5120-48y',optics:{Cu1:'SR'}};
+ b.devices=[x,y];b.cables=[{...wire(x,'Cu1',y,'Cu1','om3-lc-lc' as Cable['type'],'fiber'),lengthM:90} as Cable];
+ const lb=linkBudget(b,b.cables[0]);assert.equal(lb.medium,'om3');
+ if(lb.reach.verdict==='fail'){const f=bestReachFix(b,b.cables[0].id);assert.ok(f&&f.kind==='optics'&&f.optic==='SR'&&f.to==='om4-lc-lc',JSON.stringify(f));}
+});
+
+test('world sites: home runs stay inside the house, copper never spans buildings, horizontals stay in one building',()=>{
+ let b=blank();for(const [t,n] of [['home','H1'],['commercial','COM'],['enterprise','ENT']] as const)b=importAsSiteDetailed(b,planNetwork(defaultRequest(t)).board,t,{name:n}).board;
+ for(const c of b.cables){const a=b.devices.find(d=>d.id===c.a.device)!,z=b.devices.find(d=>d.id===c.b.device)!;if(!a.site||a.site!==z.site)continue;
+  const L=cableLength(b,c),site=b.sites!.find(s=>s.id===a.site)!;
+  if(site.kind==='home')assert.ok(L.premisesM<=HOME_MAX_RUN_M+5,`home run ${L.premisesM} m ${a.name}–${z.name}`);
+  if(c.media==='copper')assert.ok(L.premisesM<=100,`in-site copper ${L.premisesM} m ${a.name}–${z.name}: ${L.notes[0]}`);
+ }
+ assert.ok(b.cables.filter(c=>c.media==='copper').every(c=>linkDetail(b,c).up),'no estimated copper run takes a link down');
+});

@@ -151,13 +151,14 @@ export type LinkBudget={cableId:string;medium:Medium;mediumLabel:string;cableTyp
 
 export function mediumOfType(t:CableType|undefined,media:'copper'|'fiber',simOptic?:string):Medium{
  switch(t){
-  case 'cat6-ethernet':return 'cat6';case 'cat6a-ethernet':return 'cat6a';
-  case 'om4-lc-lc':case 'mpo12-om4':return 'om4';case 'os2-lc-lc':case 'mpo12-os2':return 'os2';
-  case 'sfp28-dac':case 'qsfp28-dac':case 'qsfp56-dac':case 'qsfpdd-dac':case 'qsfp28-4x25g-dac':case 'qsfpdd-2x100g-dac':return 'dac';
+  case 'cat5e-ethernet':return 'cat5e';case 'cat6-ethernet':return 'cat6';case 'cat6a-ethernet':return 'cat6a';case 'cat8-ethernet':return 'cat8';
+  case 'om3-lc-lc':return 'om3';case 'om5-lc-lc':return 'om5';
+  case 'om4-lc-lc':case 'mpo12-om4':case 'mpo16-om4':return 'om4';case 'os2-lc-lc':case 'mpo12-os2':return 'os2';
+  case 'sfp28-dac':case 'qsfp28-dac':case 'qsfp56-dac':case 'qsfpdd-dac':case 'qsfp28-4x25g-dac':case 'qsfpdd-2x100g-dac':case 'osfp-dac':return 'dac';
   case 'qsfp28-aoc':return 'aoc';case 'stack-cable':return 'stack';
  }
  if(media==='copper')return 'cat6';
- return simOptic==='LR'||simOptic==='CWDM4'||simOptic==='PSM4'?'os2':simOptic==='DAC'?'dac':'om4';
+ return simOptic&&/^(LR|LX|ZX|ER|ZR|CWDM4|PSM4)$/.test(simOptic)?'os2':simOptic==='DAC'?'dac':'om4';
 }
 /** Catalogue optic seated at an active end of a fibre cable (SR/LR resolve by port rate). */
 export function opticOf(d:Device,port:string):OpticSpec|undefined{
@@ -165,6 +166,7 @@ export function opticOf(d:Device,port:string):OpticSpec|undefined{
  const rate=portMaxRate(d,port)/1000;
  if(sim==='SR'&&rate<=1)return OPTICS['sfp-1g-sx'];
  if(sim==='LR'&&rate<=1)return OPTICS['sfp-1g-lx'];
+ if((sim==='LX'||sim==='ZX')||(sim==='ER'||sim==='ZR'))return opticForSim(sim,rate);
  return opticForSim(sim,rate<=10?10:rate);
 }
 const worst=(vs:Verdict[]):Verdict=>vs.includes('fail')?'fail':vs.includes('warn')?'warn':vs.every(v=>v==='unknown')?'unknown':'pass';

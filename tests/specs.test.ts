@@ -132,3 +132,16 @@ test('QA round: PoE/stacking derivation, MLAG audit, PSU PIDs, licence pairing, 
  const fw=dev('firewall','fpr-1140');const sfp=dataJacks(fw).find(j=>j.conn==='SFP')!.slot!;assert.equal(transceiverPid(fw,sfp)?.pid,'GLC-SX-MMD');
  const q=dataJacks(nx).find(j=>j.conn==='QSFP28')!.slot!;assert.equal(transceiverPid(nx,q)?.pid,'QSFP-100G-SR4-S');
 });
+
+test('NVIDIA AI fabric: features, cooling, NVUE/NVOS CLI text',()=>{
+ assert.equal(featureSupport('sn5600','RoCE').supported,true);assert.equal(featureSupport('sn5600','PFC').supported,true);assert.equal(featureSupport('sn5600','ECN').supported,true);
+ assert.equal(featureSupport('sn5600','adaptive routing').supported,true);assert.equal(featureSupport('sn5600','SHARP').supported,false);
+ assert.equal(featureSupport('q3400','SHARP').supported,true);assert.equal(featureSupport('q3400','adaptive routing').supported,true);assert.equal(featureSupport('q3400','BGP').supported,false);
+ assert.equal(featureSupport('gb300-nvswitch-tray','NVLink').supported,true);assert.equal(featureSupport('gb300-compute-tray','NVLink').supported,true);
+ assert.equal(SPECS['gb300-compute-tray'].cooling?.type,'liquid');assert.ok((SPECS['gb300-compute-tray'].cooling?.liquidShare??0)>=0.8);
+ assert.ok(datasheetRows('gb300-compute-tray').some(s=>s.rows.some(([k,v])=>k==='Cooling'&&/liquid/.test(v))));
+ const sn={kind:'switch' as const,modelKey:'sn5600' as const,name:'leaf1'},q={kind:'switch' as const,modelKey:'q3400' as const};
+ assert.ok(showVersionLines(sn).some(l=>/Cumulus Linux/.test(l)));assert.ok(showPlatformLines(sn).some(l=>/Spectrum-4/.test(l)));
+ assert.ok(showVersionLines(q).some(l=>/NVOS/.test(l)));assert.ok(showPlatformLines(q).some(l=>/Quantum-X800/.test(l)));
+ assert.ok(showLicenseLines(sn).some(l=>/no feature licence/.test(l)));
+});

@@ -8,7 +8,7 @@ import type {NetConfig,SimEvent} from '../net/types.ts';
 import {hash} from '../portTelemetry.ts';
 import {portsWithLanes,stackMemberNumber} from '../net/topology.ts';
 
-export type Flavor='ios'|'nxos'|'eos'|'junos'|'fboss'|'aruba'|'nvue'|'ftd'|'fortios'|'panos'|'ap'|'unifi'|'meraki'|'webui'|'none'|'host';
+export type Flavor='ios'|'nxos'|'eos'|'junos'|'fboss'|'aruba'|'nvue'|'nvos'|'ftd'|'fortios'|'panos'|'ap'|'unifi'|'meraki'|'webui'|'none'|'host';
 
 /** Extra persisted fields the CLI keeps on Device.net beyond the shared contract (sanitizeNet keeps unknown keys). */
 export type NetExt=NetConfig&{
@@ -34,6 +34,7 @@ export function flavorOf(d:Device):Flavor{
  const m=modelKey(d),r=String(d.reference??'');
  if(/^(wedge|minipack|backpack)/.test(m))return 'fboss';
  if(/^(sn\d|nvidia-sn|spectrum)/i.test(m))return 'nvue';
+ if(/^(q\d{4}|qm\d|quantum|gb\d+-nvswitch)/i.test(m))return 'nvos';
  if(/^(ms\d|mr\d|mg\d|mv\d|mx(6[4-8]|75|8[45]|95|105|250|450)\b)/.test(m))return 'meraki';
  if(r.startsWith('nexus')||/^(n9k|nexus)/.test(m))return 'nxos';
  if(r.startsWith('qfx')||/^(ex|qfx|mx|srx)\d/.test(m))return 'junos';
@@ -68,7 +69,7 @@ export const cliName=(d:Device,p:string):string=>{
 const cliNameRaw=(d:Device,p:string):string=>{
  const f=flavorOf(d);
  if(f==='fboss'){const j=jackFor(d,p)?.label;if(j&&/^eth\d/.test(j))return j;const i=ports(d).indexOf(p);return p.startsWith('Fo')?`eth1/${31+Math.max(0,ports(d).filter(x=>x.startsWith('Fo')).indexOf(p))}/1`:`eth1/${i+1}/1`;}
- if(f==='nvue'){const j=jackFor(d,p)?.label;if(j&&/^swp\d/.test(j))return j;const ps=ports(d).filter(x=>!/^(Sk|Mg|Con)/.test(x));const i=ps.indexOf(p);return i>=0?`swp${i+1}`:p.toLowerCase();}
+ if(f==='nvue'){const j=jackFor(d,p)?.label;if(j&&/^swp\d/.test(j))return j.split(/\s/)[0];const ps=ports(d).filter(x=>!/^(Sk|Mg|Con)/.test(x));const i=ps.indexOf(p);return i>=0?`swp${i+1}`:p.toLowerCase();}
  if(f==='eos'){const j=jackFor(d,p)?.label;if(j&&/^Et/.test(j))return j;const i=ports(d).indexOf(p);return `Ethernet${p.startsWith('Fo')?31+ports(d).filter(x=>x.startsWith('Fo')).indexOf(p):i+1}/1`;}
  if(d.kind==='server')return serverIfName(d,p);
  const j=jackFor(d,p)?.label;const n=j&&!/\s/.test(j)?j:legacyName(d,p);

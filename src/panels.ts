@@ -688,21 +688,21 @@ function aiSpec(m:string|undefined):PanelSpec|undefined{
    jacks.push({x:-62,y:-6,w:11,h:9,type:'rj45',conn:'management',label:'BMC · 1GbE OOB management (RJ-45)'},{x:-74,y:-4,w:8,h:5,type:'usb',conn:'USB',label:'USB · service console'});
    for(let i=0;i<8;i++)extras.push({kind:'module',x:-184+i*13,y:-18,w:11,h:36,fill:'#2b3138',text:'',label:`E1.S NVMe bay ${i+1}`});
    extras.push(...ledRow(160,-12,3,7),{kind:'button',x:176,y:6,w:6,h:6,fill:'#c9d1d6',label:'POWER'},{kind:'text',x:-80,y:10,w:100,h:8,text:'2 × Grace · 4 × Blackwell Ultra'});
-   return orv3({u:1,body:'#1d2226',bezel:'#3d454c',ink:'#76b900',brand:'NVIDIA',model:'GB300 NVL72 compute tray · 2 × Grace + 4 × Blackwell Ultra',view:'Front I/O',jacks,extras,fans:0,legend:['PWR','STAT','BEACON'],
+   return orv3({u:1,body:'#3b444c',bezel:'#8d979f',ink:'#76b900',brand:'NVIDIA',model:'GB300 NVL72 compute tray · 2 × Grace + 4 × Blackwell Ultra',view:'Front I/O',jacks,extras,fans:0,legend:['PWR','STAT','BEACON'],
     rearExtras:[QD(-170,-12,'Coolant supply quick-disconnect (blue)',true),QD(-156,-12,'Coolant return quick-disconnect (red)',false),{kind:'module',x:40,y:-18,w:130,h:36,fill:'#6b7280',text:'NVLink spine connectors',label:'NVLink 5 blind-mate connectors to the rack cable cartridges (1.8 TB/s per GPU)'}],
     note:'1U liquid-cooled tray: 2 Grace CPUs and 4 Blackwell Ultra GPUs on cold plates, 4 × ConnectX-8 800G (one per GPU, backend), BlueField-3 2 × 200G (frontend), BMC 1GbE, 8 × E1.S. Rear: NVLink spine blind-mate, coolant QDs, busbar clip. Faceplate positions illustrative (approx).'});
   }
   case 'gb300-nvswitch-tray':{
    const jacks:Jack[]=[{x:-62,y:-6,w:11,h:9,type:'rj45',conn:'RJ45',label:'MGMT · 1GbE OOB (RJ-45)'},{x:-48,y:-6,w:11,h:9,type:'rj45',conn:'management',label:'Console · RS-232 (RJ-45)'},{x:-34,y:-4,w:8,h:5,type:'usb',conn:'USB',label:'USB · service'}];
    const extras:Extra[]=[{kind:'module',x:0,y:-16,w:80,h:32,fill:'#22302a',text:'NVLink switch',label:'NVLink 5 switch ASIC 1'},{kind:'module',x:86,y:-16,w:80,h:32,fill:'#22302a',text:'NVLink switch',label:'NVLink 5 switch ASIC 2'},...ledRow(-170,-6,3,7)];
-   return orv3({u:1,body:'#1d2226',bezel:'#3d454c',ink:'#76b900',brand:'NVIDIA',model:'GB300 NVL72 NVLink switch tray · 2 × NVLink 5 switch',view:'Front',jacks,extras,fans:0,legend:['PWR','STAT','BEACON'],
+   return orv3({u:1,body:'#323a33',bezel:'#7f8a80',ink:'#76b900',brand:'NVIDIA',model:'GB300 NVL72 NVLink switch tray · 2 × NVLink 5 switch',view:'Front',jacks,extras,fans:0,legend:['PWR','STAT','BEACON'],
     rearExtras:[QD(-170,-12,'Coolant supply quick-disconnect (blue)',true),QD(-156,-12,'Coolant return quick-disconnect (red)',false),{kind:'module',x:34,y:-18,w:140,h:36,fill:'#6b7280',text:'NVLink cable cartridge',label:'NVLink spine: copper cable cartridge (field-replaceable)'}],
     note:'9 switch trays form the NVLink 5 domain (72 GPUs, ≈ 130 TB/s). All NVLink cabling is the rear copper spine (cable cartridges), not front ports; the front has only management. Layout illustrative (approx).'});
   }
   case 'gb300-power-shelf':{
    const extras:Extra[]=[];for(let i=1;i<=6;i++)extras.push({kind:'psu',x:-184+(i-1)*52,y:-21,w:48,h:42,fill:'#9aa4ab',text:`PSU ${i}`});
    extras.push(...ledCol(132,-18,3,10));
-   return orv3({u:1,body:'#3a4046',bezel:'#5b636a',ink:'#f2f5f6',brand:'ORv3 HPR',model:'33 kW power shelf · 6 × 5.5 kW PSU, 48/50 V busbar',view:'Front',jacks:[{x:150,y:-6,w:11,h:9,type:'rj45',conn:'management',label:'Shelf manager · Modbus/RS-485 (RJ-45)'}],extras,
+   return orv3({u:1,body:'#3a4046',bezel:'#5b636a',ink:'#f2f5f6',brand:'ORv3 HPR',model:'33 kW power shelf · 6 × 5.5 kW PSU, 48/50 V busbar',view:'Front',jacks:[{x:150,y:-6,w:11,h:9,type:'rj45',conn:'RJ45',label:'PMC · shelf power-management controller 1GbE (OOB)'}],extras,
     note:'ORv3 high-power-rack shelf: 6 hot-swap 5.5 kW PSUs (N+1 within the shelf), 33 kW per shelf; NVL72 racks use several shelves N+N across A/B feeds (approx).'});
   }
   case 'sn5600':{

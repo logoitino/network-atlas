@@ -6,6 +6,7 @@ import {dev,board,link,cli,host,show,newRt} from './enterprise-kit.ts';
 import {setCableLength} from '../src/path/lengths.ts';
 import {ports,type Board,type Device} from '../src/board.ts';
 import {cliName} from '../src/cli/common.ts';
+import {linkDetail} from '../src/hardware.ts';
 
 const patch=(b:Board,id:string,p:Partial<Device>)=>({...b,devices:b.devices.map(d=>d.id===id?{...d,...p}:d)});
 
@@ -72,10 +73,11 @@ test('running-config reflects physical settings on every vendor (speed/duplex/MT
 });
 
 test('NVIDIA Spectrum-X (SN5600, NVUE): interfaces, eBGP with remote-as external, RoCE lossless QoS, nv show; GPU-host RDMA tools',()=>{
- const rt=newRt();let b=board([dev('switch','l1','LEAF1','sn5600'),dev('switch','l2','LEAF2','sn5600'),dev('server','g1','GPU1','r760'),dev('server','g2','GPU2','r760'),dev('server','gt','GT','grand-teton')]);
+ const rt=newRt();let b=board([dev('switch','l1','LEAF1','sn5600'),dev('switch','l2','LEAF2','sn5600'),dev('server','g1','GPU1','gb300-compute-tray'),dev('server','g2','GPU2','gb300-compute-tray'),dev('server','gt','GT','grand-teton')]);
  const L1=b.devices[0];assert.match(show(b,'l1','nv show system',rt),/build\s+Cumulus Linux/);void L1;
- const sw=(k:number)=>cliName(L1,ports(L1).filter(p=>/^Fo/.test(p))[k]);const S1=sw(0),S2=sw(1);
- b=link(b,'l1',S1,'l2',S1);b=link(b,'g1','ens3f0','l1',S2);b=link(b,'g2','ens3f0','l2',S2);
+ const S1='swp1',S2='swp2';
+ b=link(b,'l1',S1,'l2',S1);b=link(b,'g1','ens1f0','l1',S2);b=link(b,'g2','ens1f0','l2',S2);
+ for(const c of b.cables)assert.ok(linkDetail(b,c).up,`${c.type}: ${linkDetail(b,c).reason}`);
  const cfg=(h:string,asn:number,me:string,peer:string,net:string)=>[`nv set system hostname ${h}`,`nv set interface ${S1} ip address ${me}/31`,`nv set interface ${S1} link mtu 9216`,`nv set interface ${S1} link fec rs`,`nv set interface ${S2} ip address ${net}.1/24`,`nv set interface lo ip address 10.255.0.${asn%10}/32`,
   `nv set router bgp autonomous-system ${asn}`,`nv set router bgp router-id 10.255.0.${asn%10}`,`nv set vrf default router bgp neighbor ${peer} remote-as external`,`nv set vrf default router bgp address-family ipv4-unicast network ${net}.0/24`,
   'nv set qos roce mode lossless','nv set qos pfc default-global switch-priority 3','nv set qos congestion-control default-global traffic-class 3 min-threshold 150KB','nv set qos congestion-control default-global traffic-class 3 max-threshold 1500KB','nv config apply -y','nv config save'];
@@ -91,13 +93,13 @@ test('NVIDIA Spectrum-X (SN5600, NVUE): interfaces, eBGP with remote-as external
  assert.match(show(b,'l1','nv config show -o commands',rt),/nv set qos roce mode lossless/);
  assert.match(cli(b,'l1',['nv set interface swp99 ip address 1.1.1.1/24','nv config apply -y'],rt).out,/Invalid config[\s\S]*swp99 does not exist/);
  assert.match(cli(b,'l1',['net show interface'],rt).out,/NCLU \(net\) was removed/);
- for(const [g,net] of [['g1','10.1.1'],['g2','10.1.2']] as const){const h=host(b,g,[`ip addr add ${net}.10/24 dev ens3f0`,`ip route add default via ${net}.1`],rt);b=h.b;assert.deepEqual(h.errors,[]);}
+ for(const [g,net] of [['g1','10.1.1'],['g2','10.1.2']] as const){const h=host(b,g,[`ip addr add ${net}.10/24 dev ens1f0`,`ip route add default via ${net}.1`],rt);b=h.b;assert.deepEqual(h.errors,[]);}
  rt.ping(b,'g1','10.1.2.10',{count:1});assert.ok(rt.ping(b,'g1','10.1.2.10').ok,'GPU1 → GPU2 across the NVUE eBGP fabric');
  assert.match(show(b,'l1',"sudo vtysh -c 'show ip bgp summary'",rt),/10\.0\.0\.1\s+4\s+65102[\s\S]*\s+1\s+\d+$/m);
  // GPU host RDMA tools
- assert.match(host(b,'g1',['ibdev2netdev'],rt).out,/mlx5_0 port 1 ==> ens3f0 \(Up\)/);assert.match(host(b,'gt',['ibdev2netdev'],rt).out,/mlx5_0 port 1 ==> beth0 \(Down\)[\s\S]*mlx5_7 port 1 ==> beth7/);
- let h=host(b,'g1',['mlnx_qos -i ens3f0 --pfc 0,0,0,1,0,0,0,0 --trust dscp'],rt);b=h.b;assert.match(h.out,/Priority trust state: dscp[\s\S]*enabled     0   0   0   1   0   0   0   0/);
- assert.match(host(b,'g1',['mlnx_qos -i ens3f0'],rt).out,/enabled     0   0   0   1/);
- assert.match(host(b,'g1',['show_gids'],rt).out,/mlx5_0\t1\t3\t.*10\.1\.1\.10\s+\tv2\tens3f0/);
- assert.match(host(b,'g1',['ethtool -m ens3f0'],rt).out,/Identifier\s+: 0x03 \(SFP\)[\s\S]*Rcvr signal avg optical power\(Channel 1\) : [\d.]+ mW \/ -?[\d.]+ dBm/);assert.match(host(b,'gt',['ethtool -m beth3'],rt).out,/Module not present|Identifier/);
+ assert.match(host(b,'g1',['ibdev2netdev'],rt).out,/mlx5_0 port 1 ==> ens1f0 \(Up\)/);assert.match(host(b,'gt',['ibdev2netdev'],rt).out,/mlx5_0 port 1 ==> beth0 \(Down\)[\s\S]*mlx5_7 port 1 ==> beth7/);
+ let h=host(b,'g1',['mlnx_qos -i ens1f0 --pfc 0,0,0,1,0,0,0,0 --trust dscp'],rt);b=h.b;assert.match(h.out,/Priority trust state: dscp[\s\S]*enabled     0   0   0   1   0   0   0   0/);
+ assert.match(host(b,'g1',['mlnx_qos -i ens1f0'],rt).out,/enabled     0   0   0   1/);
+ assert.match(host(b,'g1',['show_gids'],rt).out,/mlx5_0\t1\t3\t.*10\.1\.1\.10\s+\tv2\tens1f0/);
+ assert.match(host(b,'g1',['ethtool -m ens1f0'],rt).out,/Identifier\s+: 0x03 \(SFP\)[\s\S]*Rcvr signal avg optical power\(Channel 1\) : [\d.]+ mW \/ -?[\d.]+ dBm/);assert.match(host(b,'gt',['ethtool -m beth3'],rt).out,/Module not present|Identifier/);
 });

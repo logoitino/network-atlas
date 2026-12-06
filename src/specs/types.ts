@@ -1,15 +1,16 @@
 /* Datasheet capability model types (owned by src/specs). Every number is a vendor public-datasheet value unless the
    spec's `confidence` is 'approx' or the field is listed in `approx` — those are class figures or OCP-public estimates. */
 
-export type OsFamily='IOS-XE'|'NX-OS'|'EOS'|'Junos'|'AOS-CX'|'FortiOS'|'FortiSwitchOS'|'PAN-OS'|'FTD'|'FBOSS'|'UniFi OS'|'Linux'|'Windows'|'Cisco PhoneOS'|'AP firmware'|'Router firmware'|'BMC firmware'|'Meraki'|'none';
+export type OsFamily='IOS-XE'|'NX-OS'|'EOS'|'Junos'|'AOS-CX'|'FortiOS'|'FortiSwitchOS'|'PAN-OS'|'FTD'|'FBOSS'|'UniFi OS'|'Linux'|'Windows'|'Cisco PhoneOS'|'AP firmware'|'Router firmware'|'BMC firmware'|'Meraki'|'Cumulus Linux'|'NVOS'|'none';
 export type PoeStd='802.3af'|'802.3at'|'802.3bt-t3'|'802.3bt-t4'|'UPOE'|'UPOE+';
-export type Connector='RJ45'|'SFP'|'SFP+'|'SFP28'|'SFP56'|'QSFP'|'QSFP+'|'QSFP28'|'QSFP56'|'QSFP-DD'|'OSFP'|'LC'|'SC/APC'|'USB'|'RJ45-console'|'USB-C';
+export type Connector='RJ45'|'SFP'|'SFP+'|'SFP28'|'SFP56'|'QSFP'|'QSFP+'|'QSFP28'|'QSFP56'|'QSFP-DD'|'OSFP'|'OSFP1600'|'MPO'|'LC'|'SC/APC'|'USB'|'RJ45-console'|'USB-C';
 
 export type PortGroup={
  count:number;connector:Connector;speedsG:number[];poe?:PoeStd;mgig?:boolean;breakout?:string;
  /** Role shown in datasheet rows: 'access', 'uplink', 'WAN', 'BMC' … */role?:string;
  /** false = real port the 2D/3D faceplate does not model (flagged for the hardware agent). */faceplate?:false;
  /** Connector the faceplate draws when it differs from the real one (flagged). */faceplateAs?:Connector;
+ /** Passive pass-through shown but not simulated (excluded from faceplate comparison, not flagged). */passive?:true;
  note?:string;
 };
 export type UplinkModule={pid:string;ports:PortGroup[];note?:string};
@@ -33,6 +34,7 @@ export type DeviceSpec={
  lagGroups?:number;lagMembersMax?:number;jumboMtu?:number;vrfMax?:number;ecmpPaths?:number;hsrpGroups?:number;natEntries?:number;dramGB?:number;flashGB?:number;
  stack?:{technology:string;members:number;bandwidthGbps?:number;note?:string};
  features?:Record<string,FeatureEntry>;
+ cooling?:{type:'air'|'liquid'|'hybrid';liquidShare?:number;note?:string};
  // security appliances
  firewall?:{firewallThroughputGbps?:number;threatProtectionGbps?:number;ipsGbps?:number;ngfwGbps?:number;ipsecVpnGbps?:number;sslVpnGbps?:number;maxSessions?:number;newSessionsPerSec?:number;maxVpnTunnels?:number;clientVpnTunnels?:number;interfaces?:string};
  // wireless

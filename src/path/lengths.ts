@@ -37,6 +37,8 @@ export type CableLength={
 export const WORLD_M=0.1;
 export const ROUTE_FACTOR_BUILDING=1.3,ROUTE_FACTOR_OSP=1.5,FLOOR_HEIGHT_M=4;
 export const RACK_PITCH_M=0.6,VERTICAL_DROP_M=1.2,ROW_PITCH_M=2.4;
+/** Longest plausible in-wall run inside one house (m). */
+export const HOME_MAX_RUN_M=40;
 export const TIA_PERMANENT_LINK_M=90,TIA_CORDS_M=10,TIA_CHANNEL_M=100;
 /** Default outside-plant route length when site geometry is absent (assumption, by environment). */
 export const DEFAULT_OSP_M:Record<Environment,number>={home:1500,office:2500,campus:4000,datacenter:8000};
@@ -139,22 +141,36 @@ export function cableLength(b:Board,c:Cable):CableLength{
   const za=zoneOfDev(b,a,sa),zz=zoneOfDev(b,z,sa);
   if(za||zz){
    const infraA=INFRA_KINDS.has(a.kind),infraZ=INFRA_KINDS.has(z.kind);
-   const ep=infraA&&!infraZ?z:a,epZone=ep===a?za:zz,swZone=(ep===a?zz:za)??(epZone?servingRoom(sa,epZone):undefined);
+   const ep=infraA&&!infraZ?z:a,swZone=(ep===a?zz:za)??((ep===a?za:zz)?servingRoom(sa,(ep===a?za:zz)!):undefined);
+   let epZone=ep===a?za:zz;const remap:string[]=[];
+   // A desk outlet is fed from a telecom room in its own building: an endpoint zoned in another building than its switch
+   // is measured as if its outlet sat in the equivalent room of the switch's building (horizontal cabling never crosses buildings).
+   if(epZone&&swZone&&!(infraA&&infraZ)&&building(epZone)!==building(swZone)){
+    const inB=(sa.zones??[]).filter(x=>building(x)===building(swZone)&&x.kind!=='idf'&&x.kind!=='mdf'&&x.kind!=='closet');
+    const pick=inB.find(x=>x.kind===epZone!.kind&&x.floor===epZone!.floor)??inB.find(x=>x.kind===epZone!.kind&&x.floor===swZone.floor)??inB.filter(x=>x.kind==='office'||x.kind==='room').sort((p,q)=>Math.hypot(centre(p)[0]-centre(swZone)[0],centre(p)[1]-centre(swZone)[1])-Math.hypot(centre(q)[0]-centre(swZone)[0],centre(q)[1]-centre(swZone)[1]))[0];
+    if(pick){remap.push(`${ep.name} is zoned in ${epZone.name} but patched to ${swZone.name}: measured from ${pick.name} (horizontal cabling stays inside one building).`);epZone=pick;}
+   }
    if(epZone&&swZone){
     const [x1,y1]=centre(epZone),[x2,y2]=centre(swZone),flat=Math.hypot(x1-x2,y1-y2)*WORLD_M*ROUTE_FACTOR_BUILDING;
     const floors=Math.abs((epZone.floor??1)-(swZone.floor??1)),bldg=building(epZone)!==building(swZone);
+    if(bldg&&c.media==='copper'&&c.type!=='stack-cable'){
+     // Twisted pair is not run between buildings (ground-potential / lightning, TIA-568 backbone is fibre): the two ends
+     // must really share a room, so the zone assignment is treated as stale and the run as an in-room patch.
+     return make('zone',[{part:'patch cord',m:3}],env,[`Copper between ${building(epZone)} and ${building(swZone)} is not a real install (inter-building backbone is fibre): treated as co-located in ${swZone.name}. Move both devices into one zone, or use fibre.`]);
+    }
     if(infraA&&infraZ||bldg){
      return make(bldg?'site':'zone',[{part:'patch cord',m:4},{part:'riser/backbone',m:flat+FLOOR_HEIGHT_M*floors},{part:'service loop',m:bldg?10:3}],env,[bldg?`Campus backbone ${building(epZone)} → ${building(swZone)}.`:`Backbone ${epZone.name} → ${swZone.name}${floors?`, ${floors} floor${floors>1?'s':''} × ${FLOOR_HEIGHT_M} m riser`:''}.`]);
     }
-    const horiz=flat+FLOOR_HEIGHT_M*floors+3;// +3 m service loop at the telecom room counts inside the permanent link
-    const notes=[`${epZone.name} → ${swZone.name}: centroid distance × ${ROUTE_FACTOR_BUILDING} route factor${floors?` + ${floors} × ${FLOOR_HEIGHT_M} m floor`:''}, incl. 3 m service loop.`];
+    let horiz=flat+FLOOR_HEIGHT_M*floors+3;// +3 m service loop at the telecom room counts inside the permanent link
+    const notes=[...remap,`${epZone.name} → ${swZone.name}: centroid distance × ${ROUTE_FACTOR_BUILDING} route factor${floors?` + ${floors} × ${FLOOR_HEIGHT_M} m floor`:''}, incl. 3 m service loop.`];
+    if(env==='home'&&horiz>HOME_MAX_RUN_M){notes.push(`Capped at ${HOME_MAX_RUN_M} m: no run inside one house is longer.`);horiz=HOME_MAX_RUN_M;}
     if(env!=='home'&&horiz>TIA_PERMANENT_LINK_M)notes.push(`Permanent link ${r1(horiz)} m exceeds TIA-568 ${TIA_PERMANENT_LINK_M} m: serve this room from a closer IDF.`);
     return make('zone',[{part:'patch cord',m:env==='home'?2:5},{part:'horizontal',m:horiz-3},{part:'service loop',m:3}],env,notes);
    }
   }
  }
  if(va&&vz&&!sa&&!sz){const v=virtualRun(b,c,a,z,va,vz,env);if(v)return mapOverride(v,a,z);}
- const t=typicalRun(b,c,a,z,env);return t.authoritative?t:mapOverride(t,a,z);
+ const t=typicalRun(b,c,a,z,env);return t.authoritative||(a.site&&a.site===z.site)?t:mapOverride(t,a,z);
 }
 
 // ───────────────────────────── synthesized floor plan (boards without sites)
@@ -241,7 +257,8 @@ function typicalRun(b:Board,c:Cable,a:Device,z:Device,env:Environment):CableLeng
   return make('map',[{part:'patch cord',m:5},{part:'horizontal',m:h},{part:'service loop',m:3}],env,['TIA-568 horizontal: permanent link (incl. 3 m service loop at the IDF) + 3 m work-area cord + 2 m equipment cord.',note]);
  }
  // infrastructure without racks: the network map is the floor plan (40 map px ≈ 1 m, the app-wide convention)
- if(INFRA_KINDS.has(a.kind)&&INFRA_KINDS.has(z.kind)){const m=Math.max(1,Math.round(Math.hypot(a.x-z.x,a.y-z.y)/40));
+ const sameSite=Boolean(a.site&&a.site===z.site);
+ if(INFRA_KINDS.has(a.kind)&&INFRA_KINDS.has(z.kind)&&!sameSite){const m=Math.max(1,Math.round(Math.hypot(a.x-z.x,a.y-z.y)/40));
   return make('map',m<=3?[{part:'patch cord',m}]:[{part:'patch cord',m:Math.min(4,m*0.1)},{part:'riser/backbone',m:m-Math.min(4,m*0.1)}],env,['No rack or site for these devices: map distance (40 px ≈ 1 m).'],{authoritative:true});}
  if(env==='home')return make('map',[{part:'patch cord',m:1+Math.round(f*2)/2}],env,['Home: router and switch sit together in the utility closet.']);
  if(a.kind==='server'||z.kind==='server')return make('map',[{part:'patch cord',m:3},{part:'horizontal',m:5+f*15}],env,['Unracked server: equipment-room run assumed.',note]);

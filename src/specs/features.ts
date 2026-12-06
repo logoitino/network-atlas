@@ -12,7 +12,7 @@ export const FEATURES:Record<string,string>={
  'dhcp-snooping':'DHCP snooping',dai:'Dynamic ARP inspection',ipsg:'IP source guard',qos:'QoS',ptp:'PTP (IEEE 1588)',netflow:'NetFlow / IPFIX',sflow:'sFlow',
  lldp:'LLDP',cdp:'CDP','perpetual-poe':'Perpetual PoE','fast-poe':'Fast PoE',stacking:'Stacking',mlag:'MLAG / multi-chassis LAG',nat:'NAT',ipsec:'IPsec VPN',
  'ssl-vpn':'SSL / remote-access VPN',ips:'IPS',appid:'Application ID',url:'URL filtering',svi:'SVIs / inter-VLAN routing',lacp:'LACP',stp:'Spanning tree',
- ipv6:'IPv6',dhcp:'DHCP server',poe:'PoE (power sourcing)',
+ ipv6:'IPv6',dhcp:'DHCP server',poe:'PoE (power sourcing)',roce:'RoCEv2',pfc:'PFC (802.1Qbb)',ecn:'ECN',etsdcbx:'ETS / DCBX','adaptive-routing':'Adaptive routing',sharp:'SHARP in-network compute',nvlink:'NVLink',infiniband:'InfiniBand','subnet-manager':'InfiniBand subnet manager',
 };
 /** Aliases → canonical key (lower-case input). */
 export const FEATURE_ALIASES:Record<string,string>={
@@ -22,7 +22,7 @@ export const FEATURE_ALIASES:Record<string,string>={
  'stackwise':'stacking','stack':'stacking','vsf':'stacking','virtual chassis':'stacking','stackwise-80':'stacking','stackwise-480':'stacking',
  'app-id':'appid','application id':'appid','avc':'appid','url filtering':'url','url-filtering':'url','web filtering':'url','ssl vpn':'ssl-vpn','sslvpn':'ssl-vpn',
  'remote access vpn':'ssl-vpn','anyconnect':'ssl-vpn','globalprotect':'ssl-vpn','ipsec':'ipsec','vpn':'ipsec','pat':'nat','inter-vlan routing':'svi','ip routing':'svi',
- 'routing':'static','static route':'static','static routes':'static','perpetual poe':'perpetual-poe','power over ethernet':'poe','poe+':'poe','upoe':'poe','upoe+':'poe','pse':'poe','fast poe':'fast-poe','1588':'ptp','ieee 1588':'ptp',
+ 'routing':'static','static route':'static','static routes':'static','perpetual poe':'perpetual-poe','power over ethernet':'poe','poe+':'poe','upoe':'poe','upoe+':'poe','pse':'poe','rdma':'roce','rocev2':'roce','priority flow control':'pfc','802.1qbb':'pfc','explicit congestion notification':'ecn','ar':'adaptive-routing','adaptive routing':'adaptive-routing','sharpv4':'sharp','sharp':'sharp','nvlink 5':'nvlink','nvswitch':'nvlink','ib':'infiniband','sm':'subnet-manager','ufm':'subnet-manager','fast poe':'fast-poe','1588':'ptp','ieee 1588':'ptp',
 };
 
 const L2BASE:Record<string,FeatureEntry>={lldp:Y(),lacp:Y(),stp:Y('RSTP / MSTP'),qos:Y(),dot1x:Y(),mab:Y(),'port-security':Y(),'dhcp-snooping':Y(),dai:Y(),ipsg:Y(),ipv6:Y()};

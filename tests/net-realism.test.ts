@@ -147,3 +147,13 @@ test('AI fabric: a failed fabric link slows the job; GB300 NVL72 rack keeps all-
  const failed=createNetRuntime().aiJob(L.b,{gpus:32,sizeMB:512});assert.ok(failed.jctMs>ok,`${failed.jctMs} > ${ok}`);
  const N=aiFabric(1);N.b={...N.b,racks:[{id:'nvl',name:'GB300 NVL72 rack',units:48}],devices:N.b.devices.map(d=>d.kind==='server'?{...d,rack:'nvl'}:d)};
  const r=createNetRuntime().aiJob(N.b,{gpus:32,sizeMB:1024});assert.equal(r.domains.length,1);assert.equal(r.fabricLoadMbps,0);assert.equal(r.bottleneck.kind,'nvlink');assert.ok(r.jctMs<ok);});
+
+test('AI fabric: BlueField-3 / DPU / frontend / storage ports are not backend rails — collectives use only the ConnectX rails',async()=>{
+ const {nicPorts,isFrontendPort}=await import('../src/net/ai.ts');
+ const L=newLab();place(L,'server','T1','gb300-compute-tray');const t=L.b.devices.find(d=>d.id==='t1')!;
+ assert.deepEqual(nicPorts(t),['Fo1','Fo2','Fo3','Fo4'],'4 × CX8 rails; DPU p0/p1 (Fo5/Fo6) excluded');assert.ok(isFrontendPort(t,'Fo5')&&isFrontendPort(t,'Fo6'));
+ // a port described as storage on any GPU host is excluded too
+ const G=aiFabric(1);const g1=G.b.devices.find(d=>d.id==='g1')!;g1.net={...g1.net,ifaces:{...g1.net?.ifaces,Fo2:{description:'storage fabric'}}};assert.ok(!nicPorts(g1).includes('Fo2'));
+ // frontend links up but backend rails down → the job refuses to run over the frontend
+ const F=aiFabric(1);const h=F.b.devices.find(d=>d.id==='g1')!;for(const p of ['Fo2','Fo3','Fo4','Fo5'])h.net={...h.net,ifaces:{...h.net?.ifaces,[p]:{description:'BlueField-3 frontend'}}};
+ const r=createNetRuntime().aiJob(F.b,{gpus:32,sizeMB:64});assert.equal(r.ok,false);assert.match(r.reason!,/G1 has no working fabric NIC link/);});

@@ -3,7 +3,9 @@
    in Open Rack V3 racks with multi-host sleds on short DACs, and one fabric switch (FSW) per plane,
    each RSW uplinking once to every plane. Names follow the public `rswNNN.pNNN.fNN.<site>` pattern;
    addressing is illustrative. */
-import {blank,CABLE_TYPES,key,type Board,type Cable,type CableType,type Device,type Rack} from './board.ts';
+import {blank,CABLE_TYPES,key,ports,type Board,type Cable,type CableType,type Device,type Rack} from './board.ts';
+import {tia606Label} from './panels.ts';
+import {ifName} from './net/topology.ts';
 import type {ApplianceModel} from './references.ts';
 import type {NetConfig} from './net/types.ts';
 import type {OpticKind} from './hardware.ts';
@@ -76,21 +78,79 @@ export function campusPreset():Board{
  return b;
 }
 
-/** NVIDIA GB300 NVL72 rack (illustrative MGX/ORv3-based layout, approx): 18 compute trays + 9 NVLink switch trays,
-    8 × 33 kW HPR power shelves (N+N across A/B), a BBU shelf, and a 19-inch fabric rack with two Spectrum-X SN5600
-    leaves (rail A/B). CX8 #1 of every tray goes to leaf A, CX8 #2 to leaf B, over 800G 2×DR4 optics on MPO-12 APC. */
+/* ───────────── NVIDIA GB300 NVL72 labs (illustrative MGX/ORv3-based layout; approx) ─────────────
+   Every BMC / switch-tray MGMT / power-shelf PMC is cabled (Cat6) to a 48-port OOB switch; every BlueField-3 frontend
+   port goes to a frontend/storage leaf pair over 200G FR4 optics; every ConnectX-8 800G port goes to the backend fabric
+   over 800G 2×DR4 optics on MPO-12 APC. Cable labels follow TIA-606-C (cabinet-RU:port). */
+type Nvl={rack:Rack;code:string;trays:Device[];nvsw:Device[];shelves:Device[];bbu:Device};
+const portNo=(d:Device,p:string)=>Math.max(1,ports(d).indexOf(p)+1);
+function labelled(rackCode:Record<string,string>,a:Device,p:string,z:Device,q:string,type:CableType):Cable{
+ const c=wire(a,p,z,q,type),ta=tia606Label(rackCode[a.rack]??'R',a.unit,portNo(a,p)),tz=tia606Label(rackCode[z.rack]??'R',z.unit,portNo(z,q));return {...c,label:`${ta} / ${tz}`};
+}
+function nvl72Rack(b:Board,n:number,x0:number):Nvl{
+ const code=`NVL${String(n).padStart(2,'0')}`,rack:Rack={id:key(),name:`${code} · GB300 NVL72 · MGX rack (ORv3-based, approx)`,units:48,standard:'orv3'};b.racks.push(rack);
+ const tag=`r${n}.nvl72`;
+ const shelves=[1,2,3,4,32,33,34,35].map((u,i)=>dev('power',`ps${String(i+1).padStart(2,'0')}.${tag}`,x0,40+i*30,{modelKey:'gb300-power-shelf',rack:rack.id,unit:u}));
+ const bbu=dev('power',`bbu01.${tag}`,x0,300,{modelKey:'orv3-bbu-shelf',rack:rack.id,unit:36});
+ const trays=Array.from({length:18},(_,i)=>dev('server',`gpu${String(i+1).padStart(2,'0')}.${tag}`,x0+180+(i%6)*120,60+Math.floor(i/6)*90,{modelKey:'gb300-compute-tray',rack:rack.id,unit:i<10?22+i:5+(i-10)}));
+ const nvsw=Array.from({length:9},(_,i)=>dev('switch',`nvsw${i+1}.${tag}`,x0+180+i*80,360,{modelKey:'gb300-nvswitch-tray',rack:rack.id,unit:13+i}));
+ b.devices.push(...shelves,bbu,...trays,...nvsw);return {rack,code,trays,nvsw,shelves,bbu};
+}
+/** OOB: Cat6 from every tray BMC, switch-tray MGMT and power-shelf PMC to a 48 × 1G switch (Cu1…), uplinked over 10G SR. */
+function oob(b:Board,codes:Record<string,string>,nvl:Nvl,fab:Rack,unit:number,y:number,uplink?:{dev:Device;port:string}):Device{
+ const sw=dev('switch',`oob-${nvl.code.toLowerCase()}`,1300,y,{modelKey:'c9300-48p',rack:fab.id,unit});b.devices.push(sw);let p=1;
+ for(const d of [...nvl.trays,...nvl.nvsw,...nvl.shelves])b.cables.push(labelled(codes,d,'Cu1',sw,`Cu${p++}`,'cat6-ethernet'));
+ if(uplink){seat(sw,'Fo1','SR');seat(uplink.dev,uplink.port,'SR');b.cables.push(labelled(codes,sw,'Fo1',uplink.dev,uplink.port,'om4-lc-lc'));}
+ return sw;
+}
+/** Frontend: BlueField-3 p0 → leaf A, p1 → leaf B (200G FR4 on OS2 duplex LC). */
+function frontend(b:Board,codes:Record<string,string>,trays:Device[],a:Device,z:Device){
+ trays.forEach((t,i)=>{for(const [port,leaf] of [['Fo5',a],['Fo6',z]] as const){const lp=`Fo${i+1}`;seat(t,port,'FR4-200');seat(leaf,lp,'FR4-200');b.cables.push(labelled(codes,t,port,leaf,lp,'os2-lc-lc'));}});
+}
+
+/** One GB300 NVL72 rack: 18 compute trays, 9 NVLink switch trays, 8 × 33 kW HPR shelves (N+N), a BBU, plus a fabric rack with
+    two Spectrum-X SN5600 backend leaves (CX8 #1 → leaf A, #2 → leaf B, #3 → leaf A, #4 → leaf B), a frontend/storage leaf pair
+    (Wedge 400, 200G QSFP56) for the BlueField-3 ports, and a 48 × 1G OOB switch for every BMC/MGMT/PMC. Fully cabled. */
 export function gb300Nvl72Preset():Board{
- const b=blank();
- const nvl:Rack={id:key(),name:'GB300 NVL72 · MGX rack (ORv3-based, approx)',units:48,standard:'orv3'};
- const fab:Rack={id:key(),name:'AI fabric · Spectrum-X leaves',units:42,standard:'eia19'};
- b.racks=[nvl,fab];
- const shelves=[1,2,3,4,32,33,34,35].map((u,i)=>dev('power',`ps${String(i+1).padStart(2,'0')}.nvl72`,140,40+i*30,{modelKey:'gb300-power-shelf',rack:nvl.id,unit:u}));
- const bbu=dev('power','bbu01.nvl72',140,300,{modelKey:'orv3-bbu-shelf',rack:nvl.id,unit:36});
- const trays:Device[]=[];
- for(let i=0;i<18;i++){const u=i<10?22+i:5+(i-10);trays.push(dev('server',`gpu-tray${String(i+1).padStart(2,'0')}.nvl72`,320+(i%6)*120,60+Math.floor(i/6)*90,{modelKey:'gb300-compute-tray',rack:nvl.id,unit:u}));}
- const sw=Array.from({length:9},(_,i)=>dev('switch',`nvsw${i+1}.nvl72`,320+i*80,360,{modelKey:'gb300-nvswitch-tray',rack:nvl.id,unit:13+i}));
+ const b=blank();const nvl=nvl72Rack(b,1,140);
+ const fab:Rack={id:key(),name:'FAB01 · AI fabric, frontend and OOB',units:42,standard:'eia19'};b.racks.push(fab);
+ const codes:Record<string,string>={[nvl.rack.id]:nvl.code,[fab.id]:'FAB01'};
  const leafA=dev('switch','leaf-a.spx',1100,80,{modelKey:'sn5600',rack:fab.id,unit:20}),leafB=dev('switch','leaf-b.spx',1100,220,{modelKey:'sn5600',rack:fab.id,unit:23});
- b.devices=[...shelves,bbu,...trays,...sw,leafA,leafB];
- trays.forEach((t,i)=>{for(const [port,leaf] of [['Fo1',leafA],['Fo2',leafB]] as const){const lp=`Fo${i+1}`;seat(t,port,'2xDR4-800');seat(leaf,lp,'2xDR4-800');b.cables.push(wire(t,port,leaf,lp,'mpo12-os2'));}});
+ const feA=dev('switch','fe-a.front',1300,80,{modelKey:'wedge400',rack:fab.id,unit:30}),feB=dev('switch','fe-b.front',1300,200,{modelKey:'wedge400',rack:fab.id,unit:33});
+ b.devices.push(leafA,leafB,feA,feB);
+ nvl.trays.forEach((t,i)=>{(['Fo1','Fo2','Fo3','Fo4'] as const).forEach((port,k)=>{const leaf=k%2?leafB:leafA,lp=`Fo${i*2+(k>>1)+1}`;seat(t,port,'2xDR4-800');seat(leaf,lp,'2xDR4-800');b.cables.push(labelled(codes,t,port,leaf,lp,'mpo12-os2'));});});
+ frontend(b,codes,nvl.trays,feA,feB);
+ oob(b,codes,nvl,fab,40,320,{dev:leafA,port:'Fo65'});
+ return b;
+}
+
+/** AI pod: 2 GB300 NVL72 racks (144 GPUs, 2 NVLink domains) on a lossless RoCEv2 Spectrum-X fabric. Each rack has two SN5600
+    leaves (trays 1–9 → leaf a, 10–18 → leaf b; all 4 CX8 per tray), each leaf uplinks 8 × 800G to each of two SN5600 spines
+    (36 down : 16 up ≈ 2.25 : 1, so cross-rack collectives are fabric-bound). Leaves: eBGP to the spines, VLAN 10 SVI per leaf,
+    `qos roce mode lossless` (PFC prio 3 + ECN). Hosts: static IP, `mlnx_qos --pfc 0,0,0,1,0,0,0,0` on every CX8. OOB cabled. */
+export function gb300Nvl72PodPreset():Board{
+ const b=blank();const racks=[nvl72Rack(b,1,140),nvl72Rack(b,2,1700)];
+ const fab:Rack={id:key(),name:'FAB01 · Spectrum-X spine/leaf and OOB',units:42,standard:'eia19'};b.racks.push(fab);
+ const codes:Record<string,string>={[fab.id]:'FAB01'};for(const r of racks)codes[r.rack.id]=r.code;
+ const LAN24='255.255.255.0';
+ const spines=[1,2].map(i=>dev('switch',`spine${i}.spx`,2900,80+i*160,{modelKey:'sn5600',rack:fab.id,unit:2+i*3,net:{ipRouting:true,ifaces:{},bgp:{asn:65000,routerId:`10.255.0.${i}`,neighbors:[],networks:[]},roce:{enable:true,mode:'lossless',pfcPrio:[3],ecn:{tc:3,minKB:150,maxKB:1500,prob:100},trust:'dscp'}} as unknown as NetConfig}));
+ b.devices.push(...spines);
+ const spPort=[1,1];let linkNo=0,leafNo=0;
+ racks.forEach((r,ri)=>{
+  for(const half of [0,1]){leafNo++;const L=leafNo;
+   const leaf=dev('switch',`leaf${L}.spx`,2600,60+L*120,{modelKey:'sn5600',rack:fab.id,unit:12+L*3,portProfiles:{},
+    net:{ipRouting:true,vlans:{'10':'gpu'},svis:{'10':{ip:`10.${L}.0.1`,mask:LAN24}},ifaces:{},bgp:{asn:65100+L,routerId:`10.255.1.${L}`,neighbors:[],networks:[{prefix:`10.${L}.0.0`,mask:LAN24}]},roce:{enable:true,mode:'lossless',pfcPrio:[3],ecn:{tc:3,minKB:150,maxKB:1500,prob:100},trust:'dscp'}} as unknown as NetConfig});
+   b.devices.push(leaf);
+   const trays=r.trays.slice(half*9,half*9+9);let lp=1;
+   trays.forEach((t,k)=>{t.net={host:{mode:'static',ip:`10.${L}.0.${11+k}`,mask:LAN24,gateway:`10.${L}.0.1`},qos:{pfc:[3]},hostQos:Object.fromEntries(['Fo1','Fo2','Fo3','Fo4'].map(p=>[ifName(t,p),{pfc:[0,0,0,1,0,0,0,0]}]))} as unknown as NetConfig;
+    for(const port of ['Fo1','Fo2','Fo3','Fo4']){const q=`Fo${lp++}`;seat(t,port,'2xDR4-800');seat(leaf,q,'2xDR4-800');b.cables.push(labelled(codes,t,port,leaf,q,'mpo12-os2'));leaf.portProfiles![q]={mode:'access',vlan:10};}});
+   // 8 × 800G to each spine, routed /31 + eBGP (NVUE `neighbor … remote-as external`)
+   spines.forEach((sp,si)=>{for(let k=0;k<8;k++){const a=`Fo${lp++}`,z=`Fo${spPort[si]++}`,n=linkNo++,ipA=`10.200.${n>>7}.${(n%128)*2}`,ipZ=`10.200.${n>>7}.${(n%128)*2+1}`;
+    seat(leaf,a,'2xDR4-800');seat(sp,z,'2xDR4-800');b.cables.push(labelled(codes,leaf,a,sp,z,'mpo12-os2'));
+    const ln=leaf.net as unknown as {ifaces:Record<string,unknown>;bgp:{neighbors:unknown[]}},sn=sp.net as unknown as {ifaces:Record<string,unknown>;bgp:{neighbors:unknown[]}};
+    ln.ifaces[a]={routed:true,ip:ipA,mask:'255.255.255.254'};sn.ifaces[z]={routed:true,ip:ipZ,mask:'255.255.255.254'};ln.bgp.neighbors.push({ip:ipZ,remoteAs:65000});sn.bgp.neighbors.push({ip:ipA,remoteAs:65100+L});}});
+  }
+  oob(b,codes,r,fab,36+ri*3,300+ri*200,{dev:spines[ri],port:'Fo65'});
+ });
  return b;
 }

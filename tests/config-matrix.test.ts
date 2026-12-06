@@ -57,6 +57,7 @@ function plan(d:Device):Plan{
    'nv set system aaa user netops password N3tops!','nv set system aaa user netops role system-admin','nv set service ssh','nv set service ntp mgmt server 10.99.0.10','nv set service syslog mgmt server 10.99.0.10','nv set service snmp-server readonly-community MXRO access any','nv config apply -y','nv config save'],
    byDesign:['trunk'],checks:{...common,hostname:x=>x.name==='MX1',mgmt:x=>Object.values(n(x).ifaces??{}).some(i=>i.ip==='10.99.0.2')&&!!n(x).routes?.some(r=>r.prefix==='0.0.0.0'),vlan:x=>Boolean(n(x).vlans?.['10']),access:x=>JSON.stringify(x.portProfiles?.[ps[0]])===JSON.stringify({mode:'access',vlan:10}),
     l3:x=>Object.values(n(x).ifaces??{}).some(i=>i.ip==='10.20.0.1'),static:x=>!!n(x).routes?.some(r=>r.prefix==='10.50.0.0'),save:x=>!!n(x).saved}};}
+ if(f==='nvos')return {lines:['nv show system'],byDesign:[...FEATURES],checks:{}};
  if(f==='fboss'){
   return {lines:['fboss2 config hostname MX1','fboss2 config vlan 10 name USERS',`fboss2 config interface ${p1} address 10.10.0.1/24`,'fboss2 config route 10.50.0.0/16 nexthop 10.10.0.254'],
    byDesign:['mgmt','access','trunk','ssh','ntp','syslog','snmp','save'],
@@ -115,7 +116,7 @@ function plan(d:Device):Plan{
 
 test('config matrix: every model accepts the baseline through its own CLI and reflects it in its config',()=>{
  const rt=newRt();
- const models:{kind:Kind;key:string;ref?:boolean}[]=[...Object.entries(applianceModels).flatMap(([k,l])=>l.map(m=>({kind:k as Kind,key:m.key}))),...(Object.values(applianceModels).flat().some(m=>m.key==='sn5600')?[]:[{kind:'switch' as Kind,key:'sn5600'}]),{kind:'switch',key:'nexus-93180yc-fx3',ref:true},{kind:'switch',key:'qfx5120-48y',ref:true},{kind:'switch',key:'cx-8325-jl625a',ref:true}];
+ const models:{kind:Kind;key:string;ref?:boolean}[]=[...Object.entries(applianceModels).flatMap(([k,l])=>l.map(m=>({kind:k as Kind,key:m.key}))),{kind:'switch',key:'nexus-93180yc-fx3',ref:true},{kind:'switch',key:'qfx5120-48y',ref:true},{kind:'switch',key:'cx-8325-jl625a',ref:true}];
  const rows:string[]=[];const bugs:string[]=[];let ok=0,design=0;
  for(const m of models){
   const d0:Device={...make(m.kind,0),id:'mx',name:'Factory',...(m.ref?{reference:m.key as never}:{modelKey:m.key as never}),net:{setupDone:true} as Device['net']};

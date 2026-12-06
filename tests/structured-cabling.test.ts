@@ -53,9 +53,22 @@ test('GB300 NVL72 rack: trays, NVLink switch trays, HPR shelves, liquid loop, 80
  for(const d of b.devices)assert.equal(mountIssue({...b,devices:b.devices.filter(x=>x.id!==d.id)},d,d.rack,d.unit),'',d.name);
  const rp=rackPower(b,nvl.id);assert.ok(rp.drawW>=110000&&rp.drawW<=145000,`${rp.drawW} W`);assert.equal(rp.capacityW,8*33000);assert.ok(!rp.overloaded,rp.warnings.join('; '));
  const lq=rackLiquid(b,nvl.id);assert.ok(lq.flowLpm>150&&lq.returnC>lq.supplyC&&lq.returnC<55,JSON.stringify(lq));
- assert.ok(b.cables.length===36&&b.cables.every(c=>carrier(b,c)));
+ assert.equal(b.cables.length,72+36+35+1,'72 backend 800G, 36 frontend 200G, 35 OOB Cat6, 1 OOB uplink');const down=b.cables.filter(c=>!carrier(b,c));assert.deepEqual(down.map(c=>c.label),[]);
+ assert.ok(b.cables.every(c=>/^[A-Z0-9]+-\d\d:\d\d \/ [A-Z0-9]+-\d\d:\d\d$/.test(c.label??'')),'TIA-606-C labels');
+ const {liveSuggestion}=await import('../src/liveGuide.ts');assert.doesNotMatch(liveSuggestion(b,{}).title,/isn't connected/);
+ assert.equal(b.cables.filter(c=>c.type==='cat6-ethernet').length,35);
  const tray=b.devices.find(d=>d.modelKey==='gb300-compute-tray')!;assert.equal(portMaxRate(tray,'Fo1'),800000);assert.equal(moduleOfPort(tray,'Fo3'),'CX8-3');
  assert.ok(moduleSlots(tray).some(m=>m.slot==='DPU'));assert.ok(deviceComponents(tray).some(c=>c.kind==='bmc'));
  assert.equal(ports({...make('switch',0),modelKey:'sn5600'} as Device).filter(p=>p.startsWith('Fo')).length,65);
  assert.equal(ports({...make('switch',0),modelKey:'q3400'} as Device).length,72);
+});
+
+test('GB300 NVL72 pod: 144 GPUs, 2 NVLink domains, lossless RoCE fabric → cross-rack collective is fabric-bound with PFC, no drops', async ()=>{
+ const {gb300Nvl72PodPreset}=await import('../src/presets.ts');const {createNetRuntime}=await import('../src/net/engine.ts');
+ const b=gb300Nvl72PodPreset();const down=b.cables.filter(c=>!carrier(b,c));assert.deepEqual(down.map(c=>c.label),[]);
+ assert.equal(b.devices.filter(d=>d.modelKey==='gb300-compute-tray').length,36);
+ const rt=createNetRuntime();const tray=b.devices.find(d=>d.name==='gpu01.r1.nvl72')!;const far=b.devices.find(d=>d.name==='gpu18.r2.nvl72')!;
+ const ip=(far.net as {host:{ip:string}}).host.ip;assert.ok(rt.ping(b,tray.id,ip).replies?.some(r=>r.type==='echo-reply'),'cross-rack ping over the routed fabric');
+ const r=rt.aiJob(b,{gpus:144,pattern:'ring',sizeMB:1024});assert.ok(r.ok,r.reason);assert.equal(r.domains.length,2);assert.equal(r.bottleneck.kind,'fabric',r.bottleneck.detail);
+ assert.ok(r.lossless,r.notes.join(' '));assert.equal(r.drops,0);
 });
