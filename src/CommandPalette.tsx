@@ -42,8 +42,8 @@ export const SHORTCUTS:[string,string][]=[
 ];
 export function ShortcutsHelp({onClose}:{onClose:()=>void}){
  return <div className="palette-backdrop" onPointerDown={e=>{if(e.target===e.currentTarget)onClose();}}>
-  <div className="cmd-palette shortcuts" role="dialog" aria-label="Keyboard shortcuts">
-   <header><strong>Keyboard shortcuts</strong><button onClick={onClose} aria-label="Close shortcuts">×</button></header>
+  <div className="cmd-palette shortcuts" role="dialog" aria-modal="true" aria-label="Keyboard shortcuts" onKeyDown={e=>{if(e.key==='Escape'||e.key==='?'){e.preventDefault();e.stopPropagation();onClose();}}}>
+   <header><strong>Keyboard shortcuts</strong><button autoFocus onClick={onClose} aria-label="Close shortcuts">×</button></header>
    <dl>{SHORTCUTS.map(([k,v])=><div key={k}><dt><kbd>{k}</kbd></dt><dd>{v}</dd></div>)}</dl>
   </div>
  </div>;

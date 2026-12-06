@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {explainChange,type TeachingCard} from '../src/learn/moments.ts';
+import {explainChange,TRY_NEXT_MAX,type TeachingCard} from '../src/learn/moments.ts';
 import {quizFor,topicsFromCard,resetQuiz,QUIZ,QUIZ_TOPICS} from '../src/learn/quiz.ts';
 import {levelPolicy,LEARNER_LEVELS,shouldQuiz} from '../src/learn/levels.ts';
 import {TOUR_STEPS} from '../src/learn/tour.ts';
@@ -13,7 +13,9 @@ import type {Board} from '../src/board.ts';
 const base=()=>board([dev('sw1','switch','SW1',400,200,{net:{setupDone:true}}),dev('r1','router','R1',700,200,{net:{setupDone:true}}),host('pc1','PC1',300,450,'10.0.10.11','255.255.255.0','10.0.10.1'),host('pc2','PC2',500,450,'10.0.10.12','255.255.255.0','10.0.10.1')],
  [wire('c1','pc1','Cu1','sw1','Cu1','cat6-ethernet'),wire('c3','sw1','Cu24','r1','Cu1','cat6-ethernet')]);
 function cli(b:Board,d:string,lines:string[]):Board{let s=initialCli;const rt=createNetRuntime();for(const l of ['configure terminal',...lines,'end']){const r=runLiveCli(b,d,s,l,rt);b=r.board;s=r.session;}return b;}
+const SEEN:TeachingCard[]=[];
 function expectCard(c:TeachingCard|null,layer:number,re:RegExp,topic?:string){
+ if(c)SEEN.push(c);
  assert.ok(c,'expected a teaching card');assert.equal(c!.layer,layer,`${c!.title}: layer`);assert.match(c!.title,re);
  assert.ok(c!.what.length>5&&c!.why.length>15,`${c!.title}: what/why`);if(topic)assert.ok(topicsFromCard(c!).includes(topic),`${c!.title}: topic ${topic} in ${topicsFromCard(c!)}`);
  assert.ok(quizFor(c!,0),`${c!.title}: has a quiz question`);
@@ -21,7 +23,7 @@ function expectCard(c:TeachingCard|null,layer:number,re:RegExp,topic?:string){
 
 test('no change → no card',()=>{const b=base();assert.equal(explainChange(b,structuredClone(b)),null);});
 test('cables: added (with type and try-next ping) and removed',()=>{
- const b=base(),a=plug(b,'pc2','Cu1','sw1','Cu2','cat6-ethernet');const c=explainChange(b,a);expectCard(c,1,/Cable connected: Cat6/,'cabling');assert.match(c!.what,/PC2 .* ↔ SW1 GigabitEthernet1\/0\/2/);assert.match(c!.tryNext??'',/ping 10\.0\.10\.1/);
+ const b=base(),a=plug(b,'pc2','Cu1','sw1','Cu2','cat6-ethernet');const c=explainChange(b,a);expectCard(c,1,/Cable connected: Cat6/,'cabling');assert.match(c!.what,/PC2 .* ↔ SW1 GigabitEthernet1\/0\/2/);assert.equal(c!.tryNext,'Ping 10.0.10.1 from PC2');
  expectCard(explainChange(a,b),1,/Cable removed/);
  const f=board([dev('s1','switch','S1',100,100),dev('s2','switch','S2',300,100)]);expectCard(explainChange(f,plug(f,'s1','Fo1','s2','Fo1','os2-lc-lc')),1,/OS2|single-mode/i,'optics');
 });
@@ -98,4 +100,23 @@ test('tour: covers the required areas with unique ids and valid placements',()=>
  for(const need of ['menu','tray','add-device','connections','auto-cable','select','inspector','assistant','health','exercises','undo','osi','export'])assert.ok(ids.includes(need),need);
  for(const s of TOUR_STEPS){assert.ok(s.target&&s.title&&s.body.length>20,s.id);assert.ok(['top','bottom','left','right'].includes(s.placement));if(s.requires)assert.ok(ids.indexOf(s.requires)>=0&&ids.indexOf(s.requires)<ids.indexOf(s.id),`${s.id} requires an earlier step`);}
  assert.match(TOUR_STEPS.find(s=>s.id==='assistant')!.title,/\(L\)/);assert.match(TOUR_STEPS.find(s=>s.id==='health')!.title,/\(K\)/);assert.match(TOUR_STEPS.find(s=>s.id==='osi')!.title,/\(O\)/);assert.match(TOUR_STEPS.find(s=>s.id==='export')!.title,/Ctrl\+E/);
+});
+
+test('several changes at once → one summary card led by the most important layer',()=>{
+ const b=base();
+ const a=cli(b,'r1',['interface GigabitEthernet0/0/0','ip address 10.0.10.1 255.255.255.0','no shutdown']);
+ const before=structuredClone(b);before.devices.find(d=>d.id==='r1')!.disabled=['Cu1'];
+ const c=explainChange(before,a,'r1')!;SEEN.push(c);
+ assert.equal(c.title,'Configured Gi0/0/0: address 10.0.10.1/24, enabled');assert.equal(c.layer,3);
+ assert.match(c.what,/Address 10\.0\.10\.1\/24; Enabled\./);
+ const many=cli(b,'sw1',['vlan 10','vlan 20','hostname ACC-SW1','spanning-tree vlan 1 priority 4096','ip routing','interface GigabitEthernet1/0/5','shutdown','interface GigabitEthernet1/0/2','switchport mode access','switchport access vlan 10']);
+ const m=explainChange(b,many,'sw1')!;SEEN.push(m);
+ assert.equal(m.layer,3,'ip routing (L3) leads');assert.match(m.title,/^Configured ACC-SW1: /);assert.match(m.title,/\+\d+ more$/);assert.match(m.what,/; \+\d+ more\.$/);
+ assert.ok(m.what.split('; ').length<=5);
+});
+test('tryNext always fits on a button (≤ 42 chars, imperative); longer text goes to tryWhy',()=>{
+ assert.ok(SEEN.length>30,`${SEEN.length} cards collected`);
+ for(const c of SEEN){if(!c.tryNext)continue;assert.ok(c.tryNext.length<=TRY_NEXT_MAX,`${c.title}: "${c.tryNext}" is ${c.tryNext.length} chars`);
+  assert.match(c.tryNext,/^[A-Z]/,c.tryNext);assert.doesNotMatch(c.tryNext,/[.:]$/,c.tryNext);}
+ assert.ok(SEEN.some(c=>c.tryWhy&&c.tryWhy.length>10));
 });

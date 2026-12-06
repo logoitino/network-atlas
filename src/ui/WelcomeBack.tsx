@@ -9,13 +9,13 @@ const ago=(t:number)=>{const s=Math.max(1,Math.round((Date.now()-t)/1000));retur
 /** Welcome back: pick up exactly where you left off — the device and tab you were on, your exercise, and the best next step. */
 export function WelcomeBack({board,mem,exercise,next,onResume,onExercise,onNext,onDismiss}:{board:Board;mem:UiMemory;exercise?:{title:string;done:number;total:number};next?:{title:string;why:string};onResume:()=>void;onExercise:()=>void;onNext:()=>void;onDismiss:()=>void}){
  const dev=board.devices.find(d=>d.id===mem.device);
- return <section className="welcome-back" role="dialog" aria-label="Welcome back">
+ return <section className="welcome-back" role="dialog" aria-label="Welcome back" tabIndex={-1} ref={el=>el?.focus()} onKeyDown={e=>{if(e.key==='Escape'){e.stopPropagation();onDismiss();}}}>
   <header><strong>Welcome back</strong><span className="fine">last here {ago(mem.at)}</span><button onClick={onDismiss} aria-label="Dismiss welcome back">×</button></header>
   <div className="wb-actions">
-   {dev&&<button className="primary" onClick={onResume}><b>Continue on {dev.name}</b><small>{mem.tab==='cli'?'CLI':mem.tab==='config'?'Config tab':mem.tab==='desktop'?'Desktop':'Physical view'}{mem.port?` · ${mem.port}`:''}{mem.lastAction?` · last: ${mem.lastAction.slice(0,60)}`:''}</small></button>}
+   {dev&&<button className="primary" onClick={onResume}><b>Continue on {dev.name}</b><small>{mem.tab==='cli'?'CLI':mem.tab==='config'?'Config tab':mem.tab==='desktop'?'Desktop':'Physical view'}{mem.port?` · ${mem.port}`:''}{mem.lastAction&&!/^(Undid|Redid|Went back)/.test(mem.lastAction)?` · last: ${mem.lastAction.length>60?mem.lastAction.slice(0,60).replace(/\s+\S*$/,'')+'…':mem.lastAction}`:''}</small></button>}
    {exercise&&<button onClick={onExercise}><b>Resume “{exercise.title}”</b><small>{exercise.done} of {exercise.total} steps done</small></button>}
    {next&&<button onClick={onNext}><b>Suggested next: {next.title}</b><small>{next.why}</small></button>}
   </div>
-  <p className="fine">Your workspace, exercise progress and history are saved in this browser automatically.</p>
+  <p className="fine">Your workspace and exercise progress are saved in this browser automatically; undo history lasts until you close the tab.</p>
  </section>;
 }

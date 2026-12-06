@@ -42,3 +42,22 @@ test('improve suggestions (PortFast, uplink descriptions) and doctor reuse; fast
  s.disabled=['Cu1'];assert.equal(nextBestActions(b,{})[0].id.startsWith('doctor:phys:down'),true);assert.match(nextBestActions(b,{})[0].title,/No shutdown/i);
  const big=blank(),core=dev(big,'switch','C60');for(let i=0;i<6;i++){const e=dev(big,'switch','E'+i);wire(big,core,i<4?'Cu'+(i+1):'Fo'+(i-3),e,'Fo1');for(let k=1;k<=4;k++)wire(big,dev(big,'workstation',`H${i}${k}`),'Cu1',e,'Cu'+k);}
  while(big.devices.length<60)dev(big,'workstation','X'+big.devices.length);nextBestActions(big,{});const t=performance.now();nextBestActions(big,{device:core.id});assert.ok(performance.now()-t<20,`${(performance.now()-t).toFixed(1)}ms`);});
+test('cold start: PC, switch, router and server on an empty canvas — top advice alone reaches a working ping and web page',()=>{
+ let b=blank();const pc=dev(b,'workstation','PC1'),sw=dev(b,'switch','SW1'),r=dev(b,'router','R1'),sv=dev(b,'server','SRV1');void sw;void r;
+ const seq:string[]=[];
+ for(let i=0;i<20;i++){const top=nextBestActions(b,{})[0];seq.push(top.id);if(top.kind==='verify')break;assert.ok(top.apply,top.id);if(top.id.startsWith('cable:'))assert.ok(top.link&&top.link.type,'cabling advice names port + cable type');
+  const before=JSON.stringify(b);const next=top.apply!(b);assert.equal(JSON.stringify(b),before,`${top.id} not pure`);b=next;}
+ assert.deepEqual(seq.filter(s=>s.startsWith('cable:')).length,3,seq.join('\n'));assert.ok(seq.some(s=>s.startsWith('l3:router-ip')));assert.ok(seq.some(s=>s===`l3:host-static:${sv.id}`),'server gets an address');assert.ok(seq.includes(`svc:http:${sv.id}`));
+ const t=nextBestActions(b,{limit:30}),browse=t.find(a=>a.id===`verify:browse:${pc.id}:${sv.id}`)!;assert.match(browse.verify!.command,/^curl http:\/\/192\.168\.10\.\d+$/);
+ const rt=createNetRuntime(),sip=b.devices.find(d=>d.id===sv.id)!.net!.host!.ip!;rt.ping(b,pc.id,sip);assert.equal(rt.ping(b,pc.id,sip).ok,true);
+ const web=rt.request(b,pc.id,{app:'http',target:sip});assert.equal(web.app.ok,true,web.app.summary);assert.match(web.app.summary,/200 OK/);});
+test('advice targets the device that owns the change; short names; enable secret shows its value',()=>{
+ const {b,r,s}=office();r.disabled=['Cu1'];const a=nextBestActions(b,{})[0];assert.equal(a.target.device,r.id);assert.equal(a.title,'Bring up Gi0/0/0 (no shutdown)');void s;
+ const es=nextBestActions(b,{limit:50}).find(x=>x.id.startsWith('doctor:sec:enable-secret'))!;assert.equal(es.title,'Set enable secret (Ch@ngeMe-Lab1)');assert.match(es.why,/Ch@ngeMe-Lab1/);});
+test('host without an IP: its VLAN setting drives the access-port advice (subnet inference wins when both exist)',()=>{
+ const {b,s,a}=office();a.vlan=20;s.portProfiles={Cu1:{mode:'access',vlan:10}};
+ const top=nextBestActions(b,{device:s.id,port:'Cu1'})[0];assert.equal(top.title,'Make Gi1/0/1 an access port in VLAN 20');assert.equal(top.priority,78);assert.deepEqual(top.target,{device:s.id,port:'Cu1'});
+ assert.deepEqual(top.cli![0].lines,['configure terminal','interface GigabitEthernet1/0/1',' switchport mode access',' switchport access vlan 20','end']);
+ assert.deepEqual(top.apply!(b).devices.find(d=>d.id===s.id)!.portProfiles!.Cu1,{mode:'access',vlan:20});
+ s.net={ipRouting:true,svis:{'30':{ip:'10.0.30.1',mask:M}}};a.net={host:{mode:'static',ip:'10.0.30.11',mask:M,gateway:'10.0.30.1'}};
+ assert.equal(nextBestActions(b,{device:s.id,port:'Cu1'})[0].title,'Make Gi1/0/1 an access port in VLAN 30');});

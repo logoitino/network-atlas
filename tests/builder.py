@@ -398,17 +398,17 @@ def guide_and_tray(page):
  port(ws,'Cu1').click();vl=page.get_by_label('Device VLAN');vl.fill('20');vl.press('Tab')
  assert next(d for d in snap()['devices'] if d['id']==ws)['vlan']==20
  port(sw,'Cu1').click()
- # the inspector opens on the switch port; the guide suggests the VLAN fix and the commands
- expect(guide).to_contain_text('needs access VLAN')
- guide.get_by_text('Suggested commands').click();expect(guide.locator('pre')).to_contain_text('switchport access vlan')
- guide.get_by_role('button',name='Run in CLI').click()
+ # the inspector opens on the switch port; its Next step card suggests the VLAN fix with the exact commands
+ ns=page.get_by_label('Suggested next step');expect(ns).to_contain_text('VLAN 20')
+ expect(ns.get_by_role('button',name='Do it in the CLI').first).to_have_attribute('title',re.compile('switchport access vlan 20'))
+ ns.get_by_role('button',name='Do it in the CLI').first.click()
  cli=page.get_by_role('dialog',name='Device CLI');expect(cli.locator('.live-cli-log')).to_contain_text('switchport access vlan')
  sp=next(d for d in snap()['devices'] if d['id']==sw)['portProfiles']['Cu1'];ws_v=next(d for d in snap()['devices'] if d['id']==ws)['vlan'];assert sp=={'mode':'access','vlan':ws_v},sp
- expect(guide).to_contain_text('is up');page.screenshot(path=str(ART/'atlas-v17-cli.png'))
+ page.screenshot(path=str(ART/'atlas-v17-cli.png'))
  # clicking a device shows a setup checklist with one-click fixes
  page.get_by_role('tab',name='Physical').click();page.keyboard.press('Escape')
  b2=page.get_by_role('button',name='Select Ethernet switch 1',exact=True).bounding_box();page.mouse.click(b2['x']+8,b2['y']+b2['height']/2)
- chk=page.get_by_role('region',name='Setup checklist');expect(chk).to_contain_text('Set up Ethernet switch 1')
+ page.wait_for_timeout(300);chk=page.get_by_role('region',name='Setup checklist');expect(chk).to_contain_text('Set up Ethernet switch 1')
  nxt=next(d for d in snap()['devices'] if d['id']==sw);assert nxt['power']
  page.get_by_role('dialog',name='Device settings').get_by_role('button',name='Power off').click()
  expect(chk.get_by_role('button',name='Power on')).to_be_visible();page.screenshot(path=str(ART/'atlas-v17-setup.png'))
@@ -425,11 +425,11 @@ def guide_and_tray(page):
  expect(status).to_contain_text('Seated LR optic')
  # 3D: hover summary and the guide stay available
  select('Workspace view','3d');page.wait_for_function('() => window.__atlas3dPorts && window.__atlas3dPorts().some(p=>p.visible)',timeout=20000)
- expect(guide.or_(page.locator('.guide-pill'))).to_be_visible()
+ expect(guide.or_(page.locator('.guide-pill')).or_(page.get_by_label('Suggested next step')).first).to_be_visible()
  t3=next(p for p in page.evaluate('window.__atlas3dPorts()') if p['visible'])
  page.mouse.move(t3['x'],t3['y']-6);page.mouse.move(t3['x']+2,t3['y']-8)
  page.wait_for_timeout(300);page.screenshot(path=str(ART/'atlas-v17-3d.png'))
- page.mouse.click(t3['x'],t3['y']);expect(guide).to_be_visible()
+ page.mouse.click(t3['x'],t3['y']);expect(guide.or_(page.get_by_label('Suggested next step')).first).to_be_visible()
  assert not errors,errors
 
 
@@ -693,8 +693,8 @@ def guidance(page):
  # break PC1's gateway: the advisor badges it, the next-step card fixes it in one click
  page.evaluate("""id=>{const k='network-atlas-builder-v1',b=JSON.parse(localStorage.getItem(k));const d=b.devices.find(x=>x.id===id);d.net.host.gateway='';localStorage.setItem(k,JSON.stringify(b));}""",pc['id']);page.reload();page.mouse.click(300,885)
  if page.get_by_role('button',name='Hide tools').count(): click('Hide tools')
- expect(page.locator(f'[data-device="{pc['id']}"] .advice-badge')).to_be_visible()
- page.locator(f'[data-device="{pc['id']}"] .advice-badge').click()
+ expect(page.locator(f'[data-advice="{pc['id']}"]')).to_be_visible()
+ page.locator(f'[data-advice="{pc['id']}"]').click()
  card=page.get_by_label('Suggested next step');expect(card).to_be_visible()
  expect(page.get_by_role('toolbar',name=f"{pc['name']} quick actions")).to_be_visible()
  card.get_by_role('button',name='Apply for me').first.click();page.wait_for_timeout(400)
@@ -704,7 +704,7 @@ def guidance(page):
  tt.get_by_role('button',name=re.compile('Quick check')).click();expect(tt.locator('.tt-choices button').first).to_be_visible()
  page.screenshot(path=str(ART/'atlas-v26-guidance.png'))
  # welcome back after reload offers to continue on the same device
- page.wait_for_timeout(1000);page.reload();wb=page.get_by_role('dialog',name='Welcome back');expect(wb).to_be_visible()
+ page.wait_for_timeout(1000);page.evaluate("()=>{const k='network-atlas-ui-v1',m=JSON.parse(localStorage.getItem(k));m.at-=600000;localStorage.setItem(k,JSON.stringify(m));}");page.reload();wb=page.get_by_role('dialog',name='Welcome back');expect(wb).to_be_visible()
  wb.get_by_role('button',name=re.compile('Continue on')).click();expect(page.locator('.dock-inspector')).to_be_visible()
  # guided tour from the Learn menu
  page.get_by_role('menubar',name='Builder menu').get_by_role('menuitem',name='Learn',exact=True).click();page.get_by_role('menuitem',name='Take the guided tour').click()

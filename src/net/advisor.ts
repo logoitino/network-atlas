@@ -1,8 +1,10 @@
 /* Next-best-action advisor: context-aware suggestions for the learner's current selection, following a
    natural build order (physical → identity → L2 → L3 → services → verify → save → improve). Reuses the
    Network Doctor for overlapping checks. Pure and deterministic. */
-import type {Board,Device} from '../board.ts';
-import {at,ports} from '../board.ts';
+import type {Board,Device,Endpoint,CableType} from '../board.ts';
+import {at,ports,cableTypesForPair} from '../board.ts';
+import {linkDetail,deviceOnline} from '../hardware.ts';
+import {plugCable} from '../liveGuide.ts';
 import {portProfile} from '../switching.ts';
 import type {NetRuntime,NetConfig,IfaceCfg} from './types.ts';
 import {buildCtx,deliver,ifName,isHostDev,isRouterDev,isL2Port,hostAddressOf,BCAST,type Ctx,type L3If} from './topology.ts';
@@ -11,7 +13,7 @@ import {isIp,ip2n,n2ip,netOf,sameNet,maskLen,broadcastOf} from './ip.ts';
 import {runningConfig} from '../cli/ios.ts';
 
 export type Advice={id:string;title:string;why:string;kind:'setup'|'fix'|'verify'|'learn'|'improve';priority:number;target:{device:string;port?:string};
- apply?:(b:Board)=>Board;cli?:{device:string;lines:string[]}[];verify?:{device:string;command:string}};
+ apply?:(b:Board)=>Board;link?:{a:Endpoint;b:Endpoint;type:CableType};cli?:{device:string;lines:string[]}[];verify?:{device:string;command:string}};
 type A=Advice&{involves?:string[]};
 
 const clone=(b:Board):Board=>JSON.parse(JSON.stringify(b));
@@ -23,10 +25,15 @@ const cut=(s:string,n=60)=>s.length<=n?s:s.slice(0,n-1)+'…';
 const firstSentence=(s:string)=>{const m=/^(.+?[.!?])(\s|$)/.exec(s);return m?m[1]:s;};
 const IDENTITY=/^(design:hostname|sec:enable-secret)/;
 
+const shortNames=(t:string)=>t.replace(/TenGigabitEthernet/g,'Te').replace(/GigabitEthernet/g,'Gi').replace(/FastEthernet/g,'Fa');
+function niceTitle(t:string){t=shortNames(t);const m=/^no shutdown (\S+)$/i.exec(t);if(m)return `Bring up ${m[1]} (no shutdown)`;return t.replace(/^./,c=>c.toUpperCase());}
 function fromFinding(f:Finding):A{
  const pr=f.id.startsWith('phys:')?95:IDENTITY.test(f.id)?(f.id.startsWith('design:hostname')?40:39):f.severity==='error'?90:f.severity==='warning'?70:22;
  const kind:Advice['kind']=IDENTITY.test(f.id)?'setup':f.severity==='tip'?'improve':'fix';
- return {id:`doctor:${f.id}`,title:cut(f.fix?.label?f.fix.label.replace(/^./,c=>c.toUpperCase()):f.title),why:firstSentence(f.detail),kind,priority:pr,target:f.port??{device:f.devices[0]??''},involves:f.devices,...(f.fix?{apply:f.fix.apply,...(f.fix.cli?{cli:f.fix.cli}:{})}:{})};
+ // the device that owns the change: the fix's CLI device, else the finding's port owner, else the first device
+ const owner=f.fix?.cli?.[0]?.device??f.port?.device??f.devices[0]??'';const target=f.port&&f.port.device===owner?f.port:{device:owner};
+ const secret=f.id.startsWith('sec:enable-secret');
+ return {id:`doctor:${f.id}`,title:cut(secret?'Set enable secret (Ch@ngeMe-Lab1)':niceTitle(f.fix?.label??f.title)),why:secret?'Protects privileged mode; sets the placeholder secret Ch@ngeMe-Lab1 — change it to your own.':firstSentence(shortNames(f.detail)),kind,priority:pr,target,involves:f.devices,...(f.fix?{apply:f.fix.apply,...(f.fix.cli?{cli:f.fix.cli}:{})}:{})};
 }
 
 export function nextBestActions(board:Board,sel:{device?:string;port?:string;rt?:NetRuntime;limit?:number}={}):Advice[]{
@@ -42,6 +49,21 @@ export function nextBestActions(board:Board,sel:{device?:string;port?:string;rt?
  const usedNets=new Set(allIfs.filter(i=>i.ip&&i.mask).map(i=>netOf(i.ip!,i.mask!)));for(const h of hosts){const a=hostAddressOf(h);if(a.ip&&a.mask)usedNets.add(netOf(a.ip,a.mask));}
  const newNet=()=>{for(let k=10;k<250;k++){const n=`192.168.${k}.0`;if(!usedNets.has(n)){usedNets.add(n);return n;}}return '192.168.250.0';};
 
+ // ---- cabling: unconnected hosts → a switch access port; a router with no switch link → a switch uplink
+ const usedPorts=new Set(board.cables.flatMap(cb=>[cb.a.device+'|'+cb.a.port,cb.b.device+'|'+cb.b.port]));
+ const freePorts=(d:Device,rev=false)=>{const l=ports(d).filter(p=>!usedPorts.has(d.id+'|'+p)&&!d.disabled.includes(p));return rev?[...l].reverse():l;};
+ const findLink=(x:Device,y:Device,revY:boolean):{a:Endpoint;b:Endpoint;type:CableType}|undefined=>{for(const p of freePorts(x))for(const q of freePorts(y,revY)){if(y.kind==='switch'&&!isL2Port(y,q))continue;const a={device:x.id,port:p},z={device:y.id,port:q};let types:CableType[]=[];try{types=cableTypesForPair(board,a,z);}catch{types=[];}
+  for(const t of types){let r;try{r=plugCable(board,a,z,t);}catch{continue;}if(!r.board)continue;const nc=r.board.cables.find(cb=>!board.cables.some(o=>o.id===cb.id));if(nc&&linkDetail(r.board,nc).up)return {a,b:z,type:t};}}};
+ const linkAdvice=(x:Device,y:Device,l:{a:Endpoint;b:Endpoint;type:CableType},why:string)=>add({id:`cable:${x.id}`,title:cut(`Connect ${x.name} to ${y.name} (${short(x,l.a.port)} → ${short(y,l.b.port)})`),why,kind:'setup',priority:88,target:{device:x.id,port:l.a.port},involves:[x.id,y.id],link:l,
+  apply:(b:Board)=>{const r=plugCable(b,l.a,l.b,l.type);return r.board??b;}});
+ const switches=board.devices.filter(d=>d.kind==='switch'&&deviceOnline(d));
+ const linked=(d:Device,pred:(o:Device)=>boolean)=>board.cables.some(cb=>{const o=cb.a.device===d.id?cb.b.device:cb.b.device===d.id?cb.a.device:undefined;const od=o?at(board,o):undefined;return !!od&&pred(od);});
+ if(switches.length){for(const h of hosts){if(board.cables.some(cb=>cb.a.device===h.id||cb.b.device===h.id))continue;for(const s0 of switches){const l=findLink(h,s0,false);if(l){linkAdvice(h,s0,l,`${h.name} has no cable yet; plug it into an access port on ${s0.name}.`);break;}}}
+  for(const r of board.devices.filter(d=>(d.kind==='router'||d.kind==='firewall')&&deviceOnline(d))){if(linked(r,o=>o.kind==='switch'))continue;for(const s0 of switches){const l=findLink(r,s0,true);if(l){linkAdvice(r,s0,l,`${r.name} must connect to the LAN switch to be the hosts' gateway.`);break;}}}}
+ // ---- services: web server on servers
+ for(const sv of hosts.filter(d=>d.kind==='server')){if(sv.net?.services?.http?.enabled)continue;
+  add({id:`svc:http:${sv.id}`,title:cut(`Turn on the web server on ${sv.name}`),why:'Clients can only browse a page if the server is listening on TCP port 80.',kind:'setup',priority:58,target:{device:sv.id},involves:[sv.id],
+   apply:edit(sv.id,d=>{const n=netOf_(d);n.services={...(n.services??{}),http:{enabled:true,title:`${sv.name} web`}};}),cli:[{device:sv.id,lines:['systemctl enable --now nginx']}]});}
  // ---- L3: router interfaces facing hosts without an address (or shut)
  for(const r of board.devices){if(!(r.kind==='router'||r.kind==='firewall'))continue;
   for(const i of (c.ifs.get(r.id)??[]).filter(x=>x.kind==='phys')){if(i.ip||(r.net?.ifaces?.[i.port!]?.sub&&Object.keys(r.net.ifaces[i.port!].sub!).length))continue;const pe=c.peer.get(r.id+'|'+i.port);if(!pe)continue;
@@ -49,15 +71,15 @@ export function nextBestActions(board:Board,sel:{device?:string;port?:string;rt?
    const reachHosts=hostsBehind.length||hosts.some(h=>{const n=nicOf(h);return n&&c.peer.get(h.id+'|'+n.port)?.peer.dev.id===pe.peer.dev.id;});if(!reachHosts)continue;
    const hostIp=hostsBehind.map(x=>hostAddressOf(x.dev)).find(a=>a.ip&&a.mask);const net=hostIp?netOf(hostIp.ip!,hostIp.mask!):newNet(),mask=hostIp?.mask??'255.255.255.0';
    const gw=hostIp?.gateway&&!used.has(hostIp.gateway)&&sameNet(hostIp.gateway,net,mask)?hostIp.gateway:n2ip(ip2n(net)+1);
-   add({id:`l3:router-ip:${r.id}:${i.port}`,title:cut(`Give ${short(r,i.port!)} the gateway address ${gw}/${maskLen(mask)}`),why:`Hosts behind ${short(r,i.port!)} need a gateway in their subnet before they can leave it.`,kind:'setup',priority:72,target:{device:r.id,port:i.port},involves:[r.id],
+   add({id:`l3:router-ip:${r.id}:${i.port}`,title:cut(`Give ${r.name} ${short(r,i.port!)} ${gw}/${maskLen(mask)} (gateway for this LAN)`),why:`Hosts behind ${short(r,i.port!)} need a gateway in their subnet before they can leave it.`,kind:'setup',priority:74,target:{device:r.id,port:i.port},involves:[r.id],
     apply:edit(r.id,d=>{const f=ifc(d,i.port!);f.ip=gw;f.mask=mask;d.disabled=d.disabled.filter(p=>p!==i.port);}),cli:[{device:r.id,lines:['configure terminal',`interface ${ifName(r,i.port!)}`,` ip address ${gw} ${mask}`,' no shutdown','end']}],verify:{device:r.id,command:'show ip interface brief'}});}}
 
  // ---- L2: selected/edge switch ports — host VLAN, trunks towards routers/switches, PortFast
  for(const s of board.devices){if(s.kind!=='switch')continue;
   const accVlans=new Set<number>();for(const p of ports(s)){if(!isL2Port(s,p)||!c.peer.has(s.id+'|'+p))continue;const pr=portProfile(s,p);if(pr.mode==='access')accVlans.add(pr.vlan);}
   for(const p of ports(s)){const pe=c.peer.get(s.id+'|'+p);if(!pe||!isL2Port(s,p))continue;const o=pe.peer.dev,pr=portProfile(s,p);
-   if(isHostDev(o)){const a=hostAddressOf(o),want=a.ip?vlanForIp(a.ip):undefined;
-    if(want!==undefined&&!(pr.mode==='access'&&pr.vlan===want))add({id:`l2:host-vlan:${s.id}:${p}`,title:cut(`Make ${short(s,p)} an access port in VLAN ${want}`),why:`${o.name} (${a.ip}) belongs to VLAN ${want}'s subnet, but its switch port is ${pr.mode==='access'?`in VLAN ${pr.vlan}`:'a trunk'}.`,kind:'setup',priority:78,target:{device:s.id,port:p},involves:[s.id,o.id],
+   if(isHostDev(o)){const a=hostAddressOf(o),want=(a.ip?vlanForIp(a.ip):undefined)??(o.vlan&&o.vlan>=1?o.vlan:undefined); // subnet inference wins; else the host's own VLAN setting
+    if(want!==undefined&&!(pr.mode==='access'&&pr.vlan===want))add({id:`l2:host-vlan:${s.id}:${p}`,title:cut(`Make ${short(s,p)} an access port in VLAN ${want}`),why:a.ip&&vlanForIp(a.ip)!==undefined?`${o.name} (${a.ip}) belongs to VLAN ${want}'s subnet, but its switch port is ${pr.mode==='access'?`in VLAN ${pr.vlan}`:'a trunk'}.`:`${o.name} is set to VLAN ${want}, but its switch port is ${pr.mode==='access'?`in VLAN ${pr.vlan}`:'a trunk'}.`,kind:'setup',priority:78,target:{device:s.id,port:p},involves:[s.id,o.id],
      apply:edit(s.id,d=>{d.portProfiles={...d.portProfiles,[p]:{mode:'access',vlan:want}};const n=netOf_(d);if(n.vlans&&!n.vlans[String(want)])n.vlans[String(want)]=`VLAN${String(want).padStart(4,'0')}`;}),cli:[{device:s.id,lines:['configure terminal',`interface ${ifName(s,p)}`,' switchport mode access',` switchport access vlan ${want}`,'end']}],verify:{device:s.id,command:'show vlan brief'}});
     if(pr.mode==='access'&&!s.net?.ifaces?.[p]?.portfast)add({id:`improve:portfast:${s.id}:${p}`,title:cut(`Enable PortFast on ${short(s,p)} (edge port)`),why:`${o.name} is an end device, so the port can skip the 30-second STP listening/learning wait.`,kind:'improve',priority:18,target:{device:s.id,port:p},involves:[s.id],apply:edit(s.id,d=>{ifc(d,p).portfast=true;}),cli:[{device:s.id,lines:['configure terminal',`interface ${ifName(s,p)}`,' spanning-tree portfast','end']}]});}
    else if((o.kind==='router'||o.kind==='firewall'||o.kind==='switch')&&pr.mode==='access'){
@@ -89,6 +111,9 @@ export function nextBestActions(board:Board,sel:{device?:string;port?:string;rt?
     add({id:`l3:host-static:${h.id}`,title:cut(`Give ${h.name} ${ip}/${maskLen(gw.mask!)}, gateway ${gw.ip}`),why:`${h.name} has no IP address; ${gw.dev.name} ${gw.name} (${gw.ip}) is the gateway in its VLAN.`,kind:'setup',priority:66,target:{device:h.id},involves:[h.id,gw.dev.id],
      apply:edit(h.id,d=>{netOf_(d).host={mode:'static',ip,mask:gw.mask!,gateway:gw.ip!};}),cli:[{device:h.id,lines:[`ip ${ip}/${maskLen(gw.mask!)} ${gw.ip}`]}],verify:{device:h.id,command:`ping ${gw.ip}`}});}
    continue;}
+  // ---- verify: browse each web server from a workstation
+  if(h.kind==='workstation'&&a.gateway&&heard.some(i=>i.ip===a.gateway))for(const sv of hosts.filter(d=>d.kind==='server'&&d.net?.services?.http?.enabled!==false&&hostAddressOf(d).ip)){const sip=hostAddressOf(sv).ip!;
+   add({id:`verify:browse:${h.id}:${sv.id}`,title:cut(`Browse http://${sip} from ${h.name}`),why:'Proves the whole stack, from cable to HTTP, works end to end.',kind:'verify',priority:41,target:{device:h.id},involves:[h.id,sv.id],verify:{device:h.id,command:`curl http://${sip}`}});}
   // ---- verify, once a host is addressed and has a reachable gateway
   if(a.gateway&&heard.some(i=>i.ip===a.gateway)){add({id:`verify:ping-gw:${h.id}`,title:cut(`Ping the gateway ${a.gateway} from ${h.name}`),why:'Proves the host, its switch port, VLAN and gateway interface all work together.',kind:'verify',priority:44,target:{device:h.id},involves:[h.id],verify:{device:h.id,command:`ping ${a.gateway}`}});
    const other=hosts.find(o=>o.id!==h.id&&hostAddressOf(o).ip&&!sameNet(hostAddressOf(o).ip!,a.ip!,a.mask!))??hosts.find(o=>o.id!==h.id&&hostAddressOf(o).ip);

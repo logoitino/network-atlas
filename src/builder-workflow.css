@@ -1001,3 +1001,8 @@ button{transition:background-color .12s,border-color .12s,color .12s,box-shadow 
 .tt-nudge{background:#eef4ff!important;color:#1d4fa8!important;border-color:#bcd0f5!important}
 /* never block the map: only the toast's controls take clicks; everything else passes through */
 .teach-toast{pointer-events:none;background:rgba(255,255,255,.96)}.teach-toast button{pointer-events:auto}.teach-toast:hover{background:#fff}
+.teach-toast.docked{position:static;width:auto;margin:0;border-radius:0;border-width:0 0 1px 4px;box-shadow:none;pointer-events:auto;animation:none;background:#fbfdff}
+.ns-kind,.tt-layer{text-transform:none;letter-spacing:0}
+.history-panel{right:auto;left:70px}
+.welcome-back:focus,.history-panel:focus,.an-stage:focus{outline:none}
+.dock-inspector .inspector-bar button{padding:4px 7px;font-size:11.5px}

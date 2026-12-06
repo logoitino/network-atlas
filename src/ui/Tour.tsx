@@ -17,7 +17,7 @@ export function Tour({onClose}:{onClose:()=>void}){
  return <div className="tour" role="dialog" aria-label="Guided tour">
   <div className="tour-spot" style={{left:rect.left-pad,top:rect.top-pad,width:rect.width+pad*2,height:rect.height+pad*2}}/>
   <div className="tour-card" style={{left:x,top:y,width:W}}>
-   <div className="tour-step">Step {i+1} of {steps.length}</div>
+   <div className="tour-step">Step {steps.slice(0,i+1).filter(s=>document.querySelector(s.target)).length} · {steps.length-i-1} to go</div>
    <strong>{step.title}</strong><p>{step.body}</p>
    {step.action&&<p className="fine">Try it: {step.action}</p>}
    <div className="tour-act"><button onClick={onClose}>Skip tour</button><span className="lg-spacer"/>{i>0&&<button onClick={()=>setI(i-1)}>Back</button>}<button className="primary" onClick={()=>i+1>=steps.length?onClose():setI(i+1)}>{i+1>=steps.length?'Finish':'Next'}</button></div>
