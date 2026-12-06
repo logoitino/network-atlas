@@ -183,7 +183,18 @@ function plugFor(board:Board,device:Device,slot?:string):Plug|undefined{
 
 /** Decorative chassis. Interactive port targets are layered on top by the caller. */
 /** Memoised: a faceplate only re-renders when its board, device, selection, detail level or face changes. */
-export const Faceplate=memo(FaceplateImpl);
+/** What a faceplate shows depends on its own device (not where it sits on the map) and on the cables, cords and peers
+    plugged into it. Moving any device, panning, hovering or editing unrelated gear must not re-render every faceplate. */
+type FpProps={board:Board;device:Device;selected?:boolean;lod?:number;side?:'front'|'rear'};
+const MOVE_KEYS=new Set(['x','y']);
+const sameDeviceIgnoringPlace=(a:Device,b:Device)=>{if(a===b)return true;const ka=Object.keys(a),kb=Object.keys(b);if(ka.length!==kb.length)return false;for(const k of ka)if(!MOVE_KEYS.has(k)&&(a as never)[k]!==(b as never)[k])return false;return true;};
+/** Topology revision: the board without positions (devices minus x/y, cables, cords, traffic state). Positions-only
+    changes (drag, tidy, undo glide) keep it, so no faceplate re-renders; any config/cabling change re-renders them all. */
+const TOPO=new WeakMap<Board,string>();
+function topoSig(b:Board):string{let h=TOPO.get(b);if(h!==undefined)return h;
+ h=JSON.stringify(b,(k,v)=>k==='x'||k==='y'?undefined:v);TOPO.set(b,h);return h;}
+const sameFace=(p:FpProps,n:FpProps)=>p.selected===n.selected&&p.lod===n.lod&&p.side===n.side&&sameDeviceIgnoringPlace(p.device,n.device)&&(p.board===n.board||topoSig(p.board)===topoSig(n.board));
+export const Faceplate=memo(FaceplateImpl,sameFace);
 function FaceplateImpl({board,device,selected,lod=1,side}:{board:Board;device:Device;selected?:boolean;lod?:number;side?:'front'|'rear'}){
  const s=side?panelSpec(device,{side}):panelSpec(device),x0=-s.w/2,y0=-s.h/2,on=deviceOnline(device);
  const legendInk=s.ink===('#1f2a2f')?'#3a464c':'#aab4ba',role=ROLE_STYLE[deviceRole(device,board)];

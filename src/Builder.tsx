@@ -6,7 +6,7 @@ import {syncPowerFeeds,serviceCables,servicePort} from './service';
 import {CABLE_STYLE} from './cabling';
 import {ChassisViewer} from './ChassisViewer';
 import {isReference,references,deviceModelLabel,realPortName,applianceModels,isApplianceModel,type Reference} from './references';
-import {memo,useCallback,useEffect,useRef,useState,type PointerEvent as ReactPointerEvent,type WheelEvent as ReactWheelEvent,useMemo} from 'react';
+import {memo,useCallback,useEffect,useLayoutEffect,useRef,useState,type PointerEvent as ReactPointerEvent,type WheelEvent as ReactWheelEvent,useMemo} from 'react';
 import type {ReactNode} from 'react';
 import './builder.css';
 import './physical-hardware.css';
@@ -235,6 +235,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  const logicVersion=useLogicVersion(board);
  const linkedSig=useMemo(()=>{const m=new Map<string,string>();for(const c of board.cables)for(const e of [c.a,c.b])m.set(e.device,(m.get(e.device)??'|')+e.port+'|');return m;},[board.cables]);
  const mapBoard=useMemo(()=>dragPos?{...board,devices:board.devices.map(d=>{const q=dragPos.get(d.id);return q?{...d,x:q.x,y:q.y}:d;})}:board,[board,dragPos]);
+ const refocusToggle=useRef(false);
  const live=useRef<LiveDeps>(null as unknown as LiveDeps),devCache=useRef(new Map<string,{dev:Device;gk:string;el:ReactNode}>());
  const guideKey=useRef('[]'),guideLayer=useRef<SVGGElement>(null);
  function drawGuides(gs:{x?:number;y?:number}[]){const el=guideLayer.current;if(!el)return;const NS='http://www.w3.org/2000/svg';el.replaceChildren(...gs.map(gd=>{const l=document.createElementNS(NS,'line');l.setAttribute('class','snap-guide');if(gd.x!==undefined){l.setAttribute('x1',String(gd.x));l.setAttribute('x2',String(gd.x));l.setAttribute('y1',String(cam2d.y-50));l.setAttribute('y2',String(cam2d.y+BASE_H/cam2d.zoom+50));}else{l.setAttribute('y1',String(gd.y));l.setAttribute('y2',String(gd.y));l.setAttribute('x1',String(cam2d.x-50));l.setAttribute('x2',String(cam2d.x+BASE_W/cam2d.zoom+50));}return l;}));}
@@ -371,13 +372,14 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  const cableType=fits.includes(preferredCable)?preferredCable:fits[0]??preferredCable;
  const mountTools=(worldMode?Boolean(focus):(tools||Boolean(focus)))&&!chassisOpen;
 
- // v32 perf: auto-save. A discrete edit saves at once; a burst of edits (< 100 ms apart: glides, keyboard nudges, bulk
- // changes) saves at most every 500 ms, and always on blur / tab hide / unload. Drags write the board once, on drop.
- const saveState=useRef({last:0,lastChange:0,t:0,dirty:false}),latestBoard=useRef(board);latestBoard.current=board;
- const flushSave=useCallback(()=>{const st=saveState.current;window.clearTimeout(st.t);st.t=0;if(!st.dirty)return;st.dirty=false;st.last=performance.now();try{localStorage.setItem(STORE,serializeBoard(latestBoard.current));setSaved(true);}catch{setSaved(false);}},[]);
- useEffect(()=>{const st=saveState.current,now=performance.now(),burst=now-st.lastChange<100;st.lastChange=now;st.dirty=true;
-  if(!burst&&!st.t){flushSave();return;}
-  if(!st.t)st.t=window.setTimeout(flushSave,Math.max(0,500-(now-st.last)));},[board,flushSave]);
+ // v32 perf: auto-save. Edits are saved as they land (several in one tick coalesce into one write); only a sustained
+ // stream (more than 4 saves in a second — e.g. bulk scripted changes) is throttled to one write per 500 ms. Drags and
+ // glides write the board once, on drop. Pending writes always flush on blur / tab hide / unload.
+ const saveState=useRef({t:0,dirty:false,recent:[] as number[]}),latestBoard=useRef(board);latestBoard.current=board;
+ const flushSave=useCallback(()=>{const st=saveState.current;window.clearTimeout(st.t);st.t=0;if(!st.dirty)return;st.dirty=false;const now=performance.now();st.recent=[...st.recent.filter(x=>now-x<1000),now];try{localStorage.setItem(STORE,serializeBoard(latestBoard.current));setSaved(true);}catch{setSaved(false);}},[]);
+ useEffect(()=>{const st=saveState.current,now=performance.now();st.dirty=true;if(st.t)return;
+  const hot=st.recent.filter(x=>now-x<1000).length>4;
+  if(hot)st.t=window.setTimeout(flushSave,500);else flushSave();},[board,flushSave]);
  useEffect(()=>{const f=()=>flushSave(),v=()=>{if(document.visibilityState==='hidden')flushSave();};window.addEventListener('beforeunload',f);window.addEventListener('blur',f);document.addEventListener('visibilitychange',v);return()=>{window.removeEventListener('beforeunload',f);window.removeEventListener('blur',f);document.removeEventListener('visibilitychange',v);f();};},[flushSave]);
  useEffect(()=>{
   const el=canvasRef.current;if(!el)return;
@@ -527,7 +529,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
     if(hover){dismissHoverNow();return;}
     if(connecting&&(wireStart.device||wireEnd.device)){setWireStart(noEnd());setWireEnd(noEnd());return;}
     // Escape inside the tools panel closes it and returns focus to its toggle (keyboard users are not stranded)
-    if(tools&&document.activeElement instanceof Element&&document.activeElement.closest('#builder-workflow')){e.preventDefault();setTools(false);requestAnimationFrame(()=>document.querySelector<HTMLButtonElement>('[aria-controls="builder-workflow"]')?.focus());return;}
+    if(tools&&document.activeElement instanceof Element&&document.activeElement.closest('#builder-workflow')){e.preventDefault();refocusToggle.current=true;setTools(false);return;}
    }
    const tag=(document.activeElement?.tagName||'').toUpperCase();
    if(tag==='INPUT'||tag==='SELECT'||tag==='TEXTAREA'||e.target instanceof Element&&e.target.closest('[role="button"]'))return;
@@ -966,15 +968,31 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
   return out;
   // eslint-disable-next-line react-hooks/exhaustive-deps
  },[board.devices,board.cables,view]);
+ const routeObstacles=useMemo(()=>view!=='network'?[]:board.devices.map(d=>{const [cx,cy]=nodeCoords(d),ps=panelSpec(d);return {id:d.id,x0:cx-ps.w/2,x1:cx+ps.w/2,y0:cy-ps.h/2-16,y1:cy+ps.h/2};}),
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  [board.devices,view]);
+ /** Nearest x to `x` whose vertical run from y0 to y1 clears every chassis (except the cord's own two devices). */
+ const freeX=(x:number,y0:number,y1:number,skip:string[])=>{const obs=routeObstacles.filter(o=>!skip.includes(o.id)&&o.y1>Math.min(y0,y1)&&o.y0<Math.max(y0,y1));const clear=(v:number)=>!obs.some(o=>v>o.x0-8&&v<o.x1+8);if(clear(x))return x;
+  const cands=obs.flatMap(o=>[o.x0-14,o.x1+14]).filter(clear).sort((p,q)=>Math.abs(p-x)-Math.abs(q-x));return cands[0]??x;};
+ /** Lowest chassis bottom across [xa,xb] in the band y0..y1 (a same-row channel runs below it). */
+ const floorUnder=(xa:number,xb:number,y0:number,y1:number,skip:string[])=>routeObstacles.filter(o=>!skip.includes(o.id)&&o.x1>Math.min(xa,xb)&&o.x0<Math.max(xa,xb)&&o.y1>y0&&o.y0<y1).reduce((m,o)=>Math.max(m,o.y1),y1);
+ /** Orthogonal polyline → path with rounded bends (radius r, clamped to each leg). */
+ const roundPath=(pts:[number,number][],r:number)=>{const q=pts.filter((p,i)=>i===0||p[0]!==pts[i-1][0]||p[1]!==pts[i-1][1]);let d=`M${q[0][0].toFixed(1)} ${q[0][1].toFixed(1)}`;
+  for(let i=1;i<q.length-1;i++){const [x0,y0]=q[i-1],[x,y]=q[i],[x1,y1]=q[i+1],l1=Math.hypot(x-x0,y-y0),l2=Math.hypot(x1-x,y1-y),k=Math.max(0,Math.min(r,l1/2,l2/2));
+   const ax=x-(x-x0)/(l1||1)*k,ay=y-(y-y0)/(l1||1)*k,bx=x+(x1-x)/(l2||1)*k,by=y+(y1-y)/(l2||1)*k;d+=` L${ax.toFixed(1)} ${ay.toFixed(1)} Q${x.toFixed(1)} ${y.toFixed(1)} ${bx.toFixed(1)} ${by.toFixed(1)}`;}
+  const e=q[q.length-1];return d+` L${e[0].toFixed(1)} ${e[1].toFixed(1)}`;};
  function cableRoute(c:Cable,x1:number,y1:number,x2:number,y2:number,i:number,offA?:{x:number;y:number},offB?:{x:number;y:number}):string{
   const da=at(board,c.a.device),db=at(board,c.b.device);if(view!=='network'||!da||!db)return netRoute(x1,y1,x2,y2,i);
-  const A=routeBox(da,offA),B=routeBox(db,offB),ln=cableLanes.get(c.id)??{lane:i%3,n:3},lo=(ln.lane-(ln.n-1)/2)*5;
+  const A=routeBox(da,offA),B=routeBox(db,offB),ln=cableLanes.get(c.id)??{lane:i%3,n:3},lo=(ln.lane-(ln.n-1)/2)*5,skip=[da.id,db.id,...(da.stackOn?[da.stackOn]:[]),...(db.stackOn?[db.stackOn]:[])];
   const upperIsA=A.top<=B.top,[xu,yu,U,xl,yl,Lw]=upperIsA?[x1,y1,A,x2,y2,B]:[x2,y2,B,x1,y1,A];
-  const gap=Lw.top-U.bot,ch=gap>40?(U.bot+Lw.top)/2+lo:Math.max(A.bot,B.bot)+26+Math.abs(lo)+ln.lane*1.5;
-  const r=Math.max(2,Math.min(14,Math.abs(xl-xu)/2,Math.abs(ch-yu)-1,Math.abs(ch-yl)-1));
-  if(Math.abs(xl-xu)<2)return `M${xu} ${yu} V${yl}`;
-  const sx=xl>xu?1:-1,dl=yl>ch?1:-1;
-  return `M${xu} ${yu} V${(ch-r).toFixed(1)} Q${xu} ${ch.toFixed(1)} ${(xu+sx*r).toFixed(1)} ${ch.toFixed(1)} H${(xl-sx*r).toFixed(1)} Q${xl} ${ch.toFixed(1)} ${xl} ${(ch+dl*r).toFixed(1)} V${yl}`;
+  if(Math.abs(xl-xu)<2&&Lw.top-U.bot>0)return `M${x1} ${y1} L${x2} ${y2}`;
+  const gap=Lw.top-U.bot;let pts:[number,number][];
+  if(gap>40){
+   const mid=(U.bot+Lw.top)/2+lo,xc=freeX(xl,U.bot+10,Lw.top-10,skip);
+   if(xc===xl&&freeX(xu,U.bot+10,mid,skip)===xu)pts=[[xu,yu],[xu,mid],[xl,mid],[xl,yl]];
+   else{const ch1=U.bot+14+lo,ch2=Lw.top-22+lo;pts=[[xu,yu],[xu,ch1],[xc,ch1],[xc,ch2],[xl,ch2],[xl,yl]];}
+  }else{const ch=floorUnder(xu,xl,Math.min(A.top,B.top),Math.max(A.bot,B.bot),skip)+22+Math.abs(lo)+ln.lane*1.5;pts=[[xu,yu],[xu,ch],[xl,ch],[xl,yl]];}
+  return roundPath(upperIsA?pts:pts.reverse(),14);  /* the path always runs a → b (traffic dots, end labels and tests rely on it) */
  }
  /** Label anchor for a routed cable: the middle of its channel run. */
  function cableMid(c:Cable,x1:number,y1:number,x2:number,y2:number):[number,number]{const da=at(board,c.a.device),db=at(board,c.b.device);if(!da||!db)return [(x1+x2)/2,(y1+y2)/2];const A=routeBox(da),B=routeBox(db),ln=cableLanes.get(c.id)??{lane:0,n:1},lo=(ln.lane-(ln.n-1)/2)*5,[U,L]=A.top<=B.top?[A,B]:[B,A],gap=L.top-U.bot;return [(x1+x2)/2,gap>40?(U.bot+L.top)/2+lo:Math.max(A.bot,B.bot)+26+Math.abs(lo)+ln.lane*1.5];}
@@ -1026,7 +1044,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
          <path d={route} style={(()=>{const k=cableColor(board,c,cableMode,cableMode==='speed'?portStatFn(board,at(board,c.a.device)!,c.a.port).speed/1000:undefined);return {stroke:down||verified?undefined:k.color,strokeDasharray:down?undefined:k.dash};})()} className={`cable-route cable-${cableLegend(c)}${down?' down-cable':verified?' verified-cable':''}${tool==='inspect'&&chosenCable===c.id?' cable-selected':''}${traceSet.has(c.id)?' trace-run':''}${walkCableId===c.id?' walk-cable':''}${[hoverDev,focusDevice?.id].some(id=>id&&(c.a.device===id||c.b.device===id))?' cable-related':''}`}/>
          {view==='network'&&c.type&&Math.min(mapSize.w/vw,mapSize.h/vh)>=.7&&(()=>{const m=cableMech(c.type),w=Math.max(1.6,m.diameterMm*.42),bw=w*(m.medium==='fibre'||m.medium==='aoc'?1.9:1.5),L=m.medium==='dac'?9:m.medium==='copper'?11:13,col=cableColor(board,c,cableMode,cableMode==='speed'?portStatFn(board,at(board,c.a.device)!,c.a.port).speed/1000:undefined).color;
           /* the cable leaves each seated connector through its strain-relief boot, straight out of the jack, before it curves away */
-          return <g className="cable-boots" pointerEvents="none">{[[x1,y1],[x2,y2]].map(([bx,by],k)=><g key={k}><path d={`M${bx} ${by} L${bx} ${by+L}`} stroke="#0b0e10" strokeOpacity=".55" strokeWidth={bw+1.2} strokeLinecap="round"/><path d={`M${bx} ${by} L${bx} ${by+L}`} stroke={col} strokeWidth={bw} strokeLinecap="round"/>{(m.connector==='lc-duplex'||m.connector==='mpo')&&<path d={`M${bx-bw*.22} ${by+L*.35} L${bx-bw*.22} ${by+L} M${bx+bw*.22} ${by+L*.35} L${bx+bw*.22} ${by+L}`} stroke="#fff" strokeOpacity=".45" strokeWidth=".6"/>}</g>)}</g>;})()}
+          const chY=cableMid(c,x1,y1,x2,y2)[1];return <g className="cable-boots" pointerEvents="none">{[[x1,y1],[x2,y2]].map(([bx,by],k)=>{const L2=(chY<by?-1:1)*L;return <g key={k}><path d={`M${bx} ${by} L${bx} ${by+L2}`} stroke="#0b0e10" strokeOpacity=".55" strokeWidth={bw+1.2} strokeLinecap="round"/><path d={`M${bx} ${by} L${bx} ${by+L2}`} stroke={col} strokeWidth={bw} strokeLinecap="round"/>{(m.connector==='lc-duplex'||m.connector==='mpo')&&<path d={`M${bx-bw*.22} ${by+L2*.35} L${bx-bw*.22} ${by+L2} M${bx+bw*.22} ${by+L2*.35} L${bx+bw*.22} ${by+L2}`} stroke="#fff" strokeOpacity=".45" strokeWidth=".6"/>}</g>;})}</g>;})()}
          {load&&mbps>0&&<path d={route} className="traffic-load" style={{stroke:utilColor(lu),strokeWidth:2+Math.min(7,lu*7)}}><title>{`${fmtMbps(load.aToBMbps)} → · ← ${fmtMbps(load.bToAMbps)} of ${fmtMbps(load.capacityMbps)} (${Math.round(lu*100)}%)${load.dropsPps?` · drops ${Math.round(load.dropsPps)} pps`:''}`}</title></path>}
          {load&&mbps>0&&!reduceMotion&&Array.from({length:Math.max(1,Math.min(5,Math.ceil(lu*5)))},(_,k)=><circle key={'t'+k} r="3.2" className="traffic-dot" style={{fill:utilColor(lu)}}><animateMotion dur={`${Math.max(.6,2.2-lu*1.4)}s`} begin={`${k*.35}s`} repeatCount="indefinite" path={load.aToBMbps>=load.bToAMbps?route:route} keyPoints={load.aToBMbps>=load.bToAMbps?'0;1':'1;0'} keyTimes="0;1" calcMode="linear"/></circle>)}
          {verified&&!down&&!reduceMotion&&<circle r="4.5" className="flow-dot"><animateMotion dur="1.3s" repeatCount="indefinite" path={route}/></circle>}
@@ -1374,6 +1392,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  const farLod=view==='network'&&kScale<.45&&!heldOptic&&!pendingCable;
  const devGK=JSON.stringify([farLod,view,dcSide,lod,Math.round(kScale*100),roleTint,logicV,connecting,toolMode,pick,focus,dragId,dcDrag?.id??'',multi,routeHover,wireStart,wireEnd,wireDrag?.from??null,pendingCable?{t:pendingCable.type,f:pendingCable.from??null}:null,heldOptic??null,portSel,tool,configPort,practiceNext??null,recFar??null,dcGrouped.size,show2D]);
  const devEl=(x:Device,make:()=>ReactNode)=>{const c=devCache.current.get(x.id);if(c&&c.dev===x&&c.gk===devGK)return c.el;const el=make();devCache.current.set(x.id,{dev:x,gk:devGK,el});return el;};
+ useLayoutEffect(()=>{if(!tools&&refocusToggle.current){refocusToggle.current=false;document.querySelector<HTMLButtonElement>('[aria-controls="builder-workflow"]')?.focus();}},[tools]);
  return <main className="builder full-lab">
   <div className={`lab-stage workflow-stage${wideDock?' wide-dock':''}${mountTools?'':' tools-closed'}${chassisOpen?' is-chassis':''}`}>
    <input ref={fileRef} type="file" accept=".json,application/json" hidden onChange={e=>{const f=e.target.files?.[0];e.target.value='';if(f)void openFile(f);}}/>

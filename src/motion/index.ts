@@ -12,12 +12,15 @@ export const ease={
 } satisfies Record<string,Ease>;
 
 export interface SpringConfig{stiffness:number;damping:number;mass:number}
-/** Named presets: `settle` for drops (slight overshoot, ~350 ms), `snappy` for UI chrome, `gentle` for camera glides. */
+/** Named presets (v32 motion set — one family everywhere, no overshoot on snaps):
+ *  `settle` drops & glides: critically damped, ~220 ms to rest; `snappy` UI chrome (panels, cards): critically damped,
+ *  ~180 ms; `gentle` camera glides: critically damped, ~380 ms; `seat` connector click-in: critically damped, ~140 ms.
+ *  Press feedback is 80 ms and hover 120 ms (CSS tokens --atlas-dur-press / --atlas-dur-hover). */
 export const SPRING={
- settle:{stiffness:320,damping:22,mass:1},
- snappy:{stiffness:520,damping:38,mass:1},
- gentle:{stiffness:120,damping:20,mass:1},
- seat:{stiffness:900,damping:28,mass:1},
+ settle:{stiffness:1507,damping:77.64,mass:1},
+ snappy:{stiffness:2251,damping:94.89,mass:1},
+ gentle:{stiffness:505,damping:44.94,mass:1},
+ seat:{stiffness:3721,damping:122.0,mass:1},
 } satisfies Record<string,SpringConfig>;
 
 /** Closed-form damped harmonic oscillator going from 0 to 1. Returns position at time t (seconds). */

@@ -13,14 +13,13 @@ import {applyPortLive,disposeGroup} from './chassis';
 import {ORV3_UNIT_3D} from './chassis';
 import {useEffect,useRef,useState} from 'react';
 import * as T from 'three';
-import {useBoardForRender} from './hardware.ts';
-import {rebatchRack,rackLod,deviceLod} from './batch.ts';
+import {rebatchRack,rackLod,deviceLod,pickIndexed} from './batch.ts';
 import {RigControls} from './rigControls';
 import {at,deviceUnits,floorRows,rackLabel,rackRow,rackStandard,usesOrv3Adapter,CABLE_TYPES,W,H,type Board,type Device} from './board';
 import {powerProfile} from './power';
 import {cableColor,type CableColorMode} from './cableColors';
 import {createGuide,newCableIds,type ExerciseFocus,type GhostCable,type HeldCable,type Guide} from './sceneGuide';
-import {linkDetail} from './hardware';
+import {linkDetail,useBoardForRender} from './hardware';
 import {type SceneAnchor,mergeStatic,addPortHitTargets,CABLE_COLORS,portFromHits,portHighlight,sceneAppliance,sceneCableAppearance,sceneCableCurve,worldSocket,routeVia,roundedPath,serviceLoop,velcroStraps,type CableManager,type PortRef,type SceneAppliance} from './sceneCableAnchors';
 import {stackChain} from './stacking';
 import type {HoverAnchor} from './LiveManage';
@@ -152,7 +151,7 @@ function managedCurve(a:SceneAnchor,b:SceneAnchor,ra:RackSlot,rb:RackSlot,trayY:
 const LABEL_GEO=new T.BoxGeometry(.03,.018,.006),LABEL_MAT=new T.MeshStandardMaterial({color:0xf4f6f7,roughness:.6}),VELCRO_MAT=new T.MeshStandardMaterial({color:0x15171a,roughness:.95});
 type CableLook={mode?:CableColorMode;onDown?:(m:T.Mesh)=>void};
 function addPhysicalCables(layer:T.Object3D,board:Board,appliances:Map<string,SceneAppliance>,highlight:readonly string[],curves:CableCurves,radius:number,routing?:Routing,look:CableLook={}){
- let lane=0;const routes:T.Vector3[][]=[];
+ let lane=0;const routes:T.Vector3[][]=[],bundle=new Map<string,number>();
  for(const c of board.cables){
   const a=appliances.get(c.a.device)?.sockets.get(c.a.port),b=appliances.get(c.b.device)?.sockets.get(c.b.port);
   if(!a||!b)continue;
@@ -173,12 +172,21 @@ function addPhysicalCables(layer:T.Object3D,board:Board,appliances:Map<string,Sc
    const pts=[desk.point.clone(),dOut,new T.Vector3(dOut.x,fy,dOut.z),new T.Vector3(side,fy,dOut.z),new T.Vector3(side,fy,rOut.z),new T.Vector3(side,rOut.y,rOut.z),rOut,rk.point.clone()];
    route=ra?pts.reverse():pts;
    const box=new T.Mesh(FLOOR_BOX_GEO,FLOOR_BOX_MAT);box.position.set(dOut.x,.006,dOut.z);box.raycast=()=>{};box.name=`floor box / wall-plate drop ${c.id}`;layer.add(box);}
-  // Bench (no rack routing): a desk PC/phone cord drops off the back of the desk to a floor box, runs along the floor and
-  // rises to the other device — never a straight line through the air.
+  // Bench (no rack routing): cords leave each port straight for at least the bend radius, then
+  //  · within one rack frame: run up/down the frame's side channel (a vertical lane beside the posts),
+  //  · between devices: drop to the floor, run along it (orthogonal legs) and rise to the other port; desk PCs/phones get a
+  //    floor box at the drop. Parallel links between the same two devices bundle on lanes 14 mm apart.
   if(!route&&!routing){const da=at(board,c.a.device),db=at(board,c.b.device),desk=(d?:Device)=>d?.kind==='workstation'||d?.kind==='phone';
-   if(desk(da)||desk(db)){const A=worldSocket(a),Bz=worldSocket(b),fy=.012,ao=A.point.clone().addScaledVector(A.normal,.08),bo=Bz.point.clone().addScaledVector(Bz.normal,.08);
-    const pts=[A.point.clone(),ao,new T.Vector3(ao.x,fy,ao.z),new T.Vector3(bo.x,fy,ao.z),new T.Vector3(bo.x,fy,bo.z),bo,Bz.point.clone()];route=pts.filter((p,i)=>i===0||p.distanceTo(pts[i-1])>1e-4);
-    for(const [d,o] of [[da,ao],[db,bo]] as const)if(desk(d)){const box=new T.Mesh(FLOOR_BOX_GEO,FLOOR_BOX_MAT);box.position.set(o.x,.006,o.z);box.raycast=()=>{};box.name=`floor box ${c.id}`;layer.add(box);}}}
+   const A=worldSocket(a),Bz=worldSocket(b),mb=Math.max(c.type?minBendM(c.type):.02,.02),lead=Math.max(.06,mb*1.25);
+   const pk=[c.a.device,c.b.device].sort().join('|'),k=bundle.get(pk)??0;bundle.set(pk,k+1);const off=k*.014;
+   const ao=A.point.clone().addScaledVector(A.normal,lead),bo=Bz.point.clone().addScaledVector(Bz.normal,lead);
+   let pts:T.Vector3[];
+   if(da?.rack&&da.rack===db?.rack&&!desk(da)&&!desk(db)){const sx=(A.point.x+Bz.point.x)/2+.72+off,z=Math.max(ao.z,bo.z)+off*.5;
+    pts=[A.point.clone(),ao,new T.Vector3(ao.x,ao.y,z),new T.Vector3(sx,ao.y,z),new T.Vector3(sx,bo.y,z),new T.Vector3(bo.x,bo.y,z),bo,Bz.point.clone()];}
+   else{const fy=.012+off*.3,zr=ao.z+off;
+    pts=[A.point.clone(),ao,new T.Vector3(ao.x,fy,ao.z),new T.Vector3(ao.x,fy,zr),new T.Vector3(bo.x,fy,zr),new T.Vector3(bo.x,fy,bo.z),bo,Bz.point.clone()];
+    for(const [d,o] of [[da,ao],[db,bo]] as const)if(desk(d)&&k===0){const box=new T.Mesh(FLOOR_BOX_GEO,FLOOR_BOX_MAT);box.position.set(o.x,.006,o.z);box.raycast=()=>{};box.name=`floor box ${c.id}`;layer.add(box);}}
+   route=pts.filter((p,i)=>i===0||p.distanceTo(pts[i-1])>1e-4);}
   const curve=route?roundedPath(route,Math.max(c.type?minBendM(c.type):.02,.02)):ra&&rb&&routing?managedCurve(worldSocket(a),worldSocket(b),ra,rb,routing.trayY,lane++):sceneCableCurve(worldSocket(a),worldSocket(b),Boolean(c.type&&CABLE_TYPES[c.type].material==='copper'&&c.media==='fiber'),c.type?minBendM(c.type):0);
   curves.set(c.id,curve);
   // Minimum bend radius: flag a direct route that kinks tighter than the cable allows (tray routes use managed corners).
@@ -359,7 +367,7 @@ export function RackScene({
   const host=ref.current;if(!host)return;
   let renderer:T.WebGLRenderer;
   try{renderer=new T.WebGLRenderer({antialias:!softwareGL(),powerPreference:'high-performance'});}catch{setFallback(true);return;}
-  const scene=new T.Scene();
+  const scene=new T.Scene();scene.matrixAutoUpdate=false; // the root never moves: no forced world-matrix cascade through every part each frame
   const offRack=board.devices.filter(d=>!d.rack);
   lightStage(scene,renderer,Math.max(6,(board.racks.length+(offRack.length?1:0))*.87+3));
   const cam=new T.PerspectiveCamera(42,1,.1,200),defaultTarget=new T.Vector3(0,1.25,0);
@@ -516,8 +524,9 @@ export function RackScene({
    const grp=new T.Group();grp.name=`rack ${r.name}`;grp.position.set(0,0,rz);if(flip)grp.rotation.y=Math.PI;
    for(const o of scene.children.slice(startIdx))grp.add(o);
    scene.add(grp);grp.updateMatrixWorld(true);mergeStatic(grp);rebatchRack(grp);lodRacks.push(grp);
-   // static rack: skip the per-frame matrix walk over its thousands of parts (poses update their device explicitly)
-   grp.matrixWorldAutoUpdate=false;
+   // static rack: freeze local matrices so the per-frame matrix walk does no work over its thousands of parts
+   // (swap poses recompute their device explicitly in chassis.ts)
+   grp.traverse(o=>{o.updateMatrix();o.matrixAutoUpdate=false;});
    rackManagers.set(r.id,localMgrs.map(({m})=>{const p=new T.Vector3(m.x,m.y,0).applyMatrix4(grp.matrixWorld);return {...m,x:p.x,y:p.y};}));
    for(const d of board.devices.filter(v=>v.rack===r.id)){
     const c=centers.get(d.id);if(c)c.pos.applyMatrix4(grp.matrixWorld);
@@ -619,7 +628,7 @@ export function RackScene({
   const pick=(e:MouseEvent|PointerEvent):{device:string;port:PortRef|null;component?:string}=>{
    const rect=renderer.domElement.getBoundingClientRect();
    ray.setFromCamera(new T.Vector2(((e.clientX-rect.left)/rect.width)*2-1,1-((e.clientY-rect.top)/rect.height)*2),cam);
-   const hits=ray.intersectObjects(pickables,true);
+   const hits=pickIndexed(ray,pickables);
    const port=cbRef.current.onPort?portFromHits(hits):null,component=gp.current.onComponent?hits.find(h=>h.object.userData?.component)?.object.userData.component as string|undefined:undefined;
    for(const hit of hits){
     let cur:T.Object3D|null=hit.object;
@@ -786,7 +795,7 @@ export function NetworkScene({
   const host=ref.current;if(!host)return;
   let renderer:T.WebGLRenderer;
   try{renderer=new T.WebGLRenderer({antialias:!softwareGL(),powerPreference:'high-performance'});}catch{setFallback(true);return;}
-  const scene=new T.Scene();
+  const scene=new T.Scene();scene.matrixAutoUpdate=false; // the root never moves: no forced world-matrix cascade through every part each frame
   lightStage(scene,renderer,12);
 
   const cam=new T.PerspectiveCamera(40,1,.1,240),defaultTarget=new T.Vector3(0,.3,0);
@@ -919,16 +928,18 @@ export function NetworkScene({
     }
     overlay.select(selPortRef.current);
     blinkers.length=0;equipment.traverse(o=>{if(o.userData?.blinkLed||o.userData?.portLed)blinkers.push(o);});
+    // freeze local matrices: bench gear only moves on board changes (positions below call updateMatrix explicitly)
+    equipment.traverse(o=>{o.updateMatrix();o.matrixAutoUpdate=false;});
    }
    for(const {id,selBox} of poses)selBox.visible=id===pick;
    if(renderedBoard===next&&renderedHighlight===lit&&renderedMode===gp.current.cableColorMode)return;
    const prevB=renderedBoard;renderedBoard=next;renderedHighlight=lit;renderedMode=gp.current.cableColorMode;
    const coords=new Map(next.devices.map(d=>[d.id,toWorld(d.x,d.y)]));
    const rearCenters=new Map<string,T.Vector3>();
-   for(const {grp,rootId} of rackFrames){const [wx,wz]=coords.get(rootId)!;grp.position.set(wx,0,wz);}
+   for(const {grp,rootId} of rackFrames){const [wx,wz]=coords.get(rootId)!;grp.position.set(wx,0,wz);grp.updateMatrix();grp.updateMatrixWorld(true);}
    for(const {id,rootId,grp,centerY} of poses){
     const [wx,wz]=coords.get(rootId)!;
-    grp.position.set(wx,0,wz);
+    grp.position.set(wx,0,wz);grp.updateMatrix();grp.updateMatrixWorld(true);
     centers.get(id)!.pos.setX(wx).setZ(wz);
     rearCenters.set(id,grp.localToWorld(new T.Vector3(0,centerY,-.48)));
    }
@@ -970,7 +981,7 @@ export function NetworkScene({
   };
   const pick=(e:MouseEvent|PointerEvent):{device:string;port:PortRef|null;component?:string}=>{
    setRay(e);
-   const hits=ray.intersectObjects(nodes,true);
+   const hits=pickIndexed(ray,nodes);
    const port=cb.current.onPort?portFromHits(hits):null,component=gp.current.onComponent?hits.find(h=>h.object.userData?.component)?.object.userData.component as string|undefined:undefined;
    for(const h of hits){
     let cur:T.Object3D|null=h.object;

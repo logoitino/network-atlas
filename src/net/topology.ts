@@ -44,7 +44,7 @@ import {linkPhys,copperLength as physCopper,thermalIssues,powerIssues,isDirty,ty
 import {faultOn,faultsOf} from './faults.ts';
 import {specFor} from '../specs/index.ts';
 import {rssiAt,wallsOf} from '../world/infra.ts';
-import {scopeMemo,scopePeek} from '../hardware.ts';
+import {scopeMemo,scopePeek,setRunKeyHook} from '../hardware.ts';
 import {dtpResolve} from './dtp.ts';
 import {ipsecOf,wgOf,ipsecMatch,wgMatch} from './vpn.ts';
 import type {IpsecTunnel,HaCfg} from './types.ts';
@@ -76,7 +76,7 @@ export type L3If={key:string;dev:Device;name:string;kind:'nic'|'phys'|'sub'|'svi
 export type StpState={role:StpPortRole['role'];state:StpPortRole['state'];cost:number;reason?:string};
 export type Adj={me:L3If;nbr:L3If;area:number;state:'FULL'|'2WAY';role:'DR'|'BDR'|'DROTHER'|'-';myRole:'DR'|'BDR'|'DROTHER'|'-';dr:string;bdr:string;priority:number};
 export type Vtep={peer:Device;vni:number;vlan:number;remoteVlan:number;src:string;dst:string;mtu:number};
-export type Ctx={/** cables of a run whose light goes nowhere (unpatched far position) → reason */deadRuns?:Map<string,string>;/** control-plane CPU per device (storms) */cpu?:Map<string,{pct:number;pps:number;reason:string}>;/** MLAG pair state per member switch */mlag?:Map<string,MlagInfo>;/** VXLAN: per VTEP, the remote VTEPs sharing a VNI over a reachable underlay */vteps?:Map<string,Vtep[]>;b:Board;links:Link[];peer:Map<string,{link:Link;peer:Ep}>;stackPorts:Map<string,string[]>;ifs:Map<string,L3If[]>;macOwners:Map<string,L3If[]>;
+export type Ctx={/** routing-input signature (routers' configs, L3 interfaces, router-to-router L2 reachability); undefined = not incremental */l3sig?:string;/** cables of a run whose light goes nowhere (unpatched far position) → reason */deadRuns?:Map<string,string>;/** control-plane CPU per device (storms) */cpu?:Map<string,{pct:number;pps:number;reason:string}>;/** MLAG pair state per member switch */mlag?:Map<string,MlagInfo>;/** VXLAN: per VTEP, the remote VTEPs sharing a VNI over a reachable underlay */vteps?:Map<string,Vtep[]>;b:Board;links:Link[];peer:Map<string,{link:Link;peer:Ep}>;stackPorts:Map<string,string[]>;ifs:Map<string,L3If[]>;macOwners:Map<string,L3If[]>;
  stp:Map<string,StpState>;stpRes:StpResult;vlans:number[];adj:Map<string,Adj[]>;rid:Map<string,string>;rib:Map<string,RouteEntry[]>;bgpUp:Map<string,string[]>;topo:string;sig:string;errDisabled:Set<string>;channels:Chan[];memberUp:Map<string,boolean>;bgpInfo:Map<string,{peer:string;remoteAs:number;state:'Established'|'Active'|'Idle';peerRouterId:string;pfxRcd:number;pfxSent:number}[]>;pvidMismatch:{dev:string;port:string;native:number;peer:string;peerPort:string;peerNative:number}[];poe:PoeGrant[];phys:PhysIssue[];ribOverflow:Map<string,{limit:number;dropped:RouteEntry[]}>;stpOverflow:Map<string,number[]>};
 
 /** Interface name as IOS/host CLIs print it; faceplate names with prose fall back to Cisco-style names. */
@@ -180,7 +180,15 @@ export function rfPick(b:Board,cl:Device,aps:Device[]):RfPick{const w=cl.net!.wi
  if(!cand.length){const best=Math.max(...aps.map(a=>sig(a,'2.4')),-120);return {rssi:best,band:'2.4',rate:0,reason:`out of range: best signal ${best} dBm on SSID "${w.ssid}" (needs about −82 dBm)`};}
  cand.sort((x,y)=>y.rssi-x.rssi);const cur=cand.find(x=>x.a.id===w.ap||x.a.name===w.ap);const thr=cur?.kv?-70:-75;
  const pick=cur&&cur.rssi>=thr?cur:cand[0];return {ap:pick.a,rssi:pick.rssi,band:pick.band,rate:rateFor(pick.rssi,pick.band),reason:'',sticky:!!cur&&pick===cur&&cur!==cand[0]};}
-export function wifiAssociations(b:Board):WifiAssoc[]{
+/** memoised on exactly its inputs: Wi-Fi clients, radios (incl. positions) and the sites they stand in (walls / floors) */
+const WIFI_MEMO=new Map<string,{client:string;ap?:string;rest:Omit<WifiAssoc,'client'|'ap'>}[]>();
+export function wifiAssociations(b:Board):WifiAssoc[]{const cl=b.devices.filter(d=>d.net?.wifi&&isHostDev(d)&&d.kind!=='ap');if(!cl.length)return [];
+ const rad=b.devices.filter(d=>hasRadio(d)),sites=new Set([...cl,...rad].map(d=>d.site).filter((x):x is string=>!!x));
+ const key=JSON.stringify([...cl,...rad])+'|'+JSON.stringify((b.sites??[]).filter(x=>sites.has(x.id)));
+ const by=new Map(b.devices.map(d=>[d.id,d] as [string,Device]));const h=WIFI_MEMO.get(key);
+ if(h)return h.map(x=>({...x.rest,client:by.get(x.client)!,...(x.ap?{ap:by.get(x.ap)}:{})} as WifiAssoc));
+ const r=wifiAssociationsRaw(b);if(WIFI_MEMO.size>256)WIFI_MEMO.clear();WIFI_MEMO.set(key,r.map(({client,ap,...rest})=>({client:client.id,...(ap?{ap:ap.id}:{}),rest})));return r;}
+function wifiAssociationsRaw(b:Board):WifiAssoc[]{
  const out:WifiAssoc[]=[],load=new Map<string,number>();
  for(const cl of [...b.devices].filter(d=>d.net?.wifi&&isHostDev(d)&&d.kind!=='ap').sort((x,y)=>x.id<y.id?-1:1)){const w=cl.net!.wifi!;
   if(!deviceOnline(cl)){out.push({client:cl,ssid:w.ssid,reason:`${cl.name} is powered off`});continue;}
@@ -204,11 +212,11 @@ const flapDetect=(d:Device)=>!!(d.net as {errdisable?:{linkFlap?:boolean}}|undef
    plan from the whole board, so they are not memoised) */
 const PHYS_MEMO=new Map<string,PhysIssue[]>();
 function physMemo(b:Board,l:Link,cb:import('../board.ts').Cable):PhysIssue[]{const run=()=>linkPhys(LB??b,l.a,l.b,cb,l.speed,flapDetect,!!l.fiber);const B=LB??b;if(!(B.sites?.length))return run();
- const f=revFps(B),x=l.a.dev,y=l.b.dev,rk=(id?:string)=>id?f.rack.get(id)??'':'',st=(id?:string)=>id?f.site.get(id)??'':'';
- const k=`${f.cab.get(cb.id)}|${l.a.port}|${l.b.port}|${f.dev.get(x.id)}|${f.dev.get(y.id)}|${l.speed}|${!!l.fiber}|${rk(x.rack)}|${rk(y.rack)}|${st(x.site)}|${st(y.site)}|${f.far.get(cb.id)??0}|${f.rest}`;
+ const f=LB&&LBF?LBF:revFps(B),x=l.a.dev,y=l.b.dev,rk=(id?:string)=>id?f.rack.get(id)??'':'',st=(id?:string)=>id?f.site.get(id)??'':'';
+ const k=`${f.cab.get(cb.id)}|${l.a.port}|${l.b.port}|${f.dev.get(x.id)}|${f.dev.get(y.id)}|${l.speed}|${!!l.fiber}|${rk(x.rack)}|${rk(y.rack)}|${st(x.site)}|${st(y.site)}|${f.far.get(cb.id)??0}|${f.restH}`;
  const h=PHYS_MEMO.get(k);if(h)return h.map(i=>({...i}));const v=run();if(PHYS_MEMO.size>20000)PHYS_MEMO.clear();PHYS_MEMO.set(k,v.map(i=>({...i})));return v;}
 /** component builds evaluate per-link physics, lengths, thermals and power against the whole board (set while building a component) */
-let LB:Board|undefined;
+let LB:Board|undefined,LBF:RevFps|undefined,COMP_TP:PhysIssue[]=[],NOMEMO=0;
 const LEN_MEMO=new Map<string,number>();
 function copperLength(b:Board,c:import('../board.ts').Cable):number{if(typeof c.lengthM==='number')return c.lengthM;
  // memoised on what the length model reads: the two devices' placement (rack/unit/site/zone), their racks and sites, and a deliberate map over-length
@@ -266,7 +274,7 @@ function* buildLinksSteps(b:Board):Generator<string,Link[],void>{
   if(!ok&&deadWhy)for(const x of segs)deadRuns.set(x.id,deadWhy);
   segs.forEach(s=>seen.add(s.id));
   if(!ok||ends.length<2)continue;
-  const det=segs.map(s=>linkDetail(b,s)),bad=det.find(x=>!x.up),hw=hwDown(ends[0].dev,ends[0].port)||hwDown(ends[1].dev,ends[1].port);
+  const det=segs.map(s=>linkDetail(LB??b,s)),bad=det.find(x=>!x.up),hw=hwDown(ends[0].dev,ends[0].port)||hwDown(ends[1].dev,ends[1].port);
   if(c.type==='stack-cable')continue; /* stacking cables join members into one logical switch (stack links below) */
   const bo=c.type?BREAKOUT[c.type]:undefined,head=bo?breakoutHead(b,c):undefined;
   if(bo&&head){const lane=`${head.port}/${c.lane??1}`;for(const e of ends)if(e.dev.id===head.device&&e.port===head.port)e.port=lane;}
@@ -276,7 +284,7 @@ function* buildLinksSteps(b:Board):Generator<string,Link[],void>{
  yield 'links: copper';
  // copper: category/length auto-negotiation (down-shift; >100 m no link)
  const cabById=new Map(b.cables.map(x=>[x.id,x] as [string,typeof x]));for(const l of links){if(l.cables.length!==1)continue;const cb=cabById.get(l.cables[0]);if(!cb||cb.media!=='copper')continue;const ea=at(b,cb.a.device),eb=at(b,cb.b.device);if(typeof (cb as {lengthM?:number}).lengthM!=='number'&&ea?.site&&eb?.site&&ea.site!==eb.site)continue; /* world map distance between sites is not a cable length (provider circuit) */
-  const lenM=copperLength(b,cb),cap=copperCap(cb.type,lenM),cl=physCopper(lenM);
+  const lenM=copperLength(LB??b,cb),cap=copperCap(cb.type,lenM),cl=physCopper(lenM);
   if(cap.mbps===0&&l.up){l.up=false;l.reason=cap.reason!;}else if(cap.mbps<l.speed){l.speed=cap.mbps;if(cap.reason)l.reason=`${l.reason} ${cap.reason}.`;}
   if(cl.state==='errors'&&l.up){l.eff=(l.eff??1)*cl.eff!;l.reason=`${l.reason} ${cl.reason}.`;physOut.push({kind:'copper',severity:'warning',device:l.a.dev.id,port:l.a.port,peer:l.b.dev.id,cable:cb.id,eff:cl.eff,crcPerMin:300,title:`${lenM} m copper run ${l.a.dev.name}–${l.b.dev.name} beyond 100 m`,detail:`${cl.reason}. The link is up but marginal.`,log:`%ETH-4-CRC: ${l.a.port}: input CRC errors rising (channel ${lenM} m)`});}}
  yield 'links: physical layer';
@@ -289,13 +297,13 @@ function* buildLinksSteps(b:Board):Generator<string,Link[],void>{
   for(const x of physMemo(b,l,cb)){physOut.push(x);if(x.down){l.up=false;l.reason=x.title+(x.errDisabled?' (err-disabled)':'')+'.';if(x.errDisabled)errDisPhys.add(pk(x.device,x.port!));}else if(x.eff!==undefined){l.eff=(l.eff??1)*x.eff;l.reason=`${l.reason} ${x.title}.`;}}}
  yield 'links: thermal';
  // thermal: shutdown takes the device's links down, throttling halves their forwarding rate
- for(const x of [...thermalIssues(b),...powerIssues(b)]){physOut.push(x);for(const l of links){if(l.a.dev.id!==x.device&&l.b.dev.id!==x.device)continue;if(x.down&&l.up){l.up=false;l.reason=x.title+'.';}else if(x.eff!==undefined&&l.up){l.eff=(l.eff??1)*x.eff;}}}
+ for(const x of (LB?COMP_TP:[...thermalIssues(b),...powerIssues(b)])){physOut.push(x);for(const l of links){if(l.a.dev.id!==x.device&&l.b.dev.id!==x.device)continue;if(x.down&&l.up){l.up=false;l.reason=x.title+'.';}else if(x.eff!==undefined&&l.up){l.eff=(l.eff??1)*x.eff;}}}
  yield 'links: PoE';
  // PoE: class vs port standard and budget; an unpowered PD has no link, a reduced one runs degraded
  const linkAt0=new Map<string,Link>();for(const l of links){linkAt0.set(l.a.dev.id+'|'+l.a.port,l);linkAt0.set(l.b.dev.id+'|'+l.b.port,l);}
  const upEnd=new Map<string,Ep>();for(const l of links)if(l.up){upEnd.set(l.a.dev.id+'|'+l.a.port,l.b);upEnd.set(l.b.dev.id+'|'+l.b.port,l.a);}
  const peerOf=(sw:string,p:string)=>upEnd.get(sw+'|'+p);
- const poe=poePlan(b,peerOf,(sw,p)=>{const l=linkAt0.get(sw+'|'+p);const cb=l?cabById.get(l.cables[0]):undefined;return cb?copperLength(b,cb):2;});poeCache.set(b,poe);physCache.set(b,physOut);
+ const poe=poePlan(b,peerOf,(sw,p)=>{const l=linkAt0.get(sw+'|'+p);const cb=l?cabById.get(l.cables[0]):undefined;return cb?copperLength(LB??b,cb):2;});poeCache.set(b,poe);physCache.set(b,physOut);
  const linkAt=new Map<string,Link>();for(const l of links){linkAt.set(l.a.dev.id+'|'+l.a.port,l);linkAt.set(l.b.dev.id+'|'+l.b.port,l);}
  for(const g of poe){if(g.grant==='none'){const l=linkAt.get(g.switch+'|'+g.port);if(l&&l.up){l.up=false;l.reason=`No PoE power for ${b.devices.find(d=>d.id===g.device)?.name}: ${g.reason}.`;}}}
  const unpoweredAp=new Set(poe.filter(g=>g.grant==='none').map(g=>g.device)),reducedAp=new Set(poe.filter(g=>g.grant==='reduced').map(g=>g.device));
@@ -454,7 +462,7 @@ function buildStp(b:Board,links:Link[]):{stp:Map<string,StpState>;res:StpResult;
  // PVST instance limit: per switch, VLANs beyond stpInstances (highest IDs) run without spanning tree
  const over=new Map<string,number[]>();for(const d of sws){const lim=limitsOf(d).stpInstances;if(!lim)continue;const mine=vlans.filter(v=>ports(d).some(p=>isL2Port(d,p)&&egressTag(d,p,v)!==undefined)||!!d.net?.svis?.[String(v)]);if(mine.length>lim)over.set(d.id,mine.slice(lim));}
  stpOverflowOut=over;const off=(d:Device,v:number)=>stpOff(d,v)||!!over.get(d.id)?.includes(v);
- const stp=new Map<string,StpState>(),rows:StpPortRole[]=[],rootBridge:Record<number,string>={};
+ const stp=new Map<string,StpState>(),rows:StpPortRole[]=[],rootBridge:Record<number,string>={},rootMeta:Record<number,RootMeta>={};
  const pid=(d:Device,p:string)=>{const br=group.get(d.id)!;return 128*1000+br.members.indexOf(d)*64+ports(d).indexOf(p)+1;};
  const l2=links.filter(l=>!l.stack&&((l.a.dev.kind==='switch'&&isL2Port(l.a.dev,l.a.port))||(l.b.dev.kind==='switch'&&isL2Port(l.b.dev,l.b.port))));
  for(const v of vlans){
@@ -489,7 +497,7 @@ function buildStp(b:Board,links:Link[]):{stp:Map<string,StpState>;res:StpResult;
   }
   const largest=new Map<Bridge,number>();for(const br of brs)largest.set(rootOf.get(br)!,(largest.get(rootOf.get(br)!)??0)+1);
   const top=[...largest.entries()].sort((x,y)=>y[1]-x[1]||cmp(bid(x[0]),bid(y[0])))[0];
-  if(top)rootBridge[v]=top[0].rep.id;else{const lone=sws.find(d=>ports(d).some(p=>isL2Port(d,p)&&carries(d,p,v)));if(lone)rootBridge[v]=group.get(lone.id)!.rep.id;}
+  if(top){rootBridge[v]=top[0].rep.id;const [bp,bm]=bid(top[0]);rootMeta[v]={size:top[1],p:bp,mac:bm,id:top[0].rep.id};}else{const lone=sws.find(d=>ports(d).some(p=>isL2Port(d,p)&&carries(d,p,v)));if(lone){rootBridge[v]=group.get(lone.id)!.rep.id;rootMeta[v]={lone:lone.id,id:rootBridge[v]};}}
   const rootPort=new Map<Bridge,{e:E;side:'a'|'b'}>();
   for(const br of brs){if(rootOf.get(br)===br)continue;let best:{t:(number|string)[];e:E;side:'a'|'b'}|undefined;
    for(const e of adjE.get(br)??[]){if(e.A===e.B)continue;for(const side of ['a','b'] as const){const me=side==='a'?e.A:e.B,o=side==='a'?e.B:e.A,mp=side==='a'?e.a:e.bb,op=side==='a'?e.bb:e.a;if(me!==br)continue;const t=[dist.get(o)!+e.cost,...bid(o),pid(op.dev,op.port),pid(mp.dev,mp.port)];if(!best||cmp(t,best.t)<0)best={t,e,side};}}
@@ -502,7 +510,8 @@ function buildStp(b:Board,links:Link[]):{stp:Map<string,StpState>;res:StpResult;
     set(ep,isRoot?{role:'root',state:'forwarding',cost:e.cost}:isDes?{role:'designated',state:'forwarding',cost:e.cost}:{role:'alternate',state:'blocking',cost:e.cost,reason:'Port blocked by STP (alternate role) to prevent a Layer 2 loop'});}
   }
  }
- return {stp,res:{rootBridge,ports:rows},vlans};
+ const res:StpResult={rootBridge,ports:rows};Object.defineProperty(res,'rootMeta',{value:rootMeta,enumerable:false}); /* for merging independent components */
+ return {stp,res,vlans};
 }
 export const stpStateOf=(c:Ctx,d:Device,p:string,v:number):StpState|undefined=>c.stp.get(`${d.id}|${p}|${v}`);
 /** VLANs whose forwarding switch links form a loop (spanning tree off): one broadcast becomes a storm. `limited` when
@@ -692,6 +701,13 @@ export function cpuLoad(c:Ctx):Map<string,{pct:number;pps:number;reason:string}>
   const pol=coppArpPps(copp);const punt=pol!==undefined?Math.min(s.pps,pol):s.pps;const cap=(specFor(d) as {cpuPps?:number}|undefined)?.cpuPps??(d.kind==='switch'&&isRouterDev(d)?60000:20000);
   const prev=out.get(id);const pps=(prev?.pps??0)+punt;const pct=Math.min(100,Math.round(pps/cap*100+8));out.set(id,{pct,pps,reason:`broadcast loop in VLAN ${v}${s.limited?` held to ${s.levelPct} % by storm-control`:' (no storm-control)'}: ${pps} pps punted to the CPU${copp?' after CoPP':''}`});}
  return out;}
+type RouteHit={rid:Map<string,string>;adj:Map<string,Adj[]>;rib:Map<string,RouteEntry[]>;ribOverflow:Ctx['ribOverflow'];bgpUp:Map<string,string[]>;bgpInfo:Ctx['bgpInfo']};
+const ROUTE_MEMO=new Map<string,RouteHit>();
+/** Incremental topology switch (property tests compare it against full rebuilds). */
+let INCR=true;export const setIncrementalTopology=(on:boolean)=>{INCR=on;};
+function routingKey(c:Ctx,RD:Device[],hears:Map<string,Set<string>>,cpu:Map<string,{pct:number}>):string{const f=revFps(c.b);const parts:string[]=[f.restH];
+ for(const d of RD){parts.push(f.dev.get(d.id)??JSON.stringify(d));for(const i of c.ifs.get(d.id)??[])parts.push(`${i.key}|${i.name}|${i.kind}|${i.port}|${i.vlan}|${i.ip}|${i.mask}|${i.up}|${i.admin}|${i.speed}|${i.cost}|${i.vip}|${i.vrf}|${i.mac}|${i.method}`);parts.push('cpu'+(cpu.get(d.id)?.pct??''));}
+ for(const [k,v] of hears)parts.push(k+'>'+[...v].sort().join(','));return parts.join('\n');}
 function buildRouting(c:Ctx){
  const cpu=cpuLoad(c);c.cpu=cpu;
  // above ~70 % CPU each hello/keepalive is missed with probability p = (CPU−70)/30; the adjacency drops when every hello of a dead
@@ -705,11 +721,14 @@ function buildRouting(c:Ctx){
  const oif=new Map<string,{i:L3If;area:number}>();
  for(const d of routers)for(const i of c.ifs.get(d.id)!){if(i.vrf)continue;const a=ospfArea(d,i);if(a!==undefined)oif.set(i.key,{i,area:a});}
  for(const {i} of oif.values()){if(isPassive(i.dev,i))continue;const r=deliver(c,null,null,i,{src:i.mac,dst:'01:00:5e:00:00:05',kind:'OSPF',summary:'',l3:[]});hears.set(i.key,new Set(r.map(x=>x.key)));}
- for(const d of routers)c.rid.set(d.id,routerId(d,c.ifs.get(d.id)!));
+ // routing reuse: the router part (OSPF adjacencies + SPF, statics, BGP) is a pure function of the routers' configs, their L3
+ // interfaces, which router interfaces hear each other over L2, CPU load and the board-level fault/config fields
+ const RD=c.b.devices.filter(d=>isRouterDev(d));const rkey=INCR&&!ISOLATED&&!c.b.devices.some(d=>d.net?.vpn)?routingKey(c,RD,hears,cpu):undefined;c.l3sig=rkey;const hit=rkey?ROUTE_MEMO.get(rkey):undefined;
+ for(const d of (hit?[]:routers))c.rid.set(d.id,routerId(d,c.ifs.get(d.id)!));
  const prio=(i:L3If)=>i.dev.net?.ifaces?.[i.port??'']?.ospfPriority??1;
  const mtuOf=(x:L3If)=>{const v=/^Vlan(\d+)$/i.exec(x.name)?.[1];return (v?(x.dev.net?.svis?.[v] as {mtu?:number}|undefined)?.mtu:x.port?(x.dev.net?.ifaces?.[x.port] as {mtu?:number}|undefined)?.mtu:undefined)??1500;};
  const compatible=(i:L3If,me:{i:L3If;area:number},k:string)=>{const o=oif.get(k);return !!o&&o.i.dev!==i.dev&&mtuOf(o.i)===mtuOf(i)&&!isPassive(o.i.dev,o.i)&&o.area===me.area&&o.i.mask===i.mask&&sameNet(o.i.ip!,i.ip!,i.mask!)&&!!hears.get(k)?.has(i.key);};
- for(const d of routers){
+ for(const d of (hit?[]:routers)){
   const adj:Adj[]=[];
   for(const i of c.ifs.get(d.id)!){const me=oif.get(i.key);if(!me||isPassive(d,i))continue;
    const nbrs=[...(hears.get(i.key)??[])].filter(k=>compatible(i,me,k)).map(k=>oif.get(k)!.i);
@@ -723,7 +742,7 @@ function buildRouting(c:Ctx){
  }
  const ospfRoutes=new Map<string,RouteEntry[]>(),oifByDev=new Map<string,{i:L3If;area:number}[]>();for(const x of oif.values()){const l=oifByDev.get(x.i.dev.id)??[];l.push(x);oifByDev.set(x.i.dev.id,l);}
  const devById=new Map(c.b.devices.map(d=>[d.id,d] as [string,Device]));
- for(const s of routers){
+ for(const s of (hit?[]:routers)){
   if(!s.net?.ospf){continue;}
   // Dijkstra keeping up to MAX_PATHS equal-cost first hops (OSPF ECMP, like IOS maximum-paths 4).
   const dist=new Map<string,number>([[s.id,0]]),first=new Map<string,Adj[]>(),done=new Set<string>();
@@ -745,7 +764,7 @@ function buildRouting(c:Ctx){
  const viaIf=(list:RouteEntry[],nh:string)=>{let best:RouteEntry|undefined;for(const r of list)if(r.code!=='L'&&sameNet(nh,r.prefix,r.mask)&&(!best||maskLen(r.mask)>maskLen(best.mask)))best=r;return best?.iface;};
  const pre=new Map<string,RouteEntry[]>();
  for(const d of c.b.devices){
-  if(d.kind==='patch')continue;
+  if(d.kind==='patch')continue;if(hit&&isRouterDev(d))continue;
   let list:RouteEntry[]=connected(d);
   if(isHostDev(d)){const nic=c.ifs.get(d.id)![0],gw=hostAddressOf(d).gateway;if(nic?.ip&&nic.up&&isIp(gw)){const gi=viaIf(list,gw);list.push({code:'S*',prefix:'0.0.0.0',mask:'0.0.0.0',nextHop:gw,iface:gi??nic.name,ad:1,metric:0});}
    for(const s of d.net?.hostExtra?.routes??[]){if(!isIp(s.nextHop))continue;const iface=viaIf(list,s.nextHop);if(iface)list.push({code:s.mask==='0.0.0.0'?'S*':'S',prefix:netOf(s.prefix,s.mask),mask:s.mask,nextHop:s.nextHop,iface,ad:1,metric:0});}
@@ -768,7 +787,7 @@ function buildRouting(c:Ctx){
   pre.set(d.id,list);
  }
  // eBGP/iBGP between directly connected peers; path-vector propagation with AS-path loop prevention.
- const bgpRouters=routers.filter(d=>d.net?.bgp);
+ const bgpRouters=(hit?[]:routers).filter(d=>d.net?.bgp);
  const owner=(ip:string)=>{for(const d of bgpRouters)for(const i of c.ifs.get(d.id)!)if(i.ip===ip&&i.up)return {d,i};};
  const sessions=new Map<string,{peer:Device;ip:string;ebgp:boolean;iface:string}[]>();
  for(const d of bgpRouters){const s:{peer:Device;ip:string;ebgp:boolean;iface:string}[]=[];if(busy(d.id)){sessions.set(d.id,s);c.bgpUp.set(d.id,[]);continue;} /* keepalives missed under CPU saturation */
@@ -812,6 +831,15 @@ function buildRouting(c:Ctx){
   let all=[...by.values()].flat();const dv0=at(c.b,id),lim=dv0?limitsOf(dv0).ipv4Routes:undefined;
   if(lim&&all.length>lim){const pri=(r:RouteEntry)=>r.code==='C'||r.code==='L'?0:r.code==='S'||r.code==='S*'?1:2;const ord=[...all].sort((x,y)=>pri(x)-pri(y)||x.ad-y.ad||maskLen(y.mask)-maskLen(x.mask)||ip2n(x.prefix)-ip2n(y.prefix));c.ribOverflow.set(id,{limit:lim,dropped:ord.slice(lim)});all=ord.slice(0,lim);}
   c.rib.set(id,all.sort((x,y)=>ip2n(x.prefix)-ip2n(y.prefix)||maskLen(x.mask)-maskLen(y.mask)||(x.code==='L'?1:0)-(y.code==='L'?1:0)));}
+  if(hit){const byKey=new Map<string,L3If>();for(const l of c.ifs.values())for(const i of l)byKey.set(i.key,i);
+  for(const [k,v] of hit.rid)c.rid.set(k,v);for(const [k,v] of hit.adj)c.adj.set(k,v.map(a=>({...a,me:byKey.get(a.me.key)??a.me,nbr:byKey.get(a.nbr.key)??a.nbr})));
+  for(const [k,v] of hit.rib)c.rib.set(k,v.map(r=>({...r})));for(const [k,v] of hit.ribOverflow)c.ribOverflow.set(k,{limit:v.limit,dropped:v.dropped.map(r=>({...r}))});
+  for(const [k,v] of hit.bgpUp)c.bgpUp.set(k,[...v]);for(const [k,v] of hit.bgpInfo)c.bgpInfo.set(k,v.map(x=>({...x})));}
+ else if(rkey){const ids=new Set(RD.map(d=>d.id)),pick=<T,>(m:Map<string,T>)=>new Map([...m].filter(([k])=>ids.has(k)));
+  ROUTE_MEMO.set(rkey,{rid:pick(c.rid),adj:pick(c.adj),rib:new Map([...pick(c.rib)].map(([k,v])=>[k,v.map(r=>({...r}))])),ribOverflow:pick(c.ribOverflow),bgpUp:pick(c.bgpUp),bgpInfo:pick(c.bgpInfo)});if(ROUTE_MEMO.size>16)ROUTE_MEMO.delete(ROUTE_MEMO.keys().next().value!);}
+ // device order for every per-device table (same as a full build)
+ const ord=(m:Map<string,unknown>)=>{const e=c.b.devices.filter(d=>m.has(d.id)).map(d=>[d.id,m.get(d.id)] as [string,unknown]);m.clear();for(const [k,v] of e)m.set(k,v);};
+ ord(c.rib as Map<string,unknown>);ord(c.ribOverflow as Map<string,unknown>);ord(c.rid as Map<string,unknown>);ord(c.adj as Map<string,unknown>);ord(c.bgpUp as Map<string,unknown>);ord(c.bgpInfo as Map<string,unknown>);
 }
 /** Longest-prefix match; equal-cost paths are chosen per flow by a deterministic hash of src/dst. */
 /** Management VRF table: the mgmt port's connected subnet + its default gateway (nothing leaks from the global table). */
@@ -942,29 +970,39 @@ let BUILDING=0,ISOLATED=0;
 export function topoKey(b:Board):string{return scopeMemo(b,'net:topoKey',()=>topoKeyRaw(b));}
 /** Per-revision content strings of every board object (devices without map x/y unless the position matters for RF), the
     building block of every topology cache key. Computed once per board revision. */
-export type RevFps={dev:Map<string,string>;cab:Map<string,string>;rack:Map<string,string>;site:Map<string,string>;far:Map<string,number>;rest:string;svc:string};
+export type RevFps={restH:string;dev:Map<string,string>;cab:Map<string,string>;rack:Map<string,string>;site:Map<string,string>;far:Map<string,number>;rest:string;svc:string};
 /** map position matters for Wi-Fi RF (sited clients and radios) */
 const rfPositioned=(d:Device)=>!!d.net?.wifi||d.kind==='ap'||!!(d.net?.ssids?.length);
 export function revFps(b:Board):RevFps{return scopeMemo(b,'net:fps',()=>{const dev=new Map<string,string>(),cab=new Map<string,string>(),rack=new Map<string,string>(),site=new Map<string,string>(),far=new Map<string,number>();
  for(const d of b.devices)dev.set(d.id,JSON.stringify(rfPositioned(d)?d:{...d,x:0,y:0}));for(const c of b.cables)cab.set(c.id,JSON.stringify(c));for(const r of b.racks)rack.set(r.id,JSON.stringify(r));for(const x of b.sites??[])site.set(x.id,JSON.stringify(x));
  for(const c of b.cables){const a=devOf(b,c.a.device),z=devOf(b,c.b.device);if(!a||!z||(a.site&&a.site===z.site))continue;const m=Math.round(Math.hypot(a.x-z.x,a.y-z.y)/40);if(m>90)far.set(c.id,m);}
- const {devices:_d,cables:_c,racks:_r,sites:_s,serviceCables:_sc,...rest}=b;return {dev,cab,rack,site,far,rest:JSON.stringify(rest),svc:JSON.stringify(b.serviceCables??null)};});}
+ const {devices:_d,cables:_c,racks:_r,sites:_s,serviceCables:_sc,...rest}=b;const rs=JSON.stringify(rest);return {dev,cab,rack,site,far,rest:rs,restH:bigHash(rs),svc:JSON.stringify(b.serviceCables??null)};});}
 function topoKeyRaw(b:Board):string{const f=revFps(b);
  return f.rest+'|D'+[...f.dev.values()].join(',')+'|C'+[...f.cab.values()].join(',')+'|R'+[...f.rack.values()].join(',')+'|S'+[...f.site.values()].join(',')+'|V'+f.svc+(f.far.size?'|far:'+[...f.far].map(([k,m])=>k+':'+m).join(','):'');}
 /* per cables-array index of the passive-panel components (run sub-boards), rebuilt when the array changes */
 const compIdx=new WeakMap<readonly unknown[],{n:number;devices:readonly unknown[];byEnd:Map<string,Board['cables']>}>();
 /** The cables of one physical run (the cable plus everything reachable through passive panels) and the devices they touch. */
-function runSubBoard(b:Board,cableId:string):Board|undefined{type Cable=Board['cables'][number];const c0=b.cables.find(x=>x.id===cableId);if(!c0)return;
- let ix=compIdx.get(b.cables);if(!ix||ix.n!==b.cables.length||ix.devices!==b.devices){const byEnd=new Map<string,Cable[]>();for(const c of b.cables)for(const e of [c.a,c.b]){const k=e.device;const l=byEnd.get(k);if(l)l.push(c);else byEnd.set(k,[c]);}ix={n:b.cables.length,devices:b.devices,byEnd};compIdx.set(b.cables,ix);}const byEnd=ix.byEnd;
- const cabs=new Set<Cable>([c0]),devs=new Set<string>(),q:Cable[]=[c0];
+type CableT=Board['cables'][number];
+function runIdx(b:Board){let ix=compIdx.get(b.cables);if(!ix||ix.n!==b.cables.length||ix.devices!==b.devices){const byEnd=new Map<string,CableT[]>();for(const c of b.cables)for(const e of [c.a,c.b]){const k=e.device;const l=byEnd.get(k);if(l)l.push(c);else byEnd.set(k,[c]);}ix={n:b.cables.length,devices:b.devices,byEnd};compIdx.set(b.cables,ix);}
+ return ix!;}
+/** cables and device ids joined to a cable through passive panels */
+function runCables(b:Board,cableId:string):{cabs:Set<CableT>;devs:Set<string>}|undefined{const ix=runIdx(b) as {byId?:Map<string,CableT>;byEnd:Map<string,CableT[]>};
+ if(!ix.byId)ix.byId=new Map(b.cables.map(c=>[c.id,c] as [string,CableT]));const c0=ix.byId.get(cableId);if(!c0)return;const byEnd=ix.byEnd;
+ const cabs=new Set<CableT>([c0]),devs=new Set<string>(),q:CableT[]=[c0];
  while(q.length){const c=q.pop()!;for(const e of [c.a,c.b]){if(devs.has(e.device))continue;devs.add(e.device);if(devOf(b,e.device)?.kind!=='patch')continue;for(const n of byEnd.get(e.device)??[])if(!cabs.has(n)){cabs.add(n);q.push(n);}}}
+ return {cabs,devs};}
+function runSubBoard(b:Board,cableId:string):Board|undefined{const r=runCables(b,cableId);if(!r)return;const {cabs,devs}=r;
  const ds=b.devices.filter(d=>devs.has(d.id)),racks=new Set(ds.map(d=>d.rack).filter(Boolean)),sites=new Set(ds.map(d=>d.site).filter(Boolean));
  return {...b,devices:ds,cables:b.cables.filter(c=>cabs.has(c)),racks:b.racks.filter(r=>racks.has(r.id)),...(b.sites?{sites:b.sites.filter(x=>sites.has(x.id))}:{}),serviceCables:(b.serviceCables??[]).filter(c=>devs.has(c.a.device)||devs.has(c.b.device))} as Board;}
 const runMemo=new Map<string,{c:Ctx;sub:Board}>();
 /** Topology of one run, built in isolation (no global memo churn, stack/lane globals restored afterwards). */
 /** component id of a cable: the cables joined through passive panels share one (min cable id), per cables-array revision */
-const compOf=(b:Board,cableId:string):string=>{runSubBoard(b,cableId);const ix=compIdx.get(b.cables) as {comp?:Map<string,string>}|undefined;let m=ix?.comp;if(!m&&ix){m=new Map();(ix as {comp?:Map<string,string>}).comp=m;}
- const hit=m?.get(cableId);if(hit)return hit;const sub=runSubBoard(b,cableId)!;const id=sub.cables.reduce((a,c)=>c.id<a?c.id:a,cableId);for(const c of sub.cables)m?.set(c.id,id);return id;};
+const compOf=(b:Board,cableId:string):string=>{const ix=runIdx(b) as {comp?:Map<string,string>};const m=ix.comp??=new Map();
+ const hit=m.get(cableId);if(hit)return hit;const r=runCables(b,cableId);if(!r)return cableId;let id=cableId;for(const c of r.cabs)if(c.id<id)id=c.id;for(const c of r.cabs)m.set(c.id,id);return id;};
+setRunKeyHook((b,c)=>scopeMemo(b,'net:runkey:'+compOf(b,c.id),()=>{const r=runCables(b,c.id);if(!r)return undefined;const parts:string[]=[(b as {fiberGrade?:string}).fiberGrade??''];
+ for(const x of r.cabs){parts.push(JSON.stringify(x));const a=devOf(b,x.a.device),z=devOf(b,x.b.device);if(a&&z&&!(a.site&&a.site===z.site)){const m=Math.round(Math.hypot(a.x-z.x,a.y-z.y)/40);if(m>90)parts.push('far'+m);}}
+ for(const id of r.devs){const d=devOf(b,id);if(!d)continue;parts.push(JSON.stringify({...d,x:0,y:0}));if(d.rack)parts.push(JSON.stringify(b.racks.find(k=>k.id===d.rack)??null));if(d.site)parts.push(JSON.stringify((b.sites??[]).find(k=>k.id===d.site)??null));}
+ return parts.join('\n');}));
 function runCtx(b:Board,cableId:string):Ctx|undefined{return scopeMemo(b,'net:run:'+compOf(b,cableId),()=>runCtxRaw(b,cableId));} /* one build per panel component per analysis scope / pinned board */
 function runCtxRaw(b:Board,cableId:string):Ctx|undefined{const sub=runSubBoard(b,cableId);if(!sub)return;const key=topoKey(sub)+'|'+((b as {fiberGrade?:string}).fiberGrade??'')+JSON.stringify((b as {netFaults?:unknown}).netFaults??null);
  const hit=runMemo.get(key);if(hit&&(hit.sub.devices.every((d,i)=>d===sub.devices[i])||topoKeyRaw(hit.sub)===topoKeyRaw(sub)))return hit.c; /* cached objects must still hold this content */const saved=[LANES,LANE_RATE,STACK_MASTER,STACK_NO] as const;ISOLATED++;BUILDING++;
@@ -978,7 +1016,31 @@ export function broadcastFrom(c:Ctx,nic:L3If,kind:'ARP'|'DHCP'='ARP'):L3If[]{let
  const pe=nic.port?c.peer.get(nic.dev.id+'|'+nic.port):undefined;let key=`${nic.key}|${nic.ip??''}|${kind}`;
  if(isHostDev(nic.dev)&&pe&&pe.link.up&&!pe.link.wifi&&pe.peer.dev.kind==='switch'&&isL2Port(pe.peer.dev,pe.peer.port)){const pr=portProfile(pe.peer.dev,pe.peer.port),ic=pe.peer.dev.net?.ifaces?.[pe.peer.port] as {storm?:unknown;portSecurity?:unknown}|undefined;
   if(pr.mode==='access'&&!ic?.storm&&!ic?.portSecurity&&!voiceOf(pe.peer.dev,pe.peer.port))key=`sw:${pe.peer.dev.id}|${pr.vlan}|${kind}`;}
- const h=m.get(key);if(h)return h;const r=nic.up?deliver(c,null,null,nic,{src:nic.mac,dst:BCAST,kind,summary:'',l3:[]}):[];m.set(key,r);return r;}
+ const h=m.get(key);if(h)return h;
+ // across revisions: a flood is a function of its L2 island (devices, up links, interfaces, STP / err-disable state) only
+ const isl=INCR?islandsOf(c).get(nic.dev.id):undefined,gk=isl!==undefined?isl+'#'+key:undefined;
+ if(gk){const g=FLOOD_MEMO.get(gk);if(g){const ix=ifIndex(c);const r=g.map(k=>ix.get(k)).filter((x):x is L3If=>!!x);m.set(key,r);return r;}}
+ const r=nic.up?deliver(c,null,null,nic,{src:nic.mac,dst:BCAST,kind,summary:'',l3:[]}):[];m.set(key,r);
+ if(gk){FLOOD_MEMO.set(gk,r.map(i=>i.key));if(FLOOD_MEMO.size>20000)FLOOD_MEMO.clear();}return r;}
+const FLOOD_MEMO=new Map<string,string[]>();
+const ifIdx=new WeakMap<Ctx,Map<string,L3If>>();
+const ifIndex=(c:Ctx)=>{let m=ifIdx.get(c);if(!m){m=new Map();for(const l of c.ifs.values())for(const i of l)m.set(i.key,i);ifIdx.set(c,m);}return m;};
+const islandMemo=new WeakMap<Ctx,Map<string,string>>();
+/** L2 islands: devices joined by up links that carry frames at layer 2 (an L2 switch port, an AP, Wi-Fi, stacking) — a broadcast never
+    leaves its island. Each device maps to its island's content key (members, links, interfaces, STP and err-disable state). */
+function islandsOf(c:Ctx):Map<string,string>{let out=islandMemo.get(c);if(out)return out;out=new Map();
+ const par=new Map<string,string>(),f=(x:string):string=>{let r=x;while(par.has(r)&&par.get(r)!==r)r=par.get(r)!;let y=x;while(par.has(y)&&par.get(y)!==r){const n=par.get(y)!;par.set(y,r);y=n;}return r;};
+ for(const d of c.b.devices)par.set(d.id,d.id);
+ const l2=(e:Ep)=>(e.dev.kind==='switch'&&isL2Port(e.dev,e.port))||e.dev.kind==='ap'||e.port.startsWith('SSID:')||e.port==='WLAN';
+ const up=c.links.filter(l=>l.up);for(const l of up)if(l.stack||l.wifi||l2(l.a)||l2(l.b)){const a=f(l.a.dev.id),z=f(l.b.dev.id);if(a!==z)par.set(a,z);}
+ const fp=revFps(c.b),mem=new Map<string,string[]>();for(const d of c.b.devices){const r=f(d.id);const x=mem.get(r);if(x)x.push(d.id);else mem.set(r,[d.id]);}
+ const stpBy=new Map<string,string[]>();for(const [k,v] of c.stp){const id=k.slice(0,k.indexOf('|'));const x=stpBy.get(id);const t=k+':'+v.state+v.role;if(x)x.push(t);else stpBy.set(id,[t]);}
+ const linkBy=new Map<string,string[]>();for(const l of up){const r=f(l.a.dev.id);const t=`${l.id}|${l.a.dev.id}:${l.a.port}|${l.b.dev.id}:${l.b.port}|${l.stack}|${l.wifi?l.wifi.ssid+l.wifi.vlan:''}|${l.channel??''}|${(l.members??[]).map(m=>m.a+m.b).join(',')}`;const x=linkBy.get(r);if(x)x.push(t);else linkBy.set(r,[t]);}
+ const err=[...c.errDisabled];
+ for(const [r,ids] of mem){if(ids.length===1&&!linkBy.has(r)){out.set(ids[0],'solo:'+fp.dev.get(ids[0])+[...(c.ifs.get(ids[0])??[])].map(i=>`${i.key}|${i.ip}|${i.mask}|${i.up}|${i.vlan}|${i.mac}`).join(';'));continue;}
+  const parts=[fp.restH];for(const id of ids){parts.push(fp.dev.get(id)??'');for(const i of c.ifs.get(id)??[])parts.push(`${i.key}|${i.ip}|${i.mask}|${i.up}|${i.vlan}|${i.kind}|${i.mac}|${i.vip}`);parts.push((stpBy.get(id)??[]).join(','));parts.push(err.filter(k=>k.startsWith(id+'|')).join(','));}
+  parts.push((linkBy.get(r)??[]).join(';'));const key=parts.join('\n');for(const id of ids)out.set(id,key);}
+ islandMemo.set(c,out);return out;}
 /** Interaction-time link state for one cable (plug / move / unplug): evaluates only that cable's physical run — the engine's
     L1 verdict (carrier, optics, reach, loss, polarity, cassettes, FEC/speed, dirty connectors) without a full topology rebuild. */
 export function linkStateOf(b:Board,cableId:string):LinkState|undefined{BUILDING++;try{const c=runCtx(b,cableId);if(!c)return;
@@ -1013,11 +1075,103 @@ export function buildCtxIncremental(b0:Board):{next():{done:boolean;stage?:strin
  return {next(){if(fin)return {done:true,value:fin};BUILDING++;if(saved)[LANES,LANE_RATE,STACK_MASTER,STACK_NO]=saved;
   try{const r=withBoardCache(b,()=>g.next());saved=[LANES,LANE_RATE,STACK_MASTER,STACK_NO];if(r.done){fin=r.value;scopeMemo(b0,'net:ctx',()=>fin!);return {done:true,value:fin};}return {done:false,stage:r.value};}
   finally{BUILDING--;}}};}
+/** A cached context now serves an equal-content board made of other objects (a dragged device, a reloaded board): point its device
+    references at this board's objects so identity checks (link end === board device) keep holding. */
+function rebind(c:Ctx,b:Board){if(c.b===b)return;c.b=b;fixRefs(c,new Map(b.devices.map(d=>[d.id,d] as [string,Device])));}
+function fixRefs(c:Ctx,by:Map<string,Device>){const fix=(d:Device)=>by.get(d.id)??d;
+ const ep=(e:Ep)=>{const n=fix(e.dev);if(n!==e.dev)e.dev=n;};
+ for(const l of c.links){ep(l.a);ep(l.b);if(l.members)for(const m of l.members as {aDev?:Device;bDev?:Device}[]){if(m.aDev)m.aDev=fix(m.aDev);if(m.bDev)m.bDev=fix(m.bDev);}}
+ for(const v of c.peer.values())ep(v.peer);for(const l of c.ifs.values())for(const i of l){const n=fix(i.dev);if(n!==i.dev)i.dev=n;}
+ for(const l of c.vteps?.values()??[])for(const v of l)v.peer=fix(v.peer);}
+/* ---------- incremental topology by independent components ----------
+   Devices that cannot influence each other's topology (no cable path, not in one stack / SVL / HA / MLAG / FHRP group, not sharing
+   Wi-Fi RF) form independent components. Each component's context is cached on its own content (members, their cables, racks,
+   sites, board-level fields, HA/SVL latch state, and the whole-board inputs evaluated for it: thermal/power issues and — on boards
+   without sites — the synthesized floor plan). A new revision rebuilds only the components whose key changed and merges the rest.
+   Boards with VXLAN or VPN (cross-component control planes) and small boards take the full build. */
+const COMP_MEMO=new Map<string,{cx:Ctx;devs:Device[]}>();
+const bigHash=(s:string)=>{let h1=0x811c9dc5,h2=0x9e3779b1;for(let i=0;i<s.length;i++){const ch=s.charCodeAt(i);h1=Math.imul(h1^ch,16777619);h2=Math.imul(h2^ch,2246822519);h2^=h2>>>15;}return (h1>>>0).toString(36)+'.'+(h2>>>0).toString(36)+'.'+s.length;};
+export const componentStats={built:0,reused:0,components:0};
+function* buildByComponents(b:Board,sig:string):Generator<string,Ctx|undefined,void>{
+ if(!INCR||ISOLATED||NOMEMO||b.devices.length<60)return;
+ const f=revFps(b);
+ for(const d of b.devices){const s=f.dev.get(d.id)!;if(s.includes('"vxlan"')||s.includes('"vpn"')||s.includes('"wireguard"')||wgOf(d).length)return;}
+ const par=new Map<string,string>();const find=(x:string):string=>{let r=x;while(par.get(r)!==r)r=par.get(r)!;while(par.get(x)!==r){const n=par.get(x)!;par.set(x,r);x=n;}return r;};
+ const uni=(a:string,z:string)=>{const x=find(a),y=find(z);if(x!==y)par.set(x,y);};
+ for(const d of b.devices)par.set(d.id,d.id);
+ for(const c of b.cables)if(par.has(c.a.device)&&par.has(c.b.device))uni(c.a.device,c.b.device);
+ let red:string|undefined,rf:string|undefined;
+ for(const d of b.devices){if(d.stackOn&&par.has(d.stackOn))uni(d.id,d.stackOn);const s=f.dev.get(d.id)!;
+  if(s.includes('"ha"')||s.includes('"svl"')||s.includes('"mlag"')||s.includes('"standby"')||s.includes('"vrrp"')){if(red)uni(red,d.id);else red=d.id;}
+  if(rfPositioned(d)||hasRadio(d)){if(rf)uni(rf,d.id);else rf=d.id;}}
+ const groups=new Map<string,Device[]>();for(const d of b.devices){const r=find(d.id);const g=groups.get(r);if(g)g.push(d);else groups.set(r,[d]);}
+ if(groups.size<4)return;
+ const tp=[...thermalIssues(b),...powerIssues(b)],tpIdx=new Map<string,number[]>();tp.forEach((x,i)=>{const l=tpIdx.get(x.device);if(l)l.push(i);else tpIdx.set(x.device,[i]);});
+ const gdev=b.sites?.length?'':bigHash([...f.dev.values()].join('\n')); /* synthesized floor plan: lengths depend on every device */
+ const cabBy=new Map<string,Board['cables']>();for(const c of b.cables){const e=par.has(c.a.device)?c.a.device:par.has(c.b.device)?c.b.device:undefined;if(!e)continue;const r=find(e);const l=cabBy.get(r);if(l)l.push(c);else cabBy.set(r,[c]);}
+ const rackById=new Map(b.racks.map(r=>[r.id,r] as const)),siteById=new Map((b.sites??[]).map(x=>[x.id,x] as const)),svc=b.serviceCables??[],svcBy=new Map<string,number[]>();svc.forEach((x,i)=>{const o=x as unknown as {a?:{device?:string};b?:{device?:string}};for(const id of new Set([o.a?.device,o.b?.device]))if(id){const l=svcBy.get(id);if(l)l.push(i);else svcBy.set(id,[i]);}});
+ const parts:{cx:Ctx;devs:Device[]}[]=[];let built=0;componentStats.components=groups.size;
+ for(const [r,devs] of groups){
+  const ids=new Set(devs.map(d=>d.id)),cabs=cabBy.get(r)??[],mine=devs.flatMap(d=>tpIdx.get(d.id)??[]).sort((x,y)=>x-y).map(i=>tp[i]);
+  const racks=[...new Set(devs.map(d=>d.rack).filter((x):x is string=>!!x))],sites=[...new Set(devs.map(d=>d.site).filter((x):x is string=>!!x))];
+  const sv=[...new Set(devs.flatMap(d=>svcBy.get(d.id)??[]))].sort((x,y)=>x-y).map(i=>svc[i]);
+  const ha=devs.map(d=>{const g=(d.net?.ha as {group?:string}|undefined)?.group;return g&&haLast.has(g)?g+'='+JSON.stringify(haLast.get(g)):'';}).join(',');
+  const latch=devs.filter(d=>svlLatch.has(d.id)).map(d=>d.id+'='+JSON.stringify(svlLatch.get(d.id))).join(',');
+  const key=[specVersion(),f.restH,gdev,ha,latch,devs.map(d=>f.dev.get(d.id)).join('\n'),cabs.map(c=>f.cab.get(c.id)+'@'+(f.far.get(c.id)??'')).join('\n'),racks.map(x=>f.rack.get(x)).join(),sites.map(x=>f.site.get(x)).join(),JSON.stringify(sv),JSON.stringify(mine)].join('\u0001');
+  let e=COMP_MEMO.get(key);
+  // reuse only while the cached objects still hold this content (an earlier board edited in place must not leak in)
+  if(e&&!e.devs.every((d,i)=>d===devs[i]||JSON.stringify(rfPositioned(d)?d:{...d,x:0,y:0})===f.dev.get(devs[i].id)))e=undefined;
+  if(!e){const sub:Board={...b,devices:devs,cables:cabs,racks:racks.map(x=>rackById.get(x)).filter((x):x is Board['racks'][number]=>!!x),sites:sites.map(x=>siteById.get(x)).filter((x):x is NonNullable<Board['sites']>[number]=>!!x),serviceCables:sv};
+   const save=[LB,LBF,COMP_TP] as const;LB=b;LBF=f;COMP_TP=mine;NOMEMO++;
+   let cx:Ctx;try{cx=withBoardCache(sub,()=>buildCtxInner(sub));}finally{[LB,LBF,COMP_TP]=save;NOMEMO--;}
+   e={cx,devs:[...devs]};built++;componentStats.built++;if(built%50===0)yield 'components';}
+  else {COMP_MEMO.delete(key);e.devs=[...devs];componentStats.reused++;}
+  COMP_MEMO.set(key,e);parts.push({cx:e.cx,devs});}
+ while(COMP_MEMO.size>Math.max(512,groups.size*3))COMP_MEMO.delete(COMP_MEMO.keys().next().value!);
+ yield 'merge';
+ return mergeCtx(b,sig,parts);}
+function mergeCtx(b:Board,sig:string,ps:{cx:Ctx;devs:Device[]}[]):Ctx{
+ useLanes(b);STACK_MASTER=new Map();STACK_NO=stackNumbers(b);
+ const by=new Map(b.devices.map(d=>[d.id,d] as [string,Device]));const parts=ps.map(p=>p.cx);
+ for(const p of ps)if(p.cx.b.devices.some((d,i)=>d!==p.devs[i])){fixRefs(p.cx,by);p.cx.b={...p.cx.b,devices:p.devs};} /* share this board's device objects */
+ const devIdx=new Map(b.devices.map((d,i)=>[d.id,i] as const)),cabIdx=new Map(b.cables.map((c,i)=>[c.id,i] as const));
+ // links in full-build order: cable runs (cable order), Wi-Fi associations (client id), stack backplanes (device order), port-channels (first member)
+ const cat=(l:Link)=>l.id.startsWith('po:')?3:l.id.startsWith('stack:')?2:l.id.startsWith('wifi:')?1:0;
+ const num=(l:Link)=>{const k=cat(l);return k===0?cabIdx.get(l.id)??1e9:k===2?devIdx.get(l.a.dev.id)??1e9:k===3?Math.min(...l.cables.map(x=>cabIdx.get(x)??1e9)):0;};
+ const tagged=parts.flatMap((p,pi)=>p.links.map((l,li)=>({l,pi,li,k:cat(l),n:num(l)})));
+ tagged.sort((x,y)=>x.k-y.k||(x.k===1?(x.l.id<y.l.id?-1:x.l.id>y.l.id?1:0):x.n-y.n)||x.pi-y.pi||x.li-y.li);
+ const links=tagged.map(t=>t.l);
+ const partOf=new Map<string,Ctx>();for(const p of ps)for(const d of p.devs)partOf.set(d.id,p.cx);
+ const byDev=<T,>(get:(p:Ctx)=>Map<string,T>|undefined)=>{const m=new Map<string,T>();for(const d of b.devices){const p=partOf.get(d.id);const v=p?get(p)?.get(d.id):undefined;if(v!==undefined)m.set(d.id,v);}return m;};
+ const merge=<K,V>(get:(p:Ctx)=>Map<K,V>|undefined)=>{const m=new Map<K,V>();for(const p of parts)for(const [k,v] of get(p)??[])m.set(k,v);return m;};
+ const ifs=byDev(p=>p.ifs),macOwners=new Map<string,L3If[]>();for(const list of ifs.values())for(const i of list)if(i.mac)macOwners.set(i.mac,[...(macOwners.get(i.mac)??[]),i]);
+ const vset=new Set<number>();for(const p of parts)for(const v of p.vlans)vset.add(v);const vlans=[...vset].sort((x,y)=>x-y);
+ // spanning tree: root of the largest bridged component per VLAN (ties: lowest bridge ID); otherwise the first switch carrying it
+ const rootBridge:Record<number,string>={};
+ for(const v of vlans){let best:RootMeta|undefined,lone:{i:number;id:string}|undefined;
+  for(const p of parts){const m=(p.stpRes as {rootMeta?:Record<number,RootMeta>}).rootMeta?.[v];if(!m)continue;
+   if(m.size!==undefined){if(!best||m.size>best.size!||(m.size===best.size&&(m.p!<best.p!||(m.p===best.p&&m.mac!<best.mac!))))best=m;}
+   else if(m.lone){const i=devIdx.get(m.lone)??1e9;if(!lone||i<lone.i)lone={i,id:m.id};}}
+  if(best)rootBridge[v]=best.id;else if(lone)rootBridge[v]=lone.id;}
+ const rows=vlans.flatMap(v=>parts.flatMap(p=>p.stpRes.ports.filter(r=>r.vlan===v)));
+ const errDisabled=new Set<string>();for(const p of parts)for(const k of p.errDisabled)errDisabled.add(k);
+ const poe=parts.flatMap(p=>p.poe).map((g,i)=>({g,i})).sort((x,y)=>(devIdx.get(x.g.switch)??0)-(devIdx.get(y.g.switch)??0)||x.i-y.i).map(x=>x.g);
+ const c:Ctx={deadRuns:merge(p=>p.deadRuns),mlag:byDev(p=>p.mlag),b,links,peer:merge(p=>p.peer),stackPorts:merge(p=>p.stackPorts),ifs,macOwners,stp:merge(p=>p.stp),
+  stpRes:{rootBridge,ports:rows},vlans,adj:byDev(p=>p.adj),rid:byDev(p=>p.rid),rib:byDev(p=>p.rib),bgpUp:byDev(p=>p.bgpUp),topo:'',sig,errDisabled,channels:parts.flatMap(p=>p.channels),
+  memberUp:merge(p=>p.memberUp),bgpInfo:byDev(p=>p.bgpInfo),pvidMismatch:parts.flatMap(p=>p.pvidMismatch),poe,phys:parts.flatMap(p=>p.phys),ribOverflow:byDev(p=>p.ribOverflow),stpOverflow:merge(p=>p.stpOverflow),
+  cpu:byDev(p=>p.cpu),vteps:new Map()};
+ c.l3sig=parts.every(p=>p.l3sig!==undefined)?parts.map(p=>bigHash(p.l3sig!)).join(','):undefined;
+ c.topo=links.map(l=>l.id+(l.up?'1':'0')).join()+'|'+JSON.stringify(b.devices.filter(d=>d.kind==='switch').map(d=>[d.id,d.vlan,d.portProfiles,d.net?.ifaces,d.net?.stp]))+'|'+rows.filter(p=>p.state!=='forwarding').map(p=>p.device+p.port+p.vlan).join();
+ fiberReports.clear();for(const l of links)if(l.fiber)fiberReports.set(l.id,l.fiber);
+ deadRuns=c.deadRuns!;poeCache.set(b,poe);physCache.set(b,c.phys);
+ return c;}
+type RootMeta={size?:number;p?:number;mac?:string;id:string;lone?:string};
 function* buildCtxSteps(b:Board):Generator<string,Ctx,void>{
  useLanes(b);STACK_MASTER=new Map();STACK_NO=stackNumbers(b);
- const sig=specVersion()+'|'+topoKey(b)+(haLast.size?'|ha:'+JSON.stringify([...haLast]):'')+(svlLatch.size?'|svl:'+[...svlLatch.keys()].join(','):''); /* HA election without preempt depends on who was active before */yield 'signature';let hit=ISOLATED?undefined:memo.get(sig);if(hit&&hit.b===b)return hit;
+ const sig=specVersion()+'|'+topoKey(b)+(haLast.size?'|ha:'+JSON.stringify([...haLast]):'')+(svlLatch.size?'|svl:'+[...svlLatch.keys()].join(','):''); /* HA election without preempt depends on who was active before */yield 'signature';let hit=ISOLATED||NOMEMO||!INCR?undefined:memo.get(sig);if(hit&&hit.b===b)return hit;
  // same content on a different board object: reuse only if the cached board's own objects still have that content (an earlier board edited in place must not leak into this one)
- if(hit&&!sig.endsWith(topoKeyRaw(hit.b))&&!sig.includes(topoKeyRaw(hit.b)+'|'))hit=undefined;if(hit){hit.b=b;return hit;}
+ if(hit&&!sig.endsWith(topoKeyRaw(hit.b))&&!sig.includes(topoKeyRaw(hit.b)+'|'))hit=undefined;if(hit){rebind(hit,b);return hit;}
+ {const m=yield* buildByComponents(b,sig);if(m){if(memo.size>24)memo.delete(memo.keys().next().value!);memo.set(sig,m);return m;}}
  const links=yield* buildLinksSteps(b);const peer=new Map<string,{link:Link;peer:Ep}>(),stackPorts=new Map<string,string[]>(),errDisabled=new Set<string>();
  yield 'links';const {channels,memberUp,mlag}=bundleChannels(links);
  // BPDU guard: a guarded port that hears BPDUs from a switch port goes err-disabled.
@@ -1040,5 +1194,5 @@ for(const list of ifs.values())for(const i of list)if(i.mac)macOwners.set(i.mac,
  c.topo=links.map(l=>l.id+(l.up?'1':'0')).join()+'|'+JSON.stringify(b.devices.filter(d=>d.kind==='switch').map(d=>[d.id,d.vlan,d.portProfiles,d.net?.ifaces,d.net?.stp]))+'|'+s.res.ports.filter(p=>p.state!=='forwarding').map(p=>p.device+p.port+p.vlan).join();
  yield 'spanning tree';buildRouting(c);c.vteps=buildVteps(c);
  if(memo.size>24)memo.delete(memo.keys().next().value!); /* room for the per-site views the build planner inspects */
- if(!ISOLATED)memo.set(sig,c);return c;
+ if(!ISOLATED&&!NOMEMO)memo.set(sig,c);return c;
 }

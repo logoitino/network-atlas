@@ -1392,3 +1392,25 @@ svg.builder-diagram.is-panning{background:transparent!important}
 .chassis-reference>.chassis-header{position:absolute;z-index:4;top:0;left:0;right:0;background:rgba(12,24,31,.82);backdrop-filter:blur(4px);border-bottom:1px solid rgba(255,255,255,.08)}
 .chassis-reference>.chassis-canvas{flex:0 0 calc(100% - 56px)}
 .lab-stage.is-chassis .viewcube{bottom:76px}
+
+/* ===== v32 motion set: one family of timings across the Builder =====
+   press 80 ms · hover 120 ms · UI (panels/cards) 180 ms · settle (drops/glides) 220 ms, critically damped — no overshoot.
+   The spring curves come from src/motion SPRING via --atlas-spring-*; the fallbacks below no longer overshoot. */
+:root{--atlas-dur-press:80ms;--atlas-dur-hover:120ms;--atlas-dur-ui:180ms;--atlas-dur-settle:220ms;--atlas-ease-out:cubic-bezier(.2,0,0,1)}
+main.builder :is(button,[role=button],select,.dtray-tile,.menu-top>button,.legend-pill,.viewcube-face){transition-duration:var(--atlas-dur-hover);transition-timing-function:var(--atlas-ease-out)}
+main.builder :is(button,[role=button],.dtray-tile):active{transition-duration:var(--atlas-dur-press)}
+main.builder :is(button,.dtray-tile,.menu-top>button):active{transform:translateY(.5px)}
+.next-step{animation:atlas-card-in var(--atlas-dur-ui) var(--atlas-spring-snappy,var(--atlas-ease-out)) both}
+.atlas-presence.is-in>*{animation:atlas-panel-in var(--atlas-dur-ui) var(--atlas-spring-snappy,var(--atlas-ease-out)) both}
+.teach-toast,.wv-card,.wv-callout{animation:atlas-panel-in var(--atlas-dur-ui) var(--atlas-spring-snappy,var(--atlas-ease-out)) both}
+.wv-toast{animation:atlas-toast-in var(--atlas-dur-ui) var(--atlas-spring-snappy,var(--atlas-ease-out)) both}
+/* immediate (<1 frame) feedback on the map: hover / press states change without a transition, cursors match the action */
+.builder-diagram .schematic-device>[role=button]{cursor:grab}
+.builder-diagram .schematic-device.is-dragging>[role=button],.drag-layer .schematic-device{cursor:grabbing}
+.builder-diagram .diagram-port{cursor:crosshair}
+.builder-diagram.is-panning{cursor:grabbing}
+.builder-diagram .diagram-port .port-ring,.builder-diagram .schematic-device{transition:none}
+@media (prefers-reduced-motion:reduce){main.builder *{transition-duration:0s!important;animation-duration:0s!important}}
+/* v32 perf: the map is its own compositor layer, so hover cards, tooltips, toasts and the drag layer above it never
+   force its ~10k SVG nodes to be re-rasterised */
+svg.builder-diagram:not(.drag-layer){will-change:transform}

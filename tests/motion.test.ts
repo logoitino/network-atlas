@@ -3,11 +3,10 @@ import assert from 'node:assert/strict';
 import {springAt,springDuration,SPRING,FrameBudget,ease,springCss} from '../src/motion/index.ts';
 import {catenary,cableMech,negotiationMs,heldCablePath} from '../src/motion/cable.ts';
 
-test('springs start at 0, settle at 1, and the settle preset overshoots slightly', ()=>{
+test('springs start at 0, settle at 1, and never overshoot (critically damped snaps, v32)', ()=>{
  for(const c of Object.values(SPRING)){assert.equal(springAt(c,0),0);assert.ok(Math.abs(springAt(c,springDuration(c))-1)<.01);}
- const peak=Math.max(...Array.from({length:200},(_,i)=>springAt(SPRING.settle,i/400)));
- assert.ok(peak>1.01&&peak<1.2,`overshoot ${peak}`);
- assert.ok(springDuration(SPRING.settle)<.8);
+ for(const c of Object.values(SPRING)){const peak=Math.max(...Array.from({length:400},(_,i)=>springAt(c,i/400)));assert.ok(peak<=1.005,`overshoot ${peak}`);}
+ assert.ok(springDuration(SPRING.settle)>=.18&&springDuration(SPRING.settle)<=.3,`settle ${springDuration(SPRING.settle)}`);
  assert.match(springCss(SPRING.snappy),/^linear\(0, /);
  assert.equal(ease.outCubic(1),1);
 });

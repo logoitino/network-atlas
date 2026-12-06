@@ -1204,7 +1204,7 @@ export function applySwapPose(root:T.Object3D,p:Pick<SwapPose,'part'|'slot'>&{po
    if(p.pose?.led&&ch instanceof T.Mesh&&/LED/i.test(ch.name)&&ch.material instanceof T.MeshStandardMaterial){if(!ch.userData.ownMat){ch.material=ch.material.clone();ch.userData.ownMat=true;}ch.material.emissive.setHex(LED_HEX3[p.pose.led]);ch.material.emissiveIntensity=p.pose.led==='off'?0:1.2;ch.material.color.setHex(p.pose.led==='off'?0x2a2f33:LED_HEX3[p.pose.led]);}
   });
  }
- root.updateMatrixWorld(true);return objects.length;
+ root.traverse(o=>{if(!o.matrixAutoUpdate)o.updateMatrix();});root.updateMatrixWorld(true);return objects.length;
 }
 /** Swappable part under a raycast hit (walks up to the tagged group). */
 export function swapPartAt(o:T.Object3D|null):{part:SwapPart;slot:string}|undefined{
@@ -1218,4 +1218,4 @@ export function swapPartAt(o:T.Object3D|null):{part:SwapPart;slot:string}|undefi
 }
 /** Put every posed part back where it was built (positions and latch angles). */
 export function resetSwapPoses(root:T.Object3D){resetSwapPosesRaw(root);if(root.userData.posing){delete root.userData.posing;if(root.userData.wantBatch)rebatch(root);if(root.userData.batchRoot)rebatchRack(root.userData.batchRoot as T.Object3D);}}
-function resetSwapPosesRaw(root:T.Object3D){root.traverse(o=>{const u=o.userData;if(u?.swapBase){o.position.copy(u.swapBase as T.Vector3);delete u.swapBase;}if(u?.latchBase!==undefined){o.rotation.x=u.latchBase as number;o.rotation.z=0;delete u.latchBase;}});root.updateMatrixWorld(true);}
+function resetSwapPosesRaw(root:T.Object3D){root.traverse(o=>{const u=o.userData;if(u?.swapBase){o.position.copy(u.swapBase as T.Vector3);delete u.swapBase;}if(u?.latchBase!==undefined){o.rotation.x=u.latchBase as number;o.rotation.z=0;delete u.latchBase;}});root.traverse(o=>{if(!o.matrixAutoUpdate)o.updateMatrix();});root.updateMatrixWorld(true);}

@@ -122,7 +122,11 @@ function offlineReason(b:Board,e:Endpoint):string{
 const LINK_MEMO=new Map<string,{up:boolean;reason:string}>();
 const devFp=(d:Device|undefined)=>{if(!d)return '∅';const sc=scope??renderScope;if(sc){sc.fps??=new WeakMap();const h=sc.fps.get(d);if(h)return h;const v=devFpRaw(d);sc.fps.set(d,v);return v;}return devFpRaw(d);};
 const devFpRaw=(d:Device|undefined)=>d?`${d.kind}|${d.modelKey??''}|${d.reference??''}|${d.power}|${d.disabled.join(',')}|${JSON.stringify(d.psus??null)}|${JSON.stringify(d.optics??null)}|${JSON.stringify(d.hw??null)}|${d.name}`:'∅';
-function linkMemoKey(b:Board,c:Cable):string|undefined{const x=at(b,c.a.device),y=at(b,c.b.device);if(!x||!y||x.kind==='patch'||y.kind==='patch')return;
+let runKeyHook:((b:Board,c:Cable)=>string|undefined)|undefined;
+/** content key of a cable's whole passive run (every cable and device joined through patch panels) — copper channel length and
+    panel compatibility depend on the run, not just the segment */
+export const setRunKeyHook=(f:(b:Board,c:Cable)=>string|undefined)=>{runKeyHook=f;};
+function linkMemoKey(b:Board,c:Cable):string|undefined{const x=at(b,c.a.device),y=at(b,c.b.device);if(!x||!y)return;if(x.kind==='patch'||y.kind==='patch'){const rk=runKeyHook?.(b,c);return rk?`run|${c.id}|${rk}`:undefined;}
  return `${c.id}|P${c.polarity??''}|M${modSig(x)}/${modSig(y)}|L${(c as {lengthM?:number}).lengthM??''}|${c.type??''}|${c.media}|${c.a.device}:${c.a.port}|${c.b.device}:${c.b.port}|${(c as {lane?:number}).lane??''}|${devFp(x)}|${devFp(y)}${c.media==='copper'?`|${c.lengthM??''}|${x.rack},${x.unit},${x.site??''},${x.zone??''}|${y.rack},${y.unit},${y.site??''},${y.zone??''}|far${x.site&&x.site===y.site?0:(m=>m>90?m:0)(Math.round(Math.hypot(x.x-y.x,x.y-y.y)/40))}`:''}`;} /* map position only matters for a deliberate > 90 m drag (src/path/lengths.ts) */
 /** Reach of the optic/cable on a direct cable (m), or undefined when it does not apply (patch runs, untyped cables). */
 export function cableReachM(b:Board,c:Cable):{reachM:number;what:string}|undefined{

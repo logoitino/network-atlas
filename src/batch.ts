@@ -87,3 +87,19 @@ export function deviceLod(apps:Iterable<{mesh:T.Object3D}>,cam:T.Camera,near=14,
   for(const o of r.userData.lod1 as T.Object3D[])o.visible=s1;for(const o of r.userData.lod2 as T.Object3D[])o.visible=s2;changed=true;}
  return changed;
 }
+
+/* ───────── picking: per-device bounding-box index ─────────
+   A device root's local AABB is computed once; each query transforms it by the root's current world matrix (8 corners,
+   so devices that move on the bench stay correct), tests the ray against it, and only descends into devices the ray
+   actually enters, nearest first, stopping once a hit is closer than the next box. */
+const PB=new T.Box3(),PV=new T.Vector3(),PI=new T.Matrix4();
+function localBox(r:T.Object3D):T.Box3{let b=r.userData.pickBox as T.Box3|undefined;if(!b){r.updateMatrixWorld(true);b=new T.Box3().setFromObject(r);b.applyMatrix4(PI.copy(r.matrixWorld).invert());r.userData.pickBox=b;}return b;}
+export function pickIndexed(ray:T.Raycaster,roots:readonly T.Object3D[]):T.Intersection[]{
+ const cand:{r:T.Object3D;d:number}[]=[];
+ for(const r of roots){if(!r.visible||!r.parent)continue;PB.copy(localBox(r)).applyMatrix4(r.matrixWorld);const p=ray.ray.intersectBox(PB,PV);if(p)cand.push({r,d:p.distanceTo(ray.ray.origin)});}
+ cand.sort((a,b)=>a.d-b.d);const out:T.Intersection[]=[];let best=Infinity;
+ for(const {r,d} of cand){if(d>best)break;const h=ray.intersectObject(r,true);if(h.length){out.push(...h);best=Math.min(best,h[0].distance);}}
+ return out.sort((a,b)=>a.distance-b.distance);
+}
+/** Forget cached pick boxes (call after a device's geometry changes size, e.g. a part pulled out). */
+export const resetPickBox=(r:T.Object3D)=>{delete r.userData.pickBox;};
