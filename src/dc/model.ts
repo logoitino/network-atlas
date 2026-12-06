@@ -317,7 +317,7 @@ export function fibrePlan(board:Board,siteId?:string):FibrePlan{
   if(!slotOfRack(m,A.rack)||!slotOfRack(m,B.rack))continue;
   const [from,to]=A.rack<B.rack?[A.rack,B.rack]:[B.rack,A.rack],route=routeTrunk(m,from,to)!,manual=m.structuredCabling.trunks.find(t=>t.manual&&(t.from===from&&t.to===to||t.from===to&&t.to===from));
   const lengthM=manual?.lengthM??route.lengthM,t=c.type,material=t?CABLE_TYPES[t].material:c.media==='fiber'?'fiber':'copper';
-  const oa=endOptic(A,c.a.port),ob=endOptic(B,c.b.port),optic=oa??ob,problems:string[]=[];
+  const oa=endOptic(A,c.a.port),ob=endOptic(B,c.b.port),optic=oa&&ob?(oa.speed<=ob.speed?oa:ob):oa??ob,problems:string[]=[];
   if(material==='copper'||t==='qsfp28-aoc'){ // DAC / AOC / copper: point-to-point, no structured trunk
    const reach=t==='qsfp28-aoc'?30:t&&t.includes('dac')?(t==='qsfpdd-dac'?2.5:t==='sfp28-dac'?5:5):100;
    const direct=r1(Math.abs(centre(slotOfRack(m,A.rack)!.rect)[0]-centre(slotOfRack(m,B.rack)!.rect)[0])+Math.abs(centre(slotOfRack(m,A.rack)!.rect)[1]-centre(slotOfRack(m,B.rack)!.rect)[1])+2);
@@ -325,7 +325,7 @@ export function fibrePlan(board:Board,siteId?:string):FibrePlan{
    links.push({cableId:c.id,fromRack:from,toRack:to,fromDevice:A.id,toDevice:B.id,cableType:t??c.media,connector:'twinax',fibres:0,lengthM:direct,lossDb:0,budgetDb:0,reachM:reach,problems});continue;
   }
   const fibre=cableFibre(c)??manual?.fibre??'OM4',parallel=optic?optic.connector.startsWith('MPO'):Boolean(t?.startsWith('mpo')),fibres=optic&&optic.connector!=='twinax'?(optic.connector==='MPO-16'?16:parallel?8:2):parallel?8:2;
-  if(oa&&ob&&oa.key!==ob.key)problems.push(`Mismatched optics: ${oa.standard} ↔ ${ob.standard}.`);
+  if(oa&&ob&&oa.key!==ob.key&&!(oa.simKey&&oa.simKey===ob.simKey)&&!(oa.reach===ob.reach&&oa.fibre===ob.fibre))problems.push(`Mismatched optics: ${oa.standard} ↔ ${ob.standard}.`);
   let budget=optic?.budgetDb??3,reach=optic?opticReach(optic,fibre):fibre==='OS2'?10000:400;
   if(optic){const fp=opticFibreProblem(optic,fibre);if(fp){problems.push(`${A.name}–${B.name}: ${fp}`);reach=0;}}
   const conn:Connector=optic&&optic.connector!=='twinax'?optic.connector:parallel?'MPO-12':'LC';

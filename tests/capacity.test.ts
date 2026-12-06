@@ -74,7 +74,7 @@ test('capacity: copper over 100 m, L3 config without routing, Wi-Fi density, rac
  const sw=dev('sw','switch','SW',400,300,{modelKey:'c9300-48p'}),ap=dev('ap','ap','AP',400,100,{modelKey:'cw9166i'});
  const {hs,cables}=hosts(40,'sw',2);
  assert.ok(sev(capacityReport(board([sw,ap,...hs],[...cables,wire('apc','ap','Cu1','sw','Cu1','cat6a-ethernet')])),/clients per Wi-Fi AP/).includes('warning'));
- const dc=planNetwork({...defaultRequest('data-center'),racks:2,serversPerRack:20,redundancy:'none',budget:'low'}).board;
+ const dc=planNetwork({...defaultRequest('data-center'),vendor:'meta-ocp',racks:2,serversPerRack:20,redundancy:'none',budget:'low'}).board;
  const over={...dc,devices:dc.devices.filter(d=>!(d.modelKey==='orv3-power-shelf'))};
  assert.ok(capacityReport(over).limits.some(l=>/power capacity|redundancy headroom/.test(l.title)));
 });

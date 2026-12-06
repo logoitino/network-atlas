@@ -13,7 +13,6 @@
 import {at,rackRow,rackStandard,floorRows,type Board,type Cable,type Device,type Rack,type Site,type SiteZone,type SiteKind} from '../board.ts';
 import {deviceRole,type Role} from '../roles.ts';
 import {readDc,slotOfRack,routeTrunk} from '../dc/model.ts';
-import {guessSiteKind,isWanNode} from '../world/sites.ts';
 
 export type LengthPart='patch cord'|'horizontal'|'riser/backbone'|'tray route'|'slack'|'service loop'|'outside plant'|'drop';
 export type LengthBasis='explicit'|'rack'|'zone'|'site'|'map'|'wan';
@@ -21,6 +20,11 @@ export type Environment='home'|'office'|'campus'|'datacenter';
 export type LengthSegment={part:LengthPart;m:number};
 export type CableLength={
  meters:number;basis:LengthBasis;breakdown:LengthSegment[];
+ /** True when the geometry came from a synthesized floor plan (board has no sites): an estimate, never a carrier verdict. */
+ synthetic?:boolean;
+ /** Measured, or derived from real geometry (rack, site zones, map distance): firm enough to decide carrier (> 100 m copper = no link).
+     Synthesized-plan and environment-typical estimates are not. */
+ authoritative?:boolean;
  /** Length of the customer-premises part (what the named cable type must carry). Equals `meters` except on WAN cables,
      where the outside plant and drop are the provider's fibre, not the hand-off cord. */
  premisesM:number;
@@ -40,6 +44,19 @@ export const DEFAULT_OSP_M:Record<Environment,number>={home:1500,office:2500,cam
 const r1=(n:number)=>Math.round(n*10)/10;
 function h01(s:string){let h=2166136261;for(let i=0;i<s.length;i++){h^=s.charCodeAt(i);h=Math.imul(h,16777619);}return (h>>>0)/4294967296;}
 
+/** Internet/WAN boundary (same rule as src/world/sites.ts isWanNode; local so this module stays dependency-light). */
+export const isWanNode=(b:Board,d:Device)=>deviceRole(d,b)==='internet'||(d.kind==='router'&&/\b(wan|mpls|carrier|isp|pop)\b/i.test(d.name));
+/** Board environment guess (mirrors src/world/sites.ts guessSiteKind). */
+function guessKind(b:Board):SiteKind{
+ const ds=b.devices,roles=ds.map(d=>deviceRole(d,b));
+ if(roles.includes('fabric')||roles.filter(r=>r==='rsw').length>=2||roles.includes('gpu'))return 'datacenter';
+ if(ds.some(d=>/wi-?fi router|home|archer|nighthawk|eero/i.test(d.name+' '+(d.modelKey??''))))return 'home';
+ const sw=ds.filter(d=>d.kind==='switch').length,hosts=ds.filter(d=>['workstation','ap','phone'].includes(d.kind)).length,l3=ds.filter(d=>d.kind==='switch'&&d.net?.ipRouting).length;
+ if(sw>=10||hosts>=80||l3>=3)return 'enterprise';
+ if(sw>=3||hosts>=20||l3>=1)return 'commercial';
+ if(sw<=1&&hosts<=6&&!ds.some(d=>d.kind==='server'&&d.rack))return ds.length<=10?'home':'small-business';
+ return 'small-business';
+}
 export const ENDPOINT_ROLES=new Set<Role>(['pc','laptop','phone','camera','ap']);
 const INFRA_KINDS=new Set(['switch','router','firewall','patch']);
 /** An ONT / GPON terminal anywhere on the board (enables the GPON split-loss budget on the ISP link). */
@@ -53,7 +70,7 @@ export function environmentOf(b:Board,d?:Device):Environment{
  const s=d?.site?b.sites?.find(x=>x.id===d.site):undefined;
  if(s&&s.kind!=='isp')return KIND_ENV[s.kind];
  let e=envCache.get(b.devices);if(e)return e;
- e=KIND_ENV[guessSiteKind(b,b.devices.map(x=>x.id))];envCache.set(b.devices,e);return e;
+ e=KIND_ENV[guessKind(b)];envCache.set(b.devices,e);return e;
 }
 
 export const explicitLength=(c:Cable):number|undefined=>{const v=(c as {lengthM?:unknown}).lengthM;return typeof v==='number'&&Number.isFinite(v)&&v>0?v:undefined;};
@@ -75,7 +92,7 @@ function servingRoom(s:Site,z:SiteZone):SiteZone|undefined{
 function make(basis:LengthBasis,parts:LengthSegment[],env:Environment,notes:string[]=[],extra:Partial<CableLength>={}):CableLength{
  const breakdown=parts.filter(p=>p.m>0).map(p=>({part:p.part,m:r1(p.m)}));
  const meters=r1(breakdown.reduce((s,p)=>s+p.m,0));
- return {meters,basis,breakdown,premisesM:meters,env,notes,...extra};
+ return {meters,basis,breakdown,premisesM:meters,env,notes,...(basis==='explicit'||basis==='rack'||basis==='zone'?{authoritative:true}:{}),...extra};
 }
 
 function rackIndex(b:Board,r:Rack){const rows=floorRows(b),ri=rows.findIndex(x=>x.row===rackRow(r));return {row:Math.max(0,ri),pos:Math.max(0,rows[ri]?.racks.findIndex(x=>x.id===r.id)??0)};}
@@ -90,8 +107,14 @@ export function cableLength(b:Board,c:Cable):CableLength{
  if(ex!==undefined&&!wanEnd)return make('explicit',[{part:explicitPart(b,a,z),m:ex}],env,['Measured / user-entered length.']);
  if(wanEnd)return wanLength(b,c,wanEnd===a?z:a,wanEnd,env,ex);
  const ra=a.rack?b.racks.find(r=>r.id===a.rack):undefined,rz=z.rack?b.racks.find(r=>r.id===z.rack):undefined;
+ const va=virtualLoc(b,a,env),vz=virtualLoc(b,z,env);
  // same rack
  if(ra&&ra===rz){const per=rackStandard(ra)==='orv3'?0.048:0.04445;return make('rack',[{part:'patch cord',m:Math.abs(a.unit-z.unit)*per+0.5}],env,[`Same rack ${ra.name}: ${Math.abs(a.unit-z.unit)} U apart + 0.5 m dressing.`]);}
+ // devices in two different sites: inter-site backbone even when both are racked
+ {const sa=siteOfDev(b,a),sz=siteOfDev(b,z);if(sa&&sz&&sa!==sz){const d=Math.hypot((sa.x+sa.w/2)-(sz.x+sz.w/2),(sa.y+sa.h/2)-(sz.y+sz.h/2))*WORLD_M*ROUTE_FACTOR_BUILDING;
+  return make('site',[{part:'patch cord',m:4},{part:'riser/backbone',m:d},{part:'service loop',m:10}],env,[`Inter-site backbone ${sa.name} ↔ ${sz.name}: centre distance × ${ROUTE_FACTOR_BUILDING}.`]);}}
+ // two racks in different telecom rooms of a synthesized plan (no sites): riser / campus backbone
+ if(ra&&rz&&va&&vz&&(va.bldg!==vz.bldg||va.floor!==vz.floor))return virtualBackbone(va,vz,env,c);
  // two racks
  if(ra&&rz){
   const sa=siteOfDev(b,a),dc=readDc(sa);
@@ -130,7 +153,64 @@ export function cableLength(b:Board,c:Cable):CableLength{
    }
   }
  }
- return typicalRun(b,c,a,z,env);
+ if(va&&vz&&!sa&&!sz){const v=virtualRun(b,c,a,z,va,vz,env);if(v)return mapOverride(v,a,z);}
+ const t=typicalRun(b,c,a,z,env);return t.authoritative?t:mapOverride(t,a,z);
+}
+
+// ───────────────────────────── synthesized floor plan (boards without sites)
+/** Floor-plate size (m) and telecom-room position per environment — modelled on src/world/sites.ts templates
+    (house 22 × 16 m with a utility closet; office floor 36 × 22 m with an IDF; campus building 45 × 30 m with an IDF per floor). */
+export const VIRTUAL_PLAN:Record<Exclude<Environment,'datacenter'>,{w:number;d:number;room:[number,number];bldgPitch:number}>={
+ home:{w:22,d:16,room:[19,3],bldgPitch:0},office:{w:36,d:22,room:[33,17],bldgPitch:0},campus:{w:45,d:30,room:[22,27],bldgPitch:35}};
+type VLoc={bldg:number;floor:number;room:'mdf'|'idf'|'desk';sw?:Device};
+const vCache=new WeakMap<Board['cables'],Map<string,VLoc|undefined>>();
+/** Building / floor of a device from its rack name ("MDF · core", "IDF-2 · access", "DIST-3 · bldg 3", "IDF-3A") or,
+    for an unracked endpoint, from the switch it is cabled to. Undefined in data centers or when the board has sites. */
+function virtualLoc(b:Board,d:Device,env:Environment):VLoc|undefined{
+ if(env==='datacenter'||d.site||(b.sites?.length??0)>0)return;
+ let m=vCache.get(b.cables);if(!m){m=new Map();vCache.set(b.cables,m);}
+ if(m.has(d.id))return m.get(d.id);
+ const fromRack=(r:Rack):VLoc=>{const n=r.name,lettered=n.match(/IDF-(\d+)([A-Z])\b/i),plain=n.match(/IDF-(\d+)/i),bl=n.match(/bldg\s*(\d+)|DIST-(\d+)/i);
+  if(lettered)return {bldg:Number(lettered[1]),floor:1+lettered[2].toUpperCase().charCodeAt(0)-65,room:'idf'};
+  if(plain)return {bldg:1,floor:1+Number(plain[1]),room:'idf'};// MDF on floor 1, IDF-n serves floor n+1
+  if(bl)return {bldg:Number(bl[1]??bl[2]),floor:1,room:'idf'};
+  return {bldg:1,floor:1,room:'mdf'};};
+ let v:VLoc|undefined;
+ const r=d.rack?b.racks.find(x=>x.id===d.rack):undefined;
+ if(r)v=fromRack(r);
+ else if(INFRA_KINDS.has(d.kind)||d.kind==='server')v={bldg:1,floor:1,room:'mdf'};
+ else{const c=b.cables.find(x=>x.a.device===d.id||x.b.device===d.id);const o=c?at(b,c.a.device===d.id?c.b.device:c.a.device):undefined;
+  const ov=o&&o.rack?fromRack(b.racks.find(x=>x.id===o.rack)!):o&&INFRA_KINDS.has(o.kind)?{bldg:1,floor:1,room:'mdf' as const}:undefined;
+  v=ov?{bldg:ov.bldg,floor:ov.floor,room:'desk',sw:o}:undefined;}
+ m.set(d.id,v);return v;
+}
+function virtualRun(b:Board,c:Cable,a:Device,z:Device,va:VLoc,vz:VLoc,env:Environment):CableLength|undefined{
+ if(env==='datacenter')return;
+ const ep=va.room==='desk'?va:vz.room==='desk'?vz:undefined;if(!ep)return;
+ const dev=ep===va?a:z,P=VIRTUAL_PLAN[env],f1=h01(dev.id+'x'),f2=h01(dev.id+'y');
+ const role=deviceRole(dev,b),x=P.w*(0.05+0.9*f1),y=P.d*(0.05+0.9*f2);
+ const flat=Math.hypot(x-P.room[0],y-P.room[1])*ROUTE_FACTOR_BUILDING+(role==='ap'||role==='camera'?3:0);// ceiling drop
+ const horiz=Math.max(env==='home'?4:6,Math.min(TIA_PERMANENT_LINK_M-3,flat));
+ const notes=[`Synthesized ${env==='home'?'house':'floor'} plan (the board has no sites): ${role} at (${r1(x)}, ${r1(y)}) m → ${env==='home'?'utility closet':'IDF'} × ${ROUTE_FACTOR_BUILDING} route factor${role==='ap'||role==='camera'?' + 3 m ceiling drop':''}. Place the site on the world map for real geometry.`];
+ const out=make('zone',env==='home'?[{part:'patch cord',m:2},{part:'horizontal',m:horiz}]:[{part:'patch cord',m:5},{part:'horizontal',m:horiz},{part:'service loop',m:3}],env,notes);
+ out.synthetic=true;out.authoritative=false;void c;return out;
+}
+function virtualBackbone(va:VLoc,vz:VLoc,env:Environment,c:Cable):CableLength{
+ const P=env==='datacenter'?VIRTUAL_PLAN.campus:VIRTUAL_PLAN[env],floors=Math.abs(va.floor-vz.floor)+(va.bldg!==vz.bldg?Math.max(va.floor,vz.floor)-1:0),bl=va.bldg===vz.bldg?0:1;// buildings arranged around a courtyard, each one pitch from the core building
+ const toRiser=12+h01(c.id)*6,campus=bl*(P.bldgPitch||35)*ROUTE_FACTOR_BUILDING;
+ const out=make(bl?'site':'zone',[{part:'patch cord',m:4},{part:'riser/backbone',m:toRiser+FLOOR_HEIGHT_M*floors+campus},{part:'service loop',m:bl?10:6}],env,
+  [bl?`Synthesized campus: building ${va.bldg} ↔ ${vz.bldg} (${P.bldgPitch||35} m apart around a courtyard × ${ROUTE_FACTOR_BUILDING}) + risers.`:`Synthesized building: ${floors} floor${floors===1?'':'s'} × ${FLOOR_HEIGHT_M} m riser + ${r1(toRiser)} m to the riser.`]);
+ out.synthetic=true;out.authoritative=false;return out;
+}
+
+/** Map distance in metres (app-wide convention 40 px ≈ 1 m). */
+export const mapMeters=(a:Device,z:Device)=>Math.max(1,Math.round(Math.hypot(a.x-z.x,a.y-z.y)/40));
+/** A device dragged far away on the network map keeps meaning a long cable: map distance wins over a shorter estimate. */
+function mapOverride(est:CableLength,a:Device,z:Device):CableLength{
+ const m=mapMeters(a,z);if(m<=est.meters)return est;
+ const cords=est.breakdown.find(p=>p.part==='patch cord')?.m??2;
+ const out=make('map',[{part:'patch cord',m:cords},{part:'horizontal',m:m-cords}],est.env,[`Map distance ${m} m (40 px ≈ 1 m) is longer than the ${est.meters} m estimate for this room layout.`]);
+ out.authoritative=true;return out;
 }
 
 function explicitPart(b:Board,a:Device,z:Device):LengthPart{
@@ -157,7 +237,9 @@ function typicalRun(b:Board,c:Cable,a:Device,z:Device,env:Environment):CableLeng
   const h=role==='ap'?25+f*45:role==='camera'?30+f*55:18+f*62;
   return make('map',[{part:'patch cord',m:5},{part:'horizontal',m:h},{part:'service loop',m:3}],env,['TIA-568 horizontal: permanent link (incl. 3 m service loop at the IDF) + 3 m work-area cord + 2 m equipment cord.',note]);
  }
- // infrastructure without racks
+ // infrastructure without racks: the network map is the floor plan (40 map px ≈ 1 m, the app-wide convention)
+ if(INFRA_KINDS.has(a.kind)&&INFRA_KINDS.has(z.kind)){const m=Math.max(1,Math.round(Math.hypot(a.x-z.x,a.y-z.y)/40));
+  return make('map',m<=3?[{part:'patch cord',m}]:[{part:'patch cord',m:Math.min(4,m*0.1)},{part:'riser/backbone',m:m-Math.min(4,m*0.1)}],env,['No rack or site for these devices: map distance (40 px ≈ 1 m).'],{authoritative:true});}
  if(env==='home')return make('map',[{part:'patch cord',m:1+Math.round(f*2)/2}],env,['Home: router and switch sit together in the utility closet.']);
  if(a.kind==='server'||z.kind==='server')return make('map',[{part:'patch cord',m:3},{part:'horizontal',m:5+f*15}],env,['Unracked server: equipment-room run assumed.',note]);
  return make('map',[{part:'patch cord',m:4},{part:'riser/backbone',m:10+f*40},{part:'service loop',m:3}],env,['Unracked infrastructure link: inter-closet backbone assumed.',note]);
@@ -183,4 +265,16 @@ function wanLength(b:Board,c:Cable,cpe:Device,wan:Device,env:Environment,ex?:num
 /** Board with one cable's measured length set (undefined clears it back to the estimate). */
 export function setCableLength(b:Board,cableId:string,m:number|undefined):Board{
  return {...b,cables:b.cables.map(c=>{if(c.id!==cableId)return c;const {lengthM:_drop,...rest}=c as Cable&{lengthM?:number};void _drop;return m===undefined?rest as Cable:{...rest,lengthM:Math.round(Math.min(200000,Math.max(0.1,m))*10)/10} as Cable;})};
+}
+
+/** Twisted-pair channel check for carrier: a copper Ethernet cable whose measured length, or same-site geometry estimate,
+    exceeds the 100 m channel has no link. Cross-site / WAN / map-distance / synthesized estimates never decide carrier. */
+export function copperChannelProblem(b:Board,c:Cable):string{
+ if(c.media!=='copper'||c.type==='stack-cable')return '';
+ const ex=explicitLength(c);let m=ex;
+ if(m===undefined){
+  // Estimates decide carrier only inside one real site (zone / rack geometry); map-distance and synthesized lengths stay advisory.
+  const a=at(b,c.a.device),z=at(b,c.b.device),sa=a&&siteOfDev(b,a),sz=z&&siteOfDev(b,z);if(!sa||sa!==sz)return '';
+  const L=cableLength(b,c);if(!L.authoritative)return '';m=L.premisesM;}
+ return m>TIA_CHANNEL_M?`Copper run of ${Math.round(m*10)/10} m exceeds the ${TIA_CHANNEL_M} m Ethernet channel limit (no link): use fibre or a closer switch.`:'';
 }

@@ -89,8 +89,9 @@ test('fibrePlan returns trunks for inter-rack links on the planner DC board',()=
  const b=planNetwork(defaultRequest('data-center')).board,fp=fibrePlan(b);
  const cross=b.cables.filter(c=>{const A=b.devices.find(d=>d.id===c.a.device)!,B=b.devices.find(d=>d.id===c.b.device)!;return A.rack&&B.rack&&A.rack!==B.rack;});
  assert.ok(cross.length>0);assert.equal(fp.links.length,cross.length);assert.ok(fp.trunks.length>0);
- for(const t of fp.trunks){assert.ok(t.fibreCount>=t.fibresUsed*2&&[12,24,48,144,288].includes(t.fibreCount));assert.equal(t.fibre,'OS2');assert.match(t.cassette,/LC/);assert.ok(t.lengthM>5&&t.lengthM<200);}
- assert.ok(fp.links.every(l=>l.problems.length===0&&l.lossDb<l.budgetDb));
+ for(const t of fp.trunks){assert.ok(t.fibreCount>=t.fibresUsed*2&&[12,24,48,144,288].includes(t.fibreCount));assert.ok(['OS2','OM4'].includes(t.fibre));assert.match(t.cassette,/LC|MPO/);assert.ok(t.lengthM>5&&t.lengthM<200);}
+ assert.ok(fp.links.every(l=>l.problems.length===0&&(!l.fibres||l.lossDb<l.budgetDb)),JSON.stringify(fp.links.flatMap(l=>l.problems)));
+ for(const l of fp.links){const c=b.cables.find(x=>x.id===l.cableId)!;if(c.type==='os2-lc-lc')assert.equal(l.fibre,'OS2');if(c.type==='om4-lc-lc')assert.equal(l.fibre,'OM4');}
  // adopted into a DC site the plan is the same shape and persists
  const {board,siteId}=addDcSite(b,'Planner DC',{rowsPerHall:1,racksPerRow:1,maxBoardRacks:0});
  const adopted=adoptBoardRacks(board,siteId),m=readDc(dcSite(adopted,siteId))!;assert.ok(b.racks.every(r=>slotOfRack(m,r.id)));

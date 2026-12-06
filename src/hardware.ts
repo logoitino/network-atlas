@@ -6,6 +6,7 @@ import {FIXED_PSU,PSU_PID,powerProfile} from './power.ts';
 import {panelSpec} from './panels.ts';
 import {moduleOfPort,moduleInstalled} from './anatomy.ts';
 import {QSFP_OPTICS,QSFP_OPTIC_KEYS,isCageClass,isQsfpOptic,opticFitsCage,type QsfpOptic} from './optics.ts';
+import {copperChannelProblem} from './path/lengths.ts';
 export {portOptic} from './cabling.ts';
 
 export const transceivers={
@@ -78,7 +79,7 @@ function offlineReason(b:Board,e:Endpoint):string{
 const LINK_MEMO=new Map<string,{up:boolean;reason:string}>();
 const devFp=(d:Device|undefined)=>d?`${d.kind}|${d.modelKey??''}|${d.reference??''}|${d.power}|${d.disabled.join(',')}|${JSON.stringify(d.psus??null)}|${JSON.stringify(d.optics??null)}|${JSON.stringify(d.hw??null)}|${d.name}`:'∅';
 function linkMemoKey(b:Board,c:Cable):string|undefined{const x=at(b,c.a.device),y=at(b,c.b.device);if(!x||!y||x.kind==='patch'||y.kind==='patch')return;
- return `${c.id}|${c.type??''}|${c.media}|${c.a.device}:${c.a.port}|${c.b.device}:${c.b.port}|${(c as {lane?:number}).lane??''}|${devFp(x)}|${devFp(y)}`;}
+ return `${c.id}|${c.type??''}|${c.media}|${c.a.device}:${c.a.port}|${c.b.device}:${c.b.port}|${(c as {lane?:number}).lane??''}|${devFp(x)}|${devFp(y)}${c.media==='copper'?`|${c.lengthM??''}|${x.x},${x.y},${x.rack},${x.unit},${x.site??''},${x.zone??''}|${y.x},${y.y},${y.rack},${y.unit},${y.site??''},${y.zone??''}`:''}`;}
 export function linkDetail(b:Board,c:Cable):{up:boolean;reason:string}{const sc=active(b);if(sc){const h=sc.links.get(c);if(h)return h;const v=linkDetailMemo(b,c);sc.links.set(c,v);return v;}return linkDetailMemo(b,c);}
 function linkDetailMemo(b:Board,c:Cable){const k=linkMemoKey(b,c);if(!k)return linkDetailRaw(b,c);const h=LINK_MEMO.get(k);if(h)return h;const v=linkDetailRaw(b,c);if(LINK_MEMO.size>20000)LINK_MEMO.clear();LINK_MEMO.set(k,v);return v;}
 function linkDetailRaw(b:Board,c:Cable):{up:boolean;reason:string}{
@@ -86,6 +87,7 @@ function linkDetailRaw(b:Board,c:Cable):{up:boolean;reason:string}{
  if(local)return {up:false,reason:local};
  const physical=inspectCableCompatibility(b,c);
  if(physical.problem)return {up:false,reason:physical.problem};
+ const channel=copperChannelProblem(b,c);if(channel)return {up:false,reason:channel};
  for(const end of physical.ends){
   if(end===c.a||end===c.b)continue;
   const reason=offlineReason(b,end);

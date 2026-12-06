@@ -8,7 +8,7 @@ import {batteryRuntimeMin,circuitKW} from './dcim.ts';
 
 export type Circuit={label:string;volts:number;amps:number;phases:1|3;kW:number;conductor:string;receptacle:string};
 /** Standard rack whips (NEC 80 % continuous). Conductor per NEC 310.16 75 °C copper (teaching values). */
-export const CIRCUITS:Circuit[]=[
+export const CIRCUITS:Circuit[]=([
  {label:'208 V 1Φ 30 A',volts:208,amps:30,phases:1,kW:circuitKW(208,30,1),conductor:'10 AWG',receptacle:'NEMA L6-30'},
  {label:'208 V 3Φ 30 A',volts:208,amps:30,phases:3,kW:circuitKW(208,30,3),conductor:'10 AWG',receptacle:'NEMA L21-30'},
  {label:'208 V 3Φ 50 A',volts:208,amps:50,phases:3,kW:circuitKW(208,50,3),conductor:'6 AWG',receptacle:'CS8365C'},
@@ -17,14 +17,13 @@ export const CIRCUITS:Circuit[]=[
  {label:'415 V 3Φ 32 A',volts:415,amps:32,phases:3,kW:circuitKW(415,32,3),conductor:'6 mm²',receptacle:'IEC 60309 532P6'},
  {label:'415 V 3Φ 60 A',volts:415,amps:60,phases:3,kW:circuitKW(415,60,3),conductor:'6 AWG',receptacle:'IEC 60309 560P9'},
  {label:'415 V 3Φ 63 A',volts:415,amps:63,phases:3,kW:circuitKW(415,63,3),conductor:'16 mm²',receptacle:'IEC 60309 563P6'},
-];
+] as Circuit[]).sort((a,b)=>a.kW-b.kW);
 /** Smallest standard circuit whose continuous (80 %) capacity carries `kW`. */
 export const circuitFor=(kW:number)=>CIRCUITS.find(c=>c.kW>=kW)??CIRCUITS.at(-1)!;
-/** Rack PDU from the catalog closest to the circuit (same phases, volts ±, capacity ≥ load). */
-export function pduFor(kW:number,c:Circuit):RackPdu{
- const list=Object.values(RACK_PDUS).filter(p=>p.kW>=kW).sort((a,b)=>Math.abs(a.volts-c.volts)-Math.abs(b.volts-c.volts)||(a.phases===c.phases?0:1)-(b.phases===c.phases?0:1)||a.kW-b.kW);
- return list[0]??Object.values(RACK_PDUS).sort((a,b)=>b.kW-a.kW)[0];
-}
+/** Smallest catalog rack PDU that carries `kW` continuously (undefined when none does). */
+export const pduFor=(kW:number):RackPdu|undefined=>Object.values(RACK_PDUS).filter(p=>p.kW>=kW).sort((a,b)=>a.kW-b.kW)[0];
+/** The branch circuit that feeds a given rack PDU (same volts / phases, breaker ≥ the PDU's input rating). */
+export const circuitForPdu=(p:RackPdu):Circuit=>CIRCUITS.find(c=>c.volts===p.volts&&c.phases===p.phases&&c.amps>=p.amps)??CIRCUITS.find(c=>c.phases===p.phases&&Math.abs(c.volts-p.volts)<30&&c.amps>=p.amps)??circuitFor(p.kW);
 export type RackPlan={slotId:string;label:string;rackId:string|null;kW:number;perFeedKW:number;circuit:Circuit;pdu:string;pdusPerRack:number;whipA:number;whipB:number|null;note?:string};
 export type Limit={name:string;usedKW:number;capacityKW:number;headroomKW:number;racksMore:number};
 export type PowerPlan={topology:Topology;racks:RackPlan[];ups:{model:string;kva:number;needed:number;install:number;runtimeMin:number};generator:{model:string;kW:number;install:number;fuelHours:number};
@@ -34,12 +33,12 @@ export function powerPlan(board:Board,site:Site|string):PowerPlan|undefined{
  const s=typeof site==='string'?dcSite(board,site):site,m=readDc(s),c=s?calc(board,s):undefined;if(!s||!m||!c)return;
  const tp=TOPOLOGIES[m.electrical.topology],racks:RackPlan[]=[],sug:string[]=[];
  for(const p of allSlots(m)){const rc=c.racks.find(r=>r.slotId===p.slot.id)!,kW=Math.max(rc.kW,rc.designKW),perFeed=tp.feeds===2?kW:kW;/* each cord must carry the whole rack on failover */
-  const circ=circuitFor(perFeed),pdu=pduFor(perFeed,circ),n=perFeed>pdu.kW?Math.ceil(perFeed/pdu.kW):1;
+  const big=Object.values(RACK_PDUS).sort((x,y)=>y.kW-x.kW)[0],pdu=pduFor(perFeed)??big,n=perFeed>pdu.kW?Math.ceil(perFeed/pdu.kW):1,circ=circuitForPdu(pdu);
   const r=p.rect,cx=r.x+r.w/2,ty=rowRect(p.row).y+rowRect(p.row).d/2,drop=2*(TRAY_HEIGHT_M-.3);
   const whip=(id:string|null)=>{const f=p.hall.pdus.find(x=>x.id===id);if(!f)return null;return Math.ceil((Math.abs(f.x+.4-cx)+Math.abs(f.y+.6-ty)+drop+3)*1.1);};
   racks.push({slotId:p.slot.id,label:p.slot.label??p.slot.id,rackId:p.slot.rackId,kW,perFeedKW:perFeed,circuit:circ,pdu:`${pdu.vendor} ${pdu.model}`,pdusPerRack:n*(tp.feeds===2?2:1),whipA:whip(p.slot.powerFeedA)??0,whipB:whip(p.slot.powerFeedB),
-   ...(perFeed>CIRCUITS.at(-1)!.kW?{note:'Above one 63 A whip: use busway tap-offs or multiple PDUs per side.'}:{})});
-  const cur=RACK_PDUS[p.slot.rackPdu??'apc-ap8941'];if(cur&&cur.kW<perFeed)sug.push(`${p.slot.label}: ${cur.model} (${cur.kW} kW) is too small for ${perFeed} kW per cord — use ${pdu.vendor} ${pdu.model} on a ${circ.label} whip.`);
+   ...(n>1?{note:`${n} PDUs per side (${n} whips per feed): above one ${pdu.kW} kW PDU — or feed from busway tap-offs.`}:{})});
+  const cur=RACK_PDUS[p.slot.rackPdu??'apc-ap8941'];if(cur&&cur.kW<perFeed)sug.push(`${p.slot.label}: ${cur.model} (${cur.kW} kW) is too small for ${perFeed} kW per cord — use ${n>1?`${n} × `:''}${pdu.vendor} ${pdu.model} on ${n>1?`${n} × `:'a '}${circ.label} whip${n>1?'s':''} per feed.`);
  }
  const it=c.sizingKW,ups=UPS_UNITS.find(u=>u.key===m.electrical.ups.model)??UPS_UNITS[0],needed=Math.max(1,Math.ceil(it/ups.kW)),install=unitsFor(needed,m.electrical.topology);
  const activeUps=tp.multiplier===2?install/2:install;

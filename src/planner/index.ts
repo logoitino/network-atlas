@@ -55,7 +55,7 @@ export function planNetwork(input:PlanRequest,opts:{unconfigured?:boolean}={}):P
  enableDns(dr.k.b);
  const v=verify(layoutBoard(dr.k.b),dr.dhcp,dr.probes,extra);
  const board=markSaved(req.redundancy==='none'?v.board:installPsus(v.board));
- const probeIps=dr.probes.map(p=>({label:p.label,from:p.from,expect:p.expect,ip:typeof p.to==='string'?p.to:addrOf(board,p.to.dev)}));
+ const probeIps=dr.probes.map(p=>({label:p.label,from:p.from,expect:p.expect,ip:typeof p.to==='string'?p.to:addrOf(board,p.to.dev),...(typeof p.to!=='string'&&board.devices.find(d=>d.id===(p.to as {dev:string}).dev)?.net?.host?.mode==='dhcp'?{target:board.devices.find(d=>d.id===(p.to as {dev:string}).dev)!.name}:{})}));
  const guide=buildGuide(board,probeIps);
  return {title:dr.title,summary:dr.summary,topology:dr.topology,rationale:dr.rationale,bom:completeBom([...dr.k.bom.values()],board),vlans:dr.vlans,cabling:[...dr.k.cabling.values()],config:dr.config,warnings:[...new Set(dr.warnings)],scale:dr.scale,board:opts.unconfigured?factoryReset(board):board,checks:v.checks,buildGuide:guide,...(opts.unconfigured?{unconfigured:true}:{}),equipment:recommendEquipment(requestToRequirements(req)),layoutHint:req.tier==='data-center'?'racks':'rows'};
 }

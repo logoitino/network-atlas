@@ -188,8 +188,8 @@ export function dcimTelemetry(board:Board,site:Site|string,o:DcimOpts):Telemetry
   const dT=airKW>0?airKW/(RHO*CP*Math.max(1,cfmNeeded)*M3S_PER_CFM):0;
   let leak=hs.leak+(noBlank.has(w.p.slot.rackId??'')?BLANKING_LEAK:0)+(w.p.slot.blanking===false||rackById.get(w.p.slot.rackId??'')?.blanking===false?BLANKING_LEAK*.6:0);
   if(w.p.slot.orientation==='front-hot')leak+=.6;
-  const starve=hs.cfmRatio<1?(1-hs.cfmRatio)*8:0,maxAir=COOLING_TYPES[w.p.hall.coolingType].maxRackKW,over=cool==='air'&&kW>maxAir?(kW-maxAir)*.6:0;
-  let near=0;for(const f of hs.failNear){const dist=Math.hypot(r.x-f.x,r.y-f.y);near+=Math.max(0,1-dist/12)*Math.min(3,1+f.since/300);}
+  const anyCool=hs.cfmRatio>0,starve=anyCool&&hs.cfmRatio<1?(1-hs.cfmRatio)*6:0,maxAir=COOLING_TYPES[w.p.hall.coolingType].maxRackKW,over=cool==='air'&&kW>maxAir?(kW-maxAir)*.6:0;
+  let near=0;if(anyCool){for(const f of hs.failNear){const dist=Math.hypot(r.x-f.x,r.y-f.y);near+=Math.max(0,1-dist/12)*Math.min(3,1+f.since/300);}near=Math.min(4,near);}
   const inlet=r1(hs.supply+clamp(leak,0,.8)*dT/(1-clamp(leak,0,.8))+starve+over+near),strat=STRAT_C[w.p.hall.containment];
   const sensors={bottom:r1(inlet-.4),mid:inlet,top:r1(inlet+strat+leak*dT*.5)},exhaust=r1(inlet+dT);
   const units=rackById.get(w.p.slot.rackId??'')?.units??42;

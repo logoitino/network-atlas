@@ -9,6 +9,7 @@ import {portProfile} from '../switching.ts';
 import type {NetRuntime,NetConfig,IfaceCfg} from './types.ts';
 import {buildCtx,deliver,ifName,isHostDev,isRouterDev,isL2Port,hostAddressOf,BCAST,type Ctx,type L3If} from './topology.ts';
 import {diagnose,type Finding} from './doctor.ts';
+import {buildPlan,borderSteps} from './build.ts';
 import {isIp,ip2n,n2ip,netOf,sameNet,maskLen,broadcastOf} from './ip.ts';
 import {runningConfig} from '../cli/ios.ts';
 
@@ -37,9 +38,34 @@ function fromFinding(f:Finding):A{
 }
 
 export function nextBestActions(board:Board,sel:{device?:string;port?:string;rt?:NetRuntime;limit?:number}={}):Advice[]{return withBoardCache(board,()=>nextRaw(board,sel));}
+/** Physical-path advice (src/path/* registers here when it lands); built-in rules cover copper reach and down-shift. */
+let pathAdvisor:((b:Board)=>Advice[])|undefined;
+export function usePathAdvisor(fn:((b:Board)=>Advice[])|undefined){pathAdvisor=fn;}
+function physicalAdvice(board:Board,c:Ctx):A[]{const out:A[]=[];
+ for(const l of c.links){if(l.stack||l.wifi||l.cables.length!==1)continue;const r=l.reason??'';const m=/copper run of (\d+) m exceeds/.exec(r),ds=/beyond 55 m \((\d+) m\)/.exec(r);
+  if(m||ds){const lenM=Number((m??ds)![1]),fibreA=ports(l.a.dev).some(p=>p.startsWith('Fo')),fibreB=ports(l.b.dev).some(p=>p.startsWith('Fo'));
+   out.push({id:`path:copper-reach:${l.cables[0]}`,kind:'fix',priority:m?93:62,target:{device:l.a.dev.id,port:l.a.port},involves:[l.a.dev.id,l.b.dev.id],
+    title:cut(m?`Replace the ${lenM} m copper run ${l.a.dev.name}–${l.b.dev.name} with fibre`:`Use Cat6A for the ${lenM} m run ${l.a.dev.name}–${l.b.dev.name}`),
+    why:m?`Twisted-pair Ethernet is limited to 100 m; ${fibreA&&fibreB?`use OM4 multimode with 10GBASE-SR optics (up to 400 m)${lenM>400?' or OS2 single-mode with LR optics (10 km)':''}`:'add an intermediate switch or move the device within 100 m'}.`:`Cat6 carries 10GBASE-T only to 55 m; Cat6A reaches 100 m at 10 Gb/s.`});}
+  if(!l.up&&/multimode|single-mode|singlemode|optic|reach|wavelength/i.test(r))out.push({id:`path:optic:${l.cables[0]}`,kind:'fix',priority:93,target:{device:l.a.dev.id,port:l.a.port},involves:[l.a.dev.id,l.b.dev.id],title:cut(`Fix the optic/fibre on ${l.a.dev.name}–${l.b.dev.name}`),why:firstSentence(r)});}
+ if(pathAdvisor){try{for(const a of pathAdvisor(board))out.push(a);}catch{/* optional module */}}
+ return out;}
 function nextRaw(board:Board,sel:{device?:string;port?:string;rt?:NetRuntime;limit?:number}={}):Advice[]{
  const c=buildCtx(board),out=new Map<string,A>(),add=(a:A)=>{if(!out.has(a.id))out.set(a.id,a);};
- for(const f of diagnose(board,{rt:sel.rt}).findings)add(fromFinding(f));
+ const dg=diagnose(board,{rt:sel.rt});
+ // ---- from-scratch build plan (factory-fresh boards, or boards built by the plan): ordered, per-vendor steps
+ const plan=buildPlan(board);
+ if(plan.active){const P=new Set(plan.design.provider.map(d=>d.id));
+  const healthy=!dg.findings.some(f=>f.severity==='error')&&board.devices.filter(d=>isHostDev(d)&&!P.has(d.id)).every(h=>!!hostAddressOf(h).ip);
+  const todo=plan.steps.filter(s=>!s.done);
+  const list:A[]=[...physicalAdvice(board,c),...dg.findings.filter(f=>f.id.startsWith('phys:')).map(fromFinding),
+   ...todo.map((s,i)=>({id:s.id,title:cut(shortNames(s.title),72),why:s.why,kind:(healthy?'improve':'setup') as Advice['kind'],priority:healthy?Math.min(55,s.priority):s.priority-i*0.001,target:{device:s.device,...(s.port?{port:s.port}:{})},apply:s.apply,cli:s.cli,verify:s.verify,involves:s.cli.map(x=>x.device)}))];
+  const rel=(a:A)=>sel.device&&(a.target.device===sel.device||a.involves?.includes(sel.device))?1:0;
+  list.sort((x,y)=>Math.round(y.priority)-Math.round(x.priority)||rel(y)-rel(x)||y.priority-x.priority);
+  return list.slice(0,sel.limit??12).map(({involves:_i,...a})=>a);}
+ for(const a of physicalAdvice(board,c))add(a);
+ for(const f of dg.findings)add(fromFinding(f));
+ for(const st of borderSteps(board))if(!st.done)add({id:st.id,title:cut(shortNames(st.title),72),why:st.why,kind:'setup',priority:st.priority,target:{device:st.device,...(st.port?{port:st.port}:{})},apply:st.apply,cli:st.cli,verify:st.verify,involves:st.cli.map(x=>x.device)});
  const allIfs=[...c.ifs.values()].flat(),used=new Set(allIfs.map(i=>i.ip).filter(Boolean) as string[]);
  const freeIn=(net:string,mask:string,from=10)=>{const base=ip2n(netOf(net,mask)),bc=ip2n(broadcastOf(net,mask));for(let n=base+from;n<bc;n++){const ip=n2ip(n);if(!used.has(ip))return ip;}for(let n=base+2;n<bc;n++){const ip=n2ip(n);if(!used.has(ip))return ip;}};
  const hosts=board.devices.filter(isHostDev);

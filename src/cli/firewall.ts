@@ -311,6 +311,7 @@ function panosTree(lines0:string[]):string{type T={kids:Map<string,T>;leaves:str
  for(const l of lines){const t=ptok(l).slice(1);const path=t.slice(0,-1),leaf=t.at(-1)!;let n=root;for(const p of path){let k=n.kids.get(p);if(!k){k={kids:new Map(),leaves:[]};n.kids.set(p,k);}n=k;}n.leaves.push(leaf);}
  const out:string[]=[];const walk=(n:T,ind:string)=>{for(const [k,v] of n.kids){if(!v.kids.size&&v.leaves.length===1){out.push(`${ind}${k} ${v.leaves[0]};`);continue;}out.push(`${ind}${k} {`);for(const l of v.leaves)out.push(`${ind}  ${l};`);walk(v,ind+'  ');out.push(`${ind}}`);}};walk(root,'');return out.join('\n');}
 /** Parse committed PAN-OS set statements into NetConfig. */
+const ospfTmp:{rid?:string;on?:boolean;orig?:boolean;ifs:{area:string;ifn:string;passive:boolean}[]}={ifs:[]};
 export function compilePanos(d:Device,lines:string[]):{ok:true;net:NetExt;hostname?:string}|{ok:false;err:string}{
  const n=cloneNet(d) as NetExt&{panos?:string[]};n.panos=[...lines];n.saved=true;n.startup='(PAN-OS running configuration)';
  for(const p of ports(d)){const c=n.ifaces?.[p];if(c){delete c.ip;delete c.mask;delete c.sub;}}
@@ -333,6 +334,9 @@ export function compilePanos(d:Device,lines:string[]):{ok:true;net:NetExt;hostna
   else if((m=j.match(/^network interface ethernet (\S+) layer3 interface-management-profile (\S+)$/))){const k=keyFor(m[1]);if(k)ifProfile[k]=m[2];}
   else if((m=j.match(/^network interface ethernet (\S+) layer3 units (\S+) (tag (\d+)|ip (.+)|interface-management-profile (\S+))$/))){const parent=resolveIf(d,m[1]);const vid=m[2].split('.')[1];if(!parent||!vid){errs.push(` network -> interface -> ethernet -> ${m[1]} -> layer3 -> units -> ${m[2]} is invalid`);continue;}
    n.ifaces??={};const x=n.ifaces[parent]??={};x.sub??={};const sb=x.sub[vid]??={vlan:Number(vid),ip:'',mask:''};if(m[4])sb.vlan=Number(m[4]);if(m[5]){const c=parseCidr(listOf(m[5])[0]);if(!c){errs.push(` ${m[2]} ip invalid`);continue;}sb.ip=c.ip;sb.mask=c.mask;}if(m[6])ifProfile[`${parent}.${vid}`]=m[6];}
+  else if((m=j.match(/^network interface loopback units loopback\.(\d+) ip (.+)$/))){const c=parseCidr(listOf(m[2])[0]);if(!c){errs.push(` loopback.${m[1]} ip invalid`);continue;}n.loopbacks??={};n.loopbacks[m[1]]={ip:c.ip,mask:c.mask};}
+  else if((m=j.match(/^network virtual-router \S+ protocol ospf (router-id (\S+)|enable (yes|no)|allow-redist-default-route (yes|no)|area (\S+) interface (\S+)(?: enable (yes|no)| passive (yes|no))?|area (\S+))$/))){
+   if(m[2])ospfTmp.rid=m[2];if(m[3])ospfTmp.on=m[3]==='yes';if(m[4])ospfTmp.orig=m[4]==='yes';if(m[5]&&m[6]&&m[7]!=='no')ospfTmp.ifs.push({area:m[5],ifn:m[6],passive:m[8]==='yes'});}
   else if((m=j.match(/^network interface ethernet (\S+) link-state (up|down|auto)$/))){const k=resolveIf(d,m[1]);if(k){if(m[2]==='down')disabled.add(k);else disabled.delete(k);}}
   else if((m=j.match(/^network interface ethernet (\S+) layer3$/))){}
   else if((m=j.match(/^network profiles interface-management-profile (\S+) (ping|ssh|https|http|telnet|snmp|response-pages) (yes|no)$/))){if(m[3]==='yes')(profiles[m[1]]??=[]).push(m[2]);}
@@ -345,6 +349,10 @@ export function compilePanos(d:Device,lines:string[]):{ok:true;net:NetExt;hostna
   else if((m=j.match(/^network dhcp interface (\S+) server (ip-pool (\S+)|option gateway (\S+)|option subnet-mask (\S+)|option dns primary (\S+)|mode \S+)$/))){const r=dhcp[m[1]]??={};if(m[3])r.pool=m[3];if(m[4])r.gw=m[4];if(m[5])r.mask=m[5];if(m[6])r.dns=m[6];}
   else errs.push(` '${t.join(' ')}' is not a valid configuration statement`);
  }
+ if(ospfTmp.on!==false&&(ospfTmp.rid||ospfTmp.ifs.length)){const nets:{net:string;wildcard:string;area:number}[]=[];const pas:string[]=[];
+  for(const x of ospfTmp.ifs){const k=keyFor(x.ifn);const ip=x.ifn.startsWith('loopback.')?n.loopbacks?.[x.ifn.split('.')[1]]?.ip:k?ifNets(n).find(i=>i.key===k)?.ip:undefined;if(!ip){errs.push(` protocol -> ospf -> area -> ${x.area} -> interface '${x.ifn}' is not a valid reference`);continue;}nets.push({net:ip,wildcard:'0.0.0.0',area:isIp(x.area)?ip2n(x.area):Number(x.area)});if(x.passive&&k)pas.push(k);}
+  n.ospf={pid:1,...(ospfTmp.rid?{routerId:ospfTmp.rid}:{}),networks:nets,...(pas.length?{passive:pas}:{}),...(ospfTmp.orig?{defaultOriginate:true}:{})};}else delete n.ospf;
+ ospfTmp.rid=undefined;ospfTmp.on=undefined;ospfTmp.orig=undefined;ospfTmp.ifs=[];
  for(const [nm,r] of Object.entries(routesTmp)){const c=parseCidr(r.dst??'');if(!c||!isIp(r.nh??'')){errs.push(` network -> virtual-router -> default -> routing-table -> ip -> static-route -> ${nm} is incomplete (destination and nexthop ip-address required)`);continue;}routes.push({prefix:netOf(c.ip,c.mask),mask:c.mask,nextHop:r.nh!});}
  for(const k of Object.keys(routesTmp))delete routesTmp[k];
  const policies:FwPolicy[]=[];

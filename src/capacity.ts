@@ -89,7 +89,7 @@ function capacityReportInner(b:Board):CapacityReport{
  function hasPsu(d:Device){return d.kind==='switch'||d.kind==='router'||d.kind==='firewall';}
  // single core / single gateway
  const gws=b.devices.filter(d=>d.kind==='switch'&&isRouterDev(d)&&Object.keys(d.net?.svis??{}).length>1);
- if(gws.length===1&&b.devices.filter(d=>d.kind==='switch').length>=3)lim({severity:'warning',title:`${gws[0].name} is the only L3 core`,detail:'Every VLAN gateway lives on one switch: if it fails, the whole site loses routing.',device:gws[0].id,fix:'Add a second core and dual-home the access switches (HSRP/VRRP or StackWise Virtual for the gateway).'});
+ if(!dc&&gws.length===1&&b.devices.filter(d=>d.kind==='switch').length>=3)lim({severity:'warning',title:`${gws[0].name} is the only L3 core`,detail:'Every VLAN gateway lives on one switch: if it fails, the whole site loses routing.',device:gws[0].id,fix:'Add a second core and dual-home the access switches (HSRP/VRRP or StackWise Virtual for the gateway).'});
  // Wi-Fi density and WAN per user
  const users=b.devices.filter(d=>d.kind==='workstation'&&!/camera/i.test(d.name)).length,aps=b.devices.filter(d=>d.kind==='ap').length;
  if(aps&&users/aps>30)lim({severity:'warning',title:`${Math.round(users/aps)} clients per Wi-Fi AP`,detail:`${users} user devices share ${aps} AP${aps===1?'':'s'}; above ~25–30 clients per AP airtime runs out and calls/video stutter.`,fix:`Add APs (about ${Math.ceil(users/25)} for ${users} users).`});

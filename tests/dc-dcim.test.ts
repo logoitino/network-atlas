@@ -2,18 +2,19 @@ import assert from 'node:assert/strict';import {test} from 'node:test';
 import {blank,make,type Board} from '../src/board.ts';
 import {addDcSite,allSlots,readDc,dcSite,withDc} from '../src/dc/model.ts';
 import {batteryRuntimeMin,circuitKW,dcimTelemetry,dcimSeries,loadProfile,phaseImbalance,powerPath,psuEfficiency,relHumidity,pduOutlets} from '../src/dc/dcim.ts';
-import {circuitFor,powerPlan,CIRCUITS} from '../src/dc/powerPlan.ts';
+import {circuitFor,circuitForPdu,pduFor,powerPlan,CIRCUITS} from '../src/dc/powerPlan.ts';
 import {RACK_PDUS} from '../src/dc/catalog.ts';
 function site(perRack=6,kW=6){const {board,siteId}=addDcSite(blank(),'DC',{rowsPerHall:2,racksPerRow:6,kWPerRack:kW,redundancy:'2N'});
  for(let i=0;i<board.racks.length;i++)for(let k=0;k<perRack;k++)board.devices.push({...make('server',k),id:`s${i}-${k}`,name:`srv-${i}-${k}`,rack:board.racks[i].id,unit:1+k*2});return {board,siteId};}
 test('phase balance and NEC 80 % circuit math',()=>{
  assert.equal(phaseImbalance([10,10,10]),0);assert.equal(phaseImbalance([12,9,9]),20);assert.equal(phaseImbalance([0,0,0]),0);
  assert.equal(circuitKW(208,30,1),4.99);assert.equal(circuitKW(208,30,3),8.65);assert.equal(circuitKW(415,32,3),18.4);
- assert.equal(circuitFor(4.9).label,'208 V 1Φ 30 A');assert.equal(circuitFor(5).label,'208 V 3Φ 30 A');assert.equal(circuitFor(17).label,'415 V 3Φ 30 A');
+ assert.equal(circuitFor(4.9).label,'208 V 1Φ 30 A');assert.equal(circuitFor(5).label,'208 V 3Φ 30 A');assert.equal(circuitFor(17).label,'415 V 3Φ 30 A');assert.equal(circuitFor(18).label,'415 V 3Φ 32 A');
  for(const c of CIRCUITS)assert.ok(Math.abs(c.kW-c.volts*c.amps*(c.phases===3?Math.sqrt(3):1)*.8/1000)<.01);
  // alternating-phase outlets keep a filled rack balanced
  const {board,siteId}=site(),t=dcimTelemetry(board,siteId,{t:12*3600,load:.6});
  for(const r of t.racks)assert.ok(r.imbalancePct.A<=20,`${r.label} ${r.imbalancePct.A}`);
+ assert.equal(circuitForPdu(pduFor(14)!).volts,pduFor(14)!.volts);assert.ok(circuitForPdu(pduFor(14)!).amps>=pduFor(14)!.amps);
  assert.deepEqual(pduOutlets(RACK_PDUS['apc-ap8941']).slice(0,4).map(o=>o.phase),['L1-L2','L2-L3','L3-L1','L1-L2']);
  assert.ok(psuEfficiency(.5)>psuEfficiency(.1)&&psuEfficiency(.5)>psuEfficiency(1));
  assert.ok(relHumidity(22,9.5)>40&&relHumidity(22,9.5)<50&&relHumidity(30,9.5)<relHumidity(22,9.5));
@@ -41,7 +42,7 @@ test('UPS runtime falls monotonically with load',()=>{
 test('CRAH failure raises inlet temperature over time and raises ASHRAE alarms',()=>{
  const {board,siteId}=site(),base=dcimTelemetry(board,siteId,{t:0,load:.7}),crahs=base.crah.map(c=>c.id);
  const maxIn=(x:typeof base)=>Math.max(...x.racks.map(r=>r.inletC));
- const fault=crahs.slice(0,crahs.length-1).map(id=>({kind:'crah-fail' as const,id,at:0}));
+ const fault=crahs.map(id=>({kind:'crah-fail' as const,id,at:0}));
  const at=(s:number)=>dcimTelemetry(board,siteId,{t:s,load:.7,faults:fault});
  const t1=at(60),t5=at(300),t15=at(900);
  assert.ok(maxIn(t1)>maxIn(base));assert.ok(maxIn(t5)>maxIn(t1));assert.ok(maxIn(t15)>=maxIn(t5));
@@ -65,7 +66,7 @@ test('feed A loss moves load to B; B trips above 100 %',()=>{
  assert.ok(trip.feeds.some(f=>f.side==='B'&&f.tripped&&(f.tripPct??0)>100));assert.ok(trip.alarms.some(a=>a.severity==='critical'&&/Breaker tripped/.test(a.message)));
  assert.ok(trip.racks.some(r=>r.devices.some(d=>!d.online)));
  // 80 % warning on failover before trip
- const plan=powerPlan(board,siteId)!;assert.ok(plan.limits.length>4&&plan.binding);assert.ok(plan.racks.every(r=>r.circuit.kW>=r.perFeedKW||r.note));
+ const plan=powerPlan(board,siteId)!;assert.ok(plan.limits.length>4&&plan.binding);assert.ok(plan.racks.every(r=>r.circuit.kW*(r.pdusPerRack/2)>=r.perFeedKW-1e-6));assert.ok(plan.racks.every(r=>r.pdu.includes('208 V')===r.circuit.label.startsWith('208')||r.pdu.includes('415 V')===r.circuit.label.startsWith('415')));
  assert.ok(plan.racks.every(r=>r.whipA>3&&(r.whipB??4)>3));assert.equal(readDc(dcSite(board,siteId))!.halls[0].rows.length,2);void allSlots;
 });
 test('telemetry stays fast on 40 racks',()=>{

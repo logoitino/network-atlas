@@ -1,0 +1,168 @@
+/* Path Inspector: end-to-end path & length engineering view (end user → ISP, or device → device). */
+import {useMemo,useState} from 'react';
+import type {Board,Device} from '../board.ts';
+import type {NetRuntime} from '../net/types.ts';
+import {deviceRole,ROLE_STYLE,type Role} from '../roles.ts';
+import {rateLabel} from '../portTelemetry.ts';
+import {pathReport,applyFix,internetNode,type PathHop,type PathLink,type PathReport,type Suggestion} from './endToEnd.ts';
+import {setCableLength,ENDPOINT_ROLES,type LengthPart} from './lengths.ts';
+import type {Verdict} from './budget.ts';
+import './path.css';
+
+export type PathInspectorProps={board:Board;rt?:NetRuntime;fromId?:string;onChange:(b:Board,msg:string)=>void;onFocus:(deviceId:string)=>void;onClose:()=>void};
+
+const PART_COLOR:Record<LengthPart,string>={'patch cord':'#60a5fa',horizontal:'#2563eb','riser/backbone':'#7c3aed','tray route':'#0d9488',slack:'#cbd5e1','service loop':'#94a3b8','outside plant':'#d97706',drop:'#f59e0b'};
+const VERDICT_TXT:Record<Verdict,string>={pass:'Within spec',warn:'Marginal',fail:'Out of spec',unknown:'Not assessed'};
+const fmtM=(m:number)=>m>=1000?`${(m/1000).toFixed(m>=10000?1:2)} km`:`${m.toFixed(m<10?1:0)} m`;
+const fmtMs=(ms:number)=>ms<1?`${(ms*1000).toFixed(ms<0.01?1:0)} µs`:`${ms.toFixed(2)} ms`;
+const fmtUs=(us:number)=>us<1?`${(us*1000).toFixed(0)} ns`:us<1000?`${us.toFixed(us<10?2:1)} µs`:`${(us/1000).toFixed(2)} ms`;
+
+function RoleIcon({role,size=30}:{role:Role;size?:number}){
+ const s=ROLE_STYLE[role];
+ return <span className="pi-icon" style={{width:size,height:size,background:s.color}} title={s.label}>
+  <svg viewBox="0 0 24 24" width={size*0.62} height={size*0.62} aria-hidden="true"><path d={s.icon} fill="none" stroke={s.ink} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round"/></svg>
+ </span>;
+}
+
+/** Cable cross-section: twisted pairs, duplex / MPO fibres, twinax, or a radio symbol. */
+function CrossSection({link}:{link:PathLink}){
+ const m=link.budget?.medium,jacket=link.color,t=link.cableType??'';
+ if(link.wireless)return <svg viewBox="0 0 64 64" className="pi-xs" aria-label="Wi-Fi radio"><circle cx="32" cy="32" r="30" fill="#fdf2f8" stroke={jacket} strokeWidth="2"/>{[10,18,26].map(r=><path key={r} d={`M${32-r} ${40-r*0.35}a${r} ${r} 0 0 1 ${2*r} 0`} fill="none" stroke={jacket} strokeWidth="2.5" strokeLinecap="round"/>)}<circle cx="32" cy="44" r="3" fill={jacket}/></svg>;
+ const ring=<circle cx="32" cy="32" r="29" fill="#f8fafc" stroke={jacket} strokeWidth="5"/>;
+ if(m==='cat5e'||m==='cat6'||m==='cat6a'||m==='cat8'){
+  const pairs=['#2563eb','#f97316','#16a34a','#92400e'];
+  return <svg viewBox="0 0 64 64" className="pi-xs" aria-label="Four twisted pairs">{ring}{m!=='cat5e'&&m!=='cat6'&&<circle cx="32" cy="32" r="24" fill="none" stroke="#a3a3a3" strokeWidth="1.5" strokeDasharray="2 1.5"/>}{(m==='cat6'||m==='cat6a')&&<path d="M32 12V52M12 32H52" stroke="#cbd5e1" strokeWidth="2"/>}
+   {pairs.map((c,i)=>{const a=Math.PI/4+i*Math.PI/2,cx=32+Math.cos(a)*11,cy=32+Math.sin(a)*11;return <g key={c}><circle cx={cx-3} cy={cy} r="4" fill={c}/><circle cx={cx+3} cy={cy} r="4" fill="#fff" stroke={c} strokeWidth="2"/></g>;})}</svg>;
+ }
+ if(m==='dac'||m==='aec')return <svg viewBox="0 0 64 64" className="pi-xs" aria-label="Twinax">{ring}{[0,1,2,3].map(i=>{const a=i*Math.PI/2,cx=32+Math.cos(a)*12,cy=32+Math.sin(a)*12;return <g key={i}><circle cx={cx} cy={cy} r="6.5" fill="#e5e7eb" stroke="#6b7280"/><circle cx={cx-2.3} cy={cy} r="1.8" fill="#b45309"/><circle cx={cx+2.3} cy={cy} r="1.8" fill="#b45309"/></g>;})}</svg>;
+ if(t.startsWith('mpo'))return <svg viewBox="0 0 64 64" className="pi-xs" aria-label="MPO-12 ribbon">{ring}<rect x="12" y="27" width="40" height="10" rx="2" fill="#fff" stroke="#94a3b8"/>{Array.from({length:12},(_,i)=><circle key={i} cx={14.5+i*3.2} cy="32" r="1.3" fill={['#2563eb','#f97316','#16a34a','#92400e','#64748b','#f8fafc','#dc2626','#111827','#facc15','#7c3aed','#ec4899','#22d3ee'][i]} stroke="#475569" strokeWidth=".3"/>)}</svg>;
+ return <svg viewBox="0 0 64 64" className="pi-xs" aria-label="Duplex fibre"><circle cx="22" cy="32" r="13" fill="#f8fafc" stroke={jacket} strokeWidth="4"/><circle cx="42" cy="32" r="13" fill="#f8fafc" stroke={jacket} strokeWidth="4"/>{[22,42].map(x=><g key={x}><circle cx={x} cy="32" r="5" fill="#fef3c7" stroke="#d6d3d1"/><circle cx={x} cy="32" r={m==='os2'?1:2.4} fill="#0ea5e9"/></g>)}</svg>;
+}
+
+function Gauge({pct,verdict,label}:{pct:number;verdict:Verdict;label:string}){
+ const w=Math.max(2,Math.min(100,pct));
+ return <div className="pi-gauge" title={label}><div className={`pi-gauge-fill ${verdict}`} style={{width:`${w}%`}}/>{pct>100&&<span className="pi-gauge-over">{pct}%</span>}<span className="pi-gauge-cap"/></div>;
+}
+
+function LengthBar({link}:{link:PathLink}){
+ const parts=link.length.breakdown,total=Math.max(0.1,parts.reduce((s,p)=>s+p.m,0));
+ // log-ish scale so a 2 m cord next to 2 km of outside plant stays visible
+ const weight=(m:number)=>Math.max(0.06,Math.log10(1+m)/Math.log10(1+total));const sum=parts.reduce((s,p)=>s+weight(p.m),0);
+ return <div className="pi-lenbar-wrap"><div className="pi-lenbar">{parts.map((p,i)=><span key={i} style={{flex:weight(p.m)/sum,background:PART_COLOR[p.part]}} title={`${p.part}: ${fmtM(p.m)}`}/>)}</div>
+  <ul className="pi-legend">{parts.map((p,i)=><li key={i}><i style={{background:PART_COLOR[p.part]}}/>{p.part} <b>{fmtM(p.m)}</b></li>)}</ul></div>;
+}
+
+function LengthEditor({link,onSet}:{link:PathLink;onSet:(m:number|undefined)=>void}){
+ const [v,setV]=useState('');const explicit=link.length.basis==='explicit'||(link.length.basis==='wan'&&link.length.notes.some(n=>/user-entered/.test(n)));
+ return <form className="pi-edit" onSubmit={e=>{e.preventDefault();const n=Number(v);if(Number.isFinite(n)&&n>0){onSet(n);setV('');}}}>
+  <label>Measured length<input type="number" min="0.1" step="0.1" inputMode="decimal" placeholder={String(link.length.meters)} value={v} onChange={e=>setV(e.target.value)} aria-label="Measured cable length in metres"/><span>m</span></label>
+  <button type="submit" disabled={!v}>Set</button>{explicit&&<button type="button" className="ghost" onClick={()=>onSet(undefined)}>Use estimate</button>}
+ </form>;
+}
+
+function LinkCard({hop,next,link,open,onToggle,onSetLength}:{hop:PathHop;next:PathHop;link:PathLink;open:boolean;onToggle:()=>void;onSetLength:(m:number|undefined)=>void}){
+ const b=link.budget,v:Verdict=!link.up?'fail':b?.verdict??'unknown',r=b?.reach;
+ return <div className={`pi-link ${v}`}>
+  <div className="pi-rail" style={{background:link.wireless?`repeating-linear-gradient(${link.color} 0 5px,transparent 5px 9px)`:link.color}}/>
+  <button className="pi-link-head" onClick={onToggle} aria-expanded={open}>
+   <span className="pi-link-title">{link.label}</span>
+   <span className="pi-chips"><span className="pi-chip">{link.length.wan&&link.length.premisesM<link.length.meters?`${fmtM(link.length.premisesM)} + ${fmtM(link.length.meters-link.length.premisesM)} provider`:fmtM(link.length.meters)}</span><span className="pi-chip">{link.speedLabel}</span>{r&&r.limitM>0&&<span className={`pi-chip ${r.verdict}`}>{r.standard} · {r.pct}%</span>}{link.poe&&<span className="pi-chip poe">PoE c{link.poe.cls} · {link.poe.watts} W</span>}<span className={`pi-dot ${v}`} title={VERDICT_TXT[v]}/></span>
+   <span className="pi-caret">{open?'▾':'▸'}</span>
+  </button>
+  {open&&<div className="pi-link-body">
+   <div className="pi-grid">
+    <div className="pi-xs-box"><CrossSection link={link}/><div className="pi-small">{link.connector}</div></div>
+    <dl className="pi-kv">
+     <dt>Ports</dt><dd>{hop.outPortName??'—'} → {next.inPortName??'—'}</dd>
+     <dt>Speed</dt><dd>{link.speedLabel} · {link.duplex}</dd>
+     {b&&<><dt>Medium</dt><dd>{b.mediumLabel}{b.optic?` · ${b.optic.standard}`:''}</dd></>}
+     <dt>Length basis</dt><dd>{link.length.basis}{link.length.wan?` · ${fmtM(link.length.breakdown.find(p=>p.part==='patch cord')?.m??2)} hand-off + ${fmtM(link.length.wan.ospM+link.length.wan.dropM)} provider fibre${link.length.wan.gpon?' (GPON)':''}`:''}</dd>
+     <dt>Status</dt><dd>{link.reason}</dd>
+    </dl>
+   </div>
+   {!link.wireless&&<><h4>Length</h4><LengthBar link={link}/></>}
+   {r&&r.limitM>0&&<><h4>Reach <span className="pi-sub">{r.standard} on {b!.mediumLabel}</span></h4><Gauge pct={r.pct} verdict={r.verdict} label={r.note}/><div className="pi-gauge-scale"><span>{fmtM(r.lengthM)} used</span><span>limit {fmtM(r.limitM)}</span></div><p className="pi-note">{r.note}</p></>}
+   {b?.optical&&<><h4>Optical budget <span className="pi-sub">{b.optical.standard} @ {b.optical.wavelengthNm} nm</span></h4><BudgetTable o={b.optical}/></>}
+   {b?.gpon&&<><h4>GPON access budget <span className="pi-sub">class {b.gpon.cls}, 1:{b.gpon.split}</span></h4><BudgetTable o={b.gpon}/></>}
+   {b?.poe&&<><h4>PoE <span className="pi-sub">{b.poe.std}</span></h4><dl className="pi-kv cols"><dt>Class</dt><dd>{b.poe.cls} · {b.poe.pdW} W at PD</dd><dt>PSE</dt><dd>{b.poe.pseV} V min</dd><dt>Loop R</dt><dd>{b.poe.loopOhm} Ω ({b.poe.pairs}-pair, {b.poe.awg} AWG)</dd><dt>Current</dt><dd>{b.poe.currentA} A</dd><dt>Drop</dt><dd className={b.poe.verdict}>{b.poe.dropV} V → {b.poe.pdV} V at PD</dd><dt>Cable loss</dt><dd>{b.poe.lossW} W</dd></dl>{b.poe.notes.map(n=><p key={n} className="pi-note">{n}</p>)}</>}
+   {b?.copperNote&&<p className="pi-note">{b.copperNote}</p>}
+   <h4>Latency on this link</h4>
+   <div className="pi-lat"><span>serialization <b>{fmtUs(link.latency.serializationUs)}</b></span><span>propagation <b>{fmtUs(link.latency.propagationUs)}</b></span>{link.latency.wifiUs>0&&<span>Wi-Fi airtime <b>{fmtUs(link.latency.wifiUs)}</b></span>}</div>
+   {!link.wireless&&link.cableId&&<LengthEditor link={link} onSet={onSetLength}/>}
+   {(link.length.notes.length>0||(b?.assumptions.length??0)>0)&&<details className="pi-assume"><summary>Basis & assumptions</summary><ul>{[...link.length.notes,...(b?.assumptions??[]),...(b?.optical?.notes??[])].map((n,i)=><li key={i}>{n}</li>)}</ul></details>}
+  </div>}
+ </div>;
+}
+
+function BudgetTable({o}:{o:{items:{label:string;db:number}[];lossDb:number;budgetDb:number;marginDb:number;requiredMarginDb:number;verdict:Verdict;txMinDbm?:number;rxSensDbm?:number}}){
+ const pct=o.budgetDb>0?Math.round(o.lossDb/o.budgetDb*100):100;
+ return <div className="pi-budget">
+  <Gauge pct={pct} verdict={o.verdict} label={`Loss ${o.lossDb} of ${o.budgetDb} dB`}/>
+  <table><tbody>{o.items.map(i=><tr key={i.label}><td>{i.label}</td><td>{i.db.toFixed(2)} dB</td></tr>)}
+   <tr className="sum"><td>Total loss</td><td>{o.lossDb.toFixed(2)} dB</td></tr>
+   <tr><td>Power budget{o.txMinDbm!==undefined?` (Tx typ ${o.txMinDbm} dBm, Rx alarm ${o.rxSensDbm} dBm)`:''}</td><td>{o.budgetDb.toFixed(2)} dB</td></tr>
+   <tr className={`sum ${o.verdict}`}><td>Margin {o.requiredMarginDb?`(want ≥ ${o.requiredMarginDb} dB)`:''}</td><td>{o.marginDb.toFixed(2)} dB</td></tr></tbody></table>
+ </div>;
+}
+
+function HopRow({hop,last,onFocus}:{hop:PathHop;last:boolean;onFocus:(id:string)=>void}){
+ return <div className="pi-hop">
+  <RoleIcon role={hop.role}/>
+  <div className="pi-hop-main">
+   <div className="pi-hop-top"><button className="pi-name" onClick={()=>onFocus(hop.deviceId)} title="Show on map">{hop.name}</button><span className="pi-role">{hop.roleLabel}</span>{hop.forwardUs>0&&<span className="pi-fwd" title={hop.forwardBasis==='spec'?'Datasheet latency':'Typical forwarding latency (assumption)'}>{fmtUs(hop.forwardUs)}</span>}</div>
+   <div className="pi-model">{hop.model}</div>
+   <div className="pi-l3">
+    {hop.inPortName&&<span>in <b>{hop.inPortName}</b></span>}{hop.outPortName&&!last&&<span>out <b>{hop.outPortName}</b></span>}
+    {hop.l3.vlan!==undefined&&<span>VLAN {hop.l3.vlan}</span>}{hop.l3.subnet&&<span>{hop.l3.subnet}</span>}{hop.l3.gateway&&<span>gw {hop.l3.gateway}</span>}{hop.l3.note&&<span className="muted">{hop.l3.note}</span>}
+   </div>
+   {hop.l3.nat&&<div className="pi-nat">NAT · {hop.l3.nat}</div>}
+  </div>
+ </div>;
+}
+
+function Totals({r}:{r:PathReport}){
+ const t=r.totals,worst=r.suggestions.some(s=>s.severity==='critical')?'fail':r.suggestions.some(s=>s.severity==='warning')?'warn':'pass';
+ return <div className="pi-totals">
+  <div><span>End-to-end length</span><b>{fmtM(t.lengthM)}</b><small>{t.lengthM>t.premisesM+1?`${fmtM(t.premisesM)} on premises`:`${t.hops} hops`}</small></div>
+  <div><span>Latency one-way</span><b>{fmtMs(t.oneWayMs)}</b><small>RTT {fmtMs(t.rttMs)}</small></div>
+  <div><span>Bottleneck</span><b>{t.bottleneck?rateLabel(t.bottleneck.mbps):'—'}</b><small title={t.bottleneck?.label}>{t.bottleneck?.label??''}</small></div>
+  <div><span>Health</span><b className={worst}>{VERDICT_TXT[worst as Verdict]}</b><small>{t.spofs.length} single point{t.spofs.length===1?'':'s'} of failure</small></div>
+ </div>;
+}
+
+export default function PathInspector({board,rt,fromId,onChange,onFocus,onClose}:PathInspectorProps){
+ const devices=useMemo(()=>[...board.devices].filter(d=>d.kind!=='power').sort((a,b)=>{const ea=ENDPOINT_ROLES.has(deviceRole(a,board))?0:1,eb=ENDPOINT_ROLES.has(deviceRole(b,board))?0:1;return ea-eb||a.name.localeCompare(b.name,undefined,{numeric:true});}),[board]);
+ const defFrom=(fromId&&board.devices.some(d=>d.id===fromId)?fromId:undefined)??devices.find(d=>ENDPOINT_ROLES.has(deviceRole(d,board)))?.id??devices.find(d=>d.kind==='server')?.id??devices[0]?.id??'';
+ const [from,setFrom]=useState(defFrom);const [to,setTo]=useState<string>('internet');const [open,setOpen]=useState<Record<number,boolean>>({});
+ const src=board.devices.some(d=>d.id===from)?from:defFrom;
+ const report=useMemo(()=>src?pathReport(board,src,to==='internet'||board.devices.some(d=>d.id===to)?to:'internet',rt):undefined,[board,src,to,rt]);
+ const inet=internetNode(board);
+ const opt=(d:Device)=><option key={d.id} value={d.id}>{d.name} · {ROLE_STYLE[deviceRole(d,board)].label}</option>;
+ const fix=(s:Suggestion)=>{if(!s.fix)return;const r=applyFix(board,s.fix);if('error' in r)onChange(board,r.error);else onChange(r.board,r.msg);};
+ const focusOf=(s:Suggestion)=>s.deviceId??(s.cableId?board.cables.find(c=>c.id===s.cableId)?.a.device:undefined);
+ return <section className="pi" aria-label="Path inspector">
+  <header className="pi-head"><div><h2>Path &amp; length engineering</h2><p>Every hop, cable, length and budget from the end user to the {inet?'ISP':'network edge'}.</p></div><button className="pi-x" onClick={onClose} aria-label="Close path inspector">×</button></header>
+  <div className="pi-pick">
+   <label>From<select value={src} onChange={e=>{setFrom(e.target.value);setOpen({});}}>{devices.map(opt)}</select></label>
+   <span className="pi-arrow">→</span>
+   <label>To<select value={to} onChange={e=>{setTo(e.target.value);setOpen({});}}><option value="internet">{inet?`Internet (via ${inet.name})`:'Internet / network edge'}</option>{devices.filter(d=>d.id!==src).map(opt)}</select></label>
+  </div>
+  {!report?<p className="pi-empty">Add devices to trace a path.</p>:<>
+   <Totals r={report}/>
+   {report.source==='topology'&&<p className="pi-banner">{report.reason?`Physical cable path — traffic is not forwarded: ${report.reason}.`:report.notes.find(n=>/No ISP/.test(n))??'Physical cable path (topology search).'}</p>}
+   <div className="pi-body">
+    <ol className="pi-timeline">{report.hops.map((h,i)=>{const nx=report.hops[i+1];return <li key={h.deviceId+i}>
+     <HopRow hop={h} last={!nx} onFocus={onFocus}/>
+     {h.link&&nx&&<LinkCard hop={h} next={nx} link={h.link} open={Boolean(open[i])} onToggle={()=>setOpen(o=>({...o,[i]:!o[i]}))} onSetLength={m=>onChange(setCableLength(board,h.link!.cableId!,m),m===undefined?'Cable length reset to the estimate.':`Cable length set to ${m} m.`)}/>}
+    </li>;})}</ol>
+    <aside className="pi-side">
+     <h3>Findings</h3>
+     <ul className="pi-sugg">{report.suggestions.map((s,i)=><li key={i} className={s.severity}><span className="pi-sev">{s.severity==='ok'?'OK':s.severity}</span><p>{s.text}</p>
+      <div className="pi-act">{focusOf(s)&&<button onClick={()=>onFocus(focusOf(s)!)}>Show on map</button>}{s.fix&&<button className="pi-fix" onClick={()=>fix(s)}>{s.fix.label}</button>}</div></li>)}</ul>
+     {report.totals.oversub.length>0&&<><h3>Oversubscription</h3><table className="pi-table"><tbody>{report.totals.oversub.map(o=><tr key={o.deviceId}><td>{o.name}</td><td>{rateLabel(o.accessMbps)} : {rateLabel(o.uplinkMbps)}</td><td className={o.ratio>20?'warn':''}>{o.ratio}:1</td></tr>)}</tbody></table></>}
+     <details className="pi-assume"><summary>How this is calculated</summary><ul>{report.notes.map((n,i)=><li key={i}>{n}</li>)}<li>Path source: {report.source==='engine'?'live forwarding decision (VLAN, STP, routing, ECMP)':'topology search over cables'}. Environment: {report.env}.</li></ul></details>
+    </aside>
+   </div>
+  </>}
+ </section>;
+}

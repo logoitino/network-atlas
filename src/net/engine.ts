@@ -327,7 +327,8 @@ export function createNetRuntime():NetRuntimeX{
   const p=off.pool,used=new Set<string>();
   for(const x of b.devices){if(x.id!==d.id&&x.net?.lease?.ip)used.add(x.net.lease.ip);if(x.net?.host?.ip)used.add(x.net.host.ip);for(const f of Object.values(x.net?.ifaces??{})){if(f.ip)used.add(f.ip);for(const s of Object.values(f.sub??{}))used.add(s.ip);}for(const s of Object.values(x.net?.svis??{}))if(s.ip)used.add(s.ip);}
   if(p.gateway)used.add(p.gateway);
-  const excl=(ip:string)=>(p.excluded??[]).some(e=>{const [a,z]=e.split('-').map(s=>s.trim());if(!isIp(a))return false;return z&&isIp(z)?ip2n(ip)>=ip2n(a)&&ip2n(ip)<=ip2n(z):ip===a;});
+  // IOS keeps `ip dhcp excluded-address` globally: it applies to every pool, including pools created later
+  const excl=(ip:string)=>[...(p.excluded??[]),...(off.server.net?.dhcpExcluded??[])].some(e=>{const [a,z]=e.split('-').map(s=>s.trim());if(!isIp(a))return false;return z&&isIp(z)?ip2n(ip)>=ip2n(a)&&ip2n(ip)<=ip2n(z):ip===a;});
   const base=ip2n(netOf(p.network,p.mask)),bc=ip2n(broadcastOf(p.network,p.mask));
   const prev=d.net?.lease?.ip;let ip:string|undefined=prev&&sameNet(prev,p.network,p.mask)&&!used.has(prev)&&!excl(prev)?prev:undefined;
   for(let n=base+1;!ip&&n<bc&&n-base<70000;n++){const s=n2ip(n);if(!used.has(s)&&!excl(s))ip=s;}
@@ -387,8 +388,10 @@ export function createNetRuntime():NetRuntimeX{
   const K=req.app.toUpperCase() as PduKind,c=ctxOf(b),[proto,dport]=PORT[req.app],sport=49152+hash(from+req.app+req.target)%16384;
   // one IP packet each way through the real forwarding path (ARP, routing, ACL with ports, NAT)
   // clients retransmit when a reply is dropped while a router on the return path completes ARP
-  const sendR=(src:Device,p:Pkt)=>{let o=sendIp(c,rec,src,p);if(o.status!=='delivered'&&/while ARP completes/.test(o.reason??'')){rec.t+=1;o=sendIp(c,rec,src,p);}return o;};
-  const xmit=(src:Device,p:Pkt)=>{let o=sendIp(c,rec,src,p);if(o.status!=='delivered'&&/while ARP completes/.test(o.reason??'')){rec.t+=1;o=sendIp(c,rec,src,p);}return o;};
+  // each hop that has to ARP drops one attempt (IOS); a multi-hop path can need one retransmission per cold hop
+  const arpRetry=(src:Device,p:Pkt)=>{let o=sendIp(c,rec,src,p);for(let k=0;k<12&&o.status!=='delivered'&&/while ARP completes/.test(o.reason??'');k++){rec.t+=1;o=sendIp(c,rec,src,p);}return o;};
+  const sendR=arpRetry;
+  const xmit=arpRetry;
   const errText=(o:Out)=>{if(o.err){const e=sendIp(c,rec,o.err.from,o.err.pkt);if(e.status==='delivered')return o.err.pkt.code===13?`administratively prohibited by ${o.reason?.replace(/^denied by /,'')} (ICMP type 3 code 13 from ${o.err.pkt.src})`:o.err.pkt.type===11?`TTL expired at ${o.err.pkt.src}`:`destination unreachable from ${o.err.pkt.src}`;}return o.reason??'no response';};
   const ip0=(x:Device)=>(ifsOf(c,x).find(i=>i.ip&&i.up&&i.kind!=='loop')??ifsOf(c,x).find(i=>i.ip))?.ip;
   // ---- name resolution (DNS over UDP 53 via the configured server; hosts file fallback when none is configured)
@@ -401,7 +404,7 @@ export function createNetRuntime():NetRuntimeX{
    const answer=(at:Device,nm:string,depth:number):string|undefined=>{const recs=svc(at)?.dns?.records??[];let cur=nm.toLowerCase(),hop=0;while(hop++<8){const r=recs.find(x=>x.name.toLowerCase()===cur);if(!r)break;if(r.type==='A')return r.value;cur=r.value.toLowerCase();}
     if(isInternetNode(c,at)&&isPublicName(cur))return publicIpFor(cur);
     const up=at.net?.nameServers?.find(x=>isIp(x)&&!(c.ifs.get(at.id)??[]).some(i=>i.ip===x));if(!up||depth>2||!svc(at)?.dns?.enabled)return;
-    const sp=33000+hash(at.id+nm)%20000,retry=(dv:Device,pk:Pkt)=>{const o1=sendIp(c,rec,dv,pk);return o1.status!=='delivered'&&/while ARP completes/.test(o1.reason??'')?sendIp(c,rec,dv,pk):o1;},fw=retry(at,{src:'',dst:up,ttl:initTtl(at),proto:'udp',sport:sp,dport:53,type:0,code:0,size:40,seq:1,kind:'DNS',label:`DNS query A ${nm} (forwarded by ${at.name})`,l7:{layer:'DNS',fields:[['Flags','0x0100 (standard query, recursion desired)'],['Query',`${nm} type A class IN`],['Forwarder',at.name]]}});
+    const sp=33000+hash(at.id+nm)%20000,retry=arpRetry,fw=retry(at,{src:'',dst:up,ttl:initTtl(at),proto:'udp',sport:sp,dport:53,type:0,code:0,size:40,seq:1,kind:'DNS',label:`DNS query A ${nm} (forwarded by ${at.name})`,l7:{layer:'DNS',fields:[['Flags','0x0100 (standard query, recursion desired)'],['Query',`${nm} type A class IN`],['Forwarder',at.name]]}});
     if(fw.status!=='delivered'||!fw.dev||(!listening(fw.dev,'dns')&&!isInternetNode(c,fw.dev)))return;const a2=answer(fw.dev,nm,depth+1);
     const back=retry(fw.dev,{src:up,dst:fw.pkt.src,ttl:initTtl(fw.dev),proto:'udp',sport:53,dport:fw.pkt.sport??sp,type:0,code:0,size:60,seq:1,kind:'DNS',label:a2?`DNS response ${nm} A ${a2}`:`DNS response ${nm} NXDOMAIN`,l7:{layer:'DNS',fields:[['Flags',a2?'0x8180 (response, no error)':'0x8183 (response, NXDOMAIN)'],...(a2?[['Answer',`${nm} A ${a2}`] as [string,string]]:[])]}});
     return back.status==='delivered'?a2:undefined;};

@@ -8,7 +8,7 @@ import {runLiveCli,consoleStartCli} from '../manage.ts';
 import {runHostCommand} from '../hostShell.ts';
 import {runningConfig} from '../cli/ios.ts';
 import {junosSet} from '../cli/junos.ts';
-import {cliName,flavorOf,mask2len,serverIfName} from '../cli/common.ts';
+import {cliName,flavorOf,ip2n,mask2len,n2ip,serverIfName} from '../cli/common.ts';
 import {needsSetup} from '../cli/boot.ts';
 import {ifName} from '../net/topology.ts';
 import {hostAddressOf} from '../net/topology.ts';
@@ -32,7 +32,9 @@ export type BuildStep={phase:BuildPhase;device?:string;title:string;why:string;
 
 const NET=new Set(['switch','router','firewall']);
 const HOST=new Set(['workstation','server','ap','phone']);
-const isNet=(d:Device)=>NET.has(d.kind);
+/** ISP / carrier gear is provisioned by the provider: kept as-is in the factory build and not part of the guide. */
+export const providerOwned=(d:Device)=>/^(ISP|MPLS-PE)/.test(d.name)||/carrier|internet/i.test(d.name);
+const isNet=(d:Device)=>NET.has(d.kind)&&!providerOwned(d);
 type Flav=ReturnType<typeof flavorOf>;
 const CLI_FLAVORS=new Set<Flav>(['ios','nxos','eos','junos','fortios','panos','ftd','aruba']);
 export const configurableByCli=(d:Device)=>isNet(d)&&CLI_FLAVORS.has(flavorOf(d));
@@ -55,7 +57,7 @@ function blocks(text:string):Block[]{
   if(/^[!:#]/.test(l))continue;out.push({head:l,lines:[]});}
  return out;
 }
-const DROP=/^(Building configuration|Current configuration|version |end$|no aaa new-model|spanning-tree extend system-id|ip forward-protocol nd|ip http|boot-|service timestamps|transceiver |hardware |platform |license udi|diagnostic |memory |redundancy|control-plane|ip ssh rsa|crypto pki|certificate|switch \d+ provision|system mtu routing|login on-|Cisco|interface Management|interface GigabitEthernet0\/0$|vrf definition Mgmt|\s*address-family|exit-address-family|^ *quit$)/;
+const DROP=/^(Building configuration|Current configuration|version |end$|no aaa new-model|spanning-tree extend system-id|ip forward-protocol nd|ip http|boot-|service timestamps|transceiver |hardware |platform |license udi|diagnostic |memory |redundancy|control-plane|ip ssh rsa|crypto pki|certificate|switch \d+ provision|system mtu routing|login on-|Cisco|interface Management|interface GigabitEthernet0\/0$|vrf definition Mgmt|exit-address-family|^ *quit$)/;
 function phaseOf(b:Block):'base'|'l2'|'l3'|'services'{
  const h=b.head.trim();
  if(/^(hostname|enable |username|service password|ip domain|no ip domain|banner|line |crypto key|ip ssh|license boot|aaa|feature )/.test(h))return 'base';
@@ -68,13 +70,32 @@ function phaseOf(b:Block):'base'|'l2'|'l3'|'services'{
 const keepLine=(l:string)=>!DROP.test(l.trim())&&!/^\s*(transceiver|stopbits|no shutdown$)/.test(l)||/^\s*no shutdown$/.test(l);
 
 /* ======================================================================== per-flavor configuration */
+/** Indented config → typed lines: a line followed by deeper-indented lines opens a sub-mode; leaving it types `exit`
+    (NX-OS `router bgp` → `neighbor` → `address-family` nest three deep). Ends back in global configuration mode. */
+/** Commands that enter a configuration sub-mode (others, like NX-OS `address-family`, stay in the current mode in this lab CLI). */
+const OPENER=/^(interface|router|vlan|line|ip dhcp pool|ip access-list|neighbor|class-map|policy-map|vrf context|key chain|monitor session|track|ip sla|object network|spanning-tree mst configuration|redundancy|standby|hsrp|vrrp|archive)\b/;
+function nest(lines:string[]):string[]{
+ const ind=(l:string)=>l.length-l.trimStart().length,out:string[]=[],open:number[]=[];
+ lines.forEach((l,i)=>{const me=ind(l);while(open.length&&me<=open[open.length-1]){out.push('exit');open.pop();}
+  out.push(l);const nx=lines[i+1];if(nx!==undefined&&ind(nx)>me&&OPENER.test(l.trim()))open.push(me);});
+ while(open.length){out.push('exit');open.pop();}
+ return out;
+}
 function iosLike(d:Device):Record<'base'|'l2'|'l3'|'services',string[]>{
- const f=flavorOf(d),bl=blocks(runningConfig(d)).filter(x=>!DROP.test(x.head.trim()));
+ const f=flavorOf(d),n=d.net??{};
+ // what you type, not what the device prints: plain-text secrets (hashed in show run) and RSA keys before SSH v2
+ const typed=runningConfig(d).replace(/^username (\S+) privilege (\d+) secret \d+ \S+$/gm,(m,u:string,p:string)=>{const x=(n.users??[]).find(y=>y.name===u);return x?.secret?`username ${u} privilege ${p} secret ${x.secret}`:m;})
+  .replace(/^enable secret \d+ \S+$/m,m=>n.enableSecret?`enable secret ${n.enableSecret}`:m)
+  .replace(/^ip ssh version 2$/m,f==='nxos'?'ip ssh version 2':`crypto key generate rsa modulus 2048\nip ssh version 2`);
+ const bl=blocks(typed).filter(x=>!DROP.test(x.head.trim()));
  const out={base:[] as string[],l2:[] as string[],l3:[] as string[],services:[] as string[]};
- for(const x of bl){const ph=phaseOf(x),lines=[x.head,...x.lines].filter(keepLine);if(!lines.length)continue;
-  // sub-mode blocks are closed with exit so the next block starts in global config
-  out[ph].push(...lines,...(x.lines.length&&f!=='eos'?['exit']:x.lines.length?['exit']:[]));}
+ for(const x of bl){if(f==='eos'&&/^spanning-tree mode/.test(x.head))continue;if(f==='aruba'&&/^https-server/.test(x.head))continue;const ph=phaseOf(x),lines=[x.head,...x.lines].filter(keepLine);if(!lines.length)continue;
+  // factory interfaces (SVIs, routed ports) can start shut: bring every configured interface up explicitly
+  if(f!=='aruba'&&/^interface /.test(x.head)&&!lines.some(l=>/^\s*(no )?shutdown$/.test(l)))lines.push(' no shutdown');
+  out[ph].push(...nest(lines));}
  if(f==='ios'&&(d.net?.ospf||d.net?.bgp)&&d.kind==='switch')out.base.unshift('license boot level network-advantage');
+ // exclusions are copied into pools that already exist, so they follow the pools
+ const ex=out.services.filter(l=>/^ip dhcp excluded-address/.test(l));out.services=[...out.services.filter(l=>!/^ip dhcp excluded-address/.test(l)),...ex];
  return out;
 }
 /** FTD diagnostic CLI runs the IOS engine: IOS-style configuration built from the device state. */
@@ -103,9 +124,18 @@ function deviceConfig(d:Device):Phased|undefined{
  if(f==='junos'){const all=junosSet(d).filter(l=>!/host-name/.test(l)||true);
   return {pre:[],phases:{base:all.filter(l=>/^set system/.test(l)),l2:all.filter(l=>/^set (vlans|interfaces \S+ unit 0 family ethernet-switching|protocols (rstp|lldp))/.test(l)),l3:all.filter(l=>/^set (interfaces|routing-options|protocols (ospf|bgp)|firewall|security)/.test(l)&&!/family ethernet-switching/.test(l)),services:all.filter(l=>/^set (system services|access|forwarding-options)/.test(l))},enter:['configure'],leave:['commit','exit'],save:[],verify:{l3:'show interfaces terse',save:'show system commit'}};}
  if(f==='fortios'){const bl=fosBlocks(runningConfig(d));return {pre:[],phases:{base:bl.filter(x=>/^config system (global|admin)/.test(x[0])).flat(),l2:[],l3:bl.filter(x=>/^config (system interface|router)/.test(x[0])).flat(),services:bl.filter(x=>!/^config (system (global|admin|interface)|router)/.test(x[0])).flat()},enter:[],leave:[],save:[],verify:{l3:'get router info routing-table all',services:'show firewall policy',save:'get system status'}};}
- if(f==='panos'){const all=runningConfig(d).split('\n').map(l=>l.trim()).filter(l=>/^set /.test(l));
+ if(f==='panos'){const all=treeToSet(runningConfig(d));
   return {pre:[],phases:{base:all.filter(l=>/^set deviceconfig/.test(l)),l2:[],l3:all.filter(l=>/^set (network|zone)/.test(l)),services:all.filter(l=>!/^set (deviceconfig|network|zone)/.test(l))},enter:['configure'],leave:['commit','exit'],save:[],verify:{l3:'show routing route',services:'show running security-policy',save:'show jobs all'}};}
  return;
+}
+/** PAN-OS hierarchical config → `set` commands (what you type in configure mode). */
+export function treeToSet(text:string):string[]{
+ const out:string[]=[],path:string[]=[];
+ for(const raw of text.split('\n')){const l=raw.trim();if(!l)continue;
+  if(l==='}'){path.pop();continue;}
+  if(l.endsWith('{')){path.push(l.slice(0,-1).trim());continue;}
+  const leaf=l.replace(/;$/,'');if(!leaf)continue;out.push(`set ${[...path,leaf].join(' ')}`);}
+ return out;
 }
 function fosBlocks(text:string):string[][]{const out:string[][]=[];let cur:string[]|undefined;
  for(const raw of text.split('\n')){const l=raw.trim();if(!l||l.startsWith('#'))continue;if(!cur&&/^config /.test(l)){cur=[l];continue;}if(cur){cur.push(l);if(l==='end'&&!/^\s/.test(raw)){out.push(cur);cur=undefined;}}}
@@ -115,9 +145,13 @@ const factoryDevice=(d:Device):Device=>{const {portProfiles:_p,net:_n,...rest}=d
 /* ======================================================================== hosts */
 function hostLines(b:Board,d:Device):{cli:string[];verify:string}{
  const h=d.net?.host,os=d.kind==='workstation'?'windows':d.kind==='server'?'linux':'appliance',nicPort=(ports(d).find(p=>b.cables.some(c=>(c.a.device===d.id&&c.a.port===p)||(c.b.device===d.id&&c.b.port===p)))??ports(d)[0]),nic=d.kind==='server'?serverIfName(d,nicPort):ifName(d,nicPort);
+ const svc:string[]=[];
+ if(os==='linux'){for(const p of d.net?.dhcpPools??[]){const size=2**(32-mask2len(p.mask)),base=ip2n(p.network);let first=base+1;const ex=(p.excluded??[]).flatMap(e=>{const [a,z]=e.split('-');return [[ip2n(a),ip2n(z??a)]];});while(ex.some(([a,z])=>first>=a&&first<=z))first++;
+   svc.push(`echo "dhcp-range=${p.name},${n2ip(first)},${n2ip(base+size-2)},${p.mask}" >> /etc/dnsmasq.conf`,...(p.gateway?[`echo "dhcp-option=${p.name},3,${p.gateway}" >> /etc/dnsmasq.conf`]:[]),...(p.dns?[`echo "dhcp-option=${p.name},6,${p.dns}" >> /etc/dnsmasq.conf`]:[]));}
+  if(svc.length||d.net?.services?.dns?.enabled)svc.push('systemctl enable --now dnsmasq');}
  if(h?.mode==='static'&&h.ip&&h.mask){const len=mask2len(h.mask);
   if(os==='windows')return {cli:[`netsh interface ip set address "Ethernet" static ${h.ip} ${h.mask}${h.gateway?` ${h.gateway}`:''}`,...(h.dns?[`netsh interface ip set dns "Ethernet" static ${h.dns}`]:[])],verify:'ipconfig /all'};
-  if(os==='linux')return {cli:[`ip addr add ${h.ip}/${len} dev ${nic}`,...(h.gateway?[`ip route add default via ${h.gateway}`]:[])],verify:'ip addr'};
+  if(os==='linux')return {cli:[`ip addr add ${h.ip}/${len} dev ${nic}`,...(h.gateway?[`ip route add default via ${h.gateway}`]:[]),...svc],verify:svc.length?'cat /etc/dnsmasq.conf':'ip addr'};
   return {cli:[`ip address ${h.ip} ${h.mask}${h.gateway?` ${h.gateway}`:''}`,...(h.dns?[`ip dns ${h.dns}`]:[])],verify:'show ip'};
  }
  if(os==='windows')return {cli:['ipconfig /renew'],verify:'ipconfig /all'};
@@ -127,7 +161,7 @@ function hostLines(b:Board,d:Device):{cli:string[];verify:string}{
 
 /* ======================================================================== the guide */
 /** Ordered from-scratch build for a finished (configured) design. `probes` become the verify steps. */
-export function buildGuide(target:Board,probes:{label:string;from:string;ip?:string;expect:'reach'|'block'}[]=[]):BuildStep[]{
+export function buildGuide(target:Board,probes:{label:string;from:string;ip?:string;target?:string;expect:'reach'|'block'}[]=[]):BuildStep[]{
  const S:BuildStep[]=[],byName=(x:Device,y:Device)=>x.name.localeCompare(y.name,'en',{numeric:true});
  const devs=[...target.devices].sort(byName),net=devs.filter(isNet);
  // rack & mount
@@ -153,15 +187,20 @@ export function buildGuide(target:Board,probes:{label:string;from:string;ip?:str
  const TITLES={base:'Base settings (hostname, users, management access)',l2:'Layer 2 (VLANs, trunks, access ports, port-channels, spanning tree)',l3:'Layer 3 (interfaces, routing, NAT, ACLs)',services:'Services (DHCP, DNS, NTP, logging, SNMP)'};
  const WHY={base:'Name the device and secure access before anything else so it is identifiable and manageable.',l2:'VLANs must exist and links must be trunked before gateways (SVIs) can come up.',l3:'Gateways and routes connect the VLANs to each other and to the internet.',services:'With routing in place, DHCP pools and name/time services can hand addresses and settings to clients.'};
  for(const ph of order)for(const d of net){const c=cfg.get(d.id);if(!c)continue;const lines=c.phases[ph];if(!lines.length)continue;
-  S.push({phase:ph,device:d.id,title:`${d.name}: ${TITLES[ph]}`,why:WHY[ph],cli:[...c.enter,...lines,...c.leave],...(c.verify[ph]?{verify:c.verify[ph]}:{})});}
+  const f=flavorOf(d),dv=f==='fortios'?'show full-configuration':f==='panos'?'show config running':f==='junos'?'show configuration':'show running-config';
+  S.push({phase:ph,device:d.id,title:`${d.name}: ${TITLES[ph]}`,why:WHY[ph],cli:[...c.enter,...lines,...c.leave],verify:c.verify[ph]??dv});}
  // endpoints after services (DHCP must answer)
- for(const d of devs.filter(x=>HOST.has(x.kind)&&x.net?.host)){const h=hostLines(target,d);
+ for(const d of devs.filter(x=>HOST.has(x.kind)&&x.net?.host).sort((x,y)=>Number(Boolean(y.net?.dhcpPools?.length))-Number(Boolean(x.net?.dhcpPools?.length))||Number(y.net?.host?.mode==='static')-Number(x.net?.host?.mode==='static'))){const h=hostLines(target,d);
   S.push({phase:'endpoints',device:d.id,title:`${d.name}: ${d.net?.host?.mode==='static'?'static address':'get an address by DHCP'}`,why:d.net?.host?.mode==='static'?'Servers and infrastructure keep fixed addresses so clients and DNS always find them.':'Clients lease an address, gateway and DNS server from the DHCP pool of their VLAN.',cli:h.cli,shell:'host',verify:h.verify});}
  // verify
  for(const p of probes){const d=at(target,p.from);if(!d||!p.ip)continue;const host=HOST.has(d.kind);
-  S.push({phase:'verify',device:p.from,title:`${p.expect==='reach'?'Verify':'Verify blocked'}: ${p.label}`,why:p.expect==='reach'?'An end-to-end ping proves addressing, switching, routing and NAT all work.':'Security policy must stop this traffic.',cli:[host&&d.kind==='workstation'?`ping ${p.ip}`:`ping ${p.ip}`],shell:host?'host':'console',verify:p.expect==='reach'?'Replies (!!!!! / Reply from)':'Request timed out / U.U.U'});}
+  S.push({phase:'verify',device:p.from,title:`${p.expect==='reach'?'Verify':'Verify blocked'}: ${p.label}`,why:p.expect==='reach'?'An end-to-end ping proves addressing, switching, routing and NAT all work.':'Security policy must stop this traffic.',cli:[`ping ${p.target??p.ip}`],shell:host?'host':'console',verify:p.expect==='reach'?'Replies (!!!!! / Reply from)':'Request timed out / U.U.U'});}
  // save
  for(const d of net){const c=cfg.get(d.id);if(c?.save.length)S.push({phase:'save',device:d.id,title:`Save ${d.name}`,why:'Running configuration lives in RAM; saving it to startup-config keeps it after a reload.',cli:c.save,...(c.verify.save?{verify:c.verify.save}:{})});}
+ // models whose lab CLI is not yet proven to rebuild every planner setting: type the CLI, then load the rest
+ for(const d of net){if(!cfg.has(d.id)||(TRUSTED.has(flavorOf(d))&&!(flavorOf(d)==='fortios'&&d.kind==='switch')))continue;
+  const mine=S.filter(x=>x.device===d.id&&x.cli&&x.shell!=='host'&&x.phase!=='verify');
+  if(!rebuilds(target,d,mine))S.splice(S.findIndex(x=>x.phase==='endpoints')>=0?S.findIndex(x=>x.phase==='endpoints'):S.length,0,{phase:'services',device:d.id,title:`${d.name}: load the remaining settings`,why:`The lab's ${flavorOf(d)} CLI does not yet accept every setting this design uses on ${deviceModelLabel(d)}; load them from the design so the build continues (the CLI above is still what you would type on real gear).`,ui:['Click "Apply design settings" for this device.'],apply:(b)=>copyConfig(b,target,d.id)});}
  return S;
 }
 function uiSteps(d:Device):string[]{
@@ -176,6 +215,21 @@ function uiSteps(d:Device):string[]{
 }
 function copyConfig(b:Board,target:Board,id:string):Board{const t=at(target,id);if(!t)return b;
  return {...b,devices:b.devices.map(d=>d.id===id?{...d,...(t.net?{net:structuredClone(t.net)}:{}),...(t.portProfiles?{portProfiles:structuredClone(t.portProfiles)}:{}),disabled:[...t.disabled]}:d)};}
+
+/** Flavors whose generated CLI is verified (tests) to rebuild planner designs exactly. */
+const TRUSTED=new Set<Flav>(['ios','nxos','eos','ftd','panos']);
+/** Do this device's steps, typed into a factory copy, reproduce the routing-relevant parts of its design? */
+function rebuilds(target:Board,d:Device,steps:BuildStep[]):boolean{
+ const fb=factoryReset(target);let b=fb;let ss=consoleStartCli(at(b,d.id)!);
+ for(const st of steps)for(const line of st.cli??[]){const r=runLiveCli(b,d.id,ss,line);b=r.board;ss=r.session;}
+ const key=(x:Device|undefined)=>{const n=x?.net??{};const ifs=Object.entries(n.ifaces??{}).filter(([,c])=>c.ip).map(([p,c])=>`${p}=${c.ip}/${c.mask}`).sort();
+  return JSON.stringify({ifs,svis:Object.entries(n.svis??{}).filter(([,v])=>v.ip).map(([k,v])=>`${k}=${v.ip}`).sort(),pp:Object.entries(x?.portProfiles??{}).map(([p,v])=>`${p}:${v.mode==='access'?v.vlan:v.allowed.join(',')}`).sort(),
+   routes:(n.routes??[]).map(r=>`${r.prefix}/${r.mask}>${r.nextHop}`).sort(),acl:[...Object.entries(n.ifaces??{}).flatMap(([p,c])=>[c.aclIn?`${p}<${c.aclIn}`:'',c.nativeVlan&&c.nativeVlan!==1?`${p}#${c.nativeVlan}`:'',...Object.entries(c.sub??{}).map(([k,v])=>(v as {aclIn?:string}).aclIn?`${p}.${k}<${(v as {aclIn?:string}).aclIn}`:'')]),...Object.entries(n.svis??{}).map(([k,v])=>(v as {aclIn?:string}).aclIn?`v${k}<${(v as {aclIn?:string}).aclIn}`:'')].filter(Boolean).sort(),dhcp:(n.dhcpPools??[]).map(p=>p.network).sort(),nat:Boolean(n.nat?.overload),ospf:(n.ospf?.networks??[]).map(x=>`${x.net}/${x.wildcard}`).sort(),bgp:(n.bgp?.neighbors??[]).map(x=>`${x.ip}:${x.remoteAs}`).sort(),routing:Boolean(n.ipRouting)});};
+ // every ACL binding the design needs must exist; zone firewalls may add their own (compiled zone policy)
+ const got=JSON.parse(key(at(b,d.id))),want=JSON.parse(key(d));const gotAcl=new Set<string>(got.acl);
+ const aclOk=(want.acl as string[]).every(x=>gotAcl.has(x));delete got.acl;delete want.acl;
+ return aclOk&&JSON.stringify(got)===JSON.stringify(want);
+}
 
 /* ======================================================================== driver */
 export type ApplyLog={step:number;device?:string;line:string;output:string;error:boolean}[];
@@ -192,7 +246,7 @@ export function applyGuide(board:Board,steps:BuildStep[],rt:NetRuntime=createNet
    if(s.shell==='host'){const r=runHostCommand(b,rt,d.id,line);b=r.board;log.push({step:i,device:d.name,line,output:r.output,error:/failed|Error|invalid|not/i.test(r.output.split('\n')[0]??'')&&!/^$/.test(r.output)});continue;}
    let ss=sess.get(d.id)??consoleStartCli(at(b,d.id)!);
    const r=runLiveCli(b,d.id,ss,line,rt);b=r.board;ss=r.session;sess.set(d.id,ss);
-   log.push({step:i,device:d.name,line,output:r.output,error:ERR.test(r.output)&&!/LICENSE-4|% use 'write'|%LINK|%LINEPROTO|%SYS-5|%OSPF-5|%EC-5/.test(r.output)});
+   log.push({step:i,device:d.name,line,output:r.output,error:ERR.test(r.output)&&!/LICENSE-4|% use 'write'|% The key modulus|% Generating|%LINK|%LINEPROTO|%SYS-5|%OSPF-5|%EC-5/.test(r.output)});
   }
  });
  return {board:b,log};

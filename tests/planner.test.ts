@@ -48,7 +48,7 @@ test('data center: 2 and 4 racks, Meta and enterprise flavours, power and ECMP',
  }
  const big=planNetwork({...defaultRequest('data-center'),racks:40,serversPerRack:30});
  assert.ok(big.board.devices.length<=MAX_DEVICES);assert.ok(big.warnings.some(w=>/represents|holds|ports/.test(w)));
- const thin=planNetwork({...defaultRequest('data-center'),redundancy:'none',serversPerRack:20,budget:'low',east_west_gbps:10});
+ const thin=planNetwork({...defaultRequest('data-center'),vendor:'meta-ocp',redundancy:'none',serversPerRack:20,budget:'low',east_west_gbps:10});
  assert.ok(thin.warnings.some(w=>/Oversubscribed/.test(w)));
 });
 
@@ -154,7 +154,7 @@ test('suggestions: multiple VLANs without a router; dead cable',()=>{
 });
 
 test('suggestions: data center rules (single-homed, uplinks, power shelf, oversubscription)',()=>{
- const p=planNetwork({...defaultRequest('data-center'),racks:2,serversPerRack:20,redundancy:'none',budget:'low',east_west_gbps:10});
+ const p=planNetwork({...defaultRequest('data-center'),vendor:'meta-ocp',racks:2,serversPerRack:20,redundancy:'none',budget:'low',east_west_gbps:10});
  const b=p.board,rsw=b.devices.find(d=>d.name.startsWith('rsw001'))!;
  assert.ok(has(b,/^dc-single-homed$/));assert.ok(has(b,/^dc-oversub-/));
  const uplink=b.cables.find(c=>(c.a.device===rsw.id||c.b.device===rsw.id)&&[c.a.device,c.b.device].some(id=>b.devices.find(d=>d.id===id)?.name.startsWith('fsw')))!;

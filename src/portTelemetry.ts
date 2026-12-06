@@ -5,6 +5,7 @@ import {realPortName,deviceModelLabel} from './references.ts';
 import {portProfile} from './switching.ts';
 import {cableAt,opposite} from './builderGuide.ts';
 import {patchPartner} from './panels.ts';
+import {cableLength as sharedCableLength} from './path/lengths.ts';
 import {CAGE_RATE,QSFP_OPTICS,isCageClass,isQsfpOptic,opticFitsCage} from './optics.ts';
 
 /* Simulated, deterministic per-port telemetry. Every value is derived from the board (cables, optics,
@@ -79,12 +80,9 @@ function farActive(b:Board,e:Endpoint):{end:Endpoint;via?:string;hops:number}|un
   cur={device:fd.id,port:other};
  }
 }
-/** Map distance → a believable cable length in metres (patch cords 1–3 m, rack runs longer). */
-function cableLength(b:Board,c:Cable){
- const a=at(b,c.a.device),z=at(b,c.b.device);if(!a||!z)return 2;
- const sameRack=a.rack&&a.rack===z.rack;if(sameRack)return Math.max(0.5,Math.round(Math.abs(a.unit-z.unit)*0.0445*10+5)/10);
- const d=Math.hypot(a.x-z.x,a.y-z.y);return Math.max(1,Math.round(d/40));
-}
+/** Physical cable length in metres from the shared model (src/path/lengths.ts): measured `lengthM`, rack/tray, zone or WAN geometry.
+    A copper WAN hand-off is only its premises cord; a fibre to the ISP includes the outside plant (drives DOM Rx loss). */
+function cableLength(b:Board,c:Cable){const L=sharedCableLength(b,c);return c.media==='copper'&&(!c.type||c.type.startsWith('cat'))?L.premisesM:L.meters;}
 
 const ENDPOINTS=new Set(['workstation','server','ap','phone','router','firewall']);
 /** Endpoints reachable out of this port without passing back through this device (L2 view). */

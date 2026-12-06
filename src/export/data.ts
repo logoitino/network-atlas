@@ -14,6 +14,7 @@ import {hostAddressOf} from '../net/topology.ts';
 import {cliName,flavorOf} from '../cli/common.ts';
 import {runningConfig} from '../cli/ios.ts';
 import {junosSet} from '../cli/junos.ts';
+import {cableLength} from '../path/lengths.ts';
 
 const byName=(a:Device,b:Device)=>a.name.localeCompare(b.name,'en',{numeric:true})||a.id.localeCompare(b.id);
 const ip2n=(ip:string)=>ip.split('.').reduce((a,o)=>a*256+Number(o),0);
@@ -27,18 +28,13 @@ export const portName=(d:Device,p:string)=>{try{return cliName(d,p);}catch{retur
 
 /* ======================================================================== cable length */
 const STD_PATCH=[0.5,1,1.5,2,3];
-/** Estimated length: in-rack 0.5–3 m patch by U distance; between racks 3 m + 0.6 m per rack position and +3 m per row;
-    otherwise map distance (≈ 40 map units per metre, minimum 2 m) — rounded up to 0.5 m. */
+/** Orderable length of a cable: the shared physical model (src/path/lengths.ts cableLength) — a measured `lengthM` as entered,
+    in-rack runs rounded up to a stock patch size (0.5–3 m), anything else rounded up to 0.5 m. A WAN hand-off counts only its
+    premises cord (the outside plant is the provider's fibre). */
 export function cableLengthM(b:Board,c:Cable):number{
- const a=at(b,c.a.device),z=at(b,c.b.device);if(!a||!z)return 2;
- const ra=b.racks.find(r=>r.id===a.rack),rz=b.racks.find(r=>r.id===z.rack);
- const up=(m:number)=>Math.ceil(m*2)/2;
- if(ra&&ra===rz){const per=rackStandard(ra)==='orv3'?0.048:0.0445,m=Math.abs(a.unit-z.unit)*per+0.6;return STD_PATCH.find(s=>s>=m)??3;}
- if(ra&&rz){
-  const rows=floorRows(b),ri=(r:typeof ra)=>rows.findIndex(x=>x.row===rackRow(r)),pi=(r:typeof ra)=>rows[ri(r)]?.racks.findIndex(x=>x.id===r.id)??0;
-  return up(3+0.6*Math.abs(pi(ra)-pi(rz))+3*Math.abs(ri(ra)-ri(rz)));
- }
- return up(Math.max(2,Math.hypot(a.x-z.x,a.y-z.y)/40));
+ const L=cableLength(b,c);if(L.basis==='explicit')return L.meters;
+ const m=L.premisesM;if(L.basis==='rack'&&m<=3)return STD_PATCH.find(s=>s>=m)??3;
+ return Math.max(0.5,Math.ceil(m*2)/2);
 }
 
 /* ======================================================================== BOM */

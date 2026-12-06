@@ -1,4 +1,5 @@
 import {patchPartner} from '../panels.ts';
+import {cableLength as sharedCableLength} from '../path/lengths.ts';
 /* Board → simulation topology: logical links (through passive patch panels and stack backplanes),
    L3 interfaces, per-VLAN spanning tree, Layer 2 frame delivery, OSPF/BGP and the routing table.
    Everything here is a pure function of the board (memoised by fingerprint); mutable runtime
@@ -124,9 +125,9 @@ export function wifiAssociations(b:Board):WifiAssoc[]{
   const s=ap.net!.ssids!.find(x=>x.name===w.ssid)!;out.push({client:cl,ssid:w.ssid,ap,vlan:s.vlan,security:s.security,reason:`associated to ${ap.name} on SSID "${w.ssid}" (${s.security.toUpperCase()}, VLAN ${s.vlan})`});}
  return out;}
 const poeCache=new WeakMap<Board,PoeGrant[]>();
-/** Same estimate the port inspector uses: rack units apart, else map distance (40 px ≈ 1 m). */
-function copperLength(b:Board,c:{a:{device:string};b:{device:string};lengthM?:number}):number{if(typeof c.lengthM==='number')return c.lengthM;const a=at(b,c.a.device),z=at(b,c.b.device);if(!a||!z)return 2;
- if(a.rack&&a.rack===z.rack)return Math.max(0.5,Math.round(Math.abs(a.unit-z.unit)*0.0445*10+5)/10);return Math.max(1,Math.round(Math.hypot(a.x-z.x,a.y-z.y)/40));}
+/** Same physical length the port inspector, BOM and Path Inspector use (src/path/lengths.ts): measured lengthM, rack/tray, zone geometry;
+    a copper WAN hand-off counts only its premises cord. */
+function copperLength(b:Board,c:import('../board.ts').Cable):number{if(typeof c.lengthM==='number')return c.lengthM;return sharedCableLength(b,c).premisesM;}
 /* Per-board indexes so link building stays linear on large boards (2000 devices / 4000 cables). */
 type BoardIdx={byEnd:Map<string,import('../board.ts').Cable>;stackCables:Map<string,import('../board.ts').Cable[]>;children:Map<string,Device[]>;byId:Map<string,Device>};
 const idxCache=new WeakMap<Board,BoardIdx>();

@@ -212,7 +212,7 @@ export function planSmall(req:PlanRequest):Draft{
  for(let i=0;i<shown;i++){
   const id=k.add('switch',`ACC-${i+1}`,xs(i),380,{...mk(access),rack});sw.push(id);
   const n=k.net(id),mg=V(99)!;n.vlans=Object.fromEntries(vl.map(v=>[String(v.id),v.name]));n.svis={'99':{ip:mg.sn.host(2+i),mask:mg.sn.mask,description:'management'}};
-  if(i===0){n.stp={priority:4096};const l=k.link(fw,id,['cat6-ethernet'],{pa:lanPort,conZ:['RJ45']});k.trunk(id,l.pz,all);k.run('Firewall LAN','ACC-1',l.type,'802.1Q trunk carrying every VLAN to the firewall subinterfaces (router-on-a-stick).');}
+  if(i===0){n.stp={priority:4096};n.stpVlan=Object.fromEntries([1,...vl.map(v=>v.id)].map(v=>[String(v),4096]));const l=k.link(fw,id,['cat6-ethernet'],{pa:lanPort,conZ:['RJ45']});k.trunk(id,l.pz,all);k.run('Firewall LAN','ACC-1',l.type,'802.1Q trunk carrying every VLAN to the firewall subinterfaces (router-on-a-stick).');}
   else{
    const links=req.redundancy==='none'?1:2;
    for(let j=0;j<links;j++){
@@ -295,11 +295,12 @@ function block(k:Kit,dr:Draft,req:PlanRequest,o:{name:string;gwModel:M;rack:stri
  const gws:string[]=[],mid=(o.x0+o.x1)/2;
  for(let i=0;i<o.pairs;i++){
   const id=k.add('switch',`${o.name}-${i+1}`,o.pairs===1?mid:mid+(i===0?-1:1)*Math.min(220,(o.x1-o.x0)/4),o.yGw,{...mk(o.gwModel),rack:o.rack});gws.push(id);
-  const n=k.net(id);n.ipRouting=true;n.vlans=Object.fromEntries(vl.map(v=>[String(v.id),v.name]));n.svis={};n.stp={priority:i===0?4096:8192};
+  const n=k.net(id);n.ipRouting=true;n.vlans=Object.fromEntries(vl.map(v=>[String(v.id),v.name]));n.svis={};n.stp={priority:i===0?4096:8192};n.stpVlan=Object.fromEntries([1,...vl.map(v=>v.id)].map(v=>[String(v),i===0?4096:8192]));
   n.ospf={pid:1,routerId:`10.254.${o.o2}.${i+1}`,networks:[OSPF_ALL],passive:vl.map(v=>`Vlan${v.id}`)}; /* every user/mgmt SVI is passive: OSPF peers only over transit links */
   n.loopbacks={'0':{ip:`10.254.${o.o2}.${i+1}`,mask:'255.255.255.255'}};
   for(const v of vl){
    n.svis[String(v.id)]={ip:i===0?v.sn.gw:v.sn.gw2,mask:v.sn.mask,...(v.id===30?{aclIn:'GUEST-IN'}:v.id===40?{aclIn:'CAMERAS-IN'}:{}),...(o.dhcp!=='local'&&v.id!==50&&v.id!==99?{helper:[o.dhcp]}:{})} as never;
+   if(o.dhcp!=='local'&&v.id!==50&&v.id!==99){n.helpers??={};n.helpers['Vlan'+v.id]=[o.dhcp];}
   }
   n.acls={...(V(30)?{'GUEST-IN':guestAcl(V(30)!,'10.0.0.0',8)}:{}),...(V(40)?{'CAMERAS-IN':cameraAcl(V(40)!,o.serverNet??V(50)?.sn)}:{})};
   if(i===0&&o.dhcp==='local')n.dhcpPools=vl.filter(v=>v.id!==50).map(v=>pool(v,v.sn.gw,o.dns??'8.8.8.8'));
@@ -356,10 +357,13 @@ function firewalls(k:Kit,dr:Draft,req:PlanRequest,ids:{rack:string;cores:string[
   const fw=k.add('firewall',`FW-${f+1}`,ids.x+(ids.n===1?0:f===0?-180:180),180,{...mk(m.fw),rack:ids.rack});fws.push(fw);
   const wp=wan(k,net,fw,f,req.internetMbps??1000);
   const n=k.net(fw);n.acls={NAT:natAcl('10.0.0.0',8)};n.nat={overload:{acl:'NAT',iface:wp}};
-  n.ospf={pid:1,routerId:`10.254.0.${f+1}`,networks:[OSPF_ALL]};n.loopbacks={'0':{ip:`10.254.0.${f+1}`,mask:'255.255.255.255'}};
+  // FortiOS / PAN-OS firewalls use static routes back to the cores (the usual design: dynamic routing stays inside);
+  // IOS-engine firewalls (FTD diagnostic CLI) run OSPF with the cores.
+  const zoneFw=/^(fortigate|fg-|pa-\d)/.test(String(m.fw.modelKey));
+  if(!zoneFw){n.ospf={pid:1,routerId:`10.254.0.${f+1}`,networks:[OSPF_ALL]};n.loopbacks={'0':{ip:`10.254.0.${f+1}`,mask:'255.255.255.255'}};}
   for(const c of ids.cores){
    const r=routed(k,fw,c,['om4-lc-lc','os2-lc-lc'],{conA:['SFP+','SFP28'],conZ:['SFP28','SFP+']},'a');
-   addRoute(k,c,'0.0.0.0','0.0.0.0',r.aIp);
+   addRoute(k,c,'0.0.0.0','0.0.0.0',r.aIp);if(zoneFw)addRoute(k,fw,'10.0.0.0','255.0.0.0',r.zIp);
    if(f===0&&c===ids.cores[0])k.run('Firewall inside','Core switches',r.type,'Routed /31 point-to-point links (no VLANs, no STP): OSPF learns internal subnets over them and each core points its default route at the firewall.','10G SR');
   }
  }
@@ -390,7 +394,7 @@ function branches(k:Kit,dr:Draft,req:PlanRequest,cores:string[],count:number,sho
   n.ospf={pid:1,routerId:`10.254.${o2}.1`,networks:[OSPF_ALL],passive:vl.map(v=>`Cu2.${v.id}`)};
   const w=routed(k,r,pe,['cat6-ethernet'],{conA:['RJ45'],conZ:['RJ45']});addRoute(k,r,'0.0.0.0','0.0.0.0',w.zIp);
   if(s===1)k.run('Branch router','Carrier PE',w.type,'Branch WAN circuit: the carrier hands off 1 Gb/s Ethernet (RJ-45) at the branch; routed /31 running OSPF to HQ.','1G copper handoff');
-  const l=k.link(r,sw,['cat6-ethernet'],{conA:['RJ45'],conZ:['RJ45']});k.trunk(sw,l.pz,vl.map(v=>v.id));
+  const l=k.link(r,sw,['cat6-ethernet'],{conA:['RJ45'],conZ:['RJ45']});k.trunk(sw,l.pz,vl.map(v=>v.id));k.net(sw).vlans=Object.fromEntries(vl.map(v=>[String(v.id),v.name]));
   const p=k.iface(r,l.pa);p.description='LAN trunk';p.sub={};n.dhcpPools=[];n.ospf.passive=vl.map(v=>`${l.pa}.${v.id}`);
   for(const v of vl){p.sub[String(v.id)]={vlan:v.id,ip:v.sn.gw,mask:v.sn.mask};n.dhcpPools.push({name:`BR${s}-${v.name}`,network:v.sn.network,mask:v.sn.mask,gateway:v.sn.gw,dns,excluded:[`${v.sn.host(1)}-${v.sn.host(20)}`]});
    dr.vlans.push({id:v.id,name:`${v.name}-BR${s}`,subnet:v.sn.cidr,gateway:v.sn.gw,purpose:`Branch ${s} ${v.name.toLowerCase()} (router-on-a-stick on the branch router).`});}
@@ -439,7 +443,7 @@ export function planCampus(req:PlanRequest,enterprise:boolean):Draft{
   for(let bi=0;bi<shownBlocks;bi++){
    const dist=k.rack(`DIST-${bi+1} · bldg ${bi+1}`,{units:42}),idf=[k.rack(`IDF-${bi+1}A · access`,{units:42})];
    const b=block(k,dr,req,{name:`B${bi+1}-DIST`,ep:`B${bi+1}-`,serverNet:subnet('10.50.50.0',24),gwModel:m.core,rack:dist,idf,o2:11+bi,users:Math.ceil(hqUsers/blocksReal),servers:0,accessShown:accShown,accessModel:m.access,x0:Math.round(x0+cw*bi),x1:Math.round(x0+cw*(bi+1)),yGw:440,yAcc:600,pairs,dhcp:dhcpIp,tag:`B${bi+1}`});
-   for(const g of b.gws)for(const c of cores){const r=routed(k,g,c,['om4-lc-lc','os2-lc-lc'],{conA:['SFP28'],conZ:['SFP28']});addRoute(k,g,'0.0.0.0','0.0.0.0',r.zIp);if(bi===0&&g===b.gws[0]&&c===cores[0])k.run('Distribution switches','Core switches',r.type,'Every distribution switch has a routed /31 to every core switch: OSPF load-shares across them (ECMP) and reconverges in under a second if one fails.','25G SR');}
+   for(const g of b.gws)for(const c of cores){const r=routed(k,g,c,['os2-lc-lc','om4-lc-lc'],{conA:['SFP28'],conZ:['SFP28']});addRoute(k,g,'0.0.0.0','0.0.0.0',r.zIp);if(bi===0&&g===b.gws[0]&&c===cores[0])k.run('Distribution switches','Core switches',r.type,'Every distribution switch has a routed /31 to every core switch: OSPF load-shares across them (ECMP) and reconverges in under a second if one fails. Single-mode because buildings are often more than 100 m from the core (OM4 at 25G reaches ~100 m).','25G LR');}
    blocks.push(b);repr.push(ceil(Math.ceil(hqUsers/blocksReal)/Math.max(1,b.pcs.length)));
   }
   const srvRack=k.rack('DC-1 · server block',{units:42});
@@ -447,8 +451,8 @@ export function planCampus(req:PlanRequest,enterprise:boolean):Draft{
   for(const g of serverBlock.gws)for(const c of cores){const r=routed(k,g,c,['om4-lc-lc','os2-lc-lc'],{conA:['SFP28'],conZ:['SFP28']});addRoute(k,g,'0.0.0.0','0.0.0.0',r.zIp);}
   // central DHCP server: pools for every user VLAN in every block (relayed by ip helper-address on the distribution SVIs)
   const dhcpSrv=serverBlock.servers[0],pools:DhcpPool[]=[];
-  for(const b of blocks)for(const v of b.vlans)if(v.id!==50&&v.id!==99)pools.push(pool(v,v.sn.gw,dhcpIp));
-  for(const b of blocks){const v=b.vlans.find(x=>x.id===99)!;pools.push(pool(v,v.sn.gw,dhcpIp));for(const g of b.gws){const sv=k.net(g).svis!['99'] as {helper?:string[]};sv.helper=[dhcpIp];}}
+  blocks.forEach((b,bi)=>{for(const v of b.vlans)if(v.id!==50&&v.id!==99)pools.push({...pool(v,v.sn.gw,dhcpIp),name:`B${bi+1}-${v.name}`});});
+  blocks.forEach((b,bi)=>{const v=b.vlans.find(x=>x.id===99)!;pools.push({...pool(v,v.sn.gw,dhcpIp),name:`B${bi+1}-MGMT`});for(const g of b.gws){const gn=k.net(g),sv=gn.svis!['99'] as {helper?:string[]};sv.helper=[dhcpIp];gn.helpers={...gn.helpers,Vlan99:[dhcpIp]};}});
   k.net(dhcpSrv).dhcpPools=pools;
   k.item('Core switch','switch',mk(coreM),pairs,'Routed-only core: fast transit between distribution blocks, the server block and the firewalls. No VLANs, no STP, no hosts.','100G QSFP28 core links');
   k.item('Distribution L3 switch','switch',mk(m.core),pairs*blocksReal+pairs,`${blocksReal} building/floor block${blocksReal===1?'':'s'} (~16 access switches each) plus the server block, each a pair: SVI gateways, ip helper-address, STP root.`,'48×25G SFP28');

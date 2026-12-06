@@ -30,18 +30,32 @@ export function junosSet(d:Device):string[]{
   const pf=d.portProfiles?.[p];
   if(d.kind==='switch'&&pf&&!c.routed){L.push(`set interfaces ${I} unit 0 family ethernet-switching interface-mode ${pf.mode}`);
    const names=(pf.mode==='access'?[pf.vlan]:pf.allowed.length>=4094?['all']:pf.allowed).map(v=>v==='all'?'all':vname(n,v as number));
-   for(const v of names)L.push(`set interfaces ${I} unit 0 family ethernet-switching vlan members ${v}`);}
+   for(const v of names)L.push(`set interfaces ${I} unit 0 family ethernet-switching vlan members ${v}`);if(pf.mode==='trunk'&&c.nativeVlan&&c.nativeVlan!==1)L.push(`set interfaces ${I} native-vlan-id ${c.nativeVlan}`);}
+  if(c.ip&&c.aclIn)L.push(`set interfaces ${I} unit 0 family inet filter input ${c.aclIn}`);if(c.ip&&c.aclOut)L.push(`set interfaces ${I} unit 0 family inet filter output ${c.aclOut}`);
  }
  for(const [id,e] of aes){if(e.mode==='active'||e.mode==='passive')L.push(`set interfaces ae${id} aggregated-ether-options lacp ${e.mode}`);const pf=d.portProfiles?.[e.ports[0]];if(pf){L.push(`set interfaces ae${id} unit 0 family ethernet-switching interface-mode ${pf.mode}`);for(const v of (pf.mode==='access'?[pf.vlan]:pf.allowed.length>=4094?['all']:pf.allowed))L.push(`set interfaces ae${id} unit 0 family ethernet-switching vlan members ${v==='all'?'all':vname(n,v as number)}`);}}
- for(const [v,s] of Object.entries(n.svis??{}))if(s.ip&&s.mask)L.push(`set interfaces irb unit ${v} family inet address ${s.ip}/${mask2len(s.mask)}`);
+ for(const [ae,x] of Object.entries((n as NetExt&{aePending?:Record<string,{pf:PortProfile;mode?:string}>}).aePending??{})){if(aes.has(Number(ae.slice(2))))continue;if(x.mode)L.push(`set interfaces ${ae} aggregated-ether-options lacp ${x.mode}`);L.push(`set interfaces ${ae} unit 0 family ethernet-switching interface-mode ${x.pf.mode}`);for(const v of (x.pf.mode==='access'?[x.pf.vlan]:x.pf.allowed))L.push(`set interfaces ${ae} unit 0 family ethernet-switching vlan members ${vname(n,v)}`);}
+ for(const [v,s] of Object.entries(n.svis??{}))if(s.ip&&s.mask){const a=`set interfaces irb unit ${v} family inet address ${s.ip}/${mask2len(s.mask)}`;L.push(a);
+  for(const [g,x] of Object.entries(s.standby??{})){if(x.ip)L.push(`${a} vrrp-group ${g} virtual-address ${x.ip}`);if(x.priority!==undefined)L.push(`${a} vrrp-group ${g} priority ${x.priority}`);if(x.preempt)L.push(`${a} vrrp-group ${g} preempt`);}
+  const sx=s as {aclIn?:string;aclOut?:string};if(sx.aclIn)L.push(`set interfaces irb unit ${v} family inet filter input ${sx.aclIn}`);if(sx.aclOut)L.push(`set interfaces irb unit ${v} family inet filter output ${sx.aclOut}`);}
+ {// firewall filters from ACLs
+  const pfx=(a?:string,w?:string)=>!a||a==='any'?undefined:a.startsWith('host ')?`${a.slice(5)}/32`:`${a}/${mask2len(maskToWild(w&&isIp(w)?w:'0.0.0.0'))}`;
+  for(const [name,acl] of Object.entries(n.acls??{})){if(/^ZONE-|^NAT-ZONE$/.test(name))continue;for(const r of [...acl.rules].sort((a,z)=>a.seq-z.seq)){const T=`set firewall family inet filter ${name} term t${r.seq}`;const sa=pfx(r.src,r.srcWild),da=acl.type==='extended'?pfx(r.dst,r.dstWild):undefined;
+   if(sa)L.push(`${T} from source-address ${sa}`);if(da)L.push(`${T} from destination-address ${da}`);if(r.proto&&r.proto!=='ip')L.push(`${T} from protocol ${r.proto}`);if(r.dport!==undefined)L.push(`${T} from destination-port ${r.dport}`);L.push(`${T} then ${r.action==='permit'?'accept':'discard'}`);}}}
+ {// DHCP relay (helpers) and DHCP server pools
+  const relay=Object.entries(n.svis??{}).map(([v,s])=>({v,h:s.helper??n.helpers?.[`Vlan${v}`]??[]})).filter(x=>x.h.length);const groups=new Map<string,string>();
+  for(const x of relay){const k=x.h.join(' ');let g=groups.get(k);if(!g){g=`RELAY${groups.size+1}`;groups.set(k,g);for(const h of x.h)L.push(`set forwarding-options dhcp-relay server-group ${g} ${h}`);L.push(`set forwarding-options dhcp-relay group ${g} active-server-group ${g}`);}L.push(`set forwarding-options dhcp-relay group ${g} interface irb.${x.v}`);}
+  for(const p of n.dhcpPools??[]){if(!p.network)continue;const ex=new Set(p.excluded??[]);const hosts=2**(32-mask2len(p.mask));let lo='',hi='';for(let x=ip2n(p.network)+1;x<ip2n(p.network)+hosts-1;x++){const ip=[24,16,8,0].map(sh=>Math.floor(x/2**sh)%256).join('.');if(!ex.has(ip)){if(!lo)lo=ip;hi=ip;}}
+   const P=`set access address-assignment pool ${p.name} family inet`;L.push(`${P} network ${p.network}/${mask2len(p.mask)}`);if(lo)L.push(`${P} range R1 low ${lo} high ${hi}`);if(p.gateway)L.push(`${P} dhcp-attributes router ${p.gateway}`);if(p.dns)L.push(`${P} dhcp-attributes name-server ${p.dns}`);
+   const v=Object.entries(n.svis??{}).find(([,s])=>s.ip&&s.mask&&inSubnet(s.ip,p.network,p.mask))?.[0];if(v)L.push(`set system services dhcp-local-server group ${p.name} interface irb.${v}`);}}
  for(const [k,l] of Object.entries(n.loopbacks??{}))if(l.ip&&l.mask)L.push(`set interfaces lo0 unit ${k} family inet address ${l.ip}/${mask2len(l.mask)}`);
  for(const [v,nm] of Object.entries(n.vlans??{})){L.push(`set vlans ${nm} vlan-id ${v}`);if(n.svis?.[v])L.push(`set vlans ${nm} l3-interface irb.${v}`);}
  for(const r of n.routes??[])L.push(`set routing-options static route ${r.prefix}/${mask2len(r.mask)} next-hop ${r.nextHop}`);
  if(n.ospf){if(n.ospf.routerId)L.push(`set routing-options router-id ${n.ospf.routerId}`);
-  for(const p of ports(d)){const c=n.ifaces?.[p];if(!c?.ip||!c.mask)continue;const nw=n.ospf.networks.find(x=>inSubnet(c.ip!,x.net,S.wildOk(x.wildcard)?len2mask(32-mask2len(x.wildcard==='0.0.0.0'?'255.255.255.255':maskToWild(x.wildcard))):'255.255.255.255'));
+  for(const p of ports(d)){const c=n.ifaces?.[p];if(!c?.ip||!c.mask)continue;const nw=n.ospf.networks.find(x=>x.net===c.ip||(isIp(x.wildcard)&&inSubnet(c.ip!,x.net,maskToWild(x.wildcard))));
    if(nw)L.push(`set protocols ospf area ${areaDot(nw.area)} interface ${ifn(d,p)}.0${n.ospf.passive?.includes(p)?' passive':''}`);}}
- if(n.ospf){for(const [k,l] of Object.entries(n.loopbacks??{})){const nw=l.ip&&n.ospf.networks.find(x=>x.net===l.ip||(x.wildcard!=='0.0.0.0'&&inSubnet(l.ip,x.net,len2mask(32-mask2len(maskToWild(x.wildcard))))));if(nw)L.push(`set protocols ospf area ${areaDot(nw.area)} interface lo0.${k}${n.ospf.passive?.includes('Loopback'+k)?' passive':''}`);}
-  for(const [v,sv] of Object.entries(n.svis??{})){const nw=sv.ip&&n.ospf.networks.find(x=>x.net===sv.ip);if(nw)L.push(`set protocols ospf area ${areaDot(nw.area)} interface irb.${v}`);}}
+ if(n.ospf){for(const [k,l] of Object.entries(n.loopbacks??{})){const nw=l.ip&&n.ospf.networks.find(x=>x.net===l.ip||(isIp(x.wildcard)&&inSubnet(l.ip,x.net,maskToWild(x.wildcard))));if(nw)L.push(`set protocols ospf area ${areaDot(nw.area)} interface lo0.${k}${n.ospf.passive?.includes('Loopback'+k)?' passive':''}`);}
+  for(const [v,sv] of Object.entries(n.svis??{})){const nw=sv.ip&&n.ospf.networks.find(x=>x.net===sv.ip||(isIp(x.wildcard)&&inSubnet(sv.ip!,x.net,maskToWild(x.wildcard))));if(nw)L.push(`set protocols ospf area ${areaDot(nw.area)} interface irb.${v}${(n.ospf.passive??[]).some(q=>q===`Vlan${v}`||q==='default')?' passive':''}`);}}
  if(n.bgp){L.push(`set routing-options autonomous-system ${n.bgp.asn}`);if(n.bgp.routerId)L.push(`set protocols bgp router-id ${n.bgp.routerId}`);if(n.bgp.networks.length){for(const x of n.bgp.networks)L.push(`set policy-options policy-statement EXPORT term ${x.prefix.replace(/\./g,'-')} from route-filter ${x.prefix}/${mask2len(x.mask)} exact`);L.push('set policy-options policy-statement EXPORT then accept');}
   for(const x of n.bgp.neighbors){const g2=x.remoteAs===n.bgp.asn?'IBGP':'EBGP';L.push(`set protocols bgp group ${g2} type ${g2==='IBGP'?'internal':'external'}`,`set protocols bgp group ${g2} neighbor ${x.ip}${g2==='EBGP'?` peer-as ${x.remoteAs}`:''}`);if(n.bgp.networks.length)L.push(`set protocols bgp group ${g2} export EXPORT`);}}
  if(n.stp?.priority!==undefined)L.push(`set protocols rstp bridge-priority ${n.stp.priority/1024}k`);
@@ -61,7 +75,7 @@ function parseSet(d:Device,lines:string[]):{ok:true;v:Applied}|{ok:false;err:str
  let name=d.name;const disabled:string[]=[],pp:Record<string,PortProfile>={},members:Record<string,string[]>={},modes:Record<string,'access'|'trunk'>={};
  const aeMode:Record<string,'active'|'passive'>={},aeOf:Record<string,string>={};let asn:number|undefined;const groups:Record<string,{type?:string;peerAs?:number;nbrs:Record<string,number|undefined>;exports:string[]}>={};const policies:Record<string,{prefix:string;mask:string}[]>={};let bgpRid:string|undefined;delete n.bgp;
  for(const p of Object.keys(n.ifaces??{}))void p;
- const vlanIds:Record<string,number>={};
+ const vlanIds:Record<string,number>={};const filters:Record<string,{term:string;src?:{ip:string;mask:string};dst?:{ip:string;mask:string};proto?:string;dport?:number;action?:'permit'|'deny'}[]>={};const relayServers:Record<string,string[]>={},relayGroups:Record<string,{sg?:string;ifs:string[]}>={};const pools:Record<string,{net?:string;mask?:string;lo?:string;hi?:string;gw?:string;dns?:string}>={};
  for(const l of lines){const m=l.match(/^set vlans (\S+) vlan-id (\d+)/);if(m)vlanIds[m[1]]=Number(m[2]);}
  const ordered=[...lines.filter(l=>!/^set protocols ospf/.test(l)),...lines.filter(l=>/^set protocols ospf/.test(l))];
  for(const l of ordered){
@@ -79,7 +93,15 @@ function parseSet(d:Device,lines:string[]):{ok:true;v:Applied}|{ok:false;err:str
   else if((m=l.match(/^set policy-options policy-statement (\S+) term \S+ from route-filter (\S+) (exact|orlonger)/))){const cd=parseCidr(m[2]);if(!cd)return {ok:false,err:bad(l,m[2])};(policies[m[1]]??=[]).push({prefix:netOf(cd.ip,cd.mask),mask:cd.mask});}
   else if(/^set policy-options /.test(l))continue;
   else if((m=l.match(/^set interfaces lo0 unit (\d+) family inet address (\S+)/))){const c=parseCidr(m[2]);if(!c)return {ok:false,err:bad(l,m[2])};n.loopbacks??={};n.loopbacks[m[1]]={ip:c.ip,mask:c.mask};}
-  else if((m=l.match(/^set interfaces irb unit (\d+) family inet address (\S+)/))){const c=parseCidr(m[2]);if(!c)return {ok:false,err:bad(l,m[2])};n.svis![m[1]]={ip:c.ip,mask:c.mask};}
+  else if((m=l.match(/^set interfaces irb unit (\d+) family inet address (\S+) vrrp-group (\d+) (virtual-address (\S+)|priority (\d+)|preempt|accept-data)$/))){const sv=n.svis![m[1]]??={};sv.standby??={};const g=sv.standby[m[3]]??={proto:'vrrp'};if(m[5])g.ip=m[5];if(m[6])g.priority=Number(m[6]);if(m[4]==='preempt')g.preempt=true;}
+  else if((m=l.match(/^set interfaces irb unit (\d+) family inet address (\S+)/))){const c=parseCidr(m[2]);if(!c)return {ok:false,err:bad(l,m[2])};n.svis![m[1]]={...n.svis![m[1]],ip:c.ip,mask:c.mask};}
+  else if((m=l.match(/^set interfaces irb unit (\d+) family inet filter (input|output) (\S+)/))){const sv=n.svis![m[1]]??={};(sv as {aclIn?:string;aclOut?:string})[m[2]==='input'?'aclIn':'aclOut']=m[3];}
+  else if((m=l.match(/^set firewall family inet filter (\S+) term (\S+) (from (source-address|destination-address) (\S+)|from protocol (\S+)|from destination-port (\S+)|then (accept|discard|reject))$/))){const f=(filters[m[1]]??=[]);let t=f.find(x=>x.term===m![2]);if(!t){t={term:m[2]};f.push(t);}
+   if(m[4]==='source-address'||m[4]==='destination-address'){const c=parseCidr(m[5].includes('/')?m[5]:m[5]+'/32');if(!c)return {ok:false,err:bad(l,m[5])};if(m[4]==='source-address')t.src=c;else t.dst=c;}else if(m[6])t.proto=m[6];else if(m[7])t.dport=Number(m[7].replace(/^http$/,'80').replace(/^https$/,'443').replace(/^ssh$/,'22'));else if(m[8])t.action=m[8]==='accept'?'permit':'deny';}
+  else if((m=l.match(/^set forwarding-options dhcp-relay server-group (\S+) (\S+)$/))){if(!isIp(m[2]))return {ok:false,err:bad(l,m[2])};(relayServers[m[1]]??=[]).push(m[2]);}
+  else if((m=l.match(/^set forwarding-options dhcp-relay group (\S+) (active-server-group (\S+)|interface irb\.(\d+))$/))){const g=relayGroups[m[1]]??={ifs:[]};if(m[3])g.sg=m[3];if(m[4])g.ifs.push(m[4]);}
+  else if((m=l.match(/^set access address-assignment pool (\S+) family inet (network (\S+)|range \S+ (low|high) (\S+)|dhcp-attributes (router|name-server) (\S+))$/))){const pl=pools[m[1]]??={};if(m[3]){const c=parseCidr(m[3]);if(!c)return {ok:false,err:bad(l,m[3])};pl.net=netOf(c.ip,c.mask);pl.mask=c.mask;}if(m[4]==='low')pl.lo=m[5];if(m[4]==='high')pl.hi=m[5];if(m[6]==='router')pl.gw=m[7];if(m[6]==='name-server')pl.dns=m[7];}
+  else if(/^set system services dhcp-local-server /.test(l)){}
   else if((m=l.match(/^set interfaces (\S+) (.*)$/))){
    const p=resolveIf(d,m[1]);if(!p)return {ok:false,err:`[edit interfaces]\n  '${m[1]}'\n    error: device ${m[1]} not found\nerror: configuration check-out failed`};
    const rest=m[2],c=(n.ifaces![p]??={});let r:RegExpMatchArray|null;
@@ -89,6 +111,8 @@ function parseSet(d:Device,lines:string[]):{ok:true;v:Applied}|{ok:false;err:str
    else if((r=rest.match(/^unit (\d+) vlan-id (\d+)/))){c.sub??={};c.sub[r[1]]={...(c.sub[r[1]]??{ip:'',mask:''}),vlan:Number(r[2])};}
    else if((r=rest.match(/^unit (\d+) family inet address (\S+)/))){const cd=parseCidr(r[2]);if(!cd)return {ok:false,err:bad(l,r[2])};c.sub??={};c.sub[r[1]]={vlan:c.sub[r[1]]?.vlan??Number(r[1]),ip:cd.ip,mask:cd.mask};}
    else if((r=rest.match(/^unit 0 family ethernet-switching interface-mode (access|trunk)/)))modes[p]=r[1] as 'access'|'trunk';
+   else if((r=rest.match(/^(?:unit 0 family ethernet-switching )?native-vlan-id (\d+)$/)))c.nativeVlan=Number(r[1]);
+   else if((r=rest.match(/^unit 0 family inet filter (input|output) (\S+)$/)))c[r[1]==='input'?'aclIn':'aclOut']=r[2];
    else if((r=rest.match(/^unit 0 family ethernet-switching vlan members (\S+)/)))(members[p]??=[]).push(r[1]);
   }
   else if((m=l.match(/^set vlans (\S+) vlan-id (\d+)/)))n.vlans![m[2]]=m[1];
@@ -110,7 +134,6 @@ function parseSet(d:Device,lines:string[]):{ok:true;v:Applied}|{ok:false;err:str
   void t;
  }
  for(const p of new Set([...Object.keys(modes),...Object.keys(members)])){
-  if(/^ae\d+$/.test(p)&&!Object.values(aeOf).includes(p))return {ok:false,err:`[edit interfaces ${p}]\n  'unit 0'\n    error: ${p} has no member links (ether-options 802.3ad ${p})\nerror: configuration check-out failed`};
   const ids:number[]=[];for(const nm of members[p]??[]){if(nm==='all'){ids.push(...Array.from({length:4094},(_,i)=>i+1));continue;}const v=vlanIds[nm]??(/^\d+$/.test(nm)?Number(nm):undefined);
    if(v===undefined)return {ok:false,err:`[edit interfaces ${ifn(d,p)} unit 0 family ethernet-switching vlan]\n  'members ${nm}'\n    No vlan matches vlan tag ${nm} for interface ${ifn(d,p)}.0\nerror: configuration check-out failed`};ids.push(v);}
   const mode=modes[p]??'access';
@@ -118,10 +141,19 @@ function parseSet(d:Device,lines:string[]):{ok:true;v:Applied}|{ok:false;err:str
   pp[p]=mode==='access'?{mode:'access',vlan:ids[0]??1}:{mode:'trunk',allowed:[...new Set(ids)].sort((a,b)=>a-b)};
  }
  for(const [p,ae] of Object.entries(aeOf)){const id=Number(ae.slice(2));(n.ifaces![p]??={} as never as NonNullable<NetExt['ifaces']>[string]).channelGroup={id,mode:aeMode[ae]??'on'};if(pp[ae])pp[p]=pp[ae];}
- for(const k of Object.keys(pp))if(/^ae\d+$/.test(k))delete pp[k];
+ {const pend:Record<string,{pf:PortProfile;mode?:string}>={};for(const k of Object.keys(pp))if(/^ae\d+$/.test(k)){if(!Object.values(aeOf).includes(k))pend[k]={pf:pp[k],...(aeMode[k]?{mode:aeMode[k]}:{})};delete pp[k];}
+  const nx=n as NetExt&{aePending?:typeof pend};if(Object.keys(pend).length)nx.aePending=pend;else delete nx.aePending;}
  if(Object.keys(groups).length){if(asn===undefined)return {ok:false,err:'[edit protocols bgp]\n  error: routing-options autonomous-system must be configured for BGP\nerror: configuration check-out failed'};
   const nb:{ip:string;remoteAs:number}[]=[],nets:{prefix:string;mask:string}[]=[];for(const [gn,g2] of Object.entries(groups)){for(const [ip,pa] of Object.entries(g2.nbrs)){const ra=pa??g2.peerAs??(g2.type==='internal'?asn:undefined);if(ra===undefined)return {ok:false,err:`[edit protocols bgp group ${gn}]\n  error: peer-as is required for external group ${gn}\nerror: configuration check-out failed`};nb.push({ip,remoteAs:ra});}for(const e of g2.exports)for(const x of policies[e]??[])if(!nets.some(y=>y.prefix===x.prefix&&y.mask===x.mask))nets.push(x);}
   n.bgp={asn,...(bgpRid?{routerId:bgpRid}:{}),neighbors:nb,networks:nets};}
+ // firewall filters → ACLs; dhcp-relay → helpers; address-assignment pools → DHCP pools
+ const wild=(m:string)=>m.split('.').map(x=>String(255-Number(x))).join('.');
+ for(const k of Object.keys(n.acls??{}))if(!/^ZONE-|^NAT-ZONE$/.test(k))delete n.acls![k];
+ for(const [name,terms] of Object.entries(filters)){n.acls??={};n.acls[name]={type:'extended',rules:terms.map((t,i)=>({seq:Number(t.term.replace(/\D/g,''))||(i+1)*10,action:t.action??'permit',...(t.proto?{proto:t.proto as 'tcp'}:{}),src:t.src?(t.src.mask==='255.255.255.255'?`host ${t.src.ip}`:netOf(t.src.ip,t.src.mask)):'any',...(t.src&&t.src.mask!=='255.255.255.255'?{srcWild:wild(t.src.mask)}:{}),dst:t.dst?(t.dst.mask==='255.255.255.255'?`host ${t.dst.ip}`:netOf(t.dst.ip,t.dst.mask)):'any',...(t.dst&&t.dst.mask!=='255.255.255.255'?{dstWild:wild(t.dst.mask)}:{}),...(t.dport!==undefined?{dport:t.dport}:{})}))};}
+ n.helpers={};for(const g of Object.values(relayGroups)){const hs=relayServers[g.sg??'']??[];for(const v of g.ifs){const sv=n.svis![v]??={};sv.helper=hs;n.helpers[`Vlan${v}`]=hs;}}
+ n.dhcpPools=Object.entries(pools).filter(([,p])=>p.net&&p.mask).map(([nm,p])=>{const hosts=2**(32-mask2len(p.mask!));const ex:string[]=[];const lo=p.lo?ip2n(p.lo):0,hi=p.hi?ip2n(p.hi):Infinity;for(let x=ip2n(p.net!)+1;x<ip2n(p.net!)+hosts-1&&ex.length<4096;x++)if(x<lo||x>hi)ex.push([24,16,8,0].map(sh=>Math.floor(x/2**sh)%256).join('.'));return {name:nm,network:p.net!,mask:p.mask!,...(p.gw?{gateway:p.gw}:{}),...(p.dns?{dns:p.dns}:{}),...(ex.length?{excluded:ex}:{})};});
+ if(!n.dhcpPools.length)delete n.dhcpPools;
+ if(Object.values(n.svis??{}).filter(x=>x.ip).length>1||Object.values(n.ifaces??{}).some(x=>x.ip&&x.routed)||n.ospf||n.bgp)n.ipRouting=true;else if(d.kind==='switch')delete n.ipRouting;
  n.saved=false;
  return {ok:true,v:{name,disabled,portProfiles:pp,net:n}};
 }
@@ -246,7 +278,7 @@ export function runJunos(b:Board,d:Device,session:CliSession,raw:string,rt?:NetR
  if(line==='?')return keep(cand,'Possible completions:\n  commit               Commit current set of changes\n  delete               Delete a data element\n  exit                 Exit from this level\n  rollback             Roll back to previous committed configuration\n  run                  Run an operational-mode command\n  set                  Set a parameter\n  show                 Show a parameter\n  top                  Exit to top level of configuration');
  let m=line.match(/^set (.+)$/);
  if(m){const st=`set ${m[1].replace(/\s+/g,' ')}`;
-  if(!/^set (system|interfaces|vlans|routing-options|protocols|chassis|policy-options|snmp)\b/.test(st))return keep(cand,syntax(m[1].split(' ')[0],'syntax error.'));
+  if(!/^set (system|interfaces|vlans|routing-options|protocols|chassis|policy-options|snmp|firewall|forwarding-options|access|class-of-service|poe|ethernet-switching-options|switch-options)\b/.test(st))return keep(cand,syntax(m[1].split(' ')[0],'syntax error.'));
   const unique=/ (host-name|interface-mode|vlan-id|description|router-id|bridge-priority) /;
   let next=cand;if(unique.test(st)){const head=st.replace(/ (\S+ ?"?[^"]*"?)$/,'');const key=st.match(unique)![0];next=cand.filter(l=>!(l.startsWith(st.split(key)[0]+key)));void head;}
   if(/ family inet address /.test(st)&&!parseCidr(st.split(' ').pop()!))return keep(cand,syntax(st.split(' ').pop()!,'error: invalid prefix length / address'));

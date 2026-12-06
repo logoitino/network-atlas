@@ -10,12 +10,22 @@ import {routesFor} from '../net/engine.ts';
 import {simulateTraffic} from '../net/traffic.ts';
 import {Kit,subnet} from './kit.ts';
 import {modelSpec} from './advisor.ts';
+import {flavorOf} from '../cli/common.ts';
+import type {NetConfig} from '../net/types.ts';
 import {applianceModels} from '../references.ts';
 import type {Draft,M} from './campus.ts';
 import type {Check} from './verify.ts';
 import type {PlanRequest} from './types.ts';
 
-const P2P='255.255.255.254';
+const P2P='255.255.255.254',SPINE_AS=65000,LEAF_AS=65100;
+const MGMT=subnet('10.99.0.0',24);
+/** Management-plane basics every switch gets: SSH-only access with a local admin, NTP/syslog/SNMP to the NMS. */
+function mgmtBase(n:NetConfig,d:Device){
+ n.domain='dc.lab';n.users=[{name:'netadmin',privilege:15,secret:'Netadmin-2026!'}];
+ n.services={...n.services,ssh:{enabled:true,version:2},ntp:{servers:[MGMT.host(10)]},syslog:{hosts:[MGMT.host(10)]},snmp:{communities:[{name:'dcro',mode:'ro'}],location:'DC-1'}};
+ n.vty={transport:['ssh'],login:'local'};
+ if(flavorOf(d)==='nxos')n.features=['bgp','interface-vlan','lacp','ssh'].filter(()=>true);
+}
 const mk=(m:M)=>m.reference?{reference:m.reference}:{modelKey:m.modelKey};
 const OSPF_ALL={net:'10.0.0.0',wildcard:'0.255.255.255',area:0};
 
@@ -68,15 +78,19 @@ export function planDataCenter(req:PlanRequest):Draft&{extra:(b:import('../board
  const colW=2120/racks;
  for(let p=1;p<=planes;p++){
   const id=k.add('switch',meta?`fsw00${p}.p001.f01`:`spine-${p}`,Math.round(80+(2120/(planes+1))*p),110,{...mk(spine),rack:netRacks[Math.floor((p-1)/perNet)]});spines.push(id);
-  const n=k.net(id);n.ipRouting=true;n.loopbacks={'0':{ip:`10.254.0.${p}`,mask:'255.255.255.255'}};n.ospf={pid:1,routerId:`10.254.0.${p}`,networks:[OSPF_ALL]};n.ifaces={};
+  const n=k.net(id);n.ipRouting=true;n.loopbacks={'0':{ip:`10.254.0.${p}`,mask:'255.255.255.255'}};n.ifaces={};
+  if(meta)n.ospf={pid:1,routerId:`10.254.0.${p}`,networks:[OSPF_ALL]};
+  else{n.bgp={asn:SPINE_AS,routerId:`10.254.0.${p}`,neighbors:[],networks:[{prefix:`10.254.0.${p}`,mask:'255.255.255.255'}]};mgmtBase(n,k.d(id));}
  }
- const leaves:string[]=[],servers:string[][]=[],rackIds:string[]=[];
+ const leaves:string[]=[],servers:string[][]=[],rackIds:string[]=[],probesExtra:Draft['probes']=[];
  for(let r=1;r<=racks;r++){
   const cx=Math.round(80+colW*(r-0.5)),rk=k.rack(meta?`ORv3 rack ${String(r).padStart(3,'0')}`:`Compute rack ${String(r).padStart(2,'0')}`,{units:rackUnits,standard:orv3?'orv3':'eia19',row:r%2?'B':'C'});rackIds.push(rk);
   const sn=subnet(`10.10.${r}.0`,24);
   const lf=k.add('switch',meta?`rsw${String(r).padStart(3,'0')}.p001.f01`:`leaf-${String(r).padStart(2,'0')}`,cx,340,{...mk(leaf),rack:rk,vlan:10});leaves.push(lf);
   const n=k.net(lf);n.ipRouting=true;n.vlans={'10':'servers'};n.svis={'10':{ip:sn.gw,mask:sn.mask,description:'rack server subnet'}};
-  n.loopbacks={'0':{ip:`10.254.1.${r}`,mask:'255.255.255.255'}};n.ospf={pid:1,routerId:`10.254.1.${r}`,networks:[OSPF_ALL],passive:['Vlan10']};n.ifaces={};
+  n.loopbacks={'0':{ip:`10.254.1.${r}`,mask:'255.255.255.255'}};n.ifaces={};
+  if(meta)n.ospf={pid:1,routerId:`10.254.1.${r}`,networks:[OSPF_ALL],passive:['Vlan10']};
+  else{n.bgp={asn:LEAF_AS+r,routerId:`10.254.1.${r}`,neighbors:[],networks:[{prefix:sn.network,mask:sn.mask},{prefix:`10.254.1.${r}`,mask:'255.255.255.255'}]};mgmtBase(n,k.d(lf));}
   if(orv3){k.add('power',`pwr${String(r).padStart(3,'0')} ORv3 shelf`,cx-30,880,{modelKey:'orv3-power-shelf',rack:rk});k.add('power',`bbu${String(r).padStart(3,'0')} BBU shelf`,cx+30,880,{modelKey:'orv3-bbu-shelf',rack:rk});}
   const list:string[]=[];servers.push(list);
   const cols=Math.max(1,Math.ceil(drawn/9)),dx=Math.min(44,(colW-20)/cols);
@@ -89,8 +103,22 @@ export function planDataCenter(req:PlanRequest):Draft&{extra:(b:import('../board
    const l=k.link(lf,sp,['os2-lc-lc','mpo12-os2','om4-lc-lc'],{conA:upConnLeaf,conZ:upConnSpine}),b=2*pi;
    Object.assign(k.iface(lf,l.pa),{ip:`10.200.${r}.${b+1}`,mask:P2P,routed:true,description:`to ${k.d(sp).name}`});
    Object.assign(k.iface(sp,l.pz),{ip:`10.200.${r}.${b}`,mask:P2P,routed:true,description:`to ${k.d(lf).name}`});
+   if(!meta){k.net(lf).bgp!.neighbors.push({ip:`10.200.${r}.${b}`,remoteAs:SPINE_AS});k.net(sp).bgp!.neighbors.push({ip:`10.200.${r}.${b+1}`,remoteAs:LEAF_AS+r});}
    if(r===1&&pi===0)k.run(meta?'RSW uplinks':'Leaf uplinks',meta?'Fabric switches (one per plane)':'Spines',l.type,meta?`Duplex single-mode with ${upG===200?'200G FR4 (QSFP-DD ↔ QSFP56)':'100G CWDM4'} optics: the fabric rack is rows away, beyond DAC/AOC reach.`:'Single-mode LC with 100G CWDM4/LR4 optics between racks.');
   });
+ }
+ if(!meta){
+  // Management network: an OOB-style management switch with the NMS (NTP, syslog, SNMP collector, SSH jump host), attached
+  // to leaf-01 in VLAN 999; every switch is managed over its Loopback0 (advertised in BGP).
+  const ms=k.add('switch','MGMT-SW-1',2000,110,{modelKey:'c9300-48p',rack:netRacks[0]}),nms=k.add('server','NMS-1',2150,300,{modelKey:'r660',rack:netRacks[0],vlan:999,net:{host:{mode:'static',ip:MGMT.host(10),mask:MGMT.mask,gateway:MGMT.gw}}});
+  const mn=k.net(ms);mn.vlans={'999':'MGMT'};mn.svis={'999':{ip:MGMT.host(2),mask:MGMT.mask,description:'management'}};(mn as {defaultGateway?:string}).defaultGateway=MGMT.gw;mgmtBase(mn,k.d(ms));
+  const l0=k.link(nms,ms,['cat6-ethernet'],{conA:['RJ45'],conZ:['RJ45']});k.access(ms,l0.pz,999);
+  const up=k.link(ms,leaves[0],['om4-lc-lc','os2-lc-lc'],{conA:['SFP+'],conZ:['SFP28']});k.access(ms,up.pa,999);k.access(leaves[0],up.pz,999);
+  const ln=k.net(leaves[0]);ln.vlans={...ln.vlans,'999':'MGMT'};ln.svis={...ln.svis,'999':{ip:MGMT.gw,mask:MGMT.mask,description:'management network'}};ln.bgp!.networks.push({prefix:MGMT.network,mask:MGMT.mask});
+  k.run('MGMT-SW-1','leaf-01',up.type,'Management network uplink (VLAN 999); production fabrics use each switch\'s dedicated mgmt0 port into this switch (mgmt0 is not modelled in the lab).');
+  k.item('Management switch','switch',{modelKey:'c9300-48p'},1,'Out-of-band style management network for the NMS and console/iDRAC access.');
+  k.item('NMS / jump host','server',{modelKey:'r660'},1,'NTP, syslog and SNMP collector and the SSH jump host for the fabric.');
+  probesExtra.push({label:'NMS reaches spine-1 Loopback0 (in-band management)',from:nms,to:'10.254.0.1',expect:'reach'},{label:'NMS reaches a server in the last rack',from:nms,to:{dev:servers[racks-1][0]},expect:'reach'});
  }
  k.run(meta?'Server sleds':'Servers',meta?'RSW (same rack)':'Leaf (same rack)',downType,'Passive copper DAC: in-rack runs are under 3 m, so DAC is cheaper, lower-latency and lower-power than optics.');
  // ---------------- BOM
@@ -110,14 +138,14 @@ export function planDataCenter(req:PlanRequest):Draft&{extra:(b:import('../board
  rationale.push(
   meta?'Two-tier Clos like a Meta F16 pod: every RSW connects once to every fabric plane, so any rack reaches any other in exactly two switch hops (RSW → FSW → RSW) and adding a plane adds capacity linearly.':'Leaf/spine: every leaf connects to every spine, so any two servers are at most leaf → spine → leaf apart and spines can be added for bandwidth.',
   'Each rack is its own /24 routed at the TOR (SVI 10 as the gateway). No VLAN spans racks, so there is no spanning tree in the fabric and a rack failure stays local.',
-  'Point-to-point /31s on every uplink, OSPF area 0 with loopback router IDs and passive server SVIs. Equal-cost paths through all planes are installed (ECMP), and flows hash across them.',
-  meta?'Meta runs eBGP in production (a private ASN per RSW and per plane, BGP ECMP); OSPF ECMP is used here because it converges identically for the lab and is easier to read.':'In production this would typically be BGP EVPN with VXLAN for multi-rack VLANs; plain routed leaf-spine is the simplest correct starting point.',
+  meta?'Point-to-point /31s on every uplink, OSPF area 0 with loopback router IDs and passive server SVIs. Equal-cost paths through all planes are installed (ECMP), and flows hash across them.':`eBGP underlay: every spine shares AS ${SPINE_AS}, each leaf has its own AS (${LEAF_AS+1}…) and peers with every spine over a /31; leaves advertise their rack subnet and Loopback0. Equal AS-path lengths through every spine are installed as ECMP (maximum-paths), and flows hash across them.`,
+  meta?'Meta runs eBGP in production (a private ASN per RSW and per plane, BGP ECMP); OSPF ECMP is used here because it converges identically for the lab and is easier to read.':'Management: MGMT-SW-1 carries VLAN 999 with the NMS (NTP, syslog, SNMP, SSH jump host); every switch is SSH-only with a local admin and sends time/logs/SNMP to the NMS. Add EVPN/VXLAN later when VLANs must span racks.',
   `In-rack: ${downType==='qsfp28-dac'?'100G QSFP28':'25G SFP28'} DACs (cheap, short, no optics). Rack-to-fabric: single-mode duplex LC optics, because fabric racks are far away and single-mode is what modern DC plant is built on.`,
   `Oversubscription ${ratio.toFixed(2)}:1 at the ${meta?'RSW':'leaf'} (${perRack} × ${srvG}G server-facing : ${planes} × ${upG}G uplinks). Under ~3:1 is typical for compute; storage/AI fabrics aim for 1:1.`,
   orv3?'Open Rack V3: sleds take 48 V from the rear busbar fed by the power shelf; the BBU shelf provides hold-up time. The RSW sits on 19-inch adapter brackets.':'19-inch racks fed by A/B PDUs: keep rack draw under one feed (4.99 kW) so either feed can carry the rack alone.');
  config.push(`${meta?'RSW':'Leaf'}: vlan 10, interface Vlan10 10.10.<rack>.1/24, server ports switchport access vlan 10.`,
   `Uplinks: no switchport; ip address 10.200.<rack>.<2·plane+1>/31 (the ${meta?'FSW':'spine'} side is the even address).`,
-  'router ospf 1: router-id Loopback0, network 10.0.0.0 0.255.255.255 area 0, passive-interface Vlan10; maximum-paths ≥ number of planes.',
+  meta?'router ospf 1: router-id Loopback0, network 10.0.0.0 0.255.255.255 area 0, passive-interface Vlan10; maximum-paths ≥ number of planes.':`router bgp ${LEAF_AS}+rack: router-id Loopback0, neighbor <spine /31> remote-as ${SPINE_AS} on every uplink, network 10.10.<rack>.0/24 and the loopback; spines: router bgp ${SPINE_AS} with every leaf as a neighbor.`,
   'Servers: static 10.10.<rack>.11+ /24, gateway .1.','Verify: show ip route 10.10.2.0 on rack 1 shows one next hop per plane; ping server-to-server across racks.');
  const extra=(b:import('../board.ts').Board):Check[]=>{
   const out:Check[]=[];
@@ -129,7 +157,7 @@ export function planDataCenter(req:PlanRequest):Draft&{extra:(b:import('../board
   out.push({label:over.length?`${over.length} rack(s) exceed their power capacity`:`All ${rackIds.length} racks are within power capacity (${rackPower(b,rackIds[0]).drawW} W in rack 1 of ${rackPower(b,rackIds[0]).capacityW} W)`,ok:over.length===0});
   return out;
  };
- const probes=[] as Draft['probes'];
+ const probes=[...probesExtra] as Draft['probes'];
  probes.push({label:'Server reaches its rack gateway',from:servers[0][0],to:'10.10.1.1',expect:'reach'});
  if(servers[0][1])probes.push({label:'Server → server in the same rack',from:servers[0][0],to:{dev:servers[0][1]},expect:'reach'});
  if(racks>1)probes.push({label:`Rack 1 server → rack ${racks} server across the fabric`,from:servers[0][0],to:{dev:servers[racks-1].at(-1)!},expect:'reach'});

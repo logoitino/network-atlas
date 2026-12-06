@@ -120,8 +120,8 @@ export function recommendEquipment(req:RecRequest):Recommendation{
 }
 
 function dc(req:RecRequest,r:Recommendation):Recommendation{
- const racks=Math.max(1,req.dcRacks??4),nic=req.serverNicG??100,spr=Math.max(1,ceil((req.servers??racks*8)/racks)),full=req.redundancy==='full',planes=req.redundancy==='none'?2:4;
- if(nic===100){
+ const racks=Math.max(1,req.dcRacks??4),nic=req.serverNicG??(req.vendor==='meta-ocp'?100:25),spr=Math.max(1,ceil((req.servers??racks*8)/racks)),full=req.redundancy==='full',planes=req.redundancy==='none'?2:4;
+ if(req.vendor==='meta-ocp'){
   const big=req.budget==='high',leaf=big?'wedge400':'wedge100s-32x',fab=big?'minipack2':'minipack',ls=spec(leaf),srv=spr>10?'tioga-pass':'yosemite-v3';
   r.items.push({role:'Rack switch (RSW)',model:leaf,qty:racks,why:`One per Open Rack: ${ls.qsfp} QSFP cages cover ${spr} server downlinks + ${planes} fabric uplinks with ${Math.max(0,ls.qsfp-spr-planes)} spare.`,alternatives:[alt(big?'wedge100s-32x':'wedge400',big?'Wedge 100S-32X: 100G uplinks, lower power, half the uplink bandwidth.':'Wedge 400: 200G/400G uplinks for 2× the fabric bandwidth, more power.')]});
   r.items.push({role:'Fabric switch (one per plane)',model:fab,qty:planes,why:`${planes} planes: every RSW uplinks once to each, so losing one costs 1/${planes} of capacity; ${spec(fab).qsfp} ports serve up to ${spec(fab).qsfp} racks.`,alternatives:[alt(fab==='minipack'?'minipack2':'minipack',fab==='minipack'?'Minipack2: 200G ports for Wedge 400 RSWs.':'Minipack: 100G ports, lower power.')]});
@@ -131,10 +131,12 @@ function dc(req:RecRequest,r:Recommendation):Recommendation{
   if(ratio>3)r.limitations.push(`Oversubscription ${ratio.toFixed(1)}:1 at the RSW — add planes or use Wedge 400.`);
   r.tips.push('Keep east-west traffic inside the fabric: one /24 (or /64) per rack routed at the RSW, ECMP across all planes.','Use DAC inside the rack and duplex single-mode optics (CWDM4/FR4) to the fabric.');
  }else{
-  const leaf:string=req.vendor==='mixed'&&inCatalog('switch','arista-7280sr3-48yc8')?'arista-7280sr3-48yc8':req.vendor==='juniper'?'qfx5120-48y':req.vendor==='aruba'?'cx-8325-jl625a':'nexus-93180yc-fx3',ls=spec(leaf),spines=full?4:2,srv=req.budget==='low'?'r660':'r760';
-  r.items.push({role:'Leaf (TOR)',model:leaf,qty:racks*(full?2:1),why:`${ls.sfp28} × 25G SFP28 server ports and ${ls.qsfp} × 100G QSFP28 uplinks per leaf${full?'; a leaf pair per rack so servers can dual-home':''}.`,alternatives:[alt('qfx5120-48y',`Juniper QFX5120-48Y: ${spec('qfx5120-48y').qsfp} × 100G uplinks (more spines possible).`),alt('cx-8325-jl625a',`HPE Aruba CX 8325: ${spec('cx-8325-jl625a').qsfp} × 100G uplinks.`)]});
+  // fully CLI-configurable fabric (NX-OS / EOS / Junos / AOS-CX): 25G servers on a 48×25G leaf, 100G servers on a 32/36×100G leaf
+  const leaf:string=nic===100?(req.vendor==='mixed'&&inCatalog('switch','arista-7050cx3-32s')?'arista-7050cx3-32s':inCatalog('switch','nexus-9336c-fx2')?'nexus-9336c-fx2':'nexus-93180yc-fx3'):req.vendor==='mixed'&&inCatalog('switch','arista-7280sr3-48yc8')?'arista-7280sr3-48yc8':req.vendor==='juniper'?'qfx5120-48y':req.vendor==='aruba'?'cx-8325-jl625a':'nexus-93180yc-fx3',ls=spec(leaf),spines=full?4:2,srv=req.budget==='low'?'r660':'r760';
+  r.items.push({role:'Leaf (TOR)',model:leaf,qty:racks*(full?2:1),why:`${nic===100?`${ls.qsfp} × 100G QSFP28 ports (servers + uplinks)`:`${ls.sfp28} × 25G SFP28 server ports and ${ls.qsfp} × 100G QSFP28 uplinks`} per leaf, configured from the CLI with an eBGP underlay${full?'; a leaf pair per rack so servers can dual-home':''}.`,alternatives:[alt('qfx5120-48y',`Juniper QFX5120-48Y: ${spec('qfx5120-48y').qsfp} × 100G uplinks (more spines possible).`),alt('cx-8325-jl625a',`HPE Aruba CX 8325: ${spec('cx-8325-jl625a').qsfp} × 100G uplinks.`)]});
   const sp=req.vendor==='mixed'&&inCatalog('switch','arista-7050cx3-32s')?'arista-7050cx3-32s':inCatalog('switch','nexus-9336c-fx2')?'nexus-9336c-fx2':leaf,sps=spec(sp);
   r.items.push({role:'Spine',model:sp,qty:spines,why:`${spines} spines: each leaf uplinks once to each; a ${sps.label} spine has ${sps.qsfp} × 100G ports, so one spine layer serves up to ${sps.qsfp} leaves.`,alternatives:[...['nexus-9336c-fx2','arista-7050cx3-32s'].filter(k=>k!==sp&&inCatalog('switch',k)).map(k=>alt(k,`${spec(k).label}: ${spec(k).qsfp} × 100G.`)),alt('qfx5120-48y',`QFX5120 spine: ${spec('qfx5120-48y').qsfp} × 100G ports.`)]});
+  r.items.push({role:'Management switch + NMS',model:'c9300-48p',qty:1,why:'Management network for the NMS (NTP, syslog, SNMP, SSH jump host); production fabrics wire every switch mgmt0 port here.',alternatives:[]});
   r.items.push({role:'Server',model:srv,qty:racks*spr,why:`${spec(srv).label} with ${spec(srv).sfp28} × 25G SFP28 on short DACs to the leaf.`,alternatives:[alt(srv==='r660'?'r760':'r660',srv==='r660'?'R760 (2U): more expansion.':'R660 (1U): denser.')]});
   if(racks*(full?2:1)>sps.qsfp)r.limitations.push(`${racks*(full?2:1)} leaves exceed the ${sps.qsfp} spine ports of this model — add a super-spine tier or split into pods.`);
   if(nic===10)r.assumptions.push('10G server NICs on SFP28 ports assume the cages run at 10G (not modeled per optic here).');
@@ -159,5 +161,5 @@ export const planRequirementsQuestions:{id:keyof RecRequest;label:string;help:st
 /** Map a planner request onto the advisor's requirements. */
 export function requestToRequirements(r:import('./types.ts').PlanRequest):RecRequest{
  return {tier:r.tier==='data-center'?'datacenter':r.tier,users:r.users,wiredPerUser:r.users?(r.wiredDevices??r.users)/r.users:1,wifi:r.wifi,voice:r.voip,cameras:r.cameras??0,servers:r.tier==='data-center'?(r.racks??4)*(r.serversPerRack??8):r.servers,sites:r.sites??1,
-  redundancy:r.redundancy==='high'?'full':r.redundancy,...(r.internetMbps?{wanMbps:r.internetMbps}:{}),vendor:r.vendor,growthPct:r.growthPct??20,budget:r.budget==='medium'||!r.budget?'mid':r.budget,dcRacks:r.racks??4,serverNicG:(r.vendor??'meta-ocp')==='meta-ocp'?100:25};
+  redundancy:r.redundancy==='high'?'full':r.redundancy,...(r.internetMbps?{wanMbps:r.internetMbps}:{}),vendor:r.vendor,growthPct:r.growthPct??20,budget:r.budget==='medium'||!r.budget?'mid':r.budget,dcRacks:r.racks??4,serverNicG:r.vendor==='meta-ocp'?100:25};
 }

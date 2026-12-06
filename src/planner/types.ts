@@ -43,6 +43,6 @@ export function defaultRequest(tier:NetworkTier):PlanRequest{
   case 'small-business':return {tier,users:25,wiredDevices:25,wifi:true,voip:true,cameras:4,servers:1,guestWifi:true,redundancy:'basic',sites:1,internetMbps:500,budget:'medium',vendor:'cisco'};
   case 'commercial':return {tier,users:150,wiredDevices:150,wifi:true,voip:true,cameras:12,servers:4,guestWifi:true,redundancy:'basic',sites:1,internetMbps:1000,budget:'medium',vendor:'cisco'};
   case 'enterprise':return {tier,users:1200,wiredDevices:1200,wifi:true,voip:true,cameras:40,servers:12,guestWifi:true,redundancy:'high',sites:3,internetMbps:10000,budget:'high',vendor:'cisco'};
-  case 'data-center':return {tier,users:0,wifi:false,voip:false,servers:32,redundancy:'high',racks:4,serversPerRack:8,east_west_gbps:1600,budget:'high',vendor:'meta-ocp'};
+  case 'data-center':return {tier,users:0,wifi:false,voip:false,servers:32,redundancy:'high',racks:4,serversPerRack:8,east_west_gbps:1600,budget:'high',vendor:'cisco'};
  }
 }
