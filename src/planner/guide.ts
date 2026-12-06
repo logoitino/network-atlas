@@ -101,7 +101,7 @@ function nest(lines:string[]):string[]{
 function iosLike(d:Device):Record<'base'|'l2'|'l3'|'services',string[]>{
  const f=flavorOf(d),n=d.net??{};
  // what you type, not what the device prints: plain-text secrets (hashed in show run) and RSA keys before SSH v2
- const typed=runningConfig(d).replace(/^username (\S+) privilege (\d+) secret \d+ \S+$/gm,(m,u:string,p:string)=>{const x=(n.users??[]).find(y=>y.name===u);return x?.secret?`username ${u} privilege ${p} secret ${x.secret}`:m;})
+ const typed=cfgText(d).replace(/^username (\S+) privilege (\d+) secret \d+ \S+$/gm,(m,u:string,p:string)=>{const x=(n.users??[]).find(y=>y.name===u);return x?.secret?`username ${u} privilege ${p} secret ${x.secret}`:m;})
   .replace(/^enable secret \d+ \S+$/m,m=>n.enableSecret?`enable secret ${n.enableSecret}`:m)
   .replace(/^ip ssh version 2$/m,f==='nxos'?'ip ssh version 2':`crypto key generate rsa modulus 2048\nip ssh version 2`);
  const bl=blocks(typed).filter(x=>!DROP.test(x.head.trim()));
@@ -152,8 +152,8 @@ function deviceConfig(d:Device):Phased|undefined{
  if(f==='ftd')return {pre:['show version','configure network ipv4 manual 192.168.45.45 255.255.255.0 192.168.45.1','system support diagnostic-cli','enable',''],phases:ftdLines(d),enter:['configure terminal'],leave:['end'],save:['write memory'],verify:{base:'show running-config',l3:'show route',services:'show running-config',save:'show running-config'}};
  if(f==='junos'){const all=junosSet(d).filter(l=>!/host-name/.test(l)||true);
   return {pre:[],phases:{base:all.filter(l=>/^set system/.test(l)),l2:all.filter(l=>/^set (vlans|interfaces \S+ unit 0 family ethernet-switching|protocols (rstp|lldp))/.test(l)),l3:all.filter(l=>/^set (chassis|interfaces|routing-options|policy-options|protocols (ospf|bgp)|firewall|security)/.test(l)&&!/family ethernet-switching/.test(l)),services:all.filter(l=>/^set (system services|access|forwarding-options|snmp)/.test(l))},enter:['configure'],leave:['commit','exit'],save:[],verify:{l3:'show interfaces terse',save:'show system commit'}};}
- if(f==='fortios'){const bl=fosBlocks(runningConfig(d));return {pre:[],phases:{base:bl.filter(x=>/^config system (global|admin)/.test(x[0])).flat(),l2:[],l3:bl.filter(x=>/^config (system interface|router)/.test(x[0])).flat(),services:bl.filter(x=>!/^config (system (global|admin|interface)|router)/.test(x[0])).flat()},enter:[],leave:[],save:[],verify:{l3:'get router info routing-table all',services:'show firewall policy',save:'get system status'}};}
- if(f==='panos'){const all=treeToSet(runningConfig(d));
+ if(f==='fortios'){const bl=fosBlocks(cfgText(d));return {pre:[],phases:{base:bl.filter(x=>/^config system (global|admin)/.test(x[0])).flat(),l2:[],l3:bl.filter(x=>/^config (system interface|router)/.test(x[0])).flat(),services:bl.filter(x=>!/^config (system (global|admin|interface)|router)/.test(x[0])).flat()},enter:[],leave:[],save:[],verify:{l3:'get router info routing-table all',services:'show firewall policy',save:'get system status'}};}
+ if(f==='panos'){const all=treeToSet(cfgText(d));
   return {pre:[],phases:{base:all.filter(l=>/^set deviceconfig/.test(l)),l2:[],l3:all.filter(l=>/^set (network|zone)/.test(l)),services:all.filter(l=>!/^set (deviceconfig|network|zone)/.test(l))},enter:['configure'],leave:['commit','exit'],save:[],verify:{l3:'show routing route',services:'show running security-policy',save:'show jobs all'}};}
  return;
 }
@@ -169,6 +169,8 @@ export function treeToSet(text:string):string[]{
 function fosBlocks(text:string):string[][]{const out:string[][]=[];let cur:string[]|undefined;
  for(const raw of text.split('\n')){const l=raw.trim();if(!l||l.startsWith('#'))continue;if(!cur&&/^config /.test(l)){cur=[l];continue;}if(cur){cur.push(l);if(l==='end'&&!/^\s/.test(raw)){out.push(cur);cur=undefined;}}}
  return out;}
+/** A saved planner device's running-config is its startup-config (markSaved rendered it): reuse it instead of re-rendering. */
+const cfgText=(d:Device):string=>{const n=d.net as {saved?:boolean;startup?:string}|undefined;return n?.saved&&n.startup?n.startup:runningConfig(d);};
 const factoryDevice=(d:Device):Device=>{const {portProfiles:_p,net:_n,...rest}=d;void _p;void _n;return {...rest,name:factoryName(d),disabled:[]} as Device;};
 
 /* ======================================================================== hosts */

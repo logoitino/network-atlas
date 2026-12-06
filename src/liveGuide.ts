@@ -187,7 +187,7 @@ export function deviceChecklist(b:Board,d:Device):CheckItem[]{
   else if(hasDualPsu(d.kind)&&feed==='ac'){const [a,z]=psuPair(d);items.push({label:'Redundant power',done:a&&z,detail:a&&z?'Both PSUs seated':'One PSU is out — no N+1 redundancy',action:a&&z?undefined:{kind:'psu',device:d.id,label:'Reseat PSU'}});}
  }
  const free=ports(d).find(p=>!cableAt(b,{device:d.id,port:p})),freeTypes=free?cablesForPort(b,{device:d.id,port:free}):[];
- items.push({label:'Cabled',done:attached.length>0,detail:attached.length?`${attached.length} link${attached.length===1?'':'s'}`:`No links yet${freeTypes[0]?` — ${realPortName(d,free!)} takes ${CABLE_TYPES[freeTypes[0]].label}`:''}`,action:!attached.length&&free&&freeTypes[0]?{kind:'cable',type:freeTypes[0],from:{device:d.id,port:free},label:`Cable ${realPortName(d,free)} with ${CABLE_TYPES[freeTypes[0]].label}`}:undefined});
+ items.push({label:attached.length?'Cabled':'Cable it',done:attached.length>0,detail:attached.length?`${attached.length} link${attached.length===1?'':'s'}`:`No links yet${freeTypes[0]?` — ${realPortName(d,free!)} takes ${CABLE_TYPES[freeTypes[0]].label}`:''}`,action:!attached.length&&free&&freeTypes[0]?{kind:'cable',type:freeTypes[0],from:{device:d.id,port:free},label:`Cable ${realPortName(d,free)} with ${CABLE_TYPES[freeTypes[0]].label}`}:undefined});
  if(attached.length){
   const down=attached.find(c=>!carrier(b,c));
   const endHere=down?(down.a.device===d.id?down.a:down.b):undefined,fix=endHere?linkFix(b,endHere):undefined;

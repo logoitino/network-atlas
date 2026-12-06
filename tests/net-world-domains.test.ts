@@ -15,7 +15,8 @@ function world():Board{let b=blank();for(const [t,n] of [['home','H1'],['home','
 const byName=(b:Board,site:string,name:RegExp)=>b.devices.find(d=>d.site===site&&name.test(d.name))!;
 
 test('world of 2 homes + commercial + enterprise + DC: no false duplicate-IP / gateway findings, no fix/setup advice ≥ 60',()=>{
- const b=world(),d=diagnose(b);
+ // sited Wi-Fi clients associate over RF (they may join a neighbouring building's AP); like real clients they DHCP again after (re)association
+ let b=world();{const rt=createNetRuntime();for(const x of b.devices.filter(d=>d.net?.wifi&&d.net.host?.mode==='dhcp')){const r=rt.dhcpRenew(b,x.id);if(r.result.ok)b=r.board;}}const d=diagnose(b);
  assert.deepEqual(d.findings.filter(f=>/^l3:dup-ip|^l2:gw-unreachable|^l3:gw-missing|^svc:pool-gw/.test(f.id)).map(f=>f.title),[]);
  assert.deepEqual(d.findings.filter(f=>f.severity==='error').map(f=>f.title),[]);
  assert.deepEqual(nextBestActions(b,{limit:40}).filter(a=>a.priority>=60&&(a.kind==='fix'||a.kind==='setup')) /* run lengths come from the shared path/lengths estimator (branch links estimated as campus backbone) */.map(a=>a.title),[]);
