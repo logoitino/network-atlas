@@ -683,10 +683,8 @@ export function RackScene({
    <span className="fine">{onPort?'Click a port to configure it · ':''}360° orbit · Right/Shift-drag, WASD, or Pan mode to slide · Double-click for 360° &amp; teardown</span>
    <div className="scroll-menu" role="group" aria-label="3D rack camera">
     <button aria-pressed={panMode} onClick={()=>setPanMode(v=>!v)} disabled={fallback}>{panMode?'Pan mode (on)':'Pan mode'}</button>
-    <button onClick={()=>presetRef.current('iso')} disabled={fallback}>Isometric</button>
+    {/* generic views (iso / sides / top) live on the shared ViewCube; the aisle views stay because they are rack-specific */}
     <button onClick={()=>presetRef.current('front')} disabled={fallback}>Cold aisle (front)</button>
-    <button onClick={()=>presetRef.current('left')} disabled={fallback}>Left side</button>
-    <button onClick={()=>presetRef.current('right')} disabled={fallback}>Right side</button>
     <button onClick={()=>presetRef.current('rear')} disabled={fallback}>Hot aisle (rear)</button>
     {selected&&<button onClick={()=>presetRef.current('focus')} disabled={fallback}>Focus selected</button>}
     <button aria-pressed={spin} onClick={()=>setSpin(v=>!v)} disabled={fallback}>Orbit motion</button>
@@ -1054,12 +1052,10 @@ export function NetworkScene({
    <span className="fine">{onPort?'Click a port to configure it · ':''}Drag devices anywhere · Right/Shift-drag, WASD, or Pan mode · Double-click for 360° &amp; teardown</span>
    <div className="scroll-menu" role="group" aria-label="3D network camera">
     <button aria-pressed={panMode} onClick={()=>setPanMode(v=>!v)} disabled={fallback}>{panMode?'Pan mode (on)':'Pan mode'}</button>
-    <button onClick={()=>presetRef.current('iso')} disabled={fallback}>3D Isometric</button>
-    <button onClick={()=>presetRef.current('front')} disabled={fallback}>Bench front</button>
-    <button onClick={()=>presetRef.current('left')} disabled={fallback}>Left side</button>
-    <button onClick={()=>presetRef.current('right')} disabled={fallback}>Right side</button>
-    <button onClick={()=>presetRef.current('rear')} disabled={fallback}>Rear</button>
-    <button onClick={()=>presetRef.current('top')} disabled={fallback}>Top map</button>
+    {/* the ViewCube covers iso / sides / top; this keeps the bench-framing presets (fit to the gear) in one small menu */}
+    <select aria-label="Bench view" value="" onChange={e=>{const v=e.target.value as 'iso'|'front'|'left'|'right'|'rear'|'top';if(v)presetRef.current(v);}} disabled={fallback}>
+     <option value="">View…</option><option value="front">Bench front</option><option value="rear">Rear</option><option value="left">Left side</option><option value="right">Right side</option><option value="top">Top map</option><option value="iso">3D Isometric</option>
+    </select>
     {selected&&<button onClick={()=>presetRef.current('focus')} disabled={fallback}>Focus selected</button>}
     <button aria-pressed={spin} onClick={()=>setSpin(v=>!v)} disabled={fallback}>Orbit motion</button>
    </div>

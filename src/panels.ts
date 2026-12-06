@@ -60,10 +60,10 @@ export const usesPanelPorts=(d:D)=>{const m=defaultPanelModel(d);return Boolean(
 const LEGEND:Record<string,string[]>={
  'arista-7060x6-64pe':['STATUS','FAN','PSU1','PSU2'],'arista-7050dx4-32s':['STATUS','FAN','PSU1','PSU2'],'arista-7050cx4-24d8':['STATUS','FAN','PSU1','PSU2'],'arista-7280cr3a-32d4':['STATUS','FAN','PSU1','PSU2'],'arista-720xp-48zc2':['STATUS','FAN','PSU'],'arista-722xpm-48zy8':['STATUS','FAN','PSU'],'arista-710p-16p':['STATUS','POE','LOCATOR'],'nexus-9508':['STS','FAN','PSU'],'arista-7804r4':['STATUS','FAN','PSU'],
  'c9200-48p':['SYST','STAT','PoE','BEACON','STACK'],'ex4400-48p':['ALM','SYS','MST'],'c9407r':['SYS','FAN','PSU'],
- 'archer-ax55':['PWR','INTERNET','WIFI'],'c9300x-48hx':['BEACON','SYST','ACTV','STCK','SPED','PoE'],'cx6100-48g':['HEALTH','LOCATOR'],'ex2300-48p':['ALM','SYS','MST'],'fs-148f-poe':['STATUS','PWR'],
+ 'archer-ax55':['PWR','INTERNET','WIFI'],'c9300x-48hx':['UID','SYST','ACTV','STCK','SPED','PoE'],'cx6100-48g':['HEALTH','LOCATOR'],'ex2300-48p':['ALM','SYS','MST'],'fs-148f-poe':['STATUS','PWR'],
  'arista-7050cx3-32s':['STATUS','FAN','PSU1','PSU2'],'arista-7280sr3-48yc8':['STATUS','FAN','PSU1','PSU2'],'nexus-9336c-fx2':['STS','ENV','BCN'],
  'nexus-93180yc-fx3':['STS','BCN'],'qfx5120-48y':['ALM','SYS'],'cx-8325-jl625a':['HLTH','LOC'],
- 'c9300-48p':['BEACON','SYST','ACTV','STCK','SPED','PoE'],'c9200l-24p-4x':['SYST','STAT','PoE','BEACON'],'c9500-48y4c':['SYST','BCN'],'ex4300-48p':['ALM','SYS'],'cx6300m-48p':['HLTH','LOC'],
+ 'c9300-48p':['UID','SYST','ACTV','STCK','SPED','PoE'],'c9200l-24p-4x':['SYST','STAT','PoE','BEACON'],'c9500-48y4c':['SYST','BCN'],'ex4300-48p':['ALM','SYS'],'cx6300m-48p':['HLTH','LOC'],
  'mx204':['ALM','SYS'],
  'wedge100s-32x':['SYS','FAN','PSU1','PSU2'],'wedge400':['SYS','FAN','PSU1','PSU2'],'minipack':['SYS','FAN','PSU','SCM'],'minipack2':['SYS','FAN','PSU','SCM'],'backpack':['SYS','FAN','PSU','FC'],'arista-7368x4':['STATUS','FAN','PSU1','PSU2'],
  'yosemite-v3':['PWR','ID'],'tioga-pass':['PWR','ID'],'grand-teton':['PWR','GPU','NIC'],'bryce-canyon':['PWR','HDD'],'orv3-power-shelf':['AC','DC','ALM'],'orv3-bbu-shelf':['CHG','BKP','ALM'],'c8300-2n2s-4t2x':['SYS'],'fpr-1140':['PWR','STAT'],'pa-3220':['PWR','STS','HA'],'fortigate-100f':['PWR','STATUS','HA'],
@@ -91,7 +91,7 @@ export function panelSpec(d:D,o?:{side?:PanelSide}):PanelSpec{
  const primary=primarySpec(d);
  if(!o?.side||o.side===panelFace(primary))return primary;
  const k=`${d.kind}|${d.reference??''}|${defaultPanelModel(d)??''}|${o.side}|${(d as {airflow?:string}).airflow??''}|${modSig(d)}`;
- let hit=faceCache.get(k);if(!hit){hit=otherFace(d,primary,o.side);faceCache.set(k,hit);}
+ let hit=faceCache.get(k);if(!hit){hit=otherFace(d,primary,o.side);if(hit.shape==='rack'){const own=new Set(primary.rearJacks??[]);hit={...hit,jacks:hit.jacks.some(j=>!own.has(j))?trueScaleJacks(hit.jacks,hit.w,hit.h).map((j,i)=>own.has(hit!.jacks[i])?hit!.jacks[i]:j):hit.jacks};}faceCache.set(k,hit);}
  return hit;
 }
 const faceCache=new Map<string,PanelSpec>();
@@ -141,7 +141,7 @@ function otherFace(d:D,s:PanelSpec,side:PanelSide):PanelSpec{
  if(svcOk)extras.push({kind:'ground',x:-18,y:Math.min(H/2-10,sy+11),w:7,h:7,fill:'#b87333',text:'⏚'});
  // keep the strip clear of the model's own rear ports / modules (e.g. EX4300 QSFP+ VC ports)
  {const own=[...(s.rearJacks??[]),...(s.rearExtras??[])],hit=(a:{x:number;y:number;w:number;h:number})=>own.some(o=>a.x<o.x+o.w+1&&a.x+a.w>o.x-1&&a.y<o.y+o.h+1&&a.y+a.h>o.y-1);
-  for(const j of [...jacks,...extras.filter(e=>e.kind==='ground')]){let g=0;while(hit(j)&&g++<20)j.x-=12;}}
+  const placed:{x:number;y:number;w:number;h:number}[]=[];for(const j of [...jacks,...extras.filter(e=>e.kind==='ground')]){let g=0;while((hit(j)||placed.some(o=>j.x<o.x+o.w+1&&j.x+j.w>o.x-1&&j.y<o.y+o.h+1&&j.y+j.h>o.y-1))&&g++<30)j.x-=6;placed.push(j);}}
  jacks.push(...(s.rearJacks??[]));extras.push(...(s.rearExtras??[]));
  if(d.modelKey==='pdu-0u-ap8868')return {...base,view:'Rear · mounting',jacks:[{x:-6,y:-296,w:12,h:9,type:'blank',conn:'management',label:'Power input cord (CS8365 3-phase 208 V 50 A, 1.83 m, exits at the top)'}],extras:[{kind:'module',x:-10,y:-250,w:20,h:10,fill:'#2a2f34',text:'',label:'Tool-less mounting button (upper)'},{kind:'module',x:-10,y:240,w:20,h:10,fill:'#2a2f34',text:'',label:'Tool-less mounting button (lower)'},{kind:'ground',x:-4,y:280,w:7,h:7,fill:'#b87333',text:'⏚'}],note:'Back of a ZeroU PDU: two tool-less mounting buttons that lock into the rack side channel; input cord leaves at the top.'};
  if(d.kind==='power'&&/^pdu-/.test(d.modelKey??'')){
@@ -341,7 +341,7 @@ function baseSpec(d:D):PanelSpec{
   case 'optiplex-7010t':
    return {w:96,h:190,u:0,shape:'tower',body:'#2c3135',bezel:'#4a5257',ink:'#e9eef0',brand:'Dell',model:'OptiPlex 7010 Tower · rear',view:'Rear I/O',jacks:[
     {x:-12,y:-28,w:12,h:10,type:'rj45',conn:'RJ45',label:'Integrated RJ-45 Ethernet',slot:'Cu1'},
-    {x:-30,y:-48,w:9,h:5,type:'usb',conn:'USB',label:'USB'},{x:-18,y:-48,w:9,h:5,type:'usb',conn:'USB',label:'USB'},{x:4,y:-48,w:16,h:7,type:'blank',conn:'USB',label:'DisplayPort'},
+    {x:-30,y:-48,w:9,h:5,type:'usb',conn:'USB',label:'USB 3.2 Gen 1 (1)'},{x:-18,y:-48,w:9,h:5,type:'usb',conn:'USB',label:'USB 3.2 Gen 1 (2)'},{x:4,y:-48,w:16,h:7,type:'blank',conn:'USB',label:'DisplayPort'},
    ],extras:[{kind:'psu',x:-38,y:-88,w:76,h:30,fill:'#8d969c',text:'PSU'},{kind:'module',x:-38,y:0,w:76,h:70,fill:'#22272b',text:'Expansion slots'},{kind:'led',x:30,y:-48,w:4,h:4,fill:'#3fd27c'}]};
   case 'cw9166i':
    return {w:150,h:150,u:0,shape:'ap',body:'#f4f6f7',bezel:'#c8d0d4',ink:'#1f2a2f',brand:'Cisco',model:'Catalyst CW9166I',view:'Ceiling AP',jacks:[{x:-6,y:62,w:12,h:9,type:'rj45',conn:'RJ45',label:'mGig Ethernet (PoE in)',slot:'Cu1'},{x:-30,y:62,w:9,h:7,type:'rj45',conn:'management',label:'Console port (service)'},{x:18,y:63,w:10,h:6,type:'blank',conn:'management',label:'DC power input (optional; PoE normally)'}],extras:[{kind:'led',x:-3,y:-3,w:6,h:6,fill:'#3fd27c'}],note:'PoE power is assumed on; Wi-Fi radios are not simulated.'};
@@ -393,7 +393,7 @@ function baseSpec(d:D):PanelSpec{
   return rack({u:1,body:'#1c1f22',bezel:'#3b4045',ink:'#e9eef0',brand:'Corning',model:'CCH-01U · 24 LC',view:'Front',jacks,extras:[]});
  }
  // Precision 5680 laptop (no RJ-45 on the chassis) with the simulated USB-C Ethernet adapter.
- return {w:170,h:104,u:0,shape:'laptop',body:'#c7cdd2',bezel:'#9aa3aa',ink:'#1f2a2f',brand:'Dell',model:'Precision 5680',view:'Laptop',jacks:[{x:78,y:36,w:11,h:9,type:'rj45',conn:'RJ45',label:'USB-C Ethernet adapter (simulated)',slot:'Cu1',simulated:true},{x:-84,y:36,w:9,h:6,type:'usb',conn:'USB',label:'USB-C power (Thunderbolt 4)'}],extras:[{kind:'screen',x:-62,y:-50,w:124,h:76},{kind:'led',x:-60,y:34,w:3,h:3,fill:'#f4f6f7'}]};
+ return {w:170,h:104,u:0,shape:'laptop',body:'#c7cdd2',bezel:'#9aa3aa',ink:'#1f2a2f',brand:'Dell',model:'Precision 5680',view:'Laptop',jacks:[{x:72,y:36,w:11,h:9,type:'rj45',conn:'RJ45',label:'USB-C Ethernet adapter (simulated)',slot:'Cu1',simulated:true},{x:-84,y:36,w:9,h:6,type:'usb',conn:'USB',label:'USB-C power (Thunderbolt 4)'}],extras:[{kind:'screen',x:-62,y:-50,w:124,h:76},{kind:'led',x:-60,y:34,w:3,h:3,fill:'#f4f6f7'}]};
 }
 
 /* Full port maps: every faceplate data jack is a simulator slot. Jacks that already carried a slot keep it
@@ -717,7 +717,7 @@ function c9300Rear(family:string,psuPid:string,fanPid:string):{rearJacks:Jack[];
    {kind:'led',x:2,y:-12,w:3,h:3,fill:'#4f8cff',label:'BEACON'},
    ...[1,2,3].map((n,i):Extra=>({kind:'module',x:22+i*32,y:-14,w:30,h:33,fill:'#2b3035',text:`FAN ${n}`,label:`Fan module ${n} · ${fanPid}`})),
    {kind:'module',x:122,y:-15,w:14,h:10,fill:'#3d4a57',text:'SP1',label:'StackPower 1 (CAB-SPWR cable)'},{kind:'module',x:122,y:3,w:14,h:10,fill:'#3d4a57',text:'SP2',label:'StackPower 2 (CAB-SPWR cable)'},
-   {kind:'ground',x:144,y:-4,w:7,h:7,fill:'#b87333',text:'⏚'},{kind:'text',x:30,y:-22,w:70,h:7,text:'⊙ AIR F→B',label:'Airflow: exhaust at the rear (front-to-back)'}],
+   {kind:'ground',x:144,y:-4,w:7,h:7,fill:'#b87333',text:'⏚'},{kind:'text',x:-56,y:14,w:54,h:7,text:'⊙ AIR F→B',label:'Airflow: exhaust at the rear (front-to-back)'}],
   rearNote:`Rear (Cisco C9300 HIG): USB 3.0 SSD port, MGMT, StackWise ports, two ${psuPid} PSUs, BEACON, RJ-45 console, three ${fanPid} fan modules, StackPower connectors, ground lug.`};
 }
 const stackRear=(family:string):Jack[]=>[{x:18,y:-10,w:10,h:8,type:'qsfp',conn:'STACK',label:`Stack 1 · ${family}`,slot:'Sk1'},{x:31,y:-10,w:10,h:8,type:'qsfp',conn:'STACK',label:`Stack 2 · ${family}`,slot:'Sk2'}];
@@ -891,7 +891,7 @@ function aiSpec(m:string|undefined):PanelSpec|undefined{
   }
   case 'sn5600':{
    const jacks:Jack[]=osfp64(p=>`swp${p} · OSFP 800G (2 × 400G)`,p=>String(p));
-   jacks.push({x:160,y:-21,w:9,h:6,type:'sfp',conn:'SFP28',label:'swp65 · SFP28 25G'},{x:160,y:-10,w:10,h:8,type:'rj45',conn:'management',label:'eth0 · OOB management (RJ-45)'},{x:160,y:2,w:10,h:8,type:'rj45',conn:'management',label:'Console · RS-232 (RJ-45)'},{x:161,y:14,w:8,h:5,type:'usb',conn:'USB',label:'USB'});
+   jacks.push({x:160,y:-31,w:9,h:6,type:'sfp',conn:'SFP28',label:'swp65 · SFP28 25G'},{x:160,y:-10,w:10,h:8,type:'rj45',conn:'management',label:'eth0 · OOB management (RJ-45)'},{x:160,y:2,w:10,h:8,type:'rj45',conn:'management',label:'Console · RS-232 (RJ-45)'},{x:161,y:14,w:8,h:5,type:'usb',conn:'USB',label:'USB'});
    return rack({u:2,body:'#1d2226',bezel:'#3d454c',ink:'#76b900',brand:'NVIDIA',model:'Spectrum-X SN5600 · 64 × 800G OSFP',view:'Front',jacks,extras:ledCol(-166,-18,4,7),fans:4,
     note:'Spectrum-4 Ethernet switch for Spectrum-X: 64 × 800G OSFP (128 × 400G / 256 × 200G with breakout) + 1 × 25G SFP28, 51.2 Tb/s. Hot-swap PSUs and fans.'});
   }

@@ -91,6 +91,6 @@ test('v24 review: beacon LED ids, partState, jack legends, plug tags and rear la
  assert.equal(partState(b,{...sw,hw:{psus:[{slot:1,installed:true,failed:true}]}},'psu:1')!.look,'solid amber');
  assert.equal(jackLegend({label:'Console · RS-232 (RJ-45)',type:'rj45',conn:'management'}),'CON');assert.equal(jackLegend({label:'Mgmt0 · OOB management (RJ-45)',type:'rj45',conn:'management'}),'MGMT');assert.equal(jackLegend({label:'Gi1/0/12',type:'rj45',conn:'RJ45'}),'12');
  const spec=panelSpec(make('switch',0));for(const j of spec.jacks.filter(x=>x.slot)){const t=plugTagAnchor(spec,j);assert.ok(!spec.jacks.some(o=>t.x>o.x&&t.x<o.x+o.w&&t.y-2.5<o.y+o.h&&t.y>o.y),`tag for ${j.label} covers a jack`);}
- const rear=panelSpec(make('switch',0),{side:'rear'}),air=rear.extras.find(e=>/front-to-back/.test(e.text??''))!;assert.ok(air.x>-rear.w/2+60,'airflow legend clear of the bottom-left brand line');
+ const rear=panelSpec(make('switch',0),{side:'rear'}),air=rear.extras.find(e=>/F→B|front-to-back/.test(e.text??''))!;assert.ok(air.x>-rear.w/2+60,'airflow legend clear of the bottom-left brand line');
  const btn=panelSpec(make('switch',0)).extras.find(e=>e.kind==='button')!;assert.equal(btn.text,undefined);assert.equal(btn.label,'MODE');
 });
