@@ -164,9 +164,16 @@ export function gb300Nvl72PodPreset():Board{
     channels between columns; 0U strips (vertical PDUs) stand beside their rack's column; un-racked gear gets its own
     column on the left. Positions only: nothing else changes. */
 export function rackColumns(b:Board,o:{x0?:number;y0?:number;gapX?:number;gapY?:number}={}):Board{
- const x0=o.x0??160,y0=o.y0??90,gapX=o.gapX??110,gapY=o.gapY??34,pos=new Map<string,[number,number]>();
+ const x0=o.x0??160,y0=o.y0??90,gapX=o.gapX??70,gapY=o.gapY??80,pos=new Map<string,[number,number]>();
  const size=(d:Device)=>{const s=panelSpec(d);return [s.w,s.h] as const;};
- const column=(devs:Device[],cx0:number)=>{const w=Math.max(...devs.map(d=>size(d)[0]));let y=y0;for(const d of devs){const h=size(d)[1];pos.set(d.id,[cx0+w/2,y+h/2]);y+=h+gapY;}return {w,h:y-y0};};
+ // Rendered extents in the Network Builder (measured): the name label (≈12.6 units per character, "● name  view") starts
+ // 54 units in from a rack unit's left edge, or 10 units right of a narrow 0U strip; it adds ≈44 units above the body;
+ // rack PDUs draw their outlet legend below the body.
+ const labelW=(d:Device)=>(d.name.length+(d.zeroU?22:12))*12.6;
+ const narrow=(d:Device)=>size(d)[0]<120;
+ const right=(d:Device)=>{const [w]=size(d);const lx=narrow(d)?w/2+10:-w/2+54;return Math.max(w/2,lx+labelW(d));};
+ const below=(d:Device)=>d.kind==='power'&&!d.zeroU?60:0;
+ const column=(devs:Device[],cx0:number)=>{const w=Math.max(...devs.map(d=>size(d)[0])),cx=cx0+w/2;let y=y0;for(const d of devs){const h=size(d)[1];pos.set(d.id,[cx,y+h/2]);y+=h+below(d)+gapY;}return {w:Math.max(...devs.map(d=>w/2+right(d))),h:y-y0};};
  let cursor=x0;
  const loose=b.devices.filter(d=>!d.rack||!b.racks.some(r=>r.id===d.rack));
  if(loose.length){const order=['router','firewall','switch','server','ap','workstation','phone','power','patch'];const devs=[...loose].sort((a,c)=>order.indexOf(a.kind)-order.indexOf(c.kind));const {w}=column(devs,cursor);cursor+=w+gapX;}
@@ -179,11 +186,11 @@ export function rackColumns(b:Board,o:{x0?:number;y0?:number;gapX?:number;gapY?:
  if(ordered.length>2){const h0=byHub[0];const at=ordered.indexOf(h0),mid=Math.floor(ordered.length/2);ordered.splice(at,1);ordered.splice(mid,0,h0);}
  for(const r of ordered){
   const inRack=b.devices.filter(d=>d.rack===r.id);if(!inRack.length)continue;
-  // 0U strips (vertical PDUs live in the rear channels) go under their rack's column, side by side, so the gaps between
-  // columns stay clear for cable runs
+  // 0U strips (vertical PDUs live in the rear channels) go under their rack's column, side by side with room for their
+  // labels, so the gaps between columns stay clear for cable runs
   const zero=inRack.filter(d=>d.zeroU),body=inRack.filter(d=>!d.zeroU).sort((a,c)=>(c.unit??0)-(a.unit??0));
-  const {w,h}=body.length?column(body,cursor):{w:Math.max(...zero.map(d=>size(d)[0])),h:0};
-  let zx=cursor;const zy=y0+h+gapY;for(const d of zero){const [zw,zh]=size(d);pos.set(d.id,[zx+zw/2,zy+zh/2]);zx+=Math.max(zw+16,220);} // room for the strip's name label
+  const {w,h}=body.length?column(body,cursor):{w:0,h:0};
+  let zx=cursor;const zy=y0+h+gapY;for(const d of zero){const [zw,zh]=size(d);pos.set(d.id,[zx+zw/2,zy+zh/2]);zx+=zw/2+right(d)+40;}
   cursor+=Math.max(w,zx-cursor)+gapX;
  }
  return {...b,devices:b.devices.map(d=>{const p=pos.get(d.id);return p?{...d,x:Math.round(p[0]),y:Math.round(p[1])}:d;})};

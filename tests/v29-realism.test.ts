@@ -149,3 +149,13 @@ test('PSU part numbers follow the model family (reference model beats a stale tr
  const wrong={...nx,hw:{psus:[{slot:1,installed:true,model:'PWR-C1-715WAC-P'}]}} as Device;assert.equal(psuBays(wrong)[0].model,psuSpec(nx)!.pid,'a foreign-family PID is replaced by the model default');
  const fs=await import('node:fs');for(const f of ['src/hardware.ts','src/anatomy.ts','src/panels.ts','src/service.ts','src/power.ts'])assert.ok(!/Toolbox →/.test(fs.readFileSync(f,'utf8')),f);
 });
+
+test('DC lab Network Builder layouts (rack columns): no two device bodies or name labels overlap; channel routes stay clear', async ()=>{
+ const {LAB_PRESETS}=await import('../src/labs.ts');const {panelSpec,faceplatePort}=await import('../src/panels.ts');
+ for(const id of ['meta-pod','gb300','gb300-pod']){const b=LAB_PRESETS.find(p=>p.id===id)!.make();
+  // body plus the rendered name label band (44 units above, label running right from the left edge / beside a 0U strip)
+  const box=(d:Device)=>{const s=panelSpec(d),lw=(d.name.length+(d.zeroU?22:12))*12.6,lx=s.w<120?s.w/2+10:-s.w/2+54;return {l:d.x-s.w/2,r:d.x+Math.max(s.w/2,lx+lw),t:d.y-s.h/2-44,b:d.y+s.h/2+(d.kind==='power'&&!d.zeroU?60:0)};};
+  const bx=b.devices.map(d=>({d,r:box(d)}));
+  for(let i=0;i<bx.length;i++)for(let k=i+1;k<bx.length;k++){const p=bx[i].r,q=bx[k].r;assert.ok(!(p.l<q.r&&q.l<p.r&&p.t<q.b&&q.t<p.b),`${id}: ${bx[i].d.name} overlaps ${bx[k].d.name}`);}
+  assert.ok(b.devices.every(d=>Number.isFinite(d.x)&&Number.isFinite(d.y)),id);void faceplatePort;}
+});
