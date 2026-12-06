@@ -33,7 +33,7 @@ export const cliPort=(d:Device,p:string)=>{const j=jackFor(d,p)?.label;const n=j
 const prompt=(d:Device)=>d.kind==='switch'||d.kind==='router'||d.kind==='firewall';
 
 /* ---------------- cable tray rules ---------------- */
-export const TRAY:CableType[]=['cat5e-ethernet','cat6-ethernet','cat6a-ethernet','cat8-ethernet','om3-lc-lc','om4-lc-lc','om5-lc-lc','os2-lc-lc','sfp28-dac','qsfp28-dac','qsfp56-dac','qsfpdd-dac','qsfp28-aoc','mpo12-om4','mpo12-os2','mpo16-om4','qsfp28-4x25g-dac','qsfpdd-2x100g-dac','stack-cable'];
+export const TRAY:CableType[]=['cat5e-ethernet','cat6-ethernet','cat6a-ethernet','cat8-ethernet','om3-lc-lc','om4-lc-lc','om5-lc-lc','os2-lc-lc','sfp28-dac','qsfp28-dac','qsfp56-dac','qsfpdd-dac','qsfp28-aoc','mpo12-om4','mpo12-os2','mpo16-om4','osfp-dac','qsfp28-4x25g-dac','qsfpdd-2x100g-dac','stack-cable'];
 /** `optic` is the module to seat (undefined = keep what is there); `choices` are every QSFP optic that fits, preferred first. */
 export type Accept={ok:boolean;reason:string;optic?:OpticKind;choices?:OpticKind[]};
 /** Can one end of this cable type plug into this port? Seats the transceiver a real tech would insert. */

@@ -4,7 +4,7 @@
 import type {Board,Device,PortProfile} from '../board.ts';
 import {ports} from '../board.ts';
 import type {NetConfig,IfaceCfg,DhcpPool,Acl} from './types.ts';
-import {buildCtx,ifName,isHostDev,type Ctx,type Link} from './topology.ts';
+import {buildCtx,ifName,isHostDev,voiceOf,type Ctx,type Link} from './topology.ts';
 import {flavorOf} from '../cli/common.ts';
 import {portProfile} from '../switching.ts';
 import {ifExtra} from './features.ts';
@@ -190,7 +190,7 @@ function planFor(b:Board,full:Board):{design:Design;steps:BuildStep[];active:boo
   const dataV=homeL?1:VL.data;
   for(const n of nb.get(s.id)??[]){const pd=n.peer;
    if(isHostDev(pd)&&!prov.has(pd.id)){const v=D.hostVlan.get(pd.id)!;
-    if(pd.kind==='phone'){if(fl(s)==='aruba'&&!homeL){prof[n.port]={mode:'trunk',allowed:[dataV,VL.voice]};extra[n.port]={voiceVlan:VL.voice,nativeVlan:dataV};}else{prof[n.port]={mode:'access',vlan:dataV};if(!homeL&&fl(s)!=='fortios')extra[n.port]={voiceVlan:VL.voice};}}
+    if(pd.kind==='phone'){if(fl(s)==='aruba'&&!homeL){prof[n.port]={mode:'trunk',allowed:[dataV,VL.voice]};extra[n.port]={voiceVlan:VL.voice,nativeVlan:dataV};}else{prof[n.port]={mode:'access',vlan:dataV};if(!homeL)extra[n.port]={voiceVlan:VL.voice};}}
     else if(pd.kind==='ap'&&vl.includes(homeL?30:VL.guest)){prof[n.port]={mode:'trunk',allowed:[dataV,homeL?30:VL.guest]};extra[n.port]={nativeVlan:dataV};}
     else prof[n.port]={mode:'access',vlan:pd.kind==='ap'?dataV:v};continue;}
    const isTrunk=ks.some(k=>k.trunkPorts.some(t=>t.dev.id===s.id&&t.port===n.port))||(pd.kind==='switch'&&ks.some(k=>k.sws.has(pd.id)));
@@ -201,7 +201,7 @@ function planFor(b:Board,full:Board):{design:Design;steps:BuildStep[];active:boo
   const vNames:Record<string,string>={99:'MGMT',[VL.data]:'DATA',[VL.voice]:'VOICE',[VL.guest]:'GUEST',[VL.servers]:'SERVERS',30:'GUEST',1:'default'};
   if(!Object.keys(prof).length&&!stpPrio)continue;
   lines.push(...l2Cli(s,vl.filter(v=>v!==1).map(v=>[v,vNames[v]??`VLAN${v}`] as [number,string]),prof,extra,stpPrio));
-  step({check:()=>{const x=dv(s.id);return Object.entries(prof).every(([p,pr])=>{const q=portProfile(x,p);return pr.mode==='access'?q.mode==='access'&&q.vlan===pr.vlan:q.mode==='trunk'&&pr.allowed.every(v=>q.allowed.includes(v));})&&Object.entries(extra).every(([p,e])=>(!e.voiceVlan||x.net?.ifaces?.[p]?.voiceVlan===e.voiceVlan)&&(!e.channelGroup||!!x.net?.ifaces?.[p]?.channelGroup));},id:`build:l2:${s.id}`,phase:'l2',priority:90,device:s.id,title:`Configure ${s.name}'s VLANs and ports (${vl.join(', ')}${Object.values(extra).some(e=>e.channelGroup)?', LACP':''})`,
+  step({check:()=>{const x=dv(s.id);return Object.entries(prof).every(([p,pr])=>{const q=portProfile(x,p);return pr.mode==='access'?q.mode==='access'&&q.vlan===pr.vlan:q.mode==='trunk'&&pr.allowed.every(v=>q.allowed.includes(v));})&&Object.entries(extra).every(([p,e])=>(!e.voiceVlan||voiceOf(x,p)===e.voiceVlan)&&(!e.channelGroup||!!x.net?.ifaces?.[p]?.channelGroup));},id:`build:l2:${s.id}`,phase:'l2',priority:90,device:s.id,title:`Configure ${s.name}'s VLANs and ports (${vl.join(', ')}${Object.values(extra).some(e=>e.channelGroup)?', LACP':''})`,
    why:`Each kind of endpoint gets its own VLAN (${vl.map(v=>vNames[v]??v).join(', ')}): access ports for hosts${Object.values(extra).some(e=>e.voiceVlan)?', a voice VLAN for phones':''}, 802.1Q trunks toward the gateway${Object.values(extra).some(e=>e.channelGroup)?', parallel uplinks bundled with LACP so both carry traffic':''}${stpPrio?`, and this switch as spanning-tree ${stpPrio===4096?'root':'backup root'} so the topology follows the gateways`:''}.`,
    cli:[{device:s.id,lines:cfgWrap(s,lines)}],verify:verify(s,'vlan'),
    apply:edit([s.id],g=>{const x=g(s.id),n=net(x);x.portProfiles={...(x.portProfiles??{}),...prof};n.vlans??={};for(const v of vl)if(v!==1)n.vlans[String(v)]=vNames[v]??`VLAN${v}`;
@@ -327,9 +327,10 @@ function l2Cli(s:Device,vlans:[number,string][],prof:Record<string,PortProfile>,
    if(extra[p]?.nativeVlan&&extra[p].nativeVlan!==1)out.push(`set interfaces ${n} native-vlan-id ${extra[p].nativeVlan}`);if(extra[p]?.voiceVlan)out.push(`set switch-options voip interface ${n}.0 vlan ${extra[p].voiceVlan}`);}
   for(const [ae,pr] of aes)out.push(`set chassis aggregated-devices ethernet device-count ${aes.size}`,`set interfaces ae${ae} aggregated-ether-options lacp active`,`set interfaces ae${ae} unit 0 family ethernet-switching interface-mode ${pr.mode}`,...(pr.mode==='access'?[pr.vlan]:pr.allowed).map(v=>`set interfaces ae${ae} unit 0 family ethernet-switching vlan members ${v}`));
   if(stp)out.push(`set protocols rstp bridge-priority ${stp/1024}k`);return out;}
- if(f==='fortios'){if(vlans.length)out.push('config switch vlan',...vlans.flatMap(([v,n])=>[` edit ${v}`,`  set description "${n}"`,' next']),'end');
+ if(f==='fortios'){const vv=Object.values(extra).find(e=>e.voiceVlan)?.voiceVlan;if(vlans.length)out.push('config switch vlan',...vlans.flatMap(([v,n])=>[` edit ${v}`,`  set description "${n}"`,' next']),'end');
   out.push('config switch interface',...P.flatMap(([p,pr])=>[` edit "${ifName(s,p)}"`,...(pr.mode==='access'?[`  set native-vlan ${pr.vlan}`]:[`  set native-vlan ${extra[p]?.nativeVlan??1}`,`  set allowed-vlans ${pr.allowed.filter(v=>v!==(extra[p]?.nativeVlan??1)).join(' ')}`]),...(pr.mode==='access'?['  set edge-port enabled']:[]),' next']),'end');
   const lags=new Map<number,string[]>();for(const [p,e] of Object.entries(extra))if(e.channelGroup){const l=lags.get(e.channelGroup.id)??[];l.push(p);lags.set(e.channelGroup.id,l);}
+  if(vv)out.push('config switch lldp-profile',' edit "default"','  config med-network-policy','   edit "voice"','    set status enable',`    set vlan ${vv}`,'    set assign-vlan enable','    set dscp 46','   next','  end',' next','end');
   if(lags.size)out.push('config switch trunk',...[...lags].flatMap(([id,ps])=>[` edit "LAG${id}"`,'  set mode lacp-active',`  set members ${ps.map(p=>`"${ifName(s,p)}"`).join(' ')}`,' next']),'end');return out;}
  if(f==='gui'){out.push(...vlans.map(([v,n])=>`Settings › Networks › Create VLAN ${v} "${n}"`),...P.map(([p,pr])=>`Ports › ${ifName(s,p)} › ${pr.mode==='access'?`Native VLAN ${pr.vlan}`:`Tagged VLANs ${pr.allowed.join(',')}`}`));return out;}
  if(f==='aruba'){const voice=new Set(Object.values(extra).map(e=>e.voiceVlan).filter(Boolean));for(const [v,n] of vlans)out.push(`vlan ${v}`,` name ${n}`,...(voice.has(v)?[' voice']:[]),'exit');

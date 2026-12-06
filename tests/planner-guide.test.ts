@@ -7,6 +7,7 @@ import {flavorOf} from '../src/cli/common.ts';
 import {unsavedChanges} from '../src/cli/assist.ts';
 import {capacityReport} from '../src/capacity.ts';
 import type {Board} from '../src/board.ts';
+import {cableLengthM} from '../src/export/data.ts';
 
 const TIERS:NetworkTier[]=['home','small-business','commercial','enterprise','data-center'];
 const ORDER:BuildPhase[]=['rack','power','cable','console','base','l2','l3','services','endpoints','verify','save'];
@@ -43,9 +44,11 @@ test('build guide: ordered phases, exact CLI per device, verify commands, cablin
  }
 });
 
-test('unconfigured variant + typing every guide step into the consoles rebuilds a healthy network (every tier)',()=>{
- for(const t of TIERS){
-  const p=planNetwork(defaultRequest(t),{unconfigured:true});
+const VARIANTS:[string,import('../src/planner/index.ts').PlanRequest][]=[...TIERS.map(t=>[t,defaultRequest(t)] as [string,import('../src/planner/index.ts').PlanRequest]),
+ ...(['juniper','aruba','mixed'] as const).flatMap(v=>(['small-business','commercial','enterprise','data-center'] as NetworkTier[]).map(t=>[`${t}/${v}`,{...defaultRequest(t),vendor:v}] as [string,import('../src/planner/index.ts').PlanRequest]))];
+test('unconfigured variant + typing every guide step into the consoles rebuilds a healthy network (every tier and vendor)',()=>{
+ for(const [t,req] of VARIANTS){
+  const p=planNetwork(req,{unconfigured:true});
   assert.equal(p.unconfigured,true);
   const net=p.board.devices.filter(d=>['switch','router','firewall'].includes(d.kind)&&!/^(ISP|MPLS-PE)/.test(d.name));
   assert.ok(net.every(d=>!d.net&&!d.portProfiles),`${t}: factory configs`);
@@ -56,6 +59,28 @@ test('unconfigured variant + typing every guide step into the consoles rebuilds 
   for(const d of r.board.devices)if(configurableByCli(d)&&flavorOf(d)==='ios')assert.equal(unsavedChanges(d),0,`${t}: ${d.name} saved`);
   const crit=capacityReport(r.board).limits.filter(l=>l.severity==='critical');assert.deepEqual(crit.map(l=>l.title),[],`${t}: capacity`);
   // UI-only devices (web UI / controller) are the only steps that use apply
-  for(const s of p.buildGuide!.filter(x=>x.apply)){const d=p.board.devices.find(x=>x.id===s.device)!;assert.ok(!configurableByCli(d)||/remaining settings/.test(s.title),`${t}: ${d.name}`);}
+  for(const s of p.buildGuide!.filter(x=>x.apply)){const d=p.board.devices.find(x=>x.id===s.device)!;assert.ok(!configurableByCli(d),`${t}: ${d.name} (${flavorOf(d)}) needs a UI/apply step`);}
+ }
+});
+
+test('campus racks: one IDF per floor with access switches, fibre enclosure and fibre risers to the MDF/distribution',()=>{
+ for(const t of ['commercial','enterprise'] as NetworkTier[]){
+  const p=planNetwork(defaultRequest(t)),b=p.board,rk=(id:string)=>b.racks.find(r=>r.id===b.devices.find(d=>d.id===id)?.rack)?.name??'';
+  const acc=b.devices.filter(d=>/ACC-\d+-\d+$/.test(d.name)&&!/^BR/.test(d.name));assert.ok(acc.length>0);
+  for(const a of acc){const r=rk(a.id);assert.match(r,t==='commercial'?/^IDF-\d+$/:/^B\d+-IDF-\d+$/,`${a.name} in ${r}`);
+   const floor=a.name.match(/ACC-(\d+)-/)![1];assert.ok(r.endsWith(`IDF-${floor}`),`${a.name} on floor ${floor} but in ${r}`);
+   assert.ok(b.devices.some(d=>d.kind==='patch'&&d.rack===a.rack),`${r} has a fibre enclosure`);}
+  for(const r of b.racks.filter(x=>/MDF$|^MDF/.test(x.name)))assert.ok(!b.devices.some(d=>d.rack===r.id&&/ACC-/.test(d.name)&&!/^BR/.test(d.name)),`no access switch in ${r.name}`);
+  // uplinks: access → IDF enclosure → riser → MDF enclosure → gateway, all fibre, with planned lengths
+  const viaPanel=b.cables.filter(c=>[c.a,c.b].some(e=>b.devices.find(d=>d.id===e.device)?.kind==='patch'));
+  assert.ok(viaPanel.length>=acc.length*3&&viaPanel.every(c=>c.media==='fiber'));
+  const risers=viaPanel.filter(c=>[c.a,c.b].every(e=>b.devices.find(d=>d.id===e.device)?.kind==='patch'));assert.ok(risers.length>=acc.length&&risers.every(c=>{const m=cableLengthM(b,c);return m>=3&&m<=400;}),'riser lengths');
+  const horiz=b.cables.filter(c=>c.media==='copper'&&[c.a,c.b].some(e=>['workstation','phone','ap'].includes(b.devices.find(d=>d.id===e.device)!.kind)));
+  assert.ok(horiz.length&&horiz.every(c=>cableLengthM(b,c)<=100),'horizontal channel ≤ 100 m (90 m permanent link + cords)');
+  // the guide's rack and cable steps match
+  const g=p.buildGuide!;assert.ok(g.some(s=>s.phase==='rack'&&/IDF-1/.test(s.title)&&s.ui!.some(l=>/FO/.test(l))));
+  const cabLines=g.filter(s=>s.phase==='cable').flatMap(s=>s.ui!);assert.equal(cabLines.length,b.cables.length);
+  assert.ok(cabLines.some(l=>/IDF-1-FO .* → .*MDF-FO/.test(l)||/MDF-FO .* → .*IDF-1-FO/.test(l)),'riser line in the guide');
+  assert.ok(p.bom.some(i=>/48-port/.test(i.role)),'copper patch panels in the BOM');
  }
 });

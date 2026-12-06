@@ -170,7 +170,10 @@ function virtualLoc(b:Board,d:Device,env:Environment):VLoc|undefined{
  if(env==='datacenter'||d.site||(b.sites?.length??0)>0)return;
  let m=vCache.get(b.cables);if(!m){m=new Map();vCache.set(b.cables,m);}
  if(m.has(d.id))return m.get(d.id);
- const fromRack=(r:Rack):VLoc=>{const n=r.name,lettered=n.match(/IDF-(\d+)([A-Z])\b/i),plain=n.match(/IDF-(\d+)/i),bl=n.match(/bldg\s*(\d+)|DIST-(\d+)/i);
+ const fromRack=(r:Rack):VLoc=>{const n0=r.name;
+  const pl=n0.match(/^B(\d+)-(?:IDF-(\d+)|MDF)\b/i);if(pl)return {bldg:Number(pl[1]),floor:pl[2]?Number(pl[2]):1,room:pl[2]?'idf':'mdf'};
+  const pf=n0.match(/^IDF-(\d+)$/i);if(pf)return {bldg:1,floor:Number(pf[1]),room:'idf'};
+  const n=n0,lettered=n.match(/IDF-(\d+)([A-Z])\b/i),plain=n.match(/IDF-(\d+)/i),bl=n.match(/bldg\s*(\d+)|DIST-(\d+)/i);
   if(lettered)return {bldg:Number(lettered[1]),floor:1+lettered[2].toUpperCase().charCodeAt(0)-65,room:'idf'};
   if(plain)return {bldg:1,floor:1+Number(plain[1]),room:'idf'};// MDF on floor 1, IDF-n serves floor n+1
   if(bl)return {bldg:Number(bl[1]??bl[2]),floor:1,room:'idf'};

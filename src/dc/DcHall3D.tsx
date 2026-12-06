@@ -6,7 +6,7 @@ import * as T from 'three';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import type {Board} from '../board.ts';
 import {CABINETS,COOLING_UNITS} from './catalog.ts';
-import {calc,dcSite,readDc,rowRect,COLD_AISLE_M,HOT_AISLE_M,TRAY_HEIGHT_M} from './model.ts';
+import {calc,crahRect,dcSite,readDc,rowRect,COLD_AISLE_M,HOT_AISLE_M,TRAY_HEIGHT_M} from './model.ts';
 
 export type DcHall3DProps={board:Board;siteId:string;hallId?:string;heatMap?:boolean;onPickRack?:(rackId:string)=>void};
 const heatColor=(c:number)=>{const t=Math.max(0,Math.min(1,(c-18)/17));return new T.Color().setHSL((1-t)*.62,.75,.55);};
@@ -55,7 +55,10 @@ export function DcHall3D({board,siteId,hallId,heatMap:heat0=false,onPickRack}:Dc
    for(let i=1;i<t.path.length;i++){const [a,b]=[t.path[i-1],t.path[i]],dx=b[0]-a[0],dz2=b[1]-a[1],len=Math.hypot(dx,dz2);if(len<.01)continue;
     const seg=new T.Mesh(new T.BoxGeometry(len,t.kind==='fibre-raceway'?.1:.05,w),mat(col,{roughness:.6}));seg.position.set((a[0]+b[0])/2,y,(a[1]+b[1])/2);seg.rotation.y=-Math.atan2(dz2,dx);g.add(seg);}}
   // CRAH units
-  for(const u of hall.crah){const spec=COOLING_UNITS[u.model];box((spec?.widthMm??2550)/1000,1.95,(spec?.depthMm??900)/1000,u.x,0,u.y,mat(0xe5edf3));box((spec?.widthMm??2550)/1000-.1,1.4,.01,u.x+.05,.3,u.rot===180?u.y-.005:u.y+(spec?.depthMm??900)/1000,mat(0x94a3b8));}
+  for(const u of hall.crah){const spec=COOLING_UNITS[u.model],cr=crahRect(u);box(cr.w,1.95,cr.d,cr.x,0,cr.y,mat(0xe5edf3));if(u.rot===90||u.rot===270)continue;box((spec?.widthMm??2550)/1000-.1,1.4,.01,u.x+.05,.3,u.rot===180?u.y-.005:u.y+(spec?.depthMm??900)/1000,mat(0x94a3b8));}
+  // CDUs (in-row) with blue/red TCS headers along liquid rows
+  for(const c of hall.cdus??[])box(.6,2,1.2,c.x,0,c.y,mat(0x67e8f9));
+  for(const row of hall.rows.filter(r=>r.racks.some(x=>x.cooling==='dlc'))){const rr=rowRect(row),fz=row.facing==='south'?rr.y+rr.d+.1:rr.y-.2;box(rr.w,.08,.08,rr.x,.15,fz,mat(0x0ea5e9));box(rr.w,.08,.08,rr.x,.3,fz,mat(0xef4444));}
   // PDUs
   for(const p of hall.pdus)box(.8,1.9,1.2,p.x,0,p.y,mat(p.side==='A'?0x93b4f5:0xf8b98a));
   // cold aisles tint on the floor

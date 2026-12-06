@@ -11,7 +11,9 @@ export const catalog={switch:{name:'Ethernet switch',u:1,ports:['Cu1','Cu2','Cu3
 export type PortProfile={mode:'access';vlan:number}|{mode:'trunk';allowed:number[]};
 export type Kind=keyof typeof catalog;
 export type Device={id:string;kind:Kind;name:string;x:number;y:number;power:boolean;vlan:number;rack:string;unit:number;disabled:string[];portProfiles?:Record<string,PortProfile>;reference?:Reference;optics?:Record<string,OpticKind>;psus?:[boolean,boolean];pulledFan?:number;stackOn?:string;stackBackplane?:boolean;yaw?:number;modelKey?:ApplianceModel;net?:NetConfig;/** Fan/PSU airflow override (default front-to-back = port-side intake). */airflow?:'front-to-back'|'back-to-front';/** Field-replaceable unit state (PSU/fan/module bays, ID beacon). Missing entries = installed and healthy. */hw?:HwState;site?:string;zone?:string};
-export type HwState={psus?:{slot:number;installed:boolean;failed?:boolean;model?:string}[];fans?:{slot:number;installed:boolean;failed?:boolean}[];modules?:{slot:string;model?:string;installed:boolean}[];beacon?:boolean};
+/** airflow: module direction (port-side intake/exhaust); absent = matches the mounting. */
+export type ModuleAirflowDir='port-side-intake'|'port-side-exhaust';
+export type HwState={psus?:{slot:number;installed:boolean;failed?:boolean;model?:string;airflow?:ModuleAirflowDir}[];fans?:{slot:number;installed:boolean;failed?:boolean;airflow?:ModuleAirflowDir}[];modules?:{slot:string;model?:string;installed:boolean}[];beacon?:boolean};
 /** `standard` defaults to 19-inch EIA; 'orv3' is a 21-inch Open Rack V3 bay counted in 48 mm OpenU. */
 export type Rack={id:string;name:string;units:number;standard?:RackStandard;/** Floor-plan row letter (default 'A'); rows alternate facing so fronts share a cold aisle. */row?:string;/** Blanking panels in empty U (default true). */blanking?:boolean;site?:string;zone?:string};
 export type {RackStandard};
@@ -128,8 +130,9 @@ function parseHw(v:unknown,dev:string):HwState{
  if(!v||typeof v!=='object'||Array.isArray(v))bad();const h=v as Record<string,unknown>,out:HwState={};
  const arr=(x:unknown)=>{if(x===undefined)return undefined;if(!Array.isArray(x)||x.length>16)bad();return x as Record<string,unknown>[];};
  const model=(m:unknown)=>m===undefined?undefined:typeof m==='string'&&m.length<=40?m:bad();
- const ps=arr(h.psus);if(ps)out.psus=ps.map(p=>{if(!p||!int(p.slot,1,16)||typeof p.installed!=='boolean'||(p.failed!==undefined&&typeof p.failed!=='boolean'))bad();const m=model(p.model);return {slot:p.slot as number,installed:p.installed as boolean,...(p.failed?{failed:true}:{}),...(m?{model:m}:{})};});
- const fs=arr(h.fans);if(fs)out.fans=fs.map(p=>{if(!p||!int(p.slot,1,16)||typeof p.installed!=='boolean'||(p.failed!==undefined&&typeof p.failed!=='boolean'))bad();return {slot:p.slot as number,installed:p.installed as boolean,...(p.failed?{failed:true}:{})};});
+ const af=(a:unknown)=>a===undefined?{}:a==='port-side-intake'||a==='port-side-exhaust'?{airflow:a as ModuleAirflowDir}:bad();
+ const ps=arr(h.psus);if(ps)out.psus=ps.map(p=>{if(!p||!int(p.slot,1,16)||typeof p.installed!=='boolean'||(p.failed!==undefined&&typeof p.failed!=='boolean'))bad();const m=model(p.model);return {slot:p.slot as number,installed:p.installed as boolean,...(p.failed?{failed:true}:{}),...(m?{model:m}:{}),...af(p.airflow)};});
+ const fs=arr(h.fans);if(fs)out.fans=fs.map(p=>{if(!p||!int(p.slot,1,16)||typeof p.installed!=='boolean'||(p.failed!==undefined&&typeof p.failed!=='boolean'))bad();return {slot:p.slot as number,installed:p.installed as boolean,...(p.failed?{failed:true}:{}),...af(p.airflow)};});
  const ms=arr(h.modules);if(ms)out.modules=ms.map(p=>{if(!p||typeof p.slot!=='string'||!/^[A-Za-z0-9 -]{1,12}$/.test(p.slot)||typeof p.installed!=='boolean')bad();const m=model(p.model);return {slot:p.slot as string,installed:p.installed as boolean,...(m?{model:m}:{})};});
  if(h.beacon!==undefined){if(typeof h.beacon!=='boolean')bad();if(h.beacon)out.beacon=true;}
  return out;

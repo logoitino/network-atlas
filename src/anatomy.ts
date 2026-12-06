@@ -6,6 +6,7 @@ import type {Board,Device} from './board.ts';
 import {panelSpec,C9407R_SLOTS,BEACON_LEGENDS,type Extra,type Jack,type PanelSpec} from './panels.ts';
 import {deviceOnline,fanBays,psuBays} from './hardware.ts';
 import {powerProfile,PSU_PID} from './power.ts';
+import {airflowProblems,psuSpec} from './psuSpec.ts';
 import {poePort,poeSummary,portStat} from './portTelemetry.ts';
 import {carrier,ports} from './board.ts';
 import {physicalPortForSlot} from './physicalPorts.ts';
@@ -26,6 +27,7 @@ export function moduleOfPort(d:D,port:string):string|undefined{
  if(m==='backpack'){const n=j.label.match(/^eth(\d+)\//)?.[1];return n?`LC${n}`:undefined;}
  if(m==='arista-7368x4'){const n=j.label.match(/^Ethernet(\d+)\//)?.[1];return n?`LC${n}`:undefined;}
  if((m==='c9300-48p'||(!m&&d.kind==='switch'&&!d.reference))&&/^Te1\/1\//.test(j.label))return 'NM';
+ if(m==='gb300-compute-tray'){const cx=j.label.match(/^CX8 (\d)/)?.[1];if(cx)return `CX8-${cx}`;if(/^DPU/.test(j.label))return 'DPU';}
  if(m==='c9200-48p'&&/^TenGigabitEthernet1\/1\//.test(j.label))return 'NM';
  if(m==='c9300x-48hx'&&/^TwentyFiveGigE1\/1\//.test(j.label))return 'NM';
  if(m==='ex4400-48p'&&/^xe-0\/2\//.test(j.label))return 'EM';
@@ -41,6 +43,8 @@ export function moduleSlots(d:D):{slot:string;model:string}[]{
  if(m==='arista-7368x4')return range('LC',8,'7368X4-16C (16 × 100G QSFP28)');
  if(m==='c9300-48p'||(!m&&d.kind==='switch'&&!d.reference))return [{slot:'NM',model:'C9300-NM-8X (8 × 10G SFP+)'}];
  if(m==='ex4300-48p')return [{slot:'PIC2',model:'EX-UM-4X4SFP (4 × 10G SFP+)'}];
+ if(m==='gb300-compute-tray')return [...[1,2,3,4].map(i=>({slot:`CX8-${i}`,model:'ConnectX-8 SuperNIC (800G OSFP)'})),{slot:'DPU',model:'BlueField-3 DPU (2 × 200G)'},{slot:'GPU-BOARD',model:'4 × Blackwell Ultra + 2 × Grace on cold plates'}];
+ if(m==='gb300-nvswitch-tray')return [{slot:'CARTRIDGE',model:'NVLink 5 copper cable cartridge (rear spine)'}];
  if(m==='c9200-48p')return [{slot:'NM',model:'C9200-NM-4X (4 × 10G SFP+)'}];
  if(m==='c9300x-48hx')return [{slot:'NM',model:'C9300X-NM-8Y (8 × 1/10/25G SFP28)'}];
  if(m==='ex4400-48p')return [{slot:'EM',model:'EX4400-EM-4Y (4 × 1/10/25G SFP28)'}];
@@ -119,7 +123,7 @@ function faceComponents(d:D,s:PanelSpec,side:'front'|'rear'):Component[]{
  const mods=moduleSlots(d);
  s.extras.forEach((e:Extra,i)=>{
   const t=e.text??'',id=`${p}x${i}`;
-  if(e.kind==='psu'){const n=Number(t.match(/(\d+)/)?.[1]??i+1),pr=powerProfile(d),pid=PSU_PID[d.modelKey??''];add({id:`psu:${n}`,kind:'psu',label:`PSU ${n}${pid?` · ${pid}`:''}${pr.psuW?` · ${pr.psuW} W`:''}`,x:e.x,y:e.y,w:e.w,h:e.h,what:'Hot-swap power supply',why:'Two or more supplies on separate feeds keep the device up when one PSU or one PDU fails (N+1 / A+B).',hotSwap:true,failable:true,states:[{state:'ok',look:'solid green',meaning:'Input OK, output OK'},{state:'noinput',look:'solid amber',meaning:'Installed but no AC input / failed'},{state:'off',look:'off',meaning:'Not installed or device off'}]});}
+  if(e.kind==='psu'){const n=Number(t.match(/(\d+)/)?.[1]??i+1),pr=powerProfile(d),ps=psuSpec(d),pid=PSU_PID[d.modelKey??'']??(ps&&ps.pid!=='generic'?ps.pid:undefined);add({id:`psu:${n}`,kind:'psu',label:`PSU ${n}${pid?` · ${pid}`:''}${pr.psuW?` · ${pr.psuW} W`:''}`,x:e.x,y:e.y,w:e.w,h:e.h,what:'Hot-swap power supply',why:'Two or more supplies on separate feeds keep the device up when one PSU or one PDU fails (N+1 / A+B).',hotSwap:true,failable:true,states:[{state:'ok',look:'solid green',meaning:'Input OK, output OK'},{state:'noinput',look:'solid amber',meaning:'Installed but no AC input / failed'},{state:'off',look:'off',meaning:'Not installed or device off'}]});}
   else if(e.kind==='module'&&/^FAN\s*(\d+)/i.test(t)){const n=Number(t.match(/(\d+)/)![1]);add({id:`fan:${n}`,kind:'fan',label:`Fan tray ${n}`,x:e.x,y:e.y,w:e.w,h:e.h,what:'Hot-swap fan tray',why:'Moves air front-to-back (or back-to-front) through the chassis; one failed tray is tolerated, temperature rises until it is replaced.',hotSwap:true,failable:true,states:[{state:'ok',look:'solid green',meaning:'Spinning at speed'},{state:'fault',look:'solid amber',meaning:'Failed or removed'}]});}
   else if(e.kind==='module'&&/^BBU\s*(\d+)/i.test(t)){const n=Number(t.match(/(\d+)/)![1]);add({id:`psu:${n}`,kind:'psu',label:`BBU module ${n}`,x:e.x,y:e.y,w:e.w,h:e.h,what:'Lithium-ion battery backup module',why:'Holds the 48 V busbar up through utility interruptions until generators start.',hotSwap:true,failable:true});}
   else if(e.kind==='module'&&/busbar/i.test(t))add({id:'power:busbar',kind:'power-inlet',label:t,x:e.x,y:e.y,w:e.w,h:e.h,what:'48 V DC busbar connector (Open Rack V3)',why:'Blind-mates to the rack busbar: no power cords, power comes from the rack power shelf.'});
@@ -274,5 +278,6 @@ export function hwStatus(d:Device,o:{inletC?:number;traffic?:number}={}):HwStatu
  for(const f of fanList)if(!f.installed)alarms.push(`Fan tray ${f.slot} not present`);else if(f.failed)alarms.push(`Fan tray ${f.slot} failed`);
  for(const m of modules)if(!m.installed)alarms.push(`Module ${m.slot} removed: its ports are down`);
  if(temps.asic>=85)alarms.push(`ASIC temperature ${temps.asic} °C above warning threshold (85 °C)`);
+ alarms.push(...airflowProblems(d));
  return {psus,fans,modules,temps,alarms,redundant};
 }

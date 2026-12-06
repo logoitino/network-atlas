@@ -3,7 +3,8 @@
    air residual, leak detection and the related design checks. Values are approx teaching values. */
 import type {Board,Site} from '../board.ts';
 import {CDUS,CABINETS,COOLING_TYPES,LIQUID,LIQUID_FRACTION} from './catalog.ts';
-import {addRow,allSlots,dcSite,readDc,rowRect,withDc,type DcHall,type DcIssue,type DcModel} from './model.ts';
+import {rackPower} from '../power.ts';
+import {addRow,allSlots,dcSite,readDc,resizePlant,rowRect,slotCooling,withDc,type DcHall,type DcIssue,type DcModel} from './model.ts';
 
 /** TCS flow (L/min) for `kW` of liquid heat at ΔT (K). */
 export const flowLpm=(kW:number,dT:number=LIQUID.designDeltaT)=>Math.round(kW/(LIQUID.tcsRho/1000*LIQUID.tcsCp*dT)*60*10)/10;
@@ -14,8 +15,8 @@ export const liquidFraction=(cooling?:string,rdhx?:boolean)=>cooling==='dlc'?(rd
 export function addAiRow(board:Board,siteId:string,hallId:string,o:{count?:number;cabinet?:string;kW?:number;cdu?:string;rdhx?:boolean;pair?:boolean}={}):Board{
  const before=new Set(readDc(dcSite(board,siteId))?.halls.find(h=>h.id===hallId)?.rows.map(r=>r.id)??[]);
  const cab=o.cabinet&&CABINETS[o.cabinet]?o.cabinet:'nvidia-gb300-nvl72',kW=o.kW??135;
- const b=addRow(board,siteId,hallId,{cabinet:cab,count:o.count??4,kW,pair:o.pair});
- return withDc(b,siteId,m=>{const h=m.halls.find(x=>x.id===hallId);if(!h)return;const cdu=CDUS[o.cdu??'coolit-chx750']??CDUS['coolit-chx750'];
+ const b=addRow(board,siteId,hallId,{cabinet:cab,count:o.count??4,kW,pair:o.pair,resize:false,freshPair:true,role:'ai'});
+ return resizePlant(withDc(b,siteId,m=>{const h=m.halls.find(x=>x.id===hallId);if(!h)return;const cdu=CDUS[o.cdu??'coolit-chx750']??CDUS['coolit-chx750'];
   for(const row of h.rows.filter(r=>!before.has(r.id))){row.role='ai';
    const liq=row.racks.length*kW*liquidFraction('dlc',o.rdhx),n=Math.max(1,Math.ceil(liq/cdu.kW))+1,rr=rowRect(row);(h.cdus??=[]);
    const ids:string[]=[];for(let i=0;i<n;i++){const east=i%2===1,k=Math.floor(i/2),id=`${row.id}-cdu-${i+1}`;ids.push(id);
@@ -25,7 +26,7 @@ export function addAiRow(board:Board,siteId:string,hallId:string,o:{count?:numbe
   const right=Math.max(...h.cdus!.map(c=>c.x+1.4)),left=Math.min(...h.cdus!.map(c=>c.x));
   if(right>h.x+h.w-1.8)h.w=Math.round((right-h.x+1.8)*10)/10;
   if(left<h.x+1.2){const dx=Math.round((h.x+1.2-left)*10)/10;for(const r of h.rows)r.x=Math.round((r.x+dx)*10)/10;for(const c of h.cdus!)c.x=Math.round((c.x+dx)*10)/10;for(const t of h.trays)t.path=t.path.map(([x,y])=>[Math.round((x+dx)*100)/100,y]);for(const bw of h.busways)bw.path=bw.path.map(([x,y])=>[Math.round((x+dx)*100)/100,y]);h.w=Math.round((h.w+dx)*10)/10;}
- });
+ }),siteId);
 }
 export type LiquidRack={slotId:string;label:string;hallId:string;kW:number;liquidKW:number;airKW:number;flowLpm:number;supplyC:number;returnC:number;cdu?:string;rdhx:boolean};
 export type CduLoad={id:string;hallId:string;model:string;kW:number;loadKW:number;loadPct:number;flowLpm:number;flowMaxLpm:number;racks:number};
@@ -34,8 +35,8 @@ export type LiquidPlan={racks:LiquidRack[];cdus:CduLoad[];totalLiquidKW:number;t
 export function liquidPlan(board:Board,site:Site|string,o:{tcsSupplyC?:number;fwsClass?:keyof typeof LIQUID.fwsSupplyC}={}):LiquidPlan|undefined{
  const s=typeof site==='string'?dcSite(board,site):site,m=readDc(s);if(!m)return;
  const tcs=o.tcsSupplyC??30,fws=LIQUID.fwsSupplyC[o.fwsClass??'W27'],racks:LiquidRack[]=[];
- for(const p of allSlots(m)){const frac=liquidFraction(p.slot.cooling,p.slot.liquid?.rdhx);if(!frac||p.slot.cooling==='rdhx')continue;
-  const kW=p.slot.kWDesign,liq=kW*frac,f=flowLpm(liq);racks.push({slotId:p.slot.id,label:p.slot.label??p.slot.id,hallId:p.hall.id,kW,liquidKW:Math.round(liq*10)/10,airKW:Math.round((kW-liq)*10)/10,flowLpm:f,supplyC:tcs,returnC:tcs+LIQUID.designDeltaT,...(p.slot.liquid?.cdu?{cdu:p.slot.liquid.cdu}:{}),rdhx:Boolean(p.slot.liquid?.rdhx)});}
+ for(const p of allSlots(m)){const devs=p.slot.rackId?board.devices.filter(d=>d.rack===p.slot.rackId):[],cl=slotCooling(p.slot,devs),frac=liquidFraction(cl,p.slot.liquid?.rdhx);if(!frac||cl==='rdhx')continue;
+  const live=p.slot.rackId&&devs.length?rackPower(board,p.slot.rackId,{traffic:1}).drawW/1000:0,kW=Math.max(p.slot.kWDesign,live),liq=kW*frac,f=flowLpm(liq);racks.push({slotId:p.slot.id,label:p.slot.label??p.slot.id,hallId:p.hall.id,kW,liquidKW:Math.round(liq*10)/10,airKW:Math.round((kW-liq)*10)/10,flowLpm:f,supplyC:tcs,returnC:tcs+LIQUID.designDeltaT,...(p.slot.liquid?.cdu?{cdu:p.slot.liquid.cdu}:{}),rdhx:Boolean(p.slot.liquid?.rdhx)});}
  const cdus:CduLoad[]=m.halls.flatMap(h=>(h.cdus??[]).map(c=>{const spec=CDUS[c.model],rs=racks.filter(r=>r.cdu===c.id),load=rs.reduce((a,r)=>a+r.liquidKW,0),flow=rs.reduce((a,r)=>a+r.flowLpm,0);
   return {id:c.id,hallId:h.id,model:spec?`${spec.vendor} ${spec.model}`:c.model,kW:c.kW,loadKW:Math.round(load*10)/10,loadPct:Math.round(load/c.kW*100),flowLpm:Math.round(flow),flowMaxLpm:spec?.flowLpm??0,racks:rs.length};}));
  const totalLiquid=racks.reduce((a,r)=>a+r.liquidKW,0);

@@ -41,6 +41,7 @@ import './path/path.css';
 import WorldView from './world/WorldView';
 import './world/world.css';
 import {devicesIn,importAsSiteDetailed} from './world/sites';
+import {siteWarnings} from './world/infra';
 import {DcHall3D} from './dc/DcHall3D';
 import './dc/dc.css';
 import {SPECS} from './specs/data';
@@ -918,7 +919,7 @@ export function Builder({view:viewProp,onNavigate}:{view:'network'|'dc'|'world';
       onOpenDevice={id=>{select(id);setFocus({kind:'device',id});onNavigate?.('network');window.setTimeout(()=>zoomToDevice(id),60);}}
       onOpenSite={sid=>{const ids=devicesIn(board,sid).map(d=>d.id);onNavigate?.(board.sites?.find(s=>s.id===sid)?.kind==='datacenter'?'datacenter':'network');if(ids[0]){select(ids[0]);window.setTimeout(()=>fitRef.current(),60);}}}
       health={sid=>{const ids=new Set(devicesIn(board,sid).map(d=>d.id));const bad=allAdvice.some(a=>ids.has(a.target.device)&&a.kind==='fix'&&a.priority>=85),warn=allAdvice.some(a=>ids.has(a.target.device)&&(a.kind==='fix'||a.kind==='setup')&&a.priority>=60);return bad?'bad':warn?'warn':'ok';}}
-      healthDetail={(sid:string)=>{const ids=new Set(devicesIn(board,sid).map(d=>d.id));return allAdvice.filter(a=>ids.has(a.target.device)&&(a.kind==='fix'||a.kind==='setup')&&a.priority>=60).slice(0,3).map(a=>a.title);}}/></div>
+      healthDetail={(sid:string)=>{const ids=new Set(devicesIn(board,sid).map(d=>d.id));return allAdvice.filter(a=>ids.has(a.target.device)&&(a.kind==='fix'||a.kind==='setup')&&a.priority>=60).slice(0,3).map(a=>a.title).concat(siteWarnings(board,sid).slice(0,3));}}/></div>
     :view==='dc'&&dcFloor&&dcSiteId&&!chassisOpen?<div className="dc-floor-host"><DcFloor board={board} siteId={dcSiteId} onChange={(nb,m)=>update(nb,m)} onOpenRack={rid=>{setDcFloor(false);const r=board.racks.find(x=>x.id===rid);if(r){setPlacement(r.id);note(`Rack ${r.name}: drag gear into it, or open the 3D racks view.`);}}} onOpenDevice={id=>{setDcFloor(false);select(id);setFocus({kind:'device',id});}} render3D={hallId=><DcHall3D board={board} siteId={dcSiteId} hallId={hallId} heatMap onPickRack={rid=>note(`Rack ${board.racks.find(r=>r.id===rid)?.name??rid}`)}/>}/></div>
     :chassisOpen&&d?<ChassisViewer board={board} device={d} onComponent={sceneComponent} onPatch={(delta,msg)=>patch(d.id,delta,msg)} initialDisassemble={initialDisassemble}/>:!show2D?(view==='network'?<NetworkScene
       board={board}

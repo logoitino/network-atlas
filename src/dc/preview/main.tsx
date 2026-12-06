@@ -4,6 +4,7 @@ import {useState} from 'react';
 import {blank,make,type Board} from '../../board.ts';
 import {addDcSite,adoptBoardRacks,allSlots,readDc,dcSite,withDc,ensureDc} from '../model.ts';
 import {DcFloor} from '../DcFloor.tsx';
+import {addAiRow} from '../liquid.ts';
 import {DcHall3D} from '../DcHall3D.tsx';
 import {planNetwork} from '../../planner/index.ts';
 import {defaultRequest} from '../../planner/types.ts';
@@ -11,6 +12,9 @@ const q=new URLSearchParams(location.search),mode=q.get('mode')??'floor';
 function seed():{board:Board;siteId:string}{
  if(mode==='planner'){const b=planNetwork(defaultRequest('data-center')).board;const r=addDcSite(b,'Prineville F16 pod',{rowsPerHall:1,racksPerRow:1,maxBoardRacks:0,rackModel:'ocp-orv3',kWPerRack:12,coolingType:'crah-slab'});return {board:adoptBoardRacks(r.board,r.siteId),siteId:r.siteId};}
  if(mode==='pod'){const b=planNetwork(defaultRequest('data-center')).board;return {board:ensureDc({...b,sites:[{id:'dc1',name:'Pod',kind:'datacenter',x:0,y:0,w:120,h:80}]},'dc1',{halls:2,rowsPerHall:4,racksPerRow:10,kWPerRack:17,redundancy:'N+1'}),siteId:'dc1'};}
+ if(mode==='ai'){let {board,siteId}=addDcSite(blank(),'AI campus DC1',{rowsPerHall:2,racksPerRow:8,kWPerRack:10,containment:'hot',redundancy:'2N',coolingType:'crah-slab'});
+  for(let i=0;i<8;i++){const rk=board.racks[i].id;for(let u=1;u<=20;u+=2)board.devices.push({...make('server',u),id:`s${i}-${u}`,name:`srv-${i}-${u}`,rack:rk,unit:u});}
+  board=addAiRow(board,siteId,'hall-1',{count:6});return {board,siteId};}
  if(mode==='setup')return {board:blank(),siteId:'new-dc'};
  let {board,siteId}=addDcSite(blank(),'Ashburn DC1',{rowsPerHall:4,racksPerRow:10,kWPerRack:8,containment:'hot',redundancy:'2N'});
  for(let i=0;i<6;i++){const rk=board.racks[i].id;for(let u=1;u<=30;u+=2)board.devices.push({...make('server',u),id:`s${i}-${u}`,name:`srv-${i}-${u}`,rack:rk,unit:u});}

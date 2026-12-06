@@ -59,7 +59,7 @@ export class Kit{
   }
  }
  /** Cable two devices with the first cable type that fits free ports on both. Throws if nothing fits. */
- link(a:string,z:string,types:CableType[],o:{pa?:string;pz?:string;conA?:string[];conZ?:string[];filterZ?:(d:Device,p:string)=>boolean}={}):{pa:string;pz:string;type:CableType}{
+ link(a:string,z:string,types:CableType[],o:{pa?:string;pz?:string;conA?:string[];conZ?:string[];filterZ?:(d:Device,p:string)=>boolean;lengthM?:number}={}):{pa:string;pz:string;type:CableType}{
   let why='';
   for(const type of types){
    const pa=o.pa??this.freePort(a,type,o.conA),pz=o.pz??this.freePort(z,type,o.conZ,[],o.filterZ);
@@ -67,9 +67,32 @@ export class Kit{
    const r=plugCable(this.b,{device:a,port:pa},{device:z,port:pz},type);
    if(!r.board){why=r.reason;continue;}
    this.b=r.board;this.used.add(a+'|'+pa);this.used.add(z+'|'+pz);
+   if(o.lengthM)this.b.cables[this.b.cables.length-1].lengthM=Math.round(o.lengthM*10)/10;
    return {pa,pz,type};
   }
   throw new Error(`planner: cannot cable ${a} ↔ ${z}: ${why}`);
+ }
+ /* ---- structured cabling: fibre enclosures (passive LC patch, Fo2n-1 ⇄ Fo2n pass light through) */
+ private panels=new Map<string,string[]>();
+ /** A free front/back pair on a fibre enclosure in `rack` (a new 24-LC enclosure is mounted when the last one is full). */
+ panelPair(rack:string,name:string,x:number,y:number):{id:string;front:string;back:string}{
+  const list=this.panels.get(rack)??[];this.panels.set(rack,list);
+  for(const id of list){const d=this.d(id);for(let n=1;n+1<=ports(d).length;n+=2){const f=`Fo${n}`,bk=`Fo${n+1}`;if(!this.used.has(id+'|'+f)&&!this.used.has(id+'|'+bk))return {id,front:f,back:bk};}}
+  const id=this.add('patch',`${name}${list.length?`-${list.length+1}`:''}`,x,y,{modelKey:'cch-01u',rack});list.push(id);
+  return {id,front:'Fo1',back:'Fo2'};
+ }
+ /** Riser / backbone run a ⇄ z through a fibre enclosure at each end: patch cord, permanent link, patch cord. */
+ linkVia(a:string,z:string,types:CableType[],o:{conA?:string[];conZ?:string[];near:{rack:string;name:string};far:{rack:string;name:string};riserM:number}):{pa:string;pz:string;type:CableType}{
+  const da=this.d(a),dz=this.d(z);
+  for(const type of types){
+   const pa=this.freePort(a,type,o.conA),pz=this.freePort(z,type,o.conZ);if(!pa||!pz)continue;
+   const p1=this.panelPair(o.near.rack,o.near.name,da.x,da.y+60),p2=this.panelPair(o.far.rack,o.far.name,dz.x,dz.y+60);
+   this.link(a,p1.id,[type],{pa,pz:p1.front});
+   this.link(p1.id,p2.id,[type],{pa:p1.back,pz:p2.back});
+   this.link(p2.id,z,[type],{pa:p2.front,pz});void o.riserM;
+   return {pa,pz,type};
+  }
+  throw new Error(`planner: no riser path ${a} ↔ ${z}`);
  }
  /** Record a BOM line (qty adds up per role+model). */
  item(role:string,kind:Kind|'optic'|'camera'|'cable'|'module'|'other',model:{modelKey?:ApplianceModel;reference?:Reference},qty:number,why:string,ports?:string){

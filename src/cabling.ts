@@ -25,6 +25,7 @@ export const CABLE_TYPES={
  'om3-lc-lc':{label:'OM3 multimode duplex',media:'fiber',material:'fiber',connector:'LC-LC',category:'Fiber'},
  'om5-lc-lc':{label:'OM5 wideband multimode duplex',media:'fiber',material:'fiber',connector:'LC-LC',category:'Fiber'},
  'mpo16-om4':{label:'MPO-16 OM4 multimode trunk (400G-SR8)',media:'fiber',material:'fiber',connector:'MPO-16 to MPO-16 (Type B)',category:'Fiber'},
+ 'osfp-dac':{label:'OSFP 800G passive DAC',media:'fiber',material:'copper',connector:'OSFP to OSFP',category:'Direct attach'},
 } as const satisfies Record<string,{label:string;media:Cable['media'];material:Cable['media'];connector:string;category:string}>;
 export type CableType=keyof typeof CABLE_TYPES;
 type FiberType='om3-lc-lc'|'om4-lc-lc'|'om5-lc-lc'|'os2-lc-lc';
@@ -42,6 +43,7 @@ export const CABLE_STYLE:Record<CableType,{color:string;connector:string;label:s
  'cat8-ethernet':{color:'#ea7a14',connector:'RJ-45 (shielded)',label:CABLE_TYPES['cat8-ethernet'].label,short:'Cat8'},
  'om3-lc-lc':{color:'#18c3d1',connector:'LC duplex',label:CABLE_TYPES['om3-lc-lc'].label,short:'OM3 LC'},
  'om5-lc-lc':{color:'#84cc16',connector:'LC duplex',label:CABLE_TYPES['om5-lc-lc'].label,short:'OM5 LC'},
+ 'osfp-dac':{color:'#141a20',connector:'OSFP',label:CABLE_TYPES['osfp-dac'].label,short:'800G DAC'},
  'mpo16-om4':{color:'#7c3aed',connector:'MPO-16',label:CABLE_TYPES['mpo16-om4'].label,short:'MPO-16 OM4'},
  'cat6a-ethernet':{color:'#5b4fd0',connector:'RJ-45',label:CABLE_TYPES['cat6a-ethernet'].label,short:'Cat6A'},
  'om4-lc-lc':{color:'#12a5b8',connector:'LC duplex',label:CABLE_TYPES['om4-lc-lc'].label,short:'OM4 LC'},
@@ -156,7 +158,7 @@ function qsfpEndProblem(d:Device,e:Endpoint,type:CableType):string{
  if(o.cable!==type)return `Optic/cable mismatch: ${title(d,e)} has ${o.short}, which takes ${CABLE_TYPES[o.cable].label}, not ${label}.`;
  return '';
 }
-const CAGE_TXT:Record<CageClass,string>={QSFP28:'100G QSFP28',QSFP56:'200G QSFP56','QSFP-DD':'400G QSFP-DD'};
+const CAGE_TXT:Record<CageClass,string>={QSFP28:'100G QSFP28',QSFP56:'200G QSFP56','QSFP-DD':'400G QSFP-DD',OSFP:'800G OSFP',OSFP1600:'1.6T OSFP (twin-port 2 × 800G)'};
 function qsfpPairProblem(x:Device,a:Endpoint,y:Device,z:Endpoint):string{
  const ox=portOptic(x,a.port),oy=portOptic(y,z.port);
  if(ox===oy)return '';

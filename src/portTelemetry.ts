@@ -15,7 +15,7 @@ import {CAGE_RATE,QSFP_OPTICS,isCageClass,isQsfpOptic,opticFitsCage,SFP_OPTICS,i
 
 export type PortState='up'|'down'|'disabled'|'notconnect'|'off';
 export type Dom={tx:number;rx:number;temp:number;volt:number;bias:number;lowWarn:number;highWarn:number;lowAlarm:number;wavelength:number;status:'ok'|'low'|'los'|'high'};
-export type Poe={cls:number;watts:number;max:number;status:'delivering'|'off'|'disabled'|'none';device:string};
+export type Poe={cls:number;watts:number;max:number;status:'delivering'|'off'|'disabled'|'none'|'faulty';device:string};
 export type PortStat={
  device:string;port:string;name:string;state:PortState;reason:string;connector:string;
  speed:number;speedLabel:string;duplex:'full'|'half'|'—';mtu:number;mode:string;
@@ -140,7 +140,8 @@ export function portStat(b:Board,d:Device,p:string,traffic?:PortTraffic):PortSta
  let poe:Poe|undefined;const budget=poeBudget(d);
  if(budget&&ph?.connector==='RJ45'&&medium(p)==='copper'&&poePort(d,p)){
   const dem=fd&&fd.modelKey?POE_DEMAND[fd.modelKey]:undefined;
-  poe=!dem?{cls:0,watts:0,max:30,status:'none',device:''}:state==='disabled'||!deviceOnline(d)?{cls:dem.cls,watts:0,max:30,status:'disabled',device:fd!.name}:c&&far?{cls:dem.cls,watts:Math.round(dem.watts*(.86+frac(seed+'w')*.1)*10)/10,max:30,status:'delivering',device:fd!.name}:{cls:0,watts:0,max:30,status:'off',device:''};
+  const pc=(d.net?.ifaces?.[p] as {poe?:{mode?:string;max?:number}}|undefined)?.poe,pmax=pc?.max??30; // power inline never / static max (W)
+  poe=!dem?{cls:0,watts:0,max:pmax,status:'none',device:''}:pc?.mode==='never'?{cls:dem.cls,watts:0,max:0,status:'disabled',device:fd!.name}:dem.watts>pmax?{cls:dem.cls,watts:0,max:pmax,status:'faulty',device:fd!.name}:state==='disabled'||!deviceOnline(d)?{cls:dem.cls,watts:0,max:30,status:'disabled',device:fd!.name}:c&&far?{cls:dem.cls,watts:Math.round(dem.watts*(.86+frac(seed+'w')*.1)*10)/10,max:30,status:'delivering',device:fd!.name}:{cls:0,watts:0,max:30,status:'off',device:''};
  }
  // Counters: grow with "uptime" (stable hash), errors only when the link is unhealthy.
  // Idle labs carry only control traffic (LLDP/LACP/BGP keepalives, a few hundred b/s) unless the engine reports load.

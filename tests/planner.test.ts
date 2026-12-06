@@ -62,8 +62,8 @@ test('2D layout: no two device footprints overlap; DC gear is rack-mounted',()=>
  }
  // rows run top to bottom: internet → firewall → core → access → endpoints
  const b=planNetwork(defaultRequest('commercial')).board,y=(re:RegExp)=>b.devices.find(d=>re.test(d.name))!.y;
- assert.ok(y(/^ISP/)<y(/^FW-1$/)&&y(/^FW-1$/)<y(/^CORE-1$/)&&y(/^CORE-1$/)<y(/^ACC-1$/)&&y(/^ACC-1$/)<y(/^PC-1$/));
- const acc=b.devices.find(d=>d.name==='ACC-1')!,pc=b.devices.find(d=>d.name==='PC-1')!;
+ assert.ok(y(/^ISP/)<y(/^FW-1$/)&&y(/^FW-1$/)<y(/^CORE-1$/)&&y(/^CORE-1$/)<y(/^ACC-1-1$/)&&y(/^ACC-1-1$/)<y(/^PC-1$/));
+ const acc=b.devices.find(d=>d.name==='ACC-1-1')!,pc=b.devices.find(d=>d.name==='PC-1')!;
  assert.ok(Math.abs(acc.x-pc.x)<400,'endpoints sit under their access switch');
 });
 

@@ -10,6 +10,8 @@ import type {EtherChannelRow,OspfIfRow,OspfLsa,BgpNeighborRow} from './features.
 export {etherChannels,ospfInterfaces,ospfDatabase,bgpNeighbors,evalAcl,aclCheck} from './features.ts';
 export {osiView,type OsiLayer} from './osi.ts';
 import {limitsOf} from './limits.ts';
+import {aiJob,type AiJobOpts,type AiJobResult} from './ai.ts';
+import {thermals,type Thermal} from './phys.ts';
 import {aclCheck,ifExtra,evalAcl,etherChannels as ecView,ospfInterfaces as ospfIfView,ospfDatabase as ospfDbView,bgpNeighbors as bgpView} from './features.ts';
 import {portsWithLanes,ownerNear} from './topology.ts';
 import {BCAST,buildCtx,deliver,egressTag,flavorOf,hostAddressOf,ifName,isHostDev,isL2Port,isRouterDev,lookupRoute,Rec,shortIf,type Ctx,type L3If,type MacStore} from './topology.ts';
@@ -36,7 +38,9 @@ const icmpName=(p:Pkt)=>p.proto==='tcp'?`TCP ${p.tcp?.flags??''}${p.label?` ${p.
 export type AppRequest={app:'dns'|'http'|'https'|'ssh'|'telnet'|'ntp'|'snmp'|'syslog'|'tftp'|'ftp';target:string;name?:string;user?:string;password?:string};
 export type AppResult={ok:boolean;summary:string;details?:Record<string,string>;session?:{device:string;user:string}};
 export type FwSession={dev:string;proto:string;src:string;dst:string;sport?:number;dport?:number;ingress:string;t:number;fp:string;acl:string};
-export type NetRuntimeX=NetRuntime&{syslog(device:string):string[];clearErrDisable(device:string,port:string):void;fwSessions(device:string):FwSession[];request(board:Board,from:string,req:AppRequest):SimResult&{app:AppResult};ospfHellos(board:Board):SimResult;clock():number;logs(board:Board,device:string):string[];
+export type NetRuntimeX=NetRuntime&{syslog(device:string):string[];
+ /** RoCEv2 collective job over the AI fabric (board optional after the runtime has seen one). */aiJob(board:Board|AiJobOpts,opts?:AiJobOpts):AiJobResult;
+ /** inlet / fan / ASIC temperature and thermal state of a device. */thermal(board:Board,device:string):Thermal|undefined;clearErrDisable(device:string,port:string):void;fwSessions(device:string):FwSession[];request(board:Board,from:string,req:AppRequest):SimResult&{app:AppResult};ospfHellos(board:Board):SimResult;clock():number;logs(board:Board,device:string):string[];
  etherChannels(board:Board,device:string):EtherChannelRow[];ospfInterfaces(board:Board,device:string):OspfIfRow[];ospfDatabase(board:Board,device:string):OspfLsa[];bgpNeighbors(board:Board,device:string):BgpNeighborRow[];
  aclHits(board:Board,device:string):{acl:string;seq:number|'implicit';hits:number}[];natTranslations(board:Board,device:string):{proto:string;insideGlobal:string;insideLocal:string;outsideLocal:string;outsideGlobal:string}[];
  portSecurity(board:Board,device:string):{port:string;max:number;current:number;violations:number;action:'shutdown'|'restrict'|'protect';errDisabled:boolean}[]};
@@ -53,7 +57,8 @@ export function createNetRuntime():NetRuntimeX{
  const log=(dev:string,msg:string)=>{let r=logRing.get(dev);if(!r)logRing.set(dev,r=[]);r.push(`${stamp()}: ${msg}`);if(r.length>200)r.splice(0,r.length-200);};
  const macs=new Map<string,Map<string,{port:string;t:number}>>();
  const arps=new Map<string,Map<string,{mac:string;iface:string;t:number}>>();
- const ctxOf=(b:Board):Ctx=>{const c=buildCtx(b);
+ let lastBoard:Board|undefined;
+ const ctxOf=(b:Board):Ctx=>{lastBoard=b;const c=buildCtx(b);
   for(const d of b.devices)for(const p of d.disabled)if(secDown.has(d.id+'|'+p)||bpduDown.has(d.id+'|'+p)||secMacs.has(d.id+'|'+p))clearErr(d.id,p); // shutdown → no shutdown recovers
   for(const k of c.errDisabled)bpduDown.add(k);if(c.topo!==topo){topo=c.topo;macs.clear();}seedProtocolArp(c);diffLogs(c);return c;};
  /** Syslog from board-version diffs: link/protocol, OSPF adjacency, EtherChannel, config, CDP/STP conditions. */
@@ -67,7 +72,8 @@ export function createNetRuntime():NetRuntimeX{
    for(const m of c.pvidMismatch){if(m.dev===d.id)cond.add(`%CDP-4-NATIVE_VLAN_MISMATCH: Native VLAN mismatch discovered on ${shortIf(ifName(d,m.port))} (${m.native}), with ${at(c.b,m.peer)?.name} ${shortIf(ifName(at(c.b,m.peer)!,m.peerPort))} (${m.peerNative}).`);
     if(m.dev===d.id||m.peer===d.id){const port=m.dev===d.id?m.port:m.peerPort,mine=m.dev===d.id?m.native:m.peerNative,their=m.dev===d.id?m.peerNative:m.native;cond.add(`%SPANTREE-2-RECV_PVID_ERR: Received BPDU with inconsistent peer vlan id ${their} on ${ifName(d,port)} VLAN${String(mine).padStart(4,'0')}.`);cond.add(`%SPANTREE-2-BLOCK_PVID_LOCAL: Blocking ${ifName(d,port)} on VLAN${String(mine).padStart(4,'0')}. Inconsistent local vlan.`);}}
    for(const k of c.errDisabled)if(k.startsWith(d.id+'|')){const p=k.split('|')[1];cond.add(`%SPANTREE-2-BLOCK_BPDUGUARD: Received BPDU on port ${ifName(d,p)} with BPDU Guard enabled. Disabling port.`);cond.add(`%PM-4-ERR_DISABLE: bpduguard error detected on ${shortIf(ifName(d,p))}, putting ${shortIf(ifName(d,p))} in err-disable state`);}
-   for(const g of c.poe)if(g.switch===d.id){const n=ifName(d,g.port);if(g.grant==='none')cond.add(`%ILPOWER-5-ILPOWER_POWER_DENY: Interface ${shortIf(n)}: inline power denied. Reason: ${g.reason}`);else if(g.grant==='reduced')cond.add(`%ILPOWER-5-POWER_GRANTED: Interface ${shortIf(n)}: Power granted in reduced mode (${g.reason})`);}
+   for(const x of c.phys)if(x.device===d.id||x.peer===d.id)cond.add(x.log);
+   for(const g of c.poe)if(g.switch===d.id){const n=ifName(d,g.port);if(g.cycling)cond.add(`%ILPOWER-3-CONTROLLER_PORT_ERR: Controller port error, Interface ${shortIf(n)}: Power Controller reports power Imax error detected (${g.reason})`);else if(g.grant==='none')cond.add(`%ILPOWER-5-ILPOWER_POWER_DENY: Interface ${shortIf(n)}: inline power denied. Reason: ${g.reason}`);else if(g.grant==='reduced')cond.add(`%ILPOWER-5-POWER_GRANTED: Interface ${shortIf(n)}: Power granted in reduced mode (${g.reason})`);}
    const ro=c.ribOverflow.get(d.id);if(ro)cond.add(`%IPRT-3-RIB_LIMIT: IPv4 routing table limit of ${ro.limit} routes reached; ${ro.dropped.length} route(s) not installed (e.g. ${ro.dropped[0].prefix}/${maskLen(ro.dropped[0].mask)})`);
    const so=c.stpOverflow.get(d.id);if(so)cond.add(`%SPANTREE-2-INSTANCE_LIMIT: Spanning-tree instance limit reached; VLAN ${so.join(',')} run without spanning tree`);
    for(const ch of c.channels)if(ch.dev===d.id)for(const m of ch.members)if(m.state==='H')cond.add(`%EC-5-STANDBY: Interface ${shortIf(ifName(d,m.port))} is in hot-standby: Port-channel${ch.id} already has its maximum active members`);
@@ -93,6 +99,7 @@ export function createNetRuntime():NetRuntimeX{
   lookup(d,vlan,mac){const m=macs.get(d.id),e=m?.get(vlan+'|'+mac);if(!e)return;if(!e.port.startsWith('Stack:')){const pe=c.peer.get(d.id+'|'+e.port);if(!pe?.link.up||!isL2Port(d,e.port)||egressTag(d,e.port,vlan)===undefined){m!.delete(vlan+'|'+mac);return;}}return e.port;},
   secure(d,port,vlan,mac){const cfg=d.net?.ifaces?.[port]?.portSecurity;if(!cfg)return 'ok';const k=d.id+'|'+port;let set=secMacs.get(k);if(!set){set=new Set(cfg.macs??[]);secMacs.set(k,set);}if(set.has(mac))return 'ok';if(set.size<Math.max(1,cfg.max||1)){set.add(mac);return 'ok';}
    const n=ifName(d,port);secViol.set(k,(secViol.get(k)??0)+1);if(cfg.violation==='protect')return 'protect';log(d.id,`%PORT_SECURITY-2-PSECURE_VIOLATION: Security violation occurred, caused by MAC address ${mac} on port ${n}.`);if(cfg.violation==='restrict')return 'restrict';secDown.add(k);log(d.id,`%PM-4-ERR_DISABLE: psecure-violation error detected on ${shortIf(n)}, putting ${shortIf(n)} in err-disable state`);void vlan;return 'shutdown';},
+  stormShutdown(d,port,level){const k=d.id+'|'+port;if(secDown.has(k))return;secDown.add(k);const n=ifName(d,port);log(d.id,`%STORM_CONTROL-3-SHUTDOWN: A packet storm was detected on ${n} (broadcast above ${level}%). The interface has been disabled.`);log(d.id,`%PM-4-ERR_DISABLE: storm-control error detected on ${shortIf(n)}, putting ${shortIf(n)} in err-disable state`);},
   down(d,port){const k=d.id+'|'+port;if(d.disabled.includes(port)){clearErr(d.id,port);return false;}return secDown.has(k)||bpduDown.has(k);},
   full(d,vlan,mac){const lim=limitsOf(d).macTable;if(!lim)return false;const m=macs.get(d.id);if(!m||m.has(vlan+'|'+mac)||m.size<lim)return false;
    if(!macFullLogged.has(d.id)){macFullLogged.add(d.id);log(d.id,`%SW_MATM-4-MACTABLE_FULL: MAC address table is full (${lim} entries); new addresses are not learned and their frames are flooded`);}return true;},
@@ -469,6 +476,8 @@ export function createNetRuntime():NetRuntimeX{
   clearErrDisable:(id:string,port:string)=>clearErr(id,port),
   request,
   syslog:(id:string)=>[...(logRing.get(id)??[])],
+  aiJob:(x:Board|AiJobOpts,y?:AiJobOpts)=>{const b='devices' in x?x:lastBoard,o='devices' in x?y!:x;if(!b)throw new Error('aiJob: no board yet (pass the board as the first argument)');return aiJob(b,o);},
+  thermal:(b:Board,id:string)=>thermals(b).get(id),
   logs:(b,id)=>{ctxOf(b);return [...(logRing.get(id)??[])];},
   etherChannels:(b:Board,id:string)=>{ctxOf(b);return ecView(b,id);},
   ospfInterfaces:(b:Board,id:string)=>{ctxOf(b);return ospfIfView(b,id);},

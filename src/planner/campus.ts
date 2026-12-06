@@ -111,6 +111,7 @@ function endpoints(k:Kit,dr:Draft,sw:string,list:Ep[],x0:number,y:number):string
   const id=k.add(e.kind,e.name,x0+i*46,y+(i%2)*70,{...mk(e.model),vlan:e.vlan,net});
   const type:CableType=e.kind==='ap'?'cat6a-ethernet':'cat6-ethernet';
   const powered=e.kind==='ap'||e.kind==='phone'||/camera/i.test(e.name);
+  // horizontal cabling (TIA-568, ≤ 90 m from the IDF) and riser lengths come from the shared floor-plan model (src/path/lengths.ts)
   const l=e.kind==='server'?k.link(id,sw,(['cat6-ethernet'] as CableType[]).concat(FIBER_UP),{conA:['RJ45','SFP28'],conZ:['RJ45','SFP28','SFP+','SFP56']}):k.link(id,sw,[type],{conA:['RJ45'],conZ:['RJ45'],...(powered&&poeBudget(k.d(sw))?{filterZ:(d:Device,p:string)=>poePort(d,p)}:{})});
   if(e.trunk)k.trunk(sw,l.pz,e.trunk,e.vlan);else k.access(sw,l.pz,e.vlan);
   if(e.kind!=='server'&&!e.staticIp)dr.dhcp.push(id);
@@ -289,7 +290,7 @@ export function planSmall(req:PlanRequest):Draft{
 /* ======================================================================== COMMERCIAL + ENTERPRISE */
 type Block={gws:string[];vlans:V[];access:string[];pcs:string[];phones:string[];guests:string[];aps:string[];servers:string[];cams:string[]};
 /** One L3 gateway pair (collapsed core or distribution pair) with its access switches and endpoints. */
-function block(k:Kit,dr:Draft,req:PlanRequest,o:{name:string;gwModel:M;rack:string;idf:string[];o2:number;users:number;servers:number;accessShown:number;accessModel:M;x0:number;x1:number;yGw:number;yAcc:number;pairs:number;dhcp:'local'|string;serverOnly?:boolean;tag?:string;/** prefix for access/endpoint names, e.g. 'B1-' */ep?:string;serverNet?:Subnet;dns?:string}):Block{
+function block(k:Kit,dr:Draft,req:PlanRequest,o:{name:string;gwModel:M;rack:string;idf:string[];o2:number;users:number;servers:number;accessShown:number;accessModel:M;x0:number;x1:number;yGw:number;yAcc:number;pairs:number;dhcp:'local'|string;serverOnly?:boolean;tag?:string;/** access switches per IDF rack (one IDF per floor) */perIdf?:number;/** riser length MDF/distribution ↔ IDF floor f */riser?:(floor:number)=>number;mdfName?:string;/** prefix for access/endpoint names, e.g. 'B1-' */ep?:string;serverNet?:Subnet;dns?:string}):Block{
  const vl=o.serverOnly?[{id:50,name:'SERVERS',purpose:'Server block: application, file and DHCP/DNS servers.',sn:subnet(`10.${o.o2}.50.0`,24)},{id:99,name:'MGMT',purpose:'Server block management.',sn:subnet(`10.${o.o2}.99.0`,24)}]:vlanSet(req,o.o2,o.users,o.servers);
  const V=(id:number)=>vl.find(v=>v.id===id),all=vl.map(v=>v.id),m=campusModels(req);
  const gws:string[]=[],mid=(o.x0+o.x1)/2;
@@ -322,15 +323,20 @@ function block(k:Kit,dr:Draft,req:PlanRequest,o:{name:string;gwModel:M;rack:stri
  }
  const n=o.accessShown,w=(o.x1-o.x0)/n,d=demand(req,o.users),apPer=ceil(Math.min(d.aps,n)/n);
  for(let i=0;i<n;i++){
-  const x=Math.round(o.x0+w*(i+0.5)),sw=k.add('switch',`${o.ep??''}ACC-${i+1}`,x,o.yAcc,{...mk(o.accessModel),rack:o.idf[Math.floor(i/4)%o.idf.length]});b.access.push(sw);
+  const per=o.perIdf??4,fl=Math.floor(i/per)%o.idf.length,floor=fl+1,inFloor=i%per+1,idfRack=o.idf[fl];
+  const x=Math.round(o.x0+w*(i+0.5));
+  if(idfRack!==o.rack&&inFloor===1)k.panelPair(idfRack,`${o.ep??''}IDF-${floor}-FO`,x,o.yAcc+60); // fibre enclosure at the top of the IDF rack
+  const sw=k.add('switch',`${o.ep??''}ACC-${floor}-${inFloor}`,x,o.yAcc,{...mk(o.accessModel),rack:idfRack});b.access.push(sw);
   const an=k.net(sw),mg=V(99)!;an.vlans=Object.fromEntries(vl.map(v=>[String(v.id),v.name]));an.svis={'99':{ip:mg.sn.host(11+i),mask:mg.sn.mask,description:'management'}};
   const ups=o.pairs===2?gws:req.redundancy==='none'?[gws[0]]:[gws[0],gws[0]];
   ups.forEach((g,j)=>{
-   const l=k.link(sw,g,FIBER_UP,{conA:FIBER_CONN,conZ:FIBER_CONN});k.trunk(sw,l.pa,all);k.trunk(g,l.pz,all);
+   // riser: access switch → IDF fibre enclosure → backbone fibre → MDF/distribution enclosure → gateway switch
+   const l=idfRack===o.rack?k.link(sw,g,FIBER_UP,{conA:FIBER_CONN,conZ:FIBER_CONN}):k.linkVia(sw,g,FIBER_UP,{conA:FIBER_CONN,conZ:FIBER_CONN,near:{rack:idfRack,name:`${o.ep??''}IDF-${floor}-FO`},far:{rack:o.rack,name:`${o.mdfName??o.name}-FO`},riserM:(o.riser??(f=>12+4*f))(floor)});k.trunk(sw,l.pa,all);k.trunk(g,l.pz,all);
    if(o.pairs===1&&ups.length===2){k.iface(sw,l.pa).channelGroup={id:1,mode:'active'};k.iface(g,l.pz).channelGroup={id:10+i,mode:'active'};}
-   if(i===0&&j===0)k.run('Access switches',o.pairs===2?`${o.name}-1 and ${o.name}-2`:`${o.name}-1`,l.type,o.pairs===2?'Each access switch has one 10G uplink to each gateway switch; STP (root on -1) blocks the second for loop-free L2 and unblocks it in seconds if the first fails.':ups.length===2?'Two 10G uplinks bundled with LACP.':'Single 10G uplink — no redundancy.','10G SR SFP+ ↔ SFP28');
+   if(i===0&&j===0)k.run('Access switches (IDF)',o.pairs===2?`${o.name}-1 and ${o.name}-2`:`${o.name}-1`,l.type,'Fibre riser: 2 m LC patch cord to the IDF fibre enclosure, the backbone fibre up/down the riser, then a patch cord at the MDF/distribution enclosure. '+(o.pairs===2?'Each access switch has one 10G uplink to each gateway switch; STP (root on -1) blocks the second for loop-free L2 and unblocks it in seconds if the first fails.':ups.length===2?'Two 10G uplinks bundled with LACP.':'Single 10G uplink — no redundancy.'),'10G SR SFP+ ↔ SFP28');
   });
   const E=o.ep??'',eps:Ep[]=[{kind:'workstation',name:`${E}PC-${i+1}`,vlan:10,model:m.pc}];
+  if(idfRack!==o.rack&&inFloor===1)k.item('Cat6A patch panel, 48-port (horizontal cabling, per IDF)','other',{},Math.max(1,ceil(Math.min(per,n-fl*per)*48*0.8/48)),'Terminates the horizontal runs from desks/APs (≤ 90 m) in each IDF; patch cords connect it to the access switches.');
   if(req.voip)eps.push({kind:'phone',name:`${E}PHONE-${i+1}`,vlan:20,model:m.phone});
   if(req.wifi&&apPer>0)eps.push({kind:'ap',name:`${E}AP-${i+1}`,vlan:99,model:m.ap,trunk:[10,...(V(30)?[30]:[]),99]});
   if(V(40)&&i===0)eps.push({kind:'workstation',name:`${E}CAM-1 (IP camera)`,vlan:40,model:{kind:'workstation',modelKey:'optiplex-7010t',label:'IP camera'}});
@@ -343,8 +349,8 @@ function block(k:Kit,dr:Draft,req:PlanRequest,o:{name:string;gwModel:M;rack:stri
 }
 /** Routed /31 between two L3 devices. */
 let p2pNext=0;
-function routed(k:Kit,a:string,z:string,types:CableType[],o:{conA?:string[];conZ?:string[]}={},nat?:'a'|'z'):{aIp:string;zIp:string;type:CableType}{
- const l=k.link(a,z,types,o),n=p2pNext;p2pNext+=2;
+function routed(k:Kit,a:string,z:string,types:CableType[],o:{conA?:string[];conZ?:string[]}={},nat?:'a'|'z',lengthM?:number):{aIp:string;zIp:string;type:CableType}{
+ const l=k.link(a,z,types,{...o,...(lengthM?{lengthM}:{})}),n=p2pNext;p2pNext+=2;
  const aIp=`10.255.${Math.floor(n/256)}.${n%256}`,zIp=`10.255.${Math.floor((n+1)/256)}.${(n+1)%256}`;
  Object.assign(k.iface(a,l.pa),{ip:aIp,mask:P2P,routed:true,...(nat==='a'?{nat:'inside'}:{})});
  Object.assign(k.iface(z,l.pz),{ip:zIp,mask:P2P,routed:true,...(nat==='z'?{nat:'inside'}:{})});
@@ -388,7 +394,8 @@ function branches(k:Kit,dr:Draft,req:PlanRequest,cores:string[],count:number,sho
  const perSw=swM.modelKey==='c9300-48p'?38:19,swPer=Math.max(1,ceil(bd.ports/perSw));
  for(let s=1;s<=shown;s++){
   const x=Math.round(x0+(x1-x0)*(s-0.5)/shown),o2=100+s;
-  const r=k.add('router',`BR${s}-RTR`,x,yR,{...mk(m.router)}),sw=k.add('switch',`BR${s}-ACC-1`,x,yR+170,{...mk(swM)});
+  // branch gear sits in the branch's own comms cabinet (another site), so it is not mounted in an HQ rack
+  const r=k.add('router',`BR${s}-RTR`,x,yR,{...mk(m.router)}),sw=k.add('switch',`BR${s}-ACC-1-1`,x,yR+170,{...mk(swM)});
   const n=k.net(r);n.loopbacks={'0':{ip:`10.254.${o2}.1`,mask:'255.255.255.255'}};
   const vl=[{id:10,name:'DATA'},...(req.voip?[{id:20,name:'VOICE'}]:[])].map(v=>({...v,sn:subnet(`10.${o2}.${v.id}.0`,24)}));
   n.ospf={pid:1,routerId:`10.254.${o2}.1`,networks:[OSPF_ALL],passive:vl.map(v=>`Cu2.${v.id}`)};
@@ -415,14 +422,14 @@ export function planCampus(req:PlanRequest,enterprise:boolean):Draft{
  const hqUsers=branchN?Math.max(Math.round(req.users*0.5),req.users-Math.round(req.users*0.08)*branchN):req.users;
  const d=demand(req,hqUsers),cap=m.accessPorts,per=Math.floor(cap*0.8),nAccess=Math.max(1,ceil(d.ports/per));
  const pairs=req.redundancy==='none'?1:2,fwN=req.redundancy==='high'?2:1;
- const mdf=k.rack('MDF · core',{units:42}),width=branchN?1700:2120;
+ const mdf=k.rack('MDF',{units:42}),width=branchN?1700:2120;
  const x0=80,x1=x0+width;
  const ex:string[]=[],probes=dr.probes;
  let blocks:Block[]=[],cores:string[]=[],serverBlock:Block|undefined;
  const repr:number[]=[];
  if(!enterprise){
-  const shown=Math.min(nAccess,8),idf=Array.from({length:ceil(shown/4)},(_,i)=>k.rack(`IDF-${i+1} · access`,{units:42}));
-  const b=block(k,dr,req,{name:'CORE',ep:'',gwModel:m.core,rack:mdf,idf,o2:20,users:hqUsers,servers:Math.min(req.servers,4),accessShown:shown,accessModel:m.access,x0,x1,yGw:340,yAcc:520,pairs,dhcp:'local'});
+  const shown=Math.min(nAccess,8),idf=Array.from({length:ceil(shown/4)},(_,i)=>k.rack(`IDF-${i+1}`,{units:42}));
+  const b=block(k,dr,req,{name:'CORE',ep:'',perIdf:4,mdfName:'MDF',riser:f=>14+4*f,gwModel:m.core,rack:mdf,idf,o2:20,users:hqUsers,servers:Math.min(req.servers,4),accessShown:shown,accessModel:m.access,x0,x1,yGw:340,yAcc:520,pairs,dhcp:'local'});
   blocks=[b];cores=b.gws;serverBlock=b;
   firewalls(k,dr,req,{rack:mdf,cores,x:Math.round((x0+x1)/2),n:fwN});
   repr.push(ceil(hqUsers/b.pcs.length));
@@ -441,12 +448,12 @@ export function planCampus(req:PlanRequest,enterprise:boolean):Draft{
   const cols=shownBlocks+1,cw=(x1-x0)/cols;
   const dhcpIp='10.50.50.10';
   for(let bi=0;bi<shownBlocks;bi++){
-   const dist=k.rack(`DIST-${bi+1} · bldg ${bi+1}`,{units:42}),idf=[k.rack(`IDF-${bi+1}A · access`,{units:42})];
-   const b=block(k,dr,req,{name:`B${bi+1}-DIST`,ep:`B${bi+1}-`,serverNet:subnet('10.50.50.0',24),gwModel:m.core,rack:dist,idf,o2:11+bi,users:Math.ceil(hqUsers/blocksReal),servers:0,accessShown:accShown,accessModel:m.access,x0:Math.round(x0+cw*bi),x1:Math.round(x0+cw*(bi+1)),yGw:440,yAcc:600,pairs,dhcp:dhcpIp,tag:`B${bi+1}`});
+   const dist=k.rack(`B${bi+1}-MDF`,{units:42}),idf=Array.from({length:accShown},(_,f)=>k.rack(`B${bi+1}-IDF-${f+1}`,{units:42}));
+   const b=block(k,dr,req,{name:`B${bi+1}-DIST`,ep:`B${bi+1}-`,perIdf:1,mdfName:`B${bi+1}-MDF`,riser:f=>14+4*f,serverNet:subnet('10.50.50.0',24),gwModel:m.core,rack:dist,idf,o2:11+bi,users:Math.ceil(hqUsers/blocksReal),servers:0,accessShown:accShown,accessModel:m.access,x0:Math.round(x0+cw*bi),x1:Math.round(x0+cw*(bi+1)),yGw:440,yAcc:600,pairs,dhcp:dhcpIp,tag:`B${bi+1}`});
    for(const g of b.gws)for(const c of cores){const r=routed(k,g,c,['os2-lc-lc','om4-lc-lc'],{conA:['SFP28'],conZ:['SFP28']});addRoute(k,g,'0.0.0.0','0.0.0.0',r.zIp);if(bi===0&&g===b.gws[0]&&c===cores[0])k.run('Distribution switches','Core switches',r.type,'Every distribution switch has a routed /31 to every core switch: OSPF load-shares across them (ECMP) and reconverges in under a second if one fails. Single-mode because buildings are often more than 100 m from the core (OM4 at 25G reaches ~100 m).','25G LR');}
    blocks.push(b);repr.push(ceil(Math.ceil(hqUsers/blocksReal)/Math.max(1,b.pcs.length)));
   }
-  const srvRack=k.rack('DC-1 · server block',{units:42});
+  const srvRack=k.rack('DC-1',{units:42});
   serverBlock=block(k,dr,req,{name:'DC-DIST',ep:'DC-',dns:'10.50.50.10',gwModel:m.core,rack:srvRack,idf:[srvRack],o2:50,users:0,servers:Math.max(1,Math.min(req.servers,4)),accessShown:0,accessModel:m.access,x0:Math.round(x0+cw*shownBlocks),x1:Math.round(x0+cw*cols),yGw:440,yAcc:520,pairs,dhcp:'local',serverOnly:true,tag:'DC'});
   for(const g of serverBlock.gws)for(const c of cores){const r=routed(k,g,c,['om4-lc-lc','os2-lc-lc'],{conA:['SFP28'],conZ:['SFP28']});addRoute(k,g,'0.0.0.0','0.0.0.0',r.zIp);}
   // central DHCP server: pools for every user VLAN in every block (relayed by ip helper-address on the distribution SVIs)

@@ -51,6 +51,7 @@ export const CABLE_SPEC:Record<CableType,CableSpec>={
  'qsfp28-dac':dac('qsfp28-dac','SFF-8665 QSFP28, 100GBASE-CR4 (IEEE 802.3bj)','QSFP28 plug',[{maxM:2,awg:30},{maxM:3,awg:28},{maxM:5,awg:26}],6,5),
  'qsfp56-dac':dac('qsfp56-dac','SFF-8665 QSFP56, 200GBASE-CR4 (IEEE 802.3cd)','QSFP56 plug',[{maxM:1.5,awg:30},{maxM:3,awg:26}],6.5,3),
  'qsfpdd-dac':dac('qsfpdd-dac','QSFP-DD MSA, 400GBASE-CR8','QSFP-DD plug',[{maxM:1,awg:30},{maxM:2.5,awg:26}],8,2.5),
+ 'osfp-dac':dac('osfp-dac','OSFP MSA, 800G (8 × 100G PAM4) passive copper','OSFP plug',[{maxM:1,awg:30},{maxM:2,awg:26}],8.5,2),
  'qsfp28-4x25g-dac':dac('qsfp28-4x25g-dac','100GBASE-CR4 to 4 × 25GBASE-CR breakout','QSFP28 head / SFP28 legs',[{maxM:2,awg:30},{maxM:3,awg:28},{maxM:5,awg:26}],6,5),
  'qsfpdd-2x100g-dac':dac('qsfpdd-2x100g-dac','QSFP-DD to 2 × QSFP28 breakout','QSFP-DD head / QSFP28 legs',[{maxM:1,awg:30},{maxM:2.5,awg:26}],8,2.5),
  'qsfp28-aoc':{type:'qsfp28-aoc',label:CABLE_TYPES['qsfp28-aoc'].label,family:'aoc',standard:'100G AOC (SR4 optics integrated, SFF-8665 heads)',jacket:{default:'OFNR',options:['OFNR','OFNP','OFN-LSZH'],colour:CABLE_STYLE['qsfp28-aoc'].color,colourNote:'Usually aqua or orange.'},shielding:'none',odMm:3,bendRadius:{installedMm:30,patchMm:30,rule:'≥ 30 mm; the fibre is permanently attached'},connectors:[{name:'QSFP28 head',gender:'male'},{name:'QSFP28 head',gender:'male'}],core:'50/125 µm OM3/OM4 (integrated)',fibres:8,maxLengthM:100,notes:['No field connectors to clean; lengths 1–100 m.','Lighter and thinner than DAC beyond ~3 m.'],approx:true},

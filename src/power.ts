@@ -1,6 +1,8 @@
 /* Power and thermal model for the Data Center view. Typical/max watts and PSU ratings follow the public
    datasheets/OCP material for each model where published; values marked `illustrative` are reasonable
    class figures, not vendor numbers. All results are teaching values. */
+import {airflowProblems} from './psuSpec.ts';
+import {LIQUID_SPEC} from './panels.ts';
 import {deviceUnits,rackStandard,usesOrv3Adapter,type Board,type Device,type Rack} from './board.ts';
 import {modelMount} from './references.ts';
 import {deviceOnline,fanBays,psuBays} from './hardware.ts';
@@ -15,7 +17,7 @@ export const POWER:Record<string,PowerProfile>={
  'c8300-2n2s-4t2x':P(120,500,2,650,'ac',true),'mx204':P(290,400,2,650),
  'r660':P(350,1100,2,1100,'ac',true),'r760':P(450,1400,2,1400,'ac',true),'dl380-g11':P(450,1600,2,1000,'ac',true),
  'fpr-1140':P(70,150,1,250,'ac',true),'pa-3220':P(160,260,2,650,'ac',true),'fortigate-100f':P(35,55,2,150,'ac',true),
- 'cch-01u':P(0,0,0,0,'none'),'precision-5680':P(40,130,1,130,'adapter'),'optiplex-7010t':P(60,260,1,260),
+ 'cch-01u':P(0,0,0,0,'none'),'gb300-compute-tray':P(6000,7400,0,0,'busbar',true),'gb300-nvswitch-tray':P(800,1100,0,0,'busbar',true),'gb300-power-shelf':P(0,0,6,5500,'none',true),'sn5600':P(1400,2200,2,3000,'ac',true),'q3400':P(2200,3300,4,3000,'ac',true),'cat6a-24-stp':P(0,0,0,0,'none'),'cat6-48-utp':P(0,0,0,0,'none'),'fhd-1u-4cas':P(0,0,0,0,'none'),'mpo-2u-adapter':P(0,0,0,0,'none'),'hcm-1u':P(0,0,0,0,'none'),'hcm-2u':P(0,0,0,0,'none'),'precision-5680':P(40,130,1,130,'adapter'),'optiplex-7010t':P(60,260,1,260),
  'cw9166i':P(20,25.5,0,0,'poe'),'ap-635':P(17,21.6,0,0,'poe'),'cp-8841':P(5,6.5,0,0,'poe'),
  'c9200-48p':P(110,1000,2,1000,'ac',true),'ex4400-48p':P(160,1600,2,1600,'ac',true),'mx68':P(15,100,0,0,'adapter',true),'ms120-48lp':P(45,450,1,500,'ac',true),'c9407r':P(1200,9000,8,3200,'ac',true),
  'archer-ax55':P(10,18,0,0,'adapter',true),'nokia-g-010g-p':P(5,7,0,0,'adapter',true),'udm-pro':P(20,50,1,100,'ac',true),'usw-pro-24-poe':P(40,450,1,500,'ac',true),'u6-pro':P(10.5,13,0,0,'poe'),
@@ -46,6 +48,7 @@ export function devicePower(d:Device,o:{traffic?:number}={}):DevicePower{
 /** One 208 V 30 A single-phase PDU feed derated to 80 %: 208 × 30 × 0.8 ≈ 4,992 W. */
 export const PDU_FEED_W=4992;
 /** ORv3 power shelf: 6 × 3 kW rectifiers (18 kW nameplate, 15 kW with N+1); illustrative per the ORv3 spec family. */
+export const HPR_SHELF_W=33000,HPR_SHELF_N1_W=27500;
 export const ORV3_SHELF_W=18000,ORV3_SHELF_N1_W=15000,BBU_SHELF_HOLDUP_KWS=18*90;
 export type RackPower={drawW:number;capacityW:number;usableW:number;feeds:'A/B'|'busbar 48V';headroomW:number;overloaded:boolean;holdupS?:number;warnings:string[]};
 export function rackPower(board:Board,rackId:string,o:{traffic?:number}={}):RackPower{
@@ -58,16 +61,18 @@ export function rackPower(board:Board,rackId:string,o:{traffic?:number}={}):Rack
   else if(p.feed==='ac'&&p.psus.count>=2&&p.psus.installed<2&&p.actualW>0)warnings.push(`${d.name} is running on one PSU (one feed): no A/B redundancy.`);
  }
  if(orv3){
-  const shelves=devs.filter(d=>d.modelKey==='orv3-power-shelf'&&d.power).length,bbus=devs.filter(d=>d.modelKey==='orv3-bbu-shelf'&&d.power).length;
+  // Standard ORv3 shelves are 18 kW (15 kW at N+1); ORv3 HPR shelves (GB300 NVL72) are 33 kW (27.5 kW at N+1).
+  const shelfDevs=devs.filter(d=>(d.modelKey==='orv3-power-shelf'||d.modelKey==='gb300-power-shelf')&&d.power),shelves=shelfDevs.length,bbus=devs.filter(d=>d.modelKey==='orv3-bbu-shelf'&&d.power).length;
+  const shelfW=shelfDevs.reduce((s,d)=>s+(d.modelKey==='gb300-power-shelf'?HPR_SHELF_W:ORV3_SHELF_W),0),shelfN1=shelfDevs.reduce((s,d)=>s+(d.modelKey==='gb300-power-shelf'?HPR_SHELF_N1_W:ORV3_SHELF_N1_W),0);
   const busW=Math.round(pw.filter(x=>x.p.feed==='busbar').reduce((s,x)=>s+x.p.actualW,0)),acW=drawW-busW;
-  const capacityW=shelves*ORV3_SHELF_W+(acW>0?2*PDU_FEED_W:0),usableW=shelves*ORV3_SHELF_N1_W+(acW>0?PDU_FEED_W:0);
+  const capacityW=shelfW+(acW>0?2*PDU_FEED_W:0),usableW=shelfN1+(acW>0?PDU_FEED_W:0);
   if(!shelves&&busW>0)warnings.push('No ORv3 power shelf in this rack: the 48 V busbar is unpowered.');
-  else if(busW>shelves*ORV3_SHELF_W)warnings.push(`Busbar load ${busW} W exceeds ${shelves} power shelf${shelves===1?'':'s'} (${shelves*ORV3_SHELF_W} W).`);
-  else if(busW>shelves*ORV3_SHELF_N1_W)warnings.push(`Busbar load ${busW} W exceeds N+1 shelf capacity (${shelves*ORV3_SHELF_N1_W} W): one rectifier failure overloads the shelf.`);
+  else if(busW>shelfW)warnings.push(`Busbar load ${busW} W exceeds ${shelves} power shelf${shelves===1?'':'s'} (${shelfW} W).`);
+  else if(busW>shelfN1)warnings.push(`Busbar load ${busW} W exceeds N+1 shelf capacity (${shelfN1} W): one rectifier failure overloads the shelf.`);
   if(acW>PDU_FEED_W)warnings.push(`19-inch gear on the rack PDUs draws ${acW} W: one feed cannot carry it (${PDU_FEED_W} W).`);
   if(!bbus&&busW>0)warnings.push('No BBU shelf: an AC interruption drops the busbar immediately.');
   const holdupS=bbus&&busW>0?Math.round(bbus*BBU_SHELF_HOLDUP_KWS*1000/busW):undefined;
-  return {drawW,capacityW,usableW,feeds:'busbar 48V',headroomW:usableW-drawW,overloaded:busW>shelves*ORV3_SHELF_W||acW>2*PDU_FEED_W,...(holdupS!==undefined?{holdupS}:{}),warnings};
+  return {drawW,capacityW,usableW,feeds:'busbar 48V',headroomW:usableW-drawW,overloaded:busW>shelfW||acW>2*PDU_FEED_W,...(holdupS!==undefined?{holdupS}:{}),warnings};
  }
  const capacityW=2*PDU_FEED_W,usableW=PDU_FEED_W;
  if(drawW>usableW&&drawW<=capacityW)warnings.push(`Rack draws ${drawW} W: A/B is not redundant — one feed (${PDU_FEED_W} W) cannot carry the load if the other fails.`);
@@ -88,6 +93,7 @@ export function rackThermal(board:Board,rackId:string,o:{traffic?:number;supplyC
  let inletC=o.supplyC??24;
  for(const d of devs){const bad=fanBays(d).filter(f=>!f.ok).length;if(bad&&devicePower(d,o).actualW>0){warnings.push(`${d.name} has ${bad} failed or missing fan tray${bad>1?'s':''}: its exhaust runs hotter and it reports amber.`);inletC+=.5*bad;}}
  for(const d of devs)if(deviceAirflow(d)==='back-to-front'&&devicePower(d,o).actualW>0){warnings.push(`${d.name} exhausts into the cold aisle — reverse-airflow mismatch (set front-to-back or turn the device).`);inletC+=1.5;}
+ for(const d of devs)for(const w of airflowProblems(d))if(!warnings.includes(w))warnings.push(w);
  const used=devs.reduce((s,d)=>s+deviceUnits(d),0),open=(r?.units??0)-used;
  if(r&&r.blanking===false&&open>0&&heatW>0){warnings.push(`${open} open U without blanking panels: hot exhaust recirculates to the front.`);inletC+=Math.min(3,open*.15);}
  inletC=Math.round(inletC*10)/10;
@@ -97,3 +103,15 @@ export function rackThermal(board:Board,rackId:string,o:{traffic?:number;supplyC
  return {heatW,heatBtu:Math.round(heatW*BTU_PER_W),inletC,exhaustC,warnings};
 }
 const usesOrv3AdapterAny=(b:Board,r:Rack)=>b.devices.some(d=>d.rack===r.id&&usesOrv3Adapter(d,r)&&deviceAirflow(d)==='back-to-front');
+
+/** Liquid loop for a rack of direct-to-chip cooled gear: flow, supply/return temperature and heat split.
+    ΔT = P / (ṁ · cp), water/PG25 cp ≈ 4.0 kJ/kg·K (approx); supply defaults to 35 °C (ASHRAE W32–W40 class). */
+export function rackLiquid(board:Board,rackId:string,o:{supplyC?:number;traffic?:number}={}):{liquidKW:number;airKW:number;flowLpm:number;supplyC:number;returnC:number;trays:number;warnings:string[]}{
+ const devs=board.devices.filter(d=>d.rack===rackId&&d.modelKey&&LIQUID_SPEC[d.modelKey]);
+ const supplyC=o.supplyC??35,warnings:string[]=[];let liquidW=0,airW=0,flow=0;
+ for(const d of devs){const w=devicePower(d,o).actualW,frac=d.modelKey==='gb300-compute-tray'?.85:.8;liquidW+=w*frac;airW+=w*(1-frac);if(d.power)flow+=LIQUID_SPEC[d.modelKey!].flowLpm;}
+ const dT=flow>0?liquidW/1000/(flow/60*1.03*4.0):0,returnC=Math.round((supplyC+dT)*10)/10;
+ if(returnC>65)warnings.push(`Coolant return ${returnC} °C is above a typical 65 °C limit: raise flow or lower supply temperature.`);
+ if(supplyC>45)warnings.push(`Supply ${supplyC} °C is above the ASHRAE W45 class.`);
+ return {liquidKW:Math.round(liquidW/100)/10,airKW:Math.round(airW/100)/10,flowLpm:Math.round(flow),supplyC,returnC,trays:devs.length,warnings};
+}

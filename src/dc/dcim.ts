@@ -7,7 +7,7 @@ import {deviceUnits,rackStandard,type Board,type Device} from '../board.ts';
 import {devicePower,powerProfile} from '../power.ts';
 import {fanBays,psuBays} from '../hardware.ts';
 import {CDUS,LIQUID,CHILLERS,COOLING_TYPES,COOLING_UNITS,DISTRIBUTION,ECONOMISERS,GENERATORS,RACK_PDUS,TOPOLOGIES,UPS_UNITS,type RackPdu} from './catalog.ts';
-import {allSlots,dcSite,pdusPerSide,readDc,rowRect,type DcHall,type DcModel,type PlacedSlot} from './model.ts';
+import {allSlots,dcSite,pdusPerSide,readDc,rowRect,slotCooling,type DcHall,type DcModel,type PlacedSlot} from './model.ts';
 import type {Site} from '../board.ts';
 import {flowLpm,liquidFraction} from './liquid.ts';
 
@@ -111,9 +111,9 @@ export function dcimTelemetry(board:Board,site:Site|string,o:DcimOpts):Telemetry
  const slots=allSlots(m),byRack=new Map<string,Device[]>(),devById=new Map(board.devices.map(d=>[d.id,d])),rackById=new Map(board.racks.map(r=>[r.id,r]));
  for(const d of board.devices)if(d.rack&&deviceUnits(d)>0){const l=byRack.get(d.rack)??[];l.push(d);byRack.set(d.rack,l);}
  // ── pass 1: electrical per device and rack (before thermal throttling)
- type Work={p:PlacedSlot;n:number;devs:Device[];pdu:RackPdu;volts:number;outlets:OutletReading[];dev:DeviceReading[];designW:number};
+ type Work={p:PlacedSlot;n:number;cool:string;devs:Device[];pdu:RackPdu;volts:number;outlets:OutletReading[];dev:DeviceReading[];designW:number};
  const work:Work[]=slots.map(p=>{const devs=(p.slot.rackId?byRack.get(p.slot.rackId):undefined)??[],pdu=pduOf(p.slot.rackPdu);
-  return {p,n:pdusPerSide(p.slot),devs:[...devs].sort((a,b)=>a.unit-b.unit),pdu,volts:outletVolts(pdu),outlets:[],dev:[],designW:devs.length?0:p.slot.kWDesign*1000*(.55+.45*util)};});
+  return {p,n:pdusPerSide(p.slot),cool:slotCooling(p.slot,devs),devs:[...devs].sort((a,b)=>a.unit-b.unit),pdu,volts:outletVolts(pdu),outlets:[],dev:[],designW:devs.length?0:p.slot.kWDesign*1000*(.55+.45*util)};});
  const electrical=(w:Work,lost:{A:boolean;B:boolean},throttle:Map<string,number>)=>{
   const dual=Boolean(w.p.slot.powerFeedB),multi=(side:string)=>Array.from({length:w.n},(_,k)=>pduOutlets(w.pdu).map(o=>({...o,id:w.n>1?`${k+1}.${o.id}`:o.id}))).flat(),layout={A:multi('A'),B:dual?multi('B'):[]},used={A:0,B:0},outlets:OutletReading[]=[],devs:DeviceReading[]=[];
   const take=(side:'A'|'B',type:'C13'|'C19')=>{const free=layout[side].filter(x=>x.type===type);const o2=free[used[side]%Math.max(1,free.length)]??layout[side][0];used[side]++;return o2;};
@@ -143,7 +143,10 @@ export function dcimTelemetry(board:Board,site:Site|string,o:DcimOpts):Telemetry
   }
   // design-only positions (no devices): one virtual 2-cord load
   if(!w.devs.length&&w.designW>0){const inputs:('A'|'B')[]=dual?['A','B']:['A'],alive=inputs.filter(f=>!lost[f]);
-   for(const f of inputs){const share=alive.includes(f)?w.designW/Math.max(1,alive.length):0,out=take(f,'C19');outlets.push({id:`${f}:${out?.id??'C19-1'}`,type:'C19',phase:out?.phase??'L1',feed:f,watts:r1(share/.95),amps:r2(share/.95/w.volts)});}}
+   for(const f of inputs){const pick:{id:string;type:'C13'|'C19';phase:string}[]=[],seen=new Set<string>();
+    for(const o2 of layout[f].filter(x=>x.type==='C19').concat(layout[f].filter(x=>x.type==='C13'))){const k=`${o2.id.split('.')[0]}|${o2.phase}`;if(!seen.has(k)){seen.add(k);pick.push(o2);}}
+    const share=alive.includes(f)?w.designW/Math.max(1,alive.length)/Math.max(1,pick.length):0;
+    for(const o2 of pick)outlets.push({id:`${f}:${o2.id}`,type:o2.type,phase:o2.phase,feed:f,watts:r1(share/.95),amps:r2(share/.95/w.volts)});}}
   w.outlets=outlets;w.dev=devs;
  };
  const noThrottle=new Map<string,number>();
@@ -167,7 +170,7 @@ export function dcimTelemetry(board:Board,site:Site|string,o:DcimOpts):Telemetry
  for(const h of m.halls){
   const ws=work.filter(w=>w.p.hall===h),itKW=ws.reduce((a,w)=>a+w.outlets.reduce((b,x)=>b+x.watts,0),0)/1000;
   const liquid=(c?:string,rd?:boolean)=>liquidFraction(c,rd);
-  const airKW=ws.reduce((a,w)=>a+w.outlets.reduce((b,x)=>b+x.watts,0)/1000*(1-liquid(w.p.slot.cooling,w.p.slot.liquid?.rdhx)),0)*1.02;
+  const airKW=ws.reduce((a,w)=>a+w.outlets.reduce((b,x)=>b+x.watts,0)/1000*(1-liquid(w.cool,w.p.slot.liquid?.rdhx)),0)*1.02;
   // CRAHs stop during a utility outage until generators pick up (fans restart ~30 s after transfer)
   const crahDown=utilityDown&&!(genOn&&since(utilityFault!,t)>=genStart+30);
   const units=h.crah.map(u=>{const spec=COOLING_UNITS[u.model],ok=!failedCrah.has(u.id)&&!crahDown;return {u,spec,ok};}),cap=units.filter(x=>x.ok).reduce((a,x)=>a+x.u.kW,0);
@@ -188,7 +191,7 @@ export function dcimTelemetry(board:Board,site:Site|string,o:DcimOpts):Telemetry
  // ── per rack thermal + device temps (+ throttling pass)
  const throttle=new Map<string,number>();
  const thermal=(w:Work)=>{
-  const hs=hallState.get(w.p.hall.id)!,r=w.p.rect,kW=w.outlets.reduce((a,x)=>a+x.watts,0)/1000,cool=w.p.slot.cooling??'air';
+  const hs=hallState.get(w.p.hall.id)!,r=w.p.rect,kW=w.outlets.reduce((a,x)=>a+x.watts,0)/1000,cool=w.cool;
   const airFrac=1-liquidFraction(cool,w.p.slot.liquid?.rdhx),airKW=kW*airFrac;
   const cfmNeeded=r0(kW*CFM_PER_KW_DESIGN*Math.max(.2,airFrac)),cfmAvailable=r0(cfmNeeded*Math.min(1.5,hs.cfmRatio)*(w.p.hall.containment==='none'?.85:1));
   const dT=airKW>0?airKW/(RHO*CP*Math.max(1,cfmNeeded)*M3S_PER_CFM):0;
@@ -233,11 +236,12 @@ export function dcimTelemetry(board:Board,site:Site|string,o:DcimOpts):Telemetry
   const supply=r1(30+fwsRise+Math.max(0,load/c.kW-1)*8);
   cduOut.push({id:c.id,hallId:h.id,model:spec?`${spec.vendor} ${spec.model}`:c.model,pumpsOk:ok,pumps,loadKW:r1(load),loadPct:r0(load/c.kW*100),flowLpm:0,supplyC:supply,returnC:supply,leak:leakCdu.has(c.id)});}
  const slotById=new Map(slots.map(p=>[p.slot.id,p]));
- for(const r of rackOut){const p=slotById.get(r.slotId)!,frac=liquidFraction(p.slot.cooling,p.slot.liquid?.rdhx);if(!frac||p.slot.cooling==='rdhx'||p.slot.cooling==='air')continue;
+ const coolBySlot=new Map(work.map(w=>[w.p.slot.id,w.cool]));
+ for(const r of rackOut){const p=slotById.get(r.slotId)!,cl=coolBySlot.get(r.slotId)??'air',frac=liquidFraction(cl,p.slot.liquid?.rdhx);if(!frac||cl==='rdhx'||cl==='air')continue;
   const cdu=cduOut.find(c=>c.id===p.slot.liquid?.cdu),liqKW=r.kW*frac,design=flowLpm(p.slot.kWDesign*frac);
   const leak=leakRack.has(r.rackId)||Boolean(cdu?.leak),ratio=!cdu||leak||cdu.pumpsOk===0?0:1,flow=r1(design*ratio),supply=cdu?.supplyC??30;
   const pumpF=faults.find(f=>f.kind==='cdu-pump-fail'&&f.id===cdu?.id),el=leak?leakSince(r.rackId,cdu?.id):pumpF?since(pumpF,t):Math.max(60,t);
-  const ret=r1(ratio>0?supply+liqKW/(LIQUID.tcsRho/1000*LIQUID.tcsCp*Math.max(1,flow)/60):supply+Math.min(55,liqKW*el/260));
+  const ret=r1(ratio>0?supply+liqKW/(LIQUID.tcsRho/1000*LIQUID.tcsCp*Math.max(1,flow)/60):supply+Math.min(55,liqKW*el/120));
   const gpu=r0(ret+12),shutdown=gpu>=LIQUID.gpuThrottleC+12||ret>LIQUID.coldPlateMaxReturnC+5,throttled=!shutdown&&gpu>=LIQUID.gpuThrottleC;
   if(shutdown||throttled){const k=shutdown?(1-frac)*.3:.7;r.kW=r2(r.kW*k);r.feedKW={A:r2(r.feedKW.A*k),B:r2(r.feedKW.B*k)};r.phaseKW={A:r.phaseKW.A.map(x=>r2(x*k)),B:r.phaseKW.B.map(x=>r2(x*k))};
    for(const d of r.devices){if(shutdown){d.online=false;d.shutdown=true;d.drawW=0;d.alarms.push(`Liquid cooling lost: GPU ${gpu} °C — emergency shutdown`);}else{d.throttled=true;d.drawW=r1(d.drawW*.7);d.alarms.push(`GPU ${gpu} °C ≥ ${LIQUID.gpuThrottleC} °C: power capped`);}}}

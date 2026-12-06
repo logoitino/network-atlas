@@ -5,11 +5,11 @@ import {powerProfile,FIXED_PSU} from './power.ts';
    Port counts, grouping and numbering follow each model's published faceplate; proportions are
    compressed so ports stay clickable. Only jacks with a `slot` are simulated lab interfaces. */
 export type JackType='rj45'|'sfp'|'qsfp'|'lc'|'usb'|'blank';
-export type Conn='STACK'|'SFP56'|'RJ45'|'SFP'|'SFP+'|'SFP28'|'QSFP'|'QSFP28'|'QSFP56'|'QSFP-DD'|'LC'|'USB'|'management';
+export type Conn='OSFP1600'|'OSFP'|'STACK'|'SFP56'|'RJ45'|'SFP'|'SFP+'|'SFP28'|'QSFP'|'QSFP28'|'QSFP56'|'QSFP-DD'|'LC'|'USB'|'management';
 export type Jack={x:number;y:number;w:number;h:number;type:JackType;conn:Conn;label:string;slot?:string;simulated?:boolean;/** Silkscreen legend printed by the jack when it differs from the derived one (e.g. 'WAN1', 'SFP3'). */legend?:string};
 export type Extra={kind:'psu'|'module'|'vent'|'screen'|'led'|'text'|'button'|'ground';x:number;y:number;w:number;h:number;fill?:string;text?:string;/** Name of the part (not drawn on the faceplate; text is). */label?:string};
 export type Shape='rack'|'laptop'|'tower'|'ap'|'disk'|'phone';
-export type PanelSpec={w:number;h:number;u:number;shape:Shape;body:string;bezel:string;ink:string;brand:string;model:string;view:string;jacks:Jack[];extras:Extra[];note?:string;legend?:string[];poe?:boolean;/** Hot-swap fan trays drawn at the rear (defaults per kind). */fans?:number;/** Front-I/O gear: data or stack ports on the REAR face (rear-face coordinates; carry slots). */rearJacks?:Jack[];/** Rack the gear is built for: 19-inch EIA (default) or 21-inch Open Rack V3. */rackStandard?:RackStandard};
+export type PanelSpec={w:number;h:number;u:number;shape:Shape;body:string;bezel:string;ink:string;brand:string;model:string;view:string;jacks:Jack[];extras:Extra[];note?:string;legend?:string[];poe?:boolean;/** Hot-swap fan trays drawn at the rear (defaults per kind). */fans?:number;/** Front-I/O gear: data or stack ports on the REAR face (rear-face coordinates; carry slots). */rearJacks?:Jack[];/** Extra rear-face drawing (coolant QDs, NVLink spine) for front-I/O gear. */rearExtras?:Extra[];/** Rack the gear is built for: 19-inch EIA (default) or 21-inch Open Rack V3. */rackStandard?:RackStandard};
 export type RackStandard='eia19'|'orv3';
 type D=Pick<Device,'kind'|'reference'|'modelKey'>;
 
@@ -48,7 +48,7 @@ const fo2=(i:number)=>i<=2?`Fo${i}`:undefined;
 const rack=(p:Omit<PanelSpec,'w'|'shape'|'h'>&{h?:number}):PanelSpec=>({w:RACK_FACE_W,shape:'rack',h:p.h??p.u*U_H,...p});
 
 /** Model-specific panels added in v15; older saves keep their established port names. */
-export const PANEL_MODELS=new Set(['c9200-48p','ex4400-48p','mx68','ms120-48lp','c9407r','archer-ax55','nokia-g-010g-p','udm-pro','usw-pro-24-poe','u6-pro','c9300x-48hx','cx6100-48g','ex2300-48p','fs-148f-poe','fap-231f','arista-7050cx3-32s','arista-7280sr3-48yc8','nexus-9336c-fx2','wedge100s-32x','wedge400','minipack','minipack2','backpack','arista-7368x4','yosemite-v3','tioga-pass','grand-teton','bryce-canyon','orv3-power-shelf','orv3-bbu-shelf','c9200l-24p-4x','c9500-48y4c','ex4300-48p','cx6300m-48p','mx204','pa-3220','fortigate-100f','r660','dl380-g11','optiplex-7010t','cw9166i','ap-635','cp-8841']);
+export const PANEL_MODELS=new Set(['gb300-compute-tray','gb300-nvswitch-tray','gb300-power-shelf','sn5600','q3400','cat6a-24-stp','cat6-48-utp','fhd-1u-4cas','mpo-2u-adapter','hcm-1u','hcm-2u','c9200-48p','ex4400-48p','mx68','ms120-48lp','c9407r','archer-ax55','nokia-g-010g-p','udm-pro','usw-pro-24-poe','u6-pro','c9300x-48hx','cx6100-48g','ex2300-48p','fs-148f-poe','fap-231f','arista-7050cx3-32s','arista-7280sr3-48yc8','nexus-9336c-fx2','wedge100s-32x','wedge400','minipack','minipack2','backpack','arista-7368x4','yosemite-v3','tioga-pass','grand-teton','bryce-canyon','orv3-power-shelf','orv3-bbu-shelf','c9200l-24p-4x','c9500-48y4c','ex4300-48p','cx6300m-48p','mx204','pa-3220','fortigate-100f','r660','dl380-g11','optiplex-7010t','cw9166i','ap-635','cp-8841']);
 export const defaultPanelModel=(d:D)=>d.modelKey??(d.kind==='ap'?'cw9166i':d.kind==='phone'?'cp-8841':d.kind==='power'?'orv3-power-shelf':undefined);
 export const usesPanelPorts=(d:D)=>{const m=defaultPanelModel(d);return Boolean(m&&PANEL_MODELS.has(m));};
 
@@ -93,6 +93,11 @@ const faceCache=new Map<string,PanelSpec>();
 function otherFace(d:D,s:PanelSpec,side:PanelSide):PanelSpec{
  const base={...s,view:side==='rear'?'Rear':'Front',jacks:[] as Jack[],extras:[] as Extra[],legend:undefined,poe:false};
  if(s.shape!=='rack')return {...base,extras:[{kind:'text',x:-s.w/4,y:-6,w:s.w/2,h:12,text:side==='rear'?'Rear · no ports':'Front · no ports'}],note:'This face has no network ports.'};
+ // Passive panels and cable managers: the rear is cable termination (keystone backs / cassette MPO ports), never service jacks.
+ if(d.kind==='patch'){
+  const ex:Extra[]=[{kind:'module',x:-s.w/2+14,y:-Math.min(s.h/2-4,16),w:s.w-44,h:Math.min(s.h-8,32),fill:'#24282c',text:s.jacks.some(j=>j.type==='lc')?'Cassette rear · MPO-12 trunk ports':s.jacks.length?'Keystone backs · rear cable-support bar':'Cable manager · rear fingers'},{kind:'ground',x:s.w/2-20,y:-4,w:7,h:7,fill:'#b87333',text:'⏚'}];
+  return {...base,view:'Rear · cable termination',extras:ex,note:'Rear of a passive panel: horizontal cable terminates on the keystone backs (punch-down IDC, T568A/B colour code) or the cassette MPO ports. No power, no service ports.'};
+ }
  const W=s.w,H=s.h,ear=s.rackStandard==='orv3'?4:12,prof=powerProfile(d),flow=((d as {airflow?:string}).airflow??'front-to-back');
  if(side==='front'){
   // Rear-I/O servers: drive bays behind a bezel, control panels at the ears.
@@ -110,7 +115,7 @@ function otherFace(d:D,s:PanelSpec,side:PanelSide):PanelSpec{
  if(!deskUnit&&!hasFront(/mgmt|management|em0|eth0|ma1|idrac|ilo|bmc/i)&&d.kind!=='power')jacks.push({x:-6,y:sy,w:10,h:8,type:'rj45',conn:'management',label:'Mgmt0 · OOB management (RJ-45)'});
  if(!s.jacks.some(j=>j.type==='usb'))jacks.push({x:6,y:sy+1.5,w:8,h:5,type:'usb',conn:'USB',label:'USB · image / config / console'});
  extras.push({kind:'ground',x:-18,y:Math.min(H/2-10,sy+11),w:7,h:7,fill:'#b87333',text:'⏚'});
- jacks.push(...(s.rearJacks??[]));
+ jacks.push(...(s.rearJacks??[]));extras.push(...(s.rearExtras??[]));
  if(d.kind==='power'){
   extras.push({kind:'module',x:22,y:-Math.min(H/2-3,18),w:60,h:Math.min(H-6,36),fill:'#b87333',text:'48 V busbar clip'});
   jacks.push({x:-W/2+ear+4,y:-4,w:9,h:8,type:'blank',conn:'management',label:'AC input · 3-phase inlet'});
@@ -146,8 +151,8 @@ function paintBeacon(extras:Extra[],legend?:string[]):Extra[]{
 export function jackLegend(j:Pick<Jack,'label'|'type'|'conn'>&{legend?:string}):string{
  if(j.legend!==undefined)return j.legend;
  const l=j.label,head=l.split(' · ')[0].replace(/\s*\([^)]*\)/g,'').trim();
- if(/console|debug/i.test(l))return 'CON';
  if(j.type==='usb')return 'USB';
+ if(/console|debug/i.test(l))return 'CON';
  if(/\b(idrac|ilo|bmc)\b/i.test(l))return 'BMC';
  if(j.conn==='management'&&/inlet|power|input/i.test(l))return '';
  // Short single-token names are the silkscreen itself: mgmt → MGMT, ha1 → HA1, dmz → DMZ, wan1 → WAN1, x1 → X1.
@@ -185,7 +190,7 @@ function primarySpec(d:D):PanelSpec{
  return hit;
 }
 function baseSpec(d:D):PanelSpec{
- const meta=metaSpec(defaultPanelModel(d))??newSpec(defaultPanelModel(d))??newSpec2(defaultPanelModel(d));if(meta)return meta;
+ const meta=metaSpec(defaultPanelModel(d))??newSpec(defaultPanelModel(d))??newSpec2(defaultPanelModel(d))??patchSpec2(defaultPanelModel(d))??aiSpec(defaultPanelModel(d));if(meta)return meta;
  if(d.kind==='switch'&&d.reference){
   const r=REF[d.reference];
   const sfp=field(48,{x0:-128,y0:-9,pitch:8.6,rowGap:10,block:6,blockGap:3.4,w:7.4,h:7,type:'sfp',conn:'SFP28',name:n=>d.reference==='qfx5120-48y'?`xe-0/0/${n-1}`:d.reference==='cx-8325-jl625a'?`1/1/${n}`:`Ethernet1/${n}`,slot:cu4});
@@ -327,7 +332,8 @@ export function panelSlots(d:D,base:readonly string[]):readonly string[]{
  return hit;
 }
 /** Patch-panel through-run partner: LC adapters pair Fo1↔Fo2, Fo3↔Fo4 … (front jumper ↔ trunk side). */
-export const patchPartner=(port:string)=>{const n=Number(port.slice(2));return Number.isInteger(n)&&n>0?`Fo${n%2?n+1:n-1}`:undefined;};
+/** A patch panel's odd/even ports are the two sides of one through-run (Fo1↔Fo2, Cu1↔Cu2 …). */
+export const patchPartner=(port:string)=>{const m=port.match(/^(Cu|Fo)(\d+)$/),n=Number(m?.[2]);return m&&Number.isInteger(n)&&n>0?`${m[1]}${n%2?n+1:n-1}`:undefined;};
 export function jackFor(d:D,slot:string){const s=panelSpec(d);return s.jacks.find(j=>j.slot===slot)??s.rearJacks?.find(j=>j.slot===slot);}
 /** Center of a simulated port relative to the device center. */
 export function faceplatePort(d:D,slot:string):[number,number]{const j=jackFor(d,slot);return j?[j.x+j.w/2,j.y+j.h/2]:[0,0];}
@@ -356,6 +362,7 @@ const META_DARK={body:'#23272b',bezel:'#3d444a',ink:'#e9eef0'};
 
 /** Simulator slots per Meta/OCP model, in board order. Exported so board.ts `ports(d)` stays in sync. */
 export const META_SLOTS:Record<string,readonly string[]>={
+ 'gb300-power-shelf':[],
  'wedge100s-32x':['Fo1','Fo2','Fo3','Fo4','Fo5','Fo6','Fo7','Fo8'],
  'wedge400':['Fo1','Fo2','Fo3','Fo4','Fo5','Fo6','Fo7','Fo8'],
  'minipack':['Fo1','Fo2','Fo3','Fo4','Fo5','Fo6','Fo7','Fo8'],
@@ -604,3 +611,117 @@ function newSpec2(m:string|undefined):PanelSpec|undefined{
  }
  return undefined;
 }
+
+/* ───────────── v29 structured cabling: keystone copper panels, fibre enclosures, cable managers ───────────── */
+Object.assign(MODEL_SLOTS,{'cat6a-24-stp':[],'cat6-48-utp':[],'fhd-1u-4cas':[],'mpo-2u-adapter':[],'hcm-1u':[],'hcm-2u':[]});
+/** Structured-cabling detail per patch model (wiring scheme, shielding, cassettes and polarity). */
+export const PATCH_SPEC:Record<string,{kind:'copper'|'fibre'|'manager';ports:number;wiring?:'T568A'|'T568B';shielded?:boolean;category?:string;cassettes?:{model:string;mpo:'MPO-12'|'MPO-24';lcDuplex:number;polarity:'A'|'B'|'C'}[];note:string;source?:string;approx?:boolean}>={
+ 'cch-01u':{kind:'fibre',ports:24,note:'Corning CCH-01U: 1U housing for CCH adapter panels (24 LC shown).'},
+ 'cat6a-24-stp':{kind:'copper',ports:24,wiring:'T568B',shielded:true,category:'Cat6A',note:'1U 24-port shielded keystone panel (F/UTP jacks, bonded to the rack ground bar).',approx:true},
+ 'cat6-48-utp':{kind:'copper',ports:48,wiring:'T568B',shielded:false,category:'Cat6',note:'2U 48-port unshielded keystone panel with rear cable-support bar.',approx:true},
+ 'fhd-1u-4cas':{kind:'fibre',ports:24,cassettes:[1,2,3,4].map(()=>({model:'MPO-12 → 6 × LC duplex cassette (OS2/OM4)',mpo:'MPO-12' as const,lcDuplex:6,polarity:'B' as const})),note:'1U fibre enclosure with 4 cassettes: each MPO-12 trunk breaks out to 6 LC duplex adapters (24 LC duplex total). Front LC adapters are lab ports; rear MPO trunks are shown, not simulated.',approx:true},
+ 'mpo-2u-adapter':{kind:'fibre',ports:0,note:'2U enclosure with 4 MPO adapter panels (6 MPO-12 key-up/key-down adapters each) for MPO trunk pass-through. MPO pass-through is shown, not simulated (run the MPO between the two QSFP cages).',approx:true},
+ 'hcm-1u':{kind:'manager',ports:0,note:'1U horizontal cable manager with D-rings and cover.'},
+ 'hcm-2u':{kind:'manager',ports:0,note:'2U horizontal cable manager with finger duct and hinged cover.'},
+};
+function patchSpec2(m:string|undefined):PanelSpec|undefined{
+ switch(m){
+  case 'cat6a-24-stp':{
+   const jacks:Jack[]=Array.from({length:24},(_,i):Jack=>({x:-134+i*10.6+Math.floor(i/6)*5,y:-4,w:8.4,h:8,type:'rj45',conn:'RJ45',label:`Port ${String(i+1).padStart(2,'0')} · Cat6A F/UTP keystone (T568B)`,legend:String(i+1)}));
+   return rack({u:1,body:'#2a2e32',bezel:'#4b5157',ink:'#e9eef0',brand:'Keystone',model:'24-port Cat6A shielded patch panel',view:'Front',jacks,extras:[{kind:'text',x:-150,y:-14,w:30,h:6,text:'CAT6A STP'},{kind:'text',x:-150,y:8,w:30,h:5,text:'T568B'}],fans:0,note:PATCH_SPEC['cat6a-24-stp'].note});
+  }
+  case 'cat6-48-utp':{
+   const jacks:Jack[]=Array.from({length:48},(_,i):Jack=>{const row=Math.floor(i/24),c=i%24;return {x:-134+c*10.6+Math.floor(c/6)*5,y:row?6:-16,w:8.4,h:8,type:'rj45',conn:'RJ45',label:`Port ${String(i+1).padStart(2,'0')} · Cat6 U/UTP keystone (T568B)`,legend:String(i+1)};});
+   return rack({u:2,body:'#25292d',bezel:'#454b51',ink:'#e9eef0',brand:'Keystone',model:'48-port Cat6 patch panel',view:'Front',jacks,extras:[{kind:'text',x:-152,y:-4,w:14,h:6,text:'CAT6'}],fans:0,note:PATCH_SPEC['cat6-48-utp'].note});
+  }
+  case 'fhd-1u-4cas':{
+   const jacks:Jack[]=[],extras:Extra[]=[];
+   for(let c=0;c<4;c++){extras.push({kind:'module',x:-150+c*76,y:-14,w:72,h:28,fill:'#30363c',text:`Cassette ${c+1}`});
+    for(let k=0;k<6;k++){const n=c*6+k+1;jacks.push({x:-146+c*76+k*11.2,y:-4,w:9,h:8,type:'lc',conn:'LC',label:`C${c+1}-${k+1} · LC duplex (cassette ${c+1}, MPO-12 Method B)`,legend:`${n}`});}}
+   return rack({u:1,body:'#1c1f22',bezel:'#3b4045',ink:'#e9eef0',brand:'Fibre enclosure',model:'1U · 4 × MPO-12 cassettes · 24 LC duplex',view:'Front',jacks,extras,fans:0,note:PATCH_SPEC['fhd-1u-4cas'].note});
+  }
+  case 'mpo-2u-adapter':{
+   const jacks:Jack[]=[],extras:Extra[]=[];
+   for(let p=0;p<4;p++){extras.push({kind:'module',x:-150+p*76,y:-34,w:72,h:68,fill:'#2b3036',text:`Adapter panel ${p+1}`});
+    for(let k=0;k<6;k++)jacks.push({x:-144+p*76+(k%3)*22,y:-20+Math.floor(k/3)*22,w:16,h:8,type:'blank',conn:'management',label:`P${p+1}-${k+1} · MPO-12 adapter (key-up/key-down, Type B)`,legend:`${k+1}`});}
+   return rack({u:2,body:'#1c1f22',bezel:'#3b4045',ink:'#e9eef0',brand:'Fibre enclosure',model:'2U · 4 MPO adapter panels (24 × MPO-12)',view:'Front',jacks,extras,fans:0,note:PATCH_SPEC['mpo-2u-adapter'].note});
+  }
+  case 'hcm-1u':case 'hcm-2u':{
+   const u=m==='hcm-1u'?1:2,extras:Extra[]=[];for(let i=0;i<5;i++)extras.push({kind:'module',x:-130+i*58,y:-u*16,w:12,h:u*32,fill:'#202427',text:''});
+   return rack({u,body:'#15181a',bezel:'#2f3438',ink:'#cfd6da',brand:'Cable manager',model:`${u}U horizontal cable manager`,view:'Front',jacks:[],extras,fans:0,note:PATCH_SPEC[m].note});
+  }
+ }
+ return undefined;
+}
+/** TIA-606-C patch-port identifier: [floor-space.]cabinet-RU:port, e.g. "1A.AB01-42:07". */
+export function tia606Label(rackId:string,unit:number,port:number,floorSpace?:string):string{
+ const cab=rackId.replace(/[^A-Za-z0-9]/g,'').toUpperCase().slice(0,8)||'R';
+ return `${floorSpace?`${floorSpace}.`:''}${cab}-${String(unit).padStart(2,'0')}:${String(port).padStart(2,'0')}`;
+}
+/** T568A/T568B pin → pair colour (TIA-568.2-D). Pins 1-2 and 3-6 swap between the two schemes. */
+export function keystonePinout(scheme:'T568A'|'T568B'):{pin:number;colour:string;pair:number}[]{
+ const B=['white/orange','orange','white/green','blue','white/blue','green','white/brown','brown'],A=['white/green','green','white/orange','blue','white/blue','orange','white/brown','brown'];
+ const pairB=[2,2,3,1,1,3,4,4],pairA=[3,3,2,1,1,2,4,4];
+ return (scheme==='T568B'?B:A).map((colour,i)=>({pin:i+1,colour,pair:(scheme==='T568B'?pairB:pairA)[i]}));
+}
+/** MPO-12 polarity methods (TIA-568.3-D): which far-end fibre position each near-end position lands on, and what flips. */
+export function mpoPolarity(method:'A'|'B'|'C'):{map:number[];trunk:string;patchCords:string;note:string}{
+ const p=Array.from({length:12},(_,i)=>i+1);
+ if(method==='A')return {map:p,trunk:'Type A (key-up to key-down, straight 1→1)',patchCords:'one A-to-B and one A-to-A duplex cord',note:'The flip happens in one patch cord.'};
+ if(method==='B')return {map:p.map(n=>13-n),trunk:'Type B (key-up to key-up, reversed 1→12)',patchCords:'A-to-B duplex cords at both ends',note:'The flip happens in the trunk; also used for parallel optics (SR4/DR4) end-to-end.'};
+ return {map:p.map(n=>n%2?n+1:n-1),trunk:'Type C (key-up to key-down, pair-flipped 1→2, 2→1 …)',patchCords:'A-to-B duplex cords at both ends',note:'The flip happens pair-wise in the trunk; not usable for parallel optics.'};
+}
+/** Duplex polarity: an A-to-B patch cord lands Tx (position A) on the far Rx (position B). */
+export const DUPLEX_POLARITY='A→B: position A at one end is position B at the other, so transmit always meets receive.';
+
+/* ───────────── v29 AI systems: NVIDIA GB300 NVL72 trays, Spectrum-X SN5600, Quantum-X800 Q3400 ─────────────
+   Public NVIDIA material (GB300 NVL72 product page, ConnectX-8 / BlueField-3 / SN5600 / Q3400 datasheets).
+   Exact faceplate positions are not published at this detail: layouts are illustrative and marked approx. */
+Object.assign(MODEL_SLOTS,{'gb300-compute-tray':[],'gb300-nvswitch-tray':[],'gb300-power-shelf':[],'sn5600':[],'q3400':[]});
+const QD=(x:number,y:number,label:string,blue:boolean):Extra=>({kind:'module',x,y,w:10,h:10,fill:blue?'#2563eb':'#dc2626',text:'',label});
+function aiSpec(m:string|undefined):PanelSpec|undefined{
+ switch(m){
+  case 'gb300-compute-tray':{
+   const jacks:Jack[]=[],extras:Extra[]=[];
+   for(let i=0;i<4;i++)jacks.push({x:30+i*30,y:-8,w:24,h:15,type:'qsfp',conn:'OSFP',label:`CX8 ${i+1} · ConnectX-8 SuperNIC 800G OSFP (backend scale-out, GPU ${i+1})`,legend:`CX${i+1}`});
+   for(let i=0;i<2;i++)jacks.push({x:-40+i*24,y:-7,w:20,h:13,type:'qsfp',conn:'QSFP56',label:`DPU p${i} · BlueField-3 200G (frontend; QSFP112 modelled as 200G QSFP56-class)`,legend:`DPU${i}`});
+   jacks.push({x:-62,y:-6,w:11,h:9,type:'rj45',conn:'management',label:'BMC · 1GbE OOB management (RJ-45)'},{x:-74,y:-4,w:8,h:5,type:'usb',conn:'USB',label:'USB · service console'});
+   for(let i=0;i<8;i++)extras.push({kind:'module',x:-184+i*13,y:-18,w:11,h:36,fill:'#2b3138',text:'',label:`E1.S NVMe bay ${i+1}`});
+   extras.push(...ledRow(160,-12,3,7),{kind:'button',x:176,y:6,w:6,h:6,fill:'#c9d1d6',label:'POWER'},{kind:'text',x:-80,y:10,w:100,h:8,text:'2 × Grace · 4 × Blackwell Ultra'});
+   return orv3({u:1,body:'#1d2226',bezel:'#3d454c',ink:'#76b900',brand:'NVIDIA',model:'GB300 NVL72 compute tray · 2 × Grace + 4 × Blackwell Ultra',view:'Front I/O',jacks,extras,fans:0,legend:['PWR','STAT','BEACON'],
+    rearExtras:[QD(-170,-12,'Coolant supply quick-disconnect (blue)',true),QD(-156,-12,'Coolant return quick-disconnect (red)',false),{kind:'module',x:40,y:-18,w:130,h:36,fill:'#6b7280',text:'NVLink spine connectors',label:'NVLink 5 blind-mate connectors to the rack cable cartridges (1.8 TB/s per GPU)'}],
+    note:'1U liquid-cooled tray: 2 Grace CPUs and 4 Blackwell Ultra GPUs on cold plates, 4 × ConnectX-8 800G (one per GPU, backend), BlueField-3 2 × 200G (frontend), BMC 1GbE, 8 × E1.S. Rear: NVLink spine blind-mate, coolant QDs, busbar clip. Faceplate positions illustrative (approx).'});
+  }
+  case 'gb300-nvswitch-tray':{
+   const jacks:Jack[]=[{x:-62,y:-6,w:11,h:9,type:'rj45',conn:'RJ45',label:'MGMT · 1GbE OOB (RJ-45)'},{x:-48,y:-6,w:11,h:9,type:'rj45',conn:'management',label:'Console · RS-232 (RJ-45)'},{x:-34,y:-4,w:8,h:5,type:'usb',conn:'USB',label:'USB · service'}];
+   const extras:Extra[]=[{kind:'module',x:0,y:-16,w:80,h:32,fill:'#22302a',text:'NVLink switch',label:'NVLink 5 switch ASIC 1'},{kind:'module',x:86,y:-16,w:80,h:32,fill:'#22302a',text:'NVLink switch',label:'NVLink 5 switch ASIC 2'},...ledRow(-170,-6,3,7)];
+   return orv3({u:1,body:'#1d2226',bezel:'#3d454c',ink:'#76b900',brand:'NVIDIA',model:'GB300 NVL72 NVLink switch tray · 2 × NVLink 5 switch',view:'Front',jacks,extras,fans:0,legend:['PWR','STAT','BEACON'],
+    rearExtras:[QD(-170,-12,'Coolant supply quick-disconnect (blue)',true),QD(-156,-12,'Coolant return quick-disconnect (red)',false),{kind:'module',x:34,y:-18,w:140,h:36,fill:'#6b7280',text:'NVLink cable cartridge',label:'NVLink spine: copper cable cartridge (field-replaceable)'}],
+    note:'9 switch trays form the NVLink 5 domain (72 GPUs, ≈ 130 TB/s). All NVLink cabling is the rear copper spine (cable cartridges), not front ports; the front has only management. Layout illustrative (approx).'});
+  }
+  case 'gb300-power-shelf':{
+   const extras:Extra[]=[];for(let i=1;i<=6;i++)extras.push({kind:'psu',x:-184+(i-1)*52,y:-21,w:48,h:42,fill:'#9aa4ab',text:`PSU ${i}`});
+   extras.push(...ledCol(132,-18,3,10));
+   return orv3({u:1,body:'#3a4046',bezel:'#5b636a',ink:'#f2f5f6',brand:'ORv3 HPR',model:'33 kW power shelf · 6 × 5.5 kW PSU, 48/50 V busbar',view:'Front',jacks:[{x:150,y:-6,w:11,h:9,type:'rj45',conn:'management',label:'Shelf manager · Modbus/RS-485 (RJ-45)'}],extras,
+    note:'ORv3 high-power-rack shelf: 6 hot-swap 5.5 kW PSUs (N+1 within the shelf), 33 kW per shelf; NVL72 racks use several shelves N+N across A/B feeds (approx).'});
+  }
+  case 'sn5600':{
+   const jacks:Jack[]=[];for(let p=0;p<64;p++){const col=Math.floor(p/2),row=p%2;jacks.push({x:-150+col*9.5+Math.floor(col/8)*2,y:row?3:-21,w:8.4,h:16,type:'qsfp',conn:'OSFP',label:`swp${p+1} · OSFP 800G (2 × 400G)`,legend:String(p+1)});}
+   jacks.push({x:160,y:-21,w:9,h:6,type:'sfp',conn:'SFP28',label:'swp65 · SFP28 25G'},{x:160,y:-10,w:10,h:8,type:'rj45',conn:'management',label:'eth0 · OOB management (RJ-45)'},{x:160,y:2,w:10,h:8,type:'rj45',conn:'management',label:'Console · RS-232 (RJ-45)'},{x:161,y:14,w:8,h:5,type:'usb',conn:'USB',label:'USB'});
+   return rack({u:2,body:'#1d2226',bezel:'#3d454c',ink:'#76b900',brand:'NVIDIA',model:'Spectrum-X SN5600 · 64 × 800G OSFP',view:'Front',jacks,extras:ledCol(-166,-18,4,7),fans:6,
+    note:'Spectrum-4 Ethernet switch for Spectrum-X: 64 × 800G OSFP (128 × 400G / 256 × 200G with breakout) + 1 × 25G SFP28, 51.2 Tb/s. Hot-swap PSUs and fans.'});
+  }
+  case 'q3400':{
+   const jacks:Jack[]=[];for(let p=0;p<72;p++){const col=Math.floor(p/4),row=p%4;jacks.push({x:-152+col*16.6,y:-70+row*36,w:14,h:30,type:'qsfp',conn:'OSFP1600',label:`port ${p+1} · OSFP twin-port 2 × 800G XDR`,legend:String(p+1)});}
+   jacks.push({x:150,y:-70,w:10,h:8,type:'rj45',conn:'management',label:'mgmt0 · OOB management (RJ-45)'},{x:150,y:-56,w:10,h:8,type:'rj45',conn:'management',label:'Console · RS-232 (RJ-45)'},{x:151,y:-42,w:8,h:5,type:'usb',conn:'USB',label:'USB'});
+   return rack({u:4,body:'#1d2226',bezel:'#3d454c',ink:'#76b900',brand:'NVIDIA',model:'Quantum-X800 Q3400-RA · 144 × 800G (72 twin-port OSFP)',view:'Front',jacks,extras:ledCol(-168,-70,4,7),fans:6,
+    note:'Quantum-X800 InfiniBand XDR switch: 144 ports of 800 Gb/s through 72 twin-port OSFP cages (115.2 Tb/s). Each cage is modelled as one 1.6T twin-port lab port (approx).'});
+  }
+ }
+ return undefined;
+}
+/** Liquid-cooling data per model (direct-to-chip cold plates). Flow and ΔT are vendor-typical (approx). */
+export const LIQUID_SPEC:Record<string,{coldPlates:string;flowLpm:number;qd:string;note:string}>={
+ 'gb300-compute-tray':{coldPlates:'2 × Grace CPU + 4 × Blackwell Ultra GPU + ConnectX-8',flowLpm:11,qd:'Blind-mate / UQD-style supply (blue) & return (red) to the rack manifold',note:'≈ 80–90 % of tray heat to liquid; the rest by rack/row air (approx).'},
+ 'gb300-nvswitch-tray':{coldPlates:'2 × NVLink 5 switch ASIC',flowLpm:2,qd:'UQD-style supply & return',note:'approx'},
+};

@@ -16,7 +16,10 @@ export type IfaceCfg={
  poePriority?:'low'|'high'|'critical';     // power inline priority (budget shortfall sheds low first)
  mtu?:number;                             // interface MTU (bytes)
  helper?:string[];                        // ip helper-address (DHCP relay targets)
- voiceVlan?:number;                       // switchport voice vlan N (IP phone tags voice; the PC behind it stays in the access VLAN)
+ voiceVlan?:number;
+ lldp?:boolean;                           // false: `no lldp transmit/receive` on the port (no LLDP-MED policy or power negotiation)
+ fec?:'auto'|'rs'|'fc'|'none';            // forward error correction (25G+): RS-FEC CL91/CL108, FC-FEC CL74, off
+ poeMaxW?:number;                         // power inline static max / police limit (W)                       // switchport voice vlan N (IP phone tags voice; the PC behind it stays in the access VLAN)
  ospfPriority?:number;
  standby?:Record<string,StandbyGroup>;      // standby N ip/priority/preempt (HSRP)                    // ip ospf priority (default 1, 0 = never DR/BDR)
  channelGroup?:{id:number;mode:'active'|'passive'|'on'|'desirable'|'auto'}; // channel-group N mode M
@@ -64,7 +67,11 @@ export type NetConfig={
  ssids?:{name:string;vlan:number;security:'open'|'wpa2'|'wpa3';psk?:string}[]; // AP: SSID → VLAN map (wlan NAME VLAN)
  wifi?:{ssid:string;psk?:string;ap?:string}; // wireless client: associate to an AP broadcasting this SSID (instead of a cable)
  nameServers?:string[];                   // ip name-server
- rsaKeyBits?:number;                      // crypto key generate rsa modulus N (SSH needs domain + key on IOS)
+ rsaKeyBits?:number;
+ lldp?:boolean;                           // false: `no lldp run`
+ lldpMed?:{voiceVlan?:number;dscp?:number}; // LLDP-MED network policy advertised to phones (voice VLAN, DSCP)
+ errdisable?:{linkFlap?:boolean};         // errdisable detect cause link-flap
+ qos?:{pfc?:number[];ecn?:{minKB:number;maxKB:number}}; // RoCE: PFC no-drop priorities and WRED/ECN thresholds                      // crypto key generate rsa modulus N (SSH needs domain + key on IOS)
  clock?:{timezone?:string;offsetH?:number};
  acls?:Record<string,Acl>;                // ip access-list (name or number); src/dst 'any' or 'host A' allowed
  nat?:{overload?:{acl:string;iface:string};static?:{inside:string;outside:string}[]};

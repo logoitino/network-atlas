@@ -75,3 +75,22 @@ export function campusPreset():Board{
  b.cables.push(wire(ap,'Cu1',acc[0],'Cu1','cat6a-ethernet'),wire(phone,'Cu1',acc[0],'Cu2','cat6-ethernet'),wire(pc1,'Cu1',acc[0],'Cu3','cat6-ethernet'),wire(pc2,'Cu1',acc[1],'Cu1','cat6-ethernet'));
  return b;
 }
+
+/** NVIDIA GB300 NVL72 rack (illustrative MGX/ORv3-based layout, approx): 18 compute trays + 9 NVLink switch trays,
+    8 × 33 kW HPR power shelves (N+N across A/B), a BBU shelf, and a 19-inch fabric rack with two Spectrum-X SN5600
+    leaves (rail A/B). CX8 #1 of every tray goes to leaf A, CX8 #2 to leaf B, over 800G 2×DR4 optics on MPO-12 APC. */
+export function gb300Nvl72Preset():Board{
+ const b=blank();
+ const nvl:Rack={id:key(),name:'GB300 NVL72 · MGX rack (ORv3-based, approx)',units:48,standard:'orv3'};
+ const fab:Rack={id:key(),name:'AI fabric · Spectrum-X leaves',units:42,standard:'eia19'};
+ b.racks=[nvl,fab];
+ const shelves=[1,2,3,4,32,33,34,35].map((u,i)=>dev('power',`ps${String(i+1).padStart(2,'0')}.nvl72`,140,40+i*30,{modelKey:'gb300-power-shelf',rack:nvl.id,unit:u}));
+ const bbu=dev('power','bbu01.nvl72',140,300,{modelKey:'orv3-bbu-shelf',rack:nvl.id,unit:36});
+ const trays:Device[]=[];
+ for(let i=0;i<18;i++){const u=i<10?22+i:5+(i-10);trays.push(dev('server',`gpu-tray${String(i+1).padStart(2,'0')}.nvl72`,320+(i%6)*120,60+Math.floor(i/6)*90,{modelKey:'gb300-compute-tray',rack:nvl.id,unit:u}));}
+ const sw=Array.from({length:9},(_,i)=>dev('switch',`nvsw${i+1}.nvl72`,320+i*80,360,{modelKey:'gb300-nvswitch-tray',rack:nvl.id,unit:13+i}));
+ const leafA=dev('switch','leaf-a.spx',1100,80,{modelKey:'sn5600',rack:fab.id,unit:20}),leafB=dev('switch','leaf-b.spx',1100,220,{modelKey:'sn5600',rack:fab.id,unit:23});
+ b.devices=[...shelves,bbu,...trays,...sw,leafA,leafB];
+ trays.forEach((t,i)=>{for(const [port,leaf] of [['Fo1',leafA],['Fo2',leafB]] as const){const lp=`Fo${i+1}`;seat(t,port,'2xDR4-800');seat(leaf,lp,'2xDR4-800');b.cables.push(wire(t,port,leaf,lp,'mpo12-os2'));}});
+ return b;
+}

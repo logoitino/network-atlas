@@ -154,3 +154,26 @@ i.k.cold{background:#dbeafe}i.k.hot{background:#fee2e2}i.k.front{background:#1f2
 .dc-table td small{display:block;color:#94a3b8;font-size:10px}
 .dcm-paths{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
 .dcm-hop .dcm-bar em{overflow:hidden;text-overflow:ellipsis;max-width:100%;display:inline-block}
+/* ── liquid / facility / cabling overlays and design tabs */
+.dc-tcs{stroke-width:2.5}.dc-tcs.sup{stroke:#0ea5e9}.dc-tcs.ret{stroke:#ef4444}
+.dc-leak{fill:#fde047;stroke:#a16207;stroke-width:.8}
+.dc-cdu rect{fill:#e0f7fa;stroke:#0891b2;stroke-width:1.4}.dc-cdu text{font-size:9px;font-weight:700;fill:#0e7490;pointer-events:none}
+.dc-cdu.warn rect{stroke:#d97706;fill:#fef3c7}.dc-cdu.failed rect{stroke:#dc2626;fill:#fee2e2;stroke-dasharray:3 2}
+.dc-role{font-size:9px;font-weight:800;letter-spacing:.06em}.dc-role.r-ai{fill:#7c3aed}.dc-role.r-network{fill:#0f766e}
+.dc-spacetag{font-size:9px;font-weight:800;pointer-events:none}.dc-spacetag.k-MDA{fill:#0f766e}.dc-spacetag.k-HDA{fill:#9333ea}
+.dc-conduit{fill:none;stroke-width:2;stroke-dasharray:6 3}.dc-conduit.e0{stroke:#2563eb}.dc-conduit.e1{stroke:#ea580c}
+.dc-entrance{stroke:#fff;stroke-width:2}.dc-entrance.e0{fill:#2563eb}.dc-entrance.e1{fill:#ea580c}.dc-entrance-t{font-size:9px;font-weight:800;fill:#fff}
+.dc-fac-l{font-size:10px;font-weight:600;fill:#334155}.dc-fac-l.g{fill:#15803d}.dc-fac-l.s{fill:#7c3aed}
+.dc-gnd{fill:#16a34a;stroke:#14532d}.dc-tbb{stroke:#16a34a;stroke-width:1.2;stroke-dasharray:2 2;opacity:.7}
+.dc-mantrap{fill:#ede9fe;stroke:#7c3aed}.dc-vesda{stroke:#ef4444;stroke-width:1;stroke-dasharray:1 4;opacity:.7}
+.dcp-spaces{display:flex;flex-direction:column;gap:3px;font-size:11px}.dcp-space b{display:inline-block;width:38px;font-weight:800}.dcp-space.k-MDA b{color:#0f766e}.dcp-space.k-HDA b{color:#9333ea}.dcp-space.k-ER b{color:#2563eb}
+.dcp-layout th button{padding:2px 8px!important}.dcp-layout td{white-space:nowrap}
+.dcp-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:4px 0;font-size:12px}.dcp-row label{display:flex;align-items:center;gap:4px}
+.dcp-inline{font-size:11px;font-weight:500;text-transform:none;letter-spacing:0;color:#52606d;margin-left:6px}
+.dcp-map{display:flex;flex-wrap:wrap;gap:2px 8px;font-size:10px;font-variant-numeric:tabular-nums}
+.dcp-fill{position:relative;display:inline-block;width:70px;height:8px;background:#eef2f6;border-radius:3px;margin-right:6px;vertical-align:middle}.dcp-fill i{position:absolute;left:0;top:0;bottom:0;background:#e8b400;border-radius:3px}.dcp-fill b{position:absolute;top:-2px;bottom:-2px;width:1px;background:#94a3b8}
+.dcp-totals{display:flex;flex-wrap:wrap;gap:4px 10px;font-size:11px;color:#52606d;margin-bottom:6px}
+.dcp-dl{float:right;font-size:11px!important;padding:2px 8px!important;text-transform:none;letter-spacing:0}
+.dcp-checks{display:flex;flex-wrap:wrap;gap:6px 10px;font-size:12px}.dcp-checks .ok{color:#15803d;font-weight:600}.dcp-checks .bad{color:#dc2626;font-weight:600}
+.dcp-details{font-size:12px;margin:4px 0}.dcp-details ul{margin:4px 0;padding-left:16px;color:#52606d}
+.dc-tabs.dcm-tabs button{font-size:11.5px}

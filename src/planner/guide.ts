@@ -166,7 +166,7 @@ export function buildGuide(target:Board,probes:{label:string;from:string;ip?:str
  const devs=[...target.devices].sort(byName),net=devs.filter(isNet);
  // rack & mount
  for(const r of target.racks){const list=target.devices.filter(d=>d.rack===r.id&&deviceUnits(d)>0).sort((a,z)=>z.unit-a.unit);if(!list.length)continue;
-  S.push({phase:'rack',title:`Mount ${list.length} device${list.length===1?'':'s'} in ${rackLabel(target,r.id)||r.name}`,why:'Heavy and network gear goes in first, top-of-rack switches near the top, so cable runs are short and airflow is front-to-back.',ui:list.map(d=>`U${d.unit}${deviceUnits(d)>1?`–${d.unit+deviceUnits(d)-1}`:''}: ${d.name} (${deviceModelLabel(d)})`)});}
+  S.push({phase:'rack',title:`Mount ${list.length} device${list.length===1?'':'s'} in ${r.name}${rackLabel(target,r.id)?` (${rackLabel(target,r.id)})`:''}`,why:'Heavy and network gear goes in first, top-of-rack switches near the top, so cable runs are short and airflow is front-to-back.',ui:list.map(d=>`U${d.unit}${deviceUnits(d)>1?`–${d.unit+deviceUnits(d)-1}`:''}: ${d.name} (${deviceModelLabel(d)})`)});}
  const loose=devs.filter(d=>!d.rack&&(isNet(d)||d.kind==='server'));
  if(loose.length)S.push({phase:'rack',title:'Place desktop / shelf devices',why:'Devices without a rack position sit on a shelf or desk.',ui:loose.map(d=>`${d.name} (${deviceModelLabel(d)})`)});
  // power
@@ -198,7 +198,7 @@ export function buildGuide(target:Board,probes:{label:string;from:string;ip?:str
  // save
  for(const d of net){const c=cfg.get(d.id);if(c?.save.length)S.push({phase:'save',device:d.id,title:`Save ${d.name}`,why:'Running configuration lives in RAM; saving it to startup-config keeps it after a reload.',cli:c.save,...(c.verify.save?{verify:c.verify.save}:{})});}
  // models whose lab CLI is not yet proven to rebuild every planner setting: type the CLI, then load the rest
- for(const d of net){if(!cfg.has(d.id)||(TRUSTED.has(flavorOf(d))&&!(flavorOf(d)==='fortios'&&d.kind==='switch')))continue;
+ for(const d of net){if(!cfg.has(d.id)||TRUSTED.has(flavorOf(d)))continue;
   const mine=S.filter(x=>x.device===d.id&&x.cli&&x.shell!=='host'&&x.phase!=='verify');
   if(!rebuilds(target,d,mine))S.splice(S.findIndex(x=>x.phase==='endpoints')>=0?S.findIndex(x=>x.phase==='endpoints'):S.length,0,{phase:'services',device:d.id,title:`${d.name}: load the remaining settings`,why:`The lab's ${flavorOf(d)} CLI does not yet accept every setting this design uses on ${deviceModelLabel(d)}; load them from the design so the build continues (the CLI above is still what you would type on real gear).`,ui:['Click "Apply design settings" for this device.'],apply:(b)=>copyConfig(b,target,d.id)});}
  return S;
@@ -217,7 +217,7 @@ function copyConfig(b:Board,target:Board,id:string):Board{const t=at(target,id);
  return {...b,devices:b.devices.map(d=>d.id===id?{...d,...(t.net?{net:structuredClone(t.net)}:{}),...(t.portProfiles?{portProfiles:structuredClone(t.portProfiles)}:{}),disabled:[...t.disabled]}:d)};}
 
 /** Flavors whose generated CLI is verified (tests) to rebuild planner designs exactly. */
-const TRUSTED=new Set<Flav>(['ios','nxos','eos','ftd','panos']);
+const TRUSTED=new Set<Flav>(['ios','nxos','eos','ftd','panos','fortios','junos','aruba']);
 /** Do this device's steps, typed into a factory copy, reproduce the routing-relevant parts of its design? */
 /** OSPF compared by effect: which interface addresses run OSPF in which area (Junos/AOS-CX enable OSPF per interface, IOS by network statements). */
 function ospfCover(x:Device|undefined):string[]{const n=x?.net;if(!n?.ospf)return [];const ips=[...Object.values(n.ifaces??{}).flatMap(c=>[c.ip,...Object.values(c.sub??{}).map(s=>s.ip)]),...Object.values(n.svis??{}).map(s=>s.ip),...Object.values(n.loopbacks??{}).map(l=>l.ip)].filter((i):i is string=>!!i);

@@ -9,6 +9,8 @@ export function isReference(v:unknown):v is Reference{return typeof v==='string'
 import {panelSpec,usesPanelPorts} from './panels.ts';
 export type ApplianceKind='switch'|'router'|'server'|'patch'|'workstation'|'firewall'|'ap'|'phone'|'power';
 export type ApplianceModel='c9300-48p'|'c9200l-24p-4x'|'c9500-48y4c'|'ex4300-48p'|'cx6300m-48p'|'c8300-2n2s-4t2x'|'mx204'|'r760'|'r660'|'dl380-g11'|'fpr-1140'|'pa-3220'|'fortigate-100f'|'cch-01u'|'precision-5680'|'optiplex-7010t'|'cw9166i'|'ap-635'|'cp-8841'
+ |'gb300-compute-tray'|'gb300-nvswitch-tray'|'gb300-power-shelf'|'sn5600'|'q3400'
+ |'cat6a-24-stp'|'cat6-48-utp'|'fhd-1u-4cas'|'mpo-2u-adapter'|'hcm-1u'|'hcm-2u'
  |'c9200-48p'|'ex4400-48p'|'mx68'|'ms120-48lp'|'c9407r'
  |'archer-ax55'|'nokia-g-010g-p'|'udm-pro'|'usw-pro-24-poe'|'u6-pro'|'c9300x-48hx'|'cx6100-48g'|'ex2300-48p'|'fs-148f-poe'|'fap-231f'|'arista-7050cx3-32s'|'arista-7280sr3-48yc8'|'nexus-9336c-fx2'
  |'wedge100s-32x'|'wedge400'|'minipack'|'minipack2'|'backpack'|'arista-7368x4'|'yosemite-v3'|'tioga-pass'|'grand-teton'|'bryce-canyon'|'orv3-power-shelf'|'orv3-bbu-shelf';
@@ -27,6 +29,9 @@ export const applianceModels:Record<ApplianceKind,{key:ApplianceModel;brand:stri
   {key:'c9500-48y4c',brand:'Cisco',model:'Catalyst C9500-48Y4C · 48×25G SFP28, 4×100G QSFP28'},
   {key:'ex4300-48p',brand:'Juniper',model:'EX4300-48P · 48×1G PoE+, 4×10G SFP+ module'},
   {key:'cx6300m-48p',brand:'HPE Aruba',model:'CX 6300M 48G PoE · JL661A'},
+  {key:'sn5600',brand:'NVIDIA',model:'Spectrum-X SN5600 · 64 × 800G OSFP (AI Ethernet fabric)',u:2,source:'https://www.nvidia.com/en-us/networking/ethernet-switching/spectrum-sn5000/'},
+  {key:'q3400',brand:'NVIDIA',model:'Quantum-X800 Q3400 · 144 × 800G XDR InfiniBand',u:4,source:'https://www.nvidia.com/en-us/networking/products/infiniband/quantum-x800/'},
+  {key:'gb300-nvswitch-tray',brand:'NVIDIA',model:'GB300 NVL72 · NVLink 5 switch tray',u:1,mount:'orv3',source:'https://www.nvidia.com/en-us/data-center/gb300-nvl72/'},
   {key:'c9200-48p',brand:'Cisco',model:'Catalyst C9200-48P · 48×1G PoE+, C9200-NM-4X, StackWise-160 (commercial)',u:1,source:'https://www.cisco.com/c/en/us/products/collateral/switches/catalyst-9200-series-switches/nb-06-cat9200-ser-data-sheet-cte-en.html'},
   {key:'ex4400-48p',brand:'Juniper',model:'EX4400-48P · 48×1G PoE+, 2×100G rear, EM-4Y (enterprise)',u:1,source:'https://www.juniper.net/us/en/products/switches/ex-series/ex4400-multigigabit-ethernet-switch-datasheet.html'},
   {key:'ms120-48lp',brand:'Cisco Meraki',model:'MS120-48LP · 48×GbE PoE+, 4×1G SFP (cloud-managed, SMB)',u:1,managedBy:'cloud',source:'https://documentation.meraki.com/MS/MS_Overviews_and_Datasheets/MS120_Datasheet'},
@@ -46,18 +51,17 @@ export const applianceModels:Record<ApplianceKind,{key:ApplianceModel;brand:stri
   {key:'tioga-pass',brand:'Meta · OCP',model:'Tioga Pass · 2S compute',u:2,mount:'orv3',meta:true,source:'https://www.opencompute.org/documents/facebook-2s-server-tioga-pass-specification/'},
   {key:'grand-teton',brand:'Meta · OCP',model:'Grand Teton · 8-GPU AI training',u:8,mount:'orv3',meta:true,source:'https://engineering.fb.com/2022/10/18/open-source/ocp-summit-2022-grand-teton/'},
   {key:'bryce-canyon',brand:'Meta · OCP',model:'Bryce Canyon · 72-HDD storage',u:4,mount:'orv3',meta:true,source:'https://engineering.fb.com/2017/03/08/data-center-engineering/introducing-bryce-canyon-our-next-generation-storage-platform/'},
-  {key:'r660',brand:'Dell',model:'PowerEdge R660 (1U)',u:1},{key:'dl380-g11',brand:'HPE',model:'ProLiant DL380 Gen11 (2U)',u:2},{key:'r760',brand:'Dell',model:'PowerEdge R760 (2U)',source:'https://www.delltechnologies.com/asset/es-es/products/servers/technical-support/poweredge-r760-technical-guide.pdf'}],
+  {key:'r660',brand:'Dell',model:'PowerEdge R660 (1U)',u:1},{key:'dl380-g11',brand:'HPE',model:'ProLiant DL380 Gen11 (2U)',u:2},{key:'r760',brand:'Dell',model:'PowerEdge R760 (2U)',source:'https://www.delltechnologies.com/asset/es-es/products/servers/technical-support/poweredge-r760-technical-guide.pdf'},{key:'gb300-compute-tray',brand:'NVIDIA',model:'GB300 NVL72 · compute tray (2 × Grace, 4 × Blackwell Ultra)',u:1,mount:'orv3',source:'https://www.nvidia.com/en-us/data-center/gb300-nvl72/'}],
  firewall:[{key:'fpr-1140',brand:'Cisco',model:'Secure Firewall FPR-1140'},{key:'pa-3220',brand:'Palo Alto Networks',model:'PA-3220'},{key:'fortigate-100f',brand:'Fortinet',model:'FortiGate 100F'}],
- patch:[{key:'cch-01u',brand:'Corning',model:'LANscape CCH-01U 24-LC'}],
+ patch:[{key:'cch-01u',brand:'Corning',model:'LANscape CCH-01U 24-LC'},{key:'fhd-1u-4cas',brand:'Generic',model:'1U fibre enclosure · 4 × MPO-12 cassettes (24 LC duplex)',u:1},{key:'mpo-2u-adapter',brand:'Generic',model:'2U MPO adapter enclosure (24 × MPO-12)',u:2},{key:'cat6a-24-stp',brand:'Generic',model:'24-port Cat6A shielded keystone panel',u:1},{key:'cat6-48-utp',brand:'Generic',model:'48-port Cat6 keystone panel',u:2},{key:'hcm-1u',brand:'Generic',model:'1U horizontal cable manager',u:1},{key:'hcm-2u',brand:'Generic',model:'2U horizontal cable manager',u:2}],
  workstation:[{key:'precision-5680',brand:'Dell',model:'Precision 5680 Workstation'},{key:'optiplex-7010t',brand:'Dell',model:'OptiPlex 7010 Tower'}],
  ap:[{key:'cw9166i',brand:'Cisco',model:'Catalyst CW9166I Wi-Fi 6E AP'},{key:'ap-635',brand:'HPE Aruba',model:'AP-635 Wi-Fi 6E AP'},{key:'u6-pro',brand:'Ubiquiti',model:'UniFi U6 Pro Wi-Fi 6 AP',source:'https://techspecs.ui.com/unifi/wifi/u6-pro'},{key:'fap-231f',brand:'Fortinet',model:'FortiAP 231F Wi-Fi 6 AP',source:'https://www.fortinet.com/content/dam/fortinet/assets/data-sheets/fortiap-series.pdf'}],
  phone:[{key:'cp-8841',brand:'Cisco',model:'IP Phone 8841'}],
  power:[
   {key:'orv3-power-shelf',brand:'OCP',model:'Open Rack V3 power shelf (48 V)',u:1,mount:'orv3',meta:true,source:'https://www.opencompute.org/wiki/Open_Rack/SpecsAndDesigns'},
-  {key:'orv3-bbu-shelf',brand:'OCP',model:'Open Rack V3 battery backup (BBU) shelf',u:1,mount:'orv3',meta:true,source:'https://www.opencompute.org/documents/open-rack-v3-bbu-module-spec-1-4-pdf'},
- ],
+  {key:'orv3-bbu-shelf',brand:'OCP',model:'Open Rack V3 battery backup (BBU) shelf',u:1,mount:'orv3',meta:true,source:'https://www.opencompute.org/documents/open-rack-v3-bbu-module-spec-1-4-pdf'},{key:'gb300-power-shelf',brand:'ORv3 HPR',model:'33 kW power shelf · 6 × 5.5 kW (NVL72)',u:1,mount:'orv3',meta:true,source:'https://www.opencompute.org/wiki/Open_Rack/SpecsAndDesigns'}],
 };
-const PREFERRED=new Set<string>(['c8300-2n2s-4t2x','r760']);
+const PREFERRED=new Set<string>(['c8300-2n2s-4t2x','r760','orv3-power-shelf']);
 // Classic enterprise models first so defaults stay Cisco; Meta/OCP gear follows in its own tray category.
 for(const k of Object.keys(applianceModels) as ApplianceKind[])applianceModels[k].sort((a,b)=>Number(Boolean(a.meta))-Number(Boolean(b.meta))||(PREFERRED.has(b.key)?1:0)-(PREFERRED.has(a.key)?1:0));
 

@@ -2,6 +2,7 @@
    natural build order (physical → identity → L2 → L3 → services → verify → save → improve). Reuses the
    Network Doctor for overlapping checks. Pure and deterministic. */
 import type {Board,Device,Endpoint,CableType} from '../board.ts';
+import {voiceOf} from './topology.ts';
 import {at,ports,cableTypesForPair} from '../board.ts';
 import {linkDetail,deviceOnline,withBoardCache} from '../hardware.ts';
 import {plugCable} from '../liveGuide.ts';
@@ -105,7 +106,7 @@ function nextRaw(board:Board,sel:{device?:string;port?:string;rt?:NetRuntime;lim
  for(const s of board.devices){if(s.kind!=='switch')continue;
   const accVlans=new Set<number>();for(const p of ports(s)){if(!isL2Port(s,p)||!c.peer.has(s.id+'|'+p))continue;const pr=portProfile(s,p);if(pr.mode==='access')accVlans.add(pr.vlan);}
   for(const p of ports(s)){const pe=c.peer.get(s.id+'|'+p);if(!pe||!isL2Port(s,p))continue;const o=pe.peer.dev,pr=portProfile(s,p);
-   if(isHostDev(o)&&o.kind==='phone'&&pr.mode==='access'&&s.net?.ifaces?.[p]?.voiceVlan)continue; /* phone on a voice-VLAN port: its tagged VLAN is the voice VLAN */
+   if(isHostDev(o)&&o.kind==='phone'&&pr.mode==='access'&&voiceOf(s,p))continue; /* phone on a voice-VLAN port: its tagged VLAN is the voice VLAN */
    if(isHostDev(o)&&pr.mode==='trunk'){continue;} /* a trunk to an AP (SSIDs), phone or hypervisor server is by design — never suggest access mode */
    if(isHostDev(o)){const a=hostAddressOf(o),want=(a.ip?vlanForIp(a.ip):undefined)??(o.vlan&&o.vlan>=1?o.vlan:undefined); // subnet inference wins; else the host's own VLAN setting
     if(o.kind==='phone'&&pr.mode==='access'&&want!==undefined&&want!==pr.vlan){add({id:`l2:voice-vlan:${s.id}:${p}`,title:cut(`Add voice VLAN ${want} on ${short(s,p)} for ${o.name}`),why:`The phone's address is in VLAN ${want}; a voice VLAN lets it tag voice while a PC behind it stays in VLAN ${pr.vlan}.`,kind:'setup',priority:78,target:{device:s.id,port:p},involves:[s.id,o.id],

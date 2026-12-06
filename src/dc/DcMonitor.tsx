@@ -59,6 +59,7 @@ export function MonitorPanel({board,siteId,sim,selSlot,setSel,onOpenRack}:{board
     <tr><td>Generators</td><td>{f.generator.running?`running · ${f.generator.loadKW} kW (${f.generator.loadPct} %)`:'standby'}</td><td>{f.generator.fuelHours} h fuel</td></tr>
     {f.wueLPerKWh>0&&<tr><td>WUE</td><td colSpan={2}>{f.wueLPerKWh} L/kWh</td></tr>}
     {tel.halls.map(h=><tr key={h.id}><td>{h.name}</td><td>{h.kW} kW · {h.capacityKW?`cooling ${h.usedPct} % of ${h.capacityKW} kW`:'NO COOLING'}</td><td className={h.supplyC>25?'bad':''}>supply {h.supplyC} / return {h.returnC} °C</td></tr>)}
+    {tel.cdus.map(cd=><tr key={cd.id}><td>CDU</td><td>{cd.id.replace(/^hall-\d+-row-/,'')} · {cd.pumpsOk}/{cd.pumps} pumps</td><td className={cd.pumpsOk===0||cd.leak?'bad':cd.loadPct>100?'warn':''}>{cd.loadKW} kW · {cd.flowLpm} L/min · {cd.supplyC}→{cd.returnC} °C</td></tr>)}
     {tel.feeds.map(fd=><tr key={fd.id}><td>Feed {fd.side}</td><td>{fd.id}</td><td className={fd.tripped||fd.lost||fd.pct>=100?'bad':fd.pct>=80?'warn':''}>{fd.tripped?'TRIPPED':fd.lost?'LOST':`${fd.kW} kW · ${fd.pct} %`}</td></tr>)}
    </tbody></table>
    <h4>Racks <small>kW · inlet °C (last {sim.hist.values().next().value?.kW.length??0} samples)</small></h4>
@@ -87,6 +88,12 @@ function RackDrill({r,hist,onDev,onOpenRack}:{r:RackReading;hist?:{kW:number[];i
   <div className="dcm-sens"><div className="dcm-cab"><span style={{background:heatCss(r.sensors.top)}}>Top {r.sensors.top}°</span><span style={{background:heatCss(r.sensors.mid)}}>Mid {r.sensors.mid}°</span><span style={{background:heatCss(r.sensors.bottom)}}>Bottom {r.sensors.bottom}°</span></div>
    <table className="dc-table"><tbody><tr><td>Inlet / exhaust</td><td>{r.inletC} / {r.exhaustC} °C (ΔT {r.deltaT})</td></tr><tr><td>Airflow</td><td className={r.cfmAvailable<r.cfmNeeded?'bad':''}>{r.cfmAvailable.toLocaleString()} of {r.cfmNeeded.toLocaleString()} CFM</td></tr><tr><td>RH / dew point</td><td>{r.rh} % / {r.dewC} °C</td></tr>
     <tr><td>Trend</td><td><Sparkline data={hist?.kW??[]} w={110}/> <Sparkline data={hist?.inlet??[]} w={110} color="#dc2626" min={18}/></td></tr></tbody></table></div>
+  {r.liquid&&<><h4>Liquid loop (TCS){r.liquid.cdu?` · ${r.liquid.cdu.replace(/^hall-\d+-row-/,'')}`:''}</h4>
+   <table className="dc-table"><tbody><tr><td>Heat to liquid</td><td>{r.liquid.liquidKW} kW ({Math.round(r.liquid.liquidKW/Math.max(.01,r.kW)*100)} %)</td></tr>
+    <tr><td>Flow</td><td className={r.liquid.flowLpm<r.liquid.designFlowLpm*.9?'bad':''}>{r.liquid.flowLpm} / {r.liquid.designFlowLpm} L/min</td></tr>
+    <tr><td>Supply → return</td><td className={r.liquid.returnC>50?'bad':r.liquid.returnC>45?'warn':''}>{r.liquid.supplyC} → {r.liquid.returnC} °C</td></tr>
+    <tr><td>GPU cold plate</td><td className={r.liquid.shutdown?'bad':r.liquid.throttled?'warn':''}>{r.liquid.gpuC} °C{r.liquid.shutdown?' · SHUTDOWN':r.liquid.throttled?' · power capped':''}</td></tr>
+    <tr><td>CDU / leak</td><td className={!r.liquid.cduOk||r.liquid.leak?'bad':''}>{r.liquid.cduOk?'CDU OK':'CDU fault'}{r.liquid.leak?' · LEAK — isolated':''}</td></tr></tbody></table></>}
   <h4>Feeds &amp; phases</h4>
   <table className="dc-table"><thead><tr><th>Feed</th>{names.map(n=><th key={n}>{n}</th>)}<th>Imbal.</th><th>PDU</th></tr></thead><tbody>
    {(['A','B'] as const).map(s=><tr key={s}><td>{s} · {r.feedKW[s]} kW</td>{r.phaseKW[s].map((k,i)=><td key={i}>{k} kW<small>{r.phaseAmps[s][i]} A</small></td>)}<td className={r.imbalancePct[s]>20?'warn':''}>{r.imbalancePct[s]} %</td><td><Bar v={r.pdu.loadPct[s]} label={`${r.pdu.loadPct[s]} %`}/></td></tr>)}
@@ -106,7 +113,7 @@ function PathView({board,siteId,tel,rack,dev,setDev}:{board:Board;siteId:string;
   <div className="dcm-paths">{paths.map(p=><div key={p.feed} className={`dcm-chain side-${p.feed}`}><h5>Feed {p.feed}</h5>{p.hops.map((h,i)=><div key={i} className={`dcm-hop k-${h.kind}${h.loadPct>=100?' bad':h.loadPct>=80?' warn':''}`}><span className="dcm-hop-l">{h.label}</span><span className="dcm-hop-d">{h.detail}</span><Bar v={h.loadPct} label={`${h.loadPct} % · ${h.capacity}`}/></div>)}</div>)}</div></div>;
 }
 function Faults({sim,rack,board}:{sim:Sim;rack?:RackReading;board:Board}){
- const crahs=sim.tel.crah,[crah,setCrah]=useState(crahs[0]?.id??''),dev=rack?.devices[0];
+ const crahs=sim.tel.crah,[crah,setCrah]=useState(crahs[0]?.id??''),[cdu,setCdu]=useState(sim.tel.cdus[0]?.id??''),dev=rack?.devices[0];
  const B=({label,f,disabled,hint}:{label:string;f:()=>Fault|undefined;disabled?:boolean;hint:string})=><button className="dcm-fault" disabled={disabled} title={hint} onClick={()=>{const x=f();if(x){sim.addFault(x);if(!sim.playing)sim.setPlaying(true);}}}>{label}<small>{hint}</small></button>;
  return <div><p className="dc-note">Faults start at the current simulated time; press ▶ to watch failover, inlet rise and alarms. Speed 60–300× shows minutes in seconds.</p>
   <div className="dcm-faults">
@@ -117,6 +124,9 @@ function Faults({sim,rack,board}:{sim:Sim;rack?:RackReading;board:Board}){
    <B label="Utility outage" f={()=>({kind:'utility-loss'})} hint="UPS battery → generators in 12 s"/>
    <B label={`Fail PSU 1${dev?` · ${dev.name}`:''}`} disabled={!dev} f={()=>dev?{kind:'psu-fail',device:dev.id,slot:1}:undefined} hint="Select a rack first"/>
    <B label={`Fail fan${dev?` · ${dev.name}`:''}`} disabled={!dev} f={()=>dev?{kind:'fan-fail',device:dev.id}:undefined} hint="Remaining fans to 100 %"/>
+   {sim.tel.cdus.length>0&&<><div className="dcm-fault-row"><select value={cdu} onChange={e=>setCdu(e.target.value)}>{sim.tel.cdus.map(c=><option key={c.id} value={c.id}>{c.id.replace(/^hall-\d+-row-/,'')}</option>)}</select><B label="CDU pump fail" f={()=>cdu?{kind:'cdu-pump-fail',id:cdu,pumps:1}:undefined} hint="1 of 2 pumps (N+1)"/><B label="CDU down" f={()=>cdu?{kind:'cdu-pump-fail',id:cdu,pumps:2}:undefined} hint="No TCS flow"/></div>
+    <B label="Facility water +8 K" f={()=>({kind:'fws-high',deltaC:8})} hint="Chiller / dry-cooler issue"/>
+    <B label={`Leak${rack?.liquid?` · ${rack.label}`:''}`} disabled={!rack?.liquid} f={()=>rack?.liquid?{kind:'leak',rackId:rack.rackId}:undefined} hint="Select a liquid rack"/></>}
    <B label={`Remove blanking${rack?` · ${rack.label}`:''}`} disabled={!rack?.rackId} f={()=>rack?.rackId?{kind:'blanking-removed',rackId:rack.rackId}:undefined} hint="Exhaust recirculates"/>
   </div>
   {sim.faults.length>0&&<><h4>Active</h4><ul className="dcm-sugg">{sim.faults.map((f,i)=><li key={i}>{f.kind}{'id' in f?` ${f.id}`:''}{'side' in f?` ${f.side}`:''}{'device' in f?` ${board.devices.find(d=>d.id===f.device)?.name??f.device}`:''}{'rackId' in f?` ${f.rackId}`:''} · since {Math.round(((sim.t-(f.at??0))/60))} min</li>)}</ul><button onClick={sim.clearFaults}>Clear all faults</button></>}

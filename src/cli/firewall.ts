@@ -90,6 +90,7 @@ const FOS:Record<string,{keys:string[];table:boolean;subs?:Record<string,string[
  'switch vlan':{table:true,keys:['description','dhcp-snooping','igmp-snooping']},
  'switch interface':{table:true,keys:['native-vlan','allowed-vlans','untagged-vlans','description','stp-state','edge-port','snmp-index','speed','poe-status','lldp-status','storm-control-policy']},
  'switch trunk':{table:true,keys:['members','mode','description']},
+ 'switch lldp-profile':{table:true,keys:['med-tlvs','auto-isl','description'],subs:{'med-network-policy':['status','vlan','assign-vlan','priority','dscp']}},
  'router ospf':{table:false,keys:['router-id','default-information-originate','passive-interface'],subs:{area:['type'],network:['prefix','area']}},
  'switch-controller managed-switch':{table:true,keys:['fsw-wan1-peer','fsw-wan1-admin','description','name']},
  'wireless-controller wtp':{table:true,keys:['admin','wtp-profile','name']},
@@ -197,6 +198,7 @@ function validateFos(d:Device,path:{sec:string;edit?:string}[],k:string,v:string
  if(k==='service'){const badS=v.find(x=>!knownService(x));if(badS)return `entry not found in datasource\nvalue parse error before '${badS}'\nCommand fail. Return code -3`;}
  if((k==='router-id'||(k==='area'&&top==='router ospf'))&&!isIp(v[0]))return `value parse error before '${v[0]}'\nCommand fail. Return code -651`;
  if(k==='prefix'&&!ipMask(v))return `invalid ip address ${v.join(' ')}\nvalue parse error before '${v[0]}'\nCommand fail. Return code -651`;
+ if(k==='vlan'&&top==='switch lldp-profile'&&!(+v[0]>=1&&+v[0]<=4094))return `value parse error before '${v[0]}'\nCommand fail. Return code -651`;
  if(k==='mode'&&top==='switch trunk'&&!['static','lacp-active','lacp-passive','fortinet-trunk'].includes(v[0]))return `value parse error before '${v[0]}'\nCommand fail. Return code -651`;
  if(k==='members'&&top==='switch trunk'){const badM=v.find(x=>!resolveIf(d,x));if(badM)return `entry not found in datasource\nvalue parse error before '${badM}'\nCommand fail. Return code -3`;}
  if(k==='speed'&&!/^(auto|10half|10full|100half|100full|1000full|1000auto|2500auto|10000full|10000auto|25000full|40000full|100000full)$/.test(v[0]))return `value parse error before '${v[0]}'\nCommand fail. Return code -651`;
@@ -230,6 +232,8 @@ export function compileFortios(d:Device,root:FosNode):NetExt&{fosHostname?:strin
   for(const [pn,e] of Object.entries(S('switch interface')?.edits??{})){const p=resolveIf(d,pn);if(!p)continue;const nat=Number(e.settings['native-vlan']?.[0]??1);const al=expand(e.settings['allowed-vlans']??[]);n.ifaces??={};const c=n.ifaces[p]??={};if(e.settings.description)c.description=e.settings.description[0];
    applyFosPhys(c,e.settings);
    if(al.length){const hasNat=Boolean(e.settings['native-vlan']);pp[p]={mode:'trunk',allowed:[...new Set([...(hasNat?[nat]:[]),...al])].sort((a,b)=>a-b)};if(hasNat&&nat!==1)c.nativeVlan=nat;else delete c.nativeVlan;}else{pp[p]={mode:'access',vlan:nat};delete c.nativeVlan;}}
+  {let vv:number|undefined,dscp:number|undefined;for(const pr of Object.values(S('switch lldp-profile')?.edits??{}))for(const [nm,e] of Object.entries(pr.sections['med-network-policy']?.edits??{}))if(/voice/i.test(nm)&&e.settings.status?.[0]==='enable'&&e.settings.vlan){vv=Number(e.settings.vlan[0]);dscp=e.settings.dscp?Number(e.settings.dscp[0]):undefined;}
+   if(vv){(n as NetExt&{lldpMed?:{voiceVlan?:number;dscp?:number}}).lldpMed={voiceVlan:vv,...(dscp!==undefined?{dscp}:{})};}else delete (n as NetExt&{lldpMed?:unknown}).lldpMed;}
   let tid=0;for(const [,e] of Object.entries(S('switch trunk')?.edits??{})){tid++;const md=e.settings.mode?.[0];for(const x of e.settings.members??[]){const p=resolveIf(d,x);if(!p)continue;n.ifaces??={};(n.ifaces[p]??={}).channelGroup={id:tid,mode:md==='lacp-passive'?'passive':md==='lacp-active'?'active':'on'};}}
   (n as {__pp?:unknown}).__pp=pp;}
  n.routes=Object.values(S('router static')?.edits??{}).filter(e=>e.settings.status?.[0]!=='disable'&&e.settings.gateway).map(e=>{const dst=e.settings.dst;const x=dst?(dst.length>=2?{ip:dst[0],mask:dst[1]}:parseCidr(dst[0])!):{ip:'0.0.0.0',mask:'0.0.0.0'};return {prefix:netOf(x.ip,x.mask),mask:x.mask,nextHop:e.settings.gateway![0],...(e.settings.distance?{ad:Number(e.settings.distance[0])}:{})};});

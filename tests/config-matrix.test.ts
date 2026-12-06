@@ -14,7 +14,7 @@ type Plan={lines:string[];host?:boolean;checks:Partial<Record<F,(d:Device,run:st
 
 const has=(re:RegExp)=>(_d:Device,run:string)=>re.test(run);
 function plan(d:Device):Plan{
- const f=flavorOf(d),ps=ports(d),p1=cliName(d,ps[0]),p2=cliName(d,ps[1]??ps[0]),p3=cliName(d,ps[2]??ps[1]??ps[0]);
+ const f=flavorOf(d),ps=ports(d),nmx=(p?:string)=>p?cliName(d,p):'',p1=nmx(ps[0]),p2=nmx(ps[1]??ps[0]),p3=nmx(ps[2]??ps[1]??ps[0]);
  const n=(x:Device)=>x.net??{};
  const common={hostname:(x:Device)=>x.name==='MX1',ntp:(x:Device)=>!!n(x).services?.ntp?.servers?.includes('10.99.0.10'),syslog:(x:Device)=>!!n(x).services?.syslog?.hosts?.includes('10.99.0.10'),snmp:(x:Device)=>!!n(x).services?.snmp?.communities?.some(c=>c.name==='MXRO'),ssh:(x:Device)=>!!n(x).users?.some(u=>u.name==='netops')&&!!n(x).services?.ssh?.enabled};
  const l2=d.kind==='switch';
@@ -52,6 +52,11 @@ function plan(d:Device):Plan{
    l3:x=>l2?n(x).svis?.['10']?.ip==='10.10.0.1':Object.values(n(x).ifaces??{}).some(i=>i.ip==='10.20.0.1'),
    static:x=>!!n(x).routes?.some(r=>r.prefix==='10.50.0.0'),save:x=>((x.net??{}) as {junosCommits?:unknown[]}).junosCommits!==undefined}};
  }
+ if(f==='nvue'){const s1=p2,s2=p3;
+  return {lines:['nv set system hostname MX1',`nv set interface ${s1} ip address 10.99.0.2/24`,'nv set vrf default router static 0.0.0.0/0 via 10.99.0.1','nv set bridge domain br_default vlan 10',`nv set interface ${p1} bridge domain br_default access 10`,`nv set interface ${s2} ip address 10.20.0.1/24`,'nv set vrf default router static 10.50.0.0/16 via 10.99.0.1',
+   'nv set system aaa user netops password N3tops!','nv set system aaa user netops role system-admin','nv set service ssh','nv set service ntp mgmt server 10.99.0.10','nv set service syslog mgmt server 10.99.0.10','nv set service snmp-server readonly-community MXRO access any','nv config apply -y','nv config save'],
+   byDesign:['trunk'],checks:{...common,hostname:x=>x.name==='MX1',mgmt:x=>Object.values(n(x).ifaces??{}).some(i=>i.ip==='10.99.0.2')&&!!n(x).routes?.some(r=>r.prefix==='0.0.0.0'),vlan:x=>Boolean(n(x).vlans?.['10']),access:x=>JSON.stringify(x.portProfiles?.[ps[0]])===JSON.stringify({mode:'access',vlan:10}),
+    l3:x=>Object.values(n(x).ifaces??{}).some(i=>i.ip==='10.20.0.1'),static:x=>!!n(x).routes?.some(r=>r.prefix==='10.50.0.0'),save:x=>!!n(x).saved}};}
  if(f==='fboss'){
   return {lines:['fboss2 config hostname MX1','fboss2 config vlan 10 name USERS',`fboss2 config interface ${p1} address 10.10.0.1/24`,'fboss2 config route 10.50.0.0/16 nexthop 10.10.0.254'],
    byDesign:['mgmt','access','trunk','ssh','ntp','syslog','snmp','save'],
@@ -110,16 +115,16 @@ function plan(d:Device):Plan{
 
 test('config matrix: every model accepts the baseline through its own CLI and reflects it in its config',()=>{
  const rt=newRt();
- const models:{kind:Kind;key:string;ref?:boolean}[]=[...Object.entries(applianceModels).flatMap(([k,l])=>l.map(m=>({kind:k as Kind,key:m.key}))),{kind:'switch',key:'nexus-93180yc-fx3',ref:true},{kind:'switch',key:'qfx5120-48y',ref:true},{kind:'switch',key:'cx-8325-jl625a',ref:true}];
+ const models:{kind:Kind;key:string;ref?:boolean}[]=[...Object.entries(applianceModels).flatMap(([k,l])=>l.map(m=>({kind:k as Kind,key:m.key}))),...(Object.values(applianceModels).flat().some(m=>m.key==='sn5600')?[]:[{kind:'switch' as Kind,key:'sn5600'}]),{kind:'switch',key:'nexus-93180yc-fx3',ref:true},{kind:'switch',key:'qfx5120-48y',ref:true},{kind:'switch',key:'cx-8325-jl625a',ref:true}];
  const rows:string[]=[];const bugs:string[]=[];let ok=0,design=0;
  for(const m of models){
   const d0:Device={...make(m.kind,0),id:'mx',name:'Factory',...(m.ref?{reference:m.key as never}:{modelKey:m.key as never}),net:{setupDone:true} as Device['net']};
   if(m.kind==='patch'){d0.net=undefined;}
   let b=board([d0]);const p=plan(d0);const errs:string[]=[];
   if(p.lines.length){const r=p.host?host(b,'mx',p.lines,rt):cli(b,'mx',p.lines,rt);b=r.b;errs.push(...r.errors);}
-  const d=b.devices[0];const ff=flavorOf(d);const run=d.kind==='patch'||!p.lines.length||ff==='ap'?'':p.host?'':show(b,'mx',ff==='fboss'?'fboss2 config show':ff==='junos'?'show configuration | display set':ff==='fortios'?'show':ff==='panos'?'show config running':'show running-config',rt);
+  const d=b.devices[0];const ff=flavorOf(d);const run=d.kind==='patch'||!p.lines.length||ff==='ap'?'':p.host?'':show(b,'mx',ff==='fboss'?'fboss2 config show':ff==='junos'?'show configuration | display set':ff==='fortios'?'show':ff==='panos'?'show config running':ff==='nvue'?'nv config show -o commands':'show running-config',rt);
   const f2=flavorOf(d);const hostShow=p.host&&p.lines.length?host(b,'mx',[d.kind==='workstation'?'netsh interface ip show config':d.kind==='server'?'ip a':'show ip'],rt).out:'';
-  const R:Partial<Record<F,RegExp>>=f2==='ftd'?{hostname:/hostname MX1/,static:/route \S+ 10\.50\.0\.0 255\.255\.0\.0 10\.99\.0\.1/,l3:/ip address 10\.20\.0\.1 255\.255\.255\.0/,ntp:/ntp server 10\.99\.0\.10/,syslog:/logging host \S+ 10\.99\.0\.10/,ssh:/username netops password \*+ pbkdf2 privilege 15/}:f2==='ap'||f2==='unifi'||f2==='meraki'||f2==='webui'||f2==='none'?{}:f2==='fortios'?{hostname:/set hostname "MX1"/,static:/set dst 10\.50\.0\.0 255\.255\.0\.0/,ntp:/set server "10\.99\.0\.10"/,snmp:/set name "MXRO"/}:f2==='panos'?{hostname:/hostname MX1;/,static:/destination 10\.50\.0\.0\/16;/,snmp:/snmp-community-string MXRO;/}:f2==='aruba'?{hostname:/hostname MX1/,static:/ip route 10\.50\.0\.0\/16 10\.99\.0\.1/,ntp:/ntp server 10\.99\.0\.10/,syslog:/logging 10\.99\.0\.10/,snmp:/snmp-server community MXRO/,ssh:/ssh server vrf default/,vlan:/vlan 10\n    name USERS/,l3:/ip address 10\.10\.0\.1\/24/}:f2==='junos'?{hostname:/set system host-name MX1/,static:/static route 10\.50\.0\.0\/16 next-hop 10\.99\.0\.1/,ntp:/set system ntp server 10\.99\.0\.10/,syslog:/syslog host 10\.99\.0\.10/,snmp:/set snmp community MXRO authorization read-only/,ssh:/set system services ssh/}
+  const R:Partial<Record<F,RegExp>>=f2==='nvue'?{hostname:/nv set system hostname MX1/,static:/router static 10\.50\.0\.0\/16 via 10\.99\.0\.1/,ntp:/ntp mgmt server 10\.99\.0\.10/}:f2==='ftd'?{hostname:/hostname MX1/,static:/route \S+ 10\.50\.0\.0 255\.255\.0\.0 10\.99\.0\.1/,l3:/ip address 10\.20\.0\.1 255\.255\.255\.0/,ntp:/ntp server 10\.99\.0\.10/,syslog:/logging host \S+ 10\.99\.0\.10/,ssh:/username netops password \*+ pbkdf2 privilege 15/}:f2==='ap'||f2==='unifi'||f2==='meraki'||f2==='webui'||f2==='none'?{}:f2==='fortios'?{hostname:/set hostname "MX1"/,static:/set dst 10\.50\.0\.0 255\.255\.0\.0/,ntp:/set server "10\.99\.0\.10"/,snmp:/set name "MXRO"/}:f2==='panos'?{hostname:/hostname MX1;/,static:/destination 10\.50\.0\.0\/16;/,snmp:/snmp-community-string MXRO;/}:f2==='aruba'?{hostname:/hostname MX1/,static:/ip route 10\.50\.0\.0\/16 10\.99\.0\.1/,ntp:/ntp server 10\.99\.0\.10/,syslog:/logging 10\.99\.0\.10/,snmp:/snmp-server community MXRO/,ssh:/ssh server vrf default/,vlan:/vlan 10\n    name USERS/,l3:/ip address 10\.10\.0\.1\/24/}:f2==='junos'?{hostname:/set system host-name MX1/,static:/static route 10\.50\.0\.0\/16 next-hop 10\.99\.0\.1/,ntp:/set system ntp server 10\.99\.0\.10/,syslog:/syslog host 10\.99\.0\.10/,snmp:/set snmp community MXRO authorization read-only/,ssh:/set system services ssh/}
    :f2==='fboss'?{l3:/"10\.10\.0\.1\/24"/,static:/10\.50\.0\.0\/16/}
    :p.host?{mgmt:/10\.99\.0\.(20|30|40)/}
    :{hostname:/hostname MX1/,static:/ip route 10\.50\.0\.0(\/16| 255\.255\.0\.0) 10\.99\.0\.1/,ntp:/ntp server 10\.99\.0\.10/,syslog:/logging host 10\.99\.0\.10/,snmp:/snmp-server community MXRO/,ssh:/username netops privilege 15/,vlan:/vlan 10\n name USERS/,l3:/ip address 10\.(10|20)\.0\.1/};

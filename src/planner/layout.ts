@@ -21,7 +21,10 @@ export type Row='isp'|'edge'|'core'|'dist'|'server'|'access';
 export function layoutBoard(b:Board):Board{
  const nb=new Map<string,string[]>();
  for(const c of b.cables){(nb.get(c.a.device)??nb.set(c.a.device,[]).get(c.a.device)!).push(c.b.device);(nb.get(c.b.device)??nb.set(c.b.device,[]).get(c.b.device)!).push(c.a.device);}
- const peers=(id:string)=>(nb.get(id)??[]).map(x=>at(b,x)!).filter(Boolean);
+ const raw=(id:string)=>(nb.get(id)??[]).map(x=>at(b,x)!).filter(Boolean);
+ /** Logical neighbours: passive patch panels / fibre enclosures are looked through (a riser is one link). Patch panels keep their raw peers. */
+ const peers=(id:string)=>{const me=at(b,id);if(me?.kind==='patch')return raw(id);const out=new Map<string,Device>(),seen=new Set([id]),q=[...raw(id)];
+  while(q.length){const d=q.shift()!;if(seen.has(d.id))continue;seen.add(d.id);if(d.kind==='patch')q.push(...raw(d.id));else out.set(d.id,d);}return [...out.values()];};
  const campus=b.devices.some(d=>ENDPOINT.has(d.kind));
  const isAccess=(d:Device)=>d.kind==='switch'&&peers(d.id).some(p=>ENDPOINT.has(p.kind)||(!campus&&p.kind==='server'));
  const row=new Map<string,Row>(),child=new Map<string,string>();

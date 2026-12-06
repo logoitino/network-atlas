@@ -2,6 +2,7 @@
    catalog peer and gets carrier; service jacks (console/mgmt/USB/power) are never data slots; port speeds
    and connectors match each model's published spec. */
 import assert from 'node:assert/strict';
+import {patchPartner} from '../src/panels.ts';
 import {test} from 'node:test';
 import {blank,carrier,make,ports,type Board,type Device,type Kind} from '../src/board.ts';
 import {applianceModels,references,type ApplianceKind,type Reference} from '../src/references.ts';
@@ -18,18 +19,18 @@ export const catalogDevices=():Device[]=>[
 const tag=(d:Device)=>`${d.kind}/${d.modelKey??d.reference}`;
 const PEERS:Partial<Device>[]=[
  {kind:'switch',modelKey:'c9300-48p'},{kind:'switch',modelKey:'c9500-48y4c'},{kind:'switch',modelKey:'wedge400'},{kind:'switch',modelKey:'wedge100s-32x'},
- {kind:'firewall',modelKey:'fpr-1140'},{kind:'workstation',modelKey:'optiplex-7010t'},{kind:'server',modelKey:'r760'},
+ {kind:'switch',modelKey:'sn5600'},{kind:'switch',modelKey:'q3400'},{kind:'firewall',modelKey:'fpr-1140'},{kind:'workstation',modelKey:'optiplex-7010t'},{kind:'server',modelKey:'r760'},
 ];
 const TYPES=Object.keys(CABLE_TYPES) as CableType[];
 /** First cable type + peer port that plugs and comes up, or undefined. */
 export function cableFor(d:Device,slot:string):{type:CableType;peer:string;port:string}|undefined{
  if(d.kind==='patch'){
   // A passive panel only has carrier end to end: optic → this adapter → paired adapter → optic.
-  const partner=`Fo${Number(slot.slice(2))%2?Number(slot.slice(2))+1:Number(slot.slice(2))-1}`;
+  const partner=patchPartner(slot)!,cu=slot.startsWith('Cu'),far=cu?'Cu1':'Fo1';
   const a={...make('switch',1),id:'a',name:'A'} as Device,z={...make('switch',2),id:'z',name:'Z'} as Device;
-  for(const type of ['om4-lc-lc','os2-lc-lc'] as CableType[]){
-   let b:Board={...blank(),devices:[{...d},a,z]};const r1=plugCable(b,{device:'a',port:'Fo1'},{device:'dut',port:slot},type);if(!r1.board)continue;b=r1.board;
-   const r2=plugCable(b,{device:'dut',port:partner},{device:'z',port:'Fo1'},type);if(r2.board&&r2.board.cables.every(c=>carrier(r2.board!,c)))return {type,peer:'switch/c9300-48p (through-run)',port:'Fo1'};
+  for(const type of (cu?['cat6-ethernet','cat6a-ethernet']:['om4-lc-lc','os2-lc-lc']) as CableType[]){
+   let b:Board={...blank(),devices:[{...d},a,z]};const r1=plugCable(b,{device:'a',port:far},{device:'dut',port:slot},type);if(!r1.board)continue;b=r1.board;
+   const r2=plugCable(b,{device:'dut',port:partner},{device:'z',port:far},type);if(r2.board&&r2.board.cables.every(c=>carrier(r2.board!,c)))return {type,peer:'switch/c9300-48p (through-run)',port:far};
   }
   return;
  }

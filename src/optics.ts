@@ -3,18 +3,20 @@
    DOM levels are teaching values in the range of the public MSA/OCP specs, not vendor thresholds. */
 import type {CableType} from './cabling.ts';
 
-export type CageClass='QSFP28'|'QSFP56'|'QSFP-DD';
+/** OSFP (800G, NVIDIA/OSFP MSA) is its own family: it does not take QSFP-family modules (adapters not modelled). */
+export type CageClass='QSFP28'|'QSFP56'|'QSFP-DD'|'OSFP'|'OSFP1600';
 /** A cage accepts its own class and every narrower QSFP class (QSFP-DD ⊇ QSFP56 ⊇ QSFP28). */
-export const CAGE_RANK:Record<CageClass,number>={QSFP28:1,QSFP56:2,'QSFP-DD':3};
+export const CAGE_RANK:Record<CageClass,number>={QSFP28:1,QSFP56:2,'QSFP-DD':3,OSFP:10,OSFP1600:11};
 /** Native line rate of the cage in Gb/s. */
-export const CAGE_RATE:Record<CageClass,100|200|400>={QSFP28:100,QSFP56:200,'QSFP-DD':400};
-export const isCageClass=(v:unknown):v is CageClass=>v==='QSFP28'||v==='QSFP56'||v==='QSFP-DD';
+export const CAGE_RATE:Record<CageClass,100|200|400|800|1600>={QSFP28:100,QSFP56:200,'QSFP-DD':400,OSFP:800,OSFP1600:1600};
+export const isCageClass=(v:unknown):v is CageClass=>v==='QSFP28'||v==='QSFP56'||v==='QSFP-DD'||v==='OSFP'||v==='OSFP1600';
+const osfpFamily=(c:CageClass)=>c==='OSFP'||c==='OSFP1600';
 
 export type FibreKind='OM3'|'OM4'|'OM5'|'OS2';
 /** Physical layer data per optic (public MSA/IEEE values; `approx` marks vendor-typical or uncertain numbers).
     tx = typical launch power used for simulated DOM; txMin/txMax = launch range; rxSens = receiver sensitivity (avg power). */
 type Phys={txMin?:number;txMax?:number;rxSens?:number;powerW?:number;connector?:string;fibre?:FibreKind|'copper';reachByFibre?:Partial<Record<FibreKind,number>>;standard?:string;approx?:boolean};
-type QsfpSpec={label:string;short:string;color:number;tab:number;cls:CageClass;rate:40|100|200|400;cable:CableType;
+type QsfpSpec={label:string;short:string;color:number;tab:number;cls:CageClass;rate:40|100|200|400|800|1600;cable:CableType;
  wavelength:number;tx:number;lowWarn:number;lowAlarm:number;highWarn:number;lossDbPerKm:number;reachM:number;dom:boolean;source:string}&Phys;
 export const QSFP_OPTICS={
  'CWDM4':{standard:'100G-CWDM4-OCP',txMin:-6.5,txMax:2.5,rxSens:-11.5,powerW:3.5,connector:'LC duplex',fibre:'OS2',reachByFibre:{OS2:500},label:'100G-CWDM4 OCP · QSFP28 · duplex LC OS2',short:'100G CWDM4',color:0x63a6f5,tab:0x16a34a,cls:'QSFP28',rate:100,cable:'os2-lc-lc',wavelength:1311,tx:.5,lowWarn:-11.5,lowAlarm:-13.5,highWarn:3.5,lossDbPerKm:.5,reachM:500,dom:true,source:'https://www.opencompute.org/wiki/Networking/SpecsAndDesigns'},
@@ -34,6 +36,12 @@ export const QSFP_OPTICS={
  'SR8-400':{standard:'400GBASE-SR8',txMin:-6.5,txMax:4,rxSens:-9.4,powerW:10,connector:'MPO-16',fibre:'OM4',reachByFibre:{OM3:70,OM4:100,OM5:100},approx:true,label:'400GBASE-SR8 · QSFP-DD · MPO-16 OM4 · 100 m',short:'400G SR8',color:0xd6c69d,tab:0xd8c9a3,cls:'QSFP-DD',rate:400,cable:'mpo16-om4',wavelength:850,tx:0,lowWarn:-7.4,lowAlarm:-9.4,highWarn:4,lossDbPerKm:3,reachM:100,dom:true,source:'https://www.ieee802.org/3/cm/'},
  'LR4-400':{standard:'400GBASE-LR4-10',txMin:-2.7,txMax:4.7,rxSens:-8.2,powerW:12,connector:'LC duplex',fibre:'OS2',reachByFibre:{OS2:10000},approx:true,label:'400GBASE-LR4-10 · QSFP-DD · duplex LC OS2 · 10 km',short:'400G LR4',color:0x2f6fd6,tab:0x2563eb,cls:'QSFP-DD',rate:400,cable:'os2-lc-lc',wavelength:1311,tx:2,lowWarn:-6.2,lowAlarm:-8.2,highWarn:5,lossDbPerKm:.4,reachM:10000,dom:true,source:'https://www.ieee802.org/3/cu/'},
  'ZR-400':{standard:'OIF 400ZR',txMin:-10,txMax:-6,rxSens:-20,powerW:18,connector:'LC duplex',fibre:'OS2',reachByFibre:{OS2:120000},approx:true,label:'400ZR coherent DWDM · QSFP-DD · duplex LC OS2 · 80–120 km (amplified)',short:'400ZR',color:0x274ea0,tab:0xf4f4f5,cls:'QSFP-DD',rate:400,cable:'os2-lc-lc',wavelength:1550,tx:-8,lowWarn:-18,lowAlarm:-20,highWarn:0,lossDbPerKm:.25,reachM:120000,dom:true,source:'https://www.oiforum.com/technical-work/hot-topics/400zr-2/'},
+ '2xSR4-800':{standard:'800G 2×400G-SR4 (twin-port OSFP)',txMin:-6.4,txMax:4,rxSens:-9.4,powerW:16,connector:'2 × MPO-12',fibre:'OM4',reachByFibre:{OM3:30,OM4:50,OM5:50},approx:true,label:'800G 2×SR4 twin-port · OSFP · 2 × MPO-12 OM4 · 50 m',short:'800G 2×SR4',color:0xd3c39a,tab:0xd8c9a3,cls:'OSFP',rate:800,cable:'mpo12-om4',wavelength:850,tx:0,lowWarn:-7.4,lowAlarm:-9.4,highWarn:4,lossDbPerKm:3,reachM:50,dom:true,source:'NVIDIA LinkX 800G twin-port OSFP 2×SR4 (MMA4Z00-NS) product brief'},
+ '2xDR4-800':{standard:'800G 2×400G-DR4 (twin-port OSFP)',txMin:-2.9,txMax:4,rxSens:-5.9,powerW:17,connector:'2 × MPO-12 APC',fibre:'OS2',reachByFibre:{OS2:500},approx:true,label:'800G 2×DR4 twin-port · OSFP · 2 × MPO-12 APC OS2 · 500 m',short:'800G 2×DR4',color:0x2b66c8,tab:0xeab308,cls:'OSFP',rate:800,cable:'mpo12-os2',wavelength:1311,tx:1,lowWarn:-3.9,lowAlarm:-5.9,highWarn:4,lossDbPerKm:.5,reachM:500,dom:true,source:'NVIDIA LinkX 800G twin-port OSFP 2×DR4 (MMS4X00-NM) product brief'},
+ 'DR8-800':{standard:'800GBASE-DR8',txMin:-2.9,txMax:4,rxSens:-5.9,powerW:16,connector:'MPO-16 APC (lab cable: MPO-12 APC trunk)',fibre:'OS2',reachByFibre:{OS2:500},approx:true,label:'800G-DR8 · OSFP · MPO-16 APC OS2 · 500 m',short:'800G DR8',color:0x2860c0,tab:0xeab308,cls:'OSFP',rate:800,cable:'mpo12-os2',wavelength:1311,tx:1,lowWarn:-3.9,lowAlarm:-5.9,highWarn:4,lossDbPerKm:.5,reachM:500,dom:true,source:'IEEE 802.3df 800GBASE-DR8'},
+ '2xFR4-800':{standard:'800G 2×400G-FR4 (twin-port OSFP)',txMin:-3.2,txMax:3.5,rxSens:-7.1,powerW:18,connector:'2 × LC duplex',fibre:'OS2',reachByFibre:{OS2:2000},approx:true,label:'800G 2×FR4 twin-port · OSFP · 2 × duplex LC OS2 · 2 km',short:'800G 2×FR4',color:0x2a64c4,tab:0x16a34a,cls:'OSFP',rate:800,cable:'os2-lc-lc',wavelength:1311,tx:1,lowWarn:-5.1,lowAlarm:-7.1,highWarn:4,lossDbPerKm:.5,reachM:2000,dom:true,source:'IEEE 802.3cu 400GBASE-FR4 lanes in a twin-port OSFP'},
+ 'DAC800':{label:'800G OSFP passive DAC · twinax',short:'800G DAC',color:0xc3cad0,tab:0x1f2a33,cls:'OSFP',rate:800,cable:'osfp-dac',wavelength:0,tx:0,lowWarn:0,lowAlarm:0,highWarn:0,lossDbPerKm:0,reachM:2,dom:false,approx:true,source:'NVIDIA LinkX 800G OSFP DAC (MCP4Y10) product brief'},
+ 'DR8-1600':{standard:'1.6T DR8 (placeholder)',txMin:-2.4,txMax:4.5,rxSens:-5.4,powerW:25,connector:'MPO-16 APC (lab cable: MPO-12 APC trunk)',fibre:'OS2',reachByFibre:{OS2:500},approx:true,label:'1.6T DR8 · OSFP · 500 m (placeholder, approximate)',short:'1.6T DR8 (approx)',color:0x245ab8,tab:0xeab308,cls:'OSFP1600',rate:1600,cable:'mpo12-os2',wavelength:1311,tx:1,lowWarn:-3.4,lowAlarm:-5.4,highWarn:4.5,lossDbPerKm:.5,reachM:500,dom:true,source:'IEEE 802.3dj (in progress) — placeholder values'},
  'DAC100':{label:'100G QSFP28 passive DAC · twinax',short:'100G DAC',color:0xc3cad0,tab:0x2b3036,cls:'QSFP28',rate:100,cable:'qsfp28-dac',wavelength:0,tx:0,lowWarn:0,lowAlarm:0,highWarn:0,lossDbPerKm:0,reachM:3,dom:false,source:'https://www.snia.org/technology-communities/sff/specifications'},
  'DAC200':{label:'200G QSFP56 passive DAC · twinax',short:'200G DAC',color:0xc3cad0,tab:0x3a3340,cls:'QSFP56',rate:200,cable:'qsfp56-dac',wavelength:0,tx:0,lowWarn:0,lowAlarm:0,highWarn:0,lossDbPerKm:0,reachM:3,dom:false,source:'https://www.snia.org/technology-communities/sff/specifications'},
  'DAC400':{label:'400G QSFP-DD passive DAC · twinax',short:'400G DAC',color:0xc3cad0,tab:0x1f2a33,cls:'QSFP-DD',rate:400,cable:'qsfpdd-dac',wavelength:0,tx:0,lowWarn:0,lowAlarm:0,highWarn:0,lossDbPerKm:0,reachM:2.5,dom:false,source:'http://www.qsfp-dd.com/specification/'},
@@ -42,11 +50,11 @@ export const QSFP_OPTICS={
 export type QsfpOptic=keyof typeof QSFP_OPTICS;
 export const QSFP_OPTIC_KEYS=Object.keys(QSFP_OPTICS) as QsfpOptic[];
 export const isQsfpOptic=(v:unknown):v is QsfpOptic=>typeof v==='string'&&Object.hasOwn(QSFP_OPTICS,v);
-export const opticFitsCage=(o:QsfpOptic,cls:CageClass)=>CAGE_RANK[QSFP_OPTICS[o].cls]<=CAGE_RANK[cls];
+export const opticFitsCage=(o:QsfpOptic,cls:CageClass)=>osfpFamily(QSFP_OPTICS[o].cls)===osfpFamily(cls)&&CAGE_RANK[QSFP_OPTICS[o].cls]<=CAGE_RANK[cls]&&QSFP_OPTICS[o].rate<=CAGE_RATE[cls];
 /** What a technician seats by default in an empty cage of this class (Meta's OCP duplex-LC optics). */
-export const DEFAULT_CAGE_OPTIC:Record<CageClass,QsfpOptic>={QSFP28:'CWDM4',QSFP56:'FR4-200','QSFP-DD':'FR4-400'};
+export const DEFAULT_CAGE_OPTIC:Record<CageClass,QsfpOptic>={QSFP28:'CWDM4',QSFP56:'FR4-200','QSFP-DD':'FR4-400',OSFP:'2xDR4-800',OSFP1600:'2xDR4-800'};
 /** Cable types that only plug into QSFP-family cages (MPO trunks, DAC, AOC). */
-export const QSFP_ONLY_CABLES=new Set<CableType>(['mpo16-om4','qsfp28-dac','qsfp56-dac','qsfpdd-dac','qsfp28-aoc','mpo12-om4','mpo12-os2']);
+export const QSFP_ONLY_CABLES=new Set<CableType>(['osfp-dac','mpo16-om4','qsfp28-dac','qsfp56-dac','qsfpdd-dac','qsfp28-aoc','mpo12-om4','mpo12-os2']);
 /** Optics for one cage and cable type, fastest first. */
 export function qsfpChoices(cls:CageClass,type:CableType):QsfpOptic[]{
  return QSFP_OPTIC_KEYS.filter(o=>sameFibreFamily(QSFP_OPTICS[o].cable,type)&&opticFitsCage(o,cls)).sort((a,b)=>QSFP_OPTICS[b].rate-QSFP_OPTICS[a].rate);

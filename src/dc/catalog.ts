@@ -177,7 +177,7 @@ export const POLARITY:Record<PolarityMethod,{label:string;trunk:string;patch:str
  B:{label:'Method B (inverted)',trunk:'Type B key-up/key-up, 1→12',patch:'A-to-B both ends',notes:'Most common for parallel optics (SR4/DR4) — direct MPO-MPO works.'},
  C:{label:'Method C (pair-flipped)',trunk:'Type C pairs flipped (1→2,2→1)',patch:'A-to-B both ends',notes:'Duplex-only; not suited to parallel optics.'},
 };
-export type Speed=1|10|25|40|50|100|200|400|800;
+export type Speed=1|10|25|40|50|100|200|400|800|1600;
 export type ReachRow={standard:string;speed:Speed;fibre:FibreType;connector:Connector;reachM:number;fibresUsed:number};
 /** IEEE 802.3 reach per fibre type (OM3/OM4/OM5 values are the standards' engineered link lengths). */
 export const FIBRE_REACH:ReachRow[]=[
@@ -245,7 +245,7 @@ export const TRAY_FILL_MAX_PCT=50;
 export const CABLE_OD_MM:Record<string,number>={'LC-duplex':2*1.6,'MPO-12':3.0,'MPO-24':3.8,'trunk-48':6.5,'trunk-144':10.5,'trunk-288':14.5,cat6:6.1,cat6a:7.5,dac:5.5};
 
 // ───────────────────────────── optics (aligned with src/hardware.ts + src/optics.ts names)
-export type FormFactor='SFP'|'SFP+'|'SFP28'|'QSFP+'|'QSFP28'|'QSFP56'|'QSFP-DD'|'OSFP';
+export type FormFactor='SFP'|'SFP+'|'SFP28'|'QSFP+'|'QSFP28'|'QSFP56'|'QSFP-DD'|'OSFP'|'OSFP1600';
 export type OpticSpec={key:string;/** Key in src/hardware.ts transceivers / src/optics.ts QSFP_OPTICS when the simulator already models it. */simKey?:string;
  formFactor:FormFactor;speed:Speed;standard:string;reach:string;fibre:FibreType|'copper';connector:Connector|'twinax';reachM:number;wavelengthNm:number;powerW:number;
  /** Optical power budget (dB): minimum Tx OMA/avg minus Rx sensitivity, per the standard's link budget. */budgetDb:number;notes?:string;approx?:boolean};
@@ -289,8 +289,12 @@ export const OPTICS:Record<string,OpticSpec>=Object.fromEntries([
  O('qsfpdd-400g-zr','QSFP-DD',400,'400ZR (coherent DWDM)','OS2','LC',120000,1550,20,20,{simKey:'ZR-400',approx:true,notes:'Amplified DCI; budget is OSNR-limited.'}),
  O('qsfpdd-400g-dac','QSFP-DD',400,'400GBASE-CR8','copper','twinax',2.5,0,.2,0,{simKey:'DAC400'}),
  O('osfp-400g-dr4','OSFP',400,'400GBASE-DR4','OS2','MPO-12',500,1311,9,3.0),
- O('osfp-800g-2xdr4','OSFP',800,'800G-2xDR4','OS2','MPO-12',500,1311,15,3.0,{approx:true,notes:'Twin-port OSFP: 2 × MPO-12 APC.'}),
- O('osfp-800g-2xfr4','OSFP',800,'800G-2xFR4','OS2','CS',2000,1311,16,4.0,{approx:true}),
+ O('osfp-800g-2xdr4','OSFP',800,'800G-2xDR4','OS2','MPO-12',500,1311,15,3.0,{simKey:'2xDR4-800',approx:true,notes:'Twin-port OSFP: 2 × MPO-12 APC.'}),
+ O('osfp-800g-2xfr4','OSFP',800,'800G-2xFR4','OS2','CS',2000,1311,16,4.0,{simKey:'2xFR4-800',approx:true,notes:'Lab cable: duplex LC per port.'}),
+ O('osfp-800g-2xsr4','OSFP',800,'800G-2xSR4','OM4','MPO-12',50,850,16,1.9,{simKey:'2xSR4-800',approx:true,notes:'Twin-port OSFP: 2 × MPO-12, 50 m OM4.'}),
+ O('osfp-800g-dr8','OSFP',800,'800GBASE-DR8','OS2','MPO-16',500,1311,16,3.0,{simKey:'DR8-800',approx:true}),
+ O('osfp-800g-dac','OSFP',800,'800G OSFP DAC','copper','twinax',2,0,.1,0,{simKey:'DAC800',approx:true}),
+ O('osfp-1600g-dr8','OSFP',1600,'1.6T DR8 (placeholder)','OS2','MPO-16',500,1311,25,3.0,{simKey:'DR8-1600',approx:true,notes:'IEEE 802.3dj in progress — placeholder.'}),
  O('osfp-800g-sr8','OSFP',800,'800G-SR8','OM4','MPO-16',100,850,13,1.9,{approx:true}),
  O('qsfpdd-800g-dr8','QSFP-DD',800,'800G-DR8','OS2','MPO-16',500,1311,16,3.0,{approx:true}),
 ].map(o=>[o.key,o]));
@@ -299,7 +303,19 @@ export const OPTIC_KEYS=Object.keys(OPTICS);
 export function opticForSim(simKey:string,rateG?:number):OpticSpec|undefined{
  if(simKey==='SR')return rateG===10?OPTICS['sfp-10g-sr']:OPTICS['sfp28-25g-sr'];
  if(simKey==='LR')return rateG===10?OPTICS['sfp-10g-lr']:OPTICS['sfp28-25g-lr'];
- return Object.values(OPTICS).find(o=>o.simKey===simKey);
+ return Object.values(OPTICS).find(o=>o.simKey===simKey)??bridgeSimOptic(simKey);
+}
+/** Derive a catalogue spec from the simulator's own optic table (src/optics.ts) for optics added there later
+    (e.g. 800G OSFP twin-port, 1.6T) so DC planning never misses one. Budget = min Tx − Rx sensitivity when published. */
+function bridgeSimOptic(simKey:string):OpticSpec|undefined{
+ const q=(QSFP_OPTICS as Record<string,Record<string,unknown>>)[simKey];if(!q)return;
+ const cable=String(q.cable??''),conn=String(q.connector??''),dac=/dac|aoc/.test(cable);
+ const fibre=(q.fibre as FibreType|undefined)??(cable.includes('os2')?'OS2':cable.includes('om4')?'OM4':undefined);
+ const connector:Connector|'twinax'=dac&&!cable.includes('aoc')?'twinax':/MPO-16/.test(conn)?'MPO-16':cable.startsWith('mpo')||/MPO/.test(conn)?'MPO-12':'LC';
+ const txMin=typeof q.txMin==='number'?q.txMin:undefined,rx=typeof q.rxSens==='number'?q.rxSens:undefined;
+ const reach=(q.reachByFibre as Record<string,number>|undefined)?.[fibre??'']??Number(q.reachM??0);
+ return {key:`sim-${simKey}`,simKey,formFactor:(q.cls as FormFactor)??'QSFP28',speed:(q.rate as Speed)??100,standard:String(q.standard??q.short??simKey),reach:simKey,fibre:dac&&!cable.includes('aoc')?'copper':fibre??'OM4',connector,reachM:reach,wavelengthNm:Number(q.wavelength??0),
+  powerW:Number(q.powerW??(Number(q.rate??100)>=800?16:4)),budgetDb:txMin!==undefined&&rx!==undefined?Math.round((txMin-rx)*10)/10:dac?0:3,approx:true,notes:`Bridged from src/optics.ts (${String(q.source??'')}).`};
 }
 /** Is this fibre type correct for the optic? (SR on OS2 or LR on OM4 is wrong.) */
 export function opticFibreProblem(o:OpticSpec,fibre:FibreType):string{
@@ -322,7 +338,7 @@ export function connectorFitsOptic(o:OpticSpec,c:Connector):boolean{
 /** CableType in src/cabling.ts that carries a simulator optic, for cross-checks. */
 export const simCableFibre=(t:CableType):FibreType|undefined=>t==='os2-lc-lc'||t==='mpo12-os2'?'OS2':t==='om4-lc-lc'||t==='mpo12-om4'?'OM4':undefined;
 /** Sanity bridge: every simulator QSFP optic has a catalogue entry. */
-export const SIM_OPTICS_COVERED=(Object.keys(QSFP_OPTICS) as QsfpOptic[]).every(k=>Object.values(OPTICS).some(o=>o.simKey===k));
+export const SIM_OPTICS_COVERED=(Object.keys(QSFP_OPTICS) as QsfpOptic[]).every(k=>Boolean(opticForSim(k)));
 
 // ───────────────────────────── AI / liquid cooling (approx — public NVIDIA / Vertiv / CoolIT material, rounded)
 CABINETS['nvidia-gb300-nvl72']={key:'nvidia-gb300-nvl72',vendor:'NVIDIA',model:'GB300 NVL72 rack (MGX, 72 GPU) ~135 kW',family:'cabinet',standard:'eia19',units:48,widthMm:600,depthMm:1200,heightMm:2280,staticKg:1800,dynamicKg:1500,perforationPct:70,weightKg:1550,approx:true,
@@ -361,3 +377,7 @@ export type FireSystem=keyof typeof FIRE_SYSTEMS;
 export const SEISMIC_ZONES=['0','1','2A','2B','3','4'] as const;
 export const GROUNDING={tmgb:'Telecommunications main grounding busbar (TMGB) at the building service entrance — ANSI/TIA-607-C',tgb:'Telecommunications grounding busbar (TGB, now SBB) per hall/room, bonded to the TMGB by the TBB (backbone, ≥ 6 AWG, sized by length)',rack:'Each rack bonded to a mesh-BN/MCBN or row ground bar with #6 AWG; paint-piercing hardware or bonding jumpers on rails'} as const;
 export const BMS_POINTS=['CRAH supply/return temp & valve %','CDU flow, ΔP, supply/return temp, leak','Chiller status, CHW supply/return','Generator run/fuel level','ATS position','UPS load/battery/alarms (Modbus/SNMP)','Floor PDU / RPP branch current (EPMS)','Busway tap-off kW','Rack PDU per-outlet kW (SNMP/Redfish)','VESDA alarm levels (Alert/Action/Fire1/Fire2)','Leak detection zones','Door / mantrap / cage access events'] as const;
+
+/** Device model keys that are rack-scale liquid-cooled AI systems (GB200/GB300 NVL72 trays, HGX liquid…): a rack holding one is
+    treated as direct-to-chip even if its cabinet slot says air. Align with the hardware agent's keys. */
+export const LIQUID_MODEL_RE=/gb[23]00|nvl\d+|hgx.*(liquid|dlc)|dlc|liquid/i;

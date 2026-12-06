@@ -12,7 +12,7 @@ import {portProfile} from '../switching.ts';
 import {aclCheck} from './features.ts';
 import {limitsOf} from './limits.ts';
 
-export type Flow={id:string;src:string;dst:string;proto:'icmp'|'tcp'|'udp';dport?:number;rateMbps:number;label?:string;dscp?:number;app?:'web'|'video'|'voice'|'backup'|'storage'|'custom'};
+export type Flow={id:string;src:string;dst:string;proto:'icmp'|'tcp'|'udp';dport?:number;rateMbps:number;/** flooded traffic: subject to storm-control on the ingress port */cast?:'broadcast'|'multicast'|'unknown-unicast';label?:string;dscp?:number;app?:'web'|'video'|'voice'|'backup'|'storage'|'custom'};
 export type FlowHop={device:string;inPort?:string;outPort?:string;cable?:string;vlan?:number};
 export type FlowResult={id:string;ok:boolean;reason?:string;path:FlowHop[];hops:number;latencyMs:number;jitterMs:number;lossPct:number;deliveredMbps:number;bottleneck?:{cable:string;capacityMbps:number}};
 export type LinkLoad={cable:string;aToBMbps:number;bToAMbps:number;capacityMbps:number;util:number;dropsPps:number};
@@ -79,11 +79,16 @@ function trace(c:Ctx,f:Flow,resOf:(l:Link,fromDev:string)=>Res,memo:Map<string,n
 }
 
 export function simulateTraffic(board:Board,flows:Flow[]):TrafficResult{return withBoardCache(board,()=>simRaw(board,flows));}
-function simRaw(board:Board,flows:Flow[]):TrafficResult{
+function simRaw(board:Board,flows0:Flow[]):TrafficResult{
  const c=buildCtx(board),resMap=new Map<string,Res>(),memo=new Map<string,never>();
+ // storm-control on the ingress access port caps broadcast / multicast / unknown-unicast floods (action shutdown err-disables)
+ const stormFail=new Map<number,string>();
+ const flows=flows0.map((f,i)=>{if(!f.cast)return f;const pe=[...c.peer.entries()].find(([k])=>k.startsWith(f.src+'|'));const sw=pe?.[1].peer;if(!sw||sw.dev.kind!=='switch')return f;
+  const st=(sw.dev.net?.ifaces?.[sw.port] as {storm?:{broadcast?:number;multicast?:number;unicast?:number;action?:string}}|undefined)?.storm,lvl=st?.[f.cast==='unknown-unicast'?'unicast':f.cast];if(lvl===undefined)return f;
+  const capM=pe![1].link.speed*lvl/100;if(f.rateMbps<=capM)return f;if(st!.action==='shutdown'){stormFail.set(i,`storm-control shut ${sw.dev.name} ${sw.port}: ${f.cast} above ${lvl}% (err-disabled)`);return f;}return {...f,rateMbps:capM};});
  const meta=new Map<string,{lenM:number}>();
- const resOf=(l:Link,fromDev:string):Res=>{const dir=l.a.dev.id===fromDev?'ab':'ba',key=l.id+'|'+dir;let r=resMap.get(key);if(!r){r={key,link:l,dir,cap:Math.max(1,l.speed),udp:0,tcp:0,flows:[]};resMap.set(key,r);}return r;};
- const traced=flows.map(f=>trace(c,f,resOf,memo));
+ const resOf=(l:Link,fromDev:string):Res=>{const dir=l.a.dev.id===fromDev?'ab':'ba',key=l.id+'|'+dir;let r=resMap.get(key);if(!r){r={key,link:l,dir,cap:Math.max(1,l.speed*(l.eff??1)),udp:0,tcp:0,flows:[]};resMap.set(key,r);}return r;};
+ const traced=flows.map((f,i)=>{const t=trace(c,f,resOf,memo);return stormFail.has(i)?{...t,ok:false,reason:stormFail.get(i)!,res:[]}:t;});
  // firewall connection capacity: flows beyond maxSessions on any firewall they cross fail (first come, first served)
  const fwCount=new Map<string,number>();traced.forEach((t,i)=>{if(!t.ok)return;for(const h of t.path){const d=board.devices.find(x=>x.id===h.device);if(d?.kind!=='firewall')continue;const lim=limitsOf(d).maxSessions;if(!lim)continue;const n=(fwCount.get(d.id)??0)+1;fwCount.set(d.id,n);if(n>lim){traced[i]={...t,ok:false,reason:`connection limit exceeded on ${d.name} (${lim} sessions)`,res:[]};break;}}});
  // offered UDP/ICMP per resource; TCP demand caps
@@ -121,7 +126,7 @@ function simRaw(board:Board,flows:Flow[]):TrafficResult{
   const loss=f.rateMbps<=0?0:f.proto==='tcp'?(tcpSat?0.5:0):Math.max(0,(1-delivered/f.rateMbps)*100);
   return {id:f.id,ok:true,path:t.path,hops:t.routed,latencyMs:r3(lat),jitterMs:r3(Math.sqrt(jit2)),lossPct:r3(loss),deliveredMbps:r3(delivered),...(bott&&util(bott)>=0.999?{bottleneck:{cable:bott.link.cables[0]??bott.link.id,capacityMbps:bott.cap}}:{})};});
  const links:Record<string,LinkLoad>={},ports:Record<string,PortLoad>={};
- for(const l of c.links){if(l.stack||l.wifi)continue;const ab=resMap.get(l.id+'|ab'),ba=resMap.get(l.id+'|ba');const cap=Math.max(1,l.speed);
+ for(const l of c.links){if(l.stack||l.wifi)continue;const ab=resMap.get(l.id+'|ab'),ba=resMap.get(l.id+'|ba');const cap=Math.max(1,l.speed*(l.eff??1));
   const carried=(r?:Res)=>r?Math.min(r.cap,r.udp+r.tcp):0,excess=(r?:Res)=>r?Math.max(0,r.udp+r.tcp-r.cap):0;
   const ll:LinkLoad={cable:l.cables[0]??l.id,aToBMbps:r3(carried(ab)),bToAMbps:r3(carried(ba)),capacityMbps:cap,util:r3(Math.max(ab?util(ab):0,ba?util(ba):0)),dropsPps:Math.round((excess(ab)+excess(ba))*1e6/8/1000)};
   for(const cid of l.cables)links[cid]={...ll,cable:cid};

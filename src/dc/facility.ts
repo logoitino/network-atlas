@@ -3,16 +3,16 @@
    cage access), seismic, lighting, BMS/EPMS integration and diverse fibre entrances to the meet-me room. */
 import type {Board,Site} from '../board.ts';
 import {BMS_POINTS,FIRE_SYSTEMS,TIERS,TOPOLOGIES,type Tier} from './catalog.ts';
-import {allSlots,calc,dcSite,readDc,setRedundancy,unitsFor,withDc,type DcFacility,type DcIssue,type DcModel} from './model.ts';
+import {allSlots,calc,dcSite,readDc,resizePlant,setRedundancy,unitsFor,withDc,type DcFacility,type DcIssue,type DcModel} from './model.ts';
 
 const r1=(n:number)=>Math.round(n*10)/10;
 /** Facility defaults for a site: entrances A/B on opposite sides of the site, TMGB in the electrical room, one TGB per hall. */
 export function defaultFacility(site:Site,m:DcModel):DcFacility{
  const el=site.zones?.find(z=>z.kind==='power'),mmr=m.mmr.rect;
- return {tier:'III',grounding:{tmgb:el?{x:r1(el.x+1),y:r1(el.y+1)}:{x:1,y:1},tgbs:m.halls.map(h=>({hallId:h.id,x:r1(h.x+.5),y:r1(h.y+h.d-1)})),rackBonding:true},
+ return {tier:'III',grounding:{tmgb:el?{x:r1(el.x+1),y:r1(el.y+el.h-1)}:{x:1,y:1},tgbs:m.halls.map(h=>({hallId:h.id,x:r1(h.x+.5),y:r1(h.y+h.d-1)})),rackBonding:true},
   fire:{system:'pre-action',vesda:true,zones:m.halls.length+2},security:{mantrap:true,cageAccess:'badge+pin',zones:['Perimeter','Lobby / mantrap','Data halls','MMR','Cages'],cctv:true},
   seismic:{zone:'2A',bracing:true},lighting:{lux:500,occupancySensors:true},bms:true,epms:true,leakDetection:m.halls.some(h=>(h.cdus??[]).length>0),
-  entrances:[{id:'ent-a',name:'Entrance A (north)',x:r1(mmr.x+mmr.w/2),y:0,carriers:[m.mmr.carriers[0]?.name??'Carrier 1'],conduits:4},{id:'ent-b',name:'Entrance B (south)',x:r1(site.w-2),y:r1(site.h),carriers:[m.mmr.carriers[1]?.name??'Carrier 2'],conduits:4}]};
+  entrances:[{id:'ent-a',name:'Entrance A (west)',x:0,y:r1(mmr.y+mmr.d*.25),carriers:[m.mmr.carriers[0]?.name??'Carrier 1'],conduits:4},{id:'ent-b',name:'Entrance B (south-east)',x:r1(site.w-2),y:r1(site.h),carriers:[m.mmr.carriers[1]?.name??'Carrier 2'],conduits:4}]};
 }
 export const facilityOf=(site:Site|undefined,m:DcModel):DcFacility=>m.facility??defaultFacility(site!,m);
 export function setFacility(board:Board,siteId:string,fn:(f:DcFacility)=>void):Board{
@@ -20,13 +20,9 @@ export function setFacility(board:Board,siteId:string,fn:(f:DcFacility)=>void):B
 }
 /** Apply a Tier: power topology (UPS/generators/feeds), cooling counts (N+1 / 2N CRAH), diverse entrances. */
 export function applyTier(board:Board,siteId:string,tier:Tier):Board{
- const T=TIERS[tier];let b=setRedundancy(board,siteId,T.power);
- b=setFacility(b,siteId,f=>{f.tier=tier;if(T.entrances===2&&f.entrances.length<2){const s=dcSite(b,siteId)!;f.entrances.push({id:'ent-b',name:'Entrance B (south)',x:r1(s.w-2),y:r1(s.h),carriers:['Carrier 2'],conduits:4});}if(tier==='IV')f.fire.vesda=true;});
- const c=calc(b,siteId);if(!c)return b;
- return withDc(b,siteId,m=>{for(const h of m.halls){const air=c.racks.filter(r=>r.hallId===h.id).reduce((a,r)=>a+Math.max(r.kW,r.designKW)*(r.cooling==='air'?1:r.cooling==='dlc'?.15:.1),0),unit=h.crah[0];if(!unit)continue;
-  const n=Math.max(1,Math.ceil(air/unit.kW),c.crahNeeded),want=T.cooling==='2N'?2*n:T.cooling==='N+1'?n+1:n;
-  while(h.crah.length<want){const k=h.crah.length,north=k%2===0;h.crah.push({...unit,id:`${h.id}-crah-${k+1}t`,x:r1(h.x+1.8+(Math.floor(k/2)*2.8)%Math.max(3,h.w-5)),y:north?h.y+.15:r1(h.y+h.d-1.05),rot:north?0:180});}}
-  m.electrical.generator.count=Math.max(m.electrical.generator.count,unitsFor(c.generator.needed,T.generators==='2N'?'2N':T.generators));});
+ const T=TIERS[tier];let b=setFacility(board,siteId,f=>{f.tier=tier;});b=setRedundancy(b,siteId,T.power);
+ b=setFacility(b,siteId,f=>{f.tier=tier;if(T.entrances===2&&f.entrances.length<2){const s=dcSite(b,siteId)!;f.entrances.push({id:'ent-b',name:'Entrance B (south-east)',x:r1(s.w-2),y:r1(s.h),carriers:['Carrier 2'],conduits:4});}if(tier==='IV')f.fire.vesda=true;});
+ return resizePlant(b,siteId);
 }
 const dist=(a:{x:number;y:number},b:{x:number;y:number})=>Math.abs(a.x-b.x)+Math.abs(a.y-b.y);
 export type FacilitySummary={tier:Tier;tierLabel:string;tia:string;availability:string;entrances:{id:string;name:string;toMmrM:number;carriers:string[]}[];entranceSeparationM:number;bmsPoints:readonly string[];fire:string;

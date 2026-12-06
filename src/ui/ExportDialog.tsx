@@ -1,3 +1,4 @@
+import {dcSummary} from '../dc/summary';
 import LinkTable from '../path/LinkTable';
 import {useMemo,useState} from 'react';
 import type {Board,Project} from '../board';
@@ -11,18 +12,21 @@ const slug=(s:string)=>s.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$
 /** Project details + export pack for company mock-ups (BOM, IP plan, cabling, configs, diagrams, report). */
 export function ExportDialog({board,onProject,onClose,date}:{board:Board;onProject:(p:Project)=>void;onClose:()=>void;date?:string}){
  const p=board.project??{};
- const [tab,setTab]=useState<'project'|'bom'|'ip'|'cabling'|'lengths'|'export'>('project');
+ const [tab,setTab]=useState<'project'|'bom'|'ip'|'cabling'|'lengths'|'dc'|'export'>('project');
  const b=useMemo(()=>{try{return bom(board);}catch{return null;}},[board]);
  const ip=useMemo(()=>{try{return ipPlan(board);}catch{return null;}},[board]);
  const cab=useMemo(()=>{try{return cablingSchedule(board);}catch{return null;}},[board]);
+ const dcSite=board.sites?.find(x=>x.kind==='datacenter')?.id;
+ const dcHtml=useMemo(()=>{if(!dcSite||tab!=='dc')return '';try{return dcSummary(board,dcSite,{format:'html'});}catch(e){return `<p>Could not build the summary: ${(e as Error).message}</p>`;}},[board,dcSite,tab]);
  const name=slug(`${p.company??''} ${p.site??''}`.trim()||'network-atlas-design');
  const field=(k:keyof Project,label:string,multi=false)=><label className="cfg-field"><span>{label}</span>{multi?<textarea rows={3} defaultValue={String(p[k]??'')} onBlur={e=>onProject({...p,[k]:e.target.value})}/>:<input defaultValue={String(p[k]??'')} onBlur={e=>onProject({...p,[k]:e.target.value})}/>}</label>;
  const ipRows=(ip as unknown as {rows?:unknown[]})?.rows??(Array.isArray(ip)?ip:[]);
  return <div className="palette-backdrop" onPointerDown={e=>{if(e.target===e.currentTarget)onClose();}}>
   <div className="cmd-palette export-dlg" role="dialog" aria-modal="true" aria-label="Project details & export" onKeyDown={e=>{if(e.key==='Escape'){e.stopPropagation();onClose();}}}>
    <header><strong>Project details &amp; export</strong><span className="lg-spacer"/><button onClick={onClose} aria-label="Close project export">×</button></header>
-   <div className="pd-tabs ex-tabs" role="tablist">{([['project','Project'],['bom','Bill of materials'],['ip','IP plan'],['cabling','Cabling'],['lengths','Lengths & reach'],['export','Export']] as const).map(([k,l])=><button key={k} role="tab" aria-selected={tab===k} onClick={()=>setTab(k)}>{l}</button>)}</div>
+   <div className="pd-tabs ex-tabs" role="tablist">{([['project','Project'],['bom','Bill of materials'],['ip','IP plan'],['cabling','Cabling'],['lengths','Lengths & reach'],...(dcSite?[['dc','Data center summary'] as const]:[]),['export','Export']] as const).map(([k,l])=><button key={k} role="tab" aria-selected={tab===k} onClick={()=>setTab(k)}>{l}</button>)}</div>
    <div className="export-body">
+    {tab==='dc'&&dcSite&&<div className="dc-sum"><div className="lg-actions"><button className="primary" onClick={()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([dcHtml],{type:'text/html'}));a.download=`${name}-datacenter-summary.html`;a.click();}}>Download HTML</button><button onClick={()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([dcSummary(board,dcSite,{format:'markdown'})],{type:'text/markdown'}));a.download=`${name}-datacenter-summary.md`;a.click();}}>Download Markdown</button></div><iframe title="Data center design summary" sandbox="" srcDoc={dcHtml} style={{width:'100%',height:'60vh',border:'1px solid #d6e0e4',borderRadius:8,background:'#fff'}}/></div>}
     {tab==='lengths'&&<LinkTable board={board} fileName={`${name}-lengths-and-reach.csv`}/>}
     {tab==='project'&&<div className="cfg-form">
      <p className="fine">These details appear on the design report, diagrams and file names. Prices are optional and only used if you enter them.</p>

@@ -11,6 +11,7 @@ import {runFboss,fbossPrompt} from './cli/fboss.ts';
 import {runFortios,fosPrompt,runPanos,panosPrompt} from './cli/firewall.ts';
 import {runAruba,arubaPrompt} from './cli/aruba.ts';
 import {runFtdClish,ftdRunning} from './cli/ftd.ts';
+import {runNvue,nvuePrompt} from './cli/nvue.ts';
 import {runAppliance,appliancePrompt,hasCli,cliAccess} from './cli/appliance.ts';
 import {bootLog,needsSetup,runSetup,type SetupState} from './cli/boot.ts';
 import {startRemote,continueLogin,closesHop,closeVty,sourceIp} from './cli/remote.ts';
@@ -60,6 +61,7 @@ export function cliPrompt(d:Device,s:CliSession):string{
  if(f==='junos')return junosPrompt(d,s);
  if(f==='fboss')return fbossPrompt(d,s);
  if(f==='ftd'&&s.ftd==='clish')return '>';
+ if(f==='nvue')return nvuePrompt(d);
  if(f==='fortios')return fosPrompt(d,s);
  if(f==='panos')return panosPrompt(d,s);
  if(f==='aruba')return arubaPrompt(d,s);
@@ -70,7 +72,7 @@ export function cliPrompt(d:Device,s:CliSession):string{
 export function autocompleteCli(d:Device,s:CliSession,raw:string):string{
  const hop=s.remote?.at(-1);if(hop)return autocompleteCli(hop.dev,hop.session,raw);
  const f=flavorOf(d);
- if(f==='fboss'||f==='fortios'||f==='panos'||f==='ap'||f==='unifi'||f==='meraki'||f==='webui'||f==='none'||f==='aruba')return raw;
+ if(f==='fboss'||f==='nvue'||f==='fortios'||f==='panos'||f==='ap'||f==='unifi'||f==='meraki'||f==='webui'||f==='none'||f==='aruba')return raw;
  if(f==='junos')return completeJunos(d,s,raw);
  return completeIos(d,s,raw);
 }
@@ -114,7 +116,7 @@ export function runLiveCli(b:Board,deviceId:string,session:CliSession,raw:string
   const nd=at(r.board,td.id)??td;
   return {...r,session:{...session,remote:[...session.remote!.slice(0,-1),{...hop,name:hostLabel(nd),dev:nd,session:r.session}]}};
  }
- const inExec=f==='junos'||f==='fboss'||f==='fortios'||session.mode==='user'||session.mode==='exec';
+ const inExec=f==='junos'||f==='fboss'||f==='nvue'||f==='fortios'||session.mode==='user'||session.mode==='exec';
  const rc=inExec?remoteCmd(raw):undefined;
  if(rc&&f==='ios'&&rc.proto==='ssh'&&!/-l\s/.test(raw)&&!rc.user)return {board:b,session,output:'% No user specified nor available for SSH client'};
  if(rc){const st=startRemote(b,d,session,rc.proto,rc.target,rc.user,rt);return {board:st.board??b,session:st.session,output:st.output};}
@@ -122,7 +124,7 @@ export function runLiveCli(b:Board,deviceId:string,session:CliSession,raw:string
   if(session.ftd==='clish')return runFtdClish(b,d,session,raw,rt,runIos);
   const tl=raw.trim();if(session.ftd==='diag'&&session.mode==='user'&&/^(exit|logout|quit)$/.test(tl))return {board:b,session:{mode:'exec',port:'',ftd:'clish',history:session.history},output:'Console connection detached.'};
   if(/^(show running-config|show run|sh run)$/.test(tl)&&(session.mode==='exec'||session.mode==='user'))return {board:b,session,output:ftdRunning(d)};}
- const res=f==='junos'?runJunos(b,d,session,raw,rt):f==='fboss'?runFboss(b,d,session,raw,rt):f==='fortios'?runFortios(b,d,session,raw,rt):f==='panos'?runPanos(b,d,session,raw,rt):f==='aruba'?runAruba(b,d,session,raw,rt):f==='ap'||f==='unifi'||f==='meraki'||f==='webui'||f==='none'?runAppliance(b,d,session,raw,rt):runIos(b,d,session,raw,rt);
+ const res=f==='junos'?runJunos(b,d,session,raw,rt):f==='fboss'?runFboss(b,d,session,raw,rt):f==='nvue'?runNvue(b,d,session,raw,rt):f==='fortios'?runFortios(b,d,session,raw,rt):f==='panos'?runPanos(b,d,session,raw,rt):f==='aruba'?runAruba(b,d,session,raw,rt):f==='ap'||f==='unifi'||f==='meraki'||f==='webui'||f==='none'?runAppliance(b,d,session,raw,rt):runIos(b,d,session,raw,rt);
  if(f==='ftd'&&session.ftd==='diag'&&!res.session.ftd)res.session={...res.session,ftd:'diag'};
  const tip=coachTip(d,session,raw,res.output);
  return tip?{...res,output:`${res.output}\n${tip}`}:res;

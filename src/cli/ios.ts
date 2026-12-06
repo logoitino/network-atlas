@@ -1,6 +1,7 @@
 /* Cisco IOS-XE / NX-OS / Arista EOS command line (Packet Tracer-style behaviour). */
 import {fortiosConfig,panosConfig} from './firewall.ts';
 import {ftdRunning} from './ftd.ts';
+import {nvueRunning} from './nvue.ts';
 import {specFor,featureSupport,featureKey,FEATURES,showLicenseLines,showPlatformLines,showVersionLines,licenceOf,showInventoryLines} from '../specs/index.ts';
 import {stackOf} from '../net/topology.ts';
 import type {AclRule} from '../net/types.ts';
@@ -88,7 +89,7 @@ export function prompt(d:Device,s:CliSession):string{
 
 // ------------------------------------------------------------------ running-config
 export function runningConfig(d:Device):string{
- {const f=flavorOf(d);if(f==='ftd')return ftdRunning(d);if(f==='fortios')return fortiosConfig(d);if(f==='panos')return panosConfig(d);if(f==='aruba')return arubaRunning(d);}
+ {const f=flavorOf(d);if(f==='nvue')return nvueRunning(d);if(f==='ftd')return ftdRunning(d);if(f==='fortios')return fortiosConfig(d);if(f==='panos')return panosConfig(d);if(f==='aruba')return arubaRunning(d);}
  const n=extOf(d),f=flavorOf(d),L:string[]=[];
  const intro=f==='nxos'?['!Command: show running-config',`!Running configuration last done at: ${new Date().toUTCString()}`,'','version 10.3(3) Bios:version 05.47',`hostname ${hostLabel(d)}`,...(n.features??[]).map(x=>`feature ${x}`),'']:f==='eos'?['! Command: show running-config',`! device: ${hostLabel(d)} (${deviceModelLabel(d)}, EOS-4.31.2F)`,'!',`hostname ${hostLabel(d)}`,'!']:['Building configuration...','','Current configuration : ####','!','version 17.9','service timestamps debug datetime msec','service timestamps log datetime msec',n.servicePwEnc?'service password-encryption':'no service password-encryption','!',`hostname ${hostLabel(d)}`,'!'];
  L.push(...intro);
@@ -193,7 +194,7 @@ function addShow(G:G,priv:boolean){
  if(priv)sh('running-config ospf',c=>{const L=runningConfig(c.d).split('\n');const out:string[]=[`!Command: show running-config ospf`,'',`version 10.3(3) Bios:version 05.47`,'feature ospf',''];let blk:string[]=[];let keep=false;for(const l of L){if(/^\S/.test(l)){if(keep&&blk.length)out.push(...blk);blk=[l];keep=/^router ospf/.test(l);if(/^interface /.test(l))keep=false;}else{blk.push(l);if(/ip router ospf/.test(l))keep=true;}}if(keep)out.push(...blk);return out.filter(l=>!/^ (switchport|no shutdown|description|ip address)/.test(l)||/ip router/.test(l)).join('\n');});
  sh('ip route ospf-1',c=>S.showIpRoute(c.b,c.d,c.rt,r=>r.code==='O'));sh('ip route ospf',c=>S.showIpRoute(c.b,c.d,c.rt,r=>r.code==='O'));
  sh('interface brief',c=>c.f==='nxos'?S.showIntBriefNx(c.b,c.d):S.showIntStatus(c.b,c.d));
- sh('interfaces transceiver',c=>c.f==='eos'?P.eosTransceiver(c.b,c.d,nmOf(c)):c.f==='nxos'?P.nxTransceiverDetails(c.b,c.d,nmOf(c)):P.iosTransceiver(c.b,c.d,nmOf(c),false));sh('interfaces transceiver detail',c=>c.f==='eos'?P.eosTransceiver(c.b,c.d,nmOf(c)):P.iosTransceiver(c.b,c.d,nmOf(c),true));sh('interfaces diagnostics optics',c=>P.iosTransceiver(c.b,c.d,nmOf(c),false));
+ sh('interfaces transceiver',c=>c.f==='eos'?P.eosTransceiver(c.b,c.d,nmOf(c)):P.iosTransceiver(c.b,c.d,nmOf(c),false));sh('interfaces transceiver detail',c=>c.f==='eos'?P.eosTransceiver(c.b,c.d,nmOf(c)):P.iosTransceiver(c.b,c.d,nmOf(c),true));sh('interfaces diagnostics optics',c=>P.iosTransceiver(c.b,c.d,nmOf(c),false));
  sh('interfaces counters errors',c=>P.iosCountersErrors(c.b,c.d,nmOf(c)));sh('controllers ethernet-controller',c=>P.iosController(c.b,c.d,nmOf(c)));sh('controllers ethernet-controller <IF>',(c,a)=>P.iosController(c.b,c.d,nmOf(c),a[0]));
  sh('cable-diagnostics tdr interface <IF>',(c,a)=>P.iosTdr(c.b,c.d,nmOf(c),a[0]));
  sh('interfaces <IF>',(c,a)=>showIf(c,a[0]));sh('interfaces <IF> status',(c,a)=>isSw(c.d)?S.showIntStatus(c.b,c.d).split('\n').filter((l,i)=>i<2||l.startsWith(cliName(c.d,a[0])+' ')).join('\n'):caretFor(c,c.raw.lastIndexOf('status')));
@@ -607,6 +608,7 @@ ifG.add('switchport port-security',c=>ps(c,()=>{})).add('no switchport port-secu
 ifG.add('switchport port-security maximum <N>',(c,a)=>ps(c,x=>{x.max=Number(a[0]);}));
 for(const v of ['protect','restrict','shutdown'] as const)ifG.add(`switchport port-security violation ${v}`,c=>ps(c,x=>{x.violation=v;}));
 ifG.add('switchport port-security mac-address sticky',c=>ps(c,x=>{x.sticky=true;})).add('switchport port-security mac-address sticky <WORD>',(c,a)=>ps(c,x=>{x.sticky=true;const m=a[0].replace(/[.:-]/g,'').toLowerCase().replace(/(..)(?=.)/g,'$1:');x.macs=[...new Set([...(x.macs??[]),m])];})).add('switchport port-security mac-address <WORD>',(c,a)=>ps(c,x=>{const m=a[0].replace(/[.:-]/g,'').toLowerCase().replace(/(..)(?=.)/g,'$1:');x.macs=[...new Set([...(x.macs??[]),m])];}));
+confG.add('errdisable detect cause link-flap',c=>edit(c,n=>{(n as NetExt&{errdisable?:{linkFlap?:boolean}}).errdisable={linkFlap:true};})).add('no errdisable detect cause link-flap',c=>edit(c,n=>{delete (n as NetExt&{errdisable?:unknown}).errdisable;}));
 confG.add('errdisable recovery cause psecure-violation',()=>ok()).add('errdisable recovery interval <N>',()=>ok());
 const psCur=(c:Ctx,p:string,x:PS)=>Math.min(x.max,portStat(c.b,c.d,p).macs.length+(x.macs?.length??0));
 const cap=(v:string)=>v[0].toUpperCase()+v.slice(1);
