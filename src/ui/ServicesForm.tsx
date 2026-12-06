@@ -38,20 +38,20 @@ export function ServicesForm({device,apply,note}:{device:Device;apply:(n:NetConf
    <table className="cfg-table"><tbody>{(svc.dns?.records??[]).map(r=><tr key={r.name}><td>{r.name}</td><td>{r.type}</td><td>{r.value}</td><td><button onClick={()=>setSvc({...svc,dns:{enabled:true,records:(svc.dns?.records??[]).filter(x=>x!==r)}},[`no ip host ${r.name}`])}>Remove</button></td></tr>)}</tbody></table></>}
   <h4>Web, time, monitoring</h4><p className="svc-hint">NTP keeps clocks in sync (needed for logs and certificates); syslog sends event messages to a collector; SNMP lets monitoring tools read counters — use a non-default community.</p>
   <div className="cfg-grid3">
-   <label className="cfg-check"><input type="checkbox" checked={Boolean(svc.http?.enabled)} onChange={e=>setSvc({...svc,http:{...svc.http,enabled:e.target.checked}},[e.target.checked?'ip http server':'no ip http server'])}/> HTTP server (80)</label>
+   <label className="cfg-check"><input type="checkbox" checked={svc.http?.enabled??(device.kind==='server')} onChange={e=>setSvc({...svc,http:{...svc.http,enabled:e.target.checked}},[e.target.checked?'ip http server':'no ip http server'])}/> HTTP server (80)</label>
    <label className="cfg-check"><input type="checkbox" checked={Boolean(svc.http?.https)} onChange={e=>setSvc({...svc,http:{enabled:svc.http?.enabled??false,...svc.http,https:e.target.checked}},[e.target.checked?'ip http secure-server':'no ip http secure-server'])}/> HTTPS (443)</label>
    <label className="cfg-check"><input type="checkbox" checked={Boolean(svc.ntp?.master)} onChange={e=>setSvc({...svc,ntp:{...svc.ntp,master:e.target.checked,stratum:3}},[e.target.checked?'ntp master 3':'no ntp master'])}/> NTP master</label>
   </div>
   {svc.http?.enabled&&!router&&<label className="cfg-field"><span>Web page title</span><input defaultValue={svc.http?.title??''} onBlur={e=>setSvc({...svc,http:{...svc.http!,title:e.target.value||undefined}},[])}/></label>}
   <div className="cfg-grid3">
-   <label><span>NTP server</span><input value={ntp} onChange={e=>setNtp(e.target.value)} placeholder="10.0.0.1"/></label>
-   <label><span>Syslog host</span><input value={logh} onChange={e=>setLogh(e.target.value)} placeholder="10.0.0.50"/></label>
-   <label><span>SNMP community (RO)</span><input value={comm} onChange={e=>setComm(e.target.value)} placeholder="public"/></label>
+   <label><span>NTP server</span><input value={ntp} onChange={e=>setNtp(e.target.value)} placeholder="e.g. 10.0.0.1"/></label>
+   <label><span>Syslog host</span><input value={logh} onChange={e=>setLogh(e.target.value)} placeholder="e.g. 10.0.0.50"/></label>
+   <label><span>SNMP community (RO)</span><input value={comm} onChange={e=>setComm(e.target.value)} placeholder="e.g. monitor-ro"/></label>
   </div>
   <div className="cfg-row"><button onClick={()=>{const cmds:string[]=[];let s={...svc};if(ntp){if(!okIp(ntp))return note('NTP server must be an IPv4 address.');s={...s,ntp:{...s.ntp,servers:[...new Set([...(s.ntp?.servers??[]),ntp])]}};cmds.push(`ntp server ${ntp}`);}
    if(logh){if(!okIp(logh))return note('Syslog host must be an IPv4 address.');s={...s,syslog:{...s.syslog,hosts:[...new Set([...(s.syslog?.hosts??[]),logh])]}};cmds.push(`logging host ${logh}`);}
    if(comm){s={...s,snmp:{...s.snmp,communities:[...(s.snmp?.communities??[]).filter(c=>c.name!==comm),{name:comm,mode:'ro' as const}]}};cmds.push(`snmp-server community ${comm} RO`);}
-   if(!cmds.length)return note('Fill in NTP, syslog or SNMP first.');setSvc(s,cmds);setNtp('');setLogh('');setComm('');}}>Apply</button>
+   if(!cmds.length)return note('Type an NTP server, syslog host or SNMP community above, then add it.');setSvc(s,cmds);setNtp('');setLogh('');setComm('');}}>Add NTP / syslog / SNMP</button>
    <span className="fine">{[svc.ntp?.servers?.length?`NTP: ${svc.ntp.servers.join(', ')}`:'',svc.syslog?.hosts?.length?`Syslog: ${svc.syslog.hosts.join(', ')}`:'',svc.snmp?.communities?.length?`SNMP: ${svc.snmp.communities.map(c=>c.name).join(', ')}`:''].filter(Boolean).join(' · ')}</span></div>
   {!router&&<label className="cfg-check"><input type="checkbox" checked={Boolean(svc.syslog?.server)} onChange={e=>setSvc({...svc,syslog:{...svc.syslog,server:e.target.checked}},[])}/> Receive syslog (syslog server)</label>}
  </div>;

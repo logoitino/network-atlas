@@ -39,7 +39,8 @@ export function needsSetup(d:Device):boolean{
  return stockName&&!hasNet&&!hasProfiles&&!d.disabled.length;
 }
 
-export type SetupState={step:number;vals:Record<string,string>};
+export type SetupState={step:number;vals:Record<string,string>;bad?:number};
+const LOOKS_CMD=/^(en(a(b(le?)?)?)?|conf(igure)?( t(erminal)?)?|sh(ow?)?\s|int(erface)?\s|host(name)?\s|vlan\s|ip\s|no\s|router\s|line\s|username\s|end|exit|do\s|copy\s|wr(ite)?|banner\s|service\s|spanning-tree\s|access-list\s|crypto\s|ntp\s|logging\s|snmp-server\s|!)/i;
 const STEPS=['dialog','basic','hostname','secret','password','vty','mgmtYes','mgmtIf','mgmtIp','mgmtMask','choice'] as const;
 const Q=(d:Device):Record<(typeof STEPS)[number],string>=>({
  dialog:'Would you like to enter the initial configuration dialog? [yes/no]: ',
@@ -58,15 +59,16 @@ const Q=(d:Device):Record<(typeof STEPS)[number],string>=>({
 export function setupPrompt(d:Device,st:SetupState):string{return Q(d)[STEPS[st.step]];}
 
 /** Advance the setup wizard with one answer. Returns the updated board/session and the console text. */
-export function runSetup(b:Board,d:Device,s:CliSession&{setup?:SetupState},raw:string):{board:Board;session:CliSession&{setup?:SetupState};output:string}{
+export function runSetup(b:Board,d:Device,s:CliSession&{setup?:SetupState},raw:string):{board:Board;session:CliSession&{setup?:SetupState};output:string;replay?:boolean}{
  const st=s.setup??{step:0,vals:{}};const a=raw.trim();const step=STEPS[st.step];const v={...st.vals};
  const next=(n:number,extra='')=>({board:b,session:{...s,setup:{step:n,vals:v}},output:extra+Q(d)[STEPS[n]]});
  const toPrompt=(board:Board,msg:string)=>({board,session:{mode:'user' as const,port:'',history:s.history},output:msg+'\nPress RETURN to get started!\n'});
  const markDone=(board:Board)=>{const dd=board.devices.find(x=>x.id===d.id)!;const n=cloneNet(dd);n.setupDone=true;return patchDevice(board,d.id,{net:n});};
+ const badAnswer=(q:'dialog'|'basic')=>{const bad=(st.bad??0)+1;if(LOOKS_CMD.test(a)||bad>=2)return {board:markDone(b),session:{mode:'user' as const,port:'',history:s.history},output:'% Setup dialog skipped — continuing to the CLI\nPress RETURN to get started!\n',replay:true};return {board:b,session:{...s,setup:{...st,bad}},output:'% Please answer \'yes\' or \'no\'.\n'+Q(d)[q]};};
  const yn=(x:string)=>/^y(es)?$/i.test(x)?true:/^no?$/i.test(x)?false:undefined;
  switch(step){
-  case 'dialog':{const y=yn(a);if(y===undefined)return {board:b,session:s,output:'% Please answer \'yes\' or \'no\'.\n'+Q(d).dialog};if(!y)return toPrompt(markDone(b),'');return next(1);}
-  case 'basic':{const y=yn(a);if(y===undefined)return {board:b,session:s,output:'% Please answer \'yes\' or \'no\'.\n'+Q(d).basic};if(!y)return toPrompt(markDone(b),'\n');return next(2);}
+  case 'dialog':{const y=yn(a);if(y===undefined)return badAnswer('dialog');if(!y)return toPrompt(markDone(b),'');return next(1);}
+  case 'basic':{const y=yn(a);if(y===undefined)return badAnswer('basic');if(!y)return toPrompt(markDone(b),'\n');return next(2);}
   case 'hostname':v.hostname=a||(d.kind==='router'?'Router':'Switch');if(/\s/.test(v.hostname))return {board:b,session:s,output:'% Hostname may not contain spaces.\n'+Q(d).hostname};return next(3);
   case 'secret':if(!a)return {board:b,session:s,output:'% No defaulting allowed\n'+Q(d).secret};v.secret=a;return next(4);
   case 'password':if(!a)return {board:b,session:s,output:'% No defaulting allowed\n'+Q(d).password};if(a===v.secret)return {board:b,session:s,output:'\n  Please choose a password that is different from the enable secret\n'+Q(d).password};v.password=a;return next(5);

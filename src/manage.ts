@@ -87,7 +87,7 @@ export function runLiveCli(b:Board,deviceId:string,session:CliSession,raw:string
  const t=raw.trim().toLowerCase();
  if(t==='no tips'||t==='tips'||t==='tips off'||t==='tips on'){setCliTips(t==='tips'||t==='tips on');return {board:b,session,output:`Coaching tips ${cliTipsOn()?'enabled':'disabled'}.`};}
  // initial configuration dialog
- if(session.setup){const r=runSetup(b,d,session as CliSession&{setup:SetupState},raw);return {board:r.board,session:r.session,output:r.output};}
+ if(session.setup){const r=runSetup(b,d,session as CliSession&{setup:SetupState},raw);if(r.replay&&raw.trim()&&!/^!/.test(raw.trim())){const nx=runLiveCli(r.board,deviceId,r.session,raw,rt);const pr=cliPrompt(at(r.board,deviceId)!,r.session);return {...nx,output:`${r.output}\n${pr} ${raw.trim()}\n${nx.output}`.replace(/\n$/,'')};}return {board:r.board,session:r.session,output:r.output};}
  // ssh / telnet login in progress, or a remote session
  if(session.pending){const r=continueLogin(b,d,session,raw,rt);return {board:r.board??b,session:r.session,output:r.output};}
  const hop=session.remote?.at(-1);

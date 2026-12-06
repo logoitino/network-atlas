@@ -44,10 +44,10 @@ export const cliName=(d:Device,p:string):string=>{
  const f=flavorOf(d);
  if(f==='fboss'){const j=jackFor(d,p)?.label;if(j&&/^eth\d/.test(j))return j;const i=ports(d).indexOf(p);return p.startsWith('Fo')?`eth1/${31+Math.max(0,ports(d).filter(x=>x.startsWith('Fo')).indexOf(p))}/1`:`eth1/${i+1}/1`;}
  if(f==='eos'){const j=jackFor(d,p)?.label;if(j&&/^Et/.test(j))return j;const i=ports(d).indexOf(p);return `Ethernet${p.startsWith('Fo')?31+ports(d).filter(x=>x.startsWith('Fo')).indexOf(p):i+1}/1`;}
+ if(d.kind==='server')return serverIfName(d,p);
  const j=jackFor(d,p)?.label;const n=j&&!/\s/.test(j)?j:legacyName(d,p);
- if(d.kind==='server'&&isOcpHost(d))return `eth${Math.max(0,ports(d).indexOf(p))}`;
  if(/\s/.test(n)){
-  if(d.kind==='server')return isOcpHost(d)?`eth${Math.max(0,ports(d).indexOf(p))}`:({Cu1:'eno1',Cu2:'eno2',Fo1:'ens1f0',Fo2:'ens1f1'} as Record<string,string>)[p]??p;
+
   const i=Math.max(0,ports(d).indexOf(p));
   return d.kind==='workstation'?'Ethernet':d.kind==='ap'||d.kind==='phone'?'GigabitEthernet0':d.kind==='firewall'?`Ethernet1/${i+1}`:`Ethernet${i}`;
  }
@@ -144,4 +144,18 @@ export function orderedPorts(d:Device):string[]{
  const key=(p:string)=>(cliName(d,p).match(/\d+/g)??['999']).map(Number);
  const pre=(p:string)=>/^(Te|Tw|Hu|Fo|xe|et|Eth.*\/(49|5\d))/.test(cliName(d,p))?1:0;
  return [...ports(d)].sort((a,b)=>{const ka=key(a),kb=key(b);for(let i=0;i<Math.max(ka.length,kb.length);i++){const x=(ka[i]??-1)-(kb[i]??-1);if(x)return x;}return pre(a)-pre(b);});
+}
+
+/** Linux interface name for a server port, derived from the faceplate label so the OS view and the UI agree:
+ *  "eth0 · …" → eth0, "LOM port N" / "OCP 1GbE BASE-T port N" → enoN, "OCP NIC port N" → ens3f(N-1),
+ *  "PCIe … port N" → ens1f(N-1), dedicated iDRAC/iLO/BMC → idrac/ilo/bmc, Meta OCP hosts → ethN, unlabeled → eno1/eno2/ens1f0/ens1f1. */
+export function serverIfName(d:Device,p:string):string{
+ const j=jackFor(d,p)?.label??'';let m:RegExpMatchArray|null;const idx=Math.max(0,ports(d).indexOf(p));
+ if((m=j.match(/^([a-z]+\d+)\s*·/)))return m[1];
+ if(/iDRAC/i.test(j))return 'idrac';if(/\biLO\b/.test(j))return 'ilo';if(/\bBMC\b/i.test(j))return 'bmc';
+ if((m=j.match(/^LOM port (\d+)/i))||(m=j.match(/BASE-T port (\d+)/i)))return `eno${m[1]}`;
+ if((m=j.match(/^OCP NIC port (\d+)/i)))return `ens3f${Number(m[1])-1}`;
+ if((m=j.match(/PCIe.*port (\d+)/i)))return `ens1f${Number(m[1])-1}`;
+ if(isOcpHost(d))return `eth${idx}`;
+ return ({Cu1:'eno1',Cu2:'eno2',Fo1:'ens1f0',Fo2:'ens1f1'} as Record<string,string>)[p]??`eth${idx}`;
 }

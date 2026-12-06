@@ -98,7 +98,8 @@ const bad=(l:string,tok:string)=>`syntax error: ${tok}\n  ${l}\nerror: configura
 
 /** Hierarchical `show configuration` rendering of set statements. */
 const LEAF2=new Set(['address','host-name','vlan-id','members','next-hop','interface-mode','description','router-id','l3-interface','bridge-priority','encrypted-password']);
-const stmtSplit=(l:string)=>{const t=l.split(/\s+/).slice(1);const k=t.length>=2&&LEAF2.has(t[t.length-2])?2:1;return {path:t.slice(0,t.length-k),leaf:t.slice(t.length-k).join(' ')};};
+const PAIR=new Set(['unit','family','area','interface','route','community','host','user','server','class']);
+const stmtSplit=(l:string)=>{const t0=l.split(/\s+/).slice(1);const k=t0.length>=2&&LEAF2.has(t0[t0.length-2])?2:1;const raw=t0.slice(0,t0.length-k),path:string[]=[];for(let i=0;i<raw.length;i++){if(PAIR.has(raw[i])&&i+1<raw.length&&!(raw[i]==='interface'&&raw[i-1]==='protocols')){path.push(`${raw[i]} ${raw[i+1]}`);i++;}else path.push(raw[i]);}return {path,leaf:t0.slice(t0.length-k).join(' ')};};
 export function renderTree(lines:string[]):string{
  type T={kids:Map<string,T>;leaves:string[]};const root:T={kids:new Map(),leaves:[]};
  for(const l of lines){const {path,leaf}=stmtSplit(l);let n=root;for(const p of path){let k=n.kids.get(p);if(!k){k={kids:new Map(),leaves:[]};n.kids.set(p,k);}n=k;}n.leaves.push(leaf);}
@@ -180,6 +181,7 @@ export function runJunos(b:Board,d:Device,session:CliSession,raw:string,rt?:NetR
   const o=pipe[2]==='match'?L.filter(l=>re.test(l)):pipe[2]==='except'?L.filter(l=>!re.test(l)):pipe[2]==='count'?[`Count: ${L.length} lines`]:pipe[2]==='last'?L.slice(-Number(pipe[3]||10)):L;
   return {...base,session:{...base.session,history:s.history},output:o.join('\n')};
  }
+ let mm2:RegExpMatchArray|null;
  if(s.mode!=='config'){
   if(line==='?')return out('Possible completions:\n  clear                Clear information in the system\n  configure            Manipulate software configuration information\n  exit                 Exit the management session\n  ping                 Ping remote target\n  request              Make system-level requests\n  show                 Show system information\n  traceroute           Trace route to remote host');
   if(/^conf(i(g(u(re?)?)?)?)?$/.test(line)||line==='edit'){return {board:b,session:{...s,mode:'config',port:'',candidate:junosSet(d)},output:'Entering configuration mode\n\n[edit]'};}
@@ -193,6 +195,9 @@ export function runJunos(b:Board,d:Device,session:CliSession,raw:string,rt?:NetR
   m=line.match(/^traceroute (\S+)$/);
   if(m){if(!rt)return out('traceroute: network simulation engine not loaded');const ip=isIp(m[1])?m[1]:rt.resolve(b,m[1]);if(!ip)return out(`traceroute: unknown host ${m[1]}`);const r=rt.traceroute(b,d.id,ip);return out([`traceroute to ${ip} (${ip}), 30 hops max, 52 byte packets`,...hopsFrom(r.output,r.events).map((h,i)=>` ${i+1}  ${h?`${h} (${h})  1.123 ms  0.912 ms  0.877 ms`:'* * *'}`)].join('\n'),{events:r.events});}
   for(const [re,fn] of OPS){const mm=line.match(re);if(mm){const r=fn(b,d,mm,s,rt);return typeof r==='string'?out(r):{board:b,session:s,output:'',...r};}}
+  if(/^rollback\b/.test(line))return out(`${' '.repeat(pr.length+1)}^\nerror: 'rollback' is a configuration-mode command — type \`configure\` first`);
+  if(/^commit\b/.test(line))return out(`${' '.repeat(pr.length+1)}^\nerror: 'commit' is a configuration-mode command — type \`configure\` first`);
+  if((mm2=line.match(/^sh(?:o(?:w)?)? conf\S* ((?:interfaces|vlans|protocols|routing-options|system|snmp)(?: \S+)*)$/))){const pre=`set ${mm2[1]}`;const sel=junosSet(d).filter(l=>l===pre||l.startsWith(pre+' ')).map(l=>'set '+l.slice(pre.length+1));return out(sel.length?renderTree(sel.filter(l=>l!=='set ')):'');}
   if(/^(sh|sho|show)\b/.test(line)){const tok=line.split(' ')[1]??'';return out(syntax(tok,`syntax error, expecting <command>.`));}
   return out(syntax(line.split(' ')[0],'unknown command.'));
  }

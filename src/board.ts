@@ -67,8 +67,8 @@ export function mountIssue(board:Board,d:Device,rack:string,unit:number){if(!rac
 export function carrier(b:Board,c:Cable){return linkDetail(b,c).up;}
 export {diagnosePath as path} from './switching.ts';
 export const key=()=>crypto.randomUUID();
-export function make(kind:Kind,count:number):Device{return {id:key(),kind,name:catalog[kind].name+' '+(count+1),x:90+(count%6)*135,y:65+Math.floor(count/6)%5*72,power:true,vlan:10,rack:'',unit:1,disabled:[],...(kind==='power'?{modelKey:'orv3-power-shelf' as const}:kind==='switch'?{modelKey:'c9300-48p' as const}:kind==='ap'?{modelKey:'cw9166i' as const}:kind==='phone'?{modelKey:'cp-8841' as const}:{})};}
-export function starter():Board{const board=blank(),r={id:key(),name:'Rack A',units:24};const laptop=make('workstation',0),sw={...make('switch',2),rack:r.id,unit:18},server={...make('server',4),rack:r.id,unit:8};board.racks=[r];board.devices=[laptop,sw,server];board.cables=[{id:key(),a:{device:laptop.id,port:'Cu1'},b:{device:sw.id,port:'Cu1'},media:'copper',type:'cat6-ethernet'},{id:key(),a:{device:sw.id,port:'Fo1'},b:{device:server.id,port:'Fo1'},media:'fiber',type:'om4-lc-lc'}];return board;}
+export function make(kind:Kind,count:number):Device{return {id:key(),kind,name:catalog[kind].name+' '+(count+1),x:90+(count%6)*135,y:65+Math.floor(count/6)%5*72,power:true,vlan:1,rack:'',unit:1,disabled:[],...(kind==='power'?{modelKey:'orv3-power-shelf' as const}:kind==='switch'?{modelKey:'c9300-48p' as const}:kind==='ap'?{modelKey:'cw9166i' as const}:kind==='phone'?{modelKey:'cp-8841' as const}:{})};}
+export function starter():Board{const board=blank(),r={id:key(),name:'Rack A',units:24};const laptop=make('workstation',0),sw={...make('switch',2),rack:r.id,unit:18},server={...make('server',4),rack:r.id,unit:8};board.racks=[r];board.devices=[laptop,sw,server];board.cables=[{id:key(),a:{device:laptop.id,port:'Cu1'},b:{device:sw.id,port:'Cu1'},media:'copper',type:'cat6-ethernet'},{id:key(),a:{device:sw.id,port:'Fo1'},b:{device:server.id,port:'Fo1'},media:'fiber',type:'om4-lc-lc'}];for(const d of board.devices)d.vlan=10; /* lab design uses VLAN 10 (new tray devices default to VLAN 1) */return board;}
 const fail=(message:string):never=>{throw new Error(message);};
 const IPV4=/^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}$/;
 /** Keep only well-formed, bounded network config; anything malformed is dropped rather than failing the import. */
@@ -178,7 +178,7 @@ export function parseBoard(raw:string):Board{
  return b;
 }
 
-export function trunkStarter():Board{const b=blank(),a=make('workstation',0),left=make('switch',1),right=make('switch',3),dest=make('server',5);left.portProfiles={Fo1:{mode:'trunk',allowed:[10,20]}};right.portProfiles={Fo1:{mode:'trunk',allowed:[20]}};b.devices=[a,left,right,dest];const wire=(x:Device,y:Device,p:string,q:string,type:CableType):Cable=>({id:key(),a:{device:x.id,port:p},b:{device:y.id,port:q},media:CABLE_TYPES[type].media,type});b.cables=[wire(a,left,'Cu1','Cu1','cat6-ethernet'),wire(left,right,'Fo1','Fo1','om4-lc-lc'),wire(right,dest,'Cu1','Cu2','cat6-ethernet')];return b;}
+export function trunkStarter():Board{const b=blank(),a=make('workstation',0),left=make('switch',1),right=make('switch',3),dest=make('server',5);left.portProfiles={Fo1:{mode:'trunk',allowed:[10,20]}};right.portProfiles={Fo1:{mode:'trunk',allowed:[20]}};b.devices=[a,left,right,dest];const wire=(x:Device,y:Device,p:string,q:string,type:CableType):Cable=>({id:key(),a:{device:x.id,port:p},b:{device:y.id,port:q},media:CABLE_TYPES[type].media,type});b.cables=[wire(a,left,'Cu1','Cu1','cat6-ethernet'),wire(left,right,'Fo1','Fo1','om4-lc-lc'),wire(right,dest,'Cu1','Cu2','cat6-ethernet')];for(const d of b.devices)d.vlan=10; /* lab design uses VLAN 10 (new tray devices default to VLAN 1) */return b;}
 
 export function opticsStarter():Board{
  const b=blank(),rackA={id:key(),name:'Row 1 · Spine/Leaf',units:24},rackB={id:key(),name:'Row 1 · Compute',units:24};
@@ -189,7 +189,7 @@ export function opticsStarter():Board{
  b.racks=[rackA,rackB];b.devices=[client,leafA,leafB,srv];
  const wire=(x:Device,y:Device,p:string,q:string,media:Cable['media']):Cable=>({id:key(),a:{device:x.id,port:p},b:{device:y.id,port:q},media});
  b.cables=[wire(client,leafA,'Cu1','Cu1','copper'),wire(leafA,leafB,'Fo1','Fo1','fiber'),wire(leafB,srv,'Fo2','Fo1','fiber')];
- return b;
+ for(const d of b.devices)d.vlan=10; /* lab design uses VLAN 10 (new tray devices default to VLAN 1) */return b;
 }
 
 export function stackStarter():Board{
@@ -203,5 +203,5 @@ export function stackStarter():Board{
  b.racks=[rackA,rackB];b.devices=[client,sw1,sw2,sw3,srv1,srv2];
  const wire=(x:Device,y:Device,p:string,q:string,media:Cable['media']):Cable=>({id:key(),a:{device:x.id,port:p},b:{device:y.id,port:q},media});
  b.cables=[wire(client,sw1,'Cu1','Cu1','copper'),wire(sw3,srv2,'Fo1','Fo1','fiber')];
- return b;
+ for(const d of b.devices)d.vlan=10; /* lab design uses VLAN 10 (new tray devices default to VLAN 1) */return b;
 }

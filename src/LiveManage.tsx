@@ -149,7 +149,7 @@ export function LiveManageDrawer({
   let b=board,sess=initialCli,out='',trace:ReturnType<typeof runLiveCli>['trace'];
   for(const line of queued.lines){const pr=cliPrompt(device,sess),res=runLiveCli(b,device.id,sess,line,rt);if(res.events?.length)onEvents?.(res.events,line);out+=`\n\n${pr} ${line}\n${res.output}`;b=res.board;sess=res.session;if(res.trace)trace=res.trace;}
   setSession(sess);setLog(prev=>(prev+out).slice(-18000));setHistory(h=>[...queued.lines.slice().reverse(),...h].slice(0,25));
-  if(b!==board)onUpdateBoard(b,`Ran ${queued.lines.length} suggested command${queued.lines.length===1?'':'s'} on ${device.name}.`,Boolean(trace));
+  if(b!==board){const key=queued.lines.filter(l=>!/^(configure terminal|conf t|end|exit|enable|write memory)$/i.test(l.trim())&&!l.startsWith(' '));const ifs=key.filter(l=>/^interface /i.test(l)).map(l=>l.replace(/^interface\s+/i,'').replace(/GigabitEthernet/,'Gi').replace(/TenGigabitEthernet/,'Te'));const what=ifs.length?`${ifs.length>3?`${ifs.slice(0,3).join(', ')} +${ifs.length-3}`:ifs.join(', ')}: ${queued.lines.filter(l=>l.startsWith(' ')).map(l=>l.trim()).filter((v,i,a)=>a.indexOf(v)===i).slice(0,2).join('; ')}`:key.slice(0,2).join('; ');onUpdateBoard(b,`${device.name}: ${what||`${queued.lines.length} commands`}`,Boolean(trace));}
   if(trace)onTraceResult(trace.links,trace.hops,trace.message);
  },[queued?.id]);
 

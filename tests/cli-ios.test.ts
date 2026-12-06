@@ -16,7 +16,7 @@ export const stubRt=(over:Partial<NetRuntime>={}):NetRuntime=>({
  ...over,
 });
 function lab(){const sw={...make('switch',0),id:'sw',name:'SW1'},r={...make('router',1),id:'r1',name:'R1',modelKey:'c8300-2n2s-4t2x' as const},ws={...make('workstation',2),id:'ws',name:'PC1'},srv={...make('server',3),id:'srv',name:'srv1'};
- const b:Board={...blank(),devices:[sw,r,ws,srv],cables:[{id:'c1',a:{device:'ws',port:'Cu1'},b:{device:'sw',port:'Cu1'},media:'copper',type:'cat6-ethernet'},{id:'c2',a:{device:'srv',port:'Cu1'},b:{device:'sw',port:'Cu2'},media:'copper',type:'cat6-ethernet'}]};return b;}
+ const b:Board={...blank(),devices:[sw,r,ws,srv],cables:[{id:'c1',a:{device:'ws',port:'Cu1'},b:{device:'sw',port:'Cu1'},media:'copper',type:'cat6-ethernet'},{id:'c2',a:{device:'srv',port:'Cu2'},b:{device:'sw',port:'Cu2'},media:'copper',type:'cat6-ethernet'}]};return b;}
 function run(b:Board,id:string,lines:string[],s:CliSession=initialCli,rt?:NetRuntime){let out='';for(const l of lines){const r=runLiveCli(b,id,s,l,rt);b=r.board;s=r.session;out+=r.output+'\n';}return {b,s,out,d:b.devices.find(x=>x.id===id)!};}
 
 test('IOS modes, prompts, enable/disable and exit/end',()=>{
@@ -137,7 +137,7 @@ test('Windows ipconfig / renew / ping and Linux ip addr against a stub runtime',
  assert.match(runHostCommand(b,rt,'ws','tracert srv1').output,/10\.0\.20\.12/);
  assert.match(runHostCommand(b,rt,'ws','foo').output,/'foo' is not recognized as an internal or external command/);
  b=runHostCommand(b,rt,'srv','dhclient eno1').board;
- assert.match(runHostCommand(b,rt,'srv','ip a').output,/2: eno1: <[\s\S]*inet 10\.0\.10\.50\/24 brd 10\.0\.10\.255 scope global dynamic eno1/);
+ assert.match(runHostCommand(b,rt,'srv','ip a').output,/\d: eno1: <[\s\S]*inet 10\.0\.10\.50\/24 brd 10\.0\.10\.255 scope global dynamic eno1/);
  assert.match(runHostCommand(b,rt,'srv','ip route').output,/default via 10\.0\.10\.1 dev eno1/);
  assert.match(runHostCommand(b,rt,'srv','ping -c 3 10.0.10.1').output,/3 packets transmitted, 3 received, 0% packet loss/);
  assert.match(runHostCommand(b,rt,'srv','foo').output,/-bash: foo: command not found/);

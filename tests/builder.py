@@ -651,6 +651,38 @@ def anatomy_osi_export(page):
  assert not errors,errors
 
 
+def configuring(page):
+ button,click,step,select,snap,port,summary,status,errors,_=run(page)
+ page.set_default_timeout(30000)
+ click('Hide tools')
+ page.get_by_role('tab',name='Labs').click();click('Load Inter-VLAN routing');page.wait_for_timeout(800)
+ dv=snap()['devices'];sw=next(d for d in dv if d['kind']=='switch');r=next(d for d in dv if d['kind']=='router')
+ # Shift-click several ports -> bulk panel -> commands run in the CLI and land on the board
+ ps=page.locator(f'[data-port^="{sw['id']}:"]');ps.nth(4).click()
+ for i in (5,6,7): ps.nth(i).click(modifiers=['Shift'])
+ bp=page.get_by_label('Configure selected ports');expect(bp.locator('header strong')).to_have_text('4 ports selected')
+ bp.locator('label:has-text("Mode") select').select_option('access');bp.locator('label:has-text("Access VLAN") input').fill('20')
+ bp.get_by_role('button',name='Apply to 4 ports').click();page.wait_for_timeout(1500)
+ prof=next(d for d in snap()['devices'] if d['id']==sw['id']).get('portProfiles',{})
+ assert sum(1 for v in prof.values() if v.get('mode')=='access' and v.get('vlan')==20)>=4,prof
+ # unsaved changes bar -> review diff -> save clears it
+ expect(page.locator('.unsaved-bar')).to_be_visible();page.locator('.unsaved-bar').get_by_role('button',name='Review').click()
+ dlg=page.get_by_role('dialog',name='Unsaved configuration changes');expect(dlg.locator('.diff-body .d-add').first).to_be_visible()
+ dlg.get_by_role('button',name='Save to startup-config').click();page.wait_for_timeout(1500);expect(page.locator('.unsaved-bar')).to_have_count(0)
+ # undo reverts the last board change and redo restores it
+ page.mouse.click(300,650);before=snap();page.keyboard.press('Control+z');page.wait_for_timeout(300);assert snap()!=before;page.keyboard.press('Control+Shift+z');page.wait_for_timeout(300)
+ # router port admin state from the Config tab (GUI) really toggles shutdown
+ bb=page.locator(f'[data-device="{r['id']}"] [role=button]').first.bounding_box();page.mouse.click(bb['x']+6,bb['y']+bb['height']/2)
+ page.locator('.inspector-bar').get_by_role('tab',name='Config').click();page.locator('button:has-text("All interfaces")').first.click()
+ expect(page.locator('.if-grid tbody tr').first).to_be_visible();page.locator('.if-grid .if-link').first.click()
+ cb=page.locator('.cfg-form label.cfg-check:has-text("Port status") input').first;was=cb.is_checked();cb.click();page.wait_for_timeout(300)
+ rd=next(d for d in snap()['devices'] if d['id']==r['id']);assert (len(rd['disabled'])>0)==was,rd['disabled']
+ # templates preview the exact commands
+ page.get_by_role('button',name='Quick setup (templates)').click();page.locator('.tpl-card').first.click();expect(page.locator('.tpl-form .f-cli')).to_contain_text('configure terminal')
+ page.screenshot(path=str(ART/'atlas-v25-configuring.png'))
+ assert not errors,errors
+
+
 def mobile(page):
  button,click,step,select,snap,port,summary,status,errors,_=run(page)
  click('Start wiring practice');click('Use this port pair');click('Create direct link')
@@ -680,6 +712,7 @@ with sync_playwright() as p:
  if not ONLY or 'colors_and_3d_exercise' in ONLY: colors_and_3d_exercise(b.new_page(viewport={'width':1440,'height':900},reduced_motion='reduce'))
  if not ONLY or 'assistant_health' in ONLY: assistant_health(b.new_page(viewport={'width':1440,'height':900},reduced_motion='reduce'))
  if not ONLY or 'anatomy_osi_export' in ONLY: anatomy_osi_export(b.new_page(viewport={'width':1440,'height':900},reduced_motion='reduce',accept_downloads=True))
+ if not ONLY or 'configuring' in ONLY: configuring(b.new_page(viewport={'width':1440,'height':900},reduced_motion='reduce'))
  if not ONLY or 'library' in ONLY: library(b.new_page(viewport={'width':1440,'height':900},reduced_motion='reduce'))
  if not ONLY or 'mobile' in ONLY: mobile(b.new_page(viewport={'width':390,'height':844},is_mobile=True,has_touch=True,reduced_motion='reduce'))
  b.close()

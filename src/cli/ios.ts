@@ -11,6 +11,7 @@ import {Grammar,ARGS,type Arg,type ParseResult} from './parser.ts';
 import {type IfExt,orderedPorts,pidOf,uptimeOf,cliName,longIf,resolveIf,resolveRange,cloneNet,extOf,patchDevice,flavorOf,hostLabel,isMask,netOf,mask2len,inSubnet,ip2n,n2ip,isIp,hopsFrom,pingTally,cableOn,at,deviceModelLabel,type NetExt,type Flavor} from './common.ts';
 import {portMedium} from '../board.ts';
 import * as S from './show.ts';
+import {configDiff} from './diff.ts';
 import {portTraffic} from '../net/trafficStore.ts';
 import {etherChannels,ospfInterfaces,ospfDatabase as ospfDb} from '../net/features.ts';
 import {typeCol} from './show.ts';
@@ -220,6 +221,7 @@ confG.add('vlan <VLIST>',(c,a)=>{if(!isSw(c.d))return ok(caretFor(c,0));const e=
 confG.add('no vlan <VLIST>',(c,a)=>edit(c,n=>{for(const v of S.expandVlans(a[0]))if(n.vlans)delete n.vlans[String(v)];}));
 confG.add('interface <IFX>',(c,a)=>enterIf(c,a[0]));
 confG.add('interface vlan <VLAN>',(c,a)=>enterIf(c,'Vlan'+a[0],1));
+confG.add('interface <IFR>',(c,a)=>{const ps=a[0].split(',');if(ps.length===1)return enterIf(c,ps[0]);if(c.f==='ios')return ok(caretFor(c,c.raw.search(/\d/)));return {session:{mode:'if-range',port:'',ports:ps,history:c.s.history}};});
 confG.add('interface range <IFR>',(c,a)=>({session:{mode:'if-range',port:'',ports:a[0].split(','),history:c.s.history}}));
 confG.add('no interface vlan <VLAN>',(c,a)=>edit(c,n=>{if(n.svis)delete n.svis[a[0]];}));
 confG.add('no interface <IFX>',(c,a)=>{const [p,sub]=a[0].split('.');if(a[0].startsWith('Loopback'))return edit(c,n=>{if(n.loopbacks)delete n.loopbacks[a[0].slice(8)];});if(a[0].startsWith('Vlan'))return edit(c,n=>{if(n.svis)delete n.svis[a[0].slice(4)];});if(!sub)return ok('% Physical interfaces cannot be deleted.');return edit(c,n=>{const s=n.ifaces?.[p]?.sub;if(s)delete s[sub];});});
@@ -501,6 +503,7 @@ export function runIos(b:Board,d:Device,session:CliSession,raw:string,rt?:NetRun
  let res=G.parse(line);
  // sub-config modes fall back to global config (IOS lets you jump to `interface …`, `vlan …`, `router …`)
  if(res.kind!=='ok'&&inConfig&&s.mode!=='config'){const alt=confG.parse(line);if(alt.kind==='ok'||(alt.kind!=='invalid'||res.kind==='invalid'&&alt.depth>res.depth))res=alt.kind==='ok'||res.kind==='invalid'?alt:res;}
+ if(res.kind!=='ok'&&inConfig&&/^int(e(r(f(a(c(e)?)?)?)?)?)?\s+\S/i.test(trimmed)){CUR=undefined;const name=trimmed.replace(/^\S+\s+(range\s+)?/i,'');return done({output:`${errText(res,pr,msgs,line)}\n% Interface ${name} not found — still in (config)`,session:{mode:'config',port:'',history:s.history}});}
  if(res.kind==='ok'){const r0=res.run({...ctx},res.args) as R|string;const r:R=typeof r0==='string'?{output:r0}:r0;CUR=undefined;return done(r);}
  CUR=undefined;
  if(res.kind==='invalid'&&res.depth===0&&!inConfig&&trimmed.split(/\s+/).length===1&&f==='ios')return done({output:`Translating "${trimmed}"...domain server (255.255.255.255)\n% Unknown command or computer name, or unable to find computer address`});
@@ -735,3 +738,10 @@ setHelp(execG,'copy','Copy from one file to another');setHelp(execG,'write','Wri
 // lab additions used by templates
 confG.add('login block-for <N> attempts <N> within <N>',(c,a)=>edit(c,n=>{(n as NetExt&{loginBlock?:string}).loginBlock=`${a[0]} attempts ${a[1]} within ${a[2]}`;}),'Set quiet-mode active time period');
 confG.add('no login block-for',c=>edit(c,n=>{delete (n as NetExt&{loginBlock?:string}).loginBlock;}));
+
+// ---- running vs startup differences
+execG.add('show archive config differences',c=>{const st=extOf(c.d).startup;if(!st)return ok('%Error opening nvram:startup-config (No such file or directory)');const df=configDiff(st,runningConfig(c.d));
+ if(!df.length)return ok('!Contextual Config Diffs:\n!No changes were found');return ok(['!Contextual Config Diffs:',...df.map(x=>x.op===' '?x.line:x.line.replace(/^(\s*)/,`$1${x.op}`))].join('\n'));});
+execG.add('show archive config differences nvram:startup-config system:running-config',c=>(execG.parse('show archive config differences') as {run:(c:Ctx,a:string[])=>R}).run(c,[]));
+execG.add('show running-config diff',c=>{if(c.f!=='nxos')return ok(caretFor(c,c.raw.toLowerCase().indexOf('diff')));const st=extOf(c.d).startup;if(!st)return ok('Startup-config is empty');const df=configDiff(st,runningConfig(c.d));if(!df.length)return ok('');
+ return ok(['*** Startup-config','--- Running-config','***************',...df.map(x=>`${x.op==='+'?'+':x.op==='-'?'-':' '} ${x.line}`)].join('\n'));});

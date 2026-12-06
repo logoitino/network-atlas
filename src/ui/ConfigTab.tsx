@@ -5,6 +5,7 @@ import {portProfile} from '../switching';
 import {ServicesForm} from './ServicesForm';
 import {InterfacesTable} from './InterfacesTable';
 import {TemplatesForm} from './TemplatesForm';
+import {currentConfig} from '../manage';
 import {cableAt} from '../builderGuide';
 import type {Acl,AclRule,DhcpPool,IfaceCfg,NetConfig,StaticRoute} from '../net/types';
 
@@ -33,7 +34,8 @@ export function ConfigTab({board,device,onNet,onPatch,note,initialPort,onRunCli}
  const logRef=useRef<HTMLPreElement>(null);
  useEffect(()=>{if(initialPort)setSec('if:'+initialPort);},[initialPort]);
  useEffect(()=>{if(logRef.current)logRef.current.scrollTop=logRef.current.scrollHeight;},[log]);
- const apply=(next:NetConfig,cmds:string[])=>{onNet(next,cmds);setLog(l=>{const out=[...l];for(const c of cmds){if(!c.startsWith(' ')&&out.includes(c)&&/^(line |interface |router |ip dhcp pool )/.test(c)){out.push(c);continue;}if(out[out.length-1]!==c)out.push(c);}return out.slice(-60);});};
+ const logCmds=(cmds:string[])=>setLog(l=>{const out=[...l];for(const c of cmds){if(!c.startsWith(' ')&&out.includes(c)&&/^(line |interface |router |ip dhcp pool )/.test(c)){out.push(c);continue;}if(out[out.length-1]!==c)out.push(c);}return out.slice(-60);});
+ const apply=(next:NetConfig,cmds:string[])=>{onNet(next,cmds);logCmds(cmds);};
  const cur=sections.some(s=>s.id===sec)?sec:'global';
  let group='';
  return <section className="cfg-tab" aria-label="Device configuration">
@@ -49,10 +51,10 @@ export function ConfigTab({board,device,onNet,onPatch,note,initialPort,onRunCli}
    {cur==='acl'&&<AclForm net={net} apply={apply} note={note}/>}
    {cur==='nat'&&<NatForm d={d} net={net} apply={apply} note={note}/>}
    {cur==='vlans'&&<VlanForm net={net} apply={apply} note={note} onAddSvi={v=>{apply({...net,svis:{...net.svis,[v]:{...(net.svis?.[v]??{})}}},[`interface vlan ${v}`]);setSec('svi:'+v);}}/>}
-   {cur.startsWith('if:')&&<IfaceForm d={d} port={cur.slice(3)} apply={apply} onPatch={onPatch} note={note}/>}
+   {cur.startsWith('if:')&&<IfaceForm d={d} port={cur.slice(3)} apply={apply} onPatch={onPatch} note={note} logCmds={logCmds}/>}
    {cur.startsWith('svi:')&&<SviForm d={d} vlan={cur.slice(4)} apply={apply} note={note}/>}
   </div>
-  <details className="cfg-log" open={log.length>0}><summary>Equivalent IOS commands</summary><pre ref={logRef} aria-label="Equivalent IOS commands">{log.length?log.join('\n'):'Changes you make here appear as the CLI commands that do the same thing.'}</pre></details>
+  <details className="cfg-log" open={log.length>0}><summary>Equivalent CLI commands</summary><pre ref={logRef} aria-label="Equivalent IOS commands">{log.length?log.join('\n'):'Changes you make here appear as the CLI commands that do the same thing.'}</pre></details>
  </section>;
 }
 
@@ -74,7 +76,7 @@ function GlobalForm({d,net,apply,onPatch,note}:{d:Device;net:NetConfig;apply:(n:
    <Field label="Banner (MOTD)" value={net.banner} onCommit={v=>apply({...net,banner:v||undefined},[v?`banner motd #${v}#`:'no banner motd'])}/>
    {d.kind==='switch'&&<label className="cfg-check"><input type="checkbox" checked={Boolean(net.ipRouting)} onChange={e=>apply({...net,ipRouting:e.target.checked},[e.target.checked?'ip routing':'no ip routing'])}/> IP routing (Layer 3 switch)</label>}
    {d.kind==='switch'&&<Field label="Spanning-tree priority" value={net.stp?.priority!==undefined?String(net.stp.priority):''} placeholder="32768" validate={v=>/^\d+$/.test(v)&&Number(v)%4096===0&&Number(v)<=61440?'':'Use a multiple of 4096 (0–61440)'} onCommit={v=>apply({...net,stp:{...net.stp,priority:v?Number(v):undefined}},[v?`spanning-tree vlan 1-4094 priority ${v}`:'no spanning-tree vlan 1-4094 priority'])}/>}
-   <div className="cfg-row"><button onClick={()=>apply({...net,saved:true},['copy running-config startup-config','Destination filename [startup-config]?','Building configuration...','[OK]'])}>Save (copy run start)</button><span className="fine">{net.saved?'Startup config saved.':'Running config not saved.'}</span></div>
+   <div className="cfg-row"><button onClick={()=>apply({...net,saved:true,startup:currentConfig(d)},['copy running-config startup-config','Destination filename [startup-config]?','Building configuration...','[OK]'])}>Save (copy run start)</button><span className="fine">{net.saved?'Startup config saved.':'Running config not saved.'}</span></div>
   </>}
  </div>;
 }
@@ -122,15 +124,15 @@ function VlanForm({net,apply,note,onAddSvi}:{net:NetConfig;apply:(n:NetConfig,c:
  </div>;
 }
 
-function IfaceForm({d,port,apply,onPatch,note}:{d:Device;port:string;apply:(n:NetConfig,c:string[])=>void;onPatch:(delta:Partial<Device>,msg:string)=>void;note:(m:string)=>void}){
+function IfaceForm({d,port,apply,onPatch,note,logCmds}:{d:Device;port:string;apply:(n:NetConfig,c:string[])=>void;onPatch:(delta:Partial<Device>,msg:string)=>void;note:(m:string)=>void;logCmds:(c:string[])=>void}){
  const net=d.net??{},ic:IfaceCfg=net.ifaces?.[port]??{},name=realPortName(d,port),sw=d.kind==='switch',routed=!sw||Boolean(ic.routed),prof=sw?portProfile(d,port):undefined;
  const setIf=(nic:IfaceCfg,cmds:string[])=>apply({...net,ifaces:{...net.ifaces,[port]:nic}},[`interface ${name}`,...cmds.map(c=>' '+c)]);
- const setProf=(p:PortProfile,cmds:string[])=>{onPatch({portProfiles:{...d.portProfiles,[port]:p}},`${name}: ${cmds.join('; ')}`);apply(net,[`interface ${name}`,...cmds.map(c=>' '+c)]);};
+ const setProf=(p:PortProfile,cmds:string[])=>{onPatch({portProfiles:{...d.portProfiles,[port]:p}},`${name}: ${cmds.join('; ')}`);logCmds([`interface ${name}`,...cmds.map(c=>' '+c)]);};
  const down=d.disabled.includes(port);
  return <div className="cfg-form"><h4>{name}</h4>
-  <label className="cfg-check"><input type="checkbox" checked={!down} onChange={()=>{onPatch({disabled:down?d.disabled.filter(x=>x!==port):[...d.disabled,port]},`${name}: ${down?'no shutdown':'shutdown'}`);apply(net,[`interface ${name}`,down?' no shutdown':' shutdown']);}}/> Port status: {down?'Off (shutdown)':'On'}</label>
+  <label className="cfg-check"><input type="checkbox" checked={!down} onChange={()=>{onPatch({disabled:down?d.disabled.filter(x=>x!==port):[...d.disabled,port]},`${name}: ${down?'no shutdown':'shutdown'}`);logCmds([`interface ${name}`,down?' no shutdown':' shutdown']);}}/> Port status: {down?'Off (shutdown)':'On'}</label>
   <div className="cfg-grid3">
-   <label><span>Bandwidth</span><select value={ic.speed??'auto'} onChange={e=>setIf({...ic,speed:e.target.value as IfaceCfg['speed']},[e.target.value==='auto'?'speed auto':`speed ${e.target.value}`])}>{['auto','10','100','1000','10000','25000','40000','100000','200000','400000'].map(s=><option key={s} value={s}>{s==='auto'?'Auto':Number(s)>=1000?`${Number(s)/1000} Gb/s`:`${s} Mb/s`}</option>)}</select></label>
+   <label><span>Bandwidth</span><select value={ic.speed??'auto'} onChange={e=>setIf({...ic,speed:e.target.value as IfaceCfg['speed']},[e.target.value==='auto'?'speed auto':`speed ${e.target.value}`])}>{speedsFor(name).map(s=><option key={s} value={s}>{s==='auto'?'Auto':Number(s)>=1000?`${Number(s)/1000} Gb/s`:`${s} Mb/s`}</option>)}</select></label>
    <label><span>Duplex</span><select value={ic.duplex??'auto'} onChange={e=>setIf({...ic,duplex:e.target.value as IfaceCfg['duplex']},[`duplex ${e.target.value}`])}><option value="auto">Auto</option><option value="full">Full</option><option value="half">Half</option></select></label>
   </div>
   <Field label="Description" value={ic.description} onCommit={v=>setIf({...ic,description:v||undefined},[v?`description ${v}`:'no description'])}/>
@@ -138,6 +140,7 @@ function IfaceForm({d,port,apply,onPatch,note}:{d:Device;port:string;apply:(n:Ne
   {sw&&!ic.routed&&prof&&<>
    <div className="cfg-grid3">
     <label><span>Mode</span><select value={prof.mode} onChange={e=>setProf(e.target.value==='access'?{mode:'access',vlan:prof.mode==='access'?prof.vlan:1}:{mode:'trunk',allowed:prof.mode==='trunk'?prof.allowed:[d.vlan]},[`switchport mode ${e.target.value}`])}><option value="access">Access</option><option value="trunk">Trunk</option></select></label>
+    {prof.mode==='access'&&prof.vlan!==1&&!(net.vlans??{})[prof.vlan]&&<p className="svc-hint svc-warn cfg-span">VLAN {prof.vlan} isn't in the VLAN database yet — IOS creates it automatically, but give it a name. <button onClick={()=>apply({...net,vlans:{...net.vlans,[prof.vlan]:`VLAN${String(prof.vlan).padStart(4,'0')}`}},[`vlan ${prof.vlan}`])}>Create VLAN {prof.vlan}</button></p>}
     {prof.mode==='access'?<Field label="Access VLAN" value={String(prof.vlan)} validate={v=>/^\d+$/.test(v)&&+v>=1&&+v<=4094?'':'1–4094'} onCommit={v=>setProf({mode:'access',vlan:Number(v)},[`switchport access vlan ${v}`])}/>
     :<Field label="Allowed VLANs" value={prof.allowed.join(',')} validate={v=>/^\d+(,\d+)*$/.test(v.replace(/\s/g,''))?'':'Comma-separated VLAN IDs'} onCommit={v=>setProf({mode:'trunk',allowed:[...new Set(v.replace(/\s/g,'').split(',').map(Number))].sort((a,b)=>a-b)},[`switchport trunk allowed vlan ${v.replace(/\s/g,'')}`])}/>}
     {prof.mode==='trunk'&&<Field label="Native VLAN" value={String(ic.nativeVlan??1)} validate={v=>/^\d+$/.test(v)&&+v>=1&&+v<=4094?'':'1–4094'} onCommit={v=>setIf({...ic,nativeVlan:Number(v)},[`switchport trunk native vlan ${v}`])}/>}
@@ -169,9 +172,10 @@ function IfaceForm({d,port,apply,onPatch,note}:{d:Device;port:string;apply:(n:Ne
 
 function SubIfs({d,port,ic,setIf,note}:{d:Device;port:string;ic:IfaceCfg;setIf:(n:IfaceCfg,c:string[])=>void;note:(m:string)=>void}){
  const [s,setS]=useState({vlan:'',ip:'',mask:'255.255.255.0'});const subs=ic.sub??{},name=realPortName(d,port);
- return <details className="cfg-sub"><summary>Subinterfaces (router-on-a-stick) · {Object.keys(subs).length}</summary>
-  <div className="cfg-grid3"><label><span>VLAN</span><input value={s.vlan} onChange={e=>setS({...s,vlan:e.target.value})}/></label><label><span>IPv4</span><input value={s.ip} onChange={e=>setS({...s,ip:e.target.value})}/></label><label><span>Mask</span><input value={s.mask} onChange={e=>setS({...s,mask:e.target.value})}/></label></div>
-  <button onClick={()=>{const v=Number(s.vlan);if(!Number.isInteger(v)||v<1||v>4094||!okIp(s.ip)||!okMask(s.mask))return note('Enter a VLAN, IP and mask.');setIf({...ic,sub:{...subs,[v]:{vlan:v,ip:s.ip,mask:s.mask}}},[`exit`,`interface ${name}.${v}`,` encapsulation dot1Q ${v}`,` ip address ${s.ip} ${s.mask}`]);setS({vlan:'',ip:'',mask:'255.255.255.0'});}}>Add subinterface</button>
+ return <details className="cfg-sub" open><summary>Subinterfaces (router-on-a-stick) · {Object.keys(subs).length}</summary>
+  <p className="svc-hint">One logical interface per VLAN on a trunk link: each gets the VLAN tag (dot1Q) and the default-gateway IP for that VLAN.</p>
+  <div className="cfg-grid3"><label><span>VLAN ID</span><input aria-label="Subinterface VLAN ID" placeholder="10" value={s.vlan} onChange={e=>setS({...s,vlan:e.target.value})}/></label><label><span>Gateway IP</span><input aria-label="Subinterface IP" placeholder="10.0.10.1" value={s.ip} onChange={e=>setS({...s,ip:e.target.value})}/></label><label><span>Mask</span><input aria-label="Subinterface mask" value={s.mask} onChange={e=>setS({...s,mask:e.target.value})}/></label></div>
+  <button onClick={()=>{const v=Number(s.vlan);if(!Number.isInteger(v)||v<1||v>4094||!okIp(s.ip)||!okMask(s.mask))return note('Enter a VLAN, IP and mask.');setIf({...ic,sub:{...subs,[v]:{vlan:v,ip:s.ip,mask:s.mask}}},[`exit`,`interface ${name}.${v}`,` encapsulation dot1Q ${v}`,` ip address ${s.ip} ${s.mask}`]);note(`Added ${name}.${v} (VLAN ${v}, ${s.ip}). Make sure the switch port facing this router is a trunk that allows VLAN ${v}.`);setS({vlan:'',ip:'',mask:'255.255.255.0'});}}>Add subinterface</button>
   <table className="cfg-table"><tbody>{Object.entries(subs).map(([k,x])=><tr key={k}><td>{name}.{k}</td><td>dot1Q {x.vlan}</td><td>{x.ip}/{cidr(x.mask)}</td><td><button onClick={()=>{const n={...subs};delete n[k];setIf({...ic,sub:n},[`exit`,`no interface ${name}.${k}`]);}}>Remove</button></td></tr>)}</tbody></table>
  </details>;
 }
@@ -214,3 +218,7 @@ function NatForm({d,net,apply,note}:{d:Device;net:NetConfig;apply:(n:NetConfig,c
  </div>;
 }
 export {okIp,okMask,cidr};
+
+/** Speeds a port can actually run at, from its interface class. */
+function speedsFor(name:string):string[]{const n=name.toLowerCase();const max=/^hundred|^hu/.test(n)?100000:/^fortygig|^fo/.test(n)?40000:/^twentyfive|^twe/.test(n)?25000:/^tengig|^te/.test(n)?10000:/^gigabit|^gi/.test(n)?1000:/^fastethernet|^fa/.test(n)?100:/^ethernet|^eth|^et-/.test(n)?100000:1000;
+ return ['auto',...['10','100','1000','10000','25000','40000','100000','200000','400000'].filter(v=>+v<=max&&(max<=1000?true:+v>=1000))];}

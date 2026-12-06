@@ -24,6 +24,7 @@ const netOf_=(d:Device):NetConfig=>(d.net??=({} as NetConfig));
 const ifc=(d:Device,p:string):IfaceCfg=>{const n=netOf_(d);n.ifaces??={};return (n.ifaces[p]??={});};
 const W={error:15,warning:6,tip:1} as const;
 
+const shortName=(d:Device,p:string)=>ifName(d,p).replace(/^GigabitEthernet/,'Gi').replace(/^TenGigabitEthernet/,'Te');
 export function diagnose(board:Board,opts:{rt?:NetRuntime}={}):Diagnosis{
  const c=buildCtx(board),F=new Map<string,Finding>(),add=(f:Finding)=>{if(!F.has(f.id))F.set(f.id,f);};
  const dv=(id:string)=>at(board,id)!,nm=(id:string)=>at(board,id)?.name??id,IF=(d:Device,p:string)=>ifName(d,p);
@@ -60,6 +61,19 @@ export function diagnose(board:Board,opts:{rt?:NetRuntime}={}):Diagnosis{
    fix:{label:`Set ${B.dev.name} ${B.name} to ${A.mask}`,apply:edit(B.dev.id,d=>{ifc(d,B.port!).mask=A.mask;}),cli:[{device:B.dev.id,lines:['configure terminal',`interface ${B.name}`,` ip address ${B.ip} ${A.mask}`,'end']}]}});}
  // ---------- Layer 2
  l2checks(board,c,add,IF,hosts);
+ // ---------- VLAN with local access ports not allowed on the trunk toward switches/routers that carry it (or that route)
+ for(const l of c.links){if(l.stack||!l.up)continue;
+  for(const [me,peer] of [[l.a,l.b],[l.b,l.a]] as const){const S=me.dev,P=peer.dev;if(S.kind!=='switch'||!isL2Port(S,me.port)||(P.kind!=='switch'&&P.kind!=='router'&&P.kind!=='firewall'))continue;
+   const pm=portProfile(S,me.port);if(pm.mode!=='trunk')continue;const pp=P.kind==='switch'&&isL2Port(P,peer.port)?portProfile(P,peer.port):undefined;
+   const localV=new Set<number>();for(const p of ports(S)){if(p===me.port||!isL2Port(S,p))continue;const pe=c.peer.get(S.id+'|'+p);if(!pe?.link.up)continue;const pr=portProfile(S,p);if(pr.mode==='access'&&pr.vlan!==1)localV.add(pr.vlan);}
+   for(const v of localV){const sideOk=pm.allowed.includes(v),peerOk=!pp||pp.mode!=='trunk'||pp.allowed.includes(v);if(sideOk&&peerOk)continue;
+    const carries=!!P.net?.vlans?.[String(v)]||!!P.net?.svis?.[String(v)]||Object.values(P.net?.ifaces??{}).some(f=>Object.values(f.sub??{}).some(x=>x.vlan===v))||ports(P).some(p=>p!==peer.port&&P.kind==='switch'&&isL2Port(P,p)&&c.peer.get(P.id+'|'+p)?.link.up&&egressTag(P,p,v)!==undefined);
+    if(!carries&&!isRouterDev(P))continue;
+    const id=`l2:trunk-vlan:${l.id}:${v}`;if(F.has(`l2:trunk-allowed:${S.id}:${me.port}:${v}`)||F.has(`l2:trunk-allowed:${P.id}:${peer.port}:${v}`))continue;
+    const bad=[...(!sideOk?[me]:[]),...(pp&&pp.mode==='trunk'&&!pp.allowed.includes(v)?[peer]:[])];
+    add({id,severity:'error',area:'l2',title:`VLAN ${v} is not allowed on trunk ${S.name} ${shortName(S,me.port)} → ${P.name}`,detail:`${S.name} has access ports in VLAN ${v}, but the trunk toward ${P.name}${carries?` (which also carries VLAN ${v})`:' (the routed core)'} does not allow it, so VLAN ${v} hosts cannot reach ${carries?'the rest of the VLAN':'their gateway'}.`,devices:[S.id,P.id],port:{device:S.id,port:me.port},cable:l.cables[0],learn:'Every trunk between the access ports and the gateway must list the VLAN in `switchport trunk allowed vlan`.',
+     fix:{label:`Allow VLAN ${v} on both ends of the trunk`,apply:(b:Board)=>{const x=clone(b);for(const e of [me,peer]){const d=x.devices.find(y=>y.id===e.dev.id)!;const pr=d.portProfiles?.[e.port];if(pr?.mode==='trunk'&&!pr.allowed.includes(v))d.portProfiles![e.port]={mode:'trunk',allowed:[...pr.allowed,v].sort((q,r)=>q-r)};}return x;},
+      cli:bad.map(e=>({device:e.dev.id,lines:['configure terminal',`interface ${IF(e.dev,e.port)}`,` switchport trunk allowed vlan add ${v}`,'end']}))}});}}}
  // ---------- inter-VLAN / routing presence
  if(subnets.size>1&&!board.devices.some(d=>isRouterDev(d)&&deviceOnline(d)))add({id:'l3:no-router',severity:'warning',area:'l3',title:'Hosts are in different subnets but nothing routes',detail:`${subnets.size} host subnets exist with no router, firewall or L3 switch with ip routing. Inter-VLAN traffic cannot flow.`,devices:[],learn:'Traffic between VLANs/subnets needs a Layer 3 device: router-on-a-stick, an L3 switch with SVIs, or a firewall.'});
  for(const d of board.devices)if(d.kind==='switch'&&!isRouterDev(d)){const sv=(c.ifs.get(d.id)??[]).filter(i=>i.kind==='svi'&&i.ip);if(sv.length>=2)add({id:`l3:svi-no-routing:${d.id}`,severity:'warning',area:'l3',title:`${d.name} has ${sv.length} SVIs but ip routing is off`,detail:'Hosts can reach the SVI in their own VLAN, but the switch will not route between VLANs.',devices:[d.id],learn:'`ip routing` turns an L3-capable switch into a router between its SVIs.',fix:{label:'Enable ip routing',apply:edit(d.id,x=>{netOf_(x).ipRouting=true;}),cli:[{device:d.id,lines:['configure terminal','ip routing','end']}]}});}

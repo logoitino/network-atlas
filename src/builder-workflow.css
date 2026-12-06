@@ -937,3 +937,9 @@ kbd{display:inline-block;min-width:18px;padding:1px 5px;margin:0 2px;border:1px 
 .if-grid input[type=checkbox]:checked{background:#17a35f;border-color:#17a35f}.if-grid input[type=checkbox]:checked::after{content:'';width:7px;height:3.5px;border-left:2px solid #fff;border-bottom:2px solid #fff;transform:rotate(-45deg) translate(1px,-1px)}
 .if-grid td,.if-grid th{padding:4px 5px}.if-grid tbody tr{border-bottom:1px solid #eef2f4}
 .dock-inspector .inspector-bar{flex-wrap:nowrap!important;gap:3px}.dock-inspector .inspector-bar button{padding:4px 8px;font-size:12px;min-height:30px;white-space:nowrap}
+.cfg-span{grid-column:1/-1}.cfg-span button{min-height:22px;padding:0 8px;font-size:11px;margin-left:4px}
+@container (max-width:380px){.bulk-ports .cfg-grid3{grid-template-columns:1fr}}
+.dock-inspector .inspector-bar{overflow-x:auto;scrollbar-width:none}
+.dock-inspector .inspector-body{overflow-y:auto}.cfg-pane{max-height:none!important}
+.dock-inspector .inspector-body{container-type:inline-size}
+.bulk-ports{grid-template-columns:minmax(0,1fr);min-width:0;max-width:100%}.bulk-ports>*{min-width:0}.bulk-ports pre{overflow-x:auto;max-width:100%;max-height:180px}.bulk-ports .cfg-grid3 label{display:grid;min-width:0}.bulk-ports .cfg-grid3 input,.bulk-ports .cfg-grid3 select{width:100%;box-sizing:border-box}

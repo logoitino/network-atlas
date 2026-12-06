@@ -3,6 +3,7 @@ import type {Board,Device} from '../board';
 import type {NetConfig,NetRuntime,SimEvent} from '../net/types';
 import {okIp,okMask} from './ConfigTab';
 import {WebBrowser} from './WebBrowser';
+import {hostPrompt} from '../hostShell';
 
 /** Packet Tracer-style Desktop tab for end devices: IP Configuration + Command Prompt / Terminal. */
 export function DesktopTab({board,device,rt,onNet,onBoard,run,onEvents}:{board:Board;device:Device;rt?:NetRuntime;onNet:(net:NetConfig,msg:string)=>void;onBoard:(b:Board,msg:string)=>void;run?:(line:string)=>{board:Board;output:string;events?:SimEvent[]};onEvents?:(e:SimEvent[],label:string)=>void}){
@@ -49,7 +50,7 @@ function IpConfig({board,device,rt,onNet,onBoard,onEvents}:{board:Board;device:D
 }
 
 function Prompt({device,run,onBoard,onEvents,linux}:{device:Device;run?:(line:string)=>{board:Board;output:string;events?:SimEvent[];prompt?:string};onBoard:(b:Board,msg:string)=>void;onEvents?:(e:SimEvent[],label:string)=>void;linux:boolean}){
- const ps0=linux?`[root@${device.name.toLowerCase().replace(/\s+/g,'-')} ~]# `:'C:\\>';
+ const ps0=linux?hostPrompt(device)+(hostPrompt(device).endsWith(' ')?'':' '):'C:\\>';
  const [remotePs,setRemotePs]=useState<string|null>(null),ps=remotePs??ps0;
  const [log,setLog]=useState(linux?`Last login: lab console\n`:`Network Atlas PC Command Line 1.0\n`),[cmd,setCmd]=useState(''),[hist,setHist]=useState<string[]>([]),[hi,setHi]=useState(-1);
  const out=useRef<HTMLPreElement>(null);useEffect(()=>{if(out.current)out.current.scrollTop=out.current.scrollHeight;},[log]);

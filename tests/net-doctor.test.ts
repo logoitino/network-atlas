@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';import {test} from 'node:test';
 import {blank,make,type Board,type Device,type Cable} from '../src/board.ts';
-import {metaPodPreset} from '../src/presets.ts';
+import {metaPodPreset,campusPreset} from '../src/presets.ts';
 import {diagnose,type Finding} from '../src/net/doctor.ts';
 import {createNetRuntime} from '../src/net/engine.ts';
 
@@ -94,3 +94,8 @@ test('security hardening: VTY no login / telnet, enable password only, HTTP serv
  for(const id of ['sec:vty-nologin','sec:vty-telnet','sec:enable-secret','sec:http-server','sec:snmp-community','sec:pw-encryption','design:hostname','sec:ssh-v1'])fixes(b,id);
  assert.equal(diagnose(b).findings.find(f=>f.id.startsWith('sec:enable-secret'))!.severity,'warning');
  assert.ok(diagnose(b).findings.find(f=>f.id.startsWith('sec:vty-telnet'))!.fix!.cli![0].lines.includes(' transport input ssh'));});
+test('Campus: vlan 40 + access ports on access-1 not allowed on the uplink trunk → finding + fix on both ends',()=>{
+ const b=campusPreset(),a1=b.devices.find(d=>d.name==='access-1')!;a1.net={...(a1.net??{}),vlans:{'40':'lab'}};a1.portProfiles!.Cu3={mode:'access',vlan:40};
+ const f=fixes(b,'l2:trunk-vlan');assert.match(f.title,/VLAN 40 is not allowed on trunk access-1 .* → core-1/);
+ const fixed=f.fix!.apply(b);for(const d of fixed.devices.filter(x=>x.name==='access-1'||x.name==='core-1'))assert.ok(Object.values(d.portProfiles!).some(p=>p.mode==='trunk'&&p.allowed.includes(40)),d.name);
+ assert.ok(!has(campusPreset(),'l2:trunk-vlan'),'untouched campus is clean');});
