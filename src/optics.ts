@@ -126,3 +126,18 @@ export function opticReachOn(o:string,fibre?:FibreKind,rateG?:number):number|und
 /** Pull-tab / bail colours (CSS) by optic, following common MSA/vendor conventions (they vary by vendor):
     SR beige/black · LR blue · ER red · ZR/ZX white · CWDM4/FR green · DR yellow · BiDi orange · DAC/AOC per cable. */
 export const OPTIC_TAB_COLOR:Record<string,string>=Object.fromEntries([...Object.entries(SFP_OPTICS),...Object.entries(QSFP_OPTICS)].map(([k,v])=>[k,'#'+v.tab.toString(16).padStart(6,'0')]));
+
+/* Pull-tab / bail colour conventions. The MSA-era code most vendors follow: multimode SR = beige/black, LR = blue,
+   ER = red, ZR = white (or green on some Cisco ZR), CWDM4/FR = green, DR = yellow, BiDi = orange/purple,
+   copper DAC/AEC = black/teal. Vendor differences recorded where documented in their transceiver data sheets. */
+export type OpticVendor='cisco'|'arista'|'juniper'|'nvidia'|'generic';
+const TAB_FAMILY=(o:string):string=>/^T1G|^T10G/.test(o)?'copper':/DAC|AEC/.test(o)?'dac':/AOC/.test(o)?'aoc':/BIDI|BX/.test(o)?'bidi':/ZR/.test(o)?'zr':/ER/.test(o)?'er':/CWDM|FR/.test(o)?'cwdm':/DR/.test(o)?'dr':/LR|LX/.test(o)?'lr':/ZX/.test(o)?'zr':/SR/.test(o)?'sr':/GPON/.test(o)?'gpon':'other';
+export const PULL_TAB:Record<OpticVendor,Record<string,{hex:string;name:string}>>={
+ generic:{sr:{hex:'#d8c9a3',name:'beige'},lr:{hex:'#2563eb',name:'blue'},er:{hex:'#dc2626',name:'red'},zr:{hex:'#f4f4f5',name:'white'},cwdm:{hex:'#16a34a',name:'green'},dr:{hex:'#eab308',name:'yellow'},bidi:{hex:'#f97316',name:'orange'},dac:{hex:'#1f2937',name:'black'},aoc:{hex:'#1f2937',name:'black'},copper:{hex:'#111827',name:'black'},gpon:{hex:'#16a34a',name:'green (SC/APC)'},other:{hex:'#9ca3af',name:'grey'}},
+ cisco:{sr:{hex:'#d8c9a3',name:'beige'},lr:{hex:'#2563eb',name:'blue'},er:{hex:'#dc2626',name:'red'},zr:{hex:'#16a34a',name:'green'},cwdm:{hex:'#16a34a',name:'green'},dr:{hex:'#eab308',name:'yellow'},bidi:{hex:'#7c3aed',name:'purple'},dac:{hex:'#111827',name:'black'},aoc:{hex:'#111827',name:'black'},copper:{hex:'#111827',name:'black'},gpon:{hex:'#16a34a',name:'green'},other:{hex:'#9ca3af',name:'grey'}},
+ arista:{sr:{hex:'#1f2937',name:'black (SR/SR4)'},lr:{hex:'#2563eb',name:'blue'},er:{hex:'#dc2626',name:'red'},zr:{hex:'#f4f4f5',name:'white'},cwdm:{hex:'#16a34a',name:'green'},dr:{hex:'#eab308',name:'yellow'},bidi:{hex:'#f97316',name:'orange'},dac:{hex:'#1f2937',name:'black'},aoc:{hex:'#1f2937',name:'black'},copper:{hex:'#111827',name:'black'},gpon:{hex:'#16a34a',name:'green'},other:{hex:'#9ca3af',name:'grey'}},
+ juniper:{sr:{hex:'#d8c9a3',name:'beige'},lr:{hex:'#2563eb',name:'blue'},er:{hex:'#dc2626',name:'red'},zr:{hex:'#f4f4f5',name:'white'},cwdm:{hex:'#16a34a',name:'green'},dr:{hex:'#eab308',name:'yellow'},bidi:{hex:'#f97316',name:'orange'},dac:{hex:'#1f2937',name:'black'},aoc:{hex:'#1f2937',name:'black'},copper:{hex:'#111827',name:'black'},gpon:{hex:'#16a34a',name:'green'},other:{hex:'#9ca3af',name:'grey'}},
+ nvidia:{sr:{hex:'#1f2937',name:'black'},lr:{hex:'#2563eb',name:'blue'},er:{hex:'#dc2626',name:'red'},zr:{hex:'#f4f4f5',name:'white'},cwdm:{hex:'#16a34a',name:'green'},dr:{hex:'#76b900',name:'NVIDIA green (DR4/DR8)'},bidi:{hex:'#f97316',name:'orange'},dac:{hex:'#1f2937',name:'black'},aoc:{hex:'#1f2937',name:'black'},copper:{hex:'#111827',name:'black'},gpon:{hex:'#16a34a',name:'green'},other:{hex:'#9ca3af',name:'grey'}},
+};
+/** Pull-tab colour of an optic for a vendor (falls back to the MSA convention). */
+export function pullTabColour(optic:string,vendor:OpticVendor='generic'):{hex:string;name:string}{const f=TAB_FAMILY(optic);return (PULL_TAB[vendor]??PULL_TAB.generic)[f]??PULL_TAB.generic[f]??PULL_TAB.generic.other;}

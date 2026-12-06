@@ -156,7 +156,7 @@ test('physical handling data: weight, depth, RU and rails for every catalog mode
   const u=deviceUnits(e.dev as never);if(s.rackUnits!==u)ru.push(`${e.key}: datasheet ${s.rackUnits}U vs lab ${u}U`);}
  assert.deepEqual(gaps,[]);
  if(ru.length)console.log('RU DIFFERENCES FOR HARDWARE AGENT:\n  '+ru.join('\n  '));
- assert.deepEqual(ru.map(x=>x.split(':')[0]).sort(),['arista-710p-16p','pa-3220'],'only the known RU differences');
+ assert.deepEqual(ru,[],'datasheet RU must match the lab RU');
  for(const k of Object.keys(MODULE_CARDS))assert.ok(specByKey(k)?.weightKg!==undefined,`${k} weight`);
  assert.equal(TEAM_LIFT_KG,18);
  assert.equal(liftInfo('c9300-48p').teamLift,false);

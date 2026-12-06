@@ -1,3 +1,4 @@
+import {psuSpec} from './psuSpec.ts';
 import {FIXED_FANS} from './hardware.ts';
 import {isServicePort,servicePort} from './service.ts';
 import type {Device} from './board.ts';
@@ -143,17 +144,20 @@ function otherFace(d:D,s:PanelSpec,side:PanelSide):PanelSpec{
  }else{
   // Gear whose PSUs are on the front face (modular chassis) has none at the rear.
   if(FIXED_PSU.has(d.modelKey??(d.kind==='firewall'?'fpr-1140':''))){jacks.push({x:W/2-ear-20,y:-4,w:9,h:8,type:'blank',conn:'management',label:`AC power inlet · internal fixed ${prof.psuW} W PSU (C14)`});}
-  const n=s.extras.some(e=>e.kind==='psu')||FIXED_PSU.has(d.modelKey??(d.kind==='firewall'?'fpr-1140':''))?0:Math.min(4,prof.psuCount),pw=Math.min(52,(W/2-ear-24)/Math.max(1,n)-4),ph=Math.min(H-8,40);
+  // PSU side per vendor (Arista fixed switches: PSUs on the left of the rear, fans on the right); inlet type from the PSU spec.
+  const left=REAR_PSU_LEFT(s.brand),inl=/C20/.test(psuSpec(d)?.connector??'')?'C20':/C16/.test(psuSpec(d)?.connector??'')?'C16':prof.psuW>=2000?'C20':'C14';
+  const n=s.extras.some(e=>e.kind==='psu')||FIXED_PSU.has(d.modelKey??(d.kind==='firewall'?'fpr-1140':''))?0:Math.min(8,prof.psuCount),pw=Math.min(52,(W/2-ear-24)/Math.max(1,n)-4),ph=Math.min(H-8,40);
   for(let i=0;i<n;i++){
-   const x=W/2-ear-(n-i)*(pw+4),y=-ph/2;
-   extras.push({kind:'psu',x,y,w:pw,h:ph,fill:'#8d969c',text:`PSU ${i+1}`});
-   jacks.push({x:x+pw-12,y:-4,w:9,h:8,type:'blank',conn:'management',label:`PSU ${i+1} · ${prof.psuW>=2000?'C20':'C14'} AC inlet (${prof.psuW} W)`});
+   const x=left?-W/2+ear+4+i*(pw+4):W/2-ear-(n-i)*(pw+4),y=-ph/2;
+   extras.push({kind:'psu',x,y,w:pw,h:ph,fill:'#8d969c',text:`PSU ${i+1}`,label:`PSU ${i+1} · ${psuSpec(d)?.pid??`${prof.psuW} W AC`}`});
+   jacks.push({x:x+pw-12,y:-4,w:9,h:8,type:'blank',conn:'management',label:`PSU ${i+1} · ${inl} AC inlet (${prof.psuW} W)`});
   }
  }
  // Fixed internal fans (no field-replaceable trays) show as grilles, not FRU modules (hardware.FIXED_FANS).
  const fixedFans=FIXED_FANS.has(d.modelKey??'');if(fixedFans&&s.fans!==0)extras.push({kind:'vent',x:-W/2+ear+4,y:-Math.min(H-8,40)/2,w:Math.min(120,W/2-ear-30),h:Math.min(H-8,40),label:'Fixed fan grille (fans not field-replaceable)'});
  const fans=fixedFans?0:s.fans??(d.kind==='switch'?3:d.kind==='server'||d.kind==='router'?4:2),fw=Math.min(40,(W/2-ear-28)/Math.max(1,fans)-3),fh=Math.min(H-8,40);
- for(let i=0;i<fans;i++)extras.push({kind:'module',x:-W/2+ear+i*(fw+3),y:-fh/2,w:fw,h:fh,fill:'#2b3035',text:`FAN ${i+1} ${flow==='back-to-front'?'⊗':'⊙'}`});
+ const fanLeft=!REAR_PSU_LEFT(s.brand)||prof.feed==='busbar';
+ for(let i=0;i<fans;i++)extras.push({kind:'module',x:fanLeft?-W/2+ear+i*(fw+3):W/2-ear-(fans-i)*(fw+3),y:-fh/2,w:fw,h:fh,fill:'#2b3035',text:`FAN ${i+1} ${flow==='back-to-front'?'⊗':'⊙'}`});
  // Airflow legend in the free centre strip under the ground lug (clear of the brand line at the bottom-left).
  if(s.fans!==0)extras.push({kind:'text',x:-26,y:Math.min(H/2-8,sy+19),w:50,h:7,text:flow==='back-to-front'?'⊗ back-to-front':'⊙ front-to-back',label:flow==='back-to-front'?'Airflow: intake at the rear (back-to-front)':'Airflow: exhaust at the rear (front-to-back)'});
  return {...base,view:'Rear · power & cooling',jacks,extras,note:`Rear: ${prof.feed==='busbar'?'48 V busbar connection':`${prof.psuCount} × ${prof.psuW} W PSUs`}${fans?`, ${fans} fan trays`:''}. ⊙ = air leaves toward you, ⊗ = air enters. ${prof.illustrative?'Power figures are typical, illustrative.':''}`.trim()};
@@ -583,7 +587,9 @@ export const C9407R_SLOTS:{slot:string;bay:number;model:string;kind:'sup'|'lc'|'
 ];
 Object.assign(MODEL_SLOTS,{'c9200-48p':[],'ex4400-48p':[],'mx68':[],'ms120-48lp':[],'c9407r':[]});
 /** Rear stack ports (dedicated stacking connectors) per model; slots Sk1/Sk2 carry the 'stack-cable' type. */
-export /** Models with no console, OOB-management or USB port on the chassis (cloud/controller managed or passive). */
+export /** Vendors whose fixed switches put the PSUs on the left of the rear panel (fans to the right). */
+const REAR_PSU_LEFT=(brand:string)=>/arista/i.test(brand);
+/** Models with no console, OOB-management or USB port on the chassis (cloud/controller managed or passive). */
 const NO_REAR_SERVICE=new Set(['ms120-48lp','mx68','pdu-1u-nema']);
 export const STACK_FAMILY:Record<string,string>={'c9300-48p':'StackWise-480','c9300x-48hx':'StackWise-1T','c9200-48p':'StackWise-160','ex4300-48p':'Virtual Chassis (QSFP+ VC ports)'};
 /** StackPower connectors (C9300 / C9300X rear, beside the StackWise ports): power sharing across a stack. */
@@ -723,10 +729,11 @@ function aiSpec(m:string|undefined):PanelSpec|undefined{
     note:'Spectrum-4 Ethernet switch for Spectrum-X: 64 × 800G OSFP (128 × 400G / 256 × 200G with breakout) + 1 × 25G SFP28, 51.2 Tb/s. Hot-swap PSUs and fans.'});
   }
   case 'q3400':{
-   const jacks:Jack[]=[];for(let p=0;p<72;p++){const col=Math.floor(p/4),row=p%4;jacks.push({x:-152+col*16.6,y:-70+row*36,w:14,h:30,type:'qsfp',conn:'OSFP1600',label:`port ${p+1} · OSFP twin-port 2 × 800G XDR`,legend:String(p+1)});}
+   // 72 twin-port OSFP cages, each carrying two 800G XDR logical ports (NVOS names swNp1 / swNp2; splits swNp1s1…).
+   const jacks:Jack[]=[];for(let c=0;c<72;c++){const col=Math.floor(c/4),row=c%4;for(const h of [1,2])jacks.push({x:-152+col*16.6,y:-70+row*36+(h-1)*15.5,w:14,h:14,type:'qsfp',conn:'OSFP',label:`sw${c+1}p${h} · 800G XDR (cage ${c+1}, ${h===1?'upper':'lower'} port)`,legend:h===1?String(c+1):''});}
    jacks.push({x:150,y:-70,w:10,h:8,type:'rj45',conn:'management',label:'mgmt0 · OOB management (RJ-45)'},{x:150,y:-56,w:10,h:8,type:'rj45',conn:'management',label:'Console · RS-232 (RJ-45)'},{x:151,y:-42,w:8,h:5,type:'usb',conn:'USB',label:'USB'});
    return rack({u:4,body:'#1d2226',bezel:'#3d454c',ink:'#76b900',brand:'NVIDIA',model:'Quantum-X800 Q3400-RA · 144 × 800G (72 twin-port OSFP)',view:'Front',jacks,extras:ledCol(-168,-70,4,7),fans:6,
-    note:'Quantum-X800 InfiniBand XDR switch: 144 ports of 800 Gb/s through 72 twin-port OSFP cages (115.2 Tb/s). Each cage is modelled as one 1.6T twin-port lab port (approx).'});
+    note:'Quantum-X800 InfiniBand XDR switch: 144 ports of 800 Gb/s through 72 twin-port OSFP cages (115.2 Tb/s); NVOS names each logical port swNp1/swNp2 (cage N), e.g. sw23p1.'});
   }
  }
  return undefined;

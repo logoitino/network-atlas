@@ -128,7 +128,8 @@ test('commissioning: survey → … → handover around the build, with simulato
   if(t!=='home'){assert.ok(ph.has('failover'),`${t}: failover tests`);}
   if(p.board.cables.some(c=>c.media==='fiber'))assert.ok(ph.has('inspect'),`${t}: fibre inspection`);
   for(const s of g.filter(x=>['survey','receiving','label','inspect','certify','firmware','burnin','failover','acceptance','handover'].includes(x.phase)))assert.ok(s.why.length>40&&s.ui?.length&&s.verify,`${t}: ${s.title} needs what/why/how/verify`);
-  const bad=runChecks(p.board,g).filter(x=>!x.ok);assert.deepEqual(bad.map(x=>`${x.title}: ${x.detail}`),[],t);
+  // the design board is unlabelled (labelling is a commissioning step); everything else holds on the design
+  const bad=runChecks(p.board,g).filter(x=>!x.ok&&!/^Label/.test(x.title));assert.deepEqual(bad.map(x=>`${x.title}: ${x.detail}`),[],t);
   // from scratch: the checks hold on the board the learner built
   const u=planNetwork(defaultRequest(t),{unconfigured:true}),built=applyGuide(u.board,u.buildGuide!).board;
   assert.deepEqual(runChecks(built,u.buildGuide!).filter(x=>!x.ok).map(x=>x.title),[],`${t} (built)`);

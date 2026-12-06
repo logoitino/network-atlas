@@ -1,6 +1,12 @@
-import {dev,board,cli,host,show,newRt} from './enterprise-kit.ts';import {plugCable} from '../src/liveGuide.ts';const plug=(b:any,a:string,pa:string,z:string,pz:string,t:any)=>plugCable(b,{device:a,port:pa},{device:z,port:pz},t).board!;
-const rt=newRt();let b=board([dev('switch','leaf','LEAF','c9500-48y4c'),...[1,2,3,4].map(k=>dev('server',`s${k}`,`S${k}`,'r760'))]);
-for(const k of [1,2,3,4])b=plug(b,`s${k}`,'Fo1','leaf','Fo45','qsfp28-4x25g-dac');
-const r=cli(b,'leaf',['configure terminal','ip routing',...[1,2,3,4].flatMap(k=>[`interface HundredGigE1/0/49/${k}`,'no switchport',`ip address 10.1.${k}.1 255.255.255.252`,'no shutdown','exit']),'end'],rt);b=r.b;
-for(const k of [1,2,3,4]){const h=host(b,`s${k}`,[`ip addr add 10.1.${k}.2/30 dev ens3f0`,`ip route add default via 10.1.${k}.1`],rt);b=h.b;}
-const x=rt.ping(b,'s1','10.1.4.2');console.log(x.output.join('\n'));console.log(x.events.filter((e:any)=>e.action==='drop').map((e:any)=>e.device+' '+e.reason).slice(0,4).join('\n'));console.log(show(b,'leaf','show ip route',rt).split('\n').filter(l=>/^[CL]/.test(l)).join('\n'));console.log(JSON.stringify(b.devices[0].portProfiles));
+import {dev,board,link,cli,show,newRt,host} from './enterprise-kit.ts';
+const rt=newRt();let b=board([dev('router','a','HQ','c8300-2n2s-4t2x'),dev('router','i','ISP-X','c8300-2n2s-4t2x'),dev('router','z','BR','c8300-2n2s-4t2x')]);
+b=link(b,'a','Gi0/0/0','i','Gi0/0/0');b=link(b,'z','Gi0/0/0','i','Gi0/0/1');
+b=cli(b,'i',['configure terminal','interface Gi0/0/0','ip address 203.0.113.1 255.255.255.252','no shutdown','interface Gi0/0/1','ip address 198.51.100.1 255.255.255.252','no shutdown','end'],rt).b;
+const side=(id:string,me:string,gw:string,peer:string,tip:string,lo:string,rnet:string)=>cli(b,id,['configure terminal','interface Gi0/0/0',`ip address ${me} 255.255.255.252`,'no shutdown','interface Loopback1',`ip address ${lo} 255.255.255.0`,'exit',`ip route 0.0.0.0 0.0.0.0 ${gw}`,
+ 'crypto isakmp policy 10','encryption aes 256','hash sha256','authentication pre-share','group 14','exit',`crypto isakmp key Lab-Secret-1 address ${peer}`,'crypto ipsec transform-set TS esp-aes 256 esp-sha256-hmac','mode tunnel','exit','crypto ipsec profile VTI','set transform-set TS','exit',
+ 'interface Tunnel0',`ip address ${tip} 255.255.255.252`,'tunnel source Gi0/0/0','tunnel mode ipsec ipv4',`tunnel destination ${peer}`,'tunnel protection ipsec profile VTI','exit',`ip route ${rnet} 255.255.255.0 Tunnel0`,'end'],rt);
+let r=side('a','203.0.113.2','203.0.113.1','198.51.100.2','172.16.0.1','10.1.1.1','10.2.2.0');console.log(r.errors??r.out.split('\n').filter(l=>/%|ERROR/.test(l)).join('\n'));b=r.b;
+r=side('z','198.51.100.2','198.51.100.1','203.0.113.2','172.16.0.2','10.2.2.1','10.1.1.0');b=r.b;
+console.log(JSON.stringify(b.devices[0].net?.vpn));
+console.log(show(b,'a','show crypto isakmp sa',rt));console.log(show(b,'a','show crypto session',rt));console.log(show(b,'a','show interfaces tunnel 0',rt));
+rt.ping(b,'a','10.2.2.1',{count:1});console.log(rt.ping(b,'a','10.2.2.1',{source:'10.1.1.1'} as any).output.join('\n'));console.log(show(b,'a','show crypto ipsec sa',rt).slice(0,900));console.log(show(b,'a','show running-config',rt).split('\n').filter(l=>/crypto|Tunnel|tunnel|isakmp|transform|set |encr|hash|group|ip route/.test(l)).join('\n'));

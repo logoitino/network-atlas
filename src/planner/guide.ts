@@ -60,7 +60,8 @@ export function factoryName(d:Device):string{
 export function factoryReset(b:Board):Board{
  return {...b,cables:b.cables.map(c=>{const {label:_l,...rest}=c as typeof c&{label?:string};void _l;return rest as typeof c;}),devices:b.devices.map(d=>{
   if(isNet(d)){const {portProfiles:_p,net:_n,...rest}=d;void _p;void _n;return {...rest,name:factoryName(d),disabled:[]} as Device;}
-  if(HOST.has(d.kind))return {...d,net:{host:{mode:'dhcp' as const}}};
+  // hosts out of the box: DHCP; a Wi-Fi client keeps the network it will join (its saved Wi-Fi profile)
+  if(HOST.has(d.kind))return {...d,net:{host:{mode:'dhcp' as const},...(d.net?.wifi?{wifi:structuredClone(d.net.wifi)}:{})}};
   return d;})};
 }
 

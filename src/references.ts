@@ -212,11 +212,19 @@ export function internalAssemblies(kind:ApplianceKind):InternalPartInfo[]{
 
 /** Sub-interface name of one breakout leg on a head port, in the platform's own naming
     (NX-OS Ethernet1/49/2, EOS Ethernet29/2, FBOSS eth1/29/2, Junos et-0/0/48:1, IOS-XE HundredGigE1/0/49/2 — IOS-XE form simplified). */
-export function breakoutPortName(d:{kind:ApplianceKind;reference?:Reference;modelKey?:ApplianceModel},port:string,lane:number):string{
+/** Leg name of a breakout lane as each NOS prints it:
+    FBOSS eth1/29/1→/2…; EOS Ethernet29/1→Ethernet29/2…; NX-OS Ethernet1/49→Ethernet1/49/1…; Junos et-0/0/48→et-0/0/48:0…
+    (xe- for 10G legs); Cumulus/NVUE swp49→swp49s0…; NVOS (InfiniBand) sw1p1→sw1p1s1…; IOS-XE HundredGigE1/0/49→
+    TwentyFiveGigE1/0/49/1… (leg speed prefix). Lane is 1-based. */
+export function breakoutPortName(d:{kind:ApplianceKind;reference?:Reference;modelKey?:ApplianceModel},port:string,lane:number,legRateG?:number):string{
  const full=realPortName(d,port).split(' · ')[0];
- if(/^eth\d+\/\d+\/\d+$/.test(full))return full.replace(/\/\d+$/,`/${lane}`);          // FBOSS eth1/29/1
- if(/^Ethernet\d+\/\d+$/.test(full)&&/arista/i.test(deviceModelLabel(d)))return full.replace(/\/\d+$/,`/${lane}`); // EOS Ethernet29/1
+ if(/^eth\d+\/\d+\/\d+$/.test(full))return full.replace(/\/\d+$/,`/${lane}`);
+ if(/^Ethernet\d+\/\d+$/.test(full)&&/arista/i.test(deviceModelLabel(d)))return full.replace(/\/\d+$/,`/${lane}`);
  if(/^Ethernet\d+\/\d+\/1$/.test(full))return full.replace(/\/1$/,`/${lane}`);
- if(/^(et|xe)-\d+\/\d+\/\d+$/.test(full))return `${full.replace(/^et-/,'xe-')}:${lane-1}`;
+ if(/^(et|xe)-\d+\/\d+\/\d+$/.test(full))return `${full.replace(/^(et|xe)-/,(legRateG??25)>=25?'et-':'xe-')}:${lane-1}`;
+ if(/^swp\d+$/.test(full))return `${full}s${lane-1}`;
+ if(/^sw\d+p\d+$/.test(full))return `${full}s${lane}`;
+ const ios=full.match(/^(HundredGigE|FortyGigabitEthernet|TwentyFiveGigE|FourHundredGigE)(\d+\/\d+\/\d+)$/);
+ if(ios){const pre=(legRateG??25)>=100?'HundredGigE':(legRateG??25)>=25?'TwentyFiveGigE':'TenGigabitEthernet';return `${pre}${ios[2]}/${lane}`;}
  return `${full}/${lane}`;
 }

@@ -126,6 +126,20 @@ export const PROCEDURES:Procedure[]=[
    {text:'Connect the fibre: Tx on one end must reach Rx on the other.'},
    {text:'Check DOM: show interfaces transceiver — Rx/Tx power within the low/high thresholds.',check:c=>opticCheck(c)}],
   mistakes:['Plugging an unscoped (dirty) connector — one speck can take a 100G link down.','Mixing SR and LR optics.','Forcing an optic in upside down.'],triggers:['optic','transceiver','sfp','qsfp','seat optic'],check:opticCheck},
+ {id:'patch-cord',title:'Patch a cord (copper or fibre)',category:'Optics & cabling',summary:'Connect two ports with a factory-made patch cord: right type and length, clean, correctly oriented, routed, labelled and verified.',
+  tools:['Patch cords of the right type and length (Cat6/Cat6A, OM4 aqua, OS2 yellow, DAC/AOC)','Fibre inspection scope and one-click cleaner','Hook-and-loop (Velcro) ties','Cable labels'],
+  safety:['Never look into a fibre or an optic.','Do not yank cords by the jacket — press the latch and pull the connector.'],
+  steps:[{text:'Pick the cord type for the ports: Cat6/Cat6A for RJ-45, OM4 with SR optics, OS2 with LR/FR4/DR optics, DAC/AOC for short QSFP/SFP runs.'},
+   {text:'Pick the shortest length that reaches through the cable managers with a small service loop.',detail:'Too long = clutter and blocked airflow; too short = strain on the connector.'},
+   {text:'Check the jacket print: category (Cat6A), fibre type (OM4/OS2) and any damage.'},
+   {text:'Fibre: inspect both end-faces with the scope and clean if needed — inspect, clean, inspect.'},
+   {text:'Fibre: keep polarity — an A-to-B duplex cord connects Tx on one end to Rx on the other.'},
+   {text:'Seat each connector until it clicks (LC/RJ-45 latch, MPO key up); a DAC/optic bail latch closes.'},
+   {text:'Route the cord through horizontal and vertical managers, away from fans and PSUs; bundle with Velcro.'},
+   {text:'Label both ends with the same ID (TIA-606-C).',check:c=>labelCheck(c)},
+   {text:'Verify: link LED green at both ends, then show interfaces — no input errors/CRC climbing.',check:c=>upCheck(linksOf(c,()=>true),c.board,'patched')}],
+  mistakes:['Wrong fibre type for the optics (OM4 on LR optics).','Polarity flipped on duplex fibre.','Connector not fully seated (link flaps).','Cord far too long, coiled in front of the fans.','Label on one end only.'],
+  triggers:['patch','patch cord','plug cable','connect cable','cord'],check:c=>{const l=upCheck(linksOf(c,()=>true),c.board,'patched');if(!l||!l.ok)return l;return labelCheck(c)??l;}},
  {id:'copper',title:'Terminate and patch copper (T568B)',category:'Optics & cabling',summary:'Terminate Cat6/Cat6A to T568B, patch it and test the link.',
   tools:['Cable stripper','Punch-down tool or RJ-45 crimper','Cat6/Cat6A cable and keystones/plugs','Cable tester or certifier'],
   safety:['Mind sharp blades and wire ends.','Keep data cable away from power cable runs.'],
@@ -134,7 +148,7 @@ export const PROCEDURES:Procedure[]=[
    {text:'Keep pairs twisted to within 13 mm (½ in) of the termination.'},{text:'Punch down / crimp and fit the strain relief.'},
    {text:'Keep the channel ≤ 100 m (90 m permanent link + 10 m cords).'},
    {text:'Test wire map (and certify for Cat6A) before patching.'},{text:'Patch the device and confirm the link LED.',check:c=>copperCheck(c)}],
-  mistakes:['Mixing T568A and T568B on the same link.','Untwisting pairs too far (crosstalk).','Skipping the test.'],triggers:['copper','cat6','rj45','t568b','patch copper','terminate'],check:copperCheck},
+  mistakes:['Mixing T568A and T568B on the same link.','Untwisting pairs too far (crosstalk).','Skipping the test.'],triggers:['copper','cat6','rj45','t568b','punch down','terminate','crimp'],check:copperCheck},
  {id:'fiber',title:'Patch fibre (polarity, end-face, bend radius)',category:'Optics & cabling',summary:'Patch duplex LC or MPO fibre so Tx meets Rx with clean end-faces and no tight bends.',
   tools:['Inspection scope and cleaner','LC/MPO patch cords of the right type (OM4 aqua, OS2 yellow)','Velcro straps'],
   safety:['Never look into fibre ends.','Dispose of fibre offcuts in a sharps container.'],
@@ -232,13 +246,12 @@ export const procedureById=(id:string)=>PROCEDURES.find(p=>p.id===id);
 
 export type ProcContext={action?:string;device?:Device|string;port?:string;cableType?:string;text?:string;board?:Board};
 const ACTION_MAP:Record<string,string>={'drag-to-rack':'rack-mount',mount:'rack-mount',rack:'rack-mount','insert-psu':'psu-hot-swap','remove-psu':'psu-hot-swap',psu:'psu-hot-swap','swap-fan':'fan-swap',fan:'fan-swap','insert-module':'line-card',module:'line-card',
- 'seat-optic':'optic',optic:'optic','plug-cable':'copper',cable:'copper',console:'console','power-on':'power-on',power:'power-on','first-boot':'first-boot',firmware:'firmware',upgrade:'firmware',adopt:'unifi-adopt','place-ap':'ap-mount',ap:'ap-mount',
+ 'seat-optic':'optic',optic:'optic','plug-cable':'patch-cord',cable:'patch-cord',patch:'patch-cord',terminate:'copper','punch-down':'copper',crimp:'copper',console:'console','power-on':'power-on',power:'power-on','first-boot':'first-boot',firmware:'firmware',upgrade:'firmware',adopt:'unifi-adopt','place-ap':'ap-mount',ap:'ap-mount',
  cabinet:'cabinet',ground:'grounding',containment:'containment',pdu:'pdu','power-cord':'pdu',structured:'structured',label:'dress',commission:'commissioning'};
 /** The procedure to show for what the learner is doing (action, device, cable type or free text). */
 export function procedureFor(ctx:ProcContext):(Procedure&{notes:string[]})|undefined{
  const d=typeof ctx.device==='string'?(ctx.board?at(ctx.board,ctx.device):undefined):ctx.device;
  let id=ctx.action?ACTION_MAP[ctx.action]??(procedureById(ctx.action)?ctx.action:undefined):undefined;
- if(id==='copper'&&ctx.cableType&&!/cat/i.test(ctx.cableType))id=/dac/i.test(ctx.cableType)?'optic':'fiber';
  if(!id&&ctx.port&&/^Fo/.test(ctx.port))id='optic';
  if(!id&&d&&flavorOf(d)==='unifi'&&/adopt|setup/i.test(ctx.text??''))id='unifi-adopt';
  if(!id&&ctx.text){const t=ctx.text.toLowerCase();id=PROCEDURES.map(p=>({p,s:p.triggers.filter(k=>t.includes(k)).length+(p.title.toLowerCase().includes(t)?2:0)})).filter(x=>x.s>0).sort((a,b)=>b.s-a.s)[0]?.p.id;}

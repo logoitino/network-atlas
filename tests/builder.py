@@ -597,7 +597,7 @@ def colors_and_3d_exercise(page):
  click('Hide tools')
  # every device has a role badge; cables follow the colour mode and a legend explains them
  assert page.locator('.schematic-device .role-badge').count()==4
- leg=page.get_by_role('group',name='Cable colour legend');expect(leg).to_contain_text('OM4 multimode (aqua)')
+ leg=page.get_by_role('group',name='Cable colour legend');expect(leg).to_contain_text('OM4 multimode (aqua')
  col=page.locator('g.direct-link path.cable-route').first.evaluate('e=>getComputedStyle(e).stroke')
  page.get_by_label('Colour cables by').select_option('status');expect(leg).to_contain_text('Link up')
  assert page.locator('g.direct-link path.cable-route').first.evaluate('e=>getComputedStyle(e).stroke')!=col

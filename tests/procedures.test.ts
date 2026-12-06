@@ -6,7 +6,7 @@ import {CAREER_LEVELS} from '../src/learn/career.ts';
 import {board,dev,host,wire,patch,seat,plug} from '../src/exercises/kit.ts';
 import {metaPodPreset} from '../src/presets.ts';
 
-const REQUIRED=['rack-mount','psu-hot-swap','fan-swap','line-card','optic','copper','fiber','dress','console','power-on','first-boot','firmware','unifi-adopt','ap-mount','cabinet','grounding','containment','pdu','structured','commissioning'];
+const REQUIRED=['patch-cord','rack-mount','psu-hot-swap','fan-swap','line-card','optic','copper','fiber','dress','console','power-on','first-boot','firmware','unifi-adopt','ap-mount','cabinet','grounding','containment','pdu','structured','commissioning'];
 
 test('library covers every requested procedure, well-formed',()=>{
  const ids=PROCEDURES.map(p=>p.id);assert.equal(new Set(ids).size,ids.length);
@@ -29,16 +29,16 @@ test('real-life facts are present (spot checks)',()=>{
  assert.match(txt('firmware'),/md5|sha512/i);assert.match(txt('firmware'),/install add/);
  assert.match(txt('first-boot'),/POAP/);assert.match(txt('unifi-adopt'),/set-inform/);
  assert.match(txt('fiber'),/polarity/i);assert.match(txt('fiber'),/bend/i);
- assert.match(txt('line-card'),/ESD/);assert.match(txt('pdu'),/80%/);
+ assert.match(txt('line-card'),/ESD/);
+ assert.match(txt('patch-cord'),/clicks/);assert.match(txt('patch-cord'),/Tx on one end to Rx/);assert.match(txt('patch-cord'),/Label both ends/);assert.match(txt('patch-cord'),/length/);assert.match(txt('patch-cord'),/jacket/);assert.match(txt('patch-cord'),/managers/);assert.match(txt('patch-cord'),/link LED/);assert.match(txt('pdu'),/80%/);
 });
 
 test('procedureFor maps actions, cable types, ports and free text; adds device notes',()=>{
  const b=board([dev('sw1','switch','SW1',300,200),dev('mp','switch','FSW1',600,200,{modelKey:'minipack2'})]);
  assert.equal(procedureFor({action:'drag-to-rack'})?.id,'rack-mount');
  assert.equal(procedureFor({action:'insert-psu'})?.id,'psu-hot-swap');
- assert.equal(procedureFor({action:'plug-cable',cableType:'cat6-ethernet'})?.id,'copper');
- assert.equal(procedureFor({action:'plug-cable',cableType:'os2-lc-lc'})?.id,'fiber');
- assert.equal(procedureFor({action:'plug-cable',cableType:'qsfp28-dac'})?.id,'optic');
+ for(const t of ['cat6-ethernet','os2-lc-lc','qsfp28-dac',undefined])assert.equal(procedureFor({action:'plug-cable',cableType:t})?.id,'patch-cord',String(t));
+ assert.equal(procedureFor({action:'terminate'})?.id,'copper');assert.equal(procedureFor({text:'punch down a keystone'})?.id,'copper');
  assert.equal(procedureFor({port:'Fo1'})?.id,'optic');
  assert.equal(procedureFor({text:'how do I console into the switch'})?.id,'console');
  assert.equal(procedureFor({text:'upgrade firmware'})?.id,'firmware');
@@ -96,8 +96,21 @@ test('autoLabelCables: TIA-606-C labels at both ends, keeps existing labels, pur
  const all=autoLabelCables(b);assert.match(all.board.cables[1].label!,/^PC1:01 \/ 1A\.AB01-42:01$/);
 });
 test('commercial career objective: uplinks unlabelled → fail; after autoLabelCables → pass',()=>{
- const b=planNetwork(defaultRequest('commercial')).board;
+ // Strip any labels the planner may already print (riser patch cords etc.) so this tests autoLabelCables itself.
+ const planned=planNetwork(defaultRequest('commercial')).board;
+ const b={...planned,cables:planned.cables.map(({label:_,...c})=>c),...(planned.serviceCables?{serviceCables:planned.serviceCables.map(({label:_,...c})=>c)}:{})};
  const obj=(x:typeof b)=>levelStatus(x,undefined,'commercial').objectives.find(o=>o.id==='proc-dress')!;
- assert.equal(obj(b).ok,false);const r=autoLabelCables(b);assert.ok(r.labelled>=b.cables.length-1);assert.equal(obj(r.board).ok,true,obj(r.board).detail);
+ assert.equal(obj(b).ok,false,'unlabelled uplinks must fail');assert.match(obj(b).detail,/no label/);
+ const r=autoLabelCables(b);assert.equal(r.labelled,b.cables.length+(b.serviceCables?.length??0));assert.equal(obj(r.board).ok,true,obj(r.board).detail);
+ // A partially pre-labelled board keeps its labels and only fills the gaps.
+ const half={...b,cables:b.cables.map((c,i)=>i%2?{...c,label:`PRE-${i}`}:c)};const h=autoLabelCables(half);
+ assert.ok(h.board.cables.every((c,i)=>i%2?c.label===`PRE-${i}`:/ \/ /.test(c.label??'')));assert.equal(obj(h.board).ok,true);
  assert.equal(new Set(r.board.cables.map(c=>c.label)).size,r.board.cables.length,'labels are unique');
+});
+
+test('patch-cord check: up + labelled',()=>{
+ const f=board([dev('a','switch','A',100,100),dev('z','switch','Z',300,100)]);const lit=plug(f,'a','Fo1','z','Fo1','om4-lc-lc');
+ assert.match(checkProcedure('patch-cord',{board:lit})!.detail,/no label/);
+ assert.equal(checkProcedure('patch-cord',{board:autoLabelCables(lit).board})!.ok,true);
+ assert.equal(checkProcedure('patch-cord',{board:autoLabelCables(seat(lit,'z','Fo1','LR')).board})!.ok,false);
 });

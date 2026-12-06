@@ -21,14 +21,16 @@ import {portMedium} from '../board.ts';
 import * as S from './show.ts';
 import * as P from './phys-show.ts';
 import * as PH from './physical.ts';
+import * as V from './vpnshow.ts';
+import type {IpsecTunnel} from '../net/types.ts';
 const ago2=(ms:number)=>{const t=Math.floor(ms/1000);return `${String(Math.floor(t/3600)).padStart(2,'0')}:${String(Math.floor(t%3600/60)).padStart(2,'0')}:${String(t%60).padStart(2,'0')}`;};
 import {configDiff} from './diff.ts';
 import {portTraffic} from '../net/trafficStore.ts';
 import {etherChannels,ospfInterfaces,ospfDatabase as ospfDb,bgpNeighbors} from '../net/features.ts';
 import {typeCol} from './show.ts';
 
-export type CliMode='user'|'exec'|'config'|'if'|'if-range'|'subif'|'svi'|'loop'|'po'|'acl'|'vlan'|'router'|'bgp'|'bgpnbr'|'dhcp'|'line'|'hsrp'|'mlag'|'vxlan'|'macvrf';
-export type CliSession={mode:CliMode;port:string;af?:string;macvrf?:string;termLen?:number;termMon?:boolean;ftd?:'clish'|'diag';fos?:{sec:string;edit?:string}[];hsrp?:string;ports?:string[];sub?:string;vlan?:number;vlans?:number[];pool?:string;line?:'con'|'vty';history?:string[];confirm?:'reload'|'password'|'rsa';tries?:number;nbr?:string;setup?:{step:number;vals:Record<string,string>};remote?:RemoteHop[];pending?:PendingLogin;acl?:string;aclKind?:'standard'|'extended';candidate?:string[]};
+export type CliMode='user'|'exec'|'config'|'if'|'if-range'|'subif'|'svi'|'loop'|'po'|'acl'|'vlan'|'router'|'bgp'|'bgpnbr'|'dhcp'|'line'|'hsrp'|'mlag'|'vxlan'|'macvrf'|'isakmp'|'tset'|'ipsecprof'|'cmap'|'tunnel';
+export type CliSession={mode:CliMode;port:string;cobj?:string;af?:string;macvrf?:string;termLen?:number;termMon?:boolean;ftd?:'clish'|'diag';fos?:{sec:string;edit?:string}[];hsrp?:string;ports?:string[];sub?:string;vlan?:number;vlans?:number[];pool?:string;line?:'con'|'vty';history?:string[];confirm?:'reload'|'password'|'rsa';tries?:number;nbr?:string;setup?:{step:number;vals:Record<string,string>};remote?:RemoteHop[];pending?:PendingLogin;acl?:string;aclKind?:'standard'|'extended';candidate?:string[]};
 /** One hop of a nested ssh/telnet session: the device we are logged into and its console session. */
 export type RemoteHop={deviceId:string;name:string;proto:'ssh'|'telnet';session:CliSession;dev:Device};
 export type PendingLogin={proto:'ssh'|'telnet';target:string;targetId:string;user?:string;stage:'user'|'pass';tries:number};
@@ -52,6 +54,7 @@ const ifxArg:Arg={name:'WORD',help:'Interface (physical, subinterface Gi0/0/0.10
  const v=t[i].match(/^vlan(\d+)$/i);if(v&&Number(v[1])>=1&&Number(v[1])<=4094)return {tokens:1,value:'Vlan'+v[1]};
  const lo=t[i].match(/^(?:lo|loopback)(\d+)$/i);if(lo)return {tokens:1,value:'Loopback'+lo[1]};
  const po=t[i].match(/^(?:po|port-channel)(\d+)$/i);if(po)return {tokens:1,value:'Port-channel'+po[1]};
+ const tu=t[i].match(/^(?:tu|tun|tunn|tunne|tunnel)(\d+)$/i);if(tu)return {tokens:1,value:'Tunnel'+tu[1]};
  if(/^(po|port|port-|port-c\w*)$/i.test(t[i])&&/^\d+$/.test(t[i+1]??''))return {tokens:2,value:'Port-channel'+t[i+1]};
  if(/^(lo|loo|loop|loopb|loopba|loopbac|loopback)$/i.test(t[i])&&/^\d+$/.test(t[i+1]??''))return {tokens:2,value:'Loopback'+t[i+1]};
  if(/^(vl|vla|vlan)$/i.test(t[i])&&/^\d+$/.test(t[i+1]??'')&&Number(t[i+1])>=1&&Number(t[i+1])<=4094)return {tokens:2,value:'Vlan'+t[i+1]};
@@ -85,7 +88,7 @@ function syncExcluded(n:NetExt){
 
 export function prompt(d:Device,s:CliSession):string{
  const h=flavorOf(d)==='nxos'&&!d.name?'switch':hostLabel(d);
- const sub:Record<CliMode,string>={user:'>',exec:'#',config:'(config)#',if:'(config-if)#','if-range':'(config-if-range)#',subif:'(config-subif)#',svi:'(config-if)#',loop:'(config-if)#',po:'(config-if)#',bgp:'(config-router)#',bgpnbr:'(config-router-neighbor)#',mlag:'(config-mlag)#',vxlan:'(config-if-Vx1)#',macvrf:'(config-macvrf)#',hsrp:'(config-if-hsrp)#',acl:s.aclKind==='extended'?'(config-ext-nacl)#':'(config-std-nacl)#',vlan:'(config-vlan)#',router:'(config-router)#',dhcp:'(dhcp-config)#',line:'(config-line)#'};
+ const sub:Record<CliMode,string>={user:'>',exec:'#',config:'(config)#',if:'(config-if)#','if-range':'(config-if-range)#',subif:'(config-subif)#',svi:'(config-if)#',loop:'(config-if)#',po:'(config-if)#',bgp:'(config-router)#',bgpnbr:'(config-router-neighbor)#',mlag:'(config-mlag)#',isakmp:'(config-isakmp)#',tset:'(cfg-crypto-trans)#',ipsecprof:'(ipsec-profile)#',cmap:'(config-crypto-map)#',tunnel:'(config-if)#',vxlan:'(config-if-Vx1)#',macvrf:'(config-macvrf)#',hsrp:'(config-if-hsrp)#',acl:s.aclKind==='extended'?'(config-ext-nacl)#':'(config-std-nacl)#',vlan:'(config-vlan)#',router:'(config-router)#',dhcp:'(dhcp-config)#',line:'(config-line)#'};
  if(flavorOf(d)==='eos'&&s.mode==='if')return `${h}(config-if-${cliName(d,s.port).replace('Ethernet','Et')})#`;
  if(flavorOf(d)==='eos'&&s.mode==='bgp')return `${h}(config-router-bgp${s.af?'-af':''})#`;
  if(flavorOf(d)==='eos'&&s.mode==='macvrf')return `${h}(config-macvrf-${s.macvrf})#`;
@@ -166,7 +169,7 @@ export function runningConfig(d:Device):string{
  if(n.banner)L.push(`banner motd ^C${n.banner}^C`,'!');
  if(f==='ios'){const con=n.lines?.con,vty=n.lines?.vty;const v2=n.vty;const tin=v2?(v2.transport.length===0?'none':v2.transport.length===2?'ssh telnet':v2.transport[0]):vty?.transport;const vtyBlock=()=>[...(v2?.acl?[` access-class ${v2.acl} in`]:[]),...(vty?.password?[` password ${enc(vty.password)}`]:[]),v2?.login==='local'?' login local':v2?.login==='none'||vty?.login===false?' no login':' login',...(tin?[` transport input ${tin}`]:[])];const lcx=(n.lines?.con??{}) as {sync?:boolean;timeout?:string};L.push('line con 0',...(lcx.timeout?[` exec-timeout ${lcx.timeout}`]:[]),...(con?.password?[` password ${enc(con.password)}`]:[]),...(lcx.sync?[' logging synchronous']:[]),...(con?.login?[' login']:[]),' stopbits 1','line vty 0 4',...vtyBlock(),'line vty 5 15',...vtyBlock(),'!');}
  L.push('end');
- if(f==='eos'||f==='ios'||f==='nxos'){eosInject(d,L);xInject(d,L);}
+ if(f==='eos'||f==='ios'||f==='nxos'){eosInject(d,L);xInject(d,L);cryptoInject(d,L);}
  const text=L.join('\n');return text.replace('####',`${text.length} bytes`);
 }
 
@@ -392,8 +395,8 @@ lineG.add('transport input ssh telnet',c=>vtyE(c,v=>{v.transport=['ssh','telnet'
 lineG.add('access-class <WORD> in',(c,a)=>vtyE(c,v=>{v.acl=a[0];})).add('no access-class <WORD> in',c=>vtyE(c,v=>{delete v.acl;}));
 lineG.add('exec-timeout <N> <N>',(c,a)=>lin(c,l=>{(l as {timeout?:string}).timeout=`${a[0]} ${a[1]}`;})).add('logging synchronous',c=>lin(c,l=>{(l as {sync?:boolean}).sync=true;}));
 
-const aclG=g();const bgpG=g(),bgpNbrG=g(),hsrpG=g(),mlagG=g(),vxlanG=g(),macvrfG=g();aclG.add('exit',c=>goto(c,'config')).add('end',c=>cfgI(c));
-const grammarFor:Record<CliMode,G>={user:userG,exec:execG,config:confG,if:ifG,'if-range':ifG,subif:ifG,svi:ifG,loop:ifG,po:ifG,acl:aclG,vlan:vlanG,router:rtrG,bgp:bgpG,bgpnbr:bgpNbrG,hsrp:hsrpG,mlag:mlagG,vxlan:vxlanG,macvrf:macvrfG,dhcp:dhcpG,line:lineG};
+const aclG=g();const bgpG=g(),bgpNbrG=g(),hsrpG=g(),mlagG=g(),vxlanG=g(),macvrfG=g(),isakmpG=g(),tsetG=g(),iprofG=g(),cmapG=g(),tunG=g();aclG.add('exit',c=>goto(c,'config')).add('end',c=>cfgI(c));
+const grammarFor:Record<CliMode,G>={user:userG,exec:execG,config:confG,if:ifG,'if-range':ifG,subif:ifG,svi:ifG,loop:ifG,po:ifG,acl:aclG,vlan:vlanG,router:rtrG,bgp:bgpG,bgpnbr:bgpNbrG,hsrp:hsrpG,mlag:mlagG,isakmp:isakmpG,tset:tsetG,ipsecprof:iprofG,cmap:cmapG,tunnel:tunG,vxlan:vxlanG,macvrf:macvrfG,dhcp:dhcpG,line:lineG};
 
 // ------------------------------------------------------------------ handlers needing more code
 function ospfNb(c:Ctx){const ns=(c.rt?.ospfNeighbors(c.b,c.d.id)??[]) as {routerId:string;neighbor:string;iface:string;state:string;role?:string;priority?:number;address?:string}[];
@@ -402,6 +405,7 @@ function ospfNb(c:Ctx){const ns=(c.rt?.ospfNeighbors(c.b,c.d.id)??[]) as {router
  if(c.f==='nxos')return [` OSPF Process ID ${extOf(c.d).ospf?.pid??1} VRF default`,` Total number of neighbors: ${ns.length}`,' Neighbor ID     Pri State            Up Time  Address         Interface',...ns.map(x=>` ${x.routerId.padEnd(15)} ${String(x.priority??1).padStart(3)} ${role(x).padEnd(16)} 01:12:44 ${(x.address??x.neighbor).padEnd(15)} ${ifn(x)}`)].join('\n');
  return ['','Neighbor ID     Pri   State           Dead Time   Address         Interface',...ns.map(x=>`${x.routerId.padEnd(15)} ${String(x.priority??1).padStart(3)}   ${role(x).padEnd(15)} 00:00:3${hash(x.routerId)%10}    ${(x.address??x.neighbor).padEnd(15)} ${ifn(x)}`)].join('\n');}
 function enterIf(c:Ctx,v:string,errPos=0):R{
+ {const tm=v.match(/^tu(?:n(?:n(?:e(?:l)?)?)?)?(\d+)$/i);if(tm)return tun(c,tm[1]);}
  const pc=v.match(/^Port-channel(\d+)$/);
  if(pc){const e=c.f==='nxos'?needFeature(c,'lacp',0):'';if(e&&false)return ok(e);const r=edit(c,n=>{n.portChannels??={};n.portChannels[pc[1]]??={};});return {...r,session:{mode:'po',port:pc[1],history:c.s.history}};}
  const lo=v.match(/^Loopback(\d+)$/);
@@ -1087,6 +1091,72 @@ export function dtpResolve(b:Board):Board{let out=b;
    if(JSON.stringify(pp[p])!==JSON.stringify(want)){pp[p]=want;changed=true;}}
   if(changed)out=patchDevice(out,d.id,{portProfiles:pp});}
  return out;}
+
+// ------------------------------------------------------------------ IOS IPsec: ISAKMP policies/keys, transform sets, IPsec profiles, crypto maps, VTI tunnels
+type IosCrypto={isakmp:Record<string,{enc?:string;hash?:string;auth?:string;group?:number;lifetime?:number}>;keys:Record<string,string>;tsets:Record<string,{enc:string;hash:string;mode?:string}>;
+ profiles:Record<string,{tset?:string;pfs?:number;lifetime?:number}>;maps:Record<string,Record<string,{peer?:string;tset?:string;acl?:string;pfs?:number}>>;mapIf:Record<string,string>;
+ tunnels:Record<string,{ip?:string;mask?:string;src?:string;dst?:string;mode?:string;profile?:string;shutdown?:boolean;desc?:string;mtu?:number;mss?:number}>};
+const cryptoOf=(n:NetExt):IosCrypto=>{const x=n as NetExt&{iosCrypto?:IosCrypto};return x.iosCrypto??={isakmp:{},keys:{},tsets:{},profiles:{},maps:{},mapIf:{},tunnels:{}};};
+/** Rebuild NetConfig.vpn.ipsec (the engine's tunnel model) from the IOS crypto objects. */
+function cryptoDerive(d:Device,n:NetExt){const c=cryptoOf(n);const pol=Object.entries(c.isakmp).sort((a,b)=>+a[0]-+b[0])[0]?.[1];
+ const ike={version:1 as const,enc:(pol?.enc??'des').replace(/\s+/g,''),hash:pol?.hash??'sha',dh:pol?.group??1,lifetime:pol?.lifetime??86400};
+ const espOf=(ts?:string,pfs?:number,life?:number)=>{const t=ts?c.tsets[ts]:undefined;return {enc:t?.enc??'none',hash:t?.hash??'none',...(pfs?{pfs}:{}),...(life?{lifetime:life}:{})};};
+ const psk=(peer:string)=>c.keys[peer]??c.keys['0.0.0.0']??'';const out:IpsecTunnel[]=[];
+ for(const [k,t] of Object.entries(c.tunnels)){if(t.mode!=='ipsec'||!t.profile||!t.dst)continue;const pr=c.profiles[t.profile];const src=t.src?(isIp(t.src)?`ip:${t.src}`:resolveIf(d,t.src)??`ip:${t.src}`):'';
+  out.push({name:`Tunnel${k}`,kind:'vti',local:src,peer:t.dst,psk:psk(t.dst),ike,esp:espOf(pr?.tset,pr?.pfs,pr?.lifetime),localNets:[],remoteNets:[],...(t.ip&&t.mask?{tunnelIp:{ip:t.ip,mask:t.mask}}:{}),vendor:'ios',...(t.shutdown?{shutdown:true}:{}),...(t.mtu?{mtu:t.mtu}:{}),...(t.mss?{mss:t.mss}:{})});}
+ for(const [port,map] of Object.entries(c.mapIf))for(const [seq,e] of Object.entries(c.maps[map]??{}).sort((a,b)=>+a[0]-+b[0])){if(!e.peer)continue;const acl=e.acl?n.acls?.[e.acl]:undefined;
+  const sel=(r:AclRule,which:'src'|'dst')=>{const a=r[which];const w=(r as Record<string,unknown>)[which+'Wild'] as string|undefined;if(!a||a==='any')return {prefix:'0.0.0.0',mask:'0.0.0.0'};if(a.startsWith('host '))return {prefix:a.slice(5),mask:'255.255.255.255'};return {prefix:a,mask:w?w.split('.').map(o=>String(255-Number(o))).join('.'):'255.255.255.255'};};
+  const rules=(acl?.rules??[]).filter(r=>r.action==='permit');
+  out.push({name:`${map}:${seq}`,kind:'policy',local:port,peer:e.peer,psk:psk(e.peer),ike,esp:espOf(e.tset,e.pfs),localNets:rules.map(r=>sel(r,'src')),remoteNets:rules.map(r=>sel(r,'dst')),vendor:'ios'});}
+ n.vpn={...(n.vpn??{}),ipsec:out};}
+const cedit=(c:Ctx,fn:(x:IosCrypto,n:NetExt)=>string|void)=>edit(c,n=>{const m=fn(cryptoOf(n),n);cryptoDerive(c.d,n);return m;});
+const vpnOnly=(c:Ctx)=>c.f!=='ios'?ok(caretFor(c,0)+(c.f==='eos'||c.f==='nxos'?'\n% Tip: IPsec is not supported on this data-centre switch platform — terminate VPNs on a router or firewall.':'')):undefined;
+confG.add('crypto isakmp policy <N>',(c,a)=>vpnOnly(c)??{...cedit(c,x=>{x.isakmp[a[0]]??={};}),session:{...c.s,mode:'isakmp',cobj:a[0]}});
+isakmpG.add('encryption <LINE>',(c,a)=>{if(!/^(des|3des|aes( 192| 256)?)$/.test(a[0]))return ok(caretFor(c,c.raw.indexOf(a[0])));return cedit(c,x=>{x.isakmp[c.s.cobj!].enc=a[0].replace(' ','');});})
+ .add('hash <WORD>',(c,a)=>{if(!/^(md5|sha|sha256|sha384|sha512)$/.test(a[0]))return ok(caretFor(c,c.raw.indexOf(a[0])));return cedit(c,x=>{x.isakmp[c.s.cobj!].hash=a[0];});}).add('authentication pre-share',c=>cedit(c,x=>{x.isakmp[c.s.cobj!].auth='pre-share';}))
+ .add('group <N>',(c,a)=>{if(!['1','2','5','14','15','16','19','20','21','24'].includes(a[0]))return ok(caretFor(c,c.raw.lastIndexOf(a[0])));return cedit(c,x=>{x.isakmp[c.s.cobj!].group=Number(a[0]);});})
+ .add('lifetime <N>',(c,a)=>{const v=Number(a[0]);if(!(v>=60&&v<=86400))return ok(caretFor(c,c.raw.lastIndexOf(a[0])));return cedit(c,x=>{x.isakmp[c.s.cobj!].lifetime=v;});}).add('exit',c=>goto(c,'config')).add('end',c=>cfgI(c));
+confG.add('crypto isakmp key <WORD> address <A.B.C.D>',(c,a)=>vpnOnly(c)??cedit(c,x=>{x.keys[a[1]]=a[0];})).add('no crypto isakmp key <WORD> address <A.B.C.D>',(c,a)=>cedit(c,x=>{delete x.keys[a[1]];}))
+ .add('crypto isakmp key <WORD> address <A.B.C.D> <A.B.C.D>',(c,a)=>vpnOnly(c)??cedit(c,x=>{x.keys[a[1]]=a[0];})).add('no crypto isakmp policy <N>',(c,a)=>cedit(c,x=>{delete x.isakmp[a[0]];}));
+confG.add('crypto ipsec transform-set <WORD> <LINE>',(c,a)=>{const v=vpnOnly(c);if(v)return v;const t=a[1].split(/\s+/);const enc=t.find(w=>/^esp-(aes|3des|des|gcm|256-aes)/.test(w));const gcm=/gcm/.test(enc??'');const keylen=t.find(w=>/^(128|192|256)$/.test(w));const hash=t.find(w=>/^esp-(sha|md5|sha256|sha384|sha512)-hmac$/.test(w));
+ if(!enc||(!hash&&!gcm))return ok(caretFor(c,c.raw.lastIndexOf(t.at(-1)!))+'\n% Tip: a transform set needs an ESP cipher and an integrity transform, e.g. crypto ipsec transform-set TS esp-aes 256 esp-sha256-hmac');
+ return {...cedit(c,x=>{x.tsets[a[0]]={enc:`${enc.replace(/^esp-/,'').replace('gcm','gcm')}${keylen??''}`,hash:hash?hash.replace(/^esp-|-hmac$/g,''):'gcm'};}),session:{...c.s,mode:'tset',cobj:a[0]}};});
+tsetG.add('mode tunnel',c=>cedit(c,x=>{x.tsets[c.s.cobj!].mode='tunnel';})).add('mode transport',c=>cedit(c,x=>{x.tsets[c.s.cobj!].mode='transport';})).add('exit',c=>goto(c,'config')).add('end',c=>cfgI(c));
+confG.add('crypto ipsec profile <WORD>',(c,a)=>vpnOnly(c)??{...cedit(c,x=>{x.profiles[a[0]]??={};}),session:{...c.s,mode:'ipsecprof',cobj:a[0]}});
+iprofG.add('set transform-set <WORD>',(c,a)=>cedit(c,x=>{if(!x.tsets[a[0]])return `% Transform set ${a[0]} does not exist`;x.profiles[c.s.cobj!].tset=a[0];})).add('set pfs <WORD>',(c,a)=>cedit(c,x=>{const g=Number(a[0].replace('group',''));if(!g)return '% Invalid DH group';x.profiles[c.s.cobj!].pfs=g;}))
+ .add('set security-association lifetime seconds <N>',(c,a)=>cedit(c,x=>{x.profiles[c.s.cobj!].lifetime=Number(a[0]);})).add('exit',c=>goto(c,'config')).add('end',c=>cfgI(c));
+confG.add('crypto map <WORD> <N> ipsec-isakmp',(c,a)=>vpnOnly(c)??{...cedit(c,x=>{(x.maps[a[0]]??={})[a[1]]??={};}),output:'% NOTE: This new crypto map will remain disabled until a peer\n        and a valid access list have been configured.',session:{...c.s,mode:'cmap',cobj:`${a[0]}|${a[1]}`}});
+const cm=(c:Ctx,fn:(e:{peer?:string;tset?:string;acl?:string;pfs?:number},x:IosCrypto)=>string|void)=>cedit(c,x=>{const [m,sq]=c.s.cobj!.split('|');return fn(((x.maps[m]??={})[sq]??={}),x);});
+cmapG.add('set peer <A.B.C.D>',(c,a)=>cm(c,e=>{e.peer=a[0];})).add('set transform-set <WORD>',(c,a)=>cm(c,(e,x)=>{if(!x.tsets[a[0]])return `% Transform set ${a[0]} does not exist`;e.tset=a[0];})).add('match address <WORD>',(c,a)=>cm(c,e=>{e.acl=a[0];}))
+ .add('set pfs <WORD>',(c,a)=>cm(c,e=>{e.pfs=Number(a[0].replace('group',''))||undefined;})).add('exit',c=>goto(c,'config')).add('end',c=>cfgI(c));
+ifG.add('crypto map <WORD>',(c,a)=>{const v=vpnOnly(c);if(v)return v;if(c.s.mode!=='if')return ok('% Crypto maps are applied to physical/routed interfaces');const r=cedit(c,(x,n)=>{if(!x.maps[a[0]])return `% Crypto map ${a[0]} does not exist`;x.mapIf[c.s.port]=a[0];void n;});return r.output?r:{...r,output:`${syslogStamp(c.d)}%CRYPTO-6-ISAKMP_ON_OFF: ISAKMP is ON`};})
+ .add('no crypto map',c=>cedit(c,x=>{delete x.mapIf[c.s.port];}));
+const tun=(c:Ctx,k:string)=>vpnOnly(c)??{...cedit(c,x=>{x.tunnels[k]??={};}),session:{...c.s,mode:'tunnel',port:'Tunnel'+k,cobj:k}};
+confG.add('interface tunnel <N>',(c,a)=>tun(c,a[0])).add('no interface tunnel <N>',(c,a)=>cedit(c,x=>{delete x.tunnels[a[0]];}));
+const tu=(c:Ctx,fn:(t:IosCrypto['tunnels'][string],x:IosCrypto)=>string|void)=>cedit(c,x=>fn((x.tunnels[c.s.cobj!]??={}),x));
+tunG.add('ip address <A.B.C.D> <MASK>',(c,a)=>tu(c,t=>{t.ip=a[0];t.mask=a[1];})).add('no ip address',c=>tu(c,t=>{delete t.ip;delete t.mask;})).add('tunnel source <WORD>',(c,a)=>tu(c,t=>{if(!isIp(a[0])&&!resolveIf(c.d,a[0]))return `% Invalid interface ${a[0]}`;t.src=a[0];}))
+ .add('tunnel destination <A.B.C.D>',(c,a)=>tu(c,t=>{t.dst=a[0];})).add('tunnel mode ipsec ipv4',c=>tu(c,t=>{t.mode='ipsec';})).add('tunnel mode gre ip',c=>tu(c,t=>{t.mode='gre';return '% Note: GRE tunnels are not forwarded by this lab engine (IPsec VTI is) — use tunnel mode ipsec ipv4';}))
+ .add('tunnel protection ipsec profile <WORD>',(c,a)=>tu(c,(t,x)=>{if(!x.profiles[a[0]])return `% IPsec profile ${a[0]} does not exist`;t.profile=a[0];})).add('description <LINE>',(c,a)=>tu(c,t=>{t.desc=a[0];}))
+ .add('shutdown',c=>tu(c,t=>{t.shutdown=true;})).add('no shutdown',c=>tu(c,t=>{delete t.shutdown;})).add('ip mtu <N>',(c,a)=>tu(c,t=>{t.mtu=Number(a[0]);})).add('ip tcp adjust-mss <N>',(c,a)=>tu(c,t=>{t.mss=Number(a[0]);}))
+ .add('exit',c=>goto(c,'config')).add('end',c=>cfgI(c));
+confG.add('ip route <A.B.C.D> <MASK> <WORD>',(c,a)=>{const m=a[2].match(/^tu(?:n(?:n(?:e(?:l)?)?)?)?(\d+)$/i);if(!m)return ok(caretFor(c,c.raw.lastIndexOf(a[2])));if(!isMask(a[1]))return ok('% Inconsistent address and mask');return edit(c,n=>{const name='Tunnel'+m[1];n.routes=[...(n.routes??[]).filter(r=>!(r.prefix===a[0]&&r.mask===a[1]&&r.iface===name)),{prefix:a[0],mask:a[1],nextHop:'0.0.0.0',iface:name}];});});
+execG.add('show crypto isakmp sa',c=>ok(V.iosIsakmpSa(c.b,c.d,c.rt))).add('show crypto ipsec sa',c=>ok(V.iosIpsecSa(c.b,c.d,c.rt))).add('show crypto session',c=>ok(V.iosCryptoSession(c.b,c.d,c.rt)))
+ .add('show crypto map',c=>{const x=(extOf(c.d) as NetExt&{iosCrypto?:IosCrypto}).iosCrypto;return ok(Object.entries(x?.maps??{}).flatMap(([m,es])=>Object.entries(es).map(([sq,e])=>[`Crypto Map IPv4 "${m}" ${sq} ipsec-isakmp`,`        Peer = ${e.peer??'(none)'}`,`        Extended IP access list ${e.acl??'(none)'}`,`        Current peer: ${e.peer??'(none)'}`,`        Security association lifetime: 4608000 kilobytes/3600 seconds`,`        PFS (Y/N): ${e.pfs?'Y':'N'}`,`        Transform sets={ ${e.tset?`${e.tset}:  { ${x!.tsets[e.tset]?.enc} ${x!.tsets[e.tset]?.hash} } ,`:''} }`,`        Interfaces using crypto map ${m}:`,...Object.entries(x!.mapIf).filter(([,mm])=>mm===m).map(([p])=>`                ${longIf(c.d,p)}`)].join('\n'))).join('\n\n')||'');})
+ .add('show crypto isakmp policy',c=>{const x=(extOf(c.d) as NetExt&{iosCrypto?:IosCrypto}).iosCrypto;return ok(['Global IKE policy',...Object.entries(x?.isakmp??{}).flatMap(([k,p])=>[`Protection suite of priority ${k}`,`        encryption algorithm:   ${p.enc??'DES - Data Encryption Standard (56 bit keys).'}`,`        hash algorithm:         ${p.hash??'Secure Hash Standard'}`,`        authentication method:  ${p.auth==='pre-share'?'Pre-Shared Key':'Rivest-Shamir-Adleman Signature'}`,`        Diffie-Hellman group:   #${p.group??1}`,`        lifetime:               ${p.lifetime??86400} seconds, no volume limit`])].join('\n'));});
+execG.add('show interfaces tunnel <N>',(c,a)=>{const x=(extOf(c.d) as NetExt&{iosCrypto?:IosCrypto}).iosCrypto?.tunnels?.[a[0]];if(!x)return ok(caretFor(c,c.raw.lastIndexOf(a[0])));const sa=V.sas(c.b,c.d,c.rt).find(s=>s.name===`Tunnel${a[0]}`);const up=!x.shutdown&&sa?.state==='up';
+ return ok([`Tunnel${a[0]} is ${x.shutdown?'administratively down':'up'}, line protocol is ${up?'up':'down'}`,'  Hardware is Tunnel',...(x.desc?[`  Description: ${x.desc}`]:[]),...(x.ip?[`  Internet address is ${x.ip}/${mask2len(x.mask!)}`]:[]),`  MTU 9938 bytes, BW 100 Kbit/sec, DLY 50000 usec,`,`  Tunnel source ${x.src??'UNKNOWN'}, destination ${x.dst??'UNKNOWN'}`,`  Tunnel protocol/transport ${x.mode==='ipsec'?'IPSEC/IP':'GRE/IP'}`,`  Tunnel transport MTU ${sa?.mtu??1438} bytes`,...(x.profile?[`  Tunnel protection via IPSec (profile "${x.profile}")`]:[]),...(!up&&sa?.reason?[`  Line protocol down: ${sa.reason}`]:[]),
+  `     ${sa?.pktsDec??0} packets input, ${sa?.bytesDec??0} bytes, 0 no buffer`,`     ${sa?.pktsEnc??0} packets output, ${sa?.bytesEnc??0} bytes, 0 underruns`].join('\n'));});
+function cryptoInject(d:Device,L:string[]){const x=(extOf(d) as NetExt&{iosCrypto?:IosCrypto}).iosCrypto;if(!x)return;const f=flavorOf(d);if(f!=='ios')return;
+ const g:string[]=[];for(const [k,p] of Object.entries(x.isakmp).sort((a,b)=>+a[0]-+b[0])){g.push(`crypto isakmp policy ${k}`);if(p.enc)g.push(` encr ${p.enc.replace(/^aes(\d+)$/,'aes $1')}`);if(p.hash)g.push(` hash ${p.hash}`);if(p.auth)g.push(` authentication ${p.auth}`);if(p.group)g.push(` group ${p.group}`);if(p.lifetime)g.push(` lifetime ${p.lifetime}`);g.push('!');}
+ for(const [ip,k] of Object.entries(x.keys))g.push(`crypto isakmp key ${k} address ${ip}`);if(Object.keys(x.keys).length)g.push('!');
+ for(const [nm,t] of Object.entries(x.tsets)){g.push(`crypto ipsec transform-set ${nm} esp-${t.enc.replace(/(\d+)$/,' $1')} ${t.hash==='gcm'?'':`esp-${t.hash}-hmac`}`.trimEnd(),` mode ${t.mode??'tunnel'}`,'!');}
+ for(const [nm,p] of Object.entries(x.profiles)){g.push(`crypto ipsec profile ${nm}`);if(p.tset)g.push(` set transform-set ${p.tset}`);if(p.pfs)g.push(` set pfs group${p.pfs}`);if(p.lifetime)g.push(` set security-association lifetime seconds ${p.lifetime}`);g.push('!');}
+ for(const [m,es] of Object.entries(x.maps))for(const [sq,e] of Object.entries(es).sort((a,b)=>+a[0]-+b[0])){g.push(`crypto map ${m} ${sq} ipsec-isakmp`);if(e.peer)g.push(` set peer ${e.peer}`);if(e.tset)g.push(` set transform-set ${e.tset}`);if(e.pfs)g.push(` set pfs group${e.pfs}`);if(e.acl)g.push(` match address ${e.acl}`);g.push('!');}
+ const ii=L.findIndex(l=>/^interface /.test(l));L.splice(ii<0?L.length-1:ii,0,...g);
+ const tl:string[]=[];for(const [k,t] of Object.entries(x.tunnels).sort((a,b)=>+a[0]-+b[0])){tl.push(`interface Tunnel${k}`);if(t.desc)tl.push(` description ${t.desc}`);tl.push(t.ip?` ip address ${t.ip} ${t.mask}`:' no ip address');if(t.mtu)tl.push(` ip mtu ${t.mtu}`);if(t.mss)tl.push(` ip tcp adjust-mss ${t.mss}`);if(t.src)tl.push(` tunnel source ${t.src}`);if(t.mode==='ipsec')tl.push(' tunnel mode ipsec ipv4');if(t.dst)tl.push(` tunnel destination ${t.dst}`);if(t.profile)tl.push(` tunnel protection ipsec profile ${t.profile}`);if(t.shutdown)tl.push(' shutdown');tl.push('!');}
+ const li=L.findIndex(l=>/^interface (Loopback|Vlan)/.test(l)||/^router |^ip route|^ip forward/.test(l));L.splice(li<0?L.length-1:li,0,...tl);
+ for(const [p,m] of Object.entries(x.mapIf)){const i=L.findIndex(l=>l===`interface ${longIf(d,p)}`);if(i<0)continue;let j=i+1;while(j<L.length&&L[j]!=='!'&&/^ /.test(L[j]))j++;L.splice(j,0,` crypto map ${m}`);}
+ for(let i=0;i<L.length;i++){const m=L[i].match(/^ip route (\S+) (\S+) 0\.0\.0\.0$/);if(m){const r=(extOf(d).routes??[]).find(z=>z.prefix===m[1]&&z.mask===m[2]&&z.iface);if(r)L[i]=`ip route ${m[1]} ${m[2]} ${r.iface}`;}}}
 execG.add('show hsrp brief',c=>hsrpBrief(c,'nxos'));execG.add('show hsrp',c=>hsrpBrief(c,'nxos'));execG.add('show vrrp brief',c=>hsrpBrief(c,'vrrp'));execG.add('show vrrp',c=>hsrpBrief(c,'vrrp'));
 function hsrpBrief(c:Ctx,kind:'nxos'|'vrrp'):R{const rows=hsrpState(c.b,c.d);if(kind==='nxos')return ok(['*:IPv6 group   #:group belongs to a bundle','                     P indicates configured to preempt.','                     |','Interface   Grp  Prio P State    Active addr      Standby addr     Group addr',...rows.map(r=>`${S.ifDisplay(c.d,r.iface,false).replace(/^Vlan/,'Vlan').padEnd(12)}${r.group.padEnd(5)}${String(r.priority).padEnd(5)}${r.preempt?'P':' '} ${r.state.padEnd(9)}${(r.state==='Active'?'local':r.active).padEnd(17)}${(r.standby||'unknown').padEnd(17)}${r.vip}`)].join('\n'));
  return ok(['Interface        Id  Ver  Pri  Time   State    VrIps','---------------- --- ---- ---- ------ -------- ----------------',...rows.map(r=>`${S.ifDisplay(c.d,r.iface,false).padEnd(17)}${r.group.padEnd(4)}${'3'.padEnd(5)}${String(r.priority).padEnd(5)}${'3609'.padEnd(7)}${(r.state==='Active'?'Master':'Backup').padEnd(9)}${r.vip}`)].join('\n'));}

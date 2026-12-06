@@ -76,6 +76,8 @@ export function inferDesign(b:Board):Design{
   if(!blk)continue;for(const x of isl){blk.sws.add(x.id);for(const n of N(x))if(isHostDev(n.peer)&&!P.has(n.peer.id))blk.hosts.push(n.peer);}
   for(const a of att)if(blk.gws.includes(a.dev))blk.trunkPorts.push({dev:a.dev,port:a.port},{dev:a.from,port:a.fromPort});}
  for(const g of l3)for(const n of N(g))if(isHostDev(n.peer)&&!P.has(n.peer.id)){const blk=g.kind==='switch'?getBlock(g.id,[g],'svi'):getBlock(`${g.id}|${n.port}`,[g],'port',n.port);blk.hosts.push(n.peer);if(g.kind==='switch')blk.sws.add(g.id);}
+ // wireless clients belong to the block of the AP they are meant to join (their VLANs must exist there too)
+ for(const k of blocksBy.values())for(const ap of k.hosts.filter(h=>h.kind==='ap'))for(const cl of b.devices){const w=cl.net?.wifi;if(!w||P.has(cl.id)||k.hosts.includes(cl))continue;if(w.ap?(w.ap===ap.id||w.ap===ap.name):k.hosts.filter(h=>h.kind==='ap')[0]===ap)k.hosts.push(cl);}
  const blocks=[...blocksBy.values()].sort((x,y)=>x.key<y.key?-1:1);
  blocks.forEach((k,i)=>{k.idx=i+1;k.hosts=[...new Set(k.hosts)].sort(byName);k.vlans=[...new Set(k.hosts.map(h=>hostVlan.get(h.id)!))].sort((a,b)=>a-b);if(!k.vlans.length)k.vlans=[home?1:VL.data];if(k.kind==='sub'&&k.vlans.length===1&&k.vlans[0]===1)k.kind='port';
   if(dc&&k.kind==='svi')k.vlans=[k.key.endsWith('#oob')?99:VL.data];});
@@ -156,7 +158,9 @@ export function buildPlan(full:Board):{design:Design;designs:Design[];steps:Buil
 function planFor(b:Board,full:Board):{design:Design;steps:BuildStep[];active:boolean}{
  const D=inferDesign(b);if(D.mode==='none')return {design:D,steps:[],active:false};
  const steps:BuildStep[]=[];
- const step=(s:Omit<BuildStep,'done'>)=>{let done:boolean;if(s.check)done=s.check();else{const after=s.apply(full);done=after.devices.every((d,i)=>d===full.devices[i]||JSON.stringify(d)===JSON.stringify(full.devices[i]))&&after.cables.length===full.cables.length;}steps.push({...s,done});};
+ const step=(s0:Omit<BuildStep,'done'>)=>{/* Firepower Threat Defense is configured from FDM/FMC: its diagnostic CLI is read-only, so FTD steps carry no CLI lines */
+  const isFtd=(id:string)=>{const d=full.devices.find(x=>x.id===id);return !!d&&String(flavorOf(d))==='ftd';};const ftd=s0.cli.some(c=>isFtd(c.device));
+  const s={...s0,cli:s0.cli.filter(c=>!isFtd(c.device)),...(ftd?{why:s0.why+' On Firepower Threat Defense, make this change in Firepower Device Manager (Config tab) or FMC and deploy it: the diagnostic CLI is read-only.'}:{})};let done:boolean;if(s.check)done=s.check();else{const after=s.apply(full);done=after.devices.every((d,i)=>d===full.devices[i]||JSON.stringify(d)===JSON.stringify(full.devices[i]))&&after.cables.length===full.cables.length;}steps.push({...s,done});};
  // semantic completion checks (vendor-neutral: what the engine sees, not how a CLI stored it)
  const C=buildCtx(full),dv=(id:string)=>full.devices.find(x=>x.id===id)!,ifsOf=(id:string)=>C.ifs.get(id)??[];
  const hasIp=(id:string,ip:string)=>ifsOf(id).some(i=>i.ip===ip&&!i.vip);
@@ -254,7 +258,10 @@ function planFor(b:Board,full:Board):{design:Design;steps:BuildStep[];active:boo
     n.acls??={};n.acls['NAT']={type:'standard',rules:[{seq:10,action:'permit',src:'10.0.0.0',srcWild:'0.255.255.255'},{seq:20,action:'permit',src:'172.16.0.0',srcWild:'0.15.255.255'},{seq:30,action:'permit',src:'192.168.0.0',srcWild:'0.0.255.255'}]} as Acl;n.nat={...(n.nat??{}),overload:{acl:'NAT',iface:w.port}};})});}
  // 8 · Wi-Fi SSIDs on APs
  for(const k of D.blocks)for(const ap of k.hosts.filter(h=>h.kind==='ap')){const dataV=k.home?1:VL.data,guest=k.vlans.includes(k.home?30:VL.guest)?(k.home?30:VL.guest):undefined;
-  const ssids=[{name:k.home?'HOME':'CORP',vlan:dataV,security:'wpa2' as const,psk:'Ch@ngeMe-Lab1'},...(guest?[{name:'GUEST',vlan:guest,security:'wpa2' as const,psk:'Guest-Wifi-2026'}]:[])];
+  // the SSIDs the wireless clients already expect (name + passphrase) win; otherwise lab defaults
+  const want=new Map<string,{name:string;vlan:number;security:'wpa2';psk:string}>();
+  for(const cl of full.devices){const w=cl.net?.wifi;if(!w||(w.ap&&w.ap!==ap.id&&w.ap!==ap.name))continue;const v=D.hostVlan.get(cl.id)??(isGuest(cl)&&guest?guest:dataV);if(!want.has(w.ssid))want.set(w.ssid,{name:w.ssid,vlan:v,security:'wpa2',psk:w.psk??'Ch@ngeMe-Lab1'});}
+  const ssids=want.size?[...want.values()]:[{name:k.home?'HOME':'CORP',vlan:dataV,security:'wpa2' as const,psk:'Ch@ngeMe-Lab1'},...(guest?[{name:'GUEST',vlan:guest,security:'wpa2' as const,psk:'Guest-Wifi-2026'}]:[])];
   step({check:()=>ssids.every(x=>(dv(ap.id).net?.ssids??[]).some(q=>q.name===x.name&&q.vlan===x.vlan)),id:`build:wifi:${ap.id}`,phase:'wifi',priority:80,device:ap.id,title:`Wi-Fi on ${ap.name}: SSID ${ssids.map(s=>`${s.name}→VLAN ${s.vlan}`).join(', ')} (WPA2)`,
    why:`Each SSID maps to a VLAN so wireless users land in the right subnet${guest?'; the guest SSID is isolated by the guest VLAN ACL':''}. The AP itself leases its management address by DHCP.`,
    cli:[{device:ap.id,lines:['ip address dhcp',...ssids.map(s=>`wlan ${s.name} ${s.vlan} wpa2 ${s.psk}`)]}],verify:{device:ap.id,command:'show wlan summary'},

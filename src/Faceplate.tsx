@@ -1,3 +1,4 @@
+import {pullTabColour} from './optics';
 import {cableConnectors,type ConnectorSpec} from './cableSpec';
 import {CABLE_STYLE,breakoutHead,isBreakout} from './cabling';
 import {activityHz,disabledPort,familyOfBrand,LED_HEX,linkColour} from './ledBehavior';
@@ -82,13 +83,15 @@ function JackShape({j,stat,plug,lod,legendInk,spec}:{j:Jack;stat?:PortStat;plug?
  return <g><rect x={j.x} y={j.y} width={j.w} height={j.h} rx="1" fill="#1b2024" stroke="#6b737a" strokeWidth=".5"/>{lod>=2&&Array.from({length:3},(_,k)=><circle key={k} cx={j.x+2.5+k*(j.w-5)/2} cy={j.y+j.h/2} r=".45" fill="#8a9298"/>)}</g>;
 }
 
+/** Bail / pull-tab colour by the switch vendor's optic convention (optics.PULL_TAB). */
+const tab=(d:Device,o:string)=>{const b=panelSpec(d).brand.toLowerCase();return pullTabColour(o,/cisco/.test(b)?'cisco':/arista/.test(b)?'arista':/juniper/.test(b)?'juniper':/nvidia|mellanox/.test(b)?'nvidia':'generic').hex;};
 function plugFor(board:Board,device:Device,slot?:string):Plug|undefined{
  if(!slot)return;
  const c=cableAt(board,{device:device.id,port:slot}),opt=portMedium(device,slot)==='fiber'&&device.kind!=='patch'&&(c||device.optics?.[slot])?portOptic(device,slot):undefined;
  if(c){const ct=c.type??'',col=c.jacket??CABLE_COL[c.type??c.media]??(c.type?CABLE_STYLE[c.type]?.color:undefined)??'#64748b';
   const ends=c.type?cableConnectors(c.type):undefined,conn=ends?(isBreakout(c.type)&&breakoutHead(board,c)?.device===device.id&&breakoutHead(board,c)?.port===slot?ends[0]:isBreakout(c.type)?ends[1]:ends[0]):undefined;
-  const r=((p:Plug|undefined)=>p&&conn?{...p,conn}:p);if(/dac|aec/.test(ct)||/DAC|AEC/.test(opt??''))return r({kind:'dac',color:col,tag:/aec/.test(ct)?'AEC':'DAC'});if(opt&&BAIL[opt])return r({kind:'cable',color:col,bail:BAIL[opt],tag:opt.replace(/-\d+$/,'')});return r({kind:'cable',color:col,tag:/cat6a/.test(ct)?'6A':/cat6/.test(ct)?'C6':/mpo/.test(ct)?'MPO':/aoc/.test(ct)?'AOC':undefined});}
- if(opt&&BAIL[opt])return {kind:'optic',color:'#0b0e10',bail:BAIL[opt],tag:opt.replace(/-\d+$/,'')};
+  const r=((p:Plug|undefined)=>p&&conn?{...p,conn}:p);if(/dac|aec/.test(ct)||/DAC|AEC/.test(opt??''))return r({kind:'dac',color:col,tag:/aec/.test(ct)?'AEC':'DAC'});if(opt&&BAIL[opt])return r({kind:'cable',color:col,bail:tab(device,opt),tag:opt.replace(/-\d+$/,'')});return r({kind:'cable',color:col,tag:/cat6a/.test(ct)?'6A':/cat6/.test(ct)?'C6':/mpo/.test(ct)?'MPO':/aoc/.test(ct)?'AOC':undefined});}
+ if(opt&&BAIL[opt])return {kind:'optic',color:'#0b0e10',bail:tab(device,opt),tag:opt.replace(/-\d+$/,'')};
  if(opt&&/DAC/.test(opt))return {kind:'dac',color:'#3d434a'};
 }
 

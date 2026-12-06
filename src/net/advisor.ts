@@ -42,6 +42,9 @@ function fromFinding(f:Finding):A{
  return {id:`doctor:${f.id}`,title:cut(secret?'Set enable secret (Ch@ngeMe-Lab1)':niceTitle(f.fix?.label??f.title)),why:secret?'Protects privileged mode; sets the placeholder secret Ch@ngeMe-Lab1 — change it to your own.':firstSentence(shortNames(f.detail)),kind,priority:pr,target,involves:f.devices,...(f.fix?{apply:f.fix.apply,...(f.fix.cli?{cli:f.fix.cli}:{})}:{})};
 }
 
+/** running-config text, memoised per device state (rendering it for every device on every edit dominated advisor time) */
+const runMemo=new WeakMap<Device,{k:string;run:string}>();
+function runCfg(d:Device):string{const k=JSON.stringify([d.name,d.kind,d.modelKey,d.reference,d.disabled,d.portProfiles,d.net,d.vlan]);const m=runMemo.get(d);if(m&&m.k===k)return m.run;let run='';try{run=runningConfig(d);}catch{run='';}runMemo.set(d,{k,run});return run;}
 export function nextBestActions(board:Board,sel:{device?:string;port?:string;rt?:NetRuntime;limit?:number}={}):Advice[]{return withBoardCache(board,()=>{const seen=new Set<string>();return nextRaw(board,sel).flatMap(a=>{const m=forManagement(board,a);if(!m||seen.has(m.target.device+'|'+m.title))return [];seen.add(m.target.device+'|'+m.title);return [m];});});}
 /** Controller- / web-managed gear (UniFi, Meraki, consumer routers) has no IOS CLI: drop IOS lines for it, verify with its
     own shell (`info`, `ip route`) or UI, and phrase show-command advice as the controller step. */
@@ -188,7 +191,7 @@ function nextRaw(board:Board,sel:{device?:string;port?:string;rt?:NetRuntime;lim
   if(d.kind==='switch'&&Object.values(d.portProfiles??{}).some(p=>p.mode==='trunk'))add({id:`verify:show-trunk:${d.id}`,title:cut(`Check trunks on ${d.name}`),why:'`show interfaces trunk` lists the VLANs each trunk carries and its native VLAN.',kind:'verify',priority:29,target:{device:d.id},involves:[d.id],verify:{device:d.id,command:'show interfaces trunk'}});
   if(isRouterDev(d))add({id:`verify:show-ipbrief:${d.id}`,title:cut(`Check interface status on ${d.name}`),why:'`show ip interface brief` shows each interface IP and whether it is up/up.',kind:'verify',priority:31,target:{device:d.id},involves:[d.id],verify:{device:d.id,command:'show ip interface brief'}});
   // ---- save
-  let run='';try{run=runningConfig(d);}catch{run='';}
+  const run=runCfg(d);
   if(run&&d.net.startup!==run)add({id:`save:${d.id}`,title:cut(`Save ${d.name}'s configuration`),why:'The running config is lost on reload until you copy it to startup-config.',kind:'setup',priority:34,target:{device:d.id},involves:[d.id],apply:edit(d.id,x=>{netOf_(x).startup=run;netOf_(x).saved=true;}),cli:[{device:d.id,lines:['copy running-config startup-config']}]});}
 
  // ---- rank: selected port → selected device → advice involving the device → everything else; then priority

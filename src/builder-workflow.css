@@ -1123,3 +1123,4 @@ button{transition:background-color .12s,border-color .12s,color .12s,box-shadow 
    beneath — measured on a 60-device board in Chromium/SwiftShader: ghost move 866 ms → 16.7 ms per frame. */
 .palette-ghost,.dnd-carry-head,.dnd-why,.dnd-coach{will-change:transform}
 .workflow-stage svg.builder-diagram,svg.builder-diagram{will-change:transform}
+.builder-diagram .rack-cagenut{fill:#cbd5e1;stroke:#475569;stroke-width:.4;vector-effect:non-scaling-stroke}

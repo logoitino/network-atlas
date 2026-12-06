@@ -20,7 +20,7 @@ type Vendor='cisco'|'juniper'|'aruba'|'mixed';
 /** The planner's unconfigured build: devices placed and cabled with factory configs (hosts on DHCP, ISP side configured). */
 export function unconfigured(t:Tier,vendor?:Vendor):Board{return structuredClone(planNetwork({...defaultRequest(t),...(vendor?{vendor}:{})},{unconfigured:true}).board);}
 const BAD=/^% (Invalid|Incomplete|Ambiguous|Unknown|Bad|Inconsistent|Error|Please|Access VLAN does not exist)|% Invalid|% Incomplete|% Ambiguous|% Unknown|Command fail|Unknown action|Invalid syntax|Unknown command|unknown command|syntax error|error: configuration check-out failed|Commit failed|Validation Error|Cannot find device|Error: /m;
-const GUI=new Set(['webui','unifi','none']);
+const GUI=new Set(['webui','unifi','none','ftd']); /* FTD: configured in FDM/FMC (the diagnostic CLI is read-only) */
 type RT=ReturnType<typeof createNetRuntime>;
 /** Apply one advice through each device's own CLI (network OS via the console, endpoints/APs via their shell);
     only consumer GUI gear — or an advice without CLI — uses the structured apply. */
@@ -85,7 +85,7 @@ test('build advice speaks each device\'s own CLI (IOS, NX-OS, EOS, Junos, AOS-CX
  assert.match(pick('enterprise','juniper',/^build:gw:b1-dist-1,b1-dist-2:b1-dist-1/),/set interfaces irb unit 10 family inet address 10\.1\.10\.2\/24 vrrp-group 10 virtual-address 10\.1\.10\.1/,'Junos irb + VRRP');
  assert.match(pick('data-center','cisco',/^build:bgp:.*spine-1/),/feature bgp\nrouter bgp 65000[\s\S]*maximum-paths 64/,'NX-OS eBGP with ECMP');
  assert.match(pick('data-center','mixed',/^build:bgp:.*spine-1/),/router bgp 65000\n router-id \S+\n maximum-paths 64/,'EOS eBGP');
- assert.match(pick('small-business','cisco',/^build:wan:/),/^system support diagnostic-cli/m,'FTD diagnostic CLI');
+ {const ftd=buildPlan(unconfigured('small-business','cisco')).steps.find(x=>/^build:wan:/.test(x.id))!;assert.equal(ftd.cli.length,0,'FTD: no CLI (diagnostic CLI is read-only)');assert.match(ftd.why,/Firepower Device Manager/);}
  assert.match(pick('home',undefined,/^build:wan:/),/Web UI/,'consumer router: GUI steps');
  const s=pick('small-business','cisco',/^build:l2:acc-1/);assert.match(s,/switchport voice vlan 20[\s\S]*channel-group 1 mode active/);
 });

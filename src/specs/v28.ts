@@ -47,7 +47,7 @@ export const V28_SPECS:Record<string,DeviceSpec>={
   ports:[g(72,'OSFP',[400,800],{role:'LC3–LC4: 2 × 7800R4-36PE (drawn population)'})],
   uplinkModules:[{pid:'7800R4-36PE (36 × 800G OSFP)',ports:[g(36,'OSFP',[400,800])]},{pid:'7800R4-36D (36 × 400G QSFP-DD)',ports:[g(36,'QSFP-DD',[100,200,400])]}],features:{...FS_EOS,mpls:L('EOS FLX'),stacking:N('Modular chassis'),mlag:Y('MLAG between chassis')},
   notes:['4 line-card slots, 2 supervisors, fabric modules at the rear; Jericho3-based deep-buffer line cards on a cell-based VOQ fabric.'],source:A7800_SRC,confidence:'approx'},
- 'arista-7800r4-36pe':mod('Arista','7800R4-36PE line card (36 × 800G OSFP)',[g(36,'OSFP',[400,800])],A7800_SRC,{keys:['7800R4-36PE-LC','7800r4-36pe'],osFamily:'EOS',notes:['Deep-buffer (HBM) 800G line card.']}),
+ 'arista-7800r4-36pe':mod('Arista','7800R4-36PE line card (36 × 800G OSFP)',[g(36,'OSFP',[400,800])],A7800_SRC,{keys:['7800R4-36PE-LC','7800R4C-36PE-LC','7800r4-36pe'],osFamily:'EOS',notes:['Deep-buffer (HBM) 800G line card.']}),
  'arista-7800r4-36d':mod('Arista','7800R4-36D line card',[g(36,'QSFP-DD',[100,200,400])],A7800_SRC,{keys:['7800R4-36D-LC','7800r4-36d','arista-7800r4-lc'],osFamily:'EOS',notes:['Deep-buffer line card (HBM).']}),
  'arista-7800r4-sup':mod('Arista','7800R4 supervisor',[g(1,'RJ45',[1],{role:'Management'})],A7800_SRC,{keys:['7800R4-SUP','7800-sup','arista-7800-sup1a'],osFamily:'EOS',ports:[]}),
  'arista-7808r4-fm':mod('Arista','7808R4 fabric module',[],A7800_SRC,{keys:['7800r4-fm','arista-7800r4-fabric','7808r4-fm'],osFamily:'EOS',notes:['Rear-mounted cell fabric; 6 per chassis (N+1).']}),

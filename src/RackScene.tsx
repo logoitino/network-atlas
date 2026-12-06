@@ -2,6 +2,8 @@
 const ledVisible=(o:T.Object3D,ts:number,reduced:boolean):boolean=>{const u=o.userData;if(u.portLed){if(u.ledColor==='off')return false;const hz=u.blinkHz as number|undefined;return reduced||!hz||Math.floor(ts*hz*2/1000)%2===0;}return reduced||Math.floor(ts/250)%2===0;};
 import {serviceCables} from './service';
 import {minBendM} from './cableSpec';
+import {curveMinRadius,BEND_WARNINGS} from './sceneCableAnchors';
+const BEND_GEO=new T.SphereGeometry(.012,10,8),BEND_MAT=new T.MeshBasicMaterial({color:0xef4444});
 import {cableEndLabels} from './cabling';
 import {CABLE_STYLE} from './cabling';
 import {applyPortLive,disposeGroup} from './chassis';
@@ -160,6 +162,8 @@ function addPhysicalCables(layer:T.Object3D,board:Board,appliances:Map<string,Sc
   const ra=routing?.racks.get(c.a.device),rb=routing?.racks.get(c.b.device);
   const curve=ra&&rb&&routing?managedCurve(worldSocket(a),worldSocket(b),ra,rb,routing.trayY,lane++):sceneCableCurve(worldSocket(a),worldSocket(b),Boolean(c.type&&CABLE_TYPES[c.type].material==='copper'&&c.media==='fiber'),c.type?minBendM(c.type):0);
   curves.set(c.id,curve);
+  // Minimum bend radius: flag a direct route that kinks tighter than the cable allows (tray routes use managed corners).
+  if(!(ra&&rb)&&c.type){const mb=minBendM(c.type),mr=curveMinRadius(curve);if(mr.radius<mb*.9){BEND_WARNINGS.set(c.id,`${CABLE_TYPES[c.type].label}: drawn bend ${Math.round(mr.radius*1000)} mm is tighter than the ${Math.round(mb*1000)} mm minimum — reroute with a larger loop.`);const mk=new T.Mesh(BEND_GEO,BEND_MAT);mk.position.copy(mr.at);mk.name=`bend warning ${c.id}`;mk.userData.bendWarning=BEND_WARNINGS.get(c.id);mk.raycast=()=>{};layer.add(mk);}else BEND_WARNINGS.delete(c.id);}
   const cable=new T.Mesh(
    new T.TubeGeometry(curve,ra&&rb?Math.min(72,Math.max(24,Math.round(curve.getLength()*14))):24,radius*appearance.gauge*(verified?1.36:1),6,false),
    new T.MeshStandardMaterial({color:appearance.color,roughness:appearance.roughness,metalness:.05,emissive:verified?CABLE_COLORS.verified:0,emissiveIntensity:verified?.32:0})

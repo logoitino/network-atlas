@@ -288,22 +288,25 @@ function legacyInspectMesh(d:Device,b:Board):T.Group{
  }
 
  if(d.kind==='server'){
-  box(root,9.42,.045,depth-.55,0,-h/2+.12,0,0x174438,'R760 example planar board',.2,.65);
-  const cpu=new T.Group();cpu.name='Dual CPUs';cpu.userData={slot:'Dual CPUs',side:'front',anchor:[0,.1,.1]};
-  for(const x of [-1.9,1.9]){box(cpu,1.5,.58,1.45,x,-h/2+.48,.12,0x87959b,'illustrative CPU heatsink');box(cpu,1.62,.05,1.52,x,-h/2+.78,.12,0x4785ce,'socket retention plate');}tagExplode(cpu,0,1.25,0,.42);root.add(cpu);
-  const dimm=new T.Group();dimm.name='DDR5 DIMMs';dimm.userData={slot:'DDR5 DIMMs',side:'front',anchor:[0,.1,0]};for(const x of [-3.2,-.95,.95,3.2])for(let i=0;i<4;i++)box(dimm,.07,.42,1.55,x+i*.13,-h/2+.36,.1,0x287454,'illustrative ECC RDIMM');tagExplode(dimm,0,.9,0,.5);root.add(dimm);
-  const riser=new T.Group();riser.name='OCP & Risers';riser.userData={slot:'OCP & Risers',side:'rear',anchor:[0,.2,-z+1.2]};box(riser,2.1,.58,1.8,-2,-h/2+.48,-z+1.3,0x42505a,'illustrative PCIe riser');box(riser,1.7,.16,1.6,.5,-h/2+.28,-z+1.1,0x286084,'illustrative network-card area');tagExplode(riser,0,1.1,-.55,.55);root.add(riser);
-  for(let i=1;i<=6;i++){const fan=new T.Group();fan.name=`Fan ${i}`;fan.userData={slot:`Fan ${i}`,side:'front',anchor:[-3.5+(i-1)*1.3,.1,z-1]};box(fan,1.0,.78,.55,-3.5+(i-1)*1.3,-h/2+.52,z-1,0x35434a,'illustrative server fan module');tagExplode(fan,0,0,.85,.32);root.add(fan);}
+  // Per-model internals from vendor technical guides where public; otherwise a clearly labelled representative layout.
+  const ix=SERVER_INTERNALS[d.modelKey??d.reference??''],tag=ix?ix.model:'representative layout';
+  box(root,9.42,.045,depth-.55,0,-h/2+.12,0,0x174438,`${tag} · system board`,.2,.65);
+  const cpu=new T.Group();cpu.name=`${ix?.cpus??2} CPUs`;cpu.userData={slot:'Dual CPUs',side:'front',anchor:[0,.1,.1]};
+  for(const x of (ix?.cpus??2)===1?[0]:[-1.9,1.9]){box(cpu,1.5,.58,1.45,x,-h/2+.48,.12,0x87959b,`${tag} · CPU heatsink (${ix?.cpu??'2-socket server CPU'})`);box(cpu,1.62,.05,1.52,x,-h/2+.78,.12,0x4785ce,'socket retention plate');}tagExplode(cpu,0,1.25,0,.42);root.add(cpu);
+  const nd=ix?.dimms??16,per=Math.max(1,Math.round(nd/4));
+  const dimm=new T.Group();dimm.name=`${nd} DDR5 DIMM slots`;dimm.userData={slot:'DDR5 DIMMs',side:'front',anchor:[0,.1,0]};for(const x of [-3.4,-1.15,.75,3.0])for(let i=0;i<per;i++)box(dimm,.05,.42,1.55,x+i*(.5/per),-h/2+.36,.1,0x287454,`${tag} · ECC RDIMM`);tagExplode(dimm,0,.9,0,.5);root.add(dimm);
+  const riser=new T.Group();riser.name='OCP & Risers';riser.userData={slot:'OCP & Risers',side:'rear',anchor:[0,.2,-z+1.2]};const nr=ix?.risers??2;for(let r=0;r<nr;r++)box(riser,1.6,.58,1.8,-3+r*(6/Math.max(1,nr)),-h/2+.48,-z+1.3,0x42505a,`${tag} · PCIe riser ${r+1}`);box(riser,1.7,.16,1.6,.5,-h/2+.28,-z+1.1,0x286084,`${tag} · OCP 3.0 NIC slot`);tagExplode(riser,0,1.1,-.55,.55);root.add(riser);
+  const nf=ix?.fans??6;for(let i=1;i<=nf;i++){const fx=-3.5+(i-1)*(7/Math.max(1,nf-1||1));const fan=new T.Group();fan.name=`Fan ${i}`;fan.userData={slot:`Fan ${i}`,side:'front',anchor:[fx,.1,z-1]};box(fan,Math.min(1,6.5/nf),.78,.55,fx,-h/2+.52,z-1,0x35434a,`${tag} · hot-plug fan module`);tagExplode(fan,0,0,.85,.32);root.add(fan);}
  }else if(d.kind==='router'){
-  const qfp=new T.Group();qfp.name='QFP & CPU';qfp.userData={slot:'QFP & CPU',side:'front',anchor:[-.9,.1,0]};box(qfp,2,.54,1.75,-.9,-h/2+.44,0,0x77868a,'illustrative forwarding processor');for(let i=0;i<7;i++)box(qfp,2.1,.25,.06,-.9,-h/2+.72,-.25+i*.13,0x9a6a43,'processor heatsink fin');tagExplode(qfp,0,1.15,0,.42);root.add(qfp);
+  const qfp=new T.Group();qfp.name='QFP & CPU';qfp.userData={slot:'QFP & CPU',side:'front',anchor:[-.9,.1,0]};box(qfp,2,.54,1.75,-.9,-h/2+.44,0,0x77868a,'representative layout · forwarding processor');for(let i=0;i<7;i++)box(qfp,2.1,.25,.06,-.9,-h/2+.72,-.25+i*.13,0x9a6a43,'processor heatsink fin');tagExplode(qfp,0,1.15,0,.42);root.add(qfp);
   const bays=new T.Group();bays.name='NIM & SM Bays';bays.userData={slot:'NIM & SM Bays',side:'front',anchor:[2,.2,z-1]};for(let i=0;i<3;i++)box(bays,1.45,.44,1.3,1.8+i*1.55,h*.16,z-1.1,0x42535a,`Illustrative modular bay ${i+1}`);tagExplode(bays,0,.75,.8,.3);root.add(bays);
-  const mem=new T.Group();mem.name='DRAM & M.2';mem.userData={slot:'DRAM & M.2',side:'front',anchor:[2,-.1,0]};for(let i=0;i<3;i++)box(mem,.08,.34,1.4,1.2+i*.17,-h/2+.35,.2,0x277150,'illustrative memory DIMM');box(mem,.35,.045,.9,2,-h/2+.18,.2,0x275780,'illustrative storage device');tagExplode(mem,0,.9,0,.5);root.add(mem);
+  const mem=new T.Group();mem.name='DRAM & M.2';mem.userData={slot:'DRAM & M.2',side:'front',anchor:[2,-.1,0]};for(let i=0;i<3;i++)box(mem,.08,.34,1.4,1.2+i*.17,-h/2+.35,.2,0x277150,'representative layout · memory DIMM');box(mem,.35,.045,.9,2,-h/2+.18,.2,0x275780,'representative layout · storage device');tagExplode(mem,0,.9,0,.5);root.add(mem);
  }else if(d.kind==='firewall'){
-  const npu=new T.Group();npu.name='Crypto NPU';npu.userData={slot:'Crypto NPU',side:'front',anchor:[-.6,.1,0]};box(npu,1.9,.38,1.7,-.6,-.18,0,0x7e8990,'illustrative packet-acceleration package');for(let i=0;i<7;i++)box(npu,2,.24,.06,-.6,.05,-.25+i*.13,0x966947,'heatsink fin');tagExplode(npu,0,1.1,0,.42);root.add(npu);
-  const mgmt=new T.Group();mgmt.name='Mgmt Complex';mgmt.userData={slot:'Mgmt Complex',side:'front',anchor:[2,.08,.1]};box(mgmt,1.05,.25,.9,2,-.18,.1,0x829298,'illustrative control processor');box(mgmt,.35,.045,.9,2.9,-.28,.1,0x275780,'illustrative storage');tagExplode(mgmt,0,.85,0,.52);root.add(mgmt);
+  const npu=new T.Group();npu.name='Crypto NPU';npu.userData={slot:'Crypto NPU',side:'front',anchor:[-.6,.1,0]};box(npu,1.9,.38,1.7,-.6,-.18,0,0x7e8990,'representative layout · packet-acceleration package');for(let i=0;i<7;i++)box(npu,2,.24,.06,-.6,.05,-.25+i*.13,0x966947,'heatsink fin');tagExplode(npu,0,1.1,0,.42);root.add(npu);
+  const mgmt=new T.Group();mgmt.name='Mgmt Complex';mgmt.userData={slot:'Mgmt Complex',side:'front',anchor:[2,.08,.1]};box(mgmt,1.05,.25,.9,2,-.18,.1,0x829298,'representative layout · control processor');box(mgmt,.35,.045,.9,2.9,-.28,.1,0x275780,'representative layout · storage');tagExplode(mgmt,0,.85,0,.52);root.add(mgmt);
  }else if(d.kind==='patch'){
-  const cassette=new T.Group();cassette.name='LC Cassettes';cassette.userData={slot:'LC Cassettes',side:'front',anchor:[0,.1,z-1]};box(cassette,3.6,.42,1.1,-2,-.12,z-1,0x285565,'illustrative LC cassette 1');box(cassette,3.6,.42,1.1,2,-.12,z-1,0x285565,'illustrative LC cassette 2');tagExplode(cassette,0,.75,.65,.25);root.add(cassette);
-  const tray=new T.Group();tray.name='Splice Tray';tray.userData={slot:'Splice Tray',side:'rear',anchor:[0,.1,-.6]};box(tray,5,.12,1.4,0,-.3,-.7,0x33413f,'illustrative fiber-management tray');tagExplode(tray,0,1,0,.48);root.add(tray);
+  const cassette=new T.Group();cassette.name='LC Cassettes';cassette.userData={slot:'LC Cassettes',side:'front',anchor:[0,.1,z-1]};box(cassette,3.6,.42,1.1,-2,-.12,z-1,0x285565,'representative layout · LC cassette 1');box(cassette,3.6,.42,1.1,2,-.12,z-1,0x285565,'representative layout · LC cassette 2');tagExplode(cassette,0,.75,.65,.25);root.add(cassette);
+  const tray=new T.Group();tray.name='Splice Tray';tray.userData={slot:'Splice Tray',side:'rear',anchor:[0,.1,-.6]};box(tray,5,.12,1.4,0,-.3,-.7,0x33413f,'representative layout · fiber-management tray');tagExplode(tray,0,1,0,.48);root.add(tray);
  }
 
  const devPorts=basePorts(d);
@@ -797,6 +800,12 @@ function rackAssembly(c:Ctx,id:string,i:number,n:number,W:number,H:number,D:numb
  tagExplode(g,0,1+.15*i,0,.42+.06*i);c.root.add(g);
 }
 
+/** Server internals from vendor technical guides (CPU sockets, DIMM slots, riser count, fan modules). */
+const SERVER_INTERNALS:Record<string,{model:string;cpus:number;cpu:string;dimms:number;risers:number;fans:number}>={
+ r760:{model:'Dell PowerEdge R760',cpus:2,cpu:'Intel Xeon 4th/5th Gen Scalable',dimms:32,risers:3,fans:6},
+ r660:{model:'Dell PowerEdge R660',cpus:2,cpu:'Intel Xeon 4th/5th Gen Scalable',dimms:32,risers:2,fans:4},
+ 'dl380-g11':{model:'HPE ProLiant DL380 Gen11',cpus:2,cpu:'Intel Xeon 4th/5th Gen Scalable',dimms:32,risers:3,fans:6},
+};
 function buildRack(c:Ctx,scale:'map'|'inspect'){
  // Desktop units (u = 0: home routers, ONTs) keep their drawn height instead of a full rack unit.
  const {spec,kit,d}=c,u=deviceUnits(d)||spec.u||spec.h/U_H;

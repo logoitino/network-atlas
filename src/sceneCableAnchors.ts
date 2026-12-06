@@ -210,3 +210,14 @@ export function sceneCableCurve(a:SceneAnchor,b:SceneAnchor,twinax=false,minBend
  cable.add(new T.CubicBezierCurve3(middle,middle.clone().add(tangent),tail,b.point));
  return cable;
 }
+
+/** Tightest bend along a cable curve (m): smallest circumradius of consecutive sample triples, and where it occurs. */
+export function curveMinRadius(curve:T.Curve<T.Vector3>,samples=64):{radius:number;at:T.Vector3}{
+ let best=Infinity,at=curve.getPointAt(0);const p=Array.from({length:samples+1},(_,i)=>curve.getPointAt(i/samples));
+ for(let i=1;i<samples;i++){const a=p[i-1],b=p[i],c=p[i+1],ab=a.distanceTo(b),bc=b.distanceTo(c),ca=c.distanceTo(a);
+  const area=new T.Vector3().subVectors(b,a).cross(new T.Vector3().subVectors(c,a)).length()/2;if(area<1e-12)continue;
+  const r=ab*bc*ca/(4*area);if(r<best){best=r;at=b;}}
+ return {radius:best,at};
+}
+/** Cables whose drawn route bends tighter than their minimum bend radius (id → message), refreshed on each 3D build. */
+export const BEND_WARNINGS=new Map<string,string>();
