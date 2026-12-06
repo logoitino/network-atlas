@@ -50,6 +50,15 @@ export function clipPlanes(distance:number,boundsRadius:number):{near:number;far
 /** Frame-rate-independent damping: velocity factor after dt seconds for a per-1/60 s keep factor. */
 export const dampFactor=(keep:number,dt:number)=>Math.pow(Math.max(0,Math.min(.999,keep)),dt*60);
 
+/** Live rigs (newest last) so overlay UI — the view cube — can find the rig of whatever 3D view is on screen
+ without every scene threading a ref through. */
+const live:CameraRig[]=[];const liveSubs=new Set<()=>void>();
+export function rigs(){return live.slice();}
+// debug/QA hook: browser checks read rig state (camera above floor, zoom-to-cursor) without scene internals
+if(typeof window!=='undefined')(window as unknown as {__atlasRigs?:CameraRig[]}).__atlasRigs=live;
+export function onRigsChange(f:()=>void){liveSubs.add(f);return()=>{liveSubs.delete(f);};}
+/** The newest visible rig whose canvas sits inside `host` (or anywhere when host is omitted). */
+export function rigIn(host?:Element|null):CameraRig|undefined{for(let i=live.length-1;i>=0;i--){const r=live[i];if((r.dom as HTMLElement).isConnected===false)continue;if(host&&!host.contains(r.dom))continue;if((r.dom as HTMLElement).offsetParent===null&&typeof document!=='undefined')continue;return r;}return undefined;}
 export class CameraRig{
  readonly camera:PerspectiveCamera;readonly dom:HTMLElement;readonly target=new Vector3();
  private sph=new Spherical(10,Math.PI/3,Math.PI/4);private vTheta=0;private vPhi=0;private vPan=new Vector3();private vZoom=0;private zoomPoint:Vector3|null=null;
@@ -62,6 +71,7 @@ export class CameraRig{
   this.camera=camera;this.dom=dom;
   this.o={damping:.86,rotateSpeed:1,panSpeed:1,zoomSpeed:1,minFactor:1.25,maxFactor:6,minPolar:.02,maxPolar:Math.PI*.495,keys:true,...opts,front:opts.front??new Vector3(0,0,1)} as typeof this.o;
   this.sph.setFromVector3(camera.position.clone().sub(this.target));this.attach();
+  live.push(this);for(const f of liveSubs)f();
  }
  // ───────── public API ─────────
  /** Scene bounds: drives auto near/far and the max distance. */
@@ -97,11 +107,17 @@ export class CameraRig{
   this.camera.position.setFromSpherical(this.sph).add(this.target);this.camera.lookAt(this.target);
   const d=this.camera.position.distanceTo(this.bounds.center),{near,far}=clipPlanes(this.sph.radius,Math.max(this.bounds.radius,d-this.sph.radius+this.bounds.radius));
   if(Math.abs(this.camera.near-near)>near*.05||Math.abs(this.camera.far-far)>far*.05){this.camera.near=near;this.camera.far=far;this.camera.updateProjectionMatrix();}
-  this.o.onChange?.();return true;
+  this.o.onChange?.();for(const f of this.subs)f();return true;
  }
  /** True while orbiting/panning/zooming/gliding (scenes can pause hover picking). */
  get active(){return Boolean(this.drag||this.glide||Math.abs(this.vTheta)+Math.abs(this.vPhi)+Math.abs(this.vZoom)>1e-4||this.vPan.lengthSq()>1e-10);}
- dispose(){for(const f of this.off)f();this.off=[];}
+ dispose(){for(const f of this.off)f();this.off=[];const i=live.indexOf(this);if(i>=0){live.splice(i,1);for(const f of liveSubs)f();}}
+ /** Current orbit angles (radians): theta around +Y from the front axis, phi from +Y. */
+ get orientation(){return {theta:this.sph.theta,phi:this.sph.phi,radius:this.sph.radius};}
+ subscribe(f:()=>void){this.subs.add(f);return()=>{this.subs.delete(f);};}
+ /** F: frame the scene's selection (or the bounds when nothing is selected). */
+ frameSelection(){const b=this.o.selection?.();this.follow(b??this.bounds);}
+ private subs=new Set<()=>void>();
  // ───────── internals ─────────
  private radiusInView(){return Math.max(this.minDist,this.sph.radius*Math.sin(MathUtils.degToRad(this.camera.fov)/2)/1.15);}
  private presetDir(v:ViewPreset){const [x,y,z]=PRESET_DIR[v];const f=this.o.front.clone().setY(0).normalize(),r=new Vector3().crossVectors(new Vector3(0,1,0),f).normalize();return new Vector3().addScaledVector(r,x).addScaledVector(new Vector3(0,1,0),y).addScaledVector(f,z).normalize();}
@@ -129,7 +145,7 @@ export class CameraRig{
   if(this.o.keys){if(!el.hasAttribute('tabindex'))el.tabIndex=0;on('keydown',e=>{const k=e.key.toLowerCase(),s=e.shiftKey,step=24;
    const map:Record<string,()=>void>={arrowleft:()=>s?this.panBy(-step,0):this.orbitBy(-step,0),a:()=>s?this.panBy(-step,0):this.orbitBy(-step,0),arrowright:()=>s?this.panBy(step,0):this.orbitBy(step,0),d:()=>s?this.panBy(step,0):this.orbitBy(step,0),
     arrowup:()=>s?this.panBy(0,-step):this.orbitBy(0,-step),w:()=>s?this.panBy(0,-step):this.orbitBy(0,-step),arrowdown:()=>s?this.panBy(0,step):this.orbitBy(0,step),s:()=>s?this.panBy(0,step):this.orbitBy(0,step),
-    f:()=>{const b=this.o.selection?.();if(b)this.follow(b);},q:()=>this.zoomBy(160),e:()=>this.zoomBy(-160),'1':()=>this.setView('front'),'2':()=>this.setView('rear'),'3':()=>this.setView('left'),'4':()=>this.setView('right'),'5':()=>this.setView('top'),'6':()=>this.setView('bottom'),'0':()=>this.setView('iso')};
+    f:()=>this.frameSelection(),q:()=>this.zoomBy(160),e:()=>this.zoomBy(-160),'1':()=>this.setView('front'),'2':()=>this.setView('rear'),'3':()=>this.setView('left'),'4':()=>this.setView('right'),'5':()=>this.setView('top'),'6':()=>this.setView('bottom'),'0':()=>this.setView('iso')};
    const f=map[k];if(f&&!e.ctrlKey&&!e.metaKey&&!e.altKey){e.preventDefault();f();}});}
  }
 }

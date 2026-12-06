@@ -1,3 +1,4 @@
+import {serviceCables,servicePort,cordRetention} from './service';
 import {pullTabColour} from './optics';
 import {frontPortNumber,jackRow} from './panels';
 import {cableConnectors,type ConnectorSpec} from './cableSpec';
@@ -33,6 +34,20 @@ function brandPlace(s:PanelSpec,x0:number,y0:number,server:boolean):{x:number;y:
  const cands:[number,number][]=[[x0+(server?50:8),y0+s.h-4],[x0+14,y0+7.2],[x0+s.w-bw-34,y0+s.h-4],[x0+s.w-bw-14,y0+7.2]];
  for(const [x,y] of cands)if(x>x0+4&&x+bw<x0+s.w-4&&!hit(x,y,bw))return {x,y,...(fs!==5.6?{size:fs}:{})};
  return {x:x0+(server?50:8),y:y0+s.h-2.2,size:Math.min(fs,4)};
+}
+/** Seated console / power cords on this face: the moulded cord head inside the inlet (C13/C15/C19 bodies at true size)
+    and the vendor's retention part (wire bail, tie clip, strap, P-lock latch). */
+function cordHeads(board:Board,device:Device,face:'front'|'rear'){
+ const cords=serviceCables(board).filter(c=>c.a.device===device.id||c.b.device===device.id);if(!cords.length)return null;
+ return <g className="fp-cords">{cords.map(c=>{const end=c.a.device===device.id?c.a:c.b,sp=servicePort(device,end.port);if(!sp||sp.face!==face)return null;
+  const big=sp.conn==='C20'||sp.conn==='C19',w=big?11:9.2,h=big?8.4:7,x=sp.x-w/2,y=sp.y-h/2,col=c.media==='power'?'#16181b':'#3b82f6',ret=cordRetention(device,end.port);
+  return <g key={c.id}><rect x={x} y={y} width={w} height={h} rx="1.2" fill={col} stroke="#000" strokeWidth=".3"/>
+   {sp.conn==='C16'&&<rect x={x+w*.4} y={y-.2} width={w*.2} height="1.1" fill="#000"/>}
+   {ret==='wire-bail'&&<path d={`M${x-1} ${y+h} v${-h-1.2} h${w+2} v${h+1.2}`} fill="none" stroke="#c9d1d6" strokeWidth=".45"/>}
+   {ret==='tie-clip'&&<rect x={x-1.2} y={y+h*.35} width={w+2.4} height="1" fill="#e8e8e8"/>}
+   {ret==='strap'&&<rect x={x+w*.2} y={y-1.4} width={w*.6} height={h+2.8} rx=".6" fill="none" stroke="#2b2b2b" strokeWidth=".9"/>}
+   {ret==='p-lock'&&<rect x={x+w*.38} y={y+.6} width={w*.24} height="1.3" fill="#d23b3b"/>}
+   <title>{`${sp.label} · cord seated${ret!=='none'?` · retained by ${ret.replace('-',' ')}`:''}`}</title></g>;})}</g>;
 }
 /** One jack, drawn like the real part: shield/cage, contacts or LC bores, latch, LEDs, and what's plugged in. */
 function JackShape({j,stat,plug,lod,legendInk,spec}:{j:Jack;stat?:PortStat;plug?:Plug;lod:number;legendInk:string;spec:PanelSpec}){
@@ -198,6 +213,7 @@ function FaceplateImpl({board,device,selected,lod=1,side}:{board:Board;device:De
   {lod>=2&&<text x={x0+s.w-3} y={y0+s.h-2.4} textAnchor="end" className="fp-serial" style={{fill:legendInk}}>S/N LAB-{(device.id.replace(/[^a-z0-9]/gi,'').slice(-6)||'000000').toUpperCase()}</text>}
   {lod>=1&&s.poe&&<text x={x0+s.w-3} y={y0+5.4} textAnchor="end" className="fp-legend" style={{fill:legendInk}}>PoE+ · 802.3at</text>}
   {jacks}
+  {cordHeads(board,device,side??(/^rear/i.test(s.view)?'rear':'front'))}
   {selected&&<rect x={x0-9} y={y0-4} width={s.w+18} height={s.h+8} rx="4" className="fp-selected"/>}
  </g>;
 }

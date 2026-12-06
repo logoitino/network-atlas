@@ -514,7 +514,15 @@ function buildPlug(plug:T.Group,v:PortView){
   if(detail){part(0,H*.25,z0+d*.4,W*.3,H*.12,d*.6,cab,'RJ45 latch tab');part(0,-H*.02,z0-s*.12,W*.62,H*.44,s*.28,sharedMat(0xdfe8ec,0,0,.05,.2),'RJ45 clear plug');}
  };
  if(kind==='rj45'){rj45(f.lift*.4);return;}
- if(kind==='lc'){if(cab)for(const k of detail?[-1,1]:[0])part(k*W*.2,0,f.lift+s*.55,detail?W*.3:W*.62,H*.55,s*1.1,cab,'LC boot',true);return;}
+ // Duplex LC as shipped: a uniboot (one round boot, both ferrules, rotating latch — single-mode cords here, per
+ // cableSpec.cableConnectors) or a classic duplex pair (two boots joined by a duplex clip).
+ const uni=v.cable==='os2-lc-lc';
+ const lcPair=(dv:number,dn:number,spread:number,bw:number,bh:number,bd:number)=>{if(!cab)return;
+  if(!detail){part(0,dv,dn,bw*2.2,bh,bd,cab,uni?'LC uniboot':'LC boot',true);return;}
+  if(uni){part(0,dv,dn,spread*2+bw*.9,bh,bd*.55,cab,'LC uniboot head',true);part(0,dv,dn+bd*.5,bw*1.15,bh*.85,bd*.7,cab,'LC uniboot boot');part(0,dv+bh*.5,dn-bd*.15,spread*2,bh*.12,bd*.3,sharedMat(0xd9dee2,0,0,.1,.5),'uniboot polarity latch');return;}
+  for(const k of [-1,1])part(k*spread,dv,dn,bw,bh,bd,cab,'LC boot',true);
+  part(0,dv+bh*.42,dn-bd*.2,spread*2+bw*.6,bh*.14,bd*.3,sharedMat(0xd9dee2,0,0,.1,.5),'LC duplex clip');};
+ if(kind==='lc'){lcPair(0,f.lift+s*.55,W*.2,W*.3,H*.55,s*1.1);return;}
  const q=v.optic!=='none'&&isQsfpOptic(v.optic)?QSFP_OPTICS[v.optic]:undefined;
  const dac=v.cable==='sfp28-dac'||v.cable==='stack-cable'||v.cable==='qsfp28-4x25g-dac'||v.cable==='qsfpdd-2x100g-dac'||(!copperInCage&&v.optic==='DAC')||Boolean(q&&!q.dom);
  if(dac){
@@ -531,7 +539,7 @@ function buildPlug(plug:T.Group,v:PortView){
   if(q.cable==='qsfp28-aoc'){part(0,0,s*1.25,W*.5,H*.5,s*.9,sharedMat(PLUG_COLORS['qsfp28-aoc'],0,0,.15,.6),'AOC boot',true);return;}
   if(!cab)return;
   if(q.cable.startsWith('mpo'))part(0,H*.06,s*1.2,W*.62,H*.36,s,cab,q.cable==='mpo16-om4'?'MPO-16 boot':'MPO-12 boot',true);
-  else for(const k of detail?[-1,1]:[0])part(k*W*.16,H*.06,s*1.2,detail?W*.24:W*.5,H*.36,s,cab,'LC boot',true);
+  else lcPair(H*.06,s*1.2,W*.16,W*.24,H*.36,s);
   return;
  }
  if(v.optic==='none'||!isSfpOptic(v.optic))return;
@@ -539,7 +547,7 @@ function buildPlug(plug:T.Group,v:PortView){
  // Bail colour follows the usual convention: SR beige/black, LR blue, ER red, ZR/ZX white.
  part(0,-H*.3,s*.6,W*.82,H*.16,s*.18,sharedMat(v.optic==='SR'||v.optic==='LR'?PLUG_COLORS[v.optic]:SFP_OPTICS[v.optic].tab,0,0,.2,.45),'bail clasp');
  if(detail)part(0,H*.08,s*.56,W*.6,H*.36,s*.06,sharedMat(0x192326,0,0,.1,.8),'duplex LC bore');
- if(cab)for(const k of detail?[-1,1]:[0])part(k*W*.18,H*.06,s*1.1,detail?W*.28:W*.6,H*.42,s,cab,'LC boot',true);
+ lcPair(H*.06,s*1.1,W*.18,W*.28,H*.42,s);
 }
 
 /** Swap LED materials and rebuild plug groups in place from per-slot views. */

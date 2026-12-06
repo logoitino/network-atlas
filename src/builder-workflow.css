@@ -1338,3 +1338,29 @@ svg.builder-diagram.is-panning{background:transparent!important}
 @media (max-width:860px){.dock-stepper{display:none}}
 .lab-stage.workflow-stage{position:relative}.dock-stepper{top:48px}
 .dock-stepper{z-index:3}
+/* v31 E-7: guided exercises — lab first, catalog in a left drawer */
+.guided-layout{display:grid;grid-template-columns:minmax(300px,380px) minmax(0,1fr);align-items:start;min-height:calc(100dvh - 34px)}
+.guided-layout.drawer-closed{grid-template-columns:40px minmax(0,1fr)}
+.guided-layout[hidden]{display:none}
+.guided-drawer{position:sticky;top:34px;max-height:calc(100dvh - 34px);overflow:auto;border-right:1px solid var(--border,#2a3a42);background:#0f1c23}
+.guided-drawer-toggle{position:sticky;top:0;z-index:2;width:100%;min-height:30px;font-size:12px;text-align:left;padding:4px 10px;border-radius:0}
+.drawer-closed .guided-drawer-toggle{writing-mode:vertical-rl;min-height:140px;padding:10px 4px;text-align:center}
+.guided-drawer-body{padding:0 4px 12px}
+.guided-drawer-body .ex-catalog{grid-template-columns:1fr!important;padding:8px}
+.guided-lab{min-width:0}
+@media (max-width:860px){.guided-layout{grid-template-columns:1fr}.guided-drawer{position:static;max-height:none}}
+/* v31 E-5: view cube (shared camera rig) */
+.viewcube{position:absolute;z-index:6;right:12px;top:10px;display:grid;justify-items:center;gap:4px;padding:6px 6px 5px;background:rgba(255,255,255,.92);border:1px solid #cfd9de;border-radius:10px;box-shadow:0 6px 16px rgba(15,30,38,.14);user-select:none}
+.viewcube-stage{width:56px;height:56px;perspective:240px}
+.viewcube-cube{position:relative;width:56px;height:56px;transform-style:preserve-3d;transition:transform .12s linear}
+@media (prefers-reduced-motion:reduce){.viewcube-cube{transition:none}}
+.viewcube-face{position:absolute;inset:0;width:56px;height:56px;display:grid;place-items:center;font:700 10px/1 system-ui,sans-serif;color:#14232b;background:linear-gradient(#f7fafb,#e3eaee);border:1px solid #9fb1ba;border-radius:4px;backface-visibility:hidden;cursor:pointer;padding:0;min-height:0}
+.viewcube-face:hover{background:#d9f3e9;border-color:#16a37a;color:#0b5f45}
+.viewcube-face.f-front{background:linear-gradient(#e9f7f1,#cfeee2)}
+.viewcube-row{display:flex;gap:3px}.viewcube-row button{min-height:22px;padding:1px 7px;font-size:11px;border-radius:6px}
+.lab-stage:not(.tools-closed) .viewcube{right:12px}
+.lab-stage.tools-closed .viewcube{right:76px}
+.lab-stage.tools-closed .viewcube,.lab-stage .viewcube{right:12px}
+.scene:has(.scene-subbar) .viewcube{top:62px}
+.lab-stage:has(.viewcube) .dock-stepper{top:196px}
+.lab-stage:has(.scene-subbar):has(.viewcube) .dock-stepper{top:248px}

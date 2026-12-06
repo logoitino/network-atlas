@@ -46,7 +46,7 @@ export function DeviceTray({autoArmed,onAuto,labs=[],open,onToggle,kinds,itemPro
    {view==='dc'&&!query&&cat!=='cables'&&<div className="tray-actions"><button className="tray-act" onClick={onRack}>+ Rack</button>{onOpenRack&&<button className="tray-act" onClick={onOpenRack} title="21-inch Open Rack V3, 48 mm OpenU">+ Open Rack</button>}{racks>0&&<button className="tray-act" onClick={onAutoRack}>Auto-rack</button>}</div>}
    {!query&&cat==='labs'&&labs.map(l=><button key={l.id} className="palette-tile dtray-tile dtray-lab" onClick={l.run} aria-label={`Load ${l.label}`} title={l.sub}><span className="tile-text"><strong>{l.label}</strong><small>{l.sub}</small></span></button>)}
    {(!query&&(cat==='cables'||cat==='labs')?[]:items).map(it=><button key={it.model} className="palette-tile dtray-tile" aria-label={`Add ${it.label}`} title={`${it.brand} ${it.label}${it.sub?' · '+it.sub:''}\nClick to add, or drag onto the ${view==='dc'?'rack':'map'}.`} {...itemProps(it)}>
-    <PanelPreview kind={it.kind} model={it.model}/><span className="tile-text"><strong><RoleDot it={it}/>{it.label}</strong><small>{it.brand}</small></span>
+    <PanelPreview kind={it.kind} model={it.model}/>{(()=>{const [fam,mdl]=splitModel(it.label);return <span className="tile-text"><strong><RoleDot it={it}/>{mdl}</strong><small>{[it.brand,fam].filter(Boolean).join(' ')}</small></span>;})()}
    </button>)}
    {!query&&cat==='cables'&&onAuto&&<button className={`palette-tile dtray-tile dtray-cable dtray-auto${autoArmed?' armed':''}`} aria-pressed={Boolean(autoArmed)} aria-label="Automatic connection" title="Automatically choose the connection type: click a port, then the far-end port" onClick={onAuto}><svg viewBox="0 0 44 18" className="cable-glyph" aria-hidden="true"><path d="M24 1 L14 10 H21 L18 17 L30 7 H23 Z" fill="#e0a400" stroke="#8a6400" strokeWidth=".8"/></svg><span className="tile-text"><strong>Automatic</strong><small>Picks the right cable</small></span></button>}
    {showCables&&cables.map(t=><button key={t.type} className={`palette-tile dtray-tile dtray-cable${armedCable===t.type?' armed':''}`} aria-pressed={armedCable===t.type} aria-label={`Cable ${t.label}`} title={`${cableTooltip(t.type)}\n\nDrag onto a port, or click then click two ports.`} {...cableProps(t.type)}>
@@ -65,6 +65,13 @@ export function DeviceTray({autoArmed,onAuto,labs=[],open,onToggle,kinds,itemPro
 
 /* Slim vertical tool rail (Packet Tracer's common tools bar). */
 export type ToolMode='select'|'pan'|'inspect'|'delete'|'note'|'pdu';
+/** v31 (E-8): tiles show the model number on the bold line ("C9300-48P") and brand + family below ("Cisco Catalyst"),
+ so long names are no longer cut to "Catalyst C9300-4…". Labels without a model-number token stay whole. */
+export function splitModel(label:string):[string,string]{
+ const w=label.split(/\s+/),i=w.findIndex(x=>/\d/.test(x)&&x.length>1);
+ if(i<=0)return ['',label];
+ return [w.slice(0,i).join(' '),w.slice(i).join(' ')];
+}
 export function ToolRail({mode,setMode,actions,forceOpen}:{mode:ToolMode;setMode:(m:ToolMode)=>void;forceOpen?:boolean;actions:{id:string;label:string;key?:string;icon:string;run:()=>void;hidden?:boolean;badge?:number}[]}){
  const tools:[ToolMode,string,string,string][]=[
   ['select','Select / move','V','M5 3l13 8-6 1.5L9.5 19z'],['pan','Pan the view','H','M8 13V5.5a1.5 1.5 0 0 1 3 0V12M11 11V4.5a1.5 1.5 0 0 1 3 0V12M14 11.5V6a1.5 1.5 0 0 1 3 0v8a6 6 0 0 1-6 6h-1a6 6 0 0 1-5-3l-2-4a1.5 1.5 0 0 1 2.5-1.5L8 14'],

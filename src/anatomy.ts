@@ -186,6 +186,9 @@ export function ledState(board:Board,d:Device,ledId:string,opts:{booting?:boolea
   case 'PSU':return psuBad?L('solid amber',AMBER,false,'A PSU failed or is missing'):L('solid green',GREEN,false,'All PSUs OK');
   case 'PSU1':case 'PSU2':{const b=ps[Number(name.slice(3))-1];if(b?.blank)return L('off',OFF,false,`${name} bay blank (optional PSU not installed)`);return !b||b.ok?L('solid green',GREEN,false,`${name} OK`):L('solid amber',AMBER,false,`${name} ${b.installed?'failed / no input':'missing'}`);}
   case 'STAT':return L('solid green',GREEN,false,'Port LEDs show link status');
+  case 'ACTV':{const s=stackStatus(board,d);return s.up>=1?L('solid green',GREEN,false,'Active switch of the stack'):L('off',OFF,false,'Standalone (no stack)');}
+  case 'SPED':return L('off',OFF,false,'Speed mode not selected (press MODE)');
+  case 'STCK':{const s=stackStatus(board,d);return s.up>=2?L('solid green',GREEN,false,'Stack ring complete'):s.up===1?L('solid amber',AMBER,false,'Half ring: one stack link down'):L('off',OFF,false,'Not stacked');}
   case 'SPD':return L('off',OFF,false,'Speed mode not selected');
   case 'PoE':return poeFault?L('blinking amber',AMBER,true,'PoE fault'):L('off',OFF,false,'No PoE fault; PoE mode not selected');
   case 'BCN':case 'BEACON':case 'LOCATOR':case 'LOC':case 'ID':case 'UID':return beacon?L('blinking blue',BLUE,true,'Beacon on — locate this device'):L('off',OFF,false,'Beacon off');

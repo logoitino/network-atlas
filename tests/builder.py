@@ -133,8 +133,10 @@ def practice(page):
 
 def free_build(page):
  button,click,step,select,snap,port,summary,status,errors,_=run(page)
- for role in ['workstation','switch','server']:
-  select('Device type',role);click('Add device')
+ # v31 (E-4): one add path — the device tray (search + tiles); the dock's duplicate type/model form is gone
+ for q,tile in [('Precision','Add Precision 5680 Workstation'),('C9300','Add Catalyst C9300-48P'),('R760','Add PowerEdge R760 (2U)')]:
+  page.get_by_label('Search equipment').fill(q);click(tile)
+ page.get_by_label('Search equipment').fill('')
  w,s,z=[d['id'] for d in snap()['devices']]
  original=snap()['devices'][0]['x']
  nm={d['id']:d['name'] for d in snap()['devices']}  # tray devices take model-based hostnames (e.g. PC-1, C9300-48P-1)
@@ -170,7 +172,7 @@ def free_build(page):
 
 def dac_link(page):
  button,click,step,select,snap,port,summary,status,errors,_=run(page)
- select('Device type','server');click('Add device');click('Add device')
+ page.get_by_label('Search equipment').fill('R760');click('Add PowerEdge R760 (2U)');click('Add PowerEdge R760 (2U)');page.get_by_label('Search equipment').fill('')
  a,b=[d['id'] for d in snap()['devices']]
  step('Configure')
  for device in (a,b):

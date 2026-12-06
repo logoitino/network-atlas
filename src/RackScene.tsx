@@ -2,7 +2,7 @@
 const ledVisible=(o:T.Object3D,ts:number,reduced:boolean):boolean=>{const u=o.userData;if(u.portLed){if(u.ledColor==='off')return false;const hz=u.blinkHz as number|undefined;return reduced||!hz||Math.floor(ts*hz*2/1000)%2===0;}return reduced||Math.floor(ts/250)%2===0;};
 import {applyStudio,shadowCasting} from './studioLight';
 import {partDragGate} from './poses';
-import {serviceCables} from './service';
+import {serviceCables,cordRetention} from './service';
 import {applySwapPose,resetSwapPoses,swapPartAt,swapTargets,worldPerMetre,type SwapPart,type SwapPose} from './chassis';
 import {minBendM} from './cableSpec';
 import {curveMinRadius,BEND_WARNINGS} from './sceneCableAnchors';
@@ -164,6 +164,13 @@ function addPhysicalCables(layer:T.Object3D,board:Board,appliances:Map<string,Sc
   if(dressed){route=routeVia(worldSocket(a),worldSocket(b),mgrs!,lane++,c.type?minBendM(c.type):0);const pa=at(board,c.a.device)?.kind==='patch',pb=at(board,c.b.device)?.kind==='patch';const mb=c.type?minBendM(c.type):.03;
    // Structured cabling leaves a small service loop at the patch-panel end (re-termination slack), never tighter than the bend radius.
    if(pa||pb)route=serviceLoop(route,Math.max(mb,.012),pb?route.length-4:3);routes.push(route);}
+  // Desk/room device to racked gear (QA31a B-6): the cord drops to a floor box / wall-plate keystone under the device,
+  // the permanent link runs along the floor (raised-floor / cable path) to the rack and up its vertical manager.
+  if(!route&&routing&&(Boolean(ra)!==Boolean(rb))){const desk=ra?worldSocket(b):worldSocket(a),rk=ra?worldSocket(a):worldSocket(b),slot=(ra??rb)!,fy=.012;
+   const dOut=desk.point.clone().addScaledVector(desk.normal,.06),rOut=rk.point.clone().addScaledVector(rk.normal,.06),side=slot.x+(rk.point.x>=slot.x?1:-1)*(slot.half+.045);
+   const pts=[desk.point.clone(),dOut,new T.Vector3(dOut.x,fy,dOut.z),new T.Vector3(side,fy,dOut.z),new T.Vector3(side,fy,rOut.z),new T.Vector3(side,rOut.y,rOut.z),rOut,rk.point.clone()];
+   route=ra?pts.reverse():pts;
+   const box=new T.Mesh(FLOOR_BOX_GEO,FLOOR_BOX_MAT);box.position.set(dOut.x,.006,dOut.z);box.raycast=()=>{};box.name=`floor box / wall-plate drop ${c.id}`;layer.add(box);}
   const curve=route?roundedPath(route,Math.max(c.type?minBendM(c.type):.02,.02)):ra&&rb&&routing?managedCurve(worldSocket(a),worldSocket(b),ra,rb,routing.trayY,lane++):sceneCableCurve(worldSocket(a),worldSocket(b),Boolean(c.type&&CABLE_TYPES[c.type].material==='copper'&&c.media==='fiber'),c.type?minBendM(c.type):0);
   curves.set(c.id,curve);
   // Minimum bend radius: flag a direct route that kinks tighter than the cable allows (tray routes use managed corners).
@@ -186,9 +193,14 @@ function addPhysicalCables(layer:T.Object3D,board:Board,appliances:Map<string,Sc
   const curve=sceneCableCurve(worldSocket(a),worldSocket(z),false,c.type?minBendM(c.type):0);
   const cord=new T.Mesh(new T.TubeGeometry(curve,24,radius*(c.media==='power'?1.3:.8),6,false),new T.MeshStandardMaterial({color:new T.Color(CABLE_STYLE[c.type!]?.color??'#64748b'),roughness:.6,metalness:.05}));
   cord.raycast=()=>{};cord.name=`${c.media} cord ${c.id}`;cord.userData.serviceCableId=c.id;layer.add(cord);
+  // cord heads seated in both sockets (moulded C13/C15/C19 body along the socket normal), plus the vendor retention clip
+  for(const [sk,end] of [[a,c.a],[z,c.b]] as const){const w=worldSocket(sk),dv=at(board,end.device);const head=new T.Mesh(CORD_HEAD_GEO,c.media==='power'?CORD_HEAD_MAT:CON_HEAD_MAT);head.position.copy(w.point).addScaledVector(w.normal,.012);head.lookAt(w.point.clone().add(w.normal));head.raycast=()=>{};head.name=`cord head ${c.id}`;layer.add(head);
+   const ret=dv?cordRetention(dv,end.port):'none';if(ret!=='none'){const clip=new T.Mesh(CLIP_GEO,CLIP_MAT);clip.position.copy(head.position).addScaledVector(w.normal,-.004);clip.quaternion.copy(head.quaternion);clip.raycast=()=>{};clip.name=`cord retention ${ret}`;layer.add(clip);}}
  }
 }
 
+const FLOOR_BOX_GEO=new T.BoxGeometry(.08,.012,.08),FLOOR_BOX_MAT=new T.MeshStandardMaterial({color:0x9aa3a9,metalness:.5,roughness:.4});
+const CORD_HEAD_GEO=new T.BoxGeometry(.034,.026,.024),CORD_HEAD_MAT=new T.MeshStandardMaterial({color:0x16181b,roughness:.6}),CON_HEAD_MAT=new T.MeshStandardMaterial({color:0x3b82f6,roughness:.55}),CLIP_GEO=new T.TorusGeometry(.026,.0018,4,12),CLIP_MAT=new T.MeshStandardMaterial({color:0xc9d1d6,metalness:.6,roughness:.35});
 const BLANK_GEO=new T.BoxGeometry(1.14,.086,.012),BLANK_MAT=new T.MeshStandardMaterial({color:0x111416,roughness:.7,metalness:.2});
 const OUTLET_GEO=new T.BoxGeometry(.02,.016,.008),OUTLET_MAT=new T.MeshStandardMaterial({color:0x0a0b0c,roughness:.8});
 const CORD_MAT=new T.LineBasicMaterial({color:0x121417});
@@ -604,6 +616,7 @@ export function RackScene({
   const pMove=(e:PointerEvent)=>{
    if(pend){const g=partDragGate(pend,performance.now(),e.clientX,e.clientY);if(g==='orbit')pend=null;else if(g==='drag'){drag=pend;pend=null;portDown=null;controls.enabled=false;}else return;}
    if(drag){const dm=((e.clientX-drag.x)*drag.sx+(e.clientY-drag.y)*drag.sy)/drag.pxPerM;dragCb.current?.(drag.device,drag.part,drag.slot,Math.round(dm*1000)/1000);return;}
+   if(controls.active)return; // camera moving: pause hover picking
    const {device:hid,port}=pick(e);
    overlay.hover(port);emitHover(port);
    renderer.domElement.style.cursor=port||hid?'pointer':cbRef.current.panMode?'move':'grab';
@@ -966,6 +979,7 @@ export function NetworkScene({
     }
     return;
    }
+   if(controls.active)return; // camera moving: pause hover picking
    const {device:hid,port}=pick(e);
    overlay.hover(port);emitHover(port);
    renderer.domElement.style.cursor=port?'pointer':hid?'grab':cb.current.panMode?'move':'default';

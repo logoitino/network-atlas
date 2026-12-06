@@ -169,3 +169,17 @@ export function consoleSource(b:Board,d:Device):{device:Device;port:string;via:s
 }
 /** Data ports never include service ports: guard for callers that mix them. */
 export const isDataPort=(d:Device,port:string)=>ports(d).includes(port);
+
+/** How a seated power cord is held in its inlet/outlet, as the vendor ships it: Cisco Catalyst PSUs have a wire
+    power-cord retainer (C9300 HIG: "thread the cord through the power cord retainer"; 1900 W uses a cable-tie clip),
+    Dell/HPE servers a hook-and-loop retention strap, IEC C19/C20 high-current cords a latching (P-lock style) connector on
+    the PDU end; plain C13/C14 elsewhere are friction-fit. */
+export function cordRetention(d:Device,port:string):'wire-bail'|'tie-clip'|'strap'|'p-lock'|'none'{
+ const sp=servicePort(d,port);if(!sp||(sp.kind!=='inlet'&&sp.kind!=='outlet'))return 'none';
+ if(sp.kind==='outlet')return sp.conn==='C19'?'p-lock':'none';
+ const pid=psuSpec(d)?.pid??'',brand=panelSpec(d).brand.toLowerCase();
+ if(/PWR-C1-1900/.test(pid))return 'tie-clip';
+ if(/cisco/.test(brand)&&/^PWR-C[1-6]/.test(pid))return 'wire-bail';
+ if(d.kind==='server'&&/dell|hpe/.test(brand))return 'strap';
+ return sp.conn==='C20'?'p-lock':'none';
+}

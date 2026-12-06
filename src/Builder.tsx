@@ -86,6 +86,7 @@ import {cableLength as runLength,lengthLabel as runLengthLabel} from './path/len
 import {Carry3D} from './ui/dnd/Carry3D';
 import {FacilityPanel} from './dc/DcFacility';
 import {hasFacilityPanel} from './dc/devicePower';
+import {ViewCube} from './motion/ViewCube';
 import {SwapBench,type SwapJob} from './ui/dnd/SwapBench';
 import {swapPlan} from './poses';
 import {psuBays as psuBaysOf,fanBays as fanBaysOf,psuCapacity,opticsForPort,portOptic} from './hardware';
@@ -1493,6 +1494,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
      </div>
     )}
 
+    {(!show2D||chassisOpen)&&<ViewCube host={canvasRef.current} label={chassisOpen?'Chassis':view==='dc'?'Rack':'Bench'}/>}
     {!chassisOpen&&!floorMode&&<ToolRail mode={toolMode} setMode={chooseTool} forceOpen={tourOpen} actions={[
      {id:'zin',label:'Zoom in',icon:'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-4-4M8 11h6M11 8v6',run:()=>zoomMap(1.2),hidden:!show2D},
      {id:'zout',label:'Zoom out',icon:'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-4-4M8 11h6',run:()=>zoomMap(.83),hidden:!show2D},
@@ -1553,10 +1555,8 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
      <>
       {tool==='device'&&<>
        <h2>Add equipment</h2>
-       <p className="workflow-copy">Fastest: drag gear from the palette on the map, then drag from one port dot to another to cable it. Click any device or port to configure it right there. Use this panel to pick a specific model first.</p>
-       <label>Device type<select aria-label="Device type" value={kind} onChange={e=>{const next=e.target.value as Kind;setKind(next);setModelChoice(applianceModels[next][0].key);}}>{Object.entries(catalog).map(([id,x])=><option key={id} value={id}>{x.name}</option>)}</select></label>
-       <label>Hardware model<select aria-label="Real hardware model" value={modelChoice} onChange={e=>setModelChoice(e.target.value)}>{applianceModels[kind].map(m=><option key={m.key} value={m.key}>{m.brand} · {m.model}</option>)}{kind==='switch'&&Object.entries(references).map(([id,r])=><option key={id} value={'reference:'+id}>{r.brand} · {r.model}</option>)}</select></label>
-       <div className="workflow-row"><button className="primary" onClick={add}>Add device</button>{board.devices.length>=2&&<button onClick={()=>setStep('cables')}>Go to Connect</button>}</div>
+       <p className="workflow-copy">Pick gear in the device tray below the map: browse a category or search by model ("C9300", "R760", "UCG"), then drag a tile onto the map or a rack U — or focus a tile and press Enter to add it. Hover a tile for its model details. Drag from one port to another to cable it; click any device or port to configure it.</p>
+       <div className="workflow-row"><button className="primary" onClick={()=>{const el=document.querySelector<HTMLInputElement>('[aria-label="Search equipment"]');el?.focus();el?.select();}}>Search the device tray</button>{board.devices.length>=2&&<button onClick={()=>setStep('cables')}>Go to Connect</button>}</div>
        {view==='network'&&!board.devices.length&&!board.racks.length&&<div className="workflow-hint practice-start"><strong>Wiring practice</strong><p>Start with four staged devices. You’ll make three links, configure access and trunk ports, then trace one VLAN end to end.</p><button onClick={()=>{replace(wiringPractice(),'Practice staged: start with the workstation → access switch link.');setNet3d(false);setStep('cables');window.setTimeout(()=>fitRef.current(),0);}}>Start wiring practice</button></div>}
        {view==='dc'&&<details><summary>Add a rack</summary><label>Rack name<input value={rackName} maxLength={40} onChange={e=>setRackName(e.target.value)}/></label><label>Rack height (U)<input type="number" min="6" max="48" value={height} onChange={e=>setHeight(Number(e.target.value))}/></label><button onClick={rack}>Add rack</button></details>}
        {board.devices.length>0&&<details className="device-details"><summary>Device details{d?` · ${d.name}`:''}</summary>

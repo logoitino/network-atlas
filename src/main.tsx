@@ -113,14 +113,21 @@ function labPage():LabPage{const hash=location.hash.slice(1);return hash==='guid
 function Workspace(){
  const [page,setPage]=useState<LabPage>(labPage);
  useEffect(()=>{const update=()=>setPage(labPage());addEventListener('hashchange',update);return()=>removeEventListener('hashchange',update);},[]);
+ const [drawer,setDrawer]=useState(()=>innerWidth>=1100);
  function go(next:LabPage){setPage(next);if(location.hash!=='#'+next)location.hash=next;}
  return <>
   <nav className="workspaces" aria-label="Lab workspaces">
    <span className="workspace-label">NETWORK ATLAS</span>
    {LABS.map(([id,name])=><button key={id} aria-pressed={page===id} onClick={()=>go(id)}>{name}</button>)}
   </nav>
-  {page==='guided'&&<ExerciseCatalog onOpen={id=>{saveExerciseState({id,startedAt:Date.now(),fresh:true,open:true});go('network');}}/>}
-  <div hidden={page!=='guided'}><App/></div>
+  {/* v31 (E-7): the guided lab starts above the fold; the exercise gallery is a collapsible left drawer beside it */}
+  <div className={`guided-layout${drawer?'':' drawer-closed'}`} hidden={page!=='guided'}>
+   {page==='guided'&&<aside className="guided-drawer" aria-label="Exercise catalog">
+    <button className="guided-drawer-toggle" aria-expanded={drawer} onClick={()=>setDrawer(o=>!o)} title={drawer?'Hide the exercise catalog':'Show the exercise catalog'}>{drawer?'‹ Exercises':'Exercises ›'}</button>
+    {drawer&&<div className="guided-drawer-body"><ExerciseCatalog onOpen={id=>{saveExerciseState({id,startedAt:Date.now(),fresh:true,open:true});go('network');}}/></div>}
+   </aside>}
+   <div className="guided-lab"><App/></div>
+  </div>
   {page!=='guided'&&<Builder view={page==='datacenter'?'dc':page==='world'?'world':'network'} career={page==='career'} onNavigate={p=>go(p)}/>}
  </>;
 }

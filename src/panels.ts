@@ -60,10 +60,10 @@ export const usesPanelPorts=(d:D)=>{const m=defaultPanelModel(d);return Boolean(
 const LEGEND:Record<string,string[]>={
  'arista-7060x6-64pe':['STATUS','FAN','PSU1','PSU2'],'arista-7050dx4-32s':['STATUS','FAN','PSU1','PSU2'],'arista-7050cx4-24d8':['STATUS','FAN','PSU1','PSU2'],'arista-7280cr3a-32d4':['STATUS','FAN','PSU1','PSU2'],'arista-720xp-48zc2':['STATUS','FAN','PSU'],'arista-722xpm-48zy8':['STATUS','FAN','PSU'],'arista-710p-16p':['STATUS','POE','LOCATOR'],'nexus-9508':['STS','FAN','PSU'],'arista-7804r4':['STATUS','FAN','PSU'],
  'c9200-48p':['SYST','STAT','PoE','BEACON','STACK'],'ex4400-48p':['ALM','SYS','MST'],'c9407r':['SYS','FAN','PSU'],
- 'archer-ax55':['PWR','INTERNET','WIFI'],'c9300x-48hx':['SYST','STAT','SPD','BEACON','STACK'],'cx6100-48g':['HEALTH','LOCATOR'],'ex2300-48p':['ALM','SYS','MST'],'fs-148f-poe':['STATUS','PWR'],
+ 'archer-ax55':['PWR','INTERNET','WIFI'],'c9300x-48hx':['BEACON','SYST','ACTV','STCK','SPED','PoE'],'cx6100-48g':['HEALTH','LOCATOR'],'ex2300-48p':['ALM','SYS','MST'],'fs-148f-poe':['STATUS','PWR'],
  'arista-7050cx3-32s':['STATUS','FAN','PSU1','PSU2'],'arista-7280sr3-48yc8':['STATUS','FAN','PSU1','PSU2'],'nexus-9336c-fx2':['STS','ENV','BCN'],
  'nexus-93180yc-fx3':['STS','BCN'],'qfx5120-48y':['ALM','SYS'],'cx-8325-jl625a':['HLTH','LOC'],
- 'c9300-48p':['SYST','STAT','PoE','BEACON','STACK'],'c9200l-24p-4x':['SYST','STAT','PoE','BEACON'],'c9500-48y4c':['SYST','BCN'],'ex4300-48p':['ALM','SYS'],'cx6300m-48p':['HLTH','LOC'],
+ 'c9300-48p':['BEACON','SYST','ACTV','STCK','SPED','PoE'],'c9200l-24p-4x':['SYST','STAT','PoE','BEACON'],'c9500-48y4c':['SYST','BCN'],'ex4300-48p':['ALM','SYS'],'cx6300m-48p':['HLTH','LOC'],
  'mx204':['ALM','SYS'],
  'wedge100s-32x':['SYS','FAN','PSU1','PSU2'],'wedge400':['SYS','FAN','PSU1','PSU2'],'minipack':['SYS','FAN','PSU','SCM'],'minipack2':['SYS','FAN','PSU','SCM'],'backpack':['SYS','FAN','PSU','FC'],'arista-7368x4':['STATUS','FAN','PSU1','PSU2'],
  'yosemite-v3':['PWR','ID'],'tioga-pass':['PWR','ID'],'grand-teton':['PWR','GPU','NIC'],'bryce-canyon':['PWR','HDD'],'orv3-power-shelf':['AC','DC','ALM'],'orv3-bbu-shelf':['CHG','BKP','ALM'],'c8300-2n2s-4t2x':['SYS'],'fpr-1140':['PWR','STAT'],'pa-3220':['PWR','STS','HA'],'fortigate-100f':['PWR','STATUS','HA'],
@@ -176,7 +176,7 @@ function otherFace(d:D,s:PanelSpec,side:PanelSide):PanelSpec{
  const fanLeft=!REAR_PSU_LEFT(s.brand)||prof.feed==='busbar';
  for(let i=0;i<fans;i++)extras.push({kind:'module',x:fanLeft?-W/2+ear+i*(fw+3):W/2-ear-(fans-i)*(fw+3),y:-fh/2,w:fw,h:fh,fill:'#2b3035',text:`FAN ${i+1} ${flow==='back-to-front'?'⊗':'⊙'}`});
  // Airflow legend in the free centre strip under the ground lug (clear of the brand line at the bottom-left).
- if(s.fans!==0)extras.push({kind:'text',x:-26,y:Math.min(H/2-8,sy+19),w:50,h:7,text:flow==='back-to-front'?'⊗ back-to-front':'⊙ front-to-back',label:flow==='back-to-front'?'Airflow: intake at the rear (back-to-front)':'Airflow: exhaust at the rear (front-to-back)'});
+ if(s.fans!==0)extras.push({kind:'text',x:-26,y:Math.min(H/2-8,sy+19),w:50,h:7,text:flow==='back-to-front'?'⊗ AIR B→F':'⊙ AIR F→B',label:flow==='back-to-front'?'Airflow: intake at the rear (back-to-front)':'Airflow: exhaust at the rear (front-to-back)'});
  if(!extras.length)extras.push({kind:'text',x:-W/4,y:-6,w:W/2,h:12,text:jacks.length?'Rear · power input only':'Rear · no ports'});
  return {...base,view:'Rear · power & cooling',jacks,extras,note:`Rear: ${prof.feed==='busbar'?'48 V busbar connection':`${prof.psuCount} × ${prof.psuW} W PSUs`}${fans?`, ${fans} fan trays`:''}. ⊙ = air leaves toward you, ⊗ = air enters. ${prof.illustrative?'Power figures are typical, illustrative.':''}`.trim()};
 }
@@ -354,12 +354,15 @@ function baseSpec(d:D):PanelSpec{
   // Catalyst C9300-48P: 48 × 1G RJ-45 in four blocks of 12 (odd top, even bottom) + C9300-NM-8X module.
   const rj=field(48,{x0:-126,y0:-9,pitch:8.9,rowGap:10.5,block:6,blockGap:3.6,w:7.8,h:7.4,type:'rj45',conn:'RJ45',name:n=>`Gi1/0/${n}`,slot:cu4});
   const up=cages(8,{x0:119,y0:-9,pitch:10.5,rowGap:10.5,w:9,h:6.4,type:'sfp',conn:'SFP+',name:i=>`Te1/1/${i}`,slot:fo2});
-  return rack({u:1,body:'#1f2327',bezel:'#3a4047',ink:'#e9eef0',brand:'Cisco',model:'C9300-48P',view:'Front',jacks:[...rj,...up,...C9300_FRONT_USB],extras:[{kind:'module',x:116,y:-13,w:46,h:27,fill:'#2b3035'},...leds(-158,3),beaconLed(-158),{kind:'led',x:-146,y:-8,w:3,h:3,fill:'#3fd27c',label:'STACK'}],...c9300Rear(STACK_FAMILY['c9300-48p'],'PWR-C1-715WAC-P','FAN-T1')});
+  return rack({u:1,body:'#1f2327',bezel:'#3a4047',ink:'#e9eef0',brand:'Cisco',model:'C9300-48P',view:'Front',jacks:[...rj,...up,...C9300_FRONT_USB],extras:[{kind:'module',x:116,y:-13,w:46,h:27,fill:'#2b3035'},...C9300_LEDS],...c9300Rear(STACK_FAMILY['c9300-48p'],'PWR-C1-715WAC-P','FAN-T1')});
  }
  if(d.kind==='router'){
   // Catalyst 8300-2N2S-4T2X (2RU): two NIM + two SM bays, 4 × 1G RJ-45, 2 × 10G SFP+.
   const jacks:Jack[]=[0,1,2,3].map(i=>({x:30+i*13,y:20,w:10,h:8,type:'rj45' as const,conn:'RJ45' as const,label:`GigabitEthernet0/0/${i}`,slot:i<2?`Cu${i+1}`:undefined}));
   [4,5].forEach((n,i)=>jacks.push({x:90+i*14,y:20.5,w:11,h:7,type:'sfp',conn:'SFP+',label:`TenGigabitEthernet0/0/${n}`,slot:`Fo${i+1}`}));
+  // I/O side service ports (C8300 hardware installation guide, Figure 3 / Table 3): USB-A 3.0 (USB 0), RJ-45 console,
+  // micro-USB console and USB-C 3.0 (USB 1).
+  jacks.push({x:-62,y:23,w:8,h:4,type:'usb',conn:'USB',label:'USB 0 · Type-A 3.0'},{x:-50,y:20,w:10,h:8,type:'rj45',conn:'management',label:'CON · RJ-45 console'},{x:-36,y:23,w:5,h:3,type:'usb',conn:'USB',label:'Micro-USB console'},{x:-27,y:23,w:6,h:3,type:'usb',conn:'USB',label:'USB 1 · Type-C 3.0'});
   return rack({u:2,body:'#2b3036',bezel:'#474e55',ink:'#e9eef0',brand:'Cisco',model:'C8300-2N2S-4T2X',view:'Front',jacks,extras:[{kind:'module',x:-160,y:-38,w:150,h:30,fill:'#3a4048',text:'SM 1'},{kind:'module',x:-2,y:-38,w:150,h:30,fill:'#3a4048',text:'SM 2'},{kind:'module',x:-160,y:-2,w:84,h:22,fill:'#363c43',text:'NIM 1'},{kind:'module',x:-70,y:-2,w:84,h:22,fill:'#363c43',text:'NIM 2'},{kind:'led',x:150,y:20,w:3,h:3,fill:'#3fd27c'}]});
  }
  if(d.kind==='firewall'){
@@ -464,6 +467,15 @@ type MetaSlots=Record<number,string>;
 const fb=(pim:number,port:number)=>`eth${pim}/${port}/1`;
 /** Horizontal status-LED row; the decal writes the legend to the right of each LED. */
 const ledRow=(x0:number,y:number,n:number,step=15):Extra[]=>Array.from({length:n},(_,i)=>({kind:'led',x:x0+i*step,y,w:3,h:3,fill:'#3fd27c'}));
+/** 64 × OSFP in 2 RU as built: landscape cages in belly-to-belly pairs (upper cage right side up, lower one upside down —
+    NVIDIA SN5000 user manual §6.7.2), 16 columns × 2 pairs. Ports 1–32 in the upper pair row (odd upper, even lower),
+    33–64 in the lower pair row. 32 landscape OSFP (22.6 mm) cannot fit across a 19-inch face. */
+function osfp64(name:(p:number)=>string,legendOf:(p:number)=>string,x0=-128,pitch=16.2):Jack[]{
+ const out:Jack[]=[];
+ for(let p=1;p<=64;p++){const pair=p<=32?0:1,k=(p-1)%32,col=Math.floor(k/2),lower=k%2===1;
+  out.push({x:x0+col*pitch+Math.floor(col/8)*3,y:-36+pair*40+(lower?11.5:0),w:15.9,h:9.2,type:'qsfp',conn:'OSFP',label:name(p),legend:legendOf(p)});}
+ return out;
+}
 const ledCol=(x:number,y0:number,n:number,step=6):Extra[]=>Array.from({length:n},(_,i)=>({kind:'led',x,y:y0+i*step,w:3,h:3,fill:'#3fd27c'}));
 /** Column-paired cage grid (1 top, 2 below, 3 top …) with per-port name and slot. */
 function grid(n:number,o:{x0:number;y0:number;pitch:number;rowGap:number;rows?:number;w:number;h:number;conn:Conn;name:(p:number)=>string;slots?:MetaSlots;first?:number}):Jack[]{
@@ -629,7 +641,7 @@ function newSpec(m:string|undefined):PanelSpec|undefined{
   case 'c9300x-48hx':{
    const rj=field(48,{x0:-126,y0:-9,pitch:8.9,rowGap:10.5,block:6,blockGap:3.6,w:7.8,h:7.4,type:'rj45',conn:'RJ45',name:n=>`TenGigabitEthernet1/0/${n}`,slot:()=>undefined});
    const nm=cages(8,{x0:119,y0:-9,pitch:10.5,rowGap:10.5,w:9,h:6.4,type:'sfp',conn:'SFP28',name:i=>`TwentyFiveGigE1/1/${i}`,slot:()=>undefined});
-   return rack({u:1,body:'#1f2327',bezel:'#3a4047',ink:'#e9eef0',brand:'Cisco',model:'Catalyst C9300X-48HX · 48 × mGig UPOE+, C9300X-NM-8Y',view:'Front',jacks:[...rj,...nm,...C9300_FRONT_USB],extras:[{kind:'module',x:116,y:-13,w:46,h:27,fill:'#2b3035'},...leds(-158,3),{kind:'led',x:-158,y:10,w:3,h:3,fill:'#3b82f6',label:'BEACON'},{kind:'led',x:-146,y:-8,w:3,h:3,fill:'#3fd27c',label:'STACK'}],...c9300Rear(STACK_FAMILY['c9300x-48hx'],'PWR-C1-1900WAC-P','FAN-T4'),fans:3,
+   return rack({u:1,body:'#1f2327',bezel:'#3a4047',ink:'#e9eef0',brand:'Cisco',model:'Catalyst C9300X-48HX · 48 × mGig UPOE+, C9300X-NM-8Y',view:'Front',jacks:[...rj,...nm,...C9300_FRONT_USB],extras:[{kind:'module',x:116,y:-13,w:46,h:27,fill:'#2b3035'},...C9300_LEDS],...c9300Rear(STACK_FAMILY['c9300x-48hx'],'PWR-C1-1900WAC-P','FAN-T4'),fans:3,
     note:'48 × 100M–10G multigigabit UPOE+ (90 W) RJ-45; uplinks shown with the C9300X-NM-8Y (8 × 1/10/25G SFP28) network module. Stacking and power-stack ports at the rear are not modeled.'});
   }
   case 'cx6100-48g':{
@@ -688,8 +700,12 @@ const NO_REAR_SERVICE=new Set(['ms120-48lp','mx68','pdu-1u-nema']);
 export const STACK_FAMILY:Record<string,string>={'c9300-48p':'StackWise-480','c9300x-48hx':'StackWise-1T','c9200-48p':'StackWise-160','ex4300-48p':'Virtual Chassis (QSFP+ VC ports)'};
 /** StackPower connectors (C9300 / C9300X rear, beside the StackWise ports): power sharing across a stack. */
 export const STACKPOWER:Extra[]=[{kind:'module',x:18,y:2,w:11,h:8,fill:'#3d4a57',text:'SP1',label:'StackPower 1 (CAB-SPWR cable)'},{kind:'module',x:31,y:2,w:11,h:8,fill:'#3d4a57',text:'SP2',label:'StackPower 2 (CAB-SPWR cable)'}];
+/** C9300 front, left to right (Cisco C9300 HIG Figure 1): Beacon LED in the UID button, the status LED column
+    (SYST, ACTV, STCK, SPED, PoE — Tables 4–8) with the MODE button under it, then the USB mini-B console and USB-A. */
+const C9300_LEDS:Extra[]=[{kind:'led',x:-164,y:-3,w:4,h:4,fill:'#3b82f6',label:'BEACON'},
+ ...['SYST','ACTV','STCK','SPED','PoE'].map((n,i):Extra=>({kind:'led',x:-155,y:-16+i*5.2,w:2.6,h:2.6,fill:'#3fd27c',label:n}))]; // the MODE button itself comes from the shared front-button list (FRONT_BUTTONS)
 /** C9300 front: USB mini-B console (5-pin) and USB 2.0 Type-A beside the LED block (Cisco C9300 HIG). */
-const C9300_FRONT_USB:Jack[]=[{x:-139,y:4,w:6,h:3.5,type:'usb',conn:'USB',label:'USB mini-B console (5-pin)'},{x:-140,y:11,w:8,h:3.5,type:'usb',conn:'USB',label:'USB 2.0 Type-A (images, config)'}];
+const C9300_FRONT_USB:Jack[]=[{x:-135,y:-12,w:6,h:3.5,type:'usb',conn:'USB',label:'USB mini-B console (5-pin)'},{x:-136,y:-4,w:8,h:3.5,type:'usb',conn:'USB',label:'USB 2.0 Type-A (images, config)'}];
 /** Catalyst 9300 / 9300X rear panel, left to right (Cisco C9300 Hardware Installation Guide, Figure 5): USB 3.0 SSD
     port, MGMT RJ-45, StackWise ports, PSU 1 and PSU 2, BEACON LED, RJ-45 CONSOLE, three fan modules, StackPower. */
 function c9300Rear(family:string,psuPid:string,fanPid:string):{rearJacks:Jack[];rearExtras:Extra[];rearFull:true;rearNote:string}{
@@ -701,7 +717,7 @@ function c9300Rear(family:string,psuPid:string,fanPid:string):{rearJacks:Jack[];
    {kind:'led',x:2,y:-12,w:3,h:3,fill:'#4f8cff',label:'BEACON'},
    ...[1,2,3].map((n,i):Extra=>({kind:'module',x:22+i*32,y:-14,w:30,h:33,fill:'#2b3035',text:`FAN ${n}`,label:`Fan module ${n} · ${fanPid}`})),
    {kind:'module',x:122,y:-15,w:14,h:10,fill:'#3d4a57',text:'SP1',label:'StackPower 1 (CAB-SPWR cable)'},{kind:'module',x:122,y:3,w:14,h:10,fill:'#3d4a57',text:'SP2',label:'StackPower 2 (CAB-SPWR cable)'},
-   {kind:'ground',x:144,y:-4,w:7,h:7,fill:'#b87333',text:'⏚'},{kind:'text',x:30,y:-22,w:70,h:7,text:'⊙ front-to-back',label:'Airflow: exhaust at the rear (front-to-back)'}],
+   {kind:'ground',x:144,y:-4,w:7,h:7,fill:'#b87333',text:'⏚'},{kind:'text',x:30,y:-22,w:70,h:7,text:'⊙ AIR F→B',label:'Airflow: exhaust at the rear (front-to-back)'}],
   rearNote:`Rear (Cisco C9300 HIG): USB 3.0 SSD port, MGMT, StackWise ports, two ${psuPid} PSUs, BEACON, RJ-45 console, three ${fanPid} fan modules, StackPower connectors, ground lug.`};
 }
 const stackRear=(family:string):Jack[]=>[{x:18,y:-10,w:10,h:8,type:'qsfp',conn:'STACK',label:`Stack 1 · ${family}`,slot:'Sk1'},{x:31,y:-10,w:10,h:8,type:'qsfp',conn:'STACK',label:`Stack 2 · ${family}`,slot:'Sk2'}];
@@ -874,9 +890,9 @@ function aiSpec(m:string|undefined):PanelSpec|undefined{
     note:'ORv3 high-power-rack shelf: 6 hot-swap 5.5 kW PSUs (N+1 within the shelf), 33 kW per shelf; NVL72 racks use several shelves N+N across A/B feeds (approx).'});
   }
   case 'sn5600':{
-   const jacks:Jack[]=[];for(let p=0;p<64;p++){const col=Math.floor(p/2),row=p%2;jacks.push({x:-150+col*9.5+Math.floor(col/8)*2,y:row?3:-21,w:8.4,h:16,type:'qsfp',conn:'OSFP',label:`swp${p+1} · OSFP 800G (2 × 400G)`,legend:String(p+1)});}
+   const jacks:Jack[]=osfp64(p=>`swp${p} · OSFP 800G (2 × 400G)`,p=>String(p));
    jacks.push({x:160,y:-21,w:9,h:6,type:'sfp',conn:'SFP28',label:'swp65 · SFP28 25G'},{x:160,y:-10,w:10,h:8,type:'rj45',conn:'management',label:'eth0 · OOB management (RJ-45)'},{x:160,y:2,w:10,h:8,type:'rj45',conn:'management',label:'Console · RS-232 (RJ-45)'},{x:161,y:14,w:8,h:5,type:'usb',conn:'USB',label:'USB'});
-   return rack({u:2,body:'#1d2226',bezel:'#3d454c',ink:'#76b900',brand:'NVIDIA',model:'Spectrum-X SN5600 · 64 × 800G OSFP',view:'Front',jacks,extras:ledCol(-166,-18,4,7),fans:6,
+   return rack({u:2,body:'#1d2226',bezel:'#3d454c',ink:'#76b900',brand:'NVIDIA',model:'Spectrum-X SN5600 · 64 × 800G OSFP',view:'Front',jacks,extras:ledCol(-166,-18,4,7),fans:4,
     note:'Spectrum-4 Ethernet switch for Spectrum-X: 64 × 800G OSFP (128 × 400G / 256 × 200G with breakout) + 1 × 25G SFP28, 51.2 Tb/s. Hot-swap PSUs and fans.'});
   }
   case 'q3400':{
@@ -1084,10 +1100,10 @@ function v30Spec(m:string|undefined):PanelSpec|undefined{
  switch(m){
   // ── Arista data centre ──
   case 'arista-7060x6-64pe':{
-   const q=grid(64,{x0:-150,y0:-38,pitch:9.3,rowGap:40,w:8.4,h:18,conn:'OSFP',name:p=>`Ethernet${p}/1`}).map((j,k)=>({...j,y:k%2?6:-30}));
+   const q=osfp64(p=>`Ethernet${p}/1`,p=>String(p));
    const s=sfps(2,{x0:150,conn:'SFP+',name:i=>`Ethernet${64+i}`,y0:-6,pitch:0}).map((j,k)=>({...j,x:150,y:k?8:-6}));
    return rack({u:2,...AR,model:'7060X6-64PE · 64 × 800G OSFP + 2 × 10G SFP+ (Tomahawk 5)',view:'Front',jacks:[...q,...s],extras:ledCol(-166,-30,4,8),fans:4,
-    note:'2RU: 64 × 800G OSFP in two rows (odd top, even bottom), 2 × SFP+ at the right, status LEDs at the left (Arista datasheet). Removable supervisor, PSUs and fans at the rear.'});
+    note:'2RU: 64 × 800G OSFP as 32 belly-to-belly pairs in 16 columns (ports 1–32 upper pairs, 33–64 lower; odd above even), 2 × SFP+ at the right, status LEDs at the left. Removable supervisor, PSUs and fans at the rear (Arista datasheet).'});
   }
   case 'arista-7050dx4-32s':{
    const q=grid(32,{x0:-152,y0:-15,pitch:18.2,rowGap:16,w:16,h:12,conn:'QSFP-DD',name:p=>`Ethernet${p}/1`});
