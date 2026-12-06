@@ -59,3 +59,16 @@ test('mystery audit: for every cause with a target, nothing in doctor, advisor o
 test('AI job notes agree with the numbers (no "rarely pauses" beside millions of pauses)',()=>{
  const pod=gb300Nvl72PodPreset();const r=rtx().aiJob(pod,{sizeMB:1024});const n=r.notes.join(' ');
  if(r.pfcPauses>1000)assert.doesNotMatch(n,/rarely/);if(r.ecnMarks&&r.pfcPauses)assert.match(n,/still sent [\d.]+ ?[kM]? PFC pauses/);});
+
+test('controller-managed gear (UniFi): every advice kind uses the controller or the UniFi shell — never IOS commands or IOS port names',async()=>{
+ const {cliAccess}=await import('../src/manage.ts');const IOS=/\b(show (ip|vlan|interfaces|running|spanning)|configure terminal|switchport|spanning-tree portfast|enable secret)\b|\b(Gi|Te|Fa)\d+\/\d/;
+ let n=0;for(const t of ['home','small-business','commercial'] as const)for(const unconfigured of [false,true]){
+  const b=planNetwork({...defaultRequest(t),vendor:'unifi'} as never,{unconfigured}).board;const ctl=new Set(b.devices.filter(d=>['controller','webui'].includes(cliAccess(d))&&!['workstation','server','phone'].includes(d.kind)).map(d=>d.id));
+  const all=[...nextBestActions(b,{limit:60}),...[...ctl].flatMap(id=>nextBestActions(b,{device:id,limit:60}))];
+  for(const a of all){const mine=ctl.has(a.target.device);
+   for(const c of a.cli??[])if(ctl.has(c.device))assert.ok(!c.lines.some(l=>/^\s*(configure terminal|interface |switchport|spanning-tree|ip address|show )/.test(l)),`${t}${unconfigured?' (factory)':''}: IOS lines for controller device in "${a.title}"`);
+   if(a.verify&&ctl.has(a.verify.device))assert.doesNotMatch(a.verify.command,/^show /,`${a.title}: verify ${a.verify.command}`);
+   if(mine){n++;assert.doesNotMatch(a.title+' '+a.why,IOS,`${t}: "${a.title}" — ${a.why}`);assert.ok(!/^improve:(portfast|bpdu)/.test(a.id));}}}
+ assert.ok(n>10,`${n} controller-device advices checked`);
+ const sb=planNetwork({...defaultRequest('small-business'),vendor:'unifi'} as never).board;const gw=sb.devices.find(d=>d.kind!=='ap'&&cliAccess(d)==='controller'&&(d.kind==='router'||d.kind==='firewall'))!;
+ const v=nextBestActions(sb,{device:gw.id,limit:40}).find(a=>a.kind==='verify'&&a.target.device===gw.id)!;assert.match(v.title,/in UniFi Network/);assert.equal(v.verify?.command,'ip route');});

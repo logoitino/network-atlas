@@ -2,12 +2,16 @@
    natural build order (physical → identity → L2 → L3 → services → verify → save → improve). Reuses the
    Network Doctor for overlapping checks. Pure and deterministic. */
 import type {Board,Device,Endpoint,CableType} from '../board.ts';
+import {cliAccess} from '../cli/appliance.ts';
+import {flavorOf} from '../cli/common.ts';
+import {ports as boardPorts} from '../board.ts';
 import {voiceOf} from './topology.ts';
 import {at,ports,cableTypesForPair} from '../board.ts';
 import {linkDetail,deviceOnline,withBoardCache} from '../hardware.ts';
 import {plugCable} from '../liveGuide.ts';
 import {portProfile} from '../switching.ts';
 import type {NetRuntime,NetConfig,IfaceCfg} from './types.ts';
+import {providerOwned} from './topology.ts';
 import {buildCtx,deliver,ifName,isHostDev,isRouterDev,isL2Port,hostAddressOf,BCAST,type Ctx,type L3If} from './topology.ts';
 import {diagnose,type Finding} from './doctor.ts';
 import {buildPlan,borderSteps} from './build.ts';
@@ -38,7 +42,33 @@ function fromFinding(f:Finding):A{
  return {id:`doctor:${f.id}`,title:cut(secret?'Set enable secret (Ch@ngeMe-Lab1)':niceTitle(f.fix?.label??f.title)),why:secret?'Protects privileged mode; sets the placeholder secret Ch@ngeMe-Lab1 — change it to your own.':firstSentence(shortNames(f.detail)),kind,priority:pr,target,involves:f.devices,...(f.fix?{apply:f.fix.apply,...(f.fix.cli?{cli:f.fix.cli}:{})}:{})};
 }
 
-export function nextBestActions(board:Board,sel:{device?:string;port?:string;rt?:NetRuntime;limit?:number}={}):Advice[]{return withBoardCache(board,()=>nextRaw(board,sel));}
+export function nextBestActions(board:Board,sel:{device?:string;port?:string;rt?:NetRuntime;limit?:number}={}):Advice[]{return withBoardCache(board,()=>{const seen=new Set<string>();return nextRaw(board,sel).flatMap(a=>{const m=forManagement(board,a);if(!m||seen.has(m.target.device+'|'+m.title))return [];seen.add(m.target.device+'|'+m.title);return [m];});});}
+/** Controller- / web-managed gear (UniFi, Meraki, consumer routers) has no IOS CLI: drop IOS lines for it, verify with its
+    own shell (`info`, `ip route`) or UI, and phrase show-command advice as the controller step. */
+function forManagement(b:Board,a:Advice):Advice|undefined{
+ const acc=(id?:string)=>{const d=id?b.devices.find(x=>x.id===id):undefined;return d&&d.kind!=='workstation'&&d.kind!=='server'&&d.kind!=='phone'?cliAccess(d):'cli';};
+ const ui=(d:Device)=>cliAccess(d)==='controller'?(flavorOf(d)==='meraki'?'the Meraki dashboard':flavorOf(d)==='nvos'?'the UFM / NVOS controller':'UniFi Network'):'its web UI';
+ const tgt=b.devices.find(x=>x.id===a.target.device);let out=a;
+ if(tgt&&!['cli','shell'].includes(acc(tgt.id))){
+  // UniFi / Meraki switches run RSTP with automatic edge ports: no PortFast / BPDU-guard knob to suggest
+  if(/^improve:(portfast|bpdu)/.test(a.id))return undefined;
+  if(providerOwned(tgt,b))return undefined; /* the carrier's ONT/router: nothing for us to configure or check there */
+  // port names as the controller shows them ("Port 4"), never IOS names
+  const pn=(p?:string)=>{if(!p)return '';const i=boardPorts(tgt).indexOf(p);return i>=0?`Port ${i+1}`:p;};
+  {const names=boardPorts(tgt).flatMap(p=>[[ifName(tgt,p),pn(p)],[short(tgt,p),pn(p)]]).filter(([x])=>x&&/\d/.test(x)).sort((x,y)=>y[0].length-x[0].length);
+   const fix=(t:string)=>{for(const [x,y] of names)if(t.includes(x))t=t.split(x).join(y);return t;};out={...out,title:fix(out.title),why:fix(out.why)};}
+  if(a.target.port){const ios=short(tgt,a.target.port);const where=ui(tgt);const nmq=/\("([^"]+)"\)/.exec(out.title)?.[1];out={...out,title:/^improve:desc/.test(a.id)&&nmq?`Name ${pn(a.target.port)} "${nmq}" in ${where}`:out.title.split(ios).join(pn(a.target.port)),
+   why:/^improve:desc/.test(a.id)?`Name the port in ${where} (Ports → ${pn(a.target.port)} → Name) so the uplink is obvious in the topology and alerts.`:out.why.split(ios).join(pn(a.target.port))};}}
+ const IOSL=/^\s*(configure terminal|interface |ip (address|route|dhcp|nat|routing|helper)|no shutdown|switchport|spanning-tree|router |hostname |enable secret|line vty|username |crypto |show )/;
+ const iosFor=(c:{device:string;lines:string[]})=>!['cli','shell'].includes(acc(c.device))&&c.lines.some(l=>IOSL.test(l));
+ if(a.cli?.some(iosFor)){const keep=a.cli.filter(c=>!iosFor(c));out={...out,cli:keep.length?keep:undefined};}
+ if(a.verify&&!['cli','shell'].includes(acc(a.verify.device))&&/^(show|display) /.test(a.verify.command)){const d=b.devices.find(x=>x.id===a.verify!.device)!;const sh=cliAccess(d)==='controller'&&flavorOf(d)!=='meraki';
+  out=sh?{...out,verify:{device:d.id,command:d.kind==='router'||d.kind==='firewall'?'ip route':'info'}}:(({verify:_v,...r})=>r)(out);}
+ if(tgt&&!['cli','shell'].includes(acc(tgt.id))&&(/^verify:show-|^verify:/.test(a.id)||/`(show|display|nv show) [^`]+`/.test(a.why)||/(show (ip|vlan|interfaces|running)|configure terminal)/i.test(a.title))){const where=ui(tgt);
+  const what=tgt.kind==='switch'?'port profiles and VLANs':tgt.kind==='ap'?'Wi-Fi networks (SSIDs)':'networks and interfaces';
+  out={...out,title:a.id.startsWith('verify:')?`Check ${tgt.name}'s ${what} in ${where}`:a.title.replace(/(show [a-z ]+|configure terminal)/gi,`${where}`),
+   why:`${tgt.name} is managed from ${where}, not an IOS-style CLI: ${where==='UniFi Network'?`Settings → Networks (and Ports for switches) shows each VLAN, subnet and DHCP range${cliAccess(tgt)==='controller'?'; in its shell `info` and `ip route` confirm the result':''}`:'its status page shows the WAN, LAN and connected clients'}.`};}
+ return out;}
 /** Physical-path advice (src/path/* registers here when it lands); built-in rules cover copper reach and down-shift. */
 let pathAdvisor:((b:Board)=>Advice[])|undefined;
 export function usePathAdvisor(fn:((b:Board)=>Advice[])|undefined){pathAdvisor=fn;}

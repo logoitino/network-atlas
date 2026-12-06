@@ -11,7 +11,7 @@ import {diagnose} from '../src/net/doctor.ts';
 import {createNetRuntime,isInternetNode} from '../src/net/engine.ts';
 import {buildCtx,isHostDev} from '../src/net/topology.ts';
 import {buildPlan} from '../src/net/build.ts';
-import {runLiveCli,runHostSession,consoleStartCli,type CliSession,type HostSession} from '../src/manage.ts';
+import {runLiveCli,runHostSession,consoleStartCli,cliAccess,type CliSession,type HostSession} from '../src/manage.ts';
 import {flavorOf} from '../src/cli/common.ts';
 import {newLab,place,cable,cli,sh} from './scenario-net-kit.ts';
 
@@ -39,7 +39,8 @@ function renew(b:Board,rt:RT):Board{for(const d of b.devices)if(d.net?.host?.mod
 function build(t:Tier,maxSteps:number,vendor?:Vendor){let b=unconfigured(t,vendor);const rt=createNetRuntime();let steps=0,viaCli=0,gui=0;const titles:string[]=[],fallbacks:string[]=[];
  assert.ok(buildPlan(b).active,`${t}: plan recognises the factory-fresh build`);
  for(;steps<=maxSteps;steps++){const list=nextBestActions(b,{limit:40,rt});const a=list[0]&&list[0].priority>=60?list[0]:list.find(x=>x.id.startsWith('build:')); /* then the optional build steps (Wi-Fi, SSH management) too */if(!a||!a.apply)break;
-  assert.ok(a.cli&&a.why&&a.verify,`${t}: advice "${a.title}" carries CLI, why and verify`);titles.push(a.title);
+  {const gui=GUI.has(flavorOf(b.devices.find(d=>d.id===a.target.device)!))||!['cli','shell'].includes(cliAccess(b.devices.find(d=>d.id===a.target.device)!)); /* web-UI / controller gear: configured in its UI, so no CLI lines */
+   assert.ok((a.cli||gui)&&a.why&&(a.verify||gui),`${t}: advice "${a.title}" carries CLI, why and verify`);}titles.push(a.title);
   const r=applyAdvice(b,a,rt);b=renew(r.board,rt);if(r.viaCli)viaCli++;else if(r.why==='gui')gui++;else fallbacks.push(r.why!);}
  assert.ok(steps<=maxSteps,`${t}: converged in ${steps} steps (max ${maxSteps}); last: ${titles.slice(-3).join(' | ')}`);
  return {b,rt,steps,viaCli,gui,fallbacks,titles};}

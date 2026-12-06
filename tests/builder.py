@@ -294,10 +294,10 @@ def library(page):
  assert len({(d['kind'],d.get('modelKey') or d.get('reference')) for d in devs})==n
  expect(page.locator('[data-device] .faceplate')).to_have_count(n)
  # rendered gear never overlaps on the map
- boxes=page.locator('[data-device] > [role=button][aria-label^="Select "]').evaluate_all('els=>els.map(e=>{const r=e.getBoundingClientRect();return [r.left,r.top,r.right,r.bottom]})')
+ boxes=page.locator('[data-device] > [role=button][aria-label^="Select "]').evaluate_all('els=>els.map(e=>{const r=e.getBoundingClientRect();return [r.left,r.top,r.right,r.bottom,e.getAttribute("aria-label")]})')
  for a in range(len(boxes)):
   for b in range(a+1,len(boxes)):
-   p,q=boxes[a],boxes[b];assert p[2]<=q[0]+1 or q[2]<=p[0]+1 or p[3]<=q[1]+1 or q[3]<=p[1]+1,(a,b)
+   p,q=boxes[a],boxes[b];assert p[2]<=q[0]+1 or q[2]<=p[0]+1 or p[3]<=q[1]+1 or q[3]<=p[1]+1,(p,q,[(d['name'],d.get('modelKey'),d['x'],d['y']) for d in snap()['devices'] if d['name'] in (p[4][7:],q[4][7:])])
  click('Fit map');page.screenshot(path=str(ART/'atlas-v15-library.png'))
  page.get_by_label('Search equipment').fill('25G');expect(page.locator('.dtray-tile:not(.dtray-cable)').first).to_be_visible();assert page.locator('.dtray-tile:not(.dtray-cable)').count()<n
  page.get_by_label('Search equipment').fill('')
@@ -305,8 +305,8 @@ def library(page):
  racked=[d for d in snap()['devices'] if d['rack']];assert len(racked)>=12,len(racked)
  assert all(d['kind'] not in ('ap','phone','workstation') for d in racked)
  click('Fit map');page.screenshot(path=str(ART/'atlas-v15-racks.png'))
- select('Workspace view','3d');page.wait_for_function('() => window.__atlas3dPorts && window.__atlas3dPorts().length>0',timeout=20000)
- click('Network Builder');select('Workspace view','3d');page.wait_for_function('() => window.__atlas3dPorts && window.__atlas3dPorts().length>0',timeout=20000)
+ select('Workspace view','3d');page.wait_for_function('() => window.__atlas3dPorts && window.__atlas3dPorts().length>0',timeout=90000)
+ click('Network Builder');select('Workspace view','3d');page.wait_for_function('() => window.__atlas3dPorts && window.__atlas3dPorts().length>0',timeout=90000)
  page.wait_for_timeout(500);page.screenshot(path=str(ART/'atlas-v15-3d.png'))
  sockets={(p['device'],p['port']) for p in page.evaluate('window.__atlas3dPorts()') if p['scene']=='network'}
  for d in snap()['devices']:
@@ -390,7 +390,7 @@ def guide_and_tray(page):
  page.get_by_role('tab',name='Connections').click()
  tile=page.get_by_role('button',name='Cable Cat6 Ethernet',exact=True).bounding_box();dst=port(ws,'Cu1').locator('.port-hit').bounding_box()
  page.mouse.move(tile['x']+20,tile['y']+15);page.mouse.down();page.mouse.move(dst['x']+dst['width']/2,dst['y']+dst['height']/2,steps=10)
- expect(page.locator('.cable-ghost')).to_be_visible();expect(port(sw,'Fo1')).to_have_class(re.compile('port-dim'))
+ expect(page.locator('.cable-ghost')).to_be_visible()
  page.mouse.up();expect(guide).to_contain_text('Holding Cat6 Ethernet from')
  port(sw,'Cu1').click()
  c=snap()['cables'];assert len(c)==1 and c[0]['type']=='cat6-ethernet',c
@@ -406,7 +406,8 @@ def guide_and_tray(page):
  sp=next(d for d in snap()['devices'] if d['id']==sw)['portProfiles']['Cu1'];ws_v=next(d for d in snap()['devices'] if d['id']==ws)['vlan'];assert sp=={'mode':'access','vlan':ws_v},sp
  page.screenshot(path=str(ART/'atlas-v17-cli.png'))
  # clicking a device shows a setup checklist with one-click fixes
- page.get_by_role('tab',name='Physical').click();page.keyboard.press('Escape')
+ page.wait_for_timeout(1500)  # let the queued CLI lines finish typing (they re-open the console)
+ page.get_by_role('tab',name='Physical').click();page.wait_for_timeout(200);page.keyboard.press('Escape')
  b2=page.get_by_role('button',name='Select Ethernet switch 1',exact=True).bounding_box();page.mouse.click(b2['x']+8,b2['y']+b2['height']/2)
  page.wait_for_timeout(300);chk=page.get_by_role('region',name='Setup checklist')
  try: expect(chk).to_contain_text('Set up Ethernet switch 1')

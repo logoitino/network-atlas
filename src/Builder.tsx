@@ -44,7 +44,7 @@ import {UnifiController} from './ui/UnifiController';
 import {isUnifi} from './cli/unifi';
 import {CareerPath} from './ui/CareerPath';
 import {CareerQuiz} from './ui/CareerQuiz';
-import {CAREER_LEVELS,levelStatus,recordLevel,startDrill,levelQuiz,type CareerProgress,type CareerLevelId} from './learn/career';
+import {CAREER_LEVELS,levelStatus,recordLevel,startDrill,levelQuiz,nextLevel as nextLevelOf,type CareerProgress,type CareerLevelId} from './learn/career';
 import {planNetwork,defaultRequest} from './planner/index';
 import type {BuildStep} from './planner/guide';
 import './path/path.css';
@@ -141,6 +141,8 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  const [aiOpen,setAiOpen]=useState(false),[careerOpen,setCareerOpenRaw]=useState(Boolean(career)),[quizFor,setQuizFor]=useState<CareerLevelId|null>(null);
  const quizQs=useMemo(()=>quizFor?levelQuiz(quizFor,quizSeed):[],[quizFor,quizSeed]);
  useEffect(()=>{if(career)setCareerOpenRaw(true);},[career]);
+ // Career: when the active level's objectives all pass on the board, record it (badge + unlock next level).
+ useEffect(()=>{const cp=progress as CareerProgress;const lv=nextLevelOf(cp);if(!lv||!cp.career?.levels?.[lv.id]?.startedAt)return;const h=window.setTimeout(()=>{try{const st=levelStatus(board,rt,lv.id);if(!st.complete)return;setProgressRaw(cur=>{const n=recordLevel(cur as CareerProgress,st) as Progress;saveProgress(n);return n;});note(`🎉 Level complete: ${lv.title} — badge "${lv.badge.name}" earned. The next level is unlocked in the Career path.`);}catch{/* ignore */}},900);return()=>window.clearTimeout(h);},[board]);
  const [buildGuide,setGuide]=useState<{title:string;steps:BuildStep[]}|null>(null),[lastGuide,setLastGuide]=useState<{title:string;steps:BuildStep[]}|null>(null);
  useEffect(()=>{if(buildGuide)setLastGuide(buildGuide);},[buildGuide]);
  const [dcFloor,setDcFloor]=useState(false),[pathFrom,setPathFrom]=useState<string|null>(null);
@@ -477,8 +479,8 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
    // Fill the first free spot in a readable grid, using each panel's real size so tall gear never overlaps.
    const box=(v:Device,cx:number,cy:number)=>{const ps=panelSpec(v);return [cx-ps.w/2-30,cy-ps.h/2-34,cx+ps.w/2+30,cy+ps.h/2+30];};
    const taken=board.devices.map(v=>box(v,v.x,v.y));
-   for(let i=0;i<240;i++){
-    const top=(()=>{try{return panelSpec(x).h/2+70;}catch{return 120;}})(),px=300+(i%3)*400,py=Math.max(120,top)+Math.floor(i/3)*60,b=box(x,px,py);
+   for(let i=0;i<4000;i++){
+    const top=(()=>{try{const h=panelSpec(x).h;return h>300?h/2+70:120;}catch{return 120;}})(),px=300+(i%3)*400,py=Math.max(120,top)+Math.floor(i/3)*60,b=box(x,px,py);
     if(!taken.some(t=>b[0]<t[2]&&b[2]>t[0]&&b[1]<t[3]&&b[3]>t[1])){x.x=px;x.y=py;break;}
    }
   }
@@ -512,8 +514,9 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
    // Automatic: like a tech with a full tray — try each cable type and seat the optics/DAC plugs it needs at both ends.
    const da=at(board,a.device),db=at(board,b.device),sameRack=Boolean(da?.rack&&da.rack===db?.rack);
    const order=[...CABLE_TYPE_KEYS].sort((p,q)=>{const s=(k:string)=>/dac/.test(k)?(sameRack?0:3):/aoc/.test(k)?2:/om4|os2|mpo/.test(k)?(sameRack?2:1):0;return s(p)-s(q);});
-   for(const ct of order){const r=plugCable(board,a,b,ct as CableType);if(r.board){const pref=at(board,b.device)?.kind==='switch'?b:a;update(r.board,`Connected ${endpointLabel(board,a)} ↔ ${endpointLabel(board,b)} with ${CABLE_TYPES[ct as CableType].label}${r.seated.length?` · seated ${r.seated.join(', ')}`:''}.`);select(pref.device);setConfigPort(pref.port);return pref;}}
-   note(cableTypeProblem(board,a,b,portMedium(at(board,a.device)!,a.port)==='fiber'&&portMedium(at(board,b.device)!,b.port)==='fiber'?'om4-lc-lc':'cat6-ethernet'));return;}
+   let copperSfp=false;
+   for(const ct of order){const r=plugCable(board,a,b,ct as CableType);if(r.board&&r.seated.some(s=>/\bT1G\b|\bT10G\b|1000BASE-T|10GBASE-T/.test(String(s)))){copperSfp=true;continue;}if(r.board){const pref=at(board,b.device)?.kind==='switch'?b:a;update(r.board,`Connected ${endpointLabel(board,a)} ↔ ${endpointLabel(board,b)} with ${CABLE_TYPES[ct as CableType].label}${r.seated.length?` · seated ${r.seated.join(', ')}`:''}.`);select(pref.device);setConfigPort(pref.port);return pref;}}
+   note(cableTypeProblem(board,a,b,portMedium(at(board,a.device)!,a.port)==='fiber'&&portMedium(at(board,b.device)!,b.port)==='fiber'?'om4-lc-lc':'cat6-ethernet')+(copperSfp?' Tip: an RJ-45 cable fits this SFP cage only with a copper SFP module (1000BASE-T / 10GBASE-T) — seat one in the port card first, then cable it.':''));return;}
   const spec=CABLE_TYPES[t];
   const next={...board,cables:[...board.cables,{id:key(),a,b,media:spec.media,type:t} as Cable]};
   const pref=at(board,b.device)?.kind==='switch'?b:a;
@@ -875,7 +878,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
     {cliOK&&(!isHost(focusDevice)||devCli==='cli')&&<button role="tab" aria-selected={cli} onClick={()=>setLiveOpen(true)} title={devCli==='webui'?'Managed through its web interface — status only':devCli==='controller'?'Controller/cloud-managed — status shell only':undefined}>{devCli==='webui'?'Status':devCli==='controller'?'Shell':'CLI'}</button>}
     {isHost(focusDevice)&&focusDevice.kind!=='ap'&&<button role="tab" aria-selected={!cli&&tab==='desktop'} onClick={()=>{setLiveOpen(false);setInspTab('desktop');}}>Desktop</button>}
     <button onClick={()=>showChassis(focusDevice.id)}>360°</button>
-    <button onClick={()=>zoomToDevice(focusDevice.id)} title="Zoom to device (F)" aria-label="Zoom to device">⤢</button>
+    <button onClick={()=>zoomToDevice(focusDevice.id)} title="Zoom to device (F)" aria-label="Zoom to device">Zoom</button>
     <button aria-pressed={wideDock} onClick={()=>setWideDock(w=>!w)} title="Widen the inspector (more room for the CLI)" aria-label="Widen inspector">⇔</button>
     <span className="inspector-spacer"/>
     <button className="inspector-close" aria-label="Close inspector" onClick={()=>{setFocus(null);setLiveOpen(false);}}>Done</button>

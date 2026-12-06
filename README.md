@@ -1,6 +1,16 @@
-# Network Atlas v27 · World of networks, data-center construction, real specs, from-scratch builds, ISP → user engineering
+# Network Atlas v28 · Latest Arista & UniFi, modules/optics/cables, failure lab, bring-up, career path from home to data center
 
 Offline TypeScript / React / Three.js networking practice. The Network Builder and Data Center share a locally saved lab; the separate Guided Exercises still teach uplink and VLAN fault repair. No real device, vendor OS, or production network is contacted.
+
+## v28 — what's new
+
+- **Career path** (first tab): Home → Small business → Commercial → Enterprise → Data center → AI pod. Live objectives, failure drill, quiz, badge; Start level loads the unconfigured build + build guide; completing objectives unlocks the next level.
+- **New devices, full treatment** (faceplates front/rear, LEDs, PSU/fan bays with airflow, anatomy, 3D, datasheet, firmware): Arista 7060X6-64PE, 7050DX4-32S, 7050CX4-24D8, 7280CR3A-32D4, 720XP-48ZC2, 722XPM-48ZY8, 710P-16P, 7804R4 chassis; Cisco Nexus 9508; UniFi UDM-Pro-Max, UCG-Ultra/Max, UDR7, Express 7, USW-Pro-Max-24/48-PoE, USW-Enterprise-24-PoE, USW-Pro-Aggregation, Flex/Lite, U7 Pro/Pro Max/Pro Wall/Outdoor, UNVR/UNVR-Pro, G5 cameras; rack PDUs and an Opengear console server.
+- **Modules**: swappable Catalyst 9300/9300X network modules, C9400 supervisors/line cards, Nexus 9508 and 7804R4 line cards. **Optics**: copper SFP, 25G BiDi, CWDM/DWDM tunable, 40G, 100G single-λ, 400G ZR+, breakout optics, 400/800G AEC/AOC. **Cables**: Cat6A S/FTP, slim Cat6, Cat8.1, MPO-12/24 trunks with polarity A/B/C (selectable), MPO-LC harnesses, 400/800G breakouts, AEC, armoured OSP, console and power cords (PDU outlets, A/B feeds).
+- **Firmware**: Arista EOS MLAG, VARP, EVPN-VXLAN (with VXLAN and MLAG forwarding); UniFi Network controller (networks, Wi-Fi incl. 6 GHz/WPA3, port profiles, zone firewall, port forwards, WAN failover/load-balance) compiled into the simulation, UniFi shells; physical show commands per vendor.
+- **Failure lab**: 29 real causes (dirty fibre, polarity, MTU black hole, STP loop, DHCP exhaustion, OSPF MTU, NAT exhaustion, microbursts, PFC storm, Wi-Fi interference, clock drift, PoE, thermal, PSU/feed loss…) with symptoms, per-vendor detection, root cause and fix; Mystery mode hides the cause everywhere until revealed.
+- **Performance**: per-flow throughput/latency/jitter/loss with the limiting factor; path tool TCP limit, bufferbloat, Wi-Fi airtime, overlays (VXLAN/IPsec/WireGuard) and failure risks per hop.
+- **Bring it alive**: build-guide commissioning (survey, receiving, labelling, fibre inspection, certification, firmware, burn-in, failover tests, acceptance, handover); DC **Bring-up** mode (11 stages) and DC failure factors (recirculation, bypass, dew point, harmonics, breaker coordination, battery aging, generator start failure, flow imbalance, ASHRAE excursions). UniFi and Arista planner options.
 
 ## v27 — what's new
 
