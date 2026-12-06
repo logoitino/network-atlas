@@ -22,22 +22,26 @@ const on=(b:Board,id:string)=>deviceOnline(b.devices.find(d=>d.id===id)!);
 
 test('service ports: console jacks, PSU inlets, PDU outlets, terminal-server serial ports; never data ports', ()=>{
  const b=lab(),[sw,,pa,,ts,lap]=b.devices;
- assert.deepEqual(servicePorts(sw).map(p=>`${p.port}:${p.conn}`),['Con1:RJ45-console','Con2:USB-console','Pwr1:C14','Pwr2:C14']);
+ assert.deepEqual(servicePorts(sw).map(p=>`${p.port}:${p.conn}`),['Con1:RJ45-console','Con2:USB-console','Pwr1:C16','Pwr2:C16']);
  assert.equal(servicePorts(pa).filter(p=>p.conn==='C13').length,24);assert.equal(servicePorts(pa).filter(p=>p.conn==='C19').length,6);
  assert.equal(servicePorts(ts).filter(p=>p.kind==='serial').length,48);assert.deepEqual(servicePorts(lap).map(p=>p.port),['Usb1','Pwr1']);
  for(const d of b.devices)assert.ok(!ports(d).some(p=>/^(Con|Pwr|Out|Ser|Usb)\d/.test(p)),d.name);
  assert.deepEqual(ports(pa),['Cu1']);assert.deepEqual(ports(ts),['Cu1','Cu2','Fo1','Fo2']);
- for(const t of ['console-rollover','console-usbc','pwr-c13-c14','pwr-c19-c20','pwr-nema515-c13','pwr-l630-c19'] as const){assert.ok(CABLE_SPEC[t]);assert.equal(CABLE_TYPES[t].media,t.startsWith('pwr')?'power':'console');}
+ for(const t of ['console-rollover','console-usbc','pwr-c13-c14','pwr-c15-c14','pwr-c15-c20','pwr-c19-c20','pwr-nema515-c13','pwr-l630-c19'] as const){assert.ok(CABLE_SPEC[t]);assert.equal(CABLE_TYPES[t].media,t.startsWith('pwr')?'power':'console');}
  assert.ok(deviceComponents(pa).some(c=>c.kind==='power-inlet'));
 });
 
 test('power cords: a rack with a PDU powers gear only through corded PSUs; A/B feeds, outlet load, save/reload', ()=>{
  let b=lab();assert.equal(cordManaged(b,b.devices[0]),true);assert.equal(on(b,'sw'),false);assert.equal(on(b,'pa'),true);
  assert.match(deviceChecklist(b,b.devices[0]).find(i=>i.label==='Powered on')!.detail,/cord/);
- assert.equal(acceptsCable(b,{device:'sw',port:'Pwr1'},'pwr-c13-c14').ok,true);assert.equal(acceptsCable(b,{device:'sw',port:'Pwr1'},'pwr-c19-c20').ok,false);
- assert.match(plugCable(b,{device:'sw',port:'Pwr1'},{device:'pa',port:'Out25'},'pwr-c13-c14').reason,/C19/);
- b=plugCable(b,{device:'sw',port:'Pwr1'},{device:'pa',port:'Out1'},'pwr-c13-c14').board!;assert.equal(on(b,'sw'),true);
- b=plugCable(b,{device:'sw',port:'Pwr2'},{device:'pb',port:'Out1'},'pwr-c13-c14').board!;
+ // C9300 PWR-C1 PSUs have IEC C16 inlets: a plain C13 cord does not fit (C16 ridge), the notched C15 does (IEC 60320).
+ assert.equal(servicePorts(b.devices[0]).find(p=>p.port==='Pwr1')!.conn,'C16');
+ assert.equal(acceptsCable(b,{device:'sw',port:'Pwr1'},'pwr-c13-c14').ok,false);assert.equal(acceptsCable(b,{device:'sw',port:'Pwr1'},'pwr-c15-c14').ok,true);assert.equal(acceptsCable(b,{device:'sw',port:'Pwr1'},'pwr-c19-c20').ok,false);
+ assert.match(plugCable(b,{device:'sw',port:'Pwr1'},{device:'pa',port:'Out1'},'pwr-c13-c14').reason,/C16/);
+ assert.match(plugCable(b,{device:'sw',port:'Pwr1'},{device:'pa',port:'Out25'},'pwr-c15-c14').reason,/C19/);
+ assert.ok(plugCable(b,{device:'sw',port:'Pwr1'},{device:'pa',port:'Out25'},'pwr-c15-c20').board,'C15 → C20 feeds a C16 PSU from a C19 outlet');
+ b=plugCable(b,{device:'sw',port:'Pwr1'},{device:'pa',port:'Out1'},'pwr-c15-c14').board!;assert.equal(on(b,'sw'),true);
+ b=plugCable(b,{device:'sw',port:'Pwr2'},{device:'pb',port:'Out1'},'pwr-c15-c14').board!;
  assert.deepEqual(psuFeeds(b,b.devices[0])!.map(f=>f.feed),['A','B']);assert.ok(deviceChecklist(b,b.devices[0]).find(i=>i.label==='Power cords to PDU')!.done);
  assert.equal(b.cables.length,0,'cords never enter the data plane');assert.equal(b.serviceCables!.length,2);
  assert.ok(pduSummary(b,b.devices[2])!.watts>0);assert.equal(pduLoad(b,b.devices[2]).find(l=>l.outlet==='Out1')!.device,'SW1');
