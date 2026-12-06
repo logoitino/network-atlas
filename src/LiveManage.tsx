@@ -1,3 +1,4 @@
+import {hasFacilityPanel} from './dc/devicePower';
 import {consoleSource} from './service';
 /** CLI header: a cabled console names its terminal server / laptop (service plane). */
 const consoleHead=(b:Board,d:Device)=>{const c=consoleSource(b,d);return c?`Connected via console from ${c.via} to ${d.name}`:`Connected to ${d.name}`;};
@@ -82,7 +83,7 @@ export function HoverTools({
    </div>
   </div>
   <div className="hover-palette-actions scroll-menu">
-   {d.kind!=='patch'&&<button onClick={()=>onManage(d.id)}>Live manage</button>}
+   {d.kind!=='patch'&&d.kind!=='power'&&!hasFacilityPanel(d)&&<button onClick={()=>onManage(d.id)}>Live manage</button>}
    <button onClick={()=>onChassis(d.id)}>3D view</button>
    <button onClick={()=>onDisassemble(d.id)}>Disassemble</button>
    <button aria-pressed={linkingSelf} onClick={()=>onQuickLink(d.id)}>{linkingOther?'Link here':linkingSelf?'Cancel link':'Quick link'}</button>

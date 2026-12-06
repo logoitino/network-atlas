@@ -5,7 +5,7 @@ import {COACH,MODE_TOPICS} from './coach.ts';
 export {COACH};
 export function DcCoach({mode,tool}:{mode:'design'|'monitor'|'bringup'|'build'|'3d';tool?:string}){
  const key='dc-coach-open',stored=typeof localStorage!=='undefined'?localStorage.getItem(key):null;
- const [open,setOpen0]=useState(stored===null?mode!=='3d':stored==='1'),[pick,setPick]=useState<string|undefined>();
+ const [open,setOpen0]=useState(stored==='1'),[pick,setPick]=useState<string|undefined>();
  useEffect(()=>{if(mode==='3d'&&(typeof localStorage==='undefined'||localStorage.getItem(key)===null))setOpen0(false);},[mode]);
  const setOpen=(v:boolean)=>{setOpen0(v);try{localStorage.setItem(key,v?'1':'0');}catch{/* private mode */}};
  const auto=mode==='design'?(tool&&COACH[tool]?tool:'select'):mode==='3d'?'cabinet3d':mode,id=pick&&MODE_TOPICS[mode].includes(pick)?pick:auto,t=COACH[id]??COACH.select;

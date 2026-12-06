@@ -14,7 +14,8 @@ const okIp=(s:string)=>IPV4.test(s.trim());
 const okMask=(s:string)=>{if(!okIp(s))return false;const b=s.split('.').map(Number).reduce((a,o)=>a*256+o,0)>>>0;const inv=(~b)>>>0;return (inv&(inv+1))===0;};
 const cidr=(m:string)=>m.split('.').map(Number).reduce((a,o)=>a+o.toString(2).split('1').length-1,0);
 export const isRouterLike=(d:Device)=>d.kind==='router'||d.kind==='firewall'||(d.kind==='switch'&&Boolean(d.net?.ipRouting));
-export const isHost=(d:Device)=>d.kind==='workstation'||d.kind==='server'||d.kind==='ap'||d.kind==='phone';
+/** End hosts (PC-style Desktop tab). The console server (Opengear CM8148) is a managed OOB appliance with its own CLI, not a host. */
+export const isHost=(d:Device)=>(d.kind==='workstation'||d.kind==='server'||d.kind==='ap'||d.kind==='phone')&&d.modelKey!=='opengear-cm8148';
 
 type Section={id:string;label:string;group:string};
 

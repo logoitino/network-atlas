@@ -1,3 +1,4 @@
+import {hasFacilityPanel} from './dc/devicePower';
 import {powerProfile} from './power';
 import {useState} from 'react';
 import {at,carrier,CABLE_TYPES,ports,type Board,type CableType,type Device} from './board';
@@ -51,7 +52,7 @@ export function DeviceSummary({board,device,x,y,below,advice,view}:{board:Board;
   <dl>
    <div><dt>Status</dt><dd>{d.kind==='patch'?'Passive':deviceOnline(d)?'Online':d.power?'No PSU':'Powered off'}{psuBays(d).length>=2?` · PSU ${psuBays(d).filter(b=>b.ok).length}/${psuBays(d).length}`:powerProfile(d).feed==='busbar'?' · busbar-fed':''}</dd></div>
    <div><dt>Links</dt><dd>{att.length?`${up}/${att.length} up`:'None'}</dd></div>
-   {d.kind!=='patch'&&<div><dt>VLANs</dt><dd>{vlans.length?vlans.join(' · '):'—'}</dd></div>}
+   {d.kind!=='patch'&&d.kind!=='power'&&!hasFacilityPanel(d)&&<div><dt>VLANs</dt><dd>{vlans.length?vlans.join(' · '):'—'}</dd></div>}
   </dl>
   <div className={`hs-issues ${issues.length||advice?'warn':'ok'}`}>{issues.length?`${issues.length} to set up: ${issues[0].label.toLowerCase()}`:advice?`Suggested: ${advice}`:'Ready'}</div>
   <div className="hs-hint">Click to configure · drag to move</div>

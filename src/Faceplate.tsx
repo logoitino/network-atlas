@@ -1,3 +1,4 @@
+import {psuSpec} from './psuSpec';
 import {serviceCables,servicePort,cordRetention} from './service';
 import {pullTabColour,opticVendor} from './optics';
 import {frontPortNumber,jackRow} from './panels';
@@ -37,13 +38,46 @@ function brandPlace(s:PanelSpec,x0:number,y0:number,server:boolean):{x:number;y:
  if(/^rear/i.test(s.view))return {x:0,y:0,size:0};
  return {x:x0+(server?50:8),y:y0+s.h-2.2,size:Math.min(fs,4)};
 }
+/** LED legend text: right of the LED when it clears every jack, port number and other LED; else left of it; else below it;
+    else a smaller font to the right. */
+function ledLegendPlace(s:PanelSpec,e:{x:number;y:number;w:number;h:number},lab:string):{x:number;y:number;anchor:'start'|'end'|'middle';size?:number}{
+ const tw=lab.length*1.9+.6,th=3.2,cy=e.y+e.h/2+1.2;
+ const hit=(x:number,y:number,w:number)=>s.jacks.some(j=>x<j.x+j.w+.4&&x+w>j.x-.4&&y-th<j.y+j.h+5&&y>j.y-4.5)||s.extras.some(o=>o!==e&&o.kind!=='text'&&o.kind!=='vent'&&o.w>0&&x<o.x+o.w&&x+w>o.x&&y-th<o.y+o.h&&y>o.y)||x<-s.w/2+1||x+w>s.w/2-1;
+ if(!hit(e.x+e.w+1.2,cy,tw))return {x:e.x+e.w+1.2,y:cy,anchor:'start'};
+ if(!hit(e.x-1.2-tw,cy,tw))return {x:e.x-1.2,y:cy,anchor:'end'};
+ if(!hit(e.x+e.w/2-tw/2,e.y+e.h+3.6,tw))return {x:e.x+e.w/2,y:e.y+e.h+3.6,anchor:'middle'};
+ return {x:e.x+e.w+1,y:cy,anchor:'start',size:2.2};
+}
+const psuInletKind=(d:Device):'C14'|'C16'|'C20'=>{const c=psuSpec(d)?.connector??'';return /C20|C19/.test(c)?'C20':/C16/.test(c)&&!/C14\/C16/.test(c)?'C16':'C14';};
+/** IEC 60320 appliance inlet seen head-on: C14 (rounded trapezoid, 3 vertical pins), C16 (C14 with the keying ridge),
+    C20 (wide rectangle, 3 horizontal pins). w ≈ 9 units ≈ 13 mm. */
+function IecInlet({cx,cy,kind,s=1}:{cx:number;cy:number;kind:'C14'|'C16'|'C20';s?:number}){
+ const w=(kind==='C20'?10:8.4)*s,h=(kind==='C20'?6.6:7)*s,x=cx-w/2,y=cy-h/2,c=w*.18;
+ const body=kind==='C20'?<rect x={x} y={y} width={w} height={h} rx={.8*s} fill="#0c0e10" stroke="#8a9298" strokeWidth={.4*s}/>
+  :<path d={`M${x+c} ${y} h${w-2*c} l${c} ${c} v${h-c} h${-w} v${-(h-c)}z`} fill="#0c0e10" stroke="#8a9298" strokeWidth={.4*s}/>;
+ const pins=kind==='C20'?[[-.28,-.1],[.28,-.1],[0,.22]].map(([px,py],k)=><rect key={k} x={cx+px*w-.35*s} y={cy+py*h-.9*s} width={.7*s} height={1.8*s} fill="#c9a34a" transform={k<2?`rotate(90 ${cx+px*w} ${cy+py*h})`:undefined}/>)
+  :[[-.25,.12],[.25,.12],[0,-.18]].map(([px,py],k)=><rect key={k} x={cx+px*w-.35*s} y={cy+py*h-.9*s} width={.7*s} height={1.8*s} fill="#c9a34a"/>);
+ return <g className="iec-inlet">{body}{kind==='C16'&&<rect x={cx-w*.12} y={y-.6*s} width={w*.24} height={1*s} fill="#8a9298"/>}{pins}</g>;
+}
+/** A fan module face: grille (rings + spokes) with its slot number. */
+function FanGrille({x,y,w,h,n,on}:{x:number;y:number;w:number;h:number;n:string;on:boolean}){
+ const r=Math.min(w,h)*.38,cx=x+w/2,cy=y+h/2-(h>w*1.1?h*.06:0);
+ return <g className="fan-grille"><rect x={x} y={y} width={w} height={h} rx="1.2" fill="#1d2125" stroke="#555c63" strokeWidth=".6"/>
+  {[1,.72,.44].map((k,i)=><circle key={i} cx={cx} cy={cy} r={r*k} fill="none" stroke="#4a5258" strokeWidth=".5"/>)}
+  {[0,45,90,135].map(a=><line key={a} x1={cx-r*Math.cos(a*Math.PI/180)} y1={cy-r*Math.sin(a*Math.PI/180)} x2={cx+r*Math.cos(a*Math.PI/180)} y2={cy+r*Math.sin(a*Math.PI/180)} stroke="#4a5258" strokeWidth=".45"/>)}
+  <circle cx={cx} cy={cy} r={r*.16} fill="#3a4147"/>
+  <circle cx={x+2.4} cy={y+2.4} r="1" fill={on?'#3fd27c':'#3a3f43'}/>
+  <rect x={x+w-3} y={y+h*.3} width="1.6" height={h*.4} rx=".6" fill="#5c97db"/>
+  {h>=14&&<text x={cx} y={y+h-1.6} textAnchor="middle" className="fp-legend" style={{fill:'#9aa3a9'}}>{n}</text>}</g>;
+}
 /** Seated console / power cords on this face: the moulded cord head inside the inlet (C13/C15/C19 bodies at true size)
     and the vendor's retention part (wire bail, tie clip, strap, P-lock latch). */
 function cordHeads(board:Board,device:Device,face:'front'|'rear'){
  const cords=serviceCables(board).filter(c=>c.a.device===device.id||c.b.device===device.id);if(!cords.length)return null;
  return <g className="fp-cords">{cords.map(c=>{const end=c.a.device===device.id?c.a:c.b,sp=servicePort(device,end.port);if(!sp||sp.face!==face)return null;
   const big=sp.conn==='C20'||sp.conn==='C19',w=big?11:9.2,h=big?8.4:7,x=sp.x-w/2,y=sp.y-h/2,col=c.media==='power'?'#16181b':'#3b82f6',ret=cordRetention(device,end.port);
-  return <g key={c.id}><rect x={x} y={y} width={w} height={h} rx="1.2" fill={col} stroke="#000" strokeWidth=".3"/>
+  // the cord head stands proud of the inlet (lit edge + shadow) and the cord drops away below it
+  return <g key={c.id}><path d={`M${sp.x-1.6} ${y+h} L${sp.x-1.3} ${y+h+7} L${sp.x+1.3} ${y+h+7} L${sp.x+1.6} ${y+h}z`} fill={col} stroke="#4b5359" strokeWidth=".35"/><rect x={x-.4} y={y-.4} width={w+.8} height={h+.8} rx="1.5" fill="#000" opacity=".4"/><rect x={x} y={y} width={w} height={h} rx="1.2" fill={col} stroke="#6b747a" strokeWidth=".45"/><rect x={x+.8} y={y+.7} width={w-1.6} height=".7" rx=".3" fill="#fff" opacity=".14"/>
    {sp.conn==='C16'&&<rect x={x+w*.4} y={y-.2} width={w*.2} height="1.1" fill="#000"/>}
    {ret==='wire-bail'&&<path d={`M${x-1} ${y+h} v${-h-1.2} h${w+2} v${h+1.2}`} fill="none" stroke="#c9d1d6" strokeWidth=".45"/>}
    {ret==='tie-clip'&&<rect x={x-1.2} y={y+h*.35} width={w+2.4} height="1" fill="#e8e8e8"/>}
@@ -72,7 +106,10 @@ function JackShape({j,stat,plug,lod,legendInk,spec}:{j:Jack;stat?:PortStat;plug?
    {lod>=2&&!plug&&Array.from({length:8},(_,k)=><rect key={k} x={j.x+.9+k*(j.w-1.8)/8} y={top?j.y+j.h-2:j.y+.6} width={(j.w-1.8)/8*.55} height="1.4" fill="#c9a34a"/>)}
    {plug&&/* Seated RJ-45 seen head-on: the moulded boot fills the aperture, the snagless latch cover shows on the latch side
       (up on the top row, down on the bottom row of a stacked pair) and the round jacket leaves the boot centre. */
-    <g className="plug-rj45"><rect x={j.x+.35} y={j.y+.35} width={j.w-.7} height={j.h-.7} rx={Math.min(1.2,j.w*.14)} fill={plug.color} stroke="#0b0e10" strokeWidth=".3"/>
+    <g className="plug-rj45">{/* the boot stands proud of the face (slight overhang + shadow) and the jacket leaves it towards the row's outer edge */}
+     <rect x={j.x-.25} y={j.y-.25} width={j.w+.5} height={j.h+.5} rx={Math.min(1.4,j.w*.16)} fill="#000" opacity=".35"/>
+     <path d={top?`M${j.x+j.w*.32} ${j.y} L${j.x+j.w*.36} ${j.y-3.4} L${j.x+j.w*.64} ${j.y-3.4} L${j.x+j.w*.68} ${j.y}z`:`M${j.x+j.w*.32} ${j.y+j.h} L${j.x+j.w*.36} ${j.y+j.h+3.4} L${j.x+j.w*.64} ${j.y+j.h+3.4} L${j.x+j.w*.68} ${j.y+j.h}z`} fill={plug.color} stroke="#0b0e10" strokeWidth=".25"/>
+     <rect x={j.x+.35} y={j.y+.35} width={j.w-.7} height={j.h-.7} rx={Math.min(1.2,j.w*.14)} fill={plug.color} stroke="#0b0e10" strokeWidth=".3"/>
      <rect x={j.x+.8} y={top?j.y+.7:j.y+j.h-.7-j.h*.2} width={j.w-1.6} height={j.h*.2} rx=".4" fill="#eef3f6" opacity=".55"/>
      <rect x={j.x+j.w*.28} y={top?j.y-.6:j.y+j.h-.5} width={j.w*.44} height="1.1" rx=".4" fill={plug.color} stroke="#0b0e10" strokeWidth=".2"/>
      <circle cx={j.x+j.w/2} cy={j.y+j.h*(top?.6:.4)} r={Math.min(j.w,j.h)*.27} fill={plug.color} stroke="#0b0e10" strokeWidth=".3"/>
@@ -88,6 +125,8 @@ function JackShape({j,stat,plug,lod,legendInk,spec}:{j:Jack;stat?:PortStat;plug?
    <rect x={j.x} y={j.y} width={j.w} height={j.h} rx=".5" fill="#c3cad0" stroke="#7d868d" strokeWidth=".4"/>
    {lod>=2&&Array.from({length:q?6:4},(_,k)=><rect key={k} x={j.x+1+k*(j.w-2)/(q?6:4)} y={j.y-.5} width=".6" height=".9" fill="#9aa3aa"/>)}
    <rect x={j.x+1} y={j.y+1} width={j.w-2} height={j.h-2} fill="#05070a"/>
+   {plug&&/* what sticks out of the cage: DAC/AOC head with its pull tab, or the optic's LC/MPO boots, with the jacket leaving towards the outer edge */
+    <path className="plug-tail" d={top?`M${j.x+j.w*.3} ${j.y} L${j.x+j.w*.36} ${j.y-3.2} L${j.x+j.w*.64} ${j.y-3.2} L${j.x+j.w*.7} ${j.y}z`:`M${j.x+j.w*.3} ${j.y+j.h} L${j.x+j.w*.36} ${j.y+j.h+3.2} L${j.x+j.w*.64} ${j.y+j.h+3.2} L${j.x+j.w*.7} ${j.y+j.h}z`} fill={plug.kind==='optic'?'#0b0e10':plug.color} stroke="#0b0e10" strokeWidth=".25"/>}
    {plug?.kind==='dac'&&<g><rect x={j.x+.8} y={j.y+.8} width={j.w-1.6} height={j.h-1.6} fill="#d5dbe0" stroke="#89939a" strokeWidth=".3"/><rect x={j.x+j.w*.2} y={j.y+j.h*.25} width={j.w*.6} height={j.h*.5} rx=".8" fill="#2a2f34"/><rect x={j.x+j.w*.35} y={top?j.y-1.6:j.y+j.h+.2} width={j.w*.3} height="1.4" fill="#e04b4b"/></g>}
    {(plug?.kind==='optic'||plug?.kind==='cable')&&plug.bail&&<g>
     <rect x={j.x+.9} y={j.y+.9} width={j.w-1.8} height={j.h-1.8} fill="#3a4147"/>
@@ -125,6 +164,8 @@ function JackShape({j,stat,plug,lod,legendInk,spec}:{j:Jack;stat?:PortStat;plug?
   </g>;
  }
  if(j.type==='usb')return <g><rect x={j.x} y={j.y} width={j.w} height={j.h} rx=".8" fill="#0d1013" stroke="#7d868d" strokeWidth=".5"/>{lod>=1&&<rect x={j.x+1} y={j.y+1.4} width={j.w-2} height={j.h*.35} fill="#2f6fd6"/>}</g>;
+ if(j.type==='blank'&&/^VGA/i.test(j.label)){const t=j.w*.12;/* DE-15: trapezoid shell, 15 pins in 3 rows (5/5/5) */return <g><path d={`M${j.x} ${j.y} h${j.w} l${-t} ${j.h} h${-(j.w-2*t)}z`} fill="#14181b" stroke="#8a9298" strokeWidth=".4"/>{[0,1,2].flatMap(r=>[0,1,2,3,4].map(k=><circle key={`${r}${k}`} cx={j.x+j.w*(.2+k*.15)+(r===1?j.w*.04:0)-(r===2?0:0)} cy={j.y+j.h*(.25+r*.25)} r={j.h*.06} fill="#c9a34a"/>))}<circle cx={j.x-1.4} cy={j.y+j.h/2} r=".8" fill="#8a9298"/><circle cx={j.x+j.w+1.4} cy={j.y+j.h/2} r=".8" fill="#8a9298"/></g>;}
+ if(j.type==='blank'&&/inlet|C1[46]|C20/i.test(j.label))return <IecInlet cx={j.x+j.w/2} cy={j.y+j.h/2} kind={/C20/.test(j.label)?'C20':/C16/.test(j.label)?'C16':'C14'} s={Math.min(1.1,j.h/7)}/>;
  return <g><rect x={j.x} y={j.y} width={j.w} height={j.h} rx="1" fill="#1b2024" stroke="#6b737a" strokeWidth=".5"/>{lod>=2&&Array.from({length:3},(_,k)=><circle key={k} cx={j.x+2.5+k*(j.w-5)/2} cy={j.y+j.h/2} r=".45" fill="#8a9298"/>)}</g>;
 }
 
@@ -203,16 +244,27 @@ function FaceplateImpl({board,device,selected,lod=1,side}:{board:Board;device:De
   <rect x={x0} y={y0} width={s.w} height={s.h} rx="1.5" fill={s.body} stroke={s.bezel} strokeWidth="1"/>
   <rect x={x0+1.5} y={y0+1.5} width={s.w-3} height="2" fill="#ffffff" opacity=".07"/>
   {s.extras.map((e,i)=>e.kind==='vent'?<g key={i}>{Array.from({length:Math.max(2,Math.floor(e.w/10))},(_,k)=><rect key={k} x={e.x+k*10} y={e.y} width="6" height={e.h} rx="2" fill="#000" opacity=".35"/>)}</g>
-   :e.kind==='led'?(()=>{const lab=s.legend?.[li++];let ls:{color:string;blink:boolean}|null=null;if(lab){try{ls=ledState(board,device,/^(BCN|LOC|ID|UID|BEACON)$/i.test(lab)?'led:BEACON':`led:${lab}`);}catch{ls=null;}}return <g key={i}><circle cx={e.x+e.w/2} cy={e.y+e.h/2} r={e.w/2} fill={ls?ls.color:on?(lab==='PoE'?'#f2c14a':e.fill):'#2a2f33'} className={ls?(ls.blink?'led-blink':''):on&&lab==='STAT'?'led-blink':''}/>{lab&&lod>=1&&<text x={e.x+e.w+1.6} y={e.y+e.h/2+1.2} className="fp-legend" style={{fill:legendInk}}>{lab}</text>}</g>;})()
+   :e.kind==='led'?(()=>{const lab=s.legend?.[li++];let ls:{color:string;blink:boolean}|null=null;if(lab){try{ls=ledState(board,device,/^(BCN|LOC|ID|UID|BEACON)$/i.test(lab)?'led:BEACON':`led:${lab}`);}catch{ls=null;}}return <g key={i}><circle cx={e.x+e.w/2} cy={e.y+e.h/2} r={e.w/2} fill={ls?ls.color:on?(lab==='PoE'?'#f2c14a':e.fill):'#2a2f33'} className={ls?(ls.blink?'led-blink':''):on&&lab==='STAT'?'led-blink':''}/>{lab&&lod>=1&&(()=>{const p=ledLegendPlace(s,e,lab);return <text x={p.x} y={p.y} textAnchor={p.anchor} className="fp-legend" style={{fill:legendInk,...(p.size?{fontSize:`${p.size}px`}:{})}}>{lab}</text>;})()}</g>;})()
    :e.kind==='screen'?null
    :e.kind==='text'?<text key={i} x={e.x} y={e.y+e.h/2+2} className="fp-brand" style={{fill:s.ink,opacity:.75}}>{e.text}</text>
+   :e.kind==='module'&&/^FAN\b|^Fan module/i.test(`${e.text??''} ${e.label??''}`.trim())?<FanGrille key={i} x={e.x} y={e.y} w={e.w} h={e.h} n={(e.text??e.label??'').match(/\d+/)?.[0]??''} on={on}/>
    :<g key={i}><rect x={e.x} y={e.y} width={e.w} height={e.h} rx="1.2" fill={e.fill} stroke={e.kind==='psu'?'#5d666c':'#555c63'} strokeWidth=".6"/>
-     {e.kind==='psu'&&<><rect x={e.x+4} y={e.y+e.h/2-Math.min(9,e.h/3)} width="5" height={Math.min(18,e.h*.6)} rx="2" fill="#5d666c"/>{Array.from({length:e.h>50?6:2},(_,k)=><circle key={k} cx={e.x+20+(k%2)*10} cy={e.y+(e.h>50?14+Math.floor(k/2)*16:e.h/2)} r="4" fill="#5b646a"/>)}<circle cx={e.x+e.w-6} cy={e.y+6} r="1.6" fill={on?'#3fd27c':'#3a3f43'}/></>}
-     {e.text&&<text x={e.x+e.w/2} y={e.y+(e.kind==='psu'?e.h-4:e.h/2+2)} textAnchor="middle" className="fp-module">{e.text}</text>}</g>)}
+     {e.kind==='psu'&&(()=>{const inl=psuInletKind(device),hasJack=s.jacks.some(j=>j.type==='blank'&&/inlet/i.test(j.label)&&j.x>=e.x-1&&j.x<=e.x+e.w),r=Math.min(e.h*.32,e.w*.16),gx=e.x+e.w*.38,gy=e.y+e.h/2;
+      /* real PSU face: pull handle, fan grille, release latch, status LED, IEC inlet (with the vendor's cord retainer) */
+      return <><rect x={e.x+2.5} y={e.y+e.h/2-Math.min(9,e.h/3)} width="3.2" height={Math.min(18,e.h*.6)} rx="1.4" fill="#5d666c"/>
+       {[1,.62].map((k,i)=><circle key={i} cx={gx} cy={gy} r={r*k} fill="none" stroke="#6b747a" strokeWidth=".45"/>)}{[0,60,120].map(a=><line key={a} x1={gx-r*Math.cos(a*Math.PI/180)} y1={gy-r*Math.sin(a*Math.PI/180)} x2={gx+r*Math.cos(a*Math.PI/180)} y2={gy+r*Math.sin(a*Math.PI/180)} stroke="#6b747a" strokeWidth=".4"/>)}
+       <rect x={e.x+7} y={e.y+1.6} width="5" height="1.6" rx=".5" fill="#e2733a"/>
+       <circle cx={e.x+e.w-4} cy={e.y+3.4} r="1.3" fill={on?'#3fd27c':'#3a3f43'}/>
+       {!hasJack&&<IecInlet cx={e.x+e.w*.85} cy={e.y+e.h*.5} kind={inl} s={Math.min(1,e.h/14)}/>}</>;})()}
+     {e.text&&(e.kind==='psu'?<text x={e.x+e.w*.38} y={e.y+e.h-2} textAnchor="middle" className="fp-legend" style={{fill:'#20262a'}}>{e.text}</text>:s.jacks.some(j=>j.x<e.x+e.w/2+e.text!.length*1.6&&j.x+j.w>e.x+e.w/2-e.text!.length*1.6&&j.y<e.y+e.h/2+2&&j.y+j.h>e.y+e.h/2-3)?/* jacks sit on the card: its name goes on the card edge instead of behind the cages */<text x={e.x+1.6} y={e.y+3.4} className="fp-legend" style={{fill:'#9aa3a9'}}>{e.text}</text>:<text x={e.x+e.w/2} y={e.y+e.h/2+2} textAnchor="middle" className="fp-module">{e.text}</text>)}</g>)}
   {s.h>s.w*4?/* tall 0U strips (PDUs, vertical managers): the model runs along the strip at a readable size even at rack fit */
    <text transform={`translate(${x0+s.w-3.5} ${y0+s.h-6}) rotate(-90)`} className="fp-brand" style={{fill:s.ink,fontSize:`${Math.max(5.6,s.w*.16)}px`}}>{s.brand} {s.model.split(" · ")[0]}</text>
    :(()=>{const p=brandPlace(s,x0,y0,device.kind==='server');if(p.size===0)return null;return <text x={p.x} y={p.y} className="fp-brand" style={{fill:s.ink,...(p.size?{fontSize:`${p.size}px`}:{})}}>{s.brand} {s.model.split(" · ")[0]}</text>;})()}
-  {lod>=2&&<text x={x0+s.w-3} y={y0+s.h-2.4} textAnchor="end" className="fp-serial" style={{fill:legendInk}}>S/N LAB-{(device.id.replace(/[^a-z0-9]/gi,'').slice(-6)||'000000').toUpperCase()}</text>}
+  {lod>=2&&(()=>{const sn=`S/N LAB-${(device.id.replace(/[^a-z0-9]/gi,'').slice(-6)||'000000').toUpperCase()}`,w=sn.length*1.5,h=2.6;
+   /* serial label on a free strip of the face (never under a PSU, fan or port) */
+   const busy=(x:number,y:number)=>s.jacks.some(r=>x<r.x+r.w+1&&x+w>r.x-1&&y-h<r.y+r.h+5&&y>r.y-5)||s.extras.some(r=>r.w>0&&x<r.x+r.w&&x+w>r.x&&y-h<r.y+r.h&&y>r.y);
+   const c=[[x0+s.w-3-w,y0+s.h-1.6],[x0+s.w-3-w,y0+4],[x0+12,y0+4],[x0+12,y0+s.h-1.6]].find(([x,y])=>!busy(x,y));
+   return c?<text x={c[0]} y={c[1]} className="fp-serial" style={{fill:legendInk}}>{sn}</text>:null;})()}
   {lod>=1&&s.poe&&<text x={x0+s.w-3} y={y0+5.4} textAnchor="end" className="fp-legend" style={{fill:legendInk}}>PoE+ · 802.3at</text>}
   {jacks}
   {cordHeads(board,device,side??(/^rear/i.test(s.view)?'rear':'front'))}

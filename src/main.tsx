@@ -107,9 +107,10 @@ function App(){
  </main>;
 }
 
-const LABS=[['career','Career path'],['world','World'],['network','Network Builder'],['datacenter','Data Center'],['guided','Guided exercises']] as const;
-type LabPage=(typeof LABS)[number][0];
-function labPage():LabPage{const hash=location.hash.slice(1);return hash==='guided'||hash==='datacenter'||hash==='world'||hash==='career'?hash:'network';}
+// v31: the "Guided exercises" tab is the full 36-exercise catalog; #guided stays as the classic uplink lab (deep link)
+const LABS=[['career','Career path'],['world','World'],['network','Network Builder'],['datacenter','Data Center'],['exercises','Guided exercises']] as const;
+type LabPage=(typeof LABS)[number][0]|'guided';
+function labPage():LabPage{const hash=location.hash.slice(1);return hash==='guided'||hash==='exercises'||hash==='datacenter'||hash==='world'||hash==='career'?hash:'network';}
 function Workspace(){
  const [page,setPage]=useState<LabPage>(labPage);
  useEffect(()=>{const update=()=>setPage(labPage());addEventListener('hashchange',update);return()=>removeEventListener('hashchange',update);},[]);
@@ -118,9 +119,13 @@ function Workspace(){
  return <>
   <nav className="workspaces" aria-label="Lab workspaces">
    <span className="workspace-label">NETWORK ATLAS</span>
-   {LABS.map(([id,name])=><button key={id} aria-pressed={page===id} onClick={()=>go(id)}>{name}</button>)}
+   {LABS.map(([id,name])=><button key={id} aria-pressed={page===id||(id==='exercises'&&page==='guided')} onClick={()=>go(id)}>{name}</button>)}
   </nav>
   {/* v31 (E-7): the guided lab starts above the fold; the exercise gallery is a collapsible left drawer beside it */}
+  {page==='exercises'&&<div className="ex-page">
+   <ExerciseCatalog onOpen={id=>{saveExerciseState({id,startedAt:Date.now(),fresh:true,open:true});go('network');}}/>
+   <aside className="ex-classic"><strong>Classic lab</strong><p>Recover the uplink: a two-step troubleshooting drill (optic mismatch, then a VLAN mismatch) on a simplified topology.</p><button onClick={()=>go('guided')}>Open the classic uplink lab</button></aside>
+  </div>}
   <div className={`guided-layout${drawer?'':' drawer-closed'}`} hidden={page!=='guided'}>
    {page==='guided'&&<aside className="guided-drawer" aria-label="Exercise catalog">
     <button className="guided-drawer-toggle" aria-expanded={drawer} onClick={()=>setDrawer(o=>!o)} title={drawer?'Hide the exercise catalog':'Show the exercise catalog'}>{drawer?'‹ Exercises':'Exercises ›'}</button>
@@ -128,7 +133,7 @@ function Workspace(){
    </aside>}
    <div className="guided-lab"><App/></div>
   </div>
-  {page!=='guided'&&<Builder view={page==='datacenter'?'dc':page==='world'?'world':'network'} career={page==='career'} onNavigate={p=>go(p)}/>}
+  {page!=='guided'&&page!=='exercises'&&<Builder view={page==='datacenter'?'dc':page==='world'?'world':'network'} career={page==='career'} onNavigate={p=>go(p)}/>}
  </>;
 }
 createRoot(document.getElementById('root')!).render(<Workspace/>);

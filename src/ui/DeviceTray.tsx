@@ -34,9 +34,9 @@ export function DeviceTray({autoArmed,onAuto,labs=[],open,onToggle,kinds,itemPro
  const all=useMemo(()=>kinds.flatMap(k=>libraryItems(k)),[kinds]);
  const cats=[...TRAY_CATEGORIES.filter(c=>all.some(c.match)),{id:'cables',label:'Connections',icon:I('M4 17c4 0 4-10 8-10s4 10 8 10'),match:()=>false},...(labs.length?[{id:'labs',label:'Labs',icon:I('M9 3h6M10 3v6l-5 9a2 2 0 0 0 2 3h10a2 2 0 0 0 2-3l-5-9V3'),match:()=>false}]:[])];
  const query=q.trim().toLowerCase();
- const items=query?all.filter(it=>`${it.brand} ${it.label} ${it.sub}`.toLowerCase().includes(query)):all.filter(it=>cats.find(c=>c.id===cat)?.match(it));
- const showCables=(!query&&cat==='cables')||Boolean(query)&&trayItems.some(t=>`${t.label} ${t.sub}`.toLowerCase().includes(query));
- const cables=query?trayItems.filter(t=>`${t.label} ${t.sub}`.toLowerCase().includes(query)):trayItems;
+ const items=query?all.filter(it=>trayMatch(query,`${it.brand} ${it.label} ${it.sub} ${it.model.replace(/^reference:/,'')}`)):all.filter(it=>cats.find(c=>c.id===cat)?.match(it));
+ const showCables=(!query&&cat==='cables')||Boolean(query)&&trayItems.some(t=>trayMatch(query,`${t.label} ${t.sub} ${t.type}`));
+ const cables=query?trayItems.filter(t=>trayMatch(query,`${t.label} ${t.sub} ${t.type}`)):trayItems;
  return <section className={`device-tray${open?'':' collapsed'}`} aria-label="Device tray">
   <div className="tray-cats" role="tablist" aria-label="Device categories">
    {cats.map(c=><button key={c.id} role="tab" aria-selected={!query&&cat===c.id} title={c.label} aria-label={c.label} onClick={()=>{setCat(c.id);setQ('');if(!open)onToggle();}}>{c.icon}<span>{c.label}</span></button>)}
@@ -67,6 +67,18 @@ export function DeviceTray({autoArmed,onAuto,labs=[],open,onToggle,kinds,itemPro
 export type ToolMode='select'|'pan'|'inspect'|'delete'|'note'|'pdu';
 /** v31 (E-8): tiles show the model number on the bold line ("C9300-48P") and brand + family below ("Cisco Catalyst"),
  so long names are no longer cut to "Catalyst C9300-4…". Labels without a model-number token stay whole. */
+/** Equipment search: every query word must appear in the item's brand/name/notes or its model key / SKU, ignoring
+ case, spaces and hyphens — so "UDM", "udm pro max", "USW-Pro-Max-24-PoE" and "c9300 48p" all find their hardware. */
+export function trayMatch(query:string,hay:string):boolean{
+ const norm=(x:string)=>x.toLowerCase().replace(/[^a-z0-9]+/g,'');
+ // prefix match on words and on their hyphen parts (never inside a word): "UDM" finds udm-pro-max but not
+ // "cloud-managed"; "USW-Pro-Max-24-PoE" matches the whole key; "c9300 48p" matches C9300-48P
+ const raw=hay.split(/\s+|·/).filter(Boolean),keys=[...raw.map(norm),...raw.flatMap(t=>t.split(/[-_/()]+/).map(norm))].filter(Boolean);
+ const words=query.split(/\s+/).map(norm).filter(Boolean);
+ if(!words.length)return true;
+ const whole=norm(query);if(keys.some(k=>k.startsWith(whole)))return true;
+ return words.every(w=>keys.some(k=>k.startsWith(w)));
+}
 export function splitModel(label:string):[string,string]{
  const w=label.split(/\s+/),i=w.findIndex(x=>/\d/.test(x)&&x.length>1);
  if(i<=0)return ['',label];

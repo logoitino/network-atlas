@@ -52,3 +52,27 @@ test('#10 power moment reflects real feed state (unfed PSUs), then cords and A/B
  const m3=explainChange({...c1,serviceCables:c2.serviceCables},c2,'sw')!;assert.match(m3.title,/redundant power on A and B/,m3.title);
  for(const c of [added,sc,m1,m2,m3])if(c.tryNext)assert.ok(c.tryNext.length<=42,c.tryNext);
 });
+
+test('ORv3 / busbar racks: guide asks for the power shelf + BBU, never PDUs; F16 lab opens with no power nag',async()=>{
+ const {LAB_PRESETS}=await import('../src/labs.ts');
+ const {liveSuggestion,deviceChecklist,busbarRack}=await import('../src/liveGuide.ts');
+ const pod=LAB_PRESETS.find(l=>l.id==='meta-pod')!.make();
+ for(const v of ['builder','dc'] as const){const s=liveSuggestion(pod,{view:v});assert.doesNotMatch(s.title+s.body,/PDU|cord PSU/i,`${v}: ${s.title}`);}
+ for(const d of pod.devices.filter(x=>x.rack&&busbarRack(pod,x.rack))){const s=liveSuggestion(pod,{device:d.id,view:'dc'});assert.doesNotMatch(s.title+s.body,/PDU/,`${d.name}: ${s.title}`);
+  assert.ok(!deviceChecklist(pod,d,'dc').some(i=>/Rack power first/.test(i.label)),d.name);}
+ // every lab: first suggestion never asks for PDUs in a busbar rack
+ for(const l of LAB_PRESETS){const b=l.make();const s=liveSuggestion(b,{view:'dc'});if(/PDU/.test(s.title+s.body))assert.ok(!b.racks.every(r=>busbarRack(b,r.id)),`${l.id}: ${s.title}`);}
+ // bare ORv3 rack → power shelf, then BBU, then done
+ const R={id:'o1',name:'ORv3 rack 001',units:44,standard:'orv3' as const};
+ const sled={...make('server',0),id:'s1',name:'twshared101',modelKey:'yosemite-v3' as never,rack:'o1',unit:2};
+ const rsw={...make('switch',1),id:'r1',name:'rsw001',modelKey:'wedge400' as never,rack:'o1',unit:41};
+ let b:Board={...blank(),racks:[R],devices:[]};
+ assert.match(liveSuggestion(b,{view:'dc'}).body,/power shelf/);assert.doesNotMatch(liveSuggestion(b,{view:'dc'}).body,/PDU A/);
+ b={...b,devices:[sled,rsw]};
+ for(const id of ['s1','r1']){const s=liveSuggestion(b,{device:id,view:'dc'});assert.match(s.title,/power shelf/,s.title);assert.doesNotMatch(s.title+s.body,/PDU A|cord PSU/);}
+ assert.match(liveSuggestion(b,{view:'dc'}).title,/power shelf/);
+ const shelf={...make('power',2),id:'ps',name:'pwr001',modelKey:'orv3-power-shelf' as never,rack:'o1',unit:20,power:true};
+ b={...b,devices:[...b.devices,shelf]};assert.match(liveSuggestion(b,{device:'s1',view:'dc'}).title,/BBU/);
+ b={...b,devices:[...b.devices,{...make('power',3),id:'bbu',name:'bbu001',modelKey:'orv3-bbu-shelf' as never,rack:'o1',unit:21,power:true}]};
+ assert.doesNotMatch(liveSuggestion(b,{device:'s1',view:'dc'}).title,/power shelf|BBU|PDU/);
+});

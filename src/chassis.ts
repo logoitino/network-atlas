@@ -673,9 +673,13 @@ type Surface={o:T.Vector3;u:T.Vector3;v:T.Vector3;n:T.Vector3;su:number;sv:numbe
 const hexColor=(s:string|undefined,fallback:number)=>s&&/^#[0-9a-f]{6}$/i.test(s)?parseInt(s.slice(1),16):fallback;
 const V=(x:number,y:number,z:number)=>new T.Vector3(x,y,z);
 
+/** Near-black finishes (Cisco/Arista charcoal, NVIDIA black) render as a void under ACES at room exposure. Keep the real
+    albedo, but let very dark finishes pick up more environment light and a faint neutral self-light so their form reads. */
+function liftDark(m:T.MeshStandardMaterial,c:number,em:number){const r=(c>>16&255)/255,g=(c>>8&255)/255,b=(c&255)/255,L=.2126*r+.7152*g+.0722*b;if(L>=.16)return;
+ const k=(.16-L)/.16;m.envMapIntensity=1+k*.9;if(!em){m.emissive.setHex(0x2a2f34);m.emissiveIntensity=.35*k;}}
 class Kit{
  mats=new Map<string,T.MeshStandardMaterial>();geos=new Map<string,T.BufferGeometry>();
- mat(c:number,metal=.3,rough=.55,em=0,ei=0){rough=Math.max(.45,rough);metal=Math.min(.55,metal);const k=`${c}/${metal}/${rough}/${em}/${ei}`;let m=this.mats.get(k);if(!m){m=new T.MeshStandardMaterial({color:c,metalness:metal,roughness:rough,emissive:em,emissiveIntensity:ei});this.mats.set(k,m);}return m;}
+ mat(c:number,metal=.3,rough=.55,em=0,ei=0){rough=Math.max(.45,rough);metal=Math.min(.55,metal);const k=`${c}/${metal}/${rough}/${em}/${ei}`;let m=this.mats.get(k);if(!m){m=new T.MeshStandardMaterial({color:c,metalness:metal,roughness:rough,emissive:em,emissiveIntensity:ei});liftDark(m,c,em);this.mats.set(k,m);}return m;}
  geo(k:string,make:()=>T.BufferGeometry){let g=this.geos.get(k);if(!g){g=make();this.geos.set(k,g);}return g;}
  box(parent:T.Object3D,w:number,h:number,d:number,x:number,y:number,z:number,c:number,name='',metal=.3,rough=.55,em=0,ei=0){
   const r=(n:number)=>Math.round(n*1e6)/1e6,k=`b${r(w)}/${r(h)}/${r(d)}`;
@@ -932,7 +936,7 @@ function buildRack(c:Ctx,scale:'map'|'inspect'){
   }
  }
  // Role accent: a slim role-colour strip on the left rack ear's outer edge (the chassis keeps its real finish).
- if(c.board&&spec.rackStandard!=='orv3'){const col=hexColor(ROLE_STYLE[deviceRole(d,c.board)].color,0x888888);kit.on(front,c.root,1.3,spec.h-2,.5*q,-(spec.w/2-.75),0,2.4*q,col,'role accent',.1,.5,col,.25);}
+ if(c.board&&spec.rackStandard!=='orv3'){const col=hexColor(ROLE_STYLE[deviceRole(d,c.board)].color,0x888888);kit.on(front,c.root,2.6,spec.h-1,.6*q,-(spec.w/2-1.3),0,2.4*q,col,'role accent',.1,.5,col,.55);}
  const psuBody=c.detail?D*.42:0;let psuN=0;setLedNames(c,spec);
  for(const e of spec.extras)addExtra(c,io,e,e.kind==='psu'?++psuN:0,psuBody);
  for(const j of spec.jacks)addJack(c,io,j,j.x+j.w/2,j.y+j.h/2,belowOf(spec.jacks,j));

@@ -1,6 +1,7 @@
 /** Board-level power gear (rack PDUs, ORv3 power/BBU shelves) and passive gear: no network Config tab or CLI — they get
     the facility panel (dc/DcFacility) and the power data hooks (power.ts facilityData). */
-const noNetCfg=(d:{kind:string})=>d.kind==='patch'||d.kind==='power';
+/** Gear with no data-network config surface: passive patch, rack power, facility units (PDUs, power/BBU shelves). */
+const noNetCfg=(d:{kind:string;modelKey?:string})=>d.kind==='patch'||d.kind==='power'||hasFacilityPanel(d as Pick<Device,'modelKey'|'kind'>);
 import {syncPowerFeeds,serviceCables,servicePort} from './service';
 import {CABLE_STYLE} from './cabling';
 import {ChassisViewer} from './ChassisViewer';
@@ -19,7 +20,7 @@ import {placeOnStack,reorderInStack,stackAboveInRack,stackChain,stackRoot,stackT
 import {blank,starter,trunkStarter,opticsStarter,stackStarter,catalog,deviceUnits,key,make,medium,at,ports,carrier,path,cableLabel,endpointConnectorText,cableTypeProblem,cableTypesForPair,CABLE_TYPES,mountIssue,parseBoard,MIN_X,MAX_X,MIN_Y,MAX_Y,type Board,type Device,type Kind,type Cable,type CableType,type Endpoint,ZERO_U_MODELS} from './board';
 import {ConfigurePanel,WiringPanel,endpointLabel} from './BuilderWorkflow';
 import {Faceplate,faceplatePort,jackFor,panelSpec} from './Faceplate';
-import {rackFaceW,rackUnitH,rackRuns,faceJack,portHitBox} from './panels';
+import {rackFaceW,rackUnitH,rackRuns,faceJack,portHitBox,panelFace} from './panels';
 import type {Rack as BoardRack} from './board';
 import {rackLabel,mountNote,serializeBoard,MAX_DEVICES,portMedium} from './board';
 import {rackPower,rackThermal,mountWarning} from './power';
@@ -1110,7 +1111,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  ]:[];
  const sel=focusDevice??(pick?at(board,pick):undefined);
  const hasIp=(id:string)=>Boolean(targetIp(id));
- const isHostDev=(v:Device)=>v.kind==='workstation'||v.kind==='server'||v.kind==='ap'||v.kind==='phone';
+ const isHostDev=(v:Device)=>isHost(v);
  const toolItems:MenuItem[]=([['select','Select / move','V'],['pan','Pan','H'],['inspect','Inspect tables','I'],['delete','Delete tool','D'],['note','Place note','N'],['pdu','Add simple PDU (ping)','P']] as [ToolMode,string,string][]).map(([m,l,k])=>({label:l,shortcut:k,checked:toolMode===m,run:()=>chooseTool(m)}));
  const addItems:MenuItem[]=TRAY_CATEGORIES.map(c=>({label:c.label,children:libraryGroups.flatMap(g=>g.kinds).flatMap(k=>libraryItems(k)).filter(c.match).map(it=>({label:`${it.brand} ${it.label}`,run:()=>addDevice(it.kind,ctx?.pt,it.model)}))})).filter(c=>c.children.length>0);
  const cableItems:MenuItem[]=[{label:'Automatic (picks the right cable)',checked:autoCable!==undefined,run:()=>{setPendingCable(null);setAutoCable(autoCable===undefined?null:undefined);}},...trayItems.map(it=>({label:it.label,checked:pendingCable?.type===it.type,run:()=>{setAutoCable(undefined);setPendingCable({type:it.type,from:null});setCablePt(null);note(`Holding ${it.label}: click a highlighted port, then the far-end port.`);}}))];
@@ -1481,10 +1482,16 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
        {pduFrom&&at(board,pduFrom)&&(()=>{const [px,py]=nodeCoords(at(board,pduFrom)!);return <circle cx={px} cy={py} r="30" className="pdu-src-ring" pointerEvents="none"/>;})()}
        {marquee&&<rect className="marquee" x={Math.min(marquee.x0,marquee.x1)} y={Math.min(marquee.y0,marquee.y1)} width={Math.abs(marquee.x1-marquee.x0)} height={Math.abs(marquee.y1-marquee.y0)}/>}
        {/* Service plane: console cables (dashed) and power cords between their service ports. */}
-       {serviceCables(board).map(c=>{const da=at(board,c.a.device)!,db=at(board,c.b.device)!,[x1,y1]=portCoords(da,c.a.port),[x2,y2]=portCoords(db,c.b.port),sag=Math.max(y1,y2)+16+Math.abs(x2-x1)*.08;
+       {serviceCables(board).map(c=>{const da=at(board,c.a.device)!,db=at(board,c.b.device)!;
+        // A service port on the face not being drawn (rear PSU inlets in a front view) is behind the chassis: the cord
+        // leaves from behind the device's lower edge (x mirrored, as seen through the chassis), drawn dashed there.
+        const face=(d:Device)=>view==='dc'&&d.rack?(dcSide==='rear'?'rear':'front'):panelFace(panelSpec(d));
+        const anchor=(d:Device,port:string):[number,number,boolean]=>{const sp=servicePort(d,port);if(!sp||sp.face===face(d)){const [x,y]=portCoords(d,port);return [x,y,false];}
+         const [nx,ny]=nodeCoords(d),[kx,ky]=devScale2(d),ps=panelSpec(d);return [nx-sp.x*kx,ny+(ps.h/2+1.5)*ky,true];};
+        const [x1,y1,h1]=anchor(da,c.a.port),[x2,y2,h2]=anchor(db,c.b.port),sag=Math.max(y1,y2)+16+Math.abs(x2-x1)*.08;
         // 0U PDU cords: out of the inlet to the side channel, along the channel, into the outlet (no loops across the rack face)
         const zr=view==='dc'&&(da.zeroU||db.zeroU)?(()=>{const [px,py,qx,qy]=da.zeroU?[x2,y2,x1,y1]:[x1,y1,x2,y2],lane=qx+(qx<px?9:-9);return `M${px} ${py} L${lane} ${py} L${lane} ${qy} L${qx} ${qy}`;})():null;
-        return <g key={c.id} data-service-cable={c.id} className={`service-cable service-${c.media}`}><title>{`${CABLE_TYPES[c.type!]?.label??c.type}: ${da.name} ${servicePort(da,c.a.port)?.label??c.a.port} ↔ ${db.name} ${servicePort(db,c.b.port)?.label??c.b.port}`}</title><path d={zr??`M${x1} ${y1} C${x1} ${sag} ${x2} ${sag} ${x2} ${y2}`} fill="none" stroke={CABLE_STYLE[c.type!]?.color??'#64748b'} strokeWidth={c.media==='power'?1.8:1.2} strokeDasharray={c.media==='console'?'3 2':undefined} strokeLinecap="round" opacity={.9}/></g>;})}
+        return <g key={c.id} data-service-cable={c.id} className={`service-cable service-${c.media}`}><title>{`${CABLE_TYPES[c.type!]?.label??c.type}: ${da.name} ${servicePort(da,c.a.port)?.label??c.a.port} ↔ ${db.name} ${servicePort(db,c.b.port)?.label??c.b.port}`}</title><path d={zr??`M${x1} ${y1} C${x1} ${sag} ${x2} ${sag} ${x2} ${y2}`} fill="none" stroke={CABLE_STYLE[c.type!]?.color??'#64748b'} strokeWidth={c.media==='power'?1.8:1.2} strokeDasharray={c.media==='console'?'3 2':undefined} strokeLinecap="round" opacity={.9}/>{[[x1,y1,h1],[x2,y2,h2]].map(([px,py,h],k)=>h?<g key={k} className="cord-behind"><path d={`M${px} ${(py as number)-9} L${px} ${py}`} stroke={CABLE_STYLE[c.type!]?.color??'#64748b'} strokeWidth={c.media==='power'?1.8:1.2} strokeDasharray="1.6 1.4" opacity={.6}/><title>Plugged into the rear (behind the chassis)</title></g>:null)}</g>;})}
        {pendingCable?.from&&cablePt&&(()=>{const f=at(board,pendingCable.from.device);if(!f)return null;const [fx,fy]=portCoords(f,pendingCable.from.port),h=heldCablePath(pendingCable.type,[fx,fy],[cablePt.x,cablePt.y]);return <path className={`wire-rubber held dnd-held cable-route cable-${pendingCable.type==='sfp28-dac'?'dac':pendingCable.type==='os2-lc-lc'?'os2':pendingCable.type.startsWith('cat')?'copper':'fiber'}`} data-held-sag={h.sag.toFixed(0)} d={h.d} style={{stroke:h.color,strokeWidth:`${h.width}px`}}/>;})()}
        {wireDrag&&(()=>{const f=at(board,wireDrag.from.device);if(!f)return null;const [fx,fy]=portCoords(f,wireDrag.from.port),h=heldCablePath(wireType(f,wireDrag.from.port),[fx,fy],[wireDrag.x,wireDrag.y]);return <path className="wire-rubber dnd-held" d={h.d} style={{strokeWidth:`${h.width}px`}}/>;})()}
        {show2D&&lod>=2&&view==='network'&&board.cables.slice(0,60).map(c=>{const da=at(board,c.a.device),db=at(board,c.b.device);if(!da||!db||!ports(da).includes(c.a.port)||!ports(db).includes(c.b.port))return null;const [la,lb]=cableEndLabels(board,c);const fs=Math.max(2.4,7/kScale);
@@ -1569,7 +1576,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
      right={<><PduList pdus={pdus} selected={selPdu} onSelect={id=>{setSelPdu(id);const r=pdus.find(x=>x.id===id);if(r){showEvents(r.events);setHighlight([...new Set(r.events.filter(e=>e.cable&&e.action!=='drop').map(e=>e.cable!))]);}}} onDelete={id=>setPdus(p=>p.filter(x=>x.id!==id))} onClear={()=>{setPdus([]);setSimEvents([]);setSimCursor(-1);setHighlight([]);}}/><ModeSwitch mode={simMode} setMode={m=>{setSimMode(m);setSimPlaying(false);if(m==='simulation')setSimCursor(-1);else{setHighlight([]);setPdus(v=>v.map(x=>x.pending?{...x,pending:false}:x));}note(m==='simulation'?'Simulation mode: traffic pauses at every hop. Use Add simple PDU (P) or ping from a device.':'Realtime mode.');}}/></>}/>}
    </section>
 
-   {!mountTools&&!chassisOpen&&!worldMode&&<nav className="dock-stepper" aria-label="Workflow steps">{workflow.map(([k,l],i)=><button key={k} type="button" title={`${l} — open the tools panel at this step`} onClick={()=>setStep(k as Step)}><b>{String(i+1).padStart(2,'0')}</b><span>{l}</span></button>)}</nav>}
+   {!mountTools&&!chassisOpen&&!worldMode&&!floorMode&&!(view==='dc'&&dcFloor)&&<nav className="dock-stepper" aria-label="Workflow steps">{workflow.map(([k,l],i)=><button key={k} type="button" title={`${l} — open the tools panel at this step`} onClick={()=>setStep(k as Step)}><b>{String(i+1).padStart(2,'0')}</b><span>{l}</span></button>)}</nav>}
    {mountTools&&<aside className="builder-dock" id="builder-workflow" aria-label="Build workflow">
     <div className="workflow-top">
      <span className="workflow-kicker">{focusCard?'INSPECTOR':'WORKFLOW'}</span><small>{saved?'Saved locally':'Not saved'}</small>

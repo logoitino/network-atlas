@@ -1,3 +1,4 @@
+import {inspectCords} from './sceneCableAnchors';
 import {applyStudio} from './studioLight';
 import {partDragGate} from './poses';
 import {applySwapPose,resetSwapPoses,swapPartAt,swapTargets,worldPerMetre,type SwapPart,type SwapPose} from './chassis';
@@ -43,7 +44,7 @@ export function ChassisViewer({board,device,onPatch,initialDisassemble=0,onCompo
   let renderer:T.WebGLRenderer;
   try{renderer=new T.WebGLRenderer({antialias:true,alpha:false});}catch{setWebglFailed(true);return;}
   setWebglFailed(false);
-  const scene=new T.Scene();scene.background=new T.Color(0x09151c);
+  const scene=new T.Scene();scene.background=new T.Color(0x23313a);
   const camera=new T.PerspectiveCamera(38,1,.08,180),group=new T.Group();scene.add(group);
   renderer.toneMapping=T.ACESFilmicToneMapping;renderer.toneMappingExposure=1;renderer.outputColorSpace=T.SRGBColorSpace;
   const studio=applyStudio(scene,renderer,{span:14,exposure:1.05,env:.6,shadows:false});void studio;
@@ -105,10 +106,15 @@ export function ChassisViewer({board,device,onPatch,initialDisassemble=0,onCompo
  // Rebuild the mesh only when its structure changes (model, FRUs, power); port LEDs and plugs update in place.
  const structKey=`${device.id}|${device.kind}|${device.modelKey??''}|${device.reference??''}|${device.psus?.join()??''}|${device.pulledFan??''}|${device.power}|${JSON.stringify(device.hw??{})}|${device.airflow??''}`;
  const pulledRef=useRef(new Set<string>());
+ const cordsRef=useRef<T.Group|null>(null);
+ // cords follow cabling changes without a chassis rebuild
+ useEffect(()=>{const api=renderRef.current,mesh=meshRef.current;if(!api||!mesh)return;const cords=inspectCords(mesh,board,device);api.scene.add(cords);if(cordsRef.current){cordsRef.current.removeFromParent();disposeGroup(cordsRef.current);}cordsRef.current=cords;},[board.cables,board.serviceCables,device.id]);
  const meshRef=useRef<T.Group|null>(null),boardRef=useRef(board),deviceRef=useRef(device);boardRef.current=board;deviceRef.current=device;
  useEffect(()=>{
   const api=renderRef.current;if(!api)return;while(api.group.children.length){const child=api.group.children[0];api.group.remove(child);disposeGroup(child);}
-  const mesh=inspectMesh(deviceRef.current,boardRef.current);mesh.name='inspectable-chassis';api.group.add(mesh);meshRef.current=mesh;api.controls.setBounds(new T.Box3().setFromObject(api.group).expandByScalar(2));applyDisassembly(api.group,explode);
+  const mesh=inspectMesh(deviceRef.current,boardRef.current);mesh.name='inspectable-chassis';api.group.add(mesh);meshRef.current=mesh;
+  {const cords=inspectCords(mesh,boardRef.current,deviceRef.current);cords.userData.noExplode=true;api.scene.add(cords);cordsRef.current?.removeFromParent();if(cordsRef.current)disposeGroup(cordsRef.current);cordsRef.current=cords;}
+  api.controls.setBounds(new T.Box3().setFromObject(api.group).expandByScalar(2));applyDisassembly(api.group,explode);
   // Animate bays that were just pulled (slide out) or reseated (slide in); skipped under reduced motion.
   const prev=pulledRef.current,next=new Set<string>(),now=performance.now();
   mesh.traverse(o=>{const p=o.userData?.pull as {dir:number[];out:boolean}|undefined;if(!p)return;const key=`${deviceRef.current.id}|${o.name}`,dir=new T.Vector3().fromArray(p.dir);

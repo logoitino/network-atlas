@@ -1,3 +1,4 @@
+import {hasFacilityPanel} from './dc/devicePower';
 import {at,blank,make,carrier,cableLabel,cableTypesForPair,CABLE_TYPES,endpointConnectorText,medium,ports,type Board,type CableType,type Device,type Endpoint,type Kind,type PortProfile} from './board';
 import {portMedium} from './board';
 import {deviceOnline,linkDetail,portOptic,transceivers,type OpticKind} from './hardware';
@@ -85,7 +86,7 @@ export function DeviceCard({board,device,onPatch,onPort,onClose,onChassis,onCLI,
   <div className="map-card-row">
    {d.kind!=='patch'&&<button onClick={()=>onPatch({power:!d.power},`${d.name}: power ${d.power?'off':'on'}.`)}>{d.power?'Power off':'Power on'}</button>}
    <button onClick={onChassis}>360° view</button>
-   {d.kind!=='patch'&&<button onClick={onCLI}>CLI</button>}
+   {d.kind!=='patch'&&d.kind!=='power'&&!hasFacilityPanel(d)&&<button onClick={onCLI}>CLI</button>}
    <button className="danger-btn" onClick={onDelete}>Delete</button>
   </div>
  </>;

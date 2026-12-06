@@ -326,8 +326,9 @@ function baseSpec(d:D):PanelSpec{
    return rack({u:1,body:'#d9dcd9',bezel:'#a9b0ac',ink:'#1f2a2f',brand:'HPE Aruba',model:'CX 6300M 48G Class 4 PoE 4SFP56 · JL661A',view:'Front',jacks:[...rj,...up],extras:[{kind:'module',x:-138,y:-14,w:250,h:28,fill:'#2b2f33'},...leds(-158)],note:'4 × SFP56 uplinks run 1/10/25/50 Gb/s; SFP/SFP+/SFP28 optics and SFP28 DAC fit. 50G (SFP56) optics are not in the lab optic list, so links run at the optic\'s rate.'});
   }
   case 'mx204':{
-   const q=cages(4,{x0:-60,y0:-10,pitch:15,rowGap:11,w:13,h:9,type:'qsfp',conn:'QSFP28',name:i=>`et-0/0/${i-1}`,slot:i=>i<=2?`Cu${i}`:undefined});
-   const x=cages(8,{x0:10,y0:-9,pitch:12,rowGap:10.5,w:10,h:6.6,type:'sfp',conn:'SFP+',name:i=>`xe-0/1/${i-1}`,slot:fo2});
+   // Junos numbering (MX204 HW guide): et-0/0/0–3 = 4 × QSFP28 (PIC 0), xe-0/1/0–7 = 8 × SFP+ (PIC 1); silkscreen shows the port number.
+   const q=cages(4,{x0:-60,y0:-10,pitch:15,rowGap:11,w:13,h:6.1,type:'qsfp',conn:'QSFP28',name:i=>`et-0/0/${i-1}`,slot:i=>i<=2?`Cu${i}`:undefined}).map((j,i):Jack=>({...j,legend:String(i)}));
+   const x=cages(8,{x0:10,y0:-9,pitch:12,rowGap:10.5,w:9.9,h:6.1,type:'sfp',conn:'SFP+',name:i=>`xe-0/1/${i-1}`,slot:fo2}).map((j,i):Jack=>({...j,legend:String(i)}));
    return rack({u:1,body:'#2a2d30',bezel:'#4a4f54',ink:'#e9eef0',brand:'Juniper',model:'MX204',view:'Front',jacks:[...q,...x,{x:-120,y:-11,w:10,h:8,type:'rj45',conn:'management',label:'fxp0 · management (RJ-45)'},{x:-120,y:1,w:10,h:8,type:'rj45',conn:'management',label:'CON · console RS-232 (RJ-45)'},{x:-104,y:-3,w:8,h:4,type:'usb',conn:'USB',label:'USB (front, port side)'}],extras:[{kind:'vent',x:-160,y:-12,w:30,h:24},...leds(110)],note:'No RJ-45 data ports: cable it with optics or DAC.'});
   }
   case 'pa-3220':{
@@ -343,7 +344,12 @@ function baseSpec(d:D):PanelSpec{
    jacks.push(...field(16,{x0:-110,y0:-11,pitch:12,rowGap:12,block:4,blockGap:4,w:10,h:8,type:'rj45',conn:'RJ45',name:n=>`port${n}`,slot:n=>n===1?'Cu2':undefined}));
    jacks.push(...cages(8,{x0:-6,y0:-10.5,pitch:12,rowGap:12,w:10,h:7,type:'sfp',conn:'SFP',name:i=>`port${16+i}`,slot:()=>undefined}).map((j,i):Jack=>({...j,legend:`SFP${i+1}`})));
    jacks.push(...cages(2,{x0:52,y0:-10.5,pitch:12,rowGap:12,w:10,h:7,type:'sfp',conn:'SFP+',name:i=>`x${i}`,slot:i=>i===1?'Fo1':undefined}));
-   return rack({u:1,body:'#2f3236',bezel:'#50555a',ink:'#f2f5f6',brand:'Fortinet',model:'FortiGate 100F',view:'Front',jacks,extras:[...leds(90,3),{kind:'text',x:110,y:-6,w:50,h:12,text:'FORTINET'}],note:'Front: wan1/wan2, mgmt, dmz, ha1/ha2, 16 × GE internal, 8 × GE SFP (4 shared with ports 13–16), 2 × 10G SFP+ (FortiLink). The DMZ port is drawn as a dedicated port (not a lab data slot); shared-port behaviour is simplified.'});
+   return rack({u:1,body:'#2f3236',bezel:'#50555a',ink:'#f2f5f6',brand:'Fortinet',model:'FortiGate 100F',view:'Front',jacks,extras:[...leds(90,3),{kind:'text',x:110,y:-6,w:50,h:12,text:'FORTINET'}],
+    // Rear (FortiGate 100F data sheet: "dual built-in non-hot swappable power supplies"): two IEC C14 inlets, fixed fan
+    // vents and the ground point — no PSU or fan modules.
+    rearFull:true,rearJacks:[{x:110,y:-5,w:9,h:9,type:'blank',conn:'management',label:'PSU 1 · C14 AC inlet (built-in, not hot-swappable)'},{x:130,y:-5,w:9,h:9,type:'blank',conn:'management',label:'PSU 2 · C14 AC inlet (built-in, not hot-swappable)'}],
+    rearExtras:[{kind:'vent',x:-150,y:-14,w:90,h:28,label:'Fixed fan exhaust'},{kind:'vent',x:-40,y:-14,w:90,h:28,label:'Fixed fan exhaust'},{kind:'ground',x:150,y:-3,w:6,h:6,fill:'#b87333',text:'⏚'},{kind:'text',x:62,y:-4,w:40,h:7,text:'⊙ AIR F→B',label:'Airflow: exhaust at the rear'}],
+    rearNote:'Rear: two built-in (non-hot-swappable) AC inputs on IEC C14 inlets and fixed fans (FortiGate 100F data sheet).',note:'Front: wan1/wan2, mgmt, dmz, ha1/ha2, 16 × GE internal, 8 × GE SFP (4 shared with ports 13–16), 2 × 10G SFP+ (FortiLink). The DMZ port is drawn as a dedicated port (not a lab data slot); shared-port behaviour is simplified.'});
   }
   case 'r660':{
    const jacks:Jack[]=[

@@ -19,7 +19,7 @@
      on select: rig.follow(selectedBox) // orbit target follows selection (animated frame)
      part focus: rig.focusPart(box)    // zoom to a port / PSU / latch
      rig.dispose() on unmount            */
-import {Box3,MathUtils,PerspectiveCamera,Plane,Raycaster,Sphere,Spherical,Vector2,Vector3} from 'three';
+import {Box3,MathUtils,type Object3D,PerspectiveCamera,Plane,Raycaster,Sphere,Spherical,Vector2,Vector3} from 'three';
 import {reducedMotion,ease} from './index.ts';
 
 export type ViewPreset='front'|'rear'|'left'|'right'|'top'|'bottom'|'iso';
@@ -33,6 +33,8 @@ export interface CameraRigOptions{
  keys?:boolean;onChange?:()=>void;
  /** Return false to let the scene keep a press (part drag, port click) instead of orbiting. */canDrag?:(e:PointerEvent)=>boolean;
  /** F frames this (the scene's current selection). */selection?:()=>Box3|Sphere|undefined;
+ /** Floor height (y) the wheel never dollies through; default: see floorY(). */floorY?:number;
+ /** Solid scene geometry for zoom-to-surface (racks, benches, floors): the wheel never dollies into these meshes. */surfaces?:()=>Object3D|Object3D[]|undefined;
  /** Double-click: what is under the cursor (part, device or ground point) — framed with an animated glide. */pick?:(clientX:number,clientY:number)=>Box3|Sphere|undefined;
 }
 const PRESET_DIR:Record<ViewPreset,[number,number,number]>={front:[0,0,1],rear:[0,0,-1],left:[-1,0,0],right:[1,0,0],top:[0,1,0.0001],bottom:[0,-1,0.0001],iso:[.62,.48,.62]};
@@ -61,9 +63,9 @@ export function onRigsChange(f:()=>void){liveSubs.add(f);return()=>{liveSubs.del
 export function rigIn(host?:Element|null):CameraRig|undefined{for(let i=live.length-1;i>=0;i--){const r=live[i];if((r.dom as HTMLElement).isConnected===false)continue;if(host&&!host.contains(r.dom))continue;if((r.dom as HTMLElement).offsetParent===null&&typeof document!=='undefined')continue;return r;}return undefined;}
 export class CameraRig{
  readonly camera:PerspectiveCamera;readonly dom:HTMLElement;readonly target=new Vector3();
- private sph=new Spherical(10,Math.PI/3,Math.PI/4);private vTheta=0;private vPhi=0;private vPan=new Vector3();private vZoom=0;private zoomPoint:Vector3|null=null;
- private o:Required<Omit<CameraRigOptions,'onChange'|'front'|'selection'|'pick'|'canDrag'>>&{onChange?:()=>void;front:Vector3;selection?:CameraRigOptions['selection'];pick?:CameraRigOptions['pick'];canDrag?:CameraRigOptions['canDrag']};
- private bounds=new Sphere(new Vector3(),5);private minDist=0.05;private maxDist=200;
+ private sph=new Spherical(10,Math.PI/3,Math.PI/4);private vTheta=0;private vPhi=0;private vPan=new Vector3();private zoomGoal:{t:Vector3;r:number}|null=null;
+ private o:Required<Omit<CameraRigOptions,'onChange'|'front'|'selection'|'pick'|'canDrag'|'surfaces'|'floorY'>>&{floorY?:number;onChange?:()=>void;front:Vector3;selection?:CameraRigOptions['selection'];pick?:CameraRigOptions['pick'];canDrag?:CameraRigOptions['canDrag'];surfaces?:CameraRigOptions['surfaces']};
+ private bounds=new Sphere(new Vector3(),5);private box:Box3|null=null;private minDist=0.05;private maxDist=200;
  private drag:{id:number;mode:'orbit'|'pan';x:number;y:number}|null=null;private touches=new Map<number,{x:number;y:number}>();private pinch=0;
  private glide:{t0:number;dur:number;fromT:Vector3;toT:Vector3;fromS:Spherical;toS:Spherical}|null=null;
  private off:(()=>void)[]=[];private dirty=true;
@@ -75,7 +77,7 @@ export class CameraRig{
  }
  // ───────── public API ─────────
  /** Scene bounds: drives auto near/far and the max distance. */
- setBounds(box:Box3|Sphere){const s=box instanceof Box3?box.getBoundingSphere(new Sphere()):box.clone();this.bounds=s;this.maxDist=Math.max(this.minDist*4,s.radius*this.o.maxFactor);this.dirty=true;}
+ setBounds(box:Box3|Sphere){const s=box instanceof Box3?box.getBoundingSphere(new Sphere()):box.clone();this.bounds=s;this.box=box instanceof Box3?box.clone():null;this.maxDist=Math.max(this.minDist*4,s.radius*this.o.maxFactor);this.dirty=true;}
  /** Frame a box/sphere from a preset (or the current direction), animated unless reduced motion. */
  frame(box:Box3|Sphere,opts:{view?:ViewPreset;padding?:number;animate?:boolean;duration?:number}={}){
   const s=box instanceof Box3?box.getBoundingSphere(new Sphere()):box;
@@ -98,10 +100,10 @@ export class CameraRig{
   const f=reducedMotion()?0:dampFactor(this.o.damping,dt);
   if(Math.abs(this.vTheta)>1e-5||Math.abs(this.vPhi)>1e-5){this.sph.theta+=this.vTheta;this.sph.phi+=this.vPhi;this.vTheta*=f;this.vPhi*=f;moved=true;}
   if(this.vPan.lengthSq()>1e-12){this.target.add(this.vPan);this.vPan.multiplyScalar(f);moved=true;}
-  if(Math.abs(this.vZoom)>1e-5){const scale=Math.exp(this.vZoom),before=this.sph.radius;this.sph.radius=MathUtils.clamp(before*scale,this.minDist,this.maxDist);
-   // dolly toward the cursor: move the target along with the radius change so the point under the cursor stays put
-   if(this.zoomPoint){const frac=1-this.sph.radius/before;this.target.lerp(this.zoomPoint,frac);}
-   this.vZoom*=f;if(Math.abs(this.vZoom)<=1e-5)this.zoomPoint=null;moved=true;}
+  if(this.zoomGoal){const g=this.zoomGoal,k=reducedMotion()?1:1-dampFactor(.72,dt);
+   this.target.lerp(g.t,k);this.sph.radius=MathUtils.lerp(this.sph.radius,g.r,k);
+   if(this.target.distanceToSquared(g.t)<1e-10&&Math.abs(this.sph.radius-g.r)<1e-5){this.target.copy(g.t);this.sph.radius=g.r;this.zoomGoal=null;}
+   moved=true;}
   if(!moved)return false;
   this.sph.phi=MathUtils.clamp(this.sph.phi,this.o.minPolar,this.o.maxPolar);this.sph.radius=MathUtils.clamp(this.sph.radius,this.minDist,this.maxDist);
   this.camera.position.setFromSpherical(this.sph).add(this.target);this.camera.lookAt(this.target);
@@ -110,7 +112,7 @@ export class CameraRig{
   this.o.onChange?.();for(const f of this.subs)f();return true;
  }
  /** True while orbiting/panning/zooming/gliding (scenes can pause hover picking). */
- get active(){return Boolean(this.drag||this.glide||Math.abs(this.vTheta)+Math.abs(this.vPhi)+Math.abs(this.vZoom)>1e-4||this.vPan.lengthSq()>1e-10);}
+ get active(){return Boolean(this.drag||this.glide||Math.abs(this.vTheta)+Math.abs(this.vPhi)>1e-4||this.zoomGoal||this.vPan.lengthSq()>1e-10);}
  dispose(){for(const f of this.off)f();this.off=[];const i=live.indexOf(this);if(i>=0){live.splice(i,1);for(const f of liveSubs)f();}}
  /** Current orbit angles (radians): theta around +Y from the front axis, phi from +Y. */
  get orientation(){return {theta:this.sph.theta,phi:this.sph.phi,radius:this.sph.radius};}
@@ -121,7 +123,7 @@ export class CameraRig{
  // ───────── internals ─────────
  private radiusInView(){return Math.max(this.minDist,this.sph.radius*Math.sin(MathUtils.degToRad(this.camera.fov)/2)/1.15);}
  private presetDir(v:ViewPreset){const [x,y,z]=PRESET_DIR[v];const f=this.o.front.clone().setY(0).normalize(),r=new Vector3().crossVectors(new Vector3(0,1,0),f).normalize();return new Vector3().addScaledVector(r,x).addScaledVector(new Vector3(0,1,0),y).addScaledVector(f,z).normalize();}
- private glideTo(t:Vector3,s:Spherical,dur:number){this.vTheta=this.vPhi=this.vZoom=0;this.vPan.set(0,0,0);if(reducedMotion()||dur<=0){this.target.copy(t);this.sph.copy(s);this.glide=null;this.dirty=true;return;}this.glide={t0:performance.now(),dur,fromT:this.target.clone(),toT:t,fromS:this.sph.clone(),toS:s};}
+ private glideTo(t:Vector3,s:Spherical,dur:number){this.vTheta=this.vPhi=0;this.zoomGoal=null;this.vPan.set(0,0,0);if(reducedMotion()||dur<=0){this.target.copy(t);this.sph.copy(s);this.glide=null;this.dirty=true;return;}this.glide={t0:performance.now(),dur,fromT:this.target.clone(),toT:t,fromS:this.sph.clone(),toS:s};}
  private cursorPoint(cx:number,cy:number):Vector3|null{
   const r=this.dom.getBoundingClientRect(),ndc=new Vector2(((cx-r.left)/r.width)*2-1,-((cy-r.top)/r.height)*2+1),ray=new Raycaster();ray.setFromCamera(ndc,this.camera);
   const n=this.camera.getWorldDirection(new Vector3()),plane=new Plane().setFromNormalAndCoplanarPoint(n,this.target),hit=new Vector3();return ray.ray.intersectPlane(plane,hit)?hit:null;
@@ -129,7 +131,44 @@ export class CameraRig{
  private panBy(dx:number,dy:number){const r=this.dom.getBoundingClientRect(),h=r.height||1,dist=this.sph.radius,world=2*dist*Math.tan(MathUtils.degToRad(this.camera.fov)/2)/h*this.o.panSpeed;
   const right=new Vector3().setFromMatrixColumn(this.camera.matrix,0),up=new Vector3().setFromMatrixColumn(this.camera.matrix,1);this.vPan.addScaledVector(right,-dx*world).addScaledVector(up,dy*world);}
  private orbitBy(dx:number,dy:number){const r=this.dom.getBoundingClientRect(),k=2*Math.PI/(r.height||1)*this.o.rotateSpeed;this.vTheta-=dx*k*.6;this.vPhi-=dy*k*.6;}
- private zoomBy(delta:number,cx?:number,cy?:number){this.vZoom+=delta*.0015*this.o.zoomSpeed;if(cx!==undefined&&cy!==undefined)this.zoomPoint=delta<0?this.cursorPoint(cx,cy):null;}
+ /** Wheel / pinch / Q·E dolly. Each notch (deltaY 100) moves ~12 % of the way to the SURFACE under the cursor
+  (the picked part/device, else the floor), never closer than a margin set by the hit object's size and never past
+  the floor; zooming out backs off from the cursor point. Without a cursor it dollies toward the orbit target. */
+ private zoomBy(delta:number,cx?:number,cy?:number){
+  const notches=delta/100*this.o.zoomSpeed,base=this.zoomGoal??{t:this.target.clone(),r:this.sph.radius};
+  const cam=new Vector3().setFromSpherical(new Spherical(base.r,this.sph.phi,this.sph.theta)).add(base.t);
+  if(notches>0||cx===undefined||cy===undefined){const r=MathUtils.clamp(base.r*Math.pow(1.12,Math.max(notches,-6)),this.minDist,this.maxDist);this.zoomGoal={t:this.clampTarget(base.t.clone()),r};if(notches<0&&r===this.minDist)this.atLimit=true;return;}
+  const hit=this.surfaceAt(cx,cy,cam);
+  if(!hit){const r=MathUtils.clamp(base.r*Math.pow(.88,-notches),this.minDist,this.maxDist);this.zoomGoal={t:base.t.clone(),r};return;}
+  const d=cam.distanceTo(hit.point),step=1-Math.pow(.88,-notches);        // fraction of the way to the surface
+  const maxFrac=Math.max(0,1-hit.margin/d),frac=Math.min(step,maxFrac);
+  this.atLimit=frac<step-1e-6;
+  if(frac<=1e-6)return;
+  // move the camera along the cursor ray toward the hit point: the orbit target slides toward it by the same fraction
+  const t=base.t.clone().lerp(hit.point,frac),r=Math.max(base.r*(1-frac),this.minDist*.25);
+  this.zoomGoal={t:this.clampTarget(t),r};
+ }
+ /** True when the last zoom-in was stopped by a surface margin / floor (tests and UI hints read it). */
+ atLimit=false;
+ /** Floor height for floor-standing scenes (orbit clamped above the horizon): explicit option, else y=0 when the
+  padded scene bounds straddle it (scenes stand gear on y=0), else the bounds' bottom. Free-floating views have none. */
+ private floorY():number|null{if(this.o.floorY!==undefined)return this.o.floorY;if(this.o.maxPolar>Math.PI/2+1e-3)return null;if(this.box)return this.box.min.y<0&&this.box.max.y>0?0:this.box.min.y;return this.bounds.center.y-this.bounds.radius;}
+ private clampTarget(t:Vector3){const fy=this.floorY()??-Infinity;if(t.y<fy)t.y=fy;if(this.box){const b=this.box.clone().expandByScalar(this.bounds.radius*.1);b.clampPoint(t,t);}else{const c=this.bounds.center,R=this.bounds.radius*1.1;if(t.distanceTo(c)>R)t.sub(c).setLength(R).add(c);}return t;}
+ private surfaceAt(cx:number,cy:number,cam:Vector3):{point:Vector3;margin:number}|null{
+  const r=this.dom.getBoundingClientRect(),ndc=new Vector2(((cx-r.left)/(r.width||1))*2-1,-((cy-r.top)/(r.height||1))*2+1),rc=new Raycaster();
+  const saved=this.camera.position.clone();this.camera.position.copy(cam);this.camera.lookAt(this.zoomGoal?.t??this.target);this.camera.updateMatrixWorld();rc.setFromCamera(ndc,this.camera);this.camera.position.copy(saved);this.camera.lookAt(this.target);this.camera.updateMatrixWorld();
+  const ray=rc.ray;let best:{point:Vector3;margin:number;d:number}|null=null;
+  const picked=this.o.pick?.(cx,cy);
+  if(picked){const bx=picked instanceof Box3?picked:new Box3().setFromCenterAndSize(picked.center,new Vector3(1,1,1).multiplyScalar(picked.radius*2));const p=ray.intersectBox(bx,new Vector3());
+   const size=bx.getSize(new Vector3()).length();if(p){const d=p.distanceTo(ray.origin);best={point:p,margin:Math.max(.02,Math.min(size*.2,this.bounds.radius*.2)),d};}}
+  const roots=this.o.surfaces?.();
+  if(roots){const hits=rc.intersectObjects(Array.isArray(roots)?roots:[roots],true).filter(h=>(h.object as {isMesh?:boolean}).isMesh&&h.object.visible);
+   const h=hits[0];if(h&&(!best||h.distance<best.d)){const bb=new Box3().setFromObject(h.object),size=bb.isEmpty()?.2:bb.getSize(new Vector3()).length();best={point:h.point.clone(),margin:Math.max(.02,Math.min(size*.25,this.bounds.radius*.15)),d:h.distance};}}
+  // the floor (bottom of the scene bounds) is a hard surface too
+  const floorY=this.floorY();
+  if(floorY!==null&&ray.direction.y<-1e-4){const tf=(floorY-ray.origin.y)/ray.direction.y;if(tf>0){const p=ray.at(tf,new Vector3()),m=Math.max(.5,this.bounds.radius*.5); /* empty floor: stop well above it so the view keeps context (never a blank close-up of the floor) */if(!best||tf<best.d)best={point:p,margin:m,d:tf};}}
+  return best?{point:best.point,margin:best.margin}:null;
+ }
  private attach(){
   const el=this.dom,on=<K extends keyof HTMLElementEventMap>(t:K,f:(e:HTMLElementEventMap[K])=>void,o?:AddEventListenerOptions)=>{el.addEventListener(t,f as EventListener,o);this.off.push(()=>el.removeEventListener(t,f as EventListener,o));};
   on('contextmenu',e=>{if(this.drag?.mode==='pan')e.preventDefault();});

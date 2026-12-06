@@ -47,8 +47,8 @@ with sync_playwright() as p:
  for k in range(30):page.mouse.move(cx,cy-12*k)
  page.mouse.up();page.wait_for_timeout(1000);r=L.rig();assert r['cam'][1]>=-1e-3 and r['phi']<=1.56,r
  r0=L.rig()
- for _ in range(5):page.mouse.move(x+w*.72,y+h*.4);page.mouse.wheel(0,-240);page.wait_for_timeout(80)
- page.wait_for_timeout(900);r1=L.rig();assert r1['dist']<r0['dist'] and r1['tgt']!=r0['tgt'],(r0,r1)
+ for _ in range(5):page.mouse.move(x+w*.62,y+h*.72);page.mouse.wheel(0,-240);page.wait_for_timeout(80)  # over the floor/gear: dolly toward the surface under the cursor
+ page.wait_for_timeout(900);r1=L.rig();assert r1['dist']<r0['dist'] and r1['tgt']!=r0['tgt'] and r1['cam'][1]>0,(r0,r1)
  page.evaluate("()=>{const r=(window.__atlasRigs||[]).filter(x=>x.dom.isConnected&&x.dom.offsetParent!==null).at(-1);r.dom.focus()}")
  t0=L.rig()['theta']
  for k in ['d','d','w','e','q']:page.keyboard.press(k);page.wait_for_timeout(120)

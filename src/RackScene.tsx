@@ -171,6 +171,12 @@ function addPhysicalCables(layer:T.Object3D,board:Board,appliances:Map<string,Sc
    const pts=[desk.point.clone(),dOut,new T.Vector3(dOut.x,fy,dOut.z),new T.Vector3(side,fy,dOut.z),new T.Vector3(side,fy,rOut.z),new T.Vector3(side,rOut.y,rOut.z),rOut,rk.point.clone()];
    route=ra?pts.reverse():pts;
    const box=new T.Mesh(FLOOR_BOX_GEO,FLOOR_BOX_MAT);box.position.set(dOut.x,.006,dOut.z);box.raycast=()=>{};box.name=`floor box / wall-plate drop ${c.id}`;layer.add(box);}
+  // Bench (no rack routing): a desk PC/phone cord drops off the back of the desk to a floor box, runs along the floor and
+  // rises to the other device — never a straight line through the air.
+  if(!route&&!routing){const da=at(board,c.a.device),db=at(board,c.b.device),desk=(d?:Device)=>d?.kind==='workstation'||d?.kind==='phone';
+   if(desk(da)||desk(db)){const A=worldSocket(a),Bz=worldSocket(b),fy=.012,ao=A.point.clone().addScaledVector(A.normal,.08),bo=Bz.point.clone().addScaledVector(Bz.normal,.08);
+    const pts=[A.point.clone(),ao,new T.Vector3(ao.x,fy,ao.z),new T.Vector3(bo.x,fy,ao.z),new T.Vector3(bo.x,fy,bo.z),bo,Bz.point.clone()];route=pts.filter((p,i)=>i===0||p.distanceTo(pts[i-1])>1e-4);
+    for(const [d,o] of [[da,ao],[db,bo]] as const)if(desk(d)){const box=new T.Mesh(FLOOR_BOX_GEO,FLOOR_BOX_MAT);box.position.set(o.x,.006,o.z);box.raycast=()=>{};box.name=`floor box ${c.id}`;layer.add(box);}}}
   const curve=route?roundedPath(route,Math.max(c.type?minBendM(c.type):.02,.02)):ra&&rb&&routing?managedCurve(worldSocket(a),worldSocket(b),ra,rb,routing.trayY,lane++):sceneCableCurve(worldSocket(a),worldSocket(b),Boolean(c.type&&CABLE_TYPES[c.type].material==='copper'&&c.media==='fiber'),c.type?minBendM(c.type):0);
   curves.set(c.id,curve);
   // Minimum bend radius: flag a direct route that kinks tighter than the cable allows (tray routes use managed corners).
@@ -190,7 +196,10 @@ function addPhysicalCables(layer:T.Object3D,board:Board,appliances:Map<string,Sc
  // Service plane: console cables and power cords between service sockets (thin, jacket colour; never data links).
  for(const c of serviceCables(board)){
   const a=appliances.get(c.a.device)?.service?.get(c.a.port),z=appliances.get(c.b.device)?.service?.get(c.b.port);if(!a||!z)continue;
-  const curve=sceneCableCurve(worldSocket(a),worldSocket(z),false,c.type?minBendM(c.type):0);
+  // Cords dressed like real ones: straight out of the inlet, across to the outlet's side, down/up the frame, into the outlet.
+  const A=worldSocket(a),Z=worldSocket(z),ao=A.point.clone().addScaledVector(A.normal,.06),zo=Z.point.clone().addScaledVector(Z.normal,.06);
+  const cpts=[A.point.clone(),ao,new T.Vector3(zo.x,ao.y,ao.z),new T.Vector3(zo.x,zo.y,ao.z),zo,Z.point.clone()].filter((p,i,arr)=>i===0||p.distanceTo(arr[i-1])>1e-4);
+  const curve=cpts.length>2?roundedPath(cpts,.03):sceneCableCurve(A,Z,false,c.type?minBendM(c.type):0);
   const cord=new T.Mesh(new T.TubeGeometry(curve,24,radius*(c.media==='power'?1.3:.8),6,false),new T.MeshStandardMaterial({color:new T.Color(CABLE_STYLE[c.type!]?.color??'#64748b'),roughness:.6,metalness:.05}));
   cord.raycast=()=>{};cord.name=`${c.media} cord ${c.id}`;cord.userData.serviceCableId=c.id;layer.add(cord);
   // cord heads seated in both sockets (moulded C13/C15/C19 body along the socket normal), plus the vendor retention clip
@@ -199,6 +208,7 @@ function addPhysicalCables(layer:T.Object3D,board:Board,appliances:Map<string,Sc
  }
 }
 
+const DESK_H=1.0,DESK_TOP_GEO=new T.BoxGeometry(1.8,.04,1.0),DESK_LEG_GEO=new T.BoxGeometry(.05,1,.05),DESK_MAT=new T.MeshStandardMaterial({color:0xc8b79a,roughness:.75}),DESK_LEG_MAT=new T.MeshStandardMaterial({color:0x50575d,metalness:.5,roughness:.4});
 const FLOOR_BOX_GEO=new T.BoxGeometry(.08,.012,.08),FLOOR_BOX_MAT=new T.MeshStandardMaterial({color:0x9aa3a9,metalness:.5,roughness:.4});
 const CORD_HEAD_GEO=new T.BoxGeometry(.034,.026,.024),CORD_HEAD_MAT=new T.MeshStandardMaterial({color:0x16181b,roughness:.6}),CON_HEAD_MAT=new T.MeshStandardMaterial({color:0x3b82f6,roughness:.55}),CLIP_GEO=new T.TorusGeometry(.026,.0018,4,12),CLIP_MAT=new T.MeshStandardMaterial({color:0xc9d1d6,metalness:.6,roughness:.35});
 const BLANK_GEO=new T.BoxGeometry(1.14,.086,.012),BLANK_MAT=new T.MeshStandardMaterial({color:0x111416,roughness:.7,metalness:.2});
@@ -827,8 +837,11 @@ export function NetworkScene({
     // inside a simple open frame, instead of being scattered across the bench.
     const rackedIn=new Map<string,Device[]>();
     for(const d of next.devices)if(d.rack&&!d.stackOn&&deviceUnits(d)>0&&next.racks.some(r=>r.id===d.rack))(rackedIn.get(d.rack)??rackedIn.set(d.rack,[]).get(d.rack)!).push(d);
-    for(const [rid,devs] of [...rackedIn]){if(devs.length<2){rackedIn.delete(rid);continue;}devs.sort((a,b)=>a.unit-b.unit);}
-    const rackedIds=new Set([...rackedIn.values()].flat().map(d=>d.id));
+    const hasZeroU=new Set(next.devices.filter(d=>d.rack&&d.zeroU).map(d=>d.rack!));
+    for(const [rid,devs] of [...rackedIn]){if(devs.length<2&&!hasZeroU.has(rid)){rackedIn.delete(rid);continue;}devs.sort((a,b)=>a.unit-b.unit);}
+    // 0U gear (vertical PDUs, vertical cable managers) hangs in the frame's rear side channel (left = feed A, right = feed B).
+    const zeroIn=new Map<string,Device[]>();for(const d of next.devices)if(d.rack&&d.zeroU&&rackedIn.has(d.rack))(zeroIn.get(d.rack)??zeroIn.set(d.rack,[]).get(d.rack)!).push(d);
+    const rackedIds=new Set([...rackedIn.values(),...zeroIn.values()].flat().map(d=>d.id));
     for(const [rid,devs] of rackedIn){
      const anchor=devs[0],rk=next.racks.find(r=>r.id===rid)!;
      const built=devs.map(d=>{const appliance=sceneAppliance(d,next),{mesh}=appliance;if(d.reference)mesh.scale.set(.125,.14,.11);else mesh.scale.set(1.08,1.55,.95);mesh.updateMatrixWorld(true);const hgt=new T.Box3().setFromObject(mesh).getSize(new T.Vector3()).y;return {d,appliance,mesh,hgt};});
@@ -837,6 +850,10 @@ export function NetworkScene({
      for(const [fx,fz] of [[-.62,-.5],[.62,-.5],[-.62,.5],[.62,.5]]){const post=new T.Mesh(new T.BoxGeometry(.04,top+.06,.04),new T.MeshStandardMaterial({color:0x2b3136,metalness:.5,roughness:.45}));post.position.set(fx,top/2,fz);post.raycast=()=>{};frame.add(post);}
      for(const y of [0,top+.03]){const bar=new T.Mesh(new T.BoxGeometry(1.28,.04,1.04),new T.MeshStandardMaterial({color:0x1e2327,metalness:.4,roughness:.5,transparent:true,opacity:y?0.35:1}));bar.position.y=y;bar.raycast=()=>{};frame.add(bar);}
      frame.add(blobShadow(1.7,1.4,0,0));equipment.add(frame);rackFrames.push({grp:frame,rootId:anchor.id});
+     for(const z of zeroIn.get(rid)??[]){const appliance=sceneAppliance(z,next),{mesh}=appliance;mesh.updateMatrixWorld(true);const sz=new T.Box3().setFromObject(mesh).getSize(new T.Vector3()),sd=z.zeroU?.side==='right'?1:-1,vcm=z.modelKey?.startsWith('vcm-');
+      const H=top*(vcm?1:.92),W=vcm?(z.modelKey==='vcm-10in'?.254:.152)*2:.056*2;mesh.scale.set(sz.x?W/sz.x:1,sz.y?H/sz.y:1,vcm?(sz.z?1/sz.z:1):1);mesh.position.set(sd*(.62+W/2+.01),top/2,vcm?0:-.42);if(!vcm)mesh.rotation.y=Math.PI;
+      const grp=new T.Group();grp.add(mesh);castShadows(grp);addPortHitTargets(appliance,z.id);const selBox=new T.Mesh(new T.BoxGeometry(W+.04,H+.02,.12),new T.MeshBasicMaterial({color:DEVICE_SELECTED,wireframe:true}));selBox.position.copy(mesh.position);selBox.raycast=()=>{};grp.add(selBox);
+      grp.userData.deviceId=z.id;equipment.add(grp);nodes.push(grp);appliances.set(z.id,appliance);poses.push({id:z.id,rootId:anchor.id,grp,centerY:0,selBox});centers.set(z.id,{pos:mesh.position.clone(),halfH:H/2});}
      for(const {d,appliance,mesh} of built){
       const grp=new T.Group(),u=Math.max(1,deviceUnits(d)),centerY=(d.unit-1)*U3+u*U3/2,th=u*U3;
       mesh.position.y=centerY;grp.add(mesh);castShadows(grp);addPortHitTargets(appliance,d.id);
@@ -846,7 +863,8 @@ export function NetworkScene({
      }
     }
     for(const root of next.devices.filter(d=>!d.stackOn&&!rackedIds.has(d.id))){
-     let yCursor=0;
+     // Desk gear (PCs, IP phones) sits on a desk (≈ 0.74 m, a desk top + legs), not on the floor.
+     const onDesk=root.kind==='workstation'||root.kind==='phone';let yCursor=onDesk?DESK_H:0;
      stackChain(next,root.id).forEach((d,tierIdx)=>{
       const yawRad=T.MathUtils.degToRad(d.yaw??root.yaw??0);
       const grp=new T.Group(),appliance=sceneAppliance(d,next),{mesh}=appliance;
@@ -858,6 +876,7 @@ export function NetworkScene({
       const centerY=d.kind==='workstation'?yCursor:yCursor+th/2;
       mesh.position.y=centerY;grp.add(mesh);
       if(tierIdx===0)grp.add(blobShadow(1.7,1.4,0,0));
+      if(tierIdx===0&&onDesk){const top=new T.Mesh(DESK_TOP_GEO,DESK_MAT);top.position.y=DESK_H-.02;top.name='desk top';top.raycast=()=>{};grp.add(top);for(const [lx,lz] of [[-.82,-.42],[.82,-.42],[-.82,.42],[.82,.42]]){const leg=new T.Mesh(DESK_LEG_GEO,DESK_LEG_MAT);leg.position.set(lx,(DESK_H-.04)/2,lz);leg.raycast=()=>{};grp.add(leg);}}
       if(tierIdx>0){
        for(const sx of [-.52,.52]){
         const pad=new T.Mesh(new T.BoxGeometry(.08,.018,.78),new T.MeshStandardMaterial({color:0x4a5056,metalness:.1,roughness:.8}));

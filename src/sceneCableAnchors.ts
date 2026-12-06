@@ -1,6 +1,7 @@
 import * as T from 'three';
 import {CABLE_STYLE,CABLE_TYPES,type CableType} from './cabling.ts';
-import {servicePorts} from './service.ts';
+import {servicePorts,serviceCables} from './service.ts';
+import {CABLE_SPEC,minBendM} from './cableSpec.ts';
 import {panelSpec,hasMgmtPort} from './panels.ts';
 import {basePorts,ports,type Board,type Cable,type Device} from './board.ts';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
@@ -297,4 +298,29 @@ export function velcroStraps(routes:readonly T.Vector3[][],managers:readonly Cab
    out.push({at:m.kind==='horizontal'?new T.Vector3(t,m.y,z):new T.Vector3(m.x,t,z),axis:m.kind==='horizontal'?'x':'y',r:cableR*(1.4+Math.sqrt(n)*1.1)+.004,manager:m});}
  }
  return out;
+}
+
+/* ───────── 360° inspect view: cords leaving the chassis ───────── */
+/** For the device being inspected: every cabled data port and corded service port gets its cord — out of the connector
+    straight along the socket normal for the minimum-bend length, then a smooth bend down and away toward the floor (the
+    far end is off-screen). Returns a group to add beside the chassis (dispose with disposeGroup). */
+export function inspectCords(mesh:T.Object3D,b:Board,d:Device):T.Group{
+ const g=new T.Group();g.name='inspect cords';mesh.updateMatrixWorld(true);
+ const box=new T.Box3().setFromObject(mesh),size=box.getSize(new T.Vector3()),R=Math.max(size.x,size.y,size.z),floorY=box.min.y-R*.35;
+ const socket=(port:string):SceneAnchor|undefined=>{let o:T.Mesh|undefined;mesh.traverse(x=>{if(!o&&x instanceof T.Mesh&&x.userData?.socket===port)o=x;});if(!o)return;return worldSocket({mesh:o,side:(o.userData.side as 'front'|'rear')??'front'});};
+ const tube=(a:SceneAnchor,color:number,r:number,lead:number,name:string)=>{
+  const p0=a.point.clone(),p1=p0.clone().addScaledVector(a.normal,lead),p2=p1.clone().addScaledVector(a.normal,lead*1.6);p2.y=Math.min(p2.y,p0.y)-R*.12;
+  const p3=new T.Vector3(p2.x,floorY,p2.z+a.normal.z*R*.25);
+  const curve=new T.CurvePath<T.Vector3>();curve.add(new T.LineCurve3(p0,p1));curve.add(new T.CubicBezierCurve3(p1,p1.clone().addScaledVector(a.normal,lead),p2.clone().setY(p1.y),p2));curve.add(new T.QuadraticBezierCurve3(p2,new T.Vector3(p2.x,floorY,p2.z),p3));
+  const m=new T.Mesh(new T.TubeGeometry(curve,40,r,8,false),new T.MeshStandardMaterial({color,roughness:.6,metalness:.04}));m.name=name;m.raycast=()=>{};g.add(m);};
+ const sc=Math.max(size.x/482.6,1e-6); // world units per mm (chassis is 19 inches wide)
+ for(const c of b.cables){const end=c.a.device===d.id?c.a:c.b.device===d.id?c.b:undefined;if(!end)continue;const a=socket(end.port);if(!a)continue;
+  const look=sceneCableAppearance(c,true,false),od=c.type?Math.max(2,(CABLE_SPEC[c.type]?.odMm??5)):5;
+  tube(a,look.color.getHex(),od/2*sc,Math.max(c.type?minBendM(c.type)*1000:30,30)*sc,`cord ${c.id}`);}
+ const sp=servicePorts(d);if(sp.length){const W=panelSpec(d).w,H=panelSpec(d).h;
+  for(const c of serviceCables(b)){const end=c.a.device===d.id?c.a:c.b.device===d.id?c.b:undefined;if(!end)continue;const p=sp.find(x=>x.port===end.port);if(!p)continue;
+   const fx=(p.face==='rear'?-p.x:p.x)/W+.5,fy=p.y/H+.5,pt=new T.Vector3(box.min.x+fx*size.x,box.max.y-fy*size.y,p.face==='front'?box.max.z:box.min.z),n=new T.Vector3(0,0,p.face==='front'?1:-1);
+   const head=new T.Mesh(new T.BoxGeometry(14*sc,11*sc,26*sc),new T.MeshStandardMaterial({color:c.media==='power'?0x16181b:0x3b82f6,roughness:.55}));head.position.copy(pt).addScaledVector(n,13*sc);head.name=`cord head ${c.id}`;g.add(head);
+   tube({point:pt.clone().addScaledVector(n,26*sc),normal:n},parseInt((CABLE_STYLE[c.type!]?.color??'#1f2937').slice(1),16),(c.media==='power'?4:2.5)*sc,40*sc,`${c.media} cord ${c.id}`);}}
+ return g;
 }

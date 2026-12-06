@@ -64,7 +64,8 @@ test('every model has both faces; default panelSpec is unchanged', ()=>{
   if(def.shape==='rack'&&face==='front'){
    const p=powerProfile(d);
    const fp=def.extras.filter(e=>e.kind==='psu').length,rp=other.extras.filter(e=>e.kind==='psu').length;
-   if(p.feed==='ac'&&!FIXED_PSU.has(d.modelKey??''))assert.equal(fp+rp,fp?fp:Math.min(8,p.psuCount),`${tag} PSUs (front ${fp}, rear ${rp})`);
+   // built-in, non-hot-swappable dual PSUs (FortiGate 100F) show their inlets, not PSU modules
+   if(p.feed==='ac'&&!FIXED_PSU.has(d.modelKey??'')&&!(other.jacks.filter(j=>/inlet/i.test(j.label)).length>=p.psuCount&&!rp))assert.equal(fp+rp,fp?fp:Math.min(8,p.psuCount),`${tag} PSUs (front ${fp}, rear ${rp})`);
    if(p.feed==='busbar')assert.ok(other.extras.some(e=>/busbar/.test(e.text??'')),tag);
   }
  }

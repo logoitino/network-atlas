@@ -61,3 +61,23 @@ test('facility units: every non-network unit with readings, supply, alarms, setp
  const crah=us.find(u=>u.kind==='crah')!;assert.ok(['Supply air','Return air','Return RH','Dew point','Airflow','Fan power'].every(l=>crah.readings.some(r=>r.label===l)));
  for(const u of us)assert.ok(u.mgmt.length>10&&u.front.screen.length>0,u.id);
 });
+test('QA v31: CRAH supply setpoint is a hall group setpoint: 22 → 27 °C moves supply, return and inlets ≈ +5 K',()=>{
+ const s=heavy(),u=s.m.halls[0].crah[0].id,base=dcimTelemetry(s.board,s.siteId,{t:T,load:1}),b2=setSetpoint(s.board,s.siteId,u,'crah','supplyC',27),hot=dcimTelemetry(b2,s.siteId,{t:T,load:1});
+ const m2=readDc(dcSite(b2,s.siteId))!;assert.ok(m2.halls[0].crah.every(c=>m2.setpoints?.[c.id]?.supplyC===27),'teamwork: every CRAH in the hall');
+ const ret=(t:ReturnType<typeof dcimTelemetry>)=>t.crah.reduce((a,c)=>a+c.returnC,0)/t.crah.length;
+ assert.ok(Math.abs(ret(hot)-ret(base)-5)<.6,`return ${ret(base)} → ${ret(hot)}`);assert.ok(Math.abs(avgIn(hot)-avgIn(base)-5)<.8,`inlet ${avgIn(base)} → ${avgIn(hot)}`);
+ assert.ok(Math.abs((hot.crah[0].returnC-hot.crah[0].supplyC)-(base.crah[0].returnC-base.crah[0].supplyC))<.3,'ΔT unchanged at the same load and airflow');
+});
+test('QA v31: UPS real setpoints — transfer sensitivity, battery test schedule, recharge, on every module',()=>{
+ const s=site(),tel=dcimTelemetry(s.board,s.siteId,{t:T}),ups=facilityUnits(s.board,s.siteId,tel).filter(u=>u.kind==='ups');
+ assert.ok(ups.length>=2&&ups.every(u=>['outputV','eco','transferSens','batteryTest','chargePct'].every(k=>u.setpoints.some(d=>d.key===k&&!d.alarm))));
+ const off=dcimTelemetry(setSetpoint(s.board,s.siteId,'ups','ups','batteryTest','off'),s.siteId,{t:T});assert.ok(off.alarms.some(a=>a.id==='ups-batt-test'));assert.ok(off.facility.ups.runtimeMin<tel.facility.ups.runtimeMin);
+ let b=setSetpoint(setSetpoint(s.board,s.siteId,'ups','ups','eco',true),s.siteId,'ups','ups','transferSens','low');
+ assert.ok(dcimTelemetry(b,s.siteId,{t:T}).alarms.some(a=>a.id==='ups-eco-sens'));
+ const ev=dcimTelemetry(b,s.siteId,{t:T+30,faults:[{kind:'utility-loss',at:T}]});assert.ok(ev.alarms.some(a=>a.id==='ups-eco-xfer'&&a.severity==='critical'));
+ b=setSetpoint(b,s.siteId,'ups','ups','transferSens','high');assert.ok(dcimTelemetry(b,s.siteId,{t:T+30,faults:[{kind:'utility-loss',at:T}]}).alarms.some(a=>a.id==='ups-eco-xfer'&&a.severity==='warn'));
+});
+test('QA v31: CDUs are facility units',()=>{
+ let {board,siteId}=addDcSite(blank(),'AI',{rowsPerHall:2,racksPerRow:4,kWPerRack:10});board=addAiRow(board,siteId,'hall-1',{count:6});
+ assert.ok(facilityUnits(board,siteId,dcimTelemetry(board,siteId,{t:T})).filter(u=>u.kind==='cdu').length>=2);
+});

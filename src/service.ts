@@ -51,7 +51,8 @@ export function servicePorts(d:Device):ServicePort[]{
  if(p.feed!=='busbar'&&p.feed!=='poe'&&p.feed!=='none'&&d.kind!=='patch'&&!isPdu(d)){
   const rear=faces[1].s,psuEx=rear.extras.filter(e=>e.kind==='psu'),inlet:ServiceConn=p.feed==='adapter'?'adapter':/C20|C19/i.test(psuSpec(d)?.connector??'')?'C20':/C16/i.test(psuSpec(d)?.connector??'')&&!/C14\/C16/i.test(psuSpec(d)?.connector??'')?'C16':'C14';
   const n=p.feed==='adapter'?1:Math.max(1,p.psuCount);
-  for(let i=1;i<=n;i++){const e=psuEx[i-1];out.push({port:`Pwr${i}`,kind:'inlet',conn:inlet,psu:i,label:`${p.feed==='adapter'?'Power adapter input':`PSU ${i} inlet`} (${inlet==='adapter'?'external adapter, NEMA 5-15 cord':inlet==='C16'?'IEC C16 — needs a C15 cord':`IEC ${inlet}`})`,x:e?e.x+e.w*.85:120,y:e?e.y+e.h*.5:0,face:'rear'});}
+  const inletJacks=rear.jacks.filter(j=>j.type==='blank'&&/inlet/i.test(j.label)&&/PSU \d/.test(j.label));
+  for(let i=1;i<=n;i++){const e=psuEx[i-1]??(inletJacks[i-1]?{x:inletJacks[i-1].x-inletJacks[i-1].w*.945,y:inletJacks[i-1].y,w:inletJacks[i-1].w*1.7,h:inletJacks[i-1].h}:undefined);out.push({port:`Pwr${i}`,kind:'inlet',conn:inlet,psu:i,label:`${p.feed==='adapter'?'Power adapter input':`PSU ${i} inlet`} (${inlet==='adapter'?'external adapter, NEMA 5-15 cord':inlet==='C16'?'IEC C16 — needs a C15 cord':`IEC ${inlet}`})`,x:e?e.x+e.w*.85:120,y:e?e.y+e.h*.5:0,face:'rear'});}
  }
  // PDU outlets.
  const pm=d.modelKey?PDU_MODELS[d.modelKey]:undefined;

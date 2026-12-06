@@ -55,3 +55,28 @@ test('orbit is clamped above the floor by default (no under-floor views)', ()=>{
  dom.fire('pointerdown',{clientX:400,clientY:100});for(let y=100;y<2000;y+=50)dom.fire('pointermove',{clientX:400,clientY:y});dom.fire('pointerup',{});run(rig,1200);
  assert.ok(cam.position.y>=rig.target.y-1e-6,`camera ${cam.position.y} below target ${rig.target.y}`);
 });
+
+test('wheel zoom stops at the surface under the cursor (pick box) and above the floor', ()=>{
+ const cam=new PerspectiveCamera(50,4/3,.1,100);const dom=fakeDom();
+ const chassis=new Box3(new Vector3(-.22,0,-.25),new Vector3(.22,.044,.25));
+ const rig=new CameraRig(cam,dom.el,{pick:()=>chassis});rig.setBounds(new Box3(new Vector3(-3,0,-3),new Vector3(3,2,3)));
+ rig.frame(chassis,{view:'front',animate:false});rig.update(1/60);
+ for(let i=0;i<40;i++){dom.fire('wheel',{deltaY:-240,clientX:400,clientY:300});run(rig,30);}
+ run(rig,500);
+ const p=cam.position;assert.ok(!chassis.containsPoint(p),`camera ${p.toArray()} is inside the chassis box`);
+ assert.ok(chassis.distanceToPoint(p)>=.015,`camera keeps a surface margin (${chassis.distanceToPoint(p)})`);
+ // over empty floor (no pick): never below / into the floor
+ const cam2=new PerspectiveCamera(50,4/3,.1,100);const dom2=fakeDom();const rig2=new CameraRig(cam2,dom2.el);
+ rig2.setBounds(new Box3(new Vector3(-10,0,-10),new Vector3(10,3,10)));rig2.frame(new Sphere(new Vector3(0,1,0),4),{view:'iso',animate:false});rig2.update(1/60);
+ for(let i=0;i<60;i++){dom2.fire('wheel',{deltaY:-240,clientX:400,clientY:560});run(rig2,30);}
+ run(rig2,500);assert.ok(cam2.position.y>=.05-1e-6,`camera at y=${cam2.position.y} went into the floor`);
+});
+
+test('five wheel notches are a gentle approach, not a jump to the minimum', ()=>{
+ const cam=new PerspectiveCamera(50,4/3,.1,100);const dom=fakeDom();const rig=new CameraRig(cam,dom.el);
+ rig.setBounds(new Box3(new Vector3(-10,0,-10),new Vector3(10,3,10)));rig.frame(new Sphere(new Vector3(0,1,0),6),{view:'iso',animate:false});rig.update(1/60);
+ const d0=cam.position.distanceTo(rig.target);
+ for(let i=0;i<5;i++){dom.fire('wheel',{deltaY:-100,clientX:400,clientY:300});run(rig,40);}
+ run(rig,500);const d1=cam.position.distanceTo(rig.target);
+ assert.ok(d1<d0*.8&&d1>d0*.4,`5 notches: ${d0.toFixed(2)} → ${d1.toFixed(2)}`);
+});

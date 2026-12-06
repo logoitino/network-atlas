@@ -1,3 +1,4 @@
+import {hasFacilityPanel} from './dc/devicePower.ts';
 import {hasMgmtPort} from './panels.ts';
 import {psuFeeds,plugService,servicePort,serviceTypesFor,isServicePort,serviceCables as svcCables,isPdu,pduFeed} from './service.ts';
 import {deviceUnits,at,portMedium,cableLabel,cableTypeProblem,cableTypesForPair,carrier,CABLE_TYPES,medium,path,ports,type Board,type Cable,type CableType,type Device,type Endpoint,type PortProfile} from './board.ts';
@@ -66,8 +67,22 @@ const dcContext=(b:Board,view?:GuideView)=>view==='dc'||Boolean(b.sites?.some(s=
 const needsRackPower=(d:Device)=>Boolean(d.rack)&&!isPdu(d)&&d.kind!=='patch'&&d.kind!=='power'&&powerProfile(d).feed==='ac';
 const rackPdus=(b:Board,rack:string)=>b.devices.filter(x=>x.rack===rack&&isPdu(x));
 const rackName=(b:Board,id:string)=>b.racks.find(r=>r.id===id)?.name??'this rack';
+const SHELF=/^(orv3-power-shelf|gb300-power-shelf)$/;
+/** Busbar rack: Open Rack V3 (or a rack holding a 48 V power shelf). Fed by power shelves on the busbar — never by PDUs. */
+export const busbarRack=(b:Board,rack:string)=>{const r=b.racks.find(x=>x.id===rack);return r?.standard==='orv3'||b.devices.some(x=>x.rack===rack&&SHELF.test(String(x.modelKey??'')));};
+/** The busbar power step for an ORv3 rack ('' when a power shelf — and BBU on ORv3 — is in and on). */
+function busbarStep(b:Board,rack:string):{title:string;body:string;action?:GuideAction}|undefined{
+ const devs=b.devices.filter(x=>x.rack===rack),shelves=devs.filter(x=>SHELF.test(String(x.modelKey??''))),bbu=devs.some(x=>x.modelKey==='orv3-bbu-shelf');const n=rackName(b,rack);
+ if(!shelves.length)return {title:`Power ${n} first: mount its power shelf`,body:`${n} is an Open Rack V3 bay: sleds and the RSW clip onto a 48 V busbar fed by a power shelf, not PDUs. Mount the power shelf (and the BBU shelf above it) mid-rack, then the sleds.`};
+ const off=shelves.find(x=>!x.power);if(off)return {title:`Turn on ${off.name}`,body:`The busbar in ${n} is dead until its power shelf is on.`,action:{kind:'power',device:off.id,label:`Power on ${off.name}`}};
+ const orv3=b.racks.find(x=>x.id===rack)?.standard==='orv3';
+ if(orv3&&!bbu)return {title:`${n}: add the BBU shelf`,body:'Open Rack V3 pairs the power shelf with a battery backup (BBU) shelf so the busbar rides through AC interruptions and generator start.'};
+ return;
+}
 /** The first power step a racked device still needs ('' when its power is done). */
 export function rackPowerStep(b:Board,d:Device,view?:GuideView):{title:string;body:string;action?:GuideAction}|undefined{
+ if(!needsRackPower(d)&&!(d.rack&&busbarRack(b,d.rack)&&!SHELF.test(String(d.modelKey??''))&&d.modelKey!=='orv3-bbu-shelf'))return;
+ if(d.rack&&busbarRack(b,d.rack))return busbarStep(b,d.rack);
  if(!needsRackPower(d))return;
  const pdus=rackPdus(b,d.rack);
  if(!pdus.length&&!dcContext(b,view))return;
@@ -310,10 +325,14 @@ export function liveSuggestion(b:Board,ctx:{device?:string;port?:string;view?:Gu
   const rp=ctx.exercise?undefined:rackPowerStep(b,d,ctx.view);if(rp)return {tone:'warn',title:rp.title,body:rp.body,actions:rp.action?[rp.action]:[]};
   const list=deviceChecklist(b,d,ctx.view),next=list.find(i=>!i.done);
   if(next)return {tone:'warn',title:`${d.name}: ${next.label.toLowerCase()}`,body:next.detail,actions:next.action?[next.action]:[],commands:next.action?.kind==='profile'?{device:d.id,lines:['configure terminal',`interface ${cliPort(d,next.action.port)}`,...(next.action.profile.mode==='access'?['switchport mode access',`switchport access vlan ${next.action.profile.vlan}`]:['switchport mode trunk',`switchport trunk allowed vlan ${next.action.profile.allowed.join(',')}`]),'end']}:deviceCommands(b,d)};
-  return {tone:'ok',title:`${d.name} is set up`,body:`${list.length} checks pass. Try a show command or trace a path.`,actions:[],commands:deviceCommands(b,d)};
+  // next step per kind of gear: facility/power units are watched on their Facility panel, hosts from their desktop,
+  // network devices from the CLI — never "try a show command" on a power shelf
+  const fac=hasFacilityPanel(d)||d.kind==='power',host=d.kind==='workstation'||d.kind==='server'||d.kind==='phone'||d.kind==='ap';
+  const nextStep=fac?'Watch its load, outlets and alarms on the Facility tab.':host?(d.kind==='server'||d.kind==='workstation'?'Open its Desktop to check the IP settings and ping across the network.':'Trace a path to it to confirm it can reach the network.'):'Try a show command or trace a path.';
+  return {tone:'ok',title:`${d.name} is set up`,body:`${list.length} checks pass. ${nextStep}`,actions:[],commands:fac?undefined:deviceCommands(b,d)};
  }
  const dc=!ctx.exercise&&dcContext(b,ctx.view);
- if(!b.devices.length&&(dc||b.racks.length))return b.racks.length?{tone:'info',title:'Power the rack first',body:'Data-center order: rack → power → mount → cable. Drag PDU A and PDU B into the rack\'s rear zero-U channels (one per feed), mount the heaviest gear lowest, cord every PSU to A and B — and only then run network cables.',actions:[]}
+ if(!b.devices.length&&(dc||b.racks.length))return b.racks.length?(b.racks.every(r=>r.standard==='orv3')?{tone:'info',title:'Power the rack first',body:'Open Rack V3 order: rack → power shelf + BBU → sleds and RSW → cable. ORv3 bays run on a 48 V busbar — mount the power shelf mid-rack, not PDUs.',actions:[]}:{tone:'info',title:'Power the rack first',body:'Data-center order: rack → power → mount → cable. Drag PDU A and PDU B into the rack\'s rear zero-U channels (one per feed), mount the heaviest gear lowest, cord every PSU to A and B — and only then run network cables.',actions:[]})
   :{tone:'info',title:'Start with a rack',body:'Add a rack from the equipment library (Racks), then power it: PDU A and PDU B first, then mount switches and servers, cord their PSUs, and cable last.',actions:[]};
  if(!ctx.exercise&&(dc||b.devices.some(x=>isPdu(x)))){const need=b.devices.find(x=>rackPowerStep(b,x,ctx.view));if(need){const st=rackPowerStep(b,need,ctx.view)!;return {tone:'warn',title:st.title,body:st.body,actions:st.action?[st.action]:[]};}}
  if(!b.devices.length)return {tone:'info',title:'Start building',body:'Drag a switch and an endpoint from the equipment library onto the map, then drag a cable from the tray between their ports.',actions:[]};
