@@ -49,19 +49,20 @@ export class Kit{
  access(id:string,port:string,vlan:number){const d=this.d(id);d.portProfiles={...d.portProfiles,[port]:{mode:'access',vlan}};}
  trunk(id:string,port:string,allowed:number[],native?:number){const d=this.d(id);d.portProfiles={...d.portProfiles,[port]:{mode:'trunk',allowed:[...new Set(allowed)].sort((a,b)=>a-b)}};if(native&&native!==1)this.iface(id,port).nativeVlan=native;}
  /** First free port on a device that takes this cable type (optionally restricted to connector classes). */
- freePort(id:string,type:CableType,conn?:string[],skip:string[]=[]):string|undefined{
+ freePort(id:string,type:CableType,conn?:string[],skip:string[]=[],filter?:(d:Device,p:string)=>boolean):string|undefined{
   const d=this.d(id);
   for(const p of ports(d)){
    if(this.used.has(id+'|'+p)||skip.includes(p))continue;
+   if(filter&&!filter(d,p))continue;
    if(conn&&!conn.includes(String(physicalPortForSlot(d,p)?.connector)))continue;
    if(acceptsCable(this.b,{device:id,port:p},type).ok)return p;
   }
  }
  /** Cable two devices with the first cable type that fits free ports on both. Throws if nothing fits. */
- link(a:string,z:string,types:CableType[],o:{pa?:string;pz?:string;conA?:string[];conZ?:string[]}={}):{pa:string;pz:string;type:CableType}{
+ link(a:string,z:string,types:CableType[],o:{pa?:string;pz?:string;conA?:string[];conZ?:string[];filterZ?:(d:Device,p:string)=>boolean}={}):{pa:string;pz:string;type:CableType}{
   let why='';
   for(const type of types){
-   const pa=o.pa??this.freePort(a,type,o.conA),pz=o.pz??this.freePort(z,type,o.conZ);
+   const pa=o.pa??this.freePort(a,type,o.conA),pz=o.pz??this.freePort(z,type,o.conZ,[],o.filterZ);
    if(!pa||!pz){why=`no free ${type} port`;continue;}
    const r=plugCable(this.b,{device:a,port:pa},{device:z,port:pz},type);
    if(!r.board){why=r.reason;continue;}

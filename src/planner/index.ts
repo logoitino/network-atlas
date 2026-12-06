@@ -18,6 +18,7 @@ import {ROLE_STYLE,deviceRole} from '../roles.ts';
 import {powerProfile} from '../power.ts';
 import {deviceModelLabel} from '../references.ts';
 import {moduleOfPort,moduleSlots} from '../anatomy.ts';
+import {psuBays} from '../hardware.ts';
 
 export {defaultRequest,PLAN_QUESTIONS,TIERS};
 export type {NetworkTier,Plan,PlanItem,PlanQuestion,PlanRequest};
@@ -49,7 +50,7 @@ export function planNetwork(input:PlanRequest):Plan{
  }
  enableDns(dr.k.b);
  const v=verify(layoutBoard(dr.k.b),dr.dhcp,dr.probes,extra);
- const board=markSaved(v.board);
+ const board=markSaved(req.redundancy==='none'?v.board:installPsus(v.board));
  return {title:dr.title,summary:dr.summary,topology:dr.topology,rationale:dr.rationale,bom:completeBom([...dr.k.bom.values()],board),vlans:dr.vlans,cabling:[...dr.k.cabling.values()],config:dr.config,warnings:[...new Set(dr.warnings)],scale:dr.scale,board,checks:v.checks,equipment:recommendEquipment(requestToRequirements(req)),layoutHint:req.tier==='data-center'?'racks':'rows'};
 }
 
@@ -94,4 +95,10 @@ function completeBom(bom:PlanItem[],b:Board):PlanItem[]{
   const share=n.users/Math.max(1,b.devices.filter(d=>key(d)===k).length); // only the chassis whose cabled ports sit on the module
   out.push({role:'Uplink / port module',kind:'module',modelKey:n.part,label:`${n.part} (${n.text})`,qty:Math.max(n.users,Math.round(host*share))*n.perDevice,why:`Required: the cabled uplink/optic ports on the ${k} sit on this module (${n.perDevice} per chassis).`});}
  return out;
+}
+
+/** Basic/high redundancy ships every PSU bay populated (A and B feeds) on network gear. */
+function installPsus(b:Board):Board{
+ return {...b,devices:b.devices.map(d=>{if(d.kind!=='switch'&&d.kind!=='router'&&d.kind!=='firewall')return d;const bays=psuBays(d);if(bays.length<2||bays.every(x=>x.installed))return d;
+  return {...d,hw:{...d.hw,psus:bays.map(x=>({slot:x.slot,installed:true}))}};})};
 }

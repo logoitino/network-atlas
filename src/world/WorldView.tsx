@@ -2,7 +2,7 @@
    offices downtown, the ISP POP in the middle, data-center campuses at the edge — with semantic zoom:
    CITY (buildings + network enclosures + WAN fibre) → SITE (walls, rooms, racks, devices, conduit) → DEVICE (callout).
    SVG only, React state only. Labels are drawn in screen space so they stay readable at every zoom. */
-import {lazy,Suspense,useCallback,useEffect,useMemo,useRef,useState,type PointerEvent as RPointerEvent,type ReactNode} from 'react';
+import {Component,lazy,Suspense,useCallback,useEffect,useMemo,useRef,useState,type PointerEvent as RPointerEvent,type ReactNode} from 'react';
 import {SITE_KINDS,deviceUnits,type Board,type Device,type Site,type SiteKind,type SiteZone} from '../board.ts';
 import {deviceRole,roleStyle,ROLE_STYLE} from '../roles.ts';
 import {hostAddressOf} from '../net/engine.ts';
@@ -14,7 +14,16 @@ type View={cx:number;cy:number;k:number};
 type Rect={x:number;y:number;w:number;h:number};
 type Drag={kind:'pan';sx:number;sy:number;v:View}|{kind:'site';id:string;sx:number;sy:number;orig:Rect;edge:string}|{kind:'device';id:string;sx:number;sy:number;x:number;y:number;moved:boolean};
 
-const World3D=lazy(()=>import('./World3D.tsx'));
+import World3DImpl from './World3D.tsx';
+// Imported statically: the offline single-file build cannot load split chunks.
+const World3D=World3DImpl;
+/** Keeps the world view alive if the 3D city fails (no WebGL, driver error). */
+class Guard3D extends Component<{children:ReactNode;onFail:()=>void},{failed:boolean}>{
+ state={failed:false};
+ static getDerivedStateFromError(){return {failed:true};}
+ componentDidCatch(){this.props.onFail();}
+ render(){return this.state.failed?<div className="wv-loading">The 3D city could not start here; showing the 2D map.</div>:this.props.children;}
+}
 const HEALTH_COLOR:Record<Health,string>={ok:'#17a35f',warn:'#d97706',bad:'#dc2626'};
 const MIN_K=0.02,MAX_K=8;
 const reduced=()=>typeof matchMedia==='function'&&matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -92,6 +101,7 @@ export default function WorldView(p:WorldViewProps){
  const level:'City'|'Site'|'Device'=selDev&&view.k>1.6?'Device':sites.some(s=>interior(s)&&s.x+s.w>view.cx-size.w/2/view.k&&s.x<view.cx+size.w/2/view.k)?'Site':'City';
  const enter=(s:Site)=>{setSelSite(s.id);setFocus(s.id);setFloor(1);animateTo(fitRect({x:s.x,y:s.y,w:s.w,h:s.h+80},1.08));};
  const fitAll=()=>{setFocus(undefined);animateTo(fitRect(allRect));};
+ useEffect(()=>{if(sites.length)fitAll();},[sites.length]); // new site added → show the whole city
  const flash=(m:string)=>{setToast(m);setTimeout(()=>setToast(t=>t===m?'':t),2600);};
  const change=(b:Board,m:string)=>{p.onChange(b,m);flash(m);};
 
@@ -181,7 +191,7 @@ export default function WorldView(p:WorldViewProps){
 
  if(mode3d)return <div className="world-view wv-3d" ref={wrap}>
   <div className="wv-toolbar"><div className="wv-seg"><button onClick={()=>setMode3d(false)}>2D map</button><button className="on" aria-pressed>3D city</button></div><span className="wv-level">{sites.length} sites · drag to orbit · click a building to fly in</span></div>
-  <Suspense fallback={<div className="wv-loading">Loading 3D city…</div>}><World3D board={board} onChange={p.onChange} onOpenDevice={p.onOpenDevice} onOpenSite={p.onOpenSite} selectedDevice={selDev} health={p.health}/></Suspense>
+  <Guard3D onFail={()=>setTimeout(()=>setMode3d(false),1500)}><Suspense fallback={<div className="wv-loading">Loading 3D city…</div>}><World3D board={board} onChange={p.onChange} onOpenDevice={p.onOpenDevice} onOpenSite={p.onOpenSite} selectedDevice={selDev} health={p.health}/></Suspense></Guard3D>
  </div>;
 
  return <div className="world-view" ref={wrap} tabIndex={0} onKeyDown={onKey} aria-label="World view: networks as places">

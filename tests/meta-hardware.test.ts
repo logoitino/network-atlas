@@ -169,5 +169,5 @@ test('VLAN lists save compactly and old arrays still load; limits are exported',
  const back=parseBoard(text).devices[0].portProfiles!.Fo1;assert.equal(back.mode==='trunk'&&back.allowed.length,4094);
  assert.equal(parseBoard(JSON.stringify(b)).devices[0].portProfiles!.Fo1.mode,'trunk','old full arrays still load');
  assert.ok(MAX_DEVICES>=250&&MAX_CABLES>=1000);
- assert.throws(()=>parseBoard('{nope'),/not valid JSON/);assert.throws(()=>parseBoard(JSON.stringify({version:1,racks:[],devices:Array(MAX_DEVICES+1).fill({}),cables:[]})),/limit is 250/);
+ assert.throws(()=>parseBoard('{nope'),/not valid JSON/);assert.throws(()=>parseBoard(JSON.stringify({version:1,racks:[],devices:Array(MAX_DEVICES+1).fill({}),cables:[]})),/limit is 2000/);
 });

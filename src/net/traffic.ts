@@ -4,7 +4,7 @@
    TCP backs off to a max-min fair share of what is left. */
 import type {Board,Device} from '../board.ts';
 import {at} from '../board.ts';
-import {deviceOnline} from '../hardware.ts';
+import {deviceOnline,withBoardCache} from '../hardware.ts';
 import {portStat} from '../portTelemetry.ts';
 import {buildCtx,deliver,hostAddressOf,isHostDev,isRouterDev,isL2Port,lookupRoute,flowHash,Rec,classify,type Ctx,type L3If,type Link} from './topology.ts';
 import {isIp,sameNet} from './ip.ts';
@@ -78,7 +78,8 @@ function trace(c:Ctx,f:Flow,resOf:(l:Link,fromDev:string)=>Res,memo:Map<string,n
  return {...fail('forwarding loop (TTL expired)',path,res,routed),dstName};
 }
 
-export function simulateTraffic(board:Board,flows:Flow[]):TrafficResult{
+export function simulateTraffic(board:Board,flows:Flow[]):TrafficResult{return withBoardCache(board,()=>simRaw(board,flows));}
+function simRaw(board:Board,flows:Flow[]):TrafficResult{
  const c=buildCtx(board),resMap=new Map<string,Res>(),memo=new Map<string,never>();
  const meta=new Map<string,{lenM:number}>();
  const resOf=(l:Link,fromDev:string):Res=>{const dir=l.a.dev.id===fromDev?'ab':'ba',key=l.id+'|'+dir;let r=resMap.get(key);if(!r){r={key,link:l,dir,cap:Math.max(1,l.speed),udp:0,tcp:0,flows:[]};resMap.set(key,r);}return r;};

@@ -7,7 +7,7 @@ import * as T from 'three';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import type {Board,Device,Site} from '../board.ts';
 import {roleStyle} from '../roles.ts';
-import {SITE_STYLE,ZONE_STYLE,cityPlan,devicesIn,interSiteCables,zoneGroup,zonesOnFloor} from './sites.ts';
+import {SITE_STYLE,ZONE_STYLE,cityPlan,devicesIn,interSiteCables,zoneGroup} from './sites.ts';
 import {placeDevices,type WorldViewProps} from './WorldView.tsx';
 
 const S=0.1; // site units → metres
@@ -46,6 +46,7 @@ export default function World3D(p:WorldViewProps){
   const cam=new T.PerspectiveCamera(42,1,1,6000);
   const controls=new OrbitControls(cam,renderer.domElement);controls.enableDamping=!reduced();controls.dampingFactor=0.09;controls.maxPolarAngle=Math.PI*0.47;controls.minDistance=12;controls.maxDistance=3200;controls.screenSpacePanning=false;
   scene.add(new T.HemisphereLight('#ffffff','#b9c4b0',1.6));const sun=new T.DirectionalLight('#fff6e6',1.6);sun.position.set(-300,600,400);scene.add(sun);
+  let needs=true;
   const disposables:{dispose():void}[]=[];const track=<X extends {dispose():void}>(x:X)=>{disposables.push(x);return x;};
   const tex={band:track(windowTexture('band')),curtain:track(windowTexture('curtain')),house:track(windowTexture('house'))};
   const root=new T.Group();scene.add(root);
@@ -106,11 +107,15 @@ export default function World3D(p:WorldViewProps){
      else if(/parking/i.test(z.name)){const n=Math.max(1,Math.floor(zw/7));for(let i=0;i<n;i+=1+(i%3===0?1:0))cars.push(new T.Matrix4().compose(new T.Vector3(zx+3.5+i*7,0.75,zz+Math.min(zd*0.3,3)),new T.Quaternion(),new T.Vector3(1.9,1.5,4.3)));}
     }
     // interior: zone floor plates (floor 1) + devices + racks
-    for(const z of zonesOnFloor(s,1)){if(z.kind==='yard')continue;const zs=ZONE_STYLE[z.kind];const pl=new T.Mesh(new T.PlaneGeometry(z.w*S-0.2,z.h*S-0.2),new T.MeshBasicMaterial({color:zs.fill}));pl.rotation.x=-Math.PI/2;pl.position.set((s.x+z.x+z.w/2)*S,0.12,(s.y+z.y+z.h/2)*S);interior.add(pl);
-     const edge=new T.LineSegments(new T.EdgesGeometry(new T.BoxGeometry(z.w*S,1.2,z.h*S)),new T.LineBasicMaterial({color:zs.stroke}));edge.position.set(pl.position.x,0.7,pl.position.z);interior.add(edge);}
-    const placed=placeDevices(b,s,1);
-    for(const d of devicesIn(b,s.id)){const q=placed.dev.get(d.id);if(!q)continue;const fl=s.zones?.find(z=>z.id===d.zone)?.floor??1;devs.push({d,pos:new T.Vector3(q.x*S,(fl-1)*FLOOR_H+0.9,q.y*S)});}
-    for(const [,r] of placed.rack)racks.push(new T.Matrix4().compose(new T.Vector3((r.x+r.w/2)*S,1.05,(r.y+r.h/2)*S),new T.Quaternion(),new T.Vector3(Math.max(0.6,r.w*S),2.1,Math.max(1,r.h*S))));
+    const nf=Math.max(1,s.floors??1);
+    for(let f=1;f<=nf;f++){const yb=(f-1)*FLOOR_H;
+     for(const z of (s.zones??[]).filter(z=>(z.floor??1)===f)){if(z.kind==='yard')continue;const zs=ZONE_STYLE[z.kind];
+      const pl=new T.Mesh(new T.PlaneGeometry(z.w*S-0.2,z.h*S-0.2),new T.MeshBasicMaterial({color:zs.fill,transparent:f>1,opacity:f>1?0.55:1,side:T.DoubleSide}));pl.rotation.x=-Math.PI/2;pl.position.set((s.x+z.x+z.w/2)*S,yb+0.12,(s.y+z.y+z.h/2)*S);interior.add(pl);
+      const edge=new T.LineSegments(new T.EdgesGeometry(new T.BoxGeometry(z.w*S,1.2,z.h*S)),new T.LineBasicMaterial({color:zs.stroke}));edge.position.set(pl.position.x,yb+0.7,pl.position.z);interior.add(edge);}
+     const placed=placeDevices(b,s,f);
+     for(const d of devicesIn(b,s.id)){const q=placed.dev.get(d.id);if(!q||placed.hidden.has(d.id))continue;const fl=s.zones?.find(z=>z.id===d.zone)?.floor??1;if(fl!==f&&!(f===1&&!d.zone))continue;devs.push({d,pos:new T.Vector3(q.x*S,yb+0.9,q.y*S)});}
+     if(f===1)for(const [,r] of placed.rack)racks.push(new T.Matrix4().compose(new T.Vector3((r.x+r.w/2)*S,1.05,(r.y+r.h/2)*S),new T.Quaternion(),new T.Vector3(Math.max(0.6,r.w*S),2.1,Math.max(1,r.h*S))));
+    }
     metas.set(s.id,{site:s,mats,center:new T.Vector3(cx,0,cz),radius:Math.hypot(s.w,s.h)*S/2,top,interior});
     const lab=document.createElement('div');lab.className='w3d-label';lab.innerHTML=`<i style="background:${s.color??st.color}"></i><b></b><small></small><em></em>`;
     lab.querySelector('b')!.textContent=s.name;lab.querySelector('small')!.textContent=String(devicesIn(b,s.id).length);
@@ -156,7 +161,7 @@ export default function World3D(p:WorldViewProps){
   let lastHover=0;const onMove=(e:PointerEvent)=>{if(e.buttons)return;const now=performance.now();if(now-lastHover<60)return;lastHover=now;const h=pick(e).find(x=>x.object.userData.site);const id=h?.object.userData.site as string|undefined;if(id!==hoverRef.current){hoverRef.current=id;applySel(selRef.current);renderer.domElement.style.cursor=id?'pointer':'';}};
   const onDbl=()=>{if(selRef.current)p.onOpenSite(selRef.current);};
   renderer.domElement.addEventListener('pointerdown',onDown);renderer.domElement.addEventListener('pointerup',onUp);renderer.domElement.addEventListener('pointermove',onMove);renderer.domElement.addEventListener('dblclick',onDbl);
-  let needs=true;controls.addEventListener('change',()=>{needs=true;});
+  controls.addEventListener('change',()=>{needs=true;});
   const resize=()=>{const r=el.getBoundingClientRect();renderer.setSize(Math.max(1,r.width),Math.max(1,r.height),false);renderer.domElement.style.width='100%';renderer.domElement.style.height='100%';cam.aspect=Math.max(1,r.width)/Math.max(1,r.height);cam.updateProjectionMatrix();needs=true;};
   const ro=new ResizeObserver(resize);ro.observe(el);resize();
   // continuous rendering only while something moves (or ?fps / window.__world3dContinuous for benchmarks)

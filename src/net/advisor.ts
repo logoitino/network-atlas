@@ -3,7 +3,7 @@
    Network Doctor for overlapping checks. Pure and deterministic. */
 import type {Board,Device,Endpoint,CableType} from '../board.ts';
 import {at,ports,cableTypesForPair} from '../board.ts';
-import {linkDetail,deviceOnline} from '../hardware.ts';
+import {linkDetail,deviceOnline,withBoardCache} from '../hardware.ts';
 import {plugCable} from '../liveGuide.ts';
 import {portProfile} from '../switching.ts';
 import type {NetRuntime,NetConfig,IfaceCfg} from './types.ts';
@@ -36,7 +36,8 @@ function fromFinding(f:Finding):A{
  return {id:`doctor:${f.id}`,title:cut(secret?'Set enable secret (Ch@ngeMe-Lab1)':niceTitle(f.fix?.label??f.title)),why:secret?'Protects privileged mode; sets the placeholder secret Ch@ngeMe-Lab1 — change it to your own.':firstSentence(shortNames(f.detail)),kind,priority:pr,target,involves:f.devices,...(f.fix?{apply:f.fix.apply,...(f.fix.cli?{cli:f.fix.cli}:{})}:{})};
 }
 
-export function nextBestActions(board:Board,sel:{device?:string;port?:string;rt?:NetRuntime;limit?:number}={}):Advice[]{
+export function nextBestActions(board:Board,sel:{device?:string;port?:string;rt?:NetRuntime;limit?:number}={}):Advice[]{return withBoardCache(board,()=>nextRaw(board,sel));}
+function nextRaw(board:Board,sel:{device?:string;port?:string;rt?:NetRuntime;limit?:number}={}):Advice[]{
  const c=buildCtx(board),out=new Map<string,A>(),add=(a:A)=>{if(!out.has(a.id))out.set(a.id,a);};
  for(const f of diagnose(board,{rt:sel.rt}).findings)add(fromFinding(f));
  const allIfs=[...c.ifs.values()].flat(),used=new Set(allIfs.map(i=>i.ip).filter(Boolean) as string[]);

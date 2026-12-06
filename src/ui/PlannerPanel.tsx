@@ -19,7 +19,7 @@ const TIERS:{id:NetworkTier;label:string;blurb:string;icon:string}[]=[
 
 /** Floating network planner: pick a tier, answer a few questions, review the design and build it. */
 export type AssistantTab='health'|'capacity'|'tips'|'plan'|'skills';
-export function PlannerPanel({board,rt,onBuild,onAdd,onClose,onApply,onFocus,onRunCli,progress,onStartExercise,initialTab}:{board:Board;rt:NetRuntime;onBuild:(p:Plan)=>void;onAdd:(kind:string,modelKey:string)=>void;onClose:()=>void;onApply:(b:Board,msg:string)=>void;onFocus:(f:{device:string;port?:string})=>void;onRunCli:(device:string,lines:string[])=>void;progress:Progress;onStartExercise:(id:string)=>void;initialTab?:AssistantTab}){
+export function PlannerPanel({onAddSite,board,rt,onBuild,onAdd,onClose,onApply,onFocus,onRunCli,progress,onStartExercise,initialTab}:{onAddSite?:(p:Plan,tier:string)=>void;board:Board;rt:NetRuntime;onBuild:(p:Plan)=>void;onAdd:(kind:string,modelKey:string)=>void;onClose:()=>void;onApply:(b:Board,msg:string)=>void;onFocus:(f:{device:string;port?:string})=>void;onRunCli:(device:string,lines:string[])=>void;progress:Progress;onStartExercise:(id:string)=>void;initialTab?:AssistantTab}){
  const [tier,setTier]=useState<NetworkTier|null>(null),[req,setReq]=useState<PlanRequest|null>(null),[step,setStep]=useState<'tier'|'ask'|'plan'|'tips'|'health'|'capacity'|'skills'>(initialTab==='plan'?'tier':initialTab??(board.devices.length?'health':'tier'));
  const [pos,setPos]=useState<{x:number;y:number}|null>(null);const drag=useRef<{dx:number;dy:number}|null>(null),box=useRef<HTMLElement>(null);
  const plan=useMemo(()=>{if(step!=='plan'||!req)return null;try{return planNetwork(req);}catch(e){return {error:(e as Error).message} as unknown as Plan;}},[step,req]);
@@ -79,7 +79,7 @@ export function PlannerPanel({board,rt,onBuild,onAdd,onClose,onApply,onFocus,onR
     <details><summary>Cabling ({plan.cabling.length})</summary><ul className="ex-why">{plan.cabling.slice(0,30).map((c,i)=><li key={i}><b>{c.from} → {c.to}</b>: {c.cable} — {c.why}</li>)}</ul></details>
     <details><summary>Configuration steps</summary><ol className="ex-why">{plan.config.map((c,i)=><li key={i}>{c}</li>)}</ol></details>
     <div className="pl-checks">{plan.checks.map((c,i)=><span key={i} className={c.ok?'ok':'bad'}>{c.ok?'✓':'✕'} {c.label}</span>)}</div>
-    <div className="pl-actions"><button className="primary pl-build" onClick={()=>onBuild(plan)}>Build it on the map</button><span className="fine">Replaces the workspace (Undo delete restores it). Fully cabled and configured.</span></div>
+    <div className="pl-actions"><button className="primary pl-build" onClick={()=>onBuild(plan)}>Build it on the map</button>{onAddSite&&<button onClick={()=>onAddSite(plan,String(tier??'small-business'))}>Add to the world as a site</button>}<span className="fine">Build replaces the workspace (Ctrl+Z undoes it); “Add to the world” keeps your other networks and places this one in its own building. Fully cabled and configured.</span></div>
    </div>)}
   </div>
  </section>;

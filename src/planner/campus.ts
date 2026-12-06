@@ -1,7 +1,8 @@
 /* Campus generators: home, small business, commercial (collapsed core) and enterprise (three-tier).
    Every generator returns a cabled, configured board plus the explanation a learner reads. */
-import type {CableType,Kind} from '../board.ts';
+import type {CableType,Device,Kind} from '../board.ts';
 import {applianceModels,type ApplianceModel,type Reference} from '../references.ts';
+import {poeBudget,poePort} from '../portTelemetry.ts';
 import type {Acl,DhcpPool,NetConfig} from '../net/types.ts';
 import {Kit,subnet,prefixFor,wildcard,type Subnet} from './kit.ts';
 import {modelSpec} from './advisor.ts';
@@ -14,7 +15,7 @@ type V={id:number;name:string;purpose:string;sn:Subnet};
 
 const AP_DRAW:Record<string,number>={cw9166i:25.5,'ap-635':21.6,'u6-pro':13,'fap-231f':18.5};
 const FIBER_UP:CableType[]=['om4-lc-lc','os2-lc-lc'];
-const FIBER_CONN=['SFP+','SFP28','SFP'];
+const FIBER_CONN=['SFP+','SFP28','SFP56','SFP']; // uplink cages (never STACK / QSFP stacking ports)
 const P2P='255.255.255.254';
 const WAN30='255.255.255.252';
 const OSPF_ALL={net:'10.0.0.0',wildcard:'0.255.255.255',area:0};
@@ -109,7 +110,8 @@ function endpoints(k:Kit,dr:Draft,sw:string,list:Ep[],x0:number,y:number):string
   const net:NetConfig=e.staticIp?{host:{mode:'static',ip:e.staticIp.ip,mask:e.staticIp.mask,gateway:e.staticIp.gw}}:{host:{mode:'dhcp'}};
   const id=k.add(e.kind,e.name,x0+i*46,y+(i%2)*70,{...mk(e.model),vlan:e.vlan,net});
   const type:CableType=e.kind==='ap'?'cat6a-ethernet':'cat6-ethernet';
-  const l=e.kind==='server'?k.link(id,sw,(['cat6-ethernet'] as CableType[]).concat(FIBER_UP),{conA:['RJ45','SFP28'],conZ:['RJ45','SFP28','SFP+']}):k.link(id,sw,[type],{conA:['RJ45'],conZ:['RJ45']});
+  const powered=e.kind==='ap'||e.kind==='phone'||/camera/i.test(e.name);
+  const l=e.kind==='server'?k.link(id,sw,(['cat6-ethernet'] as CableType[]).concat(FIBER_UP),{conA:['RJ45','SFP28'],conZ:['RJ45','SFP28','SFP+','SFP56']}):k.link(id,sw,[type],{conA:['RJ45'],conZ:['RJ45'],...(powered&&poeBudget(k.d(sw))?{filterZ:(d:Device,p:string)=>poePort(d,p)}:{})});
   if(e.trunk)k.trunk(sw,l.pz,e.trunk,e.vlan);else k.access(sw,l.pz,e.vlan);
   if(e.kind!=='server'&&!e.staticIp)dr.dhcp.push(id);
   ids.push(id);

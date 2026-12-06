@@ -33,6 +33,9 @@ import {PlannerPanel,type AssistantTab} from './ui/PlannerPanel';
 import {AnatomyPanel} from './ui/AnatomyPanel';
 import {DatasheetPanel} from './ui/DatasheetPanel';
 import {DcFloor} from './dc/DcFloor';
+import WorldView from './world/WorldView';
+import './world/world.css';
+import {devicesIn,importAsSiteDetailed} from './world/sites';
 import {DcHall3D} from './dc/DcHall3D';
 import './dc/dc.css';
 import {SPECS} from './specs/data';
@@ -84,7 +87,8 @@ const STORE='network-atlas-builder-v1';let loadError='';
 /** Never silently drop a saved workspace: keep the raw copy and say why it could not load. */
 function read(){let s:string|null=null;try{s=localStorage.getItem(STORE);return s?parseBoard(s):blank();}catch(e){if(s){try{localStorage.setItem(STORE+'-recovery',s);}catch{/* full */}}loadError=`Your saved workspace could not be opened (${(e as Error).message}). A copy was kept as a recovery file; export it from Sample, save and import.`;return blank();}}
 
-export function Builder({view}:{view:'network'|'dc'}){
+export function Builder({view:viewProp,onNavigate}:{view:'network'|'dc'|'world';onNavigate?:(p:'network'|'datacenter'|'world')=>void}){
+ const worldMode=viewProp==='world',view:'network'|'dc'=worldMode?'network':viewProp;
  const [tools,setTools]=useState(true),[chosenCable,setChosenCable]=useState(''),[board,setBoard]=useState(read),[undoBoard,setUndoBoard]=useState<Board|null>(null),[pick,setPick]=useState(''),[kind,setKind]=useState<Kind>('switch'),[modelChoice,setModelChoice]=useState('c9300-48p'),[tool,setTool]=useState<Step>('device'),[notice,note]=useState('Add your equipment, or start wiring practice.'),[saved,setSaved]=useState(true),[three,setThree]=useState(false),[net3d,setNet3d]=useState(false),[chassisOpen,setChassisOpen]=useState(false),[liveOpen,setLiveOpen]=useState(false),[initialDisassemble,setInitialDisassemble]=useState(0),[hover,setHover]=useState<HoverAnchor|null>(null),[quickTools,setQuickTools]=useState(false),[stageWidth,setStageWidth]=useState(1100),[cam2d,setCam2d]=useState({x:0,y:0,zoom:1}),[rackName,setRackName]=useState(''),[height,setHeight]=useState(24),[placement,setPlacement]=useState(''),[unit,setUnit]=useState('1'),[stackTarget,setStackTarget]=useState(''),[file,setFile]=useState<Board|null>(null),[fileMessage,setFileMessage]=useState('');
  const [wireStart,setWireStart]=useState<Endpoint>(noEnd),[wireEnd,setWireEnd]=useState<Endpoint>(noEnd),[preferredCable,setPreferredCable]=useState<CableType>('cat6-ethernet'),[configPort,setConfigPort]=useState(''),[traceFrom,setTraceFrom]=useState(''),[traceTo,setTraceTo]=useState(''),[highlight,setHighlight]=useState<string[]>([]),[hops,setHops]=useState<Hop[]>([]),[traceMessage,setTraceMessage]=useState('');
  const [multi,setMulti]=useState<string[]>([]),[guides,setGuides]=useState<{x?:number;y?:number}[]>([]),[marquee,setMarquee]=useState<{x0:number;y0:number;x1:number;y1:number}|null>(null),[hoverDev,setHoverDev]=useState(''),[layoutUndo,setLayoutUndo]=useState<Board|null>(null),[dragId,setDragId]=useState('');
@@ -116,7 +120,7 @@ export function Builder({view}:{view:'network'|'dc'}){
  const closeTour=()=>{setTourOpen(false);try{localStorage.setItem('network-atlas-tour-done','1');}catch{/* */}};
  const [welcome,setWelcome]=useState<UiMemory|null>(()=>{const m=loadUi();return m&&Date.now()-m.at>120000&&!loadExerciseState()?.fresh?m:null;});
  const [dcFloor,setDcFloor]=useState(false);
- const dcSiteId=board.sites?.find(s=>s.kind==='datacenter')?.id,floorMode=view==='dc'&&dcFloor&&Boolean(dcSiteId);
+ const dcSiteId=board.sites?.find(s=>s.kind==='datacenter')?.id,floorMode=worldMode||(view==='dc'&&dcFloor&&Boolean(dcSiteId));
  function openDcFloor(){if(dcSiteId)return;const id='dc-'+key().slice(0,8);update({...board,sites:[...(board.sites??[]),{id,name:'Data center',kind:'datacenter',x:0,y:0,w:120,h:80}]},'Created a data-center site: set up halls, rows, power and cooling in the floor plan.');}
  const [diffFor,setDiffFor]=useState<string>(''),[portSel,setPortSel]=useState<string[]>([]),shiftRef=useRef(false);
  const [anatomyOpen,setAnatomyOpen]=useState(true),[osiOpen,setOsiOpen]=useState<{from?:string;to?:string}|null>(null),[exportOpen,setExportOpen]=useState(false),[booting,setBooting]=useState<Record<string,number>>({});
@@ -139,7 +143,7 @@ export function Builder({view}:{view:'network'|'dc'}){
  const connecting=tool==='cables'&&!chassisOpen&&tools;
  const fits=wireStart.port&&wireEnd.port?cableTypesForPair(board,wireStart,wireEnd):[];
  const cableType=fits.includes(preferredCable)?preferredCable:fits[0]??preferredCable;
- const mountTools=(tools||Boolean(focus))&&!chassisOpen;
+ const mountTools=(worldMode?Boolean(focus):(tools||Boolean(focus)))&&!chassisOpen;
 
  useEffect(()=>{try{localStorage.setItem(STORE,serializeBoard(board));setSaved(true);}catch{setSaved(false);}},[board]);
  useEffect(()=>{
@@ -477,7 +481,7 @@ export function Builder({view}:{view:'network'|'dc'}){
  function rack(){const n=rackName.trim()||`Rack ${board.racks.length+1}`;if(board.racks.length>=12||!Number.isInteger(height)||height<6||height>48)return note('Use 6–48 U, with a maximum of 12 racks.');update({...board,racks:[...board.racks,{id:key(),name:n,units:height}]},'Added '+n+'. Select a rack-mountable device to choose its starting unit or stack.');setRackName('');}
  const CABLE_TYPE_KEYS=Object.keys(CABLE_TYPES);
  function connect(a:Endpoint,b:Endpoint,preferred?:CableType):Endpoint|undefined{
-  if(board.cables.length>=160){note('This workspace supports at most 160 cables.');return;}
+  if(board.cables.length>=4000){note('This workspace supports at most 4000 cables.');return;}
   const fits=cableTypesForPair(board,a,b),t=preferred&&fits.includes(preferred)?preferred:fits[0];
   if(!t){
    // Automatic: like a tech with a full tray — try each cable type and seat the optics/DAC plugs it needs at both ends.
@@ -871,7 +875,7 @@ export function Builder({view}:{view:'network'|'dc'}){
    <input ref={fileRef} type="file" accept=".json,application/json" hidden onChange={e=>{const f=e.target.files?.[0];e.target.value='';if(f)void openFile(f);}}/>
    <header className="lab-hud-top workflow-hud">
     <div className="hud-title">
-     <h1>{view==='network'?'Network Builder':'Data Center'}</h1>
+     <h1>{worldMode?'World':view==='network'?'Network Builder':'Data Center'}</h1>
      <span className="workspace-counter">{board.devices.length} {board.devices.length===1?'device':'devices'} · {board.cables.length} {board.cables.length===1?'link':'links'}</span>
     </div>
     <div className="workflow-view" role="group" aria-label="Workspace display controls">
@@ -903,7 +907,11 @@ export function Builder({view}:{view:'network'|'dc'}){
      onDelete={id=>removeById(id)}
     />}
 
-    {view==='dc'&&dcFloor&&dcSiteId&&!chassisOpen?<div className="dc-floor-host"><DcFloor board={board} siteId={dcSiteId} onChange={(nb,m)=>update(nb,m)} onOpenRack={rid=>{setDcFloor(false);const r=board.racks.find(x=>x.id===rid);if(r){setPlacement(r.id);note(`Rack ${r.name}: drag gear into it, or open the 3D racks view.`);}}} onOpenDevice={id=>{setDcFloor(false);select(id);setFocus({kind:'device',id});}} render3D={hallId=><DcHall3D board={board} siteId={dcSiteId} hallId={hallId} heatMap onPickRack={rid=>note(`Rack ${board.racks.find(r=>r.id===rid)?.name??rid}`)}/>}/></div>
+    {worldMode&&!chassisOpen?<div className="world-host"><WorldView board={board} onChange={(nb,m)=>update(nb,m)} selectedDevice={sel?.id}
+      onOpenDevice={id=>{select(id);setFocus({kind:'device',id});onNavigate?.('network');window.setTimeout(()=>zoomToDevice(id),60);}}
+      onOpenSite={sid=>{const ids=devicesIn(board,sid).map(d=>d.id);onNavigate?.(board.sites?.find(s=>s.id===sid)?.kind==='datacenter'?'datacenter':'network');if(ids[0]){select(ids[0]);window.setTimeout(()=>fitRef.current(),60);}}}
+      health={sid=>{const ids=new Set(devicesIn(board,sid).map(d=>d.id));const bad=allAdvice.some(a=>ids.has(a.target.device)&&a.kind==='fix'&&a.priority>=85),warn=allAdvice.some(a=>ids.has(a.target.device)&&(a.kind==='fix'||a.kind==='setup')&&a.priority>=60);return bad?'bad':warn?'warn':'ok';}}/></div>
+    :view==='dc'&&dcFloor&&dcSiteId&&!chassisOpen?<div className="dc-floor-host"><DcFloor board={board} siteId={dcSiteId} onChange={(nb,m)=>update(nb,m)} onOpenRack={rid=>{setDcFloor(false);const r=board.racks.find(x=>x.id===rid);if(r){setPlacement(r.id);note(`Rack ${r.name}: drag gear into it, or open the 3D racks view.`);}}} onOpenDevice={id=>{setDcFloor(false);select(id);setFocus({kind:'device',id});}} render3D={hallId=><DcHall3D board={board} siteId={dcSiteId} hallId={hallId} heatMap onPickRack={rid=>note(`Rack ${board.racks.find(r=>r.id===rid)?.name??rid}`)}/>}/></div>
     :chassisOpen&&d?<ChassisViewer board={board} device={d} onComponent={sceneComponent} onPatch={(delta,msg)=>patch(d.id,delta,msg)} initialDisassemble={initialDisassemble}/>:!show2D?(view==='network'?<NetworkScene
       board={board}
       highlight={highlight}
@@ -1126,7 +1134,7 @@ export function Builder({view}:{view:'network'|'dc'}){
     {hoverSummary3d}
     {paletteOpen&&<CommandPalette items={paletteItems} onClose={()=>setPaletteOpen(false)}/>}
     {helpOpen&&<ShortcutsHelp onClose={()=>setHelpOpen(false)}/>}
-    {plannerOpen&&!chassisOpen&&<PlannerPanel key={assistTab??'x'} initialTab={assistTab} board={board} rt={rt} progress={progress} onApply={(nb,m)=>update(nb,m)} onFocus={f=>exerciseFocus(f)} onRunCli={(dev,lines)=>runCommands({device:dev,lines})} onStartExercise={id=>{const ex=findEx(id);if(ex){setPlannerOpen(false);startExercise(ex);}}} onClose={()=>setPlannerOpen(false)} onAdd={(k,m)=>addDevice(k as Kind,undefined,m)} onBuild={plan=>{tidyNext.current=false;setPlannerOpen(false);setStep('test');replace(plan.board,`Built: ${plan.title}. ${plan.summary} Undo delete restores your previous workspace.`);setPdus([]);setSimEvents([]);setSimCursor(-1);rt.clearArp();window.setTimeout(()=>fitRef.current(),80);}}/>}
+    {plannerOpen&&!chassisOpen&&<PlannerPanel key={assistTab??'x'} initialTab={assistTab} board={board} rt={rt} progress={progress} onApply={(nb,m)=>update(nb,m)} onFocus={f=>exerciseFocus(f)} onRunCli={(dev,lines)=>runCommands({device:dev,lines})} onStartExercise={id=>{const ex=findEx(id);if(ex){setPlannerOpen(false);startExercise(ex);}}} onClose={()=>setPlannerOpen(false)} onAdd={(k,m)=>addDevice(k as Kind,undefined,m)} onAddSite={(plan,tier)=>{const kind=(tier==='data-center'||tier==='datacenter'?'datacenter':tier) as never;try{const r=importAsSiteDetailed(board,plan.board,kind);setPlannerOpen(false);update(r.board,`Added ${plan.title} to the world as a new site.${r.warnings?.length?' '+r.warnings.join(' '):''}`);onNavigate?.('world');}catch(e){note(`Could not add the site: ${(e as Error).message}`);}}} onBuild={plan=>{tidyNext.current=false;setPlannerOpen(false);setStep('test');replace(plan.board,`Built: ${plan.title}. ${plan.summary} Undo delete restores your previous workspace.`);setPdus([]);setSimEvents([]);setSimCursor(-1);rt.clearArp();window.setTimeout(()=>fitRef.current(),80);}}/>}
     {diffFor&&at(board,diffFor)&&<ConfigDiffDialog device={at(board,diffFor)!} onClose={()=>setDiffFor('')} onSave={()=>{runCommands({device:diffFor,lines:['end','write memory']});setDiffFor('');}}/>}
     {tourOpen&&<Tour onClose={closeTour}/>}
     {historyOpen&&<HistoryPanel past={hist.current.past} future={hist.current.future} onJump={jumpHistory} onClose={()=>setHistoryOpen(false)}/>}

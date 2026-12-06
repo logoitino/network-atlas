@@ -4,7 +4,10 @@ import type {Board,Device,Endpoint,CableType} from '../board.ts';
 import {at,ports,cableTypesForPair} from '../board.ts';
 import {deviceOnline,linkDetail} from '../hardware.ts';
 import {portProfile} from '../switching.ts';
-import {poeSummary} from '../portTelemetry.ts';
+import {limitsOf,poeBudgetNow} from './limits.ts';
+import {withBoardCache} from '../hardware.ts';
+/** PoE draw vs budget from the engine's PoE plan (no per-port telemetry walk). */
+const poeFromPlan=(c:Ctx,d:Device)=>{if(!limitsOf(d).poe)return;const gs=c.poe.filter(g=>g.switch===d.id);if(!gs.length)return;const used=Math.round(gs.reduce((t,g)=>t+g.watts,0)*10)/10;return {used,budget:poeBudgetNow(d)??0};};
 import {rackPower,rackThermal} from '../power.ts';
 import {plugCable} from '../liveGuide.ts';
 import type {NetRuntime,NetConfig,IfaceCfg} from './types.ts';
@@ -28,7 +31,8 @@ const ifc=(d:Device,p:string):IfaceCfg=>{const n=netOf_(d);n.ifaces??={};return 
 const W={error:15,warning:6,tip:0} as const; /* tips are advice, not faults: they never lower the health score */
 
 const shortName=(d:Device,p:string)=>ifName(d,p).replace(/^GigabitEthernet/,'Gi').replace(/^TenGigabitEthernet/,'Te');
-export function diagnose(board:Board,opts:{rt?:NetRuntime}={}):Diagnosis{
+export function diagnose(board:Board,opts:{rt?:NetRuntime}={}):Diagnosis{return withBoardCache(board,()=>diagnoseRaw(board,opts));}
+function diagnoseRaw(board:Board,opts:{rt?:NetRuntime}={}):Diagnosis{
  const c=buildCtx(board),F=new Map<string,Finding>(),add=(f:Finding)=>{if(!F.has(f.id))F.set(f.id,f);};
  const dv=(id:string)=>at(board,id)!,nm=(id:string)=>at(board,id)?.name??id,IF=(d:Device,p:string)=>ifName(d,p);
  const allIfs=[...c.ifs.values()].flat();
@@ -43,7 +47,8 @@ export function diagnose(board:Board,opts:{rt?:NetRuntime}={}):Diagnosis{
    if(free)fix={label:`Give ${victim.dev.name} ${free}`,apply:edit(victim.dev.id,d=>{d.net!.host!.ip=free;}),cli:[{device:victim.dev.id,lines:[`netsh interface ip set address "Ethernet" static ${free} ${victim.mask} ${hostAddressOf(victim.dev).gateway??''}`.trim()]}]};}
   add({id:`l3:dup-ip:${ip}`,severity:'error',area:'l3',title:`Duplicate IP address ${ip}`,detail:`${list.map(i=>`${i.dev.name} ${i.name}`).join(' and ')} all use ${ip}. ARP replies will race and traffic goes to whichever device answered last.`,devices:devs,learn:'Every interface in a subnet needs a unique IP address; duplicates cause intermittent, hard-to-trace loss.',fix});}
  // ---------- host addressing / gateway
- const gwCandidates=(ip:string,mask:string)=>allIfs.filter(i=>!isHostDev(i.dev)&&i.ip&&i.up&&i.kind!=='loop'&&i.mask&&sameNet(i.ip,ip,i.mask));
+ const gwIfs=allIfs.filter(i=>!isHostDev(i.dev)&&i.ip&&i.up&&i.kind!=='loop'&&i.mask);
+ const gwCandidates=(ip:string,mask:string)=>{void mask;return gwIfs.filter(i=>sameNet(i.ip!,ip,i.mask!));};
  const subnets=new Set<string>();
  for(const h of hosts){const a=hostAddressOf(h),nic=c.ifs.get(h.id)?.[0];if(!a.ip||!a.mask||!nic)continue;subnets.add(netOf(a.ip,a.mask)+'/'+a.mask);
   const cands=gwCandidates(a.ip,a.mask),st=h.net?.host?.mode==='static';
@@ -129,7 +134,7 @@ export function diagnose(board:Board,opts:{rt?:NetRuntime}={}):Diagnosis{
  // ---------- STP design
  stpDesign(board,c,add);
  // ---------- power / PoE / racks
- for(const d of board.devices){const p=poeSummary(board,d);if(p&&p.used>p.budget)add({id:`power:poe:${d.id}`,severity:'warning',area:'power',title:`${d.name} PoE budget exceeded (${p.used} W of ${p.budget} W)`,detail:'Some powered devices will not get power or will be denied higher PoE classes.',devices:[d.id],learn:'Sum the class power of attached APs/phones against the switch PoE budget.'});}
+for(const d of board.devices){const p=poeFromPlan(c,d);if(p&&p.used>p.budget)add({id:`power:poe:${d.id}`,severity:'warning',area:'power',title:`${d.name} PoE budget exceeded (${p.used} W of ${p.budget} W)`,detail:'Some powered devices will not get power or will be denied higher PoE classes.',devices:[d.id],learn:'Sum the class power of attached APs/phones against the switch PoE budget.'});}
  for(const r of board.racks){try{const pw=rackPower(board,r.id),th=rackThermal(board,r.id);if(pw.overloaded)add({id:`power:rack:${r.id}`,severity:'error',area:'power',title:`Rack ${r.name} power overloaded`,detail:`${Math.round(pw.drawW)} W drawn on ${Math.round(pw.usableW)} W usable.`,devices:[],learn:'Keep rack draw under the usable (N+1/A-B redundant) feed capacity.'});
   pw.warnings.forEach((w,k)=>add({id:`power:rackw:${r.id}:${k}`,severity:'warning',area:'power',title:`Rack ${r.name}: ${w}`,detail:w,devices:[]}));th.warnings.forEach((w,k)=>add({id:`power:thermal:${r.id}:${k}`,severity:'warning',area:'power',title:`Rack ${r.name}: ${w}`,detail:w,devices:[]}));}catch{/* power model optional */}}
  // ---------- voice VLAN: an IP phone on an access port with no voice VLAN while a voice VLAN exists

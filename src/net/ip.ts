@@ -1,6 +1,7 @@
 /* IPv4 helpers for the simulation engine (pure, no board knowledge). */
 export const isIp=(s:unknown):s is string=>typeof s==='string'&&/^\d{1,3}(\.\d{1,3}){3}$/.test(s)&&s.split('.').every(x=>Number(x)<=255);
-export const ip2n=(s:string)=>{const p=s.split('.').map(Number);return (((p[0]<<24)>>>0)+(p[1]<<16)+(p[2]<<8)+p[3])>>>0;};
+const IPN=new Map<string,number>();
+export const ip2n=(s:string)=>{let v=IPN.get(s);if(v!==undefined)return v;const p=s.split('.').map(Number);v=(((p[0]<<24)>>>0)+(p[1]<<16)+(p[2]<<8)+p[3])>>>0;if(IPN.size>200000)IPN.clear();IPN.set(s,v);return v;};
 export const n2ip=(n:number)=>[n>>>24,(n>>>16)&255,(n>>>8)&255,n&255].join('.');
 export const maskLen=(m:string)=>{let n=ip2n(m),c=0;while(n){c+=n&1;n>>>=1;}return c;};
 export const lenMask=(len:number)=>n2ip(len<=0?0:(0xffffffff<<(32-len))>>>0);

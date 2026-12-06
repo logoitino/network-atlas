@@ -25,7 +25,13 @@ export type PsuBay={slot:number;installed:boolean;failed:boolean;ok:boolean;mode
 const DEFAULT_BLANK_PSU:Record<string,number[]>={'c9200l-24p-4x':[2]};
 export type FanBay={slot:number;installed:boolean;failed:boolean;ok:boolean};
 /** PSU bays of this model with legacy d.psus (slots 1–2) and d.hw.psus applied. Busbar/PoE gear has none. */
-export function psuBays(d:Device):PsuBay[]{
+/* Per-board memo scope: inside withBoardCache(board, fn) every linkDetail / psuBays result is computed once.
+   A scope only lives for one synchronous call, so in-place board edits between calls are always seen. */
+type Scope={b:Board;links:Map<Cable,{up:boolean;reason:string}>;psus:WeakMap<Device,PsuBay[]>};
+let scope:Scope|null=null;
+export function withBoardCache<T>(b:Board,fn:()=>T):T{if(scope&&scope.b===b)return fn();const prev=scope;scope={b,links:new Map(),psus:new WeakMap()};try{return fn();}finally{scope=prev;}}
+export function psuBays(d:Device):PsuBay[]{if(scope){const h=scope.psus.get(d);if(h)return h;const v=psuBaysRaw(d);scope.psus.set(d,v);return v;}return psuBaysRaw(d);}
+function psuBaysRaw(d:Device):PsuBay[]{
  // A model with one fixed PSU (or an external adapter) has that many bays; legacy saves with d.psus keep two.
  const p=powerProfile(d);let n=p.feed==='busbar'||p.feed==='adapter'||p.feed==='poe'?0:hasDualPsu(d.kind)?Math.max(p.psuCount>=1?p.psuCount:2,1):p.psuCount;if(d.psus&&n<2&&hasDualPsu(d.kind))n=2;
  return Array.from({length:n},(_,i)=>{const slot=i+1,h=d.hw?.psus?.find(x=>x.slot===slot),legacy=slot<=2&&d.psus?Boolean(d.psus[slot-1]):true;
@@ -62,7 +68,8 @@ function offlineReason(b:Board,e:Endpoint):string{
  return '';
 }
 
-export function linkDetail(b:Board,c:Cable):{up:boolean;reason:string}{
+export function linkDetail(b:Board,c:Cable):{up:boolean;reason:string}{if(scope&&scope.b===b){const h=scope.links.get(c);if(h)return h;const v=linkDetailRaw(b,c);scope.links.set(c,v);return v;}return linkDetailRaw(b,c);}
+function linkDetailRaw(b:Board,c:Cable):{up:boolean;reason:string}{
  const local=offlineReason(b,c.a)||offlineReason(b,c.b);
  if(local)return {up:false,reason:local};
  const physical=inspectCableCompatibility(b,c);

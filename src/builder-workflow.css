@@ -1032,3 +1032,4 @@ button{transition:background-color .12s,border-color .12s,color .12s,box-shadow 
 .dc-floor-host{position:absolute;inset:0;overflow:hidden;background:#f6f9fa}
 .dc-floor-host input,.dc-floor-host select,.dc-floor-host textarea{background:#fff!important;color:#14232b!important;border:1px solid #c8d3d8!important}
 .dc-floor-host{z-index:3}
+.world-host{position:absolute;inset:0;overflow:hidden;z-index:3;background:#eef3ee}

@@ -6,7 +6,7 @@ import {CABLE_TYPES,cableIssue,cableTypeIsValid,type CableType} from './cabling.
 export {CABLE_TYPES,cableIssue,cableTypeIsValid,cableTypesForPair,cableTypeProblem,cableCompatibilityProblem,cableLabel,cableMaterial,type CableType} from './cabling.ts';
 export {endpointConnectorText} from './physicalPorts.ts';
 import {physicalPortForSlot} from './physicalPorts.ts';
-export const W=860,H=420,MIN_X=-2400,MAX_X=3200,MIN_Y=-1600,MAX_Y=2000;
+export const W=860,H=420,MIN_X=-4000,MAX_X=24000,MIN_Y=-3000,MAX_Y=12000;
 export const catalog={switch:{name:'Ethernet switch',u:1,ports:['Cu1','Cu2','Cu3','Cu4','Fo1','Fo2']},router:{name:'Router',u:2,ports:['Cu1','Cu2','Fo1','Fo2']},server:{name:'Rack server',u:2,ports:['Cu1','Cu2','Fo1']},patch:{name:'Fiber patch panel',u:1,ports:['Fo1','Fo2']},workstation:{name:'Workstation',u:0,ports:['Cu1']},ap:{name:'Wireless AP',u:0,ports:['Cu1']},phone:{name:'IP phone',u:0,ports:['Cu1']},firewall:{name:'Firewall',u:1,ports:['Cu1','Cu2','Fo1']},power:{name:'Rack power shelf',u:1,ports:[]}} as const;
 export type PortProfile={mode:'access';vlan:number}|{mode:'trunk';allowed:number[]};
 export type Kind=keyof typeof catalog;
@@ -95,7 +95,7 @@ const id=(v:unknown):v is string=>typeof v==='string'&&/^[a-zA-Z0-9-]{1,64}$/.te
 const name=(v:unknown):v is string=>typeof v==='string'&&v.trim().length>0&&v.length<=40;
 const int=(v:unknown,min:number,max:number)=>typeof v==='number'&&Number.isInteger(v)&&v>=min&&v<=max;
 /** Layout limits enforced by parseBoard (export for UI caps). */
-export const MAX_DEVICES=250,MAX_CABLES=1000,MAX_RACKS=48,MAX_LAYOUT_BYTES=4_000_000;
+export const MAX_DEVICES=2000,MAX_CABLES=4000,MAX_RACKS=400,MAX_LAYOUT_BYTES=16_000_000;
 /** VLAN list from any stored shape: number[] (old saves), '1-4094,10' strings, or [[first,last],…] ranges. Undefined if invalid. */
 export function parseVlanList(v:unknown):number[]|undefined{
  const out=new Set<number>(),ok=(n:unknown):n is number=>int(n,1,4094);
