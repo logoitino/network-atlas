@@ -87,6 +87,7 @@ import {Carry3D} from './ui/dnd/Carry3D';
 import {FacilityPanel} from './dc/DcFacility';
 import {hasFacilityPanel} from './dc/devicePower';
 import {ViewCube} from './motion/ViewCube';
+import {rigs} from './motion/camera';
 import {SwapBench,type SwapJob} from './ui/dnd/SwapBench';
 import {swapPlan} from './poses';
 import {psuBays as psuBaysOf,fanBays as fanBaysOf,psuCapacity,opticsForPort,portOptic} from './hardware';
@@ -410,7 +411,13 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  function openPort(e:Endpoint){select(e.device);setConfigPort(e.port);setStep('configure');}
  function openLink(id:string){setChosenCable(id);setStep('inspect');setTraceId(id);setTraceFull(true);}
  function showChassis(id:string,disassemble=0){select(id);setInitialDisassemble(disassemble);setChassisOpen(true);setLiveOpen(false);dismissHoverNow();}
- function startWiring(id='',port=''){setStep('cables');setWireStart({device:id,port});setWireEnd(noEnd());}
+ function startWiring(id='',port=''){
+  // Quick link from a device: start from its first free data port (not a management/console jack) so the map
+  // immediately highlights the compatible far-end ports — links always terminate on two real ports.
+  const dv=id?at(board,id):undefined;
+  if(dv&&!port){const used=new Set(board.cables.flatMap(c=>[c.a,c.b]).filter(e=>e.device===id).map(e=>e.port));port=ports(dv).find(p=>!used.has(p)&&!/mgmt|console|oob|idrac|ipmi|bmc/i.test(endpointConnectorText(dv,p)))??'';
+   if(port)note(`Quick link from ${dv.name} ${realPortName(dv,port)}: click a highlighted port on the far device.`);}
+  setStep('cables');setWireStart({device:id,port});setWireEnd(noEnd());}
  function openCLI(id:string){select(id);setFocus({kind:'device',id});setLiveOpen(true);dismissHoverNow();}
 
  const removeById=useCallback((id:string)=>{
@@ -456,6 +463,8 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
    if((e.ctrlKey||e.metaKey)&&!(e.target instanceof HTMLInputElement||e.target instanceof HTMLTextAreaElement)&&(e.key.toLowerCase()==='z'||e.key.toLowerCase()==='y')){e.preventDefault();if(e.key.toLowerCase()==='y'||e.shiftKey)keysRef.current.redo();else keysRef.current.undo();return;}
    const tag=(document.activeElement?.tagName||'').toUpperCase();
    if(tag==='INPUT'||tag==='SELECT'||tag==='TEXTAREA'||e.ctrlKey||e.metaKey||e.altKey)return;
+   // a focused 3D view owns its camera keys (WASD/arrows orbit, Q/E dolly, F frame, 0–6 presets): don't also switch map tools
+   if(document.activeElement&&rigs().some(r=>r.dom===document.activeElement)&&/^([wasdqef0-6]|Arrow.*)$/i.test(e.key))return;
    if(e.key==='?'){e.preventDefault();setHelpOpen(o=>!o);}
    else if(e.key==='f'||e.key==='F'){e.preventDefault();keysRef.current.zoom();}
    else if(e.key==='0'){e.preventDefault();keysRef.current.fit();}
@@ -1422,6 +1431,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
            const arrow:Record<string,[number,number]>={ArrowLeft:[-10,0],ArrowRight:[10,0],ArrowUp:[0,-10],ArrowDown:[0,10]};
            if(arrow[e.key]){e.preventDefault();const [dx,dy]=arrow[e.key];shift(base.id,base.x+dx,base.y+dy);}
            else if(e.key==='Enter'||e.key===' '){e.preventDefault();selectOnCanvas(x.id);}
+           else if((e.key==='Delete'||e.key==='Backspace')&&e.target===e.currentTarget){e.preventDefault();removeById(x.id);} /* keyboard delete on a focused device (Undo delete restores) */
           }}>
           {(()=>{const rs=roleStyle(x,board),ps=panelSpec(x);return roleTint&&!inRack?<rect className="role-accent" x={-ps.w/2-4} y={-ps.h/2-4} width={ps.w+8} height={ps.h+8} rx="6" style={{stroke:rs.color}}/>:null;})()}
           <Faceplate board={board} device={x} lod={lod} side={view==='dc'&&inRack?(dcSide==='rear'?'rear':'front'):undefined} selected={pick===x.id||focus?.kind==='device'&&focus.id===x.id}/>
@@ -1640,6 +1650,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
        <h2>Lab guide</h2><div className="coach-inline" role="note"><strong>{coach.title}:</strong> {coach.body}</div>
        <article><strong>Patch the actual endpoints</strong><p className="fine">Cu/Fo labels are simulator slots. Select or inspect a port to see its physical label. Some visible chassis ports are inspection-only. This lab does not certify OEM module or cable compatibility.</p></article>
        <article><strong>Wired is not configured</strong><p className="fine">Check port admin state, then access VLANs on endpoint links and allowed VLANs on switch trunks. Verify from source to destination to inspect the actual frame path.</p></article>
+       <article><strong>Physical vs. logical stacking</strong><p className="fine">Setting one device on another is physical only — it shares rack space, not a control plane. A switch stack is logical: the stack cables (backplane) join the members into one switch with one configuration, and frames cross the backplane instead of front-panel links. Turn the backplane on for each member to form the stack.</p></article>
        <article><strong>Inspect in 3D</strong><p className="fine">Double-click a device on the map or bench for full orbit. 3D and rack views use the same equipment, cables and port states.</p></article>
       </div>}
      </>

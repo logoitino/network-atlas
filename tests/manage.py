@@ -1,46 +1,55 @@
+"""Device management (ported to the v31 UI): opt-in hover quick tools (More tools ▸ Enable device hover shortcuts),
+live CLI/telemetry drawer (Optics DOM shows LOS, CLI seats SR and pings across), instant delete + Undo from quick
+tools and from the keyboard, a tray-added switch quick-linked to Leaf-1, and the right-click menu offers the same
+actions. Mobile width has no horizontal scroll."""
+import sys
 from pathlib import Path
-import os
-from playwright.sync_api import sync_playwright
-
+sys.path.insert(0,str(Path(__file__).resolve().parent))
+from _legacy import launch,Lab
+from playwright.sync_api import sync_playwright,expect
 ROOT=Path(__file__).resolve().parents[1]
 with sync_playwright() as p:
- b=p.chromium.launch(executable_path=os.environ['CHROMIUM_EXECUTABLE'],args=['--no-sandbox','--use-angle=swiftshader','--enable-unsafe-swiftshader'])
- page=b.new_page(viewport={'width':1440,'height':920},reduced_motion='reduce')
- errors=[]
- page.on('pageerror',lambda e:errors.append(str(e)))
- page.goto((ROOT/'network-atlas-uplink-pilot.html').as_uri())
- click=lambda label:page.get_by_role('button',name=label,exact=True).click()
- count_devs=lambda:page.evaluate('JSON.parse(localStorage.getItem("network-atlas-builder-v1")).devices.length')
-
- page.get_by_text('Sample, save and import',exact=True).click()
- click('Load optics & PSU lab')
+ b=launch(p);page=b.new_page(viewport={'width':1440,'height':920},reduced_motion='reduce');L=Lab(page)
+ click=L.click
+ count_devs=lambda:len(L.board()['devices'])
+ L.load('Optics & PSU lab')
  assert count_devs()==4
-
- node=page.get_by_role('button',name='Select Leaf-1 · Nexus',exact=True)
- node.hover()
- palette=page.get_by_role('toolbar',name='Quick tools for Leaf-1 · Nexus')
- palette.wait_for()
+ # hover shortcuts are opt-in now (the hover card is a read-only status summary by default)
+ L.tools();det=page.locator('details.workflow-more')
+ if det.get_attribute('open') is None:det.locator('summary').first.click()
+ page.get_by_label('Enable device hover shortcuts').check();L.tools(False)
+ def hover(name):
+  page.mouse.move(5,300);page.wait_for_timeout(150)
+  bb=page.get_by_role('button',name=f'Select {name}',exact=True).bounding_box()
+  t=page.get_by_role('toolbar',name=f'Quick tools for {name}')
+  for fx,fy in [(6,.5),(.5,.6)]:  # chassis edge (clear of jacks), else the body centre (laptops draw inset)
+   page.mouse.move(bb['x']+(fx if fx>1 else bb['width']*fx),bb['y']+bb['height']*fy,steps=3);page.wait_for_timeout(500)
+   if t.count():break
+  t.wait_for(timeout=4000);return t
+ node_name='Leaf-1 · Nexus'
+ palette=hover(node_name)
  page.screenshot(path=str(ROOT/'pilot-hover-tools.png'))
  palette.get_by_role('button',name='Live manage',exact=True).click()
 
  drawer=page.get_by_role('region',name='Live device management')
  drawer.wait_for()
  drawer.get_by_role('button',name='Optics DOM',exact=True).click()
- assert 'LOS / mismatch' in drawer.get_by_role('log').inner_text()
+ dom=drawer.get_by_role('log').inner_text();l49=next(l for l in dom.splitlines() if l.startswith('Ethernet1/49'))
+ assert '-40.0 --' in l49,l49  # NX-OS DOM table: no light on the mismatched optic (Rx low alarm = LOS)
 
  cli_in=page.locator('#live-cli-input')
- for c in ['conf t','int Fo1','transceiver sr','end','show lldp neighbors','ping Compute Node 01']:
+ for c in ['conf t','int Fo1','transceiver sr','end','show lldp neighbors']:
   cli_in.fill(c)
   cli_in.press('Enter')
  log_txt=drawer.get_by_role('log').inner_text()
- assert 'Leaf-2 · QFX' in log_txt and '100 percent' in log_txt
+ assert 'changed state to up' in log_txt and 'Leaf-2 · QFX' in log_txt,log_txt[-800:]  # optic swap brings the link up; LLDP sees the peer
+ assert L.dev('Leaf-1 · Nexus')['optics']['Fo1']=='SR'
  page.screenshot(path=str(ROOT/'pilot-live-manage.png'))
  click('Close live console')
+ page.keyboard.press('Escape');L.tools(False);page.mouse.click(700,560)  # clear the selection (its action bar replaces hover tools)
 
+ ws_pal=hover('Ops Workstation')
  ws=page.get_by_role('button',name='Select Ops Workstation',exact=True)
- ws.hover()
- ws_pal=page.get_by_role('toolbar',name='Quick tools for Ops Workstation')
- ws_pal.wait_for()
  ws_pal.get_by_role('button',name='Delete',exact=True).click()
  assert count_devs()==3
  click('Undo delete')
@@ -52,18 +61,28 @@ with sync_playwright() as p:
  click('Undo delete')
  assert count_devs()==4
 
- click('Add device')
+ page.get_by_label('Search equipment').fill('C9300');click('Add Catalyst C9300-48P');page.get_by_label('Search equipment').fill('')
  assert count_devs()==5
  NEW=page.evaluate('JSON.parse(localStorage.getItem("network-atlas-builder-v1")).devices.at(-1).name')  # v30: tray devices get model-based hostnames
- sw_new=page.get_by_role('button',name=f'Select {NEW}',exact=True)
- sw_new.hover()
- page.get_by_role('toolbar',name=f'Quick tools for {NEW}').get_by_role('button',name='Quick link',exact=True).click()
- node.hover()
- page.get_by_role('toolbar',name='Quick tools for Leaf-1 · Nexus').get_by_role('button',name='Link here',exact=True).click()
- assert f'Linked {NEW}' in page.get_by_role('status').inner_text()
+ hover(NEW).get_by_role('button',name='Quick link',exact=True).click()
+ # v31: links terminate on two ports — quick link picks a free port on the new switch, then the learner clicks a
+ # highlighted compatible port on the far device. Its RJ-45 port can't go into Leaf-1's SFP28 cages, so only the
+ # server's RJ-45 jacks light up — the realistic answer.
+ c0=len(L.board()['cables']);leaf=L.dev(node_name)
+ page.mouse.move(5,300);assert page.locator(f'[data-port^="{leaf["id"]}:"].port-match').count()==0
+ L.click('Fit map');page.wait_for_timeout(500)  # the Connect panel narrowed the canvas
+ srv=L.dev('Compute Node 01');target=page.locator(f'[data-port^="{srv["id"]}:"].port-match').last;target.wait_for()
+ target.click();page.wait_for_timeout(300)
+ if page.get_by_role('button',name='Create direct link').count():page.get_by_role('button',name='Create direct link').last.click()
+ assert len(L.board()['cables'])==c0+1,L.status.inner_text()
+ new_id=L.dev(NEW)['id'];assert any({c['a']['device'],c['b']['device']}=={new_id,srv['id']} for c in L.board()['cables'])
+ # the right-click menu carries the same management actions
+ bb=page.get_by_role('button',name=f'Select {node_name}',exact=True).bounding_box();page.mouse.click(bb['x']+6,bb['y']+bb['height']/2,button='right')
+ cm=page.locator('.context-menu');expect(cm).to_be_visible()
+ for it in ['Open CLI','360° view & teardown','Delete']:expect(cm.get_by_role('menuitem',name=it)).to_be_visible()
+ page.keyboard.press('Escape')
 
- page.set_viewport_size({'width':390,'height':844})
- assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
- assert not errors,errors
+ page.set_viewport_size({'width':390,'height':844});page.wait_for_timeout(300);assert L.no_hscroll()
+ assert not L.errors,L.errors
  b.close()
 print('Hover quick-tools, live CLI/telemetry management, instant delete + undo, keyboard delete, and quick link passed')

@@ -1,80 +1,65 @@
+"""Navigation (ported to the v31 UI): sticky opt-in hover tools survive slow aiming across the gap and run Turn 45°;
+the 360° chassis view opens on a server with its presets; the 2D map zooms (folded rail), lets a device move far
+past the old bounds, pans by dragging empty grid and fits again; the View menu switches 2D/3D; in the 3D bench the
+shared camera rig orbits (stays above the floor), zooms to the cursor, glides with WASD/QE keys, frames with F, and
+the view cube's presets drive it. Mobile width has no horizontal scroll."""
+import sys,time
 from pathlib import Path
-import os,time
-from playwright.sync_api import sync_playwright
-
-ROOT=Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(Path(__file__).resolve().parent))
+from _legacy import launch,Lab,ROOT
+from playwright.sync_api import sync_playwright,expect
 with sync_playwright() as p:
- b=p.chromium.launch(executable_path=os.environ['CHROMIUM_EXECUTABLE'],args=['--no-sandbox','--use-angle=swiftshader','--enable-unsafe-swiftshader'])
- page=b.new_page(viewport={'width':1440,'height':920},reduced_motion='reduce')
- errors=[]
- page.on('pageerror',lambda e:errors.append(str(e)))
- page.goto(Path(os.environ.get('ATLAS_HTML',ROOT/'network-atlas-uplink-pilot.html')).resolve().as_uri())
- click=lambda label:page.get_by_role('button',name=label,exact=True).click()
-
- page.get_by_text('Sample, save and import',exact=True).click()
- click('Load optics & PSU lab')
-
- # 1. Simulate slow human mouse travel from a node across the gap onto hover menu buttons
- srv=page.get_by_role('button',name='Select Compute Node 01',exact=True)
- sb=srv.locator('rect').bounding_box()
- page.mouse.move(sb['x']+sb['width']/2,sb['y']+sb['height']/2)
- pal=page.get_by_role('toolbar',name='Quick tools for Compute Node 01')
- pal.wait_for()
- # Move slightly off the node into empty gap and pause 550ms (previously vanished at 190ms!)
- page.mouse.move(sb['x']+sb['width']/2,sb['y']-6,steps=8)
- time.sleep(0.55)
- assert pal.is_visible(),'Hover menu disappeared while aiming across gap!'
- turn_btn=pal.get_by_role('button',name='Turn 45°',exact=True)
- tb=turn_btn.bounding_box()
- page.mouse.move(tb['x']+tb['width']/2,tb['y']+tb['height']/2,steps=12)
- time.sleep(0.35)
- assert pal.is_visible()
+ b=launch(p);page=b.new_page(viewport={'width':1440,'height':920},reduced_motion='reduce');L=Lab(page);click=L.click
+ L.load('Optics & PSU lab')
+ L.tools();det=page.locator('details.workflow-more')
+ if det.get_attribute('open') is None:det.locator('summary').first.click()
+ page.get_by_label('Enable device hover shortcuts').check();L.tools(False)
+ # 1. slow human aim from the node across the gap onto the hover tools
+ srv=page.get_by_role('button',name='Select Compute Node 01',exact=True);sb=srv.bounding_box()
+ page.mouse.move(sb['x']+6,sb['y']+sb['height']/2)
+ pal=page.get_by_role('toolbar',name='Quick tools for Compute Node 01');pal.wait_for()
+ page.mouse.move(sb['x']+6,sb['y']-6,steps=8);time.sleep(.55)
+ assert pal.is_visible(),'hover tools vanished while aiming across the gap'
+ tb=pal.get_by_role('button',name='Turn 45°',exact=True).bounding_box()
+ page.mouse.move(tb['x']+tb['width']/2,tb['y']+tb['height']/2,steps=12);time.sleep(.35);assert pal.is_visible()
  page.mouse.click(tb['x']+tb['width']/2,tb['y']+tb['height']/2)
- assert pal.is_visible(),'Hover menu should stay open on non-modal quick action!'
- yaw=page.evaluate('JSON.parse(localStorage.getItem("network-atlas-builder-v1")).devices[3].yaw')
- assert yaw==45,yaw
-
- # 2. Open full 360-degree hardware view on a non-switch device (2U Rack Server)
- pal.get_by_role('button',name='3D view',exact=True).click()
- assert page.get_by_role('heading',name='Compute Node 01').is_visible()
- for view_name in ['Left side','Right side','Bottom view','Front view','Rear view','360° spin']:
-  click(view_name)
- page.screenshot(path=str(ROOT/'pilot-360-server.png'))
- click('Return to layout')
-
- # 3. Pan & zoom 2D map freely and drag past old x=800 / x=60 boundaries
- click('Zoom out')
- click('Zoom out')
- ws=page.get_by_role('button',name='Select Ops Workstation',exact=True)
- wb=ws.locator('rect').bounding_box()
- page.mouse.move(wb['x']+wb['width']/2,wb['y']+wb['height']/2)
- page.mouse.down()
- page.mouse.move(25,wb['y']+wb['height']/2,steps=8)
- page.mouse.up()
- new_x=page.evaluate('JSON.parse(localStorage.getItem("network-atlas-builder-v1")).devices[0].x')
- assert new_x<60,f'Expected unrestricted negative/wide X movement, got {new_x}'
-
- # Drag empty SVG grid to pan map
- page.mouse.move(700,680)
- page.mouse.down()
- page.mouse.move(520,560,steps=6)
- page.mouse.up()
- assert page.get_by_role('button',name='Reset view',exact=True).is_visible()
+ assert pal.is_visible(),'non-modal quick action keeps the tools open'
+ assert L.dev('Compute Node 01').get('yaw')==45,L.dev('Compute Node 01').get('yaw')
+ # 2. 360° view of a non-switch (2U server) with its camera presets on the shared rig
+ pal.get_by_role('button',name='3D view',exact=True).click();page.wait_for_timeout(1200)
+ expect(page.get_by_role('heading',name=__import__('re').compile('Compute Node 01'))).to_be_visible()
+ for v in ['Left','Right','Bottom','Front','Rear','Spin']:page.get_by_role('button',name=v,exact=True).last.click();page.wait_for_timeout(150)
+ assert L.rig(),'360° view runs on the shared camera rig'
+ page.screenshot(path=str(ROOT/'pilot-360-server.png'));click('Back to workspace')
+ # 3. 2D: zoom out, drag a device far left past the old bounds, pan the grid, fit
+ click('Zoom out');click('Zoom out')
+ ws=page.get_by_role('button',name='Select Ops Workstation',exact=True);wb=ws.bounding_box()
+ page.mouse.move(wb['x']+wb['width']/2,wb['y']+wb['height']*.6);page.mouse.down();page.mouse.move(25,wb['y']+wb['height']*.6,steps=8);page.mouse.up()
+ x0=L.dev('Ops Workstation')['x'];assert x0<60,f'expected unrestricted movement, got {x0}'
+ vb0=page.locator('svg.builder-diagram').get_attribute('viewBox')
+ page.mouse.move(700,680);page.mouse.down();page.mouse.move(520,560,steps=6);page.mouse.up();page.wait_for_timeout(200)
+ assert page.locator('svg.builder-diagram').get_attribute('viewBox')!=vb0,'dragging empty grid pans the map'
  click('Fit map')
-
- # 4. Unrestricted 3D bench side/front views, Pan mode, and WASD glide
- click('Show 3D network')
- page.locator('.network-webgl canvas').wait_for()
- for preset in ['Bench front','Left side','Right side','Rear','3D Isometric']:
-  click(preset)
- click('Pan mode')
- assert page.get_by_role('button',name='Pan mode (on)',exact=True).is_visible()
- page.keyboard.press('d')
- page.keyboard.press('w')
+ # 4. 3D bench via the View menu: rig orbit (floor clamp), zoom to cursor, keys, F, view cube
+ L.menu('View','3D bench');page.locator('.network-webgl canvas').wait_for();page.wait_for_timeout(1200)
+ x,y,w,h=L.rig_box();cx,cy=x+w/2,y+h/2
+ page.mouse.move(cx,cy);page.mouse.down()
+ for k in range(30):page.mouse.move(cx,cy-12*k)
+ page.mouse.up();page.wait_for_timeout(1000);r=L.rig();assert r['cam'][1]>=-1e-3 and r['phi']<=1.56,r
+ r0=L.rig()
+ for _ in range(5):page.mouse.move(x+w*.72,y+h*.4);page.mouse.wheel(0,-240);page.wait_for_timeout(80)
+ page.wait_for_timeout(900);r1=L.rig();assert r1['dist']<r0['dist'] and r1['tgt']!=r0['tgt'],(r0,r1)
+ page.evaluate("()=>{const r=(window.__atlasRigs||[]).filter(x=>x.dom.isConnected&&x.dom.offsetParent!==null).at(-1);r.dom.focus()}")
+ t0=L.rig()['theta']
+ for k in ['d','d','w','e','q']:page.keyboard.press(k);page.wait_for_timeout(120)
+ page.wait_for_timeout(600);assert abs(L.rig()['theta']-t0)>1e-3,'WASD orbits'
+ r2=L.rig();page.keyboard.press('f');page.wait_for_timeout(900);assert L.rig()!=r2,'F frames'
+ cube=page.locator('.viewcube');expect(cube).to_be_visible()
+ cube.get_by_role('button',name='Rear view').evaluate('e=>e.click()');page.wait_for_timeout(900)
+ r=L.rig();assert r['cam'][2]-r['tgt'][2]<0,r
+ cube.get_by_role('button',name='Isometric view').click();page.wait_for_timeout(600)
  page.screenshot(path=str(ROOT/'pilot-3d-freedom.png'))
-
- page.set_viewport_size({'width':390,'height':844})
- assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
- assert not errors,errors
- b.close()
-print('Sticky hover menus, unrestricted 2D/3D pan & zoom, side/front/bottom views, and universal 360 inspect passed')
+ L.menu('View','2D');page.wait_for_timeout(400);expect(page.locator('svg.builder-diagram')).to_be_visible()
+ page.set_viewport_size({'width':390,'height':844});page.wait_for_timeout(300);assert L.no_hscroll()
+ assert not L.errors,L.errors;b.close()
+print('Sticky hover tools, 360° presets, unrestricted 2D move/pan/fit, View menu, 3D rig orbit/zoom-to-cursor/keys/F and view cube passed')

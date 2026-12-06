@@ -71,4 +71,4 @@ with sync_playwright() as p:
  page.screenshot(path=str(ART/'pilot-dc-aisle.png'))
  page.set_viewport_size({'width':390,'height':844});page.wait_for_timeout(300);assert L.no_hscroll()
  assert not L.errors,L.errors;b.close()
-print('Optical mismatch, 3D bench + view cube, port-card optic swap, PSU reseat, fan pull/reseat, 360° presets, recovered path and DC aisles passed')
+print('Optical mismatch, 3D bench + view cube, port-card optic list + engine optic fix, hands-on PSU reseat, fan pull/reseat, 360° presets, recovered path and DC aisles passed')
