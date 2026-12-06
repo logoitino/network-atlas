@@ -75,6 +75,8 @@ export function SwapBench({job,onCommit,onDone,onCancel,onSkipClean,onPose,drag3
  },[d3,dragging]);
  useEffect(()=>{onPose?.({out,latch:{part:cur.latch.part,deg,open:deg>1},...(led?{led}:{})});},[out,deg,led]);// eslint-disable-line react-hooks/exhaustive-deps
  useEffect(()=>()=>onPose?.(null),[]);// eslint-disable-line react-hooks/exhaustive-deps
+ // Esc: cancel while nothing has changed yet; close once the job is done (a half-done physical swap cannot be un-done by a key).
+ useEffect(()=>{const k=(e:KeyboardEvent)=>{if(e.key!=='Escape')return;if(phase==='done'){e.stopPropagation();e.preventDefault();onDone();}else if(!committed.current&&!midDone.current){e.stopPropagation();e.preventDefault();onCancel();}};window.addEventListener('keydown',k,true);return ()=>window.removeEventListener('keydown',k,true);},[phase,onDone,onCancel]);
  const startSlide=()=>{setDragOut(null);setIdx(insertStart+1);setP(0);setPhase('run');if(partRef.current)springElement(partRef.current,{translate:'4px 0px'},{translate:'0px 0px'},SPRING.seat);};
  const onDown=(e:React.PointerEvent<SVGGElement>)=>{if(!dragging)return;e.preventDefault();(e.currentTarget as Element).setPointerCapture(e.pointerId);dragRef.current={x:e.clientX,out:dragOut??outPose.out};};
  const onMove=(e:React.PointerEvent<SVGGElement>)=>{const d=dragRef.current;if(!d||!dragging)return;const svg=(e.currentTarget.ownerSVGElement)!;const k=svg.viewBox.baseVal.width/svg.getBoundingClientRect().width;const o=Math.max(slidePose.out,Math.min(outPose.out+.02,d.out+(e.clientX-d.x)*k/pxPerM));setDragOut(o);};
@@ -85,7 +87,7 @@ export function SwapBench({job,onCommit,onDone,onCancel,onSkipClean,onPose,drag3
  const title=job.dir==='remove'?'Removing':job.dir==='insert'?'Inserting':'Replacing';
  return <div className="dnd-swap" role="dialog" aria-label={`${title} ${job.slotLabel}`} onPointerDown={e=>e.stopPropagation()}
   onKeyDown={e=>{if(dragging&&(e.key==='Enter'||e.key===' ')){e.preventDefault();startSlide();}}}>
-  <header><b>{title} {job.slotLabel}</b><small>{job.deviceName} · {job.plan.hotSwap?'hot-swap':'not hot-swap'}</small></header>
+  <header><b>{title} {job.slotLabel}</b><small>{job.deviceName} · {job.plan.hotSwap?'hot-swap':/hot-swap capable/i.test(job.plan.reason)?'last working PSU (hot-swap capable)':'not hot-swap'}</small></header>
   <svg viewBox="-20 -40 360 110" className="dnd-swap-art" aria-hidden="true" data-stage={dragging?'drag':rowNow?.stage} data-out={out.toFixed(3)}>
    <rect x="-10" y="-30" width="170" height="90" rx="3" className="bay"/><text x="75" y="-34" textAnchor="middle" className="cap">{job.part==='optic'?'cage':job.part==='module'?'slot':'bay'} (chassis)</text>
    <g ref={partRef} className={`dnd-swap-part${dragging?' draggable':''}`} transform={`translate(${out*pxPerM} 0)`} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp}>

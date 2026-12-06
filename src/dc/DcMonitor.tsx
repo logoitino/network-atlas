@@ -54,7 +54,7 @@ export function MonitorPanel({board,siteId,sim,selSlot,setSel,onOpenRack}:{board
   {tab==='overview'&&<>
    <div className="dc-kpis">
     <K l="IT load" v={`${f.itKW} kW`} s={`facility ${f.facilityKW} kW`} spark={sim.facHist.kW}/>
-    <K l="PUE (live)" v={f.pue.toFixed(2)} s={`cooling ${f.coolingKW} · UPS loss ${f.upsLossKW} kW`} tone={f.pue<1.4?'ok':f.pue<1.6?'warn':'bad'} spark={sim.facHist.pue} color="#15803d"/>
+    <K l="PUE (live)" v={f.itKW>0?f.pue.toFixed(2):'—'} s={`cooling ${f.coolingKW} · UPS loss ${f.upsLossKW} kW`} tone={f.pue<1.4?'ok':f.pue<1.6?'warn':'bad'} spark={sim.facHist.pue} color="#15803d"/>
     <K l="UPS" v={`${f.ups.loadPct} %`} s={`${f.ups.onBattery?'ON BATTERY · ':''}${Number.isFinite(f.ups.runtimeMin)?f.ups.runtimeMin:'∞'} min runtime`} tone={f.ups.onBattery||f.ups.loadPct>=80?'bad':''}/>
     <K l="Hottest inlet" v={`${Math.max(0,...tel.racks.map(r=>r.inletC))} °C`} s={`outdoor ${f.outdoorC} °C · econ ${f.economiserPct} %`} tone={Math.max(0,...tel.racks.map(r=>r.inletC))>27?'bad':'ok'} spark={sim.facHist.inlet} color="#dc2626"/>
    </div>

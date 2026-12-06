@@ -75,3 +75,24 @@ test('DTP: the CLI stores dtp and shows the engine-resolved operational mode wit
  assert.match(show(b,'a','show interfaces Gi1/0/1 switchport',rt),/Administrative Mode: dynamic desirable\nOperational Mode: trunk/);
  void ports;void cliName;
 });
+
+test('QA #20: IOS-XE rejects NX-OS mgmt0 (uses GigabitEthernet0/0); show redundancy prints simplex / SSO; StackWise Virtual config is stored and reported honestly',()=>{
+ const rt=newRt();let b=board([dev('switch','c','C9500','c9500-48y4c'),dev('switch','g','C9407','c9407r')]);
+ assert.match(show(b,'c','show interfaces mgmt0',rt),/Invalid input/);assert.doesNotMatch(show(b,'c','show interfaces GigabitEthernet0/0',rt),/Invalid input/);
+ const r=show(b,'c','show redundancy',rt);for(const re of [/Hardware Mode = Simplex/,/Configured Redundancy Mode = sso/,/Operating Redundancy Mode = Non-redundant/,/Active Location = slot 1/,/Current Software state = ACTIVE/,/CAT9K_IOSXE/,/Peer \(slot: 2\) information is not available because it is in 'DISABLED' state/])assert.match(r,re);
+ assert.match(show(b,'c','show redundancy states',rt),/my state = 13 -ACTIVE\n\s+peer state = 1  -DISABLED/);
+ const sx=cli(b,'c',['configure terminal','stackwise-virtual','domain 10','exit','interface range Hu1/0/49-50','stackwise-virtual link 1','end'],rt);b=sx.b;assert.match(sx.out,/Please reload the switch for Stackwise Virtual configuration to take effect/);
+ assert.equal(N(b.devices[0]).svl.domain,10);assert.match(runningConfig(b.devices[0]),/^stackwise-virtual\n domain 10/m);assert.match(show(b,'c','show stackwise-virtual',rt),/Stackwise Virtual : Enabled\nDomain Number : 10[\s\S]*not joined/);
+ assert.match(show(b,'c','show redundancy',rt),/StackWise Virtual domain 10 is configured, but no peer has joined/);
+ assert.match(show(b,'g','show redundancy',rt),/Hardware Mode = (Simplex|Duplex)/);
+});
+
+test('QA #27: UniFi first-run wizard validates and builds a ready site (name, country/time zone, owner account, WAN, default network, WiFi)',async()=>{
+ const {setupDefaults,setupProblems,siteFromSetup,compileUnifi}=await import('../src/cli/unifi.ts');
+ const b=board([dev('router','g','UDM','udm-pro'),dev('ap','u','U7','u7-pro')]);const gw=b.devices[0];const u=setupDefaults(b,gw);
+ assert.equal(u.timezone,'America/Denver');assert.ok(setupProblems(u).some(p=>/password/.test(p)),'empty owner password is refused');
+ u.name='Home';u.admin.password='Lab-pass-2026';u.lan='192.168.50.1/24';u.ssid='HomeNet';u.psk='Home-WiFi-1';u.wan={...u.wan,mode:'pppoe'};assert.ok(setupProblems(u).some(p=>/PPPoE/.test(p)));u.wan.pppoe={user:'user@isp',password:'secret1'};
+ assert.deepEqual(setupProblems(u),[]);const s=siteFromSetup(b,gw,u);assert.equal(s.name,'Home');assert.equal(s.networks[0].subnet,'192.168.50.1/24');assert.deepEqual([s.networks[0].dhcp.start,s.networks[0].dhcp.end],['192.168.50.100','192.168.50.254']);assert.equal(s.wifi[0].name,'HomeNet');
+ const c=compileUnifi(b,'g',s);assert.deepEqual(c.problems,[]);const n=N(c.board.devices[0]);assert.deepEqual(n.users,[{name:'admin',privilege:15,secret:'Lab-pass-2026'}]);assert.equal(n.timezone,'America/Denver');
+ assert.ok(((c.board.devices[1].net?.ssids??[]) as {name:string}[]).some(x=>x.name==='HomeNet'));
+});

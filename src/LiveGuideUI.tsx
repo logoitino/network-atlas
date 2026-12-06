@@ -4,7 +4,7 @@ import {at,carrier,CABLE_TYPES,ports,type Board,type CableType,type Device} from
 import {deviceOnline,hasDualPsu,psuPair,psuBays} from './hardware';
 import {deviceModelLabel} from './references';
 import {portProfile} from './switching';
-import {deviceChecklist,TRAY,type GuideAction,type GuideCommands,type Suggestion} from './liveGuide';
+import {type GuideView,deviceChecklist,TRAY,type GuideAction,type GuideCommands,type Suggestion} from './liveGuide';
 
 export function CableGlyph({type}:{type:CableType}){
  const col=({'cat6-ethernet':'#2f6fd6','cat6a-ethernet':'#5b4fd0','om4-lc-lc':'#12a5b8','os2-lc-lc':'#d9a400','sfp28-dac':'#3d434a','mpo12-om4':'#7c3aa8','mpo12-os2':'#c9a000','qsfp28-aoc':'#e07a1f'} as Record<string,string>)[type]??'#3d434a';
@@ -41,9 +41,9 @@ export function GuidePanel({s,armed,onAction,onRun,onCancelCable}:{s:Suggestion;
 }
 
 /** Read-only hover card: status at a glance, never takes focus or pointer events. */
-export function DeviceSummary({board,device,x,y,below,advice}:{board:Board;device:Device;x:number;y:number;below?:boolean;advice?:string}){
+export function DeviceSummary({board,device,x,y,below,advice,view}:{board:Board;device:Device;x:number;y:number;below?:boolean;advice?:string;view?:GuideView}){
  const d=device,att=board.cables.filter(c=>c.a.device===d.id||c.b.device===d.id),up=att.filter(c=>carrier(board,c)).length;
- const issues=deviceChecklist(board,d).filter(i=>!i.done);
+ const issues=deviceChecklist(board,d,view).filter(i=>!i.done);
  const vlans=d.kind==='switch'?[...new Set(ports(d).filter(p=>att.some(c=>(c.a.device===d.id&&c.a.port===p)||(c.b.device===d.id&&c.b.port===p))).map(p=>{const pr=portProfile(d,p);return pr.mode==='access'?`v${pr.vlan}`:`trunk ${pr.allowed.join(',')}`;}))]:[`VLAN ${d.vlan}`];
  return <div className={`hover-summary${below?' below':''}`} style={{left:x,top:y}} role="tooltip">
   <div className="hs-head"><span className={`hs-dot ${d.kind==='patch'?'passive':deviceOnline(d)?'on':'off'}`}/><strong>{d.name}</strong></div>
@@ -59,8 +59,8 @@ export function DeviceSummary({board,device,x,y,below,advice}:{board:Board;devic
 }
 
 /** Setup checklist shown at the top of the inspector when a device is clicked. */
-export function SetupChecklist({board,device,onAction,onRun,commands}:{board:Board;device:Device;onAction:(a:GuideAction)=>void;onRun:(c:GuideCommands)=>void;commands?:GuideCommands}){
- const items=deviceChecklist(board,device),done=items.filter(i=>i.done).length;
+export function SetupChecklist({board,device,onAction,onRun,commands,view}:{board:Board;device:Device;onAction:(a:GuideAction)=>void;onRun:(c:GuideCommands)=>void;commands?:GuideCommands;view?:GuideView}){
+ const items=deviceChecklist(board,device,view),done=items.filter(i=>i.done).length;
  return <section className="setup-list" aria-label="Setup checklist">
   <header><strong>Set up {device.name}</strong><span className="setup-progress"><span style={{width:`${Math.round(done/Math.max(1,items.length)*100)}%`}}/></span><small>{done}/{items.length}</small></header>
   <ol>{items.map((it,i)=><li key={i} className={it.done?'done':''}><span className="setup-tick" aria-hidden="true">{it.done?'✓':i+1}</span><div><strong>{it.label}</strong><small>{it.detail}</small>{!it.done&&it.action&&<button onClick={()=>onAction(it.action!)}>{it.action.label}</button>}</div></li>)}</ol>

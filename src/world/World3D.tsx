@@ -8,7 +8,9 @@ import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import type {Board,Device,Site} from '../board.ts';
 import {roleStyle} from '../roles.ts';
 import {SITE_STYLE,ZONE_STYLE,cityPlan,devicesIn,interSiteCables,zoneGroup} from './sites.ts';
-import {placeDevices,type WorldViewProps} from './WorldView.tsx';
+import {EmptyWorld,placeDevices,type WorldViewProps} from './WorldView.tsx';
+import {addSite,autoAssignSites,freeSpot} from './sites.ts';
+import type {SiteKind} from '../board.ts';
 
 const S=0.1; // site units → metres
 const FLOOR_H=3.6;
@@ -19,6 +21,14 @@ declare global{interface Window{__world3d?:World3DStats}}
 const softwareGL=()=>{try{const c=document.createElement('canvas'),g=c.getContext('webgl2')??c.getContext('webgl');const i=g?.getExtension('WEBGL_debug_renderer_info');const r=i&&g?String(g.getParameter(i.UNMASKED_RENDERER_WEBGL)):'';return /swiftshader|llvmpipe|software/i.test(r);}catch{return false;}};
 const reduced=()=>typeof matchMedia==='function'&&matchMedia('(prefers-reduced-motion: reduce)').matches;
 
+/** Terrain with a street + lot grid (60 m blocks, 15 m lots), tiled across the ground so the city can grow anywhere. */
+function groundTexture():T.CanvasTexture{
+ const c=document.createElement('canvas');c.width=c.height=256;const g=c.getContext('2d')!;
+ g.fillStyle='#e9eadf';g.fillRect(0,0,256,256);g.strokeStyle='#dcdccf';g.lineWidth=2;
+ for(let i=64;i<256;i+=64){g.beginPath();g.moveTo(i,0);g.lineTo(i,256);g.moveTo(0,i);g.lineTo(256,i);g.stroke();}
+ g.fillStyle='#cfd0c8';g.fillRect(0,0,256,14);g.fillRect(0,0,14,256);g.fillStyle='#ffffff';for(let i=20;i<256;i+=28){g.fillRect(i,6,12,2);g.fillRect(6,i,2,12);}
+ const t=new T.CanvasTexture(c);t.wrapS=t.wrapT=T.RepeatWrapping;t.colorSpace=T.SRGBColorSpace;t.anisotropy=4;return t;
+}
 function windowTexture(kind:'band'|'curtain'|'house'):T.CanvasTexture{
  const c=document.createElement('canvas');c.width=64;c.height=64;const g=c.getContext('2d')!;
  if(kind==='curtain'){g.fillStyle='#9fb8d6';g.fillRect(0,0,64,64);g.fillStyle='#c9d9ec';for(let x=0;x<64;x+=16)g.fillRect(x+1,4,13,50);g.fillStyle='#6d86a6';g.fillRect(0,56,64,8);}
@@ -60,7 +70,8 @@ export default function World3D(p:WorldViewProps){
    root.clear();metas.clear();pickables.length=0;labelEls.forEach(e=>e.remove());labelEls.clear();
    const b=boardRef.current,sites=b.sites??[],plan=cityPlan(b);
    const B=plan.bounds;
-   const ground=new T.Mesh(new T.PlaneGeometry(B.w*S+400,B.h*S+400),new T.MeshLambertMaterial({color:'#e9e7df'}));ground.rotation.x=-Math.PI/2;ground.position.set((B.x+B.w/2)*S,-0.05,(B.y+B.h/2)*S);root.add(ground);
+   const gw=Math.max(B.w*S+2400,3000),gh=Math.max(B.h*S+2400,3000),gt=groundTexture();gt.repeat.set(gw/60,gh/60);track(gt);
+   const ground=new T.Mesh(new T.PlaneGeometry(gw,gh),new T.MeshLambertMaterial({map:gt}));ground.rotation.x=-Math.PI/2;ground.position.set((B.x+B.w/2)*S,-0.05,(B.y+B.h/2)*S);root.add(ground);
    const roadMat=new T.MeshLambertMaterial({color:'#c9cbc6'}),lineMat=new T.MeshBasicMaterial({color:'#ffffff'});
    for(const r of plan.roads){const len=Math.hypot(r.x2-r.x1,r.y2-r.y1)*S,w=r.w*S;const m=new T.Mesh(new T.PlaneGeometry(len+w,w),roadMat);m.rotation.x=-Math.PI/2;m.rotation.z=-Math.atan2(r.y2-r.y1,r.x2-r.x1);m.position.set((r.x1+r.x2)/2*S,0.01,(r.y1+r.y2)/2*S);root.add(m);
     const l=new T.Mesh(new T.PlaneGeometry(len,0.3),lineMat);l.rotation.copy(m.rotation);l.position.set(m.position.x,0.03,m.position.z);root.add(l);}
@@ -145,9 +156,9 @@ export default function World3D(p:WorldViewProps){
   let fly:{t0:number;from:{p:T.Vector3;t:T.Vector3};to:{p:T.Vector3;t:T.Vector3}}|undefined;
   const flyTo=(target:T.Vector3,dist:number)=>{const dir=cam.position.clone().sub(controls.target).normalize();if(dir.y<0.35)dir.setY(0.6).normalize();const to={t:target.clone(),p:target.clone().add(dir.multiplyScalar(dist))};
    if(reduced()){controls.target.copy(to.t);cam.position.copy(to.p);needs=true;return;}fly={t0:performance.now(),from:{p:cam.position.clone(),t:controls.target.clone()},to};};
-  const fitAll=()=>{const b=boardRef.current,ss=b.sites??[];if(!ss.length){controls.target.set(0,0,0);cam.position.set(0,400,600);return;}
+  const fitAll=()=>{const b=boardRef.current,ss=b.sites??[];if(!ss.length){controls.target.set(0,0,0);cam.position.set(-60,140,220);return;}
    const x0=Math.min(...ss.map(s=>s.x))*S,x1=Math.max(...ss.map(s=>s.x+s.w))*S,z0=Math.min(...ss.map(s=>s.y))*S,z1=Math.max(...ss.map(s=>s.y+s.h))*S;
-   const c=new T.Vector3((x0+x1)/2,0,(z0+z1)/2),r=Math.hypot(x1-x0,z1-z0)/2;controls.target.copy(c);cam.position.set(c.x-r*0.15,r*1.05,c.z+r*1.25);};
+   const c=new T.Vector3((x0+x1)/2,0,(z0+z1)/2),tall=Math.max(...ss.map(s=>Math.max(1,s.floors??SITE_STYLE[s.kind].art.floors)))*FLOOR_H,r=Math.max(Math.hypot(x1-x0,z1-z0)/2,tall*2.2,70);controls.target.copy(c);cam.position.set(c.x-r*0.15,r*1.05,c.z+r*1.25);};
   api.current={flyTo:(id:string)=>{const m=metas.get(id);if(m)flyTo(m.center.clone().setY(m.top*0.3),Math.max(40,m.radius*2.6));},setSel:(id?:string)=>{setSel(id);applySel(id);}};
   build();fitAll();
   // picking
@@ -195,7 +206,10 @@ export default function World3D(p:WorldViewProps){
 
  const site=p.board.sites?.find(s=>s.id===sel),d=dev?p.board.devices.find(x=>x.id===dev):undefined;
  if(fallback)return <div className="w3d w3d-fallback"><p>3D needs WebGL, which is unavailable here. The 2D world map has the same information.</p></div>;
+ const empty=!(p.board.sites??[]).length;
+ const addFirst=(k:SiteKind)=>{const r=addSite(p.board,k,{});const tpl=r.site,spot=freeSpot(p.board,tpl.w,tpl.h);const b=addSite(p.board,k,{x:spot.x,y:spot.y}).board;p.onChange(b,`Added ${tpl.name}`);setTimeout(()=>fit.current?.(),60);};
  return <div className="w3d" ref={host}>
+  {empty&&<EmptyWorld deviceCount={p.board.devices.length} onAdd={addFirst} onAuto={()=>{const b=autoAssignSites(p.board);p.onChange(b,`Auto-assigned devices into ${b.sites?.length??0} sites`);setTimeout(()=>fit.current?.(),60);}}/>}
   <div className="w3d-labels" ref={labelsRef}/>
   <div className="w3d-tools"><button onClick={()=>{api.current?.setSel(undefined);fit.current?.();}}>Fit all</button>{site&&<><button onClick={()=>api.current?.flyTo(site.id)} title={`Fly to ${site.name}`}>Fly to {site.name.length>18?site.name.slice(0,17)+'…':site.name}</button><button className="wv-primary" onClick={()=>p.onOpenSite(site.id)}>Open in network map</button></>}</div>
   {d&&<aside className="wv-callout w3d-callout"><div className="wv-devcard"><header><span className="wv-role" style={{background:roleStyle(d,p.board).color}}/><div><b>{d.name}</b><small>{roleStyle(d,p.board).label} · {p.board.sites?.find(s=>s.id===d.site)?.name??'Unassigned'}</small></div></header></div><footer><button onClick={()=>setDev(undefined)}>Close</button><button className="wv-primary" onClick={()=>p.onOpenDevice(d.id)}>Open in network map</button></footer></aside>}

@@ -311,14 +311,7 @@ export default function WorldView(p:WorldViewProps){
    <footer><button onClick={()=>setSelDev(undefined)}>Close</button>{devSite&&devPos&&<button onClick={()=>animateTo({cx:devPos.x,cy:devPos.y,k:Math.max(view.k,2.4)})}>Zoom to</button>}<button className="wv-primary" onClick={()=>p.onOpenDevice(dev.id)}>Open in network map</button></footer>
   </aside>}
   {sites.length>0&&<Minimap sites={sites} bounds={plan.bounds} view={view} size={size} sel={selSite} onJump={(x,y)=>animateTo({...viewRef.current,cx:x,cy:y})}/>}
-  {!sites.length&&<div className="wv-empty" role="dialog" aria-label="Start your world">
-   <b>Add your first building</b>
-   <p>A <em>site</em> is a real place — a home, an office building or a data center. Everything inside it forms one network, drawn with a dashed boundary; zoom in to see its rooms, closets, racks and devices.</p>
-   <div className="wv-starters">{([['home','A house with a fibre ONT, Wi-Fi router and a few rooms of devices.'],['commercial','An office building: MDF, an IDF on every floor, ceiling APs and badge readers.'],['datacenter','A campus with a meet-me room, data halls, power and cooling plants.']] as [SiteKind,string][]).map(([k,why])=>
-    <button key={k} className="wv-starter" onClick={()=>addNew(k)}><StarterArt kind={k}/><span><b>{SITE_STYLE[k].label}</b><small>{why}</small></span></button>)}</div>
-   <ol className="wv-steps"><li><b>Add a building</b> (above), or build one with the Planner and choose <em>Add to world</em>.</li><li><b>Double-click it</b> to go inside: drag devices into rooms, turn on Wi-Fi and cabling overlays.</li><li><b>Add a second site.</b> Each site's internet edge plugs into the shared <em>ISP POP</em>, which gives it a public address — that is how separate networks reach the internet and each other.</li></ol>
-   {board.devices.length>0&&<p className="wv-hint">You already have {board.devices.length} devices on the network map. <button className="wv-link" onClick={()=>{const b=autoAssignSites(board);change(b,`Auto-assigned devices into ${b.sites?.length??0} sites`);setTimeout(fitAll,40);}}>Turn them into sites automatically</button> (groups are split at ISP/WAN nodes).</p>}
-  </div>}
+  {!sites.length&&<EmptyWorld deviceCount={board.devices.length} onAdd={k=>addNew(k)} onAuto={()=>{const b=autoAssignSites(board);change(b,`Auto-assigned devices into ${b.sites?.length??0} sites`);setTimeout(fitAll,40);}}/>}
   {sites.length===1&&!hintDone&&<div className="wv-firsthint" role="status"><span>Double-click <b>{sites[0].name}</b> to go inside. Add another site and the two connect through the ISP POP.</span><button onClick={()=>setHintDone(true)} aria-label="Dismiss">×</button></div>}
   {toast&&<div className="wv-toast" role="status">{toast}</div>}
   <div className="wv-legend" aria-hidden><span><i className="fibre"/>Fibre WAN</span><span><i className="copper"/>Copper WAN</span><span><i className="enc"/>Network boundary</span></div>
@@ -470,6 +463,17 @@ function InfraLayer({infra,site:s,floor,px,k,ov,band,heat,whatIfMoves,onApDown}:
    return <g key={i.zone} transform={`translate(${x},${y})`}><circle r={9*px} fill={i.ok?'#17a35f':'#dc2626'} stroke="#fff" strokeWidth={1.5*px}/><text y={3.5*px} textAnchor="middle" fontSize={10*px} fill="#fff" fontWeight={800}>{n+1}</text><title>{`${i.name}: PoE ${i.poeW}/${i.budgetW} W · UPS ${i.runtimeMin} min · ${i.heatBtuH} BTU/h`}</title></g>;})}
   {infra.demarc&&floor===1&&<g className="wv-demarc"><title>{infra.demarc.label}</title>{infra.demarc.entries.map((e,i)=><circle key={i} cx={e.x} cy={e.y} r={4*px} fill="#ea580c" stroke="#fff" strokeWidth={px}/>)}</g>}
  </g>;
+}
+/** Guided empty state shared by the 2D map and the 3D city: what a site is, three illustrated starters, next steps. */
+export function EmptyWorld({deviceCount,onAdd,onAuto}:{deviceCount:number;onAdd:(k:SiteKind)=>void;onAuto:()=>void}){
+ return <div className="wv-empty" role="dialog" aria-label="Start your world">
+  <b>Add your first building</b>
+  <p>A <em>site</em> is a real place — a home, an office building or a data center. Everything inside it forms one network, drawn with a dashed boundary; zoom in to see its rooms, closets, racks and devices.</p>
+  <div className="wv-starters">{([['home','A house with a fibre ONT, Wi-Fi router and a few rooms of devices.'],['commercial','An office building: MDF, an IDF on every floor, ceiling APs and badge readers.'],['datacenter','A campus with a meet-me room, data halls, power and cooling plants.']] as [SiteKind,string][]).map(([k,why])=>
+   <button key={k} className="wv-starter" onClick={()=>onAdd(k)}><StarterArt kind={k}/><span><b>{SITE_STYLE[k].label}</b><small>{why}</small></span></button>)}</div>
+  <ol className="wv-steps"><li><b>Add a building</b> (above), or build one with the Planner and choose <em>Add to world</em>.</li><li><b>Double-click it</b> to go inside: drag devices into rooms, turn on Wi-Fi and cabling overlays.</li><li><b>Add a second site.</b> Each site's internet edge plugs into the shared <em>ISP POP</em>, which gives it a public address — that is how separate networks reach the internet and each other.</li></ol>
+  {deviceCount>0&&<p className="wv-hint">You already have {deviceCount} devices on the network map. <button className="wv-link" onClick={onAuto}>Turn them into sites automatically</button> (groups are split at ISP/WAN nodes).</p>}
+ </div>;
 }
 /** Small illustrations for the empty-state starter cards. */
 function StarterArt({kind}:{kind:SiteKind}){

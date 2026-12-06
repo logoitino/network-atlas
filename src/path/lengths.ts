@@ -46,6 +46,8 @@ export const ROUTE_FACTOR_BUILDING=1.3,ROUTE_FACTOR_OSP=1.5,FLOOR_HEIGHT_M=4;
 export const RACK_PITCH_M=0.6,VERTICAL_DROP_M=1.2,ROW_PITCH_M=2.4;
 /** Longest plausible in-wall run inside one house (m). */
 export const HOME_MAX_RUN_M=40;
+/** Map distance only counts as a cable length beyond this (deliberate over-length scenarios); below it, typical lengths. */
+export const MAP_OVERLENGTH_M=90;
 export const TIA_PERMANENT_LINK_M=90,TIA_CORDS_M=10,TIA_CHANNEL_M=100;
 /** Default outside-plant route length when site geometry is absent (assumption, by environment). */
 export const DEFAULT_OSP_M:Record<Environment,number>={home:1500,office:2500,campus:4000,datacenter:8000};
@@ -114,7 +116,7 @@ export function cableLength(b:Board,c:Cable):CableLength{
 }
 /** Display text for a length everywhere in the UI: "≈" for estimates, plus a call to set the real length when it is only typical. */
 export function lengthLabel(L:CableLength):{text:string;badge:string;tone:'measured'|'geometry'|'typical'}{
- const m=L.wan?L.wan.handoffM:L.premisesM,t=m>=1000?`${(m/1000).toFixed(2)} km`:`${m.toFixed(m<10?1:0)} m`;
+ const m=L.wan?L.wan.handoffM:L.premisesM,v=Math.round(m*10)/10,t=m>=1000?`${(m/1000).toFixed(2)} km`:`${v>=100?Math.round(v):v} m`;
  const c=L.confidence??'typical';
  return c==='measured'?{text:t,badge:'measured',tone:c}:c==='geometry'?{text:`≈ ${t}`,badge:`estimated from ${L.basis==='rack'?'rack positions':L.basis==='map'?'map distance':L.basis==='wan'?'site geometry':'floor plan'} — set the real length`,tone:c}:{text:`≈ ${t}`,badge:'estimated — set the real length',tone:c};
 }
@@ -193,8 +195,13 @@ function cableLengthRaw(b:Board,c:Cable):CableLength{
    }
   }
  }
- if(va&&vz&&!sa&&!sz){const v=virtualRun(b,c,a,z,va,vz,env);if(v)return mapOverride(v,a,z);}
- const t=typicalRun(b,c,a,z,env);return t.authoritative||(a.site&&a.site===z.site)?t:mapOverride(t,a,z);
+ // No rack or floor geometry: a stable typical length per link type (never icon spacing on the map), labelled typical.
+ const est=(va&&vz&&!sa&&!sz?virtualRun(b,c,a,z,va,vz,env):undefined)??typicalRun(b,c,a,z,env);
+ // Legacy convention kept only for deliberate over-length runs: a device dragged > 90 m away on the map (40 px ≈ 1 m)
+ // still means a long cable (scenario labs use it); normal icon spacing never changes the length.
+ const far=a.site&&a.site===z.site?0:Math.round(Math.hypot(a.x-z.x,a.y-z.y)/40);
+ if(far>MAP_OVERLENGTH_M&&far>est.meters){const out=make('map',[{part:'patch cord',m:2},{part:'horizontal',m:far-2}],env,[`Dragged ${far} m away on the map (> ${MAP_OVERLENGTH_M} m, 40 px ≈ 1 m): treated as a deliberate over-length run. Set the real length to override.`]);out.authoritative=true;return out;}
+ return est;
 }
 
 // ───────────────────────────── synthesized floor plan (boards without sites)
@@ -246,16 +253,6 @@ function virtualBackbone(va:VLoc,vz:VLoc,env:Environment,c:Cable):CableLength{
  out.synthetic=true;out.authoritative=false;return out;
 }
 
-/** Map distance in metres (app-wide convention 40 px ≈ 1 m). */
-export const mapMeters=(a:Device,z:Device)=>Math.max(1,Math.round(Math.hypot(a.x-z.x,a.y-z.y)/40));
-/** A device dragged far away on the network map keeps meaning a long cable: map distance wins over a shorter estimate. */
-function mapOverride(est:CableLength,a:Device,z:Device):CableLength{
- const m=mapMeters(a,z);if(m<=est.meters)return est;
- const cords=est.breakdown.find(p=>p.part==='patch cord')?.m??2;
- const out=make('map',[{part:'patch cord',m:cords},{part:'horizontal',m:m-cords}],est.env,[`Map distance ${m} m (40 px ≈ 1 m) is longer than the ${est.meters} m estimate for this room layout.`]);
- out.authoritative=true;return out;
-}
-
 function explicitPart(b:Board,a:Device,z:Device):LengthPart{
  if(a.rack&&a.rack===z.rack)return 'patch cord';
  if(a.rack&&z.rack)return 'tray route';
@@ -280,13 +277,12 @@ function typicalRun(b:Board,c:Cable,a:Device,z:Device,env:Environment):CableLeng
   const h=role==='ap'?25+f*45:role==='camera'?30+f*55:18+f*62;
   return make('map',[{part:'patch cord',m:5},{part:'horizontal',m:h},{part:'service loop',m:3}],env,['TIA-568 horizontal: permanent link (incl. 3 m service loop at the IDF) + 3 m work-area cord + 2 m equipment cord.',note]);
  }
- // infrastructure without racks: the network map is the floor plan (40 map px ≈ 1 m, the app-wide convention)
- const sameSite=Boolean(a.site&&a.site===z.site);
- if(INFRA_KINDS.has(a.kind)&&INFRA_KINDS.has(z.kind)&&!sameSite){const m=Math.max(1,Math.round(Math.hypot(a.x-z.x,a.y-z.y)/40));
-  return make('map',m<=3?[{part:'patch cord',m}]:[{part:'patch cord',m:Math.min(4,m*0.1)},{part:'riser/backbone',m:m-Math.min(4,m*0.1)}],env,['No rack or site for these devices: map distance (40 px ≈ 1 m).'],{authoritative:true});}
- if(env==='home')return make('map',[{part:'patch cord',m:1+Math.round(f*2)/2}],env,['Home: router and switch sit together in the utility closet.']);
- if(a.kind==='server'||z.kind==='server')return make('map',[{part:'patch cord',m:3},{part:'horizontal',m:5+f*15}],env,['Unracked server: equipment-room run assumed.',note]);
- return make('map',[{part:'patch cord',m:4},{part:'riser/backbone',m:10+f*40},{part:'service loop',m:3}],env,['Unracked infrastructure link: inter-closet backbone assumed.',note]);
+ // infrastructure without racks or sites: fixed typical lengths per link type (the 2D map is a diagram, not a floor plan)
+ const edge=(d:Device)=>d.kind==='router'||d.kind==='firewall';
+ if(env==='home')return make('map',[{part:'patch cord',m:1.5}],env,['Home: router and switch sit together in the utility closet (typical 1.5 m cord).',note]);
+ if(env==='datacenter'||a.kind==='server'||z.kind==='server')return make('map',[{part:'patch cord',m:3}],env,['Same equipment room: typical 3 m patch.',note]);
+ if(edge(a)||edge(z))return make('map',[{part:'patch cord',m:3}],env,['Router / firewall beside its switch in the MDF: typical 3 m patch.',note]);
+ return make('map',[{part:'patch cord',m:4},{part:'riser/backbone',m:23},{part:'service loop',m:3}],env,['Switch to switch with no rack or site: typical 30 m inter-closet backbone.',note]);
 }
 
 /** Cable to the ISP / WAN node: hand-off cord at the demarc + building entrance / drop + provider outside plant. */

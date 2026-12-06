@@ -251,7 +251,7 @@ i.k.cold{background:#dbeafe}i.k.hot{background:#fee2e2}i.k.front{background:#1f2
 .dc-coach-b{padding:0 10px 8px;max-height:240px;overflow:auto}.dc-coach-b p{margin:4px 0;color:#334155;line-height:1.4}
 .dc-coach-tip{background:#f0fdf4;border-radius:6px;padding:4px 6px;color:#166534!important}
 .dc-coach-more{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}.dc-coach-more button{font-size:10.5px!important;padding:1px 7px!important;border-radius:10px!important;background:#f8fafc!important}
-.dcs-root{position:absolute;inset:0;display:flex;background:#f6f8fa}
+.dcs-root{position:fixed;inset:0;z-index:1000;display:flex;background:#f6f8fa}
 .dcs-svg{flex:1;min-width:0;height:100%}
 .dcs-t{font-size:.28px;fill:#334155;font-weight:600}
 .dcs-panel{width:320px;flex:none;background:#fff;border-left:1px solid #e3e8ee;padding:10px 12px;overflow:auto;font-size:12px}

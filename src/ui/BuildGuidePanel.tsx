@@ -3,7 +3,7 @@ import type {Board} from '../board';
 import type {NetRuntime} from '../net/types';
 import {type BuildStep,type BuildPhase,type ApplyLog} from '../planner/guide';
 import type {CliSession} from '../cli/ios';
-import {typeGuideStep} from './guideRunner';
+import {typeGuideStep,runRemainingSteps,pingReached} from './guideRunner';
 import {runLiveCli,consoleStartCli} from '../manage';
 import {runHostCommand} from '../hostShell';
 
@@ -32,7 +32,7 @@ export function BuildGuidePanel({board,rt,steps,title,onBoard,onOpenCli,onFocus,
   const s=steps[i];let log:ApplyLog=[];let b=board;
   try{const r=typeStep(board,s,i);b=r.board;log=r.log;}catch(e){log=[{step:i,line:'(step)',output:(e as Error).message,error:true}];}
   let ok=log.every(l=>!l.error);
-  if(s.phase==='verify'||s.phase==='acceptance'){const all=log.map(l=>l.output).join('\n'),failed=VERIFY_FAIL.test(all),expectBlocked=/timed out|U\.U|unreachable|blocked/i.test(s.verify??'')||/blocked/i.test(s.title);ok=expectBlocked?failed:!failed;
+  if(s.phase==='verify'||s.phase==='acceptance'){const all=log.map(l=>l.output).join('\n'),failed=/ping/i.test(s.cli?.[0]??'')?!pingReached(all):VERIFY_FAIL.test(all),expectBlocked=/timed out|U\.U|unreachable|blocked/i.test(s.verify??'')||/blocked/i.test(s.title);ok=expectBlocked?failed:!failed;
    setOut(o=>({...o,[i]:{kind:'verify',ok,lines:log.map(l=>({line:l.line,output:l.output,error:false}))}}));if(ok){mark(i,true);const n=next(i,new Set([...done,i]));if(n>=0)setOpen(n);}return;}
   setOut(o=>({...o,[i]:{kind:'run',ok,lines:log.map(l=>({line:l.line,output:l.output,error:l.error}))}}));
   if(b!==board)onBoard(b,`${ok?'Done':'Ran with errors'}: ${s.title}${s.device?` on ${name(s.device)}`:''}`);
@@ -45,18 +45,19 @@ export function BuildGuidePanel({board,rt,steps,title,onBoard,onOpenCli,onFocus,
   setOut(o=>({...o,[i]:{kind:'verify',ok,lines:[{line:s.verify!,output,error:!ok}]}}));
  }
  function doRest(){
-  const rest=steps.map((s,i)=>({s,i})).filter(x=>!done.has(x.i));if(!rest.length)return;
-  let b=board;const bad=new Set<number>();
-  for(const x of rest){try{const r=typeStep(b,x.s,x.i);b=r.board;if(r.log.some(l=>l.error))bad.add(x.i);}catch{bad.add(x.i);}}
-  const nd=new Set(done);rest.forEach(x=>{if(!bad.has(x.i)&&x.s.phase!=='verify'&&x.s.phase!=='acceptance')nd.add(x.i);});
-  setDone(nd);try{sessionStorage.setItem(GUIDE_KEY+':'+title,JSON.stringify([...nd]));}catch{/* */}
-  onBoard(b,bad.size?`Built the rest: ${bad.size} step${bad.size===1?'':'s'} had errors — open them to see the output.`:'Built the rest of the network from the guide. Run the Verify steps to check it.');
-  if(bad.size){const first=[...bad][0];if(first!==undefined)setOpen(first);}
+  if(steps.every((_,i)=>done.has(i)))return;
+  const r=runRemainingSteps(board,steps,done,rt,sessions.current);
+  setDone(r.done);try{sessionStorage.setItem(GUIDE_KEY+':'+title,JSON.stringify([...r.done]));}catch{/* private mode */}
+  setOut(o=>{const n={...o};for(const [k,log] of Object.entries(r.logs)){const i=Number(k),pr=r.problems.find(p=>p.i===i);n[i]={kind:steps[i].phase==='verify'||steps[i].phase==='acceptance'?'verify':'run',ok:!pr,lines:[...log.map(l=>({line:l.line,output:l.output,error:l.error})),...(pr?[{line:'(not done)',output:pr.reason,error:true}]:[])]};}return n;});
+  onBoard(r.board,r.problems.length?`Built the rest: ${r.problems.length} step${r.problems.length===1?'':'s'} need${r.problems.length===1?'s':''} attention — ${r.problems.slice(0,2).map(p=>`${steps[p.i].title}: ${p.reason}`).join('; ')}`:`Built the rest of the network: all ${steps.length} steps done and checked.`);
+  if(r.problems.length)setOpen(r.problems[0].i);
  }
+
 
  return <section className="build-guide" role="dialog" aria-label="Build guide">
   <header><div><strong>Build guide</strong><small>{title}</small></div><span className="lg-spacer"/><button onClick={onClose} aria-label="Close build guide">×</button></header>
-  <div className="bg-progress"><div className="sk-bar"><span style={{width:`${pct}%`}}/></div><span>{done.size}/{steps.length} steps</span><button onClick={doRest} disabled={done.size>=steps.length} title="Type every remaining step into its device for you (you can still read each one)">Do the rest for me</button></div>
+  <style>{'.bg-progress button.bg-rest,.bg-progress button.bg-rest:focus,.bg-progress button.bg-rest:active{background:#f3f8ff;color:#1d4fa8;border-color:#9cc0e8}.bg-progress button.bg-rest:hover:not([disabled]){background:#e1edff;color:#123c86;border-color:#6f9fdb}.bg-progress button.bg-rest:disabled{background:#eef2f5;color:#5d6d75;border-color:#cfd8dd;opacity:1}'}</style>
+  <div className="bg-progress"><div className="sk-bar"><span style={{width:`${pct}%`}}/></div><span>{done.size}/{steps.length} steps</span><button className="bg-rest" onClick={doRest} disabled={done.size>=steps.length} title="Type every remaining step into its device for you (you can still read each one)">Do the rest for me</button></div>
   <ol className="bg-phases">{phases.map(([ph,idx])=>{const pd=idx.filter(i=>done.has(i)).length;return <li key={ph} className={pd===idx.length?'done':''}>
    <h5>{PHASE[ph]??ph} <small>{pd}/{idx.length}</small></h5>
    <ul>{idx.map(i=>{const s=steps[i],o=open===i,res=out[i];const typed=Boolean(s.cli?.length&&s.device),isV=s.phase==='verify'||s.phase==='acceptance';return <li key={i} className={`bg-step${done.has(i)?' done':''}${o?' open':''}${res&&!res.ok?' err':''}`}>

@@ -267,7 +267,7 @@ export function buildGuide(target:Board,probes:{label:string;from:string;ip?:str
  // verify
  const cm=commissioningSteps(target,probes,cab);
  for(const p of probes){const d=at(target,p.from);if(!d||!p.ip)continue;const host=HOST.has(d.kind);
-  S.push({phase:'verify',device:p.from,title:`${p.expect==='reach'?'Verify':'Verify blocked'}: ${p.label}`,why:p.expect==='reach'?'An end-to-end ping proves addressing, switching, routing and NAT all work.':'Security policy must stop this traffic.',cli:[`ping ${p.target??p.ip}`],shell:host?'host':'console',verify:p.expect==='reach'?'Replies (!!!!! / Reply from)':'Request timed out / U.U.U'});}
+  S.push({phase:'verify',device:p.from,title:`${p.expect==='reach'?'Verify':'Verify blocked'}: ${p.label}`,why:p.expect==='reach'?'An end-to-end ping proves addressing, switching, routing and NAT all work.':'Security policy must stop this traffic.',cli:[`ping ${p.target&&/^[\w.-]+$/.test(p.target)?p.target:p.ip}`],shell:host?'host':'console',verify:p.expect==='reach'?'Replies (!!!!! / Reply from)':'Request timed out / U.U.U'});}
  // save
  for(const d of net){const c=cfg.get(d.id);if(c?.save.length)S.push({phase:'save',device:d.id,title:`Save ${d.name}`,why:'Running configuration lives in RAM; saving it to startup-config keeps it after a reload.',cli:c.save,...(c.verify.save?{verify:c.verify.save}:{})});}
  // FTD: keep only lines the lab's diagnostic CLI accepts as typed steps; the rest are shown and applied

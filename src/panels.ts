@@ -108,8 +108,13 @@ function otherFace(d:D,s:PanelSpec,side:PanelSide):PanelSpec{
   // Rear-I/O servers: drive bays behind a bezel, control panels at the ears.
   const cols=s.u>1?8:10,rows=s.u>1?2:1,bw=(W-2*ear-30)/cols,bh=(H-8)/rows,extras:Extra[]=[];
   for(let r=0;r<rows;r++)for(let i=0;i<cols;i++)extras.push({kind:'module',x:-W/2+ear+15+i*bw,y:-H/2+4+r*bh,w:bw-1.5,h:bh-1.5,fill:'#1a1d20',text:`${r*cols+i}`});
-  extras.push({kind:'led',x:-W/2+ear+2,y:-6,w:3,h:3,fill:'#3fd27c'},{kind:'led',x:-W/2+ear+2,y:2,w:3,h:3,fill:'#5c97db'},{kind:'button',x:-W/2+ear+2,y:8,w:4,h:4,fill:'#c9d1d6',label:'POWER'});
-  return {...base,view:'Front · drive bays',extras,legend:['PWR','ID'],note:'Front: hot-swap drive bays (example population). Network ports are on the rear I/O face.'};
+  // Control-panel ears (Dell PowerEdge / HPE ProLiant front): left ear = system health + system ID; right ear = power
+  // button, USB and the iDRAC Direct (Dell, micro-USB) / iLO service port (HPE).
+  const hpe=/hpe/i.test(s.brand),eL=-W/2+2,eR=W/2-ear+1;
+  extras.push({kind:'led',x:eL+3,y:-H/2+6,w:3,h:3,fill:'#5c97db',label:'System health / ID'},{kind:'button',x:eL+3,y:-H/2+12,w:5,h:4,fill:'#c9d1d6',label:'System ID button'},{kind:'led',x:eL+3,y:-H/2+19,w:3,h:3,fill:'#3fd27c',label:'Drive / temperature / electrical status'});
+  extras.push({kind:'button',x:eR+2,y:-H/2+5,w:6,h:6,fill:'#c9d1d6',label:'Power button (LED ring)'});
+  const fj:Jack[]=[{x:eR+2,y:-H/2+14,w:6,h:3,type:'usb',conn:'USB',label:'Front USB 2.0'},{x:eR+2,y:-H/2+20,w:5,h:3,type:'usb',conn:'USB',label:hpe?'iLO service port (USB)':'iDRAC Direct (micro-USB)'}];
+  return {...base,view:'Front · drive bays',jacks:fj,extras,legend:['ID','PWR'],note:`Front: hot-swap drive bays behind the bezel (example population); left ear: system health/ID; right ear: power button, USB and ${hpe?'the iLO service port':'iDRAC Direct'}. Network ports are on the rear I/O face.`};
  }
  // UniFi rack gear (UDM, USW, UNVR): no console or OOB port on the chassis — the rear carries only the AC inlet,
  // the DC backup input for UniFi Power Backup / USP-RPS, and fan vents (Ubiquiti manuals and tech specs).

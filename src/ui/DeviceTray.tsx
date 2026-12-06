@@ -1,5 +1,5 @@
 import {cableTooltip} from '../cableSpec';
-import {useMemo,useState,type HTMLAttributes,type ReactElement} from 'react';
+import {useMemo,useRef,useState,type HTMLAttributes,type ReactElement} from 'react';
 import {make,type CableType,type Kind,type Device} from '../board';
 import {roleStyle} from '../roles';
 const itemRole=(it:LibraryItem)=>{const d={...make(it.kind,0),...(it.model.startsWith('reference:')?{reference:it.model.slice(10)}:{modelKey:it.model}),name:it.label} as Device;return roleStyle(d);};
@@ -29,7 +29,8 @@ export function DeviceTray({autoArmed,onAuto,labs=[],open,onToggle,kinds,itemPro
  itemProps:(it:LibraryItem)=>HTMLAttributes<HTMLButtonElement>;cableProps:(t:CableType)=>HTMLAttributes<HTMLButtonElement>;
  autoArmed?:boolean;onAuto?:()=>void;labs?:{id:string;label:string;sub:string;run:()=>void}[];armedCable?:CableType;view:'network'|'dc';onRack:()=>void;onOpenRack?:()=>void;onAutoRack:()=>void;racks:number;right?:ReactElement;
 }){
- const [cat,setCat]=useState<string>('switch'),[q,setQ]=useState('');
+ const [cat,setCat]=useState<string>('switch'),[q,setQ]=useState(''),stripRef=useRef<HTMLDivElement>(null);
+ const scrollStrip=(d:number)=>stripRef.current?.scrollBy({left:d*stripRef.current.clientWidth*.8,behavior:'smooth'});
  const all=useMemo(()=>kinds.flatMap(k=>libraryItems(k)),[kinds]);
  const cats=[...TRAY_CATEGORIES.filter(c=>all.some(c.match)),{id:'cables',label:'Connections',icon:I('M4 17c4 0 4-10 8-10s4 10 8 10'),match:()=>false},...(labs.length?[{id:'labs',label:'Labs',icon:I('M9 3h6M10 3v6l-5 9a2 2 0 0 0 2 3h10a2 2 0 0 0 2-3l-5-9V3'),match:()=>false}]:[])];
  const query=q.trim().toLowerCase();
@@ -40,7 +41,8 @@ export function DeviceTray({autoArmed,onAuto,labs=[],open,onToggle,kinds,itemPro
   <div className="tray-cats" role="tablist" aria-label="Device categories">
    {cats.map(c=><button key={c.id} role="tab" aria-selected={!query&&cat===c.id} title={c.label} aria-label={c.label} onClick={()=>{setCat(c.id);setQ('');if(!open)onToggle();}}>{c.icon}<span>{c.label}</span></button>)}
   </div>
-  {open&&<div className="tray-strip" role="toolbar" aria-label="Equipment palette">
+  {open&&<button type="button" className="tray-arrow" aria-label="Scroll equipment left" onClick={()=>scrollStrip(-1)}>‹</button>}
+  {open&&<div className="tray-strip" ref={stripRef} role="toolbar" aria-label="Equipment palette" onWheel={e=>{if(Math.abs(e.deltaY)>Math.abs(e.deltaX))e.currentTarget.scrollLeft+=e.deltaY;}}>
    {view==='dc'&&!query&&cat!=='cables'&&<div className="tray-actions"><button className="tray-act" onClick={onRack}>+ Rack</button>{onOpenRack&&<button className="tray-act" onClick={onOpenRack} title="21-inch Open Rack V3, 48 mm OpenU">+ Open Rack</button>}{racks>0&&<button className="tray-act" onClick={onAutoRack}>Auto-rack</button>}</div>}
    {!query&&cat==='labs'&&labs.map(l=><button key={l.id} className="palette-tile dtray-tile dtray-lab" onClick={l.run} aria-label={`Load ${l.label}`} title={l.sub}><span className="tile-text"><strong>{l.label}</strong><small>{l.sub}</small></span></button>)}
    {(!query&&(cat==='cables'||cat==='labs')?[]:items).map(it=><button key={it.model} className="palette-tile dtray-tile" aria-label={`Add ${it.label}`} title={`${it.brand} ${it.label}${it.sub?' · '+it.sub:''}\nClick to add, or drag onto the ${view==='dc'?'rack':'map'}.`} {...itemProps(it)}>
@@ -52,6 +54,7 @@ export function DeviceTray({autoArmed,onAuto,labs=[],open,onToggle,kinds,itemPro
    </button>)}
    {!items.length&&!showCables&&!(cat==='labs'&&!query)&&<span className="tray-empty">No matches</span>}
   </div>}
+  {open&&<button type="button" className="tray-arrow" aria-label="Scroll equipment right" onClick={()=>scrollStrip(1)}>›</button>}
   <div className="tray-side">
    {open&&<input className="tray-search" type="search" aria-label="Search equipment" placeholder="Search models…" value={q} onChange={e=>setQ(e.target.value)}/>}
    {right}

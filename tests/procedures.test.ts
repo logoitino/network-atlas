@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {PROCEDURES,PROCEDURE_CATEGORIES,procedureFor,procedureById,searchProcedures,checkProcedure,rackLiftNotes} from '../src/learn/procedures.ts';
-import {liftInfo,SPECS} from '../src/specs/index.ts';
+import {liftInfo,SPECS,specFor} from '../src/specs/index.ts';
 import {CAREER_LEVELS} from '../src/learn/career.ts';
 import {board,dev,host,wire,patch,seat,plug} from '../src/exercises/kit.ts';
 import {metaPodPreset} from '../src/presets.ts';
@@ -113,4 +113,20 @@ test('patch-cord check: up + labelled',()=>{
  assert.match(checkProcedure('patch-cord',{board:lit})!.detail,/no label/);
  assert.equal(checkProcedure('patch-cord',{board:autoLabelCables(lit).board})!.ok,true);
  assert.equal(checkProcedure('patch-cord',{board:autoLabelCables(seat(lit,'z','Fo1','LR')).board})!.ok,false);
+});
+
+test('desktop / wall-mount units are exempt from "must be in a rack" (rack shelf note instead)',()=>{
+ const R={id:'r1',name:'Rack 1',units:42};
+ const gw=dev('gw','router','GW-1',300,200,{modelKey:'ucg-max' as never}),sw=dev('sw','switch','SW-1',500,200,{modelKey:'usw-pro-24-poe' as never,rack:'r1',unit:40});
+ const b=board([gw,sw],[],[R]);
+ const r=checkProcedure('rack-mount',{board:b})!;assert.equal(r.ok,true,r.detail);assert.match(r.detail,/desktop unit/);
+ assert.equal(checkProcedure('rack-mount',{board:{...b,devices:b.devices.map(d=>d.id==='sw'?{...d,rack:'',unit:1}:d)}})!.ok,false,'rack-mount gear still has to be racked');
+ const only=checkProcedure('rack-mount',{board:board([gw])})!;assert.equal(only.ok,true);assert.match(only.detail,/rack shelf/);
+ const n=procedureFor({action:'drag-to-rack',device:gw})!.notes.join(' ');assert.match(n,/rack shelf/);assert.doesNotMatch(n,/kg — /);
+});
+test('UniFi small-business career rack objective passes with a desktop gateway',()=>{
+ const planned=planNetwork({...defaultRequest('small-business'),vendor:'unifi'} as never).board;
+ const desk=planned.devices.filter(d=>['switch','router','firewall'].includes(d.kind)&&!/^(ISP|MPLS-PE)/.test(d.name)&&!/carrier|ont/i.test(d.name)&&!d.rack);
+ const o=levelStatus(planned,undefined,'small-business').objectives.find(x=>x.id==='proc-rack-mount')!;
+ if(desk.every(d=>{try{return (specFor(d)?.rackUnits??1)===0;}catch{return false;}}))assert.equal(o.ok,true,o.detail);
 });

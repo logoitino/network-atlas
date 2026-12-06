@@ -225,3 +225,15 @@ test('data center: out-of-band management on every fabric switch Mgmt0 (manageme
   assert.ok(p.checks.some(c=>/mgmt0 \(out-of-band\)/.test(c.label)));
  }
 });
+
+test('"Do the rest for me" (UI runner): every step of home / SB / commercial factory builds ends done — none skipped',async()=>{
+ const {runRemainingSteps,pingReached}=await import('../src/ui/guideRunner.ts');const {createNetRuntime}=await import('../src/net/engine.ts');
+ assert.ok(pingReached('Request timed out.\nReply from 8.8.8.8: bytes=32 time=1ms TTL=253'),'first-packet ARP loss still counts as reached');
+ assert.ok(!pingReached('Request timed out.\nRequest timed out.\n    Packets: Sent = 4, Received = 0, Lost = 4 (100% loss),'));
+ for(const [t,v] of [['home'],['home','unifi'],['small-business'],['commercial']] as [NetworkTier,string?][]){
+  const p=planNetwork({...defaultRequest(t),...(v?{vendor:v as 'unifi'}:{})},{unconfigured:true}),g=p.buildGuide!;
+  const half=Math.floor(g.length/2),a=runRemainingSteps(p.board,g.slice(0,half).concat(),new Set(),createNetRuntime(),new Map());
+  const r=runRemainingSteps(a.board,g,new Set([...a.done]),createNetRuntime(),new Map());
+  assert.deepEqual(r.problems.map(x=>`${g[x.i].title}: ${x.reason}`),[],`${t}${v?'/'+v:''}`);assert.equal(r.done.size,g.length);
+ }
+});

@@ -1,6 +1,7 @@
 /* Power and thermal model for the Data Center view. Typical/max watts and PSU ratings follow the public
    datasheets/OCP material for each model where published; values marked `illustrative` are reasonable
    class figures, not vendor numbers. All results are teaching values. */
+import {PHYSICAL} from './specs/physical.ts';
 import {isPdu,pduFeed,pduSummary,PDU_MODELS} from './service.ts';
 import {airflowProblems} from './psuSpec.ts';
 import {LIQUID_SPEC} from './panels.ts';
@@ -60,7 +61,7 @@ export const HPR_SHELF_W=33000,HPR_SHELF_N1_W=27500;
 export const ORV3_SHELF_W=18000,ORV3_SHELF_N1_W=15000,BBU_SHELF_HOLDUP_KWS=18*90;
 export type RackPower={drawW:number;capacityW:number;usableW:number;feeds:'A/B'|'busbar 48V';headroomW:number;overloaded:boolean;holdupS?:number;/** Per-feed load from corded rack PDUs (A = left 0U / 'A' PDUs, B = right / 'B'). */feedLoad?:{A:{watts:number;capacityW:number};B:{watts:number;capacityW:number}};warnings:string[]};
 export function rackPower(board:Board,rackId:string,o:{traffic?:number}={}):RackPower{
- const r=board.racks.find(x=>x.id===rackId),devs=board.devices.filter(d=>d.rack===rackId&&deviceUnits(d)>0),warnings:string[]=[];
+ const r=board.racks.find(x=>x.id===rackId),devs=board.devices.filter(d=>d.rack===rackId&&deviceUnits(d)>0),warnings:string[]=[...rackStabilityWarnings(board,rackId)];
  const orv3=rackStandard(r)==='orv3',pw=devs.map(d=>({d,p:devicePower(d,o)}));
  const drawW=Math.round(pw.reduce((s,x)=>s+x.p.actualW,0));
  for(const {d,p} of pw){
@@ -148,4 +149,27 @@ export function shelfLoad(board:Board,d:Device,o:{traffic?:number}={}):ShelfLoad
  const bus=devs.reduce((t,x)=>{const p=powerProfile(x);return p.feed==='busbar'?t+devicePower(x,o).actualW:t;},0);
  const cap=d.modelKey==='gb300-power-shelf'?HPR_SHELF_W:ORV3_SHELF_W,outputW=Math.round(bus/shelves.length),eff=rectifierEfficiency(outputW/cap),inputW=Math.round(outputW/eff);
  return {outputW,inputW,lossW:inputW-outputW,efficiencyPct:Math.round(eff*1000)/10,loadPct:Math.round(outputW/cap*1000)/10,sharePct:Math.round(1000/shelves.length)/10,shelves:shelves.length,capacityW:cap};
+}
+
+/* ───────── rack stability: heaviest gear lowest (APC / Dell / HPE rack installation guides) ───────── */
+/** Heavy gear (≥ 25 kg: chassis, GPU/storage servers) above something at most half its mass is worth a warning;
+    ordinary 1–2U switches and routers of similar weight are not. */
+const topHeavy=(upperKg:number,lowerKg:number)=>upperKg>=25&&upperKg>=2*lowerKg;
+/** Mass of a device (kg) from specs/physical.ts; undefined when unknown. */
+export function deviceKg(d:Pick<Device,'modelKey'|'reference'>):number|undefined{const p=PHYSICAL[d.modelKey??d.reference??''];return p?.loaded??p?.kg;}
+/** Pairs where heavier gear sits above lighter gear in a rack (top-heavy loading risks tipping when a rail slides out). */
+export function rackStabilityWarnings(board:Board,rackId:string):string[]{
+ // ORv3 racks centre their power shelves / BBUs on the busbar by design; rack PDUs and power gear are excluded.
+ const rk=board.racks.find(r=>r.id===rackId);if(rackStandard(rk)==='orv3')return [];
+ const devs=board.devices.filter(d=>d.rack===rackId&&deviceUnits(d)>0&&d.kind!=='power').map(d=>({d,kg:deviceKg(d)})).filter((x):x is {d:Device;kg:number}=>x.kg!==undefined).sort((a,b)=>a.d.unit-b.d.unit);
+ const out:string[]=[];
+ for(let i=0;i<devs.length;i++)for(let j=0;j<i;j++){const hi=devs[i],lo=devs[j];if(topHeavy(hi.kg,lo.kg)){out.push(`${hi.d.name} (${hi.kg} kg, U${hi.d.unit}) is mounted above lighter ${lo.d.name} (${lo.kg} kg, U${lo.d.unit}): load the heaviest gear at the bottom so the rack stays stable.`);break;}}
+ return out;
+}
+/** Stability advice for mounting `d` at `unit` (non-blocking; '' when fine). */
+export function mountWarning(board:Board,d:Device,rack:string,unit:number):string{
+ if(!rack||d.kind==='power'||rackStandard(board.racks.find(r=>r.id===rack))==='orv3')return '';const kg=deviceKg(d);if(kg===undefined)return '';
+ const below=board.devices.filter(x=>x.id!==d.id&&x.rack===rack&&x.kind!=='power'&&deviceUnits(x)>0&&x.unit<unit).map(x=>({x,kg:deviceKg(x)})).filter(v=>v.kg!==undefined&&topHeavy(kg,v.kg!));
+ if(below.length){const w=below.sort((a,b)=>a.kg!-b.kg!)[0];return `Rack stability: ${d.name} (${kg} kg) would sit above lighter ${w.x.name} (${w.kg} kg) — mount the heaviest gear lowest.`;}
+ return '';
 }

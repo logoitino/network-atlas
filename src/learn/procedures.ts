@@ -24,6 +24,7 @@ const cables=(b:Board)=>b.cables;
 const svc=(b:Board)=>b.serviceCables??[];
 /** Lift guidance for rack-mounting from the spec's weight (liftInfo): ≥55 kg mechanical lift, ≥18 kg team lift. */
 export function rackLiftNotes(d:Device):string[]{
+ if(isDesktopUnit(d)&&!d.zeroU)return [`${d.name} is a desktop / wall-mount unit (no rack ears): place it on a vented rack shelf (or a desk / wall bracket), keep its vents clear and secure the power adapter and cables.`];
  let li:ReturnType<typeof liftInfo>;try{li=liftInfo(d);}catch{li={teamLift:false,mechanicalLift:false,approx:true};}
  const out:string[]=[],w=li.weightKg,kg=w!==undefined?`${li.approx?'≈':''}${w} kg`:'';
  if(w!==undefined)out.push(li.mechanicalLift?`${d.name} weighs ${kg} — mechanical lift / server lift required; never lift it by hand.`:li.teamLift?`${d.name} weighs ${kg} — two people (team lift).`:`${d.name} weighs ${kg} — one person can lift it; still support it while starting the screws.`);
@@ -35,10 +36,13 @@ const listOrAll=(c:ProcCtx)=>c.device?[c.device]:c.board.devices;
 const net=(d:Device)=>(d.net??{}) as Record<string,unknown>&NonNullable<Device['net']>;
 
 // ---------------------------------------------------------------- board checks
+/** Desktop / wall-mount / 0U gear (no rack units of its own): sits on a rack shelf, a desk or a wall — never 'must be racked'. */
+export const isDesktopUnit=(d:Device)=>{if(d.zeroU)return true;try{if(deviceUnits(d)===0)return true;const sp=specFor(d);return sp?.rackUnits===0||/desktop|wall[- ]?mount/i.test(String(sp?.rails??''));}catch{return false;}};
 function rackedCheck(c:ProcCtx):ProcCheck|null{
- const ds=listOrAll(c).filter(d=>!['workstation','phone','ap'].includes(d.kind));if(!ds.length)return null;
+ const all=listOrAll(c).filter(d=>!['workstation','phone','ap'].includes(d.kind)),desk=all.filter(isDesktopUnit),ds=all.filter(d=>!isDesktopUnit(d));
+ if(!ds.length)return desk.length?ok(`${desk.map(d=>d.name).slice(0,3).join(', ')} ${desk.length===1?'is a desktop unit':'are desktop units'} — place on a rack shelf, desk or wall mount (no rack U needed).`):null;
  const loose=ds.filter(d=>!d.rack),bad=ds.filter(d=>d.rack&&mountIssue(c.board,d,d.rack,d.unit));
- return bad.length?no(`${bad[0].name}: ${mountIssue(c.board,bad[0],bad[0].rack,bad[0].unit)}`):loose.length?no(`${loose.length} device(s) not mounted in a rack: ${loose.slice(0,3).map(d=>d.name).join(', ')}.`):ok(`${ds.length} device(s) mounted at valid U positions.`);
+ return bad.length?no(`${bad[0].name}: ${mountIssue(c.board,bad[0],bad[0].rack,bad[0].unit)}`):loose.length?no(`${loose.length} device(s) not mounted in a rack: ${loose.slice(0,3).map(d=>d.name).join(', ')}.`):ok(`${ds.length} device(s) mounted at valid U positions${desk.length?`; ${desk.length} desktop unit(s) on a shelf (${desk.slice(0,2).map(d=>d.name).join(', ')})`:''}.`);
 }
 function psuCheck(c:ProcCtx):ProcCheck|null{
  const ds=listOrAll(c).filter(d=>['switch','router','server','firewall'].includes(d.kind));if(!ds.length)return null;

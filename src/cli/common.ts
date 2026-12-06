@@ -90,7 +90,9 @@ export function longIf(d:Device,p:string):string{
 const splitIf=(n:string):[string,string]=>{const m=n.trim().match(/^([A-Za-z][A-Za-z-]*?)\s*(\d[\d/:.-]*)?$/);if(m)return [m[1].toLowerCase(),m[2]??''];return ['',n.trim()];};
 /** Resolve any typed interface form (GigabitEthernet1/0/1, gi1/0/1, g1/0/1, Te1/1/1, e1/49, eth1/1, xe-0/0/0, Cu1) to a simulator slot. */
 export function resolveIf(d:Device,tok:string):string|undefined{
- if(/^(ma(n(a(g(e(m(e(n(t)?)?)?)?)?)?)?)?1(\/1)?|mgmt0?|em0|fxp0|mgt)$/i.test(tok)&&ports(d).includes('Mgmt0'))return 'Mgmt0';
+ if(tok==='Mgmt0'&&ports(d).includes('Mgmt0'))return 'Mgmt0';
+ if(ports(d).includes('Mgmt0')){const f0=flavorOf(d);const re=f0==='nxos'?/^mgmt ?0$/i:f0==='eos'?/^ma(n(a(g(e(m(e(n(t)?)?)?)?)?)?)?)? ?1(\/1)?$/i:f0==='junos'?/^(em0|fxp0)$/i:f0==='aruba'?/^mgmt$/i:f0==='panos'?/^mgt$/i:null;if(re?.test(tok))return 'Mgmt0';
+  if(f0==='ios'&&/^(mgmt|em|ma|management)\d/i.test(tok))return undefined;}
  const r=resolveIf0(d,tok);if(r)return r;
  // stacked switch: also accept the member-local name (Gi1/0/24 typed on member 2 = Gi2/0/24)
  const k=stackNo(d);if(k>1){const m=tok.trim().match(/^([A-Za-z-]*?)\s*1\/(\d+\/\d+.*)$/);if(m)return resolveIf0(d,`${m[1]}${k}/${m[2]}`);const j=tok.trim().match(/^(ge|xe|et|mge)-0\/(.*)$/);if(j)return resolveIf0(d,`${j[1]}-${k-1}/${j[2]}`);}

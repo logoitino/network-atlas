@@ -34,7 +34,7 @@ export function FailureLab({board,onChange,onFocus,onClose}:{board:Board;onChang
     <label>Cause<select value={cause} onChange={e=>{setCause(e.target.value as Cause);setTi(0);}}>{groups.map(([l,es])=><optgroup key={l} label={LAYER[l]??`Layer ${l}`}>{es.map(e=><option key={e.cause} value={e.cause}>{e.title}</option>)}</optgroup>)}</select></label>
     <label>Where<select value={ti} onChange={e=>setTi(Number(e.target.value))} disabled={!targets.length}>{targets.length?targets.map((t,i)=><option key={i} value={i}>{t.label}</option>):<option>No suitable {entry.needs} on this board</option>}</select></label>
     <div className="lg-actions"><button className="primary" disabled={!targets.length} onClick={()=>inject(cause,targets[ti].t)}>Inject</button><button onClick={randomMystery} title="Inject a random fault without telling you which one">Mystery fault</button></div>
-    <div className="fl-entry"><p><b>{LAYER[entry.layer]}</b> · {entry.title}</p><p className="fine"><b>Symptoms:</b> {entry.symptoms.join(' · ')}</p><p className="fine"><b>Why:</b> {entry.rootCause}</p><p className="fine"><b>Fix:</b> {entry.fix}</p></div>
+    {active.some(f=>isHidden(f as {hidden?:boolean}))&&!reveal?<div className="fl-entry"><p><b>Cause details hidden</b> while a mystery fault is active.</p><p className="fine">Diagnose it from symptoms first; reveal or fix it to browse causes again.</p></div>:<div className="fl-entry"><p><b>{LAYER[entry.layer]}</b> · {entry.title}</p><p className="fine"><b>Symptoms:</b> {entry.symptoms.join(' · ')}</p><p className="fine"><b>Why:</b> {entry.rootCause}</p><p className="fine"><b>Fix:</b> {entry.fix}</p></div>}
    </div>
    <div className="fl-active">
     <h5>Active faults ({active.length})</h5>

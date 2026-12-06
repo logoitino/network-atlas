@@ -1,8 +1,8 @@
 import {hasMgmtPort} from './panels.ts';
-import {psuFeeds,plugService,servicePort,serviceTypesFor,isServicePort,serviceCables as svcCables} from './service.ts';
+import {psuFeeds,plugService,servicePort,serviceTypesFor,isServicePort,serviceCables as svcCables,isPdu,pduFeed} from './service.ts';
 import {at,portMedium,cableLabel,cableTypeProblem,cableTypesForPair,carrier,CABLE_TYPES,medium,path,ports,type Board,type Cable,type CableType,type Device,type Endpoint,type PortProfile} from './board.ts';
 import {powerProfile} from './power.ts';
-import {deviceOnline,hasDualPsu,linkDetail,portOptic,psuPair,type OpticKind} from './hardware.ts';
+import {deviceOnline,hasDualPsu,linkDetail,portOptic,psuPair,type OpticKind,seatedPhrase} from './hardware.ts';
 import {physicalPortForSlot,portSupportsSfp28Dac} from './physicalPorts.ts';
 import {BREAKOUT,breakoutHead,cageClass,isBreakout,nextBreakoutLane,opticChoicesFor,isRj45Cable,breakoutOptic,isServiceCable} from './cabling.ts';
 import {QSFP_ONLY_CABLES,QSFP_OPTICS,CAGE_RATE,isSfpOptic,sfpChoices,SFP_OPTICS} from './optics.ts';
@@ -34,6 +34,31 @@ const endpointKinds=new Set(['workstation','server','ap','phone']);
 const hostIp=(d:Device)=>d.net?.lease?.ip??d.net?.host?.ip;
 export const cliPort=(d:Device,p:string)=>{const j=jackFor(d,p)?.label;const n=j&&!/\s/.test(j)?j:realPortName(d,p);return /\s/.test(n)?p:n;};
 const prompt=(d:Device)=>d.kind==='switch'||d.kind==='router'||d.kind==='firewall';
+
+
+/* ───────── rack power order (rack → power → mount → cable) ───────── */
+export type GuideView='builder'|'dc';
+/** Data-center context: the DC view, a data-center site, or any rack PDU on the board. */
+const dcContext=(b:Board,view?:GuideView)=>view==='dc'||Boolean(b.sites?.some(s=>s.kind==='datacenter'))||b.devices.some(x=>isPdu(x));
+/** Racked equipment that takes AC power through PSU cords (not PDUs, patch panels or busbar/PoE gear). */
+const needsRackPower=(d:Device)=>Boolean(d.rack)&&!isPdu(d)&&d.kind!=='patch'&&d.kind!=='power'&&powerProfile(d).feed==='ac';
+const rackPdus=(b:Board,rack:string)=>b.devices.filter(x=>x.rack===rack&&isPdu(x));
+const rackName=(b:Board,id:string)=>b.racks.find(r=>r.id===id)?.name??'this rack';
+/** The first power step a racked device still needs ('' when its power is done). */
+export function rackPowerStep(b:Board,d:Device,view?:GuideView):{title:string;body:string;action?:GuideAction}|undefined{
+ if(!needsRackPower(d))return;
+ const pdus=rackPdus(b,d.rack);
+ if(!pdus.length&&!dcContext(b,view))return;
+ if(!pdus.length)return {title:`Power ${rackName(b,d.rack)} first`,body:`${rackName(b,d.rack)} has no PDU yet. In a rack the order is rack → power → mount → cable: mount PDU A and PDU B in the rear zero-U channels (one per feed), then cord every PSU before any network cable.`};
+ const f=psuFeeds(b,d);if(!f)return;
+ const missing=f.filter(x=>!x.fed);
+ if(missing.length){const want=missing[0].psu%2===1?'A':'B',pdu=pdus.find(x=>pduFeed(x)===want)??pdus[0];
+  return {title:`${d.name}: cord PSU ${missing[0].psu} to ${pdu.name}`,body:`${f.map(x=>`PSU ${x.psu} ${x.fed?`on ${x.pdu} (feed ${x.feed})`:'has no cord'}`).join(' · ')}. Open the rear view and drag a power cord from PSU ${missing[0].psu}'s inlet to a free outlet on ${pdu.name} (feed ${pduFeed(pdu)}). Power comes before network cables.`,action:{kind:'focus',device:d.id,label:'Open rear view'}};}
+ const feeds=new Set(f.map(x=>x.feed));
+ if(f.length>1&&feeds.size<2){const other=[...feeds][0]==='A'?'B':'A',has=pdus.some(x=>pduFeed(x)===other);
+  return {title:`${d.name}: both PSUs on feed ${[...feeds][0]}`,body:has?`Move PSU 2's cord to the feed ${other} PDU so one feed failure cannot drop ${d.name}.`:`${rackName(b,d.rack)} only has feed ${[...feeds][0]}. Mount a PDU on feed ${other} and move PSU 2's cord to it.`,action:{kind:'focus',device:d.id,label:'Open rear view'}};}
+ return;
+}
 
 /* ---------------- cable tray rules ---------------- */
 export const TRAY:CableType[]=['cat6-ethernet','cat6a-ethernet','cat5e-ethernet','cat8-ethernet','cat6a-sftp','cat6-slim28','om3-lc-lc','om4-lc-lc','om5-lc-lc','os2-lc-lc','sfp28-dac','qsfp28-dac','qsfp56-dac','qsfpdd-dac','qsfp28-aoc','mpo12-om4','mpo12-os2','mpo12-om5','mpo16-om4','mpo24-om4','os2-sc-apc','os2-armored-osp','osfp-dac','qsfpdd-aec','osfp-aec','mpo12-lc-harness-om4','mpo12-lc-harness-os2','qsfpdd-4x100g-dac','qsfpdd-4x100g-aoc','osfp-2x400g-dac','osfp-8x100g-dac','qsfpp-dac','qsfp28-4x25g-dac','qsfpdd-2x100g-dac','stack-cable'];
@@ -121,7 +146,7 @@ export function plugCable(b:Board,a:Endpoint,z:Endpoint,type:CableType):{board?:
   if(!acc.optic)continue;const d=at(next,e.device)!;
   next={...next,devices:next.devices.map(v=>v.id===d.id?{...v,optics:{...v.optics,[e.port]:acc.optic!}}:v)};
   const q=(QSFP_OPTICS as Record<string,{short:string;dom:boolean}>)[acc.optic];
-  seated.push(`${acc.optic==='DAC'?'DAC plug':q?`${q.short} ${q.dom&&!acc.optic.startsWith('DAC')?'module':'plug'}`:`${acc.optic} optic`} in ${d.name} ${realPortName(d,e.port)}`);
+  seated.push(`${acc.optic==='DAC'?'DAC plug':q?`${q.short} ${q.dom&&!acc.optic.startsWith('DAC')?'module':'plug'}`:seatedPhrase(acc.optic).replace(/^(a|an|the) /,'')} in ${d.name} ${realPortName(d,e.port)}`);
  }
  const why=cableTypeProblem(next,a,z,type);
  if(why)return {reason:why,seated:[]};
@@ -177,14 +202,25 @@ function linkFix(b:Board,e:Endpoint):{body:string;actions:GuideAction[];commands
 }
 
 /* ---------------- per-device setup checklist ---------------- */
-export function deviceChecklist(b:Board,d:Device):CheckItem[]{
+export function deviceChecklist(b:Board,d:Device,view?:GuideView):CheckItem[]{
  const items:CheckItem[]=[];
  const attached=b.cables.filter(c=>c.a.device===d.id||c.b.device===d.id);
+ if(isPdu(d)){
+  items.push({label:'Powered on',done:deviceOnline(d),detail:deviceOnline(d)?`Feed ${pduFeed(d)} is live`:'The PDU has no input power',action:!d.power?{kind:'power',device:d.id,label:`Power on ${d.name}`}:undefined});
+  const gear=d.rack?b.devices.filter(x=>x.rack===d.rack&&needsRackPower(x)):[],unfed=gear.map(x=>({x,f:psuFeeds(b,x)?.filter(p=>!p.fed&&(p.psu%2===1?'A':'B')===pduFeed(d))??[]})).filter(y=>y.f.length);
+  items.push({label:`Feeds the rack (feed ${pduFeed(d)})`,done:!unfed.length,detail:unfed.length?unfed.slice(0,3).map(y=>`${y.x.name} PSU ${y.f.map(p=>p.psu).join('/')} has no cord to this PDU`).join(' · '):gear.length?`Every PSU meant for feed ${pduFeed(d)} is corded`:'Mount equipment in this rack, then cord its PSUs here',action:unfed[0]?{kind:'focus',device:unfed[0].x.id,label:`Open ${unfed[0].x.name} rear view`}:undefined});
+  if(d.rack){const other=pduFeed(d)==='A'?'B':'A',has=rackPdus(b,d.rack).some(x=>pduFeed(x)===other);items.push({label:`Feed ${other} PDU`,done:has,detail:has?`${rackName(b,d.rack)} has both feeds`:`Mount a second PDU on feed ${other} so every device can be fed from A and B`});}
+  const net=b.cables.some(c=>c.a.device===d.id||c.b.device===d.id);
+  items.push({label:'Network metering (optional)',done:true,detail:net?'Metering port cabled':'Optional: cable the network port for SNMP/HTTPS metering after the rack is powered'});
+  return items;
+ }
+ const rp=rackPowerStep(b,d,view);if(rp)items.push({label:'Rack power first',done:false,detail:rp.body,action:rp.action});
  if(d.kind!=='patch'){
   items.push({label:'Powered on',done:deviceOnline(d),detail:d.power?(deviceOnline(d)?'Running':psuFeeds(b,d)?.some(x=>!x.fed)?'No PSU inlet has a cord to a powered PDU outlet':'Both PSUs are unseated'):'Power switch is off',action:!d.power?{kind:'power',device:d.id,label:'Power on'}:!deviceOnline(d)?{kind:'psu',device:d.id,label:'Reseat PSU 1'}:undefined});
   const feed=powerProfile(d).feed;
   const cords=psuFeeds(b,d);if(cords)items.push({label:'Power cords to PDU',done:cords.every(x=>x.fed),detail:cords.map(x=>`PSU ${x.psu}: ${x.fed?`${x.pdu} ${x.outlet} (feed ${x.feed})`:'no cord — patch it in Anatomy → PSU inlet'}`).join(' · ')});
   if(feed==='busbar'){const shelf=b.devices.some(x=>x.rack===d.rack&&d.rack&&(x.modelKey==='orv3-power-shelf'||x.modelKey==='gb300-power-shelf')&&x.power);items.push({label:'Busbar connected',done:shelf&&deviceOnline(d),detail:shelf?'Fed from the rack 48/50 V busbar by the power shelves (no PSUs in the tray)':'No powered shelf in this rack: the busbar is dead'});}
+  else if(hasDualPsu(d.kind)&&feed==='ac'&&cords){const fs=new Set(cords.filter(x=>x.fed).map(x=>x.feed)),ok=cords.length>1&&cords.every(x=>x.fed)&&fs.size>1;items.push({label:'Redundant power',done:ok,detail:ok?'PSUs fed from feed A and feed B':cords.some(x=>!x.fed)?'Not every PSU has power yet — no redundancy':'Both PSUs on the same feed — no feed redundancy'});}
   else if(hasDualPsu(d.kind)&&feed==='ac'){const [a,z]=psuPair(d);items.push({label:'Redundant power',done:a&&z,detail:a&&z?'Both PSUs seated':'One PSU is out — no N+1 redundancy',action:a&&z?undefined:{kind:'psu',device:d.id,label:'Reseat PSU'}});}
  }
  const free=ports(d).find(p=>!cableAt(b,{device:d.id,port:p})),freeTypes=free?cablesForPort(b,{device:d.id,port:free}):[];
@@ -219,7 +255,7 @@ export function deviceCommands(b:Board,d:Device,port?:string):GuideCommands|unde
 }
 
 /* ---------------- the live suggestion for the current context ---------------- */
-export function liveSuggestion(b:Board,ctx:{device?:string;port?:string}):Suggestion{
+export function liveSuggestion(b:Board,ctx:{device?:string;port?:string;view?:GuideView}):Suggestion{
  const d=ctx.device?at(b,ctx.device):undefined;
  if(d&&ctx.port&&ports(d).includes(ctx.port)){
   const e={device:d.id,port:ctx.port},c=cableAt(b,e),pn=realPortName(d,ctx.port);
@@ -239,12 +275,17 @@ export function liveSuggestion(b:Board,ctx:{device?:string;port?:string}):Sugges
   return {tone:'ok',title:`${pn} is up`,body:`${cableLabel(c)} to ${peer.name} ${realPortName(peer,far.port)}. Check neighbours or trace traffic to confirm.`,actions:[],commands:deviceCommands(b,d,ctx.port)};
  }
  if(d){
-  const list=deviceChecklist(b,d),next=list.find(i=>!i.done);
+  const rp=rackPowerStep(b,d,ctx.view);if(rp)return {tone:'warn',title:rp.title,body:rp.body,actions:rp.action?[rp.action]:[]};
+  const list=deviceChecklist(b,d,ctx.view),next=list.find(i=>!i.done);
   if(next)return {tone:'warn',title:`${d.name}: ${next.label.toLowerCase()}`,body:next.detail,actions:next.action?[next.action]:[],commands:next.action?.kind==='profile'?{device:d.id,lines:['configure terminal',`interface ${cliPort(d,next.action.port)}`,...(next.action.profile.mode==='access'?['switchport mode access',`switchport access vlan ${next.action.profile.vlan}`]:['switchport mode trunk',`switchport trunk allowed vlan ${next.action.profile.allowed.join(',')}`]),'end']}:deviceCommands(b,d)};
   return {tone:'ok',title:`${d.name} is set up`,body:`${list.length} checks pass. Try a show command or trace a path.`,actions:[],commands:deviceCommands(b,d)};
  }
+ const dc=dcContext(b,ctx.view);
+ if(!b.devices.length&&(dc||b.racks.length))return b.racks.length?{tone:'info',title:'Power the rack first',body:'Data-center order: rack → power → mount → cable. Drag PDU A and PDU B into the rack\'s rear zero-U channels (one per feed), mount the heaviest gear lowest, cord every PSU to A and B — and only then run network cables.',actions:[]}
+  :{tone:'info',title:'Start with a rack',body:'Add a rack from the equipment library (Racks), then power it: PDU A and PDU B first, then mount switches and servers, cord their PSUs, and cable last.',actions:[]};
+ if(dc||b.devices.some(x=>isPdu(x))){const need=b.devices.find(x=>rackPowerStep(b,x,ctx.view));if(need){const st=rackPowerStep(b,need,ctx.view)!;return {tone:'warn',title:st.title,body:st.body,actions:st.action?[st.action]:[]};}}
  if(!b.devices.length)return {tone:'info',title:'Start building',body:'Drag a switch and an endpoint from the equipment library onto the map, then drag a cable from the tray between their ports.',actions:[]};
- const lonely=b.devices.find(v=>ports(v).length>0&&!b.cables.some(c=>c.a.device===v.id||c.b.device===v.id));
+ const lonely=b.devices.find(v=>ports(v).length>0&&!isPdu(v)&&v.kind!=='power'&&!b.cables.some(c=>c.a.device===v.id||c.b.device===v.id));
  if(lonely){const free=ports(lonely).find(p=>!cableAt(b,{device:lonely.id,port:p}));const t=free?cablesForPort(b,{device:lonely.id,port:free})[0]:undefined;return {tone:'info',title:`${lonely.name} isn't connected`,body:t?`Its ${realPortName(lonely,free!)} takes ${CABLE_TYPES[t].label}. Drag that cable from the tray onto it.`:'Click it to see its ports.',actions:[...(t?[{kind:'cable',type:t,from:{device:lonely.id,port:free!},label:`Plug ${CABLE_TYPES[t].label} into ${lonely.name}`} as GuideAction]:[]),{kind:'focus',device:lonely.id,label:`Open ${lonely.name}`}]};}
  const down=b.cables.find(c=>!carrier(b,c));
  if(down){const dv=at(b,down.a.device)!;const fix=linkFix(b,down.a);return {tone:'warn',title:'A link is down',body:`${dv.name} ${realPortName(dv,down.a.port)}: ${fix?.body??'no carrier'}`,actions:[...(fix?.actions??[]),{kind:'focus',device:dv.id,port:down.a.port,label:'Open port'}],commands:fix?.commands};}

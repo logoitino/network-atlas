@@ -81,3 +81,9 @@ test('board racks carry cabinet depth + vendor rail span; parseBoard validates a
  assert.throws(()=>parseBoard(bad({depthMm:50})),/depthMm/);assert.throws(()=>parseBoard(bad({railSpanMm:{min:900,max:800}})),/railSpanMm/);assert.throws(()=>parseBoard(bad({depthMm:1000,railSpanMm:{min:200,max:1100}})),/railSpanMm/);
  assert.equal(parseBoard(bad({depthMm:undefined,railSpanMm:undefined})).racks[0].depthMm,undefined);
 });
+import {dcSummary} from '../src/dc/summary.ts';
+test('undefined KPIs: no racks → uTotal 0; IT load 0 (Engineering shows — for PUE / Rack U)',()=>{
+ const {board,siteId}=addDcSite(blank(),'DC',{rowsPerHall:2,racksPerRow:4,maxBoardRacks:0}),c=calc(board,siteId)!;
+ assert.equal(board.racks.length,0);assert.equal(c.uTotal,0);assert.equal(c.itLoadKW,0);
+ assert.match(dcSummary(board,siteId,{format:'markdown'}),/PUE/);
+});

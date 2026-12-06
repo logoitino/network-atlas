@@ -190,3 +190,20 @@ export function opticsForPort(d:Device,port:string):OpticKind[]{
  const fixed=(['LX','ZX','ER','ZR','CWDM10','CWDM25','DWDM10T','DWDM25T','BX25-U','BX25-D','T1G','T10G','GPON-OLT','GPON-ONT'] as const).filter(o=>SFP_OPTICS[o].rates.some(r=>rates.includes(r)));
  return ['SR','LR',...fixed,'DAC','empty'];
 }
+
+/** English article for a word or acronym read aloud ("an SR", "an LR", "a T10G", "an 800G", "a DAC"). */
+export function article(word:string):'a'|'an'{
+ const w=word.trim();if(!w)return 'a';
+ // acronyms / leading digits are spoken letter by letter or as numbers
+ if(/^[A-Z0-9][A-Z0-9-]*$/.test(w.split(/\s/)[0])){const f=w[0];if(/[0-9]/.test(f))return /^(8|11|18)/.test(w)?'an':'a';return 'AEFHILMNORSX'.includes(f)?'an':'a';}
+ return /^[aeiou]/i.test(w)?'an':'a';
+}
+/** What plugging a cable seats in a cage, in words: "an SR optic", "a T10G copper transceiver (10GBASE-T)", "the DAC plug". */
+export function seatedPhrase(optic:string):string{
+ if(optic==='DAC'||/^DAC/.test(optic))return 'the DAC plug';
+ if(optic==='T10G')return 'a 10GBASE-T copper transceiver (SFP+)';
+ if(optic==='T1G')return 'a 1000BASE-T copper transceiver (SFP)';
+ if(/^AEC/.test(optic))return 'the AEC plug';if(/^AOC/.test(optic))return 'the AOC plug';
+ const short=((transceivers as Record<string,{short?:string}>)[optic]?.short??optic).split(' · ')[0];
+ return `${article(short)} ${short} optic`;
+}

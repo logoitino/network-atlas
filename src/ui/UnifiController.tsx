@@ -3,7 +3,7 @@
    switches/APs (src/cli/unifi.ts) so the simulator behaves like the configured network. */
 import {useEffect,useMemo,useRef,useState,type CSSProperties,type ReactNode} from 'react';
 import {ports,type Board,type Device} from '../board';
-import {compileUnifi,defaultSite,gatewayOf,siteOf,unifiRole,validateSite,builtinProfiles,newNetwork,newWifi,newProfile,newRule,apBands,wanPorts,unifiPortName,type USite,type UNetwork,type UWifi,type UPoe} from '../cli/unifi';
+import {setupDefaults,setupProblems,siteFromSetup,COUNTRIES,type USetup,compileUnifi,defaultSite,gatewayOf,siteOf,unifiRole,validateSite,builtinProfiles,newNetwork,newWifi,newProfile,newRule,apBands,wanPorts,unifiPortName,type USite,type UNetwork,type UWifi,type UPoe} from '../cli/unifi';
 import {portStat} from '../portTelemetry';
 import {SIGNATURES} from '../net/ips';
 
@@ -32,7 +32,8 @@ const S:Record<string,CSSProperties>={
 const T=({children}:{children:ReactNode})=><div style={{overflowX:'auto',maxWidth:'100%'}}><table style={{...S.table,minWidth:640}}>{children}</table></div>;
 const Card=({title,right,children}:{title:string;right?:ReactNode;children:ReactNode})=><div style={S.card}><div style={S.bar}><h4 style={S.h}>{title}</h4>{right}</div>{children}</div>;
 
-export function UnifiController({board,device,onChange}:{board:Board;device:Device;onChange:(b:Board)=>void}){
+export function UnifiController({board,device,onChange,onClearNotices}:{board:Board;device:Device;onChange:(b:Board)=>void;/** called when the controller opens, so the host can drop stale inspector notices */onClearNotices?:()=>void}){
+ useEffect(()=>{onClearNotices?.();},[]); // eslint-disable-line react-hooks/exhaustive-deps
  const gw=gatewayOf(board,device);
  const rootRef=useRef<HTMLDivElement>(null);const [width,setWidth]=useState(1000);
  useEffect(()=>{const el=rootRef.current;if(!el||typeof ResizeObserver==='undefined')return;const ro=new ResizeObserver(e=>setWidth(e[0].contentRect.width));ro.observe(el);return ()=>ro.disconnect();},[]);
@@ -42,7 +43,7 @@ export function UnifiController({board,device,onChange}:{board:Board;device:Devi
  const [msg,setMsg]=useState<{problems:string[];notes:string[]}>({problems:[],notes:[]});
  const problems=useMemo(()=>gw&&draft?validateSite(board,gw,draft):[],[board,gw,draft]);
  if(!gw)return <div style={{...S.root,display:'block',padding:24}}><h3 style={S.h}>UniFi Network</h3><p style={{color:MUTED}}>{device.name} is managed by the UniFi Network application. Add a UniFi OS gateway (Dream Machine, Cloud Gateway or Dream Router) to this lab to adopt and configure it.</p></div>;
- if(!draft)return <div style={{...S.root,display:'block',padding:24}}><h3 style={S.h}>Set up UniFi Network on {gw.name}</h3><p style={{color:MUTED}}>Creates the Default network (192.168.1.0/24) and adopts the UniFi switches and access points in this lab.</p><button style={S.primary} onClick={()=>setDraft(defaultSite(board,gw))}>Set up site</button></div>;
+ if(!draft)return <SetupWizard board={board} gw={gw} onDone={site=>{const r=compileUnifi(board,gw.id,site);setMsg({problems:r.problems,notes:r.notes});if(!r.problems.length){onChange(r.board);setDraft(structuredClone(site));}}} problems={msg.problems}/>;
  const set=(fn:(s:USite)=>void)=>{const s=structuredClone(draft);fn(s);setDraft(s);};
  const apply=()=>{const r=compileUnifi(board,gw.id,draft);setMsg({problems:r.problems,notes:r.notes});if(!r.problems.length)onChange(r.board);};
  const dirty=JSON.stringify(draft)!==JSON.stringify(siteOf(gw)??null);
@@ -147,3 +148,37 @@ function WifiRow({w,nets,onChange,onDelete}:{w:UWifi;nets:UNetwork[];onChange:(w
   <td style={S.td}><input type="checkbox" checked={w.enabled} onChange={e=>up(x=>{x.enabled=e.target.checked;})}/></td><td style={S.td}><button style={S.btn} onClick={onDelete}>Delete</button></td></tr>;}
 const PoeSel=({v,onChange}:{v:UPoe;onChange:(v:UPoe)=>void})=><select style={S.input} value={v} onChange={e=>onChange(e.target.value as UPoe)}><option value="auto">PoE+ (auto)</option><option value="pasv24">24V passive</option><option value="passthrough">Passthrough</option><option value="off">Off</option></select>;
 export default UnifiController;
+
+/** One labelled wizard row (module level so inputs keep focus while typing). */
+const F=({l,children}:{l:string;children:ReactNode})=><label style={{display:'grid',gridTemplateColumns:'minmax(110px,150px) 1fr',alignItems:'center',gap:8,margin:'6px 0'}}><span style={{color:MUTED,fontSize:13}}>{l}</span>{children}</label>;
+/** UniFi OS first-run setup, compact and pre-filled: site, country/time zone, owner account, internet, default network, optional WiFi. */
+function SetupWizard({board,gw,onDone,problems}:{board:Board;gw:Device;onDone:(s:USite)=>void;problems:string[]}){
+ const [u,setU]=useState<USetup>(()=>setupDefaults(board,gw));const [step,setStep]=useState(0);const [tried,setTried]=useState(false);
+ const up=(fn:(x:USetup)=>void)=>{const c=structuredClone(u);fn(c);setU(c);};const errs=setupProblems(u);
+ const STEPS=['Site','Owner account','Internet','Network & WiFi'];const stepErr=(i:number)=>errs.filter(e=>i===0?/site name/i.test(e):i===1?/^Admin/.test(e):i===2?/internet|PPPoE/i.test(e):/Default network|WiFi/.test(e));
+ const wans=wanPorts(gw);
+ return <div style={{...S.root,display:'block',padding:16,background:'#f6f7f9'}}>
+  <div style={{maxWidth:540,margin:'0 auto',background:'#fff',border:`1px solid ${LINE}`,borderRadius:12,padding:'16px 18px',boxShadow:'0 1px 3px rgba(0,0,0,.05)'}}>
+   <div style={{display:'flex',alignItems:'center',gap:10,marginBottom:4}}><span style={{width:28,height:28,borderRadius:7,background:BLUE,color:'#fff',display:'grid',placeItems:'center',fontWeight:700}}>U</span><div><h3 style={{...S.h,fontSize:16}}>Set up {gw.name}</h3><div style={{color:MUTED,fontSize:12}}>UniFi Network · {wans.length?`${wans.length} WAN port${wans.length>1?'s':''}`:'WAN on the last port'} · {board.devices.filter(d=>d.id!==gw.id&&(unifiRole(d)==='switch'||unifiRole(d)==='ap')).length} UniFi devices to adopt</div></div></div>
+   <div style={{display:'flex',gap:6,margin:'12px 0 10px',flexWrap:'wrap'}}>{STEPS.map((t,i)=><button key={t} onClick={()=>setStep(i)} style={{...S.btn,padding:'3px 10px',fontSize:12,...(i===step?{background:'#eef4ff',borderColor:BLUE,color:BLUE}:{}),...(tried&&stepErr(i).length?{borderColor:'#ff7875'}:{})}}>{i+1}. {t}</button>)}</div>
+   {step===0&&<><F l="Site name"><input style={S.input} value={u.name} onChange={e=>up(x=>{x.name=e.target.value;})}/></F>
+    <F l="Country / region"><select style={S.input} value={u.country} onChange={e=>up(x=>{x.country=e.target.value;x.timezone=COUNTRIES.find(c=>c[0]===e.target.value)?.[2]??x.timezone;})}>{COUNTRIES.map(c=><option key={c[0]} value={c[0]}>{c[1]}</option>)}</select></F>
+    <F l="Time zone"><input style={S.input} value={u.timezone} onChange={e=>up(x=>{x.timezone=e.target.value;})}/></F>
+    <div style={{color:MUTED,fontSize:12}}>Country sets the allowed WiFi channels and transmit power; the time zone stamps logs and schedules.</div></>}
+   {step===1&&<><F l="Username"><input style={S.input} autoComplete="off" value={u.admin.user} onChange={e=>up(x=>{x.admin.user=e.target.value;})}/></F>
+    <F l="Password"><input style={S.input} type="password" autoComplete="new-password" value={u.admin.password} placeholder="8+ characters, letters and numbers" onChange={e=>up(x=>{x.admin.password=e.target.value;})}/></F>
+    <div style={{color:MUTED,fontSize:12}}>Local owner account for the console and SSH on UniFi devices (no cloud sign-in in the lab).</div></>}
+   {step===2&&<><F l="WAN port"><select style={S.input} value={u.wan.port} onChange={e=>up(x=>{x.wan.port=e.target.value;})}>{(wans.length?wans:[u.wan.port]).map(p=><option key={p} value={p}>{unifiPortName(gw,p)}</option>)}</select></F>
+    <F l="Connection"><select style={S.input} value={u.wan.mode} onChange={e=>up(x=>{x.wan.mode=e.target.value as 'dhcp';})}><option value="dhcp">DHCP (most cable/fibre ONTs)</option><option value="static">Static IP</option><option value="pppoe">PPPoE (DSL/fibre login)</option></select></F>
+    {u.wan.mode==='static'&&<><F l="IP address"><input style={S.input} value={u.wan.ip??''} placeholder="203.0.113.10" onChange={e=>up(x=>{x.wan.ip=e.target.value;})}/></F><F l="Subnet mask"><input style={S.input} value={u.wan.mask??''} placeholder="255.255.255.0" onChange={e=>up(x=>{x.wan.mask=e.target.value;})}/></F><F l="Gateway"><input style={S.input} value={u.wan.gw??''} placeholder="203.0.113.1" onChange={e=>up(x=>{x.wan.gw=e.target.value;})}/></F></>}
+    {u.wan.mode==='pppoe'&&<><F l="Username"><input style={S.input} value={u.wan.pppoe?.user??''} onChange={e=>up(x=>{x.wan.pppoe={...(x.wan.pppoe??{user:'',password:''}),user:e.target.value};})}/></F><F l="Password"><input style={S.input} type="password" value={u.wan.pppoe?.password??''} onChange={e=>up(x=>{x.wan.pppoe={...(x.wan.pppoe??{user:'',password:''}),password:e.target.value};})}/></F><F l="VLAN (optional)"><input style={S.input} value={u.wan.pppoe?.vlan??''} placeholder="e.g. 10" onChange={e=>up(x=>{const v=Number(e.target.value);x.wan.pppoe={...(x.wan.pppoe??{user:'',password:''}),...(v?{vlan:v}:{vlan:undefined})};})}/></F></>}</>}
+   {step===3&&<><F l="Gateway / subnet"><input style={S.input} value={u.lan} onChange={e=>up(x=>{x.lan=e.target.value;})}/></F>
+    <F l="DHCP server"><span><input type="checkbox" checked={u.dhcp} onChange={e=>up(x=>{x.dhcp=e.target.checked;})}/> Hand out addresses on the Default network</span></F>
+    <F l="WiFi name (optional)"><input style={S.input} value={u.ssid??''} placeholder="Leave empty to add WiFi later" onChange={e=>up(x=>{x.ssid=e.target.value;})}/></F>
+    {u.ssid?<F l="WiFi password"><input style={S.input} type="password" value={u.psk??''} onChange={e=>up(x=>{x.psk=e.target.value;})}/></F>:null}</>}
+   {tried&&errs.length>0&&<div style={{...S.err,marginTop:10,marginBottom:0}}>{errs.map(e=><div key={e}>{e}</div>)}</div>}
+   {problems.length>0&&<div style={{...S.err,marginTop:10,marginBottom:0}}>{problems.map(e=><div key={e}>{e}</div>)}</div>}
+   <div style={{display:'flex',justifyContent:'space-between',marginTop:14}}><button style={{...S.btn,visibility:step?'visible':'hidden'}} onClick={()=>setStep(step-1)}>Back</button>
+    {step<STEPS.length-1?<button style={S.primary} onClick={()=>{if(stepErr(step).length){setTried(true);return;}setStep(step+1);}}>Next</button>:<button style={S.primary} onClick={()=>{setTried(true);if(!errs.length)onDone(siteFromSetup(board,gw,u));}}>Finish setup</button>}</div>
+  </div></div>;
+}

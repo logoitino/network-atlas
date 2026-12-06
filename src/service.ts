@@ -39,7 +39,7 @@ export function servicePorts(d:Device):ServicePort[]{
  for(const {face,s} of faces){
   for(const j of s.jacks){
    if(!out.some(p=>p.port==='Con1')&&j.type==='rj45'&&j.conn==='management'&&/console|^con\b|serial/i.test(j.label)&&!/serial \d/i.test(j.label))out.push({port:'Con1',kind:'console',conn:'RJ45-console',label:`Console (RJ-45) · ${j.label}`,x:j.x+j.w/2,y:j.y+j.h/2,face});
-   if(!out.some(p=>p.port==='Con2')&&/usb[- ]?c?.*console|console.*usb|micro-usb/i.test(j.label))out.push({port:'Con2',kind:'console',conn:'USB-console',label:`USB console · ${j.label}`,x:j.x+j.w/2,y:j.y+j.h/2,face});
+   if(!out.some(p=>p.port==='Con2')&&/usb[- ]?c?.*console|console.*usb|micro-usb/i.test(j.label)&&!/idrac|ilo/i.test(j.label))out.push({port:'Con2',kind:'console',conn:'USB-console',label:`USB console · ${j.label}`,x:j.x+j.w/2,y:j.y+j.h/2,face});
   }
  }
  if(d.kind==='workstation'){const usb=faces.flatMap(({face,s})=>s.jacks.filter(j=>j.type==='usb').map(j=>({j,face})))[0];out.push({port:'Usb1',kind:'usb',conn:'USB',label:'USB (USB-serial / USB-C console)',x:usb?usb.j.x:0,y:usb?usb.j.y:0,face:usb?.face??'front'});}

@@ -5,7 +5,8 @@ import type {NetRuntime} from '../net/types.ts';
 import {deviceRole,ROLE_STYLE,type Role} from '../roles.ts';
 import {rateLabel} from '../portTelemetry.ts';
 import {pathReport,applyFix,internetNode,type PathHop,type PathLink,type PathReport,type Suggestion} from './endToEnd.ts';
-import {setCableLength,ENDPOINT_ROLES,lengthLabel,stockLengthFor,type LengthPart} from './lengths.ts';
+import {setCableLength,ENDPOINT_ROLES,lengthLabel,type LengthPart} from './lengths.ts';
+import {orderPlan} from './order.ts';
 import type {Verdict} from './budget.ts';
 import {ENCAP_OVERHEAD,type Encap,type PathPerformance} from './performance.ts';
 import './path.css';
@@ -77,7 +78,7 @@ function LengthEditor({link,onSet}:{link:PathLink;onSet:(m:number|undefined)=>vo
  </form>;
 }
 
-function LinkCard({hop,next,link,open,onToggle,onSetLength}:{hop:PathHop;next:PathHop;link:PathLink;open:boolean;onToggle:()=>void;onSetLength:(m:number|undefined)=>void}){
+function LinkCard({board,hop,next,link,open,onToggle,onSetLength}:{board:Board;hop:PathHop;next:PathHop;link:PathLink;open:boolean;onToggle:()=>void;onSetLength:(m:number|undefined)=>void}){
  const b=link.budget,v:Verdict=!link.up?'fail':b?.verdict??'unknown',r=b?.reach;
  return <div className={`pi-link ${v}`}>
   <div className="pi-rail" style={{background:link.wireless?`repeating-linear-gradient(${link.color} 0 5px,transparent 5px 9px)`:link.color}}/>
@@ -98,7 +99,7 @@ function LinkCard({hop,next,link,open,onToggle,onSetLength}:{hop:PathHop;next:Pa
      <dt>Status</dt><dd>{link.reason}</dd>
     </dl>
    </div>
-   {!link.wireless&&<><h4>Length <span className={`pi-lenbadge ${lengthLabel(link.length).tone}`}>{lengthLabel(link.length).badge}</span></h4><LengthBar link={link}/>{(()=>{const st=stockLengthFor(link.cableType,link.length.wan?link.length.wan.handoffM:link.length.premisesM);return st&&link.length.premisesM<=100?<p className="pi-note">Order the {st} m stock length{link.length.confidence!=='measured'?' once the run is measured':''}.</p>:null;})()}</>}
+   {!link.wireless&&<><h4>Length <span className={`pi-lenbadge ${lengthLabel(link.length).tone}`}>{lengthLabel(link.length).badge}</span></h4><LengthBar link={link}/>{(()=>{const c=board.cables.find(x=>x.id===link.cableId);const P=c&&orderPlan(board,c);return P?<p className="pi-note">{P.picked!==undefined?`Ordered ${P.picked} m for a ${P.confidence==='measured'?'':'≈ '}${P.runText} run${P.fits?'':' — too short'}.`:P.autoLabel.replace(/^Auto: /,'Order: ')}</p>:null;})()}</>}
    {r&&r.limitM>0&&<><h4>Reach <span className="pi-sub">{r.standard} on {b!.mediumLabel}</span></h4><Gauge pct={r.pct} verdict={r.verdict} label={r.note}/><div className="pi-gauge-scale"><span>{fmtM(r.lengthM)} used</span><span>limit {fmtM(r.limitM)}</span></div><p className="pi-note">{r.note}</p></>}
    {b?.optical&&<><h4>Optical budget <span className="pi-sub">{b.optical.standard} @ {b.optical.wavelengthNm} nm</span></h4><BudgetTable o={b.optical}/></>}
    {b?.access&&(b.access.kind==='dsl'||b.access.kind==='coax')&&<><h4>Provider access <span className="pi-sub">{b.access.label}</span></h4><p className="pi-note">{b.access.note}</p></>}
@@ -200,7 +201,7 @@ export default function PathInspector({board,rt,fromId,onChange,onFocus,onClose,
    <div className="pi-body">
     <ol className="pi-timeline">{report.hops.map((h,i)=>{const nx=report.hops[i+1];return <li key={h.deviceId+i}>
      <HopRow hop={h} last={!nx} onFocus={onFocus}/>
-     {h.link&&nx&&<LinkCard hop={h} next={nx} link={h.link} open={Boolean(open[i])} onToggle={()=>setOpen(o=>({...o,[i]:!o[i]}))} onSetLength={m=>onChange(setCableLength(board,h.link!.cableId!,m),m===undefined?'Cable length reset to the estimate.':`Cable length set to ${m} m.`)}/>}
+     {h.link&&nx&&<LinkCard board={board} hop={h} next={nx} link={h.link} open={Boolean(open[i])} onToggle={()=>setOpen(o=>({...o,[i]:!o[i]}))} onSetLength={m=>onChange(setCableLength(board,h.link!.cableId!,m),m===undefined?'Cable length reset to the estimate.':`Cable length set to ${m} m.`)}/>}
     </li>;})}</ol>
     <aside className="pi-side">
      {report.performance&&<Performance p={report.performance} onFocus={onFocus}/>}

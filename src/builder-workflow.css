@@ -1186,3 +1186,30 @@ svg.builder-diagram.is-panning{background:transparent!important}
 .dnd-swap-3d{position:fixed;z-index:40;left:80px;bottom:24px;width:min(440px,calc(100vw - 110px));pointer-events:none}
 .dnd-swap-3d .dnd-swap{position:relative;left:0;bottom:0;width:100%;pointer-events:auto}
 .an-auto{display:block;flex-basis:100%;color:#047857;font-size:11px}
+/* QA29f #3: only the host's close bar floats; the career path's own heading flows normally and leaves room for × */
+.career-host .career .career-head{position:static;top:auto;right:auto;padding:12px 52px 10px 16px;border-bottom:1px solid #e3eaed}
+/* QA29f #6: carried cable = small connector head up-right of the pointer, cable hanging from it; the target stays visible */
+.dnd-carry-free{position:absolute;z-index:8;pointer-events:none;width:0;height:0;will-change:transform}
+.dnd-carry-free .dnd-carry-headonly{position:absolute;left:14px;top:-58px;filter:drop-shadow(0 5px 6px rgba(15,23,42,.35))}
+.dnd-carry-free .dnd-carry-tail{position:absolute;left:-58px;top:-26px;overflow:visible}
+.dnd-carry-free .dnd-carry-tail path{fill:none;stroke-linecap:round;opacity:.9}
+.dnd-carry-free .dnd-carry-chip{position:absolute;left:40px;top:-30px;white-space:nowrap;padding:2px 7px;border-radius:999px;background:rgba(15,23,42,.82);color:#fff;font-size:10.5px;font-weight:600}
+.dnd-carry-head{transform:translate(10px,calc(-100% - 8px))}
+/* QA29f #21: dock the 2D swap bench bottom-right (Live guide's spot, hidden while a swap runs) so it never covers the legend */
+.map-stage>.dnd-swap{left:auto;right:12px;bottom:12px}
+/* QA29f #13/#14: optics tray lists the board's real transceivers with part numbers, in a scrollable strip; no text selection while dragging */
+.dnd-optics-tray{max-width:calc(100% - 90px);user-select:none;-webkit-user-select:none}
+.dnd-optics-tray .strip{display:flex;gap:6px;overflow-x:auto;scroll-snap-type:x proximity;scrollbar-width:thin;max-width:min(760px,calc(100vw - 520px))}
+.dnd-optics-tray .strip button{scroll-snap-align:start;flex:0 0 auto;min-width:86px}
+.dnd-optics-tray .strip small{font-size:9.5px;color:#475569;font-family:ui-monospace,monospace}
+.dnd-optics-tray .arrow{flex-direction:row;font-size:16px;padding:2px 7px;cursor:pointer}
+.dnd-optics-tray .empty{color:#64748b}
+.dtray,.tray-strip,.dtray-tile{user-select:none;-webkit-user-select:none}
+.tray-arrow{flex:0 0 auto;align-self:stretch;width:26px;border:0;border-radius:8px;background:#e8eef2;color:#14232b;font-size:18px;font-weight:700;cursor:pointer}
+.tray-arrow:hover{background:#d5e1e7}
+/* QA29f #23: 0U strip labels sit above/below the strip; the 0U drag ghost is the strip itself (no white card) */
+.builder-diagram .zerou-name text{font:700 11px system-ui;fill:#14232b;paint-order:stroke;stroke:#f6f8f9;stroke-width:3px}
+.builder-diagram .zerou-name text.sub{font-weight:600;font-size:9.5px;fill:#5b6d76}
+.palette-ghost.dnd-device-ghost.is-zerou{background:transparent;border:0;box-shadow:none;padding:0;filter:drop-shadow(0 12px 14px rgba(15,23,42,.35))}
+.palette-ghost.dnd-device-ghost.is-zerou>span{background:rgba(15,23,42,.82);color:#fff;border-radius:999px;padding:2px 8px}
+.palette-ghost.dnd-device-ghost.is-zerou .dnd-ghost-panel .panel-preview{background:transparent}

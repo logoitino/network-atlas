@@ -17,6 +17,7 @@ function seed():{board:Board;siteId:string}{
   for(let i=0;i<8;i++){const rk=board.racks[i].id;for(let u=1;u<=20;u+=2)board.devices.push({...make('server',u),id:`s${i}-${u}`,name:`srv-${i}-${u}`,rack:rk,unit:u});}
   board=addAiRow(board,siteId,'hall-1',{count:6});return {board,siteId};}
  if(mode==='setup')return {board:blank(),siteId:'new-dc'};
+ if(mode==='planned'){const r=addDcSite(blank(),'Data center',{rowsPerHall:4,racksPerRow:8,maxBoardRacks:0});return {board:r.board,siteId:r.siteId};}
  if(mode==='setup-pod'){const b=planNetwork(defaultRequest('data-center')).board;return {board:{...b,sites:[],racks:b.racks.map(({site:_s,zone:_z,...r})=>r)},siteId:'new-dc'};}
  let {board,siteId}=addDcSite(blank(),'Ashburn DC1',{rowsPerHall:4,racksPerRow:10,kWPerRack:8,containment:'hot',redundancy:'2N'});
  for(let i=0;i<6;i++){const rk=board.racks[i].id;for(let u=1;u<=30;u+=2)board.devices.push({...make('server',u),id:`s${i}-${u}`,name:`srv-${i}-${u}`,rack:rk,unit:u});}

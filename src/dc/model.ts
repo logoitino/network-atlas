@@ -587,7 +587,7 @@ export function calc(board:Board,site:Site|string,o:{traffic?:number}={}):DcCalc
  const uUsed=racks.reduce((a,x)=>a+x.uUsed,0),uTotal=racks.filter(x=>x.rackId).reduce((a,x)=>a+x.uTotal,0);
  return {itLoadKW,designKW,sizingKW,perRackKW:racks.length?r2(sizingKW/racks.length):0,pue,facilityKW,coolingKW,coolingTons,crahCapacityKW,crahNeeded,crahInstalled,
   airflowCFM:[Math.round(airKW*CFM_PER_KW[0]),Math.round(airKW*CFM_PER_KW[1])],
-  ups:{model:`${upsSpec.vendor} ${upsSpec.model}${m.electrical.ups.modules&&upsSpec.moduleKva?` (${m.electrical.ups.modules} × ${upsSpec.moduleKva} kW modules)`:''}`,unitKW,needed,installed,installedKVA:Math.round(installed*unitKW*upsSpec.kva/upsSpec.kW),requiredKVA:Math.round(sizingKW/.95),runtimeMin,battery:upsSpec.battery},
+  ups:{model:`${upsSpec.vendor} ${m.electrical.ups.modules&&upsSpec.moduleKva?upsSpec.model.replace(/\s*\([^)]*modules\)/,''):upsSpec.model}${m.electrical.ups.modules&&upsSpec.moduleKva?` (${m.electrical.ups.modules} × ${upsSpec.moduleKva} kW modules)`:''}`,unitKW,needed,installed,installedKVA:Math.round(installed*unitKW*upsSpec.kva/upsSpec.kW),requiredKVA:Math.round(sizingKW/.95),runtimeMin,battery:upsSpec.battery},
   generator:{model:`${gen.vendor} ${gen.model}`,unitKW:gen.kW,needed:genNeeded,installed:m.electrical.generator.count,loadKW:genLoad,fuelHours},
   chiller:{model:ch.label,tons:ch.tons,installed:m.mechanical.chiller.count,needed:Math.max(1,Math.ceil(coolingTons/ch.tons))},
   feeds,racks,trays,fibre,uUsed,uTotal,uPct:uTotal?Math.round(uUsed/uTotal*100):0,maxFloorKgM2:Math.max(0,...racks.map(x=>x.floorKgM2)),floorLimitKgM2:m.halls.some(h=>h.raisedFloorMm)?1220:2440,topology};

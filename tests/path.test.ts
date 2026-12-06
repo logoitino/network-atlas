@@ -410,3 +410,28 @@ test('assumptions are surfaced with actions; estimated lengths are labelled ever
  assert.equal(w.client.source,'spec');assert.equal(w.client.standard,'Wi-Fi 6E');assert.equal(w.client.streams,2);
  assert.ok(hr.assumptions.some(a=>a.kind==='wifi'&&a.action==='place-sites'),'assumed RSSI is surfaced');
 });
+
+import {orderPlan} from '../src/path/order.ts';
+test('cable order: Auto names the stock length for the run and never mutates after a pick; lengths ignore icon spacing',()=>{
+ const b=planNetwork(defaultRequest('commercial')).board,pc=b.devices.find(d=>d.name==='PC-1')!;
+ const c=b.cables.find(x=>x.type==='om4-lc-lc'&&cableLength(b,x).premisesM>5&&cableLength(b,x).premisesM<30)!;assert.ok(c,'an OM4 uplink run');
+ const p=orderPlan(b,c)!;assert.ok(p.stock!==undefined&&p.choices.includes(p.stock)&&p.stock>=p.runM,'Auto picks the shortest stocked length that spans the run');
+ assert.match(p.autoLabel,new RegExp(`^Auto: ${p.stock} m stock cord for a ≈ [\\d.]+ m run$`));
+ // a desk run longer than any stocked patch cord is cut to length, never a non-stock "29.5 m"
+ const desk=b.cables.find(x=>x.a.device===pc.id||x.b.device===pc.id)!,pd=orderPlan(b,desk)!;
+ if(pd.stock===undefined)assert.match(pd.autoLabel,/cut to length/);else assert.ok(pd.choices.includes(pd.stock));
+ // pick a stock length: the Auto label and the run do not change, the pick is reported as ordered
+ const picked=setCableLength(b,c.id,p.choices[0]),p2=orderPlan(picked,picked.cables.find(x=>x.id===c.id)!)!;
+ assert.equal(p2.autoLabel,p.autoLabel);assert.equal(p2.runM,p.runM);assert.equal(p2.picked,p.choices[0]);assert.equal(p2.fits,p.choices[0]+.05>=p.runM);
+ // a non-stock value is a measured run
+ const meas=setCableLength(b,c.id,27.5),p3=orderPlan(meas,meas.cables.find(x=>x.id===c.id)!)!;
+ assert.equal(p3.confidence,'measured');assert.equal(p3.runM,27.5);assert.equal(p3.stock,30);assert.equal(p3.autoLabel,'Auto: 30 m stock cord for a 27.5 m run');
+ // moving icons on the map does not change any length (no rack/floor geometry here)
+ const moved={...b,devices:b.devices.map(d=>({...d,x:d.x+137,y:d.y-61}))};
+ for(const x of b.cables.slice(0,30))assert.equal(cableLength(moved,moved.cables.find(y=>y.id===x.id)!).meters,cableLength(b,x).meters);
+ const small=blank(),a:Device={...make('switch',0),id:'s1'},z:Device={...make('switch',1),id:'s2',x:make('switch',1).x+300};small.devices=[a,z];
+ const sc=wire(a,'Cu1',z,'Cu1','cat6-ethernet');small.cables=[sc];const L1=cableLength(small,sc);
+ small.devices[1]={...z,x:z.x+900};assert.equal(cableLength(small,sc).meters,L1.meters,'switch-to-switch typical length is stable');assert.equal(L1.confidence,'typical');
+ // path tool and card agree
+ const r=pathReport(b,pc.id,'internet');assert.equal(r.hops[0].link!.length.premisesM,pd.runM);
+});

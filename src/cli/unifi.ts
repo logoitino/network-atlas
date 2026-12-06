@@ -23,7 +23,7 @@ export type UWan={port:string;mode:'dhcp'|'static'|'pppoe';ip?:string;mask?:stri
 export type USite={version:1;name:string;networks:UNetwork[];wifi:UWifi[];profiles:UPortProfile[];ports:Record<string,Record<string,UPort>>;
  rules:URule[];forwards:UForward[];wan:{wan1:UWan;wan2?:UWan;mode:'failover'|'load-balance'};lanPort?:string;
  vpn:{wireguard?:{enabled:boolean;port:number;subnet:string;peers:{name:string;ip:string;publicKey?:string;endpoint?:string}[]};siteToSite:{name:string;peer:string;psk?:string;remoteSubnets:string[];enabled:boolean}[];teleport:boolean};ha?:{peer:string;port:string};
- ids:'off'|'notify'|'block';idsSuppress?:string[];natLoopback?:boolean;radios?:Record<string,{ch24?:number;ch5?:number;txDbm?:number}>;dns?:string[];adopted?:string[]};
+ ids:'off'|'notify'|'block';idsSuppress?:string[];natLoopback?:boolean;radios?:Record<string,{ch24?:number;ch5?:number;txDbm?:number}>;dns?:string[];adopted?:string[];country?:string;timezone?:string;admin?:{user:string;password:string}};
 
 const IS_GW=/^(udm|ucg|udr|uxg|usg|ux\d|express|ucg-)/i;
 const IS_SW=/^(usw|us-|uswed|usw-)/i;
@@ -87,6 +87,19 @@ function wanLease(b:Board,gw:Device,w:UWan):{ip:string;mask:string;gw:string;via
  return {error:'the upstream DHCP pool is exhausted'};}
 
 /** Compile the site onto the gateway + adopted devices. Returns the new board (or problems). */
+/** First-run wizard values → a ready site (UniFi's own setup: name, country/time zone, owner account, internet, default network, optional WiFi). */
+export type USetup={name:string;country:string;timezone:string;admin:{user:string;password:string};wan:UWan;lan:string;dhcp:boolean;ssid?:string;psk?:string};
+export const COUNTRIES:[string,string,string][]=[['US','United States','America/Denver'],['CA','Canada','America/Toronto'],['GB','United Kingdom','Europe/London'],['DE','Germany','Europe/Berlin'],['FR','France','Europe/Paris'],['NZ','New Zealand','Pacific/Auckland'],['AU','Australia','Australia/Sydney'],['WS','Samoa','Pacific/Apia'],['JP','Japan','Asia/Tokyo'],['SG','Singapore','Asia/Singapore'],['IN','India','Asia/Kolkata'],['BR','Brazil','America/Sao_Paulo']];
+export function setupDefaults(b:Board,gw:Device):USetup{const d=defaultSite(b,gw);return {name:'Default',country:'US',timezone:'America/Denver',admin:{user:'admin',password:''},wan:{...d.wan.wan1},lan:'192.168.1.1/24',dhcp:true,ssid:'',psk:''};}
+export function setupProblems(u:USetup):string[]{const p:string[]=[];if(!u.name.trim())p.push('Enter a site name.');if(!/^[a-z_][a-z0-9_.-]{2,31}$/i.test(u.admin.user))p.push('Admin username: 3-32 letters, digits, dot, dash or underscore.');
+ if(u.admin.password.length<8||!/[A-Za-z]/.test(u.admin.password)||!/\d/.test(u.admin.password))p.push('Admin password: at least 8 characters with a letter and a number.');
+ const m=u.lan.match(/^(\d+\.\d+\.\d+\.\d+)\/(\d+)$/);if(!m||!isIp(m[1])||+m[2]<8||+m[2]>30)p.push('Default network: gateway address as A.B.C.D/len (8-30).');
+ if(u.wan.mode==='static'&&(!isIp(u.wan.ip??'')||!isIp(u.wan.mask??'')||!isIp(u.wan.gw??'')))p.push('Static internet: IP address, subnet mask and gateway are required.');
+ if(u.wan.mode==='pppoe'&&(!u.wan.pppoe?.user||!u.wan.pppoe?.password))p.push('PPPoE: the username and password from your ISP are required.');
+ if(u.ssid&&(u.psk??'').length<8)p.push('WiFi password: 8-63 characters.');return p;}
+export function siteFromSetup(b:Board,gw:Device,u:USetup):USite{const s=defaultSite(b,gw);s.name=u.name.trim();s.country=u.country;s.timezone=u.timezone;s.admin={...u.admin};s.wan.wan1={...u.wan};
+ const [ip,len]=u.lan.split('/');const mask=len2mask(+len);const net=s.networks[0];net.subnet=u.lan;const base=(ip2n(ip)&ip2n(mask))>>>0,bc=(base|(~ip2n(mask)>>>0))>>>0;
+ net.dhcp={enabled:u.dhcp,start:n2ip(Math.min(bc-1,base+(+len<=24?100:2))),end:n2ip(bc-1),leaseH:24};if(u.ssid)s.wifi.push(newWifi(u.ssid,net.id,u.psk,['2.4','5'],'wpa2'));return s;}
 export function compileUnifi(b:Board,gwId:string,site?:USite):{board:Board;problems:string[];notes:string[]}{
  const gw0=b.devices.find(d=>d.id===gwId);if(!gw0)return {board:b,problems:['Gateway not found'],notes:[]};
  const s=structuredClone(site??siteOf(gw0)??defaultSite(b,gw0));const problems=validateSite(b,gw0,s);if(problems.length)return {board:b,problems,notes:[]};
@@ -115,6 +128,8 @@ export function compileUnifi(b:Board,gwId:string,site?:USite):{board:Board;probl
  n.services={...(n.services??{}),dns:{enabled:true,records:n.services?.dns?.records??[]},ssh:{enabled:true,version:2}};
  // NAT: masquerade every internal network out of whichever WAN carries the flow
  n.acls['UNIFI-NAT']={type:'standard',rules:s.networks.map((x,i)=>{const c=parseCidr(x.subnet)!;return {seq:(i+1)*10,action:'permit' as const,src:netOf(c.ip,c.mask),srcWild:maskToWild(c.mask)};})};
+ if(s.admin?.user)n.users=[{name:s.admin.user,privilege:15,secret:s.admin.password}]; // UniFi OS owner account = device SSH login
+ if(s.timezone)(n as {timezone?:string}).timezone=s.timezone;
  n.nat={overload:{acl:'UNIFI-NAT',iface:'(egress)'},hairpin:s.natLoopback!==false}; // UniFi enables NAT loopback (hairpin) by default
  ifc(lan).nat='inside';for(const sb of Object.values(ifc(lan).sub??{}))(sb as {nat?:string}).nat='inside';
  n.nat.forwards=s.forwards.filter(x=>x.enabled).map(f=>({name:f.name,proto:f.proto,outsidePort:f.port,inside:f.dst,...(f.dstPort?{insidePort:f.dstPort}:{}),...(f.wan==='wan2'&&w2?{outside:w2.ip}:f.wan==='wan1'&&w1?{outside:w1.ip}:{})}));

@@ -236,7 +236,7 @@ function qsfpEndProblem(d:Device,e:Endpoint,type:CableType):string{
  const cls=cageClass(d,e.port);
  if(!cls)return `${label} needs a QSFP28/QSFP56/QSFP-DD cage; ${title(d,e)} is ${endpointConnectorText(d,e.port)}.`;
  const optic=portOptic(d,e.port);
- if(!isQsfpOptic(optic))return `${title(d,e)} is a ${cls} cage with ${optic==='empty'?'no module':`a ${optic} SFP setting`}. Seat a ${cls} module that takes ${label}.`;
+ if(!isQsfpOptic(optic))return `${title(d,e)} is a ${cls} cage with ${optic==='empty'?'no module':`${/^[AEFHILMNORSX8]/.test(optic)?'an':'a'} ${optic} SFP setting`}. Seat a ${cls} module that takes ${label}.`;
  const o=QSFP_OPTICS[optic];
  if(!opticFitsCage(optic,cls))return `${title(d,e)} is a ${CAGE_TXT[cls]} cage; a ${o.cls} ${o.short} module does not fit.`;
  if(o.cable!==type&&!sameFibreFamily(o.cable,type)&&!(o as {alt?:readonly CableType[]}).alt?.includes(type))return `Optic/cable mismatch: ${title(d,e)} has ${o.short}, which takes ${CABLE_TYPES[o.cable].label}, not ${label}.`;

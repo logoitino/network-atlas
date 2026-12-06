@@ -79,3 +79,14 @@ test('Mgmt0: real RJ-45 OOB jack on managed switches/routers/firewalls, platform
  assert.equal(panelSpec(dev('x','firewall','pa-3220'),{side:'rear'}).jacks.filter(j=>/OOB management/.test(j.label)).length,0,'PA-3220: no duplicate rear mgmt (MGT is on the front)');
  const a=dev('a','switch','c9300-48p'),o=dev('o','switch','c9200-48p');const r=plugCable({...blank(),devices:[a,o]},{device:'a',port:'Mgmt0'},{device:'o',port:'Cu1'},'cat6-ethernet');assert.ok(r.board&&carrier(r.board,r.board.cables[0]),r.reason);
 });
+
+test('QA: server front = drive bays + control-panel ears; seated-optic wording and articles; rack stability (heaviest lowest)', async ()=>{
+ const {seatedPhrase,article}=await import('../src/hardware.ts');const {rackStabilityWarnings,mountWarning,rackPower}=await import('../src/power.ts');
+ for(const m of ['r760','r660','dl380-g11']){const f=panelSpec(dev('s','server',m),{side:'front'});assert.match(f.view,/drive bays/,m);assert.ok(!f.extras.some(e=>e.kind==='psu'),`${m} front has no PSUs`);
+  assert.ok(f.extras.some(e=>/Power button/.test(e.label??'')),m);assert.ok(f.jacks.some(j=>/iDRAC Direct|iLO service/.test(j.label)),m);assert.ok(f.extras.some(e=>/System ID/.test(e.label??'')),m);}
+ assert.equal(seatedPhrase('SR'),'an SR optic');assert.equal(seatedPhrase('LR'),'an LR optic');assert.match(seatedPhrase('T10G'),/^a 10GBASE-T copper transceiver/);assert.equal(seatedPhrase('DAC'),'the DAC plug');
+ assert.equal(article('CWDM4'),'a');assert.equal(article('800G'),'an');assert.equal(article('ER4'),'an');
+ const R={id:'r',name:'R',units:42};const heavy=dev('h','switch','c9407r',{rack:'r',unit:30}),light=dev('l','switch','c9300-48p',{rack:'r',unit:2});
+ const b={...blank(),racks:[R],devices:[heavy,light]} as Board;assert.equal(rackStabilityWarnings(b,'r').length,1);assert.match(rackStabilityWarnings(b,'r')[0],/heaviest gear at the bottom/);assert.ok(rackPower(b,'r').warnings.some(w=>/heaviest/.test(w)));
+ assert.match(mountWarning({...b,devices:[light]},{...heavy,rack:''},'r',30),/Rack stability/);assert.equal(mountWarning({...b,devices:[light]},{...heavy,rack:''},'r',1),'');
+});

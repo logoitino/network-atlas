@@ -3,6 +3,7 @@
 import {CABLE_TYPES,type Board,type Cable,type Device} from '../board.ts';
 import {realPortName} from '../references.ts';
 import type {NetConfig} from '../net/types.ts';
+import {psuFeeds,isPdu,pduFeed,servicePort} from '../service.ts';
 
 export type Layer=1|2|3|4|7;
 /** `tryNext` is a short imperative that fits on a button (≤ 42 chars); `tryWhy` carries any longer explanation. */
@@ -12,6 +13,28 @@ export const TRY_NEXT_MAX=42;
 const eq=(a:unknown,b:unknown)=>JSON.stringify(a??null)===JSON.stringify(b??null);
 const pn=(d:Device,p:string)=>{try{return realPortName(d,p);}catch{return p;}};
 const card=(c:TeachingCard)=>c;
+/** Power-supply card from the real feed state (cords to PDUs) when the device is cord-managed; null otherwise. */
+function psuCard(b:Board,d:Device):TeachingCard|null{
+ let f:ReturnType<typeof psuFeeds>;try{f=psuFeeds(b,d);}catch{f=undefined;}if(!f||!f.length)return null;
+ const fed=f.filter(x=>x.fed),feeds=new Set(fed.map(x=>x.feed)),missing=f.filter(x=>!x.fed),name=d.name;
+ const what=f.map(x=>`PSU ${x.psu}: ${x.fed?`${x.pdu} ${x.outlet} (feed ${x.feed})`:'no power — no cord to a powered PDU outlet'}`).join(' · ')+'.';
+ const want=(x:{psu:number})=>x.psu%2===1?'A':'B';
+ if(!fed.length)return card({title:`${name} has no power yet`,what,why:'In a rack with a PDU, a device is powered only through its cords: PSU 1 → PDU A, PSU 2 → PDU B.',layer:1,concept:'Power before cables: nothing links up until the PSUs have power.',tryNext:`Cord PSU ${missing[0].psu} to PDU ${want(missing[0])}`,tryWhy:'Rear view → drag a power cord from the PSU inlet to a free PDU outlet.',topics:['hardware']});
+ if(missing.length)return card({title:`${name} is on one feed only`,what,why:'It runs, but losing that PDU or feed takes it down — there is no redundancy yet.',layer:1,concept:'Redundant (1+1) power needs both PSUs fed from different feeds.',tryNext:`Cord PSU ${missing[0].psu} to PDU ${[...feeds][0]==='A'?'B':'A'}`,topics:['hardware']});
+ if(feeds.size<2&&f.length>1)return card({title:`${name}: both PSUs on feed ${[...feeds][0]}`,what,why:'Both cords go to the same feed, so one feed failure still drops the device.',layer:1,concept:'Put PSU 1 on feed A and PSU 2 on feed B.',tryNext:`Move PSU 2 to PDU ${[...feeds][0]==='A'?'B':'A'}`,topics:['hardware']});
+ return card({title:`${name}: redundant power on A and B`,what,why:'Each PSU is on its own feed: the device survives one PSU, one PDU or one feed failing.',layer:1,concept:'Redundant (1+1) power removes a single point of failure.',tryNext:'Run show environment',topics:['hardware']});
+}
+/** Teaching card for a power cord or console cable (service plane). */
+function serviceCard(b:Board,c:Cable,added:boolean):TeachingCard|null{
+ const a=b.devices.find(d=>d.id===c.a.device),z=b.devices.find(d=>d.id===c.b.device);if(!a||!z)return null;
+ if(c.media==='power'){const [pdu,pe,dev,de]=isPdu(a)?[a,c.a,z,c.b]:[z,c.b,a,c.a];const psu=servicePort(dev,de.port)?.psu??1,feed=isPdu(pdu)?pduFeed(pdu):'?';
+  let rest:{psu:number}[]=[];try{rest=psuFeeds(b,dev)?.filter(x=>!x.fed&&x.psu!==psu)??[];}catch{rest=[];}
+  return card({title:added?`Power cord: ${dev.name} PSU ${psu} → ${pdu.name}`:`Power cord removed from ${dev.name} PSU ${psu}`,what:`${dev.name} PSU ${psu} ${added?'now draws from':'no longer draws from'} ${pdu.name} ${pe.port} (feed ${feed}).`,
+   why:added?'Each PSU on its own feed (PSU 1 → A, PSU 2 → B) keeps the device up if one PDU or feed fails.':'With its cord gone the PSU has no input; if no other PSU is fed the device powers off.',layer:1,concept:'Power cords are the first cables in a rack — before any network cable.',
+   tryNext:added?(rest.length?`Cord PSU ${rest[0].psu} to PDU ${feed==='A'?'B':'A'}`:'Run show environment'):'Check the PSU LED went amber',topics:['hardware']});}
+ if(c.media==='console'){const dev=[a,z].find(d=>d.kind==='switch'||d.kind==='router'||d.kind==='firewall')??z;return card({title:added?`Console cable to ${dev.name}`:`Console cable removed from ${dev.name}`,what:added?`${a.name} ${c.a.port} ↔ ${z.name} ${c.b.port}.`:'Out-of-band access to this device is gone.',why:'The console port reaches the CLI even with no network configuration (9600 8N1).',layer:1,tryNext:added?'Open the console':undefined,topics:['interfaces']});}
+ return null;
+}
 const maskLen=(m:string)=>m.split('.').reduce((a,o)=>a+(Number(o)>>>0).toString(2).replace(/0/g,'').length,0);
 const shortIf=(p:string)=>p.replace(/TenGigabitEthernet(?=\d)/g,'Te').replace(/TwentyFiveGigE(?=\d)/g,'Twe').replace(/HundredGigE(?=\d)/g,'Hu').replace(/FortyGigabitEthernet(?=\d)/g,'Fo').replace(/GigabitEthernet(?=\d)/g,'Gi');
 const LAYER_RANK:Record<Layer,number>={3:0,4:1,2:2,7:3,1:4};
@@ -60,12 +83,14 @@ function cableCard(b:Board,c:Cable,added:boolean):TeachingCard{
 
 function deviceCard(before:Board,after:Board,a:Device|undefined,z:Device|undefined):TeachingCard|null{
  if(!z)return a?card({title:`Removed ${a.name}`,what:`${a.name} and its cables are gone from the design.`,why:'Anything that depended on it (links, routes, gateways) now has to go another way or fails.',layer:1,topics:['cabling']}):null;
+ if(!a&&isPdu(z)){const f=pduFeed(z),other=f==='A'?'B':'A',rackPdus=after.devices.filter(x=>x.rack&&x.rack===z.rack&&isPdu(x));const hasOther=rackPdus.some(x=>x.id!==z.id&&pduFeed(x)===other);
+  return card({title:`Added ${z.name} (feed ${f})`,what:`Rack PDU on feed ${f}${z.rack?' in this rack':''}. Nothing in the rack is powered until each PSU has a cord to an outlet.`,why:'In a rack, power comes from the PDUs: PSU 1 on PDU A and PSU 2 on PDU B, so losing one feed keeps everything up.',layer:1,concept:'Build order in a rack: power (PDUs and cords) → mount → cable → configure.',tryNext:hasOther?'Cord each PSU to PDU A and B':`Add PDU ${other} on feed ${other}`,tryWhy:hasOther?"Open each device's rear view and drag a cord from PSU 1 to PDU A, PSU 2 to PDU B.":`A single PDU is a single point of failure; mount a second PDU on feed ${other}, then cord the PSUs.`,topics:['hardware']});}
  if(!a)return card({title:`Added ${z.name}`,what:`Placed a new ${z.kind} on the canvas.`,why:'New gear does nothing until it is powered, cabled and configured.',layer:1,concept:'Build networks bottom-up: power and cables first, then addresses and protocols.',tryNext:'Cable it to a switch',tryWhy:`Open the device tray's Connections and cable ${z.name} to a switch.`,topics:['cabling']});
  const A=n(a),Z=n(z),name=z.name;
  const out:TeachingCard[]=[];const push=(c:TeachingCard)=>{if(!out.some(x=>x.title===c.title))out.push(c);};
  // hardware & power (Layer 1)
  if(a.power!==z.power)push(card({title:z.power?`${name} powered on`:`${name} powered off`,what:z.power?`${name} is booting; its status LED blinks then turns solid green.`:`${name} has no power: all its links are down.`,why:'Every link, protocol and service depends on the device being powered.',layer:1,concept:'Check power and status LEDs first when nothing works.',tryNext:z.power?'Open the console':undefined,tryWhy:z.power?`Watch ${name}'s boot messages in the console.`:undefined,topics:['hardware']}));
- if(!eq(a.psus,z.psus)||!eq(a.hw?.psus,z.hw?.psus))push(card({title:`Power supplies changed on ${name}`,what:`PSU bays: ${(z.hw?.psus??[]).length?(z.hw!.psus!).map(p=>`PSU ${p.slot} ${!p.installed?'empty':p.failed?'failed':'OK'}${p.model?` (${p.model}${(p as {airflow?:string}).airflow?`, ${String((p as {airflow?:string}).airflow).replace(/-/g,' ')}`:''})`:''}`).join(' · '):z.psus?`PSU 1 ${z.psus[0]?'in':'out'} · PSU 2 ${z.psus[1]?'in':'out'}`:'default'}.`,why:'Two power supplies on separate A/B feeds let the device survive one PSU or one feed failing.',layer:1,concept:'Redundant (1+1) power removes a single point of failure.',tryNext:'Run show environment',topics:['hardware']}));
+ if(!eq(a.psus,z.psus)||!eq(a.hw?.psus,z.hw?.psus))push(psuCard(after,z)??card({title:`Power supplies changed on ${name}`,what:`PSU bays: ${(z.hw?.psus??[]).length?(z.hw!.psus!).map(p=>`PSU ${p.slot} ${!p.installed?'empty':p.failed?'failed':p.unfed?'no power (no cord)':'OK'}${p.model?` (${p.model}${(p as {airflow?:string}).airflow?`, ${String((p as {airflow?:string}).airflow).replace(/-/g,' ')}`:''})`:''}`).join(' · '):z.psus?`PSU 1 ${z.psus[0]?'in':'out'} · PSU 2 ${z.psus[1]?'in':'out'}`:'default'}.`,why:'Two power supplies on separate A/B feeds let the device survive one PSU or one feed failing.',layer:1,concept:'Redundant (1+1) power removes a single point of failure.',tryNext:'Run show environment',topics:['hardware']}));
  if(!eq(a.hw?.fans,z.hw?.fans)||a.pulledFan!==z.pulledFan)push(card({title:`Fan trays changed on ${name}`,what:`Fan trays now: ${JSON.stringify(z.hw?.fans??'default')}.`,why:'A failed or missing fan makes the device run hot and turns the SYST/ALM LED amber.',layer:1,concept:'Hot-swappable fans and PSUs can be replaced without powering off.',tryNext:'Run show environment',tryWhy:'The SYST LED should be solid green again.',topics:['hardware']}));
  if(!eq(a.hw?.modules,z.hw?.modules))push(card({title:`Module changed on ${name}`,what:'A line card / network module was inserted or removed.',why:'Ports on a missing module disappear; their links go down.',layer:1,topics:['hardware']}));
  if(!eq(a.hw?.beacon,z.hw?.beacon))push(card({title:z.hw?.beacon?`Beacon on for ${name}`:`Beacon off for ${name}`,what:'The blue locator LED is '+(z.hw?.beacon?'blinking':'off')+'.',why:'In a room of identical racks, the beacon tells a field technician exactly which box to touch.',layer:1,topics:['hardware']}));
@@ -135,6 +160,9 @@ export function explainChange(before:Board,after:Board,deviceId?:string):Teachin
  if(removed.length)return cableCard(before,removed[0],false);
  const changed=after.cables.find(c=>touches(c)&&before.cables.some(x=>x.id===c.id&&x.type!==c.type));
  if(changed)return cableCard(after,changed,true);
+ const sa=after.serviceCables??[],sb=before.serviceCables??[];
+ const sAdd=sa.find(c=>touches(c)&&!sb.some(x=>x.id===c.id)),sDel=sAdd?undefined:sb.find(c=>touches(c)&&!sa.some(x=>x.id===c.id));
+ const sc=sAdd?serviceCard(after,sAdd,true):sDel?serviceCard(before,sDel,false):null;if(sc)return sc;
  const ids=deviceId?[deviceId]:[...new Set([...before.devices.map(d=>d.id),...after.devices.map(d=>d.id)])];
  for(const id of ids){const a=before.devices.find(d=>d.id===id),z=after.devices.find(d=>d.id===id);if(eq(a,z))continue;const c=deviceCard(before,after,a,z);if(c)return c;}
  return null;

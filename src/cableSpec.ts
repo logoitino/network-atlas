@@ -201,7 +201,10 @@ export function lengthChoices(t:CableType):{lengths:number[];cutToLength:boolean
  const f=FIXED_LENGTHS[t];if(f)return {lengths:f,cutToLength:false};
  if(t.startsWith('pwr-'))return {lengths:[.6,1,1.5,2,3],cutToLength:false};
  if(t.startsWith('console-'))return {lengths:[1.8,3],cutToLength:false};
- if(t.startsWith('cat'))return {lengths:[.5,1,2,3,5,7,10],cutToLength:true};
+ // Stocked factory-terminated copper patch cords (Panduit / Belden / Leviton catalogues run 0.5 m to 30 m, some to 50 m);
+ // slim 28 AWG cords stop at 10 m (TSB-2046 derating). Longer runs are permanent links cut to length (≤ 90 m channel).
+ if(t==='cat6-slim28')return {lengths:[.5,1,1.5,2,3,5,7,10],cutToLength:true};
+ if(t.startsWith('cat'))return {lengths:[.5,1,1.5,2,3,5,7,10,15,20,25,30,50],cutToLength:true};
  if(t==='os2-sc-apc'||t==='os2-armored-osp')return {lengths:[5,10,20,50,100],cutToLength:true};
  return {lengths:[.5,1,2,3,5,7,10,15,20,30],cutToLength:true};
 }
