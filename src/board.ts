@@ -42,7 +42,10 @@ export function portMedium(d:Pick<Device,'kind'|'reference'|'modelKey'>,p:string
  const c=physicalPortForSlot(d,p)?.connector;
  return c==='RJ45'||c==='management'||c==='USB'?'copper':c&&c!=='bay'?'fiber':medium(p);
 }
-export const at=(b:Board,id:string)=>b.devices.find(d=>d.id===id);
+/** Device by id. Indexed per devices array (id → position, re-validated on every hit, so in-place edits stay correct). */
+const atIdx=new WeakMap<Device[],Map<string,number>>();
+export const at=(b:Board,id:string):Device|undefined=>{const arr=b.devices;let m=atIdx.get(arr);if(m){const i=m.get(id);if(i!==undefined&&arr[i]?.id===id)return arr[i];}
+ if(arr.length<16)return arr.find(d=>d.id===id);m=new Map();for(let i=0;i<arr.length;i++)m.set(arr[i].id,i);atIdx.set(arr,m);const i=m.get(id);return i===undefined?undefined:arr[i];};
 /** Rack height for this exact model (falls back to the device family). */
 export const deviceUnits=(d:Pick<Device,'kind'|'modelKey'>)=>modelUnits(d.kind,d.modelKey)??catalog[d.kind].u;
 export const rackStandard=(r:Pick<Rack,'standard'>|undefined):RackStandard=>r?.standard==='orv3'?'orv3':'eia19';

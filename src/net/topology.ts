@@ -125,7 +125,7 @@ export function wifiAssociations(b:Board):WifiAssoc[]{
  return out;}
 const poeCache=new WeakMap<Board,PoeGrant[]>();
 /** Same estimate the port inspector uses: rack units apart, else map distance (40 px ≈ 1 m). */
-function copperLength(b:Board,c:{a:{device:string};b:{device:string};lengthM?:number}):number{if(typeof c.lengthM==='number')return c.lengthM;const a=b.devices.find(d=>d.id===c.a.device),z=b.devices.find(d=>d.id===c.b.device);if(!a||!z)return 2;
+function copperLength(b:Board,c:{a:{device:string};b:{device:string};lengthM?:number}):number{if(typeof c.lengthM==='number')return c.lengthM;const a=at(b,c.a.device),z=at(b,c.b.device);if(!a||!z)return 2;
  if(a.rack&&a.rack===z.rack)return Math.max(0.5,Math.round(Math.abs(a.unit-z.unit)*0.0445*10+5)/10);return Math.max(1,Math.round(Math.hypot(a.x-z.x,a.y-z.y)/40));}
 /* Per-board indexes so link building stays linear on large boards (2000 devices / 4000 cables). */
 type BoardIdx={byEnd:Map<string,import('../board.ts').Cable>;stackCables:Map<string,import('../board.ts').Cable[]>;children:Map<string,Device[]>;byId:Map<string,Device>};
@@ -484,7 +484,7 @@ function buildRouting(c:Ctx){
   for(const x of all)pre.get(d.id)!.push({code:'B',prefix:x.prefix,mask:x.mask,nextHop:x.nh,iface:x.iface,ad:x.ibgp?200:20,metric:0});}
  // best per prefix by AD then metric (equal-cost entries kept)
  for(const [id,list] of pre){const by=new Map<string,RouteEntry[]>();for(const r of list){const k=r.prefix+'/'+r.mask+(r.code==='L'?'L':'');const cur=by.get(k);if(!cur||r.ad<cur[0].ad||(r.ad===cur[0].ad&&r.metric<cur[0].metric))by.set(k,[r]);else if(r.ad===cur[0].ad&&r.metric===cur[0].metric&&r.code!=='C'&&r.code!=='L'&&!cur.some(x=>x.nextHop===r.nextHop)&&cur.length<MAX_PATHS)cur.push(r);}
-  let all=[...by.values()].flat();const lim=c.b.devices.find(d=>d.id===id)?limitsOf(c.b.devices.find(d=>d.id===id)!).ipv4Routes:undefined;
+  let all=[...by.values()].flat();const dv0=at(c.b,id),lim=dv0?limitsOf(dv0).ipv4Routes:undefined;
   if(lim&&all.length>lim){const pri=(r:RouteEntry)=>r.code==='C'||r.code==='L'?0:r.code==='S'||r.code==='S*'?1:2;const ord=[...all].sort((x,y)=>pri(x)-pri(y)||x.ad-y.ad||maskLen(y.mask)-maskLen(x.mask)||ip2n(x.prefix)-ip2n(y.prefix));c.ribOverflow.set(id,{limit:lim,dropped:ord.slice(lim)});all=ord.slice(0,lim);}
   c.rib.set(id,all.sort((x,y)=>ip2n(x.prefix)-ip2n(y.prefix)||maskLen(x.mask)-maskLen(y.mask)||(x.code==='L'?1:0)-(y.code==='L'?1:0)));}
 }
@@ -535,7 +535,7 @@ function stackNumbers(b:Board):Map<string,number>{const out=new Map<string,numbe
  return out;}
 export type StackInfo={id:string;members:{device:string;number:number;role:'active'|'standby'|'member'}[];ring:'full'|'half'|'none';via:'cable'|'backplane'|'mixed'};
 /** The stack this device belongs to (undefined when standalone). Member 1 = active, 2 = standby (lowest bridge MACs). */
-export function stackOf(b:Board,deviceId:string):StackInfo|undefined{const d=b.devices.find(x=>x.id===deviceId);if(!d||d.kind!=='switch')return;const ms=[d,...backplaneClosure(b,d)];if(ms.length<2)return;
+export function stackOf(b:Board,deviceId:string):StackInfo|undefined{const d=at(b,deviceId);if(!d||d.kind!=='switch')return;const ms=[d,...backplaneClosure(b,d)];if(ms.length<2)return;
  const nums=stackNumbers(b);const ord=[...ms].sort((x,y)=>(nums.get(x.id)??0)-(nums.get(y.id)??0));
  const cables=b.cables.filter(c=>c.type==='stack-cable'&&ms.some(m=>m.id===c.a.device)&&linkDetail(b,c).up).length,bp=ms.some(m=>m.stackBackplane);
  return {id:ord[0].id,members:ord.map((m,i)=>({device:m.id,number:nums.get(m.id)??i+1,role:i===0?'active':i===1?'standby':'member'})),ring:cables>=ms.length&&ms.length>2?'full':cables>=ms.length-1&&cables?'half':'none',via:cables&&bp?'mixed':cables?'cable':'backplane'};}

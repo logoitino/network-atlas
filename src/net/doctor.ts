@@ -48,7 +48,8 @@ function diagnoseRaw(board:Board,opts:{rt?:NetRuntime}={}):Diagnosis{
   add({id:`l3:dup-ip:${ip}`,severity:'error',area:'l3',title:`Duplicate IP address ${ip}`,detail:`${list.map(i=>`${i.dev.name} ${i.name}`).join(' and ')} all use ${ip}. ARP replies will race and traffic goes to whichever device answered last.`,devices:devs,learn:'Every interface in a subnet needs a unique IP address; duplicates cause intermittent, hard-to-trace loss.',fix});}
  // ---------- host addressing / gateway
  const gwIfs=allIfs.filter(i=>!isHostDev(i.dev)&&i.ip&&i.up&&i.kind!=='loop'&&i.mask);
- const gwCandidates=(ip:string,mask:string)=>{void mask;return gwIfs.filter(i=>sameNet(i.ip!,ip,i.mask!));};
+ const gwByNet=new Map<string,L3If[]>(),gwMasks=[...new Set(gwIfs.map(i=>i.mask!))];for(const i of gwIfs){const k=netOf(i.ip!,i.mask!)+'/'+i.mask;const l=gwByNet.get(k)??[];l.push(i);gwByNet.set(k,l);}
+ const gwCandidates=(ip:string,mask:string)=>{void mask;return gwMasks.flatMap(m=>gwByNet.get(netOf(ip,m)+'/'+m)??[]);};
  const subnets=new Set<string>();
  for(const h of hosts){const a=hostAddressOf(h),nic=c.ifs.get(h.id)?.[0];if(!a.ip||!a.mask||!nic)continue;subnets.add(netOf(a.ip,a.mask)+'/'+a.mask);
   const cands=gwCandidates(a.ip,a.mask),st=h.net?.host?.mode==='static';
@@ -263,8 +264,9 @@ function returnRoutes(board:Board,c:Ctx,add:Add,hosts:Device[]){
 
 function stpDesign(board:Board,c:Ctx,add:Add){
  const sws=board.devices.filter(d=>d.kind==='switch'&&deviceOnline(d));if(sws.length<2)return;
- const swNbrs=(d:Device)=>c.links.filter(l=>!l.stack&&l.up&&((l.a.dev.id===d.id&&l.b.dev.kind==='switch')||(l.b.dev.id===d.id&&l.a.dev.kind==='switch'))).length;
- const hasHosts=(d:Device)=>c.links.some(l=>l.up&&((l.a.dev.id===d.id&&isHostDev(l.b.dev))||(l.b.dev.id===d.id&&isHostDev(l.a.dev))));
+ const nb=new Map<string,number>(),hh=new Set<string>();
+ for(const l of c.links){if(!l.up)continue;for(const [x,y] of [[l.a,l.b],[l.b,l.a]] as const){if(!l.stack&&y.dev.kind==='switch')nb.set(x.dev.id,(nb.get(x.dev.id)??0)+1);if(isHostDev(y.dev))hh.add(x.dev.id);}}
+ const swNbrs=(d:Device)=>nb.get(d.id)??0,hasHosts=(d:Device)=>hh.has(d.id);
  const core=[...sws].sort((x,y)=>swNbrs(y)-swNbrs(x)||Number(hasHosts(x))-Number(hasHosts(y))||x.name.localeCompare(y.name))[0];
  const bad=Object.entries(c.stpRes.rootBridge).map(([vs,root])=>({v:Number(vs),r:at(board,root)})).filter(x=>x.r&&x.r.id!==core.id&&hasHosts(x.r)&&swNbrs(core)>swNbrs(x.r));
  if(bad.length){const vl=bad.map(x=>x.v),names=[...new Set(bad.map(x=>x.r!.name))];

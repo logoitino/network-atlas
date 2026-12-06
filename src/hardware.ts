@@ -68,7 +68,14 @@ function offlineReason(b:Board,e:Endpoint):string{
  return '';
 }
 
-export function linkDetail(b:Board,c:Cable):{up:boolean;reason:string}{if(scope&&scope.b===b){const h=scope.links.get(c);if(h)return h;const v=linkDetailRaw(b,c);scope.links.set(c,v);return v;}return linkDetailRaw(b,c);}
+/* Cross-version memo for direct (non-patch) cables: keyed by the cable and the link-relevant state of both end devices,
+   so an edit elsewhere on the board reuses every unaffected link's result (and in-place edits still invalidate it). */
+const LINK_MEMO=new Map<string,{up:boolean;reason:string}>();
+const devFp=(d:Device|undefined)=>d?`${d.kind}|${d.modelKey??''}|${d.reference??''}|${d.power}|${d.disabled.join(',')}|${JSON.stringify(d.psus??null)}|${JSON.stringify(d.optics??null)}|${JSON.stringify(d.hw??null)}|${d.name}`:'∅';
+function linkMemoKey(b:Board,c:Cable):string|undefined{const x=at(b,c.a.device),y=at(b,c.b.device);if(!x||!y||x.kind==='patch'||y.kind==='patch')return;
+ return `${c.id}|${c.type??''}|${c.media}|${c.a.device}:${c.a.port}|${c.b.device}:${c.b.port}|${(c as {lane?:number}).lane??''}|${devFp(x)}|${devFp(y)}`;}
+export function linkDetail(b:Board,c:Cable):{up:boolean;reason:string}{if(scope&&scope.b===b){const h=scope.links.get(c);if(h)return h;const v=linkDetailMemo(b,c);scope.links.set(c,v);return v;}return linkDetailMemo(b,c);}
+function linkDetailMemo(b:Board,c:Cable){const k=linkMemoKey(b,c);if(!k)return linkDetailRaw(b,c);const h=LINK_MEMO.get(k);if(h)return h;const v=linkDetailRaw(b,c);if(LINK_MEMO.size>20000)LINK_MEMO.clear();LINK_MEMO.set(k,v);return v;}
 function linkDetailRaw(b:Board,c:Cable):{up:boolean;reason:string}{
  const local=offlineReason(b,c.a)||offlineReason(b,c.b);
  if(local)return {up:false,reason:local};

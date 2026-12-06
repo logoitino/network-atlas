@@ -1,3 +1,4 @@
+import {withBoardCache} from './hardware.ts';
 /* Capacity & limits: how close each device is to its real limits (ports, PoE, uplink bandwidth, PSUs),
    design risks (single points of failure, oversubscription, Wi-Fi density, WAN per user, rack power
    and cooling, cable distance limits, routing configured where the switch is not routing) and
@@ -34,7 +35,8 @@ function rank(b:Board,d:Device):number{
 }
 type Link={c:Cable;port:string;peer:Device;peerPort:string;up:boolean};
 
-export function capacityReport(b:Board):CapacityReport{
+export function capacityReport(b:Board):CapacityReport{return withBoardCache(b,()=>capacityReportInner(b));}
+function capacityReportInner(b:Board):CapacityReport{
  const L=new Map<string,Link[]>();
  for(const c of b.cables){const x=at(b,c.a.device),y=at(b,c.b.device);if(!x||!y)continue;const up=linkDetail(b,c).up;
   (L.get(x.id)??L.set(x.id,[]).get(x.id)!).push({c,port:c.a.port,peer:y,peerPort:c.b.port,up});(L.get(y.id)??L.set(y.id,[]).get(y.id)!).push({c,port:c.b.port,peer:x,peerPort:c.a.port,up});}
