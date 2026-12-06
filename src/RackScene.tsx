@@ -13,6 +13,9 @@ import {applyPortLive,disposeGroup} from './chassis';
 import {ORV3_UNIT_3D} from './chassis';
 import {useEffect,useRef,useState} from 'react';
 import * as T from 'three';
+import {SPRING,springAt,springDuration} from './motion/index.ts';
+const GLIDE_S=springDuration(SPRING.gentle);
+function warmUp(r:T.WebGLRenderer,s:T.Scene,c:T.Camera){try{const a=(r as unknown as {compileAsync?:(s:T.Object3D,c:T.Camera)=>Promise<unknown>}).compileAsync;if(a)void a.call(r,s,c).catch(()=>{});else r.compile(s,c);}catch{/* software GL without the extension: the first render compiles */}}
 import {rebatchRack,rackLod,deviceLod,pickIndexed} from './batch.ts';
 import {RigControls} from './rigControls';
 import {at,deviceUnits,floorRows,rackLabel,rackRow,rackStandard,usesOrv3Adapter,CABLE_TYPES,W,H,type Board,type Device} from './board';
@@ -87,9 +90,11 @@ function portOverlay(appliances:Map<string,SceneAppliance>,reduced:boolean){
   },
   /** Call after the hardware meshes (and therefore the overlays parented to them) were disposed. */
   forget(){hoverObj=null;selObj=null;hoverKey='';selKey='';},
-  tick(ts:number){
+  /** true while the selected-port glow pulses (render-on-demand keeps drawing) */
+  tick(ts:number):boolean{
    const fill=selObj?.getObjectByName('selected port fill') as T.Mesh<T.BufferGeometry,T.MeshBasicMaterial>|undefined;
    if(fill)fill.material.opacity=reduced?.45:.32+.2*(.5+.5*Math.sin(ts/260));
+   return Boolean(fill)&&!reduced;
   },
  };
 }
@@ -613,6 +618,9 @@ export function RackScene({
   const unprobe=registerPortProbe('rack',appliances,cam,renderer.domElement,()=>pickables);
 
   appRef.current=appliances;{const sp=swapRef.current;const m=sp?appliances.get(sp.deviceId)?.mesh:undefined;if(sp&&m)applySwapPose(m,sp);}
+  // shader warm-up: compile every program the scene needs now (parallel where the driver supports it), so the first
+  // frame and the first orbit do not stall on compiles
+  warmUp(renderer,scene,cam);
   const ray=new T.Raycaster();let down:[number,number]|null=null,portDown:PortRef|null=null;
   let drag:{device:string;part:SwapPart;slot:string;x:number;y:number;sx:number;sy:number;pxPerM:number}|null=null;
   let pend:({device:string;part:SwapPart;slot:string;x:number;y:number;sx:number;sy:number;pxPerM:number}&{t0:number;open:boolean})|null=null;
@@ -685,7 +693,8 @@ export function RackScene({
    controls.autoRotate=cbRef.current.spin&&!reduced.matches;
    controls.autoRotateSpeed=1.3;
    if(move){
-    const t=Math.min(1,(ts-move.t0)/400),f=t*t*(3-2*t);
+    // camera glides use the shared motion spring (src/motion SPRING.gentle, critically damped) like the 2D views
+    const el=(ts-move.t0)/1000,t=el>=GLIDE_S?1:Math.min(1,el/GLIDE_S),f=t>=1?1:springAt(SPRING.gentle,el);
     cam.position.lerpVectors(move.from,move.to,f);
     controls.target.lerpVectors(move.tFrom,move.tTo,f);
     if(t===1)move=null;
@@ -694,7 +703,7 @@ export function RackScene({
     const total=(ts/700)%ordered.length,seg=Math.floor(total),u=total-seg;
     pulse.position.copy(ordered[seg].getPointAt(u));
    }
-   overlay.tick(ts);guideRef.current?.tick(ts);
+   const fxOn=overlay.tick(ts);const guideOn=guideRef.current?.tick(ts);
    // LED blink states update at most 15 times a second (fastest real activity blink ≈ 8 Hz), so idle scenes stay idle
    let blinkChanged=false;if(ts-lastBlink>=66){lastBlink=ts;for(const o of blinkers)if(!o.userData.batched&&!o.userData.rackBatched){const v=ledVisible(o,ts,reduced.matches);if(v!==o.visible){o.visible=v;blinkChanged=true;}}}
    controls.update();cam.updateMatrixWorld();
@@ -703,7 +712,7 @@ export function RackScene({
    let camMoved=false;const e=cam.matrixWorld.elements;for(let i=0;i<16;i++)if(Math.abs(e[i]-lastCam[i])>1e-5){camMoved=true;break;}if(camMoved)lastCam.set(e);
    if(camMoved)demand.at=ts;
    if(rackLod(lodRacks,cam))demand.at=ts;
-   const animating=Boolean(move)||(ordered.length>0&&!reduced.matches)||controls.autoRotate;
+   const animating=Boolean(move)||(ordered.length>0&&!reduced.matches)||controls.autoRotate||fxOn||Boolean(guideOn);
    if(blinkChanged||animating||demand.at<0||ts-demand.at<350||ts-lastRender>1000){if(demand.at<0)demand.at=ts;renderer.render(scene,cam);lastRender=ts;perf.tick(ts);}
    raf=requestAnimationFrame(draw);
   };
@@ -928,6 +937,7 @@ export function NetworkScene({
     }
     overlay.select(selPortRef.current);
     blinkers.length=0;equipment.traverse(o=>{if(o.userData?.blinkLed||o.userData?.portLed)blinkers.push(o);});
+    warmUp(renderer,scene,cam);
     // freeze local matrices: bench gear only moves on board changes (positions below call updateMatrix explicitly)
     equipment.traverse(o=>{o.updateMatrix();o.matrixAutoUpdate=false;});
    }
@@ -1078,7 +1088,8 @@ export function NetworkScene({
    controls.autoRotate=cb.current.spin&&!reduced.matches;
    controls.autoRotateSpeed=1.2;
    if(move){
-    const t=Math.min(1,(ts-move.t0)/400),f=t*t*(3-2*t);
+    // camera glides use the shared motion spring (src/motion SPRING.gentle, critically damped) like the 2D views
+    const el=(ts-move.t0)/1000,t=el>=GLIDE_S?1:Math.min(1,el/GLIDE_S),f=t>=1?1:springAt(SPRING.gentle,el);
     cam.position.lerpVectors(move.from,move.to,f);
     controls.target.lerpVectors(move.tFrom,move.tTo,f);
     if(t===1)move=null;
@@ -1088,7 +1099,7 @@ export function NetworkScene({
     const total=(ts/680)%ordered.length,seg=Math.floor(total),u=total-seg;
     pulse.position.copy(ordered[seg].getPointAt(u));
    }
-   overlay.tick(ts);guideRef.current?.tick(ts);
+   const fxOn=overlay.tick(ts);const guideOn=guideRef.current?.tick(ts);
    // LED blink states update at most 15 times a second (fastest real activity blink ≈ 8 Hz), so idle scenes stay idle
    let blinkChanged=false;if(ts-lastBlink>=66){lastBlink=ts;for(const o of blinkers)if(!o.userData.batched&&!o.userData.rackBatched){const v=ledVisible(o,ts,reduced.matches);if(v!==o.visible){o.visible=v;blinkChanged=true;}}}
    controls.update();cam.updateMatrixWorld();
@@ -1097,7 +1108,7 @@ export function NetworkScene({
    let camMoved=false;const e=cam.matrixWorld.elements;for(let i=0;i<16;i++)if(Math.abs(e[i]-lastCam[i])>1e-5){camMoved=true;break;}if(camMoved)lastCam.set(e);
    if(camMoved)demand.at=ts;
    if(deviceLod(appliances.values(),cam))demand.at=ts;
-   const animating=Boolean(move)||(ordered.length>0&&!reduced.matches)||controls.autoRotate;
+   const animating=Boolean(move)||(ordered.length>0&&!reduced.matches)||controls.autoRotate||fxOn||Boolean(guideOn);
    if(blinkChanged||animating||demand.at<0||ts-demand.at<350||ts-lastRender>1000){if(demand.at<0)demand.at=ts;renderer.render(scene,cam);lastRender=ts;perf.tick(ts);}
    raf=requestAnimationFrame(draw);
   };

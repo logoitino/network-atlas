@@ -120,7 +120,9 @@ function offlineReason(b:Board,e:Endpoint):string{
 /* Cross-version memo for direct (non-patch) cables: keyed by the cable and the link-relevant state of both end devices,
    so an edit elsewhere on the board reuses every unaffected link's result (and in-place edits still invalidate it). */
 const LINK_MEMO=new Map<string,{up:boolean;reason:string}>();
-const devFp=(d:Device|undefined)=>{if(!d)return '∅';const sc=scope??renderScope;if(sc){sc.fps??=new WeakMap();const h=sc.fps.get(d);if(h)return h;const v=devFpRaw(d);sc.fps.set(d,v);return v;}return devFpRaw(d);};
+/** 64-bit content hash (two FNV-style lanes + length) for short memo keys */
+export const hash64=(s:string)=>{let h1=0x811c9dc5,h2=0x9e3779b1;for(let i=0;i<s.length;i++){const ch=s.charCodeAt(i);h1=Math.imul(h1^ch,16777619);h2=Math.imul(h2^ch,2246822519);h2^=h2>>>15;}return (h1>>>0).toString(36)+'.'+(h2>>>0).toString(36)+'.'+s.length;};
+const devFp=(d:Device|undefined)=>{if(!d)return '∅';const sc=scope??renderScope;if(sc){sc.fps??=new WeakMap();const h=sc.fps.get(d);if(h)return h;const v=hash64(devFpRaw(d));sc.fps.set(d,v);return v;}return devFpRaw(d);};
 const devFpRaw=(d:Device|undefined)=>d?`${d.kind}|${d.modelKey??''}|${d.reference??''}|${d.power}|${d.disabled.join(',')}|${JSON.stringify(d.psus??null)}|${JSON.stringify(d.optics??null)}|${JSON.stringify(d.hw??null)}|${d.name}`:'∅';
 let runKeyHook:((b:Board,c:Cable)=>string|undefined)|undefined;
 /** content key of a cable's whole passive run (every cable and device joined through patch panels) — copper channel length and

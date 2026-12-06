@@ -76,7 +76,7 @@ export type L3If={key:string;dev:Device;name:string;kind:'nic'|'phys'|'sub'|'svi
 export type StpState={role:StpPortRole['role'];state:StpPortRole['state'];cost:number;reason?:string};
 export type Adj={me:L3If;nbr:L3If;area:number;state:'FULL'|'2WAY';role:'DR'|'BDR'|'DROTHER'|'-';myRole:'DR'|'BDR'|'DROTHER'|'-';dr:string;bdr:string;priority:number};
 export type Vtep={peer:Device;vni:number;vlan:number;remoteVlan:number;src:string;dst:string;mtu:number};
-export type Ctx={/** routing-input signature (routers' configs, L3 interfaces, router-to-router L2 reachability); undefined = not incremental */l3sig?:string;/** cables of a run whose light goes nowhere (unpatched far position) → reason */deadRuns?:Map<string,string>;/** control-plane CPU per device (storms) */cpu?:Map<string,{pct:number;pps:number;reason:string}>;/** MLAG pair state per member switch */mlag?:Map<string,MlagInfo>;/** VXLAN: per VTEP, the remote VTEPs sharing a VNI over a reachable underlay */vteps?:Map<string,Vtep[]>;b:Board;links:Link[];peer:Map<string,{link:Link;peer:Ep}>;stackPorts:Map<string,string[]>;ifs:Map<string,L3If[]>;macOwners:Map<string,L3If[]>;
+export type Ctx={/** merged incremental context: the independent component context that owns each device */partOf?:Map<string,Ctx>;/** routing-input signature (routers' configs, L3 interfaces, router-to-router L2 reachability); undefined = not incremental */l3sig?:string;/** cables of a run whose light goes nowhere (unpatched far position) → reason */deadRuns?:Map<string,string>;/** control-plane CPU per device (storms) */cpu?:Map<string,{pct:number;pps:number;reason:string}>;/** MLAG pair state per member switch */mlag?:Map<string,MlagInfo>;/** VXLAN: per VTEP, the remote VTEPs sharing a VNI over a reachable underlay */vteps?:Map<string,Vtep[]>;b:Board;links:Link[];peer:Map<string,{link:Link;peer:Ep}>;stackPorts:Map<string,string[]>;ifs:Map<string,L3If[]>;macOwners:Map<string,L3If[]>;
  stp:Map<string,StpState>;stpRes:StpResult;vlans:number[];adj:Map<string,Adj[]>;rid:Map<string,string>;rib:Map<string,RouteEntry[]>;bgpUp:Map<string,string[]>;topo:string;sig:string;errDisabled:Set<string>;channels:Chan[];memberUp:Map<string,boolean>;bgpInfo:Map<string,{peer:string;remoteAs:number;state:'Established'|'Active'|'Idle';peerRouterId:string;pfxRcd:number;pfxSent:number}[]>;pvidMismatch:{dev:string;port:string;native:number;peer:string;peerPort:string;peerNative:number}[];poe:PoeGrant[];phys:PhysIssue[];ribOverflow:Map<string,{limit:number;dropped:RouteEntry[]}>;stpOverflow:Map<string,number[]>};
 
 /** Interface name as IOS/host CLIs print it; faceplate names with prose fall back to Cisco-style names. */
@@ -1002,7 +1002,7 @@ const compOf=(b:Board,cableId:string):string=>{const ix=runIdx(b) as {comp?:Map<
 setRunKeyHook((b,c)=>scopeMemo(b,'net:runkey:'+compOf(b,c.id),()=>{const r=runCables(b,c.id);if(!r)return undefined;const parts:string[]=[(b as {fiberGrade?:string}).fiberGrade??''];
  for(const x of r.cabs){parts.push(JSON.stringify(x));const a=devOf(b,x.a.device),z=devOf(b,x.b.device);if(a&&z&&!(a.site&&a.site===z.site)){const m=Math.round(Math.hypot(a.x-z.x,a.y-z.y)/40);if(m>90)parts.push('far'+m);}}
  for(const id of r.devs){const d=devOf(b,id);if(!d)continue;parts.push(JSON.stringify({...d,x:0,y:0}));if(d.rack)parts.push(JSON.stringify(b.racks.find(k=>k.id===d.rack)??null));if(d.site)parts.push(JSON.stringify((b.sites??[]).find(k=>k.id===d.site)??null));}
- return parts.join('\n');}));
+ return bigHash(parts.join('\n'));}));
 function runCtx(b:Board,cableId:string):Ctx|undefined{return scopeMemo(b,'net:run:'+compOf(b,cableId),()=>runCtxRaw(b,cableId));} /* one build per panel component per analysis scope / pinned board */
 function runCtxRaw(b:Board,cableId:string):Ctx|undefined{const sub=runSubBoard(b,cableId);if(!sub)return;const key=topoKey(sub)+'|'+((b as {fiberGrade?:string}).fiberGrade??'')+JSON.stringify((b as {netFaults?:unknown}).netFaults??null);
  const hit=runMemo.get(key);if(hit&&(hit.sub.devices.every((d,i)=>d===sub.devices[i])||topoKeyRaw(hit.sub)===topoKeyRaw(sub)))return hit.c; /* cached objects must still hold this content */const saved=[LANES,LANE_RATE,STACK_MASTER,STACK_NO] as const;ISOLATED++;BUILDING++;
@@ -1012,7 +1012,9 @@ export type LinkState={up:boolean;reason:string;speedMbps:number;eff?:number;fib
 /** Who hears a broadcast (ARP/DHCP) sent from `nic`, memoised per topology revision. Hosts on untagged access ports of the same
     switch + VLAN (no storm-control / port-security / voice VLAN on the port) share one flood. */
 const bcastMemo=new WeakMap<Ctx,Map<string,L3If[]>>();
-export function broadcastFrom(c:Ctx,nic:L3If,kind:'ARP'|'DHCP'='ARP'):L3If[]{let m=bcastMemo.get(c);if(!m){m=new Map();bcastMemo.set(c,m);}
+export function broadcastFrom(c:Ctx,nic:L3If,kind:'ARP'|'DHCP'='ARP'):L3If[]{
+ {const pc=c.partOf?.get(nic.dev.id);if(pc)return broadcastFrom(pc,nic,kind);} /* merged context: a flood never leaves its component, whose (cached) context answers it */
+let m=bcastMemo.get(c);if(!m){m=new Map();bcastMemo.set(c,m);}
  const pe=nic.port?c.peer.get(nic.dev.id+'|'+nic.port):undefined;let key=`${nic.key}|${nic.ip??''}|${kind}`;
  if(isHostDev(nic.dev)&&pe&&pe.link.up&&!pe.link.wifi&&pe.peer.dev.kind==='switch'&&isL2Port(pe.peer.dev,pe.peer.port)){const pr=portProfile(pe.peer.dev,pe.peer.port),ic=pe.peer.dev.net?.ifaces?.[pe.peer.port] as {storm?:unknown;portSecurity?:unknown}|undefined;
   if(pr.mode==='access'&&!ic?.storm&&!ic?.portSecurity&&!voiceOf(pe.peer.dev,pe.peer.port))key=`sw:${pe.peer.dev.id}|${pr.vlan}|${kind}`;}
@@ -1089,7 +1091,7 @@ function fixRefs(c:Ctx,by:Map<string,Device>){const fix=(d:Device)=>by.get(d.id)
    sites, board-level fields, HA/SVL latch state, and the whole-board inputs evaluated for it: thermal/power issues and — on boards
    without sites — the synthesized floor plan). A new revision rebuilds only the components whose key changed and merges the rest.
    Boards with VXLAN or VPN (cross-component control planes) and small boards take the full build. */
-const COMP_MEMO=new Map<string,{cx:Ctx;devs:Device[]}>();
+const COMP_MEMO=new Map<string,{cx:Ctx;devs:Device[]}>(),TP_MEMO=new Map<string,PhysIssue[]>();
 const bigHash=(s:string)=>{let h1=0x811c9dc5,h2=0x9e3779b1;for(let i=0;i<s.length;i++){const ch=s.charCodeAt(i);h1=Math.imul(h1^ch,16777619);h2=Math.imul(h2^ch,2246822519);h2^=h2>>>15;}return (h1>>>0).toString(36)+'.'+(h2>>>0).toString(36)+'.'+s.length;};
 export const componentStats={built:0,reused:0,components:0};
 function* buildByComponents(b:Board,sig:string):Generator<string,Ctx|undefined,void>{
@@ -1106,8 +1108,11 @@ function* buildByComponents(b:Board,sig:string):Generator<string,Ctx|undefined,v
   if(rfPositioned(d)||hasRadio(d)){if(rf)uni(rf,d.id);else rf=d.id;}}
  const groups=new Map<string,Device[]>();for(const d of b.devices){const r=find(d.id);const g=groups.get(r);if(g)g.push(d);else groups.set(r,[d]);}
  if(groups.size<4)return;
- const tp=[...thermalIssues(b),...powerIssues(b)],tpIdx=new Map<string,number[]>();tp.forEach((x,i)=>{const l=tpIdx.get(x.device);if(l)l.push(i);else tpIdx.set(x.device,[i]);});
- const gdev=b.sites?.length?'':bigHash([...f.dev.values()].join('\n')); /* synthesized floor plan: lengths depend on every device */
+ const devH=bigHash([...f.dev.values()].join('\n'));
+ // thermal (rack airflow, DCIM halls) and PSU issues need the whole board: memoised on every device, rack and site
+ const tpKey=[f.restH,devH,[...f.rack.values()].join(),[...f.site.values()].join(),f.svc].join('|');let tp0=TP_MEMO.get(tpKey);if(!tp0){tp0=[...thermalIssues(b),...powerIssues(b)];TP_MEMO.clear();TP_MEMO.set(tpKey,tp0);}
+ const tp=tp0.map(x=>({...x})),tpIdx=new Map<string,number[]>();tp.forEach((x,i)=>{const l=tpIdx.get(x.device);if(l)l.push(i);else tpIdx.set(x.device,[i]);});
+ const gdev=b.sites?.length?'':devH; /* synthesized floor plan: lengths depend on every device */
  const cabBy=new Map<string,Board['cables']>();for(const c of b.cables){const e=par.has(c.a.device)?c.a.device:par.has(c.b.device)?c.b.device:undefined;if(!e)continue;const r=find(e);const l=cabBy.get(r);if(l)l.push(c);else cabBy.set(r,[c]);}
  const rackById=new Map(b.racks.map(r=>[r.id,r] as const)),siteById=new Map((b.sites??[]).map(x=>[x.id,x] as const)),svc=b.serviceCables??[],svcBy=new Map<string,number[]>();svc.forEach((x,i)=>{const o=x as unknown as {a?:{device?:string};b?:{device?:string}};for(const id of new Set([o.a?.device,o.b?.device]))if(id){const l=svcBy.get(id);if(l)l.push(i);else svcBy.set(id,[i]);}});
  const parts:{cx:Ctx;devs:Device[]}[]=[];let built=0;componentStats.components=groups.size;
@@ -1160,6 +1165,7 @@ function mergeCtx(b:Board,sig:string,ps:{cx:Ctx;devs:Device[]}[]):Ctx{
   stpRes:{rootBridge,ports:rows},vlans,adj:byDev(p=>p.adj),rid:byDev(p=>p.rid),rib:byDev(p=>p.rib),bgpUp:byDev(p=>p.bgpUp),topo:'',sig,errDisabled,channels:parts.flatMap(p=>p.channels),
   memberUp:merge(p=>p.memberUp),bgpInfo:byDev(p=>p.bgpInfo),pvidMismatch:parts.flatMap(p=>p.pvidMismatch),poe,phys:parts.flatMap(p=>p.phys),ribOverflow:byDev(p=>p.ribOverflow),stpOverflow:merge(p=>p.stpOverflow),
   cpu:byDev(p=>p.cpu),vteps:new Map()};
+ c.partOf=partOf;
  c.l3sig=parts.every(p=>p.l3sig!==undefined)?parts.map(p=>bigHash(p.l3sig!)).join(','):undefined;
  c.topo=links.map(l=>l.id+(l.up?'1':'0')).join()+'|'+JSON.stringify(b.devices.filter(d=>d.kind==='switch').map(d=>[d.id,d.vlan,d.portProfiles,d.net?.ifaces,d.net?.stp]))+'|'+rows.filter(p=>p.state!=='forwarding').map(p=>p.device+p.port+p.vlan).join();
  fiberReports.clear();for(const l of links)if(l.fiber)fiberReports.set(l.id,l.fiber);

@@ -21,7 +21,7 @@ import {plugCable} from '../liveGuide.ts';
 import type {NetRuntime,NetConfig,IfaceCfg} from './types.ts';
 import {buildCtx,deliver,ifName,isHostDev,isRouterDev,isL2Port,nativeOf,egressTag,stpOff,hostAddressOf,ospfArea,isPassive,BCAST,type Ctx,type L3If,type Link} from './topology.ts';
 import {ifExtra} from './features.ts';
-import {wifiAssociations} from './topology.ts';
+import {wifiAssociations,revFps} from './topology.ts';
 import {portMaxRate} from '../portTelemetry.ts';
 import {physicalPortForSlot} from '../physicalPorts.ts';
 import {simulateTraffic,type Flow} from './traffic.ts';
@@ -181,12 +181,12 @@ for(const d of board.devices){const p=poeFromPlan(c,d);if(p&&p.used>p.budget)add
  const rackView=(r:{id:string}):Board=>{const ds=rackDevs.get(r.id)??[];const sc=new Set<Board['cables'][number]>(),cb=new Set<Board['cables'][number]>(),ids=new Set(ds.map(d=>d.id));
   for(const d of ds){for(const x of byDevS.get(d.id)??[])sc.add(x);for(const x of byDevC.get(d.id)??[])cb.add(x);}for(const x of sc){ids.add(x.a.device);ids.add(x.b.device);}
   return {...board,devices:[...ids].map(id=>devById.get(id)!).filter(Boolean),cables:[...cb],serviceCables:[...sc]};};
- const siteKey=(()=>{const t=JSON.stringify([board.sites??null,(board as {ambientC?:number}).ambientC??null]);let h=2166136261;for(let i=0;i<t.length;i++){h^=t.charCodeAt(i);h=Math.imul(h,16777619);}return (h>>>0).toString(36)+':'+t.length+'|';})(); /* short digest: the DC model is large */
- for(const r of board.racks){try{const rv=rackView(r),rk=siteKey+JSON.stringify([r,rv.devices,rv.cables,rv.serviceCables]);let hit=rackMemo.get(rk);if(!hit){hit={pw:rackPower(rv,r.id),th:rackThermal(rv,r.id)};if(rackMemo.size>4000)rackMemo.clear();rackMemo.set(rk,hit);}const pw=hit.pw,th=hit.th;if(pw.overloaded)add({id:`power:rack:${r.id}`,severity:'error',area:'power',title:`Rack ${r.name} power overloaded`,detail:`${Math.round(pw.drawW)} W drawn on ${Math.round(pw.usableW)} W usable.`,devices:[],learn:'Keep rack draw under the usable (N+1/A-B redundant) feed capacity.'});
+ const fps=revFps(board);const siteKey=(()=>{const t=JSON.stringify([board.sites??null,(board as {ambientC?:number}).ambientC??null]);let h=2166136261;for(let i=0;i<t.length;i++){h^=t.charCodeAt(i);h=Math.imul(h,16777619);}return (h>>>0).toString(36)+':'+t.length+'|';})(); /* short digest: the DC model is large */
+ for(const r of board.racks){try{const rv=rackView(r),rk=siteKey+(fps.rack.get(r.id)??JSON.stringify(r))+'|'+rv.devices.map(d=>fps.dev.get(d.id)??JSON.stringify(d)).join('\n')+'|'+rv.cables.map(x=>fps.cab.get(x.id)??JSON.stringify(x)).join('\n')+'|'+JSON.stringify(rv.serviceCables);let hit=rackMemo.get(rk);if(!hit){hit={pw:rackPower(rv,r.id),th:rackThermal(rv,r.id)};if(rackMemo.size>4000)rackMemo.clear();rackMemo.set(rk,hit);}const pw=hit.pw,th=hit.th;if(pw.overloaded)add({id:`power:rack:${r.id}`,severity:'error',area:'power',title:`Rack ${r.name} power overloaded`,detail:`${Math.round(pw.drawW)} W drawn on ${Math.round(pw.usableW)} W usable.`,devices:[],learn:'Keep rack draw under the usable (N+1/A-B redundant) feed capacity.'});
   pw.warnings.forEach((w,k)=>add({id:`power:rackw:${r.id}:${k}`,severity:'warning',area:'power',title:`Rack ${r.name}: ${w}`,detail:w,devices:[]}));th.warnings.forEach((w,k)=>add({id:`power:thermal:${r.id}:${k}`,severity:'warning',area:'power',title:`Rack ${r.name}: ${w}`,detail:w,devices:[]}));}catch{/* power model optional */}}
  yield 'voice VLAN';
  // ---------- voice VLAN: an IP phone on an access port with no voice VLAN while a voice VLAN exists
- for(const sw of board.devices){if(sw.kind!=='switch')continue;const voiceV=Object.entries(sw.net?.vlans??{}).find(([,nm])=>/voice|voip/i.test(nm))?.[0];
+ for(const sw of board.devices){if(sw.kind!=='switch')continue;const voiceV=Object.entries(sw.net?.vlans??{}).find(([,nm])=>/voice|voip/i.test(nm))?.[0];if(!voiceV)continue; /* nothing to suggest without a voice VLAN */
   for(const p of ports(sw)){const pe=c.peer.get(sw.id+'|'+p);if(!pe||pe.peer.dev.kind!=='phone'||!isL2Port(sw,p))continue;const pr=portProfile(sw,p);if(pr.mode!=='access'||voiceOf(sw,p))continue;
    const vv=voiceV?Number(voiceV):undefined;if(!vv||vv===pr.vlan)continue;
    add({id:`l2:voice-vlan:${sw.id}:${p}`,severity:'warning',area:'l2',title:`${sw.name} ${IF(sw,p)}: IP phone ${pe.peer.dev.name} has no voice VLAN`,detail:`The phone sends its traffic untagged in data VLAN ${pr.vlan} instead of voice VLAN ${vv}, so voice is not separated or prioritised from PC traffic.`,devices:[sw.id,pe.peer.dev.id],port:{device:sw.id,port:p},learn:'`switchport voice vlan N` lets the phone tag voice traffic in VLAN N while the PC behind it stays untagged in the access VLAN.',

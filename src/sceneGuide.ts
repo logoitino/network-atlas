@@ -3,6 +3,8 @@
    animation for new cables and an x-ray toggle. Everything lives in one overlay group on top of the built
    scene, so focus/ghost/label changes never rebuild the hardware. Textures and geometries are shared. */
 import * as T from 'three';
+import {SPRING,springAt,springDuration} from './motion/index.ts';
+const GUIDE_GLIDE_MS=springDuration(SPRING.gentle)*1000;
 /** The camera controller the guide nudges (RigControls / OrbitControls both fit). */
 type GuideControls={target:T.Vector3;update:()=>unknown};
 import {at,CABLE_TYPES,type Board,type Cable,type CableType,type Endpoint} from './board.ts';
@@ -205,8 +207,9 @@ export function createGuide(ctx:GuideContext){
   },
   /** Down links in status colour mode pulse. */
   registerPulse(m:T.Mesh){pulses.push(m);},
-  tick(ts:number){
-   if(glide){const f=ease((ts-glide.t0)/600);ctx.cam.position.lerpVectors(glide.from,glide.to,f);ctx.controls.target.lerpVectors(glide.tf,glide.tt,f);if(f>=1)glide=null;}
+  /** Advance overlay animations; returns true while anything moves (glide, beacons, cable growth, fades, pulses). */
+  tick(ts:number):boolean{
+   if(glide){const f=glide.t0+GUIDE_GLIDE_MS<=ts?1:springAt(SPRING.gentle,(ts-glide.t0)/1000);ctx.cam.position.lerpVectors(glide.from,glide.to,f);ctx.controls.target.lerpVectors(glide.tf,glide.tt,f);if(f>=1)glide=null;}
    const still=ctx.reduced();
    for(const o of focusG.children){
     if(o.userData.beacon&&!still){o.scale.setScalar((o.userData.base??1)*(1+.25*Math.sin(ts/180)));}
@@ -238,6 +241,7 @@ export function createGuide(ctx:GuideContext){
      for(const a of accents.children)if(a.userData.leaderFor)a.visible=(labels.children as T.Sprite[]).some(s=>s.visible&&s.userData.label===a.userData.leaderFor);
     }
    }
+   return Boolean(glide)||grows.length>0||pulses.length>0&&!still||[...fx.children].some(o=>o.userData.fadeT0!==undefined)||(!still&&(focusG.children.some(o=>o.userData.beacon||o.name==='focus arrow')||ghostG.children.length>0));
   },
   /** For tests: what is focused and whether it is on screen. */
   probe():{device:string;port:string;visible:boolean}{

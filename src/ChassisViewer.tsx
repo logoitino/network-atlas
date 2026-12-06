@@ -1,3 +1,5 @@
+import {SPRING,springAt,springDuration} from './motion/index';
+const SETTLE_S=springDuration(SPRING.settle);
 import {inspectCords} from './sceneCableAnchors';
 import {applyStudio} from './studioLight';
 import {partDragGate} from './poses';
@@ -99,7 +101,7 @@ export function ChassisViewer({board,device,onPatch,initialDisassemble=0,onCompo
     // Anatomy panel selection → glide the camera to that part (once per selection)
     if(id!==focusedComp){focusedComp=id;if(target)controls.focusPart(new T.Box3().setFromObject(target));}}
    // Blinking LEDs (beacon, booting) at ~2 Hz; pull-out/seat tweens for PSU and fan bays.
-   group.traverse(o=>{if(o.userData?.blinkLed)o.visible=reduced.current||Math.floor(now/250)%2===0;const tw=o.userData?.tween as {t0:number;from:T.Vector3;to:T.Vector3}|undefined;if(tw){const f=Math.min(1,(now-tw.t0)/420),k=f*f*(3-2*f);o.position.lerpVectors(tw.from,tw.to,k);if(f>=1)delete o.userData.tween;}});
+   group.traverse(o=>{if(o.userData?.blinkLed)o.visible=reduced.current||Math.floor(now/250)%2===0;const tw=o.userData?.tween as {t0:number;from:T.Vector3;to:T.Vector3}|undefined;if(tw){const el=(now-tw.t0)/1000,f=el>=SETTLE_S?1:el/SETTLE_S,k=f>=1?1:springAt(SPRING.settle,el);/* shared motion spring (src/motion) */o.position.lerpVectors(tw.from,tw.to,k);if(f>=1)delete o.userData.tween;}});
    controls.autoRotate=spinRef.current&&!reduced.current;controls.autoRotateSpeed=1.6;controls.update();grid.visible=camera.position.y>grid.position.y+.05; /* free orbit below: hide the floor grid */renderer.render(scene,camera);if(labelsRef.current){for(const p of physicalRef.current){const el=canvasLabels.current[p.label];if(!el)continue;const pa=anchorsRef.current.get(p.label),anchor=(pa?new T.Vector3(pa.x,pa.y,pa.z):new T.Vector3(p.x,p.y,device.kind==='patch'?2.4:5.7)).project(camera);const visible=anchor.z>-1&&anchor.z<1&&anchor.x>-.98&&anchor.x<.98&&anchor.y>-.97&&anchor.y<.97;el.style.visibility=visible?'visible':'hidden';if(visible)el.style.transform=`translate(-50%,-50%) translate(${((anchor.x*.5+.5)*mount.clientWidth).toFixed(0)}px,${((1-anchor.y)*.5*mount.clientHeight).toFixed(0)}px)`;}}frame=requestAnimationFrame(animate);};frame=requestAnimationFrame(animate);
   return()=>{renderer.domElement.removeEventListener('pointermove',onMove);renderer.domElement.removeEventListener('pointerdown',onDown);renderer.domElement.removeEventListener('pointerup',onUp);cancelAnimationFrame(frame);observer.disconnect();controls.dispose();disposeGroup(scene);renderer.dispose();renderer.domElement.remove();renderRef.current=null;};
  },[device.id,device.kind,device.modelKey,device.reference]);
@@ -115,6 +117,7 @@ export function ChassisViewer({board,device,onPatch,initialDisassemble=0,onCompo
   const mesh=inspectMesh(deviceRef.current,boardRef.current);mesh.name='inspectable-chassis';api.group.add(mesh);meshRef.current=mesh;
   {const cords=inspectCords(mesh,boardRef.current,deviceRef.current);cords.userData.noExplode=true;api.scene.add(cords);cordsRef.current?.removeFromParent();if(cordsRef.current)disposeGroup(cordsRef.current);cordsRef.current=cords;}
   api.controls.setBounds(new T.Box3().setFromObject(api.group).expandByScalar(2));applyDisassembly(api.group,explode);
+  try{const ca=(api.renderer as unknown as {compileAsync?:(s:T.Object3D,c:T.Camera)=>Promise<unknown>}).compileAsync;if(ca)void ca.call(api.renderer,api.scene,api.camera).catch(()=>{});}catch{/* first render compiles */}
   // Animate bays that were just pulled (slide out) or reseated (slide in); skipped under reduced motion.
   const prev=pulledRef.current,next=new Set<string>(),now=performance.now();
   mesh.traverse(o=>{const p=o.userData?.pull as {dir:number[];out:boolean}|undefined;if(!p)return;const key=`${deviceRef.current.id}|${o.name}`,dir=new T.Vector3().fromArray(p.dir);

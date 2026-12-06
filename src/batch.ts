@@ -21,7 +21,7 @@ function eligible(o:T.Object3D,root:T.Object3D,cross=false):o is T.Mesh{
 /** Small part (jack, LED, screw, latch, plug): its world-space bounding radius is under DETAIL_R. Merged meshes carry the flag. */
 /** LOD tier of a part by its world-space bounding radius: 2 = small (jack, LED, screw, latch), 1 = medium (drive carrier,
     PSU face, module plate), 0 = body. Merged meshes carry their tier. */
-export function lodTier(o:T.Mesh):0|1|2{if(o.userData.lodTier!==undefined)return o.userData.lodTier;const g=o.geometry;if(!g.boundingSphere)g.computeBoundingSphere();const r=g.boundingSphere!.radius*o.matrixWorld.getMaxScaleOnAxis();return r<DETAIL_R?2:r<MEDIUM_R?1:0;}
+export function lodTier(o:T.Mesh):0|1|2|3{if(o.userData.lodTier!==undefined)return o.userData.lodTier;const g=o.geometry;if(!g.boundingSphere)g.computeBoundingSphere();const r=g.boundingSphere!.radius*o.matrixWorld.getMaxScaleOnAxis();return r<DETAIL_R?2:r<MEDIUM_R?1:0;}
 export const isDetail=(o:T.Mesh)=>lodTier(o)>0;
 export function unbatch(root:T.Object3D){
  const old:T.Object3D[]=[];root.traverse(o=>{if(o.name===BATCH)old.push(o);else if(o.userData?.batched){o.visible=true;delete o.userData.batched;}});
@@ -45,26 +45,28 @@ export function rebatch(root:T.Object3D):number{
     merged statics, frame parts — merged per material. Device meshes point back here (userData.batchRoot) so a swap pose
     releases the rack batch first and restores it afterwards. */
 export function unbatchRack(root:T.Object3D){
- const old:T.Object3D[]=[];root.traverse(o=>{if(o.name===CROSS)old.push(o);else if(o.userData?.rackBatched){o.visible=true;delete o.userData.rackBatched;}});
+ const old:T.Object3D[]=[];root.traverse(o=>{if(o.name===CROSS)old.push(o);else if(o.userData?.rackBatched){o.visible=o.userData.lodTier!==3;delete o.userData.rackBatched;}});
  for(const o of old){o.removeFromParent();(o as T.Mesh).geometry.dispose();}
 }
 export function rebatchRack(root:T.Object3D):number{
  unbatchRack(root);root.updateMatrixWorld(true);const inv=root.matrixWorld.clone().invert(),groups=new Map<string,T.Mesh[]>();
  const loose1:T.Object3D[]=[],loose2:T.Object3D[]=[];
  root.traverse(o=>{if(o.userData?.deviceId&&o!==root)o.userData.batchRoot=root;
-  if(eligible(o,root,true)){const k=lookKey(o.material as T.Material)+'|'+lodTier(o);(groups.get(k)??groups.set(k,[]).get(k)!).push(o);return;}
+  if(o instanceof T.Mesh&&o.userData.lodTier===3){const k='far|'+(o.material as T.Material).uuid;(groups.get(k)??groups.set(k,[]).get(k)!).push(o);return;}
+  if(eligible(o,root,true)){let inDev=false;for(let c:T.Object3D|null=o.parent;c&&c!==root;c=c.parent)if(c.userData?.deviceId){inDev=true;break;}const t=lodTier(o);const k=lookKey(o.material as T.Material)+'|'+t+(t===0&&inDev?'|dev':'');(groups.get(k)??groups.set(k,[]).get(k)!).push(o);if(t===0&&inDev)o.userData.devBody=true;return;}
   // status LEDs blink in one shared phase (ledVisible): they merge into one blinking batch per colour
   if(o instanceof T.Mesh&&(o.userData.blinkLed||o.userData.statusLed)&&!o.userData.portLed&&o.visible&&o.geometry.index&&!Array.isArray(o.material)){const k=`${o.userData.blinkLed?'blink':'status'}|${lookKey(o.material as T.Material)}`;(groups.get(k)??groups.set(k,[]).get(k)!).push(o);return;}
   // unique small parts (texture decals, role stripes) cannot merge but still drop out with distance
   if(o instanceof T.Mesh&&o.visible&&!o.userData.portLed&&!o.userData.portHit&&!o.userData.cableId&&o.name!==CROSS&&o.name!=='merged static'&&o.name!==BATCH){let inDev=false;for(let c:T.Object3D|null=o.parent;c&&c!==root;c=c.parent)if(c.userData?.deviceId){inDev=true;break;}if(inDev){const t=lodTier(o);if(t===2)loose2.push(o);else if(t===1)loose1.push(o);}}});
  let n=0;const m4=new T.Matrix4();
- for(const list of groups.values()){if(list.length<2)continue;
+ for(const list of groups.values()){if(list.length<2&&lodTier(list[0])!==3)continue;
   const geos=list.map(m=>{const g=m.geometry.clone();g.applyMatrix4(m4.multiplyMatrices(inv,m.matrixWorld));for(const k of Object.keys(g.attributes))if(!['position','normal','uv'].includes(k))g.deleteAttribute(k);if(!g.attributes.uv)g.setAttribute('uv',new T.BufferAttribute(new Float32Array(g.attributes.position.count*2),2));g.clearGroups();return g;});
   // LOD: small parts (jacks, LEDs, screws, latches, plugs) form their own batch, hidden when the rack is far away.
   const tier=lodTier(list[0]),out=mergeGeometries(geos,false);
-  if(out){const b=new T.Mesh(out,list[0].material);b.name=CROSS;b.userData.lodTier=tier;if(list[0].userData.blinkLed)b.userData.blinkLed=true;b.renderOrder=list[0].renderOrder;b.raycast=()=>{};b.castShadow=!tier&&list[0].castShadow;b.receiveShadow=list[0].receiveShadow;b.matrixAutoUpdate=false;root.add(b);}
+  if(out){const b=new T.Mesh(out,list[0].material);b.name=CROSS;b.userData.lodTier=tier;if(list[0].userData.devBody)b.userData.devBody=true;if(list[0].userData.blinkLed)b.userData.blinkLed=true;b.renderOrder=list[0].renderOrder;b.raycast=()=>{};b.castShadow=!tier&&list[0].castShadow;b.receiveShadow=list[0].receiveShadow;b.matrixAutoUpdate=false;root.add(b);}
   geos.forEach(g=>g.dispose());
   for(const x of list){x.visible=false;x.userData.rackBatched=true;}n+=list.length;}
+ root.userData.lod3=root.children.filter(c=>c.name===CROSS&&c.userData.lodTier===3);root.userData.lod0=root.children.filter(c=>c.name===CROSS&&c.userData.devBody);for(const o of root.userData.lod3 as T.Object3D[])o.visible=false;
  root.userData.lod1=[...root.children.filter(c=>c.name===CROSS&&c.userData.lodTier===1&&!c.userData.blinkLed),...loose1];root.userData.lod2=[...root.children.filter(c=>c.name===CROSS&&c.userData.lodTier===2&&!c.userData.blinkLed),...loose2];
  return n;
 }
@@ -74,7 +76,9 @@ const LOD_P=new T.Vector3();
 export function rackLod(racks:readonly T.Object3D[],cam:T.Camera,near=14,far=50):boolean{
  let changed=false;const p=LOD_P,c=cam.position;
  for(const r of racks){p.setFromMatrixPosition(r.matrixWorld);const d=p.distanceTo(c);
-  for(const [list,max] of [[r.userData.lod2 as T.Object3D[]|undefined,near],[r.userData.lod1 as T.Object3D[]|undefined,far]] as const){if(!list?.length)continue;const show=d<max;if(list[0].visible!==show){for(const o of list)o.visible=show;changed=true;}}}
+  for(const [list,max] of [[r.userData.lod2 as T.Object3D[]|undefined,near],[r.userData.lod1 as T.Object3D[]|undefined,far]] as const){if(!list?.length)continue;const show=d<max;if(list[0].visible!==show){for(const o of list)o.visible=show;changed=true;}}
+  // far: device bodies give way to the far-face box (body + painted faceplates); rack frames and cabinets stay
+  const l3=r.userData.lod3 as T.Object3D[]|undefined;if(l3?.length){const show=d>=far;if(l3[0].visible!==show){for(const o of l3)o.visible=show;for(const o of (r.userData.lod0 as T.Object3D[]|undefined)??[])o.visible=!show;changed=true;}}}
  return changed;
 }
 /** Per-device LOD for scenes where devices move (3D bench): hide each device's medium/small batches by distance. */
@@ -82,9 +86,9 @@ export function deviceLod(apps:Iterable<{mesh:T.Object3D}>,cam:T.Camera,near=14,
  let changed=false;const p=LOD_P,c=cam.position;
  for(const {mesh:r} of apps){
   if(r.userData.lodAt!==r.userData.batchedAt){r.userData.lodAt=r.userData.batchedAt;const l1:T.Object3D[]=[],l2:T.Object3D[]=[];
-   for(const o of r.children)if((o.name===BATCH||o.name==='merged static')&&o.userData.lodTier)(o.userData.lodTier===2?l2:l1).push(o);r.userData.lod1=l1;r.userData.lod2=l2;r.userData.lodShow=undefined;}
+   const l3:T.Object3D[]=[],l0:T.Object3D[]=[];for(const o of r.children){if(o.userData.lodTier===3){l3.push(o);continue;}if(o.name===BATCH||o.name==='merged static')(o.userData.lodTier===2?l2:o.userData.lodTier===1?l1:l0).push(o);}r.userData.lod1=l1;r.userData.lod2=l2;r.userData.lod3d=l3;r.userData.lod0d=l3.length?l0:[];r.userData.lodShow=undefined;}
   p.setFromMatrixPosition(r.matrixWorld);const d=p.distanceTo(c),s1=d<far,s2=d<near,key=(s1?1:0)+(s2?2:0);if(r.userData.lodShow===key)continue;r.userData.lodShow=key;
-  for(const o of r.userData.lod1 as T.Object3D[])o.visible=s1;for(const o of r.userData.lod2 as T.Object3D[])o.visible=s2;changed=true;}
+  for(const o of r.userData.lod1 as T.Object3D[])o.visible=s1;for(const o of r.userData.lod2 as T.Object3D[])o.visible=s2;for(const o of r.userData.lod3d as T.Object3D[])o.visible=!s1;for(const o of r.userData.lod0d as T.Object3D[])o.visible=s1;changed=true;}
  return changed;
 }
 

@@ -1,5 +1,6 @@
 import * as T from 'three';
 import {rebatch,lodTier} from './batch.ts';
+import {addFarFaces} from './farFace.ts';
 import {CABLE_STYLE,CABLE_TYPES,type CableType} from './cabling.ts';
 import {servicePorts,serviceCables} from './service.ts';
 import {CABLE_SPEC,minBendM} from './cableSpec.ts';
@@ -61,7 +62,7 @@ export function sceneAppliance(d:Device,b:Board):SceneAppliance{
    m.position.set(box.min.x+fx*(box.max.x-box.min.x),box.max.y-fy*(box.max.y-box.min.y),p.face==='front'?box.max.z:box.min.z);m.userData.serviceSocket=p.port;m.raycast=()=>{};mesh.add(m);service.set(p.port,{mesh:m,side:p.face});}}}
  mergeStatic(mesh,new Set([...ordered.values(),...service.values()].map(s=>s.mesh)));
  // draw-call batching: parts stay pickable/poseable, drawn through one merged mesh per material (batch.ts)
- mesh.userData.wantBatch=true;rebatch(mesh);
+ addFarFaces(mesh,d);mesh.userData.wantBatch=true;rebatch(mesh);
  return {mesh,sockets:ordered,...(service.size?{service}:{})};
 }
 

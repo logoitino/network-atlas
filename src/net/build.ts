@@ -4,13 +4,13 @@
 import type {Board,Device,PortProfile} from '../board.ts';
 import {ports} from '../board.ts';
 import type {NetConfig,IfaceCfg,DhcpPool,Acl} from './types.ts';
-import {topoKey,buildCtx,ifName,isHostDev,voiceOf,type Ctx,type Link} from './topology.ts';
+import {topoKey,revFps,buildCtx,ifName,isHostDev,voiceOf,type Ctx,type Link} from './topology.ts';
 import {flavorOf} from '../cli/common.ts';
 import {portProfile} from '../switching.ts';
 import {ifExtra} from './features.ts';
 import {plugCable} from '../liveGuide.ts';
 import {hostNicName,hostOs} from '../hostShell.ts';
-import {linkDetail} from '../hardware.ts';
+import {linkDetail,scopeMemo} from '../hardware.ts';
 import type {CableType} from '../board.ts';
 /** First free port pair (and cable type) that gives a working link between two devices. */
 function findUplink(b:Board,x:Device,y:Device):{a:{device:string;port:string};b:{device:string;port:string};type:CableType}|undefined{
@@ -146,7 +146,9 @@ const verify=(d:Device,k:keyof typeof VERIFY)=>({device:d.id,command:VERIFY[k][f
 // ------------------------------------------------------------------ the plan
 const planCache=new Map<string,ReturnType<typeof planFor>>();
 /** One plan per site (Device.site) — each site is its own design behind its own edge; boards without sites are one site. */
-export function buildPlan(full:Board):{design:Design;designs:Design[];steps:BuildStep[];active:boolean}{
+export function buildPlan(full:Board):{design:Design;designs:Design[];steps:BuildStep[];active:boolean}{return scopeMemo(full,'net:buildPlan',()=>buildPlanRaw(full));} /* once per board revision per analysis scope */
+function buildPlanRaw(full:Board):{design:Design;designs:Design[];steps:BuildStep[];active:boolean}{
+ const fp=revFps(full),boardKey=[fp.restH,[...fp.rack.values()].join(),[...fp.site.values()].join(),fp.svc].join('|');
  const c0=buildCtx(full),prov=new Set(full.devices.filter(d=>isProvider(c0,d)).map(d=>d.id));
  const sites=[...new Set(full.devices.filter(d=>!prov.has(d.id)).map(d=>d.site??''))];
  const out:{design:Design;steps:BuildStep[];active:boolean}[]=[];
@@ -154,7 +156,7 @@ export function buildPlan(full:Board):{design:Design;designs:Design[];steps:Buil
   for(const cb of full.cables){if(ids.has(cb.a.device)&&prov.has(cb.b.device))ids.add(cb.b.device);if(ids.has(cb.b.device)&&prov.has(cb.a.device))ids.add(cb.a.device);}
   const view:Board=sites.length===1?full:{...full,devices:full.devices.filter(d=>ids.has(d.id)),cables:full.cables.filter(cb=>ids.has(cb.a.device)&&ids.has(cb.b.device))};
   // per-site plans are cached by the site's own content: an edit in one site of a world re-plans only that site
-  const key=topoKey(view)+JSON.stringify((full as {netFaults?:unknown}).netFaults??null);let pl=planCache.get(key);if(!pl){pl=planFor(view,full);planCache.set(key,pl);if(planCache.size>48)planCache.delete(planCache.keys().next().value!);}
+  const key=boardKey+'|'+view.devices.map(d=>fp.dev.get(d.id)).join('\n')+'|'+view.cables.map(c=>fp.cab.get(c.id)+(fp.far.has(c.id)?'@'+fp.far.get(c.id):'')).join('\n'); /* the site view's content (board-level fields include faults) */let pl=planCache.get(key);if(!pl){pl=planFor(view,full);planCache.set(key,pl);if(planCache.size>48)planCache.delete(planCache.keys().next().value!);}
   out.push(pl);}
  const live=out.filter(p=>p.design.mode!=='none');
  return {design:live[0]?.design??out[0]?.design,designs:live.map(p=>p.design),steps:out.flatMap(p=>p.active?p.steps:[]),active:out.some(p=>p.active)};
