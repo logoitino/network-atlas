@@ -235,14 +235,14 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  const logicVersion=useLogicVersion(board);
  const linkedSig=useMemo(()=>{const m=new Map<string,string>();for(const c of board.cables)for(const e of [c.a,c.b])m.set(e.device,(m.get(e.device)??'|')+e.port+'|');return m;},[board.cables]);
  const mapBoard=useMemo(()=>dragPos?{...board,devices:board.devices.map(d=>{const q=dragPos.get(d.id);return q?{...d,x:q.x,y:q.y}:d;})}:board,[board,dragPos]);
- const refocusToggle=useRef(false);
+ const refocusToggle=useRef(false),dragRaf=useRef(0),dragPt=useRef<{cx:number;cy:number}|null>(null),prevLogic=useRef(-1),cabCache=useRef(new Map<string,{c:Cable;a?:Device;b?:Device;lanes:unknown;obs:unknown;k:string;el:ReactNode}>());
  const live=useRef<LiveDeps>(null as unknown as LiveDeps),devCache=useRef(new Map<string,{dev:Device;gk:string;el:ReactNode}>());
  const guideKey=useRef('[]'),guideLayer=useRef<SVGGElement>(null);
  function drawGuides(gs:{x?:number;y?:number}[]){const el=guideLayer.current;if(!el)return;const NS='http://www.w3.org/2000/svg';el.replaceChildren(...gs.map(gd=>{const l=document.createElementNS(NS,'line');l.setAttribute('class','snap-guide');if(gd.x!==undefined){l.setAttribute('x1',String(gd.x));l.setAttribute('x2',String(gd.x));l.setAttribute('y1',String(cam2d.y-50));l.setAttribute('y2',String(cam2d.y+BASE_H/cam2d.zoom+50));}else{l.setAttribute('y1',String(gd.y));l.setAttribute('y2',String(gd.y));l.setAttribute('x1',String(cam2d.x-50));l.setAttribute('x2',String(cam2d.x+BASE_W/cam2d.zoom+50));}return l;}));}
- const dragDom=useRef<{devs:{id:string;el:Element;orig:string}[];cables:{c:Cable;i:number;g:Element;paths:{el:Element;orig:string}[];hide:Element[]}[];ov?:SVGSVGElement;orig:Element[]}|null>(null);
+ const dragDom=useRef<{devs:{id:string;el:Element;orig:string}[];cables:{c:Cable;i:number;g:Element;paths:{el:Element;orig:string}[];hide:Element[]}[];ov?:SVGSVGElement;orig:Element[];ending?:boolean}|null>(null);
  /** Transform-only drag: on each move write the dragged groups' transforms and their cables' paths straight to the DOM. */
  function dragDomMove(next:Map<string,{x:number;y:number}>){
-  const svg=diagram.current;if(!svg)return;
+  const svg=diagram.current;if(!svg)return;if(dragDom.current?.ending)dragDomEnd();
   if(!dragDom.current){const ids=new Set(next.keys()),devs:{id:string;el:Element;orig:string}[]=[];for(const id of ids){const el=svg.querySelector(`[data-device="${id}"]`);if(el)devs.push({id,el,orig:el.getAttribute('transform')??''});}
    const cables=board.cables.map((c,i)=>({c,i})).filter(({c})=>ids.has(c.a.device)||ids.has(c.b.device)).map(({c,i})=>{const g=svg.querySelector(`[data-cable="${c.id}"]`);if(!g)return null;const paths=[...g.querySelectorAll('path')].filter(p=>!p.closest('.cable-boots')).map(el=>({el,orig:el.getAttribute('d')??''}));const hide=[...g.querySelectorAll('.cable-boots,circle'),...svg.querySelectorAll(`[data-cable-label="${c.id}"]`)];for(const h of hide)(h as SVGElement).style.visibility='hidden';return {c,i,g,paths,hide};}).filter((v):v is NonNullable<typeof v>=>Boolean(v));
    // Layer split: the dragged gear and its cables move on their own small <svg> above the map, so the 20k-node map
@@ -265,14 +265,27 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
   dragDomEnd();
   const members=(id:string)=>{const d=at(board,id);return d?stackChain(board,d.id).map(m=>m.id):[id];};
   const tw=animate(k=>{const m=new Map<string,{x:number;y:number}>();for(const [id,a] of from){const b=to.get(id)!,p={x:a.x+(b.x-a.x)*k,y:a.y+(b.y-a.y)*k};for(const mid of members(id))m.set(mid,p);}dragDomMove(m);},{ease:motionEase.inOutCubic,duration:ms});
-  let fin=false;const finish=()=>{if(fin)return;fin=true;dragDomEnd();done();};  /* a cancelled glide still commits its target (history stays consistent) */
+  let fin=false;const finish=()=>{if(fin)return;fin=true;const st=dragDom.current;if(st)st.ending=true;done();requestAnimationFrame(()=>requestAnimationFrame(()=>{if(dragDom.current===st)dragDomEnd();}));};  /* a cancelled glide still commits its target (history stays consistent) */
   const cancel=tw.cancel.bind(tw);tw.cancel=()=>{cancel();finish();};
   tw.done.then(finish);return tw;
  }
  function dragDomEnd(){const st=dragDom.current;dragDom.current=null;if(!st)return;
   if(st.ov){st.ov.remove();for(const e of st.orig)if(e)(e as SVGElement).style.visibility='';for(const k of st.cables)for(const h of k.hide)(h as SVGElement).style.visibility='';return;}
   for(const d of st.devs)d.el.setAttribute('transform',d.orig);for(const k of st.cables){for(const p of k.paths)p.el.setAttribute('d',p.orig);for(const h of k.hide)(h as SVGElement).style.visibility='';}}
- function commitDrag(){dragDomEnd();const m=dragPosRef.current;dragPosRef.current=null;if(!m){setDragPos(null);return;}setBoard(old=>({...old,devices:old.devices.map(d=>{const q=m.get(d.id);return q&&(q.x!==d.x||q.y!==d.y)?{...d,x:q.x,y:q.y}:d;})}));setDragPos(null);}
+ function dragStep(){const g=drag.current,pt=dragPt.current,svg=diagram.current;if(!g||!pt||!svg||!g.moved)return;
+  const m=svg.getScreenCTM();if(!m)return;const q=new DOMPoint(pt.cx,pt.cy).matrixTransform(m.inverse());
+  const snap=snapPoint(g.id,q.x-g.dx,q.y-g.dy);{const k=JSON.stringify(snap.g);if(k!==guideKey.current){guideKey.current=k;drawGuides(snap.g);}}  /* guides drawn imperatively */
+  const lead=g.group.find(mm=>mm.id===g.id)!,ddx=snap.x-lead.x,ddy=snap.y-lead.y;
+  const pos=new Map(g.group.map(mm=>[mm.id,[mm.x+ddx,mm.y+ddy]]));const roots=new Set(g.group.map(mm=>mm.id));const next=new Map<string,{x:number;y:number}>();
+  for(const v of board.devices){const r=v.stackOn?stackRoot(board,v).id:v.id;const to=pos.get(r);if(roots.has(r)&&to)next.set(v.id,{x:Math.round(Math.max(MIN_X,Math.min(MAX_X,to[0]))),y:Math.round(Math.max(MIN_Y,Math.min(MAX_Y,to[1])))});}
+  dragPosRef.current=next;dragDomMove(next);}
+ /** Drop: write the board once. The lifted copy stays on the drag layer while React commits the new positions under it
+  (originals stay hidden), and is removed two frames later — so the commit render and the map repaint land in
+  separate frames instead of one long drop frame. */
+ function commitDrag(){if(dragRaf.current){cancelAnimationFrame(dragRaf.current);dragRaf.current=0;dragStep();}const m=dragPosRef.current;dragPosRef.current=null;if(!m){dragDomEnd();setDragPos(null);return;}
+  const st=dragDom.current;if(st)st.ending=true;
+  setBoard(old=>({...old,devices:old.devices.map(d=>{const q=m.get(d.id);return q&&(q.x!==d.x||q.y!==d.y)?{...d,x:q.x,y:q.y}:d;})}));setDragPos(null);
+  if(st)requestAnimationFrame(()=>requestAnimationFrame(()=>{if(dragDom.current===st)dragDomEnd();}));else dragDomEnd();}
  const [traceFull,setTraceFull]=useState(false),dcTraceOverlay=useRef<SVGGElement>(null);
  // Data Center: cords run in front of the gear, but the cable layer sits under the rack faces; mirror the traced / walkthrough runs on top (display only).
  useEffect(()=>{const g=dcTraceOverlay.current;if(!g)return;const src=[...document.querySelectorAll('.dc-cables .cable-route.trace-run, .dc-cables .cable-route.walk-cable')];g.replaceChildren(...src.map(p=>{const q=p.cloneNode(false) as SVGPathElement;q.removeAttribute('style');return q;}));});
@@ -420,10 +433,12 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  const hist=useRef<{past:HistEntry[];future:HistEntry[];last:Board;skip:boolean}>({past:[],future:[],last:board,skip:false});
  const [histTick,setHistTick]=useState(0),[historyOpen,setHistoryOpen]=useState(false);
  useEffect(()=>{const h=hist.current;if(board===h.last||gliding.current)return;if(h.skip){h.skip=false;h.last=board;return;}
-  const now=Date.now(),top=h.past[h.past.length-1];
+  const now=Date.now(),top=h.past[h.past.length-1],wasEmpty=!h.past.length,hadFuture=h.future.length>0;
   if(top&&now-top.t<600&&top.label===notice)top.t=now;else h.past.push({b:h.last,label:notice,t:now});
-  if(h.past.length>150)h.past.shift();h.future=[];h.last=board;setHistTick(x=>x+1);},[board]);
- useEffect(()=>{const prev=prevBoard.current;prevBoard.current=board;if(prev===board||!levelPolicy(level).explainToasts)return;if(Math.abs(prev.devices.length-board.devices.length)>1)return;
+  // v32 perf: a second full render only when something history-driven on screen changes (Undo/Redo enablement, the panel)
+  if(h.past.length>150)h.past.shift();h.future=[];h.last=board;if(wasEmpty||hadFuture||historyOpen)setHistTick(x=>x+1);},[board]);
+ useEffect(()=>{const prev=prevBoard.current;prevBoard.current=board;const pl=prevLogic.current;prevLogic.current=logicVersion;if(prev===board||!levelPolicy(level).explainToasts)return;
+  if(pl===logicVersion)return; /* v32: moving gear around never explains anything — skip the board diff */if(Math.abs(prev.devices.length-board.devices.length)>1)return;
   let card:TeachingCard|null=null;try{const dev=focus?('id' in focus?focus.id:focus.device):undefined;card=explainChange(prev,board,dev)??explainChange(prev,board);}catch{card=null;}
   if(card){const k=card.title.replace(/[\w.-]*\d[\w./-]*/g,'#');const seen=teachSeen.current.get(k)??0;if(seen>=2)return;teachSeen.current.set(k,seen+1);teachN.current++;setTeach({card,n:teachN.current,quiz:teachN.current>3&&shouldQuiz(level,teachN.current)});}},[board]);
  /** Undo/redo of a pure move (drag, tidy, align) glides the gear back instead of jumping; anything else swaps at once. */
@@ -941,10 +956,14 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
   stagingBottom=Math.max(stagingBottom,sy);
  }
  const stagingX=rackX(board.racks.length)+(board.racks.length?20:0);
+ const tierMap=useMemo(()=>new Map(board.devices.map(d=>[d.id,{self:d,t:stackTier(board,d)}])),
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  [board.devices]);
+ const tierOf=(d:Device)=>tierMap.get(d.id)?.self===d?tierMap.get(d.id)!.t:stackTier(board,d);
  const nodeCoords=(dev:Device):[number,number]=>{
   if(dcDrag?.id===dev.id)return [dcDrag.x,dcDrag.y];
   if(view==='dc')return dcPos.get(dev.id)??[dev.x,dev.y];
-  const t=stackTier(board,dev);
+  const t=(tierMap.get(dev.id)?.self===dev?tierMap.get(dev.id)!.t:undefined)??stackTier(board,dev);  /* v32: O(1) per device instead of a board scan */
   return [t.root.x+t.index*12,t.root.y-t.index*(panelSpec(dev).h+22)];
  };
  /** Width (+ gap) of a 0U strip drawn on the visual right of this rack, so in-rack labels start beyond it. */
@@ -972,10 +991,13 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
   // eslint-disable-next-line react-hooks/exhaustive-deps
   [board.devices,view]);
  /** Nearest x to `x` whose vertical run from y0 to y1 clears every chassis (except the cord's own two devices). */
- const freeX=(x:number,y0:number,y1:number,skip:string[])=>{const obs=routeObstacles.filter(o=>!skip.includes(o.id)&&o.y1>Math.min(y0,y1)&&o.y0<Math.max(y0,y1));const clear=(v:number)=>!obs.some(o=>v>o.x0-8&&v<o.x1+8);if(clear(x))return x;
+ /** Obstacles bucketed into 120-unit horizontal bands: a corridor query only scans the bands it crosses. */
+ const obsBands=useMemo(()=>{const m=new Map<number,typeof routeObstacles>();for(const o of routeObstacles)for(let k=Math.floor(o.y0/120);k<=Math.floor(o.y1/120);k++)(m.get(k)??m.set(k,[]).get(k)!).push(o);return m;},[routeObstacles]);
+ const obsIn=(ya:number,yb:number)=>{const lo=Math.min(ya,yb),hi=Math.max(ya,yb),seen=new Set<typeof routeObstacles[number]>();for(let k=Math.floor(lo/120);k<=Math.floor(hi/120);k++)for(const o of obsBands.get(k)??[])if(o.y1>lo&&o.y0<hi)seen.add(o);return [...seen];};
+ const freeX=(x:number,y0:number,y1:number,skip:string[])=>{const obs=obsIn(y0,y1).filter(o=>!skip.includes(o.id));const clear=(v:number)=>!obs.some(o=>v>o.x0-8&&v<o.x1+8);if(clear(x))return x;
   const cands=obs.flatMap(o=>[o.x0-14,o.x1+14]).filter(clear).sort((p,q)=>Math.abs(p-x)-Math.abs(q-x));return cands[0]??x;};
  /** Lowest chassis bottom across [xa,xb] in the band y0..y1 (a same-row channel runs below it). */
- const floorUnder=(xa:number,xb:number,y0:number,y1:number,skip:string[])=>routeObstacles.filter(o=>!skip.includes(o.id)&&o.x1>Math.min(xa,xb)&&o.x0<Math.max(xa,xb)&&o.y1>y0&&o.y0<y1).reduce((m,o)=>Math.max(m,o.y1),y1);
+ const floorUnder=(xa:number,xb:number,y0:number,y1:number,skip:string[])=>obsIn(y0,y1).filter(o=>!skip.includes(o.id)&&o.x1>Math.min(xa,xb)&&o.x0<Math.max(xa,xb)).reduce((m,o)=>Math.max(m,o.y1),y1);
  /** Orthogonal polyline → path with rounded bends (radius r, clamped to each leg). */
  const roundPath=(pts:[number,number][],r:number)=>{const q=pts.filter((p,i)=>i===0||p[0]!==pts[i-1][0]||p[1]!==pts[i-1][1]);let d=`M${q[0][0].toFixed(1)} ${q[0][1].toFixed(1)}`;
   for(let i=1;i<q.length-1;i++){const [x0,y0]=q[i-1],[x,y]=q[i],[x1,y1]=q[i+1],l1=Math.hypot(x-x0,y-y0),l2=Math.hypot(x1-x,y1-y),k=Math.max(0,Math.min(r,l1/2,l2/2));
@@ -1018,8 +1040,14 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  // v32 perf: device groups (with their ~30 port hit targets each) are cached elements — reused as-is while nothing they
  // draw changed, so hovers, drags, pans and inspector edits do not re-create ~25k SVG nodes. Handlers read the latest
  // state/functions through `live` at event time, so a reused element never acts on stale state.
+ // v32 perf: cable elements are cached like devices — rebuilt only when the cable, its two devices, the routing
+ // obstacles/lanes or a global display input changed (selection and hover never rebuild all 240 routes)
+ const cabGK=JSON.stringify([view,dcSide,cableMode,logicV,reduceMotion,Math.min(mapSize.w/vw,mapSize.h/vh)>=.7,tool==='inspect'?chosenCable:'',hops.length,highlight.length,Boolean(traffic)]);
+ const cabEl=(c:Cable,i:number,b:Board,make:()=>ReactNode)=>{if(view!=='network'||traffic)return make();const da=at(b,c.a.device),db=at(b,c.b.device);const k=cabGK+'|'+i+'|'+(highlight.includes(c.id)?1:0)+(hops.some(h=>h.cable===c.id)?1:0);
+  const hit=cabCache.current.get(c.id);if(hit&&hit.c===c&&hit.a===da&&hit.b===db&&hit.lanes===cableLanes&&hit.obs===routeObstacles&&hit.k===k)return hit.el;const el=make();cabCache.current.set(c.id,{c,a:da,b:db,lanes:cableLanes,obs:routeObstacles,k,el});return el;};
  const cableLayer=(board=><>{board.cables.map((c,i)=>{
         if(cullRect){const da=at(board,c.a.device),db=at(board,c.b.device);if(da&&db){const [ax,ay]=nodeCoords(da),[bx,by]=nodeCoords(db);if(Math.max(ax,bx)<cullRect.x0||Math.min(ax,bx)>cullRect.x1||Math.max(ay,by)+200<cullRect.y0||Math.min(ay,by)>cullRect.y1)return null;}}
+        return cabEl(c,i,board,()=>{
         const [x1,y1]=portCoords(at(board,c.a.device)!,c.a.port),[x2,y2]=portCoords(at(board,c.b.device)!,c.b.port);
         const verified=highlight.includes(c.id),down=!carrier(board,c)||hops.some(h=>h.cable===c.id&&!h.ok);
         let route=cableRoute(c,x1,y1,x2,y2,i);
@@ -1037,7 +1065,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
         }
         const label=`${cableTitle(c)}: ${endpointLabel(board,c.a)} ↔ ${endpointLabel(board,c.b)}`;
         const load=traffic?.links[c.id],lu=load?load.util:0,mbps=load?Math.max(load.aToBMbps,load.bToAMbps):0;
-        return <g onContextMenu={e=>onCtx(e,{kind:'cable',id:c.id})} key={c.id} data-cable={c.id} data-util={load?lu.toFixed(2):undefined} data-end-a={`${c.a.device}:${c.a.port}`} data-end-b={`${c.b.device}:${c.b.port}`} role="button" tabIndex={0} aria-label={`Inspect ${label}`} className="direct-link" onPointerDown={ev=>{if(view!=='dc'||ev.button!==0)return;routeDragStart(ev,c.id);}} onClick={()=>{if(routeDragged.current){routeDragged.current=false;return;}openLink(c.id);}} onKeyDown={e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();openLink(c.id);}}}>
+        return <g onContextMenu={e=>live.current.onCtx(e,{kind:'cable',id:c.id})} key={c.id} data-cable={c.id} data-util={load?lu.toFixed(2):undefined} data-end-a={`${c.a.device}:${c.a.port}`} data-end-b={`${c.b.device}:${c.b.port}`} role="button" tabIndex={0} aria-label={`Inspect ${label}`} className="direct-link" onPointerDown={ev=>{if(view!=='dc'||ev.button!==0)return;routeDragStart(ev,c.id);}} onClick={()=>{if(routeDragged.current){routeDragged.current=false;return;}openLink(c.id);}} onKeyDown={e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();openLink(c.id);}}}>
          <title>{label}</title>
          <path d={route} className="cable-hit"/>
          {/* cable label drawn in the label layer above devices */}
@@ -1048,7 +1076,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
          {load&&mbps>0&&<path d={route} className="traffic-load" style={{stroke:utilColor(lu),strokeWidth:2+Math.min(7,lu*7)}}><title>{`${fmtMbps(load.aToBMbps)} → · ← ${fmtMbps(load.bToAMbps)} of ${fmtMbps(load.capacityMbps)} (${Math.round(lu*100)}%)${load.dropsPps?` · drops ${Math.round(load.dropsPps)} pps`:''}`}</title></path>}
          {load&&mbps>0&&!reduceMotion&&Array.from({length:Math.max(1,Math.min(5,Math.ceil(lu*5)))},(_,k)=><circle key={'t'+k} r="3.2" className="traffic-dot" style={{fill:utilColor(lu)}}><animateMotion dur={`${Math.max(.6,2.2-lu*1.4)}s`} begin={`${k*.35}s`} repeatCount="indefinite" path={load.aToBMbps>=load.bToAMbps?route:route} keyPoints={load.aToBMbps>=load.bToAMbps?'0;1':'1;0'} keyTimes="0;1" calcMode="linear"/></circle>)}
          {verified&&!down&&!reduceMotion&&<circle r="4.5" className="flow-dot"><animateMotion dur="1.3s" repeatCount="indefinite" path={route}/></circle>}
-        </g>;
+        </g>;});
        })}</>)(mapBoard);
  function trayItemProps(item:LibraryItem){
   const startCoach=()=>view==='dc'?showCoach('rack',COACH_TEXT.rack.title,COACH_TEXT.rack.body,{action:'drag-to-rack'}):showCoach('device',COACH_TEXT.device.title,COACH_TEXT.device.body);
@@ -1088,7 +1116,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
   if(id==='ai-pod'){loadLab('gb300-pod');return;}
   try{const tier=id==='data-center'?'data-center':id;const p=planNetwork(defaultRequest(tier as never),{unconfigured:true});tidyNext.current=false;replace(p.board,`Level started: ${CAREER_LEVELS.find(l=>l.id===id)?.title}. Every device is placed and cabled with factory settings — follow the build guide to bring it alive.`);if(p.buildGuide?.length)setGuide({title:p.title,steps:p.buildGuide});window.setTimeout(()=>fitRef.current(),160);const st=levelStatus(p.board,rt,id);setProgressRaw(cur=>{const n=recordLevel(cur as CareerProgress,st) as Progress;saveProgress(n);return n;});}catch(e){note(`Could not start the level: ${(e as Error).message}`);}
  }
- function loadLab(id:string){const l=LAB_PRESETS.find(x=>x.id===id);if(!l)return;tidyNext.current=view==='network';replace(l.make(),l.message+(board.devices.length?' Your previous workspace can be restored with Undo delete.':''));setPdus([]);setSimEvents([]);setSimCursor(-1);rt.clearArp();}
+ function loadLab(id:string){const l=LAB_PRESETS.find(x=>x.id===id);if(!l)return;tidyNext.current=view==='network'&&!l.keepLayout;if(l.keepLayout&&view==='network')window.setTimeout(()=>fitRef.current(),80);replace(l.make(),l.message+(board.devices.length?' Your previous workspace can be restored with Undo delete.':''));setPdus([]);setSimEvents([]);setSimCursor(-1);rt.clearArp();}
  boardRef.current=board;
  const poseStore=useRef(createStore<Scene3dPose|null>(null)).current,drag3d=useRef(createStore<number|null>(null)).current;
  /** A part dragged in a 3D view: feeds the open bench's drag-in step, or (pulled out ≥ 1 cm with no bench open) starts that part's removal. */
@@ -1211,7 +1239,9 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  const adviceByDevice=useMemo(()=>{const m=new Map<string,number>();for(const a of allAdvice)if((a.kind==='fix'||a.kind==='setup')&&a.priority>=60)m.set(a.target.device,(m.get(a.target.device)??0)+1);return m;},[allAdvice]);
  // While a cable is held, pulse the far-end port the advisor recommends for it.
  const recFar=useMemo<Endpoint|null>(()=>{const s=pendingCable?.from??(autoCable||null);if(!s)return null;for(const a of allAdvice){const l=(a as Advice&{link?:{a:Endpoint;b:Endpoint}}).link;if(!l)continue;if(l.a.device===s.device)return l.b;if(l.b.device===s.device)return l.a;}return null;},[pendingCable,autoCable,allAdvice]);
- const capacity=useMemo(()=>{if(!board.devices.length)return null;try{return capacityReport(board);}catch{return null;}},[board]);
+ const capacity=useMemo(()=>{if(!board.devices.length)return null;try{return capacityReport(board);}catch{return null;}},
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  [logicVersion]); /* v32: positions never change capacity */
  const healthCount=analysis.errors;
  const quietTips=quiet||tipsHidden||Boolean(ctx);
  let hoverSummary2d=null,hoverSummary3d=null;
@@ -1390,8 +1420,12 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  </>;
  live.current={connecting,view,multi,pick,toolMode,cam2d,board,showChassis,toolTap,selectOnCanvas,shift,removeById,point,onCtx,anchorFromDom,portTap};
  const farLod=view==='network'&&kScale<.45&&!heldOptic&&!pendingCable;
- const devGK=JSON.stringify([farLod,view,dcSide,lod,Math.round(kScale*100),roleTint,logicV,connecting,toolMode,pick,focus,dragId,dcDrag?.id??'',multi,routeHover,wireStart,wireEnd,wireDrag?.from??null,pendingCable?{t:pendingCable.type,f:pendingCable.from??null}:null,heldOptic??null,portSel,tool,configPort,practiceNext??null,recFar??null,dcGrouped.size,show2D]);
- const devEl=(x:Device,make:()=>ReactNode)=>{const c=devCache.current.get(x.id);if(c&&c.dev===x&&c.gk===devGK)return c.el;const el=make();devCache.current.set(x.id,{dev:x,gk:devGK,el});return el;};
+ // global inputs (change rarely, or only during a cable/optic operation) + per-device inputs (selection, focus, drag…):
+ // selecting or dragging one device rebuilds only that device's element, not all of them
+ const devGK=JSON.stringify([farLod,view,dcSide,lod,Math.round(kScale*100),roleTint,logicV,connecting,toolMode,wireStart,wireEnd,wireDrag?.from??null,pendingCable?{t:pendingCable.type,f:pendingCable.from??null}:null,heldOptic??null,tool,practiceNext??null,recFar??null,dcGrouped.size,show2D]);
+ const devKey=(x:Device)=>{const root=stackRoot(board,x).id,fp=focus&&(focus.kind==='device'?focus.id===x.id:focus.kind==='port'&&focus.device===x.id);
+  return `${devGK}|${pick===x.id?1:0}${fp?JSON.stringify(focus)+portSel.join(','):''}|${dragId===x.id||dcDrag?.id===x.id?1:0}|${multi.includes(root)?1:0}|${routeHover===x.id?1:0}|${tool==='configure'&&pick===x.id?configPort:''}`;};
+ const devEl=(x:Device,make:()=>ReactNode)=>{const k=devKey(x),c=devCache.current.get(x.id);if(c&&c.dev===x&&c.gk===k)return c.el;const el=make();devCache.current.set(x.id,{dev:x,gk:k,el});return el;};
  useLayoutEffect(()=>{if(!tools&&refocusToggle.current){refocusToggle.current=false;document.querySelector<HTMLButtonElement>('[aria-controls="builder-workflow"]')?.focus();}},[tools]);
  return <main className="builder full-lab">
   <div className={`lab-stage workflow-stage${wideDock?' wide-dock':''}${mountTools?'':' tools-closed'}${chassisOpen?' is-chassis':''}`}>
@@ -1501,13 +1535,11 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
         const g=drag.current;
         if(g&&e.pointerId===g.pid){
          if(!g.moved&&Math.hypot(e.clientX-g.sx,e.clientY-g.sy)<4)return;
-         if(!g.moved){setFocus(null);setDragId(g.dev);}g.moved=true;const p=point(e);
-         if(view==='dc'){setDcDrag({id:g.dev,x:p.x-g.dx,y:p.y-g.dy});return;}
-         const snap=snapPoint(g.id,p.x-g.dx,p.y-g.dy);{const k=JSON.stringify(snap.g);if(k!==guideKey.current){guideKey.current=k;drawGuides(snap.g);}}  /* guides are drawn imperatively: no React render during a drag */
-         const lead=g.group.find(m=>m.id===g.id)!,ddx=snap.x-lead.x,ddy=snap.y-lead.y;
-         {const pos=new Map(g.group.map(m=>[m.id,[m.x+ddx,m.y+ddy]]));const roots=new Set(g.group.map(m=>m.id));const next=new Map<string,{x:number;y:number}>();
-          for(const v of board.devices){const r=v.stackOn?stackRoot(board,v).id:v.id;const to=pos.get(r);if(roots.has(r)&&to)next.set(v.id,{x:Math.round(Math.max(MIN_X,Math.min(MAX_X,to[0]))),y:Math.round(Math.max(MIN_Y,Math.min(MAX_Y,to[1])))});}
-          dragPosRef.current=next;dragDomMove(next);}
+         if(!g.moved){setFocus(null);setDragId(g.dev);}g.moved=true;
+         if(view==='dc'){const p=point(e);setDcDrag({id:g.dev,x:p.x-g.dx,y:p.y-g.dy});return;}
+         // v32: coalesce to one step per frame — all reads (screen CTM, snapping) first, then the DOM writes, in a rAF
+         dragPt.current={cx:e.clientX,cy:e.clientY};
+         if(!dragRaf.current)dragRaf.current=requestAnimationFrame(()=>{dragRaf.current=0;dragStep();});
          return;
         }
         const pd=panDrag.current;
@@ -1535,7 +1567,8 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
         }
         const mq=marqueeRef.current;marqueeRef.current=null;
         if(mq&&e.pointerId===mq.pid){const p=point(e),x0=Math.min(mq.x0,p.x),x1=Math.max(mq.x0,p.x),y0=Math.min(mq.y0,p.y),y1=Math.max(mq.y0,p.y);const hit=board.devices.filter(v=>{const [cx,cy]=nodeCoords(v);return cx>=x0&&cx<=x1&&cy>=y0&&cy<=y1;}).map(v=>v.id);setMulti(hit);setMarquee(null);note(hit.length?`Selected ${hit.length} device${hit.length===1?'':'s'}. Drag any of them to move the group, or use the align buttons.`:'Nothing inside the box.');return;}
-        const g=drag.current;drag.current=null;setGuides([]);guideKey.current='[]';drawGuides([]);setDragId('');commitDrag();
+        const g=drag.current;if(g?.moved&&e.pointerId===g.pid&&view!=='dc'){dragPt.current={cx:e.clientX,cy:e.clientY};if(dragRaf.current){cancelAnimationFrame(dragRaf.current);dragRaf.current=0;}dragStep();}
+        drag.current=null;setGuides([]);guideKey.current='[]';drawGuides([]);setDragId('');commitDrag();
         if(g&&e.pointerId===g.pid&&g.moved&&view==='dc'){const p=point(e);setDcDrag(null);dropInRack(g.dev,p.x-g.dx,p.y-g.dy);}
         if(g&&e.pointerId===g.pid&&!g.moved&&!connecting){setFocus({kind:'device',id:g.dev});}
         const pd=panDrag.current;panDrag.current=null;commitPan(pd);
@@ -1581,8 +1614,8 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
         <rect x="0" y="0" width={Math.min(220,Math.max(60,n.text.length*6.4+16))} height="26" rx="4"/><text x="8" y="17">{n.text.length>34?n.text.slice(0,33)+'…':n.text}</text></g>)}
        {view==='dc'&&dcSide==='front'&&<g className="dc-cables">{cableLayer}</g>}
        {cullRect&&board.devices.filter(d=>!inCull(d)).map(d=><g key={'culled-'+d.id} data-device={d.id} className="culled" aria-hidden="true"/>)}
-       {[...(cullRect?board.devices.filter(inCull):board.devices)].sort((u,v)=>{const lift=(d:Device)=>(dragId===d.id||dcDrag?.id===d.id?4:0)+(focusDevice?.id===d.id?2:0); /* v32: no hover lift — re-ordering a 20k-node SVG on every hover repainted the whole map */return stackTier(board,u).index-stackTier(board,v).index||lift(u)-lift(v);}).map(x=>devEl(x,()=>{
-        const [nx,ny]=nodeCoords(x),tier=stackTier(board,x),base=stackRoot(board,x),inRack=view==='dc'&&board.racks.some(r=>r.id===x.rack)&&Boolean(deviceUnits(x))&&dcDrag?.id!==x.id;
+       {[...(cullRect?board.devices.filter(inCull):board.devices)].sort((u,v)=>{const lift=(d:Device)=>view==='dc'&&dcDrag?.id===d.id?4:0; /* v32: stable z-order on the map — lifting the dragged/selected device re-ordered the keyed list, and React then re-inserted every device after it (~7k nodes, a 30 ms style recalc on drop); the drag layer already draws the lifted copy on top */return tierOf(u).index-tierOf(v).index||lift(u)-lift(v);}).map(x=>devEl(x,()=>{
+        const [nx,ny]=nodeCoords(x),tier=tierOf(x),base=stackRoot(board,x),inRack=view==='dc'&&board.racks.some(r=>r.id===x.rack)&&Boolean(deviceUnits(x))&&dcDrag?.id!==x.id;
         return <g key={x.id} data-device={x.id} className={`schematic-device${dragId===x.id||dcDrag?.id===x.id?' is-dragging':''}${multi.includes(stackRoot(board,x).id)?' is-multi':''}${routeHover===x.id?' route-target':''}`} transform={`translate(${nx} ${ny})${devScale2(x)[1]!==1?` scale(${devScale2(x).map(v=>v.toFixed(4)).join(' ')})`:''}`} onPointerEnter={e=>{const {anchorFromDom}=live.current;if(drag.current?.moved||panDrag.current||wireRef.current)return;setHoverDev(x.id);anchorFromDom(x.id,e.currentTarget);}} onPointerMove={clearHoverTimer} onPointerLeave={()=>{if(drag.current?.moved)return;setHoverDev(h=>h===x.id?'':h);scheduleHoverClose();}}>
          <g onContextMenu={e=>live.current.onCtx(e,{kind:'device',id:x.id})} role="button" tabIndex={0} aria-label={'Select '+x.name} aria-pressed={pick===x.id} onDoubleClick={()=>{const {connecting,showChassis}=live.current;if(!connecting)showChassis(x.id);}}
           onPointerDown={e=>{const {connecting,view,multi,pick,toolMode,cam2d,board,showChassis,toolTap,selectOnCanvas,shift,removeById,point}=live.current;

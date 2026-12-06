@@ -107,3 +107,5 @@ export function pickIndexed(ray:T.Raycaster,roots:readonly T.Object3D[]):T.Inter
 }
 /** Forget cached pick boxes (call after a device's geometry changes size, e.g. a part pulled out). */
 export const resetPickBox=(r:T.Object3D)=>{delete r.userData.pickBox;};
+/** World AABB of a root from its cached local box (cheap: 8 corners). */
+export function worldBox(r:T.Object3D,out=new T.Box3()):T.Box3{return out.copy(localBox(r)).applyMatrix4(r.matrixWorld);}

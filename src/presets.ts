@@ -4,7 +4,7 @@
    each RSW uplinking once to every plane. Names follow the public `rswNNN.pNNN.fNN.<site>` pattern;
    addressing is illustrative. */
 import {blank,CABLE_TYPES,key,ports,type Board,type Cable,type CableType,type Device,type Rack} from './board.ts';
-import {tia606Label} from './panels.ts';
+import {tia606Label,panelSpec} from './panels.ts';
 import {ifName} from './net/topology.ts';
 import type {ApplianceModel} from './references.ts';
 import type {NetConfig} from './net/types.ts';
@@ -157,4 +157,34 @@ export function gb300Nvl72PodPreset():Board{
  const feA=dev('switch','fe-a.front',3200,80,{modelKey:'wedge400',rack:fab.id,unit:26}),feB=dev('switch','fe-b.front',3200,220,{modelKey:'wedge400',rack:fab.id,unit:30});
  b.devices.push(feA,feB);frontend(b,codes,racks.flatMap(r=>r.trays),feA,feB);
  return b;
+}
+
+/** Clean Network Builder layout for rack-based (DC) labs: one column per rack in rack order, devices top-to-bottom in
+    rack-unit order (RSW / ToR above its sleds), spaced by their real faceplate sizes so 2D cable routes run in clear
+    channels between columns; 0U strips (vertical PDUs) stand beside their rack's column; un-racked gear gets its own
+    column on the left. Positions only: nothing else changes. */
+export function rackColumns(b:Board,o:{x0?:number;y0?:number;gapX?:number;gapY?:number}={}):Board{
+ const x0=o.x0??160,y0=o.y0??90,gapX=o.gapX??110,gapY=o.gapY??34,pos=new Map<string,[number,number]>();
+ const size=(d:Device)=>{const s=panelSpec(d);return [s.w,s.h] as const;};
+ const column=(devs:Device[],cx0:number)=>{const w=Math.max(...devs.map(d=>size(d)[0]));let y=y0;for(const d of devs){const h=size(d)[1];pos.set(d.id,[cx0+w/2,y+h/2]);y+=h+gapY;}return {w,h:y-y0};};
+ let cursor=x0;
+ const loose=b.devices.filter(d=>!d.rack||!b.racks.some(r=>r.id===d.rack));
+ if(loose.length){const order=['router','firewall','switch','server','ap','workstation','phone','power','patch'];const devs=[...loose].sort((a,c)=>order.indexOf(a.kind)-order.indexOf(c.kind));const {w}=column(devs,cursor);cursor+=w+gapX;}
+ // hub racks (most inter-rack links: fabric / leaf / OOB) go in the middle, the racks they serve on either side, so every
+ // rack-to-hub run uses the gap next to its own column
+ const rackOf=new Map(b.devices.map(d=>[d.id,d.rack??'']));const hub=new Map<string,number>();
+ for(const c of b.cables){const ra=rackOf.get(c.a.device),rb=rackOf.get(c.b.device);if(ra&&rb&&ra!==rb){hub.set(ra,(hub.get(ra)??0)+1);hub.set(rb,(hub.get(rb)??0)+1);}}
+ const byHub=[...b.racks].sort((p,q)=>(hub.get(q.id)??0)-(hub.get(p.id)??0)),ordered:typeof b.racks=[];
+ byHub.forEach((r,i)=>{if(i%2)ordered.push(r);else ordered.unshift(r);});
+ if(ordered.length>2){const h0=byHub[0];const at=ordered.indexOf(h0),mid=Math.floor(ordered.length/2);ordered.splice(at,1);ordered.splice(mid,0,h0);}
+ for(const r of ordered){
+  const inRack=b.devices.filter(d=>d.rack===r.id);if(!inRack.length)continue;
+  // 0U strips (vertical PDUs live in the rear channels) go under their rack's column, side by side, so the gaps between
+  // columns stay clear for cable runs
+  const zero=inRack.filter(d=>d.zeroU),body=inRack.filter(d=>!d.zeroU).sort((a,c)=>(c.unit??0)-(a.unit??0));
+  const {w,h}=body.length?column(body,cursor):{w:Math.max(...zero.map(d=>size(d)[0])),h:0};
+  let zx=cursor;const zy=y0+h+gapY;for(const d of zero){const [zw,zh]=size(d);pos.set(d.id,[zx+zw/2,zy+zh/2]);zx+=Math.max(zw+16,220);} // room for the strip's name label
+  cursor+=Math.max(w,zx-cursor)+gapX;
+ }
+ return {...b,devices:b.devices.map(d=>{const p=pos.get(d.id);return p?{...d,x:Math.round(p[0]),y:Math.round(p[1])}:d;})};
 }

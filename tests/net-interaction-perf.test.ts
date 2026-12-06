@@ -11,6 +11,8 @@ import {linkDetail,useBoardForRender} from '../src/hardware.ts';
 import {diagnose} from '../src/net/doctor.ts';
 import {nextBestActions} from '../src/net/advisor.ts';
 import {createAnalysis} from '../src/net/idle.ts';
+import {addDcSite} from '../src/dc/model.ts';
+import {make,type Cable} from '../src/board.ts';
 
 function enterprise250():Board{let b=blank();for(let i=0;b.devices.length<250;i++)b=importAsSiteDetailed(b,planNetwork({...defaultRequest('enterprise'),users:3000}).board,'enterprise',{name:`ENT-${i}`}).board;return b;}
 const med=(x:number[])=>[...x].sort((a,b)=>a-b)[Math.floor(x.length/2)];
@@ -38,6 +40,14 @@ test('idle analysis: short slices, partial findings early, same final diagnosis 
  const nb=replug(12);const a=createAnalysis(nb);let s=a.step(4),partialSeen=false,slices=1;
  while(!s.done){if(s.phase!=='topology'&&s.findings.length&&!s.diagnosis)partialSeen=true;s=a.step(4);slices++;}
  assert.ok(slices>=4&&partialSeen,`slices ${slices}, partial ${partialSeen}`);
- assert.ok(s.longestUnitMs<=60,`longest unit ${s.longestUnitMs} ms (shared test box; ~25 ms typical)`);assert.ok(s.workMs<=400,`total work ${s.workMs} ms`);
+ assert.ok(s.longestUnitMs<=60,`longest unit ${s.longestUnitMs} ms (shared test box; ~25 ms typical)`);assert.ok(s.workMs<=250,`total work ${s.workMs} ms (shared test box; ~75–100 ms typical)`);
  assert.deepEqual(s.diagnosis!.findings.map(f=>f.id),diagnose(nb).findings.map(f=>f.id));
  assert.deepEqual(s.advice!.map(x=>x.id),nextBestActions(nb,{}).map(x=>x.id));});
+
+test('400-rack DC: after a plug, the idle analysis rebuilds one rack component and finishes in short slices',()=>{
+ const {board:b}=addDcSite(blank(),'DC',{halls:2,rowsPerHall:10,racksPerRow:20,kWPerRack:8,maxBoardRacks:400});let n=0;
+ for(let i=0;i<b.racks.length;i++){b.devices.push({...make('switch',n++),id:`tor${i}`,name:`tor${i}`,modelKey:'c9300-48p',rack:b.racks[i].id,unit:40} as never);
+  for(let k=0;k<4;k++){b.devices.push({...make('server',n++),id:`s${i}-${k}`,name:`s${i}-${k}`,modelKey:'r760',rack:b.racks[i].id,unit:1+k*2} as never);b.cables.push({id:`c${i}-${k}`,a:{device:`s${i}-${k}`,port:'Cu1'},b:{device:`tor${i}`,port:`Cu${k+1}`},media:'copper',type:'cat6-ethernet'} as Cable);}}
+ buildCtx(b);nextBestActions(b,{});const work:number[]=[],longest:number[]=[];
+ for(let i=0;i<5;i++){const c=b.cables[100+i];const nb={...b,cables:[...b.cables.filter(x=>x!==c),{...c,id:`dc-plug-${i}`}]};const a=createAnalysis(nb);let s=a.step(8);while(!s.done)s=a.step(8);work.push(s.workMs);longest.push(s.longestUnitMs);}
+ assert.ok(med(work)<=250,`DC analysis ${work.join('/')} ms (shared test box; ~70–100 ms typical)`);assert.ok(med(longest)<=60,`longest unit ${longest.join('/')} ms`);});

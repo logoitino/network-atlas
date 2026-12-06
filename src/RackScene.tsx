@@ -15,10 +15,14 @@ import {useEffect,useRef,useState} from 'react';
 import * as T from 'three';
 import {SPRING,springAt,springDuration} from './motion/index.ts';
 const GLIDE_S=springDuration(SPRING.gentle);
-function warmUp(r:T.WebGLRenderer,s:T.Scene,c:T.Camera){try{const a=(r as unknown as {compileAsync?:(s:T.Object3D,c:T.Camera)=>Promise<unknown>}).compileAsync;if(a)void a.call(r,s,c).catch(()=>{});else r.compile(s,c);}catch{/* software GL without the extension: the first render compiles */}}
-import {rebatchRack,rackLod,deviceLod,pickIndexed} from './batch.ts';
+/** Exposed for perf harnesses: how many bench cables the last sync rebuilt vs kept. */
+export const perfCounters={cablesRebuilt:0,cablesKept:0};
+if(typeof window!=='undefined')(window as unknown as {__atlasCablePerf?:typeof perfCounters}).__atlasCablePerf=perfCounters;
+function warmUp(r:T.WebGLRenderer,s:T.Scene,c:T.Camera){try{r.compile(s,c);}catch{/* the first render compiles */}}
+import {rebatchRack,rackLod,deviceLod,pickIndexed,worldBox} from './batch.ts';
+import {floorPath,type Footprint} from './floorRoute.ts';
 import {RigControls} from './rigControls';
-import {at,deviceUnits,floorRows,rackLabel,rackRow,rackStandard,usesOrv3Adapter,CABLE_TYPES,W,H,type Board,type Device} from './board';
+import {at,deviceUnits,floorRows,rackLabel,rackRow,rackStandard,usesOrv3Adapter,CABLE_TYPES,W,H,type Board,type Cable,type Device} from './board';
 import {powerProfile} from './power';
 import {cableColor,type CableColorMode} from './cableColors';
 import {createGuide,newCableIds,type ExerciseFocus,type GhostCable,type HeldCable,type Guide} from './sceneGuide';
@@ -154,12 +158,13 @@ function managedCurve(a:SceneAnchor,b:SceneAnchor,ra:RackSlot,rb:RackSlot,trayY:
 }
 /** Cable ID flags near both ends (shared geometry/material). */
 const LABEL_GEO=new T.BoxGeometry(.03,.018,.006),LABEL_MAT=new T.MeshStandardMaterial({color:0xf4f6f7,roughness:.6}),VELCRO_MAT=new T.MeshStandardMaterial({color:0x15171a,roughness:.95});
-type CableLook={mode?:CableColorMode;onDown?:(m:T.Mesh)=>void};
+type CableLook={mode?:CableColorMode;onDown?:(m:T.Mesh)=>void;/** floor obstacles for bench routing (A*), with the device ids each one belongs to */obstacles?:{ids:ReadonlySet<string>;f:Footprint}[];/** fixed bundle lane index per cable (incremental rebuilds keep lanes stable) */lanes?:ReadonlyMap<string,number>;/** skip console/power cords (built separately) */noService?:boolean};
 function addPhysicalCables(layer:T.Object3D,board:Board,appliances:Map<string,SceneAppliance>,highlight:readonly string[],curves:CableCurves,radius:number,routing?:Routing,look:CableLook={}){
- let lane=0;const routes:T.Vector3[][]=[],bundle=new Map<string,number>();
+ let lane=0;const routes:T.Vector3[][]=[],bundle=new Map<string,number>(),pairPath=new Map<string,[number,number][]>();
  for(const c of board.cables){
   const a=appliances.get(c.a.device)?.sockets.get(c.a.port),b=appliances.get(c.b.device)?.sockets.get(c.b.port);
   if(!a||!b)continue;
+  const startN=layer.children.length;
   const verified=highlight.includes(c.id);
   const up=linkDetail(board,c).up,appearance=sceneCableAppearance(c,up,verified);
   // Optional colour modes (VLAN, speed, status); without a mode the real jacket colours stay as before.
@@ -183,13 +188,19 @@ function addPhysicalCables(layer:T.Object3D,board:Board,appliances:Map<string,Sc
   //    floor box at the drop. Parallel links between the same two devices bundle on lanes 14 mm apart.
   if(!route&&!routing){const da=at(board,c.a.device),db=at(board,c.b.device),desk=(d?:Device)=>d?.kind==='workstation'||d?.kind==='phone';
    const A=worldSocket(a),Bz=worldSocket(b),mb=Math.max(c.type?minBendM(c.type):.02,.02),lead=Math.max(.06,mb*1.25);
-   const pk=[c.a.device,c.b.device].sort().join('|'),k=bundle.get(pk)??0;bundle.set(pk,k+1);const off=k*.014;
+   const pk=[c.a.device,c.b.device].sort().join('|'),k=look.lanes?.get(c.id)??bundle.get(pk)??0;bundle.set(pk,k+1);const off=k*.014;
    const ao=A.point.clone().addScaledVector(A.normal,lead),bo=Bz.point.clone().addScaledVector(Bz.normal,lead);
    let pts:T.Vector3[];
    if(da?.rack&&da.rack===db?.rack&&!desk(da)&&!desk(db)){const sx=(A.point.x+Bz.point.x)/2+.72+off,z=Math.max(ao.z,bo.z)+off*.5;
     pts=[A.point.clone(),ao,new T.Vector3(ao.x,ao.y,z),new T.Vector3(sx,ao.y,z),new T.Vector3(sx,bo.y,z),new T.Vector3(bo.x,bo.y,z),bo,Bz.point.clone()];}
-   else{const fy=.012+off*.3,zr=ao.z+off;
-    pts=[A.point.clone(),ao,new T.Vector3(ao.x,fy,ao.z),new T.Vector3(ao.x,fy,zr),new T.Vector3(bo.x,fy,zr),new T.Vector3(bo.x,fy,bo.z),bo,Bz.point.clone()];
+   else{const fy=.012+off*.3;
+    // floor run: grid A* around the gear standing on the floor (never under a device, frame or desk), lane-offset per bundle
+    const obs=(look.obstacles??[]).filter(o=>!o.ids.has(c.a.device)&&!o.ids.has(c.b.device)).map(o=>o.f);
+    // one A* per device pair; the bundle's other cables reuse its corners, re-snapped onto their own ports
+    let corners=pairPath.get(pk);if(!corners){corners=floorPath([ao.x,ao.z],[bo.x,bo.z],obs).slice(1,-1).map(([x,z])=>[x,z] as [number,number]);pairPath.set(pk,corners);}
+    const mid=corners.map(([x,z]):[number,number]=>[x+off,z+off]);if(mid.length){if(Math.abs(mid[0][0]-ao.x)<Math.abs(mid[0][1]-ao.z))mid[0][0]=ao.x;else mid[0][1]=ao.z;const l=mid[mid.length-1];if(Math.abs(l[0]-bo.x)<Math.abs(l[1]-bo.z))l[0]=bo.x;else l[1]=bo.z;}
+    const run=[...mid.map(([x,z])=>new T.Vector3(x,fy,z)),...(mid.length?[]:[new T.Vector3(bo.x,fy,ao.z)])];
+    pts=[A.point.clone(),ao,new T.Vector3(ao.x,fy,ao.z),...run,new T.Vector3(bo.x,fy,bo.z),bo,Bz.point.clone()];
     for(const [d,o] of [[da,ao],[db,bo]] as const)if(desk(d)&&k===0){const box=new T.Mesh(FLOOR_BOX_GEO,FLOOR_BOX_MAT);box.position.set(o.x,.006,o.z);box.raycast=()=>{};box.name=`floor box ${c.id}`;layer.add(box);}}
    route=pts.filter((p,i)=>i===0||p.distanceTo(pts[i-1])>1e-4);}
   const curve=route?roundedPath(route,Math.max(c.type?minBendM(c.type):.02,.02)):ra&&rb&&routing?managedCurve(worldSocket(a),worldSocket(b),ra,rb,routing.trayY,lane++):sceneCableCurve(worldSocket(a),worldSocket(b),Boolean(c.type&&CABLE_TYPES[c.type].material==='copper'&&c.media==='fiber'),c.type?minBendM(c.type):0);
@@ -205,11 +216,12 @@ function addPhysicalCables(layer:T.Object3D,board:Board,appliances:Map<string,Sc
   layer.add(cable);
   // TIA-606 label flags at both ends of every cable (text in cableEndLabels; userData carries it for tooltips).
   {const txt=cableEndLabels(board,c);[.015,.985].forEach((t,k)=>{const tag=new T.Mesh(LABEL_GEO,LABEL_MAT);tag.position.copy(curve.getPointAt(t));tag.name=`cable label ${c.id}`;tag.userData.label=txt[k];tag.raycast=()=>{};layer.add(tag);});}
+  for(let i=startN;i<layer.children.length;i++)layer.children[i].userData.ownerCable=c.id;
  }
  // Hook-and-loop straps where dressed cables share a manager (black velcro rings around the bundle).
  if(routes.length&&routing?.managers){const all=[...routing.managers.values()].flat();for(const s of velcroStraps(routes,all,radius)){const ring=new T.Mesh(new T.TorusGeometry(s.r,radius*.45,5,14),VELCRO_MAT);ring.position.copy(s.at);if(s.axis==='x')ring.rotation.y=Math.PI/2;else ring.rotation.x=Math.PI/2;ring.name='velcro strap';ring.raycast=()=>{};layer.add(ring);}}
  // Service plane: console cables and power cords between service sockets (thin, jacket colour; never data links).
- for(const c of serviceCables(board)){
+ for(const c of look.noService?[]:serviceCables(board)){
   const a=appliances.get(c.a.device)?.service?.get(c.a.port),z=appliances.get(c.b.device)?.service?.get(c.b.port);if(!a||!z)continue;
   // Cords dressed like real ones: straight out of the inlet, across to the outlet's side, down/up the frame, into the outlet.
   const A=worldSocket(a),Z=worldSocket(z),ao=A.point.clone().addScaledVector(A.normal,.06),zo=Z.point.clone().addScaledVector(Z.normal,.06);
@@ -863,6 +875,7 @@ export function NetworkScene({
   const pulse=new T.Mesh(new T.SphereGeometry(.075,14,14),new T.MeshBasicMaterial({color:PULSE}));
   pulse.visible=false;scene.add(pulse);
   let ordered:T.Curve<T.Vector3>[]=[],renderedBoard:Board|undefined,renderedHighlight:string[]|undefined;
+  const wireCache=new Map<string,{key:string;objs:T.Object3D[];curve?:T.Curve<T.Vector3>;fp?:Footprint}>(),lastPos=new Map<string,string>(),lastFp=new Map<string,Footprint>();let hwRebuilt=true;
   const overlay=portOverlay(appliances,reduced.matches);overlayRef.current=overlay;
   const guide=createGuide({scene,cam,controls,appliances,centers,reduced:()=>reduced.matches,racked:()=>false,viewportH:()=>renderer.domElement.clientHeight||host.clientHeight,viewportW:()=>renderer.domElement.clientWidth||host.clientWidth});guideRef.current=guide;let renderedMode:CableColorMode|undefined,fitted=false;const blinkers:T.Object3D[]=[];
   const focusProbe=()=>guide.probe();(window as unknown as {__atlas3dFocus?:()=>unknown}).__atlas3dFocus=focusProbe;
@@ -873,7 +886,7 @@ export function NetworkScene({
     // Cable plugged/unplugged, port shut, optic swapped: refresh LEDs and plugs on the existing meshes.
     for(const d of next.devices){const a=appliances.get(d.id);if(a)applyPortLive(a.mesh,next,d);}
    }else if(!renderedBoard||!sameNetworkHardware(renderedBoard,next)){
-    disposeGroup(equipment);equipment.clear();nodes.length=0;poses.length=0;rackFrames.length=0;appliances.clear();centers.clear();overlay.forget();
+    disposeGroup(equipment);equipment.clear();nodes.length=0;poses.length=0;rackFrames.length=0;appliances.clear();centers.clear();overlay.forget();hwRebuilt=true;
     // Racked gear renders racked: every device in a rack stacks by unit on that rack's anchor (its lowest-unit device),
     // inside a simple open frame, instead of being scattered across the bench.
     const rackedIn=new Map<string,Device[]>();
@@ -955,8 +968,25 @@ export function NetworkScene({
    }
 
    guide.fadeRemoved(wires,new Set(next.cables.map(c=>c.id)));
-   disposeGroup(wires);wires.clear();
-   const curves:CableCurves=new Map();
+   // Incremental cables: keep every cable whose ends, look and lane did not change and whose floor run does not cross a
+   // device that moved; rebuild only the rest (plus stack links and cords, which are few).
+   if(hwRebuilt){wireCache.clear();hwRebuilt=false;}
+   const posKey=(id:string)=>{const d=next.devices.find(v=>v.id===id);return d?`${d.x},${d.y},${d.yaw??0},${d.rack??''},${d.unit},${d.stackOn??''}`:'';};
+   const moved:Footprint[]=[];const nowPos=new Map<string,string>();
+   const fpOf=(id:string):Footprint|undefined=>{const p=poses.find(x=>x.id===id);if(!p)return;const bx=worldBox(p.grp,new T.Box3());return {minX:bx.min.x,maxX:bx.max.x,minZ:bx.min.z,maxZ:bx.max.z};};
+   for(const d of next.devices){const k=posKey(d.id);nowPos.set(d.id,k);const was=lastPos.get(d.id);if(was!==undefined&&was!==k){const o=lastFp.get(d.id);if(o)moved.push(o);const n=fpOf(d.id);if(n)moved.push(n);}}
+   const obstacles:{ids:Set<string>;f:Footprint}[]=[];const fpNow=new Map<string,Footprint>();
+   for(const {grp,rootId} of rackFrames){const bx=worldBox(grp,new T.Box3());const ids=new Set(next.devices.filter(v=>v.rack&&v.rack===next.devices.find(z=>z.id===rootId)?.rack).map(v=>v.id));obstacles.push({ids,f:{minX:bx.min.x,maxX:bx.max.x,minZ:bx.min.z,maxZ:bx.max.z}});}
+   for(const p of poses)if(p.rootId===p.id&&!rackFrames.some(r=>r.rootId===p.id)){const f=fpOf(p.id);if(f){fpNow.set(p.id,f);obstacles.push({ids:new Set(next.devices.filter(v=>v.id===p.id||v.stackOn===p.id).map(v=>v.id)),f});}}
+   const lanes=new Map<string,number>(),pairN=new Map<string,number>();for(const c of next.cables){const pk=[c.a.device,c.b.device].sort().join('|'),k=pairN.get(pk)??0;pairN.set(pk,k+1);lanes.set(c.id,k);}
+   const keyOf=(c:Cable)=>`${JSON.stringify(c)}|${lit.includes(c.id)}|${gp.current.cableColorMode??''}|${linkDetail(next,c).up}|${lanes.get(c.id)}|${posKey(c.a.device)}|${posKey(c.b.device)}`;
+   const hitsMoved=(f?:Footprint)=>Boolean(f)&&moved.some(m=>f!.minX<=m.maxX&&f!.maxX>=m.minX&&f!.minZ<=m.maxZ&&f!.maxZ>=m.minZ);
+   const keep=new Set<string>(),dirty:Cable[]=[];
+   for(const c of next.cables){const e=wireCache.get(c.id),k=keyOf(c);if(e&&e.key===k&&!hitsMoved(e.fp))keep.add(c.id);else dirty.push(c);}
+   for(const [id,e] of [...wireCache])if(!keep.has(id)){for(const o of e.objs){o.removeFromParent();if(!(o as T.Mesh).geometry||o.userData.cableId){const g=new T.Group();g.add(o);disposeGroup(g);}}wireCache.delete(id);}
+   for(const o of [...wires.children])if(!o.userData.ownerCable){wires.remove(o);const g=new T.Group();g.add(o);disposeGroup(g);}
+   lastPos.clear();for(const [k,v] of nowPos)lastPos.set(k,v);lastFp.clear();for(const [k,v] of fpNow)lastFp.set(k,v);for(const p of poses)if(!lastFp.has(p.id)){const f=fpOf(p.id);if(f)lastFp.set(p.id,f);}
+   const curves:CableCurves=new Map();for(const id of keep){const cv=wireCache.get(id)?.curve;if(cv)curves.set(id,cv);}
    for(const d of next.devices){
     if(!d.stackOn||!d.stackBackplane||d.kind!=='switch')continue;
     const a=rearCenters.get(d.stackOn),b=rearCenters.get(d.id);
@@ -969,8 +999,11 @@ export function NetworkScene({
     stack.castShadow=true;stack.raycast=()=>{};wires.add(stack);
    }
    {appRef.current=appliances;const sp=swapRef.current,m=sp?appliances.get(sp.deviceId)?.mesh:undefined;if(sp&&m){m.updateMatrixWorld(true);applySwapPose(m,sp);}}
-   {const bb=new T.Box3();for(const g of nodes)bb.expandByObject(g);if(!bb.isEmpty())controls.setBounds(bb.expandByScalar(1.5));}
-   addPhysicalCables(wires,next,appliances,lit,curves,.018,undefined,{mode:gp.current.cableColorMode,onDown:m=>guide.registerPulse(m)});
+   {const bb=new T.Box3(),t=new T.Box3();for(const g of nodes)bb.union(worldBox(g,t));if(!bb.isEmpty())controls.setBounds(bb.expandByScalar(1.5));}
+   {const tmp=new T.Group();addPhysicalCables(tmp,{...next,cables:dirty},appliances,lit,curves,.018,undefined,{mode:gp.current.cableColorMode,onDown:m=>guide.registerPulse(m),obstacles,lanes});
+    for(const o of [...tmp.children]){const id=o.userData.ownerCable as string|undefined;wires.add(o);if(!id)continue;let e=wireCache.get(id);if(!e){e={key:'',objs:[]};wireCache.set(id,e);}e.objs.push(o);}
+    for(const c of dirty){const e=wireCache.get(c.id);if(!e)continue;e.key=keyOf(c);e.curve=curves.get(c.id);const bx=new T.Box3();for(const p of e.curve?.getPoints(16)??[])bx.expandByPoint(p);e.fp=bx.isEmpty()?undefined:{minX:bx.min.x,maxX:bx.max.x,minZ:bx.min.z,maxZ:bx.max.z};}
+    perfCounters.cablesRebuilt=dirty.length;perfCounters.cablesKept=keep.size;}
    ordered=verifiedCurves(lit,curves);
    guide.refresh(next);guide.animateNew(wires,newCableIds(prevB,next));
    // First content: fit the whole bench in view (later edits keep the user's camera).

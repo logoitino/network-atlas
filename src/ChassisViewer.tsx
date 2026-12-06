@@ -117,7 +117,7 @@ export function ChassisViewer({board,device,onPatch,initialDisassemble=0,onCompo
   const mesh=inspectMesh(deviceRef.current,boardRef.current);mesh.name='inspectable-chassis';api.group.add(mesh);meshRef.current=mesh;
   {const cords=inspectCords(mesh,boardRef.current,deviceRef.current);cords.userData.noExplode=true;api.scene.add(cords);cordsRef.current?.removeFromParent();if(cordsRef.current)disposeGroup(cordsRef.current);cordsRef.current=cords;}
   api.controls.setBounds(new T.Box3().setFromObject(api.group).expandByScalar(2));applyDisassembly(api.group,explode);
-  try{const ca=(api.renderer as unknown as {compileAsync?:(s:T.Object3D,c:T.Camera)=>Promise<unknown>}).compileAsync;if(ca)void ca.call(api.renderer,api.scene,api.camera).catch(()=>{});}catch{/* first render compiles */}
+  try{api.renderer.compile(api.scene,api.camera);}catch{/* shader warm-up: the first render compiles otherwise */}
   // Animate bays that were just pulled (slide out) or reseated (slide in); skipped under reduced motion.
   const prev=pulledRef.current,next=new Set<string>(),now=performance.now();
   mesh.traverse(o=>{const p=o.userData?.pull as {dir:number[];out:boolean}|undefined;if(!p)return;const key=`${deviceRef.current.id}|${o.name}`,dir=new T.Vector3().fromArray(p.dir);

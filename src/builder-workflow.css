@@ -1397,8 +1397,10 @@ svg.builder-diagram.is-panning{background:transparent!important}
    press 80 ms · hover 120 ms · UI (panels/cards) 180 ms · settle (drops/glides) 220 ms, critically damped — no overshoot.
    The spring curves come from src/motion SPRING via --atlas-spring-*; the fallbacks below no longer overshoot. */
 :root{--atlas-dur-press:80ms;--atlas-dur-hover:120ms;--atlas-dur-ui:180ms;--atlas-dur-settle:220ms;--atlas-ease-out:cubic-bezier(.2,0,0,1)}
-main.builder :is(button,[role=button],select,.dtray-tile,.menu-top>button,.legend-pill,.viewcube-face){transition-duration:var(--atlas-dur-hover);transition-timing-function:var(--atlas-ease-out)}
-main.builder :is(button,[role=button],.dtray-tile):active{transition-duration:var(--atlas-dur-press)}
+/* HTML controls only, and only the properties they really animate (a bare transition-duration would animate every
+   property — e.g. `visibility` on map groups — and keep the 10k-node map repainting after a drop) */
+main.builder :is(button,select,.dtray-tile,.legend-pill,.viewcube-face):not(svg *){transition-property:background-color,border-color,color,box-shadow,opacity,transform;transition-duration:var(--atlas-dur-hover);transition-timing-function:var(--atlas-ease-out)}
+main.builder :is(button,.dtray-tile):not(svg *):active{transition-duration:var(--atlas-dur-press)}
 main.builder :is(button,.dtray-tile,.menu-top>button):active{transform:translateY(.5px)}
 .next-step{animation:atlas-card-in var(--atlas-dur-ui) var(--atlas-spring-snappy,var(--atlas-ease-out)) both}
 .atlas-presence.is-in>*{animation:atlas-panel-in var(--atlas-dur-ui) var(--atlas-spring-snappy,var(--atlas-ease-out)) both}

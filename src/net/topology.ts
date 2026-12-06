@@ -705,8 +705,8 @@ type RouteHit={rid:Map<string,string>;adj:Map<string,Adj[]>;rib:Map<string,Route
 const ROUTE_MEMO=new Map<string,RouteHit>();
 /** Incremental topology switch (property tests compare it against full rebuilds). */
 let INCR=true;export const setIncrementalTopology=(on:boolean)=>{INCR=on;};
-function routingKey(c:Ctx,RD:Device[],hears:Map<string,Set<string>>,cpu:Map<string,{pct:number}>):string{const f=revFps(c.b);const parts:string[]=[f.restH];
- for(const d of RD){parts.push(f.dev.get(d.id)??JSON.stringify(d));for(const i of c.ifs.get(d.id)??[])parts.push(`${i.key}|${i.name}|${i.kind}|${i.port}|${i.vlan}|${i.ip}|${i.mask}|${i.up}|${i.admin}|${i.speed}|${i.cost}|${i.vip}|${i.vrf}|${i.mac}|${i.method}`);parts.push('cpu'+(cpu.get(d.id)?.pct??''));}
+function routingKey(c:Ctx,RD:Device[],hears:Map<string,Set<string>>,cpu:Map<string,{pct:number}>):string{const f=scopePeek<RevFps>(c.b,'net:fps');const {devices:_d,cables:_c,racks:_r,sites:_s,serviceCables:_v,...rest}=c.b;const parts:string[]=[f?.restH??JSON.stringify(rest)];
+ for(const d of RD){parts.push(f?.dev.get(d.id)??JSON.stringify({...d,x:0,y:0}));for(const i of c.ifs.get(d.id)??[])parts.push(`${i.key}|${i.name}|${i.kind}|${i.port}|${i.vlan}|${i.ip}|${i.mask}|${i.up}|${i.admin}|${i.speed}|${i.cost}|${i.vip}|${i.vrf}|${i.mac}|${i.method}`);parts.push('cpu'+(cpu.get(d.id)?.pct??''));}
  for(const [k,v] of hears)parts.push(k+'>'+[...v].sort().join(','));return parts.join('\n');}
 function buildRouting(c:Ctx){
  const cpu=cpuLoad(c);c.cpu=cpu;
@@ -970,15 +970,17 @@ let BUILDING=0,ISOLATED=0;
 export function topoKey(b:Board):string{return scopeMemo(b,'net:topoKey',()=>topoKeyRaw(b));}
 /** Per-revision content strings of every board object (devices without map x/y unless the position matters for RF), the
     building block of every topology cache key. Computed once per board revision. */
-export type RevFps={restH:string;dev:Map<string,string>;cab:Map<string,string>;rack:Map<string,string>;site:Map<string,string>;far:Map<string,number>;rest:string;svc:string};
+export type RevFps={/** per-device content hash, filled lazily */dh?:Map<string,string>;restH:string;dev:Map<string,string>;cab:Map<string,string>;rack:Map<string,string>;site:Map<string,string>;far:Map<string,number>;rest:string;svc:string};
 /** map position matters for Wi-Fi RF (sited clients and radios) */
 const rfPositioned=(d:Device)=>!!d.net?.wifi||d.kind==='ap'||!!(d.net?.ssids?.length);
 export function revFps(b:Board):RevFps{return scopeMemo(b,'net:fps',()=>{const dev=new Map<string,string>(),cab=new Map<string,string>(),rack=new Map<string,string>(),site=new Map<string,string>(),far=new Map<string,number>();
  for(const d of b.devices)dev.set(d.id,JSON.stringify(rfPositioned(d)?d:{...d,x:0,y:0}));for(const c of b.cables)cab.set(c.id,JSON.stringify(c));for(const r of b.racks)rack.set(r.id,JSON.stringify(r));for(const x of b.sites??[])site.set(x.id,JSON.stringify(x));
  for(const c of b.cables){const a=devOf(b,c.a.device),z=devOf(b,c.b.device);if(!a||!z||(a.site&&a.site===z.site))continue;const m=Math.round(Math.hypot(a.x-z.x,a.y-z.y)/40);if(m>90)far.set(c.id,m);}
  const {devices:_d,cables:_c,racks:_r,sites:_s,serviceCables:_sc,...rest}=b;const rs=JSON.stringify(rest);return {dev,cab,rack,site,far,rest:rs,restH:bigHash(rs),svc:JSON.stringify(b.serviceCables??null)};});}
-function topoKeyRaw(b:Board):string{const f=revFps(b);
- return f.rest+'|D'+[...f.dev.values()].join(',')+'|C'+[...f.cab.values()].join(',')+'|R'+[...f.rack.values()].join(',')+'|S'+[...f.site.values()].join(',')+'|V'+f.svc+(f.far.size?'|far:'+[...f.far].map(([k,m])=>k+':'+m).join(','):'');}
+const devHash=(f:RevFps,id:string)=>{const m=f.dh??=new Map();let h=m.get(id);if(h===undefined){h=bigHash(f.dev.get(id)??'');m.set(id,h);}return h;};
+function topoKeyRaw(b:Board):string{ /* one JSON pass (map x/y zeroed except where RF needs it) + deliberate over-length runs */
+ const far:string[]=[];for(const c of b.cables){const a=devOf(b,c.a.device),z=devOf(b,c.b.device);if(!a||!z||(a.site&&a.site===z.site))continue;const m=Math.round(Math.hypot(a.x-z.x,a.y-z.y)/40);if(m>90)far.push(c.id+':'+m);}
+ return JSON.stringify({...b,devices:b.devices.map(d=>rfPositioned(d)?d:{...d,x:0,y:0})})+(far.length?'|far:'+far.join(','):'');}
 /* per cables-array index of the passive-panel components (run sub-boards), rebuilt when the array changes */
 const compIdx=new WeakMap<readonly unknown[],{n:number;devices:readonly unknown[];byEnd:Map<string,Board['cables']>}>();
 /** The cables of one physical run (the cable plus everything reachable through passive panels) and the devices they touch. */
@@ -999,10 +1001,11 @@ const runMemo=new Map<string,{c:Ctx;sub:Board}>();
 /** component id of a cable: the cables joined through passive panels share one (min cable id), per cables-array revision */
 const compOf=(b:Board,cableId:string):string=>{const ix=runIdx(b) as {comp?:Map<string,string>};const m=ix.comp??=new Map();
  const hit=m.get(cableId);if(hit)return hit;const r=runCables(b,cableId);if(!r)return cableId;let id=cableId;for(const c of r.cabs)if(c.id<id)id=c.id;for(const c of r.cabs)m.set(c.id,id);return id;};
-setRunKeyHook((b,c)=>scopeMemo(b,'net:runkey:'+compOf(b,c.id),()=>{const r=runCables(b,c.id);if(!r)return undefined;const parts:string[]=[(b as {fiberGrade?:string}).fiberGrade??''];
+setRunKeyHook((b,c)=>{const f=scopePeek<RevFps>(b,'net:fps');if(!f)return undefined; /* only inside an analysis scope that already has the revision strings (otherwise the segment is evaluated directly) */
+ return scopeMemo(b,'net:runkey:'+compOf(b,c.id),()=>{const r=runCables(b,c.id);if(!r)return undefined;const parts:string[]=[(b as {fiberGrade?:string}).fiberGrade??''];
  for(const x of r.cabs){parts.push(JSON.stringify(x));const a=devOf(b,x.a.device),z=devOf(b,x.b.device);if(a&&z&&!(a.site&&a.site===z.site)){const m=Math.round(Math.hypot(a.x-z.x,a.y-z.y)/40);if(m>90)parts.push('far'+m);}}
- for(const id of r.devs){const d=devOf(b,id);if(!d)continue;parts.push(JSON.stringify({...d,x:0,y:0}));if(d.rack)parts.push(JSON.stringify(b.racks.find(k=>k.id===d.rack)??null));if(d.site)parts.push(JSON.stringify((b.sites??[]).find(k=>k.id===d.site)??null));}
- return bigHash(parts.join('\n'));}));
+ for(const id of r.devs){const d=devOf(b,id);if(!d)continue;parts.push(f?devHash(f,id)+(rfPositioned(d)?'@'+d.x+','+d.y:''):JSON.stringify(rfPositioned(d)?d:{...d,x:0,y:0}));if(d.rack)parts.push(f?.rack.get(d.rack)??JSON.stringify(b.racks.find(k=>k.id===d.rack)??null));if(d.site)parts.push(f?.site.get(d.site)??JSON.stringify((b.sites??[]).find(k=>k.id===d.site)??null));}
+ return bigHash(parts.join('\n'));});});
 function runCtx(b:Board,cableId:string):Ctx|undefined{return scopeMemo(b,'net:run:'+compOf(b,cableId),()=>runCtxRaw(b,cableId));} /* one build per panel component per analysis scope / pinned board */
 function runCtxRaw(b:Board,cableId:string):Ctx|undefined{const sub=runSubBoard(b,cableId);if(!sub)return;const key=topoKey(sub)+'|'+((b as {fiberGrade?:string}).fiberGrade??'')+JSON.stringify((b as {netFaults?:unknown}).netFaults??null);
  const hit=runMemo.get(key);if(hit&&(hit.sub.devices.every((d,i)=>d===sub.devices[i])||topoKeyRaw(hit.sub)===topoKeyRaw(sub)))return hit.c; /* cached objects must still hold this content */const saved=[LANES,LANE_RATE,STACK_MASTER,STACK_NO] as const;ISOLATED++;BUILDING++;
@@ -1095,7 +1098,7 @@ const COMP_MEMO=new Map<string,{cx:Ctx;devs:Device[]}>(),TP_MEMO=new Map<string,
 const bigHash=(s:string)=>{let h1=0x811c9dc5,h2=0x9e3779b1;for(let i=0;i<s.length;i++){const ch=s.charCodeAt(i);h1=Math.imul(h1^ch,16777619);h2=Math.imul(h2^ch,2246822519);h2^=h2>>>15;}return (h1>>>0).toString(36)+'.'+(h2>>>0).toString(36)+'.'+s.length;};
 export const componentStats={built:0,reused:0,components:0};
 function* buildByComponents(b:Board,sig:string):Generator<string,Ctx|undefined,void>{
- if(!INCR||ISOLATED||NOMEMO||b.devices.length<60)return;
+ if(!INCR||ISOLATED||NOMEMO||b.devices.length<200)return; /* small boards: one full build is cheaper than per-component bookkeeping */
  const f=revFps(b);
  for(const d of b.devices){const s=f.dev.get(d.id)!;if(s.includes('"vxlan"')||s.includes('"vpn"')||s.includes('"wireguard"')||wgOf(d).length)return;}
  const par=new Map<string,string>();const find=(x:string):string=>{let r=x;while(par.get(r)!==r)r=par.get(r)!;while(par.get(x)!==r){const n=par.get(x)!;par.set(x,r);x=n;}return r;};
