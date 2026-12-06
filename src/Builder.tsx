@@ -158,6 +158,14 @@ function trayPart(k:string,conn:string):string{
  return T[k]??k;
 }
 /** Hostname the way real sites name gear: model code + index ("C9300-1", "R760-2", "UCG-Max-1"); kind name as fallback. */
+/** Starter boards were laid out for the old 100-px schematic boxes; with true-scale faceplates their devices overlap
+ (e.g. the trunk lab's server covered switch 4's Fo1). Push devices in the same row apart so no two faceplates touch. */
+function unoverlap(b:Board):Board{
+ const ds=b.devices.filter(d=>!d.stackOn).map(d=>({d,w:panelSpec(d).w,h:panelSpec(d).h}));
+ const rows:typeof ds[]=[];for(const it of [...ds].sort((a,c)=>a.d.y-c.d.y)){const r=rows.find(r=>Math.abs(r[0].d.y-it.d.y)<(r[0].h+it.h)/2+24);if(r)r.push(it);else rows.push([it]);}
+ for(const r of rows){r.sort((a,c)=>a.d.x-c.d.x);for(let i=1;i<r.length;i++){const min=r[i-1].d.x+r[i-1].w/2+r[i].w/2+48;if(r[i].d.x<min)r[i].d.x=Math.round(min);}}
+ return b;
+}
 function hostnameFor(b:Board,k:Kind,model:string):string{
  const ref=model.startsWith('reference:')?model.slice(10):'',label=ref?(references as Record<string,{model:string}>)[ref]?.model??'':applianceModels[k]?.find(m=>m.key===model)?.model??'';
  const ABBR:Record<string,string>={switch:'SW',router:'RTR',firewall:'FW',server:'SRV',workstation:'PC',patch:'PP',ap:'AP',phone:'PHONE',power:'PDU'};
@@ -428,6 +436,8 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
     if(marquee||multi.length){setMarquee(null);setMulti([]);return;}
     if(hover){dismissHoverNow();return;}
     if(connecting&&(wireStart.device||wireEnd.device)){setWireStart(noEnd());setWireEnd(noEnd());return;}
+    // Escape inside the tools panel closes it and returns focus to its toggle (keyboard users are not stranded)
+    if(tools&&document.activeElement instanceof Element&&document.activeElement.closest('#builder-workflow')){e.preventDefault();setTools(false);requestAnimationFrame(()=>document.querySelector<HTMLButtonElement>('[aria-controls="builder-workflow"]')?.focus());return;}
    }
    const tag=(document.activeElement?.tagName||'').toUpperCase();
    if(tag==='INPUT'||tag==='SELECT'||tag==='TEXTAREA'||e.target instanceof Element&&e.target.closest('[role="button"]'))return;
@@ -435,7 +445,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
   };
   window.addEventListener('keydown',onKey);
   return()=>window.removeEventListener('keydown',onKey);
- },[pick,hover,focus,pendingCable,multi.length,marquee,connecting,wireStart.device,wireEnd.device,chassisOpen,liveOpen,removeById,dismissHoverNow]);
+ },[pick,hover,focus,pendingCable,multi.length,marquee,connecting,wireStart.device,wireEnd.device,chassisOpen,liveOpen,removeById,dismissHoverNow,tools]);
 
  useEffect(()=>{
   const onKey=(e:KeyboardEvent)=>{
@@ -1095,7 +1105,12 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  const toolItems:MenuItem[]=([['select','Select / move','V'],['pan','Pan','H'],['inspect','Inspect tables','I'],['delete','Delete tool','D'],['note','Place note','N'],['pdu','Add simple PDU (ping)','P']] as [ToolMode,string,string][]).map(([m,l,k])=>({label:l,shortcut:k,checked:toolMode===m,run:()=>chooseTool(m)}));
  const addItems:MenuItem[]=TRAY_CATEGORIES.map(c=>({label:c.label,children:libraryGroups.flatMap(g=>g.kinds).flatMap(k=>libraryItems(k)).filter(c.match).map(it=>({label:`${it.brand} ${it.label}`,run:()=>addDevice(it.kind,ctx?.pt,it.model)}))})).filter(c=>c.children.length>0);
  const cableItems:MenuItem[]=[{label:'Automatic (picks the right cable)',checked:autoCable!==undefined,run:()=>{setPendingCable(null);setAutoCable(autoCable===undefined?null:undefined);}},...trayItems.map(it=>({label:it.label,checked:pendingCable?.type===it.type,run:()=>{setAutoCable(undefined);setPendingCable({type:it.type,from:null});setCablePt(null);note(`Holding ${it.label}: click a highlighted port, then the far-end port.`);}}))];
- const labItems:MenuItem[]=LAB_PRESETS.map(l=>({label:l.label,run:()=>loadLab(l.id)}));
+ const labItems:MenuItem[]=[...LAB_PRESETS.map(l=>({label:l.label,run:()=>loadLab(l.id)}) as MenuItem),'-',
+  // v31: the starter labs were only reachable inside the (now closed-by-default) tools panel — every function is in the top menu
+  {label:'Sample: laptop + server',run:()=>replace(unoverlap(starter()),'Sample loaded. The laptop and rack server share a switch.')},
+  {label:'VLAN trunk challenge',run:()=>replace(unoverlap(trunkStarter()),'Loaded a two-switch trunk lab with a fault. Check the path from the workstation to the server.')},
+  {label:'Optics & PSU lab',run:()=>replace(unoverlap(opticsStarter()),'Loaded two racked switches with an optical mismatch and unseated PSU. Inspect in 3D or Path check.')},
+  {label:'Stacked lab & rack',run:()=>replace(unoverlap(stackStarter()),'Loaded a 3-switch stack and 2-server stack across Network Builder and Data Center.')}];
  const menus:Menu[]=[
   {label:'File',items:[{label:'Project details & export…',shortcut:'Ctrl E',run:()=>setExportOpen(true)},'-',{label:'New workspace',run:()=>{if(window.confirm('Start an empty workspace? Undo delete can restore this one.'))replace(blank(),'New empty workspace. Undo delete restores the previous one.');}},{label:'Open layout…',shortcut:'Ctrl O',run:()=>fileRef.current?.click()},{label:'Download layout',shortcut:'Ctrl S',run:exportBoard},'-',{label:'Load lab',children:labItems},{label:'Guided exercises…',shortcut:'G',run:()=>setGuideOpen(true)},'-',{label:'Undo delete',disabled:!undoBoard,run:undoDelete}]},
   {label:'Edit',items:[{label:`Undo${hist.current.past.length?` ${hist.current.past[hist.current.past.length-1].label?.slice(0,40)||''}`:''}`,shortcut:'Ctrl Z',disabled:!hist.current.past.length,run:undo},{label:`Redo${hist.current.future.length?` ${hist.current.future[hist.current.future.length-1].label?.slice(0,40)||''}`:''}`,shortcut:'Ctrl Shift Z',disabled:!hist.current.future.length,run:redo},{label:'Change history…',run:()=>setHistoryOpen(true)},'-','-',{label:'Duplicate selected',disabled:!sel,run:()=>sel&&duplicateDevice(sel.id)},{label:'Rotate selected',disabled:!sel,run:()=>sel&&rotateDevice(sel.id)},{label:'Delete selected',shortcut:'Del',disabled:!sel,danger:true,run:()=>sel&&removeById(sel.id)},'-',{label:'Select all (arrange)',disabled:view!=='network'||board.devices.length<2,run:()=>{setMulti(board.devices.filter(v=>!v.stackOn).map(v=>v.id));note('All devices selected: use the arrange bar to align them.');}},{label:'Clear selection',run:()=>{setMulti([]);setFocus(null);}}]},
@@ -1633,10 +1648,10 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
       <label className="workflow-check"><input type="checkbox" checked={quickTools} onChange={e=>{setQuickTools(e.target.checked);if(!e.target.checked)dismissHoverNow();}}/> Enable device hover shortcuts</label>
       <details><summary>Sample, save and import</summary>
        <div className="lab-presets">{LAB_PRESETS.map(l=><button key={l.id} onClick={()=>loadLab(l.id)} title={l.sub}>Load {l.label}</button>)}</div>
-       <button disabled={board.devices.length>0||board.racks.length>0} onClick={()=>replace(starter(),'Sample loaded. The laptop and rack server share a switch.')}>Load sample into empty workspace</button>
-       <button disabled={board.devices.length>0||board.racks.length>0} onClick={()=>replace(trunkStarter(),'Loaded a two-switch trunk lab with a fault. Check the path from the workstation to the server.')}>Load VLAN trunk challenge</button>
-       <button disabled={board.devices.length>0||board.racks.length>0} onClick={()=>replace(opticsStarter(),'Loaded two racked switches with an optical mismatch and unseated PSU. Inspect in 3D or Path check.')}>Load optics &amp; PSU lab</button>
-       <button disabled={board.devices.length>0||board.racks.length>0} onClick={()=>replace(stackStarter(),'Loaded a 3-switch stack and 2-server stack across Network Builder and Data Center.')}>Load stacked lab &amp; rack</button>
+       <button disabled={board.devices.length>0||board.racks.length>0} onClick={()=>replace(unoverlap(starter()),'Sample loaded. The laptop and rack server share a switch.')}>Load sample into empty workspace</button>
+       <button disabled={board.devices.length>0||board.racks.length>0} onClick={()=>replace(unoverlap(trunkStarter()),'Loaded a two-switch trunk lab with a fault. Check the path from the workstation to the server.')}>Load VLAN trunk challenge</button>
+       <button disabled={board.devices.length>0||board.racks.length>0} onClick={()=>replace(unoverlap(opticsStarter()),'Loaded two racked switches with an optical mismatch and unseated PSU. Inspect in 3D or Path check.')}>Load optics &amp; PSU lab</button>
+       <button disabled={board.devices.length>0||board.racks.length>0} onClick={()=>replace(unoverlap(stackStarter()),'Loaded a 3-switch stack and 2-server stack across Network Builder and Data Center.')}>Load stacked lab &amp; rack</button>
        {(board.devices.length>0||board.racks.length>0)&&<button className="danger-btn" onClick={()=>replace(blank(),'Cleared workspace. Click Undo delete to restore.')}>Clear workspace</button>}
        <button onClick={exportBoard}>Download layout</button>
        <label>Open layout JSON<input type="file" accept=".json,application/json" onChange={async e=>{const f=e.target.files?.[0];e.target.value='';if(!f)return;const n=++ticket.current;setFile(null);try{if(f.size>4_000_000)throw new Error('Layout is larger than 4 MB.');const next=parseBoard(await f.text());if(n!==ticket.current)return;setFile(next);setFileMessage(`${next.devices.length} devices, ${next.racks.length} racks. Apply to replace this local workspace.`);}catch(err){if(n===ticket.current)setFileMessage(err instanceof Error?err.message:'Unable to read layout.');}}}/></label>

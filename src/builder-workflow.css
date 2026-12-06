@@ -1364,3 +1364,5 @@ svg.builder-diagram.is-panning{background:transparent!important}
 .scene:has(.scene-subbar) .viewcube{top:62px}
 .lab-stage:has(.viewcube) .dock-stepper{top:196px}
 .lab-stage:has(.scene-subbar):has(.viewcube) .dock-stepper{top:248px}
+@media (max-width:860px){.lab-stage.workflow-stage .v31-hud .menu-bar{flex:1 1 100%;min-width:0;max-width:100%;overflow-x:auto;scrollbar-width:none}.lab-stage.workflow-stage .lab-hud-top.v31-hud{max-width:100vw}.menu-bar>.menu-top>.menu-list{position:fixed;top:72px;left:8px;right:8px;max-height:calc(100dvh - 90px);overflow:auto}.menu-list.sub{position:static;box-shadow:none;margin-left:12px}}
+.lab-stage.workflow-stage .lab-hud-top.v31-hud{position:relative;z-index:40}

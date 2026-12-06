@@ -31,7 +31,8 @@ test('every socket gets one forgiving, invisible hit target that a frontal click
     // From straight ahead of the face, and from slightly off the bore centre, the port wins.
     s.mesh.geometry.computeBoundingBox();
     const bb=s.mesh.geometry.boundingBox!,c=bb.getCenter(new T.Vector3()),sz=bb.getSize(new T.Vector3());
-    const edge=s.mesh.localToWorld(new T.Vector3(c.x+sz.x*.6,c.y+sz.y*.75,s.side==='front'?bb.max.z:bb.min.z));
+    // just outside the bore edge: at true-scale stacked jacks (1 mm wall between rows) the click must still pick this port
+    const edge=s.mesh.localToWorld(new T.Vector3(c.x+sz.x*.6,c.y+sz.y*.52,s.side==='front'?bb.max.z:bb.min.z));
     for(const aim of [point,edge]){
      ray.set(aim.clone().addScaledVector(normal,3),normal.clone().negate());
      assert.deepEqual(portFromHits(ray.intersectObject(root,true)),{device:d.id,port},`${d.reference??d.kind} ${port}`);

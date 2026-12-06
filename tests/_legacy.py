@@ -1,0 +1,57 @@
+"""Shared helpers for the ported legacy browser suites (chassis, hardware, manage, navigation, stacking, switching, toolbox).
+Drives today's UI: top menu bar (File ▸ Load lab …), closed-by-default tools panel, folded tool rail, device tray."""
+from pathlib import Path
+import os,json
+ROOT=Path(__file__).resolve().parents[1]
+URL=Path(os.environ.get('ATLAS_HTML',ROOT/'network-atlas-uplink-pilot.html')).resolve().as_uri() # ATLAS_HTML: a private build
+ARGS=['--no-sandbox','--use-angle=swiftshader','--enable-unsafe-swiftshader']
+
+def launch(p):return p.chromium.launch(executable_path=os.environ['CHROMIUM_EXECUTABLE'],args=ARGS)
+
+class Lab:
+ def __init__(s,page,hash_='network'):
+  s.page=page;s.errors=[];page.on('pageerror',lambda e:s.errors.append(str(e)))
+  page.goto(URL+('#'+hash_ if hash_ else ''));page.wait_for_selector('main.builder')
+ # ---- basics ----
+ def button(s,name):return s.page.get_by_role('button',name=name,exact=True)
+ def click(s,name):
+  b=s.button(name)
+  if not b.count() and s.button('More map tools').count() and s.button('More map tools').get_attribute('aria-expanded')=='false':s.button('More map tools').click()
+  s.button(name).last.click()
+ def board(s):return s.page.evaluate('JSON.parse(localStorage.getItem("network-atlas-builder-v1"))')
+ def dev(s,name):return next(d for d in s.board()['devices'] if d['name']==name)
+ @property
+ def status(s):return s.page.locator('.builder [role=status]').first
+ # ---- menus / panels ----
+ def menu(s,*path):
+  bar=s.page.get_by_role('menubar',name='Builder menu');bar.get_by_role('menuitem',name=path[0],exact=True).click()
+  for i,item in enumerate(path[1:]):
+   s.page.locator('.menu-list').last.get_by_role('menuitem',name=item,exact=True).click()
+ def load(s,lab):s.menu('File','Load lab',lab);s.page.wait_for_timeout(400)
+ def tools(s,open_=True):
+  if open_ and s.button('Show tools').count():s.button('Show tools').click()
+  if not open_ and s.button('Hide tools').count():s.button('Hide tools').click()
+ def step(s,name):
+  s.tools()
+  if s.page.get_by_role('button',name='Close inspector').count():s.page.get_by_role('button',name='Close inspector').first.click()
+  s.tools();s.page.get_by_role('navigation',name='Build steps').get_by_role('button',name=name).click()
+ def more(s,name):
+  """Dock ▸ More tools ▸ Stack devices / Cable inspector / Lab guide"""
+  s.tools();det=s.page.locator('details.workflow-more')
+  if det.get_attribute('open') is None:det.locator('summary').first.click()
+  det.get_by_role('button',name=name,exact=True).click()
+ def view(s,v):s.page.get_by_label('Workspace view',exact=True).select_option(v);s.page.wait_for_timeout(600)
+ def select_device(s,name):
+  b=s.page.get_by_role('button',name=f'Select {name}',exact=True).bounding_box()
+  s.page.mouse.click(b['x']+6,b['y']+b['height']/2);s.page.wait_for_timeout(250)
+ def path_check(s,src,dst):
+  s.step('Verify');s.page.get_by_label('Source',exact=True).select_option(label=src);s.page.get_by_label('Destination',exact=True).select_option(label=dst)
+  s.click('Check Layer 2 path');s.page.wait_for_timeout(200)
+  return s.page.locator('.workflow-hint').filter(has_text='Path result').inner_text()
+ # ---- 3D camera rig (src/motion/camera.ts) ----
+ def rig(s):
+  return s.page.evaluate("""()=>{const r=(window.__atlasRigs||[]).filter(x=>x.dom.isConnected&&x.dom.offsetParent!==null).at(-1);if(!r)return null;const c=r.camera.position,t=r.target;return {cam:[c.x,c.y,c.z],tgt:[t.x,t.y,t.z],phi:r.orientation.phi,theta:r.orientation.theta,dist:c.distanceTo(t)}}""")
+ def rig_box(s):
+  return s.page.evaluate("""()=>{const r=(window.__atlasRigs||[]).filter(x=>x.dom.isConnected&&x.dom.offsetParent!==null).at(-1);if(!r)return null;const b=r.dom.getBoundingClientRect();return [b.left,b.top,b.width,b.height]}""")
+ def no_hscroll(s):
+  return s.page.evaluate('document.documentElement.scrollWidth<=innerWidth')

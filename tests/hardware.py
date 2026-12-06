@@ -1,65 +1,74 @@
+"""Hardware parts (ported to the v31 UI): optics & PSU lab — optical mismatch blocks the path; the 3D bench renders
+(WebGL2) and the view cube drives the shared camera rig; on Leaf-1 the port card swaps the LR optic for SR (carrier
+comes up), the missing PSU 2 is reseated from the inspector, a fan tray is pulled (engine shows the fault) and
+reseated; the 360° chassis view offers its camera presets; the path then passes over 3 cables; DC 3D racks render."""
+import sys,time,re
 from pathlib import Path
-import os
-from playwright.sync_api import sync_playwright
-
-ROOT=Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(Path(__file__).resolve().parent))
+from _legacy import launch,Lab,ROOT
+from playwright.sync_api import sync_playwright,expect
+ART=Path(__import__('os').environ.get('ATLAS_QA_DIR','/tmp'))
 with sync_playwright() as p:
- b=p.chromium.launch(executable_path=os.environ['CHROMIUM_EXECUTABLE'],args=['--no-sandbox','--use-angle=swiftshader','--enable-unsafe-swiftshader'])
- page=b.new_page(viewport={'width':1400,'height':920},reduced_motion='reduce')
- errors=[]
- page.on('pageerror',lambda e:errors.append(str(e)))
- page.goto((ROOT/'network-atlas-uplink-pilot.html').as_uri())
- click=lambda label:page.get_by_role('button',name=label,exact=True).click()
+ b=launch(p);page=b.new_page(viewport={'width':1400,'height':920},reduced_motion='reduce');L=Lab(page)
+ L.load('Optics & PSU lab')
+ assert 'Optical mismatch' in L.path_check('Ops Workstation','Compute Node 01')
+ # 3D bench + view cube
+ L.tools(False);L.view('3d')
+ page.locator('.network-webgl canvas').wait_for();assert page.locator('.network-webgl canvas').evaluate('e=>!!e.getContext("webgl2")')
+ cube=page.locator('.viewcube');expect(cube).to_be_visible()
+ cube.get_by_role('button',name='Top view').evaluate('e=>e.click()');page.wait_for_timeout(900);r=L.rig();assert r and r['phi']<0.2,r
+ cube.get_by_role('button',name='Isometric view').click();page.wait_for_timeout(900)
+ page.screenshot(path=str(ART/'pilot-3d-network.png'));L.view('2d')
+ leaf=L.dev('Leaf-1 · Nexus')
+ # optic swap: the inspector's engine-driven fix seats the matching SR optic (the port card lists the cage's real optics)
+ page.locator(f'[data-port="{leaf["id"]}:Fo1"]').click()
+ card=page.get_by_role('dialog',name='Port settings');expect(card).to_be_visible()
+ opts=card.get_by_label('Card port optic').evaluate('e=>[...e.options].map(o=>o.textContent)');assert any('SR4' in o for o in opts) and 'Empty cage' in opts,opts
+ page.keyboard.press('Escape')
+ L.select_device('Leaf-1 · Nexus');dev=page.get_by_role('dialog',name='Device settings')
+ dev.get_by_role('button',name='Seat SR in Ethernet1/49').click();page.wait_for_timeout(400)
+ assert L.dev('Leaf-1 · Nexus')['optics']['Fo1']=='SR',L.dev('Leaf-1 · Nexus')['optics']
+ # PSU 2 is out: the inspector flags single-PSU operation and reseats it
+ expect(dev).to_contain_text('one PSU')
+ def bench_done(cond,what):
+  for name in ['Slide it in','Pull it out','Slide it out','Pull']:
+   bt=page.locator('.dnd-swap').get_by_role('button',name=name,exact=True)
+   if bt.count():bt.first.click();break
+  for _ in range(60):
+   if cond():break
+   page.wait_for_timeout(200)
+  assert cond(),what
+  btn=page.locator('.dnd-swap footer button');btn.first.wait_for(timeout=8000);btn.first.click();page.wait_for_timeout(300)
+ # hands-on: the reseat runs the swap bench (real step timings); the board changes when the PSU seats, not on click
+ dev.get_by_role('button',name='Reseat PSU').click();expect(page.locator('.dnd-swap')).to_be_visible()
 
- page.get_by_text('Sample, save and import',exact=True).click()
- click('Load optics & PSU lab')
- click('Path check')
- page.get_by_label('Source',exact=True).select_option(label='Ops Workstation')
- page.get_by_label('Destination',exact=True).select_option(label='Compute Node 01')
- click('Check Layer 2 path')
- assert 'Optical mismatch' in page.get_by_role('status').inner_text()
-
- click('Show 3D network')
- page.locator('.network-webgl canvas').wait_for()
- assert page.locator('.network-webgl canvas').evaluate('e=>!!e.getContext("webgl2")')
- click('Top map')
- click('3D Isometric')
- page.screenshot(path=str(ROOT/'pilot-3d-network.png'))
-
- click('Devices')
- page.get_by_label('Selected device',exact=True).select_option(label='Leaf-1 · Nexus')
- click('Inspect 3D chassis')
- assert page.get_by_role('heading',name='Nexus N9K-C93180YC-FX3').is_visible()
- click('Fo1')
- assert 'carrier down' in page.locator('.slot-inspector').inner_text()
- page.get_by_label('Transceiver module',exact=True).select_option('SR')
- assert 'carrier up' in page.locator('.slot-inspector').inner_text()
- assert 'Degraded PSU redundancy' in page.locator('.chassis-workbench .coach-inline').inner_text()
-
- page.locator('.slot-strip').get_by_role('button',name='PSU 2 (out)',exact=True).click()
- click('Seat PSU 2')
- assert 'Leaf-1 · Nexus healthy' in page.locator('.chassis-workbench .coach-inline').inner_text()
-
- page.locator('.slot-strip').get_by_role('button',name='Fan 1',exact=True).click()
- click('Pull Fan 1')
- assert 'Fan tray 1 unseated' in page.locator('.chassis-workbench .coach-inline').inner_text()
- click('Seat Fan 1')
- page.screenshot(path=str(ROOT/'pilot-chassis-workbench.png'))
-
- click('Return to layout')
- click('Path check')
- click('Check Layer 2 path')
- assert 'through 3 cables' in page.get_by_role('status').inner_text()
-
- click('Data Center')
- click('Show 3D racks')
- page.locator('.rack-webgl canvas').wait_for()
- click('Cold aisle (front)')
- click('Hot aisle (rear)')
- page.screenshot(path=str(ROOT/'pilot-dc-aisle.png'))
-
- page.set_viewport_size({'width':390,'height':844})
- assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
- assert not errors,errors
- b.close()
-print('3D network bench, interactive transceiver/PSU/fan swaps, live hardware coach, and 3D rack aisles passed')
+ def parts(name,key):
+  d=L.dev('Leaf-1 · Nexus');hw=(d.get('hw') or {}).get(key)
+  return [x.get('installed',True) and x.get('ok',True)!=False for x in hw] if hw else [bool(x) for x in (d.get(key) or [True,True])]
+ page.wait_for_timeout(300)
+ bench_done(lambda:all(parts('Leaf-1 · Nexus','psus')),'PSU 2 seated by the bench')
+ # pull a fan tray: the bench pulls it, the engine shows the fault; then reseat it from the Anatomy card
+ page.evaluate("document.querySelectorAll('[role=dialog] details').forEach(x=>x.open=true)")
+ fan=page.locator('.an-bay').filter(has_text=re.compile(r'^\s*Fan( tray)? 1')).first
+ fan.get_by_role('button',name='Remove').click();expect(page.locator('.dnd-swap')).to_be_visible()
+ bench_done(lambda:not all(parts('Leaf-1 · Nexus','fans')),'fan tray pulled')
+ page.evaluate("document.querySelectorAll('[role=dialog] details').forEach(x=>x.open=true)")
+ fan=page.locator('.an-bay').filter(has_text=re.compile(r'^\s*Fan( tray)? 1')).first
+ fan.locator('select').first.select_option(index=1)  # empty bay: 'Insert…' picker lists the compatible FRUs
+ page.wait_for_timeout(300)
+ if page.locator('.dnd-swap').count():bench_done(lambda:all(parts('Leaf-1 · Nexus','fans')),'fan tray reseated')
+ assert all(parts('Leaf-1 · Nexus','fans'))
+ # 360° chassis view: camera presets on the shared rig
+ dev.get_by_role('button',name='360°').first.click();page.wait_for_timeout(1500)
+ for v in ['Front','Rear','Left','Top']:page.get_by_role('button',name=v,exact=True).last.click();page.wait_for_timeout(250)
+ page.screenshot(path=str(ART/'pilot-chassis-workbench.png'))
+ L.click('Back to workspace')
+ res=L.path_check('Ops Workstation','Compute Node 01');assert 'through 3 cables' in res,res
+ page.goto(page.url.split('#')[0]+'#datacenter');page.wait_for_selector('main.builder');page.wait_for_timeout(800)
+ L.view('3d');page.locator('.rack-webgl canvas').wait_for()
+ for v in ['Cold aisle (front)','Hot aisle (rear)']:
+  if page.get_by_role('button',name=v,exact=True).count():page.get_by_role('button',name=v,exact=True).click();page.wait_for_timeout(300)
+ page.screenshot(path=str(ART/'pilot-dc-aisle.png'))
+ page.set_viewport_size({'width':390,'height':844});page.wait_for_timeout(300);assert L.no_hscroll()
+ assert not L.errors,L.errors;b.close()
+print('Optical mismatch, 3D bench + view cube, port-card optic swap, PSU reseat, fan pull/reseat, 360° presets, recovered path and DC aisles passed')

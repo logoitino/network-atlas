@@ -1,7 +1,9 @@
 from pathlib import Path
 import re
+import os
 root=Path(__file__).resolve().parent.parent
-out=root/'dist'
+# ATLAS_DIST / ATLAS_HTML let agents build into a private folder without touching the shared dist/ or the root page
+out=Path(os.environ.get('ATLAS_DIST',root/'dist'))
 page=(out/'index.html').read_text()
 script=re.compile(r'<script type="module"[^>]*?src="([^"]+)"[^>]*></script>')
 style=re.compile(r'<link rel="stylesheet"[^>]*?href="([^"]+)"[^>]*>')
@@ -22,4 +24,4 @@ bundle(style,lambda v:'<style>\n'+v+'\n</style>')
 notices='\n\n'.join(f'{name}\n'+(root/'node_modules'/name/'LICENSE').read_text() for name in ['react','react-dom','three','scheduler'])
 (out/'THIRD-PARTY-NOTICES.txt').write_text(notices)
 _i=page.rfind('</body>');page=page[:_i]+'<!-- Third-party licenses\n'+notices.replace('--','—')+'\n-->\n'+page[_i:]
-(root/'network-atlas-uplink-pilot.html').write_text(page)
+Path(os.environ.get('ATLAS_HTML',root/'network-atlas-uplink-pilot.html')).write_text(page)

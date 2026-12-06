@@ -8,7 +8,7 @@ with sync_playwright() as p:
  page=b.new_page(viewport={'width':1440,'height':920},reduced_motion='reduce')
  errors=[]
  page.on('pageerror',lambda e:errors.append(str(e)))
- page.goto((ROOT/'network-atlas-uplink-pilot.html').as_uri())
+ page.goto(Path(os.environ.get('ATLAS_HTML',ROOT/'network-atlas-uplink-pilot.html')).resolve().as_uri())
  click=lambda label:page.get_by_role('button',name=label,exact=True).click()
 
  page.get_by_text('Sample, save and import',exact=True).click()

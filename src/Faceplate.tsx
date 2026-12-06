@@ -1,5 +1,5 @@
 import {serviceCables,servicePort,cordRetention} from './service';
-import {pullTabColour} from './optics';
+import {pullTabColour,opticVendor} from './optics';
 import {frontPortNumber,jackRow} from './panels';
 import {cableConnectors,type ConnectorSpec} from './cableSpec';
 import {CABLE_STYLE,breakoutHead,isBreakout} from './cabling';
@@ -20,8 +20,8 @@ export {panelSpec,jackFor,faceplatePort,RACK_FACE_W,U_H,type PanelSpec,type Jack
 
 type Plug={kind:'cable'|'optic'|'dac';color:string;bail?:string;lc?:boolean;tag?:string;/** Connector body seen in the cage/jack (cableSpec.cableConnectors). */conn?:ConnectorSpec};
 const CABLE_COL:Record<string,string>={'cat6-ethernet':'#2f6fd6','cat6a-ethernet':'#5b4fd0','om4-lc-lc':'#12a5b8','os2-lc-lc':'#d9a400','sfp28-dac':'#3d434a','qsfp28-dac':'#3d434a','qsfp56-dac':'#3d434a','qsfpdd-dac':'#3d434a','mpo12-om4':'#12a5b8','mpo12-os2':'#e8c21a','qsfp28-aoc':'#22b8cf',copper:'#2f6fd6',fiber:'#12a5b8'};
-/* Bail colours: SR beige and LR blue follow common MSA practice; others are illustrative. */
-const BAIL:Record<string,string>={SR:'#d8c9a3',SR4:'#d8c9a3',LR:'#3b6fd6',LR4:'#3b6fd6',CWDM4:'#2f9e6a',FR4:'#e6e6e6',DR4:'#8e5bc6',DR:'#8e5bc6'};
+/* Which optics show a bail / pull tab (colour always from optics.pullTabColour via tab()). */
+const hasBail=(o:string)=>Boolean(o)&&o!=='empty'&&!/^(DAC|AEC|AOC|T1G|T10G)/.test(o);
 export const portNo=(label:string)=>{const n=frontPortNumber(label);return Number.isFinite(n)?String(n):'';};
 
 /** Where the model label goes: the first free spot (bottom-left, top-left, bottom-right) that clears every jack, its
@@ -33,6 +33,8 @@ function brandPlace(s:PanelSpec,x0:number,y0:number,server:boolean):{x:number;y:
  const hit=(x:number,yb:number,w:number)=>s.jacks.some(j=>x<j.x+j.w+1&&x+w>j.x-1&&yb-bh<j.y+j.h+8.6&&yb>j.y-9.8)||s.extras.some(e=>{const ew=e.kind==='led'?e.w+24:e.w;return e.kind!=='vent'&&x<e.x+ew&&x+w>e.x&&yb-bh<e.y+e.h+1&&yb>e.y-1;});
  const cands:[number,number][]=[[x0+(server?50:8),y0+s.h-4],[x0+14,y0+7.2],[x0+s.w-bw-34,y0+s.h-4],[x0+s.w-bw-14,y0+7.2]];
  for(const [x,y] of cands)if(x>x0+4&&x+bw<x0+s.w-4&&!hit(x,y,bw))return {x,y,...(fs!==5.6?{size:fs}:{})};
+ // no free spot: rear faces (PSUs/fans edge to edge) carry no model badge; fronts get a small one at bottom-left
+ if(/^rear/i.test(s.view))return {x:0,y:0,size:0};
  return {x:x0+(server?50:8),y:y0+s.h-2.2,size:Math.min(fs,4)};
 }
 /** Seated console / power cords on this face: the moulded cord head inside the inlet (C13/C15/C19 bodies at true size)
@@ -127,14 +129,14 @@ function JackShape({j,stat,plug,lod,legendInk,spec}:{j:Jack;stat?:PortStat;plug?
 }
 
 /** Bail / pull-tab colour by the switch vendor's optic convention (optics.PULL_TAB). */
-const tab=(d:Device,o:string)=>{const b=panelSpec(d).brand.toLowerCase();return pullTabColour(o,/cisco/.test(b)?'cisco':/arista/.test(b)?'arista':/juniper/.test(b)?'juniper':/nvidia|mellanox/.test(b)?'nvidia':'generic').hex;};
+const tab=(d:Device,o:string)=>pullTabColour(o,opticVendor(panelSpec(d).brand)).hex;
 function plugFor(board:Board,device:Device,slot?:string):Plug|undefined{
  if(!slot)return;
  const c=cableAt(board,{device:device.id,port:slot}),opt=portMedium(device,slot)==='fiber'&&device.kind!=='patch'&&(c||device.optics?.[slot])?portOptic(device,slot):undefined;
  if(c){const ct=c.type??'',col=c.jacket??CABLE_COL[c.type??c.media]??(c.type?CABLE_STYLE[c.type]?.color:undefined)??'#64748b';
   const ends=c.type?cableConnectors(c.type):undefined,conn=ends?(isBreakout(c.type)&&breakoutHead(board,c)?.device===device.id&&breakoutHead(board,c)?.port===slot?ends[0]:isBreakout(c.type)?ends[1]:ends[0]):undefined;
-  const r=((p:Plug|undefined)=>p&&conn?{...p,conn}:p);if(/dac|aec/.test(ct)||/DAC|AEC/.test(opt??''))return r({kind:'dac',color:col,tag:/aec/.test(ct)?'AEC':'DAC'});if(opt&&BAIL[opt])return r({kind:'cable',color:col,bail:tab(device,opt),tag:opt.replace(/-\d+$/,'')});return r({kind:'cable',color:col,tag:/cat6a/.test(ct)?'6A':/cat6/.test(ct)?'C6':/mpo/.test(ct)?'MPO':/aoc/.test(ct)?'AOC':undefined});}
- if(opt&&BAIL[opt])return {kind:'optic',color:'#0b0e10',bail:tab(device,opt),tag:opt.replace(/-\d+$/,'')};
+  const r=((p:Plug|undefined)=>p&&conn?{...p,conn}:p);if(/dac|aec/.test(ct)||/DAC|AEC/.test(opt??''))return r({kind:'dac',color:col,tag:/aec/.test(ct)?'AEC':'DAC'});if(opt&&hasBail(opt))return r({kind:'cable',color:col,bail:tab(device,opt),tag:opt.replace(/-\d+$/,'')});return r({kind:'cable',color:col,tag:/cat6a/.test(ct)?'6A':/cat6/.test(ct)?'C6':/mpo/.test(ct)?'MPO':/aoc/.test(ct)?'AOC':undefined});}
+ if(opt&&hasBail(opt))return {kind:'optic',color:'#0b0e10',bail:tab(device,opt),tag:opt.replace(/-\d+$/,'')};
  if(opt&&/DAC/.test(opt))return {kind:'dac',color:'#3d434a'};
 }
 
@@ -209,7 +211,7 @@ function FaceplateImpl({board,device,selected,lod=1,side}:{board:Board;device:De
      {e.text&&<text x={e.x+e.w/2} y={e.y+(e.kind==='psu'?e.h-4:e.h/2+2)} textAnchor="middle" className="fp-module">{e.text}</text>}</g>)}
   {s.h>s.w*4?/* tall 0U strips (PDUs, vertical managers): the model runs along the strip at a readable size even at rack fit */
    <text transform={`translate(${x0+s.w-3.5} ${y0+s.h-6}) rotate(-90)`} className="fp-brand" style={{fill:s.ink,fontSize:`${Math.max(5.6,s.w*.16)}px`}}>{s.brand} {s.model.split(" · ")[0]}</text>
-   :(()=>{const p=brandPlace(s,x0,y0,device.kind==='server');return <text x={p.x} y={p.y} className="fp-brand" style={{fill:s.ink,...(p.size?{fontSize:`${p.size}px`}:{})}}>{s.brand} {s.model.split(" · ")[0]}</text>;})()}
+   :(()=>{const p=brandPlace(s,x0,y0,device.kind==='server');if(p.size===0)return null;return <text x={p.x} y={p.y} className="fp-brand" style={{fill:s.ink,...(p.size?{fontSize:`${p.size}px`}:{})}}>{s.brand} {s.model.split(" · ")[0]}</text>;})()}
   {lod>=2&&<text x={x0+s.w-3} y={y0+s.h-2.4} textAnchor="end" className="fp-serial" style={{fill:legendInk}}>S/N LAB-{(device.id.replace(/[^a-z0-9]/gi,'').slice(-6)||'000000').toUpperCase()}</text>}
   {lod>=1&&s.poe&&<text x={x0+s.w-3} y={y0+5.4} textAnchor="end" className="fp-legend" style={{fill:legendInk}}>PoE+ · 802.3at</text>}
   {jacks}

@@ -14,7 +14,7 @@ import {physicalPortPositions} from './physicalPorts.ts';
 import {portStat,poeBudget,type PortState} from './portTelemetry.ts';
 import type {Cable,CableType} from './board.ts';
 import type {OpticKind} from './hardware.ts';
-import {QSFP_OPTICS,isQsfpOptic,SFP_OPTICS,isSfpOptic} from './optics.ts';
+import {QSFP_OPTICS,isQsfpOptic,SFP_OPTICS,isSfpOptic,pullTabColour,opticVendor,type OpticVendor} from './optics.ts';
 import {cageClass,isRj45Cable,CABLE_STYLE} from './cabling.ts';
 
 export type PortLive={cabled:boolean;up:boolean;disabled:boolean;media:'copper'|'fiber';optic:OpticKind};
@@ -495,7 +495,7 @@ export function portRig(parent:T.Object3D,f:PortFrame,o:RigOptions):T.Group{
 }
 
 /** What a jack shows: link state, PoE delivery, the plugged cable type and the seated optic. */
-export type PortView={state:PortState;poe:boolean;cable?:CableType;optic:OpticKind|'none';/** Activity blink rate (Hz) from the port counters; 0 = steady. */hz?:number;/** Link LED colour per vendor table. */linkColor?:LedColor};
+export type PortView={state:PortState;poe:boolean;cable?:CableType;optic:OpticKind|'none';/** Host vendor's pull-tab colour convention (optics.pullTabColour). */vendor?:OpticVendor;/** Activity blink rate (Hz) from the port counters; 0 = steady. */hz?:number;/** Link LED colour per vendor table. */linkColor?:LedColor};
 const ledFor=(role:'link'|'act'|'poe',v:PortView):LedColor=>role==='poe'?(v.poe?'amber':'off'):v.state==='up'?(v.linkColor??'green'):v.state==='down'&&role==='link'?'amber':v.state==='disabled'&&v.linkColor?v.linkColor:'off';
 
 function buildPlug(plug:T.Group,v:PortView){
@@ -535,7 +535,7 @@ function buildPlug(plug:T.Group,v:PortView){
  if(q){
   // QSFP-family module: longer metal body, colour-coded pull tab, then LC pair or a single MPO boot (AOC: fixed jacket).
   part(0,0,s*.35,W*.9,H*.8,s*.8,sharedMat(PLUG_COLORS.optic,0,0,.62,.28),`${q.short} module`);
-  part(0,-H*.32,s*.85,W*.7,H*.14,s*.5,sharedMat(q.tab,0,0,.2,.45),'QSFP pull tab');
+  part(0,-H*.32,s*.85,W*.7,H*.14,s*.5,sharedMat(parseInt(pullTabColour(v.optic,v.vendor).hex.slice(1),16),0,0,.2,.45),'QSFP pull tab');
   if(q.cable==='qsfp28-aoc'){part(0,0,s*1.25,W*.5,H*.5,s*.9,sharedMat(PLUG_COLORS['qsfp28-aoc'],0,0,.15,.6),'AOC boot',true);return;}
   if(!cab)return;
   if(q.cable.startsWith('mpo'))part(0,H*.06,s*1.2,W*.62,H*.36,s,cab,q.cable==='mpo16-om4'?'MPO-16 boot':'MPO-12 boot',true);
@@ -545,7 +545,8 @@ function buildPlug(plug:T.Group,v:PortView){
  if(v.optic==='none'||!isSfpOptic(v.optic))return;
  part(0,0,s*.25,W*.88,H*.78,s*.6,sharedMat(PLUG_COLORS.optic,0,0,.62,.28),'transceiver body');
  // Bail colour follows the usual convention: SR beige/black, LR blue, ER red, ZR/ZX white.
- part(0,-H*.3,s*.6,W*.82,H*.16,s*.18,sharedMat(v.optic==='SR'||v.optic==='LR'?PLUG_COLORS[v.optic]:SFP_OPTICS[v.optic].tab,0,0,.2,.45),'bail clasp');
+ // Bail colour: the host vendor's convention (optics.pullTabColour) — the same source as the 2D faceplate.
+ part(0,-H*.3,s*.6,W*.82,H*.16,s*.18,sharedMat(parseInt(pullTabColour(v.optic,v.vendor).hex.slice(1),16),0,0,.2,.45),'bail clasp');
  if(detail)part(0,H*.08,s*.56,W*.6,H*.36,s*.06,sharedMat(0x192326,0,0,.1,.8),'duplex LC bore');
  lcPair(H*.06,s*1.1,W*.18,W*.28,H*.42,s);
 }
@@ -566,8 +567,8 @@ const defaultCable=(c:Pick<Cable,'type'|'media'>):CableType=>c.type??(c.media===
 /** Per-slot views from the shared telemetry model (state, PoE, cable type, optic). */
 export function portViews(b:Board,d:Device):Map<string,PortView>{
  const pd=panelDevice(d),out=new Map<string,PortView>();
- const fam=ledFamily(d);
- for(const p of ports(d)){const st=portStat(b,pd,p),lc=st.state==='up'?linkColour(fam,st.speed||1000).colour:st.state==='disabled'?disabledPort(fam).colour:undefined;out.set(p,{state:st.state,hz:st.state==='up'?activityHz(st.counters?.util??0):0,...(lc&&lc in LED_COLORS?{linkColor:lc as LedColor}:{}),poe:st.poe?.status==='delivering',cable:st.cable?defaultCable(st.cable):undefined,optic:portMedium(d,p)==='fiber'&&d.kind!=='patch'?(!st.cable&&!d.optics?.[p]&&cageClass(d,p)?'empty':portOptic(d,p)):'none'});}
+ const fam=ledFamily(d),vendor=opticVendor(panelSpec(pd).brand);
+ for(const p of ports(d)){const st=portStat(b,pd,p),lc=st.state==='up'?linkColour(fam,st.speed||1000).colour:st.state==='disabled'?disabledPort(fam).colour:undefined;out.set(p,{vendor,state:st.state,hz:st.state==='up'?activityHz(st.counters?.util??0):0,...(lc&&lc in LED_COLORS?{linkColor:lc as LedColor}:{}),poe:st.poe?.status==='delivering',cable:st.cable?defaultCable(st.cable):undefined,optic:portMedium(d,p)==='fiber'&&d.kind!=='patch'?(!st.cable&&!d.optics?.[p]&&cageClass(d,p)?'empty':portOptic(d,p)):'none'});}
  return out;
 }
 /** Views for callers that only hold a ChassisLive snapshot (no board): no PoE, cable type inferred from the optic. */

@@ -140,4 +140,6 @@ export const PULL_TAB:Record<OpticVendor,Record<string,{hex:string;name:string}>
  nvidia:{sr:{hex:'#1f2937',name:'black'},lr:{hex:'#2563eb',name:'blue'},er:{hex:'#dc2626',name:'red'},zr:{hex:'#f4f4f5',name:'white'},cwdm:{hex:'#16a34a',name:'green'},dr:{hex:'#76b900',name:'NVIDIA green (DR4/DR8)'},bidi:{hex:'#f97316',name:'orange'},dac:{hex:'#1f2937',name:'black'},aoc:{hex:'#1f2937',name:'black'},copper:{hex:'#111827',name:'black'},gpon:{hex:'#16a34a',name:'green'},other:{hex:'#9ca3af',name:'grey'}},
 };
 /** Pull-tab colour of an optic for a vendor (falls back to the MSA convention). */
+/** Optic pull-tab/bail colour convention of the host switch's vendor (one source for 2D, 3D and the inspector). */
+export const opticVendor=(brand:string):OpticVendor=>{const b=brand.toLowerCase();return /cisco/.test(b)?'cisco':/arista/.test(b)?'arista':/juniper/.test(b)?'juniper':/nvidia|mellanox/.test(b)?'nvidia':'generic';};
 export function pullTabColour(optic:string,vendor:OpticVendor='generic'):{hex:string;name:string}{const f=TAB_FAMILY(optic);return (PULL_TAB[vendor]??PULL_TAB.generic)[f]??PULL_TAB.generic[f]??PULL_TAB.generic.other;}

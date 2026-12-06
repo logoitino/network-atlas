@@ -1,3 +1,4 @@
+import {pullTabColour} from '../src/optics.ts';
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import * as T from 'three';
@@ -74,7 +75,8 @@ test('PoE switch lights the amber PoE LED for a powered AP; Cat6A, OS2/LR and DA
  const n=inspectMesh(a,b2);
  try{
   assert.equal(hex(boots(n,'Fo1')[0]),PLUG_COLORS['os2-lc-lc']);
-  assert.equal(hex(n.getObjectByName('module-Fo1')!.getObjectByName('bail clasp') as T.Mesh),PLUG_COLORS.LR);
+  // one bail-colour source for 2D and 3D: optics.pullTabColour (reference switches use the generic table)
+  assert.equal(hex(n.getObjectByName('module-Fo1')!.getObjectByName('bail clasp') as T.Mesh),parseInt(pullTabColour('LR').hex.slice(1),16));
   assert.equal(n.getObjectByName('module-Fo2')!.children.length,0,'empty cage stays empty');
  }finally{disposeGroup(n);}
  const c:Device={...make('switch',0),modelKey:'c9500-48y4c'},e:Device={...make('switch',1),modelKey:'c9500-48y4c'};
