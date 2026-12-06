@@ -454,7 +454,7 @@ const noRay=()=>{};
 const SHARED=new Map<string,T.MeshStandardMaterial>();
 function sharedMat(c:number,em=0,ei=0,metal=.2,rough=.5){const k=`${c}/${em}/${ei}/${metal}/${rough}`;let m=SHARED.get(k);if(!m){m=new T.MeshStandardMaterial({color:c,emissive:em,emissiveIntensity:ei,metalness:metal,roughness:rough});SHARED.set(k,m);}return m;}
 /** Boot/jacket colours by cable type, optic bail colours by optic class. */
-export const PLUG_COLORS={'osfp-dac':0x141a20,'cat5e-ethernet':0x9ca3af,'cat8-ethernet':0xea7a14,'om3-lc-lc':0x18c3d1,'om5-lc-lc':0x84cc16,'mpo16-om4':0x7c3aed,'cat6-ethernet':0x2f6fd6,'cat6a-ethernet':0x5b4fd0,'om4-lc-lc':0x12a5b8,'os2-lc-lc':0xd9a400,'sfp28-dac':0x3d434a,'qsfp28-dac':0x2b3036,'qsfp56-dac':0x3a3340,'qsfpdd-dac':0x1f2a33,'qsfp28-aoc':0xff7a1a,'mpo12-om4':0x8e44ad,'mpo12-os2':0xc99a00,'stack-cable':0x4b5563,'qsfp28-4x25g-dac':0x1f2937,'qsfpdd-2x100g-dac':0x111827,SR:0xd8c9a3,LR:0x3b6fd6,dacShell:0xc3cad0,optic:0xb7c0c6} as const;
+export const PLUG_COLORS={'os2-sc-apc':0x16a34a,'osfp-dac':0x141a20,'cat5e-ethernet':0x9ca3af,'cat8-ethernet':0xea7a14,'om3-lc-lc':0x18c3d1,'om5-lc-lc':0x84cc16,'mpo16-om4':0x7c3aed,'cat6-ethernet':0x2f6fd6,'cat6a-ethernet':0x5b4fd0,'om4-lc-lc':0x12a5b8,'os2-lc-lc':0xd9a400,'sfp28-dac':0x3d434a,'qsfp28-dac':0x2b3036,'qsfp56-dac':0x3a3340,'qsfpdd-dac':0x1f2a33,'qsfp28-aoc':0xff7a1a,'mpo12-om4':0x8e44ad,'mpo12-os2':0xc99a00,'stack-cable':0x4b5563,'qsfp28-4x25g-dac':0x1f2937,'qsfpdd-2x100g-dac':0x111827,SR:0xd8c9a3,LR:0x3b6fd6,dacShell:0xc3cad0,optic:0xb7c0c6} as const;
 export const LED_COLORS={off:0x23292d,green:0x2fd27a,amber:0xf2a531} as const;
 export type LedColor=keyof typeof LED_COLORS;
 export const ledMaterial=(c:LedColor)=>c==='off'?sharedMat(LED_COLORS.off,0,0,.1,.4):sharedMat(LED_COLORS[c],LED_COLORS[c],c==='green'?1.1:1,.1,.3);
@@ -462,7 +462,8 @@ export const ledMaterial=(c:LedColor)=>c==='off'?sharedMat(LED_COLORS.off,0,0,.1
 /** A jack's face frame: centre on the faceplate, right/up/outward axes, opening size and how far its frame stands proud. */
 export type PortFrame={c:T.Vector3;u:T.Vector3;v:T.Vector3;n:T.Vector3;w:number;h:number;lift:number};
 export type RigKind='rj45'|'cage'|'lc';
-export type RigOptions={slot?:string;kind:RigKind;below?:boolean;poe?:boolean;detail:boolean;copperInCage?:boolean};
+/** `active`: an LC/SC jack on active gear (an ONT's PON port) gets a link LED; passive panel adapters do not. */
+export type RigOptions={slot?:string;kind:RigKind;below?:boolean;poe?:boolean;detail:boolean;copperInCage?:boolean;active?:boolean};
 function fbox(parent:T.Object3D,f:PortFrame,du:number,dv:number,dn:number,sw:number,sh:number,sd:number,mat:T.Material,name:string){
  const m=new T.Mesh(UNIT_BOX,mat),ax=(k:'x'|'y'|'z')=>Math.max(1e-5,Math.abs(f.u[k])*sw+Math.abs(f.v[k])*sh+Math.abs(f.n[k])*sd);
  m.scale.set(ax('x'),ax('y'),ax('z'));m.position.copy(f.c).addScaledVector(f.u,du).addScaledVector(f.v,dv).addScaledVector(f.n,dn);
@@ -479,6 +480,7 @@ export function portRig(parent:T.Object3D,f:PortFrame,o:RigOptions):T.Group{
  const t=Math.min(f.w,f.h)*.1,id=o.slot??'jack';
  const led=(du:number,dv:number,sw:number,sh:number,role:'link'|'act'|'poe',name:string)=>{const m=fbox(g,f,du,dv,f.lift+t/2,sw,sh,t,ledMaterial('off'),name);m.userData.led=role;if(o.slot)m.userData.portLed={slot:o.slot,role};return m;};
  if(o.kind==='rj45'){const lw=f.w*.17,lh=f.h*.12;led(-f.w*.33,f.h*.37,lw,lh,'link',`${id} link LED`);led(f.w*.33,f.h*.37,lw,lh,o.poe?'poe':'act',o.poe?`${id} PoE LED`:`${id} activity LED`);}
+ else if(o.kind==='lc'&&o.active){const lh=Math.min(f.h*.14,f.w*.14),lw=Math.min(f.w*.3,lh*2.4);led(0,f.h/2+lh*.9,lw,lh,'link',`${id} PON LED`);}
  else if(o.kind==='cage'){const lh=Math.min(f.h*.14,f.w*.12),lw=Math.min(f.w*.26,lh*2.4);led(-f.w*.28,(o.below?-1:1)*(f.h/2+lh*.85),lw,lh,'link',`${id} link LED`);}
  if(o.slot){const plug=new T.Group();plug.name=`module-${o.slot}`;plug.userData.plugRig={slot:o.slot,frame:f,kind:o.kind,detail:o.detail,copperInCage:Boolean(o.copperInCage)};g.add(plug);}
  return g;
@@ -699,7 +701,7 @@ function addJack(c:Ctx,s:Surface,j:Jack,pcx:number,pcy:number,below=false){
  const rig=j.type==='rj45'?'rj45':j.type==='sfp'||j.type==='qsfp'?'cage':j.type==='lc'?'lc':undefined;
  if(!rig||(!slot&&!c.detail))return;
  const f:PortFrame={c:surfPoint(s,pcx,pcy,0),u:s.u.clone(),v:s.v.clone().negate(),n:s.n.clone(),w:j.w*s.su,h:j.h*s.sv,lift:(c.detail?2:1)*q};
- portRig(grp,f,{slot,kind:rig,below,poe:rig==='rj45'&&poeBudget(c.d)!==undefined,detail:c.detail,copperInCage:rig==='cage'&&Boolean(slot)&&!slot!.startsWith('Fo')});
+ portRig(grp,f,{slot,kind:rig,below,poe:rig==='rj45'&&poeBudget(c.d)!==undefined,detail:c.detail,copperInCage:rig==='cage'&&Boolean(slot)&&!slot!.startsWith('Fo'),active:rig==='lc'&&c.d.kind!=='patch'});
 }
 
 function addPsu(c:Ctx,s:Surface,cx:number,cy:number,w:number,h:number,fill:number,n:number,bodyDepth:number){
@@ -1048,7 +1050,7 @@ export function addExtraSockets(root:T.Group,d:Device,detail:boolean){
   const px=cx+(j.x+j.w/2)*su*n,py=cy-(j.y+j.h/2)*sv,w=j.w*su*.8,h=j.h*sv*.7,t=Math.max(1e-4,Math.min(w,h)*.3),side=rear?'rear':'front';
   const grp=new T.Group();grp.name=`port-${slot}`;grp.userData={slot,label:j.label,side,anchor:[px,py,z+n*t],physical:true,mapped:true};
   const bore=new T.Mesh(UNIT_BOX,mat);bore.scale.set(w,h,t);bore.position.set(px,py,z+n*t*.5);bore.name=`${slot} socket`;bore.userData={socket:slot,side};grp.add(bore);
-  portRig(grp,{c:new T.Vector3(px,py,z+n*t),u:new T.Vector3(n,0,0),v:new T.Vector3(0,1,0),n:new T.Vector3(0,0,n),w,h,lift:t*.3},{slot,kind:j.type==='rj45'?'rj45':j.type==='lc'?'lc':'cage',detail,copperInCage:j.type!=='rj45'&&slot.startsWith('Cu')});
+  portRig(grp,{c:new T.Vector3(px,py,z+n*t),u:new T.Vector3(n,0,0),v:new T.Vector3(0,1,0),n:new T.Vector3(0,0,n),w,h,lift:t*.3},{slot,kind:j.type==='rj45'?'rj45':j.type==='lc'?'lc':'cage',active:j.type==='lc'&&d.kind!=='patch',detail,copperInCage:j.type!=='rj45'&&slot.startsWith('Cu')});
   root.add(grp);
  }
 }

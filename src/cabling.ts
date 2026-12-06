@@ -25,6 +25,7 @@ export const CABLE_TYPES={
  'om3-lc-lc':{label:'OM3 multimode duplex',media:'fiber',material:'fiber',connector:'LC-LC',category:'Fiber'},
  'om5-lc-lc':{label:'OM5 wideband multimode duplex',media:'fiber',material:'fiber',connector:'LC-LC',category:'Fiber'},
  'mpo16-om4':{label:'MPO-16 OM4 multimode trunk (400G-SR8)',media:'fiber',material:'fiber',connector:'MPO-16 to MPO-16 (Type B)',category:'Fiber'},
+ 'os2-sc-apc':{label:'OS2 SC/APC simplex drop (GPON)',media:'fiber',material:'fiber',connector:'SC/APC to SC/APC (simplex)',category:'Fiber'},
  'osfp-dac':{label:'OSFP 800G passive DAC',media:'fiber',material:'copper',connector:'OSFP to OSFP',category:'Direct attach'},
 } as const satisfies Record<string,{label:string;media:Cable['media'];material:Cable['media'];connector:string;category:string}>;
 export type CableType=keyof typeof CABLE_TYPES;
@@ -43,6 +44,7 @@ export const CABLE_STYLE:Record<CableType,{color:string;connector:string;label:s
  'cat8-ethernet':{color:'#ea7a14',connector:'RJ-45 (shielded)',label:CABLE_TYPES['cat8-ethernet'].label,short:'Cat8'},
  'om3-lc-lc':{color:'#18c3d1',connector:'LC duplex',label:CABLE_TYPES['om3-lc-lc'].label,short:'OM3 LC'},
  'om5-lc-lc':{color:'#84cc16',connector:'LC duplex',label:CABLE_TYPES['om5-lc-lc'].label,short:'OM5 LC'},
+ 'os2-sc-apc':{color:'#e3b800',connector:'SC/APC (green)',label:CABLE_TYPES['os2-sc-apc'].label,short:'SC/APC drop'},
  'osfp-dac':{color:'#141a20',connector:'OSFP',label:CABLE_TYPES['osfp-dac'].label,short:'800G DAC'},
  'mpo16-om4':{color:'#7c3aed',connector:'MPO-16',label:CABLE_TYPES['mpo16-om4'].label,short:'MPO-16 OM4'},
  'cat6a-ethernet':{color:'#5b4fd0',connector:'RJ-45',label:CABLE_TYPES['cat6a-ethernet'].label,short:'Cat6A'},
@@ -78,7 +80,7 @@ export function nextBreakoutLane(b:Board,head:Endpoint,type:CableType):number|un
 /** QSFP cage class of a slot (QSFP28 / QSFP56 / QSFP-DD), undefined for SFP/RJ-45/LC/legacy QSFP. */
 export function cageClass(d:Pick<Device,'kind'|'reference'|'modelKey'>,port:string):CageClass|undefined{const c=physicalPortForSlot(d,port)?.connector;return isCageClass(c)?c:undefined;}
 /** Seated optic; an unset QSFP cage on Meta/OCP gear holds its OCP duplex-LC default, older models keep the legacy 'SR' default so existing labs link as before. */
-export const portOptic=(d:Device,port:string):OpticKind=>{const set=d.optics?.[port];if(set)return set;const cls=cageClass(d,port);return cls&&d.modelKey&&Object.hasOwn(META_SLOTS,d.modelKey)?DEFAULT_CAGE_OPTIC[cls]:'SR';};
+export const portOptic=(d:Device,port:string):OpticKind=>{const set=d.optics?.[port];if(set)return set;if(physicalPortForSlot(d,port)?.connector==='PON')return 'GPON-ONT';const cls=cageClass(d,port);return cls&&d.modelKey&&Object.hasOwn(META_SLOTS,d.modelKey)?DEFAULT_CAGE_OPTIC[cls]:'SR';};
 /** Optics a tech could seat in this cage for this cable, the currently seated one first if it fits. */
 export function opticChoicesFor(d:Device,port:string,type:CableType):QsfpOptic[]{
  const cls=cageClass(d,port);if(!cls)return [];
@@ -133,6 +135,15 @@ function dacProblem(d:Device,e:Endpoint):string{
  return optic==='DAC'?'':`${title(d,e)} has ${optic==='empty'?'an empty cage':`${optic} selected`}. Select DAC at both ends; the integrated twinax plugs take the place of optical modules.`;
 }
 
+/** GPON point-to-point (lab model of OLT port → splitter → ONT): one OLT optic and one ONT end on an OS2 SC/APC drop. */
+export const gponRole=(d:Device,p:string):'olt'|'ont'|undefined=>{const ph=physicalPortForSlot(d,p);if(ph?.connector==='PON')return 'ont';const o=portOptic(d,p);return o==='GPON-OLT'?'olt':o==='GPON-ONT'?'ont':undefined;};
+function gponProblem(x:Device,a:Endpoint,y:Device,z:Endpoint,type?:CableType):string{
+ if(type!=='os2-sc-apc')return `A GPON PON port only takes the provider's OS2 SC/APC simplex drop; ${CABLE_TYPES[type??'os2-lc-lc']?.label??'this cable'} does not fit SC/APC.`;
+ const ra=gponRole(x,a.port),rz=gponRole(y,z.port);
+ for(const [d,e,r] of [[x,a,ra],[y,z,rz]] as const)if(!r)return `${title(d,e)} is ${endpointConnectorText(d,e.port)}: an SC/APC GPON drop needs a PON port or a GPON SFP (OLT/ONT) in an SFP cage.`;
+ if(ra===rz)return ra==='olt'?'Two GPON OLT optics face each other: an OLT transmits 1490 nm and listens on 1310 nm, so it must meet an ONT.':'Two ONTs face each other: each transmits 1310 nm and listens on 1490 nm — connect one end to the provider OLT.';
+ return '';
+}
 /** Stacking family of a model (StackWise-480, StackWise-1T, Virtual Chassis …), from its rear stack ports. */
 export const stackFamily=(d:Pick<Device,'kind'|'reference'|'modelKey'>)=>STACK_FAMILY[d.modelKey??(d.kind==='switch'&&!d.reference?'c9300-48p':'')]??'';
 function stackProblem(d:Device,e:Endpoint):string{
@@ -213,6 +224,7 @@ export function inspectCableCompatibility(b:Board,c:Cable,allowOpen=false):Cable
  if(invalid)return result(invalid);
  const [x,y]=ends.map(e=>at(b,e.device)!);
  if(c.type&&CABLE_TYPES[c.type].media!==c.media)return result('Cable slot lane does not match the named cable type.');
+ if(c.type==='os2-sc-apc'||physicalPortForSlot(x,c.a.port)?.connector==='PON'||physicalPortForSlot(y,c.b.port)?.connector==='PON')return result(gponProblem(x,c.a,y,c.b,c.type),[c.a,c.b]);
  if(c.type==='stack-cable')return result(stackProblem(x,c.a)||stackProblem(y,c.b)||(stackFamily(x)!==stackFamily(y)?`Stack families do not mix: ${title(x,c.a)} is ${stackFamily(x)}, ${title(y,c.b)} is ${stackFamily(y)}.`:''));
  if(c.type&&isBreakout(c.type))return result(breakoutProblem(b,c));
  if(c.media==='copper'){

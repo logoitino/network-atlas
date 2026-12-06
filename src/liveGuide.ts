@@ -34,7 +34,7 @@ export const cliPort=(d:Device,p:string)=>{const j=jackFor(d,p)?.label;const n=j
 const prompt=(d:Device)=>d.kind==='switch'||d.kind==='router'||d.kind==='firewall';
 
 /* ---------------- cable tray rules ---------------- */
-export const TRAY:CableType[]=['cat6-ethernet','cat6a-ethernet','cat5e-ethernet','cat8-ethernet','om3-lc-lc','om4-lc-lc','om5-lc-lc','os2-lc-lc','sfp28-dac','qsfp28-dac','qsfp56-dac','qsfpdd-dac','qsfp28-aoc','mpo12-om4','mpo12-os2','mpo16-om4','osfp-dac','qsfp28-4x25g-dac','qsfpdd-2x100g-dac','stack-cable'];
+export const TRAY:CableType[]=['cat6-ethernet','cat6a-ethernet','cat5e-ethernet','cat8-ethernet','om3-lc-lc','om4-lc-lc','om5-lc-lc','os2-lc-lc','sfp28-dac','qsfp28-dac','qsfp56-dac','qsfpdd-dac','qsfp28-aoc','mpo12-om4','mpo12-os2','mpo16-om4','os2-sc-apc','osfp-dac','qsfp28-4x25g-dac','qsfpdd-2x100g-dac','stack-cable'];
 /** `optic` is the module to seat (undefined = keep what is there); `choices` are every QSFP optic that fits, preferred first. */
 export type Accept={ok:boolean;reason:string;optic?:OpticKind;choices?:OpticKind[]};
 /** Can one end of this cable type plug into this port? Seats the transceiver a real tech would insert. */
@@ -52,6 +52,12 @@ export function acceptsCable(b:Board,e:Endpoint,type:CableType):Accept{
   return {ok:true,reason:'',optic:portOptic(d,e.port)===want?undefined:want};
  }
  if(cableAt(b,e))return {ok:false,reason:`${name} already has a cable.`};
+ if(type==='os2-sc-apc'){
+  if(conn==='PON')return {ok:true,reason:''};
+  if(conn==='SFP'||conn==='SFP+'||conn==='SFP28'){const cur=portOptic(d,e.port);return {ok:true,reason:'',optic:cur==='GPON-OLT'||cur==='GPON-ONT'?undefined:'GPON-OLT',choices:['GPON-OLT','GPON-ONT']};}
+  return {ok:false,reason:`An OS2 SC/APC GPON drop plugs into a PON port or a GPON SFP; ${name} is ${conn??'a different port'}.`};
+ }
+ if(conn==='PON')return {ok:false,reason:`${name} is a GPON PON port (SC/APC): use the OS2 SC/APC simplex drop.`};
  if(type==='stack-cable')return conn==='STACK'?{ok:true,reason:''}:{ok:false,reason:`A stacking cable plugs only into a dedicated rear stack port; ${name} is ${conn??'a different port'}.`};
  if(conn==='STACK')return {ok:false,reason:`${name} is a dedicated stack port: use a stacking cable.`};
  if(isRj45Cable(type)){
@@ -90,6 +96,7 @@ export function plugCable(b:Board,a:Endpoint,z:Endpoint,type:CableType):{board?:
  const ea=acceptsCable(b,a,type),ez=acceptsCable(b,z,type);
  if(!ea.ok)return {reason:ea.reason,seated:[]};if(!ez.ok)return {reason:ez.reason,seated:[]};
  const seated:string[]=[];let next=b;
+ if(type==='os2-sc-apc'&&ea.choices&&ez.choices){ea.optic=portOptic(at(b,a.device)!,a.port)==='GPON-OLT'?undefined:'GPON-OLT';ez.optic=portOptic(at(b,z.device)!,z.port)==='GPON-ONT'?undefined:'GPON-ONT';ea.choices=undefined;ez.choices=undefined;}
  // Two QSFP cages: seat the fastest optic both cages accept (a QSFP56 cage meets a QSFP28 cage at 100G CWDM4).
  if(ea.choices&&ez.choices){
   const common=ea.choices.find(o=>ez.choices!.includes(o));

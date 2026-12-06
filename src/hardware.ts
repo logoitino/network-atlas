@@ -19,8 +19,10 @@ export const transceivers={
  ZX:{label:SFP_OPTICS.ZX.label,short:SFP_OPTICS.ZX.short,color:SFP_OPTICS.ZX.color,tab:SFP_OPTICS.ZX.tab},
  ER:{label:SFP_OPTICS.ER.label,short:SFP_OPTICS.ER.short,color:SFP_OPTICS.ER.color,tab:SFP_OPTICS.ER.tab},
  ZR:{label:SFP_OPTICS.ZR.label,short:SFP_OPTICS.ZR.short,color:SFP_OPTICS.ZR.color,tab:SFP_OPTICS.ZR.tab},
+ 'GPON-OLT':{label:SFP_OPTICS['GPON-OLT'].label,short:SFP_OPTICS['GPON-OLT'].short,color:SFP_OPTICS['GPON-OLT'].color,tab:SFP_OPTICS['GPON-OLT'].tab},
+ 'GPON-ONT':{label:SFP_OPTICS['GPON-ONT'].label,short:SFP_OPTICS['GPON-ONT'].short,color:SFP_OPTICS['GPON-ONT'].color,tab:SFP_OPTICS['GPON-ONT'].tab},
 };
-export type OpticKind='SR'|'LR'|'LX'|'ZX'|'ER'|'ZR'|'DAC'|'empty'|QsfpOptic;
+export type OpticKind='SR'|'LR'|'LX'|'ZX'|'ER'|'ZR'|'GPON-OLT'|'GPON-ONT'|'DAC'|'empty'|QsfpOptic;
 export const isOptic=(v:unknown):v is OpticKind=>typeof v==='string'&&Object.hasOwn(transceivers,v);
 
 export const hasDualPsu=(kind:Kind)=>kind==='switch'||kind==='router'||kind==='server'||kind==='firewall';
@@ -145,6 +147,6 @@ export function opticsForPort(d:Device,port:string):OpticKind[]{
  if(isCageClass(c))return [...QSFP_OPTIC_KEYS.filter(o=>opticFitsCage(o,c)),'empty'];
  // SR/LR run at any rate the cage supports; LX/ZX are 1G-only, ER/ZR 10G-only.
  const rates=physicalPortForSlot(d,port)?.opticalRates??[];
- const fixed=(['LX','ZX','ER','ZR'] as const).filter(o=>SFP_OPTICS[o].rates.some(r=>rates.includes(r)));
+ const fixed=(['LX','ZX','ER','ZR','GPON-OLT','GPON-ONT'] as const).filter(o=>SFP_OPTICS[o].rates.some(r=>rates.includes(r)));
  return ['SR','LR',...fixed,'DAC','empty'];
 }

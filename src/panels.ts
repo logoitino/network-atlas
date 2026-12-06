@@ -6,7 +6,7 @@ import {deviceUnits} from './board.ts';
    Port counts, grouping and numbering follow each model's published faceplate; proportions are
    compressed so ports stay clickable. Only jacks with a `slot` are simulated lab interfaces. */
 export type JackType='rj45'|'sfp'|'qsfp'|'lc'|'usb'|'blank';
-export type Conn='OSFP1600'|'OSFP'|'STACK'|'SFP56'|'RJ45'|'SFP'|'SFP+'|'SFP28'|'QSFP'|'QSFP28'|'QSFP56'|'QSFP-DD'|'LC'|'USB'|'management';
+export type Conn='PON'|'OSFP1600'|'OSFP'|'STACK'|'SFP56'|'RJ45'|'SFP'|'SFP+'|'SFP28'|'QSFP'|'QSFP28'|'QSFP56'|'QSFP-DD'|'LC'|'USB'|'management';
 export type Jack={x:number;y:number;w:number;h:number;type:JackType;conn:Conn;label:string;slot?:string;simulated?:boolean;/** Silkscreen legend printed by the jack when it differs from the derived one (e.g. 'WAN1', 'SFP3'). */legend?:string};
 export type Extra={kind:'psu'|'module'|'vent'|'screen'|'led'|'text'|'button'|'ground';x:number;y:number;w:number;h:number;fill?:string;text?:string;/** Name of the part (not drawn on the faceplate; text is). */label?:string};
 export type Shape='rack'|'laptop'|'tower'|'ap'|'disk'|'phone';
@@ -492,8 +492,8 @@ function newSpec(m:string|undefined):PanelSpec|undefined{
   }
   case 'nokia-g-010g-p':
    return desk({w:170,h:40,body:'#f2f4f5',bezel:'#c9d0d4',ink:'#1f2a2f',brand:'Nokia',model:'G-010G-P · GPON ONT',view:'Ports (back of unit)',
-    jacks:[{x:-70,y:-6,w:12,h:12,type:'blank',conn:'LC',label:'PON · SC/APC (GPON 2.5G down / 1.25G up — not simulated)'},{x:-30,y:-6,w:12,h:10,type:'rj45',conn:'RJ45',label:'LAN 1 (1 GbE)'},{x:0,y:-5,w:9,h:8,type:'blank',conn:'management',label:'DC power input (12 V adapter)'}],
-    extras:[...ledRow(30,-1,3,16)],legend:['PWR','PON','LAN'],fans:0,note:'Fibre ONT: the PON fibre side (SC/APC to the provider splitter) is not simulated; the LAN port feeds the home router.'});
+    jacks:[{x:-70,y:-6,w:12,h:12,type:'lc',conn:'PON',label:'PON · SC/APC (GPON 2.5G down / 1.25G up, class B+)',slot:'Fo1',legend:'PON'},{x:-30,y:-6,w:12,h:10,type:'rj45',conn:'RJ45',label:'LAN 1 (1 GbE)'},{x:0,y:-5,w:9,h:8,type:'blank',conn:'management',label:'DC power input (12 V adapter)'}],
+    extras:[...ledRow(30,-1,3,16)],legend:['PWR','PON','LAN'],fans:0,note:'GPON ONT: the PON port (SC/APC, green) takes the provider\'s simplex single-mode drop (OS2 SC/APC) from the splitter/OLT; Rx 1490 nm down, Tx 1310 nm up. The LAN port feeds the home router.'});
   case 'udm-pro':{
    const lan=field(8,{x0:-62,y0:-9,pitch:12,rowGap:10.5,block:4,blockGap:4,w:10,h:7.4,type:'rj45',conn:'RJ45',name:n=>`Port ${n} (LAN, 1 GbE)`,slot:()=>undefined});
    return rack({u:1,body:'#e9ecee',bezel:'#c3cacd',ink:'#1f2a2f',brand:'Ubiquiti',model:'UniFi Dream Machine Pro (UDM-Pro)',view:'Front',

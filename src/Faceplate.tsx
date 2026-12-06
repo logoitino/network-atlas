@@ -128,7 +128,7 @@ function FaceplateImpl({board,device,selected,lod=1,side}:{board:Board;device:De
   {sel(4)}
  </g>;
  // Provider / internet nodes are not gear you own: draw them as a cloud (ports stay where cables attach).
- if(!side&&!device.rack&&deviceRole(device)==='internet'){const w=s.w,h=s.h,B:[number,number,number][]=[[.18,.62,.38],[.36,.38,.5],[.6,.32,.56],[.82,.58,.4]];
+ if(!side&&!device.rack&&deviceRole(device)==='internet'&&device.modelKey!=='nokia-g-010g-p'){const w=s.w,h=s.h,B:[number,number,number][]=[[.18,.62,.38],[.36,.38,.5],[.6,.32,.56],[.82,.58,.4]];
   const cloud=(inset:number,fill:string)=><g fill={fill}>{B.map(([cx,cy,r],k)=><circle key={k} cx={x0+w*cx} cy={y0+h*cy} r={h*r-inset}/>)}<rect x={x0+w*.14+inset} y={y0+h*.45+inset} width={w*.72-inset*2} height={h*.55-inset*2} rx={h*.25}/></g>;
   return <g className="faceplate fp-cloud">{cloud(0,'#9bbbe0')}{cloud(1.6,'#eaf2fb')}
    <text x={0} y={y0+h*.42} textAnchor="middle" className="fp-cloud-title" style={{fill:'#1e3a5f',fontWeight:700,fontSize:`${Math.min(22,h*.24)}px`}}>☁ Internet / ISP</text>

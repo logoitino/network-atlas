@@ -274,6 +274,8 @@ export const OPTICS:Record<string,OpticSpec>=Object.fromEntries([
  O('qsfp28-100g-er4-lite','QSFP28',100,'100G-ER4-Lite','OS2','LC',40000,1310,4.5,17.1,{simKey:'ER4L',approx:true,notes:'30 km without FEC / 40 km with KR4 FEC.'}),
  O('qsfp28-100g-zr4','QSFP28',100,'100G-ZR4','OS2','LC',80000,1310,5.5,28,{simKey:'ZR4',approx:true,notes:'SOA-amplified QSFP28; vendor optics, no IEEE PMD.'}),
  O('qsfp-40g-bidi','QSFP+',40,'40G-SR-BD (BiDi)','OM4','LC',150,850,3.5,2.0,{simKey:'BIDI40',approx:true,notes:'100 m OM3 / 150 m OM4 over duplex LC.'}),
+ O('sfp-gpon-olt-bplus','SFP',1,'GPON OLT class B+','OS2','SC' as never,20000,1490,1.2,28,{simKey:'GPON-OLT',notes:'ITU-T G.984.2: 2.488G down / 1.244G up, 20 km, 28 dB budget.'}),
+ O('sfp-gpon-ont-bplus','SFP',1,'GPON ONT class B+','OS2','SC' as never,20000,1310,1,28,{simKey:'GPON-ONT',notes:'ONT/ONU optic (built into the ONT or an SFP stick).'}),
  O('sfp-1g-zx','SFP',1,'1000BASE-ZX','OS2','LC',70000,1550,1.5,24,{simKey:'ZX',approx:true,notes:'Industry ZX; not an IEEE PMD.'}),
  O('qsfp28-100g-bidi','QSFP28',100,'100G-SR1.2 BiDi','OM4','LC',100,850,3.5,1.9,{simKey:'BIDI100',approx:true}),
  O('qsfp28-100g-swdm4','QSFP28',100,'100G-SWDM4','OM5','LC',150,850,3.5,1.9,{approx:true}),

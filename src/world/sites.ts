@@ -362,7 +362,8 @@ export function importAsSiteDetailed(board:Board,other:Board,kind:SiteKind,opts:
  for(const c of other.cables)b.cables.push({...structuredClone(c),id:rid(c.id),a:{...c.a,device:rid(c.a.device)},b:{...c.b,device:rid(c.b.device)}});
  // --- WAN: re-home onto the shared ISP POP
  if((opts.wan??'shared-isp')==='shared-isp'){
-  const isps=newDevs.filter(d=>deviceRole(d,b)==='internet'||Object.values(d.net?.loopbacks??{}).some(l=>l.ip==='8.8.8.8'));
+  // The provider's ONT/modem stays in the customer premises; only the internet stand-in is re-homed onto the POP.
+  const isps=newDevs.filter(d=>!/^nokia-g-010g/.test(String(d.modelKey??''))&&(deviceRole(d,b)==='internet'||Object.values(d.net?.loopbacks??{}).some(l=>l.ip==='8.8.8.8')));
   if(isps.length){const r=rehomeWan(b,siteId,isps.map(d=>d.id),newDevs.map(d=>d.id));b=r.board;warnings.push(...r.warnings);}
   else if(kind!=='isp'&&opts.connectWan!==false){b=autoZone(b,siteId);const r=connectSiteToIsp(b,siteId);b=r.board;warnings.push(...r.warnings);}
   else if(kind!=='isp')warnings.push(`${site.name} has no ISP/internet node; it is imported without a WAN link.`);

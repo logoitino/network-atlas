@@ -32,7 +32,7 @@ test('every modelled optic carries public physical data and a pull-tab colour', 
 
 test('SFP long-reach optics: ER/ZR are 10G, LX/ZX 1G; both ends must match; OM3/OM5 carry SR', ()=>{
  const a=sw('a','c9500-48y4c',0),z=sw('z','c9500-48y4c',1),fa=port(a,'SFP28')??'Fo1';
- assert.deepEqual(opticsForPort(a,'Fo1'),['SR','LR','LX','ZX','ER','ZR','DAC','empty']);
+ assert.deepEqual(opticsForPort(a,'Fo1'),['SR','LR','LX','ZX','ER','ZR','GPON-OLT','GPON-ONT','DAC','empty']);
  let b:Board={...blank(),devices:[{...a,optics:{Fo1:'ER'}},{...z,optics:{Fo1:'ER'}}]};void fa;
  b=plugCable(b,{device:'a',port:'Fo1'},{device:'z',port:'Fo1'},'os2-lc-lc').board!;assert.ok(carrier(b,b.cables[0]));
  assert.equal(portMaxRate(b.devices[0],'Fo1'),10000,'ER is a 10G optic in a 25G cage');
@@ -66,4 +66,20 @@ test('copper categories: Cat5e/Cat8 mate RJ-45; Cat8 is limited to 30 m', ()=>{
  for(const t of ['cat5e-ethernet','cat8-ethernet'] as const){const r=plugCable({...blank(),devices:[s,pc]},{device:'s',port:'Cu1'},{device:'pc',port:'Cu1'},t);assert.ok(r.board&&carrier(r.board,r.board.cables[0]),t);}
  const c8=plugCable({...blank(),devices:[s,pc]},{device:'s',port:'Cu1'},{device:'pc',port:'Cu1'},'cat8-ethernet').board!;
  assert.match(at(c8,40).reason,/30 m reach of Cat8/);
+});
+
+test('GPON: ONT PON port (SC/APC) takes only the OS2 SC/APC drop; ISP SFP gets a class B+ OLT optic; home plan links ISP → ONT → router and pings 8.8.8.8', async ()=>{
+ const {planNetwork,defaultRequest}=await import('../src/planner/index.ts');const {createNetRuntime}=await import('../src/net/engine.ts');const {acceptsCable}=await import('../src/liveGuide.ts');
+ const ont={...make('router',0),id:'ont',name:'ONT',modelKey:'nokia-g-010g-p'} as Device,isp={...make('router',1),id:'isp',name:'ISP',modelKey:'c8300-2n2s-4t2x'} as Device;
+ assert.ok(ports(ont).includes('Fo1'));const b0:Board={...blank(),devices:[isp,ont]};
+ assert.equal(acceptsCable(b0,{device:'ont',port:'Fo1'},'os2-lc-lc').ok,false);assert.equal(acceptsCable(b0,{device:'ont',port:'Fo1'},'os2-sc-apc').ok,true);
+ const sfp=ports(isp).find(p=>cageClass(isp,p)===undefined&&/^Fo/.test(p))!;
+ const r=plugCable(b0,{device:'isp',port:sfp},{device:'ont',port:'Fo1'},'os2-sc-apc');assert.ok(r.board,r.reason);const b=r.board!;
+ assert.equal(b.devices[0].optics?.[sfp],'GPON-OLT');assert.ok(carrier(b,b.cables[0]));assert.equal(portMaxRate(b.devices[1],'Fo1'),2488);
+ assert.ok(!linkDetail({...b,cables:[{...b.cables[0],lengthM:25000}]},{...b.cables[0],lengthM:25000}).up,'beyond the 20 km class B+ reach');
+ const two={...b0,devices:[isp,{...isp,id:'isp2',name:'ISP2'} as Device]};const r2=plugCable(two,{device:'isp',port:sfp},{device:'isp2',port:sfp},'os2-sc-apc');assert.ok(r2.board&&carrier(r2.board,r2.board.cables[0]),'OLT SFP ↔ ONT SFP stick');
+ assert.equal(SFP_OPTICS['GPON-OLT'].txNm,1490);assert.equal(SFP_OPTICS['GPON-ONT'].txNm,1310);assert.equal(SFP_OPTICS['GPON-ONT'].reachM,20000);
+ const p=planNetwork(defaultRequest('home')).board,o=p.devices.find(d=>d.modelKey==='nokia-g-010g-p')!;assert.ok(o,'home plan has the ONT');
+ const oc=p.cables.filter(c=>c.a.device===o.id||c.b.device===o.id);assert.deepEqual(oc.map(c=>c.type).sort(),['cat6-ethernet','os2-sc-apc']);assert.ok(oc.every(c=>carrier(p,c)));
+ const pc=p.devices.find(d=>d.kind==='workstation')!;const rt=createNetRuntime();rt.ping(p,pc.id,'8.8.8.8');assert.ok(rt.ping(p,pc.id,'8.8.8.8',{count:3}).replies?.some(x=>x.type==='echo-reply'));
 });

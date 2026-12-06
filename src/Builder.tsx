@@ -378,7 +378,7 @@ export function Builder({view:viewProp,onNavigate}:{view:'network'|'dc'|'world';
   update({...board,devices:board.devices.map(x=>members.has(x.id)?{...x,yaw:nextYaw}:x)},`Rotated ${target.name} to ${nextYaw}° (visible on 3D bench; click 3D view for full 360° orbit).`,true);
  }
 
- const BASE_W=1120,BASE_H=520,RAIL=22,RACK_W=rackFaceW('orv3')+RAIL*2,RACK_GAP=120,RACK_TOP=80;
+ const BASE_W=1120,BASE_H=520,RAIL=22,RACK_W=rackFaceW('orv3')+RAIL*2,RACK_GAP=200,RACK_TOP=80;
  const TRAY_Y=RACK_TOP-62;
  const uhOf=(r:BoardRack)=>rackUnitH(r.standard),fwOf=(r:BoardRack)=>rackFaceW(r.standard);
  const rackX0=(r:BoardRack,i:number)=>rackX(i)+(RACK_W-(fwOf(r)+RAIL*2))/2;
@@ -743,7 +743,8 @@ export function Builder({view:viewProp,onNavigate}:{view:'network'|'dc'|'world';
  keysRef.current={undo,redo,osi:()=>setOsiOpen(o=>o?null:{}),exportPack:()=>setExportOpen(true),health:()=>{setAssistTab('health');setPlannerOpen(true);},planner:()=>{setAssistTab(undefined);setPlannerOpen(o=>!o);},open:()=>fileRef.current?.click(),save:()=>exportBoard(),traffic:()=>setTrafficOpen(o=>!o),guide:()=>setGuideOpen(o=>!o),mode:chooseTool,zoom:()=>{const id=focusDevice?.id??pick;if(id)zoomToDevice(id);else note('Select a device first, then press F to zoom to it.');},fit:fitMap};
  const kScale=Math.min(mapSize.w/vw,mapSize.h/vh),lod=kScale>=2.4?2:kScale>=1.15?1:0;
  // Rack elevation LOD: at low zoom, runs of ≥3 identical units get one bold group label instead of per-unit labels.
- const dcRuns=view==='dc'&&lod===0?rackRuns(board):[],dcGrouped=new Set(dcRuns.flatMap(r=>r.devices));
+ // Group only while one rack unit is under ~22 screen pixels; closer in, every unit gets its own label.
+ const dcRuns=view==='dc'?rackRuns(board).filter(r=>{const rk=board.racks.find(x=>x.id===r.rack);return rk?rackUnitH(rk.standard)*kScale<22:false;}):[],dcGrouped=new Set(dcRuns.flatMap(r=>r.devices));
  const hovered=hoverDev||hover3d?.id||'';
  const guideCtx=focus?{device:focusDevice?.id,port:focus.kind==='port'?focus.port:undefined}:hovered?{device:hovered}:{};
  const suggestion=liveSuggestion(board,guideCtx);
@@ -1079,7 +1080,9 @@ export function Builder({view:viewProp,onNavigate}:{view:'network'|'dc'|'world';
           {(()=>{const rs=roleStyle(x,board),ps=panelSpec(x);return roleTint&&!inRack?<rect className="role-accent" x={-ps.w/2-4} y={-ps.h/2-4} width={ps.w+8} height={ps.h+8} rx="6" style={{stroke:rs.color}}/>:null;})()}
           <Faceplate board={board} device={x} lod={lod} side={view==='dc'&&dcSide==='rear'&&inRack?'rear':undefined} selected={pick===x.id||focus?.kind==='device'&&focus.id===x.id}/>
           {!(inRack&&dcGrouped.has(x.id))&&(()=>{const rs=roleStyle(x,board),ps=panelSpec(x),bx=inRack?ps.w/2+RAIL+10:-ps.w/2,by=inRack?0:-ps.h/2-12,sc=kScale>1.5?1.5/kScale:kScale<.95?Math.min(2.7,1/kScale):1;return <g className="role-badge" transform={`translate(${bx+8*sc} ${by}) scale(${sc})`}><title>{rs.label}</title><circle r="9" style={{fill:rs.color}}/><g transform="translate(-6.5 -6.5) scale(.54)"><path d={rs.icon} style={{stroke:rs.ink}}/></g></g>;})()}
-          {!(inRack&&dcGrouped.has(x.id))&&<text x={(inRack?panelSpec(x).w/2+RAIL+10:-panelSpec(x).w/2)+(kScale>1.5?20*1.5/kScale:kScale<.95?Math.min(54,20/kScale):20)} y={inRack?4:-panelSpec(x).h/2-8} className="dev-name" style={kScale>1.5?{fontSize:`${(11*1.5/kScale).toFixed(2)}px`}:kScale<.95?{fontSize:`${Math.min(30,11/kScale).toFixed(2)}px`}:undefined}><tspan className={x.kind==='patch'?'dev-dot passive':deviceOnline(x)?'dev-dot on':'dev-dot off'}>●</tspan> {x.name}{tier.total>1&&view==='network'?` · stack ${tier.index+1}/${tier.total}`:''}<tspan className="dev-sub">{'  '}{panelSpec(x).view}{x.kind!=='patch'&&!deviceOnline(x)?' · powered off':''}</tspan></text>}
+          {!(inRack&&dcGrouped.has(x.id))&&<text x={(inRack?panelSpec(x).w/2+RAIL+10:-panelSpec(x).w/2)+(kScale>1.5?20*1.5/kScale:kScale<.95?Math.min(54,20/kScale):20)} y={inRack?4:-panelSpec(x).h/2-8} className="dev-name" style={(()=>{const base=kScale>1.5?11*1.5/kScale:kScale<.95?Math.min(30,11/kScale):11;
+            // In a rack elevation the label lives in the gap to the next rack: shrink it to fit instead of running under the neighbour.
+            const fs=inRack&&board.racks.length>1?Math.min(base,(RACK_GAP-40)/Math.max(6,(x.name.length+2)*.6)):base;return fs===11?undefined:{fontSize:`${fs.toFixed(2)}px`};})()}><tspan className={x.kind==='patch'?'dev-dot passive':deviceOnline(x)?'dev-dot on':'dev-dot off'}>●</tspan> {x.name}{tier.total>1&&view==='network'?` · stack ${tier.index+1}/${tier.total}`:''}{!(inRack&&board.racks.length>1)&&<tspan className="dev-sub">{'  '}{panelSpec(x).view}{x.kind!=='patch'&&!deviceOnline(x)?' · powered off':''}</tspan>}</text>}
          </g>
          {!(view==='dc'&&dcSide==='rear'&&inRack)&&ports(x).map(p=>{
           const e={device:x.id,port:p},j=jackFor(x,p),installed=cableAt(board,e);if(!j)return null;

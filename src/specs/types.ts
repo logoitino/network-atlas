@@ -3,7 +3,7 @@
 
 export type OsFamily='IOS-XE'|'NX-OS'|'EOS'|'Junos'|'AOS-CX'|'FortiOS'|'FortiSwitchOS'|'PAN-OS'|'FTD'|'FBOSS'|'UniFi OS'|'Linux'|'Windows'|'Cisco PhoneOS'|'AP firmware'|'Router firmware'|'BMC firmware'|'Meraki'|'Cumulus Linux'|'NVOS'|'none';
 export type PoeStd='802.3af'|'802.3at'|'802.3bt-t3'|'802.3bt-t4'|'UPOE'|'UPOE+';
-export type Connector='RJ45'|'SFP'|'SFP+'|'SFP28'|'SFP56'|'QSFP'|'QSFP+'|'QSFP28'|'QSFP56'|'QSFP-DD'|'OSFP'|'OSFP1600'|'MPO'|'LC'|'SC/APC'|'USB'|'RJ45-console'|'USB-C';
+export type Connector='RJ45'|'SFP'|'SFP+'|'SFP28'|'SFP56'|'QSFP'|'QSFP+'|'QSFP28'|'QSFP56'|'QSFP-DD'|'OSFP'|'OSFP1600'|'MPO'|'LC'|'SC/APC'|'PON'|'USB'|'RJ45-console'|'USB-C';
 
 export type PortGroup={
  count:number;connector:Connector;speedsG:number[];poe?:PoeStd;mgig?:boolean;breakout?:string;

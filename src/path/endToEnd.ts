@@ -261,7 +261,8 @@ export const OPTIC_ORDER:readonly string[]=['DAC','DAC100','DAC200','DAC400','DA
  'DR1','PSM4','CWDM4','DR4-400','2xDR4-800','DR8-800','DR8-1600',
  'FR1','CWDM4-2K','FR4-200','FR4-400','2xFR4-800',
  'LR','LX','LR4','LR4-400',
- 'ER','ER4L','ZX','ZR','ZR4','ZR-400'];
+ 'ER','ER4L','ZX','ZR','ZR4','ZR-400',
+ 'GPON-OLT','GPON-ONT'];
 const opticRank=(o:string)=>{const i=OPTIC_ORDER.indexOf(o);return i<0?OPTIC_ORDER.length:i;};
 /** Fibre preference for the same optic: OM4 over OM3 (OM3 → OM4 upgrade), OM5 last among multimode. */
 const FIBRE_RANK:Partial<Record<CableType,number>>={'om4-lc-lc':0,'om5-lc-lc':1,'om3-lc-lc':2};

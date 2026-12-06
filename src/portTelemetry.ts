@@ -60,7 +60,10 @@ export function portMaxRate(d:Device,p:string):number{
  if(d.kind==='ap'&&!d.modelKey)return 2500;
  if(isCageClass(c)){const o=portOptic(d,p);return (isQsfpOptic(o)&&opticFitsCage(o,c)?Math.min(QSFP_OPTICS[o].rate,CAGE_RATE[c]):CAGE_RATE[c])*1000;}
  if(c==='QSFP')return 100000;
- const so=portOptic(d,p),cap=isSfpOptic(so)?Math.max(...SFP_OPTICS[so].rates)*1000:Infinity;
+ const so=portOptic(d,p);
+ // GPON: asymmetric 2.488 Gb/s down / 1.244 Gb/s up; the port reports the downstream rate.
+ if(c==='PON'||so==='GPON-OLT'||so==='GPON-ONT')return 2488;
+ const cap=isSfpOptic(so)?Math.max(...SFP_OPTICS[so].rates)*1000:Infinity;
  if(c==='SFP56')return Math.min(50000,cap);
  if(c==='SFP28')return Math.min(25000,cap);
  if(c==='SFP+')return Math.min(10000,cap);

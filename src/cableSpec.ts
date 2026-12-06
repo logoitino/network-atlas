@@ -51,6 +51,7 @@ export const CABLE_SPEC:Record<CableType,CableSpec>={
  'qsfp28-dac':dac('qsfp28-dac','SFF-8665 QSFP28, 100GBASE-CR4 (IEEE 802.3bj)','QSFP28 plug',[{maxM:2,awg:30},{maxM:3,awg:28},{maxM:5,awg:26}],6,5),
  'qsfp56-dac':dac('qsfp56-dac','SFF-8665 QSFP56, 200GBASE-CR4 (IEEE 802.3cd)','QSFP56 plug',[{maxM:1.5,awg:30},{maxM:3,awg:26}],6.5,3),
  'qsfpdd-dac':dac('qsfpdd-dac','QSFP-DD MSA, 400GBASE-CR8','QSFP-DD plug',[{maxM:1,awg:30},{maxM:2.5,awg:26}],8,2.5),
+ 'os2-sc-apc':fib('os2-sc-apc','ITU-T G.657.A2 bend-insensitive OS2 drop, SC/APC (IEC 61754-4)','9/125 µm single-mode','#e3b800',3,20000,[{name:'SC/APC simplex',gender:'male',polish:'APC',boot:'green'},{name:'SC/APC simplex',gender:'male',polish:'APC',boot:'green'}],1,{notes:['Simplex: one fibre carries 1490 nm down and 1310 nm up (WDM).','Green connector = APC (8° angled); never mate to a blue UPC adapter.','Outdoor/indoor drop: G.657.A2 tolerates 7.5 mm bends around skirting and corners.']}),
  'osfp-dac':dac('osfp-dac','OSFP MSA, 800G (8 × 100G PAM4) passive copper','OSFP plug',[{maxM:1,awg:30},{maxM:2,awg:26}],8.5,2),
  'qsfp28-4x25g-dac':dac('qsfp28-4x25g-dac','100GBASE-CR4 to 4 × 25GBASE-CR breakout','QSFP28 head / SFP28 legs',[{maxM:2,awg:30},{maxM:3,awg:28},{maxM:5,awg:26}],6,5),
  'qsfpdd-2x100g-dac':dac('qsfpdd-2x100g-dac','QSFP-DD to 2 × QSFP28 breakout','QSFP-DD head / QSFP28 legs',[{maxM:1,awg:30},{maxM:2.5,awg:26}],8,2.5),

@@ -1,6 +1,7 @@
 /* Campus generators: home, small business, commercial (collapsed core) and enterprise (three-tier).
    Every generator returns a cabled, configured board plus the explanation a learner reads. */
-import type {CableType,Device,Kind} from '../board.ts';
+import {make,ports,type CableType,type Device,type Kind} from '../board.ts';
+import {jackFor} from '../panels.ts';
 import {applianceModels,type ApplianceModel,type Reference} from '../references.ts';
 import {poeBudget,poePort} from '../portTelemetry.ts';
 import type {Acl,DhcpPool,NetConfig} from '../net/types.ts';
@@ -92,6 +93,31 @@ export function isp(k:Kit,x:number):string{
  return k.add('router','ISP / Internet',x,60,{modelKey:'c8300-2n2s-4t2x',net:{loopbacks:{'0':{ip:'8.8.8.8',mask:'255.255.255.255',description:'Internet test host'}},ifaces:{}}});
 }
 /** Internet circuit: a /30 from the ISP. Above 1 Gb/s the handoff is single-mode fibre (10G SFP+ LR), else copper from the ONT. Returns the firewall's WAN port. */
+/** Home internet: ISP → GPON fibre → provider ONT (Nokia G-010G-P) → Cat6 → router WAN. The ONT is provider-owned and
+    provisioned (no customer config): it routes the ISP's access /30 to the customer /30. Used when the ONT model exposes a
+    cableable PON port; otherwise the router takes the copper handoff directly (the ONT is still listed in the BOM). */
+function homeHandoff(k:Kit,ispId:string,gw:string,req:PlanRequest){
+ const mbps=req.internetMbps??500,ontKey='nokia-g-010g-p';
+ const probe=(applianceModels.router as {key:string}[]).some(x=>x.key===ontKey)?{...make('router',0),modelKey:ontKey} as Device:undefined;
+ const pon=probe?ports(probe).find(p=>/^(LC|SC|SC\/APC|PON)$/i.test(jackFor(probe,p)?.conn??'')):undefined;
+ if(!probe||!pon){k.item('Fibre ONT (provider)','other',{},1,'The ISP provisions an ONT where the fibre enters the home; its LAN port feeds the router WAN (drawn as a direct copper handoff).');return wan(k,ispId,gw,0,mbps,req.users);}
+ const g=k.d(gw),ont=k.add('router','ISP ONT (carrier)',g.x,g.y-110,{modelKey:ontKey});
+ let f:{pa:string;pz:string;type:CableType};
+ try{f=k.link(ispId,ont,['os2-sc-apc','os2-lc-lc'],{conA:['SFP+','SFP'],pz:pon});}
+ catch{k.b={...k.b,devices:k.b.devices.filter(d=>d.id!==ont)};k.item('Fibre ONT (provider)','other',{},1,'The ISP provisions an ONT where the fibre enters the home; its LAN port feeds the router WAN (drawn as a direct copper handoff).');return wan(k,ispId,gw,0,mbps,req.users);}
+ // Access /30 inside the site's public block (203.0.113.4/30) so the world view renumbers it with the rest of the site.
+ Object.assign(k.iface(ispId,f.pa),{ip:'203.0.113.5',mask:WAN30,description:'GPON access to the home ONT'});
+ Object.assign(k.iface(ont,f.pz),{ip:'203.0.113.6',mask:WAN30,description:'PON (provider)'});
+ const l=k.link(ont,gw,['cat6-ethernet'],{conA:['RJ45'],pz:'Cu1'});
+ Object.assign(k.iface(ont,l.pa),{ip:'203.0.113.1',mask:WAN30,description:'LAN 1 to customer router'});
+ k.net(ont).routes=[{prefix:'0.0.0.0',mask:'0.0.0.0',nextHop:'203.0.113.5'}];k.net(ont).ipRouting=true;
+ const isn=k.net(ispId);isn.routes=[...(isn.routes??[]),{prefix:'203.0.113.0',mask:WAN30,nextHop:'203.0.113.6'}];
+ Object.assign(k.iface(gw,l.pz),{ip:'203.0.113.2',mask:WAN30,nat:'outside',description:`WAN to ISP ONT (${mbps>=1000?`${mbps/1000} Gb/s`:`${mbps} Mb/s`} circuit, ${req.users} users)`});
+ const gn=k.net(gw);gn.routes=[...(gn.routes??[]),{prefix:'0.0.0.0',mask:'0.0.0.0',nextHop:'203.0.113.1'}];
+ k.run('ISP','ISP ONT (carrier)',f.type,'GPON fibre from the provider to the ONT on the wall (provider-owned, provisioned remotely; nothing to configure).');
+ k.run('ISP ONT (carrier)','Wi-Fi router',l.type,'Cat6 from the ONT LAN port to the router WAN (Internet) port.');
+ return l.pz;
+}
 export function wan(k:Kit,ispId:string,fw:string,n:number,mbps=1000,users?:number):string{
  const base=4*n;let l:{pa:string;pz:string;type:CableType};
  try{l=mbps>1000?k.link(ispId,fw,['os2-lc-lc'],{conA:['SFP+'],conZ:['SFP+']}):k.link(ispId,fw,['cat6-ethernet'],{pa:`Cu${n+1}`,pz:'Cu1'});}
@@ -131,7 +157,7 @@ export function planHome(req:PlanRequest):Draft{
  const fallbackGw:M=req.budget==='high'?m.fw:{kind:'firewall',modelKey:'fortigate-100f',label:'Fortinet FortiGate 100F'};
  const gwM=pickModel('router',/wi-?fi\s*\d?.*router|home|consumer|gateway|archer|nighthawk|eero|unifi.*(dream|gateway)|meraki\s*z/i,pickModel('firewall',/home|consumer|wi-?fi|meraki\s*mx6|fortigate\s*(40|60)/i,fallbackGw));
  const gw=k.add(gwM.kind,'Wi-Fi router',1100,220,{...mk(gwM)});
- wan(k,net,gw,0,req.internetMbps??500,req.users);
+ homeHandoff(k,net,gw,req);
  const lan=subnet('192.168.1.0',24),gst=subnet('192.168.30.0',24);
  Object.assign(k.iface(gw,'Cu2'),{ip:lan.gw,mask:lan.mask,nat:'inside',description:'Home LAN'});
  const g=k.net(gw);

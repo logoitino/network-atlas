@@ -1,7 +1,7 @@
 import type {Device} from './board.ts';
 import {panelSpec,usesPanelPorts} from './panels.ts';
 
-export type PhysicalPort={label:string;family:'SFP28'|'QSFP28';index:number;x:number;y:number;slot?:string;connector:'OSFP1600'|'OSFP'|'STACK'|'SFP56'|'RJ45'|'SFP'|'SFP+'|'SFP28'|'QSFP'|'QSFP28'|'QSFP56'|'QSFP-DD'|'LC'|'USB'|'bay'|'management';opticalRates?:readonly (1|10|25|50)[];simulated?:boolean};
+export type PhysicalPort={label:string;family:'SFP28'|'QSFP28';index:number;x:number;y:number;slot?:string;connector:'PON'|'OSFP1600'|'OSFP'|'STACK'|'SFP56'|'RJ45'|'SFP'|'SFP+'|'SFP28'|'QSFP'|'QSFP28'|'QSFP56'|'QSFP-DD'|'LC'|'USB'|'bay'|'management';opticalRates?:readonly (1|10|25|50)[];simulated?:boolean};
 type D=Pick<Device,'kind'|'reference'|'modelKey'>;
 
 /** Full long-form manufacturer-facing label; only verified host OS aliases are shown as such. */
@@ -96,6 +96,7 @@ export function endpointConnectorText(d:D,slot:string):string{
   case 'QSFP28':return 'QSFP28 cage · 100 Gb/s · CWDM4/SR4/PSM4 optics or 100G DAC/AOC';
   case 'QSFP56':return 'QSFP56 cage · 200 Gb/s · 200G-FR4 or 200G DAC (takes QSFP28 at 100 Gb/s)';
   case 'QSFP-DD':return 'QSFP-DD cage · 400 Gb/s · 400G-FR4/DR4 or 400G DAC (takes QSFP56/QSFP28)';
+  case 'PON':return 'GPON PON port · SC/APC · built-in class B+ ONT optic (Rx 1490 nm / Tx 1310 nm) · OS2 SC/APC drop only';
   case 'OSFP1600':return 'OSFP 1.6T cage · twin-port 2 × 800G (XDR) · OSFP 800G modules or 1.6T DR8';
   case 'OSFP':return 'OSFP cage · 800 Gb/s · twin-port 2×SR4/2×DR4/2×FR4, DR8 or 800G DAC (no QSFP modules)';
   case 'SFP':return 'SFP cage · 1 Gb/s · 1000BASE-SX (SR) or LX (LR) optics';

@@ -69,10 +69,10 @@ export function fibreFamily(t:CableType):string{
 }
 export const sameFibreFamily=(a:CableType,b:CableType)=>fibreFamily(a)===fibreFamily(b);
 /** Fibre grade of a cable type (for reach). */
-export const cableFibre=(t:CableType|undefined):FibreKind|undefined=>t==='om3-lc-lc'?'OM3':t==='om4-lc-lc'||t==='mpo12-om4'||t==='mpo16-om4'?'OM4':t==='om5-lc-lc'?'OM5':t==='os2-lc-lc'||t==='mpo12-os2'?'OS2':undefined;
+export const cableFibre=(t:CableType|undefined):FibreKind|undefined=>t==='os2-sc-apc'?'OS2':t==='om3-lc-lc'?'OM3':t==='om4-lc-lc'||t==='mpo12-om4'||t==='mpo16-om4'?'OM4':t==='om5-lc-lc'?'OM5':t==='os2-lc-lc'||t==='mpo12-os2'?'OS2':undefined;
 /** Multimode / single-mode duplex LC cable types. */
 export const MMF_LC:readonly CableType[]=['om3-lc-lc','om4-lc-lc','om5-lc-lc'];
-type SfpSpec={label:string;short:string;color:number;tab:number;rates:readonly (1|10|25)[];mode:'mmf'|'smf';wavelength:number;tx:number;lowWarn:number;lowAlarm:number;highWarn:number;lossDbPerKm:number;reachM:number;source:string}&Phys;
+type SfpSpec={label:string;short:string;color:number;tab:number;rates:readonly (1|10|25)[];mode:'mmf'|'smf'|'gpon';/** GPON: downstream / upstream line rate in Mb/s */downUp?:[number,number];txNm?:number;rxNm?:number;wavelength:number;tx:number;lowWarn:number;lowAlarm:number;highWarn:number;lossDbPerKm:number;reachM:number;source:string}&Phys;
 /** SFP/SFP+/SFP28 optics. SR and LR are the lab's rate-agnostic short/long-reach optics (1/10/25G); the others are fixed-rate. */
 export const SFP_OPTICS={
  SR:{standard:'1000BASE-SX / 10GBASE-SR / 25GBASE-SR',txMin:-7.3,txMax:-1,rxSens:-9.9,powerW:1,connector:'LC duplex',fibre:'OM4',reachByFibre:{OM3:300,OM4:400,OM5:400},label:'SR · 850 nm multimode',short:'SR · 850 nm',color:0x4fd9b8,tab:0xd8c9a3,rates:[1,10,25],mode:'mmf',wavelength:850,tx:-2.4,lowWarn:-9.9,lowAlarm:-11.9,highWarn:2.4,lossDbPerKm:3,reachM:400,source:'IEEE 802.3ae / 802.3by'},
@@ -80,6 +80,8 @@ export const SFP_OPTICS={
  LX:{standard:'1000BASE-LX/LH',txMin:-11,txMax:-3,rxSens:-19,powerW:1,connector:'LC duplex',fibre:'OS2',reachByFibre:{OS2:10000,OM3:550,OM4:550},label:'1000BASE-LX/LH · SFP · 1310 nm · 10 km',short:'1G LX',color:0x6ba6ef,tab:0x2563eb,rates:[1],mode:'smf',wavelength:1310,tx:-6,lowWarn:-17,lowAlarm:-19,highWarn:-1,lossDbPerKm:.4,reachM:10000,source:'IEEE 802.3z (5 km); LX/LH industry 10 km'},
  ZX:{standard:'1000BASE-ZX',txMin:0,txMax:5,rxSens:-24,powerW:1.5,connector:'LC duplex',fibre:'OS2',reachByFibre:{OS2:70000},approx:true,label:'1000BASE-ZX · SFP · 1550 nm · 70 km',short:'1G ZX',color:0x5d8ad2,tab:0xf4f4f5,rates:[1],mode:'smf',wavelength:1550,tx:2,lowWarn:-22,lowAlarm:-24,highWarn:5,lossDbPerKm:.25,reachM:70000,source:'Industry 1000BASE-ZX (not an IEEE PMD)'},
  ER:{standard:'10GBASE-ER',txMin:-4.7,txMax:4,rxSens:-15.8,powerW:1.5,connector:'LC duplex',fibre:'OS2',reachByFibre:{OS2:40000},label:'10GBASE-ER · SFP+ · 1550 nm · 40 km',short:'10G ER',color:0x4f7fd0,tab:0xdc2626,rates:[10],mode:'smf',wavelength:1550,tx:0,lowWarn:-13.8,lowAlarm:-15.8,highWarn:4,lossDbPerKm:.25,reachM:40000,source:'IEEE 802.3ae'},
+ 'GPON-OLT':{standard:'ITU-T G.984.2 GPON OLT, class B+',txMin:1.5,txMax:5,rxSens:-28,powerW:1.2,connector:'SC/UPC (simplex)',fibre:'OS2',reachByFibre:{OS2:20000},label:'GPON OLT SFP · class B+ · Tx 1490 nm / Rx 1310 nm · 2.5G down / 1.25G up · 20 km',short:'GPON OLT B+',color:0x5b8ad0,tab:0x16a34a,rates:[1],mode:'gpon',downUp:[2488,1244],txNm:1490,rxNm:1310,wavelength:1490,tx:3,lowWarn:-26,lowAlarm:-28,highWarn:-8,lossDbPerKm:.35,reachM:20000,source:'ITU-T G.984.2 (class B+: 28 dB budget, 20 km)'},
+ 'GPON-ONT':{standard:'ITU-T G.984.2 GPON ONU/ONT, class B+',txMin:.5,txMax:5,rxSens:-27,powerW:1,connector:'SC/APC (simplex)',fibre:'OS2',reachByFibre:{OS2:20000},label:'GPON ONT optic · class B+ · Tx 1310 nm / Rx 1490 nm · 2.5G down / 1.25G up · 20 km',short:'GPON ONT B+',color:0x6b9ad8,tab:0x16a34a,rates:[1],mode:'gpon',downUp:[2488,1244],txNm:1310,rxNm:1490,wavelength:1310,tx:2,lowWarn:-25,lowAlarm:-27,highWarn:-8,lossDbPerKm:.35,reachM:20000,source:'ITU-T G.984.2 (class B+: 28 dB budget, 20 km)'},
  ZR:{standard:'10GBASE-ZR',txMin:0,txMax:4,rxSens:-24,powerW:1.5,connector:'LC duplex',fibre:'OS2',reachByFibre:{OS2:80000},approx:true,label:'10GBASE-ZR · SFP+ · 1550 nm · 80 km',short:'10G ZR',color:0x4572c4,tab:0xf4f4f5,rates:[10],mode:'smf',wavelength:1550,tx:2,lowWarn:-22,lowAlarm:-24,highWarn:4,lossDbPerKm:.25,reachM:80000,source:'Industry 10GBASE-ZR (not an IEEE PMD)'},
 } as const satisfies Record<string,SfpSpec>;
 export type SfpOptic=keyof typeof SFP_OPTICS;
@@ -87,7 +89,7 @@ export const SFP_OPTIC_KEYS=Object.keys(SFP_OPTICS) as SfpOptic[];
 export const isSfpOptic=(v:unknown):v is SfpOptic=>typeof v==='string'&&Object.hasOwn(SFP_OPTICS,v);
 /** SFP optics that run at one of these port rates on this cable family, preferred first. */
 export function sfpChoices(rates:readonly number[],type:CableType):SfpOptic[]{
- const fam=fibreFamily(type),mode=fam==='mmf-lc'?'mmf':fam==='smf-lc'?'smf':undefined;if(!mode)return [];
+ const fam=fibreFamily(type),mode=fam==='mmf-lc'?'mmf':fam==='smf-lc'?'smf':type==='os2-sc-apc'?'gpon':undefined;if(!mode)return [];
  return SFP_OPTIC_KEYS.filter(o=>SFP_OPTICS[o].mode===mode&&SFP_OPTICS[o].rates.some(r=>rates.includes(r)));
 }
 /** Physical/DOM data for any modelled optic (undefined for empty cages and SFP28 DAC). */

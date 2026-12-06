@@ -1,6 +1,16 @@
-# Network Atlas v26 · Guided & smooth: next-step advisor, teaching moments, quick actions, continuity
+# Network Atlas v27 · World of networks, data-center construction, real specs, from-scratch builds, ISP → user engineering
 
 Offline TypeScript / React / Three.js networking practice. The Network Builder and Data Center share a locally saved lab; the separate Guided Exercises still teach uplink and VLAN fault repair. No real device, vendor OS, or production network is contacted.
+
+## v27 — what's new
+
+- **World** workspace: many networks in one city — homes, small businesses, commercial towers, enterprise campuses with branches, data centers and an ISP POP. Semantic zoom city → building → floor → device (2D and 3D city), inter-site WAN with NAT, per-site health with reasons. Home/commercial infrastructure: demarc/ONT, wall plates, IDFs per floor, risers, ceiling APs with channel plan, Wi-Fi heat maps (2.4/5/6 GHz, wall materials), PoE/UPS/cooling per closet, what-if walls and AP moves.
+- **Data-center construction** (Data Center → View → Data hall floor plan): halls, row pairs with containment, cages, CRAH/CDU, RPP/busway, trays and raceways, Tier I–IV, grounding, fire/VESDA, security, MMR with diverse entrances, AI rows with liquid cooling; cabling (TIA-942 spaces, MPO polarity, cassettes, TIA-606 labels, pull list), plant auto-sizing, and **Monitor** (DCIM): power per PSU/feed/phase, inlet temps, CDU/coolant, UPS runtime, PUE, time playback and fault injection, power path, power plan. One-page DC summary export.
+- **Real device specs**: datasheet panel for every model (ports, PoE per PSU, tables, MTU, licences, feature chips, compare); engine enforces limits live; PSU part numbers, efficiency, airflow (with mismatch warnings); NVIDIA GB300 NVL72, Spectrum-X SN5600, Quantum-X800; patch panels, cassettes, cable construction specs; 400G/800G optics.
+- **From scratch everywhere**: "Build unconfigured — guide me from scratch" for every tier with a step-by-step build guide (rack → power → cable → console → base → L2 → L3 → services → endpoints → verify → save), typed into each device's own CLI (IOS, NX-OS, EOS, Junos, AOS-CX, FortiOS, PAN-OS, FTD, NVUE) with real results; "Do the rest for me". Advisor walks factory-fresh networks to healthy.
+- **ISP → user path engineering**: right-click → Trace path & cable lengths: every hop with real port names, cable length breakdown, reach per speed, optical/GPON budgets, PoE voltage drop, latency, bottleneck, oversubscription, SPOFs, one-click fixes; Lengths & reach table with CSV.
+- **Device behaviour**: FEC/duplex/speed mismatch, low optical margin → errors/flaps, PoE never/static caps, LLDP-MED voice VLAN on any vendor, storm-control, thermal → fan → throttle/shutdown, AI fabric (RoCE lossless/PFC/ECN, NVLink domains) with the **AI job simulator**; physical-layer CLI (environment, transceiver DOM, TDR, PoE, error counters) per vendor.
+- Labs: GB300 NVL72 AI rack and GB300 AI pod (144 GPUs). Capacity tab and equipment recommendations per need.
 
 ## Start here
 
