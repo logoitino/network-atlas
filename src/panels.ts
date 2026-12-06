@@ -126,7 +126,7 @@ function otherFace(d:D,s:PanelSpec,side:PanelSide):PanelSpec{
  const deskUnit=s.u===0;
  const noSvc=NO_REAR_SERVICE.has(d.modelKey??'');
  if(!deskUnit&&!noSvc&&!hasFront(/console|debug|vga/i))jacks.push({x:-18,y:sy,w:10,h:8,type:'rj45',conn:'management',label:'Console · RS-232 (RJ-45)'});
- if(!deskUnit&&!noSvc&&!hasFront(/mgmt|management|em0|eth0|ma1|idrac|ilo|bmc/i)&&d.kind!=='power')jacks.push({x:-6,y:sy,w:10,h:8,type:'rj45',conn:'management',label:'Mgmt0 · OOB management (RJ-45)'});
+ if(!deskUnit&&!noSvc&&!hasFront(/mgmt|management|em0|eth0|ma1|\bmgt\b|fxp0|idrac|ilo|bmc/i)&&!(s.rearJacks??[]).some(j=>j.slot==='Mgmt0')&&d.kind!=='power')jacks.push({x:-6,y:sy,w:10,h:8,type:'rj45',conn:'management',label:`${['switch','router','firewall'].includes(d.kind)?mgmtCliName(d,s.brand):'Mgmt0'} · OOB management (RJ-45)`});
  if(!noSvc&&!s.jacks.some(j=>j.type==='usb'))jacks.push({x:6,y:sy+1.5,w:8,h:5,type:'usb',conn:'USB',label:'USB · image / config / console'});
  extras.push({kind:'ground',x:-18,y:Math.min(H/2-10,sy+11),w:7,h:7,fill:'#b87333',text:'⏚'});
  jacks.push(...(s.rearJacks??[]));extras.push(...(s.rearExtras??[]));
@@ -210,7 +210,7 @@ function serviceButtons(d:D,s:PanelSpec):Extra[]{
 function primarySpec(d:D):PanelSpec{
  const k=`${d.kind}|${d.reference??''}|${defaultPanelModel(d)??''}|${modSig(d)}`;
  let hit=specCache.get(k);
- if(!hit){const base=baseSpec(d),m=d.reference??defaultPanelModel(d)??(d.kind==='router'?'c8300-2n2s-4t2x':d.kind==='firewall'?'fpr-1140':d.kind==='switch'?'c9300-48p':'');const legend=LEGEND[m]??(base.extras.some(e=>e.kind==='led')?ledLegend(base.brand,base.model,d.kind):undefined);hit={...base,jacks:assignSlots(base.jacks,d.kind),extras:paintBeacon([...base.extras,...serviceButtons(d,base)],legend),legend,poe:POE_MODELS.has(m)};specCache.set(k,hit);}
+ if(!hit){const base=baseSpec(d),m=d.reference??defaultPanelModel(d)??(d.kind==='router'?'c8300-2n2s-4t2x':d.kind==='firewall'?'fpr-1140':d.kind==='switch'?'c9300-48p':'');const legend=LEGEND[m]??(base.extras.some(e=>e.kind==='led')?ledLegend(base.brand,base.model,d.kind):undefined);hit={...base,...withMgmt(d,{...base,jacks:assignSlots(base.jacks,d.kind)}),extras:paintBeacon([...base.extras,...serviceButtons(d,base)],legend),legend,poe:POE_MODELS.has(m)};specCache.set(k,hit);}
  return hit;
 }
 function baseSpec(d:D):PanelSpec{
@@ -246,7 +246,7 @@ function baseSpec(d:D):PanelSpec{
   case 'mx204':{
    const q=cages(4,{x0:-60,y0:-10,pitch:15,rowGap:11,w:13,h:9,type:'qsfp',conn:'QSFP28',name:i=>`et-0/0/${i-1}`,slot:i=>i<=2?`Cu${i}`:undefined});
    const x=cages(8,{x0:10,y0:-9,pitch:12,rowGap:10.5,w:10,h:6.6,type:'sfp',conn:'SFP+',name:i=>`xe-0/1/${i-1}`,slot:fo2});
-   return rack({u:1,body:'#2a2d30',bezel:'#4a4f54',ink:'#e9eef0',brand:'Juniper',model:'MX204',view:'Front',jacks:[...q,...x,{x:-120,y:-4,w:10,h:8,type:'rj45',conn:'management',label:'em0 management'}],extras:[{kind:'vent',x:-160,y:-12,w:30,h:24},...leds(110)],note:'No RJ-45 data ports: cable it with optics or DAC.'});
+   return rack({u:1,body:'#2a2d30',bezel:'#4a4f54',ink:'#e9eef0',brand:'Juniper',model:'MX204',view:'Front',jacks:[...q,...x,{x:-120,y:-4,w:10,h:8,type:'rj45',conn:'management',label:'fxp0 · management (RJ-45)'}],extras:[{kind:'vent',x:-160,y:-12,w:30,h:24},...leds(110)],note:'No RJ-45 data ports: cable it with optics or DAC.'});
   }
   case 'pa-3220':{
    const jacks:Jack[]=[{x:-150,y:-11,w:10,h:8,type:'rj45',conn:'management',label:'MGT'},{x:-150,y:1,w:10,h:8,type:'rj45',conn:'management',label:'HA1-A'}];
@@ -353,14 +353,41 @@ const slotCache=new Map<string,readonly string[]>();
 /** Every simulated slot of a model in faceplate order (slot ids stay stable; legacy-only slots not on the panel go last). */
 export function panelSlots(d:D,base:readonly string[]):readonly string[]{
  const k=`${d.kind}|${d.reference??''}|${d.modelKey??''}|${modSig(d)}`;let hit=slotCache.get(k);
- if(!hit){const sp=panelSpec(d),onPanel=[...new Set([...sp.jacks,...(sp.rearJacks??[])].map(j=>j.slot).filter((s):s is string=>Boolean(s)))];hit=modSig(d)?onPanel:[...onPanel,...base.filter(s=>!onPanel.includes(s))];slotCache.set(k,hit);}
+ if(!hit){const sp=panelSpec(d),onPanel=[...new Set([...sp.jacks,...(sp.rearJacks??[])].map(j=>j.slot).filter((s):s is string=>Boolean(s)))];hit=modSig(d)?onPanel:[...onPanel,...base.filter(s=>!onPanel.includes(s))];
+  // The OOB management jack (Mgmt0) is listed last so data-port pickers (quick link, planners) never land on it first.
+  if(hit.includes('Mgmt0'))hit=[...hit.filter(x=>x!=='Mgmt0'),'Mgmt0'];slotCache.set(k,hit);}
  return hit;
 }
 /** Patch-panel through-run partner: LC adapters pair Fo1↔Fo2, Fo3↔Fo4 … (front jumper ↔ trunk side). */
 /** A patch panel's odd/even ports are the two sides of one through-run (Fo1↔Fo2, Cu1↔Cu2 …). */
 export const patchPartner=(port:string)=>{const m=port.match(/^(Cu|Fo)(\d+)$/),n=Number(m?.[2]);return m&&Number.isInteger(n)&&n>0?`${m[1]}${n%2?n+1:n-1}`:undefined;};
+/** The device has a real RJ-45 out-of-band management jack (board slot Mgmt0, CLI name mgmtCliName). */
+export const hasMgmtPort=(d:D)=>['switch','router','firewall'].includes(d.kind)&&Boolean(jackFor(d,'Mgmt0'));
 export function jackFor(d:D,slot:string){const s=panelSpec(d);return s.jacks.find(j=>j.slot===slot)??s.rearJacks?.find(j=>j.slot===slot);}
 /** Center of a simulated port relative to the device center. */
+/** CLI name of the out-of-band management port by platform (board slot Mgmt0). */
+export function mgmtCliName(d:D,brand?:string):string{
+ const m=d.modelKey??d.reference??'',b=(brand??panelSpec(d).brand).toLowerCase();
+ if(/^fpr-/.test(m))return 'Management1/1';if(/^c8300/.test(m))return 'GigabitEthernet0';if(/nexus/.test(m))return 'mgmt0';
+ if(m==='arista-7804r4')return 'Management1/1';if(/^mx/.test(m))return 'fxp0';
+ return /cisco/.test(b)?'GigabitEthernet0/0':/arista/.test(b)?'Management1':/juniper/.test(b)?'em0':/aruba|hpe/.test(b)?'mgmt':/fortinet/.test(b)?'mgmt':/palo alto/.test(b)?'MGT':'eth0';
+}
+const MGMT_RE=/mgmt|management|\bem0\b|\bfxp0\b|\beth0\b|\bma1\b|\bmgt\b/i;
+/** Give the real OOB management jack the board slot Mgmt0 (front jack if the model has one there, else the rear
+    service strip), on managed switches, routers and firewalls that physically have one. */
+function withMgmt(d:D,s:PanelSpec):Pick<PanelSpec,'jacks'|'rearJacks'>{
+ const plain={jacks:s.jacks,...(s.rearJacks?{rearJacks:s.rearJacks}:{})};
+ if(!['switch','router','firewall'].includes(d.kind)||s.u===0||s.shape!=='rack'||s.brand==='Ubiquiti'||NO_REAR_SERVICE.has(d.modelKey??''))return plain;
+ const isMg=(j:Jack)=>j.type==='rj45'&&MGMT_RE.test(j.label)&&!/console|serial/i.test(j.label);
+ if([...s.jacks,...(s.rearJacks??[])].some(j=>isMg(j)&&j.slot))return plain; // an OOB jack already wired as a data slot (GB300 trays)
+ const fi=s.jacks.findIndex(j=>isMg(j)&&j.conn==='management');
+ if(fi>=0)return {...plain,jacks:s.jacks.map((j,i)=>i===fi?{...j,slot:'Mgmt0'}:j)};
+ const ri=(s.rearJacks??[]).findIndex(j=>isMg(j));
+ if(ri>=0)return {...plain,rearJacks:s.rearJacks!.map((j,i)=>i===ri?{...j,slot:'Mgmt0'}:j)};
+ // Rear service strip position (beside the console), same place the generic rear drawing uses.
+ const sy=-Math.min(s.h/2-3,15);
+ return {...plain,rearJacks:[...(s.rearJacks??[]),{x:-6,y:sy,w:10,h:8,type:'rj45',conn:'management',label:`${mgmtCliName(d,s.brand)} · OOB management (RJ-45)`,slot:'Mgmt0'}]};
+}
 /** Front-panel port number from a jack label: ignores parenthetical notes and ' · ' suffixes ("Port 3 (GbE PoE+ 30 W)" → 3, "Ethernet15 (5G · PD)" → 15, "ge-0/0/7" → 7). */
 export function frontPortNumber(label:string):number{const l=label.replace(/\([^)]*\)/g,'').split(' · ')[0].trim();const m=l.match(/(\d+)(?!.*\d)/);return m?Number(m[1]):NaN;}
 export function faceplatePort(d:D,slot:string):[number,number]{const j=jackFor(d,slot);if(j)return [j.x+j.w/2,j.y+j.h/2];const s=isServicePort(slot)?servicePort(d as Device,slot):undefined;return s?[s.x,s.y]:[0,0];}
@@ -734,7 +761,7 @@ function aiSpec(m:string|undefined):PanelSpec|undefined{
   case 'q3400':{
    // 72 twin-port OSFP cages, each carrying two 800G XDR logical ports (NVOS names swNp1 / swNp2; splits swNp1s1…).
    const jacks:Jack[]=[];for(let c=0;c<72;c++){const col=Math.floor(c/4),row=c%4;for(const h of [1,2])jacks.push({x:-152+col*16.6,y:-70+row*36+(h-1)*15.5,w:14,h:14,type:'qsfp',conn:'OSFP',label:`sw${c+1}p${h} · 800G XDR (cage ${c+1}, ${h===1?'upper':'lower'} port)`,legend:h===1?String(c+1):''});}
-   jacks.push({x:150,y:-70,w:10,h:8,type:'rj45',conn:'management',label:'mgmt0 · OOB management (RJ-45)'},{x:150,y:-56,w:10,h:8,type:'rj45',conn:'management',label:'Console · RS-232 (RJ-45)'},{x:151,y:-42,w:8,h:5,type:'usb',conn:'USB',label:'USB'});
+   jacks.push({x:150,y:-70,w:10,h:8,type:'rj45',conn:'management',label:'eth0 · OOB management (RJ-45)'},{x:150,y:-56,w:10,h:8,type:'rj45',conn:'management',label:'Console · RS-232 (RJ-45)'},{x:151,y:-42,w:8,h:5,type:'usb',conn:'USB',label:'USB'});
    return rack({u:4,body:'#1d2226',bezel:'#3d454c',ink:'#76b900',brand:'NVIDIA',model:'Quantum-X800 Q3400-RA · 144 × 800G (72 twin-port OSFP)',view:'Front',jacks,extras:ledCol(-168,-70,4,7),fans:6,
     note:'Quantum-X800 InfiniBand XDR switch: 144 ports of 800 Gb/s through 72 twin-port OSFP cages (115.2 Tb/s); NVOS names each logical port swNp1/swNp2 (cage N), e.g. sw23p1.'});
   }

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {blank,carrier,make,mountIssue,parseBoard,ports,type Board,type Device,type Kind,type Rack} from '../src/board.ts';
+import {blank,carrier,make,mountIssue,parseBoard,ports,type Board,type Device,type Kind,type Rack,dataPorts} from '../src/board.ts';
 import {applianceModels,modelSource} from '../src/references.ts';
 import {panelSpec,rackFaceW,rackUnitH,META_SLOTS} from '../src/panels.ts';
 import {CABLE_STYLE,CABLE_TYPES,cableTypeProblem,cableCompatibilityProblem,type CableType} from '../src/cabling.ts';
@@ -125,11 +125,11 @@ test('parseBoard rejects physically impossible QSFP cables (cableIssue agrees wi
 
 test('full port maps: legacy slots keep their jacks, every faceplate data port is simulated', ()=>{
  const c9300={...make('switch',0)},w100=devOf('wedge100s-32x'),mp2=devOf('minipack2');
- assert.equal(ports(c9300).length,58,'48 RJ-45 + 8 SFP+ + 2 rear StackWise ports');assert.deepEqual(ports(c9300).slice(0,5),['Cu1','Cu2','Cu3','Cu4','Cu5']);assert.deepEqual(ports(c9300).slice(48,50),['Fo1','Fo2'],'faceplate order: 48 RJ-45 then the NM-8X uplinks');
- assert.equal(ports(w100).length,32);assert.equal(ports(mp2).length,128);
+ assert.equal(dataPorts(c9300).length,58,'48 RJ-45 + 8 SFP+ + 2 rear StackWise ports');assert.deepEqual(ports(c9300).slice(0,5),['Cu1','Cu2','Cu3','Cu4','Cu5']);assert.deepEqual(ports(c9300).slice(48,50),['Fo1','Fo2'],'faceplate order: 48 RJ-45 then the NM-8X uplinks');
+ assert.equal(dataPorts(w100).length,32);assert.equal(dataPorts(mp2).length,128);
  assert.equal(panelSpec(w100).jacks.find(j=>j.slot==='Fo5')!.label,'eth1/29/1');
  assert.equal(panelSpec(w100).jacks.find(j=>j.slot==='Fo9')!.label,'eth1/5/1');
- const patch=make('patch',0);assert.equal(ports(patch).length,24);
+ const patch=make('patch',0);assert.equal(dataPorts(patch).length,24);
 });
 
 test('mountNote, FBOSS profile names, idle telemetry', async ()=>{

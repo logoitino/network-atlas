@@ -1,3 +1,4 @@
+import {hasMgmtPort} from './panels.ts';
 import {psuFeeds,plugService,servicePort,serviceTypesFor,isServicePort,serviceCables as svcCables} from './service.ts';
 import {at,portMedium,cableLabel,cableTypeProblem,cableTypesForPair,carrier,CABLE_TYPES,medium,path,ports,type Board,type Cable,type CableType,type Device,type Endpoint,type PortProfile} from './board.ts';
 import {powerProfile} from './power.ts';
@@ -43,7 +44,7 @@ const busyService=(b:Board,e:Endpoint)=>svcCables(b).some(c=>(c.a.device===e.dev
 export function acceptsCable(b:Board,e:Endpoint,type:CableType):Accept{
  const d=at(b,e.device);
  if(d&&isServiceCable(type)&&servicePort(d,e.port))return serviceTypesFor(d,e.port).includes(type)?(busyService(b,e)?{ok:false,reason:`${d.name} ${e.port} already has a cord.`}:{ok:true,reason:''}):{ok:false,reason:`${CABLE_TYPES[type].label} does not fit ${d.name} ${servicePort(d,e.port)!.label}.`};
- if(!d||!ports(d).includes(e.port))return {ok:false,reason:isServicePort(e.port)?`${e.port} is not a service port of this device.`:'Unknown port.'};
+ if(!d||!(ports(d).includes(e.port)||(e.port==='Mgmt0'&&hasMgmtPort(d))))return {ok:false,reason:isServicePort(e.port)?`${e.port} is not a service port of this device.`:'Unknown port.'};
  const name=`${d.name} ${realPortName(d,e.port)}`;
  const p=physicalPortForSlot(d,e.port),conn=p?.connector,cls0=cageClass(d,e.port),bo=BREAKOUT[type];
  // Breakout: a head port takes one cable per leg; a leg port takes one cable.
@@ -138,7 +139,7 @@ export function autoLink(b:Board,fromId:string,toId:string):{board?:Board;reason
  if(!x||!y||x.id===y.id)return {reason:'Choose two different devices to link.',seated:[]};
  const sameRack=Boolean(x.rack&&x.rack===y.rack);
  const order:CableType[]=sameRack?['qsfpdd-dac','qsfp56-dac','qsfp28-dac','sfp28-dac','os2-lc-lc','om4-lc-lc','mpo12-os2','mpo12-om4','qsfp28-aoc','cat6a-ethernet','cat6-ethernet']:['os2-lc-lc','om4-lc-lc','mpo12-os2','mpo12-om4','qsfp28-aoc','qsfpdd-dac','qsfp56-dac','qsfp28-dac','sfp28-dac','cat6a-ethernet','cat6-ethernet'];
- const fits=(d:Device)=>ports(d).filter(p=>!cableAt(b,{device:d.id,port:p})).map(p=>({p,t:new Set(cablesForPort(b,{device:d.id,port:p}))}));
+ const fits=(d:Device)=>ports(d).filter(p=>p!=='Mgmt0'&&!cableAt(b,{device:d.id,port:p})).map(p=>({p,t:new Set(cablesForPort(b,{device:d.id,port:p}))}));
  const fx=fits(x),fy=fits(y);let last='';
  // Quick-link never improvises copper SFP modules: RJ-45 cords only between real RJ-45 jacks.
  const rjOk=(d:Device,p:string)=>{const c=physicalPortForSlot(d,p)?.connector;return c==='RJ45'||c==='management';};

@@ -114,7 +114,7 @@ export const ARGS:Record<string,Arg>={
  '<LINE0>':one('<0-16>','First Line number',range(0,16)),
  '<LINE1>':one('<1-16>','Last Line number',range(0,16)),
  '<WORD>':one('WORD','name',()=>true),
- '<HOST>':{name:'WORD',help:'Ping destination address or hostname',match:(t,i)=>{if(i>=t.length)return null;let j=i+1;while(j<t.length&&!/^(repeat|source|size|timeout|count)$/i.test(t[j]))j++;return {tokens:j-i,value:t.slice(i,j).join(' ')};}},
+ '<HOST>':{name:'WORD',help:'Ping destination address or hostname',match:(t,i)=>{if(i>=t.length)return null;let j=i+1;while(j<t.length&&!/^(repeat|source|size|timeout|count|vrf)$/i.test(t[j]))j++;return {tokens:j-i,value:t.slice(i,j).join(' ')};}},
  '<LINE>':{name:'LINE',help:'text',match:(t,i,raw,starts)=>i<t.length?{tokens:t.length-i,value:raw.slice(starts[i]).trim()}:null},
  '<SLASH>':one('/nn','Network prefix length',t=>/^\/\d{1,2}$/.test(t)&&Number(t.slice(1))<=32),
  '<SPEED>':one('<10-400000>','Force speed (Mbps)',t=>['10','100','1000','2500','5000','10000','25000','40000','100000','auto'].includes(t)),

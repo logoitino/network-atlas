@@ -23,7 +23,7 @@ export function nvueFromNet(d:Device):string[]{const n=extOf(d) as NvX;const L:s
  for(const [p,bo] of Object.entries(n.breakout??{}))L.push(`interface ${nm(p)} link breakout ${bo.legs}x`);
  for(const [k,l] of Object.entries(n.loopbacks??{}))if(l.ip)L.push(`interface lo ip address ${l.ip}/${lenOf(l.mask)}`),void k;
  const bv=new Set<number>(Object.keys(n.vlans??{}).map(Number));
- for(const p of lanePorts(d)){const c=n.ifaces?.[p] as (IfExt&{ip?:string;mask?:string;description?:string;speed?:string;nativeVlan?:number})|undefined;const pf=d.portProfiles?.[p];
+ for(const p of lanePorts(d).filter(x=>x!=='Mgmt0')){const c=n.ifaces?.[p] as (IfExt&{ip?:string;mask?:string;description?:string;speed?:string;nativeVlan?:number})|undefined;const pf=d.portProfiles?.[p];
   if(c?.description)L.push(`interface ${nm(p)} description "${c.description}"`);
   if(c?.ip&&c.mask)L.push(`interface ${nm(p)} ip address ${c.ip}/${lenOf(c.mask)}`);
   if(d.disabled.includes(p))L.push(`interface ${nm(p)} link state down`);

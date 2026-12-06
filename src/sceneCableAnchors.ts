@@ -1,7 +1,7 @@
 import * as T from 'three';
 import {CABLE_STYLE,CABLE_TYPES,type CableType} from './cabling.ts';
 import {servicePorts} from './service.ts';
-import {panelSpec} from './panels.ts';
+import {panelSpec,hasMgmtPort} from './panels.ts';
 import {basePorts,ports,type Board,type Cable,type Device} from './board.ts';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
 import {applianceMesh,applyPortLive,meshUsesPanel,portRig} from './chassis.ts';
@@ -49,6 +49,8 @@ export function sceneAppliance(d:Device,b:Board):SceneAppliance{
  // Full port maps: slots beyond the legacy six carry tagged sockets (see chassis addExtraSockets).
  if(sockets.size<ports(d).length)mesh.traverse(o=>{const {socket,side}=o.userData??{};if(o instanceof T.Mesh&&typeof socket==='string'&&(side==='front'||side==='rear')&&!sockets.has(socket)&&ports(d).includes(socket))sockets.set(socket,{mesh:o,side});});
  const ordered=new Map<string,PortSocket>();for(const slot of ports(d)){const s=sockets.get(slot);if(s)ordered.set(slot,s);}
+ // OOB management jack (service port Mgmt0): bind its tagged bore so a cable to it renders in 3D.
+ if(hasMgmtPort(d)){let m:PortSocket|undefined;mesh.traverse(o=>{const {socket,side}=o.userData??{};if(!m&&o instanceof T.Mesh&&socket==='Mgmt0'&&(side==='front'||side==='rear'))m={mesh:o,side};});if(m)ordered.set('Mgmt0',m);}
  // Service-plane sockets: invisible anchors on the chassis face at the panel position of each console jack,
  // PSU inlet or PDU outlet (rear-face x is mirrored as seen from the front).
  const service=new Map<string,PortSocket>(),sp=servicePorts(d);

@@ -30,6 +30,13 @@ function mgmtBase(n:NetConfig,d:Device){
 const mk=(m:M)=>m.reference?{reference:m.reference}:{modelKey:m.modelKey};
 const OSPF_ALL={net:'10.0.0.0',wildcard:'0.255.255.255',area:0};
 
+/** Cable a device's dedicated management port (Mgmt0) to the OOB switch: a real RJ-45 jack when the faceplate has one,
+    else an untyped copper cable the engine accepts for Mgmt0. */
+function mgmtCable(k:Kit,id:string,sw:string,port:string):boolean{
+ try{k.link(id,sw,['cat6-ethernet'],{pa:'Mgmt0',pz:port});return true;}catch{/* faceplate without a modelled Mgmt0 jack */}
+ if(k.b.cables.some(c=>(c.a.device===id&&c.a.port==='Mgmt0')||(c.b.device===sw&&c.b.port===port)))return false;
+ k.b.cables.push({id:`mgmt-${id}`,a:{device:id,port:'Mgmt0'},b:{device:sw,port},media:'copper'});k.used.add(id+'|Mgmt0');k.used.add(sw+'|'+port);return true;
+}
 export function planDataCenter(req:PlanRequest):Draft&{extra:(b:import('../board.ts').Board)=>Check[]}{
  const k=new Kit(),meta=(req.vendor??'meta-ocp')==='meta-ocp';
  const racksWanted=Math.max(1,Math.min(40,Math.round(req.racks??4))),spr=Math.max(1,Math.min(40,Math.round(req.serversPerRack??8)));
@@ -136,17 +143,27 @@ export function planDataCenter(req:PlanRequest):Draft&{extra:(b:import('../board
   probesExtra.push({label:'Server reaches the internet through the border leaf and edge router',from:servers[0][0],to:'8.8.8.8',expect:'reach'});
   }catch(e){warnings.push(`No internet edge: ${(e as Error).message.replace(/^planner: /,'')} — free a spine port for a border leaf.`);}
 
-  // Management network: an OOB-style management switch with the NMS (NTP, syslog, SNMP collector, SSH jump host), attached
-  // to leaf-01 in VLAN 999; every switch is managed over its Loopback0 (advertised in BGP).
+  // Out-of-band management: MGMT-SW-1 (VLAN 999) cabled to every fabric switch's dedicated Mgmt0 port (management VRF);
+  // the OOB gateway is the edge router (10.99.0.1), which also routes the NMS to the fabric loopbacks for in-band checks.
+  const er=k.b.devices.find(d=>d.name==='EDGE-RTR-1')?.id;
   const ms=k.add('switch','MGMT-SW-1',2000,110,{modelKey:'c9300-48p',rack:netRacks[0]}),nms=k.add('server','NMS-1',2150,300,{modelKey:'r660',rack:netRacks[0],vlan:999,net:{host:{mode:'static',ip:MGMT.host(10),mask:MGMT.mask,gateway:MGMT.gw}}});
-  const mn=k.net(ms);mn.vlans={'999':'MGMT'};mn.svis={'999':{ip:MGMT.host(2),mask:MGMT.mask,description:'management'}};(mn as {defaultGateway?:string}).defaultGateway=MGMT.gw;mgmtBase(mn,k.d(ms));
+  const mn=k.net(ms);mn.vlans={'999':'OOB-MGMT'};mn.svis={'999':{ip:MGMT.host(2),mask:MGMT.mask,description:'management'}};(mn as {defaultGateway?:string}).defaultGateway=MGMT.gw;mgmtBase(mn,k.d(ms));
   const l0=k.link(nms,ms,['cat6-ethernet'],{conA:['RJ45'],conZ:['RJ45']});k.access(ms,l0.pz,999);
-  const up=k.link(ms,leaves[0],['om4-lc-lc','os2-lc-lc'],{conA:['SFP+'],conZ:['SFP28']});k.access(ms,up.pa,999);k.access(leaves[0],up.pz,999);
-  const ln=k.net(leaves[0]);ln.vlans={...ln.vlans,'999':'MGMT'};ln.svis={...ln.svis,'999':{ip:MGMT.gw,mask:MGMT.mask,description:'management network'}};ln.bgp!.networks.push({prefix:MGMT.network,mask:MGMT.mask});
-  k.run('MGMT-SW-1','leaf-01',up.type,'Management network uplink (VLAN 999); production fabrics use each switch\'s dedicated mgmt0 port into this switch (mgmt0 is not modelled in the lab).');
-  k.item('Management switch','switch',{modelKey:'c9300-48p'},1,'Out-of-band style management network for the NMS and console/iDRAC access.');
+  const oobNote:string[]=[];
+  if(er){const g=k.link(er,ms,['cat6-ethernet'],{conA:['RJ45'],conZ:['RJ45']});k.access(ms,g.pz,999);Object.assign(k.iface(er,g.pa),{ip:MGMT.gw,mask:MGMT.mask,description:'OOB management gateway'});
+   k.run('EDGE-RTR-1','MGMT-SW-1',g.type,'OOB gateway: the management network\'s default gateway (10.99.0.1); keep it behind a firewall / ACL in production.');
+   const fab=[...spines,...leaves,...k.b.devices.filter(d=>d.name==='border-leaf-1').map(d=>d.id)];
+   fab.forEach((id,i)=>{const port=k.freePort(ms,'cat6-ethernet',['RJ45']);if(!port)return;const c=mgmtCable(k,id,ms,port);if(!c)return;k.access(ms,port,999);
+    (k.net(id) as {mgmt?:{ip:string;mask:string;gateway:string}}).mgmt={ip:MGMT.host(20+i),mask:MGMT.mask,gateway:MGMT.gw};});
+   k.run('Every fabric switch Mgmt0','MGMT-SW-1','cat6-ethernet','Dedicated out-of-band management port (mgmt0 / Management1) in the management VRF: SSH, SNMP and console servers stay reachable even when the fabric is down.');
+   probesExtra.push({label:'NMS reaches leaf-01 mgmt0 (out-of-band)',from:nms,to:MGMT.host(20+spines.length),expect:'reach'},{label:'NMS reaches spine-1 mgmt0 (out-of-band)',from:nms,to:MGMT.host(20),expect:'reach'});}
+  else{oobNote.push('No edge router: the management switch hangs off leaf-01 in VLAN 999 (in-band).');
+   const up=k.link(ms,leaves[0],['om4-lc-lc','os2-lc-lc'],{conA:['SFP+'],conZ:['SFP28']});k.access(ms,up.pa,999);k.access(leaves[0],up.pz,999);
+   const ln=k.net(leaves[0]);ln.vlans={...ln.vlans,'999':'MGMT'};ln.svis={...ln.svis,'999':{ip:MGMT.gw,mask:MGMT.mask,description:'management network'}};ln.bgp!.networks.push({prefix:MGMT.network,mask:MGMT.mask});}
+  k.item('Management switch','switch',{modelKey:'c9300-48p'},1,'Out-of-band management network: every switch\'s Mgmt0 port, the NMS and console/iDRAC access.');
   k.item('NMS / jump host','server',{modelKey:'r660'},1,'NTP, syslog and SNMP collector and the SSH jump host for the fabric.');
-  probesExtra.push({label:'NMS reaches spine-1 Loopback0 (in-band management)',from:nms,to:'10.254.0.1',expect:'reach'},{label:'NMS reaches a server in the last rack',from:nms,to:{dev:servers[racks-1][0]},expect:'reach'});
+  warnings.push(...oobNote);
+  probesExtra.push({label:'NMS reaches spine-1 Loopback0 (in-band, via the edge router)',from:nms,to:'10.254.0.1',expect:'reach'},{label:'NMS reaches a server in the last rack',from:nms,to:{dev:servers[racks-1][0]},expect:'reach'});
  }
  k.run(meta?'Server sleds':'Servers',meta?'RSW (same rack)':'Leaf (same rack)',downType,'Passive copper DAC: in-rack runs are under 3 m, so DAC is cheaper, lower-latency and lower-power than optics.');
  // ---------------- BOM

@@ -314,9 +314,10 @@ function buildIfs(b:Board,peer:Ctx['peer']){
   // tunnel interfaces: IPsec VTI (tunnelIp) and WireGuard (address) — line protocol up only when the peer configuration matches
   for(const t of ipsecOf(d))if(t.kind==='vti'&&t.tunnelIp&&isIp(t.tunnelIp.ip)){const m=tunnelCfgMatch(b,d,t);list.push({key:pk(d.id,'tun:'+t.name),dev:d,name:t.name,kind:'tun',ip:t.tunnelIp.ip,mask:isIp(t.tunnelIp.mask)?t.tunnelIp.mask:'255.255.255.252',mac:'',up:on&&!t.shutdown&&!m.reason,admin:!t.shutdown,speed:1000,cost:1000,method:'manual'});}
   for(const w of wgOf(d))if(isIp(w.address?.ip)){const up=w.peers.some(pp=>!wgMatch(b,d,w,pp).reason);list.push({key:pk(d.id,'tun:'+w.iface),dev:d,name:w.iface,kind:'tun',ip:w.address.ip,mask:isIp(w.address.mask)?w.address.mask:'255.255.255.0',mac:'',up:on&&up,admin:true,speed:1000,cost:1000,method:'manual'});}
-  if(d.kind==='router'||d.kind==='firewall'){for(const p of ports(d)){const i=phys(p);list.push(i);subs(p,i);}continue;}
+  // Mgmt0 is a board port (ports(d)) but its interface is built below in the management VRF, never as a data-plane L3 port.
+  if(d.kind==='router'||d.kind==='firewall'){for(const p of ports(d))if(p!==MGMT_PORT){const i=phys(p);list.push(i);subs(p,i);}continue;}
   if(d.kind==='switch'){
-   for(const p of ports(d))if(!isL2Port(d,p)){const i=phys(p);list.push(i);subs(p,i);}
+   for(const p of ports(d))if(p!==MGMT_PORT&&!isL2Port(d,p)){const i=phys(p);list.push(i);subs(p,i);}
    const members=[d,...backplaneClosure(b,d)];
    for(const [k,s] of Object.entries(d.net?.svis??{})){
     const v=Number(k);if(!Number.isInteger(v))continue;
@@ -427,7 +428,8 @@ export function stormVlans(c:Ctx):Map<number,{devices:Set<string>;limited:boolea
   if(!hit)continue;const root=find(hit.a.dev.id),devs=new Set<string>();for(const l of ls)for(const e of [l.a,l.b])if(find(e.dev.id)===root)devs.add(e.dev.id);
   // storm-control level for this VLAN: per-VLAN override (storm.vlans[v]) else the port's broadcast level; the loop keeps
   // circulating at the lowest level on its path (64-byte frames → pps), unlimited = line rate
-  const lvl=(e:Ep)=>{const st=(e.dev.net?.ifaces?.[e.port] as {storm?:{broadcast?:number;vlans?:Record<string,number>}}|undefined)?.storm;return st?.vlans?.[String(v)]??st?.broadcast??100;};
+  const lvl=(e:Ep)=>{const st=(e.dev.net?.ifaces?.[e.port] as {storm?:{broadcast?:number;vlans?:Record<string,number>}}|undefined)?.storm;const dv=(e.dev.net as {storm?:{vlans?:Record<string,{broadcast?:number}>}}|undefined)?.storm?.vlans?.[String(v)]; /* Junos: per-VLAN storm control on the device */
+   return st?.vlans?.[String(v)]??dv?.broadcast??st?.broadcast??100;};
   let level=100,spd=0;for(const l of ls)for(const e of [l.a,l.b])if(devs.has(e.dev.id)){level=Math.min(level,lvl(e));spd=Math.max(spd,l.speed);}
   const lim=level<100;const pps=Math.round(level/100*spd*1e6/8/84); /* 64 B frame + 20 B preamble/IFG */
   m.set(v,{devices:devs,limited:lim,pps,levelPct:level});}
@@ -588,9 +590,16 @@ export function routerId(d:Device,ifs:L3If[]):string{const r=d.net?.ospf?.router
 
 /** Control-plane CPU load from looping broadcasts punted to the CPU (ARP, unknown flooding); CoPP polices the punt rate.
     Above 90 % the CPU misses OSPF hellos / BGP keepalives and adjacencies drop. */
+type CoppCfg=boolean|{arpPps?:number;policy?:string;profile?:'strict'|'moderate'|'lenient'|'dense';classes?:Record<string,{pps?:number;bps?:number;match?:string[]}>};
+/** CoPP policer for punted broadcast/ARP traffic (pps): an MQC class matching ARP / broadcast / class-default (IOS-XE), or the
+    NX-OS profile's ARP class; undefined = no CoPP (everything punted reaches the CPU). */
+export function coppArpPps(c:CoppCfg|undefined):number|undefined{if(!c)return undefined;if(c===true)return 1000;if(c.arpPps)return c.arpPps;
+ if(c.profile)return {strict:400,moderate:800,lenient:1200,dense:1500}[c.profile];
+ const cls=Object.entries(c.classes??{});const pick=cls.find(([,x])=>(x.match??[]).some(m=>/arp|broadcast/i.test(m)))??cls.find(([n])=>/default/i.test(n));if(!pick)return cls.length?undefined:1000;
+ const x=pick[1];return x.pps??(x.bps?Math.round(x.bps/(84*8)):undefined);}
 export function cpuLoad(c:Ctx):Map<string,{pct:number;pps:number;reason:string}>{const out=new Map<string,{pct:number;pps:number;reason:string}>();
- for(const [v,s] of stormVlans(c))for(const id of s.devices){const d=c.b.devices.find(x=>x.id===id)!;const copp=(d.net as {copp?:{arpPps?:number}|boolean}|undefined)?.copp;
-  const punt=copp?Math.min(s.pps,typeof copp==='object'?copp.arpPps??1000:1000):s.pps;const cap=(specFor(d) as {cpuPps?:number}|undefined)?.cpuPps??(d.kind==='switch'&&isRouterDev(d)?60000:20000);
+ for(const [v,s] of stormVlans(c))for(const id of s.devices){const d=c.b.devices.find(x=>x.id===id)!;const copp=(d.net as {copp?:CoppCfg}|undefined)?.copp;
+  const pol=coppArpPps(copp);const punt=pol!==undefined?Math.min(s.pps,pol):s.pps;const cap=(specFor(d) as {cpuPps?:number}|undefined)?.cpuPps??(d.kind==='switch'&&isRouterDev(d)?60000:20000);
   const prev=out.get(id);const pps=(prev?.pps??0)+punt;const pct=Math.min(100,Math.round(pps/cap*100+8));out.set(id,{pct,pps,reason:`broadcast loop in VLAN ${v}${s.limited?` held to ${s.levelPct} % by storm-control`:' (no storm-control)'}: ${pps} pps punted to the CPU${copp?' after CoPP':''}`});}
  return out;}
 function buildRouting(c:Ctx){

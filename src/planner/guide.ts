@@ -235,6 +235,22 @@ export function buildGuide(target:Board,probes:{label:string;from:string;ip?:str
  // endpoints after services (DHCP must answer)
  for(const d of devs.filter(x=>HOST.has(x.kind)&&x.net?.host&&!x.net?.wifi).sort((x,y)=>Number(Boolean(y.net?.dhcpPools?.length))-Number(Boolean(x.net?.dhcpPools?.length))||Number(y.net?.host?.mode==='static')-Number(x.net?.host?.mode==='static'))){const h=hostLines(target,d);
   S.push({phase:'endpoints',device:d.id,title:`${d.name}: ${d.net?.host?.mode==='static'?'static address':'get an address by DHCP'}`,why:d.net?.host?.mode==='static'?'Servers and infrastructure keep fixed addresses so clients and DNS always find them.':'Clients lease an address, gateway and DNS server from the DHCP pool of their VLAN.',cli:h.cli,shell:'host',verify:h.verify});}
+ // out-of-band management: the dedicated Mgmt0 port in the management VRF (cabled to the OOB switch)
+ for(const d of net){const m=(d.net as {mgmt?:{ip?:string;mask?:string;gateway?:string}}|undefined)?.mgmt;if(!m?.ip||!m.mask)continue;
+  // when the device's own config renders the management port, its base/L3 CLI already types it
+  if(S.some(x=>x.device===d.id&&(x.cli??[]).some(l=>l.includes(m.ip!))))continue;
+  const f=flavorOf(d),L=mask2len(m.mask),gw=m.gateway??'';
+  const lines:Record<string,string[]>={nxos:['interface mgmt0',' vrf member management',` ip address ${m.ip}/${L}`,'vrf context management',` ip route 0.0.0.0/0 ${gw}`],
+   eos:['vrf instance MGMT','interface Management1',' vrf MGMT',` ip address ${m.ip}/${L}`,`ip route vrf MGMT 0.0.0.0/0 ${gw}`],
+   junos:[`set system management-instance`,`set interfaces em0 unit 0 family inet address ${m.ip}/${L}`,`set routing-instances mgmt_junos routing-options static route 0.0.0.0/0 next-hop ${gw}`],
+   aruba:['interface mgmt',' no shutdown',` ip static ${m.ip}/${L}`,` default-gateway ${gw}`],
+   ios:[`interface ${d.kind==='switch'?'GigabitEthernet0/0':'GigabitEthernet0'}`,' vrf forwarding Mgmt-vrf',` ip address ${m.ip} ${m.mask}`,`ip route vrf Mgmt-vrf 0.0.0.0 0.0.0.0 ${gw}`]};
+  const ping:Record<string,string>={nxos:`ping ${gw} vrf management`,eos:`ping vrf MGMT ${gw}`,junos:`ping routing-instance mgmt_junos ${gw}`,aruba:`ping ${gw} vrf mgmt`,ios:`ping vrf Mgmt-vrf ${gw}`};
+  const typed=lines[f],enter=f==='junos'?['configure']:['configure terminal'],leave=f==='junos'?['commit','exit']:['end'];
+  const at0=S.findIndex(x=>x.phase==='l2');S.splice(at0>=0?at0:S.length,0,{phase:'base',device:d.id,title:`${d.name}: out-of-band management (Mgmt0, management VRF)`,
+   why:'The dedicated management port lives in its own VRF, so SSH, SNMP and syslog keep working when the data plane is broken — and production traffic can never route through it.',
+   verify:ping[f]??`ping ${gw}`,
+   ...(typed?{cli:[...enter,...typed,...leave]}:{ui:['Configure the management port (eth0) in the management VRF with the platform tooling'],apply:(b:Board)=>({...b,devices:b.devices.map(x=>x.id===d.id?{...x,net:{...(x.net??{}),mgmt:structuredClone(m)} as never}:x)})})});}
  // Wi-Fi: SSIDs mapped to VLANs with WPA2/WPA3 on every AP / radio gateway
  const radios=devs.filter(d=>(d.net?.ssids??[]).length);
  if(radios.length){const ss=radios[0].net!.ssids!,ugw=devs.find(d=>unifiSiteOf(d)),site=ugw?unifiSiteOf(ugw):undefined,compiled=Boolean(ugw&&(ugw.net as {unifiNotes?:unknown}).unifiNotes);

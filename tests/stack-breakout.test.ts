@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {blank,carrier,make,parseBoard,ports,type Board,type Device} from '../src/board.ts';
+import {blank,carrier,make,parseBoard,ports,type Board,type Device,dataPorts} from '../src/board.ts';
 import {plugCable,acceptsCable} from '../src/liveGuide.ts';
 import {cableTypeProblem} from '../src/cabling.ts';
 import {availablePorts,deviceComponents,ledState,moduleOfPort,moduleSlots,partState,portLedState,stackMembers,stackStatus} from '../src/anatomy.ts';
@@ -15,16 +15,16 @@ test('new catalog models exist with datasheet sources; Meraki is cloud-managed',
  const keys=Object.values(applianceModels).flat();
  for(const k of ['c9200-48p','ex4400-48p','mx68','ms120-48lp','c9407r'])assert.ok(keys.find(m=>m.key===k)?.source?.startsWith('https://'),k);
  assert.equal(keys.find(m=>m.key==='mx68')!.managedBy,'cloud');assert.equal(keys.find(m=>m.key==='ms120-48lp')!.managedBy,'cloud');
- assert.equal(ports(sw('a',{modelKey:'c9200-48p'})).length,54,'48 RJ-45 + 4 SFP+ + 2 StackWise-160');
- assert.equal(ports(sw('a',{modelKey:'ex4400-48p'})).length,54,'48 RJ-45 + 4 SFP28 (EM-4Y) + 2 rear QSFP28');
- assert.equal(ports(sw('a',{modelKey:'ms120-48lp'})).length,52);assert.equal(poeBudget(sw('a',{modelKey:'ms120-48lp'})),370);
- assert.equal(ports({...make('router',0),modelKey:'mx68'} as Device).length,12);
+ assert.equal(dataPorts(sw('a',{modelKey:'c9200-48p'})).length,54,'48 RJ-45 + 4 SFP+ + 2 StackWise-160');
+ assert.equal(dataPorts(sw('a',{modelKey:'ex4400-48p'})).length,54,'48 RJ-45 + 4 SFP28 (EM-4Y) + 2 rear QSFP28');
+ assert.equal(dataPorts(sw('a',{modelKey:'ms120-48lp'})).length,52);assert.equal(poeBudget(sw('a',{modelKey:'ms120-48lp'})),370);
+ assert.equal(dataPorts({...make('router',0),modelKey:'mx68'} as Device).length,12);
 });
 
 test('C9407R: supervisor + line cards are modules; removing a card downs and hides its ports', ()=>{
  const c=sw('c',{modelKey:'c9407r'});
  assert.deepEqual(moduleSlots(c).map(m=>m.slot),['LC1','LC2','SUP3','SUP4','LC5','LC6','LC7']);
- assert.equal(ports(c).length,48+48+8+24+48);
+ assert.equal(dataPorts(c).length,48+48+8+24+48);
  const gi=ports(c).find(p=>panelSpec(c).jacks.find(j=>j.slot===p)?.label==='GigabitEthernet2/0/7')!;assert.equal(moduleOfPort(c,gi),'LC2');
  const pc={...make('workstation',0),id:'pc',name:'PC',modelKey:'optiplex-7010t'} as Device;let b:Board={...blank(),devices:[c,pc]};
  b=plugCable(b,{device:'c',port:gi},{device:'pc',port:'Cu1'},'cat6-ethernet').board!;assert.equal(carrier(b,b.cables[0]),true);

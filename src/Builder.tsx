@@ -290,7 +290,8 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  /** Pulling or inserting a PSU / fan tray is a physical job: run it on the swap bench (real stages, timings, warnings)
      and commit the change to the board at the stage where it really takes effect. Fault toggles (failed) stay instant. */
  function swapFor(before:Device,delta:Partial<Device>,message?:string):boolean{
-  if(!delta.hw||swapJob)return false;
+  // hw (Anatomy), legacy psus / pulledFan (360° viewer and older panels) all describe the same physical bays
+  if(!(delta.hw||delta.psus||'pulledFan' in delta)||swapJob)return false;
   const after={...before,...delta},commit=()=>{const b=boardRef.current??board;update({...b,devices:b.devices.map(x=>x.id===before.id?{...x,...delta}:x)},message);};
   const pb=psuBaysOf(before),pa=psuBaysOf(after);
   for(const b0 of pb){const b1=pa.find(x=>x.slot===b0.slot);if(!b1||b0.installed===b1.installed)continue;
@@ -476,10 +477,12 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  const rackX0=(r:BoardRack,i:number)=>rackX(i)+(RACK_W-(fwOf(r)+RAIL*2))/2;
  /* 0U PDUs: vertical strips in the rack's rear side channels. `side` is as seen from the rear (where they are worked on):
     left = feed A, right = feed B; the front elevation mirrors them. Drawn at true length (AP8868 = 1,829 mm). */
- const ZERO_U_MM=1829,isZeroUDev=(d:Pick<Device,'modelKey'|'zeroU'>)=>Boolean(d.zeroU)||d.modelKey==='pdu-0u-ap8868';
- const zeroUScale=(r:BoardRack,d:Device)=>{const h=panelSpec(d).h||600;return Math.min(r.units*uhOf(r),ZERO_U_MM/(r.standard==='orv3'?48:44.45)*uhOf(r))/h;};
+ const ZERO_U_MM=1829,ZERO_U_W_MM=56,isZeroUDev=(d:Pick<Device,'modelKey'|'zeroU'>)=>Boolean(d.zeroU)||d.modelKey==='pdu-0u-ap8868';
+ /** [x, y] scale that draws the strip at its real 56 × 1,829 mm in this rack's units (the panel art is not to scale). */
+ const zeroUScale2=(r:BoardRack,d:Device):[number,number]=>{const ps=panelSpec(d),mmU=(r.standard==='orv3'?48:44.45)/uhOf(r);return [ZERO_U_W_MM/mmU/(ps.w||44),Math.min(r.units*uhOf(r),ZERO_U_MM/mmU)/(ps.h||600)];};
+ const zeroUScale=(r:BoardRack,d:Device)=>zeroUScale2(r,d)[1];
  const zeroUSideAt=(r:BoardRack,i:number,cx:number):'left'|'right'=>{const mid=rackX0(r,i)+(fwOf(r)+RAIL*2)/2,left=cx<mid;return dcSide==='rear'?(left?'left':'right'):(left?'right':'left');};
- const zeroUX=(r:BoardRack,i:number,side:'left'|'right',d:Device)=>{const w=panelSpec(d).w*zeroUScale(r,d),visLeft=dcSide==='rear'?side==='left':side==='right';return visLeft?rackX0(r,i)-w/2-4:rackX0(r,i)+fwOf(r)+RAIL*2+w/2+4;};
+ const zeroUX=(r:BoardRack,i:number,side:'left'|'right',d:Device)=>{const w=panelSpec(d).w*zeroUScale2(r,d)[0],visLeft=dcSide==='rear'?side==='left':side==='right';return visLeft?rackX0(r,i)-w/2-4:rackX0(r,i)+fwOf(r)+RAIL*2+w/2+4;};
  /** Feed check for moving a 0U PDU: does any device end up with every PSU cord on the same feed? */
  function zeroUFeedWarning(b:Board,pduId:string,side:'left'|'right'):string{
   const feedOf=(id:string)=>{const d=at(b,id);if(!d)return '';return id===pduId?(side==='left'?'A':'B'):d.zeroU?(d.zeroU.side==='left'?'A':'B'):/(^|[^a-z])b([^a-z]|$)|feed\s*b|-b$/i.test(d.name)?'B':'A';};
@@ -522,7 +525,9 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  /** Rack slot under a device-center point in Data Center map coordinates. */
  function rackTarget(dev:Device,cx:number,cy:number,b:Board):{i:number;unit:number;why:string;side?:'left'|'right'}|null{
   const i=b.racks.findIndex((_,k)=>cx>=rackX(k)-10&&cx<=rackX(k)+RACK_W+10);if(i<0)return null;
-  const u=deviceUnits(dev),r=b.racks[i];if(isZeroUDev(dev)){const side=zeroUSideAt(r,i,cx),taken=b.devices.find(x=>x.id!==dev.id&&x.rack===r.id&&x.zeroU?.side===side);return {i,unit:1,side,why:taken?`The ${side==='left'?'left (feed A)':'right (feed B)'} channel of ${r.name} already holds ${taken.name}.`:''};}if(!u)return {i,unit:1,why:`${dev.name} is not rack-mountable`};
+  const u=deviceUnits(dev),r=b.racks[i];if(isZeroUDev(dev)){const want=zeroUSideAt(r,i,cx),holder=(sd:'left'|'right')=>b.devices.find(x=>x.id!==dev.id&&x.rack===r.id&&x.zeroU?.side===sd),other=want==='left'?'right':'left';
+   // Default to the free channel: the one under the cursor, else the other side; refuse only when both are full.
+   const side=!holder(want)?want:!holder(other)?other:want,taken=holder(side);return {i,unit:1,side,why:taken?`Both side channels of ${r.name} are full (${holder('left')?.name} on A, ${holder('right')?.name} on B).`:''};}if(!u)return {i,unit:1,why:`${dev.name} is not rack-mountable`};
   const topIndex=Math.round((cy-u*uhOf(r)/2-RACK_TOP)/uhOf(r)),unit=Math.max(1,Math.min(r.units-u+1,r.units-topIndex-u+1));
   return {i,unit,why:mountIssue(b,dev,r.id,unit)||depthFit(dev,r).refuse};
  }
@@ -575,8 +580,8 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
     if(!taken.some(t=>b[0]<t[2]&&b[2]>t[0]&&b[1]<t[3]&&b[3]>t[1])){x.x=px;x.y=py;break;}
    }
   }
-  if(view==='dc'&&pos){const slot=rackSlotAt(x,pos.x,pos.y,board);if(typeof slot==='string')note(slot);else if(slot){x.rack=slot.rack;x.unit=slot.unit;if(slot.side)x.zeroU={side:slot.side};}}
-  update({...board,devices:[...board.devices,x]},`${k==='router'&&!isUnifi(x)?'Router interfaces start shut down, as on real IOS-XE — use no shutdown (Config tab or CLI). ':''}Added ${x.name}${x.rack?` in ${board.racks.find(r=>r.id===x.rack)?.name} at U${x.unit}`:''}. ${board.devices.length?'Drag from one of its port dots to another device to cable it.':'Add a second device, then drag between port dots to cable them.'}`);
+  if(view==='dc'&&pos){const slot=rackSlotAt(x,pos.x,pos.y,board);if(typeof slot==='string')note(slot);else if(slot){x.rack=slot.rack;x.unit=slot.unit;if(slot.side){x.zeroU={side:slot.side};x.name=`PDU ${slot.side==='left'?'A':'B'}${board.devices.filter(v=>v.zeroU?.side===slot.side).length+1}`;}}}
+  update({...board,devices:[...board.devices,x]},`${k==='router'&&!isUnifi(x)?'Router interfaces start shut down, as on real IOS-XE — use no shutdown (Config tab or CLI). ':''}Added ${x.name}${x.rack?` in ${board.racks.find(r=>r.id===x.rack)?.name} ${x.zeroU?`0U in the ${x.zeroU.side==='left'?'left rear channel (feed A)':'right rear channel (feed B)'}`:`at U${x.unit}`}`:''}. ${board.devices.length?'Drag from one of its port dots to another device to cable it.':'Add a second device, then drag between port dots to cable them.'}`);
   setPick(x.id);setConfigPort('');setChassisOpen(false);setPlacement('');setUnit('1');setFocus(null);
   return x.id;
  }
@@ -733,9 +738,9 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
   const t=stackTier(board,dev);
   return [t.root.x+t.index*12,t.root.y-t.index*(panelSpec(dev).h+22)];
  };
- const devScale=(dev:Device)=>{if(view!=='dc'||!dev.zeroU)return 1;const r=board.racks.find(q=>q.id===dev.rack);return r?zeroUScale(r,dev):1;};
+ const devScale2=(dev:Device):[number,number]=>{if(view!=='dc'||!dev.zeroU)return [1,1];const r=board.racks.find(q=>q.id===dev.rack);return r?zeroUScale2(r,dev):[1,1];};
  const portCoords=(dev:Device,port:string):[number,number]=>{
-  const [x,y]=nodeCoords(dev),[dx,dy]=faceplatePort(dev,port),k=devScale(dev);return [x+dx*k,y+dy*k];
+  const [x,y]=nodeCoords(dev),[dx,dy]=faceplatePort(dev,port),[kx,ky]=devScale2(dev);return [x+dx*kx,y+dy*ky];
  };
  const stackCandidates=d?board.devices.filter(x=>x.id!==d.id&&!chain.some(m=>m.id===x.id)):[];
  const benchStacks=board.devices.filter(x=>!x.rack&&(!x.stackOn||Boolean(at(board,x.stackOn)?.rack)));
@@ -778,7 +783,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
   onPointerMove:(e:React.PointerEvent<HTMLButtonElement>)=>{const g2=paletteDrag.current;if(!g2||g2.pid!==e.pointerId)return;if(!g2.moved&&Math.hypot(e.clientX-g2.sx,e.clientY-g2.sy)<6)return;if(!g2.moved){startCoach();ghostKey.current='';}g2.moved=true;const r=mapStage.current?.getBoundingClientRect(),q=clientToSvg(e.clientX,e.clientY);if(!r)return;
    const x=e.clientX-r.left,y=e.clientY-r.top,inMap=x>=0&&y>=0&&x<=r.width&&y<=r.height;
    // Only a change of verdict (in/out of map, or a different rack slot in Data Center) re-renders the board; plain motion is a style write.
-   const tg=view==='dc'&&q?rackTarget(libDevice(g2.item),q.x,q.y,board):null,k=`${inMap}|${tg?`${tg.i}:${tg.unit}:${tg.why}`:''}`;
+   const tg=view==='dc'&&q?rackTarget(libDevice(g2.item),q.x,q.y,board):null,k=`${inMap}|${tg?`${tg.i}:${tg.unit}:${tg.side??''}:${tg.why}`:''}`;
    if(k!==ghostKey.current||!ghostEl.current){ghostKey.current=k;setGhost({item:g2.item,x,y,sx:q?.x,sy:q?.y});}else{ghostEl.current.style.left=`${x}px`;ghostEl.current.style.top=`${y}px`;}},
   onPointerUp:(e:React.PointerEvent<HTMLButtonElement>)=>{const g2=paletteDrag.current;paletteDrag.current=null;setGhost(null);if(!g2||g2.pid!==e.pointerId)return;if(g2.moved&&mapStage.current)dropPalette(e.clientX,e.clientY,g2.item);else addDevice(g2.item.kind,undefined,g2.item.model);},
   onPointerCancel:()=>{paletteDrag.current=null;setGhost(null);},
@@ -1221,7 +1226,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
         <rect x={x0+2} y={RACK_TOP} width={RAIL-6} height={h} className="rack-rail"/><rect x={x0+RAIL+RACK_FACE_W+4} y={RACK_TOP} width={RAIL-6} height={h} className="rack-rail"/>
        </g>;})}
        {view==='dc'&&(()=>{const probe=dcDrag?{dev:at(board,dcDrag.id),x:dcDrag.x,y:dcDrag.y}:ghost&&ghost.sx!==undefined&&ghost.sy!==undefined?{dev:libDevice(ghost.item),x:ghost.sx,y:ghost.sy}:null;if(!probe?.dev)return null;const dev=probe.dev,t=rackTarget(dev,probe.x,probe.y,board);if(!t)return <text x={stagingX+RACK_W/2} y={RACK_TOP-4} textAnchor="middle" className="slot-label">Release to place on the staging bench</text>;const r=board.racks[t.i];
-        if(t.side){const k=zeroUScale(r,dev),w=panelSpec(dev).w*k,h=(panelSpec(dev).h||600)*k,cx=zeroUX(r,t.i,t.side,dev),cy=RACK_TOP+r.units*uhOf(r)/2,fw=t.why?'':zeroUFeedWarning(board,dev.id,t.side);return <g className={t.why?'slot-preview blocked':fw?'slot-preview caution':'slot-preview'} data-slot-preview={t.why?'blocked':fw?'caution':'ok'}><rect x={cx-w/2} y={cy-h/2} width={w} height={h}/><text x={cx} y={RACK_TOP-6} textAnchor="middle" className="slot-label">{t.why||`0U · ${t.side==='left'?'left channel · feed A':'right channel · feed B'} (as seen from the rear)`}</text>{fw&&<text x={cx} y={RACK_TOP+r.units*uhOf(r)+16} textAnchor="middle" className="slot-label slot-warn">{`⚠ ${fw}`}</text>}</g>;}
+        if(t.side){const [kx,k]=zeroUScale2(r,dev),w=panelSpec(dev).w*kx,h=(panelSpec(dev).h||600)*k,cx=zeroUX(r,t.i,t.side,dev),cy=RACK_TOP+r.units*uhOf(r)/2,fw=t.why?'':zeroUFeedWarning(board,dev.id,t.side);return <g className={t.why?'slot-preview blocked':fw?'slot-preview caution':'slot-preview'} data-slot-preview={t.why?'blocked':fw?'caution':'ok'}><rect x={cx-w/2} y={cy-h/2} width={w} height={h}/><text x={cx} y={RACK_TOP-6} textAnchor="middle" className="slot-label zerou-label" style={{fontSize:`${Math.max(12,Math.min(40,13/Math.max(.2,kScale))).toFixed(1)}px`}}>{t.why||`0U · ${t.side==='left'?'left channel · feed A':'right channel · feed B'} (as seen from the rear)`}</text>{fw&&<text x={cx} y={RACK_TOP+r.units*uhOf(r)+16} textAnchor="middle" className="slot-label slot-warn" style={{fontSize:`${Math.max(12,Math.min(40,13/Math.max(.2,kScale))).toFixed(1)}px`}}>{`⚠ ${fw}`}</text>}</g>;}
         const u=Math.max(1,deviceUnits(dev)),U_H=uhOf(r),y0=RACK_TOP+(r.units-(t.unit+u-1))*U_H;
         // Fit passes: say what the rack would look like with this device in it (PDU headroom, airflow) before the user lets go.
         const sp=specFor(dev),depth=sp?.dimensionsMm?.d,kg=sp?.weightKg,deep=depthFit(dev,r).warn;
@@ -1245,7 +1250,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
        {view==='dc'&&dcSide==='front'&&<g className="dc-cables">{cableLayer}</g>}
        {[...board.devices].sort((u,v)=>{const lift=(d:Device)=>(dragId===d.id||dcDrag?.id===d.id?4:0)+(focusDevice?.id===d.id?2:0)+(hoverDev===d.id?1:0);return stackTier(board,u).index-stackTier(board,v).index||lift(u)-lift(v);}).map(x=>{
         const [nx,ny]=nodeCoords(x),tier=stackTier(board,x),base=stackRoot(board,x),inRack=view==='dc'&&board.racks.some(r=>r.id===x.rack)&&Boolean(deviceUnits(x))&&dcDrag?.id!==x.id;
-        return <g key={x.id} data-device={x.id} className={`schematic-device${dragId===x.id||dcDrag?.id===x.id?' is-dragging':''}${multi.includes(stackRoot(board,x).id)?' is-multi':''}`} transform={`translate(${nx} ${ny})${devScale(x)!==1?` scale(${devScale(x).toFixed(4)})`:''}`} onPointerEnter={e=>{setHoverDev(x.id);anchorFromDom(x.id,e.currentTarget);}} onPointerMove={clearHoverTimer} onPointerLeave={()=>{setHoverDev(h=>h===x.id?'':h);scheduleHoverClose();}}>
+        return <g key={x.id} data-device={x.id} className={`schematic-device${dragId===x.id||dcDrag?.id===x.id?' is-dragging':''}${multi.includes(stackRoot(board,x).id)?' is-multi':''}`} transform={`translate(${nx} ${ny})${devScale2(x)[1]!==1?` scale(${devScale2(x).map(v=>v.toFixed(4)).join(' ')})`:''}`} onPointerEnter={e=>{setHoverDev(x.id);anchorFromDom(x.id,e.currentTarget);}} onPointerMove={clearHoverTimer} onPointerLeave={()=>{setHoverDev(h=>h===x.id?'':h);scheduleHoverClose();}}>
          <g onContextMenu={e=>onCtx(e,{kind:'device',id:x.id})} role="button" tabIndex={0} aria-label={'Select '+x.name} aria-pressed={pick===x.id} onDoubleClick={()=>{if(!connecting)showChassis(x.id);}}
           onPointerDown={e=>{
            if(e.button!==0)return;e.stopPropagation();dismissHoverNow();

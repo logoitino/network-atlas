@@ -61,7 +61,7 @@ test('unconfigured variant + typing every guide step into the consoles rebuilds 
   for(const d of r.board.devices)if(configurableByCli(d)&&flavorOf(d)==='ios')assert.equal(unsavedChanges(d),0,`${t}: ${d.name} saved`);
   const crit=capacityReport(r.board).limits.filter(l=>l.severity==='critical');assert.deepEqual(crit.map(l=>l.title),[],`${t}: capacity`);
   // UI-only devices (web UI / controller) are the only steps that use apply
-  for(const s of p.buildGuide!.filter(x=>x.apply&&x.device&&['console','base','l2','l3','services','endpoints'].includes(x.phase))){const d=p.board.devices.find(x=>x.id===s.device)!;assert.ok(!configurableByCli(d)||(flavorOf(d)==='ftd'&&/firewall policy/.test(s.title)),`${t}: ${d.name} (${flavorOf(d)}) needs a UI/apply step`);}
+  for(const s of p.buildGuide!.filter(x=>x.apply&&x.device&&['console','base','l2','l3','services','endpoints'].includes(x.phase))){const d=p.board.devices.find(x=>x.id===s.device)!;assert.ok(!configurableByCli(d)||(flavorOf(d)==='ftd'&&/firewall policy/.test(s.title))||(/out-of-band management/.test(s.title)&&!['ios','nxos','eos','junos','aruba'].includes(flavorOf(d))),`${t}: ${d.name} (${flavorOf(d)}) needs a UI/apply step`);}
   for(const s of p.buildGuide!)assert.ok(s.apply||(s.cli&&s.cli.length),`${t}: step '${s.title}' has neither CLI nor apply`);
  }
 });
@@ -211,4 +211,17 @@ test('audit 35/36/29/24: camera PD class from datasheets, 10G NIC speed, accurat
  const h=planNetwork(defaultRequest('home'));const lap=h.board.devices.filter(d=>/LAPTOP/.test(d.name));
  assert.ok(lap.length&&lap.every(d=>d.net?.wifi&&!h.board.cables.some(c=>c.a.device===d.id||c.b.device===d.id)&&d.net.lease));
  assert.deepEqual(h.checks.filter(c=>!c.ok).map(c=>c.label),[]);
+});
+
+test('data center: out-of-band management on every fabric switch Mgmt0 (management VRF), no management over the fabric',()=>{
+ for(const vendor of ['cisco','mixed','juniper','aruba','arista'] as const){
+  const p=planNetwork({...defaultRequest('data-center'),vendor}),b=p.board,ms=b.devices.find(d=>d.name==='MGMT-SW-1')!;
+  const fab=b.devices.filter(d=>/^(leaf|spine|border-leaf)-/.test(d.name));
+  for(const d of fab){const m=(d.net as {mgmt?:{ip:string;gateway:string}}).mgmt;assert.ok(m?.ip&&m.gateway==='10.99.0.1',`${vendor}: ${d.name} mgmt`);
+   assert.ok(b.cables.some(c=>(c.a.device===d.id&&c.a.port==='Mgmt0'&&c.b.device===ms.id)||(c.b.device===d.id&&c.b.port==='Mgmt0'&&c.a.device===ms.id)),`${vendor}: ${d.name} Mgmt0 cabled to MGMT-SW-1`);}
+  assert.ok(!fab.some(d=>d.net?.svis?.['999']),`${vendor}: no in-band management SVI`);
+  assert.ok(!b.cables.some(c=>[c.a.device,c.b.device].includes(ms.id)&&[c.a.device,c.b.device].some(id=>/^leaf-/.test(b.devices.find(d=>d.id===id)!.name))&&c.a.port!=='Mgmt0'&&c.b.port!=='Mgmt0'),`${vendor}: MGMT-SW-1 not uplinked into the fabric`);
+  assert.deepEqual(p.checks.filter(c=>!c.ok).map(c=>c.label),[],vendor);
+  assert.ok(p.checks.some(c=>/mgmt0 \(out-of-band\)/.test(c.label)));
+ }
 });

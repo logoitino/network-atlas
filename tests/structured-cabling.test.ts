@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {blank,carrier,make,ports,type Board,type Device} from '../src/board.ts';
+import {blank,carrier,make,ports,type Board,type Device,dataPorts} from '../src/board.ts';
 import {plugCable} from '../src/liveGuide.ts';
 import {CABLE_TYPES,type CableType} from '../src/cabling.ts';
 import {CABLE_SPEC,cableSpec,cableSpecLines,dacAwg} from '../src/cableSpec.ts';
@@ -35,11 +35,11 @@ test('PSU detail: real PIDs, rating, input and airflow options; mixed or wrong a
 
 test('structured cabling: keystone panels pass copper end to end, fibre cassettes, TIA-606 labels, pinouts and polarity', ()=>{
  const p={...make('patch',0),id:'pp',name:'PP-A01',modelKey:'cat6a-24-stp'} as Device,s={...make('switch',1),id:'s',name:'S'} as Device,pc={...make('workstation',2),id:'pc',name:'PC'} as Device;
- assert.equal(ports(p).length,24);assert.equal(jackLegend(panelSpec(p).jacks[6]),'7');
+ assert.equal(dataPorts(p).length,24);assert.equal(jackLegend(panelSpec(p).jacks[6]),'7');
  let b:Board={...blank(),devices:[p,s,pc]};b=plugCable(b,{device:'s',port:'Cu1'},{device:'pp',port:'Cu1'},'cat6a-ethernet').board!;b=plugCable(b,{device:'pp',port:'Cu2'},{device:'pc',port:'Cu1'},'cat6a-ethernet').board!;
  assert.ok(b.cables.every(c=>carrier(b,c)));
- const f={...make('patch',0),modelKey:'fhd-1u-4cas'} as Device;assert.equal(ports(f).length,24);assert.equal(PATCH_SPEC['fhd-1u-4cas'].cassettes!.length,4);
- assert.equal(ports({...make('patch',0),modelKey:'hcm-1u'} as Device).length,0);
+ const f={...make('patch',0),modelKey:'fhd-1u-4cas'} as Device;assert.equal(dataPorts(f).length,24);assert.equal(PATCH_SPEC['fhd-1u-4cas'].cassettes!.length,4);
+ assert.equal(dataPorts({...make('patch',0),modelKey:'hcm-1u'} as Device).length,0);
  assert.equal(tia606Label('AB01',42,7,'1A'),'1A.AB01-42:07');
  const B=keystonePinout('T568B'),A=keystonePinout('T568A');assert.equal(B[0].colour,'white/orange');assert.equal(A[0].colour,'white/green');assert.equal(B[3].colour,A[3].colour,'pins 4/5 are the same blue pair');
  assert.equal(mpoPolarity('B').map[0],12);assert.equal(mpoPolarity('A').map[0],1);assert.equal(mpoPolarity('C').map[0],2);
@@ -60,7 +60,7 @@ test('GB300 NVL72 rack: trays, NVLink switch trays, HPR shelves, liquid loop, 80
  const tray=b.devices.find(d=>d.modelKey==='gb300-compute-tray')!;assert.equal(portMaxRate(tray,'Fo1'),800000);assert.equal(moduleOfPort(tray,'Fo3'),'CX8-3');
  assert.ok(moduleSlots(tray).some(m=>m.slot==='DPU'));assert.ok(deviceComponents(tray).some(c=>c.kind==='bmc'));
  assert.equal(ports({...make('switch',0),modelKey:'sn5600'} as Device).filter(p=>p.startsWith('Fo')).length,65);
- assert.equal(ports({...make('switch',0),modelKey:'q3400'} as Device).length,144,'72 twin-port OSFP cages × 2 logical 800G ports (NVOS swNp1/swNp2)');
+ assert.equal(dataPorts({...make('switch',0),modelKey:'q3400'} as Device).length,144,'72 twin-port OSFP cages × 2 logical 800G ports (NVOS swNp1/swNp2)');
 });
 
 test('GB300 NVL72 pod: 144 GPUs, 2 NVLink domains, lossless RoCE fabric → cross-rack collective is fabric-bound with PFC, no drops', async ()=>{

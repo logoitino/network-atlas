@@ -36,5 +36,12 @@ test('OSPF: dead interval 40 s by default when the link stays up; BFD cuts it to
  const L=newLab();place(L,'router','R1','c8300');place(L,'router','R2','c8300');cable(L,'r1','Cu1','r2','Cu1');
  dev(L,'r1').net={ifaces:{Cu1:{ip:'10.1.0.1',mask:'255.255.255.252'}},ospf:{pid:1,networks:[{net:'10.1.0.0',wildcard:'0.0.0.3',area:0}]}} as never;
  dev(L,'r2').net={ifaces:{Cu1:{ip:'10.1.0.2',mask:'255.255.255.252'}},ospf:{pid:1,networks:[{net:'10.1.0.0',wildcard:'0.0.0.3',area:0}]}} as never;
- const o=convergenceOf(L.b).find(x=>x.kind==='ospf');assert.ok(o&&o.failoverMs===40200,JSON.stringify(o));
+ const o=convergenceOf(L.b).find(x=>x.kind==='ospf');assert.ok(o&&o.failoverMs===40050,JSON.stringify(o)); /* dead 40 s + default SPF start 50 ms */
  (dev(L,'r1').net!.ifaces!.Cu1 as {bfd?:boolean}).bfd=true;assert.ok(convergenceOf(L.b).find(x=>x.kind==='ospf')!.failoverMs<1000);});
+
+test('CLI shapes: BFD timers {tx,rx,mult}, OSPF spf throttle start, BGP timers {keepalive,hold}',()=>{
+ const L=newLab();place(L,'router','R1','c8300');place(L,'router','R2','c8300');cable(L,'r1','Cu1','r2','Cu1');
+ const nb=(ip:string,asn:number)=>({ip,remoteAs:asn,timers:{keepalive:3,hold:9}});
+ dev(L,'r1').net={ifaces:{Cu1:{ip:'10.1.0.1',mask:'255.255.255.252',bfd:true,bfdTimers:{tx:300,rx:300,mult:3}}},ospf:{pid:1,spf:{start:100},networks:[{net:'10.1.0.0',wildcard:'0.0.0.3',area:0}]},bgp:{asn:65001,neighbors:[nb('10.1.0.2',65002)],networks:[]}} as never;
+ dev(L,'r2').net={ifaces:{Cu1:{ip:'10.1.0.2',mask:'255.255.255.252'}},ospf:{pid:1,networks:[{net:'10.1.0.0',wildcard:'0.0.0.3',area:0}]},bgp:{asn:65002,neighbors:[nb('10.1.0.1',65001)],networks:[]}} as never;
+ const cv=convergenceOf(L.b);assert.equal(cv.find(x=>x.kind==='ospf')!.failoverMs,900+100);assert.equal(cv.find(x=>x.kind==='bgp')!.failoverMs,9000);});

@@ -39,6 +39,8 @@ export const modelPorts=(modelKey:string|undefined):readonly string[]|undefined=
 export const basePorts=(d:Pick<Device,'kind'|'modelKey'>):readonly string[]=>modelPorts(d.modelKey)??catalog[d.kind].ports;
 /** Every simulated data port of this exact model: legacy slots first, then Cu5…/Fo3… for the rest of the faceplate. */
 export const ports=(d:Pick<Device,'kind'|'modelKey'|'reference'>):readonly string[]=>d.kind==='workstation'&&!d.modelKey?catalog.workstation.ports:panelSlots(d,basePorts(d));
+/** Data ports only: ports(d) minus the out-of-band management jack Mgmt0 (capacity, utilisation, datasheet counts). */
+export const dataPorts=(d:Device):readonly string[]=>ports(d).filter(p=>p!=='Mgmt0');
 /** Legacy slot lane from the slot name (Fo = transceiver/fiber lane, Cu = copper lane). Prefer portMedium for physical behaviour. */
 export const medium=(p:string)=>p.startsWith('Fo')?'fiber':'copper';
 /** Physical medium of a slot on this model: RJ-45 jacks are copper; SFP/QSFP cages and LC adapters take optics/DAC

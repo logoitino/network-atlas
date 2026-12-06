@@ -74,7 +74,8 @@ test('console, management, USB and power jacks are never simulated data slots', 
   for(const j of panelSpec(d).jacks){
    const data=j.type==='rj45'&&j.conn==='RJ45';
    const service=!data&&(/console|debug|vga|inlet|power (cube|input)|dc power/i.test(j.label)||j.type==='usb'||j.conn==='USB'||(j.conn==='management'&&!(d.kind==='server'&&/idrac|ilo|bmc|management/i.test(j.label))));
-   if(service)assert.equal(j.slot,undefined,`${tag(d)} ${j.label} must not be a data slot`);
+   if(service&&j.slot!=='Mgmt0')assert.equal(j.slot,undefined,`${tag(d)} ${j.label} must not be a data slot`);
+   if(j.slot==='Mgmt0')assert.ok(/management|mgmt|mgt|em0|fxp0|eth0|ma1/i.test(j.label),`${tag(d)} Mgmt0 is the OOB management jack`);
   }
  }
 });

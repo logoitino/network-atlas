@@ -113,7 +113,7 @@ export function commissioningSteps(target:Board,probes:Probe[],cabIn?:ReturnType
  const cores=net.filter(d=>/^(CORE|spine)-?\d/i.test(d.name)&&(d.net?.ipRouting||d.net?.bgp)).sort((a,z)=>a.name.localeCompare(z.name,'en',{numeric:true}));
  if(cores.length>=2){const c=cores[0];
   // probes to the core's own addresses, or from/to hosts single-homed to it, cannot survive its reload
-  const own=new Set([...Object.values(c.net?.ifaces??{}).map(i=>i.ip),...Object.values(c.net?.svis??{}).map(i=>i.ip),...Object.values(c.net?.loopbacks??{}).map(i=>i.ip)].filter(Boolean) as string[]);
+  const own=new Set([...Object.values(c.net?.ifaces??{}).map(i=>i.ip),...Object.values(c.net?.svis??{}).map(i=>i.ip),...Object.values(c.net?.loopbacks??{}).map(i=>i.ip),(c.net as {mgmt?:{ip?:string}}|undefined)?.mgmt?.ip].filter(Boolean) as string[]); // incl. its OOB mgmt0 address
   const single=new Set(target.devices.filter(d=>!isNet(d)&&d.kind!=='patch').filter(d=>{const ps=target.cables.filter(x=>x.a.device===d.id||x.b.device===d.id).map(x=>x.a.device===d.id?x.b.device:x.a.device);return ps.length>0&&ps.every(p=>p===c.id);}).map(d=>d.id));
   const skip=(p:Probe)=>p.from===c.id||p.target===c.name||(p.ip!==undefined&&own.has(p.ip))||single.has(p.from)||[...single].some(id=>{const d=at(target,id);return d&&(p.target===d.name||(p.ip!==undefined&&hostAddressOf(d).ip===p.ip));});
   const singleNames=[...single].map(id=>at(target,id)!.name);

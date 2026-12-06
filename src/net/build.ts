@@ -86,7 +86,8 @@ export function inferDesign(b:Board):Design{
  const p2p:Design['p2p']=[];let t=0;const tBase=dc?'10.200.0.0':'10.255.0.0';const linkSeen=new Set<string>();
  const taken=new Set<string>();for(const d of b.devices)if(P.has(d.id))for(const f of Object.values(d.net?.ifaces??{}))if(f.ip&&f.mask){const nt=n2(f.ip).map((x,i)=>x&n2(f.mask!)[i]).join('.');for(let k=0;k<2**(32-len(f.mask));k++)taken.add(ipAdd(nt,k));}
  const partner=(ip:string,mask:string)=>{const net=n2(ip).map((x,i)=>x&n2(mask)[i]).join('.');return len(mask)===31?ipAdd(net,ip===net?1:0):[1,2].map(k=>ipAdd(net,k)).find(x=>x!==ip)!;};
- for(const a of l3)for(const n of N(a)){const cf=carrier.includes(n.peer)?n.peer.net?.ifaces?.[n.peerPort]:undefined;if(cf?.ip&&cf.mask){p2p.push({a,pa:n.port,b:n.peer,pb:n.peerPort,ipA:partner(cf.ip,cf.mask),ipB:cf.ip,mask:cf.mask});continue;}
+ for(const a of l3)for(const n of N(a)){if(n.port==='Mgmt0'||n.peerPort==='Mgmt0')continue; // OOB management cabling is never a routed core link
+  const cf=carrier.includes(n.peer)?n.peer.net?.ifaces?.[n.peerPort]:undefined;if(cf?.ip&&cf.mask){p2p.push({a,pa:n.port,b:n.peer,pb:n.peerPort,ipA:partner(cf.ip,cf.mask),ipB:cf.ip,mask:cf.mask});continue;}
   if(!L3.has(n.peer.id))continue;const k=[a.id+'|'+n.port,n.peer.id+'|'+n.peerPort].sort().join('~');if(linkSeen.has(k))continue;linkSeen.add(k);
   // a parallel L2 link between two gateway switches of the same block stays L2 (HSRP hellos); other L3–L3 links are routed /31s
   while(taken.has(ipAdd(tBase,2*t))||taken.has(ipAdd(tBase,2*t+1)))t++; // skip /31s the carrier/provider already uses

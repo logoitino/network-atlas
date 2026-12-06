@@ -49,7 +49,7 @@ function capacityReportInner(b:Board):CapacityReport{
  const dc=b.racks.some(r=>r.standard==='orv3')||b.devices.some(d=>{const r=deviceRole(d,b);return r==='rsw'||r==='fabric';});
  for(const d of net){
   if(deviceRole(d,b)==='internet'||/carrier/i.test(d.name))continue; // ISP / carrier gear is not yours to size
-  const my=ranks.get(d.id)!,ls=links(d.id),total=ports(d).length,used=new Set(ls.map(l=>l.port)).size,pct=total?Math.round(used/total*100):0,notes:string[]=[];
+  const my=ranks.get(d.id)!,ls=links(d.id),total=ports(d).filter(p=>p!=='Mgmt0').length,used=new Set(ls.map(l=>l.port)).size,pct=total?Math.round(used/total*100):0,notes:string[]=[];
   const upL=ls.filter(l=>NET.has(l.peer.kind)&&ranks.get(l.peer.id)!<my),accL=ls.filter(l=>HOST.has(l.peer.kind)||(NET.has(l.peer.kind)&&ranks.get(l.peer.id)!>my));
   const g=(list:Link[])=>Math.round(list.reduce((s,l)=>s+Math.min(rate(d,l.port),rate(l.peer,l.peerPort)),0)/100)/10;
   const uplinkGbps=g(upL),accessGbps=g(accL),hostG=g(ls.filter(l=>HOST.has(l.peer.kind)));

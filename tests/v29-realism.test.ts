@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {blank,carrier,make,type Board,type Device} from '../src/board.ts';
+import {blank,carrier,make,type Board,type Device,dataPorts} from '../src/board.ts';
 import {plugCable} from '../src/liveGuide.ts';
 import {linkDetail,deviceOnline,poweredDownModules,thermalShutdown} from '../src/hardware.ts';
 import {portStat} from '../src/portTelemetry.ts';
@@ -60,12 +60,22 @@ test('optics DOM per lane; swap poses and hot-swap rules; power health (fans, PS
 
 test('v29b: printed port numbers ignore label notes (PoE per port), vendor breakout names, Q3400 twin ports, pull tabs, bend radius', async ()=>{
  const {frontPortNumber}=await import('../src/panels.ts');const {poePort}=await import('../src/portTelemetry.ts');const {breakoutPortName}=await import('../src/references.ts');
- const {pullTabColour}=await import('../src/optics.ts');const {sceneCableCurve,curveMinRadius}=await import('../src/sceneCableAnchors.ts');const T=await import('three');const {ports}=await import('../src/board.ts');
+ const {pullTabColour}=await import('../src/optics.ts');const {sceneCableCurve,curveMinRadius}=await import('../src/sceneCableAnchors.ts');const T=await import('three');const {ports,dataPorts}=await import('../src/board.ts');
  assert.equal(frontPortNumber('Port 3 (GbE PoE+ 30 W)'),3);assert.equal(frontPortNumber('Ethernet15 (5G · PoE PD in, up to 90 W)'),15);
  const u=dev('u','switch','usw-pro-max-24-poe');assert.ok(['Cu1','Cu9','Cu24'].every(p=>poePort(u,p)));const l8=dev('l','switch','usw-lite-8-poe');assert.equal(poePort(l8,'Cu4'),true);assert.equal(poePort(l8,'Cu5'),false);
- const q=dev('q','switch','q3400');assert.equal(ports(q).length,144);assert.match(panelSpec(q).jacks.find(j=>j.slot==='Fo46')!.label,/^sw23p2 /);
+ const q=dev('q','switch','q3400');assert.equal(dataPorts(q).length,144);assert.match(panelSpec(q).jacks.find(j=>j.slot==='Fo46')!.label,/^sw23p2 /);
  assert.equal(breakoutPortName({kind:'switch',modelKey:'q3400'} as never,'Fo45',1),'sw23p1s1');
  assert.equal(breakoutPortName({kind:'switch',modelKey:'arista-7050dx4-32s'} as never,'Fo1',3),'Ethernet1/3');
  assert.equal(pullTabColour('LR4','cisco').name,'blue');assert.equal(pullTabColour('SR4','arista').name,'black (SR/SR4)');assert.equal(pullTabColour('CWDM4','generic').name,'green');
  const a={point:new T.Vector3(0,.3,0),normal:new T.Vector3(0,0,1)},b={point:new T.Vector3(.6,.25,0),normal:new T.Vector3(0,0,1)};assert.ok(curveMinRadius(sceneCableCurve(a,b,false,.03)).radius>=.03*.9);
+});
+
+test('Mgmt0: real RJ-45 OOB jack on managed switches/routers/firewalls, platform CLI name, Cat6 plugs in, not on UniFi/desktop gear', async ()=>{
+ const {ports,dataPorts}=await import('../src/board.ts');const {realPortName}=await import('../src/references.ts');const {physicalPortForSlot}=await import('../src/physicalPorts.ts');const {jackFor}=await import('../src/panels.ts');
+ const want:[Device['kind'],string,string][]=[['switch','c9300-48p','GigabitEthernet0/0'],['switch','nexus-9336c-fx2','mgmt0'],['switch','arista-7050dx4-32s','Management1'],['switch','ex4300-48p','em0'],['switch','cx6300m-48p','mgmt'],['switch','sn5600','eth0'],['router','mx204','fxp0'],['router','c8300-2n2s-4t2x','GigabitEthernet0'],['firewall','fpr-1140','Management1/1'],['firewall','pa-3220','MGT'],['firewall','fortigate-100f','mgmt']];
+ for(const [k,m,name] of want){const d=dev('x',k,m);assert.ok(ports(d).includes('Mgmt0'),m);assert.equal(ports(d).at(-1),'Mgmt0','listed last');assert.ok(!dataPorts(d).includes('Mgmt0'));assert.equal(realPortName(d,'Mgmt0'),name,m);assert.equal(physicalPortForSlot(d,'Mgmt0')?.connector,'management');assert.ok(jackFor(d,'Mgmt0'));}
+ for(const [k,m] of [['switch','usw-pro-max-24-poe'],['switch','ms120-48lp'],['router','archer-ax55'],['router','udm-pro']] as const)assert.ok(!ports(dev('x',k,m)).includes('Mgmt0'),m);
+ assert.ok(panelSpec(dev('x','switch','c9300-48p'),{side:'rear'}).jacks.some(j=>j.slot==='Mgmt0'&&/^GigabitEthernet0\/0/.test(j.label)),'C9300 Mgmt0 drawn on the rear beside the console');
+ assert.equal(panelSpec(dev('x','firewall','pa-3220'),{side:'rear'}).jacks.filter(j=>/OOB management/.test(j.label)).length,0,'PA-3220: no duplicate rear mgmt (MGT is on the front)');
+ const a=dev('a','switch','c9300-48p'),o=dev('o','switch','c9200-48p');const r=plugCable({...blank(),devices:[a,o]},{device:'a',port:'Mgmt0'},{device:'o',port:'Cu1'},'cat6-ethernet');assert.ok(r.board&&carrier(r.board,r.board.cables[0]),r.reason);
 });

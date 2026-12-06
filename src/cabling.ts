@@ -1,4 +1,5 @@
 import {serviceProblem} from './service.ts';
+import {hasMgmtPort} from './panels.ts';
 import {at,medium,portMedium,ports,type Board,type Cable,type Device,type Endpoint} from './board.ts';
 import type {OpticKind} from './hardware.ts';
 import {endpointConnectorText,physicalPortForSlot,portSupportsSfp28Dac,type PhysicalPort} from './physicalPorts.ts';
@@ -150,7 +151,9 @@ const title=(d:Device,e:Endpoint)=>`${d.name} ${e.port}`;
 function endpointProblem(b:Board,a:Endpoint,z:Endpoint):string{
  const x=at(b,a.device),y=at(b,z.device);
  // the out-of-band management jack (Mgmt0, RJ-45 1G) exists on every managed switch/router/firewall faceplate
- const ok=(d:Device,p:string)=>ports(d).includes(p)||(p==='Mgmt0'&&['switch','router','firewall'].includes(d.kind));
+ // Mgmt0 is a service port on every switch/router/firewall that physically has an OOB jack (panels.withMgmt /
+ // hasMgmtPort); cloud-managed and desktop gear (UniFi, Meraki, home routers) has none.
+ const ok=(d:Device,p:string)=>ports(d).includes(p)||(p==='Mgmt0'&&hasMgmtPort(d));
  return !x||!y||x.id===y.id||!ok(x,a.port)||!ok(y,z.port)?'Choose valid ports on two different devices.':'';
 }
 function takenProblem(b:Board,a:Endpoint,z:Endpoint,type?:CableType):string{

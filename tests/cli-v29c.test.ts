@@ -1,0 +1,77 @@
+/* v29c: LAG hashing, FHRP preempt delay, OSPF/BGP timers + BFD, MLAG heartbeat-interval, management VRF, per-VLAN storm control, CoPP, DTP storage. */
+import assert from 'node:assert/strict';
+import {test} from 'node:test';
+import {dev,board,link,cli,show,host,newRt} from './enterprise-kit.ts';
+import {runningConfig} from '../src/cli/ios.ts';
+import {cliName} from '../src/cli/common.ts';
+import {ports} from '../src/board.ts';
+
+const N=(d:{net?:unknown})=>d.net as Record<string,any>;
+
+test('LAG hash per vendor → net.lagHash (IOS, NX-OS, EOS, Junos, AOS-CX) and Linux bond xmit_hash_policy',()=>{
+ const rt=newRt();let b=board([dev('switch','c','CAT','c9300-48p'),dev('switch','n','N9K','nexus-93180yc-fx3'),dev('switch','e','EOS','arista-7050cx3-32s'),dev('switch','j','EX','ex4300-48p'),dev('switch','a','CX','cx-8325-jl625a'),dev('server','s','SRV','r760')]);
+ b=cli(b,'c',['configure terminal','port-channel load-balance src-dst-mixed-ip-port','end'],rt).b;assert.equal(N(b.devices[0]).lagHash,'src-dst-mixed-ip-port');assert.match(runningConfig(b.devices[0]),/^port-channel load-balance src-dst-mixed-ip-port$/m);
+ assert.match(show(b,'c','show etherchannel load-balance',rt),/src-dst-mixed-ip-port[\s\S]*layer-4/);
+ assert.match(cli(b,'c',['configure terminal','port-channel load-balance banana'],rt).out,/Invalid input/);
+ b=cli(b,'n',['configure terminal','port-channel load-balance src-dst ip-l4port','end'],rt).b;assert.equal(N(b.devices[1]).lagHash,'src-dst-ip-l4port');assert.match(runningConfig(b.devices[1]),/^port-channel load-balance src-dst ip-l4port$/m);
+ b=cli(b,'e',['enable','configure terminal','port-channel load-balance fields ip src-ip dst-ip src-port dst-port','end'],rt).b;assert.equal(N(b.devices[2]).lagHash,'src-dst-ip-l4port');assert.match(runningConfig(b.devices[2]),/^port-channel load-balance fields ip src-ip dst-ip src-port dst-port$/m);
+ b=cli(b,'j',['configure','set forwarding-options enhanced-hash-key family inet layer-3','set forwarding-options enhanced-hash-key family inet layer-4','commit'],rt).b;assert.equal(N(b.devices[3]).lagHash,'src-dst-ip-l4port');assert.match(show(b,'j','show configuration | display set',rt),/enhanced-hash-key family inet layer-4/);
+ b=cli(b,'a',['configure terminal','interface lag 1','hash l3-src-dst','end'],rt).b;assert.equal(N(b.devices[4]).lagHash,'src-dst-ip');assert.match(runningConfig(b.devices[4]),/^interface lag 1\n(?:    .*\n)*?    hash l3-src-dst/m);
+ const r=host(b,'s',['ip link add bond0 type bond mode 802.3ad xmit_hash_policy layer3+4','ip link set bond0 type bond xmit_hash_policy layer2+3'],rt);b=r.b;assert.equal(N(b.devices[5]).hostExtra.bond.xmitHashPolicy,'layer2+3');
+ assert.match(host(b,'s',['cat /proc/net/bonding/bond0'],rt).out,/Transmit Hash Policy: layer2\+3 \(2\)/);
+});
+
+test('HSRP/VRRP preempt delay, OSPF hello/dead + BFD, BGP timers + fall-over bfd, MLAG heartbeat-interval — stored for convergence and rendered',()=>{
+ const rt=newRt();let b=board([dev('switch','c','CAT','c9300-48p'),dev('switch','n','N9K','nexus-93180yc-fx3'),dev('switch','e','EOS','arista-7050cx3-32s')]);
+ b=cli(b,'c',['configure terminal','license boot level network-advantage','ip routing','vlan 10','interface vlan 10','ip address 10.0.10.2 255.255.255.0','standby 10 ip 10.0.10.1','standby 10 priority 110','standby 10 preempt delay minimum 30','ip ospf hello-interval 1','ip ospf dead-interval 4','ip ospf bfd','bfd interval 50 min_rx 50 multiplier 3','exit',
+  'interface Gi1/0/48','no switchport','ip address 10.9.9.1 255.255.255.252','ip ospf hello-interval 2','ip ospf bfd','exit','router ospf 1','network 10.0.0.0 0.255.255.255 area 0','bfd all-interfaces','exit','router bgp 65001','neighbor 10.9.9.2 remote-as 65002','neighbor 10.9.9.2 timers 3 9','neighbor 10.9.9.2 fall-over bfd','end'],rt).b;
+ const d=b.devices[0],n=N(d);assert.equal(n.svis['10'].standby['10'].preemptDelay,30);assert.equal(n.svis['10'].ospfHello,1);assert.equal(n.svis['10'].ospfDead,4);assert.equal(n.ifaces.Cu48.ospfHello,2);assert.equal(n.ifaces.Cu48.bfd,true);assert.equal(n.ospf.bfd,true);
+ const nb=n.bgp.neighbors.find((x:any)=>x.ip==='10.9.9.2');assert.deepEqual(nb.timers,{keepalive:3,hold:9});assert.equal(nb.bfd,true);
+ const rc=runningConfig(d);for(const re of [/ standby 10 preempt delay minimum 30/,/interface Vlan10[\s\S]* ip ospf hello-interval 1\n ip ospf dead-interval 4\n bfd interval 50 min_rx 50 multiplier 3\n ip ospf bfd/,/router ospf 1\n bfd all-interfaces/,/ neighbor 10\.9\.9\.2 timers 3 9/,/ neighbor 10\.9\.9\.2 fall-over bfd/])assert.match(rc,re);
+ assert.match(cli(b,'c',['configure terminal','router bgp 65001','neighbor 10.9.9.2 timers 10 20'],rt).out,/Hold time must be 0 or at least 3/);
+ b=cli(b,'e',['enable','configure terminal','mlag configuration','domain-id M','heartbeat-interval 2000','end'],rt).b;assert.equal(N(b.devices[2]).eos.mlag.heartbeatInterval,2000);assert.match(runningConfig(b.devices[2]),/mlag configuration\n   heartbeat-interval 2000/);
+ b=cli(b,'n',['configure terminal','feature hsrp','feature interface-vlan','vlan 20','interface vlan 20','ip address 10.0.20.2/24','hsrp 20','ip 10.0.20.1','preempt delay minimum 15','end'],rt).b;assert.equal(N(b.devices[1]).svis['20'].standby['20'].preemptDelay,15);assert.match(runningConfig(b.devices[1]),/hsrp 20\n(?:    .*\n)*?    preempt delay minimum 15/);
+});
+
+test('Out-of-band management VRF: IOS-XE Gi0/0 + Mgmt-vrf, NX-OS mgmt0 + vrf context management, EOS Management1 + vrf instance, Junos em0 + mgmt_junos, AOS-CX interface mgmt → net.mgmt; ping vrf / show ip route vrf',()=>{
+ const rt=newRt();let b=board([dev('switch','c','CAT','c9300-48p'),dev('switch','n','N9K','nexus-93180yc-fx3'),dev('switch','e','EOS','arista-7050cx3-32s'),dev('switch','j','EX','ex4300-48p'),dev('switch','a','CX','cx-8325-jl625a'),dev('switch','m','OOB','c9300-48p')]);
+ for(const id of ['c','n','e'])b=link(b,id,'Mgmt0','m',`Gi1/0/${['c','n','e'].indexOf(id)+1}`);
+ b=cli(b,'c',['configure terminal','interface GigabitEthernet0/0','vrf forwarding Mgmt-vrf','ip address 192.168.100.11 255.255.255.0','no shutdown','exit','ip route vrf Mgmt-vrf 0.0.0.0 0.0.0.0 192.168.100.1','end'],rt).b;
+ assert.deepEqual(N(b.devices[0]).mgmt,{vrf:'Mgmt-vrf',ip:'192.168.100.11',mask:'255.255.255.0',gateway:'192.168.100.1'});assert.equal(N(b.devices[0]).ifaces?.Mgmt0,undefined,'mgmt port is not a data interface');
+ let rc=runningConfig(b.devices[0]);assert.match(rc,/^interface GigabitEthernet0\/0\n vrf forwarding Mgmt-vrf\n ip address 192\.168\.100\.11 255\.255\.255\.0\n negotiation auto/m);assert.match(rc,/^ip route vrf Mgmt-vrf 0\.0\.0\.0 0\.0\.0\.0 192\.168\.100\.1$/m);
+ assert.match(show(b,'c','show ip route vrf Mgmt-vrf',rt),/S\*\s+0\.0\.0\.0\/0 \[1\/0\] via 192\.168\.100\.1[\s\S]*C\s+192\.168\.100\.0\/24 is directly connected, GigabitEthernet0\/0/);
+ assert.doesNotMatch(show(b,'c','show ip route',rt),/192\.168\.100\./,'mgmt subnet stays out of the global table');
+ assert.match(cli(b,'c',['configure terminal','interface Gi0/0','vrf forwarding NOPE'],rt).out,/VRF NOPE not configured/);
+ b=cli(b,'n',['configure terminal','interface mgmt0','vrf member management','ip address 192.168.100.12/24','exit','vrf context management','ip route 0.0.0.0/0 192.168.100.1','end'],rt).b;assert.deepEqual(N(b.devices[1]).mgmt,{vrf:'management',ip:'192.168.100.12',mask:'255.255.255.0',gateway:'192.168.100.1'});
+ rc=runningConfig(b.devices[1]);assert.match(rc,/vrf context management\n  ip route 0\.0\.0\.0\/0 192\.168\.100\.1/);assert.match(rc,/interface mgmt0\n  vrf member management\n  ip address 192\.168\.100\.12\/24/);
+ const p=show(b,'n','ping 192.168.100.11 vrf management',rt);assert.match(p,/64 bytes from 192\.168\.100\.11/);
+ assert.doesNotMatch(show(b,'n','ping 192.168.100.11',rt),/64 bytes from/,'global VRF cannot reach the management network');
+ b=cli(b,'e',['enable','configure terminal','vrf instance MGMT','interface Management1','vrf MGMT','ip address 192.168.100.13/24','exit','ip route vrf MGMT 0.0.0.0/0 192.168.100.1','end'],rt).b;assert.deepEqual(N(b.devices[2]).mgmt,{vrf:'MGMT',ip:'192.168.100.13',mask:'255.255.255.0',gateway:'192.168.100.1'});
+ assert.match(runningConfig(b.devices[2]),/vrf instance MGMT[\s\S]*interface Management1\n   vrf MGMT\n   ip address 192\.168\.100\.13\/24[\s\S]*ip route vrf MGMT 0\.0\.0\.0\/0 192\.168\.100\.1/);
+ b=cli(b,'j',['configure','set system management-instance','set interfaces em0 unit 0 family inet address 192.168.100.14/24','set routing-instances mgmt_junos routing-options static route 0.0.0.0/0 next-hop 192.168.100.1','commit'],rt).b;assert.deepEqual(N(b.devices[3]).mgmt,{vrf:'mgmt_junos',ip:'192.168.100.14',mask:'255.255.255.0',gateway:'192.168.100.1'});
+ assert.match(show(b,'j','show configuration | display set',rt),/set interfaces em0 unit 0 family inet address 192\.168\.100\.14\/24[\s\S]*mgmt_junos routing-options static route 0\.0\.0\.0\/0 next-hop 192\.168\.100\.1/);
+ b=cli(b,'a',['configure terminal','interface mgmt','no shutdown','ip static 192.168.100.15/24','default-gateway 192.168.100.1','end'],rt).b;assert.deepEqual(N(b.devices[4]).mgmt,{vrf:'mgmt',ip:'192.168.100.15',mask:'255.255.255.0',gateway:'192.168.100.1'});
+ assert.match(runningConfig(b.devices[4]),/^interface mgmt\n    no shutdown\n    ip static 192\.168\.100\.15\/24\n    default-gateway 192\.168\.100\.1/m);
+});
+
+test('Per-VLAN storm control (Junos vlans … forwarding-options storm-control) → storm.vlans; CoPP: IOS control-plane service-policy and NX-OS copp profile → net.copp',()=>{
+ const rt=newRt();let b=board([dev('switch','j','EX','ex4300-48p'),dev('switch','c','CAT','c9300-48p'),dev('switch','n','N9K','nexus-93180yc-fx3')]);
+ b=cli(b,'j',['configure','set vlans USERS vlan-id 10','set forwarding-options storm-control-profiles SC5 all bandwidth-percentage 5','set vlans USERS forwarding-options storm-control SC5','commit'],rt).b;
+ assert.deepEqual(N(b.devices[0]).storm,{vlans:{'10':{broadcast:5,multicast:5,unicast:5,profile:'SC5'}}});assert.match(show(b,'j','show configuration | display set',rt),/set vlans USERS forwarding-options storm-control SC5/);
+ assert.match(cli(b,'j',['configure','set vlans USERS forwarding-options storm-control NOPE','commit'],rt).out,/storm-control profile NOPE is not defined/);
+ assert.match(cli(b,'c',['configure terminal','interface Gi1/0/1','storm-control vlan 10 broadcast level 5'],rt).out,/Invalid input/,'Catalyst storm-control is per port only');
+ b=cli(b,'c',['configure terminal','ip access-list extended COPP-SSH','permit tcp any any eq 22','exit','class-map match-any CM-SSH','match access-group name COPP-SSH','exit','policy-map PM-COPP','class CM-SSH','police rate 100 pps','exit','class class-default','police rate 500 pps','exit','exit','control-plane','service-policy input PM-COPP','end'],rt).b;
+ assert.deepEqual(N(b.devices[1]).copp,{policy:'PM-COPP',classes:{'CM-SSH':{pps:100,match:['acl:COPP-SSH']},'class-default':{pps:500,match:[]}}});
+ const rc=runningConfig(b.devices[1]);assert.match(rc,/^class-map match-any CM-SSH\n match access-group name COPP-SSH/m);assert.match(rc,/^policy-map PM-COPP\n class CM-SSH\n  police rate 100 pps\n class class-default\n  police rate 500 pps/m);assert.match(rc,/^control-plane\n service-policy input PM-COPP/m);
+ assert.match(show(b,'c','show policy-map control-plane',rt),/Control Plane[\s\S]*Service-policy input: PM-COPP[\s\S]*Class-map: CM-SSH \(match-any\)[\s\S]*police:\s+rate 100 pps/);
+ assert.match(cli(b,'c',['configure terminal','control-plane','service-policy input NOPE'],rt).out,/policy map NOPE not configured/);
+ b=cli(b,'n',['configure terminal','copp profile strict','end'],rt).b;assert.deepEqual(N(b.devices[2]).copp,{profile:'strict'});assert.match(runningConfig(b.devices[2]),/^copp profile strict$/m);assert.match(show(b,'n','show copp status',rt),/Policy-map attached to the control-plane: copp-system-p-policy-strict/);
+});
+
+test('DTP: the CLI stores dtp and shows the engine-resolved operational mode without rewriting port profiles',()=>{
+ const rt=newRt();let b=board([dev('switch','a','A','c9300-48p'),dev('switch','z','Z','c9300-48p')]);b=link(b,'a','Gi1/0/1','z','Gi1/0/1');
+ b=cli(b,'a',['configure terminal','interface Gi1/0/1','switchport mode dynamic desirable','end'],rt).b;b=cli(b,'z',['configure terminal','interface Gi1/0/1','switchport mode dynamic auto','end'],rt).b;
+ assert.equal((N(b.devices[0]).ifaces.Cu1 as {dtp?:string}).dtp,'desirable');assert.notEqual(b.devices[0].portProfiles?.Cu1?.mode,'trunk','the board keeps the configured state; the engine resolves trunking');
+ assert.match(show(b,'a','show interfaces Gi1/0/1 switchport',rt),/Administrative Mode: dynamic desirable\nOperational Mode: trunk/);
+ void ports;void cliName;
+});

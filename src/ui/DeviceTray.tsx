@@ -21,7 +21,7 @@ export const TRAY_CATEGORIES:TrayCategory[]=[
  {id:'server',label:'Servers',icon:I('M4 4h16v6H4zM4 14h16v6H4zM8 7h.01M8 17h.01'),match:it=>it.kind==='server'&&!isMeta(it)},
  {id:'wireless',label:'Wireless',icon:I('M12 18h.01M8.5 14.5a5 5 0 0 1 7 0M5 11a10 10 0 0 1 14 0'),match:it=>it.kind==='ap'||it.kind==='phone'},
  {id:'end',label:'End devices',icon:I('M4 5h16v10H4zM2 19h20'),match:it=>it.kind==='workstation'},
- {id:'cabling',label:'Racks',icon:I('M5 3h14v18H5zM8 7h8M8 11h8M8 15h8'),match:it=>it.kind==='patch'||(it.kind as string)==='power'},
+ {id:'cabling',label:'Racks',icon:I('M5 3h14v18H5zM8 7h8M8 11h8M8 15h8'),match:it=>it.kind==='patch'||((it.kind as string)==='power'&&!isMeta(it))},
 ];
 
 export function DeviceTray({autoArmed,onAuto,labs=[],open,onToggle,kinds,itemProps,cableProps,armedCable,view,onRack,onOpenRack,onAutoRack,racks,right}:{

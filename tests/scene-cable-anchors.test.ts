@@ -30,6 +30,8 @@ test('every simulated port has a distinct corresponding socket on the rendered m
      assert.equal(socket.side,d.kind==='phone'||/^rear/i.test(panelSpec(d).view)||panelSpec(d).rearJacks?.some(j=>j.slot===slot)?'rear':'front');
      continue;
     }
+    // the OOB management jack (Mgmt0) sits on the rear service strip of non-panel meshes too
+    if(slot==='Mgmt0'){const r=Boolean(panelSpec(d).rearJacks?.some(j=>j.slot==='Mgmt0'));assert.equal(socket.side,r?'rear':'front');near(normal,new T.Vector3(0,0,r?-1:1));continue;}
     assert.equal(socket.side,d.kind==='workstation'?'rear':'front');
     near(normal,new T.Vector3(0,0,d.kind==='workstation'?-1:1));
     if(d.reference){

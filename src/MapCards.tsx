@@ -23,9 +23,10 @@ export const libraryGroups:{id:string;label:string;kinds:Kind[]}[]=[
  {id:'wireless',label:'Wireless & voice',kinds:['ap','phone']},
  {id:'endpoints',label:'Endpoints',kinds:['workstation']},
  {id:'cabling',label:'Structured cabling',kinds:['patch']},
+ {id:'power',label:'Rack power',kinds:['power']},
 ];
 export function libraryItems(kind:Kind):LibraryItem[]{
- const own=applianceModels[kind].map(m=>{const [label,...rest]=m.model.split(' · ');return {kind,model:m.key as string,brand:m.brand,label,sub:rest.join(' · ')||catalogLabel(kind)};});
+ const own=applianceModels[kind].map(m=>{const [label,...rest]=m.model.split(' · ');return {kind,model:m.key as string,brand:m.brand,label,sub:(rest.join(' · ')||catalogLabel(kind))+(/^pdu-/.test(m.key)?' · PDU · power strip':'')};});
  const refs=kind==='switch'?Object.entries(references).map(([id,r])=>({kind,model:'reference:'+id,brand:r.brand,label:r.model.split(' · ')[0],sub:`${r.sfp}×SFP28 · ${r.qsfp}×QSFP28`})):[];
  return [...own,...refs];
 }

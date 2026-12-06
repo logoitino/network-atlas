@@ -70,7 +70,7 @@ export function modelledGroups(s:DeviceSpec):PortGroup[]{
 }
 const jackConn=(j:Jack):string=>j.conn==='management'?'RJ45':j.conn;
 /** Simulated data jacks in panel order. */
-export const dataJacks=(d:D):Jack[]=>{const p=panelSpec(d) as ReturnType<typeof panelSpec>&{rearJacks?:Jack[]};return [...p.jacks,...(p.rearJacks??[])].filter(j=>j.slot&&(j.conn as string)!=='STACK');};
+export const dataJacks=(d:D):Jack[]=>{const p=panelSpec(d) as ReturnType<typeof panelSpec>&{rearJacks?:Jack[]};return [...p.jacks,...(p.rearJacks??[])].filter(j=>j.slot&&j.slot!=='Mgmt0'&&(j.conn as string)!=='STACK');};
 /** Dedicated stacking connectors drawn on the faceplate (not data ports). */
 export const stackJacks=(d:D):Jack[]=>{const p=panelSpec(d) as ReturnType<typeof panelSpec>&{rearJacks?:Jack[]};return [...p.jacks,...(p.rearJacks??[])].filter(j=>(j.conn as string)==='STACK');};
 /** Spec port group that a simulator slot belongs to (matched by connector and faceplate order). */

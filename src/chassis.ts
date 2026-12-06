@@ -1058,13 +1058,15 @@ export function panelInspectAnchors(d:Device,b:Board):Map<string,PanelAnchor>{
 export function addExtraSockets(root:T.Group,d:Device,detail:boolean){
  const have=new Set<string>();root.traverse(o=>{const u=o.userData??{};if(typeof u.socket==='string')have.add(u.socket);if(u.mapped&&typeof u.slot==='string')have.add(u.slot);});
  const base=new Set(basePorts(d)),extra=ports(d).filter(p=>!base.has(p)&&!have.has(p));if(!extra.length)return;
- const spec=panelSpec(panelDevice(d)),rear=/^rear/i.test(spec.view),n=rear?-1:1;
+ const spec=panelSpec(panelDevice(d)),rear=/^rear/i.test(spec.view);
  root.updateMatrixWorld(true);const bb=new T.Box3().setFromObject(root);if(bb.isEmpty())return;
- const su=(bb.max.x-bb.min.x)/spec.w,sv=(bb.max.y-bb.min.y)/spec.h,cx=(bb.max.x+bb.min.x)/2,cy=(bb.max.y+bb.min.y)/2,z=rear?bb.min.z:bb.max.z;
+ const su=(bb.max.x-bb.min.x)/spec.w,sv=(bb.max.y-bb.min.y)/spec.h,cx=(bb.max.x+bb.min.x)/2,cy=(bb.max.y+bb.min.y)/2;
  const mat=sharedMat(FINISH.jack,0,0,.1,.85);
  for(const slot of extra){
-  const j=spec.jacks.find(x=>x.slot===slot);if(!j)continue;
-  const px=cx+(j.x+j.w/2)*su*n,py=cy-(j.y+j.h/2)*sv,w=j.w*su*.8,h=j.h*sv*.7,t=Math.max(1e-4,Math.min(w,h)*.3),side=rear?'rear':'front';
+  // rear jacks (e.g. the Mgmt0 OOB port on the service strip) sit on the opposite face, mirrored in x
+  const jf=spec.jacks.find(x=>x.slot===slot),j=jf??spec.rearJacks?.find(x=>x.slot===slot);if(!j)continue;
+  const onRear=jf?rear:!rear,n=onRear?-1:1,z=onRear?bb.min.z:bb.max.z;
+  const px=cx+(j.x+j.w/2)*su*n,py=cy-(j.y+j.h/2)*sv,w=j.w*su*.8,h=j.h*sv*.7,t=Math.max(1e-4,Math.min(w,h)*.3),side=onRear?'rear':'front';
   const grp=new T.Group();grp.name=`port-${slot}`;grp.userData={slot,label:j.label,side,anchor:[px,py,z+n*t],physical:true,mapped:true};
   const bore=new T.Mesh(UNIT_BOX,mat);bore.scale.set(w,h,t);bore.position.set(px,py,z+n*t*.5);bore.name=`${slot} socket`;bore.userData={socket:slot,side};grp.add(bore);
   portRig(grp,{c:new T.Vector3(px,py,z+n*t),u:new T.Vector3(n,0,0),v:new T.Vector3(0,1,0),n:new T.Vector3(0,0,n),w,h,lift:t*.3},{slot,kind:j.type==='rj45'?'rj45':j.type==='lc'?'lc':'cage',active:j.type==='lc'&&d.kind!=='patch',detail,copperInCage:j.type!=='rj45'&&slot.startsWith('Cu')});

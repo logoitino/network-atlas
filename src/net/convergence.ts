@@ -40,13 +40,16 @@ function mlag(b:Board):ConvItem[]{const c=buildCtx(b);const out:ConvItem[]=[];co
  return out;}
 function routing(b:Board):ConvItem[]{const c=buildCtx(b);const out:ConvItem[]=[];
  for(const d of b.devices){if(!isRouterDev(d))continue;const o=d.net?.ospf as {hello?:number;dead?:number;bfd?:boolean}|undefined;
-  for(const a of c.adj.get(d.id)??[]){if(a.nbr.dev.id<d.id)continue;const ic=d.net?.ifaces?.[a.me.port??''] as {ospfHello?:number;ospfDead?:number;bfd?:boolean}|undefined;
+  const spf=((d.net?.ospf as {spf?:{start?:number}}|undefined)?.spf?.start)??50; /* timers throttle spf start (ms) */
+  for(const a of c.adj.get(d.id)??[]){if(a.nbr.dev.id<d.id)continue;const ic=d.net?.ifaces?.[a.me.port??''] as {ospfHello?:number;ospfDead?:number;bfd?:boolean;bfdTimers?:{tx?:number;rx?:number;mult?:number}}|undefined;
    const dead=ic?.ospfDead??o?.dead??(ic?.ospfHello??o?.hello??10)*4,bfd=ic?.bfd||o?.bfd;
-   out.push({kind:'ospf',scope:`OSPF ${d.name} ↔ ${a.nbr.dev.name}`,active:d.id,backup:a.nbr.dev.id,failoverMs:bfd?350:dead*1000+200,
-    detail:bfd?'BFD (50 ms × 3) tears the adjacency down; SPF reruns in ~200 ms':`only if the link stays up (failure behind a switch/media converter): the dead interval ${dead} s expires; a direct link-down is detected at once`});}
-  for(const n of d.net?.bgp?.neighbors??[]){const t=(n as {timers?:{keepalive?:number;hold?:number};bfd?:boolean});const hold=t.timers?.hold??180;const peer=b.devices.find(x=>[...(c.ifs.get(x.id)??[])].some(i=>i.ip===n.ip));if(!peer||peer.id<d.id)continue;
-   out.push({kind:'bgp',scope:`BGP ${d.name} ↔ ${peer.name}`,active:d.id,backup:peer.id,failoverMs:t.bfd?150:hold*1000,detail:t.bfd?'BFD drops the session in 150 ms':`hold time ${hold} s when the failure does not take the interface down (fast-external-fallover covers direct links)`});}}
+   out.push({kind:'ospf',scope:`OSPF ${d.name} ↔ ${a.nbr.dev.name}`,active:d.id,backup:a.nbr.dev.id,failoverMs:bfd?bfdMs(ic?.bfdTimers)+spf:dead*1000+spf,
+    detail:bfd?`BFD (${bfdTxt(ic?.bfdTimers)}) tears the adjacency down; SPF runs after ${spf} ms`:`only if the link stays up (failure behind a switch/media converter): the dead interval ${dead} s expires; a direct link-down is detected at once`});}
+  for(const n of d.net?.bgp?.neighbors??[]){const t=(n as {timers?:{keepalive?:number;hold?:number}|string;bfd?:boolean;bfdTimers?:{tx?:number;rx?:number;mult?:number}});const tm=typeof t.timers==='string'?{hold:Number(t.timers.split(/\s+/)[1])||180}:t.timers;const hold=tm?.hold??180;const peer=b.devices.find(x=>[...(c.ifs.get(x.id)??[])].some(i=>i.ip===n.ip));if(!peer||peer.id<d.id)continue;
+   out.push({kind:'bgp',scope:`BGP ${d.name} ↔ ${peer.name}`,active:d.id,backup:peer.id,failoverMs:t.bfd?bfdMs(t.bfdTimers):hold*1000,detail:t.bfd?`BFD (${bfdTxt(t.bfdTimers)}) drops the session`:`hold time ${hold} s when the failure does not take the interface down (fast-external-fallover covers direct links)`});}}
  return out;}
+const bfdMs=(x?:{tx?:number;rx?:number;mult?:number})=>Math.max(x?.tx??50,x?.rx??50)*(x?.mult??3);
+const bfdTxt=(x?:{tx?:number;rx?:number;mult?:number})=>`${Math.max(x?.tx??50,x?.rx??50)} ms × ${x?.mult??3}`;
 export function convergenceOf(b:Board):ConvItem[]{return [...fhrp(b),...ha(b),...mlag(b),...routing(b)];}
 
 export type FailTimeline={tMs:number;device?:string;event:string}[];

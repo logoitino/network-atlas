@@ -20,7 +20,7 @@ export const clampY=(y:number)=>Math.round(Math.min(900,Math.max(60,y)));
 export class Kit{
  b:Board=blank();
  private ids=new Set<string>();
- private used=new Set<string>();
+ used=new Set<string>();
  private top=new Map<string,number>();
  bom=new Map<string,BomLine>();
  cabling=new Map<string,CableRow>();

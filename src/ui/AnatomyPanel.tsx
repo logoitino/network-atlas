@@ -5,6 +5,7 @@ import {plugService,unplugService,servicePort,serviceTargets,serviceTypesFor,ser
 import {CABLE_TYPES,type CableType} from '../cabling';
 import {deviceComponents,ledState,hwStatus,partState,moduleChoices,seatModule,type Component} from '../anatomy';
 import {Faceplate} from '../Faceplate';
+import {nearestOutlet} from './dnd/nearestOutlet';
 import {panelSpec} from '../panels';
 import {psuBays,fanBays} from '../hardware';
 import {airflowOptions,neededAirflow,type ModuleAirflow} from '../psuSpec';
@@ -90,8 +91,10 @@ function CordAction({board,device,port,onBoard}:{board:Board;device:Device;port:
  if(on){const o=on.a.device===device.id?on.b:on.a,od=board.devices.find(x=>x.id===o.device);
   return <div className="an-act an-cord"><span>{CABLE_TYPES[on.type!].label} → <b>{od?.name} {servicePort(od,o.port)?.label??o.port}</b></span>{onBoard&&<button onClick={()=>onBoard(unplugService(board,on.id),`Unplugged ${CABLE_TYPES[on.type!].label} from ${device.name} ${sp.label}.`)}>Unplug</button>}</div>;}
  if(!types.length)return null;const t=types.includes(type)?type:types[0],targets=serviceTargets(board,t,{device:device.id,port});
+ // Power cords default to the nearest free outlet of the right type on this PSU's feed (A for PSU 1, B for PSU 2); the learner can still pick another.
+ const auto=sp.kind==='inlet'?nearestOutlet(board,device,port,targets):undefined,chosen=target||auto?.key||'';
  return <div className="an-act an-cord"><span>{sp.kind==='inlet'?'Power cord':'Console cable'}: none</span>
   <select aria-label={`${port} cord type`} value={t} onChange={e=>{setType(e.target.value as CableType);setTarget('');}}>{types.map(x=><option key={x} value={x}>{CABLE_TYPES[x].label}</option>)}</select>
-  <select aria-label={`${port} cord target`} value={target} onChange={e=>setTarget(e.target.value)}><option value="">{targets.length?'Choose the other end…':sp.kind==='inlet'?'No free matching PDU outlet (add a rack PDU)':'No free terminal-server port or laptop'}</option>{targets.map(x=><option key={`${x.device.id}:${x.port.port}`} value={`${x.device.id}:${x.port.port}`}>{x.device.name} · {x.port.label}</option>)}</select>
-  {onBoard&&<button disabled={!target} onClick={()=>{const [dev,p]=target.split(':');const r=plugService(board,{device:device.id,port},{device:dev,port:p},t);if(r.board)onBoard(r.board,r.reason);}}>Plug</button>}</div>;
+  <select aria-label={`${port} cord target`} value={chosen} title={auto&&!target?auto.why:undefined} onChange={e=>setTarget(e.target.value)}><option value="">{targets.length?'Choose the other end…':sp.kind==='inlet'?'No free matching PDU outlet (add a rack PDU)':'No free terminal-server port or laptop'}</option>{targets.map(x=><option key={`${x.device.id}:${x.port.port}`} value={`${x.device.id}:${x.port.port}`}>{x.device.name} · {x.port.label}</option>)}</select>
+  {auto&&!target&&<small className="an-auto">{auto.why}</small>}{onBoard&&<button disabled={!chosen} onClick={()=>{const [dev,p]=chosen.split(':');const r=plugService(board,{device:device.id,port},{device:dev,port:p},t);if(r.board)onBoard(r.board,r.reason);}}>Plug</button>}</div>;
 }

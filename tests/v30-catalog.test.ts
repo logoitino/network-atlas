@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {blank,carrier,make,ports,parseBoard,serializeBoard,type Board,type Device} from '../src/board.ts';
+import {blank,carrier,make,ports,parseBoard,serializeBoard,type Board,type Device,dataPorts} from '../src/board.ts';
 import {plugCable,acceptsCable,autoLink} from '../src/liveGuide.ts';
 import {cableTypeProblem,BREAKOUT,CABLE_TYPES,isServiceCable,type CableType} from '../src/cabling.ts';
 import {linkDetail} from '../src/hardware.ts';
@@ -19,7 +19,7 @@ const KEYS=['arista-7060x6-64pe','arista-7050dx4-32s','arista-7050cx4-24d8','ari
 test('v30 catalog: every new model is listed with a source, draws its real port counts and names', ()=>{
  const all=Object.entries(applianceModels).flatMap(([k,l])=>l.map(m=>({kind:k,...m})));
  for(const k of KEYS){const m=all.find(x=>x.key===k);assert.ok(m?.source?.startsWith('https://'),k);}
- const n=(k:string,kind:Device['kind']='switch')=>ports(dev('x',kind,k)).length;
+ const n=(k:string,kind:Device['kind']='switch')=>dataPorts(dev('x',kind,k)).length;
  assert.equal(n('arista-7060x6-64pe'),66);assert.equal(n('arista-7050dx4-32s'),34);assert.equal(n('arista-7050cx4-24d8'),34);assert.equal(n('arista-7280cr3a-32d4'),36);
  assert.equal(n('arista-720xp-48zc2'),54);assert.equal(n('arista-722xpm-48zy8'),56);assert.equal(n('arista-710p-16p'),18);
  assert.equal(n('usw-pro-max-24-poe'),26);assert.equal(n('usw-pro-max-48-poe'),52);assert.equal(n('usw-pro-aggregation'),32);assert.equal(n('usw-flex-25g-8-poe'),10);
@@ -45,13 +45,13 @@ test('modules: swap Catalyst NMs and C9400/Nexus/7800R4 line cards; ports follow
  const lr=plugCable({...b,devices:[c,dev('s','switch','c9500-48y4c')]},{device:'c',port:'Fo5'},{device:'s',port:'Fo1'},'os2-lc-lc');assert.ok(lr.board);b=lr.board!;
  const s=seatModule(b,c,'NM','C9300-NM-2Y');assert.equal(s.dropCables.length,1);
  // C9407R: untouched cards keep v28 names; swapped card gets its own range
- const k=dev('k','switch','c9407r'),p0=ports(k);assert.equal(p0.length,176);
- const k2={...k,hw:{modules:[{slot:'LC2',installed:true,model:'C9400-LC-48HX'}]}},p2=ports(k2);
+ const k=dev('k','switch','c9407r'),p0=dataPorts(k);assert.equal(p0.length,176);
+ const k2={...k,hw:{modules:[{slot:'LC2',installed:true,model:'C9400-LC-48HX'}]}},p2=dataPorts(k2);
  assert.ok(p2.includes('Cu97')&&p2.includes('Cu1201')&&!p2.includes('Cu49'));assert.equal(portMaxRate(k2,'Cu1201'),10000);assert.equal(moduleOfPort(k2,'Cu1201'),'LC2');
  assert.ok(moduleSlots(k).some(m=>/C9400-LC-BLANK.*empty/.test(m.model)));
- const nx=dev('n','switch','nexus-9508');assert.equal(ports(nx).length,36+36+52+16);assert.equal(panelSpec(nx).jacks.find(j=>j.slot==='Fo401')?.label,'Ethernet4/1');
- const nx2={...nx,hw:{modules:[{slot:'LC5',installed:true,model:'N9K-X9716D-GX'}]}};assert.equal(ports(nx2).length,140+16);assert.equal(physicalPortForSlot(nx2,'Fo501')?.connector,'QSFP-DD');
- const r4=dev('r','switch','arista-7804r4');assert.equal(ports(r4).length,72);assert.equal(physicalPortForSlot(r4,'Fo301')?.connector,'OSFP');
+ const nx=dev('n','switch','nexus-9508');assert.equal(dataPorts(nx).length,36+36+52+16);assert.equal(panelSpec(nx).jacks.find(j=>j.slot==='Fo401')?.label,'Ethernet4/1');
+ const nx2={...nx,hw:{modules:[{slot:'LC5',installed:true,model:'N9K-X9716D-GX'}]}};assert.equal(dataPorts(nx2).length,140+16);assert.equal(physicalPortForSlot(nx2,'Fo501')?.connector,'QSFP-DD');
+ const r4=dev('r','switch','arista-7804r4');assert.equal(dataPorts(r4).length,72);assert.equal(physicalPortForSlot(r4,'Fo301')?.connector,'OSFP');
  assert.ok(deviceComponents(r4).some(x=>x.id==='module:LC3'));
  for(const [mk,bays] of Object.entries(MODULE_BAYS))for(const bay of bays)for(const p of bay.options)assert.ok(MODULE_CARDS[p],`${mk} ${bay.bay} ${p}`);
  assert.equal(parseBoard(serializeBoard({...blank(),devices:[k2]})).devices[0].hw?.modules?.[0].model,'C9400-LC-48HX');

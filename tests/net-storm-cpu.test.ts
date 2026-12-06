@@ -25,3 +25,12 @@ test('storm-control at 0.5 % keeps the CPU manageable and OSPF up; at 20 % the p
 test('per-VLAN storm-control level overrides the port level; CoPP polices the punt and keeps OSPF up',()=>{
  const pv=loop({broadcast:20,vlans:{'10':0.5}});assert.ok(full(pv),'per-VLAN 0.5 % wins');
  const cp=loop({broadcast:20},true);assert.ok(full(cp),'CoPP keeps the control plane alive');assert.ok((createNetRuntime() as NetRuntimeX).cpu(cp.b,'s1').reason.includes('CoPP'));});
+
+test('CLI shapes: Junos device-level per-VLAN storm control; IOS-XE MQC CoPP class for ARP; NX-OS CoPP profile',async()=>{
+ const {coppArpPps}=await import('../src/net/topology.ts');
+ const j=loop({broadcast:20});for(const id of ['s1','s2','s3'])(dev(j,id).net as {storm?:unknown}).storm={vlans:{'10':{broadcast:0.5,multicast:1}}};
+ // the port level (20 %) is still set on these ports, but per-VLAN settings live on the device: remove the port level as Junos would
+ for(const id of ['s1','s2','s3'])for(const p of ['Cu1','Cu2','Cu3'])delete (dev(j,id).net!.ifaces![p] as {storm?:unknown}).storm;assert.ok(full(j),'Junos per-VLAN 0.5 % keeps OSPF up');
+ assert.equal(coppArpPps({policy:'COPP',classes:{'CLASS-ARP':{pps:300,match:['protocol:arp']},'class-default':{pps:5000}}}),300);
+ assert.equal(coppArpPps({policy:'COPP',classes:{'class-default':{bps:672000}}}),1000);assert.equal(coppArpPps({profile:'strict'}),400);
+ const m=loop({broadcast:20});for(const id of ['s1','s2','s3'])(dev(m,id).net as {copp?:unknown}).copp={policy:'COPP',classes:{'CLASS-ARP':{pps:300,match:['protocol:arp']}}};assert.ok(full(m),'MQC CoPP polices the punt');});
