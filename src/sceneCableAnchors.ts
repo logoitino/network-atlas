@@ -224,3 +224,62 @@ export function curveMinRadius(curve:T.Curve<T.Vector3>,samples=64):{radius:numb
 }
 /** Cables whose drawn route bends tighter than their minimum bend radius (id → message), refreshed on each 3D build. */
 export const BEND_WARNINGS=new Map<string,string>();
+
+/* ───────── cable managers: routeVia / service loops / velcro bundles (UX agent animates along these) ───────── */
+/** A cable manager in world space. horizontal: finger duct across the rack (x centre, y centre, w × h);
+    vertical: side channel (x centre, y centre, h tall). */
+export type CableManager={kind:'horizontal'|'vertical';rack:string;x:number;y:number;w:number;h:number;id?:string};
+/** Waypoints for a dressed cable: out of the port, into the nearest horizontal manager (finger duct), along it, through the
+    vertical manager when the far end sits behind another horizontal manager, back out and into the far port. Cables get
+    small lane offsets so a bundle stays readable. Without a horizontal manager the route is simply out → in. */
+export function routeVia(a:SceneAnchor,b:SceneAnchor,managers:readonly CableManager[],lane=0):T.Vector3[]{
+ const off=((lane%7)-3)*.007,out=(s:SceneAnchor)=>s.point.clone().addScaledVector(s.normal,.05),p=out(a),q=out(b);
+ const front=Math.sign(a.normal.z+b.normal.z)||Math.sign(a.normal.z)||1,zc=(front>0?Math.max(p.z,q.z):Math.min(p.z,q.z))+front*(.025+Math.abs(off));
+ const hs=managers.filter(m=>m.kind==='horizontal'),near=(y:number)=>hs.reduce<CableManager|undefined>((best,m)=>!best||Math.abs(m.y-y)<Math.abs(best.y-y)?m:best,undefined);
+ const ha=near(p.y),hb=near(q.y);if(!ha||!hb)return [a.point.clone(),p,q,b.point.clone()];
+ const pts=[a.point.clone(),p,new T.Vector3(p.x,p.y,zc),new T.Vector3(p.x,ha.y+off*.4,zc)];
+ if(ha!==hb){
+  const vs=managers.filter(m=>m.kind==='vertical'),mid=(p.x+q.x)/2,v=vs.reduce<CableManager|undefined>((best,m)=>!best||Math.abs(m.x-mid)<Math.abs(best.x-mid)?m:best,undefined);
+  const vx=v?v.x+off*.6:ha.x+(mid>=ha.x?1:-1)*(ha.w/2-.02);
+  pts.push(new T.Vector3(vx,ha.y+off*.4,zc),new T.Vector3(vx,hb.y+off*.4,zc));
+ }
+ pts.push(new T.Vector3(q.x,hb.y+off*.4,zc),new T.Vector3(q.x,q.y,zc),q,b.point.clone());
+ return pts.filter((x,i,arr)=>i===0||x.distanceTo(arr[i-1])>1e-5);
+}
+/** A service loop (spare length coiled at or above the minimum bend radius) inserted before waypoint `at`. */
+export function serviceLoop(pts:readonly T.Vector3[],radius:number,at=pts.length-3):T.Vector3[]{
+ if(pts.length<3||at<1||at>=pts.length)return [...pts];
+ const c=pts[at].clone(),dir=pts[at].clone().sub(pts[at-1]).normalize(),up=Math.abs(dir.y)>.9?new T.Vector3(1,0,0):new T.Vector3(0,1,0);
+ const side=new T.Vector3().crossVectors(dir,up).normalize(),centre=c.clone().addScaledVector(up,-radius),loop:T.Vector3[]=[];
+ for(let k=0;k<=12;k++){const t=Math.PI/2-k*(2*Math.PI/12);loop.push(centre.clone().addScaledVector(up,Math.sin(t)*radius).addScaledVector(dir,Math.cos(t)*radius).addScaledVector(side,k/12*radius*.6));}
+ return [...pts.slice(0,at),...loop,...pts.slice(at)];
+}
+/** Waypoints → a smooth path whose corners are filleted at `bend` (≥ the cable's minimum bend radius). */
+export function roundedPath(pts:readonly T.Vector3[],bend:number):T.CurvePath<T.Vector3>{
+ const path=new T.CurvePath<T.Vector3>();if(pts.length<2)return path;
+ let prev=pts[0].clone();
+ for(let i=1;i<pts.length-1;i++){
+  const a=pts[i-1],b=pts[i],c=pts[i+1],r=Math.min(bend,a.distanceTo(b)/2,b.distanceTo(c)/2);
+  const p1=b.clone().addScaledVector(a.clone().sub(b).normalize(),r),p2=b.clone().addScaledVector(c.clone().sub(b).normalize(),r);
+  if(prev.distanceTo(p1)>1e-6)path.add(new T.LineCurve3(prev.clone(),p1));
+  if(r>1e-6)path.add(new T.QuadraticBezierCurve3(p1,b.clone(),p2));prev=r>1e-6?p2:b.clone();
+ }
+ const last=pts[pts.length-1];if(prev.distanceTo(last)>1e-6)path.add(new T.LineCurve3(prev,last.clone()));
+ return path;
+}
+/** Hook-and-loop (velcro) straps where two or more dressed cables share a manager: positions along the manager and a
+    ring radius that fits the bundle. */
+export function velcroStraps(routes:readonly T.Vector3[][],managers:readonly CableManager[],cableR:number,step=.25):{at:T.Vector3;axis:'x'|'y';r:number;manager:CableManager}[]{
+ const out:{at:T.Vector3;axis:'x'|'y';r:number;manager:CableManager}[]=[];
+ for(const m of managers){
+  const segs:{lo:number;hi:number;z:number}[]=[];
+  for(const pts of routes)for(let i=1;i<pts.length;i++){const a=pts[i-1],b=pts[i];
+   if(m.kind==='horizontal'&&Math.abs(a.y-m.y)<m.h/2+.02&&Math.abs(b.y-m.y)<m.h/2+.02&&Math.abs(a.x-b.x)>.05)segs.push({lo:Math.min(a.x,b.x),hi:Math.max(a.x,b.x),z:a.z});
+   if(m.kind==='vertical'&&Math.abs(a.x-m.x)<.05&&Math.abs(b.x-m.x)<.05&&Math.abs(a.y-b.y)>.05)segs.push({lo:Math.min(a.y,b.y),hi:Math.max(a.y,b.y),z:a.z});}
+  if(segs.length<2)continue;
+  const lo=Math.max(Math.min(...segs.map(s=>s.lo)),-1e9),hi=Math.max(...segs.map(s=>s.hi)),z=segs.reduce((s,x)=>s+x.z,0)/segs.length;
+  for(let t=lo+step/2;t<hi;t+=step){const n=segs.filter(s=>s.lo<=t&&s.hi>=t).length;if(n<2)continue;
+   out.push({at:m.kind==='horizontal'?new T.Vector3(t,m.y,z):new T.Vector3(m.x,t,z),axis:m.kind==='horizontal'?'x':'y',r:cableR*(1.4+Math.sqrt(n)*1.1)+.004,manager:m});}
+ }
+ return out;
+}

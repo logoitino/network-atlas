@@ -17,7 +17,7 @@ import {powerProfile} from './power';
 import {cableColor,type CableColorMode} from './cableColors';
 import {createGuide,newCableIds,type ExerciseFocus,type GhostCable,type Guide} from './sceneGuide';
 import {linkDetail} from './hardware';
-import {type SceneAnchor,mergeStatic,addPortHitTargets,CABLE_COLORS,portFromHits,portHighlight,sceneAppliance,sceneCableAppearance,sceneCableCurve,worldSocket,type PortRef,type SceneAppliance} from './sceneCableAnchors';
+import {type SceneAnchor,mergeStatic,addPortHitTargets,CABLE_COLORS,portFromHits,portHighlight,sceneAppliance,sceneCableAppearance,sceneCableCurve,worldSocket,routeVia,roundedPath,serviceLoop,velcroStraps,type CableManager,type PortRef,type SceneAppliance} from './sceneCableAnchors';
 import {stackChain} from './stacking';
 import type {HoverAnchor} from './LiveManage';
 
@@ -124,7 +124,7 @@ function registerPortProbe(kind:Atlas3dPort['scene'],appliances:Map<string,Scene
 
 /** Where a racked device sits, for structured cable routing (rack centre x, half rack width, rack id). */
 type RackSlot={rack:string;x:number;half:number;z:number};
-type Routing={racks:Map<string,RackSlot>;trayY:number};
+type Routing={racks:Map<string,RackSlot>;trayY:number;/** Cable managers per rack (world space): horizontal finger ducts and the side vertical channels. */managers?:Map<string,CableManager[]>};
 /** Data-center routing: out of the port, sideways into the rack's vertical cable manager, then either along the
    manager to the far port (same rack and face) or up into the overhead ladder tray, across, and down the far
    rack's manager. Each cable gets its own small lane offset so bundles stay readable. */
@@ -149,10 +149,10 @@ function managedCurve(a:SceneAnchor,b:SceneAnchor,ra:RackSlot,rb:RackSlot,trayY:
  return path;
 }
 /** Cable ID flags near both ends (shared geometry/material). */
-const LABEL_GEO=new T.BoxGeometry(.03,.018,.006),LABEL_MAT=new T.MeshStandardMaterial({color:0xf4f6f7,roughness:.6});
+const LABEL_GEO=new T.BoxGeometry(.03,.018,.006),LABEL_MAT=new T.MeshStandardMaterial({color:0xf4f6f7,roughness:.6}),VELCRO_MAT=new T.MeshStandardMaterial({color:0x15171a,roughness:.95});
 type CableLook={mode?:CableColorMode;onDown?:(m:T.Mesh)=>void};
 function addPhysicalCables(layer:T.Object3D,board:Board,appliances:Map<string,SceneAppliance>,highlight:readonly string[],curves:CableCurves,radius:number,routing?:Routing,look:CableLook={}){
- let lane=0;
+ let lane=0;const routes:T.Vector3[][]=[];
  for(const c of board.cables){
   const a=appliances.get(c.a.device)?.sockets.get(c.a.port),b=appliances.get(c.b.device)?.sockets.get(c.b.port);
   if(!a||!b)continue;
@@ -161,7 +161,12 @@ function addPhysicalCables(layer:T.Object3D,board:Board,appliances:Map<string,Sc
   // Optional colour modes (VLAN, speed, status); without a mode the real jacket colours stay as before.
   if(look.mode&&!verified)appearance.color=new T.Color(cableColor(board,c,look.mode).color);
   const ra=routing?.racks.get(c.a.device),rb=routing?.racks.get(c.b.device);
-  const curve=ra&&rb&&routing?managedCurve(worldSocket(a),worldSocket(b),ra,rb,routing.trayY,lane++):sceneCableCurve(worldSocket(a),worldSocket(b),Boolean(c.type&&CABLE_TYPES[c.type].material==='copper'&&c.media==='fiber'),c.type?minBendM(c.type):0);
+  const mgrs=ra&&rb&&ra.rack===rb.rack?routing?.managers?.get(ra.rack):undefined,dressed=Boolean(mgrs?.some(m=>m.kind==='horizontal'));
+  let route:T.Vector3[]|undefined;
+  if(dressed){route=routeVia(worldSocket(a),worldSocket(b),mgrs!,lane++);const pa=at(board,c.a.device)?.kind==='patch',pb=at(board,c.b.device)?.kind==='patch';const mb=c.type?minBendM(c.type):.03;
+   // Structured cabling leaves a small service loop at the patch-panel end (re-termination slack), never tighter than the bend radius.
+   if(pa||pb)route=serviceLoop(route,Math.max(mb*1.1,.03),pb?route.length-3:3);routes.push(route);}
+  const curve=route?roundedPath(route,Math.max(c.type?minBendM(c.type):.02,.02)):ra&&rb&&routing?managedCurve(worldSocket(a),worldSocket(b),ra,rb,routing.trayY,lane++):sceneCableCurve(worldSocket(a),worldSocket(b),Boolean(c.type&&CABLE_TYPES[c.type].material==='copper'&&c.media==='fiber'),c.type?minBendM(c.type):0);
   curves.set(c.id,curve);
   // Minimum bend radius: flag a direct route that kinks tighter than the cable allows (tray routes use managed corners).
   if(!(ra&&rb)&&c.type){const mb=minBendM(c.type),mr=curveMinRadius(curve),span=worldSocket(a).point.distanceTo(worldSocket(b).point);if(span>=5*mb&&mr.radius<mb*.9){BEND_WARNINGS.set(c.id,`${CABLE_TYPES[c.type].label}: drawn bend ${Math.round(mr.radius*1000)} mm is tighter than the ${Math.round(mb*1000)} mm minimum — reroute with a larger loop.`);const mk=new T.Mesh(BEND_GEO,BEND_MAT);mk.position.copy(mr.at);mk.name=`bend warning ${c.id}`;mk.userData.bendWarning=BEND_WARNINGS.get(c.id);mk.raycast=()=>{};layer.add(mk);}else BEND_WARNINGS.delete(c.id);}
@@ -175,6 +180,8 @@ function addPhysicalCables(layer:T.Object3D,board:Board,appliances:Map<string,Sc
   // TIA-606 label flags at both ends of every cable (text in cableEndLabels; userData carries it for tooltips).
   {const txt=cableEndLabels(board,c);[.015,.985].forEach((t,k)=>{const tag=new T.Mesh(LABEL_GEO,LABEL_MAT);tag.position.copy(curve.getPointAt(t));tag.name=`cable label ${c.id}`;tag.userData.label=txt[k];tag.raycast=()=>{};layer.add(tag);});}
  }
+ // Hook-and-loop straps where dressed cables share a manager (black velcro rings around the bundle).
+ if(routes.length&&routing?.managers){const all=[...routing.managers.values()].flat();for(const s of velcroStraps(routes,all,radius)){const ring=new T.Mesh(new T.TorusGeometry(s.r,radius*.45,5,14),VELCRO_MAT);ring.position.copy(s.at);if(s.axis==='x')ring.rotation.y=Math.PI/2;else ring.rotation.x=Math.PI/2;ring.name='velcro strap';ring.raycast=()=>{};layer.add(ring);}}
  // Service plane: console cables and power cords between service sockets (thin, jacket colour; never data links).
  for(const c of serviceCables(board)){
   const a=appliances.get(c.a.device)?.service?.get(c.a.port),z=appliances.get(c.b.device)?.service?.get(c.b.port);if(!a||!z)continue;
@@ -373,7 +380,7 @@ export function RackScene({
    mesh.position.set(x,y,z);mesh.name=name;mesh.castShadow=true;mesh.receiveShadow=true;scene.add(mesh);return mesh;
   };
 
-  const rackSlots=new Map<string,RackSlot>();let rackTop=0;
+  const rackSlots=new Map<string,RackSlot>(),rackManagers=new Map<string,CableManager[]>();let rackTop=0;
   const appliances=new Map<string,SceneAppliance>(),rearCenters=new Map<string,T.Vector3>(),pickables:T.Object3D[]=[],h=.09,base=.07;
   const holeGeo=new T.BoxGeometry(.012,.012,.004),holeMat=new T.MeshBasicMaterial({color:0xa9b2b8});
   // Floor plan: rows of racks; odd rows turn 180° so fronts share a cold aisle (perforated tiles) and backs share a hot aisle.
@@ -439,8 +446,21 @@ export function RackScene({
    // Row/rack label above the cabinet front.
    const lbl=labelSprite(rackLabel(board,r.id));if(lbl){lbl.position.set(x,top+.12,.5);scene.add(lbl);}
 
+   const localMgrs:{m:CableManager;dev?:string}[]=[-1,1].map(sd=>({m:{kind:'vertical' as const,rack:r.id,x:x+sd*(.6*wS+.05),y:base+r.units*hU/2,w:.05,h:r.units*hU,id:`${r.id}-v${sd}`}}));
    for(const d of board.devices.filter(v=>v.rack===r.id)){
     const u=deviceUnits(d),y=base+(d.unit-1+u/2)*hU;
+    if(!u){
+     // 0U gear: vertical cable managers stand in the side channel (front + rear fingers); 0U PDUs hang at the rear.
+     const sd=d.zeroU?.side==='right'?1:-1,vcm=d.modelKey?.startsWith('vcm-');if(!vcm&&!d.zeroU)continue;
+     const appliance=sceneAppliance(d,board),{mesh}=appliance;mesh.updateMatrixWorld(true);const bb=new T.Box3().setFromObject(mesh),sz=bb.getSize(new T.Vector3());
+     const wMm=d.modelKey==='vcm-10in'?254:d.modelKey==='vcm-6in'?152:56,mm=hU/44.45,H=r.units*hU*(vcm?1:.92);
+     mesh.scale.set(sz.x?wMm*mm/sz.x:1,sz.y?H/sz.y:1,vcm?(sz.z?1.0/sz.z:1):1);
+     const vx=x+sd*(.6*wS+(vcm?wMm*mm/2+.01:-.09));mesh.position.set(vx,base+r.units*hU/2,vcm?0:-.6);if(!vcm)mesh.rotation.y=Math.PI;
+     mesh.userData.deviceId=d.id;castShadows(mesh);scene.add(mesh);pickables.push(mesh);appliances.set(d.id,appliance);centers.set(d.id,{pos:new T.Vector3(vx,base+r.units*hU/2,0),halfH:H/2});
+     if(vcm){const lm=localMgrs[sd>0?1:0];lm.m={...lm.m,x:vx,w:wMm*mm};lm.dev=d.id;}
+     continue;
+    }
+    if(d.modelKey?.startsWith('hcm-'))localMgrs.push({m:{kind:'horizontal',rack:r.id,x,y,w:1.2*wS,h:u*hU,id:d.id},dev:d.id});
     if(usesOrv3Adapter(d,r))for(const sd of [-1,1])box(.07,u*hU-.006,.02,x+sd*.57,y,.49,0x59636b,.6,.35,'ORv3 19-inch adapter bracket');
     const appliance=sceneAppliance(d,board),{mesh}=appliance;
     if(d.reference)mesh.scale.set(.108,.082*u,.084);
@@ -460,8 +480,9 @@ export function RackScene({
    const grp=new T.Group();grp.name=`rack ${r.name}`;grp.position.set(0,0,rz);if(flip)grp.rotation.y=Math.PI;
    for(const o of scene.children.slice(startIdx))grp.add(o);
    scene.add(grp);grp.updateMatrixWorld(true);mergeStatic(grp);
+   rackManagers.set(r.id,localMgrs.map(({m})=>{const p=new T.Vector3(m.x,m.y,0).applyMatrix4(grp.matrixWorld);return {...m,x:p.x,y:p.y};}));
    for(const d of board.devices.filter(v=>v.rack===r.id)){
-    const c=centers.get(d.id);if(c)c.pos.applyMatrix4(grp.matrixWorld);
+    const c=centers.get(d.id);if(c&&deviceUnits(d))c.pos.applyMatrix4(grp.matrixWorld);
     rearCenters.get(d.id)?.applyMatrix4(grp.matrixWorld);
     const s=rackSlots.get(d.id);if(s)s.x=new T.Vector3(s.x,0,0).applyMatrix4(grp.matrixWorld).x;
    }
@@ -524,7 +545,7 @@ export function RackScene({
    for(const rw of rows)for(const k of rw.racks.keys()){const x=(k-(rw.racks.length-1)/2)*1.74;for(const z of [-.2,.2])box(.015,trayY-rackTop-.05,.015,x,rackTop+(trayY-rackTop)/2,rowZ.get(rw.row)!+z,0x6d777d,.5,.4,'tray hanger');}
   }
   const guide=createGuide({scene,cam,controls,appliances,centers,reduced:()=>reduced.matches,racked:id=>rackSlots.has(id),viewportH:()=>renderer.domElement.clientHeight||host.clientHeight,viewportW:()=>renderer.domElement.clientWidth||host.clientWidth});guideRef.current=guide;
-  addPhysicalCables(scene,board,appliances,highlight,curves,.011,{racks:rackSlots,trayY},{mode:gp.current.cableColorMode,onDown:m=>guide.registerPulse(m)});
+  addPhysicalCables(scene,board,appliances,highlight,curves,.011,{racks:rackSlots,trayY,managers:rackManagers},{mode:gp.current.cableColorMode,onDown:m=>guide.registerPulse(m)});
   guide.refresh(board);guide.setLabels(gp.current.labels!==false);guide.setXray(Boolean(gp.current.xray));guide.setGhost(gp.current.ghostCable??null);guide.setFocus(gp.current.exerciseFocus??null);
   guide.animateNew(scene,newCableIds(prevBoard.current,board));prevBoard.current=board;
   // Fit everything on first open (racks, bench, tray); later rebuilds keep the user's camera.

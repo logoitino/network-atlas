@@ -41,3 +41,4 @@
 .proc-lib .proc-list button:hover{background:var(--panel-2)}
 .proc-lib .proc-cats button[aria-selected="true"]{background:#2563eb;border-color:#2563eb;color:#fff}
 .proc-lib .proc-list button strong,.proc-lib .proc-list button b{color:var(--ink)}
+.proc-walk{align-self:flex-start;margin:2px 0}

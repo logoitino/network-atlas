@@ -748,11 +748,11 @@ function patchSpec2(m:string|undefined):PanelSpec|undefined{
   case 'blank-1u-toolless':case 'blank-2u-toolless':{
    const u=m==='blank-1u-toolless'?1:2,H=u*44,extras:Extra[]=[];
    for(let k=0;k<u;k++){const y=-H/2+k*44;extras.push({kind:'module',x:-168,y:y+12,w:6,h:20,fill:'#2b2f33',text:'',label:'tool-less latch'},{kind:'module',x:162,y:y+12,w:6,h:20,fill:'#2b2f33',text:'',label:'tool-less latch'});if(k)extras.push({kind:'module',x:-160,y,w:320,h:1,fill:'#0b0d0e',text:'',label:'module seam'});}
-   return rack({u,body:'#111315',bezel:'#1d2023',ink:'#9aa3a9',brand:'APC',model:u===1?'AR8136BLK · 1U tool-less blanking panel':'2 × AR8136BLK · 2U tool-less blanking',view:'Front',jacks:[],extras,fans:0,note:PATCH_SPEC[m].note,rearFull:true,rearJacks:[],rearExtras:[],rearNote:'Rear: back of the blanking panel (solid — no airflow path).'});
+   return rack({u,body:'#111315',bezel:'#1d2023',ink:'#9aa3a9',brand:'APC',model:u===1?'AR8136BLK · 1U tool-less blanking panel':'2 × AR8136BLK · 2U tool-less blanking',view:'Front',jacks:[],extras,fans:0,note:PATCH_SPEC[m].note,rearFull:true,rearJacks:[],rearExtras:[{kind:'module',x:-150,y:-H/2+6,w:300,h:H-12,fill:'#0d0f10',text:'',label:'solid panel back (no airflow path)'}],rearNote:'Rear: back of the blanking panel (solid — no airflow path).'});
   }
   case 'shelf-1u-cantilever':{
    const extras:Extra[]=[];for(let i=0;i<18;i++)extras.push({kind:'module',x:-140+i*16,y:-3,w:10,h:6,fill:'#050607',text:'',label:'vent slot'});
-   return rack({u:1,body:'#1a1d20',bezel:'#2c3135',ink:'#cfd6da',brand:'Tripp Lite',model:'SRSHELF2P1U · 1U vented cantilever shelf',view:'Front',jacks:[],extras,fans:0,note:PATCH_SPEC[m].note,rearFull:true,rearJacks:[],rearExtras:[],rearNote:'Rear: open (cantilever shelf, front-mounted only).'});
+   return rack({u:1,body:'#1a1d20',bezel:'#2c3135',ink:'#cfd6da',brand:'Tripp Lite',model:'SRSHELF2P1U · 1U vented cantilever shelf',view:'Front',jacks:[],extras,fans:0,note:PATCH_SPEC[m].note,rearFull:true,rearJacks:[],rearExtras:[{kind:'module',x:-150,y:16,w:300,h:4,fill:'#2c3135',text:'',label:'shelf rear lip (cantilever, no rear mount)'}],rearNote:'Rear: open (cantilever shelf, front-mounted only).'});
   }
   case 'cat6-24-fixed':{
    const jacks:Jack[]=Array.from({length:24},(_,i):Jack=>({x:-134+i*10.6+Math.floor(i/6)*5,y:-2,w:8.4,h:8,type:'rj45',conn:'RJ45',label:`Port ${String(i+1).padStart(2,'0')} · Cat6 fixed (110 IDC rear, T568B)`,legend:String(i+1)}));

@@ -5,10 +5,11 @@ import './procedure-library.css';
 
 type Props={board?:Board;device?:Device;
  /** Open this procedure first (e.g. from procedureFor() when the learner drags or does something). */initialId?:string;
- onClose?:()=>void};
+ onClose?:()=>void;
+ /** Start the interactive walkthrough for a procedure (button hidden when absent). */onWalk?:(id:string)=>void};
 
 /** Procedures library: search + categories, then the real-life steps with checkboxes, tools, safety and common mistakes. */
-export function ProcedureLibrary({board,device,initialId,onClose}:Props){
+export function ProcedureLibrary({board,device,initialId,onClose,onWalk}:Props){
  const [q,setQ]=useState('');const [cat,setCat]=useState<ProcCategory|undefined>();
  const [sel,setSel]=useState<string|undefined>(initialId);
  const [done,setDone]=useState<Record<string,boolean[]>>({});
@@ -30,17 +31,18 @@ export function ProcedureLibrary({board,device,initialId,onClose}:Props){
     {!list.length&&<li className="proc-empty">No procedure matches “{q}”.</li>}
    </ul>
   </>}
-  {p&&<ProcedureView p={p} board={board} device={device} checked={done[p.id]??[]} onToggle={i=>setDone(d=>{const cur=[...(d[p.id]??[])];cur[i]=!cur[i];return {...d,[p.id]:cur};})} onBack={()=>setSel(undefined)}/>}
+  {p&&<ProcedureView p={p} board={board} device={device} checked={done[p.id]??[]} onToggle={i=>setDone(d=>{const cur=[...(d[p.id]??[])];cur[i]=!cur[i];return {...d,[p.id]:cur};})} onBack={()=>setSel(undefined)} onWalk={onWalk}/>}
  </section>;
 }
 
-function ProcedureView({p,board,device,checked,onToggle,onBack}:{p:Procedure;board?:Board;device?:Device;checked:boolean[];onToggle:(i:number)=>void;onBack:()=>void}){
+function ProcedureView({p,board,device,checked,onToggle,onBack,onWalk}:{p:Procedure;board?:Board;device?:Device;checked:boolean[];onToggle:(i:number)=>void;onBack:()=>void;onWalk?:(id:string)=>void}){
  const live=board?checkProcedure(p,{board,device}):null;
  const notes=device?procedureFor({action:p.id,device})?.notes??[]:[];
  const n=checked.filter(Boolean).length;
  return <div className="proc-view">
   <button className="proc-back" onClick={onBack}>‹ All procedures</button>
   <h5>{p.title}</h5><p className="proc-summary">{p.summary}</p>
+  {onWalk&&<button className="primary proc-walk" onClick={()=>onWalk(p.id)}>Walk me through it</button>}
   {notes.map(x=><p key={x} className="proc-note">{x}</p>)}
   {live&&<p className={`proc-live ${live.ok?'ok':'todo'}`} role="status">{live.ok?'✓':'○'} {live.detail}</p>}
   <div className="proc-cols">
