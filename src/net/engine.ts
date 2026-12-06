@@ -10,14 +10,16 @@ import type {EtherChannelRow,OspfIfRow,OspfLsa,BgpNeighborRow} from './features.
 export {etherChannels,ospfInterfaces,ospfDatabase,bgpNeighbors,evalAcl,aclCheck} from './features.ts';
 export {osiView,type OsiLayer} from './osi.ts';
 import {limitsOf} from './limits.ts';
+import {ipsecOf,wgOf,ipsecMatch,wgMatch,localIpOf,espOverhead,policyMatches,inPrefixList} from './vpn.ts';
+import type {IpsecTunnel,WgIface,HaCfg} from './types.ts';
 import {faultOn,faultsOf,catalogEntry,injectFault,clearFault,detectFor,symptomOf,symptomLogs,setFaultHidden,FAULT_CATALOG,type Cause,type FaultTarget} from './faults.ts';
 import {aiJob,type AiJobOpts,type AiJobResult} from './ai.ts';
 import {performanceReport,type PerfReport} from './perf.ts';
-import type {Flow} from './traffic.ts';
+import {simulateTraffic,type Flow,type TrafficResult} from './traffic.ts';
 import {thermals,type Thermal} from './phys.ts';
 import {aclCheck,ifExtra,evalAcl,etherChannels as ecView,ospfInterfaces as ospfIfView,ospfDatabase as ospfDbView,bgpNeighbors as bgpView} from './features.ts';
 import {portsWithLanes,ownerNear} from './topology.ts';
-import {BCAST,buildCtx,deliver,egressTag,flavorOf,hostAddressOf,ifName,isHostDev,isL2Port,isRouterDev,lookupRoute,Rec,shortIf,type Ctx,type L3If,type MacStore} from './topology.ts';
+import {haRoles,haFailoverCount,BCAST,buildCtx,deliver,egressTag,flavorOf,hostAddressOf,ifName,isHostDev,isL2Port,isRouterDev,lookupRoute,Rec,shortIf,type Ctx,type L3If,type MacStore} from './topology.ts';
 export {buildCtx,hostAddressOf,ifName,isHostDev,isRouterDev,stackOf,stackMemberNumber,type StackInfo} from './topology.ts';
 
 type Pkt={src:string;dst:string;ttl:number;proto:'icmp'|'udp'|'tcp';type:number;code:number;size:number;seq:number;kind:PduKind;df?:boolean;label?:string;ident?:number;sport?:number;dport?:number;orig?:{src:string;dst:string;proto:'icmp'|'udp'|'tcp';ident?:number;sport?:number;dport?:number};tcp?:{seq:number;ack:number;flags:string;window:number;mss?:number};l7?:{layer:string;fields:[string,string][]}};
@@ -41,13 +43,19 @@ const icmpName=(p:Pkt)=>p.proto==='tcp'?`TCP ${p.tcp?.flags??''}${p.label?` ${p.
 export type AppRequest={app:'dns'|'http'|'https'|'ssh'|'telnet'|'ntp'|'snmp'|'syslog'|'tftp'|'ftp';target:string;name?:string;user?:string;password?:string};
 export type AppResult={ok:boolean;summary:string;details?:Record<string,string>;session?:{device:string;user:string}};
 export type FwSession={dev:string;proto:string;src:string;dst:string;sport?:number;dport?:number;ingress:string;t:number;fp:string;acl:string};
+export type VpnSa={name:string;peer:string;state:'up'|'down'|'connecting';reason?:string;ikeSpi?:string;inSpi?:string;outSpi?:string;natT?:boolean;overhead?:number;mtu?:number;pktsEnc:number;pktsDec:number;bytesEnc:number;bytesDec:number;upSince?:number};
+export type WgPeerState={iface:string;publicKey:string;endpoint?:string;latestHandshakeS?:number;reason?:string;rx:number;tx:number};
 export type NetRuntimeX=NetRuntime&{syslog(device:string):string[];
+ /** IPsec security associations of a device (show crypto ipsec sa / diagnose vpn tunnel list / show vpn ipsec-sa) */vpnSas(board:Board,device:string):VpnSa[];
+ /** WireGuard peers (wg show) */wgPeers(board:Board,device:string):WgPeerState[];
+ /** HA cluster state (get system ha status / show high-availability state) */haStatus(board:Board,device:string):{role:'primary'|'secondary'|'standalone';peer?:string;state:'in-sync'|'out-of-sync'|'down';reason?:string;sessionSync?:boolean;failovers?:number};
  /** inject a failure cause (see FAULT_CATALOG) — returns the changed board; hidden → mystery mode */inject(board:Board,f:{cause:Cause;target:FaultTarget;hidden?:boolean}):Board;
  /** clear one fault (id or cause+target) or all */clear(board:Board,which?:string|{cause:Cause;target?:FaultTarget}):Board;
  faults(board:Board):{id:string;cause:Cause;target:FaultTarget;hidden:boolean;title:string;symptom:string;detect:{vendor:string;commands:string[]}}[];
  /** hide (mystery) or reveal a fault */reveal(board:Board,id:string,hidden?:boolean):Board;
  /** interface error counters per minute (CRC, late collisions, flaps, output drops, PFC pauses) */counters(board:Board,device:string,port?:string):{inputErrors:number;crc:number;lateCollisions:number;linkFlaps:number;outputDrops:number;pfcPauseRx:number;unidirectional:boolean};
  /** per-flow throughput/latency/jitter/loss with the limiting factor and suggestions */performance(board:Board,flows?:Flow[]):PerfReport;
+ /** traffic simulation that also writes IDS/IPS events into the inspecting devices' logs */traffic(board:Board,flows:Flow[]):TrafficResult;
  /** RoCEv2 collective job over the AI fabric (board optional after the runtime has seen one). */aiJob(board:Board|AiJobOpts,opts?:AiJobOpts):AiJobResult;
  /** inlet / fan / ASIC temperature and thermal state of a device. */thermal(board:Board,device:string):Thermal|undefined;clearErrDisable(device:string,port:string):void;fwSessions(device:string):FwSession[];request(board:Board,from:string,req:AppRequest):SimResult&{app:AppResult};ospfHellos(board:Board):SimResult;clock():number;logs(board:Board,device:string):string[];
  etherChannels(board:Board,device:string):EtherChannelRow[];ospfInterfaces(board:Board,device:string):OspfIfRow[];ospfDatabase(board:Board,device:string):OspfLsa[];bgpNeighbors(board:Board,device:string):BgpNeighborRow[];
@@ -57,7 +65,7 @@ export function createNetRuntime():NetRuntimeX{
  let clock=0,topo='';const lastUnreach=new Map<string,number>();
  const fwSess=new Map<string,FwSession>();
  const conns=new Map<string,Map<string,number>>(),macFullLogged=new Set<string>(),connFullLogged=new Map<string,number>();
- const aclHits=new Map<string,number>(),natTable=new Map<string,{proto:string;insideLocal:string;insideGlobal:string;outsideLocal:string;outsideGlobal:string;localPort:number;globalPort:number}[]>();
+ const aclHits=new Map<string,number>(),natTable=new Map<string,{kind?:'pat'|'pool'|'fwd'|'hairpin';client?:string;clientPort?:number;proto:string;insideLocal:string;insideGlobal:string;outsideLocal:string;outsideGlobal:string;localPort:number;globalPort:number}[]>();
  const secMacs=new Map<string,Set<string>>(),secDown=new Set<string>(),secViol=new Map<string,number>(),bpduDown=new Set<string>();
  const clearErr=(dev:string,port:string)=>{const k=dev+'|'+port;secDown.delete(k);secMacs.delete(k);bpduDown.delete(k);};
  const logRing=new Map<string,string[]>(),routeSeen=new Map<string,number>(),bgpSeen=new Map<string,{up:boolean;t:number}>();
@@ -120,7 +128,7 @@ export function createNetRuntime():NetRuntimeX{
   learn(d,vlan,mac,port){if(mac===BCAST)return;let m=macs.get(d.id);if(!m)macs.set(d.id,m=new Map());const prev=m.get(vlan+'|'+mac)?.port;m.set(vlan+'|'+mac,{port,t:clock});return prev;},
  });
  const arpGet=(c:Ctx,d:Device,ip:string)=>{const m=arps.get(d.id),e=m?.get(ip);if(!e)return;const age=isHostDev(d)?HOST_ARP_AGE:IOS_ARP_AGE;
-  if(clock-e.t>age||!(c.macOwners.get(e.mac)??[]).some(i=>i.ip===ip&&i.up)){m!.delete(ip);return;}return e;};
+  if(clock-e.t>age||!(c.macOwners.get(e.mac)??[]).some(i=>i.up&&(i.ip===ip||(ifExtra(i).nat==='outside'&&natPoolsOf(i.dev).some(p=>ip2n(ip)>=ip2n(p.start)&&ip2n(ip)<=ip2n(p.end)))))){m!.delete(ip);return;}return e;}; /* proxy-ARP entries for NAT pool addresses stay valid */
  const arpPut=(d:Device,ip:string,mac:string,iface:string)=>{let m=arps.get(d.id);if(!m)arps.set(d.id,m=new Map());m.set(ip,{mac,iface,t:clock});};
  const ifsOf=(c:Ctx,d:Device)=>c.ifs.get(d.id)??[];
 
@@ -130,7 +138,7 @@ export function createNetRuntime():NetRuntimeX{
   const hit=arpGet(c,eg.dev,ip);if(hit)return {mac:hit.mac,fresh:false};
   const req={src:eg.mac,dst:BCAST,kind:'ARP' as const,summary:`ARP request: who has ${ip}? tell ${eg.ip}`,l3:[`Layer 3: ARP Request Sender ${eg.ip} (${eg.mac}) Target ${ip}`],pdu:{arp:{op:1 as const,smac:eg.mac,sip:eg.ip!,tmac:'00:00:00:00:00:00',tip:ip}}};
   const reqRecv=deliver(c,macStore(c),rec,eg,req);if(rec.storm){rec.emit({device:eg.dev.id,kind:'ARP',summary:`ARP for ${ip} lost in broadcast storm`,layers:{in:[],out:req.l3},headers:headers(req.pdu),action:'drop',reason:'broadcast storm: frames loop forever without STP'});return {fresh:true};}
-  const got=reqRecv.find(i=>i.ip===ip&&i.up&&i.dev.id!==eg.dev.id);
+  const got=reqRecv.find(i=>i.ip===ip&&i.up&&i.dev.id!==eg.dev.id)??reqRecv.find(i=>i.up&&i.dev.id!==eg.dev.id&&ifExtra(i).nat==='outside'&&natPoolsOf(i.dev).some(p=>ip2n(ip)>=ip2n(p.start)&&ip2n(ip)<=ip2n(p.end))); /* IOS answers ARP for NAT pool addresses in the outside subnet */
   if(!got){rec.emit({device:eg.dev.id,kind:'ARP',summary:`ARP request for ${ip} unanswered`,layers:{in:[],out:req.l3},action:'drop',reason:`ARP timeout: no reply from ${ip} on ${eg.name}`});return {fresh:true};}
   arpPut(got.dev,eg.ip!,eg.mac,got.name);
   const back=deliver(c,macStore(c),rec,got,{src:got.mac,dst:eg.mac,kind:'ARP',summary:`ARP reply: ${ip} is at ${got.mac}`,l3:[`Layer 3: ARP Reply Sender ${ip} (${got.mac}) Target ${eg.ip}`],pdu:{arp:{op:2,smac:got.mac,sip:ip,tmac:eg.mac,tip:eg.ip!}}});
@@ -140,6 +148,46 @@ export function createNetRuntime():NetRuntimeX{
   return {mac:got.mac,fresh:true};
  }
 
+ // ---------------- site-to-site VPN: SA state (config match + underlay probe) and per-SA counters
+ const haHist=new Map<string,{last:string;failovers:number}>();
+ const saStats=new Map<string,{enc:number;dec:number;bEnc:number;bDec:number;up?:number}>();
+ const vpnMemo=new WeakMap<Ctx,Map<string,VpnPath>>();
+ type VpnPath={dev:Device;name:string;kind:'ipsec'|'wireguard';peer?:Device;peerIfName?:string;outerSrc?:string;outerDst?:string;port:number;overhead:number;mtu:number;reason?:string;natT?:boolean;allowIn:(src:string)=>boolean;sa:string;peerSa?:string};
+ function vpnPaths(c:Ctx,d:Device):VpnPath[]{let m=vpnMemo.get(c);if(!m)vpnMemo.set(c,m=new Map());const out:VpnPath[]=[];
+  for(const t of ipsecOf(d)){const k=`${d.id}|ipsec|${t.name}`;let v=m.get(k);if(!v){m.set(k,{dev:d,name:t.name,kind:'ipsec',port:500,overhead:0,mtu:1500,reason:'negotiating',allowIn:()=>false,sa:k});v=ipsecPath(c,d,t,k);m.set(k,v);}out.push(v);}
+  for(const w of wgOf(d))for(const pe of w.peers){const k=`${d.id}|wg|${w.iface}|${pe.publicKey}`;let v=m.get(k);if(!v){m.set(k,{dev:d,name:w.iface,kind:'wireguard',port:w.listenPort,overhead:60,mtu:w.mtu??1420,reason:'negotiating',allowIn:()=>false,sa:k});v=wgPath(c,d,w,pe,k);m.set(k,v);}out.push(v);}
+  return out;}
+ const vpnProbe=(c:Ctx,d:Device,src:string,dst:string,port:number)=>sendIp(c,new Rec(),d,{src,dst,ttl:64,proto:'udp',type:0,code:0,size:120,seq:1,kind:'IKE',label:'tunnel probe',sport:port,dport:port} as Pkt,true);
+ function ipsecPath(c:Ctx,d:Device,t:IpsecTunnel,k:string):VpnPath{const base={dev:d,name:t.name,kind:'ipsec' as const,port:500,allowIn:()=>false,sa:k};
+  let m=ipsecMatch(c.b,d,t);const local=m.localIp??localIpOf(d,t.local);
+  // IKE UDP 500 (then 4500) through the underlay, NAT included: the peer must see us at the address it is configured for
+  if(local&&!t.shutdown){const o=vpnProbe(c,d,local,t.peer,500);if(o.status!=='delivered'||!o.dev)return {...base,overhead:0,mtu:1500,reason:`IKE: peer ${t.peer} unreachable (${o.reason??'no reply'})`};
+   if(o.pkt.src!==local)m=ipsecMatch(c.b,d,t,o.pkt.src);}
+  if(m.reason)return {...base,overhead:0,mtu:1500,reason:m.reason};
+  const oh=espOverhead(t,!!m.natT),p=m.peerT!;
+  return {...base,peer:m.peerDev,peerIfName:p.kind==='vti'?p.name:undefined,outerSrc:local,outerDst:t.peer,port:m.natT?4500:500,overhead:oh,mtu:t.mtu??1500-oh,natT:m.natT,
+   allowIn:(src:string)=>p.kind==='policy'?p.remoteNets.some(n=>sameNet(src,n.prefix,n.mask)):true,peerSa:`${m.peerDev!.id}|ipsec|${p.name}`};}
+ function wgPath(c:Ctx,d:Device,w:WgIface,pe:WgIface['peers'][number],k:string):VpnPath{const base={dev:d,name:w.iface,kind:'wireguard' as const,port:w.listenPort,overhead:60,mtu:w.mtu??1420,allowIn:()=>false,sa:k};
+  const m=wgMatch(c.b,d,w,pe);if(m.reason)return {...base,reason:m.reason};
+  const local=localIpOf(d);const dst=m.endpoint??localIpOf(m.peerDev!);if(!local||!dst)return {...base,reason:'no underlay address'};
+  // the initiator must reach the responder's endpoint (a roaming side without an endpoint is reached at the address it is seen from)
+  const o=m.endpoint?vpnProbe(c,d,local,dst,m.port??w.listenPort):vpnProbe(c,m.peerDev!,localIpOf(m.peerDev!)??'',localIpOf(d)??'',w.listenPort);
+  if(o.status!=='delivered')return {...base,reason:`handshake did not complete: UDP ${m.port??w.listenPort} to ${dst} ${o.reason??'lost'}`};
+  return {...base,peer:m.peerDev,peerIfName:m.peerIf!.iface,outerSrc:local,outerDst:dst,port:m.port??w.listenPort,allowIn:(src:string)=>inPrefixList(src,m.peerEntry!.allowedIps),peerSa:`${m.peerDev!.id}|wg|${m.peerIf!.iface}|${w.publicKey}`};}
+ /** Choose the VPN path for a routed packet: policy-based IPsec by selectors, else a tunnel egress interface. */
+ function vpnFor(c:Ctx,d:Device,pkt:Pkt,eg?:L3If):VpnPath|undefined{const ps=vpnPaths(c,d);
+  const pol=ipsecOf(d).find(t=>policyMatches(t,pkt.src||undefined,pkt.dst));if(pol)return ps.find(p=>p.kind==='ipsec'&&p.name===pol.name);
+  if(eg?.kind==='tun'){const wg=wgOf(d).find(w=>w.iface===eg.name);if(wg){const pe=wg.peers.find(x=>inPrefixList(pkt.dst,x.allowedIps));return pe?ps.find(p=>p.sa===`${d.id}|wg|${wg.iface}|${pe.publicKey}`):undefined;}
+   return ps.find(p=>p.kind==='ipsec'&&p.name===eg.name);}
+  return undefined;}
+ const spi=(s:string)=>'0x'+(hash(s)>>>0).toString(16).padStart(8,'0');
+ /** Session/NAT table owner: an HA cluster with session pickup shares one table (it survives failover); otherwise per unit. */
+ const nk=(d:Device)=>{const h=d.net?.ha as HaCfg|undefined;if(!h?.group)return d.id;const pick=h.sessionPickup??(h.vendor==='unifi'||(h.vendor==='panos'&&h.hbPorts.length>=2));return pick?`ha:${h.group}`:d.id;};
+ type NatPool={name:string;start:string;end:string;mask:string};type NatDyn={acl:string;pool:string;overload?:boolean};
+ const natPoolsOf=(d:Device):NatPool[]=>((d.net as {natPools?:NatPool[]}|undefined)?.natPools)??[];
+ const natDynamicOf=(d:Device):NatDyn[]=>((d.net as {natDynamic?:NatDyn[]}|undefined)?.natDynamic)??[];
+ /** Port forward (destination NAT) matching a packet that arrived on an outside interface. */
+ const fwdMatch=(d:Device,inIf:L3If,pkt:Pkt)=>(d.net?.nat?.forwards??[]).find(f=>(f.proto==='both'||f.proto===pkt.proto)&&pkt.dport!==undefined&&pkt.dport>=f.outsidePort&&pkt.dport<=(f.outsidePortEnd??f.outsidePort)&&(f.outside?(f.outside===pkt.dst||f.outside===inIf.name||f.outside===inIf.port||shortIf(inIf.name)===f.outside):pkt.dst===inIf.ip));
  /** Route one IP packet hop by hop from `dev` until it is delivered, dropped, or provokes an ICMP error. */
  function sendIp(c:Ctx,rec:Rec,dev:Device,pkt0:Pkt,warm=false):Out{
   let cur=dev,inIf:L3If|undefined,pkt={...pkt0},hops=0;
@@ -157,18 +205,29 @@ export function createNetRuntime():NetRuntimeX{
     const nat=cur.net?.nat;
     // ICMP errors (TTL exceeded / unreachable) carry the original header: NAT matches and rewrites it via the embedded packet
     if(nat&&ifExtra(inIf).nat==='outside'&&pkt.proto==='icmp'&&(pkt.type===3||pkt.type===11)&&pkt.orig){const o=pkt.orig,st=nat.static?.find(x=>x.outside===pkt.dst),gp=o.proto==='icmp'?o.ident:o.sport;
-     const e=st?undefined:(natTable.get(cur.id)??[]).find(x=>x.insideGlobal===pkt.dst&&x.outsideGlobal===o.dst&&x.proto===o.proto&&(gp===undefined||x.globalPort===gp));const to=st?.inside??e?.insideLocal;
+     const e=st?undefined:(natTable.get(nk(cur))??[]).find(x=>x.insideGlobal===pkt.dst&&x.outsideGlobal===o.dst&&x.proto===o.proto&&(gp===undefined||x.globalPort===gp));const to=st?.inside??e?.insideLocal;
      if(to){natEvent(rec,cur,pkt,'dst',pkt.dst,to);const lp=e?.localPort;pkt={...pkt,dst:to,...(e&&o.proto==='icmp'?{ident:lp}:{}),orig:{...o,src:to,...(e?o.proto==='icmp'?{ident:lp}:{sport:lp}:{})}};}}
-    else if(nat&&ifExtra(inIf).nat==='outside'){const st=nat.static?.find(x=>x.outside===pkt.dst),gp=pkt.proto==='icmp'?pkt.ident:pkt.dport,dyn=st?undefined:(natTable.get(cur.id)??[]).find(e=>e.insideGlobal===pkt.dst&&e.outsideGlobal===pkt.src&&e.proto===pkt.proto&&(gp===undefined||e.globalPort===gp));
+    else if(nat&&ifExtra(inIf).nat==='outside'&&pkt.proto!=='icmp'&&fwdMatch(cur,inIf,pkt)){const fw=fwdMatch(cur,inIf,pkt)!,ip0=pkt.dport!-fw.outsidePort,to=fw.inside,tp=(fw.insidePort??fw.outsidePort)+ip0;
+     let t=natTable.get(nk(cur));if(!t)natTable.set(nk(cur),t=[]);if(!t.some(x=>x.kind==='fwd'&&x.insideLocal===to&&x.localPort===tp&&x.outsideGlobal===pkt.src&&x.proto===pkt.proto))t.push({kind:'fwd',proto:pkt.proto,insideLocal:to,insideGlobal:pkt.dst,outsideLocal:pkt.src,outsideGlobal:pkt.src,localPort:tp,globalPort:pkt.dport!});
+     natEvent(rec,cur,pkt,'dst',`${pkt.dst}:${pkt.dport}`,`${to}:${tp}`);pkt={...pkt,dst:to,dport:tp};}
+    else if(nat&&ifExtra(inIf).nat==='outside'){const st=nat.static?.find(x=>x.outside===pkt.dst),gp=pkt.proto==='icmp'?pkt.ident:pkt.dport,dyn=st?undefined:(natTable.get(nk(cur))??[]).find(e=>e.insideGlobal===pkt.dst&&e.outsideGlobal===pkt.src&&e.proto===pkt.proto&&(gp===undefined||e.globalPort===gp));
      const to=st?.inside??dyn?.insideLocal;if(to){natEvent(rec,cur,pkt,'dst',pkt.dst,to);pkt={...pkt,dst:to,...(dyn?pkt.proto==='icmp'?{ident:dyn.localPort}:{dport:dyn.localPort}:{})};}}
     const a=aclCheck(inIf,'in',{src:pkt.src,dst:pkt.dst,proto:pkt.proto,dport:pkt.dport});if(a.acl)hit(cur,a.acl,a.seq);
     const sAcl=a.acl?cur.net?.acls?.[a.acl]:undefined;
-    if(sAcl?.stateful){const fp=JSON.stringify(sAcl.rules);if(a.permit&&!faultOn(c.b,'asymmetric-routing',cur.id))fwSess.set(`${cur.id}|${pkt.proto}|${pkt.src}|${pkt.dst}`,{dev:cur.id,proto:pkt.proto,src:pkt.src,dst:pkt.dst,sport:pkt.sport,dport:pkt.dport,ingress:inIf.name,t:clock,fp,acl:a.acl!});
-     else{const rv=fwSess.get(`${cur.id}|${pkt.proto}|${pkt.dst}|${pkt.src}`),o=pkt.proto==='icmp'&&(pkt.type===3||pkt.type===11)?pkt.orig:undefined,rel=o?fwSess.get(`${cur.id}|${o.proto}|${o.src}|${o.dst}`):undefined;
+    if(sAcl?.stateful){const fp=JSON.stringify(sAcl.rules);if(a.permit&&!faultOn(c.b,'asymmetric-routing',cur.id))fwSess.set(`${nk(cur)}|${pkt.proto}|${pkt.src}|${pkt.dst}`,{dev:cur.id,proto:pkt.proto,src:pkt.src,dst:pkt.dst,sport:pkt.sport,dport:pkt.dport,ingress:inIf.name,t:clock,fp,acl:a.acl!});
+     else{const rv=fwSess.get(`${nk(cur)}|${pkt.proto}|${pkt.dst}|${pkt.src}`),o=pkt.proto==='icmp'&&(pkt.type===3||pkt.type===11)?pkt.orig:undefined,rel=o?fwSess.get(`${nk(cur)}|${o.proto}|${o.src}|${o.dst}`):undefined;
       const isReply=!!rv&&(pkt.proto==='icmp'?pkt.type===0:pkt.proto==='tcp'?pkt.tcp?.flags!=='SYN'&&(rv.sport===undefined||pkt.dport===rv.sport):(rv.sport===undefined||pkt.dport===rv.sport)&&(rv.dport===undefined||pkt.sport===rv.dport));
       if(!((isReply&&(rv!.fp===''||rv!.fp===JSON.stringify(cur.net?.acls?.[rv!.acl]?.rules)))||rel))return icmpErr(3,13,a.reason!);}}
     else if(!a.permit)return icmpErr(3,13,a.reason!);
    }
+   // NAT loopback (hairpin): an inside host uses the public address of a forwarded service
+   if(inIf&&!isHostDev(cur)&&cur.net?.nat?.hairpin&&ifExtra(inIf).nat==='inside'&&pkt.proto!=='icmp'){const outIf=own.find(i=>i.ip===pkt.dst&&ifExtra(i).nat==='outside');const fw=outIf?fwdMatch(cur,outIf,pkt):undefined;
+    const hin=inIf;if(fw&&hin.ip){const tp=(fw.insidePort??fw.outsidePort)+(pkt.dport!-fw.outsidePort);let t=natTable.get(nk(cur));if(!t)natTable.set(nk(cur),t=[]);let sp=pkt.sport??1024;while(t.some(x=>x.kind==='hairpin'&&x.insideGlobal===hin.ip&&x.globalPort===sp))sp++;
+     t.push({kind:'hairpin',client:pkt.src,clientPort:pkt.sport,proto:pkt.proto,insideLocal:fw.inside,insideGlobal:hin.ip,outsideLocal:pkt.dst,outsideGlobal:pkt.dst,localPort:tp,globalPort:sp});
+     natEvent(rec,cur,pkt,'dst',`${pkt.dst}:${pkt.dport}`,`${fw.inside}:${tp} (hairpin, source ${hin.ip})`);pkt={...pkt,src:hin.ip,sport:sp,dst:fw.inside,dport:tp};}}
+   // replies to a hairpinned connection: undo both translations
+   if(inIf&&!isHostDev(cur)&&pkt.proto!=='icmp'){const h=(natTable.get(nk(cur))??[]).find(x=>x.kind==='hairpin'&&x.insideGlobal===pkt.dst&&x.globalPort===pkt.dport&&x.insideLocal===pkt.src&&x.proto===pkt.proto);
+    if(h){natEvent(rec,cur,pkt,'src',`${pkt.src}:${pkt.sport}`,`${h.outsideGlobal}:${pkt.sport}`);const fw=(cur.net?.nat?.forwards??[]).find(f=>f.inside===h.insideLocal);pkt={...pkt,src:h.outsideGlobal,sport:fw?fw.outsidePort+(pkt.sport!-(fw.insidePort??fw.outsidePort)):pkt.sport,dst:h.client!,dport:h.clientPort};}}
    if(own.some(i=>i.ip===pkt.dst&&(i.up||!inIf))||(isInternetNode(c,cur)&&sameNet(pkt.dst,PUB_NET,PUB_MASK))){rec.emit({device:cur.id,kind:pkt.kind,summary:`${icmpName(pkt)} ${pkt.src} → ${pkt.dst} received`,layers:{in:ipLines(pkt),out:[]},headers:headers(pduOf(pkt)),action:'receive'});return {status:'delivered',pkt,dev:cur,inIf,hops};}
    if(inIf){
     if(!isRouterDev(cur))return drop(isHostDev(cur)?'packet not addressed to this host (hosts do not route)':`${cur.name} is not routing (no ip routing)`);
@@ -184,6 +243,24 @@ export function createNetRuntime():NetRuntimeX{
     if(!eg.up)return drop(`${eg.name} link down (${eg.admin?'no carrier':'administratively down'})`);
    }else{
     const r=lookupRoute(c,cur,pkt.dst,pkt.src||pkt0.src);
+    const pv=pkt.kind!=='IKE'?vpnFor(c,cur,pkt,r?own.find(i=>i.name===r.iface):undefined):undefined;
+    if(pv){ // ---- encrypt into the tunnel, carry across the underlay, decrypt at the peer
+     const label=pv.kind==='wireguard'?`WireGuard ${pv.name}`:`IPsec ${pv.name}`;
+     if(pv.reason)return drop(`${label}: no ${pv.kind==='wireguard'?'handshake':'security association'} — ${pv.reason}`);
+     if(!pkt.src){const ti=r?own.find(i=>i.name===r.iface):undefined;pkt={...pkt,src:(ti?.ip??own.find(i=>i.ip&&i.up&&i.kind!=='loop')?.ip)??''};}
+     const len=pkt.size+28;
+     if(len>pv.mtu){if(pkt.df){if(!inIf)return drop(`Packet needs to be fragmented but DF set (${len} bytes > tunnel MTU ${pv.mtu} on ${pv.name})`,{localDf:pv.mtu});return icmpErr(3,4,`fragmentation needed and DF set: ${len} bytes > tunnel MTU ${pv.mtu} on ${pv.name} (+${pv.overhead} B encapsulation)`);}
+      rec.emit({device:cur.id,kind:pkt.kind,summary:`${len}-byte packet fragmented before encryption (tunnel MTU ${pv.mtu})`,layers:{in:ipLines(pkt),out:ipLines(pkt)},headers:headers(pduOf(pkt)),action:'forward'});}
+     const outer:Pkt={src:pv.outerSrc!,dst:pv.outerDst!,ttl:64,proto:'udp',type:0,code:0,size:Math.min(len,pv.mtu)+pv.overhead-28,seq:pkt.seq,kind:pv.kind==='wireguard'?'WireGuard':'ESP',label:`${label}: ${pkt.src} → ${pkt.dst} encrypted`,sport:pv.port,dport:pv.port,df:true} as Pkt;
+     rec.emit({device:cur.id,kind:pkt.kind,summary:`${icmpName(pkt)} ${pkt.src} → ${pkt.dst} encrypted into ${label} (outer ${pv.outerSrc} → ${pv.outerDst}, UDP ${outer.dport}${pv.natT?' NAT-T':''}, +${pv.overhead} B)`,layers:{in:ipLines(pkt),out:[`Layer 4: UDP ${outer.dport} (${pv.kind==='wireguard'?'WireGuard transport data':'ESP'})`,`Layer 3: outer IP ${pv.outerSrc} → ${pv.outerDst}`]},headers:headers(pduOf(pkt)),action:'forward'});
+     const st=saStats.get(pv.sa)??{enc:0,dec:0,bEnc:0,bDec:0};st.enc++;st.bEnc+=outer.size+28;st.up??=clock;saStats.set(pv.sa,st);
+     const o=sendIp(c,rec,cur,outer,true);
+     if(o.status!=='delivered'||o.dev?.id!==pv.peer?.id)return drop(`${label}: encrypted packet lost in the underlay (${o.reason??'not delivered to the peer'})`);
+     if(!pv.allowIn(pkt.src))return {...drop(`${label}: ${pv.peer!.name} drops the decrypted packet — source ${pkt.src} is outside the peer's allowed networks`),dev:pv.peer};
+     if(pv.peerSa){const ps=saStats.get(pv.peerSa)??{enc:0,dec:0,bEnc:0,bDec:0};ps.dec++;ps.bDec+=outer.size+28;ps.up??=clock;saStats.set(pv.peerSa,ps);}
+     cur=pv.peer!;inIf=(c.ifs.get(cur.id)??[]).find(i=>i.kind==='tun'&&i.name===pv.peerIfName)??{key:`${cur.id}|vpn:${pv.name}`,dev:cur,name:`${pv.kind==='wireguard'?'wg':'IPsec'} ${pv.name}`,kind:'tun',mac:'',up:true,admin:true,speed:1000,method:'manual'};
+     rec.emit({device:cur.id,kind:pkt.kind,summary:`${icmpName(pkt)} ${pkt.src} → ${pkt.dst} decrypted from ${label}`,layers:{in:ipLines(pkt),out:[]},headers:headers(pduOf(pkt)),action:'forward'});
+     hops+=o.hops;continue;}
     if(!r)return icmpErr(3,0,`no route to ${pkt.dst} in the routing table`);
     eg=own.find(i=>i.name===r.iface);if(!eg||!eg.up||!eg.ip)return drop(`egress interface ${r.iface} is down`);
     if(eg.kind==='loop')return drop(`${pkt.dst} is not reachable out of ${eg.name} (loopback)`);
@@ -201,13 +278,25 @@ export function createNetRuntime():NetRuntimeX{
      const port=pkt.proto==='icmp'?pkt.ident:pkt.proto==='tcp'||pkt.proto==='udp'?(pkt.sport??0)+(pkt.dport??0):0,key=`${pkt.proto}|${[pkt.src,pkt.dst].sort().join('|')}|${port}`;
      if(!t.has(key)&&t.size>=lim){if(connFullLogged.get(cur.id)!==clock){connFullLogged.set(cur.id,clock);log(cur.id,`%ASA-3-201011: Connection limit exceeded ${t.size}/${lim} for input packet from ${pkt.src} to ${pkt.dst} on interface ${inIf.name}`);}return drop(`connection limit exceeded (${t.size}/${lim} sessions on ${cur.name})`);}
      t.set(key,clock);}}
-   if(!inIf&&!faultOn(c.b,'asymmetric-routing',cur.id)&&Object.values(cur.net?.acls??{}).some(x=>x.stateful))fwSess.set(`${cur.id}|${pkt.proto}|${pkt.src}|${pkt.dst}`,{dev:cur.id,proto:pkt.proto,src:pkt.src,dst:pkt.dst,sport:pkt.sport,dport:pkt.dport,ingress:'local',t:clock,fp:'',acl:''});
+   if(!inIf&&!faultOn(c.b,'asymmetric-routing',cur.id)&&Object.values(cur.net?.acls??{}).some(x=>x.stateful))fwSess.set(`${nk(cur)}|${pkt.proto}|${pkt.src}|${pkt.dst}`,{dev:cur.id,proto:pkt.proto,src:pkt.src,dst:pkt.dst,sport:pkt.sport,dport:pkt.dport,ingress:'local',t:clock,fp:'',acl:''});
    if(!isHostDev(cur)){
     const nat=cur.net?.nat;
     if(nat&&inIf&&ifExtra(inIf).nat==='inside'&&ifExtra(eg).nat==='outside'){
-     const st=nat.static?.find(x=>x.inside===pkt.src);let glob=st?.outside;
+     const rv=pkt.proto!=='icmp'?(natTable.get(nk(cur))??[]).find(x=>x.kind==='fwd'&&x.insideLocal===pkt.src&&x.localPort===pkt.sport&&x.outsideGlobal===pkt.dst&&x.proto===pkt.proto):undefined;
+     if(rv){natEvent(rec,cur,pkt,'src',`${pkt.src}:${pkt.sport}`,`${rv.insideGlobal}:${rv.globalPort}`);pkt={...pkt,src:rv.insideGlobal,sport:rv.globalPort};}
+     const st=rv?undefined:nat.static?.find(x=>x.inside===pkt.src);let glob=rv?undefined:st?.outside;
+     // dynamic pool NAT (ip nat inside source list ACL pool NAME [overload])
+     if(!rv&&!glob&&!nat.overload||(!rv&&!glob&&nat.overload&&!evalAcl(cur.net?.acls?.[nat.overload.acl]??{type:'standard',rules:[]} as never,{src:pkt.src,dst:pkt.dst,proto:pkt.proto}).permit)){
+      for(const dn of natDynamicOf(cur)){const acl=cur.net?.acls?.[dn.acl];const pl=natPoolsOf(cur).find(p=>p.name===dn.pool);if(!acl||!pl||!evalAcl(acl,{src:pkt.src,dst:pkt.dst,proto:pkt.proto}).permit)continue;
+       let t=natTable.get(nk(cur));if(!t)natTable.set(nk(cur),t=[]);const lp=(pkt.proto==='icmp'?pkt.ident:pkt.sport)??hash(pkt.src+pkt.dst)%65536;
+       if(dn.overload){glob=pl.start;break;}
+       const mine=t.find(x=>x.kind==='pool'&&x.insideLocal===pkt.src);let g=mine?.insideGlobal;
+       if(!g){const used=new Set(t.filter(x=>x.kind==='pool').map(x=>x.insideGlobal));for(let n=ip2n(pl.start);n<=ip2n(pl.end);n++){const a=n2ip(n);if(!used.has(a)){g=a;break;}}}
+       if(!g){log(cur.id,`%IOSXE-6-PLATFORM: NAT pool ${pl.name} exhausted — no free address for ${pkt.src}`);return drop(`NAT pool ${pl.name} exhausted (${ip2n(pl.end)-ip2n(pl.start)+1} addresses all in use) — ${pkt.src} cannot be translated`);}
+       if(!t.some(x=>x.kind==='pool'&&x.insideLocal===pkt.src&&x.outsideGlobal===pkt.dst&&x.proto===pkt.proto&&x.localPort===lp))t.push({kind:'pool',proto:pkt.proto,insideLocal:pkt.src,insideGlobal:g,outsideLocal:pkt.dst,outsideGlobal:pkt.dst,localPort:lp,globalPort:lp});
+       natEvent(rec,cur,pkt,'src',pkt.src,g);pkt={...pkt,src:g};break;}}
      if(!glob&&nat.overload){const acl=cur.net?.acls?.[nat.overload.acl];if(acl&&evalAcl(acl,{src:pkt.src,dst:pkt.dst,proto:pkt.proto}).permit){const oi=own.find(i=>i.name===nat.overload!.iface||shortIf(i.name)===nat.overload!.iface||i.port===nat.overload!.iface)??eg;glob=oi.ip;}}
-     if(glob){let port:number|undefined;if(!st){let t=natTable.get(cur.id);if(!t)natTable.set(cur.id,t=[]);const lp=(pkt.proto==='icmp'?pkt.ident:pkt.sport)??hash(pkt.src+pkt.dst)%65536;
+     if(glob){let port:number|undefined;if(!st){let t=natTable.get(nk(cur));if(!t)natTable.set(nk(cur),t=[]);const lp=(pkt.proto==='icmp'?pkt.ident:pkt.sport)??hash(pkt.src+pkt.dst)%65536;
        // PAT: keep the inside port when it is free on the global address, else allocate the next free one
        let e=t.find(x=>x.insideLocal===pkt.src&&x.localPort===lp&&x.outsideGlobal===pkt.dst&&x.proto===pkt.proto&&x.insideGlobal===glob);
        if(!e&&faultOn(c.b,'nat-exhaustion',cur.id))return drop(`NAT: no free PAT port on ${cur.name} (pool exhausted) — new translation refused`);
@@ -390,6 +479,7 @@ export function createNetRuntime():NetRuntimeX{
   }
   for(const s of l3.filter(x=>x.kind==='loop'))rows.push({iface:s.name,ip:s.ip!,ok:'YES',method:'manual',status:!s.admin?'administratively down':on?'up':'down',protocol:s.up?'up':'down'});
   for(const s of l3.filter(x=>x.kind==='svi'))rows.push({iface:s.name,ip:s.ip??'unassigned',ok:'YES',method:s.method,status:!s.admin?'administratively down':on?'up':'down',protocol:s.up?'up':'down'});
+  for(const s of l3.filter(x=>x.kind==='tun'))rows.push({iface:s.name,ip:s.ip??'unassigned',ok:'YES',method:'manual',status:!s.admin?'administratively down':on?'up':'down',protocol:s.up?'up':'down'});
   return rows;}
  function ospfNeighbors(b:Board,id:string){const c=ctxOf(b);return (c.adj.get(id)??[]).map(a=>({routerId:c.rid.get(a.nbr.dev.id)??'0.0.0.0',neighbor:a.nbr.ip!,iface:a.me.name,state:a.state,role:a.role,priority:a.priority}));}
  function ospfHellos(b:Board):SimResult{const c=ctxOf(b),rec=new Rec();
@@ -497,6 +587,14 @@ export function createNetRuntime():NetRuntimeX{
   clearErrDisable:(id:string,port:string)=>clearErr(id,port),
   request,
   syslog:(id:string)=>[...(logRing.get(id)??[])],
+  haStatus:(b:Board,id:string)=>{const c=ctxOf(b);const d=at(b,id);if(!d)return {role:'standalone' as const,state:'down' as const,reason:'unknown device'};const roles=haRoles(b,(x,p)=>!!c.peer.get(x.id+'|'+p)?.link.up);const r=roles.get(id);
+   if(!r||r.role==='standalone')return {role:'standalone' as const,state:'down' as const,reason:r?.reason??'HA not configured'};
+   const g={failovers:haFailoverCount(r.group)};
+   return {role:r.role==='active'?'primary' as const:'secondary' as const,peer:r.peer,state:r.split?'out-of-sync' as const:r.reason.startsWith('not eligible')?'down' as const:'in-sync' as const,reason:r.reason,sessionSync:r.pickup,failovers:g.failovers};},
+  vpnSas:(b:Board,id:string)=>{const d=at(b,id);if(!d)return [];const c=ctxOf(b);return vpnPaths(c,d).filter(p=>p.kind==='ipsec').map(p=>{const st=saStats.get(p.sa);const t=ipsecOf(d).find(x=>x.name===p.name)!;
+   return {name:p.name,peer:t.peer,state:p.reason?(p.reason==='negotiating'?'connecting' as const:'down' as const):'up' as const,...(p.reason?{reason:p.reason}:{}),...(p.reason?{}:{ikeSpi:spi(p.sa+'ike'),inSpi:spi(p.sa+'in'),outSpi:spi(p.sa+'out'),natT:!!p.natT,overhead:p.overhead,mtu:p.mtu}),pktsEnc:st?.enc??0,pktsDec:st?.dec??0,bytesEnc:st?.bEnc??0,bytesDec:st?.bDec??0,...(st?.up!==undefined?{upSince:st.up}:{})};});},
+  wgPeers:(b:Board,id:string)=>{const d=at(b,id);if(!d)return [];const c=ctxOf(b);return vpnPaths(c,d).filter(p=>p.kind==='wireguard').map(p=>{const pk2=p.sa.split('|').at(-1)!;const st=saStats.get(p.sa);
+   return {iface:p.name,publicKey:pk2,...(p.outerDst&&!p.reason?{endpoint:`${p.outerDst}:${p.port}`}:{}),...(!p.reason?{latestHandshakeS:Math.max(1,Math.round((clock-(st?.up??clock))/1000))%120}:{}),...(p.reason?{reason:p.reason}:{}),rx:st?.bDec??0,tx:st?.bEnc??0};});},
   inject:(b:Board,f:{cause:Cause;target:FaultTarget;hidden?:boolean})=>{const r=injectFault(b,f.cause,f.target);return f.hidden?setFaultHidden(r,faultsOf(r).at(-1)!.id,true):r;},
   clear:(b:Board,which?:string|{cause:Cause;target?:FaultTarget})=>clearFault(b,which),
   faults:(b:Board)=>faultsOf(b).map(f=>({id:f.id,cause:f.cause,target:f.target,hidden:!!f.hidden,title:f.hidden?'Mystery fault':catalogEntry(f.cause).title,symptom:symptomOf(b,f),detect:detectFor(b,f)})),
@@ -505,6 +603,7 @@ export function createNetRuntime():NetRuntimeX{
    const crc=ph.reduce((t,x)=>t+(x.crcPerMin??0),0),late=ph.some(x=>x.kind==='duplex'&&x.device===id)?240:0,flaps=ph.filter(x=>x.kind==='flap').length*12;
    const drops=faultOn(b,'microburst',id)?1800:0,pause=faultOn(b,'pfc-storm',id)?1e6:0;return {inputErrors:crc+late,crc,lateCollisions:late,linkFlaps:flaps,outputDrops:drops,pfcPauseRx:pause,unidirectional:faultsOf(b).some(f=>f.cause==='unidirectional'&&c.b.cables.some(k=>k.id===f.target.cable&&(k.a.device===id||k.b.device===id)))};},
   performance:(b:Board,flows?:Flow[])=>performanceReport(b,flows),
+  traffic:(b:Board,flows:Flow[])=>{ctxOf(b);const r=simulateTraffic(b,flows);for(const e of r.security){const d=at(b,e.device);const f=flows.find(x=>x.id===e.flow);log(e.device,`%IPS-${e.severity==='high'?2:4}-SIGNATURE: [1:${e.sid}:1] ${e.name} [Classification: ${e.severity}] {${(f?.proto??'').toUpperCase()}} ${f?.src??''} -> ${f?.dst??''}${f?.dport?':'+f.dport:''} — ${e.action==='blocked'?'dropped (IPS)':'alert only (IDS)'} on ${d?.name??e.device}`);}return r;},
   aiJob:(x:Board|AiJobOpts,y?:AiJobOpts)=>{const b='devices' in x?x:lastBoard,o='devices' in x?y!:x;if(!b)throw new Error('aiJob: no board yet (pass the board as the first argument)');return aiJob(b,o);},
   thermal:(b:Board,id:string)=>thermals(b).get(id),
   logs:(b,id)=>{const c=ctxOf(b);const d=at(b,id);if(d&&isHostDev(d))return faultsOf(c.b).filter(f=>f.target.device===id).flatMap(f=>f.hidden?symptomLogs(f,d.name,f.target.port):[catalogEntry(f.cause).log(d.name,f.target.port)]); /* host/AP event log */return [...(logRing.get(id)??[])];},
@@ -514,7 +613,7 @@ export function createNetRuntime():NetRuntimeX{
   bgpNeighbors:(b:Board,id:string)=>{ctxOf(b);return bgpView(b,id,(peer,up)=>{const k=id+'|'+peer,e=bgpSeen.get(k);if(!e||e.up!==up){bgpSeen.set(k,{up,t:clock});return 0;}return Math.floor((clock-e.t)/1000);});},
   fwSessions:(id:string)=>[...fwSess.values()].filter(x=>x.dev===id),
   aclHits:(b:Board,id:string)=>{const d=at(b,id),out:{acl:string;seq:number|'implicit';hits:number}[]=[];for(const [name,acl] of Object.entries(d?.net?.acls??{})){for(const r of acl.rules)out.push({acl:name,seq:r.seq,hits:aclHits.get(`${id}|${name}|${r.seq}`)??0});out.push({acl:name,seq:'implicit',hits:aclHits.get(`${id}|${name}|implicit`)??0});}return out;},
-  natTranslations:(b:Board,id:string)=>{const d=at(b,id);return [...(d?.net?.nat?.static??[]).map(s=>({proto:'---',insideGlobal:s.outside,insideLocal:s.inside,outsideLocal:'---',outsideGlobal:'---'})),...(natTable.get(id)??[]).map(e=>({proto:e.proto,insideGlobal:`${e.insideGlobal}:${e.globalPort}`,insideLocal:`${e.insideLocal}:${e.localPort}`,outsideLocal:`${e.outsideLocal}:${e.globalPort}`,outsideGlobal:`${e.outsideGlobal}:${e.globalPort}`}))];},
+  natTranslations:(b:Board,id:string)=>{const d=at(b,id);return [...(d?.net?.nat?.static??[]).map(s=>({proto:'---',insideGlobal:s.outside,insideLocal:s.inside,outsideLocal:'---',outsideGlobal:'---'})),...(natTable.get(d?nk(d):id)??[]).map(e=>({proto:e.proto,insideGlobal:`${e.insideGlobal}:${e.globalPort}`,insideLocal:`${e.insideLocal}:${e.localPort}`,outsideLocal:`${e.outsideLocal}:${e.globalPort}`,outsideGlobal:`${e.outsideGlobal}:${e.globalPort}`}))];},
   portSecurity:(b:Board,id:string)=>{const d=at(b,id);return Object.entries(d?.net?.ifaces??{}).filter(([,c])=>c.portSecurity).map(([p,c])=>({port:shortIf(ifName(d!,p)),max:c.portSecurity!.max,current:secMacs.get(id+'|'+p)?.size??(c.portSecurity!.macs?.length??0),violations:secViol.get(id+'|'+p)??0,action:c.portSecurity!.violation,errDisabled:secDown.has(id+'|'+p)}));},stp:b=>stpFor(b),resolve:(b,n)=>resolveIn(b,n),
   hostAddress:(b,id)=>{const d=at(b,id);return d?hostAddressOf(d):{mode:'unset'};},
   clock:()=>clock,

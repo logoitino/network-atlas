@@ -9,7 +9,7 @@ import './world.css';
 
 const q=new URLSearchParams(location.search);
 function demoWorld():Board{
- let b=blank();const homes=Number(q.get('homes')??3);
+ let b=blank();if(q.get('empty'))return b;const homes=Number(q.get('homes')??3);
  const home=planNetwork(defaultRequest('home')).board;
  for(let i=0;i<homes;i++)b=importAsSite(b,home,'home');
  b=importAsSite(b,planNetwork(defaultRequest('small-business')).board,'small-business');

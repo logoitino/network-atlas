@@ -59,7 +59,7 @@ function plan(d:Device):Plan{
     l3:x=>Object.values(n(x).ifaces??{}).some(i=>i.ip==='10.20.0.1'),static:x=>!!n(x).routes?.some(r=>r.prefix==='10.50.0.0'),save:x=>!!n(x).saved}};}
  if(f==='nvos')return {lines:['nv show system'],byDesign:[...FEATURES],checks:{}};
  if(f==='fboss'){
-  return {lines:['fboss2 config hostname MX1','fboss2 config vlan 10 name USERS',`fboss2 config interface ${p1} address 10.10.0.1/24`,'fboss2 config route 10.50.0.0/16 nexthop 10.10.0.254'],
+  return {lines:['fboss2 config hostname MX1','fboss2 config vlan 10 name USERS',`fboss2 config interface ${p1} address 10.10.0.1/24`,'fboss2 config route 10.50.0.0/16 nexthop 10.10.0.254','fboss2 config session commit'],
    byDesign:['mgmt','access','trunk','ssh','ntp','syslog','snmp','save'],
    checks:{hostname:common.hostname,vlan:x=>n(x).vlans?.['10']==='USERS',l3:x=>Object.values(n(x).ifaces??{}).some(i=>i.ip==='10.10.0.1'),static:x=>!!n(x).routes?.some(r=>r.prefix==='10.50.0.0')}};
  }

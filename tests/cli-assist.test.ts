@@ -26,7 +26,7 @@ test('completions: keywords with help, real ports, VLANs with names, IPs from ne
 test('cliContextHelp prints exactly what `?` prints',()=>{
  const b=lab(),sw=b.devices[0];const s:CliSession={mode:'if',port:'Cu2'};
  assert.deepEqual(cliContextHelp(sw,s,'switchport mode '),runLiveCli(b,'sw',s,'switchport mode ?').output.split('\n'));
- assert.match(cliContextHelp(sw,s,'switchport mode ').join('\n'),/access\s+Set trunking mode to ACCESS unconditionally\n\s+trunk\s+Set trunking mode to TRUNK unconditionally/);
+ assert.match(cliContextHelp(sw,s,'switchport mode ').join('\n'),/access\s+Set trunking mode to ACCESS unconditionally\n\s+dynamic\s+Set trunking mode to dynamically negotiate access or trunk mode\n\s+trunk\s+Set trunking mode to TRUNK unconditionally/);
  assert.deepEqual(cliContextHelp(sw,initialCli,'sh'),['show']);
  assert.match(cliContextHelp(b.devices[2],initialCli,'').join('\n'),/Possible completions:/);
 });

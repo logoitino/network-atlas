@@ -1,7 +1,7 @@
 import type {Device} from './board.ts';
 import {panelSpec,usesPanelPorts,modSig} from './panels.ts';
 
-export type PhysicalPort={/** mGig copper rate (Gb/s) when not 1G. */rate?:number;label:string;family:'SFP28'|'QSFP28';index:number;x:number;y:number;slot?:string;connector:'QSFP+'|'PON'|'OSFP1600'|'OSFP'|'STACK'|'SFP56'|'RJ45'|'SFP'|'SFP+'|'SFP28'|'QSFP'|'QSFP28'|'QSFP56'|'QSFP-DD'|'LC'|'USB'|'bay'|'management';opticalRates?:readonly (1|10|25|50)[];simulated?:boolean};
+export type PhysicalPort={/** mGig copper rate (Gb/s) when not 1G. */rate?:number;label:string;family:'SFP28'|'QSFP28'|'other';index:number;x:number;y:number;slot?:string;connector:'QSFP+'|'PON'|'OSFP1600'|'OSFP'|'STACK'|'SFP56'|'RJ45'|'SFP'|'SFP+'|'SFP28'|'QSFP'|'QSFP28'|'QSFP56'|'QSFP-DD'|'LC'|'USB'|'HDMI'|'SD'|'bay'|'management';opticalRates?:readonly (1|10|25|50)[];simulated?:boolean};
 type D=Pick<Device,'kind'|'reference'|'modelKey'>;
 
 /** Full long-form manufacturer-facing label; only verified host OS aliases are shown as such. */
@@ -64,7 +64,7 @@ export function physicalPortPositions(d:D):PhysicalPort[]{
   add('Rear trunk/fiber entry','SFP28',0,0,-.3,'management');return p;
  }
  // Precision 5680 I/O is not an RJ-45 network jack. The lab endpoint is a simulated USB-C Ethernet adapter.
- add('USB-C / Thunderbolt 4 · left','SFP28',0,-4.1,.1,'USB');add('USB-C / Thunderbolt 4 · right','SFP28',0,3.5,.1,'USB');add('HDMI 2.0','SFP28',0,3.8,-.1,'USB');add('USB-A 3.2 Gen 1','SFP28',0,-3.8,-.1,'USB');add('SD-card reader','SFP28',0,-3.5,-.1,'USB');add('Wi-Fi 6E radio · internal, no external port','QSFP28',0,0,0,'management');add('USB-C Ethernet adapter · simulated lab endpoint','SFP28',1,2.1,-.92,'RJ45','Cu1',{simulated:true});return p;
+ add('USB-C / Thunderbolt 4 · left','other',0,-4.1,.1,'USB');add('USB-C / Thunderbolt 4 · right','other',0,3.5,.1,'USB');add('HDMI 2.0','other',0,3.8,-.1,'HDMI');add('USB-A 3.2 Gen 1','other',0,-3.8,-.1,'USB');add('SD-card reader','other',0,-3.5,-.1,'SD');add('Wi-Fi 6E radio · internal, no external port','QSFP28',0,0,0,'management');add('USB-C Ethernet adapter · simulated lab endpoint','SFP28',1,2.1,-.92,'RJ45','Cu1',{simulated:true});return p;
 }
 
 const mappedPorts=new Map<string,Map<string,PhysicalPort>>();

@@ -6,7 +6,7 @@ import {applianceModels,type ApplianceModel,type Reference} from '../references.
 import {poeBudget,poePort} from '../portTelemetry.ts';
 import type {Acl,DhcpPool,NetConfig} from '../net/types.ts';
 import {Kit,subnet,prefixFor,wildcard,type Subnet} from './kit.ts';
-import {modelSpec} from './advisor.ts';
+import {modelSpec,cameraFor} from './advisor.ts';
 import type {Probe} from './verify.ts';
 import type {Plan,PlanRequest} from './types.ts';
 
@@ -151,17 +151,25 @@ export function wan(k:Kit,ispId:string,fw:string,n:number,mbps=1000,users?:numbe
  k.run('Firewall WAN','ISP handoff',l.type,l.type==='os2-lc-lc'?`${mbps/1000} Gb/s internet circuit on single-mode fibre (10G LR) from the ISP; the firewall NATs every inside subnet to this public address.`:'Copper handoff from the ISP modem/ONT; the firewall NATs every inside subnet to this one public address.');
  return l.pz;
 }
-type Ep={kind:Kind;name:string;vlan:number;model:M;trunk?:number[];staticIp?:{ip:string;mask:string;gw:string}};
+type Ep={kind:Kind;name:string;vlan:number;model:M;trunk?:number[];staticIp?:{ip:string;mask:string;gw:string};/** Wi-Fi client: associates to this SSID (no cable) */wifi?:{ssid:string;psk:string}};
 /** Cable endpoints to an access switch and set each port's VLAN profile. Returns their ids. */
+/** Cable an endpoint to an RJ-45 port: PoE-capable ports first for powered devices (APs, phones, cameras); Cat6A falls
+    back to Cat6 and a PoE switch whose per-port PoE data cannot be read falls back to any RJ-45 port. */
+function linkPd(k:Kit,id:string,sw:string,type:CableType,powered:boolean){
+ const types:CableType[]=type==='cat6a-ethernet'?['cat6a-ethernet','cat6-ethernet']:[type];
+ if(powered&&poeBudget(k.d(sw))){try{return k.link(id,sw,types,{conA:['RJ45'],conZ:['RJ45'],filterZ:(d:Device,p:string)=>poePort(d,p)});}catch{/* fall through */}}
+ return k.link(id,sw,types,{conA:['RJ45'],conZ:['RJ45']});
+}
 function endpoints(k:Kit,dr:Draft,sw:string,list:Ep[],x0:number,y:number):string[]{
  const ids:string[]=[];
  list.forEach((e,i)=>{
-  const net:NetConfig=e.staticIp?{host:{mode:'static',ip:e.staticIp.ip,mask:e.staticIp.mask,gateway:e.staticIp.gw}}:{host:{mode:'dhcp'}};
+  const net:NetConfig=e.staticIp?{host:{mode:'static',ip:e.staticIp.ip,mask:e.staticIp.mask,gateway:e.staticIp.gw}}:{host:{mode:'dhcp'},...(e.wifi?{wifi:{ssid:e.wifi.ssid,psk:e.wifi.psk}}:{})};
   const id=k.add(e.kind,e.name,x0+i*46,y+(i%2)*70,{...mk(e.model),vlan:e.vlan,net});
+  if(e.wifi){const ap=[...ids].reverse().find(x=>k.d(x).kind==='ap');if(ap)(k.d(id).net!.wifi as {ap?:string}).ap=ap;dr.dhcp.push(id);ids.push(id);return;}
   const type:CableType=e.kind==='ap'?'cat6a-ethernet':'cat6-ethernet';
   const powered=e.kind==='ap'||e.kind==='phone'||/camera/i.test(e.name);
   // horizontal cabling (TIA-568, ≤ 90 m from the IDF) and riser lengths come from the shared floor-plan model (src/path/lengths.ts)
-  const l=e.kind==='server'?k.link(id,sw,(['cat6-ethernet'] as CableType[]).concat(FIBER_UP),{conA:['RJ45','SFP28','SFP+'],conZ:['RJ45','SFP28','SFP+','SFP56']}):k.link(id,sw,[type],{conA:['RJ45'],conZ:['RJ45'],...(powered&&poeBudget(k.d(sw))?{filterZ:(d:Device,p:string)=>poePort(d,p)}:{})});
+  const l=e.kind==='server'?k.link(id,sw,(['cat6-ethernet'] as CableType[]).concat(FIBER_UP),{conA:['RJ45','SFP28','SFP+'],conZ:['RJ45','SFP28','SFP+','SFP56']}):linkPd(k,id,sw,type,powered);
   if(e.trunk)k.trunk(sw,l.pz,e.trunk,e.vlan);else k.access(sw,l.pz,e.vlan);
   if(e.kind==='server'||e.kind==='ap')k.iface(sw,l.pz).description=`${e.kind==='ap'?'AP':'server'} ${e.name}`;
   if(e.kind!=='server'&&!e.staticIp)dr.dhcp.push(id);
@@ -199,9 +207,9 @@ export function planHome(req:PlanRequest):Draft{
  const wired=Math.min(Math.max(1,req.wiredDevices??req.users),3),eps:Ep[]=[];
  for(let i=0;i<wired;i++)eps.push({kind:'workstation',name:`PC-${i+1}`,vlan:1,model:m.pc});
  const apM=req.vendor==='unifi'?unifiKit().ap:pickModel('ap',/mesh|satellite|unifi|u6|deco|orbi/i,m.ap);
- if(req.wifi){eps.push({kind:'ap',name:apM===m.ap?'Wi-Fi AP':'Wi-Fi mesh node',vlan:1,model:apM,...(guest?{trunk:[1,30]}:{})});eps.push({kind:'workstation',name:'LAPTOP-1 (Wi-Fi)',vlan:1,model:{kind:'workstation',modelKey:'precision-5680',label:'Laptop'}});}
+ if(req.wifi){eps.push({kind:'ap',name:apM===m.ap?'Wi-Fi AP':'Wi-Fi mesh node',vlan:1,model:apM,...(guest?{trunk:[1,30]}:{})});eps.push({kind:'workstation',name:'LAPTOP-1 (Wi-Fi)',vlan:1,model:{kind:'workstation',modelKey:'precision-5680',label:'Laptop'},wifi:{ssid:'HOME',psk:'Home-WiFi-2026'}});}
  if(req.voip)eps.push({kind:'phone',name:'PHONE-1',vlan:1,model:m.phone});
- if(guest)eps.push({kind:'workstation',name:'GUEST-LAPTOP (Wi-Fi)',vlan:30,model:{kind:'workstation',modelKey:'precision-5680',label:'Guest device'}});
+ if(guest)eps.push({kind:'workstation',name:'GUEST-LAPTOP (Wi-Fi)',vlan:30,model:{kind:'workstation',modelKey:'precision-5680',label:'Guest device'},...(req.wifi?{wifi:{ssid:'HOME-GUEST',psk:'Guest-WiFi-2026'}}:{})});
  const ids=endpoints(k,dr,sw,eps,880,600);
  let nas:string|undefined;
  if(req.servers>0){nas=k.add('server','NAS-1',1500,600,{modelKey:'r660',net:{host:{mode:'static',ip:'192.168.1.10',mask:lan.mask,gateway:lan.gw}}});const l=k.link(nas,sw,['cat6-ethernet'],{conA:['RJ45'],conZ:['RJ45']});k.access(sw,l.pz,1);}
@@ -298,7 +306,7 @@ export function planSmall(req:PlanRequest):Draft{
  if(req.servers)k.item('Server','server',mk(m.server),req.servers,'Static addresses in the SERVERS VLAN.');
  if(nAccess>1)k.item('10G SFP+ SR optic','optic',{},(nAccess-1)*(req.redundancy==='none'?2:4),'Multimode short-reach optics for the switch-to-switch fibre uplinks.');
  // PoE budget
- const poe=Math.round(d.aps*(AP_DRAW[String(m.ap.modelKey)]??25.5)+d.phones*6.5+d.cams*13);
+ const poe=Math.round(d.aps*(AP_DRAW[String(m.ap.modelKey)]??25.5)+d.phones*6.5+d.cams*cameraFor(req.vendor).watts);
  const poeEach=modelSpec(String(access.modelKey),'switch').poeW??0;
  if(poe>nAccess*poeEach*0.9)dr.warnings.push(`PoE budget: ${poe} W needed but ${nAccess} × ${access.label} supply ${nAccess*poeEach} W — add a second PSU or a switch.`);
  // probes

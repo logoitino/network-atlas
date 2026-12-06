@@ -11,14 +11,16 @@ import {specFor} from '../specs/index.ts';
 import {thermals} from '../net/phys.ts';
 import {portTraffic} from '../net/trafficStore.ts';
 import {serialOf} from './common.ts';
+import {neededAirflow,airflowOptions} from '../psuSpec.ts';
+import type {NetConfig} from '../net/types.ts';
 
 const r1=(x:number)=>Math.round(x*10)/10,r2=(x:number)=>Math.round(x*100)/100;
 const frac=(s:string)=>(hash(s)%1000)/1000;
 export const cableAt=(b:Board,id:string,p:string):Cable|undefined=>b.cables.find(c=>(c.a.device===id&&c.a.port===p)||(c.b.device===id&&c.b.port===p));
 
 // ------------------------------------------------------------------ environment
-export type PsuRow={slot:number;state:'ok'|'failed'|'absent'|'blank';pid:string;serial:string;capW:number;inW:number;outW:number;inV:number};
-export type FanRow={slot:number;state:'ok'|'failed'|'absent';rpm:number;pct:number;airflow:'front-to-back'|'back-to-front'};
+export type PsuRow={slot:number;state:'ok'|'failed'|'absent'|'blank';pid:string;serial:string;capW:number;inW:number;outW:number;inV:number;airflow:'port-side-intake'|'port-side-exhaust'};
+export type FanRow={slot:number;state:'ok'|'failed'|'absent';rpm:number;pct:number;airflow:'front-to-back'|'back-to-front';dir:'port-side-intake'|'port-side-exhaust';pid:string};
 export type TempRow={name:string;value:number;warn:number;crit:number;state:'ok'|'warning'|'critical'};
 export type Env={psus:PsuRow[];fans:FanRow[];temps:TempRow[];alarms:{sev:'critical'|'major'|'minor';source:string;text:string}[];airflow:'front-to-back'|'back-to-front'|'none';rackAirflowBad:boolean;powerW:number;inletC:number};
 export function envOf(b:Board,d:Device):Env{
@@ -36,8 +38,8 @@ export function envOf(b:Board,d:Device):Env{
  h.fans=h.fans.map(f=>({...f,rpm:f.ok&&d.power?Math.round(16000*fanPct/100+f.slot*37+((hash(d.id+'f'+f.slot)%120)-60)):0}));
  const share=(()=>{const live=h.psus.filter(p=>p.ok).length||1;return Math.round((spec?.powerW?.typical??180)/live);})();
  const psuPid=(cap:number)=>spec?.psu?.options?.find(o=>o.watts===cap)?.pid??spec?.psu?.options?.[0]?.pid??`PWR-${cap}W-AC`;
- const psus:PsuRow[]=h.psus.map(p=>({slot:p.slot,state:p.blank?'blank':!p.installed?'absent':p.failed?'failed':'ok',pid:p.model??psuPid(p.ratingW),serial:serialOf({...d,id:`${d.id}psu${p.slot}`},'DTN'),capW:p.ratingW,inW:p.ok&&d.power?Math.round(share*1.08):0,outW:p.ok&&d.power?share:0,inV:p.ok?230:0}));
- const fans:FanRow[]=h.fans.map(f=>({slot:f.slot,state:!f.installed?'absent':f.failed?'failed':'ok',rpm:f.rpm,pct:f.rpm?fanPct:0,airflow:af==='none'?'front-to-back':af}));
+ const psus:PsuRow[]=h.psus.map(p=>({slot:p.slot,state:p.blank?'blank':!p.installed?'absent':p.failed?'failed':'ok',pid:p.model??psuPid(p.ratingW),serial:serialOf({...d,id:`${d.id}psu${p.slot}`},'DTN'),capW:p.ratingW,inW:p.ok&&d.power?Math.round(share*1.08):0,outW:p.ok&&d.power?share:0,inV:p.ok?230:0,airflow:d.hw?.psus?.find(x=>x.slot===p.slot)?.airflow??neededAirflow(d)}));
+ const fans:FanRow[]=h.fans.map(f=>{const hf=d.hw?.fans?.find(x=>x.slot===f.slot);const dir=(hf?.airflow??neededAirflow(d)) as FanRow['dir'];const opt=airflowOptions(d,'fan').find(o=>o.dir===dir);return {slot:f.slot,state:!f.installed?'absent':f.failed?'failed':'ok',rpm:f.rpm,pct:f.rpm?fanPct:0,airflow:(d.kind==='server'?dir==='port-side-intake':dir==='port-side-exhaust')?'back-to-front':'front-to-back',dir,pid:(hf as {model?:string}|undefined)?.model??opt?.pid??`FAN-${String(d.modelKey??'').toUpperCase()}`};});
  const st=(v:number,w:number,c:number):TempRow['state']=>v>=c?'critical':v>=w?'warning':'ok';
  const temps:TempRow[]=[{name:'Inlet',value:h.temps.inlet,warn:42,crit:56},{name:'CPU',value:h.temps.cpu,warn:80,crit:96},{name:'ASIC',value:h.temps.asic,warn:85,crit:105}].map(t=>({...t,state:st(t.value,t.warn,t.crit)}));
  const alarms:Env['alarms']=h.alarms.map(a=>({sev:/No working PSU|down/.test(a)?'critical':/PSU|Power|Fan|Module/.test(a)?'major':'minor',source:/PSU|Power/.test(a)?'Power Supply':/Fan/.test(a)?'Fan Tray':/Module/.test(a)?'Module':'Temperature',text:a}));
@@ -102,3 +104,27 @@ export function errCounters(b:Board,d:Device,p:string){const st=portStat(b,d,p);
  return {align:0,fcs:marginal?n('fcs',4800):bad?n('fcs',40):0,xmit:0,rcv:marginal?n('rcv',4800):0,undersize:0,outDiscards:0,single:0,multi:0,late:0,excess:0,carrier:bad?n('car',3):0,runts:0,giants:0,symbol:marginal?n('sym',900):0,crc:marginal?n('crc',4800):bad?n('crcb',40):0};}
 export const macOf=(b:Board,d:Device,p:string)=>fmtMac(portStat(b,d,p).mac,'cisco');
 export {ports};
+
+// ------------------------------------------------------------------ live interface counters (integrated over time)
+/** Control-plane load a port sends when idle, from what is actually enabled: STP BPDUs (2 s), LLDP (30 s), CDP (60 s), OSPF hellos (10 s), BGP keepalives (60 s). */
+export function ctlBps(d:Device,p:string):number{const n=d.net as (NetConfig&{lldpRun?:boolean;cdpRun?:boolean})|undefined;const ic=n?.ifaces?.[p] as {routed?:boolean;ip?:string;lldp?:{tx?:boolean};cdp?:boolean}|undefined;
+ const l2=d.kind==='switch'&&!ic?.routed&&!ic?.ip;let bps=0;const fl=String(d.modelKey??'');void fl;
+ if(l2&&!(n?.stp as {disabledVlans?:number[]}|undefined)?.disabledVlans?.includes(1))bps+=68*8/2;
+ if(ic?.lldp?.tx!==false&&n?.lldpRun!==false&&d.kind!=='workstation')bps+=250*8/30;
+ if((d.kind==='switch'||d.kind==='router')&&n?.cdpRun!==false&&ic?.cdp!==false)bps+=380*8/60;
+ if(n?.ospf&&(ic?.ip||!l2))bps+=90*8/10;if(n?.bgp?.neighbors.length&&(ic?.ip))bps+=59*8/60;
+ if(d.kind==='workstation'||d.kind==='server')bps+=(d.net?.host?.mode==='dhcp'?0:0)+120*8/60; // ARP/mDNS chatter
+ return Math.round(bps);}
+type Acc={t:number;inB:number;outB:number;inP:number;outP:number;bc:number;mc:number;cleared?:number};
+const ACC=new Map<string,Acc>();
+/** Interface counters that move with real time and the current rate (engine traffic when measured, else control-plane load). `clearCounters` resets them like `clear counters`. */
+export function liveCounters(b:Board,d:Device,p:string):{inBps:number;outBps:number;inPkts:number;outPkts:number;inBytes:number;outBytes:number;bcast:number;mcast:number;lastInS?:number;cleared?:number;measured:boolean}{
+ const st=portStat(b,d,p);const up=st.state==='up';const tr=up?portTraffic(d.id,p):undefined;const c=cableAt(b,d.id,p);
+ const far=c?(c.a.device===d.id&&c.a.port===p?c.b:c.a):undefined;const fd=far?b.devices.find(x=>x.id===far.device):undefined;
+ const inBps=up?(tr?Math.round(tr.inBps):fd?ctlBps(fd,far!.port):0):0,outBps=up?(tr?Math.round(tr.outBps):ctlBps(d,p)):0;
+ const k=d.id+'|'+p,now=Date.now();let a=ACC.get(k);
+ if(!a){const age=up&&c?.createdAt?Math.max(0,(now-c.createdAt)/1000):0;a={t:now,inB:age*inBps/8,outB:age*outBps/8,inP:age*inBps/8/(tr?512:96),outP:age*outBps/8/(tr?512:96),bc:age*inBps/8/96*.2,mc:age*inBps/8/96*.6};ACC.set(k,a);}
+ const dt=Math.max(0,(now-a.t)/1000);if(up){a.inB+=dt*inBps/8;a.outB+=dt*outBps/8;a.inP+=dt*inBps/8/(tr?512:96);a.outP+=dt*outBps/8/(tr?512:96);a.bc+=dt*inBps/8/96*(tr?.01:.2);a.mc+=dt*inBps/8/96*(tr?.02:.6);}a.t=now;
+ return {inBps,outBps,inPkts:Math.floor(a.inP),outPkts:Math.floor(a.outP),inBytes:Math.floor(a.inB),outBytes:Math.floor(a.outB),bcast:Math.floor(a.bc),mcast:Math.floor(a.mc),lastInS:up&&inBps?Math.min(30,Math.round(8*96/Math.max(1,inBps))):undefined,cleared:a.cleared,measured:Boolean(tr)};}
+export function clearCounters(d:Device,p?:string){const now=Date.now();for(const k of [...ACC.keys()])if(k.startsWith(d.id+'|')&&(!p||k===d.id+'|'+p))ACC.set(k,{t:now,inB:0,outB:0,inP:0,outP:0,bc:0,mc:0,cleared:now});
+ if(p&&!ACC.has(d.id+'|'+p))ACC.set(d.id+'|'+p,{t:now,inB:0,outB:0,inP:0,outP:0,bc:0,mc:0,cleared:now});}

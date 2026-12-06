@@ -58,7 +58,7 @@ export const V28_SPECS:Record<string,DeviceSpec>={
  'arista-722xpm-48zy8':{vendor:'Arista',model:'CCS-722XPM-48ZY8',keys:['arista-722xpm','722xpm-48zy8','ccs-722xpm-48zy8'],family:'722XPM',osFamily:'EOS',licenceTiers:EOS_LIC,rackUnits:1,
   ports:[g(48,'RJ45',[0.1,1,2.5,5],{poe:'802.3bt-t4',mgig:true,role:'access (MACsec)'}),g(8,'SFP28',[1,10,25],{role:'uplink (MACsec)'})],features:{...ARISTA_CAMPUS,macsec:Y('MACsec on all ports')},
   source:{title:'Arista CCS-722XPM Series Data Sheet',url:'https://www.arista.com/assets/data/pdf/Datasheets/CCS-722XPM-Datasheet.pdf'},confidence:'approx',notes:['Datasheet did not load; port mix from the published 722XPM-48ZY8 description.']},
- 'arista-710p-16p':{vendor:'Arista',model:'CCS-710P-16P',keys:['arista-710p','710p-16p','ccs-710p-16p'],family:'710P',osFamily:'EOS',licenceTiers:EOS_LIC,rackUnits:0.5,dimensionsMm:{w:269,d:248,h:44},weightKg:2.27,fans:{trays:0,hotSwap:false},
+ 'arista-710p-16p':{vendor:'Arista',model:'CCS-710P-16P',keys:['arista-710p','710p-16p','ccs-710p-16p'],family:'710P',osFamily:'EOS',licenceTiers:EOS_LIC,rackUnits:1,dimensionsMm:{w:269,d:248,h:44},weightKg:2.27,fans:{trays:0,hotSwap:false},
   ports:[g(16,'RJ45',[0.1,1],{poe:'802.3at',role:'access PoE+'}),g(2,'SFP+',[1,10],{role:'uplink'})],poeBudgetW:{1:240},poeNote:'External PSU: 100 W or 230 W PoE budget; can itself be PoE-powered via the 5G uplink (802.3bt Type 4, 90 W)',
   switchingCapacityGbps:104,forwardingMpps:155,latencyUs:1.2,bufferMB:2,macEntries:32000,vlansMax:4094,vlanIdRange:[1,4094],features:ARISTA_CAMPUS,
   source:{title:'Arista CCS-710P Series Data Sheet',url:'https://www.arista.com/assets/data/pdf/Datasheets/CCS-710P-Datasheet.pdf'},confidence:'datasheet',approx:['poeBudgetW','ports'],notes:['Fanless compact switch.']},
@@ -94,7 +94,7 @@ export const V28_SPECS:Record<string,DeviceSpec>={
   poeBudgetW:{1:196},poeNote:'PoE budget by power source: 210 W adapter → 196 W; PoE+++ in → 76 W; PoE++ in → 46 W; PoE+ in → 16 W',switchingCapacityGbps:60,forwardingMpps:45,macEntries:4000,vlansMax:256,features:UNIFI_L2}),
  'usw-lite-8-poe':sw('UniFi Switch Lite 8 PoE','usw-lite-8-poe',{rackUnits:0,weightKg:0.3,powerW:{typical:8,max:60},ports:[g(4,'RJ45',[0.01,0.1,1],{poe:'802.3at',role:'PoE+'}),g(4,'RJ45',[0.01,0.1,1],{role:'no PoE'})],
   poeBudgetW:{1:52},switchingCapacityGbps:16,forwardingMpps:12,bufferMB:0.5,macEntries:8000,aclEntries:128,vlansMax:1000,features:UNIFI_L2}),
- 'usw-lite-16-poe':sw('UniFi Switch Lite 16 PoE','usw-lite-16-poe',{rackUnits:1,weightKg:1.2,powerW:{typical:15,max:60},ports:[g(8,'RJ45',[0.01,0.1,1],{poe:'802.3at',role:'PoE+'}),g(8,'RJ45',[0.01,0.1,1],{role:'no PoE'})],
+ 'usw-lite-16-poe':sw('UniFi Switch Lite 16 PoE','usw-lite-16-poe',{rackUnits:0,weightKg:1.2,powerW:{typical:15,max:60},ports:[g(8,'RJ45',[0.01,0.1,1],{poe:'802.3at',role:'PoE+'}),g(8,'RJ45',[0.01,0.1,1],{role:'no PoE'})],
   poeBudgetW:{1:45},switchingCapacityGbps:32,forwardingMpps:24,bufferMB:0.5,macEntries:8000,aclEntries:128,vlansMax:1000,features:UNIFI_L2}),
  // ── UniFi Wi-Fi 7 ──
  'u7-pro':ap7('U7 Pro',W7_2x2.map(r=>r.band==='6 GHz'?{...r,maxPhyMbps:5800}:r),300,21,{weightKg:0.68}),

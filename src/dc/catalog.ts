@@ -7,25 +7,29 @@ import {QSFP_OPTICS,type QsfpOptic} from '../optics.ts';
 
 // ───────────────────────────── racks & cabinets
 export type RackFamily='cabinet'|'orv3'|'two-post'|'four-post-open';
-export type CabinetModel={key:string;vendor:string;model:string;family:RackFamily;standard:'eia19'|'orv3';units:number;widthMm:number;depthMm:number;heightMm:number;
+export type CabinetModel={/** Datasheet the figures come from. */source?:string;/** Net weight not published — estimated. */weightApprox?:boolean;key:string;vendor:string;model:string;family:RackFamily;standard:'eia19'|'orv3';units:number;widthMm:number;depthMm:number;heightMm:number;
  staticKg:number;dynamicKg:number;/** Front/rear door perforation (open area %); 0 = no door. */perforationPct:number;weightKg:number;approx?:boolean;notes?:string};
 const C=(key:string,vendor:string,model:string,family:RackFamily,units:number,widthMm:number,depthMm:number,staticKg:number,dynamicKg:number,perforationPct:number,weightKg:number,extra:Partial<CabinetModel>={}):CabinetModel=>({key,vendor,model,family,standard:family==='orv3'?'orv3':'eia19',units,widthMm,depthMm,heightMm:Math.round(units*44.45+(family==='cabinet'?130:90)),staticKg,dynamicKg,perforationPct,weightKg,...extra});
+/** Largest rack the board model accepts (parseBoard). Taller cabinets are clamped to this for the board rack. */
+export const RACK_U_MAX=48;
 export const CABINETS:Record<string,CabinetModel>=Object.fromEntries([
- C('apc-ar3100','APC','NetShelter SX AR3100 42U 600×1070','cabinet',42,600,1070,1361,1021,69,113),
- C('apc-ar3300','APC','NetShelter SX AR3300 42U 600×1200','cabinet',42,600,1200,1361,1021,69,128),
- C('apc-ar3350','APC','NetShelter SX AR3350 42U 750×1070','cabinet',42,750,1070,1361,1021,69,129,{notes:'750 mm wide for side cable management.'}),
- C('apc-ar3340','APC','NetShelter SX AR3340 45U 600×1070','cabinet',45,600,1070,1361,1021,69,120),
- C('apc-ar3307','APC','NetShelter SX AR3307 48U 600×1070','cabinet',48,600,1070,1361,1021,69,127),
- C('vertiv-vr3100','Vertiv','VR Rack VR3100 42U 600×1100','cabinet',42,600,1100,1360,1360,78,124,{approx:true}),
- C('vertiv-vr3300','Vertiv','VR Rack VR3300 42U 800×1100','cabinet',42,800,1100,1360,1360,78,140,{approx:true}),
- C('vertiv-vr3157','Vertiv','VR Rack VR3157 48U 600×1200','cabinet',48,600,1200,1360,1360,78,148,{approx:true}),
- C('cpi-f-series-45','Chatsworth','F-Series TeraFrame 45U 800×1200','cabinet',45,800,1200,1134,1134,80,170,{approx:true,notes:'Vertical exhaust duct option for hot-aisle chimney.'}),
- C('cpi-f-series-48','Chatsworth','F-Series TeraFrame 48U 800×1200','cabinet',48,800,1200,1134,1134,80,180,{approx:true}),
- C('cpi-f-series-52','Chatsworth','F-Series TeraFrame 52U 800×1200','cabinet',52,800,1200,1134,1134,80,195,{approx:true,notes:'52U exceeds the simulator rack limit (48U): its board rack is modelled as 48U.'}),
+ // Loads/dimensions from vendor datasheets: APC (se.com product data sheets), Vertiv VR3100 product page, CPI F-Series
+ // TeraFrame Gen 3 spec sheet (6-slide frame per UL2416), Schneider SEOCP3000 ORv3. `weightApprox` = net weight not published.
+ C('apc-ar3100','APC','NetShelter SX AR3100 42U 600×1070','cabinet',42,600,1070,1701,1021,69,125,{heightMm:1991,source:'APC AR3100 data sheet: 1701 kg static / 1021 kg dynamic, net 125.1 kg, 1991 mm'}),
+ C('apc-ar3300','APC','NetShelter SX AR3300 42U 600×1200','cabinet',42,600,1200,1701,1021,69,131,{heightMm:1991,weightApprox:true,source:'APC AR3300 data sheet: 1701 kg static / 1021 kg dynamic, 1048 mm max mounting depth'}),
+ C('apc-ar3350','APC','NetShelter SX AR3350 42U 750×1200','cabinet',42,750,1200,1701,1021,69,145,{heightMm:1991,weightApprox:true,notes:'750 mm wide for side cable management.',source:'APC AR3350 data sheet: 1701 kg static / 1021 kg dynamic, 750 × 1200 mm'}),
+ C('apc-ar3340','APC','NetShelter SX AR3340 42U 750×1200 networking','cabinet',42,750,1200,1701,1021,69,148,{heightMm:1991,weightApprox:true,notes:'Networking enclosure: cable-management fingers and side cable channels.',source:'APC AR3340 product page: 1701 kg static / 1021 kg dynamic, 959 mm max mounting depth'}),
+ C('apc-ar3307','APC','NetShelter SX AR3307 48U 600×1070','cabinet',48,600,1070,1701,1021,69,136,{heightMm:2258,weightApprox:true,source:'APC AR3307 data sheet: 1701 kg static / 1021 kg dynamic, 2258 mm'}),
+ C('vertiv-vr3100','Vertiv','VR Rack VR3100 42U 600×1100','cabinet',42,600,1100,1360,1022,77,127,{heightMm:2000,source:'Vertiv VR3100: 1360 kg static / 1022 kg dynamic, 127 kg, 77 % perforated doors, 2000 mm'}),
+ C('vertiv-vr3300','Vertiv','VR Rack VR3300 42U 800×1100','cabinet',42,800,1100,1360,1022,77,146,{heightMm:2000,weightApprox:true,source:'Vertiv VR family: 1360 kg static / 1022 kg dynamic, 77 % perforation'}),
+ C('vertiv-vr3157','Vertiv','VR Rack VR3157 48U 600×1200','cabinet',48,600,1200,1360,1022,77,150,{heightMm:2265,weightApprox:true,source:'Vertiv VR family: 1360 kg static / 1022 kg dynamic'}),
+ C('cpi-f-series-45','Chatsworth','F-Series TeraFrame Gen 3 45U 800×1200','cabinet',45,800,1200,1360,1020,78,170,{heightMm:2149,weightApprox:true,notes:'Vertical exhaust duct option for hot-aisle chimney.',source:'CPI F-Series TeraFrame Gen 3: 6-slide frame 1360 kg static on feet / 1020 kg rolling (UL2416), 78 % open doors'}),
+ C('cpi-f-series-48','Chatsworth','F-Series TeraFrame Gen 3 48U 800×1200','cabinet',48,800,1200,1360,1020,78,180,{heightMm:2282,weightApprox:true,source:'CPI F-Series TeraFrame Gen 3 spec sheet (6-slide)'}),
+ C('cpi-f-series-52','Chatsworth','F-Series TeraFrame Gen 3 52U 800×1200','cabinet',52,800,1200,1360,1020,78,195,{heightMm:2460,weightApprox:true,notes:'52U: the board rack is clamped to the simulator rack limit (RACK_U_MAX).',source:'CPI F-Series TeraFrame Gen 3 spec sheet (6-slide)'}),
  C('eaton-rs-42','Eaton','RS Enclosure 42U 600×1000','cabinet',42,600,1000,1364,1136,64,110,{approx:true}),
  C('eaton-rs-48','Eaton','RS Enclosure 48U 800×1200','cabinet',48,800,1200,1364,1136,64,150,{approx:true}),
- C('ocp-orv3','OCP','Open Rack V3 (ORv3) 44 OU 600×1068','orv3',44,600,1068,1500,1400,0,180,{approx:true,heightMm:2210,notes:'21-inch bay, 48 mm OpenU, rear 48 V busbar; power shelf + BBU shelf.'}),
- C('ocp-orv3-hpr','OCP','Open Rack V3 HPR (high-power) 44 OU 600×1200','orv3',44,600,1200,1800,1600,0,200,{approx:true,heightMm:2210,notes:'High-power rack for AI: dual power shelves, liquid manifolds.'}),
+ C('ocp-orv3','OCP / Schneider','Open Rack V3 (ORv3) SEOCP3000 44 OU 600×1068','orv3',44,600,1068,1800,1600,0,180,{heightMm:2286,weightApprox:true,notes:'21-inch bay, 48 mm OpenU, rear 425 A 48 V busbar; power shelf + BBU shelf.',source:'Schneider SEOCP3000: 1600 kg dynamic (with centre support), 2286 mm, 425 A busbar; static approx'}),
+ C('ocp-orv3-hpr','OCP / Schneider','Open Rack V3 HPR SEOCP3001 44 OU 600×1200','orv3',44,600,1200,1800,1600,0,200,{heightMm:2286,weightApprox:true,notes:'High-power rack for AI: 1400 A busbar, dual power shelves, liquid manifolds.',source:'Schneider SEOCP3001: 1400 A busbar, 600 × 1200 × 2286 mm; loads approx'}),
  C('cpi-2post-45','Chatsworth','Standard 2-post rack 45U (55053-503)','two-post',45,520,380,450,0,0,23,{approx:true,notes:'Telecom/MMR: centre-mount, no airflow management.'}),
  C('apc-ar203a','APC','NetShelter 2-post AR203A 45U','two-post',45,520,380,363,0,0,24,{approx:true}),
  C('apc-ar204a','APC','NetShelter 4-post open frame AR204A 44U','four-post-open',44,600,1000,1000,0,0,50,{approx:true}),

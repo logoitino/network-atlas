@@ -1,5 +1,5 @@
 import {psuFeeds,plugService,servicePort,serviceTypesFor,isServicePort,serviceCables as svcCables} from './service.ts';
-import {at,portMedium,cableLabel,cableTypeProblem,cableTypesForPair,carrier,CABLE_TYPES,medium,path,ports,type Board,type CableType,type Device,type Endpoint,type PortProfile} from './board.ts';
+import {at,portMedium,cableLabel,cableTypeProblem,cableTypesForPair,carrier,CABLE_TYPES,medium,path,ports,type Board,type Cable,type CableType,type Device,type Endpoint,type PortProfile} from './board.ts';
 import {powerProfile} from './power.ts';
 import {deviceOnline,hasDualPsu,linkDetail,portOptic,psuPair,type OpticKind} from './hardware.ts';
 import {physicalPortForSlot,portSupportsSfp28Dac} from './physicalPorts.ts';
@@ -35,7 +35,7 @@ export const cliPort=(d:Device,p:string)=>{const j=jackFor(d,p)?.label;const n=j
 const prompt=(d:Device)=>d.kind==='switch'||d.kind==='router'||d.kind==='firewall';
 
 /* ---------------- cable tray rules ---------------- */
-export const TRAY:CableType[]=['cat6-ethernet','cat6a-ethernet','cat5e-ethernet','cat8-ethernet','cat6a-sftp','cat6-slim28','om3-lc-lc','om4-lc-lc','om5-lc-lc','os2-lc-lc','sfp28-dac','qsfp28-dac','qsfp56-dac','qsfpdd-dac','qsfp28-aoc','mpo12-om4','mpo12-os2','mpo12-om5','mpo16-om4','mpo24-om4','os2-sc-apc','os2-armored-osp','osfp-dac','qsfpdd-aec','osfp-aec','mpo12-lc-harness-om4','mpo12-lc-harness-os2','qsfpdd-4x100g-dac','qsfpdd-4x100g-aoc','osfp-2x400g-dac','osfp-8x100g-dac','qsfp28-4x25g-dac','qsfpdd-2x100g-dac','stack-cable'];
+export const TRAY:CableType[]=['cat6-ethernet','cat6a-ethernet','cat5e-ethernet','cat8-ethernet','cat6a-sftp','cat6-slim28','om3-lc-lc','om4-lc-lc','om5-lc-lc','os2-lc-lc','sfp28-dac','qsfp28-dac','qsfp56-dac','qsfpdd-dac','qsfp28-aoc','mpo12-om4','mpo12-os2','mpo12-om5','mpo16-om4','mpo24-om4','os2-sc-apc','os2-armored-osp','osfp-dac','qsfpdd-aec','osfp-aec','mpo12-lc-harness-om4','mpo12-lc-harness-os2','qsfpdd-4x100g-dac','qsfpdd-4x100g-aoc','osfp-2x400g-dac','osfp-8x100g-dac','qsfpp-dac','qsfp28-4x25g-dac','qsfpdd-2x100g-dac','stack-cable'];
 /** `optic` is the module to seat (undefined = keep what is there); `choices` are every QSFP optic that fits, preferred first. */
 export type Accept={ok:boolean;reason:string;optic?:OpticKind;choices?:OpticKind[]};
 /** Can one end of this cable type plug into this port? Seats the transceiver a real tech would insert. */
@@ -125,7 +125,10 @@ export function plugCable(b:Board,a:Endpoint,z:Endpoint,type:CableType):{board?:
  const why=cableTypeProblem(next,a,z,type);
  if(why)return {reason:why,seated:[]};
  const head=isBreakout(type)?breakoutHead(next,{a,b:z,type}):undefined,lane=head?nextBreakoutLane(next,head,type):undefined;
- return {board:{...next,cables:[...next.cables,{id:crypto.randomUUID(),a,b:z,media:CABLE_TYPES[type].media,type,createdAt:Date.now(),...(lane?{lane}:{})}]},reason:'',seated};
+ // DAC/AOC/AEC/stack cables are fixed-length SKUs: order the shortest stocked length that spans the run.
+ const draft:Cable={id:crypto.randomUUID(),a,b:z,media:CABLE_TYPES[type].media,type,createdAt:Date.now(),...(lane?{lane}:{})};
+ // The SKU length is derived at check time (orderedLength) so moving gear later re-sizes it; only a length the learner picks is enforced.
+ return {board:{...next,cables:[...next.cables,draft]},reason:'',seated};
 }
 /** Automatic cabling between two devices, like a tech with a full tray: picks the best free port pair and cable
     (DAC inside one rack, fiber between racks, copper for RJ-45) and seats/swaps the optic or DAC plug at BOTH ends

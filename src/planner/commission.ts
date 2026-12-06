@@ -15,6 +15,7 @@ import {deviceModelLabel} from '../references.ts';
 import {cablingSchedule} from '../export/data.ts';
 import {designPack} from '../export/index.ts';
 import {capacityReport} from '../capacity.ts';
+import {autoLabelCables} from '../learn/procedures.ts';
 
 export type CheckResult={ok:boolean;detail:string};
 export type Probe={label:string;from:string;ip?:string;target?:string;expect:'reach'|'block'};
@@ -54,12 +55,12 @@ export function commissioningSteps(target:Board,probes:Probe[],cabIn?:ReturnType
   verify:'Every device on the map has a catalog model (SKU)',apply:noop,
   check:b=>res(b.devices.filter(d=>(isNet(d)||d.kind==='server')&&!d.modelKey&&!d.reference).map(d=>`${d.name} has no model`),`${b.devices.filter(d=>isNet(d)||d.kind==='server').length} network devices and servers all map to a SKU.`)});
  // ---- labeling (TIA-606)
- const cab=cabIn??cablingSchedule(target);
+ const cab=cabIn??cablingSchedule(target),labelled=target.cables.every(c=>(c as {label?:string}).label)?target:autoLabelCables(target).board;void cab;
  afterCable.push({phase:'label',title:'Label racks, devices, ports and both ends of every cable (TIA-606)',why:'Labels are how the next engineer finds a cable at 3 a.m.: TIA-606 identifiers name the space, rack, unit and port, and the same ID is printed on both ends of the cable and in the cabling schedule.',
   ui:[...net.slice(0,12).map(d=>{const r=target.racks.find(x=>x.id===d.rack);return `${d.name}: label "${r?`${r.name}-U${String(d.unit).padStart(2,'0')}`:'SHELF'} ${d.name}" on the front and rear`;}),...(net.length>12?[`… and ${net.length-12} more devices`]:[]),
-   ...cab.slice(0,8).map(c=>`Cable label (both ends): ${c.label}`),...(cab.length>8?[`… ${cab.length-8} more cables — print all labels from the cabling schedule (cabling.csv)`]:[])],
-  verify:'Every cable has a unique schedule ID',apply:noop,
-  check:b=>{const ids=cablingSchedule(b).map(c=>c.id);return ids.length===new Set(ids).size?{ok:true,detail:`${ids.length} cables, ${ids.length} unique labels.`}:{ok:false,detail:'Duplicate cable IDs in the schedule.'};}});
+   ...labelled.cables.slice(0,8).map(c=>`Cable label (both ends): ${c.label}`),...(labelled.cables.length>8?[`… ${labelled.cables.length-8} more cables — print all labels from the cabling schedule (cabling.csv)`]:[])],
+  verify:'Every cable has a unique schedule ID and a TIA-606 label at both ends',apply:(b)=>autoLabelCables(b).board,
+  check:b=>{const ids=cablingSchedule(b).map(c=>c.id),un=b.cables.filter(c=>!(c as {label?:string}).label).length;return ids.length!==new Set(ids).size?{ok:false,detail:'Duplicate cable IDs in the schedule.'}:un?{ok:false,detail:`${un} cable(s) have no label yet.`}:{ok:true,detail:`${ids.length} cables, all labelled at both ends.`};}});
  // ---- fibre inspection & cleaning
  const fibre=target.cables.filter(c=>c.media==='fiber');
  if(fibre.length)afterCable.push({phase:'inspect',title:`Inspect and clean ${fibre.length} fibre connector pair${fibre.length===1?'':'s'}`,why:'A speck of dust on a fibre end-face adds loss or reflections and is the top cause of flapping optics; inspect every connector with a scope (IEC 61300-3-35 pass/fail) and clean with a one-click cleaner before mating — "inspect, clean, inspect, connect".',

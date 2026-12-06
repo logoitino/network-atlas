@@ -10,13 +10,14 @@ import {reach} from '../exercises/kit.ts';
 import {portProfile} from '../switching.ts';
 import {flavorOf} from '../cli/common.ts';
 import {QUIZ,type QuizQuestion} from './quiz.ts';
+import {checkProcedure} from './procedures.ts';
 import {cableSchedule,cablingIssues} from '../dc/structured.ts';
 import {dcimTelemetry} from '../dc/dcim.ts';
 import {aiJob,isGpuHost,pfcOn,ecnOn,nicPorts} from '../net/ai.ts';
 
 export type CareerLevelId='home'|'small-business'|'commercial'|'enterprise'|'data-center'|'ai-pod';
 export type ObjectiveResult={ok:boolean;detail:string};
-export type CareerObjective={id:string;label:string;why:string;check:(c:{board:Board;rt?:NetRuntime})=>ObjectiveResult};
+export type CareerObjective={id:string;label:string;why:string;check:(c:{board:Board;rt?:NetRuntime})=>ObjectiveResult;/** Physical procedure this objective practises (src/learn/procedures.ts). */procedure?:string};
 export type CareerDrill={title:string;scenario:string;cause:string;look:string;fix:string;
  /** Board-level fallback when the runtime has no inject(): returns the broken board (or undefined if nothing to break). */
  breakBoard:(b:Board)=>Board|undefined};
@@ -121,6 +122,11 @@ function roce(b:Board):ObjectiveResult{const fab=b.devices.filter(d=>d.kind==='s
  if(!fab.length)return no('Cable the GPU NICs to a backend (RoCE) fabric.');const bad=fab.filter(d=>!pfcOn(d)||!ecnOn(d));return bad.length?no(`Lossless RoCE needs PFC (priority 3) and ECN: missing on ${sample(bad).map(d=>d.name).join(', ')}.`):ok(`PFC + ECN on ${fab.length} backend switch(es).`);}
 function aiJobOk(b:Board):ObjectiveResult{let r;try{r=aiJob(b,{sizeMB:256});}catch(e){return no(String(e));}return !r.ok?no(`The AI job fails: ${r.reason}.`):r.bottleneck.kind==='fabric'?no(`The job runs but the fabric is the bottleneck: ${r.bottleneck.detail}`):ok(`AI all-reduce runs; bottleneck: ${r.bottleneck.kind} (${r.bottleneck.detail}).`);}
 
+const proc=(id:string,label:string,why:string,filter?:(b:Board)=>Board):CareerObjective=>({id:`proc-${id}`,label,why,procedure:id,check:({board})=>{const r=checkProcedure(id,{board:filter?filter(board):board});return r??no('Nothing to check yet for this procedure — build the hardware first.');}});
+/** Only the network uplinks (no host cables) — what a technician must label at minimum. */
+const uplinksOnly=(b:Board):Board=>({...b,cables:b.cables.filter(c=>{const a=b.devices.find(d=>d.id===c.a.device),z=b.devices.find(d=>d.id===c.b.device);return !!a&&!!z&&!isHost(a)&&!isHost(z);})});
+const rackGear=(b:Board):Board=>({...b,devices:b.devices.filter(d=>['switch','router','firewall'].includes(d.kind)&&!/^(ISP|MPLS-PE)/.test(d.name)&&!/carrier|ont/i.test(d.name))});
+
 // ---------------------------------------------------------------- drills (board fallbacks)
 const firstCable=(b:Board,pred:(c:Board['cables'][number])=>boolean)=>b.cables.find(pred);
 const unplugWhere=(b:Board,pred:(c:Board['cables'][number])=>boolean):Board|undefined=>{const c=firstCable(b,pred);return c?{...b,cables:b.cables.filter(x=>x.id!==c.id)}:undefined;};
@@ -145,6 +151,7 @@ export const CAREER_LEVELS:CareerLevel[]=[
    {id:'wifi',label:'Wi-Fi access point connected',why:'Phones and laptops join over Wi-Fi.',check:({board})=>wifi(board)},
    {id:'secure',label:'Wi-Fi encrypted and admin access protected',why:'Open Wi-Fi and default passwords are the #1 way home networks are taken over.',check:({board})=>secured(board)},
    {id:'saved',label:'Configuration saved',why:'A power cut must not erase your work.',check:({board})=>saved(board)},
+   proc('copper','Procedure: patch and test copper (T568B) — every copper link up','Real installs are terminated to T568B and tested before devices are patched.'),
   ],
   concepts:[{label:'Cables and link lights',skill:'cabling',exercise:'cable-small-office'},{label:'Device anatomy',skill:'hardware',exercise:'meet-your-switch'},{label:'First boot',skill:'management',exercise:'first-boot'},{label:'DHCP',skill:'services',exercise:'dhcp-relay'},{label:'OSI layers',exercise:'seven-layers'}],
   drill:{title:'The internet is down',scenario:'The cable between the router and the ISP gets unplugged.',cause:'link-down:wan',look:'Every PC loses the internet but can still reach each other.',fix:'Find the dark WAN port (amber/off LED) and reconnect it.',breakBoard:b=>{const isp=ispDev(b);return isp?unplugWhere(b,c=>c.a.device===isp.id||c.b.device===isp.id):DRILL_UPLINK(b);}},
@@ -158,6 +165,7 @@ export const CAREER_LEVELS:CareerLevel[]=[
    {id:'guest',label:'Guests cannot reach the LAN (but can browse)',why:'Visitors\' devices must never see company systems.',check:({board})=>guestIsolated(board)},
    {id:'firewall',label:'Firewall filters the internet edge',why:'Stateful inspection and NAT protect the office.',check:({board})=>firewallPresent(board)},
    {id:'internet',label:'Staff reach the internet',why:'Business runs on cloud apps.',check:({board})=>internet(board)},
+   proc('rack-mount','Procedure: rack-mount the switch, router and firewall','Network gear lives in a rack at a planned U position, grounded and secured.',rackGear),
   ],
   concepts:[{label:'VLANs and access ports',skill:'vlans',exercise:'vlans-access'},{label:'Trunks',skill:'vlans',exercise:'trunk-native'},{label:'Inter-VLAN routing',skill:'routing',exercise:'router-on-a-stick'},{label:'ACLs',skill:'security',exercise:'acl-extended'},{label:'NAT/PAT',skill:'services',exercise:'nat-pat'}],
   drill:{title:'A trunk loses a VLAN',scenario:'Someone edits the switch uplink and removes the voice VLAN from the trunk.',cause:'trunk-prune',look:'Phones lose service; PCs still work. show interfaces trunk shows the VLAN missing.',fix:'Add the VLAN back: switchport trunk allowed vlan add <id>.',
@@ -172,6 +180,7 @@ export const CAREER_LEVELS:CareerLevel[]=[
    {id:'hsrp',label:'Redundant gateway (HSRP) on two switches',why:'Hosts keep one gateway address even if a distribution switch dies.',check:({board})=>hsrp(board)},
    {id:'wifi',label:'Wi-Fi plan: ≥2 APs and SSIDs mapped to VLANs',why:'Coverage on every floor, guests on their own VLAN.',check:({board})=>wifiPlan(board)},
    {id:'dhcp',label:'Every PC gets DHCP',why:'Relayed from the core to a central server.',check:({board})=>everyPcDhcp(board)},
+   proc('dress','Procedure: dress and label every uplink at both ends','In a building with many closets, unlabelled uplinks turn every fault into a hunt.',uplinksOnly),
   ],
   concepts:[{label:'Spanning tree',skill:'stp',exercise:'stp-root-portfast'},{label:'EtherChannel',skill:'etherchannel',exercise:'etherchannel-lacp'},{label:'L3 switching',skill:'routing',exercise:'l3-switch-svi'},{label:'OSPF',skill:'ospf',exercise:'ospf-single-area'},{label:'DHCP relay',skill:'services',exercise:'dhcp-relay'}],
   drill:{title:'A distribution switch fails',scenario:'One distribution switch loses power.',cause:'power-off:distribution',look:'HSRP fails over; OSPF reconverges; users barely notice if redundancy is right.',fix:'Power it back on; confirm HSRP preempts and OSPF neighbours return to FULL.',
@@ -186,6 +195,7 @@ export const CAREER_LEVELS:CareerLevel[]=[
    {id:'firewall',label:'Firewall at the internet edge',why:'Central security policy for all sites.',check:({board})=>firewallPresent(board)},
    {id:'dhcp',label:'Every PC gets DHCP (relayed to central servers)',why:'Branches use ip helper-address to reach HQ DHCP.',check:({board})=>everyPcDhcp(board)},
    {id:'saved',label:'All configurations saved',why:'Change control: nothing lives only in RAM.',check:({board})=>saved(board)},
+   proc('first-boot','Procedure: first boot every device (console, setup, base config)','Every branch device is brought up the same way before it joins the WAN.'),
   ],
   concepts:[{label:'Static and default routes',skill:'routing',exercise:'static-routes'},{label:'OSPF',skill:'ospf',exercise:'ospf-single-area'},{label:'Troubleshooting',skill:'troubleshooting',exercise:'ts-host-gateway'},{label:'Secure management',skill:'management',exercise:'secure-ssh'},{label:'Traffic & voice',skill:'traffic',exercise:'traffic-voice'}],
   drill:{title:'A WAN circuit drops',scenario:'The carrier link to a branch goes down.',cause:'link-down:wan-branch',look:'That branch loses HQ services; other sites keep working. Routing withdraws its prefix.',fix:'Restore the circuit, or add a second WAN path so routing fails over.',breakBoard:b=>DRILL_UPLINK(b)},
@@ -198,6 +208,7 @@ export const CAREER_LEVELS:CareerLevel[]=[
    {id:'bgp',label:'All BGP sessions established',why:'eBGP per link is how Meta-style fabrics route.',check:({board})=>bgpUp(board)},
    {id:'pull-list',label:'Structured-cabling pull list complete',why:'Every run labelled, patched and documented before go-live.',check:({board})=>pullList(board)},
    {id:'pue',label:'PUE below 1.5',why:'Every watt of overhead costs money and carbon.',check:({board})=>pue(board)},
+   proc('pdu','Procedure: A/B power — PSU 1 on PDU A, PSU 2 on PDU B','A data hall must survive losing a whole power feed.'),
   ],
   concepts:[{label:'Rack and stack',skill:'racking',exercise:'rack-and-stack'},{label:'Optics',skill:'optics',exercise:'optics-101'},{label:'Patch panels',skill:'cabling',exercise:'patch-panel-cabling'},{label:'ECMP and plane failure',skill:'datacenter',exercise:'dc-ecmp-plane-failure'},{label:'Power and airflow',skill:'power',exercise:'dc-rack-power'},{label:'RSW bring-up',skill:'datacenter',exercise:'dc-rsw-bringup'}],
   drill:{title:'A spine loses power',scenario:'One spine switch fails.',cause:'power-off:spine',look:'Leaves lose one ECMP path; traffic keeps flowing at reduced capacity.',fix:'Restore the spine; verify every leaf is back to full ECMP.',
@@ -210,6 +221,7 @@ export const CAREER_LEVELS:CareerLevel[]=[
    {id:'gpus',label:'At least two GPU hosts racked',why:'Training spreads across many GPUs.',check:({board})=>gpus(board)},
    {id:'roce',label:'Lossless RoCE: PFC + ECN on the backend fabric',why:'Collective traffic collapses if packets are dropped.',check:({board})=>roce(board)},
    {id:'job',label:'AI all-reduce runs without a fabric bottleneck',why:'Job completion time is the metric that matters.',check:({board})=>aiJobOk(board)},
+   proc('optic','Procedure: inspect, clean and seat every optic — all optical links up','At 400–800G a single dirty connector drops a link and stalls the whole job.'),
   ],
   concepts:[{label:'Data center fabric',skill:'datacenter',exercise:'dc-rsw-bringup'},{label:'Traffic & capacity',skill:'traffic',exercise:'traffic-bottleneck'},{label:'Power and cooling',skill:'power',exercise:'dc-orv3-rack'},{label:'FBOSS operations',skill:'datacenter',exercise:'dc-fboss-dark-optic'}],
   drill:{title:'A backend link fails mid-job',scenario:'One GPU NIC link to the backend fabric goes dark.',cause:'link-down:gpu-nic',look:'The job slows: the slowest rank sets the pace. The AI job panel names the bottleneck.',fix:'Replace the optic/cable; job completion time returns to normal.',

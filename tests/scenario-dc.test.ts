@@ -23,11 +23,11 @@ export function configureDc(rt:Rt){
  let b=buildDc();const errors:string[]=[];
  const C=(id:string,lines:string[])=>{const r=cli(b,id,lines,rt);b=r.b;errors.push(...r.errors);return r.out;};
  for(const k of [0,1]){const sp=`sp${k+1}`;C(sp,[`fboss2 config hostname ${sp.toUpperCase()}`,'fboss2 config bgp asn 65000',`fboss2 config bgp router-id 10.0.0.${k+1}`,
-  ...LEAVES.flatMap((l,j)=>[`fboss2 config interface ${spinePort(j)} address ${p2p(k,j).spine}/31`,`fboss2 config bgp neighbor ${p2p(k,j).leaf} remote-as ${l.asn}`])]);}
+  ...LEAVES.flatMap((l,j)=>[`fboss2 config interface ${spinePort(j)} address ${p2p(k,j).spine}/31`,`fboss2 config bgp neighbor ${p2p(k,j).leaf} remote-as ${l.asn}`]),'fboss2 config session commit']);}
  LEAVES.forEach((l,j)=>{const srvNet=`10.10.${j+1}`;
   if(l.model==='wedge400')C(l.id,[`fboss2 config hostname ${l.name}`,`fboss2 config bgp asn ${l.asn}`,`fboss2 config bgp router-id 10.0.1.${j+1}`,
    ...[0,1].flatMap(k=>[`fboss2 config interface ${up(l.id,k)} address ${p2p(k,j).leaf}/31`,`fboss2 config bgp neighbor ${p2p(k,j).spine} remote-as 65000`]),
-   `fboss2 config interface ${down(l.id)} address ${srvNet}.1/24`,`fboss2 config bgp network ${srvNet}.0/24`]);
+   `fboss2 config interface ${down(l.id)} address ${srvNet}.1/24`,`fboss2 config bgp network ${srvNet}.0/24`,'fboss2 config session commit']);
   else if(l.id==='lf3')C(l.id,['enable','configure terminal',`hostname ${l.name}`,'ip routing',
    ...[0,1].flatMap(k=>[`interface ${up(l.id,k)}`,'no switchport',`ip address ${p2p(k,j).leaf}/31`,'no shutdown','exit']),
    `interface ${down(l.id)}`,'no switchport',`ip address ${srvNet}.1/24`,'no shutdown','exit',

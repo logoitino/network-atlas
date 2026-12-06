@@ -43,7 +43,7 @@ const HOST=new Set(['workstation','server','ap','phone']);
 export const providerOwned=(d:Device)=>/^(ISP|MPLS-PE)/.test(d.name)||/carrier|internet/i.test(d.name);
 const isNet=(d:Device)=>NET.has(d.kind)&&!providerOwned(d);
 type Flav=ReturnType<typeof flavorOf>;
-const CLI_FLAVORS=new Set<Flav>(['ios','nxos','eos','junos','fortios','panos','ftd','aruba']);
+const CLI_FLAVORS=new Set<Flav>(['ios','nxos','eos','junos','fortios','panos','aruba']); // FTD is configured in FDM/FMC (its diagnostic CLI is read-only)
 export const configurableByCli=(d:Device)=>isNet(d)&&CLI_FLAVORS.has(flavorOf(d));
 
 /* ======================================================================== factory reset */
@@ -58,7 +58,7 @@ export function factoryName(d:Device):string{
  return d.name; // other CLIs keep the inventory name (their hostname command does not rename the device in the lab)
 }
 export function factoryReset(b:Board):Board{
- return {...b,devices:b.devices.map(d=>{
+ return {...b,cables:b.cables.map(c=>{const {label:_l,...rest}=c as typeof c&{label?:string};void _l;return rest as typeof c;}),devices:b.devices.map(d=>{
   if(isNet(d)){const {portProfiles:_p,net:_n,...rest}=d;void _p;void _n;return {...rest,name:factoryName(d),disabled:[]} as Device;}
   if(HOST.has(d.kind))return {...d,net:{host:{mode:'dhcp' as const}}};
   return d;})};
@@ -217,7 +217,7 @@ export function buildGuide(target:Board,probes:{label:string;from:string;ip?:str
      ...site.networks.map(x=>`Settings → Networks → ${x.vlan===1?'Default':'New Virtual Network'}: ${x.name}, VLAN ${x.vlan}, gateway ${x.subnet}, ${x.purpose==='guest'?'Guest (hotspot zone, isolated from internal)':x.zone??'internal'}, DHCP ${x.dhcp.enabled?`${x.dhcp.start}–${x.dhcp.end}`:'off'}`),
      ...site.profiles.map(x=>`Settings → Profiles → Ethernet Ports: ${x.name}`)],
     apply:(b)=>compiled?compileSite(b,d.id,{...site,wifi:[]}):setSite(copyBase(b,target,d.id),d.id,{...site,wifi:[]})});
-   else S.push({phase:'console',device:d.id,title:`${isUnifi(d)?'In UniFi Network: adopt':'Adopt'} ${d.name}${isUnifi(d)?'':' in its management app'}`,why:`${deviceModelLabel(d)} is configured from a web UI or controller (no full CLI), so its settings are entered there.`,ui:uiSteps(d),apply:(b)=>copyBase(b,target,d.id)});
+   else S.push({phase:'console',device:d.id,title:flavorOf(d)==='ftd'?`Configure ${d.name} in Firepower Device Manager (FDM)`:`${isUnifi(d)?'In UniFi Network: adopt':'Adopt'} ${d.name}${isUnifi(d)?'':' in its management app'}`,why:`${deviceModelLabel(d)} is configured from a web UI or controller (no full CLI), so its settings are entered there.`,ui:uiSteps(d),apply:(b)=>copyBase(b,target,d.id)});
    // admin protection on web-UI / controller gateways
    if((d.kind==='router'||d.kind==='firewall')&&(d.net?.users??[]).length)S.push({phase:'base',device:d.id,title:`${d.name}: change the admin password`,why:'Default or blank admin passwords are the most common way home and small-office routers are taken over; set a long unique password (and keep remote management off).',
     ui:[`${site?'UniFi OS → Admins & Users':'Web UI → System / Administration'}: set the ${d.net!.users![0].name} password to a strong passphrase (lab: ${d.net!.users![0].secret})`,'Disable remote (WAN-side) management and WPS; enable automatic firmware updates.'],
@@ -230,7 +230,7 @@ export function buildGuide(target:Board,probes:{label:string;from:string;ip?:str
   const f=flavorOf(d),dv=f==='fortios'?'show full-configuration':f==='panos'?'show config running':f==='junos'?'show configuration':'show running-config';
   S.push({phase:ph,device:d.id,title:`${d.name}: ${TITLES[ph]}`,why:ph==='base'&&factoryName(d)!==d.name?`${WHY[ph]} The prompt changes from ${factoryName(d)} to ${d.name.replace(/\s+/g,'-')} when the hostname is set.`:WHY[ph],cli:[...c.enter,...lines,...c.leave],verify:c.verify[ph]??dv});}
  // endpoints after services (DHCP must answer)
- for(const d of devs.filter(x=>HOST.has(x.kind)&&x.net?.host).sort((x,y)=>Number(Boolean(y.net?.dhcpPools?.length))-Number(Boolean(x.net?.dhcpPools?.length))||Number(y.net?.host?.mode==='static')-Number(x.net?.host?.mode==='static'))){const h=hostLines(target,d);
+ for(const d of devs.filter(x=>HOST.has(x.kind)&&x.net?.host&&!x.net?.wifi).sort((x,y)=>Number(Boolean(y.net?.dhcpPools?.length))-Number(Boolean(x.net?.dhcpPools?.length))||Number(y.net?.host?.mode==='static')-Number(x.net?.host?.mode==='static'))){const h=hostLines(target,d);
   S.push({phase:'endpoints',device:d.id,title:`${d.name}: ${d.net?.host?.mode==='static'?'static address':'get an address by DHCP'}`,why:d.net?.host?.mode==='static'?'Servers and infrastructure keep fixed addresses so clients and DNS always find them.':'Clients lease an address, gateway and DNS server from the DHCP pool of their VLAN.',cli:h.cli,shell:'host',verify:h.verify});}
  // Wi-Fi: SSIDs mapped to VLANs with WPA2/WPA3 on every AP / radio gateway
  const radios=devs.filter(d=>(d.net?.ssids??[]).length);
@@ -239,6 +239,12 @@ export function buildGuide(target:Board,probes:{label:string;from:string;ip?:str
    ui:[...ss.map(x=>`SSID ${x.name} → VLAN ${x.vlan}, ${x.security==='wpa3'?'WPA3-Personal (SAE)':'WPA2/WPA3-Personal'}, passphrase ${x.psk??'(set one)'}`),`Broadcast on: ${radios.map(d=>d.name).join(', ')}`,...(site?['UniFi Network → Settings → WiFi → Create New for each SSID; pick its network and the AP group "All APs".']:['Router / AP web UI → Wireless: create each SSID with its VLAN tag; guest SSID with client isolation.'])],
    verify:'A phone joins each SSID and gets an address in its VLAN',
    apply:(b)=>compiled&&ugw&&site?compileSite(b,ugw.id,site):({...b,devices:b.devices.map(x=>{const t=radios.find(y=>y.id===x.id);return t?{...x,net:{...(x.net??{}),ssids:structuredClone(t.net!.ssids!)}}:x;})})});}
+ // Wi-Fi clients: join the SSID, then lease an address over the air
+ for(const d of devs.filter(x=>x.net?.wifi&&x.net.host)){const w=d.net!.wifi!,ap=w.ap?at(target,w.ap):undefined,h=hostLines(target,d);
+  S.push({phase:'endpoints',device:d.id,title:`${d.name}: join Wi-Fi ${w.ssid}`,why:'Wireless clients associate to an AP broadcasting the SSID; the SSID decides the VLAN (and so the subnet, gateway and firewall zone) the client lands in.',
+   ui:[`Wi-Fi settings → ${w.ssid} → passphrase ${w.psk??'(none)'}${ap?` (nearest AP: ${ap.name})`:''}`],verify:'The client shows "Connected" with an address in the SSID\'s VLAN',
+   apply:(b)=>({...b,devices:b.devices.map(x=>x.id===d.id?{...x,net:{...(x.net??{}),wifi:structuredClone(w)}}:x)})});
+  S.push({phase:'endpoints',device:d.id,title:`${d.name}: get an address by DHCP (over Wi-Fi)`,why:'DHCP runs over the Wi-Fi association exactly as over a cable.',cli:h.cli,shell:'host',verify:h.verify});}
  // verify
  const cm=commissioningSteps(target,probes,cab);
  for(const p of probes){const d=at(target,p.from);if(!d||!p.ip)continue;const host=HOST.has(d.kind);
@@ -256,6 +262,9 @@ export function buildGuide(target:Board,probes:{label:string;from:string;ip?:str
      const ctl=/^(configure terminal|end|write memory|enable|system support diagnostic-cli)$/.test(l.trim())||st.phase==='console';
      if(!ctl&&(idx.has(i)||(skip&&(/^\s/.test(l)||l.trim()==='exit')))){dropped.push(l.trim());if(skip&&l.trim()==='exit')skip=false;return;}keep.push(l);});
     st.cli=keep;}}
+  // FTD saves with a deployment (FDM / FMC), not `write memory`, when the diagnostic CLI is read-only
+  for(const [st] of probeRejects(target,d,mine))if(st.phase==='save'){st.cli=undefined;st.title=`Deploy ${d.name}`;st.why='FTD keeps its configuration as a deployment: changes take effect and persist only when deployed from Firepower Device Manager (or FMC).';
+   st.ui=['FDM → Deploy (top right) → Deploy now; wait for "Deployment completed"'];st.verify='show running-config';st.apply=(b)=>({...b,devices:b.devices.map(x=>x.id===d.id?{...x,net:{...(x.net??{}),saved:true}}:x)});}
   // a config step left with only mode changes has nothing to type: its content is in the finish step
   for(const st of mine)if(st.phase!=='console'&&st.phase!=='save'&&!st.cli!.some(l=>!/^(configure terminal|end|exit)$/.test(l.trim()))){const i=S.indexOf(st);if(i>=0)S.splice(i,1);}
   if(dropped.length){const at0=S.findIndex(x=>x.phase==='endpoints');S.splice(at0>=0?at0:S.length,0,{phase:'services',device:d.id,title:`${d.name}: finish the firewall policy`,why:'Real FTD takes these ASA-style settings from FDM/FMC, or typed in the diagnostic CLI. The lab diagnostic CLI does not accept them yet, so this step shows each command and loads the result.',ui:[...new Set(dropped)],apply:(b)=>copyConfig(b,target,d.id)});}

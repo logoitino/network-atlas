@@ -327,7 +327,7 @@ export function runPanos(b:Board,d:Device,session:CliSession,raw:string,rt?:NetR
  const cand=s.candidate??[...panosCommitted(d)];
  const keep=(c:string[],output:string,extra:Partial<CliSession>={}):CliResult=>({board:b,session:{...s,candidate:c,...extra},output});
  if((m=line.match(/^set (.+)$/))){const st=`set ${m[1]}`;if(!/^set (deviceconfig|network|zone|rulebase|mgt-config|shared|address|service)\b/.test(st))return keep(cand,caret(m[1].split(' ')[0],'Invalid syntax'));
-  if(/^set network interface ethernet \S+ layer2/.test(st))return keep(cand,'Layer 2 interfaces are not modelled in this lab — use layer3 (and units for 802.1Q sub-interfaces).\n[edit]');
+  if(/^set deviceconfig /.test(st)&&!DEVCFG.test(st))return keep(cand,caret(st.split(' ').slice(2).find(w=>!/^(system|setting|high-availability)$/.test(w))??'deviceconfig','Invalid syntax'));
   return keep([...cand.filter(l=>l!==st&&!supersedes(st,l)),st],'[edit]');}
  if((m=line.match(/^delete (.+)$/))){const pfx=`set ${m[1]}`;const next=cand.filter(l=>!(l===pfx||l.startsWith(pfx+' ')));return keep(next,next.length===cand.length?'Invalid syntax.\n[edit]':'[edit]');}
  if(line==='show'||line==='show config candidate')return keep(cand,panosTree(cand)+'\n[edit]');
@@ -339,6 +339,8 @@ export function runPanos(b:Board,d:Device,session:CliSession,raw:string,rt?:NetR
  if((m=line.match(/^run (.+)$/))){const r=runPanos(b,d,{...s,mode:'exec'},m[1],rt);return {...r,session:{...s,candidate:cand}};}
  return keep(cand,caret(line.split(' ')[0],'Invalid syntax'));
 }
+/** deviceconfig paths this PAN-OS model applies (anything else is refused like the real parser). */
+const DEVCFG=/^set deviceconfig (system (hostname \S+|ip-address \S+|netmask \S+|default-gateway \S+|domain \S+|timezone \S+|login-banner .+|dns-setting servers (primary|secondary) \S+|ntp-servers (primary|secondary)-ntp-server ntp-server-address \S+|snmp-setting (access-setting version v2c snmp-community-string \S+|snmp-system (location|contact) .+)|service disable-(ssh|telnet|http|https|snmp) (yes|no)|permitted-ip \S+)|high-availability .+|setting management (idle-timeout|max-rows-in-csv-export) \S+)$/;
 /** Single-valued leaves replace their earlier value (ip lists, hostnames, actions …). */
 function supersedes(nw:string,old:string){const single=/^(set deviceconfig system (hostname|ip-address|default-gateway) |set deviceconfig system dns-setting servers (primary|secondary) |set network interface ethernet \S+ link-state )/;const m=nw.match(single);return Boolean(m&&old.startsWith(m[0]));}
 const pName=(d:Device,key:string)=>{if(!key)return '';const [p,s]=key.split('.');const base=ports(d).includes(p)?cliName(d,p):p;return s?`${base}.${s}`:base;};
@@ -358,14 +360,26 @@ export function compilePanos(d:Device,lines:string[]):{ok:true;net:NetExt;hostna
  let hostname:string|undefined;const zones:ZoneModel['zones']={};const profiles:Record<string,string[]>={};const ifProfile:Record<string,string>={};const rules:Record<string,Record<string,string>>={};const ruleOrder:string[]=[];const nats:Record<string,Record<string,string>>={};const natOrder:string[]=[];
  const addresses:Record<string,string>={};const routes:{prefix:string;mask:string;nextHop:string}[]=[];const dhcp:Record<string,Record<string,string>>={};const users:{name:string;privilege:number;secret?:string}[]=[];const disabled=new Set(d.disabled);
  n.services??={};const sv=n.services;sv.ssh={enabled:true,version:2};let ntp:string[]=[];const syslog:string[]=[];const comm:string[]=[];const dnsS:string[]=[];
- const errs:string[]=[];const keyFor=(nm:string)=>{const [p,s]=nm.split('.');const slot=resolveIf(d,p);return slot?(s?`${slot}.${s}`:slot):undefined;};
+ const haLines:string[]=[];const l2ports=new Set<string>();const l2units:Record<string,{parent:string;tag:number}>={};const vlansTmp:Record<string,{members:string[];vif?:string}>={};const vlanIfs:Record<string,{ip?:string;mask?:string;profile?:string}>={};const l2zone:Record<string,string[]>={};
+ const errs:string[]=[];const keyFor=(nm:string)=>{if(/^vlan\.\d+$/.test(nm))return nm;const [p,s]=nm.split('.');const slot=resolveIf(d,p);return slot?(s?`${slot}.${s}`:slot):undefined;};
  for(const l of lines){const t=ptok(l).slice(1);const j=t.join(' ');let m:RegExpMatchArray|null;
   if((m=j.match(/^deviceconfig system hostname (\S+)$/)))hostname=m[1];
   else if((m=j.match(/^deviceconfig system dns-setting servers (primary|secondary) (\S+)$/)))dnsS.push(m[2]);
   else if((m=j.match(/^deviceconfig system ntp-servers (primary|secondary)-ntp-server ntp-server-address (\S+)$/)))ntp.push(m[2]);
   else if((m=j.match(/^deviceconfig system snmp-setting access-setting version v2c snmp-community-string (\S+)$/)))comm.push(m[1]);
   else if((m=j.match(/^deviceconfig system service disable-ssh (yes|no)$/)))sv.ssh={enabled:m[1]==='no',version:2};
-  else if(/^deviceconfig /.test(j)){/* other device settings accepted */}
+  else if((m=j.match(/^deviceconfig system (ip-address|netmask|default-gateway|domain|timezone|login-banner|permitted-ip) (.+)$/))){const mg=((n as NetExt&{panosMgmt?:Record<string,string>}).panosMgmt??={});mg[m[1]]=m[2].replace(/^"|"$/g,'');if(m[1]==='domain')n.domain=m[2];if(m[1]==='login-banner')n.bannerLogin=m[2].replace(/^"|"$/g,'');}
+  else if((m=j.match(/^deviceconfig system snmp-setting snmp-system (location|contact) (.+)$/))){sv.snmp={...(sv.snmp??{communities:[]}),[m[1]]:m[2].replace(/^"|"$/g,'')} as never;}
+  else if((m=j.match(/^deviceconfig system service disable-(telnet|http|https|snmp) (yes|no)$/))){if(m[1]==='http'||m[1]==='https')sv.http={...(sv.http??{enabled:false}),...(m[1]==='https'?{https:m[2]==='no'}:{enabled:m[2]==='no'})} as never;}
+  else if((m=j.match(/^deviceconfig setting management (idle-timeout|max-rows-in-csv-export) (\S+)$/))){((n as NetExt&{panosMgmt?:Record<string,string>}).panosMgmt??={})[m[1]]=m[2];}
+  else if(/^deviceconfig high-availability /.test(j)){haLines.push(j);}
+  else if(/^deviceconfig /.test(j))errs.push(` '${j}' is not a valid configuration statement`);
+  else if((m=j.match(/^network interface ethernet (\S+) layer2$/))){const k=keyFor(m[1]);if(!k){errs.push(` network -> interface -> ethernet -> ${m[1]} is not a valid reference`);continue;}l2ports.add(k);}
+  else if((m=j.match(/^network interface ethernet (\S+) layer2 units (\S+) tag (\d+)$/))){const k=keyFor(m[1]);if(!k){errs.push(` ${m[1]} invalid`);continue;}l2ports.add(k);l2units[m[2]]={parent:k,tag:Number(m[3])};}
+  else if((m=j.match(/^network vlan (\S+) interface (.+)$/))){(vlansTmp[m[1]]??={members:[]}).members.push(...listOf(m[2]));}
+  else if((m=j.match(/^network vlan (\S+) virtual-interface interface (\S+)$/))){(vlansTmp[m[1]]??={members:[]}).vif=m[2];}
+  else if((m=j.match(/^network interface vlan units (vlan\.\d+) (ip (.+)|interface-management-profile (\S+))$/))){const u=vlanIfs[m[1]]??={};if(m[3]){const c=parseCidr(listOf(m[3])[0]);if(!c){errs.push(` ${m[1]} ip invalid`);continue;}u.ip=c.ip;u.mask=c.mask;}if(m[4])u.profile=m[4];}
+  else if((m=j.match(/^zone (\S+) network layer2 (.+)$/))){for(const x of listOf(m[2]))(l2zone[m[1]]??=[]).push(x);}
   else if((m=j.match(/^shared log-settings syslog \S+ server \S+ server (\S+)$/)))syslog.push(m[1]);
   else if(/^shared /.test(j)){}
   else if((m=j.match(/^mgt-config users (\S+) password (\S+)$/))){const u=users.find(x=>x.name===m![1]);if(u)u.secret=m[2];else users.push({name:m[1],privilege:15,secret:m[2]});}
@@ -391,6 +405,18 @@ export function compilePanos(d:Device,lines:string[]):{ok:true;net:NetExt;hostna
   else if((m=j.match(/^network dhcp interface (\S+) server (ip-pool (\S+)|option gateway (\S+)|option subnet-mask (\S+)|option dns primary (\S+)|mode \S+)$/))){const r=dhcp[m[1]]??={};if(m[3])r.pool=m[3];if(m[4])r.gw=m[4];if(m[5])r.mask=m[5];if(m[6])r.dns=m[6];}
   else errs.push(` '${t.join(' ')}' is not a valid configuration statement`);
  }
+ // PAN-OS VLAN objects: a vlan's virtual interface (vlan.N) routes for its layer2 member. The lab engine bridges only on switches,
+ // so a VLAN spanning several layer2 ports is refused at commit with the reason (no silent half-working bridge).
+ for(const [vn,v] of Object.entries(vlansTmp)){const mem=v.members.map(x=>l2units[x]?{key:`${l2units[x].parent}.${l2units[x].tag}`,parent:l2units[x].parent,tag:l2units[x].tag}:{key:keyFor(x),parent:keyFor(x),tag:0});
+  if(mem.some(x=>!x.key)){errs.push(` network -> vlan -> ${vn} -> interface '${v.members.join(' ')}' is not a valid reference`);continue;}
+  if(mem.some(x=>!l2ports.has(x.parent!))){errs.push(` network -> vlan -> ${vn}: member interfaces must be layer2`);continue;}
+  if(mem.length>1){errs.push(` network -> vlan -> ${vn}: bridges ${mem.length} layer2 interfaces — this lab forwards layer2 bridging only on switches; put the hosts behind a switch on one layer2 port`);continue;}
+  const vi=v.vif?vlanIfs[v.vif]:undefined;if(!v.vif||!vi?.ip){if(mem.length)errs.push(` network -> vlan -> ${vn}: no virtual-interface with an IP (set network vlan ${vn} virtual-interface interface vlan.N)`);continue;}
+  const mm=mem[0];if(!mm)continue;n.ifaces??={};const x=n.ifaces[mm.parent!]??={};
+  if(mm.tag){x.sub??={};x.sub[String(mm.tag)]={vlan:mm.tag,ip:vi.ip,mask:vi.mask!};if(vi.profile)ifProfile[`${mm.parent}.${mm.tag}`]=vi.profile;}else{x.ip=vi.ip;x.mask=vi.mask;if(vi.profile)ifProfile[mm.parent!]=vi.profile;}
+  for(const [zn,zm] of Object.entries(zones))if(zm.members.includes(v.vif))zm.members=zm.members.map(k=>k===v.vif?mm.key!:k);}
+ for(const [zn,list] of Object.entries(l2zone)){const keys=list.map(x=>l2units[x]?`${l2units[x].parent}.${l2units[x].tag}`:keyFor(x));if(keys.some(k=>!k)){errs.push(` zone -> ${zn} -> network -> layer2 '${list.join(' ')}' is not a valid reference`);continue;}zones[zn]={members:[...new Set([...(zones[zn]?.members??[]),...keys as string[]])],intra:true};}
+ (n as NetExt&{panosHa?:string[]}).panosHa=haLines;
  if(ospfTmp.on!==false&&(ospfTmp.rid||ospfTmp.ifs.length)){const nets:{net:string;wildcard:string;area:number}[]=[];const pas:string[]=[];
   for(const x of ospfTmp.ifs){const k=keyFor(x.ifn);const ip=x.ifn.startsWith('loopback.')?n.loopbacks?.[x.ifn.split('.')[1]]?.ip:k?ifNets(n).find(i=>i.key===k)?.ip:undefined;if(!ip){errs.push(` protocol -> ospf -> area -> ${x.area} -> interface '${x.ifn}' is not a valid reference`);continue;}nets.push({net:ip,wildcard:'0.0.0.0',area:isIp(x.area)?ip2n(x.area):Number(x.area)});if(x.passive&&k)pas.push(k);}
   n.ospf={pid:1,...(ospfTmp.rid?{routerId:ospfTmp.rid}:{}),networks:nets,...(pas.length?{passive:pas}:{}),...(ospfTmp.orig?{defaultOriginate:true}:{})};}else delete n.ospf;

@@ -4,11 +4,14 @@
 import {useEffect,useMemo,useRef,useState,type PointerEvent as RPE,type ReactNode} from 'react';
 import type {Board} from '../board.ts';
 import {CABINETS,CABINET_KEYS,COOLING_TYPES,COOLING_UNITS,TOPOLOGIES,TRAYS,TRAY_FILL_MAX_PCT,type CoolingType,type Topology,type TrayKind} from './catalog.ts';
-import {labelOf,crahRect,addCage,addDcSite,addRow,adoptBoardRacks,allSlots,autoRouteTrunks,calc,dcSite,ensureDc,issues,placeUnit,readDc,rowRect,setRedundancy,withDc,COLD_AISLE_M,HOT_AISLE_M,
+import {cabinetDrop,cabinetOf,placeCabinet,serviceZone,type CabinetDrop,labelOf,crahRect,addCage,addDcSite,addRow,adoptBoardRacks,allSlots,autoRouteTrunks,calc,dcSite,ensureDc,issues,placeUnit,readDc,rowRect,setRedundancy,withDc,COLD_AISLE_M,HOT_AISLE_M,
  type DcCalc,type DcHall,type DcIssue,type DcModel,type Pt,type RackCalc,type Rect} from './model.ts';
 import {ClockBar,MonitorPanel,faultKey,faultLabel,useDcimSim} from './DcMonitor.tsx';
 import {CablingTab,FacilityTab} from './DcPanels.tsx';
 import {BringupPanel} from './DcBringup.tsx';
+import {DcAirflow} from './DcAirflow.tsx';
+import {DcBuildSeq} from './DcBuildSeq.tsx';
+import {DcCoach} from './DcCoach.tsx';
 import {allIssues} from './review.ts';
 import {addAiRow} from './liquid.ts';
 import {facilityOf,tierStatus} from './facility.ts';
@@ -17,9 +20,9 @@ import {CDUS} from './catalog.ts';
 import './dc.css';
 
 export type DcFloorProps={board:Board;siteId:string;onChange:(b:Board,msg:string)=>void;onOpenRack:(rackId:string)=>void;onOpenDevice:(id:string)=>void;/** Optional: show the 3D hall toggle (lead passes DcHall3D). */render3D?:(hallId:string)=>ReactNode;/** Pixels reserved on the left (e.g. a docked guide panel): the setup form, hint, clock bar and fit avoid them. */insetLeft?:number;/** Bring-up stage 9: open the planner build guide for this board. */onOpenGuide?:()=>void;/** Transient status line (fault injected, mode changed): '' clears the host's toast. */onMessage?:(msg:string)=>void};
-type Layer='power'|'cooling'|'liquid'|'cabling'|'facility'|'heat'|'weight';
+type Layer='power'|'cooling'|'liquid'|'cabling'|'facility'|'airflow'|'heat'|'weight';
 type Tool='select'|'hall'|'cage'|'crah'|'rpp'|'tray';
-const LAYERS:{id:Layer;label:string;swatch:string}[]=[{id:'power',label:'Power',swatch:'#d0473b'},{id:'cooling',label:'Cooling',swatch:'#2b7de9'},{id:'liquid',label:'Liquid (CDU / TCS)',swatch:'linear-gradient(90deg,#0ea5e9,#ef4444)'},{id:'cabling',label:'Cabling',swatch:'#e8b400'},{id:'facility',label:'Facility (entrances, grounding, security)',swatch:'#16a34a'},{id:'heat',label:'Airflow heat map',swatch:'linear-gradient(90deg,#3b82f6,#22c55e,#f59e0b,#ef4444)'},{id:'weight',label:'Floor weight',swatch:'linear-gradient(90deg,#e2e8f0,#7c3aed)'}];
+const LAYERS:{id:Layer;label:string;swatch:string}[]=[{id:'power',label:'Power',swatch:'#d0473b'},{id:'cooling',label:'Cooling',swatch:'#2b7de9'},{id:'liquid',label:'Liquid (CDU / TCS)',swatch:'linear-gradient(90deg,#0ea5e9,#ef4444)'},{id:'cabling',label:'Cabling',swatch:'#e8b400'},{id:'facility',label:'Facility (entrances, grounding, security)',swatch:'#16a34a'},{id:'airflow',label:'Airflow particles (Monitor)',swatch:'radial-gradient(circle,#3b82f6 30%,#ef4444 70%)'},{id:'heat',label:'Inlet heat map',swatch:'linear-gradient(90deg,#3b82f6,#22c55e,#f59e0b,#ef4444)'},{id:'weight',label:'Floor weight',swatch:'linear-gradient(90deg,#e2e8f0,#7c3aed)'}];
 const TOOLS:{id:Tool;label:string;hint:string}[]=[{id:'select',label:'Select',hint:'Click a cabinet, drag to pan, wheel to zoom.'},{id:'hall',label:'Draw hall',hint:'Drag a rectangle for a new data hall.'},{id:'cage',label:'Add cage',hint:'Drag a fence rectangle inside a hall.'},{id:'crah',label:'Place CRAH',hint:'Click inside a hall to place a cooling unit.'},{id:'rpp',label:'Place RPP',hint:'Click to place a remote power panel (alternates A/B).'},{id:'tray',label:'Draw tray',hint:'Click points; double-click to finish the tray.'}];
 const heat=(c:number)=>{const t=Math.max(0,Math.min(1,(c-18)/(35-18)));const stops=[[59,130,246],[34,197,94],[245,158,11],[239,68,68]],i=Math.min(2,Math.floor(t*3)),f=t*3-i,a=stops[i],b=stops[i+1];return `rgb(${a.map((v,k)=>Math.round(v+(b[k]-v)*f)).join(',')})`;};
 const weightCol=(kg:number,limit:number)=>{const t=Math.max(0,Math.min(1,kg/limit));return `rgb(${Math.round(226-102*t)},${Math.round(232-174*t)},${Math.round(240-3*t)})`;};
@@ -72,6 +75,8 @@ function DcEditor({board,siteId,model,onChange,onOpenRack,onOpenDevice,render3D,
  const [mode,setMode]=useState<'design'|'monitor'|'bringup'>('design');
  const sim0=useDcimSim(board,siteId,mode==='monitor'),sim={...sim0,addFault:(f:import('./dcim.ts').Fault)=>{const dup=sim0.faults.some(y=>faultKey(y)===faultKey(f));sim0.addFault(f);onMessage?.(dup?`Already active: ${faultLabel(f,board,sim0,id=>labelOf(model,id))}.`:`Fault injected: ${faultLabel(f,board,sim0,id=>labelOf(model,id))} — press ▶ to watch the response.`);},clearFaults:()=>{sim0.clearFaults();onMessage?.('All faults cleared.');}},live=mode==='monitor'?new Map(sim.tel.racks.map(r=>[r.slotId,r])):undefined;
  const [legendOpen,setLegendOpen]=useState(false);
+ const [buildSeq,setBuildSeq]=useState(false),[dragCab,setDragCab]=useState<{cab:string;ghost?:CabinetDrop;at?:Pt}|undefined>();
+ const reduced=useMemo(()=>typeof matchMedia!=='undefined'&&matchMedia('(prefers-reduced-motion: reduce)').matches,[]);
  const [panelOpen,setPanelOpen]=useState(true);
  const svgRef=useRef<SVGSVGElement>(null);
  const hall=model.halls.find(h=>h.id===hallId)??model.halls[0];
@@ -106,6 +111,7 @@ function DcEditor({board,siteId,model,onChange,onOpenRack,onOpenDevice,render3D,
  const setHall=(fn:(h:DcHall)=>void,msg:string)=>change(withDc(board,siteId,m=>{const h=m.halls.find(x=>x.id===hall.id);if(h)fn(h);}),msg);
  const setSlot=(slotId:string,fn:(s:import('./model.ts').DcRackSlot)=>void,msg:string)=>change(withDc(board,siteId,m=>{const p=allSlots(m).find(x=>x.slot.id===slotId);if(p)fn(p.slot);}),msg);
 
+ const showLabels=view.s*.6>=24;
    const underLayer=useMemo(()=><>{model.halls.map(h=><g key={`u-${h.id}`} className={h.id===hall.id?'dc-hall sel':'dc-hall'} onPointerDown={()=>setHallId(h.id)}>
       <rect x={X(h.x)} y={Y(h.y)} width={S(h.w)} height={S(h.d)} className="dc-hallbg"/>
       <rect x={X(h.x)} y={Y(h.y)} width={S(h.w)} height={S(h.d)} fill="url(#dc-tile)" pointerEvents="none"/>
@@ -113,15 +119,23 @@ function DcEditor({board,siteId,model,onChange,onOpenRack,onOpenDevice,render3D,
       <text x={X(h.x)+2} y={Y(h.y)-6} className="dc-hlabel">{S(h.w)>420?`${h.name} · ${h.w.toFixed(1)} × ${h.d.toFixed(1)} m · ${h.raisedFloorMm?`raised floor ${h.raisedFloorMm} mm`:'slab'} · ${h.containment==='none'?'no containment':`${h.containment}-aisle containment`}`:S(h.w)>200?`${h.name} · ${h.w.toFixed(1)} × ${h.d.toFixed(1)} m`:h.name}</text>
       {/* aisles */}
       {h.rows.map(row=>{const rr=rowRect(row),front=row.facing==='south'?{y:rr.y+rr.d,d:COLD_AISLE_M/2}:{y:rr.y-COLD_AISLE_M/2,d:COLD_AISLE_M/2},back=row.facing==='south'?{y:rr.y-HOT_AISLE_M/2,d:HOT_AISLE_M/2}:{y:rr.y+rr.d,d:HOT_AISLE_M/2};
-       return <g key={`a-${row.id}`} pointerEvents="none"><rect x={X(rr.x)} y={Y(front.y)} width={S(rr.w)} height={S(front.d)} className="dc-cold"/><rect x={X(rr.x)} y={Y(back.y)} width={S(rr.w)} height={S(back.d)} className="dc-hot"/></g>;})}
+       return <g key={`a-${row.id}`} pointerEvents="none"><rect x={X(rr.x)} y={Y(front.y)} width={S(rr.w)} height={S(front.d)} className="dc-cold"/><rect x={X(rr.x)} y={Y(back.y)} width={S(rr.w)} height={S(back.d)} className="dc-hot"/>
+        {S(.6)>=14&&row.racks.map((sl,i)=>{const cx=X(rr.x+(i+.5)*rr.w/row.racks.length),fy=Y(front.y+front.d/2),by=Y(back.y+back.d/2),up=row.facing==='south',a=6;return <g key={sl.id}>
+         <path d={up?`M ${cx} ${fy-a} l ${a} ${a*1.4} l ${-2*a} 0 z`:`M ${cx} ${fy+a} l ${a} ${-a*1.4} l ${-2*a} 0 z`} className="dc-arrow cold"/>
+         <path d={up?`M ${cx} ${by-a} l ${a} ${a*1.4} l ${-2*a} 0 z`:`M ${cx} ${by+a} l ${a} ${-a*1.4} l ${-2*a} 0 z`} className="dc-arrow hot"/></g>;})}</g>;})}
       <Containment h={h} X={X} Y={Y} S={S}/>
-      {layers.has('cabling')&&h.trays.map(t=>{const tc=c.trays.find(x=>x.id===t.id),over=(tc?.fillPct??0)>TRAY_FILL_MAX_PCT;return <g key={t.id} pointerEvents="none"><polyline points={t.path.map(p=>`${X(p[0])},${Y(p[1])}`).join(' ')} className={`dc-tray k-${t.kind}${over?' over':''}`} strokeWidth={Math.max(2,S(t.widthMm/1000))}/></g>;})}
+      {layers.has('cabling')&&h.trays.map(t=>{const tc=c.trays.find(x=>x.id===t.id),over=(tc?.fillPct??0)>TRAY_FILL_MAX_PCT;return <g key={t.id} pointerEvents="none"><polyline points={t.path.map(p=>`${X(p[0])},${Y(p[1])}`).join(' ')} className={`dc-tray k-${t.kind}${over?' over':''}`} strokeWidth={Math.max(2,S(t.widthMm/1000))}/>
+        {S(.6)>=18&&t.kind==='fibre-raceway'&&!t.id.includes('spine')&&(()=>{const row=h.rows.find(r=>t.id.endsWith(r.id));return <>{row?.racks.map((sl,i)=>{const rr=rowRect(row),cx=rr.x+(i+.5)*rr.w/row.racks.length;return <circle key={sl.id} cx={X(cx)} cy={Y(t.path[0][1])} r={3} className="dc-drop"><title>Fibre drop into {sl.label}: {((t.heightM??2.75)-cabinetOf(sl).heightMm/1000).toFixed(2)} m from raceway to cabinet top</title></circle>;})}
+         {showLabels&&<text x={X(t.path[t.path.length-1][0])+4} y={Y(t.path[0][1])+3} textAnchor="start" className="dc-traylab">raceway {(t.heightM??2.75).toFixed(2)} m · ladder {((t.heightM??2.75)+.35).toFixed(2)} m</text>}</>;})()}</g>;})}
      </g>)}</>,[model,view,layers,c.trays,hall.id]); // static under-layer: not re-rendered on monitor ticks
+ useEffect(()=>{if(!dragCab)return;const mv=(e:PointerEvent)=>{const el=svgRef.current;if(!el)return;const r=el.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom){setDragCab(d=>d&&{cab:d.cab});return;}
+   const at:Pt=[(e.clientX-r.left-view.x)/view.s,(e.clientY-r.top-view.y)/view.s],h=model.halls.find(x=>at[0]>=x.x&&at[0]<=x.x+x.w&&at[1]>=x.y&&at[1]<=x.y+x.d)??hall;setDragCab(d=>d&&{cab:d.cab,at,ghost:cabinetDrop(model,h.id,d.cab,at)});};
+  const upw=()=>{setDragCab(d=>{if(d?.ghost&&d.at){const h=model.halls.find(x=>d.at![0]>=x.x&&d.at![0]<=x.x+x.w&&d.at![1]>=x.y&&d.at![1]<=x.y+x.d)??hall;if(d.ghost.ok){const r=placeCabinet(board,siteId,h.id,d.cab,d.at,rowForm.kW);if(r.ok){change(r.board,r.msg);setNotice(r.msg);}else setNotice(r.msg);}else setNotice(d.ghost.reason);}else setNotice('');return undefined;});};
+  window.addEventListener('pointermove',mv);window.addEventListener('pointerup',upw,{once:true});return()=>{window.removeEventListener('pointermove',mv);window.removeEventListener('pointerup',upw);};},[dragCab?.cab,view,model,board]); // eslint-disable-line react-hooks/exhaustive-deps
  const rubber=drag&&!drag.pan?{x:Math.min(drag.start[0],drag.cur[0]),y:Math.min(drag.start[1],drag.cur[1]),w:Math.abs(drag.cur[0]-drag.start[0]),d:Math.abs(drag.cur[1]-drag.start[1])}:undefined;
- const showLabels=view.s*.6>=24;
  return <div className="dc-root">
   <div className="dc-toolbar">
-   <div className="dc-group"><span className="dc-seg"><button className={mode==='design'?'on':''} onClick={()=>{setMode('design');setNotice('');onMessage?.('');}}>Design</button><button className={mode==='monitor'?'on':''} onClick={()=>{setMode('monitor');setNotice('');onMessage?.('');setTool('select');setLayers(l=>new Set([...l,'heat']));}}>Monitor</button><button className={mode==='bringup'?'on':''} onClick={()=>{setMode('bringup');setNotice('');onMessage?.('');setTool('select');}}>Bring-up</button></span></div>
+   <div className="dc-group"><span className="dc-seg"><button className={mode==='design'?'on':''} onClick={()=>{setMode('design');setNotice('');onMessage?.('');}}>Design</button><button className={mode==='monitor'?'on':''} onClick={()=>{setMode('monitor');setBuildSeq(false);setNotice('');onMessage?.('');setTool('select');setLayers(l=>new Set([...l,'heat','airflow']));}}>Monitor</button><button className={mode==='bringup'?'on':''} onClick={()=>{setMode('bringup');setNotice('');onMessage?.('');setTool('select');}}>Bring-up</button></span></div>
    {mode==='design'&&<>
    <div className="dc-group">{TOOLS.map(t=><button key={t.id} className={tool===t.id?'on':''} title={t.hint} onClick={()=>{setTool(t.id);setTrayPts([]);setNotice('');}}>{t.label}</button>)}
     {tool==='tray'&&<select value={trayKind} onChange={e=>setTrayKind(e.target.value as TrayKind)}>{(Object.keys(TRAYS) as TrayKind[]).filter(k=>k!=='busway').map(k=><option key={k} value={k}>{TRAYS[k].label}</option>)}</select>}</div>
@@ -136,14 +150,16 @@ function DcEditor({board,siteId,model,onChange,onOpenRack,onOpenDevice,render3D,
     <button onClick={()=>change(autoRouteTrunks(board,siteId),`Routed ${c.fibre.trunks.length} trunk(s) along the fibre raceway.`)}>Auto-route trunks</button>
     <button onClick={()=>change(adoptBoardRacks(board,siteId),'Placed unplaced board racks into rows by row letter.')} title="Put existing board racks (e.g. from the planner) onto the floor">Adopt racks</button>
     {render3D&&<button className={show3D?'on':''} onClick={()=>setShow3D(x=>!x)}>3D hall</button>}<span className="dc-seg"><button onClick={fitAll} title="Fit every hall">Fit halls</button><button onClick={fit} title="Fit the selected hall">Hall</button><button onClick={fitSite} title="Whole site incl. MMR, plant and generator yard">Site</button></span><button className={panelOpen?'on':''} onClick={()=>setPanelOpen(x=>!x)} title="Show or hide the engineering panel">Panel</button></div>
+   <div className="dc-group dc-palette"><span className="dc-lbl">Drag a cabinet</span>{([['apc-ar3100','600 × 1070'],['apc-ar3300','600 × 1200'],['vertiv-vr3300','800 × 1100'],['cpi-f-series-45','800 × 1200'],['ocp-orv3','ORv3 600 × 1068'],['nvidia-gb300-nvl72','NVL72 600 × 1200']] as [string,string][]).map(([k,l])=><button key={k} className={`dc-chip${dragCab?.cab===k?' on':''}`} title={`${CABINETS[k].vendor} ${CABINETS[k].model} — drag onto the floor`} onPointerDown={e=>{e.preventDefault();setDragCab({cab:k});setNotice('Drop it at a row end to extend the row, or in open floor to start a paired row.');}}><i style={{width:CABINETS[k].widthMm/80,height:CABINETS[k].depthMm/80}}/>{l}</button>)}
+    <button className={buildSeq?'on':''} onClick={()=>setBuildSeq(x=>!x)} title="Animated construction sequence for this hall">Watch it get built</button></div>
    </>}
    {mode==='bringup'&&<div className="dc-group"><span className="dc-seg"><button onClick={fitAll}>Fit halls</button><button onClick={fitSite}>Site</button></span><button className={panelOpen?'on':''} onClick={()=>setPanelOpen(x=>!x)}>Panel</button></div>}
    {mode==='monitor'&&<div className="dc-group"><span className="dc-seg"><button onClick={fitAll}>Fit halls</button><button onClick={fit}>Hall</button><button onClick={fitSite}>Site</button></span>{render3D&&<button className={show3D?'on':''} onClick={()=>setShow3D(x=>!x)}>3D hall</button>}<button className={panelOpen?'on':''} onClick={()=>setPanelOpen(x=>!x)}>Panel</button></div>}
   </div>
   <div className="dc-body">
    <div className="dc-canvas" style={{['--dc-inset' as string]:`${insetLeft}px`}}>
-    {show3D&&render3D?<div className="dc-3d">{render3D(hall.id)}</div>:<>
-    <svg ref={svgRef} className={`dc-svg tool-${tool}`} onPointerDown={down} onPointerMove={move} onPointerUp={up} onWheel={wheel} onDoubleClick={()=>tool==='tray'&&finishTray()}>
+    {buildSeq&&mode==='design'?<DcBuildSeq board={board} model={model} hallId={hall.id} onClose={()=>setBuildSeq(false)}/>:show3D&&render3D?<div className="dc-3d">{render3D(hall.id)}</div>:<>
+    <svg ref={svgRef} className={`dc-svg tool-${tool}${mode==='monitor'?' live':''}${reduced?' reduced':''}${dragCab?' dragging':''}`} onPointerDown={down} onPointerMove={move} onPointerUp={up} onWheel={wheel} onDoubleClick={()=>tool==='tray'&&finishTray()}>
      <defs>
       <pattern id="dc-tile" width={S(.6)} height={S(.6)} patternUnits="userSpaceOnUse" x={view.x} y={view.y}><path d={`M ${S(.6)} 0 L 0 0 0 ${S(.6)}`} fill="none" stroke="#dbe2e8" strokeWidth={1}/></pattern>
       <pattern id="dc-fence" width={8} height={8} patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1={0} y1={0} x2={0} y2={8} stroke="#8b5cf6" strokeWidth={1} opacity={.35}/></pattern>
@@ -169,10 +185,11 @@ function DcEditor({board,siteId,model,onChange,onOpenRack,onOpenDevice,render3D,
         </g>;})}
       </g>;})}
       {(h.cages??[]).map(cg=><g key={cg.id} pointerEvents="none"><rect x={X(cg.rect.x)} y={Y(cg.rect.y)} width={S(cg.rect.w)} height={S(cg.rect.d)} className="dc-cage" fill="url(#dc-fence)"/><text x={X(cg.rect.x)+6} y={Y(cg.rect.y+cg.rect.d)-6} className="dc-cagelabel">{cg.name} · {cg.tenant}</text></g>)}
-      {layers.has('cooling')&&h.crah.map(u=><g key={u.id} className={`dc-crah${live&&sim.tel.crah.find(c=>c.id===u.id)?.ok===false?' failed':''}`}>{(()=>{const cr=crahRect(u);return <><rect x={X(cr.x)} y={Y(cr.y)} width={S(cr.w)} height={S(cr.d)}/>{S(cr.w)>=64&&<text x={X(cr.x+cr.w/2)} y={Y(cr.y+cr.d/2)+4} textAnchor="middle">CRAH {u.kW} kW</text>}</>;})()}<title>{COOLING_UNITS[u.model]?.vendor} {COOLING_UNITS[u.model]?.model}</title></g>)}
+      {layers.has('cooling')&&h.crah.map(u=><g key={u.id} className={`dc-crah${live&&sim.tel.crah.find(c=>c.id===u.id)?.ok===false?' failed':''}`}>{(()=>{const cr=crahRect(u),z=serviceZone(h,'crah',cr);return <>{mode==='design'&&<rect x={X(z.x)} y={Y(z.y)} width={S(z.w)} height={S(z.d)} className="dc-service"><title>1.2 m service clearance (filters, coil, fans)</title></rect>}<rect x={X(cr.x)} y={Y(cr.y)} width={S(cr.w)} height={S(cr.d)}/>{S(cr.w)>=64&&<text x={X(cr.x+cr.w/2)} y={Y(cr.y+cr.d/2)+4} textAnchor="middle">CRAH {u.kW} kW</text>}</>;})()}<title>{COOLING_UNITS[u.model]?.vendor} {COOLING_UNITS[u.model]?.model}</title></g>)}
       {layers.has('liquid')&&(h.cdus??[]).length>0&&<g className="dc-liquid">
        {h.rows.filter(r=>r.racks.some(x=>x.cooling==='dlc'||x.cooling==='immersion')).map(r=>{const rr=rowRect(r),fy=r.facing==='south'?rr.y+rr.d+.15:rr.y-.15,x0=rr.x-.2,x1=rr.x+rr.w+.2;
-        return <g key={`tcs-${r.id}`} pointerEvents="none"><line x1={X(x0)} y1={Y(fy)} x2={X(x1)} y2={Y(fy)} className="dc-tcs sup"/><line x1={X(x0)} y1={Y(fy+(r.facing==='south'?.12:-.12))} x2={X(x1)} y2={Y(fy+(r.facing==='south'?.12:-.12))} className="dc-tcs ret"/>
+        const lr=live?r.racks.map(x=>live.get(x.id)?.liquid).filter(Boolean):[],fl=lr.length?lr.reduce((a,x)=>a+(x!.flowLpm/Math.max(1,x!.designFlowLpm)),0)/lr.length:undefined,anim=live&&fl!==undefined?(fl>0.02?{animationDuration:`${(1.6/Math.max(.2,fl)).toFixed(2)}s`}:undefined):undefined,stop=live&&fl!==undefined&&fl<=.02;
+        return <g key={`tcs-${r.id}`} pointerEvents="none"><line x1={X(x0)} y1={Y(fy)} x2={X(x1)} y2={Y(fy)} className={`dc-tcs sup${anim?' flow':''}${stop?' stopped':''}`} style={anim}/><line x1={X(x1)} y1={Y(fy+(r.facing==='south'?.12:-.12))} x2={X(x0)} y2={Y(fy+(r.facing==='south'?.12:-.12))} className={`dc-tcs ret${anim?' flow':''}${stop?' stopped':''}`} style={anim}/>
          {facilityOf(site,model).leakDetection&&Array.from({length:Math.max(2,Math.round(rr.w/1.2))},(_,i)=><circle key={i} cx={X(x0+(i+.5)*(x1-x0)/Math.max(2,Math.round(rr.w/1.2)))} cy={Y(fy+(r.facing==='south'?.06:-.06))} r={2} className="dc-leak"/>)}</g>;})}
        {(h.cdus??[]).map(cd=>{const sp=CDUS[cd.model],w=(sp?.widthMm??600)/1000,d=(sp?.depthMm??1200)/1000,lv=live?sim.tel.cdus.find(x=>x.id===cd.id):undefined,bad=lv&&(lv.pumpsOk===0||lv.leak);
         return <g key={cd.id} className={`dc-cdu${bad?' failed':lv&&lv.pumpsOk<lv.pumps?' warn':''}`}><rect x={X(cd.x)} y={Y(cd.y)} width={S(w)} height={S(d)}/>{S(w)>=22&&<text x={X(cd.x+w/2)} y={Y(cd.y+d/2)+4} textAnchor="middle">CDU</text>}<title>{`${sp?.vendor??''} ${sp?.model??cd.model} · ${cd.kW} kW${lv?` · ${lv.loadPct} % · ${lv.flowLpm} L/min · ${lv.supplyC}→${lv.returnC} °C`:''}`}</title></g>;})}
@@ -180,7 +197,7 @@ function DcEditor({board,siteId,model,onChange,onOpenRack,onOpenDevice,render3D,
       {h.rows.filter(r=>r.role).map(r=>{const rr=rowRect(r),cx=Math.min(rr.x,...(h.cdus??[]).filter(c=>c.row===r.name).map(c=>c.x));return <text key={`role-${r.id}`} x={X(cx)-8} y={Y(rr.y+rr.d/2)+16} textAnchor="end" className={`dc-role r-${r.role}`}>{r.role==='network'?'NET':r.role==='ai'?'AI':(r.role??'').toUpperCase()}</text>;})}
       {layers.has('cabling')&&S(.6)>=18&&h.rows.flatMap(r=>r.racks.map(x=>{const k=spc.get(x.id);if(!k||k==='EDA')return null;const rc=rackCalc.get(x.id)!;return <text key={`sp-${x.id}`} x={X(rc.rect.x+rc.rect.w/2)} y={Y(r.facing==='south'?rc.rect.y:rc.rect.y+rc.rect.d)+(r.facing==='south'?-3:11)} textAnchor="middle" className={`dc-spacetag k-${k}`}>{k}</text>;}))}
       {layers.has('power')&&<>{h.busways.map(b=><g key={b.id} pointerEvents="none"><polyline points={b.path.map(p=>`${X(p[0])},${Y(p[1])}`).join(' ')} className="dc-busway"/>{b.path.length>1&&Array.from({length:b.tapOffs},(_,i)=>{const [a,z]=b.path,t=(i+.5)/b.tapOffs;return <rect key={i} x={X(a[0]+(z[0]-a[0])*t)-2.5} y={Y(a[1]+(z[1]-a[1])*t)-2.5} width={5} height={5} className="dc-tap"/>;})}</g>)}
-       {h.pdus.map(p=><g key={p.id} className={`dc-pdu side-${p.side}`}><rect x={X(p.x)} y={Y(p.y)} width={S(.8)} height={S(1.2)}/><text x={X(p.x+.4)} y={Y(p.y+.6)+4} textAnchor="middle">{p.kind==='rpp'?'RPP':'PDU'} {p.side}</text><title>{p.id}: {c.feeds.find(f=>f.id===p.id)?`${c.feeds.find(f=>f.id===p.id)!.normalPct} % normal / ${c.feeds.find(f=>f.id===p.id)!.failoverPct} % on failover`:''}</title></g>)}</>}
+       {h.pdus.map(p=><g key={p.id} className={`dc-pdu side-${p.side}`}>{mode==='design'&&(()=>{const z=serviceZone(h,p.kind==='rpp'?'rpp':'pdu',{x:p.x,y:p.y,w:.8,d:1.2});return <rect x={X(z.x)} y={Y(z.y)} width={S(z.w)} height={S(z.d)} className="dc-service"><title>1.0 m electrical working space (NEC 110.26)</title></rect>;})()}<rect x={X(p.x)} y={Y(p.y)} width={S(.8)} height={S(1.2)}/><text x={X(p.x+.4)} y={Y(p.y+.6)+4} textAnchor="middle">{p.kind==='rpp'?'RPP':'PDU'} {p.side}</text><title>{p.id}: {c.feeds.find(f=>f.id===p.id)?`${c.feeds.find(f=>f.id===p.id)!.normalPct} % normal / ${c.feeds.find(f=>f.id===p.id)!.failoverPct} % on failover`:''}</title></g>)}</>}
      </g>)}
      {layers.has('facility')&&(()=>{const f=facilityOf(site,model),mmr=model.mmr.rect,mx=mmr.x+mmr.w/2,my=mmr.y;return <g className="dc-facility" pointerEvents="none">
       {f.entrances.map((e,i)=>{const ty=mmr.y+mmr.d*(i?.75:.25),side=e.x<=mmr.x?mmr.x:mmr.x+mmr.w,horiz=Math.abs(e.y-ty)<mmr.d||e.x<=.5||e.x>=site.w-.5;const d=horiz?`M ${X(e.x)} ${Y(e.y)} L ${X(e.x)} ${Y(ty)} L ${X(side)} ${Y(ty)}`:`M ${X(e.x)} ${Y(e.y)} L ${X(e.x)} ${Y(ty)} L ${X(side)} ${Y(ty)}`;return <g key={e.id}><path d={d} className={`dc-conduit e${i}`}/><circle cx={X(e.x)} cy={Y(e.y)} r={7} className={`dc-entrance e${i}`}/><text x={X(e.x)} y={Y(e.y)+4} textAnchor="middle" className="dc-entrance-t">{String.fromCharCode(65+i)}</text><title>{`${e.name} · ${e.carriers.join(', ')} · ${e.conduits} conduits`}</title>{e.x>.5&&<text x={X(e.x)-10} y={Y(e.y)-10} textAnchor="end" className="dc-fac-l">{e.name} · {e.carriers.join(', ')}</text>}</g>;})}
@@ -190,14 +207,17 @@ function DcEditor({board,siteId,model,onChange,onOpenRack,onOpenDevice,render3D,
        {f.fire.vesda&&<line x1={X(h.x+.6)} y1={Y(h.y+.6)} x2={X(h.x+h.w-.6)} y2={Y(h.y+.6)} className="dc-vesda"/>}</g>)}
      </g>;})()}
      {layers.has('cabling')&&c.fibre.trunks.map(t=><polyline key={t.id} points={t.path.map(p=>`${X(p[0])},${Y(p[1])}`).join(' ')} className="dc-trunk"><title>{`${t.fromName} ↔ ${t.toName}: ${t.type}, ${t.lengthM} m`}</title></polyline>)}
+     {dragCab?.ghost?.rect&&(()=>{const g=dragCab.ghost!,r=g.rect!,f=g.facing==='north'?r.y:r.y+r.d-.08;return <g className={`dc-ghost${g.ok?' ok':' bad'}`} pointerEvents="none"><rect x={X(r.x)} y={Y(r.y)} width={S(r.w)} height={S(r.d)}/><rect x={X(r.x)} y={Y(f)} width={S(r.w)} height={Math.max(2,S(.08))} className="front"/>{g.ok&&<><rect x={X(r.x)} y={Y(g.facing==='south'?r.y+r.d:r.y-COLD_AISLE_M)} width={S(r.w)} height={S(COLD_AISLE_M)} className="aisle cold"/><rect x={X(r.x)} y={Y(g.facing==='south'?r.y-HOT_AISLE_M:r.y+r.d)} width={S(r.w)} height={S(HOT_AISLE_M)} className="aisle hot"/></>}<text x={X(r.x+r.w/2)} y={Y(r.y)-6} textAnchor="middle">{g.ok?`${(CABINETS[g.cabinet].widthMm)}×${CABINETS[g.cabinet].depthMm} mm · ${g.mode==='new-row'?'new row':`row ${g.rowName}`}`:'✕ blocked'}</text></g>;})()}
      {rubber&&<rect x={X(rubber.x)} y={Y(rubber.y)} width={S(rubber.w)} height={S(rubber.d)} className="dc-rubber"/>}
      {trayPts.length>0&&<polyline points={trayPts.map(p=>`${X(p[0])},${Y(p[1])}`).join(' ')} className="dc-tray-draft"/>}
     </svg>
+    {mode==='monitor'&&<DcAirflow m={model} tel={sim.tel} view={view} on={layers.has('airflow')} reduced={reduced}/>}
     <Legend layers={layers} toggle={toggle} open={legendOpen} setOpen={setLegendOpen}/>
-    {mode==='monitor'?<ClockBar sim={sim}/>:<div className="dc-hint">{notice&&tool!=='select'?<span className="dc-notice">{notice}</span>:TOOLS.find(t=>t.id===tool)?.hint}{tool==='tray'&&trayPts.length>1&&<button onClick={finishTray}>Finish tray</button>}</div>}
+    {mode==='monitor'?<ClockBar sim={sim}/>:<div className="dc-hint">{dragCab?.ghost?<span className={dragCab.ghost.ok?'dc-ok-n':'dc-notice'}>{dragCab.ghost.ok?dragCab.ghost.hints[0]:dragCab.ghost.reason}</span>:notice&&(tool!=='select'||dragCab)?<span className="dc-notice">{notice}</span>:TOOLS.find(t=>t.id===tool)?.hint}{tool==='tray'&&trayPts.length>1&&<button onClick={finishTray}>Finish tray</button>}</div>}
     {selRack&&mode==='design'&&<Callout r={selRack} X={X} Y={Y} S={S} board={board} onOpenRack={onOpenRack} onOpenDevice={onOpenDevice} close={()=>setSel(undefined)}
       onSlot={(fn,msg)=>setSlot(selRack.slotId,fn,msg)} slot={allSlots(model).find(p=>p.slot.id===selRack.slotId)!.slot}/>}
     </>}
+    <DcCoach mode={buildSeq&&mode==='design'?'build':mode} tool={dragCab?'palette':tool}/>
    </div>
    {panelOpen&&mode==='bringup'&&<BringupPanel board={board} siteId={siteId} onChange={change} onOpenGuide={onOpenGuide}/>}
    {panelOpen&&mode==='monitor'&&<MonitorPanel board={board} siteId={siteId} sim={sim} selSlot={sel} setSel={setSel} onOpenRack={onOpenRack}/>}
@@ -250,7 +270,8 @@ function Callout({r,X,Y,S,board,slot,onOpenRack,onOpenDevice,onSlot,close}:{r:Ra
   <div className="dc-kv"><span>Feed A</span><b>{bar(r.feedAPct)}{r.feedAPct} %</b></div>
   <div className="dc-kv"><span>Feed B</span><b>{r.feedB?<>{bar(r.feedBPct)}{r.feedBPct} %</>:'— none'}</b></div>
   <div className="dc-kv"><span>Inlet</span><b className={`risk-${r.risk}`}>{r.inletC} °C {r.risk!=='ok'?`(${r.risk})`:''}</b></div>
-  <div className="dc-kv"><span>Weight</span><b>{r.weightKg} kg · {r.floorKgM2} kg/m²</b></div>
+  <div className="dc-kv"><span>Weight</span><b title="Cabinet + device datasheet weights + cabling/PDU allowance">{r.weightKg} kg · {r.floorKgM2} kg/m² · {({datasheet:'datasheet weights',mixed:'partly estimated',estimate:'estimated',design:'design load'} as const)[r.weightSource]}</b></div>
+  <div className="dc-kv"><span>Install</span><b className="dc-inst">{cab?.family==='two-post'?'Floor-anchored 2-post':'Casters → 4 levelling feet'} · {cab?.widthMm}×{cab?.depthMm} mm · baying kit · #6 AWG bond{(cab?.weightKg??0)>600?' · load-spreading plinth':''}</b></div>
   <div className="dc-edit"><label>kW design<input type="number" min={0} max={200} value={slot.kWDesign} onChange={e=>onSlot(s=>{s.kWDesign=+e.target.value;},`${r.label}: design ${e.target.value} kW.`)}/></label>
    <label>Cooling<select value={slot.cooling??'air'} onChange={e=>onSlot(s=>{s.cooling=e.target.value as typeof s.cooling;},`${r.label}: ${e.target.value} cooling.`)}><option value="air">Air</option><option value="rdhx">Rear-door HX</option><option value="dlc">Direct-to-chip</option><option value="immersion">Immersion</option></select></label>
    <button onClick={()=>onSlot(s=>{s.orientation=s.orientation==='front-cold'?'front-hot':'front-cold';},`${r.label}: cabinet turned.`)}>Turn cabinet</button></div>

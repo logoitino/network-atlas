@@ -1,5 +1,7 @@
 /* Meta FBOSS (Wedge / Minipack / Backpack): CentOS-style root shell with the `fboss2` CLI.
-   Configuration is normally agent JSON; the lab maps `fboss2 config …` / `fboss2 set port …` to Device.net. */
+   Configuration is the agent JSON (agent.conf): `fboss2 config …` stages edits in a config session; `fboss2 config session commit` writes and reloads it. `fboss2 set port …` is operational (immediate). */
+import {configDiff} from './diff.ts';
+import {liveCounters} from './physical.ts';
 import {medium,type Board,type Device} from '../board.ts';
 import {portOptic,deviceOnline} from '../hardware.ts';
 import {QSFP_OPTICS} from '../optics.ts';
@@ -18,7 +20,7 @@ type OI={media:string;speed:string;profile:string;dom:boolean;present:boolean};
 function opticInfo(d:Device,p:string):OI{
  const o=String(portMedium(d,p)==='fiber'?portOptic(d,p):'DAC') as string;const q=(QSFP_OPTICS as Record<string,{rate:number;cls:string;dom:boolean;short:string}>)[o];
  if(o==='empty')return {media:'--',speed:'--',profile:'--',dom:false,present:false};
- if(q){const lanes=q.rate===400?8:4,pam=q.rate>=200,cu=!q.dom||/DAC/.test(o);
+ if(q){const lanes=q.rate>=800||/SR8|DR8|2x|2×/i.test(o+' '+q.short)?8:q.rate>=100?4:q.rate>=50?2:1,pam=q.rate>=200,cu=!q.dom||/DAC/.test(o);
   return {media:`${q.short.replace(' ','-')} ${q.cls}`,speed:`${q.rate}G`,profile:`PROFILE_${q.rate}G_${lanes}_${pam?'PAM4_RS544X2N':cu?'NRZ_CL91':'NRZ_RS528'}_${cu?'COPPER':'OPTICAL'}`,dom:q.dom&&!/DAC/.test(o),present:true};}
  if(o==='DAC')return {media:'25G-CR DAC SFP28',speed:'25G',profile:'PROFILE_25G_1_NRZ_CL74_COPPER',dom:false,present:true};
  return {media:`${o==='LR'?'10G-LR':'10G-SR'} SFP+`,speed:'10G',profile:'PROFILE_10G_1_NRZ_NOFEC_OPTICAL',dom:true,present:true};
@@ -40,9 +42,19 @@ export function runFboss(b:Board,d:Device,session:CliSession,raw:string,rt?:NetR
  if(pp){const base=runFboss(b,d,session,pp[1],rt);const L=base.output.split('\n');const inv=/^-v\s/.test(pp[3]);const pat=pp[3].replace(/^-[vi]+\s+/,'').replace(/^["']|["']$/g,'');let re:RegExp;try{re=new RegExp(pat,/-\w*i/.test(pp[3])?'i':'');}catch{re=/$^/;}const num=Number((pp[3].match(/\d+/)??['10'])[0]);
   const o=pp[2]==='head'?L.slice(0,num):pp[2]==='tail'?L.slice(-num):pp[2]==='wc -l'?[String(L.length)]:L.filter(l=>re.test(l)!==inv);return {...base,session:s,output:o.join('\n')};}
  const n=extOf(d);
- const edit=(fn:(x:ReturnType<typeof cloneNet>)=>string|void,delta:Partial<Device>={})=>{const x=cloneNet(d);const msg=fn(x);x.saved=false;return out(msg??'Config applied. wedge_agent warm boot not required (simulated).',patchDevice(b,d.id,{net:x,...delta}));};
+ // fboss2 config edits land in a config session (a candidate agent.conf); `fboss2 config session commit` writes it and reloads wedge_agent/bgpd.
+ const pend=(s as CliSession&{fbossCand?:{net:ReturnType<typeof cloneNet>;name?:string}}).fbossCand;
+ const cur=pend?{...d,net:pend.net as never,name:pend.name??d.name}:d;
+ const edit=(fn:(x:ReturnType<typeof cloneNet>)=>string|void,delta:Partial<Device>={})=>{const x=cloneNet(cur);const msg=fn(x);if(msg)return out(msg);const nm=(delta.name as string|undefined)??pend?.name;
+  return {board:b,session:{...s,fbossCand:{net:x,...(nm?{name:nm}:{})}} as CliSession,output:`Change staged in config session (${pend?'session open':'new session'}). Review: fboss2 config session diff · apply: fboss2 config session commit`};};
  let m:RegExpMatchArray|null;
- if(line==='fboss2'||line==='fboss2 --help'||line==='fboss2 -h')return out('Usage: fboss2 [OPTIONS] SUBCOMMAND\n\nSubcommands:\n  show        Show object info\n  set         Set object\n  config      Lab: map agent config edits to the simulator\n  clear       Clear object info');
+ if(line==='fboss2 config session diff'){if(!pend)return out('No config session in progress.');const A=agentConf(d).split('\n'),Bc=agentConf(cur).split('\n');const dif=configDiff(A.join('\n'),Bc.join('\n')).filter(x=>x.op!==' ');return out(dif.length?['--- /etc/coop/agent.conf (running)','+++ config session (candidate)',...dif.map(x=>`${x.op}${x.line}`)].join('\n'):'No changes in config session.');}
+ if(line==='fboss2 config session commit'){if(!pend)return out('No config session in progress.');const x=pend.net;x.saved=true;const bgpCh=JSON.stringify(x.bgp)!==JSON.stringify(n.bgp);
+  return {board:patchDevice(b,d.id,{net:x as never,...(pend.name?{name:pend.name}:{})}),session:{...s,fbossCand:undefined} as CliSession,output:['Config session committed to /etc/coop/agent.conf (revision '+(Date.now()%100000)+').','wedge_agent: config reload applied (warm boot, no traffic impact).',...(bgpCh?['bgpd: configuration reloaded; peers re-evaluated.']:[])].join('\n')};}
+ if(line==='fboss2 config session abort'||line==='fboss2 config session discard'||line==='fboss2 config session rebase'){if(!pend)return out('No config session in progress.');return {board:b,session:{...s,fbossCand:undefined} as CliSession,output:'Config session discarded.'};}
+ if(/^(systemctl restart wedge_agent|systemctl restart wedge_agent\.service)$/.test(line))return out(`${pend?'Note: the open config session is not committed — run fboss2 config session commit.\n':''}wedge_agent.service restarted: cold boot of the running agent.conf (ports flap for ~90 s on real hardware).`);
+ if(/^(vi|vim|nano) \/etc\/coop\/agent\.conf$/.test(line))return out('Edit the agent configuration with fboss2 config … (config session), then fboss2 config session commit — the lab has no full-screen editor.');
+ if(line==='fboss2'||line==='fboss2 --help'||line==='fboss2 -h')return out('Usage: fboss2 [OPTIONS] SUBCOMMAND\n\nSubcommands:\n  show        Show object info\n  set         Set object\n  config      Edit the agent configuration (session diff/commit)\n  clear       Clear object info');
  if(line==='fboss2 show'||line==='fboss2 show --help')return out('Subcommands:\n  arp  interface  lldp  ndp  port  product  route  transceiver  version');
  if(/^fboss2 show port( \S+)?$/.test(line)){const only=line.split(' ')[3];
   const rows=ports(d).filter(p=>!only||cliName(d,p)===only).map((p,i)=>{const st=portStat(b,d,p),oi=opticInfo(d,p);return [String(i+1),cliName(d,p),d.disabled.includes(p)?'Disabled':'Enabled',st.state==='up'?'Up':'Down',st.state==='up'?'Active':'Inactive',oi.present?'Present':'Absent',String(i),oi.speed,oi.profile,String(i+1),'No'];});
@@ -50,7 +62,7 @@ export function runFboss(b:Board,d:Device,session:CliSession,raw:string,rt?:NetR
  if(/^fboss2 show interface( \S+)?$/.test(line)){
   const rows=ports(d).map((p,i)=>{const st=portStat(b,d,p),c=n.ifaces?.[p];return [cliName(d,p),st.state==='up'?'up':'down',speed(d,p),String(2000+i+1),'9412',c?.ip?`${c.ip}/${mask2len(c.mask!)}`:'',c?.description??''];});
   return out(table(['Interface','Status','Speed','VLAN','MTU','Addresses','Description'],rows));}
- if(line==='fboss2 show interface counters'){const rows=ports(d).map(p=>{const t=portTraffic(d.id,p),st=portStat(b,d,p),up=st.state==='up';const ib=up?st.counters.inBytes+(t?Math.round(t.inBps/8*300):0):0,ob=up?st.counters.outBytes+(t?Math.round(t.outBps/8*300):0):0;return [cliName(d,p),String(ib),String(Math.round(ib/900)),String(ob),String(Math.round(ob/900)),String(t?Math.round(t.dropsPps):0),String(Math.round(t?.inBps??(up?300:0))),String(Math.round(t?.outBps??(up?420:0)))];});
+ if(line==='fboss2 show interface counters'){const rows=ports(d).map(p=>{const t=portTraffic(d.id,p),st=portStat(b,d,p),up=st.state==='up';const LC=liveCounters(b,d,p);void up;return [cliName(d,p),String(LC.inBytes),String(LC.inPkts),String(LC.outBytes),String(LC.outPkts),String(t?Math.round(t.dropsPps):0),String(LC.inBps),String(LC.outBps)];});
   return out(table(['Interface','InBytes','InUcastPkts','OutBytes','OutUcastPkts','OutDiscards','InBps','OutBps'],rows));}
  if(line==='fboss2 show lldp'){const ns=S.neighbors(b,d);return out(table(['Local Int','Status','Expected-Peer','LLDP-Peer','Peer-Int','Platform','Peer Description'],ns.map(x=>[cliName(d,x.p),'up','--',x.peer.name,cliName(x.peer,x.peerPort),pidOf(x.peer),x.peer.name.slice(0,24)])));}
  if(line==='fboss2 show arp'){const a=(rt?.arp(b,d.id)??[]).filter(r=>r.type!=='self'&&!Object.values(n.ifaces??{}).some(x=>x.ip===r.ip)&&!Object.values(n.svis??{}).some(x=>x.ip===r.ip));return out(table(['IP Address','MAC Address','Interface','VLAN','State','TTL','CLASSID','Voq Switch','Resolved Since'],a.map(r=>[r.ip,fmtMac(r.mac),ifn(d,r.iface),vlanOf(d,r.iface),'REACHABLE',String(Math.max(1,300-r.age*60)),'0','--','--'])));}
@@ -78,7 +90,8 @@ export function runFboss(b:Board,d:Device,session:CliSession,raw:string,rt?:NetR
  if((m=line.match(/^fboss2 config bgp network (\S+)$/))){const c=parseCidr(m[1]);if(!c)return out(`Invalid prefix: ${m[1]}`);if(!n.bgp)return out('BGP is not configured — run fboss2 config bgp asn <N> first');return edit(x=>{const pfx=netOf(c.ip,c.mask);x.bgp!.networks=[...x.bgp!.networks.filter(y=>!(y.prefix===pfx&&y.mask===c.mask)),{prefix:pfx,mask:c.mask}];});}
  if((m=line.match(/^fboss2 config vlan (\d+) name (\S+)$/)))return edit(x=>{(x.vlans??={})[m![1]]=m![2];});
  if((m=line.match(/^fboss2 config hostname (\S+)$/)))return edit(()=>{},{name:m[1]});
- if(line==='fboss2 config show'||line==='cat /etc/coop/agent.conf'){const cfg={sw:{ports:ports(d).map((p,i)=>({logicalID:i+1,name:cliName(d,p),state:d.disabled.includes(p)?1:2,speed:portMedium(d,p)==='fiber'?100000:25000,ingressVlan:2000+i+1})),interfaces:ports(d).map((p,i)=>({intfID:2000+i+1,vlanID:2000+i+1,ipAddresses:n.ifaces?.[p]?.ip?[`${n.ifaces[p]!.ip}/${mask2len(n.ifaces[p]!.mask!)}`]:[],description:n.ifaces?.[p]?.description})),staticRoutesWithNhops:(n.routes??[]).map(r=>({prefix:`${r.prefix}/${mask2len(r.mask)}`,nexthops:[r.nextHop]}))}};return out(JSON.stringify(cfg,null,2));}
+ if(line==='fboss2 config session show'&&pend)return out(agentConf(cur));
+ if(line==='fboss2 config show'||line==='cat /etc/coop/agent.conf')return out(agentConf(d));
  if(/^fboss2 /.test(line)){const bad=line.split(' ').slice(1).find((w,i,a)=>i===a.length-1)??'';return out(`${line.split(' ').slice(1,3).join(' ')}: subcommand not found\nRun with --help for more information.\n(The following argument was not expected: ${bad})`.replace(/^/, 'error: '));}
  if(line==='hostname')return out(hostLabel(d).toLowerCase());
  if(line==='uptime')return out(` ${new Date().toTimeString().slice(0,8)} up ${ip2n('0.0.0.'+(d.id.length%200))%40+3} days,  2:13,  1 user,  load average: 0.42, 0.38, 0.35`);
@@ -94,3 +107,11 @@ export function runFboss(b:Board,d:Device,session:CliSession,raw:string,rt?:NetR
  if(/^(enable|configure|conf t|show )/.test(line))return out(`-bash: ${line.split(' ')[0]}: command not found\n(FBOSS has no IOS shell — use fboss2 show … / fboss2 config …)`);
  return out(`-bash: ${line.split(' ')[0]}: command not found`);
 }
+
+/** /etc/coop/agent.conf (JSON) as the agent sees it: ports with their speed profile, L3 interfaces, static routes, BGP. */
+export function agentConf(d:Device):string{const n=extOf(d);const ps=ports(d);
+ const cfg={version:0,sw:{ports:ps.map((p,i)=>({logicalID:i+1,name:cliName(d,p),state:d.disabled.includes(p)?1:2,speed:Number(String(opticInfo(d,p).speed).replace(/\D/g,''))*1000||(portMedium(d,p)==='fiber'?100000:25000),profileID:opticInfo(d,p).profile,ingressVlan:2000+i+1})),
+  interfaces:ps.map((p,i)=>({intfID:2000+i+1,vlanID:2000+i+1,ipAddresses:n.ifaces?.[p]?.ip?[`${n.ifaces[p]!.ip}/${mask2len(n.ifaces[p]!.mask!)}`]:[],...(n.ifaces?.[p]?.description?{description:n.ifaces[p]!.description}:{})})),
+  staticRoutesWithNhops:(n.routes??[]).map(r=>({prefix:`${r.prefix}/${mask2len(r.mask)}`,nexthops:[r.nextHop]}))},
+  ...(n.bgp?{bgp:{local_as:n.bgp.asn,router_id:n.bgp.routerId,peers:n.bgp.neighbors.map(x=>({peer_addr:x.ip,remote_as:x.remoteAs})),networks:n.bgp.networks.map(x=>`${x.prefix}/${mask2len(x.mask)}`)}}:{}),hostname:d.name};
+ return JSON.stringify(cfg,null,2);}

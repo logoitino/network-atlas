@@ -1,3 +1,6 @@
+import {cableConnectors,type ConnectorSpec} from './cableSpec';
+import {CABLE_STYLE,breakoutHead,isBreakout} from './cabling';
+import {activityHz,disabledPort,familyOfBrand,LED_HEX,linkColour} from './ledBehavior';
 import {deviceRole} from './roles';
 import {memo} from 'react';
 import type {Board,Device} from './board';
@@ -12,8 +15,8 @@ import {panelSpec,U_H,jackLegend,plugTagAnchor,type Jack,type PanelSpec} from '.
 import {ledState} from './anatomy';
 export {panelSpec,jackFor,faceplatePort,RACK_FACE_W,U_H,type PanelSpec,type Jack} from './panels';
 
-type Plug={kind:'cable'|'optic'|'dac';color:string;bail?:string;lc?:boolean;tag?:string};
-const CABLE_COL:Record<string,string>={'cat6-ethernet':'#2f6fd6','cat6a-ethernet':'#5b4fd0','om4-lc-lc':'#12a5b8','os2-lc-lc':'#d9a400','sfp28-dac':'#3d434a','qsfp28-dac':'#3d434a','qsfp56-dac':'#3d434a','qsfpdd-dac':'#3d434a','mpo12-om4':'#7c3aa8','mpo12-os2':'#c9a000','qsfp28-aoc':'#e07a1f',copper:'#2f6fd6',fiber:'#12a5b8'};
+type Plug={kind:'cable'|'optic'|'dac';color:string;bail?:string;lc?:boolean;tag?:string;/** Connector body seen in the cage/jack (cableSpec.cableConnectors). */conn?:ConnectorSpec};
+const CABLE_COL:Record<string,string>={'cat6-ethernet':'#2f6fd6','cat6a-ethernet':'#5b4fd0','om4-lc-lc':'#12a5b8','os2-lc-lc':'#d9a400','sfp28-dac':'#3d434a','qsfp28-dac':'#3d434a','qsfp56-dac':'#3d434a','qsfpdd-dac':'#3d434a','mpo12-om4':'#12a5b8','mpo12-os2':'#e8c21a','qsfp28-aoc':'#22b8cf',copper:'#2f6fd6',fiber:'#12a5b8'};
 /* Bail colours: SR beige and LR blue follow common MSA practice; others are illustrative. */
 const BAIL:Record<string,string>={SR:'#d8c9a3',SR4:'#d8c9a3',LR:'#3b6fd6',LR4:'#3b6fd6',CWDM4:'#2f9e6a',FR4:'#e6e6e6',DR4:'#8e5bc6',DR:'#8e5bc6'};
 export const portNo=(label:string)=>label.match(/(\d+)(?!.*\d)/)?.[1]??'';
@@ -21,8 +24,10 @@ export const portNo=(label:string)=>label.match(/(\d+)(?!.*\d)/)?.[1]??'';
 /** One jack, drawn like the real part: shield/cage, contacts or LC bores, latch, LEDs, and what's plugged in. */
 function JackShape({j,stat,plug,lod,legendInk,spec}:{j:Jack;stat?:PortStat;plug?:Plug;lod:number;legendInk:string;spec:PanelSpec}){
  const st=stat?.state,top=j.y<0;
- const link=st==='up'?'#3fdc85':st==='down'?'#f2a33a':'#141a1e';
- const act=st==='up'?'#3fdc85':'#141a1e';
+ // Vendor LED tables: link colour by speed (UniFi), disabled = yellow on Arista; activity blinks at a rate set by the port counters.
+ const fam=familyOfBrand(spec.brand),hz=st==='up'?activityHz(stat?.counters?.util??0):0;
+ const link=st==='up'?LED_HEX[linkColour(fam,stat?.speed??1000).colour]:st==='down'?'#f2a33a':st==='disabled'?LED_HEX[disabledPort(fam).colour]:'#141a1e';
+ const act=st==='up'?link:'#141a1e',blinkCls=hz>0?'led-blink':'',blinkSt=hz>0?{animationDuration:`${(1/hz).toFixed(3)}s`}:undefined;
  const poe=stat?.poe?.status==='delivering';
  const ledY=top?j.y-2.2:j.y+j.h+0.8;
  const num=lod>=1&&jackLegend(j);
@@ -37,7 +42,7 @@ function JackShape({j,stat,plug,lod,legendInk,spec}:{j:Jack;stat?:PortStat;plug?
    {lod>=2&&!plug&&Array.from({length:8},(_,k)=><rect key={k} x={j.x+.9+k*(j.w-1.8)/8} y={top?j.y+j.h-2:j.y+.6} width={(j.w-1.8)/8*.55} height="1.4" fill="#c9a34a"/>)}
    {plug&&<g><rect x={j.x+.5} y={j.y+.5} width={j.w-1} height={j.h-1} rx=".5" fill="#e8eef2" opacity=".92"/><rect x={j.x+.9} y={top?j.y+j.h-2.4:j.y+.9} width={j.w-1.8} height="1.5" fill="#c9a34a"/><rect x={j.x+j.w*.3} y={latchY} width={j.w*.4} height="1.8" fill="#cfd8de"/><rect x={j.x-.4} y={top?j.y-1:j.y+j.h-.6} width={j.w+.8} height="1.6" rx=".6" fill={plug.color}/></g>}
    <rect x={j.x+.4} y={ledY} width="1.7" height="1.1" rx=".3" fill={link}/>
-   <rect x={j.x+j.w-2.1} y={ledY} width="1.7" height="1.1" rx=".3" fill={poe?'#f2c14a':act} className={st==='up'&&!poe?'led-blink':''}/>
+   <rect x={j.x+j.w-2.1} y={ledY} width="1.7" height="1.1" rx=".3" fill={poe?'#f2c14a':act} className={!poe?blinkCls:''} style={!poe?blinkSt:undefined}/>
    {numEl}{tagEl}
   </g>;
  }
@@ -50,12 +55,17 @@ function JackShape({j,stat,plug,lod,legendInk,spec}:{j:Jack;stat?:PortStat;plug?
    {plug?.kind==='dac'&&<g><rect x={j.x+.8} y={j.y+.8} width={j.w-1.6} height={j.h-1.6} fill="#d5dbe0" stroke="#89939a" strokeWidth=".3"/><rect x={j.x+j.w*.2} y={j.y+j.h*.25} width={j.w*.6} height={j.h*.5} rx=".8" fill="#2a2f34"/><rect x={j.x+j.w*.35} y={top?j.y-1.6:j.y+j.h+.2} width={j.w*.3} height="1.4" fill="#e04b4b"/></g>}
    {(plug?.kind==='optic'||plug?.kind==='cable')&&plug.bail&&<g>
     <rect x={j.x+.9} y={j.y+.9} width={j.w-1.8} height={j.h-1.8} fill="#3a4147"/>
-    <rect x={j.x+j.w*.18} y={j.y+j.h*.28} width={j.w*.27} height={j.h*.44} rx=".4" fill={plug.kind==='cable'?plug.color:'#0b0e10'}/>
-    <rect x={j.x+j.w*.55} y={j.y+j.h*.28} width={j.w*.27} height={j.h*.44} rx=".4" fill={plug.kind==='cable'?plug.color:'#0b0e10'}/>
+    {plug.kind==='cable'&&plug.conn&&/^mpo/.test(plug.conn.kind)?<g>
+     <rect x={j.x+j.w*.16} y={j.y+j.h*.3} width={j.w*.68} height={j.h*.4} rx=".4" fill={plug.conn.body} stroke="#0c2a30" strokeWidth=".25"/>
+     <rect x={j.x+j.w*.44} y={top?j.y+j.h*.24:j.y+j.h*.66} width={j.w*.12} height={j.h*.08} fill={plug.conn.body}/>
+     {lod>=2&&Array.from({length:12},(_,k)=><rect key={k} x={j.x+j.w*.2+k*j.w*.6/12} y={j.y+j.h*.47} width={j.w*.025} height={j.h*.06} fill="#e8f3f4"/>)}</g>
+    :<><rect x={j.x+j.w*.18} y={j.y+j.h*.28} width={j.w*.27} height={j.h*.44} rx=".4" fill={plug.kind==='cable'?(plug.conn&&plug.conn.kind!=='lc-uniboot'?plug.conn.body:plug.color):'#0b0e10'}/>
+    <rect x={j.x+j.w*.55} y={j.y+j.h*.28} width={j.w*.27} height={j.h*.44} rx=".4" fill={plug.kind==='cable'?(plug.conn&&plug.conn.kind!=='lc-uniboot'?plug.conn.body:plug.color):'#0b0e10'}/>
+    {plug.kind==='cable'&&plug.conn?.kind==='lc-duplex'&&<rect x={j.x+j.w*.18} y={j.y+j.h*.46} width={j.w*.64} height={j.h*.08} fill="#d9dee2"/>}</>}
     {lod>=1&&plug.kind==='optic'&&<><circle cx={j.x+j.w*.315} cy={j.y+j.h/2} r=".55" fill="#d9dee2"/><circle cx={j.x+j.w*.685} cy={j.y+j.h/2} r=".55" fill="#d9dee2"/></>}
     <path d={top?`M${j.x+.6} ${j.y+.8} h${j.w-1.2}`:`M${j.x+.6} ${j.y+j.h-.8} h${j.w-1.2}`} stroke={plug.bail} strokeWidth="1.2"/>
    </g>}
-   <rect x={j.x+j.w/2-.9} y={ledY} width="1.8" height="1.1" rx=".3" fill={link} className={st==='up'?'led-blink':''}/>
+   <rect x={j.x+j.w/2-.9} y={ledY} width="1.8" height="1.1" rx=".3" fill={link} className={blinkCls} style={blinkSt}/>
    {numEl}{tagEl}
   </g>;
  }
@@ -63,7 +73,7 @@ function JackShape({j,stat,plug,lod,legendInk,spec}:{j:Jack;stat?:PortStat;plug?
   const col=plug?.color;
   return <g className="jack jack-lc">
    <rect x={j.x} y={j.y} width={j.w} height={j.h} rx="1" fill="#2bb5c7" stroke="#0f5f6a" strokeWidth=".5"/>
-   {col?<><rect x={j.x+j.w*.12} y={j.y+j.h*.18} width={j.w*.34} height={j.h*.64} rx=".5" fill={col} stroke="#0c2a30" strokeWidth=".3"/><rect x={j.x+j.w*.54} y={j.y+j.h*.18} width={j.w*.34} height={j.h*.64} rx=".5" fill={col} stroke="#0c2a30" strokeWidth=".3"/></>
+   {plug?.conn&&/^sc-/.test(plug.conn.kind)?<rect x={j.x+j.w*.25} y={j.y+j.h*.15} width={j.w*.5} height={j.h*.7} rx=".4" fill={plug.conn.body} stroke="#0b3b1c" strokeWidth=".3"/>:col?<><rect x={j.x+j.w*.12} y={j.y+j.h*.18} width={j.w*.34} height={j.h*.64} rx=".5" fill={col} stroke="#0c2a30" strokeWidth=".3"/><rect x={j.x+j.w*.54} y={j.y+j.h*.18} width={j.w*.34} height={j.h*.64} rx=".5" fill={col} stroke="#0c2a30" strokeWidth=".3"/></>
    :<><circle cx={j.x+j.w*.3} cy={j.y+j.h/2} r="1.4" fill="#063a42"/><circle cx={j.x+j.w*.7} cy={j.y+j.h/2} r="1.4" fill="#063a42"/>{lod>=2&&<><circle cx={j.x+j.w*.3} cy={j.y+j.h/2} r=".5" fill="#e8f3f4"/><circle cx={j.x+j.w*.7} cy={j.y+j.h/2} r=".5" fill="#e8f3f4"/></>}</>}
    {num&&<text x={j.x+j.w/2} y={j.y+j.h+4.4} textAnchor="middle" className="fp-portno" style={{fill:legendInk}}>{num}</text>}
   </g>;
@@ -75,7 +85,9 @@ function JackShape({j,stat,plug,lod,legendInk,spec}:{j:Jack;stat?:PortStat;plug?
 function plugFor(board:Board,device:Device,slot?:string):Plug|undefined{
  if(!slot)return;
  const c=cableAt(board,{device:device.id,port:slot}),opt=portMedium(device,slot)==='fiber'&&device.kind!=='patch'&&(c||device.optics?.[slot])?portOptic(device,slot):undefined;
- if(c){const col=CABLE_COL[c.type??c.media],ct=c.type??'';if(/dac/.test(ct)||/DAC/.test(opt??''))return {kind:'dac',color:col,tag:'DAC'};if(opt&&BAIL[opt])return {kind:'cable',color:col,bail:BAIL[opt],tag:opt.replace(/-\d+$/,'')};return {kind:'cable',color:col,tag:/cat6a/.test(ct)?'6A':/cat6/.test(ct)?'C6':/mpo/.test(ct)?'MPO':/aoc/.test(ct)?'AOC':undefined};}
+ if(c){const ct=c.type??'',col=c.jacket??CABLE_COL[c.type??c.media]??(c.type?CABLE_STYLE[c.type]?.color:undefined)??'#64748b';
+  const ends=c.type?cableConnectors(c.type):undefined,conn=ends?(isBreakout(c.type)&&breakoutHead(board,c)?.device===device.id&&breakoutHead(board,c)?.port===slot?ends[0]:isBreakout(c.type)?ends[1]:ends[0]):undefined;
+  const r=((p:Plug|undefined)=>p&&conn?{...p,conn}:p);if(/dac|aec/.test(ct)||/DAC|AEC/.test(opt??''))return r({kind:'dac',color:col,tag:/aec/.test(ct)?'AEC':'DAC'});if(opt&&BAIL[opt])return r({kind:'cable',color:col,bail:BAIL[opt],tag:opt.replace(/-\d+$/,'')});return r({kind:'cable',color:col,tag:/cat6a/.test(ct)?'6A':/cat6/.test(ct)?'C6':/mpo/.test(ct)?'MPO':/aoc/.test(ct)?'AOC':undefined});}
  if(opt&&BAIL[opt])return {kind:'optic',color:'#0b0e10',bail:BAIL[opt],tag:opt.replace(/-\d+$/,'')};
  if(opt&&/DAC/.test(opt))return {kind:'dac',color:'#3d434a'};
 }

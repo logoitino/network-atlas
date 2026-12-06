@@ -20,7 +20,7 @@ export default function LinkTable({board,onFocus,fileName='lengths-and-reach.csv
  const th=(k:SortKey,label:string,num=false)=><th className={num?'num':''} aria-sort={sort.k===k?(sort.dir===1?'ascending':'descending'):'none'}><button onClick={()=>setSort(s=>({k,dir:s.k===k?(s.dir===1?-1:1):1}))}>{label}{sort.k===k?(sort.dir===1?' ↑':' ↓'):''}</button></th>;
  return <section className="pi pi-lt" aria-label="Lengths and reach">
   <header className="pi-lt-head">
-   <div><h2>Lengths &amp; reach</h2><p>{sum.links} links · {sum.copperM} m copper · {sum.fibreM} m fibre (our cables; provider access excluded) · <b className="pass">{sum.pass} within spec</b>{sum.warn?<> · <b className="warn">{sum.warn} marginal</b></>:null}{sum.fail?<> · <b className="fail">{sum.fail} out of spec</b></>:null}</p></div>
+   <div><h2>Lengths &amp; reach</h2><p>{sum.links} links · {sum.estimated?<><b className="warn">{sum.estimated} length{sum.estimated===1?'':'s'} estimated</b> · </>:null}{sum.copperM} m copper · {sum.fibreM} m fibre (our cables; provider access excluded) · <b className="pass">{sum.pass} within spec</b>{sum.warn?<> · <b className="warn">{sum.warn} marginal</b></>:null}{sum.fail?<> · <b className="fail">{sum.fail} out of spec</b></>:null}</p></div>
    <div className="pi-lt-tools"><label><input type="checkbox" checked={only==='issues'} onChange={e=>setOnly(e.target.checked?'issues':'all')}/> Issues only</label><button onClick={download}>Export CSV</button></div>
   </header>
   <div className="pi-lt-scroll"><table className="pi-lt-table">
@@ -29,7 +29,7 @@ export default function LinkTable({board,onFocus,fileName='lengths-and-reach.csv
     <td><button className="pi-lt-dev" onClick={()=>onFocus?.(r.fromId)} disabled={!onFocus}>{r.from}</button><small>{r.fromPort}</small></td>
     <td><button className="pi-lt-dev" onClick={()=>onFocus?.(r.toId)} disabled={!onFocus}>{r.to}</button><small>{r.toPort}</small></td>
     <td>{r.type}<small>{r.basis}</small></td>
-    <td className="num">{fmtM(r.lengthM)}{r.providerM!==undefined&&<small title={r.accessNote}>+ {fmtM(r.providerM)} {r.access}</small>}</td>
+    <td className="num">{r.confidence==='measured'?fmtM(r.lengthM):`≈ ${fmtM(r.lengthM)}`}{r.confidence!=='measured'&&<small className={r.confidence==='typical'?'est':''}>{r.confidence==='typical'?'estimated — set the real length':'estimated from geometry'}</small>}{r.providerM!==undefined&&<small title={r.accessNote}>+ {fmtM(r.providerM)} {r.access}</small>}</td>
     <td className="num">{r.speedMbps?rateLabel(r.speedMbps):'—'}</td>
     <td>{r.standard||'—'}</td>
     <td className="num">{r.limitM?<span className="pi-lt-bar" title={`limit ${fmtM(r.limitM)}`}><i className={r.verdict} style={{width:`${Math.min(100,r.reachPct)}%`}}/></span>:null}{r.limitM?`${r.reachPct}%`:'—'}</td>

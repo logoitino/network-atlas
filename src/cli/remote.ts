@@ -73,8 +73,8 @@ export function continueLogin(b:Board,from:Device,s:CliSession,line:string,rt?:N
  else{const t=at(b,p.targetId);if(!t)return {session:{...s,pending:undefined},output:`[Connection to ${p.target} closed by foreign host]`};if(authLocal(t,p.proto,p.user,line))okId=t.id;}
  if(okId)return open(b,{...s,pending:undefined},okId,p.proto,p.target,p.user,from);
  if(failMsg)return {session:{...s,pending:undefined},output:`${failMsg}\n\n[Connection to ${p.target} closed by foreign host]`};
- const tries=p.tries+1;
- if(tries>=3)return {session:{...s,pending:undefined},output:host?`${p.user??'admin'}@${p.target}: Permission denied (publickey,password).`:p.proto==='telnet'?`% Bad passwords\n\n[Connection to ${p.target} closed by foreign host]`:`% Authentication failed.\n\n[Connection to ${p.target} closed by foreign host]`};
+ const tries=p.tries+1;const tgt=at(b,p.targetId);const maxTries=p.proto==='ssh'?Math.max(1,((tgt?.net?.services?.ssh as {retries?:number}|undefined)?.retries??3)):3; // ip ssh authentication-retries
+ if(tries>=maxTries)return {session:{...s,pending:undefined},output:host?`${p.user??'admin'}@${p.target}: Permission denied (publickey,password).`:p.proto==='telnet'?`% Bad passwords\n\n[Connection to ${p.target} closed by foreign host]`:`% Authentication failed.\n\n[Connection to ${p.target} closed by foreign host]`};
  return {session:{...s,pending:{...p,tries}},output:host&&p.proto==='ssh'?`Permission denied, please try again.\n${p.user??'admin'}@${p.target}'s password: `:p.proto==='telnet'?'% Login invalid\n\nPassword: ':'% Authentication failed.\nPassword: '};
 }
 function authLocal(t:Device,proto:'ssh'|'telnet',user:string|undefined,pw:string):boolean{

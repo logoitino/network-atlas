@@ -11,13 +11,17 @@ import {isIp,sameNet} from './ip.ts';
 import {portProfile} from '../switching.ts';
 import {aclCheck} from './features.ts';
 import {limitsOf} from './limits.ts';
+import {ipsHits,ipsCfgOf,ipsCapMbps} from './ips.ts';
+import {ipsecOf,wgOf,policyMatches,espOverhead,wgMatch,localIpOf,inPrefixList} from './vpn.ts';
+import {tunnelCfgMatch} from './topology.ts';
 
-export type Flow={id:string;src:string;dst:string;proto:'icmp'|'tcp'|'udp';dport?:number;rateMbps:number;/** flooded traffic: subject to storm-control on the ingress port */cast?:'broadcast'|'multicast'|'unknown-unicast';label?:string;dscp?:number;app?:'web'|'video'|'voice'|'backup'|'storage'|'custom'};
+export type Flow={/** DNS name the flow resolves / connects to (IPS threat feed) */domain?:string;/** connection attempts per minute (brute force) */attempts?:number;/** distinct destination ports probed (scan) */ports?:number;id:string;src:string;dst:string;proto:'icmp'|'tcp'|'udp';dport?:number;rateMbps:number;/** flooded traffic: subject to storm-control on the ingress port */cast?:'broadcast'|'multicast'|'unknown-unicast';label?:string;dscp?:number;app?:'web'|'video'|'voice'|'backup'|'storage'|'custom'};
 export type FlowHop={device:string;inPort?:string;outPort?:string;cable?:string;vlan?:number};
 export type FlowResult={id:string;ok:boolean;reason?:string;path:FlowHop[];hops:number;latencyMs:number;jitterMs:number;lossPct:number;deliveredMbps:number;bottleneck?:{cable:string;capacityMbps:number}};
 export type LinkLoad={cable:string;aToBMbps:number;bToAMbps:number;capacityMbps:number;util:number;dropsPps:number};
 export type PortLoad={inBps:number;outBps:number;dropsPps:number;util:number};
-export type TrafficResult={flows:FlowResult[];links:Record<string,LinkLoad>;ports:Record<string,PortLoad>;warnings:string[]};
+export type SecurityEvent={device:string;flow:string;signature:string;sid:number;name:string;severity:string;action:'blocked'|'alert'};
+export type TrafficResult={flows:FlowResult[];links:Record<string,LinkLoad>;ports:Record<string,PortLoad>;warnings:string[];/** IDS/IPS signature hits */security:SecurityEvent[]};
 
 type Res={key:string;link:Link;dir:'ab'|'ba';cap:number;udp:number;tcp:number;flows:number[]};
 type Traced={ok:boolean;reason?:string;path:FlowHop[];res:Res[];routed:number;srcName:string;dstName:string};
@@ -40,6 +44,13 @@ function l2Path(c:Ctx,from:L3If,to:L3If,memo:Map<string,{hops:{dev:string;out:st
  const r={hops};memo.set(k,r);return r;
 }
 
+/** Tunnel this routed packet would enter (policy-based IPsec selectors or a tunnel egress interface), from configuration. */
+export function tunnelFor(c:Ctx,d:Device,src:string,dst:string,egName?:string):{label:string;peer:Device;peerIf?:string;outerSrc:string;outerDst:string;port:number;mtu:number;reason?:string}|undefined{
+ const pol=ipsecOf(d).find(t=>policyMatches(t,src,dst));const eg=egName?(c.ifs.get(d.id)??[]).find(i=>i.name===egName&&i.kind==='tun'):undefined;
+ const t=pol??(eg?ipsecOf(d).find(x=>x.name===eg.name):undefined);
+ if(t){const m=tunnelCfgMatch(c.b,d,t);const oh=espOverhead(t,!!m.natT);return {label:`IPsec ${t.name}`,peer:m.peerDev??d,peerIf:m.peerT?.kind==='vti'?m.peerT.name:undefined,outerSrc:m.localIp??'',outerDst:t.peer,port:m.natT?4500:500,mtu:t.mtu??1500-oh,...(m.reason?{reason:m.reason}:{})};}
+ const w=eg?wgOf(d).find(x=>x.iface===eg.name):undefined;if(!w)return undefined;const pe=w.peers.find(x=>inPrefixList(dst,x.allowedIps));if(!pe)return {label:`WireGuard ${w.iface}`,peer:d,outerSrc:'',outerDst:'',port:w.listenPort,mtu:w.mtu??1420,reason:'no peer allows this destination'};
+ const m=wgMatch(c.b,d,w,pe);return {label:`WireGuard ${w.iface}`,peer:m.peerDev??d,peerIf:m.peerIf?.iface,outerSrc:localIpOf(d)??'',outerDst:m.endpoint??(m.peerDev?localIpOf(m.peerDev)??'':''),port:m.port??w.listenPort,mtu:w.mtu??1420,...(m.reason?{reason:m.reason}:{})};}
 function trace(c:Ctx,f:Flow,resOf:(l:Link,fromDev:string)=>Res,memo:Map<string,never>):Traced{
  const srcDev=at(c.b,f.src)??[...c.ifs.values()].flat().find(i=>i.ip===f.src)?.dev;
  const fail=(reason:string,path:FlowHop[]=[],res:Res[]=[],routed=0):Traced=>({ok:false,reason,path,res,routed,srcName:srcDev?.name??f.src,dstName:f.dst});
@@ -61,7 +72,15 @@ function trace(c:Ctx,f:Flow,resOf:(l:Link,fromDev:string)=>Res,memo:Map<string,n
   let eg:L3If|undefined,nh:string;
   if(isHostDev(cur)){eg=mine[0];if(!eg?.ip)return {...fail(`${cur.name} has no IP address`,path,res,routed),dstName};if(!eg.up)return {...fail(`${cur.name} ${eg.name} link down`,path,res,routed),dstName};
    const gw=hostAddressOf(cur).gateway;if(sameNet(dst,eg.ip,eg.mask!))nh=dst;else if(isIp(gw))nh=gw;else return {...fail(`${cur.name} has no default gateway`,path,res,routed),dstName};}
-  else{const r=lookupRoute(c,cur,dst,tuple);if(!r)return {...fail(`no route to ${dst} on ${cur.name}`,path,res,routed),dstName};eg=mine.find(i=>i.name===r.iface);
+  else{const r=lookupRoute(c,cur,dst,tuple);
+   // site-to-site VPN: the flow rides an outer UDP flow across the underlay to the tunnel peer
+   {const tv=tunnelFor(c,cur,srcIp,dst,r?.iface);if(tv){if(tv.reason)return {...fail(`${tv.label}: tunnel down — ${tv.reason}`,path,res,routed),dstName};
+    const o=trace(c,{...f,id:f.id+'#'+tv.label,src:tv.outerSrc,dst:tv.outerDst,proto:'udp',dport:tv.port},resOf,memo);
+    if(!o.ok)return {...fail(`${tv.label}: underlay ${o.reason}`,path,res,routed),dstName};
+    for(const h of o.path.slice(1))path.push({...h});res.push(...o.res);path.push({device:tv.peer.id,inPort:`Tunnel:${tv.label}`});
+    for(let i=path.length-1;i>0;i--)if(path[i].device===path[i-1].device){path[i-1]={...path[i-1],...path[i],inPort:path[i].inPort??path[i-1].inPort,outPort:path[i].outPort??path[i-1].outPort};path.splice(i,1);}
+    cur=tv.peer;inIf=(c.ifs.get(cur.id)??[]).find(i=>i.kind==='tun'&&i.name===tv.peerIf)??{key:`${cur.id}|vpn`,dev:cur,name:tv.label,kind:'tun',mac:'',up:true,admin:true,speed:1000,method:'manual'};continue;}}
+   if(!r)return {...fail(`no route to ${dst} on ${cur.name}`,path,res,routed),dstName};eg=mine.find(i=>i.name===r.iface);
    if(!eg||!eg.up||eg.kind==='loop')return {...fail(`egress ${r.iface} on ${cur.name} is down`,path,res,routed),dstName};nh=r.nextHop??dst;}
   if(!isHostDev(cur)){const a=aclCheck(eg,'out',{src:srcIp,dst,proto:f.proto,dport:f.dport});if(!a.permit)return {...fail(a.reason!,path,res,routed),dstName};}
   const tgt=ownerNear(c,nh,eg);if(!tgt||!tgt.up)return {...fail(`next hop ${nh} from ${cur.name} is unreachable (no ARP reply)`,path,res,routed),dstName};
@@ -89,6 +108,14 @@ function simRaw(board:Board,flows0:Flow[]):TrafficResult{
  const meta=new Map<string,{lenM:number}>();
  const resOf=(l:Link,fromDev:string):Res=>{const dir=l.a.dev.id===fromDev?'ab':'ba',key=l.id+'|'+dir;let r=resMap.get(key);if(!r){r={key,link:l,dir,cap:Math.max(1,l.speed*(l.eff??1)),udp:0,tcp:0,flows:[]};resMap.set(key,r);}return r;};
  const traced=flows.map((f,i)=>{const t=trace(c,f,resOf,memo);return stormFail.has(i)?{...t,ok:false,reason:stormFail.get(i)!,res:[]}:t;});
+ // IDS/IPS: signatures on every device with inspection the flow crosses; IPS blocks, IDS alerts; inline IPS capped at its datasheet throughput
+ const security:SecurityEvent[]=[];
+ traced.forEach((t,i)=>{if(!t.ok)return;const f=flows[i];for(const h of t.path){const d=board.devices.find(x=>x.id===h.device);if(!d||!ipsCfgOf(d))continue;
+   const fromOutside=!!h.inPort&&((d.net?.ifaces?.[h.inPort] as {nat?:string}|undefined)?.nat==='outside'||(board.devices.find(x=>x.id===f.src)?.name??'').match(/isp|internet/i)!==null);
+   const hits=ipsHits(d,{proto:f.proto,dport:f.dport,domain:f.domain,attempts:f.attempts,ports:f.ports,fromOutside,label:f.label});const mode=ipsCfgOf(d)!.mode;
+   for(const s of hits)security.push({device:d.id,flow:f.id,signature:s.id,sid:s.sid,name:s.name,severity:s.severity,action:mode==='ips'?'blocked':'alert'});
+   if(hits.length&&mode==='ips'){traced[i]={...t,ok:false,reason:`IPS on ${d.name} blocked it: ${hits[0].name} (sid ${hits[0].sid})`,res:[]};return;}
+   const cap=ipsCapMbps(d);if(cap){const key='ips:'+d.id;let r=resMap.get(key);if(!r){r={key,link:{id:key,cables:[],a:{dev:d,port:'IPS'},b:{dev:d,port:'IPS'},up:true,reason:'IPS inspection engine',speed:cap,stack:false},dir:'ab',cap,udp:0,tcp:0,flows:[]};resMap.set(key,r);}t.res.push(r);}}});
  // firewall connection capacity: flows beyond maxSessions on any firewall they cross fail (first come, first served)
  const fwCount=new Map<string,number>();traced.forEach((t,i)=>{if(!t.ok)return;for(const h of t.path){const d=board.devices.find(x=>x.id===h.device);if(d?.kind!=='firewall')continue;const lim=limitsOf(d).maxSessions;if(!lim)continue;const n=(fwCount.get(d.id)??0)+1;fwCount.set(d.id,n);if(n>lim){traced[i]={...t,ok:false,reason:`connection limit exceeded on ${d.name} (${lim} sessions)`,res:[]};break;}}});
  // offered UDP/ICMP per resource; TCP demand caps
@@ -140,8 +167,8 @@ function simRaw(board:Board,flows0:Flow[]):TrafficResult{
   else if(f.app==='video'&&(r.lossPct>2||r.jitterMs>50))warnings.push(`Video flow ${name} sees ${r.lossPct.toFixed(1)}% loss, ${r.jitterMs.toFixed(1)} ms jitter — video will freeze/pixelate`);
   else if(f.proto!=='tcp'&&r.lossPct>0.5)warnings.push(`UDP flow ${name} loses ${r.lossPct.toFixed(1)}% of its packets`);
   if(f.proto==='tcp'&&r.deliveredMbps<f.rateMbps*0.95)warnings.push(`TCP flow ${name} throttled to ${r.deliveredMbps.toFixed(0)} of ${f.rateMbps} Mb/s (congestion)`);});
- for(const r of resMap.values()){const u=util(r);if(u>1.0001){const l=r.link,from=r.dir==='ab'?l.a:l.b,to=r.dir==='ab'?l.b:l.a;warnings.push(`Link ${from.dev.name} → ${to.dev.name} oversubscribed ${Math.round(u*100)}% (${Math.round(r.udp+r.tcp)} Mb/s offered on ${r.cap} Mb/s)`);}}
- return {flows:out,links,ports,warnings};
+ for(const r of resMap.values()){const u=util(r);if(u>1.0001&&r.key.startsWith('ips:')){warnings.push(`IPS inspection on ${r.link.a.dev.name} saturated: ${Math.round(r.udp+r.tcp)} Mb/s offered on ${r.cap} Mb/s of IPS throughput`);continue;}if(u>1.0001){const l=r.link,from=r.dir==='ab'?l.a:l.b,to=r.dir==='ab'?l.b:l.a;warnings.push(`Link ${from.dev.name} → ${to.dev.name} oversubscribed ${Math.round(u*100)}% (${Math.round(r.udp+r.tcp)} Mb/s offered on ${r.cap} Mb/s)`);}}
+ return {flows:out,links,ports,warnings,security};
 }
 
 const TEMPLATES:Record<'web'|'east-west'|'elephant'|'voice',Omit<Flow,'id'|'src'|'dst'>>={

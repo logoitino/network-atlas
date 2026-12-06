@@ -1,3 +1,5 @@
+import {MODULE_BAYS,bayCard} from './panels.ts';
+import {cableLength as routeLength} from './path/lengths.ts';
 import {psuSpec} from './psuSpec.ts';
 import type {Board,Cable,Device,Endpoint,Kind} from './board.ts';
 import {at} from './board.ts';
@@ -38,6 +40,9 @@ export type FanBay={slot:number;installed:boolean;failed:boolean;ok:boolean};
    A scope only lives for one synchronous call, so in-place board edits between calls are always seen. */
 type Scope={b:Board;links:Map<Cable,{up:boolean;reason:string}>;psus:WeakMap<Device,PsuBay[]>};
 let scope:Scope|null=null;
+/** Memoise any derived value for the board of the current withBoardCache scope (no-op outside a scope). */
+const scopeExtra=new WeakMap<Scope,Map<string,unknown>>();
+export function scopeMemo<T>(b:Board,key:string,fn:()=>T):T{const sc=scope&&scope.b===b?scope:null;if(!sc)return fn();let m=scopeExtra.get(sc);if(!m)scopeExtra.set(sc,m=new Map());if(m.has(key))return m.get(key) as T;const v=fn();m.set(key,v);return v;}
 export function withBoardCache<T>(b:Board,fn:()=>T):T{if(scope&&scope.b===b)return fn();const prev=scope;scope={b,links:new Map(),psus:new WeakMap()};try{return fn();}finally{scope=prev;}}
 /* UI render cache: the UI renders immutable boards, so it can opt in to keep one scope for the board it is drawing
    (every faceplate, LED and port tooltip then shares link results). Tests and engines that edit in place never opt in. */
@@ -57,11 +62,32 @@ export function fanBays(d:Device):FanBay[]{
  const n=d.kind==='patch'||d.kind==='ap'||d.kind==='phone'||d.kind==='workstation'?0:d.kind==='power'?0:fanTrayCount(d);
  return Array.from({length:n},(_,i)=>{const slot=i+1,h=d.hw?.fans?.find(x=>x.slot===slot),installed=h?h.installed:d.pulledFan!==slot,failed=Boolean(h?.failed);return {slot,installed,failed,ok:installed&&!failed};});
 }
-const fanTrayCount=(d:Device)=>{const f=(panelSpec(d) as {fans?:number}).fans;return f??(d.kind==='switch'?3:d.kind==='server'?4:d.kind==='router'?4:2);};
+/** Units whose fans are fixed inside the chassis (or fanless): no field-replaceable fan trays (vendor hardware guides). */
+export const FIXED_FANS=new Set(['ex2300-48p','cx6100-48g','fs-148f-poe','ms120-48lp','mx68','r660','udm-pro-max','usw-pro-max-24-poe','usw-pro-max-48-poe','usw-enterprise-24-poe','usw-pro-aggregation','usw-pro-24-poe','udm-pro','unvr','unvr-pro','usw-lite-16-poe','usw-flex-25g-8-poe','usw-lite-8-poe','arista-710p-16p','ucg-ultra','ucg-max','udr7','ux7','opengear-cm8148','pdu-1u-c13c19','pdu-1u-nema']);
+const fanTrayCount=(d:Device)=>{if(FIXED_FANS.has(d.modelKey??''))return 0;const f=(panelSpec(d) as {fans?:number}).fans;return f??(d.kind==='switch'?3:d.kind==='server'?4:d.kind==='router'?4:2);};
 /** Legacy two-bay view (PSU 1 / PSU 2 working). */
 export const psuPair=(d:Device):[boolean,boolean]=>{if(!d.hw?.psus)return d.psus?[Boolean(d.psus[0]),Boolean(d.psus[1])]:[true,true];const b=psuBays(d);return [Boolean(b[0]?.ok),Boolean(b[1]?.ok)];};
 /** Powered only when switched on and at least one PSU is installed and healthy (gear without PSU bays needs only power). */
-export const deviceOnline=(d:Device):boolean=>{if(d.kind==='patch')return true;if(!d.power)return false;const b=psuBays(d);if(b.length)return b.some(x=>x.ok);const h=d.hw?.psus;return !(h?.length&&h.every(x=>x.unfed));};
+/** Every hot-swap fan tray failed or removed: the switch shuts down on over-temperature (vendor behaviour: minutes
+    after the last fan is pulled; immediate in the lab). */
+export const thermalShutdown=(d:Device)=>{const f=fanBays(d);return f.length>0&&f.every(x=>!x.ok);};
+/** Working PSU capacity (W) and the base system load it must carry (typical, without PoE). */
+export function psuCapacity(d:Device):{availableW:number;baseW:number;ok:number}{const b=psuBays(d).filter(x=>x.ok);return {availableW:b.reduce((t,x)=>t+(x.ratingW||0),0),baseW:powerProfile(d).typicalW,ok:b.length};}
+/** Remaining PSU(s) cannot carry the base system load (e.g. one small PSU left in a big chassis). */
+export const psuUnderpowered=(d:Device)=>{const c=psuCapacity(d);return c.ok>0&&c.availableW>0&&c.availableW<c.baseW*.8;};
+/** Approximate per-card power (W) used for chassis power budgeting (vendor typical values; approximate). */
+const CARD_W:Record<string,number>={'C9400-SUP-1':200,'C9400-SUP-1XL-Y':250,'C9400X-SUP-2':300,'C9400-LC-48U':90,'C9400-LC-48P':90,'C9400-LC-48H':100,'C9400-LC-48UX':150,'C9400-LC-48HX':200,'C9400-LC-48T':70,'C9400-LC-48S':90,'C9400-LC-24XS':110,'C9400-LC-48XS':170,
+ 'N9K-X9736C-FX':470,'N9K-X9716D-GX':900,'N9K-X97160YC-EX':550,'N9K-SUP-B+':90,'N9K-SUP-A+':80,'7800R4C-36PE-LC':1600,'7800R4-36D-LC':1100,'7800R4-SUP':150};
+/** Modules powered down because the working PSUs cannot cover them (supervisors first, then line cards by slot). */
+export function poweredDownModules(d:Device):string[]{
+ const bays=MODULE_BAYS[d.modelKey??''];if(!bays)return [];
+ const cap=psuCapacity(d).availableW;if(!cap)return [];
+ const order=[...bays].sort((a,b)=>(a.kind==='sup'?0:1)-(b.kind==='sup'?0:1)||a.num-b.num);
+ let used=powerProfile(d).typicalW*.25;const out:string[]=[];
+ for(const b of order){const card=bayCard(d,b.bay);if(!card||card.kind==='blank'||!moduleInstalled(d,b.bay))continue;used+=CARD_W[card.pid]??150;if(used>cap)out.push(b.bay);}
+ return out;
+}
+export const deviceOnline=(d:Device):boolean=>{if(d.kind==='patch')return true;if(!d.power)return false;if(thermalShutdown(d))return false;const b=psuBays(d);if(b.length)return b.some(x=>x.ok)&&!psuUnderpowered(d);const h=d.hw?.psus;return !(h?.length&&h.every(x=>x.unfed));};
 
 export function portTransceiverLabel(d:Device,port:string,optic=portOptic(d,port)):string{
  const label=transceivers[optic].label,rates=physicalPortForSlot(d,port)?.opticalRates;
@@ -76,9 +102,12 @@ function offlineReason(b:Board,e:Endpoint):string{
  if(!d)return 'Disconnected endpoint (no carrier).';
  if(d.kind==='patch')return '';
  if(!d.power)return `${d.name} ${e.port} has no carrier (device powered off).`;
+ if(thermalShutdown(d))return `${d.name} ${e.port} has no carrier (thermal shutdown: every fan tray failed or removed).`;
+ if(d.power&&psuUnderpowered(d))return `${d.name} ${e.port} has no carrier (the remaining PSU cannot carry the system load).`;
  if(!deviceOnline(d)){const bays=psuBays(d);return `${d.name} ${e.port} has no carrier (${bays.length&&bays.every(x=>x.unfed||!x.installed||x.failed)&&bays.some(x=>x.unfed)||!bays.length?'no PSU inlet corded to a powered PDU outlet':bays.length>2?'no working PSU':'both PSU 1 and PSU 2 unseated'}).`;}
  if(d.disabled.includes(e.port))return `${d.name} ${e.port} has no carrier (administratively down).`;
  const mod=moduleOfPort(d,e.port);if(mod&&!moduleInstalled(d,mod))return `${d.name} ${e.port} has no carrier (module ${mod} removed).`;
+ if(mod&&poweredDownModules(d).includes(mod))return `${d.name} ${e.port} has no carrier (module ${mod} powered down: insufficient PSU capacity — power denied).`;
  return '';
 }
 
@@ -104,6 +133,12 @@ export function cableReachM(b:Board,c:Cable):{reachM:number;what:string}|undefin
  return {reachM:m,what:`${s?.short??ox}${fibre?` on ${fibre}`:''}`};
 }
 /** Measured length beyond the optic's/cable's reach: no carrier (path agent sets Cable.lengthM; estimates never decide). */
+/** An ordered (explicit) length shorter than the measured run cannot reach: a DAC is a fixed-length SKU. */
+export function tooShortProblem(b:Board,c:Cable):string{
+ const L=(c as {lengthM?:number}).lengthM;if(L===undefined||!c.type)return '';
+ const {lengthM:_l,...rest}=c as Cable&{lengthM?:number};void _l;const need=routeLength(b,rest as Cable).meters;
+ return need>L+.05?`${cableLabel(c)} is ${L} m but the run needs ${Math.round(need*10)/10} m — order a longer ${/dac|aoc|aec|stack/.test(c.type)?'SKU (fixed-length cable)':'cord'}.`:'';
+}
 export function reachProblem(b:Board,c:Cable):string{
  const m=(c as {lengthM?:number}).lengthM;if(m===undefined)return '';
  const r=cableReachM(b,c);if(!r||m<=r.reachM)return '';
@@ -116,7 +151,7 @@ function linkDetailRaw(b:Board,c:Cable):{up:boolean;reason:string}{
  if(local)return {up:false,reason:local};
  const physical=inspectCableCompatibility(b,c);
  if(physical.problem)return {up:false,reason:physical.problem};
- const channel=copperChannelProblem(b,c)||reachProblem(b,c);if(channel)return {up:false,reason:channel};
+ const channel=copperChannelProblem(b,c)||reachProblem(b,c)||tooShortProblem(b,c);if(channel)return {up:false,reason:channel};
  for(const end of physical.ends){
   if(end===c.a||end===c.b)continue;
   const reason=offlineReason(b,end);

@@ -2,7 +2,8 @@
    Reads the same topology model as the engine (buildCtx) so findings agree with ping/traffic results. */
 import type {Board,Device,Endpoint,CableType} from '../board.ts';
 import {voiceOf} from './topology.ts';
-import {domainOf,ownerNear,providerOwned,staticOnDownIf} from './topology.ts';
+import {domainOf,ownerNear,providerOwned,staticOnDownIf,tunnelCfgMatch,lookupRoute,haRoles} from './topology.ts';
+import {ipsecOf,wgOf,wgMatch} from './vpn.ts';
 import {faultsOf,catalogEntry,clearFault,detectFor,symptomOf} from './faults.ts';
 import {deviceRole,ROLE_STYLE} from '../roles.ts';
 import {cliAccess} from '../cli/appliance.ts';
@@ -50,6 +51,7 @@ function diagnoseRaw(board:Board,opts:{rt?:NetRuntime}={}):Diagnosis{
  const byIp=new Map<string,L3If[]>();for(const i of allIfs)if(i.ip&&!i.vip){const k=domainOf(c,i)+'#'+i.ip;byIp.set(k,[...(byIp.get(k)??[]),i]);}
  const byIpDomains=(ip:string)=>[...byIp].filter(([k,l])=>l.length>1&&k.endsWith('#'+ip)).length;
  for(const [key,list] of byIp){const ip=key.slice(key.lastIndexOf('#')+1);const devs=[...new Set(list.map(i=>i.dev.id))];if(list.length<2)continue;
+  {const g=(id:string)=>(at(board,id)?.net?.ha as {group?:string}|undefined)?.group;if(devs.length>1&&g(devs[0])&&devs.every(id=>g(id)===g(devs[0])))continue;} // HA cluster members share their addresses by design
   const victim=list.slice(1).find(i=>i.kind==='nic'&&i.dev.net?.host?.mode==='static');
   let fix:Finding['fix'];if(victim&&victim.mask){const vd=domainOf(c,victim),used=new Set(allIfs.filter(i=>domainOf(c,i)===vd).map(i=>i.ip));let free:string|undefined;const base=ip2n(netOf(ip,victim.mask)),bc=ip2n(broadcastOf(ip,victim.mask));for(let n=base+2;n<bc&&!free;n++)if(!used.has(n2ip(n)))free=n2ip(n);
    if(free)fix={label:`Give ${victim.dev.name} ${free}`,apply:edit(victim.dev.id,d=>{d.net!.host!.ip=free;}),cli:[{device:victim.dev.id,lines:[`netsh interface ip set address "Ethernet" static ${free} ${victim.mask} ${hostAddressOf(victim.dev).gateway??''}`.trim()]}]};}
@@ -194,6 +196,15 @@ for(const d of board.devices){const p=poeFromPlan(c,d);if(p&&p.used>p.budget)add
   const hostsOn=c.links.some(l=>(l.a.dev.id===s.id&&isHostDev(l.b.dev))||(l.b.dev.id===s.id&&isHostDev(l.a.dev)));if(hostsOn&&up.reduce((n,l)=>n+(l.members?.length??1),0)===1)add({id:`design:single-uplink:${s.id}`,severity:'tip',area:'design',title:`${s.name} has a single uplink`,detail:'If that link or the upstream port fails, every host on this switch is cut off.',devices:[s.id],learn:'Dual-home access switches (two uplinks, ideally to two distribution switches, or an EtherChannel).'});}
  const l3=board.devices.filter(d=>isRouterDev(d));if(l3.length===1&&sws.length>=3)add({id:`design:single-core`,severity:'tip',area:'design',title:`${l3[0].name} is the only Layer 3 device`,detail:'All inter-VLAN routing depends on one box.',devices:[l3[0].id],learn:'Add a second core/distribution switch with an FHRP (HSRP/VRRP) for gateway redundancy.'});
  const RANK={error:2,warning:1,tip:0} as const;
+ // ---------- HA clusters: split brain, missing peer, standby not ready
+ for(const [id,r] of haRoles(board,(d,p)=>!!c.peer.get(d.id+'|'+p)?.link.up)){const d=dv(id);
+  if(r.split)add({id:`ha:split:${r.group}`,severity:'error',area:'services',title:`HA cluster ${r.group}: split brain — both units are active`,detail:`${r.reason}. Both answer for the same addresses, so ARP flips between them and sessions break.`,devices:[id,...(r.peer?[r.peer]:[])],learn:'HA peers exchange heartbeats on dedicated links (FortiGate HA heartbeat, PAN-OS HA1/HA2, UniFi Shadow Mode link); with matching group/password they elect one active unit.'});
+  else if(r.role==='standalone')add({id:`ha:alone:${id}`,severity:'warning',area:'services',title:`${d.name}: HA configured but no peer`,detail:r.reason,devices:[id],learn:'Both units need the same group id, mode and password.'});}
+ // ---------- site-to-site VPN: tunnels that cannot come up (configuration and underlay route)
+ for(const d of board.devices){
+  for(const t of ipsecOf(d)){if(t.shutdown)continue;const m=tunnelCfgMatch(board,d,t);const why=m.reason??(lookupRoute(c,d,t.peer)?undefined:`no route to the peer ${t.peer}`);
+   if(why)add({id:`vpn:down:${d.id}:${t.name}`,severity:'error',area:'l3',title:`${d.name}: IPsec tunnel ${t.name} to ${t.peer} is down`,detail:`${why}. Traffic for ${t.remoteNets.map(n=>`${n.prefix}/${maskLen(n.mask)}`).join(', ')||'the tunnel'} is dropped rather than sent in clear text.`,devices:[d.id,...(m.peerDev?[m.peerDev.id]:[])],learn:'IKE phase 1 (IKE SA) needs the same version, proposal (encryption/hash/DH) and pre-shared key on both peers; phase 2 (ESP) needs matching transforms, PFS group and mirrored traffic selectors.'});}
+  for(const w of wgOf(d))for(const pe of w.peers){const m=wgMatch(board,d,w,pe);if(m.reason)add({id:`vpn:wg:${d.id}:${w.iface}:${pe.publicKey.slice(0,12)}`,severity:'error',area:'l3',title:`${d.name}: WireGuard peer ${pe.name??pe.publicKey.slice(0,8)+'…'} on ${w.iface} has no handshake`,detail:m.reason,devices:[d.id,...(m.peerDev?[m.peerDev.id]:[])],learn:'Each WireGuard peer lists the other\'s public key; at least one side needs the other\'s endpoint (IP:port), and allowed-ips decide which inner sources are accepted and which destinations are routed into the tunnel.'});}}
  // ---------- mystery faults (Failure lab): symptoms + detection only; findings that would name the cause are withheld
  for(const f of faultsOf(board).filter(x=>x.hidden)){const cb=f.target.cable?board.cables.find(k=>k.id===f.target.cable):undefined;
   const ids=new Set([...(f.target.device?[f.target.device]:[]),...(cb?[cb.a.device,cb.b.device]:[]),...(f.target.rack?board.devices.filter(d=>d.rack===f.target.rack).map(d=>d.id):[])]);
@@ -291,9 +302,12 @@ function l2checks(board:Board,c:Ctx,add:Add,IF:(d:Device,p:string)=>string,hosts
 }
 
 function returnRoutes(board:Board,c:Ctx,add:Add,hosts:Device[]){
- const hs=hosts.filter(h=>{const a=hostAddressOf(h);return a.ip&&a.mask&&a.gateway;}).slice(0,24);const flows:Flow[]=[];
- for(let i=0;i<hs.length;i++)for(let j=i+1;j<hs.length;j++){const A=hostAddressOf(hs[i]),B=hostAddressOf(hs[j]);if(sameNet(A.ip!,B.ip!,A.mask!))continue;flows.push({id:`f${i}-${j}`,src:hs[i].id,dst:hs[j].id,proto:'icmp',rateMbps:0},{id:`r${i}-${j}`,src:hs[j].id,dst:hs[i].id,proto:'icmp',rateMbps:0});}
- if(!flows.length)return;const res=simulateTraffic(board,flows.slice(0,240)).flows;const by=new Map(res.map(r=>[r.id,r]));
+ // one representative host per subnet (and address domain): a missing return route is a property of the subnet pair
+ const rep=new Map<string,Device>();for(const h of hosts){const a=hostAddressOf(h);if(!a.ip||!a.mask||!a.gateway)continue;const nic=c.ifs.get(h.id)?.[0];const k=(nic?domainOf(c,nic):'')+'|'+netOf(a.ip,a.mask);if(!rep.has(k))rep.set(k,h);}
+ const hs=[...rep.values()].slice(0,24);const flows:Flow[]=[];
+ const dom=(h:Device)=>{const nic=c.ifs.get(h.id)?.[0];return nic?domainOf(c,nic):'';};
+ for(let i=0;i<hs.length;i++)for(let j=i+1;j<hs.length;j++){const A=hostAddressOf(hs[i]),B=hostAddressOf(hs[j]);if(sameNet(A.ip!,B.ip!,A.mask!)||dom(hs[i])!==dom(hs[j]))continue; /* across NAT edges a reply never needs a route to the private source */flows.push({id:`f${i}-${j}`,src:hs[i].id,dst:hs[j].id,proto:'icmp',rateMbps:0},{id:`r${i}-${j}`,src:hs[j].id,dst:hs[i].id,proto:'icmp',rateMbps:0});}
+ if(!flows.length)return;const res=simulateTraffic(board,flows.slice(0,80)).flows;const by=new Map(res.map(r=>[r.id,r]));
  for(const r of res){if(r.id[0]!=='f'||!r.ok)continue;const back=by.get('r'+r.id.slice(1));if(!back||back.ok)continue;const m=/^no route to ([\d.]+) on (.+)$/.exec(back.reason??'');if(!m)continue;
   const rtr=board.devices.find(d=>d.name===m[2]);if(!rtr)continue;const idx=r.path.findIndex(h=>h.device===rtr.id);if(idx<0)continue;
   let nh:string|undefined;for(let k=idx-1;k>=0&&!nh;k--){const d=at(board,r.path[k].device)!;if(!isRouterDev(d))continue;const mine=c.ifs.get(rtr.id)??[];nh=(c.ifs.get(d.id)??[]).find(i=>i.ip&&i.up&&mine.some(x=>x.ip&&x.mask&&sameNet(x.ip,i.ip!,x.mask)))?.ip;}
@@ -309,7 +323,10 @@ function spofInternet(board:Board,c:Ctx,add:Add){
  const bySite=new Map<string,Device[]>();for(const d of board.devices)if(!providerOwned(d,board)&&!isHostDev(d)&&d.kind!=='patch'&&d.kind!=='power')bySite.set(d.site??'',[...(bySite.get(d.site??'')??[]),d]);
  for(const [site,devs] of bySite){const role=(d:Device)=>d.kind==='firewall'?'firewall':d.kind==='router'?'router':d.kind==='switch'&&(d.net?.ipRouting||isRouterDev(d)&&Object.values(d.net?.svis??{}).some(x=>x.ip))?'core':'';
   const cnt=new Map<string,number>();for(const d of devs){const r=role(d);if(r)cnt.set(r,(cnt.get(r)??0)+1);}
-  const kind=board.sites?.find(x=>x.id===site)?.kind,claims=[...cnt.values()].some(n=>n>=2)||kind==='enterprise'||kind==='datacenter';if(!claims)continue;
+  // redundancy is claimed by the tiers on the internet path: two edges/firewalls/routers, or (campus) two cores;
+  // a DC fabric's spines don't make its single border leaf / edge router a redundant design
+  const dcSite=board.sites?.find(x=>x.id===site)?.kind==='datacenter'||devs.length>0&&board.devices.filter(h=>isHostDev(h)&&(h.site??'')===site&&h.kind!=='ap').every(h=>h.kind==='server');
+  const claims=(cnt.get('firewall')??0)>=2||(cnt.get('router')??0)>=2||(!dcSite&&(cnt.get('core')??0)>=2);if(!claims)continue;
   const src=inet.find(i=>reach(i.id,'').has(devs[0].id));if(!src)continue;const base=reach(src.id,'');
   const need=devs.filter(d=>base.has(d.id)&&d.kind==='switch');
   for(const x of devs){if(!role(x)||!base.has(x.id))continue;const r=reach(src.id,x.id);const cut=need.filter(d=>d.id!==x.id&&!r.has(d.id));

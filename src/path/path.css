@@ -136,3 +136,13 @@
 .pi-fail li.high{border-left-color:var(--pi-fail)}.pi-fail li.medium{border-left-color:var(--pi-warn)}
 .pi-fail li.high .pi-sev{color:var(--pi-fail)}.pi-fail li.medium .pi-sev{color:var(--pi-warn)}
 .pi-limits li.shared{background:#f8fafc;border-style:dashed}
+.pi-assumptions{margin:10px 16px 0;border:1px solid #fde68a;background:#fffbeb;border-radius:8px;padding:8px 10px;font-size:12px;color:#78350f}
+.pi-assumptions:not(.strong){border-color:var(--pi-line);background:var(--pi-soft);color:#334155}
+.pi-asm-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.pi-asm-head span{color:inherit;opacity:.8}.pi-asm-head .pi-fix{margin-left:auto}
+.pi-assumptions ul{list-style:none;margin:6px 0 0;padding:0;display:flex;flex-direction:column;gap:3px}
+.pi-assumptions li{display:flex;align-items:center;gap:8px;justify-content:space-between}
+.pi-assumptions li button{min-height:24px;padding:1px 8px;font-size:11px;flex:none}
+.pi-chip.len-typical{border-style:dashed;border-color:#f59e0b;color:#92400e}.pi-chip.len-geometry{border-style:dashed}
+.pi-lenbadge{font-size:10px;font-weight:600;padding:1px 6px;border-radius:9px;margin-left:6px;border:1px solid var(--pi-line);color:var(--pi-muted)}
+.pi-lenbadge.typical{border-color:#f59e0b;color:#92400e;background:#fffbeb}.pi-lenbadge.measured{border-color:#bbf7d0;color:#15803d}
+.pi-lt-table small.est{color:#b45309}

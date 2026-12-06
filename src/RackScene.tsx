@@ -1,4 +1,8 @@
+/** Port LEDs blink at their counter-driven activity rate (userData.blinkHz); status LEDs at 2 Hz; unlit LEDs stay hidden. */
+const ledVisible=(o:T.Object3D,ts:number,reduced:boolean):boolean=>{const u=o.userData;if(u.portLed){if(u.ledColor==='off')return false;const hz=u.blinkHz as number|undefined;return reduced||!hz||Math.floor(ts*hz*2/1000)%2===0;}return reduced||Math.floor(ts/250)%2===0;};
 import {serviceCables} from './service';
+import {minBendM} from './cableSpec';
+import {cableEndLabels} from './cabling';
 import {CABLE_STYLE} from './cabling';
 import {applyPortLive,disposeGroup} from './chassis';
 import {ORV3_UNIT_3D} from './chassis';
@@ -154,7 +158,7 @@ function addPhysicalCables(layer:T.Object3D,board:Board,appliances:Map<string,Sc
   // Optional colour modes (VLAN, speed, status); without a mode the real jacket colours stay as before.
   if(look.mode&&!verified)appearance.color=new T.Color(cableColor(board,c,look.mode).color);
   const ra=routing?.racks.get(c.a.device),rb=routing?.racks.get(c.b.device);
-  const curve=ra&&rb&&routing?managedCurve(worldSocket(a),worldSocket(b),ra,rb,routing.trayY,lane++):sceneCableCurve(worldSocket(a),worldSocket(b),Boolean(c.type&&CABLE_TYPES[c.type].material==='copper'&&c.media==='fiber'));
+  const curve=ra&&rb&&routing?managedCurve(worldSocket(a),worldSocket(b),ra,rb,routing.trayY,lane++):sceneCableCurve(worldSocket(a),worldSocket(b),Boolean(c.type&&CABLE_TYPES[c.type].material==='copper'&&c.media==='fiber'),c.type?minBendM(c.type):0);
   curves.set(c.id,curve);
   const cable=new T.Mesh(
    new T.TubeGeometry(curve,ra&&rb?Math.min(72,Math.max(24,Math.round(curve.getLength()*14))):24,radius*appearance.gauge*(verified?1.36:1),6,false),
@@ -163,12 +167,13 @@ function addPhysicalCables(layer:T.Object3D,board:Board,appliances:Map<string,Sc
   cable.castShadow=true;cable.raycast=()=>{};cable.userData.cableId=c.id;cable.userData.curve=curve;cable.name=`cable ${c.id}`;
   if(look.mode==='status'&&!up){const m=cable.material as T.MeshStandardMaterial;m.transparent=true;m.opacity=.5;look.onDown?.(cable);}
   layer.add(cable);
-  if(ra&&rb)for(const t of [.015,.985]){const tag=new T.Mesh(LABEL_GEO,LABEL_MAT);tag.position.copy(curve.getPointAt(t));tag.name=`cable label ${c.id}`;tag.raycast=()=>{};layer.add(tag);}
+  // TIA-606 label flags at both ends of every cable (text in cableEndLabels; userData carries it for tooltips).
+  {const txt=cableEndLabels(board,c);[.015,.985].forEach((t,k)=>{const tag=new T.Mesh(LABEL_GEO,LABEL_MAT);tag.position.copy(curve.getPointAt(t));tag.name=`cable label ${c.id}`;tag.userData.label=txt[k];tag.raycast=()=>{};layer.add(tag);});}
  }
  // Service plane: console cables and power cords between service sockets (thin, jacket colour; never data links).
  for(const c of serviceCables(board)){
   const a=appliances.get(c.a.device)?.service?.get(c.a.port),z=appliances.get(c.b.device)?.service?.get(c.b.port);if(!a||!z)continue;
-  const curve=sceneCableCurve(worldSocket(a),worldSocket(z));
+  const curve=sceneCableCurve(worldSocket(a),worldSocket(z),false,c.type?minBendM(c.type):0);
   const cord=new T.Mesh(new T.TubeGeometry(curve,24,radius*(c.media==='power'?1.3:.8),6,false),new T.MeshStandardMaterial({color:new T.Color(CABLE_STYLE[c.type!]?.color??'#64748b'),roughness:.6,metalness:.05}));
   cord.raycast=()=>{};cord.name=`${c.media} cord ${c.id}`;cord.userData.serviceCableId=c.id;layer.add(cord);
  }
@@ -516,7 +521,7 @@ export function RackScene({
     cam.near=Math.max(.03,dist/400);cam.far=Math.max(60,dist*8);cam.updateProjectionMatrix();controls.maxDistance=Math.max(40,dist*3);controls.minDistance=.3;
     if(!rackView.current){const dir=new T.Vector3(.55,.42,1).normalize(),right=new T.Vector3().crossVectors(dir.clone().negate(),new T.Vector3(0,1,0)).normalize(),tc=c.clone().addScaledVector(right,dist*Math.tan(T.MathUtils.degToRad(cam.fov)/2)*cam.aspect*.22);cam.position.copy(tc).addScaledVector(dir,dist*1.1);controls.target.copy(tc);controls.update();}}}
   const focusProbe=()=>guide.probe();(window as unknown as {__atlas3dFocus?:()=>unknown}).__atlas3dFocus=focusProbe;
-  const blinkers:T.Object3D[]=[];scene.traverse(o=>{if(o.userData?.blinkLed)blinkers.push(o);});
+  const blinkers:T.Object3D[]=[];scene.traverse(o=>{if(o.userData?.blinkLed||o.userData?.portLed)blinkers.push(o);});
   const ordered=verifiedCurves(highlight,curves);
   const pulse=new T.Mesh(new T.SphereGeometry(.038,12,12),new T.MeshBasicMaterial({color:PULSE}));
   pulse.visible=ordered.length>0&&!reduced.matches;
@@ -586,7 +591,7 @@ export function RackScene({
     pulse.position.copy(ordered[seg].getPointAt(u));
    }
    overlay.tick(ts);guideRef.current?.tick(ts);
-   for(const o of blinkers)o.visible=reduced.matches||Math.floor(ts/250)%2===0;
+   for(const o of blinkers)o.visible=ledVisible(o,ts,reduced.matches);
    controls.update();
    renderer.render(scene,cam);perf.tick(ts);
    raf=requestAnimationFrame(draw);
@@ -782,7 +787,7 @@ export function NetworkScene({
      });
     }
     overlay.select(selPortRef.current);
-    blinkers.length=0;equipment.traverse(o=>{if(o.userData?.blinkLed)blinkers.push(o);});
+    blinkers.length=0;equipment.traverse(o=>{if(o.userData?.blinkLed||o.userData?.portLed)blinkers.push(o);});
    }
    for(const {id,selBox} of poses)selBox.visible=id===pick;
    if(renderedBoard===next&&renderedHighlight===lit&&renderedMode===gp.current.cableColorMode)return;
@@ -920,7 +925,7 @@ export function NetworkScene({
     pulse.position.copy(ordered[seg].getPointAt(u));
    }
    overlay.tick(ts);guideRef.current?.tick(ts);
-   for(const o of blinkers)o.visible=reduced.matches||Math.floor(ts/250)%2===0;
+   for(const o of blinkers)o.visible=ledVisible(o,ts,reduced.matches);
    controls.update();
    renderer.render(scene,cam);perf.tick(ts);
    raf=requestAnimationFrame(draw);

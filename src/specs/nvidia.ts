@@ -28,7 +28,7 @@ export const NVIDIA_SPECS:Record<string,DeviceSpec>={
   notes:['Spectrum-4 ASIC: 51.2 Tb/s, 64 × 800G. Spectrum-X = SN5600 + BlueField-3/ConnectX-8 SuperNICs with adaptive routing and congestion control for AI fabrics.','Also runs SONiC.'],
   source:{title:'NVIDIA Spectrum SN5000 Series switches',url:'https://www.nvidia.com/en-us/networking/ethernet-switching/spectrum-sn5000/'},confidence:'approx',approx:['bufferMB','psu','fans','powerW','jumboMtu']},
  'q3400':{vendor:'NVIDIA',model:'Quantum-X800 Q3400',sku:['Q3400-RA'],family:'Quantum-X800',osFamily:'NVOS',licenceTiers:[{name:'NVOS (no feature licence)',unlocks:'All switch features; UFM licensed separately'}],rackUnits:4,airflow:['port-to-power'],
-  psu:{slots:4,options:[{watts:3000,type:'AC'}],redundancy:'N+N hot-swap'},fans:{trays:6,hotSwap:true},powerW:{typical:2200,max:3300},cooling:{type:'air',note:'Q3400-RA is air-cooled; liquid-cooled Quantum-X800 variants exist'},
+  psu:{slots:8,options:[{watts:3000,type:'AC'}],redundancy:'N+N hot-swap (8 PSUs)'},fans:{trays:6,hotSwap:true},powerW:{typical:2200,max:3300},cooling:{type:'air',note:'Q3400-RA is air-cooled; liquid-cooled Quantum-X800 variants exist'},
   ports:[g(72,'OSFP1600',[800],{breakout:'Twin-port OSFP: 2 × 800G XDR per cage (144 ports)',role:'InfiniBand XDR'})],console:'RJ-45',mgmt:'1 × RJ-45 OOB',usb:'1',
   switchingCapacityGbps:115200,features:FS_NVOS_IB,notes:['144 × 800 Gb/s XDR InfiniBand ports over 72 twin-port OSFP cages; 115.2 Tb/s; SHARPv4 in-network computing.'],
   source:{title:'NVIDIA Quantum-X800 InfiniBand platform',url:'https://www.nvidia.com/en-us/networking/products/infiniband/quantum-x800/'},confidence:'approx',approx:['psu','fans','powerW']},

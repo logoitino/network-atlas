@@ -249,3 +249,10 @@ test('re-homing rewrites every next hop / NAT / BGP that referenced the replaced
   const pc=devicesIn(lb,r.site.id).find(d=>d.kind==='workstation'&&/PC/.test(d.name)&&hostAddressOf(d).ip)!;assert.ok(ping(lb,pc.id,'8.8.8.8'),'internet through the re-homed circuits');
  }
 });
+test('city plan: empty world is open terrain (no placeholder park/river/road); hand-placed sites never get a road through them',()=>{
+ const e=cityPlan(blank());assert.equal(e.roads.length,0);assert.equal(e.blocks.length,0);
+ let b=addSite(blank(),'home',{x:0,y:0}).board;b=addSite(b,'commercial',{x:-170,y:290}).board;
+ const p=cityPlan(b);for(const r of p.roads)for(const s of b.sites!)assert.ok(!rectsOverlap({x:Math.min(r.x1,r.x2)-r.w/2+1,y:Math.min(r.y1,r.y2)-r.w/2+1,w:Math.abs(r.x2-r.x1)+r.w-2,h:Math.abs(r.y2-r.y1)+r.w-2},s),'road through a hand-placed site');
+ assert.equal(p.blocks.length,0,'no decorative park/river for a two-site world');
+ const laid=cityPlan(layoutWorld(b));assert.ok(laid.roads.length>0,'tidy city lays streets');
+});

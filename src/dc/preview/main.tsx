@@ -1,4 +1,5 @@
 /* Dev-only harness for screenshots: /src/dc/preview/index.html?mode=floor|3d|setup|planner */
+import '../../cabling.ts'; // load before service.ts: cabling.ts <-> service.ts import cycle (not DC code)
 import {createRoot} from 'react-dom/client';
 import {useState} from 'react';
 import {blank,make,type Board} from '../../board.ts';

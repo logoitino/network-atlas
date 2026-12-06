@@ -123,7 +123,7 @@ test('FBOSS fboss2 show port and set port state',()=>{
  assert.equal(cliPrompt(d,initialCli),'[root@rsw1 ~]#');
  const sp=runLiveCli(b,'mp',initialCli,'fboss2 show port').output;assert.match(sp,/ID\s+Name\s+AdminState\s+LinkState/);assert.match(sp,/eth1\/1\/1\s+Enabled\s+Down/);
  const r=runLiveCli(b,'mp',initialCli,'fboss2 set port eth1/1/1 state disable');assert.deepEqual(r.board.devices[0].disabled,['Fo1']);
- const c=runLiveCli(b,'mp',initialCli,'fboss2 config interface eth1/2/1 address 10.9.0.1/31');assert.equal(c.board.devices[0].net!.ifaces!.Fo2.ip,'10.9.0.1');
+ const c0=runLiveCli(b,'mp',initialCli,'fboss2 config interface eth1/2/1 address 10.9.0.1/31');assert.equal(c0.board.devices[0].net?.ifaces?.Fo2?.ip,undefined,'staged only');assert.match(runLiveCli(b,'mp',c0.session,'fboss2 config session diff').output,/\+.*10\.9\.0\.1\/31/);const c=runLiveCli(b,'mp',c0.session,'fboss2 config session commit');assert.match(c.output,/committed/);assert.equal(c.board.devices[0].net!.ifaces!.Fo2.ip,'10.9.0.1');
  assert.match(runLiveCli(b,'mp',initialCli,'conf t').output,/command not found/);
 });
 

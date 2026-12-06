@@ -238,7 +238,7 @@ const OPS:[RegExp,(b:Board,d:Device,m:RegExpMatchArray,s:CliSession,rt?:NetRunti
  [/^sh(o(w)?)? lldp neighbors?$/,(b,d)=>lldp(b,d)],
  [/^sh(o(w)?)? conf\S*$/,(_b,d)=>`## Last commit: ${new Date().toISOString().replace('T',' ').slice(0,19)} UTC by admin\nversion 23.4R1.9;\n${renderTree(junosSet(d))}`],
  [/^sh(o(w)?)? conf\S* \| display set$/,(_b,d)=>junosSet(d).join('\n')],
- [/^sh(o(w)?)? ver\S*$/,(_b,d)=>[`fpc0:`,'--------------------------------------------------------------------------',`Hostname: ${hostLabel(d)}`,`Model: ${pidOf(d).toLowerCase()}`,'Junos: 23.4R1.9',`JUNOS OS Kernel 64-bit  [20231207.0b3e8fa_builder_stable_12_234]`,'(Simulated lab device)'].join('\n')],
+ [/^sh(o(w)?)? ver\S*$/,(_b,d)=>[`fpc0:`,'--------------------------------------------------------------------------',`Hostname: ${hostLabel(d)}`,`Model: ${pidOf(d).toLowerCase()}`,'Junos: 23.4R1.9',`JUNOS OS Kernel 64-bit  [20231207.0b3e8fa_builder_stable_12_234]`].join('\n')],
  [/^sh(o(w)?)? chassis environment$/,(b,d)=>P.junosChassisEnv(b,d)],
  [/^sh(o(w)?)? chassis alarms$/,(b,d)=>P.junosAlarms(b,d)],
  [/^sh(o(w)?)? system alarms$/,(b,d)=>P.junosAlarms(b,d)],

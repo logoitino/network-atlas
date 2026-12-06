@@ -26,12 +26,15 @@ import {portProfile} from '../switching.ts';
 import {macFor,portMaxRate} from '../portTelemetry.ts';
 import {realPortName} from '../references.ts';
 import type {PduKind,RouteEntry,SimEvent,StpPortRole,StpResult} from './types.ts';
-import {isIp,ip2n,netOf,sameNet,wildcardMatch,maskLen,defaultMask} from './ip.ts';
+import {isIp,ip2n,n2ip,netOf,sameNet,wildcardMatch,maskLen,defaultMask} from './ip.ts';
 import {headers,type Pdu} from './pdu.ts';
 import {limitsOf,poePlan,copperCap,specVersion,type PoeGrant} from './limits.ts';
 import {linkPhys,copperLength as physCopper,thermalIssues,type PhysIssue} from './phys.ts';
 import {faultOn,faultsOf} from './faults.ts';
 import {specFor} from '../specs/index.ts';
+import {scopeMemo} from '../hardware.ts';
+import {ipsecOf,wgOf,ipsecMatch,wgMatch} from './vpn.ts';
+import type {IpsecTunnel,HaCfg} from './types.ts';
 
 export const BCAST='ff:ff:ff:ff:ff:ff';
 export const HOST_KINDS=new Set(['workstation','server','ap','phone']);
@@ -55,7 +58,7 @@ const mergeHops=(a:Adj[],b:Adj[])=>{const m=[...a];for(const x of b)if(!m.some(y
 export type Ep={dev:Device;port:string};
 export type Link={id:string;cables:string[];a:Ep;b:Ep;up:boolean;reason:string;speed:number;stack:boolean;/** surviving share of line rate (CRC retransmits, collisions, throttling) */eff?:number;wifi?:{ssid:string;vlan:number};members?:{a:string;b:string;cable:string}[];channel?:number};
 export type Chan={dev:string;id:number;protocol:'LACP'|'PAgP'|'none';members:{port:string;state:'P'|'I'|'s'|'D'|'H'}[];layer:'L2'|'L3';up:boolean;peer?:string};
-export type L3If={key:string;dev:Device;name:string;kind:'nic'|'phys'|'sub'|'svi'|'loop';port?:string;vlan?:number;ip?:string;mask?:string;mac:string;up:boolean;admin:boolean;speed:number;cost?:number;helper?:string[];method:'manual'|'DHCP'|'unset';vip?:boolean};
+export type L3If={key:string;dev:Device;name:string;kind:'nic'|'phys'|'sub'|'svi'|'loop'|'tun';port?:string;vlan?:number;ip?:string;mask?:string;mac:string;up:boolean;admin:boolean;speed:number;cost?:number;helper?:string[];method:'manual'|'DHCP'|'unset';vip?:boolean};
 export type StpState={role:StpPortRole['role'];state:StpPortRole['state'];cost:number;reason?:string};
 export type Adj={me:L3If;nbr:L3If;area:number;state:'FULL'|'2WAY';role:'DR'|'BDR'|'DROTHER'|'-';myRole:'DR'|'BDR'|'DROTHER'|'-';dr:string;bdr:string;priority:number};
 export type Vtep={peer:Device;vni:number;vlan:number;remoteVlan:number;src:string;dst:string;mtu:number};
@@ -117,7 +120,7 @@ export function classify(d:Device,p:string,tag:number|null):number|string{
 }
 const carries=(d:Device,p:string,v:number)=>egressTag(d,p,v)!==undefined;
 const stpCost=(speed:number)=>speed>=20000?1:speed>=10000?2:speed>=1000?4:speed>=100?19:100;
-export const ospfCostOf=(i:L3If)=>i.cost??Math.max(1,Math.floor(100/Math.max(1,i.speed)));
+export const ospfCostOf=(i:L3If)=>i.cost??Math.max(1,Math.floor(((i.dev.net?.ospf as {refBw?:number}|undefined)?.refBw??100)/Math.max(1,i.speed))); // auto-cost reference-bandwidth (Mb/s)
 
 /** Hardware agent hooks (Device.hw, read defensively): all PSUs failed → device down; a removed module takes its ports down. */
 export function hwDown(d:Device,port:string):string{const hw=(d as unknown as {hw?:{modules?:{slot?:string;id?:string;removed?:boolean;present?:boolean;ports?:string[]}[]}}).hw;if(!hw)return '';
@@ -210,6 +213,31 @@ function buildLinks(b:Board){
  return links;
 }
 
+/** IPsec configuration match, trying our NAT'd public addresses too (NAT-T: the peer is configured with the address it sees). */
+export function tunnelCfgMatch(b:Board,d:Device,t:IpsecTunnel){let m=ipsecMatch(b,d,t);if(!m.reason||!/no IPsec peer configured/.test(m.reason))return m;
+ for(const x of b.devices)if(x.id!==d.id&&x.net?.nat)for(const f of Object.values(x.net.ifaces??{}))if((f as {nat?:string;ip?:string}).nat==='outside'&&(f as {ip?:string}).ip){const r=ipsecMatch(b,d,t,(f as {ip:string}).ip);if(!r.reason)return r;}
+ return m;}
+export type HaRole={role:'active'|'passive'|'standalone';group:string;peer?:string;reason:string;split?:boolean;hb:string[];pickup:boolean};
+const haLast=new Map<string,string>(),haFailovers=new Map<string,number>();
+export const haFailoverCount=(g:string)=>haFailovers.get(g)??0;
+/** HA election: eligible = powered and every monitored port up; highest priority wins (ties: lowest system MAC);
+    without preempt the current active keeps the role; heartbeat links down while both run → split brain (both active). */
+export function haRoles(b:Board,linkUp:(d:Device,p:string)=>boolean):Map<string,HaRole>{const out=new Map<string,HaRole>(),groups=new Map<string,Device[]>();
+ for(const d of b.devices){const h=d.net?.ha as HaCfg|undefined;if(h?.group&&h.mode==='active-passive')groups.set(h.group,[...(groups.get(h.group)??[]),d]);}
+ for(const [g,ms] of groups){const cfg=(d:Device)=>d.net!.ha as HaCfg;const pickup=(d:Device)=>cfg(d).sessionPickup??(cfg(d).vendor==='unifi'||(cfg(d).vendor==='panos'&&cfg(d).hbPorts.length>=2));
+  if(ms.length<2){for(const d of ms)out.set(d.id,{role:'standalone',group:g,reason:'no HA peer found (check group-id / cluster name)',hb:cfg(d).hbPorts,pickup:pickup(d)});continue;}
+  const why=(d:Device)=>!deviceOnline(d)?'powered off':(cfg(d).monitorPorts??[]).find(p=>!linkUp(d,p))?`monitored port ${(cfg(d).monitorPorts??[]).find(p=>!linkUp(d,p))} down`:undefined;
+  const elig=ms.filter(d=>!why(d)),pw=(x:string|undefined,y:string|undefined)=>x!==undefined&&y!==undefined&&x===y;
+  const hbUp=ms.every(d=>cfg(d).hbPorts.some(p=>linkUp(d,p)))&&ms[0]&&cfg(ms[0]).hbPorts.length>0;
+  const auth=ms.every(d=>pw(cfg(d).password,cfg(ms[0]).password)||(cfg(d).password===undefined&&cfg(ms[0]).password===undefined));
+  const rank=[...elig].sort((x,y)=>cfg(y).priority-cfg(x).priority||(macFor(x.id,'bridge')<macFor(y.id,'bridge')?-1:1));
+  let act=rank[0];const last=haLast.get(g);const lastD=elig.find(d=>d.id===last);if(lastD&&act&&lastD.id!==act.id&&!cfg(act).preempt)act=lastD;if(act){if(last&&last!==act.id)haFailovers.set(g,(haFailovers.get(g)??0)+1);haLast.set(g,act.id);}
+  const split=elig.length>=2&&(!hbUp||!auth);
+  for(const d of ms){const peer=ms.find(x=>x.id!==d.id)?.id;const r=why(d);
+   if(r){out.set(d.id,{role:'passive',group:g,peer,reason:`not eligible: ${r}`,hb:cfg(d).hbPorts,pickup:pickup(d)});continue;}
+   if(split){out.set(d.id,{role:'active',group:g,peer,split:true,reason:!auth?'HA password mismatch: the peers never form a cluster — both act as primary (split brain)':'heartbeat lost while both units run — both act as primary (split brain)',hb:cfg(d).hbPorts,pickup:pickup(d)});continue;}
+   out.set(d.id,{role:d.id===act?.id?'active':'passive',group:g,peer,reason:d.id===act?.id?(lastD&&lastD.id===d.id&&rank[0].id!==d.id?'active (no preempt: keeps the role)':`active (priority ${cfg(d).priority})`):`standby (priority ${cfg(d).priority})`,hb:cfg(d).hbPorts,pickup:pickup(d)});}}
+ return out;}
 function buildIfs(b:Board,peer:Ctx['peer']){
  const out=new Map<string,L3If[]>();
  const linkUp=(d:Device,p:string)=>!!peer.get(pk(d.id,p))?.link.up;
@@ -229,6 +257,9 @@ function buildIfs(b:Board,peer:Ctx['peer']){
    continue;
   }
   for(const [k,l] of Object.entries(d.net?.loopbacks??{}))if(isIp(l.ip))list.push({key:pk(d.id,'Loopback'+k),dev:d,name:'Loopback'+k,kind:'loop',ip:l.ip,mask:isIp(l.mask)?l.mask:'255.255.255.255',mac:'',up:on&&!l.shutdown,admin:!l.shutdown,speed:8000000,cost:1,method:'manual'});
+  // tunnel interfaces: IPsec VTI (tunnelIp) and WireGuard (address) — line protocol up only when the peer configuration matches
+  for(const t of ipsecOf(d))if(t.kind==='vti'&&t.tunnelIp&&isIp(t.tunnelIp.ip)){const m=tunnelCfgMatch(b,d,t);list.push({key:pk(d.id,'tun:'+t.name),dev:d,name:t.name,kind:'tun',ip:t.tunnelIp.ip,mask:isIp(t.tunnelIp.mask)?t.tunnelIp.mask:'255.255.255.252',mac:'',up:on&&!t.shutdown&&!m.reason,admin:!t.shutdown,speed:1000,cost:1000,method:'manual'});}
+  for(const w of wgOf(d))if(isIp(w.address?.ip)){const up=w.peers.some(pp=>!wgMatch(b,d,w,pp).reason);list.push({key:pk(d.id,'tun:'+w.iface),dev:d,name:w.iface,kind:'tun',ip:w.address.ip,mask:isIp(w.address.mask)?w.address.mask:'255.255.255.0',mac:'',up:on&&up,admin:true,speed:1000,cost:1000,method:'manual'});}
   if(d.kind==='router'||d.kind==='firewall'){for(const p of ports(d)){const i=phys(p);list.push(i);subs(p,i);}continue;}
   if(d.kind==='switch'){
    for(const p of ports(d))if(!isL2Port(d,p)){const i=phys(p);list.push(i);subs(p,i);}
@@ -246,6 +277,9 @@ function buildIfs(b:Board,peer:Ctx['peer']){
   for(const [g,x] of Object.entries(sb??{})){if(!isIp(x.ip))continue;const k=`${g}|${x.ip}|${netOf(i.ip,i.mask)}`;const arr=groups.get(k)??[];arr.push({i,prio:x.priority??100});groups.set(k,arr);}}
  for(const [k,arr] of groups){const win=arr.sort((a,b)=>b.prio-a.prio||ip2n(b.i.ip!)-ip2n(a.i.ip!))[0];const [g,vip]=k.split('|');
   out.get(win.i.dev.id)!.push({...win.i,key:win.i.key+'#hsrp'+g,ip:vip,mac:'00:00:0c:07:ac:'+Number(g).toString(16).padStart(2,'0').slice(-2),vip:true,helper:undefined});}
+ // HA clusters (FortiGate FGCP, PAN-OS active/passive, UniFi Shadow Mode): only the active member forwards; the passive
+ // keeps its data interfaces silent (no ARP, no routing) until it takes over
+ for(const [dev,st] of haRoles(b,linkUp))if(st.role==='passive'){const l=out.get(dev);if(l)for(const i of l)if(!(i.port&&st.hb.includes(i.port))&&i.kind!=='loop')i.up=false;}
  return out;
 }
 /** Stack neighbours: the legacy backplane flag plus StackWise/Virtual-Chassis stacking cables with carrier. */
@@ -532,7 +566,13 @@ function buildRouting(c:Ctx){
   if(isRouterDev(d)){
    // IOS: a next hop inside a subnet of one of our own interfaces is resolved only by that interface — if it is down the
    // static is withdrawn (never recursed through the default). Other next hops resolve recursively, order-independent.
-   const todo=(d.net?.routes??[]).filter(s=>isIp(s.prefix)&&isIp(s.mask)&&isIp(s.nextHop)&&!staticOnDownIf(c,d,s.nextHop));
+   // routes via a tunnel interface (VTI / FortiOS phase1 interface / st0.0 / wg0): installed while the tunnel is up
+   for(const s of d.net?.routes??[]){if(!s.iface||!isIp(s.prefix)||!isIp(s.mask))continue;const ti=(c.ifs.get(d.id)??[]).find(i=>i.kind==='tun'&&i.name===s.iface);if(!ti?.up)continue;
+    list.push({code:s.prefix==='0.0.0.0'&&s.mask==='0.0.0.0'?'S*':'S',prefix:netOf(s.prefix,s.mask),mask:s.mask,...(isIp(s.nextHop)&&s.nextHop!=='0.0.0.0'?{nextHop:s.nextHop}:{}),iface:ti.name,ad:s.ad??1,metric:0});}
+   for(const w of wgOf(d)){const ti=(c.ifs.get(d.id)??[]).find(i=>i.kind==='tun'&&i.name===w.iface);if(!ti?.up)continue;
+    for(const pp of w.peers){if(wgMatch(c.b,d,w,pp).reason)continue;for(const a of pp.allowedIps){const [pfx,l]=a.split('/');const n=Number(l??32);if(!isIp(pfx)||n<0||n>32)continue;const m=n===0?'0.0.0.0':n2ip((0xffffffff<<(32-n))>>>0);
+     if(list.some(r=>r.code==='C'&&r.prefix===netOf(pfx,m)&&r.mask===m))continue;list.push({code:n===0?'S*':'S',prefix:netOf(pfx,m),mask:m,iface:w.iface,ad:1,metric:0});}}}
+   const todo=(d.net?.routes??[]).filter(s=>!s.iface&&isIp(s.prefix)&&isIp(s.mask)&&isIp(s.nextHop)&&!staticOnDownIf(c,d,s.nextHop));
    let added=true;const done=new Set<number>();
    while(added){added=false;todo.forEach((s,i)=>{if(done.has(i))return;const pfx=netOf(s.prefix,s.mask);const iface=viaIf(list.filter(r=>!(r.prefix===pfx&&r.mask===s.mask&&r.code!=='C')),s.nextHop);if(!iface)return;
     list.push({code:s.prefix==='0.0.0.0'&&s.mask==='0.0.0.0'?'S*':'S',prefix:pfx,mask:s.mask,nextHop:s.nextHop,iface,ad:s.ad??1,metric:0});done.add(i);added=true;});}}
@@ -550,7 +590,9 @@ function buildRouting(c:Ctx){
  const cfgNbrs=(d:Device)=>(d.net!.bgp!.neighbors??[]).filter(n=>isIp(n.ip));
  type BR={prefix:string;mask:string;path:number[];nh?:string;iface?:string;ibgp:boolean};
  const loc=new Map<string,Map<string,BR>>();
- for(const d of bgpRouters){const m=new Map<string,BR>();for(const n of d.net!.bgp!.networks??[])if(isIp(n.prefix)&&isIp(n.mask)&&pre.get(d.id)!.some(r=>r.prefix===n.prefix&&r.mask===n.mask&&r.code!=='L'))m.set(n.prefix+'/'+n.mask,{prefix:n.prefix,mask:n.mask,path:[],ibgp:false});loc.set(d.id,m);}
+ for(const d of bgpRouters){const m=new Map<string,BR>();for(const n of d.net!.bgp!.networks??[])if(isIp(n.prefix)&&isIp(n.mask)&&pre.get(d.id)!.some(r=>r.prefix===n.prefix&&r.mask===n.mask&&r.code!=='L'))m.set(n.prefix+'/'+n.mask,{prefix:n.prefix,mask:n.mask,path:[],ibgp:false});
+  {const rd=(d.net!.bgp as {redistribute?:string[]}).redistribute??[];if(rd.length)for(const r of pre.get(d.id)!){const ok=(rd.includes('connected')&&r.code==='C')||(rd.includes('static')&&r.code==='S')||(rd.includes('ospf')&&/^O/.test(r.code));if(ok&&!m.has(r.prefix+'/'+r.mask))m.set(r.prefix+'/'+r.mask,{prefix:r.prefix,mask:r.mask,path:[],ibgp:false});}} // redistribute connected|static|ospf
+  loc.set(d.id,m);}
  for(let round=0;round<12;round++){let changed=false;
   for(const d of bgpRouters)for(const s of sessions.get(d.id)!){const peerLoc=loc.get(s.peer.id)!,myAs=d.net!.bgp!.asn,peerAs=s.peer.net!.bgp!.asn;
    for(const [k,r] of peerLoc){if(r.ibgp&&!s.ebgp)continue;const path=s.ebgp?[peerAs,...r.path]:r.path;if(path.includes(myAs))continue;const cur=loc.get(d.id)!.get(k);
@@ -660,10 +702,10 @@ export function stackOf(b:Board,deviceId:string):StackInfo|undefined{const d=at(
  return {id:ord[0].id,members:ord.map((m,i)=>({device:m.id,number:nums.get(m.id)??i+1,role:i===0?'active':i===1?'standby':'member'})),ring:cables>=ms.length&&ms.length>2?'full':cables>=ms.length-1&&cables?'half':'none',via:cables&&bp?'mixed':cables?'cable':'backplane'};}
 /** Stack member number (1-based) of a switch, or 1 when standalone — the leading digit of its port names (Gi2/0/1). */
 export function stackMemberNumber(b:Board,deviceId:string):number{return stackOf(b,deviceId)?.members.find(m=>m.device===deviceId)?.number??1;}
-export function buildCtx(b:Board):Ctx{return withBoardCache(b,()=>buildCtxRaw(b));}
+export function buildCtx(b:Board):Ctx{return withBoardCache(b,()=>scopeMemo(b,'net:ctx',()=>buildCtxRaw(b)));} /* one build per board per scope: the signature JSON is the expensive part */
 function buildCtxRaw(b:Board):Ctx{
  useLanes(b);STACK_MASTER=new Map();STACK_NO=stackNumbers(b);
- const sig=specVersion()+'|'+JSON.stringify(b);const hit=memo.get(sig);if(hit&&hit.b===b)return hit;if(hit){hit.b=b;return hit;}
+ const sig=specVersion()+'|'+JSON.stringify(b)+(haLast.size?'|ha:'+JSON.stringify([...haLast]):''); /* HA election without preempt depends on who was active before */const hit=memo.get(sig);if(hit&&hit.b===b)return hit;if(hit){hit.b=b;return hit;}
  const links=buildLinks(b),peer=new Map<string,{link:Link;peer:Ep}>(),stackPorts=new Map<string,string[]>(),errDisabled=new Set<string>();
  const {channels,memberUp}=bundleChannels(links);
  // BPDU guard: a guarded port that hears BPDUs from a switch port goes err-disabled.
@@ -681,6 +723,6 @@ for(const list of ifs.values())for(const i of list)if(i.mac)macOwners.set(i.mac,
  for(const l of links){if(l.stack||!l.up)continue;const [x,y]=[l.a,l.b];if(x.dev.kind!=='switch'||y.dev.kind!=='switch'||!isL2Port(x.dev,x.port)||!isL2Port(y.dev,y.port))continue;const px=portProfile(x.dev,x.port),py=portProfile(y.dev,y.port);if(px.mode==='trunk'&&py.mode==='trunk'&&nativeOf(x.dev,x.port)!==nativeOf(y.dev,y.port))c.pvidMismatch.push({dev:x.dev.id,port:x.port,native:nativeOf(x.dev,x.port),peer:y.dev.id,peerPort:y.port,peerNative:nativeOf(y.dev,y.port)});}
  c.topo=links.map(l=>l.id+(l.up?'1':'0')).join()+'|'+JSON.stringify(b.devices.filter(d=>d.kind==='switch').map(d=>[d.id,d.vlan,d.portProfiles,d.net?.ifaces,d.net?.stp]))+'|'+s.res.ports.filter(p=>p.state!=='forwarding').map(p=>p.device+p.port+p.vlan).join();
  buildRouting(c);c.vteps=buildVteps(c);
- if(memo.size>8)memo.delete(memo.keys().next().value!);
+ if(memo.size>24)memo.delete(memo.keys().next().value!); /* room for the per-site views the build planner inspects */
  memo.set(sig,c);return c;
 }

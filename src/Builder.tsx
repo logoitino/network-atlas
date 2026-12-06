@@ -58,6 +58,12 @@ import {SPECS} from './specs/data';
 import {BulkPortPanel} from './ui/BulkPortPanel';
 import {NextStepCard} from './ui/NextStepCard';
 import {capacityReport} from './capacity';
+import {springElement,SPRING,reducedMotion as motionReduced,monitorFrames} from './motion/index';
+import {cableMech,negotiationMs,heldCablePath} from './motion/cable';
+import {ConnectorHead} from './ui/dnd/ConnectorHead';
+import {LinkFxLayer,LINK_FX_WINDOW_MS,type LinkFxItem,type UnplugItem} from './ui/dnd/LinkFx';
+import {procedureFor} from './learn/procedures';
+import {CoachMark,COACH_TEXT,coachSeen,markCoach,type CoachKind} from './ui/dnd/CoachMark';
 import {TeachingToast} from './ui/TeachingToast';
 import {Tour} from './ui/Tour';
 import {explainChange,type TeachingCard} from './learn/moments';
@@ -103,6 +109,10 @@ const STORE='network-atlas-builder-v1';let loadError='';
 /** Never silently drop a saved workspace: keep the raw copy and say why it could not load. */
 function read(){let s:string|null=null;try{s=localStorage.getItem(STORE);return s?parseBoard(s):blank();}catch(e){if(s){try{localStorage.setItem(STORE+'-recovery',s);}catch{/* full */}}loadError=`Your saved workspace could not be opened (${(e as Error).message}). A copy was kept as a recovery file; export it from Sample, save and import.`;return blank();}}
 
+/** A throwaway Device for a library item (ghost faceplate, live rack-fit checks); never added to the board. */
+function libDevice(item:LibraryItem):Device{return {...make(item.kind,0),name:item.label,...(item.model.startsWith('reference:')?{reference:item.model.slice(10) as Reference,modelKey:undefined}:{modelKey:item.model as Device['modelKey']})};}
+/** The cable a port-to-port drag is carrying, by the source jack (exact type is chosen on drop). */
+function wireType(d:Device,p:string):CableType{const pm=portMedium(d,p);if(pm==='copper')return 'cat6-ethernet';const c=endpointConnectorText(d,p);return /QSFP/i.test(c)?'qsfp28-dac':'om4-lc-lc';}
 export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'world';career?:boolean;onNavigate?:(p:'network'|'datacenter'|'world')=>void}){
  const worldMode=viewProp==='world',view:'network'|'dc'=worldMode?'network':viewProp;
  const [tools,setTools]=useState(true),[chosenCable,setChosenCable]=useState(''),[board,setBoard]=useState(read),[undoBoard,setUndoBoard]=useState<Board|null>(null),[pick,setPick]=useState(''),[kind,setKind]=useState<Kind>('switch'),[modelChoice,setModelChoice]=useState('c9300-48p'),[tool,setTool]=useState<Step>('device'),[notice,note]=useState('Add your equipment, or start wiring practice.'),[saved,setSaved]=useState(true),[three,setThree]=useState(false),[net3d,setNet3d]=useState(false),[chassisOpen,setChassisOpen]=useState(false),[liveOpen,setLiveOpen]=useState(false),[initialDisassemble,setInitialDisassemble]=useState(0),[hover,setHover]=useState<HoverAnchor|null>(null),[quickTools,setQuickTools]=useState(false),[stageWidth,setStageWidth]=useState(1100),[cam2d,setCam2d]=useState({x:0,y:0,zoom:1}),[rackName,setRackName]=useState(''),[height,setHeight]=useState(24),[placement,setPlacement]=useState(''),[unit,setUnit]=useState('1'),[stackTarget,setStackTarget]=useState(''),[file,setFile]=useState<Board|null>(null),[fileMessage,setFileMessage]=useState('');
@@ -111,6 +121,15 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  const [multi,setMulti]=useState<string[]>([]),[guides,setGuides]=useState<{x?:number;y?:number}[]>([]),[marquee,setMarquee]=useState<{x0:number;y0:number;x1:number;y1:number}|null>(null),[hoverDev,setHoverDev]=useState(''),[layoutUndo,setLayoutUndo]=useState<Board|null>(null),[dragId,setDragId]=useState('');
  const [pendingCable,setPendingCable]=useState<{type:CableType;from:Endpoint|null}|null>(null),[cablePt,setCablePt]=useState<{x:number;y:number}|null>(null),[cableGhost,setCableGhost]=useState<{type:CableType;x:number;y:number}|null>(null),[cliQueue,setCliQueue]=useState<{id:number;lines:string[]}|null>(null),[hover3d,setHover3d]=useState<HoverAnchor|null>(null);
  const cableDrag=useRef<{type:CableType;pid:number;sx:number;sy:number;moved:boolean}|null>(null);
+ // Drag & motion: first-use coach mark, spring settle target, and a clock tick while link LEDs negotiate.
+ const [dndCoach,setDndCoach]=useState<{kind:CoachKind;title:string;body:string}|null>(null),[settle,setSettle]=useState(''),[,setFxTick]=useState(0);
+ const unplugged=useRef<{c:Cable;t:number}[]>([]),prevCables=useRef<Map<string,Cable>|null>(null);
+ const ghostEl=useRef<HTMLDivElement>(null),ghostKey=useRef(''),[portFlash,setPortFlash]=useState<{e:Endpoint;why:string;n:number}|null>(null);
+ /** First-use coach: the learn library's real procedure (first steps) when one matches, plus the per-cable handling note. */
+ function showCoach(kind:CoachKind,title:string,body:string,ctx?:Parameters<typeof procedureFor>[0]){if(coachSeen(kind))return;markCoach(kind);
+  let b=body;try{const pr=ctx?procedureFor({...ctx,board}):undefined;if(pr)b=`${body} Full procedure: ${pr.title} (Learn → Procedures).`;}catch{/* built-in note only */}const t=title;
+  setDndCoach({kind,title:t,body:b});}
+ function coachForCable(t:CableType){const m=cableMech(t),k=('cable:'+(m.medium==='fibre'?'fibre':m.medium)) as CoachKind;showCoach(k,`Carrying ${m.label}`,m.procedure,{action:m.medium==='power'?'power-cord':m.medium==='console'?'console':'plug-cable',cableType:t});}
  const [hoverPort,setHoverPort]=useState<Endpoint|null>(null),[paletteOpen,setPaletteOpen]=useState(false),[helpOpen,setHelpOpen]=useState(false);
  const keysRef=useRef<{zoom:()=>void;fit:()=>void;mode:(m:ToolMode)=>void;guide:()=>void;traffic:()=>void;planner:()=>void;health:()=>void;open:()=>void;save:()=>void;exportPack:()=>void;osi:()=>void;undo:()=>void;redo:()=>void}>({undo:()=>{},redo:()=>{},osi:()=>{},exportPack:()=>{},health:()=>{},zoom:()=>{},fit:()=>{},mode:()=>{},guide:()=>{},traffic:()=>{},planner:()=>{},open:()=>{},save:()=>{}});
  const rt=useMemo(()=>createRuntime(),[]);
@@ -161,7 +180,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  const traffic=useMemo(()=>{if(!trafficOn||!liveFlows.length)return null;try{return simulateTraffic(board,liveFlows);}catch{return null;}},[trafficOn,liveFlows,board]);
  useEffect(()=>{setTrafficSnapshot(traffic);},[traffic]);
  const tween=useRef(0),marqueeRef=useRef<{pid:number;x0:number;y0:number}|null>(null);
- const [dcDrag,setDcDrag]=useState<{id:string;x:number;y:number}|null>(null),[focus,setFocus]=useState<MapFocus|null>(null),[wireDrag,setWireDrag]=useState<{from:Endpoint;x:number;y:number}|null>(null),[ghost,setGhost]=useState<{item:LibraryItem;x:number;y:number}|null>(null),[libOpen,setLibOpen]=useState(()=>typeof window==='undefined'||window.innerWidth>860),[libQuery,setLibQuery]=useState(''),[mapSize,setMapSize]=useState({w:1100,h:520});
+ const [dcDrag,setDcDrag]=useState<{id:string;x:number;y:number}|null>(null),[focus,setFocus]=useState<MapFocus|null>(null),[wireDrag,setWireDrag]=useState<{from:Endpoint;x:number;y:number}|null>(null),[ghost,setGhost]=useState<{item:LibraryItem;x:number;y:number;sx?:number;sy?:number;kb?:boolean}|null>(null),[libOpen,setLibOpen]=useState(()=>typeof window==='undefined'||window.innerWidth>860),[libQuery,setLibQuery]=useState(''),[mapSize,setMapSize]=useState({w:1100,h:520});
  const wireRef=useRef<{from:Endpoint;pid:number;sx:number;sy:number;moved:boolean;busy:boolean}|null>(null),paletteDrag=useRef<{item:LibraryItem;pid:number;sx:number;sy:number;moved:boolean}|null>(null),mapStage=useRef<HTMLDivElement>(null);
  const canvasRef=useRef<HTMLElement>(null),dockScroll=useRef<HTMLElement>(null),diagram=useRef<SVGSVGElement>(null),drag=useRef<{id:string;dev:string;pid:number;dx:number;dy:number;sx:number;sy:number;moved:boolean;group:{id:string;x:number;y:number}[];px:number;py:number}|null>(null),panDrag=useRef<{pid:number;sx:number;sy:number;cx:number;cy:number;moved:boolean}|null>(null),hoverTimer=useRef<number>(0),ticket=useRef(0);
  const d=at(board,pick),inspected=board.cables.find(c=>c.id===chosenCable),coach=hardwareCoach(board,d);
@@ -451,7 +470,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
   if(slot===null){if(dev.rack)patch(id,{rack:'',unit:1},`${dev.name} moved to the staging bench (not racked). Its cables stay connected.`);return;}
   if(typeof slot==='string'){note(slot);return;}
   const u=deviceUnits(dev),r=board.racks.find(x=>x.id===slot.rack)!;
-  patch(id,{rack:slot.rack,unit:slot.unit},`Mounted ${dev.name} in ${r.name} at U${slot.unit}${u>1?`–U${slot.unit+u-1}`:''}. Its cables stay connected.`);
+  patch(id,{rack:slot.rack,unit:slot.unit},`Mounted ${dev.name} in ${r.name} at U${slot.unit}${u>1?`–U${slot.unit+u-1}`:''}. Its cables stay connected.`);setSettle(id);
  }
  function autoRack(){
   if(!board.racks.length)return note('Add a rack first.');
@@ -465,7 +484,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
   update(next,placed?`Racked ${placed} device${placed===1?'':'s'} top-down. Drag any of them to change the rack unit.`:'Nothing to rack: staged gear is already racked, not rack-mountable, or the racks are full.');
  }
  function quickRack(std:'eia19'|'orv3'='eia19'){if(board.racks.length>=12)return note('Up to 12 racks.');const n=`${std==='orv3'?'ORv3':'Rack'} ${String.fromCharCode(65+board.racks.length)}`;update({...board,racks:[...board.racks,{id:key(),name:n,units:24,...(std==='orv3'?{standard:'orv3' as const}:{})}]},`Added ${n} (24${std==='orv3'?' OU Open Rack V3, 21-inch bay':'U'}). Drag gear from the palette or the staging bench into it.`);}
- function addDevice(k:Kind,pos?:{x:number;y:number},model?:string){
+ function addDevice(k:Kind,pos?:{x:number;y:number},model?:string):string|undefined{
   if(board.devices.length>=MAX_DEVICES){note(`The lab supports up to ${MAX_DEVICES} devices per workspace.`);return;}
   const x=make(k,board.devices.length);
   x.name=`${catalog[k].name} ${board.devices.filter(v=>v.kind===k).length+1}`;
@@ -487,6 +506,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
   if(view==='dc'&&pos){const slot=rackSlotAt(x,pos.x,pos.y,board);if(typeof slot==='string')note(slot);else if(slot){x.rack=slot.rack;x.unit=slot.unit;}}
   update({...board,devices:[...board.devices,x]},`${k==='router'&&!isUnifi(x)?'Router interfaces start shut down, as on real IOS-XE — use no shutdown (Config tab or CLI). ':''}Added ${x.name}${x.rack?` in ${board.racks.find(r=>r.id===x.rack)?.name} at U${x.unit}`:''}. ${board.devices.length?'Drag from one of its port dots to another device to cable it.':'Add a second device, then drag between port dots to cable them.'}`);
   setPick(x.id);setConfigPort('');setChassisOpen(false);setPlacement('');setUnit('1');setFocus(null);
+  return x.id;
  }
  function add(){addDevice(kind);setTool('device');}
 
@@ -568,8 +588,10 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
   const r=svg.getBoundingClientRect();
   if(clientX<r.left||clientX>r.right||clientY<r.top||clientY>r.bottom){note('Drop equipment on the map to place it.');return;}
   const pt=svg.createSVGPoint();pt.x=clientX;pt.y=clientY;const m=svg.getScreenCTM();
-  const at2=m?pt.matrixTransform(m.inverse()):pt;addDevice(k,{x:at2.x,y:at2.y},item.model);
+  const at2=m?pt.matrixTransform(m.inverse()):pt;const id=addDevice(k,{x:at2.x,y:at2.y},item.model);if(id)setSettle(id);
  }
+ /** Client (screen) point → diagram user units, for live drop validation while dragging from the palette. */
+ function clientToSvg(clientX:number,clientY:number):{x:number;y:number}|null{const svg=diagram.current,m=svg?.getScreenCTM();if(!svg||!m)return null;const pt=svg.createSVGPoint();pt.x=clientX;pt.y=clientY;const q=pt.matrixTransform(m.inverse());return {x:q.x,y:q.y};}
  function selectConnectPort(id:string,port:string){
   const e={device:id,port};
   if(!connecting){openPort(e);return;}
@@ -614,7 +636,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
   setPendingCable({type,from:null});
   if(!id){note(`Holding ${CABLE_TYPES[type].label}: click a highlighted port, or press Esc to put it back.`);return;}
   const i=id.lastIndexOf(':'),e={device:id.slice(0,i),port:id.slice(i+1)},acc=acceptsCable(board,e,type);
-  if(!acc.ok){note(acc.reason);return;}
+  if(!acc.ok){note(acc.reason);setPortFlash({e,why:acc.reason,n:Date.now()});return;}
   setPendingCable({type,from:e});note(`${CABLE_TYPES[type].label} plugged into ${endpointLabel(board,e)}${acc.optic?` (seats ${acc.optic==='DAC'?'the DAC plug':`an ${acc.optic} optic`})`:''}. Now click the far-end port.`);
  }
  function exportBoard(){const url=URL.createObjectURL(new Blob([serializeBoard(board,2)],{type:'application/json'}));const link=document.createElement('a');link.href=url;link.download='network-atlas-layout.json';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
@@ -674,17 +696,34 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
          {verified&&!down&&!reduceMotion&&<circle r="4.5" className="flow-dot"><animateMotion dur="1.3s" repeatCount="indefinite" path={route}/></circle>}
         </g>;
        })}</>;
- function trayItemProps(item:LibraryItem){return {
+ function trayItemProps(item:LibraryItem){
+  const startCoach=()=>view==='dc'?showCoach('rack',COACH_TEXT.rack.title,COACH_TEXT.rack.body,{action:'drag-to-rack'}):showCoach('device',COACH_TEXT.device.title,COACH_TEXT.device.body);
+  const kbMove=(g:NonNullable<typeof ghost>,x:number,y:number)=>{const r=mapStage.current?.getBoundingClientRect();if(!r)return;const nx=Math.max(8,Math.min(r.width-8,x)),ny=Math.max(8,Math.min(r.height-8,y)),q=clientToSvg(r.left+nx,r.top+ny);setGhost({...g,x:nx,y:ny,sx:q?.x,sy:q?.y});};
+  return {
   onPointerDown:(e:React.PointerEvent<HTMLButtonElement>)=>{if(e.button!==0)return;paletteDrag.current={item,pid:e.pointerId,sx:e.clientX,sy:e.clientY,moved:false};e.currentTarget.setPointerCapture(e.pointerId);},
-  onPointerMove:(e:React.PointerEvent<HTMLButtonElement>)=>{const g2=paletteDrag.current;if(!g2||g2.pid!==e.pointerId)return;if(!g2.moved&&Math.hypot(e.clientX-g2.sx,e.clientY-g2.sy)<6)return;g2.moved=true;const r=mapStage.current?.getBoundingClientRect();if(r)setGhost({item:g2.item,x:e.clientX-r.left,y:e.clientY-r.top});},
+  onPointerMove:(e:React.PointerEvent<HTMLButtonElement>)=>{const g2=paletteDrag.current;if(!g2||g2.pid!==e.pointerId)return;if(!g2.moved&&Math.hypot(e.clientX-g2.sx,e.clientY-g2.sy)<6)return;if(!g2.moved){startCoach();ghostKey.current='';}g2.moved=true;const r=mapStage.current?.getBoundingClientRect(),q=clientToSvg(e.clientX,e.clientY);if(!r)return;
+   const x=e.clientX-r.left,y=e.clientY-r.top,inMap=x>=0&&y>=0&&x<=r.width&&y<=r.height;
+   // Only a change of verdict (in/out of map, or a different rack slot in Data Center) re-renders the board; plain motion is a style write.
+   const tg=view==='dc'&&q?rackTarget(libDevice(g2.item),q.x,q.y,board):null,k=`${inMap}|${tg?`${tg.i}:${tg.unit}:${tg.why}`:''}`;
+   if(k!==ghostKey.current||!ghostEl.current){ghostKey.current=k;setGhost({item:g2.item,x,y,sx:q?.x,sy:q?.y});}else{ghostEl.current.style.left=`${x}px`;ghostEl.current.style.top=`${y}px`;}},
   onPointerUp:(e:React.PointerEvent<HTMLButtonElement>)=>{const g2=paletteDrag.current;paletteDrag.current=null;setGhost(null);if(!g2||g2.pid!==e.pointerId)return;if(g2.moved&&mapStage.current)dropPalette(e.clientX,e.clientY,g2.item);else addDevice(g2.item.kind,undefined,g2.item.model);},
   onPointerCancel:()=>{paletteDrag.current=null;setGhost(null);},
-  onKeyDown:(e:React.KeyboardEvent<HTMLButtonElement>)=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();addDevice(item.kind,undefined,item.model);}},
+  onBlur:()=>{setGhost(g=>g?.kb?null:g);},
+  // Keyboard alternative: Space picks up (ghost appears mid-map), arrows move it (Shift = faster), Enter or Space drops, Esc cancels.
+  onKeyDown:(e:React.KeyboardEvent<HTMLButtonElement>)=>{
+   const g=ghost?.kb&&ghost.item.label===item.label&&ghost.item.model===item.model?ghost:null;
+   if(g){const step=e.shiftKey?64:16;
+    if(e.key.startsWith('Arrow')){e.preventDefault();e.stopPropagation();kbMove(g,g.x+(e.key==='ArrowLeft'?-step:e.key==='ArrowRight'?step:0),g.y+(e.key==='ArrowUp'?-step:e.key==='ArrowDown'?step:0));return;}
+    if(e.key==='Enter'||e.key===' '){e.preventDefault();e.stopPropagation();const r=mapStage.current?.getBoundingClientRect();setGhost(null);if(r)dropPalette(r.left+g.x,r.top+g.y,item);return;}
+    if(e.key==='Escape'){e.preventDefault();e.stopPropagation();setGhost(null);note(`${item.label} put back in the library.`);return;}
+   }
+   if(e.key===' '){e.preventDefault();const r=mapStage.current?.getBoundingClientRect();if(!r){addDevice(item.kind,undefined,item.model);return;}startCoach();const base={item,x:r.width/2,y:r.height/2,kb:true};kbMove(base,base.x,base.y);note(`Picked up ${item.label}. Arrow keys move it (Shift = faster), Enter places it, Esc puts it back.`);return;}
+   if(e.key==='Enter'){e.preventDefault();addDevice(item.kind,undefined,item.model);}},
  };}
  function trayCableProps(type:CableType){return {
   onPointerDown:(e:React.PointerEvent<HTMLButtonElement>)=>{if(e.button!==0)return;cableDrag.current={type,pid:e.pointerId,sx:e.clientX,sy:e.clientY,moved:false};e.currentTarget.setPointerCapture(e.pointerId);},
-  onPointerMove:(e:React.PointerEvent<HTMLButtonElement>)=>{const g2=cableDrag.current;if(!g2||g2.pid!==e.pointerId)return;if(!g2.moved&&Math.hypot(e.clientX-g2.sx,e.clientY-g2.sy)<6)return;if(!g2.moved){setPendingCable({type:g2.type,from:null});setFocus(null);}g2.moved=true;const r=mapStage.current?.getBoundingClientRect();if(r)setCableGhost({type:g2.type,x:e.clientX-r.left,y:e.clientY-r.top});},
-  onPointerUp:(e:React.PointerEvent<HTMLButtonElement>)=>{const g2=cableDrag.current;cableDrag.current=null;setCableGhost(null);if(!g2||g2.pid!==e.pointerId)return;if(g2.moved&&mapStage.current)dropCable(e.clientX,e.clientY,g2.type);else if(pendingCable?.type===g2.type){setPendingCable(null);setCablePt(null);note('Cable put back in the tray.');}else{setPendingCable({type:g2.type,from:null});setCablePt(null);setFocus(null);note(`Holding ${CABLE_TYPES[g2.type].label}: click a highlighted port, then the far-end port.`);}},
+  onPointerMove:(e:React.PointerEvent<HTMLButtonElement>)=>{const g2=cableDrag.current;if(!g2||g2.pid!==e.pointerId)return;if(!g2.moved&&Math.hypot(e.clientX-g2.sx,e.clientY-g2.sy)<6)return;if(!g2.moved){setPendingCable({type:g2.type,from:null});setFocus(null);coachForCable(g2.type);}g2.moved=true;const r=mapStage.current?.getBoundingClientRect();if(r)setCableGhost({type:g2.type,x:e.clientX-r.left,y:e.clientY-r.top});},
+  onPointerUp:(e:React.PointerEvent<HTMLButtonElement>)=>{const g2=cableDrag.current;cableDrag.current=null;setCableGhost(null);if(!g2||g2.pid!==e.pointerId)return;if(g2.moved&&mapStage.current)dropCable(e.clientX,e.clientY,g2.type);else if(pendingCable?.type===g2.type){setPendingCable(null);setCablePt(null);note('Cable put back in the tray.');}else{setPendingCable({type:g2.type,from:null});setCablePt(null);setFocus(null);coachForCable(g2.type);note(`Holding ${CABLE_TYPES[g2.type].label}: click a highlighted port, then the far-end port.`);}},
   onPointerCancel:()=>{cableDrag.current=null;setCableGhost(null);},
   onKeyDown:(e:React.KeyboardEvent<HTMLButtonElement>)=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();setPendingCable({type,from:null});}},
  };}
@@ -695,6 +734,15 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
   try{const tier=id==='data-center'?'data-center':id;const p=planNetwork(defaultRequest(tier as never),{unconfigured:true});tidyNext.current=false;replace(p.board,`Level started: ${CAREER_LEVELS.find(l=>l.id===id)?.title}. Every device is placed and cabled with factory settings — follow the build guide to bring it alive.`);if(p.buildGuide?.length)setGuide({title:p.title,steps:p.buildGuide});const st=levelStatus(p.board,rt,id);setProgressRaw(cur=>{const n=recordLevel(cur as CareerProgress,st) as Progress;saveProgress(n);return n;});}catch(e){note(`Could not start the level: ${(e as Error).message}`);}
  }
  function loadLab(id:string){const l=LAB_PRESETS.find(x=>x.id===id);if(!l)return;tidyNext.current=view==='network';replace(l.make(),l.message+(board.devices.length?' Your previous workspace can be restored with Undo delete.':''));setPdus([]);setSimEvents([]);setSimCursor(-1);rt.clearArp();}
+ useEffect(()=>{monitorFrames();},[]);
+ useEffect(()=>{if(!portFlash)return;const id=window.setTimeout(()=>setPortFlash(null),2600);return ()=>window.clearTimeout(id);},[portFlash]);
+ // Spring settle: the dropped device falls the last few px into place (individual `translate` composes with the SVG transform attribute).
+ useEffect(()=>{if(!settle)return;const el=diagram.current?.querySelector(`[data-device="${CSS.escape(settle)}"]`);if(el){springElement(el,{translate:'0px -18px'},{translate:'0px 0px'},SPRING.settle);el.classList.add('dnd-settle');window.setTimeout(()=>el.classList.remove('dnd-settle'),motionReduced()?0:560);}setSettle('');},[settle]);
+ // Unplug pull-out: remember cables that just disappeared (a handful at a time — not a lab reload).
+ useEffect(()=>{const now=new Map(board.cables.map(c=>[c.id,c]));const prev=prevCables.current;prevCables.current=now;if(!prev)return;const gone=[...prev.values()].filter(c=>!now.has(c.id));if(gone.length&&gone.length<=4){const t=Date.now();unplugged.current=[...unplugged.current.filter(u=>t-u.t<700),...gone.map(c=>({c,t}))];setFxTick(n=>n+1);}},[board.cables]);
+ // The coach belongs to the carry: it stays while something is held, then leaves shortly after the drop so it never sits over the work.
+ const carrying=Boolean(ghost||cableGhost||pendingCable||wireDrag);
+ useEffect(()=>{if(!dndCoach)return;const id=window.setTimeout(()=>setDndCoach(null),carrying?16000:1400);return ()=>window.clearTimeout(id);},[dndCoach,carrying]);
  useEffect(()=>{if(tidyNext.current&&board.devices.length){tidyNext.current=false;tidyLayout();window.setTimeout(()=>fitRef.current(),420);}});
  // Simulation: light the cables the PDU has crossed so far, and reveal the outcome only when playback reaches the end.
  useEffect(()=>{
@@ -781,6 +829,20 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  const healthCount=useMemo(()=>{if(!board.devices.length)return 0;try{return diagnose(board,{rt}).findings.filter(f=>f.severity==='error').length;}catch{return 0;}},[board,rt]);
  const quietTips=quiet||tipsHidden||Boolean(ctx);
  let hoverSummary2d=null,hoverSummary3d=null;
+ // Drag & drop helpers (render-time, cheap): carried connector position, incompatible-port reason, link FX inputs.
+ const heldType:CableType|undefined=pendingCable?.type;
+ const carryAt=(()=>{if(!show2D)return null;if(pendingCable&&cablePt){const [x,y]=toScreen(cablePt.x,cablePt.y);return {x,y,type:pendingCable.type};}if(wireDrag){const f=at(board,wireDrag.from.device);if(!f)return null;const [x,y]=toScreen(wireDrag.x,wireDrag.y);return {x,y,type:wireType(f,wireDrag.from.port)};}return null;})();
+ let whyTag=null;
+ if(show2D&&hoverPort&&(heldType||wireDrag)){const hd=at(board,hoverPort.device);if(hd&&ports(hd).includes(hoverPort.port)){
+  let why='',ok=false;
+  if(heldType){if(pendingCable?.from&&pendingCable.from.device===hd.id)why='Same device: a cable needs a far end on another device.';else{const acc=acceptsCable(board,hoverPort,heldType);ok=acc.ok;why=acc.ok?`Fits: ${endpointConnectorText(hd,hoverPort.port)}${acc.optic?` (seats ${acc.optic==='DAC'?'the DAC plug':`an ${acc.optic} optic`})`:''}`:acc.reason;}}
+  else if(wireDrag){const src=wireDrag.from;if(src.device===hd.id)why='Same device: pick a port on another device.';else if(cableAt(board,hoverPort))why='Already cabled — unplug it first.';else{const ts=cableTypesForPair(board,src,hoverPort);ok=ts.length>0;why=ok?`Fits: ${CABLE_TYPES[ts[0]].label}`:(cableTypeProblem(board,src,hoverPort,wireType(at(board,src.device)!,src.port))||'No cable type joins these two connectors.');}}
+  if(why){const [px,py]=toScreen(...portCoords(hd,hoverPort.port));whyTag=<div className={`dnd-why${ok?' ok':' bad'}`} role="status" style={{left:px,top:py+14}}>{why}</div>;}
+ }}
+ if(show2D&&portFlash){const fd=at(board,portFlash.e.device);if(fd&&ports(fd).includes(portFlash.e.port)){const [px,py]=toScreen(...portCoords(fd,portFlash.e.port));whyTag=<>{whyTag}<div key={portFlash.n} className="dnd-why bad flash" role="alert" style={{left:px,top:py+14}}>{`Can't plug in here: ${portFlash.why}`}</div><div key={'r'+portFlash.n} className="dnd-port-flash" style={{left:px,top:py}} aria-hidden="true"/></>;}}
+ const fxNow=Date.now();
+ const linkFxItems:LinkFxItem[]=show2D?board.cables.filter(c=>c.createdAt&&fxNow-c.createdAt<negotiationMs(c.type??(c.media==='copper'?'cat6-ethernet':'om4-lc-lc'))+LINK_FX_WINDOW_MS).slice(0,8).flatMap(c=>{const da=at(board,c.a.device),db=at(board,c.b.device);if(!da||!db)return [];const ld=linkDetail(board,c);return [{id:c.id,type:c.type??(c.media==='copper'?'cat6-ethernet':'om4-lc-lc'),createdAt:c.createdAt!,up:ld.up,reason:ld.reason,ends:[portCoords(da,c.a.port),portCoords(db,c.b.port)]}];}):[];
+ const unplugItems:UnplugItem[]=show2D?unplugged.current.filter(u=>fxNow-u.t<700).flatMap(({c,t})=>{const da=at(board,c.a.device),db=at(board,c.b.device);if(!da||!db||!ports(da).includes(c.a.port)||!ports(db).includes(c.b.port))return [];return [{id:c.id+':'+t,t,ends:[portCoords(da,c.a.port),portCoords(db,c.b.port)],color:c.type?cableMech(c.type).color:'#64748b'}];}):[];
  let portTip=null;
  if(show2D&&hoverPort&&!quietTips){const hd=at(board,hoverPort.device);if(hd&&ports(hd).includes(hoverPort.port)){const [px,py]=toScreen(...portCoords(hd,hoverPort.port));const below=py<240;portTip=<PortTip board={board} device={hd} port={hoverPort.port} below={below} x={Math.max(150,Math.min(mapSize.w-150,px))} y={below?py+16:py-14}/>;}}
  if(show2D&&hoverDev&&!hoverPort&&!quietTips&&!pendingCable&&!(focusDevice?.id===hoverDev)){const hd=at(board,hoverDev);if(hd){const [hx,hy]=toScreen(...nodeCoords(hd)),k=Math.min(mapSize.w/vw,mapSize.h/vh),top=hy-panelSpec(hd).h/2*k-22;hoverSummary2d=<DeviceSummary advice={allAdvice.find(a=>a.target.device===hd.id&&(a.kind==='fix'||a.kind==='setup')&&a.priority>=60)?.title} board={board} device={hd} x={hx} y={top<150?hy+panelSpec(hd).h/2*k+14:top} below={top<150}/>;}}
@@ -1067,7 +1129,10 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
         {Array.from({length:r.units},(_,k)=><g key={k}><line x1={x0+RAIL} x2={x0+RAIL+RACK_FACE_W} y1={RACK_TOP+k*U_H} y2={RACK_TOP+k*U_H} className="rack-u-line"/><text x={x0+RAIL-6} y={RACK_TOP+k*U_H+U_H/2+3} textAnchor="end" className="rack-u">{r.units-k}</text></g>)}
         <rect x={x0+2} y={RACK_TOP} width={RAIL-6} height={h} className="rack-rail"/><rect x={x0+RAIL+RACK_FACE_W+4} y={RACK_TOP} width={RAIL-6} height={h} className="rack-rail"/>
        </g>;})}
-       {view==='dc'&&dcDrag&&(()=>{const dev=at(board,dcDrag.id);if(!dev)return null;const t=rackTarget(dev,dcDrag.x,dcDrag.y,board);if(!t)return <text x={stagingX+RACK_W/2} y={RACK_TOP-4} textAnchor="middle" className="slot-label">Release to place on the staging bench</text>;const r=board.racks[t.i],u=Math.max(1,deviceUnits(dev)),U_H=uhOf(r),y0=RACK_TOP+(r.units-(t.unit+u-1))*U_H;return <g className={t.why?'slot-preview blocked':'slot-preview'}><rect x={rackX0(r,t.i)+RAIL} y={y0} width={fwOf(r)} height={u*U_H}/><text x={rackX(t.i)+RACK_W+12} y={y0+u*U_H/2+4} className="slot-label">{t.why?t.why:`U${t.unit}${u>1?`–U${t.unit+u-1}`:''}`}</text></g>;})()}
+       {view==='dc'&&(()=>{const probe=dcDrag?{dev:at(board,dcDrag.id),x:dcDrag.x,y:dcDrag.y}:ghost&&ghost.sx!==undefined&&ghost.sy!==undefined?{dev:libDevice(ghost.item),x:ghost.sx,y:ghost.sy}:null;if(!probe?.dev)return null;const dev=probe.dev,t=rackTarget(dev,probe.x,probe.y,board);if(!t)return <text x={stagingX+RACK_W/2} y={RACK_TOP-4} textAnchor="middle" className="slot-label">Release to place on the staging bench</text>;const r=board.racks[t.i],u=Math.max(1,deviceUnits(dev)),U_H=uhOf(r),y0=RACK_TOP+(r.units-(t.unit+u-1))*U_H;
+        // Fit passes: say what the rack would look like with this device in it (PDU headroom, airflow) before the user lets go.
+        const tb=t.why?null:{...board,devices:[...board.devices.filter(v=>v.id!==dev.id),{...dev,rack:r.id,unit:t.unit}]},warn=tb?(rackPower(tb,r.id).warnings[0]??rackThermal(tb,r.id).warnings[0]??''):'',mn=tb?mountNote(tb,{...dev,rack:r.id}):'';
+        return <g className={t.why?'slot-preview blocked':warn?'slot-preview caution':'slot-preview'} data-slot-preview={t.why?'blocked':warn?'caution':'ok'}><rect x={rackX0(r,t.i)+RAIL} y={y0} width={fwOf(r)} height={u*U_H}/><text x={rackX(t.i)+RACK_W+12} y={y0+u*U_H/2+4} className="slot-label">{t.why?t.why:`U${t.unit}${u>1?`–U${t.unit+u-1}`:''} · ${u}U fits ${r.name}${mn?' · adapter brackets':''}`}</text>{warn&&<text x={rackX(t.i)+RACK_W+12} y={y0+u*U_H/2+20} className="slot-label slot-warn">{`⚠ ${warn}`}</text>}</g>;})()}
        {view==='dc'&&<g className="staging-bench"><text x={stagingX+RACK_W/2} y={RACK_TOP-22} textAnchor="middle" className="rack-name">Staging bench · not racked</text><rect x={stagingX-8} y={RACK_TOP-12} width={RACK_W+16} height={stagingBottom-RACK_TOP+12} rx="8" className="staging-area"/></g>}
        {view==='dc'&&!board.racks.length&&<text x={rackX(0)+RACK_W/2} y={RACK_TOP+120} textAnchor="middle" className="empty-board">Click “+ Rack” in the palette</text>}
        {board.devices.length===0&&view==='network'&&<g className="empty-workbench" transform={`translate(${cam2d.x+vw/2} ${cam2d.y+vh/2})`}><text textAnchor="middle" className="empty-board">Add your first device</text><text textAnchor="middle" y="28" className="kind">Drag gear from the palette · drag between port dots to cable · click anything to configure</text></g>}
@@ -1150,13 +1215,18 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
        {/* Service plane: console cables (dashed) and power cords between their service ports. */}
        {serviceCables(board).map(c=>{const da=at(board,c.a.device)!,db=at(board,c.b.device)!,[x1,y1]=portCoords(da,c.a.port),[x2,y2]=portCoords(db,c.b.port),sag=Math.max(y1,y2)+16+Math.abs(x2-x1)*.08;
         return <g key={c.id} data-service-cable={c.id} className={`service-cable service-${c.media}`}><title>{`${CABLE_TYPES[c.type!]?.label??c.type}: ${da.name} ${servicePort(da,c.a.port)?.label??c.a.port} ↔ ${db.name} ${servicePort(db,c.b.port)?.label??c.b.port}`}</title><path d={`M${x1} ${y1} C${x1} ${sag} ${x2} ${sag} ${x2} ${y2}`} fill="none" stroke={CABLE_STYLE[c.type!]?.color??'#64748b'} strokeWidth={c.media==='power'?1.8:1.2} strokeDasharray={c.media==='console'?'3 2':undefined} strokeLinecap="round" opacity={.9}/></g>;})}
-       {pendingCable?.from&&cablePt&&(()=>{const f=at(board,pendingCable.from.device);if(!f)return null;const [fx,fy]=portCoords(f,pendingCable.from.port);return <path className={`wire-rubber held cable-route cable-${pendingCable.type==='sfp28-dac'?'dac':pendingCable.type==='os2-lc-lc'?'os2':pendingCable.type.startsWith('cat')?'copper':'fiber'}`} d={`M${fx} ${fy} C ${fx} ${fy+70}, ${cablePt.x} ${cablePt.y+70}, ${cablePt.x} ${cablePt.y}`}/>;})()}
-       {wireDrag&&(()=>{const f=at(board,wireDrag.from.device);if(!f)return null;const [fx,fy]=portCoords(f,wireDrag.from.port);return <path className="wire-rubber" d={`M${fx} ${fy} C ${fx} ${fy+70}, ${wireDrag.x} ${wireDrag.y+70}, ${wireDrag.x} ${wireDrag.y}`}/>;})()}
+       {pendingCable?.from&&cablePt&&(()=>{const f=at(board,pendingCable.from.device);if(!f)return null;const [fx,fy]=portCoords(f,pendingCable.from.port),h=heldCablePath(pendingCable.type,[fx,fy],[cablePt.x,cablePt.y]);return <path className={`wire-rubber held dnd-held cable-route cable-${pendingCable.type==='sfp28-dac'?'dac':pendingCable.type==='os2-lc-lc'?'os2':pendingCable.type.startsWith('cat')?'copper':'fiber'}`} data-held-sag={h.sag.toFixed(0)} d={h.d} style={{stroke:h.color,strokeWidth:`${h.width}px`}}/>;})()}
+       {wireDrag&&(()=>{const f=at(board,wireDrag.from.device);if(!f)return null;const [fx,fy]=portCoords(f,wireDrag.from.port),h=heldCablePath(wireType(f,wireDrag.from.port),[fx,fy],[wireDrag.x,wireDrag.y]);return <path className="wire-rubber dnd-held" d={h.d} style={{strokeWidth:`${h.width}px`}}/>;})()}
+       {show2D&&<LinkFxLayer items={linkFxItems} gone={unplugItems} reduce={reduceMotion} scale={kScale}/>}
       </svg>
       {hoverSummary2d}{portTip}{selToolbar}{welcomeCard}
       {teach&&!chassisOpen&&!focusCard&&<TeachingToast key={teach.n} shift={guideOpen||plannerOpen||historyOpen||Boolean(osiOpen)} card={teach.card} level={level} autoQuiz={teach.quiz} seed={teach.n} onClose={()=>setTeach(null)} onTry={tryTeach}/>}
-      {cableGhost&&<div className="palette-ghost cable-ghost" style={{left:cableGhost.x,top:cableGhost.y}} aria-hidden="true"><CableGlyph type={cableGhost.type}/><span>{CABLE_TYPES[cableGhost.type].label}</span></div>}
-      {ghost&&<div className="palette-ghost" style={{left:ghost.x,top:ghost.y}} aria-hidden="true"><PanelPreview kind={ghost.item.kind} model={ghost.item.model}/><span>{ghost.item.label}</span></div>}
+      {cableGhost&&<div className="palette-ghost cable-ghost dnd-carry" style={{left:cableGhost.x,top:cableGhost.y}} aria-hidden="true"><ConnectorHead family={cableMech(cableGhost.type).connector} color={cableMech(cableGhost.type).color} scale={1.6}/><span>{CABLE_TYPES[cableGhost.type].label}</span></div>}
+      {!cableGhost&&carryAt&&<div className="dnd-carry-head" style={{left:carryAt.x,top:carryAt.y}} aria-hidden="true"><ConnectorHead family={cableMech(carryAt.type).connector} color={cableMech(carryAt.type).color} scale={Math.max(.9,Math.min(2,kScale*1.3))}/></div>}
+      {ghost&&(()=>{const dv=libDevice(ghost.item),ps=panelSpec(dv),w=Math.max(60,ps.w*kScale),h=Math.max(16,ps.h*kScale),inMap=ghost.x>=0&&ghost.y>=0&&ghost.x<=mapSize.w&&ghost.y<=mapSize.h,full=board.devices.length>=MAX_DEVICES,bad=!inMap||full;
+        return <div ref={ghostEl} className={`palette-ghost dnd-device-ghost${bad?' is-bad':' is-ok'}${ghost.kb?' is-kb':''}`} data-ghost-scale={kScale.toFixed(2)} style={{left:ghost.x,top:ghost.y}} aria-hidden="true"><div className="dnd-ghost-panel" style={{width:w,height:h}}><PanelPreview kind={ghost.item.kind} model={ghost.item.model}/></div><span>{ghost.item.label}{view!=='dc'?` · ${full?`limit of ${MAX_DEVICES} devices reached`:inMap?'release to place':'drop on the map'}`:''}{ghost.kb?' · arrows move · Enter places · Esc cancels':''}</span></div>;})()}
+      {whyTag}
+      {dndCoach&&!(buildGuide||careerOpen||failOpen||guideOpen)&&<CoachMark title={dndCoach.title} body={dndCoach.body} onClose={()=>setDndCoach(null)}/>}
      </div>
     )}
 

@@ -1,0 +1,103 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {PROCEDURES,PROCEDURE_CATEGORIES,procedureFor,procedureById,searchProcedures,checkProcedure,rackLiftNotes} from '../src/learn/procedures.ts';
+import {liftInfo,SPECS} from '../src/specs/index.ts';
+import {CAREER_LEVELS} from '../src/learn/career.ts';
+import {board,dev,host,wire,patch,seat,plug} from '../src/exercises/kit.ts';
+import {metaPodPreset} from '../src/presets.ts';
+
+const REQUIRED=['rack-mount','psu-hot-swap','fan-swap','line-card','optic','copper','fiber','dress','console','power-on','first-boot','firmware','unifi-adopt','ap-mount','cabinet','grounding','containment','pdu','structured','commissioning'];
+
+test('library covers every requested procedure, well-formed',()=>{
+ const ids=PROCEDURES.map(p=>p.id);assert.equal(new Set(ids).size,ids.length);
+ for(const r of REQUIRED)assert.ok(ids.includes(r),`missing ${r}`);
+ for(const p of PROCEDURES){
+  assert.ok(PROCEDURE_CATEGORIES.includes(p.category),p.id);
+  assert.ok(p.steps.length>=3&&p.tools.length>=1&&p.safety.length>=1&&p.mistakes.length>=1&&p.triggers.length>=1,`${p.id} incomplete`);
+  for(const s of p.steps)assert.ok(s.text.length>8,`${p.id}: step text`);
+ }
+ for(const c of PROCEDURE_CATEGORIES)assert.ok(PROCEDURES.some(p=>p.category===c),`empty category ${c}`);
+});
+
+test('real-life facts are present (spot checks)',()=>{
+ const txt=(id:string)=>JSON.stringify(procedureById(id));
+ assert.match(txt('rack-mount'),/cage nut/i);assert.match(txt('rack-mount'),/18 kg/);assert.match(txt('rack-mount'),/N·m/);
+ assert.match(txt('copper'),/white-orange, orange, white-green, blue, white-blue, green, white-brown, brown/);
+ assert.match(txt('console'),/9600/);assert.match(txt('console'),/8N1/);
+ assert.match(txt('optic'),/inspect, clean, inspect/i);assert.match(txt('optic'),/DOM/);
+ assert.match(txt('dress'),/Velcro/);assert.match(txt('dress'),/both ends/);
+ assert.match(txt('firmware'),/md5|sha512/i);assert.match(txt('firmware'),/install add/);
+ assert.match(txt('first-boot'),/POAP/);assert.match(txt('unifi-adopt'),/set-inform/);
+ assert.match(txt('fiber'),/polarity/i);assert.match(txt('fiber'),/bend/i);
+ assert.match(txt('line-card'),/ESD/);assert.match(txt('pdu'),/80%/);
+});
+
+test('procedureFor maps actions, cable types, ports and free text; adds device notes',()=>{
+ const b=board([dev('sw1','switch','SW1',300,200),dev('mp','switch','FSW1',600,200,{modelKey:'minipack2'})]);
+ assert.equal(procedureFor({action:'drag-to-rack'})?.id,'rack-mount');
+ assert.equal(procedureFor({action:'insert-psu'})?.id,'psu-hot-swap');
+ assert.equal(procedureFor({action:'plug-cable',cableType:'cat6-ethernet'})?.id,'copper');
+ assert.equal(procedureFor({action:'plug-cable',cableType:'os2-lc-lc'})?.id,'fiber');
+ assert.equal(procedureFor({action:'plug-cable',cableType:'qsfp28-dac'})?.id,'optic');
+ assert.equal(procedureFor({port:'Fo1'})?.id,'optic');
+ assert.equal(procedureFor({text:'how do I console into the switch'})?.id,'console');
+ assert.equal(procedureFor({text:'upgrade firmware'})?.id,'firmware');
+ assert.equal(procedureFor({text:'nothing related'}),undefined);
+ const light=procedureFor({action:'drag-to-rack',device:'sw1',board:b})!;assert.match(light.notes.join(' '),/7\.59 kg — one person/);
+ const heavy=procedureFor({action:'drag-to-rack',device:'mp',board:b})!;const li=liftInfo('minipack2');
+ if(li.mechanicalLift)assert.match(heavy.notes.join(' '),new RegExp(`${li.weightKg} kg — mechanical lift / server lift required`));
+ else if(li.teamLift)assert.match(heavy.notes.join(' '),/two people \(team lift\)/);
+ const team=Object.keys(SPECS).find(k=>{const x=liftInfo(k);return x.teamLift&&!x.mechanicalLift;});
+ if(team){const d=dev('t','switch','T',100,100);const n=rackLiftNotes({...d,modelKey:team as never}).join(' ');if(liftInfo({...d,modelKey:team as never}).weightKg)assert.match(n,/kg — two people \(team lift\)/,n);}
+});
+
+test('board checks: rack, PSU, fan, copper, optics, labels, A/B',()=>{
+ const R={id:'r1',name:'Rack 1',units:42};
+ let b=board([dev('sw1','switch','SW1',300,200),host('pc1','PC1',200,400,'10.0.0.1')],[wire('c','pc1','Cu1','sw1','Cu1','cat6-ethernet')]);
+ assert.equal(checkProcedure('rack-mount',{board:b})!.ok,false);
+ b={...b,racks:[R],devices:b.devices.map(d=>d.id==='sw1'?{...d,rack:'r1',unit:40}:d)};assert.equal(checkProcedure('rack-mount',{board:b})!.ok,true);
+ assert.equal(checkProcedure('copper',{board:b})!.ok,true);
+ assert.equal(checkProcedure('dress',{board:b})!.ok,false);assert.equal(checkProcedure('dress',{board:{...b,cables:b.cables.map(c=>({...c,label:'R1-40:01 / DESK-01'}))}})!.ok,true);
+ assert.equal(checkProcedure('psu-hot-swap',{board:b})!.ok,true);
+ assert.equal(checkProcedure('psu-hot-swap',{board:patch(b,'sw1',d=>({...d,psus:[true,false]}))})!.ok,false);
+ assert.equal(checkProcedure('pdu',{board:patch(b,'sw1',d=>({...d,psus:[true,false]}))})!.ok,false);
+ assert.equal(checkProcedure('fan-swap',{board:patch(b,'sw1',d=>({...d,hw:{fans:[{slot:1,installed:false}]}}))})!.ok,false);
+ const f=board([dev('a','switch','A',100,100),dev('z','switch','Z',300,100)]);const lit=plug(f,'a','Fo1','z','Fo1','om4-lc-lc');
+ assert.equal(checkProcedure('optic',{board:lit})!.ok,true);assert.equal(checkProcedure('optic',{board:seat(lit,'z','Fo1','LR')})!.ok,false);
+ assert.equal(checkProcedure('firmware',{board:b}),null,'firmware is not observable');
+ const pod=metaPodPreset();const t0=performance.now();for(const p of PROCEDURES)checkProcedure(p,{board:pod});assert.ok(performance.now()-t0<2000);
+});
+
+test('searchProcedures: text + category',()=>{
+ assert.ok(searchProcedures('optic').some(p=>p.id==='optic'));
+ assert.ok(searchProcedures('','Data center').every(p=>p.category==='Data center'));
+ assert.equal(searchProcedures('zzzz').length,0);assert.equal(searchProcedures('').length,PROCEDURES.length);
+});
+
+test('every career level includes at least one physical procedure objective',()=>{
+ for(const l of CAREER_LEVELS){const ps=l.objectives.filter(o=>o.procedure);assert.ok(ps.length>=1,l.id);for(const o of ps)assert.ok(procedureById(o.procedure!),`${l.id}: ${o.procedure}`);}
+});
+
+import {autoLabelCables} from '../src/learn/procedures.ts';
+import {levelStatus} from '../src/learn/career.ts';
+import {planNetwork,defaultRequest} from '../src/planner/index.ts';
+import {parseBoard} from '../src/board.ts';
+test('autoLabelCables: TIA-606-C labels at both ends, keeps existing labels, pure, survives save/load',()=>{
+ const R={id:'r1',name:'AB01',units:42,row:'A'},R2={id:'r2',name:'AB02',units:42,row:'A'};
+ const b=board([dev('sw1','switch','SW1',300,200,{rack:'r1',unit:42}),dev('sw2','switch','SW2',600,200,{rack:'r2',unit:40}),host('pc1','PC1',200,400,'10.0.0.1')],
+  [{...wire('u','sw1','Fo1','sw2','Fo1','om4-lc-lc')},wire('h','pc1','Cu1','sw1','Cu1','cat6-ethernet'),{...wire('k','pc1','Cu1','sw2','Cu2','cat6-ethernet'),id:'k',label:'KEEP-ME'}].filter(c=>c.id!=='k'),[R,R2]);
+ const withKeep={...b,cables:[...b.cables.slice(0,1),{...b.cables[1],label:'KEEP-ME'}]};
+ const r=autoLabelCables(withKeep);
+ assert.equal(r.labelled,1);assert.equal(r.board.cables[1].label,'KEEP-ME');
+ const sw1Fo1=String(['Cu1','Cu2','Cu3','Cu4','Fo1'].indexOf('Fo1')+1);void sw1Fo1;
+ assert.match(r.board.cables[0].label!,/^1A\.AB01-42:\d{2} \/ 1A\.AB02-40:\d{2}$/);
+ assert.equal(withKeep.cables[0].label,undefined,'input not mutated');
+ assert.deepEqual(parseBoard(JSON.stringify(r.board)).cables.map(c=>c.label),r.board.cables.map(c=>c.label));
+ const all=autoLabelCables(b);assert.match(all.board.cables[1].label!,/^PC1:01 \/ 1A\.AB01-42:01$/);
+});
+test('commercial career objective: uplinks unlabelled → fail; after autoLabelCables → pass',()=>{
+ const b=planNetwork(defaultRequest('commercial')).board;
+ const obj=(x:typeof b)=>levelStatus(x,undefined,'commercial').objectives.find(o=>o.id==='proc-dress')!;
+ assert.equal(obj(b).ok,false);const r=autoLabelCables(b);assert.ok(r.labelled>=b.cables.length-1);assert.equal(obj(r.board).ok,true,obj(r.board).detail);
+ assert.equal(new Set(r.board.cables.map(c=>c.label)).size,r.board.cables.length,'labels are unique');
+});

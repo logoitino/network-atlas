@@ -216,7 +216,7 @@ const FBOSS_EX:Ex[]=[
  [/^fboss2 show bgp/,()=>'Shows BGP peers, session state and prefix counts.'],
  [/^fboss2 show product/,()=>'Shows the switch model, serial and MAC information.'],
  [/^fboss2 set port (\S+) state (enable|disable)/,m=>`${m[2]==='disable'?'Disables':'Enables'} port ${m[1]} — the link ${m[2]==='disable'?'drops':'comes up if cabled'}.`],
- [/^fboss2 config interface (\S+) (address|ipv4) (\S+)/,m=>`Assigns ${m[3]} to ${m[1]} in the agent configuration (lab shortcut for editing agent.conf).`],
+ [/^fboss2 config interface (\S+) (address|ipv4) (\S+)/,m=>`Assigns ${m[3]} to ${m[1]} in a config session of agent.conf; it takes effect on fboss2 config session commit.`],
  [/^fboss2 config route (\S+) nexthop (\S+)/,m=>`Adds a static route to ${m[1]} via ${m[2]}.`],
  [/^ip (a|addr|route|neigh)/,()=>'Linux view of the switch\'s kernel interfaces, routes or neighbours.'],
 ];

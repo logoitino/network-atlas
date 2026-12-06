@@ -4,7 +4,9 @@
    (bandwidth-delay product), MTU/fragmentation and PMTUD black holes, shallow-buffer microbursts. */
 import type {Board,Device} from '../board.ts';
 import {simulateTraffic,defaultFlows,type Flow,type FlowResult} from './traffic.ts';
-import {buildCtx} from './topology.ts';
+import {buildCtx,isHostDev} from './topology.ts';
+import {tunnelFor} from './traffic.ts';
+const hostIp=(b:Board,id:string)=>{const d=b.devices.find(x=>x.id===id);return d?.net?.host?.ip??d?.net?.lease?.ip??(isIpLike(id)?id:undefined);};const isIpLike=(s:string)=>/^\d+\.\d+\.\d+\.\d+$/.test(s);
 import {SPECS} from '../specs/data.ts';
 import type {DeviceSpec} from '../specs/types.ts';
 import {faultOn,faultsOf,symptomOf} from './faults.ts';
@@ -29,7 +31,8 @@ export function performanceReport(b:Board,flows0?:Flow[]):PerfReport{
   const inet=devs.some(isInet);let thr=r.deliveredMbps,lat=r.latencyMs,jit=r.jitterMs,loss=r.lossPct;let factor:PerfFactor='none',detail='';
   const set=(f2:PerfFactor,d:string,cap?:number)=>{if(cap!==undefined&&cap<thr){thr=cap;factor=f2;detail=d;}else if(cap===undefined&&factor==='none'){factor=f2;detail=d;}};
   // link capacity / oversubscription (traffic engine)
-  if(r.bottleneck){const l=tr.links[r.bottleneck.cable];const shared=Object.values(tr.flows).filter(x=>x.path.some(h=>h.cable===r.bottleneck!.cable)).length;
+  if(r.bottleneck?.cable.startsWith('ips:')){const d=dv(r.bottleneck.cable.slice(4));factor='firewall throughput';detail=`IPS inspection on ${d?.name} is saturated (${Math.round(r.bottleneck.capacityMbps/100)/10} Gb/s of IPS throughput)`;sugg.push('Size the gateway for IPS throughput (datasheet), exempt trusted bulk traffic from inspection, or upgrade.');}
+  else if(r.bottleneck){const l=tr.links[r.bottleneck.cable];const shared=Object.values(tr.flows).filter(x=>x.path.some(h=>h.cable===r.bottleneck!.cable)).length;
    const cb=b.cables.find(x=>x.id===r.bottleneck!.cable);const a=cb?dv(cb.a.device):undefined,z=cb?dv(cb.b.device):undefined;const nm=`${a?.name??''} ↔ ${z?.name??''}`;
    const lk=c.links.find(x=>x.cables.includes(r.bottleneck!.cable));
    if(lk&&(lk.eff??1)<0.9){factor='link errors';detail=`${nm} runs at ${Math.round((lk.eff??1)*100)} % efficiency (${lk.reason.split('. ').slice(-2).join('. ')})`;sugg.push('Fix the physical fault on that link (see Network Doctor: CRC/duplex/optics).');}
@@ -48,10 +51,14 @@ export function performanceReport(b:Board,flows0?:Flow[]):PerfReport{
   if(f.proto==='tcp'){const h=dv(f.src);const winKB=(h?.net as {tcpWindowKB?:number}|undefined)?.tcpWindowKB??4096,cap=winKB*1024*8/(Math.max(rtt,0.05)/1000)/1e6;
    if(cap<thr){set('TCP window (bandwidth-delay product)',`${winKB} KB window over ${r3(rtt)} ms RTT caps one TCP stream at ${Math.round(cap)} Mb/s (BDP = ${Math.round(thr*rtt/8)} KB)`,cap);sugg.push(winKB<1024?'Enable TCP window scaling / raise socket buffers, or use parallel streams.':'Use parallel streams or a lower-RTT path for this transfer.');}}
   // MTU along the path
-  let pmtu=1500;for(const h of r.path){const d=dv(h.device);for(const p of [h.inPort,h.outPort])if(p){const m=(d?.net?.ifaces?.[p] as {mtu?:number}|undefined)?.mtu;if(m&&m<pmtu)pmtu=m;}}
+  let pmtu=1500,tunMss:number|undefined;for(const h of r.path){const d=dv(h.device);for(const p of [h.inPort,h.outPort])if(p){const m=(d?.net?.ifaces?.[p] as {mtu?:number}|undefined)?.mtu;if(m&&m<pmtu)pmtu=m;}}
+  // a VPN tunnel on the path: its MTU (1500 − encapsulation) bounds the packet size; an MSS clamp avoids fragmentation for TCP
+  for(let i=1;i<r.path.length;i++){const h=r.path[i];if(!h.inPort?.startsWith('Tunnel:'))continue;const prev=r.path.slice(0,i).reverse().find(x=>{const v=(dv(x.device)?.net as {vpn?:{ipsec?:unknown[];wireguard?:unknown[]}}|undefined)?.vpn;return !!(v?.ipsec?.length||v?.wireguard?.length);});const d=prev?dv(prev.device):undefined;if(!d)continue;
+   const tv=tunnelFor(buildCtx(b),d,'',hostIp(b,f.dst)??'');if(tv&&tv.mtu<pmtu){pmtu=tv.mtu;tunMss=(d.net as {vpn?:{ipsec?:{name:string;mss?:number}[]}}|undefined)?.vpn?.ipsec?.find(x=>`IPsec ${x.name}`===tv.label)?.mss;}}
   const black=devs.some(d=>faultOn(b,'mtu-blackhole',d.id));
   if(black&&f.proto==='tcp'){thr=0;factor='PMTUD black hole';detail=`path MTU ${pmtu} B but ICMP "fragmentation needed" is filtered: full-size TCP segments vanish and the transfer stalls`;sugg.length=0;sugg.push('Permit ICMP type 3 code 4, or clamp TCP MSS (ip tcp adjust-mss 1360) on the low-MTU link.');}
-  else if(pmtu<1500){const eff=(pmtu-40)/(1500-40);set('MTU / fragmentation',`path MTU ${pmtu} B: ${f.proto==='tcp'?'smaller segments':'fragmentation'} cost ${Math.round((1-eff)*100)} % of goodput`,thr*eff);sugg.push('Raise the MTU of the constrained link or clamp MSS so endpoints never fragment.');}
+  else if(pmtu<1500){const frag=f.proto!=='tcp'||(!tunMss&&r.path.some(h=>h.inPort?.startsWith('Tunnel:')));const oh=1500-pmtu;/* wire bytes per 1460-byte payload: clamped → one packet of pmtu + overhead; fragmented → two outer packets */const eff=frag?1500/(1520+2*oh):(pmtu-40)/1460;
+   set('MTU / fragmentation',`path MTU ${pmtu} B${r.path.some(h=>h.inPort?.startsWith('Tunnel:'))?' (VPN encapsulation)':''}: ${frag?'full-size packets are fragmented':'smaller TCP segments'} — ${Math.round((1-Math.min(1,eff))*100)} % less goodput`,thr*Math.min(1,eff));sugg.push(frag?'Clamp TCP MSS on the tunnel (ip tcp adjust-mss 1360 / set tcp-mss) so endpoints never fragment.':'Raise the MTU of the constrained link.');}
   // shallow buffers: microburst tail drops at moderate average utilisation
   const mb=devs.find(d=>faultOn(b,'microburst',d.id));if(mb){const busy=r.path.some(h=>h.cable&&(tr.links[h.cable]?.util??0)>0.3);if(busy){loss+=1.5;jit+=3;if(f.proto==='tcp')thr*=0.7;factor='buffer (microbursts)';detail=`${mb.name} tail-drops microbursts (shallow buffer) even though average utilisation is moderate`;sugg.unshift('Deep-buffer switch for incast-heavy tiers, ECN/QoS buffer tuning, more uplinks.');}}
   if(factor==='none'){factor='link speed';detail='no constraint below the offered rate';}

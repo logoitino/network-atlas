@@ -23,6 +23,8 @@ import {cableLength,environmentOf,ENDPOINT_ROLES,type CableLength,type Environme
 import {pathPerformance,type PathPerformance,type PerfOptions} from './performance.ts';
 import {linkBudget,maxPoeClassAt,MEDIUM_AWG,type LinkBudget,type Verdict} from './budget.ts';
 
+export type Assumption={kind:'length'|'wan'|'wifi'|'wifi-client'|'rtt';text:string;cableId?:string;deviceId?:string;
+ /** set-length: open the cable's length editor; place-sites: put devices in world sites/zones; none: informational. */action:'set-length'|'place-sites'|'none'};
 export type PathL3={vlan?:number;ip?:string;subnet?:string;gateway?:string;routed:boolean;nat?:string;note?:string};
 export type PathLatency={serializationUs:number;propagationUs:number;forwardingUs:number;wifiUs:number;totalUs:number};
 export type PathLink={cableId?:string;wireless:boolean;label:string;cableType?:CableType;color:string;connector:string;
@@ -42,6 +44,7 @@ export type PathTotals={lengthM:number;premisesM:number;oneWayMs:number;rttMs:nu
  health:{verdict:Verdict;reason:string}};
 export type PathReport={ok:boolean;from:string;fromName:string;to:string;toName:string;target:'internet'|'device';
  source:'engine'|'topology';reason?:string;env:Environment;hops:PathHop[];totals:PathTotals;suggestions:Suggestion[];notes:string[];
+ /** Inputs this result had to assume, with what the learner can do to replace each one. */assumptions:Assumption[];
  /** Performance factors (TCP throughput, jitter/bufferbloat, Wi-Fi airtime, firewall limits, MTU/overlay) and failure causes. */performance?:PathPerformance};
 
 const r1=(n:number)=>Math.round(n*10)/10,r3=(n:number)=>Math.round(n*1000)/1000;
@@ -109,7 +112,7 @@ function l3For(b:Board,d:Device,h:RawHop,ctx:ReturnType<typeof buildCtx>):PathL3
 /** Engineering report for the path from `fromDeviceId` to the Internet, a device id, an IP, or a hostname. Never throws. */
 export function pathReport(b:Board,fromDeviceId:string,toTarget:'internet'|string,rt?:NetRuntime,perf:PerfOptions={}):PathReport{
  const src=at(b,fromDeviceId),env=environmentOf(b,src);
- const empty=(reason:string):PathReport=>({ok:false,from:fromDeviceId,fromName:src?.name??fromDeviceId,to:toTarget,toName:toTarget,target:toTarget==='internet'?'internet':'device',source:'topology',reason,env,hops:[],totals:{lengthM:0,premisesM:0,oneWayMs:0,rttMs:0,hops:0,oversub:[],spofs:[],users:0,usersSource:'endpoints',health:{verdict:'unknown',reason}},suggestions:[{severity:'warning',text:reason}],notes:[]});
+ const empty=(reason:string):PathReport=>({ok:false,from:fromDeviceId,fromName:src?.name??fromDeviceId,to:toTarget,toName:toTarget,target:toTarget==='internet'?'internet':'device',source:'topology',reason,env,hops:[],totals:{lengthM:0,premisesM:0,oneWayMs:0,rttMs:0,hops:0,oversub:[],spofs:[],users:0,usersSource:'endpoints',health:{verdict:'unknown',reason}},suggestions:[{severity:'warning',text:reason}],notes:[],assumptions:[]});
  if(!src)return empty(`Unknown device ${fromDeviceId}.`);
  const tgt=resolveTarget(b,toTarget,rt),notes:string[]=[];
  let raw:RawHop[]|undefined,source:'engine'|'topology'='engine',reason:string|undefined;
@@ -200,8 +203,9 @@ export function pathReport(b:Board,fromDeviceId:string,toTarget:'internet'|strin
  const health:PathTotals['health']=firstOf('critical')?{verdict:'fail',reason:firstOf('critical')!}:firstOf('warning')?{verdict:'warn',reason:firstOf('warning')!}:{verdict:'pass',reason:'Every link is within its medium, reach and power budget.'};
  const totals:PathTotals={lengthM:r1(lengthM),premisesM:r1(premisesM),oneWayMs:r3(sumUs/1000),rttMs:r3(2*sumUs/1000),hops:hops.length,...(bottleneck?{bottleneck}:{}),oversub,spofs,users,usersSource,health};
  notes.push(`Latency = Σ serialization of a ${FRAME_BYTES} B frame at each link rate + ${PROP_NS_PER_M} ns/m propagation + device forwarding (datasheet latency where known, else typical) + Wi-Fi airtime; queueing and Internet transit beyond the ISP POP are not included.`);
- const report:PathReport={ok:Boolean(last)&&(tgt.device?last.deviceId===tgt.device.id:true),from:src.id,fromName:src.name,to:last?.deviceId??toTarget,toName:last?.name??tgt.label,target:toTarget==='internet'?'internet':'device',source,...(reason?{reason}:{}),env,hops,totals,suggestions,notes};
+ const report:PathReport={assumptions:[],ok:Boolean(last)&&(tgt.device?last.deviceId===tgt.device.id:true),from:src.id,fromName:src.name,to:last?.deviceId??toTarget,toName:last?.name??tgt.label,target:toTarget==='internet'?'internet':'device',source,...(reason?{reason}:{}),env,hops,totals,suggestions,notes};
  try{report.performance=pathPerformance(b,report,perf);}catch(e){report.notes.push(`Performance model unavailable: ${(e as Error).message}`);}
+ report.assumptions=assumptionsOf(report);
  return report;
 }
 
@@ -307,4 +311,20 @@ export function applyFix(b:Board,fix:FixAction):{board:Board;msg:string}|{error:
  const {board,cable}=withOptics(b,c,fix.to,fix.optic),why=inspectCableCompatibility(board,cable).problem;
  if(why)return {error:`Cannot swap to ${transceivers[fix.optic].short}: ${why}`};
  return {board,msg:`Both ends now use ${transceivers[fix.optic].short}${fix.to?` on ${CABLE_TYPES[fix.to].label}`:''}.`};
+}
+
+const fmtLen=(m:number)=>m>=1000?`${(m/1000).toFixed(2)} km`:`${m.toFixed(m<10?1:0)} m`;
+/** What this report assumed, most actionable first: typical-length cables, ISP distance, Wi-Fi signal, client radio, Internet RTT. */
+export function assumptionsOf(r:PathReport):Assumption[]{
+ const out:Assumption[]=[];
+ for(const h of r.hops){const L=h.link?.length,nx=r.hops[h.index+1];if(!L||!h.link||h.link.wireless||!nx)continue;
+  if(L.wan){if(!L.wan.geometric&&L.confidence!=='measured')out.push({kind:'wan',text:`ISP access distance assumed ${fmtLen(L.wan.ospM)} (no site geometry) for ${h.name} → ${nx.name}.`,...(h.link.cableId?{cableId:h.link.cableId}:{}),action:'place-sites'});continue;}
+  if(L.confidence==='typical')out.push({kind:'length',text:`${h.name} → ${nx.name}: ≈ ${fmtLen(L.premisesM)} is a typical estimate — set the real length.`,...(h.link.cableId?{cableId:h.link.cableId}:{}),action:'set-length'});
+  else if(L.confidence==='geometry')out.push({kind:'length',text:`${h.name} → ${nx.name}: ≈ ${fmtLen(L.premisesM)} estimated from ${L.basis==='rack'?'rack positions':L.basis==='map'?'map distance':'the floor plan'} — measure to confirm.`,...(h.link.cableId?{cableId:h.link.cableId}:{}),action:'set-length'});}
+ const w=r.performance?.wifi;
+ if(w&&w.rssiSource==='assumed')out.push({kind:'wifi',text:`Wi-Fi signal assumed ${w.rssiDbm} dBm for ${r.hops[0]?.name}: place it in a site zone (World view) to use the heat map.`,deviceId:w.clientId,action:'place-sites'});
+ if(w&&w.client.source==='assumed')out.push({kind:'wifi-client',text:'Client radio assumed 2×2 Wi-Fi 6 on 80 MHz (no capability in its datasheet data).',deviceId:w.clientId,action:'none'});
+ if(r.performance&&r.target==='internet'&&r.hops.at(-1)?.role==='internet')out.push({kind:'rtt',text:`Internet transit beyond the ISP POP assumed +${Math.round((r.performance.rttMs-r.totals.rttMs)*10)/10} ms RTT.`,action:'none'});
+ const rank={length:0,wan:1,wifi:2,'wifi-client':3,rtt:4} as const;
+ return out.sort((a,b)=>Number(/typical/.test(b.text))-Number(/typical/.test(a.text))||rank[a.kind]-rank[b.kind]);
 }

@@ -24,6 +24,9 @@ export type CableLength={
  meters:number;basis:LengthBasis;breakdown:LengthSegment[];
  /** True when the geometry came from a synthesized floor plan (board has no sites): an estimate, never a carrier verdict. */
  synthetic?:boolean;
+ /** measured = Cable.lengthM; geometry = from racks, site zones, world sites or map distance; typical = an environment-typical
+     or synthesized-plan estimate. Anything but measured is an estimate the learner should replace with the real length. */
+ confidence?:'measured'|'geometry'|'typical';estimated?:boolean;
  /** Measured, or derived from real geometry (rack, site zones, map distance): firm enough to decide carrier (> 100 m copper = no link).
      Synthesized-plan and environment-typical estimates are not. */
  authoritative?:boolean;
@@ -103,8 +106,25 @@ function make(basis:LengthBasis,parts:LengthSegment[],env:Environment,notes:stri
 
 function rackIndex(b:Board,r:Rack){const rows=floorRows(b),ri=rows.findIndex(x=>x.row===rackRow(r));return {row:Math.max(0,ri),pos:Math.max(0,rows[ri]?.racks.findIndex(x=>x.id===r.id)??0)};}
 
-/** Physical length of one cable, with basis and per-part breakdown. Pure; never throws. */
+/** Physical length of one cable, with basis, per-part breakdown and confidence. Pure; never throws. */
 export function cableLength(b:Board,c:Cable):CableLength{
+ const L=cableLengthRaw(b,c);
+ const confidence:CableLength['confidence']=L.basis==='explicit'||(L.basis==='wan'&&explicitLength(c)!==undefined)?'measured':L.synthetic?'typical':L.basis==='wan'?(L.wan?.geometric?'geometry':'typical'):L.basis==='map'?(L.authoritative?'geometry':'typical'):'geometry';
+ return {...L,confidence,estimated:confidence!=='measured'};
+}
+/** Display text for a length everywhere in the UI: "≈" for estimates, plus a call to set the real length when it is only typical. */
+export function lengthLabel(L:CableLength):{text:string;badge:string;tone:'measured'|'geometry'|'typical'}{
+ const m=L.wan?L.wan.handoffM:L.premisesM,t=m>=1000?`${(m/1000).toFixed(2)} km`:`${m.toFixed(m<10?1:0)} m`;
+ const c=L.confidence??'typical';
+ return c==='measured'?{text:t,badge:'measured',tone:c}:c==='geometry'?{text:`≈ ${t}`,badge:`estimated from ${L.basis==='rack'?'rack positions':L.basis==='map'?'map distance':L.basis==='wan'?'site geometry':'floor plan'} — set the real length`,tone:c}:{text:`≈ ${t}`,badge:'estimated — set the real length',tone:c};
+}
+/** Stock lengths a technician can order, per cable family (m); the shortest that covers the run is suggested. */
+export const STOCK_LENGTHS:Record<'patch'|'dac'|'aoc'|'fibre',number[]>={patch:[0.5,1,2,3,5,7,10,15,20,30],dac:[0.5,1,1.5,2,2.5,3,5],aoc:[1,3,5,7,10,15,20,30,50,100],fibre:[0.5,1,2,3,5,7,10,15,20,30,50]};
+export function stockLengthFor(type:Cable['type'],m:number):number|undefined{
+ const fam=!type||type.startsWith('cat')?'patch':/dac/.test(type)?'dac':/aoc/.test(type)?'aoc':'fibre';
+ return STOCK_LENGTHS[fam].find(x=>x>=m);
+}
+function cableLengthRaw(b:Board,c:Cable):CableLength{
  const a=at(b,c.a.device),z=at(b,c.b.device);
  const env=environmentOf(b,a&&!isWanNode(b,a)?a:z);
  const ex=explicitLength(c);

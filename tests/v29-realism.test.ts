@@ -1,0 +1,59 @@
+import assert from 'node:assert/strict';
+import {test} from 'node:test';
+import {blank,carrier,make,type Board,type Device} from '../src/board.ts';
+import {plugCable} from '../src/liveGuide.ts';
+import {linkDetail,deviceOnline,poweredDownModules,thermalShutdown} from '../src/hardware.ts';
+import {portStat} from '../src/portTelemetry.ts';
+import {panelSpec} from '../src/panels.ts';
+import {activityHz,statusLedAt,bootDurationMs,UNIFI_LED,linkColour,disabledPort} from '../src/ledBehavior.ts';
+import {ledState,portLedState,hwStatus} from '../src/anatomy.ts';
+import {opticPose,psuPose,fanPose,modulePose,swapPlan} from '../src/poses.ts';
+import {cableConnectors,lengthChoices,orderedLength,snapFixedLength,minBendM,breakoutLegLabel,JACKET_OPTIONS,cableTooltip} from '../src/cableSpec.ts';
+import {cableEndLabels} from '../src/cabling.ts';
+import {psuSpec} from '../src/psuSpec.ts';
+
+const dev=(id:string,kind:Device['kind'],modelKey:string,o:Partial<Device>={})=>({...make(kind,0),id,name:id.toUpperCase(),modelKey,...o}) as Device;
+
+test('device realism: UniFi rear has no console, 7804R4 8 PSUs + 6 fabric, PA-3220 2U, 710P half-width, real PSU PIDs, PoE budgets', ()=>{
+ for(const m of ['udm-pro-max','usw-pro-max-24-poe','usw-enterprise-24-poe','unvr']){const r=panelSpec(dev('u','switch',m),{side:'rear'});assert.ok(!r.jacks.some(j=>/console|mgmt0/i.test(j.label)),m);assert.ok(r.jacks.some(j=>/AC power inlet/.test(j.label)),m);}
+ const r4=dev('r','switch','arista-7804r4');assert.equal(panelSpec(r4).extras.filter(e=>e.kind==='psu').length,8);assert.equal(panelSpec(r4,{side:'rear'}).extras.filter(e=>/^FM/.test(e.text??'')).length,6);
+ assert.equal(panelSpec(dev('p','firewall','pa-3220')).u,2);const h=panelSpec(dev('a','switch','arista-710p-16p'));assert.equal(h.u,1);assert.equal(h.w,180);
+ assert.equal(psuSpec(dev('c','switch','c9200-48p'))?.pid,'PWR-C6-1KWAC');assert.equal(psuSpec(dev('x','switch','arista-722xpm-48zy8'))?.pid,'PWR-1021-AC-RED');
+ assert.match(panelSpec(dev('m','switch','usw-pro-max-24-poe')).jacks.find(j=>j.slot==='Cu9')!.label,/PoE\+\+/);
+ assert.ok(panelSpec(dev('c','switch','c9300-48p'),{side:'rear'}).extras.some(e=>/StackPower 1/.test(e.label??'')));
+});
+
+test('LED behaviour: counter-driven activity rate, vendor link colours, boot sequence, UniFi states', ()=>{
+ assert.equal(activityHz(0),0);assert.ok(activityHz(1)>activityHz(.1));assert.ok(activityHz(90)<=12);
+ assert.equal(linkColour('unifi',100).colour,'amber');assert.equal(linkColour('unifi',2500).colour,'blue');assert.equal(disabledPort('arista').colour,'amber');assert.equal(disabledPort('cisco').colour,'off');
+ const sw=dev('s','switch','arista-7050dx4-32s');assert.equal(statusLedAt(sw,1000).led.colour,'amber');assert.equal(statusLedAt(sw,bootDurationMs('arista')+1).phase,'ready');
+ const ls=ledState({...blank(),devices:[sw]},sw,'led:STATUS',{bootMs:60_000});assert.ok(ls.blink&&ls.hz===1,ls.look);
+ assert.equal(UNIFI_LED.upgrading.alt,'blue');
+ const a=dev('a','switch','c9300-48p'),pc=dev('pc','workstation','optiplex-7010t');const b=plugCable({...blank(),devices:[a,pc]},{device:'a',port:'Cu1'},{device:'pc',port:'Cu1'},'cat6-ethernet').board!;
+ const pl=portLedState(b,a,'Cu1');assert.ok(pl.link.color);
+});
+
+test('cables: connectors, jackets, SKU lengths, too-short DAC, duplex A-to-A, MPO gender, bend radius, leg labels, end labels', ()=>{
+ assert.equal(cableConnectors('os2-sc-apc')[0].polish,'APC');assert.equal(cableConnectors('mpo12-om4')[0].key,'up');assert.equal(cableConnectors('mpo12-lc-harness-om4')[1].kind,'lc-duplex');assert.equal(cableConnectors('pwr-c19-c20')[1].kind,'c20');
+ assert.ok(JACKET_OPTIONS['om4-lc-lc']!.some(o=>/violet/i.test(o.name)));assert.deepEqual(lengthChoices('sfp28-dac').lengths,[.5,1,1.5,2,2.5,3,5]);assert.equal(lengthChoices('cat6-ethernet').cutToLength,true);
+ assert.equal(snapFixedLength('qsfp28-dac',2.2),2.5);assert.equal(snapFixedLength('qsfp28-dac',6),undefined);assert.deepEqual(orderedLength('qsfp28-dac',1.2),{lengthM:1.5,sku:true,fits:true});
+ assert.ok(minBendM('cat6-ethernet')>0);assert.equal(breakoutLegLabel(8,3),'C');assert.equal(breakoutLegLabel(4,3),'3');assert.match(cableTooltip('qsfpp-dac'),/40GBASE-CR4/);
+ const x=dev('x','switch','c9500-48y4c',{rack:'r',unit:1}),y=dev('y','switch','c9500-48y4c',{rack:'r',unit:40});const R={id:'r',name:'R',units:42};
+ let b={...blank(),racks:[R],devices:[x,y]} as Board;b=plugCable(b,{device:'x',port:'Fo1'},{device:'y',port:'Fo1'},'sfp28-dac').board!;assert.ok(carrier(b,b.cables[0]));
+ const short={...b,cables:[{...b.cables[0],lengthM:.5}]};assert.match(linkDetail(short,short.cables[0]).reason,/run needs/);
+ let f={...blank(),devices:[{...x,rack:''},{...y,rack:''}]} as Board;f=plugCable(f,{device:'x',port:'Fo1'},{device:'y',port:'Fo1'},'os2-lc-lc').board!;
+ const aa={...f,cables:[{...f.cables[0],duplex:'AA' as const}]};assert.match(linkDetail(aa,aa.cables[0]).reason,/A-to-A/);
+ const w=dev('w','switch','wedge100s-32x'),v=dev('v','switch','wedge100s-32x');let m={...blank(),devices:[{...w,optics:{Fo1:'SR4'}},{...v,optics:{Fo1:'SR4'}}]} as Board;m=plugCable(m,{device:'w',port:'Fo1'},{device:'v',port:'Fo1'},'mpo12-om4').board!;
+ const mm={...m,cables:[{...m.cables[0],mpoGender:'MM' as const}]};assert.match(linkDetail(mm,mm.cables[0]).reason,/pinned/);
+ assert.match(cableEndLabels(f,f.cables[0])[0],/^X:Fo1 \/ Y:Fo1$/);
+});
+
+test('optics DOM per lane; swap poses and hot-swap rules; power health (fans, PSU capacity, line-card power denial)', ()=>{
+ const w=dev('w','switch','wedge100s-32x'),v=dev('v','switch','wedge100s-32x');let m={...blank(),devices:[{...w,optics:{Fo1:'SR4'}},{...v,optics:{Fo1:'SR4'}}]} as Board;m=plugCable(m,{device:'w',port:'Fo1'},{device:'v',port:'Fo1'},'mpo12-om4').board!;
+ const dom=portStat(m,m.devices[0],'Fo1').dom!;assert.equal(dom.lanes?.length,4);assert.ok(dom.temp>30&&dom.volt>3.2);
+ assert.equal(opticPose('unlatched').latch.open,true);assert.ok(opticPose('out').out>opticPose('sliding').out);assert.equal(psuPose('unlatched',{latch:'lever'}).latch.deg,75);assert.equal(fanPose('seated').led,'green');assert.equal(modulePose('ejectors-open').latch.part,'ejector');
+ assert.equal(swapPlan(dev('f','firewall','fpr-1140'),'psu',1).allowed,false);assert.equal(swapPlan(dev('n','switch','nexus-93180yc-fx3'),'psu',1).hotSwap,true);assert.equal(swapPlan(dev('u','switch','usw-pro-max-24-poe'),'fan').allowed,false);
+ const n=dev('n','switch','nexus-93180yc-fx3');const noFans={...n,hw:{fans:[1,2,3,4].map(slot=>({slot,installed:false}))}} as Device;assert.equal(thermalShutdown(noFans),true);assert.equal(deviceOnline(noFans),false);
+ const k=dev('k','switch','nexus-9508');const onePsu={...k,hw:{psus:[1,2,3,4,5,6,7,8].map(slot=>({slot,installed:slot===1}))}} as Device;assert.ok(poweredDownModules(onePsu).length>0||!deviceOnline(onePsu));
+ assert.ok(hwStatus(onePsu).alarms.some(a=>/power/i.test(a)));
+});

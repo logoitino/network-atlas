@@ -92,11 +92,10 @@ test('final QA: FTD flow, Catalyst base hardening, hands-off finish, labels, red
  const {applyRemaining,suggestionsFor,factoryName}=await import('../src/planner/index.ts');
  // FTD: Threat Defense CLI → diagnostic CLI → ASA-style; never IOS-only syntax
  const sb=planNetwork(defaultRequest('small-business')),fw=sb.board.devices.find(d=>d.kind==='firewall')!;
- const fsteps=sb.buildGuide!.filter(s=>s.device===fw.id&&s.cli),flines=fsteps.flatMap(s=>s.cli!);
- assert.deepEqual(fsteps.find(s=>s.phase==='console')!.cli!.slice(0,4),['show version','configure network ipv4 manual 192.168.45.45 255.255.255.0 192.168.45.1','system support diagnostic-cli','enable']);
+ // FTD is configured in Firepower Device Manager (its diagnostic CLI is read-only): an FDM step with an apply, never IOS lines typed
+ const fsteps=sb.buildGuide!.filter(s=>s.device===fw.id),flines=fsteps.flatMap(s=>s.cli??[]);
+ const fdm=fsteps.find(s=>/Firepower Device Manager/.test(s.title))!;assert.ok(fdm&&fdm.apply&&fdm.ui!.some(l=>/Interface|DHCP|NAT/.test(l)));
  assert.ok(!flines.some(l=>/ip nat (inside|outside)|ip dhcp pool|ip access-group/.test(l)),'no IOS-only lines on FTD');
- const fin=sb.buildGuide!.find(s=>s.device===fw.id&&/finish the firewall policy/.test(s.title));
- if(fin)assert.ok(fin.ui!.some(l=>/^nameif |^route outside 0.0.0.0 0.0.0.0|^nat \(any,outside\) dynamic interface|^dhcpd address/.test(l))&&fin.apply);
  // Catalyst base: secrets, local admin, domain, RSA, SSH v2, VTY local login over SSH, factory hostname differs
  const acc=sb.board.devices.find(d=>/^ACC-/.test(d.name))!,base=sb.buildGuide!.find(s=>s.device===acc.id&&s.phase==='base')!.cli!;
  for(const re of [/^enable secret \S+$/,/^username admin privilege 15 secret \S+$/,/^ip domain name /,/^crypto key generate rsa modulus 2048$/,/^ip ssh version 2$/,/^line vty 0 4$/,/^ login local$/,/^ transport input ssh$/])assert.ok(base.some(l=>re.test(l)),`base lacks ${re}`);
@@ -194,4 +193,21 @@ test('data center build has a data-center site with the racks on its floor plan'
  const placed=new Set(allSlots(readDc(dcSite(b,s!.id)!)!).map(p=>p.slot.rackId).filter(Boolean));
  assert.ok(b.racks.every(r=>placed.has(r.id)),'every built rack sits on the floor plan');
  assert.ok(b.racks.every(r=>r.site===s!.id));
+});
+
+test('audit 35/36/29/24: camera PD class from datasheets, 10G NIC speed, accurate simulation limits, wireless home clients',async()=>{
+ const {recommendEquipment,cameraFor}=await import('../src/planner/advisor.ts');
+ const g5=cameraFor('unifi');assert.equal(g5.source,'datasheet');assert.ok(g5.watts<13&&g5.cls<3,'G5: class 2, ~4 W');
+ const r=recommendEquipment({tier:'small-business',users:25,wifi:true,redundancy:'basic',cameras:4,vendor:'unifi'});assert.ok(r.assumptions.some(a=>/G5.*4 W.*class 2/.test(a)));
+ const gen=recommendEquipment({tier:'small-business',users:25,wifi:true,redundancy:'basic',cameras:4});assert.ok(gen.assumptions.some(a=>/generic 802\.3af class 3/.test(a)));
+ const dc=recommendEquipment({tier:'datacenter',users:0,wifi:false,redundancy:'full',dcRacks:4,servers:32,serverNicG:10});
+ assert.ok(dc.assumptions.some(a=>/8 × 10G/.test(a))&&!dc.assumptions.some(a=>/not modeled/.test(a)));
+ const {SIMULATION,limitationLines}=await import('../src/export/simulation.ts');const {designReport}=await import('../src/export/index.ts');
+ assert.equal(SIMULATION.find(f=>f.id==='fhrp')!.status,'simulated');
+ const html=designReport(planNetwork(defaultRequest('commercial')).board);
+ assert.ok(!/do(es)? not simulate \(first-hop redundancy/.test(html),'no contradictory FHRP claim');for(const l of limitationLines())assert.ok(html.includes(l.slice(0,30).replace(/&/g,'&amp;')),l);
+ // home laptops join Wi-Fi (no cable) and still pass every check
+ const h=planNetwork(defaultRequest('home'));const lap=h.board.devices.filter(d=>/LAPTOP/.test(d.name));
+ assert.ok(lap.length&&lap.every(d=>d.net?.wifi&&!h.board.cables.some(c=>c.a.device===d.id||c.b.device===d.id)&&d.net.lease));
+ assert.deepEqual(h.checks.filter(c=>!c.ok).map(c=>c.label),[]);
 });

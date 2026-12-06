@@ -3,6 +3,7 @@
    materials, VLAN/IP plan, cabling plan, configuration steps and a fully cabled and configured board
    that is verified by DHCP and ping on a fresh simulation runtime. */
 import {designWifi,attachUnifi} from './wifi.ts';
+import {autoLabelCables} from '../learn/procedures.ts';
 import {unifiRole} from '../cli/unifi.ts';
 import {addDcSite,adoptBoardRacks} from '../dc/model.ts';
 import {planHome,planSmall,planCampus,type Draft} from './campus.ts';
@@ -66,6 +67,7 @@ export function planNetwork(input:PlanRequest,opts:{unconfigured?:boolean}={}):P
  if(!v)v=verify(layoutBoard(dr.k.b),dr.dhcp,dr.probes,extra);
  let board=markSaved(req.redundancy==='none'?v.board:installPsus(v.board));
  if(req.tier==='data-center')board=dcFloor(board);
+ board=autoLabelCables(board).board; // a finished install: both ends of every cable labelled (TIA-606-C)
  const probeIps=dr.probes.map(p=>({label:p.label,from:p.from,expect:p.expect,ip:typeof p.to==='string'?p.to:addrOf(board,p.to.dev),...(typeof p.to!=='string'&&board.devices.find(d=>d.id===(p.to as {dev:string}).dev)?.net?.host?.mode==='dhcp'?{target:board.devices.find(d=>d.id===(p.to as {dev:string}).dev)!.name}:{})}));
  const guide=buildGuide(board,probeIps);
  return {title:dr.title,summary:dr.summary,topology:dr.topology,rationale:dr.rationale,bom:completeBom([...dr.k.bom.values()],board),vlans:dr.vlans,cabling:[...dr.k.cabling.values()],config:dr.config,warnings:[...new Set(dr.warnings)],scale:dr.scale,board:opts.unconfigured?factoryReset(board):board,checks:v.checks,buildGuide:guide,...(opts.unconfigured?{unconfigured:true}:{}),equipment:recommendEquipment(requestToRequirements(req)),layoutHint:req.tier==='data-center'?'racks':'rows'};

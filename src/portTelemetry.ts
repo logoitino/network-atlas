@@ -14,7 +14,7 @@ import {CAGE_RATE,QSFP_OPTICS,isCageClass,isQsfpOptic,opticFitsCage,SFP_OPTICS,i
    captured from real hardware and not vendor-certified thresholds. */
 
 export type PortState='up'|'down'|'disabled'|'notconnect'|'off';
-export type Dom={tx:number;rx:number;temp:number;volt:number;bias:number;lowWarn:number;highWarn:number;lowAlarm:number;wavelength:number;status:'ok'|'low'|'los'|'high'};
+export type Dom={/** Per-lane Tx/Rx/bias for parallel or multi-λ modules (SR4/DR4/LR4/SR8/DR8…). */lanes?:{tx:number;rx:number;bias:number}[];tx:number;rx:number;temp:number;volt:number;bias:number;lowWarn:number;highWarn:number;lowAlarm:number;wavelength:number;status:'ok'|'low'|'los'|'high'};
 export type Poe={cls:number;watts:number;max:number;status:'delivering'|'off'|'disabled'|'none'|'faulty';device:string};
 export type PortStat={
  device:string;port:string;name:string;state:PortState;reason:string;connector:string;
@@ -33,10 +33,12 @@ const frac=(s:string)=>hash(s)/4294967296;
 export function macFor(id:string,port=''){const h=hash(id+'|'+port),g=hash(port+'|'+id);const b=[0x02,(h>>>24)&255,(h>>>16)&255,(h>>>8)&255,h&255,g&255];return b.map(x=>x.toString(16).padStart(2,'0')).join(':');}
 export const fmtMac=(m:string,style:'cisco'|'colon'='colon')=>style==='colon'?m:m.replace(/:/g,'').replace(/(.{4})(?=.)/g,'$1.');
 
-const POE_SWITCHES:Record<string,number>={'arista-720xp-48zc2':1440,'arista-722xpm-48zy8':2880,'arista-710p-16p':240,'usw-pro-max-24-poe':400,'usw-pro-max-48-poe':720,'usw-enterprise-24-poe':400,'usw-flex-25g-8-poe':76,'usw-lite-8-poe':52,'usw-lite-16-poe':45,'c9200-48p':740,'ex4400-48p':740,'ms120-48lp':370,'c9407r':4800,'usw-pro-24-poe':400,'c9300x-48hx':1440,'cx6100-48g':370,'ex2300-48p':740,'fs-148f-poe':370,'c9300-48p':437,'c9200l-24p-4x':370,'ex4300-48p':900,'cx6300m-48p':740};
+const POE_SWITCHES:Record<string,number>={'arista-720xp-48zc2':909,'arista-722xpm-48zy8':916,'arista-710p-16p':240,'usw-pro-max-24-poe':400,'usw-pro-max-48-poe':720,'usw-enterprise-24-poe':400,'usw-flex-25g-8-poe':76,'usw-lite-8-poe':52,'usw-lite-16-poe':45,'c9200-48p':740,'ex4400-48p':740,'ms120-48lp':370,'c9407r':4800,'usw-pro-24-poe':400,'c9300x-48hx':1440,'cx6100-48g':370,'ex2300-48p':740,'fs-148f-poe':370,'c9300-48p':437,'c9200l-24p-4x':370,'ex4300-48p':900,'cx6300m-48p':740};
 const POE_DEMAND:Record<string,{cls:number;watts:number}>={'u7-pro':{cls:4,watts:21},'u7-pro-max':{cls:4,watts:25},'u7-pro-wall':{cls:4,watts:22},'u7-outdoor':{cls:4,watts:19},'g5-bullet':{cls:2,watts:4.5},'g5-dome':{cls:2,watts:4.5},'u6-pro':{cls:4,watts:13},'fap-231f':{cls:4,watts:18.5},'cw9166i':{cls:4,watts:25.5},'ap-635':{cls:5,watts:21.6},'cp-8841':{cls:2,watts:6.5}};
 /** PoE budget by number of working PSUs, where it depends on PSUs (datasheet). */
-const POE_BY_PSUS:Record<string,Record<number,number>>={'c9200l-24p-4x':{1:370,2:740}};
+const POE_BY_PSUS:Record<string,Record<number,number>>={'c9200l-24p-4x':{1:370,2:740},
+ /* Arista CCS-720XP / 722XPM datasheets: default 1 × 1050 W PSU; load-sharing second PSU adds a common PoE bank. */
+ 'arista-720xp-48zc2':{1:909,2:1850},'arista-722xpm-48zy8':{1:916,2:1866}};
 /** Ports that can source PoE, where only some do (FortiSwitch 148F-POE: ports 1–24; Meraki MX68: ports 11–12). */
 const POE_PORTS:Record<string,(n:number)=>boolean>={'usw-lite-8-poe':n=>n<=4,'usw-lite-16-poe':n=>n<=8,'usw-flex-25g-8-poe':n=>n<=8,'arista-710p-16p':n=>n<=14,'arista-720xp-48zc2':n=>n<=48,'arista-722xpm-48zy8':n=>n<=48,'usw-pro-max-24-poe':n=>n<=24,'usw-pro-max-48-poe':n=>n<=48,'usw-enterprise-24-poe':n=>n<=24,'fs-148f-poe':n=>n<=24,'mx68':n=>n===11||n===12};
 export const poeBudget=(d:Device)=>{
@@ -130,7 +132,9 @@ export function portStat(b:Board,d:Device,p:string,traffic?:PortTraffic):PortSta
   if(c&&fd&&far){const farOptic=fd.kind==='patch'?undefined:portOptic(fd,far.end.port),farOn=deviceOnline(fd)&&!fd.disabled.includes(far.end.port);
    if(farOptic===optic&&farOn){const loss=qo.lossDbPerKm*(lengthM??2)/1000+0.5*far.hops+0.3+frac(seed+'rx')*.6;rx=Math.round((qo.tx-loss)*10)/10;}}
   const status:Dom['status']=rx<=-30?'los':rx<qo.lowWarn?'low':rx>qo.highWarn?'high':'ok';
-  dom={tx,rx,temp:Math.round((38+frac(seed+'t')*12)*10)/10,volt:Math.round((3.28+frac(seed+'v')*.04)*1000)/1000,bias:on?Math.round((qo.wavelength===850?7:40)+(frac(seed+'b')-.5)*4):0,lowWarn:qo.lowWarn,highWarn:qo.highWarn,lowAlarm:qo.lowAlarm,wavelength:qo.wavelength,status};
+  const nl=/8|DR8|SR8/.test(optic)?8:/SR4|DR4|LR4|ER4|ZR4|CWDM4|PSM4|FR4|2x/.test(optic)?4:1;
+  const lanes=nl>1?Array.from({length:nl},(_,i)=>({tx:on?Math.round((tx+(frac(seed+'lt'+i)-.5)*.6)*10)/10:-40,rx:rx<=-30?-40:Math.round((rx+(frac(seed+'lr'+i)-.5)*.8)*10)/10,bias:on?Math.round(((qo.wavelength===850?7:40)+(frac(seed+'lb'+i)-.5)*3)*10)/10:0})):undefined;
+  dom={...(lanes?{lanes}:{}),tx,rx,temp:Math.round((38+frac(seed+'t')*12+((qo as {powerW?:number}).powerW??2)*1.5)*10)/10,volt:Math.round((3.28+frac(seed+'v')*.04)*1000)/1000,bias:on?Math.round((qo.wavelength===850?7:40)+(frac(seed+'b')-.5)*4):0,lowWarn:qo.lowWarn,highWarn:qo.highWarn,lowAlarm:qo.lowAlarm,wavelength:qo.wavelength,status};
  }
  if(optic==='SR'||optic==='LR'){
   const sr=optic==='SR',on=state!=='off'&&state!=='disabled';

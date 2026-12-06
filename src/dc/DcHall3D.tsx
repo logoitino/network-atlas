@@ -33,7 +33,8 @@ export function DcHall3D({board,siteId,hallId,heatMap:heat0=false,onPickRack}:Dc
   const pick:T.Object3D[]=[],body=mat(0x2b3138,{metalness:.3,roughness:.5}),door=mat(0x3b434c,{metalness:.4,roughness:.45}),planned=mat(0xcbd5e1,{transparent:true,opacity:.45});
   for(const row of hall.rows){let x=row.x;const rr=rowRect(row);
    for(const s of row.racks){const cab=CABINETS[s.cabinet],w=cab.widthMm/1000,d=cab.depthMm/1000,h=Math.min(2.3,cab.heightMm/1000),r=rc.get(s.id);
-    const b=box(w-.02,h,d,x+.01,0,row.y,s.rackId?(heat&&r?mat(heatColor(r.inletC).getHex()):body):planned);b.userData.rackId=s.rackId;pick.push(b);
+    const feet=mat(0x111827);for(const [fx,fz] of [[.04,.04],[w-.1,.04],[.04,d-.08],[w-.1,d-.08]])box(.05,.04,.05,x+fx,0,row.y+fz,feet);
+    const b=box(w-.02,h-.04,d,x+.01,.04,row.y,s.rackId?(heat&&r?mat(heatColor(r.inletC).getHex()):body):planned);b.userData.rackId=s.rackId;pick.push(b);
     if(s.rackId){const fz=row.facing==='south'?row.y+d:row.y-.01;box(w-.06,h-.08,.012,x+.03,.04,fz,door);}
     x+=w;}
    // busway above the row, tap-offs per cabinet
@@ -54,6 +55,8 @@ export function DcHall3D({board,siteId,hallId,heatMap:heat0=false,onPickRack}:Dc
   for(const t of hall.trays){const y=t.heightM??TRAY_HEIGHT_M,w=t.widthMm/1000,col=t.kind==='fibre-raceway'?0xf2c200:t.kind==='ladder'?0x8a96a3:0x94a3b8;
    for(let i=1;i<t.path.length;i++){const [a,b]=[t.path[i-1],t.path[i]],dx=b[0]-a[0],dz2=b[1]-a[1],len=Math.hypot(dx,dz2);if(len<.01)continue;
     const seg=new T.Mesh(new T.BoxGeometry(len,t.kind==='fibre-raceway'?.1:.05,w),mat(col,{roughness:.6}));seg.position.set((a[0]+b[0])/2,y,(a[1]+b[1])/2);seg.rotation.y=-Math.atan2(dz2,dx);g.add(seg);}}
+  // fibre drops: raceway → each cabinet top
+  for(const row of hall.rows){const tr=hall.trays.find(t=>t.id===`tray-fibre-${row.id}`);if(!tr)continue;const ty=tr.heightM??TRAY_HEIGHT_M,z=tr.path[0][1];let x=row.x;for(const s2 of row.racks){const c2=CABINETS[s2.cabinet],w2=c2.widthMm/1000,top=Math.min(2.3,c2.heightMm/1000);if(s2.rackId)box(.08,Math.max(.05,ty-top),.08,x+w2/2-.04,top,z-.04,mat(0xf2c200));x+=w2;}}
   // CRAH units
   for(const u of hall.crah){const spec=COOLING_UNITS[u.model],cr=crahRect(u);box(cr.w,1.95,cr.d,cr.x,0,cr.y,mat(0xe5edf3));if(u.rot===90||u.rot===270)continue;box((spec?.widthMm??2550)/1000-.1,1.4,.01,u.x+.05,.3,u.rot===180?u.y-.005:u.y+(spec?.depthMm??900)/1000,mat(0x94a3b8));}
   // CDUs (in-row) with blue/red TCS headers along liquid rows

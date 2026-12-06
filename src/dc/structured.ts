@@ -4,7 +4,7 @@
    comparison, OOB management per row and spine placement. */
 import {deviceUnits,type Board,type Device,type Site} from '../board.ts';
 import {CABLE_TYPES} from '../cabling.ts';
-import {CONSOLE_SERVERS,OOB_SWITCHES,POLARITY,RACK_PDUS,TRAY_FILL_MAX_PCT,TRAYS,type PolarityMethod} from './catalog.ts';
+import {RACK_U_MAX,CONSOLE_SERVERS,OOB_SWITCHES,POLARITY,RACK_PDUS,TRAY_FILL_MAX_PCT,TRAYS,type PolarityMethod} from './catalog.ts';
 import {circuitForPdu} from './powerPlan.ts';
 import {allSlots,calc,dcSite,fibrePlan,labelOf,pdusPerSide,readDc,routeSlots,rowRect,slotOfRack,withDc,type DcIssue,type DcModel,type PlacedSlot} from './model.ts';
 
@@ -54,7 +54,7 @@ export const polarityWorks=(method:PolarityMethod,abCords:number)=>((method==='A
 export type PanelPos={slotId:string;rackId:string|null;label:string;fibreU:number[];copperU:number[];conflict?:string};
 /** Top-of-rack panel positions: fibre panel (1U, MPO cassettes) at the top U, copper/OOB panel below it; MDA racks get a 4U enclosure. */
 export function panelPositions(board:Board,m:DcModel,sp:Space[]=[]):PanelPos[]{
- return allSlots(m).map(p=>{const rk=p.slot.rackId?board.racks.find(r=>r.id===p.slot.rackId):undefined,units=rk?.units??Math.min(48,42),mda=sp.find(x=>x.slotId===p.slot.id)?.kind==='MDA';
+ return allSlots(m).map(p=>{const rk=p.slot.rackId?board.racks.find(r=>r.id===p.slot.rackId):undefined,units=rk?.units??Math.min(RACK_U_MAX,42),mda=sp.find(x=>x.slotId===p.slot.id)?.kind==='MDA';
   const devs=board.devices.filter(d=>d.rack&&d.rack===p.slot.rackId),used=new Set<number>();for(const d of devs)for(let u=d.unit;u<d.unit+deviceUnits(d);u++)used.add(u);
   const base={slotId:p.slot.id,rackId:p.slot.rackId,label:p.slot.label??p.slot.id};
   // a fibre patch panel / enclosure already racked is the panel position

@@ -123,7 +123,10 @@ export function runLiveCli(b:Board,deviceId:string,session:CliSession,raw:string
  if(rc){const st=startRemote(b,d,session,rc.proto,rc.target,rc.user,rt);return {board:st.board??b,session:st.session,output:st.output};}
  if(f==='ftd'){
   if(session.ftd==='clish')return runFtdClish(b,d,session,raw,rt,runIos);
-  const tl=raw.trim();if(session.ftd==='diag'&&session.mode==='user'&&/^(exit|logout|quit)$/.test(tl))return {board:b,session:{mode:'exec',port:'',ftd:'clish',history:session.history},output:'Console connection detached.'};
+  const tl=raw.trim();
+  // The FTD diagnostic CLI (LINA) is read-only: configuration is owned by FDM/FMC (here: the Config tab), so configure/write are refused as on the device.
+  if(session.ftd==='diag'&&/^(conf(i(g(u(r(e)?)?)?)?)?)?(\s+t(e(r(m(i(n(a(l)?)?)?)?)?)?)?)?$|^(wr(i(te?)?)?)(\s+mem\S*)?$|^copy\s+run/i.test(tl)&&/^(conf|wr|copy)/i.test(tl)){const pr=cliPrompt(d,session);return {board:b,session:{...session,history:[...(session.history??[]),tl].slice(-50)},output:`${' '.repeat(pr.length+1)}^\nERROR: % Invalid input detected at '^' marker.\n% Tip: the FTD diagnostic CLI is read-only — configure this firewall in the Config tab (Firepower Device Manager), or from FMC.`};}
+  if(session.ftd==='diag'&&session.mode==='user'&&/^(exit|logout|quit)$/.test(tl))return {board:b,session:{mode:'exec',port:'',ftd:'clish',history:session.history},output:'Console connection detached.'};
   if(/^(show running-config|show run|sh run)$/.test(tl)&&(session.mode==='exec'||session.mode==='user'))return {board:b,session,output:ftdRunning(d)};}
  const res=f==='junos'?runJunos(b,d,session,raw,rt):f==='fboss'?runFboss(b,d,session,raw,rt):f==='nvue'?runNvue(b,d,session,raw,rt):f==='fortios'?runFortios(b,d,session,raw,rt):f==='panos'?runPanos(b,d,session,raw,rt):f==='aruba'?runAruba(b,d,session,raw,rt):f==='ap'||f==='unifi'||f==='meraki'||f==='nvos'||f==='webui'||f==='none'?runAppliance(b,d,session,raw,rt):runIos(b,d,session,raw,rt);
  if(f==='ftd'&&session.ftd==='diag'&&!res.session.ftd)res.session={...res.session,ftd:'diag'};

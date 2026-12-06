@@ -3,11 +3,12 @@
    calculator and the design-issue checker. Coordinates are metres relative to the site origin (x east, y south).
    Teaching values — see catalog.ts for sources and `approx` flags. */
 import {PDU_MODELS,isPdu,pduFeed} from '../service.ts';
+import {SPECS} from '../specs/data.ts';
 import {deviceUnits,rackStandard,type Board,type Cable,type Device,type Rack,type Site,type SiteZone} from '../board.ts';
 import {CABLE_TYPES,portOptic} from '../cabling.ts';
 import {physicalPortForSlot} from '../physicalPorts.ts';
 import {rackPower,rackThermal} from '../power.ts';
-import {LIQUID_MODEL_RE,TIERS,CDUS,ASHRAE,CABINETS,CASSETTES,CFM_PER_KW,COOLING_TYPES,COOLING_UNITS,ECONOMISERS,FIBRES,GENERATORS,KW_PER_TON,LOSS_DEFAULTS,OPTICS,RACK_PDUS,TILE_MM,TOPOLOGIES,TRAY_FILL_MAX_PCT,TRUNKS,UPS_UNITS,CHILLERS,DISTRIBUTION,
+import {RACK_U_MAX,LIQUID_MODEL_RE,TIERS,CDUS,ASHRAE,CABINETS,CASSETTES,CFM_PER_KW,COOLING_TYPES,COOLING_UNITS,ECONOMISERS,FIBRES,GENERATORS,KW_PER_TON,LOSS_DEFAULTS,OPTICS,RACK_PDUS,TILE_MM,TOPOLOGIES,TRAY_FILL_MAX_PCT,TRUNKS,UPS_UNITS,CHILLERS,DISTRIBUTION,
  connectorFitsOptic,opticFibreProblem,opticForSim,opticReach,type CabinetModel,type Connector,type CoolingType,type EconomiserKind,type FibreType,type OpticSpec,type Topology,type TrayKind} from './catalog.ts';
 
 export type Pt=[number,number];
@@ -143,7 +144,7 @@ export function newDcSite(name:string,opts:NewDcOpts={}):{site:Site;racks:Rack[]
    const row:DcRow={id:`${hid}-row-${L}`,name:L,x:r1(rx),y:r2(y),facing,racks:[]};
    for(let i=0;i<perRow;i++){
     const label=`${L}${String(i+1).padStart(2,'0')}`,build=racks.length<maxRacks,rackId=build?`${siteId}-${label}`.slice(0,64):null;
-    if(build)racks.push({id:rackId!,name:`${hall.name} ${label}`.slice(0,40),units:Math.min(48,cab.units),...(cab.standard==='orv3'?{standard:'orv3' as const}:{}),row:L,site:siteId,zone:hid});
+    if(build)racks.push({id:rackId!,name:`${hall.name} ${label}`.slice(0,40),units:Math.min(RACK_U_MAX,cab.units),...(cab.standard==='orv3'?{standard:'orv3' as const}:{}),row:L,site:siteId,zone:hid});
     row.racks.push({id:`${row.id}-${i+1}`,rackId,cabinet:cab.key,position:i,orientation:'front-cold',powerFeedA:feedsA[fi%feedsA.length].id,powerFeedB:dual?feedsB[fi%feedsB.length].id:null,kWDesign:kW,rackPdu:opts.rackPdu??(kW>15?'servertech-pro3x-60':kW>9?'raritan-px3-5902v':'apc-ap8941'),cooling:coolingType==='dlc'?'dlc':coolingType==='rdhx'?'rdhx':coolingType==='immersion'?'immersion':'air',label});fi++;
    }
    hall.rows.push(row);
@@ -278,7 +279,7 @@ export function addRow(board:Board,siteId:string,hallId:string,o:{cabinet?:strin
   for(let k=0;k<rows&&letters.length;k++){
    const L=letters.shift()!,at=k===0&&fresh?{y:r2(rowRect(last!).y+rowRect(last!).d+COLD_AISLE_M+HOT_AISLE_M),facing:'south' as const}:nextRowSlot(hall,cab.depthMm/1000),row=newRow(hall,L,cab.key,at.facing,at.y);if(o.role)row.role=o.role;
    for(let j=0;j<n;j++){const label=`${L}${String(j+1).padStart(2,'0')}`,build=(o.createRacks??true)&&created.length<cap,rackId=build?`${siteId}-${label}`.slice(0,64):null;
-    if(build)created.push({id:rackId!,name:`${hall.name} ${label}`.slice(0,40),units:Math.min(48,cab.units),...(cab.standard==='orv3'?{standard:'orv3' as const}:{}),row:L,site:siteId,zone:hall.id});
+    if(build)created.push({id:rackId!,name:`${hall.name} ${label}`.slice(0,40),units:Math.min(RACK_U_MAX,cab.units),...(cab.standard==='orv3'?{standard:'orv3' as const}:{}),row:L,site:siteId,zone:hall.id});
     row.racks.push({id:`${row.id}-${j+1}`,rackId,cabinet:cab.key,position:j,orientation:'front-cold',powerFeedA:feedFor(hall,'A',i)??'',powerFeedB:feedFor(hall,'B',i),kWDesign:o.kW??8,label,cooling:hall.coolingType==='dlc'?'dlc':hall.coolingType==='rdhx'?'rdhx':'air'});i++;}
    rowTray(hall,row);
    hall.busways.push({id:`${hall.id}-bus-${L}-A`,model:'busway-800',side:'A',path:[[row.x,r2(trayY(row)-.1)],[r2(row.x+rowRect(row).w),r2(trayY(row)-.1)]],tapOffs:n});
@@ -289,6 +290,91 @@ export function addRow(board:Board,siteId:string,hallId:string,o:{cabinet?:strin
  return o.resize===false?withRacks:resizePlant(withRacks,siteId);
 }
 export type PlaceResult={ok:true;board:Board;msg:string}|{ok:false;msg:string};
+// ───────────────────────────── drag-and-drop cabinet placement
+export type CabinetDrop={ok:boolean;reason:string;cabinet:string;rect?:Rect;mode?:'extend-end'|'extend-start'|'new-row';rowId?:string;rowName?:string;facing?:'north'|'south';hints:string[]};
+const EGRESS_M=1.2;
+/** Where a cabinet dropped at `at` (metres) lands: appended to a row end (same depth, fronts aligned), or a new row
+    paired across a 1.2 m cold or hot aisle with its neighbour, snapped to the 600 mm tile grid. Refused with the reason. */
+export function cabinetDrop(m:DcModel,hallId:string,cabinet:string,at:Pt):CabinetDrop{
+ const hall=m.halls.find(h=>h.id===hallId),cab=CABINETS[cabinet];if(!hall||!cab)return {ok:false,reason:'No hall or cabinet model.',cabinet,hints:[]};
+ const w=cab.widthMm/1000,d=cab.depthMm/1000,hints:string[]=[],base={cabinet,hints};
+ if(!inside({x:at[0],y:at[1],w:0,d:0},{x:hall.x,y:hall.y,w:hall.w,d:hall.d}))return {...base,ok:false,reason:`Outside ${hall.name}.`};
+ const inner={x:hall.x+EGRESS_M,y:hall.y+EGRESS_M,w:hall.w-2*EGRESS_M,d:hall.d-2*EGRESS_M};
+ const check=(rect:Rect,facing:'north'|'south',except?:string):string=>{
+  if(!inside(rect,inner))return `${EGRESS_M} m egress clearance to the hall walls is needed (life-safety path)`;
+  const front=facing==='south'?{x:rect.x,y:rect.y+rect.d,w:rect.w,d:COLD_AISLE_M}:{x:rect.x,y:rect.y-COLD_AISLE_M,w:rect.w,d:COLD_AISLE_M},back=facing==='south'?{x:rect.x,y:rect.y-HOT_AISLE_M,w:rect.w,d:HOT_AISLE_M}:{x:rect.x,y:rect.y+rect.d,w:rect.w,d:HOT_AISLE_M};
+  const all=hallBodies(hall,{exceptRow:except});
+  const hit=all.find(o=>overlaps(o.rect,rect));if(hit)return `the footprint overlaps ${hit.label}`;
+  const solid=all.filter(o=>o.kind!=='aisle'&&o.kind!=='service');
+  const fb=solid.find(o=>overlaps(o.rect,front));if(fb)return `its ${COLD_AISLE_M} m front (cold) aisle would be blocked by ${fb.label}`;
+  const bb=solid.find(o=>overlaps(o.rect,back));if(bb)return `its ${HOT_AISLE_M} m rear (hot) aisle would be blocked by ${bb.label}`;
+  return '';};
+ // 1) extend an existing row at either end
+ for(const row of hall.rows){const rr=rowRect(row);if(at[1]<rr.y-.3||at[1]>rr.y+rr.d+.3)continue;
+  const end=at[0]>=rr.x+rr.w-.3&&at[0]<=rr.x+rr.w+w+.6,start=at[0]<=rr.x+.3&&at[0]>=rr.x-w-.6;if(!end&&!start)continue;
+  const rowDepth=cabinetOf(row.racks[0]??{cabinet}).depthMm;
+  if(rowDepth!==cab.depthMm)return {...base,ok:false,reason:`Row ${row.name} is ${rowDepth} mm deep; a ${cab.depthMm} mm cabinet would break the aligned front line (containment doors and blanking seal against it). Use a ${rowDepth} mm cabinet or start a new row.`};
+  const rect={x:end?rr.x+rr.w:rr.x-w,y:row.y,w,d};
+  const r=check(rect,row.facing,row.id);if(r)return {...base,ok:false,reason:`Can't extend row ${row.name}: ${r}.`};
+  const nb=end?row.racks[row.racks.length-1]:row.racks[0];
+  hints.push(`Bays to ${nb?.label??`row ${row.name}`} with a baying kit; roll in on casters, then lower the 4 levelling feet and bond to the row ground bar.`);
+  if(cab.widthMm===800)hints.push('800 mm wide: room for vertical cable managers — typical for network / MDA racks.');
+  return {...base,ok:true,reason:'',rect,mode:end?'extend-end':'extend-start',rowId:row.id,rowName:row.name,facing:row.facing};}
+ // 2) new row: pair across a shared aisle when close, else free (snapped)
+ const x=Math.round((at[0]-w/2)/TILE_MM*1000)*TILE_MM/1000;
+ const cand:{y:number;facing:'north'|'south';why:string}[]=[];
+ for(const row of hall.rows){const rr=rowRect(row);
+  if(row.facing==='south'){cand.push({y:rr.y+rr.d+COLD_AISLE_M,facing:'north',why:`shares row ${row.name}'s cold aisle (fronts face each other)`},{y:rr.y-HOT_AISLE_M-d,facing:'north',why:`shares row ${row.name}'s hot aisle (backs face each other)`});}
+  else{cand.push({y:rr.y-COLD_AISLE_M-d,facing:'south',why:`shares row ${row.name}'s cold aisle (fronts face each other)`},{y:rr.y+rr.d+HOT_AISLE_M,facing:'south',why:`shares row ${row.name}'s hot aisle (backs face each other)`});}}
+ const top=at[1]-d/2,best=cand.map(c=>({...c,dist:Math.abs(c.y-top)})).filter(c=>c.dist<1.5).sort((a,b)=>a.dist-b.dist)[0];
+ const y=best?Math.round(best.y*100)/100:Math.round(top/TILE_MM*1000)*TILE_MM/1000,facing=best?.facing??'south',rect={x,y,w,d};
+ const r=check(rect,facing);if(r)return {...base,ok:false,reason:`Can't start a row here: ${r}.`};
+ hints.push(best?`New row ${best.why}.`:'Unpaired row: place the next row 1.2 m in front so the pair shares a cold aisle you can contain.');
+ hints.push('Roll in on casters, level on the 4 feet, then anchor (seismic) and bond to the ground bar.');
+ return {...base,ok:true,reason:'',rect,mode:'new-row',facing};
+}
+/** Apply a cabinet drop: extend the row or create a new paired row; creates the board rack when there is room. */
+export function placeCabinet(board:Board,siteId:string,hallId:string,cabinet:string,at:Pt,kW=8):PlaceResult{
+ const m0=readDc(dcSite(board,siteId));if(!m0)return {ok:false,msg:'No data-center model.'};
+ const drop=cabinetDrop(m0,hallId,cabinet,at);if(!drop.ok)return {ok:false,msg:drop.reason};
+ const cab=CABINETS[cabinet],created:Rack[]=[];let label='';
+ const b=withDc(board,siteId,m=>{const hall=m.halls.find(h=>h.id===hallId)!;let row:DcRow;
+  if(drop.mode==='new-row'){const L=freeLetters(board,m)[0];if(!L)return;row=newRow(hall,L,cabinet,drop.facing!,drop.rect!.y);row.x=drop.rect!.x;}
+  else{row=hall.rows.find(r=>r.id===drop.rowId)!;if(drop.mode==='extend-start')row.x=r2(row.x-cab.widthMm/1000);}
+  const n=Math.max(0,...row.racks.map(s=>Number(/\d+$/.exec(s.label??'')?.[0]??0)))+1;label=`${row.name}${String(n).padStart(2,'0')}`;
+  const build=board.racks.length+created.length<48,rackId=build?`${siteId}-${label}`.slice(0,64):null;
+  if(build)created.push({id:rackId!,name:`${hall.name} ${label}`.slice(0,40),units:Math.min(RACK_U_MAX,cab.units),...(cab.standard==='orv3'?{standard:'orv3' as const}:{}),row:row.name,site:siteId,zone:hall.id});
+  const slot:DcRackSlot={id:`${row.id}-${n}`,rackId,cabinet,position:0,orientation:'front-cold',powerFeedA:feedFor(hall,'A',n)??'',powerFeedB:feedFor(hall,'B',n),kWDesign:kW,label,cooling:'air'};
+  if(drop.mode==='extend-start')row.racks.unshift(slot);else row.racks.push(slot);row.racks.forEach((s,i)=>s.position=i);
+  rowTray(hall,row);
+ });
+ if(!label)return {ok:false,msg:'No free row letters (A–Z) left.'};
+ const nb=created.length?{...b,racks:[...b.racks,...created]}:b;
+ return {ok:true,board:resizePlant(nb,siteId),msg:`Cabinet ${label} (${cab.vendor} ${cab.model.split(' ').slice(0,3).join(' ')}, ${cab.widthMm}×${cab.depthMm} mm) placed — ${drop.hints[0]} ${drop.hints[1]??''}`.trim()};
+}
+
+/** Service / working clearance in front of a unit (m): CRAH coil & filter pull 1.2 m (vendor IOM), CDU 1.0 m,
+    electrical panels 1.0 m (NEC 110.26 working space 0.9–1.2 m for 0–600 V). */
+export const SERVICE_M={crah:1.2,cdu:1.0,pdu:1.0,rpp:1.0} as const;
+export type ServiceKind=keyof typeof SERVICE_M;
+/** Front-side service zone: the unit faces away from its nearest wall. */
+export function serviceZone(hall:Pick<DcHall,'x'|'y'|'w'|'d'>,kind:ServiceKind,b:Rect):Rect{
+ const c=SERVICE_M[kind],dN=b.y-hall.y,dS=hall.y+hall.d-(b.y+b.d),dW=b.x-hall.x,dE=hall.x+hall.w-(b.x+b.w),mn=Math.min(dN,dS,dW,dE);
+ return mn===dN?{x:b.x,y:b.y+b.d,w:b.w,d:c}:mn===dS?{x:b.x,y:b.y-c,w:b.w,d:c}:mn===dW?{x:b.x+b.w,y:b.y,w:c,d:b.d}:{x:b.x-c,y:b.y,w:c,d:b.d};
+}
+export type Body={rect:Rect;label:string;kind:'cabinets'|'aisle'|'crah'|'cdu'|'pdu'|'cage'|'service'};
+/** Everything a new unit or cabinet can collide with, labelled for refusal messages. */
+export function hallBodies(hall:DcHall,o:{aisles?:boolean;service?:boolean;exceptRow?:string}={}):Body[]{
+ const out:Body[]=[],hn=hall.name;
+ for(const r of hall.rows){if(r.id===o.exceptRow)continue;const rr=rowRect(r);out.push({rect:rr,label:`row ${r.name} cabinets`,kind:'cabinets'});
+  if(o.aisles!==false){const fy=r.facing==='south'?rr.y+rr.d:rr.y-COLD_AISLE_M,by=r.facing==='south'?rr.y-HOT_AISLE_M:rr.y+rr.d;
+   out.push({rect:{x:rr.x-.6,y:fy,w:rr.w+1.2,d:COLD_AISLE_M},label:`row ${r.name} cold aisle (front access)`,kind:'aisle'},{rect:{x:rr.x-.6,y:by,w:rr.w+1.2,d:HOT_AISLE_M},label:`row ${r.name} hot aisle (rear access)`,kind:'aisle'});}}
+ hall.crah.forEach((u,i)=>{const b=crahRect(u);out.push({rect:b,label:`CRAH-${String(i+1).padStart(2,'0')}`,kind:'crah'});if(o.service!==false)out.push({rect:serviceZone(hall,'crah',b),label:`CRAH-${String(i+1).padStart(2,'0')} service clearance (1.2 m)`,kind:'service'});});
+ for(const c of hall.cdus??[]){const sp=CDUS[c.model],b={x:c.x,y:c.y,w:(sp?.widthMm??600)/1000,d:(sp?.depthMm??1200)/1000};out.push({rect:b,label:`CDU ${c.row??''}`.trim(),kind:'cdu'});}
+ for(const p of hall.pdus){const b={x:p.x,y:p.y,w:.8,d:1.2},n=`${p.kind==='rpp'?'RPP':'PDU'} ${p.side}`;out.push({rect:b,label:n,kind:'pdu'});if(o.service!==false)out.push({rect:serviceZone(hall,p.kind==='rpp'?'rpp':'pdu',b),label:`${n} working space (1.0 m, NEC 110.26)`,kind:'service'});}
+ for(const c of hall.cages??[])out.push({rect:c.rect,label:`cage ${c.name}`,kind:'cage'});void hn;
+ return out;
+}
 /** Footprints a new unit must not overlap: cabinets with their front/rear aisles, CRAH units, PDUs/RPPs, cages. */
 export function obstacles(hall:DcHall):Rect[]{
  const out:Rect[]=[];
@@ -306,9 +392,14 @@ export function placeUnit(board:Board,siteId:string,hallId:string,kind:'crah'|'r
  const m=readDc(dcSite(board,siteId)),hall=m?.halls.find(h=>h.id===hallId);if(!m||!hall)return {ok:false,msg:'No such hall.'};
  const spec=kind==='crah'?COOLING_UNITS[model??'liebert-pex4-100']??COOLING_UNITS['liebert-pex4-100']:undefined,w=spec?spec.widthMm/1000:.8,d=spec?spec.depthMm/1000:1.2;
  const obs=obstacles(hall),snap=(v:number)=>Math.round(v/.6)*.6;
- const fits=(x:number,y:number,turned=false)=>{const r={x,y,w:turned?d:w,d:turned?w:d};return inside(r,{x:hall.x+.1,y:hall.y+.1,w:hall.w-.2,d:hall.d-.2})&&!obs.some(o=>overlaps(o,r));};
+ const solid=hallBodies(hall,{aisles:false,service:false}),sk:ServiceKind=kind==='crah'?'crah':'rpp';
+ const why=(x:number,y:number,turned=false):string=>{const r={x,y,w:turned?d:w,d:turned?w:d};if(!inside(r,{x:hall.x+.1,y:hall.y+.1,w:hall.w-.2,d:hall.d-.2}))return 'it would sit outside the hall walls';
+  const hit=hallBodies(hall).find(o=>overlaps(o.rect,r));if(hit)return `it overlaps ${hit.label}`;
+  const z=serviceZone(hall,sk,r);if(!inside(z,{x:hall.x,y:hall.y,w:hall.w,d:hall.d}))return `its ${SERVICE_M[sk]} m service clearance would run into the wall`;
+  const zb=solid.find(o=>overlaps(o.rect,z));return zb?`its ${SERVICE_M[sk]} m service clearance would be blocked by ${zb.label}`:'';};
+ const fits=(x:number,y:number,turned=false)=>!why(x,y,turned)&&(obs.length>=0);
  const want:Pt=[snap(at[0]-w/2),snap(at[1]-d/2)];
- let pos:Pt|undefined=fits(...want)?want:undefined,snapped=false,turn=0;
+ const wantWhy=why(...want);let pos:Pt|undefined=wantWhy?undefined:want,snapped=false,turn=0;
  if(!pos){snapped=true;const cand:Pt[]=[];
   if(kind==='crah'){for(let x=hall.x+.2;x+w<hall.x+hall.w;x+=.3){cand.push([r1(x),r1(hall.y+.15)],[r1(x),r1(hall.y+hall.d-.15-d)]);}
    // west / east walls (unit turned 90°)
@@ -318,12 +409,12 @@ export function placeUnit(board:Board,siteId:string,hallId:string,kind:'crah'|'r
   else{for(let y=hall.y+.4;y+d<hall.y+hall.d;y+=.3){cand.push([r1(hall.x+.4),r1(y)],[r1(hall.x+hall.w-.4-w),r1(y)]);}
    for(const r of hall.rows){const rr=rowRect(r);cand.push([r1(rr.x-1.2-w+.3),r1(rr.y)],[r1(rr.x+rr.w+.9),r1(rr.y)]);}}
   if(kind!=='crah')pos=cand.filter(([x,y])=>fits(x,y)).sort((a,b)=>Math.hypot(a[0]-want[0],a[1]-want[1])-Math.hypot(b[0]-want[0],b[1]-want[1]))[0];}
- if(!pos)return {ok:false,msg:`No free ${kind==='crah'?'wall position':'position'} in ${hall.name} for a ${w.toFixed(1)} × ${d.toFixed(1)} m ${kind==='crah'?'CRAH':'RPP'}: aisles, cabinets and other units are in the way.`};
+ if(!pos)return {ok:false,msg:`Can't place the ${kind==='crah'?'CRAH':'RPP'} there: ${wantWhy}. No other wall position in ${hall.name} keeps its body and ${SERVICE_M[sk]} m service clearance free of aisles, cabinets and other units.`};
  const id=`${hall.id}-${kind}-${Date.now().toString(36)}${Math.random().toString(36).slice(2,4)}`;
  if(kind==='crah'){const north=pos[1]<hall.y+hall.d/2;
-  return {ok:true,board:withDc(board,siteId,mm=>{mm.halls.find(h=>h.id===hallId)!.crah.push({id,model:spec!.key,kW:spec!.kW,x:pos![0],y:pos![1],rot:turn||(north?0:180)});}),msg:`Placed ${spec!.vendor} ${spec!.model}${snapped?' — moved to the nearest free wall position (keep aisles clear)':''}.`};}
+  return {ok:true,board:withDc(board,siteId,mm=>{mm.halls.find(h=>h.id===hallId)!.crah.push({id,model:spec!.key,kW:spec!.kW,x:pos![0],y:pos![1],rot:turn||(north?0:180)});}),msg:`Placed ${spec!.vendor} ${spec!.model}${snapped?` — moved to the nearest free wall position (requested spot: ${wantWhy})`:''}. Keep its 1.2 m service clearance clear.`};}
  const side=hall.pdus.filter(p=>p.kind==='rpp').length%2?'B':'A';
- return {ok:true,board:withDc(board,siteId,mm=>{mm.halls.find(h=>h.id===hallId)!.pdus.push({id,model:'rpp-225',side,x:pos![0],y:pos![1],kind:'rpp'});}),msg:`Placed RPP on feed ${side}${snapped?' — moved to the nearest free position outside the aisles':''}.`};
+ return {ok:true,board:withDc(board,siteId,mm=>{mm.halls.find(h=>h.id===hallId)!.pdus.push({id,model:'rpp-225',side,x:pos![0],y:pos![1],kind:'rpp'});}),msg:`Placed RPP on feed ${side}${snapped?` — moved to the nearest free position (requested spot: ${wantWhy})`:''}. Keep 1.0 m working space in front (NEC 110.26).`};
 }
 export function addCage(board:Board,siteId:string,hallId:string,cage:{name:string;tenant:string;rect:Rect;doorSide?:DcCage['doorSide']}):Board{
  return withDc(board,siteId,m=>{const h=m.halls.find(x=>x.id===hallId);if(!h)return;(h.cages??=[]).push({id:uid('cage'),...cage});});
@@ -421,7 +512,7 @@ const TRUNK_OD:Record<number,number>={12:3,24:3.8,48:6.5,72:7.5,96:8.5,144:10.5,
 
 // ───────────────────────────── calculator
 export type RackCalc={slotId:string;rackId:string|null;label:string;hallId:string;row:string;kW:number;/** Draw at 100 % utilisation (sizing value for rack PDUs). */peakKW:number;designKW:number;uUsed:number;uTotal:number;feedA:string;feedB:string|null;
- feedAPct:number;feedBPct:number;rackPduKW:number;inletC:number;risk:'ok'|'watch'|'high';weightKg:number;floorKgM2:number;cooling:RackCooling;rect:Rect};
+ feedAPct:number;feedBPct:number;rackPduKW:number;inletC:number;risk:'ok'|'watch'|'high';weightKg:number;/** How weightKg was derived: datasheet weights for every device, some, none (per-U estimates), or design load (no devices). */weightSource:'datasheet'|'mixed'|'estimate'|'design';floorKgM2:number;cooling:RackCooling;rect:Rect};
 export type FeedCalc={id:string;side:'A'|'B';model:string;capacityKW:number;normalKW:number;failoverKW:number;normalPct:number;failoverPct:number};
 export type TrayCalc={id:string;kind:TrayKind;fillPct:number;trunks:number};
 export type DcCalc={itLoadKW:number;designKW:number;sizingKW:number;perRackKW:number;pue:number;facilityKW:number;coolingKW:number;coolingTons:number;crahCapacityKW:number;crahNeeded:number;crahInstalled:number;
@@ -429,7 +520,17 @@ export type DcCalc={itLoadKW:number;designKW:number;sizingKW:number;perRackKW:nu
  generator:{model:string;unitKW:number;needed:number;installed:number;loadKW:number;fuelHours:number};chiller:{model:string;tons:number;installed:number;needed:number};
  feeds:FeedCalc[];racks:RackCalc[];trays:TrayCalc[];fibre:FibrePlan;uUsed:number;uTotal:number;uPct:number;maxFloorKgM2:number;floorLimitKgM2:number;topology:Topology};
 const DEVICE_KG_PER_U:Record<string,number>={server:14,switch:7,router:9,firewall:7,patch:2,power:22};
-const deviceKg=(d:Device)=>(DEVICE_KG_PER_U[d.kind]??8)*Math.max(1,deviceUnits(d));
+/** Device weight: the datasheet weight (loaded if published) of its exact model in src/specs, else a per-U estimate by kind. */
+export function deviceWeight(d:Device):{kg:number;source:'datasheet'|'estimate'}{
+ const sp=(SPECS as Record<string,{weightKg?:number;weightKgLoaded?:number}>)[String(d.reference??d.modelKey??'')],w=sp?.weightKgLoaded??sp?.weightKg;
+ return w&&w>0?{kg:w,source:'datasheet'}:{kg:(DEVICE_KG_PER_U[d.kind]??8)*Math.max(1,deviceUnits(d)),source:'estimate'};
+}
+const deviceKg=(d:Device)=>deviceWeight(d).kg;
+/** Cabling + rack PDU allowance (kg): patch cords ≈ 0.25 kg per corded port, a 10 kg trunk/panel bundle, 9 kg per 0U rack PDU (ServerTech PRO3X class). */
+export function cablingAllowanceKg(board:Board,rackId:string|null,pdus:number):number{
+ if(!rackId)return 10+pdus*9;const ids=new Set(board.devices.filter(d=>d.rack===rackId).map(d=>d.id)),cords=board.cables.filter(c=>ids.has(c.a.device)||ids.has(c.b.device)).length;
+ return Math.round(10+cords*.25+pdus*9);
+}
 /** Install count per topology for `n` units needed. */
 export const unitsFor=(n:number,t:Topology)=>t==='N'?n:t==='N+1'?n+1:t==='2N'?2*n:2*n+2;
 export function calc(board:Board,site:Site|string,o:{traffic?:number}={}):DcCalc|undefined{
@@ -439,7 +540,7 @@ export function calc(board:Board,site:Site|string,o:{traffic?:number}={}):DcCalc
  for(const p of slots){
   const r=p.slot.rackId?board.racks.find(x=>x.id===p.slot.rackId):undefined,devs=r?board.devices.filter(d=>d.rack===r.id&&deviceUnits(d)>0):[];
   const kW=r?r2(rackPower(board,r.id,{traffic}).drawW/1000):0,peakKW=r&&devs.length?r2(rackPower(board,r.id,{traffic:1}).drawW/1000):0,load=Math.max(kW,p.slot.kWDesign);
-  const cab=cabinetOf(p.slot),uTotal=r?.units??Math.min(48,cab.units),uUsed=devs.reduce((a,d)=>a+deviceUnits(d),0);
+  const cab=cabinetOf(p.slot),uTotal=r?.units??Math.min(RACK_U_MAX,cab.units),uUsed=devs.reduce((a,d)=>a+deviceUnits(d),0);
   const realP=devs.filter(isPdu),realA=realP.filter(x=>pduFeed(x)==='A'),pdu0=RACK_PDUS[p.slot.rackPdu??'apc-ap8941']??RACK_PDUS['apc-ap8941'],pdu={...pdu0,kW:realP.length?Math.round((realA.length?realA:realP).reduce((t,x)=>t+(PDU_MODELS[x.modelKey??'']?.inputW??0),0)/100)/10:Math.round(pdu0.kW*pdusPerSide(p.slot)*10)/10},dual=Boolean(p.slot.powerFeedB);
   for(const [id,share,fail] of [[p.slot.powerFeedA,dual?.5:1,1],...(dual?[[p.slot.powerFeedB!,.5,1] as const]:[])] as [string,number,number][]){const f=feedLoad.get(id)??{normal:0,fail:0};f.normal+=load*share;f.fail+=load*fail;feedLoad.set(id,f);}
   const cooling=slotCooling(p.slot,devs),maxAir=COOLING_TYPES[p.hall.coolingType].maxRackKW;
@@ -449,9 +550,10 @@ export function calc(board:Board,site:Site|string,o:{traffic?:number}={}):DcCalc
   if(cooling==='air'&&load>maxAir)inlet+=Math.min(10,(load-maxAir)*.6);
   if((p.slot.blanking===false||r?.blanking===false)&&p.hall.containment!=='none')inlet+=1.5;
   inlet=r1(inlet);
-  const weightKg=Math.round(cab.weightKg+devs.reduce((a,d)=>a+deviceKg(d),0)+(devs.length||cab.weightKg>600?0:load*25)),floor=Math.round(weightKg/((cab.widthMm/1000)*(cab.depthMm/1000)));
+  const realPdus=devs.filter(isPdu).length,ws=devs.filter(d=>!isPdu(d)).map(deviceWeight),weightSource:RackCalc['weightSource']=!devs.length?'design':ws.every(w=>w.source==='datasheet')?'datasheet':ws.some(w=>w.source==='datasheet')?'mixed':'estimate';
+  const weightKg=Math.round(cab.weightKg+ws.reduce((a,w)=>a+w.kg,0)+realPdus*9+cablingAllowanceKg(board,p.slot.rackId,realPdus?0:2*pdusPerSide(p.slot))+(devs.length||cab.weightKg>600?0:load*25)),floor=Math.round(weightKg/((cab.widthMm/1000)*(cab.depthMm/1000)));
   racks.push({slotId:p.slot.id,rackId:p.slot.rackId,label:p.slot.label??p.slot.id,hallId:p.hall.id,row:p.row.name,kW,peakKW,designKW:p.slot.kWDesign,uUsed,uTotal,feedA:p.slot.powerFeedA,feedB:p.slot.powerFeedB,
-   feedAPct:Math.round(load*(dual?.5:1)/pdu.kW*100),feedBPct:dual?Math.round(load*.5/pdu.kW*100):0,rackPduKW:pdu.kW,inletC:inlet,risk:inlet>ASHRAE.classes.A1.maxC?'high':inlet>ASHRAE.recommended.maxC?'watch':'ok',weightKg,floorKgM2:floor,cooling,rect:p.rect});
+   feedAPct:Math.round(load*(dual?.5:1)/pdu.kW*100),feedBPct:dual?Math.round(load*.5/pdu.kW*100):0,rackPduKW:pdu.kW,inletC:inlet,risk:inlet>ASHRAE.classes.A1.maxC?'high':inlet>ASHRAE.recommended.maxC?'watch':'ok',weightKg,weightSource,floorKgM2:floor,cooling,rect:p.rect});
  }
  const itLoadKW=r1(racks.reduce((a,x)=>a+x.kW,0)),designKW=r1(racks.reduce((a,x)=>a+x.designKW,0)),sizingKW=r1(racks.reduce((a,x)=>a+Math.max(x.kW,x.designKW),0));
  const feeds:FeedCalc[]=m.halls.flatMap(h=>h.pdus.map(p=>{const d=DISTRIBUTION.find(x=>x.key===p.model)??DISTRIBUTION[0],cap=r1(d.kva*.9),f=feedLoad.get(p.id)??{normal:0,fail:0};

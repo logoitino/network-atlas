@@ -12,6 +12,7 @@ export const CABLE_TYPES={
  'om4-lc-lc':{label:'OM4 multimode duplex',media:'fiber',material:'fiber',connector:'LC-LC',category:'Fiber'},
  'os2-lc-lc':{label:'OS2 single-mode duplex',media:'fiber',material:'fiber',connector:'LC-LC',category:'Fiber'},
  'sfp28-dac':{label:'SFP28 passive DAC twinax',media:'fiber',material:'copper',connector:'SFP28 to SFP28',category:'Direct attach'},
+ 'qsfpp-dac':{label:'QSFP+ 40G passive DAC (40GBASE-CR4)',media:'fiber',material:'copper',connector:'QSFP+ to QSFP+',category:'Direct attach'},
  'qsfp28-dac':{label:'QSFP28 100G passive DAC',media:'fiber',material:'copper',connector:'QSFP28 to QSFP28',category:'Direct attach'},
  'qsfp56-dac':{label:'QSFP56 200G passive DAC',media:'fiber',material:'copper',connector:'QSFP56 to QSFP56',category:'Direct attach'},
  'qsfpdd-dac':{label:'QSFP-DD 400G passive DAC',media:'fiber',material:'copper',connector:'QSFP-DD to QSFP-DD',category:'Direct attach'},
@@ -78,9 +79,9 @@ export const CABLE_STYLE:Record<CableType,{color:string;connector:string;label:s
  'qsfp28-dac':{color:'#2b3036',connector:'QSFP28',label:CABLE_TYPES['qsfp28-dac'].label,short:'100G DAC'},
  'qsfp56-dac':{color:'#3a3340',connector:'QSFP56',label:CABLE_TYPES['qsfp56-dac'].label,short:'200G DAC'},
  'qsfpdd-dac':{color:'#1f2a33',connector:'QSFP-DD',label:CABLE_TYPES['qsfpdd-dac'].label,short:'400G DAC'},
- 'qsfp28-aoc':{color:'#ff7a1a',connector:'QSFP28',label:CABLE_TYPES['qsfp28-aoc'].label,short:'100G AOC'},
- 'mpo12-om4':{color:'#8e44ad',connector:'MPO-12',label:CABLE_TYPES['mpo12-om4'].label,short:'MPO OM4'},
- 'mpo12-os2':{color:'#c99a00',connector:'MPO-12 APC',label:CABLE_TYPES['mpo12-os2'].label,short:'MPO OS2'},
+ 'qsfp28-aoc':{color:'#22b8cf',connector:'QSFP28',label:CABLE_TYPES['qsfp28-aoc'].label,short:'100G AOC'},
+ 'mpo12-om4':{color:'#12a5b8',connector:'MPO-12',label:CABLE_TYPES['mpo12-om4'].label,short:'MPO OM4'},
+ 'mpo12-os2':{color:'#facc15',connector:'MPO-12 APC',label:CABLE_TYPES['mpo12-os2'].label,short:'MPO OS2'},
  'stack-cable':{color:'#4b5563',connector:'Stack',label:CABLE_TYPES['stack-cable'].label,short:'Stack'},
  'qsfp28-4x25g-dac':{color:'#1f2937',connector:'QSFP28 ⇉ 4×SFP28',label:CABLE_TYPES['qsfp28-4x25g-dac'].label,short:'4×25G BO'},
  'qsfpdd-2x100g-dac':{color:'#111827',connector:'QSFP-DD ⇉ 2×QSFP28',label:CABLE_TYPES['qsfpdd-2x100g-dac'].label,short:'2×100G BO'},
@@ -103,6 +104,7 @@ export const CABLE_STYLE:Record<CableType,{color:string;connector:string;label:s
  'pwr-c19-c20':{color:'#1f2937',connector:'C19',label:CABLE_TYPES['pwr-c19-c20'].label,short:'C19/C20'},
  'pwr-nema515-c13':{color:'#374151',connector:'NEMA 5-15P',label:CABLE_TYPES['pwr-nema515-c13'].label,short:'NEMA 5-15'},
  'pwr-l630-c19':{color:'#4b5563',connector:'L6-30P',label:CABLE_TYPES['pwr-l630-c19'].label,short:'L6-30/C19'},
+ 'qsfpp-dac':{color:'#4b5563',connector:'QSFP+',label:CABLE_TYPES['qsfpp-dac'].label,short:'40G DAC'},
 };
 /** Breakout cable legs: one high-speed cage on the head end fans out to N lower-speed cages. */
 /** headOptic / legOptic: the module each end needs (harnesses use real optics; DACs default to DAC plugs). */
@@ -214,6 +216,7 @@ function breakoutProblem(b:Board,c:Cable):string{
 }
 /** Direct MPO trunk between two parallel optics needs Type B (key-up to key-up): Type A lands Tx on Tx, Type C swaps pairs. */
 function mpoPolarityProblem(c:Cable):string{
+ if(isMpoTrunk(c.type)&&c.mpoGender&&c.mpoGender!=='FF')return c.mpoGender==='MM'?'MPO gender: a pinned-to-pinned trunk cannot mate pinned transceivers — the guide pins collide. Optic-to-optic cords must be unpinned (female) at both ends.':'MPO gender: the pinned (male) end of this trunk cannot mate a pinned transceiver; use an unpinned (female) end on each optic.';
  const p=(c as {polarity?:'A'|'B'|'C'}).polarity;if(!isMpoTrunk(c.type)||!p||p==='B')return '';
  return p==='A'?'MPO polarity: a Type A trunk (key-up to key-down) used directly between two parallel optics lands transmit on transmit — no light received. Use a Type B trunk, or Type A with a flipped (A-to-A) patch cord at one end.'
   :'MPO polarity: Type C (pair-flipped) does not work for parallel optics such as SR4/DR4 — use a Type B trunk.';
@@ -286,6 +289,8 @@ export function inspectCableCompatibility(b:Board,c:Cable,allowOpen=false):Cable
  const [x,y]=ends.map(e=>at(b,e.device)!);
  if(c.type&&CABLE_TYPES[c.type].media!==c.media)return result('Cable slot lane does not match the named cable type.');
  if(isServiceCable(c.type))return result(`${CABLE_TYPES[c.type!].label} is a console/power cord: it belongs on board.serviceCables (service plane), not the data plane.`);
+ // Duplex LC polarity: a straight (A-to-A) cord between two transceivers puts Tx on Tx — no light at either Rx.
+ if(c.duplex==='AA'&&isLcFiber(c.type)&&x.kind!=='patch'&&y.kind!=='patch')return result('Duplex polarity A-to-A: transmit lands on transmit, so neither receiver sees light (Rx LOS). Use an A-to-B (crossed) duplex cord, or flip one uniboot connector.');
  if(c.type==='os2-sc-apc'||physicalPortForSlot(x,c.a.port)?.connector==='PON'||physicalPortForSlot(y,c.b.port)?.connector==='PON')return result(gponProblem(x,c.a,y,c.b,c.type),[c.a,c.b]);
  if(c.type==='stack-cable')return result(stackProblem(x,c.a)||stackProblem(y,c.b)||(stackFamily(x)!==stackFamily(y)?`Stack families do not mix: ${title(x,c.a)} is ${stackFamily(x)}, ${title(y,c.b)} is ${stackFamily(y)}.`:''));
  if(c.type&&isBreakout(c.type))return result(breakoutProblem(b,c));
@@ -372,4 +377,14 @@ export const mpoPolarityChoices=(t:CableType|undefined):{value:'A'|'B'|'C';label
 /** Set (or clear, with 'B') an MPO trunk's polarity; returns a new board. */
 export function setCablePolarity(b:Board,id:string,p:'A'|'B'|'C'):Board{
  return {...b,cables:b.cables.map(c=>c.id!==id||!isMpoTrunk(c.type)?c:p==='B'?(({polarity:_p,...r})=>r)(c as Cable&{polarity?:string}) as Cable:{...c,polarity:p})};
+}
+
+/** Breakout leg label (same rule as cableSpec.breakoutLegLabel; kept here to avoid an import cycle at load time). */
+const breakoutLegLabel=(legs:number,lane:number)=>legs>4?String.fromCharCode(64+lane):String(lane);
+/** TIA-606 label text printed on the flag at each end: the near end reads "<this end> / <far end>"; breakout legs add their leg. */
+export function cableEndLabels(b:Board,c:Cable):[string,string]{
+ if(c.label)return [c.label,c.label.split(' / ').reverse().join(' / ')];
+ const x=at(b,c.a.device),y=at(b,c.b.device);const n=(d:Device|undefined,p:string)=>d?`${d.name.toUpperCase().slice(0,16)}:${p}`:p;
+ const bo=c.type?BREAKOUT[c.type]:undefined,leg=bo&&c.lane?` · leg ${breakoutLegLabel(bo.legs,c.lane)}`:'';
+ const ea=n(x,c.a.port),eb=n(y,c.b.port);return [`${ea} / ${eb}${leg}`,`${eb} / ${ea}${leg}`];
 }

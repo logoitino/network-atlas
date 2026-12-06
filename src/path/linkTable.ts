@@ -11,7 +11,7 @@ import {linkBudget,type Verdict} from './budget.ts';
 export type LinkRow={cableId:string;from:string;fromId:string;fromPort:string;to:string;toId:string;toPort:string;type:string;typeKey:string;
  /** Our cable's length (m). On an ISP link that is the hand-off cord only. */lengthM:number;premisesM:number;
  /** Provider access beyond the demarc (ISP links): its medium and length; copper reach never applies to it. */providerM?:number;access?:string;accessNote?:string;
- basis:LengthBasis;speedMbps:number;standard:string;limitM:number;reachPct:number;marginDb?:number;poeDropV?:number;verdict:Verdict;note:string};
+ basis:LengthBasis;/** measured / geometry / typical — anything but measured is an estimate. */confidence:'measured'|'geometry'|'typical';speedMbps:number;standard:string;limitM:number;reachPct:number;marginDb?:number;poeDropV?:number;verdict:Verdict;note:string};
 
 
 /** One row per cable, in board order. Never throws. */
@@ -34,12 +34,12 @@ export function linkTable(b:Board):LinkRow[]{
   return {cableId:c.id,from:x?.name??c.a.device,fromId:c.a.device,fromPort:x?portLabel(b,x,c.a.port):c.a.port,to:y?.name??c.b.device,toId:c.b.device,toPort:y?portLabel(b,y,c.b.port):c.b.port,
    type:cableDescription(b,c,L),typeKey:c.type??c.media,lengthM:wan?wan.handoffM:L.meters,premisesM:L.premisesM,
    ...(wan&&bud?.access?{providerM:bud.access.providerM,access:bud.access.label,accessNote:bud.access.note}:{}),
-   basis:L.basis,speedMbps:bud?.speedMbps??0,standard:r?.standard?(wan&&r.lengthM>L.premisesM?`${r.standard} (end-to-end to the POP)`:r.standard):'',limitM:r?.limitM??0,reachPct:r?.limitM?r.pct:0,
+   basis:L.basis,confidence:L.confidence??'typical',speedMbps:bud?.speedMbps??0,standard:r?.standard?(wan&&r.lengthM>L.premisesM?`${r.standard} (end-to-end to the POP)`:r.standard):'',limitM:r?.limitM??0,reachPct:r?.limitM?r.pct:0,
    ...(margin!==undefined?{marginDb:margin}:{}),...(bud?.poe?{poeDropV:bud.poe.dropV}:{}),verdict:bud?.verdict??'unknown',note:why()};
  }));
 }
 
-export const LINK_COLUMNS:[keyof LinkRow,string][]=[['from','From'],['fromPort','From port'],['to','To'],['toPort','To port'],['type','Cable'],['lengthM','Our cable (m)'],['basis','Length basis'],['access','Provider access'],['providerM','Provider access (m)'],['speedMbps','Speed (Mb/s)'],['standard','Standard'],['limitM','Reach limit (m)'],['reachPct','Reach used (%)'],['marginDb','Optical margin (dB)'],['poeDropV','PoE drop (V)'],['verdict','Verdict'],['note','Note']];
+export const LINK_COLUMNS:[keyof LinkRow,string][]=[['from','From'],['fromPort','From port'],['to','To'],['toPort','To port'],['type','Cable'],['lengthM','Our cable (m)'],['basis','Length basis'],['confidence','Length confidence'],['access','Provider access'],['providerM','Provider access (m)'],['speedMbps','Speed (Mb/s)'],['standard','Standard'],['limitM','Reach limit (m)'],['reachPct','Reach used (%)'],['marginDb','Optical margin (dB)'],['poeDropV','PoE drop (V)'],['verdict','Verdict'],['note','Note']];
 const esc=(v:unknown)=>{const s=v===undefined?'':String(v);return /[",\n]/.test(s)?`"${s.replace(/"/g,'""')}"`:s;};
 /** RFC 4180 CSV (header + one line per cable). */
 export function linkTableCsv(rows:LinkRow[]):string{
@@ -50,5 +50,5 @@ export function linkTableSummary(rows:LinkRow[]){
  const by=(v:Verdict)=>rows.filter(r=>r.verdict===v).length;
  const copper=rows.filter(r=>/^cat/.test(r.typeKey)||r.typeKey==='copper').reduce((s,r)=>s+r.lengthM,0);
  const fibre=rows.filter(r=>CABLE_TYPES[r.typeKey as keyof typeof CABLE_TYPES]?.material==='fiber'||r.typeKey==='fiber').reduce((s,r)=>s+r.lengthM,0);
- return {links:rows.length,pass:by('pass'),warn:by('warn'),fail:by('fail'),copperM:Math.round(copper),fibreM:Math.round(fibre)};
+ return {estimated:rows.filter(r=>r.confidence==='typical').length,links:rows.length,pass:by('pass'),warn:by('warn'),fail:by('fail'),copperM:Math.round(copper),fibreM:Math.round(fibre)};
 }

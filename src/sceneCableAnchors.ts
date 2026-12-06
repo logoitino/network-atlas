@@ -99,7 +99,7 @@ export function worldSocket({mesh,side}:PortSocket):SceneAnchor{
 /** Jacket colours tuned for the light 3D environment. */
 export const CABLE_COLORS={
  'os2-sc-apc':0xe3b800,'osfp-dac':0x141a20,'cat5e-ethernet':0x9ca3af,'cat8-ethernet':0xea7a14,'om3-lc-lc':0x18c3d1,'om5-lc-lc':0x84cc16,'mpo16-om4':0x7c3aed,'cat6-ethernet':0x2f6fd6,'cat6a-ethernet':0x5b4fd0,'om4-lc-lc':0x12a5b8,'os2-lc-lc':0xd9a400,'sfp28-dac':0x3d434a,
- 'stack-cable':0x4b5563,'qsfp28-4x25g-dac':0x1f2937,'qsfpdd-2x100g-dac':0x111827,'qsfp28-dac':0x2b3036,'qsfp56-dac':0x3a3340,'qsfpdd-dac':0x1f2a33,'qsfp28-aoc':0xff7a1a,'mpo12-om4':0x8e44ad,'mpo12-os2':0xc99a00,
+ 'stack-cable':0x4b5563,'qsfp28-4x25g-dac':0x1f2937,'qsfpdd-2x100g-dac':0x111827,'qsfp28-dac':0x2b3036,'qsfp56-dac':0x3a3340,'qsfpdd-dac':0x1f2a33,'qsfp28-aoc':0x22b8cf,'mpo12-om4':0x12a5b8,'mpo12-os2':0xe8c21a,
  down:0xd23b3b,verified:0xf08c00,
 } as const;
 const sheath={
@@ -128,10 +128,10 @@ const sheath={
 
 /** Jacket look for cable types without a hand-tuned entry: colour from the tray style, gauge by family. */
 function genericSheath(t:CableType){const st=CABLE_STYLE[t],copper=CABLE_TYPES[t].material==='copper',dac=/dac|aec/.test(t);return {color:parseInt(st.color.slice(1),16),medium:copper?'copper':'fiber',gauge:dac?1.5:t.startsWith('pwr-')?1.6:copper?1:t.includes('armored')?1.4:.9,roughness:copper?.55:.42};}
-export function sceneCableAppearance(c:Pick<Cable,'type'|'media'>,up:boolean,verified:boolean){
+export function sceneCableAppearance(c:Pick<Cable,'type'|'media'>&{jacket?:string},up:boolean,verified:boolean){
  // media is the legacy connection lane; a typed DAC uses that cage but has a copper twinax jacket.
  const t=c.type??(c.media==='fiber'?'om4-lc-lc':'cat6-ethernet'),profile=(sheath as Record<string,{color:number;medium:string;gauge:number;roughness:number}>)[t]??genericSheath(t);
- const color=new T.Color(profile.color);
+ const color=new T.Color(c.jacket??profile.color);
  // Verified runs turn orange but keep a trace of the jacket so media stay distinguishable; down runs are red.
  if(verified)color.lerp(new T.Color(CABLE_COLORS.verified),.72);
  else if(!up)color.set(CABLE_COLORS.down);
@@ -194,8 +194,10 @@ export function portHighlight(socket:PortSocket,color:number,selected:boolean):T
 }
 
 /** A continuous, slightly slack run whose end tangents follow the two physical jack normals. */
-export function sceneCableCurve(a:SceneAnchor,b:SceneAnchor,twinax=false):T.CurvePath<T.Vector3>{
- const span=a.point.distanceTo(b.point),lead=T.MathUtils.clamp(span*.21,.032,.31);
+/** minBend (m): the straight lead out of each connector is at least the cable's minimum bend radius, so the
+    first turn can't kink tighter than the spec (cableSpec.minBendM). */
+export function sceneCableCurve(a:SceneAnchor,b:SceneAnchor,twinax=false,minBend=0):T.CurvePath<T.Vector3>{
+ const span=a.point.distanceTo(b.point),lead=Math.max(T.MathUtils.clamp(span*.21,.032,.31),minBend*1.15);
  const head=a.point.clone().addScaledVector(a.normal,lead),tail=b.point.clone().addScaledVector(b.normal,lead);
  const middle=head.clone().lerp(tail,.5);
  // Limit droop near the network floor, in particular for a workstation's low adapter.

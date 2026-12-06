@@ -1,3 +1,5 @@
+import {PHYSICAL} from './specs/physical.ts';
+import {activityHz,disabledPort,ledFamily,linkColour} from './ledBehavior.ts';
 import * as T from 'three';
 import {applianceModels,deviceModelLabel,internalAssemblies,realPortName,references,type InternalPartInfo,type Reference} from './references.ts';
 import type {Board,Device,Kind} from './board.ts';
@@ -455,7 +457,7 @@ const noRay=()=>{};
 const SHARED=new Map<string,T.MeshStandardMaterial>();
 function sharedMat(c:number,em=0,ei=0,metal=.2,rough=.5){const k=`${c}/${em}/${ei}/${metal}/${rough}`;let m=SHARED.get(k);if(!m){m=new T.MeshStandardMaterial({color:c,emissive:em,emissiveIntensity:ei,metalness:metal,roughness:rough});SHARED.set(k,m);}return m;}
 /** Boot/jacket colours by cable type, optic bail colours by optic class. */
-export const PLUG_COLORS={'os2-sc-apc':0x16a34a,'osfp-dac':0x141a20,'cat5e-ethernet':0x9ca3af,'cat8-ethernet':0xea7a14,'om3-lc-lc':0x18c3d1,'om5-lc-lc':0x84cc16,'mpo16-om4':0x7c3aed,'cat6-ethernet':0x2f6fd6,'cat6a-ethernet':0x5b4fd0,'om4-lc-lc':0x12a5b8,'os2-lc-lc':0xd9a400,'sfp28-dac':0x3d434a,'qsfp28-dac':0x2b3036,'qsfp56-dac':0x3a3340,'qsfpdd-dac':0x1f2a33,'qsfp28-aoc':0xff7a1a,'mpo12-om4':0x8e44ad,'mpo12-os2':0xc99a00,'stack-cable':0x4b5563,'qsfp28-4x25g-dac':0x1f2937,'qsfpdd-2x100g-dac':0x111827,SR:0xd8c9a3,LR:0x3b6fd6,dacShell:0xc3cad0,optic:0xb7c0c6} as const;
+export const PLUG_COLORS={'os2-sc-apc':0x16a34a,'osfp-dac':0x141a20,'cat5e-ethernet':0x9ca3af,'cat8-ethernet':0xea7a14,'om3-lc-lc':0x18c3d1,'om5-lc-lc':0x84cc16,'mpo16-om4':0x7c3aed,'cat6-ethernet':0x2f6fd6,'cat6a-ethernet':0x5b4fd0,'om4-lc-lc':0x12a5b8,'os2-lc-lc':0xd9a400,'sfp28-dac':0x3d434a,'qsfp28-dac':0x2b3036,'qsfp56-dac':0x3a3340,'qsfpdd-dac':0x1f2a33,'qsfp28-aoc':0x22b8cf,'mpo12-om4':0x12a5b8,'mpo12-os2':0xe8c21a,'stack-cable':0x4b5563,'qsfp28-4x25g-dac':0x1f2937,'qsfpdd-2x100g-dac':0x111827,SR:0xd8c9a3,LR:0x3b6fd6,dacShell:0xc3cad0,optic:0xb7c0c6} as const;
 export const LED_COLORS={off:0x23292d,green:0x2fd27a,amber:0xf2a531} as const;
 export type LedColor=keyof typeof LED_COLORS;
 export const ledMaterial=(c:LedColor)=>c==='off'?sharedMat(LED_COLORS.off,0,0,.1,.4):sharedMat(LED_COLORS[c],LED_COLORS[c],c==='green'?1.1:1,.1,.3);
@@ -488,8 +490,8 @@ export function portRig(parent:T.Object3D,f:PortFrame,o:RigOptions):T.Group{
 }
 
 /** What a jack shows: link state, PoE delivery, the plugged cable type and the seated optic. */
-export type PortView={state:PortState;poe:boolean;cable?:CableType;optic:OpticKind|'none'};
-const ledFor=(role:'link'|'act'|'poe',v:PortView):LedColor=>role==='poe'?(v.poe?'amber':'off'):v.state==='up'?'green':v.state==='down'&&role==='link'?'amber':'off';
+export type PortView={state:PortState;poe:boolean;cable?:CableType;optic:OpticKind|'none';/** Activity blink rate (Hz) from the port counters; 0 = steady. */hz?:number;/** Link LED colour per vendor table. */linkColor?:LedColor};
+const ledFor=(role:'link'|'act'|'poe',v:PortView):LedColor=>role==='poe'?(v.poe?'amber':'off'):v.state==='up'?(v.linkColor??'green'):v.state==='down'&&role==='link'?'amber':v.state==='disabled'&&v.linkColor?v.linkColor:'off';
 
 function buildPlug(plug:T.Group,v:PortView){
  plug.clear();
@@ -537,7 +539,7 @@ export function applyPortViews(root:T.Object3D,views:ReadonlyMap<string,PortView
  const plugs:T.Group[]=[];
  root.traverse(o=>{
   const L=o.userData?.portLed as {slot:string;role:'link'|'act'|'poe'}|undefined;
-  if(L&&o instanceof T.Mesh){const v=views.get(L.slot);const col=v?ledFor(L.role,v):'off';o.material=ledMaterial(col);o.userData.ledColor=col;
+  if(L&&o instanceof T.Mesh){const v=views.get(L.slot);const col=v?ledFor(L.role,v):'off';o.material=ledMaterial(col);o.userData.ledColor=col;o.userData.blinkHz=L.role!=='poe'&&v?.hz?v.hz:0;
    // An unlit LED reads the same as the faceplate around it: skip its draw call (big win on 128-port chassis).
    o.visible=col!=='off';}
   if(o.userData?.plugRig)plugs.push(o as T.Group);
@@ -548,7 +550,8 @@ const defaultCable=(c:Pick<Cable,'type'|'media'>):CableType=>c.type??(c.media===
 /** Per-slot views from the shared telemetry model (state, PoE, cable type, optic). */
 export function portViews(b:Board,d:Device):Map<string,PortView>{
  const pd=panelDevice(d),out=new Map<string,PortView>();
- for(const p of ports(d)){const st=portStat(b,pd,p);out.set(p,{state:st.state,poe:st.poe?.status==='delivering',cable:st.cable?defaultCable(st.cable):undefined,optic:portMedium(d,p)==='fiber'&&d.kind!=='patch'?(!st.cable&&!d.optics?.[p]&&cageClass(d,p)?'empty':portOptic(d,p)):'none'});}
+ const fam=ledFamily(d);
+ for(const p of ports(d)){const st=portStat(b,pd,p),lc=st.state==='up'?linkColour(fam,st.speed||1000).colour:st.state==='disabled'?disabledPort(fam).colour:undefined;out.set(p,{state:st.state,hz:st.state==='up'?activityHz(st.counters?.util??0):0,...(lc&&lc in LED_COLORS?{linkColor:lc as LedColor}:{}),poe:st.poe?.status==='delivering',cable:st.cable?defaultCable(st.cable):undefined,optic:portMedium(d,p)==='fiber'&&d.kind!=='patch'?(!st.cable&&!d.optics?.[p]&&cageClass(d,p)?'empty':portOptic(d,p)):'none'});}
  return out;
 }
 /** Views for callers that only hold a ChassisLive snapshot (no board): no PoE, cable type inferred from the optic. */
@@ -798,7 +801,8 @@ function buildRack(c:Ctx,scale:'map'|'inspect'){
  // Desktop units (u = 0: home routers, ONTs) keep their drawn height instead of a full rack unit.
  const {spec,kit,d}=c,u=deviceUnits(d)||spec.u||spec.h/U_H;
  const sx=scale==='map'?MAP_RACK_W/RACK_FACE_W:INSPECT_RACK_S,sy=scale==='map'?(u*(spec.rackStandard==='orv3'?ORV3_UNIT_3D:.09)-.008)/spec.h:INSPECT_RACK_S;
- c.q=sx;const q=sx,W=spec.w*sx,H=spec.h*sy,depthU=RACK_DEPTH[d.kind]??260;
+ // Real chassis depth (mm, specs/physical.ts) where known; the class default otherwise.
+ c.q=sx;const q=sx,W=spec.w*sx,H=spec.h*sy,depthU=Math.min(1000,PHYSICAL[d.modelKey??d.reference??'']?.d??RACK_DEPTH[d.kind]??260);
  const D=scale==='map'?depthU*(1.02/430):depthU*INSPECT_RACK_S,zc=scale==='map'?MAP_FRONT_Z-D/2:0,zF=zc+D/2,zR=zc-D/2;
  const body=hexColor(spec.body,0x2b3036),bezel=hexColor(spec.bezel,0x474e55),plate=.6*q;
  const front:Surface={o:V(0,0,zF+plate),u:V(1,0,0),v:V(0,-1,0),n:V(0,0,1),su:sx,sv:sy};

@@ -2,9 +2,10 @@
    buttons, modules, port groups, drives, BMC, ground lug, airflow labels) with what it is, why it exists and
    what its states mean — positioned on the same panelSpec(front/rear) drawings the 2D and 3D use. LED looks
    are computed from live board state. LED meanings follow each vendor's public hardware guides; simplified. */
+import {activityHz,disabledPort,ledFamily,linkColour,statusLedAt} from './ledBehavior.ts';
 import type {Board,Device} from './board.ts';
 import {panelSpec,C9407R_SLOTS,BEACON_LEGENDS,type Extra,type Jack,type PanelSpec,modSig,modKey,MODULE_BAYS,bayCard,moduleOptions as cardOptions,type ModuleCard} from './panels.ts';
-import {deviceOnline,fanBays,psuBays} from './hardware.ts';
+import {deviceOnline,fanBays,psuBays,thermalShutdown,psuUnderpowered,psuCapacity,poweredDownModules} from './hardware.ts';
 import {powerProfile,PSU_PID} from './power.ts';
 import {airflowProblems,psuSpec} from './psuSpec.ts';
 import {poePort,poeSummary,portStat} from './portTelemetry.ts';
@@ -14,7 +15,7 @@ import {physicalPortForSlot} from './physicalPorts.ts';
 export type ComponentKind='led'|'psu'|'fan'|'console'|'mgmt'|'usb'|'button'|'module'|'port-group'|'label'|'ground'|'airflow'|'sfp-cage-group'|'drive'|'bmc'|'power-inlet';
 export type ComponentState={state:string;look:string;meaning:string};
 export type Component={id:string;kind:ComponentKind;label:string;side:'front'|'rear';x:number;y:number;w:number;h:number;what:string;why:string;states?:ComponentState[];hotSwap?:boolean;failable?:boolean};
-export type LedLook={look:string;color:string;blink:boolean;meaning:string};
+export type LedLook={look:string;color:string;blink:boolean;meaning:string;/** Blink rate (Hz) when blinking (activity from port counters, vendor patterns). */hz?:number};
 
 type D=Pick<Device,'kind'|'reference'|'modelKey'>;
 const GREEN='#2fd27a',AMBER='#f2a531',RED='#e0473a',BLUE='#3b82f6',OFF='#23292d';
@@ -168,13 +169,15 @@ export const beaconOn=(d:Pick<Device,'hw'>)=>Boolean(d.hw?.beacon);
 /* ---------------- live LED state ---------------- */
 const L=(look:string,color:string,blink:boolean,meaning:string):LedLook=>({look,color,blink,meaning});
 /** Current look of a status LED (component id 'led:SYST' or legend name) from real device state. */
-export function ledState(board:Board,d:Device,ledId:string,opts:{booting?:boolean}={}):LedLook{
+export function ledState(board:Board,d:Device,ledId:string,opts:{booting?:boolean;/** ms since power-on: follows the vendor boot sequence (ledBehavior.BOOT_SEQUENCE). */bootMs?:number}={}):LedLook{
  const name=ledId.replace(/^led:/,'').replace(/#\d+$/,''),on=deviceOnline(d);
  if(name==='BEACON'&&on)return d.hw?.beacon?L('blinking blue',BLUE,true,'Beacon on — locate this device'):L('off',OFF,false,'Beacon off');
  if(!on)return L('off',OFF,false,d.power?'No working power supply':'Powered off');
  const ps=psuBays(d),fans=fanBays(d),psuBad=ps.some(x=>!x.ok&&!x.blank),fanBad=fans.some(x=>!x.ok),fault=psuBad||fanBad;
  const poe=poeSummary(board,d),poeFault=Boolean(poe&&poe.used>poe.budget),beacon=Boolean(d.hw?.beacon);
- const sys=(okMeaning:string)=>opts.booting?L('blinking green',GREEN,true,'Booting'):fault?L('solid amber',AMBER,false,`Fault: ${psuBad?'PSU redundancy lost':''}${psuBad&&fanBad?', ':''}${fanBad?'fan tray failed or missing':''}`):L('solid green',GREEN,false,okMeaning);
+ const HEX:Record<string,string>={green:GREEN,amber:AMBER,blue:BLUE,off:OFF,red:'#ef4444',white:'#f4f6f8'};
+ const boot=opts.bootMs!==undefined?statusLedAt(d,opts.bootMs):undefined;
+ const sys=(okMeaning:string)=>boot&&boot.phase!=='ready'?{...L(`${boot.led.hz?'blinking':'solid'} ${boot.led.colour}`,HEX[boot.led.colour]??GREEN,boot.led.hz>0,`${boot.phase}: ${boot.led.meaning}`),hz:boot.led.hz}:opts.booting?L('blinking green',GREEN,true,'Booting'):fault?L('solid amber',AMBER,false,`Fault: ${psuBad?'PSU redundancy lost':''}${psuBad&&fanBad?', ':''}${fanBad?'fan tray failed or missing':''}`):L('solid green',GREEN,false,okMeaning);
  switch(name){
   case 'SYST':case 'SYS':case 'STS':case 'STATUS':case 'HEALTH':case 'HLTH':return sys('System operating normally');
   case 'ALM':return opts.booting?L('off',OFF,false,'No alarms yet (booting)'):fault?L('solid amber',AMBER,false,'Minor alarm: '+(psuBad?'PSU':'fan')+' redundancy lost'):L('off',OFF,false,'No alarms');
@@ -222,7 +225,9 @@ export function portLedState(board:Board,d:Device,port:string):PortLeds{
  let link:LedLook;
  if(st.state==='up'){
   const slow=st.speed>0&&st.speed<1000;
-  link=SPEED_COLOUR_MODELS.has(d.modelKey??'')&&slow?L('solid amber',AMBER,false,`Link up at ${st.speedLabel} (amber = 10/100 on this vendor)`):L(st.counters.util>1?'blinking green':'solid green',GREEN,st.counters.util>1,`Link up at ${st.speedLabel}${st.counters.util>1?', passing traffic':''}`);
+  const fam=ledFamily(d),hz=activityHz(st.counters.util),lc=linkColour(fam,st.speed||1000);
+  if(fam==='unifi'){const hex=lc.colour==='amber'?AMBER:lc.colour==='blue'?'#4f8cff':GREEN;link={...L(`${hz?'blinking':'solid'} ${lc.colour}`,hex,hz>0,`${lc.meaning}${hz?` · activity ${hz} Hz`:''}`),hz};}
+  else link=SPEED_COLOUR_MODELS.has(d.modelKey??'')&&slow?L('solid amber',AMBER,false,`Link up at ${st.speedLabel} (amber = 10/100 on this vendor)`):L(hz>0?'blinking green':'solid green',GREEN,hz>0,`Link up at ${st.speedLabel}${st.counters.util>1?', passing traffic':''}`);
  }else if(st.state==='down')link=cisco?L('alternating green/amber',AMBER,true,`Link fault: ${st.reason}`):L('off',OFF,false,`No link: ${st.reason}`);
  else link=L('off',OFF,false,st.state==='disabled'?'Administratively down (shutdown)':st.state==='off'?'Device off':'No cable');
  if(!poeOn)return {link};
@@ -274,6 +279,13 @@ export function hwStatus(d:Device,o:{inletC?:number;traffic?:number}={}):HwStatu
  const inlet=o.inletC??24,t=o.traffic??0;
  const temps=on?{inlet,cpu:Math.round(inlet+16+8*t+7*bad),asic:Math.round(inlet+24+14*t+11*bad)}:{inlet,cpu:inlet,asic:inlet};
  const alarms:string[]=[];
+ if(thermalShutdown(d))alarms.push('Thermal shutdown: every fan tray has failed or been removed — the switch powered itself off to protect the ASIC.');
+ if(psuUnderpowered(d))alarms.push(`Insufficient power: the working PSU(s) supply ${psuCapacity(d).availableW} W against a ${psuCapacity(d).baseW} W system load.`);
+ {const den=poweredDownModules(d);if(den.length)alarms.push(`Power denied to ${den.join(', ')}: not enough PSU capacity for every module (supervisors first, then line cards by slot).`);}
+ // 10GBASE-T SFP+ modules draw ~2.5 W and run hot: vendors ask for an empty cage between them and cap how many a switch takes.
+ {const t10=ports(d).filter(p=>d.optics?.[p]==='T10G');const adj=t10.filter(p=>{const n=Number(p.slice(2));return t10.includes(`Fo${n+1}`);});
+  if(adj.length)alarms.push(`Thermal: 10GBASE-T SFP+ modules in adjacent cages (${adj.map(p=>`${p}/Fo${Number(p.slice(2))+1}`).join(', ')}) — leave an empty cage between them or use fibre/DAC.`);
+  if(t10.length>8)alarms.push(`Power class: ${t10.length} × 10GBASE-T SFP+ (≈ ${(t10.length*2.5).toFixed(0)} W) exceeds the typical per-switch limit of 8 — check the vendor's supported count.`);}
  for(const p of psus)if(p.blank)continue;else if(!p.installed)alarms.push(`PSU ${p.slot} not present`);else if(p.failed)alarms.push(`PSU ${p.slot} failed / no input`);
  const okP=psus.filter(p=>p.ok).length,redundant=psus.length<2||okP>=2;
  if(psus.length>=2&&okP===1&&!psus.some(p=>p.blank))alarms.push('Power redundancy lost (running on one PSU)');

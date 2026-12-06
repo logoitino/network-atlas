@@ -220,3 +220,45 @@ i.k.cold{background:#dbeafe}i.k.hot{background:#fee2e2}i.k.front{background:#1f2
 @container (max-width:1100px){.dcm-clock input[type=range]{display:none}}
 @container (max-width:900px){.dcm-clock .dcm-util{display:none}}
 .dc-canvas{container-type:inline-size}
+
+/* ── v29 placement, guidance, motion */
+.dc-palette{gap:4px}
+.dc-chip{display:inline-flex!important;align-items:center;gap:5px;font-size:11px!important;padding:3px 7px!important;cursor:grab!important;touch-action:none;user-select:none}
+.dc-chip i{display:inline-block;background:#334155;border-radius:1px;border-bottom:2px solid #94a3b8}
+.dc-svg.dragging{cursor:copy}
+.dc-ghost rect{fill:rgba(34,197,94,.22);stroke:#16a34a;stroke-width:2;stroke-dasharray:5 3}
+.dc-ghost.bad rect{fill:rgba(239,68,68,.18);stroke:#dc2626}
+.dc-ghost rect.front{fill:#0f172a;stroke:none}
+.dc-ghost rect.aisle{stroke-width:1;stroke-dasharray:3 3}.dc-ghost rect.aisle.cold{fill:rgba(59,130,246,.12);stroke:#3b82f6}.dc-ghost rect.aisle.hot{fill:rgba(239,68,68,.1);stroke:#ef4444}
+.dc-ghost text{font-size:11px;font-weight:700;fill:#15803d}.dc-ghost.bad text{fill:#b91c1c}
+.dc-ok-n{color:#15803d;font-weight:600}
+.dc-arrow{pointer-events:none}.dc-arrow.cold{fill:#3b82f6;opacity:.55}.dc-arrow.hot{fill:#ef4444;opacity:.5}
+.dc-service{fill:url(#dc-fence);fill:rgba(250,204,21,.13);stroke:#ca8a04;stroke-width:1;stroke-dasharray:4 3;pointer-events:none}
+.dc-drop{fill:#fde047;stroke:#a16207;stroke-width:1}
+.dc-traylab{font-size:9px;fill:#a16207;font-weight:600;pointer-events:none}
+.dc-inst{font-size:11px;font-weight:500!important}
+.dc-cab rect:first-child{transition:fill .6s ease}
+
+@keyframes dcpulse{0%,100%{stroke:#dc2626;stroke-width:2}50%{stroke:#fca5a5;stroke-width:4}}
+.dc-svg.live .dc-tcs{display:none}
+.dc-tcs.ret.flow{animation-direction:normal}
+.dc-tcs.stopped{stroke:#94a3b8;stroke-dasharray:2 4}
+@keyframes dcflow{to{stroke-dashoffset:-24}}
+
+.dc-airflow{position:absolute;inset:0;pointer-events:none;z-index:1}
+.dc-coach{position:absolute;left:calc(10px + var(--dc-inset,0px));bottom:10px;z-index:3;width:330px;max-width:calc(100% - 40px);background:rgba(255,255,255,.98);border:1px solid #dbe3ea;border-radius:10px;box-shadow:0 6px 18px rgba(15,23,42,.08);font-size:12px}
+.dc-coach-h{display:flex!important;width:100%;justify-content:space-between;align-items:center;border:none!important;background:transparent!important;font-weight:700;color:#0f172a!important;padding:6px 10px!important}
+.dc-coach-b{padding:0 10px 8px;max-height:240px;overflow:auto}.dc-coach-b p{margin:4px 0;color:#334155;line-height:1.4}
+.dc-coach-tip{background:#f0fdf4;border-radius:6px;padding:4px 6px;color:#166534!important}
+.dc-coach-more{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}.dc-coach-more button{font-size:10.5px!important;padding:1px 7px!important;border-radius:10px!important;background:#f8fafc!important}
+.dcs-root{position:absolute;inset:0;display:flex;background:#f6f8fa}
+.dcs-svg{flex:1;min-width:0;height:100%}
+.dcs-t{font-size:.28px;fill:#334155;font-weight:600}
+.dcs-panel{width:320px;flex:none;background:#fff;border-left:1px solid #e3e8ee;padding:10px 12px;overflow:auto;font-size:12px}
+.dcs-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px}.dcs-head button{border:none!important;font-size:16px}
+.dcs-step{display:flex;gap:8px;align-items:baseline}.dcs-step b{font-size:14px}.dcs-n{background:#1f5fbf;color:#fff;border-radius:8px;padding:0 7px;font-size:11px;font-weight:700}
+.dcs-crew{color:#1f2933;line-height:1.45}.dcs-why{color:#6b7785;line-height:1.4}
+.dcs-ctl{display:flex;gap:6px;align-items:center;margin:8px 0}.dcs-ctl input{flex:1}
+.dcs-list{margin:6px 0;padding-left:20px;color:#52606d}.dcs-list li{cursor:pointer;padding:2px 0}.dcs-list li.done{color:#15803d}.dcs-list li.cur{font-weight:700;color:#1f5fbf}
+@media (prefers-reduced-motion: reduce){.dc-cab rect:first-child{transition:none}.dc-svg.live .dc-cab.bad rect:first-child,.dc-crah.failed rect{animation:none;stroke-width:3}.dc-tcs.flow{animation:none}}
+.dc-svg.reduced .dc-cab rect:first-child{transition:none}.dc-svg.reduced .dc-cab.bad rect:first-child{animation:none}.dc-svg.reduced .dc-tcs.flow{animation:none}

@@ -23,19 +23,32 @@ export type IfaceCfg={
  ospfPriority?:number;
  standby?:Record<string,StandbyGroup>;      // standby N ip/priority/preempt (HSRP)                    // ip ospf priority (default 1, 0 = never DR/BDR)
  channelGroup?:{id:number;mode:'active'|'passive'|'on'|'desirable'|'auto'}; // channel-group N mode M
+ lacpRate?:'fast'|'slow';                 // lacp rate fast (1 s PDUs, 3 s timeout) | normal/slow (30 s, 90 s)
  aclIn?:string;aclOut?:string;            // ip access-group NAME in|out
  nat?:'inside'|'outside';                 // ip nat inside|outside
  portSecurity?:{max:number;violation:'shutdown'|'restrict'|'protect';sticky?:boolean;macs?:string[]};
 };
 export type AclRule={seq:number;action:'permit'|'deny';proto?:'ip'|'icmp'|'tcp'|'udp';src:string;srcWild?:string;dst?:string;dstWild?:string;dport?:number;log?:boolean};
 export type Acl={type:'standard'|'extended';rules:AclRule[];stateful?:boolean /*zone-firewall policy: return traffic of permitted sessions passes*/};
-export type StaticRoute={prefix:string;mask:string;nextHop:string;ad?:number};
+export type StaticRoute={prefix:string;mask:string;nextHop:string;ad?:number;/** route via a tunnel interface (Tunnel0, FortiOS phase1 name, st0.0, wg0) */iface?:string};
+export type NetPrefix={prefix:string;mask:string};
+export type IpsecTunnel={name:string;kind:'vti'|'policy';/** port slot or 'ip:<addr>' */local:string;peer:string;psk:string;ike:{version:1|2;enc:string;hash:string;dh:number|string;lifetime?:number};
+ esp:{enc:string;hash:string;pfs?:number|string;lifetime?:number};localNets:NetPrefix[];remoteNets:NetPrefix[];tunnelIp?:{ip:string;mask:string};vendor?:string;shutdown?:boolean;/** tunnel MTU (default 1438) */mtu?:number;/** ip tcp adjust-mss */mss?:number};
+export type WgIface={iface:string;listenPort:number;privateKey:string;publicKey:string;address:{ip:string;mask:string};peers:{name?:string;publicKey:string;endpoint?:string;allowedIps:string[];keepalive?:number}[];/** default 1420 */mtu?:number};
+export type HaCfg={mode:'active-passive'|'active-active';group:string;priority:number;preempt?:boolean;hbPorts:string[];monitorPorts?:string[];peerDevice?:string;password?:string;vendor?:string;/** session table sync to the peer (FortiGate session-pickup, PAN-OS HA2) */sessionPickup?:boolean};
+export type PortForward={name?:string;proto:'tcp'|'udp'|'both';outsidePort:number;outsidePortEnd?:number;inside:string;insidePort?:number;/** outside address or interface; default: the outside interface */outside?:string};
+export type IpsCfg={mode:'ids'|'ips';/** signature ids switched off */disabled?:string[]};
 export type DhcpPool={name:string;network:string;mask:string;gateway?:string;dns?:string;excluded?:string[]};
 export type OspfCfg={pid:number;routerId?:string;networks:{net:string;wildcard:string;area:number}[];passive?:string[];defaultOriginate?:boolean|'always'};
 /** HSRP group on an interface/SVI: virtual gateway ip, priority (default 100), preempt. */
 export type StandbyGroup={ip?:string;priority?:number;preempt?:boolean;proto?:'hsrp'|'vrrp'};
 export type HostCfg={mode:'static'|'dhcp';ip?:string;mask?:string;gateway?:string;dns?:string};
 export type NetConfig={
+ vpn?:{ipsec?:IpsecTunnel[];wireguard?:WgIface[]};
+ ha?:HaCfg;
+ ips?:IpsCfg;
+ portChannels?:Record<string,{minLinks?:number}>;
+ radio?:{ch24?:number;ch5?:number;ch6?:number;txDbm?:number};
  ifaces?:Record<string,IfaceCfg>;          // keyed by simulator slot (Cu1, Fo1 …)
  hostExtra?:{routes?:StaticRoute[];vlans?:{vlan:number;ip:string;mask:string}[];bond?:{name:string;mode:'active-backup'|'802.3ad'|'balance-rr';members:string[]}}; // Linux host: static routes, 802.1Q sub-interfaces, bonding (modelled active-backup)
  loopbacks?:Record<string,{ip:string;mask:string;description?:string;shutdown?:boolean}>; // interface Loopback N
@@ -74,10 +87,10 @@ export type NetConfig={
  qos?:{pfc?:number[];ecn?:{minKB:number;maxKB:number}}; // RoCE: PFC no-drop priorities and WRED/ECN thresholds                      // crypto key generate rsa modulus N (SSH needs domain + key on IOS)
  clock?:{timezone?:string;offsetH?:number};
  acls?:Record<string,Acl>;                // ip access-list (name or number); src/dst 'any' or 'host A' allowed
- nat?:{overload?:{acl:string;iface:string};static?:{inside:string;outside:string}[]};
+ nat?:{overload?:{acl:string;iface:string};static?:{inside:string;outside:string}[];/** per-protocol/port destination NAT (port forwarding) */forwards?:PortForward[];/** NAT loopback for inside hosts using the public address */hairpin?:boolean};
 };
 
-export type PduKind='ARP'|'ICMP'|'DHCP'|'OSPF'|'BGP'|'STP'|'LLDP'|'DNS'|'TCP'|'UDP'|'HTTP'|'HTTPS'|'SSH'|'TELNET'|'NTP'|'SNMP'|'SYSLOG'|'TFTP'|'FTP';
+export type PduKind='ARP'|'ICMP'|'DHCP'|'OSPF'|'BGP'|'STP'|'LLDP'|'DNS'|'TCP'|'UDP'|'HTTP'|'HTTPS'|'SSH'|'TELNET'|'NTP'|'SNMP'|'SYSLOG'|'TFTP'|'FTP'|'IKE'|'ESP'|'WireGuard';
 export type SimEvent={
  seq:number;time:number;                  // ms since start of the operation
  device:string;                           // where the event happens

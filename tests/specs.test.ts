@@ -145,3 +145,23 @@ test('NVIDIA AI fabric: features, cooling, NVUE/NVOS CLI text',()=>{
  assert.ok(showVersionLines(q).some(l=>/NVOS/.test(l)));assert.ok(showPlatformLines(q).some(l=>/Quantum-X800/.test(l)));
  assert.ok(showLicenseLines(sn).some(l=>/no feature licence/.test(l)));
 });
+
+test('physical handling data: weight, depth, RU and rails for every catalog model; lift rule',async()=>{
+ const {liftInfo,TEAM_LIFT_KG}=await import('../src/specs/index.ts');
+ const {deviceUnits}=await import('../src/board.ts');
+ const {MODULE_CARDS}=await import('../src/panels.ts');
+ const gaps:string[]=[],ru:string[]=[];
+ for(const e of catalogEntries()){const s=specByKey(e.key)!;
+  if(s.weightKg===undefined)gaps.push(`${e.key}: weight`);if(s.dimensionsMm?.d===undefined)gaps.push(`${e.key}: depth`);if(s.rackUnits===undefined)gaps.push(`${e.key}: RU`);if(!s.rails)gaps.push(`${e.key}: rails`);
+  const u=deviceUnits(e.dev as never);if(s.rackUnits!==u)ru.push(`${e.key}: datasheet ${s.rackUnits}U vs lab ${u}U`);}
+ assert.deepEqual(gaps,[]);
+ if(ru.length)console.log('RU DIFFERENCES FOR HARDWARE AGENT:\n  '+ru.join('\n  '));
+ assert.deepEqual(ru.map(x=>x.split(':')[0]).sort(),['arista-710p-16p','pa-3220'],'only the known RU differences');
+ for(const k of Object.keys(MODULE_CARDS))assert.ok(specByKey(k)?.weightKg!==undefined,`${k} weight`);
+ assert.equal(TEAM_LIFT_KG,18);
+ assert.equal(liftInfo('c9300-48p').teamLift,false);
+ for(const k of ['nexus-9508','c9407r','arista-7804r4','q3400','minipack2','r760','dl380-g11','gb300-compute-tray','gb300-power-shelf','arista-7060x6-64pe','sn5600','c8300-2n2s-4t2x'])assert.equal(liftInfo(k).teamLift,true,`${k} two-person`);
+ assert.equal(liftInfo('nexus-9508',{loaded:true}).weightKg,150);assert.equal(liftInfo('nexus-9508').mechanicalLift,true);
+ assert.equal(specByKey('q3400')!.weightKg,60);assert.equal(specByKey('mx204')!.weightKg,10.3);assert.equal(specByKey('c9407r')!.weightKg,28.58);
+ assert.ok(datasheetRows('nexus-9508').some(s=>s.rows.some(([k,v])=>k==='Lift'&&/Mechanical/.test(v))));
+});

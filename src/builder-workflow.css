@@ -1074,3 +1074,52 @@ button{transition:background-color .12s,border-color .12s,color .12s,box-shadow 
 .fl-active li{background:#fff}.fl-active code{color:#14232b}
 .unifi-host{width:min(1060px,calc(100% - 80px))}.unifi-wrap{padding:12px}
 .ex-pol{display:flex;gap:8px;align-items:center;padding:6px 12px;font-size:12px;color:#3e525b}.ex-pol select{min-height:26px;border:1px solid #c8d3d8;border-radius:6px;background:#fff;color:#14232b}
+
+/* ===== v29 drag & drop + motion (owned by interaction/motion; append-only) ===== */
+.palette-ghost.dnd-device-ghost{flex-direction:column;align-items:center;gap:6px;padding:6px 8px 7px;border-style:solid;border-width:2px;background:rgba(255,255,255,.9);transform:translate(-50%,-50%) translateY(-10px) scale(1.02);box-shadow:0 22px 38px rgba(15,23,42,.34),0 6px 12px rgba(15,23,42,.2);transition:border-color .12s,box-shadow .12s}
+.palette-ghost.dnd-device-ghost.is-ok{border-color:#0e8f6a}
+.palette-ghost.dnd-device-ghost.is-bad{border-color:#d23b3b;box-shadow:0 22px 38px rgba(210,59,59,.25),0 6px 12px rgba(15,23,42,.2)}
+.palette-ghost.dnd-device-ghost.is-kb{outline:3px solid #2563eb;outline-offset:3px}
+.palette-ghost.dnd-device-ghost .dnd-ghost-panel{display:flex;align-items:center;justify-content:center;max-width:min(92vw,1200px)}
+.palette-ghost.dnd-device-ghost .dnd-ghost-panel .panel-preview{width:100%;height:100%}
+.palette-ghost.dnd-device-ghost>span{font-size:11px;font-weight:600;white-space:nowrap}
+.palette-ghost.dnd-carry{gap:4px;padding:6px 9px}
+.palette-ghost.dnd-carry .dnd-connector{filter:drop-shadow(0 4px 5px rgba(15,23,42,.35))}
+.dnd-carry-head{position:absolute;z-index:7;pointer-events:none;transform:translate(-50%,-100%);filter:drop-shadow(0 5px 6px rgba(15,23,42,.35))}
+.dnd-connector .latch{transition:transform .12s}
+.builder-diagram .wire-rubber.dnd-held{stroke-dasharray:none;stroke-linecap:round;stroke-linejoin:round;opacity:.92}
+.dnd-why{position:absolute;z-index:8;transform:translateX(-50%);max-width:300px;padding:5px 9px;border-radius:7px;font-size:11.5px;line-height:1.35;pointer-events:none;box-shadow:0 6px 16px rgba(15,23,42,.2)}
+.dnd-why.ok{background:#ecfdf5;color:#065f46;border:1px solid #6ee7b7}
+.dnd-why.bad{background:#fff1f2;color:#9f1239;border:1px solid #fda4af}
+.builder-diagram .slot-preview.caution rect{fill:rgba(245,158,11,.22);stroke:#d97706}
+.builder-diagram .slot-label.slot-warn{fill:#b45309;font-weight:600}
+.builder-diagram .dnd-seat-ring{fill:none;stroke:#10b981;stroke-width:2;vector-effect:non-scaling-stroke;animation:dnd-seat .46s cubic-bezier(.2,.8,.2,1) both}
+@keyframes dnd-seat{0%{opacity:.95;transform:scale(.35)}70%{opacity:.6}100%{opacity:0;transform:scale(1.25)}}
+.builder-diagram .dnd-led{stroke:#0f172a;stroke-width:.6;vector-effect:non-scaling-stroke}
+.builder-diagram .dnd-led.led-neg{fill:#f59e0b;animation:dnd-blink .5s steps(2,jump-none) infinite}
+.builder-diagram .dnd-led.led-up{fill:#22c55e;filter:drop-shadow(0 0 3px #22c55e)}
+.builder-diagram .dnd-led.led-down{fill:#475569}
+@keyframes dnd-blink{0%{opacity:1}100%{opacity:.25}}
+.builder-diagram .dnd-led-why{fill:#9f1239;font-weight:700;paint-order:stroke;stroke:#fff;stroke-width:3px}
+.builder-diagram .dnd-led-why.neg{fill:#92400e}
+.builder-diagram .schematic-device.dnd-settle{filter:drop-shadow(0 3px 4px rgba(15,23,42,.25))}
+.dnd-coach{position:absolute;z-index:9;bottom:14px;left:70px;width:min(400px,calc(100% - 90px));padding:11px 14px 10px;border-radius:12px;background:#fffbeb;border:1px solid #fcd34d;color:#422006;box-shadow:0 14px 32px rgba(15,23,42,.18);font-size:12.5px;line-height:1.45;pointer-events:none;animation:dnd-coach-in .32s cubic-bezier(.2,.9,.3,1.2) both}
+.dnd-coach b{display:block;font-size:13px;margin-bottom:3px}
+.dnd-coach p{margin:0 0 7px}
+.dnd-coach button{pointer-events:auto;border:0;border-radius:7px;background:#92400e;color:#fff;font-weight:700;padding:4px 11px;cursor:pointer}
+@keyframes dnd-coach-in{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+@media (prefers-reduced-motion:reduce){
+ .palette-ghost.dnd-device-ghost{transform:translate(-50%,-50%);transition:none}
+ .builder-diagram .dnd-seat-ring,.dnd-coach{animation:none}
+ .builder-diagram .dnd-led.led-neg{animation:none}
+}
+.builder-diagram .dnd-seat-ring{transform-box:fill-box;transform-origin:center}
+.dnd-why.flash{animation:dnd-shake .42s cubic-bezier(.36,.07,.19,.97) both}
+@keyframes dnd-shake{10%,90%{translate:-1px 0}20%,80%{translate:2px 0}30%,50%,70%{translate:-4px 0}40%,60%{translate:4px 0}}
+.dnd-port-flash{position:absolute;z-index:7;width:26px;height:26px;margin:-13px 0 0 -13px;border-radius:50%;border:3px solid #e11d48;pointer-events:none;animation:dnd-flash 1s ease-out 2 both}
+@keyframes dnd-flash{0%{opacity:1;transform:scale(.6)}100%{opacity:0;transform:scale(1.6)}}
+@media (prefers-reduced-motion:reduce){.dnd-why.flash,.dnd-port-flash{animation:none}}
+/* Perf: drag overlays live on their own compositor layers so moving them never re-rasterises the (often 40k-node) diagram SVG
+   beneath — measured on a 60-device board in Chromium/SwiftShader: ghost move 866 ms → 16.7 ms per frame. */
+.palette-ghost,.dnd-carry-head,.dnd-why,.dnd-coach{will-change:transform}
+.workflow-stage svg.builder-diagram,svg.builder-diagram{will-change:transform}

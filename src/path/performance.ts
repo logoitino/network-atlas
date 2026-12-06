@@ -23,7 +23,8 @@ export type PerfOptions={encap?:Encap;/** Receive window the hosts autotune to (
 
 /** `contention`: a fair share when every user/port is busy (not a single-flow ceiling); excluded from the headline TCP figure. */
 export type Limiter={factor:string;mbps:number;where?:string;deviceId?:string;fix:string;contention?:true};
-export type WifiHop={apId:string;apName:string;clientId:string;rssiDbm:number;rssiSource:'heat map'|'assumed';band:string;widthMhz:number;mcs:number;phyMbps:number;
+export type WifiHop={apId:string;apName:string;clientId:string;rssiDbm:number;rssiSource:'engine'|'heat map'|'assumed';
+ /** Client radio: from the engine association, the client's datasheet, or assumed (2×2 Wi-Fi 6). */client:{standard:string;streams:number;maxWidthMhz:number;source:'engine'|'spec'|'assumed'};band:string;widthMhz:number;mcs:number;phyMbps:number;
  coChannelAps:number;clients:number;airtimeShare:number;effectiveMbps:number;airtimeMs:number;lossPct:number;notes:string[]};
 export type FwLimit={deviceId:string;name:string;plainGbps?:number;inspectedGbps?:number;inspectedLabel?:string;maxSessions?:number;newSessionsPerSec?:number;natEntries?:number;
  estSessions:number;sessionPct?:number;notes:string[]};
@@ -49,22 +50,45 @@ export function mcsFor(rssi:number,widthMhz=80,streams=2):{mcs:number;phyMbps:nu
 }
 const wifiLossPct=(rssi:number)=>rssi>=-65?0.01:rssi>=-72?0.1:rssi>=-78?1:3;
 
+/** Client radio capability from its datasheet text (e.g. "Wi-Fi 6E (Intel AX211)"), else undefined. */
+function clientRadio(d:Device):{standard:string;streams:number;maxWidthMhz:number}|undefined{
+ const w=specFor(d)?.endpoint?.wifi;if(!w)return;
+ // The first standard named is the shipped radio ("Wi-Fi 6E (AX211) or Wi-Fi 7 option" → Wi-Fi 6E).
+ const first=w.match(/wi-?fi\s*(7|6e|6|5)/i)?.[1]?.toUpperCase();
+ const std=first==='7'?'Wi-Fi 7':first==='6E'?'Wi-Fi 6E':first==='5'?'Wi-Fi 5':'Wi-Fi 6';
+ const ss=Number(w.match(/(\d)\s*[x×]\s*\d/)?.[1]??(/ax2\d\d|be2\d\d/i.test(w)?2:2));
+ return {standard:std,streams:ss,maxWidthMhz:std==='Wi-Fi 7'?320:std==='Wi-Fi 6E'?160:80};
+}
+type EngineAssoc={rssi?:number;rssiDbm?:number;band?:string;channel?:number;widthMhz?:number;width?:number;mcs?:number;streams?:number;standard?:string};
 function wifiHop(b:Board,client:Device,ap:Device):WifiHop{
  const notes:string[]=[];const spec=specFor(ap)?.wireless;
  const radio5=spec?.radios.find(r=>/^5/.test(r.band))??spec?.radios[0];
- const streams=Math.min(2,radio5?.streams??2),width=80;
+ const assoc=(()=>{try{return wifiAssociations(b).find(x=>x.client.id===client.id) as (ReturnType<typeof wifiAssociations>[number]&EngineAssoc)|undefined;}catch{return undefined;}})();
+ // Client radio: engine association (when RF association lands) → client datasheet → assumed 2×2 Wi-Fi 6.
+ const cr=clientRadio(client);
+ const clientInfo:WifiHop['client']=typeof assoc?.streams==='number'?{standard:assoc.standard??'Wi-Fi 6',streams:assoc.streams,maxWidthMhz:assoc.widthMhz??assoc.width??80,source:'engine'}:cr?{...cr,source:'spec'}:{standard:'Wi-Fi 6',streams:2,maxWidthMhz:80,source:'assumed'};
+ const streams=Math.min(clientInfo.streams,radio5?.streams??2);
+ const apWidth=spec?.standard==='Wi-Fi 7'?320:spec?.standard==='Wi-Fi 6E'?160:80;
+ // Enterprise channel plans run 5 GHz at 80 MHz; wider only when the engine reports it.
+ const width=typeof (assoc?.widthMhz??assoc?.width)==='number'?(assoc!.widthMhz??assoc!.width)!:Math.min(80,clientInfo.maxWidthMhz,apWidth);
  let rssi=-62,src:WifiHop['rssiSource']='assumed',coCh=0;
+ const engineRssi=assoc?.rssi??assoc?.rssiDbm;
+ if(typeof engineRssi==='number'){rssi=engineRssi;src='engine';notes.push(`RSSI ${rssi} dBm from the engine's RF association${assoc?.channel?` (channel ${assoc.channel})`:''}.`);}
  const site=client.site?b.sites?.find(s=>s.id===client.site):undefined,zone=site?.zones?.find(z=>z.id===client.zone);
  if(site&&zone){
   try{const inf=siteInfra(b,site),me=inf.aps.find((a:AccessPoint)=>a.device===ap.id);const walls=inf.walls;
-   if(me){const p={x:site.x+zone.x+zone.w/2,y:site.y+zone.y+zone.h/2,floor:zone.floor??1};rssi=r1(rssiAt(me,p,'5',walls));src='heat map';
-    coCh=inf.aps.filter((a:AccessPoint)=>a.id!==me.id&&!a.planned&&a.ch['5']&&a.ch['5']===me.ch['5']&&rssiAt(a,p,'5',walls)>-82).length;
-    notes.push(`RSSI from the site heat map at ${zone.name} (5 GHz, channel ${me.ch['5']||'auto'}).`);}}
+   if(me){const p={x:site.x+zone.x+zone.w/2,y:site.y+zone.y+zone.h/2,floor:zone.floor??1};
+    if(src==='assumed'){rssi=r1(rssiAt(me,p,'5',walls));src='heat map';notes.push(`RSSI from the site heat map at ${zone.name} (5 GHz, channel ${me.ch['5']||'auto'}).`);}
+    coCh=inf.aps.filter((a:AccessPoint)=>a.id!==me.id&&!a.planned&&a.ch['5']&&a.ch['5']===me.ch['5']&&rssiAt(a,p,'5',walls)>-82).length;}}
   catch{/* world model unavailable: keep the assumption */}
  }
- if(src==='assumed')notes.push('No world heat map for this client: −62 dBm assumed (good indoor signal).');
+ if(src==='assumed')notes.push('Signal strength assumed −62 dBm (no RF association or site heat map for this client) — place the client in a site zone to measure it.');
+ if(clientInfo.source==='assumed')notes.push('Client radio assumed 2×2 Wi-Fi 6 (no Wi-Fi capability in its datasheet data).');
+ else notes.push(`Client radio ${clientInfo.standard} ${clientInfo.streams}×${clientInfo.streams} (from ${clientInfo.source==='engine'?'the association':'its datasheet'}).`);
  const clients=Math.max(1,wifiAssociations(b).filter(x=>x.ap?.id===ap.id).length);
- const {mcs,phyMbps}=mcsFor(rssi,width,streams);
+ let {mcs,phyMbps}=typeof assoc?.mcs==='number'?{mcs:assoc.mcs,phyMbps:(AX_MCS.find(x=>x.mcs===assoc.mcs)?.mbps??0)*(width/80)*(streams/2)}:mcsFor(rssi,width,streams);
+ if(clientInfo.standard==='Wi-Fi 5'&&mcs>9){phyMbps=Math.round(phyMbps*(AX_MCS.find(x=>x.mcs===9)!.mbps/AX_MCS.find(x=>x.mcs===mcs)!.mbps)*0.9);mcs=9;notes.push('Wi-Fi 5 client: capped at VHT MCS 9.');}
+ phyMbps=Math.round(phyMbps);
  // Airtime: MAC efficiency ≈ 65 % of PHY; co-channel APs share the channel; ~30 % of associated clients busy at once.
  const share=1/((1+coCh)*Math.max(1,Math.round(clients*0.3)));
  const eff=Math.round(phyMbps*0.65*share);
@@ -72,8 +96,7 @@ function wifiHop(b:Board,client:Device,ap:Device):WifiHop{
  if(rssi<-67)notes.push(`Weak signal ${rssi} dBm: MCS ${mcs} — move the AP closer or add one (target ≥ −67 dBm for voice/video).`);
  if(coCh)notes.push(`${coCh} co-channel AP${coCh>1?'s':''} audible (> −82 dBm) share the airtime: re-plan channels or lower power.`);
  if(clients>(spec?.recommendedClients??50))notes.push(`${clients} clients exceed the AP's recommended ${spec?.recommendedClients??50}.`);
- notes.push(`Assumes a 2×2 Wi-Fi 6 client on 80 MHz, 65 % MAC efficiency, ~30 % of clients active.`);
- return {apId:ap.id,apName:ap.name,clientId:client.id,rssiDbm:rssi,rssiSource:src,band:'5 GHz',widthMhz:width,mcs,phyMbps,coChannelAps:coCh,clients,airtimeShare:r3(share),effectiveMbps:eff,airtimeMs,lossPct:wifiLossPct(rssi),notes};
+ return {apId:ap.id,apName:ap.name,clientId:client.id,rssiDbm:rssi,rssiSource:src,client:clientInfo,band:assoc?.band??'5 GHz',widthMhz:width,mcs,phyMbps,coChannelAps:coCh,clients,airtimeShare:r3(share),effectiveMbps:eff,airtimeMs,lossPct:wifiLossPct(rssi),notes};
 }
 
 // ─────────────────────────────── firewalls / NAT

@@ -170,7 +170,14 @@ export function layoutWorld(board:Board):Board{
 }
 /** Roads, park/water blocks and bounds for drawing the city around the current sites. */
 export function cityPlan(board:Board):CityPlan{
- const sites=board.sites??[],{plan}=placements(sites);
+ const sites=board.sites??[];
+ if(!sites.length)return {roads:[],blocks:[],bounds:{x:-1200,y:-800,w:2400,h:1600}}; // empty world: open terrain; the street grid is drawn by the view and grows with the sites
+ const {pos,plan:laid}=placements(sites);
+ // streets/park/river come from the city layout only while the sites sit where the layout put them (after Tidy city or a
+ // planner import); hand-placed sites keep the open street grid the view draws, so no road ever runs through a building
+ const onLayout=sites.every(s=>{const p=pos.get(s.id);return p&&Math.abs(p.x-s.x)<1&&Math.abs(p.y-s.y)<1;});
+ const plan:CityPlan=onLayout?{...laid,blocks:sites.length>=4?laid.blocks:[]}:{roads:[],blocks:[],bounds:{x:Math.min(...sites.map(s=>s.x))-STREET*2,y:Math.min(...sites.map(s=>s.y))-STREET*2,w:0,h:0}};
+ if(!onLayout){plan.bounds.w=Math.max(...sites.map(s=>s.x+s.w))+STREET*2-plan.bounds.x;plan.bounds.h=Math.max(...sites.map(s=>s.y+s.h))+STREET*2-plan.bounds.y;}
  // extend bounds to include manually moved sites
  let {x,y,w,h}=plan.bounds;for(const s of sites){const r=Math.max(x+w,s.x+s.w+STREET),b=Math.max(y+h,s.y+s.h+STREET);x=Math.min(x,s.x-STREET);y=Math.min(y,s.y-STREET);w=r-x;h=b-y;}
  return {...plan,bounds:{x,y,w,h}};
@@ -276,7 +283,7 @@ export function guessSiteKind(board:Board,ids:readonly string[]):SiteKind{
 }
 void TIER_KIND;
 /** Internet/WAN boundary: an ISP/internet node (deviceRole 'internet') or a router named WAN/MPLS/carrier. */
-export const isWanNode=(board:Board,d:Device)=>deviceRole(d,board)==='internet'||(d.kind==='router'&&/\b(wan|mpls|carrier|isp|pop)\b/i.test(d.name));
+export const isWanNode=(board:Board,d:Device)=>deviceRole(d,board)==='internet'||((d.kind==='router'||d.kind==='switch')&&/\b(wan|mpls|carrier|isp|pop)\b/i.test(d.name));
 /** Infer sites: devices connected without passing through an ISP/WAN node form one site (named by kind).
     Already-assigned devices keep their site; groups touching an existing site join it. WAN nodes go to an ISP site. */
 export function autoAssignSites(board:Board):Board{
@@ -284,6 +291,8 @@ export function autoAssignSites(board:Board):Board{
  const wan=new Set(b.devices.filter(d=>isWanNode(b,d)).map(d=>d.id));
  const adj=new Map<string,string[]>();for(const d of b.devices)adj.set(d.id,[]);
  for(const c of b.cables){if(wan.has(c.a.device)||wan.has(c.b.device))continue;adj.get(c.a.device)?.push(c.b.device);adj.get(c.b.device)?.push(c.a.device);}
+ // Wi-Fi clients have no cable: they belong with the AP they associate to (by id, else an AP broadcasting their SSID)
+ for(const d of b.devices){const w=d.net?.wifi;if(!w||wan.has(d.id))continue;const ap=(w.ap&&b.devices.find(x=>x.id===w.ap))||b.devices.find(x=>x.kind==='ap'&&(x.net?.ssids??[]).some(z=>z.name===w.ssid));if(ap&&!wan.has(ap.id)){adj.get(d.id)?.push(ap.id);adj.get(ap.id)?.push(d.id);}}
  for(const d of b.devices)if(d.stackOn&&!wan.has(d.id)&&!wan.has(d.stackOn)){adj.get(d.id)?.push(d.stackOn);adj.get(d.stackOn)?.push(d.id);}
  // devices sharing a rack belong together
  const byRack=new Map<string,string[]>();for(const d of b.devices)if(d.rack&&!wan.has(d.id))(byRack.get(d.rack)??byRack.set(d.rack,[]).get(d.rack)!).push(d.id);
@@ -369,14 +378,13 @@ export function importAsSiteDetailed(board:Board,other:Board,kind:SiteKind,opts:
   else if(kind!=='isp')warnings.push(`${site.name} has no ISP/internet node; it is imported without a WAN link.`);
  }
  // enterprise/campus planner builds carry their branch offices (BR1-*, BR2-* …) and the carrier MPLS PE: branches are
- // separate buildings, so each becomes its own branch site next to HQ; the carrier PE lives in the ISP site when there is one
+ // separate buildings, so each becomes its own branch site next to HQ
  if(kind==='enterprise'||kind==='campus'){
   const groups=new Map<string,string[]>();for(const d of devicesIn(b,siteId)){const m=d.name.match(/\bBR(\d+)-/);if(m)(groups.get(m[1])??groups.set(m[1],[]).get(m[1])!).push(d.id);}
   const hq=b.sites!.find(x=>x.id===siteId)!;
   for(const [n,ids] of [...groups].sort((x,y)=>Number(x[0])-Number(y[0]))){const tpl=SITE_STYLE.branch.size,spot=freeSpot(b,tpl.w,tpl.h,{x:hq.x+hq.w+150,y:hq.y+(Number(n)-1)*(tpl.h+120)});
    const r=addSite(b,'branch',{x:spot.x,y:spot.y,name:`${hq.name.replace(/\s+\d+$/,'')} branch ${n}`});b=assignToSite(r.board,ids,r.site.id);b=autoZone(b,r.site.id);}
-  const pe=devicesIn(b,siteId).filter(d=>/carrier|\bMPLS-PE\b/i.test(d.name)).map(d=>d.id),isp=b.sites!.find(x=>x.kind==='isp');
-  if(pe.length&&isp){b=assignToSite(b,pe,isp.id);b=autoZone(b,isp.id);}
+  // the carrier MPLS PE stays with HQ (it is the private WAN hand-off, not the internet: moving it into the ISP site would make the HQ edge look internet-facing)
  }
  b=autoZone(b,siteId);
  return {board:b,site:b.sites!.find(s=>s.id===siteId)!,warnings,scale,region:{x:origin.x,y:origin.y,w:box.w*scale,h:box.h*scale}};

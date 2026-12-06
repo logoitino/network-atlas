@@ -385,3 +385,28 @@ test('headline TCP throughput is the lowest single-flow limit, overlay included,
   if(encap!=='none'&&p.mtu.fragmentation)assert.match(p.tcp.limitedBy,/fragmentation/);
  }
 });
+
+import {lengthLabel,stockLengthFor} from '../src/path/lengths.ts';
+test('assumptions are surfaced with actions; estimated lengths are labelled everywhere; client radio from specs',()=>{
+ const b=planNetwork(defaultRequest('commercial')).board,pc=b.devices.find(d=>d.name==='PC-1')!;
+ const r=pathReport(b,pc.id,'internet');
+ const len=r.assumptions.filter(a=>a.kind==='length');assert.ok(len.length>0&&len.every(a=>a.action==='set-length'&&a.cableId));
+ assert.match(len[0].text,/typical estimate — set the real length|estimated from/);
+ assert.ok(r.assumptions.some(a=>a.kind==='wan'&&a.action==='place-sites'),'ISP distance assumed without site geometry');
+ assert.ok(r.assumptions.some(a=>a.kind==='rtt'));
+ // labels: synthesized → "estimated — set the real length"; measured → plain
+ const first=r.hops[0].link!;assert.equal(first.length.confidence,'typical');
+ assert.match(lengthLabel(first.length).text,/^≈ /);assert.equal(lengthLabel(first.length).badge,'estimated — set the real length');
+ const m=setCableLength(b,first.cableId!,42);const L2=pathReport(m,pc.id,'internet').hops[0].link!.length;
+ assert.equal(L2.confidence,'measured');assert.equal(lengthLabel(L2).text,'42 m');
+ assert.ok(!pathReport(m,pc.id,'internet').assumptions.some(a=>a.cableId===first.cableId),'measured cable drops out of the assumptions');
+ const row=linkTable(b).find(x=>x.cableId===first.cableId)!;assert.equal(row.confidence,'typical');assert.ok(linkTableCsv([row]).includes('typical'));
+ assert.equal(stockLengthFor('cat6-ethernet',2.4),3);assert.equal(stockLengthFor('qsfp28-dac',4),5);assert.equal(stockLengthFor('qsfp28-aoc',12),15);
+ // Wi-Fi client radio from its datasheet (Precision 5680: Wi-Fi 6E AX211, 2×2)
+ const h=planNetwork(defaultRequest('home')).board,lap=h.devices.find(d=>/LAPTOP-1/.test(d.name))!,ap=h.devices.find(d=>d.kind==='ap')!;
+ ap.net={...ap.net,ssids:[{name:'Home',vlan:1,security:'wpa2',psk:'secret123'}]};lap.net={...lap.net,wifi:{ssid:'Home',psk:'secret123'}};
+ h.cables=h.cables.filter(c=>c.a.device!==lap.id&&c.b.device!==lap.id);
+ const hr=pathReport(h,lap.id,'internet'),w=hr.performance!.wifi!;
+ assert.equal(w.client.source,'spec');assert.equal(w.client.standard,'Wi-Fi 6E');assert.equal(w.client.streams,2);
+ assert.ok(hr.assumptions.some(a=>a.kind==='wifi'&&a.action==='place-sites'),'assumed RSSI is surfaced');
+});

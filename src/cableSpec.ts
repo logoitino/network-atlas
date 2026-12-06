@@ -35,7 +35,10 @@ const dac=(type:CableType,standard:string,ends:string,byLen:{maxM:number;awg:num
  shielding:'twinax',odMm:od,bendRadius:{installedMm:Math.round(od*10),patchMm:Math.round(od*5),rule:'Twinax: ≥ 5–10 × OD; never kink near the module head'},
  connectors:[{name:ends,gender:'male'},{name:ends,gender:'male'}],maxLengthM:maxM,notes:['Fixed length, factory terminated; no optics, no DOM.'],approx:true});
 
-export const CABLE_SPEC:Record<CableType,CableSpec>={
+/* Built on first use: cabling.ts → … → cableSpec.ts can be reached while cabling.ts is still initialising, so the
+   table must not read CABLE_TYPES / CABLE_STYLE at module load. */
+let SPEC_TABLE:Record<CableType,CableSpec>|undefined;
+const specTable=():Record<CableType,CableSpec>=>SPEC_TABLE??=({
  'cat5e-ethernet':cu('cat5e-ethernet','TIA-568.2-D Category 5e (100 MHz)',[24,26],'U/UTP',5.2,100,{notes:['1G / 2.5G / 5GBASE-T to 100 m; not rated for 10GBASE-T.']}),
  'cat6-ethernet':cu('cat6-ethernet','TIA-568.2-D Category 6 (250 MHz)',[23,24,28],'U/UTP',6.1,100,{notes:['10GBASE-T only to ~55 m.']}),
  'cat6a-ethernet':cu('cat6a-ethernet','TIA-568.2-D Category 6A (500 MHz)',[23,26,28],'U/UTP',7.5,100,{notes:['10GBASE-T to 100 m; F/UTP variants for alien-crosstalk/noisy spaces.','Preferred for PoE++ (Type 3/4) in large bundles.']}),
@@ -48,6 +51,7 @@ export const CABLE_SPEC:Record<CableType,CableSpec>={
  'mpo12-os2':fib('mpo12-os2','IEC 61754-7 MPO-12 APC, OS2','9/125 µm single-mode','#c99a00',3,2000,[{name:'MPO-12',gender:'female',polish:'APC',boot:'green'},{name:'MPO-12',gender:'female',polish:'APC',boot:'green'}],12,{notes:['Single-mode MPO is always APC (green boot).']}),
  'mpo16-om4':fib('mpo16-om4','IEC 61754-7-2 MPO-16 (offset key), OM4','50/125 µm multimode','#7c3aed',3.2,100,[{name:'MPO-16',gender:'female',polish:'UPC'},{name:'MPO-16',gender:'female',polish:'UPC'}],16,{notes:['MPO-16 has an offset key and does not mate MPO-12.']}),
  'sfp28-dac':dac('sfp28-dac','SFF-8402 SFP28, 25GBASE-CR (IEEE 802.3by)','SFP28 plug',[{maxM:2,awg:30},{maxM:3,awg:28},{maxM:5,awg:26}],4.5,5),
+ 'qsfpp-dac':dac('qsfpp-dac','SFF-8436 QSFP+, 40GBASE-CR4 (IEEE 802.3ba)','QSFP+ plug',[{maxM:3,awg:30},{maxM:5,awg:26},{maxM:7,awg:24}],6,7),
  'qsfp28-dac':dac('qsfp28-dac','SFF-8665 QSFP28, 100GBASE-CR4 (IEEE 802.3bj)','QSFP28 plug',[{maxM:2,awg:30},{maxM:3,awg:28},{maxM:5,awg:26}],6,5),
  'qsfp56-dac':dac('qsfp56-dac','SFF-8665 QSFP56, 200GBASE-CR4 (IEEE 802.3cd)','QSFP56 plug',[{maxM:1.5,awg:30},{maxM:3,awg:26}],6.5,3),
  'qsfpdd-dac':dac('qsfpdd-dac','QSFP-DD MSA, 400GBASE-CR8','QSFP-DD plug',[{maxM:1,awg:30},{maxM:2.5,awg:26}],8,2.5),
@@ -76,7 +80,11 @@ export const CABLE_SPEC:Record<CableType,CableSpec>={
  'qsfpdd-2x100g-dac':dac('qsfpdd-2x100g-dac','QSFP-DD to 2 × QSFP28 breakout','QSFP-DD head / QSFP28 legs',[{maxM:1,awg:30},{maxM:2.5,awg:26}],8,2.5),
  'qsfp28-aoc':{type:'qsfp28-aoc',label:CABLE_TYPES['qsfp28-aoc'].label,family:'aoc',standard:'100G AOC (SR4 optics integrated, SFF-8665 heads)',jacket:{default:'OFNR',options:['OFNR','OFNP','OFN-LSZH'],colour:CABLE_STYLE['qsfp28-aoc'].color,colourNote:'Usually aqua or orange.'},shielding:'none',odMm:3,bendRadius:{installedMm:30,patchMm:30,rule:'≥ 30 mm; the fibre is permanently attached'},connectors:[{name:'QSFP28 head',gender:'male'},{name:'QSFP28 head',gender:'male'}],core:'50/125 µm OM3/OM4 (integrated)',fibres:8,maxLengthM:100,notes:['No field connectors to clean; lengths 1–100 m.','Lighter and thinner than DAC beyond ~3 m.'],approx:true},
  'stack-cable':{type:'stack-cable',label:CABLE_TYPES['stack-cable'].label,family:'stack',standard:'Vendor stacking cable (Cisco StackWise-480/1T/160, Juniper VC QSFP+ DAC)',jacket:{default:'CM',options:['CM','LSZH'],colour:CABLE_STYLE['stack-cable'].color,colourNote:'Vendor black/grey.'},shielding:'twinax',odMm:7,bendRadius:{installedMm:70,patchMm:35,rule:'≥ 5 × OD'},connectors:[{name:'Stack connector',gender:'male'},{name:'Stack connector',gender:'male'}],maxLengthM:3,notes:['0.5 / 1 / 3 m lengths.'],approx:true},
-};
+});
+export const CABLE_SPEC:Record<CableType,CableSpec>=new Proxy({} as Record<CableType,CableSpec>,{
+ get:(_,k)=>specTable()[k as CableType],has:(_,k)=>k in specTable(),ownKeys:()=>Reflect.ownKeys(specTable()),
+ getOwnPropertyDescriptor:(_,k)=>{const d=Object.getOwnPropertyDescriptor(specTable(),k);return d?{...d,configurable:true}:undefined;}});
+
 export const cableSpec=(t:CableType):CableSpec=>CABLE_SPEC[t];
 /** Label/value rows for an inspector tooltip. */
 export function cableSpecLines(t:CableType):[string,string][]{
@@ -98,4 +106,101 @@ export function dacAwg(t:CableType,lengthM:number):number|undefined{const r=CABL
 export function cableTooltip(t:CableType):string{
  const s=CABLE_SPEC[t];if(!s)return CABLE_TYPES[t]?.label??t;
  return [s.label,...cableSpecLines(t).map(([k,v])=>`${k}: ${v}`)].join('\n');
+}
+
+/* ───────── connector bodies, jackets, fixed lengths, bend radius, breakout legs ───────── */
+export type ConnectorKind='rj45'|'rj45-shielded'|'lc-duplex'|'lc-uniboot'|'lc-simplex'|'sc-apc'|'sc-upc'|'mpo12'|'mpo16'|'mpo24'|'sfp-head'|'qsfp-head'|'qsfpdd-head'|'osfp-head'|'c13'|'c14'|'c19'|'c20'|'nema515p'|'l630p'|'usb-a'|'usb-c'|'db9'|'stack';
+/** Physical connector body for drawing (2D faceplate plug, 3D plug rig): colours, latch, keying, polish, size (mm). */
+export type ConnectorSpec={kind:ConnectorKind;body:string;boot?:string;latch:'tab'|'clip'|'push-pull'|'pull-tab'|'friction'|'thumbscrew'|'none';
+ polish?:'UPC'|'APC';/** MPO: key up/down and pins (male = pinned). */key?:'up';pins?:'male'|'female';/** Pull-tab colour on pluggable heads. */pullTab?:string;wMm:number;hMm:number;lMm:number;note:string};
+const CN=(kind:ConnectorKind,body:string,latch:ConnectorSpec['latch'],wMm:number,hMm:number,lMm:number,note:string,o:Partial<ConnectorSpec>={}):ConnectorSpec=>({kind,body,latch,wMm,hMm,lMm,note,...o});
+export const CONNECTORS:Record<ConnectorKind,ConnectorSpec>={
+ rj45:CN('rj45','#e8eef2','tab',11.7,8.3,21,'8P8C plug, clear body, snagless boot in the jacket colour; latch tab on top.'),
+ 'rj45-shielded':CN('rj45-shielded','#c0c7cd','tab',11.7,8.3,23,'Shielded 8P8C: metal shell bonds the foil/braid to the jack.'),
+ 'lc-duplex':CN('lc-duplex','#1fa7b8','clip',12.7,9.3,40,'Two 1.25 mm LC ferrules joined by a duplex clip (A/B polarity).',{polish:'UPC'}),
+ 'lc-uniboot':CN('lc-uniboot','#1fa7b8','push-pull',12.7,9.3,36,'Uniboot duplex LC: one boot, polarity reversible by rotating the latch.',{polish:'UPC'}),
+ 'lc-simplex':CN('lc-simplex','#1e5bd8','clip',6.3,9.3,36,'Simplex LC (BiDi single fibre).',{polish:'UPC'}),
+ 'sc-apc':CN('sc-apc','#16a34a','push-pull',9,9,38,'SC/APC: green body, 8° angled polish (PON / RF video).',{polish:'APC'}),
+ 'sc-upc':CN('sc-upc','#2563eb','push-pull',9,9,38,'SC/UPC: blue body, flat polish.',{polish:'UPC'}),
+ mpo12:CN('mpo12','#1fa7b8','push-pull',12.4,7.6,42,'MPO-12: key-up, 12 fibres in one row; trunks are pinned (male) one side, transceivers are male, cords female.',{key:'up',pins:'female',polish:'UPC'}),
+ mpo16:CN('mpo16','#1fa7b8','push-pull',12.4,7.6,42,'MPO-16 (offset key): 400G-SR8; cannot mate MPO-12.',{key:'up',pins:'female',polish:'UPC'}),
+ mpo24:CN('mpo24','#6d28d9','push-pull',12.4,8.6,42,'MPO-24: two rows of 12 fibres.',{key:'up',pins:'female',polish:'UPC'}),
+ 'sfp-head':CN('sfp-head','#9aa3aa','pull-tab',13.7,8.5,45,'SFP/SFP28 DAC/AOC head with a pull tab.',{pullTab:'#2b3036'}),
+ 'qsfp-head':CN('qsfp-head','#9aa3aa','pull-tab',18.4,8.5,72,'QSFP+/QSFP28/QSFP56 head, pull-tab release.',{pullTab:'#2b3036'}),
+ 'qsfpdd-head':CN('qsfpdd-head','#9aa3aa','pull-tab',18.4,8.5,89,'QSFP-DD head (double-density edge connector), pull tab.',{pullTab:'#2b3036'}),
+ 'osfp-head':CN('osfp-head','#9aa3aa','pull-tab',22.6,13,107,'OSFP head with integrated heat sink fins, pull tab.',{pullTab:'#2b3036'}),
+ c13:CN('c13','#111827','friction',24,15,36,'IEC C13 (female, to a C14 inlet); add a retention clip (P-Lock) in racks.'),
+ c14:CN('c14','#111827','friction',24,15,36,'IEC C14 plug into a PDU C13 outlet.'),
+ c19:CN('c19','#111827','friction',31,17,40,'IEC C19 (16 A) into a C20 inlet.'),
+ c20:CN('c20','#111827','friction',31,17,40,'IEC C20 plug into a PDU C19 outlet.'),
+ nema515p:CN('nema515p','#1f2937','friction',28,36,30,'NEMA 5-15P: two flat blades + round ground pin (120 V 15 A).'),
+ l630p:CN('l630p','#1f2937','friction',52,52,50,'NEMA L6-30P twist-lock (208/240 V 30 A).'),
+ 'usb-a':CN('usb-a','#9aa3aa','friction',12,4.5,30,'USB-A (USB-serial adapter end).'),
+ 'usb-c':CN('usb-c','#9aa3aa','friction',8.3,2.6,25,'USB-C console.'),
+ db9:CN('db9','#9aa3aa','thumbscrew',31,12,20,'DB9 female (RS-232 DTE).'),
+ stack:CN('stack','#2f3a44','pull-tab',20,10,60,'Stacking cable head (StackWise / VC), pull tab.',{pullTab:'#2563eb'}),
+};
+/** Connector at each end of a cable type (A end, B end). */
+export function cableConnectors(t:CableType):[ConnectorSpec,ConnectorSpec]{
+ const c=(k:ConnectorKind)=>CONNECTORS[k];
+ if(t==='cat6a-sftp'||t==='cat8-ethernet')return [c('rj45-shielded'),c('rj45-shielded')];
+ if(t.startsWith('cat'))return [c('rj45'),c('rj45')];
+ if(t==='os2-sc-apc')return [c('sc-apc'),c('sc-apc')];
+ if(t==='mpo16-om4')return [c('mpo16'),c('mpo16')];
+ if(t==='mpo24-om4')return [c('mpo24'),c('mpo24')];
+ if(t.startsWith('mpo12-lc-harness'))return [{...c('mpo12'),...(t.endsWith('os2')?{polish:'APC' as const,body:'#16a34a'}:{})},c('lc-duplex')];
+ if(t.startsWith('mpo12'))return [{...c('mpo12'),...(t==='mpo12-os2'?{polish:'APC' as const,body:'#16a34a'}:{})},{...c('mpo12'),...(t==='mpo12-os2'?{polish:'APC' as const,body:'#16a34a'}:{})}];
+ if(t.endsWith('lc-lc')||t==='os2-armored-osp')return [c(t==='os2-lc-lc'?'lc-uniboot':'lc-duplex'),c(t==='os2-lc-lc'?'lc-uniboot':'lc-duplex')];
+ if(t==='sfp28-dac')return [c('sfp-head'),c('sfp-head')];
+ if(t==='qsfp28-4x25g-dac')return [c('qsfp-head'),c('sfp-head')];
+ if(t==='qsfpdd-2x100g-dac'||t==='qsfpdd-4x100g-dac'||t==='qsfpdd-4x100g-aoc')return [c('qsfpdd-head'),c('qsfp-head')];
+ if(t==='osfp-2x400g-dac')return [c('osfp-head'),c('qsfpdd-head')];
+ if(t==='osfp-8x100g-dac')return [c('osfp-head'),c('qsfp-head')];
+ if(t==='osfp-dac'||t==='osfp-aec')return [c('osfp-head'),c('osfp-head')];
+ if(t==='qsfpdd-dac'||t==='qsfpdd-aec')return [c('qsfpdd-head'),c('qsfpdd-head')];
+ if(t==='stack-cable')return [c('stack'),c('stack')];
+ if(t==='console-rollover')return [c('rj45'),c('db9')];
+ if(t==='console-usbc')return [c('usb-c'),c('usb-a')];
+ if(t==='pwr-c13-c14')return [c('c13'),c('c14')];
+ if(t==='pwr-c19-c20')return [c('c19'),c('c20')];
+ if(t==='pwr-nema515-c13')return [c('nema515p'),c('c13')];
+ if(t==='pwr-l630-c19')return [c('l630p'),c('c19')];
+ return [c('qsfp-head'),c('qsfp-head')];
+}
+/** Jacket colour options a technician can order (TIA-598 fibre colours; copper patch colours by role). */
+export const JACKET_OPTIONS:Partial<Record<CableType,{name:string;hex:string}[]>>={
+ 'om3-lc-lc':[{name:'Aqua (TIA-598-D OM3)',hex:'#2bb5c7'}],
+ 'om4-lc-lc':[{name:'Aqua (OM4)',hex:'#12a5b8'},{name:'Heather / Erika violet (OM4, EU)',hex:'#a855f7'}],
+ 'om5-lc-lc':[{name:'Lime green (OM5)',hex:'#84cc16'}],
+ 'os2-lc-lc':[{name:'Yellow (OS2)',hex:'#facc15'}],
+ 'mpo12-om4':[{name:'Aqua (OM4)',hex:'#12a5b8'},{name:'Heather violet (OM4)',hex:'#a855f7'}],
+ ...Object.fromEntries((['cat5e-ethernet','cat6-ethernet','cat6a-ethernet','cat6-slim28','cat6a-sftp'] as CableType[]).map(t=>[t,[{name:'Blue (data)',hex:'#2f6fd6'},{name:'Yellow (PoE / AP)',hex:'#eab308'},{name:'Red (crossover / critical)',hex:'#dc2626'},{name:'Green (uplink)',hex:'#16a34a'},{name:'Grey',hex:'#9ca3af'},{name:'White',hex:'#f3f4f6'},{name:'Black',hex:'#111827'},{name:'Orange (OOB / mgmt)',hex:'#f97316'},{name:'Purple',hex:'#7c3aed'}]])),
+};
+/** DAC/AOC/AEC and stacking cables come only in fixed lengths (m). */
+export const FIXED_LENGTHS:Partial<Record<CableType,number[]>>={
+ 'sfp28-dac':[.5,1,1.5,2,2.5,3,5],'qsfpp-dac':[.5,1,2,3,5,7],'qsfp28-dac':[.5,1,1.5,2,2.5,3,5],'qsfp56-dac':[.5,1,1.5,2,2.5,3],'qsfpdd-dac':[.5,1,1.5,2,2.5,3],'osfp-dac':[.5,1,1.5,2],
+ 'qsfp28-4x25g-dac':[1,2,3,5],'qsfpdd-2x100g-dac':[1,1.5,2,2.5,3],'qsfpdd-4x100g-dac':[1,1.5,2,2.5],'osfp-2x400g-dac':[1,1.5,2],'osfp-8x100g-dac':[1,1.5,2],
+ 'qsfp28-aoc':[1,2,3,5,7,10,15,20,30,50,100],'qsfpdd-4x100g-aoc':[1,3,5,7,10,15,20,30],'qsfpdd-aec':[1,2,3,5,7],'osfp-aec':[1,2,3,5,7],'stack-cable':[.5,1,3],
+};
+/** Smallest stocked length ≥ needed (undefined when the run exceeds the longest SKU or the type is cut-to-length). */
+export function snapFixedLength(t:CableType,neededM:number):number|undefined{const l=FIXED_LENGTHS[t];return l?.find(x=>x>=neededM-1e-6);}
+/** Minimum bend radius (m) a cable may be drawn with (patch value of the spec). */
+export const minBendM=(t:CableType)=>((CABLE_SPEC[t]?.bendRadius.patchMm)??25)/1000;
+/** Breakout leg label printed on each leg: 1–4 for 2/4-leg cables, A–H for 8-leg harnesses. */
+export const breakoutLegLabel=(legs:number,lane:number)=>legs>4?String.fromCharCode(64+lane):String(lane);
+
+/** Lengths a technician can order for a cable type (m): fixed SKUs for DAC/AOC/AEC/stack; stocked patch lengths
+    for copper and fibre cords (longer structured runs are cut to length on site). */
+export function lengthChoices(t:CableType):{lengths:number[];cutToLength:boolean}{
+ const f=FIXED_LENGTHS[t];if(f)return {lengths:f,cutToLength:false};
+ if(t.startsWith('pwr-'))return {lengths:[.6,1,1.5,2,3],cutToLength:false};
+ if(t.startsWith('console-'))return {lengths:[1.8,3],cutToLength:false};
+ if(t.startsWith('cat'))return {lengths:[.5,1,2,3,5,7,10],cutToLength:true};
+ if(t==='os2-sc-apc'||t==='os2-armored-osp')return {lengths:[5,10,20,50,100],cutToLength:true};
+ return {lengths:[.5,1,2,3,5,7,10,15,20,30],cutToLength:true};
+}
+/** Length to order for a cable: the learner's pick, else the shortest stocked SKU spanning the measured run. */
+export function orderedLength(t:CableType,measuredM:number,picked?:number):{lengthM:number;sku:boolean;fits:boolean}{
+ if(picked!==undefined)return {lengthM:picked,sku:Boolean(FIXED_LENGTHS[t]?.includes(picked)),fits:picked+.05>=measuredM};
+ const s=snapFixedLength(t,measuredM);return s?{lengthM:s,sku:true,fits:true}:{lengthM:Math.ceil(measuredM*2)/2,sku:false,fits:!FIXED_LENGTHS[t]};
 }

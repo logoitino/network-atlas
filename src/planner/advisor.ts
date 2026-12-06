@@ -6,6 +6,7 @@ import {make,ports,deviceUnits,type Device,type Kind} from '../board.ts';
 import {physicalPortForSlot} from '../physicalPorts.ts';
 import {poeBudget} from '../portTelemetry.ts';
 import {powerProfile} from '../power.ts';
+import {specFor} from '../specs/index.ts';
 import {applianceModels,deviceModelLabel,isReference,type ApplianceModel,type Reference} from '../references.ts';
 
 export type RecTier='home'|'small-business'|'commercial'|'enterprise'|'datacenter';
@@ -31,6 +32,13 @@ for(const [k,v] of Object.entries({'archer-ax55':'router','nokia-g-010g-p':'rout
 
 /** PoE draw per powered device at the switch (class maximum used for budgeting). APs and phones from lab data; cameras assumed. */
 const AP_W:Record<string,number>={cw9166i:25.5,'ap-635':21.6,'u6-pro':13,'fap-231f':18.5},PHONE_W=6.5,CAMERA_W=13;
+/** IP camera for a vendor and its PoE draw: a catalog camera's datasheet PD class/watts (UniFi G5), else a generic
+    802.3af class 3 camera (13 W) — no other camera model is in the catalog. */
+export function cameraFor(vendor?:string):{model?:string;watts:number;cls:number;label:string;source:'datasheet'|'generic'}{
+ if(vendor==='unifi'){const key=['g5-bullet','g5-dome'].find(k=>inCatalog('workstation',k));const pd=key?(specFor({kind:'workstation',modelKey:key} as Device)?.pd as {class?:number;watts?:number}|undefined):undefined;
+  if(key&&pd?.watts)return {model:key,watts:pd.watts,cls:pd.class??0,label:catalogLabel(key).label.replace(/ cameras?\b.*$/i,'').trim(),source:'datasheet'};}
+ return {watts:CAMERA_W,cls:3,label:'generic IP camera',source:'generic'};
+}
 const ceil=Math.ceil;
 
 const inCatalog=(kind:string,key:string)=>Boolean((applianceModels as Record<string,{key:string}[]>)[kind]?.some(x=>x.key===key));
@@ -58,11 +66,11 @@ function recommendEquipmentRaw(req:RecRequest):Recommendation{
  const items:RecItem[]=[],assumptions:string[]=[],limitations:string[]=[],tips:string[]=[];
  const U=Math.max(0,Math.round(req.users)),g=Math.max(20,req.growthPct??20),grow=(n:number)=>ceil(n*(1+g/100));
  const wired=Math.round(U*(req.wiredPerUser??1)),phones=req.voice?U:0,cameras=Math.max(0,req.cameras??0),aps=req.wifi?Math.max(1,ceil(U/25)):0,servers=Math.max(0,req.servers??0);
- const apModel=apFor(req),poe=aps*(AP_W[apModel]??25.5)+phones*PHONE_W+cameras*CAMERA_W;
+ const cam=cameraFor(req.vendor),apModel=apFor(req),poe=aps*(AP_W[apModel]??25.5)+phones*PHONE_W+cameras*cam.watts;
  const accessPortsNeed=grow(wired+phones+aps+cameras);
  const pair=req.redundancy==='none'?1:2,full=req.redundancy==='full';
  assumptions.push(`Growth headroom ${g} % on every port count (minimum 20 %).`,`Wi-Fi sized at about 25 clients per AP (${aps} AP${aps===1?'':'s'} for ${U} users); dense spaces (lecture halls, events) need more.`);
- if(cameras)assumptions.push(`IP cameras budgeted at ${CAMERA_W} W each (802.3af class 3); no camera model is in the lab catalog.`);
+ if(cameras)assumptions.push(cam.source==='datasheet'?`${cam.label} cameras budgeted at ${cam.watts} W each (802.3af class ${cam.cls}, datasheet).`:`IP cameras budgeted at ${CAMERA_W} W each (generic 802.3af class 3 camera); pick a camera model to use its datasheet class.`);
  if(req.voice)assumptions.push(`One ${spec('cp-8841').label} per user at ${PHONE_W} W PoE (class 2, lab data).`);
  assumptions.push('Firewall throughput, licence tiers, stacking bandwidth and routing feature sets are not in the lab model data — check vendor datasheets before ordering.','No prices are given; add yours in the project price list to cost the design.');
  const tier=req.tier;
@@ -141,7 +149,7 @@ function dc(req:RecRequest,r:Recommendation):Recommendation{
  }else{
   // fully CLI-configurable fabric (NX-OS / EOS / Junos / AOS-CX): 25G servers on a 48×25G leaf, 100G servers on a 32/36×100G leaf
   const leaf:string=nic===100?(req.vendor==='mixed'&&inCatalog('switch','arista-7050cx3-32s')?'arista-7050cx3-32s':inCatalog('switch','nexus-9336c-fx2')?'nexus-9336c-fx2':'nexus-93180yc-fx3'):req.vendor==='mixed'&&inCatalog('switch','arista-7280sr3-48yc8')?'arista-7280sr3-48yc8':req.vendor==='juniper'?'qfx5120-48y':req.vendor==='aruba'?'cx-8325-jl625a':'nexus-93180yc-fx3',ls=spec(leaf),spines=full?4:2,srv=req.budget==='low'?'r660':'r760';
-  r.items.push({role:'Leaf (TOR)',model:leaf,qty:racks,why:`${nic===100?`${ls.qsfp} × 100G QSFP28 ports (servers + uplinks)`:`${ls.sfp28} × 25G SFP28 server ports and ${ls.qsfp} × 100G QSFP28 uplinks`} per leaf, configured from the CLI with an eBGP underlay.`,alternatives:[alt('qfx5120-48y',`Juniper QFX5120-48Y: ${spec('qfx5120-48y').qsfp} × 100G uplinks (more spines possible).`),alt('cx-8325-jl625a',`HPE Aruba CX 8325: ${spec('cx-8325-jl625a').qsfp} × 100G uplinks.`)]});
+  r.items.push({role:'Leaf (TOR)',model:leaf,qty:racks,why:`${nic===100?`${ls.qsfp} × 100G QSFP28 ports (servers + uplinks)`:`${ls.sfp28} × 25G SFP28 server ports${nic===10?' (running at 10G with 10G optics/DACs)':''} and ${ls.qsfp} × 100G QSFP28 uplinks`} per leaf, configured from the CLI with an eBGP underlay.`,alternatives:[alt('qfx5120-48y',`Juniper QFX5120-48Y: ${spec('qfx5120-48y').qsfp} × 100G uplinks (more spines possible).`),alt('cx-8325-jl625a',`HPE Aruba CX 8325: ${spec('cx-8325-jl625a').qsfp} × 100G uplinks.`)]});
   const sp=req.vendor==='mixed'&&inCatalog('switch','arista-7050cx3-32s')?'arista-7050cx3-32s':inCatalog('switch','nexus-9336c-fx2')?'nexus-9336c-fx2':leaf,sps=spec(sp);
   r.items.push({role:'Spine',model:sp,qty:spines,why:`${spines} spines: each leaf uplinks once to each; a ${sps.label} spine has ${sps.qsfp} × 100G ports, so one spine layer serves up to ${sps.qsfp} leaves.`,alternatives:[...['nexus-9336c-fx2','arista-7050cx3-32s'].filter(k=>k!==sp&&inCatalog('switch',k)).map(k=>alt(k,`${spec(k).label}: ${spec(k).qsfp} × 100G.`)),alt('qfx5120-48y',`QFX5120 spine: ${spec('qfx5120-48y').qsfp} × 100G ports.`)]});
   r.items.push({role:'Border leaf',model:leaf,qty:1,why:'Peers with every spine and originates the default route; the edge router behind it connects the fabric to the internet.',alternatives:[]},{role:'Edge router',model:'c8300-2n2s-4t2x',qty:1,why:'Internet edge for the fabric: NAT and the ISP hand-off on 10G SFP+ (add a firewall pair in production).',alternatives:[alt('mx204','Juniper MX204: 100G-class edge router for large DC internet circuits.')]});
@@ -149,7 +157,8 @@ function dc(req:RecRequest,r:Recommendation):Recommendation{
   r.items.push({role:'Management switch + NMS',model:'c9300-48p',qty:1,why:'Management network for the NMS (NTP, syslog, SNMP, SSH jump host); production fabrics wire every switch mgmt0 port here.',alternatives:[]});
   r.items.push({role:'Server',model:srv,qty:racks*spr,why:`${spec(srv).label} with ${spec(srv).sfp28} × 25G SFP28 on short DACs to the leaf.`,alternatives:[alt(srv==='r660'?'r760':'r660',srv==='r660'?'R760 (2U): more expansion.':'R660 (1U): denser.')]});
   if(racks+1>sps.qsfp)r.limitations.push(`${racks+1} leaves exceed the ${sps.qsfp} spine ports of this model — add a super-spine tier or split into pods.`);
-  if(nic===10)r.assumptions.push('10G server NICs on SFP28 ports assume the cages run at 10G (not modeled per optic here).');
+  {const down=spr*nic,up=planes*100;r.assumptions.push(`Leaf oversubscription ${down} G of servers (${spr} × ${nic}G) : ${up} G of uplinks (${planes} × 100G) = ${(down/up).toFixed(2)}:1${down>up?' — add spine uplinks or split racks for a non-blocking fabric':''}.`);}
+  if(nic===10)r.assumptions.push('10G server NICs: the leaf\'s SFP28 cages take 10G SFP+ SR optics or 10G DACs and the link runs at 10G (the simulator negotiates the optic/NIC speed), so server bandwidth and oversubscription use 10G per server.');
   r.tips.push('Run ECMP (BGP or OSPF) across every spine; use jumbo frames for storage traffic.');
  }
  r.assumptions.push(`${spr} servers per rack across ${racks} racks.`);

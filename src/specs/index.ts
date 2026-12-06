@@ -16,6 +16,14 @@ import {psuSpec} from '../psuSpec.ts';
 import {FEATURES,FEATURE_ALIASES} from './features.ts';
 import type {DeviceSpec,PortGroup,PoeStd,Connector} from './types.ts';
 export {SPECS,FEATURES};
+export {TEAM_LIFT_KG,PHYSICAL} from './physical.ts';
+import {TEAM_LIFT_KG} from './physical.ts';
+/** Handling info for procedures: weight to lift (shipping weight, or loaded when asked), the two-person rule and the rail kit. */
+export function liftInfo(d:D|string,o:{loaded?:boolean}={}):{weightKg?:number;teamLift:boolean;mechanicalLift:boolean;rails?:string;note?:string;approx:boolean}{
+ const s=typeof d==='string'?specByKey(d):specFor(d);if(!s)return {teamLift:false,mechanicalLift:false,approx:true};
+ const w=o.loaded?(s.weightKgLoaded??s.weightKg):s.weightKg;const approx=s.confidence==='approx'||Boolean(s.approx?.includes('weightKg'));
+ return {weightKg:w,teamLift:(w??0)>=TEAM_LIFT_KG,mechanicalLift:(w??0)>=55,rails:s.rails,note:s.weightNote,approx};
+}
 export type {DeviceSpec,PortGroup,PoeStd,Connector};
 export type {FeatureEntry,Confidence,OsFamily} from './types.ts';
 
@@ -168,7 +176,7 @@ export function datasheetRows(d:D|string):{section:string;rows:[string,string][]
  const s=typeof d==='string'?specByKey(d):specFor(d);if(!s)return [];const out:{section:string;rows:[string,string][]}[]=[];
  const sec=(section:string,rows:[string,string|undefined,string?][])=>{const r=rows.filter((x):x is [string,string,string?]=>x[1]!==undefined&&x[1]!=='').map(([k,v,f]):[string,string]=>[k,v+(f?A(s,f):'')]);if(r.length)out.push({section,rows:r});};
  sec('Identity',[['Vendor',s.vendor],['Model',s.model],['Orderable PIDs',s.sku?.join(', ')],['Family',s.family],['Operating system',s.osFamily],['Licence tiers',s.licenceTiers?.map(l=>`${l.name}: ${l.unlocks}`).join(' · ')]]);
- sec('Physical',[['Rack units',s.rackUnits===0?'Desktop / ceiling':s.rackUnits!==undefined?`${s.rackUnits} RU`:undefined,'rackUnits'],['Dimensions (W×D×H)',s.dimensionsMm&&`${s.dimensionsMm.w} × ${s.dimensionsMm.d} × ${s.dimensionsMm.h} mm`,'dimensionsMm'],['Weight',num(s.weightKg,' kg'),'weightKg'],['Airflow',s.airflow?.join(', ')],
+ sec('Physical',[['Rack units',s.rackUnits===0?'Desktop / ceiling':s.rackUnits!==undefined?`${s.rackUnits} RU`:undefined,'rackUnits'],['Dimensions (W×D×H)',s.dimensionsMm&&`${s.dimensionsMm.w} × ${s.dimensionsMm.d} × ${s.dimensionsMm.h} mm`,'dimensionsMm'],['Weight',num(s.weightKg,' kg'),'weightKg'],['Weight (empty chassis)',num(s.weightKgEmpty,' kg')],['Weight (fully loaded)',num(s.weightKgLoaded,' kg')],['Lift',s.weightKg!==undefined?((s.weightKgLoaded??s.weightKg)>=55?'Mechanical lift / team of 3+ (≥ 55 kg)':(s.weightKgLoaded??s.weightKg)>=TEAM_LIFT_KG?`Two-person lift (≥ ${TEAM_LIFT_KG} kg)`:'One person'):undefined],['Weight notes',s.weightNote],['Rails / mounting',s.rails],['Airflow',s.airflow?.join(', ')],
   ['Operating temperature',s.operatingTempC&&`${s.operatingTempC.min} to ${s.operatingTempC.max} °C`],['Power supplies',s.psu&&`${s.psu.slots} slot${s.psu.slots>1?'s':''}${s.psu.fixed?' (internal)':''}: ${s.psu.options.map(o=>`${o.pid?o.pid+' ':''}${o.watts} W ${o.type}`).join(', ')}${s.psu.redundancy?` · ${s.psu.redundancy}`:''}`,'psu'],
   ['Fans',s.fans&&`${s.fans.trays} tray${s.fans.trays>1?'s':''}${s.fans.hotSwap?', hot-swap':''}`,'fans'],['Power draw',s.powerW&&[s.powerW.typical!==undefined?`${s.powerW.typical} W typical`:'',s.powerW.max!==undefined?`${s.powerW.max} W max`:''].filter(Boolean).join(' / '),'powerW'],['MTBF',num(s.mtbfHours,' h'),'mtbfHours'],['Cooling',s.cooling&&`${s.cooling.type}${s.cooling.liquidShare!==undefined?` (${Math.round(s.cooling.liquidShare*100)}% of heat to liquid)`:''}${s.cooling.note?` — ${s.cooling.note}`:''}`]]);
  if(typeof d!=='string'){const p=psuSpec(d);if(p&&p.pid!=='generic')sec('PSU module',[['PID',p.pid],['Rating',`${p.watts} W, ${p.rating}${p.efficiencyPct?` (${p.efficiencyPct}% efficient)`:''}${p.approx?' (approx)':''}`],['Input',`${p.input} · ${p.connector}`],['Hot-swap',p.fixed?'No (internal fixed supply)':p.hotSwap?'Yes':'No'],['Airflow variants',p.airflow.map(a=>`${a.dir}: ${a.pid}${a.handle&&a.handle!=='none'?` (${a.handle})`:''}`).join(' · ')],['Fan trays',p.fanTray&&`${p.fanTray.count} × ${p.fanTray.pid}${p.fanTray.hotSwap?', hot-swap':''}`]]);}

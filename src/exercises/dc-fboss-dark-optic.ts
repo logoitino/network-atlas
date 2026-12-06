@@ -16,7 +16,7 @@ export const exercise:Exercise={
    check:({board:b})=>{const ifs=net(b,'rsw002').ifaces??{};const dark=UPLINKS.filter(p=>linkProblem(b,'rsw002',p));const tagged=UPLINKS.filter(p=>/dark/i.test(ifs[p]?.description??''));
     if(dark.length&&!tagged.length)return fail('No rsw002 uplink is labelled DARK yet.');if(tagged.some(p=>!dark.includes(p)&&p!=='Fo7'))return fail('A healthy uplink is labelled DARK — check fboss2 show port again.');return tagged.includes('Fo7')?pass():fail('The DARK label is not on the uplink that is down.');},
    hint:'fboss2 show port → which uplink is Down? fboss2 config interface <port> description DARK …',
-   solution:[{device:'rsw002',mode:'cli',lines:['fboss2 show port','fboss2 show transceiver eth1/31/1','fboss2 config interface eth1/31/1 description DARK to fsw003 optic mismatch']}],focus:{device:'rsw002',port:'Fo7'}},
+   solution:[{device:'rsw002',mode:'cli',lines:['fboss2 show port','fboss2 show transceiver eth1/31/1','fboss2 config interface eth1/31/1 description DARK to fsw003 optic mismatch','fboss2 config session commit']}],focus:{device:'rsw002',port:'Fo7'}},
   {id:'optic',title:'Swap fsw003 eth1/2/1 to a 100G-CWDM4 module to match rsw002',why:'A 200G-FR4 (QSFP56) and a 100G-CWDM4 (QSFP28) do not interoperate: both ends need the same optic and line rate.',
    check:({board:b})=>{const p=linkProblem(b,'rsw002','Fo7');return p?fail(p):pass();},hint:'fboss2 show transceiver on fsw003 shows the far end module type.',
    solution:[{device:'fsw003',mode:'cli',lines:['fboss2 show transceiver eth1/2/1']},{device:'fsw003',mode:'ui',lines:['Select fsw003 → eth1/2/1','Swap the transceiver to 100G-CWDM4']}],focus:{device:'fsw003',port:'Fo2'}},

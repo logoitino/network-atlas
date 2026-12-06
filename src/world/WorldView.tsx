@@ -74,6 +74,7 @@ export default function WorldView(p:WorldViewProps){
  const [addKind,setAddKind]=useState<SiteKind>('home');
  const [mode3d,setMode3d]=useState(Boolean(p.initial3D));
  const [toast,setToast]=useState('');
+ const [hintDone,setHintDone]=useState(false);
  const [ov,setOv]=useState({wifi:false,cabling:false,power:false,whatif:false});
  const [band,setBand]=useState<Band>('5');
  const [whatIf,setWhatIf]=useState<WhatIf>({});
@@ -256,11 +257,14 @@ export default function WorldView(p:WorldViewProps){
    <defs>
     <pattern id="wv-grass" width="24" height="24" patternUnits="userSpaceOnUse"><rect width="24" height="24" fill="#e4eedb"/><circle cx="6" cy="7" r="1" fill="#cfdfc2"/><circle cx="17" cy="16" r="1" fill="#cfdfc2"/></pattern>
     <pattern id="wv-water" width="40" height="16" patternUnits="userSpaceOnUse"><rect width="40" height="16" fill="#cfe5f2"/><path d="M0 8q10-5 20 0t20 0" fill="none" stroke="#b5d6ea" strokeWidth="1.5"/></pattern>
+    <pattern id="wv-grid" width="600" height="600" patternUnits="userSpaceOnUse"><rect width="600" height="600" fill="#eeece4"/><path d="M150 0V600M300 0V600M450 0V600M0 150H600M0 300H600M0 450H600" stroke="#e4e1d7" strokeWidth="2" fill="none"/><path d="M0 0H600M0 0V600" stroke="#dcdad2" strokeWidth="28" fill="none"/><path d="M0 0H600M0 0V600" stroke="#fff" strokeWidth="2" strokeDasharray="20 20" fill="none" opacity=".7"/></pattern>
     <filter id="wv-shadow" x="-10%" y="-10%" width="130%" height="130%"><feDropShadow dx="0" dy="2" stdDeviation="2" floodColor="#14232b" floodOpacity=".18"/></filter>
    </defs>
    <rect className="wv-ground" width={size.w} height={size.h}/>
    <g transform={`translate(${size.w/2},${size.h/2}) scale(${view.k}) translate(${-view.cx},${-view.cy})`}>
-    <rect x={plan.bounds.x} y={plan.bounds.y} width={plan.bounds.w} height={plan.bounds.h} fill="#f3f1ea" rx={40}/>
+    {/* terrain + street grid everywhere (it grows with the sites); the planned city sits on top */}
+    <rect x={plan.bounds.x-20000} y={plan.bounds.y-20000} width={plan.bounds.w+40000} height={plan.bounds.h+40000} fill="url(#wv-grid)"/>
+    {plan.roads.length>0&&<rect x={plan.bounds.x} y={plan.bounds.y} width={plan.bounds.w} height={plan.bounds.h} fill="#f3f1ea" rx={40} opacity={0.92}/>}
     {plan.blocks.map((b,i)=><rect key={i} x={b.x} y={b.y} width={b.w} height={b.h} rx={30} fill={b.kind==='park'?'url(#wv-grass)':b.kind==='water'?'url(#wv-water)':'#ece9e0'}/>)}
     {plan.roads.map((r,i)=><g key={i}><line x1={r.x1} y1={r.y1} x2={r.x2} y2={r.y2} stroke={r.kind==='highway'?'#c9ccc9':'#d9dbd6'} strokeWidth={r.w} strokeLinecap="round"/>
      {view.k>0.06&&<line x1={r.x1} y1={r.y1} x2={r.x2} y2={r.y2} stroke="#fff" strokeWidth={Math.max(1.2*px,r.w*0.04)} strokeDasharray={`${r.w*0.4} ${r.w*0.4}`} opacity={.9}/>}</g>)}
@@ -298,7 +302,7 @@ export default function WorldView(p:WorldViewProps){
    <div className="wv-roles">{Object.entries(sum.byRole).map(([r,n])=><span key={r} title={ROLE_STYLE[r as keyof typeof ROLE_STYLE].label}><i style={{background:ROLE_STYLE[r as keyof typeof ROLE_STYLE].color}}/>{n}</span>)}</div>
    {(()=>{const hl=healthOf(selected.id),why=p.healthDetail?.(selected.id)??[];return hl||why.length?<div className={`wv-health h-${hl??'none'}`}><b><i style={{background:hl?HEALTH_COLOR[hl]:'#b6c2c8'}}/>{hl==='bad'?'Problems':hl==='warn'?'Warnings':hl==='ok'?'Healthy':'Health'}</b>{why.length>0?<ul>{why.slice(0,3).map((w,i)=><li key={i}>{w}</li>)}</ul>:hl&&hl!=='ok'?<p className="wv-hint">{selWarn.length?'See the infrastructure findings below.':'No details reported for this site.'}</p>:null}</div>:null;})()}
    {selWarn.length>0&&<details className="wv-findings" open={selWarn.length<=3}><summary>{selWarn.length} infrastructure finding{selWarn.length>1?'s':''}</summary><ul>{selWarn.slice(0,6).map((w,i)=><li key={i}>{w}</li>)}</ul></details>}
-   {selected.kind!=='isp'&&sum.wanLinks===0&&<div className="wv-nowan"><span>No WAN uplink — this site cannot reach the internet or other sites.</span><button className="wv-primary" onClick={()=>{const r=connectSiteToIsp(board,selected.id);change(r.board,r.warnings[0]??`Connected ${selected.name} to the ISP`);}}>Connect to ISP</button></div>}
+   {selected.kind!=='isp'&&sum.wanLinks===0&&sum.devices>0&&<div className="wv-nowan"><span>No WAN uplink — this site cannot reach the internet or other sites.</span><button className="wv-primary" onClick={()=>{const r=connectSiteToIsp(board,selected.id);change(r.board,r.warnings[0]??`Connected ${selected.name} to the ISP`);}}>Connect to ISP</button></div>}
    {!sum.devices&&<p className="wv-hint">Empty site. Select devices in the network map and assign them here, drag a device icon onto a room, or use Auto-assign.</p>}
    <footer><button onClick={()=>enter(selected)}>Enter building</button><button className="wv-primary" onClick={()=>p.onOpenSite(selected.id)}>Open in network map</button></footer>
   </aside>}
@@ -306,8 +310,16 @@ export default function WorldView(p:WorldViewProps){
    <DeviceCard board={board} d={dev} site={devSite}/>
    <footer><button onClick={()=>setSelDev(undefined)}>Close</button>{devSite&&devPos&&<button onClick={()=>animateTo({cx:devPos.x,cy:devPos.y,k:Math.max(view.k,2.4)})}>Zoom to</button>}<button className="wv-primary" onClick={()=>p.onOpenDevice(dev.id)}>Open in network map</button></footer>
   </aside>}
-  <Minimap sites={sites} bounds={plan.bounds} view={view} size={size} sel={selSite} onJump={(x,y)=>animateTo({...viewRef.current,cx:x,cy:y})}/>
-  {!sites.length&&<div className="wv-empty"><b>No sites yet</b><p>Add a home, office or data center, or let Atlas infer sites from your topology.</p><div><button className="wv-primary" onClick={()=>addNew()}>+ Add {SITE_STYLE[addKind].label}</button><button onClick={()=>{const b=autoAssignSites(board);change(b,`Auto-assigned devices into ${b.sites?.length??0} sites`);setTimeout(fitAll,40);}} disabled={!board.devices.length}>Auto-assign from topology</button></div></div>}
+  {sites.length>0&&<Minimap sites={sites} bounds={plan.bounds} view={view} size={size} sel={selSite} onJump={(x,y)=>animateTo({...viewRef.current,cx:x,cy:y})}/>}
+  {!sites.length&&<div className="wv-empty" role="dialog" aria-label="Start your world">
+   <b>Add your first building</b>
+   <p>A <em>site</em> is a real place — a home, an office building or a data center. Everything inside it forms one network, drawn with a dashed boundary; zoom in to see its rooms, closets, racks and devices.</p>
+   <div className="wv-starters">{([['home','A house with a fibre ONT, Wi-Fi router and a few rooms of devices.'],['commercial','An office building: MDF, an IDF on every floor, ceiling APs and badge readers.'],['datacenter','A campus with a meet-me room, data halls, power and cooling plants.']] as [SiteKind,string][]).map(([k,why])=>
+    <button key={k} className="wv-starter" onClick={()=>addNew(k)}><StarterArt kind={k}/><span><b>{SITE_STYLE[k].label}</b><small>{why}</small></span></button>)}</div>
+   <ol className="wv-steps"><li><b>Add a building</b> (above), or build one with the Planner and choose <em>Add to world</em>.</li><li><b>Double-click it</b> to go inside: drag devices into rooms, turn on Wi-Fi and cabling overlays.</li><li><b>Add a second site.</b> Each site's internet edge plugs into the shared <em>ISP POP</em>, which gives it a public address — that is how separate networks reach the internet and each other.</li></ol>
+   {board.devices.length>0&&<p className="wv-hint">You already have {board.devices.length} devices on the network map. <button className="wv-link" onClick={()=>{const b=autoAssignSites(board);change(b,`Auto-assigned devices into ${b.sites?.length??0} sites`);setTimeout(fitAll,40);}}>Turn them into sites automatically</button> (groups are split at ISP/WAN nodes).</p>}
+  </div>}
+  {sites.length===1&&!hintDone&&<div className="wv-firsthint" role="status"><span>Double-click <b>{sites[0].name}</b> to go inside. Add another site and the two connect through the ISP POP.</span><button onClick={()=>setHintDone(true)} aria-label="Dismiss">×</button></div>}
   {toast&&<div className="wv-toast" role="status">{toast}</div>}
   <div className="wv-legend" aria-hidden><span><i className="fibre"/>Fibre WAN</span><span><i className="copper"/>Copper WAN</span><span><i className="enc"/>Network boundary</span></div>
   </div>
@@ -458,6 +470,17 @@ function InfraLayer({infra,site:s,floor,px,k,ov,band,heat,whatIfMoves,onApDown}:
    return <g key={i.zone} transform={`translate(${x},${y})`}><circle r={9*px} fill={i.ok?'#17a35f':'#dc2626'} stroke="#fff" strokeWidth={1.5*px}/><text y={3.5*px} textAnchor="middle" fontSize={10*px} fill="#fff" fontWeight={800}>{n+1}</text><title>{`${i.name}: PoE ${i.poeW}/${i.budgetW} W · UPS ${i.runtimeMin} min · ${i.heatBtuH} BTU/h`}</title></g>;})}
   {infra.demarc&&floor===1&&<g className="wv-demarc"><title>{infra.demarc.label}</title>{infra.demarc.entries.map((e,i)=><circle key={i} cx={e.x} cy={e.y} r={4*px} fill="#ea580c" stroke="#fff" strokeWidth={px}/>)}</g>}
  </g>;
+}
+/** Small illustrations for the empty-state starter cards. */
+function StarterArt({kind}:{kind:SiteKind}){
+ const c=SITE_STYLE[kind].color;
+ return <svg viewBox="0 0 96 64" width="96" height="64" aria-hidden className="wv-starter-art">
+  <rect x="0" y="54" width="96" height="10" fill="#e4eedb"/>
+  {kind==='home'?<><rect x="22" y="30" width="44" height="26" fill="#f6efe4" stroke="#8c6f55"/><path d="M16 32L44 12L72 32Z" fill="#b5543c"/><rect x="40" y="42" width="9" height="14" fill="#8c6f55"/><rect x="27" y="36" width="9" height="8" fill="#7f98b3"/><rect x="53" y="36" width="9" height="8" fill="#7f98b3"/><circle cx="80" cy="46" r="8" fill="#7fb069"/><rect x="18" y="44" width="6" height="8" fill="#ea580c"/></>
+  :kind==='commercial'?<><rect x="30" y="6" width="36" height="50" fill="#dbe7f6" stroke="#5b7fae"/>{[14,22,30,38,46].map(y=><line key={y} x1="30" y1={y} x2="66" y2={y} stroke="#a9c1e0"/>)}{[39,48,57].map(x=><line key={x} x1={x} y1="6" x2={x} y2="56" stroke="#c3d5ec"/>)}<rect x="44" y="48" width="8" height="8" fill="#5b7fae"/><rect x="8" y="40" width="18" height="16" fill="#eef0f2" stroke="#9aa4ac"/><rect x="70" y="36" width="20" height="20" fill="#eef0f2" stroke="#9aa4ac"/></>
+  :<><rect x="8" y="26" width="64" height="30" fill="#e9ecef" stroke="#7d8890"/>{[16,30,44,58].map(x=><g key={x}><rect x={x} y="30" width="10" height="7" fill="#cfd5da" stroke="#9aa4ac"/><circle cx={x+5} cy="33.5" r="2.5" fill="#b7c0c7"/></g>)}<rect x="76" y="40" width="14" height="10" fill="#a8b0b6" stroke="#7a848b"/><rect x="77" y="41" width="12" height="2" fill="#e8b84a"/><rect x="4" y="22" width="88" height="36" fill="none" stroke="#6b7680" strokeDasharray="3 2"/></>}
+  <rect x="2" y="2" width="92" height="60" rx="8" fill="none" stroke={c} strokeWidth="2" strokeDasharray="6 4"/>
+ </svg>;
 }
 const fit=(t:string,n:number)=>t.length>n?t.slice(0,Math.max(1,Math.floor(n)-1))+'…':t;
 

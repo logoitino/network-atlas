@@ -8,6 +8,7 @@ import type {Acl,AclRule,DhcpPool,NetConfig} from '../net/types.ts';
 import {flavorOf,cliName,netOf,mask2len,len2mask,maskToWild,ip2n,n2ip,isIp,parseCidr,hostLabel,type NetExt} from './common.ts';
 import {specFor} from '../specs/index.ts';
 import {panelSpec} from '../panels.ts';
+import {applianceModels} from '../references.ts';
 
 export type UZone='internal'|'hotspot'|'dmz'|'external'|'vpn'|'gateway';
 export type UNetwork={id:string;name:string;vlan:number;subnet:string;purpose:'corporate'|'guest'|'iot';zone?:UZone;
@@ -18,10 +19,10 @@ export type UPortProfile={id:string;name:string;native:string|'none';tagged:'all
 export type UPort={profile?:string;poe?:UPoe;name?:string;disabled?:boolean};
 export type URule={id:string;name:string;action:'allow'|'block';from:string;to:string;proto?:'any'|'tcp'|'udp'|'icmp';port?:number;enabled:boolean};
 export type UForward={id:string;name:string;wan:'wan1'|'wan2'|'both';proto:'tcp'|'udp'|'both';port:number;dst:string;dstPort?:number;enabled:boolean};
-export type UWan={port:string;mode:'dhcp'|'static'|'pppoe';ip?:string;mask?:string;gw?:string;dns?:string[];name?:string};
+export type UWan={port:string;mode:'dhcp'|'static'|'pppoe';ip?:string;mask?:string;gw?:string;dns?:string[];name?:string;pppoe?:{user:string;password:string;vlan?:number}};
 export type USite={version:1;name:string;networks:UNetwork[];wifi:UWifi[];profiles:UPortProfile[];ports:Record<string,Record<string,UPort>>;
  rules:URule[];forwards:UForward[];wan:{wan1:UWan;wan2?:UWan;mode:'failover'|'load-balance'};lanPort?:string;
- vpn:{wireguard?:{enabled:boolean;port:number;subnet:string;peers:{name:string;ip:string}[]};siteToSite:{name:string;peer:string;remoteSubnets:string[];enabled:boolean}[];teleport:boolean};
+ vpn:{wireguard?:{enabled:boolean;port:number;subnet:string;peers:{name:string;ip:string;publicKey?:string;endpoint?:string}[]};siteToSite:{name:string;peer:string;psk?:string;remoteSubnets:string[];enabled:boolean}[];teleport:boolean};ha?:{peer:string;port:string};
  ids:'off'|'notify'|'block';dns?:string[];adopted?:string[]};
 
 const IS_GW=/^(udm|ucg|udr|uxg|usg|ux\d|express|ucg-)/i;
@@ -71,10 +72,19 @@ export function validateSite(b:Board,gw:Device,s:USite):string[]{const out:strin
  return out;}
 
 /** WAN address used in the lab when a WAN is in DHCP/PPPoE mode: the next free address on the upstream router's subnet. */
-function wanLease(b:Board,gw:Device,port:string):{ip:string;mask:string;gw:string}|undefined{
- const c=b.cables.find(x=>(x.a.device===gw.id&&x.a.port===port)||(x.b.device===gw.id&&x.b.port===port));if(!c)return;const far=c.a.device===gw.id?c.b:c.a;const fd=b.devices.find(x=>x.id===far.device);
- const fi=fd?.net?.ifaces?.[far.port];if(!fi?.ip||!fi.mask)return;const net=ip2n(netOf(fi.ip,fi.mask)),size=2**(32-mask2len(fi.mask));
- for(let x=net+size-2;x>net;x--){const ip=n2ip(x);if(ip!==fi.ip)return {ip,mask:fi.mask,gw:fi.ip};}}
+/** WAN addressing like the real WAN client: DHCP takes an offer from the upstream DHCP server (a pool on the upstream device's subnet,
+    or the ISP's DHCP when the upstream is provider equipment); PPPoE needs credentials and an ISP access concentrator. Nothing upstream → no lease. */
+function wanLease(b:Board,gw:Device,w:UWan):{ip:string;mask:string;gw:string;via:string}|{error:string}{
+ const c=b.cables.find(x=>(x.a.device===gw.id&&x.a.port===w.port)||(x.b.device===gw.id&&x.b.port===w.port));if(!c)return {error:'no cable on the WAN port'};const far=c.a.device===gw.id?c.b:c.a;const fd=b.devices.find(x=>x.id===far.device);
+ if(!fd||fd.power===false)return {error:'upstream device is off'};const fi=fd.net?.ifaces?.[far.port];if(!fi?.ip||!fi.mask)return {error:`upstream ${fd.name} has no address on that link`};
+ const isp=/^(ISP|MPLS-PE)/.test(fd.name)||/carrier|internet|isp/i.test(fd.name);
+ if(w.mode==='pppoe'){if(!w.pppoe?.user||!w.pppoe?.password)return {error:'PPPoE needs the ISP username and password'};if(!isp)return {error:`no PPPoE access concentrator answers on ${fd.name} (PADI timeout)`};}
+ const used=new Set(b.devices.flatMap(x=>Object.values(x.net?.ifaces??{}).map(i=>i.ip).filter(Boolean) as string[]));
+ const pool=(fd.net?.dhcpPools??[]).find(p=>p.mask&&netOf(fi.ip!,p.mask)===p.network);
+ if(w.mode==='dhcp'&&!pool&&!isp)return {error:`no DHCP offer on the WAN: ${fd.name} runs no DHCP server for ${netOf(fi.ip,fi.mask)}/${mask2len(fi.mask)}`};
+ const mask=pool?.mask??fi.mask,net=ip2n(netOf(fi.ip,mask)),size=2**(32-mask2len(mask)),ex=new Set(pool?.excluded??[]);
+ for(let x=net+1;x<net+size-1;x++){const ip=n2ip(x);if(ip!==fi.ip&&!used.has(ip)&&!ex.has(ip))return {ip,mask,gw:pool?.gateway??fi.ip,via:w.mode==='pppoe'?`PPPoE session (${w.pppoe!.user})`:pool?`DHCP from ${fd.name}`:`ISP DHCP (${fd.name})`};}
+ return {error:'the upstream DHCP pool is exhausted'};}
 
 /** Compile the site onto the gateway + adopted devices. Returns the new board (or problems). */
 export function compileUnifi(b:Board,gwId:string,site?:USite):{board:Board;problems:string[];notes:string[]}{
@@ -97,11 +107,9 @@ export function compileUnifi(b:Board,gwId:string,site?:USite):{board:Board;probl
   else{const sub=(ifc(lan).sub??={});sub[String(net.vlan)]={vlan:net.vlan,ip:gwIp,mask:c.mask};}
   if(net.dhcp.enabled){const network=netOf(c.ip,c.mask),size=2**(32-c.len);const lo=ip2n(net.dhcp.start??n2ip(ip2n(network)+6)),hi=ip2n(net.dhcp.end??n2ip(ip2n(network)+size-2));const ex:string[]=[];
    for(let x=ip2n(network)+1;x<ip2n(network)+size-1&&ex.length<4096;x++)if(x<lo||x>hi)ex.push(n2ip(x));
-   n.dhcpPools!.push({name:net.name.replace(/\s+/g,'-'),network,mask:c.mask,gateway:gwIp,dns:net.dhcp.dns?.[0]??gwIp,...(ex.length?{excluded:ex}:{})} as DhcpPool);}}
- // WANs (lab: DHCP/PPPoE take the next free upstream address)
- const wanIp=(w:UWan)=>w.mode==='static'?{ip:w.ip!,mask:w.mask!,gw:w.gw!}:wanLease(b,gw0,w.port);
- const w1=wanIp(wan1),w2=wan2?wanIp(wan2):undefined;
- if(!w1)notes.push(`WAN1 (${cliName(gw0,wan1.port)}) has no upstream address yet: cable it to the ISP router or set a static address.`);
+   n.dhcpPools!.push({name:net.name.replace(/\s+/g,'-'),network,mask:c.mask,gateway:gwIp,dns:net.dhcp.dns?.[0]??gwIp,...(net.dhcp.domain?{domain:net.dhcp.domain}:{}),...(ex.length?{excluded:ex}:{})} as DhcpPool);}}
+ const wanIp=(w:UWan,k:string)=>{if(w.mode==='static')return {ip:w.ip!,mask:w.mask!,gw:w.gw!};const r=wanLease(b,gw0,w);if('error' in r){notes.push(`${k} (${cliName(gw0,w.port)}): ${r.error}.`);return undefined;}notes.push(`${k}: ${r.ip}/${mask2len(r.mask)} via ${r.via}, gateway ${r.gw}.`);return r;};
+ const w1=wanIp(wan1,'WAN1'),w2=wan2?wanIp(wan2,'WAN2'):undefined;
  for(const [w,a,ad] of [[wan1,w1,1],[wan2,w2,s.wan.mode==='load-balance'?1:10]] as const){if(!w||!a)continue;Object.assign(ifc(w.port),{ip:a.ip,mask:a.mask,nat:'outside',description:w.name??'Internet'});n.routes!.push({prefix:'0.0.0.0',mask:'0.0.0.0',nextHop:a.gw,...(ad!==1?{ad}:{})});}
  n.nameServers=s.dns?.length?s.dns:[...(wan1.dns??[]),'1.1.1.1'];
  n.services={...(n.services??{}),dns:{enabled:true,records:n.services?.dns?.records??[]},ssh:{enabled:true,version:2}};
@@ -109,7 +117,8 @@ export function compileUnifi(b:Board,gwId:string,site?:USite):{board:Board;probl
  n.acls['UNIFI-NAT']={type:'standard',rules:s.networks.map((x,i)=>{const c=parseCidr(x.subnet)!;return {seq:(i+1)*10,action:'permit' as const,src:netOf(c.ip,c.mask),srcWild:maskToWild(c.mask)};})};
  n.nat={overload:{acl:'UNIFI-NAT',iface:'(egress)'}};
  ifc(lan).nat='inside';for(const sb of Object.values(ifc(lan).sub??{}))(sb as {nat?:string}).nat='inside';
- for(const f of s.forwards.filter(x=>x.enabled)){const a=f.wan==='wan2'?w2:w1;if(!a)continue;if(n.nat.static?.some(x=>x.outside===a.ip)){notes.push(`Port forward ${f.name}: the lab forwards a whole WAN address to one host; ${f.dst} shares it with an earlier rule.`);continue;}n.nat.static=[...(n.nat.static??[]),{inside:f.dst,outside:a.ip}];}
+ n.nat.forwards=s.forwards.filter(x=>x.enabled).map(f=>({name:f.name,proto:f.proto,outsidePort:f.port,inside:f.dst,...(f.dstPort?{insidePort:f.dstPort}:{}),...(f.wan==='wan2'&&w2?{outside:w2.ip}:f.wan==='wan1'&&w1?{outside:w1.ip}:{})}));
+
  // zone firewall → stateful ACL per source network
  const nets=s.networks.map(x=>{const c=parseCidr(x.subnet)!;return {x,net:netOf(c.ip,c.mask),wild:maskToWild(c.mask),gw:c.ip,zone:zoneOf(x)};});
  const DEF:Record<UZone,Partial<Record<UZone,'allow'|'block'>>>={internal:{internal:'allow',hotspot:'allow',dmz:'allow',external:'allow',vpn:'allow',gateway:'allow'},hotspot:{internal:'block',hotspot:'block',dmz:'block',external:'allow',vpn:'block',gateway:'allow'},
@@ -127,12 +136,20 @@ export function compileUnifi(b:Board,gwId:string,site?:USite):{board:Board;probl
   const name=`UNIFI-${src.x.name.replace(/\W+/g,'-').toUpperCase()}-IN`;n.acls[name]={type:'extended',stateful:true,rules:rules.map((r,i)=>({...r,seq:(i+1)*10} as AclRule))};
   if(src.x===def)ifc(lan).aclIn=name;else (ifc(lan).sub![String(src.x.vlan)] as {aclIn?:string}).aclIn=name;}
  // VPN / IDS / Teleport: configuration state only in the lab
- if(s.vpn.wireguard?.enabled)notes.push(`WireGuard server on UDP ${s.vpn.wireguard.port} (${s.vpn.wireguard.peers.length} peers) is configured; remote clients are not simulated.`);
- if(s.vpn.siteToSite.some(x=>x.enabled))notes.push('Site-to-site VPN tunnels are configured but not simulated (no tunnel interfaces in the lab).');
- if(s.ids!=='off')notes.push(`IDS/IPS is in ${s.ids==='block'?'IPS (block)':'IDS (notify)'} mode: signature inspection is not simulated.`);
+ // VPN: WireGuard server (wg0 + peers) and site-to-site IPsec are real tunnels in the engine; IDS/IPS inspects flows; Shadow Mode = HA pair
+ n.vpn={};const wg=s.vpn.wireguard;if(wg?.enabled){const c=parseCidr(wg.subnet);if(c){const key=(t:string)=>btoa(String(hashStr(gw0.id+t))).replace(/=/g,'').padEnd(43,'A').slice(0,43)+'=';
+  n.vpn.wireguard=[{iface:'wg0',listenPort:wg.port,privateKey:key('priv'),publicKey:key('pub'),address:{ip:c.ip,mask:c.mask},peers:wg.peers.filter(p=>p.ip).map(p=>({name:p.name,publicKey:p.publicKey??key('peer'+p.name),allowedIps:[`${p.ip}/32`],...(p.endpoint?{endpoint:p.endpoint}:{})}))}];}}
+ const lanNets=s.networks.map(x=>{const c=parseCidr(x.subnet)!;return {prefix:netOf(c.ip,c.mask),mask:c.mask};});
+ n.vpn.ipsec=s.vpn.siteToSite.filter(x=>x.enabled&&isIp(x.peer)).map(x=>({name:x.name.replace(/\s+/g,'-'),kind:'policy' as const,local:wan1.port,peer:x.peer,psk:x.psk??'',ike:{version:2 as const,enc:'aes256',hash:'sha256',dh:14,lifetime:28800},esp:{enc:'aes256',hash:'sha256',pfs:14,lifetime:3600},
+  localNets:lanNets,remoteNets:x.remoteSubnets.map(r=>parseCidr(r)).filter(Boolean).map(c=>({prefix:netOf(c!.ip,c!.mask),mask:c!.mask})),vendor:'unifi'}));
+ for(const x of s.vpn.siteToSite.filter(v=>v.enabled))if(!isIp(x.peer)||!x.psk)notes.push(`Site-to-site ${x.name}: needs the peer's public IP and a pre-shared key.`);
+ if(s.ids!=='off')n.ips={mode:s.ids==='block'?'ips':'ids'};else delete n.ips;
+ if(s.vpn.teleport)notes.push('Teleport relays through UniFi cloud (UI.com) — no internet relay exists in the lab, so Teleport clients cannot connect here; use the WireGuard server for remote access.');
+ if(s.ha?.peer){const pd=b.devices.find(x=>x.id===s.ha!.peer);if(!pd||pd.modelKey!==gw0.modelKey)notes.push('Shadow Mode needs a second gateway of the same model.');else n.ha={mode:'active-passive',group:'unifi-shadow',priority:200,preempt:false,hbPorts:[s.ha.port],peerDevice:pd.id,sessionPickup:true,vendor:'unifi'};}else delete n.ha;
  n.unifiNotes=notes;n.saved=true;
  const devices=b.devices.map(d=>{
   if(d.id===gwId)return {...d,net:n as NetConfig,disabled:[]};
+  if(s.ha?.peer===d.id&&n.ha)return {...d,net:{...structuredClone(n),unifi:undefined,unifiShadowOf:gwId,ha:{...n.ha,priority:100,peerDevice:gwId}} as unknown as NetConfig,disabled:[]};
   if(!adopted.has(d.id))return d;
   const role=unifiRole(d);const pp:Record<string,PortProfile>={};const ifs:Record<string,Record<string,unknown>>={};const dis:string[]=[];
   if(role==='switch'){
@@ -150,8 +167,11 @@ export function compileUnifi(b:Board,gwId:string,site?:USite):{board:Board;probl
  return {board:{...b,devices},problems:[],notes};
 }
 /** Radios of an AP from its datasheet (2.4/5/6 GHz); unknown models assume dual-band. */
-export function apBands(d:Device):('2.4'|'5'|'6')[]{const r=specFor(d)?.wireless?.radios;if(!r?.length)return /^u7|e7|u6-enterprise/i.test(String(d.modelKey))?['2.4','5','6']:['2.4','5'];
- return [...new Set(r.map(x=>/6/.test(x.band)&&!/2\.4/.test(x.band)?'6':/5/.test(x.band)?'5':'2.4'))] as ('2.4'|'5'|'6')[];}
+export function apBands(d:Device):('2.4'|'5'|'6')[]{const r=specFor(d)?.wireless?.radios;
+ if(r?.length)return [...new Set(r.map(x=>/6/.test(x.band)&&!/2\.4/.test(x.band)?'6':/5/.test(x.band)?'5':'2.4'))] as ('2.4'|'5'|'6')[];
+ // no radio table in the datasheet: read the catalog description (Wi-Fi 7 / 6E / tri-band vs Wi-Fi 6 dual-band); unknown → no radios claimed
+ const lab=(()=>{for(const l of Object.values(applianceModels))for(const m of l as {key:string;model?:string}[])if(m.key===d.modelKey)return m.model??'';return '';})();
+ if(/tri-band|Wi-Fi 6E|Wi-Fi 7|6 GHz|BE\d/i.test(lab))return ['2.4','5','6'];if(/dual-band|Wi-Fi 6\b|Wi-Fi 5|802\.11ax|802\.11ac/i.test(lab))return ['2.4','5'];if(/2\.4 GHz only|802\.11n/i.test(lab))return ['2.4'];return [];}
 /** Management addresses for adopted devices: .2, .3 … of the Default network (below the DHCP range). */
 function mgmtIp(s:USite,def:UNetwork,b:Board,id:string){const c=parseCidr(def.subnet)!;const order=(s.adopted??[]).length?s.adopted!:b.devices.filter(x=>unifiRole(x)==='switch'||unifiRole(x)==='ap').map(x=>x.id);const i=Math.max(0,order.indexOf(id));return {ip:n2ip(ip2n(netOf(c.ip,c.mask))+2+i),mask:c.mask,gw:c.ip};}
 
@@ -164,3 +184,5 @@ export const newRule=(name:string,action:URule['action'],from:string,to:string):
 export const unifiPortName=(d:Device,p:string)=>panelSpec(d).jacks.find(j=>j.slot===p)?.label.match(/^Port \d+/)?.[0]??`Port ${ports(d).indexOf(p)+1}`;
 export const describeSite=(s:USite)=>`${s.networks.length} networks, ${s.wifi.filter(w=>w.enabled).length} WiFi, ${s.profiles.length} custom port profiles, ${s.rules.length} rules, WAN ${s.wan.wan2?s.wan.mode:'single'}`;
 void hostLabel;void flavorOf;
+
+const hashStr=(t:string)=>{let h=2166136261;for(const ch of t)h=Math.imul(h^ch.charCodeAt(0),16777619)>>>0;return h;};

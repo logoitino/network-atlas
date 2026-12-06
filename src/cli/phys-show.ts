@@ -6,6 +6,7 @@ import {applianceModels} from '../references.ts';
 import {portMedium} from '../board.ts';
 import {portStat,poeSummary,fmtMac} from '../portTelemetry.ts';
 import {specFor,poeBudgetFor} from '../specs/index.ts';
+import {hwStatus} from '../anatomy.ts';
 /** PoE only when the datasheet lists a PoE budget (else fall back to the telemetry model when no spec exists). */
 const hasPoe=(b:Board,d:Device)=>specFor(d)?Boolean(poeBudgetFor(d)):Boolean(poeSummary(b,d));
 
@@ -60,7 +61,7 @@ export function iosController(b:Board,d:Device,nm:Nm,only?:string):string{return
 
 // ================================================================ NX-OS
 export function nxEnv(b:Board,d:Device):string{const e=envOf(b,d);return ['Fan:','---------------------------------------------------------------------------','Fan             Model                Hw     Direction       Status','---------------------------------------------------------------------------',
- ...e.fans.map(f=>`Fan${f.slot}(sys_fan${f.slot}) NXA-FAN-30CFM-${f.airflow==='front-to-back'?'B':'F'}    --     ${pad(f.airflow==='front-to-back'?'front-to-back':'back-to-front',15)} ${f.state==='ok'?'Ok':f.state==='failed'?'Failure':'Absent'}`),`Fan Zone Speed: Zone 1: 0x${Math.min(255,40+e.fans.filter(f=>f.state!=='ok').length*40).toString(16)}`,`Fan Air Filter : NotSupported`,'',
+ ...e.fans.map(f=>`Fan${f.slot}(sys_fan${f.slot}) ${pad(f.pid,20)} --     ${pad(f.airflow,15)} ${f.state==='ok'?'Ok':f.state==='failed'?'Failure':'Absent'}`),`Fan Zone Speed: Zone 1: 0x${Math.min(255,40+e.fans.filter(f=>f.state!=='ok').length*40).toString(16)}`,`Fan Air Filter : NotSupported`,'',
  'Power Supply:','Voltage: 12.0 Volts','Power                              Actual        Actual        Total','Supply    Model                    Output        Input        Capacity    Status','                                   (Watts )      (Watts )     (Watts )','-------  -------------------  -----------  -----------  -----------  --------------',
  ...e.psus.map(p=>`${lpad(p.slot,3)}      ${pad(p.state==='absent'||p.state==='blank'?'------------':p.pid,19)}  ${lpad(p.outW+' W',11)}  ${lpad(p.inW+' W',11)}  ${lpad(p.capW+' W',11)}  ${p.state==='ok'?'Ok':p.state==='failed'?'Fail/Shutdown':'Absent'}`),'',
  'Temperature:','--------------------------------------------------------------------','Module   Sensor        MajorThresh   MinorThres   CurTemp     Status','                       (Celsius)     (Celsius)    (Celsius)','--------------------------------------------------------------------',
@@ -131,8 +132,20 @@ export function eosInventory(b:Board,d:Device,nm:Nm):string{const e=envOf(b,d);c
  return ['System information','  Model                    Description','  ------------------------ ----------------------------------------------------',`  ${pad(eosPid(d),24)} ${lab.model}`,'',
   `  HW Version  Serial Number  Mfg Date`,`  ----------- -------------- ----------`,`  11.02       ${pad(serialOf(d,'').slice(0,12),14)} 2025-03-11`,'',
   `System has ${e.psus.length} power supply slots`,'  Slot Model            Serial Number','  ---- ---------------- ----------------',...e.psus.map(p=>`  ${pad(String(p.slot),4)} ${pad(p.state==='absent'||p.state==='blank'?'Not Inserted':p.pid,16)} ${p.state==='absent'||p.state==='blank'?'':p.serial}`),'',
-  `System has ${e.fans.length} fan modules`,'  Module  Number of Fans  Model            Serial Number','  ------- --------------- ---------------- ----------------',...e.fans.map(f=>`  ${pad(String(f.slot),7)} ${pad('1',15)} ${pad(f.state==='absent'?'Not Inserted':f.airflow==='front-to-back'?'FAN-7000H-F':'FAN-7000H-R',16)} ${f.state==='absent'?'':serialOf(d,'fan'+f.slot)}`),'',
+  `System has ${e.fans.length} fan modules`,'  Module  Number of Fans  Model            Serial Number','  ------- --------------- ---------------- ----------------',...e.fans.map(f=>`  ${pad(String(f.slot),7)} ${pad('1',15)} ${pad(f.state==='absent'?'Not Inserted':f.pid,16)} ${f.state==='absent'?'':serialOf(d,'fan'+f.slot)}`),'',...(hwStatus(d).modules.length?[`System has ${hwStatus(d).modules.length} card slots`,'  Module    Model            Serial Number','  --------- ---------------- ----------------',...hwStatus(d).modules.map(m=>`  ${pad(m.slot,9)} ${pad(m.installed&&!/\(empty\)/.test(m.model)?m.model.split(' ')[0]:'Not Inserted',16)} ${m.installed&&!/\(empty\)/.test(m.model)?serialOf(d,'mod'+m.slot):''}`),'']:[]),
   `System has ${orderedPorts(d).length} ports`,'  Type             Count','  ---------------- ----',`  Switched         ${orderedPorts(d).length}`,'',
   `System has ${opt.length} transceiver slots populated`,'  Port Manufacturer     Model            Serial Number    Rev','  ---- ---------------- ---------------- ---------------- ----',...opt.map(({p,r})=>`  ${pad(nm(p).replace(/^Ethernet/,''),4)} ${pad('Arista Networks',16)} ${pad(r!.pid,16)} ${pad(r!.serial,16)} 11`)].join('\n');}
 export function eosVersion(b:Board,d:Device):string{const lab=catalogLabel(d);const up=uptimeOf(d);
  return [`Arista ${eosPid(d)}`,`Hardware version: 11.02`,`Serial number: ${serialOf(d,'')}`,`Hardware MAC address: ${fmtMac(macOf(b,d,'chassis'),'colon')}`,`System MAC address: ${fmtMac(macOf(b,d,'system'),'colon')}`,'',`Software image version: 4.33.1F`,`Architecture: x86_64`,`Internal build version: 4.33.1F-39879738.4331F`,'',`Uptime: ${up.days} days, ${up.h} hours and ${up.m} minutes`,`Total memory: 32458876 kB`,`Free memory: 25124108 kB`,'',`${lab.model}`].join('\n');}
+
+/** Inventory from the device as built: chassis, every installed PSU and fan tray (with PID and airflow), modules/line cards as swapped, seated optics. */
+export function inventoryRows(b:Board,d:Device,nm:Nm):{name:string;descr:string;pid:string;sn:string}[]{const e=envOf(b,d);const sp=specFor(d);const rows:{name:string;descr:string;pid:string;sn:string}[]=[];
+ const chassisPid=(sp as {pid?:string}|undefined)?.pid??String(sp?.model??d.modelKey??d.kind).replace(/^Arista |^Cisco /,'');
+ rows.push({name:d.kind==='switch'?'Switch 1':'Chassis',descr:`${sp?.vendor??''} ${sp?.model??catalogLabel(d).model} Chassis`.trim(),pid:chassisPid,sn:serialOf(d,'FOC')});
+ const af=(x:string)=>x==='port-side-intake'?'port-side intake':'port-side exhaust';
+ for(const p of e.psus)if(p.state!=='absent'&&p.state!=='blank')rows.push({name:d.kind==='switch'?`Switch 1 - Power Supply ${'ABCD'[p.slot-1]??p.slot}`:`Power Supply ${p.slot}`,descr:`${p.capW} W AC power supply, ${af(p.airflow)}${p.state==='failed'?' (failed)':''}`,pid:p.pid,sn:p.serial});
+ for(const f of e.fans)if(f.state!=='absent')rows.push({name:d.kind==='switch'?`Switch 1 - FAN - T${f.slot}`:`Fan Tray ${f.slot}`,descr:`Fan module, ${af(f.dir)}${f.state==='failed'?' (failed)':''}`,pid:f.pid,sn:serialOf(d,'fan'+f.slot)});
+ for(const m of hwStatus(d).modules)if(m.installed&&!/\(empty\)/.test(m.model))rows.push({name:/^\d+$/.test(m.slot)?`Slot ${m.slot}`:m.slot,descr:m.model.replace(/^\S+\s*\(?|\)$/g,'')||m.model,pid:m.model.split(' ')[0],sn:serialOf(d,'mod'+m.slot)});
+ for(const p of orderedPorts(d)){const r=domOf(b,d,p);if(r?.present)rows.push({name:nm(p),descr:r.label,pid:r.pid,sn:r.serial});}
+ return rows;}
+export function iosInventory(b:Board,d:Device,nm:Nm):string{return inventoryRows(b,d,nm).map(r=>`NAME: "${r.name}", DESCR: "${r.descr}"\nPID: ${r.pid.padEnd(22)}, VID: V01  , SN: ${r.sn}\n`).join('\n');}

@@ -24,7 +24,7 @@ test('v30 catalog: every new model is listed with a source, draws its real port 
  assert.equal(n('arista-720xp-48zc2'),54);assert.equal(n('arista-722xpm-48zy8'),56);assert.equal(n('arista-710p-16p'),18);
  assert.equal(n('usw-pro-max-24-poe'),26);assert.equal(n('usw-pro-max-48-poe'),52);assert.equal(n('usw-pro-aggregation'),32);assert.equal(n('usw-flex-25g-8-poe'),10);
  assert.equal(n('udm-pro-max','router'),11);assert.equal(n('ucg-ultra','router'),5);assert.equal(n('udr7','router'),5);assert.equal(n('ux7','router'),2);
- const sw=dev('a','switch','arista-720xp-48zc2');assert.equal(portMaxRate(sw,'Cu1'),2500);assert.equal(portMaxRate(sw,'Cu48'),5000);assert.equal(poeBudget(sw),1440);
+ const sw=dev('a','switch','arista-720xp-48zc2');assert.equal(portMaxRate(sw,'Cu1'),2500);assert.equal(portMaxRate(sw,'Cu48'),5000);assert.equal(poeBudget(sw),1850,'2 × 1050 W load-sharing (Arista datasheet)');assert.equal(poeBudget({...sw,hw:{psus:[{slot:2,installed:false}]}} as Device),909,'single 1050 W: 909 W typical');
  assert.equal(physicalPortForSlot(dev('a','switch','arista-7060x6-64pe'),'Fo1')?.connector,'OSFP');
  assert.equal(panelSpec(dev('a','switch','arista-7060x6-64pe')).jacks.filter(j=>j.slot).map(j=>jackLegend(j)).slice(0,4).join(','),'1,2,3,4');
  assert.equal(portMaxRate(dev('u','ap','u7-pro-max'),'Cu1'),2500);
@@ -38,7 +38,8 @@ test('modules: swap Catalyst NMs and C9400/Nexus/7800R4 line cards; ports follow
  const c=dev('c','switch','c9300-48p');assert.equal(bayCard(c,'NM')!.pid,'C9300-NM-8X');assert.deepEqual(moduleChoices(c,'NM').map(x=>x.pid).slice(0,2),['C9300-NM-8X','C9300-NM-4G']);
  const m4={...c,hw:{modules:[{slot:'NM',installed:true,model:'C9300-NM-4M'}]}};assert.deepEqual(ports(m4).filter(p=>/^Cu(49|5\d)$/.test(p)),['Cu49','Cu50','Cu51','Cu52']);assert.equal(portMaxRate(m4,'Cu50'),10000);assert.equal(moduleOfPort(m4,'Cu50'),'NM');
  const q={...c,hw:{modules:[{slot:'NM',installed:true,model:'C9300-NM-2Q'}]}};assert.equal(physicalPortForSlot(q,'Fo1')?.connector,'QSFP+');
- const w=dev('w','switch','wedge100s-32x');const r=plugCable({...blank(),devices:[q,w]},{device:'c',port:'Fo1'},{device:'w',port:'Fo1'},'qsfp28-dac');assert.ok(r.board&&carrier(r.board,r.board.cables[0]),r.reason);assert.equal(portMaxRate(r.board!.devices[0],'Fo1'),40000);
+ const w=dev('w','switch','wedge100s-32x');const r=plugCable({...blank(),devices:[q,w]},{device:'c',port:'Fo1'},{device:'w',port:'Fo1'},'qsfpp-dac');assert.ok(r.board&&carrier(r.board,r.board.cables[0]),r.reason);assert.equal(portMaxRate(r.board!.devices[0],'Fo1'),40000);
+ assert.ok(!plugCable({...blank(),devices:[q,w]},{device:'c',port:'Fo1'},{device:'w',port:'Fo1'},'qsfp28-dac').board,'a 100G QSFP28 DAC does not run in a 40G QSFP+ cage');
  // seating a card drops cables that lost their port
  const pc=dev('pc','workstation','optiplex-7010t');let b:Board={...blank(),devices:[c,pc]};
  const lr=plugCable({...b,devices:[c,dev('s','switch','c9500-48y4c')]},{device:'c',port:'Fo5'},{device:'s',port:'Fo1'},'os2-lc-lc');assert.ok(lr.board);b=lr.board!;
