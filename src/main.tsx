@@ -113,6 +113,17 @@ type LabPage=(typeof LABS)[number][0]|'guided';
 // v33 (B26): a first visit with no saved work opens the Career path (the beginner's front door); afterwards the app
 // reopens wherever the hash says, else the Network Builder
 const FIRST_KEY='network-atlas-visited';
+function LearnMenu({page,go}:{page:LabPage;go:(p:LabPage)=>void}){
+ const [open,setOpen]=useState(false),ref=useRef<HTMLDivElement>(null);
+ useEffect(()=>{if(!open)return;const off=(e:PointerEvent)=>{if(!ref.current?.contains(e.target as Node))setOpen(false);};const k=(e:KeyboardEvent)=>{if(e.key==='Escape')setOpen(false);};window.addEventListener('pointerdown',off);window.addEventListener('keydown',k);return()=>{window.removeEventListener('pointerdown',off);window.removeEventListener('keydown',k);};},[open]);
+ const learning=page==='career'||page==='exercises'||page==='guided';
+ return <div className="learn-menu" ref={ref}><button type="button" aria-haspopup="menu" aria-expanded={open} aria-pressed={learning} onClick={()=>setOpen(o=>!o)}>Learn ▾</button>
+  {open&&<div className="learn-pop" role="menu" aria-label="Learn">
+   <button role="menuitem" onClick={()=>{setOpen(false);go('career');}}>Career path</button>
+   <button role="menuitem" onClick={()=>{setOpen(false);go('exercises');}}>Guided exercises</button>
+   <button role="menuitem" onClick={()=>{setOpen(false);go('network');window.setTimeout(()=>window.dispatchEvent(new CustomEvent('atlas:open-procedures')),60);}}>Procedures library</button>
+  </div>}</div>;
+}
 function labPage():LabPage{const hash=location.hash.slice(1);if(hash==='guided'||hash==='exercises'||hash==='datacenter'||hash==='world'||hash==='career'||hash==='network')return hash;
  try{const first=!localStorage.getItem(FIRST_KEY)&&!localStorage.getItem('network-atlas-builder-v1');localStorage.setItem(FIRST_KEY,'1');if(first&&!hash)return 'career';}catch{/* private mode */}
  return 'network';}
@@ -124,7 +135,9 @@ function Workspace(){
  return <>
   <nav className="workspaces" aria-label="Lab workspaces">
    <span className="workspace-label">NETWORK ATLAS</span>
-   {LABS.map(([id,name])=><button key={id} aria-pressed={page===id||(id==='exercises'&&page==='guided')} onClick={()=>go(id)}>{name}</button>)}
+   {/* v34 IA: the top bar is about where you are (workspaces); what to study lives under Learn ▾ */}
+   <LearnMenu page={page} go={go}/>
+   {LABS.filter(([id])=>id!=='career'&&id!=='exercises').map(([id,name])=><button key={id} aria-pressed={page===id} onClick={()=>go(id)}>{name}</button>)}
    {/* v33 (B14): on phones the workspace tabs become one select (shown by CSS ≤600 px) */}
    <select className="workspace-select" aria-label="Workspace" value={page==='guided'?'exercises':page} onChange={e=>go(e.target.value as LabPage)}>{LABS.map(([id,name])=><option key={id} value={id}>{name}</option>)}</select>
   </nav>

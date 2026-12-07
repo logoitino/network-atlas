@@ -155,6 +155,10 @@ const ADD:Partial<Record<Cause,Partial<Record<Vendor,string[]>>>>={
  'mtu-blackhole':{junos:['show interfaces <if>']},
  'fec-mismatch':{nxos:['show interface <if>']},
  'unidirectional':{ios:['show interfaces <if>'],nxos:['show interface <if>']},
+ 'ecmp-polarization':{ios:['show ip route','show ip cef'],nxos:['show ip route'],eos:['show ip route']},
+ 'asymmetric-routing':{ios:['show ip route']},
+ 'wifi-interference':{ios:['show dot11 associations']},
+ 'pfc-storm':{nxos:['show interface <if>'],eos:['show interfaces counters errors'],linux:['ethtool <nic>']},
 };
 const REAL_GEAR:Partial<Record<Cause,Partial<Record<Vendor,string[]>>>>={
  'mtu-blackhole':{ios:['ping <dst> size 1500 df-bit'],junos:['ping <dst> size 1472 do-not-fragment']},

@@ -3,10 +3,12 @@
    Names are ordinary product names (trademarks of their owners); nothing here is copied from Packet Tracer. */
 import {ports,type Device,type Kind} from '../../board.ts';
 import {longIf,cliName,resolveIf} from '../../cli/common.ts';
-import type {ApplianceModel} from '../../references.ts';
+import {applianceModels,isReference,deviceModelLabel,type ApplianceModel,type Reference} from '../../references.ts';
+const catalogKind=(k:string):Kind|undefined=>(Object.entries(applianceModels) as [Kind,{key:string}[]][]).find(([,l])=>l.some(x=>x.key===k))?.[0];
+const catalogLabelOf=(k:string)=>{for(const l of Object.values(applianceModels) as {key:string;brand:string;model:string}[][]){const m=l.find(x=>x.key===k);if(m)return `${m.brand} ${m.model.split(' · ')[0]}`;}return k;};
 
 export type ModelMatch='exact'|'substituted'|'unsupported';
-export type ModelMap={kind:Kind;modelKey?:ApplianceModel;match:ModelMatch;label:string;note?:string;
+export type ModelMap={kind:Kind;modelKey?:ApplianceModel;/** Reference-design hardware (Nexus/QFX/CX … leaves) */reference?:Reference;match:ModelMatch;label:string;note?:string;
  /** Device that is configured through its own IOS-style CLI (running-config is replayed). */cli?:boolean;
  /** Provider cloud: drawn as the upstream router. */cloud?:boolean};
 
@@ -37,8 +39,10 @@ const TYPE_RULES:Rule[]=[
 /** PT models whose mapping is the same device family as our model (round-trip models written by exportPtXml). */
 const EXACT=new Set(['3650-24PS','ISR4331','Server-PT','PC-PT','Laptop-PT','AccessPoint-PT','WRT300N','7960','Cloud-PT','5506-X']);
 
-/** Map a PT device (TYPE text + model) onto our catalogue. */
-export function mapPtModel(type:string,model:string):ModelMap{
+/** Map a PT device (TYPE text + model) onto our catalogue; `atlasModel` (written by our export) wins when it is a known key. */
+export function mapPtModel(type:string,model:string,atlasModel?:string):ModelMap{
+ if(atlasModel){const base=mapPtModel(type,model);const kind=catalogKind(atlasModel);if(kind)return {...base,kind,modelKey:atlasModel as ApplianceModel,label:catalogLabelOf(atlasModel),match:'exact',note:undefined,cli:base.cli||(['router','switch'].includes(kind)&&!/archer|udr|ux7|ucg|udm|usw/.test(atlasModel))};
+  if(isReference(atlasModel)){const {modelKey:_m,...rest}=base;void _m;return {...rest,kind:'switch',reference:atlasModel as Reference,label:deviceModelLabel({kind:'switch',reference:atlasModel} as Device),match:'exact',note:undefined};}}
  const r=MODEL_RULES.find(x=>model&&x.re.test(model))??TYPE_RULES.find(x=>x.re.test(type));
  if(!r)return {kind:'workstation',modelKey:'optiplex-7010t',label:'Workstation stand-in',match:'unsupported',note:`PT device type "${type}"${model?` (${model})`:''} has no Network Atlas equivalent: a workstation stands in.`};
  const exact=EXACT.has(model)&&!/^(3650|ISR4331|5506-X)$/.test(model)?true:false;

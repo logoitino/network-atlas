@@ -13,26 +13,47 @@ import {PT_SCALE} from './import.ts';
 export type ExportResult={xml:string;dropped:string[]};
 const DROP_CFG=/^(Building configuration|Current configuration|version |end$|!|license |platform |transceiver |hardware |memory |diagnostic |redundancy|license udi|boot-)/;
 
+/** The device's running-config minus what a factory unit of the same model already has (blocks identical to the
+    factory rendering are left out), so the export carries only what was configured. */
+function changedConfig(d:Device):string[]{
+ const blocks=(t:string)=>{const out:string[][]=[];for(const l of t.split('\n')){if(!l.trim()||DROP_CFG.test(l.trim()))continue;if(/^\s/.test(l)&&out.length)out[out.length-1].push(l);else out.push([l]);}return out;};
+ const fac=new Set(blocks(runningConfig({...d,net:undefined,portProfiles:undefined,disabled:[]} as Device)).map(b=>b.join('\n').replace(/^hostname .*/,'')));
+ // secrets: Network Atlas renders type-9 hashes with a fresh salt; Packet Tracer re-hashes on load, so the configured
+ // secret is written as typed (keeps the export deterministic and loadable)
+ const n=(d.net??{}) as {enableSecret?:string;users?:{name:string;secret?:string}[]};
+ const plain=(l:string)=>{const e=l.match(/^enable secret \d+ \S+$/);if(e&&n.enableSecret&&!/^\$/.test(n.enableSecret))return `enable secret ${n.enableSecret}`;
+  const u=l.match(/^username (\S+)(.*) secret \d+ \S+$/);const x=u&&(n.users??[]).find(y=>y.name===u[1]);return x?.secret&&!/^\$/.test(x.secret)?`username ${u![1]}${u![2]} secret ${x.secret}`:l;};
+ return blocks(runningConfig(d)).filter(b=>/^hostname /.test(b[0])||!fac.has(b.join('\n'))).flat().map(plain);
+}
 export function exportPtXml(b:Board,o:{version?:string;activity?:boolean}={}):ExportResult{
  const dropped:string[]=[],out:PtDevice[]=[],names=new Map<string,string>();
  for(const d of b.devices){const pm=ptModelFor(d);if(!pm){dropped.push(`${d.name} (${d.kind}${d.modelKey?` ${d.modelKey}`:''}): no Packet Tracer equivalent`);continue;}
   if(pm.note)dropped.push(pm.note);names.set(d.id,d.name);
   const f=flavorOf(d),ios=f==='ios'&&d.kind!=='firewall';
   let running:string[]=[];
-  if(ios){try{running=runningConfig(d).split('\n').filter(l=>l.trim()&&!DROP_CFG.test(l.trim()));}catch{running=[];}}
+  if(ios){try{running=changedConfig(d);}catch{running=[];}if(running.some(l=>/^(enable secret|username \S+ .*secret) (?!\d+ )/.test(l)))dropped.push('Secrets are written as typed (Packet Tracer hashes them on load) — keep the exported file private');}
   else if(d.net&&['switch','router','firewall'].includes(d.kind)&&!/^(ISP|MPLS-PE)/.test(d.name)&&Object.keys(d.net).some(k=>!['saved','startup'].includes(k)))dropped.push(`${d.name}: ${f} configuration is not portable to Packet Tracer (re-enter it there)`);
   const saved=Boolean((d.net as {saved?:boolean}|undefined)?.saved);
   const isHost=['workstation','server','phone','ap'].includes(d.kind),h=isHost?hostAddressOf(d):undefined,hm=d.net?.host;
   const host=isHost&&hm?{...(hm.mode==='static'&&h?.ip?{ip:h.ip,mask:h.mask??'255.255.255.0',...(hm.gateway?{gateway:hm.gateway}:{}),...(hm.dns?{dns:hm.dns}:{})}:{}),...(hm.mode==='dhcp'?{dhcp:true}:{})}:undefined;
   const used=b.cables.flatMap(c=>c.a.device===d.id?[c.a.port]:c.b.device===d.id?[c.b.port]:[]);
   const ports=isHost?[{name:ptPortName(d,hostPort(d)??'Cu1'),type:'eCopperFastEthernet'}]:[...new Set(used)].sort().map(p=>({name:ptPortName(d,p),type:/^Fo/.test(p)?'eFiberGigabitEthernet':'eCopperGigabitEthernet'}));
-  out.push({type:pm.type,model:pm.model,name:d.name,x:Math.round(d.x/PT_SCALE*100)/100,y:Math.round(d.y/PT_SCALE*100)/100,ports,running,startup:saved?running:[],...(host?{host}:{})});
+  out.push({type:pm.type,model:pm.model,...(d.reference??d.modelKey?{atlasModel:String(d.reference??d.modelKey)}:{}),name:d.name,x:Math.round(d.x/PT_SCALE*100)/100,y:Math.round(d.y/PT_SCALE*100)/100,ports,running,startup:saved?running:[],...(host?{host}:{})});
  }
  const links:PtLink[]=[];
- for(const c of b.cables){const a=at(b,c.a.device),z=at(b,c.b.device);if(!a||!z||!names.has(a.id)||!names.has(z.id)){continue;}
+ // passive patch panels / fibre enclosures have no PT equivalent: a run a → panel → … → panel → z becomes one link a ⇄ z
+ const isPatch=(id:string)=>at(b,id)?.kind==='patch',other=(c:Board['cables'][number],id:string,p:string)=>c.a.device===id&&c.a.port===p?c.b:c.a;
+ const through=(id:string,port:string,seen:Set<string>):{device:string;port:string}|undefined=>{for(let i=0;i<8;i++){if(!isPatch(id))return {device:id,port};const n=Number(port.slice(2)),pp=`Fo${n%2?n+1:n-1}`;
+   const nx=b.cables.find(x=>!seen.has(x.id)&&((x.a.device===id&&x.a.port===pp)||(x.b.device===id&&x.b.port===pp)));if(!nx)return undefined;seen.add(nx.id);const o=other(nx,id,pp);id=o.device;port=o.port;}return undefined;};
+ const done=new Set<string>();let collapsed=0;
+ const cables=b.cables.flatMap(c=>{if(done.has(c.id))return [];done.add(c.id);if(!isPatch(c.a.device)&&!isPatch(c.b.device))return [c];
+  if(isPatch(c.a.device)&&isPatch(c.b.device))return [];const [far,near]=isPatch(c.a.device)?[c.a,c.b]:[c.b,c.a];const end=through(far.device,far.port,done);if(!end)return [];collapsed++;
+  return [{...c,a:near,b:end}];});
+ if(collapsed)dropped.push(`${collapsed} structured-cabling run(s) through patch panels exported as direct links (panels and riser cables are not in PT)`);
+ for(const c of cables){const a=at(b,c.a.device),z=at(b,c.b.device);if(!a||!z||!names.has(a.id)||!names.has(z.id)){continue;}
   const like=(x:Device)=>['switch'].includes(x.kind)?'sw':['router','firewall'].includes(x.kind)?'rt':'host';const cb=ptCableFor(c.type,c.media,like(a)===like(z));if(cb.note)dropped.push(`${a.name} ⇄ ${z.name}: ${cb.note}`);
-  links.push({from:a.name,fromPort:ptPortName(a,c.a.port),to:z.name,toPort:ptPortName(z,c.b.port),cable:cb.pt});}
- const lost=b.cables.filter(c=>!names.has(c.a.device)||!names.has(c.b.device)).length;if(lost)dropped.push(`${lost} cable(s) to devices Packet Tracer cannot hold`);
+  links.push({from:a.name,fromPort:ptPortName(a,c.a.port),to:z.name,toPort:ptPortName(z,c.b.port),cable:cb.pt,...(c.type?{atlasCable:c.type}:{})});}
+ const lost=cables.filter(c=>!names.has(c.a.device)||!names.has(c.b.device)).length;if(lost)dropped.push(`${lost} cable(s) to devices Packet Tracer cannot hold`);
  if((b.serviceCables??[]).length)dropped.push(`${b.serviceCables!.length} console / power cable(s) (service plane)`);
  if(b.racks.length)dropped.push(`${b.racks.length} rack(s), rack units and PDUs (PT physical view is not mapped)`);
  if(b.devices.some(d=>d.optics&&Object.keys(d.optics).length))dropped.push('Seated optics (SR/LR/DAC types) — PT ports have fixed media');

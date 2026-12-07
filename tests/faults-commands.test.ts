@@ -10,13 +10,13 @@ import {board,dev,host,wire} from '../src/exercises/kit.ts';
 
 const b=board([dev('ios','switch','SW1',100,100,{modelKey:'c9300-48p',net:{setupDone:true}}),dev('nx','switch','NX1',300,100,{modelKey:'nexus-9336c-fx2',net:{setupDone:true}}),
  dev('jn','switch','EX1',500,100,{modelKey:'ex4300-48p',net:{setupDone:true}}),dev('eos','switch','AR1',700,100,{modelKey:'arista-7050cx3-32s',net:{setupDone:true}}),
- dev('ar','switch','CX1',900,100,{modelKey:'cx6300m-48p',net:{setupDone:true}}),dev('fg','firewall','FG1',100,250,{modelKey:'fortigate-100f',net:{setupDone:true}}),dev('pa','firewall','PA1',300,250,{modelKey:'pa-3220',net:{setupDone:true}}),
+ dev('ar','switch','CX1',900,100,{modelKey:'cx6300m-48p',net:{setupDone:true}}),dev('ap','ap','AP1',1050,100,{modelKey:'cw9166i'}),dev('fg','firewall','FG1',100,250,{modelKey:'fortigate-100f',net:{setupDone:true}}),dev('pa','firewall','PA1',300,250,{modelKey:'pa-3220',net:{setupDone:true}}),
  host('pc','PC1',100,400,'10.0.0.11','255.255.255.0','10.0.0.1'),dev('srv','server','SRV1',300,400,{modelKey:'r760',net:{host:{mode:'static',ip:'10.0.0.21',mask:'255.255.255.0'}}})],[wire('c1','pc','Cu1','ios','Cu1','cat6-ethernet')]);
 const DEV:Record<string,string>={ios:'ios',nxos:'nx',junos:'jn',eos:'eos',aruba:'ar',fortios:'fg',panos:'pa',linux:'srv',windows:'pc'};
 const IF:Record<string,string>={ios:'GigabitEthernet1/0/1',nxos:'Ethernet1/1',junos:'ge-0/0/0',eos:'Ethernet1',aruba:'1/1/1',fortios:'port1',panos:'ethernet1/1',linux:'eno1',windows:'Ethernet'};
 const REJECT=/% ?(Invalid|Incomplete|Ambiguous|Unknown|Unrecognized)|not found|not recognized|unknown command|syntax error|command parse error|Unknown action|error:/i;
 const rt=createNetRuntime();
-const run=(v:string,c0:string)=>{const c=c0.replace(/\s*\([^)]*\)\s*$/,'').replace(/<if>|<nic>/g,IF[v]).replace(/<dst>|<ip>|<src>/g,'10.0.0.21').replace(/<[^>]+>/g,'1');const d=DEV[v];
+const run=(v:string,c0:string)=>{const c=c0.replace(/\s*\([^)]*\)\s*$/,'').replace(/<if>|<nic>/g,IF[v]).replace(/<dst>|<ip>|<src>/g,'10.0.0.21').replace(/<[^>]+>/g,'1');const d=v==='ios'&&/^show (dot11|ap )/.test(c)?'ap':DEV[v];
  return v==='linux'||v==='windows'?runHostCommand(b,rt,d,c).output:runLiveCli(b,d,initialCli,c,rt).output;};
 
 test('every Failure-lab detect command runs in that vendor\'s lab CLI',()=>{

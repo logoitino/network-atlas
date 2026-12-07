@@ -5,7 +5,7 @@ export type TourStep={id:string;target:string;title:string;body:string;placement
 
 export const TOUR_STEPS:TourStep[]=[
  {id:'menu',target:'nav.menu-bar[role="menubar"]',title:'Menu bar',placement:'bottom',
-  body:'Everything lives here: File (open, save, export), Edit (undo, history), View, Insert, Tools, Simulation and Learn. Press Esc (or Skip tour) to leave the tour at any time.'},
+  body:'Everything lives here: File (open, import, export), Edit (undo, history, pointer modes), View, Insert, Simulate, Analyse, Labs and Learn. Press Esc (or Skip tour) to leave the tour at any time.'},
  {id:'tray',target:'section.device-tray',title:'Device tray',placement:'top',
   body:'Real hardware by category — switches, routers, firewalls, Meta DC gear, servers, wireless and end devices.'},
  {id:'add-device',target:'section.device-tray .tray-strip .palette-tile',title:'Add a device',placement:'top',action:'Click a tile (or drag it onto the canvas) to add that device.',

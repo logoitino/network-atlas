@@ -373,7 +373,7 @@ function buildIfs(b:Board,peer:Ctx['peer']){
    for(const v of d.net?.hostExtra?.vlans??[])if(isIp(v.ip)&&isIp(v.mask))list.push({...list[0],key:pk(d.id,nic+'.'+v.vlan),name:`${list[0].name}.${v.vlan}`,kind:'sub',vlan:v.vlan,ip:v.ip,mask:v.mask,method:'manual'});
    continue;
   }
-  for(const [k,l] of Object.entries(d.net?.loopbacks??{}))if(isIp(l.ip))list.push({key:pk(d.id,'Loopback'+k),dev:d,name:'Loopback'+k,kind:'loop',ip:l.ip,mask:isIp(l.mask)?l.mask:'255.255.255.255',mac:'',up:on&&!l.shutdown,admin:!l.shutdown,speed:8000000,cost:1,method:'manual'});
+  for(const [k,l] of Object.entries(d.net?.loopbacks??{}))if(isIp(l.ip)||l.ipv6)list.push({key:pk(d.id,'Loopback'+k),dev:d,name:'Loopback'+k,kind:'loop',ip:isIp(l.ip)?l.ip:undefined,mask:isIp(l.ip)?(isIp(l.mask)?l.mask:'255.255.255.255'):undefined,mac:'',up:on&&!l.shutdown,admin:!l.shutdown,speed:8000000,cost:1,method:'manual'});
   // tunnel interfaces: IPsec VTI (tunnelIp) and WireGuard (address) — line protocol up only when the peer configuration matches
   for(const t of ipsecOf(d))if(t.kind==='vti'&&t.tunnelIp&&isIp(t.tunnelIp.ip)){const m=tunnelCfgMatch(b,d,t);list.push({key:pk(d.id,'tun:'+t.name),dev:d,name:t.name,kind:'tun',ip:t.tunnelIp.ip,mask:isIp(t.tunnelIp.mask)?t.tunnelIp.mask:'255.255.255.252',mac:'',up:on&&!t.shutdown&&!m.reason,admin:!t.shutdown,speed:1000,cost:1000,method:'manual'});}
   for(const w of wgOf(d))if(isIp(w.address?.ip)){const up=w.peers.some(pp=>!wgMatch(b,d,w,pp).reason);list.push({key:pk(d.id,'tun:'+w.iface),dev:d,name:w.iface,kind:'tun',ip:w.address.ip,mask:isIp(w.address.mask)?w.address.mask:'255.255.255.0',mac:'',up:on&&up,admin:true,speed:1000,cost:1000,method:'manual'});}
@@ -535,6 +535,9 @@ export function stormVlans(c:Ctx):Map<number,{devices:Set<string>;limited:boolea
 
 /* ---------------- Layer 2 delivery ---------------- */
 export type Frame={src:string;dst:string;kind:PduKind;summary:string;l3:string[];pdu?:Pdu;size?:number /*L3 bytes*/};
+/** IPv6 frames reach an interface that has IPv6 but no IPv4 address */
+const V6KINDS=new Set<PduKind>(['ICMPv6','NDP','DHCPv6','OSPFv3']);
+const ip6On=(i:L3If)=>{const n=i.dev.net;const c=(i.kind==='svi'?n?.svis?.[String(i.vlan)]?.ipv6:i.kind==='sub'?n?.ifaces?.[i.port??'']?.sub?.[i.name.split('.').pop()??'']?.ipv6:n?.ifaces?.[i.port??'']?.ipv6) as {enable?:boolean;addresses?:unknown[];autoconfig?:unknown;dhcp?:boolean}|undefined;return !!c&&!!(c.enable||c.addresses?.length||c.autoconfig||c.dhcp);};
 export class Rec{events:SimEvent[]=[];t=0;storm=false;flaps=0;stormEvents=0;
  emit(e:Omit<SimEvent,'seq'|'time'>){this.events.push({seq:this.events.length+1,time:Math.round(this.t*1000)/1000,...e});}}
 export type MacStore={lookup(d:Device,vlan:number,mac:string):string|undefined;learn(d:Device,vlan:number,mac:string,port:string):string|undefined;
@@ -551,7 +554,7 @@ const portLabel=(d:Device,p:string)=>p.startsWith('Stack:')?'StackPort':p==='CPU
 /** Deliver one frame from an L3 interface through the Layer 2 domain; returns the L3 interfaces that accept it. */
 export function deliver(c:Ctx,mac:MacStore|null,rec:Rec|null,from:L3If,f:Frame):L3If[]{
  useLanes(c.b);
- const recv:L3If[]=[],visited=new Set<string>(),bcast=f.dst===BCAST||f.dst.startsWith('01:');let budget=4000;
+ const recv:L3If[]=[],visited=new Set<string>(),bcast=f.dst===BCAST||f.dst.startsWith('01:')||f.dst.startsWith('33:33:');let budget=4000; /* IPv6 multicast (33:33:…) floods like IPv4 multicast */
  const ifs=(d:Device)=>c.ifs.get(d.id)??[];
  const accept=(i:L3If)=>i.up&&(bcast||i.mac===f.dst);
  const H=(tag:number|null)=>headers(f.pdu,{src:f.src,dst:f.dst,tag});
@@ -620,7 +623,7 @@ export function deliver(c:Ctx,mac:MacStore|null,rec:Rec|null,from:L3If,f:Frame):
   if(!cand.length&&link.members){const mem=(i:L3If)=>link.members!.some(m=>(m.a===i.port&&(m.aDev??link.a.dev).id===d.id)||(m.b===i.port&&(m.bDev??link.b.dev).id===d.id));cand=ifs(d).filter(i=>i.kind!=='svi'&&i.kind!=='loop'&&mem(i));}
   const pickT=(xs:L3If[])=>xs.find(i=>i.mac===f.dst&&i.up)??xs[0]; /* the HSRP/VRRP virtual MAC owns its frames */
   const t=tag===null?pickT(cand.filter(i=>i.kind==='nic'||i.kind==='phys')):pickT(cand.filter(i=>i.kind==='sub'&&i.vlan===tag));
-  if(!t||(!t.ip&&t.kind!=='nic')){drop(d,ep.port,tag===null?(cand.some(i=>i.kind==='sub')?'untagged frame: no IP on the physical interface (only dot1Q subinterfaces)':'no IP address on the receiving interface'):isHostDev(d)?`host NIC discards 802.1Q-tagged frame (VLAN ${tag})`:`no subinterface with encapsulation dot1Q ${tag}`,tag,last);return;}
+  if(!t||(!t.ip&&t.kind!=='nic'&&!(V6KINDS.has(f.kind)&&ip6On(t)))){drop(d,ep.port,tag===null?(cand.some(i=>i.kind==='sub')?'untagged frame: no IP on the physical interface (only dot1Q subinterfaces)':'no IP address on the receiving interface'):isHostDev(d)?`host NIC discards 802.1Q-tagged frame (VLAN ${tag})`:`no subinterface with encapsulation dot1Q ${tag}`,tag,last);return;}
   if(!accept(t)){rec?.emit({device:d.id,lastDevice:last,fromPort:ep.port,kind:f.kind,summary:f.summary,layers:{in:inL,out:[]},headers:H(tag),action:'drop',reason:'destination MAC does not match this interface (frame ignored)'});return;}
   rec?.emit({device:d.id,lastDevice:last,fromPort:ep.port,kind:f.kind,summary:f.summary,layers:{in:inL,out:[]},headers:H(tag),action:'receive'});
   push(t);

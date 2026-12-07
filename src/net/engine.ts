@@ -1,5 +1,6 @@
 /* Network Atlas simulation engine: deterministic packet-level L2/L3 behaviour behind NetRuntime. */
 import type {Board,Device} from '../board.ts';
+import {ping6,traceroute6,v6Of,isV6,v6norm,type Nd6Cache} from './ipv6.ts';
 import {at,ports as catalogPorts} from '../board.ts';
 import {deviceOnline} from '../hardware.ts';
 import {hash} from '../portTelemetry.ts';
@@ -358,7 +359,18 @@ export function createNetRuntime():NetRuntimeX{
  const resolveIn=(b:Board,n:string):string|undefined=>{if(isIp(n))return n;const q=String(n).trim().toLowerCase(),d=b.devices.find(x=>x.name.toLowerCase()===q||x.name.toLowerCase().replace(/\s+/g,'-')===q||x.id===n);if(!d)return;
   const c=buildCtx(b),list=ifsOf(c,d);return (list.find(i=>i.ip&&i.up)??list.find(i=>i.ip))?.ip;};
 
+ const nd6:Nd6Cache=new Map();
+ /** IPv6: ping / traceroute over the IPv6 model (NDP, RA/SLAAC, DHCPv6, OSPFv3/RIPng/EIGRPv6, IPv6 ACLs) */
+ function ping6x(b:Board,from:string,target:string,count:number):SimResult{const c=ctxOf(b),rec=new Rec();const r=ping6(c,macStore(c),rec,nd6,from,target,count);
+  return {events:r.events,ok:r.replies.some(x=>x.type==='echo-reply'),output:r.output,replies:r.replies.map(x=>({seq:x.seq,from:x.from,type:x.type==='unreachable-net'?'unreachable-net':x.type==='unreachable-host'?'unreachable-host':x.type,...(x.type==='echo-reply'?{ttl:64-(x.hops??0),rtt:1}:{})}))};}
+ function routes6(b:Board,id:string){return v6Of(ctxOf(b)).rib.get(id)??[];}
+ function nd6Table(b:Board,id:string){ctxOf(b);return [...(nd6.get(id)??new Map()).entries()].map(([addr,e])=>({addr,...e}));}
+ function ipv6Brief(b:Board,id:string){const m=v6Of(ctxOf(b));return (m.ifs.get(id)??[]).map(v=>({iface:v.name,up:v.up,status:v.l3.admin?(v.up?'up':'down'):'administratively down',addrs:v.addrs.map(a=>({...a}))}));}
+ function hostAddress6(b:Board,id:string){const m=v6Of(ctxOf(b));const h=m.hosts.get(id);const v=(m.ifs.get(id)??[])[0];return {mode:h?.mode??'off',addrs:(v?.addrs??[]).map(a=>({...a})),...(h?.gateway?{gateway:h.gateway}:{}),...(h?.dns?{dns:h.dns}:{}),...(h?.ra?{ra:{router:h.ra.router,managed:h.ra.managed,other:h.ra.other,prefixes:h.ra.prefixes}}:{}),...(h?.dhcp?{dhcp:h.dhcp}:{})};}
+ function ospfv3Neighbors(b:Board,id:string){return v6Of(ctxOf(b)).ospf.get(id)??[];}
+ function ipv6Problems(b:Board,id?:string){const p=v6Of(ctxOf(b)).problems;return id?p.filter(x=>x.dev===id).map(x=>x.msg):p.map(x=>x.msg);}
  function ping(b:Board,from:string,target:string,opts:{count?:number;size?:number;source?:string;df?:boolean;vrf?:string}={}):SimResult{
+  if(isV6(target))return ping6x(b,from,target,opts.count??(at(b,from)?.kind==='workstation'?4:5));
   clock+=1000;const d=at(b,from),rec=new Rec();
   if(!d)return {events:[],ok:false,output:['% Unknown device']};
   const st=styleOf(d),ip=resolveIn(b,target);
@@ -398,6 +410,7 @@ export function createNetRuntime():NetRuntimeX{
  }
 
  function traceroute(b:Board,from:string,target:string):SimResult{
+  if(isV6(target)){const r=traceroute6(ctxOf(b),nd6,from,target);return {events:[],ok:!!r.hops?.some(h=>h.from===v6norm(target)),output:r.output,hops:(r.hops??[]).map(h=>({ttl:h.ttl,...(h.from?{from:h.from}:{}),rtts:h.from?[1,1,1]:[null,null,null]}))};}
   clock+=1000;const d=at(b,from),rec=new Rec();
   if(!d)return {events:[],ok:false,output:['% Unknown device']};
   const st=styleOf(d),ip=resolveIn(b,target);
@@ -605,7 +618,7 @@ export function createNetRuntime():NetRuntimeX{
   return done(okF?{ok:true,summary:`FTP: logged in to ${dst} as ${req.user??'anonymous'}`,session:{device:sv.id,user:req.user??'anonymous'}}:{ok:false,summary:'530 Login incorrect.'});
  }
  return {
-  ping,traceroute,dhcpRenew,arp,macTable,ipBrief,ospfNeighbors,ospfHellos,ripDatabase,eigrpNeighbors,eigrpTopology,
+  ping,traceroute,dhcpRenew,arp,macTable,ipBrief,ospfNeighbors,ospfHellos,routes6,nd6:nd6Table,ipv6Brief,hostAddress6,ospfv3Neighbors,ipv6Problems,ripDatabase,eigrpNeighbors,eigrpTopology,
   clearArp(id?:string){if(id)arps.delete(id);else arps.clear();},
   routes:(b,id)=>{ctxOf(b);return routesFor(b,id).map(r=>{const k=`${id}|${r.code}|${r.prefix}|${r.mask}|${r.nextHop??''}`;let t=routeSeen.get(k);if(t===undefined){t=clock;routeSeen.set(k,t);}return {...r,age:Math.floor((clock-t)/1000)};});},
   clearErrDisable:(id:string,port:string)=>clearErr(id,port),

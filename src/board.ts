@@ -34,7 +34,7 @@ export type Site={id:string;name:string;kind:SiteKind;x:number;y:number;w:number
 export const SITE_KINDS:SiteKind[]=['home','small-business','commercial','enterprise','branch','campus','datacenter','isp'];
 /** A sticky note on the 2D map (network or Data Center view); part of the board so add / edit / move / delete are undoable. */
 export type BoardNote={id:string;x:number;y:number;text:string;view:'network'|'dc'};
-export type Board={version:1;devices:Device[];racks:Rack[];cables:Cable[];/** Map notes. */notes?:BoardNote[];/** Console cables and power cords (service plane; see service.ts). */serviceCables?:Cable[];project?:Project;sites?:Site[];/** Fibre loss design grade: TIA-568.3-D maxima, vendor standard grade, or vendor low-loss (default). */fiberGrade?:'tia-max'|'standard'|'low-loss'};
+export type Board={version:1;devices:Device[];racks:Rack[];cables:Cable[];/** Map notes. */notes?:BoardNote[];/** Optional assessed activity (learn/activity.ts) — saved and exported with the board. */activity?:import('./learn/activity').Activity;/** Console cables and power cords (service plane; see service.ts). */serviceCables?:Cable[];project?:Project;sites?:Site[];/** Fibre loss design grade: TIA-568.3-D maxima, vendor standard grade, or vendor low-loss (default). */fiberGrade?:'tia-max'|'standard'|'low-loss'};
 export const blank=():Board=>({version:1,devices:[],racks:[],cables:[]});
 /** Simulated slots: per-model for Meta/OCP gear (all QSFP cages are `Fo` lanes), else per kind. */
 export const modelPorts=(modelKey:string|undefined):readonly string[]|undefined=>!modelKey?undefined:Object.hasOwn(META_SLOTS,modelKey)?META_SLOTS[modelKey]:Object.hasOwn(MODEL_SLOTS,modelKey)?MODEL_SLOTS[modelKey]:undefined;
@@ -231,6 +231,8 @@ export function parseBoard(raw:string):Board{
   b.sites=sites;for(const d of b.devices)if(d.site&&!sid.has(d.site))delete d.site;for(const r of b.racks)if(r.site&&!sid.has(r.site))delete r.site;}
  if(j.project&&typeof j.project==='object'&&!Array.isArray(j.project)){const pr:Project={};for(const k of ['company','site','author','revision','notes','currency'] as const){const v=j.project[k];if(typeof v==='string')pr[k]=v.slice(0,k==='notes'?4000:120);}if(j.project.prices&&typeof j.project.prices==='object'){const pc:Record<string,number>={};for(const [k,v] of Object.entries(j.project.prices).slice(0,500))if(typeof v==='number'&&Number.isFinite(v)&&v>=0&&v<1e8)pc[k.slice(0,80)]=v;pr.prices=pc;}b.project=pr;}
 
+ // activity: kept when it is a well-formed network-atlas-activity object (checked in full by learn/activity.importActivity)
+ if(j.activity&&typeof j.activity==='object'&&!Array.isArray(j.activity)&&j.activity.format==='network-atlas-activity'&&JSON.stringify(j.activity).length<2_000_000)b.activity=j.activity;
  if(Array.isArray(j.notes)){const ns:BoardNote[]=[];for(const n of j.notes.slice(0,200)){if(n&&typeof n.id==='string'&&n.id.length<=80&&Number.isFinite(n.x)&&Number.isFinite(n.y)&&typeof n.text==='string'&&(n.view==='network'||n.view==='dc')&&!ns.some(q=>q.id===n.id))ns.push({id:n.id,x:n.x,y:n.y,text:n.text.slice(0,500),view:n.view});}if(ns.length)b.notes=ns;}
  if(j.fiberGrade!==undefined){if(j.fiberGrade==='tia-max'||j.fiberGrade==='standard'||j.fiberGrade==='low-loss')b.fiberGrade=j.fiberGrade;else fail('Invalid fibre design grade (tia-max, standard or low-loss).');}
  // Injected faults (Failure lab): lenient — an entry whose snapshot does not validate as devices/cables is dropped

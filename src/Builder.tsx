@@ -92,8 +92,11 @@ import {hasFacilityPanel} from './dc/devicePower';
 import {ViewCube} from './motion/ViewCube';
 import {rigs} from './motion/camera';
 import {runAnalysisIdle} from './net/idle';
+import {runLiveCli,consoleStartCli} from './manage';
 import {BottomDock,ModeRibbon,EventLog,PduTable,ComplexPduDialog,DockConsole,CheckResults,classifyLog,type DockTab,type NetEvent,type ComplexSpec,type Scenario} from './ui/BottomDock';
 import {runChecks} from './planner/guide';
+import {ActivityPanel} from './ui/ActivityPanel';
+import {checkActivity} from './learn/activity';
 import type {BoardNote} from './board';
 import type {GuideView} from './liveGuide';
 import {isPdu} from './service';
@@ -424,6 +427,14 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  const [noticeStale,setNoticeStale]=useState(false),[noticeOpen,setNoticeOpen]=useState(false);
  // v33 (B15): a long status message is shown in full in a toast for 6 s; the status line keeps the short form
  const [noticeToast,setNoticeToast]=useState('');
+ // v34: notification centre — the last 50 status messages, newest first (the status line keeps showing the newest)
+ const [notes50,setNotes50]=useState<{t:number;text:string}[]>([]),[bellOpen,setBellOpen]=useState(false),[bellUnread,setBellUnread]=useState(0);
+ useEffect(()=>{if(!notice)return;setNotes50(v=>v[0]?.text===notice?v:[{t:Date.now(),text:notice},...v].slice(0,50));if(!bellOpen)setBellUnread(n=>Math.min(99,n+1));
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+ },[notice]);
+ useEffect(()=>{const f=()=>openProcedures();window.addEventListener('atlas:open-procedures',f);return()=>window.removeEventListener('atlas:open-procedures',f);});
+ const [activityAuthor,setActivityAuthor]=useState(false);
+ const exportedBoard=useRef<Board|null>(null),[unsavedOpen,setUnsavedOpen]=useState(false);
  useEffect(()=>{setNoticeStale(false);setNoticeOpen(false);const tm=window.setTimeout(()=>setNoticeStale(true),8000);let t2=0;if(notice&&notice.length>72){setNoticeToast(notice);t2=window.setTimeout(()=>setNoticeToast(''),6000);}else setNoticeToast('');return()=>{window.clearTimeout(tm);window.clearTimeout(t2);};},[notice]);
  const [dcSide,setDcSide]=useState<'front'|'rear'>('front'),[wideDock,setWideDock]=useState(false);
  type Ctx={x:number;y:number;kind:'device'|'port'|'cable'|'canvas';id?:string;port?:string;pt?:{x:number;y:number}};
@@ -1082,7 +1093,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
   if(!acc.ok){note(acc.reason);setPortFlash({e,why:acc.reason,n:Date.now()});return;}
   setPendingCable({type,from:e});note(`${CABLE_TYPES[type].label} plugged into ${endpointLabel(board,e)}${acc.optic?` (seats ${seatedPhrase(acc.optic)})`:''}. Now click the far-end port.`);
  }
- function exportBoard(){const url=URL.createObjectURL(new Blob([serializeBoard(board,2)],{type:'application/json'}));const link=document.createElement('a');link.href=url;link.download='network-atlas-layout.json';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
+ function exportBoard(){exportedBoard.current=board;const url=URL.createObjectURL(new Blob([serializeBoard(board,2)],{type:'application/json'}));const link=document.createElement('a');link.href=url;link.download='network-atlas-layout.json';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
 
  const dcPos=new Map<string,[number,number]>();
  let stagingBottom=RACK_TOP+220;
@@ -1582,7 +1593,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
   {label:'Simulate',items:[{label:'Realtime',checked:simMode==='realtime',run:()=>switchSim('realtime')},{label:'Simulation',checked:simMode==='simulation',run:()=>switchSim('simulation')},'-',{label:simPlaying?'Pause':'Play',disabled:simMode!=='simulation'||!simEvents.length,run:()=>setSimPlaying(p=>!p)},{label:'Step forward',disabled:simMode!=='simulation'||!simEvents.length,run:()=>{setSimPlaying(false);setSimCursor(c=>Math.min(simEvents.length-1,c+1));}},{label:'Reset playback',disabled:!simEvents.length,run:()=>{setSimPlaying(false);setSimCursor(-1);}},'-',{label:'Send test ping',shortcut:'P',checked:toolMode==='pdu',run:()=>chooseTool('pdu')},{label:'Complex PDU…',run:()=>{setComplexPdu({});}},{label:'Scenario',children:scenarioItems},{label:'Delete all PDUs',disabled:!pdus.length,run:()=>{setPdus([]);setSimEvents([]);setSimCursor(-1);setHighlight([]);}},'-',{label:'Event log',checked:dockOpen&&dockTab==='events',run:()=>openDock('events')},{label:'Event list & filters',checked:dockOpen&&dockTab==='sim',run:()=>openDock('sim')},{label:'PDU list',checked:dockOpen&&dockTab==='pdus',run:()=>openDock('pdus')}]},
   {label:'Analyse',items:[{label:`Health check${healthCount?` (${healthCount})`:''}`,shortcut:'K',run:()=>{setAssistTab('health');setPlannerOpen(true);}},{label:'Path, lengths & budgets…',run:()=>setPathFrom(sel?.id??'')},{label:'Capacity & limits',run:()=>{setAssistTab('capacity');setPlannerOpen(true);}},{label:'Traffic generator',shortcut:'T',checked:trafficOpen,run:()=>setTrafficOpen(o=>!o)},{label:'OSI layers…',shortcut:'O',checked:Boolean(osiOpen),run:()=>setOsiOpen(o=>o?null:{from:sel?.id})},{label:'Inspect tables',shortcut:'I',checked:toolMode==='inspect',run:()=>chooseTool('inspect')},{label:'Explain selected connection',disabled:!(focus?.kind==='port'||chosenCable),run:()=>{if(focus?.kind==='port')setExplain({kind:'port',e:{device:focus.device,port:focus.port}});else if(chosenCable)setExplain({kind:'cable',id:chosenCable});}},{label:'Check results',checked:dockOpen&&dockTab==='check',run:()=>openDock('check')},'-',{label:'Assistant (health, suggestions, planner, skills)',shortcut:'L',checked:plannerOpen,run:()=>{setAssistTab(undefined);setPlannerOpen(o=>!o);}}]},
   {label:'Labs',items:[{label:'Load lab',children:labItems},{label:'Failure lab — break it, find it, fix it…',run:()=>setFailOpen(true)},{label:'AI job simulator (GPU fabric)…',run:()=>setAiOpen(true)},{label:'Plan a network (Assistant)…',run:()=>{setAssistTab('plan');setPlannerOpen(true);}},{label:'Reopen build guide',disabled:!lastGuide||Boolean(buildGuide),title:buildGuide?'The build guide is already open':!lastGuide?'Start a level or build a network to get a guide':undefined,run:()=>{if(lastGuide){setGuide(lastGuide);note(`Build guide reopened: ${lastGuide.title}. Your ticked steps are kept.`);}}}]},
-  {label:'Learn',items:[{label:'Career path (home → data center)…',run:()=>setCareerOpen(true)},{label:'Guided exercises',shortcut:'G',checked:guideOpen,run:()=>setGuideOpen(o=>!o)},{label:'Procedures library (real-world steps)…',run:()=>openProcedures()},{label:'Walk me through it (hands-on)',children:[...new Set([...Object.keys(STEP_TARGETS),...Object.keys(WALK_BUILTIN)])].filter(id=>procedureById(id)).map(id=>({label:procedureById(id)?.title??id,run:()=>startWalk(id)}))},{label:'Take the guided tour',run:()=>setTourOpen(true)},'-',{label:'Learning level',children:(['beginner','intermediate','expert'] as const).map(v=>({label:v[0].toUpperCase()+v.slice(1),checked:level===v,run:()=>setLevel(v)}))},{label:'My skills & next steps',run:()=>{setAssistTab('skills');setPlannerOpen(true);}},{label:'Keyboard shortcuts',shortcut:'?',run:()=>setHelpOpen(true)}]},
+  {label:'Learn',items:[{label:'Career path (home → data center)…',run:()=>setCareerOpen(true)},{label:'Guided exercises',shortcut:'G',checked:guideOpen,run:()=>setGuideOpen(o=>!o)},{label:'Procedures library (real-world steps)…',run:()=>openProcedures()},{label:'Walk me through it (hands-on)',children:[...new Set([...Object.keys(STEP_TARGETS),...Object.keys(WALK_BUILTIN)])].filter(id=>procedureById(id)).map(id=>({label:procedureById(id)?.title??id,run:()=>startWalk(id)}))},{label:'Take the guided tour',run:()=>setTourOpen(true)},{label:'Activities',children:[{label:board.activity?`Open: ${board.activity.title}`:'Open activity (Check results)',run:()=>{setActivityAuthor(false);openDock('check');}},{label:'Create / import activity (author)…',run:()=>{setActivityAuthor(true);openDock('check');}}]},'-',{label:'Learning level',children:(['beginner','intermediate','expert'] as const).map(v=>({label:v[0].toUpperCase()+v.slice(1),checked:level===v,run:()=>setLevel(v)}))},{label:'My skills & next steps',run:()=>{setAssistTab('skills');setPlannerOpen(true);}},{label:'Keyboard shortcuts',shortcut:'?',run:()=>setHelpOpen(true)}]},
  ];
  let ctxItems:MenuItem[]=[],ctxTitle='';
  if(ctx){
@@ -1609,6 +1620,34 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  // v33 (B2): with the inspector open on a narrower screen the build guide folds to a rail; clicking it unfolds it
  const [guideExpanded,setGuideExpanded]=useState(false);
  useEffect(()=>{setGuideExpanded(false);},[focus?.kind,focus?('id' in focus?focus.id:focus.device):'']);
+ // activity badge in the header ("3 of 7 checks pass"), recomputed when the logic changes
+ const activitySummary=useMemo(()=>{if(!board.activity)return '';try{return checkActivity(board,board.activity).summary;}catch{return '';}},
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  [board.activity,logicV]);
+ // legend link-state counts (only computed while the legend is open)
+ const legendCounts=useMemo(()=>{if(!(showLegend&&legendOpen))return null;let blk=0,err=0,susp=0,admin=0,nocar=0;
+  try{const st=rt.stp(board);blk=new Set(st.ports.filter(p=>p.state==='blocking').map(p=>p.device+':'+p.port)).size;}catch{/* no STP */}
+  for(const c of board.cables){const da=at(board,c.a.device),db=at(board,c.b.device);if(da?.disabled.includes(c.a.port)||db?.disabled.includes(c.b.port)){admin++;continue;}
+   let ls:{up:boolean;reason?:string}|undefined;try{ls=linkStateOf(board,c.id);}catch{ls=undefined;}const why=ls?.reason??'';
+   if(/err-?disabled/i.test(why))err++;else if(/suspend/i.test(why))susp++;else if(ls&&!ls.up)nocar++;}
+  return {blk,err,susp,admin,nocar};
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+ },[showLegend,legendOpen,logicV]);
+ // ── v34 header context: breadcrumb, unsaved work, selection chip ──
+ const crumbSel=focus?('id' in focus?at(board,focus.id):at(board,focus.device)):pick?at(board,pick):undefined;
+ const crumbs:{label:string;run?:()=>void}[]=worldMode?[{label:'World'}]:view==='network'?[{label:'Network Builder',run:()=>{setFocus(null);setPick('');}},{label:show2D?'Logical (2D)':'3D bench'},...(crumbSel?[{label:crumbSel.name}]:[]),...(focus?.kind==='port'&&crumbSel?[{label:realPortName(crumbSel,focus.port)}]:[])]
+  :[{label:'Data Center',run:()=>{setFocus(null);setPick('');}},...(board.sites?.find(x=>x.kind==='datacenter')?[{label:board.sites!.find(x=>x.kind==='datacenter')!.name}]:[]),{label:dcFloor?'Hall floor plan':three?'3D racks':`Rack elevation (${dcSide})`},
+   ...(crumbSel?.rack?[{label:board.racks.find(r=>r.id===crumbSel.rack)?.name??'Rack',run:()=>{setFocus(null);}},{label:crumbSel.zeroU?`0U ${crumbSel.zeroU.side}`:`U${crumbSel.unit}`},{label:crumbSel.name}]:crumbSel?[{label:'Staging bench'},{label:crumbSel.name}]:[])];
+ const unsavedDevs=useMemo(()=>board.devices.flatMap(d=>{let n=0;try{n=noNetCfg(d)||isHost(d)?0:unsavedCount(d);}catch{n=0;}return n>0?[{id:d.id,name:d.name,n}]:[];}),
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  [logicV]);
+ const layoutDirty=board.devices.length>0&&exportedBoard.current!==board&&hist.current.past.length>0;
+ function writeMemAll(){let b=board;const done:string[]=[];for(const u of unsavedDevs){const d=at(b,u.id);if(!d)continue;try{const r=runLiveCli(b,u.id,consoleStartCli(d),'write memory',rt);b=r.board??b;done.push(d.name);}catch{/* skip */}}
+  update(b,`write memory on ${done.length} device${done.length===1?'':'s'}: ${done.join(', ')} — startup configs now match running.`);setUnsavedOpen(false);}
+ const selChip:ReactNode=(()=>{const d=crumbSel;if(!d)return null;
+  if(focus?.kind==='port'){const c=board.cables.find(x=>x.a.device===d.id&&x.a.port===focus.port||x.b.device===d.id&&x.b.port===focus.port),far=c?(c.a.device===d.id?c.b:c.a):undefined,fd=far?at(board,far.device):undefined;let mode='';try{const pr=portProfile(d,focus.port);mode=pr.mode==='trunk'?' · trunk':` · access VLAN ${pr.vlan}`;}catch{/* not a switchport */}
+   return <span className="sel-chip" role="note" aria-label="Selection">Selected: <b>{d.name} {realPortName(d,focus.port)}</b>{fd&&far?<> → {fd.name} {realPortName(fd,far.port)}</>:' · not cabled'}{mode}</span>;}
+  return <span className="sel-chip" role="note" aria-label="Selection">Selected: <b>{d.name}</b>{(()=>{try{return ` · ${deviceModelLabel(d)}`;}catch{return '';}})()}{d.rack?` · ${board.racks.find(r=>r.id===d.rack)?.name??''} U${d.unit}`:''}</span>;})();
  // Check results: the open build guide's commissioning checks, else the health findings
  const checkRows=useMemo(()=>{if(!dockOpen||dockTab!=='check')return [] as {title:string;ok:boolean;detail:string;device?:string}[];
   if(buildGuide){try{return runChecks(board,buildGuide.steps).map(r=>({title:r.title,ok:r.ok,detail:r.detail,device:buildGuide.steps[r.step]?.device}));}catch{/* fall through */}}
@@ -1762,10 +1801,22 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
    <header className="lab-hud-top workflow-hud v31-hud">
     <MenuBar menus={menus}/>
     {statusBar}
+    {selChip}
     <div className="hud-title">
      <h1>{worldMode?'World':view==='network'?'Network Builder':'Data Center'}</h1>
      <span className="workspace-counter">{board.devices.length} {board.devices.length===1?'device':'devices'} · {board.cables.length} {board.cables.length===1?'link':'links'}</span>
+     {crumbs.length>1&&<nav className="breadcrumb" aria-label="You are here"><ol>{crumbs.map((c,i)=><li key={i}>{c.run&&i<crumbs.length-1?<button type="button" onClick={c.run}>{c.label}</button>:<span aria-current={i===crumbs.length-1?'location':undefined}>{c.label}</span>}</li>)}</ol></nav>}
     </div>
+    {(unsavedDevs.length>0||layoutDirty)&&<div className="unsaved-chip-wrap"><button type="button" className="unsaved-chip" aria-expanded={unsavedOpen} onClick={()=>setUnsavedOpen(o=>!o)} title="Running configs not saved to startup, and layout changes not exported">●{unsavedDevs.length?` ${unsavedDevs.length} device${unsavedDevs.length===1?'':'s'} unsaved`:''}{unsavedDevs.length&&layoutDirty?' ·':''}{layoutDirty?' layout not exported':''}</button>
+     {unsavedOpen&&<div className="unsaved-pop" role="dialog" aria-label="Unsaved work"><strong>Unsaved work</strong>
+      {unsavedDevs.length>0&&<><p className="fine">Running configuration differs from startup (lost on reload):</p><ul>{unsavedDevs.map(d=><li key={d.id}><button type="button" onClick={()=>{setUnsavedOpen(false);select(d.id);setFocus({kind:'device',id:d.id});zoomToDevice(d.id);}}>{d.name}</button><small>{d.n} change{d.n===1?'':'s'}</small><button type="button" onClick={()=>setDiffFor(d.id)}>Diff</button></li>)}</ul>
+       <button type="button" className="primary" onClick={writeMemAll}>write mem on all ({unsavedDevs.length})</button></>}
+      {layoutDirty&&<p className="fine">The layout changed since you last downloaded it. <button type="button" onClick={()=>{exportBoard();setUnsavedOpen(false);}}>Download layout</button></p>}
+     </div>}</div>}
+    {activitySummary&&<button type="button" className="activity-badge" title={`Activity: ${board.activity?.title}`} onClick={()=>{setActivityAuthor(false);openDock('check');}}>✓ {activitySummary}</button>}
+    <div className="bell-wrap"><button type="button" className="bell" aria-label={`Notifications${bellUnread?` (${bellUnread} new)`:''}`} aria-expanded={bellOpen} onClick={()=>{setBellOpen(o=>!o);setBellUnread(0);}}>🔔{bellUnread>0&&<span className="bell-n">{bellUnread}</span>}</button>
+     {bellOpen&&<div className="bell-pop" role="dialog" aria-label="Notifications"><header><strong>Notifications</strong><small>last {notes50.length}</small><span className="lg-spacer"/><button type="button" onClick={()=>setNotes50([])} disabled={!notes50.length}>Clear</button><button type="button" aria-label="Close notifications" onClick={()=>setBellOpen(false)}>×</button></header>
+      <ol>{notes50.map((n,i)=><li key={i}><time>{new Date(n.t).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit',second:'2-digit'})}</time><span>{n.text}</span></li>)}</ol>{!notes50.length&&<p className="fine">Nothing yet.</p>}</div>}</div>
     <div className="workflow-view" role="group" aria-label="Workspace display controls">
      {chassisOpen?<button onClick={()=>setChassisOpen(false)}>Back to workspace</button>:<>
       {!worldMode&&<label><span>View</span><select aria-label="Workspace view" value={view==='network'?(net3d?'3d':'2d'):dcFloor?'floor':(three?'3d':'2d')} onChange={e=>{const v=e.target.value;if(view==='network')setNet3d(v==='3d');else{setDcFloor(v==='floor');setThree(v==='3d');if(v==='floor')openDcFloor();}dismissHoverNow();}}><option value="2d">{view==='network'?'2D map':'Rack elevation'}</option><option value="3d">{view==='network'?'3D bench':'3D racks'}</option>{view==='dc'&&<option value="floor">Data hall floor plan</option>}</select></label>}
@@ -2125,6 +2176,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
     {showLegend&&show2D&&!chassisOpen&&!floorMode&&board.cables.length>0&&!legendOpen&&<button type="button" className="legend-pill" aria-label="Show cable colour legend" onClick={()=>setLegendOpen(true)}>{cableLegendItems(board,cableMode).slice(0,4).map(it=><i key={it.label} style={{background:it.color}}/>)}<span>Legend</span></button>}
     {showLegend&&legendOpen&&show2D&&!chassisOpen&&!floorMode&&board.cables.length>0&&<div className="cable-legend" role="group" aria-label="Cable colour legend">
      <select aria-label="Colour cables by" value={cableMode} onChange={e=>setCableMode(e.target.value as CableColorMode)}><option value="type">Cable type</option><option value="vlan">VLAN</option><option value="speed">Speed</option><option value="status">Link status</option></select>
+     {legendCounts&&<p className="legend-counts" aria-label="Link states">{([['STP BLK',legendCounts.blk,'blk'],['err-disabled',legendCounts.err,'err'],['suspended',legendCounts.susp,'susp'],['admin down',legendCounts.admin,'admin'],['no carrier',legendCounts.nocar,'nocar']] as [string,number,string][]).map(([l,n,k])=><span key={k} className={`lc lc-${k}${n?' on':''}`}><b>{n}</b> {l}</span>)}</p>}
      <ul>{cableLegendItems(board,cableMode).slice(0,8).map(it=><li key={it.label}><svg width="22" height="8" aria-hidden="true"><line x1="1" y1="4" x2="21" y2="4" stroke={it.color} strokeWidth="3.5" strokeDasharray={it.dash} strokeLinecap="round"/></svg>{it.label}</li>)}</ul>
      <div className="role-legend">{[...new Set(board.devices.map(v=>deviceRole(v,board)))].slice(0,10).map(r=>{const s=ROLE_STYLE[r as Role];return <span key={r} title={s.label}><svg width="16" height="16" viewBox="-9 -9 18 18" aria-hidden="true"><circle r="9" fill={s.color}/><g transform="translate(-6.5 -6.5) scale(.54)"><path d={s.icon} fill="none" stroke={s.ink} strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"/></g></svg>{s.label}</span>;})}</div>
      <button className="legend-x" aria-label="Hide legend" onClick={()=>setLegendOpen(false)}>×</button>
@@ -2141,7 +2193,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
       onDelete={deletePdu} onClear={()=>{for(const p of pdus)deletePdu(p.id);setSimEvents([]);setSimCursor(-1);setHighlight([]);}} onComplex={()=>setComplexPdu({})} selected={selPdu}
       onSelect={id=>{setSelPdu(id);const r=pdus.find(x=>x.id===id);if(r){showEvents(r.events);setHighlight([...new Set(r.events.filter(e=>e.cable&&e.action!=='drop').map(e=>e.cable!))]);}}}/>,
      console:<DockConsole board={board} deviceId={(()=>{const id=focus?('id' in focus?focus.id:focus.device):pick;const d=id?at(board,id):undefined;return d&&!isHost(d)&&d.kind!=='patch'?d.id:undefined;})()} rt={rt} names={id=>at(board,id)?.name??id} onBoard={(b,m)=>update(b,m)}/>,
-     check:<CheckResults rows={checkRows} onFocus={id=>{if(at(board,id)){select(id);zoomToDevice(id);}}}/>}}</BottomDock>}
+     check:board.activity||activityAuthor?<ActivityPanel board={board} activity={board.activity} author={activityAuthor} onActivity={a=>update({...board,activity:a},a?`Activity: ${a.title}.`:'Activity removed from this board.')} onBoard={(b,m)=>replace({...b,activity:b.activity??board.activity},m)}/>:<CheckResults rows={checkRows} onFocus={id=>{if(at(board,id)){select(id);zoomToDevice(id);}}}/>}}</BottomDock>}
     {complexPdu&&<ComplexPduDialog board={board} init={complexPdu} onClose={()=>setComplexPdu(null)} onCreate={sp=>{setComplexPdu(null);fireSpec(sp,sp.edit);openDock('pdus');}}/>}
     {!chassisOpen&&!floorMode&&<DeviceTray labs={LAB_PRESETS.map(l=>({id:l.id,label:l.label,sub:l.sub,run:()=>loadLab(l.id)}))} open={trayOpen} onToggle={()=>setTrayOpen(o=>!o)} kinds={libraryGroups.flatMap(g=>g.kinds)} itemProps={trayItemProps} cableProps={trayCableProps} armedCable={pendingCable?.type} autoArmed={autoCable!==undefined} onAuto={()=>{if(autoCable!==undefined){setAutoCable(undefined);note('Automatic connection off.');}else{setPendingCable(null);setAutoCable(null);note('Automatic connection: click any port, then the far-end port. The compatible cable and optics are picked for you.');}}} view={view} onRack={quickRack} onOpenRack={()=>quickRack('orv3')} onAutoRack={autoRack} racks={board.racks.length}
      right={<><PduList onOpen={()=>openDock('pdus')} pdus={pdus} selected={selPdu} onSelect={id=>{setSelPdu(id);const r=pdus.find(x=>x.id===id);if(r){showEvents(r.events);setHighlight([...new Set(r.events.filter(e=>e.cable&&e.action!=='drop').map(e=>e.cable!))]);}}} onDelete={id=>setPdus(p=>p.filter(x=>x.id!==id))} onClear={()=>{setPdus([]);setSimEvents([]);setSimCursor(-1);setHighlight([]);}}/><ModeSwitch mode={simMode} setMode={switchSim}/></>}/>}

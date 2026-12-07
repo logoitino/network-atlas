@@ -9,7 +9,7 @@ export type IfaceCfg={
  speed?:'auto'|'10'|'100'|'1000'|'10000'|'25000'|'40000'|'100000'|'200000'|'400000';
  duplex?:'auto'|'full'|'half';
  routed?:boolean;                         // `no switchport` on an L3 switch
- sub?:Record<string,{vlan:number;ip:string;mask:string;helper?:string[]}>; // router-on-a-stick: Gi0/0/0.10 → key '10'
+ sub?:Record<string,{vlan:number;ip:string;mask:string;helper?:string[];ipv6?:Ip6If}>; // router-on-a-stick: Gi0/0/0.10 → key '10'
  ospfCost?:number;
  nativeVlan?:number;                      // 802.1Q native VLAN on trunks (default 1)
  portfast?:boolean;bpduguard?:boolean;
@@ -88,8 +88,8 @@ export type NetConfig={
  radio?:{ch24?:number;ch5?:number;ch6?:number;txDbm?:number};
  ifaces?:Record<string,IfaceCfg>;          // keyed by simulator slot (Cu1, Fo1 …)
  hostExtra?:{routes?:StaticRoute[];vlans?:{vlan:number;ip:string;mask:string}[];bond?:{name:string;mode:'active-backup'|'802.3ad'|'balance-rr';members:string[]}}; // Linux host: static routes, 802.1Q sub-interfaces, bonding (modelled active-backup)
- loopbacks?:Record<string,{ip:string;mask:string;description?:string;shutdown?:boolean}>; // interface Loopback N
- svis?:Record<string,{ip?:string;mask?:string;shutdown?:boolean;description?:string;helper?:string[];standby?:Record<string,StandbyGroup>}>; // interface vlan N
+ loopbacks?:Record<string,{ip:string;mask:string;description?:string;shutdown?:boolean;ipv6?:Ip6If}>; // interface Loopback N
+ svis?:Record<string,{ip?:string;mask?:string;shutdown?:boolean;description?:string;helper?:string[];standby?:Record<string,StandbyGroup>;ipv6?:Ip6If}>; // interface vlan N
  vlans?:Record<string,string>;            // vlan id → name (vlan database)
  routes?:StaticRoute[];
  ipRouting?:boolean;                      // L3 switch `ip routing`
@@ -199,6 +199,12 @@ export interface NetRuntime{
  syslog?(device:string):string[];             // the device's syslog ring as last computed (show logging)  // IOS-style syslog buffer (newest last)
  clearErrDisable?(device:string,port:string):void;
  // ---- v34 ----
+ routes6?(board:Board,device:string):{code:string;prefix:string;len:number;nextHop?:string;iface?:string;ad:number;metric:number}[];
+ nd6?(board:Board,device:string):{addr:string;mac:string;iface:string;state:'REACH'|'STALE'|'INCMP';age:number}[];
+ ipv6Brief?(board:Board,device:string):{iface:string;up:boolean;status:string;addrs:{addr:string;len:number;scope:string;origin:string;state:string}[]}[];
+ hostAddress6?(board:Board,device:string):{mode:string;addrs:{addr:string;len:number;scope:string;origin:string;state:string}[];gateway?:string;dns?:string[];ra?:{router:string;managed:boolean;other:boolean;prefixes:{prefix:string;len:number;auto:boolean}[]};dhcp?:{server:string;pool:string}};
+ ospfv3Neighbors?(board:Board,device:string):{routerId:string;nbr:string;nbrRid:string;iface:string;state:'FULL';area:number}[];
+ ipv6Problems?(board:Board,device?:string):string[];
  ripDatabase?(board:Board,device:string):{routes:{prefix:string;metric:number;nextHop?:string;iface?:string;source:'connected'|'learned'|'redistributed'|'summary'}[];neighbors:{addr:string;iface:string;version:1|2}[]};
  eigrpNeighbors?(board:Board,device:string):{addr:string;iface:string;holdS:number;asn:number;srttMs:number;q:number;handle:number}[];
  eigrpTopology?(board:Board,device:string):{asn:number;entries:{prefix:string;fd:number;successors:{nextHop?:string;iface:string;metric:number;rd:number}[];feasible:{nextHop?:string;iface:string;metric:number;rd:number}[];state:'P'|'A';external?:boolean;summary?:boolean}[];problems:{iface:string;peer:string;reason:string}[]}[]; // shutdown clears port-security / BPDU-guard err-disable

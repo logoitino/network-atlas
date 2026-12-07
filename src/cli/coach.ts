@@ -51,7 +51,7 @@ const isError=(out:string)=>/% (Invalid|Incomplete|Ambiguous|Unknown command|Unr
 
 /** One "% Tip:" line for an error, or '' when no tip adds value. */
 export function coachTip(d:Device,s:CliSession,line:string,output:string):string{
- if(!TIPS||!isError(output))return '';
+ if(!TIPS||!isError(output)||/Not simulated in Network Atlas/.test(output))return '';
  const raw=line.trim();if(!raw)return '';
  const f=flavorOf(d);
  if(f==='junos'){const cfg=s.mode!=='exec'&&s.mode!=='user';
@@ -93,7 +93,7 @@ export function coachTip(d:Device,s:CliSession,line:string,output:string):string
  for(;i<words.length;i++){const nx=iosNext(d,mode,lead);if(!nx)break;const w=words[i].toLowerCase();const hit=nx.kws.filter(k=>k.startsWith(w));const argOk=nx.args.length>0&&iosNext(d,mode,lead+words[i]+' ')!==undefined;
   if(hit.length===1||argOk||nx.kws.includes(w)){lead+=words[i]+' ';continue;}
   const best=nx.kws.map(k=>({k,dist:Math.min(...[w.length-1,w.length,w.length+1].filter(l=>l>0).map(l=>lev(w,k.slice(0,l))))})).sort((a,b)=>a.dist-b.dist)[0];
-  if(best&&w.length>=2&&best.dist<=(w.length<=4?1:2)){const fixed=[...lead.trim().split(/\s+/).filter(Boolean),best.k,...words.slice(i+1)].join(' ');const full=expandIn(d,mode,fixed);return `% Tip: did you mean \`${full}\`?`;}
+  if(best&&w.length>=2&&best.dist<=(w.length<=4?1:2)&&!/^(vtp|mls|mac|track|glbp|isis)$/.test(w)){const fixed=[...lead.trim().split(/\s+/).filter(Boolean),best.k,...words.slice(i+1)].join(' ');const pk=iosParse(d,mode,fixed);if(pk!=='ok'&&pk!=='incomplete')break;const full=expandIn(d,mode,fixed);return `% Tip: did you mean \`${full}\`?`;} /* suggest only a small edit that really parses */
   break;}
  if(/% Unknown command/.test(output)&&words.length===1)return '% Tip: IOS treats an unknown single word as a host to telnet to — check the spelling or type `?` for the command list.';
  return '';

@@ -7,7 +7,8 @@ import {plugCable} from '../../liveGuide.ts';
 import {runLiveCli,consoleStartCli} from '../../manage.ts';
 import {needsSetup} from '../../cli/boot.ts';
 import {acceptsCable} from '../../liveGuide.ts';
-import {longIf} from '../../cli/common.ts';
+import {longIf,flavorOf} from '../../cli/common.ts';
+import {runningConfig} from '../../cli/ios.ts';
 import {Kit} from '../../planner/kit.ts';
 import {notSimulatedMessage} from '../../features.ts';
 import {readPt,type PtFile} from './schema.ts';
@@ -41,10 +42,10 @@ export function importPt(f:PtFile):{board:Board;report:ImportReport}{
  // ---- devices
  const idOf=new Map<string,string>(),ptOf=new Map<string,PtFile['devices'][number]>();
  for(const d of f.devices){
-  const m=mapPtModel(d.type,d.model);
+  const m=mapPtModel(d.type,d.model,d.atlasModel);
   let x=Math.round(d.x*PT_SCALE*100)/100,y=Math.round(d.y*PT_SCALE*100)/100;if(x<MIN_X||x>MAX_X||y<MIN_Y||y>MAX_Y){report.positions.clamped++;x=Math.min(MAX_X,Math.max(MIN_X,x));y=Math.min(MAX_Y,Math.max(MIN_Y,y));}
   const host=d.host&&['workstation','server','phone'].includes(m.kind)?(d.host.dhcp||!d.host.ip?{host:{mode:'dhcp' as const}}:{host:{mode:'static' as const,ip:d.host.ip,mask:d.host.mask??'255.255.255.0',...(d.host.gateway?{gateway:d.host.gateway}:{}),...(d.host.dns?{dns:d.host.dns}:{})}}):undefined;
-  const id=k.add(m.kind,d.name,x,y,{...(m.modelKey?{modelKey:m.modelKey}:{}),...(host?{net:host}:{})});
+  const id=k.add(m.kind,d.name,x,y,{...(m.reference?{reference:m.reference}:m.modelKey?{modelKey:m.modelKey}:{}),...(host?{net:host}:{})});
   const dv=k.d(id);dv.x=x;dv.y=y; // keep scaled PT coordinates exactly (round-trip)
   idOf.set(d.name,id);ptOf.set(id,d);
   report.devices.push({name:d.name,ptType:d.type,ptModel:d.model,model:m.label,match:m.match,...(m.note?{note:m.note}:{})});
@@ -53,35 +54,38 @@ export function importPt(f:PtFile):{board:Board;report:ImportReport}{
  if(report.positions.clamped)notes.push(`${report.positions.clamped} device position(s) were outside the map and were moved to its edge.`);
  // ---- links
  const portMap=new Map<string,Map<string,string>>();// device id → PT port name → our port
- const pick=(id:string,ptPort:string,type:NonNullable<ReturnType<typeof mapPtCable>['type']>):string|undefined=>{const d=k.d(id);
+ const pick=(id:string,ptPort:string,type:NonNullable<ReturnType<typeof mapPtCable>['type']>,dry=false):string|undefined=>{const d=k.d(id);
   const want=portForPt(d,ptPort),free=(p:string)=>!k.used.has(id+'|'+p)&&acceptsCable(k.b,{device:id,port:p},type).ok;
   if(want&&free(want))return want;
   // no direct equivalent (e.g. a 2960's Gi0/1 uplink): switches take the highest free port (keeps 1…N for the access ports), others the first
   const all0=ports(d).filter(p=>p!=='Mgmt0'&&free(p)),same=all0.filter(p=>/cat|ethernet/.test(type)?/^Cu/.test(p):/^Fo/.test(p)),cand=same.length?same:all0,alt=d.kind==='switch'&&!want?cand.filter(p=>!ptOrder.has(id+'|'+p)).at(-1)??cand.at(-1):cand[0];
-  if(alt&&want!==alt){report.ports.push({device:d.name,from:ptPort,to:longIf(d,alt)});notes.push(`${d.name}: ${ptPort} → ${longIf(d,alt)} (${!want?'no port with that name on the substitute model':k.used.has(id+'|'+want)?`${longIf(d,want)} is already in use`:`${longIf(d,want)} does not take this cable`}).`);}
+  if(alt&&want!==alt&&!dry){report.ports.push({device:d.name,from:ptPort,to:longIf(d,alt)});notes.push(`${d.name}: ${ptPort} → ${longIf(d,alt)} (${!want?'no port with that name on the substitute model':k.used.has(id+'|'+want)?`${longIf(d,want)} is already in use`:`${longIf(d,want)} does not take this cable`}).`);}
   return alt;};
  // ports that a later link names exactly: keep them free for it
  const ptOrder=new Set<string>();for(const l of f.links)for(const [n,p] of [[l.from,l.fromPort],[l.to,l.toPort]] as const){const id=idOf.get(n);if(!id)continue;const w=portForPt(k.d(id),p);if(w)ptOrder.add(id+'|'+w);}
  for(const l of f.links){
-  const a=idOf.get(l.from),z=idOf.get(l.to),cm=mapPtCable(l.cable);
-  const row={from:`${l.from} ${l.fromPort}`,to:`${l.to} ${l.toPort}`,ptType:l.cable,...(cm.type?{type:cm.type}:{}),status:cm.status,...(cm.note?{note:cm.note}:{})};
+  const a=idOf.get(l.from),z=idOf.get(l.to),cm=mapPtCable(l.cable,l.atlasCable);
+  const row:ImportReport['cables'][number]={from:`${l.from} ${l.fromPort}`,to:`${l.to} ${l.toPort}`,ptType:l.cable,...(cm.type?{type:cm.type}:{}),status:cm.status,...(cm.note?{note:cm.note}:{})};
   if(!a||!z){report.cables.push({...row,status:'dropped',note:`unknown device ${!a?l.from:l.to}`});notes.push(`Link ${row.from} ⇄ ${row.to} dropped: unknown device.`);continue;}
   if(!cm.type){report.cables.push(row);notes.push(`Link ${row.from} ⇄ ${row.to} dropped — ${cm.note}`);continue;}
-  const pa=pick(a,l.fromPort,cm.type),pz=pick(z,l.toPort,cm.type);
-  const r=pa&&pz?plugCable(k.b,{device:a,port:pa},{device:z,port:pz},cm.type):{reason:'no free port takes this cable'} as {board?:Board;reason:string};
+  let pa:string|undefined,pz:string|undefined,r:{board?:Board;reason:string}={reason:'no free port takes this cable'},used=cm.type;
+  for(const ty of [cm.type,...(cm.alt??[])]){const ra=pick(a,l.fromPort,ty,true),rz=pick(z,l.toPort,ty,true);if(!ra||!rz)continue;const t=plugCable(k.b,{device:a,port:ra},{device:z,port:rz},ty);if(t.board){pa=ra;pz=rz;r=t;used=ty;break;}r=t;}
+  if(r.board){pick(a,l.fromPort,used);pick(z,l.toPort,used);if(used!==cm.type){row.type=used;row.note=`${row.note??''}${row.note?'; ':''}fitted as ${used}`;}}
   if(!r.board){report.cables.push({...row,status:'dropped',note:r.reason});notes.push(`Link ${row.from} ⇄ ${row.to} dropped: ${r.reason}.`);continue;}
   k.b=r.board;k.used.add(a+'|'+pa);k.used.add(z+'|'+pz);report.cables.push(row);
   for(const [id,pt,our] of [[a,l.fromPort,pa],[z,l.toPort,pz]] as const){(portMap.get(id)??portMap.set(id,new Map()).get(id)!).set(pt,our!);}
  }
  // ---- configs: replay through the real CLI
  let board=k.b;
- for(const d of board.devices){const pt=ptOf.get(d.id)!;const m=mapPtModel(pt.type,pt.model);
+ for(const d of board.devices){const pt=ptOf.get(d.id)!;const m=mapPtModel(pt.type,pt.model,pt.atlasModel);
   const cfg=(pt.running.length?pt.running:pt.startup).filter(l=>l.trim()&&!SKIP.test(l.trim()));
   if(!cfg.length)continue;
   if(!m.cli){report.config.push({device:d.name,lines:cfg.length,applied:0,notSimulated:[{line:`(${cfg.length} lines)`,reason:`${m.label} is not configured through an IOS CLI — set it up in its own UI.`}]});notes.push(`${d.name}: configuration (${cfg.length} lines) not replayed — ${m.label} has no IOS CLI.`);continue;}
   const r=replay(board,d,cfg,portMap.get(d.id)??new Map());board=r.board;report.config.push({device:d.name,lines:cfg.length,applied:r.applied,notSimulated:r.bad});
   for(const x of r.bad.slice(0,12))notes.push(`${d.name}: "${x.line.trim()}" — ${x.reason}`);if(r.bad.length>12)notes.push(`${d.name}: … ${r.bad.length-12} more lines not simulated.`);
  }
+ // a fresh import is a saved state: running = startup on every network device (configs were written with `write memory`)
+ board={...board,devices:board.devices.map(d=>{if(!['switch','router','firewall'].includes(d.kind))return d;let startup:string|undefined;try{startup=flavorOf(d)==='ios'||flavorOf(d)==='nxos'||flavorOf(d)==='eos'?runningConfig(d):undefined;}catch{startup=undefined;}return {...d,net:{...(d.net??{}),saved:true,...(startup!==undefined?{startup}:{})}};})};
  // ---- canvas notes
  if(f.notes.length)board={...board,notes:f.notes.map((n,i)=>({id:`pt-note-${i+1}`,x:Math.min(MAX_X,Math.max(MIN_X,n.x*PT_SCALE)),y:Math.min(MAX_Y,Math.max(MIN_Y,n.y*PT_SCALE)),text:n.text.slice(0,500),view:'network' as const}))};
  const applied=report.config.reduce((a,c)=>a+c.applied,0),bad=report.config.reduce((a,c)=>a+c.notSimulated.length,0);
@@ -102,6 +106,8 @@ function replay(b0:Board,d0:Device,cfg:string[],pm:Map<string,string>):{board:Bo
  const ren=[...pm].map(([pt,our])=>[new RegExp(`\\b${pt.replace(/[.*+?^${}()|[\]\\/]/g,'\\$&')}\\b`,'gi'),longIf(dev(),our)] as const);
  for(const raw of cfg){
   let line=raw;for(const [re,to] of ren)line=line.replace(re,to);
+  // `hostname X` where X is the display name with spaces made legal: keep the display name
+  if(/^hostname /.test(line)&&line.slice(9).trim()===dev().name.replace(/\s+/g,'-')){applied++;continue;}
   if(!/^\s/.test(line)&&String(ss.mode)!=='config'){for(let i=0;i<3&&String(ss.mode)!=='config';i++)send('exit');}
   // lines inside a refused block (the sub-commands of `interface Serial0/0/0`, `router eigrp 10` …) share its reason
   if(/^\s/.test(line)&&blocked){bad.push({line:raw,reason:`inside "${blocked.line.trim()}" — ${blocked.reason}`});continue;}

@@ -1,6 +1,8 @@
+import type {QosClassMap,QosAction} from '../net/types.ts';
 /* Cisco IOS-XE / NX-OS / Arista EOS command line (Packet Tracer-style behaviour). */
 import {reloadLog,needsSetup} from './boot.ts';
 import {registerV34,v34Inject,xPrompt,type V34Api} from './v34.ts';
+import {registerL2,l2Inject,l2Prompt,type L2Api} from './v34b.ts';
 import {keepBaseline,saveStartup,eraseStartup,bootFromStartup,snapOf} from './startup.ts';
 import {fortiosConfig,panosConfig} from './firewall.ts';
 import {ftdRunning} from './ftd.ts';
@@ -59,6 +61,7 @@ const ifxArg:Arg={name:'WORD',help:'Interface (physical, subinterface Gi0/0/0.10
  const lo=t[i].match(/^(?:lo|loopback)(\d+)$/i);if(lo)return {tokens:1,value:'Loopback'+lo[1]};
  const po=t[i].match(/^(?:po|port-channel)(\d+)$/i);if(po)return {tokens:1,value:'Port-channel'+po[1]};
  const tu=t[i].match(/^(?:tu|tun|tunn|tunne|tunnel)(\d+)$/i);if(tu)return {tokens:1,value:'Tunnel'+tu[1]};
+ const di=t[i].match(/^(?:di|dialer)(\d+)$/i);if(di)return {tokens:1,value:'Dialer'+di[1]};
  if(/^(po|port|port-|port-c\w*)$/i.test(t[i])&&/^\d+$/.test(t[i+1]??''))return {tokens:2,value:'Port-channel'+t[i+1]};
  if(/^(lo|loo|loop|loopb|loopba|loopbac|loopback)$/i.test(t[i])&&/^\d+$/.test(t[i+1]??''))return {tokens:2,value:'Loopback'+t[i+1]};
  if(/^(vl|vla|vlan)$/i.test(t[i])&&/^\d+$/.test(t[i+1]??'')&&Number(t[i+1])>=1&&Number(t[i+1])<=4094)return {tokens:2,value:'Vlan'+t[i+1]};
@@ -94,7 +97,7 @@ export function prompt(d:Device,s:CliSession):string{
  const h=flavorOf(d)==='nxos'&&!d.name?'switch':hostLabel(d);
  const sub:Record<CliMode,string>={user:'>',exec:'#',config:'(config)#',if:'(config-if)#','if-range':'(config-if-range)#',subif:'(config-subif)#',svi:'(config-if)#',loop:'(config-if)#',po:'(config-if)#',bgp:'(config-router)#',bgpnbr:'(config-router-neighbor)#',mlag:'(config-mlag)#',isakmp:'(config-isakmp)#',x:'(config)#',mgmt:'(config-if)#',vrfctx:'(config-vrf)#',classmap:'(config-cmap)#',policymap:'(config-pmap)#',pmclass:'(config-pmap-c)#',copp:'(config-cp)#',tset:'(cfg-crypto-trans)#',ipsecprof:'(ipsec-profile)#',cmap:'(config-crypto-map)#',tunnel:'(config-if)#',vxlan:'(config-if-Vx1)#',macvrf:'(config-macvrf)#',hsrp:'(config-if-hsrp)#',acl:s.aclKind==='extended'?'(config-ext-nacl)#':'(config-std-nacl)#',vlan:'(config-vlan)#',router:'(config-router)#',dhcp:'(dhcp-config)#',line:'(config-line)#'};
  if(flavorOf(d)==='eos'&&s.mode==='if')return `${h}(config-if-${cliName(d,s.port).replace('Ethernet','Et')})#`;
- if(s.mode==='x')return h+xPrompt(s.cobj);
+ if(s.mode==='x')return h+(l2Prompt(s.cobj)??xPrompt(s.cobj));
  if(s.mode==='mgmt')return `${h}(config-if${flavorOf(d)==='eos'?'-Ma1':''})#`;
  if(s.mode==='vrfctx'&&s.cobj==='svl')return `${h}(config-stackwise-virtual)#`;
  if(flavorOf(d)==='eos'&&s.mode==='bgp')return `${h}(config-router-bgp${s.af?'-af':''})#`;
@@ -111,7 +114,7 @@ export function runningConfig(d:Device):string{
  L.push(...intro);
  if(n.enableSecret)L.push(`enable secret 9 $9$${(hash(n.enableSecret)>>>0).toString(36)}$${(hash(n.enableSecret+'s')>>>0).toString(36)}${(hash('x'+n.enableSecret)>>>0).toString(36)}`);
  if(n.enablePassword)L.push(`enable password ${n.servicePwEnc?'7 '+(hash(n.enablePassword)>>>0).toString(16).toUpperCase():n.enablePassword}`);
- if(f==='ios')L.push('!','no aaa new-model');
+ if(f==='ios'&&!(extOf(d) as NetExt&{aaa?:{newModel?:boolean}}).aaa?.newModel)L.push('!','no aaa new-model');
  if(n.ipRouting&&isSw(d)&&f!=='nxos')L.push('ip routing');
  if(n.defaultGateway&&f==='ios')L.push(`ip default-gateway ${n.defaultGateway}`);
  const enc=(x:string)=>n.servicePwEnc?`7 ${Array.from(x).map((ch,i)=>((ch.charCodeAt(0)^[0x64,0x73,0x66,0x64,0x3b,0x6b,0x66,0x6f][i%8])&255).toString(16).toUpperCase().padStart(2,'0')).join('')}`.replace(/^7 /,'7 08'):x;
@@ -177,7 +180,7 @@ export function runningConfig(d:Device):string{
  if(n.banner)L.push(`banner motd ^C${n.banner}^C`,'!');
  if(f==='ios'){const con=n.lines?.con,vty=n.lines?.vty;const v2=n.vty;const tin=v2?(v2.transport.length===0?'none':v2.transport.length===2?'ssh telnet':v2.transport[0]):vty?.transport;const vtyBlock=()=>[...(v2?.acl?[` access-class ${v2.acl} in`]:[]),...(vty?.password?[` password ${enc(vty.password)}`]:[]),v2?.login==='local'?' login local':v2?.login==='none'||vty?.login===false?' no login':' login',...(tin?[` transport input ${tin}`]:[])];const lcx=(n.lines?.con??{}) as {sync?:boolean;timeout?:string};L.push('line con 0',...(lcx.timeout?[` exec-timeout ${lcx.timeout}`]:[]),...(con?.password?[` password ${enc(con.password)}`]:[]),...(lcx.sync?[' logging synchronous']:[]),...(con?.login?[' login']:[]),' stopbits 1','line vty 0 4',...vtyBlock(),'line vty 5 15',...vtyBlock(),'!');}
  L.push('end');
- if(f==='eos'||f==='ios'||f==='nxos'){eosInject(d,L);xInject(d,L);cryptoInject(d,L);mgmtInject(d,L);phys2Inject(d,L);coppInject(d,L);v34Inject(V34A,d,L);{const v=svlCfgOf(d);if(v){const i=L.findIndex(l=>/^interface /.test(l));L.splice(i<0?L.length-1:i,0,'stackwise-virtual',` domain ${v.domain}`,...(v.pagp?[' dual-active detection pagp',...v.pagp.trust.map(g=>` dual-active detection pagp trust channel-group ${g}`)]:[]),...(v.recoveryReloadDisable?[' dual-active recovery-reload-disable']:[]),...(v.recoveryExclude??[]).map(p=>` dual-active exclude interface ${longIf(d,p)}`),'!');
+ if(f==='eos'||f==='ios'||f==='nxos'){eosInject(d,L);xInject(d,L);cryptoInject(d,L);mgmtInject(d,L);phys2Inject(d,L);coppInject(d,L);v34Inject(V34A,d,L);l2Inject(L2A,d,L);{const v=svlCfgOf(d);if(v){const i=L.findIndex(l=>/^interface /.test(l));L.splice(i<0?L.length-1:i,0,'stackwise-virtual',` domain ${v.domain}`,...(v.pagp?[' dual-active detection pagp',...v.pagp.trust.map(g=>` dual-active detection pagp trust channel-group ${g}`)]:[]),...(v.recoveryReloadDisable?[' dual-active recovery-reload-disable']:[]),...(v.recoveryExclude??[]).map(p=>` dual-active exclude interface ${longIf(d,p)}`),'!');
   for(const p of v.links){const j=L.findIndex(x=>x===`interface ${longIf(d,p)}`);if(j>=0)L.splice(j+1,0,' stackwise-virtual link 1');}for(const p of v.dad??[]){const j=L.findIndex(x=>x===`interface ${longIf(d,p)}`);if(j>=0)L.splice(j+1,0,' stackwise-virtual dual-active-detection');}
   if(v.priority||v.switchNumber){/* switch number/priority live in rommon variables, not running-config (show switch) */}}}}
  const text=L.join('\n');return text.replace('####',`${text.length} bytes`);
@@ -418,6 +421,7 @@ function ospfNb(c:Ctx){const ns=(c.rt?.ospfNeighbors(c.b,c.d.id)??[]) as {router
  if(c.f==='nxos')return [` OSPF Process ID ${extOf(c.d).ospf?.pid??1} VRF default`,` Total number of neighbors: ${ns.length}`,' Neighbor ID     Pri State            Up Time  Address         Interface',...ns.map(x=>` ${x.routerId.padEnd(15)} ${String(x.priority??1).padStart(3)} ${role(x).padEnd(16)} 01:12:44 ${(x.address??x.neighbor).padEnd(15)} ${ifn(x)}`)].join('\n');
  return ['','Neighbor ID     Pri   State           Dead Time   Address         Interface',...ns.map(x=>`${x.routerId.padEnd(15)} ${String(x.priority??1).padStart(3)}   ${role(x).padEnd(15)} 00:00:3${hash(x.routerId)%10}    ${(x.address??x.neighbor).padEnd(15)} ${ifn(x)}`)].join('\n');}
 function enterIf(c:Ctx,v:string,errPos=0):R{
+ {const dm=v.match(/^Dialer(\d+)$/i);if(dm){if(c.f!=='ios')return ok(caretFor(c,errPos));return {...edit(c,n=>{const x=n as NetExt&{dialers?:Record<string,unknown>};x.dialers??={};x.dialers[dm[1]]??={pool:0,ip:'negotiated'};}),session:{...c.s,mode:'x',cobj:`dialer:${dm[1]}`}};}}
  if(v==='Mgmt0'||resolveIf(c.d,v)==='Mgmt0')return {...edit(c,n=>{(n as NetExt&{mgmt?:Mgmt}).mgmt??={};}),session:{mode:'mgmt',port:'Mgmt0',history:c.s.history}};
  {const tm=v.match(/^tu(?:n(?:n(?:e(?:l)?)?)?)?(\d+)$/i);if(tm)return tun(c,tm[1]);}
  const pc=v.match(/^Port-channel(\d+)$/);
@@ -531,11 +535,13 @@ function trace(c:Ctx,target:string):R{
 // ------------------------------------------------------------------ entry
 const FLAV_MSG={ios:{inv:"% Invalid input detected at '^' marker.",inc:'% Incomplete command.'},nxos:{inv:"% Invalid command at '^' marker.",inc:"% Incomplete command at '^' marker."},eos:{inv:"% Invalid input",inc:'% Incomplete command'}} as const;
 export function runIos(b:Board,d:Device,session:CliSession,raw:string,rt?:NetRuntime):CliResult{
+ if(session.mode==='config'&&/^(no )?vlan \d/.test(raw.trim())&&(extOf(d) as NetExt&{vtp?:{mode:string}}).vtp?.mode==='client')return {board:b,session:{...session,history:[...(session.history??[]),raw.trim()].slice(-50)},output:'VTP VLAN configuration not allowed when device is in CLIENT mode.'};
  // datasheet enforcement: unsupported features are refused like the real OS; licence-gated ones warn
  if(session.mode!=='user'&&session.mode!=='exec'){const g=gateLine(d,raw.trim(),session);if(g?.deny){const pr0=prompt(d,session);return {board:b,session:{...session,history:[...(session.history??[]),raw.trim()].slice(-50)},output:`${' '.repeat(pr0.length+1)}^\n% Invalid input detected at '^' marker.\n% Tip: ${g.deny}`};}
   if(g?.refuse)return {board:b,session:{...session,history:[...(session.history??[]),raw.trim()].slice(-50)},output:g.refuse};
   if(g?.warn){const r=runIos0(b,d,session,raw,rt);return /% /.test(r.output)?r:{...r,output:[r.output,g.warn].filter(Boolean).join('\n')};}}
- const rec=errRecover(b,d,rt);const b1=rec?.board??b;const r0=runIos0(b1,d,session,raw,rt);const out=rec?.log?(rec.log+(r0.output?'\n'+r0.output:'')):r0.output;const bb=keepBaseline(r0.board??b1,d);return {...r0,board:bb,output:consoleLog(at(bb,d.id)??d,out)};
+ const rec=errRecover(b,d,rt);const b1=rec?.board??b;const r0=runIos0(b1,d,session,raw,rt);const out=rec?.log?(rec.log+(r0.output?'\n'+r0.output:'')):r0.output;if(/% Invalid input detected/.test(r0.output)){const ns=notSimulated(raw.trim());if(ns)r0.output+=`\n% Not simulated in Network Atlas: ${ns}`;}
+ let bb=keepBaseline(r0.board??b1,d);{const v0=(extOf(d) as NetExt&{vtp?:{mode:string;revision?:number}}).vtp;const nd=at(bb,d.id);if(v0&&v0.mode==='server'&&nd&&JSON.stringify(extOf(nd).vlans??{})!==JSON.stringify(extOf(d).vlans??{})){const n2=cloneNet(nd) as NetExt&{vtp?:{revision?:number}};n2.vtp={...n2.vtp!,revision:(v0.revision??0)+1};bb=patchDevice(bb,d.id,{net:n2});}}return {...r0,board:bb,output:consoleLog(at(bb,d.id)??d,out)};
 }
 function runIos0(b:Board,d:Device,session:CliSession,raw:string,rt?:NetRuntime):CliResult{
  const f=flavorOf(d)==='nxos'?'nxos':flavorOf(d)==='eos'?'eos':'ios';
@@ -1252,10 +1258,14 @@ rtrG.add('bfd all-interfaces',c=>osp(c,o=>{(o as {bfd?:boolean}).bfd=true;})).ad
 mlagG.add('heartbeat-interval <N>',(c,a)=>{const v=Number(a[0]);if(!(v>=1000&&v<=30000))return ok('% Heartbeat interval must be 1000-30000 ms');return eosEdit(c,x=>{(x.mlag as {heartbeatInterval?:number}).heartbeatInterval=v;});});
 
 // ------------------------------------------------------------------ CoPP: MQC class-map / policy-map / control-plane (IOS-XE) and NX-OS copp profiles → net.copp
-type Mqc={cmaps?:Record<string,{any:boolean;match:string[]}>;pmaps?:Record<string,{order:string[];classes:Record<string,{pps?:number;bps?:number}>}>};
+type Mqc={cmaps?:Record<string,{any:boolean;match:string[]}>;pmaps?:Record<string,{order:string[];classes:Record<string,{pps?:number;bps?:number}&QosAction>}>};
 type Copp={policy?:string;profile?:string;classes?:Record<string,{pps?:number;bps?:number;match:string[]}>};
 const mqcOf=(d:Device)=>(extOf(d) as NetExt&{mqc?:Mqc}).mqc??{};
-const mqc=(c:Ctx,fn:(m:Mqc,n:NetExt&{mqc?:Mqc;copp?:Copp})=>string|void)=>edit(c,n=>{const x=n as NetExt&{mqc?:Mqc;copp?:Copp};const r=fn((x.mqc??={}),x);coppSync(x);return r;});
+const mqc=(c:Ctx,fn:(m:Mqc,n:NetExt&{mqc?:Mqc;copp?:Copp})=>string|void)=>edit(c,n=>{const x=n as NetExt&{mqc?:Mqc;copp?:Copp};const r=fn((x.mqc??={}),x);coppSync(x);qosSync(x);return r;});
+/** net.qosMqc (engine contract) mirrors the typed class-maps / policy-maps */
+function qosSync(x:NetExt&{mqc?:Mqc;qosMqc?:{classMaps?:Record<string,QosClassMap>;policyMaps?:Record<string,{classes:{name:string;actions:QosAction}[]}>;mlsQos?:boolean}}){const m=x.mqc??{};const toM=(t:string):QosClassMap['match'][number]=>{const [k,v]=[t.slice(0,t.indexOf(':')),t.slice(t.indexOf(':')+1)];return k==='acl'?{acl:v}:k==='protocol'?{protocol:v}:k==='dscp'?{dscp:v.split(/\s+/).map(z=>/^\d+$/.test(z)?Number(z):z)}:k==='prec'?{precedence:v.split(/\s+/).map(Number)}:k==='cos'?{cos:v.split(/\s+/).map(Number)}:{any:true};};
+ const classMaps=Object.fromEntries(Object.entries(m.cmaps??{}).map(([k,v])=>[k,{matchAll:!v.any,match:v.match.map(toM)}]));const policyMaps=Object.fromEntries(Object.entries(m.pmaps??{}).map(([k,v])=>[k,{classes:v.order.map(cl=>{const a={...v.classes[cl]};delete a.pps;delete a.bps;if(v.classes[cl].bps&&!a.police)a.police={cirBps:v.classes[cl].bps!,exceed:'drop'};return {name:cl,actions:a as QosAction};})}]));
+ const mls=x.qosMqc?.mlsQos;if(!Object.keys(classMaps).length&&!Object.keys(policyMaps).length&&!mls){delete x.qosMqc;return;}x.qosMqc={classMaps,policyMaps,...(mls?{mlsQos:true}:{})};}
 /** net.copp mirrors the policy attached to the control plane (classes resolved with their matches and police rates). */
 function coppSync(x:NetExt&{mqc?:Mqc;copp?:Copp}){const pol=x.copp?.policy;if(!pol)return;const pm=x.mqc?.pmaps?.[pol];if(!pm){x.copp={policy:pol,classes:{}};return;}
  const classes:Record<string,{pps?:number;bps?:number;match:string[]}>={};for(const k of pm.order){const cl=pm.classes[k];classes[k]={...(cl.pps!==undefined?{pps:cl.pps}:{}),...(cl.bps!==undefined?{bps:cl.bps}:{}),match:k==='class-default'?[]:[...(x.mqc?.cmaps?.[k]?.match??[])]};}x.copp={policy:pol,classes};}
@@ -1267,6 +1277,14 @@ confG.add('class-map <WORD>',(c,a)=>c.f!=='ios'?ok(caretFor(c,0)):({...mqc(c,m=>
  .add('no policy-map <WORD>',(c,a)=>mqc(c,(m,n)=>{if(n.copp?.policy===a[0])return `Policy-map ${a[0]} is in use by the control-plane; remove it there first`;delete m.pmaps?.[a[0]];}))
  .add('control-plane',c=>c.f!=='ios'?ok(caretFor(c,0)):{session:{...c.s,mode:'copp'},output:''})
  .add('copp profile <WORD>',(c,a)=>{if(c.f!=='nxos')return ok(caretFor(c,0));if(!['strict','moderate','lenient','dense'].includes(a[0]))return ok(caretFor(c,c.raw.lastIndexOf(a[0])));return edit(c,n=>{(n as NetExt&{copp?:Copp}).copp={profile:a[0]};});});
+const DSCP=['default','ef','af11','af12','af13','af21','af22','af23','af31','af32','af33','af41','af42','af43','cs1','cs2','cs3','cs4','cs5','cs6','cs7'];
+const cmAdd=(c:Ctx,tok:string)=>mqc(c,m=>{const cm=m.cmaps![c.s.cobj!];if(!cm.match.includes(tok))cm.match.push(tok);});
+classmapG.add('match dscp <LINE>',(c,a)=>{const v=a[0].split(/\s+/);const bad=v.find(z=>!DSCP.includes(z.toLowerCase())&&!(/^\d+$/.test(z)&&+z<=63));if(bad)return ok(caretFor(c,c.raw.lastIndexOf(bad)));return cmAdd(c,`dscp:${v.join(' ').toLowerCase()}`);})
+ .add('match ip precedence <LINE>',(c,a)=>{const v=a[0].split(/\s+/);if(v.some(z=>!/^[0-7]$/.test(z)))return ok(caretFor(c,c.raw.lastIndexOf(a[0])));return cmAdd(c,`prec:${v.join(' ')}`);})
+ .add('match precedence <LINE>',(c,a)=>{const v=a[0].split(/\s+/);if(v.some(z=>!/^[0-7]$/.test(z)))return ok(caretFor(c,c.raw.lastIndexOf(a[0])));return cmAdd(c,`prec:${v.join(' ')}`);})
+ .add('match cos <LINE>',(c,a)=>{const v=a[0].split(/\s+/);if(v.some(z=>!/^[0-7]$/.test(z)))return ok(caretFor(c,c.raw.lastIndexOf(a[0])));return cmAdd(c,`cos:${v.join(' ')}`);})
+ .add('match any',c=>cmAdd(c,'any:'))
+ .add('match access-group <N>',(c,a)=>{if(!extOf(c.d).acls?.[a[0]])return ok(`% ACL ${a[0]} does not exist`);return cmAdd(c,`acl:${a[0]}`);});
 classmapG.add('match access-group name <WORD>',(c,a)=>{if(!extOf(c.d).acls?.[a[0]])return ok(`% ACL ${a[0]} does not exist (define it with ip access-list extended ${a[0]})`);return mqc(c,m=>{const cm=m.cmaps![c.s.cobj!];if(!cm.match.includes(`acl:${a[0]}`))cm.match.push(`acl:${a[0]}`);});})
  .add('match protocol <WORD>',(c,a)=>{if(!['arp','ip','ipv6'].includes(a[0]))return ok(caretFor(c,c.raw.lastIndexOf(a[0])));return mqc(c,m=>{const cm=m.cmaps![c.s.cobj!];if(!cm.match.includes(`protocol:${a[0]}`))cm.match.push(`protocol:${a[0]}`);});})
  .add('match ip dscp <WORD>',(c,a)=>mqc(c,m=>{m.cmaps![c.s.cobj!].match.push(`dscp:${a[0]}`);}))
@@ -1276,6 +1294,50 @@ policymapG.add('class <WORD>',(c,a)=>{if(a[0]!=='class-default'&&!mqcOf(c.d).cma
  .add('no class <WORD>',(c,a)=>mqc(c,m=>{const p=m.pmaps![c.s.cobj!];p.order=p.order.filter(x=>x!==a[0]);delete p.classes[a[0]];}))
  .add('exit',c=>goto(c,'config')).add('end',c=>cfgI(c));
 const pmc=(c:Ctx,fn:(x:{pps?:number;bps?:number})=>void)=>mqc(c,m=>{fn(m.pmaps![c.s.port!].classes[c.s.cobj!]);});
+const qa=(c:Ctx,fn:(x:{pps?:number;bps?:number}&QosAction)=>string|void)=>mqc(c,m=>{const pm=m.pmaps![c.s.port!];if(c.s.cobj==='class-default'&&false)return;return fn(pm.classes[c.s.cobj!]);});
+const qosQueueing=(x:QosAction)=>x.priorityKbps!==undefined||x.priorityPct!==undefined||x.bandwidthKbps!==undefined||x.bandwidthPct!==undefined||x.bandwidthRemainingPct!==undefined;
+pmclassG.add('priority <N>',(c,a)=>qa(c,x=>{x.priorityKbps=+a[0];delete x.priorityPct;}))
+ .add('priority percent <N>',(c,a)=>{const v=+a[0];if(!(v>=1&&v<=100))return ok(caretFor(c,c.raw.lastIndexOf(a[0])));return qa(c,x=>{if(x.bandwidthKbps||x.bandwidthPct)return '% Must remove "bandwidth" command before issuing "priority"';x.priorityPct=v;delete x.priorityKbps;});})
+ .add('priority level <N>',(c)=>qa(c,x=>{x.priorityPct??=10;}))
+ .add('bandwidth <N>',(c,a)=>qa(c,x=>{if(x.priorityKbps||x.priorityPct)return '% Must remove "priority" command before issuing "bandwidth"';x.bandwidthKbps=+a[0];delete x.bandwidthPct;delete x.bandwidthRemainingPct;}))
+ .add('bandwidth percent <N>',(c,a)=>{const v=+a[0];if(!(v>=1&&v<=100))return ok(caretFor(c,c.raw.lastIndexOf(a[0])));return qa(c,x=>{if(x.priorityKbps||x.priorityPct)return '% Must remove "priority" command before issuing "bandwidth"';x.bandwidthPct=v;delete x.bandwidthKbps;delete x.bandwidthRemainingPct;});})
+ .add('bandwidth remaining percent <N>',(c,a)=>qa(c,x=>{x.bandwidthRemainingPct=+a[0];delete x.bandwidthKbps;delete x.bandwidthPct;}))
+ .add('police cir <N>',(c,a)=>qa(c,x=>{x.police={cirBps:+a[0],exceed:'drop'};}))
+ .add('police cir <N> bc <N>',(c,a)=>qa(c,x=>{x.police={cirBps:+a[0],bcBytes:+a[1],exceed:'drop'};}))
+ .add('police cir <N> conform-action transmit exceed-action drop',(c,a)=>qa(c,x=>{x.police={cirBps:+a[0],exceed:'drop'};}))
+ .add('police cir <N> conform-action transmit exceed-action set-dscp-transmit <WORD>',(c,a)=>qa(c,x=>{x.police={cirBps:+a[0],exceed:'set-dscp-transmit',exceedDscp:/^\d+$/.test(a[1])?+a[1]:a[1]};}))
+ .add('police <N> <N> conform-action transmit exceed-action drop',(c,a)=>qa(c,x=>{x.police={cirBps:+a[0],bcBytes:+a[1],exceed:'drop'};}))
+ .add('set dscp <WORD>',(c,a)=>{if(!DSCP.includes(a[0].toLowerCase())&&!(/^\d+$/.test(a[0])&&+a[0]<=63))return ok(caretFor(c,c.raw.lastIndexOf(a[0])));return qa(c,x=>{x.set={...x.set,dscp:/^\d+$/.test(a[0])?+a[0]:a[0].toLowerCase()};});})
+ .add('set ip dscp <WORD>',(c,a)=>qa(c,x=>{x.set={...x.set,dscp:/^\d+$/.test(a[0])?+a[0]:a[0].toLowerCase()};}))
+ .add('set cos <N>',(c,a)=>qa(c,x=>{x.set={...x.set,cos:+a[0]};})).add('set precedence <N>',(c,a)=>qa(c,x=>{x.set={...x.set,precedence:+a[0]};})).add('set ip precedence <N>',(c,a)=>qa(c,x=>{x.set={...x.set,precedence:+a[0]};}))
+ .add('shape average <N>',(c,a)=>qa(c,x=>{x.shape={averageBps:+a[0]};}))
+ .add('queue-limit <N>',(c,a)=>qa(c,x=>{x.queueLimit=+a[0];})).add('queue-limit <N> packets',(c,a)=>qa(c,x=>{x.queueLimit=+a[0];}))
+ .add('fair-queue',c=>qa(c,x=>{x.fairQueue=true;})).add('random-detect',c=>qa(c,x=>{x.randomDetect=true;})).add('random-detect dscp-based',c=>qa(c,x=>{x.randomDetect=true;}))
+ .add('no priority',c=>qa(c,x=>{delete x.priorityKbps;delete x.priorityPct;})).add('no bandwidth',c=>qa(c,x=>{delete x.bandwidthKbps;delete x.bandwidthPct;delete x.bandwidthRemainingPct;})).add('no set dscp',c=>qa(c,x=>{if(x.set)delete x.set.dscp;}))
+ .add('no police',c=>qa(c,x=>{delete x.police;delete x.pps;delete x.bps;})).add('no shape average',c=>qa(c,x=>{delete x.shape;}));
+// service-policy on interfaces, Catalyst `mls qos`
+confG.add('mls qos',c=>c.d.kind!=='switch'?ok(caretFor(c,0)):edit(c,n=>{const x=n as NetExt&{qosMqc?:{mlsQos?:boolean}};x.qosMqc={...x.qosMqc,mlsQos:true};}))
+ .add('no mls qos',c=>edit(c,n=>{const x=n as NetExt&{qosMqc?:{mlsQos?:boolean}};if(x.qosMqc)delete x.qosMqc.mlsQos;}));
+const spIf=(c:Ctx,dir:'in'|'out',name:string|undefined)=>{if(name&&!mqcOf(c.d).pmaps?.[name])return ok(`policy map ${name} not configured`);
+ if(name&&dir==='in'){const pm=mqcOf(c.d).pmaps![name];if(Object.values(pm.classes).some(qosQueueing))return ok(`% Queueing actions (priority/bandwidth/shape) are only allowed on output policies; ${name} cannot be attached input`);}
+ return edit(c,n=>{const objs:Record<string,unknown>[]=c.s.mode==='svi'?[((n.svis??={})[sviKey(c)]??={}) as Record<string,unknown>]:targets(c).map(p=>ifc(n,p) as unknown as Record<string,unknown>);for(const o of objs){const sp={...(o.servicePolicy as object??{})} as {in?:string;out?:string};if(name)sp[dir]=name;else delete sp[dir];if(sp.in||sp.out)o.servicePolicy=sp;else delete o.servicePolicy;}});};
+ifG.add('service-policy input <WORD>',(c,a)=>spIf(c,'in',a[0])).add('service-policy output <WORD>',(c,a)=>spIf(c,'out',a[0])).add('no service-policy input <WORD>',c=>spIf(c,'in',undefined)).add('no service-policy output <WORD>',c=>spIf(c,'out',undefined))
+ .add('mls qos trust dscp',c=>c.d.kind!=='switch'?ok(caretFor(c,0)):edit(c,n=>{for(const p of targets(c))(ifc(n,p) as {trust?:string}).trust='dscp';return (n as NetExt&{qosMqc?:{mlsQos?:boolean}}).qosMqc?.mlsQos||flavorOf(c.d)!=='ios'?'':'% Note: `mls qos` is not enabled globally; trust takes effect once it is';}))
+ .add('mls qos trust cos',c=>c.d.kind!=='switch'?ok(caretFor(c,0)):edit(c,n=>{for(const p of targets(c))(ifc(n,p) as {trust?:string}).trust='cos';}))
+ .add('no mls qos trust',c=>edit(c,n=>{for(const p of targets(c))delete (ifc(n,p) as {trust?:string}).trust;}))
+ .add('trust device cisco-phone',()=>ok());
+execG.add('show policy-map interface <IF>',(c,a)=>{const p=resolveIf(c.d,a[0]);const o=(p?extOf(c.d).ifaces?.[p]:/^vlan/i.test(a[0])?extOf(c.d).svis?.[a[0].replace(/\D/g,'')]:undefined) as {servicePolicy?:{in?:string;out?:string}}|undefined;if(!o?.servicePolicy)return ok('');
+  const ctr=((c.rt as unknown as {qosCounters?:(b:Board,id:string)=>{iface:string;dir:'in'|'out';cls:string;pkts:number;bytes:number;drops:number;rateBps?:number}[]}).qosCounters?.(c.b,c.d.id)??[]);
+  const L:string[]=[` ${p?longIf(c.d,p):a[0]}`];for(const dir of ['in','out'] as const){const nm=o.servicePolicy[dir];if(!nm)continue;const pm=mqcOf(c.d).pmaps?.[nm];L.push('',`  Service-policy ${dir==='in'?'input':'output'}: ${nm}`);
+   for(const cl of pm?.order??[]){const a2=pm!.classes[cl];const k=ctr.find(x=>(x.iface===p||x.iface===a[0])&&x.dir===dir&&x.cls===cl);const cm=mqcOf(c.d).cmaps?.[cl];
+    L.push('',`    Class-map: ${cl} (${cl==='class-default'?'match-any':cm?.any?'match-any':'match-all'})`,`      ${k?.pkts??0} packets, ${k?.bytes??0} bytes`,`      5 minute offered rate ${k?.rateBps??0}000 bps, drop rate ${k?.drops?Math.round((k.rateBps??0)*0.1):0}000 bps`,...(cl==='class-default'?['      Match: any ']:(cm?.match??[]).map(t=>`      Match: ${t.replace(/^dscp:/,'dscp ').replace(/^prec:/,'precedence ').replace(/^cos:/,'cos ').replace(/^acl:/,'access-group name ').replace(/^protocol:/,'protocol ').replace(/^any:$/,'any')}`)),
+     ...(a2.priorityKbps!==undefined||a2.priorityPct!==undefined?['      Queueing','      Strict Priority',`      Output Queue: Conversation 40`,`      Bandwidth ${a2.priorityPct!==undefined?a2.priorityPct+' (%)':a2.priorityKbps+' (kbps)'} Burst 25000 (Bytes)`,`      (pkts matched/bytes matched) ${k?.pkts??0}/${k?.bytes??0}`,`      (total drops/bytes drops) ${k?.drops??0}/0`]:[]),
+     ...(a2.bandwidthKbps!==undefined||a2.bandwidthPct!==undefined||a2.bandwidthRemainingPct!==undefined?['      Queueing',`      queue limit ${a2.queueLimit??64} packets`,`      (queue depth/total drops/no-buffer drops) 0/${k?.drops??0}/0`,`      bandwidth ${a2.bandwidthRemainingPct!==undefined?'remaining '+a2.bandwidthRemainingPct+'%':a2.bandwidthPct!==undefined?a2.bandwidthPct+'%':a2.bandwidthKbps+' kbps'}`]:[]),
+     ...(a2.police?['      police:',`          cir ${a2.police.cirBps} bps, bc ${a2.police.bcBytes??Math.round(a2.police.cirBps/32)} bytes`,`        conformed ${(k?.pkts??0)-(k?.drops??0)} packets; actions:`,'          transmit',`        exceeded ${k?.drops??0} packets; actions:`,`          ${a2.police.exceed==='set-dscp-transmit'?'set-dscp-transmit '+a2.police.exceedDscp:a2.police.exceed}`]:[]),
+     ...(a2.set?.dscp!==undefined?['      QoS Set',`        dscp ${a2.set.dscp}`,`          Marker statistics: Disabled`]:[]),...(a2.shape?[`      shape (average) cir ${a2.shape.averageBps}, bc ${Math.round(a2.shape.averageBps/250)}, be ${Math.round(a2.shape.averageBps/250)}`]:[]));}}
+  if(!ctr.length)L.push('','  (no traffic counters yet: send traffic through the interface to see matches)');return ok(L.join('\n'));})
+ .add('show mls qos',c=>ok(`QoS is ${(extOf(c.d) as NetExt&{qosMqc?:{mlsQos?:boolean}}).qosMqc?.mlsQos?'enabled':'disabled'}\nQoS ip packet dscp rewrite is enabled`))
+ .add('show mls qos interface <IF>',(c,a)=>{const p=resolveIf(c.d,a[0]);const t=p?(extOf(c.d).ifaces?.[p] as {trust?:string}|undefined)?.trust:undefined;return ok(`${p?longIf(c.d,p):a[0]}\ntrust state: ${t?'trust '+t:'not trusted'}\ntrust mode: ${t?'trust '+t:'not trusted'}\ntrust enabled flag: ena\nCOS override: dis\ndefault COS: 0`);});
 pmclassG.add('police rate <N> pps',(c,a)=>{const v=Number(a[0]);if(!(v>=1&&v<=2000000))return ok(caretFor(c,c.raw.lastIndexOf(a[0])));return pmc(c,x=>{x.pps=v;delete x.bps;});})
  .add('police <N> conform-action transmit exceed-action drop',(c,a)=>{const v=Number(a[0]);if(!(v>=8000))return ok('% Rate must be at least 8000 bps');return pmc(c,x=>{x.bps=v;delete x.pps;});})
  .add('police rate <N> bps',(c,a)=>pmc(c,x=>{x.bps=Number(a[0]);delete x.pps;}))
@@ -1290,10 +1352,14 @@ execG.add('show policy-map control-plane',c=>{const cp=(extOf(c.d) as NetExt&{co
  .add('show class-map',c=>ok(Object.entries(mqcOf(c.d).cmaps??{}).map(([k,v])=>[` Class Map ${v.any?'match-any':'match-all'} ${k} (id 1)`,...v.match.map(x=>`   Match ${x.startsWith('acl:')?`access-group name ${x.slice(4)}`:x.replace(':',' ')}`),''].join('\n')).join('\n')))
  .add('show policy-map',c=>ok(Object.entries(mqcOf(c.d).pmaps??{}).map(([k,v])=>[`  Policy Map ${k}`,...v.order.flatMap(cl=>[`    Class ${cl}`,...(v.classes[cl].pps!==undefined?[`      police rate ${v.classes[cl].pps} pps`]:v.classes[cl].bps!==undefined?[`      police cir ${v.classes[cl].bps}`]:[])])].join('\n')).join('\n\n')));
 function coppInject(d:Device,L:string[]){const x=extOf(d) as NetExt&{mqc?:Mqc;copp?:Copp};const f=flavorOf(d);if(f==='nxos'&&x.copp?.profile){const i=L.findIndex(l=>/^interface /.test(l));L.splice(i<0?L.length-1:i,0,`copp profile ${x.copp.profile}`,'');return;}
- if(f!=='ios')return;const blk:string[]=[];for(const [k,v] of Object.entries(x.mqc?.cmaps??{}))blk.push(`class-map ${v.any?'match-any':'match-all'} ${k}`,...v.match.map(m=>` match ${m.startsWith('acl:')?`access-group name ${m.slice(4)}`:m.startsWith('protocol:')?`protocol ${m.slice(9)}`:`ip dscp ${m.slice(5)}`}`),'!');
- for(const [k,v] of Object.entries(x.mqc?.pmaps??{}))blk.push(`policy-map ${k}`,...v.order.flatMap(cl=>[` class ${cl}`,...(v.classes[cl].pps!==undefined?[`  police rate ${v.classes[cl].pps} pps`]:v.classes[cl].bps!==undefined?[`  police ${v.classes[cl].bps} conform-action transmit exceed-action drop`]:[])]),'!');
+ if(f!=='ios')return;const blk:string[]=[];if((x as NetExt&{qosMqc?:{mlsQos?:boolean}}).qosMqc?.mlsQos)blk.push('mls qos','!');for(const [k,v] of Object.entries(x.mqc?.cmaps??{}))blk.push(`class-map ${v.any?'match-any':'match-all'} ${k}`,...v.match.map(m=>` match ${m.startsWith('acl:')?(/^\d+$/.test(m.slice(4))?`access-group ${m.slice(4)}`:`access-group name ${m.slice(4)}`):m.startsWith('protocol:')?`protocol ${m.slice(9)}`:m.startsWith('prec:')?`precedence ${m.slice(5)}`:m.startsWith('cos:')?`cos ${m.slice(4)}`:m==='any:'?'any':`dscp ${m.slice(5)}`}`),'!');
+ for(const [k,v] of Object.entries(x.mqc?.pmaps??{}))blk.push(`policy-map ${k}`,...v.order.flatMap(cl=>{const a=v.classes[cl];return [` class ${cl}`,...(a.pps!==undefined?[`  police rate ${a.pps} pps`]:a.bps!==undefined?[`  police ${a.bps} conform-action transmit exceed-action drop`]:[]),
+   ...(a.priorityPct!==undefined?[`  priority percent ${a.priorityPct}`]:a.priorityKbps!==undefined?[`  priority ${a.priorityKbps}`]:[]),...(a.bandwidthPct!==undefined?[`  bandwidth percent ${a.bandwidthPct}`]:a.bandwidthKbps!==undefined?[`  bandwidth ${a.bandwidthKbps}`]:a.bandwidthRemainingPct!==undefined?[`  bandwidth remaining percent ${a.bandwidthRemainingPct}`]:[]),
+   ...(a.police?[`  police cir ${a.police.cirBps}${a.police.bcBytes?` bc ${a.police.bcBytes}`:''}`,`   conform-action transmit`,`   exceed-action ${a.police.exceed==='set-dscp-transmit'?'set-dscp-transmit '+a.police.exceedDscp:a.police.exceed}`]:[]),...(a.set?.dscp!==undefined?[`  set dscp ${a.set.dscp}`]:[]),...(a.set?.cos!==undefined?[`  set cos ${a.set.cos}`]:[]),...(a.set?.precedence!==undefined?[`  set precedence ${a.set.precedence}`]:[]),...(a.shape?[`  shape average ${a.shape.averageBps}`]:[]),...(a.queueLimit?[`  queue-limit ${a.queueLimit} packets`]:[]),...(a.fairQueue?['  fair-queue']:[]),...(a.randomDetect?['  random-detect']:[])];}),'!');
  if(blk.length){const i=L.findIndex(l=>/^interface /.test(l));L.splice(i<0?L.length-1:i,0,...blk);}
- if(x.copp?.policy){const i=L.findIndex(l=>/^line /.test(l));L.splice(i<0?L.length-1:i,0,'control-plane',` service-policy input ${x.copp.policy}`,'!');}}
+ if(x.copp?.policy){const i=L.findIndex(l=>/^line /.test(l));L.splice(i<0?L.length-1:i,0,'control-plane',` service-policy input ${x.copp.policy}`,'!');}
+ const put=(hdr:string,o:{servicePolicy?:{in?:string;out?:string};trust?:string})=>{const add=[...(o.trust&&o.trust!=='none'?[` mls qos trust ${o.trust}`]:[]),...(o.servicePolicy?.in?[` service-policy input ${o.servicePolicy.in}`]:[]),...(o.servicePolicy?.out?[` service-policy output ${o.servicePolicy.out}`]:[])];if(!add.length)return;const i=L.findIndex(l=>l===hdr);if(i<0)return;let j=i+1;while(j<L.length&&/^ /.test(L[j]))j++;L.splice(j,0,...add);};
+ for(const p of ports(d)){const o=x.ifaces?.[p];if(o)put(`interface ${longIf(d,p)}`,o as never);}for(const [k,sv] of Object.entries(x.svis??{}))put(`interface Vlan${k}`,sv as never);}
 
 // ------------------------------------------------------------------ IOS-XE redundancy + StackWise Virtual (engine: rt.svl / svlState reads net.svl)
 type Svl={domain:number;links:string[];dad?:string[];priority?:number;switchNumber?:number;recoveryExclude?:string[];recoveryReloadDisable?:boolean;pagp?:{trust:number[]}};
@@ -1481,3 +1547,10 @@ confG.add('cdp run',c=>edit(c,n=>{delete (n as NetExt&{cdpRun?:boolean}).cdpRun;
 // ---- v34: IPv6, OSPFv3, RIP/RIPng, EIGRP, OSPF redistribution/areas (src/cli/v34.ts)
 const V34A:V34Api={confG,ifG,execG,xG,rtrG,edit,ok,caretFor,targets,ifc,sviKey,goto,cfgI,extOf,cliName,longIf,resolveIf,ports,linkUp,classful:(ip:string)=>{const o=Number(ip.split('.')[0]);const l=o<128?8:o<192?16:24;return netOf(ip,len2mask(l));},isIp,netOf,maskToWild:(m:string)=>m.split('.').map(x=>255-Number(x)).join('.')} as V34Api;
 registerV34(V34A);
+const L2A:L2Api={resolveRange:(d:Device,t:string)=>resolveRange(d,t).ports,confG,ifG,execG,xG,vlanG,edit,ok,caretFor,targets,ifc,sviKey,goto,cfgI,extOf,cliName,longIf,resolveIf,ports,linkUp,isIp,expandVlans:S.expandVlans,compress:S.compressVlans,fmtMac} as L2Api;
+registerL2(L2A);
+/** Real IOS features Network Atlas does not model: refused honestly instead of a misleading "did you mean". */
+const NOT_SIM:[RegExp,string][]=[[/^glbp\b/,'GLBP (use HSRP or VRRP)'],[/^router isis\b|^isis\b|^ip router isis\b/,'IS-IS'],[/^(ip flow|flow (exporter|monitor|record)|ip nbar)\b/,'NetFlow / NBAR'],[/^(ip multicast-routing|ip pim|ip igmp|ipv6 multicast-routing)\b/,'IP multicast (PIM/IGMP)'],
+ [/^(mpls|ip vrf|vrf definition .* rd)\b/,'MPLS / L3VPN'],[/^(zone security|zone-pair|zone-member|ip inspect)\b/,'IOS zone-based firewall / CBAC (use a firewall device or ACLs)'],[/^(dot1x|aaa authentication dot1x|authentication port-control|mab)\b/,'802.1X / MAB port authentication'],
+ [/^(ip nhrp|tunnel mode gre multipoint|crypto isakmp profile .* dmvpn)\b/,'DMVPN / NHRP'],[/^(ipv6 nat|nat64)\b/,'NAT64 / IPv6 NAT'],[/^(telephony-service|ephone|ephone-dn|dial-peer|voice)\b/,'CME / IP telephony'],[/^(frame-relay|encapsulation frame-relay)\b/,'Frame Relay'],[/^(ip wccp|ip sla responder)\b/,'WCCP / IP SLA responder'],[/^(crypto pki|crypto ca)\b/,'PKI certificate enrolment'],[/^(ip dhcp relay information|ip dhcp-client)\b/,'DHCP relay information / DHCP client options'],[/^(ip mobile|lisp|otv)\b/,'Mobile IP / LISP / OTV'],[/^(spanning-tree uplinkfast|spanning-tree backbonefast)\b/,'UplinkFast/BackboneFast (rapid-pvst converges without them)'],[/^(errdisable detect cause|udld)\b/,'UDLD']];
+function notSimulated(line:string):string|undefined{for(const [re,f] of NOT_SIM)if(re.test(line))return f;return undefined;}

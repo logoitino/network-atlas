@@ -1,13 +1,15 @@
-import {useEffect,useState} from 'react';
-import type {PduKind,SimEvent} from '../net/types';
+import {useEffect,useRef,useState} from 'react';
+import type {SimEvent} from '../net/types';
 
 /** One user-created PDU (Packet Tracer's PDU list row). `info` is the application's own verdict ("TCP RST (port 80 closed)"). */
 export type PduRecord={pending?:boolean;id:number;src:string;dst:string;srcName:string;dstName:string;kind:string;ok:boolean;time:string;events:SimEvent[];output:string[];info?:string;color?:string;periodic?:number;fire?:()=>void};
 /** What a desktop app / CLI command reports about its own request: carried to the PDU list and the status line. */
 export type AppMeta={src?:string;dst?:string;app?:string;ok?:boolean;summary?:string};
 /** v34 (P0-1): every PduKind is filterable, grouped like a learner thinks about them; all start visible. */
-export const KIND_GROUPS:[string,PduKind[]][]=[['L2',['ARP','STP','LLDP','LACP']],['L3',['ICMP','DHCP','DNS']],['Routing',['OSPF','BGP']],['Apps',['TCP','UDP','HTTP','HTTPS','SSH','TELNET','FTP','TFTP','NTP','SNMP','SYSLOG']],['Security',['IKE','ESP','WireGuard']],['HA',['HSRP','VRRP','HA']]];
-const KINDS:PduKind[]=KIND_GROUPS.flatMap(([,k])=>k);
+// Kinds are listed by name (a TS union can't be enumerated at runtime); kinds the engine adds later still appear in an
+// automatic "Other" group as soon as an event carries them, and start visible.
+export const KIND_GROUPS:[string,string[]][]=[['L2',['ARP','STP','LLDP','LACP','VTP','PPP','PPPoE']],['L3',['ICMP','ICMPv6','NDP','DHCP','DHCPv6','DNS']],['Routing',['OSPF','OSPFv3','BGP','RIP','EIGRP']],['Apps',['TCP','UDP','HTTP','HTTPS','SSH','TELNET','FTP','TFTP','NTP','SNMP','SYSLOG','SMTP','POP3']],['Security',['IKE','ESP','WireGuard','RADIUS','TACACS']],['HA',['HSRP','VRRP','HA']]];
+const KINDS:string[]=KIND_GROUPS.flatMap(([,k])=>k);
 export const PDU_COLOR:Record<string,string>={ARP:'#e0a400',ICMP:'#d9479a',DHCP:'#2f9e6a',STP:'#6b7c84',OSPF:'#7a4fd0',BGP:'#a35a1f',LLDP:'#4a7ab0',DNS:'#1f8fb8',LACP:'#5b6f2a',TCP:'#3b5bdb',UDP:'#5c7cfa',HTTP:'#0b7285',HTTPS:'#087f5b',SSH:'#495057',TELNET:'#868e96',FTP:'#9c36b5',TFTP:'#ae3ec9',NTP:'#1098ad',SNMP:'#e8590c',SYSLOG:'#c92a2a',IKE:'#5f3dc4',ESP:'#7048e8',WireGuard:'#88171a',HSRP:'#d6336c',VRRP:'#a61e4d',HA:'#c2255c'};
 
 /** Bottom-right mode switch + scenario list (Packet Tracer's Realtime/Simulation corner). */
@@ -35,14 +37,16 @@ export function PduList({pdus,selected,onSelect,onDelete,onClear,onOpen}:{pdus:P
 
 /** Simulation panel: event list, play/step controls, protocol filters, PDU detail. */
 export function SimPanel({events,names,cursor,setCursor,playing,setPlaying,onClose,onReset}:{events:SimEvent[];names:(id:string)=>string;cursor:number;setCursor:(n:number)=>void;playing:boolean;setPlaying:(b:boolean)=>void;onClose:()=>void;onReset:()=>void}){
- const [filters,setFilters]=useState<Set<string>>(()=>new Set(KINDS));
+ const [filters,setFilters]=useState<Set<string>>(()=>new Set(KINDS)),seenOther=useRef(new Set<string>());
  const [detail,setDetail]=useState<SimEvent|null>(null);
  const [speed,setSpeed]=useState(700);
  // Like Packet Tracer, the list grows as frames are captured — future events (and the outcome) stay hidden.
  const seen=events.slice(0,Math.max(0,cursor+1));
  // the event under the cursor is never filtered away; everything else follows the filters, and the hidden count is shown
  const shown=seen.filter((e,i)=>i===cursor||filters.has(e.kind)),hidden=seen.length-shown.length;
- const present=new Set(events.map(e=>e.kind));
+ const present=new Set(events.map(e=>e.kind as string)),other=[...present].filter(k=>!KINDS.includes(k));
+ const groups:[string,string[]][]=other.length?[...KIND_GROUPS,['Other',other]]:KIND_GROUPS;
+ useEffect(()=>{if(other.length)setFilters(f=>{const miss=other.filter(k=>!seenOther.current.has(k));if(!miss.length)return f;for(const k of miss)seenOther.current.add(k);return new Set([...f,...miss]);});},[other.join(',')]);
  useEffect(()=>{if(!playing)return;if(cursor>=events.length-1){setPlaying(false);return;}const t=window.setTimeout(()=>setCursor(cursor+1),speed);return()=>window.clearTimeout(t);},[playing,cursor,events.length,speed]);
  useEffect(()=>{document.querySelector('.sim-events tr[aria-current=true]')?.scrollIntoView({block:'nearest'});},[cursor]);
  return <section className="sim-panel" aria-label="Simulation panel">
@@ -58,8 +62,8 @@ export function SimPanel({events,names,cursor,setCursor,playing,setPlaying,onClo
    <button className="sim-close" onClick={onClose} aria-label="Close simulation panel">×</button>
   </header>
   <div className="sim-filters" role="group" aria-label="Event filters">
-   <span className="sim-fbtns"><button type="button" onClick={()=>setFilters(new Set(KINDS))}>Show all</button><button type="button" onClick={()=>setFilters(new Set())}>Show none</button>{hidden>0&&<em className="sim-hidden" role="status">{hidden} hidden by filters</em>}</span>
-   {KIND_GROUPS.map(([g,ks])=><fieldset key={g} className="sim-fgroup"><legend><button type="button" title={`Toggle all ${g}`} onClick={()=>{const n=new Set(filters),on=ks.every(k=>n.has(k));for(const k of ks)if(on)n.delete(k);else n.add(k);setFilters(n);}}>{g}</button></legend>
+   <span className="sim-fbtns"><button type="button" onClick={()=>setFilters(new Set([...KINDS,...other]))}>Show all</button><button type="button" onClick={()=>setFilters(new Set())}>Show none</button>{hidden>0&&<em className="sim-hidden" aria-live="polite">{hidden} hidden by filters</em>}</span>
+   {groups.map(([g,ks])=><fieldset key={g} className="sim-fgroup"><legend><button type="button" title={`Toggle all ${g}`} onClick={()=>{const n=new Set(filters),on=ks.every(k=>n.has(k));for(const k of ks)if(on)n.delete(k);else n.add(k);setFilters(n);}}>{g}</button></legend>
     {ks.map(k=><label key={k} className={present.has(k)?'has':''} style={{['--c' as string]:PDU_COLOR[k]}}><input type="checkbox" checked={filters.has(k)} onChange={e=>{const n=new Set(filters);if(e.target.checked)n.add(k);else n.delete(k);setFilters(n);}}/>{k}</label>)}</fieldset>)}
   </div>
   <div className="sim-events-wrap">

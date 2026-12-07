@@ -83,3 +83,20 @@ test('feature registry: one source of truth (export, PortSettings, CLI message)'
  assert.ok(!limitationLines().some(l=>/first-hop|HSRP|high availability|roaming/i.test(l)),'nothing simulated is listed as a limitation');
  assert.match(statusLine('l2'),/simulated in Network Atlas\.$/);
 });
+
+test('File menu items: PT XML import/export present; .pkt/.pka disabled (no decoder shipped)',async()=>{
+ const {interopMenu,summary}=await import('../src/interop/menu.ts');const ctx={board:planNetwork(defaultRequest('home')).board,replace:()=>{},note:()=>{}};
+ const im=interopMenu('import',ctx),ex=interopMenu('export',ctx);const lab=(xs:typeof im)=>xs.filter(x=>x!=='-').map(x=>(x as {label:string;disabled?:boolean}));
+ assert.ok(lab(im).some(x=>/Packet Tracer XML/.test(x.label)&&!x.disabled));assert.ok(lab(ex).some(x=>/Packet Tracer XML/.test(x.label)&&!x.disabled));
+ assert.ok(lab(im).some(x=>/\.pkt/.test(x.label)&&x.disabled)&&lab(ex).some(x=>/\.pkt/.test(x.label)&&x.disabled),'encrypted formats are placeholders only');
+ assert.match(summary(importPtXml(fx('branch-lab.xml')).report),/devices \(\d+ substituted\), \d+ links \(1 dropped\), \d+ config lines applied/);
+});
+
+test('CLI replay coverage of our own exports: every planner tier re-imports with ≥ 99 % of config lines applied',()=>{
+ for(const t of ['home','small-business','commercial','enterprise','data-center'] as const){
+  const b=planNetwork(defaultRequest(t)).board,r=importPtXml(exportPtXml(b).xml).report;
+  const ap=r.config.reduce((a,c)=>a+c.applied,0),bad=r.config.filter(c=>c.applied>0).reduce((a,c)=>a+c.notSimulated.length,0);
+  assert.ok(ap===0||ap/(ap+bad)>=0.99,`${t}: ${ap} applied, ${bad} refused — ${r.config.flatMap(c=>c.notSimulated.map(x=>`${c.device}: ${x.line}`)).slice(0,3).join('; ')}`);
+  assert.equal(r.devices.filter(d=>d.match!=='exact').length,0,`${t}: our own models re-import exactly`);
+ }
+});

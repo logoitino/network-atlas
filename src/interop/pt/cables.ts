@@ -2,13 +2,15 @@
    e.g. eStraightThrough / Copper Straight-Through / straight), so the mapping is forgiving. */
 import type {CableType} from '../../cabling.ts';
 
-export type CableMap={type?:CableType;status:'exact'|'replaced'|'dropped';note?:string};
+export type CableMap={type?:CableType;/** Further candidates tried in order when the ports do not take `type` (fibre: OM4, OS2, MPO, DAC …). */alt?:CableType[];status:'exact'|'replaced'|'dropped';note?:string};
+const FIBRE_ALT:CableType[]=['os2-lc-lc','om3-lc-lc','os2-sc-apc','mpo12-om4','mpo12-os2','qsfp28-dac','sfp28-dac','qsfpdd-dac'];
 /** PT cable → our cable. Serial / phone / coax / octal / USB links have no simulated equivalent yet (placeholder: dropped). */
-export function mapPtCable(pt:string):CableMap{
+export function mapPtCable(pt:string,atlas?:string):CableMap{
+ if(atlas&&/^[a-z0-9-]+$/.test(atlas)){const base=mapPtCable(pt);if(base.status!=='dropped'||/console/.test(atlas))return {type:atlas as CableType,alt:[...(base.type?[base.type]:[]),...(base.alt??[])],status:'exact'};}
  const k=pt.toLowerCase().replace(/[^a-z]/g,'');
  if(/straight|copper$|^ecopper$|auto/.test(k)&&!/cross/.test(k))return {type:'cat6-ethernet',status:'replaced',note:'Copper straight-through → Cat6 (auto-MDIX)'};
  if(/cross/.test(k))return {type:'cat6-ethernet',status:'replaced',note:'Copper cross-over → Cat6 (every modelled port is auto-MDIX)'};
- if(/fib|fiber|fibre|optic/.test(k))return {type:'om4-lc-lc',status:'replaced',note:'Fibre → OM4 LC duplex multimode'};
+ if(/fib|fiber|fibre|optic/.test(k))return {type:'om4-lc-lc',alt:FIBRE_ALT,status:'replaced',note:'Fibre → OM4 LC duplex multimode (single-mode / MPO / DAC when the ports need it)'};
  if(/console|rollover/.test(k))return {type:'console-rollover',status:'exact',note:'Console rollover cable'};
  if(/serial|dce|dte/.test(k))return {status:'dropped',note:'Serial WAN link: not simulated in Network Atlas (no serial interfaces) — reconnect with Ethernet or fibre.'};
  if(/phone/.test(k))return {status:'dropped',note:'Telephone (RJ-11) cable: not simulated.'};

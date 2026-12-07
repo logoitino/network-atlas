@@ -22,6 +22,7 @@ import type {NetRuntime,NetConfig,IfaceCfg} from './types.ts';
 import {buildCtx,deliver,ifName,isHostDev,isRouterDev,isL2Port,nativeOf,egressTag,stpOff,hostAddressOf,ospfArea,isPassive,BCAST,type Ctx,type L3If,type Link} from './topology.ts';
 import {ifExtra} from './features.ts';
 import {wifiAssociations,revFps} from './topology.ts';
+import {v6Of} from './ipv6.ts';
 import {portMaxRate} from '../portTelemetry.ts';
 import {physicalPortForSlot} from '../physicalPorts.ts';
 import {simulateTraffic,type Flow} from './traffic.ts';
@@ -259,6 +260,11 @@ for(const d of board.devices){const p=poeFromPlan(c,d);if(p&&p.used>p.budget)add
   for(const t of ipsecOf(d)){if(t.shutdown)continue;const m=tunnelCfgMatch(board,d,t);const why=m.reason??(lookupRoute(c,d,t.peer)?undefined:`no route to the peer ${t.peer}`);
    if(why)add({id:`vpn:down:${d.id}:${t.name}`,severity:'error',area:'l3',title:`${d.name}: IPsec tunnel ${t.name} to ${t.peer} is down`,detail:`${why}. Traffic for ${t.remoteNets.map(n=>`${n.prefix}/${maskLen(n.mask)}`).join(', ')||'the tunnel'} is dropped rather than sent in clear text.`,devices:[d.id,...(m.peerDev?[m.peerDev.id]:[])],learn:'IKE phase 1 (IKE SA) needs the same version, proposal (encryption/hash/DH) and pre-shared key on both peers; phase 2 (ESP) needs matching transforms, PFS group and mirrored traffic selectors.'});}
   for(const w of wgOf(d))for(const pe of w.peers){const m=wgMatch(board,d,w,pe);if(m.reason)add({id:`vpn:wg:${d.id}:${w.iface}:${pe.publicKey.slice(0,12)}`,severity:'error',area:'l3',title:`${d.name}: WireGuard peer ${pe.name??pe.publicKey.slice(0,8)+'…'} on ${w.iface} has no handshake`,detail:m.reason,devices:[d.id,...(m.peerDev?[m.peerDev.id]:[])],learn:'Each WireGuard peer lists the other\'s public key; at least one side needs the other\'s endpoint (IP:port), and allowed-ips decide which inner sources are accepted and which destinations are routed into the tunnel.'});}}
+ yield 'IPv6';
+ // ---------- IPv6: duplicate addresses (DAD), OSPFv3 / EIGRPv6 without a router-id, routing configured without ipv6 unicast-routing
+ {const p6=v6Of(c).problems;for(const [k,x] of p6.entries()){const dv=board.devices.find(d=>d.id===x.dev);if(!dv)continue;const dup=/DUPLICATE/.test(x.msg);
+   add({id:`l3:ipv6:${x.dev}:${k}`,severity:dup||/not forward/.test(x.msg)?'error':'warning',area:'l3',title:`${dv.name}: ${dup?'duplicate IPv6 address (DAD failed)':/router-id/.test(x.msg)?'IPv6 routing process has no router-id':/unicast-routing/.test(x.msg)?'IPv6 routing configured but ipv6 unicast-routing is off':'IPv6 configuration problem'}`,detail:x.msg,devices:[dv.id],
+    learn:dup?'Duplicate Address Detection: before using an address the interface sends a neighbor solicitation for it; an answer means another node owns it, so the address stays unused.':/router-id/.test(x.msg)?'OSPFv3 and EIGRPv6 identify routers by a 32-bit router ID taken from an IPv4 address; an IPv6-only router needs `router-id A.B.C.D` (or `eigrp router-id`).':'Without `ipv6 unicast-routing` a Cisco router neither forwards IPv6 packets nor sends router advertisements, so hosts get no SLAAC prefix or default gateway.'});}}
  yield 'mystery faults';
  // ---------- mystery faults (Failure lab): symptoms + detection only; findings that would name the cause are withheld
  for(const f of faultsOf(board).filter(x=>x.hidden)){const cb=f.target.cable?board.cables.find(k=>k.id===f.target.cable):undefined;

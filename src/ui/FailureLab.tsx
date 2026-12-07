@@ -34,7 +34,8 @@ export function FailureLab({board,onChange,onFocus,onClose}:{board:Board;onChang
      {reveal&&!isHidden(myst as {hidden?:boolean})&&<p className={guess===myst.cause?'fl-ok':'fl-bad'}>{guess===myst.cause?'✓ Correct — ':guess?'✕ Not quite — ':''}it was <b>{catalogEntry(myst.cause).title}</b>. {catalogEntry(myst.cause).fix}</p>}</div>}
     {active.length===0&&<p className="fine">Nothing is broken. Inject a cause, or try a mystery fault.</p>}
     <ul>{active.map(f=>{const e=catalogEntry(f.cause),hidden=isHidden(f as {hidden?:boolean}),d=detectFor(board,f);const fd=focusOf(f.target);return <li key={f.id}><div><b>{hidden?'Mystery fault':e.title}</b>{!hidden&&<small> · {LAYER[e.layer]}</small>}</div>
-     {!hidden&&<p className="fine">Detect on {d.vendor}: {d.commands.map((c,i)=><code key={i}>{c}</code>)}</p>}
+     {!hidden&&d.commands.length>0&&<p className="fine">Detect on {d.vendor}: {d.commands.map((c,i)=><code key={i}>{c}</code>)}</p>}
+     {!hidden&&d.realGear.length>0&&<div className="fl-realgear"><small>On real gear (not simulated here — read only):</small><ul>{d.realGear.map((c,i)=><li key={i}><code>{c}</code></li>)}</ul></div>}
      <div className="lg-actions">{fd&&!hidden&&<button onClick={()=>onFocus(fd)}>Show</button>}<button onClick={()=>{onChange(clearFault(board,f.id),`Fixed: ${e.title}`);if(f.id===mystery)setMystery(null);}}>Fix it</button></div></li>;})}</ul>
    </div>
   </div>
