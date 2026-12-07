@@ -9,7 +9,9 @@ export function quickCommands(d:Device,port?:string):{label:string;cmd:string}[]
  let q:{label:string;cmd:string}[]=[];try{q=vendorQuickCommands(completeFlavorOf(d),d);}catch{q=[];}
  if(!q.length)q=localQuickCommands(d);
  const f=flavorOf(d);const detail=port&&['ios','nxos','eos','junos','aruba'].includes(f)?[{label:`${port} detail`,cmd:f==='aruba'?`show interface ${port}`:`show interfaces ${port}`}]:[];
- return [...q.slice(0,1),...detail,...q.slice(1)].filter((x,i,a)=>a.findIndex(y=>y.cmd===x.cmd)===i);
+ // optics telemetry stays one click away on gear with cages (the engine list may leave it out)
+ const dom=['ios','nxos','eos'].includes(f)&&!q.some(x=>/transceiver/.test(x.cmd))?[{label:'Optics DOM',cmd:'show interfaces transceiver'}]:[];
+ return [...q.slice(0,1),...detail,...q.slice(1),...dom].filter((x,i,a)=>a.findIndex(y=>y.cmd===x.cmd)===i);
 }
 /** fallback when the engine has no list for a flavor */
 function localQuickCommands(d:Device,port?:string):{label:string;cmd:string}[]{
