@@ -1,6 +1,28 @@
-# Network Atlas v34.1 · Quick toolbar verified clear of devices with the dock open
+# Network Atlas v35 · A CLI that works on every device, with correct firmware and real upgrades
 
 Offline TypeScript / React / Three.js networking practice. The Network Builder and Data Center share a locally saved lab; the separate Guided Exercises still teach uplink and VLAN fault repair. No real device, vendor OS, or production network is contacted.
+
+## v35 — CLI and firmware
+
+- **Terminal behaviour (inspector CLI and dock Console):**
+  - Typing: Enter on an empty line answers `[confirm]`/setup prompts; the cursor is in the command box on open.
+  - Pasted configs run line by line, plus a "Paste config…" block.
+  - Tab completion replaces only the last word, cycles, and lists on double Tab, on every vendor.
+  - `--More--` paging follows `terminal length`; the log keeps 5,000 lines; quick commands are vendor-correct.
+  - The dock Console keeps a session per device.
+- **Correct firmware per model (src/cli/firmware.ts):**
+  - Real image file, version, train and feature set for each model: C9200 lite vs C9300 universal, NX-OS nxos64-cs, EOS trains, Junos per platform (EX4300 tops out at 21.4), AOS-CX trains per family, FortiOS, FortiSwitchOS, PAN-OS, FTD, Cumulus, FBOSS, AP and Opengear.
+  - The boot log, `show version`, `dir`, `show boot` and install state agree; uptime resets on reload.
+- **Real upgrade workflows:**
+  - IOS-XE install mode (add/activate/commit/rollback) and bundle mode (`boot system`); NX-OS `install all`; EOS `boot system`; Junos `request system software add`; AOS-CX primary/secondary banks; FortiOS `execute restore image`; PAN-OS download/install; Cumulus `nv action fetch/install`.
+  - Transfers go over the simulated network to a server's TFTP/FTP files, with `verify /md5`. Servers can hold published firmware images (Services ▸ Add firmware image…).
+  - Platform and train compatibility checks.
+- **Management plane:** device-originated traffic uses the management port and management VRF (Mgmt-vrf, management, MGMT, mgmt_junos, Cumulus eth0), with vendor-correct VRF options on transfers and `ip tftp source-interface`.
+- **More CLIs and fixes:**
+  - Opengear CM8148 console server (`ogcli`, `pmshell`): a serial port cabled to a device's console opens that device's real console, with baud-rate mismatch realism.
+  - Controller-managed CW9166I guidance; AOS-10 AP-635 running-config.
+  - Console AAA logout returns to the login prompt.
+  - Clean CLI port names across the catalog (Arista 710P, QFX5120, FPR1140, APs, Juniper rear ports); FTD `show conn`; NVUE RIB.
 
 ## v34.1 — refinement
 

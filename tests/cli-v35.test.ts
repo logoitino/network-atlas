@@ -55,3 +55,14 @@ test('Opengear CM8148: ogcli ports, baud mismatch garbles, pmshell bridges a cab
  assert.match(runLiveCli(b,og.id,{mode:'exec',port:''},'pmshell -l port07',rt).output,/nothing is cabled to Serial 7/);
  const pf=runLiveCli(b,og.id,{mode:'exec',port:''},'ogcli get physifs',rt).output;for(const n of ['net1','net2','net3','net4'])assert.match(pf,new RegExp(`device="${n}"`));assert.match(pf,/physifs\[2\]\.description="SFP 1G uplink"/);assert.match(runLiveCli(b,og.id,{mode:'exec',port:''},'ifconfig',rt).output,/^net4: [\s\S]*SFP/m);
 });
+
+test('quick-command backends: FTD show conn lists the engine sessions; NVUE nv show vrf default router rib ipv4 route; NX-OS chip is show port-channel summary',()=>{
+ const rt=newRt();const f=board([dev('firewall','f','FW','fpr-1140')]);const fd=f.devices[0];
+ const fake=Object.assign(Object.create(rt),{fwSessions:()=>[{dev:fd.id,proto:'tcp',src:'10.1.1.20',dst:'93.184.216.34',sport:51514,dport:443,ingress:'Cu2',t:Date.now()-5000,fp:'',acl:''}]});
+ const c=runLiveCli(f,fd.id,consoleStartCli(fd),'show conn',fake).output;assert.match(c,/^1 in use, 1 most used/);assert.match(c,/TCP outside  93\.184\.216\.34:443 inside  10\.1\.1\.20:51514, idle 0:00:0\d, bytes \d+, flags UIO N1/);
+ assert.match(runLiveCli(f,fd.id,consoleStartCli(fd),'show conn count',rt).output,/^0 in use/);
+ let n=board([dev('switch','n','LEAF','sn5600')]);n=cli(n,'n',['nv set interface swp1 ip address 10.5.5.1/24','nv set interface eth0 ip address 192.168.200.10/24','nv set vrf mgmt router static 0.0.0.0/0 via 192.168.200.1','nv config apply'],rt).b;
+ const r=runLiveCli(n,'n',{mode:'exec',port:''},'nv show vrf default router rib ipv4 route',rt).output;assert.match(r,/^Route\s+Protocol\s+Distance/m);
+ assert.match(runLiveCli(n,'n',{mode:'exec',port:''},'nv show vrf mgmt router rib ipv4 route',rt).output,/0\.0\.0\.0\/0\s+static\s+1\s+192\.168\.200\.1/);
+ assert.ok(quickCommands('nxos').some(q=>q.cmd==='show port-channel summary'));assert.ok(!quickCommands('nxos').some(q=>/vpc/.test(q.cmd)));
+});
