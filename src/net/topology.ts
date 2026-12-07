@@ -38,7 +38,7 @@ import {macFor,portMaxRate} from '../portTelemetry.ts';
 import {realPortName} from '../references.ts';
 import type {PduKind,RouteEntry,SimEvent,StpPortRole,StpResult} from './types.ts';
 import {isIp,ip2n,n2ip,netOf,sameNet,wildcardMatch,maskLen,defaultMask} from './ip.ts';
-import {type7Decode} from '../cli/common.ts';
+import {type7Decode,flavorOf as cliFlavor} from '../cli/common.ts';
 import {runRip,runEigrp,eigrpIfDefaults} from './dv.ts';
 import {headers,type Pdu} from './pdu.ts';
 import {limitsOf,poePlan,copperCap,specVersion,type PoeGrant} from './limits.ts';
@@ -377,7 +377,19 @@ export function fhrpSplits(b:Board):{vip:string;group:string;devices:string[];wh
   out.push({vip,group:g,devices:l.map(x=>x.dev),why});}return out;}
 /** The dedicated management Ethernet port (board port name) and its CLI name per platform. */
 export const MGMT_PORT='Mgmt0';
-export function mgmtIfName(d:Device):string{const f=flavorOf(d) as string;return f==='nxos'?'mgmt0':f==='eos'?'Management1':f==='junos'?'em0':f==='cumulus'||f==='sonic'||f==='fboss'?'eth0':f==='aoscx'?'mgmt':f==='ios'?(d.kind==='switch'?'GigabitEthernet0/0':'GigabitEthernet0'):'mgmt0';}
+/** Management port settings: `net.mgmt` (IOS/NX-OS/EOS/Junos/AOS-CX CLIs) or the Mgmt0 slot in `ifaces` (NVUE `nv set interface eth0 ip address`,
+    `… ip gateway`). Disabled port = shutdown. */
+export function mgmtCfg(d:Device):{ip?:string;mask?:string;gateway?:string;shutdown?:boolean;vrf?:string}|undefined{const n=d.net;if(!n)return;
+ const m=(n as {mgmt?:{ip?:string;mask?:string;gateway?:string;shutdown?:boolean;vrf?:string}}).mgmt;const f=n.ifaces?.[MGMT_PORT] as {ip?:string;mask?:string;gateway?:string}|undefined;
+ if(!m&&!f?.ip)return;return {...(f?.ip?{ip:f.ip,mask:f.mask}:{}),...(f?.gateway?{gateway:f.gateway}:{}),...m,...(d.disabled.includes(MGMT_PORT)?{shutdown:true}:{})};}
+/** Is the management port in its own VRF? Yes by default — IOS-XE Mgmt-vrf, NX-OS vrf management, AOS-CX vrf mgmt, Cumulus/SONiC
+    mgmt VRF, and the designed separation on Junos (management-instance mgmt_junos) and EOS (vrf MGMT). `net.mgmt.vrf: 'default'`
+    puts it in the global table (Junos em0/fxp0 without mgmt_junos, EOS Management1 without a VRF): then its gateway becomes the
+    last-resort route of the whole device — the classic leak that drags data-plane traffic into the management network. */
+export function mgmtInVrf(d:Device):boolean{const v=mgmtCfg(d)?.vrf;return !(v!==undefined&&/^(default|global|inet\.0)$/i.test(v));}
+/** Linux NOSes whose system services (image fetch, NTP, syslog, DNS, SSH client) run in the mgmt VRF by default */
+export const mgmtVrfServices=(d:Device)=>['cumulus','sonic','nvos','nvue'].includes(cliFlavor(d) as string);
+export function mgmtIfName(d:Device):string{const f=cliFlavor(d) as string;return f==='nxos'?'mgmt0':f==='eos'?'Management1':f==='junos'?(/^mx/.test(String(d.reference??d.modelKey))?'fxp0':'em0'):f==='cumulus'||f==='sonic'||f==='fboss'||f==='nvue'||f==='nvos'?'eth0':f==='aruba'?'mgmt':f==='panos'?'mgt':f==='aoscx'?'mgmt':f==='ios'?(d.kind==='switch'?'GigabitEthernet0/0':'GigabitEthernet0'):'mgmt0';}
 export function haRoles(b:Board,linkUp:(d:Device,p:string)=>boolean):Map<string,HaRole>{const out=new Map<string,HaRole>(),groups=new Map<string,Device[]>();
  for(const d of b.devices){const h=d.net?.ha as HaCfg|undefined;if(h?.group&&h.mode==='active-passive')groups.set(h.group,[...(groups.get(h.group)??[]),d]);}
  for(const [g,ms] of groups){const cfg=(d:Device)=>d.net!.ha as HaCfg;const pickup=(d:Device)=>cfg(d).sessionPickup??(cfg(d).vendor==='unifi'||(cfg(d).vendor==='panos'&&cfg(d).hbPorts.length>=2));
@@ -439,8 +451,8 @@ function buildIfs(b:Board,peer:Ctx['peer']){
   const vmac=proto==='vrrp'?'00:00:5e:00:01:'+gn.toString(16).padStart(2,'0').slice(-2):ver==='2'?'00:00:0c:9f:f'+(gn>>8&15).toString(16)+':'+(gn&255).toString(16).padStart(2,'0'):'00:00:0c:07:ac:'+gn.toString(16).padStart(2,'0').slice(-2);
   out.get(win.i.dev.id)!.push({...win.i,key:win.i.key+'#hsrp'+g+'.'+proto+ver,ip:vip,mac:vmac,vip:true,helper:undefined});}
  // Out-of-band management port (mgmt0 / Management1 / GigabitEthernet0/0 / em0) in its own management VRF
- for(const d of b.devices){const m=(d.net as {mgmt?:{ip?:string;mask?:string;shutdown?:boolean}}|undefined)?.mgmt;if(!m||!isIp(m.ip)||!isIp(m.mask))continue;const l=out.get(d.id);if(!l)continue;
-  l.push({key:pk(d.id,MGMT_PORT),dev:d,name:mgmtIfName(d),kind:'phys',port:MGMT_PORT,ip:m.ip,mask:m.mask,mac:macFor(d.id,MGMT_PORT),up:deviceOnline(d)&&!m.shutdown&&linkUp(d,MGMT_PORT),admin:!m.shutdown,speed:1000,method:'manual',vrf:'management'});}
+ for(const d of b.devices){const m=mgmtCfg(d);if(!m||!isIp(m.ip)||!isIp(m.mask))continue;const l=out.get(d.id);if(!l)continue;
+  l.push({key:pk(d.id,MGMT_PORT),dev:d,name:mgmtIfName(d),kind:'phys',port:MGMT_PORT,ip:m.ip,mask:m.mask,mac:macFor(d.id,MGMT_PORT),up:deviceOnline(d)&&!m.shutdown&&linkUp(d,MGMT_PORT),admin:!m.shutdown,speed:1000,method:'manual',...(mgmtInVrf(d)?{vrf:'management'}:{})});}
  // HA clusters (FortiGate FGCP, PAN-OS active/passive, UniFi Shadow Mode): only the active member forwards; the passive
  // keeps its data interfaces silent (no ARP, no routing) until it takes over
  for(const [dev,st] of haRoles(b,linkUp))if(st.role==='passive'){const l=out.get(dev);if(l)for(const i of l)if(!(i.port&&st.hb.includes(i.port))&&i.kind!=='loop')i.up=false;}
@@ -1004,6 +1016,7 @@ function buildRouting(c:Ctx){
    let added=true;const done=new Set<number>();
    while(added){added=false;todo.forEach((s,i)=>{if(done.has(i))return;const pfx=netOf(s.prefix,s.mask);const iface=viaIf(list.filter(r=>!(r.prefix===pfx&&r.mask===s.mask&&r.code!=='C')),s.nextHop);if(!iface)return;
     list.push({code:s.prefix==='0.0.0.0'&&s.mask==='0.0.0.0'?'S*':'S',prefix:pfx,mask:s.mask,nextHop:s.nextHop,iface,ad:s.ad??1,metric:0});done.add(i);added=true;});}}
+  {const m=mgmtCfg(d);if(m&&!mgmtInVrf(d)&&isIp(m.gateway)&&!isHostDev(d)){const iface=viaIf(list,m.gateway!);if(iface&&!list.some(r=>r.prefix==='0.0.0.0'&&r.mask==='0.0.0.0'))list.push({code:'S*',prefix:'0.0.0.0',mask:'0.0.0.0',nextHop:m.gateway,iface,ad:254,metric:0});}} /* management port in the default table (Junos em0/fxp0, EOS Management1, FBOSS eth0): its gateway is the last-resort route */
   if(d.kind==='switch'&&!isRouterDev(d)&&isIp(d.net?.defaultGateway)){const iface=viaIf(list,d.net!.defaultGateway!);if(iface)list.push({code:'S*',prefix:'0.0.0.0',mask:'0.0.0.0',nextHop:d.net!.defaultGateway!,iface,ad:1,metric:0});}
   pre.set(d.id,list);
  }
@@ -1068,7 +1081,7 @@ function buildRouting(c:Ctx){
 }
 /** Longest-prefix match; equal-cost paths are chosen per flow by a deterministic hash of src/dst. */
 /** Management VRF table: the mgmt port's connected subnet + its default gateway (nothing leaks from the global table). */
-export function vrfRib(c:Ctx,d:Device,vrf:string):RouteEntry[]{const out:RouteEntry[]=[];const m=(d.net as {mgmt?:{gateway?:string}}|undefined)?.mgmt;
+export function vrfRib(c:Ctx,d:Device,vrf:string):RouteEntry[]{const out:RouteEntry[]=[];const m=mgmtCfg(d);
  for(const i of c.ifs.get(d.id)??[]){if(i.vrf!==vrf||!i.up||!i.ip||!i.mask)continue;out.push({code:'C',prefix:netOf(i.ip,i.mask),mask:i.mask,iface:i.name,ad:0,metric:0},{code:'L',prefix:i.ip,mask:'255.255.255.255',iface:i.name,ad:0,metric:0});
   if(isIp(m?.gateway)&&sameNet(m!.gateway!,i.ip,i.mask))out.push({code:'S*',prefix:'0.0.0.0',mask:'0.0.0.0',nextHop:m!.gateway,iface:i.name,ad:1,metric:0});}
  return out;}

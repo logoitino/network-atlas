@@ -59,8 +59,8 @@ test('Junos, AOS-CX, FortiOS, PAN-OS, Cumulus: vendor upgrade workflows end in t
  // PAN-OS without internet: honest error
  let p=lab('pa-3220','firewall','Cu1');assert.match(run(p.b,p.rt,'x',['request system software check'],{mode:'exec',port:''}).out,/Failed to check upgrade info/);
  // Cumulus
- /* Cumulus: the engine does not route device-originated traffic out of eth0 (mgmt VRF) yet, so the TFTP leg is stubbed here; the transfer path itself is covered above */
- let c=lab('sn5600','switch','eth0');const cimg=imagesFor(c.b.devices[0])[0].file;b=offer(c.b,[cimg]);const crt=Object.assign(Object.create(c.rt),{request:()=>({ok:true,app:{ok:true,summary:'TFTP ok'}})});
+ /* Cumulus: eth0 lives in the mgmt VRF and NVUE actions run there — the TFTP fetch really leaves eth0 toward the server */
+ let c=lab('sn5600','switch','eth0');const cimg=imagesFor(c.b.devices[0])[0].file;b=cli(c.b,'x',['nv set interface eth0 ip address 10.0.0.1/24','nv config apply'],c.rt).b;b=offer(b,[cimg]);const crt=c.rt;
  r=run(b,crt,'x',[`nv action fetch system image tftp://10.0.0.10/${cimg}`,`nv action install system image files ${cimg}`,'nv show system image','nv action reboot system'],{mode:'exec',port:''});assert.match(r.out,/Action succeeded/);assert.match(show(r.b,'x','nv show system',crt),/Cumulus Linux 5\.11\.1/);
  // FBOSS
  const fb=board([dev('switch','w','W','wedge400')]);assert.match(run(fb,newRt(),'w',['dnf update fboss'],{mode:'exec',port:''}).out,/managed by fleet tooling/);

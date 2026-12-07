@@ -1,3 +1,6 @@
+import {runOpengear} from './cli/opengear.ts';
+import {complete,completeLine,quickCommands as vendorQuickCommands,completeFlavorOf} from './cli/complete.ts';
+export {complete,completeLine,vendorQuickCommands,completeFlavorOf};
 import {startHostApp,runHostApp,type HostApp} from './cli/hostapps.ts';
 import {at,key,ports,cableTypesForPair,CABLE_TYPES,cableLabel,type Board,type Cable,type CableType,type Device} from './board.ts';
 import {deviceOnline,portOptic} from './hardware.ts';
@@ -5,7 +8,7 @@ import {autoLink} from './liveGuide.ts';
 import {realPortName as physicalPortName} from './physicalPorts.ts';
 import {detachFromStack} from './stacking.ts';
 import type {NetRuntime} from './net/types.ts';
-import {cliName,flavorOf,setCliBoard} from './cli/common.ts';
+import {cliName,flavorOf,setCliBoard,curBoard} from './cli/common.ts';
 import {runIos,completeIos,prompt as iosPrompt,consoleAuthList,type CliSession,type CliResult} from './cli/ios.ts';
 import {runJunos,junosPrompt,completeJunos} from './cli/junos.ts';
 import {runFboss,fbossPrompt} from './cli/fboss.ts';
@@ -60,6 +63,7 @@ export function cliPrompt(d:Device,s:CliSession):string{
  if(s.setup||s.pending||s.confirm==='password'||s.confirm==='conuser'||s.confirm==='conpass'||s.confirm==='conret')return '';
  const hop=s.remote?.at(-1);if(hop)return hop.dev.kind==='server'||hop.dev.kind==='workstation'?hostPrompt(hop.dev):cliPrompt(hop.dev,hop.session);
  const f=flavorOf(d);
+ if(f==='opengear'){const og=(s as {og?:{target:string;session:CliSession;menu?:boolean}}).og;const cb=curBoard();const t=og&&!og.menu&&og.target&&cb?at(cb,og.target):undefined;return og?.menu?'Connect to port > ':t?cliPrompt(t,og!.session):og?'':`root@${hostLabel(d).toLowerCase()}:~# `;}
  if(f==='junos')return junosPrompt(d,s);
  if(f==='fboss')return fbossPrompt(d,s);
  if(f==='ftd'&&s.ftd==='clish')return '>';
@@ -74,7 +78,8 @@ export function cliPrompt(d:Device,s:CliSession):string{
 export function autocompleteCli(d:Device,s:CliSession,raw:string):string{
  const hop=s.remote?.at(-1);if(hop)return autocompleteCli(hop.dev,hop.session,raw);
  const f=flavorOf(d);
- if(f==='fboss'||f==='nvue'||f==='fortios'||f==='panos'||f==='ap'||f==='unifi'||f==='meraki'||f==='nvos'||f==='webui'||f==='none'||f==='aruba')return raw;
+ if(f==='webui'||f==='none'||f==='meraki')return raw;
+ if(f!=='junos'&&f!=='ios'&&f!=='nxos'&&f!=='eos')return completeLine(completeFlavorOf(d),s.mode,raw,d); /* one completion engine for every vendor (src/cli/complete.ts) */
  if(f==='junos')return completeJunos(d,s,raw);
  return completeIos(d,s,raw);
 }
@@ -118,6 +123,7 @@ export function runLiveCli(b:Board,deviceId:string,session:CliSession,raw:string
   const nd=at(r.board,td.id)??td;
   return {...r,session:{...session,remote:[...session.remote!.slice(0,-1),{...hop,name:hostLabel(nd),dev:nd,session:r.session}]}};
  }
+ if(f==='opengear')return runOpengear(b,d,session,raw,rt,runLiveCli,consoleStartCli);
  const inExec=f==='junos'||f==='fboss'||f==='nvue'||f==='fortios'||session.mode==='user'||session.mode==='exec';
  const rc=inExec?remoteCmd(raw):undefined;
  if(rc&&f==='ios'&&rc.proto==='ssh'&&!/-l\s/.test(raw)&&!rc.user)return {board:b,session,output:'% No user specified nor available for SSH client'};

@@ -250,6 +250,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  const logicVersion=useLogicVersion(board);
  const linkedSig=useMemo(()=>{const m=new Map<string,string>();for(const c of board.cables)for(const e of [c.a,c.b])m.set(e.device,(m.get(e.device)??'|')+e.port+'|');return m;},[board.cables]);
  const mapBoard=useMemo(()=>dragPos?{...board,devices:board.devices.map(d=>{const q=dragPos.get(d.id);return q?{...d,x:q.x,y:q.y}:d;})}:board,[board,dragPos]);
+ const [,setTbRemeasure]=useState(0);
  const undoKind=useRef<'delete'|'replace'>('delete'),selTbW=useRef(0),guideAssist=useRef<{assistedSteps:number;totalSteps:number}|undefined>(undefined),cordActive=useRef(false),refocusToggle=useRef(false),undoAfter=useRef<Board|null>(null),hoverIntent=useRef(0),portIntent=useRef(0),dragRaf=useRef(0),dragPt=useRef<{cx:number;cy:number}|null>(null),prevLogic=useRef(-1),cabCache=useRef(new Map<string,{c:Cable;a?:Device;b?:Device;lanes:unknown;obs:unknown;k:string;el:ReactNode}>());
  const live=useRef<LiveDeps>(null as unknown as LiveDeps),devCache=useRef(new Map<string,{dev:Device;gk:string;el:ReactNode}>());
  const guideKey=useRef('[]'),guideLayer=useRef<SVGGElement>(null);
@@ -1686,17 +1687,25 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
   // v33 (B2): stay inside the visible canvas (clear of the build guide / side panels) and on the side of the device
   // (above or below) that covers the fewest other devices
   const guideW=buildGuide&&!careerOpen&&!failOpen&&!procOpen&&!walk?(guideRail?118:Math.min(420,mapSize.w-120)+74):70,rightW=(guideOpen||plannerOpen)?410:10;
-  const tbW=selTbW.current||380,tbH=44,lo=guideW+tbW/2,hi=Math.max(lo,mapSize.w-rightW-tbW/2),clampX=(v:number)=>Math.max(lo,Math.min(hi,v)),w2=panelSpec(sel).w/2*k;
-  const boxes=board.devices.filter(d=>d.id!==sel.id).map(d=>{const [qx,qy]=toScreen(...nodeCoords(d)),ps=panelSpec(d);return [qx-ps.w/2*k,qy-ps.h/2*k-14,qx+ps.w/2*k,qy+ps.h/2*k];});
-  const fsU=kScale>1.5?11*1.5/kScale:kScale<.95?Math.min(30,11/kScale):11,scU=kScale>1.5?1.5/kScale:kScale<.95?Math.min(2.7,1/kScale):1,nmW=(20*scU+(sel.name.length+2)*fsU*.6)*k,selBox=[sx-w2-4,sy-h-22*k,Math.max(sx+w2+4,sx-w2+nmW),sy+h+4]; /* chassis + its name row */
-  const cover=(cx:number,t:number)=>[...boxes,selBox].reduce((a,[x0,y0,x1,y1])=>a+Math.max(0,Math.min(x1,cx+tbW/2)-Math.max(x0,cx-tbW/2))*Math.max(0,Math.min(y1,t+tbH)-Math.max(y0,t)),0)+(t<8||t+tbH>mapSize.h-8?1e9:0);
+  // the map's live size (the inspector / dock can resize it between ResizeObserver callbacks)
+  const mapW=diagram.current?.clientWidth||mapSize.w,mapH=diagram.current?.clientHeight||mapSize.h;
+  const tbW=selTbW.current||380,tbH=44,lo=guideW+tbW/2,hi=Math.max(lo,mapW-rightW-tbW/2),clampX=(v:number)=>Math.max(lo,Math.min(hi,v)),w2=panelSpec(sel).w/2*k;
+  // obstacles: the drawn device bodies as laid out last frame (real faceplate / far-zoom shapes); model boxes on huge boards
+  const domBoxes=(():number[][]|null=>{const host=diagram.current;if(!host||board.devices.length>300)return null;const o=host.getBoundingClientRect(),out:number[][]=[];
+   for(const g of host.querySelectorAll<SVGGElement>('[data-device]')){if(g.getAttribute('data-device')===sel.id)continue;const f=g.querySelector(':scope > [role=button] .faceplate, :scope > [role=button] .far-face')??g.querySelector(':scope > [role=button]');if(!f)continue;const r=f.getBoundingClientRect();if(!r.width)continue;out.push([r.left-o.left,r.top-o.top-14,r.right-o.left,r.bottom-o.top]);}
+   return out.length?out:null;})();
+  const boxes=domBoxes??board.devices.filter(d=>d.id!==sel.id).map(d=>{const [qx,qy]=toScreen(...nodeCoords(d)),ps=panelSpec(d);return [qx-ps.w/2*k,qy-ps.h/2*k-14,qx+ps.w/2*k,qy+ps.h/2*k];});
+  const fsU=kScale>1.5?11*1.5/kScale:kScale<.95?Math.min(30,11/kScale):11,scU=kScale>1.5?1.5/kScale:kScale<.95?Math.min(2.7,1/kScale):1,nmW=(20*scU+(sel.name.length+2)*fsU*.6)*k,selBox0=[sx-w2-4,sy-h-22*k,Math.max(sx+w2+4,sx-w2+nmW),sy+h+4]; /* chassis + its name row */
+  const selBox=(()=>{const host=diagram.current,g=host?.querySelector(`[data-device="${CSS.escape(sel.id)}"]`);const f=g?.querySelector(':scope > [role=button] .faceplate, :scope > [role=button] .far-face')??g?.querySelector(':scope > [role=button]');if(!host||!f)return selBox0;const o=host.getBoundingClientRect(),r=f.getBoundingClientRect();if(!r.width)return selBox0;
+   return [Math.min(selBox0[0],r.left-o.left-4),Math.min(selBox0[1],r.top-o.top-22*k),Math.max(selBox0[2],r.right-o.left+4),Math.max(selBox0[3],r.bottom-o.top+4)];})();
+  const cover=(cx:number,t:number)=>[...boxes,selBox].reduce((a,[x0,y0,x1,y1])=>a+Math.max(0,Math.min(x1,cx+tbW/2)-Math.max(x0,cx-tbW/2))*Math.max(0,Math.min(y1,t+tbH)-Math.max(y0,t)),0)+(t<8||t+tbH>mapH-8?1e9:0);
   // candidates: above, below, then beside the device (right / left); first with the least overlap wins
   // above / below / beside the device, then the free corners of the visible map (short maps with the dock open)
-  const cands:[number,number,boolean][]=[[clampX(sx),sy-h-60,false],[clampX(sx),sy+h+12,true],[clampX(sx+w2+tbW/2+14),sy-tbH/2,false],[clampX(sx-w2-tbW/2-14),sy-tbH/2,false],[lo,10,false],[hi,10,false],[lo,mapSize.h-tbH-10,true],[hi,mapSize.h-tbH-10,true]];
+  const cands:[number,number,boolean][]=[[clampX(sx),sy-h-60,false],[clampX(sx),sy+h+12,true],[clampX(sx+w2+tbW/2+14),sy-tbH/2,false],[clampX(sx-w2-tbW/2-14),sy-tbH/2,false],[lo,10,false],[hi,10,false],[lo,mapH-tbH-10,true],[hi,mapH-tbH-10,true]];
   const best=cands.map(c=>({c,v:cover(c[0],c[1])})).reduce((a,b)=>b.v<a.v-1?b:a),[cx0,y,below]=best.c;
   if(sx>40&&sx<mapSize.w-40&&sy>-h&&sy<mapSize.h+h){const host=isHost(sel),many=ports(sel).length>2&&sel.kind!=='patch'&&!host;const ip=hasIp(sel.id);
    const B=(label:string,icon:string,run:()=>void,title?:string)=><button key={label} onClick={e=>{e.stopPropagation();run();}} title={title??label} aria-label={title??label}><svg viewBox="0 0 24 24" aria-hidden="true"><path d={icon}/></svg><span>{label}</span></button>;
-   selToolbar=<div ref={el=>{if(el){const w=el.offsetWidth;if(w&&Math.abs(w-selTbW.current)>4){selTbW.current=w;}}}} className={`sel-toolbar${below?' below':''}${hoverDev&&hoverDev!==sel.id?' dim':''}`} style={{left:cx0,top:y}} role="toolbar" aria-label={`${sel.name} quick actions`} onPointerDown={e=>e.stopPropagation()}>
+   selToolbar=<div ref={el=>{if(el){const w=el.offsetWidth;if(w&&Math.abs(w-selTbW.current)>4){selTbW.current=w;window.requestAnimationFrame(()=>setTbRemeasure(x=>x+1)); /* re-place with the real width (toolbars differ by device kind) */}}}} className={`sel-toolbar${below?' below':''}${hoverDev&&hoverDev!==sel.id?' dim':''}`} style={{left:cx0,top:y}} role="toolbar" aria-label={`${sel.name} quick actions`} onPointerDown={e=>e.stopPropagation()}>
     {B(hasFacilityPanel(sel)?'Facility':'Configure','M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0M14 4v4M8 10v4M16 16v4',()=>{setFocus({kind:'device',id:sel.id});setLiveOpen(false);setInspTab('config');},hasFacilityPanel(sel)?`Facility panel for ${sel.name} (setpoints, monitoring, supply, alarms)`:`Configure ${sel.name}`)}
     {!noNetCfg(sel)&&(host?B('Desktop','M3 5h18v11H3zM8 20h8M12 16v4',()=>{setFocus({kind:'device',id:sel.id});setLiveOpen(false);setInspTab('desktop');},'Open the desktop (IP settings, command prompt, browser)'):B('CLI','M4 6l5 5-5 5M11 17h9',()=>openCLI(sel.id),`Open ${sel.name} CLI`))}
     {B('Connect','M7 7h4v4H7zM13 13h4v4h-4zM11 9h2a2 2 0 0 1 2 2v2',()=>{setAutoCable(null);note(`Automatic cable: click a port on ${sel.name} (or any device), then the far-end port — the right cable and optics are chosen for you.`);},'Connect a cable (automatic type)')}

@@ -1763,3 +1763,8 @@ body :is(.map-card,.dock-inspector,.build-guide,.live-guide,.planner,.path-host,
 .cli-paste-area{display:flex;flex-direction:column;gap:6px;margin:6px 0;padding:8px;border:1px solid #d3dee3;border-radius:7px;background:#f7fafb}
 .cli-paste-area textarea{width:100%;box-sizing:border-box;font:12px/1.4 ui-monospace,monospace;resize:vertical;min-height:96px;padding:6px 8px;border:1px solid #c7d2d8;border-radius:7px}
 .cli-paste-area .lg-actions{display:flex;align-items:center;gap:6px}.cli-paste-area .lg-actions .fine{flex:1}
+.fw-depot{border:1px solid #d3dee3;border-radius:7px;padding:8px;background:#f7fafb;display:flex;flex-direction:column;gap:6px}
+.fw-depot-head{display:flex;gap:6px}.fw-depot-head input{flex:1;min-height:32px}
+.fw-depot-list{list-style:none;margin:0;padding:0;max-height:260px;overflow:auto;display:flex;flex-direction:column;gap:2px}
+.fw-depot-list li{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 8px;background:#fff;border:1px solid #e3eaed;border-radius:7px;font-size:12.5px}
+.fw-depot-list code{font-size:11.5px;overflow-wrap:anywhere}

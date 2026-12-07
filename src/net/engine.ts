@@ -2,6 +2,7 @@
 import type {Board,Device} from '../board.ts';
 import {classifyQos,dscpOf} from './qos.ts';
 import {secretOk} from '../cli/common.ts';
+import {MGMT_PORT,mgmtVrfServices} from './topology.ts';
 import {vtpOf,serialDown,serialState} from './topology.ts';
 import {isSerialCable,serialDce} from '../cabling.ts';
 import {ping6,traceroute6,v6Of,isV6,v6norm,type Nd6Cache} from './ipv6.ts';
@@ -142,6 +143,8 @@ export function createNetRuntime():NetRuntimeX{
  const bindingFor=(c:Ctx,d:Device,port:string,vlan:number,match:(x:{mac:string;ip:string})=>boolean)=>{for(const x of snoopDb.get(d.id)?.values()??[])if(x.port===port&&x.vlan===vlan&&match(x))return x;
   const pe=c.peer.get(d.id+'|'+port);const h=pe?.peer.dev;if(h&&isHostDev(h)&&h.net?.host?.mode==='dhcp'&&h.net.lease){const nic=(c.ifs.get(h.id)??[])[0];const x={mac:nic?.mac??'',ip:h.net.lease.ip};if(match(x))return {...x,vlan,port,leaseS:86400};}return undefined;};
  /** a host (server) runs a DHCP server when it has pools and the service is not switched off (Services panel) */
+ /** the management VRF's name as the device's CLI spells it */
+ const mgmtVrfName=(d:Device)=>{const f=flavorOf(d) as string;return f==='ios'?'Mgmt-vrf':f==='nxos'?'management':f==='aoscx'||f==='aruba'||f==='nvue'||f==='cumulus'||f==='sonic'?'mgmt':f==='eos'?'MGMT':f==='junos'?'mgmt_junos':'management';};
  const dhcpServes=(d:Device)=>(d.net?.dhcpPools??[]).length>0&&(d.net?.services as {dhcp?:{enabled?:boolean}}|undefined)?.dhcp?.enabled!==false&&deviceOnline(d);
  const snoopStat=new Map<string,Record<string,number>>();const snoopCount=(id:string,k:string)=>{const m=snoopStat.get(id)??{};m[k]=(m[k]??0)+1;snoopStat.set(id,m);};
  /** `show ip dhcp snooping statistics` / `show ip arp inspection statistics` */
@@ -657,7 +660,7 @@ export function createNetRuntime():NetRuntimeX{
   return {events:rec.events,ok:true,output:[]};}
  /* ---------------- L4–L7 application transactions ---------------- */
  type AppName='dns'|'http'|'https'|'ssh'|'telnet'|'ntp'|'snmp'|'syslog'|'tftp'|'ftp';
- type AppReq={app:AppName;target:string;name?:string;user?:string;password?:string;ttl?:number;size?:number;df?:boolean};
+ type AppReq={app:AppName;target:string;name?:string;user?:string;password?:string;ttl?:number;size?:number;df?:boolean;/** `vrf management` / `vrf Mgmt-vrf` / `vrf mgmt`, or 'default' to force the global table */vrf?:string};
  type AppOut={ok:boolean;summary:string;details?:Record<string,string>;session?:{device:string;user:string}};
  const PORT:Record<AppName,[proto:'tcp'|'udp',port:number]>={dns:['udp',53],http:['tcp',80],https:['tcp',443],ssh:['tcp',22],telnet:['tcp',23],ntp:['udp',123],snmp:['udp',161],syslog:['udp',514],tftp:['udp',69],ftp:['tcp',21]};
  const svc=(d:Device)=>d.net?.services;
@@ -677,8 +680,18 @@ export function createNetRuntime():NetRuntimeX{
   // each hop that has to ARP drops one attempt (IOS); a multi-hop path can need one retransmission per cold hop
   const arpRetry=(src:Device,p:Pkt)=>{let o=sendIp(c,rec,src,p);for(let k=0;k<12&&o.status!=='delivered'&&/while ARP completes/.test(o.reason??'');k++){rec.t+=1;o=sendIp(c,rec,src,p);}return o;};
   const sendR=arpRetry;
-  const xmit=arpRetry;
-  const errText=(o:Out)=>{if(o.err){const e=sendIp(c,rec,o.err.from,o.err.pkt);if(e.status==='delivered')return o.err.pkt.code===13?`administratively prohibited by ${o.reason?.replace(/^denied by /,'')} (ICMP type 3 code 13 from ${o.err.pkt.src})`:o.err.pkt.type===11?`TTL expired at ${o.err.pkt.src}`:`destination unreachable from ${o.err.pkt.src}`;}return o.reason??'no response';};
+  // device-originated traffic: the management VRF when asked for (`vrf management`), or by default on Linux NOSes whose
+  // services run in the mgmt VRF (Cumulus/SONiC) when the destination is only reachable there; the packet leaves Mgmt0/eth0
+  // with the management address as its source and is routed with the management table (connected + gateway)
+  const mgmtIf=ifsOf(c,d).find(i=>i.port===MGMT_PORT&&i.vrf==='management'&&i.ip&&i.up);
+  const wantMgmt=(dst:string)=>{if(!mgmtIf||isHostDev(d))return false;const v=req.vrf?.toLowerCase();
+   if(v!==undefined)return !/^(default|global)$/.test(v);
+   return mgmtVrfServices(d)&&!!lookupRoute(c,d,dst,'','management');};
+  if(req.vrf&&!/^(default|global)$/i.test(req.vrf)&&!mgmtIf)return done({ok:false,summary:`% VRF ${req.vrf} has no usable interface (configure the management port address)`});
+  const xmit=(src:Device,p:Pkt)=>arpRetry(src,src===d&&!p.src&&wantMgmt(p.dst)?{...p,src:mgmtIf!.ip!}:p);
+  const mgmtHint=(dst:string)=>!req.vrf&&mgmtIf&&!wantMgmt(dst)&&lookupRoute(c,d,dst,'','management')?` — ${dst} is reachable only in the management VRF (${mgmtVrfName(d)}): use the vrf option`:'';
+  const errText0=(o:Out)=>{if(o.err){const e=sendIp(c,rec,o.err.from,o.err.pkt);if(e.status==='delivered')return o.err.pkt.code===13?`administratively prohibited by ${o.reason?.replace(/^denied by /,'')} (ICMP type 3 code 13 from ${o.err.pkt.src})`:o.err.pkt.type===11?`TTL expired at ${o.err.pkt.src}`:`destination unreachable from ${o.err.pkt.src}`;}return o.reason??'no response';};
+  const errText=(o:Out)=>errText0(o)+mgmtHint(o.pkt.dst);
   const ip0=(x:Device)=>(ifsOf(c,x).find(i=>i.ip&&i.up&&i.kind!=='loop')??ifsOf(c,x).find(i=>i.ip))?.ip;
   // ---- name resolution (DNS over UDP 53 via the configured server; hosts file fallback when none is configured)
   const dnsServer=(x:Device)=>isHostDev(x)?hostAddressOf(x).dns:x.net?.nameServers?.[0];

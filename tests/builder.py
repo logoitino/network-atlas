@@ -47,7 +47,7 @@ TB_JS="""()=>{const t=document.querySelector('.sel-toolbar');if(!t)return null;c
   const fp=g.querySelector(':scope > [role=button] .faceplate, :scope > [role=button] .far-face');if(fp&&ov(fp.getBoundingClientRect()))bad.push('device '+lbl);
   const nm=g.querySelector(':scope > .dev-name');if(nm&&g.querySelector(':scope > [role=button][aria-pressed=true]')&&ov(nm.getBoundingClientRect()))bad.push('own name '+lbl);}
  for(const s of ['.bottom-dock','.guide-host','.guide-rail','.tool-rail','.device-tray']){const e=document.querySelector(s),r=e?.getBoundingClientRect();if(r&&r.width&&ov(r))bad.push(s);}
- const m=document.querySelector('.map-stage').getBoundingClientRect();if(a.left<m.left-1||a.right>m.right+1||a.top<m.top-1||a.bottom>m.bottom+1)bad.push('outside the map');return bad;}"""
+ const m=document.querySelector('.map-stage').getBoundingClientRect();if(a.left<m.left-1||a.right>m.right+1||a.top<m.top-1||a.bottom>m.bottom+1)bad.push(`outside the map (toolbar ${[a.left,a.top,a.right,a.bottom].map(Math.round)} map ${[m.left,m.top,m.right,m.bottom].map(Math.round)})`);return bad;}"""
 
 def toolbar_clear(browser):
  """v34.1: with the bottom dock open, the selection quick-toolbar never covers the selected device (box or name), any
@@ -65,6 +65,12 @@ def toolbar_clear(browser):
     bb=btn.first.bounding_box()
     if not bb or bb['width']<4:continue
     page.mouse.click(bb['x']+4,bb['y']+bb['height']/2);page.wait_for_timeout(250)
+    # the inspector opening resizes the map; let the toolbar settle (two equal reads) before judging its place
+    prev=None
+    for _ in range(12):
+     cur=page.evaluate("(()=>{const t=document.querySelector('.sel-toolbar'),m=document.querySelector('.map-stage');if(!t||!m)return null;const a=t.getBoundingClientRect(),b=m.getBoundingClientRect();return [a.x,a.y,a.width,b.width,b.height].map(Math.round).join(',')})()")
+     if cur==prev:break
+     prev=cur;page.wait_for_timeout(150)
     bad=page.evaluate(TB_JS)
     if bad is None:continue
     assert not bad,f"{vw}x{vh} {lab}: toolbar for {d['name']} overlaps {bad}"

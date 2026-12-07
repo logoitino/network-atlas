@@ -1,4 +1,5 @@
 /* Configuring assistance: structured completions, IOS `?` help, syntax highlighting and config diffs. */
+import {complete,completeFlavorOf} from './complete.ts';
 import {ports,type Board,type Device} from '../board.ts';
 import {cliName,longIf,flavorOf,extOf,orderedPorts,cableOn,netOf,mask2len,maskToWild} from './common.ts';
 import {iosCandidates,runIos,runningConfig,type CliSession} from './ios.ts';
@@ -24,6 +25,7 @@ const MASKS=['255.255.255.0','255.255.255.252','255.255.255.254','255.255.255.25
 export function completions(d:Device,session:CliSession,partial:string,board?:Board):Completion[]{
  const f=flavorOf(d);const {lead,word}=split(partial);const w=word.toLowerCase();const out:Completion[]=[];
  const push=(c:Omit<Completion,'insert'>)=>{if(out.length<60&&!out.some(x=>x.word===c.word))out.push({...c,insert:`${lead}${c.word}${c.word?' ':''}`});};
+ if(!['ios','nxos','eos','junos','host'].includes(f)){const cf=completeFlavorOf(d);const r=complete(cf,session.mode,partial,d);for(const k of r.candidates)push({word:k,help:'',kind:/^(swp|eth|port|Ethernet|\d+\/)/.test(k)?'port':'keyword'});return out.slice(0,30);} /* vendor trees in complete.ts */
  if(f==='junos'||f==='fboss'||f==='host'){for(const [k,h] of staticWords(d,session,lead))if(k.toLowerCase().startsWith(w))push({word:k,help:h,kind:/^[a-z]+-\d|^eth\d|^Ethernet/.test(k)?'port':'keyword'});return out.slice(0,30);}
  const c=iosCandidates(d,session,lead);if(!c)return [];
  for(const k of c.kws)if(k.k.startsWith(w))push({word:k.k,help:k.help,kind:'keyword'});

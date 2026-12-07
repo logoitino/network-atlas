@@ -5,7 +5,7 @@
    survives reloads; `boot` (boot system / boot nxos / boot-config) is configuration and follows startup-config. */
 import type {Board,Device} from '../board.ts';
 
-export type FwFamily='iosxe'|'nxos'|'eos'|'junos'|'aoscx'|'fortios'|'fortiswitch'|'fortiap'|'panos'|'ftd'|'cumulus'|'nvos'|'fboss'|'ciscoap'|'arubaap'|'unifi'|'meraki'|'none';
+export type FwFamily='opengear'|'iosxe'|'nxos'|'eos'|'junos'|'aoscx'|'fortios'|'fortiswitch'|'fortiap'|'panos'|'ftd'|'cumulus'|'nvos'|'fboss'|'ciscoap'|'arubaap'|'unifi'|'meraki'|'none';
 export type FwImage={family:FwFamily;/** canonical version text the vendor prints (17.12.04, 10.3(4a), 4.31.2F, 23.4R2.13, FL.10.13.1040 …) */version:string;
  /** image file name as it sits on flash / the TFTP server */file:string;sizeB:number;md5:string;train?:string;codename?:string;featureSet?:string;
  /** platform software description (IOS-XE second line) */platform?:string;compiled:string;
@@ -20,7 +20,7 @@ const size=(f:string,base:number)=>base+(h32(f)%(base/50|0));
 
 /** which software family a device runs */
 export function fwFamily(d:Device|{modelKey?:unknown;kind?:string;reference?:unknown}):FwFamily{const m=mk(d as Device),r=String((d as {reference?:unknown}).reference??'').toLowerCase(),k=(d as {kind?:string}).kind;
- if(/^(wedge|minipack|backpack)/.test(m))return 'fboss';if(/^(sn\d|nvidia-sn|spectrum)/.test(m))return 'cumulus';if(/^(q\d{4}|qm\d|quantum|gb\d+-nvswitch)/.test(m))return 'nvos';
+ if(/^opengear/.test(m))return 'opengear';if(/^(wedge|minipack|backpack)/.test(m))return 'fboss';if(/^(sn\d|nvidia-sn|spectrum)/.test(m))return 'cumulus';if(/^(q\d{4}|qm\d|quantum|gb\d+-nvswitch)/.test(m))return 'nvos';
  if(/^(ms\d|mr\d|mg\d|mv\d|mx(6[4-8]|75|8[45]|95|105|250|450)\b)/.test(m))return 'meraki';if(r.startsWith('nexus')||/^(n9k|nexus)/.test(m))return 'nxos';
  if(r.startsWith('qfx')||/^(ex|qfx|mx|srx)\d/.test(m))return 'junos';if(/7368|arista|^dcs-/.test(m))return 'eos';if(/^cx-?\d/.test(m)||r.startsWith('cx-'))return 'aoscx';
  if(/^(fortigate|fg-)/.test(m))return 'fortios';if(/^fs-\d/.test(m))return 'fortiswitch';if(/^(fap|fortiap)/.test(m))return 'fortiap';if(/^pa-\d/.test(m))return 'panos';if(/^fpr-?\d/.test(m))return 'ftd';
@@ -54,6 +54,7 @@ export function imagesFor(d:Device|{modelKey?:unknown;kind?:string}):FwImage[]{c
   case 'ciscoap':return [I({version:'17.12.4.0',file:'ap1g7-k9w8-tar.17.12.4.0.tar',base:90_000_000,compiled:'2024-10-01',rom:'U-Boot 108'})];
   case 'arubaap':return [I({version:'10.6.0.3_91512',file:'ArubaInstant_Norma_10.6.0.3_91512',base:70_000_000,compiled:'2024-09-12'})];
   case 'unifi':{const ap=/^(u6|u7|uap)/.test(m),sw=/^(usw|express)/.test(m);const v=ap?'6.6.77':sw?'7.1.26':'4.1.13';return [I({version:v,file:`${ap?'BZ':sw?'US':'UOS'}.v${v}.bin`,base:ap?20_000_000:sw?30_000_000:1_000_000_000,compiled:'2024-11-04'})];}
+  case 'opengear':return [I({version:'24.07.1',file:'operations_manager-24.07.1.raucb',base:180_000_000,compiled:'2024-08-20'}),I({version:'24.11.0',file:'operations_manager-24.11.0.raucb',base:185_000_000,compiled:'2024-12-03'})];
   case 'meraki':return [I({version:/^mx/.test(m)?'MX 18.211':'MS 16.9',file:'cloud-managed',base:1,compiled:'2024-10-01'})];
   default:return [];}
 }

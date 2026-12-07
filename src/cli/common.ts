@@ -8,7 +8,7 @@ import type {NetConfig,SimEvent} from '../net/types.ts';
 import {hash} from '../portTelemetry.ts';
 import {portsWithLanes,stackMemberNumber} from '../net/topology.ts';
 
-export type Flavor='ios'|'nxos'|'eos'|'junos'|'fboss'|'aruba'|'nvue'|'nvos'|'ftd'|'fortios'|'panos'|'ap'|'unifi'|'meraki'|'webui'|'none'|'host';
+export type Flavor='opengear'|'ios'|'nxos'|'eos'|'junos'|'fboss'|'aruba'|'nvue'|'nvos'|'ftd'|'fortios'|'panos'|'ap'|'unifi'|'meraki'|'webui'|'none'|'host';
 
 /** Extra persisted fields the CLI keeps on Device.net beyond the shared contract (sanitizeNet keeps unknown keys). */
 export type NetExt=NetConfig&{
@@ -32,6 +32,7 @@ export type IfExt={ospfArea?:number;ospfPid?:number;mtu?:number;aclIn?:string;ac
 const modelKey=(d:Device)=>String(d.modelKey??'');
 export function flavorOf(d:Device):Flavor{
  const m=modelKey(d),r=String(d.reference??'');
+ if(/^opengear/.test(m))return 'opengear';
  if(/^(wedge|minipack|backpack)/.test(m))return 'fboss';
  if(/^(sn\d|nvidia-sn|spectrum)/i.test(m))return 'nvue';
  if(/^(q\d{4}|qm\d|quantum|gb\d+-nvswitch)/i.test(m))return 'nvos';

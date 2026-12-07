@@ -5,6 +5,7 @@ import {deviceOnline} from '../hardware';
 import {hostAddressOf} from '../net/engine';
 import {okIp,okMask} from './ConfigTab';
 import {useReceived,clearReceived} from './syslogStore';
+import {vendorDepot} from '../cli/firmware';
 
 /** v34: Packet Tracer-style server Services tab — one list of services (with what is listening) and a simple form for
     each: HTTP/HTTPS, DHCP pools, DNS records, TFTP, FTP (users + files), SYSLOG (received messages), NTP, AAA, EMAIL.
@@ -104,10 +105,28 @@ function DnsPane({svc,setSvc,note,tg}:{svc:Svc;setSvc:SetSvc;note:(m:string)=>vo
   <button type="button" disabled={!r.name||!r.value||Boolean(bad)} onClick={()=>{setSvc({...svc,dns:{...d,records:[...d.records.filter(x=>x.name.toLowerCase()!==r.name.toLowerCase()),{...r}]}},`DNS ${r.type} ${r.name}`);setR({name:'',type:'A',value:''});note(`DNS record ${r.name} → ${r.value}.`);}}>Add record</button>
   {d.records.length>0&&<table className="cfg-table"><thead><tr><th>Name</th><th>Type</th><th>Value</th><th/></tr></thead><tbody>{d.records.map(x=><tr key={x.name}><td>{x.name}</td><td>{x.type}</td><td>{x.value}</td><td><button type="button" onClick={()=>setSvc({...svc,dns:{...d,records:d.records.filter(y=>y!==x)}},`removed DNS ${x.name}`)}>Remove</button></td></tr>)}</tbody></table>}</>;
 }
+const FAMILY_LABEL:Record<string,string>={iosxe:'Cisco IOS XE',ios:'Cisco IOS',nxos:'Cisco NX-OS',eos:'Arista EOS',junos:'Juniper Junos',aoscx:'HPE Aruba AOS-CX',fortios:'Fortinet FortiOS',panos:'Palo Alto PAN-OS',ftd:'Cisco Secure Firewall (FTD)',cumulus:'NVIDIA Cumulus Linux',nvue:'NVIDIA Cumulus Linux',fboss:'Meta FBOSS',nvos:'NVIDIA NVOS (Quantum)',fortiswitch:'Fortinet FortiSwitchOS',fortiap:'Fortinet FortiAP',ciscoap:'Cisco AP (AireOS/IOS XE)',arubaap:'HPE Aruba AP (AOS)',unifi:'Ubiquiti UniFi',meraki:'Cisco Meraki'};
+const famLabel=(f:string)=>FAMILY_LABEL[f]??f.toUpperCase();
+const mb=(n:number)=>n>=1e9?`${(n/1e9).toFixed(2)} GB`:n>=1e6?`${(n/1e6).toFixed(1)} MB`:`${n.toLocaleString()} bytes`;
+type Fw={name:string;size:number;md5?:string};
+/** Published images (the CLI engine's vendor depot): search by vendor, model family, version or file; Add drops it on this server. */
+function FirmwareDepot({have,onAdd,onClose}:{have:Set<string>;onAdd:(f:Fw)=>void;onClose:()=>void}){
+ const [q,setQ]=useState('');const all=vendorDepot();const t=q.trim().toLowerCase().split(/\s+/).filter(Boolean);
+ const rows=all.filter(i=>{const hay=`${famLabel(i.family)} ${i.family} ${i.version} ${i.file} ${i.platform??''} ${i.train??''} ${i.codename??''} ${i.featureSet??''}`.toLowerCase();return t.every(w=>hay.includes(w));}).slice(0,80);
+ return <div className="fw-depot" role="dialog" aria-label="Add firmware image"><div className="fw-depot-head"><input autoFocus aria-label="Search firmware images" placeholder="Search vendor, platform, version or file (e.g. 17.12, EOS, ex4300)" value={q} onChange={e=>setQ(e.target.value)} onKeyDown={e=>{if(e.key==='Escape'){e.stopPropagation();onClose();}}}/><button type="button" onClick={onClose}>Done</button></div>
+  <p className="fine">{rows.length} of {all.length} published images · offline copies with the vendor's file name, size and MD5 — devices fetch them with <code>copy tftp: flash:</code> (or their vendor's command).</p>
+  <ul className="fw-depot-list">{rows.map(i=><li key={i.file}><div><b>{famLabel(i.family)} {i.version}</b>{i.train?<span className="fine"> · {i.train}</span>:null}<br/><code>{i.file}</code><span className="fine"> · {mb(i.sizeB)}{i.platform?` · ${i.platform}`:''}</span></div>
+   <button type="button" disabled={have.has(i.file)} onClick={()=>onAdd({name:i.file,size:i.sizeB,md5:i.md5})}>{have.has(i.file)?'On server':'Add'}</button></li>)}</ul>
+ </div>;
+}
 function FileList({net,apply}:{net:NetConfig;apply:(n:NetConfig,c:string[])=>void}){
- const files=((net as {ftpFiles?:{name:string;size:number}[]}).ftpFiles)??[];
- return <><h5>Files on this server</h5>{!files.length?<p className="fine">No files yet — clients upload with <code>put</code> (FTP) or <code>tftp … put</code>, or <code>copy running-config tftp:</code> on a router.</p>:
-  <table className="cfg-table"><thead><tr><th>File</th><th>Size</th><th/></tr></thead><tbody>{files.map(f=><tr key={f.name}><td>{f.name}</td><td>{f.size.toLocaleString()} bytes</td><td><button type="button" onClick={()=>apply({...net,ftpFiles:files.filter(x=>x!==f)} as NetConfig,[`deleted ${f.name}`])}>Delete</button></td></tr>)}</tbody></table>}</>;
+ const files=((net as {ftpFiles?:Fw[]}).ftpFiles)??[];const [depot,setDepot]=useState(false);
+ const used=files.reduce((a,f)=>a+f.size,0);
+ return <><h5>Files on this server <span className="fine">({files.length} · {mb(used)})</span></h5>
+  <div className="cfg-row"><button type="button" aria-expanded={depot} onClick={()=>setDepot(v=>!v)}>Add firmware image…</button></div>
+  {depot&&<FirmwareDepot have={new Set(files.map(f=>f.name))} onClose={()=>setDepot(false)} onAdd={f=>apply({...net,ftpFiles:[...files.filter(x=>x.name!==f.name),f]} as NetConfig,[`added ${f.name} (${mb(f.size)})`])}/>}
+  {!files.length?<p className="fine">No files yet — add a firmware image above, or clients upload with <code>put</code> (FTP) or <code>tftp … put</code>, or <code>copy running-config tftp:</code> on a router.</p>:
+  <table className="cfg-table"><thead><tr><th>File</th><th>Size</th><th>MD5</th><th/></tr></thead><tbody>{files.map(f=><tr key={f.name}><td><code>{f.name}</code></td><td>{mb(f.size)}</td><td>{f.md5?<code title={f.md5}>{f.md5.slice(0,8)}…</code>:'—'}</td><td><button type="button" onClick={()=>apply({...net,ftpFiles:files.filter(x=>x!==f)} as NetConfig,[`deleted ${f.name}`])}>Delete</button></td></tr>)}</tbody></table>}</>;
 }
 function FtpPane({net,svc,apply,setSvc,note,tg}:{net:NetConfig;svc:Svc;apply:(n:NetConfig,c:string[])=>void;setSvc:SetSvc;note:(m:string)=>void;tg:Tg}){
  const users=net.users??[];const [u,setU]=useState({name:'',secret:''});
