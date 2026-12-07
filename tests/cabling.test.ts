@@ -1,13 +1,15 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {blank,make,carrier,path,opticsStarter,CABLE_TYPES,cableLabel,cableMaterial,cableTypesForPair,cableTypeProblem,cableCompatibilityProblem,endpointConnectorText,parseBoard,type Board,type Cable,type CableType,type Device} from '../src/board.ts';
+import {blank,make,ports,carrier,path,opticsStarter,CABLE_TYPES,cableLabel,cableMaterial,cableTypesForPair,cableTypeProblem,cableCompatibilityProblem,endpointConnectorText,parseBoard,type Board,type Cable,type CableType,type Device} from '../src/board.ts';
 import {linkDetail,portTransceiverLabel} from '../src/hardware.ts';
 import {initialCli,quickLinkDevices,runLiveCli} from '../src/manage.ts';
 import {physicalPortForSlot} from '../src/physicalPorts.ts';
 import {references} from '../src/references.ts';
 
 const end=(d:Device,port:string)=>({device:d.id,port});
-const boardWith=(...devices:Device[]):Board=>({...blank(),devices});
+/* lab fixtures: every SFP-family Fo cage starts with a seated SR (cages are empty unless a transceiver is seated) */
+const SFPF=new Set(['SFP','SFP+','SFP28','SFP56']);
+const boardWith=(...devices:Device[]):Board=>{for(const d of devices)if(d.kind!=='patch'&&!d.optics){const o=Object.fromEntries(ports(d).filter(p=>/^Fo/.test(p)&&SFPF.has(physicalPortForSlot(d,p)?.connector??'')).map(p=>[p,'SR']));if(Object.keys(o).length)d.optics=o as Device['optics'];}return {...blank(),devices};};
 const wire=(id:string,x:Device,p:string,y:Device,q:string,type:CableType):Cable=>({id,a:end(x,p),b:end(y,q),media:CABLE_TYPES[type].media,type});
 const roundTrip=(b:Board)=>parseBoard(JSON.stringify(b));
 

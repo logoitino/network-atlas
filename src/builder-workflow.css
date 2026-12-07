@@ -1796,3 +1796,9 @@ body :is(.map-card,.dock-inspector,.build-guide,.live-guide,.planner,.path-host,
 /* instrument sections in the dock: a grid that reads left → right and scrolls vertically; tables take the full row */
 .dock-tools > .instr > .instr-body{display:grid!important;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:8px 18px;align-content:start;column-width:auto!important;overflow-x:hidden;overflow-y:auto}
 .dock-tools > .instr > .instr-body > .instr-table,.dock-tools > .instr > .instr-body > .instr-trace,.dock-tools > .instr > .instr-body > .instr-labels{grid-column:1/-1}
+.dock-tools > .instr > .instr-body > button,.dock-tools > .instr > .instr-body > .instr-go{justify-self:start;align-self:start}
+.dock-tools .instr-labels{max-height:none!important;height:auto!important;overflow:visible!important}
+.dock-tools .instr-labels .tag{line-height:1.5;padding-top:1px;padding-bottom:1px}
+.instr-labels .tag{color:#1f2a2f!important;font-weight:600}
+/* v36.2: CSS animations on the map (cable flow dashes, pulses) pause while the camera layer moves */
+.map-stage.cam-moving svg.builder-diagram *{animation-play-state:paused!important}

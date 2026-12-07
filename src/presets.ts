@@ -4,6 +4,7 @@
    each RSW uplinking once to every plane. Names follow the public `rswNNN.pNNN.fNN.<site>` pattern;
    addressing is illustrative. */
 import {blank,CABLE_TYPES,key,ports,type Board,type Cable,type CableType,type Device,type Rack} from './board.ts';
+import {seatCabledOptics} from './opticsSeat.ts';
 import {tia606Label,panelSpec} from './panels.ts';
 import {ifName} from './net/topology.ts';
 import type {ApplianceModel} from './references.ts';
@@ -18,7 +19,8 @@ const seat=(d:Device,port:string,optic:OpticKind)=>{d.optics={...d.optics,[port]
 const P2P='255.255.255.254',LAN='255.255.255.0';
 
 /** 2 ORv3 server racks (RSW + 3 Yosemite V3 sleds + power shelf + BBU each) and a 19-inch network rack with 4 Minipack2 FSWs. */
-export function metaPodPreset():Board{
+export function metaPodPreset():Board{return seatCabledOptics(metaPodPresetRaw());}
+function metaPodPresetRaw():Board{
  const b=blank();
  const net:Rack={id:key(),name:'Network rack · FSW planes 1–4',units:42,standard:'eia19'};
  const racks:Rack[]=[1,2].map(n=>({id:key(),name:`ORv3 rack ${String(n).padStart(3,'0')} · p001`,units:44,standard:'orv3'}));
@@ -62,7 +64,8 @@ export function metaPodPreset():Board{
 }
 
 /** Collapsed core/distribution campus: Catalyst 9500 core, two Catalyst 9300 access switches, AP, phone and PCs. */
-export function campusPreset():Board{
+export function campusPreset():Board{return seatCabledOptics(campusPresetRaw());}
+function campusPresetRaw():Board{
  const b=blank(),mdf:Rack={id:key(),name:'MDF · core',units:24},idf:Rack={id:key(),name:'IDF-1 · access',units:24};
  b.racks=[mdf,idf];
  const core=dev('switch','core-1',520,80,{modelKey:'c9500-48y4c',rack:mdf.id,unit:20,portProfiles:{Fo1:{mode:'trunk',allowed:[10,20,30]},Fo2:{mode:'trunk',allowed:[10,20,30]}},
@@ -112,7 +115,8 @@ function frontend(b:Board,codes:Record<string,string>,trays:Device[],a:Device,z:
 /** One GB300 NVL72 rack: 18 compute trays, 9 NVLink switch trays, 8 × 33 kW HPR shelves (N+N), a BBU, plus a fabric rack with
     two Spectrum-X SN5600 backend leaves (CX8 #1 → leaf A, #2 → leaf B, #3 → leaf A, #4 → leaf B), a frontend/storage leaf pair
     (Wedge 400, 200G QSFP56) for the BlueField-3 ports, and a 48 × 1G OOB switch for every BMC/MGMT/PMC. Fully cabled. */
-export function gb300Nvl72Preset():Board{
+export function gb300Nvl72Preset():Board{return seatCabledOptics(gb300Nvl72PresetRaw());}
+function gb300Nvl72PresetRaw():Board{
  const b=blank();const nvl=nvl72Rack(b,1,140);
  const fab:Rack={id:key(),name:'FAB01 · AI fabric, frontend and OOB',units:42,standard:'eia19'};b.racks.push(fab);
  const codes:Record<string,string>={[nvl.rack.id]:nvl.code,[fab.id]:'FAB01'};
@@ -129,7 +133,8 @@ export function gb300Nvl72Preset():Board{
     leaves (trays 1–9 → leaf a, 10–18 → leaf b; all 4 CX8 per tray), each leaf uplinks 8 × 800G to each of two SN5600 spines
     (36 down : 16 up ≈ 2.25 : 1, so cross-rack collectives are fabric-bound). Leaves: eBGP to the spines, VLAN 10 SVI per leaf,
     `qos roce mode lossless` (PFC prio 3 + ECN). Hosts: static IP, `mlnx_qos --pfc 0,0,0,1,0,0,0,0` on every CX8. OOB and BlueField-3 frontend (fe-a/fe-b) cabled. */
-export function gb300Nvl72PodPreset():Board{
+export function gb300Nvl72PodPreset():Board{return seatCabledOptics(gb300Nvl72PodPresetRaw());}
+function gb300Nvl72PodPresetRaw():Board{
  const b=blank();const racks=[nvl72Rack(b,1,140),nvl72Rack(b,2,1700)];
  const fab:Rack={id:key(),name:'FAB01 · Spectrum-X spine/leaf and OOB',units:42,standard:'eia19'};b.racks.push(fab);
  const codes:Record<string,string>={[fab.id]:'FAB01'};for(const r of racks)codes[r.rack.id]=r.code;

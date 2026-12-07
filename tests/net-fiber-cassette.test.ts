@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import {buildCtx,fiberReports} from '../src/net/topology.ts';
 import {newLab,place,type Lab} from './scenario-net-kit.ts';
 import type {Cable} from '../src/board.ts';
+import {seatCabledOptics} from '../src/opticsSeat.ts'; /* cages are empty until a transceiver is seated */
 
 let n=0;
 const fib=(a:string,pa:string,z:string,pz:string,x:Partial<Cable>&{polarity?:string;cordPolarity?:string}={}):Cable=>({id:'f'+(n++),a:{device:a,port:pa},b:{device:z,port:pz},media:'fiber',...x} as Cable);
@@ -13,7 +14,7 @@ function path(o:{trunk?:'A'|'B'|'C';cords?:['A-B'|'A-A','A-B'|'A-A'];casType?:'A
  place(L,'switch','S1','c9500-48y4c');place(L,'switch','S2','c9500-48y4c');place(L,'patch','P1','fhd-1u-4cas' as never);place(L,'patch','P2','fhd-1u-4cas' as never);
  if(o.casType)for(const id of ['p1','p2'])(L.b.devices.find(d=>d.id===id) as {hw?:object}).hw={cassetteType:o.casType};
  const [c1,c2]=o.cords??['A-B','A-B'];
- L.b={...L.b,cables:[fib('s1','Fo3','p1','Fo1',{cordPolarity:c1}),fib('p1','Mpo1','p2','Mpo1',{polarity:o.trunk??'B',...(o.trunkM?{lengthM:o.trunkM}:{})}),fib('p2',`Fo${o.farPort??1}`,'s2',o.s2Port??'Fo3',{cordPolarity:c2})]};return L;}
+ L.b={...L.b,cables:[fib('s1','Fo3','p1','Fo1',{cordPolarity:c1}),fib('p1','Mpo1','p2','Mpo1',{polarity:o.trunk??'B',...(o.trunkM?{lengthM:o.trunkM}:{})}),fib('p2',`Fo${o.farPort??1}`,'s2',o.s2Port??'Fo3',{cordPolarity:c2})]};seatCabledOptics(L.b);return L;}
 const link=(L:Lab)=>buildCtx(L.b).links.find(l=>(l.a.dev.id==='s1'||l.b.dev.id==='s1')&&(l.a.dev.id==='s2'||l.b.dev.id==='s2'));
 
 test('Method B (Type-B trunk, Type-B cassettes, A-B cords) passes light end to end through 2 cassettes; loss is counted per mated pair',()=>{
@@ -46,7 +47,7 @@ function breakout(o:{kind?:'breakout-4xLC'|'pairwise';trunk?:'A'|'B';cord?:'A-B'
  place(L,'switch','S1','c9500-48y4c');place(L,'switch','S2','c9500-48y4c');place(L,'patch','P1','fhd-1u-4cas' as never);
  (L.b.devices.find(d=>d.id==='p1') as {hw?:object}).hw={cassetteKind:o.kind??'breakout-4xLC'};
  (L.b.devices.find(d=>d.id==='s1') as {optics?:object}).optics={Fo45:'SR4-BO'}; /* a QSFP28 cage holds a module only when one is seated: 100G-SR4 in breakout mode */
- L.b={...L.b,cables:[fib('s1','Fo45','p1','Mpo1',{polarity:o.trunk??'B'}),...[1,2,3,4].map(j=>fib('p1',`Fo${j}`,'s2',`Fo${2+j}`,{cordPolarity:o.cord??'A-B'}))]};return L;}
+ L.b={...L.b,cables:[fib('s1','Fo45','p1','Mpo1',{polarity:o.trunk??'B'}),...[1,2,3,4].map(j=>fib('p1',`Fo${j}`,'s2',`Fo${2+j}`,{cordPolarity:o.cord??'A-B'}))]};seatCabledOptics(L.b);return L;}
 const laneLinks=(L:Lab)=>buildCtx(L.b).links.filter(l=>[l.a,l.b].some(e=>e.dev.id==='s1'&&/^Fo45\/\d$/.test(e.port)));
 
 test('parallel optic breakout through a cassette: a 100G SR4 port becomes four 25G lanes, each an LC duplex channel to its own endpoint',()=>{

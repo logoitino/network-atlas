@@ -7,8 +7,8 @@ import {syncPowerFeeds,serviceCables,servicePort,serviceTypesFor,serviceTargets,
 import {CABLE_STYLE} from './cabling';
 import {ChassisViewer} from './ChassisViewer';
 import {isReference,references,deviceModelLabel,realPortName,applianceModels,isApplianceModel,type Reference} from './references';
-import {Fragment,memo,startTransition,useCallback,useEffect,useLayoutEffect,useRef,useState,type PointerEvent as ReactPointerEvent,useMemo} from 'react';
-import {liveTransform,panBy,sameCam,wheelIntent,zoomAt,tierOf as zoomTier,scaleBucket,setGestureActive,type Cam,type Box} from './motion/mapCamera';
+import {Fragment,memo,useCallback,useEffect,useLayoutEffect,useRef,useState,type PointerEvent as ReactPointerEvent,useMemo} from 'react';
+import {liveTransform,panBy,sameCam,wheelIntent,zoomAt,tierOf as zoomTier,scaleBucket,setGestureActive,gestureActive,type Cam,type Box} from './motion/mapCamera';
 import type {ReactNode} from 'react';
 import './builder.css';
 import './physical-hardware.css';
@@ -805,15 +805,15 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  /** how long this machine takes from an input to the next painted frame (persists across gestures) */
 
  function paintLive(){const L=camLive.current;if(!L||L.raf)return;L.raf=requestAnimationFrame(()=>{const C=camLive.current;if(C)C.raf=0;paintLiveNow();});}
- function clearLive(){setGestureActive(false);diagram.current?.closest('.map-stage')?.classList.remove('cam-moving');const L=camLive.current;if(L?.raf)cancelAnimationFrame(L.raf);if(L?.settleT)window.clearTimeout(L.settleT);camLive.current=null;const sv=diagram.current;if(!sv)return;
+ function clearLive(){setGestureActive(false);diagram.current?.closest('.map-stage')?.classList.remove('cam-moving');try{diagram.current?.unpauseAnimations();}catch{/* no SMIL */}const L=camLive.current;if(L?.raf)cancelAnimationFrame(L.raf);if(L?.settleT)window.clearTimeout(L.settleT);camLive.current=null;const sv=diagram.current;if(!sv)return;
   for(const el of [sv,sv.parentElement?.querySelector<SVGSVGElement>(':scope > .carry-layer')]){if(!el)continue;el.style.transform='';el.style.transformOrigin='';}sv.classList.remove('cam-live');}
  function setLive(c:Cam,glide=false){if(!glide)markInput();if(!camLive.current){setGestureActive(true);/* a gesture starts: hover cards hide by CSS now (no commit) and their state clears in the settle commit */
-   diagram.current?.closest('.map-stage')?.classList.add('cam-moving');afterSettle.current.push(()=>{setHoverRaw(null);setHoverPortRaw(null);setHoverDevRaw('');setRouteHoverRaw('');});}const L=camLive.current??(camLive.current={cam:c,raf:0,settleT:0,glide});L.cam=c;L.glide=glide;paintLive();}
+   diagram.current?.closest('.map-stage')?.classList.add('cam-moving');try{diagram.current?.pauseAnimations();}catch{/* no SMIL */} /* traffic dots (SMIL) freeze while the layer moves: no re-raster per frame */afterSettle.current.push(()=>{setHoverRaw(null);setHoverPortRaw(null);setHoverDevRaw('');setRouteHoverRaw('');});}const L=camLive.current??(camLive.current={cam:c,raf:0,settleT:0,glide});L.cam=c;L.glide=glide;paintLive();}
  /** commit the live camera once (a transition: typing in the CLI / Config pre-empts the re-render) */
  function settleLive(){const L=camLive.current;if(!L)return;if(L.settleT){window.clearTimeout(L.settleT);L.settleT=0;}
   if(panDrag.current?.moved||L.glide){scheduleSettle();return;} // still panning / gliding
   if(sameCam(L.cam,camRef.current)){clearLive();flushSettled();return;}
-  const c={x:Number(L.cam.x.toFixed(2)),y:Number(L.cam.y.toFixed(2)),zoom:Number(L.cam.zoom.toFixed(4))};L.cam=c;L.pending=c;paintLiveNow();startTransition(()=>{setCam2d(c);flushSettled();});}
+  const c={x:Number(L.cam.x.toFixed(2)),y:Number(L.cam.y.toFixed(2)),zoom:Number(L.cam.zoom.toFixed(4))};L.cam=c;L.pending=c;paintLiveNow();/* v36.2: a plain (not transition) commit: a transition can be pre-empted by typing and land later, after the next gesture began */setCam2d(c);flushSettled();}
  /** v36.2: the gesture has ended only when no input came for 220 ms AND at least two animation frames ran since the last
      input. Browsers deliver wheel / pointer input aligned to frames, so on a slow machine (500 ms frames) the next notch is
      still queued when a 220 ms timer fires — a frame with no input is the proof the stream really paused. No time caps. */
@@ -835,7 +835,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
   if(reduceMotion||!diagram.current){clearLive();setCam2d(to);return;}
   const from=camNow();setLive(from,true);
   const tw=animate(k=>setLive({x:from.x+(to.x-from.x)*k,y:from.y+(to.y-from.y)*k,zoom:from.zoom+(to.zoom-from.zoom)*k},k<1),{ease:motionEase.outCubic,duration});
-  camTw.current=tw;tw.done.then(()=>{if(camTw.current!==tw)return;const L=camLive.current;if(L){L.glide=false;L.cam=to;settleLive();}});
+  camTw.current=tw;tw.done.then(()=>{if(camTw.current!==tw)return;const L=camLive.current;if(L){L.glide=false;L.cam=to;markInput();scheduleSettle(220);}}); // repeated zoom clicks / keys stay one gesture
  }
  /** Tidy: layered by role (edge → core/distribution → access → servers → endpoints), ordered to reduce crossings. */
  function tidyLayout(auto=false){
@@ -1481,7 +1481,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
   if(t.kind==='tab'&&t.tab)mark([...document.querySelectorAll('[role=tab]')].filter(e=>(e.getAttribute('aria-label')??e.textContent??'').trim()===t.tab));
  });
  useEffect(()=>{monitorFrames();const st=document.documentElement.style;st.setProperty('--atlas-spring-snappy',springCss(SPRING.snappy));st.setProperty('--atlas-spring-settle',springCss(SPRING.settle));st.setProperty('--atlas-spring-gentle',springCss(SPRING.gentle));},[]);
- useEffect(()=>{if(!portFlash)return;const id=window.setTimeout(()=>setPortFlash(null),2600);return ()=>window.clearTimeout(id);},[portFlash]);
+ useEffect(()=>{if(!portFlash)return;const id=window.setTimeout(()=>whenSettled(()=>setPortFlash(null)),2600);return ()=>window.clearTimeout(id);},[portFlash]);
  // Spring settle: the dropped device falls the last few px into place (individual `translate` composes with the SVG transform attribute).
  useEffect(()=>{if(!settle)return;const el=diagram.current?.querySelector(`[data-device="${CSS.escape(settle)}"]`);if(el){el.classList.add('dnd-settle');// map: drop the last few px; rack: slide in along the rails (away from the viewer, so it shrinks to true size)
    if(view==='dc')springElement(el,{scale:'1.07',opacity:.85},{scale:'1',opacity:1},SPRING.seat);else springElement(el,{translate:'0px -18px'},{translate:'0px 0px'},SPRING.settle);window.setTimeout(()=>el.classList.remove('dnd-settle'),motionReduced()?0:560);}setSettle('');},[settle]);
@@ -1489,7 +1489,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  useEffect(()=>{const now=new Map(board.cables.map(c=>[c.id,c]));const prev=prevCables.current;prevCables.current=now;if(!prev)return;const gone=[...prev.values()].filter(c=>!now.has(c.id));if(gone.length&&gone.length<=4){const t=Date.now();unplugged.current=[...unplugged.current.filter(u=>t-u.t<700),...gone.map(c=>({c,t}))];setFxTick(n=>n+1);}},[board.cables]);
  // The coach belongs to the carry: it stays while something is held, then leaves shortly after the drop so it never sits over the work.
  const carrying=Boolean(ghost||cableGhost||pendingCable||wireDrag);
- useEffect(()=>{if(!dndCoach)return;const id=window.setTimeout(()=>setDndCoach(null),carrying?16000:1400);return ()=>window.clearTimeout(id);},[dndCoach,carrying]);
+ useEffect(()=>{if(!dndCoach)return;const id=window.setTimeout(()=>whenSettled(()=>setDndCoach(null)),carrying?16000:1400);return ()=>window.clearTimeout(id);},[dndCoach,carrying]);
  useEffect(()=>{if(tidyNext.current&&board.devices.length){tidyNext.current=false;tidyLayout(true);window.setTimeout(()=>fitRef.current(),420);}});
  // Simulation: light the cables the PDU has crossed so far, and reveal the outcome only when playback reaches the end.
  useEffect(()=>{
@@ -1551,7 +1551,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
   if(edit!==undefined)setPdus(p=>p.filter(x=>x.id!==edit));
   recordTraffic(src.id,dstId,sp.proto,res,info);
   const id=pduSeq.current-1;setPdus(p=>p.map(x=>x.id===id?{...x,periodic:sp.periodic,spec:sp} as PduRecord:x));
-  if(sp.periodic){const t=window.setInterval(()=>fireAgain(id),sp.periodic*1000);periodicTimers.current.set(id,t);}
+  if(sp.periodic){const t=window.setInterval(()=>{if(!gestureActive())fireAgain(id);},sp.periodic*1000); /* skip a periodic fire while the camera moves */periodicTimers.current.set(id,t);}
   note(`${sp.proto} ${src.name} → ${dstDev?.name??sp.dst}: ${res.ok?'Successful':'Failed'}${!res.ok&&info?` — ${info}`:''}`);}
  function fireAgain(id:number){const p=pdusRef.current.find(x=>x.id===id) as (PduRecord&{spec?:ComplexSpec})|undefined;if(!p)return;
   if(p.spec){const sp=p.spec,src=at(boardRef.current??board,sp.src);if(!src)return;}

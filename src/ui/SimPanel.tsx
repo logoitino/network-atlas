@@ -1,3 +1,4 @@
+import {gestureActive} from '../motion/mapCamera';
 import {useEffect,useRef,useState} from 'react';
 import type {SimEvent} from '../net/types';
 
@@ -47,7 +48,7 @@ export function SimPanel({events,names,cursor,setCursor,playing,setPlaying,onClo
  const present=new Set(events.map(e=>e.kind as string)),other=[...present].filter(k=>!KINDS.includes(k));
  const groups:[string,string[]][]=other.length?[...KIND_GROUPS,['Other',other]]:KIND_GROUPS;
  useEffect(()=>{if(other.length)setFilters(f=>{const miss=other.filter(k=>!seenOther.current.has(k));if(!miss.length)return f;for(const k of miss)seenOther.current.add(k);return new Set([...f,...miss]);});},[other.join(',')]);
- useEffect(()=>{if(!playing)return;if(cursor>=events.length-1){setPlaying(false);return;}const t=window.setTimeout(()=>setCursor(cursor+1),speed);return()=>window.clearTimeout(t);},[playing,cursor,events.length,speed]);
+ useEffect(()=>{if(!playing)return;if(cursor>=events.length-1){setPlaying(false);return;}let t=0;const step=()=>{if(gestureActive()){t=window.setTimeout(step,120);return;}setCursor(cursor+1);};t=window.setTimeout(step,speed); /* v36.2: playback waits while the map camera moves (no re-render mid-gesture) */return()=>window.clearTimeout(t);},[playing,cursor,events.length,speed]);
  useEffect(()=>{document.querySelector('.sim-events tr[aria-current=true]')?.scrollIntoView({block:'nearest'});},[cursor]);
  return <section className="sim-panel" aria-label="Simulation panel">
   <header>

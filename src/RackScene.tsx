@@ -751,7 +751,7 @@ export function RackScene({
    if(camMoved)demand.at=ts;
    if(rackLod(lodRacks,cam))demand.at=ts;
    const animating=Boolean(move)||(ordered.length>0&&!reduced.matches)||controls.autoRotate||fxOn||Boolean(guideOn);
-   if(blinkChanged||animating||demand.at<0||ts-demand.at<350||ts-lastRender>1000){if(demand.at<0)demand.at=ts;renderer.render(scene,cam);lastRender=ts;perf.tick(ts);}
+   if(blinkChanged||animating||demand.at<0||ts-demand.at<350)/* v36.2 (UX): no idle heartbeat — renders only on camera / scene / blink / input changes */{if(demand.at<0)demand.at=ts;renderer.render(scene,cam);lastRender=ts;perf.tick(ts);}
    raf=requestAnimationFrame(draw);
   };
   raf=requestAnimationFrame(draw);
@@ -1175,7 +1175,7 @@ export function NetworkScene({
    if(camMoved)demand.at=ts;
    if(deviceLod(appliances.values(),cam))demand.at=ts;
    const animating=Boolean(move)||(ordered.length>0&&!reduced.matches)||controls.autoRotate||fxOn||Boolean(guideOn);
-   if(blinkChanged||animating||demand.at<0||ts-demand.at<350||ts-lastRender>1000){if(demand.at<0)demand.at=ts;renderer.render(scene,cam);lastRender=ts;perf.tick(ts);}
+   if(blinkChanged||animating||demand.at<0||ts-demand.at<350)/* v36.2 (UX): no idle heartbeat — renders only on camera / scene / blink / input changes */{if(demand.at<0)demand.at=ts;renderer.render(scene,cam);lastRender=ts;perf.tick(ts);}
    raf=requestAnimationFrame(draw);
   };
   raf=requestAnimationFrame(draw);

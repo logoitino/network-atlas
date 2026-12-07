@@ -1,4 +1,5 @@
 import {PHYSICAL} from './specs/physical.ts';
+import {seatCabledOptics} from './opticsSeat.ts';
 import {servicePort,syncPowerFeeds} from './service.ts';
 import type {NetConfig} from './net/types.ts';
 import {isReference,references,isApplianceModel,modelUnits,modelMount,type Reference,type ApplianceModel} from './references.ts';
@@ -110,7 +111,8 @@ export function carrier(b:Board,c:Cable){return linkDetail(b,c).up;}
 export {diagnosePath as path} from './switching.ts';
 export const key=()=>crypto.randomUUID();
 export function make(kind:Kind,count:number):Device{return {id:key(),kind,name:catalog[kind].name+' '+(count+1),x:90+(count%6)*135,y:65+Math.floor(count/6)%5*72,power:true,vlan:1,rack:'',unit:1,disabled:[],...(kind==='power'?{modelKey:'orv3-power-shelf' as const}:kind==='switch'?{modelKey:'c9300-48p' as const}:kind==='ap'?{modelKey:'cw9166i' as const,net:{host:{mode:'dhcp' as const}}}:kind==='phone'?{modelKey:'cp-8841' as const,net:{host:{mode:'dhcp' as const}}}:{})};} /* phones and APs ship as DHCP clients */
-export function starter():Board{const board=blank(),r={id:key(),name:'Rack A',units:24};const laptop=make('workstation',0),sw={...make('switch',2),rack:r.id,unit:18},server={...make('server',4),rack:r.id,unit:8};board.racks=[r];board.devices=[laptop,sw,server];board.cables=[{id:key(),a:{device:laptop.id,port:'Cu1'},b:{device:sw.id,port:'Cu1'},media:'copper',type:'cat6-ethernet'},{id:key(),a:{device:sw.id,port:'Fo1'},b:{device:server.id,port:'Fo1'},media:'fiber',type:'om4-lc-lc'}];for(const d of board.devices)d.vlan=10; /* lab design uses VLAN 10 (new tray devices default to VLAN 1) */return board;}
+export function starter():Board{return seatCabledOptics(starterRaw());}
+function starterRaw():Board{const board=blank(),r={id:key(),name:'Rack A',units:24};const laptop=make('workstation',0),sw={...make('switch',2),rack:r.id,unit:18},server={...make('server',4),rack:r.id,unit:8};board.racks=[r];board.devices=[laptop,sw,server];board.cables=[{id:key(),a:{device:laptop.id,port:'Cu1'},b:{device:sw.id,port:'Cu1'},media:'copper',type:'cat6-ethernet'},{id:key(),a:{device:sw.id,port:'Fo1'},b:{device:server.id,port:'Fo1'},media:'fiber',type:'om4-lc-lc'}];for(const d of board.devices)d.vlan=10; /* lab design uses VLAN 10 (new tray devices default to VLAN 1) */return board;}
 const fail=(message:string):never=>{throw new Error(message);};
 const IPV4=/^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}$/;
 /** Keep only well-formed, bounded network config; anything malformed is dropped rather than failing the import. */
@@ -171,7 +173,10 @@ function parseHw(v:unknown,dev:string):HwState{
  if(h.cassetteKind!==undefined){if(h.cassetteKind!=='pairwise'&&h.cassetteKind!=='breakout-4xLC'&&h.cassetteKind!=='breakout-8xLC')bad();out.cassetteKind=h.cassetteKind as 'pairwise'|'breakout-4xLC'|'breakout-8xLC';}
  return out;
 }
-export function parseBoard(raw:string):Board{
+/** Load a saved / imported layout. Boards written before cages were empty-unless-seated get the transceivers their cabling
+    implied seated explicitly (src/opticsSeat.ts), so old saves link exactly as they did. */
+export function parseBoard(raw:string):Board{return seatCabledOptics(parseBoardRaw(raw));}
+function parseBoardRaw(raw:string):Board{
  if(typeof raw!=='string'||!raw.trim())fail('The layout file is empty.');
  if(raw.length>MAX_LAYOUT_BYTES)fail(`Layout is ${(raw.length/1e6).toFixed(1)} MB; the limit is ${MAX_LAYOUT_BYTES/1e6} MB.`);
  let j:any;try{j=JSON.parse(raw);}catch(e){fail(`The layout is not valid JSON (${(e as Error).message}).`);}
@@ -250,9 +255,11 @@ export function parseBoard(raw:string):Board{
  return syncPowerFeeds(b);
 }
 
-export function trunkStarter():Board{const b=blank(),a=make('workstation',0),left=make('switch',1),right=make('switch',3),dest=make('server',5);left.portProfiles={Fo1:{mode:'trunk',allowed:[10,20]}};right.portProfiles={Fo1:{mode:'trunk',allowed:[20]}};b.devices=[a,left,right,dest];const wire=(x:Device,y:Device,p:string,q:string,type:CableType):Cable=>({id:key(),a:{device:x.id,port:p},b:{device:y.id,port:q},media:CABLE_TYPES[type].media,type});b.cables=[wire(a,left,'Cu1','Cu1','cat6-ethernet'),wire(left,right,'Fo1','Fo1','om4-lc-lc'),wire(right,dest,'Cu1','Cu2','cat6-ethernet')];for(const d of b.devices)d.vlan=10; /* lab design uses VLAN 10 (new tray devices default to VLAN 1) */return b;}
+export function trunkStarter():Board{return seatCabledOptics(trunkStarterRaw());}
+function trunkStarterRaw():Board{const b=blank(),a=make('workstation',0),left=make('switch',1),right=make('switch',3),dest=make('server',5);left.portProfiles={Fo1:{mode:'trunk',allowed:[10,20]}};right.portProfiles={Fo1:{mode:'trunk',allowed:[20]}};b.devices=[a,left,right,dest];const wire=(x:Device,y:Device,p:string,q:string,type:CableType):Cable=>({id:key(),a:{device:x.id,port:p},b:{device:y.id,port:q},media:CABLE_TYPES[type].media,type});b.cables=[wire(a,left,'Cu1','Cu1','cat6-ethernet'),wire(left,right,'Fo1','Fo1','om4-lc-lc'),wire(right,dest,'Cu1','Cu2','cat6-ethernet')];for(const d of b.devices)d.vlan=10; /* lab design uses VLAN 10 (new tray devices default to VLAN 1) */return b;}
 
-export function opticsStarter():Board{
+export function opticsStarter():Board{return seatCabledOptics(opticsStarterRaw());}
+function opticsStarterRaw():Board{
  const b=blank(),rackA={id:key(),name:'Row 1 · Spine/Leaf',units:24},rackB={id:key(),name:'Row 1 · Compute',units:24};
  const client={...make('workstation',0),x:130,y:210,name:'Ops Workstation'};
  const leafA:Device={...make('switch',1),x:340,y:160,name:'Leaf-1 · Nexus',rack:rackA.id,unit:20,reference:'nexus-93180yc-fx3',portProfiles:{Fo1:{mode:'trunk',allowed:[10,20]}},/* Cu1 is an SFP28 cage: the workstation's Cat6 lands on a 1000BASE-T SFP (GLC-TE); Fo1 (QSFP28) carries a 100G-LR4 that does not match Leaf-2's CWDM4 — the lab's optic-mismatch fault */optics:{Cu1:'T1G',Fo1:'LR4'},psus:[true,false]};
@@ -264,7 +271,8 @@ export function opticsStarter():Board{
  for(const d of b.devices)d.vlan=10; /* lab design uses VLAN 10 (new tray devices default to VLAN 1) */return b;
 }
 
-export function stackStarter():Board{
+export function stackStarter():Board{return seatCabledOptics(stackStarterRaw());}
+function stackStarterRaw():Board{
  const b=blank(),rackA={id:key(),name:'IDF Stack Rack',units:24},rackB={id:key(),name:'Server Pod Rack',units:24};
  const client={...make('workstation',0),x:150,y:250,name:'Admin Desk'};
  const sw1:Device={...make('switch',1),x:410,y:250,name:'Stack-1 · Master',rack:rackA.id,unit:16,reference:'nexus-93180yc-fx3',optics:{Cu1:'T1G'}}; /* SFP28 cage: 1000BASE-T SFP for the desk's Cat6 */

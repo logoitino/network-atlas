@@ -1,4 +1,5 @@
 import {parseBoard,deviceUnits,type Board,type Device} from './board.ts';
+import {seatCabledOptics} from './opticsSeat.ts';
 import {powerProfile,rackPower} from './power.ts';
 import {plugService,serviceTypesFor,servicePorts,syncPowerFeeds,isPdu,PDU_MODELS} from './service.ts';
 import {campusPreset,metaPodPreset,gb300Nvl72Preset,gb300Nvl72PodPreset,rackColumns} from './presets.ts';
@@ -36,3 +37,6 @@ export const LAB_PRESETS:LabPreset[]=[
  {id:'campus',label:'Campus core / access',sub:'Catalyst 9500 core · 9300 access · AP · phone',make:()=>withRackPower(campusPreset()),message:'Loaded Campus core / access: a Catalyst 9500 core, two Catalyst 9300 access switches, an AP, an IP phone and PCs.'},
  {id:'routing',label:'Inter-VLAN routing',sub:'Router-on-a-stick · VLAN 10 & 20 · ping across',make:routingLab,message:'Loaded an inter-VLAN routing lab. Press P (send a test ping), click PC1 then PC2; switch to Simulation to watch every frame.'},
 ];
+// Every lab seats the transceivers its cabling uses (cages are empty unless a module is seated).
+for(const l of LAB_PRESETS){const mk=l.make;l.make=()=>seatCabledOptics(mk());}
+

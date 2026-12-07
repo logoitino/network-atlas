@@ -3,6 +3,7 @@
    materials, VLAN/IP plan, cabling plan, configuration steps and a fully cabled and configured board
    that is verified by DHCP and ping on a fresh simulation runtime. */
 import {designWifi,attachUnifi} from './wifi.ts';
+import {seatCabledOptics} from '../opticsSeat.ts';
 import {unifiRole} from '../cli/unifi.ts';
 import {addDcSite,adoptBoardRacks} from '../dc/model.ts';
 import {planHome,planSmall,planCampus,type Draft} from './campus.ts';
@@ -55,6 +56,7 @@ export function planNetwork(input:PlanRequest,opts:{unconfigured?:boolean}={}):P
   case 'enterprise':dr=planCampus(req,true);break;
   case 'data-center':{const d=planDataCenter(req);dr=d;extra=d.extra;break;}
  }
+ seatCabledOptics(dr.k.b); /* every cabled SFP-family cage gets its transceiver seated explicitly */
  enableDns(dr.k.b);secureMgmt(dr.k.b,req.tier);defaultLast(dr.k.b);designWifi(dr.k.b,req,dr.vlans);
  // UniFi: the gateway hosts the UniFi Network site; home / SMB designs are the compiled site, larger ones carry it as the controller view
  let v:ReturnType<typeof verify>|undefined;

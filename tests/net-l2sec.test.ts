@@ -10,7 +10,8 @@ import {injectFault} from '../src/net/faults.ts';
 import type {NetConfig,IfaceCfg} from '../src/net/types.ts';
 
 const cab=(id:string,a:string,ap:string,z:string,zp:string,type='cat6-ethernet')=>({id,a:{device:a,port:ap},b:{device:z,port:zp},media:'copper',type} as never);
-const SW=(id:string,n:number,net:Partial<NetConfig>={},prof:Record<string,unknown>={}):Device=>({...make('switch',n),id,name:id.toUpperCase(),net:{...net},portProfiles:prof} as Device);
+/* uplink cages carry seated SR optics (cages are empty until a transceiver is seated) */
+const SW=(id:string,n:number,net:Partial<NetConfig>={},prof:Record<string,unknown>={}):Device=>({...make('switch',n),id,name:id.toUpperCase(),net:{...net},portProfiles:prof,optics:{Fo1:'SR',Fo2:'SR',Fo3:'SR',Fo4:'SR'}} as Device);
 const RTR=(id:string,n:number,net:Partial<NetConfig>):Device=>({...make('router',n),id,name:id.toUpperCase(),modelKey:'c8300-2n2s-4t2x',net} as Device);
 const PC=(id:string,n:number,net:Partial<NetConfig>={host:{mode:'dhcp'}}):Device=>({...make('workstation',n),id,name:id.toUpperCase(),net} as Device);
 const ifc=(d:Device,p:string,x:Partial<IfaceCfg>)=>{d.net??={};d.net.ifaces??={};d.net.ifaces[p]={...(d.net.ifaces[p]??{}),...x};};

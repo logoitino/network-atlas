@@ -158,7 +158,7 @@ test('QoS live counters: zero when idle; pings that cross the policy are counted
 
 test('VTP: a factory-default switch (no VTP config: server mode, null domain) joins the domain and takes the server\'s VLANs over the trunk',()=>{
  const b=blank();const T={mode:'trunk',allowed:[1,30,40]};
- b.devices.push({...make('switch',0),id:'s1',name:'S1',net:{vtp:{mode:'server',domain:'LAB',revision:3},vlans:{'30':'VOICE','40':'VLAN0040'}},portProfiles:{Fo1:T}} as Device,{...make('switch',1),id:'s2',name:'S2',portProfiles:{Fo1:T}} as Device);
+ b.devices.push({...make('switch',0),id:'s1',name:'S1',net:{vtp:{mode:'server',domain:'LAB',revision:3},vlans:{'30':'VOICE','40':'VLAN0040'}},portProfiles:{Fo1:T},optics:{Fo1:'SR'}} as Device,{...make('switch',1),id:'s2',name:'S2',portProfiles:{Fo1:T},optics:{Fo1:'SR'}} as Device);
  b.cables.push({...cab('t','s1','Fo1','s2','Fo1','om4-lc-lc'),media:'fiber'} as never);const st=createNetRuntime().vtpStatus!(b,'s2');
  assert.deepEqual(st.vlans,{'30':'VOICE','40':'VLAN0040'});assert.equal(st.revision,3);assert.equal(st.domain,'LAB');});
 

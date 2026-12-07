@@ -81,7 +81,7 @@ test('every panel socket gets a hit target that a straight-on click reaches firs
 });
 
 test('panel inspector reflects live state: pulled PSU and fan trays move out, optics seat in Fo cages',()=>{
- const d:Device={...make('server',0),modelKey:'dl380-g11',psus:[true,false],pulledFan:2};
+ const d:Device={...make('server',0),modelKey:'dl380-g11',psus:[true,false],pulledFan:2,optics:{Fo1:'SR'}}; /* a seated SR in OCP port 1 */
  const m=panelMesh(d,withBoard(d),'inspect');
  try{
   const bay=(n:number)=>m.getObjectByName(`PSU bay ${n}`)!;

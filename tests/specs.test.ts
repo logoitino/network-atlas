@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {seatCabledOptics} from '../src/opticsSeat.ts';
 import assert from 'node:assert/strict';
 import {applianceModels,references,type ApplianceKind} from '../src/references.ts';
 import {make,type Board,type Device} from '../src/board.ts';
@@ -127,9 +128,9 @@ test('QA round: PoE/stacking derivation, MLAG audit, PSU PIDs, licence pairing, 
  const adv=dev('switch','c9300-48p',{net:{license:'network-advantage'} as never});assert.ok(/network-advantage/.test(both(adv))&&/dna-advantage/.test(both(adv))&&!/essentials/.test(both(adv)));
  // inventory: only seated optics, correct PIDs per cage
  const nx:Device={...dev('switch'),modelKey:undefined,reference:'nexus-93180yc-fx3'},srv=dev('server','r760');
- const b:Board={version:1,devices:[nx,srv],racks:[],cables:[{id:'c1',a:{device:nx.id,port:'Cu1'},b:{device:srv.id,port:'Fo1'},media:'fiber',type:'om4-lc-lc'}]};
+ const b:Board=seatCabledOptics({version:1,devices:[nx,srv],racks:[],cables:[{id:'c1',a:{device:nx.id,port:'Cu1'},b:{device:srv.id,port:'Fo1'},media:'fiber',type:'om4-lc-lc'}]}); /* plug mode seats the SR optics */
  const inv=showInventoryLines(b,nx).join('\n');assert.match(inv,/SFP-25G-SR-S/);assert.equal((inv.match(/SFP-25G-SR-S|QSFP-100G/g)??[]).length,1,'only the cabled port has an optic');
- const fw=dev('firewall','fpr-1140');const sfp=dataJacks(fw).find(j=>j.conn==='SFP')!.slot!;assert.equal(transceiverPid(fw,sfp)?.pid,'GLC-SX-MMD');
+ const fw=dev('firewall','fpr-1140');const sfp=dataJacks(fw).find(j=>j.conn==='SFP')!.slot!;assert.equal(transceiverPid({...fw,optics:{[sfp]:'SR'}},sfp)?.pid,'GLC-SX-MMD');assert.equal(transceiverPid(fw,sfp),undefined,'an unseated SFP cage is empty');
  const q=dataJacks(nx).find(j=>j.conn==='QSFP28')!.slot!;assert.equal(transceiverPid({...nx,optics:{[q]:'SR4'}},q)?.pid,'QSFP-100G-SR4-S');assert.equal(transceiverPid(nx,q),undefined,'an unseated QSFP28 cage is empty');
 });
 

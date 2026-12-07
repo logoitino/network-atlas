@@ -6,6 +6,7 @@ import {endpointConnectorText,physicalPortForSlot,portSupportsSfp28Dac,type Phys
 import {META_SLOTS,STACK_FAMILY,patchPartner} from './panels.ts';
 import {type SfpOptic,DEFAULT_CAGE_OPTIC,QSFP_ONLY_CABLES,QSFP_OPTICS,SFP_OPTICS,isCageClass,isQsfpOptic,isSfpOptic,opticFitsCage,qsfpChoices,sameFibreFamily,sfpChoices,qsaInner,type CageClass,type QsfpOptic} from './optics.ts';
 import {wiringProblem} from './tools/instruments/wiremap.ts';
+import {impliedOptic} from './opticsSeat.ts';
 
 // `media` is the v1 slot lane. A DAC goes in a transceiver (Fo) slot but is copper.
 export const CABLE_TYPES={
@@ -147,7 +148,8 @@ export function nextBreakoutLane(b:Board,head:Endpoint,type:CableType):number|un
 /** QSFP cage class of a slot (QSFP28 / QSFP56 / QSFP-DD), undefined for SFP/RJ-45/LC/legacy QSFP. */
 export function cageClass(d:Pick<Device,'kind'|'reference'|'modelKey'>,port:string):CageClass|undefined{const c=physicalPortForSlot(d,port)?.connector;return isCageClass(c)?c:undefined;}
 /** Seated optic; an unset QSFP cage on Meta/OCP gear holds its OCP duplex-LC default, older models keep the legacy 'SR' default so existing labs link as before. */
-export const portOptic=(d:Device,port:string):OpticKind=>{const set=d.optics?.[port];if(set)return set;if(physicalPortForSlot(d,port)?.connector==='PON')return 'GPON-ONT';const cls=cageClass(d,port);if(cls)return d.modelKey&&Object.hasOwn(META_SLOTS,d.modelKey)?DEFAULT_CAGE_OPTIC[cls]:'empty'; /* an unseated QSFP-family cage holds nothing — no implicit SFP "SR" (a QSFP cage takes an SFP only in a QSA) */return 'SR';};
+export const portOptic=(d:Device,port:string):OpticKind=>{const set=d.optics?.[port];if(set)return set;if(physicalPortForSlot(d,port)?.connector==='PON')return 'GPON-ONT';const cls=cageClass(d,port);if(cls)return d.modelKey&&Object.hasOwn(META_SLOTS,d.modelKey)?DEFAULT_CAGE_OPTIC[cls]:'empty'; /* an unseated QSFP-family cage holds nothing — no implicit SFP "SR" (a QSFP cage takes an SFP only in a QSA) */
+ const ph=physicalPortForSlot(d,port)?.connector;return ph==='SFP'||ph==='SFP+'||ph==='SFP28'||ph==='SFP56'?'empty':'SR'; /* SFP-family cages too: empty unless seated (boards seat explicitly: src/opticsSeat.ts) */};
 /** Optics a tech could seat in this cage for this cable, the currently seated one first if it fits. */
 export function opticChoicesFor(d:Device,port:string,type:CableType):QsfpOptic[]{
  const cls=cageClass(d,port);if(!cls)return [];
@@ -441,7 +443,15 @@ function namedPairProblem(b:Board,a:Endpoint,z:Endpoint,type:CableType):string{
 }
 export function cableTypesForPair(b:Board,a:Endpoint,z:Endpoint):CableType[]{
  if(endpointProblem(b,a,z))return [];
- return cableTypes.filter(type=>!takenProblem(b,a,z,type)&&!namedPairProblem(b,a,z,type));
+ // An empty SFP-family cage is offered the cable a technician would seat a transceiver for (SR for multimode, LR for OS2,
+ // DAC plugs): judged on the board with that module seated, as plug mode does.
+ return cableTypes.filter(type=>!takenProblem(b,a,z,type)&&!namedPairProblem(withImpliedOptics(b,a,z,type),a,z,type));
+}
+function withImpliedOptics(b:Board,a:Endpoint,z:Endpoint,type:CableType):Board{
+ const o=impliedOptic({id:'',a,b:z,media:CABLE_TYPES[type].media,type});if(!o)return b;
+ const need=[a,z].filter(e=>{const d=at(b,e.device);if(!d||d.kind==='patch'||d.optics?.[e.port])return false;const c=physicalPortForSlot(d,e.port)?.connector;return c==='SFP'||c==='SFP+'||c==='SFP28'||c==='SFP56';});
+ if(!need.length)return b;
+ return {...b,devices:b.devices.map(d=>{const e=need.find(x=>x.device===d.id);return e?{...d,optics:{...d.optics,[e.port]:o}}:d;})};
 }
 export function cableTypeProblem(b:Board,a:Endpoint,z:Endpoint,type:CableType):string{
  if(isServiceCable(type))return serviceProblem(b,a,z,type);
