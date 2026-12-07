@@ -9,6 +9,11 @@ import type {AnalysisSnapshot} from '../idle.ts';
 import type {CapacityReport} from '../../capacity.ts';
 import type {Plan,PlanRequest} from '../../planner/types.ts';
 import type {PortStat} from '../../portTelemetry.ts';
+import type {PathReport} from '../../path/endToEnd.ts';
+import type {PerfOptions} from '../../path/performance.ts';
+import type {faultsOffPath} from '../faults.ts';
+/** the Path panel's report plus the "N faults elsewhere" count it shows beside the totals */
+export type PathReportResult=PathReport&{elsewhere:ReturnType<typeof faultsOffPath>};
 import {diffBoard,type AnalyzeSel,type FromEngine,type Job,type JobKind,type PortStatesResult,type PortStatesWire,type DevicePortStates,type ToEngine} from './protocol.ts';
 import {createEngineCore} from './core.ts';
 
@@ -37,6 +42,8 @@ export type EngineClient={
  performance(flows?:Flow[]):Promise<EngineResult<PerfReport>|undefined>;
  capacity():Promise<EngineResult<CapacityReport>|undefined>;
  plan(req:PlanRequest,opts?:{unconfigured?:boolean}):Promise<EngineResult<Plan>|undefined>;
+ /** the Path panel's pathReport(board, src, to, rt, opts) — unknown `to` falls back to 'internet' as the panel does */
+ pathReport(src:string,to:'internet'|string,opts?:PerfOptions):Promise<EngineResult<PathReportResult>|undefined>;
  applyAdvice(id:string,sel?:AnalyzeSel):Promise<EngineResult<{board:Board;title:string}>|undefined>;
  applyFix(findingId:string):Promise<EngineResult<{board:Board;title:string}>|undefined>;
  /** every current-revision result, whoever asked (e.g. to keep a store in sync); returns an unsubscribe */
@@ -77,6 +84,7 @@ export function createEngineClient(opts:{transport?:Transport}={}):EngineClient{
   performance:(flows)=>job({kind:'performance',...(flows?{flows}:{})}),
   capacity:()=>job({kind:'capacity'}),
   plan:(req,o)=>job({kind:'plan',req,...(o?{opts:o}:{})},JSON.stringify(req)),
+  pathReport:(src,to,o)=>job({kind:'pathReport',src,to,...(o?{opts:o}:{})}),
   applyAdvice:(aid,sel)=>job({kind:'applyAdvice',id:aid,...(sel?{sel}:{})},aid),
   applyFix:(fid)=>job({kind:'applyFix',findingId:fid},fid),
   onResult:(cb)=>{subs.add(cb);return ()=>{subs.delete(cb);};},

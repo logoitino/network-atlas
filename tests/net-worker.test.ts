@@ -66,3 +66,13 @@ test('port states travel as deltas: an edit sends only the devices whose ports c
  assert.equal(r2.value.devices[sw.id].ports.find(p=>p.port===c.a.port)!.state,'disabled');
  const same=Object.keys(r2.value.devices).filter(id=>r2.value.devices[id]===r1.value.devices[id]).length;assert.ok(same>=b.devices.length-6,`${same} of ${b.devices.length} unchanged`);
  assert.equal(Object.keys(r2.value.devices).length,b.devices.length);});
+
+test('pathReport job: the Path panel report (and its "faults elsewhere") from the engine equals the main-thread call; a newer request supersedes the old one',async()=>{
+ const {pathReport}=await import('../src/path/endToEnd.ts');const {faultsOffPath}=await import('../src/net/faults.ts');
+ const cl=createEngineClient({transport:workerTransport(nodeWorker())});clients.push(cl);const b=ent();cl.update(b);
+ const pc=b.devices.find(d=>d.kind==='workstation')!,srv=b.devices.find(d=>d.kind==='server')!;
+ const first=cl.pathReport(pc.id,'internet');const r=(await cl.pathReport(pc.id,srv.id,{encap:'vxlan'}))!;assert.equal(await first,undefined,'superseded');
+ const d=pathReport(b,pc.id,srv.id,createNetRuntime(),{encap:'vxlan'});
+ assert.deepEqual(r.value.hops.map(h=>h.deviceId),d.hops.map(h=>h.deviceId));assert.equal(r.value.reachable,d.reachable);assert.equal(JSON.stringify(r.value.performance),JSON.stringify(d.performance));
+ assert.deepEqual(r.value.elsewhere,faultsOffPath(b,d.hops.map(h=>h.deviceId),d.hops.flatMap(h=>h.link?.cableId?[h.link.cableId]:[])));
+ const u=(await cl.pathReport(pc.id,'nope'))!;assert.equal(u.value.hops.at(-1)!.deviceId,pathReport(b,pc.id,'internet').hops.at(-1)!.deviceId,'unknown target → internet');});

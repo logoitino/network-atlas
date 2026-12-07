@@ -1,5 +1,5 @@
 """Device management (ported to the v31 UI): opt-in hover quick tools (More tools ▸ Enable device hover shortcuts),
-live CLI/telemetry drawer (Optics DOM shows LOS, CLI seats SR and pings across), instant delete + Undo from quick
+live CLI/telemetry drawer (Optics DOM shows LOS, CLI seats the matching CWDM4 and pings across), instant delete + Undo from quick
 tools and from the keyboard, a tray-added switch quick-linked to Leaf-1, and the right-click menu offers the same
 actions. Mobile width has no horizontal scroll."""
 import sys
@@ -38,13 +38,13 @@ with sync_playwright() as p:
  assert '-40.0 --' in l49,l49  # NX-OS DOM table: no light on the mismatched optic (Rx low alarm = LOS)
 
  cli_in=page.locator('#live-cli-input')
- for c in ['conf t','int Fo1','transceiver sr','end','show lldp neighbors']:
+ for c in ['conf t','int Fo1','transceiver cwdm4','end','show lldp neighbors']:
   cli_in.fill(c)
   cli_in.press('Enter')
  expect(drawer.get_by_role('log')).to_contain_text('Leaf-2',timeout=10000)  # v31: LLDP prints the peer's hostname (Leaf-2), not its display name
  log_txt=drawer.get_by_role('log').inner_text()
  assert 'changed state to up' in log_txt and 'Leaf-2' in log_txt,log_txt[-800:]  # optic swap brings the link up; LLDP sees the peer
- assert L.dev('Leaf-1 · Nexus')['optics']['Fo1']=='SR'
+ assert L.dev('Leaf-1 · Nexus')['optics']['Fo1']=='CWDM4'
  page.screenshot(path=str(ROOT/'pilot-live-manage.png'))
  click('Close live console')
  page.keyboard.press('Escape');L.tools(False);page.mouse.click(700,560)  # clear the selection (its action bar replaces hover tools)

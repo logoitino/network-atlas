@@ -1,6 +1,6 @@
 """Hardware parts (ported to the v31 UI): optics & PSU lab — optical mismatch blocks the path; the 3D bench renders
-(WebGL2) and the view cube drives the shared camera rig; on Leaf-1 the port card swaps the LR optic for SR (carrier
-comes up), the missing PSU 2 is reseated from the inspector, a fan tray is pulled (engine shows the fault) and
+(WebGL2) and the view cube drives the shared camera rig; on Leaf-1 the inspector swaps the 100G-LR4 module for the
+CWDM4 that matches Leaf-2 (carrier comes up), the missing PSU 2 is reseated from the inspector, a fan tray is pulled (engine shows the fault) and
 reseated; the 360° chassis view offers its camera presets; the path then passes over 3 cables; DC 3D racks render."""
 import sys,time,re
 from pathlib import Path
@@ -20,14 +20,15 @@ with sync_playwright() as p:
  cube.get_by_role('button',name='Isometric view').click();page.wait_for_timeout(900)
  page.screenshot(path=str(ART/'pilot-3d-network.png'));L.view('2d')
  leaf=L.dev('Leaf-1 · Nexus')
- # optic swap: the inspector's engine-driven fix seats the matching SR optic (the port card lists the cage's real optics)
+ # optic swap: Leaf-1 Fo1 (QSFP28) holds a 100G-LR4, Leaf-2 a CWDM4 — the inspector's engine-driven fix seats the matching CWDM4
+ # (the port card lists the cage's real QSFP28 optics)
  page.locator(f'[data-port="{leaf["id"]}:Fo1"]').click()
  card=page.get_by_role('dialog',name='Port settings');expect(card).to_be_visible()
  opts=card.get_by_label('Card port optic').evaluate('e=>[...e.options].map(o=>o.textContent)');assert any('SR4' in o for o in opts) and 'Empty cage' in opts,opts
  page.keyboard.press('Escape')
  L.select_device('Leaf-1 · Nexus');dev=page.get_by_role('dialog',name='Device settings')
- dev.get_by_role('button',name='Seat SR in Ethernet1/49').click();page.wait_for_timeout(400)
- assert L.dev('Leaf-1 · Nexus')['optics']['Fo1']=='SR',L.dev('Leaf-1 · Nexus')['optics']
+ dev.get_by_role('button',name='Seat CWDM4 in Ethernet1/49').click();page.wait_for_timeout(400)
+ assert L.dev('Leaf-1 · Nexus')['optics']['Fo1']=='CWDM4',L.dev('Leaf-1 · Nexus')['optics']
  # PSU 2 is out: the inspector flags single-PSU operation and reseats it
  expect(dev).to_contain_text('one PSU')
  def bench_done(cond,what):

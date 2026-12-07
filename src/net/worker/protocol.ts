@@ -4,6 +4,7 @@
 import type {Board,Cable,Device} from '../../board.ts';
 import type {Flow} from '../traffic.ts';
 import type {PlanRequest} from '../../planner/types.ts';
+import type {PerfOptions} from '../../path/performance.ts';
 
 /** One change to the replica. `full` replaces it (lab load / undo jump / import); the rest are keyed by stable ids. */
 export type Patch=
@@ -21,6 +22,7 @@ export type Job=
  |{kind:'performance';flows?:Flow[]}
  |{kind:'capacity'}
  |{kind:'plan';req:PlanRequest;opts?:{unconfigured?:boolean}}
+ |{kind:'pathReport';src:string;to:'internet'|string;opts?:PerfOptions}
  |{kind:'applyAdvice';id:string;sel?:AnalyzeSel}
  |{kind:'applyFix';findingId:string};
 export type JobKind=Job['kind'];

@@ -4,7 +4,7 @@
    Falls back to the synchronous core when Workers are unavailable or fail to start. */
 import EngineWorker from './engine.worker.ts?worker&inline';
 import {createEngineClient as create,syncTransport,workerTransport,type EngineClient} from './client.ts';
-export type {EngineClient,EngineResult} from './client.ts';
+export type {EngineClient,EngineResult,PathReportResult} from './client.ts';
 export type {PortStatesResult,DevicePortStates,PortStateLite} from './protocol.ts';
 
 export function createEngineClient(opts:{forceSync?:boolean}={}):EngineClient{

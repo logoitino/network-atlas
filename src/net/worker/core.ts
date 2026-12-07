@@ -11,6 +11,8 @@ import {simulateTraffic} from '../traffic.ts';
 import {performanceReport} from '../perf.ts';
 import {capacityReport} from '../../capacity.ts';
 import {planNetwork} from '../../planner/index.ts';
+import {pathReport} from '../../path/endToEnd.ts';
+import {faultsOffPath} from '../faults.ts';
 import {portStat,poeBudget,type PortTraffic} from '../../portTelemetry.ts';
 import {portLedState} from '../../anatomy.ts';
 import {createNetRuntime} from '../engine.ts';
@@ -63,6 +65,8 @@ export function createEngineCore(post:(m:FromEngine)=>void,opts:{sliceMs?:number
     case 'performance':send(id,r,job,performanceReport(b,job.flows),t0);return;
     case 'capacity':send(id,r,job,capacityReport(b),t0);return;
     case 'plan':send(id,r,job,planNetwork(job.req,job.opts??{}),t0);return;
+    case 'pathReport':{const to=job.to==='internet'||b.devices.some(d=>d.id===job.to)?job.to:'internet';const rep=pathReport(b,job.src,to,rt,job.opts??{});
+     send(id,r,job,{...rep,elsewhere:faultsOffPath(b,rep.hops.map(h=>h.deviceId),rep.hops.flatMap(h=>h.link?.cableId?[h.link.cableId]:[]))},t0);return;}
     case 'applyAdvice':{const a=nextBestActions(b,{rt,limit:job.sel?.limit??80,...(job.sel?.device?{device:job.sel.device}:{})}).find(x=>x.id===job.id);if(!a?.apply)throw new Error(`advice ${job.id} is no longer current`);
      send(id,r,job,{board:a.apply(b),title:a.title},t0);return;}
     case 'applyFix':{const f=diagnose(b,{rt}).findings.find(x=>x.id===job.findingId);if(!f?.fix?.apply)throw new Error(`finding ${job.findingId} has no fix (or is resolved)`);
