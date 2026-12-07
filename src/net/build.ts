@@ -4,7 +4,7 @@
 import type {Board,Device,PortProfile} from '../board.ts';
 import {ports} from '../board.ts';
 import type {NetConfig,IfaceCfg,DhcpPool,Acl} from './types.ts';
-import {topoKey,revFps,buildCtx,ifName,isHostDev,voiceOf,type Ctx,type Link} from './topology.ts';
+import {topoKey,revFps,buildCtx,ifName,isHostDev,voiceOf,hasRadio,type Ctx,type Link} from './topology.ts';
 import {flavorOf} from '../cli/common.ts';
 import {portProfile} from '../switching.ts';
 import {ifExtra} from './features.ts';
@@ -78,6 +78,13 @@ export function inferDesign(b:Board):Design{
  for(const g of l3)for(const n of N(g))if(isHostDev(n.peer)&&!P.has(n.peer.id)){const blk=g.kind==='switch'?getBlock(g.id,[g],'svi'):getBlock(`${g.id}|${n.port}`,[g],'port',n.port);blk.hosts.push(n.peer);if(g.kind==='switch')blk.sws.add(g.id);}
  // wireless clients belong to the block of the AP they are meant to join (their VLANs must exist there too)
  for(const k of blocksBy.values())for(const ap of k.hosts.filter(h=>h.kind==='ap'))for(const cl of b.devices){const w=cl.net?.wifi;if(!w||P.has(cl.id)||k.hosts.includes(cl))continue;if(w.ap?(w.ap===ap.id||w.ap===ap.name):k.hosts.filter(h=>h.kind==='ap')[0]===ap)k.hosts.push(cl);}
+ // consumer Wi-Fi router: clients meant to join the gateway's own radios. Home LAN clients bridge into its LAN block; the
+ // guest network is an internal, isolated network (VLAN 30 subinterface on an unused internal port, as the planner designs it)
+ for(const cl of b.devices){const w=cl.net?.wifi;if(!w?.ap||P.has(cl.id)||[...blocksBy.values()].some(k=>k.hosts.includes(cl)))continue;
+  const g=l3.find(x=>(x.id===w.ap||x.name===w.ap)&&hasRadio(x));if(!g)continue;
+  if(home&&hostVlan.get(cl.id)===30){const used=new Set(N(g).map(n=>n.port)),free=[...ports(g)].reverse().find(p=>/^(Cu|Gi|Eth|Te)/.test(p)&&!used.has(p));
+   if(free){getBlock(`${g.id}|wlan`,[g],'sub',free).hosts.push(cl);continue;}}
+  const lan=[...blocksBy.values()].find(k=>k.gws.includes(g));if(lan)lan.hosts.push(cl);}
  const blocks=[...blocksBy.values()].sort((x,y)=>x.key<y.key?-1:1);
  blocks.forEach((k,i)=>{k.idx=i+1;k.hosts=[...new Set(k.hosts)].sort(byName);k.vlans=[...new Set(k.hosts.map(h=>hostVlan.get(h.id)!))].sort((a,b)=>a-b);if(!k.vlans.length)k.vlans=[home?1:VL.data];if(k.kind==='sub'&&k.vlans.length===1&&k.vlans[0]===1)k.kind='port';
   if(dc&&k.kind==='svi')k.vlans=[k.key.endsWith('#oob')?99:VL.data];});
@@ -194,7 +201,8 @@ function planFor(b:Board,full:Board):{design:Design;steps:BuildStep[];active:boo
  // 3 · Layer 2: VLANs, access / voice / AP trunk ports, uplink trunks, LACP, STP root
  const blkOfSw=(id:string)=>D.blocks.filter(k=>k.sws.has(id)||k.gws.some(g=>g.id===id&&g.kind==='switch'));
  const c=buildCtx(b),nb=neighbours(c);
- const swList=b.devices.filter(d=>d.kind==='switch'&&(D.access.includes(d)||D.blocks.some(k=>k.gws.includes(d)))&&blkOfSw(d.id).length);
+ const unmanaged=(d:Device)=>/unmanaged/i.test(d.name)||flavorOf(d)==='none'; /* an unmanaged switch has nothing to configure: it forwards every VLAN-less frame as is */
+ const swList=b.devices.filter(d=>d.kind==='switch'&&!unmanaged(d)&&(D.access.includes(d)||D.blocks.some(k=>k.gws.includes(d)))&&blkOfSw(d.id).length);
  let chan=0;const chanIds=new Map<string,number>();
  for(const s of swList){const ks=blkOfSw(s.id),vl=[...new Set(ks.flatMap(k=>k.vlans))].sort((a,b)=>a-b),homeL=ks[0].home;
   const prof:Record<string,PortProfile>={},extra:Record<string,{voiceVlan?:number;nativeVlan?:number;channelGroup?:{id:number;mode:'active'}}>={};const lines:string[]=[];
@@ -262,7 +270,16 @@ function planFor(b:Board,full:Board):{design:Design;steps:BuildStep[];active:boo
    cli:[{device:e.id,lines:cfgWrap(e,natCli(e,w.port,inside))}],verify:verify(e,'nat'),
    apply:edit([e.id],g=>{const x=g(e.id),n=net(x);ifc(x,w.port).nat='outside';for(const i of inside){const c2=ifc(x,i.port);if(i.sub){c2.sub??={};const s=c2.sub[i.sub] as {nat?:string}|undefined;if(s)s.nat='inside';else c2.nat='inside';}else c2.nat='inside';}
     n.acls??={};n.acls['NAT']={type:'standard',rules:[{seq:10,action:'permit',src:'10.0.0.0',srcWild:'0.255.255.255'},{seq:20,action:'permit',src:'172.16.0.0',srcWild:'0.15.255.255'},{seq:30,action:'permit',src:'192.168.0.0',srcWild:'0.0.255.255'}]} as Acl;n.nat={...(n.nat??{}),overload:{acl:'NAT',iface:w.port}};})});}
- // 8 · Wi-Fi SSIDs on APs
+ // 8 · Wi-Fi SSIDs on APs (and on a consumer Wi-Fi router's own radios)
+ {const seenGw=new Set<string>();for(const k of D.blocks)for(const g of k.gws){if(seenGw.has(g.id)||!hasRadio(g))continue;seenGw.add(g.id);
+  const mine=full.devices.filter(cl=>cl.net?.wifi?.ap&&(cl.net.wifi.ap===g.id||cl.net.wifi.ap===g.name));if(!mine.length)continue;
+  const want=new Map<string,{name:string;vlan:number;security:'wpa2';psk:string}>();
+  for(const cl of full.devices){const w=cl.net?.wifi;if(!w)continue;const v=D.hostVlan.get(cl.id)??(k.home?1:VL.data);if(!want.has(w.ssid)&&(mine.includes(cl)||k.home))want.set(w.ssid,{name:w.ssid,vlan:v,security:'wpa2',psk:w.psk??'Ch@ngeMe-Lab1'});}
+  const ssids=[...want.values()].sort((x,y)=>x.vlan-y.vlan||(x.name<y.name?-1:1));
+  step({check:()=>ssids.every(x=>(dv(g.id).net?.ssids??[]).some(q=>q.name===x.name&&q.vlan===x.vlan)),id:`build:wifi:${g.id}`,phase:'wifi',priority:80,device:g.id,title:`Wi-Fi on ${g.name}: SSID ${ssids.map(s=>`${s.name}→${s.vlan===30&&k.home?'guest network':`VLAN ${s.vlan}`}`).join(', ')} (WPA2)`,
+   why:`The router's own radios serve ${mine.map(x=>x.name).join(', ')}${ssids.some(x=>x.vlan===30)&&k.home?'; the guest SSID lands on the isolated guest network (192.168.30.0/24), which cannot reach the home LAN':''}.`,
+   cli:[{device:g.id,lines:cfgWrap(g,ssids.map(s=>`wlan ${s.name} ${s.vlan} wpa2 ${s.psk}`))}],verify:verify(g,'ip'),
+   apply:edit([g.id],gg=>{net(gg(g.id)).ssids=ssids;})});}}
  for(const k of D.blocks)for(const ap of k.hosts.filter(h=>h.kind==='ap')){const dataV=k.home?1:VL.data,guest=k.vlans.includes(k.home?30:VL.guest)?(k.home?30:VL.guest):undefined;
   // the SSIDs the wireless clients already expect (name + passphrase) win; otherwise lab defaults
   const want=new Map<string,{name:string;vlan:number;security:'wpa2';psk:string}>();

@@ -104,3 +104,11 @@ test('physical path advice: an over-length copper run gets a fibre/optic suggest
  b={...b,devices:b.devices.map(d=>d.id===pc2.id?{...d,x:acc2.x+5200,rack:''}:d)};
  const a=nextBestActions(b,{limit:30}).find(x=>x.id.startsWith('path:copper-reach:'));assert.ok(a,'advice present');assert.match(a!.title,/\d+ m copper run/);assert.match(a!.why,/100 m/);
 });
+
+test('from scratch — home: the Wi-Fi router serves HOME + HOME-GUEST itself; guests are isolated on 192.168.30.0/24; the unmanaged switch is left alone',()=>{
+ const r=build('home',15);const b=r.b,rt=r.rt;const gw=b.devices.find(d=>d.name==='Wi-Fi router')!,sw=b.devices.find(d=>/unmanaged/i.test(d.name))!;
+ assert.deepEqual((gw.net?.ssids??[]).map(s=>`${s.name}:${s.vlan}`).sort(),['HOME-GUEST:30','HOME:1']);
+ const g=b.devices.find(d=>d.name==='GUEST-LAPTOP-1')!,pc=b.devices.find(d=>d.name==='PC-1')!;const ga=rt.hostAddress(b,g.id),pa=rt.hostAddress(b,pc.id);
+ assert.match(ga.ip??'',/^192\.168\.30\./);assert.ok(rt.ping(b,g.id,'8.8.8.8',{count:2}).ok,'guest reaches the internet');
+ assert.ok(!rt.ping(b,g.id,pa.ip!,{count:2}).ok,'guest cannot reach the home LAN');
+ assert.ok(!r.titles.some(t=>t.includes(sw.name)),'no step for the unmanaged switch');assert.equal(sw.portProfiles,undefined);});
