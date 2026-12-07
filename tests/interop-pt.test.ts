@@ -101,3 +101,73 @@ test('CLI replay coverage of our own exports: every planner tier re-imports with
   assert.equal(r.devices.filter(d=>d.match!=='exact').length,0,`${t}: our own models re-import exactly`);
  }
 });
+
+/* ---- Layer B: the .pkt / .pka codec (clean-room; see src/interop/pt/SOURCES.md) */
+const hx=(s:string)=>Uint8Array.from((s.match(/../g)??[]).map(h=>parseInt(h,16)));
+const HX=(a:Uint8Array)=>[...a].map(x=>x.toString(16).padStart(2,'0')).join('').toUpperCase();
+
+test('Twofish: published known-answer vectors (128 / 192 / 256-bit keys)',async()=>{
+ const {twofishKey,twofishEncryptBlock}=await import('../src/interop/pt/pkt/twofish.ts');
+ const enc=(k:string,p:string)=>HX(twofishEncryptBlock(twofishKey(hx(k)),hx(p)));
+ const Z=(n:number)=>'0'.repeat(n);
+ // all-zero key / all-zero plaintext, the three key sizes
+ assert.equal(enc(Z(32),Z(32)),'9F589F5CF6122C32B6BFEC2F2AE8C35A');
+ assert.equal(enc(Z(48),Z(32)),'EFA71F788965BD4453F860178FC19101');
+ assert.equal(enc(Z(64),Z(32)),'57FF739D4DC92C1BD7FC01700CC8216F');
+ // ECB variable-text set, zero key (I=1, 2 for 128-bit; I=128 for 256-bit)
+ assert.equal(enc(Z(32),'80000000000000000000000000000000'),'73B9FF14CF2589901FF52A0D6F4B7EDE');
+ assert.equal(enc(Z(32),'40000000000000000000000000000000'),'F5A9150BAB6D6AEBD6B4F97D9E93B28B');
+ assert.equal(enc(Z(64),'00000000000000000000000000000001'),'23D1247EFF4CA8CBB378DF118369821E');
+ assert.throws(()=>twofishKey(new Uint8Array(13)),/16, 24 or 32/);
+});
+
+test('EAX: the test vectors of the EAX paper (appendix G, EAX-AES128)',async()=>{
+ const {eaxEncrypt,eaxDecrypt}=await import('../src/interop/pt/pkt/eax.ts');
+ const {createCipheriv}=await import('node:crypto');
+ const aes=(k:Uint8Array)=>({blockSize:16 as const,encrypt:(b:Uint8Array)=>{const c=createCipheriv('aes-128-ecb',Buffer.from(k),null);c.setAutoPadding(false);return new Uint8Array(Buffer.concat([c.update(Buffer.from(b)),c.final()]));}});
+ const V=[['','233952DEE4D5ED5F9B9C6D6FF80FF478','62EC67F9C3A4A407FCB2A8C49031A8B3','6BFB914FD07EAE6B','E037830E8389F27B025A2D6527E79D01'],
+  ['F7FB','91945D3F4DCBEE0BF45EF52255F095A4','BECAF043B0A23D843194BA972C66DEBD','FA3BFD4806EB53FA','19DD5C4C9331049D0BDAB0277408F67967E5'],
+  ['1A47CB4933','01F74AD64077F2E704C0F60ADA3DD523','70C3DB4F0D26368400A10ED05D2BFF5E','234A3463C1264AC6','D851D5BAE03A59F238A23E39199DC9266626C40F80'],
+  ['4DE3B35C3FC039245BD1FB7D','BD8E6E11475E60B268784C38C62FEB22','6EAC5C93072D8E8513F750935E46DA1B','D4482D1CA78DCE0F','835BB4F15D743E350E728414ABB8644FD6CCB86947C5E10590210A4F'],
+  ['CA40D7446E545FFAED3BD12A740A659FFBBB3CEAB7','8395FCF1E95BEBD697BD010BC766AAC3','22E7ADD93CFC6393C57EC0B3C17D6B44','126735FCC320D25A','CB8920F87A6C75CFF39627B56E3ED197C552D295A7CFC46AFC253B4652B1AF3795B124AB6E']];
+ for(const [m,k,n,h,ct] of V){
+  assert.equal(HX(eaxEncrypt(aes(hx(k)),hx(n),hx(h),hx(m))),ct,`encrypt ${m}`);
+  assert.equal(HX(eaxDecrypt(aes(hx(k)),hx(n),hx(h),hx(ct))!),m,`decrypt ${m}`);
+  const bad=hx(ct);bad[bad.length-1]^=1;assert.equal(eaxDecrypt(aes(hx(k)),hx(n),hx(h),bad),undefined,'a changed tag does not authenticate');
+ }
+});
+
+test('.pkt codec: round trip, legacy container, corrupted file, locked activity',async()=>{
+ const {decodePkt,encodePkt,PktError}=await import('../src/interop/pt/pkt/codec.ts');
+ const xml=fx('branch-lab.xml');
+ const bytes=await encodePkt(xml);
+ assert.ok(bytes.length>16&&HX(bytes.subarray(0,8))!=='3C3F786D6C20',"the container is not plain text");
+ const d=await decodePkt(bytes);
+ assert.equal(d.xml,xml);assert.equal(d.format,'modern');assert.equal(d.rootTag,'PACKETTRACER5');assert.equal(d.activity,false);
+ assert.equal((await decodePkt(await encodePkt(xml,{format:'legacy'}))).format,'legacy');
+ const act=await decodePkt(await encodePkt(fx('home-activity.xml')));assert.equal(act.activity,true);
+ // a whole file imports through the same path as pasted XML
+ const {board}=importPtXml(d.xml);assert.equal(board.devices.length,8);
+ const flipped=bytes.slice();flipped[30]^=0x40;
+ for(const bad of [new Uint8Array(0),new Uint8Array([1,2,3,4,5,6,7,8]),flipped]){
+  await assert.rejects(()=>decodePkt(bad),(e:unknown)=>e instanceof PktError&&/not a Packet Tracer file|damaged/.test((e as Error).message));
+ }
+ const locked=await encodePkt('<PACKETTRACER5_ACTIVITY><PASSWORD>hunter2</PASSWORD><NETWORK/></PACKETTRACER5_ACTIVITY>');
+ await assert.rejects(()=>decodePkt(locked),(e:unknown)=>e instanceof PktError&&e.kind==='protected'&&/never opens or bypasses/.test((e as Error).message));
+});
+
+test('.pkt support is off by default: the menu items explain how to turn it on',async()=>{
+ const {interopMenu,ptFilesEnabled,setPtFilesEnabled,PT_NOTICE}=await import('../src/interop/menu.ts');
+ const ctx={board:planNetwork(defaultRequest('home')).board,replace:()=>{},note:()=>{}};
+ const item=(k:'import'|'export')=>interopMenu(k,ctx).filter(x=>x!=='-').map(x=>x as {label:string;disabled?:boolean;title?:string}).find(x=>/\.pkt/.test(x.label))!;
+ assert.equal(ptFilesEnabled(),false,'off until the person turns it on');
+ for(const k of ['import','export'] as const){assert.equal(item(k).disabled,true);assert.match(item(k).title!,/Turn on Settings/);}
+ assert.match(PT_NOTICE,/Not affiliated with or endorsed by Cisco/);
+ const store=new Map<string,string>();
+ (globalThis as {localStorage?:unknown}).localStorage={getItem:(k:string)=>store.get(k)??null,setItem:(k:string,v:string)=>{store.set(k,v);},removeItem:(k:string)=>{store.delete(k);}};
+ (globalThis as {confirm?:unknown}).confirm=()=>false;assert.equal(setPtFilesEnabled(true),false,'declining the notice leaves it off');
+ (globalThis as {confirm?:unknown}).confirm=()=>true;assert.equal(setPtFilesEnabled(true),true);
+ for(const k of ['import','export'] as const)assert.ok(!item(k).disabled);
+ assert.equal(setPtFilesEnabled(false),false);
+ delete (globalThis as {localStorage?:unknown}).localStorage;delete (globalThis as {confirm?:unknown}).confirm;
+});

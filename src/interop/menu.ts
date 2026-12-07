@@ -23,7 +23,6 @@ export function setPtFilesEnabled(on:boolean):boolean{
 export const PT_FILES_SETTING={key:PKT_KEY,label:'Enable Packet Tracer file support (.pkt/.pka)',notice:PT_NOTICE,get:ptFilesEnabled,set:setPtFilesEnabled} as const;
 const pktErr=(e:unknown):string=>e instanceof PktError?e.message:`Packet Tracer file could not be read: ${(e as Error).message}`;
 const fileBase=(b:Board)=>(b.project?.site||b.project?.company||'network').replace(/[^\w.-]+/g,'-').toLowerCase();
-const PKT_TITLE='Packet Tracer .pkt / .pka files are encrypted; opening them needs a separate decoder that is not included (pending an owner decision). Export the network from Packet Tracer as XML, or use a decoded .xml file.';
 
 export function interopMenu(kind:'import'|'export',ctx:Ctx):MenuItem[]{
  if(kind==='import')return [

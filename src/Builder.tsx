@@ -94,6 +94,8 @@ import {rigs} from './motion/camera';
 import {runAnalysisIdle} from './net/idle';
 import {runLiveCli,consoleStartCli,currentConfig} from './manage';
 import {saveStartup} from './cli/startup';
+import {pushReceived} from './ui/syslogStore';
+import {hostAddressOf} from './net/engine';
 import {BottomDock,ModeRibbon,EventLog,PduTable,ComplexPduDialog,DockConsole,CheckResults,classifyLog,type DockTab,type NetEvent,type ComplexSpec,type Scenario} from './ui/BottomDock';
 import {runChecks} from './planner/guide';
 import {ActivityPanel} from './ui/ActivityPanel';
@@ -541,9 +543,17 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  // v34: always-on network event log — new syslog lines from every device plus carrier up/down diffs, ring-buffered
  // (500), computed when the browser is idle after a board change (never on a drag frame)
  useEffect(()=>{let h=0;const tm=window.setTimeout(()=>{const run=()=>{const out:NetEvent[]=[],now=Date.now(),b=board;
-   const sys=(rt as unknown as {syslog?:(d:string)=>string[]}).syslog;
+   // rt.logs(board,id) refreshes the engine's view of this board first (rt.syslog alone returns the last computed ring)
+   const rtl=rt as unknown as {logs?:(b:Board,d:string)=>string[];syslog?:(d:string)=>string[]},sys=rtl.logs?((id:string)=>rtl.logs!(b,id)):rtl.syslog;
    if(sys)for(const d of b.devices){if(d.kind==='patch'||isHost(d))continue;let lines:string[]=[];try{lines=sys(d.id)??[];}catch{continue;}const seen=evSeen.current.get(d.id)??0;
-    if(lines.length<seen)evSeen.current.set(d.id,0);for(const l of lines.slice(Math.min(seen,lines.length))){const c=classifyLog(l);out.push({id:evSeq.current++,t:now,device:d.id,kind:c.kind,sev:c.sev,text:l.replace(/^\*?[A-Z][a-z]{2}\s+\d+\s+[\d:.]+:\s*/,'')});}evSeen.current.set(d.id,lines.length);}
+    if(lines.length<seen)evSeen.current.set(d.id,0);const fresh=lines.slice(Math.min(seen,lines.length));for(const l of fresh){const c=classifyLog(l);out.push({id:evSeq.current++,t:now,device:d.id,kind:c.kind,sev:c.sev,text:l.replace(/^\*?[A-Z][a-z]{2}\s+\d+\s+[\d:.]+:\s*/,'')});}evSeen.current.set(d.id,lines.length);
+    // forward to every syslog collector this device logs to (`logging host <ip>`) that it can actually reach (UDP 514)
+    for(const ip of fresh.length?(d.net?.services?.syslog?.hosts??[]):[]){const col=b.devices.find(x=>x.net?.services?.syslog?.server&&(()=>{try{return hostAddressOf(x).ip===ip;}catch{return false;}})());if(!col)continue;
+     const key=`${d.id}>${col.id}@${logicV}`;let ok=rxReach.current.get(key);
+     if(!ok){try{const rq=(rt as unknown as {request?:(b:Board,f:string,q:{app:string;target:string})=>{app?:{ok:boolean}}}).request;
+       // a first send may only resolve ARP; like UDP syslog after ARP completes, the second one gets through
+       ok=Boolean(rq?.(b,d.id,{app:'syslog',target:ip})?.app?.ok)||Boolean(rq?.(b,d.id,{app:'syslog',target:ip})?.app?.ok);}catch{ok=false;}if(ok)rxReach.current.set(key,ok);}
+     if(ok)pushReceived(col.id,fresh.map(l=>({t:now,from:d.id,fromName:d.name,line:l})));}}
    const up=new Set(b.cables.filter(c=>{try{return carrier(b,c);}catch{return false;}}).map(c=>c.id));
    if(evLinks.current){for(const c of b.cables){const was=evLinks.current.has(c.id),is=up.has(c.id);if(was!==is){const da=at(b,c.a.device),db=at(b,c.b.device);out.push({id:evSeq.current++,t:now,device:c.a.device,kind:'LINK',sev:is?5:3,text:`Link ${da?.name??''} ${da?realPortName(da,c.a.port):c.a.port} ↔ ${db?.name??''} ${db?realPortName(db,c.b.port):c.b.port} ${is?'up':'down'}`});}}}
    evLinks.current=up;
@@ -552,6 +562,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
   return()=>window.clearTimeout(tm);
   // eslint-disable-next-line react-hooks/exhaustive-deps
  },[board]);
+ const rxReach=useRef(new Map<string,boolean>());
  const panelStack=useRef<string[]>([]),panelClose=useRef(new Map<string,()=>void>());
  for(const [k,,c] of panelFlags)panelClose.current.set(k,c);
  const panelSig=panelFlags.map(([k,o])=>o?k:'').join(',');
@@ -1728,9 +1739,9 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
      onApply={a=>{if(!a.apply)return;update(a.apply(board),`${a.title}.${a.verify?` Check it: ${a.verify.command} on ${at(board,a.verify.device)?.name??''}.`:''}`);}}
      onCli={a=>{const c=a.cli?.[0];if(!c)return;if(isHost(at(board,c.device)!)){let bb=board;const outs:string[]=[];for(const l of c.lines){const r=hostCommand(bb,rt,c.device,l);bb=r.board;outs.push(r.output.split('\n')[0]);}update(bb,`${at(board,c.device)?.name}: ${c.lines.join('; ')} — ${outs.slice(-1)[0]??''}`);}else runCommands(c);}}
      onVerify={a=>{const v=a.verify;if(!v)return;const dv=at(board,v.device);if(!dv)return;if(isHost(dv)){const r=hostCommand(board,rt,v.device,v.command);update(r.board,`${dv.name}: ${v.command} → ${r.output.split('\n').filter(Boolean).slice(-2).join(' ')}`);}else runCommands({device:v.device,lines:[v.command]});}}
-     onFocus={a=>{select(a.target.device);setFocus(a.target.port?{kind:'port',device:a.target.device,port:a.target.port}:{kind:'device',id:a.target.device});zoomToDevice(a.target.device);}}/>:null;})()}</Fragment>,<Fragment key="cap">{(()=>{const lim=(capacity?.limits??[]).filter(l=>l.device===focusDevice.id&&l.severity!=='info');return lim.length&&level!=='expert'?<div className="cap-inline" role="note"><b>{lim[0].severity==='critical'?'Limit':'Watch'}:</b> {lim[0].title}{lim[0].fix?<span> — {lim[0].fix}</span>:null}{lim[0].action?<button title={lim[0].action.cli.join('\n')} onClick={()=>update(lim[0].action!.apply(board),`${lim[0].action!.label}: ${lim[0].action!.cli.join(' · ')}`)}>{lim[0].action.label}</button>:null}{lim.length>1?<button onClick={()=>{setAssistTab('capacity');setPlannerOpen(true);}}>+{lim.length-1} more</button>:<button onClick={()=>{setAssistTab('capacity');setPlannerOpen(true);}}>Capacity</button>}</div>:null;})()}</Fragment>,<Fragment key="teach">{teach&&<TeachingToast docked key={teach.n} card={teach.card} level={level} autoQuiz={teach.quiz} seed={teach.n} onClose={()=>setTeach(null)} onTry={tryTeach}/>}</Fragment>];
+     onFocus={a=>{select(a.target.device);setFocus(a.target.port?{kind:'port',device:a.target.device,port:a.target.port}:{kind:'device',id:a.target.device});zoomToDevice(a.target.device);}}/>:null;})()}</Fragment>,<Fragment key="cap">{(()=>{const lim=(capacity?.limits??[]).filter(l=>l.device===focusDevice.id&&l.severity!=='info');return lim.length&&level!=='expert'?<div className="cap-inline" role="note"><b>{lim[0].severity==='critical'?'Limit':'Watch'}:</b> {lim[0].title}{lim[0].fix?<span> — {lim[0].fix}</span>:null}{lim[0].action?<button title={lim[0].action.cli.join('\n')} onClick={()=>update(lim[0].action!.apply(board),`${lim[0].action!.label}: ${lim[0].action!.cli.join(' · ')}`)}>{lim[0].action.label}</button>:null}{lim.length>1?<button onClick={()=>{setAssistTab('capacity');setPlannerOpen(true);}}>+{lim.length-1} more</button>:<button onClick={()=>{setAssistTab('capacity');setPlannerOpen(true);}}>Capacity</button>}</div>:null;})()}</Fragment>,<Fragment key="teach">{teach&&tab!=='config'&&<TeachingToast docked key={teach.n} card={teach.card} level={level} autoQuiz={teach.quiz} seed={teach.n} onClose={()=>setTeach(null)} onTry={tryTeach}/>}</Fragment>];
     // v33 (B7): on the CLI tab the advisory cards fold into one "tips" chip so the terminal gets the room
-    if(!cli)return tips;return <details className="insp-tips"><summary>Tips &amp; next steps</summary>{tips}</details>;})()}
+    if(!cli&&tab!=='config')return tips;return <details className="insp-tips"><summary>Tips &amp; next steps</summary>{tips}</details>;})()}
    <div className="inspector-body map-card">
     {cli?<LiveManageDrawer board={board} device={focusDevice} onSelectDevice={id=>{select(id);setFocus({kind:'device',id});}} onUpdateBoard={update}
       onTraceResult={(links,nextHops,msg)=>{setHighlight(links);setHops(nextHops);setTraceMessage(msg);note(msg);}}
@@ -2111,6 +2122,8 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
        <ol>{['Rack: + Rack (42U) — level, bolt, bond to ground','Power: PDU A and PDU B before any gear','Mount: heaviest lowest, on a green slot','Cable: through the managers; label both ends'].map((t,i)=><li key={i}>{t}</li>)}</ol>
        {board.devices.length>0&&<span>{`This board has no racks yet: its ${board.devices.length} device${board.devices.length>1?'s wait':' waits'} on the staging bench — or load a data-center lab.`}</span>}</div>}
       {show2D&&board.devices.length===0&&view==='network'&&<div className="empty-workbench-html" aria-live="polite"><strong>Add your first device</strong><span>Drag gear from the tray · drag between port dots to cable · click anything to configure</span></div>}
+      {/* v34: while a Config form is open the teaching card sits in the toast area over the map, never over the form */}
+      {teach&&focusCard&&inspTab==='config'&&<TeachingToast key={teach.n} card={teach.card} level={level} autoQuiz={teach.quiz} seed={teach.n} onClose={()=>setTeach(null)} onTry={tryTeach}/>}
       {/* v32: the carried cable draws on its own small layer above the map — moving it repaints only this layer, never the 10–30k-node map */}
       {show2D&&(pendingCable?.from&&cablePt||wireDrag)&&<svg className="carry-layer" viewBox={`${cam2d.x} ${cam2d.y} ${vw} ${vh}`} aria-hidden="true">
        {pendingCable?.from&&cablePt&&(()=>{const f=at(board,pendingCable.from.device);if(!f)return null;const [fx,fy]=portCoords(f,pendingCable.from.port),h=heldCablePath(pendingCable.type,[fx,fy],[cablePt.x,cablePt.y]);return <path className={`wire-rubber held dnd-held cable-route cable-${pendingCable.type==='sfp28-dac'?'dac':pendingCable.type==='os2-lc-lc'?'os2':pendingCable.type.startsWith('cat')?'copper':'fiber'}`} data-held-sag={h.sag.toFixed(0)} d={h.d} style={{stroke:h.color,strokeWidth:`${h.width}px`}}/>;})()}

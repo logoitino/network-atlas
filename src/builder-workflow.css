@@ -1718,3 +1718,12 @@ body :is(.map-card,.dock-inspector,.build-guide,.live-guide,.planner,.path-host,
 .srv-list{flex-direction:row!important;flex-wrap:wrap;border-right:0!important;border-bottom:1px solid #e3eaed;padding:0 0 8px!important;gap:4px!important}
 .srv-list button{min-height:28px;padding:0 10px;border:1px solid #d6e0e4!important;border-radius:999px!important;font-size:12px}
 .cfg-tab:has(.srv-services) .cfg-pane{min-width:0}
+/* v34: server / PPPoE forms use the full inspector width — section list becomes a compact wrapping row above them */
+.cfg-tab.cfg-wide{grid-template-columns:1fr}
+.cfg-tab.cfg-wide>.cfg-nav{max-height:none;display:flex;flex-wrap:wrap;gap:2px 4px;align-items:center;border-right:0;border-bottom:1px solid #d3dee3;padding:6px 8px}
+.cfg-tab.cfg-wide>.cfg-nav>div{display:contents}
+.cfg-tab.cfg-wide>.cfg-nav h5{display:none}
+.map-card .cfg-tab.cfg-wide>.cfg-nav button{display:inline-flex;width:auto;min-height:26px;padding:0 10px;border:1px solid #d6e0e4;border-radius:999px!important;background:#fff;box-shadow:none}
+.map-card .cfg-tab.cfg-wide>.cfg-nav button[aria-pressed=true]{background:var(--atlas-selected);color:#fff;border-color:var(--atlas-selected)}
+.cfg-tab.cfg-wide>.cfg-pane{padding:10px 12px}
+.srv-services .cfg-grid3{grid-template-columns:repeat(auto-fit,minmax(130px,1fr))}

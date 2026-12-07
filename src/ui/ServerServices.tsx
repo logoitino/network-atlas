@@ -4,6 +4,7 @@ import type {NetConfig,NetRuntime,DhcpPool} from '../net/types';
 import {deviceOnline} from '../hardware';
 import {hostAddressOf} from '../net/engine';
 import {okIp,okMask} from './ConfigTab';
+import {useReceived,clearReceived} from './syslogStore';
 
 /** v34: Packet Tracer-style server Services tab — one list of services (with what is listening) and a simple form for
     each: HTTP/HTTPS, DHCP pools, DNS records, TFTP, FTP (users + files), SYSLOG (received messages), NTP, AAA, EMAIL.
@@ -99,12 +100,11 @@ function FtpPane({net,svc,apply,setSvc,note,tg}:{net:NetConfig;svc:Svc;apply:(n:
 function SyslogPane({board,device,rt,svc,setSvc,tg,ip}:{board:Board;device:Device;rt?:NetRuntime;svc:Svc;setSvc:SetSvc;tg:Tg;ip?:string}){
  // messages "received": the logs of every device that sends to this server's address (logging host <ip>)
  const senders=ip?board.devices.filter(d=>d.id!==device.id&&(d.net?.services?.syslog?.hosts??[]).includes(ip)):[];
- const sys=(rt as unknown as {syslog?:(id:string)=>string[]}|undefined)?.syslog;
- const rows=svc.syslog?.server&&sys?senders.flatMap(d=>{try{return (sys(d.id)??[]).slice(-40).map(l=>({from:d.name,l}));}catch{return [];}}):[];
+ void rt;const rx=useReceived(device.id),rows=svc.syslog?.server?rx.map(r=>({from:r.fromName,l:r.line,t:r.t})):[];
  return <><h4>SYSLOG</h4><p className="svc-hint">Collect log messages (UDP 514) from devices configured with <code>logging host {ip??'<this server>'}</code>.</p>
   {tg('syslog',Boolean(svc.syslog?.server),v=>setSvc({...svc,syslog:{...svc.syslog,server:v}},v?'Syslog server on':'Syslog server off'))}
   <p className="fine">{senders.length?`Sending here: ${senders.map(d=>d.name).join(', ')}`:'No device logs to this server yet.'}</p>
-  {svc.syslog?.server&&<div className="srv-syslog" role="log" aria-label="Received syslog messages">{rows.length?<table className="cfg-table"><thead><tr><th>From</th><th>Message</th></tr></thead><tbody>{rows.slice(-120).map((r,i)=><tr key={i}><td>{r.from}</td><td>{r.l}</td></tr>)}</tbody></table>:<p className="fine">Nothing received yet.</p>}</div>}</>;
+  {svc.syslog?.server&&<div className="srv-syslog" role="log" aria-label="Received syslog messages">{rows.length?<table className="cfg-table"><thead><tr><th>Received</th><th>From</th><th>Message</th></tr></thead><tbody>{rows.slice(-200).map((r,i)=><tr key={i}><td>{new Date(r.t).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit',second:'2-digit'})}</td><td>{r.from}</td><td>{r.l}</td></tr>)}</tbody></table>:<p className="fine">Nothing received yet — messages arrive as the senders log events (link changes, config saves…) and only when they can reach this server.</p>}{rows.length>0&&<button type="button" onClick={()=>clearReceived(device.id)}>Clear received</button>}</div>}</>;
 }
 function AaaPane({svc,setSvc,note,tg}:{svc:Svc;setSvc:SetSvc;note:(m:string)=>void;tg:Tg}){
  const a=svc.aaa??{enabled:false,radius:true,tacacs:false,clients:[],users:[]};const [c,setC]=useState({name:'',ip:'',key:''}),[u,setU]=useState({name:'',password:'',privilege:'15'});

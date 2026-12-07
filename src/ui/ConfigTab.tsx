@@ -42,7 +42,7 @@ export function ConfigTab({board,device,onNet,onPatch,note,initialPort,onRunCli,
  const apply=(next:NetConfig,cmds:string[])=>{onNet(next,cmds);logCmds(cmds);};
  const cur=sections.some(s=>s.id===sec)?sec:'global';
  let group='';
- return <section className="cfg-tab" aria-label="Device configuration">
+ return <section className={`cfg-tab${cur==='srv'||cur==='pppoe'?' cfg-wide':''}`} aria-label="Device configuration">
   <nav className="cfg-nav" aria-label="Configuration sections">{sections.map(s=>{const h=s.group!==group?(group=s.group):'';return <div key={s.id}>{h&&<h5>{h}</h5>}<button aria-pressed={cur===s.id} onClick={()=>setSec(s.id)}>{s.label}</button></div>;})}{ports(d).length>12&&<button className="cfg-more" onClick={()=>setShowAllPorts(v=>!v)}>{showAllPorts?'Show used ports only':`Show all ${ports(d).length} ports`}</button>}</nav>
   <div className="cfg-pane">
    {cur==='global'&&<GlobalForm d={d} net={net} apply={apply} onPatch={onPatch} note={note}/>}

@@ -7,6 +7,8 @@ import {createNetRuntime} from '../src/net/engine.ts';
 import type {NetConfig} from '../src/net/types.ts';
 import {cli,show,dev,board,link,host,newRt} from './enterprise-kit.ts';
 import {runHostSession} from '../src/manage.ts';
+import {serializeBoard,parseBoard} from '../src/board.ts';
+import {runningConfig} from '../src/cli/ios.ts';
 
 const P='255.255.255.252';
 const R=(id:string,n:number,net:Partial<NetConfig>,hw?:unknown):Device=>({...make('router',n),id,name:id.toUpperCase(),modelKey:'c8300-2n2s-4t2x',net,...(hw?{hw}:{})} as Device);
@@ -19,7 +21,7 @@ test('serial: typed CLI (Serial0/1/0, encapsulation ppp, CHAP, clock rate on the
  b=cli(b,'r2',['configure terminal','username R1 secret cisco','interface Serial0/1/0','ip address 10.0.12.2 '+P,'encapsulation ppp','ppp authentication chap','no shutdown','end'],rt).b;
  assert.match(show(b,'r2','show controllers Serial0/1/0',rt),/DCE V\.35, no clock/);assert.match(show(b,'r1','show interfaces Serial0/1/0',rt),/line protocol is down[\s\S]*Encapsulation PPP, LCP (Listen|Closed)/);
  b=cli(b,'r2',['configure terminal','interface Serial0/1/0','clock rate 64000','end'],rt).b;
- assert.match(show(b,'r2','show controllers Serial0/1/0',rt),/DCE V\.35, clock rate 64000/);assert.match(show(b,'r1','show controllers Serial0/1/0',rt),/DTE V\.35 TX and RX clocks detected/);
+ assert.match(show(b,'r2','show controllers Serial0/1/0',rt),/DCE V\.35, clock rate 64000/);assert.match(show(b,'r1','show controllers Serial0/1/0',rt),/DTE V\.35 TX and RX clocks detected/);assert.match(show(b,'r1','show controllers serial 0/1/0',rt),/DTE V\.35 TX and RX clocks detected/);
  const si=show(b,'r1','show interfaces Serial0/1/0',rt);assert.match(si,/Serial0\/1\/0 is up, line protocol is up/);assert.match(si,/Encapsulation PPP, LCP Open/);assert.match(si,/Hardware is NIM-2T/);
  assert.match(show(b,'r1','ping 10.0.12.2',rt),/!!!!!/);
  assert.match(cli(b,'r1',['configure terminal','interface Serial0/1/0','clock rate 12345'],rt).out,/Clockrate 12345 is not supported/);
@@ -42,7 +44,7 @@ test('AAA: telnet into a router with aaa new-model asks Username/Password and au
  b=cli(b,'s',['configure terminal','username admin privilege 15 secret Pa55','aaa new-model','aaa authentication login default local','line vty 0 4','transport input telnet ssh','end'],rt).b;
  let r=cli(b,'r',['telnet 10.0.0.2'],rt);assert.match(r.out,/User Access Verification\n\nUsername: /);
  r=cli(b,'r',['telnet 10.0.0.2','admin','wrong'],rt);assert.match(r.out,/% Authentication failed\n\nUsername: /);
- r=cli(b,'r',['telnet 10.0.0.2','admin','Pa55'],rt);assert.match(r.out,/R2#/);
+ r=cli(b,'r',['telnet 10.0.0.2','admin','Pa55','show privilege'],rt);assert.match(r.out,/Current privilege level is 15/);
  const ta=show(b,'s','test aaa group radius admin Pa55 legacy',rt);assert.match(ta,/No authoritative response from any server\./);
 });
 
@@ -56,4 +58,25 @@ test('extended ping: IOS size/df-bit/repeat, Windows -l -f -i, Linux -s -M do -t
  const hs=(id:string,l:string)=>runHostSession(b,rt,id,{},l).output;
  assert.match(hs('pc','ping -n 2 -l 1000 10.0.0.2'),/Received = 2/);assert.match(hs('pc','ping -n 2 -l 1472 -f 10.0.0.2'),/Packet needs to be fragmented but DF set|Lost = 2/);assert.match(hs('pc','ping -i 1 -n 1 10.0.0.2'),/TTL expired in transit|Request timed out|Reply from 10\.1\.1\.1/);
  assert.match(hs('l','ping -c 2 -s 1000 10.0.0.2'),/2 packets transmitted, 2 received/);assert.match(hs('l','ping -c 2 -s 1472 -M do 10.0.0.2'),/2 packets transmitted, 0 received|Frag needed|message too long/i);assert.match(hs('l','ping -M bad 10.0.0.2'),/invalid -M argument/);
+});
+
+test('learn-agent blockers: Serial0/1/0 naming, interface static routes (Dialer/Null0/Tunnel/IF+NH), PPPoE + IPv6 survive save/load, HSRP tracking in show standby brief',()=>{
+ const rt=newRt();
+ // naming
+ let b=serialBoard();assert.match(show(b,'r1','show ip interface brief',rt),/^Serial0\/1\/0\s/m);assert.doesNotMatch(cli(b,'r1',['configure terminal','interface Serial0/1/0'],rt).out,/Invalid input/);
+ // routes out of an interface
+ let c=board([dev('router','r','R1','c8300-2n2s-4t2x')]);
+ let r=cli(c,'r',['configure terminal','interface Gi0/0/0','pppoe enable group global','pppoe-client dial-pool-number 1','exit','interface Dialer1','ip address negotiated','encapsulation ppp','dialer pool 1','ppp chap hostname home1','ppp chap password pw','exit','ip route 0.0.0.0 0.0.0.0 Dialer1','ip route 10.9.0.0 255.255.0.0 Null0','ip route 10.7.0.0 255.255.0.0 Gi0/0/1 10.0.0.2','ipv6 unicast-routing','ipv6 route ::/0 2001:db8::1','end'],rt);assert.deepEqual(r.errors,[]);c=r.b;
+ const rc=runningConfig(c.devices[0]);for(const re of [/^ip route 0\.0\.0\.0 0\.0\.0\.0 Dialer1$/m,/^ip route 10\.9\.0\.0 255\.255\.0\.0 Null0$/m,/^ip route 10\.7\.0\.0 255\.255\.0\.0 GigabitEthernet0\/0\/1 10\.0\.0\.2$/m])assert.match(rc,re);
+ // save / load keeps the dialer (ip negotiated), pppoe client and IPv6 routes
+ const back=parseBoard(serializeBoard(c));const n=back.devices[0].net as any;assert.equal(n.dialers['1'].ip,'negotiated');assert.deepEqual(n.ifaces.Cu1.pppoe,{client:{dialPool:1}});assert.deepEqual(n.ipv6Routes,[{prefix:'::',len:0,nextHop:'2001:db8::1'}]);
+ assert.equal(runningConfig(back.devices[0]),rc);
+ // HSRP: R1 110 tracks its uplink (decrement 20); uplink down → R2 (100) becomes Active
+ let h=board([dev('router','a','R1','c8300-2n2s-4t2x'),dev('router','z','R2','c8300-2n2s-4t2x'),dev('switch','sw','SW','c9300-48p')]);h=link(h,'a','Gi0/0/0','sw','Gi1/0/1');h=link(h,'z','Gi0/0/0','sw','Gi1/0/2');h=link(h,'a','Gi0/0/1','z','Gi0/0/1');
+ h=cli(h,'a',['configure terminal','track 1 interface Gi0/0/1 line-protocol','interface Gi0/0/1','ip address 10.9.9.1 255.255.255.252','no shutdown','interface Gi0/0/0','ip address 10.0.0.2 255.255.255.0','standby 1 ip 10.0.0.1','standby 1 priority 110','standby 1 preempt','standby 1 track 1 decrement 20','no shutdown','end'],rt).b;
+ h=cli(h,'z',['configure terminal','interface Gi0/0/1','ip address 10.9.9.2 255.255.255.252','no shutdown','interface Gi0/0/0','ip address 10.0.0.3 255.255.255.0','standby 1 ip 10.0.0.1','standby 1 preempt','no shutdown','end'],rt).b;
+ assert.match(show(h,'a','show standby brief',rt),/Gi0\/0\/0\s+1\s+110 P Active/);
+ h=cli(h,'a',['configure terminal','interface Gi0/0/1','shutdown','end'],rt).b;
+ assert.match(show(h,'a','show standby brief',rt),/Gi0\/0\/0\s+1\s+90\s+P Standby/);assert.match(show(h,'z','show standby brief',rt),/Gi0\/0\/0\s+1\s+100 P Active/);
+ assert.match(show(h,'a','show standby',rt),/Priority 90 \(configured 110\)\n    Track object 1 state Down decrement 20/);
 });
