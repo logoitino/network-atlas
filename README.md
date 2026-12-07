@@ -1,6 +1,10 @@
-# Network Atlas v34 · Real behaviors (IPv6, RIP/EIGRP, L2 security, WAN, AAA, QoS), clearer status, Packet Tracer import/export
+# Network Atlas v34.1 · Quick toolbar verified clear of devices with the dock open
 
 Offline TypeScript / React / Three.js networking practice. The Network Builder and Data Center share a locally saved lab; the separate Guided Exercises still teach uplink and VLAN fault repair. No real device, vendor OS, or production network is contacted.
+
+## v34.1 — refinement
+
+- Quick toolbar placement is verified with the bottom dock open: Inter-VLAN and Campus labs at 1440×900 and 1280×720, 30 selections, never overlapping a device, label, dock, guide rail, tool rail or tray. Guarded by the new `toolbar_clear` check in tests/builder.py.
 
 ## v34 — what's new
 

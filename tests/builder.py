@@ -2,6 +2,7 @@ import re
 """Offline Chromium QA for the Network Builder workflow and its shared rack state."""
 from pathlib import Path
 import json
+import sys
 import os,re
 from playwright.sync_api import sync_playwright, expect
 
@@ -39,6 +40,38 @@ def run(page):
  expect(page.locator('main.builder')).to_be_visible()
  return button,click,step,select,snap,port,summary,status,errors,requests
 
+
+TB_JS="""()=>{const t=document.querySelector('.sel-toolbar');if(!t)return null;const a=t.getBoundingClientRect();
+ const ov=b=>a.left<b.right-1&&a.right>b.left+1&&a.top<b.bottom-1&&a.bottom>b.top+1,bad=[];
+ for(const g of document.querySelectorAll('[data-device]')){const lbl=g.querySelector(':scope > [role=button]')?.getAttribute('aria-label')||'';
+  const fp=g.querySelector(':scope > [role=button] .faceplate, :scope > [role=button] .far-face');if(fp&&ov(fp.getBoundingClientRect()))bad.push('device '+lbl);
+  const nm=g.querySelector(':scope > .dev-name');if(nm&&g.querySelector(':scope > [role=button][aria-pressed=true]')&&ov(nm.getBoundingClientRect()))bad.push('own name '+lbl);}
+ for(const s of ['.bottom-dock','.guide-host','.guide-rail','.tool-rail','.device-tray']){const e=document.querySelector(s),r=e?.getBoundingClientRect();if(r&&r.width&&ov(r))bad.push(s);}
+ const m=document.querySelector('.map-stage').getBoundingClientRect();if(a.left<m.left-1||a.right>m.right+1||a.top<m.top-1||a.bottom>m.bottom+1)bad.push('outside the map');return bad;}"""
+
+def toolbar_clear(browser):
+ """v34.1: with the bottom dock open, the selection quick-toolbar never covers the selected device (box or name), any
+ other device, the dock, the guide rail, the tool rail or the tray — on two labs at 1440×900 and 1280×720."""
+ sys.path.insert(0,str(Path(__file__).resolve().parent))
+ from _legacy import Lab
+ for vw,vh in [(1440,900),(1280,720)]:
+  for lab in ['Inter-VLAN routing','Campus core / access']:
+   page=browser.new_page(viewport={'width':vw,'height':vh},reduced_motion='reduce');L=Lab(page);page.set_default_timeout(8000)
+   L.load(lab);page.wait_for_timeout(1200);L.menu('View','Bottom dock');expect(page.locator('.bottom-dock')).to_be_visible();page.wait_for_timeout(300)
+   checked=0
+   for d in L.board()['devices']:
+    btn=page.get_by_role('button',name=f"Select {d['name']}",exact=True)
+    if not btn.count():continue
+    bb=btn.first.bounding_box()
+    if not bb or bb['width']<4:continue
+    page.mouse.click(bb['x']+4,bb['y']+bb['height']/2);page.wait_for_timeout(250)
+    bad=page.evaluate(TB_JS)
+    if bad is None:continue
+    assert not bad,f"{vw}x{vh} {lab}: toolbar for {d['name']} overlaps {bad}"
+    checked+=1;page.keyboard.press('Escape')
+   assert checked>=4,f'{vw}x{vh} {lab}: only {checked} selections showed a toolbar'
+   assert not L.errors,L.errors
+   page.close()
 
 def practice(page):
  button,click,step,select,snap,port,summary,status,errors,requests=run(page)
@@ -783,6 +816,7 @@ with sync_playwright() as p:
  if not ONLY or 'configuring' in ONLY: configuring(b.new_page(viewport={'width':1440,'height':900},reduced_motion='reduce'))
  if not ONLY or 'guidance' in ONLY: guidance(b.new_page(viewport={'width':1440,'height':900},reduced_motion='reduce'))
  if not ONLY or 'library' in ONLY: library(b.new_page(viewport={'width':1440,'height':900},reduced_motion='reduce'))
+ if not ONLY or 'toolbar_clear' in ONLY: toolbar_clear(b)
  if not ONLY or 'mobile' in ONLY: mobile(b.new_page(viewport={'width':390,'height':844},is_mobile=True,has_touch=True,reduced_motion='reduce'))
  b.close()
 print('Offline builder: practice, mismatch/occupied ports, true 2D anchors, VLAN/access/trunk, racks/3D, import/export, persistence, mobile: passed')
