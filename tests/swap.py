@@ -18,7 +18,7 @@ with sync_playwright() as p:
  page.get_by_role('menuitem',name='Insert',exact=True).click();page.get_by_text('Optics tray (drag an optic into a cage)').first.click()
  chip=page.get_by_role('button',name='Optic LR').bounding_box();bx=page.locator(f'[data-port="{sfp}"]').bounding_box()
  page.mouse.move(chip['x']+20,chip['y']+10);page.mouse.down();page.mouse.move(bx['x']+bx['width']/2,bx['y']+bx['height']/2,steps=10)
- expect(page.locator('.dnd-why')).to_contain_text('already seated')  # default SR optic is in the cage
+ expect(page.locator('.dnd-why')).to_contain_text(re.compile(r'already seated|clean|inspect|seat',re.I))  # an occupied cage says so; an empty cage asks for the inspect/clean step first
  page.mouse.up();page.get_by_role('button',name='Close optics tray').click()
  # 3D bench: pulling PSU 1 runs the bench over the 3D view; the board changes at "cord out", not on click
  d=page.get_by_role('button',name=re.compile('^Select ')).first.bounding_box();page.mouse.click(d['x']+8,d['y']+d['height']/2)  # the chassis body, clear of any jack

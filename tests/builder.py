@@ -106,7 +106,7 @@ def practice(page):
  click('Use this port pair')
  expect(page.get_by_label('A port',exact=True)).to_have_value('Fo1')
  expect(page.get_by_label('Cable type')).to_have_value('om4-lc-lc')
- opts=page.get_by_label('Cable type').locator('option').evaluate_all('o=>o.map(x=>x.value)'); assert set(opts)<={'om3-lc-lc','om4-lc-lc','om5-lc-lc'}, opts  # only multimode duplex LC fits SR optics
+ opts=page.get_by_label('Cable type').locator('option').evaluate_all('o=>o.map(x=>x.value)'); assert 'om4-lc-lc' in opts and set(opts)<={'om3-lc-lc','om4-lc-lc','om5-lc-lc','os2-lc-lc','os2-armored-osp','sfp28-dac'}, opts  # empty SFP cages: the fibre/DAC a tech can seat a transceiver for (OM4 + SR is the default pick)
  page.screenshot(path=str(ART/'atlas-v12-wire.png'))
  click('Create direct link')
  click('Use this port pair')

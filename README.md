@@ -1,6 +1,25 @@
-# Network Atlas v35 · A CLI that works on every device, with correct firmware and real upgrades
+# Network Atlas v36 · Smooth zoom, an engine off the main thread, accurate cabling and field test instruments
 
 Offline TypeScript / React / Three.js networking practice. The Network Builder and Data Center share a locally saved lab; the separate Guided Exercises still teach uplink and VLAN fault repair. No real device, vendor OS, or production network is contacted.
+
+## v36 — smooth zoom, accurate cabling, field instruments
+
+- **Smooth zoom and pan everywhere:**
+  - Input: a non-passive wheel, so ctrl+wheel and pinch never zoom the page; pinch scales by event size; sideways swipes pan; zoom is cursor-anchored (≈1 px drift).
+  - Gestures move one transform layer. React commits once on settle, and all other updates (worker results, logs, timers, Simulation playback, map animations) wait.
+  - Render cost: zoom-tier render caches; label sizing via a CSS variable; DC elevation silhouettes at fit (~3k nodes instead of 20k) with culling; on-demand 3D rendering with an adaptive pixel ratio; the ViewCube is outside React.
+  - The DC floor plan and 3D hall share the same camera rules.
+- **Engine Web Worker:** analysis, doctor/advice, port states and LEDs, traffic, capacity, path and planner run off the main thread through a patch protocol with versioned results (inlined for the offline file). CLI and interactive calls stay synchronous.
+- **Cabling accuracy:**
+  - Speeds: mGig/NBASE-T downshift by cable and length; passive DAC length limits.
+  - Modules: copper in SFP cages needs a copper module; QSFP28↔SFP28 needs a QSA; real LR4/CWDM4 modules; empty cages never link and every lab, planner board and exercise seats its optics explicitly.
+  - C13–C20 jumper; 400G-SR8 MPO-16 APC; outdoor fiber rules; console and power refusals that explain why.
+  - 3D bench cables route up rack channels and along overhead trays with bend radius.
+- **Field test instruments** (Test & tools tab, right-click ▸ Test with):
+  - Copper: certifier (wiremap, length, NEXT/RL/IL vs TIA-568.2-D), crimp/punch-down (T568A/B and mistakes that change link state), tone & probe.
+  - Fiber: light source/power meter (TIA-568.3-D), VFL, OTDR.
+  - TIA-606 label maker.
+- **Tests:** 14 browser suites (adds zoom.py and instruments.py).
 
 ## v35 — CLI and firmware
 
