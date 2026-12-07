@@ -20,6 +20,8 @@ export function typeGuideStep(b0:Board,s:BuildStep,i:number,rt:NetRuntime,sessio
     // a fresh console on a device that already has an enable secret: answer the Password: prompt
     const sec=(b.devices.find(x=>x.id===d0.id)?.net as {enableSecret?:string}|undefined)?.enableSecret;if(sec&&/Password:\s*$/.test(e.output)){const p=runLiveCli(b,d0.id,ss,sec,rt);b=p.board;ss=p.session;}}
    const r=runLiveCli(b,d0.id,ss,line,rt);b=r.board;ss=r.session;sessions.set(d0.id,ss);
+   // `enable` on a device that already has an enable secret: answer the Password: prompt so the next line is not taken as the password
+   if(/^(en|enable)$/i.test(line.trim())&&/Password:\s*$/.test(r.output)){const sec=(b.devices.find(x=>x.id===d0.id)?.net as {enableSecret?:string}|undefined)?.enableSecret;if(sec){const p=runLiveCli(b,d0.id,ss,sec,rt);b=p.board;ss=p.session;sessions.set(d0.id,ss);}}
    log.push({step:i,device:d0.name,line,output:r.output,error:ERR.test(r.output)&&!BENIGN.test(r.output)});
   }
   return {board:b,log};

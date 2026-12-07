@@ -109,6 +109,9 @@ export function pickModel(kind:Kind,re:RegExp,fallback:M):M{
  const m=(applianceModels as Record<string,{key:ApplianceModel;brand:string;model:string}[]>)[kind]?.find(x=>re.test(x.key)||re.test(x.model));
  return m?{kind,modelKey:m.key,label:`${m.brand} ${m.model}`}:fallback;
 }
+const isMesh=(m:M)=>/mesh|satellite|deco|orbi/i.test(`${m.modelKey} ${m.label}`);
+/** First catalog model matching the first pattern that matches anything (patterns in order of preference). */
+export function pickPreferred(kind:Kind,res:RegExp[],fallback:M):M{for(const re of res){const m=pickModel(kind,re,undefined as unknown as M);if(m)return m;}return fallback;}
 const natAcl=(net:string,len:number):Acl=>({type:'standard',rules:[{seq:10,action:'permit',src:net,srcWild:wildcard(len)}]});
 
 /** ISP router standing in for the internet: Loopback0 8.8.8.8 is the test destination. */
@@ -199,15 +202,17 @@ export function planHome(req:PlanRequest):Draft{
   g.dhcpPools.push({name:'GUEST',network:gst.network,mask:gst.mask,gateway:gst.gw,dns:gst.gw,excluded:['192.168.30.1-192.168.30.20']});
   g.acls['GUEST-IN']={type:'extended',rules:[{seq:5,action:'permit',proto:'ip',src:gst.network,srcWild:'0.0.0.255',dst:`host ${gst.gw}`},{seq:10,action:'deny',proto:'ip',src:gst.network,srcWild:'0.0.0.255',dst:lan.network,dstWild:'0.0.0.255'},{seq:20,action:'permit',proto:'ip',src:'any',dst:'any'}]};
  }
- const swM=req.vendor==='unifi'?unifiKit().access:pickModel('switch',/unmanaged|smart|desktop|8-?port|\b8p\b|cbs\d|9200cx|1300|6100|ex2300-c|usw/i,req.vendor==='juniper'||req.vendor==='aruba'?m.access:{kind:'switch',modelKey:'c9200l-24p-4x',label:'Cisco Catalyst C9200L-24P-4X'});
+ // a home needs a small desktop PoE switch (USW-Lite-8-PoE / Flex), not a 24-port rack switch
+ const swM=req.vendor==='unifi'?cat('switch','usw-lite-8-poe',unifiKit().access):pickPreferred('switch',[/usw-lite-8/i,/usw-flex|usw-lite/i,/unmanaged|smart|desktop|8-?port|\b8p\b|cbs\d|9200cx|1300|6100|ex2300-c|usw/i],req.vendor==='juniper'||req.vendor==='aruba'?m.access:{kind:'switch',modelKey:'c9200l-24p-4x',label:'Cisco Catalyst C9200L-24P-4X'});
  const sw=k.add('switch','Home switch',1100,400,{...mk(swM)});
  const up=k.link(gw,sw,['cat6-ethernet'],{pa:'Cu2',conZ:['RJ45']});
  if(guest)k.trunk(sw,up.pz,[1,30]);else k.access(sw,up.pz,1);
  k.run('Home gateway LAN','PoE switch',up.type,'One copper link; the gateway is the DHCP server and default gateway for the whole house.');
  const wired=Math.min(Math.max(1,req.wiredDevices??req.users),3),eps:Ep[]=[];
  for(let i=0;i<wired;i++)eps.push({kind:'workstation',name:`PC-${i+1}`,vlan:1,model:m.pc});
- const apM=req.vendor==='unifi'?unifiKit().ap:pickModel('ap',/mesh|satellite|unifi|u6|deco|orbi/i,m.ap);
- if(req.wifi){eps.push({kind:'ap',name:apM===m.ap?'Wi-Fi AP':'Wi-Fi mesh node',vlan:1,model:apM,...(guest?{trunk:[1,30]}:{})});eps.push({kind:'workstation',name:'LAPTOP-1',vlan:1,model:{kind:'workstation',modelKey:'precision-5680',label:'Laptop'},wifi:{ssid:'HOME',psk:'Home-WiFi-2026'}});}
+ // a home AP: the in-wall U7 Pro Wall (consumer-friendly, no ceiling mount) when it exists
+ const apM=req.vendor==='unifi'?cat('ap','u7-pro-wall',unifiKit().ap):pickPreferred('ap',[/mesh|satellite|deco|orbi/i,/u7-pro-wall/i,/unifi|u6/i],m.ap);
+ if(req.wifi){eps.push({kind:'ap',name:isMesh(apM)?'Wi-Fi mesh node':'Wi-Fi AP',vlan:1,model:apM,...(guest?{trunk:[1,30]}:{})});eps.push({kind:'workstation',name:'LAPTOP-1',vlan:1,model:{kind:'workstation',modelKey:'precision-5680',label:'Laptop'},wifi:{ssid:'HOME',psk:'Home-WiFi-2026'}});}
  if(req.voip)eps.push({kind:'phone',name:'PHONE-1',vlan:1,model:m.phone});
  if(guest)eps.push({kind:'workstation',name:'GUEST-LAPTOP-1',vlan:30,model:{kind:'workstation',modelKey:'precision-5680',label:'Guest device'},...(req.wifi?{wifi:{ssid:'HOME-GUEST',psk:'Guest-WiFi-2026'}}:{})});
  const ids=endpoints(k,dr,sw,eps,880,600);
@@ -217,7 +222,7 @@ export function planHome(req:PlanRequest):Draft{
  k.item('Internet gateway (Wi-Fi router)',gwM.kind,mk(gwM),1,gwM.modelKey==='fortigate-100f'||gwM.modelKey==='fpr-1140'?'Does NAT, firewalling, DHCP and DNS proxy in one box. The catalog has no consumer Wi-Fi router yet, so a small business firewall stands in — a home would use an ISP router or a consumer Wi-Fi 6 router.':'Consumer gateway: NAT, firewall, DHCP and DNS proxy for the house in one box.');
  k.item('ISP ONT / modem (provided by the ISP)','other',{},1,'The ISP\'s optical terminal or cable modem; it is the "ISP / Internet" node on the map and is not something you buy.');
  k.item('LAN switch','switch',mk(swM),1,'Fans the LAN out to wired devices and powers the AP/phone over PoE (the gateway LAN port is a single routed port in this lab).');
- if(req.wifi)k.item(apM===m.ap?'Wi-Fi access point':'Wi-Fi mesh node','ap',mk(apM),1,'One Wi-Fi 6E AP covers a typical home; add a second (wired backhaul) for large or multi-storey houses.');
+ if(req.wifi)k.item(isMesh(apM)?'Wi-Fi mesh node':'Wi-Fi access point','ap',mk(apM),1,'One Wi-Fi 6E AP covers a typical home; add a second (wired backhaul) for large or multi-storey houses.');
  if(req.voip)k.item('IP phone','phone',mk(m.phone),1,'Desk phone powered by PoE.');
  if(nas)k.item('NAS / home server','server',{modelKey:'r660'},1,'Static address so backups and shares always find it.');
  const pc=ids[0],laptop=req.wifi?ids[wired+1]:ids[1],gIdx=eps.findIndex(e=>e.vlan===30);

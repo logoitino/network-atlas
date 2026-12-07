@@ -1,5 +1,5 @@
 import {psuSpec} from './psuSpec';
-import {serviceCables,servicePort,cordRetention} from './service';
+import {serviceCables,servicePort,servicePorts,cordRetention,type ServiceConn} from './service';
 import {pullTabColour,opticVendor} from './optics';
 import {frontPortNumber,jackRow} from './panels';
 import {cableConnectors,type ConnectorSpec} from './cableSpec';
@@ -195,6 +195,15 @@ function topoSig(b:Board):string{let h=TOPO.get(b);if(h!==undefined)return h;
  h=JSON.stringify(b,(k,v)=>k==='x'||k==='y'?undefined:v);TOPO.set(b,h);return h;}
 const sameFace=(p:FpProps,n:FpProps)=>p.selected===n.selected&&p.lod===n.lod&&p.side===n.side&&sameDeviceIgnoringPlace(p.device,n.device)&&(p.board===n.board||topoSig(p.board)===topoSig(n.board));
 export const Faceplate=memo(FaceplateImpl,sameFace);
+/** Real connector body size (panel units ≈ 1.39 mm) per service connector, for hit targets and cord heads. */
+export const SERVICE_JACK:Record<ServiceConn,[number,number]>={'C13':[9.2,7],'C14':[9.2,7],'C16':[9.2,7],'C19':[11,8.4],'C20':[11,8.4],'5-15R':[10,10],'L6-30R':[13,13],'RJ45-console':[8.2,9.5],'USB-console':[6,3.2],'USB':[8.5,3.2],'adapter':[7,7]};
+/** Invisible hit target over every service jack on this face (PDU outlets, PSU inlets, console / USB): carries
+    `data-service-port="<device>:<port>"`, `data-conn` and `data-kind`, so a pointerdown can start a power-cord or console
+    carry (cords that fit: service.serviceTypesFor(device, port); legal far ends: service.serviceTargets). */
+function serviceHits(d:Device,face:'front'|'rear'){const sps=servicePorts(d).filter(p=>p.face===face);if(!sps.length)return null;
+ return <g className="svc-ports">{sps.map(p=>{const [w,h]=SERVICE_JACK[p.conn]??[8,8];return <rect key={p.port} className={`svc-port svc-${p.kind}`} data-service-port={`${d.id}:${p.port}`} data-conn={p.conn} data-kind={p.kind} role="button" aria-label={`${d.name} ${p.label}`} x={p.x-w/2-1} y={p.y-h/2-1} width={w+2} height={h+2} fill="transparent" style={{cursor:'pointer'}}><title>{p.label}</title></rect>;})}</g>;}
+/** The service jack under a screen point (for drag-and-drop), or null. */
+export function servicePortUnder(x:number,y:number):{device:string;port:string;conn:string;kind:string}|null{const el=document.elementFromPoint(x,y)?.closest('[data-service-port]');if(!el)return null;const id=el.getAttribute('data-service-port')!,i=id.lastIndexOf(':');return {device:id.slice(0,i),port:id.slice(i+1),conn:el.getAttribute('data-conn')??'',kind:el.getAttribute('data-kind')??''};}
 /** The ISP / Internet node on a map is the provider's network, not owned gear: it renders as a cloud at every zoom. */
 export const isProviderCloud=(d:Device)=>!d.rack&&deviceRole(d)==='internet'&&d.modelKey!=='nokia-g-010g-p';
 /** Low-detail stand-in shape for the far map LOD: the cloud for provider nodes, a rounded case for desktop units. */
@@ -291,6 +300,7 @@ function FaceplateImpl({board,device,selected,lod=1,side}:{board:Board;device:De
   {lod>=1&&s.poe&&<text x={x0+s.w-3} y={y0+5.4} textAnchor="end" className="fp-legend" style={{fill:legendInk}}>PoE+ · 802.3at</text>}
   {jacks}
   {cordHeads(board,device,side??(/^rear/i.test(s.view)?'rear':'front'))}
+  {serviceHits(device,side??(/^rear/i.test(s.view)?'rear':'front'))}
   {selected&&<rect x={x0-9} y={y0-4} width={s.w+18} height={s.h+8} rx="4" className="fp-selected"/>}
  </g>;
 }

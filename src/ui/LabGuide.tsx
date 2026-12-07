@@ -11,7 +11,8 @@ export const loadExerciseState=():ExerciseState|null=>{try{const v=JSON.parse(lo
 export const saveExerciseState=(s:ExerciseState|null)=>{try{if(s)localStorage.setItem(EXERCISE_KEY,JSON.stringify(s));else localStorage.removeItem(EXERCISE_KEY);}catch{/* storage full */}};
 export const findExercise=(id?:string)=>EXERCISES.find(e=>e.id===id);
 
-const LEVEL_COLOR:Record<string,string>={Starter:'#17a35f',Core:'#2f6fd6','Advanced':'#7a4fd0','Data center':'#c26a00'};
+// v33 (B20): every level pill passes WCAG AA (≥4.5:1) with white 10 px text
+const LEVEL_COLOR:Record<string,string>={Starter:'#0f7a47',Core:'#2a62bf','Advanced':'#6b43bf','Data center':'#a35500'};
 function runCheck(t:ExerciseTask,board:Board,rt:NetRuntime){try{return t.check({board,rt});}catch(e){return {ok:false,detail:`Check error: ${(e as Error).message}`};}}
 const fmtTime=(ms:number)=>{const s=Math.max(0,Math.floor(ms/1000));return `${Math.floor(s/60)}:${String(s%60).padStart(2,'0')}`;};
 

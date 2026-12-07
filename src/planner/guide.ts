@@ -256,7 +256,7 @@ export function buildGuide(target:Board,probes:{label:string;from:string;ip?:str
  // IOS-XE Smart Licensing: an Advantage-only feature (BGP, …) needs the boot licence level first; it only takes effect after
  // write memory + reload (the reload plays the boot sequence and replays startup-config). OSPF runs on Network Essentials.
  for(const d of net){const need=licenceNeed(d);if(!need||!cfg.has(d.id))continue;
-  S.push({phase:'base',device:d.id,title:`${d.name}: licence level ${need} (save and reload)`,why:`${deviceModelLabel(d)} ships with Network Essentials; ${need==='network-advantage'?'Network Advantage':'Network Premier'} is needed for ${licenceFeatures(d).join(', ')}. The boot licence level is read at start-up, so save and reload before configuring those features.`,
+  S.push({phase:'base',device:d.id,title:`${d.name}: switch to ${need==='network-advantage'?'Network Advantage':'Network Premier'} and reload`,why:`${deviceModelLabel(d)} ships with Network Essentials; ${need==='network-advantage'?'Network Advantage':'Network Premier'} is needed for ${licenceFeatures(d).join(', ')}. The boot licence level is read at start-up, so save and reload before configuring those features.`,
    cli:['configure terminal',`license boot level ${need}`,'end','write memory','reload','','enable'],verify:'show version | include License'});}
  const order:('base'|'l2'|'l3'|'services')[]=['base','l2','l3','services'];
  const TITLES={base:'Base settings (hostname, users, management access)',l2:'Layer 2 (VLANs, trunks, access ports, port-channels, spanning tree)',l3:'Layer 3 (interfaces, routing, NAT, ACLs)',services:'Services (DHCP, DNS, NTP, logging, SNMP)'};

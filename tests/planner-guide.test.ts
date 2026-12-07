@@ -249,3 +249,22 @@ test('layout: rendered labels (badge + bold name + view sub-line) never overlap 
   const o=overlaps(planNetwork({...defaultRequest(t),vendor}).board,0,{labels:true});assert.deepEqual(o,[],`${t}/${vendor}: ${o.slice(0,2).join('; ')}`);}
  for(const users of [12,80,250,1200]){const o=overlaps(planNetwork({...defaultRequest('enterprise'),users}).board,0,{labels:true});assert.deepEqual(o,[],`enterprise ${users}`);}
 });
+
+test('IOS-XE licensing: BGP on a Catalyst gets "license boot level network-advantage" + write memory + reload before router bgp; OSPF needs none',async()=>{
+ const {buildGuide,factoryReset}=await import('../src/planner/index.ts');const {runRemainingSteps}=await import('../src/ui/guideRunner.ts');const {createNetRuntime}=await import('../src/net/engine.ts');
+ // shipping designs: OSPF-only Catalyst cores stay on Network Essentials (no licence step, no licence line)
+ for(const t of ['commercial','enterprise'] as NetworkTier[]){const g=planNetwork(defaultRequest(t),{unconfigured:true}).buildGuide!;
+  assert.ok(!g.some(s=>(s.cli??[]).some(l=>/license boot level/.test(l))),`${t}: no licence change for OSPF`);}
+ // a design with eBGP on the C9500 core
+ const p=planNetwork(defaultRequest('commercial'));
+ const t={...p.board,devices:p.board.devices.map(d=>d.id==='core-1'?{...d,net:{...d.net,saved:false,startup:undefined,bgp:{asn:65020,routerId:'10.254.20.1',neighbors:[{ip:'10.255.0.0',remoteAs:65000}],networks:[{prefix:'10.20.10.0',mask:'255.255.254.0'}]}}}:d)} as Board;
+ const g=buildGuide(t,[]),mine=g.filter(s=>s.device==='core-1');const li=mine.findIndex(s=>/switch to Network Advantage and reload/.test(s.title));
+ assert.ok(li>=0,'licence step');assert.deepEqual(mine[li].cli,['configure terminal','license boot level network-advantage','end','write memory','reload','','enable']);
+ const bgpAt=mine.findIndex(s=>(s.cli??[]).some(l=>/^router bgp/.test(l)));assert.ok(bgpAt>li,'licence + reload before router bgp');
+ for(const run of ['planner','ui'] as const){
+  const b=run==='planner'?applyGuide(factoryReset(t),g):(()=>{const r=runRemainingSteps(factoryReset(t),g,new Set(),createNetRuntime(),new Map());assert.deepEqual(r.problems.map(x=>`${g[x.i].title}: ${x.reason}`),[]);return {board:r.board,log:[]};})();
+  if(run==='planner')assert.deepEqual(b.log.filter(x=>x.error).map(x=>`${x.device}: ${x.line}`),[]);
+  const c=b.board.devices.find(d=>d.id==='core-1')!;assert.equal((c.net as {license?:string}).license,'network-advantage');assert.equal(c.net?.bgp?.asn,65020,`${run}: BGP configured`);}
+ // without the licence step, IOS-XE refuses router bgp
+ const noLic=applyGuide(factoryReset(t),g.filter((_,i)=>i!==g.indexOf(mine[li])));assert.ok(noLic.log.some(x=>x.error&&/router bgp/.test(x.line)),'BGP refused on Network Essentials');
+});

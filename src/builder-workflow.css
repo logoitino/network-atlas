@@ -211,7 +211,7 @@
 .map-card :is(input,select){background:#f6f9fa;color:#14232b;border-color:#b6c4cb}
 .map-card button{background:#f0f4f6;color:#14232b;border-color:#b9c7ce}
 .map-card button:hover:not([disabled]){background:#e2f3ec}
-.map-card button.primary,.map-card button[aria-pressed=true]{background:#0e8f6a;color:#fff;border-color:#0e8f6a}
+.map-card button.primary,.map-card button[aria-pressed=true]{background:#0b7a5a;color:#fff;border-color:#0b7a5a}
 .map-card .danger-btn{background:#fff1f0;color:#a52a24;border-color:#e6b0ab}
 .map-card-kicker,.map-card-ok{color:#0e8f6a}
 .map-card-sub{color:#53656e}
@@ -238,7 +238,7 @@
 .library-search{min-height:34px;padding:5px 9px;border:1px solid #b9c7ce;border-radius:7px;background:#f6f9fa;color:#14232b;font-size:12.5px}
 .library-scroll{overflow-y:auto;flex:1;min-height:0;display:flex;flex-direction:column;gap:2px;padding-right:2px}
 .library-group summary{cursor:pointer;font:650 11px system-ui,sans-serif;letter-spacing:.04em;text-transform:uppercase;color:#33474f;padding:6px 2px;min-height:30px}
-.library-group summary small{color:#7b8c94;font-weight:500}
+.library-group summary small{color:#5e6e76;font-weight:500}
 .library-tile{width:100%!important;flex-direction:column;align-items:stretch!important;gap:4px!important;padding:6px 7px!important;margin-bottom:5px;min-height:0!important}
 .panel-preview{width:100%;height:34px;display:block}
 .library-tile .tile-text{display:grid;gap:1px;text-align:left}
@@ -317,7 +317,7 @@
 .guide-min{min-height:24px!important;padding:0 8px!important;background:#f0f4f6;color:#14232b;border-color:#c0ccd2}
 .guide-actions{display:flex;flex-wrap:wrap;gap:5px;margin:4px 0}
 .live-guide button,.guide-cmds button,.setup-list button{min-height:30px;font-size:12px;padding:3px 10px;background:#f0f4f6;color:#14232b;border-color:#b9c7ce}
-.live-guide button.primary,.guide-cmds button.primary{background:#0e8f6a;color:#fff;border-color:#0e8f6a}
+.live-guide button.primary,.guide-cmds button.primary{background:#0b7a5a;color:#fff;border-color:#0b7a5a}
 .guide-cmd-toggle summary{cursor:pointer;font-weight:600;font-size:12px;padding:4px 0;color:#25414c}
 .guide-cmds pre{margin:4px 0;padding:8px 9px;background:#0f1c22;color:#c8f3e2;border-radius:6px;font:11.5px/1.5 ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
 .guide-cmd-row{display:flex;gap:5px}
@@ -817,7 +817,7 @@ kbd{display:inline-block;min-width:18px;padding:1px 5px;margin:0 2px;border:1px 
 .dock-inspector .live-cli-form{position:sticky;bottom:0;background:#fff;padding-top:4px;z-index:1}
 .workflow-stage .hud-status{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-height:38px;cursor:pointer;transition:opacity var(--atlas-dur-settle)}
 .workflow-stage .hud-status.open{white-space:normal;max-height:none}
-.workflow-stage .hud-status.stale{opacity:.55}
+.workflow-stage .hud-status.stale{opacity:.85}
 .cable-legend{max-height:64px}
 .cable-label rect{fill:#fff;stroke:#9fb0b8}.cable-label text{paint-order:stroke;stroke:#fff;stroke-width:2px}
 .env-kind{font:800 6px system-ui;fill:#14232b;paint-order:stroke;stroke:#fff;stroke-width:1.6px}
@@ -828,7 +828,7 @@ kbd{display:inline-block;min-width:18px;padding:1px 5px;margin:0 2px;border:1px 
 .dock-inspector .inspector-bar{flex-wrap:wrap;row-gap:3px}
 :is(.lab-guide,.planner,.explain-panel,.traffic-panel,.inspect-panel):focus-within{z-index:12}
 .cfg-nav{min-width:118px}.cfg-pane{max-height:none}
-.lg-level{filter:brightness(.82)}.lg-meta{color:#5b6b73}.dtray-tile .tile-text small{color:#4f6470}
+.lg-level{}.lg-meta{color:#5b6b73}.dtray-tile .tile-text small{color:#4f6470}
 .ex-card{align-content:start}
 .sim-panel header{flex-wrap:nowrap;white-space:nowrap}.sim-count{white-space:nowrap}.sim-filters{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}
 .builder-diagram .dev-name .dev-sub{font-size:1em;font-weight:400;opacity:.65}
@@ -898,7 +898,7 @@ kbd{display:inline-block;min-width:18px;padding:1px 5px;margin:0 2px;border:1px 
 .ex-progress{display:flex;align-items:center;gap:10px;margin-top:10px}.ex-progress .sk-bar{width:220px;height:7px}.ex-progress>span{font-size:12.5px;color:#4f626b}
 .ex-track h3{display:flex;align-items:center;gap:8px}.ex-track h3 small{font-weight:500;color:#6b7c84;font-size:12px}
 .ex-stage-n{display:inline-grid;place-content:center;width:24px;height:24px;border-radius:50%;background:#14232b;color:#fff;font-size:12px}
-.ex-card{position:relative}.ex-num{position:absolute;top:8px;right:10px;font:700 11px ui-monospace,monospace;color:#7b8c94}
+.ex-card{position:relative}.ex-num{position:absolute;top:8px;right:10px;font:700 11px ui-monospace,monospace;color:#5e6e76}
 .ex-card.done{border-color:#9fd3b8!important;background:#f4fbf7!important}.ex-card.done .ex-num{color:#178a52}
 .ex-card.next{box-shadow:0 0 0 2px #17a35f}
 /* v25 configuring: bulk ports, history */
@@ -1500,3 +1500,29 @@ svg.builder-diagram:not(.drag-layer){will-change:transform}
 /* B17: faceplate micro-text is hidden while it would render under 8 px (2.9–3.1 u legends/port numbers; 5.6 u brand) */
 .builder-diagram.micro-off :is(.fp-portno,.fp-legend,.fp-module,.fp-serial,.fp-plugtag){display:none}
 .builder-diagram.brand-off :is(.fp-brand,.fp-cloud-title){display:none}
+
+/* B15/B16: full status text in a short-lived toast; warnings read as body text with an amber dot, never placeholder-grey */
+.status-toast{position:absolute;z-index:46;top:calc(100% + 6px);left:12px;right:12px;max-width:720px;padding:10px 14px;border-radius:10px;background:#14232b;color:#f2f7f8;font:500 13px/1.45 system-ui,sans-serif;box-shadow:0 10px 26px rgba(15,30,38,.25);animation:atlas-toast-in var(--atlas-dur-ui) var(--atlas-ease-out) both;cursor:pointer}
+@keyframes atlas-toast-in{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:none}}
+@media (prefers-reduced-motion:reduce){.status-toast{animation:none}}
+.workflow-stage .hud-status.warn{color:#14232b;opacity:1}
+.workflow-stage .hud-status.warn::before{content:'';display:inline-block;width:8px;height:8px;margin-right:8px;border-radius:50%;background:#e08e00;vertical-align:1px}
+/* B18: three button sizes (sm 28 · md 32 · lg 38), radius 7, one primary / secondary / ghost */
+:root{--atlas-btn-sm:28px;--atlas-btn-md:32px;--atlas-btn-lg:38px;--atlas-btn-r:7px;--atlas-primary:#0b7a5a;--atlas-primary-ink:#fff}
+main.builder :is(.map-card,.live-guide,.guide-cmds,.dock-inspector,.next-step,.lg-actions) button:not(.inspector-close):not([role=tab]):not(.chip):not(.pill){min-height:var(--atlas-btn-sm);border-radius:var(--atlas-btn-r)}
+main.builder :is(.next-step button.do-it,.lg-actions .primary,button.do-rest,.live-guide button.primary,.map-card button.primary){background:var(--atlas-primary);color:var(--atlas-primary-ink);border:1px solid var(--atlas-primary);min-height:var(--atlas-btn-md)}
+/* B21: hit targets ≥24×24 (WCAG 2.5.8) */
+.tool-rail .rail-more,.tool-rail [aria-label="More map tools"],.tool-rail [aria-label="Fewer map tools"]{min-width:32px;min-height:28px}
+.device-tray .tray-cats>button,.device-tray .tray-toggle,.device-tray .tray-arrow{min-height:28px}
+/* B22: tray strip fades at both ends and snaps to card edges */
+.device-tray .tray-strip{-webkit-mask-image:linear-gradient(90deg,transparent 0,#000 18px,#000 calc(100% - 18px),transparent);mask-image:linear-gradient(90deg,transparent 0,#000 18px,#000 calc(100% - 18px),transparent);scroll-snap-type:x proximity;scroll-padding-inline:18px}
+.device-tray .tray-strip>.dtray-tile{scroll-snap-align:start}
+/* B23: inspector pill rows wrap instead of clipping */
+.dock-inspector :is(.port-pills,.cmd-pills,.quick-cmds,.pc-ports,.guide-cmds,.show-cmds){flex-wrap:wrap!important;overflow:visible!important}
+/* v33: power / console cord carry from service jacks */
+.builder-diagram .svc-port{pointer-events:all;cursor:crosshair}
+.builder-diagram .svc-port.svc-ok{fill:rgba(34,197,94,.32)!important;stroke:#16a34a;stroke-width:1.2;vector-effect:non-scaling-stroke}
+.builder-diagram .svc-port.svc-no{fill:rgba(100,116,139,.12)!important}
+.cord-carry-layer .cord-carry{fill:none;stroke:#1f2937;stroke-width:3;stroke-linecap:round}
+.cord-carry-layer .cord-carry.cord-console{stroke:#2563eb;stroke-width:2;stroke-dasharray:4 3}
+.cord-carry-layer .cord-carry-head{fill:#111827;stroke:#fff;stroke-width:1}

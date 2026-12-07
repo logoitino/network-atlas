@@ -75,9 +75,9 @@ export function wifiStep(b:Board,d:Device):{title:string;body:string;action?:Gui
 }
 
 /* ───────── rack power order (rack → power → mount → cable) ───────── */
-export type GuideView='builder'|'dc';
+export type GuideView='builder'|'dc'|'dc-rear';
 /** Data-center context: the DC view, a data-center site, or any rack PDU on the board. */
-const dcContext=(b:Board,view?:GuideView)=>view==='dc'||Boolean(b.sites?.some(s=>s.kind==='datacenter'))||b.devices.some(x=>isPdu(x));
+const dcContext=(b:Board,view?:GuideView)=>(view==='dc'||view==='dc-rear')||Boolean(b.sites?.some(s=>s.kind==='datacenter'))||b.devices.some(x=>isPdu(x));
 /** Racked equipment that takes AC power through PSU cords (not PDUs, patch panels or busbar/PoE gear). */
 const needsRackPower=(d:Device)=>Boolean(d.rack)&&!isPdu(d)&&d.kind!=='patch'&&d.kind!=='power'&&powerProfile(d).feed==='ac';
 const rackPdus=(b:Board,rack:string)=>b.devices.filter(x=>x.rack===rack&&isPdu(x));
@@ -105,7 +105,7 @@ export function rackPowerStep(b:Board,d:Device,view?:GuideView):{title:string;bo
  const f=psuFeeds(b,d);if(!f)return;
  const missing=f.filter(x=>!x.fed);
  if(missing.length){const want=missing[0].psu%2===1?'A':'B',pdu=pdus.find(x=>pduFeed(x)===want)??pdus[0];
-  return {title:`${d.name}: cord PSU ${missing[0].psu} to ${pdu.name}`,body:`${f.map(x=>`PSU ${x.psu} ${x.fed?`on ${x.pdu} (feed ${x.feed})`:'has no cord'}`).join(' · ')}. Open the rear view and drag a power cord from PSU ${missing[0].psu}'s inlet to a free outlet on ${pdu.name} (feed ${pduFeed(pdu)}). Power comes before network cables.`,action:{kind:'focus',device:d.id,label:'Open rear view'}};}
+  return {title:`${d.name}: cord PSU ${missing[0].psu} to ${pdu.name}`,body:`${f.map(x=>`PSU ${x.psu} ${x.fed?`on ${x.pdu} (feed ${x.feed})`:'has no cord'}`).join(' · ')}. ${view==='dc-rear'?'Drag':'Open the rear view and drag'} a power cord from PSU ${missing[0].psu}'s inlet to a free outlet on ${pdu.name} (feed ${pduFeed(pdu)}). Power comes before network cables.`,action:view==='dc-rear'?undefined:{kind:'focus',device:d.id,label:'Open rear view'}};}
  const feeds=new Set(f.map(x=>x.feed));
  if(f.length>1&&feeds.size<2){const other=[...feeds][0]==='A'?'B':'A',has=pdus.some(x=>pduFeed(x)===other);
   return {title:`${d.name}: both PSUs on feed ${[...feeds][0]}`,body:has?`Move PSU 2's cord to the feed ${other} PDU so one feed failure cannot drop ${d.name}.`:`${rackName(b,d.rack)} only has feed ${[...feeds][0]}. Mount a PDU on feed ${other} and move PSU 2's cord to it.`,action:{kind:'focus',device:d.id,label:'Open rear view'}};}
@@ -365,7 +365,7 @@ export function liveSuggestion(b:Board,ctx:{device?:string;port?:string;view?:Gu
  if(eps.length>=2){const x=eps[0],y=eps.find(v=>v!==x&&(v.site??'')===(x.site??''))??eps[1];const ipx=hostIp(x),ipy=hostIp(y);
   if((x.site??'')!==(y.site??''))return {tone:'info',title:'Test the routed path between sites',body:`${x.name} and ${y.name} are in different sites, so there is no Layer 2 path between them: traffic is routed through each site's edge (and NAT) across the internet. Ping ${y.name}'s public/NAT address from ${x.name}, or trace a path within one site.`,actions:[]};
   if(ipx&&ipy&&x.vlan!==y.vlan)return {tone:'info',title:'Test the routed path',body:`${x.name} (${ipx}) and ${y.name} (${ipy}) are in different VLANs, so traffic has to be routed by a router or Layer 3 switch. Press P (send a test ping), click ${x.name} then ${y.name} — or open ${x.name} → Desktop → Command Prompt and ping ${ipy}. Switch to Simulation to watch each hop.`,actions:[]};
-  const r=path(b,x.id,y.id),ok=r.hops.length>0&&r.hops.every(h=>h.ok);return {tone:ok?'ok':'warn',title:ok?'Network passes traffic':'Trace a path',body:ok?(ctx.view==='dc'?`${x.name} reaches ${y.name}. Trace the path in 3D, or open Data Center → Bring-up to commission the racks.`:`${x.name} reaches ${y.name}. Try Tidy layout, or open a device's CLI.`):r.message,actions:[{kind:'verify',from:x.id,to:y.id,label:`Trace ${x.name} → ${y.name}`},...(ok&&ctx.view!=='dc'?[{kind:'tidy',label:'Tidy layout'} as GuideAction]:[])]};}
+  const r=path(b,x.id,y.id),ok=r.hops.length>0&&r.hops.every(h=>h.ok);return {tone:ok?'ok':'warn',title:ok?'Network passes traffic':'Trace a path',body:ok?((ctx.view==='dc'||ctx.view==='dc-rear')?`${x.name} reaches ${y.name}. Trace the path in 3D, or open Data Center → Bring-up to commission the racks.`:`${x.name} reaches ${y.name}. Try Tidy layout, or open a device's CLI.`):r.message,actions:[{kind:'verify',from:x.id,to:y.id,label:`Trace ${x.name} → ${y.name}`},...(ok&&ctx.view!=='dc'?[{kind:'tidy',label:'Tidy layout'} as GuideAction]:[])]};}
  return {tone:'ok',title:'Looking good',body:'All links are up and switch ports match their links. Add an endpoint to test reachability.',actions:[]};
 }
 export const unusedCablePairs=(b:Board,a:Endpoint,z:Endpoint)=>cableTypesForPair(b,a,z);

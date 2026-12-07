@@ -30,6 +30,19 @@ export function cableFor(d:Device,slot:string):{type:CableType;peer:string;port:
   const r=plugCable(b,{device:'dut',port:slot},{device:'cas',port:'Mpo1'},'mpo12-om4');
   return r.board?{type:'mpo12-om4',peer:'patch/fhd-1u-4cas (cassette rear)',port:'Mpo1'}:undefined;
  }
+ if(d.kind==='patch'&&d.modelKey==='fhd-1u-4cas'&&slot.startsWith('Fo')){
+  // LC-MPO cassette: the front LC pairs leave through the cassette's rear MPO, so carrier needs the real channel —
+  // optic → front LC → cassette k → MPO-12 trunk → far cassette k → its front LC → optic (polarity B trunk, A-B cords).
+  const n=Number(slot.slice(2)),k=Math.ceil(n/6),far={...d,id:'far',name:'FAR'} as Device;
+  const a={...make('switch',1),id:'a',name:'A'} as Device,z={...make('switch',2),id:'z',name:'Z'} as Device;
+  for(const type of ['om4-lc-lc','os2-lc-lc'] as CableType[]){
+   let b:Board={...blank(),devices:[{...d},far,a,z]};
+   const steps:[{device:string;port:string},{device:string;port:string},CableType][]=[[{device:'dut',port:`Mpo${k}`},{device:'far',port:`Mpo${k}`},'mpo12-om4'],[{device:'a',port:'Fo1'},{device:'dut',port:slot},type],[{device:'far',port:slot},{device:'z',port:'Fo1'},type]];
+   let ok=true;for(const [x,y,t] of steps){const r=plugCable(b,x,y,t);if(!r.board){ok=false;break;}b=r.board;}
+   if(ok&&b.cables.every(c=>carrier(b,c)))return {type,peer:'patch/fhd-1u-4cas (cassette channel)',port:'Fo1'};
+  }
+  return;
+ }
  if(d.kind==='patch'){
   // A passive panel only has carrier end to end: optic → this adapter → paired adapter → optic.
   const partner=patchPartner(slot)!,cu=slot.startsWith('Cu'),far=cu?'Cu1':'Fo1';

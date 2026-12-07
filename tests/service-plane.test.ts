@@ -104,3 +104,11 @@ test('3D swap pose: PSU slides out along its pull axis, latch rotates, reset res
  resetSwapPoses(m);assert.ok(objects[0].position.distanceTo(p0)<1e-9);
  assert.ok(swapTargets(m,'fan',1).objects.length>=1);
 });
+
+test('every service jack (PDU outlet, PSU inlet, console, USB) sits on its drawn face, so the 2D hit target is on the jack', async ()=>{
+ const {applianceModels}=await import('../src/references.ts');const {panelSpec}=await import('../src/panels.ts');const {servicePorts:sp}=await import('../src/service.ts');const {make:mk}=await import('../src/board.ts');
+ const {SERVICE_JACK}=await import('../src/Faceplate.tsx').catch(()=>({SERVICE_JACK:undefined as never}));
+ for(const [k,list] of Object.entries(applianceModels as Record<string,{key:string}[]>))for(const m of list){const d={...mk(k as never,0),modelKey:m.key} as never;
+  for(const p of sp(d)){const s=panelSpec(d,{side:p.face});assert.ok(Math.abs(p.x)<=s.w/2+.5&&Math.abs(p.y)<=s.h/2+.5,`${m.key} ${p.port} (${p.label}) at ${p.x},${p.y} is off its ${p.face} face ${s.w}×${s.h}`);
+   if(SERVICE_JACK)assert.ok(SERVICE_JACK[p.conn],`${m.key} ${p.port}: no hit size for ${p.conn}`);}}
+});
