@@ -23,7 +23,7 @@ import {portStat,poeSummary,fmtMac,hash,macFor} from '../portTelemetry.ts';
 const linkUp=(b:Board,d:Device,p:string)=>portStat(b,d,p).state==='up';
 import type {NetRuntime,SimEvent} from '../net/types.ts';
 import {Grammar,ARGS,type Arg,type ParseResult} from './parser.ts';
-import {chassisNo,lanePorts,len2mask,classfulLen,type IfExt,orderedPorts,pidOf,uptimeOf,cliName,longIf,resolveIf,resolveRange,cloneNet,extOf,patchDevice,flavorOf,hostLabel,isMask,netOf,mask2len,inSubnet,ip2n,n2ip,isIp,hopsFrom,pingTally,cableOn,at,deviceModelLabel,type NetExt,type Flavor} from './common.ts';
+import {type7Encode,type7Decode,secret9,secretOk,chassisNo,lanePorts,len2mask,classfulLen,type IfExt,orderedPorts,pidOf,uptimeOf,cliName,longIf,resolveIf,resolveRange,cloneNet,extOf,patchDevice,flavorOf,hostLabel,isMask,netOf,mask2len,inSubnet,ip2n,n2ip,isIp,hopsFrom,pingTally,cableOn,at,deviceModelLabel,type NetExt,type Flavor} from './common.ts';
 import {portMedium} from '../board.ts';
 import * as S from './show.ts';
 import * as P from './phys-show.ts';
@@ -113,15 +113,15 @@ export function runningConfig(d:Device):string{
  const n=extOf(d),f=flavorOf(d),L:string[]=[];
  const intro=f==='nxos'?['!Command: show running-config',`!Running configuration last done at: ${new Date().toUTCString()}`,'','version 10.3(3) Bios:version 05.47',`hostname ${hostLabel(d)}`,...(n.features??[]).map(x=>`feature ${x}`),'']:f==='eos'?['! Command: show running-config',`! device: ${hostLabel(d)} (${deviceModelLabel(d)}, EOS-4.31.2F)`,'!',`hostname ${hostLabel(d)}`,'!']:['Building configuration...','','Current configuration : ####','!','version 17.9','service timestamps debug datetime msec','service timestamps log datetime msec',n.servicePwEnc?'service password-encryption':'no service password-encryption','!',`hostname ${hostLabel(d)}`,'!'];
  L.push(...intro);
- if(n.enableSecret)L.push(`enable secret 9 $9$${(hash(n.enableSecret)>>>0).toString(36)}$${(hash(n.enableSecret+'s')>>>0).toString(36)}${(hash('x'+n.enableSecret)>>>0).toString(36)}`);
- if(n.enablePassword)L.push(`enable password ${n.servicePwEnc?'7 '+(hash(n.enablePassword)>>>0).toString(16).toUpperCase():n.enablePassword}`);
+ if(n.enableSecret)L.push(`enable secret 9 ${(n as {enableSecretType?:string}).enableSecretType?n.enableSecret:secret9(n.enableSecret)}`);
+ if(n.enablePassword)L.push(`enable password ${n.servicePwEnc?'7 '+type7Encode(n.enablePassword):n.enablePassword}`);
  if(f==='ios'&&!(extOf(d) as NetExt&{aaa?:{newModel?:boolean}}).aaa?.newModel)L.push('!','no aaa new-model');
  if(n.ipRouting&&isSw(d)&&f!=='nxos')L.push('ip routing');
  if(n.defaultGateway&&f==='ios')L.push(`ip default-gateway ${n.defaultGateway}`);
- const enc=(x:string)=>n.servicePwEnc?`7 ${Array.from(x).map((ch,i)=>((ch.charCodeAt(0)^[0x64,0x73,0x66,0x64,0x3b,0x6b,0x66,0x6f][i%8])&255).toString(16).toUpperCase().padStart(2,'0')).join('')}`.replace(/^7 /,'7 08'):x;
+ const enc=(x:string)=>n.servicePwEnc?`7 ${type7Encode(x)}`:x;
  if(n.noDomainLookup)L.push('no ip domain lookup');if(n.domain)L.push(`ip domain name ${n.domain}`);
  {const sv=n.services??{};for(const r of sv.dns?.records??[])if(r.type==='A')L.push(`ip host ${r.name} ${r.value}`);if(n.nameServers?.length)L.push(`ip name-server ${n.nameServers.join(' ')}`);if(sv.dns?.enabled)L.push('ip dns server');}
- for(const u of n.users??[]){const pwType=(u as {type?:string}).type==='password';L.push(`username ${u.name} privilege ${u.privilege}${pwType?` password ${enc(u.secret??'')}`:` secret 9 $9$${(hash(u.secret??'')>>>0).toString(36)}`}`);}
+ for(const u of n.users??[]){const pwType=(u as {type?:string}).type==='password';L.push(`username ${u.name} privilege ${u.privilege}${pwType?` password ${enc(u.secret??'')}`:` secret 9 ${(u as {secretType?:string}).secretType?u.secret:secret9(u.secret??'')}`}`);}
  for(const e of n.dhcpExcluded??[])L.push(`ip dhcp excluded-address ${e.replace('-',' ')}`);
  for(const p of n.dhcpPools??[]){L.push('!',`ip dhcp pool ${p.name}`);if(p.network)L.push(` network ${p.network} ${p.mask}`);if(p.gateway)L.push(` default-router ${p.gateway}`);if(p.dns)L.push(` dns-server ${p.dns}`);const lm=(p as {leaseMin?:number}).leaseMin;if(lm!==undefined&&lm!==1440)L.push(lm>=36500*1440?' lease infinite':` lease ${Math.floor(lm/1440)} ${Math.floor(lm%1440/60)} ${lm%60}`);}
  L.push('!');
@@ -278,8 +278,8 @@ const confG=g();
 confG.add('end',c=>cfgI(c)).add('exit',c=>cfgI(c));
 confG.add('hostname <WORD>',(c,a)=>{if(!/^[A-Za-z][A-Za-z0-9-]{0,62}$/.test(a[0])||a[0].endsWith('-'))return ok(c.f==='nxos'?'% Invalid hostname: letters, digits and hyphen, starting with a letter (max 63)':'% Hostname contains one or more illegal characters.');return {board:patchDevice(c.b,c.d.id,{name:a[0],net:{...cloneNet(c.d),hostname:a[0],saved:false} as never})};});
 confG.add('no hostname',c=>({board:patchDevice(c.b,c.d.id,{name:c.f==='nxos'?'switch':c.d.kind==='router'?'Router':'Switch'})}));
-confG.add('enable secret <LINE>',(c,a)=>edit(c,n=>{n.enableSecret=a[0].replace(/^[05]\s+/,'');})).add('no enable secret',c=>edit(c,n=>{delete n.enableSecret;}));
-confG.add('enable password <LINE>',(c,a)=>edit(c,n=>{n.enablePassword=a[0];})).add('no enable password',c=>edit(c,n=>{delete n.enablePassword;}));
+confG.add('enable secret <LINE>',(c,a)=>{const m=a[0].match(/^([0589])\s+(\S+)$/);if(m&&m[1]!=='0'&&!/^\$\d\$/.test(m[2]))return ok('ERROR: The secret you entered is not a valid encrypted secret.\nTo enter an UNENCRYPTED secret, do not specify type 5/8/9');return edit(c,n=>{const x=n as NetExt&{enableSecretType?:string};if(m&&m[1]!=='0'){n.enableSecret=m[2];x.enableSecretType=m[1];}else{n.enableSecret=m?m[2]:a[0];delete x.enableSecretType;}});}).add('no enable secret',c=>edit(c,n=>{delete n.enableSecret;}));
+confG.add('enable password <LINE>',(c,a)=>{const m=a[0].match(/^([07])\s+(\S+)$/);const pw=m?.[1]==='7'?type7Decode(m[2]):m?m[2]:a[0];if(pw===undefined)return ok('Invalid encrypted password');return edit(c,n=>{n.enablePassword=pw;});}).add('no enable password',c=>edit(c,n=>{delete n.enablePassword;}));
 confG.add('banner motd <LINE>',(c,a)=>edit(c,n=>{const t=a[0],dl=t[0];n.banner=t.length>1&&t.endsWith(dl)?t.slice(1,-1):t.replace(/^\^C|\^C$/g,'');})).add('no banner motd',c=>edit(c,n=>{delete n.banner;}));
 confG.add('service password-encryption',c=>edit(c,n=>{n.servicePwEnc=true;})).add('no service password-encryption',c=>edit(c,n=>{n.servicePwEnc=false;}));
 confG.add('ip domain-name <WORD>',(c,a)=>edit(c,n=>{n.domain=a[0];})).add('ip domain name <WORD>',(c,a)=>edit(c,n=>{n.domain=a[0];})).add('no ip domain-lookup',c=>edit(c,n=>{n.noDomainLookup=true;})).add('no ip domain lookup',c=>edit(c,n=>{n.noDomainLookup=true;})).add('ip domain-lookup',c=>edit(c,n=>{delete n.noDomainLookup;}));
@@ -418,6 +418,7 @@ const lin=(c:Ctx,fn:(l:NonNullable<NonNullable<NetExt['lines']>['con']>&{transpo
 lineG.add('login authentication <WORD>',(c,a)=>{const x=(extOf(c.d) as NetExt&{aaa?:{newModel?:boolean;login?:Record<string,unknown>}}).aaa;if(!x?.newModel)return ok('% AAA: `aaa new-model` is required for login authentication lists');if(a[0]!=='default'&&!x.login?.[a[0]])return ok(`AAA: Warning authentication list "${a[0]}" is not defined for LOGIN.`);return edit(c,n=>{const x=n as NetExt&{vtyAuthList?:string;conAuthList?:string};if(c.s.line==='con')x.conAuthList=a[0];else x.vtyAuthList=a[0];});})
  .add('no login authentication',c=>edit(c,n=>{const x=n as NetExt&{vtyAuthList?:string;conAuthList?:string};if(c.s.line==='con')delete x.conAuthList;else delete x.vtyAuthList;}));
 lineG.add('stopbits <N>',(c,a)=>['1','2'].includes(a[0])?ok():ok(caretFor(c,c.raw.lastIndexOf(a[0])))).add('stopbits 1.5',()=>ok());
+lineG.add('password <N> <WORD>',(c,a)=>{const pw=a[0]==='7'?type7Decode(a[1]):a[0]==='0'?a[1]:undefined;if(pw===undefined)return ok(caretFor(c,c.raw.indexOf(a[0])));return lin(c,l=>{l.password=pw;});});
 lineG.add('password <WORD>',(c,a)=>lin(c,l=>{l.password=a[0];})).add('no password',c=>lin(c,l=>{delete l.password;}));
 type Vty=NonNullable<NetExt['vty']>;
 const vtyE=(c:Ctx,fn:(v:Vty)=>void,lineFn:(l:{password?:string;login?:boolean;transport?:string})=>void=()=>{})=>{const r=lin(c,lineFn);if(c.s.line!=='vty')return r;const d2=at(r.board!,c.d.id)!;const n2=cloneNet(d2);const cur:Vty=n2.vty??{transport:['ssh','telnet'],login:n2.lines?.vty?.login===false?'none':'line'};fn(cur);n2.vty=cur;return {...r,board:patchDevice(r.board!,c.d.id,{net:n2})};};
@@ -582,7 +583,7 @@ function runIos0(b:Board,d:Device,session:CliSession,raw:string,rt?:NetRuntime):
  if(s.confirm==='conpass'){const user=s.conUser??'';const r=consoleAaa(b,d,user,raw,rt);const base={mode:'user' as CliMode,port:'',history:s.history};
   if(r.ok)return {board:b,session:r.priv>=15?{...base,mode:'exec'}:base,output:'',...(r.events?.length?{events:r.events}:{})};
   return {board:b,session:{...base,confirm:'conuser'},output:'% Authentication failed\n\nUsername: ',...(r.events?.length?{events:r.events}:{})};}
- if(s.confirm==='password'){const n=extOf(d);delete s.confirm;const good=trimmed===(n.enableSecret??n.enablePassword);if(good)return {board:b,session:{mode:'exec',port:'',history:s.history},output:''};const tries=(s.tries??0)+1;if(tries>=3)return {board:b,session:{mode:'user',port:'',history:s.history},output:'% Bad secrets\n'};return {board:b,session:{...s,confirm:'password',tries},output:'Password: '};}
+ if(s.confirm==='password'){const n=extOf(d);delete s.confirm;const good=n.enableSecret!==undefined?secretOk({secret:n.enableSecret,secretType:(n as {enableSecretType?:string}).enableSecretType},trimmed):trimmed===n.enablePassword;if(good)return {board:b,session:{mode:'exec',port:'',history:s.history},output:''};const tries=(s.tries??0)+1;if(tries>=3)return {board:b,session:{mode:'user',port:'',history:s.history},output:'% Bad secrets\n'};return {board:b,session:{...s,confirm:'password',tries},output:'Password: '};}
  if(!trimmed)return done({});
  if(rt){const nb=syncSticky(b,d,rt);if(nb!==b){b=nb;d=at(b,d.id)!;}}
  if(/^(\^z|ctrl-z|\x1a)$/i.test(trimmed))return done(s.mode==='user'||s.mode==='exec'?{}:{session:{mode:'exec',port:'',history:s.history},output:f==='ios'?`*${new Date().toISOString().slice(11,23)}: %SYS-5-CONFIG_I: Configured from console by console`:''});
@@ -794,7 +795,10 @@ confG.add('ip name-server <LINE>',(c,a)=>{const ips=a[0].split(/\s+/);if(ips.som
 confG.add('ip dns server',c=>svc(c,sv=>{sv.dns={enabled:true,records:sv.dns?.records??[]};})).add('no ip dns server',c=>svc(c,sv=>{if(sv.dns)sv.dns.enabled=false;}));
 confG.add('ip host <WORD> <A.B.C.D>',(c,a)=>svc(c,sv=>{const recs=(sv.dns?.records??[]).filter(r=>r.name!==a[0]);sv.dns={enabled:sv.dns?.enabled??false,records:[...recs,{name:a[0],type:'A',value:a[1]}]};})).add('no ip host <WORD>',(c,a)=>svc(c,sv=>{if(sv.dns)sv.dns.records=sv.dns.records.filter(r=>r.name!==a[0]);}));
 confG.add('ip http server',c=>svc(c,sv=>{sv.http={...sv.http,enabled:true};})).add('no ip http server',c=>svc(c,sv=>{if(sv.http)sv.http.enabled=false;})).add('ip http secure-server',c=>svc(c,sv=>{sv.http={enabled:sv.http?.enabled??false,...sv.http,https:true};})).add('no ip http secure-server',c=>svc(c,sv=>{if(sv.http)sv.http.https=false;}));
-const userAdd=(c:Ctx,u:string,priv:number,kind:'secret'|'password',pw:string)=>edit(c,n=>{n.users=[...(n.users??[]).filter(x=>x.name!==u),{name:u,privilege:priv,secret:pw.replace(/^[0579]\s+/,''),...(kind==='password'?{type:'password'}:{})} as NonNullable<NetExt['users']>[number]];});
+const userAdd=(c:Ctx,u:string,priv:number,kind:'secret'|'password',pw:string,typ?:string):R=>{let sec=pw,st:string|undefined;if(typ==='7'){const d0=type7Decode(pw);if(d0===undefined)return ok('Invalid encrypted password');sec=d0;}else if(typ&&typ!=='0'){if(kind==='password')return ok(caretFor(c,c.raw.lastIndexOf(typ)));if(!/^\$\d\$/.test(pw))return ok('ERROR: The secret you entered is not a valid encrypted secret.');st=typ;}
+ return edit(c,n=>{n.users=[...(n.users??[]).filter(x=>x.name!==u),{name:u,privilege:priv,secret:sec,...(st?{secretType:st}:{}),...(kind==='password'?{type:'password'}:{})} as NonNullable<NetExt['users']>[number]];});};
+confG.add('username <WORD> secret <N> <WORD>',(c,a)=>userAdd(c,a[0],1,'secret',a[2],a[1])).add('username <WORD> privilege <N> secret <N> <WORD>',(c,a)=>Number(a[1])>15?ok(caretFor(c,c.raw.indexOf(a[1]))):userAdd(c,a[0],Number(a[1]),'secret',a[3],a[2]))
+ .add('username <WORD> password <N> <WORD>',(c,a)=>userAdd(c,a[0],1,'password',a[2],a[1])).add('username <WORD> privilege <N> password <N> <WORD>',(c,a)=>Number(a[1])>15?ok(caretFor(c,c.raw.indexOf(a[1]))):userAdd(c,a[0],Number(a[1]),'password',a[3],a[2]));
 confG.add('username <WORD> secret <WORD>',(c,a)=>userAdd(c,a[0],1,'secret',a[1])).add('username <WORD> password <WORD>',(c,a)=>userAdd(c,a[0],1,'password',a[1]));
 confG.add('username <WORD> privilege <N> secret <WORD>',(c,a)=>Number(a[1])>15?ok(caretFor(c,c.raw.indexOf(a[1]))):userAdd(c,a[0],Number(a[1]),'secret',a[2])).add('username <WORD> privilege <N> password <WORD>',(c,a)=>userAdd(c,a[0],Number(a[1]),'password',a[2]));
 confG.add('no username <WORD>',(c,a)=>edit(c,n=>{n.users=(n.users??[]).filter(x=>x.name!==a[0]);}));
@@ -1603,5 +1607,5 @@ export function consoleAuthList(d:Device):string|undefined{const f=flavorOf(d);i
 function consoleAaa(b:Board,d:Device,user:string,pw:string,rt?:NetRuntime):{ok:boolean;priv:number;events?:SimEvent[]}{const n=extOf(d) as NetExt&{aaa?:{login?:Record<string,string[]>}};const u=(n.users??[]).find(x=>x.name===user);const priv=u?.privilege??1;
  const f=(rt as unknown as {aaaLogin?:(b:Board,dev:string,u:string,p:string,line?:'vty'|'console')=>{ok:boolean;events:SimEvent[]}})?.aaaLogin;
  if(f){const r=f.call(rt,b,d.id,user,pw,'console');return {ok:r.ok,priv,events:r.events};}
- for(const m of n.aaa?.login?.[consoleAuthList(d)??'default']??[]){if(m==='local'){return {ok:!!u&&u.secret===pw,priv};}if(m==='none')return {ok:true,priv:1};if(m==='enable')return {ok:pw===(n.enableSecret??n.enablePassword),priv:1};if(m==='line')return {ok:pw===n.lines?.con?.password,priv:1};}
+ for(const m of n.aaa?.login?.[consoleAuthList(d)??'default']??[]){if(m==='local'){return {ok:secretOk(u as never,pw),priv};}if(m==='none')return {ok:true,priv:1};if(m==='enable')return {ok:pw===(n.enableSecret??n.enablePassword),priv:1};if(m==='line')return {ok:pw===n.lines?.con?.password,priv:1};}
  return {ok:false,priv};}

@@ -209,3 +209,14 @@ export function serverIfName(d:Device,p:string):string{
 export function cliPortName(b:Board,d:Device,port:string):string{const prev=CUR_B;CUR_B=b;try{return cliName(d,port);}finally{CUR_B=prev;}}
 /** Board most recently handed to the CLI (setCliBoard) — for helpers that only receive a device. */
 export const curBoard=():Board|undefined=>CUR_B;
+/* ---- IOS password encodings: type 7 (reversible Vigenère, the real IOS algorithm) and type 9 (one-way). */
+const XLAT='dsfd;kfoA,.iyewrkldJKDHSUBsgvca69834ncxv9873254k;fg87';
+/** `service password-encryption` type 7 text for a password (seed 0-15 chosen from the text so output is stable) */
+export function type7Encode(pw:string,seed?:number):string{let h=0;for(const ch of pw)h=(h*31+ch.charCodeAt(0))>>>0;const s0=seed??h%16;return String(s0).padStart(2,'0')+Array.from(pw).map((ch,i)=>((ch.charCodeAt(0)^XLAT.charCodeAt((s0+i)%53))&255).toString(16).toUpperCase().padStart(2,'0')).join('');}
+/** decode a type 7 string back to the password (undefined when malformed) */
+export function type7Decode(t:string):string|undefined{if(!/^\d{2}([0-9A-Fa-f]{2})*$/.test(t))return undefined;const s0=Number(t.slice(0,2));if(s0>15)return undefined;let out='';for(let i=2,k=0;i<t.length;i+=2,k++)out+=String.fromCharCode(parseInt(t.slice(i,i+2),16)^XLAT.charCodeAt((s0+k)%53));return out;}
+const h32=(x:string)=>{let h=2166136261;for(const ch of x){h^=ch.charCodeAt(0);h=Math.imul(h,16777619)>>>0;}return h>>>0;};
+/** deterministic one-way "type 9" text for a secret (stands in for scrypt) */
+export const secret9=(pw:string)=>`$9$${h32(pw).toString(36)}$${h32(pw+'s').toString(36)}${h32('x'+pw).toString(36)}`;
+/** does a typed password match a stored secret? (plain text, or a type 5/8/9 hash entered as `secret 9 $9$…`) */
+export function secretOk(stored:{secret?:string;secretType?:string|number}|undefined,pw:string):boolean{if(!stored||stored.secret===undefined)return false;return stored.secretType&&String(stored.secretType)!=='0'?secret9(pw)===stored.secret:stored.secret===pw;}
