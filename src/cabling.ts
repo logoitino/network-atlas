@@ -4,7 +4,7 @@ import {at,medium,portMedium,ports,type Board,type Cable,type Device,type Endpoi
 import type {OpticKind} from './hardware.ts';
 import {endpointConnectorText,physicalPortForSlot,portSupportsSfp28Dac,type PhysicalPort} from './physicalPorts.ts';
 import {META_SLOTS,STACK_FAMILY,patchPartner} from './panels.ts';
-import {type SfpOptic,DEFAULT_CAGE_OPTIC,QSFP_ONLY_CABLES,QSFP_OPTICS,SFP_OPTICS,isCageClass,isQsfpOptic,isSfpOptic,opticFitsCage,qsfpChoices,sameFibreFamily,sfpChoices,type CageClass,type QsfpOptic} from './optics.ts';
+import {type SfpOptic,DEFAULT_CAGE_OPTIC,QSFP_ONLY_CABLES,QSFP_OPTICS,SFP_OPTICS,isCageClass,isQsfpOptic,isSfpOptic,opticFitsCage,qsfpChoices,sameFibreFamily,sfpChoices,qsaInner,type CageClass,type QsfpOptic} from './optics.ts';
 
 // `media` is the v1 slot lane. A DAC goes in a transceiver (Fo) slot but is copper.
 export const CABLE_TYPES={
@@ -282,6 +282,14 @@ function qsfpEndProblem(d:Device,e:Endpoint,type:CableType):string{
  return '';
 }
 const CAGE_TXT:Record<CageClass,string>={'QSFP+':'40G QSFP+',QSFP28:'100G QSFP28',QSFP56:'200G QSFP56','QSFP-DD':'400G QSFP-DD',OSFP:'800G OSFP',OSFP1600:'1.6T OSFP (twin-port 2 × 800G)'};
+/** A QSFP cage with a QSA/QSA28 adapter talks to an SFP port carrying the same SFP optic type at the adapter's rate. */
+function qsaPairOk(b:Board,ends:Endpoint[]):boolean{
+ if(ends.length!==2)return false;const [p,q]=ends.map(e=>({d:at(b,e.device)!,e}));
+ const qs=[p,q].find(x=>x.d&&cageClass(x.d,x.e.port)),sf=[p,q].find(x=>x!==qs);if(!qs||!sf?.d)return false;
+ const inner=qsaInner(portOptic(qs.d,qs.e.port)),so=portOptic(sf.d,sf.e.port),rates=physicalPortForSlot(sf.d,sf.e.port)?.opticalRates??[];
+ const rate=isQsfpOptic(portOptic(qs.d,qs.e.port))?QSFP_OPTICS[portOptic(qs.d,qs.e.port) as QsfpOptic].rate:0;
+ return Boolean(inner&&so===inner&&!cageClass(sf.d,sf.e.port)&&((rates as number[]).includes(rate)||!rates.length));
+}
 function qsfpPairProblem(x:Device,a:Endpoint,y:Device,z:Endpoint):string{
  if(x.kind==='patch'||y.kind==='patch')return ''; // structured MPO: optics are compared end to end by the engine (fiberPath)
  const ox=portOptic(x,a.port),oy=portOptic(y,z.port);
@@ -350,9 +358,17 @@ export function inspectCableCompatibility(b:Board,c:Cable,allowOpen=false):Cable
  if(c.type==='stack-cable')return result(stackProblem(x,c.a)||stackProblem(y,c.b)||(stackFamily(x)!==stackFamily(y)?`Stack families do not mix: ${title(x,c.a)} is ${stackFamily(x)}, ${title(y,c.b)} is ${stackFamily(y)}.`:''));
  if(c.type&&isBreakout(c.type))return result(breakoutProblem(b,c));
  if(c.media==='copper'){
-  if(!c.type)return result(''); // Historical copper aliases deliberately stay virtual on old boards.
+  // Twisted pair needs an RJ-45 at both ends: a data jack, or a copper SFP (1000BASE-T / 10GBASE-T) seated in an SFP cage.
+  // Untyped legacy copper keeps its loose rules for plain jacks, but an RJ-45 plug still cannot enter an empty or optical cage.
+  const label=c.type?CABLE_TYPES[c.type].label:'Copper patch cord';
   for(const [d,e] of [[x,c.a],[y,c.b]] as const){
-   const cc=physicalPortForSlot(d,e.port)?.connector,cuSfp=(cc==='SFP'||cc==='SFP+'||cc==='SFP28'||cc==='SFP56')&&SFP_OPTICS[portOptic(d,e.port) as SfpOptic]?.mode==='copper';if(cc!=='RJ45'&&cc!=='management'&&!cuSfp)return result(`Port types do not mate: Cat6/Cat6A requires an RJ-45 Ethernet data jack; ${title(d,e)} is ${endpointConnectorText(d,e.port)}.`);
+   if(d.kind==='patch')continue;
+   const cc=physicalPortForSlot(d,e.port)?.connector,sfpCage=cc==='SFP'||cc==='SFP+'||cc==='SFP28'||cc==='SFP56',o=portOptic(d,e.port),cu=sfpCage&&SFP_OPTICS[o as SfpOptic]?.mode==='copper';
+   if((sfpCage||isCageClass(cc))&&!cu)return result(`No transceiver: an RJ-45 plug cannot enter ${title(d,e)} (${cc} cage${o&&o!=='empty'?` holding ${o}`:''}). Seat a copper SFP — 1000BASE-T (GLC-TE / SFP-1G-T) for a 1G peer or 10GBASE-T SFP+ (SFP-10G-T) for 10G — or use a native RJ-45 port.`);
+   if(!c.type)continue;
+   if(cc!=='RJ45'&&cc!=='management'&&!cu)return result(`Port types do not mate: ${label} needs an RJ-45 Ethernet jack (or a copper SFP); ${title(d,e)} is ${endpointConnectorText(d,e.port)}.`);
+   // SFP-10G-T modules are specified for about 30 m on Cat6A; Cat5e is not a 10GBASE-T medium.
+   if(cu&&o==='T10G'&&c.type==='cat5e-ethernet')return result(`${title(d,e)} has a 10GBASE-T SFP+ (rated ≈ 30 m on Cat6A): Cat5e is not specified for 10GBASE-T. Use Cat6A, or a 1000BASE-T SFP for a 1G link.`);
   }
   return result('');
  }
@@ -378,7 +394,7 @@ export function inspectCableCompatibility(b:Board,c:Cable,allowOpen=false):Cable
   }
   const qsfpEnds=run.active.filter(e=>cageClass(at(b,e.device)!,e.port));
   if(qsfpEnds.length){
-   if(qsfpEnds.length!==run.active.length&&run.active.length===2){const [p,q]=run.active.map(e=>at(b,e.device)!);return result(`Optic mismatch: ${title(p,run.active[0])} and ${title(q,run.active[1])} must both be QSFP optics of the same type (a QSFP CWDM4/FR4 does not talk to an SFP LR).`);}
+   if(qsfpEnds.length!==run.active.length&&run.active.length===2&&!qsaPairOk(b,run.active)){const [p,q]=run.active.map(e=>at(b,e.device)!);return result(`Optic mismatch: ${title(p,run.active[0])} and ${title(q,run.active[1])} must both be QSFP optics of the same type (a QSFP CWDM4/FR4 does not talk to an SFP LR).`);}
    if(qsfpEnds.length===2){const problem=qsfpPairProblem(at(b,qsfpEnds[0].device)!,qsfpEnds[0],at(b,qsfpEnds[1].device)!,qsfpEnds[1]);if(problem)return result(problem);}
   }else if(run.active.length===2&&(()=>{const [p,q]=run.active.map(e=>portOptic(at(b,e.device)!,e.port));const pr=(SFP_OPTICS[p as SfpOptic] as {pair?:string}|undefined)?.pair;return isSfpOptic(p)&&isSfpOptic(q)&&(pr?pr!==q:p!==q);})()){const [p,q]=run.active;const op=portOptic(at(b,p.device)!,p.port),oq=portOptic(at(b,q.device)!,q.port);return result(`Optic mismatch: ${title(at(b,p.device)!,p)} has ${op} and ${title(at(b,q.device)!,q)} has ${oq}. Both ends need the same optic type (wavelength and rate).`);}
   else if(profiles.length===2&&!profiles[0].some(rate=>profiles[1].includes(rate)))return result(`Optical line-rate mismatch (${profiles[0].join('/')} vs ${profiles[1].join('/')} Gb/s): use matching rates at both ends.`);
@@ -394,10 +410,14 @@ export function inspectCableCompatibility(b:Board,c:Cable,allowOpen=false):Cable
  const local=[[x,c.a],[y,c.b]] as const;
  for(const [d,e] of local){
   if(d.kind!=='patch'&&portOptic(d,e.port)==='empty')return result(`${title(d,e)} has no carrier (empty SFP cage — install an optic).`);
+  // A QSFP cage holds a QSFP module, or an SFP optic only inside a QSA/QSA28 adapter (no "SFP setting" in a QSFP cage).
+  // (only an explicitly seated SFP key: a legacy model's unseated QSFP cage still defaults to its historical SR lane)
+  const cls=d.kind!=='patch'?cageClass(d,e.port):undefined,o=cls?d.optics?.[e.port]:undefined;
+  if(cls&&o&&!isQsfpOptic(o))return result(`${title(d,e)} is a ${CAGE_TXT[cls]} cage: an ${o} SFP optic does not fit without a QSA adapter. Seat a ${cls} module, or a QSA28 adapter with an SFP28 optic (port speed 25000).`);
  }
  if(x.kind!=='patch'&&y.kind!=='patch'){
   const ox=portOptic(x,c.a.port),oy=portOptic(y,c.b.port);
-  if(ox!==oy)return result(`Optical mismatch (no carrier): ${title(x,c.a)} (${ox}) cannot link with ${title(y,c.b)} (${oy}).`);
+  if(ox!==oy&&!qsaPairOk(b,[c.a,c.b]))return result(`Optical mismatch (no carrier): ${title(x,c.a)} (${ox}) cannot link with ${title(y,c.b)} (${oy}).`);
   if(ox==='DAC')return result(dacProblem(x,c.a)||dacProblem(y,c.b),ends,'copper');
  }
  return result('');

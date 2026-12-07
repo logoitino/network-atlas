@@ -1,0 +1,5 @@
+import {make,blank,type Board,type Device} from './src/board.ts';import {plugCable} from './src/liveGuide.ts';import {linkBudget} from './src/path/budget.ts';import {portStat} from './src/portTelemetry.ts';import {linkStateOf as linkState} from './src/net/topology.ts';
+const s1={...make('switch',0),id:'s1',name:'S1',modelKey:'c9300x-48hx',power:true} as Device,s2={...make('switch',1),id:'s2',name:'S2',modelKey:'c9300x-48hx',power:true} as Device;
+for(const [t,L] of [['cat5e-ethernet',90],['cat6-ethernet',80],['cat6-ethernet',40],['cat6a-ethernet',95]] as const){const b0:Board={...blank(),devices:[s1,s2]};const r=plugCable(b0,{device:'s1',port:'Cu1'},{device:'s2',port:'Cu1'},t as never);const b=r.board!;b.cables[0].lengthM=L;
+ const lb=linkBudget(b,b.cables[0]),ps=portStat(b,b.devices[0],'Cu1');let ls;try{ls=linkState(b,b.cables[0].id);}catch(e){ls=String(e);}
+ console.log(t,L,'budget',lb.speedMbps,lb.verdict,'| port',ps.speed,ps.speedLabel,'|',ps.reason.slice(0,80),'| topo',(ls as any)?.speedMbps);}

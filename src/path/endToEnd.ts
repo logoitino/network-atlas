@@ -242,6 +242,10 @@ function linkSuggestions(b:Board,h:PathHop,next:Device):Suggestion[]{
    else if(bud.medium==='aoc')out.push({severity:'critical',text:`${where}: AOC ${fmtM(r.lengthM)} beyond 100 m — use structured fibre with optics.`,cableId:cid,...with_});
    else if(bud.optic){const alt=bud.medium==='om3'?'OM4 or a single-mode optic (FR4/LR on OS2)':bud.medium==='os2'?'a longer-reach optic (LR → ER → ZR)':`single-mode (${bud.speedMbps>=100000?'FR4/CWDM4':'LR'} on OS2)`;
     out.push({severity:'critical',text:`${r.standard} over ${bud.medium.toUpperCase()} at ${fmtM(r.lengthM)} exceeds ${fmtM(r.limitM)} — use ${alt}. (${where})`,cableId:cid,...with_});}}
+ }else if(bud.downshift&&(bud.medium==='cat5e'||bud.medium==='cat6')){
+  // NBASE-T down-shift: the link is up, slower than both ports — Cat6A restores 10GBASE-T to 100 m.
+  const want:CableType='cat6a-ethernet',fix:FixAction|undefined=cid&&r.lengthM<=100&&canRetype(b,cid,want)?{kind:'cable-type',cableId:cid,to:want,label:`Change to ${CABLE_TYPES[want].label}`}:undefined;
+  out.push({severity:'warning',text:`${MEDIUM_SHORT[bud.medium]} run of ${fmtM(r.lengthM)} will not carry 10GBASE-T: the link negotiated down to ${bud.downshift.toMbps/1000} Gb/s (ports can do ${bud.downshift.fromMbps/1000} Gb/s) — use Cat6A for 10G to 100 m. (${where})`,cableId:cid,...(fix?{fix}:{})});
  }else if(r.verdict==='warn'){const fix=cid&&bud.medium==='dac'?bestReachFix(b,cid):undefined;out.push({severity:'warning',text:`${where}: ${fmtM(r.lengthM)} ${r.standard} is beyond the ${r.limitM} m nominal reach — ${bud.medium==='dac'?'only some platforms run passive DAC to 7 m (RS-FEC); prefer AEC/AOC':'verify with the vendor'}.`,cableId:cid,...(fix?{fix}:{})});}
  else if(r.limitM&&r.pct>=90)out.push({severity:'warning',text:`${where}: ${fmtM(r.lengthM)} uses ${r.pct}% of the ${r.standard} reach — little room for re-routes.`,cableId:cid});
  if(bud.optical){const o=bud.optical;if(o.verdict==='fail')out.push({severity:'critical',text:`${where}: optical loss ${o.lossDb} dB exceeds the ${o.standard} budget ${o.budgetDb} dB (margin ${o.marginDb} dB).`,cableId:cid});
@@ -272,13 +276,13 @@ export const OPTIC_ORDER:readonly string[]=['DAC','DAC100','DAC200','DAC400','DA
  'LR','LX','LR4','LR4-400',
  'ER','ER4L','ZX','ZR','ZR4','ZR-400',
  'GPON-OLT','GPON-ONT',
- 'T1G','T10G','DAC40','AEC400','AEC800','AOC400','SR4-40','SR4-BO','LR4-40','LR1','DR4-BO','BX25-U','BX25-D','CWDM25','CWDM10','DWDM25T','DWDM10T','ZRP-400'];
+ 'T1G','T10G','DAC40','AEC400','AEC800','AOC400','SR4-40','SR4-BO','LR4-40','LR1','DR4-BO','BX25-U','BX25-D','CWDM25','CWDM10','DWDM25T','DWDM10T','ZRP-400','QSA28-SR','QSA28-LR'];
 const opticRank=(o:string)=>{const i=OPTIC_ORDER.indexOf(o);return i<0?OPTIC_ORDER.length:i;};
 /** Fibre preference for the same optic: OM4 over OM3 (OM3 → OM4 upgrade), OM5 last among multimode. */
 const FIBRE_RANK:Partial<Record<CableType,number>>={'om4-lc-lc':0,'om5-lc-lc':1,'om3-lc-lc':2};
 function withOptics(b:Board,c:Cable,to:CableType|null,optic:OpticKind):{board:Board;cable:Cable}{
  const cable=to?{...c,type:to,media:CABLE_TYPES[to].media}:c;
- const board={...b,cables:b.cables.map(x=>x.id===c.id?cable:x),devices:b.devices.map(d=>{const e=d.id===c.a.device?c.a:d.id===c.b.device?c.b:undefined;return e&&d.kind!=='patch'?{...d,optics:{...d.optics,[e.port]:optic}}:d;})};
+ const board={...b,cables:b.cables.map(x=>x.id===c.id?cable:x),devices:b.devices.map(d=>{const e=d.id===c.a.device?c.a:d.id===c.b.device?c.b:undefined;/* a QSFP cage meeting an SFP port takes the SFP optic inside a QSA28 adapter */const qsa=(optic==='SR'||optic==='LR')&&cageClass(d,e?.port??'')?`QSA28-${optic}` as OpticKind:optic;return e&&d.kind!=='patch'?{...d,optics:{...d.optics,[e.port]:qsa}}:d;})};
  return {board,cable};
 }
 /** Best optic + cable swap that brings this cable inside reach at its current length without lowering its speed. */
@@ -287,7 +291,7 @@ export function bestReachFix(b:Board,cableId:string):FixAction|undefined{
  const before=linkBudget(b,c),cx=cageClass(x,c.a.port),cy=cageClass(y,c.b.port);
  const SFP:{to:CableType;optic:OpticKind}[]=[{to:'sfp28-dac',optic:'DAC'},{to:'om4-lc-lc',optic:'SR'},{to:'om5-lc-lc',optic:'SR'},{to:'os2-lc-lc',optic:'LR'},{to:'os2-lc-lc',optic:'LX'},{to:'os2-lc-lc',optic:'ER'},{to:'os2-lc-lc',optic:'ZX'},{to:'os2-lc-lc',optic:'ZR'}];
  let cands:{to:CableType|null;optic:OpticKind}[]=cx&&cy?QSFP_OPTIC_KEYS.filter(o=>opticFitsCage(o,cx)&&opticFitsCage(o,cy)).map(o=>({to:QSFP_OPTICS[o].cable,optic:o}))
-  :cx||cy?[]:SFP.filter(k=>(CABLE_TYPES as Record<string,unknown>)[k.to]!==undefined);
+  :cx||cy?SFP.filter(k=>k.optic==='SR'||k.optic==='LR'):SFP.filter(k=>(CABLE_TYPES as Record<string,unknown>)[k.to]!==undefined);
  cands.sort((p,q)=>opticRank(p.optic)-opticRank(q.optic)||(FIBRE_RANK[p.to as CableType]??9)-(FIBRE_RANK[q.to as CableType]??9));
  // Legacy untyped fibre records (older labs, mixed QSFP/SFP slots): keeping the record and swapping the lab optic is the
  // least disruptive change, so those candidates go first.

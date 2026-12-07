@@ -1768,3 +1768,9 @@ body :is(.map-card,.dock-inspector,.build-guide,.live-guide,.planner,.path-host,
 .fw-depot-list{list-style:none;margin:0;padding:0;max-height:260px;overflow:auto;display:flex;flex-direction:column;gap:2px}
 .fw-depot-list li{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 8px;background:#fff;border:1px solid #e3eaed;border-radius:7px;font-size:12.5px}
 .fw-depot-list code{font-size:11.5px;overflow-wrap:anywhere}
+/* v36: while the camera layer moves (wheel, pinch, pan, glides) nothing inside the map hit-tests — no hover cards,
+   tooltips or :hover restyles fire as devices slide under a still pointer; the svg itself keeps receiving the gesture */
+.builder-diagram.cam-live > *{pointer-events:none}
+.builder-diagram.cam-live{cursor:grabbing}
+/* v36: the map is its own compositor layer at all times, so the first frame of a gesture never waits for a re-raster */
+.map-stage > svg.builder-diagram{will-change:transform}

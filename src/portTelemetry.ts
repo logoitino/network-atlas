@@ -6,6 +6,7 @@ import {portProfile} from './switching.ts';
 import {cableAt,opposite} from './builderGuide.ts';
 import {patchPartner,frontPortNumber,panelSpec} from './panels.ts';
 import {cableLength as sharedCableLength} from './path/lengths.ts';
+import {copperCategory,negotiateCopper,type CopperRate} from './linkRate.ts';
 import {CAGE_RATE,QSFP_OPTICS,isCageClass,isQsfpOptic,opticFitsCage,SFP_OPTICS,isSfpOptic} from './optics.ts';
 
 /* Simulated, deterministic per-port telemetry. Every value is derived from the board (cables, optics,
@@ -109,6 +110,16 @@ function macsBehind(b:Board,d:Device,p:string){
 
 /** Offered load the engine measured on a port (bits/s); absent = idle lab carrying control traffic only. */
 export type PortTraffic={inBps:number;outBps:number};
+/** Negotiated twisted-pair rate between two RJ-45 ends over a cable (undefined for optics, DAC and fibre). */
+export function copperRate(c:Cable,d:Device,p:string,fd:Device,fp:string,lengthM?:number):CopperRate|undefined{
+ const cat=copperCategory(c.type,c.media);if(!cat)return;
+ if(physicalPortForSlot(d,p)?.connector!=='RJ45'||physicalPortForSlot(fd,fp)?.connector!=='RJ45')return;
+ return negotiateCopper(cat,portMaxRate(d,p),portMaxRate(fd,fp),lengthM??2);
+}
+/** Same, measuring the cable on the board (topology builder and link budget). */
+export function boardCopperRate(b:Board,c:Cable,d:Device,p:string,fd:Device,fp:string):CopperRate|undefined{
+ if(!copperCategory(c.type,c.media))return;try{return copperRate(c,d,p,fd,fp,cableLength(b,c));}catch{return undefined;}
+}
 export function portStat(b:Board,d:Device,p:string,traffic?:PortTraffic):PortStat{
  const e={device:d.id,port:p},c=cableAt(b,e),ph=physicalPortForSlot(d,p),name=realPortName(d,p);
  const prof=d.kind==='switch'?portProfile(d,p):undefined,mode=prof?(prof.mode==='access'?`access · VLAN ${prof.vlan}`:`trunk · ${prof.allowed.join(',')}`):d.kind==='patch'?'passive':`host · VLAN ${d.vlan}`;
@@ -118,8 +129,11 @@ export function portStat(b:Board,d:Device,p:string,traffic?:PortTraffic):PortSta
  else if(d.disabled.includes(p)){state='disabled';reason='Administratively down (shutdown)';}
  else if(c){const ld=linkDetail(b,c);state=ld.up?'up':'down';reason=ld.up?'Link up':ld.reason;}
  const far=c?farActive(b,e):undefined,fd=far?at(b,far.end.device):undefined;
- const rate=state==='up'&&fd?Math.min(portMaxRate(d,p),portMaxRate(fd,far!.end.port)):0;
+ let rate=state==='up'&&fd?Math.min(portMaxRate(d,p),portMaxRate(fd,far!.end.port)):0;
  const lengthM=c?cableLength(b,c):undefined;
+ // Twisted pair: mGig / NBASE-T trains at the highest rate the category carries over this length (IEEE 802.3bz).
+ const cr=rate&&c&&fd?copperRate(c,d,p,fd,far!.end.port,lengthM):undefined;
+ if(cr){rate=cr.mbps;if(cr.downshifted)reason=`Link up at ${cr.standard}. ${cr.reason}`;}
  // Optics DOM (only for real optics, not DAC/RJ-45/LC panels)
  let dom:Dom|undefined;
  // An un-cabled cage is empty unless a module was explicitly seated (the SR default only applies to cabled legacy ports).

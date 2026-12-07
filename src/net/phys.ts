@@ -6,7 +6,7 @@ import type {Board,Cable,Device} from '../board.ts';
 import {at} from '../board.ts';
 import {fanBays,psuBays,scopeMemo} from '../hardware.ts';
 import {SPECS} from '../specs/data.ts';
-import {portMaxRate} from '../portTelemetry.ts';
+import {portMaxRate,boardCopperRate} from '../portTelemetry.ts';
 import type {DeviceSpec} from '../specs/types.ts';
 import * as budget from '../path/budget.ts';
 import * as dcim from '../dc/dcim.ts';
@@ -41,6 +41,9 @@ export function linkPhys(b:Board,a:End,z:End,c:Cable,speedMbps:number,errFlapDet
    if(da!==dz){const half=da==='half'?a:z,full=da==='half'?z:a;out.push({kind:'duplex',severity:'warning',device:half.dev.id,port:half.port,peer:full.dev.id,cable:c.id,eff:0.08,crcPerMin:1200,
     title:`Duplex mismatch on ${nm(a)} ↔ ${nm(z)}`,detail:`${half.dev.name} runs half duplex, ${full.dev.name} full duplex (one end is hard-set, the other auto-negotiates): late collisions on the half-duplex side, CRC/runt errors on the full-duplex side, throughput collapses to a few percent.`,
     log:`%CDP-4-DUPLEX_MISMATCH: duplex mismatch discovered on ${half.port} (not half duplex), with ${full.dev.name} ${full.port} (full duplex)`});}}}
+ // ---- twisted pair: NBASE-T / mGig down-shift (IEEE 802.3bz) — the link comes up, slower than the ports can do
+ if(!isOptic(c)){let cr:ReturnType<typeof boardCopperRate>;try{cr=boardCopperRate(b,c,a.dev,a.port,z.dev,z.port);}catch{cr=undefined;}
+  if(cr?.downshifted&&!fa&&!fz)out.push({kind:'speed',severity:'warning',device:a.dev.id,port:a.port,peer:z.dev.id,cable:c.id,title:`${nm(a)} ↔ ${nm(z)} negotiated down to ${cr.standard}`,detail:cr.reason??'',log:`%LINK-4-SPEED_DOWNSHIFT: Interface ${a.port}: link up at ${cr.mbps} Mb/s (advertised ${cr.nominalMbps}), cable category or length limits the rate`});}
  // ---- optical margin (path/budget.ts) and damage
  if(c.media==='fiber'&&!/dac|aoc/i.test(String(c.type??''))){let margin:number|undefined;try{margin=budget.linkBudget(b,c).optical?.marginDb;}catch{margin=undefined;}
   const dmg=(c as unknown as {damage?:{lossDb?:number;bend?:boolean}}).damage,dmgDb=(dmg?.lossDb??0)+(dmg?.bend?(String(c.type).includes('om')?2.5:1.5):0);

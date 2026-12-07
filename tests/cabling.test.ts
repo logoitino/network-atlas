@@ -133,7 +133,7 @@ test('import saves typed physical faults without admitting structurally invalid 
  x.reference='nexus-93180yc-fx3';
  assert.deepEqual(roundTrip(board),board);
  assert.match(cableCompatibilityProblem(roundTrip(board),lc),/QSFP28 cage/);
- assert.match(cableCompatibilityProblem(roundTrip(board),cat),/SFP28 cage.*not Cat6/);
+ assert.match(cableCompatibilityProblem(roundTrip(board),cat),/No transceiver.*SFP28 cage/);
  assert.throws(()=>roundTrip({...board,cables:[{...lc,media:'copper'}]}),/slot lane.*named cable type/);
  assert.throws(()=>roundTrip({...board,cables:[{...lc,b:end(y,'Fo99')}]}),/valid ports/);
  assert.throws(()=>parseBoard(JSON.stringify({...board,cables:[{...lc,type:'__proto__'}]})),/Invalid or duplicate cable/);
@@ -145,6 +145,6 @@ test('type-less challenge optics and lab aliases remain readable and repairable'
  const [client,leaf,,,]=board.devices;
  assert.equal(carrier(board,board.cables[0]),true);
  assert.match(linkDetail(board,board.cables[1]).reason,/Optical mismatch/);
- leaf.optics!.Fo1='SR';
+ leaf.optics!.Fo1='CWDM4'; /* QSFP28 cages: match Leaf-2's CWDM4 */
  assert.equal(path(board,client.id,board.devices[3].id).links.length,3);
 });

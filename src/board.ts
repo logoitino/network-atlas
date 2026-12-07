@@ -252,8 +252,8 @@ export function trunkStarter():Board{const b=blank(),a=make('workstation',0),lef
 export function opticsStarter():Board{
  const b=blank(),rackA={id:key(),name:'Row 1 · Spine/Leaf',units:24},rackB={id:key(),name:'Row 1 · Compute',units:24};
  const client={...make('workstation',0),x:130,y:210,name:'Ops Workstation'};
- const leafA:Device={...make('switch',1),x:340,y:160,name:'Leaf-1 · Nexus',rack:rackA.id,unit:20,reference:'nexus-93180yc-fx3',portProfiles:{Fo1:{mode:'trunk',allowed:[10,20]}},optics:{Fo1:'LR'},psus:[true,false]};
- const leafB:Device={...make('switch',2),x:560,y:160,name:'Leaf-2 · QFX',rack:rackB.id,unit:20,reference:'qfx5120-48y',portProfiles:{Fo1:{mode:'trunk',allowed:[10,20]},Fo2:{mode:'access',vlan:10}},optics:{Fo1:'SR',Fo2:'SR'}};
+ const leafA:Device={...make('switch',1),x:340,y:160,name:'Leaf-1 · Nexus',rack:rackA.id,unit:20,reference:'nexus-93180yc-fx3',portProfiles:{Fo1:{mode:'trunk',allowed:[10,20]}},/* Cu1 is an SFP28 cage: the workstation's Cat6 lands on a 1000BASE-T SFP (GLC-TE); Fo1 (QSFP28) carries a 100G-LR4 that does not match Leaf-2's CWDM4 — the lab's optic-mismatch fault */optics:{Cu1:'T1G',Fo1:'LR4'},psus:[true,false]};
+ const leafB:Device={...make('switch',2),x:560,y:160,name:'Leaf-2 · QFX',rack:rackB.id,unit:20,reference:'qfx5120-48y',portProfiles:{Fo1:{mode:'trunk',allowed:[10,20]},Fo2:{mode:'access',vlan:10}},/* Fo2 (QSFP28) reaches the server's SFP28 through a QSA28 adapter + 25G-SR SFP28, port set to 25G */optics:{Fo1:'CWDM4',Fo2:'QSA28-SR'},net:{ifaces:{Fo2:{speed:'25000'}}}} as Device;
  const srv:Device={...make('server',3),x:740,y:220,name:'Compute Node 01',rack:rackB.id,unit:10};
  b.racks=[rackA,rackB];b.devices=[client,leafA,leafB,srv];
  const wire=(x:Device,y:Device,p:string,q:string,media:Cable['media']):Cable=>({id:key(),a:{device:x.id,port:p},b:{device:y.id,port:q},media});
@@ -264,9 +264,9 @@ export function opticsStarter():Board{
 export function stackStarter():Board{
  const b=blank(),rackA={id:key(),name:'IDF Stack Rack',units:24},rackB={id:key(),name:'Server Pod Rack',units:24};
  const client={...make('workstation',0),x:150,y:250,name:'Admin Desk'};
- const sw1:Device={...make('switch',1),x:410,y:250,name:'Stack-1 · Master',rack:rackA.id,unit:16,reference:'nexus-93180yc-fx3'};
+ const sw1:Device={...make('switch',1),x:410,y:250,name:'Stack-1 · Master',rack:rackA.id,unit:16,reference:'nexus-93180yc-fx3',optics:{Cu1:'T1G'}}; /* SFP28 cage: 1000BASE-T SFP for the desk's Cat6 */
  const sw2:Device={...make('switch',2),x:410,y:250,name:'Stack-2 · Member',rack:rackA.id,unit:17,reference:'nexus-93180yc-fx3',stackOn:sw1.id,stackBackplane:true};
- const sw3:Device={...make('switch',3),x:410,y:250,name:'Stack-3 · Top',rack:rackA.id,unit:18,reference:'cx-8325-jl625a',stackOn:sw2.id,stackBackplane:true};
+ const sw3:Device={...make('switch',3),x:410,y:250,name:'Stack-3 · Top',rack:rackA.id,unit:18,reference:'cx-8325-jl625a',stackOn:sw2.id,stackBackplane:true,optics:{Fo1:'QSA28-SR'},net:{ifaces:{Fo1:{speed:'25000'}}}} as Device; /* QSFP28 → server SFP28 via QSA28 */
  const srv1:Device={...make('server',4),x:690,y:260,name:'Storage Node 1',rack:rackB.id,unit:8};
  const srv2:Device={...make('server',5),x:690,y:260,name:'App Node 2',rack:rackB.id,unit:10,stackOn:srv1.id};
  b.racks=[rackA,rackB];b.devices=[client,sw1,sw2,sw3,srv1,srv2];

@@ -1,4 +1,5 @@
 import type {Board,Cable,Device,Endpoint,PortProfile} from './board.ts';
+import {qsaInner} from './optics.ts';
 import {at,carrier} from './board.ts';
 import {deviceOnline,linkDetail,portOptic,type OpticKind} from './hardware.ts';
 import {backplaneNeighbors} from './stacking.ts';
@@ -23,7 +24,7 @@ export function diagnosePath(b:Board,from:string,to:string):{links:string[];mess
   const {c,src,dst}=st,x=at(b,src.device)!,y=at(b,dst.device)!;
   const txHere=profile(x,src),rx=profile(y,dst);if(txHere){tx=txHere;wire=txHere.mode==='trunk'?'tagged':'untagged';}if(x.kind!=='patch')txOptic=c.media==='fiber'?portOptic(x,src.port):null;let detail='';let error='';const has=(v:PortProfile)=>v.mode==='access'?v.vlan===vlan:v.allowed.includes(vlan);
   if(!carrier(b,c)){error=linkDetail(b,c).reason;}
-  else if(c.media==='fiber'&&y.kind!=='patch'&&txOptic&&portOptic(y,dst.port)!==txOptic)error=`Optical mismatch across patched fiber (no carrier): ${txOptic} cannot link with ${portOptic(y,dst.port)}.`;
+  else if(c.media==='fiber'&&y.kind!=='patch'&&txOptic&&portOptic(y,dst.port)!==txOptic&&qsaInner(txOptic)!==portOptic(y,dst.port)&&qsaInner(portOptic(y,dst.port))!==txOptic)error=`Optical mismatch across patched fiber (no carrier): ${txOptic} cannot link with ${portOptic(y,dst.port)}.`;
   else if(tx&&!has(tx))error=`Sending port does not carry VLAN ${vlan}.`;
   else if(rx&&rx.mode!==(wire==='tagged'?'trunk':'access'))error='Tagged/untagged mode mismatch. Native VLAN is not modeled.';
   else if(rx&&!has(rx))error=rx.mode==='trunk'?`Receiving trunk does not allow VLAN ${vlan}.`:`Receiving access port is in VLAN ${rx.vlan}, not VLAN ${vlan}.`;

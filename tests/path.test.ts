@@ -20,9 +20,11 @@ test('reach tables: copper, DAC, multimode, single-mode',()=>{
  assert.equal(reachCheck('cat6a',10000,95).verdict,'pass');
  assert.equal(reachCheck('cat5e',1000,100).verdict,'pass');
  assert.equal(reachCheck('cat5e',10000,20).verdict,'fail');
- assert.equal(reachCheck('cat5e',5000,90).verdict,'pass');
+ assert.equal(reachCheck('cat5e',5000,90).verdict,'fail','5GBASE-T is qualified on Cat6, not Cat5e (expect a 2.5G down-shift)');
+ assert.equal(reachCheck('cat5e',2500,100).verdict,'pass');
  assert.equal(copperReach('cat8',40000).reachM,30);
- assert.equal(reachCheck('dac',25000,7).verdict,'warn');
+ assert.equal(reachCheck('dac',25000,7).verdict,'fail','passive 25GBASE-CR stops at 5 m (802.3by)');
+ assert.equal(reachCheck('dac',25000,5).verdict,'pass');
  assert.equal(reachCheck('dac',100000,3).verdict,'pass');
  assert.equal(reachCheck('dac',100000,9).verdict,'fail');
  assert.equal(reachCheck('aoc',100000,25).verdict,'pass');
@@ -144,11 +146,11 @@ test('suggestions: long 10G copper flags and the Cat6A fix applies',()=>{
  const b=blank();
  const a:Device={...make('switch',0),id:'mg1',name:'MG-1',modelKey:'c9300x-48hx'},z:Device={...make('switch',1),id:'mg2',name:'MG-2',modelKey:'c9300x-48hx'};
  b.devices=[a,z];b.cables=[{...wire(a,'Cu1',z,'Cu1','cat6-ethernet'),lengthM:68} as Cable];
- const lb=linkBudget(b,b.cables[0]);assert.equal(lb.speedMbps,10000);assert.equal(lb.reach.verdict,'fail');
+ const lb=linkBudget(b,b.cables[0]);assert.equal(lb.speedMbps,5000,'NBASE-T down-shift to 5GBASE-T');assert.equal(lb.reach.verdict,'pass');assert.deepEqual(lb.downshift&&[lb.downshift.fromMbps,lb.downshift.toMbps],[10000,5000]);
  const r=pathReport(b,'mg1','mg2');const s=r.suggestions.find(x=>x.fix);
  assert.ok(s&&/Cat6 run of 68 m will not carry 10GBASE-T/.test(s.text),r.suggestions.map(x=>x.text).join('\n'));
  const f=applyFix(b,s!.fix!);assert.ok('board' in f);
- if('board' in f){assert.equal(f.board.cables[0].type,'cat6a-ethernet');assert.equal(linkBudget(f.board,f.board.cables[0]).reach.verdict,'pass');}
+ if('board' in f){assert.equal(f.board.cables[0].type,'cat6a-ethernet');const nb=linkBudget(f.board,f.board.cables[0]);assert.equal(nb.reach.verdict,'pass');assert.equal(nb.speedMbps,10000);}
 });
 
 test('pathReport: Wi-Fi client hop adds a radio link and airtime',()=>{

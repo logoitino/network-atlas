@@ -6,7 +6,8 @@ import {powerProfile} from './power.ts';
 import {deviceOnline,hasDualPsu,linkDetail,portOptic,psuPair,type OpticKind,seatedPhrase} from './hardware.ts';
 import {physicalPortForSlot,portSupportsSfp28Dac} from './physicalPorts.ts';
 import {BREAKOUT,breakoutHead,cageClass,isBreakout,nextBreakoutLane,opticChoicesFor,isRj45Cable,breakoutOptic,isServiceCable} from './cabling.ts';
-import {QSFP_ONLY_CABLES,QSFP_OPTICS,CAGE_RATE,isSfpOptic,sfpChoices,SFP_OPTICS} from './optics.ts';
+import {QSFP_ONLY_CABLES,QSFP_OPTICS,CAGE_RATE,isSfpOptic,sfpChoices,SFP_OPTICS,qsaInner,isQsfpOptic} from './optics.ts';
+import {portMaxRate} from './portTelemetry.ts';
 import {realPortName} from './references.ts';
 import {wifiAssociations} from './net/topology.ts';
 import {hasWifiNic,wifiScan} from './net/wifiClient.ts';
@@ -199,6 +200,15 @@ export function plugCable(b:Board,a:Endpoint,z:Endpoint,type:CableType):{board?:
  if(!ea.ok)return {reason:ea.reason,seated:[]};if(!ez.ok)return {reason:ez.reason,seated:[]};
  const seated:string[]=[];let next=b;
  if(type==='os2-sc-apc'&&ea.choices&&ez.choices){ea.optic=portOptic(at(b,a.device)!,a.port)==='GPON-OLT'?undefined:'GPON-OLT';ez.optic=portOptic(at(b,z.device)!,z.port)==='GPON-ONT'?undefined:'GPON-ONT';ea.choices=undefined;ez.choices=undefined;}
+ // QSFP cage ↔ SFP port over one duplex LC: the QSFP end takes a QSA28 adapter carrying the same SFP optic (port then runs 25G).
+ if(ea.choices&&ez.choices){const qa=(ea.choices as string[]).filter(o=>qsaInner(o)),qz=(ez.choices as string[]).filter(o=>qsaInner(o));
+  const sfpA=!(ea.choices as string[]).some(o=>isQsfpOptic(o)),sfpZ=!(ez.choices as string[]).some(o=>isQsfpOptic(o));
+  for(const [q,acc,other,oe,qe] of [[qa,ea,ez,z,a],[qz,ez,ea,a,z]] as const){if(!q.length||!(q===qa?sfpZ:sfpA))continue;
+   const pick=q.find(o=>(other.choices as string[]).includes(qsaInner(o)!));if(!pick)continue;const inner=qsaInner(pick)!;
+   acc.optic=portOptic(at(b,qe.device)!,qe.port)===pick?undefined:pick as OpticKind;other.optic=portOptic(at(b,oe.device)!,oe.port)===inner?undefined:inner;acc.choices=undefined;other.choices=undefined;break;}}
+ // Copper SFP: a 1G peer (RJ-45 1G jack or a 1000BASE-T SFP) gets a 1000BASE-T SFP (GLC-TE), not a 10GBASE-T SFP+.
+ for(const [acc,oe] of [[ea,z],[ez,a]] as const){if(!acc.choices||!(acc.choices as string[]).includes('T1G'))continue;const od=at(b,oe.device)!,oc=physicalPortForSlot(od,oe.port)?.connector;
+  const peer1g=(oc==='RJ45'||oc==='management')&&portMaxRate(od,oe.port)<=1000||portOptic(od,oe.port)==='T1G';if(peer1g){const e=oe===z?a:z;acc.optic=portOptic(at(b,e.device)!,e.port)==='T1G'?undefined:'T1G';acc.choices=undefined;}}
  // Two QSFP cages: seat the fastest optic both cages accept (a QSFP56 cage meets a QSFP28 cage at 100G CWDM4).
  const seatedA=at(b,a.device)!.optics?.[a.port]??'',seatedZ=at(b,z.device)!.optics?.[z.port]??'',pairOf=(o:string)=>(SFP_OPTICS as Record<string,{pair?:string}>)[o]?.pair;
  // Already-seated optics that work together stay (same type, or a BiDi U/D pair).

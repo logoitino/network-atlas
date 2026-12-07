@@ -1,6 +1,7 @@
 import type {QosClassMap,QosAction} from '../net/types.ts';
 /* Cisco IOS-XE / NX-OS / Arista EOS command line (Packet Tracer-style behaviour). */
 import {reloadLog,needsSetup} from './boot.ts';
+import {cageClass as cageClassOf} from '../cabling.ts';import {isQsfpOptic as isQsfpOpt} from '../optics.ts';
 import {notSimulatedMessage} from '../features.ts';
 import {registerFw,fwConfirm,type FwApi} from './fwcli.ts';
 import {runningImage,shortVer,imagesFor,flashFiles,fwState,imageByFile,compatible,serverFiles,bootSelect,fsName,type FwState} from './firmware.ts';
@@ -391,7 +392,7 @@ ifG.add('spanning-tree portfast edge',c=>edit(c,n=>{for(const p of targets(c))if
 ifG.add('spanning-tree portfast',c=>edit(c,n=>{for(const p of targets(c))ifc(n,p).portfast=true;return c.f==='ios'?'%Warning: portfast should only be enabled on ports connected to a single\n host. Connecting hubs, concentrators, switches, bridges, etc... to this\n interface  when portfast is enabled, can cause temporary bridging loops.\n Use with CAUTION':'';})).add('no spanning-tree portfast',c=>edit(c,n=>{for(const p of targets(c))delete ifc(n,p).portfast;}));
 ifG.add('spanning-tree bpduguard enable',c=>edit(c,n=>{for(const p of targets(c))ifc(n,p).bpduguard=true;})).add('no spanning-tree bpduguard enable',c=>edit(c,n=>{for(const p of targets(c))delete ifc(n,p).bpduguard;})).add('no spanning-tree bpduguard',c=>edit(c,n=>{for(const p of targets(c))delete ifc(n,p).bpduguard;}));
 ifG.add('encapsulation dot1q <VLAN>',(c,a)=>c.s.mode!=='subif'?ok(caretFor(c,0)):edit(c,n=>{const i=ifc(n,c.s.port);i.sub??={};const cur=i.sub[c.s.sub!];i.sub[c.s.sub!]={vlan:Number(a[0]),ip:cur?.ip??'',mask:cur?.mask??''};}));
-for(const o of ['sr','lr','dac','empty'])for(const kw of ['transceiver','optic'])ifG.add(`${kw} ${o}`,c=>optic(c,o));
+for(const o of ['sr','lr','dac','empty','cwdm4','lr4','sr4','qsa28-sr','qsa28-lr'])for(const kw of ['transceiver','optic'])ifG.add(`${kw} ${o}`,c=>optic(c,o));
 ifG.add('cable-test',c=>cableTest(c)).add('diag cable-diagnostic',c=>cableTest(c)).add('test cable-diagnostics tdr',c=>cableTest(c));
 
 // ---- vlan / router / dhcp / line
@@ -461,6 +462,9 @@ function stackOut(c:Ctx){const chain=stackChain(c.b,c.d.id);if(chain.length<=1)r
 function optic(c:Ctx,o:string):R{const p=c.s.port,d=c.d;
  if(!p||!ports(c.d).includes(p)||portMedium(d,p)!=='fiber')return ok(`% ${p?longIf(d,p):'This interface'} is not a transceiver cage.`);
  const nextOp=(o==='empty'?'empty':o.toUpperCase()) as OpticKind;
+ // QSFP cages take QSFP modules (or an SFP optic only inside a QSA28 adapter)
+ {const cls=cageClassOf(d,p);if(cls&&nextOp!=='empty'&&!isQsfpOpt(nextOp))return ok(`% ${cliName(d,p)} is a ${cls} cage: ${o.toUpperCase()} is an SFP optic. Use a ${cls} module (cwdm4 / lr4 / sr4) or a QSA28 adapter (qsa28-sr / qsa28-lr, then speed 25000).`);
+  if(!cls&&isQsfpOpt(nextOp))return ok(`% ${cliName(d,p)} is not a QSFP cage: ${o.toUpperCase()} does not fit.`);}
  if(nextOp==='DAC'&&!portSupportsSfp28Dac(c.d,p))return ok(`Cannot select SFP28 DAC at ${cliName(d,p)}: ${endpointConnectorText(c.d,p)}. Use a 25 Gb/s SFP28-capable slot.`);
  return {board:patchDevice(c.b,c.d.id,{optics:{...c.d.optics,[p]:nextOp}}),output:`${cliName(d,p)} transceiver set to ${portTransceiverLabel(c.d,p,nextOp)}.`};}
 function cableTest(c:Ctx):R{const p=c.s.port,d=c.d;const cb=cableOn(c.b,c.d.id,p);

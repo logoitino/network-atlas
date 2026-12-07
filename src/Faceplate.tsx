@@ -193,6 +193,11 @@ const sameDeviceIgnoringPlace=(a:Device,b:Device)=>{if(a===b)return true;const k
 const TOPO=new WeakMap<Board,string>();
 function topoSig(b:Board):string{let h=TOPO.get(b);if(h!==undefined)return h;
  h=JSON.stringify(b,(k,v)=>k==='x'||k==='y'?undefined:v);TOPO.set(b,h);return h;}
+/* v36 perf: per-port telemetry and LED state are computed once per board revision (boards are immutable), not on every
+   faceplate render — a zoom tier change re-renders jack geometry but never re-runs portStat / ledState / macsBehind / poeSummary */
+const statMemo=new WeakMap<Board,Map<string,PortStat>>(),ledMemo=new WeakMap<Board,Map<string,{color:string;blink:boolean}|null>>();
+function statOf(b:Board,d:Device,slot:string):PortStat{let m=statMemo.get(b);if(!m){m=new Map();statMemo.set(b,m);}const k=d.id+'\u0000'+slot;let v=m.get(k);if(!v){v=portStat(b,d,slot);m.set(k,v);}return v;}
+function ledOf(b:Board,d:Device,id:string):{color:string;blink:boolean}|null{let m=ledMemo.get(b);if(!m){m=new Map();ledMemo.set(b,m);}const k=d.id+'\u0000'+id;if(m.has(k))return m.get(k)!;let v:{color:string;blink:boolean}|null=null;try{v=ledState(b,d,id) as {color:string;blink:boolean};}catch{v=null;}m.set(k,v);return v;}
 const sameFace=(p:FpProps,n:FpProps)=>p.selected===n.selected&&p.lod===n.lod&&p.side===n.side&&sameDeviceIgnoringPlace(p.device,n.device)&&(p.board===n.board||topoSig(p.board)===topoSig(n.board));
 export const Faceplate=memo(FaceplateImpl,sameFace);
 /** Real connector body size (panel units ≈ 1.39 mm) per service connector, for hit targets and cord heads. */
@@ -215,7 +220,7 @@ function FaceplateImpl({board,device,selected,lod=1,side}:{board:Board;device:De
  const s=side?panelSpec(device,{side}):panelSpec(device),x0=-s.w/2,y0=-s.h/2,on=deviceOnline(device);
  const legendInk=s.ink===('#1f2a2f')?'#3a464c':'#aab4ba',role=ROLE_STYLE[deviceRole(device,board)];
  const roleDot=<circle className="fp-role" cx={x0+4} cy={y0+4} r="2.2" fill={role.color} stroke="#ffffff" strokeWidth=".5"><title>{role.label}</title></circle>;
- const jacks=s.jacks.map(j=><JackShape key={j.label} j={j} spec={s} lod={lod} legendInk={legendInk} stat={j.slot?portStat(board,device,j.slot):undefined} plug={plugFor(board,device,j.slot)}/>);
+ const jacks=s.jacks.map(j=><JackShape key={j.label} j={j} spec={s} lod={lod} legendInk={legendInk} stat={j.slot?statOf(board,device,j.slot):undefined} plug={plugFor(board,device,j.slot)}/>);
  let li=0;
  const sel=(pad=6)=>selected&&<rect x={x0-pad} y={y0-pad} width={s.w+pad*2} height={s.h+pad*2} rx="8" className="fp-selected"/>;
  if(s.shape==='laptop')return <g className="faceplate">{roleDot}
@@ -276,7 +281,7 @@ function FaceplateImpl({board,device,selected,lod=1,side}:{board:Board;device:De
   <rect x={x0} y={y0} width={s.w} height={s.h} rx={deskUnit?Math.min(7,s.h*.22):1.5} fill={s.body} stroke={s.bezel} strokeWidth="1"/>
   <rect x={x0+1.5} y={y0+1.5} width={s.w-3} height="2" fill="#ffffff" opacity=".07"/>
   {s.extras.map((e,i)=>e.kind==='vent'?<g key={i}>{Array.from({length:Math.max(2,Math.floor(e.w/10))},(_,k)=><rect key={k} x={e.x+k*10} y={e.y} width="6" height={e.h} rx="2" fill="#000" opacity=".35"/>)}</g>
-   :e.kind==='led'?(()=>{const lab=s.legend?.[li++];let ls:{color:string;blink:boolean}|null=null;if(lab){try{ls=ledState(board,device,/^(BCN|LOC|ID|UID|BEACON)$/i.test(lab)?'led:BEACON':`led:${lab}`);}catch{ls=null;}}return <g key={i}><circle cx={e.x+e.w/2} cy={e.y+e.h/2} r={e.w/2} fill={ls?ls.color:on?(lab==='PoE'?'#f2c14a':e.fill):'#2a2f33'} className={ls?(ls.blink?'led-blink':''):on&&lab==='STAT'?'led-blink':''}/>{lab&&lod>=1&&(()=>{const p=ledLegendPlace(s,e,lab);return <text x={p.x} y={p.y} textAnchor={p.anchor} className="fp-legend" style={{fill:legendInk,...(p.size?{fontSize:`${p.size}px`}:{})}}>{lab}</text>;})()}</g>;})()
+   :e.kind==='led'?(()=>{const lab=s.legend?.[li++];let ls:{color:string;blink:boolean}|null=null;if(lab){ls=ledOf(board,device,/^(BCN|LOC|ID|UID|BEACON)$/i.test(lab)?'led:BEACON':`led:${lab}`);}return <g key={i}><circle cx={e.x+e.w/2} cy={e.y+e.h/2} r={e.w/2} fill={ls?ls.color:on?(lab==='PoE'?'#f2c14a':e.fill):'#2a2f33'} className={ls?(ls.blink?'led-blink':''):on&&lab==='STAT'?'led-blink':''}/>{lab&&lod>=1&&(()=>{const p=ledLegendPlace(s,e,lab);return <text x={p.x} y={p.y} textAnchor={p.anchor} className="fp-legend" style={{fill:legendInk,...(p.size?{fontSize:`${p.size}px`}:{})}}>{lab}</text>;})()}</g>;})()
    :e.kind==='screen'?null
    :e.kind==='text'?<text key={i} x={e.x} y={e.y+e.h/2+2} className="fp-brand" style={{fill:s.ink,opacity:.75}}>{e.text}</text>
    :e.kind==='module'&&/^FAN\b|^Fan module/i.test(`${e.text??''} ${e.label??''}`.trim())?<FanGrille key={i} x={e.x} y={e.y} w={e.w} h={e.h} n={(e.text??e.label??'').match(/\d+/)?.[0]??''} on={on}/>

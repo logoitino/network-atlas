@@ -223,8 +223,8 @@ export type PortLeds={link:LedLook;poe?:LedLook};
 /** Vendors whose copper port LED colour shows speed: green = 1 Gb/s+, amber = 10/100 Mb/s (Meraki MS, UniFi). */
 const SPEED_COLOUR_MODELS=new Set(['ms120-48lp','usw-pro-24-poe']);
 /** Port LED looks from live state: link/activity, link-fault, speed colour where the vendor uses it, PoE delivery/fault. */
-export function portLedState(board:Board,d:Device,port:string):PortLeds{
- const st=portStat(board,d,port),cisco=/cisco|catalyst/i.test(panelSpec(d).brand),poeOn=poePort(d,port);
+export function portLedState(board:Board,d:Device,port:string,pre?:{st?:ReturnType<typeof portStat>;sum?:ReturnType<typeof poeSummary>|null}):PortLeds{
+ const st=pre?.st??portStat(board,d,port),cisco=/cisco|catalyst/i.test(panelSpec(d).brand),poeOn=poePort(d,port);
  let link:LedLook;
  if(st.state==='up'){
   const slow=st.speed>0&&st.speed<1000;
@@ -234,7 +234,7 @@ export function portLedState(board:Board,d:Device,port:string):PortLeds{
  }else if(st.state==='down')link=cisco?L('alternating green/amber',AMBER,true,`Link fault: ${st.reason}`):L('off',OFF,false,`No link: ${st.reason}`);
  else link=L('off',OFF,false,st.state==='disabled'?'Administratively down (shutdown)':st.state==='off'?'Device off':'No cable');
  if(!poeOn)return {link};
- const sum=poeSummary(board,d),over=Boolean(sum&&sum.used>sum.budget);
+ const sum=pre&&pre.sum!==undefined?pre.sum:poeSummary(board,d),over=Boolean(sum&&sum.used>sum.budget);
  const poe=st.poe?.status==='delivering'?(over?L('blinking amber',AMBER,true,`PoE fault: budget exceeded (${sum!.used} W of ${sum!.budget} W)`):L('solid green',GREEN,false,`Delivering ${st.poe.watts} W (class ${st.poe.cls})`)):st.poe?.status==='disabled'?L('off',OFF,false,'PoE disabled'):L('off',OFF,false,'No powered device');
  return {link,poe};
 }

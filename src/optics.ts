@@ -16,7 +16,7 @@ export type FibreKind='OM3'|'OM4'|'OM5'|'OS2';
 /** Physical layer data per optic (public MSA/IEEE values; `approx` marks vendor-typical or uncertain numbers).
     tx = typical launch power used for simulated DOM; txMin/txMax = launch range; rxSens = receiver sensitivity (avg power). */
 type Phys={txMin?:number;txMax?:number;rxSens?:number;powerW?:number;connector?:string;fibre?:FibreKind|'copper';reachByFibre?:Partial<Record<FibreKind,number>>;standard?:string;approx?:boolean};
-type QsfpSpec={/** Other cable types the module also mates (e.g. 400G-SR8 on MPO-24). */alt?:readonly CableType[];label:string;short:string;color:number;tab:number;cls:CageClass;rate:40|100|200|400|800|1600;cable:CableType;
+type QsfpSpec={/** Other cable types the module also mates (e.g. 400G-SR8 on MPO-24). */alt?:readonly CableType[];/** QSA / QSA28 adapter: the SFP optic seated inside it (the port then runs at that SFP rate). */qsa?:'SR'|'LR';label:string;short:string;color:number;tab:number;cls:CageClass;rate:10|25|40|100|200|400|800|1600;cable:CableType;
  wavelength:number;tx:number;lowWarn:number;lowAlarm:number;highWarn:number;lossDbPerKm:number;reachM:number;dom:boolean;source:string}&Phys;
 export const QSFP_OPTICS={
  'CWDM4':{standard:'100G-CWDM4-OCP',txMin:-6.5,txMax:2.5,rxSens:-11.5,powerW:3.5,connector:'LC duplex',fibre:'OS2',reachByFibre:{OS2:500},label:'100G-CWDM4 OCP · QSFP28 · duplex LC OS2',short:'100G CWDM4',color:0x63a6f5,tab:0x16a34a,cls:'QSFP28',rate:100,cable:'os2-lc-lc',wavelength:1311,tx:.5,lowWarn:-11.5,lowAlarm:-13.5,highWarn:3.5,lossDbPerKm:.5,reachM:500,dom:true,source:'https://www.opencompute.org/wiki/Networking/SpecsAndDesigns'},
@@ -55,10 +55,16 @@ export const QSFP_OPTICS={
  'DAC100':{label:'100G QSFP28 passive DAC · twinax',short:'100G DAC',color:0xc3cad0,tab:0x2b3036,cls:'QSFP28',rate:100,cable:'qsfp28-dac',wavelength:0,tx:0,lowWarn:0,lowAlarm:0,highWarn:0,lossDbPerKm:0,reachM:3,dom:false,source:'https://www.snia.org/technology-communities/sff/specifications'},
  'DAC200':{label:'200G QSFP56 passive DAC · twinax',short:'200G DAC',color:0xc3cad0,tab:0x3a3340,cls:'QSFP56',rate:200,cable:'qsfp56-dac',wavelength:0,tx:0,lowWarn:0,lowAlarm:0,highWarn:0,lossDbPerKm:0,reachM:3,dom:false,source:'https://www.snia.org/technology-communities/sff/specifications'},
  'DAC400':{label:'400G QSFP-DD passive DAC · twinax',short:'400G DAC',color:0xc3cad0,tab:0x1f2a33,cls:'QSFP-DD',rate:400,cable:'qsfpdd-dac',wavelength:0,tx:0,lowWarn:0,lowAlarm:0,highWarn:0,lossDbPerKm:0,reachM:2.5,dom:false,source:'http://www.qsfp-dd.com/specification/'},
+ // QSFP-to-SFP adapters (Cisco CVR-QSFP-SFP10G "QSA", QSA28 CVR-QSFP28-SFP25G): an SFP+/SFP28 optic in a QSFP cage; the port
+ // runs one lane at 10/25G and must be set to that speed (NX-OS `speed 25000`, Junos port channelized). IEEE 802.3by 25GBASE-SR/LR figures.
+ 'QSA28-SR':{qsa:'SR',standard:'25GBASE-SR (SFP28 in QSA28)',txMin:-8.4,txMax:2.4,rxSens:-10.3,powerW:1.2,connector:'LC duplex',fibre:'OM4',reachByFibre:{OM3:70,OM4:100},label:'QSA28 adapter (CVR-QSFP28-SFP25G) + 25G-SR SFP28 · duplex LC OM4',short:'QSA28 + 25G SR',color:0xa8b3ba,tab:0x111827,cls:'QSFP28',rate:25,cable:'om4-lc-lc',wavelength:850,tx:-2.4,lowWarn:-10.3,lowAlarm:-12.3,highWarn:2.4,lossDbPerKm:3,reachM:100,dom:true,source:'https://www.cisco.com/c/en/us/products/collateral/interfaces-modules/transceiver-modules/datasheet-c78-736950.html'},
+ 'QSA28-LR':{qsa:'LR',standard:'25GBASE-LR (SFP28 in QSA28)',txMin:-7,txMax:2,rxSens:-13.3,powerW:1.2,connector:'LC duplex',fibre:'OS2',reachByFibre:{OS2:10000},label:'QSA28 adapter (CVR-QSFP28-SFP25G) + 25G-LR SFP28 · duplex LC OS2',short:'QSA28 + 25G LR',color:0xa8b3ba,tab:0x1d4ed8,cls:'QSFP28',rate:25,cable:'os2-lc-lc',wavelength:1310,tx:-1,lowWarn:-14.4,lowAlarm:-18.4,highWarn:2.5,lossDbPerKm:.4,reachM:10000,dom:true,source:'https://www.cisco.com/c/en/us/products/collateral/interfaces-modules/transceiver-modules/datasheet-c78-736950.html'},
  'AOC100':{label:'100G QSFP28 active optical cable',short:'100G AOC',color:0xc3cad0,tab:0xff7a1a,cls:'QSFP28',rate:100,cable:'qsfp28-aoc',wavelength:850,tx:-1,lowWarn:-10.3,lowAlarm:-12.3,highWarn:2.4,lossDbPerKm:0,reachM:30,dom:true,source:'https://www.snia.org/technology-communities/sff/specifications'},
 } as const satisfies Record<string,QsfpSpec>;
 export type QsfpOptic=keyof typeof QSFP_OPTICS;
 export const QSFP_OPTIC_KEYS=Object.keys(QSFP_OPTICS) as QsfpOptic[];
+/** The SFP optic a QSA/QSA28 adapter carries (undefined for real QSFP modules). */
+export const qsaInner=(o:string):'SR'|'LR'|undefined=>(QSFP_OPTICS as Record<string,{qsa?:'SR'|'LR'}>)[o]?.qsa;
 export const isQsfpOptic=(v:unknown):v is QsfpOptic=>typeof v==='string'&&Object.hasOwn(QSFP_OPTICS,v);
 export const opticFitsCage=(o:QsfpOptic,cls:CageClass)=>osfpFamily(QSFP_OPTICS[o].cls)===osfpFamily(cls)&&CAGE_RANK[QSFP_OPTICS[o].cls]<=CAGE_RANK[cls]&&QSFP_OPTICS[o].rate<=CAGE_RATE[cls];
 /** What a technician seats by default in an empty cage of this class (Meta's OCP duplex-LC optics). */

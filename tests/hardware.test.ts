@@ -13,7 +13,7 @@ test('optical mismatch and empty cage block carrier; matching SR/LR/DAC restores
  leafA.optics!.Fo1='empty';
  assert.equal(carrier(b,b.cables[1]),false);
  assert.match(path(b,client.id,srv.id).message,/empty SFP cage/);
- leafA.optics!.Fo1='SR';
+ leafA.optics!.Fo1='CWDM4';
  assert.equal(carrier(b,b.cables[1]),true);
  assert.equal(path(b,client.id,srv.id).links.length,3);
 });
@@ -31,14 +31,14 @@ test('passive patch panel preserves optical wavelength check end-to-end',()=>{
  ];
  assert.equal(carrier(b,b.cables[1]),true);
  assert.match(path(b,client.id,srv.id).message,/Optical mismatch across patched fiber/);
- leafA.optics!.Fo1='SR';
+ leafA.optics!.Fo1='CWDM4';
  assert.equal(path(b,client.id,srv.id).links.length,4);
 });
 
 test('dual PSU redundancy keeps switch online on 1 PSU and drops carrier at 0 PSUs',()=>{
  const b=opticsStarter();
  const [client,leafA,,srv]=b.devices;
- leafA.optics!.Fo1='SR';
+ leafA.optics!.Fo1='CWDM4';
  assert.equal(deviceOnline(leafA),true);
  assert.match(hardwareCoach(b,leafA).title,/Degraded PSU redundancy/);
  leafA.psus=[false,false];

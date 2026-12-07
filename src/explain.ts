@@ -4,7 +4,7 @@
 import {at,ports,type Board,type Cable,type CableType,type Device,type Endpoint} from './board.ts';
 import {CABLE_TYPES,cableCompatibilityProblem,cageClass,portOptic} from './cabling.ts';
 import {deviceOnline,linkDetail,transceivers,type OpticKind} from './hardware.ts';
-import {QSFP_OPTICS,isQsfpOptic,CAGE_RATE,OPTIC_TAB_COLOR,opticReachOn,opticSpec,type FibreKind} from './optics.ts';
+import {QSFP_OPTICS,isQsfpOptic,CAGE_RATE,OPTIC_TAB_COLOR,opticReachOn,opticSpec,qsaInner,type FibreKind} from './optics.ts';
 import {physicalPortForSlot,type PhysicalPort} from './physicalPorts.ts';
 import {panelSpec,patchPartner,META_SLOTS,type Jack} from './panels.ts';
 import {portStat,poeBudget,portMaxRate,rateLabel} from './portTelemetry.ts';
@@ -209,6 +209,8 @@ export const OPTIC_INFO:Record<OpticKind,ModInfo>={
  'DAC100':{name:'QSFP28 100G DAC plug',family:'DAC',img:'dac',summary:CABLE_INFO['qsfp28-dac'].summary,specs:CABLE_INFO['qsfp28-dac'].specs,why:CABLE_INFO['qsfp28-dac'].why,alternatives:CABLE_INFO['qsfp28-dac'].alternatives,install:CABLE_INFO['qsfp28-dac'].install},
  'DAC200':{name:'QSFP56 200G DAC plug',family:'DAC',img:'dac',summary:CABLE_INFO['qsfp56-dac'].summary,specs:CABLE_INFO['qsfp56-dac'].specs,why:CABLE_INFO['qsfp56-dac'].why,alternatives:CABLE_INFO['qsfp56-dac'].alternatives,install:CABLE_INFO['qsfp56-dac'].install},
  'DAC400':{name:'QSFP-DD 400G DAC plug',family:'DAC',img:'dac',summary:CABLE_INFO['qsfpdd-dac'].summary,specs:CABLE_INFO['qsfpdd-dac'].specs,why:CABLE_INFO['qsfpdd-dac'].why,alternatives:CABLE_INFO['qsfpdd-dac'].alternatives,install:CABLE_INFO['qsfpdd-dac'].install},
+ 'QSA28-SR':{...modFromSpec('QSA28-SR'),why:['Lets one 100G QSFP28 port serve a single 25G SFP28 peer: the QSA28 adapter carries a 25G-SR SFP28 and the port runs one lane at 25G.','The port must be set to that speed (NX-OS `speed 25000`; Junos channelizes the port).'],alternatives:[{option:'100G-SR4 + MPO→4×LC harness with breakout',tradeoff:'Serves four 25G peers from one port.'},{option:'Use a native SFP28 port',tradeoff:'No adapter, no speed config.'}]},
+ 'QSA28-LR':{...modFromSpec('QSA28-LR'),why:['A 25G-LR SFP28 in a QSA28 adapter: one 25G single-mode link from a QSFP28 port (10 km).','Set the port speed to 25000.']},
  'AOC100':{name:'QSFP28 100G AOC end',family:'AOC',img:'aoc',summary:CABLE_INFO['qsfp28-aoc'].summary,specs:CABLE_INFO['qsfp28-aoc'].specs,why:CABLE_INFO['qsfp28-aoc'].why,alternatives:CABLE_INFO['qsfp28-aoc'].alternatives,install:CABLE_INFO['qsfp28-aoc'].install},
 };
 
@@ -308,9 +310,13 @@ export function explainCable(board:Board,cableId:string):Explain{
  const sameRack=Boolean(x?.rack&&x.rack===y?.rack);
  if(info.family==='DAC')why.push(sameRack?'Both ends are in the same rack — exactly where a DAC is the right choice.':'The ends are in different racks: a DAC this long is unusual — fibre with optics is the normal choice.');
  else if(info.family==='LC'||info.family==='MPO')why.push(sameRack?'Both ends are in one rack; a DAC would also work if both cages support it.':'The ends are in different racks/rows, so fibre is the right medium.');
- const o=optics.find(v=>v&&v!=='empty');
+ // Copper cables: a copper SFP (1000BASE-T / 10GBASE-T) is a transceiver too, but its reach is the twisted-pair channel —
+ // never show an optic (SR/LR) reach on a Cat6; an optical module at a copper end is the fault itself.
+ const copper=CABLE_TYPES[type].media==='copper'&&CABLE_TYPES[type].material==='copper'&&/^cat/.test(type);
+ const o=copper?undefined:optics.find(v=>v&&v!=='empty');
+ if(copper){const cu=optics.find(v=>v==='T1G'||v==='T10G');if(cu)specs.push(['Copper transceiver',`${transceivers[cu].short} (${cu==='T1G'?'1000BASE-T, 100 m':'10GBASE-T SFP+, ≈ 30 m on Cat6A'})`]);}
  if(o){const reach=opticReachM(o,st?st.speed/1000:undefined);if(reach!==undefined){specs.push(['Optic reach',`${reach} m (${transceivers[o].short})`]);if(st?.lengthM&&st.lengthM>reach)warnings.push(`Modelled length ${st.lengthM} m exceeds the ${reach} m reach of ${transceivers[o].short}.`);}}
- if(optics[0]&&optics[1]&&optics[0]!==optics[1]&&optics[0]!=='empty'&&optics[1]!=='empty')warnings.push(`The two ends carry different modules (${transceivers[optics[0]].short} vs ${transceivers[optics[1]].short}): optics must match at both ends.`);
+ if(!copper&&optics[0]&&optics[1]&&optics[0]!==optics[1]&&optics[0]!=='empty'&&optics[1]!=='empty'&&!(qsaInner(optics[0])===optics[1]||qsaInner(optics[1])===optics[0]))warnings.push(`The two ends carry different modules (${transceivers[optics[0]].short} vs ${transceivers[optics[1]].short}): optics must match at both ends.`);
  if(x?.kind==='patch'||y?.kind==='patch')why.push('One end lands on a patch panel: the panel passes light through to its paired adapter and the trunk behind it.');
  // Construction detail (jacket rating, AWG, shielding, OD, bend radius, connector gender/polish).
  for(const [k,v] of cableSpecLines(type))if(!['Standard','Note','Max length'].includes(k))specs.push([k,v]);

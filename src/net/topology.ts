@@ -34,7 +34,7 @@ export function portsWithLanes(b:Board,d:Device):readonly string[]{useLanes(b);r
 import {linkDetail,deviceOnline,withBoardCache,setFibrePathHook} from '../hardware.ts';
 import {portProfile} from '../switching.ts';
 
-import {macFor,portMaxRate} from '../portTelemetry.ts';
+import {macFor,portMaxRate,boardCopperRate} from '../portTelemetry.ts';
 import {realPortName} from '../references.ts';
 import type {PduKind,RouteEntry,SimEvent,StpPortRole,StpResult} from './types.ts';
 import {isIp,ip2n,n2ip,netOf,sameNet,wildcardMatch,maskLen,defaultMask} from './ip.ts';
@@ -316,7 +316,7 @@ function* buildLinksSteps(b:Board):Generator<string,Link[],void>{
   const bo=c.type?BREAKOUT[c.type]:undefined,head=bo?breakoutHead(b,c):undefined;
   if(bo&&head){const lane=`${head.port}/${c.lane??1}`;for(const e of ends)if(e.dev.id===head.device&&e.port===head.port)e.port=lane;}
   if(fiberRep)fiberReports.set(c.id,fiberRep);
-  links.push({...(fiberRep?{fiber:fiberRep}:{}),id:c.id,cables:segs.map(s=>s.id),a:ends[0],b:ends[1],up:!bad&&!hw&&!fiberRep?.reason,reason:hw||(bad?bad.reason:fiberRep?.reason?fiberRep.reason:fiberRep&&fiberRep.marginDb<0.5?`${det[0].reason} Low optical margin through the cassettes (${fiberRep.marginDb} dB).`:det[0].reason),...(fiberRep&&!fiberRep.reason&&fiberRep.marginDb<0.5?{eff:0.97}:{}),speed:bo?bo.legRate*1000:bko?Math.min(spd(ends[0]),spd(ends[1])):Math.min(portSpeed(ends[0].dev,ends[0].port),portSpeed(ends[1].dev,ends[1].port)),stack:false});
+  links.push({...(fiberRep?{fiber:fiberRep}:{}),id:c.id,cables:segs.map(s=>s.id),a:ends[0],b:ends[1],up:!bad&&!hw&&!fiberRep?.reason,reason:hw||(bad?bad.reason:fiberRep?.reason?fiberRep.reason:fiberRep&&fiberRep.marginDb<0.5?`${det[0].reason} Low optical margin through the cassettes (${fiberRep.marginDb} dB).`:det[0].reason),...(fiberRep&&!fiberRep.reason&&fiberRep.marginDb<0.5?{eff:0.97}:{}),speed:bo?bo.legRate*1000:bko?Math.min(spd(ends[0]),spd(ends[1])):Math.min(portSpeed(ends[0].dev,ends[0].port),portSpeed(ends[1].dev,ends[1].port),segs.length===1?boardCopperRate(b,c,ends[0].dev,ends[0].port,ends[1].dev,ends[1].port)?.mbps??Infinity:Infinity) /* twisted pair: NBASE-T down-shift by category and length */,stack:false});
  }
  yield 'links: copper';
  // copper: category/length auto-negotiation (down-shift; >100 m no link)

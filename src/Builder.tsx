@@ -7,7 +7,8 @@ import {syncPowerFeeds,serviceCables,servicePort,serviceTypesFor,serviceTargets,
 import {CABLE_STYLE} from './cabling';
 import {ChassisViewer} from './ChassisViewer';
 import {isReference,references,deviceModelLabel,realPortName,applianceModels,isApplianceModel,type Reference} from './references';
-import {Fragment,memo,useCallback,useEffect,useLayoutEffect,useRef,useState,type PointerEvent as ReactPointerEvent,type WheelEvent as ReactWheelEvent,useMemo} from 'react';
+import {Fragment,memo,startTransition,useCallback,useEffect,useLayoutEffect,useRef,useState,type PointerEvent as ReactPointerEvent,useMemo} from 'react';
+import {liveTransform,panBy,sameCam,wheelIntent,zoomAt,tierOf as zoomTier,scaleBucket,type Cam,type Box} from './motion/mapCamera';
 import type {ReactNode} from 'react';
 import './builder.css';
 import './physical-hardware.css';
@@ -483,7 +484,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  const tween=useRef(0),marqueeRef=useRef<{pid:number;x0:number;y0:number}|null>(null);
  const [dcDrag,setDcDrag]=useState<{id:string;x:number;y:number}|null>(null),[focus,setFocus]=useState<MapFocus|null>(null),[wireDrag,setWireDrag]=useState<{from:Endpoint;x:number;y:number}|null>(null),[ghost,setGhost]=useState<{item:LibraryItem;x:number;y:number;sx?:number;sy?:number;kb?:boolean}|null>(null),[libOpen,setLibOpen]=useState(()=>typeof window==='undefined'||window.innerWidth>860),[libQuery,setLibQuery]=useState(''),[mapSize,setMapSize]=useState({w:1100,h:520});
  const wireRef=useRef<{from:Endpoint;pid:number;sx:number;sy:number;moved:boolean;busy:boolean}|null>(null),paletteDrag=useRef<{item:LibraryItem;pid:number;sx:number;sy:number;moved:boolean}|null>(null),mapStage=useRef<HTMLDivElement>(null);
- const canvasRef=useRef<HTMLElement>(null),dockScroll=useRef<HTMLElement>(null),diagram=useRef<SVGSVGElement>(null),drag=useRef<{id:string;dev:string;pid:number;dx:number;dy:number;sx:number;sy:number;moved:boolean;group:{id:string;x:number;y:number}[];px:number;py:number}|null>(null),panDrag=useRef<{pid:number;sx:number;sy:number;cx:number;cy:number;moved:boolean;dx?:number;dy?:number}|null>(null),hoverTimer=useRef<number>(0),ticket=useRef(0);
+ const canvasRef=useRef<HTMLElement>(null),dockScroll=useRef<HTMLElement>(null),diagram=useRef<SVGSVGElement>(null),drag=useRef<{id:string;dev:string;pid:number;dx:number;dy:number;sx:number;sy:number;moved:boolean;group:{id:string;x:number;y:number}[];px:number;py:number}|null>(null),panDrag=useRef<{pid:number;sx:number;sy:number;cx:number;cy:number;moved:boolean;dx?:number;dy?:number;cam?:Cam;lx?:number;ly?:number}|null>(null),hoverTimer=useRef<number>(0),ticket=useRef(0);
  const d=at(board,pick),inspected=board.cables.find(c=>c.id===chosenCable),coach=hardwareCoach(board,d);
  const chain=d?stackChain(board,d.id):[];
  const connecting=tool==='cables'&&!chassisOpen&&tools;
@@ -761,9 +762,40 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  }
  const layoutTw=useRef<Tween|null>(null),camTw=useRef<Tween|null>(null);
  const camTween=useRef(0);
- function glideCamera(to:{x:number;y:number;zoom:number}){
+ /* v36 camera: during any gesture (wheel, pinch, pan, buttons, Fit, zoom-to-device) the camera lives in a ref and is painted as
+    one compositor transform over the last committed render; React state (cam2d) is committed once, when the gesture settles. */
+ const camRef=useRef(cam2d);camRef.current=cam2d;
+ const camLive=useRef<{cam:Cam;pending?:Cam;raf:number;settleT:number;glide:boolean;org?:{l:number;t:number};lastPaint?:number;fd?:number}|null>(null);
+ const camBox=():Box=>({W:diagram.current?.clientWidth||mapSize.w,H:diagram.current?.clientHeight||mapSize.h,baseW:BASE_W,baseH:BASE_H});
+ const camNow=():Cam=>camLive.current?.cam??camRef.current;
+ function paintLiveNow(){const L=camLive.current,sv=diagram.current;if(!L||!sv)return;const t=liveTransform(camRef.current,L.cam,camBox());
+  const tf=`translate(${t.tx.toFixed(2)}px,${t.ty.toFixed(2)}px) scale(${t.s.toFixed(5)})`;
+  for(const el of [sv,sv.parentElement?.querySelector<SVGSVGElement>(':scope > .carry-layer')]){if(!el)continue;el.style.transformOrigin='0 0';el.style.transform=tf;}
+  if(!sv.classList.contains('cam-live'))sv.classList.add('cam-live'); /* no hover / hit-testing while the layer moves */}
+ /** how long this machine takes from an input to the next painted frame (persists across gestures) */
+ const frameCost=useRef(16);
+ function paintLive(){const L=camLive.current;if(!L||L.raf)return;const t0=performance.now();L.raf=requestAnimationFrame(()=>{const C=camLive.current;if(C)C.raf=0;paintLiveNow();
+   requestAnimationFrame(t=>{const d=t-t0;frameCost.current=frameCost.current*.6+d*.4;});});}
+ function clearLive(){const L=camLive.current;if(L?.raf)cancelAnimationFrame(L.raf);if(L?.settleT)window.clearTimeout(L.settleT);camLive.current=null;const sv=diagram.current;if(!sv)return;
+  for(const el of [sv,sv.parentElement?.querySelector<SVGSVGElement>(':scope > .carry-layer')]){if(!el)continue;el.style.transform='';el.style.transformOrigin='';}sv.classList.remove('cam-live');}
+ function setLive(c:Cam,glide=false){const L=camLive.current??(camLive.current={cam:c,raf:0,settleT:0,glide});L.cam=c;L.glide=glide;paintLive();}
+ /** commit the live camera once (a transition: typing in the CLI / Config pre-empts the re-render) */
+ function settleLive(){const L=camLive.current;if(!L)return;if(L.settleT){window.clearTimeout(L.settleT);L.settleT=0;}
+  if(panDrag.current?.moved||L.glide){scheduleSettle();return;} // still panning / gliding
+  if(sameCam(L.cam,camRef.current)){clearLive();return;}
+  const c={x:Number(L.cam.x.toFixed(2)),y:Number(L.cam.y.toFixed(2)),zoom:Number(L.cam.zoom.toFixed(4))};L.cam=c;L.pending=c;paintLiveNow();startTransition(()=>setCam2d(c));}
+ /** the gesture has ended when no input came for 220 ms — or for ~3 frames on a machine whose frames are slower than that
+     (a slow frame between two wheel notches must not end the gesture and trigger a mid-gesture commit) */
+ function scheduleSettle(ms0=220){const L=camLive.current;if(!L)return;const ms=Math.min(900,Math.max(ms0,frameCost.current*3));if(L.settleT)window.clearTimeout(L.settleT);L.settleT=window.setTimeout(()=>{if(camLive.current)camLive.current.settleT=0;settleLive();},ms);}
+ // after a commit: the DOM now matches cam2d — drop the transform, or re-base it if the gesture went on meanwhile
+ useLayoutEffect(()=>{const L=camLive.current;if(!L)return;if(L.pending&&sameCam(L.pending,cam2d)){L.pending=undefined;if(sameCam(L.cam,cam2d)&&!L.glide&&!panDrag.current?.moved){clearLive();return;}}
+  paintLiveNow();},[cam2d]); // eslint-disable-line react-hooks/exhaustive-deps
+ function glideCamera(to:{x:number;y:number;zoom:number},duration=320){
   window.cancelAnimationFrame(camTween.current);camTw.current?.cancel();
-  const from=cam2d;camTw.current=animate(k=>setCam2d({x:from.x+(to.x-from.x)*k,y:from.y+(to.y-from.y)*k,zoom:from.zoom+(to.zoom-from.zoom)*k}),{ease:motionEase.outCubic,duration:320});
+  if(reduceMotion||!diagram.current){clearLive();setCam2d(to);return;}
+  const from=camNow();setLive(from,true);
+  const tw=animate(k=>setLive({x:from.x+(to.x-from.x)*k,y:from.y+(to.y-from.y)*k,zoom:from.zoom+(to.zoom-from.zoom)*k},k<1),{ease:motionEase.outCubic,duration});
+  camTw.current=tw;tw.done.then(()=>{if(camTw.current!==tw)return;const L=camLive.current;if(L){L.glide=false;L.cam=to;settleLive();}});
  }
  /** Tidy: layered by role (edge → core/distribution → access → servers → endpoints), ordered to reduce crossings. */
  function tidyLayout(auto=false){
@@ -844,13 +876,11 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
   return bad.length?`Feed check: ${bad.slice(0,3).join(', ')}${bad.length>3?'…':''} would have every PSU on feed ${side==='left'?'A':'B'} — no A/B redundancy.`:'';
  }
  const rackX=(i:number)=>60+i*(RACK_W+RACK_GAP);
- function zoomMap(factor:number){
-  setCam2d(c=>{
-   const nextZoom=Math.max(.16,Math.min(6,Number((c.zoom*factor).toFixed(3))));
-   const cx=c.x+(BASE_W/c.zoom)/2,cy=c.y+(BASE_H/c.zoom)/2;
-   return {zoom:nextZoom,x:Math.round(cx-(BASE_W/nextZoom)/2),y:Math.round(cy-(BASE_H/nextZoom)/2)};
-  });
- }
+ const ZMIN=()=>view==='dc'?.06:.16,ZMAX=6;
+ /** zoom buttons / keys: centre-anchored, a 180 ms ease on the compositor layer, one commit */
+ function zoomMap(factor:number){const b=camBox(),target=camLive.current?.glide&&camTw.current?pendingGlide.current??camNow():camNow();
+  const to=zoomAt(target,b,factor,b.W/2,b.H/2,ZMIN(),ZMAX);pendingGlide.current=to;glideCamera(to,180);}
+ const pendingGlide=useRef<Cam|null>(null);
 
  function fitMap(){
   const boxes=board.devices.map(v=>{const [x,y]=nodeCoords(v),s=panelSpec(v),[kx,ky]=devScale2(v),w=s.w*kx,h=s.h*ky;return [x-w/2-20,y-h/2-30,x+w/2+20,y+h/2+70];});
@@ -876,19 +906,29 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  useEffect(()=>{if(!rackSig)return;const t=window.setTimeout(()=>fitMap(),60);return()=>window.clearTimeout(t);},[rackSig]); // eslint-disable-line react-hooks/exhaustive-deps
  useEffect(()=>{if(!show2D||!board.devices.length)return;const tm=window.setTimeout(()=>fitRef.current(),60);return()=>window.clearTimeout(tm);},[simMode]);
  const fitRef=useRef(fitMap);fitRef.current=fitMap;
- /** v32 perf: a wheel burst zooms the already-painted map with a compositor scale and commits the camera once the
-  wheel rests (150 ms) — one React render per gesture instead of one per notch (enterprise boards: ~250 DOM writes each). */
- const wheelZoom=useRef<{cam:{x:number;y:number;zoom:number};base:{x:number;y:number;zoom:number};t:number}|null>(null);
- function onMapWheel(e:ReactWheelEvent<SVGSVGElement>){
-  const f=e.deltaY<0?1.12:.89,sv=diagram.current;
-  if(!sv||reduceMotion){zoomMap(f);return;}
-  const w=wheelZoom.current??{cam:{...cam2d},base:{...cam2d},t:0};
-  const c=w.cam,nz=Math.max(.16,Math.min(6,Number((c.zoom*f).toFixed(3)))),cx=c.x+(BASE_W/c.zoom)/2,cy=c.y+(BASE_H/c.zoom)/2;
-  w.cam={zoom:nz,x:Math.round(cx-(BASE_W/nz)/2),y:Math.round(cy-(BASE_H/nz)/2)};
-  sv.style.transformOrigin='50% 50%';sv.style.transform=`scale(${(nz/w.base.zoom).toFixed(4)})`;sv.style.willChange='transform';
-  window.clearTimeout(w.t);w.t=window.setTimeout(()=>{const z=wheelZoom.current;wheelZoom.current=null;if(!z)return;sv.style.transform='';sv.style.willChange='';setCam2d(z.cam);},150);
-  wheelZoom.current=w;
- }
+ /** v36: the map owns its wheel (non-passive, so ctrl+wheel / trackpad pinch never zooms the page): proportional,
+     cursor-anchored zoom; two-finger / sideways scroll pans; deltas coalesce into one paint per frame; one commit on settle. */
+ const wheelEl=useRef<SVGSVGElement|null>(null),touchPts=useRef(new Map<number,{x:number;y:number}>()),pinch=useRef<{d0:number;c0:{x:number;y:number};cam0:Cam;org:{l:number;t:number}}|null>(null);
+ useEffect(()=>{const sv=diagram.current;if(sv===wheelEl.current)return;const prev=wheelEl.current;wheelEl.current=sv;
+  const W=(e:WheelEvent)=>{e.preventDefault();const svg=wheelEl.current;if(!svg)return;camTw.current?.cancel();camTw.current=null;pendingGlide.current=null;
+   const L0=camLive.current;if(L0)L0.glide=false;
+   const org=L0?.org??(()=>{const r=svg.getBoundingClientRect();return {l:r.left,t:r.top};})(); // untransformed origin, measured before the first paint
+   const it=wheelIntent(e,window.innerHeight),b=camBox(),c=camNow();
+   const next=it.kind==='zoom'?zoomAt(c,b,it.f,e.clientX-org.l,e.clientY-org.t,ZMIN(),ZMAX):panBy(c,b,it.dx,it.dy);
+   setLive(next);if(camLive.current)camLive.current.org=org;
+   const pd=panDrag.current;if(pd?.moved&&pd.lx!==undefined&&pd.ly!==undefined){pd.cam=next;pd.sx=pd.lx;pd.sy=pd.ly;} // a notch mid-drag: the drag continues from the zoomed camera
+   scheduleSettle(220);};
+  let gs=1;const GS=(e:Event)=>{e.preventDefault();gs=(e as unknown as {scale:number}).scale||1;};
+  const GC=(e:Event)=>{e.preventDefault();const ge=e as unknown as {scale:number;clientX:number;clientY:number};const svg=wheelEl.current;if(!svg)return;const f=(ge.scale||1)/gs;gs=ge.scale||1;
+   const org=camLive.current?.org??(()=>{const r=svg.getBoundingClientRect();return {l:r.left,t:r.top};})();setLive(zoomAt(camNow(),camBox(),f,ge.clientX-org.l,ge.clientY-org.t,ZMIN(),ZMAX));if(camLive.current)camLive.current.org=org;scheduleSettle(220);};
+  if(prev){prev.removeEventListener('wheel',W as never);}
+  if(sv){sv.addEventListener('wheel',W,{passive:false});sv.addEventListener('gesturestart',GS as never,{passive:false} as never);sv.addEventListener('gesturechange',GC as never,{passive:false} as never);}
+  wheelCleanup.current=()=>{sv?.removeEventListener('wheel',W);sv?.removeEventListener('gesturestart',GS as never);sv?.removeEventListener('gesturechange',GC as never);};
+ });
+ const wheelCleanup=useRef<(()=>void)|null>(null);
+ useEffect(()=>()=>{wheelCleanup.current?.();},[]);
+ // the whole map stage swallows ctrl+wheel (pinch), so a pinch that starts over a map overlay never page-zooms
+ useEffect(()=>{const h=(e:WheelEvent)=>{if((e.ctrlKey||e.metaKey)&&(e.target as Element|null)?.closest?.('.map-stage'))e.preventDefault();};window.addEventListener('wheel',h,{passive:false});return()=>window.removeEventListener('wheel',h);},[]);
 
  function mount(){if(!d)return;const why=mountIssue(board,d,placement,Number(unit));if(why)return note(why);const tip=mountWarning(board,d,placement,Number(unit));patch(d.id,{rack:placement,unit:placement?Number(unit):1},placement?`${tip?tip+' ':''}Mounted ${d.name} at U${unit}. Existing cables still connect to its ports.`:`${d.name} moved off-rack.`);}
  /** Rack slot under a device-center point in Data Center map coordinates. */
@@ -1084,7 +1124,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
   // a new board ends everything tied to the old one: its build guide (callers that bring a guide set it right after) and the career overlay
   setGuide(null);if(careerOpen)setCareerOpen(false);
   update(next,message);setUndoBoard(board.devices.length||board.racks.length?board:null);undoAfter.current=next;undoKind.current='replace';
-  setPick('');setConfigPort('');setChassisOpen(false);setLiveOpen(false);dismissHoverNow();setCam2d({x:0,y:0,zoom:1});setPlacement('');setStackTarget('');setFile(null);setFileMessage('');setWireStart(noEnd());setWireEnd(noEnd());setTraceFrom('');setTraceTo('');setChosenCable('');
+  setPick('');setConfigPort('');setChassisOpen(false);setLiveOpen(false);dismissHoverNow();clearLive();setCam2d({x:0,y:0,zoom:1});setPlacement('');setStackTarget('');setFile(null);setFileMessage('');setWireStart(noEnd());setWireEnd(noEnd());setTraceFrom('');setTraceTo('');setChosenCable('');
  }
  function trace(){
   const r=path(board,traceFrom,traceTo);setHighlight(r.links);setHops(r.hops);setTraceMessage(r.message);note(r.message);
@@ -1284,7 +1324,8 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  const committedBoard=board,logicV=logicVersion;
  // v32 perf: on large boards skip devices/cables more than one screen outside the view (they are re-included as soon
  // as the camera settles nearby). Small boards (tests, home/SMB labs) always render everything.
- const cullRect=view==='network'&&board.devices.length>80&&mapSize.w>0?(()=>{const vw0=BASE_W/cam2d.zoom,vh0=BASE_H/cam2d.zoom,k=Math.min(mapSize.w/vw0,mapSize.h/vh0)||1,w=mapSize.w/k,h=mapSize.h/k,cx=cam2d.x+vw0/2,cy=cam2d.y+vh0/2;
+ // v36: cull off-screen gear in the rack elevation too (GB300 pod: ~20k SVG nodes at fit)
+ const cullRect=(view==='network'&&board.devices.length>80||view==='dc'&&board.devices.length>40)&&mapSize.w>0?(()=>{const vw0=BASE_W/cam2d.zoom,vh0=BASE_H/cam2d.zoom,k=Math.min(mapSize.w/vw0,mapSize.h/vh0)||1,w=mapSize.w/k,h=mapSize.h/k,cx=cam2d.x+vw0/2,cy=cam2d.y+vh0/2;
   /* the SVG letterboxes (meet): the visible area can be wider/taller than the camera box — cull against what is on screen */
   return {x0:cx-w*.9,x1:cx+w*.9,y0:cy-h*.9,y1:cy+h*.9};})():null;
  const inCull=(d:Device)=>{if(!cullRect)return true;const [cx,cy]=nodeCoords(d),ps=panelSpec(d);return cx+ps.w/2>=cullRect.x0&&cx-ps.w/2<=cullRect.x1&&cy+ps.h/2>=cullRect.y0&&cy-ps.h/2<=cullRect.y1;};
@@ -1294,7 +1335,9 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  // v32 perf: cable elements are cached like devices — rebuilt only when the cable, its two devices, the routing
  // obstacles/lanes or a global display input changed (selection and hover never rebuild all 240 routes)
  const cabGK=JSON.stringify([view,dcSide,cableMode,logicV,reduceMotion,Math.min(mapSize.w/vw,mapSize.h/vh)>=.7,tool==='inspect'?chosenCable:'',hops.length,highlight.length,Boolean(traffic)]);
- const cabEl=(c:Cable,i:number,b:Board,make:()=>ReactNode)=>{if(view!=='network'||traffic)return make();const da=at(b,c.a.device),db=at(b,c.b.device);const k=cabGK+'|'+i+'|'+(highlight.includes(c.id)?1:0)+(hops.some(h=>h.cable===c.id)?1:0);
+ const cabEl=(c:Cable,i:number,b:Board,make:()=>ReactNode)=>{const da=at(b,c.a.device),db=at(b,c.b.device);const ld=traffic?.links[c.id];
+  /* v36: cached in every view and while traffic runs — the cable's own load is part of its key, so camera commits reuse every route */
+  const k=cabGK+'|'+i+'|'+(highlight.includes(c.id)?1:0)+(hops.some(h=>h.cable===c.id)?1:0)+(ld?`|${ld.util.toFixed(2)}:${Math.round(ld.aToBMbps)}:${Math.round(ld.bToAMbps)}:${Math.round(ld.dropsPps??0)}`:'');
   const hit=cabCache.current.get(c.id);if(hit&&hit.c===c&&hit.a===da&&hit.b===db&&hit.lanes===cableLanes&&hit.obs===routeObstacles&&hit.k===k)return hit.el;const el=make();cabCache.current.set(c.id,{c,a:da,b:db,lanes:cableLanes,obs:routeObstacles,k,el});return el;};
  const cableLayer=(board=><>{board.cables.map((c,i)=>{
         if(cullRect){const da=at(board,c.a.device),db=at(board,c.b.device);if(da&&db){const [ax,ay]=nodeCoords(da),[bx,by]=nodeCoords(db);if(Math.max(ax,bx)<cullRect.x0||Math.min(ax,bx)>cullRect.x1||Math.max(ay,by)+200<cullRect.y0||Math.min(ay,by)>cullRect.y1)return null;}}
@@ -1387,7 +1430,8 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
   if(part==='fan'){const list=fanBaysOf(dv).map(f=>({slot:f.slot,installed:f.slot===n?false:f.installed,failed:f.failed}));if(fanBaysOf(dv).find(f=>f.slot===n)?.installed)patch(dv.id,{hw:{...dv.hw,fans:list}},`${dv.name}: fan ${n} removed.`);}
  }
  const benchPose=(p:{out:number;latch:{part:string;deg:number;open:boolean};led?:'off'|'green'|'amber'|'red'|'blue'}|null)=>{const j=swapRef.current;poseStore.set(p&&j?{deviceId:j.deviceId,part:j.part,slot:j.slot,pose:p}:null);};
- function commitPan(pd:{cx:number;cy:number;moved:boolean;dx?:number;dy?:number}|null){if(diagram.current){diagram.current.style.transform='';const host=diagram.current.parentElement;if(host){host.style.backgroundColor='';host.style.backgroundImage='';host.style.backgroundSize='';host.style.backgroundPosition='';host.style.backgroundRepeat='';}diagram.current.style.background='';}setPanning(false);if(pd?.moved&&pd.dx!==undefined&&pd.dy!==undefined){const x=Math.round(pd.cx-pd.dx),y=Math.round(pd.cy-pd.dy);setCam2d(c=>({...c,x,y}));}}
+ function commitPan(pd:{cx:number;cy:number;moved:boolean;dx?:number;dy?:number;cam?:Cam}|null){const sv=diagram.current;if(sv){sv.classList.remove('is-panning');const host=sv.parentElement;if(host){host.style.backgroundColor='';host.style.backgroundImage='';host.style.backgroundSize='';host.style.backgroundPosition='';host.style.backgroundRepeat='';}sv.style.background='';}
+  if(pd?.moved)settleLive(); /* the pan already lives in the camera layer: commit it once */}
  useEffect(()=>{if(careerOpen||failOpen)setProcOpen(null);},[careerOpen,failOpen]);
  useEffect(()=>{if(buildGuide){setProcOpen(null);setWalk(null);}},[buildGuide]);
  useEffect(()=>{document.querySelectorAll('.walk-target').forEach(e=>e.classList.remove('walk-target'));const t=walkTarget;if(!t)return;
@@ -1508,7 +1552,11 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
   glideCamera({zoom:Number(z.toFixed(3)),x:Math.round(camCx-(BASE_W/z)/2),y:Math.round(cy-(BASE_H/z)/2)});note(`Zoomed to ${dv.name}. Port numbers and LEDs appear as you zoom in; press 0 to fit the map.`);
  }
  keysRef.current={rotate:()=>{const id=focus&&'id' in focus?focus.id:pick;if(!id||!at(board,id))return false;rotateDevice(id);return true;},undo,redo,osi:()=>setOsiOpen(o=>o?null:{}),exportPack:()=>setExportOpen(true),health:()=>{setAssistTab('health');setPlannerOpen(true);},planner:()=>{setAssistTab(undefined);setPlannerOpen(o=>!o);},open:()=>fileRef.current?.click(),save:()=>exportBoard(),traffic:()=>setTrafficOpen(o=>!o),guide:()=>setGuideOpen(o=>!o),mode:chooseTool,zoom:()=>{const id=focusDevice?.id??pick;if(id)zoomToDevice(id);else note('Select a device first, then press F to zoom to it.');},fit:fitMap};
- const kScale=Math.min(mapSize.w/vw,mapSize.h/vh),lod=kScale>=2.4?2:kScale>=1.15?1:0;
+ const kScale=Math.min(mapSize.w/vw,mapSize.h/vh);
+ // v36: detail tiers with hysteresis (a zoom that hovers at a threshold does not flip every device), and a ~9 % scale bucket
+ // for counter-scaled labels — the device cache misses only when a tier or bucket really changes
+ const lodRef=useRef<number|undefined>(undefined),lod=zoomTier(kScale,lodRef.current,[1.15,2.4]);lodRef.current=lod;
+ const kq=scaleBucket(kScale);
  // Rack elevation LOD: at low zoom, runs of ≥3 identical units get one bold group label instead of per-unit labels.
  // Group only while one rack unit is under ~22 screen pixels; closer in, every unit gets its own label.
  const dcRuns=view==='dc'?rackRuns(board).filter(r=>{const rk=board.racks.find(x=>x.id===r.rack);return rk?rackUnitH(rk.standard)*kScale<22:false;}):[],dcGrouped=new Set(dcRuns.flatMap(r=>r.devices));
@@ -1787,12 +1835,13 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
     </div>
  </>;
  live.current={connecting,view,multi,pick,toolMode,cam2d,board,showChassis,toolTap,selectOnCanvas,shift,removeById,point,onCtx,anchorFromDom,portTap,routeDragStart,mapCableDrag,openLink,cordCarry};
- const farLod=view==='network'&&kScale<.45&&!heldOptic&&!pendingCable;
+ const farRef=useRef<number|undefined>(undefined),farTier=zoomTier(kScale,farRef.current,[.45]);farRef.current=farTier;
+ const farLod=view==='network'&&farTier===0&&!heldOptic&&!pendingCable;
  // v32: device-label placement. Greedy, by priority (network gear, then servers, then end devices; bigger first): a
  // name sits above its chassis unless that box hits another chassis or an already placed label, then below; if both
  // collide it is marked crowded (faded out, shown on hover/selection) — names never sit over jacks.
  const labelPlace=useMemo(()=>{const out=new Map<string,'top'|'bottom'|'crowded'>();if(view!=='network')return out;
-  const sc=kScale>1.5?1.5/kScale:kScale<.95?Math.min(2.7,1/kScale):1,fs=kScale>1.5?11*1.5/kScale:kScale<.95?Math.min(30,11/kScale):11;
+  const sc=kq>1.5?1.5/kq:kq<.95?Math.min(2.7,1/kq):1,fs=kq>1.5?11*1.5/kq:kq<.95?Math.min(30,11/kq):11;
   const bodies=board.devices.map(d=>{const [cx,cy]=nodeCoords(d),ps=panelSpec(d);return {id:d.id,x0:cx-ps.w/2-2,x1:cx+ps.w/2+2,y0:cy-ps.h/2-2,y1:cy+ps.h/2+2};});
   const rank=(d:Device)=>d.kind==='router'||d.kind==='firewall'||d.kind==='switch'?0:d.kind==='server'||d.kind==='patch'?1:2;
   const placed:{x0:number;x1:number;y0:number;y1:number}[]=[];const hit=(b:{x0:number;x1:number;y0:number;y1:number},self:string)=>bodies.some(o=>o.id!==self&&b.x0<o.x1&&b.x1>o.x0&&b.y0<o.y1&&b.y1>o.y0)||placed.some(o=>b.x0<o.x1&&b.x1>o.x0&&b.y0<o.y1&&b.y1>o.y0);
@@ -1801,7 +1850,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
    if(!hit(top,d.id)){placed.push(top);out.set(d.id,'top');}else if(!hit(bot,d.id)){placed.push(bot);out.set(d.id,'bottom');}else out.set(d.id,'crowded');}
   return out;
   // eslint-disable-next-line react-hooks/exhaustive-deps
- },[board.devices,view,farLod,Math.round(kScale*20)]);
+ },[board.devices,view,farLod,kq]);
  // v32: the compatible-port set is computed once per pickup (source endpoint + held cable/optic type) and reused for
  // every frame and every rebuild of the carry — compatibility checks never run per pointer move
  const matchSrc=pendingCable?`h:${pendingCable.type}:${pendingCable.from?.device??''}:${pendingCable.from?.port??''}`:heldOptic?`o:${JSON.stringify(heldOptic)}`:wireDrag?.from?`w:${wireDrag.from.device}:${wireDrag.from.port}`:connecting&&wireStart.port?`c:${wireStart.device}:${wireStart.port}`:'';
@@ -1810,7 +1859,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
   [matchSrc,logicV]);
  // global inputs (change rarely, or only during a cable/optic operation) + per-device inputs (selection, focus, drag…):
  // selecting or dragging one device rebuilds only that device's element, not all of them
- const devGK=JSON.stringify([farLod,view,dcSide,lod,Math.round(kScale*100),roleTint,logicV,connecting,toolMode,wireStart,wireEnd,wireDrag?.from??null,pendingCable?{t:pendingCable.type,f:pendingCable.from??null}:null,heldOptic??null,tool,practiceNext??null,recFar??null,dcGrouped.size,show2D]);
+ const devGK=JSON.stringify([farLod,view,dcSide,lod,kq,roleTint,logicV,connecting,toolMode,wireStart,wireEnd,wireDrag?.from??null,pendingCable?{t:pendingCable.type,f:pendingCable.from??null}:null,heldOptic??null,tool,practiceNext??null,recFar??null,dcGrouped.size,show2D]);
  const devKey=(x:Device)=>{const root=stackRoot(board,x).id,fp=focus&&(focus.kind==='device'?focus.id===x.id:focus.kind==='port'&&focus.device===x.id);
   return `${devGK}|${labelPlace.get(x.id)??''}|${pick===x.id?1:0}${fp?JSON.stringify(focus)+portSel.join(','):''}|${dragId===x.id||dcDrag?.id===x.id?1:0}|${multi.includes(root)?1:0}|${routeHover===x.id?1:0}|${tool==='configure'&&pick===x.id?configPort:''}`;};
  if(typeof window!=='undefined'&&(window as unknown as {__dbgGK?:boolean}).__dbgGK){const w=window as unknown as {__gkPrev?:unknown[];__gkDiff?:string[]};const cur=JSON.parse(devGK) as unknown[];if(w.__gkPrev)cur.forEach((v,i)=>{if(JSON.stringify(v)!==JSON.stringify(w.__gkPrev![i]))(w.__gkDiff??=[]).push(String(i));});w.__gkPrev=cur;}
@@ -1921,7 +1970,6 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
        viewBox={`${cam2d.x} ${cam2d.y} ${vw} ${vh}`}
        role="group"
        aria-label="Editable network diagram"
-       onWheel={onMapWheel}
        onContextMenu={e=>{const tg=e.target as Element;if(tg===diagram.current||tg.getAttribute('data-bg')==='1'){const p=point(e as unknown as ReactPointerEvent<SVGElement>);onCtx(e,{kind:'canvas',pt:{x:p.x,y:p.y}});}}}
        onPointerDown={e=>{
         if(e.button!==0)return;
@@ -1930,6 +1978,10 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
          dismissHoverNow();
          if(toolMode==='note'){const p=point(e);const n:MapNote={id:'n'+Date.now().toString(36),x:Math.round(p.x),y:Math.round(p.y),text:'Note',view};setNotes(v=>[...v,n]);note('Note added. Double-click it to edit; Delete tool removes it.');return;}
          if(e.shiftKey&&view==='network'){const p=point(e);marqueeRef.current={pid:e.pointerId,x0:p.x,y0:p.y};setMarquee({x0:p.x,y0:p.y,x1:p.x,y1:p.y});diagram.current?.setPointerCapture(e.pointerId);return;}
+         touchPts.current.set(e.pointerId,{x:e.clientX,y:e.clientY});
+         if(touchPts.current.size===2){ // v36: two fingers on the map = pinch (zoom about the fingers' centre, pan with it)
+          const [a,b2]=[...touchPts.current.values()],r=diagram.current!.getBoundingClientRect(),org=camLive.current?.org??{l:r.left,t:r.top};
+          panDrag.current=null;pinch.current={d0:Math.hypot(a.x-b2.x,a.y-b2.y)||1,c0:{x:(a.x+b2.x)/2,y:(a.y+b2.y)/2},cam0:camNow(),org};diagram.current?.setPointerCapture(e.pointerId);return;}
          panDrag.current={pid:e.pointerId,sx:e.clientX,sy:e.clientY,cx:cam2d.x,cy:cam2d.y,moved:false};
          diagram.current?.setPointerCapture(e.pointerId);
         }
@@ -1954,16 +2006,20 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
          if(!dragRaf.current)dragRaf.current=requestAnimationFrame(()=>{dragRaf.current=0;dragStep();});
          return;
         }
+        const pc=pinch.current;
+        if(pc&&touchPts.current.has(e.pointerId)){touchPts.current.set(e.pointerId,{x:e.clientX,y:e.clientY});const pts=[...touchPts.current.values()];if(pts.length<2)return;
+         const [a,b2]=pts,d=Math.hypot(a.x-b2.x,a.y-b2.y)||1,c={x:(a.x+b2.x)/2,y:(a.y+b2.y)/2},bx=camBox();
+         const z=zoomAt(pc.cam0,bx,d/pc.d0,pc.c0.x-pc.org.l,pc.c0.y-pc.org.t,ZMIN(),ZMAX);setLive(panBy(z,bx,-(c.x-pc.c0.x),-(c.y-pc.c0.y)));if(camLive.current)camLive.current.org=pc.org;return;}
         const pd=panDrag.current;
         if(pd&&e.pointerId===pd.pid&&diagram.current){
-         const scale=1/(diagram.current.getScreenCTM()?.a||1);
-         const dx=(e.clientX-pd.sx)*scale,dy=(e.clientY-pd.sy)*scale;
          if(Math.hypot(e.clientX-pd.sx,e.clientY-pd.sy)>4)pd.moved=true;
-         // One-layer pan: slide the already-rasterised diagram with a compositor transform; re-render once on release.
-         pd.dx=dx;pd.dy=dy;if(pd.moved){const sv=diagram.current,host=sv.parentElement;if(!panning){setPanning(true);if(host){const cs=getComputedStyle(sv),r=sv.getBoundingClientRect(),hr=host.getBoundingClientRect();host.style.backgroundColor=cs.backgroundColor;host.style.backgroundImage=cs.backgroundImage;host.style.backgroundRepeat='no-repeat';host.style.backgroundSize=`${r.width}px ${r.height}px`;host.dataset.bx=String(r.left-hr.left);host.dataset.by=String(r.top-hr.top);sv.style.background='transparent';}}sv.style.transform=`translate3d(${e.clientX-pd.sx}px,${e.clientY-pd.sy}px,0)`;if(host)host.style.backgroundPosition=`${host.dataset.bx??0}px ${host.dataset.by??0}px`;}
+         // v36: the pan writes the same camera layer as wheel / pinch / glides, so they compose instead of overwriting each other
+         if(pd.moved){const sv=diagram.current;if(!sv.classList.contains('is-panning')){sv.classList.add('is-panning');camTw.current?.cancel();camTw.current=null;if(camLive.current)camLive.current.glide=false;}
+          pd.lx=e.clientX;pd.ly=e.clientY;const base=pd.cam??(pd.cam=camNow());const nc=panBy(base,camBox(),-(e.clientX-pd.sx),-(e.clientY-pd.sy));pd.dx=base.x-nc.x;pd.dy=base.y-nc.y;setLive(nc);}
         }
        }}
        onPointerUp={e=>{
+        touchPts.current.delete(e.pointerId);if(pinch.current){if(touchPts.current.size<2){pinch.current=null;settleLive();}return;}
         const w=wireRef.current;wireRef.current=null;
         if(w&&e.pointerId===w.pid){
          setWireDrag(null);
@@ -1986,12 +2042,12 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
         const pd=panDrag.current;panDrag.current=null;commitPan(pd);
         if(pd&&e.pointerId===pd.pid&&!pd.moved){setFocus(null);setLiveOpen(false);setMulti([]);}
        }}
-       onLostPointerCapture={()=>{commitPan(panDrag.current);if(dragPosRef.current)commitDrag();setDcDrag(null);setGuides([]);setDragId('');setMarquee(null);marqueeRef.current=null;drag.current=null;panDrag.current=null;wireRef.current=null;setWireDrag(null);}}
-       onPointerCancel={()=>{if(dragPosRef.current)commitDrag();drag.current=null;panDrag.current=null;wireRef.current=null;setWireDrag(null);}}
+       onLostPointerCapture={()=>{if(pinch.current){pinch.current=null;settleLive();}touchPts.current.clear();commitPan(panDrag.current);if(dragPosRef.current)commitDrag();setDcDrag(null);setGuides([]);setDragId('');setMarquee(null);marqueeRef.current=null;drag.current=null;panDrag.current=null;wireRef.current=null;setWireDrag(null);}}
+       onPointerCancel={e=>{touchPts.current.delete(e.pointerId);if(pinch.current&&touchPts.current.size<2){pinch.current=null;settleLive();}if(dragPosRef.current)commitDrag();drag.current=null;panDrag.current=null;wireRef.current=null;setWireDrag(null);}}
       >
        <defs><pattern id="board-grid" width="22" height="22" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1.1" fill="#c3ced4"/></pattern></defs>
        <rect data-bg="1" x={cam2d.x-2000} y={cam2d.y-2000} width={vw+4000} height={vh+4000} fill="url(#board-grid)"/>
-       {view==='dc'&&board.racks.map((r,i)=>{const x0=rackX0(r,i),U_H=uhOf(r),RACK_FACE_W=fwOf(r),RW=RACK_FACE_W+RAIL*2,h=r.units*U_H;return <g key={r.id} className="rack-frame">
+       {view==='dc'&&board.racks.map((r,i)=>{const x0=rackX0(r,i),U_H=uhOf(r),RACK_FACE_W=fwOf(r),RW=RACK_FACE_W+RAIL*2,h=r.units*U_H;if(cullRect&&(x0+RW+160<cullRect.x0||x0-160>cullRect.x1||RACK_TOP+h<cullRect.y0||RACK_TOP-60>cullRect.y1))return null;return <g key={r.id} className="rack-frame">
         {(()=>{/* rack header readable at fit: at least 9 px on screen, shrunk to the rack width; the long form only when it still fits */
          const long=`${rackLabel(board,r.id)} · ${r.name} · ${r.units}${r.standard==='orv3'?' OU · Open Rack V3':'U · 19-inch'}${dcSide==='rear'?' · rear':''}`,short=rackLabel(board,r.id)+(dcSide==='rear'?' · rear':'');
          const want=Math.max(12,9/Math.max(kScale,.05)),fit=(t:string)=>Math.min(want,RW/(t.length*.58));const useLong=fit(long)*kScale>=8;const t=useLong?long:short,fs=fit(t);
@@ -2054,8 +2110,8 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
           }}>
           {(()=>{const rs=roleStyle(x,board),ps=panelSpec(x);return roleTint&&!inRack?<rect className="role-accent" x={-ps.w/2-4} y={-ps.h/2-4} width={ps.w+8} height={ps.h+8} rx="6" style={{stroke:rs.color}}/>:null;})()}
           {farLod?<FarFace device={x} linked={linkedSig.get(x.id)??''}/>:<MapFace logic={logicV} board={committedBoard} device={committedBoard===board?x:at(committedBoard,x.id)??x} lod={lod} side={view==='dc'&&inRack?(dcSide==='rear'?'rear':'front'):undefined} selected={pick===x.id||focus?.kind==='device'&&focus.id===x.id}/>}
-          {!(inRack&&dcGrouped.has(x.id))&&!(view==='dc'&&x.zeroU)/* 0U strips are drawn non-uniformly scaled: no stretched role badge */&&(()=>{const rs=roleStyle(x,board),ps=panelSpec(x),bx=inRack?ps.w/2+RAIL+10:-ps.w/2,by=inRack?0:-ps.h/2-12,sc=kScale>1.5?1.5/kScale:kScale<.95?Math.min(2.7,1/kScale):1;return <g className="role-badge" transform={`translate(${bx+8*sc} ${by}) scale(${sc})`}><title>{rs.label}</title><circle r="9" style={{fill:rs.color}}/><g transform="translate(-6.5 -6.5) scale(.54)"><path d={rs.icon} style={{stroke:rs.ink}}/></g></g>;})()}
-          {!(inRack&&dcGrouped.has(x.id))&&!(view==='dc'&&x.zeroU)&&<text x={(inRack?panelSpec(x).w/2+RAIL+10+rightStripW(x.rack):-panelSpec(x).w/2)+(kScale>1.5?20*1.5/kScale:kScale<.95?Math.min(54,20/kScale):20)} y={inRack?4:labelPlace.get(x.id)==='bottom'?panelSpec(x).h/2+6+(kScale>1.5?11*1.5/kScale:kScale<.95?Math.min(30,11/kScale):11):-panelSpec(x).h/2-8} className={`dev-name${labelPlace.get(x.id)==='crowded'?' is-crowded':''}`} style={(()=>{const base=kScale>1.5?11*1.5/kScale:kScale<.95?Math.min(30,11/kScale):11;
+          {!(inRack&&dcGrouped.has(x.id))&&!(view==='dc'&&x.zeroU)/* 0U strips are drawn non-uniformly scaled: no stretched role badge */&&(()=>{const rs=roleStyle(x,board),ps=panelSpec(x),bx=inRack?ps.w/2+RAIL+10:-ps.w/2,by=inRack?0:-ps.h/2-12,sc=kq>1.5?1.5/kq:kq<.95?Math.min(2.7,1/kq):1;return <g className="role-badge" transform={`translate(${bx+8*sc} ${by}) scale(${sc})`}><title>{rs.label}</title><circle r="9" style={{fill:rs.color}}/><g transform="translate(-6.5 -6.5) scale(.54)"><path d={rs.icon} style={{stroke:rs.ink}}/></g></g>;})()}
+          {!(inRack&&dcGrouped.has(x.id))&&!(view==='dc'&&x.zeroU)&&<text x={(inRack?panelSpec(x).w/2+RAIL+10+rightStripW(x.rack):-panelSpec(x).w/2)+(kq>1.5?20*1.5/kq:kq<.95?Math.min(54,20/kq):20)} y={inRack?4:labelPlace.get(x.id)==='bottom'?panelSpec(x).h/2+6+(kq>1.5?11*1.5/kq:kq<.95?Math.min(30,11/kq):11):-panelSpec(x).h/2-8} className={`dev-name${labelPlace.get(x.id)==='crowded'?' is-crowded':''}`} style={(()=>{const base=kq>1.5?11*1.5/kq:kq<.95?Math.min(30,11/kq):11;
             // In a rack elevation the label lives in the gap to the next rack: shrink it to fit instead of running under the neighbour.
             const fs=sideLabel(x,base).fs;return fs===11?undefined:{fontSize:`${fs.toFixed(2)}px`};})()}><tspan className={x.kind==='patch'?'dev-dot passive':deviceOnline(x)?'dev-dot on':'dev-dot off'}>●</tspan> {sideLabel(x,11).text}{tier.total>1&&view==='network'?` · stack ${tier.index+1}/${tier.total}`:''}{/* v33 (B17): the side tag (Front / Rear I/O…) moved to the tooltip; only the DC rear view and a powered-off state stay in the label */}{!(inRack&&board.racks.length>1)&&(view==='dc'&&dcSide==='rear'||x.kind!=='patch'&&!deviceOnline(x))&&<tspan className="dev-sub">{'  '}{view==='dc'&&dcSide==='rear'?'Rear':''}{x.kind!=='patch'&&!deviceOnline(x)?`${view==='dc'&&dcSide==='rear'?' · ':''}powered off`:''}</tspan>}<title>{`${x.name} · ${panelSpec(x).view}`}</title></text>}
          </g>

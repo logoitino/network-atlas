@@ -5,9 +5,9 @@
 import {at,type Board,type Cable,type Device} from '../board.ts';
 import {CABLE_TYPES,portOptic,type CableType} from '../cabling.ts';
 import {FIBRE_REACH,FIBRES,LOSS_DEFAULTS,OPTICS,opticForSim,opticReach,type FibreType,type OpticSpec} from '../dc/catalog.ts';
-import {portMaxRate,portStat,poePort} from '../portTelemetry.ts';
+import {portMaxRate,portStat,poePort,boardCopperRate} from '../portTelemetry.ts';
 import {linkDetail} from '../hardware.ts';
-import {QSFP_OPTICS,isQsfpOptic} from '../optics.ts';
+import {QSFP_OPTICS,isQsfpOptic,qsaInner} from '../optics.ts';
 import {cableLength,ACCESS_LABEL,type AccessKind,type CableLength} from './lengths.ts';
 
 export type Medium='cat5e'|'cat6'|'cat6a'|'cat8'|'dac'|'aec'|'aoc'|'om3'|'om4'|'om5'|'os2'|'stack'|'wifi';
@@ -27,12 +27,12 @@ export function copperReach(m:Medium,mbps:number):{reachM:number;note:string}{
  if(mbps>10000)return {reachM:0,note:`${std} needs Cat8 (30 m); ${MEDIUM_LABEL[m]} cannot carry it.`};
  if(m==='cat6a')return {reachM:100,note:`${std} to 100 m (90 m permanent link + 10 m cords); 500 MHz.`};
  if(m==='cat6')return mbps<=5000?{reachM:100,note:`${std} to 100 m on Cat6 (250 MHz).`}:{reachM:55,note:'10GBASE-T on Cat6 only to 55 m (37–55 m depending on alien crosstalk, TIA TSB-155): use Cat6A for 100 m.'};
- if(m==='cat5e')return mbps<=5000?{reachM:100,note:`${std} to 100 m on Cat5e (${mbps>1000?'IEEE 802.3bz 2.5/5GBASE-T was designed for the installed Cat5e base':'100 MHz'}).`}:{reachM:0,note:'10GBASE-T is not specified on Cat5e: use Cat6A (100 m) or fibre.'};
+ if(m==='cat5e')return mbps===5000?{reachM:0,note:'5GBASE-T is qualified on Cat6 (Class E) to 100 m; on Cat5e only with alien-crosstalk mitigation — expect a down-shift to 2.5GBASE-T.'}:mbps<=5000?{reachM:100,note:`${std} to 100 m on Cat5e (${mbps>1000?'IEEE 802.3bz 2.5/5GBASE-T was designed for the installed Cat5e base':'100 MHz'}).`}:{reachM:0,note:'10GBASE-T is not specified on Cat5e: use Cat6A (100 m) or fibre.'};
  return {reachM:0,note:'Not a twisted-pair medium.'};
 }
 /** Direct-attach & active-cable reach: passive DAC 1–5 m (warn to 7 m), AEC ~7 m, AOC 30 m typical (to 100 m). */
 export function attachReach(m:Medium,mbps:number):{reachM:number;warnM:number;note:string}{
- if(m==='dac'){const r=mbps>=400000?2.5:mbps>=200000?3:5;return {reachM:r,warnM:7,note:`Passive DAC ${mbps>=400000?'400GBASE-CR8 ≈ 2–2.5 m':mbps>=200000?'200GBASE-CR4 ≈ 3 m':`${mbps>=100000?'100GBASE-CR4':'25GBASE-CR'} 1–5 m (≥ 3 m needs RS-FEC)`}; longer runs need an AEC (~7 m) or AOC.`};}
+ if(m==='dac'){const r=mbps>=400000?2.5:mbps>=200000?3:5;/* IEEE CR PMDs (802.3by/bj/cd/ck) specify passive cable to 5/3/2.5 m: past that, no SKU and no link — AEC or AOC */return {reachM:r,warnM:r,note:`Passive DAC ${mbps>=400000?'400GBASE-CR8 ≈ 2–2.5 m':mbps>=200000?'200GBASE-CR4 ≈ 3 m':`${mbps>=100000?'100GBASE-CR4':'25GBASE-CR'} 1–5 m (≥ 3 m needs RS-FEC)`}; longer runs need an AEC (~7 m) or AOC.`};}
  if(m==='aec')return {reachM:7,warnM:7,note:'Active electrical cable (retimed) ≈ 7 m.'};
  if(m==='aoc')return {reachM:30,warnM:100,note:'AOC 1–30 m typical; some vendors build to 100 m.'};
  return {reachM:0,warnM:0,note:''};
@@ -155,7 +155,7 @@ export function maxPoeClassAt(lengthM:number,awg:22|23|24=24):number|undefined{
 }
 
 // ─────────────────────────────── per-cable link budget
-export type LinkBudget={/** Provider access network beyond our hand-off (WAN links only). */access?:AccessBudget;cableId:string;medium:Medium;mediumLabel:string;cableType?:CableType;speedMbps:number;duplex:string;reach:ReachCheck;optical?:OpticalBudget;gpon?:GponBudget;poe?:PoeCalc;
+export type LinkBudget={/** Provider access network beyond our hand-off (WAN links only). */access?:AccessBudget;/** Twisted pair trained below the ports' rate (NBASE-T down-shift). */downshift?:{fromMbps:number;toMbps:number;reason:string};cableId:string;medium:Medium;mediumLabel:string;cableType?:CableType;speedMbps:number;duplex:string;reach:ReachCheck;optical?:OpticalBudget;gpon?:GponBudget;poe?:PoeCalc;
  copperNote?:string;verdict:Verdict;notes:string[];assumptions:string[];length:CableLength;optic?:OpticSpec};
 
 export function mediumOfType(t:CableType|undefined,media:'copper'|'fiber',simOptic?:string):Medium{
@@ -171,7 +171,9 @@ export function mediumOfType(t:CableType|undefined,media:'copper'|'fiber',simOpt
 }
 /** Catalogue optic seated at an active end of a fibre cable (SR/LR resolve by port rate). */
 export function opticOf(d:Device,port:string):OpticSpec|undefined{
- const sim=portOptic(d,port);if(sim==='empty')return;
+ const sim0=portOptic(d,port);if(sim0==='empty')return;
+ const inner=qsaInner(sim0);if(inner)return opticForSim(inner,25); /* QSA28: the SFP28 inside sets the standard */
+ const sim=sim0;
  const rate=portMaxRate(d,port)/1000;
  if(sim==='SR'&&rate<=1)return OPTICS['sfp-1g-sx'];
  if(sim==='LR'&&rate<=1)return OPTICS['sfp-1g-lx'];
@@ -188,11 +190,13 @@ export function linkBudget(b:Board,c:Cable,len:CableLength=cableLength(b,c)):Lin
  const m=mediumOfType(c.type,c.media==='fiber'?'fiber':'copper',simOptic);
  // Negotiated speed = slower end's line rate (same rule as portStat), without the per-port telemetry cost.
  const up=linkDetail(b,c).up,rates=active.map(([d,p])=>portMaxRate(d,p));
- const speed=rates.length?Math.min(...rates):1000;
+ // Twisted pair: mGig / NBASE-T negotiates down to the rate the category carries over this length (IEEE 802.3bz).
+ const cr=active.length===2?boardCopperRate(b,c,active[0][0],active[0][1],active[1][0],active[1][1]):undefined;
+ const speed=cr?cr.mbps:rates.length?Math.min(...rates):1000;
  const duplex=up?'full':'—';
  const poeEnd=c.media==='copper'?active.find(([d,p])=>d.kind==='switch'&&poePort(d,p)):undefined;
  const stats=poeEnd?[(()=>{try{return portStat(b,poeEnd[0],poeEnd[1]);}catch{return undefined;}})()]:[];
- const notes:string[]=[...len.notes],assumptions:string[]=[];
+ const notes:string[]=[...len.notes,...(cr?.downshifted&&cr.reason?[cr.reason]:[])],assumptions:string[]=[];
  const fibreMedium=m==='om3'||m==='om4'||m==='om5'||m==='os2';
  // A fibre cable to the ISP *is* the provider fibre; a copper hand-off only spans the premises cord.
  const L=len.wan&&fibreMedium?len.meters:len.premisesM;
@@ -216,5 +220,5 @@ export function linkBudget(b:Board,c:Cable,len:CableLength=cableLength(b,c)):Lin
   else if(w.access==='coax')access={kind:'coax',label:ACCESS_LABEL.coax,providerM,verdict:'pass',note:'Amplified HFC plant: distance is not the limit; the provider tier and node sharing set the rate (DOCSIS 3.1 up to ~1–10 Gb/s shared).'};
   else{const ob=gpon??optical;access={kind:w.access,label:ACCESS_LABEL[w.access],providerM,verdict:ob?.verdict??'unknown',...(ob?{marginDb:ob.marginDb}:{}),note:ob?`${ob.standard}: ${ob.lossDb} dB loss of ${ob.budgetDb} dB, margin ${ob.marginDb} dB.`:'No optical budget.'};}}
  const verdict=worst([reach.verdict,optical?.verdict??'pass',gpon?.verdict??'pass',poe?.verdict??'pass',access?.verdict==='unknown'?'pass':access?.verdict??'pass']);
- return {...(access?{access}:{}),cableId:c.id,medium:m,mediumLabel:MEDIUM_LABEL[m],...(c.type?{cableType:c.type}:{}),speedMbps:speed,duplex,reach,...(optical?{optical}:{}),...(gpon?{gpon}:{}),...(poe?{poe}:{}),...(copperNote?{copperNote}:{}),verdict,notes,assumptions:[...new Set(assumptions)],length:len,...(opt?{optic:opt}:{})};
+ return {...(access?{access}:{}),...(cr?.downshifted?{downshift:{fromMbps:cr.nominalMbps,toMbps:cr.mbps,reason:cr.reason??''}}:{}),cableId:c.id,medium:m,mediumLabel:MEDIUM_LABEL[m],...(c.type?{cableType:c.type}:{}),speedMbps:speed,duplex,reach,...(optical?{optical}:{}),...(gpon?{gpon}:{}),...(poe?{poe}:{}),...(copperNote?{copperNote}:{}),verdict,notes,assumptions:[...new Set(assumptions)],length:len,...(opt?{optic:opt}:{})};
 }
