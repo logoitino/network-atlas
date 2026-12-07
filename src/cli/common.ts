@@ -76,7 +76,7 @@ const cliNameRaw=(d:Device,p:string):string=>{
  if(f==='nvue'){const j=jackFor(d,p)?.label;if(j&&/^swp\d/.test(j))return j.split(/\s/)[0];const ps=ports(d).filter(x=>!/^(Sk|Mg|Con)/.test(x));const i=ps.indexOf(p);return i>=0?`swp${i+1}`:p.toLowerCase();}
  if(f==='eos'){const j=jackFor(d,p)?.label;if(j&&/^Et/.test(j))return j;const i=ports(d).indexOf(p);return `Ethernet${p.startsWith('Fo')?31+ports(d).filter(x=>x.startsWith('Fo')).indexOf(p):i+1}/1`;}
  if(d.kind==='server')return serverIfName(d,p);
- const j=jackFor(d,p)?.label;const n=j&&!/\s/.test(j)?j:legacyName(d,p);
+ const j0=jackFor(d,p)?.label;const j=j0&&/^Serial\d/.test(j0)?j0.split(' · ')[0]:j0;/* module jacks: "Serial0/1/0 · Smart Serial" → Serial0/1/0 */const n=j&&!/\s/.test(j)?j:legacyName(d,p);
  if(/\s/.test(n)){
 
   const i=Math.max(0,ports(d).indexOf(p));

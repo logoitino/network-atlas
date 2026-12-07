@@ -31,21 +31,22 @@ test('import: devices mapped (exact/substituted), links re-cabled, configs repla
  assert.equal(parseBoard(serializeBoard(board)).devices.length,board.devices.length,'board round-trips through our own save format');
  const dev=(n:string)=>report.devices.find(d=>d.name===n)!;
  assert.equal(dev('R1').match,'substituted');assert.match(dev('R1').model,/C8300/);assert.match(dev('SW1').model,/C9200L/);assert.equal(dev('PC0').match,'exact');assert.match(dev('ISP Cloud').model,/ISP/);
- // cables: 6 Ethernet links placed, the serial link dropped with the registry reason
- assert.equal(board.cables.length,6);const ser=report.cables.find(c=>/Serial/.test(c.from))!;assert.equal(ser.status,'dropped');assert.match(ser.note!,/not simulated/i);
+ // cables: 6 Ethernet links + the serial link as V.35 on a C8300 + NIM-2T, DCE on PT's DCE (FROM) end
+ assert.equal(board.cables.length,7);const ser=board.cables.find(c=>c.type==='serial-v35')!;assert.ok(ser,'serial link kept');
+ const R1d=board.devices.find(d=>d.name==='R1')!;assert.equal((ser.dce==='a'?ser.a:ser.b).device,R1d.id,'R1 is the DCE');assert.ok((R1d.hw as {modules?:{model:string}[]}).modules?.some(m=>m.model==='NIM-2T'));
  // access ports keep their numbering; the 2960 copper uplink lands on a free copper port, and is reported
  const sw=board.devices.find(d=>d.name==='SW1')!,pc0=board.devices.find(d=>d.name==='PC0')!;
  const c=board.cables.find(x=>[x.a.device,x.b.device].includes(pc0.id))!;assert.equal(c.a.device===sw.id?c.a.port:c.b.port,'Cu1','Fa0/1 → Gi1/0/1');
  assert.ok(report.ports.some(p=>p.device==='SW1'&&p.from==='GigabitEthernet0/1'&&/GigabitEthernet1\/0\/\d+/.test(p.to)));
  // config replay: R1 addressing / DHCP / static route applied; EIGRP + serial lines reported with the registry message
  const r1=report.config.find(x=>x.device==='R1')!;assert.ok(r1.applied>=15);
- assert.ok(r1.notSimulated.some(x=>/interface Serial/.test(x.line)&&/Not simulated in Network Atlas: Serial/.test(x.reason)));
- assert.ok(r1.notSimulated.some(x=>/clock rate/.test(x.line)&&/inside "interface Serial0\/0\/0"/.test(x.reason)),'sub-lines inherit the block reason');
+ assert.equal(r1.notSimulated.length,0,JSON.stringify(r1.notSimulated));
  assert.ok(!r1.notSimulated.some(x=>/eigrp/.test(x.line)),'EIGRP is simulated now: applied');
  assert.ok(r1.notSimulated.every(x=>!/^ ?(description|ip address 192|default-router)/.test(x.line.trim())),'supported lines are applied');
  const R1=board.devices.find(d=>d.name==='R1')!;assert.match(runningConfig(R1),/ip route 0\.0\.0\.0 0\.0\.0\.0 203\.0\.113\.1/);assert.equal((R1.net as {saved?:boolean}).saved,true,'written to startup');
  // the imported network works: PC0 reaches its gateway, the switch SVI and the server
  for(const ip of ['192.168.10.1','192.168.10.2','192.168.10.20'])assert.ok(ping(board,'PC0',ip),ip);
+ assert.ok(ping(board,'R1','10.0.0.2'),'serial link up: DCE clock replayed on R1');
  assert.match(report.banner,/^Imported from Packet Tracer — \d+ notes?$/);assert.ok(report.notes.some(n=>/Canvas drawings not imported/.test(n)));
  assert.equal(board.notes?.[0].text,'Branch lab — default route to the ISP');
 });
@@ -72,14 +73,14 @@ test('activity (.pka XML): only the network is read; assessment and locks are re
 test('model and cable maps',()=>{
  assert.equal(mapPtModel('Switch','2960-24TT').modelKey,'c9200l-24p-4x');assert.equal(mapPtModel('MultiLayerSwitch','3560-24PS').modelKey,'c9300-48p');
  assert.equal(mapPtModel('Router','ISR4331').modelKey,'c8300-2n2s-4t2x');assert.equal(mapPtModel('Pc','PC-PT').match,'exact');assert.equal(mapPtModel('Sniffer','Sniffer').match,'unsupported');
- assert.equal(mapPtCable('eStraightThrough').type,'cat6-ethernet');assert.equal(mapPtCable('eFiber').type,'om4-lc-lc');assert.equal(mapPtCable('eSerialDCE').status,'dropped');assert.equal(mapPtCable('eConsole').type,'console-rollover');
+ assert.equal(mapPtCable('eStraightThrough').type,'cat6-ethernet');assert.equal(mapPtCable('eFiber').type,'om4-lc-lc');assert.equal(mapPtCable('eSerialDCE').type,'serial-v35');assert.equal(mapPtCable('eSerialDTE').dceFrom,false);assert.equal(mapPtCable('ePhone').status,'dropped');assert.equal(mapPtCable('eConsole').type,'console-rollover');
 });
 
 test('feature registry: one source of truth (export, PortSettings, CLI message)',()=>{
  const st=(id:string)=>FEATURES.find(f=>f.id===id)!.status;
- assert.equal(st('rf'),'simulated');assert.equal(st('fwha'),'simulated');assert.equal(st('qos'),'partial');
+ assert.equal(st('rf'),'simulated');assert.equal(st('fwha'),'simulated');assert.equal(st('qos'),'simulated');assert.equal(st('nbar'),'partial');
  for(const id of ['vpn','ips','mlag','vxlan','dtp'])assert.ok(FEATURES.some(f=>f.id===id),id);
- assert.match(notSimulatedMessage('interface Serial0/0/0')!,/^% Not simulated in Network Atlas: Serial/);assert.match(notSimulatedMessage('aaa new-model')!,/AAA/);assert.equal(notSimulatedMessage('router ospf 1'),undefined);assert.equal(notSimulatedMessage('router eigrp 10'),undefined);
+ assert.equal(notSimulatedMessage('interface Serial0/1/0'),undefined);assert.equal(notSimulatedMessage('aaa new-model'),undefined);assert.match(notSimulatedMessage(' encapsulation frame-relay')!,/^% Not simulated in Network Atlas: Frame Relay/);assert.match(notSimulatedMessage(' dot1x pae authenticator')!,/802\.1X/);assert.equal(notSimulatedMessage('router ospf 1'),undefined);assert.equal(notSimulatedMessage('router eigrp 10'),undefined);
  assert.ok(!limitationLines().some(l=>/first-hop|HSRP|high availability|roaming/i.test(l)),'nothing simulated is listed as a limitation');
  assert.match(statusLine('l2'),/simulated in Network Atlas\.$/);
 });
@@ -89,7 +90,7 @@ test('File menu items: PT XML import/export present; .pkt/.pka disabled (no deco
  const im=interopMenu('import',ctx),ex=interopMenu('export',ctx);const lab=(xs:typeof im)=>xs.filter(x=>x!=='-').map(x=>(x as {label:string;disabled?:boolean}));
  assert.ok(lab(im).some(x=>/Packet Tracer XML/.test(x.label)&&!x.disabled));assert.ok(lab(ex).some(x=>/Packet Tracer XML/.test(x.label)&&!x.disabled));
  assert.ok(lab(im).some(x=>/\.pkt/.test(x.label)&&x.disabled)&&lab(ex).some(x=>/\.pkt/.test(x.label)&&x.disabled),'encrypted formats are placeholders only');
- assert.match(summary(importPtXml(fx('branch-lab.xml')).report),/devices \(\d+ substituted\), \d+ links \(1 dropped\), \d+ config lines applied/);
+ assert.match(summary(importPtXml(fx('branch-lab.xml')).report),/devices \(\d+ substituted\), 7 links, \d+ config lines applied/);
 });
 
 test('CLI replay coverage of our own exports: every planner tier re-imports with ≥ 99 % of config lines applied',()=>{

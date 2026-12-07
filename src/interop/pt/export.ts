@@ -1,7 +1,7 @@
 /* Network Atlas board → Packet Tracer XML: only what Packet Tracer can represent, plus the list of what was dropped
    (optics, racks/PDUs/power, data-center floor, sites, vendor configs PT cannot run, features PT lacks). */
-import {at,type Board,type Device} from '../../board.ts';
-import {flavorOf} from '../../cli/common.ts';
+import {at,ports,type Board,type Device} from '../../board.ts';
+import {flavorOf,longIf} from '../../cli/common.ts';
 import {runningConfig} from '../../cli/ios.ts';
 import {hostAddressOf} from '../../net/topology.ts';
 import {FEATURES} from '../../features.ts';
@@ -23,7 +23,9 @@ function changedConfig(d:Device):string[]{
  const n=(d.net??{}) as {enableSecret?:string;users?:{name:string;secret?:string}[]};
  const plain=(l:string)=>{const e=l.match(/^enable secret \d+ \S+$/);if(e&&n.enableSecret&&!/^\$/.test(n.enableSecret))return `enable secret ${n.enableSecret}`;
   const u=l.match(/^username (\S+)(.*) secret \d+ \S+$/);const x=u&&(n.users??[]).find(y=>y.name===u[1]);return x?.secret&&!/^\$/.test(x.secret)?`username ${u![1]}${u![2]} secret ${x.secret}`:l;};
- return blocks(runningConfig(d)).filter(b=>/^hostname /.test(b[0])||!fac.has(b.join('\n'))).flat().map(plain);
+ // serial ports carry PT names (Serial0/1/N) in the exported config too
+ const se=ports(d).filter(p=>/^Se\d+$/.test(p)).map(p=>[new RegExp(`\\b${longIf(d,p).replace(/[/.]/g,'\\$&')}\\b`,'g'),ptPortName(d,p)] as const);
+ return blocks(runningConfig(d)).filter(b=>/^hostname /.test(b[0])||!fac.has(b.join('\n'))).flat().map(plain).map(l=>se.reduce((x,[re,to])=>x.replace(re,to),l));
 }
 export function exportPtXml(b:Board,o:{version?:string;activity?:boolean}={}):ExportResult{
  const dropped:string[]=[],out:PtDevice[]=[],names=new Map<string,string>();
@@ -52,6 +54,8 @@ export function exportPtXml(b:Board,o:{version?:string;activity?:boolean}={}):Ex
  if(collapsed)dropped.push(`${collapsed} structured-cabling run(s) through patch panels exported as direct links (panels and riser cables are not in PT)`);
  for(const c of cables){const a=at(b,c.a.device),z=at(b,c.b.device);if(!a||!z||!names.has(a.id)||!names.has(z.id)){continue;}
   const like=(x:Device)=>['switch'].includes(x.kind)?'sw':['router','firewall'].includes(x.kind)?'rt':'host';const cb=ptCableFor(c.type,c.media,like(a)===like(z));if(cb.note)dropped.push(`${a.name} ⇄ ${z.name}: ${cb.note}`);
+  const dceB=cb.pt==='eSerialDCE'&&(c as {dce?:string}).dce!=='a';// PT: the FROM end of an eSerialDCE cable is the DCE
+  if(dceB){links.push({from:z.name,fromPort:ptPortName(z,c.b.port),to:a.name,toPort:ptPortName(a,c.a.port),cable:cb.pt,...(c.type?{atlasCable:c.type}:{})});continue;}
   links.push({from:a.name,fromPort:ptPortName(a,c.a.port),to:z.name,toPort:ptPortName(z,c.b.port),cable:cb.pt,...(c.type?{atlasCable:c.type}:{})});}
  const lost=cables.filter(c=>!names.has(c.a.device)||!names.has(c.b.device)).length;if(lost)dropped.push(`${lost} cable(s) to devices Packet Tracer cannot hold`);
  if((b.serviceCables??[]).length)dropped.push(`${b.serviceCables!.length} console / power cable(s) (service plane)`);

@@ -49,7 +49,8 @@ test('mastery is monotonic: more progress never lowers a score; shown answers lo
   for(const s of SKILL_IDS){assert.ok(a[s].score>=before[s].score-1e-9,`${s} dropped after improving ${id}`);assert.ok(a[s].level>=before[s].level,`${s} level dropped`);assert.ok(a[s].done>=before[s].done);
    assert.ok(w[s].score<=before[s].score+1e-9,`${s} rose after showing an answer`);}
  }
- const clean=mastery(done(['vlans-access','trunk-native','router-on-a-stick','ts-trunk-vlans'])),cheat=mastery(done(['vlans-access','trunk-native','router-on-a-stick','ts-trunk-vlans'],{answersShown:2}));
+ const VL=Object.entries(EXERCISE_SKILLS).filter(([,k])=>k.includes('vlans')).map(([id])=>id).filter(id=>EXERCISES.some(e=>e.id===id));
+ const clean=mastery(done(VL)),cheat=mastery(done(VL,{answersShown:2}));
  assert.ok(cheat.vlans.score<clean.vlans.score);assert.equal(clean.vlans.level,3);assert.ok(cheat.vlans.level<3);
 });
 test('adaptive hints escalate with failed checks',()=>{

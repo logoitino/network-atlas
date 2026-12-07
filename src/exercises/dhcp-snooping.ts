@@ -1,6 +1,6 @@
 import type {Exercise} from './types.ts';
 import {board,dev,host,wire,pass,fail,problems,runCfg,hostOut,type ExerciseModule} from './kit.ts';
-/** requires: DHCP snooping in the IOS CLI + engine (ip dhcp snooping [vlan], trust, untrusted ports drop OFFERs) — v34 engine work. */
+import {createNetRuntime} from '../net/engine.ts';
 const LAN='255.255.255.0';
 export const exercise:Exercise={
  id:'dhcp-snooping',title:'Stop a rogue DHCP server with DHCP snooping',level:'Advanced',track:'Services',minutes:15,
@@ -21,7 +21,8 @@ export const exercise:Exercise={
    check:({board:b})=>/interface GigabitEthernet1\/0\/24[^!]*ip dhcp snooping trust/.test(runCfg(b,'sw1'))?pass():fail('GigabitEthernet1/0/24 is not trusted.'),hint:'interface GigabitEthernet1/0/24 → ip dhcp snooping trust.',
    solution:[{device:'sw1',mode:'cli',lines:['configure terminal','interface GigabitEthernet1/0/24','ip dhcp snooping trust','end']}],focus:{device:'sw1',port:'Cu24'}},
   {id:'lease',title:'Renew PC1 and confirm it leases from R1 (10.0.10.0/24)',why:'The rogue router\'s OFFERs are now dropped on Gi1/0/5.',
-   check:({board:b})=>/10\.0\.10\.\d+/.test(hostOut(b,'pc1','ipconfig /renew'))?pass():fail('PC1 does not get a 10.0.10.x address yet.'),hint:'ipconfig /renew; show ip dhcp snooping binding on SW1.',
+   check:({board:b})=>{const lease=/10\.0\.10\.\d+/.test(hostOut(b,'pc1','ipconfig /renew'));const rt=createNetRuntime();let bd=b;try{bd=rt.dhcpRenew(b,'pc1').board;}catch{/* no server */}const bind=(rt.snoopBindings?.(bd,'sw1')??[]).length>0;
+    return problems([!lease&&'PC1 does not get a 10.0.10.x address yet.',!bind&&'SW1 has no DHCP snooping binding for PC1 yet — snooping must be on and the uplink trusted.']);},hint:'ipconfig /renew; show ip dhcp snooping binding on SW1.',
    solution:[{device:'pc1',mode:'host',lines:['ipconfig /renew']}],focus:{device:'pc1'}},
  ],
  debrief:'Only the trusted uplink may answer DHCP now; find the rogue by its MAC (show mac address-table) and remove it.',

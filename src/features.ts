@@ -14,21 +14,24 @@ export const FEATURES:Feature[]=[
  {id:'phys',area:'Physical',feature:'Link state, cable/optic compatibility, reach and loss budgets, speed per optic',status:'simulated',detail:'A link comes up only with a compatible cable and matching optics within reach; the port runs at the optic/cable speed.',pt:true},
  {id:'poe',area:'Physical',feature:'PoE budgets and powered-device classes',status:'simulated',detail:'Per-port class/watts from model data; switch budget, cable voltage drop and power-cycling.'},
  {id:'power',area:'Facilities',feature:'Rack power (A/B feeds, PSUs, PDUs), thermal headroom and DCIM',status:'simulated',detail:'Typical/maximum draw from datasheets or illustrative estimates.'},
- {id:'serial',area:'Physical',feature:'Serial WAN links (PPP / HDLC / Frame Relay)',status:'not-simulated',detail:'No serial interfaces on the modelled devices; WAN links use Ethernet or fibre hand-offs.',cli:[/^interface (serial|se)\d/i,/^\s*encapsulation (ppp|hdlc|frame-relay)/i,/^\s*clock rate\b/i],pt:true},
+ {id:'serial',area:'Physical',feature:'Serial WAN links (HDLC / PPP with PAP/CHAP, DCE clocking)',status:'simulated',detail:'C8300 with a NIM-2T module and a V.35 cable: the DCE end needs `clock rate`; encapsulation and PPP authentication must match.',pt:true},
  // ---- switching
+ {id:'frame-relay',area:'Physical',feature:'Frame Relay',status:'not-simulated',detail:'Use point-to-point serial (HDLC/PPP) or Ethernet WAN hand-offs.',cli:[/^\s*encapsulation frame-relay/i,/^\s*frame-relay\b/i],pt:true},
+ {id:'pppoe',area:'Routing',feature:'PPPoE client (dialer interfaces)',status:'simulated',detail:'',pt:true},
  {id:'l2',area:'Switching',feature:'VLANs, 802.1Q trunks, STP/RSTP (root, blocking), LACP EtherChannel',status:'simulated',detail:'Frames follow trunks/access ports; loops are blocked by STP; bundles need matching LACP.',pt:true},
+ {id:'vtp',area:'Switching',feature:'VTP, MST and SPAN',status:'simulated',detail:'VTP server/client/transparent with revision numbers; MST instances; SPAN mirror sessions.',pt:true},
  {id:'dtp',area:'Switching',feature:'DTP trunk negotiation (dynamic auto/desirable)',status:'simulated',detail:'Dynamic modes negotiate a trunk or stay access like IOS.',pt:true},
  {id:'mlag',area:'Switching',feature:'MLAG / vPC / StackWise Virtual / Virtual Chassis',status:'simulated',detail:'Peer links, domain IDs and reload rules are modelled; forwarding follows the active members.'},
  {id:'vxlan',area:'Switching',feature:'VXLAN / EVPN overlays',status:'simulated',detail:'VNI-to-VLAN mapping and EVPN routes on EOS / NX-OS fabrics.'},
  {id:'dot1x',area:'Security',feature:'802.1X wired port authentication',status:'not-simulated',detail:'Ports are authorised as soon as the link is up.',cli:[/^\s*dot1x\b/i,/^\s*authentication port-control/i],pt:true},
- {id:'dhcp-snooping',area:'Security',feature:'DHCP snooping / DAI / IP Source Guard',status:'not-simulated',detail:'Rogue DHCP is a fault you can inject; snooping itself is not modelled.',cli:[/^ip dhcp snooping\b/i,/^ip arp inspection\b/i,/^\s*ip verify source\b/i],pt:true},
+ {id:'dhcp-snooping',area:'Security',feature:'DHCP snooping / DAI / IP Source Guard',status:'simulated',detail:'Trusted ports, binding table, rogue-server drops and ARP/IP validation.',pt:true},
  // ---- routing
  {id:'l3',area:'Routing',feature:'Static routes, OSPFv2, eBGP/iBGP, ECMP, inter-VLAN routing (SVIs, router-on-a-stick)',status:'simulated',detail:'Routing tables are computed from the configuration; equal-cost paths are load-shared.',pt:true},
  {id:'fhrp',area:'Routing',feature:'First-hop redundancy (HSRP / VRRP)',status:'simulated',detail:'The highest-priority live router owns the virtual gateway address; it moves when that router or its interface fails.',pt:true},
  {id:'eigrp',area:'Routing',feature:'EIGRP (classic and named mode)',status:'simulated',detail:'DUAL steady state: composite metric, successors and feasible successors, variance.',pt:true},
  {id:'rip',area:'Routing',feature:'RIP v1/v2',status:'simulated',detail:'Hop count, timers, split horizon, auto-summary.',pt:true},
- {id:'ospfv3',area:'Routing',feature:'IPv6 (addressing, SLAAC, OSPFv3, RIPng, EIGRPv6, DHCPv6)',status:'partial',detail:'Being added: the CLI accepts the IPv6 commands and the routing engines are address-family neutral; check `show ipv6 route` before relying on IPv6 paths.',cli:[/^ipv6 /i,/^\s*ipv6 /i,/^router ospfv3\b/i,/^ipv6 router\b/i],pt:true},
- {id:'redist',area:'Routing',feature:'Route redistribution between protocols',status:'partial',detail:'RIP and EIGRP take redistributed routes; other combinations may keep their own routes — check `show ip route`.',cli:[/^\s*redistribute\b/i],pt:true},
+ {id:'ospfv3',area:'Routing',feature:'IPv6 (addressing, SLAAC, DHCPv6, OSPFv3, RIPng, EIGRPv6, IPv6 ACLs)',status:'simulated',detail:'',pt:true},
+ {id:'redist',area:'Routing',feature:'Route redistribution between protocols',status:'simulated',detail:'Routes move between static, connected, RIP, EIGRP, OSPF and BGP with seed metrics.',pt:true},
  {id:'mcast',area:'Routing',feature:'Multicast routing (PIM, IGMP snooping effects)',status:'not-simulated',detail:'',cli:[/^ip multicast-routing\b/i,/^\s*ip pim\b/i,/^\s*ip igmp\b/i]},
  // ---- security
  {id:'nat',area:'Security',feature:'NAT/PAT (static, dynamic pools, port forwards)',status:'simulated',detail:'',pt:true},
@@ -36,18 +39,19 @@ export const FEATURES:Feature[]=[
  {id:'fwha',area:'Security',feature:'Firewall high availability (active/passive, session pickup)',status:'simulated',detail:'FortiOS FGCP, PAN-OS HA and UniFi Shadow Mode: only the active member forwards; sessions survive failover with pickup.'},
  {id:'vpn',area:'Security',feature:'VPN (IPsec VTI / policy-based, WireGuard, GRE)',status:'simulated',detail:'IKE/ESP proposals, PSK, selectors and MTU/MSS decide whether the tunnel comes up.',pt:true},
  {id:'ips',area:'Security',feature:'IPS / IDS',status:'partial',detail:'Signature matching per flow on FortiOS, PAN-OS and UniFi; IOS `ip ips` is not modelled.',cli:[/^ip ips\b/i,/^\s*ip ips\b/i],pt:true},
- {id:'aaa',area:'Security',feature:'AAA with RADIUS / TACACS+',status:'not-simulated',detail:'Local users, enable secret and SSH/Telnet are simulated; external AAA servers are not.',cli:[/^aaa new-model\b/i,/^aaa (authentication|authorization|accounting)\b/i,/^(radius|tacacs)[ -]server\b/i],pt:true},
+ {id:'aaa',area:'Security',feature:'AAA with RADIUS / TACACS+',status:'simulated',detail:'Login through a RADIUS/TACACS+ server with local fallback.',pt:true},
  // ---- services
  {id:'svc',area:'Services',feature:'DHCP (pools, relay), DNS, NTP, syslog, SNMP, SSH/Telnet, HTTP(S)',status:'simulated',detail:'DHCP leases, DNS answers and HTTP sessions are simulated; SNMP/syslog are reachability and counters, not full protocol exchanges.',pt:true},
- {id:'email',area:'Services',feature:'E-mail (SMTP/POP3) servers and clients',status:'not-simulated',detail:'',pt:true},
- {id:'ftp',area:'Services',feature:'FTP / TFTP file transfer',status:'partial',detail:'IOS `copy` and server flags; host FTP/TFTP clients are not modelled.',pt:true},
+ {id:'email',area:'Services',feature:'E-mail (SMTP/POP3) servers and clients',status:'simulated',detail:'',pt:true},
+ {id:'ftp',area:'Services',feature:'FTP / TFTP file transfer',status:'simulated',detail:'IOS `copy`, server accounts and host FTP/TFTP clients.',pt:true},
  // ---- wireless
  {id:'wifi',area:'Wireless',feature:'Wi-Fi association, SSID → VLAN, WPA2/WPA3-PSK',status:'simulated',detail:'Clients join an AP broadcasting the SSID with the right passphrase and land in its VLAN.',pt:true},
  {id:'rf',area:'Wireless',feature:'Wi-Fi RF (RSSI through walls, interference, DFS) and roaming (802.11r/k/v)',status:'simulated',detail:'Signal from distance and walls, co-channel airtime and roaming times; not a full RF survey — confirm coverage on site.'},
  {id:'wpa-ent',area:'Wireless',feature:'WPA2/WPA3-Enterprise (802.1X on Wi-Fi)',status:'not-simulated',detail:'Use WPA2/WPA3-Personal in the lab.',pt:true},
  // ---- performance
+ {id:'nbar',area:'Performance',feature:'NBAR application recognition',status:'partial',detail:'Common protocols by port; deep application signatures are not modelled.',cli:[/^\s*match protocol\b/i,/^\s*ip nbar\b/i]},
  {id:'traffic',area:'Performance',feature:'Throughput and link utilisation',status:'partial',detail:'Flow-level estimates over the computed paths; no packet-level TCP dynamics.'},
- {id:'qos',area:'Performance',feature:'QoS (DSCP marking, queueing, policing)',status:'partial',detail:'RoCE PFC/ECN, CoPP and storm control are modelled; MQC class/policy maps are accepted for study but do not queue or mark traffic.',cli:[/^class-map\b/i,/^policy-map\b/i,/^\s*service-policy\b/i]},
+ {id:'qos',area:'Performance',feature:'QoS (MQC class/policy maps, DSCP marking, queueing, policing)',status:'simulated',detail:'MQC classification by ACL/DSCP, marking, policing and queueing; NBAR application recognition is partial.',pt:true},
 ];
 
 const byId=new Map(FEATURES.map(f=>[f.id,f]));

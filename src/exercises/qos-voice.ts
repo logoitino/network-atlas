@@ -1,6 +1,5 @@
 import type {Exercise} from './types.ts';
 import {board,dev,host,wire,pass,fail,problems,runCfg,type ExerciseModule} from './kit.ts';
-/** requires: MQC QoS in the IOS CLI (class-map / policy-map / priority / service-policy) rendered in running-config — v34 engine work. */
 const LAN='255.255.255.0',P30='255.255.255.252';
 export const exercise:Exercise={
  id:'qos-voice',title:'QoS: give voice priority on the WAN',level:'Advanced',track:'Traffic',minutes:12,

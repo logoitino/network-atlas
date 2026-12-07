@@ -1,6 +1,5 @@
 import type {Exercise} from './types.ts';
 import {board,dev,host,wire,pass,fail,problems,runCfg,hostOut,type ExerciseModule} from './kit.ts';
-/** requires: IPv6 on IOS (ipv6 unicast-routing, interface ipv6 address, RA/SLAAC, ipv6 dhcp pool stateless) + host SLAAC in ipconfig — v34 engine work. */
 export const exercise:Exercise={
  id:'ipv6-slaac',title:'IPv6 with SLAAC and stateless DHCPv6',level:'Core',track:'Services',minutes:15,
  summary:'Give the LAN an IPv6 prefix. PC1 builds its own address from the router\'s advertisements (SLAAC) and learns its DNS server from stateless DHCPv6.',

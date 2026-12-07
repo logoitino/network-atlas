@@ -1,6 +1,6 @@
 import type {Exercise} from './types.ts';
-import {board,dev,host,wire,pass,fail,problems,runCfg,net,type ExerciseModule} from './kit.ts';
-/** requires: VTP in the IOS CLI + engine (vtp domain/mode/password, VLAN propagation over trunks) — v34 engine work. */
+import {board,dev,host,wire,pass,fail,problems,runCfg,type ExerciseModule} from './kit.ts';
+import {createNetRuntime} from '../net/engine.ts';
 export const exercise:Exercise={
  id:'vtp-basics',title:'VTP: one place to create VLANs',level:'Advanced',track:'Switching',minutes:12,
  summary:'Make SW1 the VTP server and SW2 a client in domain LAB, then create VLAN 30 once on SW1 and watch SW2 learn it over the trunk.',
@@ -16,7 +16,7 @@ export const exercise:Exercise={
    check:({board:b})=>{const t=runCfg(b,'sw2');return problems([!/vtp domain LAB/.test(t)&&'SW2 is not in VTP domain LAB.',!/vtp mode client/.test(t)&&'SW2 is not a VTP client.']);},
    hint:'vtp domain LAB → vtp mode client → vtp password Str0ng!Lab.',solution:[{device:'sw2',mode:'cli',lines:['configure terminal','vtp domain LAB','vtp mode client','vtp password Str0ng!Lab','end']}],focus:{device:'sw2'}},
   {id:'vlan',title:'Create VLAN 30 named SALES on SW1 and confirm SW2 learned it',why:'One change on the server reaches every client — no typing VLANs on each switch.',
-   check:({board:b})=>(net(b,'sw2').vlans as Record<string,string>|undefined)?.['30']?pass():fail('SW2 does not have VLAN 30 yet.'),hint:'vlan 30 → name SALES on SW1; show vtp status / show vlan brief on SW2.',
+   check:({board:b})=>{const v=createNetRuntime().vtpStatus?.(b,'sw2');return v?.vlans?.['30']?pass(`SW2 learned VLAN 30 (${v.vlans['30']}) at revision ${v.revision}`):fail(`SW2 does not have VLAN 30 yet${v?.problem?` — ${v.problem}`:''}.`);},hint:'vlan 30 → name SALES on SW1; show vtp status / show vlan brief on SW2.',
    solution:[{device:'sw1',mode:'cli',lines:['configure terminal','vlan 30','name SALES','end']},{device:'sw2',mode:'cli',lines:['show vlan brief']}],focus:{device:'sw2'}},
  ],
  debrief:'SW2 learned VLAN 30 from SW1 over the trunk. In production many teams use VTP transparent (or v3 with a primary server) to avoid revision-number accidents.',

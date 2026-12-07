@@ -4,11 +4,12 @@ import type {NetConfig,NetRuntime,SimEvent} from '../net/types';
 import {okIp,okMask} from './ConfigTab';
 import {WebBrowser} from './WebBrowser';
 import './wifi-app.css';
+import {mailAccount,setMailAccount,sendMail,receiveMail,inboxOf,deleteMail,type MailAccount} from '../net/mailClient';
 import {hostPrompt,hasWifiNic,wifiScan,wifiConnect,wifiForget,wifiStatus} from '../hostShell';
 
 /** Packet Tracer-style Desktop tab for end devices: IP Configuration, Wi-Fi (wireless clients), Command Prompt / Terminal, Web Browser. */
 export function DesktopTab({board,device,rt,onNet,onBoard,run,onEvents}:{board:Board;device:Device;rt?:NetRuntime;onNet:(net:NetConfig,msg:string)=>void;onBoard:(b:Board,msg:string)=>void;run?:(line:string)=>{board:Board;output:string;events?:SimEvent[]};onEvents?:(e:SimEvent[],label:string,meta?:import('./SimPanel').AppMeta)=>void}){
- const [app,setApp]=useState<'ip'|'wifi'|'cmd'|'web'>('ip');
+ const [app,setApp]=useState<'ip'|'wifi'|'cmd'|'web'|'mail'>('ip');
  const wifi=hasWifiNic(device);
  const linux=device.kind==='server';
  return <section className="desktop-tab" aria-label="Desktop">
@@ -17,8 +18,9 @@ export function DesktopTab({board,device,rt,onNet,onBoard,run,onEvents}:{board:B
    {wifi&&<button role="tab" aria-selected={app==='wifi'} onClick={()=>setApp('wifi')}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19h.01M8.5 15.5a5 5 0 0 1 7 0M5 12a10 10 0 0 1 14 0M2 8.5a15 15 0 0 1 20 0" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round"/></svg>Wi-Fi</button>}
    <button role="tab" aria-selected={app==='cmd'} onClick={()=>setApp('cmd')}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4zM7 10l3 2-3 2M12 15h5" fill="none" stroke="currentColor" strokeWidth="1.7"/></svg>{linux?'Terminal':'Command Prompt'}</button>
    <button role="tab" aria-selected={app==='web'} onClick={()=>setApp('web')}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18" fill="none" stroke="currentColor" strokeWidth="1.7"/></svg>Web Browser</button>
+   {device.kind!=='server'&&<button role="tab" aria-selected={app==='mail'} onClick={()=>setApp('mail')}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18v12H3zM3 7l9 6 9-6" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round"/></svg>Email</button>}
   </div>
-  {app==='wifi'&&wifi?<WifiApp board={board} device={device} rt={rt} onBoard={onBoard} onEvents={onEvents}/>:app==='web'&&rt?<WebBrowser board={board} device={device} rt={rt} onEvents={onEvents}/>:app==='ip'?<IpConfig board={board} device={device} rt={rt} onNet={onNet} onBoard={onBoard} onEvents={onEvents}/>:<Prompt key={device.id} device={device} run={run} onBoard={onBoard} onEvents={onEvents} linux={linux}/>}
+  {app==='mail'?<EmailApp board={board} device={device} rt={rt} onBoard={onBoard} onEvents={onEvents}/>:app==='wifi'&&wifi?<WifiApp board={board} device={device} rt={rt} onBoard={onBoard} onEvents={onEvents}/>:app==='web'&&rt?<WebBrowser board={board} device={device} rt={rt} onEvents={onEvents}/>:app==='ip'?<IpConfig board={board} device={device} rt={rt} onNet={onNet} onBoard={onBoard} onEvents={onEvents}/>:<Prompt key={device.id} device={device} run={run} onBoard={onBoard} onEvents={onEvents} linux={linux}/>}
  </section>;
 }
 
@@ -41,6 +43,31 @@ function WifiApp({board,device,rt,onBoard,onEvents}:{board:Board;device:Device;r
      <button type="submit" className="primary">Connect</button></form>}
    </li>):<li className="fine">No networks in range — no powered access point is broadcasting an SSID yet.</li>}
   </ul>
+  {msg&&<p className="fine" role="status">{msg}</p>}
+ </div>;
+}
+
+/** Email app (like Packet Tracer's): account settings → Compose/Send (SMTP) and Receive (POP3) with an inbox and the server's real replies. */
+function EmailApp({board,device,rt,onBoard,onEvents}:{board:Board;device:Device;rt?:NetRuntime;onBoard:(b:Board,msg:string)=>void;onEvents?:(e:SimEvent[],label:string)=>void}){
+ const acct=mailAccount(device);
+ const [view,setView]=useState<'inbox'|'compose'|'settings'>(acct?'inbox':'settings'),[msg,setMsg]=useState(''),[inbox,setInbox]=useState(()=>inboxOf(device.id)),[open,setOpen]=useState(-1);
+ const [f,setF]=useState<MailAccount>(acct??{name:'',address:'',user:'',password:'',smtp:'',pop3:''}),[c,setC]=useState({to:'',subject:'',body:''});
+ useEffect(()=>{setInbox(inboxOf(device.id));setOpen(-1);setMsg('');setF(mailAccount(device)??{name:'',address:'',user:'',password:'',smtp:'',pop3:''});},[device.id]);
+ const save=()=>{const r=setMailAccount(board,device.id,f);if(r.problem){setMsg(r.problem);return;}onBoard(r.board!,`${device.name}: mail account ${f.address}.`);setMsg('Saved.');setView('inbox');};
+ const send=()=>{if(!rt)return;const r=sendMail(board,rt,device.id,c);setMsg(r.message);if(r.events.length)onEvents?.(r.events,`SMTP ${device.name}`);if(r.ok){setC({to:'',subject:'',body:''});setView('inbox');}};
+ const recv=()=>{if(!rt)return;const r=receiveMail(board,rt,device.id);setInbox(r.inbox);setMsg(r.ok?(r.fresh?`${r.fresh} new message${r.fresh===1?'':'s'}.`:'No new messages.'):r.message);if(r.events.length)onEvents?.(r.events,`POP3 ${device.name}`);};
+ const fld=(k:keyof MailAccount,label:string,type='text')=><label key={k} className="cfg-field"><span>{label}</span><input type={type} value={f[k]??''} onChange={e=>setF({...f,[k]:e.target.value})} aria-label={label}/></label>;
+ return <div className="mail-app">
+  <div className="mail-bar"><button aria-pressed={view==='inbox'} onClick={()=>setView('inbox')} disabled={!acct}>Inbox</button><button aria-pressed={view==='compose'} onClick={()=>setView('compose')} disabled={!acct}>Compose</button><button onClick={recv} disabled={!acct}>Receive</button><button aria-pressed={view==='settings'} onClick={()=>setView('settings')}>Settings</button></div>
+  {view==='settings'&&<form className="mail-form" onSubmit={e=>{e.preventDefault();save();}}><h4>Mail account</h4>
+   {fld('name','Your name')}{fld('address','Email address')}<p className="fine">Incoming (POP3) and outgoing (SMTP) servers: an IP address or a DNS name.</p>{fld('pop3','Incoming mail server (POP3)')}{fld('smtp','Outgoing mail server (SMTP)')}{fld('user','User name')}{fld('password','Password','password')}
+   <button type="submit" className="primary">Save</button></form>}
+  {view==='compose'&&<form className="mail-form" onSubmit={e=>{e.preventDefault();send();}}><h4>New message</h4>
+   <label className="cfg-field"><span>To</span><input value={c.to} onChange={e=>setC({...c,to:e.target.value})} aria-label="To"/></label>
+   <label className="cfg-field"><span>Subject</span><input value={c.subject} onChange={e=>setC({...c,subject:e.target.value})} aria-label="Subject"/></label>
+   <textarea value={c.body} rows={5} onChange={e=>setC({...c,body:e.target.value})} aria-label="Message"/><button type="submit" className="primary">Send</button></form>}
+  {view==='inbox'&&<ul className="mail-list" aria-label="Inbox">{inbox.length?[...inbox].reverse().map((m,ri)=>{const i=inbox.length-1-ri;return <li key={i}><button className="mail-row" aria-expanded={open===i} onClick={()=>setOpen(open===i?-1:i)}><strong>{m.subject||'(no subject)'}</strong><small>{m.from}</small></button>
+   {open===i&&<div className="mail-body"><small>From {m.from} · To {m.to}</small><pre>{m.body}</pre><button onClick={()=>{setInbox(deleteMail(device.id,i));setOpen(-1);}}>Delete</button></div>}</li>;}):<li className="fine">Inbox is empty — press Receive to download new mail.</li>}</ul>}
   {msg&&<p className="fine" role="status">{msg}</p>}
  </div>;
 }

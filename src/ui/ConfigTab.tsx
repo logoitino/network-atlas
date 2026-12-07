@@ -2,7 +2,10 @@ import {useEffect,useRef,useState} from 'react';
 import {ports,type Board,type Device,type PortProfile} from '../board';
 import {realPortName} from '../references';
 import {portProfile} from '../switching';
+import type {NetRuntime} from '../net/types';
 import {ServicesForm} from './ServicesForm';
+import {ServerServices,PppoeServerForm} from './ServerServices';
+import {configurableByCli,providerOwned} from '../planner/guide';
 import {InterfacesTable} from './InterfacesTable';
 import {TemplatesForm} from './TemplatesForm';
 import {currentConfig} from '../manage';
@@ -20,17 +23,17 @@ export const isHost=(d:Device)=>(d.kind==='workstation'||d.kind==='server'||d.ki
 type Section={id:string;label:string;group:string};
 
 /** Packet Tracer-style Config tab: GUI forms that write the same config the CLI does, with the equivalent IOS commands echoed. */
-export function ConfigTab({board,device,onNet,onPatch,note,initialPort,onRunCli}:{board:Board;device:Device;onNet:(net:NetConfig,cmds:string[])=>void;onPatch:(delta:Partial<Device>,msg:string)=>void;note:(m:string)=>void;initialPort?:string;onRunCli?:(lines:string[])=>void}){
+export function ConfigTab({board,device,onNet,onPatch,note,initialPort,onRunCli,rt}:{rt?:NetRuntime;board:Board;device:Device;onNet:(net:NetConfig,cmds:string[])=>void;onPatch:(delta:Partial<Device>,msg:string)=>void;note:(m:string)=>void;initialPort?:string;onRunCli?:(lines:string[])=>void}){
  const d=device,net=d.net??{},sw=d.kind==='switch',rl=isRouterLike(d)||d.kind==='switch';
  const [showAllPorts,setShowAllPorts]=useState(false);
- const sections:Section[]=[{id:'templates',label:'Quick setup (templates)',group:'Global'},{id:'global',label:'Settings',group:'Global'},...(d.kind!=='patch'&&(d.kind as string)!=='power'?[{id:'services',label:'Access, DNS, web, time & monitoring',group:'Services'}]:[]),
+ const sections:Section[]=[{id:'templates',label:'Quick setup (templates)',group:'Global'},{id:'global',label:'Settings',group:'Global'},...(d.kind==='server'?[{id:'srv',label:'Server services (HTTP, DHCP, DNS, FTP…)',group:'Services'}]:[]),...(d.kind!=='patch'&&(d.kind as string)!=='power'&&d.kind!=='server'?[{id:'services',label:'Access, DNS, web, time & monitoring',group:'Services'}]:[]),...((d.kind==='router'||d.kind==='firewall')&&(Boolean(net.pppoeServer)||providerOwned(d)&&!configurableByCli(d))?[{id:'pppoe',label:'PPPoE server (provider)',group:'Services'}]:[]),
   ...(rl?[{id:'static',label:'Static',group:'Routing'},{id:'ospf',label:'OSPF',group:'Routing'},{id:'dhcp',label:'DHCP pools',group:'Services'},{id:'acl',label:'Access lists',group:'Security'},{id:'nat',label:'NAT',group:'Security'}]:[]),
   ...(sw?[{id:'vlans',label:'VLAN database',group:'Switching'}]:[]),
   ...(ports(d).length>1?[{id:'interfaces',label:`All interfaces (${ports(d).length})`,group:'Interface'}]:[]),
   ...ports(d).filter(p=>showAllPorts||ports(d).length<=12||p===initialPort||Boolean(cableAt(board,{device:d.id,port:p}))||Boolean(net.ifaces?.[p]?.ip||net.ifaces?.[p]?.description||net.ifaces?.[p]?.sub)).map(p=>({id:'if:'+p,label:realPortName(d,p).replace(/^TenGigabitEthernet/,'Te').replace(/^TwentyFiveGigE/,'Twe').replace(/^HundredGigE/,'Hu').replace(/^GigabitEthernet/,'Gi').replace(/^Ethernet/,'Eth'),group:'Interface'})),
   ...(sw?Object.keys(net.svis??{}).map(v=>({id:'svi:'+v,label:`Vlan${v}`,group:'Interface'})):[]),
  ];
- const [sec,setSec]=useState(initialPort?'if:'+initialPort:'global');
+ const [sec,setSec]=useState(initialPort?'if:'+initialPort:d.kind==='server'?'srv':'global');
  const [log,setLog]=useState<string[]>([]);
  const logRef=useRef<HTMLPreElement>(null);
  useEffect(()=>{if(initialPort)setSec('if:'+initialPort);},[initialPort]);
@@ -46,6 +49,8 @@ export function ConfigTab({board,device,onNet,onPatch,note,initialPort,onRunCli}
    {cur==='templates'&&<TemplatesForm device={d} onRunCli={lines=>onRunCli?onRunCli(lines):note('Open the CLI to run these commands.')}/>}
    {cur==='interfaces'&&<InterfacesTable board={board} device={d} onOpen={p=>setSec('if:'+p)} onRunCli={lines=>onRunCli?onRunCli(lines):note('Open the CLI to run these commands.')}/>}
    {cur==='services'&&<ServicesForm device={d} apply={apply} note={note}/>}
+   {cur==='srv'&&<ServerServices board={board} device={d} rt={rt} apply={apply} note={note}/>}
+   {cur==='pppoe'&&<PppoeServerForm net={net} apply={apply} note={note}/>}
    {cur==='static'&&<StaticForm net={net} apply={apply} note={note}/>}
    {cur==='ospf'&&<OspfForm net={net} apply={apply} note={note}/>}
    {cur==='dhcp'&&<DhcpForm net={net} apply={apply} note={note}/>}

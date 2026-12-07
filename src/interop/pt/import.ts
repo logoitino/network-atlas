@@ -34,6 +34,9 @@ const BENIGN=/LICENSE-4|% Note: |% use 'write|% The key modulus|% Generating|%LI
 /** Lines of a saved IOS config that are banners of the file, not commands. */
 const SKIP=/^(!.*|end|Building configuration.*|Current configuration.*|version \S+|boot-start-marker|boot-end-marker|exit)$/;
 
+/** Serial links need the NIM-2T (2 × smart-serial) in a C8300: installed on import when a PT serial link lands on it. */
+function ensureNim(d:Device){if(d.kind!=='router'||d.modelKey!=='c8300-2n2s-4t2x')return;const hw=(d.hw??={}) as {modules?:{slot:string;model:string;installed:boolean}[]};hw.modules??=[];if(!hw.modules.some(m=>m.model==='NIM-2T'&&m.installed))hw.modules.push({slot:'NIM1',model:'NIM-2T',installed:true});}
+
 export function importPtXml(text:string):{board:Board;report:ImportReport}{return importPt(readPt(text));}
 
 export function importPt(f:PtFile):{board:Board;report:ImportReport}{
@@ -68,11 +71,13 @@ export function importPt(f:PtFile):{board:Board;report:ImportReport}{
   const row:ImportReport['cables'][number]={from:`${l.from} ${l.fromPort}`,to:`${l.to} ${l.toPort}`,ptType:l.cable,...(cm.type?{type:cm.type}:{}),status:cm.status,...(cm.note?{note:cm.note}:{})};
   if(!a||!z){report.cables.push({...row,status:'dropped',note:`unknown device ${!a?l.from:l.to}`});notes.push(`Link ${row.from} ⇄ ${row.to} dropped: unknown device.`);continue;}
   if(!cm.type){report.cables.push(row);notes.push(`Link ${row.from} ⇄ ${row.to} dropped — ${cm.note}`);continue;}
+  if(cm.type==='serial-v35')for(const id of [a,z])ensureNim(k.d(id));
   let pa:string|undefined,pz:string|undefined,r:{board?:Board;reason:string}={reason:'no free port takes this cable'},used=cm.type;
   for(const ty of [cm.type,...(cm.alt??[])]){const ra=pick(a,l.fromPort,ty,true),rz=pick(z,l.toPort,ty,true);if(!ra||!rz)continue;const t=plugCable(k.b,{device:a,port:ra},{device:z,port:rz},ty);if(t.board){pa=ra;pz=rz;r=t;used=ty;break;}r=t;}
   if(r.board){pick(a,l.fromPort,used);pick(z,l.toPort,used);if(used!==cm.type){row.type=used;row.note=`${row.note??''}${row.note?'; ':''}fitted as ${used}`;}}
   if(!r.board){report.cables.push({...row,status:'dropped',note:r.reason});notes.push(`Link ${row.from} ⇄ ${row.to} dropped: ${r.reason}.`);continue;}
-  k.b=r.board;k.used.add(a+'|'+pa);k.used.add(z+'|'+pz);report.cables.push(row);
+  if(r.board&&cm.type==='serial-v35'&&used==='serial-v35'){const rb=r.board,nc=rb.cables[r.board.cables.length-1];const dceA=cm.dceFrom!==false;r={...r,board:{...rb,cables:rb.cables.map(c=>c===nc?{...c,dce:(c.a.device===a)===dceA?'a' as const:'b' as const}:c)}};}
+  k.b=r.board!;k.used.add(a+'|'+pa);k.used.add(z+'|'+pz);report.cables.push(row);
   for(const [id,pt,our] of [[a,l.fromPort,pa],[z,l.toPort,pz]] as const){(portMap.get(id)??portMap.set(id,new Map()).get(id)!).set(pt,our!);}
  }
  // ---- configs: replay through the real CLI

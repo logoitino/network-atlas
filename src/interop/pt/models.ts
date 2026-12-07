@@ -68,12 +68,14 @@ export function ptModelFor(d:Device):{type:string;model:string;note?:string}|und
 /** The data port a host-class device (PC, server, AP, phone) uses — PT hosts have a single NIC. */
 export function hostPort(d:Device):string|undefined{const ps=ports(d);if(d.kind==='server')return ps.find(p=>/^(eno|eth|ens)/.test(cliName(d,p)))??ps[1]??ps[0];return ps[0];}
 /** PT name for one of our ports: hosts use FastEthernet0 (PT's NIC name); network gear uses our long IOS-style name. */
-export function ptPortName(d:Device,p:string):string{return ['workstation','server','phone','ap'].includes(d.kind)?(d.kind==='ap'?'Port 0':'FastEthernet0'):longIf(d,p);}
+export function ptPortName(d:Device,p:string):string{if(/^Se\d+$/.test(p))return `Serial0/1/${Number(p.slice(2))-1}`;return ['workstation','server','phone','ap'].includes(d.kind)?(d.kind==='ap'?'Port 0':'FastEthernet0'):longIf(d,p);}
 
 /** Our port for a PT port name: an exact long/short name match first, then the PT family's numbering rule. */
 export function portForPt(d:Device,ptName:string):string|undefined{
  if(['workstation','server','phone','ap'].includes(d.kind))return hostPort(d);
- const ps=ports(d);const ex=ps.find(p=>longIf(d,p).toLowerCase()===ptName.toLowerCase()||cliName(d,p).toLowerCase()===ptName.toLowerCase());if(ex)return ex;
+ const ps=ports(d);
+ const se=ptName.match(/^(?:Serial|Se)\s*\d+\/(?:\d+\/)?(\d+)$/i);if(se){const s=ps.filter(p=>/^Se\d+$/.test(p));return s[Number(se[1])]??s[0];}
+ const ex=ps.find(p=>longIf(d,p).toLowerCase()===ptName.toLowerCase()||cliName(d,p).toLowerCase()===ptName.toLowerCase());if(ex)return ex;
  const r=resolveIf(d,ptName);if(r&&ps.includes(r))return r;
  const m=ptName.match(/^(FastEthernet|GigabitEthernet|Ethernet|TenGigabitEthernet)\s*(\d+)\/(\d+)(?:\/(\d+))?$/i);if(!m)return undefined;
  const [,fam,a,b,c]=m,n=Number(c??b);const cu=ps.filter(p=>/^Cu/.test(p));

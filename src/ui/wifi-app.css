@@ -5,3 +5,11 @@
 .wifi-net small{font-size:11px;opacity:.75}
 .wifi-list li.in-use .wifi-net{outline:2px solid var(--accent,#1f6feb)}
 .wifi-join{display:grid;gap:6px;padding:6px 8px}
+.mail-app{display:grid;gap:8px}
+.mail-bar{display:flex;gap:4px;flex-wrap:wrap}
+.mail-form{display:grid;gap:6px}
+.mail-form textarea{width:100%;font:inherit}
+.mail-list{list-style:none;margin:0;padding:0;display:grid;gap:4px}
+.mail-row{display:grid;width:100%;text-align:left;padding:6px 8px;border-radius:8px}
+.mail-row small{opacity:.75}
+.mail-body pre{white-space:pre-wrap;margin:4px 0}

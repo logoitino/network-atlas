@@ -36,6 +36,7 @@ export function startRemote(b:Board,from:Device,s:CliSession,proto:'ssh'|'telnet
   const r=req(b,from.id,{app:proto,target,user});const sum=r.app.summary;
   if(r.app.ok&&r.app.session)return open(b,s,r.app.session.device,proto,ip??target,user,from);
   if(/Could not resolve|Unknown host/i.test(sum))return {session:s,output:unresolved};
+  {const tA=ip?deviceByIp(b,ip):undefined;if(tA&&(extOf(tA) as {aaa?:{newModel?:boolean}}).aaa?.newModel&&!/refused|RST|closed|timed out|unreachable|no route/i.test(sum)&&(rt as unknown as {aaaLogin?:unknown})?.aaaLogin){const f=flavorOf(tA);if((f==='ios'||f==='eos'||f==='nxos')&&!vtyOf(tA).transport.includes(proto))return {session:s,output:refused(`transport input does not include ${proto}`)};return prompt(b,s,from,proto,ip??target,tA.id,user);}}
   if(/Password required, but none set/i.test(sum))return {session:s,output:`Trying ${ip??target} ... Open\n\nPassword required, but none set\n\n[Connection to ${ip??target} closed by foreign host]`};
   if(AUTH.test(sum)){const tid=(ip&&deviceByIp(b,ip)?.id)??'';return prompt(b,s,from,proto,ip??target,tid,user);}
   if(/refused|RST|closed/i.test(sum))return {session:s,output:refused(sum.replace(/^% Connection refused(?: by remote host)?:?\s*\(?|\)$/g,'').trim())};
@@ -51,6 +52,8 @@ export function startRemote(b:Board,from:Device,s:CliSession,proto:'ssh'|'telnet
  if(f==='ios'||f==='eos'||f==='nxos'){
   const v=vtyOf(t);if(!v.transport.includes(proto))return {session:s,output:refused(`transport input does not include ${proto}`)};
   if(proto==='ssh'&&!(extOf(t).rsaKeyBits&&extOf(t).domain))return {session:s,output:host?'kex_exchange_identification: read: Connection reset by peer':refused('SSH needs ip domain-name and an RSA key')};
+  const aaaOn=Boolean((extOf(t) as {aaa?:{newModel?:boolean}}).aaa?.newModel);
+  if(aaaOn)return prompt(b,s,from,proto,ip,t.id,user); /* aaa new-model: the vty login goes through the method list */
   if(v.login==='none')return open(b,s,t.id,proto,ip,user,from);
   if(v.login==='line'&&!extOf(t).lines?.vty?.password)return {session:s,output:proto==='telnet'?`Trying ${ip} ... Open\n\nPassword required, but none set\n\n[Connection to ${ip} closed by foreign host]`:refused()};
  }else if(proto==='telnet')return {session:s,output:refused()};
@@ -58,7 +61,7 @@ export function startRemote(b:Board,from:Device,s:CliSession,proto:'ssh'|'telnet
 }
 function prompt(b:Board,s:CliSession,from:Device,proto:'ssh'|'telnet',ip:string,targetId:string,user:string|undefined):Res{
  const host=flavorOf(from)==='host';const t=at(b,targetId);
- const pend:PendingLogin={proto,target:ip,targetId,user,stage:proto==='telnet'&&t&&vtyOf(t).login==='local'&&!user?'user':'pass',tries:0};
+ const pend:PendingLogin={proto,target:ip,targetId,user,stage:proto==='telnet'&&t&&(vtyOf(t).login==='local'||(extOf(t) as {aaa?:{newModel?:boolean}}).aaa?.newModel)&&!user?'user':'pass',tries:0};
  const banner=t&&extOf(t).banner?`\n${extOf(t).banner}\n`:'';
  const head=proto==='telnet'?`Trying ${ip} ... Open\n${banner}\nUser Access Verification\n\n`:host?'':banner;
  return {session:{...s,pending:pend},output:head+(pend.stage==='user'?'Username: ':host&&proto==='ssh'?`${user??'admin'}@${ip}'s password: `:'Password: ')};
@@ -68,6 +71,10 @@ function prompt(b:Board,s:CliSession,from:Device,proto:'ssh'|'telnet',ip:string,
 export function continueLogin(b:Board,from:Device,s:CliSession,line:string,rt?:NetRuntime):Res{
  const p=s.pending!;const host=flavorOf(from)==='host';
  if(p.stage==='user')return {session:{...s,pending:{...p,user:line.trim(),stage:'pass'}},output:'Password: '};
+ const tA=at(b,p.targetId);const aaaFn=(rt as unknown as {aaaLogin?:(b:Board,dev:string,u:string,pw:string,line?:'vty'|'console')=>{ok:boolean;method:string;steps:string[]}})?.aaaLogin;
+ if(tA&&(extOf(tA) as {aaa?:{newModel?:boolean}}).aaa?.newModel&&aaaFn){const r=aaaFn.call(rt,b,tA.id,p.user??'',line,'vty');if(r.ok)return open(b,{...s,pending:undefined},tA.id,p.proto,p.target,p.user,from);
+  const tries=p.tries+1;if(tries>=3)return {session:{...s,pending:undefined},output:host&&p.proto==='ssh'?`${p.user??'admin'}@${p.target}: Permission denied (publickey,password).`:`% Authentication failed\n\n[Connection to ${p.target} closed by foreign host]`};
+  return {session:{...s,pending:{...p,tries,stage:p.proto==='telnet'?'user':'pass'}},output:host&&p.proto==='ssh'?`Permission denied, please try again.\n${p.user??'admin'}@${p.target}'s password: `:p.proto==='telnet'?'% Authentication failed\n\nUsername: ':'% Authentication failed\nPassword: '};}
  const req=reqOf(rt);let okId:string|undefined;let failMsg='';
  if(req){const r=req(b,from.id,{app:p.proto,target:p.target,user:p.user,password:line});if(r.app.ok&&r.app.session)okId=r.app.session.device;else if(!AUTH.test(r.app.summary))failMsg=r.app.summary;}
  else{const t=at(b,p.targetId);if(!t)return {session:{...s,pending:undefined},output:`[Connection to ${p.target} closed by foreign host]`};if(authLocal(t,p.proto,p.user,line))okId=t.id;}

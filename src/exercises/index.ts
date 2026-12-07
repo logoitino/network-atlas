@@ -39,8 +39,8 @@ import aclExtended from './acl-extended.ts';
 import natPat from './nat-pat.ts';
 import portSecurity from './port-security.ts';
 
-const MODULES:ExerciseModule[]=[meetYourSwitch,firstBoot,mgmtAddress,secureSsh,nameThings,timeAndLogs,webPage,sevenLayers,rackAndStack,cableSmallOffice,optics101,patchPanelCabling,switchBasics,vlansAccess,trunkNative,stpRootPortfast,etherchannelLacp,routerOnAStick,l3SwitchSvi,dhcpRelay,staticRoutes,ripV2,natPat,ospfSingleArea,aclExtended,portSecurity,tsTrunkVlans,tsHostGateway,tsFiberDown,trafficBottleneck,trafficVoice,dcRackPower,orv3SledInstall,dcOrv3Rack,dcRswBringup,dcEcmpPlaneFailure,dcFbossDarkOptic];
-/** Written but waiting on simulator features (see each file's `requires` comment); not shown in the catalog. */
+const MODULES:ExerciseModule[]=[meetYourSwitch,firstBoot,mgmtAddress,secureSsh,nameThings,timeAndLogs,webPage,sevenLayers,rackAndStack,cableSmallOffice,optics101,patchPanelCabling,switchBasics,vlansAccess,trunkNative,stpRootPortfast,etherchannelLacp,vtpBasics,routerOnAStick,l3SwitchSvi,dhcpRelay,staticRoutes,ripV2,eigrpBasics,ospfSingleArea,hsrpTracking,ipv6Slaac,natPat,aclExtended,portSecurity,dhcpSnooping,tsTrunkVlans,tsHostGateway,tsFiberDown,trafficBottleneck,trafficVoice,qosVoice,dcRackPower,orv3SledInstall,dcOrv3Rack,dcRswBringup,dcEcmpPlaneFailure,dcFbossDarkOptic];
+/** v34 exercises (IPv6, RIP/EIGRP, VTP, DHCP snooping, HSRP tracking, QoS, PPP/PPPoE). */
 import ipv6Slaac from './ipv6-slaac.ts';
 import ripV2 from './rip-v2.ts';
 import eigrpBasics from './eigrp-basics.ts';
@@ -48,8 +48,10 @@ import vtpBasics from './vtp-basics.ts';
 import dhcpSnooping from './dhcp-snooping.ts';
 import hsrpTracking from './hsrp-tracking.ts';
 import qosVoice from './qos-voice.ts';
+import pppChap from './ppp-chap.ts';
+import pppoeDialer from './pppoe-dialer.ts';
 /** Written and checked against standard IOS, held back until the v34 CLI/engine features land (see each file's `requires`). */
-const PENDING:ExerciseModule[]=[ipv6Slaac,eigrpBasics,vtpBasics,dhcpSnooping,hsrpTracking,qosVoice];
+const PENDING:ExerciseModule[]=[pppChap,pppoeDialer];
 const PATH_ORDER=learningPath().flatMap(s=>s.exercises);
 const rank=(id:string)=>{const i=PATH_ORDER.indexOf(id);return i<0?PATH_ORDER.length:i;};
 MODULES.sort((a,b)=>rank(a.exercise.id)-rank(b.exercise.id));

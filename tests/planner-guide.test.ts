@@ -209,7 +209,7 @@ test('audit 35/36/29/24: camera PD class from datasheets, 10G NIC speed, accurat
  assert.equal(SIMULATION.find(f=>f.id==='fhrp')!.status,'simulated');
  const html=designReport(planNetwork(defaultRequest('commercial')).board);
  assert.ok(!/do(es)? not simulate \(first-hop redundancy/.test(html),'no contradictory FHRP claim');for(const r of coverageRows())assert.ok(html.includes(r.feature.slice(0,30).replace(/&/g,'&amp;').replace(/</g,'&lt;')),r.feature);
- assert.equal(SIMULATION.find(f=>f.id==='fwha')!.status,'simulated');assert.equal(SIMULATION.find(f=>f.id==='rf')!.status,'simulated');assert.equal(SIMULATION.find(f=>f.id==='qos')!.status,'partial');
+ assert.equal(SIMULATION.find(f=>f.id==='fwha')!.status,'simulated');assert.equal(SIMULATION.find(f=>f.id==='rf')!.status,'simulated');assert.equal(SIMULATION.find(f=>f.id==='qos')!.status,'simulated');
  for(const id of ['vpn','ips','mlag','vxlan','dtp'])assert.ok(SIMULATION.some(f=>f.id===id),id);
  // home laptops join Wi-Fi (no cable) and still pass every check
  const h=planNetwork(defaultRequest('home'));const lap=h.board.devices.filter(d=>/LAPTOP/.test(d.name));
