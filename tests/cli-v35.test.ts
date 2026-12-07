@@ -53,4 +53,5 @@ test('Opengear CM8148: ogcli ports, baud mismatch garbles, pmshell bridges a cab
  r=runLiveCli(b,og.id,s,'pmshell -l port02',rt);assert.match(r.output,/garbled[\s\S]*expects 115200/);
  r=runLiveCli(r.board,og.id,{mode:'exec',port:''},'ogcli update port "ports-2" baudrate=\\"115200\\" label=\\"cx1\\"',rt);b=r.board;r=runLiveCli(b,og.id,{mode:'exec',port:''},'pmshell -l port02',rt);assert.doesNotMatch(r.output,/garbled/);assert.match(r.output,/\(cx1\)/);
  assert.match(runLiveCli(b,og.id,{mode:'exec',port:''},'pmshell -l port07',rt).output,/nothing is cabled to Serial 7/);
+ const pf=runLiveCli(b,og.id,{mode:'exec',port:''},'ogcli get physifs',rt).output;for(const n of ['net1','net2','net3','net4'])assert.match(pf,new RegExp(`device="${n}"`));assert.match(pf,/physifs\[2\]\.description="SFP 1G uplink"/);assert.match(runLiveCli(b,og.id,{mode:'exec',port:''},'ifconfig',rt).output,/^net4: [\s\S]*SFP/m);
 });

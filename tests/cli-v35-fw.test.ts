@@ -71,3 +71,16 @@ test('server software depot: curl into /srv/tftp needs an internet path; ls /srv
  const b2=offer(b,['EOS-4.32.2F.swi']);assert.match(runHostSession(b2,rt,'t',{},'ls -l /srv/tftp').output,/EOS-4\.32\.2F\.swi/);
  assert.equal(fwFamily({modelKey:'cx6100-48g',kind:'switch'}),'aoscx');
 });
+
+test('management VRF on transfers: NX-OS needs vrf management, IOS-XE ip tftp source-interface Gi0/0 → Mgmt-vrf, AOS-CX vrf mgmt; EOS/Junos mgmt in the default table',()=>{
+ const go=(model:string,mport:string,cfg:string[],cmds:string[],file:string,start:any={mode:'exec',port:''})=>{const rt=newRt();let b=board([dev('switch','x','X',model),dev('server','t','T','r760')]);b=link(b,'x',mport,'t','eno1');b=host(b,'t',['ip addr add 10.9.9.10/24 dev eno1'],rt).b;b=cli(b,'x',cfg,rt).b;b=offer(b,[file]);return run(b,rt,'x',cmds,start);};
+ let r=go('nexus-93180yc-fx3','mgmt0',['configure terminal','interface mgmt0','ip address 10.9.9.1/24','no shutdown','end'],['copy tftp://10.9.9.10/nxos64-cs.10.4.3.F.bin bootflash:','copy tftp://10.9.9.10/nxos64-cs.10.4.3.F.bin bootflash: vrf management'],'nxos64-cs.10.4.3.F.bin');
+ assert.match(r.out,/Timed out — 10\.9\.9\.10 is reachable only in the management VRF/);assert.match(r.out,/TFTP get operation was successful/);
+ r=go('c9300-48p','Gi0/0',['enable','configure terminal','interface GigabitEthernet0/0','vrf forwarding Mgmt-vrf','ip address 10.9.9.1 255.255.255.0','no shutdown','end'],['configure terminal','ip tftp source-interface GigabitEthernet0/0','end','copy tftp://10.9.9.10/cat9k_iosxe.17.09.05.SPA.bin flash:','show running-config | include tftp'],'cat9k_iosxe.17.09.05.SPA.bin');
+ assert.match(r.out,/\[OK - \d+ bytes\]/);assert.match(r.out,/ip tftp source-interface GigabitEthernet0\/0/);
+ r=go('cx6300m-48p','mgmt',['configure terminal','interface mgmt','ip static 10.9.9.1/24','no shutdown','end'],['copy tftp://10.9.9.10/FL_10_12_1060.swi secondary vrf mgmt'],'FL_10_12_1060.swi');assert.match(r.out,/100\.0%/);
+ r=go('arista-720xp-48zc2','Management1',['enable','configure terminal','interface Management1','ip address 10.9.9.1/24','end'],[],'x');assert.equal((r.b.devices[0].net as any).mgmt.vrf,'default');
+ r=go('arista-720xp-48zc2','Management1',['enable','configure terminal','vrf instance MGMT','interface Management1','vrf MGMT','ip address 10.9.9.1/24','end'],[],'x');assert.equal((r.b.devices[0].net as any).mgmt.vrf,'MGMT');
+ r=go('ex4400-48p','em0',['configure','set interfaces em0 unit 0 family inet address 10.9.9.1/24','commit','exit'],[],'x');assert.equal((r.b.devices[0].net as any).mgmt.vrf,'default');
+ r=go('ex4400-48p','em0',['configure','set system management-instance','set interfaces em0 unit 0 family inet address 10.9.9.1/24','commit','exit'],[],'x');assert.equal((r.b.devices[0].net as any).mgmt.vrf,'mgmt_junos');
+});

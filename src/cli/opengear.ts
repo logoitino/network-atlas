@@ -9,6 +9,9 @@ import type {CliSession,CliResult} from './ios.ts';
 import {hostLabel,extOf,patchDevice,isIp,flavorOf} from './common.ts';
 import {serviceCables,servicePorts} from '../service.ts';
 import {runningImage} from './firmware.ts';
+import {ports} from '../board.ts';
+const linkOn=(b:Board,d:Device,p:string)=>b.cables.some(c=>(c.a.device===d.id&&c.a.port===p)||(c.b.device===d.id&&c.b.port===p));
+const macOfOg=(d:Device,nm:string)=>{let h=0;for(const ch of d.id+nm)h=(h*31+ch.charCodeAt(0))>>>0;return ['00:13:c6',((h>>>16)&255).toString(16).padStart(2,'0'),((h>>>8)&255).toString(16).padStart(2,'0'),(h&255).toString(16).padStart(2,'0')].join(':');};
 
 type OgPort={label?:string;baud?:number;mode?:string};
 type OgSess=CliSession&{og?:{port:number;target:string;session:CliSession;menu?:boolean}};
@@ -52,7 +55,10 @@ export function runOpengear(b:Board,d:Device,session:CliSession,raw:string,rt:Ne
  if((m=line.match(/^ogcli update system\/hostname hostname=\\?"?([A-Za-z0-9-]{1,63})\\?"?$/)))return out(`hostname="${m[1]}"`,patchDevice(b,d.id,{name:m[1]}));
  if((m=line.match(/^config -g config\.system\.name$/)))return out(`config.system.name ${hostLabel(d)}`);
  if((m=line.match(/^config -s config\.system\.name=(\S+)$/)))return out('',patchDevice(b,d.id,{name:m[1]}));
- if(line==='ogcli get physifs'||line==='ifconfig'||line==='ip addr'){const h=extOf(d).host;return out(line.startsWith('ogcli')?[`physifs[0].id="system_net_physifs-1"`,`physifs[0].device="net1"`,`physifs[0].enabled=true`,...(h?.ip?[`physifs[0].ipv4_static_settings.address="${h.ip}"`,`physifs[0].ipv4_static_settings.netmask="${h.mask}"`]:['physifs[0].ipv4_mode="dhcp"'])].join('\n'):[`net1: flags=4163<UP,BROADCAST,RUNNING,MULTICAST>  mtu 1500`,`        inet ${h?.ip??'0.0.0.0'}  netmask ${h?.mask??'0.0.0.0'}`].join('\n'));}
+ if(line==='ogcli get physifs'||line==='ifconfig'||line==='ip addr'||line==='ip -br addr'){const h=extOf(d).host;const nets=ports(d).filter(p=>p!=='Mgmt0').map((p,i)=>({p,name:`net${i+1}`,sfp:p.startsWith('Fo')}));const ipOn=(i:number)=>i===0&&h?.ip?{ip:h.ip,mask:h.mask}:undefined;
+  if(line.startsWith('ogcli'))return out(nets.flatMap((x,i)=>[`physifs[${i}].id="system_net_physifs-${i+1}"`,`physifs[${i}].device="${x.name}"`,`physifs[${i}].description="${x.sfp?'SFP 1G uplink':'GbE'}"`,`physifs[${i}].enabled=true`,`physifs[${i}].media="${x.sfp?'sfp':'auto'}"`,...(ipOn(i)?[`physifs[${i}].ipv4_mode="static"`,`physifs[${i}].ipv4_static_settings.address="${ipOn(i)!.ip}"`,`physifs[${i}].ipv4_static_settings.netmask="${ipOn(i)!.mask}"`]:[`physifs[${i}].ipv4_mode="${i===0?'dhcp':'disabled'}"`])]).join('\n'));
+  if(line==='ip -br addr')return out(['lo               UNKNOWN        127.0.0.1/8',...nets.map((x,i)=>`${x.name.padEnd(16)} ${(linkOn(b,d,x.p)?'UP':'DOWN').padEnd(14)} ${ipOn(i)?`${ipOn(i)!.ip}/${String(ipOn(i)!.mask).split('.').reduce((a,v)=>a+Number(v).toString(2).replace(/0/g,'').length,0)}`:''}`)].join('\n'));
+  return out(nets.map((x,i)=>[`${x.name}: flags=${linkOn(b,d,x.p)?'4163<UP,BROADCAST,RUNNING,MULTICAST>':'4099<UP,BROADCAST,MULTICAST>'}  mtu 1500`,...(ipOn(i)?[`        inet ${ipOn(i)!.ip}  netmask ${ipOn(i)!.mask}`]:[]),`        ether ${macOfOg(d,x.name)}  txqueuelen 1000  (Ethernet${x.sfp?', SFP':''})`,''].join('\n')).join('\n'));}
  if((m=line.match(/^ping (?:-c \d+ )?(\S+)$/))){if(!rt)return out('ping: network engine not loaded');if(!isIp(m[1]))return out(`ping: ${m[1]}: Name or service not known`);const r=rt.ping(b,d.id,m[1],{count:4});return out(r.output.join('\n'),b,{});}
  if(line==='ogcli help'||line==='help'||line==='?')return out(['Opengear shell — commands:','  ogcli get ports | get port "ports-N" | update port "ports-N" baudrate=\\"115200\\" label=\\"core-sw1\\"','  pmshell [-l portNN]        connect to a serial port (~. or Ctrl+] q to leave)','  ogcli get system/version | system/hostname | physifs','  ogcli update system/hostname hostname=\\"NAME\\"','  config -g / -s (legacy)    ifconfig    ping HOST    exit'].join('\n'));
  return out(`-sh: ${line.split(/\s+/)[0]}: not found`);}
