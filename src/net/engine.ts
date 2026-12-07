@@ -1,5 +1,6 @@
 /* Network Atlas simulation engine: deterministic packet-level L2/L3 behaviour behind NetRuntime. */
 import type {Board,Device} from '../board.ts';
+import {classifyQos,dscpOf} from './qos.ts';
 import {vtpOf,serialDown,serialState} from './topology.ts';
 import {isSerialCable,serialDce} from '../cabling.ts';
 import {ping6,traceroute6,v6Of,isV6,v6norm,type Nd6Cache} from './ipv6.ts';
@@ -357,11 +358,13 @@ export function createNetRuntime():NetRuntimeX{
    const ar=arpResolve(c,rec,eg,nh);
    if(!ar.mac){if(isHostDev(cur))return drop(`ARP timeout: ${nh} did not answer`,{hostArp:true});return inIf?icmpErr(3,1,`ARP incomplete for next hop ${nh}`):drop(`ARP incomplete for next hop ${nh}`);}
    if(ar.fresh&&!isHostDev(cur)&&!warm&&!/^Se/.test(eg.port??'')&&!eg.pppPeer&&['ios','nxos','ftd'].includes(flavorOf(cur) as string))return drop(`ARP for ${nh} was unresolved: packet dropped while ARP completes (IOS behaviour)`); /* Linux-based NOSes (EOS, Junos, Cumulus, SONiC, FBOSS, FortiOS, PAN-OS) queue the packet until ARP resolves */
+   {const q=qosHit(cur,eg,'out',pkt);if(q)return drop(q);} /* MQC on the egress interface: count, police */
    const f={src:eg.mac,dst:ar.mac,kind:pkt.kind,summary:`${icmpName(pkt)} ${pkt.src} → ${pkt.dst} TTL ${pkt.ttl}`,l3:ipLines(pkt),pdu:pduOf(pkt),size:pkt.df?pkt.size+28:Math.min(pkt.size+28,egMtu)};
    const nxt=deliver(c,macStore(c),rec,eg,f).find(i=>i.mac===ar.mac);
    if(!nxt)return {status:'dropped',pkt,dev:cur,reason:'frame lost in the Layer 2 path',hops};
    {const im=isHostDev(nxt.dev)?ifMtu(nxt):Math.min(limitsOf(nxt.dev).jumboMtu??9216,9216),len=f.size??pkt.size+28;if(len>im){ /* hosts receive up to their NIC MTU (MRU = MTU); routers accept up to the hardware maximum whatever `ip mtu` says (IOS-XE) — `mtu` limits what they send */rec.emit({device:nxt.dev.id,kind:pkt.kind,summary:`${len}-byte packet exceeds the MTU ${im} of ${nxt.name}: received as a giant and dropped`,layers:{in:ipLines(pkt),out:[]},headers:headers(pduOf(pkt)),action:'drop',reason:`MTU mismatch: ${len} bytes > ${im} on ${nxt.dev.name} ${nxt.name} (input giant — no ICMP is sent)`});
      return {status:'dropped',pkt,dev:nxt.dev,reason:`MTU mismatch: ${len}-byte packet dropped as a giant on ${nxt.dev.name} ${nxt.name} (MTU ${im})`,hops};}} /* ingress MTU: a frame larger than the receiving interface's MTU is an input error (giant), silently dropped */
+   {const q=qosHit(nxt.dev,nxt,'in',pkt);if(q)return {status:'dropped',pkt,dev:nxt.dev,reason:q,hops};}
    cur=nxt.dev;inIf=nxt;rec.t+=0.02;
   }
   return drop('hop limit exceeded');
@@ -593,8 +596,25 @@ export function createNetRuntime():NetRuntimeX{
   const k=o.dev.id+'|'+cfg.user.toLowerCase();const msgs=mailboxes.get(k)??[];mailboxes.delete(k);return {ok:true,summary:`+OK ${msgs.length} message${msgs.length===1?'':'s'}`,messages:msgs,events:rec.events};}
  /** `show pppoe session` */
  function pppoeSessions(b:Board,id:string){return ctxOf(b).pppoe?.get(id)??[];}
- /** `show policy-map interface`: MQC counters from the traffic model (default flows unless given) */
- function qosCounters(b:Board,id:string,flows?:Flow[]){const d=at(b,id);if(!d)return [];return (performanceReport(b,flows).qos??[]).filter(x=>x.device===id).map(x=>({iface:shortIf(ifName(d,x.iface)),dir:x.dir,cls:x.cls,pkts:x.pkts,bytes:x.bytes,drops:x.drops,rateBps:x.rateBps,...(x.queueMs!==undefined?{queueMs:x.queueMs}:{})}));}
+ // ---------------------------------------------------------------- live MQC counters: every simulated packet that crosses an
+ // interface with a service-policy is classified and counted (show policy-map interface); police drops when the class's
+ // recent rate (30 s window on the runtime clock) is above its CIR. Zero until traffic crosses.
+ const qosLive=new Map<string,{iface:string;dir:'in'|'out';cls:string;pkts:number;bytes:number;drops:number;win:{t:number;b:number}[]}>();
+ function qosHit(d:Device,i:L3If,dir:'in'|'out',pkt:Pkt):string|undefined{if(!i.port)return;const pol=d.net?.ifaces?.[i.port]?.servicePolicy?.[dir];if(!pol)return;
+  const cl=classifyQos(d,pol,{dscp:(pkt as {dscp?:number}).dscp??0,proto:pkt.proto,dport:pkt.dport,src:pkt.src,dst:pkt.dst});if(!cl)return;
+  const k=`${d.id}|${i.port}|${dir}|${cl.cls}`;let e=qosLive.get(k);if(!e)qosLive.set(k,e={iface:i.port,dir,cls:cl.cls,pkts:0,bytes:0,drops:0,win:[]});
+  const len=pkt.size+28+14;e.win=e.win.filter(x=>clock-x.t<30000);const rate=(e.win.reduce((t,x)=>t+x.b,0)+len)*8/30;
+  const pc=cl.actions.police;if(pc&&pc.exceed==='drop'&&rate>pc.cirBps){e.drops++;return `QoS: police ${pc.cirBps} b/s on ${ifName(d,i.port)} ${dir} (class ${cl.cls}) — exceeding packet dropped`;}
+  if(cl.actions.set?.dscp!==undefined)(pkt as {dscp?:number}).dscp=dscpOf(cl.actions.set.dscp);
+  e.pkts++;e.bytes+=len;e.win.push({t:clock,b:len});return;}
+ /** `show policy-map interface`: the live counters (actual simulated packets); with `flows`, the traffic generator's model instead */
+ function qosCounters(b:Board,id:string,flows?:Flow[]){const d=at(b,id);if(!d)return [];
+  if(flows)return (performanceReport(b,flows).qos??[]).filter(x=>x.device===id).map(x=>({iface:shortIf(ifName(d,x.iface)),dir:x.dir,cls:x.cls,pkts:x.pkts,bytes:x.bytes,drops:x.drops,rateBps:x.rateBps,...(x.queueMs!==undefined?{queueMs:x.queueMs}:{})}));
+  const out:{iface:string;dir:'in'|'out';cls:string;pkts:number;bytes:number;drops:number;rateBps:number}[]=[];
+  for(const [p,f] of Object.entries(d.net?.ifaces??{}))for(const dir of ['in','out'] as const){const pol=f.servicePolicy?.[dir];if(!pol)continue;const pm=d.net?.qosMqc?.policyMaps?.[pol];
+   const names=[...new Set([...(pm?.classes??[]).map(c=>c.name),'class-default'])];
+   for(const cls of names){const e=qosLive.get(`${id}|${p}|${dir}|${cls}`);const win=(e?.win??[]).filter(x=>clock-x.t<30000);out.push({iface:shortIf(ifName(d,p)),dir,cls,pkts:e?.pkts??0,bytes:e?.bytes??0,drops:e?.drops??0,rateBps:Math.round(win.reduce((t,x)=>t+x.b,0)*8/30)});}}
+  return out;}
  function arp(b:Board,id:string):ArpEntry[]{const d=at(b,id);if(!d)return [];const c=ctxOf(b),out:ArpEntry[]=[];
   if(!isHostDev(d)&&!['fboss','junos'].includes(flavorOf(d)))for(const i of ifsOf(c,d))if(i.ip&&i.up&&i.kind!=='loop')out.push({ip:i.ip,mac:i.mac,iface:shortIf(i.name),age:0,type:'self'});
   for(const [ip] of [...(arps.get(d.id)??new Map())]){const e=arpGet(c,d,ip);if(e)out.push({ip,mac:e.mac,iface:shortIf(e.iface),age:Math.floor((clock-e.t)/60000),type:'dynamic'});}

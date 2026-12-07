@@ -139,21 +139,24 @@ export function egressTag(d:Device,p:string,vlan:number):number|null|undefined{
 export type VtpRes={domain?:string;revision:number;vlans:Record<string,string>;updater?:string;problem?:string};
 const vtpMemo=new WeakMap<Ctx,Map<string,VtpRes>>();
 export function vtpOf(c:Ctx):Map<string,VtpRes>{let out=vtpMemo.get(c);if(out)return out;out=new Map();vtpMemo.set(c,out);
- const sws=c.b.devices.filter(d=>d.kind==='switch'&&d.net?.vtp&&deviceOnline(d));if(!sws.length)return out;
- const nb=new Map<string,Device[]>();for(const l of c.links){if(!l.up||l.stack)continue;const a=l.a.dev,z=l.b.dev;if(a.kind!=='switch'||z.kind!=='switch'||!a.net?.vtp||!z.net?.vtp)continue;
+ /* a switch without VTP configuration runs the factory default: server mode, null domain, revision 0 — it joins the first domain it hears and takes its VLANs */
+ if(!c.b.devices.some(d=>d.kind==='switch'&&d.net?.vtp))return out;
+ const vcfg=(d:Device)=>d.net?.vtp??{mode:'server' as const,revision:0};
+ const sws=c.b.devices.filter(d=>d.kind==='switch'&&deviceOnline(d));
+ const nb=new Map<string,Device[]>();for(const l of c.links){if(!l.up||l.stack)continue;const a=l.a.dev,z=l.b.dev;if(a.kind!=='switch'||z.kind!=='switch')continue;
   if(!isL2Port(a,l.a.port)||!isL2Port(z,l.b.port)||portProfile(a,l.a.port).mode!=='trunk'||portProfile(z,l.b.port).mode!=='trunk')continue;
   nb.set(a.id,[...(nb.get(a.id)??[]),z]);nb.set(z.id,[...(nb.get(z.id)??[]),a]);}
- const mode=(d:Device)=>d.net!.vtp!.mode,dom=new Map<string,string|undefined>(sws.map(d=>[d.id,d.net!.vtp!.domain||undefined]));
+ const mode=(d:Device)=>vcfg(d).mode,dom=new Map<string,string|undefined>(sws.map(d=>[d.id,vcfg(d).domain||undefined]));
  for(let i=0;i<sws.length;i++)for(const d of sws){if(dom.get(d.id)||mode(d)==='transparent'||mode(d)==='off')continue;const n=(nb.get(d.id)??[]).find(x=>dom.get(x.id)&&mode(x)!=='off');if(n)dom.set(d.id,dom.get(n.id));} /* null domain adopts the first domain heard */
- const own=(d:Device)=>({domain:dom.get(d.id),revision:d.net!.vtp!.revision??0,vlans:{...(d.net!.vlans??{})}});
+ const own=(d:Device)=>({domain:dom.get(d.id),revision:vcfg(d).revision??0,vlans:{...(d.net!.vlans??{})}});
  const seen=new Set<string>();
- for(const s0 of sws){if(seen.has(s0.id)||!['server','client'].includes(mode(s0)))continue;const D=dom.get(s0.id),pw=s0.net!.vtp!.password??'';
+ for(const s0 of sws){if(seen.has(s0.id)||!['server','client'].includes(mode(s0)))continue;const D=dom.get(s0.id),pw=vcfg(s0).password??'';
   const grp:Device[]=[];const q=[s0];const vis=new Set([s0.id]);
-  while(q.length){const x=q.shift()!;if(['server','client'].includes(mode(x))&&dom.get(x.id)===D){if((x.net!.vtp!.password??'')!==pw){out.set(x.id,{...own(x),problem:'MD5 digest checksum mismatch (VTP password differs): advertisements ignored'});continue;}grp.push(x);seen.add(x.id);}
-   else if(mode(x)==='transparent'&&!(x.net!.vtp!.version!==2&&dom.get(x.id)!==D)){/* relays */}else if(x!==s0)continue;
+  while(q.length){const x=q.shift()!;if(['server','client'].includes(mode(x))&&dom.get(x.id)===D){if((vcfg(x).password??'')!==pw){out.set(x.id,{...own(x),problem:'MD5 digest checksum mismatch (VTP password differs): advertisements ignored'});continue;}grp.push(x);seen.add(x.id);}
+   else if(mode(x)==='transparent'&&!(vcfg(x).version!==2&&dom.get(x.id)!==D)){/* relays */}else if(x!==s0)continue;
    for(const n of nb.get(x.id)??[])if(!vis.has(n.id)&&mode(n)!=='off'){vis.add(n.id);q.push(n);}}
-  const best=grp.reduce((m,x)=>(x.net!.vtp!.revision??0)>(m.net!.vtp!.revision??0)?x:m,grp[0]);const br=best.net!.vtp!.revision??0;
-  for(const x of grp){const r=x.net!.vtp!.revision??0;if(r<br)out.set(x.id,{domain:D,revision:br,vlans:{...(best.net!.vlans??{})},updater:best.name});else out.set(x.id,{...own(x),...(x!==best&&JSON.stringify(x.net!.vlans??{})!==JSON.stringify(best.net!.vlans??{})?{problem:'same configuration revision, different VLANs: no synchronisation'}:{})});}}
+  const best=grp.reduce((m,x)=>(vcfg(x).revision??0)>(vcfg(m).revision??0)?x:m,grp[0]);const br=vcfg(best).revision??0;
+  for(const x of grp){const r=vcfg(x).revision??0;if(r<br)out.set(x.id,{domain:D,revision:br,vlans:{...(best.net!.vlans??{})},updater:best.name});else out.set(x.id,{...own(x),...(x!==best&&JSON.stringify(x.net!.vlans??{})!==JSON.stringify(best.net!.vlans??{})?{problem:'same configuration revision, different VLANs: no synchronisation'}:{})});}}
  for(const d of sws)if(!out.has(d.id))out.set(d.id,own(d));
  return out;}
 /** PortFast (per port, or `spanning-tree portfast default` on access ports) and BPDU guard (per port, or `bpduguard default` on PortFast ports) */

@@ -31,12 +31,12 @@ export type ImportReport={
 /** PT logical canvas → our map: PT icons are ~60 px, our faceplates up to ~340 px, so positions are spread ×4. */
 export const PT_SCALE=4;
 const ERR=/^%|Invalid input|Unknown command|Incomplete command|Ambiguous command|not supported|Bad secrets/m;
-const BENIGN=/LICENSE-4|% Note: |% use 'write|% The key modulus|% Generating|%LINK|%LINEPROTO|%SYS-5|%OSPF-5|%EC-5|%BGP-5|%HSRP-5|%DUAL-5|%PLATFORM/;
+const BENIGN=/LICENSE-4|% Access VLAN does not exist|% Creating vlan|Creating vlan |% Note: |% use 'write|% The key modulus|% Generating|%LINK|%LINEPROTO|%SYS-5|%OSPF-5|%EC-5|%BGP-5|%HSRP-5|%DUAL-5|%PLATFORM/;
 /** Lines of a saved IOS config that are banners of the file, not commands. */
 const SKIP=/^(!.*|end|Building configuration.*|Current configuration.*|version \S+|boot-start-marker|boot-end-marker|exit)$/;
 /** Platform boilerplate every saved IOS config carries: counted as "not needed here", never reported as a gap. */
 const VLAN1_EMPTY=/^interface Vlan1$/i;
-const BOILER=/^(no )?(service timestamps|service password-encryption|ip cef|ipv6 cef|license udi|license boot|memory-size|ip classless|ip domain-lookup|ip domain lookup|spanning-tree extend|crypto pki|certificate |quit$|line aux|scheduler|process cpu|archive$|platform |diagnostic |hw-module|voice-card|multilink|redundancy$|mode none|cts |call-home|banner |^\s)/i;
+const BOILER=/^(no )?(password \d |stopbits|service timestamps|service password-encryption|ip cef|ipv6 cef|license udi|license boot|memory-size|ip classless|ip domain-lookup|ip domain lookup|spanning-tree extend|crypto pki|certificate |quit$|line aux|scheduler|process cpu|archive$|platform |diagnostic |hw-module|voice-card|multilink|redundancy$|mode none|cts |call-home|banner |^\s)/i;
 
 /** Serial links need the NIM-2T (2 × smart-serial) in a C8300: installed on import when a PT serial link lands on it. */
 function ensureNim(d:Device){if(d.kind!=='router'||d.modelKey!=='c8300-2n2s-4t2x')return;const hw=(d.hw??={}) as {modules?:{slot:string;model:string;installed:boolean}[]};hw.modules??=[];if(!hw.modules.some(m=>m.model==='NIM-2T'&&m.installed))hw.modules.push({slot:'NIM1',model:'NIM-2T',installed:true});}
@@ -116,8 +116,13 @@ export function importPt(f:PtFile):{board:Board;report:ImportReport}{
     own numbering rule), so `interface GigabitEthernet0/1` on a 2911 lands on the C8300's second port. */
 function renameMap(d:Device,cfg:string[],pm:Map<string,string>):Map<string,string>{
  const out=new Map(pm),taken=new Set(pm.values());
- for(const l of cfg){const m=l.match(/^\s*interface\s+([A-Za-z][\w./-]*)\s*$/i);if(!m||out.has(m[1])||/^(Vlan|Loopback|Port-channel|Tunnel|Dialer|BVI)/i.test(m[1]))continue;
-  const p=portForPt(d,m[1])??ports(d).find(q=>q!=='Mgmt0'&&!taken.has(q)&&/^Fo/.test(q));// an uplink the substitute names differently (2960 Gi0/1 → a 10G uplink)
+ for(const l of cfg){const m=l.match(/^\s*interface\s+([A-Za-z][\w./-]*)\s*$/i);
+  if(!m||out.has(m[1])||/^(Vlan|Loopback|Port-channel|Tunnel|Dialer|BVI)/i.test(m[1]))continue;
+  // a subinterface (Gi0/0/0.10) is its parent's name plus the .N tag: map the parent and keep the suffix
+  const dot=m[1].indexOf('.');if(dot>0){const parent=m[1].slice(0,dot);const pp=out.get(parent)??portForPt(d,parent);
+   if(pp){if(!out.has(parent)){out.set(parent,pp);taken.add(pp);}out.set(m[1],`${pp}${m[1].slice(dot)}`);}continue;}
+  // an uplink the substitute names differently (a 2960's Gi0/1 → one of our 10G uplinks); switches only
+  const p=portForPt(d,m[1])??(d.kind==='switch'?ports(d).find(q=>q!=='Mgmt0'&&!taken.has(q)&&/^Fo/.test(q)):undefined);
   if(p&&!taken.has(p)){out.set(m[1],p);taken.add(p);}}
  return out;
 }
@@ -134,7 +139,10 @@ function replay(b0:Board,d0:Device,cfg:string[],pm:Map<string,string>):{board:Bo
  if(needsSetup(dev()))send('no');
  if(/Password:\s*$/.test(send('enable'))){send('');}
  send('configure terminal');
- const ren=[...pm].map(([pt,our])=>[new RegExp(`\\b${pt.replace(/[.*+?^${}()|[\]\\/]/g,'\\$&')}\\b`,'gi'),longIf(dev(),our)] as const);
+ // longest name first, so Gi0/0/0.10 is rewritten before Gi0/0/0; a subinterface keeps its .N tag
+ const ren=[...pm].sort((a,b)=>b[0].length-a[0].length).map(([pt,our])=>{const dot=our.indexOf('.');
+  const to=dot>0?`${longIf(dev(),our.slice(0,dot))}${our.slice(dot)}`:longIf(dev(),our);
+  return [new RegExp(`${pt.replace(/[.*+?^${}()|[\]\\/]/g,'\\$&')}(?![\\w.])`,'gi'),to] as const;});
  for(const raw of cfg){
   let line=raw;for(const [re,to] of ren)line=line.replace(re,to);
   // `hostname X` where X is the display name with spaces made legal: keep the display name

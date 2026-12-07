@@ -227,3 +227,59 @@ test('a real-shaped save (SAVE_REF_ID links, port-level host addressing, saved-c
  // the container round-trips: decode(encode(xml)) is the same document
  assert.equal((await decodePkt(await encodePkt(d.xml))).xml,d.xml);
 });
+
+/* ---- every built-in lab survives a Packet Tracer round trip */
+import {EXERCISES,UI_SOLVERS} from '../src/exercises/index.ts';
+import {runLiveCli,initialCli,runHostSession} from '../src/manage.ts';
+/** Run a lab's own model answer, so the board under test is a configured, working network. */
+function solvedBoard(id:string):Board{
+ const e=EXERCISES.find(x=>x.id===id)!;let b=e.setup();const rt=createNetRuntime();
+ for(const t of e.tasks)for(const st of t.solution??[]){
+  if(st.mode==='cli'){let s=initialCli;for(const l of st.lines){const r=runLiveCli(b,st.device,s,l,rt);b=r.board;s=r.session;}}
+  else if(st.mode==='host'){let hs={};for(const l of st.lines){const r=runHostSession(b,rt,st.device,hs,l);b=r.board;hs=r.session;}}
+  else {const u=UI_SOLVERS[e.id]?.[t.id];if(u&&!t.check({board:b,rt}).ok)b=u(b);}}
+ return b;
+}
+/** host → host reachability over the whole board, as a comparable map. */
+function reach(b:Board):Record<string,boolean>{
+ const rt=createNetRuntime(),hs=b.devices.filter(d=>['workstation','server'].includes(d.kind)),out:Record<string,boolean>={};
+ for(const h of hs)for(const t of hs){if(h.id===t.id)continue;const ip=rt.hostAddress(b,t.id).ip;if(!ip)continue;out[`${h.name}->${ip}`]=Boolean(rt.ping(b,h.id,ip,{count:2}).ok);}
+ return out;
+}
+// Labs built on data-center switches (FBOSS / SONiC / NX-OS): Packet Tracer has no such device, so the export says
+// the configuration is not portable and the fabric does not come back. Everything else must survive intact.
+const DC_LABS=new Set(['dc-rsw-bringup','dc-ecmp-plane-failure','dc-fboss-dark-optic']);
+// Lines our IOS rendering writes that the simulated CLI does not accept back (engine gaps, reported not swallowed).
+const CLI_GAPS=/spanning-tree portfast|standby \d+ track|ip route .* Dialer|ppp chap password|fair-queue/;
+
+test('every built-in lab round-trips through Packet Tracer XML with its reachability intact',()=>{
+ const degraded:string[]=[],gaps=new Set<string>();
+ for(const e of EXERCISES){
+  const before=solvedBoard(e.id),xml=exportPtXml(before);
+  const {board:after,report}=importPtXml(xml.xml);
+  // nothing the import cannot explain: every refused line is a known CLI gap
+  for(const c of report.config)for(const n of c.notSimulated){
+   assert.match(n.line,CLI_GAPS,`${e.id} / ${c.device}: unexplained refusal "${n.line.trim()}" — ${n.reason}`);gaps.add(n.line.trim());}
+  const b4=reach(before),af=reach(after),lost=Object.keys(b4).filter(k=>b4[k]&&!af[k]);
+  if(DC_LABS.has(e.id)){assert.ok(xml.dropped.some(d=>/not portable to Packet Tracer/.test(d)),`${e.id}: the lost fabric config must be reported`);degraded.push(e.id);continue;}
+  assert.deepEqual(lost,[],`${e.id}: lost reachability through the round trip`);
+  assert.equal(after.devices.length>0&&report.devices.length,after.devices.length);
+ }
+ assert.deepEqual(degraded.sort(),[...DC_LABS].sort(),'only the data-center labs degrade');
+ assert.ok(gaps.size<=6,`CLI gaps seen: ${[...gaps].join('; ')}`);
+});
+
+test('router-on-a-stick: subinterfaces keep their .N tag through the round trip (QA34 P0)',()=>{
+ const before=solvedBoard('router-on-a-stick');
+ const {board,report}=importPtXml(exportPtXml(before).xml);
+ const r1=report.config.find(c=>c.device==='R1')!;
+ assert.deepEqual(r1.notSimulated,[],'encapsulation dot1Q replays');
+ const cfg=runningConfig(board.devices.find(d=>d.kind==='router')!);
+ assert.match(cfg,/interface GigabitEthernet0\/0\/0\.10\n encapsulation dot1Q 10\n ip address 10\.0\.10\.1 255\.255\.255\.0/);
+ assert.match(cfg,/interface GigabitEthernet0\/0\/0\.20\n encapsulation dot1Q 20/);
+ const rt=createNetRuntime(),pc1=board.devices.find(d=>d.name==='PC1')!;
+ assert.ok(rt.ping(board,pc1.id,'10.0.20.12',{count:3}).ok,'PC1 reaches the other VLAN through the router');
+ // "% Access VLAN does not exist. Creating vlan" is information, not an error
+ const sw=report.config.find(c=>c.device==='SW1')!;assert.deepEqual(sw.notSimulated,[]);
+ assert.match(runningConfig(board.devices.find(d=>d.kind==='switch')!),/switchport access vlan 10/);
+});

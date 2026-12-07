@@ -147,3 +147,17 @@ test('server-hosted DHCP: a PC on the server\'s LAN leases from the server pool 
  sn.devices.find(d=>d.id==='sw')!.net!.ifaces={Cu2:{dhcpTrust:true}};const r3=createNetRuntime();const ok=r3.dhcpRenew(sn,'pc1');assert.ok(ok.result.ok);assert.equal(r3.snoopBindings!(ok.board,'sw')[0]?.ip,'10.0.1.21');
  // switching the service off stops it
  const off=mk();(off.devices.find(d=>d.id==='srv')!.net!.services as Record<string,unknown>).dhcp={enabled:false};assert.equal(createNetRuntime().dhcpRenew(off,'pc1').result.ok,false);});
+
+test('QoS live counters: zero when idle; pings that cross the policy are counted in their class (not a synthetic model); police drops a burst over its CIR',()=>{
+ const {b}=qos(true);const rt=createNetRuntime();
+ const idle=rt.qosCounters!(b,'r1');assert.ok(idle.length>0&&idle.every(x=>x.pkts===0&&x.bytes===0&&x.rateBps===0),JSON.stringify(idle));
+ rt.ping(b,'pc','10.0.2.10',{count:20});const c=rt.qosCounters!(b,'r1');const def=c.find(x=>x.cls==='class-default'&&x.dir==='out')!;
+ assert.ok(def.pkts>=18&&def.pkts<=21,JSON.stringify(c));assert.equal(def.bytes,def.pkts*(32+28+14),'Windows 32-byte echo + IP/ICMP + Ethernet headers');assert.equal(c.find(x=>x.cls==='VOICE')!.pkts,0,'ICMP is not EF');
+ const pb=qos(true,true).b;pb.devices[0].net!.qosMqc!.classMaps!.BULK={match:[{protocol:'icmp'}]};pb.devices[0].net!.qosMqc!.policyMaps!.WAN.classes.find(x=>x.name==='BULK')!.actions.police={cirBps:4000,exceed:'drop'};
+ const r2=createNetRuntime();const big=r2.ping(pb,'pc','10.0.2.10',{count:20,size:1400});assert.ok(big.replies!.some(x=>x.type!=='echo-reply'),'some exceed the 4 kb/s CIR');assert.ok(r2.qosCounters!(pb,'r1').find(x=>x.cls==='BULK')!.drops>0);});
+
+test('VTP: a factory-default switch (no VTP config: server mode, null domain) joins the domain and takes the server\'s VLANs over the trunk',()=>{
+ const b=blank();const T={mode:'trunk',allowed:[1,30,40]};
+ b.devices.push({...make('switch',0),id:'s1',name:'S1',net:{vtp:{mode:'server',domain:'LAB',revision:3},vlans:{'30':'VOICE','40':'VLAN0040'}},portProfiles:{Fo1:T}} as Device,{...make('switch',1),id:'s2',name:'S2',portProfiles:{Fo1:T}} as Device);
+ b.cables.push({...cab('t','s1','Fo1','s2','Fo1','om4-lc-lc'),media:'fiber'} as never);const st=createNetRuntime().vtpStatus!(b,'s2');
+ assert.deepEqual(st.vlans,{'30':'VOICE','40':'VLAN0040'});assert.equal(st.revision,3);assert.equal(st.domain,'LAB');});

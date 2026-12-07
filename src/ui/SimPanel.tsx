@@ -2,13 +2,13 @@ import {useEffect,useRef,useState} from 'react';
 import type {SimEvent} from '../net/types';
 
 /** One user-created PDU (Packet Tracer's PDU list row). `info` is the application's own verdict ("TCP RST (port 80 closed)"). */
-export type PduRecord={pending?:boolean;id:number;src:string;dst:string;srcName:string;dstName:string;kind:string;ok:boolean;time:string;events:SimEvent[];output:string[];info?:string;color?:string;periodic?:number;fire?:()=>void};
+export type PduRecord={pending?:boolean;id:number;/** PDU number in its scenario (Packet Tracer "Num") */num?:number;src:string;dst:string;srcName:string;dstName:string;kind:string;ok:boolean;time:string;events:SimEvent[];output:string[];info?:string;color?:string;periodic?:number;fire?:()=>void};
 /** What a desktop app / CLI command reports about its own request: carried to the PDU list and the status line. */
 export type AppMeta={src?:string;dst?:string;app?:string;ok?:boolean;summary?:string};
 /** v34 (P0-1): every PduKind is filterable, grouped like a learner thinks about them; all start visible. */
 // Kinds are listed by name (a TS union can't be enumerated at runtime); kinds the engine adds later still appear in an
 // automatic "Other" group as soon as an event carries them, and start visible.
-export const KIND_GROUPS:[string,string[]][]=[['L2',['ARP','STP','LLDP','LACP','VTP','PPP','PPPoE']],['L3',['ICMP','ICMPv6','NDP','DHCP','DHCPv6','DNS']],['Routing',['OSPF','OSPFv3','BGP','RIP','EIGRP']],['Apps',['TCP','UDP','HTTP','HTTPS','SSH','TELNET','FTP','TFTP','NTP','SNMP','SYSLOG','SMTP','POP3']],['Security',['IKE','ESP','WireGuard','RADIUS','TACACS']],['HA',['HSRP','VRRP','HA']]];
+export const KIND_GROUPS:[string,string[]][]=[['L2',['ARP','STP','LLDP','LACP','VTP','PPP','PPPoE']],['L3',['ICMP','ICMPv6','NDP','DHCP','DHCPv6','DNS']],['Routing',['OSPF','OSPFv3','BGP','RIP','EIGRP']],['Apps',['TCP','UDP','HTTP','HTTPS','SSH','TELNET','FTP','TFTP','NTP','SNMP','SYSLOG','SMTP','POP3']],['Security',['IKE','ESP','WireGuard','RADIUS','TACACS']],['Redundancy',['HSRP','VRRP','HA']]]; // group named apart from the "HA" kind (firewall HA heartbeats)
 const KINDS:string[]=KIND_GROUPS.flatMap(([,k])=>k);
 export const PDU_COLOR:Record<string,string>={ARP:'#e0a400',ICMP:'#d9479a',DHCP:'#2f9e6a',STP:'#6b7c84',OSPF:'#7a4fd0',BGP:'#a35a1f',LLDP:'#4a7ab0',DNS:'#1f8fb8',LACP:'#5b6f2a',TCP:'#3b5bdb',UDP:'#5c7cfa',HTTP:'#0b7285',HTTPS:'#087f5b',SSH:'#495057',TELNET:'#868e96',FTP:'#9c36b5',TFTP:'#ae3ec9',NTP:'#1098ad',SNMP:'#e8590c',SYSLOG:'#c92a2a',IKE:'#5f3dc4',ESP:'#7048e8',WireGuard:'#88171a',HSRP:'#d6336c',VRRP:'#a61e4d',HA:'#c2255c'};
 

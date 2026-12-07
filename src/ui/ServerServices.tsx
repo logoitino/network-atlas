@@ -10,8 +10,8 @@ import {useReceived,clearReceived} from './syslogStore';
     each: HTTP/HTTPS, DHCP pools, DNS records, TFTP, FTP (users + files), SYSLOG (received messages), NTP, AAA, EMAIL.
     Only what the engine really serves is offered. */
 type Svc=NonNullable<NetConfig['services']>;
-type Key='http'|'dhcp'|'dns'|'tftp'|'ftp'|'syslog'|'ntp'|'aaa'|'email';
-const LIST:[Key,string][]=[['http','HTTP / HTTPS'],['dhcp','DHCP'],['dns','DNS'],['tftp','TFTP'],['ftp','FTP'],['syslog','SYSLOG'],['ntp','NTP'],['aaa','AAA'],['email','EMAIL']];
+type Key='http'|'dhcp'|'dhcp6'|'dns'|'tftp'|'ftp'|'syslog'|'ntp'|'aaa'|'email';
+const LIST:[Key,string][]=[['http','HTTP / HTTPS'],['dhcp','DHCP'],['dhcp6','DHCPv6'],['dns','DNS'],['tftp','TFTP'],['ftp','FTP'],['syslog','SYSLOG'],['ntp','NTP'],['aaa','AAA'],['email','EMAIL']];
 const okName=(s:string)=>/^[A-Za-z0-9][\w.-]{0,62}$/.test(s);
 type SetSvc=(s:Svc,what:string)=>void;
 type Tg=(k:Key,checked:boolean,set:(v:boolean)=>void,label?:string)=>ReactNode;
@@ -21,6 +21,7 @@ export function serverListening(d:Device):{key:Key;ports:string}[]{
  const s=d.net?.services??{},out:{key:Key;ports:string}[]=[];
  if(s.http?s.http.enabled:true)out.push({key:'http',ports:`TCP 80${(s.http?s.http.enabled&&s.http.https:true)?' · 443':''}`});
  if((d.net?.dhcpPools??[]).length&&(s as {dhcp?:{enabled?:boolean}}).dhcp?.enabled!==false)out.push({key:'dhcp',ports:'UDP 67'}); // engine: pools serve unless services.dhcp.enabled === false
+ if((d.net?.ipv6DhcpPools??[]).length)out.push({key:'dhcp6',ports:'UDP 547 (relayed)'});
  if(s.dns?.enabled)out.push({key:'dns',ports:'UDP 53'});
  if(s.tftp?.enabled)out.push({key:'tftp',ports:'UDP 69'});
  if(s.ftp?.enabled)out.push({key:'ftp',ports:'TCP 21'});
@@ -43,6 +44,7 @@ export function ServerServices({board,device,rt,apply,note}:{board:Board;device:
    {!up&&<p className="svc-hint svc-warn">{deviceOnline(device)?`${device.name} has no IP address yet — set one on the Desktop › IP Configuration first; services only answer on an address.`:`${device.name} is powered off.`}</p>}
    {cur==='http'&&<HttpPane svc={svc} setSvc={setSvc} tg={tg}/>}
    {cur==='dhcp'&&<DhcpPane net={net} apply={apply} note={note} up={Boolean(on('dhcp'))} tg={tg} svc={svc}/>}
+   {cur==='dhcp6'&&<Dhcp6Pane net={net} apply={apply} note={note}/>}
    {cur==='dns'&&<DnsPane svc={svc} setSvc={setSvc} note={note} tg={tg}/>}
    {cur==='tftp'&&<><h4>TFTP</h4><p className="svc-hint">Trivial FTP (UDP 69): no login — used to copy IOS images and configs (<code>copy running-config tftp:</code>). Files are shared with FTP.</p>
     {tg('tftp',Boolean(svc.tftp?.enabled),v=>setSvc({...svc,tftp:{enabled:v}},v?'TFTP on':'TFTP off'))}<FileList net={net} apply={apply}/></>}
@@ -74,6 +76,21 @@ function DhcpPane({net,apply,note,up,tg,svc}:{net:NetConfig;apply:(n:NetConfig,c
   {bad&&<p className="svc-hint svc-warn" role="alert">{bad}</p>}
   <button type="button" disabled={!p.name||!p.network||Boolean(bad)} onClick={()=>{apply({...net,dhcpPools:[...pools.filter(x=>x.name!==p.name),{...p,gateway:p.gateway||undefined,dns:p.dns||undefined}]},[`DHCP pool ${p.name} ${p.network} ${p.mask}`]);setP({name:'',network:'',mask:'255.255.255.0',gateway:'',dns:''});note(`DHCP pool ${p.name} added.`);}}>Add pool</button>
   {pools.length>0&&<table className="cfg-table"><thead><tr><th>Pool</th><th>Network</th><th>Gateway</th><th>DNS</th><th/></tr></thead><tbody>{pools.map(x=><tr key={x.name}><td>{x.name}</td><td>{x.network} {x.mask}</td><td>{x.gateway??'—'}</td><td>{x.dns??'—'}</td><td><button type="button" onClick={()=>apply({...net,dhcpPools:pools.filter(y=>y!==x)},[`removed DHCP pool ${x.name}`])}>Remove</button></td></tr>)}</tbody></table>}</>;
+}
+/** DHCPv6 pools on a server: the engine serves them to requests relayed to the server's IPv6 address
+    (`ipv6 dhcp relay destination <server>` on the router interface); same-link clients need a router acting as server. */
+function Dhcp6Pane({net,apply,note}:{net:NetConfig;apply:(n:NetConfig,c:string[])=>void;note:(m:string)=>void}){
+ type P6=NonNullable<NetConfig['ipv6DhcpPools']>[number];const pools:P6[]=net.ipv6DhcpPools??[];
+ const [f,setF]=useState({name:'',prefix:'',len:'64',dns:'',domain:''});
+ const v6=(x:string)=>/^[0-9a-f:]+$/i.test(x)&&x.includes(':')&&x.split('::').length<=2;
+ const bad=f.name&&!/^[\w-]{1,32}$/.test(f.name)?'name: letters, digits, - or _':f.prefix&&!v6(f.prefix)?'prefix is not an IPv6 address (e.g. 2001:db8:20::)':f.len&&!(Number(f.len)>=1&&Number(f.len)<=128)?'prefix length is 1–128':f.dns&&!f.dns.split(/[ ,]+/).filter(Boolean).every(v6)?'DNS: IPv6 addresses':f.domain&&!okName(f.domain)?'domain: letters, digits, dots and dashes':'';
+ return <><h4>DHCPv6</h4><p className="svc-hint">Stateful pools (with an address prefix) hand out addresses; stateless pools (no prefix) only give DNS and domain — clients take their address by SLAAC. The server answers requests the router relays to its IPv6 address (<code>ipv6 dhcp relay destination &lt;server&gt;</code>); clients on the same link need a router acting as DHCPv6 server.</p>
+  <div className="cfg-grid3"><label><span>Pool name</span><input value={f.name} onChange={e=>setF({...f,name:e.target.value})} placeholder="V6-LAN20"/></label><label><span>Address prefix (stateful; empty = stateless)</span><input value={f.prefix} onChange={e=>setF({...f,prefix:e.target.value})} placeholder="2001:db8:20::"/></label><label><span>Prefix length</span><input value={f.len} onChange={e=>setF({...f,len:e.target.value})}/></label>
+   <label><span>DNS (IPv6, comma)</span><input value={f.dns} onChange={e=>setF({...f,dns:e.target.value})} placeholder="2001:db8::53"/></label><label><span>Domain</span><input value={f.domain} onChange={e=>setF({...f,domain:e.target.value})} placeholder="lab.local"/></label></div>
+  {bad&&<p className="svc-hint svc-warn" role="alert">{bad}</p>}
+  <button type="button" disabled={!f.name||Boolean(bad)} onClick={()=>{const p:P6={name:f.name,...(f.prefix?{addressPrefix:{prefix:f.prefix,len:Number(f.len)||64}}:{}),...(f.dns?{dns:f.dns.split(/[ ,]+/).filter(Boolean)}:{}),...(f.domain?{domain:f.domain}:{})};
+   apply({...net,ipv6DhcpPools:[...pools.filter(x=>x.name!==p.name),p]},[`DHCPv6 pool ${p.name}${p.addressPrefix?` ${p.addressPrefix.prefix}/${p.addressPrefix.len}`:' (stateless)'}`]);setF({name:'',prefix:'',len:'64',dns:'',domain:''});note(`DHCPv6 pool ${p.name} added.`);}}>Add pool</button>
+  {pools.length>0&&<table className="cfg-table"><thead><tr><th>Pool</th><th>Mode</th><th>DNS</th><th>Domain</th><th/></tr></thead><tbody>{pools.map(x=><tr key={x.name}><td>{x.name}</td><td>{x.addressPrefix?`stateful ${x.addressPrefix.prefix}/${x.addressPrefix.len}`:'stateless'}</td><td>{x.dns?.join(', ')||'—'}</td><td>{x.domain??'—'}</td><td><button type="button" onClick={()=>apply({...net,ipv6DhcpPools:pools.filter(y=>y!==x)},[`removed DHCPv6 pool ${x.name}`])}>Remove</button></td></tr>)}</tbody></table>}</>;
 }
 function DnsPane({svc,setSvc,note,tg}:{svc:Svc;setSvc:SetSvc;note:(m:string)=>void;tg:Tg}){
  const d=svc.dns??{enabled:false,records:[]};const [r,setR]=useState<{name:string;type:'A'|'CNAME';value:string}>({name:'',type:'A',value:''});
@@ -123,11 +140,13 @@ function AaaPane({svc,setSvc,note,tg}:{svc:Svc;setSvc:SetSvc;note:(m:string)=>vo
   {a.users.length>0&&<table className="cfg-table"><tbody>{a.users.map(x=><tr key={x.name}><td>{x.name}</td><td>privilege {x.privilege??1}</td><td><button type="button" onClick={()=>set({users:a.users.filter(y=>y!==x)},`removed AAA user ${x.name}`)}>Remove</button></td></tr>)}</tbody></table>}</>;
 }
 function EmailPane({svc,setSvc,note,tg}:{svc:Svc;setSvc:SetSvc;note:(m:string)=>void;tg:Tg}){
- const m=svc.email??{smtp:false,pop3:false,domain:'',users:[]};const [u,setU]=useState({name:'',password:''}),[dom,setDom]=useState(m.domain);
+ const m=svc.email??{smtp:false,pop3:false,domain:'',users:[]};const [u,setU]=useState({name:'',password:''}),[dom,setDom]=useState(m.domain||'lab.local');
  const set=(x:Partial<typeof m>,w:string)=>setSvc({...svc,email:{...m,...x}},w);
  return <><h4>EMAIL</h4><p className="svc-hint">SMTP (TCP 25) accepts mail for the domain; POP3 (TCP 110) lets users fetch it. Clients set their e-mail as user@{m.domain||'domain'}.</p>
-  <div className="cfg-row">{tg('email',m.smtp,v=>set({smtp:v},v?'SMTP on':'SMTP off'),'SMTP')}<label className="srv-toggle"><input type="checkbox" role="switch" aria-checked={m.pop3} checked={m.pop3} onChange={e=>set({pop3:e.target.checked},e.target.checked?'POP3 on':'POP3 off')}/>POP3</label></div>
-  <label className="cfg-field"><span>Domain</span><input value={dom} onChange={e=>setDom(e.target.value)} onBlur={()=>{const v=dom.trim();if(v&&!okName(v))return note('The domain may use letters, digits, dots and dashes.');if(v!==m.domain)set({domain:v},`mail domain ${v}`);}} placeholder="lab.local"/></label>
+  {/* turning a mail service on with no domain fills in the default shown in the field, so mail can be addressed at once */}
+  <div className="cfg-row">{tg('email',m.smtp,v=>set({smtp:v,...(v&&!m.domain?{domain:dom.trim()||'lab.local'}:{})},v?'SMTP on':'SMTP off'),'SMTP')}<label className="srv-toggle"><input type="checkbox" role="switch" aria-checked={m.pop3} checked={m.pop3} onChange={e=>set({pop3:e.target.checked,...(e.target.checked&&!m.domain?{domain:dom.trim()||'lab.local'}:{})},e.target.checked?'POP3 on':'POP3 off')}/>POP3</label></div>
+  {(m.smtp||m.pop3)&&!m.domain&&<p className="svc-hint svc-warn" role="alert">Set the server's mail domain — clients address mail as user@domain.</p>}
+  <label className="cfg-field"><span>Domain</span><input value={dom} onChange={e=>setDom(e.target.value)} onBlur={()=>{const v=dom.trim();if(!v)return note("The mail domain can't be empty — clients address mail as user@domain.");if(!okName(v)||!v.includes('.'))return note('Use a domain like lab.local (letters, digits, dots and dashes).');if(v!==m.domain)set({domain:v},`mail domain ${v}`);}}/></label>
   <h5>Mailboxes</h5><div className="cfg-grid3"><label><span>User</span><input value={u.name} onChange={e=>setU({...u,name:e.target.value})}/></label><label><span>Password</span><input type="password" value={u.password} onChange={e=>setU({...u,password:e.target.value})}/></label></div>
   <button type="button" onClick={()=>{if(!/^[\w.-]{1,32}$/.test(u.name)||!u.password)return note('Enter a mailbox name and a password.');set({users:[...m.users.filter(x=>x.name!==u.name),u]},`mailbox ${u.name}`);setU({name:'',password:''});}}>Add mailbox</button>
   {m.users.length>0&&<table className="cfg-table"><tbody>{m.users.map(x=><tr key={x.name}><td>{x.name}@{m.domain||'…'}</td><td><button type="button" onClick={()=>set({users:m.users.filter(y=>y!==x)},`removed mailbox ${x.name}`)}>Remove</button></td></tr>)}</tbody></table>}</>;

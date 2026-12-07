@@ -1,7 +1,7 @@
 import {useEffect,useRef,useState,type ReactNode} from 'react';
 import type {Board} from '../board';
 import type {NetRuntime} from '../net/types';
-import {runLiveCli,consoleStartCli} from '../manage';
+import {runLiveCli,consoleStartCli,cliPrompt} from '../manage';
 import type {CliSession} from '../cli/ios';
 import {PDU_COLOR,type PduRecord} from './SimPanel';
 
@@ -66,7 +66,7 @@ export function PduTable({pdus,scenarios,scenario,setScenario,onNewScenario,onDe
    <tbody>{pdus.map((p,i)=><tr key={p.id} aria-selected={p.id===selected} onClick={()=>onSelect(p.id)}>
     <td><button type="button" aria-label={`Fire PDU ${i}`} title="Send it again" onClick={e=>{e.stopPropagation();onFire(p.id);}}>▶</button></td>
     <td className={p.pending?'':p.ok?'ok':'bad'} title={p.info}>{p.pending?'In progress':p.ok?'Successful':'Failed'}{!p.ok&&p.info?` — ${p.info}`:''}</td>
-    <td>{p.srcName}</td><td>{p.dstName}</td><td>{p.kind}</td><td><span className="pt-swatch" style={{background:p.color??PDU_COLOR[p.kind]??'#868e96'}} aria-label={`Colour ${p.color??PDU_COLOR[p.kind]??''}`}/></td><td>{p.time}</td><td>{p.periodic?`every ${p.periodic} s`:'N'}</td><td>{i}</td>
+    <td>{p.srcName}</td><td>{p.dstName}</td><td>{p.kind}</td><td><span className="pt-swatch" style={{background:p.color??PDU_COLOR[p.kind]??PDU_COLOR[p.kind==='TRACE'?'ICMP':p.kind]??'#868e96'}} aria-label={`Colour ${p.kind}`} title={p.kind}/></td><td>{p.time}</td><td>{p.periodic?`every ${p.periodic} s`:'N'}</td><td>{p.num??i}</td>
     <td><button type="button" aria-label={`Edit PDU ${i}`} onClick={e=>{e.stopPropagation();onEdit(p.id);}}>✎</button></td><td><button type="button" aria-label={`Delete PDU ${i}`} onClick={e=>{e.stopPropagation();onDelete(p.id);}}>×</button></td></tr>)}</tbody></table>}
  </div>;
 }
@@ -101,9 +101,11 @@ export function DockConsole({board,deviceId,rt,names,onBoard}:{board:Board;devic
  const pre=useRef<HTMLPreElement>(null);useEffect(()=>{if(pre.current)pre.current.scrollTop=pre.current.scrollHeight;},[logs,deviceId]);
  const d=deviceId?board.devices.find(x=>x.id===deviceId):undefined;
  if(!d)return <p className="fine">Select a switch, router or firewall to open its console here.</p>;
- const run=(raw:string)=>{const ses=sessions.current.get(d.id)??consoleStartCli(d);const r=runLiveCli(board,d.id,ses,raw,rt);sessions.current.set(d.id,r.session);setLogs(l=>({...l,[d.id]:`${l[d.id]??''}${d.name}> ${raw}\n${r.output}\n`}));if(r.board&&r.board!==board)onBoard(r.board,`${names(d.id)}: ${raw}`);};
+ // the prompt follows the session mode (R1> → R1# → R1(config)# → R1(config-if)#), per device
+ const [,force]=useState(0);const ses0=sessions.current.get(d.id)??consoleStartCli(d);let pr='';try{pr=cliPrompt(d,ses0);}catch{pr=`${d.name}>`;}
+ const run=(raw:string)=>{const ses=sessions.current.get(d.id)??consoleStartCli(d);let p0=pr;try{p0=cliPrompt(d,ses);}catch{/* keep */}const r=runLiveCli(board,d.id,ses,raw,rt);sessions.current.set(d.id,r.session);setLogs(l=>({...l,[d.id]:`${l[d.id]??''}${p0} ${raw}\n${r.output}${r.output&&!r.output.endsWith('\n')?'\n':''}`}));force(x=>x+1);if(r.board&&r.board!==board)onBoard(r.board,`${names(d.id)}: ${raw}`);};
  return <div className="dock-console"><pre ref={pre} aria-label={`${d.name} console output`}>{logs[d.id]??`Connected to ${d.name}. Type ? for help.\n`}</pre>
-  <form onSubmit={e=>{e.preventDefault();if(line.trim()){run(line.trim());setLine('');}}}><span>{d.name}&gt;</span><input aria-label={`${d.name} console input`} value={line} onChange={e=>setLine(e.target.value)} placeholder="Type a command (? for help)"/><button type="submit">Run</button></form></div>;
+  <form onSubmit={e=>{e.preventDefault();if(line.trim()){run(line.trim());setLine('');}}}><span className="dc-prompt">{pr}</span><input aria-label={`${d.name} console input`} value={line} onChange={e=>setLine(e.target.value)} placeholder="Type a command (? for help)"/><button type="submit">Run</button></form></div>;
 }
 
 /** Check results: the build guide's checks (or the health findings) as pass/fail rows with a total. */

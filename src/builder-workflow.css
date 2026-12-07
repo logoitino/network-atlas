@@ -1734,3 +1734,26 @@ body :is(.map-card,.dock-inspector,.build-guide,.live-guide,.planner,.path-host,
 .srv-toggle input[role=switch]{width:34px!important;height:20px!important;min-height:0!important;min-width:0!important;padding:0!important;margin:0!important;border:0!important;flex:0 0 34px;border-radius:999px!important}
 .srv-toggle-row{flex-wrap:wrap}.srv-toggle{white-space:nowrap}
 .srv-pane label.srv-toggle,.cfg-form label.srv-toggle,.settings-dlg label.srv-toggle{display:inline-flex!important;flex-direction:row!important;align-items:center!important;gap:8px!important}
+/* v34 final QA: filter strip wraps (no hidden overflow); groups stay whole */
+.bd-body .sim-filters{flex-wrap:wrap!important;overflow:visible!important;max-height:none}
+.bd-body .sim-fgroup{flex-wrap:wrap!important}
+/* dock console prompt */
+.dock-console .dc-prompt{white-space:nowrap;color:#3e525b;font-weight:600}
+/* phones: ribbon is a full-width strip, dock tabs scroll, status toast moves below the header */
+@media (max-width:600px){
+ .map-stage>.mode-ribbon{left:6px!important;right:6px;transform:none!important;justify-content:center;flex-wrap:wrap;gap:4px 8px;border-radius:10px;font-size:11px;bottom:6px;white-space:normal}
+ .bd-tabs{overflow-x:auto;scrollbar-width:none;flex-wrap:nowrap}.bd-tabs::-webkit-scrollbar{display:none}
+ .bd-tabs [role=tab]{flex:0 0 auto;padding:6px 10px}
+ .bd-tabs .bd-close{position:sticky;right:0;background:#f6f9fa}
+ .status-toast{top:auto!important;bottom:calc(var(--dock-h,0px) + 120px)!important;left:8px!important;right:8px!important;transform:none!important;width:auto!important;max-width:none!important}
+}
+@media (max-width:600px){
+ .bd-tabs .bd-close{position:static!important;background:none}
+ .bd-tabs .lg-spacer{display:none}
+ .status-toast{display:none!important} /* phones: the status line itself expands on tap; no floating copy over the dock */
+ .bd-body .sim-panel>header .sim-close{display:none}
+}
+.bd-body .sim-panel>header .sim-close{display:none} /* the dock's own × closes it */
+.bottom-dock .bd-tabs [role=tab]{background:none!important;box-shadow:none!important}
+.bottom-dock .bd-tabs [role=tab][aria-selected=true]{color:#0b5f45!important}
+.bottom-dock .fine{color:#4a5d66}

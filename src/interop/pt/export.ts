@@ -48,11 +48,15 @@ export function exportPtXml(b:Board,o:{version?:string;activity?:boolean}={}):Ex
  const links:PtLink[]=[];
  // passive patch panels / fibre enclosures have no PT equivalent: a run a → panel → … → panel → z becomes one link a ⇄ z
  const isPatch=(id:string)=>at(b,id)?.kind==='patch',other=(c:Board['cables'][number],id:string,p:string)=>c.a.device===id&&c.a.port===p?c.b:c.a;
- const through=(id:string,port:string,seen:Set<string>):{device:string;port:string}|undefined=>{for(let i=0;i<8;i++){if(!isPatch(id))return {device:id,port};const n=Number(port.slice(2)),pp=`Fo${n%2?n+1:n-1}`;
+ // a panel's front and rear ports pair up two by two, whatever they are named
+ const partner=(id:string,port:string)=>{const d=at(b,id);if(!d)return undefined;const ps=ports(d),i=ps.indexOf(port);return i<0?undefined:ps[i%2?i-1:i+1];};
+ const through=(id:string,port:string,seen:Set<string>):{device:string;port:string}|undefined=>{for(let i=0;i<8;i++){if(!isPatch(id))return {device:id,port};const pp=partner(id,port);if(!pp)return undefined;
    const nx=b.cables.find(x=>!seen.has(x.id)&&((x.a.device===id&&x.a.port===pp)||(x.b.device===id&&x.b.port===pp)));if(!nx)return undefined;seen.add(nx.id);const o=other(nx,id,pp);id=o.device;port=o.port;}return undefined;};
  const done=new Set<string>();let collapsed=0;
- const cables=b.cables.flatMap(c=>{if(done.has(c.id))return [];done.add(c.id);if(!isPatch(c.a.device)&&!isPatch(c.b.device))return [c];
-  if(isPatch(c.a.device)&&isPatch(c.b.device))return [];const [far,near]=isPatch(c.a.device)?[c.a,c.b]:[c.b,c.a];const end=through(far.device,far.port,done);if(!end)return [];collapsed++;
+ // walk the runs that start outside a panel first; whatever is left is panel-to-panel riser and goes away with them
+ const ends=b.cables.filter(c=>!isPatch(c.a.device)||!isPatch(c.b.device));
+ const cables=ends.flatMap(c=>{if(done.has(c.id))return [];done.add(c.id);if(!isPatch(c.a.device)&&!isPatch(c.b.device))return [c];
+  const [far,near]=isPatch(c.a.device)?[c.a,c.b]:[c.b,c.a];const end=through(far.device,far.port,done);if(!end||isPatch(end.device))return [];collapsed++;
   return [{...c,a:near,b:end}];});
  if(collapsed)dropped.push(`${collapsed} structured-cabling run(s) through patch panels exported as direct links (panels and riser cables are not in PT)`);
  for(const c of cables){const a=at(b,c.a.device),z=at(b,c.b.device);if(!a||!z||!names.has(a.id)||!names.has(z.id)){continue;}

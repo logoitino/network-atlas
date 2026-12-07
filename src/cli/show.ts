@@ -29,8 +29,9 @@ export function computeBrief(b:Board,d:Device):IpBriefRow[]{
 export const ifDisplay=(d:Device,key:string,long=true)=>{if(/^(Vlan|Loopback)\d+$/i.test(key))return flavorOf(d)==='nxos'?key.replace('Loopback','loopback').replace('Vlan','Vlan'):key;if(/^lo\d+$/.test(key))return 'Loopback'+key.slice(2);const [p,sub]=key.split('.');const known=ports(d).includes(p);const nm=known?(long?longIf(d,p):cliName(d,p)):key;return sub&&known?`${nm}.${sub}`:nm;};
 export function showIpIntBrief(b:Board,d:Device,rt?:NetRuntime):string{
  const local=computeBrief(b,d);let rows=rt?[...rt.ipBrief(b,d.id)]:local;
- if(rt)for(const r of local)if(/^(Vlan|Loopback)/.test(r.iface)&&!rows.some(x=>x.iface.toLowerCase()===r.iface.toLowerCase()))rows.push(r);
- const order=(k:string)=>/^Vlan/.test(k)?2e6+Number(k.slice(4)):/^Loopback/.test(k)?1e6+Number(k.slice(8)):ports(d).indexOf(k.split('.')[0])*1000+Number(k.split('.')[1]??0);
+ if(rt)for(const r of local)if((/^(Vlan|Loopback)/.test(r.iface)||ports(d).includes(r.iface))&&!rows.some(x=>x.iface.toLowerCase()===r.iface.toLowerCase()))rows.push(r); /* physical ports the runtime omits (e.g. a PPPoE-client port) still list */
+ {const dl=(extOf(d) as {dialers?:Record<string,{ip:string}>}).dialers??{};rows=rows.map(r=>{const m=/^Dialer(\d+)$/.exec(r.iface);return m&&dl[m[1]]?.ip==='negotiated'?{...r,method:'IPCP' as never}:r;});}
+ const order=(k:string)=>/^Dialer/.test(k)?3e6+Number(k.slice(6)):/^Vlan/.test(k)?2e6+Number(k.slice(4)):/^Loopback/.test(k)?1e6+Number(k.slice(8)):ports(d).indexOf(k.split('.')[0])*1000+Number(k.split('.')[1]??0);
  rows=rows.slice().map(r=>ports(d).includes(r.iface)&&routerIdle(b,d,r.iface)?{...r,status:'administratively down' as const,protocol:'down' as const}:r).sort((x,y)=>order(x.iface)-order(y.iface)).map(r=>r.ip==='unassigned'||!r.ip?{...r,ip:'unassigned',ok:'NO' as const,method:'unset' as const}:r);
  if(flavorOf(d)==='nxos'){
   const l3=rows.filter(r=>r.ip!=='unassigned');
@@ -119,18 +120,21 @@ export function showMac(b:Board,d:Device,rt?:NetRuntime):string{
  return ['          Mac Address Table','-------------------------------------------','','Vlan    Mac Address       Type        Ports','----    -----------       --------    -----',...rows.map(r=>`${String(r.vlan).padStart(4)}    ${fmtMac(r.mac,'cisco')}    ${r.type.toUpperCase().padEnd(11)} ${ifDisplay(d,r.port,false)}`),`Total Mac Addresses for this criterion: ${rows.length}`].join('\n');
 }
 
-export function vlanMembers(b:Board,d:Device):Map<number,string[]>{
- const m=new Map<number,string[]>();m.set(1,[]);
- for(const v of Object.keys(extOf(d).vlans??{}))m.set(Number(v),[]);
- for(const p of ports(d)){if(isL3Port(d,p))continue;const pr=portProfile(d,p);if(pr.mode==='access'){m.set(pr.vlan,[...(m.get(pr.vlan)??[]),cliName(d,p)]);const vv=extOf(d).ifaces?.[p]?.voiceVlan;if(vv&&vv!==pr.vlan)m.set(vv,[...(m.get(vv)??[]),cliName(d,p)]);}}
+/** VLAN database in effect: with VTP server/client the engine's propagated database (rt.vtpStatus), else the local one */
+export function effVlans(d:Device,b?:Board,rt?:NetRuntime):Record<string,string>|undefined{const v=(extOf(d) as {vtp?:{mode:string}}).vtp;if(!b||d.kind!=='switch'||flavorOf(d)!=='ios'||(v&&v.mode!=='server'&&v.mode!=='client'))return undefined; /* no VTP config = factory default server mode */const st=(rt as unknown as {vtpStatus?:(b:Board,id:string)=>{vlans:Record<string,string>}})?.vtpStatus?.(b,d.id);return st?.vlans;}
+export function vlanMembers(b:Board,d:Device,rt?:NetRuntime):Map<number,string[]>{
+ const m=new Map<number,string[]>();m.set(1,[]);const eff=effVlans(d,b,rt);
+ for(const v of Object.keys(eff??extOf(d).vlans??{}))if(!['1002','1003','1004','1005'].includes(v))m.set(Number(v),[]);
+ for(const p of ports(d)){if(isL3Port(d,p))continue;const pr=portProfile(d,p);if(pr.mode==='access'&&!m.has(pr.vlan))continue; /* access VLAN not in the database: port inactive, not listed */if(pr.mode==='access'){m.set(pr.vlan,[...(m.get(pr.vlan)??[]),cliName(d,p)]);const vv=extOf(d).ifaces?.[p]?.voiceVlan;if(vv&&vv!==pr.vlan)m.set(vv,[...(m.get(vv)??[]),cliName(d,p)]);}}
  return new Map([...m].sort((a,b)=>a[0]-b[0]));
 }
-export function showVlanBrief(b:Board,d:Device):string{
+export function showVlanBrief(b:Board,d:Device,rt?:NetRuntime):string{
+ const eff=effVlans(d,b,rt);const vname=(v:number)=>eff?.[String(v)]??vlanName(d,v);
  if(d.kind!=='switch')return '% VLANs are only modeled on switches.';
  const wrap=(ps:string[])=>{const out:string[]=[];let cur='';for(const p of ps){const nx=cur?`${cur}, ${p}`:p;if(nx.length>31&&cur){out.push(cur+',');cur=p;}else cur=nx;}out.push(cur);return out;};
- if(flavorOf(d)==='nxos'){const lines=['','VLAN Name                             Status    Ports','---- -------------------------------- --------- -------------------------------'];for(const [v,ps] of vlanMembers(b,d)){const w=wrap(ps);lines.push(`${String(v).padEnd(4)} ${vlanName(d,v).padEnd(32)} active    ${w[0]}`,...w.slice(1).map(x=>' '.repeat(48)+x));}return lines.join('\n');}
+ if(flavorOf(d)==='nxos'){const lines=['','VLAN Name                             Status    Ports','---- -------------------------------- --------- -------------------------------'];for(const [v,ps] of vlanMembers(b,d,rt)){const w=wrap(ps);lines.push(`${String(v).padEnd(4)} ${vname(v).padEnd(32)} active    ${w[0]}`,...w.slice(1).map(x=>' '.repeat(48)+x));}return lines.join('\n');}
  const lines=['','VLAN Name                             Status    Ports','---- -------------------------------- --------- -------------------------------'];
- for(const [v,ps] of vlanMembers(b,d)){const w=wrap(ps);lines.push(`${String(v).padEnd(4)} ${vlanName(d,v).padEnd(32)} active    ${w[0]}`,...w.slice(1).map(x=>' '.repeat(48)+x));}
+ for(const [v,ps] of vlanMembers(b,d,rt)){const w=wrap(ps);lines.push(`${String(v).padEnd(4)} ${vname(v).padEnd(32)} active    ${w[0]}`,...w.slice(1).map(x=>' '.repeat(48)+x));}
  if(flavorOf(d)==='ios')lines.push('1002 fddi-default                     act/unsup ','1003 token-ring-default               act/unsup ','1004 fddinet-default                  act/unsup ','1005 trnet-default                    act/unsup ');
  return lines.join('\n');
 }
