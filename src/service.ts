@@ -82,7 +82,11 @@ export function serviceProblem(b:Board,a:Endpoint,z:Endpoint,type:CableType,igno
  const m=MATES[type];if(!m)return `${CABLE_TYPES[type]?.label??type} is not a console or power cord.`;
  const x=at(b,a.device),y=at(b,z.device);if(!x||!y)return 'Disconnected endpoint.';if(x.id===y.id)return 'A cord needs two different devices.';
  const pa=servicePort(x,a.port),pz=servicePort(y,z.port);
- if(!pa)return `${x.name} has no ${a.port} service port.`;if(!pz)return `${y.name} has no ${z.port} service port.`;
+ // Say why: a console or power cord aimed at a data port (or a port that is not a console / PSU / PDU socket).
+ const why=(d:typeof x,port:string)=>{const svc=servicePorts(d!),con=svc.filter(p=>p.kind==='console').map(p=>p.label.split(' · ')[0]),pwr=svc.filter(p=>p.kind==='psu'||p.kind==='outlet').map(p=>p.port);
+  if(type.startsWith('console'))return `${d!.name} ${port} is ${/^(Cu|Fo|Mgmt)/.test(port)?'a network data port':'not a console port'}: a ${CABLE_TYPES[type].label} plugs into the device's ${type==='console-usbc'?'USB-C console':'RJ-45 / USB console'} port${con.length?` (${con.join(', ')})`:''} and a terminal-server serial port or laptop USB — drag it to the Console jack.`;
+  return `${d!.name} ${port} is not a power socket: a ${CABLE_TYPES[type].label} runs from a PSU inlet to a rack PDU outlet${pwr.length?` (here: ${pwr.slice(0,4).join(', ')}${pwr.length>4?'…':''})`:''}.`;};
+ if(!pa)return why(x,a.port);if(!pz)return why(y,z.port);
  for(const e of [a,z])if(serviceCables(b).some(c=>c.id!==ignore&&((c.a.device===e.device&&c.a.port===e.port)||(c.b.device===e.device&&c.b.port===e.port))))return `${at(b,e.device)!.name} ${e.port} already has a cord.`;
  const fits=(p:ServicePort,q:ServicePort)=>m[0].includes(p.conn)&&m[1].includes(q.conn);
  if(!fits(pa,pz)&&!fits(pz,pa)){const want=`${m[0].join('/')} ↔ ${m[1].join('/')}`;return `${CABLE_TYPES[type].label} mates ${want}; ${x.name} ${a.port} is ${pa.conn} and ${y.name} ${z.port} is ${pz.conn}.`;}

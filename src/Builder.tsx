@@ -497,7 +497,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  const engineJob=useCallback(<T,>(run:()=>Promise<T|undefined>,b:()=>Board,tries=4):Promise<T|undefined>=>{engine.update(b());return run().then(r=>r!==undefined||tries<=1?r:engineJob(run,b,tries-1));},[engine]);
  const [traffic,setTrafficRes]=useState<TrafficResult|null>(null);
  useEffect(()=>{if(!trafficOn||!liveFlows.length){setTrafficRes(null);return;}let alive=true;
-  engineJob(()=>engine.traffic(liveFlows),()=>latestBoard.current).then(r=>{if(alive&&r)setTrafficRes(r.value);}).catch(()=>{if(alive)setTrafficRes(null);});
+  engineJob(()=>engine.traffic(liveFlows),()=>latestBoard.current).then(r=>{if(alive&&r)whenSettled(()=>setTrafficRes(r.value));}).catch(()=>{if(alive)setTrafficRes(null);});
   return()=>{alive=false;};},[trafficOn,liveFlows,board,engine,engineJob]);
  useEffect(()=>{setTrafficSnapshot(traffic);},[traffic]);
  const tween=useRef(0),marqueeRef=useRef<{pid:number;x0:number;y0:number}|null>(null);
@@ -785,6 +785,10 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
     one compositor transform over the last committed render; React state (cam2d) is committed once, when the gesture settles. */
  const camRef=useRef(cam2d);camRef.current=cam2d;
  function camLiveOn(){return Boolean(camLive.current);}
+ /** worker results that land during a gesture wait for its settle (one commit), then apply together */
+ const afterSettle=useRef<(()=>void)[]>([]);
+ function whenSettled(f:()=>void){if(camLive.current)afterSettle.current.push(f);else f();}
+ function flushSettled(){const q=afterSettle.current;afterSettle.current=[];for(const f of q)f();}
  const camLive=useRef<{cam:Cam;pending?:Cam;raf:number;settleT:number;glide:boolean;org?:{l:number;t:number};lastPaint?:number;fd?:number}|null>(null);
  const camBox=():Box=>({W:diagram.current?.clientWidth||mapSize.w,H:diagram.current?.clientHeight||mapSize.h,baseW:BASE_W,baseH:BASE_H});
  const camNow=():Cam=>camLive.current?.cam??camRef.current;
@@ -802,8 +806,8 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  /** commit the live camera once (a transition: typing in the CLI / Config pre-empts the re-render) */
  function settleLive(){const L=camLive.current;if(!L)return;if(L.settleT){window.clearTimeout(L.settleT);L.settleT=0;}
   if(panDrag.current?.moved||L.glide){scheduleSettle();return;} // still panning / gliding
-  if(sameCam(L.cam,camRef.current)){clearLive();return;}
-  const c={x:Number(L.cam.x.toFixed(2)),y:Number(L.cam.y.toFixed(2)),zoom:Number(L.cam.zoom.toFixed(4))};L.cam=c;L.pending=c;paintLiveNow();startTransition(()=>setCam2d(c));}
+  if(sameCam(L.cam,camRef.current)){clearLive();flushSettled();return;}
+  const c={x:Number(L.cam.x.toFixed(2)),y:Number(L.cam.y.toFixed(2)),zoom:Number(L.cam.zoom.toFixed(4))};L.cam=c;L.pending=c;paintLiveNow();startTransition(()=>{setCam2d(c);flushSettled();});}
  /** the gesture has ended when no input came for 220 ms — or for ~3 frames on a machine whose frames are slower than that
      (a slow frame between two wheel notches must not end the gesture and trigger a mid-gesture commit) */
  function scheduleSettle(ms0=220){const L=camLive.current;if(!L)return;const ms=Math.min(900,Math.max(ms0,frameCost.current*3));if(L.settleT)window.clearTimeout(L.settleT);L.settleT=window.setTimeout(()=>{if(camLive.current)camLive.current.settleT=0;settleLive();},ms);}
@@ -1592,13 +1596,13 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  const [analysis,setAnalysis]=useState<{advice:Advice[];errors:number;checking:boolean}>({advice:[],errors:0,checking:false});
  useEffect(()=>{const b=latestBoard.current;if(!b.devices.length){setAnalysis({advice:[],errors:0,checking:false});return;}
   setAnalysis(a=>a.checking?a:{...a,checking:true});
-  let alive=true;const show=(snap:AnalysisSnapshot)=>{if(alive&&(snap.done||snap.advice))setAnalysis({advice:snap.advice??[],errors:(snap.diagnosis?.findings??snap.findings).filter(f=>f.severity==='error').length,checking:!snap.done});};
+  let alive=true;const show=(snap:AnalysisSnapshot)=>{if(alive&&(snap.done||snap.advice))whenSettled(()=>setAnalysis({advice:snap.advice??[],errors:(snap.diagnosis?.findings??snap.findings).filter(f=>f.severity==='error').length,checking:!snap.done}));};
   engineJob(()=>engine.analyze({limit:80},show),()=>latestBoard.current).then(r=>{if(!alive)return;if(r)show({...r.value,done:true});else setAnalysis(a=>({...a,checking:false}));}).catch(()=>{if(alive)setAnalysis({advice:[],errors:0,checking:false});});
   return()=>{alive=false;};},[logicVersion,rt,engine,engineJob]);
  // per-port states for every faceplate, once per logic revision (and per traffic run): unchanged devices keep identity
  const [portStates,setPortStates]=useState<Record<string,DevicePortStates>>({});
  useEffect(()=>{let alive=true;const fl=trafficOn&&liveFlows.length?liveFlows:undefined;
-  engineJob(()=>engine.portStates(fl?{flows:fl}:{}),()=>latestBoard.current).then(r=>{if(alive&&r)setPortStates(r.value.devices);}).catch(()=>{/* faceplates fall back to direct telemetry */});
+  engineJob(()=>engine.portStates(fl?{flows:fl}:{}),()=>latestBoard.current).then(r=>{if(alive&&r)whenSettled(()=>setPortStates(r.value.devices));}).catch(()=>{/* faceplates fall back to direct telemetry */});
   return()=>{alive=false;};},[logicVersion,trafficOn,liveFlows,engine,engineJob]);
  const allAdvice=analysis.advice;
  const adviceByDevice=useMemo(()=>{const m=new Map<string,number>();for(const a of allAdvice)if((a.kind==='fix'||a.kind==='setup')&&a.priority>=60)m.set(a.target.device,(m.get(a.target.device)??0)+1);return m;},[allAdvice]);
@@ -1606,7 +1610,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  const recFar=useMemo<Endpoint|null>(()=>{const s=pendingCable?.from??(autoCable||null);if(!s)return null;for(const a of allAdvice){const l=(a as Advice&{link?:{a:Endpoint;b:Endpoint}}).link;if(!l)continue;if(l.a.device===s.device)return l.b;if(l.b.device===s.device)return l.a;}return null;},[pendingCable,autoCable,allAdvice]);
  const [capacity,setCapacity]=useState<CapacityReport|null>(null);
  useEffect(()=>{if(!latestBoard.current.devices.length){setCapacity(null);return;}let alive=true;
-  engineJob(()=>engine.capacity(),()=>latestBoard.current).then(r=>{if(alive)setCapacity(r?r.value:null);}).catch(()=>{if(alive)setCapacity(null);});
+  engineJob(()=>engine.capacity(),()=>latestBoard.current).then(r=>{if(alive)whenSettled(()=>setCapacity(r?r.value:null));}).catch(()=>{if(alive)setCapacity(null);});
   return()=>{alive=false;};},[logicVersion,engine,engineJob]); /* v32: positions never change capacity */
  const healthCount=analysis.errors;
  const quietTips=quiet||tipsHidden||Boolean(ctx);
