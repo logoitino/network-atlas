@@ -88,6 +88,7 @@ const areaDot=(a:number)=>[24,16,8,0].map(s=>Math.floor(a/2**s)%256).join('.');
 
 type Applied={name:string;disabled:string[];portProfiles:Record<string,PortProfile>;net:NetExt};
 /** IPv6 target object for `set interfaces X unit N family inet6 …` (lo0 / irb / physical unit 0 / sub-unit) */
+const jIf=(d:Device,x:string)=>{const p=ports(d).includes(x)?x:resolveIf(d,x);return p?ifn(d,p):x;};
 function v6Target(n:NetExt,d:Device,ifn:string,unit:string):{ipv6?:Ip6If}|undefined{const x=n as NetExt&{loopbacks?:Record<string,{ip:string;mask:string;ipv6?:Ip6If}>};
  if(ifn==='lo0'){x.loopbacks??={};return x.loopbacks[unit]??={ip:'',mask:''};}if(ifn==='irb'){n.svis??={};return (n.svis[unit]??={}) as {ipv6?:Ip6If};}
  const p=resolveIf(d,ifn);if(!p)return undefined;n.ifaces??={};const c=(n.ifaces[p]??={}) as NonNullable<NetExt['ifaces']>[string]&{ipv6?:Ip6If};if(unit==='0'){if(d.kind==='switch')c.routed=true;return c;}c.sub??={};return (c.sub[unit]??={vlan:Number(unit),ip:'',mask:''}) as {ipv6?:Ip6If};}
@@ -260,6 +261,10 @@ function lldp(b:Board,d:Device):string{
 }
 
 const OPS:[RegExp,(b:Board,d:Device,m:RegExpMatchArray,s:CliSession,rt?:NetRuntime)=>Partial<CliResult>|string][]=[
+ [/^sh(o(w)?)? ipv6 neighbors$/,(b,d,_m,_s,rt)=>{const nd=(rt as {nd6?:(b:Board,id:string)=>{addr:string;mac:string;iface:string;state:string;age:number}[]})?.nd6?.(b,d.id)??[];return ['IPv6 Address                 Linklayer Address  State       Exp   Rtr  Secure  Interface',...nd.map(e=>`${e.addr.padEnd(28)} ${e.mac.padEnd(18)} ${(e.state==='REACH'?'reachable':e.state==='STALE'?'stale':'incomplete').padEnd(11)} ${String(30-Math.min(29,e.age)).padEnd(5)} no   no      ${jIf(d,e.iface)}.0`),`Total entries: ${nd.length}`].join('\n');}],
+ [/^sh(o(w)?)? route table inet6(\.0)?$|^sh(o(w)?)? route inet6$/,(b,d,_m,_s,rt)=>{const rs=(rt as {routes6?:(b:Board,id:string)=>{code:string;prefix:string;len:number;nextHop?:string;iface?:string;ad:number;metric:number}[]})?.routes6?.(b,d.id)??[];const P:Record<string,string>={C:'Direct',L:'Local',S:'Static',O:'OSPF3',OI:'OSPF3',R:'RIPng',D:'EIGRP',ND:'Access-internal'};
+   return [`inet6.0: ${rs.length} destinations, ${rs.length} routes (${rs.length} active, 0 holddown, 0 hidden)`,'+ = Active Route, - = Last Active, * = Both','',...rs.flatMap(r=>[`${(r.prefix+'/'+r.len).padEnd(19)}*[${P[r.code]??r.code}/${r.code==='C'?0:r.code==='L'?0:r.code==='S'?5:r.code.startsWith('O')?10:r.ad}] 00:01:12${r.metric?`, metric ${r.metric}`:''}`,`                    > ${r.nextHop?`to ${r.nextHop} via `:'via '}${r.iface?jIf(d,r.iface)+'.0':''}`])].join('\n');}],
+ [/^sh(o(w)?)? ospf3 neighbor$/,(b,d,_m,_s,rt)=>{const ns=(rt as {ospfv3Neighbors?:(b:Board,id:string)=>{nbrRid:string;nbr:string;iface:string;state:string}[]})?.ospfv3Neighbors?.(b,d.id)??[];return ['ID               Interface              State     Pri   Dead',...ns.flatMap(x=>[`${x.nbrRid.padEnd(16)} ${(jIf(d,x.iface)+'.0').padEnd(22)} Full      128     35`,`  Neighbor-address ${x.nbr}`])].join('\n');}],
  [/^sh(o(w)?)? int(e(r(f(a(c(es?)?)?)?)?)?)? terse$/,(b,d)=>terse(b,d)],
  [/^sh(?:o(?:w)?)? int\S* terse (\S+)$/,(b,d,m)=>terse(b,d).split('\n').filter((l,i)=>i===0||l.startsWith(m[1])).join('\n')],
  [/^sh(o(w)?)? int\S* (\S+) terse$/,(b,d,m)=>terse(b,d).split('\n').filter((l,i)=>i===0||l.startsWith(m[4])).join('\n')],

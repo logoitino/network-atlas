@@ -1,6 +1,7 @@
 /* Network Atlas simulation engine: deterministic packet-level L2/L3 behaviour behind NetRuntime. */
 import type {Board,Device} from '../board.ts';
-import {vtpOf} from './topology.ts';
+import {vtpOf,serialDown,serialState} from './topology.ts';
+import {isSerialCable,serialDce} from '../cabling.ts';
 import {ping6,traceroute6,v6Of,isV6,v6norm,type Nd6Cache} from './ipv6.ts';
 import {at,ports as catalogPorts} from '../board.ts';
 import {portProfile} from '../switching.ts';
@@ -522,6 +523,11 @@ export function createNetRuntime():NetRuntimeX{
   for(const p of catalogPorts(d)){const v=(()=>{const pr=portProfile(d,p);return pr.mode==='access'?pr.vlan:undefined;})();if(v===undefined||!snoopOn(d,v)||d.net?.ifaces?.[p]?.dhcpTrust)continue;const x=bindingFor(c,d,p,v,()=>true);if(x&&!out.some(o=>o.mac===x.mac))out.push({...x,iface:shortIf(ifName(d,p)),type:'dhcp-snooping'});}
   return out;}
  function vtpStatus(b:Board,id:string){const d=at(b,id);const v=d?.net?.vtp;const r=vtpOf(ctxOf(b)).get(id);return {mode:v?.mode??'server',...(r?.domain??v?.domain?{domain:r?.domain??v?.domain}:{}),version:v?.version??1,revision:r?.revision??v?.revision??0,vlans:r?.vlans??(d?.net?.vlans??{}),...(r?.updater?{updater:r.updater}:{}),...(r?.problem?{problem:r.problem}:{})};}
+ /** `show controllers serial` / `show interfaces serial`: DCE/DTE, clock, encapsulation, line protocol */
+ function serialInfo(b:Board,id:string,port:string){const c=ctxOf(b);const d=at(b,id);const pe=c.peer.get(id+'|'+port);const cb=pe?b.cables.find(x=>x.id===pe.link.cables[0]):undefined;
+  if(!d||!cb||!isSerialCable(cb.type))return {cable:'none',dce:false,encapsulation:d?.net?.ifaces?.[port]?.encapsulation??'hdlc',lineProtocol:false,reason:'no cable attached'};
+  const dce=serialDce(cb);const st=serialState(b,cb,pe!.link);const mine=dce?.device===id&&dce.port===port;
+  return {cable:cb.type==='serial-v35'?`V.35 ${mine?'DCE':'DTE'} cable`:`Smart Serial ${mine?'DCE':'DTE'}`,dce:mine,...(mine&&d.net?.ifaces?.[port]?.clockRate?{clockRate:d.net.ifaces[port].clockRate}:{}),encapsulation:d.net?.ifaces?.[port]?.encapsulation??'hdlc',lineProtocol:!st.reason&&pe!.link.up,...(st.reason?{reason:st.reason}:{})};}
  function arp(b:Board,id:string):ArpEntry[]{const d=at(b,id);if(!d)return [];const c=ctxOf(b),out:ArpEntry[]=[];
   if(!isHostDev(d)&&!['fboss','junos'].includes(flavorOf(d)))for(const i of ifsOf(c,d))if(i.ip&&i.up&&i.kind!=='loop')out.push({ip:i.ip,mac:i.mac,iface:shortIf(i.name),age:0,type:'self'});
   for(const [ip] of [...(arps.get(d.id)??new Map())]){const e=arpGet(c,d,ip);if(e)out.push({ip,mac:e.mac,iface:shortIf(e.iface),age:Math.floor((clock-e.t)/60000),type:'dynamic'});}
@@ -537,7 +543,8 @@ export function createNetRuntime():NetRuntimeX{
    const i=l3.find(x=>x.port===port&&(x.kind==='phys'||x.kind==='nic'));
    const admin=!d.disabled.includes(port),up=on&&!!c.peer.get(d.id+'|'+port)?.link.up;
    const mem=c.memberUp.get(d.id+'|'+port),status=!admin?'administratively down':(mem??up)&&!c.errDisabled.has(d.id+'|'+port)&&!secDown.has(d.id+'|'+port)&&!bpduDown.has(d.id+'|'+port)?'up':'down';
-   rows.push({iface:i?.name??ifName(d,port),ip:i?.ip??'unassigned',ok:'YES',method:i?.method??'unset',status,protocol:status==='up'?'up':'down'});
+   const pe0=c.peer.get(d.id+'|'+port);const sd=pe0?serialDown.get(pe0.link.cables[0]??''):undefined;const st2=admin&&on&&sd?.carrier?'up':status; /* serial: carrier up, line protocol down */
+   rows.push({iface:i?.name??ifName(d,port),ip:i?.ip??'unassigned',ok:'YES',method:i?.method??'unset',status:st2,protocol:status==='up'?'up':'down'});
    for(const s of l3.filter(x=>x.kind==='sub'&&x.port===port))rows.push({iface:s.name,ip:s.ip??'unassigned',ok:'YES',method:s.method,status,protocol:status==='up'?'up':'down'});
   }
   for(const s of l3.filter(x=>x.kind==='loop'))rows.push({iface:s.name,ip:s.ip!,ok:'YES',method:'manual',status:!s.admin?'administratively down':on?'up':'down',protocol:s.up?'up':'down'});
@@ -652,7 +659,7 @@ export function createNetRuntime():NetRuntimeX{
   return done(okF?{ok:true,summary:`FTP: logged in to ${dst} as ${req.user??'anonymous'}`,session:{device:sv.id,user:req.user??'anonymous'}}:{ok:false,summary:'530 Login incorrect.'});
  }
  return {
-  ping,traceroute,dhcpRenew,arp,macTable,ipBrief,ospfNeighbors,ospfHellos,vtpStatus,snoopBindings,routes6,nd6:nd6Table,ipv6Brief,hostAddress6,ospfv3Neighbors,ipv6Problems,ripDatabase,eigrpNeighbors,eigrpTopology,
+  ping,traceroute,dhcpRenew,arp,macTable,ipBrief,ospfNeighbors,ospfHellos,serialInfo,vtpStatus,snoopBindings,routes6,nd6:nd6Table,ipv6Brief,hostAddress6,ospfv3Neighbors,ipv6Problems,ripDatabase,eigrpNeighbors,eigrpTopology,
   clearArp(id?:string){if(id)arps.delete(id);else arps.clear();},
   routes:(b,id)=>{ctxOf(b);return routesFor(b,id).map(r=>{const k=`${id}|${r.code}|${r.prefix}|${r.mask}|${r.nextHop??''}`;let t=routeSeen.get(k);if(t===undefined){t=clock;routeSeen.set(k,t);}return {...r,age:Math.floor((clock-t)/1000)};});},
   clearErrDisable:(id:string,port:string)=>clearErr(id,port),

@@ -210,6 +210,7 @@ export interface NetRuntime{
  qosCounters?(board:Board,device:string):{iface:string;dir:'in'|'out';cls:string;pkts:number;bytes:number;drops:number;rateBps:number;queueMs?:number}[];
  vtpStatus?(board:Board,device:string):{mode:string;domain?:string;version:number;revision:number;vlans:Record<string,string>;updater?:string;problem?:string};
  pppoeSessions?(board:Board,device:string):{iface:string;dialer:string;state:'UP'|'PADI'|'AUTH-FAIL'|'DOWN';ip?:string;peer?:string;reason?:string}[];
+ serialInfo?(board:Board,device:string,port:string):{cable:string;dce:boolean;clockRate?:number;encapsulation:string;lineProtocol:boolean;reason?:string};
  ripDatabase?(board:Board,device:string):{routes:{prefix:string;metric:number;nextHop?:string;iface?:string;source:'connected'|'learned'|'redistributed'|'summary'}[];neighbors:{addr:string;iface:string;version:1|2}[]};
  eigrpNeighbors?(board:Board,device:string):{addr:string;iface:string;holdS:number;asn:number;srttMs:number;q:number;handle:number}[];
  eigrpTopology?(board:Board,device:string):{asn:number;entries:{prefix:string;fd:number;successors:{nextHop?:string;iface:string;metric:number;rd:number}[];feasible:{nextHop?:string;iface:string;metric:number;rd:number}[];state:'P'|'A';external?:boolean;summary?:boolean}[];problems:{iface:string;peer:string;reason:string}[]}[]; // shutdown clears port-security / BPDU-guard err-disable

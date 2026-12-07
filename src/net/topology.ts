@@ -7,7 +7,7 @@ import {cableLength as sharedCableLength} from '../path/lengths.ts';
    state (MAC/ARP caches) is passed in by the engine. */
 import type {Board,Device} from '../board.ts';
 import {at,ports as basePorts} from '../board.ts';
-import {BREAKOUT,breakoutHead} from '../cabling.ts';
+import {BREAKOUT,breakoutHead,isSerialCable,serialDce} from '../cabling.ts';
 import {breakoutPortName} from '../references.ts';
 /* Breakout heads: a QSFP head port carrying a breakout cable becomes one interface per lane ('Fo45/1' … 'Fo45/4');
    the active lane map is set per board (buildCtx / deliver) so every port walk below sees the lanes. */
@@ -268,7 +268,7 @@ export const fiberReports=new Map<string,FiberPathReport>();
 let deadRuns=new Map<string,string>();
 function buildLinks(b:Board):Link[]{const g=buildLinksSteps(b);for(;;){const r=g.next();if(r.done)return r.value;}}
 function* buildLinksSteps(b:Board):Generator<string,Link[],void>{
- fiberReports.clear();deadRuns=new Map();physOut=[];errDisPhys=new Set();
+ fiberReports.clear();serialDown.clear();deadRuns=new Map();physOut=[];errDisPhys=new Set();
  const links:Link[]=[],seen=new Set<string>(),I=idx(b);
  let walked=0;
  for(const c of b.cables){if(++walked%250===0)yield 'links: walking cables';
@@ -327,6 +327,9 @@ function* buildLinksSteps(b:Board):Generator<string,Link[],void>{
   if(faultOn(b,'unidirectional',cb.id)){const udld=[l.a,l.b].some(e=>(e.dev.net?.ifaces?.[e.port] as {udld?:string}|undefined)?.udld||(e.dev.net as {udld?:string}|undefined)?.udld);l.up=false;
    l.reason=udld?'err-disabled by UDLD: unidirectional link detected (the far end never echoes our probes).':'Unidirectional link: one fibre strand is broken, so frames only cross one way (the port may still show up/up; enable UDLD).';if(udld){errDisPhys.add(pk(l.a.dev.id,l.a.port));}continue;}
   for(const x of physMemo(b,l,cb)){physOut.push(x);if(x.down){l.up=false;l.reason=x.title+(x.errDisabled?' (err-disabled)':'')+'.';if(x.errDisabled)errDisPhys.add(pk(x.device,x.port!));}else if(x.eff!==undefined){l.eff=(l.eff??1)*x.eff;l.reason=`${l.reason} ${x.title}.`;}}}
+ // serial WAN links: carrier needs the DCE end to supply clock (`clock rate`); line protocol needs the same encapsulation on
+ // both ends (HDLC default; PPP), and PPP with PAP/CHAP authentication succeeds only with matching credentials
+ for(const l of links){if(!l.up||l.stack||l.wifi||l.cables.length!==1)continue;const cb=cabById.get(l.cables[0]);if(!cb||!isSerialCable(cb.type))continue;const st=serialState(b,cb,l);if(st.reason){l.up=false;l.reason=st.reason;serialDown.set(cb.id,{reason:st.reason,carrier:st.carrier});}}
  yield 'links: thermal';
  // thermal: shutdown takes the device's links down, throttling halves their forwarding rate
  for(const x of (LB?COMP_TP:[...thermalIssues(b),...powerIssues(b)])){physOut.push(x);for(const l of links){if(l.a.dev.id!==x.device&&l.b.dev.id!==x.device)continue;if(x.down&&l.up){l.up=false;l.reason=x.title+'.';}else if(x.eff!==undefined&&l.up){l.eff=(l.eff??1)*x.eff;}}}
@@ -587,6 +590,24 @@ const V6KINDS=new Set<PduKind>(['ICMPv6','NDP','DHCPv6','OSPFv3']);
 const ip6On=(i:L3If)=>{const n=i.dev.net;const c=(i.kind==='svi'?n?.svis?.[String(i.vlan)]?.ipv6:i.kind==='sub'?n?.ifaces?.[i.port??'']?.sub?.[i.name.split('.').pop()??'']?.ipv6:n?.ifaces?.[i.port??'']?.ipv6) as {enable?:boolean;addresses?:unknown[];autoconfig?:unknown;dhcp?:boolean}|undefined;return !!c&&!!(c.enable||c.addresses?.length||c.autoconfig||c.dhcp);};
 /** frames mirrored to a SPAN analyser (cleared by the caller) */
 export const spanSeen:{device:string;session:number;summary:string}[]=[];
+/** serial links whose line protocol is down (carrier may be up): cable id → why */
+export const serialDown=new Map<string,{reason:string;carrier:boolean}>();
+const hostName=(d:Device)=>d.name;
+/** CHAP/PAP between two PPP ends: does `auth`'s side accept `peer`? */
+function pppAuth(auth:Device,ac:import('./types.ts').IfaceCfg|undefined,peer:Device,pc:import('./types.ts').IfaceCfg|undefined):string|undefined{
+ const methods=ac?.ppp?.auth??[];if(!methods.length)return;const users=auth.net?.users??[];
+ const m=methods[0];
+ if(m==='chap'){const peerName=pc?.ppp?.chapHostname??hostName(peer);const u=users.find(x=>x.name===peerName);if(!u)return `%PPP-4-AUTH: CHAP failed on ${auth.name}: no username ${peerName} configured`;
+  const peerSecret=pc?.ppp?.chapPassword??(peer.net?.users??[]).find(x=>x.name===(ac?.ppp?.chapHostname??hostName(auth)))?.secret;if((u.secret??'')!==(peerSecret??'\u0000'))return `%PPP-4-AUTH: CHAP authentication failed on ${auth.name}: ${peerName}'s secret does not match`;return;}
+ const sent=pc?.ppp?.papSent;if(!sent)return `PAP failed on ${auth.name}: ${peer.name} sends no PAP username (ppp pap sent-username)`;const u=users.find(x=>x.name===sent.user);if(!u||(u.secret??'')!==sent.password)return `%PPP-4-AUTH: PAP authentication failed on ${auth.name} for user ${sent.user}`;return;}
+export function serialState(b:Board,cb:import('../board.ts').Cable,l:Link):{reason?:string;carrier:boolean;dce?:string;clock?:number;encap:[string,string]}{
+ const dceEp=serialDce(cb);const ends=[l.a,l.b];const cfg=(e:Ep)=>e.dev.net?.ifaces?.[e.port];
+ const enc=(e:Ep)=>cfg(e)?.encapsulation??'hdlc';const encap:[string,string]=[enc(l.a),enc(l.b)];
+ const dce=ends.find(e=>dceEp&&e.dev.id===dceEp.device&&e.port===dceEp.port);const clock=dce?cfg(dce)?.clockRate:undefined;
+ if(!dce||!clock)return {carrier:false,encap,...(dce?{dce:dce.dev.id}:{}),reason:`no clock on the serial link: the DCE end${dce?` (${dce.dev.name} ${ifName(dce.dev,dce.port)})`:''} needs \`clock rate\` — line protocol down`};
+ if(encap[0]!==encap[1])return {carrier:true,encap,dce:dce.dev.id,clock,reason:`encapsulation mismatch: ${encap[0].toUpperCase()} on ${l.a.dev.name}, ${encap[1].toUpperCase()} on ${l.b.dev.name} — line protocol down`};
+ if(encap[0]==='ppp'){const r1=pppAuth(l.a.dev,cfg(l.a),l.b.dev,cfg(l.b))??pppAuth(l.b.dev,cfg(l.b),l.a.dev,cfg(l.a));if(r1)return {carrier:true,encap,dce:dce.dev.id,clock,reason:`${r1} — line protocol down (LCP open, authentication failed)`};}
+ void b;return {carrier:true,encap,dce:dce.dev.id,clock};}
 export class Rec{events:SimEvent[]=[];t=0;storm=false;flaps=0;stormEvents=0;
  emit(e:Omit<SimEvent,'seq'|'time'>){this.events.push({seq:this.events.length+1,time:Math.round(this.t*1000)/1000,...e});}}
 export type MacStore={lookup(d:Device,vlan:number,mac:string):string|undefined;learn(d:Device,vlan:number,mac:string,port:string):string|undefined;
