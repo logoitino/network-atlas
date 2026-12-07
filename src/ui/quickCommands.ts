@@ -1,9 +1,18 @@
 /* v35: quick diagnostic command chips per CLI flavor (each verified to run on that flavor's engine — tests/cli-quick.test.ts). */
 import type {Device} from '../board.ts';
 import {flavorOf} from '../cli/common.ts';
+import {vendorQuickCommands,completeFlavorOf} from '../manage.ts';
 
 /** Quick diagnostic commands in the device's own CLI dialect. */
+/** Quick chips come from the CLI engine's per-flavor list (vendorQuickCommands); a selected port adds its own detail chip. */
 export function quickCommands(d:Device,port?:string):{label:string;cmd:string}[]{
+ let q:{label:string;cmd:string}[]=[];try{q=vendorQuickCommands(completeFlavorOf(d),d);}catch{q=[];}
+ if(!q.length)q=localQuickCommands(d);
+ const f=flavorOf(d);const detail=port&&['ios','nxos','eos','junos','aruba'].includes(f)?[{label:`${port} detail`,cmd:f==='aruba'?`show interface ${port}`:`show interfaces ${port}`}]:[];
+ return [...q.slice(0,1),...detail,...q.slice(1)].filter((x,i,a)=>a.findIndex(y=>y.cmd===x.cmd)===i);
+}
+/** fallback when the engine has no list for a flavor */
+function localQuickCommands(d:Device,port?:string):{label:string;cmd:string}[]{
  const f=flavorOf(d),sw=d.kind==='switch';const p=port??'';
  switch(f){
   case 'junos':return [{label:'Interfaces',cmd:'show interfaces terse'},...(p?[{label:`${p} detail`,cmd:`show interfaces ${p}`}]:[]),{label:'LLDP Neighbors',cmd:'show lldp neighbors'},...(sw?[{label:'VLANs',cmd:'show vlans'},{label:'MAC table',cmd:'show ethernet-switching table'}]:[{label:'Routes',cmd:'show route'}]),{label:'Optics DOM',cmd:'show interfaces diagnostics optics'},{label:'Power & Temp',cmd:'show chassis environment'}];

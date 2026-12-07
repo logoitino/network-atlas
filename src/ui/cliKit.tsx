@@ -3,7 +3,7 @@
    `--More--` paging driven by `terminal length`, a 5000-line log with windowed rendering, and per-flavor quick commands. */
 import {useEffect,useLayoutEffect,useRef,useState,type ReactNode} from 'react';
 import type {Board,Device} from '../board';
-import {completions,autocompleteCli,type CliSession,type Completion} from '../manage';
+import {completions,autocompleteCli,completeLine,completeFlavorOf,type CliSession,type Completion} from '../manage';
 
 export const LOG_LINES=5000;
 /** Append text to a console log, keeping the newest LOG_LINES lines. */
@@ -47,8 +47,8 @@ export function tabStep(d:Device,s:CliSession,cmd:string,board:Board|undefined,s
   return {cmd:st.cands[idx].insert,list,state:{...st,idx,t:now,listed:st.listed||Boolean(list)}};}
  let cands:Completion[]=[];try{cands=completions(d,s,cmd,board).filter(c=>c.word&&c.word!=='<cr>'&&!c.word.startsWith('<'));}catch{cands=[];}
  if(!cands.length){ // flavors without structured completions: the engine's own one-shot completion, applied to the last token only
-  let out=cmd;try{out=autocompleteCli(d,s,cmd);}catch{out=cmd;}
-  const lead=cmd.replace(/\S+$/,'');if(out!==cmd&&!out.startsWith(lead))out=lead+lastTok(out);
+  let out=cmd;try{out=completeLine(completeFlavorOf(d),s.mode,cmd,d);}catch{try{out=autocompleteCli(d,s,cmd);}catch{out=cmd;}}
+  const lead=cmd.replace(/\S+$/,'');if(out!==cmd&&!out.startsWith(lead))out=lead+lastTok(out); // only the last token changes
   return {cmd:out.replace(/ {2,}$/,' '),state:null};}
  if(cands.length===1)return {cmd:cands[0].insert.replace(/ {2,}$/,' '),state:null};
  const w=lastTok(cmd),pre=lcp(cands.map(c=>c.word));

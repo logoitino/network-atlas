@@ -296,4 +296,5 @@ function xPortMatch(c:{a:{device:string;port:string};b:{device:string;port:strin
  return (c.a.device===devId&&c.a.port===port)||(c.b.device===devId&&c.b.port===port);
 }
 
-function vendorOf(d:Device):'ios'|'junos'|'nxos'|'fboss'{const k=`${d.modelKey??''} ${d.reference??''}`.toLowerCase();return /ex4|qfx|junos|srx|mx\d/.test(k)?'junos':/nexus|n9k|n3k|93180/.test(k)?'nxos':/wedge|minipack|backpack|fboss/.test(k)?'fboss':'ios';}
+/** syntax-highlight dialect from the CLI flavor (the engine's own flavor detection) */
+function vendorOf(d:Device):'ios'|'junos'|'nxos'|'fboss'{const f=flavorOf(d);return f==='junos'?'junos':f==='nxos'?'nxos':f==='fboss'?'fboss':'ios';}

@@ -1305,8 +1305,8 @@ function v30Spec(m:string|undefined):PanelSpec|undefined{
     note:'Office / edge power: NEMA 5-15R (120 V) for adapter and C14 gear via NEMA 5-15P → C13 cords; L6-30R (208 V 30 A) for C20 inlets via L6-30P → C19 cords (illustrative).'});
   }
   case 'opengear-cm8148':{
-   const ser:Jack[]=[];for(let i=0;i<48;i++)ser.push({x:-130+Math.floor(i/2)*9.4,y:i%2?1.5:-9,w:7.8,h:7.4,type:'rj45',conn:'management',label:`Serial ${i+1} (RS-232 console, Cisco rolled)`,legend:String(i+1)});
-   const net:Jack[]=[{x:100,y:-9,w:7.8,h:7.4,type:'rj45',conn:'RJ45',label:'NET1 (GbE)'},{x:100,y:1.5,w:7.8,h:7.4,type:'rj45',conn:'RJ45',label:'NET2 (GbE)'},{x:112,y:-8,w:9,h:6.6,type:'sfp',conn:'SFP',label:'SFP1'},{x:112,y:2,w:9,h:6.6,type:'sfp',conn:'SFP',label:'SFP2'},{x:126,y:-9,w:7.8,h:7.4,type:'rj45',conn:'management',label:'Console (local RJ-45)'},{x:126,y:2,w:8,h:5,type:'usb',conn:'USB',label:'USB'}];
+   const ser:Jack[]=[];for(let i=0;i<48;i++)ser.push({x:-130+Math.floor(i/2)*9.4,y:i%2?1.5:-9,w:7.8,h:7.4,type:'rj45',conn:'management',label:`ports-${i+1} · Serial ${i+1} (RS-232 console, Cisco rolled)`,legend:String(i+1)});
+   const net:Jack[]=[{x:100,y:-9,w:7.8,h:7.4,type:'rj45',conn:'RJ45',label:'net1 · GbE'},{x:100,y:1.5,w:7.8,h:7.4,type:'rj45',conn:'RJ45',label:'net2 · GbE'},{x:112,y:-8,w:9,h:6.6,type:'sfp',conn:'SFP',label:'net3 · SFP (1G)'},{x:112,y:2,w:9,h:6.6,type:'sfp',conn:'SFP',label:'net4 · SFP (1G)'},{x:126,y:-9,w:7.8,h:7.4,type:'rj45',conn:'management',label:'Console (local RJ-45)'},{x:126,y:2,w:8,h:5,type:'usb',conn:'USB',label:'USB'}];
    return rack({u:1,body:'#1f2a33',bezel:'#3b4a56',ink:'#e9eef0',brand:'Opengear',model:'CM8148 console server · 48 × serial',view:'Front',jacks:[...ser,...net],extras:ledCol(-160,-10,3,7),legend:['POWER','STATUS','ALARM'],fans:1,
     note:'Out-of-band console server: 48 RJ-45 serial ports (Cisco rolled pinout, straight Cat6 or rollover to device consoles), 2 × GbE + 2 × SFP management uplinks (Opengear CM8100 family; port mix approximated).'});
   }
