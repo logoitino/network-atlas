@@ -2,7 +2,6 @@ import type {Exercise} from './types.ts';
 import {board,dev,host,wire,pass,fail,problems,runCfg,reach,type ExerciseModule} from './kit.ts';
 import {createNetRuntime} from '../net/engine.ts';
 const LAN='255.255.255.0';
-/** requires: `ip route 0.0.0.0 0.0.0.0 Dialer1` (static route via an interface name) in the IOS CLI, and parseBoard keeping net.dialers / pppoeServer. */
 export const exercise:Exercise={
  id:'pppoe-dialer',title:'PPPoE dial-up to the ISP',level:'Core',track:'Services',minutes:15,
  summary:'The ISP\'s broadband server (BRAS) hands out addresses over PPPoE and authenticates you with CHAP as home1 / s3cret. Configure R1\'s dialer so it gets an address and reaches the internet.',

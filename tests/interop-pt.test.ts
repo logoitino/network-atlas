@@ -171,3 +171,29 @@ test('.pkt support is off by default: the menu items explain how to turn it on',
  assert.equal(setPtFilesEnabled(false),false);
  delete (globalThis as {localStorage?:unknown}).localStorage;delete (globalThis as {confirm?:unknown}).confirm;
 });
+
+test('a real-shaped save (SAVE_REF_ID links, port-level host addressing, saved-config boilerplate) imports through the codec',async()=>{
+ const {decodePkt,encodePkt}=await import('../src/interop/pt/pkt/codec.ts');
+ const file=await encodePkt(fx('real-shape.xml'));            // a .pkt container built from our own fixture
+ const d=await decodePkt(file);assert.equal(d.rootTag,'PACKETTRACER5');
+ const {board,report}=importPtXml(d.xml);
+ // the power-distribution device has no equivalent and is left out; the other four are placed
+ assert.equal(board.devices.length,4);assert.ok(report.notes.some(n=>/Power Distribution Device.*left out/.test(n)));
+ // links resolve through save-ref-id, not names
+ assert.equal(board.cables.length,3);assert.equal(report.cables.filter(c=>c.status==='dropped').length,0);
+ const sw=board.devices.find(x=>x.kind==='switch')!,pcA=board.devices.find(x=>/PC-A/.test(x.name))!;
+ assert.ok(board.cables.some(c=>[c.a.device,c.b.device].includes(sw.id)&&[c.a.device,c.b.device].includes(pcA.id)));
+ // host addressing read from the port: PC-A static, PC-B a DHCP client
+ assert.deepEqual(pcA.net?.host,{mode:'static',ip:'192.168.1.21',mask:'255.255.255.0',gateway:'192.168.1.1'});
+ assert.equal(board.devices.find(x=>/PC-B/.test(x.name))!.net?.host?.mode,'dhcp');
+ // config: platform boilerplate counted apart, DHCP snooping / DAI applied, 2911 and 2960 port names remapped
+ const swc=report.config.find(c=>/SW1|Switch/.test(c.device))!,r1=report.config.find(c=>c.device==='R1')!;
+ assert.ok((swc.boilerplate??0)>0&&(r1.boilerplate??0)>0,'boilerplate is not reported as a gap');
+ // the only line the CLI still refuses here is the DAI rate limiter (engine gap, reported honestly)
+ assert.deepEqual(swc.notSimulated.map(x=>x.line.trim()),['ip arp inspection limit rate 10']);
+ const cfg=runningConfig(board.devices.find(x=>x.kind==='switch')!);
+ for(const want of [/^ip dhcp snooping$/m,/^ip dhcp snooping vlan 1$/m,/^ip arp inspection vlan 1$/m,/ ip dhcp snooping trust/,/ ip arp inspection trust/])assert.match(cfg,want);
+ assert.match(runningConfig(board.devices.find(x=>x.kind==='router')!),/ip address 192\.168\.1\.1 255\.255\.255\.0/);
+ // the container round-trips: decode(encode(xml)) is the same document
+ assert.equal((await decodePkt(await encodePkt(d.xml))).xml,d.xml);
+});

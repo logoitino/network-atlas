@@ -70,13 +70,13 @@ export const EXERCISE_SKILLS:Record<string,SkillId[]>={
 };
 
 /** Exercises written but waiting on simulator features (kept in sync with PENDING in index.ts by a test). */
-export const PENDING_IDS=new Set<string>(['ppp-chap','pppoe-dialer']);
+export const PENDING_IDS=new Set<string>([]);
 const ALL_PATH:{stage:string;exercises:string[]}[]=[
  {stage:'Zero to network',exercises:['meet-your-switch','first-boot','mgmt-address','secure-ssh','switch-basics','name-things','time-and-logs','web-page','seven-layers']},
  {stage:'Foundations',exercises:['rack-and-stack','cable-small-office','optics-101','patch-panel-cabling']},
  {stage:'Switching',exercises:['vlans-access','trunk-native','stp-root-portfast','etherchannel-lacp','vtp-basics']},
- {stage:'Routing',exercises:['router-on-a-stick','l3-switch-svi','static-routes','rip-v2','eigrp-basics','ospf-single-area','hsrp-tracking']},
- {stage:'Services & security',exercises:['dhcp-relay','ipv6-slaac','nat-pat','acl-extended','port-security','dhcp-snooping']},
+ {stage:'Routing',exercises:['router-on-a-stick','l3-switch-svi','static-routes','rip-v2','eigrp-basics','ppp-chap','ospf-single-area','hsrp-tracking']},
+ {stage:'Services & security',exercises:['dhcp-relay','ipv6-slaac','pppoe-dialer','nat-pat','acl-extended','port-security','dhcp-snooping']},
  {stage:'Troubleshooting',exercises:['ts-trunk-vlans','ts-host-gateway','ts-fiber-down','traffic-bottleneck','traffic-voice','qos-voice']},
  {stage:'Data center',exercises:['orv3-sled-install','dc-rack-power','dc-orv3-rack','dc-rsw-bringup','dc-ecmp-plane-failure','dc-fboss-dark-optic']},
 ];

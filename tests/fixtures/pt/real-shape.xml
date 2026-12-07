@@ -1,0 +1,111 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Hand-written Network Atlas fixture in the shape a real Packet Tracer 8.x/9.x save uses: devices identified by
+     SAVE_REF_ID (which LINK FROM/TO name), host addressing on the port (IP/SUBNET/PORT_GATEWAY/PORT_DHCP_ENABLE),
+     LINK with its own TYPE plus CABLE/TYPE, and the platform boilerplate a saved IOS config carries.
+     Written by us from the format description — no Packet Tracer file was copied. -->
+<PACKETTRACER5>
+ <VERSION>9.0.0.0810</VERSION>
+ <NETWORK>
+  <DEVICES>
+   <DEVICE>
+    <ENGINE>
+     <TYPE customModel="" model="2911">Router</TYPE>
+     <NAME translate="true">R1</NAME>
+     <POWER>true</POWER>
+     <SAVE_REF_ID>save-ref-id:1111111111111111111</SAVE_REF_ID>
+     <SYS_NAME>R1</SYS_NAME>
+     <RUNNINGCONFIG>
+      <LINE>!</LINE>
+      <LINE>version 15.1</LINE>
+      <LINE>no service timestamps log datetime msec</LINE>
+      <LINE>no service password-encryption</LINE>
+      <LINE>hostname R1</LINE>
+      <LINE>ip cef</LINE>
+      <LINE>license udi pid CISCO2911/K9 sn FTX000000AA</LINE>
+      <LINE>!</LINE>
+      <LINE>interface GigabitEthernet0/0</LINE>
+      <LINE> ip address 192.168.1.1 255.255.255.0</LINE>
+      <LINE> duplex auto</LINE>
+      <LINE> no shutdown</LINE>
+      <LINE>!</LINE>
+      <LINE>interface GigabitEthernet0/1</LINE>
+      <LINE> no ip address</LINE>
+      <LINE> shutdown</LINE>
+      <LINE>!</LINE>
+      <LINE>ip classless</LINE>
+      <LINE>line aux 0</LINE>
+      <LINE>end</LINE>
+     </RUNNINGCONFIG>
+    </ENGINE>
+    <WORKSPACE><LOGICAL><X>320.5</X><Y>29</Y><DEVCLUSTERID>1-1</DEVCLUSTERID></LOGICAL><PHYSICAL>{ce12f152-8458-40d7-9ee5-c8ef4976b7d9},{abe05717-7427-4fdc-a511-edd14ef24c68}</PHYSICAL></WORKSPACE>
+   </DEVICE>
+   <DEVICE>
+    <ENGINE>
+     <TYPE customModel="" model="2960-24TT">Switch</TYPE>
+     <NAME translate="true">SW1</NAME>
+     <SAVE_REF_ID>save-ref-id:2222222222222222222</SAVE_REF_ID>
+     <RUNNINGCONFIG>
+      <LINE>!</LINE>
+      <LINE>version 15.0</LINE>
+      <LINE>no service timestamps debug datetime msec</LINE>
+      <LINE>hostname SW1</LINE>
+      <LINE>spanning-tree extend system-id</LINE>
+      <LINE>!</LINE>
+      <LINE>ip dhcp snooping</LINE>
+      <LINE>ip dhcp snooping vlan 1</LINE>
+      <LINE>ip arp inspection vlan 1</LINE>
+      <LINE>!</LINE>
+      <LINE>interface FastEthernet0/1</LINE>
+      <LINE> switchport mode access</LINE>
+      <LINE> ip arp inspection limit rate 10</LINE>
+      <LINE>!</LINE>
+      <LINE>interface GigabitEthernet0/1</LINE>
+      <LINE> switchport mode trunk</LINE>
+      <LINE> ip dhcp snooping trust</LINE>
+      <LINE> ip arp inspection trust</LINE>
+      <LINE>!</LINE>
+      <LINE>interface Vlan1</LINE>
+      <LINE> ip address 192.168.1.2 255.255.255.0</LINE>
+      <LINE> no shutdown</LINE>
+      <LINE>end</LINE>
+     </RUNNINGCONFIG>
+    </ENGINE>
+    <WORKSPACE><LOGICAL><X>206</X><Y>142</Y></LOGICAL></WORKSPACE>
+   </DEVICE>
+   <DEVICE>
+    <ENGINE>
+     <TYPE customModel="" model="PC-PT">Pc</TYPE>
+     <NAME translate="true">PC-A (Legitimate User)</NAME>
+     <SAVE_REF_ID>save-ref-id:3333333333333333333</SAVE_REF_ID>
+     <MODULE><SLOT><PORT>
+      <TYPE>eCopperFastEthernet</TYPE><BANDWIDTH>100000</BANDWIDTH><MACADDRESS>000A.F3E9.2094</MACADDRESS>
+      <IP>192.168.1.21</IP><SUBNET>255.255.255.0</SUBNET><PORT_GATEWAY>192.168.1.1</PORT_GATEWAY><PORT_DNS></PORT_DNS><PORT_DHCP_ENABLE>false</PORT_DHCP_ENABLE>
+     </PORT><PORT><TYPE>eBluetooth</TYPE><IP/><SUBNET/><PORT_GATEWAY/><PORT_DHCP_ENABLE>false</PORT_DHCP_ENABLE></PORT></SLOT></MODULE>
+    </ENGINE>
+    <WORKSPACE><LOGICAL><X>304.5</X><Y>253</Y></LOGICAL></WORKSPACE>
+   </DEVICE>
+   <DEVICE>
+    <ENGINE>
+     <TYPE customModel="" model="Laptop-PT">Laptop</TYPE>
+     <NAME translate="true">PC-B (The Attacker)</NAME>
+     <SAVE_REF_ID>save-ref-id:4444444444444444444</SAVE_REF_ID>
+     <MODULE><SLOT><PORT><TYPE>eCopperFastEthernet</TYPE><IP/><SUBNET/><PORT_GATEWAY/><PORT_DHCP_ENABLE>true</PORT_DHCP_ENABLE></PORT></SLOT></MODULE>
+    </ENGINE>
+    <WORKSPACE><LOGICAL><X>105.5</X><Y>36</Y></LOGICAL></WORKSPACE>
+   </DEVICE>
+   <DEVICE>
+    <ENGINE><TYPE customModel="" model="Power Distribution Device">Power Distribution Device</TYPE><NAME translate="true">Power Distribution Device0</NAME><SAVE_REF_ID>save-ref-id:5555555555555555555</SAVE_REF_ID></ENGINE>
+    <WORKSPACE><LOGICAL><X>3899</X><Y>3900</Y></LOGICAL></WORKSPACE>
+   </DEVICE>
+  </DEVICES>
+  <LINKS>
+   <LINK><TYPE>eCopper</TYPE><CABLE><LENGTH>45.2756</LENGTH><FUNCTIONAL>true</FUNCTIONAL>
+    <FROM>save-ref-id:2222222222222222222</FROM><PORT>FastEthernet0/1</PORT><TO>save-ref-id:3333333333333333333</TO><PORT>FastEthernet0</PORT>
+    <FROM_DEVICE_MEM_ADDR>2899732935536</FROM_DEVICE_MEM_ADDR><TYPE>eStraightThrough</TYPE></CABLE></LINK>
+   <LINK><TYPE>eCopper</TYPE><CABLE>
+    <FROM>save-ref-id:2222222222222222222</FROM><PORT>FastEthernet0/2</PORT><TO>save-ref-id:4444444444444444444</TO><PORT>FastEthernet0</PORT><TYPE>eStraightThrough</TYPE></CABLE></LINK>
+   <LINK><TYPE>eCopper</TYPE><CABLE>
+    <FROM>save-ref-id:2222222222222222222</FROM><PORT>GigabitEthernet0/1</PORT><TO>save-ref-id:1111111111111111111</TO><PORT>GigabitEthernet0/0</PORT><TYPE>eStraightThrough</TYPE></CABLE></LINK>
+  </LINKS>
+ </NETWORK>
+</PACKETTRACER5>

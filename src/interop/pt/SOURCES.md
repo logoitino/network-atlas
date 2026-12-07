@@ -25,11 +25,20 @@ pages were deliberately not opened.
 
 `twofish.ts` and `eax.ts` are our own code written from those two papers; no crypto library's source was consulted.
 
+## Verified against a genuine file
+
+The owner supplied one real Packet Tracer file (a NetAcad-style DHCP-snooping / DAI lab, PT `9.0.0.0810`, 65,354
+bytes). It is kept in `/tmp/atlas/ptfiles/` and is **not** in the repository or in the tests — it may be Cisco
+courseware. It settled the one ambiguity: the first-stage mask is the literal reading `(len − i × len) & 0xFF`, which
+is the only candidate whose EAX tag authenticates. With it the whole pipeline decodes that file to its XML, and
+`encodePkt(decodePkt(file))` decodes back to the identical document (the container differs only in zlib output).
+`tests/fixtures/pt/real-shape.xml` is our own small fixture written in the same shape.
+
 ## Not verified
 
-We have **no genuine Packet Tracer file**. The key, the nonce and the exact first-stage scramble formula are as the
-prose above states them; our encode → decode round trip passes, but reading a file Packet Tracer itself wrote is
-untested. `codec.ts` says so at the top. The owner will supply a file to confirm it.
+Packet Tracer itself has never opened a file we wrote: `encodePkt` is confirmed only by our own decoder. Only the
+modern container was exercised on a real file (PT 9.0.0); the legacy PT 4.1–5.3.2 path is confirmed by our round trip
+alone, and `.pka` activity files by our own fixture.
 
 ## Legal notes carried from the audit (§5.3 — not legal advice)
 

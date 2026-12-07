@@ -8,7 +8,8 @@ import {board,dev,host,wire} from '../src/exercises/kit.ts';
 
 test('v34 exercises are live (EIGRP, IPv6 SLAAC/DHCPv6, VTP, DHCP snooping, HSRP tracking, QoS); PPP/PPPoE wait on the CLI',()=>{
  for(const id of ['eigrp-basics','ipv6-slaac','vtp-basics','dhcp-snooping','hsrp-tracking','qos-voice','rip-v2'])assert.ok(EXERCISES.some(e=>e.id===id),id);
- for(const id of ['ppp-chap','pppoe-dialer'])assert.ok(PENDING_EXERCISES.some(e=>e.id===id)||EXERCISES.some(e=>e.id===id),id);
+ for(const id of ['ppp-chap','pppoe-dialer'])assert.ok(EXERCISES.some(e=>e.id===id),id);
+ assert.equal(PENDING_EXERCISES.length,0);
 });
 
 test('glossary covers the v34 terms',()=>{

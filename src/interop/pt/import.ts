@@ -93,7 +93,8 @@ export function importPt(f:PtFile):{board:Board;report:ImportReport}{
   const cfg=(pt.running.length?pt.running:pt.startup).filter(l=>l.trim()&&!SKIP.test(l.trim()));
   if(!cfg.length)continue;
   if(!m.cli){report.config.push({device:d.name,lines:cfg.length,applied:0,notSimulated:[{line:`(${cfg.length} lines)`,reason:`${m.label} is not configured through an IOS CLI — set it up in its own UI.`}]});notes.push(`${d.name}: configuration (${cfg.length} lines) not replayed — ${m.label} has no IOS CLI.`);continue;}
-  const r=replay(board,d,cfg,renameMap(d,cfg,portMap.get(d.id)??new Map()));board=r.board;report.config.push({device:d.name,lines:cfg.length,applied:r.applied,...(r.skipped?{boilerplate:r.skipped}:{}),notSimulated:r.bad});
+  const r=replay(board,d,cfg,renameMap(d,cfg,portMap.get(d.id)??new Map()));board=r.board;
+  const after=board.devices.find(x=>x.id===d.id);if(after&&after.name!==d.name)notes.push(`${d.name}: renamed to ${after.name} by its own \`hostname\` line.`);report.config.push({device:d.name,lines:cfg.length,applied:r.applied,...(r.skipped?{boilerplate:r.skipped}:{}),notSimulated:r.bad});
   for(const x of r.bad.slice(0,12))notes.push(`${d.name}: "${x.line.trim()}" — ${x.reason}`);if(r.bad.length>12)notes.push(`${d.name}: … ${r.bad.length-12} more lines not simulated.`);
  }
  // a fresh import is a saved state: running = startup on every network device (configs were written with `write memory`)

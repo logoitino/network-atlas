@@ -4,7 +4,6 @@ import {createNetRuntime} from '../net/engine.ts';
 import type {Board} from '../board.ts';
 const P30='255.255.255.252',LAN='255.255.255.0',NIM={modules:[{slot:'NIM1',model:'NIM-2T',installed:true}]};
 const ser=(b:Board,id:string)=>createNetRuntime().serialInfo?.(b,id,'Se1');
-/** requires: the IOS CLI to resolve Serial0/<bay>/<port> on a NIM-2T (cliName gives "Ethernet6" for Se1; `interface Serial0/1/0` is refused) and `show controllers serial`. */
 export const exercise:Exercise={
  id:'ppp-chap',title:'Serial WAN with PPP and CHAP',level:'Core',track:'Routing',minutes:15,
  summary:'Branch R1 and HQ R2 are joined by a back-to-back serial cable on their NIM-2T modules. R2 holds the DCE end. Bring the link up with PPP and authenticate both sides with CHAP.',
