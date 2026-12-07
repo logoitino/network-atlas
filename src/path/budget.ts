@@ -186,7 +186,7 @@ export function linkBudget(b:Board,c:Cable,len:CableLength=cableLength(b,c)):Lin
  const x=at(b,c.a.device),y=at(b,c.b.device);
  const active=[[x,c.a.port],[y,c.b.port]].filter(([d])=>d&&(d as Device).kind!=='patch') as [Device,string][];
  const opt=active.map(([d,p])=>CABLE_TYPES[c.type??'cat6-ethernet']?.material==='fiber'||c.media==='fiber'?opticOf(d,p):undefined).find(Boolean);
- const simOptic=active.map(([d,p])=>portOptic(d,p))[0];
+ const simOptic=active.map(([d,p])=>{const o=portOptic(d,p);return qsaInner(o)??o;})[0];
  const m=mediumOfType(c.type,c.media==='fiber'?'fiber':'copper',simOptic);
  // Negotiated speed = slower end's line rate (same rule as portStat), without the per-port telemetry cost.
  const up=linkDetail(b,c).up,rates=active.map(([d,p])=>portMaxRate(d,p));
@@ -197,6 +197,8 @@ export function linkBudget(b:Board,c:Cable,len:CableLength=cableLength(b,c)):Lin
  const poeEnd=c.media==='copper'?active.find(([d,p])=>d.kind==='switch'&&poePort(d,p)):undefined;
  const stats=poeEnd?[(()=>{try{return portStat(b,poeEnd[0],poeEnd[1]);}catch{return undefined;}})()]:[];
  const notes:string[]=[...len.notes,...(cr?.downshifted&&cr.reason?[cr.reason]:[])],assumptions:string[]=[];
+ // Optics do not auto-negotiate: a faster optical port facing a slower one needs `speed <slower>` on real gear (noted, not enforced).
+ if(c.media==='fiber'&&active.length===2&&!/dac|aoc|aec/i.test(String(c.type??''))&&rates[0]!==rates[1]&&Math.max(...rates)<100000){const fast=rates[0]>rates[1]?active[0]:active[1],cfg=(fast[0].net?.ifaces?.[fast[1]] as {speed?:string}|undefined)?.speed;if(!cfg||cfg==='auto')notes.push(`Optics do not auto-negotiate: set \`speed ${Math.min(...rates)}\` on ${fast[0].name} ${fast[1]} (${Math.max(...rates)/1000}G port facing a ${Math.min(...rates)/1000}G peer) — real hardware keeps the link down until it is set.`);}
  const fibreMedium=m==='om3'||m==='om4'||m==='om5'||m==='os2';
  // A fibre cable to the ISP *is* the provider fibre; a copper hand-off only spans the premises cord.
  const L=len.wan&&fibreMedium?len.meters:len.premisesM;

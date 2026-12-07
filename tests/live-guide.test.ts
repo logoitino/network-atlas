@@ -12,7 +12,7 @@ test('cable tray: Cat6 fits RJ-45 only; fiber seats the matching optic; DAC need
  const cu=acceptsCable(b,{device:'sw',port:'Fo1'},'cat6-ethernet');assert.equal(cu.ok,true);assert.equal(cu.optic,'T10G');assert.deepEqual(cu.choices,['T10G','T1G']);
  assert.deepEqual(cablesForPort(b,{device:'ws',port:'Cu1'}),['cat6-ethernet','cat6a-ethernet','cat5e-ethernet','cat8-ethernet','cat6a-sftp','cat6-slim28']);
  const os2=acceptsCable(b,{device:'sw',port:'Fo1'},'os2-lc-lc');assert.equal(os2.ok,true);assert.equal(os2.optic,'LR');
- assert.match(acceptsCable(b,{device:'sw',port:'Fo1'},'sfp28-dac').reason,/does not take an SFP28 DAC/);
+ assert.equal(acceptsCable(b,{device:'sw',port:'Fo1'},'sfp28-dac').ok,true,'SFP28 DAC fits an SFP+ cage (10G)');
  const s1={...make('server',0),id:'s1'},s2={...make('server',1),id:'s2'},b2={...blank(),devices:[s1,s2]};
  const r=plugCable(b2,{device:'s1',port:'Fo1'},{device:'s2',port:'Fo1'},'sfp28-dac');
  assert.ok(r.board,r.reason);assert.equal(r.seated.length,2);assert.equal(carrier(r.board!,r.board!.cables[0]),true);

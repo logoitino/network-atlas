@@ -19,7 +19,7 @@ const TIERS:{id:NetworkTier;label:string;blurb:string;icon:string}[]=[
 
 /** Floating network planner: pick a tier, answer a few questions, review the design and build it. */
 export type AssistantTab='health'|'capacity'|'tips'|'plan'|'skills';
-export function PlannerPanel({onAddSite,board,rt,onBuild,onAdd,onClose,onApply,onFocus,onRunCli,progress,onStartExercise,initialTab}:{onAddSite?:(p:Plan,tier:string)=>void;board:Board;rt:NetRuntime;onBuild:(p:Plan)=>void;onAdd:(kind:string,modelKey:string)=>void;onClose:()=>void;onApply:(b:Board,msg:string)=>void;onFocus:(f:{device:string;port?:string})=>void;onRunCli:(device:string,lines:string[])=>void;progress:Progress;onStartExercise:(id:string)=>void;initialTab?:AssistantTab}){
+export function PlannerPanel({engine,onAddSite,board,rt,onBuild,onAdd,onClose,onApply,onFocus,onRunCli,progress,onStartExercise,initialTab}:{engine?:import('../net/worker/browser').EngineClient;onAddSite?:(p:Plan,tier:string)=>void;board:Board;rt:NetRuntime;onBuild:(p:Plan)=>void;onAdd:(kind:string,modelKey:string)=>void;onClose:()=>void;onApply:(b:Board,msg:string)=>void;onFocus:(f:{device:string;port?:string})=>void;onRunCli:(device:string,lines:string[])=>void;progress:Progress;onStartExercise:(id:string)=>void;initialTab?:AssistantTab}){
  const [tier,setTier]=useState<NetworkTier|null>(null),[req,setReq]=useState<PlanRequest|null>(null),[step,setStep]=useState<'tier'|'ask'|'plan'|'tips'|'health'|'capacity'|'skills'>(initialTab==='plan'?'tier':initialTab??(board.devices.length?'health':'tier'));
  const [pos,setPos]=useState<{x:number;y:number}|null>(null);const drag=useRef<{dx:number;dy:number}|null>(null),box=useRef<HTMLElement>(null);
  const plan=useMemo(()=>{if(step!=='plan'||!req)return null;try{return planNetwork(req);}catch(e){return {error:(e as Error).message} as unknown as Plan;}},[step,req]);
@@ -42,8 +42,8 @@ export function PlannerPanel({onAddSite,board,rt,onBuild,onAdd,onClose,onApply,o
    <button onClick={onClose} aria-label="Close assistant">×</button>
   </header>
   <div className="pl-body" key={step}>
-   {step==='health'&&<HealthTab board={board} rt={rt} onApply={onApply} onFocus={onFocus} onRunCli={onRunCli}/>}
-   {step==='capacity'&&<CapacityTab board={board} onFocus={id=>onFocus({device:id})} onApply={onApply}/>}
+   {step==='health'&&<HealthTab engine={engine} board={board} rt={rt} onApply={onApply} onFocus={onFocus} onRunCli={onRunCli}/>}
+   {step==='capacity'&&<CapacityTab engine={engine} board={board} onFocus={id=>onFocus({device:id})} onApply={onApply}/>}
    {step==='skills'&&<SkillsTab progress={progress} onStart={onStartExercise}/>}
    {step==='tips'&&<div className="pl-tips">
     {!tips.length?<p className="fine">No suggestions for this network right now. Plan a new network to get a full design.</p>:

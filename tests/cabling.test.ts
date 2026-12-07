@@ -72,7 +72,8 @@ test('SFP28 DAC is electrical twinax for two 25 Gb/s SFP28 slots with DAC select
  x.optics={Fo1:'DAC'};y.optics={Fo1:'SR'};sw.optics={Fo1:'DAC'};
  assert.deepEqual(cableTypesForPair(board,a,z),[]);
  assert.match(cableTypeProblem(board,a,z,'sfp28-dac'),/Select DAC at both ends/);
- assert.match(cableTypeProblem(board,a,end(sw,'Fo1'),'sfp28-dac'),/requires two 25 Gb\/s SFP28-capable slots.*SFP\+ cage · 10 Gb\/s/);
+ assert.equal(cableTypeProblem(board,a,end(sw,'Fo1'),'sfp28-dac'),'','an SFP28 DAC is backward compatible with an SFP+ cage (links at 10G)');
+ assert.match(cableTypeProblem(board,a,end(panel,'Fo1'),'sfp28-dac'),/SFP28 or SFP\+ cages|Passive duplex LC adapter/);
  assert.match(cableTypeProblem(board,a,end(panel,'Fo1'),'sfp28-dac'),/Passive duplex LC adapter/);
  assert.deepEqual(cableTypesForPair(board,a,end(panel,'Fo1')),[]);
  y.optics.Fo1='DAC';assert.deepEqual(cableTypesForPair(board,a,z),['sfp28-dac']);
@@ -88,7 +89,7 @@ test('SFP28 DAC is electrical twinax for two 25 Gb/s SFP28 slots with DAC select
  assert.match(runLiveCli(linked.board,x.id,iface,'cable-test').output,/DAC twinax.*Twinax electrical continuity OK/);
  const telemetry=runLiveCli(linked.board,x.id,initialCli,'show interfaces transceiver').output;
  assert.match(telemetry,/Optical DOM: N\/A · twinax link OK/);assert.doesNotMatch(telemetry,/dBm/);
- assert.equal(runLiveCli(board,sw.id,iface,'transceiver dac').board,board);
+ assert.equal(runLiveCli(board,sw.id,iface,'transceiver dac').board.devices.find(d=>d.id===sw.id)?.optics?.Fo1,'DAC','an SFP28 DAC end seats in an SFP+ cage (10G)');
  y.optics.Fo1='SR';
  assert.match(linkDetail(roundTrip(linked.board),dac).reason,/Select DAC at both ends/);
  assert.equal(carrier(linked.board,dac),false);

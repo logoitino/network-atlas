@@ -7,7 +7,7 @@ import {cableAt,opposite} from './builderGuide.ts';
 import {patchPartner,frontPortNumber,panelSpec} from './panels.ts';
 import {cableLength as sharedCableLength} from './path/lengths.ts';
 import {copperCategory,negotiateCopper,type CopperRate} from './linkRate.ts';
-import {CAGE_RATE,QSFP_OPTICS,isCageClass,isQsfpOptic,opticFitsCage,SFP_OPTICS,isSfpOptic} from './optics.ts';
+import {CAGE_RATE,QSFP_OPTICS,isCageClass,isQsfpOptic,opticFitsCage,SFP_OPTICS,isSfpOptic,qsaInner} from './optics.ts';
 
 /* Simulated, deterministic per-port telemetry. Every value is derived from the board (cables, optics,
    power, VLANs, device positions) plus a stable hash of ids, so the same lab always shows the same
@@ -145,7 +145,7 @@ export function portStat(b:Board,d:Device,p:string,traffic?:PortTraffic):PortSta
   const tx=on?Math.round((qo.tx+(frac(seed+'tx')-.5)*.8)*10)/10:-40;
   let rx=-40;
   if(c&&fd&&far){const farOptic=fd.kind==='patch'?undefined:portOptic(fd,far.end.port),farOn=deviceOnline(fd)&&!fd.disabled.includes(far.end.port);
-   if(farOptic===optic&&farOn){const loss=qo.lossDbPerKm*(lengthM??2)/1000+0.5*far.hops+0.3+frac(seed+'rx')*.6;rx=Math.round((qo.tx-loss)*10)/10;}}
+   if((farOptic===optic||qsaInner(optic)===farOptic)&&farOn){const loss=qo.lossDbPerKm*(lengthM??2)/1000+0.5*far.hops+0.3+frac(seed+'rx')*.6;rx=Math.round((qo.tx-loss)*10)/10;}}
   const status:Dom['status']=rx<=-30?'los':rx<qo.lowWarn?'low':rx>qo.highWarn?'high':'ok';
   const nl=/8|DR8|SR8/.test(optic)?8:/SR4|DR4|LR4|ER4|ZR4|CWDM4|PSM4|FR4|2x/.test(optic)?4:1;
   const lanes=nl>1?Array.from({length:nl},(_,i)=>({tx:on?Math.round((tx+(frac(seed+'lt'+i)-.5)*.6)*10)/10:-40,rx:rx<=-30?-40:Math.round((rx+(frac(seed+'lr'+i)-.5)*.8)*10)/10,bias:on?Math.round(((qo.wavelength===850?7:40)+(frac(seed+'lb'+i)-.5)*3)*10)/10:0})):undefined;
@@ -156,7 +156,7 @@ export function portStat(b:Board,d:Device,p:string,traffic?:PortTraffic):PortSta
   const tx=on?Math.round(((sr?-2.4:-0.9)+ (frac(seed+'tx')-.5)*.8)*10)/10:-40;
   let rx=-40;
   if(c&&fd&&far){const farOptic=fd.kind==='patch'?undefined:portOptic(fd,far.end.port),farOn=deviceOnline(fd)&&!fd.disabled.includes(far.end.port);
-   if(farOptic===optic&&farOn){const loss=(sr?3.0:0.4)*(lengthM??2)/1000+0.5*(far.hops)+0.3+frac(seed+'rx')*.6;rx=Math.round(((sr?-2.4:-0.9)-loss)*10)/10;}}
+   if((farOptic===optic||qsaInner(farOptic??'')===optic)&&farOn){const loss=(sr?3.0:0.4)*(lengthM??2)/1000+0.5*(far.hops)+0.3+frac(seed+'rx')*.6;rx=Math.round(((sr?-2.4:-0.9)-loss)*10)/10;}}
   const lowWarn=sr?-9.9:-14.4,lowAlarm=sr?-11.9:-18.4,highWarn=sr?2.4:2.5;
   const status:Dom['status']=rx<=-30?'los':rx<lowWarn?'low':rx>highWarn?'high':'ok';
   dom={tx,rx,temp:Math.round((31+frac(seed+'t')*9)*10)/10,volt:Math.round((3.29+frac(seed+'v')*.03)*1000)/1000,bias:on?Math.round((sr?6.2:28)+(frac(seed+'b')-.5)*2):0,lowWarn,highWarn,lowAlarm,wavelength:sr?850:1310,status};

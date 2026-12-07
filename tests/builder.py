@@ -694,6 +694,10 @@ def assistant_health(page):
  page.get_by_role('button',name='Hide tools').click() if page.get_by_role('button',name='Hide tools').count() else None;page.mouse.click(700,500);page.keyboard.press('k');a=page.get_by_role('dialog',name='Assistant');expect(a.locator('.health-head')).to_be_visible()
  expect(a.locator('.findings li.sev-err').first).to_be_visible()
  a.locator('.findings li.sev-err .f-head').first.click();a.locator('.f-body .primary').first.click()
+ # v36: the fix is applied by the engine worker (async, a few ms): wait for the board to change
+ for _ in range(40):
+  if 'Cu1' not in next(d for d in snap()['devices'] if d['id']==r['id'])['disabled']:break
+  page.wait_for_timeout(100)
  assert 'Cu1' not in next(d for d in snap()['devices'] if d['id']==r['id'])['disabled']
  page.screenshot(path=str(ART/'atlas-v23-health.png'))
  a.get_by_role('tab',name='My skills').click();expect(a.locator('.sk-recs li').first).to_be_visible()

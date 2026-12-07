@@ -170,8 +170,8 @@ function managedCurve(a:SceneAnchor,b:SceneAnchor,ra:RackSlot,rb:RackSlot,trayY:
  return path;
 }
 /** Cable ID flags near both ends (shared geometry/material). */
-const LABEL_GEO=new T.BoxGeometry(.03,.018,.006),LABEL_MAT=new T.MeshStandardMaterial({color:0xf4f6f7,roughness:.6}),VELCRO_MAT=new T.MeshStandardMaterial({color:0x15171a,roughness:.95});
-type CableLook={mode?:CableColorMode;onDown?:(m:T.Mesh)=>void;/** floor obstacles for bench routing (A*), with the device ids each one belongs to */obstacles?:{ids:ReadonlySet<string>;f:Footprint}[];/** fixed bundle lane index per cable (incremental rebuilds keep lanes stable) */lanes?:ReadonlyMap<string,number>;/** skip console/power cords (built separately) */noService?:boolean};
+const TRAY_MAT=new T.MeshStandardMaterial({color:0x8a939a,metalness:.6,roughness:.45}),LABEL_GEO=new T.BoxGeometry(.03,.018,.006),LABEL_MAT=new T.MeshStandardMaterial({color:0xf4f6f7,roughness:.6}),VELCRO_MAT=new T.MeshStandardMaterial({color:0x15171a,roughness:.95});
+type CableLook={/** bench rack frames per racked device: footprint and top (m) — cords rise in the frame's side channel, frame-to-frame runs use an overhead tray */frames?:ReadonlyMap<string,{minX:number;maxX:number;minZ:number;maxZ:number;top:number}>;mode?:CableColorMode;onDown?:(m:T.Mesh)=>void;/** floor obstacles for bench routing (A*), with the device ids each one belongs to */obstacles?:{ids:ReadonlySet<string>;f:Footprint}[];/** fixed bundle lane index per cable (incremental rebuilds keep lanes stable) */lanes?:ReadonlyMap<string,number>;/** skip console/power cords (built separately) */noService?:boolean};
 function addPhysicalCables(layer:T.Object3D,board:Board,appliances:Map<string,SceneAppliance>,highlight:readonly string[],curves:CableCurves,radius:number,routing?:Routing,look:CableLook={}){
  let lane=0;const routes:T.Vector3[][]=[],bundle=new Map<string,number>(),pairPath=new Map<string,[number,number][]>();
  for(const c of board.cables){
@@ -204,7 +204,15 @@ function addPhysicalCables(layer:T.Object3D,board:Board,appliances:Map<string,Sc
    const pk=[c.a.device,c.b.device].sort().join('|'),k=look.lanes?.get(c.id)??bundle.get(pk)??0;bundle.set(pk,k+1);const off=k*.014;
    const ao=A.point.clone().addScaledVector(A.normal,lead),bo=Bz.point.clone().addScaledVector(Bz.normal,lead);
    let pts:T.Vector3[];
-   if(da?.rack&&da.rack===db?.rack&&!desk(da)&&!desk(db)){const sx=(A.point.x+Bz.point.x)/2+.72+off,z=Math.max(ao.z,bo.z)+off*.5;
+   const fa=look.frames?.get(c.a.device),fb=look.frames?.get(c.b.device);
+   // vertical-manager channel beside the frame posts (TIA-569 pathway), on the side facing the run
+   const chan=(f:{minX:number;maxX:number},o:T.Vector3,toward:number)=>toward>=o.x?f.maxX+.035:f.minX-.035;
+   if(fa&&fb&&fa!==fb&&!(fa.minX===fb.minX&&fa.minZ===fb.minZ)){
+    // frame to frame: up the side channel, along an overhead ladder tray above the frames, down the far frame's channel
+    const ty=Math.max(fa.top,fb.top)+.14+off*.4,sa=chan(fa,ao,bo.x)+off,sb=chan(fb,bo,ao.x)+off,tz=Math.min(ao.z,bo.z)-.02+off;
+    pts=[A.point.clone(),ao,new T.Vector3(sa,ao.y,ao.z),new T.Vector3(sa,ty,ao.z),new T.Vector3(sa,ty,tz),new T.Vector3(sb,ty,tz),new T.Vector3(sb,ty,bo.z),new T.Vector3(sb,bo.y,bo.z),bo,Bz.point.clone()];
+    if(k===0){const span=Math.abs(sb-sa),tray=new T.Mesh(new T.BoxGeometry(span+.1,.012,.18),TRAY_MAT);tray.position.set((sa+sb)/2,ty-.012,tz);tray.raycast=()=>{};tray.name=`overhead ladder tray ${c.id}`;layer.add(tray);}}
+   else if(da?.rack&&da.rack===db?.rack&&!desk(da)&&!desk(db)){const sx=(A.point.x+Bz.point.x)/2+.72+off,z=Math.max(ao.z,bo.z)+off*.5;
     pts=[A.point.clone(),ao,new T.Vector3(ao.x,ao.y,z),new T.Vector3(sx,ao.y,z),new T.Vector3(sx,bo.y,z),new T.Vector3(bo.x,bo.y,z),bo,Bz.point.clone()];}
    else{const fy=.012+off*.3;
     // floor run: grid A* around the gear standing on the floor (never under a device, frame or desk), lane-offset per bundle
@@ -213,7 +221,9 @@ function addPhysicalCables(layer:T.Object3D,board:Board,appliances:Map<string,Sc
     let corners=pairPath.get(pk);if(!corners){corners=floorPath([ao.x,ao.z],[bo.x,bo.z],obs).slice(1,-1).map(([x,z])=>[x,z] as [number,number]);pairPath.set(pk,corners);}
     const mid=corners.map(([x,z]):[number,number]=>[x+off,z+off]);if(mid.length){if(Math.abs(mid[0][0]-ao.x)<Math.abs(mid[0][1]-ao.z))mid[0][0]=ao.x;else mid[0][1]=ao.z;const l=mid[mid.length-1];if(Math.abs(l[0]-bo.x)<Math.abs(l[1]-bo.z))l[0]=bo.x;else l[1]=bo.z;}
     const run=[...mid.map(([x,z])=>new T.Vector3(x,fy,z)),...(mid.length?[]:[new T.Vector3(bo.x,fy,ao.z)])];
-    pts=[A.point.clone(),ao,new T.Vector3(ao.x,fy,ao.z),...run,new T.Vector3(bo.x,fy,bo.z),bo,Bz.point.clone()];
+    // a racked end rises in its frame's vertical-manager channel (not up the face of the gear below it)
+    const up=(f:typeof fa,o:T.Vector3,from:number):T.Vector3[]=>{if(!f)return [new T.Vector3(o.x,fy,o.z)];const s=chan(f,o,from);return [new T.Vector3(s,fy,o.z),new T.Vector3(s,o.y,o.z)];};
+    pts=[A.point.clone(),ao,...up(fa,ao,bo.x).reverse(),...run,...up(fb,bo,ao.x),bo,Bz.point.clone()];
     for(const [d,o] of [[da,ao],[db,bo]] as const)if(desk(d)&&k===0){const box=new T.Mesh(FLOOR_BOX_GEO,FLOOR_BOX_MAT);box.position.set(o.x,.006,o.z);box.raycast=()=>{};box.name=`floor box ${c.id}`;layer.add(box);}}
    route=pts.filter((p,i)=>i===0||p.distanceTo(pts[i-1])>1e-4);}
   const curve=route?roundedPath(route,Math.max(c.type?minBendM(c.type):.02,.02)):ra&&rb&&routing?managedCurve(worldSocket(a),worldSocket(b),ra,rb,routing.trayY,lane++):sceneCableCurve(worldSocket(a),worldSocket(b),Boolean(c.type&&CABLE_TYPES[c.type].material==='copper'&&c.media==='fiber'),c.type?minBendM(c.type):0);
@@ -907,7 +917,7 @@ export function NetworkScene({
     const rackedIn=new Map<string,Device[]>();
     for(const d of next.devices)if(d.rack&&!d.stackOn&&deviceUnits(d)>0&&next.racks.some(r=>r.id===d.rack))(rackedIn.get(d.rack)??rackedIn.set(d.rack,[]).get(d.rack)!).push(d);
     const hasZeroU=new Set(next.devices.filter(d=>d.rack&&d.zeroU).map(d=>d.rack!));
-    for(const [rid,devs] of [...rackedIn]){if(devs.length<2&&!hasZeroU.has(rid)){rackedIn.delete(rid);continue;}devs.sort((a,b)=>a.unit-b.unit);}
+    for(const [,devs] of [...rackedIn])devs.sort((a,b)=>a.unit-b.unit); /* a rack with one device is still a rack (QA36 P1-5: Leaf-1 "racked" stood on the floor) */void hasZeroU;
     // 0U gear (vertical PDUs, vertical cable managers) hangs in the frame's rear side channel (left = feed A, right = feed B).
     const zeroIn=new Map<string,Device[]>();for(const d of next.devices)if(d.rack&&d.zeroU&&rackedIn.has(d.rack))(zeroIn.get(d.rack)??zeroIn.set(d.rack,[]).get(d.rack)!).push(d);
     const rackedIds=new Set([...rackedIn.values(),...zeroIn.values()].flat().map(d=>d.id));
@@ -993,6 +1003,7 @@ export function NetworkScene({
    const obstacles:{ids:Set<string>;f:Footprint}[]=[];const fpNow=new Map<string,Footprint>();
    for(const {grp,rootId} of rackFrames){const bx=worldBox(grp,new T.Box3());const ids=new Set(next.devices.filter(v=>v.rack&&v.rack===next.devices.find(z=>z.id===rootId)?.rack).map(v=>v.id));obstacles.push({ids,f:{minX:bx.min.x,maxX:bx.max.x,minZ:bx.min.z,maxZ:bx.max.z}});}
    for(const p of poses)if(p.rootId===p.id&&!rackFrames.some(r=>r.rootId===p.id)){const f=fpOf(p.id);if(f){fpNow.set(p.id,f);obstacles.push({ids:new Set(next.devices.filter(v=>v.id===p.id||v.stackOn===p.id).map(v=>v.id)),f});}}
+   const frames=new Map<string,{minX:number;maxX:number;minZ:number;maxZ:number;top:number}>();for(const {grp,rootId} of rackFrames){const bx=worldBox(grp,new T.Box3()),rk=next.devices.find(z=>z.id===rootId)?.rack,f={minX:bx.min.x,maxX:bx.max.x,minZ:bx.min.z,maxZ:bx.max.z,top:bx.max.y};for(const v of next.devices)if(v.rack&&v.rack===rk)frames.set(v.id,f);}
    const lanes=new Map<string,number>(),pairN=new Map<string,number>();for(const c of next.cables){const pk=[c.a.device,c.b.device].sort().join('|'),k=pairN.get(pk)??0;pairN.set(pk,k+1);lanes.set(c.id,k);}
    const keyOf=(c:Cable)=>`${JSON.stringify(c)}|${lit.includes(c.id)}|${gp.current.cableColorMode??''}|${linkDetail(next,c).up}|${lanes.get(c.id)}|${posKey(c.a.device)}|${posKey(c.b.device)}`;
    const hitsMoved=(f?:Footprint)=>Boolean(f)&&moved.some(m=>f!.minX<=m.maxX&&f!.maxX>=m.minX&&f!.minZ<=m.maxZ&&f!.maxZ>=m.minZ);
@@ -1015,7 +1026,7 @@ export function NetworkScene({
    }
    {appRef.current=appliances;const sp=swapRef.current,m=sp?appliances.get(sp.deviceId)?.mesh:undefined;if(sp&&m){m.updateMatrixWorld(true);applySwapPose(m,sp);}}
    {const bb=new T.Box3(),t=new T.Box3();for(const g of nodes)bb.union(worldBox(g,t));if(!bb.isEmpty())controls.setBounds(bb.expandByScalar(1.5));}
-   {const tmp=new T.Group();addPhysicalCables(tmp,{...next,cables:dirty},appliances,lit,curves,.018,undefined,{mode:gp.current.cableColorMode,onDown:m=>guide.registerPulse(m),obstacles,lanes});
+   {const tmp=new T.Group();addPhysicalCables(tmp,{...next,cables:dirty},appliances,lit,curves,.018,undefined,{mode:gp.current.cableColorMode,onDown:m=>guide.registerPulse(m),obstacles,lanes,frames});
     for(const o of [...tmp.children]){const id=o.userData.ownerCable as string|undefined;wires.add(o);if(!id)continue;let e=wireCache.get(id);if(!e){e={key:'',objs:[]};wireCache.set(id,e);}e.objs.push(o);}
     for(const c of dirty){const e=wireCache.get(c.id);if(!e)continue;e.key=keyOf(c);e.curve=curves.get(c.id);const bx=new T.Box3();for(const p of e.curve?.getPoints(16)??[])bx.expandByPoint(p);e.fp=bx.isEmpty()?undefined:{minX:bx.min.x,maxX:bx.max.x,minZ:bx.min.z,maxZ:bx.max.z};}
     perfCounters.cablesRebuilt=dirty.length;perfCounters.cablesKept=keep.size;

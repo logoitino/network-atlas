@@ -5,6 +5,8 @@ import type {Advice} from '../net/advisor';
 const KIND:Record<Advice['kind'],{label:string;cls:string}>={setup:{label:'Next step',cls:'k-setup'},fix:{label:'Fix',cls:'k-fix'},verify:{label:'Check it',cls:'k-verify'},learn:{label:'Learn',cls:'k-learn'},improve:{label:'Improve',cls:'k-improve'}};
 
 /** The single most useful next action for what is selected, placed at the top of the inspector — apply it, do it in the CLI to learn, or verify. */
+/** advice from the engine worker has no function, only `hasApply` (applied through the worker) */
+const canApply=(a:{apply?:unknown;hasApply?:boolean})=>Boolean(a.apply||a.hasApply);
 export function NextStepCard({board,advice,onApply,onCli,onVerify,onFocus,level,dismissed,onDismiss}:{board:Board;advice:Advice[];onApply:(a:Advice)=>void;onCli:(a:Advice)=>void;onVerify:(a:Advice)=>void;onFocus:(a:Advice)=>void;level:'beginner'|'intermediate'|'expert';dismissed:Set<string>;onDismiss:(id:string)=>void}){
  const [more,setMore]=useState(false);
  const list=advice.filter(a=>!dismissed.has(a.id)&&(level!=='expert'||a.kind==='fix'));
@@ -17,9 +19,9 @@ export function NextStepCard({board,advice,onApply,onCli,onVerify,onFocus,level,
    {level!=='expert'&&<p className="ns-why">{a.why}</p>}
    <div className="ns-act">
     {a.cli&&a.cli.length>0&&<button className={level==='beginner'?'':'primary'} onClick={()=>onCli(a)} title={a.cli.map(c=>c.lines.join('\n')).join('\n')}>Do it in the CLI</button>}
-    {a.apply&&<button className={level==='beginner'||!a.cli?.length?'primary':''} onClick={()=>onApply(a)}>{a.kind==='verify'?'Run check':'Apply for me'}</button>}
-    {a.verify&&!a.apply&&<button className="primary" onClick={()=>{onVerify(a);if(a.kind==='verify')onDismiss(a.id);}}>Run <code>{a.verify.command}</code></button>}
-    {!a.apply&&!a.cli?.length&&!a.verify&&<button className="primary" onClick={()=>onFocus(a)}>Show me</button>}
+    {canApply(a)&&<button className={level==='beginner'||!a.cli?.length?'primary':''} onClick={()=>onApply(a)}>{a.kind==='verify'?'Run check':'Apply for me'}</button>}
+    {a.verify&&!canApply(a)&&<button className="primary" onClick={()=>{onVerify(a);if(a.kind==='verify')onDismiss(a.id);}}>Run <code>{a.verify.command}</code></button>}
+    {!canApply(a)&&!a.cli?.length&&!a.verify&&<button className="primary" onClick={()=>onFocus(a)}>Show me</button>}
     {a.cli&&a.cli.length>0&&level!=='beginner'&&<code className="ns-peek">{a.cli[0].lines.find(l=>!/^(configure terminal|end)$/.test(l))??''}</code>}
    </div>
   </div>)}

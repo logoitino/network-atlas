@@ -59,10 +59,11 @@ test('modules: swap Catalyst NMs and C9400/Nexus/7800R4 line cards; ports follow
 
 test('optics: copper SFP modules, 25G BiDi pairs, CWDM/DWDM, 40G QSFP+, OpenZR+, breakout harness', ()=>{
  const a=dev('a','switch','c9500-48y4c'),z=dev('z','switch','c9500-48y4c',{id:'z'}),pc=dev('pc','workstation','optiplex-7010t');
- let r=plugCable({...blank(),devices:[a,pc]},{device:'a',port:'Fo1'},{device:'pc',port:'Cu1'},'cat6a-ethernet');assert.ok(r.board,r.reason);assert.equal(r.board!.devices[0].optics?.Fo1,'T10G');assert.ok(carrier(r.board!,r.board!.cables[0]));
+ let r=plugCable({...blank(),devices:[a,pc]},{device:'a',port:'Fo1'},{device:'pc',port:'Cu1'},'cat6a-ethernet');assert.ok(r.board,r.reason);assert.equal(r.board!.devices[0].optics?.Fo1,'T1G','a 1G desktop NIC gets a 1000BASE-T SFP (GLC-TE), not a 10GBASE-T SFP+');assert.ok(carrier(r.board!,r.board!.cables[0]));
  assert.equal(autoLink({...blank(),devices:[a,pc]},'a','pc').board,undefined,'quick-link never improvises a copper SFP');
  const L=(b:Board,m:number)=>{const c={...b.cables[0],lengthM:m};return linkDetail({...b,cables:[c]},c);};
- assert.match(L(r.board!,40).reason,/30 m reach of 10GBASE-T SFP\+/);
+ const r10={...r.board!,devices:r.board!.devices.map((d,i)=>i===0?{...d,optics:{...d.optics,Fo1:'T10G' as const}}:d)} as Board; /* a 10GBASE-T SFP+ seated by hand */
+ assert.match(L(r10,40).reason,/30 m reach of 10GBASE-T SFP\+/);
  const bx=(oa:string,oz:string)=>{const b={...blank(),devices:[{...a,optics:{Fo1:oa}},{...z,optics:{Fo1:oz}}]} as Board;const p=plugCable(b,{device:'a',port:'Fo1'},{device:'z',port:'Fo1'},'os2-lc-lc');return p.board&&carrier(p.board,p.board.cables[0]);};
  assert.equal(bx('BX25-U','BX25-D'),true);assert.ok(!bx('BX25-U','BX25-U'));assert.equal(bx('DWDM25T','DWDM25T'),true);
  assert.equal(SFP_OPTICS.DWDM10T.reachM,80000);assert.match(SFP_OPTICS.DWDM10T.grid!,/C-band/);

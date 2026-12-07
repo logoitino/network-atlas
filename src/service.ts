@@ -73,6 +73,7 @@ const MATES:Partial<Record<CableType,[ServiceConn[],ServiceConn[]]>>={
  'pwr-c15-c14':[['C14','C16'],['C13']],        // notched C15 fits C16 and C14 inlets
  'pwr-c15-c20':[['C14','C16'],['C19']],
  'pwr-c19-c20':[['C20'],['C19']],
+ 'pwr-c13-c20':[['C14'],['C19']],             // C13→C20 jumper: C14 inlet fed from a C19 outlet (10 A cord rating)
  'pwr-nema515-c13':[['C14','adapter'],['5-15R']],
  'pwr-l630-c19':[['C20'],['L6-30R']],
 };

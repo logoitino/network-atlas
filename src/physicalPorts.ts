@@ -83,7 +83,8 @@ export function physicalPortForSlot(d:D,slot:string):PhysicalPort|undefined{
 
 export function portSupportsSfp28Dac(d:D,slot:string):boolean{
  const p=physicalPortForSlot(d,slot);
- return (p?.connector==='SFP28'||p?.connector==='SFP56')&&p.opticalRates?.includes(25)===true;
+ // SFP28 DAC is backward compatible: in a 10G SFP+ cage it links at 10GBASE-CR (vendor support permitting)
+ return ((p?.connector==='SFP28'||p?.connector==='SFP56')&&p.opticalRates?.includes(25)===true)||p?.connector==='SFP+';
 }
 
 export function endpointConnectorText(d:D,slot:string):string{

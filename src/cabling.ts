@@ -5,6 +5,7 @@ import type {OpticKind} from './hardware.ts';
 import {endpointConnectorText,physicalPortForSlot,portSupportsSfp28Dac,type PhysicalPort} from './physicalPorts.ts';
 import {META_SLOTS,STACK_FAMILY,patchPartner} from './panels.ts';
 import {type SfpOptic,DEFAULT_CAGE_OPTIC,QSFP_ONLY_CABLES,QSFP_OPTICS,SFP_OPTICS,isCageClass,isQsfpOptic,isSfpOptic,opticFitsCage,qsfpChoices,sameFibreFamily,sfpChoices,qsaInner,type CageClass,type QsfpOptic} from './optics.ts';
+import {wiringProblem} from './tools/instruments/wiremap.ts';
 
 // `media` is the v1 slot lane. A DAC goes in a transceiver (Fo) slot but is copper.
 export const CABLE_TYPES={
@@ -50,6 +51,7 @@ export const CABLE_TYPES={
  'pwr-c13-c14':{media:'power',label:'Power cord IEC C13 → C14 (10 A)',material:'copper',connector:'C13 to C14',category:'Power'},
  'pwr-c15-c14':{media:'power',label:'Power cord IEC C15 → C14 (15 A, 120 °C hot-condition)',material:'copper',connector:'C15 to C14',category:'Power'},
  'pwr-c15-c20':{media:'power',label:'Power cord IEC C15 → C20 (15 A, 120 °C hot-condition)',material:'copper',connector:'C15 to C20',category:'Power'},
+ 'pwr-c13-c20':{media:'power',label:'Power jumper IEC C13 → C20 (10 A; C14 inlet from a C19 outlet)',material:'copper',connector:'C13 to C20',category:'Power'},
  'pwr-c19-c20':{media:'power',label:'Power cord IEC C19 → C20 (16 A)',material:'copper',connector:'C19 to C20',category:'Power'},
  'pwr-nema515-c13':{media:'power',label:'Power cord NEMA 5-15P → C13 (wall outlet)',material:'copper',connector:'NEMA 5-15P to C13',category:'Power'},
  'pwr-l630-c19':{media:'power',label:'Power cord NEMA L6-30P → C19 (208 V 30 A)',material:'copper',connector:'NEMA L6-30P to C19',category:'Power'},
@@ -114,6 +116,7 @@ export const CABLE_STYLE:Record<CableType,{color:string;connector:string;label:s
  'qsfpp-dac':{color:'#4b5563',connector:'QSFP+',label:CABLE_TYPES['qsfpp-dac'].label,short:'40G DAC'},
  'pwr-c15-c14':{color:'#1f2937',connector:'C15',label:CABLE_TYPES['pwr-c15-c14'].label,short:'C15/C14'},
  'pwr-c15-c20':{color:'#111827',connector:'C15',label:CABLE_TYPES['pwr-c15-c20'].label,short:'C15/C20'},
+ 'pwr-c13-c20':{color:'#1f2937',connector:'C13',label:CABLE_TYPES['pwr-c13-c20'].label,short:'C13/C20'},
 };
 /** Breakout cable legs: one high-speed cage on the head end fans out to N lower-speed cages. */
 /** headOptic / legOptic: the module each end needs (harnesses use real optics; DACs default to DAC plugs). */
@@ -198,7 +201,7 @@ function plugShapeProblem(b:Board,a:Endpoint,z:Endpoint,type:CableType):string{
 }
 
 function dacProblem(d:Device,e:Endpoint):string{
- if(!portSupportsSfp28Dac(d,e.port))return `SFP28 DAC requires two 25 Gb/s SFP28-capable slots; ${title(d,e)} is ${endpointConnectorText(d,e.port)}.`;
+ if(!portSupportsSfp28Dac(d,e.port))return `An SFP28 DAC needs SFP28 or SFP+ cages (it links at 10G in an SFP+ cage); ${title(d,e)} is ${endpointConnectorText(d,e.port)}.`;
  const optic=portOptic(d,e.port);
  return optic==='DAC'?'':`${title(d,e)} has ${optic==='empty'?'an empty cage':`${optic} selected`}. Select DAC at both ends; the integrated twinax plugs take the place of optical modules.`;
 }
@@ -307,6 +310,8 @@ function fiberEndpointProblem(d:Device,e:Endpoint,type:FiberType):string{
  if(optic==='empty')return `${title(d,e)} has an empty ${p.connector} cage. Install ${required} for ${CABLE_TYPES[type].label}.`;
  if(optic==='DAC')return `${title(d,e)} is set to DAC (copper twinax); it cannot carry LC fiber. Install ${required} for ${CABLE_TYPES[type].label}.`;
  if(!isSfpOptic(optic)||!ok.includes(optic)){
+  // 802.3z: 1000BASE-LX runs 550 m on 50/62.5 µm multimode only through a mode-conditioning patch cord at each end.
+  if(optic==='LX'&&mm)return `${title(d,e)} has a 1000BASE-LX (1310 nm single-mode laser): on ${CABLE_TYPES[type].label} it needs a mode-conditioning patch cord at each end (802.3z, 550 m) — not modelled here. Use 1000BASE-SX (SR) on multimode, or OS2 for LX.`;
   const s=isSfpOptic(optic)?SFP_OPTICS[optic]:undefined;
   return s&&s.mode===(mm?'mmf':'smf')?`${title(d,e)} has ${s.short}, which runs at ${s.rates.join('/')} Gb/s; this ${p.connector} port runs ${p.opticalRates.join('/')} Gb/s. Install ${required}.`
    :`Optical mismatch: ${title(d,e)} is set to ${optic}; ${CABLE_TYPES[type].label} requires ${mm?'SR (multimode)':'LR or another single-mode optic (LX/ER/ZR/ZX)'}. Install matching optics and use multimode fibre with SR or OS2 with LR.`;
@@ -361,6 +366,7 @@ export function inspectCableCompatibility(b:Board,c:Cable,allowOpen=false):Cable
   // Twisted pair needs an RJ-45 at both ends: a data jack, or a copper SFP (1000BASE-T / 10GBASE-T) seated in an SFP cage.
   // Untyped legacy copper keeps its loose rules for plain jacks, but an RJ-45 plug still cannot enter an empty or optical cage.
   const label=c.type?CABLE_TYPES[c.type].label:'Copper patch cord';
+  {const w=wiringProblem(c);if(w)return result(w);} /* crimp / punch-down faults (open, short, reversed pair) */
   for(const [d,e] of [[x,c.a],[y,c.b]] as const){
    if(d.kind==='patch')continue;
    const cc=physicalPortForSlot(d,e.port)?.connector,sfpCage=cc==='SFP'||cc==='SFP+'||cc==='SFP28'||cc==='SFP56',o=portOptic(d,e.port),cu=sfpCage&&SFP_OPTICS[o as SfpOptic]?.mode==='copper';

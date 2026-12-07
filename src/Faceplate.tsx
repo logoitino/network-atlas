@@ -8,6 +8,7 @@ import {activityHz,disabledPort,familyOfBrand,LED_HEX,linkColour} from './ledBeh
 import {deviceRole,ROLE_STYLE} from './roles';
 import {memo} from 'react';
 import type {Board,Device} from './board';
+import type {DevicePortStates} from './net/worker/protocol';
 import {portMedium} from './board';
 import {carrier} from './board';
 import {deviceOnline} from './hardware';
@@ -185,7 +186,7 @@ function plugFor(board:Board,device:Device,slot?:string):Plug|undefined{
 /** Memoised: a faceplate only re-renders when its board, device, selection, detail level or face changes. */
 /** What a faceplate shows depends on its own device (not where it sits on the map) and on the cables, cords and peers
     plugged into it. Moving any device, panning, hovering or editing unrelated gear must not re-render every faceplate. */
-type FpProps={board:Board;device:Device;selected?:boolean;lod?:number;side?:'front'|'rear'};
+type FpProps={board:Board;device:Device;selected?:boolean;lod?:number;side?:'front'|'rear';/** v36: this device's port states from the engine worker (when present, no telemetry runs in render) */ports?:DevicePortStates};
 const MOVE_KEYS=new Set(['x','y']);
 const sameDeviceIgnoringPlace=(a:Device,b:Device)=>{if(a===b)return true;const ka=Object.keys(a),kb=Object.keys(b);if(ka.length!==kb.length)return false;for(const k of ka)if(!MOVE_KEYS.has(k)&&(a as never)[k]!==(b as never)[k])return false;return true;};
 /** Topology revision: the board without positions (devices minus x/y, cables, cords, traffic state). Positions-only
@@ -196,9 +197,12 @@ function topoSig(b:Board):string{let h=TOPO.get(b);if(h!==undefined)return h;
 /* v36 perf: per-port telemetry and LED state are computed once per board revision (boards are immutable), not on every
    faceplate render — a zoom tier change re-renders jack geometry but never re-runs portStat / ledState / macsBehind / poeSummary */
 const statMemo=new WeakMap<Board,Map<string,PortStat>>(),ledMemo=new WeakMap<Board,Map<string,{color:string;blink:boolean}|null>>();
+const liteIdx=new WeakMap<DevicePortStates,Map<string,PortStat>>();
+/** the worker's compact port state, shaped like the PortStat fields a jack reads (state, speed, util, PoE) */
+function liteStat(ps:DevicePortStates,slot:string):PortStat|undefined{let m=liteIdx.get(ps);if(!m){m=new Map();for(const x of ps.ports)m.set(x.port,{state:x.state,speed:x.speed,counters:{util:x.util},...(x.poe?{poe:{status:x.poe.status}}:{})} as unknown as PortStat);liteIdx.set(ps,m);}return m.get(slot);}
 function statOf(b:Board,d:Device,slot:string):PortStat{let m=statMemo.get(b);if(!m){m=new Map();statMemo.set(b,m);}const k=d.id+'\u0000'+slot;let v=m.get(k);if(!v){v=portStat(b,d,slot);m.set(k,v);}return v;}
 function ledOf(b:Board,d:Device,id:string):{color:string;blink:boolean}|null{let m=ledMemo.get(b);if(!m){m=new Map();ledMemo.set(b,m);}const k=d.id+'\u0000'+id;if(m.has(k))return m.get(k)!;let v:{color:string;blink:boolean}|null=null;try{v=ledState(b,d,id) as {color:string;blink:boolean};}catch{v=null;}m.set(k,v);return v;}
-const sameFace=(p:FpProps,n:FpProps)=>p.selected===n.selected&&p.lod===n.lod&&p.side===n.side&&sameDeviceIgnoringPlace(p.device,n.device)&&(p.board===n.board||topoSig(p.board)===topoSig(n.board));
+const sameFace=(p:FpProps,n:FpProps)=>p.ports===n.ports&&p.selected===n.selected&&p.lod===n.lod&&p.side===n.side&&sameDeviceIgnoringPlace(p.device,n.device)&&(p.board===n.board||topoSig(p.board)===topoSig(n.board));
 export const Faceplate=memo(FaceplateImpl,sameFace);
 /** Real connector body size (panel units ≈ 1.39 mm) per service connector, for hit targets and cord heads. */
 export const SERVICE_JACK:Record<ServiceConn,[number,number]>={'C13':[9.2,7],'C14':[9.2,7],'C16':[9.2,7],'C19':[11,8.4],'C20':[11,8.4],'5-15R':[10,10],'L6-30R':[13,13],'RJ45-console':[8.2,9.5],'USB-console':[6,3.2],'USB':[8.5,3.2],'adapter':[7,7]};
@@ -216,11 +220,11 @@ export function farShape(d:Device):{cloud:boolean;rx:number}{const s=panelSpec(d
 export function FarCloud({device}:{device:Device}){const s=panelSpec(device),w=s.w,h=s.h,x0=-w/2,y0=-h/2,B:[number,number,number][]=[[.18,.62,.38],[.36,.38,.5],[.6,.32,.56],[.82,.58,.4]];
  return <g className="far-face fp-cloud" fill="#d9e7f6" stroke="#9bbbe0" strokeWidth="1.2">{B.map(([cx,cy,r],k)=><circle key={k} cx={x0+w*cx} cy={y0+h*cy} r={h*r}/>)}<rect x={x0+w*.14} y={y0+h*.45} width={w*.72} height={h*.55} rx={h*.25} stroke="none"/>
   <text x={0} y={y0+h*.55} textAnchor="middle" stroke="none" style={{fill:'#1e3a5f',fontWeight:700,fontSize:`${Math.min(22,h*.24)}px`}}>☁ Internet / ISP</text></g>;}
-function FaceplateImpl({board,device,selected,lod=1,side}:{board:Board;device:Device;selected?:boolean;lod?:number;side?:'front'|'rear'}){
+function FaceplateImpl({board,device,selected,lod=1,side,ports}:FpProps){
  const s=side?panelSpec(device,{side}):panelSpec(device),x0=-s.w/2,y0=-s.h/2,on=deviceOnline(device);
  const legendInk=s.ink===('#1f2a2f')?'#3a464c':'#aab4ba',role=ROLE_STYLE[deviceRole(device,board)];
  const roleDot=<circle className="fp-role" cx={x0+4} cy={y0+4} r="2.2" fill={role.color} stroke="#ffffff" strokeWidth=".5"><title>{role.label}</title></circle>;
- const jacks=s.jacks.map(j=><JackShape key={j.label} j={j} spec={s} lod={lod} legendInk={legendInk} stat={j.slot?statOf(board,device,j.slot):undefined} plug={plugFor(board,device,j.slot)}/>);
+ const jacks=s.jacks.map(j=><JackShape key={j.label} j={j} spec={s} lod={lod} legendInk={legendInk} stat={j.slot?(ports?liteStat(ports,j.slot)??statOf(board,device,j.slot):statOf(board,device,j.slot)):undefined} plug={plugFor(board,device,j.slot)}/>);
  let li=0;
  const sel=(pad=6)=>selected&&<rect x={x0-pad} y={y0-pad} width={s.w+pad*2} height={s.h+pad*2} rx="8" className="fp-selected"/>;
  if(s.shape==='laptop')return <g className="faceplate">{roleDot}

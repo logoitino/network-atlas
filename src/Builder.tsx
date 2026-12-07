@@ -64,7 +64,9 @@ import './dc/dc.css';
 import {SPECS} from './specs/data';
 import {BulkPortPanel} from './ui/BulkPortPanel';
 import {NextStepCard} from './ui/NextStepCard';
-import {capacityReport} from './capacity';
+import {capacityReport,type CapacityReport} from './capacity';
+/** a capacity limit's action from the worker report carries no function: re-derive it on this thread at click time */
+const applyCap=(b:Board,l:{title:string;device?:string;action?:unknown}):Board=>{const a=l.action as {apply?:(x:Board)=>Board}|undefined;if(a?.apply)return a.apply(b);const loc=capacityReport(b).limits.find(x=>x.title===l.title&&x.device===l.device)?.action;return loc?.apply?loc.apply(b):b;};
 import {springElement,SPRING,reducedMotion as motionReduced,monitorFrames,animate,ease as motionEase,springCss,type Tween} from './motion/index';
 import {cableMech,negotiationMs,heldCablePath} from './motion/cable';
 import {ConnectorHead} from './ui/dnd/ConnectorHead';
@@ -92,7 +94,8 @@ import {FacilityPanel} from './dc/DcFacility';
 import {hasFacilityPanel} from './dc/devicePower';
 import {ViewCube} from './motion/ViewCube';
 import {rigs} from './motion/camera';
-import {runAnalysisIdle} from './net/idle';
+import type {AnalysisSnapshot} from './net/idle';
+import {createEngineClient,type DevicePortStates} from './net/worker/browser';
 import {runLiveCli,consoleStartCli,currentConfig} from './manage';
 import {saveStartup} from './cli/startup';
 import {pushReceived} from './ui/syslogStore';
@@ -139,7 +142,7 @@ import {LabGuide,loadExerciseState,saveExerciseState,findExercise as findEx,type
 import type {Exercise,ExerciseTask} from './exercises/types';
 import {EXERCISE_FLOWS} from './exercises/index';
 import {TrafficPanel,setTrafficSnapshot,utilColor,fmtMbps} from './ui/TrafficPanel';
-import {simulateTraffic,type Flow} from './net/traffic';
+import {type Flow,type TrafficResult} from './net/traffic';
 const FLOWS_KEY='network-atlas-flows-v1';
 const loadFlows=():Flow[]=>{try{const v=JSON.parse(localStorage.getItem(FLOWS_KEY)||'[]');return Array.isArray(v)?v.filter(f=>f&&typeof f.id==='string'&&typeof f.src==='string'&&typeof f.dst==='string'&&Number.isFinite(f.rateMbps)).slice(0,80):[];}catch{return [];}};
 import type {NetConfig,SimEvent} from './net/types';
@@ -187,10 +190,13 @@ type LiveDeps={connecting:boolean;view:'network'|'dc';multi:string[];pick:string
 /** v32 perf: a faceplate's drawing depends on the device and on the board's *logic* (cables, configs, power), never on
  where devices sit on the map. `logic` is a version number that only moves when something other than x/y changed, so
  moving, aligning or tidying devices re-renders nothing but transforms. */
-type MapFaceProps={board:Board;device:Device;lod:number;side?:'front'|'rear';selected:boolean;logic:number};
+type MapFaceProps={board:Board;device:Device;lod:number;side?:'front'|'rear';selected:boolean;logic:number;ports?:DevicePortStates};
 const sameButPosition=(a:Device,b:Device)=>{if(a===b)return true;for(const k in a){if(k==='x'||k==='y')continue;if((a as Record<string,unknown>)[k]!==(b as Record<string,unknown>)[k])return false;}for(const k in b){if(!(k in a))return false;}return true;};
-const MapFace=memo(function MapFace({board,device,lod,side,selected}:MapFaceProps){return <Faceplate board={board} device={device} lod={lod} side={side} selected={selected}/>;},
- (a,b)=>a.logic===b.logic&&a.lod===b.lod&&a.side===b.side&&a.selected===b.selected&&sameButPosition(a.device,b.device));
+const psIds=new WeakMap<object,number>();let psSeq=0;
+/** identity token for a device's port-state object (the device element cache rebuilds only when its ports changed) */
+const psTok=(o?:object)=>{if(!o)return 0;let n=psIds.get(o);if(!n){n=++psSeq;psIds.set(o,n);}return n;};
+const MapFace=memo(function MapFace({board,device,lod,side,selected,ports}:MapFaceProps){return <Faceplate board={board} device={device} lod={lod} side={side} selected={selected} ports={ports}/>;},
+ (a,b)=>a.ports===b.ports&&a.logic===b.logic&&a.lod===b.lod&&a.side===b.side&&a.selected===b.selected&&sameButPosition(a.device,b.device));
 /** v32 perf: far level of detail. When the whole map is in view (a jack is a pixel or two), each device is drawn as
  its real chassis outline in its body/bezel colours with every jack as one merged path per state (linked / free) —
  ~4 SVG nodes instead of ~100, so a 250-device board paints in a few ms. Zooming in brings the full faceplate back. */
@@ -479,7 +485,16 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  const [trafficOpen,setTrafficOpen]=useState(false),[flows,setFlows]=useState<Flow[]>(loadFlows),[trafficOn,setTrafficOn]=useState(false);
  useEffect(()=>{try{localStorage.setItem(FLOWS_KEY,JSON.stringify(flows));}catch{/* full */}},[flows]);
  const liveFlows=useMemo(()=>flows.filter(f=>board.devices.some(d=>d.id===f.src)&&(board.devices.some(d=>d.id===f.dst)||/^\d+\.\d+\.\d+\.\d+$/.test(f.dst))),[flows,board.devices]);
- const traffic=useMemo(()=>{if(!trafficOn||!liveFlows.length)return null;try{return simulateTraffic(board,liveFlows);}catch{return null;}},[trafficOn,liveFlows,board]);
+ // v36: the network engine runs in a Web Worker (sync fallback): the board is mirrored by patches; analysis, traffic,
+ // capacity and per-port states come back versioned — the UI thread never runs them. CLI and interactive rt.* stay sync.
+ const engine=useMemo(()=>createEngineClient(),[]);useEffect(()=>()=>engine.dispose(),[engine]);
+ if(typeof window!=='undefined')(window as unknown as {__atlasEngine?:typeof engine}).__atlasEngine=engine; // perf probes / tests
+ /** run a job at the latest board revision; a newer revision voids it, so retry (up to 4×) until an answer for the current board */
+ const engineJob=useCallback(<T,>(run:()=>Promise<T|undefined>,b:()=>Board,tries=4):Promise<T|undefined>=>{engine.update(b());return run().then(r=>r!==undefined||tries<=1?r:engineJob(run,b,tries-1));},[engine]);
+ const [traffic,setTrafficRes]=useState<TrafficResult|null>(null);
+ useEffect(()=>{if(!trafficOn||!liveFlows.length){setTrafficRes(null);return;}let alive=true;
+  engineJob(()=>engine.traffic(liveFlows),()=>latestBoard.current).then(r=>{if(alive&&r)setTrafficRes(r.value);}).catch(()=>{if(alive)setTrafficRes(null);});
+  return()=>{alive=false;};},[trafficOn,liveFlows,board,engine,engineJob]);
  useEffect(()=>{setTrafficSnapshot(traffic);},[traffic]);
  const tween=useRef(0),marqueeRef=useRef<{pid:number;x0:number;y0:number}|null>(null);
  const [dcDrag,setDcDrag]=useState<{id:string;x:number;y:number}|null>(null),[focus,setFocus]=useState<MapFocus|null>(null),[wireDrag,setWireDrag]=useState<{from:Endpoint;x:number;y:number}|null>(null),[ghost,setGhost]=useState<{item:LibraryItem;x:number;y:number;sx?:number;sy?:number;kb?:boolean}|null>(null),[libOpen,setLibOpen]=useState(()=>typeof window==='undefined'||window.innerWidth>860),[libQuery,setLibQuery]=useState(''),[mapSize,setMapSize]=useState({w:1100,h:520});
@@ -1120,7 +1135,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
   configurable device, so the unsaved chip starts at 0 and only the learner's own edits count. */
  function asSaved(b:Board):Board{let changed=false;const devices=b.devices.map(d=>{if(d.kind==='patch'||isHost(d)||noNetCfg(d))return d;let n=0;try{n=unsavedCount(d);}catch{return d;}if(!n)return d;
    try{const cfg=currentConfig(d);changed=true;return {...d,net:saveStartup(d,{startup:cfg})};}catch{return d;}});return changed?{...b,devices}:b;}
- function replace(next0:Board,message:string){const next=asSaved(next0);exportedBoard.current=next; /* a just-loaded lab / file matches its source: nothing to export yet */setTeach(null); /* a teaching card about the old workspace never survives loading a new one */
+ function replace(next0:Board,message:string){const next=asSaved(next0);engine.resync(next);exportedBoard.current=next; /* a just-loaded lab / file matches its source: nothing to export yet */setTeach(null); /* a teaching card about the old workspace never survives loading a new one */
   // a new board ends everything tied to the old one: its build guide (callers that bring a guide set it right after) and the career overlay
   setGuide(null);if(careerOpen)setCareerOpen(false);
   update(next,message);setUndoBoard(board.devices.length||board.racks.length?board:null);undoAfter.current=next;undoKind.current='replace';
@@ -1572,15 +1587,22 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  const [analysis,setAnalysis]=useState<{advice:Advice[];errors:number;checking:boolean}>({advice:[],errors:0,checking:false});
  useEffect(()=>{const b=latestBoard.current;if(!b.devices.length){setAnalysis({advice:[],errors:0,checking:false});return;}
   setAnalysis(a=>a.checking?a:{...a,checking:true});
-  let run:{cancel():void}|null=null;try{run=runAnalysisIdle(b,{sel:{rt,limit:80},budgetMs:10,onUpdate:snap=>{if(snap.done||snap.advice)setAnalysis({advice:snap.advice??[],errors:(snap.diagnosis?.findings??snap.findings).filter(f=>f.severity==='error').length,checking:!snap.done});}});}catch{setAnalysis({advice:[],errors:0,checking:false});}
-  return()=>run?.cancel();},[logicVersion,rt]);
+  let alive=true;const show=(snap:AnalysisSnapshot)=>{if(alive&&(snap.done||snap.advice))setAnalysis({advice:snap.advice??[],errors:(snap.diagnosis?.findings??snap.findings).filter(f=>f.severity==='error').length,checking:!snap.done});};
+  engineJob(()=>engine.analyze({limit:80},show),()=>latestBoard.current).then(r=>{if(!alive)return;if(r)show({...r.value,done:true});else setAnalysis(a=>({...a,checking:false}));}).catch(()=>{if(alive)setAnalysis({advice:[],errors:0,checking:false});});
+  return()=>{alive=false;};},[logicVersion,rt,engine,engineJob]);
+ // per-port states for every faceplate, once per logic revision (and per traffic run): unchanged devices keep identity
+ const [portStates,setPortStates]=useState<Record<string,DevicePortStates>>({});
+ useEffect(()=>{let alive=true;const fl=trafficOn&&liveFlows.length?liveFlows:undefined;
+  engineJob(()=>engine.portStates(fl?{flows:fl}:{}),()=>latestBoard.current).then(r=>{if(alive&&r)setPortStates(r.value.devices);}).catch(()=>{/* faceplates fall back to direct telemetry */});
+  return()=>{alive=false;};},[logicVersion,trafficOn,liveFlows,engine,engineJob]);
  const allAdvice=analysis.advice;
  const adviceByDevice=useMemo(()=>{const m=new Map<string,number>();for(const a of allAdvice)if((a.kind==='fix'||a.kind==='setup')&&a.priority>=60)m.set(a.target.device,(m.get(a.target.device)??0)+1);return m;},[allAdvice]);
  // While a cable is held, pulse the far-end port the advisor recommends for it.
  const recFar=useMemo<Endpoint|null>(()=>{const s=pendingCable?.from??(autoCable||null);if(!s)return null;for(const a of allAdvice){const l=(a as Advice&{link?:{a:Endpoint;b:Endpoint}}).link;if(!l)continue;if(l.a.device===s.device)return l.b;if(l.b.device===s.device)return l.a;}return null;},[pendingCable,autoCable,allAdvice]);
- const capacity=useMemo(()=>{if(!board.devices.length)return null;try{return capacityReport(board);}catch{return null;}},
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  [logicVersion]); /* v32: positions never change capacity */
+ const [capacity,setCapacity]=useState<CapacityReport|null>(null);
+ useEffect(()=>{if(!latestBoard.current.devices.length){setCapacity(null);return;}let alive=true;
+  engineJob(()=>engine.capacity(),()=>latestBoard.current).then(r=>{if(alive)setCapacity(r?r.value:null);}).catch(()=>{if(alive)setCapacity(null);});
+  return()=>{alive=false;};},[logicVersion,engine,engineJob]); /* v32: positions never change capacity */
  const healthCount=analysis.errors;
  const quietTips=quiet||tipsHidden||Boolean(ctx);
  let hoverSummary2d=null,hoverSummary3d=null;
@@ -1796,10 +1818,11 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
    </div>
    {(()=>{let n=0;try{n=noNetCfg(focusDevice)||isHost(focusDevice)?0:unsavedCount(focusDevice);}catch{n=0;}return n>0?<div className="unsaved-bar" role="region" aria-label="Unsaved changes"><span>● {n} unsaved change{n===1?'':'s'} — lost if {focusDevice.name} reloads</span><button onClick={()=>setDiffFor(focusDevice.id)}>Review</button><button className="primary" onClick={()=>runCommands({device:focusDevice.id,lines:['end','write memory']})}>Save</button></div>:null;})()}
    {(()=>{const tips=[<Fragment key="adv">{!(exState&&guideOpen)&&!buildGuide&&!swapJob&&!walk&&(()=>{const adv=allAdvice.filter(a=>a.target.device===focusDevice.id&&(focus.kind!=='port'||!a.target.port||a.target.port===focus.port)).sort((a,b)=>Number(focus.kind==='port'&&b.target.port===focus.port)-Number(focus.kind==='port'&&a.target.port===focus.port)||b.priority-a.priority);return adv.length?<NextStepCard board={board} advice={adv} level={level} dismissed={adviceDone} onDismiss={dismissAdvice}
-     onApply={a=>{if(!a.apply)return;update(a.apply(board),`${a.title}.${a.verify?` Check it: ${a.verify.command} on ${at(board,a.verify.device)?.name??''}.`:''}`);}}
+     onApply={a=>{const msg=`${a.title}.${a.verify?` Check it: ${a.verify.command} on ${at(board,a.verify.device)?.name??''}.`:''}`;if(a.apply){update(a.apply(board),msg);return;}
+      if((a as {hasApply?:boolean}).hasApply)engineJob(()=>engine.applyAdvice(a.id,{limit:80}),()=>latestBoard.current,2).then(r=>{if(r)update(r.value.board,msg);else note('The network changed — check the suggestion again.');});}}
      onCli={a=>{const c=a.cli?.[0];if(!c)return;if(isHost(at(board,c.device)!)){let bb=board;const outs:string[]=[];for(const l of c.lines){const r=hostCommand(bb,rt,c.device,l);bb=r.board;outs.push(r.output.split('\n')[0]);}update(bb,`${at(board,c.device)?.name}: ${c.lines.join('; ')} — ${outs.slice(-1)[0]??''}`);}else runCommands(c);}}
      onVerify={a=>{const v=a.verify;if(!v)return;const dv=at(board,v.device);if(!dv)return;if(isHost(dv)){const r=hostCommand(board,rt,v.device,v.command);update(r.board,`${dv.name}: ${v.command} → ${r.output.split('\n').filter(Boolean).slice(-2).join(' ')}`);}else runCommands({device:v.device,lines:[v.command]});}}
-     onFocus={a=>{select(a.target.device);setFocus(a.target.port?{kind:'port',device:a.target.device,port:a.target.port}:{kind:'device',id:a.target.device});zoomToDevice(a.target.device);}}/>:null;})()}</Fragment>,<Fragment key="cap">{(()=>{const lim=(capacity?.limits??[]).filter(l=>l.device===focusDevice.id&&l.severity!=='info');return lim.length&&level!=='expert'?<div className="cap-inline" role="note"><b>{lim[0].severity==='critical'?'Limit':'Watch'}:</b> {lim[0].title}{lim[0].fix?<span> — {lim[0].fix}</span>:null}{lim[0].action?<button title={lim[0].action.cli.join('\n')} onClick={()=>update(lim[0].action!.apply(board),`${lim[0].action!.label}: ${lim[0].action!.cli.join(' · ')}`)}>{lim[0].action.label}</button>:null}{lim.length>1?<button onClick={()=>{setAssistTab('capacity');setPlannerOpen(true);}}>+{lim.length-1} more</button>:<button onClick={()=>{setAssistTab('capacity');setPlannerOpen(true);}}>Capacity</button>}</div>:null;})()}</Fragment>,<Fragment key="teach">{teach&&tab!=='config'&&<TeachingToast docked key={teach.n} card={teach.card} level={level} autoQuiz={teach.quiz} seed={teach.n} onClose={()=>setTeach(null)} onTry={tryTeach}/>}</Fragment>];
+     onFocus={a=>{select(a.target.device);setFocus(a.target.port?{kind:'port',device:a.target.device,port:a.target.port}:{kind:'device',id:a.target.device});zoomToDevice(a.target.device);}}/>:null;})()}</Fragment>,<Fragment key="cap">{(()=>{const lim=(capacity?.limits??[]).filter(l=>l.device===focusDevice.id&&l.severity!=='info');return lim.length&&level!=='expert'?<div className="cap-inline" role="note"><b>{lim[0].severity==='critical'?'Limit':'Watch'}:</b> {lim[0].title}{lim[0].fix?<span> — {lim[0].fix}</span>:null}{lim[0].action?<button title={lim[0].action.cli.join('\n')} onClick={()=>update(applyCap(board,lim[0]),`${lim[0].action!.label}: ${lim[0].action!.cli.join(' · ')}`)}>{lim[0].action.label}</button>:null}{lim.length>1?<button onClick={()=>{setAssistTab('capacity');setPlannerOpen(true);}}>+{lim.length-1} more</button>:<button onClick={()=>{setAssistTab('capacity');setPlannerOpen(true);}}>Capacity</button>}</div>:null;})()}</Fragment>,<Fragment key="teach">{teach&&tab!=='config'&&<TeachingToast docked key={teach.n} card={teach.card} level={level} autoQuiz={teach.quiz} seed={teach.n} onClose={()=>setTeach(null)} onTry={tryTeach}/>}</Fragment>];
     // v33 (B7): on the CLI tab the advisory cards fold into one "tips" chip so the terminal gets the room
     if(!cli&&tab!=='config')return tips;return <details className="insp-tips"><summary>Tips &amp; next steps</summary>{tips}</details>;})()}
    <div className="inspector-body map-card">
@@ -1861,7 +1884,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  // selecting or dragging one device rebuilds only that device's element, not all of them
  const devGK=JSON.stringify([farLod,view,dcSide,lod,kq,roleTint,logicV,connecting,toolMode,wireStart,wireEnd,wireDrag?.from??null,pendingCable?{t:pendingCable.type,f:pendingCable.from??null}:null,heldOptic??null,tool,practiceNext??null,recFar??null,dcGrouped.size,show2D]);
  const devKey=(x:Device)=>{const root=stackRoot(board,x).id,fp=focus&&(focus.kind==='device'?focus.id===x.id:focus.kind==='port'&&focus.device===x.id);
-  return `${devGK}|${labelPlace.get(x.id)??''}|${pick===x.id?1:0}${fp?JSON.stringify(focus)+portSel.join(','):''}|${dragId===x.id||dcDrag?.id===x.id?1:0}|${multi.includes(root)?1:0}|${routeHover===x.id?1:0}|${tool==='configure'&&pick===x.id?configPort:''}`;};
+  return `${devGK}|${psTok(portStates[x.id])}|${labelPlace.get(x.id)??''}|${pick===x.id?1:0}${fp?JSON.stringify(focus)+portSel.join(','):''}|${dragId===x.id||dcDrag?.id===x.id?1:0}|${multi.includes(root)?1:0}|${routeHover===x.id?1:0}|${tool==='configure'&&pick===x.id?configPort:''}`;};
  if(typeof window!=='undefined'&&(window as unknown as {__dbgGK?:boolean}).__dbgGK){const w=window as unknown as {__gkPrev?:unknown[];__gkDiff?:string[]};const cur=JSON.parse(devGK) as unknown[];if(w.__gkPrev)cur.forEach((v,i)=>{if(JSON.stringify(v)!==JSON.stringify(w.__gkPrev![i]))(w.__gkDiff??=[]).push(String(i));});w.__gkPrev=cur;}
  const devEl=(x:Device,make:()=>ReactNode)=>{const k=devKey(x),c=devCache.current.get(x.id);if(c&&c.dev===x&&c.gk===k)return c.el;const el=make();devCache.current.set(x.id,{dev:x,gk:k,el});return el;};
  useLayoutEffect(()=>{if(!tools&&refocusToggle.current){refocusToggle.current=false;document.querySelector<HTMLButtonElement>('[aria-controls="builder-workflow"]')?.focus();}},[tools]);
@@ -2109,7 +2132,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
            else if((e.key==='Delete'||e.key==='Backspace')&&e.target===e.currentTarget){e.preventDefault();removeById(x.id);} /* keyboard delete on a focused device (Undo delete restores) */
           }}>
           {(()=>{const rs=roleStyle(x,board),ps=panelSpec(x);return roleTint&&!inRack?<rect className="role-accent" x={-ps.w/2-4} y={-ps.h/2-4} width={ps.w+8} height={ps.h+8} rx="6" style={{stroke:rs.color}}/>:null;})()}
-          {farLod?<FarFace device={x} linked={linkedSig.get(x.id)??''}/>:<MapFace logic={logicV} board={committedBoard} device={committedBoard===board?x:at(committedBoard,x.id)??x} lod={lod} side={view==='dc'&&inRack?(dcSide==='rear'?'rear':'front'):undefined} selected={pick===x.id||focus?.kind==='device'&&focus.id===x.id}/>}
+          {farLod?<FarFace device={x} linked={linkedSig.get(x.id)??''}/>:<MapFace ports={portStates[x.id]} logic={logicV} board={committedBoard} device={committedBoard===board?x:at(committedBoard,x.id)??x} lod={lod} side={view==='dc'&&inRack?(dcSide==='rear'?'rear':'front'):undefined} selected={pick===x.id||focus?.kind==='device'&&focus.id===x.id}/>}
           {!(inRack&&dcGrouped.has(x.id))&&!(view==='dc'&&x.zeroU)/* 0U strips are drawn non-uniformly scaled: no stretched role badge */&&(()=>{const rs=roleStyle(x,board),ps=panelSpec(x),bx=inRack?ps.w/2+RAIL+10:-ps.w/2,by=inRack?0:-ps.h/2-12,sc=kq>1.5?1.5/kq:kq<.95?Math.min(2.7,1/kq):1;return <g className="role-badge" transform={`translate(${bx+8*sc} ${by}) scale(${sc})`}><title>{rs.label}</title><circle r="9" style={{fill:rs.color}}/><g transform="translate(-6.5 -6.5) scale(.54)"><path d={rs.icon} style={{stroke:rs.ink}}/></g></g>;})()}
           {!(inRack&&dcGrouped.has(x.id))&&!(view==='dc'&&x.zeroU)&&<text x={(inRack?panelSpec(x).w/2+RAIL+10+rightStripW(x.rack):-panelSpec(x).w/2)+(kq>1.5?20*1.5/kq:kq<.95?Math.min(54,20/kq):20)} y={inRack?4:labelPlace.get(x.id)==='bottom'?panelSpec(x).h/2+6+(kq>1.5?11*1.5/kq:kq<.95?Math.min(30,11/kq):11):-panelSpec(x).h/2-8} className={`dev-name${labelPlace.get(x.id)==='crowded'?' is-crowded':''}`} style={(()=>{const base=kq>1.5?11*1.5/kq:kq<.95?Math.min(30,11/kq):11;
             // In a rack elevation the label lives in the gap to the next rack: shrink it to fit instead of running under the neighbour.
@@ -2242,7 +2265,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
     {hoverSummary3d}
     {paletteOpen&&<CommandPalette items={paletteItems} onClose={()=>setPaletteOpen(false)}/>}
     {helpOpen&&<ShortcutsHelp onClose={()=>setHelpOpen(false)}/>}
-    <Presence show={Boolean(plannerOpen&&!chassisOpen)}><PlannerPanel key={assistTab??'x'} initialTab={assistTab} board={board} rt={rt} progress={progress} onApply={(nb,m)=>update(nb,m)} onFocus={f=>exerciseFocus(f)} onRunCli={(dev,lines)=>runCommands({device:dev,lines})} onStartExercise={id=>{const ex=findEx(id);if(ex){setPlannerOpen(false);startExercise(ex);}}} onClose={()=>setPlannerOpen(false)} onAdd={(k,m)=>addDevice(k as Kind,undefined,m)} onAddSite={(plan,tier)=>{const kind=(tier==='data-center'||tier==='datacenter'?'datacenter':tier) as never;try{const r=importAsSiteDetailed(board,plan.board,kind);setPlannerOpen(false);update(r.board,`Added ${plan.title} to the world as a new site.${r.warnings?.length?' '+r.warnings.join(' '):''}`);onNavigate?.('world');}catch(e){note(`Could not add the site: ${(e as Error).message}`);}}} onBuild={plan=>{tidyNext.current=false;setPlannerOpen(false);setStep('test');replace(plan.board,`Built: ${plan.title}. ${plan.summary} Ctrl+Z (or File ▸ Restore previous workspace) brings back your previous workspace.`);if(plan.unconfigured&&plan.buildGuide?.length)setGuide({title:plan.title,steps:plan.buildGuide});setPdus([]);setSimEvents([]);setSimCursor(-1);rt.clearArp();window.setTimeout(()=>fitRef.current(),80);}}/></Presence>
+    <Presence show={Boolean(plannerOpen&&!chassisOpen)}><PlannerPanel engine={engine} key={assistTab??'x'} initialTab={assistTab} board={board} rt={rt} progress={progress} onApply={(nb,m)=>update(nb,m)} onFocus={f=>exerciseFocus(f)} onRunCli={(dev,lines)=>runCommands({device:dev,lines})} onStartExercise={id=>{const ex=findEx(id);if(ex){setPlannerOpen(false);startExercise(ex);}}} onClose={()=>setPlannerOpen(false)} onAdd={(k,m)=>addDevice(k as Kind,undefined,m)} onAddSite={(plan,tier)=>{const kind=(tier==='data-center'||tier==='datacenter'?'datacenter':tier) as never;try{const r=importAsSiteDetailed(board,plan.board,kind);setPlannerOpen(false);update(r.board,`Added ${plan.title} to the world as a new site.${r.warnings?.length?' '+r.warnings.join(' '):''}`);onNavigate?.('world');}catch(e){note(`Could not add the site: ${(e as Error).message}`);}}} onBuild={plan=>{tidyNext.current=false;setPlannerOpen(false);setStep('test');replace(plan.board,`Built: ${plan.title}. ${plan.summary} Ctrl+Z (or File ▸ Restore previous workspace) brings back your previous workspace.`);if(plan.unconfigured&&plan.buildGuide?.length)setGuide({title:plan.title,steps:plan.buildGuide});setPdus([]);setSimEvents([]);setSimCursor(-1);rt.clearArp();window.setTimeout(()=>fitRef.current(),80);}}/></Presence>
     {diffFor&&at(board,diffFor)&&<ConfigDiffDialog device={at(board,diffFor)!} onClose={()=>setDiffFor('')} onSave={()=>{runCommands({device:diffFor,lines:['end','write memory']});setDiffFor('');}}/>}
     {tourOpen&&<Tour onClose={closeTour}/>}
     {historyOpen&&<HistoryPanel past={hist.current.past} future={hist.current.future} onJump={jumpHistory} onClose={()=>setHistoryOpen(false)}/>}
