@@ -2,6 +2,7 @@
    Builder tree never re-renders for an LED blink. Timing: the cable's engine-recorded `createdAt` plus the
    medium's negotiation time (motion/cable.ts); the final colour comes from the engine's carrier verdict. */
 import {useEffect,useState} from 'react';
+import {gestureActive} from '../../motion/mapCamera';
 import {negotiationMs} from '../../motion/cable';
 import type {CableType} from '../../cabling';
 
@@ -12,7 +13,7 @@ export const LINK_FX_WINDOW_MS=2600;
 export function LinkFxLayer({items,gone,reduce,scale}:{items:LinkFxItem[];gone:UnplugItem[];reduce:boolean;scale:number}){
  const [now,setNow]=useState(()=>Date.now());
  const live=items.some(i=>now-i.createdAt<negotiationMs(i.type)+LINK_FX_WINDOW_MS)||gone.some(g=>now-g.t<700);
- useEffect(()=>{if(!live)return;let raf=0,last=0;const f=(t:number)=>{if(t-last>90){last=t;setNow(Date.now());}raf=requestAnimationFrame(f);};raf=requestAnimationFrame(f);return ()=>cancelAnimationFrame(raf);},[live,items.length,gone.length]);
+ useEffect(()=>{if(!live)return;let raf=0,last=0;const f=(t:number)=>{if(t-last>90&&!gestureActive()){last=t;setNow(Date.now());}raf=requestAnimationFrame(f);};raf=requestAnimationFrame(f);return ()=>cancelAnimationFrame(raf);},[live,items.length,gone.length]);
  // v36: keyed on the items' identity, not the arrays (the map re-renders with fresh arrays; a setState here was a second commit per camera settle)
  const sig=items.map(i=>i.id+':'+i.createdAt).join('|')+'/'+gone.map(g=>g.id+':'+g.t).join('|');
  useEffect(()=>{setNow(Date.now());},[sig]);

@@ -45,6 +45,7 @@ test('design grade toggle: TIA-568.3-D maxima fail a 25G two-cassette channel; v
 function breakout(o:{kind?:'breakout-4xLC'|'pairwise';trunk?:'A'|'B';cord?:'A-B'|'A-A'}={}):Lab{const L=newLab();
  place(L,'switch','S1','c9500-48y4c');place(L,'switch','S2','c9500-48y4c');place(L,'patch','P1','fhd-1u-4cas' as never);
  (L.b.devices.find(d=>d.id==='p1') as {hw?:object}).hw={cassetteKind:o.kind??'breakout-4xLC'};
+ (L.b.devices.find(d=>d.id==='s1') as {optics?:object}).optics={Fo45:'SR4-BO'}; /* a QSFP28 cage holds a module only when one is seated: 100G-SR4 in breakout mode */
  L.b={...L.b,cables:[fib('s1','Fo45','p1','Mpo1',{polarity:o.trunk??'B'}),...[1,2,3,4].map(j=>fib('p1',`Fo${j}`,'s2',`Fo${2+j}`,{cordPolarity:o.cord??'A-B'}))]};return L;}
 const laneLinks=(L:Lab)=>buildCtx(L.b).links.filter(l=>[l.a,l.b].some(e=>e.dev.id==='s1'&&/^Fo45\/\d$/.test(e.port)));
 

@@ -130,7 +130,7 @@ test('QA round: PoE/stacking derivation, MLAG audit, PSU PIDs, licence pairing, 
  const b:Board={version:1,devices:[nx,srv],racks:[],cables:[{id:'c1',a:{device:nx.id,port:'Cu1'},b:{device:srv.id,port:'Fo1'},media:'fiber',type:'om4-lc-lc'}]};
  const inv=showInventoryLines(b,nx).join('\n');assert.match(inv,/SFP-25G-SR-S/);assert.equal((inv.match(/SFP-25G-SR-S|QSFP-100G/g)??[]).length,1,'only the cabled port has an optic');
  const fw=dev('firewall','fpr-1140');const sfp=dataJacks(fw).find(j=>j.conn==='SFP')!.slot!;assert.equal(transceiverPid(fw,sfp)?.pid,'GLC-SX-MMD');
- const q=dataJacks(nx).find(j=>j.conn==='QSFP28')!.slot!;assert.equal(transceiverPid(nx,q)?.pid,'QSFP-100G-SR4-S');
+ const q=dataJacks(nx).find(j=>j.conn==='QSFP28')!.slot!;assert.equal(transceiverPid({...nx,optics:{[q]:'SR4'}},q)?.pid,'QSFP-100G-SR4-S');assert.equal(transceiverPid(nx,q),undefined,'an unseated QSFP28 cage is empty');
 });
 
 test('NVIDIA AI fabric: features, cooling, NVUE/NVOS CLI text',()=>{

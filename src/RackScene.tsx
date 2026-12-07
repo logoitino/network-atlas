@@ -743,7 +743,7 @@ export function RackScene({
    }
    const fxOn=overlay.tick(ts);const guideOn=guideRef.current?.tick(ts);
    // LED blink states update at most 15 times a second (fastest real activity blink ≈ 8 Hz), so idle scenes stay idle
-   let blinkChanged=false;if(ts-lastBlink>=66){lastBlink=ts;for(const o of blinkers)if(!o.userData.batched&&!o.userData.rackBatched){const v=ledVisible(o,ts,reduced.matches);if(v!==o.visible){o.visible=v;blinkChanged=true;}}}
+   let blinkChanged=false;if(ts-lastBlink>=(demand.at>=0&&ts-demand.at<350?66:250)){lastBlink=ts; /* v36 (UX): idle scenes re-render for LED blinks at ≤4 Hz (15 Hz only while the user interacts) */for(const o of blinkers)if(!o.userData.batched&&!o.userData.rackBatched){const v=ledVisible(o,ts,reduced.matches);if(v!==o.visible){o.visible=v;blinkChanged=true;}}}
    controls.update();cam.updateMatrixWorld();
    // Render on demand: only when the camera moved, something blinked or animates, or within 350 ms of any input or
    // content change (damped motion, hover reactions); otherwise one refresh a second.
@@ -1167,7 +1167,7 @@ export function NetworkScene({
    }
    const fxOn=overlay.tick(ts);const guideOn=guideRef.current?.tick(ts);
    // LED blink states update at most 15 times a second (fastest real activity blink ≈ 8 Hz), so idle scenes stay idle
-   let blinkChanged=false;if(ts-lastBlink>=66){lastBlink=ts;for(const o of blinkers)if(!o.userData.batched&&!o.userData.rackBatched){const v=ledVisible(o,ts,reduced.matches);if(v!==o.visible){o.visible=v;blinkChanged=true;}}}
+   let blinkChanged=false;if(ts-lastBlink>=(demand.at>=0&&ts-demand.at<350?66:250)){lastBlink=ts; /* v36 (UX): idle scenes re-render for LED blinks at ≤4 Hz (15 Hz only while the user interacts) */for(const o of blinkers)if(!o.userData.batched&&!o.userData.rackBatched){const v=ledVisible(o,ts,reduced.matches);if(v!==o.visible){o.visible=v;blinkChanged=true;}}}
    controls.update();cam.updateMatrixWorld();
    // Render on demand: only when the camera moved, something blinked or animates, or within 350 ms of any input or
    // content change (damped motion, hover reactions); otherwise one refresh a second.

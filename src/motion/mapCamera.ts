@@ -44,3 +44,11 @@ export function tierOf(k:number,prev:number|undefined,cuts:number[],h=.06):numbe
 }
 /** geometric bucket of a scale (for counter-scaled label sizes): ~9 % steps */
 export const scaleBucket=(k:number)=>Math.pow(2,Math.round(Math.log2(Math.max(1e-3,k))*8)/8);
+
+/** v36.2: is a map camera gesture in progress (wheel / pinch / pan / glide)? Timers and background results that would cause
+    a React commit check this and wait (or skip a tick) so nothing re-renders while the camera layer moves. */
+let gestureOn=false;const idleQ:(()=>void)[]=[];
+export const gestureActive=()=>gestureOn;
+export function setGestureActive(v:boolean){if(gestureOn===v)return;gestureOn=v;if(!v){const q=idleQ.splice(0);for(const f of q)f();}}
+/** run now, or right after the current gesture settles */
+export function whenIdle(f:()=>void){if(gestureOn)idleQ.push(f);else f();}

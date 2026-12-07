@@ -12,7 +12,7 @@ test('optical mismatch and empty cage block carrier; matching SR/LR/DAC restores
  assert.match(blocked.message,/Optical mismatch/);
  leafA.optics!.Fo1='empty';
  assert.equal(carrier(b,b.cables[1]),false);
- assert.match(path(b,client.id,srv.id).message,/empty SFP cage/);
+ assert.match(path(b,client.id,srv.id).message,/No transceiver.*empty QSFP28 cage/);
  leafA.optics!.Fo1='CWDM4';
  assert.equal(carrier(b,b.cables[1]),true);
  assert.equal(path(b,client.id,srv.id).links.length,3);

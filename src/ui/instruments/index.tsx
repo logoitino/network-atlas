@@ -131,7 +131,9 @@ export function LabelMaker(p:InstrumentProps){
  const [only,setOnly]=useState(Boolean(p.cableId)),ids=only&&p.cableId?[p.cableId]:undefined,prev=I.previewLabels(p.board,ids).labels;
  return <Shell title="Label maker (TIA-606-C)" icon="#" onClose={p.onClose}>
   {p.cableId&&<label className="instr-check"><input type="checkbox" checked={only} onChange={e=>setOnly(e.target.checked)}/> Only the selected cable</label>}
-  <ul className="instr-labels">{prev.slice(0,40).map(l=><li key={l.cableId}><span className="tag">{l.a}</span><span className="tag">{l.b}</span>{l.existing&&<small>printed</small>}</li>)}</ul>
+  {/* v36.2 (UX): each label shows its TIA-606 code; the full end (device, port, rack, U) is in the tooltip and the line under it */}
+  <ul className="instr-labels">{prev.slice(0,40).map(l=>{const c=p.board.cables.find(x=>x.id===l.cableId);const end=(e?:Endpoint)=>{if(!e)return '';const d=p.board.devices.find(x=>x.id===e.device);const r=d?.rack?p.board.racks.find(x=>x.id===d.rack):undefined;return `${d?.name??e.device} ${e.port}${r?` · ${r.name}${d?.unit?` U${d.unit}`:''}`:''}`;};const fa=end(c?.a),fb=end(c?.b);
+   return <li key={l.cableId}><span className="tag" title={`${l.a} — ${fa}`}>{l.a}</span><span className="tag" title={`${l.b} — ${fb}`}>{l.b}</span>{l.existing&&<small>printed</small>}<small className="instr-label-full">{fa} ↔ {fb}</small></li>;})}</ul>
   <p className="instr-meta">Same identifier on both labels, each within 300 mm of its termination (TIA-606-C).</p>
   <button className="instr-go" disabled={!prev.some(l=>!l.existing)} onClick={()=>{const r=I.printLabels(p.board,ids);p.onBoard?.(r.board,`Printed ${r.printed} cable label pair${r.printed===1?'':'s'}.`);}}>Print &amp; apply</button>
  </Shell>;

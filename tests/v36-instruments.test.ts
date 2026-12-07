@@ -82,3 +82,12 @@ test('instruments: tone & probe follows the run through a patch panel; fibre too
  // label maker: TIA-606-C text on both ends
  const lab=I.printLabels(o);assert.ok(lab.printed>=3);assert.ok(lab.board.cables.every(c=>/ \/ /.test(c.label??'')));
 });
+
+test('QA36f P1-1: an empty QSFP-family cage never links — untyped legacy fibre or a typed cord — and says "No transceiver"',()=>{
+ const b=opticsStarter(),l2=b.devices[2];delete l2.optics!.Fo2;const c=b.cables[2];
+ assert.equal(linkDetail(b,c).up,false);assert.match(linkDetail(b,c).reason,/No transceiver in .*empty QSFP28 cage/);
+ const typed={...b,cables:b.cables.map(x=>x.id===c.id?{...x,type:'om4-lc-lc' as const}:x)};assert.match(cableCompatibilityProblem(typed,typed.cables[2]),/No transceiver.*QSFP28 cage is empty/);
+ const ex={...b,devices:b.devices.map(d=>d.id===l2.id?{...d,optics:{...d.optics,Fo2:'empty' as const}}:d)};assert.equal(linkDetail(ex,ex.cables[2]).up,false);
+ // an explicitly emptied SFP28 cage at the server end also stays dark
+ const sv={...b,devices:b.devices.map(d=>d.id===l2.id?{...d,optics:{...d.optics,Fo2:'QSA28-SR' as const}}:d.id===c.b.device?{...d,optics:{Fo1:'empty' as const}}:d)};assert.match(linkDetail(sv,sv.cables[2]).reason,/No transceiver/);
+});

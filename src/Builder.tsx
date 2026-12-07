@@ -8,7 +8,7 @@ import {CABLE_STYLE} from './cabling';
 import {ChassisViewer} from './ChassisViewer';
 import {isReference,references,deviceModelLabel,realPortName,applianceModels,isApplianceModel,type Reference} from './references';
 import {Fragment,memo,startTransition,useCallback,useEffect,useLayoutEffect,useRef,useState,type PointerEvent as ReactPointerEvent,useMemo} from 'react';
-import {liveTransform,panBy,sameCam,wheelIntent,zoomAt,tierOf as zoomTier,scaleBucket,type Cam,type Box} from './motion/mapCamera';
+import {liveTransform,panBy,sameCam,wheelIntent,zoomAt,tierOf as zoomTier,scaleBucket,setGestureActive,type Cam,type Box} from './motion/mapCamera';
 import type {ReactNode} from 'react';
 import './builder.css';
 import './physical-hardware.css';
@@ -460,7 +460,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  const rebaseExport=useRef(false);
  useEffect(()=>{if(rebaseExport.current&&!layoutTw.current){rebaseExport.current=false;exportedBoard.current=board;}});
  const exportedBoard=useRef<Board|null>(null),[unsavedOpen,setUnsavedOpen]=useState(false);
- useEffect(()=>{setNoticeStale(false);setNoticeOpen(false);const tm=window.setTimeout(()=>setNoticeStale(true),8000);let t2=0;if(notice&&notice.length>72){setNoticeToast(notice);t2=window.setTimeout(()=>setNoticeToast(''),6000);}else setNoticeToast('');return()=>{window.clearTimeout(tm);window.clearTimeout(t2);};},[notice]);
+ useEffect(()=>{setNoticeStale(false);setNoticeOpen(false);const tm=window.setTimeout(()=>whenSettled(()=>setNoticeStale(true)),8000);let t2=0;if(notice&&notice.length>72){setNoticeToast(notice);t2=window.setTimeout(()=>whenSettled(()=>setNoticeToast('')),6000);}else setNoticeToast('');return()=>{window.clearTimeout(tm);window.clearTimeout(t2);};},[notice]);
  const [dcSide,setDcSide]=useState<'front'|'rear'>('front'),[wideDock,setWideDock]=useState(false);
  type Ctx={x:number;y:number;kind:'device'|'port'|'cable'|'canvas';id?:string;port?:string;pt?:{x:number;y:number}};
  const [cableMode,setCableMode]=useState<CableColorMode>(()=>{const v=localStorage.getItem('network-atlas-cable-mode');return v==='vlan'||v==='speed'||v==='status'?v:'type';}),[showLegend,setShowLegend]=useState(true),[roleTint,setRoleTint]=useState(true);
@@ -586,7 +586,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
    const up=new Set(b.cables.filter(c=>{try{return carrier(b,c);}catch{return false;}}).map(c=>c.id));
    if(evLinks.current){for(const c of b.cables){const was=evLinks.current.has(c.id),is=up.has(c.id);if(was!==is){const da=at(b,c.a.device),db=at(b,c.b.device);out.push({id:evSeq.current++,t:now,device:c.a.device,kind:'LINK',sev:is?5:3,text:`Link ${da?.name??''} ${da?realPortName(da,c.a.port):c.a.port} ↔ ${db?.name??''} ${db?realPortName(db,c.b.port):c.b.port} ${is?'up':'down'}`});}}}
    evLinks.current=up;
-   if(out.length){setNetEvents(v=>[...v,...out].slice(-500));setEvUnread(n=>n+out.length);}};
+   if(out.length)whenSettled(()=>{setNetEvents(v=>[...v,...out].slice(-500));setEvUnread(n=>n+out.length);});};
   const ric=(window as unknown as {requestIdleCallback?:(f:()=>void,o?:{timeout:number})=>number}).requestIdleCallback;h=ric?ric(run,{timeout:800}):window.setTimeout(run,0);},300);
   return()=>window.clearTimeout(tm);
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -794,7 +794,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  /** worker results that land during a gesture wait for its settle (one commit), then apply together */
  const afterSettle=useRef<(()=>void)[]>([]);
  function whenSettled(f:()=>void){if(camLive.current)afterSettle.current.push(f);else f();}
- function flushSettled(){const q=afterSettle.current;afterSettle.current=[];for(const f of q)f();}
+ function flushSettled(){setGestureActive(false);const q=afterSettle.current;afterSettle.current=[];for(const f of q)f();}
  const camLive=useRef<{cam:Cam;pending?:Cam;raf:number;settleT:number;glide:boolean;org?:{l:number;t:number};lastPaint?:number;fd?:number}|null>(null);
  const camBox=():Box=>({W:diagram.current?.clientWidth||mapSize.w,H:diagram.current?.clientHeight||mapSize.h,baseW:BASE_W,baseH:BASE_H});
  const camNow=():Cam=>camLive.current?.cam??camRef.current;
@@ -803,22 +803,30 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
   for(const el of [sv,sv.parentElement?.querySelector<SVGSVGElement>(':scope > .carry-layer')]){if(!el)continue;el.style.transformOrigin='0 0';el.style.transform=tf;}
   if(!(window as unknown as {__dbgNoLive?:boolean}).__dbgNoLive&&!sv.classList.contains('cam-live'))sv.classList.add('cam-live'); /* no hover / hit-testing while the layer moves */}
  /** how long this machine takes from an input to the next painted frame (persists across gestures) */
- const frameCost=useRef(16),lastSettle=useRef(-1e9);
- function paintLive(){const L=camLive.current;if(!L||L.raf)return;const t0=performance.now();L.raf=requestAnimationFrame(()=>{const C=camLive.current;if(C)C.raf=0;paintLiveNow();
-   requestAnimationFrame(t=>{const d=t-t0;frameCost.current=frameCost.current*.6+d*.4;});});}
- function clearLive(){diagram.current?.closest('.map-stage')?.classList.remove('cam-moving');const L=camLive.current;if(L?.raf)cancelAnimationFrame(L.raf);if(L?.settleT)window.clearTimeout(L.settleT);camLive.current=null;const sv=diagram.current;if(!sv)return;
+
+ function paintLive(){const L=camLive.current;if(!L||L.raf)return;L.raf=requestAnimationFrame(()=>{const C=camLive.current;if(C)C.raf=0;paintLiveNow();});}
+ function clearLive(){setGestureActive(false);diagram.current?.closest('.map-stage')?.classList.remove('cam-moving');const L=camLive.current;if(L?.raf)cancelAnimationFrame(L.raf);if(L?.settleT)window.clearTimeout(L.settleT);camLive.current=null;const sv=diagram.current;if(!sv)return;
   for(const el of [sv,sv.parentElement?.querySelector<SVGSVGElement>(':scope > .carry-layer')]){if(!el)continue;el.style.transform='';el.style.transformOrigin='';}sv.classList.remove('cam-live');}
- function setLive(c:Cam,glide=false){if(!camLive.current){/* a gesture starts: hover cards hide by CSS now (no commit) and their state clears in the settle commit */
+ function setLive(c:Cam,glide=false){if(!glide)markInput();if(!camLive.current){setGestureActive(true);/* a gesture starts: hover cards hide by CSS now (no commit) and their state clears in the settle commit */
    diagram.current?.closest('.map-stage')?.classList.add('cam-moving');afterSettle.current.push(()=>{setHoverRaw(null);setHoverPortRaw(null);setHoverDevRaw('');setRouteHoverRaw('');});}const L=camLive.current??(camLive.current={cam:c,raf:0,settleT:0,glide});L.cam=c;L.glide=glide;paintLive();}
  /** commit the live camera once (a transition: typing in the CLI / Config pre-empts the re-render) */
  function settleLive(){const L=camLive.current;if(!L)return;if(L.settleT){window.clearTimeout(L.settleT);L.settleT=0;}
   if(panDrag.current?.moved||L.glide){scheduleSettle();return;} // still panning / gliding
   if(sameCam(L.cam,camRef.current)){clearLive();flushSettled();return;}
-  const c={x:Number(L.cam.x.toFixed(2)),y:Number(L.cam.y.toFixed(2)),zoom:Number(L.cam.zoom.toFixed(4))};L.cam=c;L.pending=c;paintLiveNow();lastSettle.current=performance.now();startTransition(()=>{setCam2d(c);flushSettled();});}
- /** the gesture has ended when no input came for 220 ms — or for ~3 frames on a machine whose frames are slower than that
-     (a slow frame between two wheel notches must not end the gesture and trigger a mid-gesture commit) */
- function scheduleSettle(ms0=220){const L=camLive.current;if(!L)return;const cont=performance.now()-lastSettle.current<900; // input resumed right after a settle: the user is still scrolling slowly — wait longer before the next commit
-  const ms=Math.min(900,Math.max(cont?520:ms0,frameCost.current*3));if(L.settleT)window.clearTimeout(L.settleT);L.settleT=window.setTimeout(()=>{if(camLive.current)camLive.current.settleT=0;settleLive();},ms);}
+  const c={x:Number(L.cam.x.toFixed(2)),y:Number(L.cam.y.toFixed(2)),zoom:Number(L.cam.zoom.toFixed(4))};L.cam=c;L.pending=c;paintLiveNow();startTransition(()=>{setCam2d(c);flushSettled();});}
+ /** v36.2: the gesture has ended only when no input came for 220 ms AND at least two animation frames ran since the last
+     input. Browsers deliver wheel / pointer input aligned to frames, so on a slow machine (500 ms frames) the next notch is
+     still queued when a 220 ms timer fires — a frame with no input is the proof the stream really paused. No time caps. */
+ const lastInput=useRef(0),inputSeq=useRef(0);
+ function markInput(){lastInput.current=performance.now();inputSeq.current++;}
+ function scheduleSettle(ms0=220){const L=camLive.current;if(!L)return;if(L.settleT)window.clearTimeout(L.settleT);
+  const left=Math.max(16,ms0-(performance.now()-lastInput.current));
+  L.settleT=window.setTimeout(()=>{const C=camLive.current;if(!C)return;C.settleT=0;
+   if(performance.now()-lastInput.current<ms0-1){scheduleSettle(ms0);return;}
+   const nav=navigator as Navigator&{scheduling?:{isInputPending?:(o?:{includeContinuous?:boolean})=>boolean}};
+   if(nav.scheduling?.isInputPending?.({includeContinuous:true})){scheduleSettle(ms0);return;}
+   const seq=inputSeq.current;requestAnimationFrame(()=>requestAnimationFrame(()=>{const D=camLive.current;if(!D||D.settleT)return;
+    if(inputSeq.current!==seq||pinch.current||panDrag.current?.moved){scheduleSettle(ms0);return;}settleLive();}));},left);}
  // after a commit: the DOM now matches cam2d — drop the transform, or re-base it if the gesture went on meanwhile
  useLayoutEffect(()=>{const L=camLive.current;if(!L)return;if(L.pending&&sameCam(L.pending,cam2d)){L.pending=undefined;if(sameCam(L.cam,cam2d)&&!L.glide&&!panDrag.current?.moved){clearLive();return;}}
   paintLiveNow();},[cam2d]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -949,7 +957,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
    const next=it.kind==='zoom'?zoomAt(c,b,it.f,e.clientX-org.l,e.clientY-org.t,ZMIN(),ZMAX):panBy(c,b,it.dx,it.dy);
    setLive(next);if(camLive.current)camLive.current.org=org;
    const pd=panDrag.current;if(pd?.moved&&pd.lx!==undefined&&pd.ly!==undefined){pd.cam=next;pd.sx=pd.lx;pd.sy=pd.ly;} // a notch mid-drag: the drag continues from the zoomed camera
-   scheduleSettle(260);};
+   scheduleSettle(220);};
   let gs=1;const GS=(e:Event)=>{e.preventDefault();gs=(e as unknown as {scale:number}).scale||1;};
   const GC=(e:Event)=>{e.preventDefault();const ge=e as unknown as {scale:number;clientX:number;clientY:number};const svg=wheelEl.current;if(!svg)return;const f=(ge.scale||1)/gs;gs=ge.scale||1;
    const org=camLive.current?.org??(()=>{const r=svg.getBoundingClientRect();return {l:r.left,t:r.top};})();setLive(zoomAt(camNow(),camBox(),f,ge.clientX-org.l,ge.clientY-org.t,ZMIN(),ZMAX));if(camLive.current)camLive.current.org=org;scheduleSettle(220);};
@@ -1504,7 +1512,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  function exerciseFocus(f:NonNullable<ExerciseTask['focus']>){const dv=at(board,f.device);if(!dv)return;if(f.port&&ports(dv).includes(f.port))inspectPort({device:dv.id,port:f.port});else{select(dv.id);setFocus({kind:'device',id:dv.id});setLiveOpen(false);}zoomToDevice(dv.id);}
  // Hover pop-ups get out of the way: they fade after 2.5 s and come back when you hover something else.
  const hoverKey=`${hoverDev}|${hoverPort?.device??''}:${hoverPort?.port??''}|${hover3d?.id??''}`;
- useEffect(()=>{setTipsHidden(false);if(hoverKey==='|:|')return;const tm=window.setTimeout(()=>setTipsHidden(true),2500);return()=>window.clearTimeout(tm);},[hoverKey]);
+ useEffect(()=>{setTipsHidden(false);if(hoverKey==='|:|')return;const tm=window.setTimeout(()=>whenSettled(()=>setTipsHidden(true)),2500);return()=>window.clearTimeout(tm);},[hoverKey]);
  function unplug(cid:string){const c=board.cables.find(x=>x.id===cid);if(!c)return;update({...board,cables:board.cables.filter(x=>x.id!==cid)},`Unplugged ${endpointLabel(board,c.a)} ↔ ${endpointLabel(board,c.b)}.`);}
  function duplicateDevice(id:string){const v=at(board,id);if(!v)return;if(board.devices.length>=MAX_DEVICES)return note(`The lab supports up to ${MAX_DEVICES} devices.`);const copy={...v,id:key(),name:`${v.name} copy`,x:v.x+40,y:v.y+40,rack:'',unit:1,stackOn:undefined};update({...board,devices:[...board.devices,copy as Device]},`Duplicated ${v.name} (configuration copied, no cables).`);}
  function mountTo(id:string,rackId:string){const v=at(board,id),r=board.racks.find(x=>x.id===rackId);if(!v||!r)return;for(let u=r.units-deviceUnits(v)+1;u>=1;u--){if(!mountIssue(board,v,rackId,u)){patch(id,{rack:rackId,unit:u},`Mounted ${v.name} in ${r.name} at U${u}.`);return;}}note(`${r.name} has no room for ${v.name}${mountIssue(board,v,rackId,1)?` (${mountIssue(board,v,rackId,1)})`:''}.`);}

@@ -1,3 +1,4 @@
+import {gestureActive} from '../motion/mapCamera';
 import {useEffect,useMemo,useRef,useState} from 'react';
 import type {Board} from '../board';
 import type {NetRuntime} from '../net/types';
@@ -26,7 +27,7 @@ export function LabGuide({board,rt,state,setState,onStart,onRunSolution,onFocus,
  const [min,setMin]=useState(false),[pos,setPos]=useState<{x:number;y:number}|null>(null),[filter,setFilter]=useState('All'),[sel,setSel]=useState<string>('');
  const drag=useRef<{dx:number;dy:number}|null>(null),box=useRef<HTMLElement>(null);
  const [now,setNow]=useState(Date.now());
- useEffect(()=>{if(!ex)return;const t=window.setInterval(()=>setNow(Date.now()),1000);return()=>window.clearInterval(t);},[ex?.id]);
+ useEffect(()=>{if(!ex)return;const t=window.setInterval(()=>{if(!gestureActive())setNow(Date.now());},1000); /* no commit while the map camera moves */return()=>window.clearInterval(t);},[ex?.id]);
  const results=useMemo(()=>ex?ex.tasks.map(t=>({t,r:runCheck(t,board,rt)})):[],[ex,board,rt]);
  const pts=(t:ExerciseTask)=>t.points??1,total=results.reduce((a,x)=>a+pts(x.t),0),got=results.reduce((a,x)=>a+(x.r.ok?pts(x.t):0),0);
  const pct=total?Math.round(got/total*100):0,current=results.find(x=>!x.r.ok),done=Boolean(ex)&&!current;

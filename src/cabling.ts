@@ -147,7 +147,7 @@ export function nextBreakoutLane(b:Board,head:Endpoint,type:CableType):number|un
 /** QSFP cage class of a slot (QSFP28 / QSFP56 / QSFP-DD), undefined for SFP/RJ-45/LC/legacy QSFP. */
 export function cageClass(d:Pick<Device,'kind'|'reference'|'modelKey'>,port:string):CageClass|undefined{const c=physicalPortForSlot(d,port)?.connector;return isCageClass(c)?c:undefined;}
 /** Seated optic; an unset QSFP cage on Meta/OCP gear holds its OCP duplex-LC default, older models keep the legacy 'SR' default so existing labs link as before. */
-export const portOptic=(d:Device,port:string):OpticKind=>{const set=d.optics?.[port];if(set)return set;if(physicalPortForSlot(d,port)?.connector==='PON')return 'GPON-ONT';const cls=cageClass(d,port);return cls&&d.modelKey&&Object.hasOwn(META_SLOTS,d.modelKey)?DEFAULT_CAGE_OPTIC[cls]:'SR';};
+export const portOptic=(d:Device,port:string):OpticKind=>{const set=d.optics?.[port];if(set)return set;if(physicalPortForSlot(d,port)?.connector==='PON')return 'GPON-ONT';const cls=cageClass(d,port);if(cls)return d.modelKey&&Object.hasOwn(META_SLOTS,d.modelKey)?DEFAULT_CAGE_OPTIC[cls]:'empty'; /* an unseated QSFP-family cage holds nothing — no implicit SFP "SR" (a QSFP cage takes an SFP only in a QSA) */return 'SR';};
 /** Optics a tech could seat in this cage for this cable, the currently seated one first if it fits. */
 export function opticChoicesFor(d:Device,port:string,type:CableType):QsfpOptic[]{
  const cls=cageClass(d,port);if(!cls)return [];
@@ -278,7 +278,8 @@ function qsfpEndProblem(d:Device,e:Endpoint,type:CableType):string{
  const cls=cageClass(d,e.port);
  if(!cls)return `${label} needs a QSFP28/QSFP56/QSFP-DD cage; ${title(d,e)} is ${endpointConnectorText(d,e.port)}.`;
  const optic=portOptic(d,e.port);
- if(!isQsfpOptic(optic))return `${title(d,e)} is a ${cls} cage with ${optic==='empty'?'no module':`${/^[AEFHILMNORSX8]/.test(optic)?'an':'a'} ${optic} SFP setting`}. Seat a ${cls} module that takes ${label}.`;
+ if(optic==='empty')return `No transceiver in ${title(d,e)}: the ${cls} cage is empty. Seat a ${cls} module that takes ${label}${type==='om4-lc-lc'||type==='om3-lc-lc'||type==='os2-lc-lc'?', or a QSA28 adapter + SFP28 optic for a single SFP peer':''}.`;
+ if(!isQsfpOptic(optic))return `${title(d,e)} is a ${cls} cage with ${`${/^[AEFHILMNORSX8]/.test(optic)?'an':'a'} ${optic} SFP setting`}. Seat a ${cls} module that takes ${label}.`;
  const o=QSFP_OPTICS[optic];
  if(!opticFitsCage(optic,cls))return `${title(d,e)} is a ${CAGE_TXT[cls]} cage; a ${o.cls} ${o.short} module does not fit.`;
  if(o.cable!==type&&!sameFibreFamily(o.cable,type)&&!(o as {alt?:readonly CableType[]}).alt?.includes(type))return `Optic/cable mismatch: ${title(d,e)} has ${o.short}, which takes ${CABLE_TYPES[o.cable].label}, not ${label}.`;
@@ -415,7 +416,7 @@ export function inspectCableCompatibility(b:Board,c:Cable,allowOpen=false):Cable
  }
  const local=[[x,c.a],[y,c.b]] as const;
  for(const [d,e] of local){
-  if(d.kind!=='patch'&&portOptic(d,e.port)==='empty')return result(`${title(d,e)} has no carrier (empty SFP cage — install an optic).`);
+  if(d.kind!=='patch'&&portOptic(d,e.port)==='empty'){const cc=cageClass(d,e.port)??physicalPortForSlot(d,e.port)?.connector??'SFP';return result(`No transceiver in ${title(d,e)}: it has no carrier (empty ${cc==='SFP'?'SFP':cc} cage — install an optic${cageClass(d,e.port)?', or a QSA28 + SFP28 optic for an SFP peer':''}).`);}
   // A QSFP cage holds a QSFP module, or an SFP optic only inside a QSA/QSA28 adapter (no "SFP setting" in a QSFP cage).
   // (only an explicitly seated SFP key: a legacy model's unseated QSFP cage still defaults to its historical SR lane)
   const cls=d.kind!=='patch'?cageClass(d,e.port):undefined,o=cls?d.optics?.[e.port]:undefined;
