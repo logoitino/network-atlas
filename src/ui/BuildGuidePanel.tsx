@@ -29,6 +29,12 @@ export function BuildGuidePanel({board,rt,steps,title,onBoard,onOpenCli,onFocus,
  const [assisted,setAssisted]=useState<Set<number>>(()=>{try{return new Set(JSON.parse(sessionStorage.getItem(GUIDE_KEY+':assist:'+title)||'[]'));}catch{return new Set();}});
  const assist=(ids:number[])=>setAssisted(a=>{const n=new Set([...a,...ids]);try{sessionStorage.setItem(GUIDE_KEY+':assist:'+title,JSON.stringify([...n]));}catch{/* private mode */}return n;});
  useEffect(()=>{onAssist?.(assisted.size,steps.length);},[assisted,steps.length]);
+ // v33: steps the learner completed by hand tick themselves — checked against the board when the browser is idle,
+ // ~250 ms after a change (14–99 ms per pass on big builds; boards only change on drop, never per drag frame)
+ useEffect(()=>{let idle=0;const tm=window.setTimeout(()=>{const run=()=>{let got:Set<number>;try{got=stepsDoneOnBoard(board,steps);}catch{return;}
+   setDone(d=>{if([...got].every(i=>d.has(i)))return d;const n=new Set([...d,...got]);try{sessionStorage.setItem(GUIDE_KEY+':'+title,JSON.stringify([...n]));}catch{/* private mode */}return n;});};
+  const ric=(window as unknown as {requestIdleCallback?:(f:()=>void,o?:{timeout:number})=>number}).requestIdleCallback;idle=ric?ric(run,{timeout:600}):window.setTimeout(run,0);},250);
+  return()=>{window.clearTimeout(tm);const cic=(window as unknown as {cancelIdleCallback?:(h:number)=>void}).cancelIdleCallback;if(idle)(cic??window.clearTimeout)(idle);};},[board,steps,title]);
  const mark=(i:number,v:boolean)=>setDone(s=>{const n=new Set(s);if(v)n.add(i);else n.delete(i);try{sessionStorage.setItem(GUIDE_KEY+':'+title,JSON.stringify([...n]));}catch{/* private mode */}return n;});
  const phases=useMemo(()=>{const m=new Map<BuildPhase,number[]>();steps.forEach((s,i)=>{if(s.extra)return;const a=m.get(s.phase)??[];a.push(i);m.set(s.phase,a);});return [...m.entries()];},[steps]);
  const extras=useMemo(()=>steps.map((s,i)=>s.extra?i:-1).filter(i=>i>=0),[steps]);

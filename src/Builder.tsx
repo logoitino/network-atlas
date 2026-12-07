@@ -50,7 +50,8 @@ import {CareerPath} from './ui/CareerPath';
 import {CareerQuiz} from './ui/CareerQuiz';
 import {CAREER_LEVELS,levelStatus,recordLevel,startLevel,completionNotice,startDrill,levelQuiz,nextLevel as nextLevelOf,type CareerProgress,type CareerLevelId} from './learn/career';
 import {planNetwork,defaultRequest} from './planner/index';
-import {levelStartSummary,type BuildStep} from './planner/guide';
+import {levelStartSummary,guideVerified,type BuildStep} from './planner/guide';
+import {learnerWifi} from './net/wifiClient';
 import './path/path.css';
 import WorldView from './world/WorldView';
 import './world/world.css';
@@ -430,7 +431,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  const quizQs=useMemo(()=>quizFor?levelQuiz(quizFor,quizSeed):[],[quizFor,quizSeed]);
  useEffect(()=>{if(career)setCareerOpenRaw(true);},[career]);
  // Career: when the active level's objectives all pass on the board, record it (badge + unlock next level).
- useEffect(()=>{const cp=progress as CareerProgress;const lv=nextLevelOf(cp);if(!lv||!cp.career?.levels?.[lv.id]?.startedAt)return;const h=window.setTimeout(()=>{try{const st=levelStatus(board,rt,lv.id);if(!st.complete)return;const ga=buildGuide?guideAssist.current:undefined; /* assisted steps from the open guide decide badge vs guided completion */setProgressRaw(cur=>{const n=recordLevel(cur as CareerProgress,st,ga??{}) as Progress;saveProgress(n);return n;});note(completionNotice(recordLevel(cp,st,ga??{}) as CareerProgress,lv.id));}catch{/* ignore */}},900);return()=>window.clearTimeout(h);},[board]);
+ useEffect(()=>{const cp=progress as CareerProgress;const lv=nextLevelOf(cp);if(!lv||!cp.career?.levels?.[lv.id]?.startedAt)return;const h=window.setTimeout(()=>{try{const st=levelStatus(board,rt,lv.id);if(!st.complete)return;const ga=buildGuide?{...guideAssist.current,verified:(()=>{try{return guideVerified(board,buildGuide.steps).ok;}catch{return undefined;}})()}:undefined; /* assisted steps + the guide's verify checks decide badge vs guided / not yet complete */setProgressRaw(cur=>{const n=recordLevel(cur as CareerProgress,st,ga??{}) as Progress;saveProgress(n);return n;});note(completionNotice(recordLevel(cp,st,ga??{}) as CareerProgress,lv.id));}catch{/* ignore */}},900);return()=>window.clearTimeout(h);},[board]);
  const [buildGuide,setGuide]=useState<{title:string;steps:BuildStep[]}|null>(null),[lastGuide,setLastGuide]=useState<{title:string;steps:BuildStep[]}|null>(null);
  useEffect(()=>{if(buildGuide)setLastGuide(buildGuide);},[buildGuide]);
  const [dcFloor,setDcFloor]=useState(false),[pathFrom,setPathFrom]=useState<string|null>(null);
@@ -1309,7 +1310,9 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
   try{const tier=id==='data-center'?'data-center':id;const p=planNetwork(defaultRequest(tier as never),{unconfigured:true});tidyNext.current=false;
    // v33: the start notice says honestly what is already done and names the first real task; the level starts scoring now
    const steps=p.buildGuide??[];let summary='Follow the build guide to bring it alive.';try{summary=levelStartSummary(p.board,steps);}catch{/* keep default */}
-   replace(p.board,`Level started: ${CAREER_LEVELS.find(l=>l.id===id)?.title}. ${summary}`);if(steps.length)setGuide({title:p.title,steps});window.setTimeout(()=>fitRef.current(),160);
+   // laptops / phones join Wi-Fi by hand in a level (Desktop → Wi-Fi), as a learner would on site
+   let lb=p.board;try{lb=learnerWifi(p.board);}catch{/* keep planner board */}
+   replace(lb,`Level started: ${CAREER_LEVELS.find(l=>l.id===id)?.title}. ${summary}`);if(steps.length)setGuide({title:p.title,steps});window.setTimeout(()=>fitRef.current(),160);
    setProgressRaw(cur=>{const n=startLevel(cur as CareerProgress,id) as Progress;saveProgress(n);return n;});}catch(e){note(`Could not start the level: ${(e as Error).message}`);}
  }
  function loadLab(id:string){const l=LAB_PRESETS.find(x=>x.id===id);if(!l)return;const msg=view==='dc'?l.message.replace(/\s*The racks are in Data Center → Rack elevation\./,''):l.message; /* already there */tidyNext.current=view==='network'&&!l.keepLayout;if((l.keepLayout&&view==='network')||view==='dc')window.setTimeout(()=>fitRef.current(),120); /* DC elevation: fit every rack on load */replace(l.make(),msg+(board.devices.length?' Ctrl+Z (or File ▸ Restore previous workspace) brings back your previous workspace.':''));setPdus([]);setSimEvents([]);setSimCursor(-1);rt.clearArp();}
@@ -2029,7 +2032,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
     {historyOpen&&<HistoryPanel past={hist.current.past} future={hist.current.future} onJump={jumpHistory} onClose={()=>setHistoryOpen(false)}/>}
     <Presence show={Boolean(buildGuide&&!chassisOpen&&!careerOpen&&!failOpen&&!procOpen&&!walk)}>{buildGuide&&<div className={`guide-host sheet-${sheetSnap}${guideRail?' is-rail':''}`}>{sheetHandle}{guideRail&&<button type="button" className="guide-rail" onClick={()=>setGuideExpanded(true)} title="Show the build guide" aria-label={`Show build guide: ${buildGuide.title}`}><span>Build guide</span><b>›</b></button>}<BuildGuidePanel board={board} rt={rt} steps={buildGuide.steps} title={buildGuide.title} onBoard={(nb,m)=>update(nb,m)} onOpenCli={(dev,shell)=>{select(dev);setFocus({kind:'device',id:dev});if(shell==='host'){setLiveOpen(false);setInspTab('desktop');}else if(shell==='app'){setLiveOpen(false);setInspTab('config');}else setLiveOpen(true);}}
       onAssist={(a,t)=>{guideAssist.current={assistedSteps:a,totalSteps:t};}}
-      onRest={(assisted,total,nb)=>{const cp=progress as CareerProgress,lv=cp.career?.current as CareerLevelId|undefined;if(!lv)return;try{const st=levelStatus(nb,rt,lv);const n=recordLevel(cp,st,{assistedSteps:assisted,totalSteps:total}) as Progress;setProgressRaw(n);saveProgress(n);if(st.complete)window.setTimeout(()=>note(completionNotice(n as CareerProgress,lv)),60);}catch{/* not a career build */}}} onFocus={id=>{select(id);}} onClose={()=>setGuide(null)}/></div>}</Presence>
+      onRest={(assisted,total,nb)=>{const cp=progress as CareerProgress,lv=cp.career?.current as CareerLevelId|undefined;if(!lv)return;try{const st=levelStatus(nb,rt,lv);let vf:boolean|undefined;try{vf=buildGuide?guideVerified(nb,buildGuide.steps).ok:undefined;}catch{vf=undefined;}const n=recordLevel(cp,st,{assistedSteps:assisted,totalSteps:total,verified:vf}) as Progress;setProgressRaw(n);saveProgress(n);if(st.complete)window.setTimeout(()=>note(completionNotice(n as CareerProgress,lv)),60);}catch{/* not a career build */}}} onFocus={id=>{select(id);}} onClose={()=>setGuide(null)}/></div>}</Presence>
     <Presence show={Boolean(careerOpen&&!chassisOpen)}><div className={`path-host career-host sheet-${sheetSnap}`}>{sheetHandle}<div className="career-head"><span className="lg-spacer"/><button onClick={()=>setCareerOpen(false)} aria-label="Close career path">×</button></div>
       {/* v33 (B26): a beginner's front door when no level has been started yet */}
       {!(progress as CareerProgress).career?.levels||!Object.values((progress as CareerProgress).career?.levels??{}).some(r=>r?.startedAt)?<div className="career-newbie"><strong>New to networking?</strong><span>Start with the Home network — one router, a switch and a few devices, explained step by step.</span><button className="primary" onClick={()=>startCareerLevel('home' as CareerLevelId)}>Start Home</button></div>:null}<CareerPath board={board} rt={rt} progress={progress as CareerProgress}

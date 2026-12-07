@@ -1,6 +1,27 @@
-# Network Atlas v32 · Fast, smooth interactions from home to data center: drags, motion, cable placement
+# Network Atlas v33 · Polished so anyone can learn: clearer guides, real Wi-Fi joining, honest badges, consistent UI, mobile
 
 Offline TypeScript / React / Three.js networking practice. The Network Builder and Data Center share a locally saved lab; the separate Guided Exercises still teach uplink and VLAN fault repair. No real device, vendor OS, or production network is contacted.
+
+## v33 — what's new (polish; no new devices or features)
+
+- **Learner journey:**
+  - Home level starts honestly ("Already placed, powered, cabled…").
+  - Wi-Fi clients are never told to plug in a cable; laptops join by hand in a new Desktop → Wi-Fi app (scan, signal, security, passphrase, Forget; netsh/nmcli scans).
+  - Real home ISP edge: ISP fibre → ONT PON, ONT LAN → router WAN; checked from the router status page, ipconfig and ping.
+  - Guide steps tick from real board state: DHCP leases, Wi-Fi association, live verify pings, and "Verify it's blocked" that can't pass on a broken network.
+  - Badges need hands-on, verified work; any "Do it for me" counts as assisted, and auto-finish is "guided".
+  - Pro install extras are optional on small builds; a glossary gives first-use one-liners; terminology and US spelling are consistent; tutor cards are shorter with Details.
+- **Coherent designs:** a home is either a full UniFi stack or a consumer router + unmanaged switch; the guest network is isolated. IOS-XE licences are real: OSPF on Essentials is allowed, BGP needs Network Advantage, and the licence change waits for save + reload (the guide step does it).
+- **Mystery faults:** symptoms only, honest health score, and only faults that can apply to the board.
+- **UI consistency:**
+  - Panels: one panel at a time, Escape closes it; the guide folds to a rail beside the inspector; the quick toolbar never covers gear.
+  - CLI: a full-height CLI with a "Tips & next steps" chip.
+  - Text and labels: "Send test ping" replaces "Add simple PDU"; button sizes and radii come from tokens; colours meet WCAG AA; labels avoid names; port LEDs sit on their jacks; amber negotiation rings.
+  - Undo: Ctrl+Z covers planner builds, lab loads and map notes; R rotates.
+  - Phone: menu sheet, bottom-sheet tray and guide, 44 px touch targets, full-width map.
+- **Data center:** power cords in the rack rear view (inlet → outlet, feed A/B, nearest outlet; tests/cords.py). Facility tab opens from power gear. Bring-up Tier wording; racks fit on load; trays follow the rows; clearance markings are hatched; PDU names are consistent.
+- **CLI:** Junos/EOS on tray devices are tested end to end, with mode tips, EOS-style ping/ip brief, config-mode show, and Linux NOSes queuing the first packet.
+- **Tests:** 970 unit tests + 12 browser suites (adds tests/cords.py).
 
 ## v32 — what's new (performance & feel; no new devices or features)
 
