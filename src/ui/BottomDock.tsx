@@ -8,8 +8,8 @@ import {appendLog,splitPaste,paginate,pagerKey,tabStep,CliLog,useFocusOn,type Pa
 
 /** v34: one bottom dock, like Packet Tracer's lower workspace — Events (always-on log) · Simulation · PDUs/Scenarios ·
     Console · Check results. Resizable by its top edge; it sits below the map (never over its centre). */
-export type DockTab='events'|'sim'|'pdus'|'console'|'check';
-const TABS:[DockTab,string][]=[['events','Events'],['sim','Simulation'],['pdus','PDUs / Scenarios'],['console','Console'],['check','Check results']];
+export type DockTab='events'|'sim'|'pdus'|'console'|'check'|'tools';
+const TABS:[DockTab,string][]=[['events','Events'],['sim','Simulation'],['pdus','PDUs / Scenarios'],['console','Console'],['check','Check results'],['tools','Test & tools']];
 
 export function BottomDock({tab,setTab,onClose,height,setHeight,badges,children}:{tab:DockTab;setTab:(t:DockTab)=>void;onClose:()=>void;height:number;setHeight:(h:number)=>void;badges?:Partial<Record<DockTab,string|number>>;children:Partial<Record<DockTab,ReactNode>>}){
  const drag=useRef<{y:number;h:number}|null>(null);

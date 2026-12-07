@@ -34,6 +34,7 @@ function warmUp(r:T.WebGLRenderer,s:T.Scene,c:T.Camera){
  catch{/* the first render compiles */}finally{for(const o of hidden)o.visible=false;}}
 import {rebatchRack,rackLod,deviceLod,pickIndexed,worldBox,batchStaticCables} from './batch.ts';
 import {floorPath,type Footprint} from './floorRoute.ts';
+import {adaptivePixelRatio} from './motion/camera';
 import {RigControls} from './rigControls';
 import {at,deviceUnits,floorRows,rackLabel,rackRow,rackStandard,usesOrv3Adapter,CABLE_TYPES,W,H,type Board,type Cable,type Device} from './board';
 import {powerProfile} from './power';
@@ -423,6 +424,7 @@ export function RackScene({
 
   const cb3={current:()=>cbRef.current.selected};let pickBox=(_x:number,_y:number):T.Box3|undefined=>undefined;
   const controls=new RigControls(cam,renderer.domElement,{surfaces:()=>scene,front:new T.Vector3(0,0,1),selection:()=>{const id=cb3.current();const a=id?appliances.get(id):undefined;return a?new T.Box3().setFromObject(a.mesh):undefined;},pick:(x,y)=>pickBox(x,y)});
+  const offDpr=adaptivePixelRatio(renderer,controls.rig,()=>{demandRef.current.at=-1;}); void offDpr; // v36 (UX): lower DPR while the camera moves
   controls.target.copy(savedView?.target??defaultTarget);
   controls.maxDistance=160;controls.minDistance=.75;
   controls.minPolarAngle=0;controls.maxPolarAngle=Math.PI;
@@ -853,6 +855,7 @@ export function NetworkScene({
 
   const cb3={current:()=>cb.current.selected};let pickBox=(_x:number,_y:number):T.Box3|undefined=>undefined;
   const controls=new RigControls(cam,renderer.domElement,{surfaces:()=>scene,front:new T.Vector3(0,0,1),selection:()=>{const id=cb3.current();const a=id?appliances.get(id):undefined;return a?new T.Box3().setFromObject(a.mesh):undefined;},pick:(x,y)=>pickBox(x,y)});
+  const offDpr=adaptivePixelRatio(renderer,controls.rig,()=>{demandRef.current.at=-1;}); void offDpr; // v36 (UX): lower DPR while the camera moves
   controls.target.copy(defaultTarget);
   controls.maxDistance=160;controls.minDistance=.75;
   controls.minPolarAngle=0;controls.maxPolarAngle=Math.PI;

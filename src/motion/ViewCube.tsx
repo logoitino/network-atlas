@@ -3,7 +3,7 @@
    and the cube itself turns with the camera. Finds the rig of the on-screen 3D view through the rig registry, so a
    scene only needs to use CameraRig (directly or via rigControls) — no props threading.
    <ViewCube host={containerEl}/>  or  <ViewCube rig={rig}/> */
-import {useEffect,useReducer,useState} from 'react';
+import {useEffect,useRef,useState} from 'react';
 import {rigIn,onRigsChange,type CameraRig,type ViewPreset} from './camera';
 
 const FACES:[ViewPreset,string,string][]=[
@@ -12,20 +12,20 @@ const FACES:[ViewPreset,string,string][]=[
  ['top','Top','rotateX(90deg) translateZ(28px)'],['bottom','Base','rotateX(-90deg) translateZ(28px)'],
 ];
 
+const cubeTf=(rig:CameraRig)=>{const {theta,phi}=rig.orientation;return `rotateX(${((phi-Math.PI/2)*180/Math.PI).toFixed(1)}deg) rotateY(${(-theta*180/Math.PI).toFixed(1)}deg)`;};
 export function ViewCube({host,rig:given,label='3D view'}:{host?:Element|null;rig?:CameraRig|null;label?:string}){
  const [rig,setRig]=useState<CameraRig|undefined>(given??undefined);
- const [,tick]=useReducer((n:number)=>n+1,0);
+ const cube=useRef<HTMLDivElement>(null);
  // find (and keep finding, as scenes mount/unmount their renderers) the rig of the view in `host`
  useEffect(()=>{if(given){setRig(given);return;}let raf=0;const find=()=>{const r=rigIn(host);setRig(prev=>prev===r?prev:r);if(!r)raf=requestAnimationFrame(find);};find();const off=onRigsChange(()=>{cancelAnimationFrame(raf);find();});return()=>{off();cancelAnimationFrame(raf);};},[host,given]);
  // follow the camera: re-render (throttled to animation frames) whenever the rig moves
- useEffect(()=>{if(!rig)return;let pending=0;const off=rig.subscribe(()=>{if(!pending)pending=requestAnimationFrame(()=>{pending=0;tick();});});return()=>{off();cancelAnimationFrame(pending);};},[rig]);
+ // v36: follow the camera by writing the cube's transform directly (once per frame) — no React render per camera frame
+ useEffect(()=>{if(!rig)return;let pending=0;const off=rig.subscribe(()=>{if(!pending)pending=requestAnimationFrame(()=>{pending=0;if(cube.current)cube.current.style.transform=cubeTf(rig);});});return()=>{off();cancelAnimationFrame(pending);};},[rig]);
  if(!rig)return null;
- const {theta,phi}=rig.orientation;
- const rx=(phi-Math.PI/2)*180/Math.PI,ry=-theta*180/Math.PI;
  const go=(v:ViewPreset)=>{rig.setView(v);(rig.dom as HTMLElement).focus?.({preventScroll:true});};
  return <div className="viewcube" role="group" aria-label={`${label} camera`}>
   <div className="viewcube-stage" aria-hidden="false">
-   <div className="viewcube-cube" style={{transform:`rotateX(${rx.toFixed(1)}deg) rotateY(${ry.toFixed(1)}deg)`}}>
+   <div ref={cube} className="viewcube-cube" style={{transform:cubeTf(rig)}}>
     {FACES.map(([v,l,t])=><button key={v} type="button" className={`viewcube-face f-${v}`} style={{transform:t}} onClick={()=>go(v)} title={`${l} view (${'123456'[FACES.findIndex(f=>f[0]===v)]})`} aria-label={`${l} view`}>{l}</button>)}
    </div>
   </div>

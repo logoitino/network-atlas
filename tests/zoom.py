@@ -20,6 +20,8 @@ def main():
         L.load('Campus core / access'); pg.wait_for_timeout(1500); pg.evaluate(PROBE); pg.wait_for_timeout(300)
         vb = lambda: [float(x) for x in pg.evaluate("document.querySelector('svg.builder-diagram').getAttribute('viewBox')").split()]
         tf = lambda: pg.evaluate("document.querySelector('svg.builder-diagram').style.transform")
+        def settled(ms=4000):  # the camera commits once the gesture rests (longer on a slow / loaded machine)
+            pg.wait_for_function("()=>document.querySelector('svg.builder-diagram').style.transform===''", timeout=ms); pg.wait_for_timeout(100)
         def centre(n):
             r = pg.get_by_role('button', name=f'Select {n}', exact=True).bounding_box(); return r['x'] + r['width'] / 2, r['y'] + r['height'] / 2
 
@@ -37,7 +39,7 @@ def main():
         pg.evaluate('window.__z.start()')
         for _ in range(8): pg.mouse.wheel(0, -100); pg.wait_for_timeout(30)
         assert 'scale' in tf(), 'the gesture is painted on the compositor layer'
-        pg.wait_for_timeout(700); st = pg.evaluate('window.__z.stop()')
+        settled(); st = pg.evaluate('window.__z.stop()')
         nx, ny = pg.evaluate(to_scr, anchor); drift = math.hypot(nx - cx, ny - cy)  # the map point that was under the pointer
         assert drift < 2, f'zoom not anchored at the cursor: {drift:.1f}px'
         assert st['vb'] <= 2, f'a wheel burst committed {st["vb"]} times (want 1)'
@@ -49,19 +51,19 @@ def main():
         # 3. proportional pinch: 20 × ctrl-wheel of -2 is a gentle zoom (×≈1.5), not ×9
         z0 = vb()[2]; pg.keyboard.down('Control')
         for _ in range(20): pg.mouse.wheel(0, -2); pg.wait_for_timeout(8)
-        pg.keyboard.up('Control'); pg.wait_for_timeout(600); f = z0 / vb()[2]
+        pg.keyboard.up('Control'); settled(); f = z0 / vb()[2]
         assert 1.25 < f < 1.8, f'pinch factor ×{f:.2f}'
 
         # 4. two-finger sideways swipe pans (no zoom change)
         v1 = vb()
         for _ in range(6): pg.mouse.wheel(60, 0); pg.wait_for_timeout(16)
-        pg.wait_for_timeout(600); v2 = vb()
+        settled(); v2 = vb()
         assert abs(v2[2] - v1[2]) < 1e-6 and v2[0] > v1[0] + 20, f'sideways swipe should pan: {v1} -> {v2}'
 
         # 5. zoom buttons glide (compositor transform mid-way) and land on ×1.2, one commit each
         if not pg.get_by_role('button', name='Zoom in', exact=True).count(): pg.get_by_role('button', name='More map tools').click()
         z0 = vb()[2]; pg.evaluate('window.__z.start()'); pg.get_by_role('button', name='Zoom in', exact=True).last.click(); pg.wait_for_timeout(60)
-        mid = tf(); pg.wait_for_timeout(500); st = pg.evaluate('window.__z.stop()')
+        mid = tf(); settled(); st = pg.evaluate('window.__z.stop()')
         assert 'scale' in mid and abs(z0 / vb()[2] - 1.2) < .01 and st['vb'] <= 2, f'zoom button: mid {mid!r}, ×{z0 / vb()[2]:.3f}, {st["vb"]} commits'
 
         # 6. a wheel notch during a pan drag composes with it (no jump back, no lost pan)
@@ -70,19 +72,20 @@ def main():
         for i in range(8): pg.mouse.move(bb['x'] + 40 + i * 20, bb['y'] + bb['height'] - 50); pg.wait_for_timeout(16)
         pg.mouse.wheel(0, -100); pg.wait_for_timeout(40)
         for i in range(8, 12): pg.mouse.move(bb['x'] + 40 + i * 20, bb['y'] + bb['height'] - 50); pg.wait_for_timeout(16)
-        pg.mouse.up(); pg.wait_for_timeout(700); v2 = vb()
+        pg.mouse.up(); settled(); v2 = vb()
         assert v2[2] < v1[2] * .95, f'wheel during pan was dropped: {v1} -> {v2}'
         assert tf() == '', 'transform left behind after pan+wheel'
 
-        # 7. the Enterprise-size path: the rack elevation (GB300 pod) culls off-screen racks and still zooms in one commit
+        # 7. the rack elevation (GB300 pod): far-tier silhouettes at fit, culled detail when zoomed in, one commit per zoom
         L.menu('View', 'Data Center'); pg.wait_for_timeout(800); L.load('GB300 AI pod · 144 GPUs'); pg.wait_for_timeout(2500)
         n_fit = pg.evaluate("document.querySelectorAll('svg.builder-diagram *').length")
         bb = pg.locator('svg.builder-diagram').bounding_box(); pg.mouse.move(bb['x'] + bb['width'] * .3, bb['y'] + bb['height'] * .5)
         pg.evaluate('window.__z.start()')
         for _ in range(10): pg.mouse.wheel(0, -100); pg.wait_for_timeout(30)
-        pg.wait_for_timeout(900); st = pg.evaluate('window.__z.stop()'); n_in = pg.evaluate("document.querySelectorAll('svg.builder-diagram *').length")
+        settled(); st = pg.evaluate('window.__z.stop()'); n_in = pg.evaluate("document.querySelectorAll('svg.builder-diagram *').length")
         assert st['vb'] <= 2, f'DC zoom committed {st["vb"]} times'
-        assert n_in < n_fit, f'zoomed-in elevation should cull off-screen racks ({n_fit} → {n_in} nodes)'
+        assert n_fit < 6000, f'at fit the elevation draws far-tier silhouettes ({n_fit} nodes; full detail is ~20k)'
+        assert n_in < 12000, f'zoomed in, off-screen racks are culled ({n_in} nodes)'
         print(f'DC elevation: {n_fit} nodes at fit → {n_in} zoomed in; {st["vb"]} commit(s); longest task {max(st["lt"] or [0]):.0f} ms')
         assert not L.errors, L.errors
         b.close()

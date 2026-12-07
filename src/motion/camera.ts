@@ -189,3 +189,14 @@ export class CameraRig{
  }
 }
 const shortestAngle=(a:number,b:number)=>{let d=(b-a)%(Math.PI*2);if(d>Math.PI)d-=Math.PI*2;if(d<-Math.PI)d+=Math.PI*2;return d;};
+
+/** v36: render at a lower device-pixel ratio while the camera moves and restore full resolution ~160 ms after it rests
+    (fill cost drops ~4× on retina screens during orbit/zoom; the still image stays crisp). Returns an unsubscribe. */
+export function adaptivePixelRatio(renderer:{setPixelRatio(n:number):void},rig:{subscribe(f:()=>void):()=>void},kick:()=>void,opts:{rest?:number;moving?:number;idleMs?:number}={}){
+ const rest=opts.rest??Math.min(typeof devicePixelRatio==='number'?devicePixelRatio:1,2),moving=Math.min(rest,opts.moving??1),idle=opts.idleMs??160;
+ if(rest<=moving)return ()=>{};
+ let low=false,t:ReturnType<typeof setTimeout>|undefined;
+ const off=rig.subscribe(()=>{if(!low){low=true;try{renderer.setPixelRatio(moving);}catch{/* disposed */}}
+  if(t)clearTimeout(t);t=setTimeout(()=>{low=false;try{renderer.setPixelRatio(rest);kick();}catch{/* disposed */}},idle);});
+ return ()=>{off();if(t)clearTimeout(t);};
+}
