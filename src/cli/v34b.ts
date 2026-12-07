@@ -215,5 +215,6 @@ export function l2Inject(A:L2Api,d:Device,L:string[]){const n=A.extOf(d);const g
  for(const m of n.staticMacs??[])tail.push(`mac address-table static ${A.fmtMac(m.mac,'cisco')} vlan ${m.vlan} interface ${A.longIf(d,m.port)}`);
  for(const s of n.span??[]){for(const x of s.sources)tail.push('vlan' in x?`monitor session ${s.session} source vlan ${x.vlan}`:`monitor session ${s.session} source interface ${A.longIf(d,x.port)}${x.dir==='both'?'':' '+x.dir}`);if(s.dest)tail.push(`monitor session ${s.session} destination interface ${A.longIf(d,s.dest)}`);}
  if(tail.length){const i=L.findIndex(l=>/^(line |end$)/.test(l));L.splice(i<0?L.length-1:i,0,...tail,'!');}
- if(n.vtyAuthList){const i=L.findIndex(l=>/^line vty/.test(l));if(i>=0)L.splice(i+1,0,` login authentication ${n.vtyAuthList}`);}}
+ if(n.vtyAuthList){const i=L.findIndex(l=>/^line vty/.test(l));if(i>=0)L.splice(i+1,0,` login authentication ${n.vtyAuthList}`);}
+ if(n.conAuthList){const i=L.findIndex(l=>/^line con/.test(l));if(i>=0)L.splice(i+1,0,` login authentication ${n.conAuthList}`);else{const j=L.findIndex(l=>/^line /.test(l));L.splice(j<0?L.length-1:j,0,'line con 0',` login authentication ${n.conAuthList}`,'!');}}}
 export function l2Prompt(cobj:string|undefined):string|undefined{const k=String(cobj??'').split(':')[0];return ({mst:'(config-mst)#',sla:'(config-ip-sla-echo)#',radius:'(config-radius-server)#',tacacs:'(config-server-tacacs)#',dialer:'(config-if)#'} as Record<string,string>)[k];}

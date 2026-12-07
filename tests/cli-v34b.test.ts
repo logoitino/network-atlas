@@ -80,3 +80,19 @@ test('learn-agent blockers: Serial0/1/0 naming, interface static routes (Dialer/
  assert.match(show(h,'a','show standby brief',rt),/Gi0\/0\/0\s+1\s+90\s+P Standby/);assert.match(show(h,'z','show standby brief',rt),/Gi0\/0\/0\s+1\s+100 P Active/);
  assert.match(show(h,'a','show standby',rt),/Priority 90 \(configured 110\)\n    Track object 1 state Down decrement 20/);
 });
+
+test('console AAA: line con 0 login authentication / default list → Username/Password via rt.aaaLogin console; off without aaa; local fallback without a runtime',async()=>{
+ const {consoleStartCli,consoleBanner,runLiveCli,cliPrompt}=await import('../src/manage.ts');
+ const rt=newRt();let b=board([dev('router','r','R1','c8300-2n2s-4t2x')]);const id=b.devices[0].id;
+ assert.equal(consoleStartCli(b.devices[0]).confirm,undefined,'no AAA → plain console');assert.doesNotMatch(consoleBanner(b.devices[0]),/Username/);
+ b=cli(b,'r',['configure terminal','username admin privilege 15 secret Pa55','username op secret op1','aaa new-model','aaa authentication login CON local','line con 0','login authentication CON','end'],rt).b;
+ const d=b.devices[0];assert.match(runningConfig(d),/^line con 0\n login authentication CON/m);assert.match(consoleBanner(d),/User Access Verification\n\nUsername: $/);
+ let s=consoleStartCli(d);assert.equal(s.confirm,'conuser');assert.equal(cliPrompt(d,s),'');
+ let r=runLiveCli(b,id,s,'admin',rt);assert.equal(r.output,'Password: ');r=runLiveCli(b,id,r.session,'nope',rt);assert.match(r.output,/% Authentication failed\n\nUsername: /);
+ r=runLiveCli(b,id,r.session,'admin',rt);r=runLiveCli(b,id,r.session,'Pa55',rt);assert.equal(r.session.mode,'exec');assert.equal(cliPrompt(d,r.session),'R1#');
+ r=runLiveCli(b,id,consoleStartCli(d),'op',rt);r=runLiveCli(b,id,r.session,'op1',rt);assert.equal(r.session.mode,'user');
+ r=runLiveCli(b,id,consoleStartCli(d),'admin');r=runLiveCli(b,id,r.session,'Pa55');assert.equal(r.session.mode,'exec','local method without a runtime');
+ // default list applies to the console when no named list is set; no list → no console AAA
+ let b2=cli(board([dev('router','r','R1','c8300-2n2s-4t2x')]),'r',['configure terminal','aaa new-model','end'],rt).b;assert.equal(consoleStartCli(b2.devices[0]).confirm,undefined);
+ b2=cli(b2,'r',['configure terminal','aaa authentication login default local','end'],rt).b;assert.equal(consoleStartCli(b2.devices[0]).confirm,'conuser');
+});

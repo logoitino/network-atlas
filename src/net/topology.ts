@@ -977,7 +977,17 @@ function buildRouting(c:Ctx){
    // IOS: a next hop inside a subnet of one of our own interfaces is resolved only by that interface — if it is down the
    // static is withdrawn (never recursed through the default). Other next hops resolve recursively, order-independent.
    // routes via a tunnel interface (VTI / FortiOS phase1 interface / st0.0 / wg0): installed while the tunnel is up
-   for(const s of d.net?.routes??[]){if(!s.iface||!isIp(s.prefix)||!isIp(s.mask))continue;{const di=(c.ifs.get(d.id)??[]).find(i=>i.pppPeer&&i.name===s.iface);if(di){if(di.up)list.push({code:s.prefix==='0.0.0.0'&&s.mask==='0.0.0.0'?'S*':'S',prefix:netOf(s.prefix,s.mask),mask:s.mask,nextHop:di.pppPeer,iface:di.name,ad:s.ad??1,metric:0});continue;}}const ti=(c.ifs.get(d.id)??[]).find(i=>i.kind==='tun'&&i.name===s.iface);if(!ti?.up)continue;
+   for(const s0 of d.net?.routes??[]){const s={...s0,iface:s0.iface??(s0 as {viaIf?:string}).viaIf};if(!s.iface||!isIp(s.prefix)||!isIp(s.mask))continue;
+    if(s.track!==undefined&&TRACK_DOWN.has(`${d.id}|${s.track}`))continue;
+    const code=s.prefix==='0.0.0.0'&&s.mask==='0.0.0.0'?'S*' as const:'S' as const,nm=s.iface.toLowerCase();
+    {const di=(c.ifs.get(d.id)??[]).find(i=>i.pppPeer&&i.name.toLowerCase()===nm);if(di){if(di.up)list.push({code,prefix:netOf(s.prefix,s.mask),mask:s.mask,nextHop:di.pppPeer,iface:di.name,ad:s.ad??1,metric:0});continue;}}
+    // static out of an interface (`ip route P M Serial0/1/0` / `… Gi0/0/1 [next-hop]`): point-to-point serial → the peer's address;
+    // a broadcast interface without a next hop is treated as directly connected (the router ARPs for each destination; the
+    // neighbour answers by proxy-ARP), with a next hop it is installed only while that interface is up
+    {const pi=(c.ifs.get(d.id)??[]).find(i=>(i.kind==='phys'||i.kind==='svi'||i.kind==='sub')&&[i.name,shortIf(i.name),i.port??'',i.kind==='sub'?`${i.port}.${i.vlan}`:''].some(n=>n&&n.toLowerCase()===nm));
+     if(pi){if(!pi.up||!pi.ip)continue;let nh=isIp(s.nextHop)&&s.nextHop!=='0.0.0.0'?s.nextHop:undefined;
+      if(!nh&&/^Se/.test(pi.port??'')){const pe=c.peer.get(pk(d.id,pi.port!));nh=pe?(c.ifs.get(pe.peer.dev.id)??[]).find(i=>i.port===pe.peer.port&&i.ip)?.ip:undefined;}
+      list.push({code,prefix:netOf(s.prefix,s.mask),mask:s.mask,...(nh?{nextHop:nh}:{}),iface:pi.name,ad:s.ad??1,metric:0});continue;}}const ti=(c.ifs.get(d.id)??[]).find(i=>i.kind==='tun'&&i.name===s.iface);if(!ti?.up)continue;
     list.push({code:s.prefix==='0.0.0.0'&&s.mask==='0.0.0.0'?'S*':'S',prefix:netOf(s.prefix,s.mask),mask:s.mask,...(isIp(s.nextHop)&&s.nextHop!=='0.0.0.0'?{nextHop:s.nextHop}:{}),iface:ti.name,ad:s.ad??1,metric:0});}
    for(const w of wgOf(d)){const ti=(c.ifs.get(d.id)??[]).find(i=>i.kind==='tun'&&i.name===w.iface);if(!ti?.up)continue;
     for(const pp of w.peers){if(wgMatch(c.b,d,w,pp).reason)continue;for(const a of pp.allowedIps){const [pfx,l]=a.split('/');const n=Number(l??32);if(!isIp(pfx)||n<0||n>32)continue;const m=n===0?'0.0.0.0':n2ip((0xffffffff<<(32-n))>>>0);

@@ -14,7 +14,7 @@
 import {all,attr,docElement,kid,kids,mk,parseXml,serializeXml,txt,type XNode} from './xml.ts';
 
 export type PtPort={name:string;type?:string;ip?:string;mask?:string};
-export type PtDevice={type:string;model:string;/** Network Atlas catalogue key (TYPE@atlasModel): lets our own exports re-import exactly. */atlasModel?:string;name:string;x:number;y:number;physical?:string;ports:PtPort[];running:string[];startup:string[];
+export type PtDevice={type:string;model:string;/** `<SAVE_REF_ID>`: what a LINK's FROM/TO names in a real file. */ref?:string;/** Network Atlas catalogue key (TYPE@atlasModel): lets our own exports re-import exactly. */atlasModel?:string;name:string;x:number;y:number;physical?:string;ports:PtPort[];running:string[];startup:string[];
  host?:{ip?:string;mask?:string;gateway?:string;dns?:string;dhcp?:boolean}};
 export type PtLink={from:string;fromPort:string;to:string;toPort:string;cable:string;/** Network Atlas cable type (TYPE@atlasCable) for exact re-import. */atlasCable?:string};
 export type PtNote={x:number;y:number;text:string};
@@ -35,10 +35,16 @@ export function readPt(src:string|XNode):PtFile{
  const devices:PtDevice[]=[];
  for(const dv of kids(kid(net,'DEVICES'),'DEVICE')){
   const en=kid(dv,'ENGINE')??dv,ty=kid(en,'TYPE');const ws=kid(dv,'WORKSPACE'),lg=kid(ws,'LOGICAL');
-  const ports:PtPort[]=all(en,'PORT').map((p,i)=>({name:txt(p,'NAME')||attr(p,'name')||`${txt(p,'TYPE')||'Port'}${i}`,...(txt(p,'TYPE')?{type:txt(p,'TYPE')}:{}),...(txt(p,'IP')?{ip:txt(p,'IP')}:{}),...(txt(p,'SUBNET')?{mask:txt(p,'SUBNET')}:{})}));
-  const hostIp=txt(en,'IP')||undefined,host=hostIp||txt(en,'GATEWAY')||txt(en,'DHCP')?{...(hostIp?{ip:hostIp}:{}),...(txt(en,'SUBNET')?{mask:txt(en,'SUBNET')}:{}),...(txt(en,'GATEWAY')?{gateway:txt(en,'GATEWAY')}:{}),...(txt(en,'DNS')?{dns:txt(en,'DNS')}:{}),...(/^(1|true|yes|on)$/i.test(txt(en,'DHCP'))?{dhcp:true}:{})}:undefined;
+  const pel=all(en,'PORT');
+  const ports:PtPort[]=pel.map((p,i)=>({name:txt(p,'NAME')||attr(p,'name')||`${txt(p,'TYPE')||'Port'}${i}`,...(txt(p,'TYPE')?{type:txt(p,'TYPE')}:{}),...(txt(p,'IP')?{ip:txt(p,'IP')}:{}),...(txt(p,'SUBNET')?{mask:txt(p,'SUBNET')}:{})}));
+  // A real file keeps host addressing on the port (IP / SUBNET / PORT_GATEWAY / PORT_DNS / PORT_DHCP_ENABLE);
+  // our own exports keep the simple ENGINE-level IP/SUBNET/GATEWAY/DNS/DHCP. Read whichever is there.
+  const pa=pel.find(p=>txt(p,'IP')||/^(1|true)$/i.test(txt(p,'PORT_DHCP_ENABLE')));
+  const ip=txt(en,'IP')||txt(pa,'IP')||'',mask=txt(en,'SUBNET')||txt(pa,'SUBNET')||'',gw=txt(en,'GATEWAY')||txt(pa,'PORT_GATEWAY')||'',dns=txt(en,'DNS')||txt(pa,'PORT_DNS')||'';
+  const dhcp=/^(1|true|yes|on)$/i.test(txt(en,'DHCP'))||/^(1|true)$/i.test(txt(pa,'PORT_DHCP_ENABLE'));
+  const host=ip||gw||dhcp?{...(ip?{ip}:{}),...(mask?{mask}:{}),...(gw?{gateway:gw}:{}),...(dns?{dns}:{}),...(dhcp?{dhcp:true}:{})}:undefined;
   devices.push({type:txt(ty)||attr(dv,'type')||'Unknown',model:attr(ty,'model')||txt(en,'MODEL')||'',...(attr(ty,'atlasModel')?{atlasModel:attr(ty,'atlasModel')}:{}),name:txt(en,'NAME')||attr(dv,'name')||`Device${devices.length}`,
-   x:num(txt(lg,'X')),y:num(txt(lg,'Y')),...(txt(ws,'PHYSICAL')?{physical:txt(ws,'PHYSICAL')}:{}),ports,running:lines(kid(en,'RUNNINGCONFIG')),startup:lines(kid(en,'STARTUPCONFIG')),...(host?{host}:{})});
+   x:num(txt(lg,'X')),y:num(txt(lg,'Y')),...(txt(en,'SAVE_REF_ID')?{ref:txt(en,'SAVE_REF_ID')}:{}),...(txt(ws,'PHYSICAL')?{physical:txt(ws,'PHYSICAL')}:{}),ports,running:lines(kid(en,'RUNNINGCONFIG')),startup:lines(kid(en,'STARTUPCONFIG')),...(host?{host}:{})});
  }
  const links:PtLink[]=[];
  for(const ln of kids(kid(net,'LINKS'),'LINK')){const c=kid(ln,'CABLE')??ln,pp=kids(c,'PORT').map(p=>txt(p));
@@ -52,7 +58,7 @@ export function readPt(src:string|XNode):PtFile{
 /** Write the typed model as a deterministic PT XML document. */
 export function writePt(f:PtFile):string{
  const dev=(d:PtDevice)=>mk('DEVICE',{children:[
-  mk('ENGINE',{children:[mk('TYPE',{attrs:{model:d.model,...(d.atlasModel?{atlasModel:d.atlasModel}:{})},text:d.type}),mk('NAME',{text:d.name}),
+  mk('ENGINE',{children:[mk('TYPE',{attrs:{model:d.model,...(d.atlasModel?{atlasModel:d.atlasModel}:{})},text:d.type}),mk('NAME',{text:d.name}),d.ref!==undefined&&mk('SAVE_REF_ID',{text:d.ref}),
    d.host&&mk('IP',{text:d.host.ip??''}),d.host&&mk('SUBNET',{text:d.host.mask??''}),d.host&&mk('GATEWAY',{text:d.host.gateway??''}),d.host?.dns!==undefined&&mk('DNS',{text:d.host.dns}),d.host&&mk('DHCP',{text:d.host.dhcp?'1':'0'}),
    d.ports.length>0&&mk('SLOT',{children:[mk('MODULE',{children:d.ports.map(p=>mk('PORT',{children:[mk('TYPE',{text:p.type??''}),mk('NAME',{text:p.name}),p.ip!==undefined&&mk('IP',{text:p.ip}),p.mask!==undefined&&mk('SUBNET',{text:p.mask})]}))})]}),
    mk('RUNNINGCONFIG',{children:d.running.map(l=>mk('LINE',{text:l}))}),mk('STARTUPCONFIG',{children:d.startup.map(l=>mk('LINE',{text:l}))})]}),

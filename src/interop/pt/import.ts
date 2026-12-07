@@ -44,13 +44,16 @@ export function importPt(f:PtFile):{board:Board;report:ImportReport}{
  const report:ImportReport={source:{format:'packet-tracer-xml',version:f.version,activity:f.activity},devices:[],ports:[],config:[],cables:[],positions:{scale:PT_SCALE,clamped:0},notes,banner:''};
  // ---- devices
  const idOf=new Map<string,string>(),ptOf=new Map<string,PtFile['devices'][number]>();
+ // a device Packet Tracer draws but Network Atlas has no equivalent for: counted, not placed
+ const SKIP=/^(Power Distribution Device|Remote Network|Multiuser|Wireless Cloud|Coaxial Splitter|TV|Thin Client)/i;
  for(const d of f.devices){
+  if(SKIP.test(d.type)||SKIP.test(d.model)||SKIP.test(d.name)){notes.push(`${d.name}: ${d.type} has no Network Atlas equivalent and was left out.`);continue;}
   const m=mapPtModel(d.type,d.model,d.atlasModel);
   let x=Math.round(d.x*PT_SCALE*100)/100,y=Math.round(d.y*PT_SCALE*100)/100;if(x<MIN_X||x>MAX_X||y<MIN_Y||y>MAX_Y){report.positions.clamped++;x=Math.min(MAX_X,Math.max(MIN_X,x));y=Math.min(MAX_Y,Math.max(MIN_Y,y));}
   const host=d.host&&['workstation','server','phone'].includes(m.kind)?(d.host.dhcp||!d.host.ip?{host:{mode:'dhcp' as const}}:{host:{mode:'static' as const,ip:d.host.ip,mask:d.host.mask??'255.255.255.0',...(d.host.gateway?{gateway:d.host.gateway}:{}),...(d.host.dns?{dns:d.host.dns}:{})}}):undefined;
   const id=k.add(m.kind,d.name,x,y,{...(m.reference?{reference:m.reference}:m.modelKey?{modelKey:m.modelKey}:{}),...(host?{net:host}:{})});
   const dv=k.d(id);dv.x=x;dv.y=y; // keep scaled PT coordinates exactly (round-trip)
-  idOf.set(d.name,id);ptOf.set(id,d);
+  idOf.set(d.name,id);if(d.ref)idOf.set(d.ref,id);ptOf.set(id,d);
   report.devices.push({name:d.name,ptType:d.type,ptModel:d.model,model:m.label,match:m.match,...(m.note?{note:m.note}:{})});
   if(m.match!=='exact')notes.push(`${d.name}: ${d.model||d.type} → ${m.label}${m.match==='unsupported'?' (no equivalent)':''}.`);
  }

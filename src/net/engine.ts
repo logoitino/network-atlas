@@ -29,6 +29,11 @@ import {wifiAssociations,isDfs,haRoles,haFailoverCount,BCAST,buildCtx,deliver,eg
 export {buildCtx,hostAddressOf,ifName,isHostDev,isRouterDev,stackOf,stackMemberNumber,type StackInfo} from './topology.ts';
 
 type Pkt={src:string;dst:string;ttl:number;proto:'icmp'|'udp'|'tcp';type:number;code:number;size:number;seq:number;kind:PduKind;df?:boolean;label?:string;ident?:number;sport?:number;dport?:number;orig?:{src:string;dst:string;proto:'icmp'|'udp'|'tcp';ident?:number;sport?:number;dport?:number};tcp?:{seq:number;ack:number;flags:string;window:number;mss?:number};l7?:{layer:string;fields:[string,string][]}};
+/** IP MTU of an interface: `ip mtu` / `mtu` on the port, SVI or subinterface, else the platform default (hosts: NIC MTU) */
+const ifMtu=(i:L3If):number=>{const d=i.dev,lim=limitsOf(d);const v=/^Vlan(\d+)$/i.exec(i.name)?.[1];
+ const cf=(i.kind==='svi'&&v?d.net?.svis?.[v]:i.kind==='sub'?d.net?.ifaces?.[i.port??'']?.sub?.[String(i.vlan)]:i.port?d.net?.ifaces?.[i.port]:undefined) as {mtu?:number}|undefined;
+ const parent=i.kind==='sub'&&i.port?(d.net?.ifaces?.[i.port] as {mtu?:number}|undefined)?.mtu:undefined;const host=isHostDev(d)?(d.net as {mtu?:number}|undefined)?.mtu:undefined;
+ return Math.min(cf?.mtu??parent??host??lim.mtu??1500,lim.jumboMtu??9216);};
 type Out={localDf?:number;status:'delivered'|'dropped';pkt:Pkt;dev?:Device;inIf?:L3If;reason?:string;hostArp?:boolean;err?:{pkt:Pkt;from:Device};hops:number};
 type Style='win'|'linux'|'ios';
 const hex16=(n:number)=>'0x'+(n&0xffff).toString(16).padStart(4,'0');
@@ -160,8 +165,8 @@ export function createNetRuntime():NetRuntimeX{
   learn(d,vlan,mac,port){if(mac===BCAST)return;if((d.net?.staticMacs??[]).some(x=>x.vlan===vlan&&nmac(x.mac)===nmac(mac)))return; /* a static entry is never overwritten */let m=macs.get(d.id);if(!m)macs.set(d.id,m=new Map());const prev=m.get(vlan+'|'+mac)?.port;m.set(vlan+'|'+mac,{port,t:clock});return prev;},
  });
  const arpGet=(c:Ctx,d:Device,ip:string)=>{const m=arps.get(d.id),e=m?.get(ip);if(!e)return;const age=isHostDev(d)?HOST_ARP_AGE:IOS_ARP_AGE;
-  if(clock-e.t>age||!(c.macOwners.get(e.mac)??[]).some(i=>i.up&&(i.ip===ip||(ifExtra(i).nat==='outside'&&natPoolsOf(i.dev).some(p=>ip2n(ip)>=ip2n(p.start)&&ip2n(ip)<=ip2n(p.end)))))){m!.delete(ip);return;}return e;}; /* proxy-ARP entries for NAT pool addresses stay valid */
- const arpPut=(d:Device,ip:string,mac:string,iface:string)=>{let m=arps.get(d.id);if(!m)arps.set(d.id,m=new Map());m.set(ip,{mac,iface,t:clock});};
+  if(clock-e.t>age||!(c.macOwners.get(e.mac)??[]).some(i=>i.up&&((e as {proxy?:boolean}).proxy||i.ip===ip||(ifExtra(i).nat==='outside'&&natPoolsOf(i.dev).some(p=>ip2n(ip)>=ip2n(p.start)&&ip2n(ip)<=ip2n(p.end)))))){m!.delete(ip);return;}return e;}; /* proxy-ARP entries for NAT pool addresses stay valid */
+ const arpPut=(d:Device,ip:string,mac:string,iface:string,proxy=false)=>{let m=arps.get(d.id);if(!m)arps.set(d.id,m=new Map());m.set(ip,{mac,iface,t:clock,...(proxy?{proxy:true}:{})});};
  const ifsOf=(c:Ctx,d:Device)=>c.ifs.get(d.id)??[];
 
  const hit=(d:Device,acl:string,seq:number|'implicit'|undefined)=>{const k=`${d.id}|${acl}|${seq}`;aclHits.set(k,(aclHits.get(k)??0)+1);const r=d.net?.acls?.[acl]?.rules.find(x=>x.seq===seq);if(r?.log)log(d.id,`%SEC-6-IPACCESSLOGP: list ${acl} ${r.action==='permit'?'permitted':'denied'} ${r.proto??'ip'} hit`);};
@@ -170,13 +175,15 @@ export function createNetRuntime():NetRuntimeX{
   const hit=arpGet(c,eg.dev,ip);if(hit)return {mac:hit.mac,fresh:false};
   const req={src:eg.mac,dst:BCAST,kind:'ARP' as const,summary:`ARP request: who has ${ip}? tell ${eg.ip}`,l3:[`Layer 3: ARP Request Sender ${eg.ip} (${eg.mac}) Target ${ip}`],pdu:{arp:{op:1 as const,smac:eg.mac,sip:eg.ip!,tmac:'00:00:00:00:00:00',tip:ip}}};
   const reqRecv=deliver(c,macStore(c),rec,eg,req);if(rec.storm){rec.emit({device:eg.dev.id,kind:'ARP',summary:`ARP for ${ip} lost in broadcast storm`,layers:{in:[],out:req.l3},headers:headers(req.pdu),action:'drop',reason:'broadcast storm: frames loop forever without STP'});return {fresh:true};}
-  const got=reqRecv.find(i=>i.ip===ip&&i.up&&i.dev.id!==eg.dev.id)??reqRecv.find(i=>i.up&&i.dev.id!==eg.dev.id&&ifExtra(i).nat==='outside'&&natPoolsOf(i.dev).some(p=>ip2n(ip)>=ip2n(p.start)&&ip2n(ip)<=ip2n(p.end))); /* IOS answers ARP for NAT pool addresses in the outside subnet */
+  const got=reqRecv.find(i=>i.ip===ip&&i.up&&i.dev.id!==eg.dev.id)??reqRecv.find(i=>i.up&&i.dev.id!==eg.dev.id&&ifExtra(i).nat==='outside'&&natPoolsOf(i.dev).some(p=>ip2n(ip)>=ip2n(p.start)&&ip2n(ip)<=ip2n(p.end)))
+   /* proxy ARP (IOS default `ip proxy-arp`): a router answers for an address it routes out of another interface */
+   ??reqRecv.find(i=>i.up&&i.ip&&i.dev.id!==eg.dev.id&&isRouterDev(i.dev)&&(i.dev.net?.ifaces?.[i.port??''] as {proxyArp?:boolean}|undefined)?.proxyArp!==false&&(()=>{const r=lookupRoute(c,i.dev,ip);return !!r&&r.iface!==i.name;})()); /* IOS answers ARP for NAT pool addresses in the outside subnet */
   if(!got){rec.emit({device:eg.dev.id,kind:'ARP',summary:`ARP request for ${ip} unanswered`,layers:{in:[],out:req.l3},action:'drop',reason:`ARP timeout: no reply from ${ip} on ${eg.name}`});return {fresh:true};}
   arpPut(got.dev,eg.ip!,eg.mac,got.name);
   const back=deliver(c,macStore(c),rec,got,{src:got.mac,dst:eg.mac,kind:'ARP',summary:`ARP reply: ${ip} is at ${got.mac}`,l3:[`Layer 3: ARP Reply Sender ${ip} (${got.mac}) Target ${eg.ip}`],pdu:{arp:{op:2,smac:got.mac,sip:ip,tmac:eg.mac,tip:eg.ip!}}});
   if(rec.storm)return {fresh:true};
   if(!back.some(i=>i.key===eg.key))return {fresh:true};
-  arpPut(eg.dev,ip,got.mac,eg.name);
+  arpPut(eg.dev,ip,got.mac,eg.name,got.ip!==ip);
   return {mac:got.mac,fresh:true};
  }
 
@@ -307,7 +314,7 @@ export function createNetRuntime():NetRuntimeX{
    }
    if(!pkt.src)pkt.src=eg.ip!;
    let egMtu=1500;{ // MTU: L3 packet length = payload + IP/ICMP headers; DF set → drop / ICMP frag-needed, else fragment
-    const lim=limitsOf(cur),cfgMtu=eg.port?(cur.net?.ifaces?.[eg.port] as {mtu?:number}|undefined)?.mtu:undefined,mtu=Math.min(cfgMtu??lim.mtu??1500,lim.jumboMtu??9216),len=pkt.size+28;egMtu=mtu;
+    const mtu=ifMtu(eg),len=pkt.size+28;egMtu=mtu;
     if(len>mtu){if(pkt.df){if(!inIf)return drop(`Packet needs to be fragmented but DF set (${len} bytes > MTU ${mtu} on ${eg.name})`,{localDf:mtu});
       if(!isHostDev(cur)&&faultOn(c.b,'mtu-blackhole',cur.id))return drop(`packet of ${len} bytes > MTU ${mtu} with DF set dropped; ICMP 'fragmentation needed' is filtered (PMTUD black hole)`);
       if(!isHostDev(cur))return icmpErr(3,4,`fragmentation needed and DF set: ${len} bytes > MTU ${mtu} on ${eg.name}`);}
@@ -351,6 +358,8 @@ export function createNetRuntime():NetRuntimeX{
    const f={src:eg.mac,dst:ar.mac,kind:pkt.kind,summary:`${icmpName(pkt)} ${pkt.src} → ${pkt.dst} TTL ${pkt.ttl}`,l3:ipLines(pkt),pdu:pduOf(pkt),size:pkt.df?pkt.size+28:Math.min(pkt.size+28,egMtu)};
    const nxt=deliver(c,macStore(c),rec,eg,f).find(i=>i.mac===ar.mac);
    if(!nxt)return {status:'dropped',pkt,dev:cur,reason:'frame lost in the Layer 2 path',hops};
+   {const im=ifMtu(nxt),len=f.size??pkt.size+28;if(len>im){rec.emit({device:nxt.dev.id,kind:pkt.kind,summary:`${len}-byte packet exceeds the MTU ${im} of ${nxt.name}: received as a giant and dropped`,layers:{in:ipLines(pkt),out:[]},headers:headers(pduOf(pkt)),action:'drop',reason:`MTU mismatch: ${len} bytes > ${im} on ${nxt.dev.name} ${nxt.name} (input giant — no ICMP is sent)`});
+     return {status:'dropped',pkt,dev:nxt.dev,reason:`MTU mismatch: ${len}-byte packet dropped as a giant on ${nxt.dev.name} ${nxt.name} (MTU ${im})`,hops};}} /* ingress MTU: a frame larger than the receiving interface's MTU is an input error (giant), silently dropped */
    cur=nxt.dev;inIf=nxt;rec.t+=0.02;
   }
   return drop('hop limit exceeded');
@@ -400,7 +409,7 @@ export function createNetRuntime():NetRuntimeX{
   const st=styleOf(d),ip=resolveIn(b,target);
   if(!deviceOnline(d))return {events:[],ok:false,output:[`${d.name} is powered off.`]};
   if(!ip)return {events:[],ok:false,output:[st==='win'?`Ping request could not find host ${target}. Please check the name and try again.`:st==='linux'?`ping: ${target}: Name or service not known`:'% Unrecognized host or address, or protocol not running.']};
-  const c=ctxOf(b),count=Math.max(1,Math.min(opts.count??(st==='ios'?5:4),100)),size=opts.size??(st==='win'?32:st==='linux'?56:100);
+  const c=ctxOf(b),count=Math.max(1,Math.min(opts.count??(st==='ios'?5:4),100)),size=opts.size??(st==='win'?32:st==='linux'?56:100),payload=st==='win'||st==='linux'?size:Math.max(8,size-28); /* Windows -l / Linux -s give the ICMP payload; IOS-style `size` is the whole datagram (IP + ICMP headers included) */
   const src=opts.vrf?(ifsOf(c,d).find(i=>i.vrf===opts.vrf&&i.ip)?.ip??''):srcFor(c,d,opts.source);if(opts.vrf&&!src)return {events:[],ok:false,output:[`% VRF ${opts.vrf} has no usable interface (configure the management port address)`]};const out:string[]=[],named=!isIp(target);
   if(st==='win')out.push('',`Pinging ${named?`${target} [${ip}]`:ip} with ${size} bytes of data:`);
   else if(st==='linux')out.push(`PING ${named?target:ip} (${ip}) ${size}(${size+28}) bytes of data.`);
@@ -408,7 +417,7 @@ export function createNetRuntime():NetRuntimeX{
   const rtts:number[]=[],replies:PingReply[]=[];let marks='',received=0,errors=0;
   for(let s=1;s<=count;s++){
    if(s>1){const gap=st==='ios'?300:1000;clock+=gap;rec.t=Math.max(rec.t,(s-1)*gap);}
-   const ev0=rec.events.length;let p=probe(c,rec,d,ip,opts.ttl??initTtl(d),s,size,src,!!opts.df);
+   const ev0=rec.events.length;let p=probe(c,rec,d,ip,opts.ttl??initTtl(d),s,payload,src,!!opts.df);
    // failover in progress (rt.fail): until the backup's timer fires (hold time, dead interval, heartbeat) it does not forward for the failed unit
    {const w=outages.find(o=>clock>=o.start&&clock<o.end);if(w&&p.kind!=='timeout'){const via=rec.events.slice(ev0).find(e=>w.backups.has(e.device));if(via){rec.emit({device:via.device,kind:'ICMP',summary:`echo ${s} lost: failover in progress`,layers:{in:[],out:[]},action:'drop',reason:`${w.why} — ${Math.ceil((w.end-clock)/1000)} s until takeover`});p={kind:'timeout',rtt:0,reason:w.why} as typeof p;}}}
    if(p.kind==='localDf'){replies.push({seq:s,from:'',type:'frag-needed'});marks+='M';if(st==='win')out.push('Packet needs to be fragmented but DF set.');else if(st==='linux')out.push(`ping: local error: message too long, mtu=${p.mtu}`);continue;}

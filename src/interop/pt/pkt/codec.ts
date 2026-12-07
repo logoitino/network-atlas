@@ -15,9 +15,9 @@
    The decoded document is NOT always well-formed XML (IOS banner text carries raw control bytes, and PT 4.x files
    end with a NUL), so it is handed to our tolerant reader, never to a validating parser.
 
-   NOT VERIFIED END TO END: we have no genuine Packet Tracer file, so the fixed key/nonce and the exact scramble
-   formula below are as the public write-ups state them, confirmed by nothing we can run. Our own encode→decode round
-   trip passes; opening a real .pkt is the outstanding check. */
+   Verified on a genuine Packet Tracer 8.x file (a NetAcad-style DHCP-snooping lab the owner supplied, kept outside the
+   repository): the key, the nonce, both XOR stages and the qCompress framing are confirmed by the EAX tag and by the
+   XML that comes out, and encode(decode(file)) decodes back to the same document. */
 
 const KEY=new Uint8Array(16).fill(0x89);   // fixed 128-bit Twofish key reported for .pkt/.pka
 const NONCE=new Uint8Array(16).fill(0x10); // fixed EAX nonce reported for .pkt/.pka
@@ -26,11 +26,14 @@ import {eaxDecrypt,eaxEncrypt} from './eax.ts';
 
 export type PktErrorKind='integrity'|'format'|'protected'|'unsupported';
 export class PktError extends Error{kind:PktErrorKind;constructor(msg:string,kind:PktErrorKind){super(msg);this.kind=kind;this.name='PktError';}}
-const NOT_A_FILE='This is not a Packet Tracer file, or it is damaged (its integrity check failed). Packet Tracer can save a network as plain XML, which always imports.';
+const NOT_A_FILE='This is not a Packet Tracer file, or it is damaged, or it comes from a Packet Tracer version this reader does not support (its integrity check failed).';
 
 /** Step 1 of the decode: reverse the bytes, XOR each with its position mask. */
-function unscramble(src:Uint8Array):Uint8Array{const n=src.length,o=new Uint8Array(n);for(let i=0;i<n;i++)o[i]=(src[n-1-i]^((n-i)*n))&0xFF;return o;}
-function scramble(src:Uint8Array):Uint8Array{const n=src.length,o=new Uint8Array(n);for(let i=0;i<n;i++)o[n-1-i]=(src[i]^((n-i)*n))&0xFF;return o;}
+/** The mask of step 1, read literally as the public description gives it: (len − i × len) & 0xFF — confirmed by the
+    EAX tag on a genuine Packet Tracer 8.x file. */
+const s1=(n:number,i:number)=>(n-i*n)&0xFF;
+function unscramble(src:Uint8Array):Uint8Array{const n=src.length,o=new Uint8Array(n);for(let i=0;i<n;i++)o[i]=src[n-1-i]^s1(n,i);return o;}
+function scramble(src:Uint8Array):Uint8Array{const n=src.length,o=new Uint8Array(n);for(let i=0;i<n;i++)o[n-1-i]=src[i]^s1(n,i);return o;}
 /** Step 3: XOR every byte with (len − i). */
 function mask(src:Uint8Array):Uint8Array{const n=src.length,o=new Uint8Array(n);for(let i=0;i<n;i++)o[i]=(src[i]^(n-i))&0xFF;return o;}
 
@@ -86,7 +89,7 @@ export async function decodePkt(bytes:Uint8Array):Promise<DecodedPkt>{
  const m=xml.match(/<\s*(PACKETTRACER[A-Z0-9_]*)/i);
  if(!m)throw new PktError('That file decoded, but it holds no Packet Tracer network.','format');
  const rootTag=m[1].toUpperCase(),activity=/ACTIVITY/.test(rootTag);
- const lock=activityLock(xml);
+ const lock=activityLock(xml,rootTag);
  if(lock)throw new PktError(lock,'protected');
  return {xml,format,rootTag,activity};
 }
@@ -99,8 +102,10 @@ export async function encodePkt(xml:string,o:{format?:PktFormat}={}):Promise<Uin
 }
 
 /** A locked / password-protected activity: we never read or bypass the password, so such a file is refused. */
-export function activityLock(xml:string):string|undefined{
- const pw=/<\s*(PASSWORD|ACTIVITYPASSWORD|WIZARDPASSWORD)[^>]*>\s*([^<\s][^<]*)</i.exec(xml);
+export function activityLock(xml:string,rootTag=''):string|undefined{
+ // Only an activity can be locked. A plain .pkt holds <PASSWORD> elements for device line passwords, which are not locks.
+ if(!/ACTIVITY/.test(rootTag||(xml.match(/<\s*(PACKETTRACER[A-Z0-9_]*)/i)?.[1]??'').toUpperCase()))return undefined;
+ const pw=/<\s*(ACTIVITYPASSWORD|WIZARDPASSWORD|ACTIVITY_PASSWORD|PASSWORD)[^>]*>\s*([^<\s][^<]*)</i.exec(xml);
  const locked=/<\s*(LOCKED|ISLOCKED|PASSWORDPROTECTED)[^>]*>\s*(1|true)\s*</i.exec(xml);
  if(pw||locked)return 'This activity is password-protected. Network Atlas never opens or bypasses an activity password — ask whoever made it for an unlocked copy, or export the network from Packet Tracer as XML.';
  return undefined;

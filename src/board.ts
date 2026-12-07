@@ -116,7 +116,7 @@ export function sanitizeNet(v:unknown):NetConfig|undefined{
  const raw=JSON.stringify(v);if(raw.length>64_000)return;
  const n=JSON.parse(raw) as Record<string,unknown>;
  const okIp=(x:unknown)=>typeof x==='string'&&(IPV4.test(x)||(/^[0-9a-fA-F:.]+$/.test(x)&&x.includes(':')&&x.length<=45)||x==='negotiated'); /* IPv4, IPv6 (v34) or a PPPoE dialer's `ip address negotiated` */
- const scrub=(o:Record<string,unknown>)=>{for(const k of ['ip','mask','gateway','dns','nextHop','prefix','network','routerId','server','net','wildcard'])if(k in o&&!(o[k]&&typeof o[k]==='object')&&!okIp(o[k]))delete o[k];return o;}; // objects under these names (e.g. services.dns) are structures, not addresses
+ const scrub=(o:Record<string,unknown>)=>{for(const k of ['ip','mask','gateway','dns','nextHop','prefix','network','routerId','server','net','wildcard'])if(k in o&&!(o[k]&&typeof o[k]==='object')&&typeof o[k]!=='boolean'&&!okIp(o[k]))delete o[k];return o;}; // objects under these names (e.g. services.dns) are structures, not addresses
  const walk=(x:unknown):unknown=>Array.isArray(x)?x.slice(0,256).map(walk):x&&typeof x==='object'?scrub(Object.fromEntries(Object.entries(x as Record<string,unknown>).slice(0,256).map(([k,val])=>[k,walk(val)]))):typeof x==='string'?x.slice(0,200):x;
  const out=walk(n) as NetConfig;
  // Long text fields (saved startup-config, banners) keep up to 60 KB instead of the 200-char default.

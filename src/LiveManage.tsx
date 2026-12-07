@@ -165,13 +165,15 @@ export function LiveManageDrawer({
  function exec(raw:string,baseSession=session){
   if(!raw.trim())return;
   const prompt=cliPrompt(device,baseSession);
+  const secret=baseSession.confirm==='password'||baseSession.confirm==='conpass'||(baseSession.pending as {stage?:string}|undefined)?.stage==='pass'; /* passwords are not echoed on a console */
   const res=runLiveCli(board,device.id,baseSession,raw,rt);
   if(res.events?.length)onEvents?.(res.events,raw);
   setSession(res.session);
   const st=(res as {stream?:{lines:string[];ms:number}}).stream;
-  if(st){setLog(prev=>(prev+`\n\n${prompt} ${raw}`).slice(-18000));startPlay(st.lines,st.ms);}
-  else setLog(prev=>(prev+`\n\n${prompt} ${raw}\n${res.output}`).slice(-18000));
-  setHistory(h=>[raw,...h.filter(x=>x!==raw)].slice(0,25));
+  const shown=secret?'':raw;
+  if(st){setLog(prev=>(prev+`\n\n${prompt} ${shown}`).slice(-18000));startPlay(st.lines,st.ms);}
+  else setLog(prev=>(prev+`\n\n${prompt} ${shown}\n${res.output}`).slice(-18000));
+  if(!secret)setHistory(h=>[raw,...h.filter(x=>x!==raw)].slice(0,25));
   setHistIdx(-1);
   setCmd('');
   if(res.board!==board)onUpdateBoard(res.board,`Live CLI on ${device.name}: ${raw}`,Boolean(res.trace));

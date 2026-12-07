@@ -1727,3 +1727,10 @@ body :is(.map-card,.dock-inspector,.build-guide,.live-guide,.planner,.path-host,
 .map-card .cfg-tab.cfg-wide>.cfg-nav button[aria-pressed=true]{background:var(--atlas-selected);color:#fff;border-color:var(--atlas-selected)}
 .cfg-tab.cfg-wide>.cfg-pane{padding:10px 12px}
 .srv-services .cfg-grid3{grid-template-columns:repeat(auto-fit,minmax(130px,1fr))}
+.settings-dlg{width:min(520px,94vw);display:flex;flex-direction:column;gap:6px}
+.settings-dlg h5{margin:6px 0 0}
+.settings-notice{border:1px solid #f0b37a;background:#fff8f1;border-radius:9px;padding:10px 12px;font-size:13px;color:#14232b}
+.settings-notice p{margin:0 0 8px}
+.srv-toggle input[role=switch]{width:34px!important;height:20px!important;min-height:0!important;min-width:0!important;padding:0!important;margin:0!important;border:0!important;flex:0 0 34px;border-radius:999px!important}
+.srv-toggle-row{flex-wrap:wrap}.srv-toggle{white-space:nowrap}
+.srv-pane label.srv-toggle,.cfg-form label.srv-toggle,.settings-dlg label.srv-toggle{display:inline-flex!important;flex-direction:row!important;align-items:center!important;gap:8px!important}
