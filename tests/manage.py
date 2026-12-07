@@ -83,6 +83,12 @@ with sync_playwright() as p:
  for it in ['Open CLI','360° view & teardown','Delete']:expect(cm.get_by_role('menuitem',name=it)).to_be_visible()
  page.keyboard.press('Escape')
 
+ # map notes are on the board: adding one saves with the layout and Ctrl+Z removes it again (v33)
+ n0=len(L.board().get('notes') or []);page.mouse.click(1000,640,button='right');page.locator('.context-menu').get_by_role('menuitem',name='Add note here').click();page.wait_for_timeout(400)
+ assert len(L.board().get('notes') or [])==n0+1,L.board().get('notes')
+ page.keyboard.press('Escape');page.keyboard.press('Control+z');page.wait_for_timeout(500)
+ assert len(L.board().get('notes') or [])==n0,'undo did not remove the note'
+ page.keyboard.press('Control+y');page.wait_for_timeout(500);assert len(L.board().get('notes') or [])==n0+1,'redo did not bring the note back'
  page.set_viewport_size({'width':390,'height':844});page.wait_for_timeout(300);assert L.no_hscroll()
  assert not L.errors,L.errors
  b.close()

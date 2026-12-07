@@ -90,6 +90,7 @@ import {hasFacilityPanel} from './dc/devicePower';
 import {ViewCube} from './motion/ViewCube';
 import {rigs} from './motion/camera';
 import {runAnalysisIdle} from './net/idle';
+import type {BoardNote} from './board';
 import type {GuideView} from './liveGuide';
 import {isPdu} from './service';
 import {linkStateOf} from './net/topology';
@@ -130,7 +131,7 @@ import {simulateTraffic,type Flow} from './net/traffic';
 const FLOWS_KEY='network-atlas-flows-v1';
 const loadFlows=():Flow[]=>{try{const v=JSON.parse(localStorage.getItem(FLOWS_KEY)||'[]');return Array.isArray(v)?v.filter(f=>f&&typeof f.id==='string'&&typeof f.src==='string'&&typeof f.dst==='string'&&Number.isFinite(f.rateMbps)).slice(0,80):[];}catch{return [];}};
 import type {NetConfig,SimEvent} from './net/types';
-type MapNote={id:string;x:number;y:number;text:string;view:'network'|'dc'};
+type MapNote=BoardNote;
 const NOTES_KEY='network-atlas-notes-v1';
 const loadNotes=():MapNote[]=>{try{const v=JSON.parse(localStorage.getItem(NOTES_KEY)||'[]');return Array.isArray(v)?v.filter(n=>n&&typeof n.id==='string'&&Number.isFinite(n.x)&&Number.isFinite(n.y)&&typeof n.text==='string').slice(0,200):[];}catch{return [];}};
 import {DeviceCard,PortCard,PanelPreview,libraryGroups,libraryItems,type LibraryItem,type MapFocus} from './MapCards';
@@ -397,8 +398,12 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  const rt=useMemo(()=>createRuntime(),[]);
  const [toolMode,setToolMode]=useState<ToolMode>('select'),[trayOpen,setTrayOpen]=useState(true),[simMode,setSimMode]=useState<'realtime'|'simulation'>('realtime');
  const [pdus,setPdus]=useState<PduRecord[]>([]),[selPdu,setSelPdu]=useState<number|undefined>(),[simEvents,setSimEvents]=useState<SimEvent[]>([]),[simCursor,setSimCursor]=useState(-1),[simPlaying,setSimPlaying]=useState(false);
- const [pduFrom,setPduFrom]=useState(''),[inspectId,setInspectId]=useState(''),[notes,setNotes]=useState<MapNote[]>(loadNotes),[inspTab,setInspTab]=useState<'physical'|'config'|'desktop'|'facility'>('physical');
- useEffect(()=>{try{localStorage.setItem(NOTES_KEY,JSON.stringify(notes));}catch{/* storage full */}},[notes]);
+ const [pduFrom,setPduFrom]=useState(''),[inspectId,setInspectId]=useState(''),[inspTab,setInspTab]=useState<'physical'|'config'|'desktop'|'facility'>('physical');
+ // v33: map notes live on the board, so adding, editing, moving and deleting one goes through undo / redo and saves with
+ // the layout. Notes kept by older builds in their own storage key move onto the board once.
+ const notes=board.notes??[];
+ const setNotes=(f:(v:MapNote[])=>MapNote[])=>setBoard(old=>{const n=f(old.notes??[]);return {...old,notes:n.length?n:undefined};});
+ useEffect(()=>{const old=loadNotes();if(!old.length)return;setBoard(b=>({...b,notes:[...(b.notes??[]),...old.filter(o=>!(b.notes??[]).some(x=>x.id===o.id))]}));try{localStorage.removeItem(NOTES_KEY);}catch{/* private mode */}},[]);
  const pduSeq=useRef(1),tidyNext=useRef(false);
  const [autoCable,setAutoCable]=useState<Endpoint|null|undefined>(undefined);
  const [exState,setExStateRaw]=useState<ExerciseState|null>(loadExerciseState),[guideOpen,setGuideOpen]=useState<boolean>(()=>Boolean(loadExerciseState()?.open));
@@ -1907,8 +1912,11 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
         const ids=[focusDevice?.id,hoverDev].filter(Boolean) as string[];if(!ids.length)return null;
         const list=board.cables.filter(c=>ids.some(id=>c.a.device===id||c.b.device===id)).sort((p,q)=>Number(!(focusDevice&&(p.a.device===focusDevice.id||p.b.device===focusDevice.id)))-Number(!(focusDevice&&(q.a.device===focusDevice.id||q.b.device===focusDevice.id)))).slice(0,16);
         const sc=kScale<.95?Math.min(2.5,1/kScale):kScale>1.5?1.5/kScale:1,h=16*sc;
-        const bodies=board.devices.map(v=>{const [vx,vy]=nodeCoords(v),ps=panelSpec(v),bot=labelPlace.get(v.id)==='bottom';return {x0:vx-ps.w/2-3,x1:vx+ps.w/2+3,y0:vy-ps.h/2-(bot?3:22),y1:vy+ps.h/2+(bot?22:3)};}); /* chassis + its name row (top or bottom) */
-        const placed:{x0:number;x1:number;y0:number;y1:number}[]=[];const free=(b:{x0:number;x1:number;y0:number;y1:number})=>!bodies.some(o=>b.x0<o.x1&&b.x1>o.x0&&b.y0<o.y1&&b.y1>o.y0)&&!placed.some(o=>b.x0<o.x1+4*sc&&b.x1>o.x0-4*sc&&b.y0<o.y1+2*sc&&b.y1>o.y0-2*sc);
+        const nfs=kScale>1.5?11*1.5/kScale:kScale<.95?Math.min(30,11/kScale):11,nsc=kScale>1.5?1.5/kScale:kScale<.95?Math.min(2.7,1/kScale):1;
+        // obstacles: every chassis plus its name row — the real text extent (names can run past a narrow chassis), top or bottom
+        const bodies=board.devices.flatMap(v=>{const [vx,vy]=nodeCoords(v),ps=panelSpec(v),bot=labelPlace.get(v.id)==='bottom',nw=20*nsc+(v.name.length+2)*nfs*.6,x0=vx-ps.w/2;
+         return [{x0:x0-3,x1:vx+ps.w/2+3,y0:vy-ps.h/2-3,y1:vy+ps.h/2+3},bot?{x0:x0-3,x1:x0+nw+3,y0:vy+ps.h/2,y1:vy+ps.h/2+nfs+10}:{x0:x0-3,x1:x0+nw+3,y0:vy-ps.h/2-nfs-10,y1:vy-ps.h/2}];});
+        const placed:{x0:number;x1:number;y0:number;y1:number}[]=[],mg=3*sc;const free=(b:{x0:number;x1:number;y0:number;y1:number})=>!bodies.some(o=>b.x0<o.x1+mg&&b.x1>o.x0-mg&&b.y0<o.y1+mg&&b.y1>o.y0-mg)&&!placed.some(o=>b.x0<o.x1+4*sc&&b.x1>o.x0-4*sc&&b.y0<o.y1+2*sc&&b.y1>o.y0-2*sc);
         return list.map(c=>{const da=at(board,c.a.device),db=at(board,c.b.device);if(!da||!db)return null;const [x1,y1]=portCoords(da,c.a.port),[x2,y2]=portCoords(db,c.b.port),[mx,my]=cableMid(c,x1,y1,x2,y2);
          const lbl=`${cableTitle(c)}${carrier(board,c)?'':' · down'}`,w=(lbl.length*5.8+12)*sc,span=Math.abs(x2-x1);
          const cands:[number,number][]=[[mx,my],...[.25,-.25,.45,-.45].map(f=>[mx+f*span,my] as [number,number]),[mx,my-h*1.1],[mx,my+h*1.1],...[.25,-.25].flatMap(f=>[[mx+f*span,my-h*1.1],[mx+f*span,my+h*1.1]] as [number,number][])];

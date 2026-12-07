@@ -440,7 +440,7 @@ export function createNetRuntime():NetRuntimeX{
   const disc=deliver(c,macStore(c),rec,cli,{src:nic.mac,dst:BCAST,kind:'DHCP',summary:'DHCPDISCOVER',l3:dhcpL('DISCOVER','0.0.0.0','255.255.255.255'),pdu:dpdu('DISCOVER','0.0.0.0','255.255.255.255')}).filter(i=>i.ip&&i.mask&&i.dev.id!==d.id&&!isHostDev(i.dev));
   type Off={server:Device;relay:L3If;pool:NonNullable<NonNullable<Device['net']>['dhcpPools']>[number];serverIp:string};
   let off:Off|undefined;const notes:string[]=[];
-  {const heard=deliver(c,null,null,cli,{src:nic.mac,dst:BCAST,kind:'DHCP',summary:'',l3:[]});const rg=heard.find(i=>i.dev.id!==d.id&&faultOn(c.b,'rogue-dhcp',i.dev.id));
+  if((c.b as {netFaults?:{cause:string}[]}).netFaults?.some(f=>f.cause==='rogue-dhcp')){const heard=deliver(c,null,null,cli,{src:nic.mac,dst:BCAST,kind:'DHCP',summary:'',l3:[]}); /* second flood only to find an injected rogue server */const rg=heard.find(i=>i.dev.id!==d.id&&faultOn(c.b,'rogue-dhcp',i.dev.id));
    if(rg){const rip=rg.ip&&rg.ip!=='0.0.0.0'?rg.ip:'192.168.0.1';off={server:rg.dev,relay:{...rg,ip:rip},pool:{name:'ROGUE',network:'192.168.0.0',mask:'255.255.255.0',gateway:'192.168.0.1',dns:'192.168.0.1'} as never,serverIp:rip};}}
   for(const r of off?[]:disc.sort((x,y)=>x.key<y.key?-1:1)){
    const pool=(r.dev.net?.dhcpPools??[]).find(p=>isIp(p.network)&&isIp(p.mask)&&p.mask===r.mask&&netOf(r.ip!,r.mask!)===netOf(p.network,p.mask));
