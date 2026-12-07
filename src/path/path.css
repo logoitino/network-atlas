@@ -149,3 +149,4 @@
 .pi-computing{position:absolute;right:46px;top:14px;margin:0;font:500 11.5px system-ui,sans-serif;color:#5e6e76;padding:1px 8px;border-radius:999px;background:#eef2f4;animation:pi-pulse 1.2s ease-in-out infinite}
 @keyframes pi-pulse{50%{opacity:.55}}
 @media (prefers-reduced-motion:reduce){.pi-computing{animation:none}}
+.pi{position:relative}

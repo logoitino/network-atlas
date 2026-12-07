@@ -192,7 +192,7 @@ export default function PathInspector({engine,board,rt,fromId,onChange,onFocus,o
   const go=(n:number)=>{engine.update(board);engine.pathReport(src,toId,opts).then(r=>{if(!alive)return;if(r){setRemote({key,r:r.value});setPending(false);}else if(n>0)go(n-1);else setPending(false);}).catch(()=>{if(alive)setPending(false);});};
   go(4);return()=>{alive=false;};},[engine,board,src,toId,encap]); // eslint-disable-line react-hooks/exhaustive-deps
  const report:PathReportResult|ReturnType<typeof pathReport>|undefined=engine?remote?.r:local;
- const elsewhere=report?('elsewhere' in report?(report as PathReportResult).elsewhere:faultsOffPath(board,report.hops.map(h=>h.deviceId),report.hops.flatMap(h=>h.link?.cableId?[h.link.cableId]:[]))):[];
+ const elsewhere=report?('elsewhere' in report?(report as PathReportResult).elsewhere:faultsOffPath(board,report.hops.map(h=>h.deviceId),report.hops.flatMap(h=>h.link?.cableId?[h.link.cableId]:[]))):0;
  const inet=internetNode(board);
  const opt=(d:Device)=><option key={d.id} value={d.id}>{d.name} · {ROLE_STYLE[deviceRole(d,board)].label}</option>;
  const fix=(s:Suggestion)=>{if(!s.fix)return;const r=applyFix(board,s.fix);if('error' in r)onChange(board,r.error);else onChange(r.board,r.msg);};
