@@ -6,10 +6,12 @@ import type {NetRuntime,SimEvent} from './net/types';
 import {useEffect,useMemo,useRef,useState} from 'react';
 import {at,carrier,medium,ports,type Board,type Device} from './board';
 import {deviceOnline,hasDualPsu,portOptic,psuPair,transceivers,type OpticKind} from './hardware';
-import {autocompleteCli,cliName,cliPrompt,consoleBanner,consoleStartCli,initialCli,runLiveCli,explainCommand,nextCommands,completions,highlightCli,type Completion,type CliSession} from './manage';
+import {cliName,cliPrompt,consoleBanner,consoleStartCli,initialCli,runLiveCli,explainCommand,nextCommands,completions,highlightCli,type Completion,type CliSession} from './manage';
 import {poeBudget} from './portTelemetry';
 import {portProfile,type Hop} from './switching';
 import {deviceModelLabel} from './references';
+import {appendLog,splitPaste,paginate,pagerKey,tabStep,CliLog,quickCommands,type Pager,type TabState} from './ui/cliKit';
+import {flavorOf} from './cli/common';
 
 export type HoverAnchor={id:string;x:number;y:number;topEdge:number;bottomEdge:number};
 
@@ -126,7 +128,9 @@ export function LiveManageDrawer({
  const [cmd,setCmd]=useState('');
  const [sugOpen,setSugOpen]=useState(false),[sugIdx,setSugIdx]=useState(0);
  const sugs=useMemo<Completion[]>(()=>{if(!sugOpen||!cmd)return [];try{return completions(device,session,cmd,board).filter(c=>c.word!=='<cr>');}catch{return [];}},[sugOpen,cmd,device,session,board]);
- const acceptSug=(c?:Completion)=>{if(!c)return;setCmd(cur=>{const lead=/\s$/.test(cur)?cur:cur.replace(/\S+$/,'');return lead+c.insert+(/^</.test(c.insert)?'':' ');});setSugIdx(0);inRef.current?.focus();};
+ /* a completion's insert is the whole line with only the last token replaced (assist.ts) — never prepend the lead again */
+ const acceptSug=(c?:Completion)=>{if(!c||!c.word)return;setCmd(c.insert.replace(/ {2,}$/,' '));setSugIdx(0);inRef.current?.focus();};
+ const [pager,setPager]=useState<Pager|null>(null),tabSt=useRef<TabState>(null),[pasteOpen,setPasteOpen]=useState(false),[pasteText,setPasteText]=useState('');
  const [history,setHistory]=useState<string[]>([]);
  const [histIdx,setHistIdx]=useState(-1);
  const [activePort,setActivePort]=useState<string>(ports(device)[0]||'Cu1');
@@ -134,8 +138,8 @@ export function LiveManageDrawer({
  const outRef=useRef<HTMLPreElement>(null),inRef=useRef<HTMLInputElement>(null);
  /* console playback (boot after `reload`): lines appear over sim time; any key or Skip finishes it */
  const play=useRef<{rest:string[];timer?:number}|null>(null);const [booting,setBooting]=useState(false);
- const finishPlay=()=>{const p=play.current;if(!p)return;if(p.timer)window.clearTimeout(p.timer);if(p.rest.length)setLog(prev=>(prev+'\n'+p.rest.join('\n')).slice(-18000));play.current=null;setBooting(false);window.setTimeout(()=>inRef.current?.focus(),0);};
- const startPlay=(lines:string[],ms:number)=>{play.current={rest:[...lines]};setBooting(true);const tick=()=>{const p=play.current;if(!p)return;const n=Math.max(1,Math.ceil(p.rest.length/40));const chunk=p.rest.splice(0,n);setLog(prev=>(prev+'\n'+chunk.join('\n')).slice(-18000));if(!p.rest.length){finishPlay();return;}p.timer=window.setTimeout(tick,ms*n);};play.current.timer=window.setTimeout(tick,ms);};
+ const finishPlay=()=>{const p=play.current;if(!p)return;if(p.timer)window.clearTimeout(p.timer);if(p.rest.length)setLog(prev=>appendLog(prev,'\n'+p.rest.join('\n')));play.current=null;setBooting(false);window.setTimeout(()=>inRef.current?.focus(),0);};
+ const startPlay=(lines:string[],ms:number)=>{play.current={rest:[...lines]};setBooting(true);const tick=()=>{const p=play.current;if(!p)return;const n=Math.max(1,Math.ceil(p.rest.length/40));const chunk=p.rest.splice(0,n);setLog(prev=>appendLog(prev,'\n'+chunk.join('\n')));if(!p.rest.length){finishPlay();return;}p.timer=window.setTimeout(tick,ms*n);};play.current.timer=window.setTimeout(tick,ms);};
  useEffect(()=>()=>{if(play.current?.timer)window.clearTimeout(play.current.timer);},[]);
 
  useEffect(()=>{
@@ -145,10 +149,11 @@ export function LiveManageDrawer({
  },[device.id]);
 
  useEffect(()=>{if(outRef.current)outRef.current.scrollTop=outRef.current.scrollHeight;},[log]);
+ useEffect(()=>{const h=window.setTimeout(()=>inRef.current?.focus({preventScroll:true}),0);return()=>window.clearTimeout(h);},[device.id]); /* keyboard focus in the command box when the console opens */
  // Like a console session with logging on: new syslog lines appear as the network changes.
  const seenLogs=useRef<{dev:string;last:string}>({dev:'',last:''});
  useEffect(()=>{const l=rt?.logs?.(board,device.id)??[];const seen=seenLogs.current,last=l[l.length-1]??'';
-  if(seen.dev===device.id&&last&&last!==seen.last){const i=seen.last?l.lastIndexOf(seen.last):-1;const fresh=l.slice(i+1).filter(x=>!/SYS-5-CONFIG_I/.test(x));if(fresh.length)setLog(prev=>(prev+'\n'+fresh.join('\n')).slice(-18000));}
+  if(seen.dev===device.id&&last&&last!==seen.last){const i=seen.last?l.lastIndexOf(seen.last):-1;const fresh=l.slice(i+1).filter(x=>!/SYS-5-CONFIG_I/.test(x));if(fresh.length)setLog(prev=>appendLog(prev,'\n'+fresh.join('\n')));}
   seenLogs.current={dev:device.id,last};},[board,device.id]);
  // Suggested commands from the live guide run here, one after another, exactly as if typed.
  const lastQueued=useRef(0);
@@ -157,27 +162,38 @@ export function LiveManageDrawer({
   // Batches run from privileged EXEC (an implicit `enable`), like pasting after logging in.
   let b=board,sess=initialCli,out='',trace:ReturnType<typeof runLiveCli>['trace'];
   for(const line of queued.lines){const pr=cliPrompt(device,sess),res=runLiveCli(b,device.id,sess,line,rt);if(res.events?.length)onEvents?.(res.events,line);out+=`\n\n${pr} ${line}\n${res.output}`;b=res.board;sess=res.session;if(res.trace)trace=res.trace;}
-  setSession(sess);setLog(prev=>(prev+out).slice(-18000));setHistory(h=>[...queued.lines.slice().reverse(),...h].slice(0,25));
+  setSession(sess);setLog(prev=>appendLog(prev,out));setHistory(h=>[...queued.lines.slice().reverse(),...h].slice(0,25));
   if(b!==board){const key=queued.lines.filter(l=>!/^(configure terminal|conf t|end|exit|enable|write memory)$/i.test(l.trim())&&!l.startsWith(' '));const ifs=key.filter(l=>/^interface /i.test(l)).map(l=>l.replace(/^interface\s+/i,'').replace(/GigabitEthernet/,'Gi').replace(/TenGigabitEthernet/,'Te'));const what=ifs.length?`${ifs.length>3?`${ifs.slice(0,3).join(', ')} +${ifs.length-3}`:ifs.join(', ')}: ${queued.lines.filter(l=>l.startsWith(' ')).map(l=>l.trim()).filter((v,i,a)=>a.indexOf(v)===i).slice(0,2).join('; ')}`:key.slice(0,2).join('; ');onUpdateBoard(b,`${device.name}: ${what||`${queued.lines.length} commands`}`,Boolean(trace));}
   if(trace)onTraceResult(trace.links,trace.hops,trace.message);
  },[queued?.id]);
 
+ /** several lines at once (a paste or the paste area): each runs in the session the previous one left, with its own echo and output;
+     an error doesn't stop the rest — like pasting into a terminal */
+ function execLines(lines:string[]){let b=board,sess=session,out='',errs=0,trace:ReturnType<typeof runLiveCli>['trace'];const hist:string[]=[];
+  for(const line of lines){const pr=cliPrompt(device,sess);const secret=sess.confirm==='password'||sess.confirm==='conpass'||(sess.pending as {stage?:string}|undefined)?.stage==='pass';const res=runLiveCli(b,device.id,sess,line,rt);if(res.events?.length)onEvents?.(res.events,line);
+   const st=(res as {stream?:{lines:string[]}}).stream;const body=st?st.lines.join('\n'):res.output;
+   if(/% ?(Invalid|Incomplete|Unknown|Ambiguous)|syntax error|Unknown command|^Error:/im.test(body))errs++;
+   out+=`\n${pr} ${secret?'':line}${body?`\n${body}`:''}`;b=res.board;sess=res.session;if(res.trace)trace=res.trace;if(!secret&&line.trim())hist.unshift(line);}
+  setSession(sess);setPager(null);setLog(prev=>appendLog(prev,'\n'+out));setHistory(h=>[...hist,...h].slice(0,50));setHistIdx(-1);tabSt.current=null;
+  if(b!==board)onUpdateBoard(b,`Live CLI on ${device.name}: pasted ${lines.length} line${lines.length===1?'':'s'}${errs?` (${errs} with errors)`:''}`,Boolean(trace));if(trace)onTraceResult(trace.links,trace.hops,trace.message);
+  window.setTimeout(()=>inRef.current?.focus({preventScroll:true}),0);}
  function exec(raw:string,baseSession=session){
-  if(!raw.trim())return;
-  const prompt=cliPrompt(device,baseSession);
+  if(!raw.trim()&&!baseSession.confirm&&!baseSession.setup&&!baseSession.pending){setLog(prev=>appendLog(prev,`\n${cliPrompt(device,baseSession)}`));return;} /* Enter on an empty line: a fresh prompt; at a [confirm]/[default] prompt it answers it */
+  const prompt=cliPrompt(device,baseSession);tabSt.current=null;
   const secret=baseSession.confirm==='password'||baseSession.confirm==='conpass'||(baseSession.pending as {stage?:string}|undefined)?.stage==='pass'; /* passwords are not echoed on a console */
   const res=runLiveCli(board,device.id,baseSession,raw,rt);
   if(res.events?.length)onEvents?.(res.events,raw);
   setSession(res.session);
   const st=(res as {stream?:{lines:string[];ms:number}}).stream;
   const shown=secret?'':raw;
-  if(st){setLog(prev=>(prev+`\n\n${prompt} ${shown}`).slice(-18000));startPlay(st.lines,st.ms);}
-  else setLog(prev=>(prev+`\n\n${prompt} ${shown}\n${res.output}`).slice(-18000));
-  if(!secret)setHistory(h=>[raw,...h.filter(x=>x!==raw)].slice(0,25));
+  if(st){setLog(prev=>appendLog(prev,`\n\n${prompt} ${shown}`));startPlay(st.lines,st.ms);}
+  else{const pg=paginate(res.output,res.session);setLog(prev=>appendLog(prev,`\n\n${prompt} ${shown}${pg.shown?`\n${pg.shown}`:''}`));setPager(pg.pager);} // --More-- paging (terminal length)
+  if(!secret&&raw.trim())setHistory(h=>[raw,...h.filter(x=>x!==raw)].slice(0,25));
   setHistIdx(-1);
   setCmd('');
   if(res.board!==board)onUpdateBoard(res.board,`Live CLI on ${device.name}: ${raw}`,Boolean(res.trace));
   if(res.trace)onTraceResult(res.trace.links,res.trace.hops,res.trace.message);
+  window.setTimeout(()=>inRef.current?.focus({preventScroll:true}),0); // stay in the command box after every command (chips included)
  }
 
  const online=deviceOnline(device);
@@ -232,37 +248,34 @@ export function LiveManageDrawer({
   </div>
 
   <div className="live-cli-chips scroll-menu" role="group" aria-label="Quick diagnostic commands">
-   <button onClick={()=>exec('show interfaces status',initialCli)}>Interfaces</button>
-   {selectedPortValid&&<button onClick={()=>exec(`show interfaces ${cliName(device,selectedPortValid)}`,initialCli)}>{cliName(device,selectedPortValid)} detail</button>}
-   {selectedPortValid&&medium(selectedPortValid)==='fiber'&&<button onClick={()=>exec(`show interfaces ${cliName(device,selectedPortValid)} transceiver detail`,initialCli)}>{cliName(device,selectedPortValid)} DOM</button>}
-   {poeBudget(device)&&<button onClick={()=>exec('show power inline',initialCli)}>PoE</button>}
-   {device.kind==='switch'&&<button onClick={()=>exec('show mac address-table',initialCli)}>MAC table</button>}
-   <button onClick={()=>exec('show interfaces transceiver',initialCli)}>Optics DOM</button>
-   <button onClick={()=>exec('show lldp neighbors',initialCli)}>LLDP Neighbors</button>
-   <button onClick={()=>exec('show vlan brief',initialCli)}>VLANs</button>
-   <button onClick={()=>exec('show environment',initialCli)}>Power &amp; Temp</button>
-   {vendorOf(device)==='ios'&&device.kind==='switch'&&<button onClick={()=>exec('show stack',initialCli)}>Stack</button>}
-   {peers[0]&&<button onClick={()=>exec(`ping ${peers[0].name}`,initialCli)}>Ping {peers[0].name}</button>}
+   {quickCommands(device,selectedPortValid?cliName(device,selectedPortValid):undefined).map(q=><button key={q.label} title={q.cmd} onClick={()=>exec(q.cmd,['ios','nxos','eos'].includes(flavorOf(device))?initialCli:session)}>{q.label}</button>)}
+   {poeBudget(device)&&flavorOf(device)==='ios'&&<button title="show power inline" onClick={()=>exec('show power inline',initialCli)}>PoE</button>}
+   {peers[0]&&!['ap','unifi','meraki','webui','none'].includes(flavorOf(device))&&<button title={`ping ${peers[0].name}`} onClick={()=>exec(`ping ${peers[0].name}`,['ios','nxos','eos'].includes(flavorOf(device))?initialCli:session)}>Ping {peers[0].name}</button>}
+   <button type="button" className="cli-paste-btn" aria-expanded={pasteOpen} onClick={()=>setPasteOpen(v=>!v)}>Paste config…</button>
   </div>
+  {pasteOpen&&<div className="cli-paste-area"><textarea aria-label="Paste commands, one per line" value={pasteText} onChange={e=>setPasteText(e.target.value)} placeholder={'configure terminal\nhostname R1\ninterface Gi0/0/1\n description uplink\nend'} rows={6} spellCheck={false}/>
+   <div className="lg-actions"><span className="fine">{pasteText.split(/\r?\n/).filter(l=>l.trim()).length} lines · each runs in order, like pasting into a terminal</span><button type="button" onClick={()=>{setPasteOpen(false);setPasteText('');}}>Cancel</button><button type="button" className="primary" disabled={!pasteText.trim()} onClick={()=>{execLines(pasteText.replace(/\r\n?/g,'\n').replace(/\n+$/,'').split('\n'));setPasteText('');setPasteOpen(false);}}>Run lines</button></div></div>}
 
-  <pre ref={outRef} className="live-cli-log" role="log" aria-label="Live console output">{log.split('\n').map((ln,i)=><span key={i} className="hl-line">{(()=>{try{return highlightCli(ln,vendorOf(device)).map((sg,k)=><span key={k} className={`hl-${sg.cls}`}>{sg.text}</span>);}catch{return ln;}})()}{'\n'}</span>)}</pre>
+  <CliLog preRef={outRef} className="live-cli-log" label="Live console output" text={pager?log+'\n --More-- ':log} renderLine={ln=>{try{return highlightCli(ln,vendorOf(device)).map((sg,k)=><span key={k} className={`hl-${sg.cls}`}>{sg.text}</span>);}catch{return ln;}}}/>
   <form className="live-cli-form" onSubmit={e=>{e.preventDefault();setSugOpen(false);exec(cmd);}}>
    {sugOpen&&cmd.length>0&&sugs.length>0&&<ul className="cli-sugs" role="listbox" aria-label="Command suggestions">{sugs.slice(0,8).map((c,i)=><li key={c.word+i} role="option" aria-selected={i===sugIdx} className={i===sugIdx?'on':''} onMouseDown={ev=>{ev.preventDefault();acceptSug(c);}}><b className={`k-${c.kind}`}>{c.word}</b><span>{c.help}</span></li>)}<li className="cli-sugs-foot">↑↓ choose · Tab accept · Esc close</li></ul>}
    {booting&&<button type="button" className="cli-skip" onClick={finishPlay} title="Show the rest of the boot output now">Booting… skip ⏭</button>}
-   <label htmlFor="live-cli-input">{booting?'':cliPrompt(device,session)}</label>
+   <label htmlFor="live-cli-input">{booting?'':pager?'--More--':cliPrompt(device,session)}</label>
    <input
     ref={inRef}
     id="live-cli-input"
     value={cmd}
-    onChange={e=>{setCmd(e.target.value);setSugOpen(true);setSugIdx(0);}}
+    onChange={e=>{if(pager)return;setCmd(e.target.value);setSugOpen(true);setSugIdx(0);tabSt.current=null;}}
     onBlur={()=>window.setTimeout(()=>setSugOpen(false),150)}
+    onPaste={e=>{const sp=splitPaste(cmd,e.clipboardData.getData('text'));if(!sp)return;e.preventDefault();setSugOpen(false);execLines(sp.lines);setCmd(sp.rest);}}
     onKeyDown={e=>{
      if(play.current){e.preventDefault();finishPlay();return;}
+     if(pager){e.preventDefault();const k=e.key===' '||e.key==='Enter'?e.key:'q';const r=pagerKey(pager,k,session);if(r.add)setLog(prev=>appendLog(prev,r.add));setPager(r.pager);return;}
      const open=sugOpen&&sugs.length>0&&cmd.length>0;
      if(open&&(e.key==='ArrowDown'||e.key==='ArrowUp')){e.preventDefault();setSugIdx(i=>(i+(e.key==='ArrowDown'?1:-1)+sugs.length)%sugs.length);return;}
-     if(e.key==='Tab'&&open){e.preventDefault();acceptSug(sugs[sugIdx]);return;}
+     if(e.key==='Tab'&&open&&sugIdx>0){e.preventDefault();acceptSug(sugs[sugIdx]);return;} // a suggestion picked with the arrows
      if(e.key==='Escape'&&open){e.preventDefault();e.stopPropagation();setSugOpen(false);return;}
-     if(e.key==='Tab'){e.preventDefault();setCmd(c=>autocompleteCli(device,session,c));}
+     if(e.key==='Tab'){e.preventDefault();const r=tabStep(device,session,cmd,board,tabSt.current);tabSt.current=r.state;setCmd(r.cmd);if(r.list){const pr=cliPrompt(device,session);setLog(prev=>appendLog(prev,`\n\n${pr} ${cmd}\n${r.list!.join('  ')}`));}setSugOpen(false);}
      else if(e.key==='ArrowUp'&&history.length){e.preventDefault();const n=Math.min(history.length-1,histIdx+1);setHistIdx(n);setCmd(history[n]);}
      else if(e.key==='ArrowDown'){e.preventDefault();const n=histIdx-1;setHistIdx(n);setCmd(n>=0?history[n]:'');}
      else if(e.key==='Escape'){e.stopPropagation();onClose();}
@@ -271,7 +284,7 @@ export function LiveManageDrawer({
     spellCheck={false}
     placeholder="Type a command (? for help)" title={`? for help · Tab completes · conf t · int ${cliName(device,ports(device)[0]||'Cu1')} · sh ip int br · ping <ip>`}
    />
-   <button type="button" className="cli-explain-btn" title="Explain this command in plain English" onClick={()=>{const line=cmd.trim()||history[0]||'';if(line)setLog(prev=>(prev+`\n\n# ${line}\n# ${explainCommand(device,line).replace(/\n/g,'\n# ')}`).slice(-18000));}}>Explain</button>
+   <button type="button" className="cli-explain-btn" title="Explain this command in plain English" onClick={()=>{const line=cmd.trim()||history[0]||'';if(line)setLog(prev=>appendLog(prev,`\n\n# ${line}\n# ${explainCommand(device,line).replace(/\n/g,'\n# ')}`));}}>Explain</button>
    <button type="submit">Execute</button>
   </form>
   {(()=>{let nx:{cmd:string;why:string}[]=[];try{nx=nextCommands(board,device.id,session);}catch{nx=[];}return nx.length>0&&<div className="cli-next" role="group" aria-label="Suggested next commands"><span>Next:</span>{nx.map(n=><button key={n.cmd} title={n.why} onClick={()=>{setCmd(n.cmd.replace(/…$/,''));inRef.current?.focus();}}>{n.cmd}</button>)}</div>;})()}

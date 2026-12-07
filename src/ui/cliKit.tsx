@@ -1,0 +1,72 @@
+/* v35: terminal behaviour shared by the inspector CLI (LiveManage) and the dock Console —
+   blank-line Enter, multi-line paste, Tab completion that replaces only the last token (cycle / list),
+   `--More--` paging driven by `terminal length`, a 5000-line log with windowed rendering, and per-flavor quick commands. */
+import {useEffect,useLayoutEffect,useRef,useState,type ReactNode} from 'react';
+import type {Board,Device} from '../board';
+import {completions,autocompleteCli,type CliSession,type Completion} from '../manage';
+
+export const LOG_LINES=5000;
+/** Append text to a console log, keeping the newest LOG_LINES lines. */
+export function appendLog(prev:string,add:string):string{
+ const s=prev+add;let n=0,i=s.length;while(i>0&&n<LOG_LINES){i=s.lastIndexOf('\n',i-1);if(i<0)break;n++;}
+ return n>=LOG_LINES&&i>0?s.slice(i+1):s;
+}
+
+/** A paste: every complete line runs in order; a trailing fragment (no newline after it) stays in the input — like a terminal. */
+export function splitPaste(current:string,text:string):{lines:string[];rest:string}|null{
+ const t=text.replace(/\r\n?/g,'\n');if(!t.includes('\n'))return null;
+ const parts=(current+t).split('\n');const rest=parts.pop()??'';
+ return {lines:parts.map(l=>l.replace(/\s+$/,'')),rest};
+}
+
+/** --More-- paging. `terminal length 0` (or a session without a page length on a non-IOS-like flavor) shows everything. */
+export function pageSize(s:CliSession):number{const n=s.termLen??24;return n<=0?0:Math.max(2,n-1);}
+export type Pager={rest:string[]};
+export function paginate(output:string,s:CliSession):{shown:string;pager:Pager|null}{
+ const n=pageSize(s);if(!n)return {shown:output,pager:null};const lines=output.split('\n');
+ if(lines.length<=n+1)return {shown:output,pager:null};
+ return {shown:lines.slice(0,n).join('\n'),pager:{rest:lines.slice(n)}};
+}
+/** Key at a --More-- prompt: space → next page, Enter → next line, q / anything else → quit. */
+export function pagerKey(p:Pager,key:string,s:CliSession):{add:string;pager:Pager|null}{
+ if(key===' '){const n=pageSize(s)||22;const chunk=p.rest.slice(0,n),rest=p.rest.slice(n);return {add:'\n'+chunk.join('\n'),pager:rest.length?{rest}:null};}
+ if(key==='Enter'){const [first,...rest]=p.rest;return {add:'\n'+(first??''),pager:rest.length?{rest}:null};}
+ return {add:'',pager:null};
+}
+
+/** Tab completion state: the base line the cycle started from, the candidates and where the cycle is. */
+export type TabState={base:string;cands:Completion[];idx:number;t:number;listed:boolean}|null;
+const lastTok=(s:string)=>/\s$/.test(s)||!s?'':s.match(/\S+$/)![0];
+const lcp=(xs:string[])=>{if(!xs.length)return '';let p=xs[0];for(const x of xs)while(!x.toLowerCase().startsWith(p.toLowerCase()))p=p.slice(0,-1);return p;};
+/** One Tab press. Replaces only the token under the cursor; a repeated Tab cycles; a quick second Tab also lists candidates. */
+export function tabStep(d:Device,s:CliSession,cmd:string,board:Board|undefined,st:TabState):{cmd:string;list?:string[];state:TabState}{
+ const now=Date.now();
+ // continuing a cycle: the line is still the one the last Tab produced
+ if(st&&st.cands.length>1&&(cmd===st.cands[st.idx]?.insert||cmd===st.base)){
+  const idx=(cmd===st.base?st.idx:st.idx+1)%st.cands.length;const list=!st.listed&&now-st.t<600?st.cands.map(c=>c.word):undefined;
+  return {cmd:st.cands[idx].insert,list,state:{...st,idx,t:now,listed:st.listed||Boolean(list)}};}
+ let cands:Completion[]=[];try{cands=completions(d,s,cmd,board).filter(c=>c.word&&c.word!=='<cr>'&&!c.word.startsWith('<'));}catch{cands=[];}
+ if(!cands.length){ // flavors without structured completions: the engine's own one-shot completion, applied to the last token only
+  let out=cmd;try{out=autocompleteCli(d,s,cmd);}catch{out=cmd;}
+  const lead=cmd.replace(/\S+$/,'');if(out!==cmd&&!out.startsWith(lead))out=lead+lastTok(out);
+  return {cmd:out.replace(/ {2,}$/,' '),state:null};}
+ if(cands.length===1)return {cmd:cands[0].insert.replace(/ {2,}$/,' '),state:null};
+ const w=lastTok(cmd),pre=lcp(cands.map(c=>c.word));
+ if(pre.length>w.length){const lead=cmd.slice(0,cmd.length-w.length);return {cmd:lead+pre,state:{base:lead+pre,cands,idx:0,t:now,listed:false}};}
+ return {cmd:cands[0].insert,state:{base:cmd,cands,idx:0,t:now,listed:false}};
+}
+
+/** Log output with windowed rendering: the newest lines render; scrolling to the top reveals earlier ones in chunks. */
+export function CliLog({text,className,label,renderLine,preRef}:{text:string;className?:string;label:string;renderLine?:(ln:string)=>ReactNode;preRef?:React.RefObject<HTMLPreElement|null>}){
+ const own=useRef<HTMLPreElement>(null),ref=preRef??own;const lines=text.split('\n');const [win,setWin]=useState(400);
+ const shown=lines.slice(-win),hidden=lines.length-shown.length;const keep=useRef<number|null>(null);const stick=useRef(true);
+ useLayoutEffect(()=>{const el=ref.current;if(!el)return;if(keep.current!==null){el.scrollTop=el.scrollHeight-keep.current;keep.current=null;}else if(stick.current)el.scrollTop=el.scrollHeight;},[text,win,ref]);
+ return <pre ref={ref} className={className} role="log" aria-label={label} onScroll={e=>{const el=e.currentTarget;stick.current=el.scrollHeight-el.scrollTop-el.clientHeight<24;if(el.scrollTop<30&&hidden>0){keep.current=el.scrollHeight-el.scrollTop;setWin(w=>w+400);}}}>
+  {hidden>0&&<span className="cli-more-above">… {hidden.toLocaleString()} earlier line{hidden===1?'':'s'} — scroll up to show{'\n'}</span>}
+  {shown.map((ln,i)=><span key={hidden+i} className="hl-line">{renderLine?renderLine(ln):ln}{'\n'}</span>)}
+ </pre>;
+}
+
+export {quickCommands} from './quickCommands';
+/** Hook: focus an input when it mounts or the key changes (device switch, tab opens). */
+export function useFocusOn(ref:React.RefObject<HTMLInputElement|HTMLTextAreaElement|null>,key:unknown){useEffect(()=>{const h=window.setTimeout(()=>ref.current?.focus({preventScroll:true}),0);return()=>window.clearTimeout(h);},[key,ref]);}

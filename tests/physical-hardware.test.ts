@@ -10,7 +10,7 @@ test('named models are printable and new switches default to Catalyst 9300-48P',
 });
 test('reference switch faceplates expose exactly their catalog port counts and real name ranges',()=>{
  const nexus=physicalPortPositions({kind:'switch',reference:'nexus-93180yc-fx3'});assert.equal(nexus.length,54);assert.equal(nexus.filter(x=>x.label.startsWith('Ethernet1/')).length,54);assert.equal(nexus.find(x=>x.slot==='Fo1')?.label,'Ethernet1/49');assert.equal(nexus.find(x=>x.slot==='Fo2')?.label,'Ethernet1/50');
- const juniper=physicalPortPositions({kind:'switch',reference:'qfx5120-48y'});assert.equal(juniper.length,56);assert.equal(juniper.find(x=>x.slot==='Fo1')?.label,'QSFP uplink cage 1 · numbering to verify');
+ const juniper=physicalPortPositions({kind:'switch',reference:'qfx5120-48y'});assert.equal(juniper.length,56);assert.equal(juniper.find(x=>x.slot==='Fo1')?.label,'et-0/0/48 · QSFP28 uplink cage 1');
  const aruba=physicalPortPositions({kind:'switch',reference:'cx-8325-jl625a'});assert.equal(aruba.length,56);assert.equal(aruba.find(x=>x.slot==='Fo2')?.label,'1/1/50');
 });
 test('C9300 access jacks, optional uplinks and connector categories are distinct',()=>{

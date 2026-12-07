@@ -1757,3 +1757,9 @@ body :is(.map-card,.dock-inspector,.build-guide,.live-guide,.planner,.path-host,
 .bottom-dock .bd-tabs [role=tab]{background:none!important;box-shadow:none!important}
 .bottom-dock .bd-tabs [role=tab][aria-selected=true]{color:#0b5f45!important}
 .bottom-dock .fine{color:#4a5d66}
+/* v35 CLI: windowed log, --More--, paste area */
+.dock-console .dc-log{flex:1;min-height:0;margin:0;overflow:auto;padding:6px 8px;background:#0f1c22;color:#c8f3e2;border-radius:7px;font:12px/1.4 ui-monospace,monospace;white-space:pre-wrap}
+.cli-more-above{color:#8fb3c0;font-style:italic}
+.cli-paste-area{display:flex;flex-direction:column;gap:6px;margin:6px 0;padding:8px;border:1px solid #d3dee3;border-radius:7px;background:#f7fafb}
+.cli-paste-area textarea{width:100%;box-sizing:border-box;font:12px/1.4 ui-monospace,monospace;resize:vertical;min-height:96px;padding:6px 8px;border:1px solid #c7d2d8;border-radius:7px}
+.cli-paste-area .lg-actions{display:flex;align-items:center;gap:6px}.cli-paste-area .lg-actions .fine{flex:1}

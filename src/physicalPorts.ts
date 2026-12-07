@@ -15,8 +15,8 @@ export function physicalPortPositions(d:D):PhysicalPort[]{
  if(d.kind==='switch'){
   const model=d.reference;
   if(model==='qfx5120-48y'){
-   for(let i=1;i<=48;i++)add(`SFP28 access port ${i} · CLI name to verify`,'SFP28',i,-3.91+((i-1)%24)*.266,i<=24?.17:-.17,'SFP28',i<=4?`Cu${i}`:undefined);
-   for(let i=1;i<=8;i++)add(`QSFP uplink cage ${i} · numbering to verify`,'QSFP28',i,2.98+Math.floor((i-1)/2)*.478,i%2?.17:-.17,'QSFP28',i<=2?`Fo${i}`:undefined);
+   for(let i=1;i<=48;i++)add(`xe-0/0/${i-1} · SFP28 access port ${i}`,'SFP28',i,-3.91+((i-1)%24)*.266,i<=24?.17:-.17,'SFP28',i<=4?`Cu${i}`:undefined);
+   for(let i=1;i<=8;i++)add(`et-0/0/${i+47} · QSFP28 uplink cage ${i}`,'QSFP28',i,2.98+Math.floor((i-1)/2)*.478,i%2?.17:-.17,'QSFP28',i<=2?`Fo${i}`:undefined);
    return p;
   }
   if(model==='cx-8325-jl625a'){
@@ -54,9 +54,9 @@ export function physicalPortPositions(d:D):PhysicalPort[]{
   return p;
  }
  if(d.kind==='firewall'){
-  for(let i=1;i<=8;i++)add(`RJ-45 data port ${i} · Ethernet1/${i}`,'SFP28',i,-4.1+((i-1)%4)*.62,i<=4?.16:-.16,'RJ45',i<=2?`Cu${i}`:undefined);
-  for(let i=1;i<=4;i++)add(`1 Gb/s SFP data port ${i} · Ethernet1/${i+8}`,'QSFP28',i,1.1+((i-1)%2)*.62,i<=2?.16:-.16,'SFP',i===1?'Fo1':undefined);
-  add('Dedicated management Ethernet · Management1/1','SFP28',0,3.7,.16,'management');add('RJ-45 console','SFP28',0,3.7,-.16,'RJ45');
+  for(let i=1;i<=8;i++)add(`Ethernet1/${i} · RJ-45 data port ${i}`,'SFP28',i,-4.1+((i-1)%4)*.62,i<=4?.16:-.16,'RJ45',i<=2?`Cu${i}`:undefined);
+  for(let i=1;i<=4;i++)add(`Ethernet1/${i+8} · 1 Gb/s SFP data port ${i}`,'QSFP28',i,1.1+((i-1)%2)*.62,i<=2?.16:-.16,'SFP',i===1?'Fo1':undefined);
+  add('Management1/1 · dedicated management Ethernet','SFP28',0,3.7,.16,'management');add('RJ-45 console','SFP28',0,3.7,-.16,'RJ45');
   return p;
  }
  if(d.kind==='patch'){

@@ -57,7 +57,7 @@ export function quickLinkDevices(b:Board,fromId:string,toId:string):{board:Board
 }
 
 export function cliPrompt(d:Device,s:CliSession):string{
- if(s.setup||s.pending||s.confirm==='password'||s.confirm==='conuser'||s.confirm==='conpass')return '';
+ if(s.setup||s.pending||s.confirm==='password'||s.confirm==='conuser'||s.confirm==='conpass'||s.confirm==='conret')return '';
  const hop=s.remote?.at(-1);if(hop)return hop.dev.kind==='server'||hop.dev.kind==='workstation'?hostPrompt(hop.dev):cliPrompt(hop.dev,hop.session);
  const f=flavorOf(d);
  if(f==='junos')return junosPrompt(d,s);

@@ -142,3 +142,16 @@ test('QA: jack legends, BMC only on servers, PSU part numbers, fixed FPR-1140 PS
  const fpr={...make('firewall',0),modelKey:'fpr-1140'} as Device;assert.equal(psuBays(fpr).length,0);assert.ok(deviceOnline(fpr));
  assert.ok(!deviceComponents(fpr).some(c=>c.kind==='psu'));assert.ok(deviceComponents(fpr).some(c=>c.kind==='power-inlet'&&/fixed/.test(c.label)));
 });
+
+test('CLI devices: the part of every port label before " · " is a clean interface name the CLI accepts (details go after " · ")', async ()=>{
+ const {cliAccess}=await import('../src/cli/appliance.ts');const {ifName}=await import('../src/net/topology.ts');
+ const CLEAN=/^[A-Za-z0-9][A-Za-z0-9\/:.\-]*$/,bad:string[]=[];
+ for(const d of catalogDevices()){if(cliAccess(d)!=='cli')continue;
+  for(const slot of ports(d)){const lab=physicalPortForSlot(d,slot)?.label??'',cli=lab.split(' · ')[0];
+   // Cisco StackWise ports are not configurable interfaces ("Stack 1"); Mgmt0's CLI name comes from mgmtCliName
+   if(!/^Sk\d/.test(slot)&&slot!=='Mgmt0'&&!CLEAN.test(cli))bad.push(`${tag(d)} ${slot}: "${lab}"`);
+   const n=ifName({...d,id:d.id??'x'} as Device,slot);if(!/^Sk\d/.test(slot)&&!CLEAN.test(n))bad.push(`${tag(d)} ${slot}: CLI name "${n}"`);}}
+ assert.deepEqual(bad,[]);
+ const a7={...make('switch',0),id:'a',modelKey:'arista-710p-16p'} as Device;
+ assert.equal(ifName(a7,'Cu1'),'Ethernet1');assert.equal(ifName(a7,'Cu13'),'Ethernet13');
+});

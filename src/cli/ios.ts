@@ -2,6 +2,7 @@ import type {QosClassMap,QosAction} from '../net/types.ts';
 /* Cisco IOS-XE / NX-OS / Arista EOS command line (Packet Tracer-style behaviour). */
 import {reloadLog,needsSetup} from './boot.ts';
 import {notSimulatedMessage} from '../features.ts';
+import {runningImage,shortVer,imagesFor,flashFiles,fwState,imageByFile,compatible,serverFiles,bootSelect,fsName,type FwState} from './firmware.ts';
 import {registerV34,v34Inject,xPrompt,isIp6,type V34Api} from './v34.ts';
 import {registerL2,l2Inject,l2Prompt,type L2Api} from './v34b.ts';
 import {keepBaseline,saveStartup,eraseStartup,bootFromStartup,snapOf} from './startup.ts';
@@ -37,7 +38,7 @@ import {etherChannels,ospfInterfaces,ospfDatabase as ospfDb,bgpNeighbors} from '
 import {typeCol} from './show.ts';
 
 export type CliMode='user'|'exec'|'config'|'if'|'if-range'|'subif'|'svi'|'loop'|'po'|'acl'|'vlan'|'router'|'bgp'|'bgpnbr'|'dhcp'|'line'|'hsrp'|'mlag'|'vxlan'|'macvrf'|'isakmp'|'tset'|'ipsecprof'|'cmap'|'tunnel'|'mgmt'|'vrfctx'|'classmap'|'policymap'|'pmclass'|'copp'|'x';
-export type CliSession={mode:CliMode;port:string;cobj?:string;af?:string;macvrf?:string;termLen?:number;termMon?:boolean;ftd?:'clish'|'diag';fos?:{sec:string;edit?:string}[];hsrp?:string;ports?:string[];sub?:string;vlan?:number;vlans?:number[];pool?:string;line?:'con'|'vty';history?:string[];confirm?:'reload'|'reloadsave'|'password'|'rsa'|'conuser'|'conpass';/** console AAA login: username typed so far */conUser?:string;tries?:number;nbr?:string;setup?:{step:number;vals:Record<string,string>};remote?:RemoteHop[];pending?:PendingLogin;acl?:string;aclKind?:'standard'|'extended';candidate?:string[]};
+export type CliSession={mode:CliMode;port:string;cobj?:string;af?:string;macvrf?:string;termLen?:number;termMon?:boolean;ftd?:'clish'|'diag';fos?:{sec:string;edit?:string}[];hsrp?:string;ports?:string[];sub?:string;vlan?:number;vlans?:number[];pool?:string;line?:'con'|'vty';history?:string[];confirm?:'reload'|'reloadsave'|'password'|'rsa'|'conuser'|'conpass'|'conret';/** console AAA login: username typed so far */conUser?:string;tries?:number;nbr?:string;setup?:{step:number;vals:Record<string,string>};remote?:RemoteHop[];pending?:PendingLogin;acl?:string;aclKind?:'standard'|'extended';candidate?:string[]};
 /** One hop of a nested ssh/telnet session: the device we are logged into and its console session. */
 export type RemoteHop={deviceId:string;name:string;proto:'ssh'|'telnet';session:CliSession;dev:Device};
 export type PendingLogin={proto:'ssh'|'telnet';target:string;targetId:string;user?:string;stage:'user'|'pass';tries:number};
@@ -258,7 +259,9 @@ function addExecCommon(G:G){
    else return ok(caretFor(c,c.raw.lastIndexOf(t[i])));}
   return ping(c,a[0],count,src,undefined,{...(size?{size}:{}),...(df?{df}:{}),...(ttl?{ttl}:{})});});
  G.add('traceroute <HOST>',(c,a)=>trace(c,a[0])).add('traceroute ip <HOST>',(c,a)=>trace(c,a[0]));
- G.add('exit',c=>({session:{mode:'user',port:'',history:c.s.history},output:''})).add('logout',c=>({session:{mode:'user',port:'',history:c.s.history},output:''}));
+ /* with console AAA, exit/logout ends the console session: IOS prints "Press RETURN to get started" and asks for the username again */
+ const conEnd=(c:Ctx):R=>consoleAuthList(c.d)&&!c.s.remote?.length?{session:{mode:'user',port:'',history:c.s.history,confirm:'conret'},output:`\n${hostLabel(c.d)} con0 is now available\n\n\n\n\nPress RETURN to get started.`}:{session:{mode:'user',port:'',history:c.s.history},output:''};
+ G.add('exit',conEnd).add('logout',conEnd);
  G.add('terminal length <N>',(c,a)=>{const n2=Number(a[0]);if(!(n2>=0&&n2<=512))return ok(caretFor(c,c.raw.lastIndexOf(a[0])));return {session:{...c.s,termLen:n2},output:''};}).add('terminal monitor',c=>({session:{...c.s,termMon:true},output:''})).add('terminal no monitor',c=>({session:{...c.s,termMon:false},output:''}))
   .add('show terminal',c=>ok([`Line 0, Location: "", Type: "vt100"`,`Length: ${c.s.termLen??24} lines, Width: 80 columns`,`Status: PSI Enabled, Ready, Active${c.s.termMon?', Monitor':''}`,'Capabilities: none','Modem state: Ready','Editing is enabled.','History is enabled, history size is 20.'].join('\n')));
 }
@@ -580,6 +583,7 @@ function runIos0(b:Board,d:Device,session:CliSession,raw:string,rt?:NetRuntime):
  if(s.confirm==='reloadsave'){delete s.confirm;if(/^(y|ye|yes)$/i.test(trimmed)){const r=save({b,d,s,f:flavorOf(d),raw:'',rt} as never);return done({board:r.board,session:{...s,confirm:'reload'},output:'Building configuration...\n[OK]\nProceed with reload? [confirm]'});}if(/^(n|no)$/i.test(trimmed))return done({board:b,session:{...s,confirm:'reload'},output:'Proceed with reload? [confirm]'});if(/^(c|cancel)$/i.test(trimmed))return done({board:b,session:s,output:''});return done({board:b,session:{...s,confirm:'reloadsave'},output:'% Please answer \'yes\' or \'no\'.\nSystem configuration has been modified. Save? [yes/no]: '});}
  if(s.confirm==='reload'){delete s.confirm;if(/^(n|no)$/i.test(trimmed)||(flavorOf(d)==='nxos'&&!/^(y|yes)$/i.test(trimmed)))return done({output:'',session:s});const r=doReload(b,d);const nd=at(r.board,d.id)!;return {board:r.board,session:{mode:'user',port:'',history:s.history,...(needsSetup(nd)?{setup:{step:0,vals:{}}}:{})} as CliSession,output:r.lines.join('\n'),stream:{lines:r.lines,ms:Math.round(4000/r.lines.length)}};}
  if(s.confirm==='rsa'){delete s.confirm;const bits=trimmed?Number(trimmed):512;if(!(bits>=360&&bits<=4096))return {board:b,session:s,output:'% Value out of range (360-4096)\nHow many bits in the modulus [512]: ',...{}};const r=genKeys(b,d,bits);return {board:r.board,session:{...s,history:s.history},output:r.output};}
+ if(s.confirm==='conret'){const bn=extOf(d).banner;return {board:b,session:{...s,confirm:'conuser'},output:`${bn?`\n${bn}\n`:''}\nUser Access Verification\n\nUsername: `};}
  if(s.confirm==='conuser'){if(!trimmed)return {board:b,session:s,output:'Username: '};return {board:b,session:{...s,confirm:'conpass',conUser:trimmed},output:'Password: '};}
  if(s.confirm==='conpass'){const user=s.conUser??'';const r=consoleAaa(b,d,user,raw,rt);const base={mode:'user' as CliMode,port:'',history:s.history};
   if(r.ok)return {board:b,session:r.priv>=15?{...base,mode:'exec'}:base,output:'',...(r.events?.length?{events:r.events}:{})};
@@ -1492,7 +1496,7 @@ function redState(c:Ctx){const sw=c.d.kind==='switch';const r=svlOf(c.d)?svlRt(c
  if(r){const peer=r.peer?at(c.b,r.peer):undefined;return {sw,duplex:r.formed,me:`switch ${swNum(c.d)}`,peer:peer?`switch ${swNum(peer)}`:undefined,standby:r.role==='standby',recovery:!!r.recovery,dualActive:!!r.dualActive,note:r.formed?'':r.reason};}
  const duplex=mem.length>1||sups.length>1;return {sw,duplex,me:sw?(mem.length>1?`switch ${mem.find(m=>m.device===c.d.id)?.number??1}`:sups.length>1?'slot 3':'slot 1'):'slot 1',peer:duplex?(mem.length>1?`switch ${mem.find(m=>m.device!==c.d.id&&m.role==='standby')?.number??mem.find(m=>m.device!==c.d.id)!.number}`:'slot 4'):undefined,standby:false,recovery:false,dualActive:false,note:''};}
 execG.add('show redundancy',c=>{if(c.f!=='ios')return ok(caretFor(c,5));const u=uptimeOf(c.d).text;const R=redState(c);
- const img=R.sw?'Cisco IOS Software [Cupertino], Catalyst L3 Switch Software (CAT9K_IOSXE), Version 17.9.4a, RELEASE SOFTWARE (fc3)':'Cisco IOS Software [Cupertino], c8000be Software (X86_64_LINUX_IOSD-UNIVERSALK9-M), Version 17.9.4a, RELEASE SOFTWARE (fc3)';
+ const fwI=runningImage(c.d);const img=`Cisco IOS Software [${fwI?.codename??'Dublin'}], ${fwI?.platform??(R.sw?'Catalyst L3 Switch Software (CAT9K_IOSXE)':'c8000be Software (X86_64_LINUX_IOSD-UNIVERSALK9-M)')}, Version ${shortVer(fwI?.version??'17.12.04')}, RELEASE SOFTWARE (fc5)`;
  const actLoc=R.standby?R.peer:R.me,sbLoc=R.standby?R.me:R.peer;
  const L=['Redundant System Information :','------------------------------',`       Available system uptime = ${u}`,'Switchovers system experienced = 0','              Standby failures = 0','        Last switchover reason = none','',`                 Hardware Mode = ${R.duplex?'Duplex':'Simplex'}`,`    Configured Redundancy Mode = ${R.sw?'sso':'Non-redundant'}`,`     Operating Redundancy Mode = ${R.duplex?'sso':'Non-redundant'}`,'              Maintenance Mode = Disabled',`                Communications = ${R.duplex?'Up':'Down      Reason: Failure'}`,'',
   'Current Processor Information :','-------------------------------',`               Active Location = ${actLoc}`,`        Current Software state = ${R.recovery?'ACTIVE (RECOVERY MODE)':'ACTIVE'}`,`       Uptime in current state = ${u}`,`                 Image Version = ${img}`,'Technical Support: http://www.cisco.com/techsupport','Copyright (c) 1986-2024 by Cisco Systems, Inc.','                          BOOT = bootflash:packages.conf;','        Configuration register = 0x102',''];

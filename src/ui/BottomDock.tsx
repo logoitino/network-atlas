@@ -4,6 +4,7 @@ import type {NetRuntime} from '../net/types';
 import {runLiveCli,consoleStartCli,cliPrompt} from '../manage';
 import type {CliSession} from '../cli/ios';
 import {PDU_COLOR,type PduRecord} from './SimPanel';
+import {appendLog,splitPaste,paginate,pagerKey,tabStep,CliLog,useFocusOn,type Pager,type TabState} from './cliKit';
 
 /** v34: one bottom dock, like Packet Tracer's lower workspace — Events (always-on log) · Simulation · PDUs/Scenarios ·
     Console · Check results. Resizable by its top edge; it sits below the map (never over its centre). */
@@ -95,17 +96,39 @@ export function ComplexPduDialog({board,init,onCreate,onClose}:{board:Board;init
  </div>;
 }
 
-/** Console tab: the CLI of the selected device, with its own session (mode persists between commands). */
+/** Console tab: the CLI of the selected device, with its own session per device (mode, prompt and paging persist between commands).
+    All hooks run before any early return (no hook-order change when the selection goes from none to a device). */
 export function DockConsole({board,deviceId,rt,names,onBoard}:{board:Board;deviceId?:string;rt:NetRuntime;names:(id:string)=>string;onBoard:(b:Board,msg:string)=>void}){
  const sessions=useRef(new Map<string,CliSession>()),[logs,setLogs]=useState<Record<string,string>>({}),[line,setLine]=useState('');
- const pre=useRef<HTMLPreElement>(null);useEffect(()=>{if(pre.current)pre.current.scrollTop=pre.current.scrollHeight;},[logs,deviceId]);
+ const [pagers,setPagers]=useState<Record<string,Pager|null>>({}),[,force]=useState(0),tabSt=useRef<TabState>(null),inp=useRef<HTMLInputElement>(null),hist=useRef<string[]>([]),hIdx=useRef(-1);
  const d=deviceId?board.devices.find(x=>x.id===deviceId):undefined;
+ useFocusOn(inp,d?.id);
  if(!d)return <p className="fine">Select a switch, router or firewall to open its console here.</p>;
- // the prompt follows the session mode (R1> → R1# → R1(config)# → R1(config-if)#), per device
- const [,force]=useState(0);const ses0=sessions.current.get(d.id)??consoleStartCli(d);let pr='';try{pr=cliPrompt(d,ses0);}catch{pr=`${d.name}>`;}
- const run=(raw:string)=>{const ses=sessions.current.get(d.id)??consoleStartCli(d);let p0=pr;try{p0=cliPrompt(d,ses);}catch{/* keep */}const r=runLiveCli(board,d.id,ses,raw,rt);sessions.current.set(d.id,r.session);setLogs(l=>({...l,[d.id]:`${l[d.id]??''}${p0} ${raw}\n${r.output}${r.output&&!r.output.endsWith('\n')?'\n':''}`}));force(x=>x+1);if(r.board&&r.board!==board)onBoard(r.board,`${names(d.id)}: ${raw}`);};
- return <div className="dock-console"><pre ref={pre} aria-label={`${d.name} console output`}>{logs[d.id]??`Connected to ${d.name}. Type ? for help.\n`}</pre>
-  <form onSubmit={e=>{e.preventDefault();if(line.trim()){run(line.trim());setLine('');}}}><span className="dc-prompt">{pr}</span><input aria-label={`${d.name} console input`} value={line} onChange={e=>setLine(e.target.value)} placeholder="Type a command (? for help)"/><button type="submit">Run</button></form></div>;
+ const ses0=sessions.current.get(d.id)??consoleStartCli(d);let pr='';try{pr=cliPrompt(d,ses0);}catch{pr=`${d.name}>`;}
+ const pager=pagers[d.id]??null;
+ const add=(t:string)=>setLogs(l=>({...l,[d.id]:appendLog(l[d.id]??`Connected to ${d.name}. Type ? for help.\n`,t)}));
+ /** run lines in order in this device's session; one board update for the batch */
+ const runAll=(lines:string[],paged:boolean)=>{let b=board,ses=sessions.current.get(d.id)??consoleStartCli(d),out='',pg:Pager|null=null;
+  for(const raw of lines){let p0=pr;try{p0=cliPrompt(d,ses);}catch{/* keep */}
+   if(!raw.trim()&&!ses.confirm&&!ses.setup&&!ses.pending){out+=`${p0}\n`;continue;} // blank Enter: a fresh prompt (or the answer to [confirm] / [default])
+   const r=runLiveCli(b,d.id,ses,raw,rt);ses=r.session;b=r.board;const st=(r as {stream?:{lines:string[]}}).stream;let body=st?st.lines.join('\n'):r.output;
+   if(paged&&lines.length===1){const P=paginate(body,ses);body=P.shown;pg=P.pager;}
+   out+=`${p0} ${raw}\n${body}${body&&!body.endsWith('\n')?'\n':''}`;if(raw.trim())hist.current=[raw,...hist.current.filter(x=>x!==raw)].slice(0,50);}
+  sessions.current.set(d.id,ses);add(out);setPagers(m=>({...m,[d.id]:pg}));hIdx.current=-1;tabSt.current=null;force(x=>x+1);
+  if(b!==board)onBoard(b,`${names(d.id)}: ${lines.length>1?`pasted ${lines.length} lines`:lines[0]}`);
+  window.setTimeout(()=>inp.current?.focus({preventScroll:true}),0);};
+ return <div className="dock-console"><CliLog className="dc-log" label={`${d.name} console output`} text={(logs[d.id]??`Connected to ${d.name}. Type ? for help.\n`)+(pager?' --More-- ':'')}/>
+  <form onSubmit={e=>{e.preventDefault();if(pager)return;runAll([line],true);setLine('');}}><span className="dc-prompt">{pager?'--More--':pr}</span>
+   <input ref={inp} aria-label={`${d.name} console input`} value={line} autoComplete="off" spellCheck={false} placeholder={pager?'Space: next page · Enter: next line · q: quit':'Type a command (? for help · Tab completes)'}
+    onChange={e=>{if(!pager){setLine(e.target.value);tabSt.current=null;}}}
+    onPaste={e=>{const sp=splitPaste(line,e.clipboardData.getData('text'));if(!sp)return;e.preventDefault();runAll(sp.lines,false);setLine(sp.rest);}}
+    onKeyDown={e=>{const ses=sessions.current.get(d.id)??consoleStartCli(d);
+     if(pager){e.preventDefault();const r=pagerKey(pager,e.key===' '||e.key==='Enter'?e.key:'q',ses);if(r.add)add(r.add.replace(/^\n/,'')+'\n');setPagers(m=>({...m,[d.id]:r.pager}));return;}
+     if(e.key==='Tab'){e.preventDefault();const r=tabStep(d,ses,line,board,tabSt.current);tabSt.current=r.state;setLine(r.cmd);if(r.list)add(`${pr} ${line}\n${r.list.join('  ')}\n`);}
+     else if(e.key==='ArrowUp'&&hist.current.length){e.preventDefault();hIdx.current=Math.min(hist.current.length-1,hIdx.current+1);setLine(hist.current[hIdx.current]);}
+     else if(e.key==='ArrowDown'){e.preventDefault();hIdx.current=Math.max(-1,hIdx.current-1);setLine(hIdx.current>=0?hist.current[hIdx.current]:'');}}}/>
+   <button type="submit">Run</button></form>
+ </div>;
 }
 
 /** Check results: the build guide's checks (or the health findings) as pass/fail rows with a total. */
