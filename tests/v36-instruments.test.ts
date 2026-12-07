@@ -58,8 +58,8 @@ test('instruments: crimp → wiremap → certifier (TIA-568.2-D), faults take th
  const split=I.terminate(b,id,'b',{scheme:'T568B',mistake:'split'});b=split.board!;
  const cs=I.certifyCopper(b,id)!;assert.equal(cs.verdict,'FAIL');assert.ok(cs.tests.find(t=>/NEXT/.test(t.name))!.pass===false);assert.equal(linkDetail(b,b.cables[0]).up,true,'split pair: continuity OK, link up');
  const open=I.terminate(b,id,'b',{scheme:'T568B',mistake:'open',pair:4}).board!;assert.equal(linkDetail(open,open.cables[0]).up,false);assert.match(I.certifyCopper(open,id)!.wiremap.summary,/open/);
- const cross=I.terminate(copperPair('cat6-ethernet',20),undefined as never,'a',{scheme:'T568A'});assert.match(cross.reason,/not found/);
- const b2=copperPair('cat6-ethernet',20);const x=I.terminate(b2,b2.cables[0].id,'a',{scheme:'T568A'}).board!;assert.equal(I.runWiremap(x,x.cables[0].id)!.crossover,true);assert.equal(linkDetail(x,x.cables[0]).up,true,'auto-MDIX links a crossover');
+ const cross=I.terminate(copperPair('cat6-ethernet',40),undefined as never,'a',{scheme:'T568A'});assert.match(cross.reason,/not found/);
+ const b2=copperPair('cat6-ethernet',40);const x=I.terminate(b2,b2.cables[0].id,'a',{scheme:'T568A'}).board!;assert.equal(I.runWiremap(x,x.cables[0].id)!.crossover,true);assert.equal(linkDetail(x,x.cables[0]).up,true,'auto-MDIX links a crossover');
  // length and category
  const long=copperPair('cat6-ethernet',104);assert.equal(I.certifyCopper(long,long.cables[0].id)!.tests.find(t=>t.name==='Length')!.pass,false);
  const c5=copperPair('cat5e-ethernet',30);assert.equal(I.certifyCopper(c5,c5.cables[0].id,{category:'cat6a'})!.verdict,'FAIL','Cat5e fails a Cat6A limit');

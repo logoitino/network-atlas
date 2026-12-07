@@ -186,13 +186,20 @@ export function DcHall3D({board,siteId,hallId,heatMap:heat0=false,onPickRack,onO
    if(reduced){const turn=k==='q'||k==='arrowleft'?1:k==='e'||k==='arrowright'?-1:0;if(turn){walker.yaw+=turn*Math.PI/12;return;}const f=k==='w'||k==='arrowup'?1:k==='s'||k==='arrowdown'?-1:0,s2=k==='d'?1:k==='a'?-1:0;const p=walkMove({x:walker.x,z:walker.z},walker.yaw,{f,s:s2},.6,blockNow(),bounds);walker.x=p.x;walker.z=p.z;return;}
    keys.add(k);};
   const ku=(e:KeyboardEvent)=>keys.delete(e.key.toLowerCase());
-  const cv=renderer.domElement;cv.tabIndex=0;cv.addEventListener('pointerdown',pdown);window.addEventListener('pointermove',pmove);window.addEventListener('pointerup',pup);window.addEventListener('keydown',kd);window.addEventListener('keyup',ku);
+  // wheel: never zooms the page over the hall (pinch = ctrl+wheel); in walk mode it glides forward/back (eased over frames)
+  let dolly=0;const wh=(e:WheelEvent)=>{const onCanvas=e.target===renderer.domElement;if(e.ctrlKey||e.metaKey||onCanvas)e.preventDefault();
+   if(vref.current!=='walk'||!onCanvas)return;const d=(e.deltaMode===1?e.deltaY*16:e.deltaMode===2?e.deltaY*400:e.deltaY)*(e.ctrlKey?.012:.004);dolly=Math.max(-3,Math.min(3,dolly-d));};
+  el.addEventListener('wheel',wh,{passive:false});
+  // pinch over the 3D toolbar / legends / cards (siblings of the canvas host) must not zoom the page either
+  const shell=el.parentElement,whShell=(e:WheelEvent)=>{if((e.ctrlKey||e.metaKey)&&!el.contains(e.target as Node))e.preventDefault();};shell?.addEventListener('wheel',whShell,{passive:false});
+  const cv=renderer.domElement;cv.tabIndex=0;cv.style.touchAction='none';cv.addEventListener('pointerdown',pdown);window.addEventListener('pointermove',pmove);window.addEventListener('pointerup',pup);window.addEventListener('keydown',kd);window.addEventListener('keyup',ku);
   const ft:number[]=[],stats={calls:0,tris:0,pr,avgMs:0,merged};let prevT=performance.now();
   let raf=0,last=performance.now(),lastPose='';
   const draw=(now:number)=>{const dt=Math.min(.1,(now-last)/1000);last=now;const bt=bref.current;
    if(bt!==null)for(const s of staged)s.o.visible=bt>=s.at;
    if(bt!==null)for(const r of roll){const q=rollProgress(bt,r.i,r.n),p=alongPath(r.path,reduced?(q>=1?1:q>0?0:0):ease(q));r.o.visible=q>0;r.o.position.set(p[0],0,p[1]);}
    for(const l of leaves){const target=openAisles.has(l.aisle)?l.travel:0,cur=(l.o.userData.off as number|undefined)??0,nx=reduced?target:cur+(target-cur)*Math.min(1,dt*6);l.o.userData.off=nx;l.o.position.z=l.closedZ+l.dir*nx;}
+   if(vref.current==='walk'&&Math.abs(dolly)>.002){const step=Math.sign(dolly)*Math.min(Math.abs(dolly),Math.max(.02,Math.abs(dolly)*Math.min(1,dt*10)));const p=walkMove({x:walker.x,z:walker.z},walker.yaw,{f:Math.sign(step),s:0},Math.abs(step),blockNow(),bounds);walker.x=p.x;walker.z=p.z;dolly-=step;}else if(vref.current!=='walk')dolly=0;
    if(vref.current==='walk'){if(!reduced){const f=(keys.has('w')||keys.has('arrowup')?1:0)-(keys.has('s')||keys.has('arrowdown')?1:0),s2=(keys.has('d')?1:0)-(keys.has('a')?1:0),turn=(keys.has('q')||keys.has('arrowleft')?1:0)-(keys.has('e')||keys.has('arrowright')?1:0);walker.yaw+=turn*dt*1.6;if(f||s2){const p=walkMove({x:walker.x,z:walker.z},walker.yaw,{f,s:s2},1.4*dt,blockNow(),bounds);walker.x=p.x;walker.z=p.z;}}
     cam.position.set(walker.x-cx,1.65,walker.z-cz);cam.rotation.set(walker.pitch,walker.yaw,0,'YXZ');}
    if(lods.length){const cp=cam.position;let ch=false;for(const l of lods){const near=cp.distanceTo(l.c)<14;if(l.near.visible!==near){l.near.visible=near;l.far.visible=!near;ch=true;}}if(ch)needRender=true;}
@@ -204,7 +211,7 @@ export function DcHall3D({board,siteId,hallId,heatMap:heat0=false,onPickRack,onO
    raf=requestAnimationFrame(draw);};
   raf=requestAnimationFrame(draw);
   (el as unknown as {__dc3d?:unknown}).__dc3d={walker,openAisles,staged:staged.length,stats,scene,kick:()=>{needRender=true;}};/* test/QA hook */
-  return()=>{cancelAnimationFrame(raf);ro.disconnect();rig?.dispose();rigRef.current=undefined;window.removeEventListener('pointermove',pmove);window.removeEventListener('pointerup',pup);window.removeEventListener('keydown',kd);window.removeEventListener('keyup',ku);
+  return()=>{el.removeEventListener('wheel',wh);shell?.removeEventListener('wheel',whShell);cancelAnimationFrame(raf);ro.disconnect();rig?.dispose();rigRef.current=undefined;window.removeEventListener('pointermove',pmove);window.removeEventListener('pointerup',pup);window.removeEventListener('keydown',kd);window.removeEventListener('keyup',ku);
    scene.traverse(o=>{const mm=o as T.Mesh;mm.geometry?.dispose();const ms=mm.material;if(Array.isArray(ms))ms.forEach(x=>x.dispose());else (ms as T.Material|undefined)?.dispose();});renderer.dispose();cv.remove();};
  },[board,siteId,hallId,overlay,view,onPickRack,onOpenRack,reduced,buildT!==null]); // eslint-disable-line react-hooks/exhaustive-deps
  useEffect(()=>{if(!hint)return;const t=setTimeout(()=>setHint(''),6000);return()=>clearTimeout(t);},[hint]);

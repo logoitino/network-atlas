@@ -237,10 +237,12 @@ function libDevice(item:LibraryItem):Device{return {...make(item.kind,0),name:it
 function wireType(d:Device,p:string):CableType{const pm=portMedium(d,p);if(pm==='copper')return 'cat6-ethernet';const c=endpointConnectorText(d,p);return /QSFP/i.test(c)?'qsfp28-dac':'om4-lc-lc';}
 export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'world';career?:boolean;onNavigate?:(p:'network'|'datacenter'|'world')=>void}){
  const worldMode=viewProp==='world',view:'network'|'dc'=worldMode?'network':viewProp;
- const [tools,setTools]=useState(false),[chosenCable,setChosenCable]=useState(''),[board,setBoard]=useState(read),[undoBoard,setUndoBoard]=useState<Board|null>(null),[pick,setPick]=useState(''),[kind,setKind]=useState<Kind>('switch'),[modelChoice,setModelChoice]=useState('c9300-48p'),[tool,setTool]=useState<Step>('device'),[notice,note]=useState(viewProp==='dc'?'Data Center: click a rack or device, or add a rack from the tray (Racks → + Rack).':'Drag gear from the tray onto the map — or load a lab from File ▸ Load lab.'),[saved,setSaved]=useState(true),[three,setThree]=useState(false),[net3d,setNet3d]=useState(false),[chassisOpen,setChassisOpen]=useState(false),[liveOpen,setLiveOpen]=useState(false),[initialDisassemble,setInitialDisassemble]=useState(0),[hover,setHover]=useState<HoverAnchor|null>(null),[quickTools,setQuickTools]=useState(false),[stageWidth,setStageWidth]=useState(1100),[cam2d,setCam2d]=useState({x:0,y:0,zoom:1}),[rackName,setRackName]=useState(''),[height,setHeight]=useState(24),[placement,setPlacement]=useState(''),[unit,setUnit]=useState('1'),[stackTarget,setStackTarget]=useState(''),[file,setFile]=useState<Board|null>(null),[fileMessage,setFileMessage]=useState('');
+ const [tools,setTools]=useState(false),[chosenCable,setChosenCable]=useState(''),[board,setBoard]=useState(read),[undoBoard,setUndoBoard]=useState<Board|null>(null),[pick,setPick]=useState(''),[kind,setKind]=useState<Kind>('switch'),[modelChoice,setModelChoice]=useState('c9300-48p'),[tool,setTool]=useState<Step>('device'),[notice,note]=useState(viewProp==='dc'?'Data Center: click a rack or device, or add a rack from the tray (Racks → + Rack).':'Drag gear from the tray onto the map — or load a lab from File ▸ Load lab.'),[saved,setSaved]=useState(true),[three,setThree]=useState(false),[net3d,setNet3d]=useState(false),[chassisOpen,setChassisOpen]=useState(false),[liveOpen,setLiveOpen]=useState(false),[initialDisassemble,setInitialDisassemble]=useState(0),[hover,setHoverRaw]=useState<HoverAnchor|null>(null),[quickTools,setQuickTools]=useState(false),[stageWidth,setStageWidth]=useState(1100),[cam2d,setCam2d]=useState({x:0,y:0,zoom:1}),[rackName,setRackName]=useState(''),[height,setHeight]=useState(24),[placement,setPlacement]=useState(''),[unit,setUnit]=useState('1'),[stackTarget,setStackTarget]=useState(''),[file,setFile]=useState<Board|null>(null),[fileMessage,setFileMessage]=useState('');
+ const setHover=((v:Parameters<typeof setHoverRaw>[0])=>{if(camLiveOn())return;setHoverRaw(v);}) as typeof setHoverRaw; // v36: no hover commits while the camera layer moves
  useBoardForRender(board);
  const [wireStart,setWireStart]=useState<Endpoint>(noEnd),[wireEnd,setWireEnd]=useState<Endpoint>(noEnd),[preferredCable,setPreferredCable]=useState<CableType>('cat6-ethernet'),[configPort,setConfigPort]=useState(''),[traceFrom,setTraceFrom]=useState(''),[traceTo,setTraceTo]=useState(''),[highlight,setHighlight]=useState<string[]>([]),[hops,setHops]=useState<Hop[]>([]),[traceMessage,setTraceMessage]=useState('');
- const [multi,setMulti]=useState<string[]>([]),[guides,setGuides]=useState<{x?:number;y?:number}[]>([]),[marquee,setMarquee]=useState<{x0:number;y0:number;x1:number;y1:number}|null>(null),[hoverDev,setHoverDev]=useState(''),[layoutUndo,setLayoutUndo]=useState<Board|null>(null),[dragId,setDragId]=useState('');
+ const [multi,setMulti]=useState<string[]>([]),[guides,setGuides]=useState<{x?:number;y?:number}[]>([]),[marquee,setMarquee]=useState<{x0:number;y0:number;x1:number;y1:number}|null>(null),[hoverDev,setHoverDevRaw]=useState(''),[layoutUndo,setLayoutUndo]=useState<Board|null>(null),[dragId,setDragId]=useState('');
+ const setHoverDev=((v:Parameters<typeof setHoverDevRaw>[0])=>{if(camLiveOn())return;setHoverDevRaw(v);}) as typeof setHoverDevRaw; // v36: no hover commits while the camera layer moves
  const [pendingCable,setPendingCable]=useState<{type:CableType;from:Endpoint|null}|null>(null),[cablePt,setCablePt]=useState<{x:number;y:number}|null>(null),[cableGhost,setCableGhost]=useState<{type:CableType;x:number;y:number}|null>(null),[cliQueue,setCliQueue]=useState<{id:number;lines:string[]}|null>(null),[hover3d,setHover3d]=useState<HoverAnchor|null>(null);
  const cableDrag=useRef<{type:CableType;pid:number;sx:number;sy:number;moved:boolean}|null>(null);
  // Drag & motion: first-use coach mark, spring settle target, and a clock tick while link LEDs negotiate.
@@ -338,7 +340,8 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  const [traceFull,setTraceFull]=useState(false),dcTraceOverlay=useRef<SVGGElement>(null);
  // Data Center: cords run in front of the gear, but the cable layer sits under the rack faces; mirror the traced / walkthrough runs on top (display only).
  useEffect(()=>{const g=dcTraceOverlay.current;if(!g)return;const src=[...document.querySelectorAll('.dc-cables .cable-route.trace-run, .dc-cables .cable-route.walk-cable')];g.replaceChildren(...src.map(p=>{const q=p.cloneNode(false) as SVGPathElement;q.removeAttribute('style');return q;}));});
- const [traceId,setTraceId]=useState(''),[routeHover,setRouteHover]=useState(''),routeDragged=useRef(false);
+ const [traceId,setTraceId]=useState(''),[routeHover,setRouteHoverRaw]=useState(''),routeDragged=useRef(false);
+ const setRouteHover=((v:Parameters<typeof setRouteHoverRaw>[0])=>{if(camLiveOn())return;setRouteHoverRaw(v);}) as typeof setRouteHoverRaw; // v36: no hover commits while the camera layer moves
  /** Drag a cable onto a horizontal cable manager to route it through that manager (Data Center elevation). */
  function setRouteVia(cableId:string,mgrId:string){const b=boardRef.current??board,c=b.cables.find(x=>x.id===cableId),m=at(b,mgrId);if(!c||!m)return;const rackOf=(id:string)=>at(b,id)?.rack,keep=((c as {routeVia?:string[]}).routeVia??[]).filter(v=>rackOf(v)!==m.rack);
   update({...b,cables:b.cables.map(x=>x.id===cableId?{...x,routeVia:[...keep,m.id]} as Cable:x)},`Routed ${cableTitle(c)} through ${m.name}${b.racks.find(r=>r.id===m.rack)?` in ${b.racks.find(r=>r.id===m.rack)!.name}`:''}.`);}
@@ -412,7 +415,8 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
   let b=body,procId:string|undefined;try{const pr=ctx?procedureFor({...ctx,board}):undefined;if(pr){b=`${body} Full procedure: ${pr.title}.`;procId=pr.id;}}catch{/* built-in note only */}
   setDndCoach({kind,title,body:b,procId});}
  function coachForCable(t:CableType){const m=cableMech(t),k=('cable:'+(m.medium==='fibre'?'fibre':m.medium)) as CoachKind;showCoach(k,`Carrying ${m.label}`,m.procedure,{action:m.medium==='power'?'power-cord':m.medium==='console'?'console':'plug-cable',cableType:t});}
- const [hoverPort,setHoverPort]=useState<Endpoint|null>(null),[paletteOpen,setPaletteOpen]=useState(false),[helpOpen,setHelpOpen]=useState(false);
+ const [hoverPort,setHoverPortRaw]=useState<Endpoint|null>(null),[paletteOpen,setPaletteOpen]=useState(false),[helpOpen,setHelpOpen]=useState(false);
+ const setHoverPort=((v:Parameters<typeof setHoverPortRaw>[0])=>{if(camLiveOn())return;setHoverPortRaw(v);}) as typeof setHoverPortRaw; // v36: no hover commits while the camera layer moves
  const keysRef=useRef<{rotate?:()=>boolean;zoom:()=>void;fit:()=>void;mode:(m:ToolMode)=>void;guide:()=>void;traffic:()=>void;planner:()=>void;health:()=>void;open:()=>void;save:()=>void;exportPack:()=>void;osi:()=>void;undo:()=>void;redo:()=>void}>({undo:()=>{},redo:()=>{},osi:()=>{},exportPack:()=>{},health:()=>{},zoom:()=>{},fit:()=>{},mode:()=>{},guide:()=>{},traffic:()=>{},planner:()=>{},open:()=>{},save:()=>{}});
  const rt=useMemo(()=>createRuntime(),[]);
  const [toolMode,setToolMode]=useState<ToolMode>('select'),[trayOpen,setTrayOpen]=useState(true),[simMode,setSimMode]=useState<'realtime'|'simulation'>('realtime');
@@ -780,20 +784,21 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  /* v36 camera: during any gesture (wheel, pinch, pan, buttons, Fit, zoom-to-device) the camera lives in a ref and is painted as
     one compositor transform over the last committed render; React state (cam2d) is committed once, when the gesture settles. */
  const camRef=useRef(cam2d);camRef.current=cam2d;
+ function camLiveOn(){return Boolean(camLive.current);}
  const camLive=useRef<{cam:Cam;pending?:Cam;raf:number;settleT:number;glide:boolean;org?:{l:number;t:number};lastPaint?:number;fd?:number}|null>(null);
  const camBox=():Box=>({W:diagram.current?.clientWidth||mapSize.w,H:diagram.current?.clientHeight||mapSize.h,baseW:BASE_W,baseH:BASE_H});
  const camNow=():Cam=>camLive.current?.cam??camRef.current;
  function paintLiveNow(){const L=camLive.current,sv=diagram.current;if(!L||!sv)return;const t=liveTransform(camRef.current,L.cam,camBox());
   const tf=`translate(${t.tx.toFixed(2)}px,${t.ty.toFixed(2)}px) scale(${t.s.toFixed(5)})`;
   for(const el of [sv,sv.parentElement?.querySelector<SVGSVGElement>(':scope > .carry-layer')]){if(!el)continue;el.style.transformOrigin='0 0';el.style.transform=tf;}
-  if(!sv.classList.contains('cam-live'))sv.classList.add('cam-live'); /* no hover / hit-testing while the layer moves */}
+  if(!(window as unknown as {__dbgNoLive?:boolean}).__dbgNoLive&&!sv.classList.contains('cam-live'))sv.classList.add('cam-live'); /* no hover / hit-testing while the layer moves */}
  /** how long this machine takes from an input to the next painted frame (persists across gestures) */
  const frameCost=useRef(16);
  function paintLive(){const L=camLive.current;if(!L||L.raf)return;const t0=performance.now();L.raf=requestAnimationFrame(()=>{const C=camLive.current;if(C)C.raf=0;paintLiveNow();
    requestAnimationFrame(t=>{const d=t-t0;frameCost.current=frameCost.current*.6+d*.4;});});}
  function clearLive(){const L=camLive.current;if(L?.raf)cancelAnimationFrame(L.raf);if(L?.settleT)window.clearTimeout(L.settleT);camLive.current=null;const sv=diagram.current;if(!sv)return;
   for(const el of [sv,sv.parentElement?.querySelector<SVGSVGElement>(':scope > .carry-layer')]){if(!el)continue;el.style.transform='';el.style.transformOrigin='';}sv.classList.remove('cam-live');}
- function setLive(c:Cam,glide=false){const L=camLive.current??(camLive.current={cam:c,raf:0,settleT:0,glide});L.cam=c;L.glide=glide;paintLive();}
+ function setLive(c:Cam,glide=false){if(!camLive.current){/* a gesture starts: a shown hover card would be left behind — hide it once */setHoverRaw(null);setHoverPortRaw(null);setHoverDevRaw('');setRouteHoverRaw('');}const L=camLive.current??(camLive.current={cam:c,raf:0,settleT:0,glide});L.cam=c;L.glide=glide;paintLive();}
  /** commit the live camera once (a transition: typing in the CLI / Config pre-empts the re-render) */
  function settleLive(){const L=camLive.current;if(!L)return;if(L.settleT){window.clearTimeout(L.settleT);L.settleT=0;}
   if(panDrag.current?.moved||L.glide){scheduleSettle();return;} // still panning / gliding

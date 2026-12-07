@@ -142,10 +142,12 @@ export function CheckResults({rows,onFocus}:{rows:{title:string;ok:boolean;detai
 }
 
 /** "Where am I": a mode ribbon across the top of the map. Simulation shows the sim clock and progress; Realtime shows uptime. */
+const upText=(start:number)=>{const up=Math.floor((Date.now()-start)/1000),hh=String(Math.floor(up/3600)).padStart(2,'0'),mm=String(Math.floor(up/60)%60).padStart(2,'0'),ss=String(up%60).padStart(2,'0');return `REALTIME · up ${hh}:${mm}:${ss}`;};
 export function ModeRibbon({mode,t,cursor,total,playing,start,onOpen,onPlay,onStep}:{mode:'realtime'|'simulation';t?:number;cursor:number;total:number;playing:boolean;start:number;onOpen:()=>void;onPlay:()=>void;onStep:()=>void}){
- const [,tick]=useState(0);useEffect(()=>{if(mode!=='realtime')return;const h=window.setInterval(()=>tick(x=>x+1),1000);return()=>window.clearInterval(h);},[mode]);
- if(mode==='realtime'){const up=Math.floor((Date.now()-start)/1000),hh=String(Math.floor(up/3600)).padStart(2,'0'),mm=String(Math.floor(up/60)%60).padStart(2,'0'),ss=String(up%60).padStart(2,'0');
-  return <div className="mode-ribbon rt" role="timer" aria-label="Realtime clock">REALTIME · up {hh}:{mm}:{ss}</div>;}
+ // v36: the uptime clock writes its own text once a second — no React commit (none may land mid-gesture)
+ const clock=useRef<HTMLDivElement>(null);
+ useEffect(()=>{if(mode!=='realtime')return;const h=window.setInterval(()=>{if(clock.current)clock.current.textContent=upText(start);},1000);return()=>window.clearInterval(h);},[mode,start]);
+ if(mode==='realtime')return <div ref={clock} className="mode-ribbon rt" role="timer" aria-label="Realtime clock">{upText(start)}</div>;
  return <div className="mode-ribbon sim" role="group" aria-live="polite" aria-label="Simulation status"><b>SIMULATION</b><span>t = {(t??0).toFixed(2)} ms</span><span>{Math.max(0,cursor+1)}/{total} events</span><span>{playing?'playing':total&&cursor>=total-1?'done':'paused'}</span>
   <button type="button" onClick={onPlay} aria-label={playing?'Pause simulation':'Play simulation'}>{playing?'❚❚':'▶'}</button><button type="button" onClick={onStep} aria-label="Step one event" disabled={!total||cursor>=total-1}>▶|</button><button type="button" onClick={onOpen}>Event list</button></div>;
 }

@@ -10,6 +10,7 @@ import {ClockBar,MonitorPanel,faultKey,faultLabel,useDcimSim} from './DcMonitor.
 import {CablingTab,FacilityTab} from './DcPanels.tsx';
 import {BringupPanel} from './DcBringup.tsx';
 import {springStep} from './motion.ts';
+import {wheelIntent} from '../motion/mapCamera.ts';
 import {DcAirflow} from './DcAirflow.tsx';
 import {DcBuildSeq} from './DcBuildSeq.tsx';
 import {DcCoach} from './DcCoach.tsx';
@@ -111,9 +112,31 @@ function DcEditor({board,siteId,model,onChange,onOpenRack,onOpenDevice,render3D,
  };
  const finishTray=()=>{if(trayPts.length<2){setTrayPts([]);return;}const h=hallAt(trayPts[0])??hall;const pts=trayPts.map((p,i)=>i?[p[0],trayPts[i-1][1]===p[1]||trayPts[i-1][0]===p[0]?p[1]:p[1]] as Pt:p);
   change(withDc(board,siteId,m=>{m.halls.find(x=>x.id===h.id)!.trays.push({id:`tray-${trayKind}-${Date.now().toString(36)}`,kind:trayKind,path:pts,widthMm:TRAYS[trayKind].widthsMm[1]??TRAYS[trayKind].widthsMm[0],fillPct:0});}),`Drew ${TRAYS[trayKind].label}.`);setTrayPts([]);};
- const wheel=(e:React.WheelEvent)=>{const host=svgRef.current?.parentElement;if(!host)return;const o=host.getBoundingClientRect(),g=gest.current??(gest.current={base:view,cur:view}),k=e.deltaY<0?1.15:1/1.15;
-  // cursor in untransformed layer pixels (the layers sit at the host's origin); zoom about it in the live gesture view
-  const px=e.clientX-o.left,py=e.clientY-o.top,v=g.cur,s2=Math.max(4,Math.min(120,v.s*k)),f=s2/v.s;g.cur={s:s2,x:px-(px-v.x)*f,y:py-(py-v.y)*f};paintGesture();clearTimeout(g.timer);g.timer=window.setTimeout(commitGesture,140);};
+ // Wheel / pinch, same intent rules as the network map (src/motion/mapCamera.ts wheelIntent): ctrl/⌘+wheel (trackpad pinch)
+ // and mouse-wheel notches zoom in proportion to the delta about the cursor; two-finger scrolls and sideways swipes pan.
+ // Transform-only while the gesture runs; one setView once it settles.
+ const settle=()=>{const g=gest.current;if(!g)return;clearTimeout(g.timer);g.timer=window.setTimeout(commitGesture,140);};
+ const zoomAbout=(px:number,py:number,f:number)=>{const g=gest.current??(gest.current={base:view,cur:view}),v=g.cur,s2=Math.max(4,Math.min(120,v.s*f)),k=s2/v.s;g.cur={s:s2,x:px-(px-v.x)*k,y:py-(py-v.y)*k};paintGesture();};
+ const panPx=(dx:number,dy:number)=>{const g=gest.current??(gest.current={base:view,cur:view});g.cur={...g.cur,x:g.cur.x-dx,y:g.cur.y-dy};paintGesture();};
+ const wheelRef=useRef<(e:WheelEvent)=>void>(()=>{});
+ wheelRef.current=(e:WheelEvent)=>{const host=svgRef.current?.parentElement;if(!host)return;
+  const onPlan=e.target instanceof Element&&Boolean(e.target.closest('svg.dc-svg,canvas,.dc-ghostlayer'));
+  if(!onPlan&&!e.ctrlKey&&!e.metaKey)return;/* let side lists / legends scroll; pinch over them still never zooms the page */
+  e.preventDefault();if(!onPlan)return;
+  const o=host.getBoundingClientRect(),it=wheelIntent(e,o.height);
+  if(it.kind==='zoom')zoomAbout(e.clientX-o.left,e.clientY-o.top,it.f);else panPx(it.dx,it.dy);settle();};
+ // touch pinch (two pointers) on the plan: zoom about the midpoint and pan with it; one-finger drags stay the normal pan/select
+ const touches=useRef(new Map<number,{x:number;y:number}>()),pinch=useRef<{d:number;mx:number;my:number}|null>(null);
+ useEffect(()=>{const host=svgRef.current?.parentElement;if(!host)return;
+  const w=(e:WheelEvent)=>wheelRef.current(e);
+  const pd=(e:PointerEvent)=>{if(e.pointerType!=='touch')return;touches.current.set(e.pointerId,{x:e.clientX,y:e.clientY});if(touches.current.size===2){const [a,b]=[...touches.current.values()];pinch.current={d:Math.hypot(a.x-b.x,a.y-b.y)||1,mx:(a.x+b.x)/2,my:(a.y+b.y)/2};setDrag(undefined);}};
+  const pm=(e:PointerEvent)=>{if(e.pointerType!=='touch'||!touches.current.has(e.pointerId))return;touches.current.set(e.pointerId,{x:e.clientX,y:e.clientY});const p=pinch.current;if(!p||touches.current.size<2)return;
+   e.stopPropagation();const [a,b]=[...touches.current.values()],d=Math.hypot(a.x-b.x,a.y-b.y)||1,mx=(a.x+b.x)/2,my=(a.y+b.y)/2,o=host.getBoundingClientRect();
+   panPx(p.mx-mx,p.my-my);zoomAbout(mx-o.left,my-o.top,d/p.d);pinch.current={d,mx,my};settle();};
+  const pu=(e:PointerEvent)=>{touches.current.delete(e.pointerId);if(touches.current.size<2&&pinch.current){pinch.current=null;settle();}};
+  host.addEventListener('wheel',w,{passive:false});host.addEventListener('pointerdown',pd,true);host.addEventListener('pointermove',pm,true);host.addEventListener('pointerup',pu,true);host.addEventListener('pointercancel',pu,true);
+  return()=>{host.removeEventListener('wheel',w);host.removeEventListener('pointerdown',pd,true);host.removeEventListener('pointermove',pm,true);host.removeEventListener('pointerup',pu,true);host.removeEventListener('pointercancel',pu,true);};
+ },[svgRef.current]); // eslint-disable-line react-hooks/exhaustive-deps
  const fitTo=(b:Rect)=>{const el=svgRef.current;if(!el)return;const r=el.getBoundingClientRect(),top=mode==='monitor'?64:44,pad=24,left=insetLeft+pad,w=r.width-left-pad,s=Math.min(w/b.w,(r.height-top-pad)/b.d);setView({s,x:left+(w-b.w*s)/2-b.x*s,y:top+Math.min(40,(r.height-top-pad-b.d*s)/2)-b.y*s});};
  const bounds=(hs:DcHall[]):Rect=>{const x0=Math.min(...hs.map(h=>h.x)),y0=Math.min(...hs.map(h=>h.y)),x1=Math.max(...hs.map(h=>h.x+h.w)),y1=Math.max(...hs.map(h=>h.y+h.d));return {x:x0-.8,y:y0-1.4,w:x1-x0+1.6,d:y1-y0+2.2};};
  const fit=()=>hall&&fitTo(bounds([hall])),fitAll=()=>model.halls.length&&fitTo(bounds(model.halls)),fitSite=()=>fitTo({x:-1,y:-1,w:site.w+2,d:site.h+2});
@@ -201,7 +224,7 @@ function DcEditor({board,siteId,model,onChange,onOpenRack,onOpenDevice,render3D,
   <div className="dc-body">
    <div className="dc-canvas" style={{['--dc-inset' as string]:`${insetLeft}px`}}>
     {buildSeq&&mode==='design'&&<DcBuildSeq board={board} model={model} hallId={hall.id} onClose={()=>setBuildSeq(false)}/>}{show3D&&render3D&&!buildSeq?<div className="dc-3d">{render3D(hall.id)}</div>:<>
-    <svg ref={svgRef} className={`dc-svg tool-${tool}${mode==='monitor'?' live':''}${reduced?' reduced':''}${dragCab?' dragging':''}`} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerLeave={()=>hover.set(undefined)} onWheel={wheel} onDoubleClick={()=>tool==='tray'&&finishTray()}>
+    <svg ref={svgRef} className={`dc-svg tool-${tool}${mode==='monitor'?' live':''}${reduced?' reduced':''}${dragCab?' dragging':''}`} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerLeave={()=>hover.set(undefined)} onDoubleClick={()=>tool==='tray'&&finishTray()}>
      <defs>
       <pattern id="dc-tile" width={S(.6)} height={S(.6)} patternUnits="userSpaceOnUse" x={view.x} y={view.y}><path d={`M ${S(.6)} 0 L 0 0 0 ${S(.6)}`} fill="none" stroke="#dbe2e8" strokeWidth={1}/></pattern>
       <pattern id="dc-fence" width={8} height={8} patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1={0} y1={0} x2={0} y2={8} stroke="#8b5cf6" strokeWidth={1} opacity={.35}/></pattern>
