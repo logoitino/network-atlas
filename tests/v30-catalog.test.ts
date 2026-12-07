@@ -89,7 +89,7 @@ test('cables: MPO polarity, OM5/MPO-24, AEC, armored OSP, 800G breakouts; consol
  for(const t of Object.keys(CABLE_TYPES) as CableType[])assert.ok(CABLE_SPEC[t],t);
  assert.ok(isServiceCable('pwr-c13-c14')&&isServiceCable('console-rollover'));
  assert.match(acceptsCable({...blank(),devices:[w]},{device:'w',port:'Fo1'},'pwr-c19-c20').reason,/power cord: it plugs a PSU inlet/);
- assert.match(cableTypeProblem({...blank(),devices:[w,v]},{device:'w',port:'Fo1'},{device:'v',port:'Fo1'},'console-usbc'),/service port/);
+ assert.match(cableTypeProblem({...blank(),devices:[w,v]},{device:'w',port:'Fo1'},{device:'v',port:'Fo1'},'console-usbc'),/network data port.*USB-C console/);
  assert.equal(CABLE_SPEC['pwr-l630-c19'].connectors[0].name,'NEMA L6-30P (circuit receptacle)');
 });
 

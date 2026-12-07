@@ -1581,6 +1581,8 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  // for counter-scaled labels — the device cache misses only when a tier or bucket really changes
  const lodRef=useRef<number|undefined>(undefined),lod=zoomTier(kScale,lodRef.current,[1.15,2.4]);lodRef.current=lod;
  const kq=scaleBucket(kScale);
+ const mapS=kScale>1.5?1.5/kScale:kScale<.95?Math.min(2.7,1/kScale):1;
+ useLayoutEffect(()=>{const sv=diagram.current,v=mapS.toFixed(4);if(sv&&sv.style.getPropertyValue('--map-s')!==v)sv.style.setProperty('--map-s',v);});
  // Rack elevation LOD: at low zoom, runs of ≥3 identical units get one bold group label instead of per-unit labels.
  // Group only while one rack unit is under ~22 screen pixels; closer in, every unit gets its own label.
  const dcRuns=view==='dc'?rackRuns(board).filter(r=>{const rk=board.racks.find(x=>x.id===r.rack);return rk?rackUnitH(rk.standard)*kScale<22:false;}):[],dcGrouped=new Set(dcRuns.flatMap(r=>r.devices));
@@ -1868,7 +1870,10 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  </>;
  live.current={connecting,view,multi,pick,toolMode,cam2d,board,showChassis,toolTap,selectOnCanvas,shift,removeById,point,onCtx,anchorFromDom,portTap,routeDragStart,mapCableDrag,openLink,cordCarry};
  const farRef=useRef<number|undefined>(undefined),farTier=zoomTier(kScale,farRef.current,[.45]);farRef.current=farTier;
- const farLod=view==='network'&&farTier===0&&!heldOptic&&!pendingCable;
+ // v36: the rack elevation gets a far tier too — at fit on big pods (GB300: ~0.25 px per mm) each device is one cached
+ // silhouette with its linked jacks (≈4 nodes instead of ~200); faceplates, port targets and LEDs come back as you zoom in
+ const dcFarRef=useRef<number|undefined>(undefined),dcFarTier=zoomTier(kScale,dcFarRef.current,[.3]);dcFarRef.current=dcFarTier;
+ const farLod=(view==='network'&&farTier===0||view==='dc'&&dcFarTier===0&&board.devices.length>40&&!dcDrag&&!swapJob)&&!heldOptic&&!pendingCable;
  // v32: device-label placement. Greedy, by priority (network gear, then servers, then end devices; bigger first): a
  // name sits above its chassis unless that box hits another chassis or an already placed label, then below; if both
  // collide it is marked crowded (faded out, shown on hover/selection) — names never sit over jacks.
@@ -1891,7 +1896,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
   [matchSrc,logicV]);
  // global inputs (change rarely, or only during a cable/optic operation) + per-device inputs (selection, focus, drag…):
  // selecting or dragging one device rebuilds only that device's element, not all of them
- const devGK=JSON.stringify([farLod,view,dcSide,lod,kq,roleTint,logicV,connecting,toolMode,wireStart,wireEnd,wireDrag?.from??null,pendingCable?{t:pendingCable.type,f:pendingCable.from??null}:null,heldOptic??null,tool,practiceNext??null,recFar??null,dcGrouped.size,show2D]);
+ const devGK=JSON.stringify([farLod,view,dcSide,lod,view==='network'?0:kq,roleTint,logicV,connecting,toolMode,wireStart,wireEnd,wireDrag?.from??null,pendingCable?{t:pendingCable.type,f:pendingCable.from??null}:null,heldOptic??null,tool,practiceNext??null,recFar??null,dcGrouped.size,show2D]);
  const devKey=(x:Device)=>{const root=stackRoot(board,x).id,fp=focus&&(focus.kind==='device'?focus.id===x.id:focus.kind==='port'&&focus.device===x.id);
   return `${devGK}|${psTok(portStates[x.id])}|${labelPlace.get(x.id)??''}|${pick===x.id?1:0}${fp?JSON.stringify(focus)+portSel.join(','):''}|${dragId===x.id||dcDrag?.id===x.id?1:0}|${multi.includes(root)?1:0}|${routeHover===x.id?1:0}|${tool==='configure'&&pick===x.id?configPort:''}`;};
  if(typeof window!=='undefined'&&(window as unknown as {__dbgGK?:boolean}).__dbgGK){const w=window as unknown as {__gkPrev?:unknown[];__gkDiff?:string[]};const cur=JSON.parse(devGK) as unknown[];if(w.__gkPrev)cur.forEach((v,i)=>{if(JSON.stringify(v)!==JSON.stringify(w.__gkPrev![i]))(w.__gkDiff??=[]).push(String(i));});w.__gkPrev=cur;}
@@ -2141,9 +2146,11 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
            else if((e.key==='Delete'||e.key==='Backspace')&&e.target===e.currentTarget){e.preventDefault();removeById(x.id);} /* keyboard delete on a focused device (Undo delete restores) */
           }}>
           {(()=>{const rs=roleStyle(x,board),ps=panelSpec(x);return roleTint&&!inRack?<rect className="role-accent" x={-ps.w/2-4} y={-ps.h/2-4} width={ps.w+8} height={ps.h+8} rx="6" style={{stroke:rs.color}}/>:null;})()}
-          {farLod?<FarFace device={x} linked={linkedSig.get(x.id)??''}/>:<MapFace ports={portStates[x.id]} logic={logicV} board={committedBoard} device={committedBoard===board?x:at(committedBoard,x.id)??x} lod={lod} side={view==='dc'&&inRack?(dcSide==='rear'?'rear':'front'):undefined} selected={pick===x.id||focus?.kind==='device'&&focus.id===x.id}/>}
-          {!(inRack&&dcGrouped.has(x.id))&&!(view==='dc'&&x.zeroU)/* 0U strips are drawn non-uniformly scaled: no stretched role badge */&&(()=>{const rs=roleStyle(x,board),ps=panelSpec(x),bx=inRack?ps.w/2+RAIL+10:-ps.w/2,by=inRack?0:-ps.h/2-12,sc=kq>1.5?1.5/kq:kq<.95?Math.min(2.7,1/kq):1;return <g className="role-badge" transform={`translate(${bx+8*sc} ${by}) scale(${sc})`}><title>{rs.label}</title><circle r="9" style={{fill:rs.color}}/><g transform="translate(-6.5 -6.5) scale(.54)"><path d={rs.icon} style={{stroke:rs.ink}}/></g></g>;})()}
-          {!(inRack&&dcGrouped.has(x.id))&&!(view==='dc'&&x.zeroU)&&<text x={(inRack?panelSpec(x).w/2+RAIL+10+rightStripW(x.rack):-panelSpec(x).w/2)+(kq>1.5?20*1.5/kq:kq<.95?Math.min(54,20/kq):20)} y={inRack?4:labelPlace.get(x.id)==='bottom'?panelSpec(x).h/2+6+(kq>1.5?11*1.5/kq:kq<.95?Math.min(30,11/kq):11):-panelSpec(x).h/2-8} className={`dev-name${labelPlace.get(x.id)==='crowded'?' is-crowded':''}`} style={(()=>{const base=kq>1.5?11*1.5/kq:kq<.95?Math.min(30,11/kq):11;
+          {farLod?<FarFace device={x} linked={linkedSig.get(x.id)??''} side={view==='dc'&&inRack?(dcSide==='rear'?'rear':'front'):undefined}/>:<MapFace ports={portStates[x.id]} logic={logicV} board={committedBoard} device={committedBoard===board?x:at(committedBoard,x.id)??x} lod={lod} side={view==='dc'&&inRack?(dcSide==='rear'?'rear':'front'):undefined} selected={pick===x.id||focus?.kind==='device'&&focus.id===x.id}/>}
+          {!(inRack&&dcGrouped.has(x.id))&&!(view==='dc'&&x.zeroU)/* 0U strips are drawn non-uniformly scaled: no stretched role badge */&&(()=>{const rs=roleStyle(x,board),ps=panelSpec(x),bx=inRack?ps.w/2+RAIL+10:-ps.w/2,by=inRack?0:-ps.h/2-12,sc=kq>1.5?1.5/kq:kq<.95?Math.min(2.7,1/kq):1;
+            /* v36: on the network map the badge's counter-scale is the CSS variable --map-s (set once per settled zoom), so a zoom never rebuilds device elements */
+            return <g className="role-badge" {...(view==='network'?{style:{transform:`translate(${bx}px,${by}px) scale(var(--map-s,1)) translate(8px,0px)`}}:{transform:`translate(${bx+8*sc} ${by}) scale(${sc})`})}><title>{rs.label}</title><circle r="9" style={{fill:rs.color}}/><g transform="translate(-6.5 -6.5) scale(.54)"><path d={rs.icon} style={{stroke:rs.ink}}/></g></g>;})()}
+          {!(inRack&&dcGrouped.has(x.id))&&!(view==='dc'&&x.zeroU)&&<text x={(inRack?panelSpec(x).w/2+RAIL+10+rightStripW(x.rack):-panelSpec(x).w/2)+(view==='network'?0:(kq>1.5?20*1.5/kq:kq<.95?Math.min(54,20/kq):20))} y={inRack?4:labelPlace.get(x.id)==='bottom'?panelSpec(x).h/2+6+(view==='network'?0:(kq>1.5?11*1.5/kq:kq<.95?Math.min(30,11/kq):11)):-panelSpec(x).h/2-8} className={`dev-name${labelPlace.get(x.id)==='crowded'?' is-crowded':''}`} style={(()=>{if(view==='network'&&!inRack)return {fontSize:'calc(11px * var(--map-s, 1))',transform:`translate(calc(20px * var(--map-s, 1)),${labelPlace.get(x.id)==='bottom'?'calc(11px * var(--map-s, 1))':'0px'})`};const base=kq>1.5?11*1.5/kq:kq<.95?Math.min(30,11/kq):11;
             // In a rack elevation the label lives in the gap to the next rack: shrink it to fit instead of running under the neighbour.
             const fs=sideLabel(x,base).fs;return fs===11?undefined:{fontSize:`${fs.toFixed(2)}px`};})()}><tspan className={x.kind==='patch'?'dev-dot passive':deviceOnline(x)?'dev-dot on':'dev-dot off'}>●</tspan> {sideLabel(x,11).text}{tier.total>1&&view==='network'?` · stack ${tier.index+1}/${tier.total}`:''}{/* v33 (B17): the side tag (Front / Rear I/O…) moved to the tooltip; only the DC rear view and a powered-off state stay in the label */}{!(inRack&&board.racks.length>1)&&(view==='dc'&&dcSide==='rear'||x.kind!=='patch'&&!deviceOnline(x))&&<tspan className="dev-sub">{'  '}{view==='dc'&&dcSide==='rear'?'Rear':''}{x.kind!=='patch'&&!deviceOnline(x)?`${view==='dc'&&dcSide==='rear'?' · ':''}powered off`:''}</tspan>}<title>{`${x.name} · ${panelSpec(x).view}`}</title></text>}
          </g>
