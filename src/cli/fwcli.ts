@@ -18,25 +18,27 @@ const bytes=(n:number)=>n.toLocaleString('en-US').replace(/,/g,'');
 const dateOf=(d:Device,name:string)=>{const days=(name.length*7)%28+1;return `Dec ${String(days).padStart(2,' ')} 2026 0${days%9}:1${days%6}:${String(days*2%60).padStart(2,'0')} +00:00`;};
 
 /** TFTP/FTP download from a lab server through the engine */
-export function fetchFile(b:Board,rt:NetRuntime|undefined,d:Device,proto:'tftp'|'ftp',ip:string,file:string):{ok:true;size:number;srv:Device}|{ok:false;err:string}{
+export function fetchFile(b:Board,rt:NetRuntime|undefined,d:Device,proto:'tftp'|'ftp',ip:string,file:string,vrf?:string):{ok:true;size:number;srv:Device}|{ok:false;err:string}{
  if(!rt)return {ok:false,err:'Timed out'};if(!isIp(ip))return {ok:false,err:'Unknown host'};
- const r=(rt as Any).request?.(b,d.id,{app:proto,target:ip}) as {ok:boolean;app:{ok:boolean;summary:string}}|undefined;
- if(!r?.ok)return {ok:false,err:/refused|not running|disabled|closed/i.test(r?.app?.summary??'')?'Connection refused':'Timed out'};
+ const r=(rt as Any).request?.(b,d.id,{app:proto,target:ip,...(vrf?{vrf}:{})}) as {ok:boolean;app:{ok:boolean;summary:string}}|undefined;
+ if(!r?.ok){const sum=r?.app?.summary??'';return {ok:false,err:/has no usable interface/.test(sum)?sum.replace(/^%\s*/,''):/refused|not running|disabled|closed/i.test(sum)?'Connection refused':/reachable only in the management VRF/.test(sum)?`Timed out — ${sum.replace(/^.*?—\s*/,'')}`:'Timed out'};}
  const srv=deviceByIp(b,ip);const f=serverFiles(srv).find(x=>x.name===file);if(!f)return {ok:false,err:'No such file or directory'};return {ok:true,size:f.size,srv:srv!};}
 const bang=(n:number)=>'!'.repeat(Math.max(8,Math.min(70,Math.round(n/20_000_000))));
 
+/** VRF for a device-originated transfer: `… vrf X` as typed, else on IOS-XE the `ip tftp|ftp source-interface` (the mgmt port → Mgmt-vrf) */
+export function xferVrf(d:Device,proto:string,vrf?:string):string|undefined{if(vrf)return vrf;const n=(d.net??{}) as {tftpSource?:string;ftpSource?:string;mgmt?:{vrf?:string}};const src=proto==='ftp'?n.ftpSource:n.tftpSource;if(src==='Mgmt0')return n.mgmt?.vrf&&n.mgmt.vrf!=='default'?n.mgmt.vrf:(d.kind==='router'?'Mgmt-intf':'Mgmt-vrf');return undefined;}
 /** the shared copy implementation: returns the new board and console text */
-export function doCopy(c:Any,src:string,dst:string):{board?:Board;output:string}{const d:Device=c.d;
+export function doCopy(c:Any,src:string,dst:string,vrf?:string):{board?:Board;output:string}{const d:Device=c.d;
  const url=(x:string)=>x.match(/^(tftp|ftp):\/\/([^/]+)\/(.+)$/i);const su=url(src),du=url(dst);
  if(/^usbflash0:|^usb1:/i.test(src))return {output:`%Error opening ${src} (No such device)\n% Tip: no USB drive is inserted in this switch — use copy tftp: ${fsOf(c)} from a TFTP server.`};
- if(su){const [,proto,ip,file]=su;const r=fetchFile(c.b,c.rt,d,proto.toLowerCase() as 'tftp'|'ftp',ip,file);const dname=stripFs(dst)||file;
+ if(su){const [,proto,ip,file]=su;const r=fetchFile(c.b,c.rt,d,proto.toLowerCase() as 'tftp'|'ftp',ip,file,xferVrf(d,proto.toLowerCase(),vrf));const dname=stripFs(dst)||file;
   if(!r.ok)return {output:`Accessing ${src}...\n%Error opening ${src} (${r.err})`};
   const free=8_000_000_000-flashFiles(d).reduce((a,x)=>a+x.size,0);if(r.size>free)return {output:`Accessing ${src}...\n%Error copying ${src} (Not enough space on device)`};
   const img=imagesFor(d).find(x=>x.file===file)??undefined;const net=structuredClone(d.net??{}) as Record<string,unknown>;addFlashFile(net,{name:dname,size:r.size,md5:img?.md5,date:dateOf(d,dname)});
   const board={...c.b,devices:c.b.devices.map((x:Device)=>x.id===d.id?{...x,net}:x)};const secs=Math.max(1,Math.round(r.size/8_400_000));
   return {board,output:c.f==='eos'?`Copy completed successfully.`:c.f==='nxos'?`Trying to connect to tftp server......\nConnection to Server Established.\n[####################] 100%\nTFTP get operation was successful\nCopy complete, now saving to disk (please wait)...\nCopy complete.`:`Accessing ${src}...\nLoading ${file} from ${ip}: ${bang(r.size)}\n[OK - ${bytes(r.size)} bytes]\n\n${bytes(r.size)} bytes copied in ${secs}.${(r.size%997)%10}${(r.size%991)%10} secs (${bytes(Math.round(r.size/secs))} bytes/sec)`};}
  if(du){const [,proto,ip,file]=du;const sname=stripFs(src);const f=flashFiles(d).find(x=>x.name===sname);if(!f)return {output:`%Error opening ${src} (No such file or directory)`};
-  if(!c.rt)return {output:`%Error opening ${dst} (Timed out)`};const r=(c.rt as Any).request?.(c.b,d.id,{app:proto.toLowerCase(),target:ip}) as {ok:boolean}|undefined;if(!r?.ok)return {output:`%Error opening ${dst} (Timed out)`};
+  if(!c.rt)return {output:`%Error opening ${dst} (Timed out)`};const vv=xferVrf(d,proto.toLowerCase(),vrf);const r=(c.rt as Any).request?.(c.b,d.id,{app:proto.toLowerCase(),target:ip,...(vv?{vrf:vv}:{})}) as {ok:boolean}|undefined;if(!r?.ok)return {output:`%Error opening ${dst} (Timed out)`};
   const srv=deviceByIp(c.b,ip);if(!srv)return {output:`%Error opening ${dst} (Timed out)`};const files=[...serverFiles(srv).filter(x=>x.name!==file),{name:file,size:f.size}];
   return {board:{...c.b,devices:c.b.devices.map((x:Device)=>x.id===srv.id?{...x,net:{...(x.net??{}),ftpFiles:files}}:x)},output:`Address or name of remote host [${ip}]? \nDestination filename [${file}]? \n${bang(f.size)}\n${bytes(f.size)} bytes copied in ${Math.max(1,Math.round(f.size/8_400_000))}.120 secs`};}
  return {output:''};}
@@ -69,7 +71,7 @@ export function registerFw(A:FwApi){const {confG,execG,ok,caretFor}=A;const cfgE
  execG.add('copy tftp: flash:',(c:Any)=>({session:{...c.s,confirm:'copytftp',fwPlan:{step:0,dst:'flash:'}},output:'Address or name of remote host []? '}))
   .add('copy tftp: bootflash:',(c:Any)=>({session:{...c.s,confirm:'copytftp',fwPlan:{step:0,dst:'bootflash:'}},output:'Address or name of remote host []? '}))
   .add('copy <WORD> <WORD>',(c:Any,a:string[])=>{if(!/^(tftp|ftp):\/\/|^usbflash0:|^usb1:/i.test(a[0])&&!/^(tftp|ftp):\/\//i.test(a[1]))return ok(caretFor(c,c.raw.indexOf(a[0])));const r=doCopy(c,a[0],a[1]);return {...(r.board?{board:r.board}:{}),output:r.output};})
-  .add('copy <WORD> <WORD> vrf <WORD>',(c:Any,a:string[])=>{const r=doCopy(c,a[0],a[1]);return {...(r.board?{board:r.board}:{}),output:r.output};});
+  .add('copy <WORD> <WORD> vrf <WORD>',(c:Any,a:string[])=>{const r=doCopy(c,a[0],a[1],a[2]);return {...(r.board?{board:r.board}:{}),output:r.output};});
  // ---- IOS-XE bundle mode: boot system
  confG.add('boot system <WORD>',(c:Any,a:string[])=>{if(c.f==='nxos')return ok(caretFor(c,5));const n=stripFs(a[0]);if(n!=='packages.conf'&&!flashFiles(c.d).some(f=>f.name===n))return {...cfgEdit(c,(net:Any)=>{st(net).boot=[...(st(net).boot??[]).filter(x=>x!==a[0]),a[0]];}),output:`% Warning: ${a[0]} does not exist on ${fsOf(c)} — the switch will not boot it`};
    const cp=compatible(c.d,n);if(n!=='packages.conf'&&!cp.ok)return ok(`% Warning: ${cp.why}`);return cfgEdit(c,(net:Any)=>{st(net).boot=c.f==='eos'?[a[0]]:[...(st(net).boot??[]).filter(x=>x!==a[0]),a[0]];});})

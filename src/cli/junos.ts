@@ -188,7 +188,7 @@ function parseSet(d:Device,lines:string[]):{ok:true;v:Applied}|{ok:false;err:str
   pp[p]=mode==='access'?{mode:'access',vlan:ids[0]??1}:{mode:'trunk',allowed:[...new Set(ids)].sort((a,b)=>a-b)};
  }
  {const x=n as NetExt&{lagHash?:string;mgmt?:object;storm?:{vlans?:Record<string,object>}};if(hashL['layer-4'])x.lagHash='src-dst-ip-l4port';else if(hashL['layer-3'])x.lagHash='src-dst-ip';else delete x.lagHash;
-  if(mgmtX.ip||mgmtX.gateway)x.mgmt={...(mgmtInst?{vrf:'mgmt_junos'}:{}),...mgmtX};else delete x.mgmt;
+  if(mgmtX.ip||mgmtX.gateway)x.mgmt={vrf:mgmtInst?'mgmt_junos':'default',...mgmtX} as never; /* em0 without `set system management-instance` is in inet.0 (the default table) */else delete x.mgmt;
   const sv:Record<string,{broadcast:number;multicast:number;unicast:number}>={};for(const [vn,pct] of Object.entries(vlanStorm)){const id=vlanIds[vn];if(id!==undefined)sv[String(id)]={broadcast:pct,multicast:pct,unicast:pct,...(vlanStormName[vn]!==`SC-${pct}`?{profile:vlanStormName[vn]}:{})} as never;}if(Object.keys(sv).length)x.storm={vlans:sv};else delete x.storm;}
  n.portChannels={};for(const [ae,v] of Object.entries(aeMin))((n.portChannels as Record<string,{minLinks?:number}>)[ae.slice(2)]??={}).minLinks=v;
  for(const [p,ae] of Object.entries(aeOf)){const id=Number(ae.slice(2));(n.ifaces![p]??={} as never as NonNullable<NetExt['ifaces']>[string]).channelGroup={id,mode:aeMode[ae]??'on'};if(aeRate[ae]==='fast')(n.ifaces![p] as {lacpRate?:string}).lacpRate='fast';else delete (n.ifaces![p] as {lacpRate?:string}).lacpRate;if(pp[ae])pp[p]=pp[ae];}
