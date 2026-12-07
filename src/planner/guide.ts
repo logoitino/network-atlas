@@ -247,12 +247,16 @@ export function buildGuide(target:Board,probes:{label:string;from:string;ip?:str
      ...site.networks.map(x=>`Settings → Networks → ${x.vlan===1?'Default':'New Virtual Network'}: ${x.name}, VLAN ${x.vlan}, gateway ${x.subnet}, ${x.purpose==='guest'?'Guest (hotspot zone, isolated from internal)':x.zone??'internal'}, DHCP ${x.dhcp.enabled?`${x.dhcp.start}–${x.dhcp.end}`:'off'}`),
      ...site.profiles.map(x=>`Settings → Profiles → Ethernet Ports: ${x.name}`)],
     apply:(b)=>compiled?compileSite(b,d.id,{...site,wifi:[]}):setSite(copyBase(b,target,d.id),d.id,{...site,wifi:[]})});
+   else if(!d.portProfiles&&!Object.keys(d.net??{}).some(k=>!['saved','startup'].includes(k)))S.push({phase:'console',device:d.id,title:`${d.name}: plug in — nothing to configure`,why:`${deviceModelLabel(d)} is used as an unmanaged switch: out of the box every port is in the same LAN (VLAN 1) with PoE on, and it is never adopted, so there is nothing to set up.`,ui:['Connect power and the uplink from the router; check the port LEDs light for each cabled device.'],apply:onMap});
    else S.push({phase:'console',device:d.id,title:flavorOf(d)==='ftd'?`Configure ${d.name} in Firepower Device Manager (FDM)`:(isUnifi(d)?`In UniFi Network: adopt ${d.name}`:/webui|consumer/.test(flavorOf(d))||d.kind==='router'?`Set up ${d.name} in its web page or app`:`Adopt ${d.name} in its management app`),why:`${deviceModelLabel(d)} is configured from a web UI or controller (no full CLI), so its settings are entered there.`,ui:uiSteps(d),apply:(b)=>copyBase(b,target,d.id)});
    // admin protection on web-UI / controller gateways
    if((d.kind==='router'||d.kind==='firewall')&&(d.net?.users??[]).length)S.push({phase:'base',device:d.id,title:`${d.name}: change the admin password`,why:'Default or blank admin passwords are the most common way home and small-office routers are taken over; set a long unique password (and keep remote management off).',
     ui:[`${site?'UniFi OS → Admins & Users':'Web UI → System / Administration'}: set the ${d.net!.users![0].name} password to a strong passphrase (lab: ${d.net!.users![0].secret})`,'Disable remote (WAN-side) management and WPS; enable automatic firmware updates.'],
     verify:'Log out and back in with the new password',apply:(b)=>({...b,devices:b.devices.map(x=>x.id===d.id?{...x,net:{...(x.net??{}),users:structuredClone(d.net!.users!)}}:x)})});}
  }
+ // UniFi: set up the gateway's UniFi Network site first, then adopt the switches and APs into it
+ {const site=S.findIndex(x=>x.phase==='console'&&/^In UniFi Network: set up /.test(x.title)),first=S.findIndex(x=>x.phase==='console'&&/^In UniFi Network: adopt /.test(x.title));
+  if(site>first&&first>=0){const [st]=S.splice(site,1);S.splice(first,0,st);}}
  // IOS-XE Smart Licensing: an Advantage-only feature (BGP, …) needs the boot licence level first; it only takes effect after
  // write memory + reload (the reload plays the boot sequence and replays startup-config). OSPF runs on Network Essentials.
  for(const d of net){const need=licenceNeed(d);if(!need||!cfg.has(d.id))continue;

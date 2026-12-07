@@ -2,6 +2,7 @@
    reachability on fresh runtimes (so nothing is warmed by an earlier probe). */
 import {MAX_DEVICES,at,parseBoard,serializeBoard,type Board} from '../board.ts';
 import {linkDetail} from '../hardware.ts';
+import type {NetRuntime} from '../net/types.ts';
 import {createNetRuntime} from '../net/engine.ts';
 import {hostAddressOf} from '../net/topology.ts';
 
@@ -10,8 +11,8 @@ export type Check={label:string;ok:boolean};
 
 /** A device's address: the host address, else its first SVI (switch management), else its first interface address. */
 export const addrOf=(b:Board,id:string)=>{const d=at(b,id);if(!d)return undefined;return hostAddressOf(d).ip??Object.values(d.net?.svis??{}).find(x=>x.ip)?.ip??Object.values(d.net?.ifaces??{}).find(x=>x.ip)?.ip;};
-export function reachable(b:Board,from:string,ip:string):boolean{
- const r=createNetRuntime().ping(b,from,ip,{count:5});
+export function reachable(b:Board,from:string,ip:string,rt:NetRuntime=createNetRuntime()):boolean{
+ const r=rt.ping(b,from,ip,{count:5});
  return Boolean(r.replies?.some(x=>x.type==='echo-reply'));
 }
 /** Run DHCP for every listed host (one runtime, in order) and return the board with leases. */

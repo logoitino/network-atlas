@@ -516,7 +516,7 @@ def pt_workflow(page):
  click('Hide tools')
  page.get_by_role('tab',name='Labs').click();click('Load Inter-VLAN routing');page.wait_for_timeout(900)
  ids={d['name']:d['id'] for d in snap()['devices']}
- # Quick ping (ICMP) in realtime: first try may lose a packet to router ARP; second succeeds
+ # Send test ping in realtime: first try may lose a packet to router ARP; second succeeds
  page.keyboard.press('p')
  for _ in range(2):
   dev_click(page,page.locator(f'[data-device="{ids["PC1"]}"] [role=button]').first);dev_click(page,page.locator(f'[data-device="{ids["PC2"]}"] [role=button]').first)
@@ -587,7 +587,7 @@ def menus_and_context(page):
  for m in ['File','Edit','View','Insert','Tools','Simulation','Learn']: expect(bar.get_by_role('menuitem',name=m,exact=True)).to_be_visible()
  # every rail tool is also in the top menu
  bar.get_by_role('menuitem',name='Tools',exact=True).click()
- for t in ['Select / move','Pan','Inspect tables','Delete tool','Place note','Quick ping (ICMP)','Traffic generator','Assistant (health, suggestions, planner, skills)','Command palette']: expect(page.get_by_role('menuitem',name=t)).to_be_visible()
+ for t in ['Select / move','Pan','Inspect tables','Delete tool','Place note','Send test ping','Traffic generator','Assistant (health, suggestions, planner, skills)','Command palette']: expect(page.get_by_role('menuitem',name=t)).to_be_visible()
  page.get_by_role('menuitem',name='Traffic generator').click();expect(page.get_by_role('dialog',name='Traffic generator')).to_be_visible();page.get_by_role('button',name='Close traffic generator').click()
  # Insert > Device > Switches > model adds a device
  n=len(snap()['devices']);bar.get_by_role('menuitem',name='Insert',exact=True).click();page.get_by_role('menuitem',name='Device').click();page.get_by_role('menuitem',name='Switches').click();page.get_by_role('menuitem',name='Cisco Catalyst C9200L-24P-4X').click()

@@ -1502,8 +1502,8 @@ svg.builder-diagram:not(.drag-layer){will-change:transform}
 .builder-diagram.brand-off :is(.fp-brand,.fp-cloud-title){display:none}
 
 /* B15/B16: full status text in a short-lived toast; warnings read as body text with an amber dot, never placeholder-grey */
-.status-toast{position:absolute;z-index:46;top:calc(100% + 6px);left:12px;right:12px;max-width:720px;padding:10px 14px;border-radius:10px;background:#14232b;color:#f2f7f8;font:500 13px/1.45 system-ui,sans-serif;box-shadow:0 10px 26px rgba(15,30,38,.25);animation:atlas-toast-in var(--atlas-dur-ui) var(--atlas-ease-out) both;cursor:pointer}
-@keyframes atlas-toast-in{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:none}}
+.status-toast{position:fixed;z-index:46;bottom:120px;left:50%;transform:translateX(-50%);width:max-content;max-width:min(720px,calc(100vw - 32px));padding:10px 14px;border-radius:10px;background:#14232b;color:#f2f7f8;font:500 13px/1.45 system-ui,sans-serif;box-shadow:0 10px 26px rgba(15,30,38,.25);animation:atlas-toast-in var(--atlas-dur-ui) var(--atlas-ease-out) both;cursor:pointer}
+@keyframes atlas-toast-in{from{opacity:0;translate:0 4px}to{opacity:1;translate:0 0}}
 @media (prefers-reduced-motion:reduce){.status-toast{animation:none}}
 .workflow-stage .hud-status.warn{color:#14232b;opacity:1}
 .workflow-stage .hud-status.warn::before{content:'';display:inline-block;width:8px;height:8px;margin-right:8px;border-radius:50%;background:#e08e00;vertical-align:1px}
@@ -1513,10 +1513,11 @@ main.builder :is(.map-card,.live-guide,.guide-cmds,.dock-inspector,.next-step,.l
 main.builder :is(.next-step button.do-it,.lg-actions .primary,button.do-rest,.live-guide button.primary,.map-card button.primary){background:var(--atlas-primary);color:var(--atlas-primary-ink);border:1px solid var(--atlas-primary);min-height:var(--atlas-btn-md)}
 /* B21: hit targets ≥24×24 (WCAG 2.5.8) */
 .tool-rail .rail-more,.tool-rail [aria-label="More map tools"],.tool-rail [aria-label="Fewer map tools"]{min-width:32px;min-height:28px}
-.device-tray .tray-cats>button,.device-tray .tray-toggle,.device-tray .tray-arrow{min-height:28px}
+.device-tray .tray-toggle{min-height:28px;min-width:28px}
+.dc-hint .tray-act,.device-tray .tray-act{min-height:28px}
 /* B22: tray strip fades at both ends and snaps to card edges */
 .device-tray .tray-strip{-webkit-mask-image:linear-gradient(90deg,transparent 0,#000 18px,#000 calc(100% - 18px),transparent);mask-image:linear-gradient(90deg,transparent 0,#000 18px,#000 calc(100% - 18px),transparent);scroll-snap-type:x proximity;scroll-padding-inline:18px}
-.device-tray .tray-strip>.dtray-tile{scroll-snap-align:start}
+.device-tray .tray-strip>*{scroll-snap-align:start}
 /* B23: inspector pill rows wrap instead of clipping */
 .dock-inspector :is(.port-pills,.cmd-pills,.quick-cmds,.pc-ports,.guide-cmds,.show-cmds){flex-wrap:wrap!important;overflow:visible!important}
 /* v33: power / console cord carry from service jacks */

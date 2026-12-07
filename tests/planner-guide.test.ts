@@ -268,3 +268,17 @@ test('IOS-XE licensing: BGP on a Catalyst gets "license boot level network-advan
  // without the licence step, IOS-XE refuses router bgp
  const noLic=applyGuide(factoryReset(t),g.filter((_,i)=>i!==g.indexOf(mine[li])));assert.ok(noLic.log.some(x=>x.error&&/router bgp/.test(x.line)),'BGP refused on Network Essentials');
 });
+
+test('home kits are coherent: consumer Wi-Fi router + unmanaged switch (no UniFi adopt), or a full UniFi stack',async()=>{
+ const {unifiRole}=await import('../src/cli/unifi.ts');
+ for(const vendor of ['mixed','cisco','juniper','aruba','arista','unifi'] as const)for(const budget of ['low','medium','high'] as const){
+  const p=planNetwork({...defaultRequest('home'),vendor,budget},{unconfigured:true}),b=p.board,g=p.buildGuide!,gw=b.devices.find(d=>/Wi-Fi router/.test(d.name))!;
+  const uni=Boolean(unifiRole(gw)),others=b.devices.filter(d=>['switch','ap'].includes(d.kind)&&unifiRole(d));
+  if(uni){assert.ok(g.some(s=>/^In UniFi Network: set up /.test(s.title)),`${vendor}/${budget}: UniFi controller on the gateway`);
+   assert.ok(g.findIndex(s=>/^In UniFi Network: set up /.test(s.title))<g.findIndex(s=>/^In UniFi Network: adopt /.test(s.title)),'controller before adoption');}
+  else{assert.ok(!g.some(s=>/In UniFi Network/.test(s.title)),`${vendor}/${budget}: no UniFi steps without a UniFi gateway`);
+   for(const d of others)assert.ok(/unmanaged/.test(d.name)&&g.some(s=>s.device===d.id&&/nothing to configure/.test(s.title)),`${d.name} used unmanaged`);
+   assert.ok(!b.devices.some(d=>d.kind==='ap'),'the Wi-Fi router is the access point');}
+  assert.deepEqual(planNetwork({...defaultRequest('home'),vendor,budget}).checks.filter(c=>!c.ok).map(c=>c.label),[],`${vendor}/${budget}`);
+ }
+});

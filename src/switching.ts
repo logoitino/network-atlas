@@ -9,7 +9,7 @@ export function diagnosePath(b:Board,from:string,to:string):{links:string[];mess
  const a=at(b,from),z=at(b,to),out=(message:string,hops:Hop[]=[])=>({links:hops.filter(x=>x.ok).map(x=>x.cable),message,hops});
  if(!a||!z||a===z||a.kind==='patch'||z.kind==='patch')return out('Choose two different devices, not passive patch panels.');
  if(!deviceOnline(a)||!deviceOnline(z)){const down=!deviceOnline(a)?a:z;return out(down.power?`${down.name} has no chassis power (both PSU 1 and PSU 2 unseated).`:'An endpoint is powered off.');}
- if(a.vlan!==z.vlan&&a.kind!=='switch'&&z.kind!=='switch')return out('Endpoints are on different VLANs: Layer 2 alone cannot join them. Route between the VLANs (router-on-a-stick or L3 switch SVIs) and test with Add simple PDU or ping.');const vlan=a.vlan;
+ if(a.vlan!==z.vlan&&a.kind!=='switch'&&z.kind!=='switch')return out('Endpoints are on different VLANs: Layer 2 alone cannot join them. Route between the VLANs (router-on-a-stick or L3 switch SVIs) and test with Send test ping or ping.');const vlan=a.vlan;
  const profile=(d:Device,e:Endpoint)=>d.kind==='patch'?null:portProfile(d,e.port);
  type Step={kind:'cable';c:Cable;src:Endpoint;dst:Endpoint}|{kind:'stack';srcId:string;dstId:string;id:string};
  type Node={id:string;steps:Step[]};

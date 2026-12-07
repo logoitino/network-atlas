@@ -8,7 +8,7 @@ import {ospfNeighborsFor,routesFor,hostAddressOf} from '../net/engine.ts';
 import {bgpNeighbors} from '../net/features.ts';
 import {reach} from '../exercises/kit.ts';
 import {portProfile} from '../switching.ts';
-import {wifiAssociations,type WifiAssoc} from '../net/topology.ts';
+import {wifiAssociations,hasRadio,type WifiAssoc} from '../net/topology.ts';
 import {flavorOf} from '../cli/common.ts';
 import {QUIZ,type QuizQuestion} from './quiz.ts';
 import {checkProcedure} from './procedures.ts';
@@ -63,7 +63,8 @@ function internet(b:Board):ObjectiveResult{
  return bad.length?no(`${bad.map(h=>h.name).join(', ')} cannot reach the internet (${target}). Check the default route and NAT on the gateway.`):ok(`Hosts reach the internet (${target}).`);
 }
 function wifi(b:Board):ObjectiveResult{
- const aps=b.devices.filter(d=>d.kind==='ap');if(!aps.length)return no('Add a wireless access point.');
+ // an AP, or a Wi-Fi router whose built-in radio is the home's access point
+ const aps=b.devices.filter(d=>d.kind==='ap'||(hasRadio(d)&&(d.net?.ssids??[]).length>0));if(!aps.length)return no('Add a wireless access point.');
  const dark=aps.filter(a=>!b.cables.some(c=>c.a.device===a.id||c.b.device===a.id));
  return dark.length?no(`${dark.map(a=>a.name).join(', ')} is not cabled to a switch.`):ok(`${aps.length} access point(s) connected.`);
 }

@@ -16,21 +16,21 @@ export function BringupPanel({board,siteId,onChange,onOpenGuide}:{board:Board;si
  return <aside className="dc-side dcb">
   <div className="dcb-head">
    <div className="dcb-ring" style={{background:`conic-gradient(${br.live?'#16a34a':'#1f5fbf'} ${br.pct*3.6}deg,#e8edf2 0)`}}><span>{br.pct}%</span></div>
-   <div><b>{br.live?'Data center is live':`Stage ${br.next?.n??'—'} of ${br.stages.length}: ${br.next?.title??''}`}</b><small>{br.done} of {br.total} checks passed · tests re-run automatically go stale when the design changes</small></div>
+   <div><b>{br.live?'Data center is live':`Stage ${br.next?.n??'—'} of ${br.stages.length}: ${br.next?.title??''}`}</b><small>{br.done} of {br.total} checks pass · checks re-run automatically; test results go stale when the design changes</small></div>
   </div>
   <div className="dc-dash dcb-list">
-   {br.stages.map(s=><StageCard key={s.id} s={s} open={s.id===cur} toggle={()=>setOpen(s.id===cur?'__none':s.id)}
+   {br.stages.map(s=><StageCard key={s.id} s={s} gate={br.next?.n??s.n-1} open={s.id===cur} toggle={()=>setOpen(s.id===cur?'__none':s.id)}
     run={id=>{const r=runBringupTest(board,siteId,id);onChange(r.board,`${r.pass?'PASS':'FAIL'} · ${r.details[0]??''}`);}}
     fix={id=>{const r=applyBringupFix(board,siteId,id);if(r.msg)onChange(r.board,r.msg);}} act={act}/>)}
    {br.live&&<div className="dcb-live"><b>✓ Commissioning complete</b><p>All stages passed with current test records. Export the handover package for operations.</p><div className="dcp-row"><button onClick={()=>exportSummary('html')}>Export HTML</button><button onClick={()=>exportSummary('markdown')}>Export Markdown</button></div></div>}
   </div>
  </aside>;
 }
-function StageCard({s,open,toggle,run,fix,act}:{s:BringupStage;open:boolean;toggle:()=>void;run:(id:string)=>void;fix:(id:string)=>void;act:(c:BringupCheck)=>void}){
+function StageCard({s,gate,open,toggle,run,fix,act}:{s:BringupStage;gate:number;open:boolean;toggle:()=>void;run:(id:string)=>void;fix:(id:string)=>void;act:(c:BringupCheck)=>void}){
  return <section className={`dcb-stage st-${s.status}${open?' open':''}`}>
-  <button className="dcb-stage-h" onClick={toggle}><span className="dcb-n">{s.status==='done'?ICON.done:s.n}</span><span className="dcb-t">{s.title}</span><span className="dcb-c">{s.done}/{s.total}</span>{s.status==='locked'&&<span className="dcb-lock" title="Finish the previous stage first">{ICON.locked}</span>}</button>
+  <button className="dcb-stage-h" onClick={toggle}><span className="dcb-n">{s.status==='done'?ICON.done:s.n}</span><span className="dcb-t">{s.title}</span>{s.status==='locked'?<span className="dcb-c dcb-c-locked" title={`Pre-checks: ${s.done} of ${s.total} already pass; the stage counts once stage ${gate} is done`}>Locked — finish stage {gate} first</span>:<span className="dcb-c">{s.done}/{s.total}</span>}{s.status==='locked'&&<span className="dcb-lock" title="Finish the previous stage first">{ICON.locked}</span>}</button>
   {open&&<div className="dcb-body"><p className="dcb-goal">{s.goal}</p>
-   {s.status==='locked'&&<p className="dcb-note">Locked until the previous stage passes — you can still review and pre-fix these checks.</p>}
+   {s.status==='locked'&&<p className="dcb-note">Locked until stage {gate} passes. You can still review and pre-fix these checks: {s.done} of {s.total} already pass.</p>}
    <ul className="dcb-checks">{s.checks.map(c=><li key={c.id} className={c.ok?'ok':c.optional?'opt':'bad'}>
     <div className="dcb-row"><span className="dcb-i">{c.ok?'✓':c.optional?'○':'✖'}</span><span className="dcb-l">{c.label}{c.optional&&<em> (advisory)</em>}</span>
      {c.test&&<button className="dcb-run" disabled={s.status==='locked'} onClick={()=>run(c.test!.id)}>{c.test.ran?(c.test.stale?'Re-run':'Run again'):'Run test'}</button>}
