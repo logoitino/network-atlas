@@ -38,6 +38,7 @@ import {macFor,portMaxRate} from '../portTelemetry.ts';
 import {realPortName} from '../references.ts';
 import type {PduKind,RouteEntry,SimEvent,StpPortRole,StpResult} from './types.ts';
 import {isIp,ip2n,n2ip,netOf,sameNet,wildcardMatch,maskLen,defaultMask} from './ip.ts';
+import {type7Decode} from '../cli/common.ts';
 import {runRip,runEigrp,eigrpIfDefaults} from './dv.ts';
 import {headers,type Pdu} from './pdu.ts';
 import {limitsOf,poePlan,copperCap,specVersion,type PoeGrant} from './limits.ts';
@@ -598,12 +599,16 @@ export const spanSeen:{device:string;session:number;summary:string}[]=[];
 export const serialDown=new Map<string,{reason:string;carrier:boolean}>();
 const hostName=(d:Device)=>d.name;
 /** CHAP/PAP between two PPP ends: does `auth`'s side accept `peer`? */
+/** the clear-text a PPP CHAP/PAP check needs: type 0 (plain) or type 7 (reversible); a type 5/8/9 hash cannot be used (IOS) */
+const pppClear=(u:{secret?:string;secretType?:string|number}|undefined):string|undefined=>{if(!u||u.secret===undefined)return undefined;const t=u.secretType===undefined?'0':String(u.secretType);
+ return t==='0'?u.secret:t==='7'?type7Decode(u.secret):undefined;};
 function pppAuth(auth:Device,ac:import('./types.ts').IfaceCfg|undefined,peer:Device,pc:import('./types.ts').IfaceCfg|undefined):string|undefined{
  const methods=ac?.ppp?.auth??[];if(!methods.length)return;const users=auth.net?.users??[];
  const m=methods[0];
  if(m==='chap'){const peerName=pc?.ppp?.chapHostname??hostName(peer);const u=users.find(x=>x.name===peerName);if(!u)return `%PPP-4-AUTH: CHAP failed on ${auth.name}: no username ${peerName} configured`;
-  const peerSecret=pc?.ppp?.chapPassword??(peer.net?.users??[]).find(x=>x.name===(ac?.ppp?.chapHostname??hostName(auth)))?.secret;if((u.secret??'')!==(peerSecret??'\u0000'))return `%PPP-4-AUTH: CHAP authentication failed on ${auth.name}: ${peerName}'s secret does not match`;return;}
- const sent=pc?.ppp?.papSent;if(!sent)return `PAP failed on ${auth.name}: ${peer.name} sends no PAP username (ppp pap sent-username)`;const u=users.find(x=>x.name===sent.user);if(!u||(u.secret??'')!==sent.password)return `%PPP-4-AUTH: PAP authentication failed on ${auth.name} for user ${sent.user}`;return;}
+  const mine=pppClear(u as never);if(mine===undefined)return `%PPP-4-AUTH: CHAP failed on ${auth.name}: username ${peerName} uses a hashed secret (type ${(u as {secretType?:string|number}).secretType}) — CHAP needs a clear-text or type 7 password`;
+  const peerSecret=pc?.ppp?.chapPassword??pppClear((peer.net?.users??[]).find(x=>x.name===(ac?.ppp?.chapHostname??hostName(auth))) as never);if(mine!==(peerSecret??'\u0000'))return `%PPP-4-AUTH: CHAP authentication failed on ${auth.name}: ${peerName}'s secret does not match`;return;}
+ const sent=pc?.ppp?.papSent;if(!sent)return `PAP failed on ${auth.name}: ${peer.name} sends no PAP username (ppp pap sent-username)`;const u=users.find(x=>x.name===sent.user);if(!u||pppClear(u as never)!==sent.password)return `%PPP-4-AUTH: PAP authentication failed on ${auth.name} for user ${sent.user}${u&&pppClear(u as never)===undefined?' (hashed secret: PAP needs a clear-text or type 7 password)':''}`;return;}
 export function serialState(b:Board,cb:import('../board.ts').Cable,l:Link):{reason?:string;carrier:boolean;dce?:string;clock?:number;encap:[string,string]}{
  const dceEp=serialDce(cb);const ends=[l.a,l.b];const cfg=(e:Ep)=>e.dev.net?.ifaces?.[e.port];
  const enc=(e:Ep)=>cfg(e)?.encapsulation??'hdlc';const encap:[string,string]=[enc(l.a),enc(l.b)];
@@ -643,7 +648,7 @@ function applyPppoe(c:Ctx){const clients=c.b.devices.filter(d=>d.net?.dialers&&d
    const heard=deliver(c,null,null,eth,{src:eth.mac,dst:BCAST,kind:'PPPoE',summary:'PPPoE PADI',l3:[]});const srv=heard.find(i=>i.dev.net?.pppoeServer&&deviceOnline(i.dev));
    if(!srv){out.push({iface:ifName(d,port),dialer:name,state:'PADI',reason:'PADI unanswered: no PPPoE access concentrator on this link'});continue;}
    const ps=srv.dev.net!.pppoeServer!;
-   if(ps.auth){const users=ps.users??srv.dev.net?.users?.map(u=>({name:u.name,password:u.secret??''}))??[];
+   if(ps.auth){const users=ps.users??srv.dev.net?.users?.map(u=>({name:u.name,password:pppClear(u as never)??'\u0000hashed'}))??[];
     const cred=ps.auth==='chap'?{user:dl.ppp?.chapHostname??d.name,pass:dl.ppp?.chapPassword}:{user:dl.ppp?.papSent?.user,pass:dl.ppp?.papSent?.password};
     if(!cred.user||!users.some(u=>u.name===cred.user&&u.password===cred.pass)){out.push({iface:ifName(d,port),dialer:name,state:'AUTH-FAIL',server:srv.dev.name,reason:`${ps.auth.toUpperCase()} authentication failed for ${cred.user??'(no username)'}`});continue;}}
    const n=(used.get(srv.dev.id)??0);used.set(srv.dev.id,n+1);const ip=n2ip(ip2n(ps.pool.start)+n);if(ip2n(ip)>ip2n(ps.pool.end)){out.push({iface:ifName(d,port),dialer:name,state:'DOWN',server:srv.dev.name,reason:'IPCP: address pool exhausted'});continue;}

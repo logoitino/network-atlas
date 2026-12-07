@@ -1,6 +1,7 @@
 /* Network Atlas simulation engine: deterministic packet-level L2/L3 behaviour behind NetRuntime. */
 import type {Board,Device} from '../board.ts';
 import {classifyQos,dscpOf} from './qos.ts';
+import {secretOk} from '../cli/common.ts';
 import {vtpOf,serialDown,serialState} from './topology.ts';
 import {isSerialCable,serialDce} from '../cabling.ts';
 import {ping6,traceroute6,v6Of,isV6,v6norm,type Nd6Cache} from './ipv6.ts';
@@ -142,12 +143,16 @@ export function createNetRuntime():NetRuntimeX{
   const pe=c.peer.get(d.id+'|'+port);const h=pe?.peer.dev;if(h&&isHostDev(h)&&h.net?.host?.mode==='dhcp'&&h.net.lease){const nic=(c.ifs.get(h.id)??[])[0];const x={mac:nic?.mac??'',ip:h.net.lease.ip};if(match(x))return {...x,vlan,port,leaseS:86400};}return undefined;};
  /** a host (server) runs a DHCP server when it has pools and the service is not switched off (Services panel) */
  const dhcpServes=(d:Device)=>(d.net?.dhcpPools??[]).length>0&&(d.net?.services as {dhcp?:{enabled?:boolean}}|undefined)?.dhcp?.enabled!==false&&deviceOnline(d);
+ const snoopStat=new Map<string,Record<string,number>>();const snoopCount=(id:string,k:string)=>{const m=snoopStat.get(id)??{};m[k]=(m[k]??0)+1;snoopStat.set(id,m);};
+ /** `show ip dhcp snooping statistics` / `show ip arp inspection statistics` */
+ function snoopStats(_b:Board,id:string){const m=snoopStat.get(id)??{};return {forwarded:m.forwarded??0,untrustedServer:m.untrustedServer??0,daiDropped:m.daiDropped??0};}
  const nmac=(m:string)=>m.toLowerCase().replace(/[^0-9a-f]/g,'');
  const macStore=(c:Ctx):MacStore=>({
   filter(d,port,vlan,f){if(d.kind!=='switch')return;const ic=d.net?.ifaces?.[port];
-   if(f.kind==='DHCP'&&f.pdu?.dhcp?.op===2&&snoopOn(d,vlan)&&!ic?.dhcpTrust){log(d.id,`%DHCP_SNOOPING-5-DHCP_SNOOPING_UNTRUSTED_PORT: DHCP_SNOOPING drop message on untrusted port, message type: DHCP${f.pdu.dhcp.msg}, MAC sa: ${f.src}`);return `DHCP snooping: DHCP${f.pdu.dhcp.msg} from a server arrived on untrusted port ${ifName(d,port)} (VLAN ${vlan}) — dropped`;}
+   if(f.kind==='DHCP'&&snoopOn(d,vlan))snoopCount(d.id,'forwarded');
+   if(f.kind==='DHCP'&&f.pdu?.dhcp?.op===2&&snoopOn(d,vlan)&&!ic?.dhcpTrust){snoopCount(d.id,'untrustedServer');log(d.id,`%DHCP_SNOOPING-5-DHCP_SNOOPING_UNTRUSTED_PORT: DHCP_SNOOPING drop message on untrusted port, message type: DHCP${f.pdu.dhcp.msg}, MAC sa: ${f.src}`);return `DHCP snooping: DHCP${f.pdu.dhcp.msg} from a server arrived on untrusted port ${ifName(d,port)} (VLAN ${vlan}) — dropped`;}
    const dai=d.net?.arpInspection;if(f.kind==='ARP'&&f.pdu?.arp&&dai&&(dai.vlans??[]).includes(vlan)&&!ic?.arpTrust){const a=f.pdu.arp;
-    if(!bindingFor(c,d,port,vlan,x=>x.ip===a.sip&&nmac(x.mac)===nmac(a.smac))){log(d.id,`%SW_DAI-4-DHCP_SNOOPING_DENY: 1 Invalid ARPs (${a.op===1?'Req':'Res'}) on ${shortIf(ifName(d,port))}, vlan ${vlan}.([${a.smac}/${a.sip}/${a.tmac}/${a.tip}])`);return `Dynamic ARP Inspection: ARP from ${a.sip} (${a.smac}) has no DHCP snooping binding on ${ifName(d,port)} — dropped`;}}
+    if(!bindingFor(c,d,port,vlan,x=>x.ip===a.sip&&nmac(x.mac)===nmac(a.smac))){snoopCount(d.id,'daiDropped');log(d.id,`%SW_DAI-4-DHCP_SNOOPING_DENY: 1 Invalid ARPs (${a.op===1?'Req':'Res'}) on ${shortIf(ifName(d,port))}, vlan ${vlan}.([${a.smac}/${a.sip}/${a.tmac}/${a.tip}])`);return `Dynamic ARP Inspection: ARP from ${a.sip} (${a.smac}) has no DHCP snooping binding on ${ifName(d,port)} — dropped`;}}
    if(ic?.ipVerifySource&&f.pdu?.ip&&f.pdu.ip.src!=='0.0.0.0'&&!ic.dhcpTrust){const src=f.pdu.ip.src,ps=ic.ipVerifySource==='port-security';
     if(!bindingFor(c,d,port,vlan,x=>x.ip===src&&(!ps||nmac(x.mac)===nmac(f.src))))return `IP Source Guard: source ${src}${ps?` / ${f.src}`:''} is not bound to ${ifName(d,port)} — dropped`;}
    return undefined;},
@@ -543,7 +548,8 @@ export function createNetRuntime():NetRuntimeX{
   const dce=serialDce(cb);const st=serialState(b,cb,pe!.link);const mine=dce?.device===id&&dce.port===port;
   return {cable:cb.type==='serial-v35'?`V.35 ${mine?'DCE':'DTE'} cable`:`Smart Serial ${mine?'DCE':'DTE'}`,dce:mine,...(mine&&d.net?.ifaces?.[port]?.clockRate?{clockRate:d.net.ifaces[port].clockRate}:{}),encapsulation:d.net?.ifaces?.[port]?.encapsulation??'hdlc',lineProtocol:!st.reason&&pe!.link.up,...(st.reason?{reason:st.reason}:{})};}
  /** `show track` */
- function trackState(b:Board,id:string){const c=ctxOf(b);return [...(c.tracks?.get(id)??new Map())].map(([k,v])=>({id:k,...v}));}
+ const trackSeen=new Map<string,{up:boolean;changes:number;since:number}>();
+ function trackState(b:Board,id:string){const c=ctxOf(b);return [...(c.tracks?.get(id)??new Map())].map(([k,v])=>{const key=id+'|'+k,p=trackSeen.get(key);const e=p?(p.up!==v.up?{up:v.up,changes:p.changes+1,since:clock}:p):{up:v.up,changes:0,since:clock};trackSeen.set(key,e);return {id:k,...v,changes:e.changes,lastChangeS:Math.round((clock-e.since)/1000)};});}
  // ---------------------------------------------------------------- AAA (RADIUS / TACACS+) and e-mail (SMTP / POP3)
  const ipRetry=(c:Ctx,rec:Rec,src:Device,p:Pkt)=>{let o=sendIp(c,rec,src,p);for(let k=0;k<12&&o.status!=='delivered'&&/while ARP completes/.test(o.reason??'');k++){rec.t+=1;o=sendIp(c,rec,src,p);}return o;};
  const srcIpFor=(c:Ctx,d:Device,dst:string)=>{const r=lookupRoute(c,d,dst);return (ifsOf(c,d).find(i=>i.name===r?.iface&&i.ip)??ifsOf(c,d).find(i=>i.ip&&i.up))?.ip??'';};
@@ -552,7 +558,7 @@ export function createNetRuntime():NetRuntimeX{
      moves to the next server / method; a REJECT ends the attempt (IOS). Without aaa new-model: line / local login. */
  function aaaLogin(b:Board,id:string,user:string,password:string,line:'vty'|'console'='vty'){clock+=1000;const d=at(b,id),rec=new Rec();const steps:string[]=[];
   if(!d)return {ok:false,method:'none',steps:['% Unknown device'],events:[]};const c=ctxOf(b),n=d.net??{};
-  const local=()=>{const u=(n.users??[]).find(x=>x.name===user);return !!u&&(u.secret??(u as {password?:string}).password??'')===password;};
+  const local=()=>{const u=(n.users??[]).find(x=>x.name===user);if(!u)return false;return u.secret!==undefined?secretOk(u as never,password):((u as {password?:string}).password??'')===password;};
   if(!n.aaa?.newModel){const ok=local();steps.push(`login local: ${ok?'accepted':'% Login invalid'}`);return {ok,method:'local',steps,events:rec.events};}
   const listName=line==='vty'?(n.vtyAuthList??'default'):'default';const methods=n.aaa.login?.[listName]??n.aaa.login?.default??['local'];
   for(const m of methods){
@@ -734,7 +740,7 @@ export function createNetRuntime():NetRuntimeX{
     back('PSH, ACK','SSH key exchange (curve25519-sha256, aes128-ctr)',{layer:'SSH',fields:[['KEX','curve25519-sha256'],['Cipher','aes128-ctr'],['Host key',`ssh-rsa ${sv.net?.rsaKeyBits??2048} bits`]]},600);}
    else{back('PSH, ACK','Telnet IAC negotiation + Username:',{layer:'Telnet',fields:[['Options','WILL ECHO, WILL SUPPRESS-GO-AHEAD'],['Data','User Access Verification']]},40);out.push('Warning: Telnet sends the username and password in clear text.');}
    const login=vty?.login??(isHostDev(sv)?'local':'line'),users=sv.net?.users??[];let ok=false,why='';
-   if(login==='none')ok=true;else if(login==='local'){const u=users.find(x=>x.name===req.user);ok=!!u&&(u.secret===undefined||u.secret===req.password);why=u?'% Authentication failed (wrong password)':`% Authentication failed (no local user "${req.user??''}")`;if(isHostDev(sv)&&!users.length){ok=!!req.user;why='% Permission denied';}}
+   if(login==='none')ok=true;else if(login==='local'){const u=users.find(x=>x.name===req.user);ok=!!u&&(u.secret===undefined||secretOk(u as never,req.password??''));why=u?'% Authentication failed (wrong password)':`% Authentication failed (no local user "${req.user??''}")`;if(isHostDev(sv)&&!users.length){ok=!!req.user;why='% Permission denied';}}
    else{const pw=sv.net?.lines?.vty?.password;if(!pw){why='% Password required, but none set';}else{ok=pw===req.password;why='% Bad passwords';}}
    tx(d,mine,dst,sport,dport,'PSH, ACK',`${req.app.toUpperCase()} authentication (user ${req.user??'-'})`,{layer:req.app==='ssh'?'SSH':'Telnet',fields:[['Method',req.app==='ssh'?'password (encrypted)':'cleartext'],['User',req.user??''],...(req.app==='telnet'?[['Password',req.password??''] as [string,string]]:[])]},60);
    if(!ok){back('FIN, ACK');return done({ok:false,summary:why});}
@@ -742,12 +748,12 @@ export function createNetRuntime():NetRuntimeX{
    return done({ok:true,summary:`${req.app==='ssh'?'SSH':'Telnet'} session to ${sv.name} (${dst}) as ${req.user??'(line password)'}`,details:{server:dst,encrypted:String(req.app==='ssh')},session:{device:sv.id,user:req.user??''}});}
   // FTP
   back('PSH, ACK','FTP 220 Service ready',{layer:'FTP',fields:[['Reply','220 (vsFTPd) ready']]},30);tx(d,mine,dst,sport,dport,'PSH, ACK',`FTP USER ${req.user??'anonymous'}`,{layer:'FTP',fields:[['Command',`USER ${req.user??'anonymous'}`]]},20);
-  const u=(sv.net?.users??[]).find(x=>x.name===req.user),okF=req.user===undefined||req.user==='anonymous'?true:!!u&&(u.secret===undefined||u.secret===req.password);
+  const u=(sv.net?.users??[]).find(x=>x.name===req.user),okF=req.user===undefined||req.user==='anonymous'?true:!!u&&(u.secret===undefined||secretOk(u as never,req.password??''));
   back('PSH, ACK',okF?'FTP 230 Login successful':'FTP 530 Login incorrect',{layer:'FTP',fields:[['Reply',okF?'230 Login successful.':'530 Login incorrect.']]},30);
   return done(okF?{ok:true,summary:`FTP: logged in to ${dst} as ${req.user??'anonymous'}`,session:{device:sv.id,user:req.user??'anonymous'}}:{ok:false,summary:'530 Login incorrect.'});
  }
  return {
-  ping,traceroute,dhcpRenew,arp,macTable,ipBrief,ospfNeighbors,ospfHellos,qosCounters,pppoeSessions,aaaLogin,mailSend,mailReceive,trackState,serialInfo,vtpStatus,snoopBindings,routes6,nd6:nd6Table,ipv6Brief,hostAddress6,ospfv3Neighbors,ipv6Problems,ripDatabase,eigrpNeighbors,eigrpTopology,
+  ping,traceroute,dhcpRenew,arp,macTable,ipBrief,ospfNeighbors,ospfHellos,snoopStats,qosCounters,pppoeSessions,aaaLogin,mailSend,mailReceive,trackState,serialInfo,vtpStatus,snoopBindings,routes6,nd6:nd6Table,ipv6Brief,hostAddress6,ospfv3Neighbors,ipv6Problems,ripDatabase,eigrpNeighbors,eigrpTopology,
   clearArp(id?:string){if(id)arps.delete(id);else arps.clear();},
   routes:(b,id)=>{ctxOf(b);return routesFor(b,id).map(r=>{const k=`${id}|${r.code}|${r.prefix}|${r.mask}|${r.nextHop??''}`;let t=routeSeen.get(k);if(t===undefined){t=clock;routeSeen.set(k,t);}return {...r,age:Math.floor((clock-t)/1000)};});},
   clearErrDisable:(id:string,port:string)=>clearErr(id,port),

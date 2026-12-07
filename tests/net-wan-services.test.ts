@@ -165,3 +165,16 @@ test('VTP: a factory-default switch (no VTP config: server mode, null domain) jo
 test('e-mail: a server without a mail domain refuses with a hint (550 … mail domain not set)',()=>{
  const b=blank();b.devices.push({...make('switch',0),id:'sw',name:'SW'} as Device,SRV('mail',1,'10.0.0.25','10.0.0.1',{services:{email:{smtp:true,pop3:true,domain:'',users:[{name:'bob',password:'b'}]}}}),PC('ann',2,'10.0.0.11','10.0.0.1',{mail:{address:'ann@lab.local',user:'ann',password:'a',smtp:'10.0.0.25',pop3:'10.0.0.25'}}));
  b.cables.push(cab('a','mail','Cu1','sw','Cu1'),cab('b','ann','Cu1','sw','Cu2'));assert.match(createNetRuntime().mailSend!(b,'ann',{to:'bob@lab.local',subject:'x',body:''}).summary,/^550 .*mail domain not set on MAIL/);});
+
+test('hashed secrets (type 9/8/5): local login and AAA local fallback accept the right password; PPP CHAP with a hashed secret fails as on IOS, type 7 works; track changes + snooping stats',async()=>{
+ const {secret9,type7Encode}=await import('../src/cli/common.ts');
+ const h={name:'admin',privilege:15,secret:secret9('S3cret!'),secretType:'9'} as never;
+ const a=aaa({users:[h],aaa:{newModel:true,login:{default:['local']}}});const rt=createNetRuntime();
+ assert.ok(rt.aaaLogin!(a,'r','admin','S3cret!').ok,'hashed local user logs in');assert.equal(rt.aaaLogin!(a,'r','admin',secret9('S3cret!')).ok,false,'the hash itself is not the password');
+ const nm=aaa({users:[h]});assert.ok(rt.aaaLogin!(nm,'r','admin','S3cret!').ok,'without aaa new-model: login local');
+ const chap={encapsulation:'ppp',ppp:{auth:['chap']}};
+ const hashed=serial(chap,{...chap,clockRate:64000},{users:[{name:'R2',privilege:1,secret:secret9('cisco'),secretType:'9'} as never]},{users:[{name:'R1',privilege:1,secret:'cisco'}]});assert.match(rt.serialInfo!(hashed,'r1','Se1').reason??'',/hashed secret/);
+ const t7=serial(chap,{...chap,clockRate:64000},{users:[{name:'R2',privilege:1,secret:type7Encode('cisco'),secretType:'7'} as never]},{users:[{name:'R1',privilege:1,secret:'cisco'}]});assert.ok(rt.ping(t7,'r1','10.0.12.2',{count:2}).ok,'type 7 is reversible: CHAP works');
+ const tr=createNetRuntime();assert.equal(tr.trackState!(hsrp(true),'r1')[0].changes,0);assert.equal(tr.trackState!(hsrp(true,false),'r1')[0].changes,1);
+ const sl=createNetRuntime();const b=blank();b.devices.push({...make('switch',0),id:'sw',name:'SW',net:{dhcpSnooping:{enabled:true,vlans:[1]}}} as Device,R('r',1,{ifaces:{Cu1:{ip:'10.0.0.1',mask:M}},dhcpPools:[{name:'P',network:'10.0.0.0',mask:M}]}),{...make('workstation',2),id:'pc',name:'PC',net:{host:{mode:'dhcp'}}} as Device);
+ b.cables.push(cab('a','r','Cu1','sw','Cu2'),cab('b','pc','Cu1','sw','Cu1'));sl.dhcpRenew(b,'pc');const st=sl.snoopStats!(b,'sw');assert.ok(st.untrustedServer>=1&&st.forwarded>=1,JSON.stringify(st));});

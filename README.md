@@ -1,6 +1,27 @@
-# Network Atlas v33.1 · Consolidated latest build (v33 + cleanup of unused source)
+# Network Atlas v34 · Real behaviors (IPv6, RIP/EIGRP, L2 security, WAN, AAA, QoS), clearer status, Packet Tracer import/export
 
 Offline TypeScript / React / Three.js networking practice. The Network Builder and Data Center share a locally saved lab; the separate Guided Exercises still teach uplink and VLAN fault repair. No real device, vendor OS, or production network is contacted.
+
+## v34 — what's new
+
+- **Behaviors (engine + CLI, IOS-first, Junos/EOS/NX-OS where real):**
+  - IPv6 end to end: SLAAC/RA, DHCPv6 (stateful, stateless, relay, server-hosted), DAD, NDP, ICMPv6 ping/traceroute, static routes, OSPFv3, RIPng, EIGRPv6, IPv6 ACLs.
+  - RIP v1/v2 and EIGRP (classic, named, stub, DUAL, variance, summaries), with real redistribution (O E1/E2, D EX).
+  - Port-security violations (protect/restrict/shutdown); DHCP snooping, DAI and IP Source Guard; VTP (domain, password, revision, the classic wipe); MST; root/loop/BPDU guards; SPAN; static MACs and aging; LACP priority and max-bundle.
+  - IP SLA and object tracking (HSRP decrement, tracked statics); AAA with RADIUS/TACACS+ servers (vty/console logins, `test aaa`).
+  - Email (SMTP/POP3); serial WAN on C8300 NIM-2T/4T (HDLC/PPP, PAP/CHAP, DCE clocking); PPPoE dialer and provider PPPoE server; QoS MQC with real marking, policing, priority queueing and counters.
+  - Interface static routes with proxy ARP; one MTU/fragmentation rule; ping TTL/size/DF on IOS, Windows and Linux.
+  - Servers serve DHCP and DNS; type 7/9 secrets; honest "% Not simulated in Network Atlas" messages; "did you mean" only when the suggestion parses.
+- **Where am I / what's going on:**
+  - Simulation shows every packet type, grouped, with "N hidden" counts and correct app results.
+  - A mode ribbon and clock; a bottom dock with Events log, Simulation, PDUs/Scenarios (Packet Tracer-style list, Complex PDU), Console and Check results.
+  - Breadcrumb, selection chip, "N unsaved · not exported" chip, notification bell, legend counts.
+- **Organization:** menus File · Edit · View · Insert · Simulate · Analyse · Labs · Learn; Learn ▾ holds Career, Guided exercises and Procedures; server Services panel (HTTP/DHCP/DHCPv6/DNS/TFTP/FTP/SYSLOG/NTP/AAA/EMAIL); provider PPPoE server form; File ▸ Settings.
+- **Learning:** Activities (instructions, initial/answer network, scored checks, author mode); 9 new exercises (RIP, EIGRP, IPv6 SLAAC, VTP, DHCP snooping, HSRP tracking, QoS voice, PPP CHAP, PPPoE); Desktop Email app; Failure lab commands run on every platform, with real-gear-only commands listed separately.
+- **Packet Tracer import/export:**
+  - Packet Tracer XML, mapped clean-room onto our board. Configs are replayed through our CLI, server services are mapped, and every import gets a report card. Every built-in lab round-trips.
+  - Optional built-in .pkt/.pka decoder, off by default (File ▸ Settings): verified on a genuine Packet Tracer 9.0 file; never opens or bypasses activity passwords. Cisco® Packet Tracer is a trademark of Cisco Systems; Network Atlas is not affiliated with or endorsed by Cisco.
+  - A single feature registry (`src/features.ts`) drives the coverage table and "not simulated" messages.
 
 ## v33.1 — consolidation
 

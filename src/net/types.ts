@@ -206,7 +206,8 @@ export interface NetRuntime{
  ospfv3Neighbors?(board:Board,device:string):{routerId:string;nbr:string;nbrRid:string;iface:string;state:'FULL';area:number}[];
  ipv6Problems?(board:Board,device?:string):string[];
  snoopBindings?(board:Board,device:string):{mac:string;ip:string;vlan:number;port:string;iface:string;leaseS:number;type:'dhcp-snooping'}[];
- trackState?(board:Board,device:string):{id:string;up:boolean;what:string;detail:string;changes?:number}[];
+ trackState?(board:Board,device:string):{id:string;up:boolean;what:string;detail:string;changes:number;lastChangeS:number}[];
+ snoopStats?(board:Board,device:string):{forwarded:number;untrustedServer:number;daiDropped:number};
  qosCounters?(board:Board,device:string):{iface:string;dir:'in'|'out';cls:string;pkts:number;bytes:number;drops:number;rateBps:number;queueMs?:number}[];
  vtpStatus?(board:Board,device:string):{mode:string;domain?:string;version:number;revision:number;vlans:Record<string,string>;updater?:string;problem?:string};
  pppoeSessions?(board:Board,device:string):{iface:string;dialer:string;state:'UP'|'PADI'|'AUTH-FAIL'|'DOWN';ip?:string;peer?:string;reason?:string}[];
