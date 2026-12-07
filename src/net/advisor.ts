@@ -2,6 +2,7 @@
    natural build order (physical → identity → L2 → L3 → services → verify → save → improve). Reuses the
    Network Doctor for overlapping checks. Pure and deterministic. */
 import type {Board,Device,Endpoint,CableType} from '../board.ts';
+import {hiddenGiveaway} from './faults.ts';
 import {mgmtOf} from './mgmt.ts';
 import {broadcastFrom} from './topology.ts';
 import {isPinned} from '../hardware.ts';
@@ -50,12 +51,12 @@ const runMemo=new WeakMap<Device,{k:string;run:string;net?:unknown}>();
 const heardMemo=new WeakMap<object,Map<string,ReturnType<typeof deliver>>>();
 function runCfg(d:Device,pinned=false):string{{const m=runMemo.get(d);if(pinned&&m&&m.net===d.net)return m.run;} /* pinned (immutable) boards: identity is enough */
  const k=JSON.stringify([d.name,d.kind,d.modelKey,d.reference,d.disabled,d.portProfiles,d.net,d.vlan]);const m=runMemo.get(d);if(m&&m.k===k)return m.run;let run='';try{run=runningConfig(d);}catch{run='';}runMemo.set(d,{k,run,net:d.net});return run;}
-const finishAdvice=(board:Board,list:Advice[])=>{const seen=new Set<string>();return list.flatMap(a=>{const m=forManagement(board,a);if(!m||seen.has(m.target.device+'|'+m.title))return [];seen.add(m.target.device+'|'+m.title);return [m];});};
+const finishAdvice=(board:Board,list:Advice[])=>{const seen=new Set<string>(),gw=hiddenGiveaway(board);return list.flatMap(a=>{if(gw&&(gw.test(a.title)||gw.test(a.why??'')))return []; /* mystery fault: never hint at the cause */const m=forManagement(board,a);if(!m||seen.has(m.target.device+'|'+m.title)||(gw&&(gw.test(m.title)||gw.test(m.why??''))))return [];seen.add(m.target.device+'|'+m.title);return [m];});};
 /** Advisor in sections for idle-time scheduling (build plan, cabling, L3, L2, hosts, verify, rank); same result as nextBestActions. */
 export function nextBestActionsIncremental(board:Board,sel:{device?:string;port?:string;rt?:NetRuntime;limit?:number}={}):{next():{done:boolean;section?:string;value?:Advice[]}}{
  const g=nextSteps(board,sel);let fin:Advice[]|undefined;
  return {next(){if(fin)return {done:true,value:fin};const r=withBoardCache(board,()=>g.next());if(r.done){fin=withBoardCache(board,()=>finishAdvice(board,r.value));return {done:true,value:fin};}return {done:false,section:r.value};}};}
-export function nextBestActions(board:Board,sel:{device?:string;port?:string;rt?:NetRuntime;limit?:number}={}):Advice[]{return withBoardCache(board,()=>{const seen=new Set<string>();return nextRaw(board,sel).flatMap(a=>{const m=forManagement(board,a);if(!m||seen.has(m.target.device+'|'+m.title))return [];seen.add(m.target.device+'|'+m.title);return [m];});});}
+export function nextBestActions(board:Board,sel:{device?:string;port?:string;rt?:NetRuntime;limit?:number}={}):Advice[]{return withBoardCache(board,()=>finishAdvice(board,nextRaw(board,sel)));}
 /** Controller- / web-managed gear (UniFi, Meraki, consumer routers) has no IOS CLI: drop IOS lines for it, verify with its
     own shell (`info`, `ip route`) or UI, and phrase show-command advice as the controller step. */
 function forManagement(b:Board,a:Advice):Advice|undefined{
@@ -154,14 +155,25 @@ function* nextSteps(board:Board,sel:{device?:string;port?:string;rt?:NetRuntime;
 
  yield 'L2';
  // ---- L2: selected/edge switch ports — host VLAN, trunks towards routers/switches, PortFast
+ const vlanNames=new Map<number,string>();for(const d of board.devices)if(d.kind==='switch')for(const [v,nm] of Object.entries((d.net?.vlans??{}) as Record<string,string>))if(!vlanNames.has(Number(v)))vlanNames.set(Number(v),nm);
  for(const s of board.devices){if(s.kind!=='switch')continue;
   const accVlans=new Set<number>();for(const p of ports(s)){if(!isL2Port(s,p)||!c.peer.has(s.id+'|'+p))continue;const pr=portProfile(s,p);if(pr.mode==='access')accVlans.add(pr.vlan);}
   for(const p of ports(s)){const pe=c.peer.get(s.id+'|'+p);if(!pe||!isL2Port(s,p))continue;const o=pe.peer.dev,pr=portProfile(s,p);
    if(isHostDev(o)&&o.kind==='phone'&&pr.mode==='access'&&voiceOf(s,p))continue; /* phone on a voice-VLAN port: its tagged VLAN is the voice VLAN */
    if(isHostDev(o)&&pr.mode==='trunk'){continue;} /* a trunk to an AP (SSIDs), phone or hypervisor server is by design — never suggest access mode */
    if(isHostDev(o)){const a=hostAddressOf(o),want=(a.ip?vlanForIp(a.ip):undefined)??(o.vlan&&o.vlan>=1?o.vlan:undefined); // subnet inference wins; else the host's own VLAN setting
-    if(o.kind==='phone'&&pr.mode==='access'&&want!==undefined&&want!==pr.vlan){add({id:`l2:voice-vlan:${s.id}:${p}`,title:cut(`Add voice VLAN ${want} on ${short(s,p)} for ${o.name}`),why:`The phone's address is in VLAN ${want}; a voice VLAN lets it tag voice while a PC behind it stays in VLAN ${pr.vlan}.`,kind:'setup',priority:78,target:{device:s.id,port:p},involves:[s.id,o.id],
-     apply:edit(s.id,d=>{ifc(d,p).voiceVlan=want;const n=netOf_(d);if(n.vlans&&!n.vlans[String(want)])n.vlans[String(want)]='VOICE';}),cli:[{device:s.id,lines:['configure terminal',`interface ${ifName(s,p)}`,` switchport voice vlan ${want}`,'end']}],verify:{device:s.id,command:`show interfaces ${short(s,p)} switchport`}});continue;}
+    if(o.kind==='phone'&&pr.mode==='access'&&want!==undefined&&want!==pr.vlan){
+     // roles from what is configured now: VLAN names on this switch (the learner's own naming wins), then elsewhere on the board
+     const nameOf=(v:number)=>(s.net?.vlans as Record<string,string>|undefined)?.[String(v)]??vlanNames.get(v);const isVoice=(v:number)=>/voice|voip/i.test(nameOf(v)??'');
+     const elsewhere=(v:number)=>{for(const d of board.devices){if(d===s||d.kind!=='switch')continue;const nm=(d.net?.vlans as Record<string,string>|undefined)?.[String(v)];if(nm&&nm.toLowerCase()!==(nameOf(v)??'').toLowerCase())return {d,nm};}};
+     const dataV=!isVoice(pr.vlan)?pr.vlan:([...vlanNames].find(([v,nm])=>v!==want&&/user|data|staff|corp|lan|office/i.test(nm))?.[0]??[...accVlans].find(v=>v!==want&&v!==pr.vlan&&!isVoice(v))??1);
+     const moveAccess=dataV!==pr.vlan,el=elsewhere(pr.vlan);
+     const why=`${o.name} (${a.ip}) is in VLAN ${want}'s subnet${nameOf(want)?` (${nameOf(want)})`:''}, so VLAN ${want} carries its voice, tagged.`+(isVoice(pr.vlan)
+      ?` ${short(s,p)} is an access port in VLAN ${pr.vlan}${nameOf(pr.vlan)?` (named ${nameOf(pr.vlan)} here`+(el?`, but ${el.d.name} uses VLAN ${pr.vlan} for ${el.nm}`:'')+')':''}; the access VLAN should carry data for a PC behind the phone — VLAN ${dataV}${nameOf(dataV)?` (${nameOf(dataV)})`:''}.`
+      :` A PC plugged into the phone stays in data VLAN ${pr.vlan}${nameOf(pr.vlan)?` (${nameOf(pr.vlan)})`:''}.`);
+     add({id:`l2:voice-vlan:${s.id}:${p}`,title:cut(moveAccess?`Voice VLAN ${want}, data VLAN ${dataV} on ${short(s,p)} for ${o.name}`:`Add voice VLAN ${want} on ${short(s,p)} for ${o.name}`),why,kind:'setup',priority:78,target:{device:s.id,port:p},involves:[s.id,o.id],
+      apply:edit(s.id,d=>{ifc(d,p).voiceVlan=want;if(moveAccess)d.portProfiles={...d.portProfiles,[p]:{mode:'access',vlan:dataV}};const n=netOf_(d);if(n.vlans&&!n.vlans[String(want)])n.vlans[String(want)]='VOICE';}),
+      cli:[{device:s.id,lines:['configure terminal',`interface ${ifName(s,p)}`,...(moveAccess?[` switchport access vlan ${dataV}`]:[]),` switchport voice vlan ${want}`,'end']}],verify:{device:s.id,command:`show interfaces ${short(s,p)} switchport`}});continue;}
     if(want!==undefined&&!(pr.mode==='access'&&pr.vlan===want))add({id:`l2:host-vlan:${s.id}:${p}`,title:cut(`Make ${short(s,p)} an access port in VLAN ${want}`),why:a.ip&&vlanForIp(a.ip)!==undefined?`${o.name} (${a.ip}) belongs to VLAN ${want}'s subnet, but its switch port is ${pr.mode==='access'?`in VLAN ${pr.vlan}`:'a trunk'}.`:`${o.name} is set to VLAN ${want}, but its switch port is ${pr.mode==='access'?`in VLAN ${pr.vlan}`:'a trunk'}.`,kind:'setup',priority:78,target:{device:s.id,port:p},involves:[s.id,o.id],
      apply:edit(s.id,d=>{d.portProfiles={...d.portProfiles,[p]:{mode:'access',vlan:want}};const n=netOf_(d);if(n.vlans&&!n.vlans[String(want)])n.vlans[String(want)]=`VLAN${String(want).padStart(4,'0')}`;}),cli:[{device:s.id,lines:['configure terminal',`interface ${ifName(s,p)}`,' switchport mode access',` switchport access vlan ${want}`,'end']}],verify:{device:s.id,command:'show vlan brief'}});
     if(pr.mode==='access'&&!s.net?.ifaces?.[p]?.portfast)add({id:`improve:portfast:${s.id}:${p}`,title:cut(`Enable PortFast on ${short(s,p)} (edge port)`),why:`${o.name} is an end device, so the port can skip the 30-second STP listening/learning wait.`,kind:'improve',priority:18,target:{device:s.id,port:p},involves:[s.id],apply:edit(s.id,d=>{ifc(d,p).portfast=true;}),cli:[{device:s.id,lines:['configure terminal',`interface ${ifName(s,p)}`,' spanning-tree portfast','end']}]});}
@@ -220,6 +232,7 @@ function* nextSteps(board:Board,sel:{device?:string;port?:string;rt?:NetRuntime;
  yield 'rank';
  // ---- rank: selected port → selected device → advice involving the device → everything else; then priority
  const rel=(a:A)=>!sel.device?0:a.target.device===sel.device&&sel.port&&a.target.port===sel.port?3000:a.target.device===sel.device&&!sel.port?2000:a.target.device===sel.device?1500:a.involves?.includes(sel.device)?1000:0;
- const list=[...out.values()].sort((x,y)=>rel(y)+y.priority-(rel(x)+x.priority)||x.id.localeCompare(y.id));
+ const hid=hiddenGiveaway(board); /* mystery fault: advice that would name the cause is withheld before ranking */
+ const list=[...out.values()].filter(a=>!hid||!(hid.test(a.title)||hid.test(a.why??''))).sort((x,y)=>rel(y)+y.priority-(rel(x)+x.priority)||x.id.localeCompare(y.id));
  return list.slice(0,sel.limit??12).map(({involves:_i,...a})=>a);
 }

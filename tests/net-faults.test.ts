@@ -111,9 +111,9 @@ test('performanceReport: limiting factors — oversubscription, TCP window over 
 
 test('mystery mode: hidden faults show symptoms + detection only (no cause, no fix); reveal shows the full finding; survives serialize/parse',async()=>{
  const {serializeBoard,parseBoard}=await import('../src/board.ts');
- const {rt,b}=sbLeased();const cases:[Cause,FaultTarget,RegExp][]=[['dirty-connector',{cable:cab(b,'acc-1','Fo1')},/input CRC errors rising and the link flapping/],['dhcp-exhaustion',{device:'fw-1'},/get no lease/],['duplicate-ip',{device:'pc-2'},/ARP entry keeps changing MAC/],['ospf-mtu',{device:'acc-1',port:'Cu1'},/stuck in EXSTART/]];
+ const {rt,b}=sbLeased();const cases:[Cause,FaultTarget,RegExp][]=[['dirty-connector',{cable:cab(b,'acc-1','Fo1')},/input CRC errors rising and the link flapping/],['dhcp-exhaustion',{device:'fw-1'},/get no lease/],['duplicate-ip',{device:'pc-2'},/intermittent connectivity — works, drops, works again/],['ospf-mtu',{device:'acc-1',port:'Cu1'},/starts forming but never comes up/]];
  for(const [cause,target,sym] of cases){const bi=rt.inject(b,{cause,target,hidden:true});const fs=diagnose(bi).findings;const e=FAULT_CATALOG.find(x=>x.cause===cause)!;
-  const s=fs.find(f=>f.id.startsWith('symptom:'));assert.ok(s&&sym.test(s.title),`${cause}: ${s?.title}`);assert.match(s!.detail,/Investigate with/);assert.equal(s!.fix,undefined,'no fix offered');
+  const s=fs.find(f=>f.id.startsWith('symptom:'));assert.ok(s&&sym.test(s.title),`${cause}: ${s?.title}`);assert.match(s!.detail,/^Start with: /);assert.equal(s!.fix,undefined,'no fix offered');
   const text=JSON.stringify(fs.map(f=>[f.title,f.detail,f.learn,f.fix?.label]));assert.ok(!text.includes(e.title)&&!text.includes(e.rootCause.slice(0,40))&&!fs.some(f=>f.id.startsWith('fault:')),`${cause}: cause not named`);
   if(cause==='duplicate-ip')assert.ok(!fs.some(f=>f.id.startsWith('l3:dup-ip')),'diagnosis that names the cause is withheld');
   assert.ok(!nextBestActions(bi,{limit:40}).some(a=>a.title.includes(e.title)||a.apply&&a.id.includes('symptom')),`${cause}: advisor gives no fix`);

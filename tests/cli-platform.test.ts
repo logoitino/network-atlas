@@ -1,4 +1,5 @@
 /* Breakout lanes, stacking and datasheet-driven platform behaviour in the CLI. */
+import {runningConfig} from '../src/cli/ios.ts';
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {dev,board,cli,show,host,link,newRt} from './enterprise-kit.ts';
@@ -45,8 +46,13 @@ test('datasheet: show version/platform/license, unsupported features refused, li
  assert.match(show(b,'fg','get system status',rt),/Version: FortiGate/);assert.match(show(b,'pa','show system info',rt),/sw-version: 11\./);assert.match(show(b,'cx','show version',rt),/ArubaOS-CX/);assert.match(show(b,'e','show version',rt),/Arista/);
  // BGP on a C9200L is refused with a tip; on a C9300 it is licence-gated until network-advantage is set
  const l=cli(b,'l',['configure terminal','router bgp 65001'],rt);assert.match(l.out,/% Invalid input detected[\s\S]*% Tip: BGP isn't supported on Cisco Catalyst C9200L/);
- let c=cli(b,'c',['configure terminal','router bgp 65001'],rt);assert.match(c.out,/%LICENSE-4-FEATURE_NOT_LICENSED: BGP requires Network Advantage/);assert.match(show(c.b,'c','show license summary',rt),/network-essentials/);
- c=cli(b,'c',['configure terminal','license boot level network-advantage','router bgp 65001'],rt);assert.doesNotMatch(c.out,/LICENSE-4/);assert.match(show(c.b,'c','show license summary',rt),/network-advantage/);
+ let c=cli(b,'c',['configure terminal','router bgp 65001','neighbor 10.0.0.2 remote-as 65002'],rt);assert.match(c.out,/% BGP is not supported with the network-essentials licence \(requires Network Advantage\)/);assert.equal(c.s.mode,'config','refused: stays in (config)');assert.equal(c.b.devices.find(x=>x.id==='c')!.net?.bgp,undefined,'nothing stored');assert.match(show(c.b,'c','show license summary',rt),/network-essentials/);
+ // OSPF routed access is part of Network Essentials: accepted with a one-line note, no licence error
+ {const o=cli(b,'c',['configure terminal','ip routing','router ospf 1','network 10.0.0.0 0.0.0.255 area 0'],rt);assert.doesNotMatch(o.out,/not supported|LICENSE/);assert.match(o.out,/Note: OSPF in Network Essentials is limited to routed access/);assert.equal(o.s.mode,'router');assert.ok(o.b.devices.find(x=>x.id==='c')!.net?.ospf);}
+ // the boot level is read at boot: pending until write memory + reload (show version / show license: current vs next reboot)
+ c=cli(b,'c',['configure terminal','license boot level network-advantage','router bgp 65001'],rt);assert.match(c.out,/% use 'write memory' and 'reload' for the new license boot level \(network-advantage\) to take effect/);assert.match(c.out,/% BGP is not supported with the network-essentials licence/);
+ assert.match(show(c.b,'c','show version',rt),/network-essentials\s+Smart License\s+network-advantage/);assert.match(show(c.b,'c','show license summary',rt),/next reboot: network-advantage/);assert.match(runningConfig(c.b.devices.find(x=>x.id==='c')!),/^license boot level network-advantage$/m);
+ c=cli(c.b,'c',['write memory','reload','','enable','configure terminal','router bgp 65001'],rt);assert.doesNotMatch(c.out.split('Press RETURN')[1]??'',/not supported|LICENSE-4|Invalid/);assert.match(c.out,/%SYS-6-PENDING_APPLIED: license boot level network-advantage is active/);assert.match(show(c.b,'c','show license summary',rt),/network-advantage/);
  // reserved VLANs and MTU
  assert.match(cli(b,'c',['configure terminal','vlan 1003'],rt).out,/reserved default VLAN/);
  assert.match(cli(b,'nx',['configure terminal','vlan 4000'],rt).out,/reserved for internal use/);

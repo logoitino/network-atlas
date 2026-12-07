@@ -5,7 +5,7 @@ import {portOptic,portTransceiverLabel,psuPair,hasDualPsu} from '../hardware.ts'
 import {portProfile} from '../switching.ts';
 import {portStat,fmtMac,macFor,deviceHealth,hash} from '../portTelemetry.ts';
 import type {NetRuntime,RouteEntry,IpBriefRow,ArpEntry,MacEntry} from '../net/types.ts';
-import {cliName,longIf,extOf,flavorOf,hostLabel,pidOf,serialOf,uptimeOf,mask2len,netOf,classfulLen,len2mask,isIp,inSubnet,ip2n,n2ip,maskToWild,cableOn,linkUp,at,curBoard,type NetExt} from './common.ts';
+import {resolveIf,cliName,longIf,extOf,flavorOf,hostLabel,pidOf,serialOf,uptimeOf,mask2len,netOf,classfulLen,len2mask,isIp,inSubnet,ip2n,n2ip,maskToWild,cableOn,linkUp,at,curBoard,type NetExt} from './common.ts';
 import {portMedium} from '../board.ts';
 import {panelSpec} from '../panels.ts';
 import {orderedPorts as ports} from './common.ts';
@@ -36,6 +36,8 @@ export function showIpIntBrief(b:Board,d:Device,rt?:NetRuntime):string{
   const l3=rows.filter(r=>r.ip!=='unassigned');
   return ['IP Interface Status for VRF "default"(1)','Interface            IP Address      Interface Status',...l3.map(r=>`${ifDisplay(d,r.iface,false).padEnd(20)} ${r.ip.padEnd(15)} protocol-${r.protocol}/link-${r.status==='up'?'up':'down'}/admin-${r.status==='administratively down'?'down':'up'}`)].join('\n');
  }
+ if(flavorOf(d)==='eos'){/* EOS lists only interfaces with an address, CIDR form, with MTU */const l3=rows.filter(r=>r.ip!=='unassigned');const len=(r:typeof rows[number])=>{const m=(r as {mask?:string}).mask;return m?mask2len(m):(()=>{const v=/^Vlan(\d+)$/.exec(r.iface);const sv=v?extOf(d).svis?.[v[1]]:undefined;const lp=/^Loopback(\d+)$/.exec(r.iface);const lb=lp?(extOf(d) as {loopbacks?:Record<string,{mask:string}>}).loopbacks?.[lp[1]]:undefined;const pk=ports(d).includes(r.iface)?r.iface:(resolveIf(d,r.iface)??r.iface);const pc=extOf(d).ifaces?.[pk]??Object.values(extOf(d).ifaces??{}).find(x=>x.ip===r.ip);const mk=sv?.mask??lb?.mask??pc?.mask;return mk?mask2len(mk):32;})();};
+  return ['                                                                         Address','Interface         IP Address            Status       Protocol           MTU    Owner','----------------- --------------------- ------------ -------------- ---------- -------',...l3.map(r=>`${ifDisplay(d,r.iface,false).padEnd(17)} ${`${r.ip}/${len(r)}`.padEnd(21)} ${(r.status==='administratively down'?'disabled':r.status).padEnd(12)} ${(r.protocol==='up'?'up':'lowerlayerdown').padEnd(14)} ${'1500'.padStart(10)}`)].join('\n');}
  return ['Interface              IP-Address      OK? Method Status                Protocol',...rows.map(r=>`${ifDisplay(d,r.iface).padEnd(22)} ${r.ip.padEnd(15)} ${r.ok.padEnd(3)} ${r.method.padEnd(6)} ${r.status.padEnd(21)} ${r.protocol}`)].join('\n');
 }
 
@@ -142,8 +144,9 @@ export function showTrunk(b:Board,d:Device):string{
  const n=(p:string)=>cliName(d,p).padEnd(11);
  return ['',`Port        Mode             Encapsulation  Status        Native vlan`,...t.map(p=>`${n(p)} on               802.1q         ${(linkUp(b,d,p)?'trunking':'not-trunking').padEnd(13)} ${nativeOf(d,p)}`),'',
   'Port        Vlans allowed on trunk',...t.map(p=>`${n(p)} ${al(p)}`),'',
-  'Port        Vlans allowed and active in management domain',...t.map(p=>`${n(p)} ${act(p)}`),'',
-  'Port        Vlans in spanning tree forwarding state and not pruned',...t.map(p=>`${n(p)} ${linkUp(b,d,p)?act(p):'none'}`)].join('\n');
+  /* only operationally trunking ports appear in the active / forwarding tables (real IOS) */
+  'Port        Vlans allowed and active in management domain',...t.filter(p=>linkUp(b,d,p)).map(p=>`${n(p)} ${act(p)}`),'',
+  'Port        Vlans in spanning tree forwarding state and not pruned',...t.filter(p=>linkUp(b,d,p)).map(p=>`${n(p)} ${act(p)}`)].join('\n');
 }
 const CAGE_G:Record<string,number>={'SFP':1,'SFP+':10,'SFP28':25,'SFP56':50,'QSFP':40,'QSFP+':40,'QSFP28':100,'QSFP56':200,'QSFP112':400,'QSFP-DD':400,'QSFP-DD800':800,'OSFP':800,'OSFP-RHS':800};
 /** Transceiver/media type of a port as each NOS prints it, from the real cage, the seated optic and the jack label. */

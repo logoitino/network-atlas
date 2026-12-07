@@ -16,9 +16,10 @@ import {hostAddressOf} from '../net/topology.ts';
 import {createNetRuntime} from '../net/engine.ts';
 import type {NetRuntime} from '../net/types.ts';
 import {cablingSchedule} from '../export/data.ts';
-import {deviceModelLabel} from '../references.ts';
+import {deviceModelLabel,realPortName} from '../references.ts';
 import {deviceUnits} from '../board.ts';
 import {powerProfile} from '../power.ts';
+import {featureSupport} from '../specs/index.ts';
 import {commissioningSteps} from './commission.ts';
 import {compileUnifi,isUnifi,type USite} from '../cli/unifi.ts';
 
@@ -35,7 +36,10 @@ export type BuildStep={phase:BuildPhase;device?:string;title:string;why:string;
  /** Simulator check for commissioning steps (rack power, link budgets, failover pings …): run it on the current board. */
  check?:(b:Board)=>{ok:boolean;detail:string};
  /** Web-UI / controller-managed devices: what to click; `apply` performs it in the lab. */
- ui?:string[];apply?:(b:Board)=>Board};
+ ui?:string[];apply?:(b:Board)=>Board;
+ /** Optional pro-install commissioning step (survey, BOM, labels, certification, burn-in, handover): home and small-business
+     guides show these in a collapsed "Pro install extras (optional)" group after the hands-on steps. */
+ extra?:boolean};
 
 const NET=new Set(['switch','router','firewall']);
 const HOST=new Set(['workstation','server','ap','phone']);
@@ -110,7 +114,8 @@ function iosLike(d:Device):Record<'base'|'l2'|'l3'|'services',string[]>{
   // factory interfaces (SVIs, routed ports) can start shut: bring every configured interface up explicitly
   if(f!=='aruba'&&/^interface /.test(x.head)&&!lines.some(l=>/^\s*(no )?shutdown$/.test(l)))lines.push(' no shutdown');
   out[ph].push(...nest(lines));}
- if(f==='ios'&&(d.net?.ospf||d.net?.bgp)&&d.kind==='switch')out.base.unshift('license boot level network-advantage');
+ // the licence level is its own step (save + reload), never typed inline
+ for(const k of Object.keys(out) as (keyof typeof out)[])out[k]=out[k].filter(l=>!/^license boot level /.test(l.trim()));
  // exclusions are copied into pools that already exist, so they follow the pools
  const ex=out.services.filter(l=>/^ip dhcp excluded-address/.test(l));out.services=[...out.services.filter(l=>!/^ip dhcp excluded-address/.test(l)),...ex];
  return out;
@@ -169,6 +174,17 @@ export function treeToSet(text:string):string[]{
 function fosBlocks(text:string):string[][]{const out:string[][]=[];let cur:string[]|undefined;
  for(const raw of text.split('\n')){const l=raw.trim();if(!l||l.startsWith('#'))continue;if(!cur&&/^config /.test(l)){cur=[l];continue;}if(cur){cur.push(l);if(l==='end'&&!/^\s/.test(raw)){out.push(cur);cur=undefined;}}}
  return out;}
+/* Features whose IOS-XE licence the boot level must cover (OSPF is accepted on Network Essentials for routed access). */
+const LIC_GATES:[RegExp,string][]=[[/^router bgp\b/,'bgp'],[/^router eigrp\b/,'eigrp'],[/^router isis\b/,'isis'],[/^\s*standby \d+ ip\b/,'hsrp'],[/^\s*vrrp \d+ ip/,'vrrp'],[/^\s*ip nat (inside|outside|pool)/,'nat'],[/^(ip vrf|vrf definition)\b/,'vrf'],[/^ipv6 unicast-routing/,'ipv6'],[/^ip dhcp snooping\b/,'dhcp-snooping']];
+const rankLic=(x:string)=>/premier/i.test(x)?3:/advantage/i.test(x)?2:1;
+/** Features in this device's design that its factory licence (Network Essentials) does not cover. */
+function licenceFeatures(d:Device):string[]{if(flavorOf(d)!=='ios')return [];const lines=cfgText(d).split('\n'),out:string[]=[];
+ for(const [re,f] of LIC_GATES)if(lines.some(l=>re.test(l))){const fs=featureSupport(d,f);if(fs.supported&&fs.licence&&rankLic(fs.licence)>1)out.push(f==='bgp'?'BGP':f.toUpperCase());}return out;}
+/** The boot licence level an IOS-XE device needs for its design (undefined = the factory Network Essentials is enough). */
+function licenceNeed(d:Device):string|undefined{if(flavorOf(d)!=='ios')return;
+ const want=String((d.net as {license?:string}|undefined)?.license??'');const fs=licenceFeatures(d);
+ const lv=Math.max(rankLic(want||'essentials'),...LIC_GATES.filter(([,f])=>fs.includes(f==='bgp'?'BGP':f.toUpperCase())).map(([,f])=>rankLic(featureSupport(d,f).licence??'')));
+ return lv>=3?'network-premier':lv===2?'network-advantage':undefined;}
 /** A saved planner device's running-config is its startup-config (markSaved rendered it): reuse it instead of re-rendering. */
 const cfgText=(d:Device):string=>{const n=d.net as {saved?:boolean;startup?:string}|undefined;return n?.saved&&n.startup?n.startup:runningConfig(d);};
 const factoryDevice=(d:Device):Device=>{const {portProfiles:_p,net:_n,...rest}=d;void _p;void _n;return {...rest,name:factoryName(d),disabled:[]} as Device;};
@@ -199,16 +215,27 @@ export function buildGuide(target:Board,probes:{label:string;from:string;ip?:str
  const devs=[...target.devices].sort(byName),net=devs.filter(isNet);
  // rack & mount
  for(const r of target.racks){const list=target.devices.filter(d=>d.rack===r.id&&deviceUnits(d)>0).sort((a,z)=>z.unit-a.unit);if(!list.length)continue;
-  S.push({phase:'rack',apply:onMap,title:`Mount ${list.length} device${list.length===1?'':'s'} in ${r.name}${rackLabel(target,r.id)?` (${rackLabel(target,r.id)})`:''}`,why:'Heavy and network gear goes in first, top-of-rack switches near the top, so cable runs are short and airflow is front-to-back.',ui:list.map(d=>`U${d.unit}${deviceUnits(d)>1?`–${d.unit+deviceUnits(d)-1}`:''}: ${d.name} (${deviceModelLabel(d)})`)});}
+  S.push({phase:'rack',apply:onMap,check:(b:Board)=>{const miss=list.filter(t=>{const d=at(b,t.id);return !d||d.rack!==r.id||d.unit!==t.unit;});return miss.length?{ok:false,detail:`${miss.length} not mounted yet: ${miss.slice(0,3).map(x=>`${x.name} → U${x.unit}`).join(', ')}`}:{ok:true,detail:`All ${list.length} mounted`};},title:`Mount ${list.length} device${list.length===1?'':'s'} in ${r.name}${rackLabel(target,r.id)?` (${rackLabel(target,r.id)})`:''}`,why:'Heavy and network gear goes in first, top-of-rack switches near the top, so cable runs are short and airflow is front-to-back.',ui:list.map(d=>`U${d.unit}${deviceUnits(d)>1?`–${d.unit+deviceUnits(d)-1}`:''}: ${d.name} (${deviceModelLabel(d)})`)});}
  const loose=devs.filter(d=>!d.rack&&(isNet(d)||d.kind==='server'));
- if(loose.length)S.push({phase:'rack',apply:onMap,title:'Place desktop / shelf devices',why:'Devices without a rack position sit on a shelf or desk.',ui:loose.map(d=>`${d.name} (${deviceModelLabel(d)})`)});
+ if(loose.length)S.push({phase:'rack',apply:onMap,check:(b:Board)=>{const miss=loose.filter(t=>!at(b,t.id));return miss.length?{ok:false,detail:`Not placed yet: ${miss.map(x=>x.name).join(', ')}`}:{ok:true,detail:'Placed'};},title:'Place desktop / shelf devices',why:'Devices without a rack position sit on a shelf or desk.',ui:loose.map(d=>`${d.name} (${deviceModelLabel(d)})`)});
  // power
  const pw=devs.filter(d=>d.kind!=='patch'&&(isNet(d)||d.kind==='server'||d.kind==='power'));
- if(pw.length)S.push({phase:'power',apply:onMap,title:'Connect power',why:'Dual-PSU devices get one supply on the A feed and one on the B feed, so a feed or PDU failure does not take them down; PoE endpoints are powered by their switch.',
+ if(pw.length)S.push({phase:'power',apply:onMap,check:(b:Board)=>{const off=pw.filter(t=>!at(b,t.id)?.power);return off.length?{ok:false,detail:`Still off: ${off.slice(0,4).map(x=>x.name).join(', ')}`}:{ok:true,detail:'Everything is powered'};},title:'Connect power',why:'Dual-PSU devices get one supply on the A feed and one on the B feed, so a feed or PDU failure does not take them down; PoE endpoints are powered by their switch.',
   ui:pw.map(d=>{const p=powerProfile(d);return `${d.name}: ${p.feed==='busbar'?'48 V busbar (slides into the rack)':p.feed==='ac'?(p.psuCount>=2?'PSU1 → PDU A, PSU2 → PDU B':'PSU → PDU A'):p.feed==='adapter'?'power adapter':'—'}`;})});
  // cabling, grouped by the first end's device
  const cab=cablingSchedule(target),groups=new Map<string,typeof cab>();for(const c of cab)(groups.get(c.from.device)??groups.set(c.from.device,[]).get(c.from.device)!).push(c);
- for(const [dev,list] of groups)S.push({phase:'cable',apply:onMap,device:target.devices.find(d=>d.name===dev)?.id,title:`Cable ${dev} (${list.length})`,why:'Exact ports and cable types so every link comes up; label both ends with the cable ID.',ui:list.map(c=>`${c.id}: ${c.from.device} ${c.from.port} → ${c.to.device} ${c.to.port} · ${c.type} · ${c.length_m} m`),verify:'Link LEDs green on both ends (show interfaces status / show lldp neighbors)'});
+ const devByName=new Map(target.devices.map(d=>[d.name,d] as [string,Device]));
+ /** Port as the learner sees it: CLI name on CLI gear, the faceplate label (e.g. "PON · SC/APC") on appliances. */
+ const pn=(devName:string,port:string)=>{const d=devByName.get(devName);if(!d||configurableByCli(d))return port;const id=ports(d).find(p=>cliName(d,p)===port);const real=id?realPortName(d,id).split(' (')[0]:port;return real;};
+ const cableKey=(b:Board,c:typeof cab[number])=>{const A=devByName.get(c.from.device),Z=devByName.get(c.to.device);if(!A||!Z)return true;const pa=ports(A).find(p=>cliName(A,p)===c.from.port),pz=ports(Z).find(p=>cliName(Z,p)===c.to.port);return b.cables.some(x=>(x.a.device===A.id&&x.a.port===pa&&x.b.device===Z.id&&x.b.port===pz)||(x.b.device===A.id&&x.b.port===pa&&x.a.device===Z.id&&x.a.port===pz));};
+ for(const [dev,list] of groups){const d0=devByName.get(dev),ont=Boolean(d0&&/\bONT\b/i.test(d0.name)),prov=Boolean(d0&&providerOwned(d0)&&!ont);
+  const ends=list.flatMap(c=>[devByName.get(c.from.device),devByName.get(c.to.device)]).filter((x):x is Device=>Boolean(x));
+  const cliEnd=ends.find(x=>!providerOwned(x)&&configurableByCli(x)),mine=ends.find(x=>!providerOwned(x));
+  const check=(b:Board)=>{const miss=list.filter(c=>!cableKey(b,c));return miss.length?{ok:false,detail:`${miss.length} of ${list.length} not cabled yet`}:{ok:true,detail:`All ${list.length} cabled`};};
+  if(prov){S.push({phase:'cable',apply:onMap,check,device:mine?.id,title:`ISP fiber drop to ${list.map(c=>c.to.device).filter((x,k,a)=>a.indexOf(x)===k).join(', ')} (installed by your ISP)`,why:'The provider runs the fiber from its OLT to the ONT\'s PON port; you never cable or configure their side.',
+    ui:list.map(c=>`${c.id}: ISP fiber → ${c.to.device} ${pn(c.to.device,c.to.port)} · ${c.type} · ${c.length_m} m`),verify:'The ONT\'s PON light is solid green (signal from the ISP); its LAN light turns green once your router is plugged in.'});continue;}
+  S.push({phase:'cable',apply:onMap,check,device:(cliEnd??mine)?.id,title:ont?`Connect ${dev} to your router's internet port`:`Cable ${dev} (${list.length})`,why:'Exact ports and cable types so every link comes up; label both ends with the cable ID.',ui:list.map(c=>`${c.id}: ${c.from.device} ${pn(c.from.device,c.from.port)} → ${c.to.device} ${pn(c.to.device,c.to.port)} · ${c.type} · ${c.length_m} m`),
+   verify:cliEnd?'Link LEDs green on both ends (show interfaces status / show lldp neighbors)':'Link lights green at both ends; the router\'s status page shows the internet (WAN) connected — then on a PC run ipconfig and ping 8.8.8.8.'});}
  // console + config per device (network gear), phased
  const cfg=new Map<string,Phased>();
  for(const d of net){const c=configurableByCli(d)?deviceConfig(d):undefined;if(c)cfg.set(d.id,c);}
@@ -220,12 +247,17 @@ export function buildGuide(target:Board,probes:{label:string;from:string;ip?:str
      ...site.networks.map(x=>`Settings → Networks → ${x.vlan===1?'Default':'New Virtual Network'}: ${x.name}, VLAN ${x.vlan}, gateway ${x.subnet}, ${x.purpose==='guest'?'Guest (hotspot zone, isolated from internal)':x.zone??'internal'}, DHCP ${x.dhcp.enabled?`${x.dhcp.start}–${x.dhcp.end}`:'off'}`),
      ...site.profiles.map(x=>`Settings → Profiles → Ethernet Ports: ${x.name}`)],
     apply:(b)=>compiled?compileSite(b,d.id,{...site,wifi:[]}):setSite(copyBase(b,target,d.id),d.id,{...site,wifi:[]})});
-   else S.push({phase:'console',device:d.id,title:flavorOf(d)==='ftd'?`Configure ${d.name} in Firepower Device Manager (FDM)`:`${isUnifi(d)?'In UniFi Network: adopt':'Adopt'} ${d.name}${isUnifi(d)?'':' in its management app'}`,why:`${deviceModelLabel(d)} is configured from a web UI or controller (no full CLI), so its settings are entered there.`,ui:uiSteps(d),apply:(b)=>copyBase(b,target,d.id)});
+   else S.push({phase:'console',device:d.id,title:flavorOf(d)==='ftd'?`Configure ${d.name} in Firepower Device Manager (FDM)`:(isUnifi(d)?`In UniFi Network: adopt ${d.name}`:/webui|consumer/.test(flavorOf(d))||d.kind==='router'?`Set up ${d.name} in its web page or app`:`Adopt ${d.name} in its management app`),why:`${deviceModelLabel(d)} is configured from a web UI or controller (no full CLI), so its settings are entered there.`,ui:uiSteps(d),apply:(b)=>copyBase(b,target,d.id)});
    // admin protection on web-UI / controller gateways
    if((d.kind==='router'||d.kind==='firewall')&&(d.net?.users??[]).length)S.push({phase:'base',device:d.id,title:`${d.name}: change the admin password`,why:'Default or blank admin passwords are the most common way home and small-office routers are taken over; set a long unique password (and keep remote management off).',
     ui:[`${site?'UniFi OS → Admins & Users':'Web UI → System / Administration'}: set the ${d.net!.users![0].name} password to a strong passphrase (lab: ${d.net!.users![0].secret})`,'Disable remote (WAN-side) management and WPS; enable automatic firmware updates.'],
     verify:'Log out and back in with the new password',apply:(b)=>({...b,devices:b.devices.map(x=>x.id===d.id?{...x,net:{...(x.net??{}),users:structuredClone(d.net!.users!)}}:x)})});}
  }
+ // IOS-XE Smart Licensing: an Advantage-only feature (BGP, …) needs the boot licence level first; it only takes effect after
+ // write memory + reload (the reload plays the boot sequence and replays startup-config). OSPF runs on Network Essentials.
+ for(const d of net){const need=licenceNeed(d);if(!need||!cfg.has(d.id))continue;
+  S.push({phase:'base',device:d.id,title:`${d.name}: licence level ${need} (save and reload)`,why:`${deviceModelLabel(d)} ships with Network Essentials; ${need==='network-advantage'?'Network Advantage':'Network Premier'} is needed for ${licenceFeatures(d).join(', ')}. The boot licence level is read at start-up, so save and reload before configuring those features.`,
+   cli:['configure terminal',`license boot level ${need}`,'end','write memory','reload','','enable'],verify:'show version | include License'});}
  const order:('base'|'l2'|'l3'|'services')[]=['base','l2','l3','services'];
  const TITLES={base:'Base settings (hostname, users, management access)',l2:'Layer 2 (VLANs, trunks, access ports, port-channels, spanning tree)',l3:'Layer 3 (interfaces, routing, NAT, ACLs)',services:'Services (DHCP, DNS, NTP, logging, SNMP)'};
  const WHY={base:'Name the device and secure access before anything else so it is identifiable and manageable.',l2:'VLANs must exist and links must be trunked before gateways (SVIs) can come up.',l3:'Gateways and routes connect the VLANs to each other and to the internet.',services:'With routing in place, DHCP pools and name/time services can hand addresses and settings to clients.'};
@@ -294,11 +326,38 @@ export function buildGuide(target:Board,probes:{label:string;from:string;ip?:str
   if(!rebuilds(target,d,mine))S.splice(S.findIndex(x=>x.phase==='endpoints')>=0?S.findIndex(x=>x.phase==='endpoints'):S.length,0,{phase:'services',device:d.id,title:`${d.name}: load the remaining settings`,why:`The lab's ${flavorOf(d)} CLI does not yet accept every setting this design uses on ${deviceModelLabel(d)}; load them from the design so the build continues (the CLI above is still what you would type on real gear).`,ui:['Click "Apply design settings" for this device.'],apply:(b)=>copyConfig(b,target,d.id)});}
  // commissioning around the configuration phases
  const idx=(ph:BuildPhase)=>{const i=S.findIndex(x=>PHASE_ORDER.indexOf(x.phase)>PHASE_ORDER.indexOf(ph));return i<0?S.length:i;};
+ if(simpleBuild(target)){
+  // home / small business: hands-on steps first; pro-install commissioning folded into one optional group at the end
+  const ex=[...cm.early,...cm.afterCable,...cm.afterConsole,...cm.late].map(x=>({...(x as BuildStep),extra:true}));
+  S.push(...ex);return S;}
  S.unshift(...cm.early as BuildStep[]);
  S.splice(idx('cable'),0,...cm.afterCable as BuildStep[]);
  S.splice(idx('console'),0,...cm.afterConsole as BuildStep[]);
  S.push(...cm.late as BuildStep[]);
  return S;
+}
+/** Home / small-business scale (no PDUs or busbar racks, at most 6 network devices): commissioning becomes optional extras. */
+export function simpleBuild(b:Board):boolean{
+ const net=b.devices.filter(isNet).filter(d=>!providerOwned(d));
+ return net.length<=6&&!b.devices.some(d=>d.kind==='power')&&!b.racks.some(r=>r.standard==='orv3')&&b.racks.length<=1;
+}
+/** Phase heading for the guide panel; consumer builds (no CLI gear) say "Connect to manage it" instead of "Console in". */
+export function phaseLabel(phase:BuildPhase,b?:Board):string{
+ const L:Record<BuildPhase,string>={survey:'Site survey',receiving:'Receiving & inventory',rack:'Rack & mount',power:'Power',cable:'Cabling',label:'Labeling',inspect:'Fiber inspection',certify:'Cable certification',console:'Console in',firmware:'Firmware',base:'Base settings',l2:'Layer 2',l3:'Layer 3',services:'Services',endpoints:'Endpoints',verify:'Verify',save:'Save',burnin:'Burn-in',failover:'Failover tests',acceptance:'Acceptance',handover:'Handover'};
+ if(phase==='console'&&b&&!b.devices.some(d=>isNet(d)&&!providerOwned(d)&&configurableByCli(d)))return 'Connect to manage it';
+ return L[phase];
+}
+/** Steps the board already satisfies (rack, power, cabling with a board check): seed the guide with these at level start so it
+    opens on the first real task, and the start message can say exactly what is done. */
+export function stepsDoneOnBoard(b:Board,steps:BuildStep[]):Set<number>{
+ const out=new Set<number>();steps.forEach((s,i)=>{if((s.phase==='rack'||s.phase==='power'||s.phase==='cable')&&s.check){try{if(s.check(b).ok)out.add(i);}catch{/* not done */}}});return out;
+}
+/** One honest sentence for the level-start notice: what the loaded build already has, and the first real task. */
+export function levelStartSummary(b:Board,steps:BuildStep[]):string{
+ const done=stepsDoneOnBoard(b,steps),has=(ph:BuildPhase)=>steps.some((s,i)=>s.phase===ph&&s.check)&&steps.every((s,i)=>s.phase!==ph||!s.check||done.has(i));
+ const parts=[has('rack')&&'placed',has('power')&&'powered',has('cable')&&`cabled (${b.cables.length} link${b.cables.length===1?'':'s'})`].filter(Boolean) as string[];
+ const first=steps.findIndex((s,i)=>!done.has(i)&&!s.extra);
+ return `${parts.length?`Already ${parts.join(', ')}, with factory settings.`:'Nothing is placed or cabled yet.'}${first>=0?` First task: ${steps[first].title}.`:''}`;
 }
 /** Run every commissioning check on a board (e.g. after the build): one result per step that has a check. */
 export function runChecks(b:Board,steps:BuildStep[]):{step:number;title:string;ok:boolean;detail:string}[]{
@@ -366,7 +425,7 @@ export function applyGuide(board:Board,steps:BuildStep[],rt:NetRuntime=createNet
    if(s.shell==='host'){const r=runHostCommand(b,at(b,d.id)?.net?.wifi?createNetRuntime():rt,d.id,line);b=r.board;log.push({step:i,device:d.name,line,output:r.output,error:/failed|Error|invalid|not/i.test(r.output.split('\n')[0]??'')&&!/^$/.test(r.output)});continue;}
    let ss=sess.get(d.id)??consoleStartCli(at(b,d.id)!);
    const r=runLiveCli(b,d.id,ss,line,rt);b=r.board;ss=r.session;sess.set(d.id,ss);
-   log.push({step:i,device:d.name,line,output:r.output,error:ERR.test(r.output)&&!/LICENSE-4|% use 'write'|% The key modulus|% Generating|%LINK|%LINEPROTO|%SYS-5|%OSPF-5|%EC-5/.test(r.output)});
+   log.push({step:i,device:d.name,line,output:r.output,error:ERR.test(r.output)&&!/LICENSE-4|% Note: |% use 'write|% The key modulus|% Generating|%LINK|%LINEPROTO|%SYS-5|%OSPF-5|%EC-5/.test(r.output)});
   }
  });
  return {board:b,log};

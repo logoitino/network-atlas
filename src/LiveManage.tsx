@@ -267,7 +267,7 @@ export function LiveManageDrawer({
     }}
     autoComplete="off"
     spellCheck={false}
-    placeholder={`? for help · Tab completes · conf t · int ${cliName(device,ports(device)[0]||'Cu1')} · sh ip int br · ping <ip>`}
+    placeholder="Type a command (? for help)" title={`? for help · Tab completes · conf t · int ${cliName(device,ports(device)[0]||'Cu1')} · sh ip int br · ping <ip>`}
    />
    <button type="button" className="cli-explain-btn" title="Explain this command in plain English" onClick={()=>{const line=cmd.trim()||history[0]||'';if(line)setLog(prev=>(prev+`\n\n# ${line}\n# ${explainCommand(device,line).replace(/\n/g,'\n# ')}`).slice(-18000));}}>Explain</button>
    <button type="submit">Execute</button>

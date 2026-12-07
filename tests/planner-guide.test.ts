@@ -36,8 +36,10 @@ test('data center defaults to CLI-configurable NX-OS leaf/spine with an eBGP und
 test('build guide: ordered phases, exact CLI per device, verify commands, cabling with ports/types/lengths',()=>{
  for(const t of TIERS){
   const g=planNetwork(defaultRequest(t)).buildGuide!;assert.ok(g.length>5,t);
-  const idx=g.map(s=>ORDER.indexOf(s.phase));assert.ok(idx.every(i=>i>=0));
-  for(let i=1;i<idx.length;i++)assert.ok(idx[i]>=idx[i-1]||g[i].phase==='services',`${t}: ${g[i-1].phase} → ${g[i].phase}`);
+  // home / small-business fold pro-install commissioning into optional extras after the hands-on steps (v33 A5)
+  const core=g.filter(s=>!s.extra),extras=g.filter(s=>s.extra);assert.ok(g.indexOf(extras[0]??g[g.length-1])>=g.indexOf(core[core.length-1]),`${t}: extras come last`);
+  const idx=core.map(s=>ORDER.indexOf(s.phase));assert.ok(idx.every(i=>i>=0));
+  for(let i=1;i<idx.length;i++)assert.ok(idx[i]>=idx[i-1]||core[i].phase==='services',`${t}: ${core[i-1].phase} → ${core[i].phase}`);
   for(const s of g){assert.ok(s.title&&s.why,`${t}: step text`);if(['base','l2','l3','services'].includes(s.phase)&&s.cli)assert.ok(s.cli.length>1&&s.verify,`${t}: ${s.title} needs CLI + verify`);}
   const cab=g.filter(s=>s.phase==='cable');assert.ok(cab.length&&cab.every(s=>s.ui!.every(l=>/^C-\d{4}: .+ → .+ · .+ · [\d.]+ m$/.test(l))),`${t}: cable lines`);
   assert.ok(g.some(s=>s.phase==='verify'),`${t}: verify steps`);

@@ -51,7 +51,7 @@ export function SimPanel({events,names,cursor,setCursor,playing,setPlaying,onClo
   </header>
   <div className="sim-filters" role="group" aria-label="Event filters">{KINDS.map(k=><label key={k} style={{['--c' as string]:PDU_COLOR[k]}}><input type="checkbox" checked={filters.has(k)} onChange={e=>{const n=new Set(filters);if(e.target.checked)n.add(k);else n.delete(k);setFilters(n);}}/>{k}</label>)}</div>
   <div className="sim-events-wrap">
-   {!events.length?<p className="fine">Use <b>Add simple PDU</b> (envelope tool, P) and click a source then a destination, or run ping/tracert from a device. Each frame appears here.</p>:
+   {!events.length?<p className="fine">Use <b>Quick ping (ICMP)</b> (envelope tool, P) and click a source then a destination, or run ping/tracert from a device. Each frame appears here.</p>:
    <table className="sim-events"><thead><tr><th>Time (ms)</th><th>Last device</th><th>At device</th><th>Type</th><th/></tr></thead>
     <tbody>{shown.map(e=>{const idx=events.indexOf(e);return <tr key={e.seq} aria-current={idx===cursor} className={`${idx<=cursor?'seen':''} act-${e.action}`} onClick={()=>{setPlaying(false);setCursor(idx);}}>
      <td>{e.time.toFixed(2)}</td><td>{e.lastDevice?names(e.lastDevice):e.action==='send'?'—':names(eventPrev(events,idx))}</td><td>{names(e.device)}</td>

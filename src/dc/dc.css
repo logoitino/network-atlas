@@ -333,3 +333,8 @@ i.k.cold{background:#dbeafe}i.k.hot{background:#fee2e2}i.k.front{background:#1f2
 .dc-toolbar.compact .dc-palette{position:sticky;left:-10px;margin-left:-10px;padding-left:10px;z-index:2;background:#fff;padding-right:10px;box-shadow:8px 0 8px -6px rgba(15,23,42,.18)}
 .dc-toolbar.compact .dc-palette .dc-chip{padding:3px 6px!important}
 .dc-toolbar.compact .dc-palette>button:not(.dc-chip){display:none}
+
+/* v33 polish */
+.dc-coach-h .dc-caret{margin-left:6px}
+.dc-traylab{stroke:#fff;stroke-width:3.5px;stroke-linejoin:round}
+.dc-seg.dc-dim button{min-width:34px;font-weight:600}

@@ -35,6 +35,8 @@ export const screenScale=(px:number,viewH:number,fovDeg:number)=>px/Math.max(1,v
 
 const hasDom=()=>typeof document!=='undefined';
 const TEX=new Map<string,T.CanvasTexture>();
+/** First segment of a device name for its 3D tag: before " · ", " — " or the first dot ("PDU-A2 · Network rack" → "PDU-A2"). */
+export const shortTag=(name:string)=>name.split(/ · | — | - |\./)[0].trim()||name;
 function labelTexture(role:Role,name:string):T.CanvasTexture|undefined{
  const k=labelTextureKey(role,name);let t=TEX.get(k);if(t)return t;if(!hasDom())return;
  const st=ROLE_STYLE[role],c=document.createElement('canvas'),font='600 46px Arial, Helvetica, sans-serif';let g=c.getContext('2d');if(!g)return;
@@ -94,7 +96,8 @@ export function createGuide(ctx:GuideContext){
   for(const d of board.devices){
    const c=ctx.centers.get(d.id),app=ctx.appliances.get(d.id);if(!c||!app)continue;
    const role=deviceRole(d,board),st=ROLE_STYLE[role];
-   const tex=labelTexture(role,d.name.split('.')[0]);
+   // short tag ("PDU-A2", "rsw001"): the first name segment; the full name shows in the hover card
+   const tex=labelTexture(role,shortTag(d.name));
    const sp=tex?new T.Sprite(new T.SpriteMaterial({map:tex,transparent:true,depthWrite:false,depthTest:false,sizeAttenuation:false,toneMapped:false})):undefined;
    if(sp){sp.center.set(.5,0);sp.userData.px=26;sp.position.copy(c.pos).add(new T.Vector3(0,c.halfH+.05,0));sp.userData.label=d.id;sp.raycast=()=>{};sp.renderOrder=30;labels.add(sp);}
    if(ctx.racked(d.id)){

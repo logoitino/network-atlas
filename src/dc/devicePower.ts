@@ -96,9 +96,9 @@ export function deviceFacility(b:Board,d:Device):FacilityUnit|undefined{
   if(on&&temp>devSp<number>(d,'otC'))alarm('ot','warn',`${d.name}: PSU modules at ${temp} °C.`,'Check the rack inlet temperature and shelf fans.');
   const iin=(p:number)=>r1(p/eff/(415*Math.sqrt(3)));
   const readings:Reading[]=[{key:'state',label:'State',value:on?`On · sharing with ${Math.max(0,shelves.length-1)} other shelf(s)`:'Off',tone:on?'ok':'bad'},{key:'kw',label:'Shelf output',value:r1(out/1000),unit:'kW',n:r1(out/1000)},
-   {key:'in',label:'AC input',value:r1(inp/1000),unit:'kW · 415 V 3Φ'},{key:'eff',label:'Efficiency',value:r1(eff*100),unit:'%'},{key:'bus',label:'Busbar voltage',value:on?V:0,unit:'V DC'},{key:'busA',label:'Output current',value:on?r0(out/V):0,unit:'A',n:on?r0(out/V):0},
+   {key:'in',label:'AC input',value:r1(inp/1000),unit:'kW · 415 V 3Φ'},{key:'eff',label:'Efficiency',value:r1(eff*100),unit:'%'},{key:'bus',label:'Busbar voltage',value:on?V:0,unit:'V DC'},{key:'vin',label:'PSU input / output',value:on?`415 V 3Φ AC → ${V} V DC`:'—'},{key:'busA',label:'Output current',value:on?r0(out/V):0,unit:'A',n:on?r0(out/V):0},
    {key:'load',label:'Load',value:r0(out/Math.max(1,cap)*100),unit:`% of ${n} modules`,n:r0(out/Math.max(1,cap)*100)},
-   ...Array.from({length:6},(_,i)=>{const en=i<n&&on;return {key:`psu${i}`,label:`PSU ${i+1}`,value:en?`Vin 415 V · Iin ${iin(per)} A · Vout ${V} V · Iout ${r0(per/V)} A · ${temp} °C · fan ${r0(35+50*per/modW)} %`:'disabled',tone:(en?'ok':'warn') as Reading['tone']};})];
+   ...Array.from({length:6},(_,i)=>{const en=i<n&&on;return {key:`psu${i}`,label:`PSU ${i+1}`,value:en?`${r1(per/1000)} kW · in ${iin(per)} A · out ${r0(per/V)} A · ${temp} °C · fan ${r0(35+50*per/modW)} %`:'disabled',tone:(en?'ok':'warn') as Reading['tone']};})];
   return {id:d.id,kind:'busway',name:d.name,model:hpr?'ORv3 HPR power shelf 33 kW (6 × 5.5 kW PSU) · GB300 NVL72':'ORv3 power shelf 18 kW (6 × 3 kW PSU)',state:state(on,al),setpoints:defs,readings,
    supply:[{name:'AC input · 415 V 3Φ from the rack feed',kW:r1(inp/1000)},...busDevs.map(x=>({name:`Busbar → ${x.name}`,kW:r1(devicePower(x).actualW/1000/Math.max(1,shelves.length))}))],alarms:al,
    mgmt:'Power-management controller (RJ-45, Modbus / RS-485 or 1 GbE): monitoring only.',

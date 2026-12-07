@@ -112,6 +112,8 @@ export function DcHall3D({board,siteId,hallId,heatMap:heat0=false,onPickRack,onO
     {const rz=fibreY(row)-row.y;box(w*.5,.012,.14,w*.25,h,Math.max(.03,Math.min(d-.17,rz-.07)),brush,grp);}/* top cable-entry brush, under the fibre raceway drop */
     const fzD=south?d-.005:.005,rzD=south?.005:d-.005;
     if(IR&&ir?.get(s.id)){const t=ir.get(s.id)!,f=irFront(t.front,w-.06,h-.1);f.position.set(w/2,.04+(h-.1)/2,fzD+(south?.004:-.004));grp.add(f);const rr2=irFront([t.rear,t.rear,t.rear+1],w-.06,h-.1);rr2.position.set(w/2,.04+(h-.1)/2,rzD+(south?-.004:.004));grp.add(rr2);}
+    // Inlet heat: tint the front (cold-aisle) door by the rack's inlet temperature, so the colour shows from the aisle
+    if(overlay==='heat'&&r){const hp=new T.Mesh(new T.PlaneGeometry(w-.06,h-.1),new T.MeshBasicMaterial({color:heatColor(r.inletC),transparent:true,opacity:.8}));hp.position.set(w/2,.04+(h-.1)/2,fzD+(south?.004:-.004));if(!south)hp.rotation.y=Math.PI;hp.name='inlet heat';grp.add(hp);}
     for(const [zz,pct,out] of [[fzD,cab.perforationPct,south?1:-1],[rzD,cab.perforationPct,south?-1:1]] as const){const dp=new T.Mesh(new T.PlaneGeometry(w-.06,h-.1),doorMat(pct));dp.position.set(w/2,.04+(h-.1)/2,zz);if(out<0)dp.rotation.y=Math.PI;dp.userData.rackId=s.rackId;grp.add(dp);pick.push(dp);}
     const eq=box(w-.12,(h-.3)*Math.min(1,Math.max(.2,(r?.uUsed??10)/Math.max(1,r?.uTotal??42))),d-.3,.06,.15,.15,equip,grp);stage(eq,8,i/Math.max(1,slots.length));
     for(let k=0;k<4;k++){const l=new T.Mesh(new T.BoxGeometry(.02,.02,.005),led);l.position.set(w-.12,.3+k*.25,south?d-.02:.02);grp.add(l);stage(l,8,i/Math.max(1,slots.length));}}
@@ -133,7 +135,9 @@ export function DcHall3D({board,siteId,hallId,heatMap:heat0=false,onPickRack,onO
   // ── 6 ladder rack (rails + rungs) and fibre raceway (channel, waterfalls, drops); tray-fill heat map ──
   const fill=new Map(c?.trays.map(t=>[t.id,t.fillPct])??[]);
   const clipX=(x:number)=>Math.min(hall.x+hall.w-.05,Math.max(hall.x+.05,x)),clipZ=(z:number)=>Math.min(hall.y+hall.d-.05,Math.max(hall.y+.05,z));
-  for(const t0 of hall.trays){const t={...t0,path:t0.path.map(([x,z])=>[clipX(x),clipZ(z)] as [number,number])},y=t.heightM??TRAY_HEIGHT_M,w=t.widthMm/1000,col=overlay==='tray'?trayFillColor(fill.get(t.id)??t.fillPct):t.kind==='fibre-raceway'?0xf2c200:0x8a96a3,tm=mat(col,{roughness:.6});
+  // ladder rack runs along the hall's axes (rows / cross-aisles), never diagonally: a diagonal leg becomes an L (along x, then z)
+  const ortho=(p:[number,number][]):[number,number][]=>p.flatMap((q,i)=>{if(!i)return [q];const a=p[i-1];return Math.abs(q[0]-a[0])>.05&&Math.abs(q[1]-a[1])>.05?[[q[0],a[1]] as [number,number],q]:[q];});
+  for(const t0 of hall.trays){const t={...t0,path:ortho(t0.path.map(([x,z])=>[clipX(x),clipZ(z)] as [number,number]))},y=t.heightM??TRAY_HEIGHT_M,w=t.widthMm/1000,col=overlay==='tray'?trayFillColor(fill.get(t.id)??t.fillPct):t.kind==='fibre-raceway'?0xf2c200:0x8a96a3,tm=mat(col,{roughness:.6});
    for(let i=1;i<t.path.length;i++){const [a,b2]=[t.path[i-1],t.path[i]],dx=b2[0]-a[0],dz2=b2[1]-a[1],len=Math.hypot(dx,dz2);if(len<.01)continue;const seg=new T.Group();seg.position.set((a[0]+b2[0])/2,y,(a[1]+b2[1])/2);seg.rotation.y=-Math.atan2(dz2,dx);g.add(seg);stage(seg,6,i/t.path.length);
     if(t.kind==='ladder'){for(const sz of [-w/2,w/2]){const rail=new T.Mesh(new T.BoxGeometry(len,.08,.02),tm);rail.position.z=sz;seg.add(rail);}const rungs=Math.max(1,Math.floor(len/.3)),rg=new T.InstancedMesh(new T.BoxGeometry(.025,.02,w),tm,rungs),mx=new T.Matrix4();for(let k=0;k<rungs;k++){mx.makeTranslation(-len/2+(k+.5)*len/rungs,-.03,0);rg.setMatrixAt(k,mx);}seg.add(rg);}
     else{const base=new T.Mesh(new T.BoxGeometry(len,.01,w),tm);seg.add(base);for(const sz of [-w/2,w/2]){const wl=new T.Mesh(new T.BoxGeometry(len,.1,.01),tm);wl.position.set(0,.05,sz);seg.add(wl);}}}}
@@ -210,8 +214,9 @@ export function DcHall3D({board,siteId,hallId,heatMap:heat0=false,onPickRack,onO
    <button className={buildT!==null?'on':''} onClick={()=>{if(buildT===null){setBuildT(0);setPlay(true);}else{setBuildT(null);setPlay(false);}}}>{buildT===null?'Watch it get built':'Exit build'}</button>
   </div>
   {overlay==='ir'&&<div className="dc3-legend ir"><b>IR thermography</b><span>18 °C</span><i/><span>45 °C</span><small>Front doors: inlet sensors bottom→top · rear: exhaust · CRAH: return/supply. Bright tops = recirculation.</small></div>}
+  {overlay==='heat'&&<div className="dc3-legend ir"><b>Inlet heat</b><span>18 °C</span><i style={{background:'linear-gradient(90deg,hsl(223 75% 55%),hsl(110 75% 55%),hsl(0 75% 55%))'}}/><span>35 °C</span><small>Front doors tinted by each rack's inlet temperature (ASHRAE A1 recommended 18–27 °C).</small></div>}
   {overlay==='tray'&&<div className="dc3-legend"><b>Tray fill</b><span className="g">≤ 40 %</span><span className="a">40–50 %</span><span className="r">&gt; 50 %</span><small>TIA-569: design to 40 %, never above 50 %.</small></div>}
-  {tileTxt&&overlay==='none'&&<div className="dc3-legend"><b>Raised floor</b><small>{tileTxt} in each cold aisle</small></div>}
+  {overlay==='none'&&<div className="dc3-legend">{tileTxt&&<><b>Raised floor</b><small>{tileTxt} in each cold aisle</small></>}<small>Yellow floor areas: service clearance in front of CRAHs, PDUs and CDUs (keep clear) — not airflow tiles.</small></div>}
   {hint&&<div className="dc3-hint">{hint}</div>}
   {selRack&&view==='orbit'&&buildT===null&&<div className="dc3-card"><b>{selRack.label}</b><small>{selRack.rackId?'Built cabinet':'Planned position'}</small><div><button onClick={()=>rigRef.current?.frameSel()} title="F">Frame</button>{selRack.rackId&&(onOpenRack??onPickRack)&&<button className="on" onClick={()=>(onOpenRack??onPickRack)!(selRack.rackId!)} title="Enter">Open elevation</button>}<button onClick={()=>{setSelRack(null);rigRef.current?.frameHall();}} aria-label="Clear selection">×</button></div></div>}
   {buildT!==null&&steps.length>0&&<div className="dc3-build"><div className="dcs-step"><span className="dcs-n">{cur+1}/9</span><b>{steps[cur].title}</b></div><p className="dcs-crew"><b>Crew:</b> {steps[cur].crew}</p>

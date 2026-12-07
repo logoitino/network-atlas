@@ -9,6 +9,7 @@ import {setCableLength,ENDPOINT_ROLES,lengthLabel,type LengthPart} from './lengt
 import {orderPlan} from './order.ts';
 import type {Verdict} from './budget.ts';
 import {ENCAP_OVERHEAD,type Encap,type PathPerformance} from './performance.ts';
+import {faultsOffPath} from '../net/faults.ts';
 import './path.css';
 
 export type PathInspectorProps={board:Board;rt?:NetRuntime;fromId?:string;onChange:(b:Board,msg:string)=>void;onFocus:(deviceId:string)=>void;onClose:()=>void;
@@ -148,13 +149,13 @@ function Assumptions({r,onSetLength,onPlaceSites}:{r:PathReport;onSetLength:(cab
  </div>;
 }
 
-function Totals({r}:{r:PathReport}){
+function Totals({r,elsewhere=0}:{r:PathReport;elsewhere?:number}){
  const t=r.totals,worst=t.health.verdict;
  return <div className="pi-totals">
   <div><span>End-to-end length</span><b>{fmtM(t.lengthM)}</b><small>{t.lengthM>t.premisesM+1?`${fmtM(t.premisesM)} on premises`:`${t.hops} hops`}</small></div>
   <div><span>Latency one-way</span><b>{fmtMs(t.oneWayMs)}</b><small>RTT {fmtMs(t.rttMs)}</small></div>
   <div><span>Bottleneck</span><b>{t.bottleneck?rateLabel(t.bottleneck.mbps):'—'}</b><small title={t.bottleneck?.label}>{t.bottleneck?.label??''}</small></div>
-  <div><span>Health</span><b className={worst}>{VERDICT_TXT[worst]}</b><small title={t.health.reason}>{worst==='pass'?`${t.spofs.length} single point${t.spofs.length===1?'':'s'} of failure`:t.health.reason}</small></div>
+  <div><span>Health</span><b className={worst}>{VERDICT_TXT[worst]}</b><small title={t.health.reason}>{worst==='pass'?`${t.spofs.length} single point${t.spofs.length===1?'':'s'} of failure`:t.health.reason}{elsewhere>0?` · ${elsewhere} fault${elsewhere===1?'':'s'} elsewhere on the board`:''}</small></div>
  </div>;
 }
 
@@ -164,7 +165,7 @@ function Performance({p,onFocus}:{p:PathPerformance;onFocus:(id:string)=>void}){
   <h3>Performance</h3>
   <div className="pi-perf-grid">
    <div><span>TCP throughput</span><b>{fmtMbps(p.tcp.mbps)}</b><small>limited by {p.tcp.limitedBy}</small></div>
-   <div><span>RTT</span><b>{p.rttMs.toFixed(p.rttMs<1?3:1)} ms</b><small title={p.rttBasis}>{p.rttBasis}</small></div>
+   <div><span>RTT</span><b>{fmtMs(p.rttMs)}</b><small title={p.rttBasis}>{p.rttBasis}</small></div>
    <div><span>Jitter idle → loaded</span><b>{p.jitter.idleMs.toFixed(2)} → {p.jitter.loadedMs.toFixed(1)} ms</b><small>{p.jitter.worstQueue?`queue at ${p.jitter.worstQueue.hop}`:'no congested hop'}</small></div>
    <div><span>MTU / overlay</span><b>{p.mtu.pathMtu} B{p.mtu.overheadB?` − ${p.mtu.overheadB} B`:''}</b><small className={p.mtu.fragmentation?'warn':''}>{p.mtu.fragmentation?'fragmentation risk':`MSS ${p.mssBytes} B`}</small></div>
   </div>
@@ -178,7 +179,8 @@ function Performance({p,onFocus}:{p:PathPerformance;onFocus:(id:string)=>void}){
 
 export default function PathInspector({board,rt,fromId,onChange,onFocus,onClose,onPlaceSites}:PathInspectorProps){
  const devices=useMemo(()=>[...board.devices].filter(d=>d.kind!=='power').sort((a,b)=>{const ea=ENDPOINT_ROLES.has(deviceRole(a,board))?0:1,eb=ENDPOINT_ROLES.has(deviceRole(b,board))?0:1;return ea-eb||a.name.localeCompare(b.name,undefined,{numeric:true});}),[board]);
- const defFrom=(fromId&&board.devices.some(d=>d.id===fromId)?fromId:undefined)??devices.find(d=>ENDPOINT_ROLES.has(deviceRole(d,board)))?.id??devices.find(d=>d.kind==='server')?.id??devices[0]?.id??'';
+ /* a beginner traces from a PC to the Internet: PC first, then laptop/phone, then any other endpoint (never an AP by default) */
+ const defFrom=(fromId&&board.devices.some(d=>d.id===fromId)?fromId:undefined)??devices.find(d=>d.kind==='workstation')?.id??devices.find(d=>d.kind==='phone')?.id??devices.find(d=>ENDPOINT_ROLES.has(deviceRole(d,board))&&d.kind!=='ap')?.id??devices.find(d=>ENDPOINT_ROLES.has(deviceRole(d,board)))?.id??devices.find(d=>d.kind==='server')?.id??devices[0]?.id??'';
  const [from,setFrom]=useState(defFrom);const [to,setTo]=useState<string>('internet');const [encap,setEncap]=useState<Encap|'auto'>('auto');const [open,setOpen]=useState<Record<number,boolean>>({});
  const src=board.devices.some(d=>d.id===from)?from:defFrom;
  const report=useMemo(()=>src?pathReport(board,src,to==='internet'||board.devices.some(d=>d.id===to)?to:'internet',rt,encap==='auto'?{}:{encap}):undefined,[board,src,to,rt,encap]);
@@ -195,7 +197,7 @@ export default function PathInspector({board,rt,fromId,onChange,onFocus,onClose,
    <label className="pi-narrow">Overlay<select value={encap} onChange={e=>setEncap(e.target.value as Encap|'auto')}><option value="auto">Auto-detect</option>{(Object.keys(ENCAP_OVERHEAD) as Encap[]).map(k=><option key={k} value={k}>{k==='none'?'None':`${ENCAP_OVERHEAD[k].label.split(' (')[0]} +${ENCAP_OVERHEAD[k].bytes} B`}</option>)}</select></label>
   </div>
   {!report?<p className="pi-empty">Add devices to trace a path.</p>:<>
-   <Totals r={report}/>
+   <Totals r={report} elsewhere={faultsOffPath(board,report.hops.map(h=>h.deviceId),report.hops.flatMap(h=>h.link?.cableId?[h.link.cableId]:[]))}/>
    <Assumptions r={report} onPlaceSites={onPlaceSites} onSetLength={cid=>{const i=report.hops.findIndex(h=>h.link?.cableId===cid);if(i<0)return;setOpen(o=>({...o,[i]:true}));setTimeout(()=>{const el=document.getElementById(`pi-len-${cid}`) as HTMLInputElement|null;el?.scrollIntoView({block:'center',behavior:'smooth'});el?.focus();},60);}}/>
    {report.source==='topology'&&<p className="pi-banner">{report.reason?`Physical cable path — traffic is not forwarded: ${report.reason}.`:report.notes.find(n=>/No ISP/.test(n))??'Physical cable path (topology search).'}</p>}
    <div className="pi-body">
@@ -208,7 +210,7 @@ export default function PathInspector({board,rt,fromId,onChange,onFocus,onClose,
      <h3>Findings</h3>
      <ul className="pi-sugg">{report.suggestions.map((s,i)=><li key={i} className={s.severity}><span className="pi-sev">{s.severity==='ok'?'OK':s.severity}</span><p>{s.text}</p>
       <div className="pi-act">{focusOf(s)&&<button onClick={()=>onFocus(focusOf(s)!)}>Show on map</button>}{s.fix&&<button className="pi-fix" onClick={()=>fix(s)}>{s.fix.label}</button>}</div></li>)}</ul>
-     {report.totals.oversub.length>0&&<><h3>Oversubscription</h3><table className="pi-table"><tbody>{report.totals.oversub.map(o=><tr key={o.deviceId}><td>{o.name}<small className="pi-small" style={{display:'block'}}>{o.tier==='leaf'?'DC leaf · guideline ≤ 3:1':o.tier==='access'?'campus access · guideline ≤ 20:1':'distribution / core'}</small></td><td>{rateLabel(o.accessMbps)} : {rateLabel(o.uplinkMbps)}</td><td className={o.limit&&o.ratio>o.limit?'warn':''}>{o.ratio}:1</td></tr>)}</tbody></table></>}
+     {report.totals.oversub.length>0&&<><h3>Oversubscription</h3><table className="pi-table"><tbody>{report.totals.oversub.map(o=><tr key={o.deviceId}><td>{o.name}<small className="pi-small" style={{display:'block'}}>{o.tier==='leaf'?'DC leaf · guideline ≤ 3:1':o.tier==='access'?'campus access · guideline ≤ 20:1':'distribution / core'}</small></td><td>downlink {rateLabel(o.accessMbps)} : uplink {rateLabel(o.uplinkMbps)}</td><td className={o.limit&&o.ratio>o.limit?'warn':''}>= {o.ratio} : 1{o.limit?<small className="pi-small" style={{display:'block'}}>{o.ratio>o.limit?`over the ${o.limit} : 1 guideline`:o.ratio<=o.limit/2?`well under ${o.limit} : 1`:`within ${o.limit} : 1`}</small>:null}</td></tr>)}</tbody></table></>}
      {report.performance&&report.performance.failures.length>0&&<><h3>Failure causes on this path</h3><ul className="pi-fail">{report.performance.failures.slice(0,12).map((f,i)=><li key={i} className={f.severity}><span className="pi-sev">{f.active?'ACTIVE · ':''}{f.layer} · {f.severity}{f.cause?` · ${f.cause}`:''}</span><p><b>{f.title}</b></p><p className="pi-small">{f.detail}</p>{f.fix&&<p className="pi-small"><b>Fix:</b> {f.fix}</p>}{f.symptoms&&<p className="pi-small"><b>Symptoms:</b> {f.symptoms.slice(0,3).join('; ')}</p>}{f.deviceId&&<div className="pi-act"><button onClick={()=>onFocus(f.deviceId!)}>Show on map</button></div>}</li>)}</ul></>}
      <details className="pi-assume"><summary>How this is calculated</summary><ul>{report.notes.map((n,i)=><li key={i}>{n}</li>)}<li>Path source: {report.source==='engine'?'live forwarding decision (VLAN, STP, routing, ECMP)':'topology search over cables'}. Environment: {report.env}.</li></ul></details>
     </aside>

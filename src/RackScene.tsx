@@ -257,9 +257,9 @@ const CORD_MAT=new T.LineBasicMaterial({color:0x121417});
 /** Canvas-text sprite (browser only; returns undefined where no DOM canvas exists). */
 function labelSprite(text:string):T.Sprite|undefined{
  if(typeof document==='undefined'||!text)return;
- const c=document.createElement('canvas');c.width=512;c.height=96;const g=c.getContext('2d');if(!g)return;
- g.fillStyle='rgba(20,24,28,.86)';g.fillRect(0,0,512,96);g.fillStyle='#f2f5f6';g.font='600 44px Arial, Helvetica, sans-serif';g.textAlign='center';g.textBaseline='middle';g.fillText(text,256,50);
- const tex=new T.CanvasTexture(c);tex.colorSpace=T.SRGBColorSpace;const sp=new T.Sprite(new T.SpriteMaterial({map:tex,depthWrite:false,depthTest:false,toneMapped:false}));sp.renderOrder=28;sp.scale.set(.9,.17,1);sp.name=`label ${text}`;sp.raycast=()=>{};return sp;
+ const c=document.createElement('canvas');c.width=640;c.height=112;const g=c.getContext('2d');if(!g)return;
+ g.fillStyle='rgba(20,24,28,.9)';g.beginPath();g.roundRect(0,0,640,112,14);g.fill();g.fillStyle='#f2f5f6';g.font='700 58px Arial, Helvetica, sans-serif';g.textAlign='center';g.textBaseline='middle';let t=text;while(g.measureText(t).width>600&&t.length>4)t=t.slice(0,-1);g.fillText(t,320,58);
+ const tex=new T.CanvasTexture(c);tex.colorSpace=T.SRGBColorSpace;const sp=new T.Sprite(new T.SpriteMaterial({map:tex,depthWrite:false,depthTest:false,toneMapped:false}));sp.renderOrder=28;sp.scale.set(1.12,.2,1);sp.name=`label ${text}`;sp.raycast=()=>{};return sp;
 }
 function verifiedCurves(highlight:readonly string[],curves:CableCurves){
  return highlight.map(id=>curves.get(id)).filter((curve):curve is T.Curve<T.Vector3>=>Boolean(curve));
@@ -754,7 +754,7 @@ export function RackScene({
 
  return <div className="stage-fill">
   <div className="scene-subbar">
-   <span className="fine">{onPort?'Click a port to configure it · ':''}360° orbit · Right/Shift-drag, WASD, or Pan mode to slide · Double-click for 360° &amp; teardown</span>
+   <span className="fine scene-hint" style={{color:"#E6EEF2",whiteSpace:"nowrap",opacity:1}} title="Click a port to configure it · Keys: WASD / arrows move, Q/E zoom, 1–6 views, F frames the selection">Drag: orbit · Right-drag: pan · Wheel: zoom · Double-click: 360°</span>
    <div className="scroll-menu" role="group" aria-label="3D rack camera">
     <button aria-pressed={panMode} onClick={()=>setPanMode(v=>!v)} disabled={fallback}>{panMode?'Pan mode (on)':'Pan mode'}</button>
     {/* generic views (iso / sides / top) live on the shared ViewCube; the aisle views stay because they are rack-specific */}
@@ -1176,7 +1176,7 @@ export function NetworkScene({
 
  return <div className="stage-fill">
   <div className="scene-subbar">
-   <span className="fine">{onPort?'Click a port to configure it · ':''}Drag devices anywhere · Right/Shift-drag, WASD, or Pan mode · Double-click for 360° &amp; teardown</span>
+   <span className="fine scene-hint" style={{color:"#E6EEF2",whiteSpace:"nowrap",opacity:1}} title="Drag a device to move it · WASD / arrows move, Q/E zoom, 1–6 views, F frames the selection">Drag: orbit · Right-drag: pan · Wheel: zoom · Double-click: 360°</span>
    <div className="scroll-menu" role="group" aria-label="3D network camera">
     <button aria-pressed={panMode} onClick={()=>setPanMode(v=>!v)} disabled={fallback}>{panMode?'Pan mode (on)':'Pan mode'}</button>
     {/* the ViewCube covers iso / sides / top; this keeps the bench-framing presets (fit to the gear) in one small menu */}

@@ -269,6 +269,8 @@ export function levelStatus(board:Board,rt:NetRuntime|undefined,level:CareerLeve
  const done=objectives.filter(o=>o.ok).length;return {level:L.id,objectives,done,total:objectives.length,complete:done===objectives.length};
 }
 export type LevelRecord={startedAt?:number;completedAt?:number;objectives?:string[];drillPassed?:boolean;quizScore?:number;badge?:string;
+ /** Build-guide steps done by "Do the rest for me" vs all guide steps (hands-on = total − assisted). */assistedSteps?:number;totalSteps?:number;
+ /** Completed mostly by auto-run: the level is done (next level unlocks) but only the "guided" variant of the badge is shown. */guided?:boolean;
  /** Procedure walkthroughs completed (procedure ids) and the Hands-on badge once earned. */walkthroughs?:string[];handsOnBadge?:string};
 export type CareerProgress=Progress&{career?:{current?:CareerLevelId;levels:Partial<Record<CareerLevelId,LevelRecord>>}};
 const rec=(p:CareerProgress,id:CareerLevelId)=>p.career?.levels?.[id];
@@ -277,14 +279,39 @@ export const isUnlocked=(p:CareerProgress,id:CareerLevelId)=>CAREER_LEVELS.filte
 /** The level to play now: the first not completed (undefined when the whole career is done). */
 export function nextLevel(p:CareerProgress):CareerLevel|undefined{return CAREER_LEVELS.find(l=>rec(p,l.id)?.completedAt===undefined);}
 /** Merge an evaluation into progress (objectives met so far, completion + badge when every objective passes). Pure. */
-export function recordLevel(p:CareerProgress,status:LevelStatus,o:{now?:number;drillPassed?:boolean;quizScore?:number}={}):CareerProgress{
+/** Share of build-guide steps the learner must do themselves for the real badge (the rest may be auto-run). */
+export const HANDS_ON_SHARE=0.5;
+/** Start (or restart) a level: it becomes the current level and its objectives are scored live from now on. */
+export function startLevel(p:CareerProgress,id:CareerLevelId,now=Date.now()):CareerProgress{
+ const prev=rec(p,id)??{};const {assistedSteps:_a,totalSteps:_t,...rest}=prev;void _a;void _t;
+ return {...p,career:{...(p.career??{levels:{}}),levels:{...(p.career?.levels??{}),[id]:{...rest,startedAt:now}},current:id}};
+}
+/** Whether a level's objectives should be checked against the board: only for the level whose build is loaded (started and current). */
+export const levelLive=(p:CareerProgress,id:CareerLevelId)=>Boolean(rec(p,id)?.startedAt)&&p.career?.current===id;
+/** Steps done by the learner vs total, when the guide reported them. */
+export function byYou(p:CareerProgress,id:CareerLevelId):{done:number;total:number}|undefined{const r=rec(p,id);if(!r?.totalSteps)return;return {done:Math.max(0,r.totalSteps-(r.assistedSteps??0)),total:r.totalSteps};}
+/** Real badge earned (not just the guided completion). */
+export const badgeEarned=(p:CareerProgress,id:CareerLevelId)=>Boolean(rec(p,id)?.badge);
+/** Notice to show when a level completes. */
+export function completionNotice(p:CareerProgress,id:CareerLevelId):string{
+ const L=careerLevel(id)!,r=rec(p,id),y=byYou(p,id);
+ if(r?.badge)return `🎉 Level complete: ${L.title} — badge "${L.badge.name}" earned${y?` (${y.done} of ${y.total} steps done by you)`:''}. The next level is unlocked in the Career path.`;
+ return `Level complete (guided): ${L.title}${y?` — ${y.done} of ${y.total} steps done by you`:''}. The next level is unlocked; rebuild this one hands-on to earn the "${L.badge.name}" badge.`;
+}
+/** Record progress. `assistedSteps`/`totalSteps` come from the build guide (steps finished by "Do the rest for me" vs all steps):
+    completing with fewer than HANDS_ON_SHARE of the steps done by hand completes the level as "guided" without the badge; a later
+    hands-on completion upgrades it. */
+export function recordLevel(p:CareerProgress,status:LevelStatus,o:{now?:number;drillPassed?:boolean;quizScore?:number;assistedSteps?:number;totalSteps?:number}={}):CareerProgress{
  const L=careerLevel(status.level)!,prev=rec(p,L.id)??{},now=o.now??Date.now();
  const objectives=[...new Set([...(prev.objectives??[]),...status.objectives.filter(x=>x.ok).map(x=>x.id)])];
- const r:LevelRecord={...prev,startedAt:prev.startedAt??now,objectives,...(o.drillPassed!==undefined?{drillPassed:prev.drillPassed||o.drillPassed}:{}),...(o.quizScore!==undefined?{quizScore:Math.max(prev.quizScore??0,o.quizScore)}:{})};
- if(status.complete&&!r.completedAt){r.completedAt=now;r.badge=L.badge.id;}
+ const r:LevelRecord={...prev,startedAt:prev.startedAt??now,objectives,...(o.drillPassed!==undefined?{drillPassed:prev.drillPassed||o.drillPassed}:{}),...(o.quizScore!==undefined?{quizScore:Math.max(prev.quizScore??0,o.quizScore)}:{}),
+  ...(o.totalSteps!==undefined?{totalSteps:o.totalSteps,assistedSteps:Math.min(o.totalSteps,o.assistedSteps??0)}:{})};
+ const handsOn=!r.totalSteps||(r.totalSteps-(r.assistedSteps??0))/r.totalSteps>=HANDS_ON_SHARE;
+ if(status.complete){if(!r.completedAt)r.completedAt=now;if(handsOn){r.badge=L.badge.id;delete r.guided;}else if(!r.badge)r.guided=true;}
  const levels={...(p.career?.levels??{}),[L.id]:r};
  const nx=CAREER_LEVELS.find(l=>levels[l.id]?.completedAt===undefined);
- return {...p,career:{levels,...(nx?{current:nx.id}:{})}};
+ const current=status.complete?nx?.id:(p.career?.current??L.id);
+ return {...p,career:{levels,...(current?{current}:{})}};
 }
 /** 3 deterministic quiz questions for a level (rotate with seed). */
 export function levelQuiz(level:CareerLevel|CareerLevelId,seed=0):QuizQuestion[]{

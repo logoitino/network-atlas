@@ -4,7 +4,7 @@ import type {Board,Device,Endpoint,CableType} from '../board.ts';
 import {voiceOf} from './topology.ts';
 import {broadcastFrom,topoKey,domainOf,ownerNear,providerOwned,staticOnDownIf,tunnelCfgMatch,lookupRoute,haRoles,fhrpSplits,svlState} from './topology.ts';
 import {ipsecOf,wgOf,wgMatch} from './vpn.ts';
-import {faultsOf,catalogEntry,clearFault,detectFor,symptomOf} from './faults.ts';
+import {faultsOf,catalogEntry,clearFault,detectFor,symptomOf,symptomChecks,hiddenGiveaway} from './faults.ts';
 import {deviceRole,ROLE_STYLE} from '../roles.ts';
 import {mgmtOf} from './mgmt.ts';
 import {cliAccess} from '../cli/appliance.ts';
@@ -264,12 +264,15 @@ for(const d of board.devices){const p=poeFromPlan(c,d);if(p&&p.used>p.budget)add
  for(const f of faultsOf(board).filter(x=>x.hidden)){const cb=f.target.cable?board.cables.find(k=>k.id===f.target.cable):undefined;
   const ids=new Set([...(f.target.device?[f.target.device]:[]),...(cb?[cb.a.device,cb.b.device]:[]),...(f.target.rack?board.devices.filter(d=>d.rack===f.target.rack).map(d=>d.id):[])]);
   for(const [k,x] of F)if(/^(phys:|l3:dup-ip|design:stp-root|power:|l2:stp-off-loop|l3:static-nh|l3:rib-limit|design:spof|design:oversub)/.test(k)&&(x.devices.some(d=>ids.has(d))||(cb&&x.cable===cb.id)))F.delete(k);
-  const e=catalogEntry(f.cause),det=detectFor(board,f);
-  add({id:`symptom:${f.id}`,severity:e.layer<=1||e.layer===0?'error':'warning',area:e.layer===0?'power':e.layer===1?'physical':e.layer===2?'l2':e.layer===3?'l3':'services',title:symptomOf(board,f),
-   detail:`Investigate with (${det.vendor}): ${det.commands.join(' · ')}.`,devices:[...ids].filter(id=>board.devices.some(d=>d.id===id)),...(cb?{cable:cb.id}:{}),
+  const e=catalogEntry(f.cause),checks=symptomChecks(board,f);
+  add({id:`symptom:${f.id}`,severity:'error', /* a real fault is hurting service — never only a warning */area:e.layer===0?'power':e.layer===1?'physical':e.layer===2?'l2':e.layer===3?'l3':'services',title:symptomOf(board,f),
+   detail:`Start with: ${checks.join(' · ')}.`,devices:[...ids].filter(id=>board.devices.some(d=>d.id===id)),...(cb?{cable:cb.id}:{}),
    learn:'Mystery fault: gather evidence with the detection commands (counters, logs, neighbour and routing tables), form a hypothesis, then reveal the fault to check it.'});}
+ {const gw=hiddenGiveaway(board);if(gw)for(const [k,x] of F)if(!k.startsWith('symptom:')&&(gw.test(x.title)||gw.test(x.detail??'')||gw.test(x.learn??'')))F.delete(k);} /* nothing that names a hidden cause */
  const findings=[...F.values()].sort((x,y)=>RANK[y.severity]-RANK[x.severity]||x.id.localeCompare(y.id));
- const score=Math.max(0,100-findings.reduce((s,f)=>s+W[f.severity],0));
+ const hiddenN=faultsOf(board).filter(f=>f.hidden).length;
+ // an active (hidden) fault is service impact: 10 points on top of its error, and the score never reads as healthy (< 85)
+ const score0=Math.max(0,100-findings.reduce((s,f)=>s+W[f.severity],0)-10*hiddenN),score=hiddenN?Math.min(score0,80):score0;
  const n=(sev:Finding['severity'])=>findings.filter(f=>f.severity===sev).length;
  const summary=findings.length?`${n('error')} error${n('error')===1?'':'s'}, ${n('warning')} warning${n('warning')===1?'':'s'}, ${n('tip')} tip${n('tip')===1?'':'s'} — start with: ${findings[0].title}`:'No problems found — the network looks healthy.';
  return {findings,score,summary};

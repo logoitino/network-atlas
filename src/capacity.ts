@@ -13,7 +13,7 @@ import {cableLengthM} from './export/data.ts';
 export {recommendEquipment,planRequirementsQuestions,modelSpec,type RecRequest,type Recommendation,type RecItem} from './planner/advisor.ts';
 
 export type CapacityDevice={device:string;ports:{used:number;total:number;pct:number};poe?:{usedW:number;budgetW:number};uplinkGbps:number;accessGbps:number;oversub?:number;psuRedundant:boolean;notes:string[]};
-export type Limit={severity:'critical'|'warning'|'info';title:string;detail:string;device?:string;fix:string};
+export type Limit={severity:'critical'|'warning'|'info';title:string;detail:string;device?:string;fix:string;/** one-click next step with its CLI equivalent */action?:{label:string;cli:string[];apply:(b:Board)=>Board}};
 export type CapacityReport={devices:CapacityDevice[];limits:Limit[];performance:{title:string;detail:string;device?:string}[];score:number};
 
 const HOST=new Set(['workstation','server','ap','phone']);
@@ -83,7 +83,7 @@ function capacityReportInner(b:Board):CapacityReport{
    else if(prof.psuCount<2)notes.push('single fixed PSU (model)');
   }
   // routing configured where the switch does not route
-  if(d.kind==='switch'&&!isRouterDev(d)&&(d.net?.ospf||d.net?.bgp||(d.net?.routes?.length??0)>0||Object.keys(d.net?.svis??{}).length>1))lim({severity:'warning',title:`${d.name} has L3 configuration but is not routing`,detail:'Routes, OSPF/BGP or several SVIs are configured, but ip routing is off on this switch, so it will not forward between them.',device:d.id,fix:'Enable ip routing (L3 switch) or move the gateways to a router/core switch.'});
+  if(d.kind==='switch'&&!isRouterDev(d)&&(d.net?.ospf||d.net?.bgp||(d.net?.routes?.length??0)>0||Object.keys(d.net?.svis??{}).length>1))lim({severity:'warning',title:`${d.name} has L3 configuration but is not routing`,detail:'Routes, OSPF/BGP or several SVIs are configured, but ip routing is off on this switch, so it will not forward between them.',device:d.id,fix:'Enable ip routing (L3 switch) or move the gateways to a router/core switch.',action:{label:'Enable ip routing',cli:['configure terminal','ip routing','end'],apply:(bd:Board)=>({...bd,devices:bd.devices.map(x=>x.id===d.id?{...x,net:{...(x.net??{}),ipRouting:true} as Device['net']}:x)})}});
  }
  function leaf2(d:Device){return deviceRole(d,b)==='rsw';}
  function hasPsu(d:Device){return d.kind==='switch'||d.kind==='router'||d.kind==='firewall';}

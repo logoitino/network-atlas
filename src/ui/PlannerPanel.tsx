@@ -43,7 +43,7 @@ export function PlannerPanel({onAddSite,board,rt,onBuild,onAdd,onClose,onApply,o
   </header>
   <div className="pl-body" key={step}>
    {step==='health'&&<HealthTab board={board} rt={rt} onApply={onApply} onFocus={onFocus} onRunCli={onRunCli}/>}
-   {step==='capacity'&&<CapacityTab board={board} onFocus={id=>onFocus({device:id})}/>}
+   {step==='capacity'&&<CapacityTab board={board} onFocus={id=>onFocus({device:id})} onApply={onApply}/>}
    {step==='skills'&&<SkillsTab progress={progress} onStart={onStartExercise}/>}
    {step==='tips'&&<div className="pl-tips">
     {!tips.length?<p className="fine">No suggestions for this network right now. Plan a new network to get a full design.</p>:

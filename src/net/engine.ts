@@ -322,7 +322,7 @@ export function createNetRuntime():NetRuntimeX{
    if(eg.mask!=='255.255.255.254'&&eg.mask!=='255.255.255.255'&&nh===broadcastOf(eg.ip!,eg.mask!))return drop('directed broadcast not forwarded');
    const ar=arpResolve(c,rec,eg,nh);
    if(!ar.mac){if(isHostDev(cur))return drop(`ARP timeout: ${nh} did not answer`,{hostArp:true});return inIf?icmpErr(3,1,`ARP incomplete for next hop ${nh}`):drop(`ARP incomplete for next hop ${nh}`);}
-   if(ar.fresh&&!isHostDev(cur)&&!warm)return drop(`ARP for ${nh} was unresolved: packet dropped while ARP completes (IOS behaviour)`);
+   if(ar.fresh&&!isHostDev(cur)&&!warm&&['ios','nxos','ftd'].includes(flavorOf(cur) as string))return drop(`ARP for ${nh} was unresolved: packet dropped while ARP completes (IOS behaviour)`); /* Linux-based NOSes (EOS, Junos, Cumulus, SONiC, FBOSS, FortiOS, PAN-OS) queue the packet until ARP resolves */
    const f={src:eg.mac,dst:ar.mac,kind:pkt.kind,summary:`${icmpName(pkt)} ${pkt.src} → ${pkt.dst} TTL ${pkt.ttl}`,l3:ipLines(pkt),pdu:pduOf(pkt),size:pkt.df?pkt.size+28:Math.min(pkt.size+28,egMtu)};
    const nxt=deliver(c,macStore(c),rec,eg,f).find(i=>i.mac===ar.mac);
    if(!nxt)return {status:'dropped',pkt,dev:cur,reason:'frame lost in the Layer 2 path',hops};

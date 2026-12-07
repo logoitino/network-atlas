@@ -8,6 +8,7 @@ import {physicalPortForSlot,portSupportsSfp28Dac} from './physicalPorts.ts';
 import {BREAKOUT,breakoutHead,cageClass,isBreakout,nextBreakoutLane,opticChoicesFor,isRj45Cable,breakoutOptic,isServiceCable} from './cabling.ts';
 import {QSFP_ONLY_CABLES,QSFP_OPTICS,CAGE_RATE,isSfpOptic,sfpChoices,SFP_OPTICS} from './optics.ts';
 import {realPortName} from './references.ts';
+import {wifiAssociations} from './net/topology.ts';
 import {portProfile} from './switching.ts';
 import {jackFor} from './panels.ts';
 import {cableAt,opposite,profileMatches,wantedProfile} from './builderGuide.ts';
@@ -57,6 +58,20 @@ export function passiveChecklist(b:Board,d:Device):CheckItem[]{
  if(role==='shelf'){const deskOn=sameRack(b,d).filter(x=>!(x as {zeroU?:unknown}).zeroU&&deviceUnits(x)===0&&!passiveRole(x));
   items.push({label:'Place a desktop unit on it',done:deskOn.length>0,detail:deskOn.length?`${deskOn.map(x=>x.name).join(', ')} on the shelf`:'Put a desktop/wall-mount unit (gateway, modem, small router) on it, strap it and keep its vents clear'});}
  return items;
+}
+
+/* ───────── Wi-Fi clients (laptops / phones on an SSID never need a cable) ───────── */
+/** Host with a Wi-Fi NIC and a planned / joined SSID. */
+export const isWifiClient=(d:Device)=>Boolean(d.net?.wifi?.ssid)&&!['ap','switch','router','firewall'].includes(d.kind);
+/** The Wi-Fi step a client still needs ('' when it is associated to an AP broadcasting its SSID). */
+export function wifiStep(b:Board,d:Device):{title:string;body:string;action?:GuideAction}|undefined{
+ if(!isWifiClient(d))return;const w=d.net!.wifi!;let a;try{a=wifiAssociations(b).find(x=>x.client.id===d.id);}catch{a=undefined;}
+ if(a?.ap)return;
+ const ap=(w.ap?at(b,w.ap):undefined)??b.devices.find(x=>x.kind==='ap')??b.devices.find(x=>(x.net?.ssids??[]).length);
+ const broadcasting=b.devices.some(x=>(x.net?.ssids??[]).some(y=>y.name===w.ssid));
+ return broadcasting
+  ?{title:`${d.name} can't join Wi-Fi ${w.ssid}`,body:`${d.name} is a wireless client — no cable. ${a?.reason??'It is not associated yet.'}`,action:{kind:'focus',device:(ap??d).id,label:`Open ${(ap??d).name}`} as GuideAction}
+  :{title:`Broadcast Wi-Fi ${w.ssid} so ${d.name} can join`,body:`${d.name} is a wireless client — no cable. It joins ${w.ssid}${w.psk?` (passphrase ${w.psk})`:''} on its own once an access point broadcasts it: create SSID ${w.ssid} on ${ap?.name??'the Wi-Fi router or AP'} (the build guide\'s Wi-Fi step, or its web UI / UniFi Network).`,action:{kind:'focus',device:(ap??d).id,label:`Open ${(ap??d).name}`} as GuideAction};
 }
 
 /* ───────── rack power order (rack → power → mount → cable) ───────── */
@@ -162,7 +177,7 @@ export function acceptsCable(b:Board,e:Endpoint,type:CableType):Accept{
  }
  if(conn==='LC')return {ok:true,reason:''};
  if(!p?.opticalRates?.length)return {ok:false,reason:`${name} has no modeled optic for ${CABLE_TYPES[type].label} (${conn??'cage'}).`};
- // SFP-class optics for this fibre family at a rate the cage runs (SR on multimode; LR, LX, ER, ZR, ZX on OS2).
+ // SFP-class optics for this fiber family at a rate the cage runs (SR on multimode; LR, LX, ER, ZR, ZX on OS2).
  const cur=portOptic(d,e.port),list=sfpChoices(p.opticalRates,type),choices=(isSfpOptic(cur)&&list.includes(cur)?[cur,...list.filter(o=>o!==cur)]:list) as OpticKind[];
  if(!choices.length)return {ok:false,reason:`${name} has no modeled optic for ${CABLE_TYPES[type].label} at ${p.opticalRates.join('/')} Gb/s.`};
  return {ok:true,reason:'',optic:cur===choices[0]?undefined:choices[0],choices};
@@ -267,7 +282,8 @@ export function deviceChecklist(b:Board,d:Device,view?:GuideView):CheckItem[]{
   else if(hasDualPsu(d.kind)&&feed==='ac'){const [a,z]=psuPair(d);items.push({label:'Redundant power',done:a&&z,detail:a&&z?'Both PSUs seated':'One PSU is out — no N+1 redundancy',action:a&&z?undefined:{kind:'psu',device:d.id,label:'Reseat PSU'}});}
  }
  const free=ports(d).find(p=>!cableAt(b,{device:d.id,port:p})),freeTypes=free?cablesForPort(b,{device:d.id,port:free}):[];
- items.push({label:attached.length?'Cabled':'Cable it',done:attached.length>0,detail:attached.length?`${attached.length} link${attached.length===1?'':'s'}`:`No links yet${freeTypes[0]?` — ${realPortName(d,free!)} takes ${CABLE_TYPES[freeTypes[0]].label}`:''}`,action:!attached.length&&free&&freeTypes[0]?{kind:'cable',type:freeTypes[0],from:{device:d.id,port:free},label:`Cable ${realPortName(d,free)} with ${CABLE_TYPES[freeTypes[0]].label}`}:undefined});
+ if(isWifiClient(d)){const ws=wifiStep(b,d);items.push({label:ws?`Joins Wi-Fi ${d.net!.wifi!.ssid}`:`On Wi-Fi ${d.net!.wifi!.ssid}`,done:!ws,detail:ws?ws.body:'Associated — wireless clients need no cable'});}
+ else items.push({label:attached.length?'Cabled':'Cable it',done:attached.length>0,detail:attached.length?`${attached.length} link${attached.length===1?'':'s'}`:`No links yet${freeTypes[0]?` — ${realPortName(d,free!)} takes ${CABLE_TYPES[freeTypes[0]].label}`:''}`,action:!attached.length&&free&&freeTypes[0]?{kind:'cable',type:freeTypes[0],from:{device:d.id,port:free},label:`Cable ${realPortName(d,free)} with ${CABLE_TYPES[freeTypes[0]].label}`}:undefined});
  if(attached.length){
   const down=attached.find(c=>!carrier(b,c));
   const endHere=down?(down.a.device===d.id?down.a:down.b):undefined,fix=endHere?linkFix(b,endHere):undefined;
@@ -305,7 +321,7 @@ export function liveSuggestion(b:Board,ctx:{device?:string;port?:string;view?:Gu
   const e={device:d.id,port:ctx.port},c=cableAt(b,e),pn=realPortName(d,ctx.port);
   if(!c){
    const fits=cablesForPort(b,e);
-   return {tone:'info',title:`${pn} is free`,body:fits.length?`This port takes ${fits.map(t=>CABLE_TYPES[t].label).join(', ')}. Drag one from the cable tray onto it, or drag from its dot to another port.`:'Nothing in the tray fits this port as modeled.',actions:fits.slice(0,2).map(t=>({kind:'cable',type:t,from:e,label:`Plug ${CABLE_TYPES[t].label} here`})),commands:prompt(d)?{device:d.id,lines:[`show interfaces status`]}:undefined};
+   return {tone:'info',title:`${pn} is free`,body:fits.length?`This port takes ${fits.map(t=>CABLE_TYPES[t].label).join(', ')}. Drag one from the tray\'s Connections tab onto it, or drag from its dot to another port.`:'Nothing in the tray fits this port as modeled.',actions:fits.slice(0,2).map(t=>({kind:'cable',type:t,from:e,label:`Plug ${CABLE_TYPES[t].label} here`})),commands:prompt(d)?{device:d.id,lines:[`show interfaces status`]}:undefined};
   }
   const fix=linkFix(b,e);
   if(fix)return {tone:'warn',title:`${pn}: no carrier`,body:fix.body,actions:fix.actions,commands:fix.commands??deviceCommands(b,d,ctx.port)};
@@ -333,11 +349,12 @@ export function liveSuggestion(b:Board,ctx:{device?:string;port?:string;view?:Gu
  }
  const dc=!ctx.exercise&&dcContext(b,ctx.view);
  if(!b.devices.length&&(dc||b.racks.length))return b.racks.length?(b.racks.every(r=>r.standard==='orv3')?{tone:'info',title:'Power the rack first',body:'Open Rack V3 order: rack → power shelf + BBU → sleds and RSW → cable. ORv3 bays run on a 48 V busbar — mount the power shelf mid-rack, not PDUs.',actions:[]}:{tone:'info',title:'Power the rack first',body:'Data-center order: rack → power → mount → cable. Drag PDU A and PDU B into the rack\'s rear zero-U channels (one per feed), mount the heaviest gear lowest, cord every PSU to A and B — and only then run network cables.',actions:[]})
-  :{tone:'info',title:'Start with a rack',body:'Add a rack from the equipment library (Racks), then power it: PDU A and PDU B first, then mount switches and servers, cord their PSUs, and cable last.',actions:[]};
+  :{tone:'info',title:'Start with a rack',body:'Add a rack from the device tray (Racks), then power it: PDU A and PDU B first, then mount switches and servers, cord their PSUs, and cable last.',actions:[]};
  if(!ctx.exercise&&(dc||b.devices.some(x=>isPdu(x)))){const need=b.devices.find(x=>rackPowerStep(b,x,ctx.view));if(need){const st=rackPowerStep(b,need,ctx.view)!;return {tone:'warn',title:st.title,body:st.body,actions:st.action?[st.action]:[]};}}
- if(!b.devices.length)return {tone:'info',title:'Start building',body:'Drag a switch and an endpoint from the equipment library onto the map, then drag a cable from the tray between their ports.',actions:[]};
- const lonely=b.devices.find(v=>ports(v).length>0&&!passiveRole(v)&&!isPdu(v)&&v.kind!=='power'&&!b.cables.some(c=>c.a.device===v.id||c.b.device===v.id));
- if(lonely){const free=ports(lonely).find(p=>!cableAt(b,{device:lonely.id,port:p}));const t=free?cablesForPort(b,{device:lonely.id,port:free})[0]:undefined;return {tone:'info',title:`${lonely.name} isn't connected`,body:t?`Its ${realPortName(lonely,free!)} takes ${CABLE_TYPES[t].label}. Drag that cable from the tray onto it.`:'Click it to see its ports.',actions:[...(t?[{kind:'cable',type:t,from:{device:lonely.id,port:free!},label:`Plug ${CABLE_TYPES[t].label} into ${lonely.name}`} as GuideAction]:[]),{kind:'focus',device:lonely.id,label:`Open ${lonely.name}`}]};}
+ if(!b.devices.length)return {tone:'info',title:'Start building',body:'Drag a switch and an endpoint from the device tray onto the map. Cables are in the tray\'s Connections tab: drag one between two ports.',actions:[]};
+ const wc=b.devices.find(v=>wifiStep(b,v));if(wc){const st=wifiStep(b,wc)!;return {tone:'info',title:st.title,body:st.body,actions:st.action?[st.action]:[]};}
+ const lonely=b.devices.find(v=>ports(v).length>0&&!passiveRole(v)&&!isWifiClient(v)&&!isPdu(v)&&v.kind!=='power'&&!b.cables.some(c=>c.a.device===v.id||c.b.device===v.id));
+ if(lonely){const free=ports(lonely).find(p=>!cableAt(b,{device:lonely.id,port:p}));const t=free?cablesForPort(b,{device:lonely.id,port:free})[0]:undefined;return {tone:'info',title:`${lonely.name} isn't connected`,body:t?`Its ${realPortName(lonely,free!)} takes ${CABLE_TYPES[t].label}. Drag that cable from the tray\'s Connections tab onto it.`:'Click it to see its ports.',actions:[...(t?[{kind:'cable',type:t,from:{device:lonely.id,port:free!},label:`Plug ${CABLE_TYPES[t].label} into ${lonely.name}`} as GuideAction]:[]),{kind:'focus',device:lonely.id,label:`Open ${lonely.name}`}]};}
  const down=b.cables.find(c=>!carrier(b,c));
  if(down){const dv=at(b,down.a.device)!;const fix=linkFix(b,down.a);return {tone:'warn',title:'A link is down',body:`${dv.name} ${realPortName(dv,down.a.port)}: ${fix?.body??'no carrier'}`,actions:[...(fix?.actions??[]),{kind:'focus',device:dv.id,port:down.a.port,label:'Open port'}],commands:fix?.commands};}
  for(const sw of b.devices.filter(v=>v.kind==='switch')){
@@ -347,8 +364,8 @@ export function liveSuggestion(b:Board,ctx:{device?:string;port?:string;view?:Gu
  const eps=b.devices.filter(v=>endpointKinds.has(v.kind));
  if(eps.length>=2){const x=eps[0],y=eps.find(v=>v!==x&&(v.site??'')===(x.site??''))??eps[1];const ipx=hostIp(x),ipy=hostIp(y);
   if((x.site??'')!==(y.site??''))return {tone:'info',title:'Test the routed path between sites',body:`${x.name} and ${y.name} are in different sites, so there is no Layer 2 path between them: traffic is routed through each site's edge (and NAT) across the internet. Ping ${y.name}'s public/NAT address from ${x.name}, or trace a path within one site.`,actions:[]};
-  if(ipx&&ipy&&x.vlan!==y.vlan)return {tone:'info',title:'Test the routed path',body:`${x.name} (${ipx}) and ${y.name} (${ipy}) are in different VLANs, so traffic has to be routed by a router or Layer 3 switch. Press P, click ${x.name} then ${y.name} — or open ${x.name} → Desktop → Command Prompt and ping ${ipy}. Switch to Simulation to watch each hop.`,actions:[]};
-  const r=path(b,x.id,y.id),ok=r.hops.length>0&&r.hops.every(h=>h.ok);return {tone:ok?'ok':'warn',title:ok?'Network passes traffic':'Trace a path',body:ok?`${x.name} reaches ${y.name}. Try Tidy layout, or open a device's CLI.`:r.message,actions:[{kind:'verify',from:x.id,to:y.id,label:`Trace ${x.name} → ${y.name}`},...(ok?[{kind:'tidy',label:'Tidy layout'} as GuideAction]:[])]};}
+  if(ipx&&ipy&&x.vlan!==y.vlan)return {tone:'info',title:'Test the routed path',body:`${x.name} (${ipx}) and ${y.name} (${ipy}) are in different VLANs, so traffic has to be routed by a router or Layer 3 switch. Press P (send a test ping), click ${x.name} then ${y.name} — or open ${x.name} → Desktop → Command Prompt and ping ${ipy}. Switch to Simulation to watch each hop.`,actions:[]};
+  const r=path(b,x.id,y.id),ok=r.hops.length>0&&r.hops.every(h=>h.ok);return {tone:ok?'ok':'warn',title:ok?'Network passes traffic':'Trace a path',body:ok?(ctx.view==='dc'?`${x.name} reaches ${y.name}. Trace the path in 3D, or open Data Center → Bring-up to commission the racks.`:`${x.name} reaches ${y.name}. Try Tidy layout, or open a device's CLI.`):r.message,actions:[{kind:'verify',from:x.id,to:y.id,label:`Trace ${x.name} → ${y.name}`},...(ok&&ctx.view!=='dc'?[{kind:'tidy',label:'Tidy layout'} as GuideAction]:[])]};}
  return {tone:'ok',title:'Looking good',body:'All links are up and switch ports match their links. Add an endpoint to test reachability.',actions:[]};
 }
 export const unusedCablePairs=(b:Board,a:Endpoint,z:Endpoint)=>cableTypesForPair(b,a,z);

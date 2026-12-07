@@ -195,6 +195,13 @@ function topoSig(b:Board):string{let h=TOPO.get(b);if(h!==undefined)return h;
  h=JSON.stringify(b,(k,v)=>k==='x'||k==='y'?undefined:v);TOPO.set(b,h);return h;}
 const sameFace=(p:FpProps,n:FpProps)=>p.selected===n.selected&&p.lod===n.lod&&p.side===n.side&&sameDeviceIgnoringPlace(p.device,n.device)&&(p.board===n.board||topoSig(p.board)===topoSig(n.board));
 export const Faceplate=memo(FaceplateImpl,sameFace);
+/** The ISP / Internet node on a map is the provider's network, not owned gear: it renders as a cloud at every zoom. */
+export const isProviderCloud=(d:Device)=>!d.rack&&deviceRole(d)==='internet'&&d.modelKey!=='nokia-g-010g-p';
+/** Low-detail stand-in shape for the far map LOD: the cloud for provider nodes, a rounded case for desktop units. */
+export function farShape(d:Device):{cloud:boolean;rx:number}{const s=panelSpec(d);return {cloud:isProviderCloud(d),rx:s.shape==='laptop'?6:s.u===0&&!d.rack&&s.shape==='rack'?Math.min(7,s.h*.22):2};}
+export function FarCloud({device}:{device:Device}){const s=panelSpec(device),w=s.w,h=s.h,x0=-w/2,y0=-h/2,B:[number,number,number][]=[[.18,.62,.38],[.36,.38,.5],[.6,.32,.56],[.82,.58,.4]];
+ return <g className="far-face fp-cloud" fill="#d9e7f6" stroke="#9bbbe0" strokeWidth="1.2">{B.map(([cx,cy,r],k)=><circle key={k} cx={x0+w*cx} cy={y0+h*cy} r={h*r}/>)}<rect x={x0+w*.14} y={y0+h*.45} width={w*.72} height={h*.55} rx={h*.25} stroke="none"/>
+  <text x={0} y={y0+h*.55} textAnchor="middle" stroke="none" style={{fill:'#1e3a5f',fontWeight:700,fontSize:`${Math.min(22,h*.24)}px`}}>☁ Internet / ISP</text></g>;}
 function FaceplateImpl({board,device,selected,lod=1,side}:{board:Board;device:Device;selected?:boolean;lod?:number;side?:'front'|'rear'}){
  const s=side?panelSpec(device,{side}):panelSpec(device),x0=-s.w/2,y0=-s.h/2,on=deviceOnline(device);
  const legendInk=s.ink===('#1f2a2f')?'#3a464c':'#aab4ba',role=ROLE_STYLE[deviceRole(device,board)];
@@ -241,18 +248,23 @@ function FaceplateImpl({board,device,selected,lod=1,side}:{board:Board;device:De
   {sel(4)}
  </g>;
  // Provider / internet nodes are not gear you own: draw them as a cloud (ports stay where cables attach).
- if(!side&&!device.rack&&deviceRole(device)==='internet'&&device.modelKey!=='nokia-g-010g-p'){const w=s.w,h=s.h,B:[number,number,number][]=[[.18,.62,.38],[.36,.38,.5],[.6,.32,.56],[.82,.58,.4]];
+ if(!side&&isProviderCloud(device)){const w=s.w,h=s.h,B:[number,number,number][]=[[.18,.62,.38],[.36,.38,.5],[.6,.32,.56],[.82,.58,.4]];
   const cloud=(inset:number,fill:string)=><g fill={fill}>{B.map(([cx,cy,r],k)=><circle key={k} cx={x0+w*cx} cy={y0+h*cy} r={h*r-inset}/>)}<rect x={x0+w*.14+inset} y={y0+h*.45+inset} width={w*.72-inset*2} height={h*.55-inset*2} rx={h*.25}/></g>;
   return <g className="faceplate fp-cloud">{cloud(0,'#9bbbe0')}{cloud(1.6,'#eaf2fb')}
    <text x={0} y={y0+h*.42} textAnchor="middle" className="fp-cloud-title" style={{fill:'#1e3a5f',fontWeight:700,fontSize:`${Math.min(22,h*.24)}px`}}>☁ Internet / ISP</text>
    <text x={0} y={y0+h*.42+Math.min(16,h*.17)} textAnchor="middle" style={{fill:'#3b5b80',fontSize:`${Math.min(12,h*.13)}px`}}>provider network · not your equipment</text>
    {jacks}{sel(4)}</g>;}
- return <g className="faceplate">
+ // Desktop units (u = 0, not racked — consumer routers, ONTs, small switches) stand on a desk: rounded case, rubber feet,
+ // no rack ears or screws; the role accent sits on the case's left edge.
+ const deskUnit=s.u===0&&!device.rack;
+ return <g className={deskUnit?'faceplate fp-desktop':'faceplate'}>
+  {deskUnit?<>{[x0+10,x0+s.w-22].map((fx,i)=><rect key={i} x={fx} y={y0+s.h-1} width="12" height="3.2" rx="1.2" fill="#2b3034"/>)}
+   <rect className="fp-role" x={x0-1} y={y0+3} width="2" height={s.h-6} rx="1" fill={role.color}><title>{role.label}</title></rect></>:<>
   <rect x={x0-6} y={y0} width="6" height={s.h} fill="#7d868c"/><rect x={x0+s.w} y={y0} width="6" height={s.h} fill="#7d868c"/>
   {/* role accent: a slim role-colour edge on the left rack ear (the chassis keeps its real colour) */}
   <rect className="fp-role" x={x0-6} y={y0} width="1.6" height={s.h} fill={role.color}><title>{role.label}</title></rect>
-  {Array.from({length:Math.max(2,s.h/U_H*2)},(_,i)=><g key={i}><circle cx={x0-3} cy={y0+U_H/4+i*U_H/2} r="1.4" fill="#3b4247"/><circle cx={x0+s.w+3} cy={y0+U_H/4+i*U_H/2} r="1.4" fill="#3b4247"/></g>)}
-  <rect x={x0} y={y0} width={s.w} height={s.h} rx="1.5" fill={s.body} stroke={s.bezel} strokeWidth="1"/>
+  {Array.from({length:Math.max(2,s.h/U_H*2)},(_,i)=><g key={i}><circle cx={x0-3} cy={y0+U_H/4+i*U_H/2} r="1.4" fill="#3b4247"/><circle cx={x0+s.w+3} cy={y0+U_H/4+i*U_H/2} r="1.4" fill="#3b4247"/></g>)}</>}
+  <rect x={x0} y={y0} width={s.w} height={s.h} rx={deskUnit?Math.min(7,s.h*.22):1.5} fill={s.body} stroke={s.bezel} strokeWidth="1"/>
   <rect x={x0+1.5} y={y0+1.5} width={s.w-3} height="2" fill="#ffffff" opacity=".07"/>
   {s.extras.map((e,i)=>e.kind==='vent'?<g key={i}>{Array.from({length:Math.max(2,Math.floor(e.w/10))},(_,k)=><rect key={k} x={e.x+k*10} y={e.y} width="6" height={e.h} rx="2" fill="#000" opacity=".35"/>)}</g>
    :e.kind==='led'?(()=>{const lab=s.legend?.[li++];let ls:{color:string;blink:boolean}|null=null;if(lab){try{ls=ledState(board,device,/^(BCN|LOC|ID|UID|BEACON)$/i.test(lab)?'led:BEACON':`led:${lab}`);}catch{ls=null;}}return <g key={i}><circle cx={e.x+e.w/2} cy={e.y+e.h/2} r={e.w/2} fill={ls?ls.color:on?(lab==='PoE'?'#f2c14a':e.fill):'#2a2f33'} className={ls?(ls.blink?'led-blink':''):on&&lab==='STAT'?'led-blink':''}/>{lab&&lod>=1&&(()=>{const p=ledLegendPlace(s,e,lab);return <text x={p.x} y={p.y} textAnchor={p.anchor} className="fp-legend" style={{fill:legendInk,...(p.size?{fontSize:`${p.size}px`}:{})}}>{lab}</text>;})()}</g>;})()

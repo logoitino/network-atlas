@@ -37,3 +37,8 @@
 .career-actions small{color:var(--muted,#6b7280)}
 @media (prefers-reduced-motion:reduce){.career-progress span{transition:none}}
 @media (max-width:520px){.career-extras{grid-template-columns:1fr}.career-card{margin-left:0}}
+
+.career-card-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px}
+.career-role{font-size:12px;color:var(--muted,#5b6575)}
+.career-locked,.career-after{display:block;font-size:11px;color:var(--muted,#5b6575)}
+.career-earned{font-size:12px;margin:4px 0}

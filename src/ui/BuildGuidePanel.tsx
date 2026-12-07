@@ -10,7 +10,7 @@ import {runHostCommand} from '../hostShell';
 const PHASE:Record<BuildPhase,string>={survey:'Site survey',receiving:'Receiving & inventory',rack:'Rack & mount',power:'Power',cable:'Cabling',label:'Labeling',inspect:'Fibre inspection & cleaning',certify:'Cable certification',console:'Console in',firmware:'Firmware / OS',base:'Base config',l2:'Switching (L2)',l3:'Routing (L3)',services:'Services',endpoints:'End devices',verify:'Verify',save:'Save',burnin:'Burn-in',failover:'Failover tests',acceptance:'Acceptance',handover:'Handover'};
 export const GUIDE_KEY='network-atlas-build-guide';
 const ERR=/^%|Invalid input|Unknown command|command parse error|Syntax error|Incomplete command|Ambiguous command|not supported|Validation Error|Commit failed/im;
-const BENIGN=/LICENSE-4|% use 'write'|% The key modulus|% Generating|%LINK|%LINEPROTO|%SYS-5|%OSPF-5|%EC-5|%BGP-5|%HSRP-5|%DUAL-5|%PLATFORM/;
+const BENIGN=/LICENSE-4|% Note: |% use 'write|% The key modulus|% Generating|%LINK|%LINEPROTO|%SYS-5|%OSPF-5|%EC-5|%BGP-5|%HSRP-5|%DUAL-5|%PLATFORM/;
 const VERIFY_FAIL=/timed out|unreachable|prohibited|filtered|General failure|transmit failed|% ?Invalid|not found|0 received|100% (packet )?loss|Lost = 4|could not|failed/i;
 
 type Out={lines:{line:string;output:string;error:boolean}[];ok:boolean;kind:'run'|'verify'};

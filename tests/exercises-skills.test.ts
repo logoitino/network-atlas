@@ -71,3 +71,9 @@ test('catalogStages groups every live exercise by stage in learning-path order',
  const cs=catalogStages();assert.deepEqual(cs.map(s=>s.stage),learningPath().map(s=>s.stage));
  assert.deepEqual(cs.flatMap(s=>s.exercises.map(e=>e.id)),EXERCISES.map(e=>e.id));
 });
+
+test('v33 A13: within each learning-path stage, exercise levels never go down (Starter → Core → Advanced → Data center)',async()=>{
+ const {catalogStages}=await import('../src/exercises/index.ts');
+ const R:Record<string,number>={Starter:0,Core:1,Advanced:2,'Data center':3};
+ for(const s of catalogStages())for(let i=1;i<s.exercises.length;i++)assert.ok(R[s.exercises[i].level]>=R[s.exercises[i-1].level],`${s.stage}: ${s.exercises[i-1].id} (${s.exercises[i-1].level}) → ${s.exercises[i].id} (${s.exercises[i].level})`);
+});

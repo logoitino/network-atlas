@@ -88,7 +88,7 @@ export function ToolRail({mode,setMode,actions,forceOpen}:{mode:ToolMode;setMode
  const tools:[ToolMode,string,string,string][]=[
   ['select','Select / move','V','M5 3l13 8-6 1.5L9.5 19z'],['pan','Pan the view','H','M8 13V5.5a1.5 1.5 0 0 1 3 0V12M11 11V4.5a1.5 1.5 0 0 1 3 0V12M14 11.5V6a1.5 1.5 0 0 1 3 0v8a6 6 0 0 1-6 6h-1a6 6 0 0 1-5-3l-2-4a1.5 1.5 0 0 1 2.5-1.5L8 14'],
   ['inspect','Inspect (tables)','I','M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-4-4'],['delete','Delete','D','M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13'],
-  ['note','Place note','N','M5 4h14v12l-4 4H5zM15 20v-4h4'],['pdu','Add simple PDU (ping)','P','M3 6h18v12H3zM3 7l9 6 9-6'],
+  ['note','Place note','N','M5 4h14v12l-4 4H5zM15 20v-4h4'],['pdu','Quick ping (ICMP)','P','M3 6h18v12H3zM3 7l9 6 9-6'],
  ];
  const [more,setMore]=useState(()=>{try{return localStorage.getItem('atlas.rail.more')==='1';}catch{return false;}});
  useEffect(()=>{try{localStorage.setItem('atlas.rail.more',more?'1':'0');}catch{/* private mode */}},[more]);

@@ -4,10 +4,12 @@ import {CABLE_TYPES,type Board,type Cable,type Device} from '../board.ts';
 import {realPortName} from '../references.ts';
 import type {NetConfig} from '../net/types.ts';
 import {psuFeeds,isPdu,pduFeed,servicePort} from '../service.ts';
+import {flavorOf} from '../cli/common.ts';
 
 export type Layer=1|2|3|4|7;
 /** `tryNext` is a short imperative that fits on a button (≤ 42 chars); `tryWhy` carries any longer explanation. */
-export type TeachingCard={title:string;what:string;why:string;layer:Layer;concept?:string;tryNext?:string;tryWhy?:string;topics?:string[]};
+export type TeachingCard={title:string;what:string;why:string;layer:Layer;concept?:string;tryNext?:string;tryWhy?:string;topics?:string[];
+ /** Every individual change when several landed at once (shown behind "Details"); `what` keeps at most two. */details?:string[]};
 export const TRY_NEXT_MAX=42;
 
 const eq=(a:unknown,b:unknown)=>JSON.stringify(a??null)===JSON.stringify(b??null);
@@ -47,14 +49,22 @@ function brief(c:TeachingCard,name:string,port?:string):string{
  return /^[A-Z][a-z]+[\s-]/.test(t)?t[0].toLowerCase()+t.slice(1):t;
 }
 /** Several changes on one device → one summary card led by the most important change (L3 > L4 > L2 > L7 > L1). */
+/** Consumer / controller-managed gear (web UI, UniFi, Meraki): no interface or subinterface jargon in its cards. */
+const consumer=(z:Device)=>{try{return ['webui','unifi','meraki'].includes(flavorOf(z));}catch{return false;}};
+const plain=(z:Device,t:string)=>consumer(z)?t.replace(/[Ss]ubinterface (.+?)\.(\d+) for VLAN (\d+)/g,'network for VLAN $3').replace(/ \((\d+ ?[GM]bE|SFP\+?|PON[^)]*)\)/g,''):t;
 function combine(z:Device,out:TeachingCard[]):TeachingCard|null{
- if(!out.length)return null;if(out.length===1)return out[0];
+ if(!out.length)return null;if(out.length===1)return {...out[0],title:plain(z,out[0].title),what:plain(z,out[0].what)};
  out=[...out].sort((x,y)=>LAYER_RANK[x.layer]-LAYER_RANK[y.layer]);const primary=out[0];
  const port=Object.keys({...z.portProfiles,...z.net?.ifaces,...z.optics}).concat(z.disabled).map(p=>pn(z,p)).find(P=>out.every(c=>c.title.includes(P)));
- const items=out.map(c=>brief(c,z.name,port));
- const head=items.slice(0,3).join(', ')+(items.length>3?` +${items.length-3} more`:'');
- const what=items.slice(0,4).map(x=>x[0].toUpperCase()+x.slice(1)).join('; ')+(items.length>4?`; +${items.length-4} more`:'')+'.';
- return {...primary,title:`Configured ${port?shortIf(port):z.name}: ${head}`,what,topics:[...new Set(out.flatMap(c=>c.topics??[]))]};
+ const items=out.map(c=>plain(z,brief(c,z.name,port)));
+ // one-sentence title by what changed, not a list of interface facts
+ const txt=out.map(c=>c.title+' '+c.what).join(' '),has=(re:RegExp)=>re.test(txt);
+ const cats=[has(/address|\/\d\d|gateway/i)&&'addresses',has(/\bNAT\b|overload|masquerade/)&&'internet sharing (NAT)',has(/VLAN|trunk|access port/i)&&'VLANs',has(/DHCP/)&&'DHCP',has(/route|OSPF|BGP/)&&'routing',has(/ACL|access-list|SSH|secret|password/i)&&'security',has(/shut|enabled|disabled/i)&&'port state'].filter(Boolean) as string[];
+ const title=consumer(z)&&z.kind==='router'&&has(/NAT|outside|WAN|internet/i)&&has(/LAN/)?`Your ${z.name} now has an internet address and a home network`
+  :(()=>{const lead=`Configured ${port?shortIf(port):z.name}: `,list=`${items.slice(0,2).join(', ')}${items.length>2?` +${items.length-2} more`:''}`;
+    return (lead+list).length<=80?lead+list:`${lead}${cats.slice(0,2).join(' and ')||`${items.length} changes`}${items.length>2?` +${items.length-2} more`:''}`;})();
+ const what=items.slice(0,2).map(x=>x[0].toUpperCase()+x.slice(1)).join('; ')+(items.length>2?` — and ${items.length-2} more (see Details)`:'')+'.';
+ return {...primary,title,what,details:items.map(x=>x[0].toUpperCase()+x.slice(1)),topics:[...new Set(out.flatMap(c=>c.topics??[]))]};
 }
 const n=(d?:Device):NetConfig=>d?.net??{};
 const hostIp=(d:Device)=>d.net?.host?.ip??d.net?.lease?.ip;
@@ -92,7 +102,7 @@ export function placedRole(d:Device):Placed{
  if(/^hcm-/.test(m))return {what:'Horizontal cable manager: finger duct between a switch and a patch panel.',why:'Cords run sideways through it instead of hanging across ports and fans.',tryNext:'Route patch cords through it',tryWhy:'Lay each cord from the adjacent ports into the nearest finger slot, then to the vertical manager.',topics:['cabling']};
  if(/^vcm-/.test(m))return {what:'Vertical cable manager: carries patch cords up and down the rack side.',why:'Keeps cords off the equipment and holds the bend radius.',tryNext:'Route cords up the rack side',tryWhy:'Run cords from the horizontal managers into it; keep power on the other side.',topics:['cabling']};
  if(/^shelf-/.test(m))return {what:'Vented rack shelf for desktop and wall-mount units.',why:'Desktop gear has no rack ears: it sits on a shelf with its vents clear.',tryNext:'Place a desktop unit on it',tryWhy:'Put the gateway, modem or small router on the shelf and strap it down.',topics:['racking']};
- if(d.kind==='patch')return {what:/stp|utp|cat6/.test(m)?'Copper keystone patch panel: passive, no power.':/mpo|cas/.test(m)?'Fibre enclosure with MPO cassettes: passive, no power.':'Fibre patch panel: passive LC adapters, no power.',why:'Permanent runs end on the panel; short patch cords do the rest.',tryNext:'Patch a cord to a front port',tryWhy:'Patch from the panel front to the switch; the rear side takes the permanent link or trunk.',topics:['cabling']};
+ if(d.kind==='patch')return {what:/stp|utp|cat6/.test(m)?'Copper keystone patch panel: passive, no power.':/mpo|cas/.test(m)?'Fiber enclosure with MPO cassettes: passive, no power.':'Fiber patch panel: passive LC adapters, no power.',why:'Permanent runs end on the panel; short patch cords do the rest.',tryNext:'Patch a cord to a front port',tryWhy:'Patch from the panel front to the switch; the rear side takes the permanent link or trunk.',topics:['cabling']};
  if(isPdu(d))return {what:'Rack PDU.',why:'Gear in the rack is powered through PDU outlets.',tryNext:'Cord each PSU to PDU A and B',tryWhy:'PSU 1 to feed A, PSU 2 to feed B.',topics:['power']};
  if(/^(yosemite|tioga|grand-teton|bryce)/.test(m))return {what:'Open Compute sled: no PSUs of its own — it takes 48 V from the ORv3 busbar.',why:'Sleds are powered by sliding onto the busbar; their network is a DAC to the rack switch.',tryNext:'DAC it to the rack switch',tryWhy:'Use a QSFP28 100G passive DAC from the sled NIC to an RSW downlink.',topics:['datacenter']};
  if(m==='gb300-compute-tray')return {what:'GB300 compute tray: 4 Blackwell Ultra GPUs, 2 Grace CPUs, liquid-cooled and busbar-powered.',why:'GPUs talk over NVLink inside the rack and over ConnectX-8 NICs to the fabric.',tryNext:'Cable its CX8 NICs to the leaves',tryWhy:'Each tray\'s four CX8 OSFP ports go to the Spectrum-X leaves at 800G.',topics:['datacenter']};
@@ -103,7 +113,7 @@ export function placedRole(d:Device):Placed{
  if(d.kind==='phone')return {what:'IP phone, powered by PoE.',why:'Phones usually sit in a voice VLAN with the PC daisy-chained behind them.',tryNext:'Cable it to a PoE switch port',tryWhy:'Use Cat6 to a PoE switch port configured with a voice VLAN.',topics:['cabling']};
  if(d.kind==='workstation')return {what:'End-user PC.',why:'It needs a cable, an address and a gateway before it can reach anything.',tryNext:'Cable it to a switch',tryWhy:'Use Cat6 from its Ethernet port to a switch access port.',topics:['cabling']};
  const kindName:Record<string,string>={switch:'switch',router:'router',firewall:'firewall',server:'server'};
- return {what:`New ${kindName[d.kind]??d.kind}.`,why:'New gear does nothing until it is powered, cabled and configured.',concept:'Build networks bottom-up: power and cables first, then addresses and protocols.',tryNext:d.kind==='switch'?'Cable an uplink to it':'Cable it to a switch',tryWhy:`Pick a cable from the tray and connect ${d.name} to a switch port.`,topics:['cabling']};
+ return {what:`New ${kindName[d.kind]??d.kind}.`,why:'New gear does nothing until it is powered, cabled and configured.',concept:'Build networks bottom-up: power and cables first, then addresses and protocols.',tryNext:d.kind==='switch'?'Cable an uplink to it':'Cable it to a switch',tryWhy:`Pick a cable from the device tray's Connections tab and connect ${d.name} to a switch port.`,topics:['cabling']};
 }
 const powerOnNext=(z:Device)=>isPdu(z)?'Cord each PSU to PDU A and B':z.kind==='power'?'Mount sleds on the busbar':['switch','router','firewall'].includes(z.kind)?'Open the console':z.kind==='server'&&z.modelKey!=='opengear-cm8148'||z.kind==='workstation'?'Open the desktop':'Check its status LED';
 function placedCard(after:Board,z:Device):TeachingCard{

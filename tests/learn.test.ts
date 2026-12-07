@@ -111,8 +111,8 @@ test('several changes at once → one summary card led by the most important lay
  assert.match(c.what,/Address 10\.0\.10\.1\/24; Enabled\./);
  const many=cli(b,'sw1',['vlan 10','vlan 20','hostname ACC-SW1','spanning-tree vlan 1 priority 4096','ip routing','interface GigabitEthernet1/0/5','shutdown','interface GigabitEthernet1/0/2','switchport mode access','switchport access vlan 10']);
  const m=explainChange(b,many,'sw1')!;SEEN.push(m);
- assert.equal(m.layer,3,'ip routing (L3) leads');assert.match(m.title,/^Configured ACC-SW1: /);assert.match(m.title,/\+\d+ more$/);assert.match(m.what,/; \+\d+ more\.$/);
- assert.ok(m.what.split('; ').length<=5);
+ assert.equal(m.layer,3,'ip routing (L3) leads');assert.match(m.title,/^Configured ACC-SW1: /);assert.match(m.title,/\+\d+ more$/);assert.match(m.what,/ — and \d+ more \(see Details\)\.$/);
+ assert.ok(m.what.split('; ').length<=2,'at most two facts in the body (v33 A10)');assert.ok(m.details&&m.details.length>2,'the rest is behind Details');assert.ok(m.title.length<=80,m.title);
 });
 test('tryNext always fits on a button (≤ 42 chars, imperative); longer text goes to tryWhy',()=>{
  assert.ok(SEEN.length>30,`${SEEN.length} cards collected`);

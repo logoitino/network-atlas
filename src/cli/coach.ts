@@ -54,7 +54,11 @@ export function coachTip(d:Device,s:CliSession,line:string,output:string):string
  if(!TIPS||!isError(output))return '';
  const raw=line.trim();if(!raw)return '';
  const f=flavorOf(d);
- if(f==='junos'){for(const [re,eq] of JUNOS_EQUIV)if(re.test(raw))return `% Tip: on Junos use \`${eq}\`.`;return '% Tip: Junos commands: `show interfaces terse`, `show route`, `configure` → `set …` → `commit`. Type `?` for the list.';}
+ if(f==='junos'){const cfg=s.mode!=='exec'&&s.mode!=='user';
+  if(!cfg&&/^(set|delete|edit|commit|rollback|activate|deactivate)\b/.test(raw))return `% Tip: \`${raw.split(/\s+/)[0]}\` is a configuration-mode command — type \`configure\` first (changes apply on \`commit\`).`;
+  if(cfg&&/^(ping|traceroute|clear|request|monitor|telnet|ssh)\b/.test(raw))return `% Tip: in configuration mode, run operational commands with \`run\` (\`run ${raw}\`).`;
+  if(/^en(able)?$/.test(raw))return '% Tip: Junos has no `enable` — you are logged in with full rights; type `configure` to change the configuration.';
+  for(const [re,eq] of JUNOS_EQUIV)if(re.test(raw))return `% Tip: on Junos use \`${eq}\`.`;return '% Tip: Junos commands: `show interfaces terse`, `show route`, `configure` → `set …` → `commit`. Type `?` for the list.';}
  if(f==='fboss'){for(const [re,eq] of FBOSS_EQUIV)if(re.test(raw))return `% Tip: FBOSS is a Linux shell — use \`${eq}\`.`;return /^fboss2/.test(raw)?'% Tip: try `fboss2 show port`, `fboss2 show interface`, `fboss2 show lldp`, `fboss2 show route`.':'';}
  if(f==='host'||f==='ap'||f==='unifi'||f==='meraki'||f==='webui'||f==='none')return '';
  if(f==='fortios'){if(/^(interface|ip address|hostname|show run|show ip|conf(igure)? t|enable|no shut)/.test(raw))return '% Tip: FortiOS is object based: `config system interface` → `edit "port1"` → `set ip 192.168.1.1 255.255.255.0` → `next` → `end`. Policies live under `config firewall policy`.';return /^config /.test(raw)?'% Tip: sections include `system interface`, `router static`, `firewall policy`, `firewall address`, `system dhcp server`, `system admin`.':'';}
@@ -64,6 +68,7 @@ export function coachTip(d:Device,s:CliSession,line:string,output:string):string
   if(/^router ospf/.test(raw))return '% Tip: NX-OS needs `feature ospf` before `router ospf`.';
   if(/^int(erface)? vlan/.test(raw))return '% Tip: NX-OS needs `feature interface-vlan` before SVIs.';
   if(/channel-group .* (active|passive)/.test(raw))return '% Tip: NX-OS needs `feature lacp` for LACP modes (or use `mode on`).';}
+ if((f==='eos'||f==='nxos'||f==='ios')&&/^(set|delete|commit)\b/.test(raw)&&/% Invalid/.test(output))return /^commit/.test(raw)?(f==='eos'?'% Tip: EOS applies each command immediately; `write memory` saves it (`commit` exists only inside `configure session NAME`).':'% Tip: IOS applies each command immediately — save with `write memory` (or `copy running-config startup-config`).'):`% Tip: \`${raw.split(/\s+/)[0]}\` is Junos/PAN-OS syntax — on ${f==='eos'?'EOS':f==='nxos'?'NX-OS':'IOS'} configure line by line, e.g. \`vlan 10\` → \`name USERS\`.`;
  const mode=s.mode;
  // 1) the command exists in another mode
  if(/% (Invalid|Incomplete|Unknown command)/.test(output)){

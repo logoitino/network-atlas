@@ -4,6 +4,7 @@
    restores the exact objects it touched. Pure. */
 import type {Board,Cable,Device} from '../board.ts';
 import {flavorOf} from '../cli/common.ts';
+import {realPortName} from '../references.ts';
 
 export type FaultTarget={device?:string;port?:string;cable?:string;rack?:string};
 export type ActiveFault={/** Failure-lab "mystery" mode: doctor/advisor show symptoms only until revealed */hidden?:boolean;id:string;cause:Cause;target:FaultTarget;snap:{devices:Record<string,Device|null>;cables:Record<string,Cable|null>}};
@@ -18,7 +19,7 @@ type Mut={dev:(id:string)=>Device;cab:(id:string)=>Cable;board:Board};
 const ifc=(d:Device,p:string)=>{d.net??={} as NonNullable<Device['net']>;d.net.ifaces??={};return (d.net.ifaces[p]??={}) as Record<string,unknown>;};
 const firstPort=(b:Board,d:string)=>{const c=b.cables.find(x=>x.a.device===d||x.b.device===d);return c?(c.a.device===d?c.a.port:c.b.port):undefined;};
 const hostsOf=(b:Board)=>b.devices.filter(d=>['workstation','server','phone'].includes(d.kind));
-const limits=(d:Device)=>((d.net as {limits?:Record<string,unknown>}).limits??=({} as Record<string,unknown>));
+const limits=(d:Device)=>{d.net??={} as NonNullable<Device['net']>;return ((d.net as {limits?:Record<string,unknown>}).limits??=({} as Record<string,unknown>));};
 
 export const FAULT_CATALOG:CatalogEntry[]=[
  {cause:'dirty-connector',layer:1,title:'Dirty or damaged fibre connector',needs:'cable',symptoms:['input CRC errors climbing on both ends','link flaps (up/down every few seconds)','Rx power low warning / alarm in the optic DOM'],
@@ -168,24 +169,24 @@ export function symptomOf(b:Board,f:ActiveFault):string{
   case 'mtu-blackhole':return `Through ${d}: pings and small requests work, large transfers stall`;
   case 'stp-loop':return 'Every host lost connectivity at once; switch CPUs busy, MAC addresses flapping';
   case 'stp-root-access':return 'Traffic between switches takes an unexpected detour; some uplinks idle';
-  case 'duplicate-ip':return `${d}: intermittent connectivity; its address's ARP entry keeps changing MAC`;
+  case 'duplicate-ip':return `${d}: intermittent connectivity — works, drops, works again`;
   case 'dhcp-exhaustion':return `DHCP clients served by ${d} get no lease (169.254.x.x)`;
   case 'rogue-dhcp':return 'Some DHCP clients get an unexpected gateway and cannot leave their subnet';
   case 'cam-overflow':return `${d}: unicast traffic flooded to every port; performance drops`;
   case 'asymmetric-routing':return `Through ${d}: requests leave but replies never come back`;
   case 'nat-exhaustion':return `Through ${d}: existing sessions work, new connections to the internet fail`;
-  case 'ospf-mtu':return `${d}: OSPF neighbour${f.target.port?` on ${f.target.port}`:''} stuck in EXSTART/EXCHANGE, never FULL`;
-  case 'bgp-flap':return `${d}: BGP routes appear and disappear; neighbours go Up/Down`;
+  case 'ospf-mtu':return `${d}: a routing neighbour${f.target.port?` on ${f.target.port}`:''} starts forming but never comes up; routes through it missing`;
+  case 'bgp-flap':return `${d}: routing neighbour repeatedly drops and comes back (seen in logs); remote routes come and go`;
   case 'ecmp-polarization':return 'Some equal-cost links saturated while others are nearly idle';
   case 'microburst':return `${d}: output drops while average utilisation is low`;
-  case 'pfc-storm':return 'RoCE jobs hang: pause frames counted continuously, no drops, no progress';
+  case 'pfc-storm':return 'GPU jobs hang: links up, no drops counted, but traffic makes no progress';
   case 'wifi-interference':return `Wi-Fi on ${d}: slow, high latency and retries despite good signal`;
   case 'dns-misconfig':return `${d}: pinging addresses works, names do not resolve`;
   case 'ntp-drift':return `${d}: HTTPS fails with certificate errors; log timestamps disagree`;
   case 'poe-overload':return `${d}: some phones/APs/cameras do not power up or keep rebooting`;
   case 'thermal':return `${d}: fans at full speed, forwarding slows`;
   case 'psu-loss':return `${d}: dark — every link on it is down`;
-  case 'feed-loss':return `Several devices in rack ${f.target.rack} went dark; others report a power alarm`;}
+  case 'feed-loss':return `Several devices in rack ${b.racks.find(r=>r.id===f.target.rack)?.name??f.target.rack} went dark; others report an alarm`;}
  return `${end}: something is wrong`;}
 /** Reveal or hide a fault (Failure lab mystery mode). */
 export function setFaultHidden(b:Board,id:string,hidden:boolean):Board{return {...b,netFaults:faultsOf(b).map(f=>f.id===id?{...f,hidden}:f)} as Board;}
@@ -205,3 +206,99 @@ export function symptomLogs(f:ActiveFault,name:string,port?:string):string[]{con
   case 'psu-loss':case 'feed-loss':return [`%PLATFORM-1-POWER: input power lost on ${name}`];
   case 'stp-loop':case 'cam-overflow':return [`%SW_MATM-4-MACFLAP_NOTIF: Host flapping between ports on ${name}`];
   default:return [];}}
+
+// ------------------------------------------------------------------ applicability (manual injection + mystery picker)
+/* A fault is offered only where it can really happen on this board: BGP flaps need a BGP speaker, fibre faults a fibre
+   cable, FEC a 25G+ optic, PoE overload a PoE switch powering something, asymmetric routing a stateful firewall, and so on.
+   The mystery picker draws only from applicable (cause, target) pairs, so the hidden fault always has symptoms. */
+const NETK=new Set(['switch','router','firewall']);
+const hasIp=(d:Device)=>!!(d.net?.host?.ip??d.net?.lease?.ip);
+const l3If=(d:Device)=>Object.values(d.net?.ifaces??{}).filter(f=>(f as {ip?:string}).ip).length+Object.values(d.net?.svis??{}).filter(s=>(s as {ip?:string}).ip).length;
+const routerish=(d:Device)=>d.kind==='router'||d.kind==='firewall'||(d.kind==='switch'&&(!!d.net?.ipRouting||l3If(d)>1));
+const peerAt=(b:Board,dev:string,port:string)=>{const c=b.cables.find(x=>(x.a.device===dev&&x.a.port===port)||(x.b.device===dev&&x.b.port===port));if(!c)return;const e=c.a.device===dev&&c.a.port===port?c.b:c.a;return {cable:c,dev:b.devices.find(d=>d.id===e.device),port:e.port};};
+const nbrs=(b:Board,dev:string)=>b.cables.flatMap(c=>c.a.device===dev?[c.b.device]:c.b.device===dev?[c.a.device]:[]).map(id=>b.devices.find(d=>d.id===id)).filter((d):d is Device=>!!d);
+const dataCable=(c:Cable)=>!/console|pwr-|power/.test(c.type??'');
+const highSpeedOptic=(c:Cable)=>/(25|40|50|100|200|400|800)g/i.test(c.type??'')||/(sr4|dr4|fr4|lr4|sr8|dr8|aoc|dac)/i.test(c.type??'');
+const natCapable=(d:Device)=>d.kind==='firewall'||/"nat/.test(JSON.stringify(d.net??{}));
+const statefulFw=(d:Device)=>d.kind==='firewall'||Object.values(d.net?.acls??{}).some(a=>(a as {stateful?:boolean}).stateful);
+const pfcCapable=(d:Device)=>{const n=(d.net??{}) as {roce?:unknown;qos?:{pfc?:unknown}};return d.kind==='switch'&&(!!n.roce||!!n.qos?.pfc);};
+const poweredKinds=new Set(['ap','phone','camera']);
+const ssidsOf=(d:Device)=>(d.net?.ssids??[]).length>0;
+
+/** Can `cause` happen at `target` on this board? */
+export function applicable(b:Board,cause:Cause,t:FaultTarget):boolean{
+ const d=t.device?b.devices.find(x=>x.id===t.device):undefined,c=t.cable?b.cables.find(x=>x.id===t.cable):undefined;const e=catalogEntry(cause);if(!e)return false;
+ if(e.needs==='cable'){if(!c||!dataCable(c))return false;
+  if(['dirty-connector','bend-radius','mpo-polarity','wavelength-mismatch','unidirectional'].includes(cause))return c.media==='fiber';return true;}
+ if(e.needs==='rack'){const r=b.racks.find(x=>x.id===t.rack);return !!r&&b.devices.some(x=>x.rack===r.id&&x.kind!=='patch');}
+ if(e.needs==='port'){if(!d||!NETK.has(d.kind)||!t.port)return false;const p=peerAt(b,d.id,t.port);if(!p||!p.dev||!dataCable(p.cable))return false;
+  switch(cause){
+   case 'duplex-mismatch':return p.cable.media==='copper';
+   case 'fec-mismatch':return p.cable.media==='fiber'&&highSpeedOptic(p.cable);
+   case 'speed-mismatch':return true;
+   case 'ospf-mtu':return !!d.net?.ospf&&!!p.dev.net?.ospf;
+   default:return true;}}
+ if(!d||d.kind==='patch'||d.kind==='power')return false;
+ const swLinks=()=>b.cables.some(x=>{const a=b.devices.find(k=>k.id===x.a.device),z=b.devices.find(k=>k.id===x.b.device);return a?.kind==='switch'&&z?.kind==='switch';});
+ switch(cause){
+  case 'mtu-blackhole':return routerish(d)&&nbrs(b,d.id).length>=2;
+  case 'stp-loop':return d.kind==='switch'&&swLinks();
+  case 'stp-root-access':return d.kind==='switch'&&swLinks()&&nbrs(b,d.id).some(n=>hostsOf(b).includes(n));
+  case 'duplicate-ip':return hostsOf(b).includes(d)&&hostsOf(b).some(o=>o!==d&&hasIp(o));
+  case 'dhcp-exhaustion':return (d.net?.dhcpPools??[]).length>0;
+  case 'rogue-dhcp':return (hostsOf(b).includes(d)||d.kind==='router')&&nbrs(b,d.id).length>0&&b.devices.some(o=>o!==d&&o.net?.host?.mode==='dhcp');
+  case 'cam-overflow':return d.kind==='switch'&&nbrs(b,d.id).filter(n=>hostsOf(b).includes(n)).length>=2;
+  case 'asymmetric-routing':return statefulFw(d)&&nbrs(b,d.id).length>=2;
+  case 'nat-exhaustion':return natCapable(d)&&nbrs(b,d.id).length>=2;
+  case 'bgp-flap':return (d.net?.bgp?.neighbors??[]).length>0;
+  case 'ecmp-polarization':return routerish(d)&&nbrs(b,d.id).filter(routerish).length>=2;
+  case 'microburst':return NETK.has(d.kind)&&nbrs(b,d.id).length>0;
+  case 'pfc-storm':return pfcCapable(d);
+  case 'wifi-interference':return (d.kind==='ap'||d.kind==='router')&&ssidsOf(d);
+  case 'dns-misconfig':case 'ntp-drift':return (d.kind==='workstation'||d.kind==='server')&&nbrs(b,d.id).length>0;
+  case 'poe-overload':return d.kind==='switch'&&nbrs(b,d.id).some(n=>poweredKinds.has(n.kind));
+  case 'psu-loss':return d.kind!=='workstation'&&d.kind!=='phone';
+  case 'thermal':return NETK.has(d.kind)||d.kind==='server';
+  default:return true;}}
+
+/** Every applicable target of a cause, labelled for the Failure lab picker. */
+export function faultTargets(b:Board,cause:Cause):{label:string;t:FaultTarget}[]{const e=catalogEntry(cause);if(!e)return [];
+ const name=(id:string)=>b.devices.find(d=>d.id===id)?.name??id;
+ const pn=(id:string,port:string)=>{const d=b.devices.find(x=>x.id===id);try{return d?realPortName(d as never,port):port;}catch{return port;}};
+ const all:{label:string;t:FaultTarget}[]=e.needs==='cable'?b.cables.map(c=>({label:`${name(c.a.device)} ${pn(c.a.device,c.a.port)} ↔ ${name(c.b.device)} ${pn(c.b.device,c.b.port)}`,t:{cable:c.id}}))
+  :e.needs==='rack'?b.racks.map(r=>({label:r.name,t:{rack:r.id}}))
+  :e.needs==='port'?b.cables.flatMap(c=>[c.a,c.b]).map(x=>({label:`${name(x.device)} ${pn(x.device,x.port)}`,t:{device:x.device,port:x.port}}))
+  :b.devices.filter(d=>!/^ISP|Internet|carrier/i.test(d.name)).map(d=>({label:d.name,t:{device:d.id}}));
+ return all.filter(x=>applicable(b,cause,x.t));}
+
+/** Mystery picker: a uniformly chosen applicable (cause, target) pair; `pick` maps [0,1) (Math.random by default). */
+export function pickMystery(b:Board,pick:()=>number=Math.random):{cause:Cause;t:FaultTarget}|undefined{
+ const pool=FAULT_CATALOG.map(e=>({cause:e.cause,ts:faultTargets(b,e.cause)})).filter(x=>x.ts.length);if(!pool.length)return;
+ const p=pool[Math.floor(pick()*pool.length)];return {cause:p.cause,t:p.ts[Math.floor(pick()*p.ts.length)].t};}
+
+// ------------------------------------------------------------------ mystery mode: symptom-only evidence
+/** Generic first-look commands for a layer — what to check, not where the answer is. */
+export function symptomChecks(b:Board,f:ActiveFault):string[]{const e=catalogEntry(f.cause);const id=f.target.device??(f.target.cable?b.cables.find(c=>c.id===f.target.cable)?.a.device:undefined);const v=VEND(b.devices.find(x=>x.id===id));
+ const L:Record<string,Partial<Record<Vendor,string[]>>>={
+  phys:{ios:['show interfaces status','show interfaces counters errors','show logging'],nxos:['show interface brief','show interface counters errors','show logging last 50'],eos:['show interfaces status','show interfaces counters errors','show logging last 50'],junos:['show interfaces terse','show interfaces extensive','show log messages'],linux:['ip -s link','ethtool <if>','dmesg | tail'],windows:['ipconfig /all','ping <gateway>']},
+  l2:{ios:['show interfaces status','show spanning-tree','show mac address-table','show logging'],nxos:['show interface brief','show spanning-tree','show mac address-table'],eos:['show interfaces status','show spanning-tree','show mac address-table'],junos:['show ethernet-switching table','show spanning-tree bridge','show log messages'],linux:['ip neigh','ping <gateway>'],windows:['arp -a','ping <gateway>']},
+  l3:{ios:['show ip interface brief','show ip route','show ip protocols','show logging'],nxos:['show ip interface brief','show ip route','show logging last 50'],eos:['show ip interface brief','show ip route','show logging last 50'],junos:['show interfaces terse','show route','show log messages'],fortios:['get router info routing-table all','diagnose debug flow'],panos:['show routing route','show log system'],linux:['ip route','traceroute <destination>'],windows:['route print','tracert <destination>']},
+  app:{ios:['ping <destination>','traceroute <destination>','show logging'],linux:['ping <destination>','curl -v <url>','traceroute <destination>'],windows:['ping <destination>','tracert <destination>','nslookup <name>']},
+  power:{ios:['show environment all','show power inline','show logging'],nxos:['show environment','show logging last 50'],eos:['show environment all','show logging last 50'],junos:['show chassis environment','show chassis alarms']}};
+ const k=e.layer===0?'power':e.layer===1?'phys':e.layer===2?'l2':e.layer===3?'l3':'app';const t=L[k];return t[v]??t.ios??Object.values(t)[0]??[];}
+
+/** Words that would give a hidden fault away (its cause, mechanism or fix) — findings and advice containing them are
+    withheld while it is hidden. The symptom line itself is written to avoid them. */
+export const GIVEAWAY:Record<Cause,RegExp>={
+ 'dirty-connector':/dirty|clean|connector|ferrule|bend|loss budget|Rx power/i,'bend-radius':/bend|radius|macro-?bend|Rx power|loss budget/i,'mpo-polarity':/polarity|Tx (is )?connected to Tx|MPO|type [ABC]\b/i,
+ 'wavelength-mismatch':/wavelength|850 ?nm|1310 ?nm|SR on one end|optic mismatch/i,'mtu-blackhole':/\bMTU\b|fragment|jumbo/i,'duplex-mismatch':/duplex|late collision/i,'speed-mismatch':/speed (mis|mismatch)|fixed rate|speed .* both ends/i,
+ 'fec-mismatch':/\bFEC\b|RS-FEC|FC-FEC|forward.error/i,'stp-loop':/spanning|\bSTP\b|loop|BPDU/i,'stp-root-access':/root bridge|\broot\b|spanning|\bSTP\b|priority/i,'unidirectional':/unidirectional|UDLD|one strand/i,
+ 'duplicate-ip':/duplicate|same (IP|address)|address conflict/i,'dhcp-exhaustion':/pool|exhaust|excluded|free address/i,'rogue-dhcp':/rogue|unauthori[sz]ed DHCP|DHCP snooping|second DHCP/i,'cam-overflow':/MAC table|\bCAM\b|mac.address.table (full|limit)/i,
+ 'asymmetric-routing':/asymmetric|state table|stateful|session (missing|not found)/i,'nat-exhaustion':/\bNAT\b|\bPAT\b|translation|port pool/i,'ospf-mtu':/\bMTU\b|EXSTART|database description/i,'bgp-flap':/\bBGP\b|flap|keepalive|hold.timer/i,
+ 'ecmp-polarization':/ECMP|polari[sz]|hash/i,'microburst':/microburst|burst|buffer/i,'pfc-storm':/\bPFC\b|pause|RoCE|watchdog|lossless/i,'wifi-interference':/interference|co-channel|channel|noise|airtime/i,
+ 'dns-misconfig':/\bDNS\b|name server|resolver/i,'ntp-drift':/\bNTP\b|clock|time ?source/i,'poe-overload':/\bPoE\b|power budget|inline power/i,'thermal':/thermal|temperature|inlet|overheat|°C/i,'psu-loss':/\bPSU\b|power supply/i,'feed-loss':/\bfeed\b|\bPDU\b|breaker/i};
+export function hiddenGiveaway(b:Board):RegExp|undefined{const hs=faultsOf(b).filter(f=>f.hidden);if(!hs.length)return;return new RegExp(hs.map(f=>GIVEAWAY[f.cause].source).join('|'),'i');}
+/** Active faults that touch none of the given devices / cables (e.g. "1 fault elsewhere on the board" beside a path verdict). */
+export function faultsOffPath(b:Board,deviceIds:Iterable<string>,cableIds:Iterable<string>):number{const ds=new Set(deviceIds),cs=new Set(cableIds);
+ return faultsOf(b).filter(f=>{const t=f.target;if(t.cable&&cs.has(t.cable))return false;if(t.device&&ds.has(t.device))return false;if(t.cable){const c=b.cables.find(x=>x.id===t.cable);if(c&&(ds.has(c.a.device)&&ds.has(c.b.device)))return false;}
+  if(t.rack&&b.devices.some(d=>d.rack===t.rack&&ds.has(d.id)))return false;if(f.cause==='stp-loop'||f.cause==='rogue-dhcp')return ![...ds].some(id=>b.devices.find(d=>d.id===id)?.kind==='switch');return true;}).length;}

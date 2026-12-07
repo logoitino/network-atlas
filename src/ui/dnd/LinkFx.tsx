@@ -22,9 +22,11 @@ export function LinkFxLayer({items,gone,reduce,scale}:{items:LinkFxItem[];gone:U
     {i.ends.map(([x,y],k)=><g key={k} transform={`translate(${x} ${y})`}>
      {el<480&&!reduce&&<circle className="dnd-seat-ring" r={r*2.4} style={{animationDelay:`${k*60}ms`}}/>}
      <circle className={`dnd-led led-${phase}`} cx={0} cy={-r*2.6} r={r}/>
-     {phase==='down'&&k===0&&<text className="dnd-led-why" y={-r*4.2} textAnchor="middle" style={{fontSize:`${(9/Math.max(.5,scale)).toFixed(1)}px`}}>{`No link: ${i.reason||'no carrier'}`}</text>}
-     {phase==='neg'&&k===0&&neg>0&&<text className="dnd-led-why neg" y={-r*4.2} textAnchor="middle" style={{fontSize:`${(9/Math.max(.5,scale)).toFixed(1)}px`}}>{`negotiating ${(Math.max(0,neg-el)/1000).toFixed(1)} s`}</text>}
+     {/* v33 (B3): negotiation is a ring that fills around the port LED (no text over the device's name row) */}
+     {phase==='neg'&&neg>0&&(()=>{const R=r*1.9,C=2*Math.PI*R,f=Math.min(1,el/neg);return <circle className="dnd-neg-ring" cx={0} cy={-r*2.6} r={R} strokeDasharray={`${(C*f).toFixed(2)} ${C.toFixed(2)}`} transform={`rotate(-90 0 ${-r*2.6})`}><title>{`Negotiating link — ${(Math.max(0,neg-el)/1000).toFixed(1)} s`}</title></circle>;})()}
     </g>)}
+    {/* a failed link explains itself once, on the cable's midpoint, clear of the faceplates and their names */}
+    {phase==='down'&&i.ends.length===2&&<text className="dnd-led-why" x={(i.ends[0][0]+i.ends[1][0])/2} y={(i.ends[0][1]+i.ends[1][1])/2} textAnchor="middle" style={{fontSize:`${(9/Math.max(.5,scale)).toFixed(1)}px`}}>{`No link: ${i.reason||'no carrier'}`}</text>}
    </g>;})}
   {gone.map(g=>{const el=now-g.t;if(el>700)return null;const p=Math.min(1,el/600),[a,b]=g.ends;
    const pull=(reduce?1:p)*18;// connector pulled straight out of the jack (+y = away from faceplate toward the user)

@@ -1354,13 +1354,13 @@ svg.builder-diagram.is-panning{background:transparent!important}
 @media (max-width:860px){.guided-layout{grid-template-columns:1fr}.guided-drawer{position:static;max-height:none}}
 /* v31 E-5: view cube (shared camera rig) */
 .viewcube{position:absolute;z-index:6;right:12px;top:10px;display:grid;justify-items:center;gap:4px;padding:6px 6px 5px;background:rgba(255,255,255,.92);border:1px solid #cfd9de;border-radius:10px;box-shadow:0 6px 16px rgba(15,30,38,.14);user-select:none}
-.viewcube-stage{width:56px;height:56px;perspective:240px}
+.viewcube-stage{width:56px;height:56px;perspective:240px;margin:9px 11px 12px;overflow:visible} /* room for the rotated cube's corners: the Iso/Frame row sits 6 px below it */
 .viewcube-cube{position:relative;width:56px;height:56px;transform-style:preserve-3d;transition:transform var(--atlas-dur-hover) linear}
 @media (prefers-reduced-motion:reduce){.viewcube-cube{transition:none}}
 .viewcube-face{position:absolute;inset:0;width:56px;height:56px;display:grid;place-items:center;font:700 10px/1 system-ui,sans-serif;color:#14232b;background:linear-gradient(#f7fafb,#e3eaee);border:1px solid #9fb1ba;border-radius:4px;backface-visibility:hidden;cursor:pointer;padding:0;min-height:0}
 .viewcube-face:hover{background:#d9f3e9;border-color:#16a37a;color:#0b5f45}
 .viewcube-face.f-front{background:linear-gradient(#e9f7f1,#cfeee2)}
-.viewcube-row{display:flex;gap:3px}.viewcube-row button{min-height:22px;padding:1px 7px;font-size:11px;border-radius:6px}
+.viewcube-row{display:flex;gap:3px;margin-top:6px}.viewcube-row button{min-height:22px;padding:1px 7px;font-size:11px;border-radius:6px}
 .lab-stage:not(.tools-closed) .viewcube{right:12px}
 .lab-stage.tools-closed .viewcube{right:76px}
 .lab-stage.tools-closed .viewcube,.lab-stage .viewcube{right:12px}
@@ -1424,8 +1424,79 @@ svg.builder-diagram:not(.drag-layer){will-change:transform}
    Builder sets after each render — a `:has()` on the canvas section re-ran style for the whole 10k-node map on every
    drag frame (8–13 ms). The remaining :has() rules are scoped to small subtrees (menus, tray, one device). */
 /* v32 labels: crowded device names fade out (back on hover / selection); leader from a moved cable label to its cord */
-.builder-diagram .dev-name.is-crowded{opacity:0;transition:opacity var(--atlas-dur-hover) var(--atlas-ease-out)}
-.builder-diagram .schematic-device:hover .dev-name.is-crowded,.builder-diagram .schematic-device:has(>[aria-pressed=true]) .dev-name.is-crowded{opacity:1}
+/* v33 (B4): names never fade — a crowded name keeps a white halo so it reads over neighbouring cords */
+.builder-diagram .dev-name.is-crowded{paint-order:stroke;stroke:#fff;stroke-width:3px;stroke-linejoin:round}
 .builder-diagram .cable-label-leader{fill:none;stroke:#7d8b93;stroke-width:1;stroke-dasharray:2 2;vector-effect:non-scaling-stroke}
 .map-stage>svg.carry-layer{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:3;overflow:visible;will-change:contents}
 .builder-diagram .direct-link.is-pressed .cable-route{stroke-width:5;stroke-opacity:1}
+
+/* ===== v33 polish (section B) ===== */
+/* B2: build guide folds to a 40 px rail while the inspector is open below 1600 px */
+.guide-host.is-rail{width:40px}
+.guide-host.is-rail>:not(.guide-rail){display:none!important}
+.guide-rail{display:flex;flex-direction:column;align-items:center;justify-content:flex-start;gap:8px;width:40px;padding:12px 0;border:1px solid #cfd9de;border-radius:10px;background:#fff;color:#14232b;font-size:12px;font-weight:600;cursor:pointer;box-shadow:0 6px 16px rgba(15,30,38,.12)}
+.guide-rail span{writing-mode:vertical-rl;transform:rotate(180deg)}
+.guide-rail:hover{border-color:#16a37a;color:#0b5f45}
+/* B7: CLI gets the room — tips fold into one chip, the terminal fills the inspector, Execute stays inline */
+.insp-tips{margin:4px 10px 0;border:1px solid #d6e0e4;border-radius:8px;background:#f7fafb}
+.insp-tips>summary{cursor:pointer;padding:5px 10px;font-size:12px;font-weight:600;color:#24363f;list-style:none}
+.insp-tips>summary::before{content:'💡 ';}
+.insp-tips[open]{max-height:40vh;overflow:auto}
+.dock-inspector .live-cli-log{flex:1 1 auto;min-height:240px;max-height:none}
+.dock-inspector .live-cli-form{display:flex;flex-wrap:nowrap;gap:6px}
+.dock-inspector .live-cli-form input{flex:1 1 auto;min-width:0}
+.dock-inspector .live-cli-form button{flex:0 0 auto}
+.builder-diagram .dnd-neg-ring{fill:none;stroke:#f59e0b;stroke-width:1.4;stroke-linecap:round;vector-effect:non-scaling-stroke}
+.builder-diagram .dnd-led-why{paint-order:stroke;stroke:#fff;stroke-width:3px;stroke-linejoin:round;fill:#9a3412;font-weight:600}
+.builder-diagram .dev-name{paint-order:stroke;stroke:rgba(255,255,255,.88);stroke-width:3px;stroke-linejoin:round}
+/* B12: empty state as fixed-size HTML */
+.map-stage>.empty-workbench-html{position:absolute;left:50%;top:46%;transform:translate(-50%,-50%);display:flex;flex-direction:column;align-items:center;gap:6px;max-width:min(520px,86%);text-align:center;pointer-events:none;z-index:1}
+.empty-workbench-html strong{font:600 16px/1.3 system-ui,sans-serif;color:#2c3e47}
+.empty-workbench-html span{font:400 13px/1.45 system-ui,sans-serif;color:#4a5d66}
+.menu-bar>.menu-burger,.sheet-handle{display:none}
+
+/* B11–B14: phone layout (≤600 px) — 44 px targets, ☰ menu, scrolling workspace tabs, tray + panels as bottom sheets */
+@media (max-width:600px){
+ nav.workspaces{flex-wrap:nowrap!important;overflow-x:auto;scrollbar-width:none;-webkit-mask-image:linear-gradient(90deg,#000 88%,transparent);mask-image:linear-gradient(90deg,#000 88%,transparent)}
+ nav.workspaces::-webkit-scrollbar{display:none}
+ nav.workspaces button,nav.workspaces a{flex:0 0 auto;min-height:40px;white-space:nowrap}
+ .menu-bar{position:relative;overflow:visible}
+ .menu-bar>.menu-burger{display:inline-flex;align-items:center;gap:6px;min-height:44px;padding:0 14px;border:0;background:none;font:600 15px system-ui,sans-serif;color:#14232b}
+ .menu-bar>.menu-top{display:none}
+ .menu-bar.burger-open>.menu-top{display:block;position:relative}
+ .menu-bar.burger-open{display:flex;flex-direction:column;align-items:stretch;justify-content:flex-start;position:fixed!important;top:64px!important;bottom:auto!important;left:0;right:0;max-height:calc(100vh - 64px);overflow:auto;z-index:60;background:#fff;box-shadow:0 12px 28px rgba(15,30,38,.18)}
+ .menu-bar.burger-open>.menu-top>button{width:100%;min-height:44px;text-align:left;padding:0 18px;font-size:15px}
+ .menu-bar.burger-open .menu-list{position:static!important;box-shadow:none;border:0;border-top:1px solid #e3eaed;max-height:50vh;overflow:auto}
+ .menu-bar.burger-open .menu-list button{min-height:44px}
+ /* tray: a bottom sheet — chip row of categories, one row of big cards, search; Realtime/Simulation lives in the Simulation menu */
+ .device-tray{display:grid!important;grid-template-columns:1fr auto;grid-template-rows:auto auto;gap:6px;padding:6px 8px calc(8px + env(safe-area-inset-bottom));height:auto!important;max-height:none!important}
+ .device-tray .tray-cats{grid-column:1/2;grid-row:1;display:flex!important;flex-direction:row!important;flex-wrap:nowrap!important;overflow-x:auto;gap:6px;scrollbar-width:none;height:auto!important}
+ .device-tray .tray-cats::-webkit-scrollbar{display:none}
+ .device-tray .tray-cats>button{flex:0 0 auto;min-height:36px!important;height:36px!important;padding:0 12px!important;border-radius:999px;display:inline-flex;align-items:center;gap:6px}
+ .device-tray .tray-cats>button>span{display:inline!important;font-size:13px}
+ .device-tray .tray-strip{grid-column:1/-1;grid-row:2;height:auto!important;min-height:84px;overflow-x:auto;scroll-snap-type:x mandatory}
+ .device-tray .tray-strip>.dtray-tile{min-height:80px;scroll-snap-align:start}
+ .device-tray .tray-arrow{display:none!important}
+ .device-tray .tray-side{grid-column:2/3;grid-row:1;display:flex;flex-direction:row;align-items:center;gap:6px}
+ .device-tray .tray-side .mode-switch{display:none!important}
+ .device-tray .tray-side .tray-search{min-height:36px;width:110px!important;display:block!important}
+ .device-tray .tray-side .tray-toggle{min-height:36px;min-width:36px}
+ /* guide / career panels as bottom sheets with peek · half · full */
+ .guide-host,.career-host{position:fixed!important;left:0!important;right:0!important;bottom:0!important;top:auto!important;width:auto!important;z-index:45;border-radius:16px 16px 0 0;background:#fff;box-shadow:0 -10px 30px rgba(15,30,38,.2);transition:height var(--atlas-dur-settle) var(--atlas-ease-out);display:flex;flex-direction:column;overflow:hidden}
+ .guide-host.sheet-peek,.career-host.sheet-peek{height:120px}
+ .guide-host.sheet-half,.career-host.sheet-half{height:50vh}
+ .guide-host.sheet-full,.career-host.sheet-full{height:calc(100vh - 64px)}
+ .guide-host>:not(.sheet-handle),.career-host>:not(.sheet-handle){overflow:auto;min-height:0;flex:1}
+ .sheet-handle{display:flex!important;justify-content:center;align-items:center;flex:0 0 28px;width:100%;border:0;background:none;cursor:pointer}
+ .sheet-handle i{display:block;width:44px;height:5px;border-radius:3px;background:#b8c6cc}
+ .guide-host.is-rail{width:auto!important}
+ .guide-host.is-rail>.guide-rail{display:none}
+ .guide-host.is-rail>:not(.guide-rail){display:flex!important}
+ .tool-rail{z-index:20}
+ .tool-rail button{width:44px!important;height:44px!important}
+ .sel-toolbar button{min-width:44px;min-height:44px}
+}
+@media (max-width:600px) and (prefers-reduced-motion:reduce){.guide-host,.career-host{transition:none}}
+/* B17: faceplate micro-text is hidden while it would render under 8 px (2.9–3.1 u legends/port numbers; 5.6 u brand) */
+.builder-diagram.micro-off :is(.fp-portno,.fp-legend,.fp-module,.fp-serial,.fp-plugtag){display:none}
+.builder-diagram.brand-off :is(.fp-brand,.fp-cloud-title){display:none}

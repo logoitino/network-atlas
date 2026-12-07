@@ -242,6 +242,7 @@ function lldp(b:Board,d:Device):string{
 
 const OPS:[RegExp,(b:Board,d:Device,m:RegExpMatchArray,s:CliSession,rt?:NetRuntime)=>Partial<CliResult>|string][]=[
  [/^sh(o(w)?)? int(e(r(f(a(c(es?)?)?)?)?)?)? terse$/,(b,d)=>terse(b,d)],
+ [/^sh(?:o(?:w)?)? int\S* terse (\S+)$/,(b,d,m)=>terse(b,d).split('\n').filter((l,i)=>i===0||l.startsWith(m[1])).join('\n')],
  [/^sh(o(w)?)? int\S* (\S+) terse$/,(b,d,m)=>terse(b,d).split('\n').filter((l,i)=>i===0||l.startsWith(m[4])).join('\n')],
  [/^sh(o(w)?)? int\S* diagnostics optics$/,(b,d)=>runOpticsFallback(b,d)],
  [/^sh(o(w)?)? route$/,(b,d,_m,_s,rt)=>route(b,d,rt)],
@@ -327,6 +328,8 @@ export function runJunos(b:Board,d:Device,session:CliSession,raw:string,rt?:NetR
  if(m){const pfx=`set ${m[2]}`;const next=cand.filter(l=>!(l===pfx||l.startsWith(pfx+' ')));if(next.length===cand.length)return keep(cand,`warning: statement not found\n\n[edit]`);return keep(next,'\n[edit]');}
  if(/^sh(o(w)?)? \| compare$/.test(line)||/^sh(o(w)?)? \| compare rollback 0$/.test(line))return keep(cand,compare(junosSet(d),cand)+'\n\n[edit]');
  if(/^sh(o(w)?)? \| display set$/.test(line))return keep(cand,cand.join('\n')+'\n\n[edit]');
+ /* configuration mode `show [hierarchy…]`: the candidate configuration at that level, in Junos curly-brace form */
+ {const sm=line.match(/^sh(?:o(?:w)?)?(?: (.+))?$/);if(sm&&!/\|/.test(line)){const path=(sm[1]??'').trim();const pre=path?`set ${path}`:'set';const sel=cand.filter(l=>l===pre||l.startsWith(pre+' ')).map(l=>path?'set '+l.slice(pre.length+1):l).filter(l=>l!=='set');return keep(cand,(sel.length?renderTree(sel):path?'':'')+'\n\n[edit]');}}
  if(/^sh(o(w)?)?$/.test(line))return keep(cand,`## Last changed: ${new Date().toISOString().replace('T',' ').slice(0,19)} UTC\nversion 23.4R1.9;\n${renderTree(cand)}\n\n[edit]`);
  if(/^commit check$/.test(line)){const r=parseSet(d,cand);return keep(cand,r.ok?'configuration check succeeds\n\n[edit]':r.err+'\n\n[edit]');}
  if(/^commit( and-quit| comment .*| confirmed( \d+)?)?$/.test(line)){
