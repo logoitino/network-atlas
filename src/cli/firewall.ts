@@ -1,6 +1,7 @@
 /* Firewall CLIs: Fortinet FortiOS and Palo Alto PAN-OS. Both compile onto the shared NetConfig
    (ifaces/sub-interfaces, routes, DHCP pools, users, services, NAT) and turn zone security policy into
    stateful ACLs (inter-zone default deny, intra-zone allow on PAN-OS) so the engine enforces them. */
+import {fortiFw,panosFw} from './fwvendors.ts';
 import {SIGNATURES} from '../net/ips.ts';
 import type {IpsecTunnel,HaCfg} from '../net/types.ts';
 import * as V from './vpnshow.ts';
@@ -145,6 +146,7 @@ const specOf=(path:{sec:string;edit?:string}[]):string[]|undefined=>{const top=F
 export function runFortios(b:Board,d:Device,session:CliSession,raw:string,rt?:NetRuntime):CliResult{
  const line=raw.trim();const s:CliSession={...session,fos:session.fos??[],history:line?[...(session.history??[]),line].slice(-50):session.history};
  const out=(output:string,board=b,extra:Partial<CliResult>={}):CliResult=>({board,session:s,output,...extra});
+ {const fw=fortiFw(b,d,s as never,raw.trim().replace(/\s+/g,' '),rt);if(fw)return fw;}
  if(!line)return out('');
  const err=(t:string)=>out(`command parse error before '${t}'\nCommand fail. Return code -61`);
  const t=tok(line);const path=s.fos!;let root=fosRoot(d);
@@ -341,6 +343,7 @@ export const panosConfig=(d:Device)=>panosTree(panosCommitted(d));
 export function runPanos(b:Board,d:Device,session:CliSession,raw:string,rt?:NetRuntime):CliResult{
  const line=raw.trim().replace(/\s+/g,' ');const s:CliSession={...session,history:line?[...(session.history??[]),line].slice(-50):session.history};
  const out=(output:string,board=b,extra:Partial<CliResult>={}):CliResult=>({board,session:s,output,...extra});
+ {const fw=panosFw(b,d,s as never,raw.trim().replace(/\s+/g,' '),rt);if(fw)return fw;}
  if(!line)return out('');
  const pr=panosPrompt(d,s);const caret=(tok:string,msg='Unknown command')=>`${' '.repeat(pr.length+1+Math.max(0,raw.indexOf(tok)))}^\n${msg}: ${tok}`;
  let m:RegExpMatchArray|null;

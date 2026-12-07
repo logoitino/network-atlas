@@ -13,7 +13,7 @@ export type FwImage={family:FwFamily;/** canonical version text the vendor print
 export type FwFile={name:string;size:number;md5?:string;date?:string};
 export type FwState={running?:string;boot?:string[];files?:FwFile[];install?:{file:string;state:'added'|'activated';prev?:string};mode?:'install'|'bundle';secondary?:string;lastReset?:string};
 
-const mk=(m:Device|{modelKey?:unknown;kind?:string})=>String((m as {modelKey?:unknown}).modelKey??'').toLowerCase();
+const mk=(m:Device|{modelKey?:unknown;kind?:string})=>String((m as {reference?:unknown}).reference||(m as {modelKey?:unknown}).modelKey||'').toLowerCase();
 const h32=(x:string)=>{let h=2166136261;for(const ch of x){h^=ch.charCodeAt(0);h=Math.imul(h,16777619)>>>0;}return h>>>0;};
 const md5Of=(f:string)=>[0,1,2,3].map(i=>h32(f+i).toString(16).padStart(8,'0')).join('');
 const size=(f:string,base:number)=>base+(h32(f)%(base/50|0));

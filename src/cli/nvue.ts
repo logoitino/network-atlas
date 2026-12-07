@@ -1,6 +1,8 @@
 /* NVIDIA Cumulus Linux / NVUE (Spectrum-X SN5600 and other SN switches): `nv set …` builds a pending revision,
    `nv config apply` compiles it onto NetConfig (interfaces, bridge VLANs, BGP, static routes, services) plus
    RoCE lossless QoS (PFC priority, ECN thresholds). The Linux shell answers ip/ping/vtysh basics. */
+import {nvueFw} from './fwvendors.ts';
+import {runningImage} from './firmware.ts';
 import {ports,type Board,type Device,type PortProfile} from '../board.ts';
 import type {NetRuntime} from '../net/types.ts';
 import {resolveIf,cliName,extOf,cloneNet,patchDevice,isIp,netOf,mask2len,parseCidr,hostLabel,uptimeOf,serialOf,orderedPorts,lanePorts,hopsFrom,type NetExt,type IfExt} from './common.ts';
@@ -112,6 +114,7 @@ export function runNvue(b:Board,d:Device,session:CliSession,raw:string,rt?:NetRu
  const line=raw.trim().replace(/\s+/g,' ');const pend=session.candidate??[...applied(d)];
  const s:CliSession={...session,candidate:pend,history:line?[...(session.history??[]),line].slice(-50):session.history};
  const out=(output:string,board=b,next:Partial<CliSession>={},extra:Partial<CliResult>={}):CliResult=>({board,session:{...s,...next},output,...extra});
+ {const fw=nvueFw(b,d,s as never,raw.trim().replace(/\s+/g,' '),rt);if(fw)return fw;}
  if(!line)return out('');const n=extOf(d) as NvX;let m:RegExpMatchArray|null;
  if((m=line.match(/^nv set (.+)$/))){const st=m[1];
   // a later value for the same single-valued leaf replaces the earlier one
@@ -128,7 +131,7 @@ export function runNvue(b:Board,d:Device,session:CliSession,raw:string,rt?:NetRu
  if(line==='nv config diff')return out(configDiff(applied(d).map(l=>`nv set ${l}`).join('\n'),pend.map(l=>`nv set ${l}`).join('\n')).filter(x=>x.op!==' ').map(x=>`${x.op} ${x.line}`).join('\n'));
  if(line==='nv config show -o commands'||line==='nv config show')return out(line.endsWith('commands')?nvueRunning(d):['- set:',`    system:\n      hostname: ${hostLabel(d)}`,...applied(d).map(l=>`    # ${l}`)].join('\n'));
  if(line==='nv config history')return out(`- rev_id: ${applied(d).length%97+1}\n  user: cumulus\n  message: CLI apply`);
- if(line==='nv show system')return out(['            operational','----------  ---------------------------------------',`hostname    ${hostLabel(d)}`,'build       Cumulus Linux 5.11.0','uptime      '+uptimeOf(d).text,'timezone    Etc/UTC',`product-name ${String(d.modelKey??'SN5600').toUpperCase()}`].join('\n'));
+ if(line==='nv show system')return out(['            operational','----------  ---------------------------------------',`hostname    ${hostLabel(d)}`,`build       Cumulus Linux ${runningImage(d)?.version??'5.12.0'}`,'uptime      '+uptimeOf(d).text,'timezone    Etc/UTC',`product-name ${String(d.modelKey??'SN5600').toUpperCase()}`].join('\n'));
  if(line==='nv show platform')return out([`                operational`,'--------------  -----------------------',`system-mac      ${portStat(b,d,ports(d)[0]).mac}`,`manufacturer    NVIDIA`,`product-name    ${String(d.modelKey??'sn5600').toUpperCase()}`,`serial-number   MT${serialOf(d,'').slice(0,10)}`,`asic-model      Spectrum-4`,`cpu             x86_64 Intel Xeon D-1734NT`,`memory          32 GB`].join('\n'));
  if((m=line.match(/^nv show platform environment (fan|temperature|psu)$/))){const e=envOf(b,d);return out(m[1]==='fan'?['Name    Fan State  Current Speed (RPM)  Direction',...e.fans.map(f=>`FAN${f.slot}/1  ${f.state==='ok'?'ok':'failed'}       ${f.rpm}                 ${f.airflow==='front-to-back'?'P2C':'C2P'}`)].join('\n'):m[1]==='psu'?['Name  State  Power (W)  Capacity (W)',...e.psus.map(p=>`PSU${p.slot}  ${p.state}     ${p.outW}        ${p.capW}`)].join('\n'):['Name     Current Temp (C)  Max (C)  State',...e.temps.map(t=>`${t.name.padEnd(8)} ${String(t.value).padEnd(17)} ${String(t.crit).padEnd(8)} ${t.state}`)].join('\n'));}
  if(line==='nv show interface'){const rows=[...lanePorts(d).filter(p=>!/^(Sk|Mg|Con)/.test(p)).map(p=>{const st=portStat(b,d,p);const c=n.ifaces?.[p] as (IfExt&{ip?:string;mask?:string})|undefined;const far=b.cables.find(x=>(x.a.device===d.id&&x.a.port===p)||(x.b.device===d.id&&x.b.port===p));const fe=far?(far.a.device===d.id?far.b:far.a):undefined;const fd=fe?b.devices.find(x=>x.id===fe.device):undefined;

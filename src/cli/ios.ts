@@ -2,6 +2,7 @@ import type {QosClassMap,QosAction} from '../net/types.ts';
 /* Cisco IOS-XE / NX-OS / Arista EOS command line (Packet Tracer-style behaviour). */
 import {reloadLog,needsSetup} from './boot.ts';
 import {notSimulatedMessage} from '../features.ts';
+import {registerFw,fwConfirm,type FwApi} from './fwcli.ts';
 import {runningImage,shortVer,imagesFor,flashFiles,fwState,imageByFile,compatible,serverFiles,bootSelect,fsName,type FwState} from './firmware.ts';
 import {registerV34,v34Inject,xPrompt,isIp6,type V34Api} from './v34.ts';
 import {registerL2,l2Inject,l2Prompt,type L2Api} from './v34b.ts';
@@ -38,7 +39,7 @@ import {etherChannels,ospfInterfaces,ospfDatabase as ospfDb,bgpNeighbors} from '
 import {typeCol} from './show.ts';
 
 export type CliMode='user'|'exec'|'config'|'if'|'if-range'|'subif'|'svi'|'loop'|'po'|'acl'|'vlan'|'router'|'bgp'|'bgpnbr'|'dhcp'|'line'|'hsrp'|'mlag'|'vxlan'|'macvrf'|'isakmp'|'tset'|'ipsecprof'|'cmap'|'tunnel'|'mgmt'|'vrfctx'|'classmap'|'policymap'|'pmclass'|'copp'|'x';
-export type CliSession={mode:CliMode;port:string;cobj?:string;af?:string;macvrf?:string;termLen?:number;termMon?:boolean;ftd?:'clish'|'diag';fos?:{sec:string;edit?:string}[];hsrp?:string;ports?:string[];sub?:string;vlan?:number;vlans?:number[];pool?:string;line?:'con'|'vty';history?:string[];confirm?:'reload'|'reloadsave'|'password'|'rsa'|'conuser'|'conpass'|'conret';/** console AAA login: username typed so far */conUser?:string;tries?:number;nbr?:string;setup?:{step:number;vals:Record<string,string>};remote?:RemoteHop[];pending?:PendingLogin;acl?:string;aclKind?:'standard'|'extended';candidate?:string[]};
+export type CliSession={mode:CliMode;port:string;cobj?:string;af?:string;macvrf?:string;termLen?:number;termMon?:boolean;ftd?:'clish'|'diag';fos?:{sec:string;edit?:string}[];hsrp?:string;ports?:string[];sub?:string;vlan?:number;vlans?:number[];pool?:string;line?:'con'|'vty';history?:string[];confirm?:'reload'|'reloadsave'|'password'|'rsa'|'conuser'|'conpass'|'conret'|'fwgo'|'copytftp'|'jreboot'|'fosimage'|'panrestart';/** firmware prompt state (install / copy) */fwPlan?:Record<string,unknown>;/** console AAA login: username typed so far */conUser?:string;tries?:number;nbr?:string;setup?:{step:number;vals:Record<string,string>};remote?:RemoteHop[];pending?:PendingLogin;acl?:string;aclKind?:'standard'|'extended';candidate?:string[]};
 /** One hop of a nested ssh/telnet session: the device we are logged into and its console session. */
 export type RemoteHop={deviceId:string;name:string;proto:'ssh'|'telnet';session:CliSession;dev:Device};
 export type PendingLogin={proto:'ssh'|'telnet';target:string;targetId:string;user?:string;stage:'user'|'pass';tries:number};
@@ -583,6 +584,7 @@ function runIos0(b:Board,d:Device,session:CliSession,raw:string,rt?:NetRuntime):
  if(s.confirm==='reloadsave'){delete s.confirm;if(/^(y|ye|yes)$/i.test(trimmed)){const r=save({b,d,s,f:flavorOf(d),raw:'',rt} as never);return done({board:r.board,session:{...s,confirm:'reload'},output:'Building configuration...\n[OK]\nProceed with reload? [confirm]'});}if(/^(n|no)$/i.test(trimmed))return done({board:b,session:{...s,confirm:'reload'},output:'Proceed with reload? [confirm]'});if(/^(c|cancel)$/i.test(trimmed))return done({board:b,session:s,output:''});return done({board:b,session:{...s,confirm:'reloadsave'},output:'% Please answer \'yes\' or \'no\'.\nSystem configuration has been modified. Save? [yes/no]: '});}
  if(s.confirm==='reload'){delete s.confirm;if(/^(n|no)$/i.test(trimmed)||(flavorOf(d)==='nxos'&&!/^(y|yes)$/i.test(trimmed)))return done({output:'',session:s});const r=doReload(b,d);const nd=at(r.board,d.id)!;return {board:r.board,session:{mode:'user',port:'',history:s.history,...(needsSetup(nd)?{setup:{step:0,vals:{}}}:{})} as CliSession,output:r.lines.join('\n'),stream:{lines:r.lines,ms:Math.round(4000/r.lines.length)}};}
  if(s.confirm==='rsa'){delete s.confirm;const bits=trimmed?Number(trimmed):512;if(!(bits>=360&&bits<=4096))return {board:b,session:s,output:'% Value out of range (360-4096)\nHow many bits in the modulus [512]: ',...{}};const r=genKeys(b,d,bits);return {board:r.board,session:{...s,history:s.history},output:r.output};}
+ if(s.confirm==='fwgo'||s.confirm==='copytftp'){const r=fwConfirm(FWA,{b,d,s,f:flavorOf(d),raw:line,rt},line);return {board:r.board??b,session:r.session??{...s,confirm:undefined},output:r.output??'',...(r.stream?{stream:r.stream}:{})};}
  if(s.confirm==='conret'){const bn=extOf(d).banner;return {board:b,session:{...s,confirm:'conuser'},output:`${bn?`\n${bn}\n`:''}\nUser Access Verification\n\nUsername: `};}
  if(s.confirm==='conuser'){if(!trimmed)return {board:b,session:s,output:'Username: '};return {board:b,session:{...s,confirm:'conpass',conUser:trimmed},output:'Password: '};}
  if(s.confirm==='conpass'){const user=s.conUser??'';const r=consoleAaa(b,d,user,raw,rt);const base={mode:'user' as CliMode,port:'',history:s.history};
@@ -1442,6 +1444,9 @@ function doReload(b:Board,d0:Device):{board:Board;lines:string[]}{const st=bootF
   if(pr.switchNumber!==undefined){n.switchNumber=pr.switchNumber;if(n.svl)n.svl.switchNumber=pr.switchNumber;applied.push(`switch number is now ${pr.switchNumber}`);}delete n.pendingReload;}
  else if(pr){delete n.pendingReload;applied.push('unsaved StackWise Virtual / renumber / licence changes were discarded (write memory before reload)');}
  if(n.saved&&pr)(n as NX&{startupSnap?:unknown}).startupSnap=snapOf({...d,net:n} as Device); /* the chassis saved the applied rommon settings */
+ {/* firmware: flash contents / running image are hardware state (survive the reload); the boot variable comes from the configuration the box boots with */
+  const hw=fwState(d0),cfg=((n as {firmware?:FwState}).firmware)??{};(n as {firmware?:FwState}).firmware={...hw,boot:st.lost?cfg.boot:hw.boot};const before=runningImage(d0);const sel=bootSelect({...d,net:n} as Device);(n as {firmware?:FwState}).firmware=sel.state;
+  if(sel.note)applied.push(sel.note);if(sel.image&&before&&sel.image.file!==before.file)applied.push(`now running ${sel.image.file} (${sel.image.version}); was ${before.version}`);}
  delete (n as NX&{svlPendingReload?:boolean}).svlPendingReload;n.bootedAt=Date.now();const d2={...d,net:n} as Device;const b2=patchDevice(b,d.id,{net:n,portProfiles:d.portProfiles,disabled:d.disabled,name:d.name});
  const up=ports(d2).filter(p=>p!=='Mgmt0'&&!d2.disabled.includes(p)&&portStat(b2,d2,p).state==='up').map(p=>longIf(d2,p));
  const sv=n.svl?{domain:n.svl.domain,switchNumber:n.svl.switchNumber??1,links:n.svl.links}:null;
@@ -1621,3 +1626,7 @@ function consoleAaa(b:Board,d:Device,user:string,pw:string,rt?:NetRuntime):{ok:b
  if(f){const r=f.call(rt,b,d.id,user,pw,'console');return {ok:r.ok,priv,events:r.events};}
  for(const m of n.aaa?.login?.[consoleAuthList(d)??'default']??[]){if(m==='local'){return {ok:secretOk(u as never,pw),priv};}if(m==='none')return {ok:true,priv:1};if(m==='enable')return {ok:pw===(n.enableSecret??n.enablePassword),priv:1};if(m==='line')return {ok:pw===n.lines?.con?.password,priv:1};}
  return {ok:false,priv};}
+/** start a reload now (after `install … activate`, `install all`, …): the lines before the boot log, then the boot, then the prompt */
+export function reloadResult(c:Ctx,pre:string[]):CliResult{const r=doReload(c.b,c.d);const nd=at(r.board,c.d.id)!;const lines=[...pre,'',...r.lines];return {board:r.board,session:{mode:'user',port:'',history:c.s.history,...(needsSetup(nd)?{setup:{step:0,vals:{}}}:{})} as CliSession,output:lines.join('\n'),stream:{lines,ms:Math.round(4500/lines.length)}};}
+const FWA:FwApi={confG,execG,edit,ok,caretFor,reloadResult:(c,pre)=>reloadResult(c,pre)} as FwApi;
+registerFw(FWA);

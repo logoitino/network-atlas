@@ -1,6 +1,8 @@
 /* Juniper Junos CLI: operational `>` and configuration `#` with a candidate configuration of
    `set` statements. The candidate is applied to Device.net only on `commit`. */
 import type {Ip6If} from '../net/types.ts';
+import {junosFw} from './fwvendors.ts';
+import {runningImage} from './firmware.ts';
 import {parse6Prefix,net6,isIp6,norm6} from './v34.ts';
 import {type Board,type Device,type PortProfile} from '../board.ts';
 import {portProfile} from '../switching.ts';
@@ -279,7 +281,7 @@ const OPS:[RegExp,(b:Board,d:Device,m:RegExpMatchArray,s:CliSession,rt?:NetRunti
  [/^sh(o(w)?)? lldp neighbors?$/,(b,d)=>lldp(b,d)],
  [/^sh(o(w)?)? conf\S*$/,(_b,d)=>`## Last commit: ${new Date().toISOString().replace('T',' ').slice(0,19)} UTC by admin\nversion 23.4R1.9;\n${renderTree(junosSet(d))}`],
  [/^sh(o(w)?)? conf\S* \| display set$/,(_b,d)=>junosSet(d).join('\n')],
- [/^sh(o(w)?)? ver\S*$/,(_b,d)=>[`fpc0:`,'--------------------------------------------------------------------------',`Hostname: ${hostLabel(d)}`,`Model: ${pidOf(d).toLowerCase()}`,'Junos: 23.4R1.9',`JUNOS OS Kernel 64-bit  [20231207.0b3e8fa_builder_stable_12_234]`].join('\n')],
+ [/^sh(o(w)?)? ver\S*$/,(_b,d)=>[`fpc0:`,'--------------------------------------------------------------------------',`Hostname: ${hostLabel(d)}`,`Model: ${pidOf(d).toLowerCase()}`,`Junos: ${runningImage(d)?.version??'23.4R2.13'}`,`JUNOS OS Kernel 64-bit  [${(runningImage(d)?.compiled??'2024-04-12').replace(/-/g,'')}.f2b7de6_builder_stable]`].join('\n')],
  [/^sh(o(w)?)? chassis environment$/,(b,d)=>P.junosChassisEnv(b,d)],
  [/^sh(o(w)?)? chassis alarms$/,(b,d)=>P.junosAlarms(b,d)],
  [/^sh(o(w)?)? system alarms$/,(b,d)=>P.junosAlarms(b,d)],
@@ -307,6 +309,8 @@ function runOpticsFallback(b:Board,d:Device){return ports(d).filter(p=>p.startsW
 export function runJunos(b:Board,d:Device,session:CliSession,raw:string,rt?:NetRuntime):CliResult{
  const line=raw.trim().replace(/\s+/g,' ');const s:CliSession={...session,history:line?[...(session.history??[]),line].slice(-50):session.history};
  const out=(output:string,extra:Partial<CliResult>={}):CliResult=>({board:b,session:s,output,...extra});
+
+ {const fw=junosFw(b,d,s as never,line,rt);if(fw)return fw;}
  if(!line)return out('');
  const pr=junosPrompt(d,s);
  const syntax=(tok:string,msg:string)=>`${' '.repeat(pr.length+1+Math.max(0,raw.indexOf(tok)))}^\n${msg}`;

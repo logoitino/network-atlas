@@ -40,7 +40,7 @@ export function needsSetup(d:Device):boolean{
  const f=flavorOf(d);if(f!=='ios')return false;const n=extOf(d);
  if(n.setupDone)return false;
  const stockName=/^(Ethernet switch|Router|Firewall|Switch)\s*\d*$/i.test(d.name);
- const hasNet=Boolean(d.net&&Object.keys(d.net).filter(k=>!['saved','bootedAt','startup','startupSnap','pendingReload','svlPendingReload'].includes(k)).length);const hasProfiles=Boolean(d.portProfiles&&Object.keys(d.portProfiles).length);
+ const hasNet=Boolean(d.net&&Object.keys(d.net).filter(k=>!['saved','bootedAt','startup','startupSnap','pendingReload','svlPendingReload','firmware'].includes(k)).length);const hasProfiles=Boolean(d.portProfiles&&Object.keys(d.portProfiles).length);
  return stockName&&!hasNet&&!hasProfiles&&!d.disabled.length;
 }
 

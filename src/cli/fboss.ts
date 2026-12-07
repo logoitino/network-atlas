@@ -1,5 +1,6 @@
 /* Meta FBOSS (Wedge / Minipack / Backpack): CentOS-style root shell with the `fboss2` CLI.
    Configuration is the agent JSON (agent.conf): `fboss2 config …` stages edits in a config session; `fboss2 config session commit` writes and reloads it. `fboss2 set port …` is operational (immediate). */
+import {fbossFw} from './fwvendors.ts';
 import {configDiff} from './diff.ts';
 import {liveCounters} from './physical.ts';
 import {medium,type Board,type Device} from '../board.ts';
@@ -37,6 +38,7 @@ function bgpPeers(b:Board,d:Device,rt?:NetRuntime){const bg=extOf(d).bgp;if(!bg)
 export function runFboss(b:Board,d:Device,session:CliSession,raw:string,rt?:NetRuntime):CliResult{
  const line=raw.trim().replace(/\s+/g,' ');const s={...session,history:line?[...(session.history??[]),line].slice(-50):session.history};
  const out=(output:string,board=b,extra:Partial<CliResult>={}):CliResult=>({board,session:s,output,...extra});
+ {const fw=fbossFw(b,d,s as never,raw.trim().replace(/\s+/g,' '));if(fw)return fw;}
  if(!line)return out('');
  const pp=line.match(/^(.*?)\s*\|\s*(grep|egrep|head|tail|wc -l)\s*(.*)$/);
  if(pp){const base=runFboss(b,d,session,pp[1],rt);const L=base.output.split('\n');const inv=/^-v\s/.test(pp[3]);const pat=pp[3].replace(/^-[vi]+\s+/,'').replace(/^["']|["']$/g,'');let re:RegExp;try{re=new RegExp(pat,/-\w*i/.test(pp[3])?'i':'');}catch{re=/$^/;}const num=Number((pp[3].match(/\d+/)??['10'])[0]);

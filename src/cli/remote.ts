@@ -2,6 +2,7 @@
    With the engine's rt.request the TCP connection, vty transport/ACL, SSH keys and authentication are
    simulated end to end; without it the target's configuration is checked locally.
    The session keeps a stack of hops so `exit` returns to the previous device. */
+import {runningImage} from './firmware.ts';
 import {at,type Board,type Device} from '../board.ts';
 import type {NetRuntime} from '../net/types.ts';
 import {flavorOf,extOf,hostLabel,isIp,patchDevice,secretOk} from './common.ts';
@@ -98,7 +99,7 @@ function open(b:Board,s:CliSession,targetId:string,proto:'ssh'|'telnet',ip:strin
  const used=vtyList(t).map(v=>v.line);let line=0;while(used.includes(line))line++;
  const nb=patchDevice(b,t.id,{net:{...(t.net??{}),vtySessions:[...vtyList(t),{line,user:user??'',from:ipOf(from),proto}]} as Device['net']});
  const hop:RemoteHop={deviceId:t.id,name:hostLabel(t),proto,session:inner,dev:at(nb,t.id)!};
- const welcome=f==='junos'?'--- JUNOS 23.4R1.9 Kernel 64-bit\n':f==='fboss'||t.kind==='server'?`Last login: ${new Date().toUTCString()} from ${ipOf(from)}\n`:n.bannerExec?`\n${n.bannerExec}\n`:'';
+ const welcome=f==='junos'?`--- JUNOS ${runningImage(t)?.version??'23.4R2.13'} Kernel 64-bit\n`:f==='fboss'||t.kind==='server'?`Last login: ${new Date().toUTCString()} from ${ipOf(from)}\n`:n.bannerExec?`\n${n.bannerExec}\n`:'';
  return {board:nb,session:{...s,pending:undefined,remote:[...(s.remote??[]),hop]},output:welcome};
 }
 /** Remove the vty session record when a hop closes. */

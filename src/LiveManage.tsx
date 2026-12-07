@@ -170,7 +170,7 @@ export function LiveManageDrawer({
  /** several lines at once (a paste or the paste area): each runs in the session the previous one left, with its own echo and output;
      an error doesn't stop the rest — like pasting into a terminal */
  function execLines(lines:string[]){let b=board,sess=session,out='',errs=0,trace:ReturnType<typeof runLiveCli>['trace'];const hist:string[]=[];
-  for(const line of lines){const pr=cliPrompt(device,sess);const secret=sess.confirm==='password'||sess.confirm==='conpass'||(sess.pending as {stage?:string}|undefined)?.stage==='pass';const res=runLiveCli(b,device.id,sess,line,rt);if(res.events?.length)onEvents?.(res.events,line);
+  for(const line of lines){const pr=cliPrompt(b.devices.find(x=>x.id===device.id)??device,sess); /* a pasted `hostname` changes the next prompt */const secret=sess.confirm==='password'||sess.confirm==='conpass'||(sess.pending as {stage?:string}|undefined)?.stage==='pass';const res=runLiveCli(b,device.id,sess,line,rt);if(res.events?.length)onEvents?.(res.events,line);
    const st=(res as {stream?:{lines:string[]}}).stream;const body=st?st.lines.join('\n'):res.output;
    if(/% ?(Invalid|Incomplete|Unknown|Ambiguous)|syntax error|Unknown command|^Error:/im.test(body))errs++;
    out+=`\n${pr} ${secret?'':line}${body?`\n${body}`:''}`;b=res.board;sess=res.session;if(res.trace)trace=res.trace;if(!secret&&line.trim())hist.unshift(line);}
@@ -265,17 +265,18 @@ export function LiveManageDrawer({
     ref={inRef}
     id="live-cli-input"
     value={cmd}
-    onChange={e=>{if(pager)return;setCmd(e.target.value);setSugOpen(true);setSugIdx(0);tabSt.current=null;}}
+    onChange={e=>{if(pager)setPager(null); /* typing at --More-- quits the pager and starts the next command */setCmd(e.target.value);setSugOpen(true);setSugIdx(0);tabSt.current=null;}}
     onBlur={()=>window.setTimeout(()=>setSugOpen(false),150)}
     onPaste={e=>{const sp=splitPaste(cmd,e.clipboardData.getData('text'));if(!sp)return;e.preventDefault();setSugOpen(false);execLines(sp.lines);setCmd(sp.rest);}}
     onKeyDown={e=>{
      if(play.current){e.preventDefault();finishPlay();return;}
-     if(pager){e.preventDefault();const k=e.key===' '||e.key==='Enter'?e.key:'q';const r=pagerKey(pager,k,session);if(r.add)setLog(prev=>appendLog(prev,r.add));setPager(r.pager);return;}
+     if(pager&&(e.key==='Escape'||e.key.length===1&&e.key!==' '&&e.key.toLowerCase()!=='q')){setPager(null);/* Esc still closes the console; a typed key goes into the box */}
+     else if(pager){e.preventDefault();const k=e.key===' '||e.key==='Enter'?e.key:'q';const r=pagerKey(pager,k,session);if(r.add)setLog(prev=>appendLog(prev,r.add));setPager(r.pager);return;}
      const open=sugOpen&&sugs.length>0&&cmd.length>0;
      if(open&&(e.key==='ArrowDown'||e.key==='ArrowUp')){e.preventDefault();setSugIdx(i=>(i+(e.key==='ArrowDown'?1:-1)+sugs.length)%sugs.length);return;}
      if(e.key==='Tab'&&open&&sugIdx>0){e.preventDefault();acceptSug(sugs[sugIdx]);return;} // a suggestion picked with the arrows
      if(e.key==='Escape'&&open){e.preventDefault();e.stopPropagation();setSugOpen(false);return;}
-     if(e.key==='Tab'){e.preventDefault();const r=tabStep(device,session,cmd,board,tabSt.current);tabSt.current=r.state;setCmd(r.cmd);if(r.list){const pr=cliPrompt(device,session);setLog(prev=>appendLog(prev,`\n\n${pr} ${cmd}\n${r.list!.join('  ')}`));}setSugOpen(false);}
+     if(e.key==='Tab'){e.preventDefault();const r=tabStep(device,session,cmd,board,tabSt.current);tabSt.current=r.state;setCmd(r.cmd);if(r.list){const pr=cliPrompt(device,session);setLog(prev=>appendLog(prev,`\n\n${pr} ${r.state?.base??cmd}\n${r.list!.join("  ")}`));}setSugOpen(false);}
      else if(e.key==='ArrowUp'&&history.length){e.preventDefault();const n=Math.min(history.length-1,histIdx+1);setHistIdx(n);setCmd(history[n]);}
      else if(e.key==='ArrowDown'){e.preventDefault();const n=histIdx-1;setHistIdx(n);setCmd(n>=0?history[n]:'');}
      else if(e.key==='Escape'){e.stopPropagation();onClose();}

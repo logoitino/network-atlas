@@ -42,7 +42,7 @@ test('datasheet: show version/platform/license, unsupported features refused, li
  const rt=newRt();const b=board([dev('switch','l','SW-L','c9200l-24p-4x'),dev('switch','c','SW-C','c9300-48p'),dev('switch','nx','NX','nexus-93180yc-fx3'),dev('switch','j','J','ex4300-48p'),dev('firewall','fg','FG','fortigate-100f'),dev('firewall','pa','PA','pa-3220'),dev('switch','cx','CX','cx6100-48g'),dev('switch','e','E','arista-7368x4')]);
  assert.match(show(b,'c','show version',rt),/Cisco IOS XE Software, Version 17\.12/);assert.match(show(b,'c','show platform',rt),/Chassis type:/);
  assert.match(show(b,'nx','show version',rt),/Cisco Nexus Operating System/);assert.match(show(b,'nx','show module',rt),/Mod Ports/);assert.match(show(b,'nx','show license usage',rt),/NX-OS_ESSENTIALS/);
- assert.match(show(b,'j','show version',rt),/Junos: 23\.4/);assert.match(show(b,'j','show chassis hardware',rt),/Hardware inventory:/);assert.match(show(b,'j','show system license',rt),/License usage/);
+ assert.match(show(b,'j','show version',rt),/Junos: 21\.4R3-S8\.4/);assert.match(show(b,'j','show chassis hardware',rt),/Hardware inventory:/);assert.match(show(b,'j','show system license',rt),/License usage/);
  assert.match(show(b,'fg','get system status',rt),/Version: FortiGate/);assert.match(show(b,'pa','show system info',rt),/sw-version: 11\./);assert.match(show(b,'cx','show version',rt),/ArubaOS-CX/);assert.match(show(b,'e','show version',rt),/Arista/);
  // BGP on a C9200L is refused with a tip; on a C9300 it is licence-gated until network-advantage is set
  const l=cli(b,'l',['configure terminal','router bgp 65001'],rt);assert.match(l.out,/% Invalid input detected[\s\S]*% Tip: BGP isn't supported on Cisco Catalyst C9200L/);
