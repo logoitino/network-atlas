@@ -1,26 +1,52 @@
 /* File ▸ Import / Export items for interoperability formats (Builder picks this module up automatically).
-   Packet Tracer: plain, already-decoded PT XML only. Reading or writing .pkt / .pka needs a decoder whose use is an owner
-   / counsel decision (Layer B) — those items are shown disabled and nothing here decodes them. */
+   Packet Tracer: plain PT XML always; .pkt / .pka through the built-in codec, which is OFF until the person turns it
+   on in Settings (one-time notice). A password-protected activity is refused — its password is never read. */
 import type {Board} from '../board.ts';
 import type {MenuItem} from '../ui/Menus.tsx';
 import {importPtXml,exportPtXml,type ImportReport} from './pt/index.ts';
+import {decodePkt,encodePkt,PktError} from './pt/pkt/codec.ts';
 
 type Ctx={board:Board;replace:(b:Board,m:string)=>void;note:(m:string)=>void};
+const PKT_KEY='network-atlas-pt-files',PKT_SEEN='network-atlas-pt-files-notice';
+export const PT_NOTICE='For opening your own Packet Tracer files. Not affiliated with or endorsed by Cisco. Cisco\u00ae Packet Tracer is a trademark of Cisco Systems. Network Atlas never opens or bypasses an activity password.';
+const PKT_OFF='Packet Tracer .pkt / .pka files are encrypted. Turn on Settings \u25b8 "Enable Packet Tracer file support (.pkt/.pka)" to open and save them, or use a network exported from Packet Tracer as XML.';
+const ls=():Storage|undefined=>{try{return typeof localStorage==='undefined'?undefined:localStorage;}catch{return undefined;}};
+/** Is the .pkt/.pka codec turned on? Off by default. */
+export const ptFilesEnabled=():boolean=>ls()?.getItem(PKT_KEY)==='1';
+/** The Settings switch. Turning it on shows the notice once; a person who declines leaves it off. */
+export function setPtFilesEnabled(on:boolean):boolean{
+ const st=ls();if(!st)return false;
+ if(on&&!st.getItem(PKT_SEEN)){if(typeof confirm==='function'&&!confirm(`Enable Packet Tracer file support (.pkt/.pka)\n\n${PT_NOTICE}`))return false;st.setItem(PKT_SEEN,'1');}
+ if(on)st.setItem(PKT_KEY,'1');else st.removeItem(PKT_KEY);return ptFilesEnabled();
+}
+/** What a Settings panel needs to render the switch. */
+export const PT_FILES_SETTING={key:PKT_KEY,label:'Enable Packet Tracer file support (.pkt/.pka)',notice:PT_NOTICE,get:ptFilesEnabled,set:setPtFilesEnabled} as const;
+const pktErr=(e:unknown):string=>e instanceof PktError?e.message:`Packet Tracer file could not be read: ${(e as Error).message}`;
+const fileBase=(b:Board)=>(b.project?.site||b.project?.company||'network').replace(/[^\w.-]+/g,'-').toLowerCase();
 const PKT_TITLE='Packet Tracer .pkt / .pka files are encrypted; opening them needs a separate decoder that is not included (pending an owner decision). Export the network from Packet Tracer as XML, or use a decoded .xml file.';
 
 export function interopMenu(kind:'import'|'export',ctx:Ctx):MenuItem[]{
  if(kind==='import')return [
-  {label:'Packet Tracer XML (.xml)…',title:'Open a decoded Cisco Packet Tracer® network (XML). Devices are mapped to the closest simulated models and every config line is replayed through the CLI; a report lists what changed.',run:()=>pickFile('.xml,application/xml,text/xml',text=>{
+  {label:'Packet Tracer XML (.xml)\u2026',title:'Open a decoded Cisco Packet Tracer® network (XML). Devices are mapped to the closest simulated models and every config line is replayed through the CLI; a report lists what changed.',run:()=>pickFile('.xml,application/xml,text/xml',text=>{
    let r:ReturnType<typeof importPtXml>;try{r=importPtXml(text);}catch(e){ctx.note(`Packet Tracer import failed: ${(e as Error).message}`);return;}
    if(!r.board.devices.length){ctx.note('No devices found in that file — is it Packet Tracer XML (root PACKETTRACER5)?');return;}
    ctx.replace(r.board,r.report.banner);ctx.note(summary(r.report));showReport(r.report);})},
-  {label:'Packet Tracer file (.pkt / .pka)…',disabled:true,title:PKT_TITLE}];
+  {label:'Packet Tracer file (.pkt / .pka)…',disabled:!ptFilesEnabled(),title:ptFilesEnabled()?'Open your own Packet Tracer file. A password-protected activity is refused.':PKT_OFF,
+   run:()=>pickFile('.pkt,.pka',async(_t,bytes)=>{
+    let xml:string;try{xml=(await decodePkt(bytes)).xml;}catch(e){ctx.note(pktErr(e));return;}
+    let r:ReturnType<typeof importPtXml>;try{r=importPtXml(xml);}catch(e){ctx.note(`Packet Tracer import failed: ${(e as Error).message}`);return;}
+    if(!r.board.devices.length){ctx.note('That Packet Tracer file holds no devices.');return;}
+    ctx.replace(r.board,r.report.banner);ctx.note(summary(r.report));showReport(r.report);})}];
  return [
   {label:'Packet Tracer XML (.xml)',title:'Save this network as Packet Tracer XML: devices, links, IOS configurations and positions. Features Packet Tracer cannot represent are listed.',run:()=>{
-   const r=exportPtXml(ctx.board);download(`${(ctx.board.project?.site||ctx.board.project?.company||'network').replace(/[^\w.-]+/g,'-').toLowerCase()}.pt.xml`,r.xml,'application/xml');
+   const r=exportPtXml(ctx.board);download(`${fileBase(ctx.board)}.pt.xml`,r.xml,'application/xml');
    ctx.note(r.dropped.length?`Exported to Packet Tracer XML. Not carried over (${r.dropped.length}): ${r.dropped.slice(0,3).join('; ')}${r.dropped.length>3?' …':''}`:'Exported to Packet Tracer XML.');
    if(r.dropped.length)showList('Exported to Packet Tracer XML','Not carried over to Packet Tracer:',r.dropped);}},
-  {label:'Packet Tracer file (.pkt)',disabled:true,title:PKT_TITLE}];
+  {label:'Packet Tracer file (.pkt)',disabled:!ptFilesEnabled(),title:ptFilesEnabled()?'Save this network as a Packet Tracer file.':PKT_OFF,run:()=>{
+   const r=exportPtXml(ctx.board);
+   encodePkt(r.xml).then(bytes=>{download(`${fileBase(ctx.board)}.pkt`,bytes,'application/octet-stream');
+    ctx.note(r.dropped.length?`Exported a Packet Tracer file. Not carried over (${r.dropped.length}): ${r.dropped.slice(0,3).join('; ')}${r.dropped.length>3?' \u2026':''}`:'Exported a Packet Tracer file.');
+    if(r.dropped.length)showList('Exported to Packet Tracer','Not carried over to Packet Tracer:',r.dropped);},e=>ctx.note(pktErr(e)));}}];
 }
 
 /** One-line summary for the status note. */
@@ -29,11 +55,11 @@ export function summary(r:ImportReport):string{
  return `${r.banner}: ${r.devices.length} devices (${sub} substituted), ${r.cables.length-drop} links${drop?` (${drop} dropped)`:''}, ${ap} config lines applied${bad?` · ${bad} not simulated`:''}.`;
 }
 
-function pickFile(accept:string,onText:(t:string)=>void){
+function pickFile(accept:string,onText:(t:string,bytes:Uint8Array)=>void){
  const i=document.createElement('input');i.type='file';i.accept=accept;i.style.display='none';
- i.onchange=()=>{const f=i.files?.[0];i.remove();if(!f)return;f.text().then(onText,()=>{/* unreadable file */});};document.body.appendChild(i);i.click();
+ i.onchange=()=>{const f=i.files?.[0];i.remove();if(!f)return;f.arrayBuffer().then(ab=>{const u=new Uint8Array(ab);onText(new TextDecoder().decode(u),u);},()=>{/* unreadable file */});};document.body.appendChild(i);i.click();
 }
-function download(name:string,data:string,type:string){const u=URL.createObjectURL(new Blob([data],{type}));const a=document.createElement('a');a.href=u;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),2000);}
+function download(name:string,data:string|Uint8Array,type:string){const u=URL.createObjectURL(new Blob([data as BlobPart],{type}));const a=document.createElement('a');a.href=u;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),2000);}
 
 /* ---- report card: a plain <dialog> (text only, no HTML from the file is ever rendered) */
 function card(title:string):{dlg:HTMLDialogElement;body:HTMLElement}{
