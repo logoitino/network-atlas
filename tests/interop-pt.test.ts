@@ -201,11 +201,26 @@ test('a real-shaped save (SAVE_REF_ID links, port-level host addressing, saved-c
  assert.deepEqual(sv.aaa?.users,[{name:'admin',password:'letmein'}]);assert.deepEqual(sv.aaa?.clients,[{name:'SW1',ip:'192.168.1.2',key:'radkey'}]);
  assert.deepEqual(sv.email,{smtp:true,pop3:true,domain:'lab.test',users:[{name:'ana',password:'mail'}]});
  assert.ok(report.notes.some(n=>/SRV-1: services imported — DHCP \(1 pool: lanPool\)/.test(n)),report.notes.join('|'));
- // the imported pool is on the server and reaches the DHCP client's segment (the engine serves pools from routers
- // today, so a PC does not lease from a server yet — engine gap, not an import gap)
+ // the server's DHCP switch comes from the file, and the PC leases from the imported pool
+ assert.deepEqual((sv as {dhcp?:{enabled:boolean}}).dhcp,{enabled:true});
  const pcB=board.devices.find(x=>/PC-B/.test(x.name))!,rt2=createNetRuntime();
- assert.equal(rt2.hostAddress(board,pcB.id).mode,'dhcp');
- assert.ok(board.devices.some(x=>x.net?.dhcpPools?.some(p=>p.network==='192.168.1.0')));
+ // the server offers from the imported pool, skipping the excluded range PT's START_IP implies (.0–.99 → first offer .100).
+ // The lab's own config runs DHCP snooping with only the router uplink trusted, so — as on real IOS — the server's OFFER
+ // arriving on its untrusted access port is dropped; trusting the server port (the lab's fix) gives PC-B its lease.
+ const r0=rt2.dhcpRenew(board,pcB.id).result;
+ assert.ok(r0.events.some(e=>/DHCPOFFER 192\.168\.1\.100/.test(e.summary??'')),r0.events.map(e=>e.summary).join(' | '));
+ assert.equal(r0.ok,false);assert.match(r0.output.join(' '),/DHCP snooping: DHCPOFFER from a server arrived on untrusted port/);
+ const sw1=board.devices.find(x=>x.name==='SW1')!,srvPort=board.cables.find(c=>c.a.device===srv.id||c.b.device===srv.id)!,sp=srvPort.a.device===sw1.id?srvPort.a.port:srvPort.b.port;
+ const fixed={...board,devices:board.devices.map(d=>d.id===sw1.id?{...d,net:{...d.net,ifaces:{...d.net!.ifaces,[sp]:{...(d.net!.ifaces?.[sp]??{}),dhcpTrust:true}}}}:d)};
+ const rl=createNetRuntime().dhcpRenew(fixed,pcB.id);assert.ok(rl.result.ok,rl.result.output.join(' | '));
+ const lease=rl.board.devices.find(x=>x.id===pcB.id)!.net!.lease!;assert.equal(lease.ip,'192.168.1.100');assert.equal(lease.gateway,'192.168.1.1');assert.equal(lease.dns,'192.168.1.50');assert.equal(lease.server,'192.168.1.50');
+ // a server saved with its DHCP service off keeps the pools and stays off, through export too
+ const off=importPtXml(fx('real-shape.xml').replace('<DHCP_SERVER><ENABLED>1</ENABLED>','<DHCP_SERVER><ENABLED>0</ENABLED>'));
+ const offSrv=off.board.devices.find(x=>x.kind==='server')!;
+ assert.equal((offSrv.net!.services as {dhcp?:{enabled:boolean}}).dhcp?.enabled,false);
+ assert.equal(offSrv.net!.dhcpPools?.length,1);
+ assert.ok(off.report.notes.some(n=>/DHCP server is switched off/.test(n)));
+ assert.match(exportPtXml(off.board).xml,/<DHCP_SERVER>\s*<ENABLED>0<\/ENABLED>/);
  // services survive the trip back out to Packet Tracer
  const again=importPtXml(exportPtXml(board).xml).board.devices.find(x=>x.kind==='server')!;
  assert.deepEqual(again.net!.dhcpPools,srv.net!.dhcpPools);assert.deepEqual(again.net!.services!.email,sv.email);

@@ -15,13 +15,15 @@ const nodeOn=(n:XNode|undefined)=>Boolean(n)&&on(txt(n,'ENABLED'));
 export function readPtServices(en:XNode|undefined):{services?:Services;dhcpPools?:DhcpPool[];notes:string[]}{
  const notes:string[]=[];if(!en)return {notes};
  const svc:Services={};const pools:DhcpPool[]=[];
- // ---- DHCP: one server block per associated port, each with its pools
- for(const ap of all(kid(en,'DHCP_SERVERS'),'ASSOCIATED_PORT')){
-  const ds=kid(ap,'DHCP_SERVER');if(!nodeOn(ds))continue;
+ // ---- DHCP: one server block per associated port, each with its pools. The service's own on/off switch is kept:
+ // a lab often ships the pools with the server turned off, and that is the exercise.
+ const dhcpBlocks=all(kid(en,'DHCP_SERVERS'),'ASSOCIATED_PORT').map(ap=>kid(ap,'DHCP_SERVER')).filter((x):x is XNode=>Boolean(x));
+ for(const ds of dhcpBlocks){
   for(const p of all(kid(ds,'POOLS'),'POOL')){
    const net=ip(txt(p,'NETWORK'))||ip(txt(p,'START_IP')),mask=ip(txt(p,'MASK'));
    if(!net||!mask){notes.push(`DHCP pool "${txt(p,'NAME')||'unnamed'}" has no network and was left out.`);continue;}
    const start=ip(txt(p,'START_IP')),gw=ip(txt(p,'DEFAULT_ROUTER')),dns=ip(txt(p,'DNS_SERVER'));
+   if(!nodeOn(ds)&&!ip(txt(p,'NETWORK')))continue;// an untouched default pool on a disabled server: nothing to import
    pools.push({name:txt(p,'NAME')||`pool${pools.length+1}`,network:net,mask,...(gw?{gateway:gw}:{}),...(dns?{dns}:{}),
     // PT gives a first address and a user count; our pools exclude everything before that first address
     ...(start&&start!==net?{excluded:[`${net} ${prev(start)}`]}:{})});
@@ -57,6 +59,7 @@ export function readPtServices(en:XNode|undefined):{services?:Services;dhcpPools
  if(em){const smtp=on(txt(em,'SMTP_ENABLED')),pop3=on(txt(em,'POP3_ENABLED'));
   const users=all(em,'USER').map(u=>({name:txt(u,'USERNAME')||txt(u,'NAME'),password:txt(u,'PASSWORD')})).filter(u=>u.name);
   if(smtp||pop3||users.length)svc.email={smtp,pop3,domain:txt(em,'SMTP_DOMAIN')||txt(em,'DOMAIN'),users};}
+ if(dhcpBlocks.length&&pools.length){const en0=dhcpBlocks.some(nodeOn);(svc as {dhcp?:{enabled:boolean}}).dhcp={enabled:en0};if(!en0)notes.push('DHCP server is switched off in the file — the pools are imported, the service stays off.');}
  const any=Object.keys(svc).length>0;
  return {...(any?{services:svc}:{}),...(pools.length?{dhcpPools:pools}:{}),notes};
 }
@@ -69,8 +72,9 @@ export function writePtServices(net:NetConfig|undefined,port='FastEthernet0'):{n
  const s=net?.services,pools=net?.dhcpPools??[],dropped:string[]=[];if(!s&&!pools.length)return {nodes:[],dropped};
  const flag=(name:string,v:boolean,extra:XNode[]=[])=>mk(name,{children:[mk('ENABLED',{text:v?'1':'0'}),...extra]});
  const nodes:XNode[]=[];
+ const dhcpOn=(s as {dhcp?:{enabled?:boolean}}|undefined)?.dhcp?.enabled!==false;
  if(pools.length)nodes.push(mk('DHCP_SERVERS',{children:[mk('ASSOCIATED_PORTS',{children:[mk('ASSOCIATED_PORT',{children:[mk('NAME',{text:port}),
-  mk('DHCP_SERVER',{children:[mk('ENABLED',{text:'1'}),mk('POOLS',{children:pools.map(p=>mk('POOL',{children:[mk('NAME',{text:p.name}),mk('NETWORK',{text:p.network}),mk('MASK',{text:p.mask}),
+  mk('DHCP_SERVER',{children:[mk('ENABLED',{text:dhcpOn?'1':'0'}),mk('POOLS',{children:pools.map(p=>mk('POOL',{children:[mk('NAME',{text:p.name}),mk('NETWORK',{text:p.network}),mk('MASK',{text:p.mask}),
    mk('DEFAULT_ROUTER',{text:p.gateway??'0.0.0.0'}),mk('START_IP',{text:startOf(p)}),mk('DNS_SERVER',{text:p.dns??'0.0.0.0'}),mk('MAX_USERS',{text:'512'}),mk('DOMAIN_NAME',{text:''}),mk('LEASE_TIME',{text:'86400000'})]}))})]})]})]})]}));
  if(s?.dns)nodes.push(flag('DNS_SERVER',s.dns.enabled,[mk('NAMESERVER-DATABASE',{children:s.dns.records.map(r=>mk('RECORD',{children:[mk('NAME',{text:r.name}),mk('TYPE',{text:r.type}),mk('ADDRESS',{text:r.value})]}))})]));
  if(s?.http){nodes.push(flag('HTTP_SERVER',s.http.enabled,[mk('USERNAME',{text:''}),mk('PASSWORD',{text:''})]));if(s.http.https)nodes.push(mk('HTTPS_SERVER',{children:[mk('HTTPSENABLED',{text:'1'})]}));}
@@ -93,7 +97,8 @@ function next(a:string):string{const q=a.split('.').map(Number);if(q.length!==4|
 
 /** Service names, for the import report. */
 export const serviceSummary=(s:Services|undefined,pools:DhcpPool[]=[]):string[]=>{
- const out:string[]=[];if(pools.length)out.push(`DHCP (${pools.length} pool${pools.length===1?'':'s'}: ${pools.map(p=>p.name).join(', ')})`);
+ const out:string[]=[];const dh=(s as {dhcp?:{enabled?:boolean}}|undefined)?.dhcp;
+ if(pools.length)out.push(`DHCP${dh?.enabled===false?' (switched off)':''} (${pools.length} pool${pools.length===1?'':'s'}: ${pools.map(p=>p.name).join(', ')})`);
  if(s?.dns?.enabled)out.push(`DNS (${s.dns.records.length} record${s.dns.records.length===1?'':'s'})`);
  if(s?.http?.enabled)out.push(s.http.https?'HTTP + HTTPS':'HTTP');
  if(s?.ftp?.enabled)out.push('FTP');if(s?.tftp?.enabled)out.push('TFTP');

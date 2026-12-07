@@ -20,7 +20,7 @@ type Tg=(k:Key,checked:boolean,set:(v:boolean)=>void,label?:string)=>ReactNode;
 export function serverListening(d:Device):{key:Key;ports:string}[]{
  const s=d.net?.services??{},out:{key:Key;ports:string}[]=[];
  if(s.http?s.http.enabled:true)out.push({key:'http',ports:`TCP 80${(s.http?s.http.enabled&&s.http.https:true)?' · 443':''}`});
- if((d.net?.dhcpPools??[]).length)out.push({key:'dhcp',ports:'UDP 67'});
+ if((d.net?.dhcpPools??[]).length&&(s as {dhcp?:{enabled?:boolean}}).dhcp?.enabled!==false)out.push({key:'dhcp',ports:'UDP 67'}); // engine: pools serve unless services.dhcp.enabled === false
  if(s.dns?.enabled)out.push({key:'dns',ports:'UDP 53'});
  if(s.tftp?.enabled)out.push({key:'tftp',ports:'UDP 69'});
  if(s.ftp?.enabled)out.push({key:'ftp',ports:'TCP 21'});
@@ -42,7 +42,7 @@ export function ServerServices({board,device,rt,apply,note}:{board:Board;device:
   <div className="srv-pane">
    {!up&&<p className="svc-hint svc-warn">{deviceOnline(device)?`${device.name} has no IP address yet — set one on the Desktop › IP Configuration first; services only answer on an address.`:`${device.name} is powered off.`}</p>}
    {cur==='http'&&<HttpPane svc={svc} setSvc={setSvc} tg={tg}/>}
-   {cur==='dhcp'&&<DhcpPane net={net} apply={apply} note={note} up={Boolean(on('dhcp'))}/>}
+   {cur==='dhcp'&&<DhcpPane net={net} apply={apply} note={note} up={Boolean(on('dhcp'))} tg={tg} svc={svc}/>}
    {cur==='dns'&&<DnsPane svc={svc} setSvc={setSvc} note={note} tg={tg}/>}
    {cur==='tftp'&&<><h4>TFTP</h4><p className="svc-hint">Trivial FTP (UDP 69): no login — used to copy IOS images and configs (<code>copy running-config tftp:</code>). Files are shared with FTP.</p>
     {tg('tftp',Boolean(svc.tftp?.enabled),v=>setSvc({...svc,tftp:{enabled:v}},v?'TFTP on':'TFTP off'))}<FileList net={net} apply={apply}/></>}
@@ -63,10 +63,12 @@ function HttpPane({svc,setSvc,tg}:{svc:Svc;setSvc:SetSvc;tg:Tg}){
   <label className="srv-toggle"><input type="checkbox" role="switch" aria-checked={Boolean(h.https)} checked={Boolean(h.https)} disabled={!h.enabled} onChange={e=>setSvc({...svc,http:{...h,https:e.target.checked}},e.target.checked?'HTTPS on':'HTTPS off')}/>HTTPS</label>
   <label className="cfg-field"><span>Page title</span><input defaultValue={h.title??''} placeholder="Welcome" onBlur={e=>setSvc({...svc,http:{...h,title:e.target.value.trim()||undefined}},'web page title')}/></label></>;
 }
-function DhcpPane({net,apply,note,up}:{net:NetConfig;apply:(n:NetConfig,c:string[])=>void;note:(m:string)=>void;up:boolean}){
+function DhcpPane({net,apply,note,up,tg,svc}:{net:NetConfig;apply:(n:NetConfig,c:string[])=>void;note:(m:string)=>void;up:boolean;tg:Tg;svc:Svc}){
+ const en=(svc as {dhcp?:{enabled?:boolean}}).dhcp?.enabled!==false;
  const pools=net.dhcpPools??[];const [p,setP]=useState<DhcpPool>({name:'',network:'',mask:'255.255.255.0',gateway:'',dns:''});
  const bad=p.name&&!/^[\w-]{1,32}$/.test(p.name)?'name: letters, digits, - or _':p.network&&!okIp(p.network)?'network is not an IPv4 address':!okMask(p.mask)?'mask is not valid':p.gateway&&!okIp(p.gateway)?'gateway is not an IPv4 address':p.dns&&!okIp(p.dns)?'DNS is not an IPv4 address':'';
- return <><h4>DHCP</h4><p className="svc-hint">Pools hand out addresses. A server answers clients on its own subnet, or relayed ones (<code>ip helper-address</code> on the router) whose gateway address falls in a pool. {up?'':'Add a pool to start the service.'}</p>
+ return <><h4>DHCP</h4><p className="svc-hint">Pools hand out addresses. A server answers clients on its own subnet, or relayed ones (<code>ip helper-address</code> on the router) whose gateway address falls in a pool. {up||!en?'':'Add a pool to start the service.'}</p>
+  {tg('dhcp',en,v=>apply({...net,services:{...svc,dhcp:{enabled:v}} as NetConfig['services']},[v?'DHCP service on':'DHCP service off']))}
   <div className="cfg-grid3"><label><span>Pool name</span><input value={p.name} onChange={e=>setP({...p,name:e.target.value})} placeholder="LAN20"/></label><label><span>Network</span><input value={p.network} onChange={e=>setP({...p,network:e.target.value})} placeholder="10.0.20.0"/></label><label><span>Mask</span><input value={p.mask} onChange={e=>setP({...p,mask:e.target.value})}/></label>
    <label><span>Default gateway</span><input value={p.gateway??''} onChange={e=>setP({...p,gateway:e.target.value})} placeholder="10.0.20.1"/></label><label><span>DNS server</span><input value={p.dns??''} onChange={e=>setP({...p,dns:e.target.value})}/></label></div>
   {bad&&<p className="svc-hint svc-warn" role="alert">{bad}</p>}

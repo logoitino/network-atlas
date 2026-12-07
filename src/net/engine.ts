@@ -509,7 +509,7 @@ export function createNetRuntime():NetRuntimeX{
   for(const x of b.devices){if(x.id!==d.id&&x.net?.lease?.ip)used.add(x.net.lease.ip);if(x.net?.host?.ip)used.add(x.net.host.ip);for(const f of Object.values(x.net?.ifaces??{})){if(f.ip)used.add(f.ip);for(const s of Object.values(f.sub??{}))used.add(s.ip);}for(const s of Object.values(x.net?.svis??{}))if(s.ip)used.add(s.ip);}
   if(p.gateway)used.add(p.gateway);
   // IOS keeps `ip dhcp excluded-address` globally: it applies to every pool, including pools created later
-  const excl=(ip:string)=>[...(p.excluded??[]),...(off.server.net?.dhcpExcluded??[])].some(e=>{const [a,z]=e.split('-').map(s=>s.trim());if(!isIp(a))return false;return z&&isIp(z)?ip2n(ip)>=ip2n(a)&&ip2n(ip)<=ip2n(z):ip===a;});
+  const excl=(ip:string)=>[...(p.excluded??[]),...(off.server.net?.dhcpExcluded??[])].some(e=>{const [a,z]=e.trim().split(/\s*-\s*|\s+/); /* 'A-B' or IOS-style 'A B' (ip dhcp excluded-address A B) */if(!isIp(a))return false;return z&&isIp(z)?ip2n(ip)>=ip2n(a)&&ip2n(ip)<=ip2n(z):ip===a;});
   const base=ip2n(netOf(p.network,p.mask)),bc=ip2n(broadcastOf(p.network,p.mask));
   const prev=d.net?.lease?.ip;let ip:string|undefined=prev&&sameNet(prev,p.network,p.mask)&&!used.has(prev)&&!excl(prev)?prev:undefined;
   for(let n=base+1;!ip&&n<bc&&n-base<70000;n++){const s=n2ip(n);if(!used.has(s)&&!excl(s))ip=s;}
