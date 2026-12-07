@@ -8,6 +8,7 @@
 import type {Device} from '../board.ts';
 import type {Ip6If,Ip6AclRule,Host6Cfg,SimEvent} from './types.ts';
 import {deliver,isHostDev,isRouterDev,shortIf,type Ctx,type L3If,type Rec,type MacStore} from './topology.ts';
+import {macFor} from '../portTelemetry.ts';
 import {runRip,runEigrp,eigrpIfDefaults,type DvSpeaker,type DvAdj,type DvIface,type Family} from './dv.ts';
 
 // ------------------------------------------------------------------ address arithmetic
@@ -55,7 +56,8 @@ function build(c:Ctx):V6Model{
    const typedLl=cf?.addresses?.find(a=>a.linkLocal);const ll=i.kind==='loop'&&!typedLl?undefined:typedLl?v6norm(typedLl.addr):i.mac?withIid('fe80::',eui64(i.mac)):undefined;
    if(ll)addrs.push({addr:ll,len:64,scope:'link-local',origin:typedLl?'manual':'link-local',state:'PREFERRED'});
    if(isHostDev(i.dev)){const h=host6Of(i.dev);if(h.mode==='static'&&isV6(h.addr))addrs.push({addr:v6norm(h.addr),len:h.len??64,scope:scopeOf(h.addr),origin:'manual',state:'PREFERRED'});}
-   for(const a of cf?.addresses??[]){if(a.linkLocal||!isV6(a.addr))continue;const ad=a.eui64&&i.mac?withIid(v6net(a.addr,64),eui64(i.mac)):v6norm(a.addr);addrs.push({addr:ad,len:a.len,scope:scopeOf(ad),origin:a.eui64?'eui64':'manual',state:'PREFERRED'});}
+   const hwMac=i.mac||macFor(i.dev.id,'base'); /* loopbacks / tunnels take the router's base MAC for EUI-64 (IOS) */
+   for(const a of cf?.addresses??[]){if(a.linkLocal||!isV6(a.addr))continue;const ad=a.eui64?withIid(v6net(a.addr,64),eui64(hwMac)):v6norm(a.addr);addrs.push({addr:ad,len:a.len,scope:scopeOf(ad),origin:a.eui64?'eui64':'manual',state:'PREFERRED'});}
    const v:V6If={key:i.key,l3:i,dev:i.dev,name:i.name,up:i.up,cfg:cf,addrs,ll,segment:[]};out.push(v);byKey.set(i.key,v);}
   ifs.set(id,out);}
  // link segments: which IPv6 interfaces hear each other's all-nodes multicast over layer 2
@@ -194,7 +196,11 @@ export function ping6(c:Ctx,mac:MacStore|null,rec:Rec|null,nd:Nd6Cache,fromId:st
  const dst=v6norm(target);
  if(dst==='::1'){for(let s=0;s<count;s++)replies.push({seq:s,from:'::1',type:'echo-reply'});return {replies,events:events(),output:[`Reply from ::1: time<1ms`]};}
  const mine=m.ifs.get(fromId)??[];if(!mine.length)return {replies,events:events(),output:[`% IPv6 is not enabled on ${d.name}`]};
- const srcIf=mine.find(v=>v.up)??mine[0];const g=isLinkLocal(dst)?srcIf.ll:srcIf.addrs.find(a=>a.scope!=='link-local'&&a.state==='PREFERRED')?.addr??(mine.flatMap(v=>v.addrs).find(a=>a.scope!=='link-local'&&a.state==='PREFERRED')?.addr);
+ // source address selection (RFC 6724, IOS): the egress interface's global address for the route to the destination
+ const rt0=isLinkLocal(dst)?undefined:lookup(m,fromId,dst)[0];const viaNh=rt0?.nextHop&&!rt0.iface?lookup(m,fromId,rt0.nextHop).find(x=>x.code==='C'):undefined;
+ const egName=rt0?.iface??viaNh?.iface;const srcIf=(egName?mine.find(v=>v.name===egName):undefined)??mine.find(v=>v.up&&v.l3.kind!=='loop')??mine[0];
+ const glob=(v:V6If)=>v.addrs.find(a=>a.scope!=='link-local'&&a.state==='PREFERRED')?.addr;
+ const g=isLinkLocal(dst)?srcIf.ll:glob(srcIf)??mine.filter(v=>v.l3.kind!=='loop').map(glob).find(Boolean)??mine.map(glob).find(Boolean);
  const src=g??srcIf.ll??'::';if(ownsAddr(m,fromId,dst)){for(let s=0;s<count;s++)replies.push({seq:s,from:dst,type:'echo-reply'});return {replies,events:events(),output:[`Reply from ${dst}: time<1ms`]};}
  const hl=opts.hopLimit??(d.kind==='workstation'?128:64);
  for(let s=0;s<count;s++){const f=walk(c,m,mac,rec,nd,fromId,src,dst,hl,'echo-request');
