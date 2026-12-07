@@ -21,7 +21,7 @@ export function serverListening(d:Device):{key:Key;ports:string}[]{
  const s=d.net?.services??{},out:{key:Key;ports:string}[]=[];
  if(s.http?s.http.enabled:true)out.push({key:'http',ports:`TCP 80${(s.http?s.http.enabled&&s.http.https:true)?' · 443':''}`});
  if((d.net?.dhcpPools??[]).length&&(s as {dhcp?:{enabled?:boolean}}).dhcp?.enabled!==false)out.push({key:'dhcp',ports:'UDP 67'}); // engine: pools serve unless services.dhcp.enabled === false
- if((d.net?.ipv6DhcpPools??[]).length)out.push({key:'dhcp6',ports:'UDP 547 (relayed)'});
+ if((d.net?.ipv6DhcpPools??[]).length&&(s as {dhcpv6?:{enabled?:boolean}}).dhcpv6?.enabled!==false)out.push({key:'dhcp6',ports:'UDP 547'}); // engine: pools serve unless services.dhcpv6.enabled === false
  if(s.dns?.enabled)out.push({key:'dns',ports:'UDP 53'});
  if(s.tftp?.enabled)out.push({key:'tftp',ports:'UDP 69'});
  if(s.ftp?.enabled)out.push({key:'ftp',ports:'TCP 21'});
@@ -44,7 +44,7 @@ export function ServerServices({board,device,rt,apply,note}:{board:Board;device:
    {!up&&<p className="svc-hint svc-warn">{deviceOnline(device)?`${device.name} has no IP address yet — set one on the Desktop › IP Configuration first; services only answer on an address.`:`${device.name} is powered off.`}</p>}
    {cur==='http'&&<HttpPane svc={svc} setSvc={setSvc} tg={tg}/>}
    {cur==='dhcp'&&<DhcpPane net={net} apply={apply} note={note} up={Boolean(on('dhcp'))} tg={tg} svc={svc}/>}
-   {cur==='dhcp6'&&<Dhcp6Pane net={net} apply={apply} note={note}/>}
+   {cur==='dhcp6'&&<Dhcp6Pane net={net} apply={apply} note={note} tg={tg} svc={svc}/>}
    {cur==='dns'&&<DnsPane svc={svc} setSvc={setSvc} note={note} tg={tg}/>}
    {cur==='tftp'&&<><h4>TFTP</h4><p className="svc-hint">Trivial FTP (UDP 69): no login — used to copy IOS images and configs (<code>copy running-config tftp:</code>). Files are shared with FTP.</p>
     {tg('tftp',Boolean(svc.tftp?.enabled),v=>setSvc({...svc,tftp:{enabled:v}},v?'TFTP on':'TFTP off'))}<FileList net={net} apply={apply}/></>}
@@ -79,12 +79,14 @@ function DhcpPane({net,apply,note,up,tg,svc}:{net:NetConfig;apply:(n:NetConfig,c
 }
 /** DHCPv6 pools on a server: the engine serves them to requests relayed to the server's IPv6 address
     (`ipv6 dhcp relay destination <server>` on the router interface); same-link clients need a router acting as server. */
-function Dhcp6Pane({net,apply,note}:{net:NetConfig;apply:(n:NetConfig,c:string[])=>void;note:(m:string)=>void}){
+function Dhcp6Pane({net,apply,note,tg,svc}:{net:NetConfig;apply:(n:NetConfig,c:string[])=>void;note:(m:string)=>void;tg:Tg;svc:Svc}){
+ const en=(svc as {dhcpv6?:{enabled?:boolean}}).dhcpv6?.enabled!==false;
  type P6=NonNullable<NetConfig['ipv6DhcpPools']>[number];const pools:P6[]=net.ipv6DhcpPools??[];
  const [f,setF]=useState({name:'',prefix:'',len:'64',dns:'',domain:''});
  const v6=(x:string)=>/^[0-9a-f:]+$/i.test(x)&&x.includes(':')&&x.split('::').length<=2;
  const bad=f.name&&!/^[\w-]{1,32}$/.test(f.name)?'name: letters, digits, - or _':f.prefix&&!v6(f.prefix)?'prefix is not an IPv6 address (e.g. 2001:db8:20::)':f.len&&!(Number(f.len)>=1&&Number(f.len)<=128)?'prefix length is 1–128':f.dns&&!f.dns.split(/[ ,]+/).filter(Boolean).every(v6)?'DNS: IPv6 addresses':f.domain&&!okName(f.domain)?'domain: letters, digits, dots and dashes':'';
- return <><h4>DHCPv6</h4><p className="svc-hint">Stateful pools (with an address prefix) hand out addresses; stateless pools (no prefix) only give DNS and domain — clients take their address by SLAAC. The server answers requests the router relays to its IPv6 address (<code>ipv6 dhcp relay destination &lt;server&gt;</code>); clients on the same link need a router acting as DHCPv6 server.</p>
+ return <><h4>DHCPv6</h4><p className="svc-hint">Stateful pools (with an address prefix) hand out addresses; stateless pools (no prefix) only give DNS and domain. Clients ask when the router's RA sets the M flag (address + DNS) or the O flag (DNS only); the server answers on its own link and requests relayed to its IPv6 address.</p>
+  {tg('dhcp6',en,v=>apply({...net,services:{...svc,dhcpv6:{enabled:v}} as NetConfig['services']},[v?'DHCPv6 service on':'DHCPv6 service off']))}
   <div className="cfg-grid3"><label><span>Pool name</span><input value={f.name} onChange={e=>setF({...f,name:e.target.value})} placeholder="V6-LAN20"/></label><label><span>Address prefix (stateful; empty = stateless)</span><input value={f.prefix} onChange={e=>setF({...f,prefix:e.target.value})} placeholder="2001:db8:20::"/></label><label><span>Prefix length</span><input value={f.len} onChange={e=>setF({...f,len:e.target.value})}/></label>
    <label><span>DNS (IPv6, comma)</span><input value={f.dns} onChange={e=>setF({...f,dns:e.target.value})} placeholder="2001:db8::53"/></label><label><span>Domain</span><input value={f.domain} onChange={e=>setF({...f,domain:e.target.value})} placeholder="lab.local"/></label></div>
   {bad&&<p className="svc-hint svc-warn" role="alert">{bad}</p>}
