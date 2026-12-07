@@ -1,6 +1,11 @@
-# Network Atlas v33 · Polished so anyone can learn: clearer guides, real Wi-Fi joining, honest badges, consistent UI, mobile
+# Network Atlas v33.1 · Consolidated latest build (v33 + cleanup of unused source)
 
 Offline TypeScript / React / Three.js networking practice. The Network Builder and Data Center share a locally saved lab; the separate Guided Exercises still teach uplink and VLAN fault repair. No real device, vendor OS, or production network is contacted.
+
+## v33.1 — consolidation
+
+- One current build: everything from earlier versions is included in this build; older Drive builds were removed.
+- Removed source files the app and tests no longer use: `cableLayout.ts`, `cableRouting.ts`, `ui/rtStub.ts`, the `path/demo.tsx`, `world/demo.tsx` and `dc/preview/` dev previews, and `net/faultTargets.ts` (superseded by `faults.ts`). Its single-PSU rule moved into `faults.ts`, so "PSU failure" is only offered on single-PSU devices.
 
 ## v33 — what's new (polish; no new devices or features)
 

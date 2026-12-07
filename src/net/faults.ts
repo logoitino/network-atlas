@@ -5,6 +5,7 @@
 import type {Board,Cable,Device} from '../board.ts';
 import {flavorOf} from '../cli/common.ts';
 import {realPortName} from '../references.ts';
+import {psuBays} from '../hardware.ts';
 
 export type FaultTarget={device?:string;port?:string;cable?:string;rack?:string};
 export type ActiveFault={/** Failure-lab "mystery" mode: doctor/advisor show symptoms only until revealed */hidden?:boolean;id:string;cause:Cause;target:FaultTarget;snap:{devices:Record<string,Device|null>;cables:Record<string,Cable|null>}};
@@ -257,7 +258,7 @@ export function applicable(b:Board,cause:Cause,t:FaultTarget):boolean{
   case 'wifi-interference':return (d.kind==='ap'||d.kind==='router')&&ssidsOf(d);
   case 'dns-misconfig':case 'ntp-drift':return (d.kind==='workstation'||d.kind==='server')&&nbrs(b,d.id).length>0;
   case 'poe-overload':return d.kind==='switch'&&nbrs(b,d.id).some(n=>poweredKinds.has(n.kind));
-  case 'psu-loss':return d.kind!=='workstation'&&d.kind!=='phone';
+  case 'psu-loss':if(d.kind==='phone')return false;try{return psuBays(d).length===1;}catch{return false;}
   case 'thermal':return NETK.has(d.kind)||d.kind==='server';
   default:return true;}}
 
