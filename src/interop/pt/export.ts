@@ -8,6 +8,7 @@ import {FEATURES} from '../../features.ts';
 import {writePt,type PtDevice,type PtFile,type PtLink} from './schema.ts';
 import {ptModelFor,ptPortName,hostPort} from './models.ts';
 import {ptCableFor} from './cables.ts';
+import {writePtServices} from './services.ts';
 import {PT_SCALE} from './import.ts';
 
 export type ExportResult={xml:string;dropped:string[]};
@@ -40,7 +41,9 @@ export function exportPtXml(b:Board,o:{version?:string;activity?:boolean}={}):Ex
   const host=isHost&&hm?{...(hm.mode==='static'&&h?.ip?{ip:h.ip,mask:h.mask??'255.255.255.0',...(hm.gateway?{gateway:hm.gateway}:{}),...(hm.dns?{dns:hm.dns}:{})}:{}),...(hm.mode==='dhcp'?{dhcp:true}:{})}:undefined;
   const used=b.cables.flatMap(c=>c.a.device===d.id?[c.a.port]:c.b.device===d.id?[c.b.port]:[]);
   const ports=isHost?[{name:ptPortName(d,hostPort(d)??'Cu1'),type:'eCopperFastEthernet'}]:[...new Set(used)].sort().map(p=>({name:ptPortName(d,p),type:/^Fo/.test(p)?'eFiberGigabitEthernet':'eCopperGigabitEthernet'}));
-  out.push({type:pm.type,model:pm.model,...(d.reference??d.modelKey?{atlasModel:String(d.reference??d.modelKey)}:{}),name:d.name,x:Math.round(d.x/PT_SCALE*100)/100,y:Math.round(d.y/PT_SCALE*100)/100,ports,running,startup:saved?running:[],...(host?{host}:{})});
+  const sv=d.net?.services||d.net?.dhcpPools?.length?{...(d.net.services?{services:d.net.services}:{}),...(d.net.dhcpPools?.length?{dhcpPools:d.net.dhcpPools}:{})}:undefined;
+  if(sv)dropped.push(...writePtServices(d.net).dropped.map(x=>`${d.name}: ${x}`));
+  out.push({...(sv??{}),type:pm.type,model:pm.model,...(d.reference??d.modelKey?{atlasModel:String(d.reference??d.modelKey)}:{}),name:d.name,x:Math.round(d.x/PT_SCALE*100)/100,y:Math.round(d.y/PT_SCALE*100)/100,ports,running,startup:saved?running:[],...(host?{host}:{})});
  }
  const links:PtLink[]=[];
  // passive patch panels / fibre enclosures have no PT equivalent: a run a → panel → … → panel → z becomes one link a ⇄ z

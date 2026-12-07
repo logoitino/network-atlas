@@ -96,3 +96,12 @@ test('console AAA: line con 0 login authentication / default list → Username/P
  let b2=cli(board([dev('router','r','R1','c8300-2n2s-4t2x')]),'r',['configure terminal','aaa new-model','end'],rt).b;assert.equal(consoleStartCli(b2.devices[0]).confirm,undefined);
  b2=cli(b2,'r',['configure terminal','aaa authentication login default local','end'],rt).b;assert.equal(consoleStartCli(b2.devices[0]).confirm,'conuser');
 });
+
+test('DAI rate limit: ip arp inspection limit rate N / none per port → arpRateLimit, running-config, show ip arp inspection interfaces; dhcp snooping limit rate too',()=>{
+ const rt=newRt();let b=board([dev('switch','s','SW','c9300-48p')]);
+ const r=cli(b,'s',['configure terminal','interface Gi1/0/1','ip arp inspection limit rate 25','ip dhcp snooping limit rate 10','exit','interface Gi1/0/48','ip arp inspection trust','ip arp inspection limit none','exit','interface Gi1/0/2','ip arp inspection limit rate 5000','end'],rt);
+ assert.match(r.out,/ip arp inspection limit rate 5000\n\s*\^\n% Invalid input/);b=r.b;const n=b.devices[0].net as any;
+ assert.deepEqual([n.ifaces.Cu1.arpRateLimit,n.ifaces.Cu1.dhcpRateLimit,n.ifaces.Cu48.arpRateLimit],[25,10,'none']);
+ const rc=runningConfig(b.devices[0]);assert.match(rc,/ ip dhcp snooping limit rate 10\n ip arp inspection limit rate 25/);assert.match(rc,/ ip arp inspection trust\n ip arp inspection limit none/);
+ const sh=show(b,'s','show ip arp inspection interfaces',rt);assert.match(sh,/Gi1\/0\/1\s+Untrusted\s+25\s+1/);assert.match(sh,/Gi1\/0\/48\s+Trusted\s+None\s+N\/A/);assert.match(sh,/Gi1\/0\/2\s+Untrusted\s+15\s+1/);
+});

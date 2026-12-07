@@ -14,6 +14,7 @@ import {notSimulatedMessage} from '../../features.ts';
 import {readPt,type PtFile} from './schema.ts';
 import {mapPtModel,portForPt,type ModelMatch} from './models.ts';
 import {mapPtCable} from './cables.ts';
+import {serviceSummary} from './services.ts';
 
 export type ImportReport={
  source:{format:'packet-tracer-xml';version:string;activity:boolean};
@@ -34,6 +35,7 @@ const BENIGN=/LICENSE-4|% Note: |% use 'write|% The key modulus|% Generating|%LI
 /** Lines of a saved IOS config that are banners of the file, not commands. */
 const SKIP=/^(!.*|end|Building configuration.*|Current configuration.*|version \S+|boot-start-marker|boot-end-marker|exit)$/;
 /** Platform boilerplate every saved IOS config carries: counted as "not needed here", never reported as a gap. */
+const VLAN1_EMPTY=/^interface Vlan1$/i;
 const BOILER=/^(no )?(service timestamps|service password-encryption|ip cef|ipv6 cef|license udi|license boot|memory-size|ip classless|ip domain-lookup|ip domain lookup|spanning-tree extend|crypto pki|certificate |quit$|line aux|scheduler|process cpu|archive$|platform |diagnostic |hw-module|voice-card|multilink|redundancy$|mode none|cts |call-home|banner |^\s)/i;
 
 /** Serial links need the NIM-2T (2 × smart-serial) in a C8300: installed on import when a PT serial link lands on it. */
@@ -55,10 +57,13 @@ export function importPt(f:PtFile):{board:Board;report:ImportReport}{
   const isHost=['workstation','server','phone'].includes(m.kind);
   const host=isHost?(d.host?.ip?{host:{mode:'static' as const,ip:d.host.ip,mask:d.host.mask??'255.255.255.0',...(d.host.gateway?{gateway:d.host.gateway}:{}),...(d.host.dns?{dns:d.host.dns}:{})}}:{host:{mode:'dhcp' as const}}):undefined;
   if(isHost&&!d.host?.ip&&!d.host?.dhcp)notes.push(`${d.name}: no address was saved in the file — set up as a DHCP client.`);
-  const id=k.add(m.kind,d.name,x,y,{...(m.reference?{reference:m.reference}:m.modelKey?{modelKey:m.modelKey}:{}),...(host?{net:host}:{})});
+  const svc=d.services||d.dhcpPools?{...(d.services?{services:d.services}:{}),...(d.dhcpPools?{dhcpPools:d.dhcpPools}:{})}:undefined;
+  const id=k.add(m.kind,d.name,x,y,{...(m.reference?{reference:m.reference}:m.modelKey?{modelKey:m.modelKey}:{}),...(host||svc?{net:{...host,...svc}}:{})});
   const dv=k.d(id);dv.x=x;dv.y=y; // keep scaled PT coordinates exactly (round-trip)
   idOf.set(d.name,id);if(d.ref)idOf.set(d.ref,id);ptOf.set(id,d);
   report.devices.push({name:d.name,ptType:d.type,ptModel:d.model,model:m.label,match:m.match,...(m.note?{note:m.note}:{})});
+  const sum=serviceSummary(d.services,d.dhcpPools??[]);if(sum.length)notes.push(`${d.name}: services imported — ${sum.join(', ')}.`);
+  for(const n of d.serviceNotes??[])notes.push(`${d.name}: ${n}`);
   if(m.match!=='exact')notes.push(`${d.name}: ${d.model||d.type} → ${m.label}${m.match==='unsupported'?' (no equivalent)':''}.`);
  }
  if(report.positions.clamped)notes.push(`${report.positions.clamped} device position(s) were outside the map and were moved to its edge.`);
@@ -120,6 +125,9 @@ function renameMap(d:Device,cfg:string[],pm:Map<string,string>):Map<string,strin
 /** Replay saved-config lines at the device console; sub-mode lines keep their indentation, global lines return to
     (config) first. Interface names are rewritten onto the ports the links were placed on. */
 function replay(b0:Board,d0:Device,cfg:string[],pm:Map<string,string>):{board:Board;applied:number;skipped:number;bad:{line:string;reason:string}[]}{
+ // a router's `interface Vlan1` holding only `no ip address` / `shutdown` is the platform's default block, not config
+ const v1=cfg.findIndex(l=>VLAN1_EMPTY.test(l.trim()));
+ const emptyVlan1=d0.kind!=='switch'&&v1>=0&&cfg.slice(v1+1).filter(l=>/^\s/.test(l)).every(()=>true)&&cfg.slice(v1+1,v1+4).filter(l=>/^\s/.test(l)).every(l=>/^\s*(no ip address|shutdown|duplex|speed)\s*$/i.test(l));
  let b=b0,ss=consoleStartCli(d0);const bad:{line:string;reason:string}[]=[];let applied=0,skipped=0;let enableSecret:string|undefined;let blocked:{line:string;reason:string}|undefined;
  const send=(l:string)=>{const r=runLiveCli(b,d0.id,ss,l);b=r.board;ss=r.session;return r.output;};
  const dev=()=>b.devices.find(x=>x.id===d0.id)!;
@@ -133,10 +141,10 @@ function replay(b0:Board,d0:Device,cfg:string[],pm:Map<string,string>):{board:Bo
   if(/^hostname /.test(line)&&line.slice(9).trim()===dev().name.replace(/\s+/g,'-')){applied++;continue;}
   if(!/^\s/.test(line)&&String(ss.mode)!=='config'){for(let i=0;i<3&&String(ss.mode)!=='config';i++)send('exit');}
   // lines inside a refused block (the sub-commands of `interface Serial0/0/0`, `router eigrp 10` …) share its reason
-  if(/^\s/.test(line)&&blocked){bad.push({line:raw,reason:`inside "${blocked.line.trim()}" — ${blocked.reason}`});continue;}
+  if(/^\s/.test(line)&&blocked){if(blocked.reason==='BOILERPLATE'){skipped++;continue;}bad.push({line:raw,reason:`inside "${blocked.line.trim()}" — ${blocked.reason}`});continue;}
   if(!/^\s/.test(line))blocked=undefined;
   const out=send(line);const m=line.match(/^enable secret (?:\d+ )?(\S+)$/);if(m)enableSecret=m[1];
-  if(ERR.test(out)&&!BENIGN.test(out)&&BOILER.test(line.trim())){skipped++;continue;}
+  if(ERR.test(out)&&!BENIGN.test(out)&&(BOILER.test(line.trim())||(VLAN1_EMPTY.test(line.trim())&&emptyVlan1))){skipped++;if(VLAN1_EMPTY.test(line.trim()))blocked={line:raw,reason:'BOILERPLATE'};continue;}
   if(ERR.test(out)&&!BENIGN.test(out)){const why=notSimulatedMessage(line)?.replace(/^% /,'')??(out.split('\n').map(s=>s.trim()).find(s=>/^%/.test(s)&&!/Invalid input detected/.test(s))?.replace(/^% /,'')??'not supported by the simulated CLI');bad.push({line:raw,reason:why});if(!/^\s/.test(line))blocked={line:raw,reason:why};}
   else applied++;
  }

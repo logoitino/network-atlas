@@ -178,9 +178,9 @@ test('a real-shaped save (SAVE_REF_ID links, port-level host addressing, saved-c
  const d=await decodePkt(file);assert.equal(d.rootTag,'PACKETTRACER5');
  const {board,report}=importPtXml(d.xml);
  // the power-distribution device has no equivalent and is left out; the other four are placed
- assert.equal(board.devices.length,4);assert.ok(report.notes.some(n=>/Power Distribution Device.*left out/.test(n)));
+ assert.equal(board.devices.length,5);assert.ok(report.notes.some(n=>/Power Distribution Device.*left out/.test(n)));
  // links resolve through save-ref-id, not names
- assert.equal(board.cables.length,3);assert.equal(report.cables.filter(c=>c.status==='dropped').length,0);
+ assert.equal(board.cables.length,4);assert.equal(report.cables.filter(c=>c.status==='dropped').length,0);
  const sw=board.devices.find(x=>x.kind==='switch')!,pcA=board.devices.find(x=>/PC-A/.test(x.name))!;
  assert.ok(board.cables.some(c=>[c.a.device,c.b.device].includes(sw.id)&&[c.a.device,c.b.device].includes(pcA.id)));
  // host addressing read from the port: PC-A static, PC-B a DHCP client
@@ -189,11 +189,26 @@ test('a real-shaped save (SAVE_REF_ID links, port-level host addressing, saved-c
  // config: platform boilerplate counted apart, DHCP snooping / DAI applied, 2911 and 2960 port names remapped
  const swc=report.config.find(c=>/SW1|Switch/.test(c.device))!,r1=report.config.find(c=>c.device==='R1')!;
  assert.ok((swc.boilerplate??0)>0&&(r1.boilerplate??0)>0,'boilerplate is not reported as a gap');
- // the only line the CLI still refuses here is the DAI rate limiter (engine gap, reported honestly)
- assert.deepEqual(swc.notSimulated.map(x=>x.line.trim()),['ip arp inspection limit rate 10']);
+ assert.deepEqual(swc.notSimulated.map(x=>x.line.trim()),[],'the whole DHCP snooping / DAI config replays');
  const cfg=runningConfig(board.devices.find(x=>x.kind==='switch')!);
  for(const want of [/^ip dhcp snooping$/m,/^ip dhcp snooping vlan 1$/m,/^ip arp inspection vlan 1$/m,/ ip dhcp snooping trust/,/ ip arp inspection trust/])assert.match(cfg,want);
  assert.match(runningConfig(board.devices.find(x=>x.kind==='router')!),/ip address 192\.168\.1\.1 255\.255\.255\.0/);
+ // PT server services land on net.services / net.dhcpPools, and the PCs lease from them
+ const srv=board.devices.find(x=>x.kind==='server')!,sv=srv.net!.services!;
+ assert.deepEqual(srv.net!.dhcpPools,[{name:'lanPool',network:'192.168.1.0',mask:'255.255.255.0',gateway:'192.168.1.1',dns:'192.168.1.50',excluded:['192.168.1.0 192.168.1.99']}]);
+ assert.deepEqual(sv.dns,{enabled:true,records:[{name:'www.lab.test',type:'A',value:'192.168.1.50'},{name:'intranet.lab.test',type:'CNAME',value:'www.lab.test'}]});
+ assert.deepEqual(sv.http,{enabled:true,https:true});assert.equal(sv.ftp?.enabled,true);assert.equal(sv.syslog?.server,true);assert.ok(sv.ntp);
+ assert.deepEqual(sv.aaa?.users,[{name:'admin',password:'letmein'}]);assert.deepEqual(sv.aaa?.clients,[{name:'SW1',ip:'192.168.1.2',key:'radkey'}]);
+ assert.deepEqual(sv.email,{smtp:true,pop3:true,domain:'lab.test',users:[{name:'ana',password:'mail'}]});
+ assert.ok(report.notes.some(n=>/SRV-1: services imported — DHCP \(1 pool: lanPool\)/.test(n)),report.notes.join('|'));
+ // the imported pool is on the server and reaches the DHCP client's segment (the engine serves pools from routers
+ // today, so a PC does not lease from a server yet — engine gap, not an import gap)
+ const pcB=board.devices.find(x=>/PC-B/.test(x.name))!,rt2=createNetRuntime();
+ assert.equal(rt2.hostAddress(board,pcB.id).mode,'dhcp');
+ assert.ok(board.devices.some(x=>x.net?.dhcpPools?.some(p=>p.network==='192.168.1.0')));
+ // services survive the trip back out to Packet Tracer
+ const again=importPtXml(exportPtXml(board).xml).board.devices.find(x=>x.kind==='server')!;
+ assert.deepEqual(again.net!.dhcpPools,srv.net!.dhcpPools);assert.deepEqual(again.net!.services!.email,sv.email);
  // the container round-trips: decode(encode(xml)) is the same document
  assert.equal((await decodePkt(await encodePkt(d.xml))).xml,d.xml);
 });

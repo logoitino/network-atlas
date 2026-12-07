@@ -12,10 +12,14 @@
    Activities (.pka XML) may hold instruction pages, initial/answer networks and an assessment tree: only the first
    NETWORK is read; the rest is reported and never interpreted (no lock/password handling). */
 import {all,attr,docElement,kid,kids,mk,parseXml,serializeXml,txt,type XNode} from './xml.ts';
+import {readPtServices,writePtServices} from './services.ts';
+import type {NetConfig,DhcpPool} from '../../net/types.ts';
 
 export type PtPort={name:string;type?:string;ip?:string;mask?:string};
 export type PtDevice={type:string;model:string;/** `<SAVE_REF_ID>`: what a LINK's FROM/TO names in a real file. */ref?:string;/** Network Atlas catalogue key (TYPE@atlasModel): lets our own exports re-import exactly. */atlasModel?:string;name:string;x:number;y:number;physical?:string;ports:PtPort[];running:string[];startup:string[];
- host?:{ip?:string;mask?:string;gateway?:string;dns?:string;dhcp?:boolean}};
+ host?:{ip?:string;mask?:string;gateway?:string;dns?:string;dhcp?:boolean};
+ /** Server services Packet Tracer runs on this device (DHCP pools, DNS, HTTP, FTP/TFTP, syslog, NTP, AAA, e-mail). */
+ services?:NonNullable<NetConfig['services']>;dhcpPools?:DhcpPool[];serviceNotes?:string[]};
 export type PtLink={from:string;fromPort:string;to:string;toPort:string;cable:string;/** Network Atlas cable type (TYPE@atlasCable) for exact re-import. */atlasCable?:string};
 export type PtNote={x:number;y:number;text:string};
 export type PtFile={activity:boolean;version:string;devices:PtDevice[];links:PtLink[];notes:PtNote[];
@@ -44,6 +48,7 @@ export function readPt(src:string|XNode):PtFile{
   const dhcp=/^(1|true|yes|on)$/i.test(txt(en,'DHCP'))||/^(1|true)$/i.test(txt(pa,'PORT_DHCP_ENABLE'));
   const host=ip||gw||dhcp?{...(ip?{ip}:{}),...(mask?{mask}:{}),...(gw?{gateway:gw}:{}),...(dns?{dns}:{}),...(dhcp?{dhcp:true}:{})}:undefined;
   devices.push({type:txt(ty)||attr(dv,'type')||'Unknown',model:attr(ty,'model')||txt(en,'MODEL')||'',...(attr(ty,'atlasModel')?{atlasModel:attr(ty,'atlasModel')}:{}),name:txt(en,'NAME')||attr(dv,'name')||`Device${devices.length}`,
+   ...(()=>{const sv=/server/i.test(txt(ty)||attr(ty,'model')||'')?readPtServices(en):{notes:[]} as ReturnType<typeof readPtServices>;return {...(sv.services?{services:sv.services}:{}),...(sv.dhcpPools?{dhcpPools:sv.dhcpPools}:{}),...(sv.notes.length?{serviceNotes:sv.notes}:{})};})(),
    x:num(txt(lg,'X')),y:num(txt(lg,'Y')),...(txt(en,'SAVE_REF_ID')?{ref:txt(en,'SAVE_REF_ID')}:{}),...(txt(ws,'PHYSICAL')?{physical:txt(ws,'PHYSICAL')}:{}),ports,running:lines(kid(en,'RUNNINGCONFIG')),startup:lines(kid(en,'STARTUPCONFIG')),...(host?{host}:{})});
  }
  const links:PtLink[]=[];
@@ -61,6 +66,7 @@ export function writePt(f:PtFile):string{
   mk('ENGINE',{children:[mk('TYPE',{attrs:{model:d.model,...(d.atlasModel?{atlasModel:d.atlasModel}:{})},text:d.type}),mk('NAME',{text:d.name}),d.ref!==undefined&&mk('SAVE_REF_ID',{text:d.ref}),
    d.host&&mk('IP',{text:d.host.ip??''}),d.host&&mk('SUBNET',{text:d.host.mask??''}),d.host&&mk('GATEWAY',{text:d.host.gateway??''}),d.host?.dns!==undefined&&mk('DNS',{text:d.host.dns}),d.host&&mk('DHCP',{text:d.host.dhcp?'1':'0'}),
    d.ports.length>0&&mk('SLOT',{children:[mk('MODULE',{children:d.ports.map(p=>mk('PORT',{children:[mk('TYPE',{text:p.type??''}),mk('NAME',{text:p.name}),p.ip!==undefined&&mk('IP',{text:p.ip}),p.mask!==undefined&&mk('SUBNET',{text:p.mask})]}))})]}),
+   ...writePtServices({...(d.services?{services:d.services}:{}),...(d.dhcpPools?{dhcpPools:d.dhcpPools}:{})}).nodes,
    mk('RUNNINGCONFIG',{children:d.running.map(l=>mk('LINE',{text:l}))}),mk('STARTUPCONFIG',{children:d.startup.map(l=>mk('LINE',{text:l}))})]}),
   mk('WORKSPACE',{children:[mk('LOGICAL',{children:[mk('X',{text:d.x}),mk('Y',{text:d.y})]}),d.physical!==undefined&&mk('PHYSICAL',{text:d.physical})]})]});
  const doc=mk(f.activity?'PACKETTRACER5_ACTIVITY':'PACKETTRACER5',{children:[mk('VERSION',{text:f.version}),mk('NETWORK',{children:[
