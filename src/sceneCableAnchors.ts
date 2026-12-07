@@ -106,7 +106,7 @@ export function worldSocket({mesh,side}:PortSocket):SceneAnchor{
 /** Jacket colours tuned for the light 3D environment. */
 export const CABLE_COLORS={
  'os2-sc-apc':0xe3b800,'osfp-dac':0x141a20,'cat5e-ethernet':0x9ca3af,'cat8-ethernet':0xea7a14,'om3-lc-lc':0x18c3d1,'om5-lc-lc':0x84cc16,'mpo16-om4':0x7c3aed,'cat6-ethernet':0x2f6fd6,'cat6a-ethernet':0x5b4fd0,'om4-lc-lc':0x12a5b8,'os2-lc-lc':0xd9a400,'sfp28-dac':0x3d434a,
- 'stack-cable':0x4b5563,'qsfp28-4x25g-dac':0x1f2937,'qsfpdd-2x100g-dac':0x111827,'qsfp28-dac':0x2b3036,'qsfp56-dac':0x3a3340,'qsfpdd-dac':0x1f2a33,'qsfp28-aoc':0x22b8cf,'mpo12-om4':0x12a5b8,'mpo12-os2':0xe8c21a,
+ 'stack-cable':0x4b5563,'serial-v35':0x1e3a8a,'serial-ss-2626x':0x334155,'qsfp28-4x25g-dac':0x1f2937,'qsfpdd-2x100g-dac':0x111827,'qsfp28-dac':0x2b3036,'qsfp56-dac':0x3a3340,'qsfpdd-dac':0x1f2a33,'qsfp28-aoc':0x22b8cf,'mpo12-om4':0x12a5b8,'mpo12-os2':0xe8c21a,
  down:0xd23b3b,verified:0xf08c00,
 } as const;
 const sheath={
@@ -129,6 +129,8 @@ const sheath={
  'mpo12-om4':{color:CABLE_COLORS['mpo12-om4'],medium:'fiber',gauge:1.1,roughness:.42},
  'mpo12-os2':{color:CABLE_COLORS['mpo12-os2'],medium:'fiber',gauge:1.1,roughness:.42},
  'stack-cable':{color:CABLE_COLORS['stack-cable'],medium:'copper',gauge:1.9,roughness:.55},
+ 'serial-v35':{color:CABLE_COLORS['serial-v35'],medium:'copper',gauge:1.5,roughness:.6},
+ 'serial-ss-2626x':{color:CABLE_COLORS['serial-ss-2626x'],medium:'copper',gauge:1.3,roughness:.6},
  'qsfp28-4x25g-dac':{color:CABLE_COLORS['qsfp28-4x25g-dac'],medium:'copper',gauge:1.3,roughness:.6},
  'qsfpdd-2x100g-dac':{color:CABLE_COLORS['qsfpdd-2x100g-dac'],medium:'copper',gauge:1.6,roughness:.6},
 } as const;

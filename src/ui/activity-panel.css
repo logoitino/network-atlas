@@ -1,0 +1,10 @@
+.activity{display:grid;gap:8px;font-size:13px}
+.activity header{display:flex;justify-content:space-between;align-items:baseline}
+.activity-page nav{display:flex;gap:8px;align-items:center}
+.activity-actions{display:flex;gap:6px;flex-wrap:wrap}
+.activity-results .ok{color:var(--ok,#1a7f37)}
+.activity-tree{list-style:none;margin:0;padding-left:12px}
+.activity-tree li.ok span{color:var(--ok,#1a7f37)}
+.activity-tree li.todo span{color:var(--bad,#cf222e)}
+.activity-why{display:block;opacity:.8}
+.activity-import input{display:block;margin-top:4px}

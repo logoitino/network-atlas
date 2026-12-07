@@ -8,8 +8,8 @@ import {deviceUnits} from './board.ts';
 /* Front/rear panel layouts shared by the 2D map, Data Center racks, cabling connectors and 3D meshes.
    Port counts, grouping and numbering follow each model's published faceplate; proportions are
    compressed so ports stay clickable. Only jacks with a `slot` are simulated lab interfaces. */
-export type JackType='rj45'|'sfp'|'qsfp'|'lc'|'mpo'|'usb'|'blank';
-export type Conn='QSFP+'|'PON'|'OSFP1600'|'OSFP'|'STACK'|'SFP56'|'RJ45'|'SFP'|'SFP+'|'SFP28'|'QSFP'|'QSFP28'|'QSFP56'|'QSFP-DD'|'LC'|'MPO'|'USB'|'management';
+export type JackType='rj45'|'sfp'|'qsfp'|'lc'|'mpo'|'usb'|'serial'|'blank';
+export type Conn='QSFP+'|'PON'|'OSFP1600'|'OSFP'|'STACK'|'SFP56'|'RJ45'|'SFP'|'SFP+'|'SFP28'|'QSFP'|'QSFP28'|'QSFP56'|'QSFP-DD'|'LC'|'MPO'|'USB'|'SmartSerial'|'management';
 export type Jack={/** Field-replaceable module bay this jack belongs to. */module?:string;/** Copper line rate in Gb/s when it differs from 1G (mGig 2.5/5/10). */rate?:number;x:number;y:number;w:number;h:number;type:JackType;conn:Conn;label:string;slot?:string;simulated?:boolean;/** Silkscreen legend printed by the jack when it differs from the derived one (e.g. 'WAN1', 'SFP3'). */legend?:string};
 export type Extra={kind:'psu'|'module'|'vent'|'screen'|'led'|'text'|'button'|'ground';x:number;y:number;w:number;h:number;fill?:string;text?:string;/** Name of the part (not drawn on the faceplate; text is). */label?:string};
 export type Shape='rack'|'laptop'|'tower'|'ap'|'disk'|'phone';
@@ -971,8 +971,8 @@ export function rackRuns(board:{racks:{id:string}[];devices:(D&{id:string;rack:s
    default otherwise) decides which jacks the faceplate draws. Slot names stay stable: default cards keep the
    numbering they always had; a swapped card gets its own stable range (see moduleSlotName). */
 type CardPorts={n:number;conn:Conn;type:JackType;rate?:number;name:(bay:number,p:number)=>string;poe?:boolean};
-export type ModuleCard={pid:string;label:string;kind:'nm'|'lc'|'sup'|'blank';ports:CardPorts[];mgmt?:boolean;note?:string;approx?:boolean};
-export type ModuleBay={bay:string;num:number;kind:'nm'|'lc'|'sup';def:string;options:string[]};
+export type ModuleCard={pid:string;label:string;kind:'nm'|'lc'|'sup'|'nim'|'blank';ports:CardPorts[];mgmt?:boolean;note?:string;approx?:boolean};
+export type ModuleBay={bay:string;num:number;kind:'nm'|'lc'|'sup'|'nim';def:string;options:string[]};
 const PG=(n:number,conn:Conn,name:(bay:number,p:number)=>string,o:{rate?:number;poe?:boolean}={}):CardPorts=>({n,conn,type:conn==='RJ45'?'rj45':conn.startsWith('QSFP')||conn.startsWith('OSFP')?'qsfp':'sfp',name,...o});
 const C=(pid:string,label:string,kind:ModuleCard['kind'],ports:CardPorts[],o:Partial<ModuleCard>={}):[string,ModuleCard]=>[pid,{pid,label,kind,ports,...o}];
 export const MODULE_CARDS:Record<string,ModuleCard>=Object.fromEntries([
@@ -1016,6 +1016,12 @@ export const MODULE_CARDS:Record<string,ModuleCard>=Object.fromEntries([
  C('7800R4-SUP','Supervisor (mgmt, console, USB)','sup',[],{mgmt:true,approx:true}),
  C('7800-LC-BLANK','Line-card blank','blank',[]),
  C('7800-SUP-BLANK','Supervisor blank','blank',[]),
+ // Cisco NIM serial WAN modules for the Catalyst 8300 / ISR 4000 NIM bays (Cisco "Serial Network Interface Modules" data
+ // sheet): Smart Serial 26-pin (LFH-26) ports, sync up to 8 Mb/s, DTE or DCE set by the attached cable, HDLC / PPP / Frame
+ // Relay. Interface names Serial0/<NIM bay>/<port>.
+ C('NIM-2T','2-port serial WAN (Smart Serial, sync/async)','nim',[{n:2,type:'serial',conn:'SmartSerial',name:(b,p)=>`Serial0/${b}/${p-1}`}]),
+ C('NIM-4T','4-port serial WAN (Smart Serial, sync/async)','nim',[{n:4,type:'serial',conn:'SmartSerial',name:(b,p)=>`Serial0/${b}/${p-1}`}]),
+ C('NIM-BLANK','NIM slot blank cover','blank',[]),
 ]);
 const BAYS=(spec:[string,number,ModuleBay['kind'],string,string[]][]):ModuleBay[]=>spec.map(([bay,num,kind,def,options])=>({bay,num,kind,def,options}));
 const C9400_LC=['C9400-LC-48U','C9400-LC-48P','C9400-LC-48H','C9400-LC-48UX','C9400-LC-48HX','C9400-LC-48T','C9400-LC-48S','C9400-LC-24XS','C9400-LC-48XS','C9400-LC-BLANK'],C9400_SUP=['C9400-SUP-1','C9400-SUP-1XL-Y','C9400X-SUP-2','C9400-SUP-BLANK'];
@@ -1025,12 +1031,13 @@ export const MODULE_BAYS:Record<string,ModuleBay[]>={
  'c9300x-48hx':BAYS([['NM',1,'nm','C9300X-NM-8Y',['C9300X-NM-8Y','C9300X-NM-2C','C9300X-NM-8M','C9300-NM-BLANK']]]),
  'c9407r':BAYS([['LC1',1,'lc','C9400-LC-48U',C9400_LC],['LC2',2,'lc','C9400-LC-48U',C9400_LC],['SUP3',3,'sup','C9400-SUP-1',C9400_SUP],['SUP4',4,'sup','C9400-SUP-BLANK',C9400_SUP],['LC5',5,'lc','C9400-LC-24XS',C9400_LC],['LC6',6,'lc','C9400-LC-48T',C9400_LC],['LC7',7,'lc','C9400-LC-BLANK',C9400_LC]]),
  'nexus-9508':BAYS([['LC1',1,'lc','N9K-X9736C-FX',N9K_LC],['LC2',2,'lc','N9K-X9736C-FX',N9K_LC],['LC3',3,'lc','N9K-X97160YC-EX',N9K_LC],['LC4',4,'lc','N9K-X9716D-GX',N9K_LC],['LC5',5,'lc','N9K-C9508-LC-BLANK',N9K_LC],['LC6',6,'lc','N9K-C9508-LC-BLANK',N9K_LC],['LC7',7,'lc','N9K-C9508-LC-BLANK',N9K_LC],['LC8',8,'lc','N9K-C9508-LC-BLANK',N9K_LC],['SUP27',27,'sup','N9K-SUP-B+',N9K_SUP],['SUP28',28,'sup','N9K-SUP-BLANK',N9K_SUP]]),
+ 'c8300-2n2s-4t2x':BAYS([['NIM1',1,'nim','NIM-BLANK',['NIM-BLANK','NIM-2T','NIM-4T']],['NIM2',2,'nim','NIM-BLANK',['NIM-BLANK','NIM-2T','NIM-4T']]]),
  'arista-7804r4':BAYS([['SUP1',1,'sup','7800R4-SUP',R4_SUP],['SUP2',2,'sup','7800-SUP-BLANK',R4_SUP],['LC3',3,'lc','7800R4C-36PE-LC',R4_LC],['LC4',4,'lc','7800R4C-36PE-LC',R4_LC],['LC5',5,'lc','7800-LC-BLANK',R4_LC],['LC6',6,'lc','7800-LC-BLANK',R4_LC]]),
 };
 type HwMods={hw?:{modules?:{slot:string;model?:string;installed?:boolean}[]}};
 /** Card selected in a bay: the device's hw.modules[].model when it names a card this bay accepts, else the default. */
 /** Model key for module bays (the legacy default switch is a C9300-48P). */
-export const modKey=(d:D)=>d.modelKey??(d.kind==='switch'&&!d.reference?'c9300-48p':'');
+export const modKey=(d:D)=>d.modelKey??(d.reference?'':d.kind==='switch'?'c9300-48p':d.kind==='router'?'c8300-2n2s-4t2x':'');
 export function bayCard(d:D,bay:string):ModuleCard|undefined{
  const b=MODULE_BAYS[modKey(d)]?.find(x=>x.bay===bay);if(!b)return;
  const m=(d as HwMods).hw?.modules?.find(x=>x.slot===bay)?.model;return MODULE_CARDS[m&&b.options.includes(m)?m:b.def];
@@ -1115,6 +1122,20 @@ function nmSwap(d:D,base:PanelSpec,match:RegExp,r:{x:number;y:number;w:number;h:
  const nm=cardJacks(card,bay,{x:r.x-30,y:r.y,w:r.w+30,h:r.h},(conn,i)=>conn==='RJ45'?`Cu${fr+i}`:`Fo${i}`).map(j=>({...j,x:j.x,y:j.y}));
  return {...base,model:base.model.replace(/C9300X?-NM-\w+/,card.pid),jacks:[...kept,...nm],note:`${base.note??''} Network module: ${card.pid} (${card.label}).`.trim()};
 }
+/** Catalyst 8300-2N2S-4T2X with NIM serial cards: Smart Serial ports drawn inside their NIM bay, slot ids Se1… in bay
+    order (NIM1 ports first), CLI names Serial0/<bay>/<port>. */
+function c8300Nims(d:D):PanelSpec{
+ const {modelKey:_,...rest}=d as D&HwMods;void _;delete (rest as HwMods).hw;const base=baseSpec({...rest,kind:'router',modelKey:undefined,reference:undefined} as D);
+ const rect:Record<string,{x:number;y:number;w:number;h:number}>={NIM1:{x:-160,y:-2,w:84,h:22},NIM2:{x:-70,y:-2,w:84,h:22}};
+ const jacks:Jack[]=[];let se=0;const cards:string[]=[];
+ for(const bay of MODULE_BAYS['c8300-2n2s-4t2x']){const card=bayCard(d,bay.bay)!,r=rect[bay.bay];if(card.kind==='blank')continue;cards.push(`${bay.bay}: ${card.pid}`);
+  // LFH-26 Smart Serial receptacle ≈ 18.3 × 8.6 mm (13.2 × 6.2 panel units)
+  const n=card.ports.reduce((t,g)=>t+g.n,0),W=n>2?12:13.2,H=6.2,gap=Math.max(2,(r.w-14-n*W)/Math.max(1,n-1));
+  card.ports.forEach(g=>{for(let p=1;p<=g.n;p++)jacks.push({x:r.x+7+(p-1)*(W+gap),y:r.y+r.h/2-H/2+2,w:W,h:H,type:'serial',conn:'SmartSerial',label:`${g.name(bay.num,p)} · Smart Serial (V.35 / X.21 / RS-232 by cable)`,slot:`Se${++se}`,module:bay.bay});});}
+ const extras=base.extras.map(e=>{const m=e.kind==='module'?/^NIM (\d)$/.exec(e.text??''):null;if(!m)return e;const b=`NIM${m[1]}`,c=bayCard(d,b)!;return c.kind==='blank'?e:{...e,fill:'#2a3036',text:'',label:`${b} · ${c.pid}`};});
+ for(const bay of MODULE_BAYS['c8300-2n2s-4t2x']){const c=bayCard(d,bay.bay)!;if(c.kind==='blank')continue;const r=rect[bay.bay];extras.push({kind:'text',x:r.x+3,y:r.y-1,w:30,h:5,text:c.pid});}
+ return {...base,jacks:[...base.jacks,...jacks],extras,note:`${base.note??''} Serial WAN: ${cards.join(', ')} — Smart Serial ports; the cable end decides DTE or DCE (the DCE end supplies the clock).`.trim()};
+}
 /** Specs that depend on the seated modules (called before the fixed-model builders). */
 function modularSpec(d:D):PanelSpec|undefined{
  const m=d.modelKey;
@@ -1122,6 +1143,7 @@ function modularSpec(d:D):PanelSpec|undefined{
  if(m==='nexus-9508')return n9508Spec(d);
  if(m==='arista-7804r4')return r4Spec(d);
  const mk=modKey(d);
+ if(mk==='c8300-2n2s-4t2x'&&modSig(d))return c8300Nims(d);
  if((mk==='c9300-48p'||mk==='c9300x-48hx')&&modSig(d)){const {modelKey:_,...rest}=d as D&HwMods;void _;delete (rest as HwMods).hw;const base=mk==='c9300-48p'?baseSpec({...rest,modelKey:undefined} as D):newSpec(mk)!;return nmSwap(d,base,mk==='c9300-48p'?/^Te1\/1\//:/^TwentyFiveGigE1\/1\//,{x:116,y:-13,w:46,h:27});}
  return undefined;
 }

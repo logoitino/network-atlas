@@ -120,7 +120,7 @@ export function rackPowerStep(b:Board,d:Device,view?:GuideView):{title:string;bo
 }
 
 /* ---------------- cable tray rules ---------------- */
-export const TRAY:CableType[]=['cat6-ethernet','cat6a-ethernet','cat5e-ethernet','cat8-ethernet','cat6a-sftp','cat6-slim28','om3-lc-lc','om4-lc-lc','om5-lc-lc','os2-lc-lc','sfp28-dac','qsfp28-dac','qsfp56-dac','qsfpdd-dac','qsfp28-aoc','mpo12-om4','mpo12-os2','mpo12-om5','mpo16-om4','mpo24-om4','os2-sc-apc','os2-armored-osp','osfp-dac','qsfpdd-aec','osfp-aec','mpo12-lc-harness-om4','mpo12-lc-harness-os2','qsfpdd-4x100g-dac','qsfpdd-4x100g-aoc','osfp-2x400g-dac','osfp-8x100g-dac','qsfpp-dac','qsfp28-4x25g-dac','qsfpdd-2x100g-dac','stack-cable'];
+export const TRAY:CableType[]=['cat6-ethernet','cat6a-ethernet','cat5e-ethernet','cat8-ethernet','cat6a-sftp','cat6-slim28','om3-lc-lc','om4-lc-lc','om5-lc-lc','os2-lc-lc','sfp28-dac','qsfp28-dac','qsfp56-dac','qsfpdd-dac','qsfp28-aoc','mpo12-om4','mpo12-os2','mpo12-om5','mpo16-om4','mpo24-om4','os2-sc-apc','os2-armored-osp','osfp-dac','qsfpdd-aec','osfp-aec','mpo12-lc-harness-om4','mpo12-lc-harness-os2','qsfpdd-4x100g-dac','qsfpdd-4x100g-aoc','osfp-2x400g-dac','osfp-8x100g-dac','qsfpp-dac','qsfp28-4x25g-dac','qsfpdd-2x100g-dac','stack-cable','serial-v35','serial-ss-2626x'];
 /** `optic` is the module to seat (undefined = keep what is there); `choices` are every QSFP optic that fits, preferred first. */
 export type Accept={ok:boolean;reason:string;optic?:OpticKind;choices?:OpticKind[]};
 /** Can one end of this cable type plug into this port? Seats the transceiver a real tech would insert. */
@@ -150,6 +150,8 @@ export function acceptsCable(b:Board,e:Endpoint,type:CableType):Accept{
   return {ok:false,reason:`An OS2 SC/APC GPON drop plugs into a PON port or a GPON SFP; ${name} is ${conn??'a different port'}.`};
  }
  if(conn==='PON')return {ok:false,reason:`${name} is a GPON PON port (SC/APC): use the OS2 SC/APC simplex drop.`};
+ if(type==='serial-v35'||type==='serial-ss-2626x')return conn==='SmartSerial'?{ok:true,reason:''}:{ok:false,reason:`A ${CABLE_TYPES[type].label} plugs only into a Smart Serial WAN port (NIM-2T / NIM-4T); ${name} is ${conn??'a different port'}.`};
+ if(conn==='SmartSerial')return {ok:false,reason:`${name} is a Smart Serial WAN port: use a serial cable (V.35 DTE↔DCE or a Smart Serial back-to-back cable).`};
  if(type==='stack-cable')return conn==='STACK'?{ok:true,reason:''}:{ok:false,reason:`A stacking cable plugs only into a dedicated rear stack port; ${name} is ${conn??'a different port'}.`};
  if(conn==='STACK')return {ok:false,reason:`${name} is a dedicated stack port: use a stacking cable.`};
  if(isRj45Cable(type)){

@@ -148,6 +148,10 @@ export const V28_SPECS:Record<string,DeviceSpec>={
  '7800-lc-blank':mod('Arista','7800 line-card blank',[],A7800_SRC,{keys:['7800-LC-BLANK']}),
  '7800-sup-blank':mod('Arista','7800 supervisor blank',[],A7800_SRC,{keys:['7800-SUP-BLANK']}),
  'c9300-nm-blank':mod('Cisco','C9300 network-module blank',[],C9300_SRC,{keys:['C9300-NM-BLANK']}),
+ // Cisco NIM serial WAN modules (Catalyst 8300 / ISR 4000 NIM bays): Smart Serial (LFH-26), sync up to 8 Mb/s, async up to 115.2 kb/s
+ 'nim-2t':mod('Cisco','NIM-2T 2-port serial WAN module',[g(2,'SmartSerial',[0.008],{role:'serial WAN (Serial0/<bay>/0–1)'})],{title:'Cisco Serial Network Interface Modules data sheet',url:'https://www.cisco.com/c/en/us/products/collateral/routers/4000-series-integrated-services-routers-isr/datasheet-c78-732457.html'},{keys:['NIM-2T'],notes:['Smart Serial (LFH-26) ports; DTE or DCE set by the cable; HDLC / PPP / Frame Relay; V.35, X.21, RS-232, RS-449, EIA-530 by cable.']}),
+ 'nim-4t':mod('Cisco','NIM-4T 4-port serial WAN module',[g(4,'SmartSerial',[0.008],{role:'serial WAN (Serial0/<bay>/0–3)'})],{title:'Cisco Serial Network Interface Modules data sheet',url:'https://www.cisco.com/c/en/us/products/collateral/routers/4000-series-integrated-services-routers-isr/datasheet-c78-732457.html'},{keys:['NIM-4T'],notes:['Smart Serial (LFH-26) ports; DTE or DCE set by the cable.']}),
+ 'nim-blank':mod('Cisco','NIM slot blank cover',[],{title:'Cisco Catalyst 8300 hardware installation guide'},{keys:['NIM-BLANK']}),
  'c9400-sup-1xl-y':mod('Cisco','C9400-SUP-1XL-Y supervisor',[g(8,'SFP28',[1,10,25],{role:'uplinks'})],C9400_SRC,{osFamily:'IOS-XE',notes:['240 Gb/s per slot; 25G uplinks.']}),
  'c9400x-sup-2':mod('Cisco','C9400X-SUP-2 supervisor',[g(8,'SFP28',[1,10,25]),g(2,'QSFP28',[40,100])],C9400_SRC,{osFamily:'IOS-XE',notes:['UADP 3.0sec; 480 Gb/s per slot (approx).']}),
  'c9400-sup-blank':mod('Cisco','C9400 supervisor blank',[],C9400_SRC,{keys:['C9400-SUP-BLANK']}),

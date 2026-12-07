@@ -1,0 +1,115 @@
+/* Packet Tracer XML → Network Atlas board, with an honest import report.
+   Devices map onto the closest catalogue model; links are re-cabled onto real ports (PT port names first, then the
+   first free port that takes the cable); IOS running-configs are replayed line by line through the real CLI
+   (runLiveCli), so every line the simulator does not support shows up in the report with the reason. */
+import {MAX_X,MAX_Y,MIN_X,MIN_Y,ports,type Board,type Device} from '../../board.ts';
+import {plugCable} from '../../liveGuide.ts';
+import {runLiveCli,consoleStartCli} from '../../manage.ts';
+import {needsSetup} from '../../cli/boot.ts';
+import {acceptsCable} from '../../liveGuide.ts';
+import {longIf} from '../../cli/common.ts';
+import {Kit} from '../../planner/kit.ts';
+import {notSimulatedMessage} from '../../features.ts';
+import {readPt,type PtFile} from './schema.ts';
+import {mapPtModel,portForPt,type ModelMatch} from './models.ts';
+import {mapPtCable} from './cables.ts';
+
+export type ImportReport={
+ source:{format:'packet-tracer-xml';version:string;activity:boolean};
+ devices:{name:string;ptType:string;ptModel:string;model:string;match:ModelMatch;note?:string}[];
+ ports:{device:string;from:string;to:string}[];
+ config:{device:string;lines:number;applied:number;notSimulated:{line:string;reason:string}[]}[];
+ cables:{from:string;to:string;ptType:string;type?:string;status:'exact'|'replaced'|'dropped';note?:string}[];
+ positions:{scale:number;clamped:number};
+ /** Everything worth reading, one line each (devices substituted, lines not simulated, cables dropped, file parts ignored). */
+ notes:string[];
+ /** "Imported from Packet Tracer — N notes". */
+ banner:string;
+};
+/** PT logical canvas → our map: PT icons are ~60 px, our faceplates up to ~340 px, so positions are spread ×4. */
+export const PT_SCALE=4;
+const ERR=/^%|Invalid input|Unknown command|Incomplete command|Ambiguous command|not supported|Bad secrets/m;
+const BENIGN=/LICENSE-4|% Note: |% use 'write|% The key modulus|% Generating|%LINK|%LINEPROTO|%SYS-5|%OSPF-5|%EC-5|%BGP-5|%HSRP-5|%DUAL-5|%PLATFORM/;
+/** Lines of a saved IOS config that are banners of the file, not commands. */
+const SKIP=/^(!.*|end|Building configuration.*|Current configuration.*|version \S+|boot-start-marker|boot-end-marker|exit)$/;
+
+export function importPtXml(text:string):{board:Board;report:ImportReport}{return importPt(readPt(text));}
+
+export function importPt(f:PtFile):{board:Board;report:ImportReport}{
+ const k=new Kit(),notes:string[]=[...f.ignored];
+ const report:ImportReport={source:{format:'packet-tracer-xml',version:f.version,activity:f.activity},devices:[],ports:[],config:[],cables:[],positions:{scale:PT_SCALE,clamped:0},notes,banner:''};
+ // ---- devices
+ const idOf=new Map<string,string>(),ptOf=new Map<string,PtFile['devices'][number]>();
+ for(const d of f.devices){
+  const m=mapPtModel(d.type,d.model);
+  let x=Math.round(d.x*PT_SCALE*100)/100,y=Math.round(d.y*PT_SCALE*100)/100;if(x<MIN_X||x>MAX_X||y<MIN_Y||y>MAX_Y){report.positions.clamped++;x=Math.min(MAX_X,Math.max(MIN_X,x));y=Math.min(MAX_Y,Math.max(MIN_Y,y));}
+  const host=d.host&&['workstation','server','phone'].includes(m.kind)?(d.host.dhcp||!d.host.ip?{host:{mode:'dhcp' as const}}:{host:{mode:'static' as const,ip:d.host.ip,mask:d.host.mask??'255.255.255.0',...(d.host.gateway?{gateway:d.host.gateway}:{}),...(d.host.dns?{dns:d.host.dns}:{})}}):undefined;
+  const id=k.add(m.kind,d.name,x,y,{...(m.modelKey?{modelKey:m.modelKey}:{}),...(host?{net:host}:{})});
+  const dv=k.d(id);dv.x=x;dv.y=y; // keep scaled PT coordinates exactly (round-trip)
+  idOf.set(d.name,id);ptOf.set(id,d);
+  report.devices.push({name:d.name,ptType:d.type,ptModel:d.model,model:m.label,match:m.match,...(m.note?{note:m.note}:{})});
+  if(m.match!=='exact')notes.push(`${d.name}: ${d.model||d.type} → ${m.label}${m.match==='unsupported'?' (no equivalent)':''}.`);
+ }
+ if(report.positions.clamped)notes.push(`${report.positions.clamped} device position(s) were outside the map and were moved to its edge.`);
+ // ---- links
+ const portMap=new Map<string,Map<string,string>>();// device id → PT port name → our port
+ const pick=(id:string,ptPort:string,type:NonNullable<ReturnType<typeof mapPtCable>['type']>):string|undefined=>{const d=k.d(id);
+  const want=portForPt(d,ptPort),free=(p:string)=>!k.used.has(id+'|'+p)&&acceptsCable(k.b,{device:id,port:p},type).ok;
+  if(want&&free(want))return want;
+  // no direct equivalent (e.g. a 2960's Gi0/1 uplink): switches take the highest free port (keeps 1…N for the access ports), others the first
+  const all0=ports(d).filter(p=>p!=='Mgmt0'&&free(p)),same=all0.filter(p=>/cat|ethernet/.test(type)?/^Cu/.test(p):/^Fo/.test(p)),cand=same.length?same:all0,alt=d.kind==='switch'&&!want?cand.filter(p=>!ptOrder.has(id+'|'+p)).at(-1)??cand.at(-1):cand[0];
+  if(alt&&want!==alt){report.ports.push({device:d.name,from:ptPort,to:longIf(d,alt)});notes.push(`${d.name}: ${ptPort} → ${longIf(d,alt)} (${!want?'no port with that name on the substitute model':k.used.has(id+'|'+want)?`${longIf(d,want)} is already in use`:`${longIf(d,want)} does not take this cable`}).`);}
+  return alt;};
+ // ports that a later link names exactly: keep them free for it
+ const ptOrder=new Set<string>();for(const l of f.links)for(const [n,p] of [[l.from,l.fromPort],[l.to,l.toPort]] as const){const id=idOf.get(n);if(!id)continue;const w=portForPt(k.d(id),p);if(w)ptOrder.add(id+'|'+w);}
+ for(const l of f.links){
+  const a=idOf.get(l.from),z=idOf.get(l.to),cm=mapPtCable(l.cable);
+  const row={from:`${l.from} ${l.fromPort}`,to:`${l.to} ${l.toPort}`,ptType:l.cable,...(cm.type?{type:cm.type}:{}),status:cm.status,...(cm.note?{note:cm.note}:{})};
+  if(!a||!z){report.cables.push({...row,status:'dropped',note:`unknown device ${!a?l.from:l.to}`});notes.push(`Link ${row.from} ⇄ ${row.to} dropped: unknown device.`);continue;}
+  if(!cm.type){report.cables.push(row);notes.push(`Link ${row.from} ⇄ ${row.to} dropped — ${cm.note}`);continue;}
+  const pa=pick(a,l.fromPort,cm.type),pz=pick(z,l.toPort,cm.type);
+  const r=pa&&pz?plugCable(k.b,{device:a,port:pa},{device:z,port:pz},cm.type):{reason:'no free port takes this cable'} as {board?:Board;reason:string};
+  if(!r.board){report.cables.push({...row,status:'dropped',note:r.reason});notes.push(`Link ${row.from} ⇄ ${row.to} dropped: ${r.reason}.`);continue;}
+  k.b=r.board;k.used.add(a+'|'+pa);k.used.add(z+'|'+pz);report.cables.push(row);
+  for(const [id,pt,our] of [[a,l.fromPort,pa],[z,l.toPort,pz]] as const){(portMap.get(id)??portMap.set(id,new Map()).get(id)!).set(pt,our!);}
+ }
+ // ---- configs: replay through the real CLI
+ let board=k.b;
+ for(const d of board.devices){const pt=ptOf.get(d.id)!;const m=mapPtModel(pt.type,pt.model);
+  const cfg=(pt.running.length?pt.running:pt.startup).filter(l=>l.trim()&&!SKIP.test(l.trim()));
+  if(!cfg.length)continue;
+  if(!m.cli){report.config.push({device:d.name,lines:cfg.length,applied:0,notSimulated:[{line:`(${cfg.length} lines)`,reason:`${m.label} is not configured through an IOS CLI — set it up in its own UI.`}]});notes.push(`${d.name}: configuration (${cfg.length} lines) not replayed — ${m.label} has no IOS CLI.`);continue;}
+  const r=replay(board,d,cfg,portMap.get(d.id)??new Map());board=r.board;report.config.push({device:d.name,lines:cfg.length,applied:r.applied,notSimulated:r.bad});
+  for(const x of r.bad.slice(0,12))notes.push(`${d.name}: "${x.line.trim()}" — ${x.reason}`);if(r.bad.length>12)notes.push(`${d.name}: … ${r.bad.length-12} more lines not simulated.`);
+ }
+ // ---- canvas notes
+ if(f.notes.length)board={...board,notes:f.notes.map((n,i)=>({id:`pt-note-${i+1}`,x:Math.min(MAX_X,Math.max(MIN_X,n.x*PT_SCALE)),y:Math.min(MAX_Y,Math.max(MIN_Y,n.y*PT_SCALE)),text:n.text.slice(0,500),view:'network' as const}))};
+ const applied=report.config.reduce((a,c)=>a+c.applied,0),bad=report.config.reduce((a,c)=>a+c.notSimulated.length,0);
+ if(report.config.length)notes.unshift(`Configuration: ${applied} line${applied===1?'':'s'} applied · ${bad} not simulated.`);
+ report.banner=`Imported from Packet Tracer — ${notes.length} note${notes.length===1?'':'s'}`;
+ return {board,report};
+}
+
+/** Replay saved-config lines at the device console; sub-mode lines keep their indentation, global lines return to
+    (config) first. Interface names are rewritten onto the ports the links were placed on. */
+function replay(b0:Board,d0:Device,cfg:string[],pm:Map<string,string>):{board:Board;applied:number;bad:{line:string;reason:string}[]}{
+ let b=b0,ss=consoleStartCli(d0);const bad:{line:string;reason:string}[]=[];let applied=0;let enableSecret:string|undefined;let blocked:{line:string;reason:string}|undefined;
+ const send=(l:string)=>{const r=runLiveCli(b,d0.id,ss,l);b=r.board;ss=r.session;return r.output;};
+ const dev=()=>b.devices.find(x=>x.id===d0.id)!;
+ if(needsSetup(dev()))send('no');
+ if(/Password:\s*$/.test(send('enable'))){send('');}
+ send('configure terminal');
+ const ren=[...pm].map(([pt,our])=>[new RegExp(`\\b${pt.replace(/[.*+?^${}()|[\]\\/]/g,'\\$&')}\\b`,'gi'),longIf(dev(),our)] as const);
+ for(const raw of cfg){
+  let line=raw;for(const [re,to] of ren)line=line.replace(re,to);
+  if(!/^\s/.test(line)&&String(ss.mode)!=='config'){for(let i=0;i<3&&String(ss.mode)!=='config';i++)send('exit');}
+  // lines inside a refused block (the sub-commands of `interface Serial0/0/0`, `router eigrp 10` …) share its reason
+  if(/^\s/.test(line)&&blocked){bad.push({line:raw,reason:`inside "${blocked.line.trim()}" — ${blocked.reason}`});continue;}
+  if(!/^\s/.test(line))blocked=undefined;
+  const out=send(line);const m=line.match(/^enable secret (?:\d+ )?(\S+)$/);if(m)enableSecret=m[1];
+  if(ERR.test(out)&&!BENIGN.test(out)){const why=notSimulatedMessage(line)?.replace(/^% /,'')??(out.split('\n').map(s=>s.trim()).find(s=>/^%/.test(s)&&!/Invalid input detected/.test(s))?.replace(/^% /,'')??'not supported by the simulated CLI');bad.push({line:raw,reason:why});if(!/^\s/.test(line))blocked={line:raw,reason:why};}
+  else applied++;
+ }
+ send('end');const w=send('write memory');if(/Password:/.test(w)&&enableSecret)send(enableSecret);
+ return {board:b,applied,bad};
+}

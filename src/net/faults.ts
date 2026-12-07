@@ -3,7 +3,7 @@
    (cable damage, wrong config, power, temperature) or sets an engine flag the forwarding code honours; `clearFault`
    restores the exact objects it touched. Pure. */
 import type {Board,Cable,Device} from '../board.ts';
-import {flavorOf} from '../cli/common.ts';
+import {flavorOf,cliName} from '../cli/common.ts';
 import {realPortName} from '../references.ts';
 import {psuBays} from '../hardware.ts';
 
@@ -13,7 +13,8 @@ export type Cause='dirty-connector'|'bend-radius'|'mpo-polarity'|'wavelength-mis
  |'stp-loop'|'stp-root-access'|'unidirectional'|'duplicate-ip'|'dhcp-exhaustion'|'rogue-dhcp'|'cam-overflow'|'asymmetric-routing'|'nat-exhaustion'
  |'ospf-mtu'|'bgp-flap'|'ecmp-polarization'|'microburst'|'pfc-storm'|'wifi-interference'|'dns-misconfig'|'ntp-drift'|'poe-overload'|'thermal'|'psu-loss'|'feed-loss';
 type Vendor='ios'|'nxos'|'eos'|'junos'|'aruba'|'fortios'|'panos'|'linux'|'windows';
-export type CatalogEntry={cause:Cause;layer:1|2|3|4|7|0;title:string;needs:'cable'|'device'|'port'|'rack';symptoms:string[];detect:Partial<Record<Vendor,string[]>>;rootCause:string;fix:string;
+export type CatalogEntry={cause:Cause;layer:1|2|3|4|7|0;title:string;needs:'cable'|'device'|'port'|'rack';symptoms:string[];detect:Partial<Record<Vendor,string[]>>;
+ /** Commands that real gear has but the lab CLI does not run yet: shown as "on real gear", never as something to type here. */realGear?:Partial<Record<Vendor,string[]>>;rootCause:string;fix:string;
  log:(name:string,port?:string)=>string;inject:(b:Board,t:FaultTarget,M:Mut)=>void};
 type Mut={dev:(id:string)=>Device;cab:(id:string)=>Cable;board:Board};
 
@@ -62,7 +63,7 @@ export const FAULT_CATALOG:CatalogEntry[]=[
   log:(n)=>`%SPANTREE-2-ROOTGUARD_BLOCK/SPANTREE-6-ROOTCHANGE: new root ${n}`,inject:(b,t,M)=>{const d=M.dev(t.device!);d.net??={} as NonNullable<Device['net']>;d.net.stp={...(d.net.stp??{}),priority:0} as never;}},
  {cause:'unidirectional',layer:1,title:'Unidirectional link (one fibre strand broken)',needs:'cable',symptoms:['one end shows up/up, the other down — or both up but traffic one way','spanning tree may unblock the port → loop'],
   detect:{ios:['show udld neighbors','show interfaces <if> transceiver'],nxos:['show udld neighbors'],junos:['show oam ethernet link-fault-management']},
-  rootCause:'A broken Tx strand: the far end never hears our frames (including BPDUs).',fix:'Replace the fibre; run UDLD aggressive (or LFM) so the port err-disables instead of looping.',
+  rootCause:'A broken Tx strand: the far end never hears our frames (including BPDUs).',fix:'Replace the fiber. On real gear also run UDLD aggressive (or LFM) so a one-way link err-disables instead of looping (UDLD is not simulated in this lab yet).',
   log:(n,p)=>`%UDLD-4-UDLD_PORT_DISABLED: UDLD disabled interface ${p??''}, unidirectional link detected (${n})`,inject:()=>{}},
  {cause:'duplicate-ip',layer:3,title:'Duplicate IP address',needs:'device',symptoms:['intermittent loss for two hosts','ARP entry for the address keeps changing MAC'],
   detect:{ios:['show ip arp <ip>','show logging | include DUPADDR'],windows:['arp -a','ipconfig /all (Duplicate)'],linux:['arping -D <ip>']},
@@ -70,11 +71,11 @@ export const FAULT_CATALOG:CatalogEntry[]=[
   log:(n)=>`%IP-4-DUPADDR: Duplicate address on ${n}`,inject:(b,t,M)=>{const d=M.dev(t.device!);const o=hostsOf(b).find(x=>x.id!==d.id&&(x.net?.host?.ip??x.net?.lease?.ip));const ip=o?.net?.host?.ip??o?.net?.lease?.ip;if(!ip)return;const m=o!.net?.host?.mask??o!.net?.lease?.mask??'255.255.255.0',g=o!.net?.host?.gateway??o!.net?.lease?.gateway;d.net={...(d.net??{}),host:{mode:'static',ip,mask:m,...(g?{gateway:g}:{})}} as never;}},
  {cause:'dhcp-exhaustion',layer:7,title:'DHCP pool exhausted',needs:'device',symptoms:['new devices get 169.254.x.x (APIPA) / no address','existing leases keep working until they expire'],
   detect:{ios:['show ip dhcp pool','show ip dhcp binding','show ip dhcp conflict'],fortios:['execute dhcp lease-list'],junos:['show dhcp server binding'],windows:['ipconfig /all (169.254)']},
-  rootCause:'Every address in the scope is leased or excluded (too small a subnet, long leases, or a DHCP starvation attack).',fix:'Enlarge the scope/subnet, shorten lease time, remove stale leases; enable DHCP snooping with rate limits against starvation.',
+  rootCause:'Every address in the scope is leased or excluded (too small a subnet, long leases, or a DHCP starvation attack).',fix:'Enlarge the scope/subnet, shorten the lease time (lease 0 8 in the pool) and clear stale leases. On real gear also rate-limit DHCP with DHCP snooping against starvation (not simulated in this lab yet).',
   log:(n)=>`%DHCPD-4-PING_CONFLICT / DHCPD: pool exhausted on ${n}`,inject:(b,t,M)=>{const d=M.dev(t.device!);for(const p of d.net?.dhcpPools??[]){const pr=p.network.split('.').map(Number);p.excluded=[`${pr.slice(0,3).join('.')}.1-${pr.slice(0,3).join('.')}.254`];}}},
  {cause:'rogue-dhcp',layer:7,title:'Rogue DHCP server',needs:'device',symptoms:['some hosts get a wrong gateway / DNS and cannot leave the subnet','ipconfig shows an unexpected DHCP server'],
   detect:{windows:['ipconfig /all (DHCP Server)'],linux:['nmap --script broadcast-dhcp-discover'],ios:['show ip dhcp snooping statistics','show ip dhcp snooping binding']},
-  rootCause:'A consumer router or misconfigured host answers DISCOVERs faster than the real server.',fix:'Enable DHCP snooping (trust only uplinks/servers), find and remove the rogue device (MAC → port via the MAC table).',
+  rootCause:'A consumer router or misconfigured host answers DISCOVERs faster than the real server.',fix:'Find the rogue server: its MAC in show mac address-table gives the port — shut that port and remove the device. On real gear also enable DHCP snooping (trust only uplinks and the real server) so it cannot happen again (not simulated in this lab yet).',
   log:(n)=>`%DHCP_SNOOPING-5-DHCP_SNOOPING_UNTRUSTED_PORT: DHCP OFFER from untrusted ${n}`,inject:()=>{}},
  {cause:'cam-overflow',layer:2,title:'MAC / ARP table overflow (MAC flooding)',needs:'device',symptoms:['switch floods unicast like a hub','every host sees other hosts’ traffic; performance drops'],
   detect:{ios:['show mac address-table count','show mac address-table'],nxos:['show mac address-table count'],junos:['show ethernet-switching table summary']},
@@ -130,6 +131,54 @@ export const FAULT_CATALOG:CatalogEntry[]=[
   detect:{ios:['show environment power'],linux:['ipmitool sdr type "Power Supply"']},rootCause:'A tripped breaker / PDU or UPS failure removes one feed; only devices with a PSU on the other feed survive.',fix:'Restore the feed; dual-cord every device across A and B feeds with each feed sized for the full load.',
   log:(n)=>`%PLATFORM_ENV-1-PWR: input power lost on PSU 1 (feed A) on ${n}`,inject:(b,t,M)=>{for(const d0 of b.devices.filter(x=>x.rack===t.rack)){const d=M.dev(d0.id);d.psus=[false,d0.psus?.[1]??false];}}},
 ];
+
+/* Failure-lab commands: every `detect` command must run in this lab's CLI for that vendor (tests/faults-commands.test.ts).
+   Real commands the lab does not implement yet move to `realGear`; equivalents the lab does run replace them in `detect`.
+   When the CLI gains one (e.g. DHCP snooping), move it back — the test lists realGear commands that now run. */
+const REWORD:Partial<Record<Cause,Partial<Record<Vendor,Record<string,string>>>>>={
+ 'dirty-connector':{nxos:{'show interface <if> counters errors':'show interface <if>'},eos:{'show interfaces <if> counters errors':'show interfaces counters errors','show interfaces <if> transceiver':'show interfaces transceiver'}},
+ 'wavelength-mismatch':{junos:{'show chassis pic fpc-slot 0 pic-slot 0':'show chassis hardware'}},
+ 'duplex-mismatch':{junos:{'show interfaces <if> extensive':'show interfaces <if>'}},
+ 'speed-mismatch':{nxos:{'show interface <if> brief':'show interface brief'}},
+ 'duplicate-ip':{ios:{'show ip arp <ip>':'show ip arp'},linux:{'arping -D <ip>':'ip neigh'}},
+ 'dhcp-exhaustion':{ios:{'show ip dhcp conflict':'show ip dhcp pool'}},
+ 'rogue-dhcp':{linux:{'nmap --script broadcast-dhcp-discover':'dhclient -v'}},
+ 'cam-overflow':{ios:{'show mac address-table count':'show mac address-table'},nxos:{'show mac address-table count':'show mac address-table'},junos:{'show ethernet-switching table summary':'show ethernet-switching table'}},
+ 'ospf-mtu':{junos:{'show ospf neighbor extensive':'show ospf neighbor'}},
+ 'bgp-flap':{nxos:{'show bgp sessions':'show bgp summary'}},
+ 'asymmetric-routing':{linux:{'traceroute (out) vs traceroute from the far end (back)':'tracepath <dst> (then the same from the far end back)'},panos:{'show counter global filter delta yes | match flow_tcp_non_syn':'show session all'},fortios:{'diagnose debug flow':'diagnose sniffer packet any'}},
+ 'nat-exhaustion':{ios:{'show ip nat translations total':'show ip nat statistics'},panos:{'show counter global | match nat':'show session all'},fortios:{'diagnose sys session stat':'get system session list'}},
+};
+/** Lab-runnable commands added where every real command moved to realGear (so each platform keeps something to type). */
+const ADD:Partial<Record<Cause,Partial<Record<Vendor,string[]>>>>={
+ 'rogue-dhcp':{ios:['show ip dhcp binding','show mac address-table']},
+ 'mtu-blackhole':{junos:['show interfaces <if>']},
+ 'fec-mismatch':{nxos:['show interface <if>']},
+ 'unidirectional':{ios:['show interfaces <if>'],nxos:['show interface <if>']},
+};
+const REAL_GEAR:Partial<Record<Cause,Partial<Record<Vendor,string[]>>>>={
+ 'mtu-blackhole':{ios:['ping <dst> size 1500 df-bit'],junos:['ping <dst> size 1472 do-not-fragment']},
+ 'fec-mismatch':{nxos:['show interface <if> fec'],eos:['show interfaces <if> error-correction']},
+ 'stp-loop':{ios:['show mac address-table notification mac-move'],nxos:['show mac address-table notification mac-move'],junos:['show spanning-tree interface','show ethernet-switching mac-learning-log']},
+ 'stp-root-access':{junos:['show spanning-tree bridge']},
+ 'unidirectional':{ios:['show udld neighbors'],nxos:['show udld neighbors'],junos:['show oam ethernet link-fault-management']},
+ 'dhcp-exhaustion':{junos:['show dhcp server binding']},
+ 'rogue-dhcp':{ios:['show ip dhcp snooping statistics','show ip dhcp snooping binding']},
+ 'asymmetric-routing':{ios:['show policy-firewall sessions']},
+ 'ospf-mtu':{ios:['debug ip ospf adj']},
+ 'ecmp-polarization':{ios:['show ip cef exact-route <src> <dst>','show interfaces counters'],nxos:['show routing hash <src> <dst>'],eos:['show load-balance destination']},
+ 'microburst':{ios:['show platform hardware qfp active statistics drop'],nxos:['show queuing interface <if>','show hardware internal buffer info pkt-stats'],eos:['show queue-monitor length']},
+ 'pfc-storm':{nxos:['show interface priority-flow-control','show queuing pfc-queue'],eos:['show priority-flow-control counters'],linux:['ethtool -S <nic> | grep pause']},
+ 'wifi-interference':{ios:['show ap dot11 5ghz summary','show ap auto-rf dot11 5ghz'],linux:['iw dev wlan0 station dump','iw dev wlan0 survey dump']},
+ 'ntp-drift':{linux:['timedatectl','chronyc tracking']},
+ 'feed-loss':{linux:['ipmitool sdr type "Power Supply"']},
+};
+for(const e of FAULT_CATALOG){
+ for(const [v,m] of Object.entries(REWORD[e.cause]??{}) as [Vendor,Record<string,string>][]){const l=e.detect[v];if(l)e.detect[v]=l.map(c=>m[c]??c);}
+ for(const [v,list] of Object.entries(REAL_GEAR[e.cause]??{}) as [Vendor,string[]][]){const l=e.detect[v];if(!l)continue;const keep=l.filter(c=>!list.includes(c));
+  (e.realGear??={})[v]=l.filter(c=>list.includes(c));if(keep.length)e.detect[v]=keep;else delete e.detect[v];}
+ for(const [v,list] of Object.entries(ADD[e.cause]??{}) as [Vendor,string[]][])e.detect[v]=[...new Set([...(e.detect[v]??[]),...list])];
+}
 export const catalogEntry=(c:Cause)=>FAULT_CATALOG.find(x=>x.cause===c)!;
 
 // ------------------------------------------------------------------ injection state on the board
@@ -153,10 +202,14 @@ export function clearFault(b:Board,which?:string|{cause:Cause;target?:FaultTarge
 
 const VEND=(d?:Device):Vendor=>{if(!d)return 'ios';const f=flavorOf(d);if(['nxos','eos','junos','aruba','fortios','panos'].includes(f))return f as Vendor;if(d.kind==='workstation')return 'windows';if(d.kind==='server')return 'linux';return 'ios';};
 /** Detection commands for a cause in the target device's own CLI (falls back to IOS, then any vendor listed). */
-export function detectFor(b:Board,f:{cause:Cause;target:FaultTarget}):{vendor:Vendor;commands:string[]}{const e=catalogEntry(f.cause);
+/** Commands to diagnose a fault on the target's own platform: `commands` run in this lab's CLI; `realGear` exist on real gear
+    but are not simulated yet (show them as "on real gear", never as something to type here). */
+export function detectFor(b:Board,f:{cause:Cause;target:FaultTarget}):{vendor:Vendor;commands:string[];realGear:string[]}{const e=catalogEntry(f.cause);
  const id=f.target.device??(f.target.cable?b.cables.find(c=>c.id===f.target.cable)?.a.device:undefined);const d=b.devices.find(x=>x.id===id);const v=VEND(d);
- const cmds=e.detect[v]??e.detect.ios??Object.values(e.detect)[0]??[];const port=f.target.port??(f.target.cable?b.cables.find(c=>c.id===f.target.cable)?.a.port:undefined);
- return {vendor:e.detect[v]?v:'ios',commands:cmds.map(x=>x.replace(/<if>/g,port??'<interface>'))};}
+ const own=e.detect[v],real=e.realGear?.[v]??[];
+ const cmds=own??(real.length?[]:e.detect.ios??Object.values(e.detect)[0]??[]);const port=f.target.port??(f.target.cable?b.cables.find(c=>c.id===f.target.cable)?.a.port:undefined);
+ const ifn=port?(d?cliName(d,port):port):'<interface>',sub=(x:string)=>x.replace(/<if>/g,ifn);
+ return {vendor:own||real.length?v:'ios',commands:cmds.map(sub),realGear:real.map(sub)};}
 
 /** What a learner observes for a hidden (mystery) fault — never the cause or the fix. */
 export function symptomOf(b:Board,f:ActiveFault):string{
@@ -282,7 +335,7 @@ export function pickMystery(b:Board,pick:()=>number=Math.random):{cause:Cause;t:
 export function symptomChecks(b:Board,f:ActiveFault):string[]{const e=catalogEntry(f.cause);const id=f.target.device??(f.target.cable?b.cables.find(c=>c.id===f.target.cable)?.a.device:undefined);const v=VEND(b.devices.find(x=>x.id===id));
  const L:Record<string,Partial<Record<Vendor,string[]>>>={
   phys:{ios:['show interfaces status','show interfaces counters errors','show logging'],nxos:['show interface brief','show interface counters errors','show logging last 50'],eos:['show interfaces status','show interfaces counters errors','show logging last 50'],junos:['show interfaces terse','show interfaces extensive','show log messages'],linux:['ip -s link','ethtool <if>','dmesg | tail'],windows:['ipconfig /all','ping <gateway>']},
-  l2:{ios:['show interfaces status','show spanning-tree','show mac address-table','show logging'],nxos:['show interface brief','show spanning-tree','show mac address-table'],eos:['show interfaces status','show spanning-tree','show mac address-table'],junos:['show ethernet-switching table','show spanning-tree bridge','show log messages'],linux:['ip neigh','ping <gateway>'],windows:['arp -a','ping <gateway>']},
+  l2:{ios:['show interfaces status','show interfaces counters','show mac address-table','show logging'],nxos:['show interface brief','show interface counters','show mac address-table'],eos:['show interfaces status','show interfaces counters','show mac address-table'],junos:['show ethernet-switching table','show interfaces terse','show log messages'],linux:['ip neigh','ping <gateway>'],windows:['arp -a','ping <gateway>']},
   l3:{ios:['show ip interface brief','show ip route','show ip protocols','show logging'],nxos:['show ip interface brief','show ip route','show logging last 50'],eos:['show ip interface brief','show ip route','show logging last 50'],junos:['show interfaces terse','show route','show log messages'],fortios:['get router info routing-table all','diagnose debug flow'],panos:['show routing route','show log system'],linux:['ip route','traceroute <destination>'],windows:['route print','tracert <destination>']},
   app:{ios:['ping <destination>','traceroute <destination>','show logging'],linux:['ping <destination>','curl -v <url>','traceroute <destination>'],windows:['ping <destination>','tracert <destination>','nslookup <name>']},
   power:{ios:['show environment all','show power inline','show logging'],nxos:['show environment','show logging last 50'],eos:['show environment all','show logging last 50'],junos:['show chassis environment','show chassis alarms']}};

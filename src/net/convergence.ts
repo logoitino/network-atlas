@@ -8,7 +8,7 @@ import type {HaCfg} from './types.ts';
 import {buildCtx,haRoles,isRouterDev} from './topology.ts';
 import {isIp,netOf,ip2n} from './ip.ts';
 
-export type ConvItem={kind:'hsrp'|'vrrp'|'ha'|'mlag'|'ospf'|'bgp';scope:string;active:string;backup?:string;
+export type ConvItem={kind:'hsrp'|'vrrp'|'ha'|'mlag'|'ospf'|'bgp'|'rip'|'eigrp';scope:string;active:string;backup?:string;
  /** time from the failure of `active` until traffic flows through `backup` (ms) */failoverMs:number;
  /** when `active` returns: time until it carries traffic again (preempt delay / reload-delay), undefined = it stays backup */recoverMs?:number;detail:string};
 
@@ -50,6 +50,17 @@ function routing(b:Board,runs:(dev:string)=>number=()=>0):ConvItem[]{const c=bui
     detail:bfd?`BFD (${bfdTxt(ic?.bfdTimers)}) tears the adjacency down; SPF runs after ${spf} ms`:`only if the link stays up (failure behind a switch/media converter): the dead interval ${dead} s expires; a direct link-down is detected at once`});}
   for(const n of d.net?.bgp?.neighbors??[]){const t=(n as {timers?:{keepalive?:number;hold?:number}|string;bfd?:boolean;bfdTimers?:{tx?:number;rx?:number;mult?:number}});const tm=typeof t.timers==='string'?{hold:Number(t.timers.split(/\s+/)[1])||180}:t.timers;const hold=tm?.hold??180;const peer=b.devices.find(x=>[...(c.ifs.get(x.id)??[])].some(i=>i.ip===n.ip));if(!peer||peer.id<d.id)continue;
    out.push({kind:'bgp',scope:`BGP ${d.name} ↔ ${peer.name}`,active:d.id,backup:peer.id,failoverMs:t.bfd?bfdMs(t.bfdTimers):hold*1000,detail:t.bfd?`BFD (${bfdTxt(t.bfdTimers)}) drops the session`:`hold time ${hold} s when the failure does not take the interface down (fast-external-fallover covers direct links)`});}}
+ // RIP: no neighbour state — a silent failure is noticed only when updates stop: invalid (180 s) → hold-down (180 s) →
+ // flush (240 s after the last update); a direct link-down removes the route at once and the alternative arrives with the
+ // next periodic update (≤ 30 s, triggered updates help). EIGRP: hold time (15 s; 180 s on ≤ T1 serial links) for a silent
+ // failure; with a feasible successor the switch-over is immediate, otherwise DUAL queries the neighbours (~1 s).
+ if(c.rip)for(const [id,ns] of c.rip.neighbors){const d=b.devices.find(x=>x.id===id);if(!d)continue;const t=d.net?.rip?.timers??{update:30,invalid:180,holddown:180,flush:240};
+  for(const n of ns){const peer=b.devices.find(x=>[...(c.ifs.get(x.id)??[])].some(i=>i.ip===n.addr));if(!peer||peer.id<d.id)continue;
+   out.push({kind:'rip',scope:`RIP ${d.name} ↔ ${peer.name}`,active:d.id,backup:peer.id,failoverMs:t.flush*1000,detail:`silent failure: routes age out (invalid ${t.invalid} s, hold-down ${t.holddown} s, flushed at ${t.flush} s); a direct link-down is removed at once and the alternative arrives with the next update (≤ ${t.update} s)`});}}
+ for(const [asn,res] of c.eigrp??[])for(const [id,ns] of res.neighbors){const d=b.devices.find(x=>x.id===id);if(!d)continue;
+  for(const n of ns){const peer=b.devices.find(x=>[...(c.ifs.get(x.id)??[])].some(i=>i.ip===n.addr));if(!peer||peer.id<d.id)continue;
+   const viaPeer=(res.topology.get(id)??[]).filter(t=>t.successors.some(s=>s.nextHop===n.addr)),fs=viaPeer.every(t=>t.feasible.length>0||t.successors.length>1);
+   out.push({kind:'eigrp',scope:`EIGRP ${asn} ${d.name} ↔ ${peer.name}`,active:d.id,backup:peer.id,failoverMs:n.holdS*1000+(fs?0:1000),detail:`silent failure: hold time ${n.holdS} s; ${viaPeer.length?fs?'feasible successors are ready, so the switch-over is immediate':'no feasible successor: DUAL goes active and queries its neighbours (~1 s)':'no routes depend on this neighbour'}`});}}
  return out;}
 const bfdMs=(x?:{tx?:number;rx?:number;mult?:number})=>Math.max(x?.tx??50,x?.rx??50)*(x?.mult??3);
 const bfdTxt=(x?:{tx?:number;rx?:number;mult?:number})=>`${Math.max(x?.tx??50,x?.rx??50)} ms × ${x?.mult??3}`;

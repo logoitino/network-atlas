@@ -1,5 +1,6 @@
 /* Cisco IOS-XE / NX-OS / Arista EOS command line (Packet Tracer-style behaviour). */
 import {reloadLog,needsSetup} from './boot.ts';
+import {registerV34,v34Inject,xPrompt,type V34Api} from './v34.ts';
 import {keepBaseline,saveStartup,eraseStartup,bootFromStartup,snapOf} from './startup.ts';
 import {fortiosConfig,panosConfig} from './firewall.ts';
 import {ftdRunning} from './ftd.ts';
@@ -32,7 +33,7 @@ import {portTraffic} from '../net/trafficStore.ts';
 import {etherChannels,ospfInterfaces,ospfDatabase as ospfDb,bgpNeighbors} from '../net/features.ts';
 import {typeCol} from './show.ts';
 
-export type CliMode='user'|'exec'|'config'|'if'|'if-range'|'subif'|'svi'|'loop'|'po'|'acl'|'vlan'|'router'|'bgp'|'bgpnbr'|'dhcp'|'line'|'hsrp'|'mlag'|'vxlan'|'macvrf'|'isakmp'|'tset'|'ipsecprof'|'cmap'|'tunnel'|'mgmt'|'vrfctx'|'classmap'|'policymap'|'pmclass'|'copp';
+export type CliMode='user'|'exec'|'config'|'if'|'if-range'|'subif'|'svi'|'loop'|'po'|'acl'|'vlan'|'router'|'bgp'|'bgpnbr'|'dhcp'|'line'|'hsrp'|'mlag'|'vxlan'|'macvrf'|'isakmp'|'tset'|'ipsecprof'|'cmap'|'tunnel'|'mgmt'|'vrfctx'|'classmap'|'policymap'|'pmclass'|'copp'|'x';
 export type CliSession={mode:CliMode;port:string;cobj?:string;af?:string;macvrf?:string;termLen?:number;termMon?:boolean;ftd?:'clish'|'diag';fos?:{sec:string;edit?:string}[];hsrp?:string;ports?:string[];sub?:string;vlan?:number;vlans?:number[];pool?:string;line?:'con'|'vty';history?:string[];confirm?:'reload'|'reloadsave'|'password'|'rsa';tries?:number;nbr?:string;setup?:{step:number;vals:Record<string,string>};remote?:RemoteHop[];pending?:PendingLogin;acl?:string;aclKind?:'standard'|'extended';candidate?:string[]};
 /** One hop of a nested ssh/telnet session: the device we are logged into and its console session. */
 export type RemoteHop={deviceId:string;name:string;proto:'ssh'|'telnet';session:CliSession;dev:Device};
@@ -91,8 +92,9 @@ function syncExcluded(n:NetExt){
 
 export function prompt(d:Device,s:CliSession):string{
  const h=flavorOf(d)==='nxos'&&!d.name?'switch':hostLabel(d);
- const sub:Record<CliMode,string>={user:'>',exec:'#',config:'(config)#',if:'(config-if)#','if-range':'(config-if-range)#',subif:'(config-subif)#',svi:'(config-if)#',loop:'(config-if)#',po:'(config-if)#',bgp:'(config-router)#',bgpnbr:'(config-router-neighbor)#',mlag:'(config-mlag)#',isakmp:'(config-isakmp)#',mgmt:'(config-if)#',vrfctx:'(config-vrf)#',classmap:'(config-cmap)#',policymap:'(config-pmap)#',pmclass:'(config-pmap-c)#',copp:'(config-cp)#',tset:'(cfg-crypto-trans)#',ipsecprof:'(ipsec-profile)#',cmap:'(config-crypto-map)#',tunnel:'(config-if)#',vxlan:'(config-if-Vx1)#',macvrf:'(config-macvrf)#',hsrp:'(config-if-hsrp)#',acl:s.aclKind==='extended'?'(config-ext-nacl)#':'(config-std-nacl)#',vlan:'(config-vlan)#',router:'(config-router)#',dhcp:'(dhcp-config)#',line:'(config-line)#'};
+ const sub:Record<CliMode,string>={user:'>',exec:'#',config:'(config)#',if:'(config-if)#','if-range':'(config-if-range)#',subif:'(config-subif)#',svi:'(config-if)#',loop:'(config-if)#',po:'(config-if)#',bgp:'(config-router)#',bgpnbr:'(config-router-neighbor)#',mlag:'(config-mlag)#',isakmp:'(config-isakmp)#',x:'(config)#',mgmt:'(config-if)#',vrfctx:'(config-vrf)#',classmap:'(config-cmap)#',policymap:'(config-pmap)#',pmclass:'(config-pmap-c)#',copp:'(config-cp)#',tset:'(cfg-crypto-trans)#',ipsecprof:'(ipsec-profile)#',cmap:'(config-crypto-map)#',tunnel:'(config-if)#',vxlan:'(config-if-Vx1)#',macvrf:'(config-macvrf)#',hsrp:'(config-if-hsrp)#',acl:s.aclKind==='extended'?'(config-ext-nacl)#':'(config-std-nacl)#',vlan:'(config-vlan)#',router:'(config-router)#',dhcp:'(dhcp-config)#',line:'(config-line)#'};
  if(flavorOf(d)==='eos'&&s.mode==='if')return `${h}(config-if-${cliName(d,s.port).replace('Ethernet','Et')})#`;
+ if(s.mode==='x')return h+xPrompt(s.cobj);
  if(s.mode==='mgmt')return `${h}(config-if${flavorOf(d)==='eos'?'-Ma1':''})#`;
  if(s.mode==='vrfctx'&&s.cobj==='svl')return `${h}(config-stackwise-virtual)#`;
  if(flavorOf(d)==='eos'&&s.mode==='bgp')return `${h}(config-router-bgp${s.af?'-af':''})#`;
@@ -175,7 +177,7 @@ export function runningConfig(d:Device):string{
  if(n.banner)L.push(`banner motd ^C${n.banner}^C`,'!');
  if(f==='ios'){const con=n.lines?.con,vty=n.lines?.vty;const v2=n.vty;const tin=v2?(v2.transport.length===0?'none':v2.transport.length===2?'ssh telnet':v2.transport[0]):vty?.transport;const vtyBlock=()=>[...(v2?.acl?[` access-class ${v2.acl} in`]:[]),...(vty?.password?[` password ${enc(vty.password)}`]:[]),v2?.login==='local'?' login local':v2?.login==='none'||vty?.login===false?' no login':' login',...(tin?[` transport input ${tin}`]:[])];const lcx=(n.lines?.con??{}) as {sync?:boolean;timeout?:string};L.push('line con 0',...(lcx.timeout?[` exec-timeout ${lcx.timeout}`]:[]),...(con?.password?[` password ${enc(con.password)}`]:[]),...(lcx.sync?[' logging synchronous']:[]),...(con?.login?[' login']:[]),' stopbits 1','line vty 0 4',...vtyBlock(),'line vty 5 15',...vtyBlock(),'!');}
  L.push('end');
- if(f==='eos'||f==='ios'||f==='nxos'){eosInject(d,L);xInject(d,L);cryptoInject(d,L);mgmtInject(d,L);phys2Inject(d,L);coppInject(d,L);{const v=svlCfgOf(d);if(v){const i=L.findIndex(l=>/^interface /.test(l));L.splice(i<0?L.length-1:i,0,'stackwise-virtual',` domain ${v.domain}`,...(v.pagp?[' dual-active detection pagp',...v.pagp.trust.map(g=>` dual-active detection pagp trust channel-group ${g}`)]:[]),...(v.recoveryReloadDisable?[' dual-active recovery-reload-disable']:[]),...(v.recoveryExclude??[]).map(p=>` dual-active exclude interface ${longIf(d,p)}`),'!');
+ if(f==='eos'||f==='ios'||f==='nxos'){eosInject(d,L);xInject(d,L);cryptoInject(d,L);mgmtInject(d,L);phys2Inject(d,L);coppInject(d,L);v34Inject(V34A,d,L);{const v=svlCfgOf(d);if(v){const i=L.findIndex(l=>/^interface /.test(l));L.splice(i<0?L.length-1:i,0,'stackwise-virtual',` domain ${v.domain}`,...(v.pagp?[' dual-active detection pagp',...v.pagp.trust.map(g=>` dual-active detection pagp trust channel-group ${g}`)]:[]),...(v.recoveryReloadDisable?[' dual-active recovery-reload-disable']:[]),...(v.recoveryExclude??[]).map(p=>` dual-active exclude interface ${longIf(d,p)}`),'!');
   for(const p of v.links){const j=L.findIndex(x=>x===`interface ${longIf(d,p)}`);if(j>=0)L.splice(j+1,0,' stackwise-virtual link 1');}for(const p of v.dad??[]){const j=L.findIndex(x=>x===`interface ${longIf(d,p)}`);if(j>=0)L.splice(j+1,0,' stackwise-virtual dual-active-detection');}
   if(v.priority||v.switchNumber){/* switch number/priority live in rommon variables, not running-config (show switch) */}}}}
  const text=L.join('\n');return text.replace('####',`${text.length} bytes`);
@@ -406,8 +408,8 @@ lineG.add('transport input ssh telnet',c=>vtyE(c,v=>{v.transport=['ssh','telnet'
 lineG.add('access-class <WORD> in',(c,a)=>vtyE(c,v=>{v.acl=a[0];})).add('no access-class <WORD> in',c=>vtyE(c,v=>{delete v.acl;}));
 lineG.add('exec-timeout <N> <N>',(c,a)=>lin(c,l=>{(l as {timeout?:string}).timeout=`${a[0]} ${a[1]}`;})).add('logging synchronous',c=>lin(c,l=>{(l as {sync?:boolean}).sync=true;}));
 
-const aclG=g();const bgpG=g(),bgpNbrG=g(),hsrpG=g(),mlagG=g(),vxlanG=g(),macvrfG=g(),isakmpG=g(),tsetG=g(),iprofG=g(),cmapG=g(),tunG=g(),mgmtG=g(),vrfctxG=g(),classmapG=g(),policymapG=g(),pmclassG=g(),coppG=g();aclG.add('exit',c=>goto(c,'config')).add('end',c=>cfgI(c));
-const grammarFor:Record<CliMode,G>={user:userG,exec:execG,config:confG,if:ifG,'if-range':ifG,subif:ifG,svi:ifG,loop:ifG,po:ifG,acl:aclG,vlan:vlanG,router:rtrG,bgp:bgpG,bgpnbr:bgpNbrG,hsrp:hsrpG,mlag:mlagG,isakmp:isakmpG,mgmt:mgmtG,vrfctx:vrfctxG,classmap:classmapG,policymap:policymapG,pmclass:pmclassG,copp:coppG,tset:tsetG,ipsecprof:iprofG,cmap:cmapG,tunnel:tunG,vxlan:vxlanG,macvrf:macvrfG,dhcp:dhcpG,line:lineG};
+const aclG=g();const bgpG=g(),bgpNbrG=g(),hsrpG=g(),mlagG=g(),vxlanG=g(),macvrfG=g(),isakmpG=g(),tsetG=g(),iprofG=g(),cmapG=g(),tunG=g(),mgmtG=g(),xG=g(),vrfctxG=g(),classmapG=g(),policymapG=g(),pmclassG=g(),coppG=g();aclG.add('exit',c=>goto(c,'config')).add('end',c=>cfgI(c));
+const grammarFor:Record<CliMode,G>={user:userG,exec:execG,config:confG,if:ifG,'if-range':ifG,subif:ifG,svi:ifG,loop:ifG,po:ifG,acl:aclG,vlan:vlanG,router:rtrG,bgp:bgpG,bgpnbr:bgpNbrG,hsrp:hsrpG,mlag:mlagG,isakmp:isakmpG,mgmt:mgmtG,x:xG,vrfctx:vrfctxG,classmap:classmapG,policymap:policymapG,pmclass:pmclassG,copp:coppG,tset:tsetG,ipsecprof:iprofG,cmap:cmapG,tunnel:tunG,vxlan:vxlanG,macvrf:macvrfG,dhcp:dhcpG,line:lineG};
 
 // ------------------------------------------------------------------ handlers needing more code
 function ospfNb(c:Ctx){const ns=(c.rt?.ospfNeighbors(c.b,c.d.id)??[]) as {routerId:string;neighbor:string;iface:string;state:string;role?:string;priority?:number;address?:string}[];
@@ -1476,3 +1478,6 @@ for(const k of ['transmit','receive'] as const){ifG.add(`lldp ${k}`,c=>phys(c,x=
 ifG.add('cdp enable',c=>phys(c,x=>{delete x.cdp;})).add('no cdp enable',c=>c.f==='ios'?phys(c,x=>{x.cdp=false;}):ok(caretFor(c,3)));
 confG.add('lldp run',c=>edit(c,n=>{(n as NetExt&{lldpRun?:boolean}).lldpRun=true;})).add('no lldp run',c=>edit(c,n=>{(n as NetExt&{lldpRun?:boolean}).lldpRun=false;}));
 confG.add('cdp run',c=>edit(c,n=>{delete (n as NetExt&{cdpRun?:boolean}).cdpRun;})).add('no cdp run',c=>edit(c,n=>{(n as NetExt&{cdpRun?:boolean}).cdpRun=false;}));
+// ---- v34: IPv6, OSPFv3, RIP/RIPng, EIGRP, OSPF redistribution/areas (src/cli/v34.ts)
+const V34A:V34Api={confG,ifG,execG,xG,rtrG,edit,ok,caretFor,targets,ifc,sviKey,goto,cfgI,extOf,cliName,longIf,resolveIf,ports,linkUp,classful:(ip:string)=>{const o=Number(ip.split('.')[0]);const l=o<128?8:o<192?16:24;return netOf(ip,len2mask(l));},isIp,netOf,maskToWild:(m:string)=>m.split('.').map(x=>255-Number(x)).join('.')} as V34Api;
+registerV34(V34A);

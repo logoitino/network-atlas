@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Hand-written Network Atlas test fixture in the shape of a Packet Tracer activity's XML (not produced by Packet Tracer). -->
+<PACKETTRACER5_ACTIVITY>
+ <VERSION>8.2.1.0118</VERSION>
+ <ACTIVITY><INSTRUCTIONS><PAGE>Connect the laptop and give it an address.</PAGE></INSTRUCTIONS><ASSESSMENT><NODE points="2">Laptop IP</NODE></ASSESSMENT></ACTIVITY>
+ <NETWORK>
+  <DEVICES>
+   <DEVICE><ENGINE><TYPE model="WRT300N">WirelessRouter</TYPE><NAME>Home Router</NAME><RUNNINGCONFIG><LINE>ssid HomeNet</LINE></RUNNINGCONFIG></ENGINE><WORKSPACE><LOGICAL><X>200</X><Y>100</Y></LOGICAL></WORKSPACE></DEVICE>
+   <DEVICE><ENGINE><TYPE model="PC-PT">Pc</TYPE><NAME>Desktop</NAME><IP>192.168.0.50</IP><SUBNET>255.255.255.0</SUBNET><GATEWAY>192.168.0.1</GATEWAY></ENGINE><WORKSPACE><LOGICAL><X>120</X><Y>260</Y></LOGICAL></WORKSPACE></DEVICE>
+   <DEVICE><ENGINE><TYPE model="Laptop-PT">Laptop</TYPE><NAME>Laptop</NAME><DHCP>1</DHCP></ENGINE><WORKSPACE><LOGICAL><X>300</X><Y>260</Y></LOGICAL></WORKSPACE></DEVICE>
+  </DEVICES>
+  <LINKS>
+   <LINK><CABLE><FROM>Home Router</FROM><PORT>Ethernet 1</PORT><TO>Desktop</TO><PORT>FastEthernet0</PORT><TYPE>eStraightThrough</TYPE></CABLE></LINK>
+   <LINK><CABLE><FROM>Home Router</FROM><PORT>Ethernet 2</PORT><TO>Laptop</TO><PORT>FastEthernet0</PORT><TYPE>eCrossOver</TYPE></CABLE></LINK>
+  </LINKS>
+ </NETWORK>
+</PACKETTRACER5_ACTIVITY>

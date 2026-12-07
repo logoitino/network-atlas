@@ -1,6 +1,6 @@
 /* Company design export pack: a self-contained print-friendly HTML report, CSV tables, SVG drawings,
    per-device configs and the layout file, bundled as a STORE zip. Pure and deterministic. */
-import {limitationLines,simulatedLines} from './simulation.ts';
+import {coverageRows} from '../features.ts';
 import {serializeBoard,type Board,type Device} from '../board.ts';
 import {portMaxRate} from '../portTelemetry.ts';
 import {rackPower,rackThermal} from '../power.ts';
@@ -80,8 +80,7 @@ export function designReport(b:Board,opts:ReportOpts={}):string{
   '<li>Power figures are typical/maximum class values from public datasheets or illustrative estimates; confirm with vendor power calculators.</li>',
   '<li>Prices are user-entered in the project price list; the tool never invents prices. Lines without a price are excluded from the total.</li>',
   '<li>Configurations are lab renderings of the simulated device state (IOS/NX-OS/EOS running-config, Junos set commands, FBOSS agent summary) — review before applying to production devices.</li>',
-  `<li>Simulated: ${esc(simulatedLines().join('; '))}.</li>`,
-  ...limitationLines().map(l=>`<li>${esc(l)}</li>`),'</ul></section>');
+  '</ul>',`<h3>Simulation coverage</h3>`,table(['Area','Feature','In Network Atlas','Notes'],coverageRows().map(r=>[r.area,r.feature,r.status,r.detail])),'</section>');
  H.push('</main></body></html>');
  return H.join('\n');
 }

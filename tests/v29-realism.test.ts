@@ -159,3 +159,18 @@ test('DC lab Network Builder layouts (rack columns): no two device bodies or nam
   for(let i=0;i<bx.length;i++)for(let k=i+1;k<bx.length;k++){const p=bx[i].r,q=bx[k].r;assert.ok(!(p.l<q.r&&q.l<p.r&&p.t<q.b&&q.t<p.b),`${id}: ${bx[i].d.name} overlaps ${bx[k].d.name}`);}
   assert.ok(b.devices.every(d=>Number.isFinite(d.x)&&Number.isFinite(d.y)),id);void faceplatePort;}
 });
+
+test('C8300 NIM serial WAN: NIM-2T/4T seat in NIM bays, Smart Serial ports Se1… named Serial0/<bay>/<port>, serial cables only between Smart Serial ports, DCE end', async ()=>{
+ const {plugCable}=await import('../src/liveGuide.ts');const {serialDce}=await import('../src/cabling.ts');const {inspectMesh}=await import('../src/chassis.ts');const {ports,blank}=await import('../src/board.ts');
+ const r1={...make('router',0),id:'r1',name:'R1',modelKey:'c8300-2n2s-4t2x',hw:{modules:[{slot:'NIM1',model:'NIM-2T',installed:true}]}} as unknown as Device;
+ const r2={...make('router',1),id:'r2',name:'R2',hw:{modules:[{slot:'NIM2',model:'NIM-4T',installed:true}]}} as unknown as Device;
+ assert.deepEqual(ports(r1).filter(p=>p.startsWith('Se')),['Se1','Se2']);
+ assert.deepEqual(panelSpec(r2).jacks.filter(j=>j.conn==='SmartSerial').map(j=>j.label.split(' ·')[0]),['Serial0/2/0','Serial0/2/1','Serial0/2/2','Serial0/2/3']);
+ assert.equal(ports({...make('router',0),modelKey:'c8300-2n2s-4t2x'} as Device).some(p=>p.startsWith('Se')),false,'empty NIM bays: no serial ports');
+ const b={...blank(),devices:[r1,r2]};
+ assert.match(plugCable(b,{device:'r1',port:'Se1'},{device:'r2',port:'Cu1'},'serial-v35').reason,/Smart Serial/);
+ assert.match(plugCable(b,{device:'r1',port:'Se1'},{device:'r2',port:'Cu1'},'cat6-ethernet').reason,/Smart Serial WAN port/);
+ const ok=plugCable(b,{device:'r1',port:'Se1'},{device:'r2',port:'Se3'},'serial-v35');assert.equal(ok.reason,'');assert.deepEqual(serialDce(ok.board!.cables[0]),{device:'r2',port:'Se3'});
+ assert.deepEqual(serialDce({...ok.board!.cables[0],dce:'a'}),{device:'r1',port:'Se1'});
+ assert.doesNotThrow(()=>inspectMesh(r1,ok.board!));
+});

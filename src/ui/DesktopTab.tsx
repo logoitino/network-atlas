@@ -7,7 +7,7 @@ import './wifi-app.css';
 import {hostPrompt,hasWifiNic,wifiScan,wifiConnect,wifiForget,wifiStatus} from '../hostShell';
 
 /** Packet Tracer-style Desktop tab for end devices: IP Configuration, Wi-Fi (wireless clients), Command Prompt / Terminal, Web Browser. */
-export function DesktopTab({board,device,rt,onNet,onBoard,run,onEvents}:{board:Board;device:Device;rt?:NetRuntime;onNet:(net:NetConfig,msg:string)=>void;onBoard:(b:Board,msg:string)=>void;run?:(line:string)=>{board:Board;output:string;events?:SimEvent[]};onEvents?:(e:SimEvent[],label:string)=>void}){
+export function DesktopTab({board,device,rt,onNet,onBoard,run,onEvents}:{board:Board;device:Device;rt?:NetRuntime;onNet:(net:NetConfig,msg:string)=>void;onBoard:(b:Board,msg:string)=>void;run?:(line:string)=>{board:Board;output:string;events?:SimEvent[]};onEvents?:(e:SimEvent[],label:string,meta?:import('./SimPanel').AppMeta)=>void}){
  const [app,setApp]=useState<'ip'|'wifi'|'cmd'|'web'>('ip');
  const wifi=hasWifiNic(device);
  const linux=device.kind==='server';
@@ -23,7 +23,7 @@ export function DesktopTab({board,device,rt,onNet,onBoard,run,onEvents}:{board:B
 }
 
 /** Wi-Fi app: scan the SSIDs in range, connect with a passphrase (then DHCP), or forget the network — exactly how a laptop joins. */
-function WifiApp({board,device,rt,onBoard,onEvents}:{board:Board;device:Device;rt?:NetRuntime;onBoard:(b:Board,msg:string)=>void;onEvents?:(e:SimEvent[],label:string)=>void}){
+function WifiApp({board,device,rt,onBoard,onEvents}:{board:Board;device:Device;rt?:NetRuntime;onBoard:(b:Board,msg:string)=>void;onEvents?:(e:SimEvent[],label:string,meta?:import('./SimPanel').AppMeta)=>void}){
  const nets=wifiScan(board,device),[pick,setPick]=useState(''),[psk,setPsk]=useState(''),[msg,setMsg]=useState('');
  const cur=device.net?.wifi,joined=nets.some(n=>n.inUse);
  const connect=(ssid:string,open:boolean)=>{if(!rt){setMsg('Simulator not ready.');return;}const r=wifiConnect(board,rt,device,ssid,open?undefined:psk);setMsg(r.message);if(r.ok){onBoard(r.board,`${device.name} joined Wi-Fi ${ssid}.`);if(r.events?.length)onEvents?.(r.events,`DHCP ${device.name}`);setPick('');setPsk('');}};
@@ -45,7 +45,7 @@ function WifiApp({board,device,rt,onBoard,onEvents}:{board:Board;device:Device;r
  </div>;
 }
 
-function IpConfig({board,device,rt,onNet,onBoard,onEvents}:{board:Board;device:Device;rt?:NetRuntime;onNet:(n:NetConfig,msg:string)=>void;onBoard:(b:Board,msg:string)=>void;onEvents?:(e:SimEvent[],label:string)=>void}){
+function IpConfig({board,device,rt,onNet,onBoard,onEvents}:{board:Board;device:Device;rt?:NetRuntime;onNet:(n:NetConfig,msg:string)=>void;onBoard:(b:Board,msg:string)=>void;onEvents?:(e:SimEvent[],label:string,meta?:import('./SimPanel').AppMeta)=>void}){
  const net=device.net??{},h=net.host??{mode:'static' as const};
  const [f,setF]=useState({ip:h.ip??'',mask:h.mask??'',gateway:h.gateway??'',dns:h.dns??''}),[msg,setMsg]=useState('');
  useEffect(()=>{setF({ip:h.ip??'',mask:h.mask??'',gateway:h.gateway??'',dns:h.dns??''});setMsg('');},[device.id,h.ip,h.mask,h.gateway,h.dns,h.mode]);
@@ -59,7 +59,7 @@ function IpConfig({board,device,rt,onNet,onBoard,onEvents}:{board:Board;device:D
   const n={...net,host:{...h,mode:'dhcp' as const}};onNet(n,`${device.name}: DHCP enabled.`);
   if(!rt){setMsg('DHCP request sent.');return;}
   const b2={...board,devices:board.devices.map(v=>v.id===device.id?{...v,net:n}:v)};
-  const r=rt.dhcpRenew(b2,device.id);onBoard(r.board,r.result.ok?`${device.name} got a DHCP lease.`:`${device.name}: DHCP request failed.`);onEvents?.(r.result.events,`DHCP ${device.name}`);
+  const r=rt.dhcpRenew(b2,device.id);onBoard(r.board,r.result.ok?`${device.name} got a DHCP lease.`:`${device.name}: DHCP request failed.`);onEvents?.(r.result.events,`DHCP ${device.name}`,{src:device.id,dst:'DHCP server',app:'DHCP',ok:r.result.ok,summary:r.result.ok?'lease acquired':'no DHCP offer'});
   setMsg(r.result.ok?'DHCP request successful.':'DHCP request failed. (APIPA is being used)');
  };
  return <div className="ipcfg">
@@ -75,7 +75,7 @@ function IpConfig({board,device,rt,onNet,onBoard,onEvents}:{board:Board;device:D
  </div>;
 }
 
-function Prompt({device,run,onBoard,onEvents,linux}:{device:Device;run?:(line:string)=>{board:Board;output:string;events?:SimEvent[];prompt?:string};onBoard:(b:Board,msg:string)=>void;onEvents?:(e:SimEvent[],label:string)=>void;linux:boolean}){
+function Prompt({device,run,onBoard,onEvents,linux}:{device:Device;run?:(line:string)=>{board:Board;output:string;events?:SimEvent[];prompt?:string};onBoard:(b:Board,msg:string)=>void;onEvents?:(e:SimEvent[],label:string,meta?:import('./SimPanel').AppMeta)=>void;linux:boolean}){
  const ps0=linux?hostPrompt(device)+(hostPrompt(device).endsWith(' ')?'':' '):'C:\\>';
  const [remotePs,setRemotePs]=useState<string|null>(null),ps=remotePs??ps0;
  const [log,setLog]=useState(linux?`Last login: lab console\n`:`Network Atlas PC Command Line 1.0\n`),[cmd,setCmd]=useState(''),[hist,setHist]=useState<string[]>([]),[hi,setHi]=useState(-1);

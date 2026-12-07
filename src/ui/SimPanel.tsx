@@ -1,9 +1,14 @@
 import {useEffect,useState} from 'react';
 import type {PduKind,SimEvent} from '../net/types';
 
-export type PduRecord={pending?:boolean;id:number;src:string;dst:string;srcName:string;dstName:string;kind:'ICMP'|'TRACE'|'DHCP';ok:boolean;time:string;events:SimEvent[];output:string[]};
-const KINDS:PduKind[]=['ARP','ICMP','DHCP','STP','OSPF','BGP','LLDP','DNS'];
-export const PDU_COLOR:Record<string,string>={ARP:'#e0a400',ICMP:'#d9479a',DHCP:'#2f9e6a',STP:'#6b7c84',OSPF:'#7a4fd0',BGP:'#a35a1f',LLDP:'#4a7ab0',DNS:'#1f8fb8'};
+/** One user-created PDU (Packet Tracer's PDU list row). `info` is the application's own verdict ("TCP RST (port 80 closed)"). */
+export type PduRecord={pending?:boolean;id:number;src:string;dst:string;srcName:string;dstName:string;kind:string;ok:boolean;time:string;events:SimEvent[];output:string[];info?:string;color?:string;periodic?:number;fire?:()=>void};
+/** What a desktop app / CLI command reports about its own request: carried to the PDU list and the status line. */
+export type AppMeta={src?:string;dst?:string;app?:string;ok?:boolean;summary?:string};
+/** v34 (P0-1): every PduKind is filterable, grouped like a learner thinks about them; all start visible. */
+export const KIND_GROUPS:[string,PduKind[]][]=[['L2',['ARP','STP','LLDP','LACP']],['L3',['ICMP','DHCP','DNS']],['Routing',['OSPF','BGP']],['Apps',['TCP','UDP','HTTP','HTTPS','SSH','TELNET','FTP','TFTP','NTP','SNMP','SYSLOG']],['Security',['IKE','ESP','WireGuard']],['HA',['HSRP','VRRP','HA']]];
+const KINDS:PduKind[]=KIND_GROUPS.flatMap(([,k])=>k);
+export const PDU_COLOR:Record<string,string>={ARP:'#e0a400',ICMP:'#d9479a',DHCP:'#2f9e6a',STP:'#6b7c84',OSPF:'#7a4fd0',BGP:'#a35a1f',LLDP:'#4a7ab0',DNS:'#1f8fb8',LACP:'#5b6f2a',TCP:'#3b5bdb',UDP:'#5c7cfa',HTTP:'#0b7285',HTTPS:'#087f5b',SSH:'#495057',TELNET:'#868e96',FTP:'#9c36b5',TFTP:'#ae3ec9',NTP:'#1098ad',SNMP:'#e8590c',SYSLOG:'#c92a2a',IKE:'#5f3dc4',ESP:'#7048e8',WireGuard:'#88171a',HSRP:'#d6336c',VRRP:'#a61e4d',HA:'#c2255c'};
 
 /** Bottom-right mode switch + scenario list (Packet Tracer's Realtime/Simulation corner). */
 export function ModeSwitch({mode,setMode}:{mode:'realtime'|'simulation';setMode:(m:'realtime'|'simulation')=>void}){
@@ -13,8 +18,8 @@ export function ModeSwitch({mode,setMode}:{mode:'realtime'|'simulation';setMode:
  </div>;
 }
 
-export function PduList({pdus,selected,onSelect,onDelete,onClear}:{pdus:PduRecord[];selected?:number;onSelect:(id:number)=>void;onDelete:(id:number)=>void;onClear:()=>void}){
- const [open,setOpen]=useState(false);
+export function PduList({pdus,selected,onSelect,onDelete,onClear,onOpen}:{pdus:PduRecord[];selected?:number;onSelect:(id:number)=>void;onDelete:(id:number)=>void;onClear:()=>void;onOpen?:()=>void}){
+ const [open,setOpen0]=useState(false);const setOpen=(v:boolean)=>{if(v&&onOpen){onOpen();return;}setOpen0(v);};
  if(!pdus.length)return null;
  const last=pdus[pdus.length-1];
  return <div className="pdu-wrap">
@@ -34,7 +39,10 @@ export function SimPanel({events,names,cursor,setCursor,playing,setPlaying,onClo
  const [detail,setDetail]=useState<SimEvent|null>(null);
  const [speed,setSpeed]=useState(700);
  // Like Packet Tracer, the list grows as frames are captured — future events (and the outcome) stay hidden.
- const shown=events.slice(0,Math.max(0,cursor+1)).filter(e=>filters.has(e.kind));
+ const seen=events.slice(0,Math.max(0,cursor+1));
+ // the event under the cursor is never filtered away; everything else follows the filters, and the hidden count is shown
+ const shown=seen.filter((e,i)=>i===cursor||filters.has(e.kind)),hidden=seen.length-shown.length;
+ const present=new Set(events.map(e=>e.kind));
  useEffect(()=>{if(!playing)return;if(cursor>=events.length-1){setPlaying(false);return;}const t=window.setTimeout(()=>setCursor(cursor+1),speed);return()=>window.clearTimeout(t);},[playing,cursor,events.length,speed]);
  useEffect(()=>{document.querySelector('.sim-events tr[aria-current=true]')?.scrollIntoView({block:'nearest'});},[cursor]);
  return <section className="sim-panel" aria-label="Simulation panel">
@@ -49,13 +57,18 @@ export function SimPanel({events,names,cursor,setCursor,playing,setPlaying,onClo
    <label className="sim-speed" title="Play speed"><input type="range" min="150" max="1500" step="50" value={1650-speed} onChange={e=>setSpeed(1650-Number(e.target.value))} aria-label="Play speed"/></label>
    <button className="sim-close" onClick={onClose} aria-label="Close simulation panel">×</button>
   </header>
-  <div className="sim-filters" role="group" aria-label="Event filters">{KINDS.map(k=><label key={k} style={{['--c' as string]:PDU_COLOR[k]}}><input type="checkbox" checked={filters.has(k)} onChange={e=>{const n=new Set(filters);if(e.target.checked)n.add(k);else n.delete(k);setFilters(n);}}/>{k}</label>)}</div>
+  <div className="sim-filters" role="group" aria-label="Event filters">
+   <span className="sim-fbtns"><button type="button" onClick={()=>setFilters(new Set(KINDS))}>Show all</button><button type="button" onClick={()=>setFilters(new Set())}>Show none</button>{hidden>0&&<em className="sim-hidden" role="status">{hidden} hidden by filters</em>}</span>
+   {KIND_GROUPS.map(([g,ks])=><fieldset key={g} className="sim-fgroup"><legend><button type="button" title={`Toggle all ${g}`} onClick={()=>{const n=new Set(filters),on=ks.every(k=>n.has(k));for(const k of ks)if(on)n.delete(k);else n.add(k);setFilters(n);}}>{g}</button></legend>
+    {ks.map(k=><label key={k} className={present.has(k)?'has':''} style={{['--c' as string]:PDU_COLOR[k]}}><input type="checkbox" checked={filters.has(k)} onChange={e=>{const n=new Set(filters);if(e.target.checked)n.add(k);else n.delete(k);setFilters(n);}}/>{k}</label>)}</fieldset>)}
+  </div>
   <div className="sim-events-wrap">
    {!events.length?<p className="fine">Use <b>Send test ping</b> (envelope tool, P) and click a source then a destination, or run ping/tracert from a device. Each frame appears here.</p>:
-   <table className="sim-events"><thead><tr><th>Time (ms)</th><th>Last device</th><th>At device</th><th>Type</th><th/></tr></thead>
+   <table className="sim-events"><thead><tr><th>Time (ms)</th><th>Last device</th><th>At device</th><th>Type</th><th>Info</th><th/></tr></thead>
     <tbody>{shown.map(e=>{const idx=events.indexOf(e);return <tr key={e.seq} aria-current={idx===cursor} className={`${idx<=cursor?'seen':''} act-${e.action}`} onClick={()=>{setPlaying(false);setCursor(idx);}}>
      <td>{e.time.toFixed(2)}</td><td>{e.lastDevice?names(e.lastDevice):e.action==='send'?'—':names(eventPrev(events,idx))}</td><td>{names(e.device)}</td>
      <td><span className="pdu-chip" style={{background:PDU_COLOR[e.kind]}}>{e.kind}</span>{e.action==='drop'&&<span className="drop-x" title={e.reason}>✕</span>}</td>
+     <td className="sim-info" title={e.summary}>{e.summary}{e.action==='drop'&&e.reason?` — ${e.reason}`:''}</td>
      <td><button onClick={ev=>{ev.stopPropagation();setDetail(e);}} aria-label={`Details for event ${e.seq}`}>i</button></td></tr>;})}</tbody></table>}
   </div>
   {cursor>=0&&events[cursor]&&<div className={`sim-now act-${events[cursor].action}`}><b>{events[cursor].summary}</b>{events[cursor].reason&&<span> — {events[cursor].reason}</span>}</div>}

@@ -105,8 +105,11 @@ export function fixedPod():Board{
 // ---------------------------------------------------------------- config / service helpers (robust to storage shape)
 import {runningConfig} from '../cli/ios.ts';
 import {runHostCommand} from '../hostShell.ts';
+import {runLiveCli,initialCli} from '../manage.ts';
 /** IOS running-config text of a device ('' if missing). Checks match on this so they survive NetConfig field renames. */
 export const runCfg=(b:Board,id:string):string=>{const d=at(b,id);if(!d)return '';try{return runningConfig(d);}catch{return '';}};
+/** Output of a privileged-EXEC CLI command (e.g. a show) on a throw-away runtime: the board is untouched. */
+export const cliOut=(b:Board,id:string,line:string):string=>{try{return runLiveCli(b,id,initialCli,line,createNetRuntime()).output;}catch(e){return String(e);}};
 /** Output of a host command on a throw-away runtime (the board and the learner's caches are untouched). */
 export const hostOut=(b:Board,id:string,line:string):string=>{try{return runHostCommand(b,createNetRuntime(),id,line).output;}catch(e){return String(e);}};
 /** Application request (rt.request: dns/http/https/ssh/telnet/ntp/snmp/syslog/tftp/ftp) on a throw-away runtime. */

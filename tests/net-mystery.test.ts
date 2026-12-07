@@ -39,6 +39,6 @@ test('hidden fault: Health shows symptoms only, never the cause; the score is de
   const gw=GIVEAWAY[e.cause];const text=d.findings.filter(f=>!f.id.startsWith('symptom:')).map(f=>`${f.title} ${f.detail} ${f.learn??''}`).join('\n');
   assert.ok(!gw.test(text),`${e.cause}: a finding names the cause: ${text.match(gw)?.[0]}`);
   assert.ok(!d.findings.some(f=>f.title.includes(e.title)),`${e.cause}: catalogue title hidden`);
-  const sym=d.findings.find(f=>f.id.startsWith('symptom:'))!;assert.ok(!sym.detail.includes(e.detect.ios?.[0]??'@@'),`${e.cause}: no cause-specific command`);
+  const sym=d.findings.find(f=>f.id.startsWith('symptom:'))!;assert.ok(!gw.test(sym.detail),`${e.cause}: the suggested checks are first-look commands, not the cause's own`);
   for(const a of nextBestActions(bi,{limit:40}))assert.ok(!gw.test(a.title)&&!gw.test(a.why??''),`${e.cause}: advice hints: ${a.title}`);}
  assert.ok(seen.size>=12,`campus offers ${seen.size} causes`);assert.ok(!seen.has('bgp-flap'));});

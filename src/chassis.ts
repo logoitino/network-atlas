@@ -707,7 +707,7 @@ type Ctx={d:Device;spec:PanelSpec;live:ChassisLive;online:boolean;kit:Kit;root:T
 
 const JACK_LOOK:Record<Jack['type'],{frame:number;bore:number;metal:number}>={
  rj45:{frame:FINISH.jackShield,bore:FINISH.jack,metal:.3},sfp:{frame:FINISH.cageMetal,bore:FINISH.jack,metal:.55},qsfp:{frame:FINISH.cageMetal,bore:FINISH.jack,metal:.55},
- lc:{frame:0x0f1113,bore:FINISH.lcAqua,metal:.2},mpo:{frame:0x121517,bore:FINISH.lcAqua,metal:.2},usb:{frame:0x7a838a,bore:FINISH.jack,metal:.5},blank:{frame:0x1b1f22,bore:0x0d0f11,metal:.3},
+ lc:{frame:0x0f1113,bore:FINISH.lcAqua,metal:.2},mpo:{frame:0x121517,bore:FINISH.lcAqua,metal:.2},usb:{frame:0x7a838a,bore:FINISH.jack,metal:.5},serial:{frame:0x8c959b,bore:0x0d0f11,metal:.6},blank:{frame:0x1b1f22,bore:0x0d0f11,metal:.3},
 };
 
 /** One jack: shield/cage frame, recessed bore (the cable-anchor socket for simulated slots), link LED, plugged module. */

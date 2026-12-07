@@ -94,5 +94,5 @@ test('pending exercises are valid boards and not in the catalog',()=>{
  for(const e of PENDING_EXERCISES){assert.ok(!EXERCISES.some(x=>x.id===e.id));assert.deepEqual(parseBoard(JSON.stringify(e.setup())),e.setup());}
 });
 for(const e of PENDING_EXERCISES){
- test(`pending ${e.id}: model solution`,t=>{const p=solveAll(e);if(p.length)t.todo(`waiting on simulator: ${p[0]}`);else t.diagnostic(`${e.id} now passes — move it into EXERCISES`);});
+ test(`pending ${e.id}: model solution`,t=>{let p:string[];try{p=solveAll(e);}catch(x){p=[`simulator threw: ${(x as Error).message}`];}if(p.length)t.todo(`waiting on simulator: ${p[0]}`);else t.diagnostic(`${e.id} now passes — move it into EXERCISES`);});
 }

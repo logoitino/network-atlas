@@ -110,7 +110,7 @@ export const PHYSICAL:Record<string,P>={
  'pdu-1u-nema':{kg:3.5,d:250,ru:1,rails:'19-in brackets',a:true},
  'opengear-cm8148':{kg:3.6,d:267,ru:1,rails:'Rack ears (2-post)',a:true},
  // modules
- 'c9300-nm-8x':{kg:0.5,a:true},'c9300-nm-4g':{kg:0.4,a:true},'c9300-nm-4m':{kg:0.5,a:true},'c9300-nm-2q':{kg:0.5,a:true},'c9300-nm-2y':{kg:0.4,a:true},'c9300x-nm-8y':{kg:0.5,a:true},'c9300x-nm-8m':{kg:0.5,a:true},'c9300x-nm-2c':{kg:0.5,a:true},'c9300x-nm-4c':{kg:0.6,a:true},'c9200-nm-4x':{kg:0.3,a:true},'c9300-nm-blank':{kg:0.1,a:true},
+ 'nim-2t':{kg:0.3,a:true},'nim-4t':{kg:0.3,a:true},'nim-blank':{kg:0.05,a:true},'c9300-nm-8x':{kg:0.5,a:true},'c9300-nm-4g':{kg:0.4,a:true},'c9300-nm-4m':{kg:0.5,a:true},'c9300-nm-2q':{kg:0.5,a:true},'c9300-nm-2y':{kg:0.4,a:true},'c9300x-nm-8y':{kg:0.5,a:true},'c9300x-nm-8m':{kg:0.5,a:true},'c9300x-nm-2c':{kg:0.5,a:true},'c9300x-nm-4c':{kg:0.6,a:true},'c9200-nm-4x':{kg:0.3,a:true},'c9300-nm-blank':{kg:0.1,a:true},
  'c9400-sup-1':{kg:4.5,a:true},'c9400-sup-1xl':{kg:4.5,a:true},'c9400-sup-1xl-y':{kg:4.5,a:true},'c9400x-sup-2':{kg:4.8,a:true},'c9400-sup-blank':{kg:0.6,a:true},
  'c9400-lc-48u':{kg:5.2,a:true},'c9400-lc-48ux':{kg:5.2,a:true},'c9400-lc-48p':{kg:5.0,a:true},'c9400-lc-48t':{kg:4.5,a:true},'c9400-lc-24xs':{kg:4.5,a:true},'c9400-lc-24s':{kg:4.5,a:true},'c9400-lc-48h':{kg:5.2,a:true},'c9400-lc-48hx':{kg:5.2,a:true},'c9400-lc-48s':{kg:4.6,a:true},'c9400-lc-48xs':{kg:4.6,a:true},'c9400-lc-blank':{kg:0.8,a:true},
 };

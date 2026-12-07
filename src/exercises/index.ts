@@ -39,9 +39,17 @@ import aclExtended from './acl-extended.ts';
 import natPat from './nat-pat.ts';
 import portSecurity from './port-security.ts';
 
-const MODULES:ExerciseModule[]=[meetYourSwitch,firstBoot,mgmtAddress,secureSsh,nameThings,timeAndLogs,webPage,sevenLayers,rackAndStack,cableSmallOffice,optics101,patchPanelCabling,switchBasics,vlansAccess,trunkNative,stpRootPortfast,etherchannelLacp,routerOnAStick,l3SwitchSvi,dhcpRelay,staticRoutes,natPat,ospfSingleArea,aclExtended,portSecurity,tsTrunkVlans,tsHostGateway,tsFiberDown,trafficBottleneck,trafficVoice,dcRackPower,orv3SledInstall,dcOrv3Rack,dcRswBringup,dcEcmpPlaneFailure,dcFbossDarkOptic];
+const MODULES:ExerciseModule[]=[meetYourSwitch,firstBoot,mgmtAddress,secureSsh,nameThings,timeAndLogs,webPage,sevenLayers,rackAndStack,cableSmallOffice,optics101,patchPanelCabling,switchBasics,vlansAccess,trunkNative,stpRootPortfast,etherchannelLacp,routerOnAStick,l3SwitchSvi,dhcpRelay,staticRoutes,ripV2,natPat,ospfSingleArea,aclExtended,portSecurity,tsTrunkVlans,tsHostGateway,tsFiberDown,trafficBottleneck,trafficVoice,dcRackPower,orv3SledInstall,dcOrv3Rack,dcRswBringup,dcEcmpPlaneFailure,dcFbossDarkOptic];
 /** Written but waiting on simulator features (see each file's `requires` comment); not shown in the catalog. */
-const PENDING:ExerciseModule[]=[];
+import ipv6Slaac from './ipv6-slaac.ts';
+import ripV2 from './rip-v2.ts';
+import eigrpBasics from './eigrp-basics.ts';
+import vtpBasics from './vtp-basics.ts';
+import dhcpSnooping from './dhcp-snooping.ts';
+import hsrpTracking from './hsrp-tracking.ts';
+import qosVoice from './qos-voice.ts';
+/** Written and checked against standard IOS, held back until the v34 CLI/engine features land (see each file's `requires`). */
+const PENDING:ExerciseModule[]=[ipv6Slaac,eigrpBasics,vtpBasics,dhcpSnooping,hsrpTracking,qosVoice];
 const PATH_ORDER=learningPath().flatMap(s=>s.exercises);
 const rank=(id:string)=>{const i=PATH_ORDER.indexOf(id);return i<0?PATH_ORDER.length:i;};
 MODULES.sort((a,b)=>rank(a.exercise.id)-rank(b.exercise.id));

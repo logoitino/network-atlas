@@ -27,10 +27,45 @@ export type IfaceCfg={
  aclIn?:string;aclOut?:string;            // ip access-group NAME in|out
  nat?:'inside'|'outside';                 // ip nat inside|outside
  portSecurity?:{max:number;violation:'shutdown'|'restrict'|'protect';sticky?:boolean;macs?:string[]};
+ // ---- v34 contract (CLI stores, engine acts) ----
+ /** IPv6 on this interface */ipv6?:Ip6If;
+ /** `bandwidth` (kb/s) and `delay` (tens of µs): EIGRP metric inputs; defaults from the port speed */bandwidth?:number;delay?:number;
+ /** `ip summary-address eigrp ASN P M` */eigrpSummary?:{asn:number;prefix:string;mask:string}[];
+ /** `ip summary-address rip P M` */ripSummary?:{prefix:string;mask:string}[];
+ /** `ip hello-interval|hold-time eigrp ASN S` */eigrpTimers?:Record<string,{hello?:number;hold?:number}>;
+ /** `no ip split-horizon` (RIP) / `no ip split-horizon eigrp ASN` → false */splitHorizon?:boolean;eigrpSplitHorizon?:Record<string,boolean>;
+ /** `ip rip send|receive version 1|2|1 2` */ripVersion?:{send?:(1|2)[];receive?:(1|2)[]};
+ /** `ip ospf N area A` (interface-mode OSPF), `ip ospf authentication [message-digest]`, key */ospfArea?:{pid:number;area:number};ospfAuth?:{type:'plain'|'md5';key?:string};
+ /** DHCP snooping trust, rate limit (pps), DAI trust, IP Source Guard */dhcpTrust?:boolean;dhcpRateLimit?:number;arpTrust?:boolean;ipVerifySource?:boolean|'port-security';
+ /** STP guards per port */guard?:'root'|'loop'|'none';
+ /** `lacp port-priority N` */lacpPortPriority?:number;
+ /** serial / WAN */encapsulation?:'hdlc'|'ppp'|'frame-relay';clockRate?:number;ppp?:PppCfg;
+ /** PPPoE client on an Ethernet port (`pppoe enable group global` + `pppoe-client dial-pool-number N`) */pppoe?:{client?:{dialPool:number}};
+ /** QoS: `service-policy input|output NAME`, `mls qos trust dscp|cos` */servicePolicy?:{in?:string;out?:string};trust?:'dscp'|'cos'|'none';
 };
+/** IPv6 interface settings (IOS names in comments). Addresses are written as typed (compressed ok). */
+export type Ip6Addr={addr:string;len:number;/** `… eui-64` (addr is the /64 prefix) */eui64?:boolean;/** `… link-local` */linkLocal?:boolean;anycast?:boolean};
+export type Ip6If={/** `ipv6 enable` (link-local only) */enable?:boolean;addresses?:Ip6Addr[];/** `ipv6 address autoconfig [default]` */autoconfig?:boolean|'default';/** `ipv6 address dhcp` */dhcp?:boolean;
+ /** `ipv6 nd …` */nd?:{suppressRa?:boolean;managed?:boolean;other?:boolean;raIntervalS?:number;prefixes?:{prefix:string;len:number;noAutoconfig?:boolean}[]};
+ /** `ipv6 dhcp server POOL` / `ipv6 dhcp relay destination X` */dhcpServer?:string;dhcpRelay?:string[];
+ /** `ipv6 ospf PID area A [cost N] [priority N]` */ospf?:{pid:number;area:number;cost?:number;priority?:number};
+ /** `ipv6 rip NAME enable` */rip?:string;/** `ipv6 eigrp ASN` (classic) — named mode enables every interface */eigrp?:number;
+ /** `ipv6 traffic-filter NAME in|out` */aclIn?:string;aclOut?:string;mtu?:number;shutdown?:boolean};
+export type Ip6AclRule={seq:number;action:'permit'|'deny';proto:'ipv6'|'icmp'|'tcp'|'udp';/** 'any' | 'host X' | 'P/len' */src:string;dst:string;dport?:number;sport?:number;/** icmp message name or number (echo-request, nd-na …) */icmpType?:string;log?:boolean};
+export type Redist={from:'connected'|'static'|'ospf'|'rip'|'eigrp'|'bgp';/** ospf pid / eigrp asn / bgp asn */id?:number;/** RIP hops / OSPF cost / EIGRP bw,delay,rel,load,mtu */metric?:number|[number,number,number,number,number];metricType?:1|2;subnets?:boolean};
+export type RipCfg={version?:1|2;/** classful network statements as typed */networks:string[];passive?:string[];/** IOS default true; `no auto-summary` → false */autoSummary?:boolean;defaultOriginate?:boolean;redistribute?:Redist[];
+ timers?:{update:number;invalid:number;holddown:number;flush:number};distance?:number};
+/** EIGRP instance — classic `router eigrp 10` and named `router eigrp NAME` / `address-family ipv4|ipv6 autonomous-system N` both normalise to this. */
+export type EigrpCfg={asn:number;name?:string;family:'ipv4'|'ipv6';routerId?:string;networks?:{net:string;wildcard?:string}[];passive?:string[];/** default false (IOS 15+) */autoSummary?:boolean;variance?:number;maxPaths?:number;
+ k?:[number,number,number,number,number];redistribute?:Redist[];stub?:('connected'|'summary'|'static'|'receive-only')[];/** classic `ipv6 router eigrp N` before `no shutdown` */shutdown?:boolean};
+export type PppCfg={/** `ppp authentication chap|pap [chap]` (order = preference) */auth?:('pap'|'chap')[];/** `ppp chap hostname/password` */chapHostname?:string;chapPassword?:string;/** `ppp pap sent-username U password P` */papSent?:{user:string;password:string}};
+export type QosClassMap={matchAll?:boolean;match:({dscp:(string|number)[]}|{precedence:number[]}|{cos:number[]}|{acl:string}|{protocol:string}|{any:true})[]};
+export type QosAction={priorityKbps?:number;priorityPct?:number;bandwidthKbps?:number;bandwidthPct?:number;bandwidthRemainingPct?:number;
+ police?:{cirBps:number;bcBytes?:number;exceed:'drop'|'transmit'|'set-dscp-transmit';exceedDscp?:string|number};set?:{dscp?:string|number;cos?:number;precedence?:number};shape?:{averageBps:number};queueLimit?:number;fairQueue?:boolean;randomDetect?:boolean};
+export type TrackObj={type:'interface';iface:string;what:'line-protocol'|'ip-routing'}|{type:'ip-sla';sla:number;what:'reachability'|'state'}|{type:'route';prefix:string;mask:string};
 export type AclRule={seq:number;action:'permit'|'deny';proto?:'ip'|'icmp'|'tcp'|'udp';src:string;srcWild?:string;dst?:string;dstWild?:string;dport?:number;log?:boolean};
 export type Acl={type:'standard'|'extended';rules:AclRule[];stateful?:boolean /*zone-firewall policy: return traffic of permitted sessions passes*/};
-export type StaticRoute={prefix:string;mask:string;nextHop:string;ad?:number;/** route via a tunnel interface (Tunnel0, FortiOS phase1 name, st0.0, wg0) */iface?:string};
+export type StaticRoute={prefix:string;mask:string;nextHop:string;ad?:number;/** `ip route … track N`: installed only while the object is up */track?:number;/** route via a tunnel interface (Tunnel0, FortiOS phase1 name, st0.0, wg0) */iface?:string};
 export type NetPrefix={prefix:string;mask:string};
 export type IpsecTunnel={name:string;kind:'vti'|'policy';/** port slot or 'ip:<addr>' */local:string;peer:string;psk:string;ike:{version:1|2;enc:string;hash:string;dh:number|string;lifetime?:number};
  esp:{enc:string;hash:string;pfs?:number|string;lifetime?:number};localNets:NetPrefix[];remoteNets:NetPrefix[];tunnelIp?:{ip:string;mask:string};vendor?:string;shutdown?:boolean;/** tunnel MTU (default 1438) */mtu?:number;/** ip tcp adjust-mss */mss?:number};
@@ -39,10 +74,12 @@ export type HaCfg={mode:'active-passive'|'active-active';group:string;priority:n
 export type PortForward={name?:string;proto:'tcp'|'udp'|'both';outsidePort:number;outsidePortEnd?:number;inside:string;insidePort?:number;/** outside address or interface; default: the outside interface */outside?:string};
 export type IpsCfg={mode:'ids'|'ips';/** signature ids switched off */disabled?:string[]};
 export type DhcpPool={name:string;network:string;mask:string;gateway?:string;dns?:string;excluded?:string[]};
-export type OspfCfg={pid:number;routerId?:string;networks:{net:string;wildcard:string;area:number}[];passive?:string[];defaultOriginate?:boolean|'always'};
+export type OspfCfg={pid:number;routerId?:string;networks:{net:string;wildcard:string;area:number}[];passive?:string[];defaultOriginate?:boolean|'always';redistribute?:Redist[];/** `area A stub [no-summary]` / `nssa` / `authentication [message-digest]` */areas?:Record<string,{stub?:boolean;nssa?:boolean;noSummary?:boolean;auth?:'plain'|'md5'}>};
 /** HSRP group on an interface/SVI: virtual gateway ip, priority (default 100), preempt. */
-export type StandbyGroup={ip?:string;priority?:number;preempt?:boolean;proto?:'hsrp'|'vrrp'};
+export type StandbyGroup={ip?:string;priority?:number;preempt?:boolean;proto?:'hsrp'|'vrrp';/** `standby N track OBJ decrement D` */track?:{object:number;decrement:number}[]};
 export type HostCfg={mode:'static'|'dhcp';ip?:string;mask?:string;gateway?:string;dns?:string};
+/** host IPv6: Windows/Linux default 'auto' (SLAAC from RA, plus DHCPv6 when the RA's M/O flag asks for it) */
+export type Host6Cfg={mode:'auto'|'dhcpv6'|'static'|'off';addr?:string;len?:number;gateway?:string;dns?:string};
 export type NetConfig={
  vpn?:{ipsec?:IpsecTunnel[];wireguard?:WgIface[]};
  ha?:HaCfg;
@@ -62,7 +99,7 @@ export type NetConfig={
  dhcpPools?:DhcpPool[];
  host?:HostCfg;                           // endpoints (PC, server, phone, AP management)
  lease?:{ip:string;mask:string;gateway?:string;dns?:string;server:string};
- stp?:{priority?:number;mode?:'pvst'|'rapid-pvst';disabledVlans?:number[]}; // no spanning-tree vlan N
+ stp?:{priority?:number;mode?:'pvst'|'rapid-pvst'|'mst';disabledVlans?:number[]}; // no spanning-tree vlan N
  domain?:string;enableSecret?:string;banner?:string;
  saved?:boolean;                          // copy running-config startup-config
  defaultGateway?:string;                  // ip default-gateway (L2 switch management traffic when ip routing is off)
@@ -75,7 +112,9 @@ export type NetConfig={
  lines?:{con?:{password?:string;login?:boolean};vty?:{password?:string;login?:boolean;transport?:string}};
  stpVlan?:Record<string,number>;          // per-VLAN STP priority
  services?:{dns?:{enabled:boolean;records:{name:string;type:'A'|'CNAME';value:string}[]};http?:{enabled:boolean;https?:boolean;title?:string};ssh?:{enabled:boolean;version?:1|2};telnet?:{enabled:boolean};
-  ntp?:{master?:boolean;stratum?:number;servers?:string[]};snmp?:{communities?:{name:string;mode:'ro'|'rw'}[];location?:string;contact?:string};syslog?:{server?:boolean;hosts?:string[];level?:number};tftp?:{enabled:boolean};ftp?:{enabled:boolean}};
+  ntp?:{master?:boolean;stratum?:number;servers?:string[]};
+  /** AAA server (RADIUS/TACACS+) */aaa?:{enabled:boolean;radius?:boolean;tacacs?:boolean;clients:{name:string;ip:string;key:string}[];users:{name:string;password:string;privilege?:number}[]};
+  /** e-mail server */email?:{smtp:boolean;pop3:boolean;domain:string;users:{name:string;password:string}[]};snmp?:{communities?:{name:string;mode:'ro'|'rw'}[];location?:string;contact?:string};syslog?:{server?:boolean;hosts?:string[];level?:number};tftp?:{enabled:boolean};ftp?:{enabled:boolean}};
  users?:{name:string;privilege:number;secret?:string}[];
  vty?:{transport:('ssh'|'telnet')[];login:'local'|'line'|'none';acl?:string};
  ssids?:{name:string;vlan:number;security:'open'|'wpa2'|'wpa3';psk?:string}[]; // AP: SSID → VLAN map (wlan NAME VLAN)
@@ -88,10 +127,34 @@ export type NetConfig={
  qos?:{pfc?:number[];ecn?:{minKB:number;maxKB:number}}; // RoCE: PFC no-drop priorities and WRED/ECN thresholds                      // crypto key generate rsa modulus N (SSH needs domain + key on IOS)
  clock?:{timezone?:string;offsetH?:number};
  acls?:Record<string,Acl>;                // ip access-list (name or number); src/dst 'any' or 'host A' allowed
+ // ---- v34 contract (CLI stores, engine acts) ----
+ /** `ipv6 unicast-routing` */ipv6Routing?:boolean;
+ /** `ipv6 route P/len [iface] [next-hop] [ad]` */ipv6Routes?:{prefix:string;len:number;nextHop?:string;iface?:string;ad?:number}[];
+ /** `ipv6 dhcp pool NAME` */ipv6DhcpPools?:{name:string;addressPrefix?:{prefix:string;len:number};dns?:string[];domain?:string}[];
+ /** `ipv6 access-list NAME` */ipv6Acls?:Record<string,{rules:Ip6AclRule[]}>;
+ /** `ipv6 router ospf PID` (OSPFv3) */ospfv3?:{pid:number;routerId?:string;passive?:string[];defaultOriginate?:boolean;redistribute?:Redist[]};
+ /** `ipv6 router rip NAME` (RIPng) */ripng?:Record<string,{defaultOriginate?:boolean;redistribute?:Redist[];splitHorizon?:boolean}>;
+ rip?:RipCfg;eigrp?:EigrpCfg[];
+ host6?:Host6Cfg;
+ /** DHCP snooping / DAI */dhcpSnooping?:{enabled:boolean;vlans:number[];option82?:boolean};arpInspection?:{vlans:number[];validate?:('src-mac'|'dst-mac'|'ip')[]};
+ /** VTP (`vtp mode/domain/password/version`; revision is bumped by the CLI on every VLAN change in server mode) */vtp?:{mode:'server'|'client'|'transparent'|'off';domain?:string;password?:string;version?:1|2|3;revision?:number};
+ /** MST (`spanning-tree mode mst`, `spanning-tree mst configuration`) */mst?:{name?:string;revision?:number;instances:Record<string,number[]>;priority?:Record<string,number>};
+ /** `spanning-tree portfast default` / `bpduguard default` */stpDefaults?:{portfast?:boolean;bpduguard?:boolean;loopguard?:boolean};
+ /** `monitor session N source|destination` */span?:{session:number;sources:({port:string;dir:'rx'|'tx'|'both'}|{vlan:number})[];dest?:string}[];
+ /** `mac address-table static M vlan V interface P` / `aging-time S` (0 = never) */staticMacs?:{mac:string;vlan:number;port:string}[];macAging?:number;
+ /** `lacp system-priority N` */lacpSystemPriority?:number;
+ /** `track N interface X line-protocol` / `track N ip sla M reachability` */track?:Record<string,TrackObj>;
+ /** `ip sla N` + `icmp-echo X [source-interface Y]` + `frequency S` (+ `ip sla schedule N start-time now life forever`) */ipSla?:Record<string,{type:'icmp-echo';target:string;source?:string;frequencyS?:number;timeoutMs?:number;thresholdMs?:number;scheduled?:boolean}>;
+ /** AAA (`aaa new-model`, `aaa authentication login LIST …`, `radius server NAME / address ipv4 X / key K`, `tacacs server …`) */aaa?:{newModel:boolean;login?:Record<string,('group radius'|'group tacacs+'|'local'|'enable'|'line'|'none')[]>;radius?:{name:string;ip:string;key:string}[];tacacs?:{name:string;ip:string;key:string}[]};
+ /** `line vty … login authentication LIST` */vtyAuthList?:string;
+ /** PPPoE dialer (`interface Dialer N`) */dialers?:Record<string,{pool:number;ip:'negotiated'|string;mask?:string;mtu?:number;ppp?:PppCfg;natOutside?:boolean}>;
+ /** PPPoE server (ISP BRAS) */pppoeServer?:{pool:{start:string;end:string};gateway:string;auth?:'pap'|'chap';users?:{name:string;password:string}[]};
+ /** MQC */qosMqc?:{classMaps?:Record<string,QosClassMap>;policyMaps?:Record<string,{classes:{name:string;actions:QosAction}[]}>;mlsQos?:boolean};
+ /** mail client (desktop app) */mail?:{address:string;user:string;password:string;smtp:string;pop3:string};
  nat?:{overload?:{acl:string;iface:string};static?:{inside:string;outside:string}[];/** per-protocol/port destination NAT (port forwarding) */forwards?:PortForward[];/** NAT loopback for inside hosts using the public address */hairpin?:boolean};
 };
 
-export type PduKind='ARP'|'ICMP'|'DHCP'|'OSPF'|'BGP'|'STP'|'LLDP'|'DNS'|'TCP'|'UDP'|'HTTP'|'HTTPS'|'SSH'|'TELNET'|'NTP'|'SNMP'|'SYSLOG'|'TFTP'|'FTP'|'IKE'|'ESP'|'WireGuard'|'HSRP'|'VRRP'|'LACP'|'HA';
+export type PduKind='ICMPv6'|'NDP'|'DHCPv6'|'RIP'|'EIGRP'|'OSPFv3'|'SMTP'|'POP3'|'RADIUS'|'TACACS'|'PPP'|'PPPoE'|'VTP'|'ARP'|'ICMP'|'DHCP'|'OSPF'|'BGP'|'STP'|'LLDP'|'DNS'|'TCP'|'UDP'|'HTTP'|'HTTPS'|'SSH'|'TELNET'|'NTP'|'SNMP'|'SYSLOG'|'TFTP'|'FTP'|'IKE'|'ESP'|'WireGuard'|'HSRP'|'VRRP'|'LACP'|'HA';
 export type SimEvent={
  seq:number;time:number;                  // ms since start of the operation
  device:string;                           // where the event happens
@@ -113,7 +176,7 @@ export type SimResult={events:SimEvent[];ok:boolean;output:string[];
 };
 export type ArpEntry={ip:string;mac:string;iface:string;age:number;type:'dynamic'|'static'|'self'};
 export type MacEntry={vlan:number;mac:string;port:string;type:'dynamic'|'static'};
-export type RouteEntry={code:'C'|'L'|'S'|'O'|'B'|'S*';ia?:boolean /*OSPF inter-area*/;prefix:string;mask:string;nextHop?:string;iface?:string;ad:number;metric:number;age?:number /*seconds since the route appeared (runtime clock)*/;/** recursive next hop actually used for forwarding (BGP next hop learned over a loopback session) */via?:string};
+export type RouteEntry={code:'C'|'L'|'S'|'O'|'B'|'S*'|'R'|'D'|'D EX'|'O E2'|'O E1'|'O N2'|'R*'|'D*';ia?:boolean /*OSPF inter-area*/;prefix:string;mask:string;nextHop?:string;iface?:string;ad:number;metric:number;age?:number /*seconds since the route appeared (runtime clock)*/;/** recursive next hop actually used for forwarding (BGP next hop learned over a loopback session) */via?:string};
 export type IpBriefRow={iface:string;ip:string;ok:'YES'|'NO';method:'manual'|'DHCP'|'unset';status:'up'|'down'|'administratively down';protocol:'up'|'down'};
 export type StpPortRole={device:string;port:string;vlan:number;role:'root'|'designated'|'alternate'|'disabled';state:'forwarding'|'blocking'|'learning'|'disabled';cost:number;portId?:string /*128.N*/};
 export type StpResult={rootBridge:Record<number,string>;ports:StpPortRole[]};
@@ -134,6 +197,10 @@ export interface NetRuntime{
  hostAddress(board:Board,device:string):{ip?:string;mask?:string;gateway?:string;dns?:string;mode:'static'|'dhcp'|'unset'};
  logs?(board:Board,device:string):string[];
  syslog?(device:string):string[];             // the device's syslog ring as last computed (show logging)  // IOS-style syslog buffer (newest last)
- clearErrDisable?(device:string,port:string):void; // shutdown clears port-security / BPDU-guard err-disable
+ clearErrDisable?(device:string,port:string):void;
+ // ---- v34 ----
+ ripDatabase?(board:Board,device:string):{routes:{prefix:string;metric:number;nextHop?:string;iface?:string;source:'connected'|'learned'|'redistributed'|'summary'}[];neighbors:{addr:string;iface:string;version:1|2}[]};
+ eigrpNeighbors?(board:Board,device:string):{addr:string;iface:string;holdS:number;asn:number;srttMs:number;q:number;handle:number}[];
+ eigrpTopology?(board:Board,device:string):{asn:number;entries:{prefix:string;fd:number;successors:{nextHop?:string;iface:string;metric:number;rd:number}[];feasible:{nextHop?:string;iface:string;metric:number;rd:number}[];state:'P'|'A';external?:boolean;summary?:boolean}[];problems:{iface:string;peer:string;reason:string}[]}[]; // shutdown clears port-security / BPDU-guard err-disable
 }
 export type {Endpoint};

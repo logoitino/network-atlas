@@ -1,0 +1,113 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Hand-written Network Atlas test fixture in the shape of Packet Tracer XML (not produced by or taken from Packet Tracer). -->
+<PACKETTRACER5>
+ <VERSION>8.2.1.0118</VERSION>
+ <NETWORK>
+  <DEVICES>
+   <DEVICE>
+    <ENGINE>
+     <TYPE model="2911">Router</TYPE>
+     <NAME>R1</NAME>
+     <SLOT><MODULE>
+      <PORT><TYPE>eCopperGigabitEthernet</TYPE><NAME>GigabitEthernet0/0</NAME></PORT>
+      <PORT><TYPE>eCopperGigabitEthernet</TYPE><NAME>GigabitEthernet0/1</NAME></PORT>
+      <PORT><TYPE>eSerial</TYPE><NAME>Serial0/0/0</NAME></PORT>
+     </MODULE></SLOT>
+     <RUNNINGCONFIG>
+      <LINE>!</LINE>
+      <LINE>version 15.1</LINE>
+      <LINE>hostname R1</LINE>
+      <LINE>!</LINE>
+      <LINE>enable secret class</LINE>
+      <LINE>ip dhcp excluded-address 192.168.10.1 192.168.10.10</LINE>
+      <LINE>ip dhcp pool LAN</LINE>
+      <LINE> network 192.168.10.0 255.255.255.0</LINE>
+      <LINE> default-router 192.168.10.1</LINE>
+      <LINE> dns-server 192.168.10.20</LINE>
+      <LINE>!</LINE>
+      <LINE>interface GigabitEthernet0/0</LINE>
+      <LINE> description LAN &amp; servers</LINE>
+      <LINE> ip address 192.168.10.1 255.255.255.0</LINE>
+      <LINE> no shutdown</LINE>
+      <LINE>!</LINE>
+      <LINE>interface GigabitEthernet0/1</LINE>
+      <LINE> ip address 203.0.113.2 255.255.255.252</LINE>
+      <LINE> no shutdown</LINE>
+      <LINE>!</LINE>
+      <LINE>interface Serial0/0/0</LINE>
+      <LINE> ip address 10.0.0.1 255.255.255.252</LINE>
+      <LINE> clock rate 64000</LINE>
+      <LINE>!</LINE>
+      <LINE>router eigrp 10</LINE>
+      <LINE> network 192.168.10.0</LINE>
+      <LINE>!</LINE>
+      <LINE>ip route 0.0.0.0 0.0.0.0 203.0.113.1</LINE>
+      <LINE>!</LINE>
+      <LINE>line vty 0 4</LINE>
+      <LINE> password cisco</LINE>
+      <LINE> login</LINE>
+      <LINE>!</LINE>
+      <LINE>end</LINE>
+     </RUNNINGCONFIG>
+     <STARTUPCONFIG/>
+    </ENGINE>
+    <WORKSPACE><LOGICAL><X>300</X><Y>80</Y></LOGICAL><PHYSICAL>{intercity},{home city},{corporate office},{main wiring closet},{rack}</PHYSICAL></WORKSPACE>
+   </DEVICE>
+   <DEVICE>
+    <ENGINE>
+     <TYPE model="2960-24TT">Switch</TYPE>
+     <NAME>SW1</NAME>
+     <RUNNINGCONFIG>
+      <LINE>hostname SW1</LINE>
+      <LINE>vlan 10</LINE>
+      <LINE> name USERS</LINE>
+      <LINE>interface FastEthernet0/1</LINE>
+      <LINE> description PC0</LINE>
+      <LINE> switchport mode access</LINE>
+      <LINE>interface Vlan1</LINE>
+      <LINE> ip address 192.168.10.2 255.255.255.0</LINE>
+      <LINE> no shutdown</LINE>
+      <LINE>ip default-gateway 192.168.10.1</LINE>
+      <LINE>end</LINE>
+     </RUNNINGCONFIG>
+    </ENGINE>
+    <WORKSPACE><LOGICAL><X>300</X><Y>200</Y></LOGICAL></WORKSPACE>
+   </DEVICE>
+   <DEVICE>
+    <ENGINE><TYPE model="PC-PT">Pc</TYPE><NAME>PC0</NAME><IP>192.168.10.11</IP><SUBNET>255.255.255.0</SUBNET><GATEWAY>192.168.10.1</GATEWAY><DNS>192.168.10.20</DNS><DHCP>0</DHCP></ENGINE>
+    <WORKSPACE><LOGICAL><X>150</X><Y>320</Y></LOGICAL></WORKSPACE>
+   </DEVICE>
+   <DEVICE>
+    <ENGINE><TYPE model="PC-PT">Pc</TYPE><NAME>PC1</NAME><DHCP>1</DHCP></ENGINE>
+    <WORKSPACE><LOGICAL><X>250</X><Y>320</Y></LOGICAL></WORKSPACE>
+   </DEVICE>
+   <DEVICE>
+    <ENGINE><TYPE model="Laptop-PT">Laptop</TYPE><NAME>Laptop0</NAME><IP>192.168.10.12</IP><SUBNET>255.255.255.0</SUBNET><GATEWAY>192.168.10.1</GATEWAY></ENGINE>
+    <WORKSPACE><LOGICAL><X>350</X><Y>320</Y></LOGICAL></WORKSPACE>
+   </DEVICE>
+   <DEVICE>
+    <ENGINE><TYPE model="Server-PT">Server</TYPE><NAME>Server0</NAME><IP>192.168.10.20</IP><SUBNET>255.255.255.0</SUBNET><GATEWAY>192.168.10.1</GATEWAY></ENGINE>
+    <WORKSPACE><LOGICAL><X>450</X><Y>320</Y></LOGICAL></WORKSPACE>
+   </DEVICE>
+   <DEVICE>
+    <ENGINE><TYPE model="Cloud-PT">Cloud</TYPE><NAME>ISP Cloud</NAME></ENGINE>
+    <WORKSPACE><LOGICAL><X>550</X><Y>80</Y></LOGICAL></WORKSPACE>
+   </DEVICE>
+   <DEVICE>
+    <ENGINE><TYPE model="1941">Router</TYPE><NAME>R2</NAME><RUNNINGCONFIG><LINE>hostname R2</LINE><LINE>interface Serial0/0/0</LINE><LINE> ip address 10.0.0.2 255.255.255.252</LINE></RUNNINGCONFIG></ENGINE>
+    <WORKSPACE><LOGICAL><X>100</X><Y>80</Y></LOGICAL></WORKSPACE>
+   </DEVICE>
+  </DEVICES>
+  <LINKS>
+   <LINK><CABLE><FROM>R1</FROM><PORT>GigabitEthernet0/0</PORT><TO>SW1</TO><PORT>GigabitEthernet0/1</PORT><TYPE>eStraightThrough</TYPE></CABLE></LINK>
+   <LINK><CABLE><FROM>SW1</FROM><PORT>FastEthernet0/1</PORT><TO>PC0</TO><PORT>FastEthernet0</PORT><TYPE>eStraightThrough</TYPE></CABLE></LINK>
+   <LINK><CABLE><FROM>SW1</FROM><PORT>FastEthernet0/2</PORT><TO>PC1</TO><PORT>FastEthernet0</PORT><TYPE>eStraightThrough</TYPE></CABLE></LINK>
+   <LINK><CABLE><FROM>SW1</FROM><PORT>FastEthernet0/3</PORT><TO>Laptop0</TO><PORT>FastEthernet0</PORT><TYPE>eStraightThrough</TYPE></CABLE></LINK>
+   <LINK><CABLE><FROM>SW1</FROM><PORT>FastEthernet0/4</PORT><TO>Server0</TO><PORT>FastEthernet0</PORT><TYPE>eStraightThrough</TYPE></CABLE></LINK>
+   <LINK><CABLE><FROM>R1</FROM><PORT>GigabitEthernet0/1</PORT><TO>ISP Cloud</TO><PORT>Ethernet6</PORT><TYPE>eStraightThrough</TYPE></CABLE></LINK>
+   <LINK><CABLE><FROM>R1</FROM><PORT>Serial0/0/0</PORT><TO>R2</TO><PORT>Serial0/0/0</PORT><TYPE>eSerialDCE</TYPE></CABLE></LINK>
+  </LINKS>
+  <NOTES><NOTE><X>320</X><Y>30</Y><TEXT>Branch lab — default route to the ISP</TEXT></NOTE></NOTES>
+  <DRAWINGS><RECTANGLE><X>120</X><Y>290</Y></RECTANGLE></DRAWINGS>
+ </NETWORK>
+</PACKETTRACER5>

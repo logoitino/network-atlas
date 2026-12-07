@@ -497,6 +497,11 @@ export function createNetRuntime():NetRuntimeX{
   for(const s of l3.filter(x=>x.kind==='svi'))rows.push({iface:s.name,ip:s.ip??'unassigned',ok:'YES',method:s.method,status:!s.admin?'administratively down':on?'up':'down',protocol:s.up?'up':'down'});
   for(const s of l3.filter(x=>x.kind==='tun'))rows.push({iface:s.name,ip:s.ip??'unassigned',ok:'YES',method:'manual',status:!s.admin?'administratively down':on?'up':'down',protocol:s.up?'up':'down'});
   return rows;}
+ /** RIP database (show ip rip database) and neighbours */
+ function ripDatabase(b:Board,id:string){const c=ctxOf(b);return {routes:c.rip?.db.get(id)??[],neighbors:c.rip?.neighbors.get(id)??[]};}
+ /** EIGRP neighbours (show ip eigrp neighbors) / topology (show ip eigrp topology): per AS */
+ function eigrpNeighbors(b:Board,id:string){const c=ctxOf(b);return [...(c.eigrp??[])].flatMap(([asn,r])=>(r.neighbors.get(id)??[]).map((n,h)=>({...n,asn,handle:h})));}
+ function eigrpTopology(b:Board,id:string){const c=ctxOf(b);return [...(c.eigrp??[])].map(([asn,r])=>({asn,entries:r.topology.get(id)??[],problems:r.problems.filter(p=>p.dev===id)}));}
  function ospfNeighbors(b:Board,id:string){const c=ctxOf(b);return (c.adj.get(id)??[]).map(a=>({routerId:c.rid.get(a.nbr.dev.id)??'0.0.0.0',neighbor:a.nbr.ip!,iface:a.me.name,state:a.state,role:a.role,priority:a.priority}));}
  function ospfHellos(b:Board):SimResult{const c=ctxOf(b),rec=new Rec();
   for(const [id,list] of c.adj)for(const a of list){const pdu:Pdu={ip:{src:a.me.ip!,dst:'224.0.0.5',ttl:1,proto:89,len:64},ospf:{rid:c.rid.get(id)!,area:a.area,dr:a.dr,bdr:a.bdr,priority:a.me.dev.net?.ifaces?.[a.me.port??'']?.ospfPriority??1}};
@@ -600,7 +605,7 @@ export function createNetRuntime():NetRuntimeX{
   return done(okF?{ok:true,summary:`FTP: logged in to ${dst} as ${req.user??'anonymous'}`,session:{device:sv.id,user:req.user??'anonymous'}}:{ok:false,summary:'530 Login incorrect.'});
  }
  return {
-  ping,traceroute,dhcpRenew,arp,macTable,ipBrief,ospfNeighbors,ospfHellos,
+  ping,traceroute,dhcpRenew,arp,macTable,ipBrief,ospfNeighbors,ospfHellos,ripDatabase,eigrpNeighbors,eigrpTopology,
   clearArp(id?:string){if(id)arps.delete(id);else arps.clear();},
   routes:(b,id)=>{ctxOf(b);return routesFor(b,id).map(r=>{const k=`${id}|${r.code}|${r.prefix}|${r.mask}|${r.nextHop??''}`;let t=routeSeen.get(k);if(t===undefined){t=clock;routeSeen.set(k,t);}return {...r,age:Math.floor((clock-t)/1000)};});},
   clearErrDisable:(id:string,port:string)=>clearErr(id,port),

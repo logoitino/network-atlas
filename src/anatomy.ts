@@ -52,7 +52,7 @@ export function moduleSlots(d:D):{slot:string;model:string}[]{
  if(m==='c9300x-48hx')return [{slot:'NM',model:'C9300X-NM-8Y (8 × 1/10/25G SFP28)'}];
  if(m==='ex4400-48p')return [{slot:'EM',model:'EX4400-EM-4Y (4 × 1/10/25G SFP28)'}];
  if(m==='c9407r')return C9407R_SLOTS.map(s=>({slot:s.slot,model:s.kind==='blank'?`${s.model} (empty)`:s.model}));
- if(m==='c8300-2n2s-4t2x')return [{slot:'NIM1',model:'NIM (empty)'},{slot:'NIM2',model:'NIM (empty)'},{slot:'SM1',model:'SM (empty)'},{slot:'SM2',model:'SM (empty)'}];
+ if(m==='c8300-2n2s-4t2x')return [...['NIM1','NIM2'].map(b=>{const c=bayCard(d,b);return {slot:b,model:c&&c.kind!=='blank'?`${c.pid} · ${c.label}`:'NIM (empty)'};}),{slot:'SM1',model:'SM (empty)'},{slot:'SM2',model:'SM (empty)'}];
  return [];
 }
 export const moduleInstalled=(d:Device,slot:string)=>d.hw?.modules?.find(x=>x.slot===slot)?.installed??true;

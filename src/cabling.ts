@@ -21,6 +21,8 @@ export const CABLE_TYPES={
  'mpo12-om4':{label:'MPO-12 OM4 multimode trunk',media:'fiber',material:'fiber',connector:'MPO-12 to MPO-12 (Type B)',category:'Fiber'},
  'mpo12-os2':{label:'MPO-12 OS2 single-mode trunk',media:'fiber',material:'fiber',connector:'MPO-12 APC to MPO-12 APC (Type B)',category:'Fiber'},
  'stack-cable':{label:'Stacking cable (StackWise / Virtual Chassis)',media:'copper',material:'copper',connector:'Stack port to stack port',category:'Stacking'},
+ 'serial-v35':{label:'Serial V.35 DTE ↔ DCE (CAB-SS-V35MT + CAB-SS-V35FC)',media:'copper',material:'copper',connector:'Smart Serial to Smart Serial (V.35 male DTE ↔ female DCE)',category:'Serial WAN'},
+ 'serial-ss-2626x':{label:'Smart Serial back-to-back DTE/DCE (CAB-SS-2626X)',media:'copper',material:'copper',connector:'Smart Serial to Smart Serial (one DTE end, one DCE end)',category:'Serial WAN'},
  'qsfp28-4x25g-dac':{label:'QSFP28 → 4 × SFP28 breakout DAC',media:'fiber',material:'copper',connector:'QSFP28 to 4 × SFP28',category:'Breakout'},
  'qsfpdd-2x100g-dac':{label:'QSFP-DD → 2 × QSFP28 breakout DAC',media:'fiber',material:'copper',connector:'QSFP-DD to 2 × QSFP28',category:'Breakout'},
  'cat5e-ethernet':{label:'Cat5e Ethernet',media:'copper',material:'copper',connector:'RJ-45 to RJ-45',category:'Copper'},
@@ -86,6 +88,8 @@ export const CABLE_STYLE:Record<CableType,{color:string;connector:string;label:s
  'mpo12-om4':{color:'#12a5b8',connector:'MPO-12',label:CABLE_TYPES['mpo12-om4'].label,short:'MPO OM4'},
  'mpo12-os2':{color:'#facc15',connector:'MPO-12 APC',label:CABLE_TYPES['mpo12-os2'].label,short:'MPO OS2'},
  'stack-cable':{color:'#4b5563',connector:'Stack',label:CABLE_TYPES['stack-cable'].label,short:'Stack'},
+ 'serial-v35':{color:'#1e3a8a',connector:'Smart Serial · V.35',label:CABLE_TYPES['serial-v35'].label,short:'V.35'},
+ 'serial-ss-2626x':{color:'#334155',connector:'Smart Serial',label:CABLE_TYPES['serial-ss-2626x'].label,short:'SS b2b'},
  'qsfp28-4x25g-dac':{color:'#1f2937',connector:'QSFP28 ⇉ 4×SFP28',label:CABLE_TYPES['qsfp28-4x25g-dac'].label,short:'4×25G BO'},
  'qsfpdd-2x100g-dac':{color:'#111827',connector:'QSFP-DD ⇉ 2×QSFP28',label:CABLE_TYPES['qsfpdd-2x100g-dac'].label,short:'2×100G BO'},
  'cat6a-sftp':{color:'#3f3a8f',connector:'RJ-45 shielded',label:CABLE_TYPES['cat6a-sftp'].label,short:'Cat6A S/FTP'},
@@ -209,6 +213,11 @@ function gponProblem(x:Device,a:Endpoint,y:Device,z:Endpoint,type?:CableType):st
  return '';
 }
 /** Stacking family of a model (StackWise-480, StackWise-1T, Virtual Chassis …), from its rear stack ports. */
+/** Serial WAN cables (Smart Serial). */
+export const isSerialCable=(t?:CableType)=>t==='serial-v35'||t==='serial-ss-2626x';
+/** Which end of a serial cable is DCE (supplies the clock; `clock rate` belongs there). Default: the B end (where the
+    cable was finished — the female V.35 / DCE-marked end), overridable per cable with Cable.dce. */
+export function serialDce(c:Pick<Cable,'type'|'dce'|'a'|'b'>):Endpoint|undefined{if(!isSerialCable(c.type))return;return c.dce==='a'?c.a:c.b;}
 export const stackFamily=(d:Pick<Device,'kind'|'reference'|'modelKey'>)=>STACK_FAMILY[d.modelKey??(d.kind==='switch'&&!d.reference?'c9300-48p':'')]??'';
 function stackProblem(d:Device,e:Endpoint):string{
  return physicalPortForSlot(d,e.port)?.connector==='STACK'?'':`A stacking cable only fits a dedicated stack port; ${title(d,e)} is ${endpointConnectorText(d,e.port)}.`;
@@ -333,6 +342,11 @@ export function inspectCableCompatibility(b:Board,c:Cable,allowOpen=false):Cable
  // Duplex LC polarity: a straight (A-to-A) cord between two transceivers puts Tx on Tx — no light at either Rx.
  if(c.cordPolarity==='A-A'&&isLcFiber(c.type)&&x.kind!=='patch'&&y.kind!=='patch')return result('Duplex polarity A-to-A: transmit lands on transmit, so neither receiver sees light (Rx LOS). Use an A-to-B (crossed) duplex cord, or flip one uniboot connector.');
  if(c.type==='os2-sc-apc'||physicalPortForSlot(x,c.a.port)?.connector==='PON'||physicalPortForSlot(y,c.b.port)?.connector==='PON')return result(gponProblem(x,c.a,y,c.b,c.type),[c.a,c.b]);
+ // Serial WAN: Smart Serial ports take only serial cables (and serial cables only Smart Serial ports); one end is DCE.
+ {const sx=physicalPortForSlot(x,c.a.port)?.connector==='SmartSerial',sy=physicalPortForSlot(y,c.b.port)?.connector==='SmartSerial',st=isSerialCable(c.type);
+  if(st||sx||sy){if(!st)return result(`${sx?title(x,c.a):title(y,c.b)} is a Smart Serial WAN port: use a serial cable (V.35 DTE↔DCE or a Smart Serial back-to-back cable).`);
+   if(!sx||!sy)return result(`A ${CABLE_TYPES[c.type!].label} only fits Smart Serial WAN ports; ${!sx?title(x,c.a):title(y,c.b)} is ${endpointConnectorText(!sx?x:y,(!sx?c.a:c.b).port)}.`);
+   return result('');}}
  if(c.type==='stack-cable')return result(stackProblem(x,c.a)||stackProblem(y,c.b)||(stackFamily(x)!==stackFamily(y)?`Stack families do not mix: ${title(x,c.a)} is ${stackFamily(x)}, ${title(y,c.b)} is ${stackFamily(y)}.`:''));
  if(c.type&&isBreakout(c.type))return result(breakoutProblem(b,c));
  if(c.media==='copper'){

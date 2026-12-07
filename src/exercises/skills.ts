@@ -43,6 +43,7 @@ export const EXERCISE_SKILLS:Record<string,SkillId[]>={
  'optics-101':['optics','cabling'],
  'patch-panel-cabling':['cabling','optics'],
  'switch-basics':['management','security'],
+ 'ipv6-slaac':['routing','services'],'rip-v2':['routing'],'eigrp-basics':['routing'],'vtp-basics':['vlans'],'dhcp-snooping':['security','services'],'hsrp-tracking':['routing'],'qos-voice':['traffic'],
  'vlans-access':['vlans'],
  'trunk-native':['vlans','switching'],
  'stp-root-portfast':['stp'],
@@ -69,12 +70,12 @@ export const EXERCISE_SKILLS:Record<string,SkillId[]>={
 };
 
 /** Exercises written but waiting on simulator features (kept in sync with PENDING in index.ts by a test). */
-export const PENDING_IDS=new Set<string>([]);
+export const PENDING_IDS=new Set<string>(['ipv6-slaac','eigrp-basics','vtp-basics','dhcp-snooping','hsrp-tracking','qos-voice']);
 const ALL_PATH:{stage:string;exercises:string[]}[]=[
  {stage:'Zero to network',exercises:['meet-your-switch','first-boot','mgmt-address','secure-ssh','switch-basics','name-things','time-and-logs','web-page','seven-layers']},
  {stage:'Foundations',exercises:['rack-and-stack','cable-small-office','optics-101','patch-panel-cabling']},
  {stage:'Switching',exercises:['vlans-access','trunk-native','stp-root-portfast','etherchannel-lacp']},
- {stage:'Routing',exercises:['router-on-a-stick','l3-switch-svi','static-routes','ospf-single-area']},
+ {stage:'Routing',exercises:['router-on-a-stick','l3-switch-svi','static-routes','rip-v2','ospf-single-area']},
  {stage:'Services & security',exercises:['dhcp-relay','nat-pat','acl-extended','port-security']},
  {stage:'Troubleshooting',exercises:['ts-trunk-vlans','ts-host-gateway','ts-fiber-down','traffic-bottleneck','traffic-voice']},
  {stage:'Data center',exercises:['orv3-sled-install','dc-rack-power','dc-orv3-rack','dc-rsw-bringup','dc-ecmp-plane-failure','dc-fboss-dark-optic']},
