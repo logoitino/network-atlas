@@ -1,6 +1,7 @@
 import type {QosClassMap,QosAction} from '../net/types.ts';
 /* Cisco IOS-XE / NX-OS / Arista EOS command line (Packet Tracer-style behaviour). */
 import {reloadLog,needsSetup} from './boot.ts';
+import {notSimulatedMessage} from '../features.ts';
 import {registerV34,v34Inject,xPrompt,isIp6,type V34Api} from './v34.ts';
 import {registerL2,l2Inject,l2Prompt,type L2Api} from './v34b.ts';
 import {keepBaseline,saveStartup,eraseStartup,bootFromStartup,snapOf} from './startup.ts';
@@ -471,7 +472,8 @@ function showIf(c:Ctx,p:string){const d=c.d,st=portStat(c.b,d,p),C=st.counters,c
  return [`${longIf(d,p)} is ${line}, line protocol is ${c.f==='ios'&&isSw(d)?proto:up?'up':'down'}`,`  Hardware is ${hw}, address is ${fmtMac(st.mac,'cisco')} (bia ${fmtMac(st.mac,'cisco')})`,
   ...(cfg?.description?[`  Description: ${cfg.description}`]:[]),...(cfg?.ip?[`  Internet address is ${cfg.ip}/${mask2len(cfg.mask!)}`]:[]),
   `  MTU ${mtu} bytes, BW ${maxMb*1000} Kbit/sec, DLY 10 usec,`,`     reliability 255/255, txload ${Math.max(1,Math.round(outR/(maxMb*1e6)*255))}/255, rxload ${Math.max(1,Math.round(inR/(maxMb*1e6)*255))}/255`,'  Encapsulation ARPA, loopback not set','  Keepalive set (10 sec)',
-  `  ${up?`Full-duplex, ${st.speedLabel.replace(' Gb/s','Gb/s').replace(' Mb/s','Mb/s')}`:'Auto-duplex, Auto-speed'}, media type is ${typeCol(d,p)}`,
+  (()=>{const x=cfg as {duplex?:string;speed?:string|number}|undefined;const fd=x?.duplex&&x.duplex!=='auto'?x.duplex:undefined,fs=x?.speed&&x.speed!=='auto'?Number(x.speed):undefined;/* the same forced/negotiated values as `show interfaces status` */
+   const dup=fd?`${fd==='half'?'Half':'Full'}-duplex`:up?'Full-duplex':'Auto-duplex';const spd=fs?(fs>=1000?`${fs/1000}Gb/s`:`${fs}Mb/s`):up?st.speedLabel.replace(' Gb/s','Gb/s').replace(' Mb/s','Mb/s'):'Auto-speed';return `  ${dup}, ${spd}, media type is ${typeCol(d,p)}`;})(),
   '  input flow-control is off, output flow-control is unsupported ','  ARP type: ARPA, ARP Timeout 04:00:00',`  Last input ${up&&LC.lastInS!==undefined?'00:00:'+String(LC.lastInS).padStart(2,'0'):'never'}, output ${up&&outR?'00:00:0'+Math.min(9,Math.round(8*96/Math.max(1,outR))):'never'}, output hang never`,`  Last clearing of "show interface" counters ${LC.cleared?ago2(Date.now()-LC.cleared):'never'}`,
   '  Input queue: 0/2000/0/0 (size/max/drops/flushes); Total output drops: 0','  Queueing strategy: fifo','  Output queue: 0/40 (size/max)',
   `  5 minute input rate ${inR} bits/sec, ${pps(inR)} packets/sec`,`  5 minute output rate ${outR} bits/sec, ${pps(outR)} packets/sec`,
@@ -544,7 +546,7 @@ export function runIos(b:Board,d:Device,session:CliSession,raw:string,rt?:NetRun
  if(session.mode!=='user'&&session.mode!=='exec'){const g=gateLine(d,raw.trim(),session);if(g?.deny){const pr0=prompt(d,session);return {board:b,session:{...session,history:[...(session.history??[]),raw.trim()].slice(-50)},output:`${' '.repeat(pr0.length+1)}^\n% Invalid input detected at '^' marker.\n% Tip: ${g.deny}`};}
   if(g?.refuse)return {board:b,session:{...session,history:[...(session.history??[]),raw.trim()].slice(-50)},output:g.refuse};
   if(g?.warn){const r=runIos0(b,d,session,raw,rt);return /% /.test(r.output)?r:{...r,output:[r.output,g.warn].filter(Boolean).join('\n')};}}
- const rec=errRecover(b,d,rt);const b1=rec?.board??b;const r0=runIos0(b1,d,session,raw,rt);const out=rec?.log?(rec.log+(r0.output?'\n'+r0.output:'')):r0.output;if(/% Invalid input detected/.test(r0.output)){const ns=notSimulated(raw.trim());if(ns)r0.output+=`\n% Not simulated in Network Atlas: ${ns}`;}
+ const rec=errRecover(b,d,rt);const b1=rec?.board??b;const r0=runIos0(b1,d,session,raw,rt);const out=rec?.log?(rec.log+(r0.output?'\n'+r0.output:'')):r0.output;if(/% Invalid input detected/.test(r0.output)){const reg=notSimulatedMessage(raw.trim());const ns=reg?undefined:notSimulated(raw.trim());if(reg)r0.output+=`\n${reg}`;else if(ns)r0.output+=`\n% Not simulated in Network Atlas: ${ns}`;}
  let bb=keepBaseline(r0.board??b1,d);{const v0=(extOf(d) as NetExt&{vtp?:{mode:string;revision?:number}}).vtp;const nd=at(bb,d.id);if(v0&&v0.mode==='server'&&nd&&JSON.stringify(extOf(nd).vlans??{})!==JSON.stringify(extOf(d).vlans??{})){const n2=cloneNet(nd) as NetExt&{vtp?:{revision?:number}};n2.vtp={...n2.vtp!,revision:(v0.revision??0)+1};bb=patchDevice(bb,d.id,{net:n2});}}return {...r0,board:bb,output:consoleLog(at(bb,d.id)??d,out)};
 }
 function runIos0(b:Board,d:Device,session:CliSession,raw:string,rt?:NetRuntime):CliResult{

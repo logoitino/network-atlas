@@ -1,5 +1,6 @@
 /* Network Atlas simulation engine: deterministic packet-level L2/L3 behaviour behind NetRuntime. */
 import type {Board,Device} from '../board.ts';
+import {vtpOf} from './topology.ts';
 import {ping6,traceroute6,v6Of,isV6,v6norm,type Nd6Cache} from './ipv6.ts';
 import {at,ports as catalogPorts} from '../board.ts';
 import {portProfile} from '../switching.ts';
@@ -141,7 +142,8 @@ export function createNetRuntime():NetRuntimeX{
    if(ic?.ipVerifySource&&f.pdu?.ip&&f.pdu.ip.src!=='0.0.0.0'&&!ic.dhcpTrust){const src=f.pdu.ip.src,ps=ic.ipVerifySource==='port-security';
     if(!bindingFor(c,d,port,vlan,x=>x.ip===src&&(!ps||nmac(x.mac)===nmac(f.src))))return `IP Source Guard: source ${src}${ps?` / ${f.src}`:''} is not bound to ${ifName(d,port)} — dropped`;}
    return undefined;},
-  lookup(d,vlan,mac){const m=macs.get(d.id),e=m?.get(vlan+'|'+mac);if(!e)return;if(e.port.startsWith('Vxlan1:'))return (c.vteps?.get(d.id)??[]).some(x=>x.peer.id===e.port.slice(7)&&x.vlan===vlan)?e.port:(m!.delete(vlan+'|'+mac),undefined);if(!e.port.startsWith('Stack:')){const pe=c.peer.get(d.id+'|'+e.port);if(!pe?.link.up||!isL2Port(d,e.port)||egressTag(d,e.port,vlan)===undefined){m!.delete(vlan+'|'+mac);return;}}return e.port;},
+  lookup(d,vlan,mac){{const st=(d.net?.staticMacs??[]).find(x=>x.vlan===vlan&&nmac(x.mac)===nmac(mac));if(st)return st.port;}const m=macs.get(d.id),e=m?.get(vlan+'|'+mac);if(!e)return;
+   {const ag=d.net?.macAging;if(ag&&ag>0&&clock-e.t>ag*1000){m!.delete(vlan+'|'+mac);return;}} /* mac address-table aging-time */if(e.port.startsWith('Vxlan1:'))return (c.vteps?.get(d.id)??[]).some(x=>x.peer.id===e.port.slice(7)&&x.vlan===vlan)?e.port:(m!.delete(vlan+'|'+mac),undefined);if(!e.port.startsWith('Stack:')){const pe=c.peer.get(d.id+'|'+e.port);if(!pe?.link.up||!isL2Port(d,e.port)||egressTag(d,e.port,vlan)===undefined){m!.delete(vlan+'|'+mac);return;}}return e.port;},
   secure(d,port,vlan,mac){const cfg=d.net?.ifaces?.[port]?.portSecurity;if(!cfg)return 'ok';const k=d.id+'|'+port;
    // static (configured) secure MACs always come from the configuration (any notation); learned ones are kept per runtime and reset when the config changes
    const nm=(x:string)=>x.toLowerCase().replace(/[^0-9a-f]/g,''),me=nm(mac),stat=new Set((cfg.macs??[]).map(nm)),fp=JSON.stringify(cfg);
@@ -154,7 +156,7 @@ export function createNetRuntime():NetRuntimeX{
   down(d,port){const k=d.id+'|'+port;if(d.disabled.includes(port)){clearErr(d.id,port);return false;}return secDown.has(k)||bpduDown.has(k);},
   full(d,vlan,mac){const lim=limitsOf(d).macTable;if(!lim)return false;const m=macs.get(d.id);if(!m||m.has(vlan+'|'+mac)||m.size<lim)return false;
    if(!macFullLogged.has(d.id)){macFullLogged.add(d.id);log(d.id,`%SW_MATM-4-MACTABLE_FULL: MAC address table is full (${lim} entries); new addresses are not learned and their frames are flooded`);}return true;},
-  learn(d,vlan,mac,port){if(mac===BCAST)return;let m=macs.get(d.id);if(!m)macs.set(d.id,m=new Map());const prev=m.get(vlan+'|'+mac)?.port;m.set(vlan+'|'+mac,{port,t:clock});return prev;},
+  learn(d,vlan,mac,port){if(mac===BCAST)return;if((d.net?.staticMacs??[]).some(x=>x.vlan===vlan&&nmac(x.mac)===nmac(mac)))return; /* a static entry is never overwritten */let m=macs.get(d.id);if(!m)macs.set(d.id,m=new Map());const prev=m.get(vlan+'|'+mac)?.port;m.set(vlan+'|'+mac,{port,t:clock});return prev;},
  });
  const arpGet=(c:Ctx,d:Device,ip:string)=>{const m=arps.get(d.id),e=m?.get(ip);if(!e)return;const age=isHostDev(d)?HOST_ARP_AGE:IOS_ARP_AGE;
   if(clock-e.t>age||!(c.macOwners.get(e.mac)??[]).some(i=>i.up&&(i.ip===ip||(ifExtra(i).nat==='outside'&&natPoolsOf(i.dev).some(p=>ip2n(ip)>=ip2n(p.start)&&ip2n(ip)<=ip2n(p.end)))))){m!.delete(ip);return;}return e;}; /* proxy-ARP entries for NAT pool addresses stay valid */
@@ -475,7 +477,8 @@ export function createNetRuntime():NetRuntimeX{
   type Off={server:Device;relay:L3If;pool:NonNullable<NonNullable<Device['net']>['dhcpPools']>[number];serverIp:string};
   let off:Off|undefined;const notes:string[]=[];
   if((c.b as {netFaults?:{cause:string}[]}).netFaults?.some(f=>f.cause==='rogue-dhcp')){const heard=deliver(c,null,null,cli,{src:nic.mac,dst:BCAST,kind:'DHCP',summary:'',l3:[]}); /* second flood only to find an injected rogue server */const rg=heard.find(i=>i.dev.id!==d.id&&faultOn(c.b,'rogue-dhcp',i.dev.id));
-   if(rg){const rip=rg.ip&&rg.ip!=='0.0.0.0'?rg.ip:'192.168.0.1';off={server:rg.dev,relay:{...rg,ip:rip},pool:{name:'ROGUE',network:'192.168.0.0',mask:'255.255.255.0',gateway:'192.168.0.1',dns:'192.168.0.1'} as never,serverIp:rip};}}
+   if(rg&&!deliver(c,macStore(c),null,rg,{src:rg.mac,dst:nic.mac,kind:'DHCP',summary:'DHCPOFFER (rogue)',l3:[],pdu:{dhcp:{op:2,xid,ciaddr:'0.0.0.0',yiaddr:'0.0.0.0',siaddr:'0.0.0.0',chaddr:nic.mac,msg:'OFFER'}}}).some(i=>i.key===nic.key)){rec.emit({device:rg.dev.id,kind:'DHCP',summary:`Rogue DHCPOFFER from ${rg.dev.name} dropped by DHCP snooping`,layers:{in:[],out:[]},action:'drop',reason:'untrusted port'});}
+   else if(rg){const rip=rg.ip&&rg.ip!=='0.0.0.0'?rg.ip:'192.168.0.1';off={server:rg.dev,relay:{...rg,ip:rip},pool:{name:'ROGUE',network:'192.168.0.0',mask:'255.255.255.0',gateway:'192.168.0.1',dns:'192.168.0.1'} as never,serverIp:rip};}}
   for(const r of off?[]:disc.sort((x,y)=>x.key<y.key?-1:1)){
    const pool=(r.dev.net?.dhcpPools??[]).find(p=>isIp(p.network)&&isIp(p.mask)&&p.mask===r.mask&&netOf(r.ip!,r.mask!)===netOf(p.network,p.mask));
    if(pool){off={server:r.dev,relay:r,pool,serverIp:r.ip!};break;}
@@ -518,12 +521,14 @@ export function createNetRuntime():NetRuntimeX{
  function snoopBindings(b:Board,id:string){const d=at(b,id);if(!d)return [];const c=ctxOf(b);const out=[...(snoopDb.get(id)?.values()??[])].map(x=>({...x,iface:shortIf(ifName(d,x.port)),type:'dhcp-snooping' as const}));
   for(const p of catalogPorts(d)){const v=(()=>{const pr=portProfile(d,p);return pr.mode==='access'?pr.vlan:undefined;})();if(v===undefined||!snoopOn(d,v)||d.net?.ifaces?.[p]?.dhcpTrust)continue;const x=bindingFor(c,d,p,v,()=>true);if(x&&!out.some(o=>o.mac===x.mac))out.push({...x,iface:shortIf(ifName(d,p)),type:'dhcp-snooping'});}
   return out;}
+ function vtpStatus(b:Board,id:string){const d=at(b,id);const v=d?.net?.vtp;const r=vtpOf(ctxOf(b)).get(id);return {mode:v?.mode??'server',...(r?.domain??v?.domain?{domain:r?.domain??v?.domain}:{}),version:v?.version??1,revision:r?.revision??v?.revision??0,vlans:r?.vlans??(d?.net?.vlans??{}),...(r?.updater?{updater:r.updater}:{}),...(r?.problem?{problem:r.problem}:{})};}
  function arp(b:Board,id:string):ArpEntry[]{const d=at(b,id);if(!d)return [];const c=ctxOf(b),out:ArpEntry[]=[];
   if(!isHostDev(d)&&!['fboss','junos'].includes(flavorOf(d)))for(const i of ifsOf(c,d))if(i.ip&&i.up&&i.kind!=='loop')out.push({ip:i.ip,mac:i.mac,iface:shortIf(i.name),age:0,type:'self'});
   for(const [ip] of [...(arps.get(d.id)??new Map())]){const e=arpGet(c,d,ip);if(e)out.push({ip,mac:e.mac,iface:shortIf(e.iface),age:Math.floor((clock-e.t)/60000),type:'dynamic'});}
   return out.sort((x,y)=>ip2n(x.ip)-ip2n(y.ip));}
  function macTable(b:Board,id:string):MacEntry[]{const d=at(b,id);if(!d||d.kind!=='switch')return [];const c=ctxOf(b),ms=macStore(c),out:MacEntry[]=[];
   for(const i of ifsOf(c,d))if(i.kind==='svi')out.push({vlan:i.vlan!,mac:i.mac,port:'CPU',type:'static'});
+  for(const x of d.net?.staticMacs??[])out.push({vlan:x.vlan,mac:x.mac,port:x.port,type:'static'});
   for(const k of [...(macs.get(d.id)?.keys()??[])]){const [v,m]=[Number(k.split('|')[0]),k.split('|')[1]];const p=ms.lookup(d,v,m);if(p)out.push({vlan:v,mac:m,port:p.startsWith('Stack:')?`StackPort(${at(b,p.slice(6))?.name??'member'})`:p.startsWith('Vxlan1:')?`Vx1 (${at(b,p.slice(7))?.name??'VTEP'})`:shortIf(ifName(d,p)),type:'dynamic'});}
   return out.sort((x,y)=>x.vlan-y.vlan||(x.mac<y.mac?-1:1));}
  function ipBrief(b:Board,id:string):IpBriefRow[]{const d=at(b,id);if(!d||d.kind==='patch')return [];const c=ctxOf(b),on=deviceOnline(d),rows:IpBriefRow[]=[];
@@ -647,7 +652,7 @@ export function createNetRuntime():NetRuntimeX{
   return done(okF?{ok:true,summary:`FTP: logged in to ${dst} as ${req.user??'anonymous'}`,session:{device:sv.id,user:req.user??'anonymous'}}:{ok:false,summary:'530 Login incorrect.'});
  }
  return {
-  ping,traceroute,dhcpRenew,arp,macTable,ipBrief,ospfNeighbors,ospfHellos,snoopBindings,routes6,nd6:nd6Table,ipv6Brief,hostAddress6,ospfv3Neighbors,ipv6Problems,ripDatabase,eigrpNeighbors,eigrpTopology,
+  ping,traceroute,dhcpRenew,arp,macTable,ipBrief,ospfNeighbors,ospfHellos,vtpStatus,snoopBindings,routes6,nd6:nd6Table,ipv6Brief,hostAddress6,ospfv3Neighbors,ipv6Problems,ripDatabase,eigrpNeighbors,eigrpTopology,
   clearArp(id?:string){if(id)arps.delete(id);else arps.clear();},
   routes:(b,id)=>{ctxOf(b);return routesFor(b,id).map(r=>{const k=`${id}|${r.code}|${r.prefix}|${r.mask}|${r.nextHop??''}`;let t=routeSeen.get(k);if(t===undefined){t=clock;routeSeen.set(k,t);}return {...r,age:Math.floor((clock-t)/1000)};});},
   clearErrDisable:(id:string,port:string)=>clearErr(id,port),

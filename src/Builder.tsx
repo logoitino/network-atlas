@@ -1801,20 +1801,20 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
    <header className="lab-hud-top workflow-hud v31-hud">
     <MenuBar menus={menus}/>
     {statusBar}
-    {selChip}
+    {/* breadcrumb + selection live in the free right end of the workspace bar (one line, never squeezed by the menus) */}
+    {(crumbs.length>1||selChip)&&<div className="hud-context">{crumbs.length>1&&<nav className="breadcrumb" aria-label="You are here"><ol>{crumbs.map((c,i)=><li key={i}>{c.run&&i<crumbs.length-1?<button type="button" onClick={c.run}>{c.label}</button>:<span aria-current={i===crumbs.length-1?'location':undefined}>{c.label}</span>}</li>)}</ol></nav>}{selChip}</div>}
     <div className="hud-title">
      <h1>{worldMode?'World':view==='network'?'Network Builder':'Data Center'}</h1>
      <span className="workspace-counter">{board.devices.length} {board.devices.length===1?'device':'devices'} · {board.cables.length} {board.cables.length===1?'link':'links'}</span>
-     {crumbs.length>1&&<nav className="breadcrumb" aria-label="You are here"><ol>{crumbs.map((c,i)=><li key={i}>{c.run&&i<crumbs.length-1?<button type="button" onClick={c.run}>{c.label}</button>:<span aria-current={i===crumbs.length-1?'location':undefined}>{c.label}</span>}</li>)}</ol></nav>}
     </div>
-    {(unsavedDevs.length>0||layoutDirty)&&<div className="unsaved-chip-wrap"><button type="button" className="unsaved-chip" aria-expanded={unsavedOpen} onClick={()=>setUnsavedOpen(o=>!o)} title="Running configs not saved to startup, and layout changes not exported">●{unsavedDevs.length?` ${unsavedDevs.length} device${unsavedDevs.length===1?'':'s'} unsaved`:''}{unsavedDevs.length&&layoutDirty?' ·':''}{layoutDirty?' layout not exported':''}</button>
+    {(unsavedDevs.length>0||layoutDirty)&&<div className="unsaved-chip-wrap"><button type="button" className="unsaved-chip" aria-expanded={unsavedOpen} onClick={()=>setUnsavedOpen(o=>!o)} title="Running configs not saved to startup, and layout changes not exported">●{unsavedDevs.length?` ${unsavedDevs.length} unsaved`:''}{unsavedDevs.length&&layoutDirty?' ·':''}{layoutDirty?' not exported':''}</button>
      {unsavedOpen&&<div className="unsaved-pop" role="dialog" aria-label="Unsaved work"><strong>Unsaved work</strong>
       {unsavedDevs.length>0&&<><p className="fine">Running configuration differs from startup (lost on reload):</p><ul>{unsavedDevs.map(d=><li key={d.id}><button type="button" onClick={()=>{setUnsavedOpen(false);select(d.id);setFocus({kind:'device',id:d.id});zoomToDevice(d.id);}}>{d.name}</button><small>{d.n} change{d.n===1?'':'s'}</small><button type="button" onClick={()=>setDiffFor(d.id)}>Diff</button></li>)}</ul>
        <button type="button" className="primary" onClick={writeMemAll}>write mem on all ({unsavedDevs.length})</button></>}
       {layoutDirty&&<p className="fine">The layout changed since you last downloaded it. <button type="button" onClick={()=>{exportBoard();setUnsavedOpen(false);}}>Download layout</button></p>}
      </div>}</div>}
     {activitySummary&&<button type="button" className="activity-badge" title={`Activity: ${board.activity?.title}`} onClick={()=>{setActivityAuthor(false);openDock('check');}}>✓ {activitySummary}</button>}
-    <div className="bell-wrap"><button type="button" className="bell" aria-label={`Notifications${bellUnread?` (${bellUnread} new)`:''}`} aria-expanded={bellOpen} onClick={()=>{setBellOpen(o=>!o);setBellUnread(0);}}>🔔{bellUnread>0&&<span className="bell-n">{bellUnread}</span>}</button>
+    <div className="bell-wrap"><button type="button" className="bell" aria-label={`Notifications${bellUnread?` (${bellUnread} new)`:''}`} aria-expanded={bellOpen} onClick={()=>{setBellOpen(o=>!o);setBellUnread(0);}}><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>{bellUnread>0&&<span className="bell-n">{bellUnread}</span>}</button>
      {bellOpen&&<div className="bell-pop" role="dialog" aria-label="Notifications"><header><strong>Notifications</strong><small>last {notes50.length}</small><span className="lg-spacer"/><button type="button" onClick={()=>setNotes50([])} disabled={!notes50.length}>Clear</button><button type="button" aria-label="Close notifications" onClick={()=>setBellOpen(false)}>×</button></header>
       <ol>{notes50.map((n,i)=><li key={i}><time>{new Date(n.t).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit',second:'2-digit'})}</time><span>{n.text}</span></li>)}</ol>{!notes50.length&&<p className="fine">Nothing yet.</p>}</div>}</div>
     <div className="workflow-view" role="group" aria-label="Workspace display controls">

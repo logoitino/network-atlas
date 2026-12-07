@@ -1,5 +1,7 @@
 /* Juniper Junos CLI: operational `>` and configuration `#` with a candidate configuration of
    `set` statements. The candidate is applied to Device.net only on `commit`. */
+import type {Ip6If} from '../net/types.ts';
+import {parse6Prefix,net6,isIp6,norm6} from './v34.ts';
 import {type Board,type Device,type PortProfile} from '../board.ts';
 import {portProfile} from '../switching.ts';
 import {portStat,fmtMac} from '../portTelemetry.ts';
@@ -58,6 +60,10 @@ export function junosSet(d:Device):string[]{
  for(const [k,l] of Object.entries(n.loopbacks??{}))if(l.ip&&l.mask)L.push(`set interfaces lo0 unit ${k} family inet address ${l.ip}/${mask2len(l.mask)}`);
  for(const [v,nm] of Object.entries(n.vlans??{})){L.push(`set vlans ${nm} vlan-id ${v}`);if(n.svis?.[v])L.push(`set vlans ${nm} l3-interface irb.${v}`);}
  for(const r of n.routes??[])L.push(`set routing-options static route ${r.prefix}/${mask2len(r.mask)} next-hop ${r.nextHop}`);
+ {const x=n as NetExt&{ipv6Routes?:{prefix:string;len:number;nextHop?:string}[];loopbacks?:Record<string,{ipv6?:Ip6If}>};const v6=(nm:string,u:string,v?:Ip6If)=>{if(!v)return;for(const a of v.addresses??[])L.push(`set interfaces ${nm} unit ${u} family inet6 address ${a.addr}/${a.len}${a.eui64?' eui-64':''}`);if((v.addresses?.length)&&!v.nd?.suppressRa)L.push(`set protocols router-advertisement interface ${nm}.${u}`);if(v.ospf)L.push(`set protocols ospf3 area ${areaDot(v.ospf.area)} interface ${nm}.${u}`);};
+  for(const p of ports(d)){const c=n.ifaces?.[p] as {ipv6?:Ip6If;sub?:Record<string,{ipv6?:Ip6If}>}|undefined;if(!c)continue;v6(ifn(d,p),'0',c.ipv6);for(const [k,sb] of Object.entries(c.sub??{}))v6(ifn(d,p),k,sb.ipv6);}
+  for(const [k,s2] of Object.entries(n.svis??{}))v6('irb',k,(s2 as {ipv6?:Ip6If}).ipv6);for(const [k,l2] of Object.entries(x.loopbacks??{}))v6('lo0',k,l2.ipv6);
+  for(const r of x.ipv6Routes??[])if(r.nextHop)L.push(`set routing-options rib inet6.0 static route ${r.prefix}/${r.len} next-hop ${r.nextHop}`);}
  if(n.ospf){if(n.ospf.routerId)L.push(`set routing-options router-id ${n.ospf.routerId}`);
   for(const p of ports(d)){const c=n.ifaces?.[p];if(!c?.ip||!c.mask)continue;const nw=n.ospf.networks.find(x=>x.net===c.ip||(isIp(x.wildcard)&&inSubnet(c.ip!,x.net,maskToWild(x.wildcard))));
    if(nw)L.push(`set protocols ospf area ${areaDot(nw.area)} interface ${ifn(d,p)}.0${n.ospf.passive?.includes(p)?' passive':''}`);}}
@@ -81,8 +87,13 @@ const vname=(n:NetExt,v:number)=>n.vlans?.[String(v)]??`vlan${v}`;
 const areaDot=(a:number)=>[24,16,8,0].map(s=>Math.floor(a/2**s)%256).join('.');
 
 type Applied={name:string;disabled:string[];portProfiles:Record<string,PortProfile>;net:NetExt};
+/** IPv6 target object for `set interfaces X unit N family inet6 …` (lo0 / irb / physical unit 0 / sub-unit) */
+function v6Target(n:NetExt,d:Device,ifn:string,unit:string):{ipv6?:Ip6If}|undefined{const x=n as NetExt&{loopbacks?:Record<string,{ip:string;mask:string;ipv6?:Ip6If}>};
+ if(ifn==='lo0'){x.loopbacks??={};return x.loopbacks[unit]??={ip:'',mask:''};}if(ifn==='irb'){n.svis??={};return (n.svis[unit]??={}) as {ipv6?:Ip6If};}
+ const p=resolveIf(d,ifn);if(!p)return undefined;n.ifaces??={};const c=(n.ifaces[p]??={}) as NonNullable<NetExt['ifaces']>[string]&{ipv6?:Ip6If};if(unit==='0'){if(d.kind==='switch')c.routed=true;return c;}c.sub??={};return (c.sub[unit]??={vlan:Number(unit),ip:'',mask:''}) as {ipv6?:Ip6If};}
 function parseSet(d:Device,lines:string[]):{ok:true;v:Applied}|{ok:false;err:string}{
  const n=cloneNet(d);n.ifaces={};n.svis={};n.vlans={};n.routes=[];n.loopbacks={};const keepOspf=n.ospf;delete n.ospf;delete n.nameServers;n.users=[] as NonNullable<NetExt["users"]>;if(n.services){delete n.services.ssh;delete n.services.telnet;delete n.services.ntp;delete n.services.snmp;delete n.services.syslog;delete n.services.http;}
+ const v6ifs:{key:string;v:NonNullable<Ip6If>}[]=[];const ospf3:Record<string,{area:number;passive:boolean}>={};const raIfs=new Set<string>();delete (n as {ipv6Routes?:unknown}).ipv6Routes;delete (n as {ospfv3?:unknown}).ospfv3;delete (n as {ipv6Routing?:unknown}).ipv6Routing;
  let name=d.name;const disabled:string[]=[],pp:Record<string,PortProfile>={},members:Record<string,string[]>={},modes:Record<string,'access'|'trunk'>={};
  const aeRate:Record<string,string>={},aeMin:Record<string,number>={};const hashL:Record<string,boolean>={};let mgmtInst=false;const mgmtX:{ip?:string;mask?:string;gateway?:string}={};const vlanStorm:Record<string,number>={},vlanStormName:Record<string,string>={};const aeMode:Record<string,'active'|'passive'>={},aeOf:Record<string,string>={};let asn:number|undefined;const groups:Record<string,{type?:string;peerAs?:number;nbrs:Record<string,number|undefined>;exports:string[]}>={};const policies:Record<string,{prefix:string;mask:string}[]>={};let bgpRid:string|undefined;delete n.bgp;
  for(const p of Object.keys(n.ifaces??{}))void p;
@@ -92,7 +103,11 @@ function parseSet(d:Device,lines:string[]):{ok:true;v:Applied}|{ok:false;err:str
  const ordered=[...lines.filter(l=>!/^set protocols ospf/.test(l)),...lines.filter(l=>/^set protocols ospf/.test(l))];
  for(const l of ordered){
   const t=l.split(/\s+/).slice(1);let m:RegExpMatchArray|null;
-  if((m=l.match(/^set system host-name (\S+)/)))name=m[1];
+  if((m=l.match(/^set interfaces (\S+) unit (\d+) family inet6 address (\S+?)( eui-64)?$/))){const pf=parse6Prefix(m[3]);if(!pf)return {ok:false,err:bad(l,m[3])};const tgt=v6Target(n,d,m[1],m[2]);if(!tgt)return {ok:false,err:`[edit interfaces]\n  '${m[1]}'\n    error: device ${m[1]} not found\nerror: configuration check-out failed`};const v=(tgt.ipv6??={});v.addresses=[...(v.addresses??[]),{addr:m[4]?net6(pf.addr,64):pf.addr,len:pf.len,...(m[4]?{eui64:true}:{}),...(/^fe80/i.test(pf.addr)?{linkLocal:true}:{})}];v6ifs.push({key:`${m[1]}.${m[2]}`,v});n.ipv6Routing=true;}
+  else if((m=l.match(/^set routing-options rib inet6\.0 static route (\S+) next-hop (\S+)$/))){const pf=parse6Prefix(m[1]);if(!pf||!isIp6(m[2]))return {ok:false,err:bad(l,pf?m[2]:m[1])};n.ipv6Routes=[...(n.ipv6Routes??[]),{prefix:net6(pf.addr,pf.len),len:pf.len,nextHop:norm6(m[2])}];}
+  else if((m=l.match(/^set protocols ospf3 area (\S+) interface (\S+?)(?:\.(\d+))?( passive)?$/))){const ar=isIp(m[1])?ip2n(m[1]):Number(m[1]);ospf3[`${m[2]}.${m[3]??'0'}`]={area:ar,passive:!!m[4]};}
+  else if((m=l.match(/^set protocols router-advertisement interface (\S+?)(?:\.(\d+))?(?: .*)?$/)))raIfs.add(`${m[1]}.${m[2]??'0'}`);
+  else if((m=l.match(/^set system host-name (\S+)/)))name=m[1];
   else if((m=l.match(/^set system root-authentication (?:plain-text-password-value|encrypted-password) "?([^"]+)"?/)))n.enableSecret=/^\$6\$/.test(m[1])?(d.net?.enableSecret??m[1]):m[1];
   else if((m=l.match(/^set interfaces (ae\d+) aggregated-ether-options lacp periodic (fast|slow)$/)))aeRate[m[1]]=m[2];
   else if((m=l.match(/^set interfaces (ae\d+) aggregated-ether-options minimum-links (\d+)$/))){const v=+m[2];if(!(v>=1&&v<=64))return {ok:false,err:bad(l,m[2])};aeMin[m[1]]=v;}
@@ -188,6 +203,10 @@ function parseSet(d:Device,lines:string[]):{ok:true;v:Applied}|{ok:false;err:str
  if(!n.dhcpPools.length)delete n.dhcpPools;
  if(Object.values(n.svis??{}).filter(x=>x.ip).length>1||Object.values(n.ifaces??{}).some(x=>x.ip&&x.routed)||n.ospf||n.bgp)n.ipRouting=true;else if(d.kind==='switch')delete n.ipRouting;
  n.saved=false;
+ {/* OSPFv3 per interface; Junos sends router advertisements only where `protocols router-advertisement` lists the interface */
+  for(const x of v6ifs){if(!raIfs.has(x.key))x.v.nd={...x.v.nd,suppressRa:true};const o=ospf3[x.key];if(o){x.v.ospf={pid:1,area:o.area};}}
+  for(const [k,o] of Object.entries(ospf3)){if(!v6ifs.some(x=>x.key===k)){const [ifn,u]=k.split('.');const t=v6Target(n,d,ifn,u);if(t){t.ipv6??={};t.ipv6.ospf={pid:1,area:o.area};}}}
+  if(Object.keys(ospf3).length)n.ospfv3={pid:1,...(n.ospf?.routerId?{routerId:n.ospf.routerId}:{}),passive:Object.entries(ospf3).filter(([,o])=>o.passive).map(([k])=>resolveIf(d,k.split('.')[0])??k)};}
  return {ok:true,v:{name,disabled,portProfiles:pp,net:n}};
 }
 const bad=(l:string,tok:string)=>`syntax error: ${tok}\n  ${l}\nerror: configuration check-out failed`;
