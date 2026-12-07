@@ -1673,3 +1673,9 @@ body :is(.map-card,.dock-inspector,.build-guide,.live-guide,.planner,.path-host,
 .activity-badge{min-height:28px;padding:0 10px;border-radius:999px!important;border:1px solid #9fd3b8;background:#ecf8f3;color:#0b5f45;font:600 12px system-ui,sans-serif;white-space:nowrap;cursor:pointer}
 .fl-realgear{margin:4px 0;font-size:12px;color:#5e6e76}.fl-realgear ul{margin:2px 0 0 16px;padding:0}.fl-realgear code{color:#3e525b;background:#f1f4f6}
 .status-toast{pointer-events:none;opacity:.96}
+@media (max-width:600px){
+ .v31-hud .hud-title{display:none}
+ .v31-hud .unsaved-chip{font-size:0;padding:0;min-width:28px}.v31-hud .unsaved-chip::first-letter{font-size:14px}
+ .v31-hud .activity-badge{font-size:11px;padding:0 6px}
+ .v31-hud .bell{min-height:28px}
+}

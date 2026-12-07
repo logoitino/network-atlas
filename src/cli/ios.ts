@@ -1,7 +1,7 @@
 import type {QosClassMap,QosAction} from '../net/types.ts';
 /* Cisco IOS-XE / NX-OS / Arista EOS command line (Packet Tracer-style behaviour). */
 import {reloadLog,needsSetup} from './boot.ts';
-import {registerV34,v34Inject,xPrompt,type V34Api} from './v34.ts';
+import {registerV34,v34Inject,xPrompt,isIp6,type V34Api} from './v34.ts';
 import {registerL2,l2Inject,l2Prompt,type L2Api} from './v34b.ts';
 import {keepBaseline,saveStartup,eraseStartup,bootFromStartup,snapOf} from './startup.ts';
 import {fortiosConfig,panosConfig} from './firewall.ts';
@@ -245,6 +245,7 @@ function addShow(G:G,priv:boolean){
 }
 const highestIp=(d:Device)=>{const ips=[...Object.values(extOf(d).ifaces??{}).map(x=>x.ip),...Object.values(extOf(d).svis??{}).map(x=>x.ip)].filter((x):x is string=>Boolean(x));return ips.sort((a,b)=>ip2n(b)-ip2n(a))[0];};
 function addExecCommon(G:G){
+ G.add('ping ipv6 <HOST>',(c,a)=>ping(c,a[0],5)).add('traceroute ipv6 <HOST>',(c,a)=>trace(c,a[0]));
  G.add('ping vrf <WORD> <HOST>',(c,a)=>ping(c,a[1],5,undefined,a[0])).add('ping <HOST> vrf <WORD>',(c,a)=>ping(c,a[0],5,undefined,a[1])).add('ping vrf <WORD> ip <HOST>',(c,a)=>ping(c,a[1],5,undefined,a[0]));
  G.add('ping <HOST>',(c,a)=>ping(c,a[0],5)).add('ping <HOST> repeat <N>',(c,a)=>ping(c,a[0],Math.min(100,Number(a[1])||5))).add('ping ip <HOST>',(c,a)=>ping(c,a[0],5)).add('ping <HOST> count <N>',(c,a)=>ping(c,a[0],Math.min(100,Number(a[1])||5))).add('ping <HOST> source <WORD>',(c,a)=>ping(c,a[0],5,a[1])).add('ping <HOST> repeat <N> source <WORD>',(c,a)=>ping(c,a[0],Math.min(100,Number(a[1])||5),a[2]));
  G.add('traceroute <HOST>',(c,a)=>trace(c,a[0])).add('traceroute ip <HOST>',(c,a)=>trace(c,a[0]));
@@ -508,9 +509,11 @@ function ping(c:Ctx,target:string,count:number,source?:string,vrf?:string):R{
   return {output:`${good?'!!!!!':'.....'} Success rate is ${good?100:0} percent (${good?5:0}/5) to ${t.name}\n${res.message}`,trace:res};
  }
  const src=srcIp(c,source);if(source&&!src)return ok(`% Invalid source interface - ${source}`);
- const ip=isIp(target)?target:c.rt.resolve(c.b,target);
+ const ip=isIp(target)||isIp6(target)?target:c.rt.resolve(c.b,target);
  if(!ip)return ok(`Translating "${target}"...domain server (255.255.255.255)\n% Unrecognized host or address, or protocol not running.`);
  const r=c.rt.ping(c.b,c.d.id,ip,{count,...(src?{source:src}:{}),...(vrf!==undefined?{vrf:'management'}:{})} as never);
+ if(c.f==='ios'&&isIp6(ip)){const reps=(r as {replies?:Rep[]}).replies;const t=pingTally(r.events,c.d.id,count,r.ok);const good=reps?reps.filter(x=>!x.kind||x.kind==='reply'||x.type==='echo-reply').length:t.replies;const marks=reps?Array.from({length:count},(_,i)=>{const x=reps[i];return !x?'.':x.type==='echo-reply'||x.kind==='reply'||!x.type?'!':x.type.startsWith('unreachable')?(x.type==='unreachable-admin'?'A':'U'):'.';}).join(''):'!'.repeat(good)+'.'.repeat(count-good);
+  return {events:r.events,output:['Type escape sequence to abort.',`Sending ${count}, 100-byte ICMP Echos to ${ip.toUpperCase()}, timeout is 2 seconds:`,...(src?[`Packet sent with a source address of ${src.toUpperCase()}`]:[]),marks,`Success rate is ${Math.round(good/count*100)} percent (${good}/${count})${good?', round-trip min/avg/max = 0/1/1 ms':''}`].join('\n')};}
  if(c.f==='ios'&&r.output.length)return {events:r.events,output:(src?r.output.map(l=>l.startsWith('Sending')?l+`\nPacket sent with a source address of ${src} `:l):r.output).join('\n')};
  const reps=(r as {replies?:Rep[]}).replies;const t=pingTally(r.events,c.d.id,count,r.ok);const good=reps?reps.filter(x=>!x.kind||x.kind==='reply'||x.type==='echo-reply').length:t.replies;
  if(c.f==='eos'){const rs=(reps??[]) as (Rep&{rtt?:number;ttl?:number})[];const okR=rs.filter(x=>x.type==='echo-reply');const rtts=okR.map(x=>x.rtt??0.1);const mn=Math.min(...rtts),mx=Math.max(...rtts),avg=rtts.reduce((a2,b2)=>a2+b2,0)/(rtts.length||1);
@@ -524,9 +527,10 @@ function ping(c:Ctx,target:string,count:number,source?:string,vrf?:string):R{
 }
 function trace(c:Ctx,target:string):R{
  if(!c.rt)return ok('% Traceroute needs the network simulation engine (not loaded).');
- const ip=isIp(target)?target:c.rt.resolve(c.b,target);
+ const ip=isIp(target)||isIp6(target)?target:c.rt.resolve(c.b,target);
  if(!ip)return ok(`Translating "${target}"...domain server (255.255.255.255)\n% Unrecognized host or address, or protocol not running.`);
  const r=c.rt.traceroute(c.b,c.d.id,ip);
+ if(c.f==='ios'&&isIp6(ip)){const hops=hopsFrom(r.output,r.events,r);return {events:r.events,output:['Type escape sequence to abort.',`Tracing the route to ${ip.toUpperCase()}`,'',...hops.map((h,i)=>`  ${i+1} ${h?`${h.toUpperCase()} ${1+hash(h)%3} msec ${hash(h+'b')%2} msec ${1+hash(h+'c')%2} msec`:'*  *  *'}`)].join('\n')};}
  if(c.f==='ios'&&r.output.length)return {events:r.events,output:r.output.join('\n')};
  const hops=hopsFrom(r.output,r.events,r);
  return {events:r.events,output:[`traceroute to ${ip} (${ip}), 30 hops max, 40 byte packets`,...hops.map((h,i)=>` ${i+1}  ${h?`${h} (${h})  ${(1+hash(h)%9/10).toFixed(3)} ms  ${(1+hash(h+'b')%9/10).toFixed(3)} ms  ${(1+hash(h+'c')%9/10).toFixed(3)} ms`:'* * *'}`)].join('\n')};

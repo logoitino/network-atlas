@@ -2,6 +2,7 @@
 import type {Board,Device} from '../board.ts';
 import {ping6,traceroute6,v6Of,isV6,v6norm,type Nd6Cache} from './ipv6.ts';
 import {at,ports as catalogPorts} from '../board.ts';
+import {portProfile} from '../switching.ts';
 import {deviceOnline} from '../hardware.ts';
 import {hash} from '../portTelemetry.ts';
 import type {PingReply,TraceHop,ArpEntry,IpBriefRow,MacEntry,NetRuntime,PduKind,RouteEntry,SimEvent,SimResult,StpResult} from './types.ts';
@@ -41,7 +42,7 @@ const initTtl=(d:Device)=>d.kind==='workstation'?128:isHostDev(d)||['junos','fbo
 const styleOf=(d:Device):Style=>d.kind==='workstation'?'win':isHostDev(d)?'linux':'ios';
 const pduOf=(p:Pkt):Pdu=>({ip:{src:p.src||'0.0.0.0',dst:p.dst,ttl:p.ttl,proto:p.proto==='udp'?17:p.proto==='tcp'?6:1,len:20+8+p.size},...(p.l7?{l7:p.l7}:{}),...(p.proto==='tcp'?{tcp:{sport:p.sport??0,dport:p.dport??0,...(p.tcp??{seq:0,ack:0,flags:'ACK',window:65535})}}:p.proto==='udp'?{udp:{sport:p.sport??67,dport:p.dport??67}}:{icmp:{type:p.type,code:p.code,id:p.ident??hash(p.src+p.dst)%65536,seq:p.seq}})});
 const ipLines=(p:Pkt)=>p.proto==='tcp'?[...(p.label?[`Layer 7: ${p.label}`]:[]),`Layer 4: TCP Src Port ${p.sport} Dst Port ${p.dport}, ${p.tcp?.flags??''} seq ${p.tcp?.seq??0} ack ${p.tcp?.ack??0}`,`Layer 3: IP header Src ${p.src} Dest ${p.dst} TTL ${p.ttl}`]:p.proto==='udp'&&p.sport!==undefined?[`Layer 7: ${p.label??'UDP data'}`,`Layer 4: UDP Src Port ${p.sport} Dst Port ${p.dport}`,`Layer 3: IP header Src ${p.src} Dest ${p.dst} TTL ${p.ttl}`]:p.proto==='udp'?[`Layer 7: ${p.label??'UDP data'}`,`Layer 4: UDP`,`Layer 3: IP header Src ${p.src} Dest ${p.dst} TTL ${p.ttl}`]:[`Layer 3: IP header Src ${p.src} Dest ${p.dst} TTL ${p.ttl}, ICMP type ${p.type}${p.code?` code ${p.code}`:''}`];
-const icmpName=(p:Pkt)=>p.proto==='tcp'?`TCP ${p.tcp?.flags??''}${p.label?` ${p.label}`:''}`:p.proto==='udp'?(p.label??'UDP'):p.type===8?'ICMP echo request':p.type===0?'ICMP echo reply':p.type===11?'ICMP time exceeded':p.type===3?(p.code===0?'ICMP destination net unreachable':p.code===1?'ICMP destination host unreachable':'ICMP port unreachable'):`ICMP type ${p.type}`;
+const icmpName=(p:Pkt)=>p.proto==='tcp'?`TCP ${p.tcp?.flags??''}${p.label?` ${p.label}`:''}`:p.proto==='udp'?(p.label??'UDP'):p.type===8?'ICMP echo request':p.type===0?'ICMP echo reply':p.type===11?'ICMP time exceeded':p.type===3?(p.code===0?'ICMP destination net unreachable':p.code===1?'ICMP destination host unreachable':p.code===3?'ICMP port unreachable':p.code===4?'ICMP fragmentation needed (DF set)':p.code===13?'ICMP destination unreachable — administratively prohibited (type 3 code 13)':`ICMP destination unreachable (code ${p.code})`):`ICMP type ${p.type}`;
 
 export type AppRequest={app:'dns'|'http'|'https'|'ssh'|'telnet'|'ntp'|'snmp'|'syslog'|'tftp'|'ftp';target:string;name?:string;user?:string;password?:string};
 export type AppResult={ok:boolean;summary:string;details?:Record<string,string>;session?:{device:string;user:string}};
@@ -74,7 +75,7 @@ export function createNetRuntime():NetRuntimeX{
  const fwSess=new Map<string,FwSession>();
  const conns=new Map<string,Map<string,number>>(),macFullLogged=new Set<string>(),connFullLogged=new Map<string,number>();
  const aclHits=new Map<string,number>(),natTable=new Map<string,{kind?:'pat'|'pool'|'fwd'|'hairpin';client?:string;clientPort?:number;proto:string;insideLocal:string;insideGlobal:string;outsideLocal:string;outsideGlobal:string;localPort:number;globalPort:number}[]>();
- const secMacs=new Map<string,Set<string>>(),secDown=new Set<string>(),secViol=new Map<string,number>(),bpduDown=new Set<string>();
+ const secCfg=new Map<string,string>(),secLast=new Map<string,string>();const secMacs=new Map<string,Set<string>>(),secDown=new Set<string>(),secViol=new Map<string,number>(),bpduDown=new Set<string>();
  const clearErr=(dev:string,port:string)=>{const k=dev+'|'+port;secDown.delete(k);secMacs.delete(k);bpduDown.delete(k);};
  const logRing=new Map<string,string[]>(),routeSeen=new Map<string,number>(),bgpSeen=new Map<string,{up:boolean;t:number}>();
  let lastSnap:Map<string,{links:Map<string,boolean>;adj:Set<string>;cfg:string;chans:Map<number,boolean>;cond:Set<string>}>|undefined;let lastSig='';
@@ -125,10 +126,30 @@ export function createNetRuntime():NetRuntimeX{
   for(const [id,peers] of c.bgpUp){const mine=c.ifs.get(id)??[];for(const ip of peers){const me=mine.find(i=>i.ip&&i.mask&&i.up&&sameNet(i.ip,ip,i.mask));if(!me)continue;
    const nbr=ownerNear(c,ip,me);if(nbr&&nbr.up&&nbr.dev.id!==me.dev.id)pair(me,nbr);}}
  };
+ /* DHCP snooping binding table per switch: key mac|vlan → binding (learned from ACKs crossing the switch; leases already on the
+    board count as bindings on the port the host is cabled to, as if restored by the binding database agent) */
+ const snoopDb=new Map<string,Map<string,{mac:string;ip:string;vlan:number;port:string;leaseS:number}>>();
+ const snoopOn=(d:Device,v:number)=>{const s=d.net?.dhcpSnooping;return d.kind==='switch'&&!!s?.enabled&&(s.vlans??[]).includes(v);};
+ const bindingFor=(c:Ctx,d:Device,port:string,vlan:number,match:(x:{mac:string;ip:string})=>boolean)=>{for(const x of snoopDb.get(d.id)?.values()??[])if(x.port===port&&x.vlan===vlan&&match(x))return x;
+  const pe=c.peer.get(d.id+'|'+port);const h=pe?.peer.dev;if(h&&isHostDev(h)&&h.net?.host?.mode==='dhcp'&&h.net.lease){const nic=(c.ifs.get(h.id)??[])[0];const x={mac:nic?.mac??'',ip:h.net.lease.ip};if(match(x))return {...x,vlan,port,leaseS:86400};}return undefined;};
+ const nmac=(m:string)=>m.toLowerCase().replace(/[^0-9a-f]/g,'');
  const macStore=(c:Ctx):MacStore=>({
+  filter(d,port,vlan,f){if(d.kind!=='switch')return;const ic=d.net?.ifaces?.[port];
+   if(f.kind==='DHCP'&&f.pdu?.dhcp?.op===2&&snoopOn(d,vlan)&&!ic?.dhcpTrust){log(d.id,`%DHCP_SNOOPING-5-DHCP_SNOOPING_UNTRUSTED_PORT: DHCP_SNOOPING drop message on untrusted port, message type: DHCP${f.pdu.dhcp.msg}, MAC sa: ${f.src}`);return `DHCP snooping: DHCP${f.pdu.dhcp.msg} from a server arrived on untrusted port ${ifName(d,port)} (VLAN ${vlan}) — dropped`;}
+   const dai=d.net?.arpInspection;if(f.kind==='ARP'&&f.pdu?.arp&&dai&&(dai.vlans??[]).includes(vlan)&&!ic?.arpTrust){const a=f.pdu.arp;
+    if(!bindingFor(c,d,port,vlan,x=>x.ip===a.sip&&nmac(x.mac)===nmac(a.smac))){log(d.id,`%SW_DAI-4-DHCP_SNOOPING_DENY: 1 Invalid ARPs (${a.op===1?'Req':'Res'}) on ${shortIf(ifName(d,port))}, vlan ${vlan}.([${a.smac}/${a.sip}/${a.tmac}/${a.tip}])`);return `Dynamic ARP Inspection: ARP from ${a.sip} (${a.smac}) has no DHCP snooping binding on ${ifName(d,port)} — dropped`;}}
+   if(ic?.ipVerifySource&&f.pdu?.ip&&f.pdu.ip.src!=='0.0.0.0'&&!ic.dhcpTrust){const src=f.pdu.ip.src,ps=ic.ipVerifySource==='port-security';
+    if(!bindingFor(c,d,port,vlan,x=>x.ip===src&&(!ps||nmac(x.mac)===nmac(f.src))))return `IP Source Guard: source ${src}${ps?` / ${f.src}`:''} is not bound to ${ifName(d,port)} — dropped`;}
+   return undefined;},
   lookup(d,vlan,mac){const m=macs.get(d.id),e=m?.get(vlan+'|'+mac);if(!e)return;if(e.port.startsWith('Vxlan1:'))return (c.vteps?.get(d.id)??[]).some(x=>x.peer.id===e.port.slice(7)&&x.vlan===vlan)?e.port:(m!.delete(vlan+'|'+mac),undefined);if(!e.port.startsWith('Stack:')){const pe=c.peer.get(d.id+'|'+e.port);if(!pe?.link.up||!isL2Port(d,e.port)||egressTag(d,e.port,vlan)===undefined){m!.delete(vlan+'|'+mac);return;}}return e.port;},
-  secure(d,port,vlan,mac){const cfg=d.net?.ifaces?.[port]?.portSecurity;if(!cfg)return 'ok';const k=d.id+'|'+port;let set=secMacs.get(k);if(!set){set=new Set(cfg.macs??[]);secMacs.set(k,set);}if(set.has(mac))return 'ok';if(set.size<Math.max(1,cfg.max||1)){set.add(mac);return 'ok';}
-   const n=ifName(d,port);secViol.set(k,(secViol.get(k)??0)+1);if(cfg.violation==='protect')return 'protect';log(d.id,`%PORT_SECURITY-2-PSECURE_VIOLATION: Security violation occurred, caused by MAC address ${mac} on port ${n}.`);if(cfg.violation==='restrict')return 'restrict';secDown.add(k);log(d.id,`%PM-4-ERR_DISABLE: psecure-violation error detected on ${shortIf(n)}, putting ${shortIf(n)} in err-disable state`);void vlan;return 'shutdown';},
+  secure(d,port,vlan,mac){const cfg=d.net?.ifaces?.[port]?.portSecurity;if(!cfg)return 'ok';const k=d.id+'|'+port;
+   // static (configured) secure MACs always come from the configuration (any notation); learned ones are kept per runtime and reset when the config changes
+   const nm=(x:string)=>x.toLowerCase().replace(/[^0-9a-f]/g,''),me=nm(mac),stat=new Set((cfg.macs??[]).map(nm)),fp=JSON.stringify(cfg);
+   let set=secMacs.get(k);if(!set||secCfg.get(k)!==fp){set=new Set();secMacs.set(k,set);secCfg.set(k,fp);}
+   if(stat.has(me)||set.has(me))return 'ok';if(stat.size+set.size<Math.max(1,cfg.max||1)){set.add(me);return 'ok';}
+   const n=ifName(d,port);if(cfg.violation==='protect')return 'protect'; /* protect: dropped silently — no counter, no log */
+   secViol.set(k,(secViol.get(k)??0)+1);secLast.set(k,mac);log(d.id,`%PORT_SECURITY-2-PSECURE_VIOLATION: Security violation occurred, caused by MAC address ${mac} on port ${n}.`);if(cfg.violation==='restrict')return 'restrict';
+   secDown.add(k);log(d.id,`%PM-4-ERR_DISABLE: psecure-violation error detected on ${shortIf(n)}, putting ${shortIf(n)} in err-disable state`);void vlan;return 'shutdown';},
   stormShutdown(d,port,level){const k=d.id+'|'+port;if(secDown.has(k))return;secDown.add(k);const n=ifName(d,port);log(d.id,`%STORM_CONTROL-3-SHUTDOWN: A packet storm was detected on ${n} (broadcast above ${level}%). The interface has been disabled.`);log(d.id,`%PM-4-ERR_DISABLE: storm-control error detected on ${shortIf(n)}, putting ${shortIf(n)} in err-disable state`);},
   down(d,port){const k=d.id+'|'+port;if(d.disabled.includes(port)){clearErr(d.id,port);return false;}return secDown.has(k)||bpduDown.has(k);},
   full(d,vlan,mac){const lim=limitsOf(d).macTable;if(!lim)return false;const m=macs.get(d.id);if(!m||m.has(vlan+'|'+mac)||m.size<lim)return false;
@@ -482,13 +503,21 @@ export function createNetRuntime():NetRuntimeX{
   const relayed=off.relay.dev.id!==off.server.id;
   for(const [m,dir] of [['OFFER','in'],['REQUEST','out'],['ACK','in']] as const){
    const fr=dir==='in'?off.relay:cli,to=dir==='in'?{src:off.relay.mac,dst:nic.mac}:{src:nic.mac,dst:BCAST};
-   deliver(c,macStore(c),rec,fr,{...to,kind:'DHCP',summary:`DHCP${m} ${ip}${relayed&&dir==='in'?` (relayed from ${off.serverIp})`:''}`,l3:dhcpL(m,dir==='in'?off.relay.ip!:'0.0.0.0',dir==='in'?ip:'255.255.255.255'),pdu:dpdu(m,dir==='in'?off.relay.ip!:'0.0.0.0',dir==='in'?ip:'255.255.255.255',m==='REQUEST'?'0.0.0.0':ip,off.serverIp,relayed?off.relay.ip!:'0.0.0.0')});
+   const got=deliver(c,macStore(c),rec,fr,{...to,kind:'DHCP',summary:`DHCP${m} ${ip}${relayed&&dir==='in'?` (relayed from ${off.serverIp})`:''}`,l3:dhcpL(m,dir==='in'?off.relay.ip!:'0.0.0.0',dir==='in'?ip:'255.255.255.255'),pdu:dpdu(m,dir==='in'?off.relay.ip!:'0.0.0.0',dir==='in'?ip:'255.255.255.255',m==='REQUEST'?'0.0.0.0':ip,off.serverIp,relayed?off.relay.ip!:'0.0.0.0')});
+   if(dir==='in'&&!got.some(i=>i.key===nic.key)){const why=rec.events.filter(e=>e.action==='drop').at(-1)?.reason;return fail([`DHCPDISCOVER sent on ${nic.name} (${nic.mac})`,`DHCP request failed: no DHCP${m} received.`,...(why?[`Reason: ${why}`]:[])]);}
   }
+  // DHCP snooping: every snooping switch on the path binds the lease to the client's port
+  for(const sw of b.devices){if(sw.kind!=='switch')continue;const v=c.peer.get(d.id+'|'+(nic.port??''))?.peer;const vl=(()=>{const pe=c.peer.get(d.id+'|'+(nic.port??''));const p=pe&&pe.peer.dev.kind==='switch'?portProfile(pe.peer.dev,pe.peer.port):undefined;return p?.mode==='access'?p.vlan:1;})();void v;
+   if(!snoopOn(sw,vl))continue;const port=macStore(c).lookup(sw,vl,nic.mac);if(!port||sw.net?.ifaces?.[port]?.dhcpTrust)continue;let m=snoopDb.get(sw.id);if(!m)snoopDb.set(sw.id,m=new Map());m.set(nic.mac+'|'+vl,{mac:nic.mac,ip,vlan:vl,port,leaseS:86400});}
   arpPut(off.relay.dev,ip,nic.mac,off.relay.name);
   const board:Board={...b,devices:b.devices.map(x=>x.id===d.id?{...x,net:{...x.net,host:{...(x.net?.host??{}),mode:'dhcp'},lease}}:x)};
   return {board,result:{events:rec.events,ok:true,output:[`DHCPDISCOVER on ${nic.name} (${nic.mac})`,`DHCPOFFER of ${ip} from ${off.serverIp}${relayed?` via relay ${off.relay.ip}`:''} (pool ${p.name})`,`DHCPREQUEST for ${ip}`,`DHCPACK: ${ip} ${p.mask}${p.gateway?` gateway ${p.gateway}`:''}${p.dns?` DNS ${p.dns}`:''}`,'DHCP request successful.']}};
  }
 
+ /** `show ip dhcp snooping binding` */
+ function snoopBindings(b:Board,id:string){const d=at(b,id);if(!d)return [];const c=ctxOf(b);const out=[...(snoopDb.get(id)?.values()??[])].map(x=>({...x,iface:shortIf(ifName(d,x.port)),type:'dhcp-snooping' as const}));
+  for(const p of catalogPorts(d)){const v=(()=>{const pr=portProfile(d,p);return pr.mode==='access'?pr.vlan:undefined;})();if(v===undefined||!snoopOn(d,v)||d.net?.ifaces?.[p]?.dhcpTrust)continue;const x=bindingFor(c,d,p,v,()=>true);if(x&&!out.some(o=>o.mac===x.mac))out.push({...x,iface:shortIf(ifName(d,p)),type:'dhcp-snooping'});}
+  return out;}
  function arp(b:Board,id:string):ArpEntry[]{const d=at(b,id);if(!d)return [];const c=ctxOf(b),out:ArpEntry[]=[];
   if(!isHostDev(d)&&!['fboss','junos'].includes(flavorOf(d)))for(const i of ifsOf(c,d))if(i.ip&&i.up&&i.kind!=='loop')out.push({ip:i.ip,mac:i.mac,iface:shortIf(i.name),age:0,type:'self'});
   for(const [ip] of [...(arps.get(d.id)??new Map())]){const e=arpGet(c,d,ip);if(e)out.push({ip,mac:e.mac,iface:shortIf(e.iface),age:Math.floor((clock-e.t)/60000),type:'dynamic'});}
@@ -618,7 +647,7 @@ export function createNetRuntime():NetRuntimeX{
   return done(okF?{ok:true,summary:`FTP: logged in to ${dst} as ${req.user??'anonymous'}`,session:{device:sv.id,user:req.user??'anonymous'}}:{ok:false,summary:'530 Login incorrect.'});
  }
  return {
-  ping,traceroute,dhcpRenew,arp,macTable,ipBrief,ospfNeighbors,ospfHellos,routes6,nd6:nd6Table,ipv6Brief,hostAddress6,ospfv3Neighbors,ipv6Problems,ripDatabase,eigrpNeighbors,eigrpTopology,
+  ping,traceroute,dhcpRenew,arp,macTable,ipBrief,ospfNeighbors,ospfHellos,snoopBindings,routes6,nd6:nd6Table,ipv6Brief,hostAddress6,ospfv3Neighbors,ipv6Problems,ripDatabase,eigrpNeighbors,eigrpTopology,
   clearArp(id?:string){if(id)arps.delete(id);else arps.clear();},
   routes:(b,id)=>{ctxOf(b);return routesFor(b,id).map(r=>{const k=`${id}|${r.code}|${r.prefix}|${r.mask}|${r.nextHop??''}`;let t=routeSeen.get(k);if(t===undefined){t=clock;routeSeen.set(k,t);}return {...r,age:Math.floor((clock-t)/1000)};});},
   clearErrDisable:(id:string,port:string)=>clearErr(id,port),
@@ -679,7 +708,7 @@ export function createNetRuntime():NetRuntimeX{
   fwSessions:(id:string)=>[...fwSess.values()].filter(x=>x.dev===id),
   aclHits:(b:Board,id:string)=>{const d=at(b,id),out:{acl:string;seq:number|'implicit';hits:number}[]=[];for(const [name,acl] of Object.entries(d?.net?.acls??{})){for(const r of acl.rules)out.push({acl:name,seq:r.seq,hits:aclHits.get(`${id}|${name}|${r.seq}`)??0});out.push({acl:name,seq:'implicit',hits:aclHits.get(`${id}|${name}|implicit`)??0});}return out;},
   natTranslations:(b:Board,id:string)=>{const d=at(b,id);return [...(d?.net?.nat?.static??[]).map(s=>({proto:'---',insideGlobal:s.outside,insideLocal:s.inside,outsideLocal:'---',outsideGlobal:'---'})),...(natTable.get(d?nk(d):id)??[]).map(e=>({proto:e.proto,insideGlobal:`${e.insideGlobal}:${e.globalPort}`,insideLocal:`${e.insideLocal}:${e.localPort}`,outsideLocal:`${e.outsideLocal}:${e.globalPort}`,outsideGlobal:`${e.outsideGlobal}:${e.globalPort}`}))];},
-  portSecurity:(b:Board,id:string)=>{const d=at(b,id);return Object.entries(d?.net?.ifaces??{}).filter(([,c])=>c.portSecurity).map(([p,c])=>({port:shortIf(ifName(d!,p)),max:c.portSecurity!.max,current:secMacs.get(id+'|'+p)?.size??(c.portSecurity!.macs?.length??0),violations:secViol.get(id+'|'+p)??0,action:c.portSecurity!.violation,errDisabled:secDown.has(id+'|'+p)}));},stp:b=>stpFor(b),resolve:(b,n)=>resolveIn(b,n),
+  portSecurity:(b:Board,id:string)=>{const d=at(b,id);return Object.entries(d?.net?.ifaces??{}).filter(([,c])=>c.portSecurity).map(([p,c])=>({port:shortIf(ifName(d!,p)),max:c.portSecurity!.max,current:(c.portSecurity!.macs?.length??0)+(secMacs.get(id+'|'+p)?.size??0),violations:secViol.get(id+'|'+p)??0,action:c.portSecurity!.violation,errDisabled:secDown.has(id+'|'+p),...(secLast.has(id+'|'+p)?{lastMac:secLast.get(id+'|'+p)}:{}),status:secDown.has(id+'|'+p)?'Secure-shutdown':'Secure-up',static:c.portSecurity!.macs??[]}));},stp:b=>stpFor(b),resolve:(b,n)=>resolveIn(b,n),
   hostAddress:(b,id)=>{const d=at(b,id);return d?hostAddressOf(d):{mode:'unset'};},
   clock:()=>clock,
  };

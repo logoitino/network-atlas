@@ -544,7 +544,8 @@ export type MacStore={lookup(d:Device,vlan:number,mac:string):string|undefined;l
  /** port-security: decide on a source MAC arriving on a port */secure?(d:Device,port:string,vlan:number,mac:string):'ok'|'protect'|'restrict'|'shutdown';
  /** runtime err-disabled port (e.g. port-security shutdown) */down?(d:Device,port:string):boolean;
  /** storm-control action shutdown */stormShutdown?(d:Device,port:string,level:number):void;
- /** MAC table at capacity: this new address is not learned */full?(d:Device,vlan:number,mac:string):boolean};
+ /** MAC table at capacity: this new address is not learned */full?(d:Device,vlan:number,mac:string):boolean;
+ /** ingress filters on an access-layer switch port: a reason string drops the frame (DHCP snooping, DAI, IP Source Guard) */filter?(d:Device,port:string,vlan:number,f:Frame):string|undefined};
 const l2line=(f:Frame,tag:number|null)=>`Layer 2: Ethernet II ${f.src} → ${f.dst}${tag!==null?`, 802.1Q tag VLAN ${tag}`:''}`;
 export const hopDelay=(l:Link,size=64)=>0.05+8/Math.max(10,l.speed)+(size*8)/(l.speed*1000);
 export const STORM_CAP=300;
@@ -584,6 +585,7 @@ export function deliver(c:Ctx,mac:MacStore|null,rec:Rec|null,from:L3If,f:Frame):
    if(link.stack&&visited.has(d.id+'|'+v))return; /* already switched by this stack member: the ring copy is discarded before learning */
    if(!link.stack){const st=stpStateOf(c,d,ep.port,v);if(st&&st.state!=='forwarding'){drop(d,ep.port,st.reason??`Port ${st.state} by STP`,tag,last);return;}}
    {const sv=stormVlans(c).get(v);if(!bcast&&sv&&!sv.limited&&sv.devices.has(d.id)){ /* broadcasts play out the storm below; unicast is lost in it */if(rec){rec.storm=true;}drop(d,ep.port,`broadcast storm in VLAN ${v}: looped frames saturate the links and the switch CPU (MAC addresses flapping) — frame lost`,tag,last);return;}}
+   {const flt=mac?.filter?.(d,ep.port,v,f);if(flt){drop(d,ep.port,flt,tag,last);return;}} /* DHCP snooping / DAI / IP Source Guard */
    const sec=mac?.secure?.(d,ep.port,v,f.src)??'ok';
    if(sec!=='ok'){drop(d,ep.port,sec==='shutdown'?`%PORT_SECURITY-2-PSECURE_VIOLATION: MAC ${f.src} on ${ifName(d,ep.port)} — port err-disabled`:sec==='restrict'?`port-security restrict: frame from unknown MAC ${f.src} dropped (violation counted)`:`port-security protect: frame from unknown MAC ${f.src} dropped`,tag,last);return;}
    if(mac?.full?.(d,v,f.src)&&rec&&!rec.events.some(e=>e.device===d.id&&/MAC table full/.test(e.reason??'')))rec.emit({device:d.id,lastDevice:last,fromPort:ep.port,kind:f.kind,summary:`%SW_MATM-4-MACTABLE_FULL: ${f.src} not learned in VLAN ${v}`,layers:{in:inL,out:[]},headers:H(tag),action:'learn',reason:'MAC table full: address not learned, frames to it are flooded'});

@@ -205,6 +205,11 @@ export interface NetRuntime{
  hostAddress6?(board:Board,device:string):{mode:string;addrs:{addr:string;len:number;scope:string;origin:string;state:string}[];gateway?:string;dns?:string[];ra?:{router:string;managed:boolean;other:boolean;prefixes:{prefix:string;len:number;auto:boolean}[]};dhcp?:{server:string;pool:string}};
  ospfv3Neighbors?(board:Board,device:string):{routerId:string;nbr:string;nbrRid:string;iface:string;state:'FULL';area:number}[];
  ipv6Problems?(board:Board,device?:string):string[];
+ snoopBindings?(board:Board,device:string):{mac:string;ip:string;vlan:number;port:string;iface:string;leaseS:number;type:'dhcp-snooping'}[];
+ trackState?(board:Board,device:string):{id:string;up:boolean;what:string;detail:string;changes?:number}[];
+ qosCounters?(board:Board,device:string):{iface:string;dir:'in'|'out';cls:string;pkts:number;bytes:number;drops:number;rateBps:number;queueMs?:number}[];
+ vtpStatus?(board:Board,device:string):{mode:string;domain?:string;version:number;revision:number;vlans:Record<string,string>;updater?:string;problem?:string};
+ pppoeSessions?(board:Board,device:string):{iface:string;dialer:string;state:'UP'|'PADI'|'AUTH-FAIL'|'DOWN';ip?:string;peer?:string;reason?:string}[];
  ripDatabase?(board:Board,device:string):{routes:{prefix:string;metric:number;nextHop?:string;iface?:string;source:'connected'|'learned'|'redistributed'|'summary'}[];neighbors:{addr:string;iface:string;version:1|2}[]};
  eigrpNeighbors?(board:Board,device:string):{addr:string;iface:string;holdS:number;asn:number;srttMs:number;q:number;handle:number}[];
  eigrpTopology?(board:Board,device:string):{asn:number;entries:{prefix:string;fd:number;successors:{nextHop?:string;iface:string;metric:number;rd:number}[];feasible:{nextHop?:string;iface:string;metric:number;rd:number}[];state:'P'|'A';external?:boolean;summary?:boolean}[];problems:{iface:string;peer:string;reason:string}[]}[]; // shutdown clears port-security / BPDU-guard err-disable
