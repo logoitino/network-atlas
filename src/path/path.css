@@ -146,3 +146,6 @@
 .pi-lenbadge{font-size:10px;font-weight:600;padding:1px 6px;border-radius:9px;margin-left:6px;border:1px solid var(--pi-line);color:var(--pi-muted)}
 .pi-lenbadge.typical{border-color:#f59e0b;color:#92400e;background:#fffbeb}.pi-lenbadge.measured{border-color:#bbf7d0;color:#15803d}
 .pi-lt-table small.est{color:#b45309}
+.pi-computing{position:absolute;right:46px;top:14px;margin:0;font:500 11.5px system-ui,sans-serif;color:#5e6e76;padding:1px 8px;border-radius:999px;background:#eef2f4;animation:pi-pulse 1.2s ease-in-out infinite}
+@keyframes pi-pulse{50%{opacity:.55}}
+@media (prefers-reduced-motion:reduce){.pi-computing{animation:none}}

@@ -1,5 +1,6 @@
 /* Path Inspector: end-to-end path & length engineering view (end user → ISP, or device → device). */
-import {useMemo,useState} from 'react';
+import {useEffect,useMemo,useState} from 'react';
+import type {EngineClient,PathReportResult} from '../net/worker/browser.ts';
 import type {Board,Device} from '../board.ts';
 import type {NetRuntime} from '../net/types.ts';
 import {deviceRole,ROLE_STYLE,type Role} from '../roles.ts';
@@ -13,7 +14,7 @@ import {ENCAP_OVERHEAD,type Encap,type PathPerformance} from './performance.ts';
 import {faultsOffPath} from '../net/faults.ts';
 import './path.css';
 
-export type PathInspectorProps={board:Board;rt?:NetRuntime;fromId?:string;onChange:(b:Board,msg:string)=>void;onFocus:(deviceId:string)=>void;onClose:()=>void;
+export type PathInspectorProps={/** v36: engine worker client (Path traces off the UI thread) */engine?:EngineClient;board:Board;rt?:NetRuntime;fromId?:string;onChange:(b:Board,msg:string)=>void;onFocus:(deviceId:string)=>void;onClose:()=>void;
  /** Optional: open the World view to place devices in sites/zones (enables geometric lengths and the Wi-Fi heat map). */onPlaceSites?:()=>void};
 
 const PART_COLOR:Record<LengthPart,string>={'patch cord':'#60a5fa',horizontal:'#2563eb','riser/backbone':'#7c3aed','tray route':'#0d9488',slack:'#cbd5e1','service loop':'#94a3b8','outside plant':'#d97706',drop:'#f59e0b'};
@@ -177,13 +178,21 @@ function Performance({p,onFocus}:{p:PathPerformance;onFocus:(id:string)=>void}){
  </section>;
 }
 
-export default function PathInspector({board,rt,fromId,onChange,onFocus,onClose,onPlaceSites}:PathInspectorProps){
+export default function PathInspector({engine,board,rt,fromId,onChange,onFocus,onClose,onPlaceSites}:PathInspectorProps){
  const devices=useMemo(()=>[...board.devices].filter(d=>d.kind!=='power').sort((a,b)=>{const ea=ENDPOINT_ROLES.has(deviceRole(a,board))?0:1,eb=ENDPOINT_ROLES.has(deviceRole(b,board))?0:1;return ea-eb||a.name.localeCompare(b.name,undefined,{numeric:true});}),[board]);
  /* a beginner traces from a PC to the Internet: PC first, then laptop/phone, then any other endpoint (never an AP by default) */
  const defFrom=(fromId&&board.devices.some(d=>d.id===fromId)?fromId:undefined)??devices.find(d=>d.kind==='workstation')?.id??devices.find(d=>d.kind==='phone')?.id??devices.find(d=>ENDPOINT_ROLES.has(deviceRole(d,board))&&d.kind!=='ap')?.id??devices.find(d=>ENDPOINT_ROLES.has(deviceRole(d,board)))?.id??devices.find(d=>d.kind==='server')?.id??devices[0]?.id??'';
  const [from,setFrom]=useState(defFrom);const [to,setTo]=useState<string>('internet');const [encap,setEncap]=useState<Encap|'auto'>('auto');const [open,setOpen]=useState<Record<number,boolean>>({});
  const src=board.devices.some(d=>d.id===from)?from:defFrom;
- const report=useMemo(()=>src?pathReport(board,src,to==='internet'||board.devices.some(d=>d.id===to)?to:'internet',rt,encap==='auto'?{}:{encap}):undefined,[board,src,to,rt,encap]);
+ const toId=to==='internet'||board.devices.some(d=>d.id===to)?to:'internet',opts=encap==='auto'?{}:{encap};
+ // v36: with the engine worker the trace runs off the UI thread; the last result stays on screen while a new one computes
+ const local=useMemo(()=>!engine&&src?pathReport(board,src,toId,rt,opts):undefined,[engine,board,src,toId,rt,encap]); // eslint-disable-line react-hooks/exhaustive-deps
+ const [remote,setRemote]=useState<{key:string;r:PathReportResult}|null>(null),[pending,setPending]=useState(false);
+ useEffect(()=>{if(!engine||!src){setRemote(null);return;}let alive=true;setPending(true);const key=`${src}>${toId}>${encap}`;
+  const go=(n:number)=>{engine.update(board);engine.pathReport(src,toId,opts).then(r=>{if(!alive)return;if(r){setRemote({key,r:r.value});setPending(false);}else if(n>0)go(n-1);else setPending(false);}).catch(()=>{if(alive)setPending(false);});};
+  go(4);return()=>{alive=false;};},[engine,board,src,toId,encap]); // eslint-disable-line react-hooks/exhaustive-deps
+ const report:PathReportResult|ReturnType<typeof pathReport>|undefined=engine?remote?.r:local;
+ const elsewhere=report?('elsewhere' in report?(report as PathReportResult).elsewhere:faultsOffPath(board,report.hops.map(h=>h.deviceId),report.hops.flatMap(h=>h.link?.cableId?[h.link.cableId]:[]))):[];
  const inet=internetNode(board);
  const opt=(d:Device)=><option key={d.id} value={d.id}>{d.name} · {ROLE_STYLE[deviceRole(d,board)].label}</option>;
  const fix=(s:Suggestion)=>{if(!s.fix)return;const r=applyFix(board,s.fix);if('error' in r)onChange(board,r.error);else onChange(r.board,r.msg);};
@@ -196,8 +205,9 @@ export default function PathInspector({board,rt,fromId,onChange,onFocus,onClose,
    <label>To<select value={to} onChange={e=>{setTo(e.target.value);setOpen({});}}><option value="internet">{inet?`Internet (via ${inet.name})`:'Internet / network edge'}</option>{devices.filter(d=>d.id!==src).map(opt)}</select></label>
    <label className="pi-narrow">Overlay<select value={encap} onChange={e=>setEncap(e.target.value as Encap|'auto')}><option value="auto">Auto-detect</option>{(Object.keys(ENCAP_OVERHEAD) as Encap[]).map(k=><option key={k} value={k}>{k==='none'?'None':`${ENCAP_OVERHEAD[k].label.split(' (')[0]} +${ENCAP_OVERHEAD[k].bytes} B`}</option>)}</select></label>
   </div>
-  {!report?<p className="pi-empty">Add devices to trace a path.</p>:<>
-   <Totals r={report} elsewhere={faultsOffPath(board,report.hops.map(h=>h.deviceId),report.hops.flatMap(h=>h.link?.cableId?[h.link.cableId]:[]))}/>
+  {engine&&pending&&<p className="pi-computing" role="status" aria-live="polite">computing…</p>}
+  {!report?<p className="pi-empty">{engine&&pending&&src?'Tracing the path…':'Add devices to trace a path.'}</p>:<>
+   <Totals r={report} elsewhere={elsewhere}/>
    <Assumptions r={report} onPlaceSites={onPlaceSites} onSetLength={cid=>{const i=report.hops.findIndex(h=>h.link?.cableId===cid);if(i<0)return;setOpen(o=>({...o,[i]:true}));setTimeout(()=>{const el=document.getElementById(`pi-len-${cid}`) as HTMLInputElement|null;el?.scrollIntoView({block:'center',behavior:'smooth'});el?.focus();},60);}}/>
    {report.source==='topology'&&<p className="pi-banner">{report.reason?`Physical cable path — traffic is not forwarded: ${report.reason}.`:report.notes.find(n=>/No ISP/.test(n))??'Physical cable path (topology search).'}</p>}
    <div className="pi-body">
