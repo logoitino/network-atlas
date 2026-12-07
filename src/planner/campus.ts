@@ -201,7 +201,7 @@ export function planHome(req:PlanRequest):Draft{
  if(guest){
   (k.iface(gw,'Cu2').sub??={})['30']={vlan:30,ip:gst.gw,mask:gst.mask,aclIn:'GUEST-IN',nat:'inside'} as never;
   g.dhcpPools.push({name:'GUEST',network:gst.network,mask:gst.mask,gateway:gst.gw,dns:gst.gw,excluded:['192.168.30.1-192.168.30.20']});
-  g.acls['GUEST-IN']={type:'extended',rules:[{seq:5,action:'permit',proto:'ip',src:gst.network,srcWild:'0.0.0.255',dst:`host ${gst.gw}`},{seq:10,action:'deny',proto:'ip',src:gst.network,srcWild:'0.0.0.255',dst:lan.network,dstWild:'0.0.0.255'},{seq:20,action:'permit',proto:'ip',src:'any',dst:'any'}]};
+  g.acls['GUEST-IN']={type:'extended',rules:[{seq:5,action:'permit',proto:'ip',src:gst.network,srcWild:'0.0.0.255',dst:`host ${gst.gw}`},{seq:10,action:'deny',proto:'ip',src:gst.network,srcWild:'0.0.0.255',dst:'192.168.0.0',dstWild:'0.0.255.255'},{seq:20,action:'permit',proto:'ip',src:'any',dst:'any'}]};
  }
  // Coherent home kits: a full UniFi stack (UniFi gateway with Wi-Fi + UniFi switch/AP, all run from the UniFi Network app on the
  // gateway) for vendor 'unifi' or a high budget; otherwise a consumer Wi-Fi router whose own radio covers the house, with a small
@@ -218,29 +218,28 @@ export function planHome(req:PlanRequest):Draft{
  for(let i=0;i<wired;i++)eps.push({kind:'workstation',name:`PC-${i+1}`,vlan:1,model:m.pc});
  // a home AP: the in-wall U7 Pro Wall (consumer-friendly, no ceiling mount) when it exists
  const apM=req.vendor==='unifi'?cat('ap','u7-pro-wall',unifiKit().ap):pickPreferred('ap',[/mesh|satellite|deco|orbi/i,/u7-pro-wall/i,/unifi|u6/i],m.ap);
- // consumer kit: the Wi-Fi router is the access point (HOME + HOME-GUEST on its own radio), no separate AP to adopt
- if(req.wifi){if(uniStack)eps.push({kind:'ap',name:isMesh(apM)?'Wi-Fi mesh node':'Wi-Fi AP',vlan:1,model:apM,...(guest?{trunk:[1,30]}:{})});eps.push({kind:'workstation',name:'LAPTOP-1',vlan:1,model:{kind:'workstation',modelKey:'precision-5680',label:'Laptop'},wifi:{ssid:'HOME',psk:'Home-WiFi-2026'}});}
+ // consumer kit: the AP is set up standalone (its phone app, no controller) on the flat LAN; the guest SSID lives on the router's own radio
+ if(req.wifi){eps.push({kind:'ap',name:isMesh(apM)?'Wi-Fi mesh node':'Wi-Fi AP',vlan:1,model:apM,...(guest&&uniStack?{trunk:[1,30]}:{})});eps.push({kind:'workstation',name:'LAPTOP-1',vlan:1,model:{kind:'workstation',modelKey:'precision-5680',label:'Laptop'},wifi:{ssid:'HOME',psk:'Home-WiFi-2026'}});}
  if(req.voip)eps.push({kind:'phone',name:'PHONE-1',vlan:1,model:m.phone});
  if(guest)eps.push({kind:'workstation',name:'GUEST-LAPTOP-1',vlan:30,model:{kind:'workstation',modelKey:'precision-5680',label:'Guest device'},...(req.wifi?{wifi:{ssid:'HOME-GUEST',psk:'Guest-WiFi-2026'}}:{})});
  const ids=endpoints(k,dr,sw,eps,880,600);
- if(!uniStack){// Wi-Fi clients join the router's radio; the unmanaged switch carries no configuration at all
-  // the router's radio is its own routed interface in the lab, so home Wi-Fi gets its own /24 (routed to the wired LAN)
-  const wf=subnet('192.168.2.0',24);(k.iface(gw,'Cu2').sub??={})['2']={vlan:2,ip:wf.gw,mask:wf.mask,nat:'inside'} as never;
-  g.dhcpPools.push({name:'HOME-WIFI',network:wf.network,mask:wf.mask,gateway:wf.gw,dns:wf.gw,excluded:['192.168.2.1-192.168.2.20']});
-  dr.vlans.push({id:2,name:'HOME-WIFI',subnet:wf.cidr,gateway:wf.gw,purpose:'Wi-Fi clients on the router\'s own radio (routed to the wired LAN).'});
-  dr.rationale.push('The Wi-Fi router is the access point: its radio serves HOME (192.168.2.0/24, routed to the wired 192.168.1.0/24) and HOME-GUEST; the small switch is used unmanaged, so nothing on it needs configuring.');
-  for(const id of ids){const w=k.d(id).net?.wifi;if(w)(w as {ap?:string}).ap=gw;}
+ if(!uniStack){// unmanaged switch: no configuration at all (every port VLAN 1); guests join the router's own radio
+  // the guest network is internal to the router (its radio's guest bridge): no tagged VLAN 30 on the LAN cable to the switch
+  {const lan2=k.iface(gw,'Cu2'),gsub=lan2.sub?.['30'];const spare=ports(k.d(gw)).filter(p=>/^Cu/.test(p)&&p!=='Cu1'&&p!=='Cu2'&&!k.b.cables.some(c=>(c.a.device===gw&&c.a.port===p)||(c.b.device===gw&&c.b.port===p))).at(-1);
+   if(gsub&&spare){delete lan2.sub!['30'];if(!Object.keys(lan2.sub!).length)delete lan2.sub;Object.assign(k.iface(gw,spare),{description:'Guest Wi-Fi bridge (internal)',sub:{'30':gsub}});}}
+  dr.rationale.push('Consumer kit: the Wi-Fi router does NAT, DHCP and the guest Wi-Fi on its own radio; the AP is set up standalone in its phone app (no controller) and bridges HOME onto the flat LAN; the small switch is used unmanaged, so nothing on it needs configuring.');
+  for(const id of ids){const w=k.d(id).net?.wifi;if(w&&w.ssid!=='HOME')(w as {ap?:string}).ap=gw;}
   const sd=k.d(sw);delete sd.portProfiles;delete sd.net;}
  let nas:string|undefined;
  if(req.servers>0){nas=k.add('server','NAS-1',1500,600,{modelKey:'r660',net:{host:{mode:'static',ip:'192.168.1.10',mask:lan.mask,gateway:lan.gw}}});const l=k.link(nas,sw,['cat6-ethernet'],{conA:['RJ45'],conZ:['RJ45']});k.access(sw,l.pz,1);}
  k.run('PCs, AP, phone','PoE switch','cat6-ethernet','Cat6 to every device; the AP uses Cat6A so its multigigabit port can run above 1 Gb/s.');
  k.item('Internet gateway (Wi-Fi router)',gwM.kind,mk(gwM),1,gwM.modelKey==='fortigate-100f'||gwM.modelKey==='fpr-1140'?'Does NAT, firewalling, DHCP and DNS proxy in one box. The catalog has no consumer Wi-Fi router yet, so a small business firewall stands in — a home would use an ISP router or a consumer Wi-Fi 6 router.':'Consumer gateway: NAT, firewall, DHCP and DNS proxy for the house in one box.');
  k.item('ISP ONT / modem (provided by the ISP)','other',{},1,'The ISP\'s optical terminal or cable modem; it is the "ISP / Internet" node on the map and is not something you buy.');
- k.item(uniStack?'LAN switch':'LAN switch (used unmanaged)','switch',mk(swM),1,uniStack?'Adopted in UniFi Network: fans the LAN out to wired devices and powers the AP/phone over PoE.':'Plug-and-play: fans the router\'s LAN out to wired devices and powers a phone over PoE; it is never adopted, so it needs no configuration.');
- if(req.wifi&&uniStack)k.item(isMesh(apM)?'Wi-Fi mesh node':'Wi-Fi access point','ap',mk(apM),1,'One Wi-Fi 6E AP covers a typical home; add a second (wired backhaul) for large or multi-storey houses.');
+ k.item(uniStack?'LAN switch':'LAN switch (used unmanaged)','switch',mk(swM),1,uniStack?'Adopted in UniFi Network: fans the LAN out to wired devices and powers the AP/phone over PoE.':'Plug-and-play: fans the router\'s LAN out to wired devices and powers the AP over PoE; it is never adopted, so it needs no configuration.');
+ if(req.wifi)k.item(isMesh(apM)?'Wi-Fi mesh node':'Wi-Fi access point','ap',mk(apM),1,'One Wi-Fi 6E AP covers a typical home; add a second (wired backhaul) for large or multi-storey houses.');
  if(req.voip)k.item('IP phone','phone',mk(m.phone),1,'Desk phone powered by PoE.');
  if(nas)k.item('NAS / home server','server',{modelKey:'r660'},1,'Static address so backups and shares always find it.');
- const pc=ids[0],laptop=req.wifi?ids[wired+1]:ids[1],gIdx=eps.findIndex(e=>e.vlan===30);
+ const pc=ids[0],laptop=ids[eps.findIndex(e=>e.name==='LAPTOP-1')]??(req.wifi?undefined:ids[1]),gIdx=eps.findIndex(e=>e.vlan===30);void 0;
  dr.probes.push({label:'PC 1 reaches its default gateway',from:pc,to:lan.gw,expect:'reach'},{label:'PC 1 reaches the internet through NAT',from:pc,to:'8.8.8.8',expect:'reach'});
  if(laptop)dr.probes.push({label:'Laptop reaches PC 1 on the same LAN',from:laptop,to:{dev:pc},expect:'reach'});
  if(nas)dr.probes.push({label:'PC 1 reaches the NAS',from:pc,to:'192.168.1.10',expect:'reach'});

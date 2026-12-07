@@ -277,8 +277,8 @@ test('home kits are coherent: consumer Wi-Fi router + unmanaged switch (no UniFi
   if(uni){assert.ok(g.some(s=>/^In UniFi Network: set up /.test(s.title)),`${vendor}/${budget}: UniFi controller on the gateway`);
    assert.ok(g.findIndex(s=>/^In UniFi Network: set up /.test(s.title))<g.findIndex(s=>/^In UniFi Network: adopt /.test(s.title)),'controller before adoption');}
   else{assert.ok(!g.some(s=>/In UniFi Network/.test(s.title)),`${vendor}/${budget}: no UniFi steps without a UniFi gateway`);
-   for(const d of others)assert.ok(/unmanaged/.test(d.name)&&g.some(s=>s.device===d.id&&/nothing to configure/.test(s.title)),`${d.name} used unmanaged`);
-   assert.ok(!b.devices.some(d=>d.kind==='ap'),'the Wi-Fi router is the access point');}
+   for(const d of others.filter(x=>x.kind==='switch'))assert.ok(/unmanaged/.test(d.name)&&g.some(s=>s.device===d.id&&/nothing to configure/.test(s.title)),`${d.name} used unmanaged`);
+   assert.ok(!b.devices.some(d=>d.kind==='ap'&&g.some(s=>s.device===d.id&&/UniFi Network/.test(s.title))),'standalone AP, no controller');}
   assert.deepEqual(planNetwork({...defaultRequest('home'),vendor,budget}).checks.filter(c=>!c.ok).map(c=>c.label),[],`${vendor}/${budget}`);
  }
 });

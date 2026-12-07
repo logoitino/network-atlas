@@ -110,7 +110,12 @@ function App(){
 // v31: the "Guided exercises" tab is the full 36-exercise catalog; #guided stays as the classic uplink lab (deep link)
 const LABS=[['career','Career path'],['world','World'],['network','Network Builder'],['datacenter','Data Center'],['exercises','Guided exercises']] as const;
 type LabPage=(typeof LABS)[number][0]|'guided';
-function labPage():LabPage{const hash=location.hash.slice(1);return hash==='guided'||hash==='exercises'||hash==='datacenter'||hash==='world'||hash==='career'?hash:'network';}
+// v33 (B26): a first visit with no saved work opens the Career path (the beginner's front door); afterwards the app
+// reopens wherever the hash says, else the Network Builder
+const FIRST_KEY='network-atlas-visited';
+function labPage():LabPage{const hash=location.hash.slice(1);if(hash==='guided'||hash==='exercises'||hash==='datacenter'||hash==='world'||hash==='career'||hash==='network')return hash;
+ try{const first=!localStorage.getItem(FIRST_KEY)&&!localStorage.getItem('network-atlas-builder-v1');localStorage.setItem(FIRST_KEY,'1');if(first&&!hash)return 'career';}catch{/* private mode */}
+ return 'network';}
 function Workspace(){
  const [page,setPage]=useState<LabPage>(labPage);
  useEffect(()=>{const update=()=>setPage(labPage());addEventListener('hashchange',update);return()=>removeEventListener('hashchange',update);},[]);

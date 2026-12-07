@@ -22,8 +22,8 @@ with sync_playwright() as p:
  assert page.get_by_role('button',name='Show tools').evaluate('e => e===document.activeElement'),'focus returns to the panel toggle'
  assert page.locator('.builder-diagram').is_visible()
  L.click('Show tools');assert 'Carrier up' in page.locator('.inspect-result').inner_text(),'the inspector keeps its cable'
- # the same panel is reachable from the top menu (Tools ▸ Workflow dock)
- L.click('Hide tools');L.menu('Tools','Workflow dock');expect(dock).to_be_visible();L.click('Hide tools')
+ # the same panel is reachable from the top menu (Tools ▸ Workflow ▸ Workflow dock)
+ L.click('Hide tools');L.menu('Tools','Workflow','Workflow dock');expect(dock).to_be_visible();L.click('Hide tools')
  page.goto(URL+'#datacenter');expect(page.get_by_role('heading',name='Data Center')).to_be_visible();page.reload();expect(page.get_by_role('heading',name='Data Center')).to_be_visible()
  page.goto(URL+'#guided');page.wait_for_timeout(800)
  h=page.get_by_role('heading',name='Recover the uplink.');expect(h).to_be_visible();assert h.bounding_box()['y']<200,'guided lab starts above the fold'

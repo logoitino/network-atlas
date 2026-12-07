@@ -1,7 +1,8 @@
 import {useMemo,useRef,useState} from 'react';
 import type {Board} from '../board';
 import type {NetRuntime} from '../net/types';
-import {type BuildStep,type BuildPhase,type ApplyLog} from '../planner/guide';
+import {type BuildStep,type BuildPhase,type ApplyLog,phaseLabel,stepsDoneOnBoard,configurableByCli} from '../planner/guide';
+import {guideGlosses} from '../learn/glossary';
 import type {CliSession} from '../cli/ios';
 import {typeGuideStep,runRemainingSteps,pingReached} from './guideRunner';
 import {runLiveCli,consoleStartCli} from '../manage';
@@ -16,12 +17,18 @@ const VERIFY_FAIL=/timed out|unreachable|prohibited|filtered|General failure|tra
 type Out={lines:{line:string;output:string;error:boolean}[];ok:boolean;kind:'run'|'verify'};
 
 /** Step-by-step build guide: physical work first, then each device's config typed into its own console or shell, verified as you go. */
-export function BuildGuidePanel({board,rt,steps,title,onBoard,onOpenCli,onFocus,onClose}:{board:Board;rt:NetRuntime;steps:BuildStep[];title:string;onBoard:(b:Board,msg:string)=>void;onOpenCli:(device:string,shell:'console'|'host')=>void;onFocus:(device:string)=>void;onClose:()=>void}){
- const [done,setDone]=useState<Set<number>>(()=>{try{return new Set(JSON.parse(sessionStorage.getItem(GUIDE_KEY+':'+title)||'[]'));}catch{return new Set();}});
+export function BuildGuidePanel({board,rt,steps,title,onBoard,onOpenCli,onFocus,onClose,onRest}:{board:Board;rt:NetRuntime;steps:BuildStep[];title:string;onBoard:(b:Board,msg:string)=>void;onOpenCli:(device:string,shell:'console'|'host'|'app')=>void;onFocus:(device:string)=>void;onClose:()=>void;
+ /** after "Do the rest for me": how many steps it finished for the learner, of all steps (career scoring) */onRest?:(assisted:number,total:number,b:Board)=>void}){
+ // v33: the guide opens on the first real task — steps the loaded build already satisfies (rack, power, cabling) start ticked
+ const [done,setDone]=useState<Set<number>>(()=>{let saved:number[]=[];try{saved=JSON.parse(sessionStorage.getItem(GUIDE_KEY+':'+title)||'[]');}catch{/* private mode */}let seed=new Set<number>();try{seed=stepsDoneOnBoard(board,steps);}catch{/* no checks */}return new Set([...saved,...seed]);});
+ const glosses=useMemo(()=>{try{return guideGlosses(steps);}catch{return steps.map(()=>[]);}},[steps]),[extrasOpen,setExtrasOpen]=useState(false);
  const [open,setOpen]=useState<number>(()=>steps.findIndex((_,i)=>!done.has(i)));
  const [out,setOut]=useState<Record<number,Out>>({});
  const mark=(i:number,v:boolean)=>setDone(s=>{const n=new Set(s);if(v)n.add(i);else n.delete(i);try{sessionStorage.setItem(GUIDE_KEY+':'+title,JSON.stringify([...n]));}catch{/* private mode */}return n;});
- const phases=useMemo(()=>{const m=new Map<BuildPhase,number[]>();steps.forEach((s,i)=>{const a=m.get(s.phase)??[];a.push(i);m.set(s.phase,a);});return [...m.entries()];},[steps]);
+ const phases=useMemo(()=>{const m=new Map<BuildPhase,number[]>();steps.forEach((s,i)=>{if(s.extra)return;const a=m.get(s.phase)??[];a.push(i);m.set(s.phase,a);});return [...m.entries()];},[steps]);
+ const extras=useMemo(()=>steps.map((s,i)=>s.extra?i:-1).filter(i=>i>=0),[steps]);
+ // step text names devices by hostname, never by raw id
+ const named=(t:string)=>board.devices.reduce((a,d)=>d.id.length>6&&a.includes(d.id)?a.split(d.id).join(d.name):a,t);
  const name=(id?:string)=>board.devices.find(d=>d.id===id)?.name??id??'';
  const next=(i:number,d=done)=>steps.findIndex((_,k)=>k>i&&!d.has(k));
  const pct=Math.round(done.size/Math.max(1,steps.length)*100);
@@ -46,7 +53,9 @@ export function BuildGuidePanel({board,rt,steps,title,onBoard,onOpenCli,onFocus,
  }
  function doRest(){
   if(steps.every((_,i)=>done.has(i)))return;
+  const before=done.size;
   const r=runRemainingSteps(board,steps,done,rt,sessions.current);
+  onRest?.(Math.max(0,r.done.size-before),steps.length,r.board);
   setDone(r.done);try{sessionStorage.setItem(GUIDE_KEY+':'+title,JSON.stringify([...r.done]));}catch{/* private mode */}
   setOut(o=>{const n={...o};for(const [k,log] of Object.entries(r.logs)){const i=Number(k),pr=r.problems.find(p=>p.i===i);n[i]={kind:steps[i].phase==='verify'||steps[i].phase==='acceptance'?'verify':'run',ok:!pr,lines:[...log.map(l=>({line:l.line,output:l.output,error:l.error})),...(pr?[{line:'(not done)',output:pr.reason,error:true}]:[])]};}return n;});
   onBoard(r.board,r.problems.length?`Built the rest: ${r.problems.length} step${r.problems.length===1?'':'s'} need${r.problems.length===1?'s':''} attention — ${r.problems.slice(0,2).map(p=>`${steps[p.i].title}: ${p.reason}`).join('; ')}`:`Built the rest of the network: all ${steps.length} steps done and checked.`);
@@ -58,11 +67,12 @@ export function BuildGuidePanel({board,rt,steps,title,onBoard,onOpenCli,onFocus,
   <header><div><strong>Build guide</strong><small>{title}</small></div><span className="lg-spacer"/><button onClick={onClose} aria-label="Close build guide">×</button></header>
   <style>{'.bg-progress button.bg-rest,.bg-progress button.bg-rest:focus,.bg-progress button.bg-rest:active{background:#f3f8ff;color:#1d4fa8;border-color:#9cc0e8}.bg-progress button.bg-rest:hover:not([disabled]){background:#e1edff;color:#123c86;border-color:#6f9fdb}.bg-progress button.bg-rest:disabled{background:#eef2f5;color:#5d6d75;border-color:#cfd8dd;opacity:1}'}</style>
   <div className="bg-progress"><div className="sk-bar"><span style={{width:`${pct}%`}}/></div><span>{done.size}/{steps.length} steps</span><button className="bg-rest" onClick={doRest} disabled={done.size>=steps.length} title="Type every remaining step into its device for you (you can still read each one)">Do the rest for me</button></div>
-  <ol className="bg-phases">{phases.map(([ph,idx])=>{const pd=idx.filter(i=>done.has(i)).length;return <li key={ph} className={pd===idx.length?'done':''}>
-   <h5>{PHASE[ph]??ph} <small>{pd}/{idx.length}</small></h5>
-   <ul>{idx.map(i=>{const s=steps[i],o=open===i,res=out[i];const typed=Boolean(s.cli?.length&&s.device),isV=s.phase==='verify'||s.phase==='acceptance';return <li key={i} className={`bg-step${done.has(i)?' done':''}${o?' open':''}${res&&!res.ok?' err':''}`}>
-    <div className="bg-head"><input type="checkbox" aria-label={`Done: ${s.title}`} checked={done.has(i)} onChange={e=>mark(i,e.target.checked)}/><button className="bg-title" onClick={()=>{setOpen(o?-1:i);if(s.device)onFocus(s.device);}}>{s.title}</button>{s.device&&<span className="bg-dev">{name(s.device)}</span>}</div>
-    {o&&<div className="bg-body"><p>{s.why}</p>
+  <ol className="bg-phases">{[...phases.map(([ph,idx])=>[ph,idx,false] as const),...(extras.length?[['extras' as BuildPhase,extras,true] as const]:[])].map(([ph,idx,isExtra])=>{const pd=idx.filter(i=>done.has(i)).length;return <li key={ph} className={`${pd===idx.length?'done':''}${isExtra?' bg-extras':''}`}>
+   {isExtra?<h5><button type="button" className="bg-extras-toggle" aria-expanded={extrasOpen} onClick={()=>setExtrasOpen(o=>!o)}>{extrasOpen?'▾':'▸'} Pro install extras (optional)</button> <small>{pd}/{idx.length}</small></h5>:<h5>{(()=>{try{return phaseLabel(ph,board);}catch{return PHASE[ph]??ph;}})()} <small>{pd}/{idx.length}</small></h5>}
+   {(!isExtra||extrasOpen)&&<ul>{idx.map(i=>{const s=steps[i],o=open===i,res=out[i];const typed=Boolean(s.cli?.length&&s.device),isV=s.phase==='verify'||s.phase==='acceptance';return <li key={i} className={`bg-step${done.has(i)?' done':''}${o?' open':''}${res&&!res.ok?' err':''}`}>
+    <div className="bg-head"><input type="checkbox" aria-label={`Done: ${s.title}`} checked={done.has(i)} onChange={e=>mark(i,e.target.checked)}/><button className="bg-title" onClick={()=>{setOpen(o?-1:i);if(s.device)onFocus(s.device);}}>{named(s.title)}</button>{s.device&&<span className="bg-dev">{name(s.device)}</span>}</div>
+    {o&&<div className="bg-body"><p>{named(s.why)}</p>
+     {glosses[i]?.length>0&&<div className="bg-gloss" aria-label="New terms in this step">{glosses[i].map(g=><span key={g.term} className="gloss-chip" title={g.short}>{g.term}</span>)}</div>}
      {s.ui&&<ol className="bg-ui">{s.ui.map((u,k)=><li key={k}>{u}</li>)}</ol>}
      {s.cli&&s.cli.length>0&&<pre className="f-cli">{s.cli.join('\n')}</pre>}
      <div className="lg-actions">
@@ -70,12 +80,13 @@ export function BuildGuidePanel({board,rt,steps,title,onBoard,onOpenCli,onFocus,
       {s.apply&&<button className={typed?'':'primary'} onClick={()=>run(i)}>{s.ui?'Do it for me':'Apply'}</button>}
       {s.cli?.length?<button onClick={()=>navigator.clipboard?.writeText(s.cli!.join('\n'))}>Copy</button>:null}
       {s.device&&(typed||s.verify)&&<button onClick={()=>onOpenCli(s.device!,s.shell??'console')}>Open {s.shell==='host'?'Desktop':'CLI'}</button>}
+      {s.device&&!typed&&s.ui&&(()=>{const d=board.devices.find(x=>x.id===s.device);return d&&!configurableByCli(d)&&s.shell!=='host'?<button onClick={()=>onOpenCli(s.device!,'app')}>Open router app</button>:null;})()}
       {!isV&&s.verify&&s.device&&<button onClick={()=>verify(i)}>Verify: <code>{s.verify}</code></button>}
       {!typed&&!s.apply&&<button className="primary" onClick={()=>{mark(i,true);const n=next(i,new Set([...done,i]));if(n>=0)setOpen(n);}}>Mark done</button>}
      </div>
      {res&&<div className={`bg-out ${res.ok?'ok':'bad'}`} role="status"><strong>{res.kind==='verify'?(res.ok?'✓ Verified':'✕ Not working yet'):(res.ok?'✓ Applied':'✕ Some lines failed — fix them, then try again')}</strong>
       <pre>{res.lines.map(l=>`${l.error?'✕ ':''}${l.line}${l.output?`\n${l.output.trim().split('\n').slice(0,12).join('\n')}`:''}`).join('\n')}</pre></div>}
     </div>}
-   </li>;})}</ul></li>;})}</ol>
+   </li>;})}</ul>}</li>;})}</ol>
  </section>;
 }

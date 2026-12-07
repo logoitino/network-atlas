@@ -11,7 +11,7 @@ def snap(page):return page.evaluate('JSON.parse(localStorage.getItem("network-at
 with sync_playwright() as p:
  b=p.chromium.launch(executable_path=os.environ['CHROMIUM_EXECUTABLE'],args=['--no-sandbox','--use-angle=swiftshader','--enable-unsafe-swiftshader'])
  page=b.new_page(viewport={'width':1500,'height':900});errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
- page.set_default_timeout(15000);page.goto(URL);expect(page.locator('main.builder')).to_be_visible()
+ page.set_default_timeout(15000);page.goto(URL+'#network');expect(page.locator('main.builder')).to_be_visible()
  page.locator('.dtray-tile[aria-label^="Add "]').first.click()
  # optics tray: a stack port is refused with the reason, an empty SFP+ cage accepts the optic only after the clean step
  sfp=page.evaluate("[...document.querySelectorAll('[data-port]')].filter(e=>/SFP/.test(e.getAttribute('aria-label'))).map(e=>e.dataset.port)")[0]

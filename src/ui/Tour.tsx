@@ -1,5 +1,5 @@
 import {useEffect,useLayoutEffect,useState} from 'react';
-import {TOUR_STEPS} from '../learn/tour';
+import {TOUR_STEPS,TOUR_FOOTER} from '../learn/tour';
 
 /** Guided tour: spotlights each part of the app with a short explanation. Steps whose target isn't on screen are skipped. */
 export function Tour({onClose}:{onClose:()=>void}){
@@ -20,6 +20,7 @@ export function Tour({onClose}:{onClose:()=>void}){
    <div className="tour-step">Step {steps.slice(0,i+1).filter(s=>document.querySelector(s.target)).length} · {steps.length-i-1} to go</div>
    <strong>{step.title}</strong><p>{step.body}</p>
    {step.action&&<p className="fine">Try it: {step.action}</p>}
+   <p className="tour-foot fine">{TOUR_FOOTER} · ← → to step</p>
    <div className="tour-act"><button onClick={onClose}>Skip tour</button><span className="lg-spacer"/>{i>0&&<button onClick={()=>setI(i-1)}>Back</button>}<button className="primary" onClick={()=>i+1>=steps.length?onClose():setI(i+1)}>{i+1>=steps.length?'Finish':'Next'}</button></div>
   </div>
  </div>;

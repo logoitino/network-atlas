@@ -19,7 +19,7 @@ def run(page):
  errors,requests=[],[]
  page.on('pageerror',lambda e:errors.append(str(e)))
  page.on('request',lambda r:requests.append(r.url))
- page.goto(URL)
+ page.goto(URL+'#network')
  def button(name): return page.get_by_role('button',name=name,exact=True)
  def click(name):
   # v31: the tools panel starts closed and closes again on reload; hiding an already-hidden panel is a no-op
@@ -472,6 +472,10 @@ def deep_ports(page):
  dev_click(page,page.locator('[data-device="practice-access"] [role=button]').first)
  page.keyboard.press('f');page.wait_for_timeout(500)
  assert page.locator('[data-device="practice-access"] .fp-portno').count()>=56
+ # v33: faceplate micro-text renders only once it would be ≥ 8 px on screen — zoom in further to read the legends
+ for _ in range(6):
+  if page.locator('[data-device="practice-access"] .fp-legend').first.is_visible():break
+  click('Zoom in');page.wait_for_timeout(250)
  expect(page.locator('[data-device="practice-access"] .fp-legend').first).to_be_visible()
  page.screenshot(path=str(ART/'atlas-v18-zoom.png'))
  # hovering a port shows live telemetry
@@ -662,7 +666,7 @@ def anatomy_osi_export(page):
  sw=next(d for d in snap()['devices'] if d['kind']=='switch')
  bb=page.locator(f'[data-device="{sw['id']}"] [role=button]').first.bounding_box();page.mouse.click(bb['x']+6,bb['y']+bb['height']/2)
  an=page.get_by_label('Device anatomy');expect(an).to_be_visible()
- an.get_by_role('button',name='Beacon').click();assert next(d for d in snap()['devices'] if d['id']==sw['id']).get('hw',{}).get('beacon')
+ an.get_by_role('button',name='Beacon',exact=True).click();assert next(d for d in snap()['devices'] if d['id']==sw['id']).get('hw',{}).get('beacon')
  an.get_by_role('button',name='Enlarge').click();page.locator('.an-stage.big .an-hot').first.click();expect(page.locator('.an-big-detail')).to_be_visible()
  page.screenshot(path=str(ART/'atlas-v24-anatomy.png'));page.get_by_role('button',name='Close large view').click()
  # OSI lens for PC1 -> PC2 over ICMP shows all seven layers

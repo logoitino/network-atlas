@@ -1527,3 +1527,13 @@ main.builder :is(.next-step button.do-it,.lg-actions .primary,button.do-rest,.li
 .cord-carry-layer .cord-carry{fill:none;stroke:#1f2937;stroke-width:3;stroke-linecap:round}
 .cord-carry-layer .cord-carry.cord-console{stroke:#2563eb;stroke-width:2;stroke-dasharray:4 3}
 .cord-carry-layer .cord-carry-head{fill:#111827;stroke:#fff;stroke-width:1}
+ @media (max-width:600px){.menu-bar>.menu-burger{order:-1}}
+.tour-card .tour-foot{margin:4px 0 0;color:#5e6e76}
+.teach-toast .tt-details{margin:4px 0 0;font-size:12px}.teach-toast .tt-details>summary{cursor:pointer;color:#24363f;font-weight:600}
+.teach-toast .tt-details ul{margin:4px 0 0 16px;padding:0}
+.build-guide .bg-gloss{display:flex;flex-wrap:wrap;gap:4px;margin:4px 0 6px}
+.build-guide .gloss-chip{padding:1px 8px;border-radius:999px;background:#eef4ff;color:#1d4fa8;font-size:11px;font-weight:600;cursor:help}
+.build-guide .bg-extras-toggle{border:0;background:none;padding:0;font:inherit;color:inherit;cursor:pointer}
+/* B19: one selected-toggle token across Builder and Data Center toolbars */
+:root{--atlas-selected:#0b7a5a;--atlas-selected-ink:#fff}
+main.builder .dc-root button.on,main.builder .dc3-bar button.on,main.builder .dc-root button[aria-pressed=true],main.builder .dc3-bar button[aria-pressed=true]{background:var(--atlas-selected)!important;border-color:var(--atlas-selected)!important;color:var(--atlas-selected-ink)!important}

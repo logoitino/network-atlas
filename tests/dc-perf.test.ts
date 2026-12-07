@@ -36,3 +36,10 @@ test('400-position generator builds all 400 board racks (board limit MAX_RACKS =
  assert.equal(MAX_RACKS,400);assert.equal(board.racks.length,400);assert.ok(allSlots(readDc(dcSite(board,siteId))!).every(p=>p.slot.rackId));
  const t=performance.now();dcimTelemetry(board,siteId,{t:50000});assert.ok(performance.now()-t<200);
 });
+test('overhead pathways follow the rows: spine starts at the first row raceway, row raceways tee into it',async()=>{
+ const {layoutTrays}=await import('../src/dc/model.ts');const {board,siteId}=addDcSite(blank(),'DC',{rowsPerHall:4,racksPerRow:8});const h=readDc(dcSite(board,siteId))!.halls[0];
+ const sp=h.trays.find(t=>t.id.includes('spine'))!,ys=h.rows.map(r=>fibreY(r));
+ assert.ok(Math.abs(sp.path[0][1]-Math.min(...ys))<.01&&Math.abs(sp.path[1][1]-Math.max(...ys))<.01,'spine spans only the rows');assert.equal(sp.path[0][0],sp.path[1][0],'spine is a straight end-of-row run');
+ for(const r of h.rows){const t=h.trays.find(x=>x.id===`tray-fibre-${r.id}`)!;assert.equal(t.path[0][0],sp.path[0][0],'row raceway tees into the spine');assert.equal(t.path[0][1],t.path[1][1]);}
+ const before=JSON.stringify(h.trays);layoutTrays(h);assert.equal(JSON.stringify(h.trays),before,'idempotent');
+});

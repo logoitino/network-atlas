@@ -22,10 +22,10 @@ export function ssidsFor(req:PlanRequest,vlans:{id:number;name:string}[]):Ssid[]
 /** Put SSIDs on every AP / radio gateway and an admin account on web-UI / controller gateways (in place). */
 export function designWifi(b:Board,req:PlanRequest,vlans:{id:number;name:string}[]){
  if(!req.wifi)return;const ss=ssidsFor(req,vlans);
- // consumer home: HOME rides the router's Wi-Fi subnet (VLAN 2 on the router) when the design has one
- if(req.tier==='home'&&b.devices.some(d=>d.net?.ifaces?.Cu2?.sub?.['2']))for(const x of ss)if(x.name==='HOME')x.vlan=2;
+ // consumer home (unmanaged switch, untagged LAN): the standalone AP carries only the flat-LAN SSID; guests use the router's radio
+ const consumer=req.tier==='home'&&b.devices.some(d=>d.kind==='switch'&&/unmanaged/.test(d.name));
  for(const d of b.devices){if(/^(ISP|MPLS-PE)/.test(d.name))continue;
-  if(hasRadio(d))(d.net??={}).ssids=ss.map(x=>({...x}));
+  if(hasRadio(d))(d.net??={}).ssids=ss.filter(x=>!(consumer&&d.kind==='ap'&&x.vlan!==1)).map(x=>({...x}));
   const f=flavorOf(d);if((d.kind==='router'||d.kind==='firewall')&&!['ios','nxos','eos','junos','aruba','fortios','panos','ftd'].includes(f)){const n=(d.net??={});if(!(n.users??[]).length)n.users=[{...ADMIN}];}}
 }
 

@@ -8,7 +8,7 @@ exe=os.environ.get('CHROMIUM_EXECUTABLE','/usr/lib64/chromium-browser/chromium-b
 with sync_playwright() as p:
  b=p.chromium.launch(executable_path=exe if Path(exe).exists() else None,args=['--no-sandbox','--use-angle=swiftshader','--enable-unsafe-swiftshader'])
  pg=b.new_page(viewport={'width':1440,'height':950});errors=[];pg.on('pageerror',lambda e:errors.append(str(e)))
- pg.goto((ROOT/'network-atlas-uplink-pilot.html').as_uri());pg.locator('nav.menu-bar').wait_for()
+ pg.goto((ROOT/'network-atlas-uplink-pilot.html').as_uri()+'#network');pg.locator('nav.menu-bar').wait_for()
  prep={'connections':lambda:None,'auto-cable':lambda:pg.locator('.tray-cats [role="tab"][aria-label="Connections"]').click(),
   'select':lambda:pg.locator('section.device-tray .tray-strip .palette-tile').first.click(),
   'inspector':lambda:pg.locator('svg g.schematic-device').first.click()}

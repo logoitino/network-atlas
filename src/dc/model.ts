@@ -53,8 +53,11 @@ const slug=(s:string)=>s.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$
 export function readDc(site:Site|undefined):DcModel|undefined{
  const v=site?.dc as Partial<DcModel>|undefined;
  if(!v||v.version!==1||!Array.isArray(v.halls)||!v.electrical||!v.mechanical||!v.structuredCabling||!v.mmr)return;
+ // layouts saved before v33 had a full-depth spine across open floor: re-run the (idempotent) pathway layout once
+ if(!trayLaid.has(v)){trayLaid.add(v);for(const h of v.halls)if(Array.isArray(h.rows)&&Array.isArray(h.trays))layoutTrays(h);}
  return v as DcModel;
 }
+const trayLaid=new WeakSet<object>();
 export const writeDc=(site:Site,model:DcModel):Site=>({...site,dc:model as unknown as Record<string,unknown>});
 export const dcSite=(board:Board,siteId:string)=>board.sites?.find(s=>s.id===siteId);
 export function withDc(board:Board,siteId:string,fn:(m:DcModel,site:Site)=>DcModel|void):Board{
@@ -170,6 +173,7 @@ export function newDcSite(name:string,opts:NewDcOpts={}):{site:Site;racks:Rack[]
   }
   const spineX=r1(rx-1.2);
   hall.trays.push({id:`tray-fibre-spine-${hid}`,kind:'fibre-raceway',path:[[spineX,hy+.9],[spineX,r1(hy+hallD-.9)]],widthMm:600,fillPct:5,heightM:TRAY_HEIGHT_M});
+  layoutTrays(hall);
   // CRAH / cooling units along the north and south walls, sized N+1 for the hall design load
   const designKW=hall.rows.reduce((s,r)=>s+r.racks.reduce((t,x)=>t+x.kWDesign,0),0),airKW=coolingType==='dlc'?designKW*.25:coolingType==='immersion'?designKW*.05:designKW;
   const unit=airKW>1200?COOLING_UNITS['stulz-cybercool-200']:COOLING_UNITS['liebert-pex4-100'],n=Math.max(2,Math.ceil(airKW/unit.kW)+1),uw=unit.widthMm/1000;
@@ -212,7 +216,16 @@ export function nextRowSlot(hall:DcHall,depthM:number):{y:number;facing:'north'|
 }
 const freeLetters=(board:Board,m:DcModel)=>{const used=new Set([...board.racks.map(r=>r.row??'A'),...m.halls.flatMap(h=>h.rows.map(r=>r.name))]);return [...ROW_LETTERS].filter(l=>!used.has(l));};
 function rowTray(hall:DcHall,row:DcRow){const rw=rowRect(row),path:Pt[]=[[r2(row.x-.6),r2(fibreY(row))],[r2(row.x+rw.w+.6),r2(fibreY(row))]],t=hall.trays.find(x=>x.id===`tray-fibre-${row.id}`);
- if(t)t.path=path;else hall.trays.push({id:`tray-fibre-${row.id}`,kind:'fibre-raceway',path,widthMm:300,fillPct:5,heightM:TRAY_HEIGHT_M});}
+ if(t)t.path=path;else hall.trays.push({id:`tray-fibre-${row.id}`,kind:'fibre-raceway',path,widthMm:300,fillPct:5,heightM:TRAY_HEIGHT_M});layoutTrays(hall);}
+/** Overhead pathways follow the rows, as installed: each row's fibre raceway runs above the cabinet rears and tees into
+    the hall spine at the row end; the spine runs in the end-of-row cross aisle only between the first and last row raceways (trunks to the MMR /
+    next hall leave from there through the wall sleeve) — never across open floor beyond the rows. */
+export function layoutTrays(hall:DcHall){
+ const spine=hall.trays.find(t=>t.id===`tray-fibre-spine-${hall.id}`);if(!spine||!hall.rows.length)return;
+ const sx=spine.path[0][0],ys=hall.rows.map(r=>r2(fibreY(r)));
+ spine.path=[[sx,Math.min(...ys)],[sx,Math.max(...ys)]];
+ for(const row of hall.rows){const t=hall.trays.find(x=>x.id===`tray-fibre-${row.id}`);if(t&&t.path.length===2&&t.path[0][1]===t.path[1][1]){const y=t.path[0][1];t.path=[[sx,y],[t.path[1][0],y]];}}
+}
 /** Grow a hall to enclose its rows (+ hot aisle and wall clearance); south-wall CRAHs, the spine raceway and
     zones south of the hall move with the wall. Returns the growth in metres (depth, width). */
 function growHall(hall:DcHall):{dy:number;dx:number;oldBottom:number;oldRight:number}{
@@ -222,7 +235,7 @@ function growHall(hall:DcHall):{dy:number;dx:number;oldBottom:number;oldRight:nu
  hall.d=nd;hall.w=nw;
  if(dy>0){for(const u of hall.crah)if(u.y>hall.y+(hall.d-dy)/2)u.y=r1(u.y+dy);for(const p of hall.pdus)if(p.y>hall.y+(hall.d-dy)*.75)p.y=r1(p.y+dy);}
  if(dx>0){for(const p of hall.pdus)if(p.x>hall.x+(hall.w-dx)/2)p.x=r1(p.x+dx);for(const u of hall.crah)if(u.x>hall.x+(hall.w-dx)*.75)u.x=r1(u.x+dx);}
- const spine=hall.trays.find(t=>t.id===`tray-fibre-spine-${hall.id}`);if(spine)spine.path=[[spine.path[0][0],r1(hall.y+.9)],[spine.path[0][0],r1(hall.y+hall.d-.9)]];
+ layoutTrays(hall);
  return {dy,dx,oldBottom,oldRight};
 }
 /** After halls grew: push support zones / halls east and south, keep the site enclosing everything. */
