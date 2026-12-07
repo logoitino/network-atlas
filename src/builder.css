@@ -97,7 +97,7 @@
 
 .builder-diagram{display:block;flex:1;background:radial-gradient(circle at 38% 45%,#152c33,#0a161c);width:100%;min-height:clamp(260px,74dvh,780px);touch-action:none}
 .builder-diagram g[role=button]{cursor:move}
-.builder-diagram g[role=button]:hover rect{filter:brightness(1.14)}
+.builder-diagram g[role=button]:hover>.port-hit,.builder-diagram g[role=button]:hover>.port-ring{fill-opacity:.25} /* v32: no brightness filter on map hover */
 .linking-node{fill:#2a3320;stroke:#f5c85b;stroke-width:2.4}
 .flow-dot{fill:#fff1a8;pointer-events:none}
 .builder-diagram text{fill:#e4f6ee;font:12px system-ui;pointer-events:none}

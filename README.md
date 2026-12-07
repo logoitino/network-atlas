@@ -1,6 +1,15 @@
-# Network Atlas v31 · Pixel-perfect devices, real plugs in 2D/3D, better 3D movement & lighting, accurate labs, facility devices with setpoints
+# Network Atlas v32 · Fast, smooth interactions from home to data center: drags, motion, cable placement
 
 Offline TypeScript / React / Three.js networking practice. The Network Builder and Data Center share a locally saved lab; the separate Guided Exercises still teach uplink and VLAN fault repair. No real device, vendor OS, or production network is contacted.
+
+## v32 — what's new (performance & feel; no new devices or features)
+
+- **Drags that stay smooth on big boards:** dragging moves a lifted copy on its own layer and writes the board once on drop. This covers single drags, multi-select (light copies), undo/redo glides and tidy. Enterprise device drag went from 617 ms to 16.7 ms median with 0 long tasks. Hover is CSS-only, the CSS drop-shadow filters are gone, off-screen devices are culled, and a zoomed-out view shows outlines. Saves are throttled and flushed on release.
+- **Engine never blocks interaction:** one plug updates its link state in ~1 ms (`linkStateOf`). Positions don't invalidate topology. Doctor, advisor and build plan run in ≤10–25 ms idle slices (`runAnalysisIdle`) with partial results. Topology rebuilds only the components a change touches; a property test checks it matches a full rebuild. Full analysis runs ~90 ms on enterprise and ~78 ms on a 400-rack DC.
+- **Motion feel:** every animation is critically damped (no overshoot) on four tokens (press 80, hover 120, UI 180, settle 220 ms). Press and hover feedback is instant; cable re-route feedback appears in under one frame.
+- **2D cable placement:** cables route around every chassis body in clear channels, leave jacks straight, and bundle on lanes. Labels are placed with leader lines; device names are prioritised and fade when blocked. Power and console cords run on their own lanes. Every lab loads with 0 cables crossing a device. DC labs open in rack columns.
+- **3D:** parts are batched per device and rack, with LOD (far devices drawn as painted faces), render on demand, an AABB picking index, and shaders warmed up without relinks. GB300 pod rack draw calls went from 1,378 to 328. Bench cables leave ports straight, run in side lanes and on floor runs around gear, bundle, and rebuild incrementally. Swap bench poses and camera glides share the 2D springs.
+- **Data center:** floor pan and zoom use compositor transforms; heat map and particles draw on canvases; cabinet drag is ghost-only with a no-overshoot snap; telemetry and calc are cached. Smooth at 400 racks, and 400 positions now build 400 racks. The cabinet palette is always visible. 3D hall LOD; raceway drops aligned over cabinet rears.
 
 ## v31 — what's new (no new devices; perfecting the current ones)
 

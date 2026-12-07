@@ -1039,7 +1039,49 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
   for(let i=1;i<q.length-1;i++){const [x0,y0]=q[i-1],[x,y]=q[i],[x1,y1]=q[i+1],l1=Math.hypot(x-x0,y-y0),l2=Math.hypot(x1-x,y1-y),k=Math.max(0,Math.min(r,l1/2,l2/2));
    const ax=x-(x-x0)/(l1||1)*k,ay=y-(y-y0)/(l1||1)*k,bx=x+(x1-x)/(l2||1)*k,by=y+(y1-y)/(l2||1)*k;d+=` L${ax.toFixed(1)} ${ay.toFixed(1)} Q${x.toFixed(1)} ${y.toFixed(1)} ${bx.toFixed(1)} ${by.toFixed(1)}`;}
   const e=q[q.length-1];return d+` L${e[0].toFixed(1)} ${e[1].toFixed(1)}`;};
+ /** True chassis bodies (no label band) for clearance checks, bucketed like obsBands. */
+ const bodyObs=useMemo(()=>view!=='network'?[]:board.devices.map(d=>{const [cx,cy]=nodeCoords(d),ps=panelSpec(d);return {id:d.id,x0:cx-ps.w/2,x1:cx+ps.w/2,y0:cy-ps.h/2,y1:cy+ps.h/2};}),
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  [board.devices,view]);
+ const bodyBands=useMemo(()=>{const m=new Map<number,typeof bodyObs>();for(const o of bodyObs)for(let k=Math.floor(o.y0/120);k<=Math.floor(o.y1/120);k++)(m.get(k)??m.set(k,[]).get(k)!).push(o);return m;},[bodyObs]);
+ const routePts=useRef(new Map<string,[number,number][]>()).current;
+ /** Does the axis-aligned segment clear every chassis body (2-unit margin) except the listed ones? */
+ const segClear=(x0:number,y0:number,x1:number,y1:number,skip:string[])=>{const lx=Math.min(x0,x1)-2,hx=Math.max(x0,x1)+2,ly=Math.min(y0,y1)-2,hy=Math.max(y0,y1)+2;
+  for(let k=Math.floor(ly/120);k<=Math.floor(hy/120);k++)for(const o of bodyBands.get(k)??[]){if(skip.includes(o.id))continue;if(lx<o.x1&&hx>o.x0&&ly<o.y1&&hy>o.y0)return false;}return true;};
+ const pathLen=(p:[number,number][])=>{let l=0;for(let i=1;i<p.length;i++)l+=Math.abs(p[i][0]-p[i-1][0])+Math.abs(p[i][1]-p[i-1][1]);return l+p.length*30;};
+ const pathClear=(p:[number,number][],skipA:string[],skipB:string[])=>p.every((q,i)=>i===0||segClear(p[i-1][0],p[i-1][1],q[0],q[1],i===1?skipA:i===p.length-1?skipB:[]));
+ /** Shortest clear orthogonal path between two jacks (see cableRoute). */
+ function routeSearch(x1:number,y1:number,x2:number,y2:number,A:{top:number;bot:number},B:{top:number;bot:number},skipA:string[],skipB:string[],lo:number,lane:number):[number,number][]|undefined{
+  const cands:[number,number][][]=[];
+  // 1) shared channel
+  const ys=new Set<number>();const lo2=Math.min(A.top,B.top)-60,hi2=Math.max(A.bot,B.bot)+60;
+  ys.add((A.top<=B.top?(A.bot+B.top)/2:(B.bot+A.top)/2)+lo);ys.add(Math.max(A.bot,B.bot)+22+Math.abs(lo));ys.add(Math.min(A.top,B.top)-22-Math.abs(lo));
+  for(let k=Math.floor(lo2/120);k<=Math.floor(hi2/120);k++)for(const o of bodyBands.get(k)??[]){ys.add(o.y1+7+lane*2.5);ys.add(o.y0-7-lane*2.5);}
+  const yl=[...ys].sort((p,q)=>Math.abs(p-(y1+y2)/2)-Math.abs(q-(y1+y2)/2)).slice(0,40);
+  for(const h of yl){const p:[number,number][]=[[x1,y1],[x1,h],[x2,h],[x2,y2]];if(pathClear(p,skipA,skipB)){cands.push(p);if(cands.length>=3)break;}}
+  // 2) side lanes beside the column(s)
+  if(!cands.length){const hA=[A.bot+7+lane*2.5,A.top-7-lane*2.5],hB=[B.bot+7+lane*2.5,B.top-7-lane*2.5];
+   const xs=new Set<number>();const bandLo=Math.min(A.top,B.top)-10,bandHi=Math.max(A.bot,B.bot)+10;
+   for(let k=Math.floor(bandLo/120);k<=Math.floor(bandHi/120);k++)for(const o of bodyBands.get(k)??[]){xs.add(o.x0-12-lane*4);xs.add(o.x1+12+lane*4);}
+   const xl=[...xs].sort((p,q)=>Math.abs(p-(x1+x2)/2)-Math.abs(q-(x1+x2)/2)).slice(0,40);
+   outer:for(const xc of xl)for(const ha of hA)for(const hb of hB){const p:[number,number][]=[[x1,y1],[x1,ha],[xc,ha],[xc,hb],[x2,hb],[x2,y2]];if(pathClear(p,skipA,skipB)){cands.push(p);if(cands.length>=4)break outer;}}}
+  return cands.sort((p,q)=>pathLen(p)-pathLen(q))[0];
+ }
+ /** v32 orthogonal router: every chassis body (switches, sleds, 0U PDUs, power shelves, BBUs) is an obstacle.
+  Tries, shortest first: a shared channel (down/up out of the jack, across, into the far jack), then a side-lane
+  route (out of the jack into the gap above/below its own chassis, along that gap to a clear vertical lane beside
+  the column, along the lane, and in through the gap at the far device). Bundled cords take parallel lanes. */
  function cableRoute(c:Cable,x1:number,y1:number,x2:number,y2:number,i:number,offA?:{x:number;y:number},offB?:{x:number;y:number}):string{
+  const da=at(board,c.a.device),db=at(board,c.b.device);if(view!=='network'||!da||!db)return netRoute(x1,y1,x2,y2,i);
+  const A=routeBox(da,offA),B=routeBox(db,offB),ln=cableLanes.get(c.id)??{lane:i%3,n:3},lo=(ln.lane-(ln.n-1)/2)*5,lane=ln.lane%8;
+  const skipA=[da.id,...(da.stackOn?[da.stackOn]:[]),...board.devices.filter(v=>v.stackOn===da.id).map(v=>v.id)],skipB=[db.id,...(db.stackOn?[db.stackOn]:[]),...board.devices.filter(v=>v.stackOn===db.id).map(v=>v.id)];
+  if(offA||offB){/* live drag: cheap shape, the full search runs on drop */const yc=(A.top<=B.top?(A.bot+B.top)/2:(B.bot+A.top)/2)+lo;return roundPath([[x1,y1],[x1,yc],[x2,yc],[x2,y2]],10);}
+  const best=routeSearch(x1,y1,x2,y2,A,B,skipA,skipB,lo,lane);
+
+  if(!best){const legacy=legacyRoute(c,x1,y1,x2,y2,i);return legacy;}
+  routePts.set(c.id,best);return roundPath(best,12);
+ }
+ function legacyRoute(c:Cable,x1:number,y1:number,x2:number,y2:number,i:number,offA?:{x:number;y:number},offB?:{x:number;y:number}):string{
   const da=at(board,c.a.device),db=at(board,c.b.device);if(view!=='network'||!da||!db)return netRoute(x1,y1,x2,y2,i);
   const A=routeBox(da,offA),B=routeBox(db,offB),ln=cableLanes.get(c.id)??{lane:i%3,n:3},lo=(ln.lane-(ln.n-1)/2)*5,skip=[da.id,db.id,...(da.stackOn?[da.stackOn]:[]),...(db.stackOn?[db.stackOn]:[])];
   const upperIsA=A.top<=B.top,[xu,yu,U,xl,yl,Lw]=upperIsA?[x1,y1,A,x2,y2,B]:[x2,y2,B,x1,y1,A];
@@ -1057,21 +1099,16 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
   sides), and in under the target chassis to its inlet — instead of dropping straight down across the gear. */
  const svcLaneUse=useRef(new Map<string,number>()).current;
  function svcRoute(c:Cable,da:Device,db:Device,x1:number,y1:number,x2:number,y2:number):string|null{
-  const lo=Math.min(y1,y2),hi=Math.max(y1,y2);if(hi-lo<30)return null;
-  const span=obsIn(lo,hi).filter(o=>o.id!==da.id&&o.id!==db.id&&o.x1>Math.min(x1,x2)-60&&o.x0<Math.max(x1,x2)+60);
-  if(!span.length)return null;                                   /* nothing in between: the plain drape is fine */
-  // P = the PDU / console-server end, D = the device it feeds
-  const aIsP=isPdu(da)||da.kind==='power'||(!isPdu(db)&&db.kind!=='power'&&da.kind!=='server'&&da.kind!=='switch');
-  const [px,py,dx,dy]=aIsP?[x1,y1,x2,y2]:[x2,y2,x1,y1];
-  const left=Math.min(...span.map(o=>o.x0),dx),right=Math.max(...span.map(o=>o.x1),dx),mid=(left+right)/2;
-  const side=px>=mid?1:-1,key=`${Math.round(left/80)}:${Math.round(right/80)}:${side}:${c.media}`;
-  const lane=svcLaneUse.get(key)??0;svcLaneUse.set(key,lane+1);
-  const cx=side>0?Math.max(right,px)+10+(lane%8)*4:Math.min(left,px)-10-(lane%8)*4,ent=dy+6+(lane%4)*2;
-  const pts:[number,number][]=[[px,py],[cx,py],[cx,ent],[dx,ent],[dx,dy]];
-  return roundPath(aIsP?pts:pts.reverse(),6);
+  // service cords (power / console) use the same obstacle-aware search on their own lanes (offset from data lanes)
+  const A=routeBox(da),B=routeBox(db),key=`${c.media}:${Math.round(Math.min(x1,x2)/120)}:${Math.round(Math.max(y1,y2)/120)}`,lane=svcLaneUse.get(key)??0;svcLaneUse.set(key,lane+1);
+  const sk=(d:Device)=>[d.id,...(d.stackOn?[d.stackOn]:[]),...board.devices.filter(v=>v.stackOn===d.id).map(v=>v.id)];
+  if(segClear(x1,y1,x1,(y1+y2)/2,sk(da))&&segClear(x1,(y1+y2)/2,x2,(y1+y2)/2,[])&&segClear(x2,(y1+y2)/2,x2,y2,sk(db))&&Math.abs(y1-y2)>20)return roundPath([[x1,y1],[x1,(y1+y2)/2],[x2,(y1+y2)/2],[x2,y2]],6);
+  const p=routeSearch(x1,y1,x2,y2,A,B,sk(da),sk(db),(c.media==='power'?3:-3)+(lane%4)*1.5,(lane%6)+(c.media==='power'?2:4));
+  return p?roundPath(p,6):null;
  }
+
  /** Label anchor for a routed cable: the middle of its channel run. */
- function cableMid(c:Cable,x1:number,y1:number,x2:number,y2:number):[number,number]{const da=at(board,c.a.device),db=at(board,c.b.device);if(!da||!db)return [(x1+x2)/2,(y1+y2)/2];const A=routeBox(da),B=routeBox(db),ln=cableLanes.get(c.id)??{lane:0,n:1},lo=(ln.lane-(ln.n-1)/2)*5,[U,L]=A.top<=B.top?[A,B]:[B,A],gap=L.top-U.bot;return [(x1+x2)/2,gap>40?(U.bot+L.top)/2+lo:Math.max(A.bot,B.bot)+26+Math.abs(lo)+ln.lane*1.5];}
+ function cableMid(c:Cable,x1:number,y1:number,x2:number,y2:number):[number,number]{const rp=routePts.get(c.id);if(rp&&rp.length>=4&&rp[0][0]===x1&&rp[0][1]===y1){let bi=1,bl=-1;for(let k=1;k<rp.length;k++){const l=Math.abs(rp[k][0]-rp[k-1][0]);if(rp[k][1]===rp[k-1][1]&&l>bl){bl=l;bi=k;}}return [(rp[bi][0]+rp[bi-1][0])/2,rp[bi][1]];}const da=at(board,c.a.device),db=at(board,c.b.device);if(!da||!db)return [(x1+x2)/2,(y1+y2)/2];const A=routeBox(da),B=routeBox(db),ln=cableLanes.get(c.id)??{lane:0,n:1},lo=(ln.lane-(ln.n-1)/2)*5,[U,L]=A.top<=B.top?[A,B]:[B,A],gap=L.top-U.bot;return [(x1+x2)/2,gap>40?(U.bot+L.top)/2+lo:Math.max(A.bot,B.bot)+26+Math.abs(lo)+ln.lane*1.5];}
 
  const stackCandidates=d?board.devices.filter(x=>x.id!==d.id&&!chain.some(m=>m.id===x.id)):[];
  const benchStacks=board.devices.filter(x=>!x.rack&&(!x.stackOn||Boolean(at(board,x.stackOn)?.rack)));
@@ -1127,7 +1164,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
          <path d={route} style={(()=>{const k=cableColor(board,c,cableMode,cableMode==='speed'?portStatFn(board,at(board,c.a.device)!,c.a.port).speed/1000:undefined);return {stroke:down||verified?undefined:k.color,strokeDasharray:down?undefined:k.dash};})()} className={`cable-route cable-${cableLegend(c)}${down?' down-cable':verified?' verified-cable':''}${tool==='inspect'&&chosenCable===c.id?' cable-selected':''}${traceSet.has(c.id)?' trace-run':''}${walkCableId===c.id?' walk-cable':''}${[hoverDev,focusDevice?.id].some(id=>id&&(c.a.device===id||c.b.device===id))?' cable-related':''}`}/>
          {view==='network'&&c.type&&Math.min(mapSize.w/vw,mapSize.h/vh)>=.7&&(()=>{const m=cableMech(c.type),w=Math.max(1.6,m.diameterMm*.42),bw=w*(m.medium==='fibre'||m.medium==='aoc'?1.9:1.5),L=m.medium==='dac'?9:m.medium==='copper'?11:13,col=cableColor(board,c,cableMode,cableMode==='speed'?portStatFn(board,at(board,c.a.device)!,c.a.port).speed/1000:undefined).color;
           /* the cable leaves each seated connector through its strain-relief boot, straight out of the jack, before it curves away */
-          const chY=cableMid(c,x1,y1,x2,y2)[1];return <g className="cable-boots" pointerEvents="none">{[[x1,y1],[x2,y2]].map(([bx,by],k)=>{const L2=(chY<by?-1:1)*L;return <g key={k}><path d={`M${bx} ${by} L${bx} ${by+L2}`} stroke="#0b0e10" strokeOpacity=".55" strokeWidth={bw+1.2} strokeLinecap="round"/><path d={`M${bx} ${by} L${bx} ${by+L2}`} stroke={col} strokeWidth={bw} strokeLinecap="round"/>{(m.connector==='lc-duplex'||m.connector==='mpo')&&<path d={`M${bx-bw*.22} ${by+L2*.35} L${bx-bw*.22} ${by+L2} M${bx+bw*.22} ${by+L2*.35} L${bx+bw*.22} ${by+L2}`} stroke="#fff" strokeOpacity=".45" strokeWidth=".6"/>}</g>;})}</g>;})()}
+          const chY=cableMid(c,x1,y1,x2,y2)[1],rp=routePts.get(c.id);return <g className="cable-boots" pointerEvents="none">{[[x1,y1],[x2,y2]].map(([bx,by],k)=>{const nb=rp&&rp.length>=3?(k===0?rp[1]:rp[rp.length-2])[1]:chY;const L2=(nb<by?-1:1)*L;return <g key={k}><path d={`M${bx} ${by} L${bx} ${by+L2}`} stroke="#0b0e10" strokeOpacity=".55" strokeWidth={bw+1.2} strokeLinecap="round"/><path d={`M${bx} ${by} L${bx} ${by+L2}`} stroke={col} strokeWidth={bw} strokeLinecap="round"/>{(m.connector==='lc-duplex'||m.connector==='mpo')&&<path d={`M${bx-bw*.22} ${by+L2*.35} L${bx-bw*.22} ${by+L2} M${bx+bw*.22} ${by+L2*.35} L${bx+bw*.22} ${by+L2}`} stroke="#fff" strokeOpacity=".45" strokeWidth=".6"/>}</g>;})}</g>;})()}
          {load&&mbps>0&&<path d={route} className="traffic-load" style={{stroke:utilColor(lu),strokeWidth:2+Math.min(7,lu*7)}}><title>{`${fmtMbps(load.aToBMbps)} → · ← ${fmtMbps(load.bToAMbps)} of ${fmtMbps(load.capacityMbps)} (${Math.round(lu*100)}%)${load.dropsPps?` · drops ${Math.round(load.dropsPps)} pps`:''}`}</title></path>}
          {load&&mbps>0&&!reduceMotion&&Array.from({length:Math.max(1,Math.min(5,Math.ceil(lu*5)))},(_,k)=><circle key={'t'+k} r="3.2" className="traffic-dot" style={{fill:utilColor(lu)}}><animateMotion dur={`${Math.max(.6,2.2-lu*1.4)}s`} begin={`${k*.35}s`} repeatCount="indefinite" path={load.aToBMbps>=load.bToAMbps?route:route} keyPoints={load.aToBMbps>=load.bToAMbps?'0;1':'1;0'} keyTimes="0;1" calcMode="linear"/></circle>)}
          {verified&&!down&&!reduceMotion&&<circle r="4.5" className="flow-dot"><animateMotion dur="1.3s" repeatCount="indefinite" path={route}/></circle>}
@@ -1794,7 +1831,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
         // 0U PDU cords: out of the inlet to the side channel, along the channel, into the outlet (no loops across the rack face)
         const zr=view==='dc'&&(da.zeroU||db.zeroU)?(()=>{const [px,py,qx,qy]=da.zeroU?[x2,y2,x1,y1]:[x1,y1,x2,y2],lane=qx+(qx<px?9:-9);return `M${px} ${py} L${lane} ${py} L${lane} ${qy} L${qx} ${qy}`;})():null;
         const nr=view==='network'?svcRoute(c,da,db,x1,y1,x2,y2):null;
-        return <g key={c.id} data-service-cable={c.id} className={`service-cable service-${c.media}`}><title>{`${CABLE_TYPES[c.type!]?.label??c.type}: ${da.name} ${servicePort(da,c.a.port)?.label??c.a.port} ↔ ${db.name} ${servicePort(db,c.b.port)?.label??c.b.port}`}</title><path d={zr??nr??`M${x1} ${y1} C${x1} ${sag} ${x2} ${sag} ${x2} ${y2}`} fill="none" stroke={CABLE_STYLE[c.type!]?.color??'#64748b'} strokeWidth={c.media==='power'?1.8:1.2} strokeDasharray={c.media==='console'?'3 2':undefined} strokeLinecap="round" opacity={.9}/>{[[x1,y1,h1],[x2,y2,h2]].map(([px,py,h],k)=>h?<g key={k} className="cord-behind"><path d={`M${px} ${(py as number)-9} L${px} ${py}`} stroke={CABLE_STYLE[c.type!]?.color??'#64748b'} strokeWidth={c.media==='power'?1.8:1.2} strokeDasharray="1.6 1.4" opacity={.6}/><title>Plugged into the rear (behind the chassis)</title></g>:null)}</g>;})}
+        return <g key={c.id} data-service-cable={c.id} data-a={c.a.device} data-b={c.b.device} className={`service-cable service-${c.media}`}><title>{`${CABLE_TYPES[c.type!]?.label??c.type}: ${da.name} ${servicePort(da,c.a.port)?.label??c.a.port} ↔ ${db.name} ${servicePort(db,c.b.port)?.label??c.b.port}`}</title><path d={zr??nr??`M${x1} ${y1} C${x1} ${sag} ${x2} ${sag} ${x2} ${y2}`} fill="none" stroke={CABLE_STYLE[c.type!]?.color??'#64748b'} strokeWidth={c.media==='power'?1.8:1.2} strokeDasharray={c.media==='console'?'3 2':undefined} strokeLinecap="round" opacity={.9}/>{[[x1,y1,h1],[x2,y2,h2]].map(([px,py,h],k)=>h?<g key={k} className="cord-behind"><path d={`M${px} ${(py as number)-9} L${px} ${py}`} stroke={CABLE_STYLE[c.type!]?.color??'#64748b'} strokeWidth={c.media==='power'?1.8:1.2} strokeDasharray="1.6 1.4" opacity={.6}/><title>Plugged into the rear (behind the chassis)</title></g>:null)}</g>;})}
        {show2D&&lod>=2&&view==='network'&&board.cables.slice(0,60).map(c=>{const da=at(board,c.a.device),db=at(board,c.b.device);if(!da||!db||!ports(da).includes(c.a.port)||!ports(db).includes(c.b.port))return null;const [la,lb]=cableEndLabels(board,c);const fs=Math.max(2.4,7/kScale);
         return <g key={'el'+c.id} className="cable-end-labels" pointerEvents="none">{([[portCoords(da,c.a.port),la],[portCoords(db,c.b.port),lb]] as [[number,number],string][]).map(([[x,y],t],k)=><g key={k} transform={`translate(${x} ${y+fs*2.4})`}><rect x={-t.length*fs*.3-2} y={-fs*.9} width={t.length*fs*.6+4} height={fs*1.5} rx={fs*.3}/><text textAnchor="middle" y={fs*.25} style={{fontSize:`${fs.toFixed(2)}px`}}>{t}</text></g>)}</g>;})}
        {view==='dc'&&<g ref={dcTraceOverlay} className="dc-trace-overlay" pointerEvents="none"/>}

@@ -290,13 +290,13 @@
 .builder-diagram .fp-selected{stroke-width:2px}
 .workflow-stage .builder-diagram .dev-name{paint-order:stroke;stroke:#eef2f4;stroke-width:3px;stroke-linejoin:round}
 .builder-diagram .schematic-device{transition:filter var(--atlas-dur-ui) ease}
-.builder-diagram .schematic-device:hover{filter:drop-shadow(0 3px 5px rgba(20,40,50,.22))}
+.builder-diagram .schematic-device:hover .role-accent{stroke-opacity:1} /* v32: hover lift without a filter (filters re-rasterised whole faceplates) */
 /* v32: no drop-shadow filter while dragging (it re-rasterised big faceplates every frame); the drag layer draws a
    cheap pre-blurred shadow plate under the lifted gear instead (see .drag-shadow) */
 .builder-diagram .schematic-device.is-dragging{cursor:grabbing}
 .drag-shadow{fill:rgba(20,40,50,.2);stroke:rgba(20,40,50,.08);stroke-width:6;stroke-linejoin:round}
 .builder-diagram .schematic-device.is-multi .faceplate{outline:none}
-.builder-diagram .schematic-device.is-multi > [role=button]{filter:drop-shadow(0 0 0 #1677ff) drop-shadow(0 0 2px #1677ff)}
+.builder-diagram .schematic-device.is-multi > [role=button] .faceplate>rect:first-child,.builder-diagram .schematic-device.is-multi > [role=button] .far-face>rect{stroke:#1677ff;stroke-width:3;paint-order:stroke}
 .builder-diagram .diagram-port .port-ring{transition:stroke var(--atlas-dur-hover) ease,stroke-width var(--atlas-dur-hover) ease,fill var(--atlas-dur-hover) ease}
 @media (prefers-reduced-motion:reduce){.builder-diagram .schematic-device,.builder-diagram .cable-route,.builder-diagram .diagram-port .port-ring{transition:none}}
 /* the old floating-toolbox reserve no longer applies to the grid workspace */
@@ -745,7 +745,7 @@ kbd{display:inline-block;min-width:18px;padding:1px 5px;margin:0 2px;border:1px 
 .builder-diagram .role-accent{fill:none;stroke-width:2.5;opacity:.55;pointer-events:none}
 .builder-diagram .schematic-device:hover .role-accent,.builder-diagram .schematic-device:has([aria-pressed=true]) .role-accent{opacity:1;stroke-width:3.5}
 .builder-diagram .role-badge{pointer-events:auto}
-.builder-diagram .role-badge circle{stroke:#fff;stroke-width:1.6;filter:drop-shadow(0 1px 1.5px rgba(0,0,0,.3))}
+.builder-diagram .role-badge circle{stroke:#fff;stroke-width:1.6} /* v32: no per-badge filter */
 .builder-diagram .role-badge path{fill:none;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
 .cable-legend{position:absolute;z-index:5;left:60px;bottom:96px;max-width:min(560px,calc(100% - 420px));display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;padding:6px 26px 6px 8px;background:rgba(255,255,255,.95);border:1px solid #cfd9de;border-radius:10px;box-shadow:0 6px 16px rgba(15,30,38,.1);font-size:11px;color:#24363f}
 .cable-legend select{min-height:24px;padding:1px 5px;font-size:11px;border:1px solid #c8d3d8;border-radius:6px;background:#fff;color:#14232b}
@@ -1105,7 +1105,7 @@ button{transition:background-color var(--atlas-dur-hover),border-color var(--atl
 @keyframes dnd-blink{0%{opacity:1}100%{opacity:.25}}
 .builder-diagram .dnd-led-why{fill:#9f1239;font-weight:700;paint-order:stroke;stroke:#fff;stroke-width:3px}
 .builder-diagram .dnd-led-why.neg{fill:#92400e}
-.builder-diagram .schematic-device.dnd-settle{filter:drop-shadow(0 3px 4px rgba(15,23,42,.25))}
+.builder-diagram .schematic-device.dnd-settle{}
 .dnd-coach{position:absolute;z-index:9;bottom:14px;left:70px;width:min(400px,calc(100% - 90px));padding:11px 14px 10px;border-radius:12px;background:#fffbeb;border:1px solid #fcd34d;color:#422006;box-shadow:0 14px 32px rgba(15,23,42,.18);font-size:12.5px;line-height:1.45;pointer-events:none;animation:dnd-coach-in var(--atlas-dur-settle) var(--atlas-ease-out) both}
 .dnd-coach b{display:block;font-size:13px;margin-bottom:3px}
 .dnd-coach p{margin:0 0 7px}
@@ -1239,7 +1239,7 @@ svg.builder-diagram.is-panning{background:transparent!important}
 @media (prefers-reduced-motion:reduce){.builder-diagram .cable-route.trace-run{animation:none}.dnd-trace{animation:none}}
 /* (4) the docked build guide pushes the cable legend right instead of covering it */
 .full-canvas.has-guide-host .cable-legend,.lab-stage.has-guide-host .cable-legend{left:calc(64px + min(420px,100% - 120px) + 12px);max-width:min(560px,calc(100% - 530px))}
-.builder-diagram .schematic-device.route-target{filter:drop-shadow(0 0 6px #22c55e)}
+.builder-diagram .schematic-device.route-target .faceplate>rect:first-child{stroke:#22c55e;stroke-width:3;paint-order:stroke}
 .builder-diagram .schematic-device.route-target rect{stroke:#16a34a}
 /* v30 walkthrough */
 .dnd-walk{position:absolute;z-index:10;left:70px;bottom:14px;width:min(400px,calc(100% - 90px));padding:10px 12px;border-radius:12px;background:#fff;border:2px solid #2563eb;box-shadow:0 16px 36px rgba(15,23,42,.22);font-size:12.5px;color:#0f172a;will-change:transform;animation:atlas-panel-in var(--atlas-dur-settle) var(--atlas-spring-snappy,ease-out) both}
