@@ -92,7 +92,8 @@ import {hasFacilityPanel} from './dc/devicePower';
 import {ViewCube} from './motion/ViewCube';
 import {rigs} from './motion/camera';
 import {runAnalysisIdle} from './net/idle';
-import {runLiveCli,consoleStartCli} from './manage';
+import {runLiveCli,consoleStartCli,currentConfig} from './manage';
+import {saveStartup} from './cli/startup';
 import {BottomDock,ModeRibbon,EventLog,PduTable,ComplexPduDialog,DockConsole,CheckResults,classifyLog,type DockTab,type NetEvent,type ComplexSpec,type Scenario} from './ui/BottomDock';
 import {runChecks} from './planner/guide';
 import {ActivityPanel} from './ui/ActivityPanel';
@@ -434,6 +435,8 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  },[notice]);
  useEffect(()=>{const f=()=>openProcedures();window.addEventListener('atlas:open-procedures',f);return()=>window.removeEventListener('atlas:open-procedures',f);});
  const [activityAuthor,setActivityAuthor]=useState(false);
+ const rebaseExport=useRef(false);
+ useEffect(()=>{if(rebaseExport.current&&!layoutTw.current){rebaseExport.current=false;exportedBoard.current=board;}});
  const exportedBoard=useRef<Board|null>(null),[unsavedOpen,setUnsavedOpen]=useState(false);
  useEffect(()=>{setNoticeStale(false);setNoticeOpen(false);const tm=window.setTimeout(()=>setNoticeStale(true),8000);let t2=0;if(notice&&notice.length>72){setNoticeToast(notice);t2=window.setTimeout(()=>setNoticeToast(''),6000);}else setNoticeToast('');return()=>{window.clearTimeout(tm);window.clearTimeout(t2);};},[notice]);
  const [dcSide,setDcSide]=useState<'front'|'rear'>('front'),[wideDock,setWideDock]=useState(false);
@@ -736,10 +739,11 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
   const a=new Map<string,{x:number;y:number}>(),z=new Map<string,{x:number;y:number}>();
   for(const [id,to] of target){const f=start.get(id);if(f&&(f[0]!==to[0]||f[1]!==to[1])){a.set(id,{x:f[0],y:f[1]});z.set(id,{x:Math.round(to[0]),y:Math.round(to[1])});}}
   // a quiet (lab-load) tidy only announces itself when it really rearranged the board (mean move > 60 map units)
+  if(quiet)rebaseExport.current=true; /* the lab's own auto-tidy is part of loading it, not an unexported change */
   if(quiet){let tot=0;for(const [id,f] of a){const t=z.get(id)!;tot+=Math.hypot(t.x-f.x,t.y-f.y);}if(!a.size||tot/Math.max(1,target.size)<=60)message='';}
   const say=(m:string)=>{if(m)note(m);};
   if(motionReduced()||view!=='network'){apply(1);say(message);return;}
-  const tw=glideDom(a,z,420,()=>{apply(1);if(layoutTw.current===tw)say(message);});layoutTw.current=tw;
+  const tw=glideDom(a,z,420,()=>{apply(1);if(layoutTw.current===tw){say(message);layoutTw.current=null;}});layoutTw.current=tw;
  }
  const layoutTw=useRef<Tween|null>(null),camTw=useRef<Tween|null>(null);
  const camTween=useRef(0);
@@ -1058,7 +1062,11 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
   if(!wireStart.port||wireStart.device===id){if(wireStart.device!==id)setWireStart({device:id,port:''});}
   else if(wireEnd.device!==id)setWireEnd({device:id,port:''});
  }
- function replace(next:Board,message:string){setTeach(null); /* a teaching card about the old workspace never survives loading a new one */
+ /** A loaded lab / planner build / imported file / level is its designed, saved state: startup = running on every
+  configurable device, so the unsaved chip starts at 0 and only the learner's own edits count. */
+ function asSaved(b:Board):Board{let changed=false;const devices=b.devices.map(d=>{if(d.kind==='patch'||isHost(d)||noNetCfg(d))return d;let n=0;try{n=unsavedCount(d);}catch{return d;}if(!n)return d;
+   try{const cfg=currentConfig(d);changed=true;return {...d,net:saveStartup(d,{startup:cfg})};}catch{return d;}});return changed?{...b,devices}:b;}
+ function replace(next0:Board,message:string){const next=asSaved(next0);exportedBoard.current=next; /* a just-loaded lab / file matches its source: nothing to export yet */setTeach(null); /* a teaching card about the old workspace never survives loading a new one */
   // a new board ends everything tied to the old one: its build guide (callers that bring a guide set it right after) and the career overlay
   setGuide(null);if(careerOpen)setCareerOpen(false);
   update(next,message);setUndoBoard(board.devices.length||board.racks.length?board:null);undoAfter.current=next;undoKind.current='replace';
@@ -1439,7 +1447,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  function fireSpec(sp:ComplexSpec,edit?:number){const src=at(board,sp.src);if(!src)return;
   const dstDev=board.devices.find(v=>v.id===sp.dst||v.name.toLowerCase()===sp.dst.toLowerCase()),target=dstDev?targetIp(dstDev.id)||dstDev.name:sp.dst,dstId=dstDev?.id??sp.dst;
   let res:{events:SimEvent[];ok:boolean;output:string[]};let info:string|undefined;
-  if(sp.proto==='ICMP'){const r=rt.ping(board,src.id,target,{count:1,size:sp.size});res=r;if(!r.ok)info=r.events.find(e=>e.action==='drop')?.reason;}
+  if(sp.proto==='ICMP'){const r=rt.ping(board,src.id,target,{count:1,size:sp.size,ttl:sp.ttl});res=r;if(!r.ok)info=r.events.find(e=>e.action==='drop')?.reason;}
   else{const req=(rt as unknown as {request?:(b:Board,f:string,q:{app:string;target:string;port?:number})=>{events:SimEvent[];ok:boolean;output:string[];app?:{ok:boolean;summary:string}}}).request;
    if(!req){note('The application engine is not loaded.');return;}const r=req(board,src.id,{app:sp.proto.toLowerCase(),target,port:sp.port});res={events:r.events,ok:Boolean(r.app?.ok??r.ok),output:r.output};info=r.app?.summary;}
   if(edit!==undefined)setPdus(p=>p.filter(x=>x.id!==edit));

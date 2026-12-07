@@ -46,7 +46,7 @@ const pduOf=(p:Pkt):Pdu=>({ip:{src:p.src||'0.0.0.0',dst:p.dst,ttl:p.ttl,proto:p.
 const ipLines=(p:Pkt)=>p.proto==='tcp'?[...(p.label?[`Layer 7: ${p.label}`]:[]),`Layer 4: TCP Src Port ${p.sport} Dst Port ${p.dport}, ${p.tcp?.flags??''} seq ${p.tcp?.seq??0} ack ${p.tcp?.ack??0}`,`Layer 3: IP header Src ${p.src} Dest ${p.dst} TTL ${p.ttl}`]:p.proto==='udp'&&p.sport!==undefined?[`Layer 7: ${p.label??'UDP data'}`,`Layer 4: UDP Src Port ${p.sport} Dst Port ${p.dport}`,`Layer 3: IP header Src ${p.src} Dest ${p.dst} TTL ${p.ttl}`]:p.proto==='udp'?[`Layer 7: ${p.label??'UDP data'}`,`Layer 4: UDP`,`Layer 3: IP header Src ${p.src} Dest ${p.dst} TTL ${p.ttl}`]:[`Layer 3: IP header Src ${p.src} Dest ${p.dst} TTL ${p.ttl}, ICMP type ${p.type}${p.code?` code ${p.code}`:''}`];
 const icmpName=(p:Pkt)=>p.proto==='tcp'?`TCP ${p.tcp?.flags??''}${p.label?` ${p.label}`:''}`:p.proto==='udp'?(p.label??'UDP'):p.type===8?'ICMP echo request':p.type===0?'ICMP echo reply':p.type===11?'ICMP time exceeded':p.type===3?(p.code===0?'ICMP destination net unreachable':p.code===1?'ICMP destination host unreachable':p.code===3?'ICMP port unreachable':p.code===4?'ICMP fragmentation needed (DF set)':p.code===13?'ICMP destination unreachable — administratively prohibited (type 3 code 13)':`ICMP destination unreachable (code ${p.code})`):`ICMP type ${p.type}`;
 
-export type AppRequest={app:'dns'|'http'|'https'|'ssh'|'telnet'|'ntp'|'snmp'|'syslog'|'tftp'|'ftp';target:string;name?:string;user?:string;password?:string};
+export type AppRequest={app:'dns'|'http'|'https'|'ssh'|'telnet'|'ntp'|'snmp'|'syslog'|'tftp'|'ftp';target:string;name?:string;user?:string;password?:string;/** Complex PDU: client TTL, payload bytes per data segment, don't-fragment */ttl?:number;size?:number;df?:boolean};
 export type AppResult={ok:boolean;summary:string;details?:Record<string,string>;session?:{device:string;user:string}};
 export type FwSession={dev:string;proto:string;src:string;dst:string;sport?:number;dport?:number;ingress:string;t:number;fp:string;acl:string};
 export type VpnSa={name:string;peer:string;state:'up'|'down'|'connecting';reason?:string;ikeSpi?:string;inSpi?:string;outSpi?:string;natT?:boolean;overhead?:number;mtu?:number;pktsEnc:number;pktsDec:number;bytesEnc:number;bytesDec:number;upSince?:number};
@@ -393,7 +393,7 @@ export function createNetRuntime():NetRuntimeX{
  function hostAddress6(b:Board,id:string){const m=v6Of(ctxOf(b));const h=m.hosts.get(id);const v=(m.ifs.get(id)??[])[0];return {mode:h?.mode??'off',addrs:(v?.addrs??[]).map(a=>({...a})),...(h?.gateway?{gateway:h.gateway}:{}),...(h?.dns?{dns:h.dns}:{}),...(h?.ra?{ra:{router:h.ra.router,managed:h.ra.managed,other:h.ra.other,prefixes:h.ra.prefixes}}:{}),...(h?.dhcp?{dhcp:h.dhcp}:{})};}
  function ospfv3Neighbors(b:Board,id:string){return v6Of(ctxOf(b)).ospf.get(id)??[];}
  function ipv6Problems(b:Board,id?:string){const p=v6Of(ctxOf(b)).problems;return id?p.filter(x=>x.dev===id).map(x=>x.msg):p.map(x=>x.msg);}
- function ping(b:Board,from:string,target:string,opts:{count?:number;size?:number;source?:string;df?:boolean;vrf?:string}={}):SimResult{
+ function ping(b:Board,from:string,target:string,opts:{count?:number;size?:number;source?:string;df?:boolean;vrf?:string;ttl?:number}={}):SimResult{
   if(isV6(target))return ping6x(b,from,target,opts.count??(at(b,from)?.kind==='workstation'?4:5));
   clock+=1000;const d=at(b,from),rec=new Rec();
   if(!d)return {events:[],ok:false,output:['% Unknown device']};
@@ -408,7 +408,7 @@ export function createNetRuntime():NetRuntimeX{
   const rtts:number[]=[],replies:PingReply[]=[];let marks='',received=0,errors=0;
   for(let s=1;s<=count;s++){
    if(s>1){const gap=st==='ios'?300:1000;clock+=gap;rec.t=Math.max(rec.t,(s-1)*gap);}
-   const ev0=rec.events.length;let p=probe(c,rec,d,ip,initTtl(d),s,size,src,!!opts.df);
+   const ev0=rec.events.length;let p=probe(c,rec,d,ip,opts.ttl??initTtl(d),s,size,src,!!opts.df);
    // failover in progress (rt.fail): until the backup's timer fires (hold time, dead interval, heartbeat) it does not forward for the failed unit
    {const w=outages.find(o=>clock>=o.start&&clock<o.end);if(w&&p.kind!=='timeout'){const via=rec.events.slice(ev0).find(e=>w.backups.has(e.device));if(via){rec.emit({device:via.device,kind:'ICMP',summary:`echo ${s} lost: failover in progress`,layers:{in:[],out:[]},action:'drop',reason:`${w.why} — ${Math.ceil((w.end-clock)/1000)} s until takeover`});p={kind:'timeout',rtt:0,reason:w.why} as typeof p;}}}
    if(p.kind==='localDf'){replies.push({seq:s,from:'',type:'frag-needed'});marks+='M';if(st==='win')out.push('Packet needs to be fragmented but DF set.');else if(st==='linux')out.push(`ping: local error: message too long, mtu=${p.mtu}`);continue;}
@@ -528,6 +528,60 @@ export function createNetRuntime():NetRuntimeX{
   if(!d||!cb||!isSerialCable(cb.type))return {cable:'none',dce:false,encapsulation:d?.net?.ifaces?.[port]?.encapsulation??'hdlc',lineProtocol:false,reason:'no cable attached'};
   const dce=serialDce(cb);const st=serialState(b,cb,pe!.link);const mine=dce?.device===id&&dce.port===port;
   return {cable:cb.type==='serial-v35'?`V.35 ${mine?'DCE':'DTE'} cable`:`Smart Serial ${mine?'DCE':'DTE'}`,dce:mine,...(mine&&d.net?.ifaces?.[port]?.clockRate?{clockRate:d.net.ifaces[port].clockRate}:{}),encapsulation:d.net?.ifaces?.[port]?.encapsulation??'hdlc',lineProtocol:!st.reason&&pe!.link.up,...(st.reason?{reason:st.reason}:{})};}
+ /** `show track` */
+ function trackState(b:Board,id:string){const c=ctxOf(b);return [...(c.tracks?.get(id)??new Map())].map(([k,v])=>({id:k,...v}));}
+ // ---------------------------------------------------------------- AAA (RADIUS / TACACS+) and e-mail (SMTP / POP3)
+ const ipRetry=(c:Ctx,rec:Rec,src:Device,p:Pkt)=>{let o=sendIp(c,rec,src,p);for(let k=0;k<12&&o.status!=='delivered'&&/while ARP completes/.test(o.reason??'');k++){rec.t+=1;o=sendIp(c,rec,src,p);}return o;};
+ const srcIpFor=(c:Ctx,d:Device,dst:string)=>{const r=lookupRoute(c,d,dst);return (ifsOf(c,d).find(i=>i.name===r?.iface&&i.ip)??ifsOf(c,d).find(i=>i.ip&&i.up))?.ip??'';};
+ /** Login through the device's AAA method list (aaa new-model): RADIUS/TACACS+ servers are real services on server hosts —
+     reachability (routing, ACLs), the NAS entry (client IP + shared key) and the user database all decide. ERROR (no answer)
+     moves to the next server / method; a REJECT ends the attempt (IOS). Without aaa new-model: line / local login. */
+ function aaaLogin(b:Board,id:string,user:string,password:string,line:'vty'|'console'='vty'){clock+=1000;const d=at(b,id),rec=new Rec();const steps:string[]=[];
+  if(!d)return {ok:false,method:'none',steps:['% Unknown device'],events:[]};const c=ctxOf(b),n=d.net??{};
+  const local=()=>{const u=(n.users??[]).find(x=>x.name===user);return !!u&&(u.secret??(u as {password?:string}).password??'')===password;};
+  if(!n.aaa?.newModel){const ok=local();steps.push(`login local: ${ok?'accepted':'% Login invalid'}`);return {ok,method:'local',steps,events:rec.events};}
+  const listName=line==='vty'?(n.vtyAuthList??'default'):'default';const methods=n.aaa.login?.[listName]??n.aaa.login?.default??['local'];
+  for(const m of methods){
+   if(m==='none'){steps.push('method none: accepted');return {ok:true,method:'none',steps,events:rec.events};}
+   if(m==='local'){const ok=local();steps.push(`method local: ${ok?'accepted':'rejected (unknown user or wrong password)'}`);return {ok,method:'local',steps,events:rec.events};}
+   if(m==='enable'){const ok=!!n.enableSecret&&n.enableSecret===password;steps.push(`method enable: ${ok?'accepted':'rejected'}`);return {ok,method:'enable',steps,events:rec.events};}
+   if(m==='line'){const pw=line==='vty'?n.lines?.vty?.password:n.lines?.con?.password;const ok=!!pw&&pw===password;steps.push(`method line: ${ok?'accepted':'rejected'}`);return {ok,method:'line',steps,events:rec.events};}
+   const rad=m==='group radius',servers=(rad?n.aaa.radius:n.aaa.tacacs)??[];if(!servers.length){steps.push(`${m}: no servers configured`);continue;}
+   for(const sv of servers){const kind:PduKind=rad?'RADIUS':'TACACS';const src=srcIpFor(c,d,sv.ip);
+    const o=ipRetry(c,rec,d,{src,dst:sv.ip,ttl:255,proto:rad?'udp':'tcp',sport:rad?1645:11000,dport:rad?1812:49,type:0,code:0,size:120,seq:1,kind,label:rad?`RADIUS Access-Request user ${user}`:`TACACS+ START authentication user ${user}`} as Pkt);
+    if(o.status!=='delivered'||!o.dev){steps.push(`${rad?'RADIUS':'TACACS+'} ${sv.name} (${sv.ip}): no response — ${o.reason??'unreachable'}`);continue;}
+    const srv=o.dev,svc=srv.net?.services?.aaa;
+    if(!svc?.enabled||(rad&&svc.radius===false)||(!rad&&!svc.tacacs)){steps.push(`${sv.name} (${sv.ip}): no ${rad?'RADIUS':'TACACS+'} service — ${rad?'ICMP port unreachable':'TCP RST'}`);continue;}
+    const nas=svc.clients.find(x=>x.ip===src);if(!nas){steps.push(`${sv.name}: ${src} is not a configured client (NAS) — request silently discarded`);continue;}
+    if(nas.key!==sv.key){steps.push(`${sv.name}: shared key mismatch — ${rad?'bad Request Authenticator, discarded':'packet decryption failed'}`);continue;}
+    const u=svc.users.find(x=>x.name===user&&x.password===password);
+    const back=ipRetry(c,rec,srv,{src:sv.ip,dst:src,ttl:64,proto:rad?'udp':'tcp',sport:rad?1812:49,dport:rad?1645:11000,type:0,code:0,size:40,seq:1,kind,label:rad?(u?'RADIUS Access-Accept':'RADIUS Access-Reject'):(u?'TACACS+ REPLY PASS':'TACACS+ REPLY FAIL')} as Pkt);
+    if(back.status!=='delivered'){steps.push(`${sv.name}: reply lost — ${back.reason}`);continue;}
+    steps.push(`${rad?'RADIUS':'TACACS+'} ${sv.name}: ${u?'Access-Accept':'Access-Reject'}`);return {ok:!!u,method:m,server:sv.name,steps,events:rec.events};}
+   steps.push(`${m}: every server failed to answer — next method`);}
+  steps.push('% Authentication failed (no method left)');return {ok:false,method:'none',steps,events:rec.events};}
+ const mailboxes=new Map<string,{from:string;to:string;subject:string;body:string}[]>();
+ function mailSend(b:Board,from:string,msg:{to:string;subject:string;body:string}){clock+=1000;const d=at(b,from),rec=new Rec();const cfg=d?.net?.mail;
+  if(!d||!cfg)return {ok:false,summary:'Mail client not configured (address, SMTP server)',events:rec.events};const c=ctxOf(b);const ip=resolveIn(b,cfg.smtp);if(!ip)return {ok:false,summary:`Cannot resolve SMTP server ${cfg.smtp}`,events:rec.events};
+  const o=ipRetry(c,rec,d,{src:srcIpFor(c,d,ip),dst:ip,ttl:initTtl(d),proto:'tcp',sport:49200,dport:25,type:0,code:0,size:60,seq:1,kind:'SMTP',label:`SMTP MAIL FROM:<${cfg.address}> RCPT TO:<${msg.to}>`,tcp:{seq:1,ack:0,flags:'SYN',window:64240}} as Pkt);
+  if(o.status!=='delivered'||!o.dev)return {ok:false,summary:`SMTP: cannot connect to ${ip}:25 — ${o.reason??'unreachable'}`,events:rec.events};
+  const em=o.dev.net?.services?.email;if(!em?.smtp)return {ok:false,summary:`SMTP: ${ip} refused the connection (TCP RST, port 25 closed)`,events:rec.events};
+  const [rcpt,dom]=msg.to.toLowerCase().split('@');if(dom!==em.domain.toLowerCase()||!em.users.some(u=>u.name.toLowerCase()===rcpt))return {ok:false,summary:`550 5.1.1 <${msg.to}>: Recipient address rejected: user unknown`,events:rec.events};
+  const back=ipRetry(c,rec,o.dev,{src:ip,dst:o.pkt.src,ttl:64,proto:'tcp',sport:25,dport:49200,type:0,code:0,size:40,seq:1,kind:'SMTP',label:'SMTP 250 OK: queued',tcp:{seq:1,ack:2,flags:'SYN, ACK',window:65535}} as Pkt);
+  if(back.status!=='delivered')return {ok:false,summary:`SMTP: reply lost — ${back.reason}`,events:rec.events};
+  const k=o.dev.id+'|'+rcpt;mailboxes.set(k,[...(mailboxes.get(k)??[]),{from:cfg.address,to:msg.to,subject:msg.subject,body:msg.body}]);
+  return {ok:true,summary:`250 OK: message to ${msg.to} queued on ${o.dev.name}`,events:rec.events};}
+ function mailReceive(b:Board,id:string){clock+=1000;const d=at(b,id),rec=new Rec();const cfg=d?.net?.mail;
+  if(!d||!cfg)return {ok:false,summary:'Mail client not configured',messages:[],events:rec.events};const c=ctxOf(b);const ip=resolveIn(b,cfg.pop3);if(!ip)return {ok:false,summary:`Cannot resolve POP3 server ${cfg.pop3}`,messages:[],events:rec.events};
+  const o=ipRetry(c,rec,d,{src:srcIpFor(c,d,ip),dst:ip,ttl:initTtl(d),proto:'tcp',sport:49300,dport:110,type:0,code:0,size:60,seq:1,kind:'POP3',label:`POP3 USER ${cfg.user}`,tcp:{seq:1,ack:0,flags:'SYN',window:64240}} as Pkt);
+  if(o.status!=='delivered'||!o.dev)return {ok:false,summary:`POP3: cannot connect to ${ip}:110 — ${o.reason??'unreachable'}`,messages:[],events:rec.events};
+  const em=o.dev.net?.services?.email;if(!em?.pop3)return {ok:false,summary:`POP3: ${ip} refused the connection (port 110 closed)`,messages:[],events:rec.events};
+  const u=em.users.find(x=>x.name===cfg.user);if(!u||u.password!==cfg.password)return {ok:false,summary:'-ERR authentication failed',messages:[],events:rec.events};
+  const back=ipRetry(c,rec,o.dev,{src:ip,dst:o.pkt.src,ttl:64,proto:'tcp',sport:110,dport:49300,type:0,code:0,size:200,seq:1,kind:'POP3',label:'POP3 +OK',tcp:{seq:1,ack:2,flags:'ACK',window:65535}} as Pkt);
+  if(back.status!=='delivered')return {ok:false,summary:`POP3: reply lost — ${back.reason}`,messages:[],events:rec.events};
+  const k=o.dev.id+'|'+cfg.user.toLowerCase();const msgs=mailboxes.get(k)??[];mailboxes.delete(k);return {ok:true,summary:`+OK ${msgs.length} message${msgs.length===1?'':'s'}`,messages:msgs,events:rec.events};}
+ /** `show pppoe session` */
+ function pppoeSessions(b:Board,id:string){return ctxOf(b).pppoe?.get(id)??[];}
  function arp(b:Board,id:string):ArpEntry[]{const d=at(b,id);if(!d)return [];const c=ctxOf(b),out:ArpEntry[]=[];
   if(!isHostDev(d)&&!['fboss','junos'].includes(flavorOf(d)))for(const i of ifsOf(c,d))if(i.ip&&i.up&&i.kind!=='loop')out.push({ip:i.ip,mac:i.mac,iface:shortIf(i.name),age:0,type:'self'});
   for(const [ip] of [...(arps.get(d.id)??new Map())]){const e=arpGet(c,d,ip);if(e)out.push({ip,mac:e.mac,iface:shortIf(e.iface),age:Math.floor((clock-e.t)/60000),type:'dynamic'});}
@@ -563,7 +617,7 @@ export function createNetRuntime():NetRuntimeX{
   return {events:rec.events,ok:true,output:[]};}
  /* ---------------- L4–L7 application transactions ---------------- */
  type AppName='dns'|'http'|'https'|'ssh'|'telnet'|'ntp'|'snmp'|'syslog'|'tftp'|'ftp';
- type AppReq={app:AppName;target:string;name?:string;user?:string;password?:string};
+ type AppReq={app:AppName;target:string;name?:string;user?:string;password?:string;ttl?:number;size?:number;df?:boolean};
  type AppOut={ok:boolean;summary:string;details?:Record<string,string>;session?:{device:string;user:string}};
  const PORT:Record<AppName,[proto:'tcp'|'udp',port:number]>={dns:['udp',53],http:['tcp',80],https:['tcp',443],ssh:['tcp',22],telnet:['tcp',23],ntp:['udp',123],snmp:['udp',161],syslog:['udp',514],tftp:['udp',69],ftp:['tcp',21]};
  const svc=(d:Device)=>d.net?.services;
@@ -621,7 +675,7 @@ export function createNetRuntime():NetRuntimeX{
    const r=reply(`TFTP DATA block 1`,[['Opcode','3 (DATA)'],['Block','1']]);return done(r.status==='delivered'?{ok:true,summary:`TFTP: received ${req.name??'startup-config'} from ${dst}`}:{ok:false,summary:'TFTP data lost'});}
   // ---- TCP: three-way handshake, then the application exchange
   const isn=hash(from+dst+sport)>>>1,ssn=hash(dst+from+dport)>>>1;let cseq=isn,sseq=ssn;
-  const tx=(src:Device,from_:string,to:string,sp:number,dp:number,flags:string,lab?:string,l7?:{layer:string;fields:[string,string][]},len=0,mss?:number)=>{const p:Pkt={src:from_,dst:to,ttl:initTtl(src),proto:'tcp',sport:sp,dport:dp,tcp:{seq:src===d?cseq:sseq,ack:src===d?sseq:cseq,flags,window:src===d?64240:65535,...(mss?{mss}:{})},type:0,code:0,size:40+len,seq:1,kind:K,label:lab,l7};
+  const tx=(src:Device,from_:string,to:string,sp:number,dp:number,flags:string,lab?:string,l7?:{layer:string;fields:[string,string][]},len=0,mss?:number)=>{const cl=src===d,dlen=cl&&len>0&&req.size?req.size:len;const p:Pkt={src:from_,dst:to,ttl:cl&&req.ttl?req.ttl:initTtl(src),proto:'tcp',sport:sp,dport:dp,tcp:{seq:src===d?cseq:sseq,ack:src===d?sseq:cseq,flags,window:src===d?64240:65535,...(mss?{mss}:{})},type:0,code:0,size:40+dlen,seq:1,kind:K,label:lab,l7,...(cl&&req.df?{df:true}:{})};
    const o=src===d?xmit(src,p):sendR(src,p);if(src===d)cseq+=len||(flags.includes('SYN')||flags.includes('FIN')?1:0);else sseq+=len||(flags.includes('SYN')||flags.includes('FIN')?1:0);return o;};
   const syn=tx(d,'',dst,sport,dport,'SYN',undefined,undefined,0,1460);if(syn.status!=='delivered'||!syn.dev)return done({ok:false,summary:`${req.app.toUpperCase()} to ${dst}:${dport} failed: ${errText(syn)}`});
   // the server sees the (possibly NAT/hairpin-translated) source `me`; the client keeps sending from its own address, so every
@@ -659,7 +713,7 @@ export function createNetRuntime():NetRuntimeX{
   return done(okF?{ok:true,summary:`FTP: logged in to ${dst} as ${req.user??'anonymous'}`,session:{device:sv.id,user:req.user??'anonymous'}}:{ok:false,summary:'530 Login incorrect.'});
  }
  return {
-  ping,traceroute,dhcpRenew,arp,macTable,ipBrief,ospfNeighbors,ospfHellos,serialInfo,vtpStatus,snoopBindings,routes6,nd6:nd6Table,ipv6Brief,hostAddress6,ospfv3Neighbors,ipv6Problems,ripDatabase,eigrpNeighbors,eigrpTopology,
+  ping,traceroute,dhcpRenew,arp,macTable,ipBrief,ospfNeighbors,ospfHellos,pppoeSessions,aaaLogin,mailSend,mailReceive,trackState,serialInfo,vtpStatus,snoopBindings,routes6,nd6:nd6Table,ipv6Brief,hostAddress6,ospfv3Neighbors,ipv6Problems,ripDatabase,eigrpNeighbors,eigrpTopology,
   clearArp(id?:string){if(id)arps.delete(id);else arps.clear();},
   routes:(b,id)=>{ctxOf(b);return routesFor(b,id).map(r=>{const k=`${id}|${r.code}|${r.prefix}|${r.mask}|${r.nextHop??''}`;let t=routeSeen.get(k);if(t===undefined){t=clock;routeSeen.set(k,t);}return {...r,age:Math.floor((clock-t)/1000)};});},
   clearErrDisable:(id:string,port:string)=>clearErr(id,port),

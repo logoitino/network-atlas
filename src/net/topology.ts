@@ -73,11 +73,11 @@ export type Ep={dev:Device;port:string};
 export type Link={/** cassette-path evaluation (polarity, reach, loss) when the run crosses MPO cassettes */fiber?:FiberPathReport;id:string;cables:string[];a:Ep;b:Ep;up:boolean;reason:string;speed:number;stack:boolean;/** surviving share of line rate (CRC retransmits, collisions, throttling) */eff?:number;wifi?:{ssid:string;vlan:number};members?:{a:string;b:string;cable:string;aDev?:Device;bDev?:Device;speed?:number;eff?:number}[];channel?:number};
 export type MlagInfo={peer:string;domain:string;formed:boolean;primary:boolean;dualPrimary:boolean;peerLinkPorts:Set<string>;mlagPorts:Set<string>};
 export type Chan={dev:string;id:number;protocol:'LACP'|'PAgP'|'none';members:{port:string;state:'P'|'I'|'s'|'D'|'H';why?:string}[];layer:'L2'|'L3';up:boolean;peer?:string};
-export type L3If={key:string;dev:Device;name:string;kind:'nic'|'phys'|'sub'|'svi'|'loop'|'tun';port?:string;vlan?:number;ip?:string;mask?:string;mac:string;up:boolean;admin:boolean;speed:number;cost?:number;helper?:string[];method:'manual'|'DHCP'|'unset';vip?:boolean;/** VRF the interface belongs to (management = OOB mgmt0) — absent: global table */vrf?:string};
+export type L3If={/** PPP point-to-point peer address (Dialer / Virtual-Access) */pppPeer?:string;key:string;dev:Device;name:string;kind:'nic'|'phys'|'sub'|'svi'|'loop'|'tun';port?:string;vlan?:number;ip?:string;mask?:string;mac:string;up:boolean;admin:boolean;speed:number;cost?:number;helper?:string[];method:'manual'|'DHCP'|'unset';vip?:boolean;/** VRF the interface belongs to (management = OOB mgmt0) — absent: global table */vrf?:string};
 export type StpState={role:StpPortRole['role'];state:StpPortRole['state'];cost:number;reason?:string};
 export type Adj={me:L3If;nbr:L3If;area:number;state:'FULL'|'2WAY';role:'DR'|'BDR'|'DROTHER'|'-';myRole:'DR'|'BDR'|'DROTHER'|'-';dr:string;bdr:string;priority:number};
 export type Vtep={peer:Device;vni:number;vlan:number;remoteVlan:number;src:string;dst:string;mtu:number};
-export type Ctx={/** RIP database / neighbours and EIGRP neighbours / topology per router (DV engines) */rip?:import('./dv.ts').RipResult;eigrp?:Map<number,import('./dv.ts').EigrpResult>;/** merged incremental context: the independent component context that owns each device */partOf?:Map<string,Ctx>;/** routing-input signature (routers' configs, L3 interfaces, router-to-router L2 reachability); undefined = not incremental */l3sig?:string;/** cables of a run whose light goes nowhere (unpatched far position) → reason */deadRuns?:Map<string,string>;/** control-plane CPU per device (storms) */cpu?:Map<string,{pct:number;pps:number;reason:string}>;/** MLAG pair state per member switch */mlag?:Map<string,MlagInfo>;/** VXLAN: per VTEP, the remote VTEPs sharing a VNI over a reachable underlay */vteps?:Map<string,Vtep[]>;b:Board;links:Link[];peer:Map<string,{link:Link;peer:Ep}>;stackPorts:Map<string,string[]>;ifs:Map<string,L3If[]>;macOwners:Map<string,L3If[]>;
+export type Ctx={/** PPPoE sessions per client device */pppoe?:Map<string,{iface:string;dialer:string;state:'UP'|'PADI'|'AUTH-FAIL'|'DOWN';ip?:string;peer?:string;server?:string;reason?:string}[]>;/** object tracking: device → track id → state */tracks?:Map<string,Map<string,{up:boolean;what:string;detail:string}>>;/** RIP database / neighbours and EIGRP neighbours / topology per router (DV engines) */rip?:import('./dv.ts').RipResult;eigrp?:Map<number,import('./dv.ts').EigrpResult>;/** merged incremental context: the independent component context that owns each device */partOf?:Map<string,Ctx>;/** routing-input signature (routers' configs, L3 interfaces, router-to-router L2 reachability); undefined = not incremental */l3sig?:string;/** cables of a run whose light goes nowhere (unpatched far position) → reason */deadRuns?:Map<string,string>;/** control-plane CPU per device (storms) */cpu?:Map<string,{pct:number;pps:number;reason:string}>;/** MLAG pair state per member switch */mlag?:Map<string,MlagInfo>;/** VXLAN: per VTEP, the remote VTEPs sharing a VNI over a reachable underlay */vteps?:Map<string,Vtep[]>;b:Board;links:Link[];peer:Map<string,{link:Link;peer:Ep}>;stackPorts:Map<string,string[]>;ifs:Map<string,L3If[]>;macOwners:Map<string,L3If[]>;
  stp:Map<string,StpState>;stpRes:StpResult;vlans:number[];adj:Map<string,Adj[]>;rid:Map<string,string>;rib:Map<string,RouteEntry[]>;bgpUp:Map<string,string[]>;topo:string;sig:string;errDisabled:Set<string>;channels:Chan[];memberUp:Map<string,boolean>;bgpInfo:Map<string,{peer:string;remoteAs:number;state:'Established'|'Active'|'Idle';peerRouterId:string;pfxRcd:number;pfxSent:number}[]>;pvidMismatch:{dev:string;port:string;native:number;peer:string;peerPort:string;peerNative:number}[];poe:PoeGrant[];phys:PhysIssue[];ribOverflow:Map<string,{limit:number;dropped:RouteEntry[]}>;stpOverflow:Map<string,number[]>};
 
 /** Interface name as IOS/host CLIs print it; faceplate names with prose fall back to Cisco-style names. */
@@ -429,7 +429,7 @@ function buildIfs(b:Board,peer:Ctx['peer']){
   for(const [g,x] of Object.entries(sb??{})){if(!isIp(x.ip))continue;
    // routers only hear each other with the same protocol + version + authentication (VRRP also discards adverts with another interval)
    const xx=x as {proto?:string;version?:number;auth?:string;advert?:number;adv?:number;hello?:number};const proto=xx.proto??'hsrp',ver=proto==='hsrp'?(xx.version??1):3,auth=xx.auth??(proto==='hsrp'?'cisco':''),adv=proto==='vrrp'?(xx.adv??xx.advert??1):0;
-   const k=`${g}|${x.ip}|${netOf(i.ip,i.mask)}|${proto}|${ver}|${auth}|${adv}`;const arr=groups.get(k)??[];arr.push({i,prio:x.priority??100});groups.set(k,arr);}}
+   const k=`${g}|${x.ip}|${netOf(i.ip,i.mask)}|${proto}|${ver}|${auth}|${adv}`;const arr=groups.get(k)??[];const dec=(x.track??[]).filter(t=>TRACK_DOWN.has(`${i.dev.id}|${t.object}`)).reduce((s0,t)=>s0+(t.decrement??10),0);arr.push({i,prio:(x.priority??100)-dec});groups.set(k,arr);}}
  for(const [k,arr] of groups){const win=arr.sort((a,b)=>b.prio-a.prio||ip2n(b.i.ip!)-ip2n(a.i.ip!))[0];const [g,vip,,proto,ver]=k.split('|');const gn=Number(g);
   const vmac=proto==='vrrp'?'00:00:5e:00:01:'+gn.toString(16).padStart(2,'0').slice(-2):ver==='2'?'00:00:0c:9f:f'+(gn>>8&15).toString(16)+':'+(gn&255).toString(16).padStart(2,'0'):'00:00:0c:07:ac:'+gn.toString(16).padStart(2,'0').slice(-2);
   out.get(win.i.dev.id)!.push({...win.i,key:win.i.key+'#hsrp'+g+'.'+proto+ver,ip:vip,mac:vmac,vip:true,helper:undefined});}
@@ -608,6 +608,48 @@ export function serialState(b:Board,cb:import('../board.ts').Cable,l:Link):{reas
  if(encap[0]!==encap[1])return {carrier:true,encap,dce:dce.dev.id,clock,reason:`encapsulation mismatch: ${encap[0].toUpperCase()} on ${l.a.dev.name}, ${encap[1].toUpperCase()} on ${l.b.dev.name} — line protocol down`};
  if(encap[0]==='ppp'){const r1=pppAuth(l.a.dev,cfg(l.a),l.b.dev,cfg(l.b))??pppAuth(l.b.dev,cfg(l.b),l.a.dev,cfg(l.a));if(r1)return {carrier:true,encap,dce:dce.dev.id,clock,reason:`${r1} — line protocol down (LCP open, authentication failed)`};}
  void b;return {carrier:true,encap,dce:dce.dev.id,clock};}
+// ------------------------------------------------------------------ object tracking / IP SLA
+let TRACK_DOWN=new Set<string>();
+const standbyTracked=(d:Device)=>Object.values(d.net?.ifaces??{}).some(f=>Object.values(f.standby??{}).some(g=>g.track?.length))||Object.values(d.net?.svis??{}).some(f=>Object.values(f.standby??{}).some(g=>g.track?.length));
+/** IP SLA icmp-echo reachability: hop-by-hop over the routing tables (owner of the next hop on the connected subnet) */
+export function slaReach(c:Ctx,d:Device,target:string,source?:string):{ok:boolean;detail:string}{let cur=d;
+ for(let hop=0;hop<16;hop++){if((c.ifs.get(cur.id)??[]).some(i=>i.up&&i.ip===target))return {ok:true,detail:`echo reply from ${target} (${hop} hop${hop===1?'':'s'})`};
+  const r=lookupRoute(c,cur,target);if(!r)return {ok:false,detail:`${cur.name}: no route to ${target}`};
+  const nh=r.nextHop??target,eg=(c.ifs.get(cur.id)??[]).find(i=>i.name===r.iface&&i.up);if(!eg)return {ok:false,detail:`${cur.name}: exit interface ${r.iface} down`};
+  let nxt:Device|undefined;for(const [id,l] of c.ifs){const o=l.find(i=>i.up&&i.ip===nh&&eg.ip&&eg.mask&&sameNet(i.ip,eg.ip,eg.mask));if(o){nxt=c.b.devices.find(x=>x.id===id);break;}}
+  if(!nxt)return {ok:false,detail:`${cur.name}: next hop ${nh} does not answer ARP`};if(nxt.id===cur.id)return {ok:false,detail:'routing loop'};cur=nxt;}
+ void source;return {ok:false,detail:'TTL exceeded'};}
+export function trackStates(c:Ctx):Map<string,Map<string,{up:boolean;what:string;detail:string}>>{const out=new Map<string,Map<string,{up:boolean;what:string;detail:string}>>();
+ for(const d of c.b.devices){const tr=d.net?.track;if(!tr)continue;const m=new Map<string,{up:boolean;what:string;detail:string}>();out.set(d.id,m);
+  for(const [k,t] of Object.entries(tr)){if(t.type==='interface'){const i=(c.ifs.get(d.id)??[]).find(x=>[x.name,shortIf(x.name),x.port].includes(t.iface));const up=!!i?.up&&(t.what!=='ip-routing'||!!i.ip);m.set(k,{up,what:`interface ${t.iface} ${t.what}`,detail:i?(up?'Up':'Down'):'interface does not exist'});}
+   else if(t.type==='route'){const up=(c.rib.get(d.id)??[]).some(r=>r.prefix===t.prefix&&r.mask===t.mask);m.set(k,{up,what:`ip route ${t.prefix} ${t.mask} reachability`,detail:up?'route present':'no route'});}
+   else{const sla=d.net?.ipSla?.[String(t.sla)];if(!sla||!sla.scheduled){m.set(k,{up:false,what:`ip sla ${t.sla} ${t.what}`,detail:sla?'operation not scheduled (ip sla schedule … start-time now)':'IP SLA operation does not exist'});continue;}
+    const r=slaReach(c,d,sla.target,sla.source);m.set(k,{up:r.ok,what:`ip sla ${t.sla} ${t.what}`,detail:r.ok?`OK — ${r.detail}`:`Timeout — ${r.detail}`});}}}
+ return out;}
+// ------------------------------------------------------------------ PPPoE (client dialer ↔ BRAS)
+/* PADI is broadcast from the client's Ethernet port; the first device with a PPPoE server answers (PADO/PADR/PADS), LCP
+   authenticates (PAP/CHAP against the server's users) and IPCP hands out the next pool address. The Dialer interface takes
+   the address (/32) and the server a Virtual-Access interface with the gateway; packets then cross the same Ethernet. */
+function applyPppoe(c:Ctx){const clients=c.b.devices.filter(d=>d.net?.dialers&&deviceOnline(d));if(!clients.length)return;c.pppoe=new Map();
+ const used=new Map<string,number>();
+ for(const d of clients){const out:NonNullable<Ctx['pppoe']> extends Map<string,infer V>?V:never=[];c.pppoe.set(d.id,out);
+  for(const [k,dl] of Object.entries(d.net!.dialers!)){const name='Dialer'+k;const port=Object.entries(d.net?.ifaces??{}).find(([,f])=>f.pppoe?.client?.dialPool===dl.pool)?.[0];
+   if(!port){out.push({iface:'-',dialer:name,state:'DOWN',reason:`no Ethernet interface with pppoe-client dial-pool-number ${dl.pool}`});continue;}
+   const eth=(c.ifs.get(d.id)??[]).find(i=>i.port===port&&i.kind==='phys');if(!eth?.up){out.push({iface:ifName(d,port),dialer:name,state:'DOWN',reason:'Ethernet link down'});continue;}
+   const heard=deliver(c,null,null,eth,{src:eth.mac,dst:BCAST,kind:'PPPoE',summary:'PPPoE PADI',l3:[]});const srv=heard.find(i=>i.dev.net?.pppoeServer&&deviceOnline(i.dev));
+   if(!srv){out.push({iface:ifName(d,port),dialer:name,state:'PADI',reason:'PADI unanswered: no PPPoE access concentrator on this link'});continue;}
+   const ps=srv.dev.net!.pppoeServer!;
+   if(ps.auth){const users=ps.users??srv.dev.net?.users?.map(u=>({name:u.name,password:u.secret??''}))??[];
+    const cred=ps.auth==='chap'?{user:dl.ppp?.chapHostname??d.name,pass:dl.ppp?.chapPassword}:{user:dl.ppp?.papSent?.user,pass:dl.ppp?.papSent?.password};
+    if(!cred.user||!users.some(u=>u.name===cred.user&&u.password===cred.pass)){out.push({iface:ifName(d,port),dialer:name,state:'AUTH-FAIL',server:srv.dev.name,reason:`${ps.auth.toUpperCase()} authentication failed for ${cred.user??'(no username)'}`});continue;}}
+   const n=(used.get(srv.dev.id)??0);used.set(srv.dev.id,n+1);const ip=n2ip(ip2n(ps.pool.start)+n);if(ip2n(ip)>ip2n(ps.pool.end)){out.push({iface:ifName(d,port),dialer:name,state:'DOWN',server:srv.dev.name,reason:'IPCP: address pool exhausted'});continue;}
+   const dlIf:L3If={key:pk(d.id,name),dev:d,name,kind:'phys',port,ip:dl.ip==='negotiated'?ip:(isIp(dl.ip)?dl.ip:ip),mask:'255.255.255.255',mac:eth.mac,up:true,admin:true,speed:eth.speed,method:'manual',pppPeer:ps.gateway};
+   const list=c.ifs.get(d.id)!;list.unshift(dlIf);c.macOwners.set(eth.mac,[dlIf,...(c.macOwners.get(eth.mac)??[])]);
+   const vaName='Virtual-Access'+(n+1);const sl=c.ifs.get(srv.dev.id)!;if(!sl.some(i=>i.ip===ps.gateway&&i.port===srv.port)){const va:L3If={key:pk(srv.dev.id,vaName),dev:srv.dev,name:vaName,kind:'phys',port:srv.port,ip:ps.gateway,mask:netMaskOf(ps.pool.start,ps.pool.end),mac:srv.mac,up:true,admin:true,speed:srv.speed,method:'manual'};sl.unshift(va);c.macOwners.set(srv.mac,[va,...(c.macOwners.get(srv.mac)??[])]);}
+   out.push({iface:ifName(d,port),dialer:name,state:'UP',ip:dlIf.ip,peer:ps.gateway,server:srv.dev.name});}}}
+/** smallest subnet holding a pool range (for the access concentrator's Virtual-Access address) */
+const netMaskOf=(a:string,z:string)=>{let len=30;while(len>8&&netOf(a,lenMaskStr(len))!==netOf(z,lenMaskStr(len)))len--;return lenMaskStr(len-1);};
+const lenMaskStr=(len:number)=>n2ip(len<=0?0:(0xffffffff<<(32-len))>>>0);
 export class Rec{events:SimEvent[]=[];t=0;storm=false;flaps=0;stormEvents=0;
  emit(e:Omit<SimEvent,'seq'|'time'>){this.events.push({seq:this.events.length+1,time:Math.round(this.t*1000)/1000,...e});}}
 export type MacStore={lookup(d:Device,vlan:number,mac:string):string|undefined;learn(d:Device,vlan:number,mac:string,port:string):string|undefined;
@@ -864,7 +906,7 @@ type RouteHit={rip?:Ctx['rip'];eigrp?:Ctx['eigrp'];rid:Map<string,string>;adj:Ma
 const ROUTE_MEMO=new Map<string,RouteHit>();
 /** Incremental topology switch (property tests compare it against full rebuilds). */
 let INCR=true;export const setIncrementalTopology=(on:boolean)=>{INCR=on;};
-function routingKey(c:Ctx,RD:Device[],hears:Map<string,Set<string>>,cpu:Map<string,{pct:number}>):string{const f=scopePeek<RevFps>(c.b,'net:fps');const {devices:_d,cables:_c,racks:_r,sites:_s,serviceCables:_v,...rest}=c.b;const parts:string[]=[f?.restH??JSON.stringify(rest)];
+function routingKey(c:Ctx,RD:Device[],hears:Map<string,Set<string>>,cpu:Map<string,{pct:number}>):string{const f=scopePeek<RevFps>(c.b,'net:fps');hears=new Map([...hears,['track:',new Set(TRACK_DOWN)]]);const {devices:_d,cables:_c,racks:_r,sites:_s,serviceCables:_v,...rest}=c.b;const parts:string[]=[f?.restH??JSON.stringify(rest)];
  for(const d of RD){parts.push(f?.dev.get(d.id)??JSON.stringify({...d,x:0,y:0}));for(const i of c.ifs.get(d.id)??[])parts.push(`${i.key}|${i.name}|${i.kind}|${i.port}|${i.vlan}|${i.ip}|${i.mask}|${i.up}|${i.admin}|${i.speed}|${i.cost}|${i.vip}|${i.vrf}|${i.mac}|${i.method}`);parts.push('cpu'+(cpu.get(d.id)?.pct??''));}
  for(const [k,v] of hears)parts.push(k+'>'+[...v].sort().join(','));return parts.join('\n');}
 function buildRouting(c:Ctx){
@@ -934,12 +976,12 @@ function buildRouting(c:Ctx){
    // IOS: a next hop inside a subnet of one of our own interfaces is resolved only by that interface — if it is down the
    // static is withdrawn (never recursed through the default). Other next hops resolve recursively, order-independent.
    // routes via a tunnel interface (VTI / FortiOS phase1 interface / st0.0 / wg0): installed while the tunnel is up
-   for(const s of d.net?.routes??[]){if(!s.iface||!isIp(s.prefix)||!isIp(s.mask))continue;const ti=(c.ifs.get(d.id)??[]).find(i=>i.kind==='tun'&&i.name===s.iface);if(!ti?.up)continue;
+   for(const s of d.net?.routes??[]){if(!s.iface||!isIp(s.prefix)||!isIp(s.mask))continue;{const di=(c.ifs.get(d.id)??[]).find(i=>i.pppPeer&&i.name===s.iface);if(di){if(di.up)list.push({code:s.prefix==='0.0.0.0'&&s.mask==='0.0.0.0'?'S*':'S',prefix:netOf(s.prefix,s.mask),mask:s.mask,nextHop:di.pppPeer,iface:di.name,ad:s.ad??1,metric:0});continue;}}const ti=(c.ifs.get(d.id)??[]).find(i=>i.kind==='tun'&&i.name===s.iface);if(!ti?.up)continue;
     list.push({code:s.prefix==='0.0.0.0'&&s.mask==='0.0.0.0'?'S*':'S',prefix:netOf(s.prefix,s.mask),mask:s.mask,...(isIp(s.nextHop)&&s.nextHop!=='0.0.0.0'?{nextHop:s.nextHop}:{}),iface:ti.name,ad:s.ad??1,metric:0});}
    for(const w of wgOf(d)){const ti=(c.ifs.get(d.id)??[]).find(i=>i.kind==='tun'&&i.name===w.iface);if(!ti?.up)continue;
     for(const pp of w.peers){if(wgMatch(c.b,d,w,pp).reason)continue;for(const a of pp.allowedIps){const [pfx,l]=a.split('/');const n=Number(l??32);if(!isIp(pfx)||n<0||n>32)continue;const m=n===0?'0.0.0.0':n2ip((0xffffffff<<(32-n))>>>0);
      if(list.some(r=>r.code==='C'&&r.prefix===netOf(pfx,m)&&r.mask===m))continue;list.push({code:n===0?'S*':'S',prefix:netOf(pfx,m),mask:m,iface:w.iface,ad:1,metric:0});}}}
-   const todo=(d.net?.routes??[]).filter(s=>!s.iface&&isIp(s.prefix)&&isIp(s.mask)&&isIp(s.nextHop)&&!staticOnDownIf(c,d,s.nextHop));
+   const todo=(d.net?.routes??[]).filter(s=>!s.iface&&isIp(s.prefix)&&isIp(s.mask)&&isIp(s.nextHop)&&!staticOnDownIf(c,d,s.nextHop)&&!(s.track!==undefined&&TRACK_DOWN.has(`${d.id}|${s.track}`)));
    let added=true;const done=new Set<number>();
    while(added){added=false;todo.forEach((s,i)=>{if(done.has(i))return;const pfx=netOf(s.prefix,s.mask);const iface=viaIf(list.filter(r=>!(r.prefix===pfx&&r.mask===s.mask&&r.code!=='C')),s.nextHop);if(!iface)return;
     list.push({code:s.prefix==='0.0.0.0'&&s.mask==='0.0.0.0'?'S*':'S',prefix:pfx,mask:s.mask,nextHop:s.nextHop,iface,ad:s.ad??1,metric:0});done.add(i);added=true;});}}
@@ -1335,7 +1377,7 @@ function mergeCtx(b:Board,sig:string,ps:{cx:Ctx;devs:Device[]}[]):Ctx{
  const c:Ctx={deadRuns:merge(p=>p.deadRuns),mlag:byDev(p=>p.mlag),b,links,peer:merge(p=>p.peer),stackPorts:merge(p=>p.stackPorts),ifs,macOwners,stp:merge(p=>p.stp),
   stpRes:{rootBridge,ports:rows},vlans,adj:byDev(p=>p.adj),rid:byDev(p=>p.rid),rib:byDev(p=>p.rib),bgpUp:byDev(p=>p.bgpUp),topo:'',sig,errDisabled,channels:parts.flatMap(p=>p.channels),
   memberUp:merge(p=>p.memberUp),bgpInfo:byDev(p=>p.bgpInfo),pvidMismatch:parts.flatMap(p=>p.pvidMismatch),poe,phys:parts.flatMap(p=>p.phys),ribOverflow:byDev(p=>p.ribOverflow),stpOverflow:merge(p=>p.stpOverflow),
-  cpu:byDev(p=>p.cpu),vteps:new Map()};
+  cpu:byDev(p=>p.cpu),vteps:new Map(),tracks:merge(p=>p.tracks),pppoe:merge(p=>p.pppoe)};
  c.partOf=partOf;
  c.l3sig=parts.every(p=>p.l3sig!==undefined)?parts.map(p=>bigHash(p.l3sig!)).join(','):undefined;
  c.topo=links.map(l=>l.id+(l.up?'1':'0')).join()+'|'+JSON.stringify(b.devices.filter(d=>d.kind==='switch').map(d=>[d.id,d.vlan,d.portProfiles,d.net?.ifaces,d.net?.stp]))+'|'+rows.filter(p=>p.state!=='forwarding').map(p=>p.device+p.port+p.vlan).join();
@@ -1369,7 +1411,14 @@ for(const list of ifs.values())for(const i of list)if(i.mac)macOwners.set(i.mac,
  for(const m of c.pvidMismatch){for(const [dv,pt] of [[m.dev,m.port],[m.peer,m.peerPort]] as const){const d=at(b,dv);if(!d||(d.net?.stp as {mode?:string}|undefined)?.mode==='mst')continue;
    for(const v of [m.native,m.peerNative]){if(stpOff(d,v))continue;{const row=c.stpRes.ports.find(r=>r.device===dv&&r.port===pt&&r.vlan===v);if(row){row.state='blocking';row.role='alternate';}}c.stp.set(`${dv}|${pt}|${v}`,{role:'alternate',state:'blocking',cost:0,reason:`PVID inconsistent: native VLAN ${m.native} on one end, ${m.peerNative} on the other (%SPANTREE-2-BLOCK_PVID_LOCAL) — port blocked in VLAN ${v}`});}}}
  c.topo=links.map(l=>l.id+(l.up?'1':'0')).join()+'|'+JSON.stringify(b.devices.filter(d=>d.kind==='switch').map(d=>[d.id,d.vlan,d.portProfiles,d.net?.ifaces,d.net?.stp]))+'|'+s.res.ports.filter(p=>p.state!=='forwarding').map(p=>p.device+p.port+p.vlan).join();
- yield 'spanning tree';buildRouting(c);c.vteps=buildVteps(c);
+ yield 'spanning tree';applyPppoe(c);buildRouting(c);c.vteps=buildVteps(c);
+ // object tracking (interface / IP SLA / route): HSRP/VRRP `track … decrement` and `ip route … track` act on it — a second pass
+ // re-runs the gateway election and routing with the tracked objects that are down
+ {const tr=trackStates(c);c.tracks=tr;const down=new Set<string>();for(const [id,m] of tr)for(const [k,v] of m)if(!v.up)down.add(id+'|'+k);
+  if(down.size&&b.devices.some(d=>(d.net?.routes??[]).some(r=>r.track!==undefined)||standbyTracked(d))){TRACK_DOWN=down;try{
+   const ifs2=buildIfs(b,peer);c.ifs=ifs2;c.macOwners=new Map();for(const list of ifs2.values())for(const i of list)if(i.mac)c.macOwners.set(i.mac,[...(c.macOwners.get(i.mac)??[]),i]);
+   for(const l of links)if(l.wifi&&l.b.dev.kind!=='ap'){const t=gwIfFor(c,l.b.dev,l.wifi.vlan);if(t)t.up=true;}
+   c.adj=new Map();c.rid=new Map();c.rib=new Map();c.bgpUp=new Map();c.bgpInfo=new Map();c.ribOverflow=new Map();applyPppoe(c);buildRouting(c);c.vteps=buildVteps(c);}finally{TRACK_DOWN=new Set();}}}
  if(memo.size>24)memo.delete(memo.keys().next().value!); /* room for the per-site views the build planner inspects */
  if(!ISOLATED&&!NOMEMO)memo.set(sig,c);return c;
 }

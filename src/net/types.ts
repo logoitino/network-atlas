@@ -183,7 +183,7 @@ export type StpResult={rootBridge:Record<number,string>;ports:StpPortRole[]};
 
 /** Engine surface the CLI and UI depend on (implemented in src/net/engine.ts). */
 export interface NetRuntime{
- ping(board:Board,from:string,target:string,opts?:{count?:number;size?:number;source?:string;df?:boolean /*don't-fragment bit*/;/** ping vrf management */vrf?:string}):SimResult;
+ ping(board:Board,from:string,target:string,opts?:{count?:number;size?:number;source?:string;df?:boolean /*don't-fragment bit*/;/** ping vrf management */vrf?:string;/** initial TTL (Complex PDU); expiry → ICMP time exceeded from that hop */ttl?:number}):SimResult;
  traceroute(board:Board,from:string,target:string):SimResult;
  dhcpRenew(board:Board,device:string):{board:Board;result:SimResult};
  arp(board:Board,device:string):ArpEntry[];
@@ -211,6 +211,9 @@ export interface NetRuntime{
  vtpStatus?(board:Board,device:string):{mode:string;domain?:string;version:number;revision:number;vlans:Record<string,string>;updater?:string;problem?:string};
  pppoeSessions?(board:Board,device:string):{iface:string;dialer:string;state:'UP'|'PADI'|'AUTH-FAIL'|'DOWN';ip?:string;peer?:string;reason?:string}[];
  serialInfo?(board:Board,device:string,port:string):{cable:string;dce:boolean;clockRate?:number;encapsulation:string;lineProtocol:boolean;reason?:string};
+ aaaLogin?(board:Board,device:string,user:string,password:string,line?:'vty'|'console'):{ok:boolean;method:string;server?:string;steps:string[];events:SimEvent[]};
+ mailSend?(board:Board,from:string,msg:{to:string;subject:string;body:string}):{ok:boolean;summary:string;events:SimEvent[]};
+ mailReceive?(board:Board,device:string):{ok:boolean;summary:string;messages:{from:string;to:string;subject:string;body:string}[];events:SimEvent[]};
  ripDatabase?(board:Board,device:string):{routes:{prefix:string;metric:number;nextHop?:string;iface?:string;source:'connected'|'learned'|'redistributed'|'summary'}[];neighbors:{addr:string;iface:string;version:1|2}[]};
  eigrpNeighbors?(board:Board,device:string):{addr:string;iface:string;holdS:number;asn:number;srttMs:number;q:number;handle:number}[];
  eigrpTopology?(board:Board,device:string):{asn:number;entries:{prefix:string;fd:number;successors:{nextHop?:string;iface:string;metric:number;rd:number}[];feasible:{nextHop?:string;iface:string;metric:number;rd:number}[];state:'P'|'A';external?:boolean;summary?:boolean}[];problems:{iface:string;peer:string;reason:string}[]}[]; // shutdown clears port-security / BPDU-guard err-disable
