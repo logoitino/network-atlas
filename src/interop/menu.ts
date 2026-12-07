@@ -14,9 +14,10 @@ const ls=():Storage|undefined=>{try{return typeof localStorage==='undefined'?und
 /** Is the .pkt/.pka codec turned on? Off by default. */
 export const ptFilesEnabled=():boolean=>ls()?.getItem(PKT_KEY)==='1';
 /** The Settings switch. Turning it on shows the notice once; a person who declines leaves it off. */
-export function setPtFilesEnabled(on:boolean):boolean{
+export function setPtFilesEnabled(on:boolean,o:{confirm?:boolean}={}):boolean{
  const st=ls();if(!st)return false;
- if(on&&!st.getItem(PKT_SEEN)){if(typeof confirm==='function'&&!confirm(`Enable Packet Tracer file support (.pkt/.pka)\n\n${PT_NOTICE}`))return false;st.setItem(PKT_SEEN,'1');}
+ // `confirm:false` for a caller that shows the notice itself (the Settings dialog); it is still recorded as seen.
+ if(on&&!st.getItem(PKT_SEEN)){if(o.confirm!==false&&typeof confirm==='function'&&!confirm(`Enable Packet Tracer file support (.pkt/.pka)\n\n${PT_NOTICE}`))return false;st.setItem(PKT_SEEN,'1');}
  if(on)st.setItem(PKT_KEY,'1');else st.removeItem(PKT_KEY);return ptFilesEnabled();
 }
 /** What a Settings panel needs to render the switch. */

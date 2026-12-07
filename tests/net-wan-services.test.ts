@@ -121,11 +121,12 @@ test('static route out of an interface: serial (no next hop → the p2p peer), E
  assert.equal(createNetRuntime().routes(v,'r1').find(x=>x.prefix==='192.168.2.0')?.nextHop,'10.0.12.2');assert.ok(createNetRuntime().ping(v,'r1','192.168.2.1',{count:3}).ok);
  v.devices[0].disabled=['Cu1'];assert.ok(!createNetRuntime().routes(v,'r1').some(x=>x.prefix==='192.168.2.0'),'interface down → withdrawn');});
 
-test('MTU: the receiving interface drops oversize frames (giant, no ICMP) for Windows -f -l 1472 and IOS size 1500 df-bit alike; IOS size is the whole datagram',()=>{
- const b=blank();b.devices.push(R('r1',0,{ifaces:{Cu1:{ip:'10.0.12.1',mask:P},Cu2:{ip:'10.0.1.1',mask:M}}}),R('r2',1,{ifaces:{Cu1:{ip:'10.0.12.2',mask:P,mtu:1400}}}),{...make('switch',2),id:'sw',name:'SW'} as Device,PC('pc',3,'10.0.1.10','10.0.1.1'));
- b.devices[1].net!.routes=[{prefix:'10.0.1.0',mask:M,nextHop:'10.0.12.1'}];b.cables.push(cab('w','r1','Cu1','r2','Cu1'),cab('l','r1','Cu2','sw','Cu1'),cab('p','pc','Cu1','sw','Cu2'));
+test('MTU: a host receives up to its NIC MTU (oversize frames are giants, no ICMP) — the same for Windows -f -l 1472 and IOS size 1500 df-bit; IOS size is the whole datagram; routers fragment non-DF',()=>{
+ const b=blank();b.devices.push(R('r1',0,{ifaces:{Cu1:{ip:'10.0.12.1',mask:P},Cu2:{ip:'10.0.1.1',mask:M}}}),{...make('switch',2),id:'sw',name:'SW'} as Device,PC('pc',3,'10.0.1.10','10.0.1.1'),SRV('srv',4,'10.0.12.2','10.0.12.1',{mtu:1400} as never));
+ b.devices[3].net!.host!.mask=P;b.cables.push(cab('w','r1','Cu1','srv','Cu1'),cab('l','r1','Cu2','sw','Cu1'),cab('p','pc','Cu1','sw','Cu2'));
  const rt=createNetRuntime();rt.ping(b,'pc','10.0.12.2',{count:2});
- const win=rt.ping(b,'pc','10.0.12.2',{count:2,size:1472,df:true});assert.ok(!win.ok,'1500-byte packet into a 1400-byte MTU');assert.ok(win.events.some(e=>/giant/.test(e.summary)));
- const ios=rt.ping(b,'r1','10.0.12.2',{count:2,size:1500,df:true});assert.ok(!ios.ok);
- assert.ok(rt.ping(b,'r1','10.0.12.2',{count:2,size:1400,df:true}).ok,'IOS size 1400 = 1400-byte datagram fits');assert.ok(rt.ping(b,'pc','10.0.12.2',{count:2,size:1372,df:true}).ok,'Windows 1372 + 28 = 1400 fits');
- b.devices[0].net!.ifaces!.Cu1.mtu=1400;const fn=createNetRuntime().ping(b,'pc','10.0.12.2',{count:2,size:1472,df:true});assert.ok(fn.replies!.some(r=>r.type==='frag-needed'),'egress MTU on the router → ICMP frag-needed');});
+ const win=rt.ping(b,'pc','10.0.12.2',{count:2,size:1472,df:true});assert.ok(!win.ok,'1500-byte packet into a 1400-byte NIC');assert.ok(win.events.some(e=>/giant/.test(e.summary)));
+ const ios=rt.ping(b,'r1','10.0.12.2',{count:2,size:1500,df:true});assert.ok(!ios.ok,'IOS size 1500 df-bit fails the same way');
+ assert.ok(rt.ping(b,'r1','10.0.12.2',{count:2,size:1400,df:true}).ok,'IOS size 1400 = a 1400-byte datagram fits');assert.ok(rt.ping(b,'pc','10.0.12.2',{count:2,size:1372,df:true}).ok,'Windows 1372 + 28 = 1400 fits');
+ b.devices[0].net!.ifaces!.Cu1.mtu=1400;const r2=createNetRuntime();r2.ping(b,'pc','10.0.12.2',{count:1});const fn=r2.ping(b,'pc','10.0.12.2',{count:2,size:1472,df:true});assert.ok(fn.replies!.some(r=>r.type==='frag-needed'),'egress MTU on the router → ICMP frag-needed');
+ assert.ok(r2.ping(b,'pc','10.0.12.2',{count:2,size:1472}).ok,'without DF the router fragments to its 1400-byte egress MTU');});

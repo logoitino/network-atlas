@@ -358,7 +358,7 @@ export function createNetRuntime():NetRuntimeX{
    const f={src:eg.mac,dst:ar.mac,kind:pkt.kind,summary:`${icmpName(pkt)} ${pkt.src} → ${pkt.dst} TTL ${pkt.ttl}`,l3:ipLines(pkt),pdu:pduOf(pkt),size:pkt.df?pkt.size+28:Math.min(pkt.size+28,egMtu)};
    const nxt=deliver(c,macStore(c),rec,eg,f).find(i=>i.mac===ar.mac);
    if(!nxt)return {status:'dropped',pkt,dev:cur,reason:'frame lost in the Layer 2 path',hops};
-   {const im=ifMtu(nxt),len=f.size??pkt.size+28;if(len>im){rec.emit({device:nxt.dev.id,kind:pkt.kind,summary:`${len}-byte packet exceeds the MTU ${im} of ${nxt.name}: received as a giant and dropped`,layers:{in:ipLines(pkt),out:[]},headers:headers(pduOf(pkt)),action:'drop',reason:`MTU mismatch: ${len} bytes > ${im} on ${nxt.dev.name} ${nxt.name} (input giant — no ICMP is sent)`});
+   {const im=isHostDev(nxt.dev)?ifMtu(nxt):Math.min(limitsOf(nxt.dev).jumboMtu??9216,9216),len=f.size??pkt.size+28;if(len>im){ /* hosts receive up to their NIC MTU (MRU = MTU); routers accept up to the hardware maximum whatever `ip mtu` says (IOS-XE) — `mtu` limits what they send */rec.emit({device:nxt.dev.id,kind:pkt.kind,summary:`${len}-byte packet exceeds the MTU ${im} of ${nxt.name}: received as a giant and dropped`,layers:{in:ipLines(pkt),out:[]},headers:headers(pduOf(pkt)),action:'drop',reason:`MTU mismatch: ${len} bytes > ${im} on ${nxt.dev.name} ${nxt.name} (input giant — no ICMP is sent)`});
      return {status:'dropped',pkt,dev:nxt.dev,reason:`MTU mismatch: ${len}-byte packet dropped as a giant on ${nxt.dev.name} ${nxt.name} (MTU ${im})`,hops};}} /* ingress MTU: a frame larger than the receiving interface's MTU is an input error (giant), silently dropped */
    cur=nxt.dev;inIf=nxt;rec.t+=0.02;
   }

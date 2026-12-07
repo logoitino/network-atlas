@@ -19,7 +19,7 @@ export type ImportReport={
  source:{format:'packet-tracer-xml';version:string;activity:boolean};
  devices:{name:string;ptType:string;ptModel:string;model:string;match:ModelMatch;note?:string}[];
  ports:{device:string;from:string;to:string}[];
- config:{device:string;lines:number;applied:number;notSimulated:{line:string;reason:string}[]}[];
+ config:{device:string;lines:number;applied:number;/** platform boilerplate of a saved config this lab does not need */boilerplate?:number;notSimulated:{line:string;reason:string}[]}[];
  cables:{from:string;to:string;ptType:string;type?:string;status:'exact'|'replaced'|'dropped';note?:string}[];
  positions:{scale:number;clamped:number};
  /** Everything worth reading, one line each (devices substituted, lines not simulated, cables dropped, file parts ignored). */
@@ -33,6 +33,8 @@ const ERR=/^%|Invalid input|Unknown command|Incomplete command|Ambiguous command
 const BENIGN=/LICENSE-4|% Note: |% use 'write|% The key modulus|% Generating|%LINK|%LINEPROTO|%SYS-5|%OSPF-5|%EC-5|%BGP-5|%HSRP-5|%DUAL-5|%PLATFORM/;
 /** Lines of a saved IOS config that are banners of the file, not commands. */
 const SKIP=/^(!.*|end|Building configuration.*|Current configuration.*|version \S+|boot-start-marker|boot-end-marker|exit)$/;
+/** Platform boilerplate every saved IOS config carries: counted as "not needed here", never reported as a gap. */
+const BOILER=/^(no )?(service timestamps|service password-encryption|ip cef|ipv6 cef|license udi|license boot|memory-size|ip classless|ip domain-lookup|ip domain lookup|spanning-tree extend|crypto pki|certificate |quit$|line aux|scheduler|process cpu|archive$|platform |diagnostic |hw-module|voice-card|multilink|redundancy$|mode none|cts |call-home|banner |^\s)/i;
 
 /** Serial links need the NIM-2T (2 × smart-serial) in a C8300: installed on import when a PT serial link lands on it. */
 function ensureNim(d:Device){if(d.kind!=='router'||d.modelKey!=='c8300-2n2s-4t2x')return;const hw=(d.hw??={}) as {modules?:{slot:string;model:string;installed:boolean}[]};hw.modules??=[];if(!hw.modules.some(m=>m.model==='NIM-2T'&&m.installed))hw.modules.push({slot:'NIM1',model:'NIM-2T',installed:true});}
@@ -45,12 +47,14 @@ export function importPt(f:PtFile):{board:Board;report:ImportReport}{
  // ---- devices
  const idOf=new Map<string,string>(),ptOf=new Map<string,PtFile['devices'][number]>();
  // a device Packet Tracer draws but Network Atlas has no equivalent for: counted, not placed
- const SKIP=/^(Power Distribution Device|Remote Network|Multiuser|Wireless Cloud|Coaxial Splitter|TV|Thin Client)/i;
+ const SKIP_DEV=/^(Power Distribution Device|Remote Network|Multiuser|Wireless Cloud|Coaxial Splitter|TV|Thin Client)/i;
  for(const d of f.devices){
-  if(SKIP.test(d.type)||SKIP.test(d.model)||SKIP.test(d.name)){notes.push(`${d.name}: ${d.type} has no Network Atlas equivalent and was left out.`);continue;}
+  if(SKIP_DEV.test(d.type)||SKIP_DEV.test(d.model)||SKIP_DEV.test(d.name)){notes.push(`${d.name}: ${d.type} has no Network Atlas equivalent and was left out.`);continue;}
   const m=mapPtModel(d.type,d.model,d.atlasModel);
   let x=Math.round(d.x*PT_SCALE*100)/100,y=Math.round(d.y*PT_SCALE*100)/100;if(x<MIN_X||x>MAX_X||y<MIN_Y||y>MAX_Y){report.positions.clamped++;x=Math.min(MAX_X,Math.max(MIN_X,x));y=Math.min(MAX_Y,Math.max(MIN_Y,y));}
-  const host=d.host&&['workstation','server','phone'].includes(m.kind)?(d.host.dhcp||!d.host.ip?{host:{mode:'dhcp' as const}}:{host:{mode:'static' as const,ip:d.host.ip,mask:d.host.mask??'255.255.255.0',...(d.host.gateway?{gateway:d.host.gateway}:{}),...(d.host.dns?{dns:d.host.dns}:{})}}):undefined;
+  const isHost=['workstation','server','phone'].includes(m.kind);
+  const host=isHost?(d.host?.ip?{host:{mode:'static' as const,ip:d.host.ip,mask:d.host.mask??'255.255.255.0',...(d.host.gateway?{gateway:d.host.gateway}:{}),...(d.host.dns?{dns:d.host.dns}:{})}}:{host:{mode:'dhcp' as const}}):undefined;
+  if(isHost&&!d.host?.ip&&!d.host?.dhcp)notes.push(`${d.name}: no address was saved in the file — set up as a DHCP client.`);
   const id=k.add(m.kind,d.name,x,y,{...(m.reference?{reference:m.reference}:m.modelKey?{modelKey:m.modelKey}:{}),...(host?{net:host}:{})});
   const dv=k.d(id);dv.x=x;dv.y=y; // keep scaled PT coordinates exactly (round-trip)
   idOf.set(d.name,id);if(d.ref)idOf.set(d.ref,id);ptOf.set(id,d);
@@ -89,7 +93,7 @@ export function importPt(f:PtFile):{board:Board;report:ImportReport}{
   const cfg=(pt.running.length?pt.running:pt.startup).filter(l=>l.trim()&&!SKIP.test(l.trim()));
   if(!cfg.length)continue;
   if(!m.cli){report.config.push({device:d.name,lines:cfg.length,applied:0,notSimulated:[{line:`(${cfg.length} lines)`,reason:`${m.label} is not configured through an IOS CLI — set it up in its own UI.`}]});notes.push(`${d.name}: configuration (${cfg.length} lines) not replayed — ${m.label} has no IOS CLI.`);continue;}
-  const r=replay(board,d,cfg,portMap.get(d.id)??new Map());board=r.board;report.config.push({device:d.name,lines:cfg.length,applied:r.applied,notSimulated:r.bad});
+  const r=replay(board,d,cfg,renameMap(d,cfg,portMap.get(d.id)??new Map()));board=r.board;report.config.push({device:d.name,lines:cfg.length,applied:r.applied,...(r.skipped?{boilerplate:r.skipped}:{}),notSimulated:r.bad});
   for(const x of r.bad.slice(0,12))notes.push(`${d.name}: "${x.line.trim()}" — ${x.reason}`);if(r.bad.length>12)notes.push(`${d.name}: … ${r.bad.length-12} more lines not simulated.`);
  }
  // a fresh import is a saved state: running = startup on every network device (configs were written with `write memory`)
@@ -102,10 +106,20 @@ export function importPt(f:PtFile):{board:Board;report:ImportReport}{
  return {board,report};
 }
 
+/** Every interface name the config mentions, mapped onto a port of the substitute model (links win, then the model's
+    own numbering rule), so `interface GigabitEthernet0/1` on a 2911 lands on the C8300's second port. */
+function renameMap(d:Device,cfg:string[],pm:Map<string,string>):Map<string,string>{
+ const out=new Map(pm),taken=new Set(pm.values());
+ for(const l of cfg){const m=l.match(/^\s*interface\s+([A-Za-z][\w./-]*)\s*$/i);if(!m||out.has(m[1])||/^(Vlan|Loopback|Port-channel|Tunnel|Dialer|BVI)/i.test(m[1]))continue;
+  const p=portForPt(d,m[1])??ports(d).find(q=>q!=='Mgmt0'&&!taken.has(q)&&/^Fo/.test(q));// an uplink the substitute names differently (2960 Gi0/1 → a 10G uplink)
+  if(p&&!taken.has(p)){out.set(m[1],p);taken.add(p);}}
+ return out;
+}
+
 /** Replay saved-config lines at the device console; sub-mode lines keep their indentation, global lines return to
     (config) first. Interface names are rewritten onto the ports the links were placed on. */
-function replay(b0:Board,d0:Device,cfg:string[],pm:Map<string,string>):{board:Board;applied:number;bad:{line:string;reason:string}[]}{
- let b=b0,ss=consoleStartCli(d0);const bad:{line:string;reason:string}[]=[];let applied=0;let enableSecret:string|undefined;let blocked:{line:string;reason:string}|undefined;
+function replay(b0:Board,d0:Device,cfg:string[],pm:Map<string,string>):{board:Board;applied:number;skipped:number;bad:{line:string;reason:string}[]}{
+ let b=b0,ss=consoleStartCli(d0);const bad:{line:string;reason:string}[]=[];let applied=0,skipped=0;let enableSecret:string|undefined;let blocked:{line:string;reason:string}|undefined;
  const send=(l:string)=>{const r=runLiveCli(b,d0.id,ss,l);b=r.board;ss=r.session;return r.output;};
  const dev=()=>b.devices.find(x=>x.id===d0.id)!;
  if(needsSetup(dev()))send('no');
@@ -121,9 +135,10 @@ function replay(b0:Board,d0:Device,cfg:string[],pm:Map<string,string>):{board:Bo
   if(/^\s/.test(line)&&blocked){bad.push({line:raw,reason:`inside "${blocked.line.trim()}" — ${blocked.reason}`});continue;}
   if(!/^\s/.test(line))blocked=undefined;
   const out=send(line);const m=line.match(/^enable secret (?:\d+ )?(\S+)$/);if(m)enableSecret=m[1];
+  if(ERR.test(out)&&!BENIGN.test(out)&&BOILER.test(line.trim())){skipped++;continue;}
   if(ERR.test(out)&&!BENIGN.test(out)){const why=notSimulatedMessage(line)?.replace(/^% /,'')??(out.split('\n').map(s=>s.trim()).find(s=>/^%/.test(s)&&!/Invalid input detected/.test(s))?.replace(/^% /,'')??'not supported by the simulated CLI');bad.push({line:raw,reason:why});if(!/^\s/.test(line))blocked={line:raw,reason:why};}
   else applied++;
  }
  send('end');const w=send('write memory');if(/Password:/.test(w)&&enableSecret)send(enableSecret);
- return {board:b,applied,bad};
+ return {board:b,applied,skipped,bad};
 }
