@@ -84,8 +84,11 @@ export function BuildGuidePanel({board,rt,steps,title,onBoard,onOpenCli,onFocus,
       {typed&&<button className="primary" onClick={()=>run(i)}>{isV?'Run the check':`Type it in the ${s.shell==='host'?'shell':'CLI'}`}</button>}{isV&&s.verify&&<span className="fine">Expected: <code>{s.verify}</code></span>}
       {s.apply&&<button className={typed?'':'primary'} onClick={()=>run(i)}>{s.ui?'Do it for me':'Apply'}</button>}
       {s.cli?.length?<button onClick={()=>navigator.clipboard?.writeText(s.cli!.join('\n'))}>Copy</button>:null}
-      {s.device&&(typed||s.verify)&&<button onClick={()=>onOpenCli(s.device!,s.shell??'console')}>Open {s.shell==='host'?'Desktop':'CLI'}</button>}
-      {s.device&&!typed&&s.ui&&(()=>{const d=board.devices.find(x=>x.id===s.device);return d&&!configurableByCli(d)&&s.shell!=='host'?<button onClick={()=>onOpenCli(s.device!,'app')}>Open router app</button>:null;})()}
+      {/* exactly one way in: the host's Desktop, the device CLI, or — for app-managed network gear — its router app */}
+      {s.device&&(()=>{const d=board.devices.find(x=>x.id===s.device);if(!d)return null;const host=s.shell==='host'||['workstation','server','phone','ap'].includes(d.kind)&&!configurableByCli(d);
+       const appOnly=!host&&!configurableByCli(d)&&['router','switch','firewall'].includes(d.kind);
+       if(appOnly)return s.ui||typed||s.verify?<button onClick={()=>onOpenCli(s.device!,'app')}>Open router app</button>:null;
+       return typed||s.verify?<button onClick={()=>onOpenCli(s.device!,host?'host':'console')}>Open {host?'Desktop':'CLI'}</button>:null;})()}
       {!isV&&s.verify&&s.device&&<button onClick={()=>verify(i)}>Verify: <code>{s.verify}</code></button>}
       {!typed&&!s.apply&&<button className="primary" onClick={()=>{mark(i,true);const n=next(i,new Set([...done,i]));if(n>=0)setOpen(n);}}>Mark done</button>}
      </div>

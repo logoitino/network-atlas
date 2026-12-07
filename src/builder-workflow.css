@@ -1548,3 +1548,35 @@ main.builder .dc-root button.on,main.builder .dc3-bar button.on,main.builder .dc
 .build-guide .bg-step.open .bg-title,.build-guide .bg-step:focus-within .bg-title{color:#14232b!important}
 .dock-stepper button:is(:focus,:focus-visible,:active):not([aria-current]){background:#eef5f2!important;color:#14232b!important;border-color:#9fdcc6!important}
 .dock-stepper button:is(:focus,:focus-visible,:active):not([aria-current]) b{color:#3e525b!important}
+.dc-start-html{align-items:flex-start;text-align:left;background:rgba(255,255,255,.92);border:1px solid #d6e0e4;border-radius:12px;padding:14px 18px;box-shadow:0 8px 22px rgba(15,30,38,.1);top:40%}
+.dc-start-html ol{margin:4px 0 2px 18px;padding:0;font:400 13px/1.55 system-ui,sans-serif;color:#24363f}
+/* B14/P2: phones — workspace select instead of clipped tabs; slimmer tool rail so the map keeps its width */
+nav.workspaces>.workspace-select{display:none}
+@media (max-width:600px){
+ nav.workspaces{-webkit-mask-image:none!important;mask-image:none!important;overflow:visible!important}
+ nav.workspaces>button{display:none!important}
+ nav.workspaces>.workspace-select{display:block;flex:1 1 auto;min-height:40px;margin-left:8px;padding:0 10px;border-radius:8px;border:1px solid #2c4a56;background:#10222a;color:#e9f6f2;font:600 15px system-ui,sans-serif}
+ .tool-rail{top:auto!important;bottom:calc(var(--tray-h,180px) + 8px);flex-direction:row!important;left:8px!important;right:auto;max-width:calc(100vw - 16px);overflow-x:auto}
+ .tool-rail button{width:40px!important;height:40px!important}
+}
+/* B26 */
+.career-newbie{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;margin:52px 16px 0;padding:12px 14px;border-radius:12px;background:#ecf8f3;border:1px solid #b9e3d2;color:#14232b}
+.career-newbie strong{font-size:15px}.career-newbie span{flex:1 1 260px;font-size:13px;color:#24363f}
+.career-newbie button.primary{min-height:32px;padding:0 14px;border-radius:7px;background:var(--atlas-primary);color:#fff;border:1px solid var(--atlas-primary)}
+/* B17: no unreadable micro text on tray tile previews (their faceplate legends are 4 px there) */
+.dtray-tile .panel-preview text{display:none}
+.dtray-tile .tile-text strong{font-size:12px}.dtray-tile .tile-text small{font-size:10.5px}
+/* B21: "More map tools" ≥32×32 (44 on touch) */
+.tool-rail .rail-more{min-width:32px!important;min-height:32px!important}
+@media (pointer:coarse){.tool-rail .rail-more,.tool-rail button{min-width:44px!important;min-height:44px!important}}
+/* B25: disabled menu items with a reason stay hoverable (tooltip) but look and act disabled */
+.menu-list button[aria-disabled=true]{opacity:.5;cursor:not-allowed}
+@media (max-width:600px){
+ .tool-rail{top:8px!important;bottom:auto!important}
+ .status-toast{bottom:auto;top:176px;font-size:13px}
+}
+/* B18 (app-wide): three button heights (sm 28 · md 32 · lg 38) and two radii (7 px; 999 px for pills/chips) */
+.btn-sm{min-height:var(--atlas-btn-sm)!important}.btn-md{min-height:var(--atlas-btn-md)!important}.btn-lg{min-height:var(--atlas-btn-lg)!important}
+body button:not([class*=pill]):not([class*=chip]):not(.sheet-handle):not(.menu-burger):not(.viewcube *):not(.vc-face):not(.tray-cats>button){border-radius:var(--atlas-btn-r)!important}
+body button[class*=pill],body button[class*=chip]{border-radius:999px!important}
+body :is(.map-card,.dock-inspector,.build-guide,.live-guide,.planner,.path-host,.fail-lab,.career,.dc-root,.traffic-panel,.teach-toast,.next-step,.status-toast,.context-menu,.ex-page,.tour-card,.dnd-coach,.dnd-swap,.walk-card,.lab-hud-top,.v31-hud,.tray-actions,.tray-side) button:not([class*=pill]):not([class*=chip]):not([role=menuitem]):not(.sheet-handle){min-height:var(--atlas-btn-sm)}

@@ -196,7 +196,7 @@ for(const d of board.devices){const p=poeFromPlan(c,d);if(p&&p.used>p.budget)add
  const assoc=wifiAssociations(board);
  for(const w of assoc){if(w.ap)continue;const want=board.devices.find(a=>a.kind==='ap'&&(a.net?.ssids??[]).some(x=>x.name===w.ssid))?.net?.ssids?.find(x=>x.name===w.ssid);const wrongKey=/pre-shared key/.test(w.reason);
   add({id:`svc:wifi-assoc:${w.client.id}`,severity:'error',area:'services',title:`${w.client.name} cannot join Wi-Fi "${w.ssid}"`,detail:w.reason.replace(/^./,ch=>ch.toUpperCase())+'.',devices:[w.client.id],learn:'A wireless client must use an SSID an AP broadcasts and, for WPA2/WPA3-Personal, the same pre-shared key.',
-   ...(wrongKey&&want?.psk?{fix:{label:`Use the PSK configured for "${w.ssid}"`,apply:edit(w.client.id,d=>{d.net!.wifi={...d.net!.wifi!,psk:want.psk};})}}:{})});}
+   ...(wrongKey&&want?.psk?{fix:{label:`Join "${w.ssid}" with its passphrase`,apply:edit(w.client.id,d=>{d.net!.wifi={...d.net!.wifi!,psk:want.psk};}),cli:[{device:w.client.id,lines:[w.client.kind==='server'||/linux|ubuntu/i.test(String(w.client.modelKey))?`nmcli dev wifi connect ${w.ssid} password ${want.psk}`:`netsh wlan connect name=${w.ssid} key=${want.psk}`]}]}}:{})});}
  for(const ap of board.devices.filter(d=>d.kind==='ap')){const n=assoc.filter(w=>w.ap?.id===ap.id).length;if(n>30)add({id:`design:ap-load:${ap.id}`,severity:'warning',area:'design',title:`${ap.name} has ${n} Wi-Fi clients`,detail:`Plan for about 25–30 active clients per AP; ${n} clients share one radio's airtime, so throughput and voice quality drop.`,devices:[ap.id],learn:'Add APs (about one per 25 users) so clients spread across radios.'});}
  yield 'speed step-down on optical links';
  // ---------- speed step-down on optical links (1G SFP in a 10/25G cage)

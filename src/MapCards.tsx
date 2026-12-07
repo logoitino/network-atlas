@@ -8,6 +8,10 @@ import {applianceModels,deviceModelLabel,isApplianceModel,isReference,realPortNa
 import {Faceplate,panelSpec} from './Faceplate';
 import {PortDeepDive,DeviceHealth} from './PortDetail';
 import {mountNote} from './board';
+import {deviceRole} from './roles';
+/** v33: the Model list only offers swaps of the same form and role (a laptop never lists towers or cameras). */
+function sameFormModels(d:Device){if(d.kind==='switch'||d.kind==='router'||d.kind==='firewall')return applianceModels[d.kind];let cur='',role='';try{cur=panelSpec(d).shape;role=deviceRole(d);}catch{return applianceModels[d.kind];}
+ return applianceModels[d.kind].filter(m=>{if(m.key===(d.modelKey||applianceModels[d.kind][0].key))return true;try{const t={...d,modelKey:m.key,reference:undefined};return panelSpec(t).shape===cur&&deviceRole(t)===role;}catch{return true;}});}
 import {portProfile} from './switching';
 import {SwitchProfileEditor} from './PortSettings';
 import {portSupportsSfp28Dac} from './physicalPorts';
@@ -69,7 +73,7 @@ export function DeviceCard({board,device,onPatch,onPort,onClose,onChassis,onCLI,
    <button className="map-card-close" aria-label="Close" onClick={onClose}>×</button>
   </header>
   <label>Name<input key={`${d.id}:${d.name}`} defaultValue={d.name} maxLength={40} onBlur={e=>{const name=e.target.value.trim();if(name&&name!==d.name)onPatch({name},'Device renamed.');else e.target.value=d.name;}} onKeyDown={e=>{if(e.key==='Enter')(e.target as HTMLInputElement).blur();}}/></label>
-  <label>Model<select aria-label="Card hardware model" value={d.reference||d.modelKey||applianceModels[d.kind][0].key} onChange={e=>{const v=e.target.value;if(isReference(v))onPatch({reference:v,modelKey:undefined},`${d.name}: ${references[v].brand} ${references[v].model}. Check its links.`);else if(isApplianceModel(d.kind,v))onPatch({reference:undefined,modelKey:v},`${d.name}: model changed. Check its links.`);}}>{applianceModels[d.kind].map(m=><option key={m.key} value={m.key}>{m.brand} · {m.model}</option>)}{d.kind==='switch'&&Object.entries(references).map(([id,r])=><option key={id} value={id}>{r.brand} · {r.model}</option>)}</select></label>
+  <label>Model<select aria-label="Card hardware model" value={d.reference||d.modelKey||applianceModels[d.kind][0].key} onChange={e=>{const v=e.target.value;if(isReference(v))onPatch({reference:v,modelKey:undefined},`${d.name}: ${references[v].brand} ${references[v].model}. Check its links.`);else if(isApplianceModel(d.kind,v))onPatch({reference:undefined,modelKey:v},`${d.name}: model changed. Check its links.`);}}>{sameFormModels(d).map(m=><option key={m.key} value={m.key}>{m.brand} · {m.model}</option>)}{d.kind==='switch'&&Object.entries(references).map(([id,r])=><option key={id} value={id}>{r.brand} · {r.model}</option>)}</select></label>
   {panelSpec(d).note&&<p className="map-card-note">{panelSpec(d).note}</p>}
   {mountNote(board,d)&&<p className="map-card-note">{mountNote(board,d)}</p>}
   <DeviceHealth board={board} device={d} onPort={onPort}/>

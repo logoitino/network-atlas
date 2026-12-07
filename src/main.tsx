@@ -125,6 +125,8 @@ function Workspace(){
   <nav className="workspaces" aria-label="Lab workspaces">
    <span className="workspace-label">NETWORK ATLAS</span>
    {LABS.map(([id,name])=><button key={id} aria-pressed={page===id||(id==='exercises'&&page==='guided')} onClick={()=>go(id)}>{name}</button>)}
+   {/* v33 (B14): on phones the workspace tabs become one select (shown by CSS ≤600 px) */}
+   <select className="workspace-select" aria-label="Workspace" value={page==='guided'?'exercises':page} onChange={e=>go(e.target.value as LabPage)}>{LABS.map(([id,name])=><option key={id} value={id}>{name}</option>)}</select>
   </nav>
   {/* v31 (E-7): the guided lab starts above the fold; the exercise gallery is a collapsible left drawer beside it */}
   {page==='exercises'&&<div className="ex-page">

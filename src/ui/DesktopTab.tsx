@@ -25,12 +25,12 @@ export function DesktopTab({board,device,rt,onNet,onBoard,run,onEvents}:{board:B
 /** Wi-Fi app: scan the SSIDs in range, connect with a passphrase (then DHCP), or forget the network — exactly how a laptop joins. */
 function WifiApp({board,device,rt,onBoard,onEvents}:{board:Board;device:Device;rt?:NetRuntime;onBoard:(b:Board,msg:string)=>void;onEvents?:(e:SimEvent[],label:string)=>void}){
  const nets=wifiScan(board,device),[pick,setPick]=useState(''),[psk,setPsk]=useState(''),[msg,setMsg]=useState('');
- const cur=device.net?.wifi;
+ const cur=device.net?.wifi,joined=nets.some(n=>n.inUse);
  const connect=(ssid:string,open:boolean)=>{if(!rt){setMsg('Simulator not ready.');return;}const r=wifiConnect(board,rt,device,ssid,open?undefined:psk);setMsg(r.message);if(r.ok){onBoard(r.board,`${device.name} joined Wi-Fi ${ssid}.`);if(r.events?.length)onEvents?.(r.events,`DHCP ${device.name}`);setPick('');setPsk('');}};
  return <div className="wifi-app">
   <h4>Wi-Fi</h4>
-  <p className="fine" aria-live="polite">{cur?wifiStatus(board,device):'Not connected.'}</p>
-  {cur&&<button onClick={()=>{onBoard(wifiForget(board,device),`${device.name} forgot Wi-Fi ${cur.ssid}.`);setMsg(`Forgot ${cur.ssid}.`);}}>Forget {cur.ssid}</button>}
+  <p className="fine" aria-live="polite">{joined?wifiStatus(board,device):cur&&!cur.psk?`Not connected — pick ${cur.ssid} and enter its passphrase.`:cur?wifiStatus(board,device):'Not connected.'}</p>
+  {cur&&cur.psk&&<button onClick={()=>{onBoard(wifiForget(board,device),`${device.name} forgot Wi-Fi ${cur.ssid}.`);setMsg(`Forgot ${cur.ssid}.`);}}>Forget {cur.ssid}</button>}
   <ul className="wifi-list" aria-label="Networks in range">
    {nets.length?nets.map(n=><li key={n.ssid} className={n.inUse?'in-use':''}>
     <button className="wifi-net" aria-expanded={pick===n.ssid} onClick={()=>{setPick(pick===n.ssid?'':n.ssid);setMsg('');}}>

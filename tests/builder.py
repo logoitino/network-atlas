@@ -134,7 +134,7 @@ def practice(page):
 def free_build(page):
  button,click,step,select,snap,port,summary,status,errors,_=run(page)
  # v31 (E-4): one add path — the device tray (search + tiles); the dock's duplicate type/model form is gone
- for q,tile in [('Precision','Add Precision 5680 Workstation'),('C9300','Add Catalyst C9300-48P'),('R760','Add PowerEdge R760 (2U)')]:
+ for q,tile in [('Precision','Add Precision 5680 Laptop'),('C9300','Add Catalyst C9300-48P'),('R760','Add PowerEdge R760 (2U)')]:
   page.get_by_label('Search equipment').fill(q);click(tile)
  page.get_by_label('Search equipment').fill('')
  w,s,z=[d['id'] for d in snap()['devices']]
@@ -204,7 +204,7 @@ def direct_build(page):
   page.mouse.move(svg['x']+x,svg['y']+y,steps=8)
   expect(page.locator('.palette-ghost')).to_be_visible()
   page.mouse.up()
- drop('Add Catalyst C9300-48P',560,250);drop('Add Precision 5680 Workstation',330,380)
+ drop('Add Catalyst C9300-48P',560,250);drop('Add Precision 5680 Laptop',330,380)
  sw,ws=[d['id'] for d in snap()['devices']];nm={d['id']:d['name'] for d in snap()['devices']}
  assert nm[sw]=='C9300-48P-1' and nm[ws]=='PC-1',nm  # model-based hostnames
  assert abs(snap()['devices'][0]['x']-snap()['devices'][1]['x'])>150
@@ -401,7 +401,7 @@ def guide_and_tray(page):
   return guide
  expect(guide).to_contain_text('Start building')
  page.get_by_label('Search equipment').fill('C9300');click('Add Catalyst C9300-48P')
- page.get_by_label('Search equipment').fill('Precision');click('Add Precision 5680 Workstation');page.get_by_label('Search equipment').fill('')
+ page.get_by_label('Search equipment').fill('Precision');click('Add Precision 5680 Laptop');page.get_by_label('Search equipment').fill('')
  sw,ws=[d['id'] for d in snap()['devices']];nm={d['id']:d['name'] for d in snap()['devices']};click('Tidy layout');page.wait_for_timeout(600)
  expect(only_guide()).to_contain_text("isn't connected")
  # hover shows a read-only status summary; it disappears on leave

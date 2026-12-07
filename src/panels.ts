@@ -428,7 +428,7 @@ function baseSpec(d:D):PanelSpec{
   return rack({u:1,body:'#1c1f22',bezel:'#3b4045',ink:'#e9eef0',brand:'Corning',model:'CCH-01U · 24 LC',view:'Front',jacks,extras:[]});
  }
  // Precision 5680 laptop (no RJ-45 on the chassis) with the simulated USB-C Ethernet adapter.
- return {w:170,h:104,u:0,shape:'laptop',body:'#c7cdd2',bezel:'#9aa3aa',ink:'#1f2a2f',brand:'Dell',model:'Precision 5680',view:'Laptop',jacks:[{x:72,y:36,w:11,h:9,type:'rj45',conn:'RJ45',label:'USB-C Ethernet adapter (simulated)',slot:'Cu1',simulated:true},{x:-84,y:36,w:9,h:6,type:'usb',conn:'USB',label:'USB-C power (Thunderbolt 4)'}],extras:[{kind:'screen',x:-62,y:-50,w:124,h:76},{kind:'led',x:-60,y:34,w:3,h:3,fill:'#f4f6f7'}]};
+ return {w:170,h:104,u:0,shape:'laptop',body:'#c7cdd2',bezel:'#9aa3aa',ink:'#1f2a2f',brand:'Dell',model:'Precision 5680 · 16-inch laptop',view:'Laptop',jacks:[{x:72,y:36,w:11,h:9,type:'rj45',conn:'RJ45',label:'USB-C Ethernet adapter (simulated)',slot:'Cu1',simulated:true},{x:-84,y:36,w:9,h:6,type:'usb',conn:'USB',label:'USB-C power (Thunderbolt 4)'}],extras:[{kind:'screen',x:-62,y:-50,w:124,h:76},{kind:'led',x:-60,y:34,w:3,h:3,fill:'#f4f6f7'}]};
 }
 
 /* Full port maps: every faceplate data jack is a simulator slot. Jacks that already carried a slot keep it

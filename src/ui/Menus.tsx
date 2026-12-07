@@ -8,7 +8,7 @@ function Items({items,close,level=0}:{items:MenuItem[];close:()=>void;level?:num
  const [sub,setSub]=useState(-1);
  return <ul className={`menu-list${level?' sub':''}`} role="menu">{items.map((it,i)=>it==='-'?<li key={i} className="menu-sep" role="separator"/>:
   <li key={i} role="none" title={it.title} className={it.children?'has-sub':''} onPointerEnter={()=>setSub(it.children?i:-1)}>
-   <button role="menuitem" aria-haspopup={it.children?'menu':undefined} aria-checked={it.checked} disabled={it.disabled} className={`${it.checked?'checked':''}${it.danger?' danger':''}`}
+   <button role="menuitem" aria-haspopup={it.children?'menu':undefined} aria-checked={it.checked} disabled={it.disabled&&!it.title} aria-disabled={it.disabled||undefined} title={it.title} className={`${it.checked?'checked':''}${it.danger?' danger':''}`}
     onClick={()=>{if(it.children){setSub(i);return;}if(it.disabled)return;close();it.run?.();}}>
     <span className="mi-check" aria-hidden="true">{it.checked?'✓':''}</span><span className="mi-label">{it.label}</span>{it.shortcut&&<kbd>{it.shortcut}</kbd>}{it.children&&<span className="mi-arrow" aria-hidden="true">▸</span>}
    </button>

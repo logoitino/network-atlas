@@ -54,9 +54,16 @@ function addrCheck(b:Board,t:Device):{ok:boolean;detail:string}{
 }
 /** Guide-step check for a verify ping, on a fresh simulator (no warmed ARP): reach = replies; block = no replies to the target while
     the source still reaches its own gateway (so a broken network never passes as "blocked"). */
-function probeCheck(b:Board,from:string,ip:string,expect:'reach'|'block'):{ok:boolean;detail:string}{
+const LEASED=new WeakMap<Board,Board>();
+function leasedAll(b0:Board,rt:NetRuntime):Board{const h=LEASED.get(b0);if(h)return h;let b=b0;for(const x of b0.devices)if(x.net?.host?.mode==='dhcp'&&!x.net.lease){try{b=rt.dhcpRenew(b,x.id).board;}catch{/* no server */}}LEASED.set(b0,b);return b;}
+function probeCheck(b:Board,from:string,ip0:string,expect:'reach'|'block',targetId?:string):{ok:boolean;detail:string}{
  const d=at(b,from);if(!d)return {ok:false,detail:'Source device missing'};
- try{const rt=createNetRuntime(),got=(dst:string)=>(rt.ping(b,from,dst,{count:5}).replies??[]).filter((r:{type:string})=>r.type==='echo-reply').length;
+ try{const rt=createNetRuntime();
+  // DHCP clients that have not asked yet (phones, cameras, APs) lease on their own once DHCP works — as on a real network
+  b=leasedAll(b,rt);
+  // the target as it is now (a DHCP client may lease a different address than the design shows)
+  const td=targetId?at(b,targetId):undefined,ip=(td&&hostAddressOf(td)?.ip)||ip0;
+  const got=(dst:string)=>(rt.ping(b,from,dst,{count:5}).replies??[]).filter((r:{type:string})=>r.type==='echo-reply').length;
   const n=got(ip);if(expect==='reach')return n?{ok:true,detail:`${n}/5 replies from ${ip}`}:{ok:false,detail:`No replies from ${ip} yet`};
   const gw=hostAddressOf(d)?.gateway;if(!gw||!got(gw))return {ok:false,detail:`${d.name} must first reach its gateway${gw?` (${gw})`:''} — then this ping must fail`};
   return n?{ok:false,detail:`${ip} still answers — it should be blocked`}:{ok:true,detail:`Blocked: no replies from ${ip}, gateway ${gw} reachable`};}
@@ -85,8 +92,9 @@ export function factoryName(d:Device):string{
 export function factoryReset(b:Board):Board{
  return {...b,cables:b.cables.map(c=>{const {label:_l,...rest}=c as typeof c&{label?:string};void _l;return rest as typeof c;}),devices:b.devices.map(d=>{
   if(isNet(d)){const {portProfiles:_p,net:_n,...rest}=d;void _p;void _n;return {...rest,name:factoryName(d),disabled:[]} as Device;}
-  // hosts out of the box: DHCP and no saved Wi-Fi network — a laptop joins only when the learner connects it (Desktop → Wi-Fi) or uses "Do it for me"
-  if(HOST.has(d.kind))return {...d,net:{host:{mode:'dhcp' as const}}};
+  // hosts out of the box: DHCP; a Wi-Fi client keeps the network it will join (its saved Wi-Fi profile). Learner-driven levels
+  // call learnerWifi() (src/net/wifiClient.ts) so laptops join only when the learner connects them.
+  if(HOST.has(d.kind))return {...d,net:{host:{mode:'dhcp' as const},...(d.net?.wifi?{wifi:structuredClone(d.net.wifi)}:{})}};
   return d;})};
 }
 
@@ -324,7 +332,7 @@ export function buildGuide(target:Board,probes:{label:string;from:string;ip?:str
  // verify
  const cm=commissioningSteps(target,probes,cab);
  for(const p of probes){const d=at(target,p.from);if(!d||!p.ip)continue;const host=HOST.has(d.kind);
-  S.push({phase:'verify',device:p.from,check:(b:Board)=>probeCheck(b,p.from,p.ip!,p.expect),title:`${p.expect==='reach'?'Verify':'Verify it\'s blocked'}: ${p.label}`,why:p.expect==='reach'?'An end-to-end ping proves addressing, switching, routing and NAT (address sharing to the internet) all work.':'This ping must FAIL: security policy (firewall rules / guest isolation) has to stop this traffic, while the device still reaches its own gateway.',cli:[`ping ${p.target&&/^[\w.-]+$/.test(p.target)?p.target:p.ip}`],shell:host?'host':'console',verify:p.expect==='reach'?'Replies (!!!!! / Reply from)':'Request timed out / U.U.U'});}
+  S.push({phase:'verify',device:p.from,check:(b:Board)=>probeCheck(b,p.from,p.ip!,p.expect,target.devices.find(x=>x.id!==p.from&&(hostAddressOf(x)?.ip===p.ip))?.id),title:`${p.expect==='reach'?'Verify':'Verify it\'s blocked'}: ${p.label}`,why:p.expect==='reach'?'An end-to-end ping proves addressing, switching, routing and NAT (address sharing to the internet) all work.':'This ping must FAIL: security policy (firewall rules / guest isolation) has to stop this traffic, while the device still reaches its own gateway.',cli:[`ping ${p.target&&/^[\w.-]+$/.test(p.target)?p.target:p.ip}`],shell:host?'host':'console',verify:p.expect==='reach'?'Replies (!!!!! / Reply from)':'Request timed out / U.U.U'});}
  // save
  for(const d of net){const c=cfg.get(d.id);if(c?.save.length)S.push({phase:'save',device:d.id,title:`Save ${d.name}`,why:'Running configuration lives in RAM; saving it to startup-config keeps it after a reload.',cli:c.save,...(c.verify.save?{verify:c.verify.save}:{})});}
  // FTD: keep only lines the lab's diagnostic CLI accepts as typed steps; the rest are shown and applied
@@ -376,7 +384,8 @@ export function phaseLabel(phase:BuildPhase,b?:Board):string{
     seed the guide with these at level start and re-run on every board change so steps tick when the learner does them anywhere
     (Desktop → Renew, the Wi-Fi app, the CLI). */
 export function stepsDoneOnBoard(b:Board,steps:BuildStep[]):Set<number>{
- const out=new Set<number>();steps.forEach((s,i)=>{if(s.check&&!s.extra){try{if(s.check(b).ok)out.add(i);}catch{/* not done */}}});return out;
+ const HANDS=new Set<BuildPhase>(['rack','power','cable','endpoints','verify']);
+ const out=new Set<number>();steps.forEach((s,i)=>{if(s.check&&!s.extra&&HANDS.has(s.phase)){try{if(s.check(b).ok)out.add(i);}catch{/* not done */}}});return out;
 }
 /** One honest sentence for the level-start notice: what the loaded build already has, and the first real task. */
 export function levelStartSummary(b:Board,steps:BuildStep[]):string{

@@ -20,6 +20,8 @@ export const GLOSSARY:Def[]=[
  D('VLAN','Virtual LAN: one switch split into separate networks (staff, voice, guest).',/\bVLANs?\b/,'vlans'),
  D('DHCP','Hands out addresses, gateway and DNS automatically when a device connects.',/\bDHCP\b/,'services'),
  D('NAT','Network address translation: lets all your devices share the router\'s one internet address.',/\b(NAT|PAT)\b/,'services'),
+ D('blocked check','A verify step that must FAIL: the ping proves the firewall or guest isolation stops that traffic.',/\bVerify (it.s )?blocked\b/i,'security'),
+ D('DHCP over Wi-Fi','The same DHCP lease as on a cable, requested once the laptop has joined the Wi-Fi network.',/DHCP \(over Wi-Fi\)/,'services'),
  D('DNS','Turns names (example.com) into IP addresses.',/\bDNS\b/,'services-l7'),
  D('gateway','The router address a device sends traffic to when the destination is on another network.',/\b(default )?gateway\b/i,'routing'),
  D('PoE','Power over Ethernet: one cable carries power and data to APs, phones and cameras.',/\bPoE\b/),

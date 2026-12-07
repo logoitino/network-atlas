@@ -10,8 +10,7 @@ import {isMask,ip2n,n2ip,serverIfName,cliName,hostLabel,mask2len,bcastOf,netOf,i
 import {neighbors} from './cli/show.ts';
 import {portTraffic} from './net/trafficStore.ts';
 import {cliTipsOn} from './cli/coach.ts';
-import {wifiAssociations,hasRadio} from './net/topology.ts';
-import {specFor} from './specs/index.ts';
+import {wifiAssociations} from './net/topology.ts';
 import {ethtoolModule} from './cli/phys-show.ts';
 
 export type HostOs='windows'|'linux'|'appliance';
@@ -239,19 +238,8 @@ function wifiJoin(b:Board,rt:NetRuntime,d:Device,ssid:string,psk:string|undefine
  if(!st?.ap)return out(`${d.kind==='workstation'&&!/linux/i.test(String(d.modelKey))?'There is no profile/network matching':'Error: Connection activation failed:'} ${st?.reason??'not associated'}`,nb);
  if(nb.devices.find(x=>x.id===d.id)!.net?.host?.mode==='static')return out(`${ok} (${st.reason})`,nb);
  const r=rt.dhcpRenew(nb,d.id);return out(`${ok} (${st.reason})${r.result.ok?'':'\nDHCP: no offer received on this SSID/VLAN.'}`,r.board,r.result.events);}
-/** Wireless NIC on this host: a laptop/phone with Wi-Fi in its spec, or one already configured for an SSID. */
-export function hasWifiNic(d:Device):boolean{if(d.net?.wifi)return true;if(!['workstation','phone'].includes(d.kind))return false;try{return Boolean((specFor(d) as {endpoint?:{wifi?:string}}|undefined)?.endpoint?.wifi);}catch{return false;}}
-export type WifiNetwork={ssid:string;security:'open'|'wpa2'|'wpa3';signal:number;channel:number;ap:string;inUse:boolean};
-/** Networks the host's Wi-Fi card can see: every SSID broadcast by a powered radio (best AP per SSID). */
-export function wifiScan(b:Board,d:Device):WifiNetwork[]{
- const cur=wifiAssociations(b).find(w=>w.client.id===d.id),seen=new Map<string,WifiNetwork>();
- for(const ap of b.devices.filter(x=>hasRadio(x)&&deviceOnline(x)))(ap.net?.ssids??[]).forEach((s,i)=>{
-  const sameSite=!d.site||!ap.site||d.site===ap.site;if(!sameSite)return;
-  const signal=cur?.ap?.id===ap.id&&cur.rssi!==undefined?Math.max(5,Math.min(99,Math.round(2*(cur.rssi+100)))):88-((i*7)%20);
-  const sec=(s.security==='open'?'open':s.security==='wpa3'?'wpa3':'wpa2') as WifiNetwork['security'];
-  const prev=seen.get(s.name);if(!prev||prev.signal<signal)seen.set(s.name,{ssid:s.name,security:sec,signal,channel:[36,44,149,6,1,11][i%6],ap:ap.name,inUse:Boolean(cur?.ap&&cur.ssid===s.name)});});
- return [...seen.values()].sort((x,y)=>Number(y.inUse)-Number(x.inUse)||y.signal-x.signal);
-}
+export {hasWifiNic,wifiScan,type WifiNetwork} from './net/wifiClient.ts';
+import {wifiScan} from './net/wifiClient.ts';
 /** Join an SSID with a passphrase (the Desktop Wi-Fi app / netsh wlan connect / nmcli): associates, then leases an address by DHCP. */
 export function wifiConnect(b:Board,rt:NetRuntime,d:Device,ssid:string,psk?:string):{board:Board;ok:boolean;message:string;events?:SimEvent[]}{
  const nb=setWifi(b,d,{ssid,...(psk?{psk}:{})}),st=wifiAssociations(nb).find(w=>w.client.id===d.id);

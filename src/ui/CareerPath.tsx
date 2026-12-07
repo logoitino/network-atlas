@@ -31,7 +31,7 @@ export function CareerPath({board,rt,progress,onStartLevel,onOpen}:Props){
     return <li key={l.id} className={`career-node ${state}${open===l.id?' selected':''}`}>
      <button className="career-node-btn" onClick={()=>setOpen(l.id)} aria-expanded={open===l.id} aria-label={`Level ${l.n}: ${l.title} (${state})`}>
       <span className="career-dot" aria-hidden="true">{complete?<svg viewBox="0 0 24 24"><path d={l.badge.icon}/></svg>:state==='locked'?<svg viewBox="0 0 24 24"><path d="M7 11V8a5 5 0 0 1 10 0v3M5 11h14v10H5z"/></svg>:l.n}</span>
-      <span className="career-node-text"><strong>{l.title}</strong><small>{complete?(r?.badge?`Badge: ${l.badge.name}`:'Completed (guided)'):`Role: ${l.role}`}</small></span>
+      <span className="career-node-text"><strong>{l.title}</strong><small>{complete?(r?.badge?`Badge: ${l.badge.name}`:'Completed (guided)'):l.role}</small></span>
      </button>
      {open===l.id&&<LevelCard level={l} status={status} unlocked={unlocked} complete={complete} live={levelLive(progress,l.id)} badge={!!r?.badge} you={byYou(progress,l.id)} handsOn={!!r?.handsOnBadge} onStart={()=>onStartLevel(l.id)} onOpen={onOpen}/>}
     </li>;})}
@@ -59,8 +59,8 @@ function LevelCard({level:l,status,unlocked,complete,live,badge,you,handsOn,onSt
    {l.concepts.map(c=><button key={c.label} onClick={()=>onOpen(c.exercise?`exercise:${c.exercise}`:`skill:${c.skill}`)} title={exTitle(c.exercise)??c.label}>{c.label}</button>)}
   </div></>}
   <div className="career-extras">
-   <div className="career-drill"><strong>Failure drill · {l.drill.title}</strong><small>{l.drill.scenario}</small><small className="career-after">After you build</small><button disabled={!scored} onClick={()=>onOpen(`drill:${l.id}`)}>Run drill</button></div>
-   <div className="career-quiz"><strong>Quick quiz</strong><small>3 questions on {l.quiz.slice(0,3).join(', ')}.</small><small className="career-after">After you build</small><button disabled={!unlocked} onClick={()=>onOpen(`quiz:${l.id}`)}>Take quiz</button></div>
+   <div className="career-drill"><strong>Failure drill · {l.drill.title}</strong><small>{l.drill.scenario}</small><small className="career-after">After you build</small><button disabled={!scored} title={scored?undefined:'Build the level first'} onClick={()=>onOpen(`drill:${l.id}`)}>Run drill</button></div>
+   <div className="career-quiz"><strong>Quick quiz</strong><small>3 questions on {l.quiz.slice(0,3).join(', ')}.</small><small className="career-after">After you build</small><button disabled={!scored} title={scored?undefined:'Build the level first'} onClick={()=>onOpen(`quiz:${l.id}`)}>Take quiz</button></div>
    {l.handsOn&&<div className={`career-quiz career-handson${handsOn?' earned':''}`}><strong>{handsOn?'✓ ':''}{l.handsOn.badge.name}</strong><small>Optional badge: complete the walkthrough step by step on the board.</small><button disabled={!unlocked} onClick={()=>onOpen(`procedure:${l.handsOn!.procedure}`)}>{handsOn?'Replay walkthrough':'Start walkthrough'}</button></div>}
   </div>
   {complete?<p className="career-next"><strong>Next:</strong> {l.next}</p>:null}

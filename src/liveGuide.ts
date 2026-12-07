@@ -9,7 +9,7 @@ import {BREAKOUT,breakoutHead,cageClass,isBreakout,nextBreakoutLane,opticChoices
 import {QSFP_ONLY_CABLES,QSFP_OPTICS,CAGE_RATE,isSfpOptic,sfpChoices,SFP_OPTICS} from './optics.ts';
 import {realPortName} from './references.ts';
 import {wifiAssociations} from './net/topology.ts';
-import {hasWifiNic,wifiScan} from './hostShell.ts';
+import {hasWifiNic,wifiScan} from './net/wifiClient.ts';
 import {portProfile} from './switching.ts';
 import {jackFor} from './panels.ts';
 import {cableAt,opposite,profileMatches,wantedProfile} from './builderGuide.ts';
@@ -74,6 +74,8 @@ export function wifiStep(b:Board,d:Device):{title:string;body:string;action?:Gui
  if(a?.ap)return;
  const ap=(w.ap?at(b,w.ap):undefined)??b.devices.find(x=>x.kind==='ap')??b.devices.find(x=>(x.net?.ssids??[]).length);
  const broadcasting=b.devices.some(x=>(x.net?.ssids??[]).some(y=>y.name===w.ssid));
+ const secured=b.devices.some(x=>(x.net?.ssids??[]).some(y=>y.name===w.ssid&&y.security!=='open'));
+ if(broadcasting&&secured&&!w.psk)return {title:`Join ${d.name} to Wi-Fi ${w.ssid}`,body:`${d.name} is a wireless client — no cable. Select ${d.name} → Desktop → Wi-Fi → ${w.ssid} → Connect and enter the passphrase.`,action:{kind:'focus',device:d.id,label:`Open ${d.name}`} as GuideAction};
  return broadcasting
   ?{title:`${d.name} can't join Wi-Fi ${w.ssid}`,body:`${d.name} is a wireless client — no cable. ${a?.reason??'It is not associated yet.'}`,action:{kind:'focus',device:(ap??d).id,label:`Open ${(ap??d).name}`} as GuideAction}
   :{title:`Broadcast Wi-Fi ${w.ssid} so ${d.name} can join`,body:`${d.name} is a wireless client — no cable. It joins ${w.ssid}${w.psk?` (passphrase ${w.psk})`:''} on its own once an access point broadcasts it: create SSID ${w.ssid} on ${ap?.name??'the Wi-Fi router or AP'} (the build guide\'s Wi-Fi step, or its web UI / UniFi Network).`,action:{kind:'focus',device:(ap??d).id,label:`Open ${(ap??d).name}`} as GuideAction};

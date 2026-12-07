@@ -8,13 +8,13 @@ import {glossTerms,firstUse,guideGlosses} from '../src/learn/glossary.ts';
 import {TOUR_STEPS,TOUR_FOOTER} from '../src/learn/tour.ts';
 import {LAB_PRESETS} from '../src/labs.ts';
 
-const home=()=>{const p=planNetwork(defaultRequest('home'),{unconfigured:true});const t=planNetwork(defaultRequest('home'));return {board:p.board,target:t.board,steps:buildGuide(t.board,t.probes??[])};};
+const home=()=>{const p=planNetwork(defaultRequest('home'),{unconfigured:true});const t=planNetwork(defaultRequest('home'));return {board:p.board,target:t.board,steps:t.buildGuide!};};
 
 test('A1: Wi-Fi laptops are never told to plug in a cable',()=>{
  const {board,target}=home();
  for(const b of [board,target])for(const v of ['builder','dc'] as const){const s=liveSuggestion(b,{view:v});assert.doesNotMatch(s.title+s.body,/LAPTOP-\d+ isn't connected|Plug .* into .*LAPTOP/,`${v}: ${s.title}`);}
- const s=liveSuggestion(board,{});assert.match(s.title,/Wi-Fi HOME/);assert.match(s.body,/no cable/);
- for(const d of board.devices.filter(isWifiClient)){const l=deviceChecklist(board,d);assert.ok(!l.some(i=>/^Cable/.test(i.label)),d.name);assert.ok(l.some(i=>/Wi-Fi/.test(i.label)),d.name);}
+ const s=liveSuggestion(board,{});assert.match(s.title,/Wi-Fi/);assert.match(s.body,/no cable/);
+ for(const d of board.devices.filter(x=>isWifiClient(x,board))){const l=deviceChecklist(board,d);assert.ok(!l.some(i=>/^Cable/.test(i.label)),d.name);assert.ok(l.some(i=>/Wi-Fi/.test(i.label)),d.name);}
  const laptop=target.devices.find(d=>d.name==='LAPTOP-1')!;assert.ok(deviceChecklist(target,laptop).some(i=>i.label==='On Wi-Fi HOME'&&i.done));
 });
 
@@ -31,7 +31,7 @@ test('A2/A3/A5/A6: home guide — honest start state, ISP edge, hands-on first, 
  assert.ok(steps.filter(s=>s.extra).some(s=>/BOM|TIA-606|Burn-in/.test(s.title)));assert.ok(!steps.filter(s=>!s.extra).some(s=>/BOM|Burn-in|handover/i.test(s.title)));
  assert.equal(phaseLabel('console',board),'Connect to manage it');
  assert.ok(!steps.some(s=>/Adopt Wi-Fi router in its management app/.test(s.title)));assert.ok(steps.some(s=>/Set up Wi-Fi router in its web page or app/.test(s.title)));
- const big=planNetwork(defaultRequest('commercial'));assert.equal(simpleBuild(big.board),false);assert.ok(!buildGuide(big.board,big.probes??[]).some(s=>s.extra));
+ const big=planNetwork(defaultRequest('commercial'));assert.equal(simpleBuild(big.board),false);assert.ok(!big.buildGuide!.some(s=>s.extra));
 });
 
 test('A6: glossary explains jargon once, on first use',()=>{
@@ -57,4 +57,46 @@ test('A11/A17/A18/A22: wording — device tray, lab messages, no Tidy layout in 
  assert.ok(liveSuggestion(g,{view:'builder'}).actions.some(a=>a.kind==='tidy'));
  assert.doesNotMatch(LAB_PRESETS.find(l=>l.id==='meta-pod')!.message,/Open Data Center/);assert.match(LAB_PRESETS.find(l=>l.id==='routing')!.message,/test ping/);
  assert.match(TOUR_STEPS[0].body,/Esc/);assert.equal(TOUR_FOOTER,'Esc to exit');
+});
+
+test('QA33f: guide steps tick from real board state; laptops join Wi-Fi only by hand; badge needs verify steps',async()=>{
+ const {guideVerified,stepsDoneOnBoard,buildGuide:bg}=await import('../src/planner/guide.ts');
+ const {wifiScan,wifiConnect,wifiForget,hasWifiNic,runHostCommand}=await import('../src/hostShell.ts');
+ const {createNetRuntime}=await import('../src/net/engine.ts');
+ const {wifiAssociations}=await import('../src/net/topology.ts');
+ const c=await import('../src/learn/career.ts');
+ const t=planNetwork(defaultRequest('home'));const steps=t.buildGuide!;void bg;
+ const {learnerWifi}=await import('../src/net/wifiClient.ts');
+ const u=learnerWifi(planNetwork(defaultRequest('home'),{unconfigured:true}).board);
+ // no auto-join on a learner-built level
+ assert.equal(wifiAssociations(u).filter(a=>a.ap).length,0,'learner-built level: laptops do not auto-join');assert.ok(wifiAssociations(planNetwork(defaultRequest('home')).board).filter(a=>a.ap).length>=2,'automated builds keep auto-join');
+ const lap=u.devices.find(d=>d.name==='LAPTOP-1')!;assert.ok(hasWifiNic(lap));
+ const s=liveSuggestion(u,{device:lap.id});assert.match(s.title,/wi-fi/i);assert.doesNotMatch(s.title+s.body,/Cat6|isn't connected/);
+ // the finished design: every check-bearing hands-on step passes (DHCP leases, Wi-Fi joined, verify pings)
+ const done=stepsDoneOnBoard(t.board,steps);
+ const dhcp=steps.map((x,i)=>[x,i] as const).filter(([x])=>/get an address by DHCP|join Wi-Fi/.test(x.title));assert.ok(dhcp.length>=4);
+ for(const [x,i] of dhcp)assert.ok(done.has(i),`${x.title}: ${x.check!(t.board).detail}`);
+ const v=guideVerified(t.board,steps);assert.ok(v.total>=2);assert.ok(v.ok,v.failing.join('; '));
+ assert.equal(guideVerified(u,steps).ok,false,'factory board fails the verify pings');
+ // a blocked check never passes on a broken network
+ const blk=steps.find(x=>/Verify it's blocked/.test(x.title));if(blk)assert.equal(blk.check!(u).ok,false);
+ // Wi-Fi app on a board with the SSIDs on the air: scan, wrong key, right key → associated + DHCP; forget
+ const air={...t.board,devices:t.board.devices.map(d=>d.id===lap.id?{...d,net:{host:{mode:'dhcp' as const}}}:d)};
+ const nets=wifiScan(air,air.devices.find(d=>d.id===lap.id)!);assert.ok(nets.some(n=>n.ssid==='HOME'&&n.security!=='open'));
+ const rt=createNetRuntime(),me=air.devices.find(d=>d.id===lap.id)!;
+ assert.equal(wifiConnect(air,rt,me,'HOME','wrong-pass').ok,false);
+ const ok=wifiConnect(air,rt,me,'HOME',lap.net?.wifi?.psk??t.board.devices.find(d=>d.id===lap.id)!.net!.wifi!.psk);assert.ok(ok.ok,ok.message);
+ const ji=steps.findIndex(x=>x.title==='LAPTOP-1: join Wi-Fi HOME');assert.ok(steps[ji].check!(ok.board).ok,'guide join step ticks');
+ const di=steps.findIndex(x=>x.title==='LAPTOP-1: get an address by DHCP (over Wi-Fi)');assert.ok(steps[di].check!(ok.board).ok,'DHCP step ticks after connecting');
+ assert.equal(steps[ji].check!(wifiForget(ok.board,ok.board.devices.find(d=>d.id===lap.id)!)).ok,false);
+ assert.match(runHostCommand(air,rt,lap.id,'netsh wlan show networks').output,/SSID 1 : /);
+ assert.match(steps[ji].ui!.join(' '),/Desktop → Wi-Fi → HOME → Connect/);
+ // badge needs verify
+ let p:import('../src/learn/career.ts').CareerProgress={exercises:{}};p=c.startLevel(p,'home',1);
+ const st={level:'home' as const,objectives:[],done:0,total:0,complete:true};
+ p=c.recordLevel(p,st,{now:2,verified:false,assistedSteps:0,totalSteps:26});assert.equal(p.career!.levels.home!.completedAt,undefined,'objectives alone are not enough');assert.equal(c.badgeEarned(p,'home'),false);
+ p=c.recordLevel(p,st,{now:3,verified:true,assistedSteps:0,totalSteps:26});assert.equal(c.badgeEarned(p,'home'),true);
+ // glossary partials
+ const {glossTerms}=await import('../src/learn/glossary.ts');
+ for(const [txt,term] of [['NAT on the router','NAT'],['LAPTOP-1: get an address by DHCP (over Wi-Fi)','DHCP over Wi-Fi'],["Verify it's blocked: Guest → PC 1",'blocked check']] as const)assert.ok(glossTerms(txt).some(g=>g.term===term),term);
 });
