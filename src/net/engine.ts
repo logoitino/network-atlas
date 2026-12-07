@@ -139,6 +139,8 @@ export function createNetRuntime():NetRuntimeX{
  const snoopOn=(d:Device,v:number)=>{const s=d.net?.dhcpSnooping;return d.kind==='switch'&&!!s?.enabled&&(s.vlans??[]).includes(v);};
  const bindingFor=(c:Ctx,d:Device,port:string,vlan:number,match:(x:{mac:string;ip:string})=>boolean)=>{for(const x of snoopDb.get(d.id)?.values()??[])if(x.port===port&&x.vlan===vlan&&match(x))return x;
   const pe=c.peer.get(d.id+'|'+port);const h=pe?.peer.dev;if(h&&isHostDev(h)&&h.net?.host?.mode==='dhcp'&&h.net.lease){const nic=(c.ifs.get(h.id)??[])[0];const x={mac:nic?.mac??'',ip:h.net.lease.ip};if(match(x))return {...x,vlan,port,leaseS:86400};}return undefined;};
+ /** a host (server) runs a DHCP server when it has pools and the service is not switched off (Services panel) */
+ const dhcpServes=(d:Device)=>(d.net?.dhcpPools??[]).length>0&&(d.net?.services as {dhcp?:{enabled?:boolean}}|undefined)?.dhcp?.enabled!==false&&deviceOnline(d);
  const nmac=(m:string)=>m.toLowerCase().replace(/[^0-9a-f]/g,'');
  const macStore=(c:Ctx):MacStore=>({
   filter(d,port,vlan,f){if(d.kind!=='switch')return;const ic=d.net?.ifaces?.[port];
@@ -483,7 +485,7 @@ export function createNetRuntime():NetRuntimeX{
   const cli={...nic,ip:'0.0.0.0'},xid=(hash(d.id)%0xffffff).toString(16);
   const dpdu=(m:string,src:string,dst:string,yi='0.0.0.0',si='0.0.0.0',gi='0.0.0.0'):Pdu=>({ip:{src,dst,ttl:src==='0.0.0.0'?128:255,proto:17,len:328},udp:m==='DISCOVER'||m==='REQUEST'?{sport:68,dport:67}:{sport:67,dport:68},dhcp:{op:m==='DISCOVER'||m==='REQUEST'?1:2,xid,ciaddr:'0.0.0.0',yiaddr:yi,siaddr:si,giaddr:gi,chaddr:nic.mac,msg:m}});
   const dhcpL=(m:string,src:string,dst:string)=>[`Layer 7: DHCP ${m} xid 0x${xid} chaddr ${nic.mac}`,'Layer 4: UDP Src Port 68 Dst Port 67',`Layer 3: IP header Src ${src} Dest ${dst}`];
-  const disc=deliver(c,macStore(c),rec,cli,{src:nic.mac,dst:BCAST,kind:'DHCP',summary:'DHCPDISCOVER',l3:dhcpL('DISCOVER','0.0.0.0','255.255.255.255'),pdu:dpdu('DISCOVER','0.0.0.0','255.255.255.255')}).filter(i=>i.ip&&i.mask&&i.dev.id!==d.id&&!isHostDev(i.dev));
+  const disc=deliver(c,macStore(c),rec,cli,{src:nic.mac,dst:BCAST,kind:'DHCP',summary:'DHCPDISCOVER',l3:dhcpL('DISCOVER','0.0.0.0','255.255.255.255'),pdu:dpdu('DISCOVER','0.0.0.0','255.255.255.255')}).filter(i=>i.ip&&i.mask&&i.dev.id!==d.id&&(!isHostDev(i.dev)||dhcpServes(i.dev)));
   type Off={server:Device;relay:L3If;pool:NonNullable<NonNullable<Device['net']>['dhcpPools']>[number];serverIp:string};
   let off:Off|undefined;const notes:string[]=[];
   if((c.b as {netFaults?:{cause:string}[]}).netFaults?.some(f=>f.cause==='rogue-dhcp')){const heard=deliver(c,null,null,cli,{src:nic.mac,dst:BCAST,kind:'DHCP',summary:'',l3:[]}); /* second flood only to find an injected rogue server */const rg=heard.find(i=>i.dev.id!==d.id&&faultOn(c.b,'rogue-dhcp',i.dev.id));
@@ -496,7 +498,7 @@ export function createNetRuntime():NetRuntimeX{
     const relay=(seq:number)=>sendIp(c,rec,r.dev,{src:r.ip!,dst:h,ttl:255,proto:'udp',type:0,code:0,size:300,seq,kind:'DHCP',label:`DHCP DISCOVER relayed by ${r.name} giaddr ${r.ip}`});
     let o=relay(1);if(o.status!=='delivered'&&/while ARP completes/.test(o.reason??'')){rec.t+=1000;o=relay(2);} // client retransmits DISCOVER
     if(o.status!=='delivered'||!o.dev){notes.push(`relay ${r.dev.name} ${r.name} → ${h} failed: ${o.reason}`);continue;}
-    const sp=(o.dev.net?.dhcpPools??[]).find(p=>isIp(p.network)&&isIp(p.mask)&&sameNet(r.ip!,p.network,p.mask));
+    const sp=(isHostDev(o.dev)&&!dhcpServes(o.dev)?[]:o.dev.net?.dhcpPools??[]).find(p=>isIp(p.network)&&isIp(p.mask)&&sameNet(r.ip!,p.network,p.mask));
     if(sp){off={server:o.dev,relay:r,pool:sp,serverIp:h};break;}notes.push(`${o.dev.name} has no pool for giaddr ${r.ip}`);}
    if(off)break;
   }

@@ -130,3 +130,20 @@ test('MTU: a host receives up to its NIC MTU (oversize frames are giants, no ICM
  assert.ok(rt.ping(b,'r1','10.0.12.2',{count:2,size:1400,df:true}).ok,'IOS size 1400 = a 1400-byte datagram fits');assert.ok(rt.ping(b,'pc','10.0.12.2',{count:2,size:1372,df:true}).ok,'Windows 1372 + 28 = 1400 fits');
  b.devices[0].net!.ifaces!.Cu1.mtu=1400;const r2=createNetRuntime();r2.ping(b,'pc','10.0.12.2',{count:1});const fn=r2.ping(b,'pc','10.0.12.2',{count:2,size:1472,df:true});assert.ok(fn.replies!.some(r=>r.type==='frag-needed'),'egress MTU on the router → ICMP frag-needed');
  assert.ok(r2.ping(b,'pc','10.0.12.2',{count:2,size:1472}).ok,'without DF the router fragments to its 1400-byte egress MTU');});
+
+test('server-hosted DHCP: a PC on the server\'s LAN leases from the server pool (exclusions, gateway, DNS); a relayed client across a router via ip helper-address; snooping needs the server port trusted; server DNS answers',()=>{
+ const pools=[{name:'LAN1',network:'10.0.1.0',mask:M,gateway:'10.0.1.1',dns:'10.0.1.5',excluded:['10.0.1.1-10.0.1.20']},{name:'LAN2',network:'10.0.2.0',mask:M,gateway:'10.0.2.1',dns:'10.0.1.5'}];
+ const mk=(sw:Partial<NetConfig>={})=>{const b=blank();
+  b.devices.push(R('r1',0,{ifaces:{Cu1:{ip:'10.0.1.1',mask:M},Cu2:{ip:'10.0.2.1',mask:M,helper:['10.0.1.5']}}}),{...make('switch',1),id:'sw',name:'SW',net:sw} as Device,{...make('switch',2),id:'sw2',name:'SW2'} as Device,
+   SRV('srv',3,'10.0.1.5','10.0.1.1',{dhcpPools:pools,services:{dns:{enabled:true,records:[{name:'www.lab',type:'A',value:'10.0.1.5'}]}}}),
+   {...make('workstation',4),id:'pc1',name:'PC1',net:{host:{mode:'dhcp'}}} as Device,{...make('workstation',5),id:'pc2',name:'PC2',net:{host:{mode:'dhcp'}}} as Device);
+  b.cables.push(cab('a','r1','Cu1','sw','Cu1'),cab('b','srv','Cu1','sw','Cu2'),cab('c','pc1','Cu1','sw','Cu3'),cab('d','r1','Cu2','sw2','Cu1'),cab('e','pc2','Cu1','sw2','Cu2'));return b;};
+ const b=mk(),rt=createNetRuntime();const l1=rt.dhcpRenew(b,'pc1');assert.ok(l1.result.ok,l1.result.output.join(' '));
+ const le=l1.board.devices.find(d=>d.id==='pc1')!.net!.lease!;assert.equal(le.ip,'10.0.1.21','first address after the exclusion');assert.equal(le.gateway,'10.0.1.1');assert.equal(le.dns,'10.0.1.5');assert.equal(le.server,'10.0.1.5');
+ const l2=rt.dhcpRenew(l1.board,'pc2');assert.ok(l2.result.ok,l2.result.output.join(' '));const le2=l2.board.devices.find(d=>d.id==='pc2')!.net!.lease!;assert.match(le2.ip,/^10\.0\.2\./);assert.equal(le2.gateway,'10.0.2.1');assert.match(l2.result.output.join(' '),/via relay 10\.0\.2\.1/);
+ const dns=rt.request(l2.board,'pc2',{app:'dns',target:'10.0.1.5',name:'www.lab'} as never);assert.ok(dns.ok,dns.output.join(' '));assert.match(dns.output.join(' '),/www\.lab → 10\.0\.1\.5/,'the server\'s DNS answers the relayed client');
+ // DHCP snooping: the server's port must be trusted
+ const sn=mk({dhcpSnooping:{enabled:true,vlans:[1]}});assert.equal(createNetRuntime().dhcpRenew(sn,'pc1').result.ok,false,'untrusted server port: OFFER dropped');
+ sn.devices.find(d=>d.id==='sw')!.net!.ifaces={Cu2:{dhcpTrust:true}};const r3=createNetRuntime();const ok=r3.dhcpRenew(sn,'pc1');assert.ok(ok.result.ok);assert.equal(r3.snoopBindings!(ok.board,'sw')[0]?.ip,'10.0.1.21');
+ // switching the service off stops it
+ const off=mk();(off.devices.find(d=>d.id==='srv')!.net!.services as Record<string,unknown>).dhcp={enabled:false};assert.equal(createNetRuntime().dhcpRenew(off,'pc1').result.ok,false);});
