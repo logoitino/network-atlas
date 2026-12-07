@@ -84,3 +84,12 @@ test('IPv6 source selection uses the egress interface (not a loopback); `eui-64`
  const rt=createNetRuntime();const lo=rt.ipv6Brief!(b,'r1').find(i=>i.iface==='Loopback0')!.addrs.find(a=>a.scope==='global')!;
  assert.notEqual(lo.addr,'2001:db8:99::');assert.match(lo.addr,/^2001:db8:99:0:[0-9a-f]+:[0-9a-f]*ff:fe/);assert.equal(lo.origin,'eui64');
  const r=rt.ping(b,'r1','2001:db8:12::2',{count:3});assert.ok(r.ok,r.output.join('\n'));assert.match(r.output[0],/from 2001:db8:12::1:/);});
+
+test('host-served DHCPv6 on the same link: a server with ipv6DhcpPools answers on-link SOLICITs when the RA sets M (address + DNS) or O (DNS only); switched off → nothing',()=>{
+ const mk=(nd:Partial<Ip6If>['nd'],on=true)=>{const b=statics(lab({l2:{nd}}));
+  b.devices.push({...make('server',7),id:'srv',name:'SRV',net:{host:{mode:'static',ip:'10.9.9.9',mask:'255.255.255.0'},host6:{mode:'static',addr:'2001:db8:2::53',len:64,gateway:'2001:db8:2::1'},ipv6DhcpPools:[{name:'P',addressPrefix:{prefix:'2001:db8:2::',len:64},dns:['2001:db8:2::53']}],...(on?{}:{services:{dhcpv6:{enabled:false}} as never})}} as Device,{...make('switch',8),id:'sw2',name:'SW2'} as Device);
+  const c=b.cables.find(x=>(x as {id:string}).id==='c4') as unknown as {a:{device:string;port:string};b:{device:string;port:string}};c.b={device:'sw2',port:'Cu1'};
+  b.cables.push(cab('c7','r2','Cu2','sw2','Cu2'),cab('c8','srv','Cu1','sw2','Cu3'));return b;};
+ const m=createNetRuntime().hostAddress6!(mk({managed:true}),'pc2');assert.ok(m.addrs.some(a=>a.origin==='dhcpv6'&&a.addr.startsWith('2001:db8:2::')),JSON.stringify(m));assert.deepEqual(m.dns,['2001:db8:2::53']);assert.equal(m.dhcp?.pool,'P');
+ const o=createNetRuntime().hostAddress6!(mk({other:true}),'pc2');assert.ok(!o.addrs.some(a=>a.origin==='dhcpv6'));assert.deepEqual(o.dns,['2001:db8:2::53']);
+ const off=createNetRuntime().hostAddress6!(mk({managed:true},false),'pc2');assert.ok(!off.addrs.some(a=>a.origin==='dhcpv6'));});

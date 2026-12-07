@@ -1224,7 +1224,7 @@ tunG.add('ip address <A.B.C.D> <MASK>',(c,a)=>tu(c,t=>{t.ip=a[0];t.mask=a[1];}))
 /** `ip route P M <interface> [next-hop]` — Tunnel / Dialer / Serial / Null0 / physical exit interfaces */
 const routeIfName=(c:Ctx,tok:string):string|undefined=>{let m=tok.match(/^tu(?:n(?:n(?:e(?:l)?)?)?)?(\d+)$/i);if(m)return 'Tunnel'+m[1];m=tok.match(/^di(?:a(?:l(?:e(?:r)?)?)?)?(\d+)$/i);if(m)return 'Dialer'+m[1];if(/^nu(?:l(?:l)?)?0$/i.test(tok))return 'Null0';const p=resolveIf(c.d,tok);return p?longIf(c.d,p):undefined;};
 const addIfRoute=(c:Ctx,a:string[],nh?:string,ad?:number):R=>{const name=routeIfName(c,a[2]);if(!name)return ok(caretFor(c,c.raw.indexOf(a[2],c.raw.indexOf(a[1])+a[1].length)));if(!isMask(a[1])||netOf(a[0],a[1])!==a[0])return ok('%Inconsistent address and mask');
- if(/^Dialer/.test(name)&&!(extOf(c.d) as NetExt&{dialers?:Record<string,unknown>}).dialers?.[name.slice(6)])return ok(`%${name} does not exist (interface ${name} first)`);
+ /* forward references are fine (IOS accepts a route to a Dialer defined later in the config; it stays out of the table until the interface is up) */
  return edit(c,n=>{n.routes=[...(n.routes??[]).filter(r=>!(r.prefix===a[0]&&r.mask===a[1]&&(r.iface===name||(r as {viaIf?:string}).viaIf===name))),
   /^(Tunnel|Dialer|Null0)/.test(name)||/^Serial/.test(name)&&!nh?{prefix:a[0],mask:a[1],nextHop:nh??'0.0.0.0',iface:name,...(ad?{ad}:{})}:{prefix:a[0],mask:a[1],nextHop:nh??'0.0.0.0',...(nh?{}:{iface:name}),viaIf:name,...(ad?{ad}:{})} as never];});};
 confG.add('ip route <A.B.C.D> <MASK> <WORD>',(c,a)=>addIfRoute(c,a)).add('ip route <A.B.C.D> <MASK> <WORD> <A.B.C.D>',(c,a)=>addIfRoute(c,a,a[3])).add('ip route <A.B.C.D> <MASK> <WORD> <A.B.C.D> <N>',(c,a)=>addIfRoute(c,a,a[3],Number(a[4])))
@@ -1336,6 +1336,7 @@ classmapG.add('match access-group name <WORD>',(c,a)=>{return mqc(c,m=>{const cm
  .add('match ip dscp <WORD>',(c,a)=>mqc(c,m=>{m.cmaps![c.s.cobj!].match.push(`dscp:${a[0]}`);}))
  .add('no match access-group name <WORD>',(c,a)=>mqc(c,m=>{const cm=m.cmaps![c.s.cobj!];cm.match=cm.match.filter(x=>x!==`acl:${a[0]}`);}))
  .add('exit',c=>goto(c,'config')).add('end',c=>cfgI(c));
+pmclassG.add('class <WORD>',(c)=>{const r=runIos0(c.b,c.d,{...c.s,mode:'policymap',cobj:c.s.port,port:''},c.raw.trim(),c.rt);return {board:r.board,session:r.session,output:r.output};}); /* `class X` inside a class switches class, as on IOS */
 policymapG.add('class <WORD>',(c,a)=>{if(a[0]!=='class-default'&&!mqcOf(c.d).cmaps?.[a[0]])return ok(`% class-map ${a[0]} not configured`);const pm=c.s.cobj!;return {...mqc(c,m=>{const p=m.pmaps![pm];if(!p.order.includes(a[0])){p.order=[...p.order.filter(x=>x!=='class-default'),a[0],...(p.order.includes('class-default')&&a[0]!=='class-default'?['class-default']:[])];}p.classes[a[0]]??={};}),session:{...c.s,mode:'pmclass',port:pm,cobj:a[0]}};})
  .add('no class <WORD>',(c,a)=>mqc(c,m=>{const p=m.pmaps![c.s.cobj!];p.order=p.order.filter(x=>x!==a[0]);delete p.classes[a[0]];}))
  .add('exit',c=>goto(c,'config')).add('end',c=>cfgI(c));
@@ -1357,6 +1358,12 @@ pmclassG.add('priority <N>',(c,a)=>qa(c,x=>{x.priorityKbps=+a[0];delete x.priori
  .add('set ip dscp <WORD>',(c,a)=>qa(c,x=>{x.set={...x.set,dscp:/^\d+$/.test(a[0])?+a[0]:a[0].toLowerCase()};}))
  .add('set cos <N>',(c,a)=>qa(c,x=>{x.set={...x.set,cos:+a[0]};})).add('set precedence <N>',(c,a)=>qa(c,x=>{x.set={...x.set,precedence:+a[0]};})).add('set ip precedence <N>',(c,a)=>qa(c,x=>{x.set={...x.set,precedence:+a[0]};}))
  .add('shape average <N>',(c,a)=>qa(c,x=>{x.shape={averageBps:+a[0]};}))
+ /* police sub-mode lines (`police cir N` then ` conform-action …` / ` exceed-action …`, as IOS writes them) */
+ .add('conform-action transmit',c=>qa(c,x=>{if(!x.police)return '% Configure `police cir N` first';}))
+ .add('exceed-action drop',c=>qa(c,x=>{if(!x.police)return '% Configure `police cir N` first';x.police={...x.police,exceed:'drop'};}))
+ .add('exceed-action transmit',c=>qa(c,x=>{if(!x.police)return '% Configure `police cir N` first';x.police={...x.police,exceed:'transmit' as never};}))
+ .add('exceed-action set-dscp-transmit <WORD>',(c,a)=>qa(c,x=>{if(!x.police)return '% Configure `police cir N` first';x.police={...x.police,exceed:'set-dscp-transmit',exceedDscp:/^\d+$/.test(a[0])?+a[0]:a[0]};}))
+ .add('violate-action drop',c=>qa(c,x=>{if(!x.police)return '% Configure `police cir N` first';}))
  .add('queue-limit <N>',(c,a)=>qa(c,x=>{x.queueLimit=+a[0];})).add('queue-limit <N> packets',(c,a)=>qa(c,x=>{x.queueLimit=+a[0];}))
  .add('fair-queue',c=>qa(c,x=>{x.fairQueue=true;})).add('random-detect',c=>qa(c,x=>{x.randomDetect=true;})).add('random-detect dscp-based',c=>qa(c,x=>{x.randomDetect=true;}))
  .add('no priority',c=>qa(c,x=>{delete x.priorityKbps;delete x.priorityPct;})).add('no bandwidth',c=>qa(c,x=>{delete x.bandwidthKbps;delete x.bandwidthPct;delete x.bandwidthRemainingPct;})).add('no set dscp',c=>qa(c,x=>{if(x.set)delete x.set.dscp;}))

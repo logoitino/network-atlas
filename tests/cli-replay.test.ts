@@ -36,3 +36,14 @@ test('running-config round trip: a kitchen-sink router and switch using every v3
  b=cli(b,'s',['configure terminal','vlan 10','exit','ip dhcp snooping','ip dhcp snooping vlan 10','ip arp inspection vlan 10','vtp domain LAB','vtp mode transparent','spanning-tree mode mst','spanning-tree mst configuration','name LAB','instance 1 vlan 10','exit','spanning-tree portfast default',
   'interface Gi1/0/1','switchport mode access','switchport access vlan 10','spanning-tree portfast','spanning-tree guard root','ip verify source','ip arp inspection limit rate 25','exit','interface Gi1/0/48','ip dhcp snooping trust','ip arp inspection trust','exit','monitor session 1 source interface Gi1/0/1','monitor session 1 destination interface Gi1/0/10','mac address-table static 0000.1111.2222 vlan 10 interface Gi1/0/5','end'],rt).b;
  const out:string[]=[];replay('sink',b,out);assert.deepEqual(out,[]);});
+
+test('password encodings: type 7 decodes back to the password; type 9 secrets entered from a config still verify enable/console logins',async()=>{
+ const {type7Encode,type7Decode,secret9}=await import('../src/cli/common.ts');
+ for(const pw of ['cisco','Ch@ngeMe-Lab1','s3cret!x'])for(const seed of [0,7,15])assert.equal(type7Decode(type7Encode(pw,seed)),pw);
+ assert.equal(type7Decode('0822455D0A16'),'cisco','real IOS type-7 vector');
+ const rt=newRt();let b=board([dev('router','r','R1','c8300-2n2s-4t2x')]);
+ b=cli(b,'r',['configure terminal','enable secret 9 '+secret9('Lab-1'),'line con 0','password 7 '+type7Encode('conpw'),'exit','username op privilege 15 secret 9 '+secret9('op1'),'end'],rt).b;
+ const n=b.devices[0].net as any;assert.equal(n.lines.con.password,'conpw');assert.equal(n.users[0].secretType,'9');
+ const {runLiveCli:run}=await import('../src/manage.ts');let r=run(b,b.devices[0].id,{mode:'user',port:''},'enable',rt);r=run(b,b.devices[0].id,r.session,'Lab-1',rt);assert.equal(r.session.mode,'exec','enable secret 9 verifies the original password');
+ assert.match(cli(b,'r',['configure terminal','enable secret 9 notahash'],rt).out,/not a valid encrypted secret/);
+});

@@ -4,6 +4,7 @@
 import type {Board,Device} from '../board.ts';
 import type {TrackObj} from '../net/types.ts';
 import {serialDce} from '../cabling.ts';
+import {type7Decode} from './common.ts';
 const mask2len=(m:string)=>String(m??'').split('.').reduce((a,x)=>a+Number(x).toString(2).replace(/0/g,'').length,0);
 
 type Any=any; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -119,7 +120,7 @@ export function registerL2(A:L2Api){const {confG,ifG,execG,xG,edit,ok,caretFor}=
  ifG.add('standby <N> track <N> decrement <N>',(c:Any,a:string[])=>sbTrack(c,a[0],+a[1],+a[2])).add('standby <N> track <N>',(c:Any,a:string[])=>sbTrack(c,a[0],+a[1],10))
   .add('no standby <N> track <N>',(c:Any,a:string[])=>edit(c,(n:Any)=>{for(const g of sbGroups(c,n,a[0]))if(g.track)g.track=g.track.filter((x:Any)=>x.object!==+a[1]);}));
  const sbGroups=(c:Any,n:Any,g:string)=>{const objs=c.s.mode==='svi'?[(n.svis??={})[A.sviKey(c)]??={}]:A.targets(c).map((p:string)=>A.ifc(n,p));return objs.map((o:Any)=>(o.standby??={})[g]).filter(Boolean);};
- const sbTrack=(c:Any,g:string,obj:number,dec:number)=>{if(!net(c).track?.[obj])return ok(`% Tracked object ${obj} does not exist (track ${obj} …)`);return edit(c,(n:Any)=>{const gs=sbGroups(c,n,g);if(!gs.length)return `% HSRP group ${g} is not configured on this interface (standby ${g} ip A.B.C.D)`;for(const x of gs)x.track=[...(x.track??[]).filter((t:Any)=>t.object!==obj),{object:obj,decrement:dec}];});};
+ const sbTrack=(c:Any,g:string,obj:number,dec:number)=>{/* IOS accepts a reference to a track object defined later; it counts as Down until it exists */return edit(c,(n:Any)=>{const gs=sbGroups(c,n,g);if(!gs.length)return `% HSRP group ${g} is not configured on this interface (standby ${g} ip A.B.C.D)`;for(const x of gs)x.track=[...(x.track??[]).filter((t:Any)=>t.object!==obj),{object:obj,decrement:dec}];});};
  execG.add('show track',(c:Any)=>{const st=(((c.rt as Any)?.trackState?.(c.b,c.d.id))??[]) as {id:string;up:boolean;what:string;detail:string;changes?:number}[];const T=net(c).track??{};
    return ok(Object.entries(T).map(([k,t]:[string,Any])=>{const x=st.find(z=>String(z.id)===k);const head=t.type==='interface'?`Interface ${A.longIf(c.d,t.iface)} ${t.what==='ip-routing'?'ip routing':'line-protocol'}`:t.type==='ip-sla'?`IP SLA ${t.sla} ${t.what}`:`IP route ${t.prefix} ${A.compress?t.mask:t.mask} reachability`;
     const label=t.type==='interface'&&t.what==='line-protocol'?'Line protocol':t.type==='ip-sla'&&t.what==='state'?'State':'Reachability';
@@ -155,8 +156,8 @@ export function registerL2(A:L2Api){const {confG,ifG,execG,xG,edit,ok,caretFor}=
   .add('clock rate <N>',(c:Any,a:string[])=>{if(!ser(c))return ok(caretFor(c,0));const v=+a[0];const OK=[1200,2400,4800,9600,14400,19200,28800,32000,38400,48000,56000,57600,64000,72000,115200,125000,128000,148000,192000,250000,256000,384000,500000,512000,768000,800000,1000000,1300000,2000000,4000000,8000000];if(!OK.includes(v))return ok(`% Clockrate ${v} is not supported. Valid rates: ${OK.join(' ')}`);return ifs(c,o=>{o.clockRate=v;});})
   .add('no clock rate',(c:Any)=>ifs(c,o=>{delete o.clockRate;}))
   .add('ppp authentication <LINE>',(c:Any,a:string[])=>{const t=a[0].split(/\s+/);if(!t.length||t.some(x=>x!=='chap'&&x!=='pap'))return ok(caretFor(c,c.raw.lastIndexOf(a[0])));return pppSet(c,p=>{p.auth=t;});})
-  .add('ppp chap hostname <WORD>',(c:Any,a:string[])=>pppSet(c,p=>{p.chapHostname=a[0];})).add('ppp chap password <WORD>',(c:Any,a:string[])=>pppSet(c,p=>{p.chapPassword=a[0];})).add('ppp chap password <N> <WORD>',(c:Any,a:string[])=>pppSet(c,p=>{p.chapPassword=a[1];}))
-  .add('ppp pap sent-username <WORD> password <WORD>',(c:Any,a:string[])=>pppSet(c,p=>{p.papSent={user:a[0],password:a[1]};})).add('ppp pap sent-username <WORD> password <N> <WORD>',(c:Any,a:string[])=>pppSet(c,p=>{p.papSent={user:a[0],password:a[2]};}))
+  .add('ppp chap hostname <WORD>',(c:Any,a:string[])=>pppSet(c,p=>{p.chapHostname=a[0];})).add('ppp chap password <N> <WORD>',(c:Any,a:string[])=>{const pw=a[0]==='7'?type7Decode(a[1]):a[0]==='0'?a[1]:undefined;if(pw===undefined)return ok(caretFor(c,c.raw.indexOf(a[0])));return pppSet(c,p=>{p.chapPassword=pw;});}).add('ppp chap password <WORD>',(c:Any,a:string[])=>pppSet(c,p=>{p.chapPassword=a[0];}))
+  .add('ppp pap sent-username <WORD> password <N> <WORD>',(c:Any,a:string[])=>{const pw=a[1]==='7'?type7Decode(a[2]):a[1]==='0'?a[2]:undefined;if(pw===undefined)return ok(caretFor(c,c.raw.lastIndexOf(a[1])));return pppSet(c,p=>{p.papSent={user:a[0],password:pw};});}).add('ppp pap sent-username <WORD> password <WORD>',(c:Any,a:string[])=>pppSet(c,p=>{p.papSent={user:a[0],password:a[1]};}))
   .add('no ppp authentication',(c:Any)=>pppSet(c,p=>{delete p.auth;}))
   .add('pppoe enable group global',(c:Any)=>ifs(c,()=>{}))
   .add('pppoe enable',(c:Any)=>ifs(c,()=>{}))
@@ -177,6 +178,8 @@ export function registerL2(A:L2Api){const {confG,ifG,execG,xG,edit,ok,caretFor}=
   .add('ip nat outside',(c:Any)=>inDial(c)?dial(c,d=>{d.natOutside=true;}):ok(caretFor(c,0)))
   .add('encapsulation ppp',(c:Any)=>inDial(c)?ok():ok(caretFor(c,0)))
   .add('ip tcp adjust-mss <N>',(c:Any)=>inDial(c)?ok(notSim('TCP MSS clamping on the dialer (the engine fragments/MTU-limits instead)')):ok(caretFor(c,0)))
+  .add('ppp chap password <N> <WORD>',(c:Any,a:string[])=>{if(!inDial(c))return ok(caretFor(c,0));const pw=a[0]==='7'?type7Decode(a[1]):a[0]==='0'?a[1]:undefined;if(pw===undefined)return ok(caretFor(c,c.raw.indexOf(a[0])));return dial(c,d=>{d.ppp={...d.ppp,chapPassword:pw};});})
+  .add('ppp pap sent-username <WORD> password <N> <WORD>',(c:Any,a:string[])=>{if(!inDial(c))return ok(caretFor(c,0));const pw=a[1]==='7'?type7Decode(a[2]):a[1]==='0'?a[2]:undefined;if(pw===undefined)return ok(caretFor(c,c.raw.lastIndexOf(a[1])));return dial(c,d=>{d.ppp={...d.ppp,papSent:{user:a[0],password:pw}};});})
   .add('ppp authentication <LINE>',(c:Any,a:string[])=>inDial(c)?dial(c,d=>{d.ppp={...d.ppp,auth:a[0].split(/\s+/)};}):ok(caretFor(c,0)))
   .add('ppp chap hostname <WORD>',(c:Any,a:string[])=>inDial(c)?dial(c,d=>{d.ppp={...d.ppp,chapHostname:a[0]};}):ok(caretFor(c,0)))
   .add('ppp chap password <WORD>',(c:Any,a:string[])=>inDial(c)?dial(c,d=>{d.ppp={...d.ppp,chapPassword:a[0]};}):ok(caretFor(c,0)))

@@ -580,6 +580,7 @@ export function createNetRuntime():NetRuntimeX{
   const o=ipRetry(c,rec,d,{src:srcIpFor(c,d,ip),dst:ip,ttl:initTtl(d),proto:'tcp',sport:49200,dport:25,type:0,code:0,size:60,seq:1,kind:'SMTP',label:`SMTP MAIL FROM:<${cfg.address}> RCPT TO:<${msg.to}>`,tcp:{seq:1,ack:0,flags:'SYN',window:64240}} as Pkt);
   if(o.status!=='delivered'||!o.dev)return {ok:false,summary:`SMTP: cannot connect to ${ip}:25 — ${o.reason??'unreachable'}`,events:rec.events};
   const em=o.dev.net?.services?.email;if(!em?.smtp)return {ok:false,summary:`SMTP: ${ip} refused the connection (TCP RST, port 25 closed)`,events:rec.events};
+  if(!em.domain?.trim())return {ok:false,summary:`550 5.1.2 <${msg.to}>: mail domain not set on ${o.dev.name} — set the server's e-mail domain (Services › EMAIL) before it accepts mail`,events:rec.events};
   const [rcpt,dom]=msg.to.toLowerCase().split('@');if(dom!==em.domain.toLowerCase()||!em.users.some(u=>u.name.toLowerCase()===rcpt))return {ok:false,summary:`550 5.1.1 <${msg.to}>: Recipient address rejected: user unknown`,events:rec.events};
   const back=ipRetry(c,rec,o.dev,{src:ip,dst:o.pkt.src,ttl:64,proto:'tcp',sport:25,dport:49200,type:0,code:0,size:40,seq:1,kind:'SMTP',label:'SMTP 250 OK: queued',tcp:{seq:1,ack:2,flags:'SYN, ACK',window:65535}} as Pkt);
   if(back.status!=='delivered')return {ok:false,summary:`SMTP: reply lost — ${back.reason}`,events:rec.events};

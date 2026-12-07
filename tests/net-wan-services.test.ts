@@ -161,3 +161,7 @@ test('VTP: a factory-default switch (no VTP config: server mode, null domain) jo
  b.devices.push({...make('switch',0),id:'s1',name:'S1',net:{vtp:{mode:'server',domain:'LAB',revision:3},vlans:{'30':'VOICE','40':'VLAN0040'}},portProfiles:{Fo1:T}} as Device,{...make('switch',1),id:'s2',name:'S2',portProfiles:{Fo1:T}} as Device);
  b.cables.push({...cab('t','s1','Fo1','s2','Fo1','om4-lc-lc'),media:'fiber'} as never);const st=createNetRuntime().vtpStatus!(b,'s2');
  assert.deepEqual(st.vlans,{'30':'VOICE','40':'VLAN0040'});assert.equal(st.revision,3);assert.equal(st.domain,'LAB');});
+
+test('e-mail: a server without a mail domain refuses with a hint (550 … mail domain not set)',()=>{
+ const b=blank();b.devices.push({...make('switch',0),id:'sw',name:'SW'} as Device,SRV('mail',1,'10.0.0.25','10.0.0.1',{services:{email:{smtp:true,pop3:true,domain:'',users:[{name:'bob',password:'b'}]}}}),PC('ann',2,'10.0.0.11','10.0.0.1',{mail:{address:'ann@lab.local',user:'ann',password:'a',smtp:'10.0.0.25',pop3:'10.0.0.25'}}));
+ b.cables.push(cab('a','mail','Cu1','sw','Cu1'),cab('b','ann','Cu1','sw','Cu2'));assert.match(createNetRuntime().mailSend!(b,'ann',{to:'bob@lab.local',subject:'x',body:''}).summary,/^550 .*mail domain not set on MAIL/);});

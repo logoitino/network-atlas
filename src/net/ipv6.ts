@@ -74,8 +74,12 @@ function build(c:Ctx):V6Model{
   v.ra={router:v.ll,routerIf:v.key,prefixes:pf,managed:!!v.cfg?.nd?.managed,other:!!v.cfg?.nd?.other,lifetimeS:1800};}
  // SLAAC / DHCPv6 clients (hosts and router interfaces with `autoconfig` / `dhcp`)
  const hosts=new Map<string,V6Host>();let dhcpIx=0;
+ /* a host (server) with DHCPv6 pools answers SOLICITs on its own link (services.dhcpv6 not switched off): the pool whose prefix
+    covers the link (or the only pool) serves; on-link SOLICITs go to ff02::1:2, so any server on the segment hears them */
+ const hostPool=(o:V6If)=>{if(!isHostDev(o.dev)||(o.dev.net?.services as {dhcpv6?:{enabled?:boolean}}|undefined)?.dhcpv6?.enabled===false)return undefined;const ps=o.dev.net?.ipv6DhcpPools??[];if(!ps.length)return undefined;
+  const g=o.addrs.find(a=>a.scope!=='link-local'&&a.state==='PREFERRED');return ps.find(p=>p.addressPrefix&&g&&v6in(g.addr,p.addressPrefix.prefix,p.addressPrefix.len))??(ps.length===1?ps[0]:undefined);};
  const dhcpFrom=(v:V6If):{addr?:string;dns?:string[];server:string;pool:string}|undefined=>{
-  for(const k of v.segment){const o=byKey.get(k)!;const sv=o.cfg?.dhcpServer;const pool=sv?(o.dev.net?.ipv6DhcpPools??[]).find(p=>p.name===sv):undefined;
+  for(const k of v.segment){const o=byKey.get(k)!;const sv=o.cfg?.dhcpServer;const pool=sv?(o.dev.net?.ipv6DhcpPools??[]).find(p=>p.name===sv):hostPool(o);
    if(pool){const ap=pool.addressPrefix;return {...(ap?{addr:withIid(ap.prefix,[0,0,0,0x1000+(++dhcpIx)])}:{}),dns:pool.dns,server:o.ll??o.dev.name,pool:pool.name};}
    for(const r of o.cfg?.dhcpRelay??[]){const srv=[...byKey.values()].find(x=>x.addrs.some(a=>a.addr===v6norm(r)));const p2=srv?.cfg?.dhcpServer?(srv.dev.net?.ipv6DhcpPools??[]).find(p=>p.name===srv.cfg!.dhcpServer):srv?(srv.dev.net?.ipv6DhcpPools??[])[0]:undefined;
     if(p2){const ap=p2.addressPrefix;return {...(ap?{addr:withIid(ap.prefix,[0,0,0,0x1000+(++dhcpIx)])}:{}),dns:p2.dns,server:v6norm(r),pool:p2.name};}}}

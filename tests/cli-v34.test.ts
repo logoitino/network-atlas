@@ -54,12 +54,12 @@ test('L2 security, VTP, MST, STP defaults/guards, SPAN, static MAC, LACP priorit
  // VTP client refuses VLANs; server bumps the revision
  assert.match(cli(b,'s',['configure terminal','vtp mode client','vlan 30'],rt).out,/VTP VLAN configuration not allowed when device is in CLIENT mode\./);
  const sv=cli(b,'s',['configure terminal','vlan 40','end'],rt).b;assert.equal(N(sv.devices[0]).vtp.revision,1);
- assert.match(cli(b,'s',['configure terminal','interface vlan 10','standby 10 track 9'],rt).out,/Tracked object 9 does not exist/);
+ assert.doesNotMatch(cli(b,'s',['configure terminal','interface vlan 10','standby 10 track 9'],rt).out,/%/,'forward reference to a track object is accepted');
 });
 
 test('QoS MQC: class-map match dscp/precedence, policy priority/bandwidth/police/set, service-policy (queueing refused inbound), qosMqc synced; PPPoE dialer',()=>{
  const rt=newRt();let b=board([dev('router','r','R1','c8300-2n2s-4t2x')]);
- let r=cli(b,'r',['configure terminal','class-map match-any VOICE','match dscp ef','match ip precedence 5','exit','class-map match-all WEB','match access-group name WEB-ACL'],rt);assert.match(r.out,/ACL WEB-ACL does not exist/);
+ let r=cli(b,'r',['configure terminal','class-map match-any VOICE','match dscp ef','match ip precedence 5','exit','class-map match-all WEB','match access-group name WEB-ACL'],rt);assert.doesNotMatch(r.out,/%/,'IOS accepts a class matching an ACL defined later');
  r=cli(b,'r',['configure terminal','class-map match-any VOICE','match dscp ef','exit','policy-map WAN-OUT','class VOICE','priority percent 20','bandwidth 1000','exit','class class-default','fair-queue','police cir 1000000 conform-action transmit exceed-action drop','set dscp af11','exit','exit','interface Gi0/0/0','service-policy output WAN-OUT','exit','interface Gi0/0/1','service-policy input WAN-OUT','end'],rt);
  assert.match(r.out,/Must remove "priority" command before issuing "bandwidth"/);assert.match(r.out,/Queueing actions \(priority\/bandwidth\/shape\) are only allowed on output policies/);b=r.b;
  const q=N(b.devices[0]).qosMqc;assert.deepEqual(q.classMaps.VOICE,{matchAll:false,match:[{dscp:['ef']}]});assert.deepEqual(q.policyMaps['WAN-OUT'].classes,[{name:'VOICE',actions:{priorityPct:20}},{name:'class-default',actions:{fairQueue:true,police:{cirBps:1000000,exceed:'drop'},set:{dscp:'af11'}}}]);
