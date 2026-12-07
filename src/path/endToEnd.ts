@@ -20,6 +20,7 @@ import {isIp} from '../net/ip.ts';
 import type {NetRuntime} from '../net/types.ts';
 import {isWanNode} from '../world/sites.ts';
 import {cableLength,environmentOf,ENDPOINT_ROLES,type CableLength,type Environment} from './lengths.ts';
+import {fmtTime} from './format.ts';
 import {pathPerformance,type PathPerformance,type PerfOptions} from './performance.ts';
 import {linkBudget,maxPoeClassAt,MEDIUM_AWG,type LinkBudget,type Verdict} from './budget.ts';
 
@@ -324,7 +325,7 @@ export function assumptionsOf(r:PathReport):Assumption[]{
  const w=r.performance?.wifi;
  if(w&&w.rssiSource==='assumed')out.push({kind:'wifi',text:`Wi-Fi signal assumed ${w.rssiDbm} dBm for ${r.hops[0]?.name}: place it in a site zone (World view) to use the heat map.`,deviceId:w.clientId,action:'place-sites'});
  if(w&&w.client.source==='assumed')out.push({kind:'wifi-client',text:'Client radio assumed 2×2 Wi-Fi 6 on 80 MHz (no capability in its datasheet data).',deviceId:w.clientId,action:'none'});
- if(r.performance&&r.target==='internet'&&r.hops.at(-1)?.role==='internet')out.push({kind:'rtt',text:`Internet transit beyond the ISP POP assumed +${Math.round((r.performance.rttMs-r.totals.rttMs)*10)/10} ms RTT.`,action:'none'});
+ if(r.performance&&r.target==='internet'&&r.hops.at(-1)?.role==='internet')out.push({kind:'rtt',text:`Internet transit beyond the ISP POP assumed +${fmtTime(r.performance.rttMs-r.totals.rttMs)} RTT.`,action:'none'});
  const rank={length:0,wan:1,wifi:2,'wifi-client':3,rtt:4} as const;
  return out.sort((a,b)=>Number(/typical/.test(b.text))-Number(/typical/.test(a.text))||rank[a.kind]-rank[b.kind]);
 }

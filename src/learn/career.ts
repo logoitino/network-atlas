@@ -299,19 +299,22 @@ export function completionNotice(p:CareerProgress,id:CareerLevelId):string{
  if(r?.badge)return `🎉 Level complete: ${L.title} — badge "${L.badge.name}" earned${y?` (${y.done} of ${y.total} steps done by you)`:''}. The next level is unlocked in the Career path.`;
  return `Level complete (guided): ${L.title}${y?` — ${y.done} of ${y.total} steps done by you`:''}. The next level is unlocked; rebuild this one hands-on to earn the "${L.badge.name}" badge.`;
 }
-/** Record progress. `assistedSteps`/`totalSteps` come from the build guide (steps finished by "Do the rest for me" vs all steps):
+/** Record progress. `assistedSteps`/`totalSteps` come from the build guide (steps finished by "Do the rest for me" OR a step's own
+    "Do it for me" vs all steps):
     completing with fewer than HANDS_ON_SHARE of the steps done by hand completes the level as "guided" without the badge; a later
     hands-on completion upgrades it. */
-export function recordLevel(p:CareerProgress,status:LevelStatus,o:{now?:number;drillPassed?:boolean;quizScore?:number;assistedSteps?:number;totalSteps?:number}={}):CareerProgress{
+export function recordLevel(p:CareerProgress,status:LevelStatus,o:{now?:number;drillPassed?:boolean;quizScore?:number;assistedSteps?:number;totalSteps?:number;
+ /** The build guide's key verify steps pass on the board (planner/guide.ts guideVerified). false = not complete yet, however many objectives pass. */verified?:boolean}={}):CareerProgress{
  const L=careerLevel(status.level)!,prev=rec(p,L.id)??{},now=o.now??Date.now();
  const objectives=[...new Set([...(prev.objectives??[]),...status.objectives.filter(x=>x.ok).map(x=>x.id)])];
  const r:LevelRecord={...prev,startedAt:prev.startedAt??now,objectives,...(o.drillPassed!==undefined?{drillPassed:prev.drillPassed||o.drillPassed}:{}),...(o.quizScore!==undefined?{quizScore:Math.max(prev.quizScore??0,o.quizScore)}:{}),
   ...(o.totalSteps!==undefined?{totalSteps:o.totalSteps,assistedSteps:Math.min(o.totalSteps,o.assistedSteps??0)}:{})};
  const handsOn=!r.totalSteps||(r.totalSteps-(r.assistedSteps??0))/r.totalSteps>=HANDS_ON_SHARE;
- if(status.complete){if(!r.completedAt)r.completedAt=now;if(handsOn){r.badge=L.badge.id;delete r.guided;}else if(!r.badge)r.guided=true;}
+ const complete=status.complete&&o.verified!==false;
+ if(complete){if(!r.completedAt)r.completedAt=now;if(handsOn){r.badge=L.badge.id;delete r.guided;}else if(!r.badge)r.guided=true;}
  const levels={...(p.career?.levels??{}),[L.id]:r};
  const nx=CAREER_LEVELS.find(l=>levels[l.id]?.completedAt===undefined);
- const current=status.complete?nx?.id:(p.career?.current??L.id);
+ const current=complete?nx?.id:(p.career?.current??L.id);
  return {...p,career:{levels,...(current?{current}:{})}};
 }
 /** 3 deterministic quiz questions for a level (rotate with seed). */

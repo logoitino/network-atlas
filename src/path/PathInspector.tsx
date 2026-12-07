@@ -7,6 +7,7 @@ import {rateLabel} from '../portTelemetry.ts';
 import {pathReport,applyFix,internetNode,type PathHop,type PathLink,type PathReport,type Suggestion} from './endToEnd.ts';
 import {setCableLength,ENDPOINT_ROLES,lengthLabel,type LengthPart} from './lengths.ts';
 import {orderPlan} from './order.ts';
+import {fmtTime,fmtTimeUs} from './format.ts';
 import type {Verdict} from './budget.ts';
 import {ENCAP_OVERHEAD,type Encap,type PathPerformance} from './performance.ts';
 import {faultsOffPath} from '../net/faults.ts';
@@ -19,8 +20,7 @@ const PART_COLOR:Record<LengthPart,string>={'patch cord':'#60a5fa',horizontal:'#
 const ACCESS_SHORT:Record<string,string>={gpon:'provider GPON',fibre:'provider fibre',dsl:'provider DSL loop',coax:'provider coax'};
 const VERDICT_TXT:Record<Verdict,string>={pass:'Within spec',warn:'Marginal',fail:'Out of spec',unknown:'Not assessed'};
 const fmtM=(m:number)=>m>=1000?`${(m/1000).toFixed(m>=10000?1:2)} km`:`${m.toFixed(m<10?1:0)} m`;
-const fmtMs=(ms:number)=>ms<1?`${(ms*1000).toFixed(ms<0.01?1:0)} µs`:`${ms.toFixed(2)} ms`;
-const fmtUs=(us:number)=>us<1?`${(us*1000).toFixed(0)} ns`:us<1000?`${us.toFixed(us<10?2:1)} µs`:`${(us/1000).toFixed(2)} ms`;
+const fmtMs=fmtTime,fmtUs=fmtTimeUs;
 
 function RoleIcon({role,size=30}:{role:Role;size?:number}){
  const s=ROLE_STYLE[role];
@@ -166,14 +166,14 @@ function Performance({p,onFocus}:{p:PathPerformance;onFocus:(id:string)=>void}){
   <div className="pi-perf-grid">
    <div><span>TCP throughput</span><b>{fmtMbps(p.tcp.mbps)}</b><small>limited by {p.tcp.limitedBy}</small></div>
    <div><span>RTT</span><b>{fmtMs(p.rttMs)}</b><small title={p.rttBasis}>{p.rttBasis}</small></div>
-   <div><span>Jitter idle → loaded</span><b>{p.jitter.idleMs.toFixed(2)} → {p.jitter.loadedMs.toFixed(1)} ms</b><small>{p.jitter.worstQueue?`queue at ${p.jitter.worstQueue.hop}`:'no congested hop'}</small></div>
+   <div><span>Jitter idle → loaded</span><b>{fmtTime(p.jitter.idleMs)} → {fmtTime(p.jitter.loadedMs)}</b><small>{p.jitter.worstQueue?`queue at ${p.jitter.worstQueue.hop}`:'no congested hop'}</small></div>
    <div><span>MTU / overlay</span><b>{p.mtu.pathMtu} B{p.mtu.overheadB?` − ${p.mtu.overheadB} B`:''}</b><small className={p.mtu.fragmentation?'warn':''}>{p.mtu.fragmentation?'fragmentation risk':`MSS ${p.mssBytes} B`}</small></div>
   </div>
   <h4>What limits performance here</h4>
   <ol className="pi-limits">{p.limiters.slice(0,6).map((l,i)=><li key={i} className={l.contention?'shared':''}><div className="pi-lim-top"><b>{l.factor}</b><span>{fmtMbps(l.mbps)}</span></div><p className="pi-small">{l.fix}</p>{l.deviceId&&<button className="ghost" onClick={()=>onFocus(l.deviceId!)}>Show on map</button>}</li>)}</ol>
-  {p.wifi&&<><h4>Wi-Fi hop <span className="pi-sub">{p.wifi.apName}</span></h4><dl className="pi-kv cols"><dt>RSSI</dt><dd className={p.wifi.rssiDbm<-67?'warn':''}>{p.wifi.rssiDbm} dBm ({p.wifi.rssiSource})</dd><dt>Rate</dt><dd>MCS {p.wifi.mcs} · {p.wifi.phyMbps} Mb/s PHY</dd><dt>Channel</dt><dd>{p.wifi.band} · {p.wifi.widthMhz} MHz</dd><dt>Sharing</dt><dd>{p.wifi.coChannelAps} co-ch · {p.wifi.clients} clients</dd><dt>Effective</dt><dd>{fmtMbps(p.wifi.effectiveMbps)}</dd><dt>Airtime</dt><dd>{p.wifi.airtimeMs} ms</dd></dl>{p.wifi.notes.slice(0,2).map(n=><p key={n} className="pi-note">{n}</p>)}</>}
+  {p.wifi&&<><h4>Wi-Fi hop <span className="pi-sub">{p.wifi.apName}</span></h4><dl className="pi-kv cols"><dt>RSSI</dt><dd className={p.wifi.rssiDbm<-67?'warn':''}>{p.wifi.rssiDbm} dBm ({p.wifi.rssiSource})</dd><dt>Rate</dt><dd>MCS {p.wifi.mcs} · {p.wifi.phyMbps} Mb/s PHY</dd><dt>Channel</dt><dd>{p.wifi.band} · {p.wifi.widthMhz} MHz</dd><dt>Sharing</dt><dd>{p.wifi.coChannelAps} co-ch · {p.wifi.clients} clients</dd><dt>Effective</dt><dd>{fmtMbps(p.wifi.effectiveMbps)}</dd><dt>Airtime</dt><dd>{fmtTime(p.wifi.airtimeMs)}</dd></dl>{p.wifi.notes.slice(0,2).map(n=><p key={n} className="pi-note">{n}</p>)}</>}
   {p.firewalls.length>0&&<><h4>Firewall / NAT</h4>{p.firewalls.map(f=><div key={f.deviceId} className="pi-fw"><b>{f.name}</b>{f.sessionPct!==undefined&&<span className={f.sessionPct>=80?'warn':''}> · sessions {f.sessionPct}% of {(f.maxSessions??f.natEntries)!.toLocaleString('en-US')}</span>}{f.notes.slice(0,2).map(n=><p key={n} className="pi-small">{n}</p>)}</div>)}</>}
-  {(p.mtu.notes.length>0||p.jitter.notes.length>0)&&<details className="pi-assume"><summary>TCP, jitter and MTU detail</summary><ul>{[...p.tcp.notes,...p.jitter.notes,...p.mtu.notes].map((n,i)=><li key={i}>{n}</li>)}{p.jitter.queues.map(q=><li key={q.deviceId}>{q.hop}: {q.queueMB} MB queue drains at {fmtMbps(q.drainMbps)} → {q.queueMs} ms ({q.basis==='spec'?`25 % of the ${q.bufferMB} MB shared buffer`:'buffer assumed'}).</li>)}</ul></details>}
+  {(p.mtu.notes.length>0||p.jitter.notes.length>0)&&<details className="pi-assume"><summary>TCP, jitter and MTU detail</summary><ul>{[...p.tcp.notes,...p.jitter.notes,...p.mtu.notes].map((n,i)=><li key={i}>{n}</li>)}{p.jitter.queues.map(q=><li key={q.deviceId}>{q.hop}: {q.queueMB} MB queue drains at {fmtMbps(q.drainMbps)} → {fmtTime(q.queueMs)} ({q.basis==='spec'?`25 % of the ${q.bufferMB} MB shared buffer`:'buffer assumed'}).</li>)}</ul></details>}
  </section>;
 }
 

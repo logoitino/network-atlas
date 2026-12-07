@@ -81,7 +81,7 @@ export function labelOf(m:DcModel|undefined,id:string):string{
 function labelOfRaw(m:DcModel,id:string):string{
  for(const [hi,h] of m.halls.entries()){const hn=`Hall ${hi+1}`;
   const ci=h.crah.findIndex(u=>u.id===id);if(ci>=0)return `CRAH-${String(ci+1).padStart(2,'0')} · ${hn}`;
-  const p=h.pdus.find(x=>x.id===id);if(p){const same=h.pdus.filter(x=>x.side===p.side&&x.kind===p.kind);return `${p.kind==='rpp'?'RPP':'PDU'} ${p.side}${same.indexOf(p)+1} · ${hn}`;}
+  const p=h.pdus.find(x=>x.id===id);if(p){const same=h.pdus.filter(x=>x.side===p.side&&x.kind===p.kind);return `${p.kind==='rpp'?'RPP':'PDU'}-${p.side}${same.indexOf(p)+1} · ${hn}`;}
   const cd=(h.cdus??[]).find(x=>x.id===id);if(cd){const same=(h.cdus??[]).filter(x=>x.row===cd.row);return `CDU ${cd.row??''}-${same.indexOf(cd)+1} · ${hn}`;}
   const t=h.trays.find(x=>x.id===id);if(t){const row=h.rows.find(r=>t.id.endsWith(r.id));return `${t.kind==='fibre-raceway'?'Fibre raceway':t.kind==='ladder'?'Ladder rack':'Tray'} ${row?`row ${row.name}`:t.id.includes('spine')?'(spine)':''} · ${hn}`.replace(/\s+/g,' ');}
   const b=h.busways.find(x=>x.id===id);if(b)return `Busway ${b.id.split('-bus-')[1]?.replace('-',' ')??''} · ${hn}`;

@@ -13,6 +13,7 @@ import * as phys from '../net/phys.ts';
 import * as faults from '../net/faults.ts';
 import {siteInfra,rssiAt,type AccessPoint} from '../world/infra.ts';
 import type {PathHop,PathReport} from './endToEnd.ts';
+import {fmtTime} from './format.ts';
 
 export type Encap='none'|'vxlan'|'geneve'|'gre'|'ipsec'|'wireguard'|'mpls';
 /** Per-packet overhead added inside the path MTU (bytes, IPv4 outer). IPsec ESP tunnel AES-GCM ≈ 54–73 B with padding. */
@@ -193,7 +194,7 @@ export function pathPerformance(b:Board,r:PathReport,o:PerfOptions={}):PathPerfo
  const hops=r.hops,toInternet=r.target==='internet'&&hops.at(-1)?.role==='internet';
  const extra=toInternet?o.internetRttMs??20:0;
  const rttMs=r3(r.totals.rttMs+extra),rwnd=o.rwndBytes??4*1024*1024;
- const rttBasis=toInternet?`${r3(r.totals.rttMs)} ms to the ISP POP + ${extra} ms to a typical Internet server (assumption)`:'LAN path round trip (no queueing)';
+ const rttBasis=toInternet?`${fmtTime(r.totals.rttMs)} to the ISP POP + ${fmtTime(extra)} to a typical Internet server (assumption)`:'LAN path round trip (no queueing)';
  const encap=o.encap??detectEncap(b,hops),mtu=mtuInfo(b,hops,encap);
  // Wi-Fi hop
  const wl=hops.find(h=>h.link?.wireless);let wifi:WifiHop|undefined;
@@ -217,7 +218,7 @@ export function pathPerformance(b:Board,r:PathReport,o:PerfOptions={}):PathPerfo
  const goodput=(m:number)=>Math.round(m*(mtu.mssBytes)/(mtu.pathMtu+38));// Ethernet framing + IP/TCP headers
  const cands:[string,number][]=[['link bottleneck',goodput(bottle||Infinity)],['receive window ÷ RTT',windowMbps],['packet loss (Mathis)',mathisMbps],['firewall / NAT throughput',fwCap],['Wi-Fi airtime',wifiCap]];
  const best=cands.reduce((a,c)=>c[1]<a[1]?c:a);
- if(toInternet)notes.push(`RTT ${rttMs} ms includes ${extra} ms of Internet transit (assumption): the window and loss limits scale with it.`);
+ if(toInternet)notes.push(`RTT ${fmtTime(rttMs)} includes ${fmtTime(extra)} of Internet transit (assumption): the window and loss limits scale with it.`);
  notes.push(`Window ${Math.round(rwnd/1024)} KiB (autotuned hosts); a legacy 64 KiB window would cap TCP at ${Math.round(65535*8/rttS/1e6)} Mb/s on this RTT.`);
  notes.push(`Loss estimate ${lossPct} % (clean wired ≈ 1e-5 %, marginal optics, Wi-Fi retries${toInternet?', Internet path ≈ 0.001 %':''}).`);
  if(lossPct>0)notes.push('Mathis models loss-based (Reno-style) TCP: CUBIC reaches roughly 2–3× more on long fat paths and BBR is not loss-limited, so treat it as a conservative floor.');
@@ -235,7 +236,7 @@ export function pathPerformance(b:Board,r:PathReport,o:PerfOptions={}):PathPerfo
  const idle=r2((wifi?wifi.airtimeMs*0.5:0)+hops.length*0.005);
  const loaded=r2(idle+(worst?worst.queueMs*0.5:0));
  const jnotes:string[]=[];
- if(worst&&worst.queueMs>30)jnotes.push(`Bufferbloat: a full queue at ${worst.hop} adds up to ${worst.queueMs} ms; enable smart queue management (fq_codel / CAKE) shaped ~5 % under the link rate${toInternet?' on the WAN':''}.`);
+ if(worst&&worst.queueMs>30)jnotes.push(`Bufferbloat: a full queue at ${worst.hop} adds up to ${fmtTime(worst.queueMs)}; enable smart queue management (fq_codel / CAKE) shaped ~5 % under the link rate${toInternet?' on the WAN':''}.`);
  jnotes.push('Loaded jitter ≈ half the worst full-queue delay plus Wi-Fi contention; idle jitter is serialization and airtime variance only.');
  // limiters, ranked
  const limiters:Limiter[]=[];
@@ -244,7 +245,7 @@ export function pathPerformance(b:Board,r:PathReport,o:PerfOptions={}):PathPerfo
  if(toInternet&&wanHop?.link){const w=wanHop.link.speedMbps,per=r.totals.users?Math.round(w/r.totals.users):w;limiters.push({factor:`ISP hand-off shared by ${r.totals.users} ${r.totals.usersSource==='plan'?'users':'endpoints'} (per user when all are busy)`,mbps:per,contention:true,where:wanHop.name,deviceId:wanHop.deviceId,fix:'Order a faster circuit, add a second ISP (SD-WAN load-share), or apply per-user QoS.'});}
  for(const f of firewalls)if(f.inspectedGbps||f.plainGbps)limiters.push({factor:`${f.name} ${f.inspectedGbps?f.inspectedLabel+' throughput':'firewall throughput'}`,mbps:Math.round((f.inspectedGbps??f.plainGbps!)*1000),where:f.name,deviceId:f.deviceId,fix:f.inspectedGbps&&f.plainGbps?`Scope IPS/threat inspection to untrusted traffic (plain forwarding ${rateLabel(f.plainGbps*1000)}), or size up the appliance.`:'Size up the appliance or offload trusted flows.'});
  for(const f of firewalls)if(f.sessionPct!==undefined&&f.sessionPct>=50)limiters.push({factor:`${f.name} session table ${f.sessionPct}% full`,mbps:f.sessionPct>=100?0:Math.round((1-f.sessionPct/100)*tcp.bottleneckMbps),...(f.sessionPct>=100?{}:{contention:true as const}),where:f.name,deviceId:f.deviceId,fix:'Shorten idle timeouts, block chatty apps, or move to a model with a larger session table.'});
- limiters.push({factor:`TCP window ${Math.round(rwnd/1024)} KiB over ${rttMs} ms RTT`,mbps:windowMbps,fix:'Enable window scaling / larger socket buffers on the hosts; use parallel streams for bulk copies.'});
+ limiters.push({factor:`TCP window ${Math.round(rwnd/1024)} KiB over ${fmtTime(rttMs)} RTT`,mbps:windowMbps,fix:'Enable window scaling / larger socket buffers on the hosts; use parallel streams for bulk copies.'});
  if(lossPct>0)limiters.push({factor:`Packet loss ${lossPct} % (Mathis)`, /* residual loss that rounds to 0 % is not a limit: hide the row */mbps:mathisMbps,fix:wifi?'Improve Wi-Fi SNR (closer AP, less co-channel), clean marginal optics.':'Clean or replace marginal optics; fix CRC/FEC errors; avoid lossy middleboxes.'});
  if(wifi)limiters.push({factor:`Wi-Fi airtime (${wifi.rssiDbm} dBm, MCS ${wifi.mcs}, ${wifi.coChannelAps} co-channel, ${wifi.clients} clients)`,mbps:wifi.effectiveMbps,where:wifi.apName,deviceId:wifi.apId,fix:'Add / move APs for ≥ −67 dBm, use 80/160 MHz on 5/6 GHz, split clients across APs, separate co-channel APs.'});
  for(const ov of r.totals.oversub)if(ov.ratio>1&&ov.tier!=='other')limiters.push({factor:`${ov.name} oversubscribed ${ov.ratio}:1 (per port when all are busy)`,mbps:Math.round(ov.uplinkMbps/ov.ratio),contention:true,where:ov.name,deviceId:ov.deviceId,fix:'Fair share per port when every port is busy: add uplinks or faster uplinks.'});

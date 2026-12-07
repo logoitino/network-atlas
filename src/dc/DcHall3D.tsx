@@ -13,7 +13,7 @@ import {CameraRig} from '../motion/camera.ts';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
 import type {Board} from '../board.ts';
 import {CABINETS,CDUS,COOLING_UNITS,TILE_AIRFLOW} from './catalog.ts';
-import {allSlots,calc,crahRect,fibreY,dcSite,perfTilesOf,readDc,rowRect,serviceZone,COLD_AISLE_M,HOT_AISLE_M,TRAY_HEIGHT_M,type Rect} from './model.ts';
+import {allSlots,calc,crahRect,fibreY,labelOf,dcSite,perfTilesOf,readDc,rowRect,serviceZone,COLD_AISLE_M,HOT_AISLE_M,TRAY_HEIGHT_M,type Rect} from './model.ts';
 import {dcimTelemetry} from './dcim.ts';
 import {alongPath,buildSteps,rollInPath,rollProgress} from './buildseq.ts';
 import {ironbow,irTemps,trayFillColor,walkMove} from './hall3d.ts';
@@ -84,7 +84,11 @@ export function DcHall3D({board,siteId,hallId,heatMap:heat0=false,onPickRack,onO
    for(const row of hall.rows){const rr=rowRect(row),fz=row.facing==='south'?rr.y+rr.d:rr.y-COLD_AISLE_M;let x=row.x;row.racks.forEach((s,i)=>{const w=CABINETS[s.cabinet].widthMm/1000;for(let k=0;k<tiles.perRack;k++){const tx=x+(w-.58)/2,tz=row.facing==='south'?fz+.02+k*.6:fz+COLD_AISLE_M-.6-k*.6+.02;if(k>=2)return;
      stage(box(.58,.004,.58,tx,.002,tz,under),1,i/row.racks.length);const t2=box(.58,.012,.58,tx,.007,tz,tm);t2.userData.tile=true;stage(t2,1,i/row.racks.length);}x+=w;});}}
   // ── 2 cooling & electrical gear + service clearances ──
-  const zoneMat=new T.MeshBasicMaterial({color:0xfacc15,transparent:true,opacity:IR?.1:.28,depthWrite:false}),zone=(r:Rect)=>{const p=new T.Mesh(new T.PlaneGeometry(r.w,r.d),zoneMat);p.rotation.x=-Math.PI/2;p.position.set(r.x+r.w/2,.006,r.y+r.d/2);g.add(p);stage(p,2);};
+  // service clearance = floor marking, not floor tiles: diagonal yellow hatching + a solid border line (as painted on site)
+  const hatch=(()=>{const c=document.createElement('canvas');c.width=c.height=64;const x=c.getContext('2d');if(x){x.strokeStyle='#eab308';x.lineWidth=10;for(let i=-64;i<128;i+=32){x.beginPath();x.moveTo(i,64);x.lineTo(i+64,0);x.stroke();}}const t=new T.CanvasTexture(c);t.wrapS=t.wrapT=T.RepeatWrapping;return t;})();
+  const edgeMat=new T.LineBasicMaterial({color:0xca8a04}),zone=(r:Rect)=>{const tx=hatch.clone();tx.needsUpdate=true;tx.repeat.set(r.w/.35,r.d/.35);
+   const p=new T.Mesh(new T.PlaneGeometry(r.w,r.d),new T.MeshBasicMaterial({map:tx,transparent:true,opacity:IR?.12:.45,depthWrite:false}));p.rotation.x=-Math.PI/2;p.position.set(r.x+r.w/2,.006,r.y+r.d/2);g.add(p);stage(p,2);
+   const e=new T.LineSegments(new T.EdgesGeometry(new T.PlaneGeometry(r.w,r.d)),edgeMat);e.rotation.x=-Math.PI/2;e.position.set(r.x+r.w/2,.007,r.y+r.d/2);g.add(e);stage(e,2);};
   // controller screens + status LEDs on each unit's service face (where the operator stands)
   const scr=new T.MeshBasicMaterial({color:0x0b1f33}),scrTxt=new T.MeshBasicMaterial({color:0x38bdf8}),ledOk=new T.MeshBasicMaterial({color:0x22c55e}),ledBad=new T.MeshBasicMaterial({color:0xef4444});
   const panel=(b:Rect,z:Rect,y:number,bad:boolean,step:number)=>{const nx=z.x>=b.x+b.w-1e-6?1:z.x+z.w<=b.x+1e-6?-1:0,nz=z.y>=b.y+b.d-1e-6?1:z.y+z.d<=b.y+1e-6?-1:0,cx2=b.x+b.w/2+nx*(b.w/2+.006),cz2=b.y+b.d/2+nz*(b.d/2+.006),rot=nx?Math.PI/2*nx:nz<0?Math.PI:0;
@@ -98,7 +102,7 @@ export function DcHall3D({board,siteId,hallId,heatMap:heat0=false,onPickRack,onO
   hall.crah.forEach((u,i)=>{const spec=COOLING_UNITS[u.model],cr=crahRect(u),tc=tel?.crah.find(x=>x.id===u.id);const b=box(cr.w,1.95,cr.d,cr.x,0,cr.y,IR?new T.MeshBasicMaterial({color:0x4b5563}):mat(0xe5edf3));stage(b,2,i*.1);
    if(!(u.rot===90||u.rot===270))stage(box((spec?.widthMm??2550)/1000-.1,1.4,.01,u.x+.05,.3,u.rot===180?u.y-.005:u.y+(spec?.depthMm??900)/1000,IR&&tc?irMat(tc.supplyC):mat(0x94a3b8)),2,i*.1);const zc=serviceZone(hall,'crah',cr);zone(zc);if(!IR)panel(cr,zc,1.45,false,2);label(`CRAH-${String(i+1).padStart(2,'0')} · ${u.kW} kW`,cr.x+cr.w/2,2.25,cr.y+cr.d/2,2);});
   for(const cd of hall.cdus??[]){const sp=CDUS[cd.model],w=(sp?.widthMm??600)/1000,d=(sp?.depthMm??1200)/1000;stage(box(w,2,d,cd.x,0,cd.y,mat(0x67e8f9)),2);const zc=serviceZone(hall,'cdu',{x:cd.x,y:cd.y,w,d});zone(zc);if(!IR)panel({x:cd.x,y:cd.y,w,d},zc,1.5,false,2);label(`CDU ${cd.row??''}`.trim(),cd.x+w/2,2.3,cd.y+d/2,2);}
-  for(const p of hall.pdus){stage(box(.8,1.9,1.2,p.x,0,p.y,mat(p.side==='A'?0x93b4f5:0xf8b98a)),2);{const zc=serviceZone(hall,p.kind==='rpp'?'rpp':'pdu',{x:p.x,y:p.y,w:.8,d:1.2});zone(zc);if(!IR)panel({x:p.x,y:p.y,w:.8,d:1.2},zc,1.5,false,2);label(`${p.kind==='rpp'?'RPP':'PDU'} ${p.side}`,p.x+.4,2.2,p.y+.6,2);}}
+  for(const p of hall.pdus){stage(box(.8,1.9,1.2,p.x,0,p.y,mat(p.side==='A'?0x93b4f5:0xf8b98a)),2);{const zc=serviceZone(hall,p.kind==='rpp'?'rpp':'pdu',{x:p.x,y:p.y,w:.8,d:1.2});zone(zc);if(!IR)panel({x:p.x,y:p.y,w:.8,d:1.2},zc,1.5,false,2);label(labelOf(m,p.id).split(' · ')[0],p.x+.4,2.2,p.y+.6,2);}}
   // ── 3 cabinets roll in (groups: body, side panels, perforated doors, top brush, feet; 8 equipment + LEDs) ──
   const pick:T.Object3D[]=[],slots=allSlots(m).filter(p=>p.hall.id===hall.id),body=mat(0x2b3138,{metalness:.3,roughness:.5}),side=mat(0x353d46,{metalness:.35,roughness:.5}),planned=mat(0xcbd5e1,{transparent:true,opacity:.45}),brush=mat(0x0b0f14),feetM=mat(0x111827),equip=mat(0x1f2937),led=new T.MeshBasicMaterial({color:0x22c55e});
   const doorMats=new Map<number,T.Material>(),doorMat=(pct:number)=>{let d=doorMats.get(pct);if(!d){d=new T.MeshLambertMaterial({color:IR?0x101624:0x3b434c,alphaMap:(()=>{const tx=perfTexture(pct||1);tx?.repeat.set(3,8);return tx;})(),alphaTest:.5,side:T.FrontSide});doorMats.set(pct,d);}return d;};
@@ -216,7 +220,7 @@ export function DcHall3D({board,siteId,hallId,heatMap:heat0=false,onPickRack,onO
   {overlay==='ir'&&<div className="dc3-legend ir"><b>IR thermography</b><span>18 °C</span><i/><span>45 °C</span><small>Front doors: inlet sensors bottom→top · rear: exhaust · CRAH: return/supply. Bright tops = recirculation.</small></div>}
   {overlay==='heat'&&<div className="dc3-legend ir"><b>Inlet heat</b><span>18 °C</span><i style={{background:'linear-gradient(90deg,hsl(223 75% 55%),hsl(110 75% 55%),hsl(0 75% 55%))'}}/><span>35 °C</span><small>Front doors tinted by each rack's inlet temperature (ASHRAE A1 recommended 18–27 °C).</small></div>}
   {overlay==='tray'&&<div className="dc3-legend"><b>Tray fill</b><span className="g">≤ 40 %</span><span className="a">40–50 %</span><span className="r">&gt; 50 %</span><small>TIA-569: design to 40 %, never above 50 %.</small></div>}
-  {overlay==='none'&&<div className="dc3-legend">{tileTxt&&<><b>Raised floor</b><small>{tileTxt} in each cold aisle</small></>}<small>Yellow floor areas: service clearance in front of CRAHs, PDUs and CDUs (keep clear) — not airflow tiles.</small></div>}
+  {overlay==='none'&&<div className="dc3-legend">{tileTxt&&<><b>Raised floor</b><small>{tileTxt} in each cold aisle</small></>}<small>Yellow hatched floor markings: service clearance in front of CRAHs, PDUs and CDUs (keep clear) — not airflow tiles.</small></div>}
   {hint&&<div className="dc3-hint">{hint}</div>}
   {selRack&&view==='orbit'&&buildT===null&&<div className="dc3-card"><b>{selRack.label}</b><small>{selRack.rackId?'Built cabinet':'Planned position'}</small><div><button onClick={()=>rigRef.current?.frameSel()} title="F">Frame</button>{selRack.rackId&&(onOpenRack??onPickRack)&&<button className="on" onClick={()=>(onOpenRack??onPickRack)!(selRack.rackId!)} title="Enter">Open elevation</button>}<button onClick={()=>{setSelRack(null);rigRef.current?.frameHall();}} aria-label="Clear selection">×</button></div></div>}
   {buildT!==null&&steps.length>0&&<div className="dc3-build"><div className="dcs-step"><span className="dcs-n">{cur+1}/9</span><b>{steps[cur].title}</b></div><p className="dcs-crew"><b>Crew:</b> {steps[cur].crew}</p>

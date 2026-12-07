@@ -9,6 +9,7 @@ import {BREAKOUT,breakoutHead,cageClass,isBreakout,nextBreakoutLane,opticChoices
 import {QSFP_ONLY_CABLES,QSFP_OPTICS,CAGE_RATE,isSfpOptic,sfpChoices,SFP_OPTICS} from './optics.ts';
 import {realPortName} from './references.ts';
 import {wifiAssociations} from './net/topology.ts';
+import {hasWifiNic,wifiScan} from './hostShell.ts';
 import {portProfile} from './switching.ts';
 import {jackFor} from './panels.ts';
 import {cableAt,opposite,profileMatches,wantedProfile} from './builderGuide.ts';
@@ -62,10 +63,14 @@ export function passiveChecklist(b:Board,d:Device):CheckItem[]{
 
 /* ───────── Wi-Fi clients (laptops / phones on an SSID never need a cable) ───────── */
 /** Host with a Wi-Fi NIC and a planned / joined SSID. */
-export const isWifiClient=(d:Device)=>Boolean(d.net?.wifi?.ssid)&&!['ap','switch','router','firewall'].includes(d.kind);
+/** A wireless client: configured for an SSID, or a host with a Wi-Fi card and no cable on a board that has Wi-Fi. */
+export const isWifiClient=(d:Device,b?:Board)=>{if(['ap','switch','router','firewall'].includes(d.kind))return false;if(d.net?.wifi?.ssid)return true;
+ if(!b||!hasWifiNic(d)||b.cables.some(c=>c.a.device===d.id||c.b.device===d.id))return false;return b.devices.some(x=>x.kind==='ap'||(x.net?.ssids??[]).length>0);};
 /** The Wi-Fi step a client still needs ('' when it is associated to an AP broadcasting its SSID). */
 export function wifiStep(b:Board,d:Device):{title:string;body:string;action?:GuideAction}|undefined{
- if(!isWifiClient(d))return;const w=d.net!.wifi!;let a;try{a=wifiAssociations(b).find(x=>x.client.id===d.id);}catch{a=undefined;}
+ if(!isWifiClient(d,b))return;
+ if(!d.net?.wifi){const nets=wifiScan(b,d);return {title:`Join ${d.name} to Wi-Fi`,body:nets.length?`${d.name} is a wireless client — no cable. Select ${d.name} → Desktop → Wi-Fi, pick ${nets.map(x=>x.ssid).join(' or ')} and enter its passphrase.`:`${d.name} is a wireless client — no cable. No network is on the air yet: create the SSID on the Wi-Fi router or AP first (the build guide\'s Wi-Fi step).`,action:{kind:'focus',device:d.id,label:`Open ${d.name}`} as GuideAction};}
+ const w=d.net!.wifi!;let a;try{a=wifiAssociations(b).find(x=>x.client.id===d.id);}catch{a=undefined;}
  if(a?.ap)return;
  const ap=(w.ap?at(b,w.ap):undefined)??b.devices.find(x=>x.kind==='ap')??b.devices.find(x=>(x.net?.ssids??[]).length);
  const broadcasting=b.devices.some(x=>(x.net?.ssids??[]).some(y=>y.name===w.ssid));
@@ -282,7 +287,7 @@ export function deviceChecklist(b:Board,d:Device,view?:GuideView):CheckItem[]{
   else if(hasDualPsu(d.kind)&&feed==='ac'){const [a,z]=psuPair(d);items.push({label:'Redundant power',done:a&&z,detail:a&&z?'Both PSUs seated':'One PSU is out — no N+1 redundancy',action:a&&z?undefined:{kind:'psu',device:d.id,label:'Reseat PSU'}});}
  }
  const free=ports(d).find(p=>!cableAt(b,{device:d.id,port:p})),freeTypes=free?cablesForPort(b,{device:d.id,port:free}):[];
- if(isWifiClient(d)){const ws=wifiStep(b,d);items.push({label:ws?`Joins Wi-Fi ${d.net!.wifi!.ssid}`:`On Wi-Fi ${d.net!.wifi!.ssid}`,done:!ws,detail:ws?ws.body:'Associated — wireless clients need no cable'});}
+ if(isWifiClient(d,b)){const ws=wifiStep(b,d);items.push({label:ws?`Join Wi-Fi${d.net?.wifi?` ${d.net.wifi.ssid}`:''}`:`On Wi-Fi ${d.net!.wifi!.ssid}`,done:!ws,detail:ws?ws.body:'Associated — wireless clients need no cable'});}
  else items.push({label:attached.length?'Cabled':'Cable it',done:attached.length>0,detail:attached.length?`${attached.length} link${attached.length===1?'':'s'}`:`No links yet${freeTypes[0]?` — ${realPortName(d,free!)} takes ${CABLE_TYPES[freeTypes[0]].label}`:''}`,action:!attached.length&&free&&freeTypes[0]?{kind:'cable',type:freeTypes[0],from:{device:d.id,port:free},label:`Cable ${realPortName(d,free)} with ${CABLE_TYPES[freeTypes[0]].label}`}:undefined});
  if(attached.length){
   const down=attached.find(c=>!carrier(b,c));
@@ -353,7 +358,7 @@ export function liveSuggestion(b:Board,ctx:{device?:string;port?:string;view?:Gu
  if(!ctx.exercise&&(dc||b.devices.some(x=>isPdu(x)))){const need=b.devices.find(x=>rackPowerStep(b,x,ctx.view));if(need){const st=rackPowerStep(b,need,ctx.view)!;return {tone:'warn',title:st.title,body:st.body,actions:st.action?[st.action]:[]};}}
  if(!b.devices.length)return {tone:'info',title:'Start building',body:'Drag a switch and an endpoint from the device tray onto the map. Cables are in the tray\'s Connections tab: drag one between two ports.',actions:[]};
  const wc=b.devices.find(v=>wifiStep(b,v));if(wc){const st=wifiStep(b,wc)!;return {tone:'info',title:st.title,body:st.body,actions:st.action?[st.action]:[]};}
- const lonely=b.devices.find(v=>ports(v).length>0&&!passiveRole(v)&&!isWifiClient(v)&&!isPdu(v)&&v.kind!=='power'&&!b.cables.some(c=>c.a.device===v.id||c.b.device===v.id));
+ const lonely=b.devices.find(v=>ports(v).length>0&&!passiveRole(v)&&!isWifiClient(v,b)&&!isPdu(v)&&v.kind!=='power'&&!b.cables.some(c=>c.a.device===v.id||c.b.device===v.id));
  if(lonely){const free=ports(lonely).find(p=>!cableAt(b,{device:lonely.id,port:p}));const t=free?cablesForPort(b,{device:lonely.id,port:free})[0]:undefined;return {tone:'info',title:`${lonely.name} isn't connected`,body:t?`Its ${realPortName(lonely,free!)} takes ${CABLE_TYPES[t].label}. Drag that cable from the tray\'s Connections tab onto it.`:'Click it to see its ports.',actions:[...(t?[{kind:'cable',type:t,from:{device:lonely.id,port:free!},label:`Plug ${CABLE_TYPES[t].label} into ${lonely.name}`} as GuideAction]:[]),{kind:'focus',device:lonely.id,label:`Open ${lonely.name}`}]};}
  const down=b.cables.find(c=>!carrier(b,c));
  if(down){const dv=at(b,down.a.device)!;const fix=linkFix(b,down.a);return {tone:'warn',title:'A link is down',body:`${dv.name} ${realPortName(dv,down.a.port)}: ${fix?.body??'no carrier'}`,actions:[...(fix?.actions??[]),{kind:'focus',device:dv.id,port:down.a.port,label:'Open port'}],commands:fix?.commands};}

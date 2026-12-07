@@ -11,7 +11,7 @@ import {runningConfig} from '../cli/ios.ts';
 import {junosSet} from '../cli/junos.ts';
 import {cliName,flavorOf,ip2n,mask2len,n2ip,serverIfName} from '../cli/common.ts';
 import {needsSetup} from '../cli/boot.ts';
-import {ifName} from '../net/topology.ts';
+import {ifName,wifiAssociations} from '../net/topology.ts';
 import {hostAddressOf} from '../net/topology.ts';
 import {createNetRuntime} from '../net/engine.ts';
 import type {NetRuntime} from '../net/types.ts';
@@ -46,6 +46,27 @@ const HOST=new Set(['workstation','server','ap','phone']);
 /** ISP / carrier gear is provisioned by the provider: kept as-is in the factory build and not part of the guide. */
 export const providerOwned=(d:Device)=>/^(ISP|MPLS-PE)/.test(d.name)||/carrier|internet/i.test(d.name);
 const isNet=(d:Device)=>NET.has(d.kind)&&!providerOwned(d);
+/** Guide-step check: the host really has its address (DHCP lease / static) on the current board. */
+function addrCheck(b:Board,t:Device):{ok:boolean;detail:string}{
+ const d=at(b,t.id);if(!d)return {ok:false,detail:`${t.name} is not on the board`};
+ if(t.net?.host?.mode==='static'){const ip=t.net.host.ip;return d.net?.host?.ip===ip?{ok:true,detail:`${t.name} has ${ip}`}:{ok:false,detail:`${t.name} should have static ${ip}`};}
+ const lease=d.net?.lease?.ip;return lease&&!lease.startsWith('169.254.')?{ok:true,detail:`${t.name} leased ${lease}`}:{ok:false,detail:`${t.name} has no DHCP lease yet — Desktop → IP Configuration → DHCP / Renew (or ipconfig /renew)`};
+}
+/** Guide-step check for a verify ping, on a fresh simulator (no warmed ARP): reach = replies; block = no replies to the target while
+    the source still reaches its own gateway (so a broken network never passes as "blocked"). */
+function probeCheck(b:Board,from:string,ip:string,expect:'reach'|'block'):{ok:boolean;detail:string}{
+ const d=at(b,from);if(!d)return {ok:false,detail:'Source device missing'};
+ try{const rt=createNetRuntime(),got=(dst:string)=>(rt.ping(b,from,dst,{count:5}).replies??[]).filter((r:{type:string})=>r.type==='echo-reply').length;
+  const n=got(ip);if(expect==='reach')return n?{ok:true,detail:`${n}/5 replies from ${ip}`}:{ok:false,detail:`No replies from ${ip} yet`};
+  const gw=hostAddressOf(d)?.gateway;if(!gw||!got(gw))return {ok:false,detail:`${d.name} must first reach its gateway${gw?` (${gw})`:''} — then this ping must fail`};
+  return n?{ok:false,detail:`${ip} still answers — it should be blocked`}:{ok:true,detail:`Blocked: no replies from ${ip}, gateway ${gw} reachable`};}
+ catch(e){return {ok:false,detail:(e as Error).message};}
+}
+/** All verify (ping) steps pass on the board — required, with the level objectives, for the career badge. */
+export function guideVerified(b:Board,steps:BuildStep[]):{ok:boolean;passed:number;total:number;failing:string[]}{
+ const v=steps.filter(s=>s.phase==='verify'&&s.check),r=v.map(s=>({s,c:s.check!(b)}));
+ const failing=r.filter(x=>!x.c.ok).map(x=>x.s.title);return {ok:failing.length===0,passed:r.length-failing.length,total:r.length,failing};
+}
 type Flav=ReturnType<typeof flavorOf>;
 const CLI_FLAVORS=new Set<Flav>(['ios','nxos','eos','junos','fortios','panos','aruba']); // FTD is configured in FDM/FMC (its diagnostic CLI is read-only)
 export const configurableByCli=(d:Device)=>isNet(d)&&CLI_FLAVORS.has(flavorOf(d));
@@ -64,8 +85,8 @@ export function factoryName(d:Device):string{
 export function factoryReset(b:Board):Board{
  return {...b,cables:b.cables.map(c=>{const {label:_l,...rest}=c as typeof c&{label?:string};void _l;return rest as typeof c;}),devices:b.devices.map(d=>{
   if(isNet(d)){const {portProfiles:_p,net:_n,...rest}=d;void _p;void _n;return {...rest,name:factoryName(d),disabled:[]} as Device;}
-  // hosts out of the box: DHCP; a Wi-Fi client keeps the network it will join (its saved Wi-Fi profile)
-  if(HOST.has(d.kind))return {...d,net:{host:{mode:'dhcp' as const},...(d.net?.wifi?{wifi:structuredClone(d.net.wifi)}:{})}};
+  // hosts out of the box: DHCP and no saved Wi-Fi network — a laptop joins only when the learner connects it (Desktop → Wi-Fi) or uses "Do it for me"
+  if(HOST.has(d.kind))return {...d,net:{host:{mode:'dhcp' as const}}};
   return d;})};
 }
 
@@ -270,7 +291,7 @@ export function buildGuide(target:Board,probes:{label:string;from:string;ip?:str
   S.push({phase:ph,device:d.id,title:`${d.name}: ${TITLES[ph]}`,why:ph==='base'&&factoryName(d)!==d.name?`${WHY[ph]} The prompt changes from ${factoryName(d)} to ${d.name.replace(/\s+/g,'-')} when the hostname is set.`:WHY[ph],cli:[...c.enter,...lines,...c.leave],verify:c.verify[ph]??dv});}
  // endpoints after services (DHCP must answer)
  for(const d of devs.filter(x=>HOST.has(x.kind)&&x.net?.host&&!x.net?.wifi).sort((x,y)=>Number(Boolean(y.net?.dhcpPools?.length))-Number(Boolean(x.net?.dhcpPools?.length))||Number(y.net?.host?.mode==='static')-Number(x.net?.host?.mode==='static'))){const h=hostLines(target,d);
-  S.push({phase:'endpoints',device:d.id,title:`${d.name}: ${d.net?.host?.mode==='static'?'static address':'get an address by DHCP'}`,why:d.net?.host?.mode==='static'?'Servers and infrastructure keep fixed addresses so clients and DNS always find them.':'Clients lease an address, gateway and DNS server from the DHCP pool of their VLAN.',cli:h.cli,shell:'host',verify:h.verify});}
+  S.push({phase:'endpoints',device:d.id,check:(b:Board)=>addrCheck(b,d),title:`${d.name}: ${d.net?.host?.mode==='static'?'static address':'get an address by DHCP'}`,why:d.net?.host?.mode==='static'?'Servers and infrastructure keep fixed addresses so clients and DNS always find them.':'Clients lease an address, gateway and DNS server from the DHCP pool of their VLAN.',cli:h.cli,shell:'host',verify:h.verify});}
  // out-of-band management: the dedicated Mgmt0 port in the management VRF (cabled to the OOB switch)
  for(const d of net){const m=(d.net as {mgmt?:{ip?:string;mask?:string;gateway?:string}}|undefined)?.mgmt;if(!m?.ip||!m.mask)continue;
   // when the device's own config renders the management port, its base/L3 CLI already types it
@@ -290,20 +311,20 @@ export function buildGuide(target:Board,probes:{label:string;from:string;ip?:str
  // Wi-Fi: SSIDs mapped to VLANs with WPA2/WPA3 on every AP / radio gateway
  const radios=devs.filter(d=>(d.net?.ssids??[]).length);
  if(radios.length){const ss=[...new Map(radios.flatMap(r=>r.net!.ssids!).map(x=>[x.name,x])).values()],on=(n:string)=>radios.filter(r=>r.net!.ssids!.some(x=>x.name===n)).map(r=>r.name),ugw=devs.find(d=>unifiSiteOf(d)),site=ugw?unifiSiteOf(ugw):undefined,compiled=Boolean(ugw&&(ugw.net as {unifiNotes?:unknown}).unifiNotes);
-  S.push({phase:'endpoints',device:radios[0].id,title:`${site?'In UniFi Network: ':''}Wi-Fi — ${ss.map(x=>x.name).join(', ')} with WPA2/WPA3`,why:'Each SSID is bridged to its VLAN, so wireless users land in the same subnet, policy and firewall zone as wired ones; WPA2/WPA3-Personal (or Enterprise with 802.1X) encrypts the air — open Wi-Fi exposes everything.',
+  S.push({phase:'endpoints',device:radios[0].id,check:(b:Board)=>{const have=new Set(b.devices.flatMap(x=>(x.net?.ssids??[]).map(y=>y.name)));const miss=ss.filter(x=>!have.has(x.name));return miss.length?{ok:false,detail:`Not broadcast yet: ${miss.map(x=>x.name).join(', ')}`}:{ok:true,detail:'Every SSID is on the air'};},title:`${site?'In UniFi Network: ':''}Wi-Fi — ${ss.map(x=>x.name).join(', ')} with WPA2/WPA3`,why:'Each SSID is bridged to its VLAN, so wireless users land in the same subnet, policy and firewall zone as wired ones; WPA2/WPA3-Personal (or Enterprise with 802.1X) encrypts the air — open Wi-Fi exposes everything.',
    ui:[...ss.map(x=>`SSID ${x.name} → VLAN ${x.vlan}, ${x.security==='wpa3'?'WPA3-Personal (SAE)':'WPA2/WPA3-Personal'}, passphrase ${x.psk??'(set one)'} — on ${on(x.name).join(', ')}`),...(site?['UniFi Network → Settings → WiFi → Create New for each SSID; pick its network and the AP group "All APs".']:['Router / AP web UI → Wireless: create each SSID with its VLAN tag; guest SSID with client isolation.',...(radios.some(r=>isUnifi(r)&&r.kind==='ap')?['UniFi AP without a UniFi gateway: set it up standalone in the UniFi mobile app (no controller) with the HOME network only; the guest network stays on the router.']:[])])],
    verify:'A phone joins each SSID and gets an address in its VLAN',
    apply:(b)=>compiled&&ugw&&site?compileSite(b,ugw.id,site):({...b,devices:b.devices.map(x=>{const t=radios.find(y=>y.id===x.id);return t?{...x,net:{...(x.net??{}),ssids:structuredClone(t.net!.ssids!)}}:x;})})});}
  // Wi-Fi clients: join the SSID, then lease an address over the air
  for(const d of devs.filter(x=>x.net?.wifi&&x.net.host)){const w=d.net!.wifi!,ap=w.ap?at(target,w.ap):undefined,h=hostLines(target,d);
-  S.push({phase:'endpoints',device:d.id,title:`${d.name}: join Wi-Fi ${w.ssid}`,why:'Wireless clients associate to an AP broadcasting the SSID; the SSID decides the VLAN (and so the subnet, gateway and firewall zone) the client lands in.',
-   ui:[`Wi-Fi settings → ${w.ssid} → passphrase ${w.psk??'(none)'}${ap?` (nearest AP: ${ap.name})`:''}`],verify:'The client shows "Connected" with an address in the SSID\'s VLAN',
+  S.push({phase:'endpoints',device:d.id,check:(b:Board)=>{const a=wifiAssociations(b).find(x=>x.client.id===d.id);return a?.ap&&a.ssid===w.ssid?{ok:true,detail:a.reason}:{ok:false,detail:a?a.reason:`${d.name} has not joined ${w.ssid} yet`};},title:`${d.name}: join Wi-Fi ${w.ssid}`,why:'Wireless clients associate to an AP broadcasting the SSID; the SSID decides the VLAN (and so the subnet, gateway and firewall zone) the client lands in.',
+   ui:[`Select ${d.name} → Desktop → Wi-Fi → ${w.ssid} → Connect, passphrase ${w.psk??'(none)'}${ap?` (nearest AP: ${ap.name})`:''}`],verify:'The client shows "Connected" with an address in the SSID\'s VLAN',
    apply:(b)=>({...b,devices:b.devices.map(x=>x.id===d.id?{...x,net:{...(x.net??{}),wifi:structuredClone(w)}}:x)})});
-  S.push({phase:'endpoints',device:d.id,title:`${d.name}: get an address by DHCP (over Wi-Fi)`,why:'DHCP runs over the Wi-Fi association exactly as over a cable.',cli:h.cli,shell:'host',verify:h.verify});}
+  S.push({phase:'endpoints',device:d.id,check:(b:Board)=>addrCheck(b,d),title:`${d.name}: get an address by DHCP (over Wi-Fi)`,why:'DHCP (the service that hands out addresses) runs over the Wi-Fi connection exactly as over a cable; the Wi-Fi app renews it automatically when you connect.',cli:h.cli,shell:'host',verify:h.verify});}
  // verify
  const cm=commissioningSteps(target,probes,cab);
  for(const p of probes){const d=at(target,p.from);if(!d||!p.ip)continue;const host=HOST.has(d.kind);
-  S.push({phase:'verify',device:p.from,title:`${p.expect==='reach'?'Verify':'Verify blocked'}: ${p.label}`,why:p.expect==='reach'?'An end-to-end ping proves addressing, switching, routing and NAT all work.':'Security policy must stop this traffic.',cli:[`ping ${p.target&&/^[\w.-]+$/.test(p.target)?p.target:p.ip}`],shell:host?'host':'console',verify:p.expect==='reach'?'Replies (!!!!! / Reply from)':'Request timed out / U.U.U'});}
+  S.push({phase:'verify',device:p.from,check:(b:Board)=>probeCheck(b,p.from,p.ip!,p.expect),title:`${p.expect==='reach'?'Verify':'Verify it\'s blocked'}: ${p.label}`,why:p.expect==='reach'?'An end-to-end ping proves addressing, switching, routing and NAT (address sharing to the internet) all work.':'This ping must FAIL: security policy (firewall rules / guest isolation) has to stop this traffic, while the device still reaches its own gateway.',cli:[`ping ${p.target&&/^[\w.-]+$/.test(p.target)?p.target:p.ip}`],shell:host?'host':'console',verify:p.expect==='reach'?'Replies (!!!!! / Reply from)':'Request timed out / U.U.U'});}
  // save
  for(const d of net){const c=cfg.get(d.id);if(c?.save.length)S.push({phase:'save',device:d.id,title:`Save ${d.name}`,why:'Running configuration lives in RAM; saving it to startup-config keeps it after a reload.',cli:c.save,...(c.verify.save?{verify:c.verify.save}:{})});}
  // FTD: keep only lines the lab's diagnostic CLI accepts as typed steps; the rest are shown and applied
@@ -351,10 +372,11 @@ export function phaseLabel(phase:BuildPhase,b?:Board):string{
  if(phase==='console'&&b&&!b.devices.some(d=>isNet(d)&&!providerOwned(d)&&configurableByCli(d)))return 'Connect to manage it';
  return L[phase];
 }
-/** Steps the board already satisfies (rack, power, cabling with a board check): seed the guide with these at level start so it
-    opens on the first real task, and the start message can say exactly what is done. */
+/** Steps the board already satisfies (every hands-on step with a board check: rack, power, cabling, Wi-Fi, DHCP leases, verify pings):
+    seed the guide with these at level start and re-run on every board change so steps tick when the learner does them anywhere
+    (Desktop → Renew, the Wi-Fi app, the CLI). */
 export function stepsDoneOnBoard(b:Board,steps:BuildStep[]):Set<number>{
- const out=new Set<number>();steps.forEach((s,i)=>{if((s.phase==='rack'||s.phase==='power'||s.phase==='cable')&&s.check){try{if(s.check(b).ok)out.add(i);}catch{/* not done */}}});return out;
+ const out=new Set<number>();steps.forEach((s,i)=>{if(s.check&&!s.extra){try{if(s.check(b).ok)out.add(i);}catch{/* not done */}}});return out;
 }
 /** One honest sentence for the level-start notice: what the loaded build already has, and the first real task. */
 export function levelStartSummary(b:Board,steps:BuildStep[]):string{

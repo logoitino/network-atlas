@@ -84,7 +84,7 @@ export function LabGuide({board,rt,state,setState,onStart,onRunSolution,onFocus,
      {shown&&t.solution&&t.solution.map((s,k)=><div key={k} className="lg-sol"><div className="lg-sol-head"><span>{s.mode==='cli'?'CLI':s.mode==='host'?'Command prompt':'Steps'} · {board.devices.find(d=>d.id===s.device)?.name??s.device}</span>{s.mode!=='ui'&&!r.ok&&<button onClick={()=>onRunSolution(s)}>Run it</button>}{s.mode==='ui'&&!r.ok&&(UI_SOLVERS as Record<string,Record<string,(b:Board)=>Board>>)[ex.id]?.[t.id]&&<button onClick={()=>onApplyBoard((UI_SOLVERS as Record<string,Record<string,(b:Board)=>Board>>)[ex.id][t.id](board),`Did it for you: ${t.title}`)}>Do it for me</button>}</div><pre>{s.lines.join('\n')}</pre></div>)}
     </div>}
    </li>;})}</ol>
-   <div className="lg-foot"><button onClick={()=>{if(window.confirm('Restart this exercise? Your current topology will be replaced (Undo delete can restore it).'))onStart(ex);}}>Restart</button><button onClick={()=>setState(null)}>All exercises</button></div>
+   <div className="lg-foot"><button onClick={()=>{if(window.confirm('Restart this exercise? Your current topology will be replaced (Ctrl+Z brings it back).'))onStart(ex);}}>Restart</button><button onClick={()=>setState(null)}>All exercises</button></div>
   </div>}
  </section>;
 }

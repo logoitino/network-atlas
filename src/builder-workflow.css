@@ -1537,3 +1537,14 @@ main.builder :is(.next-step button.do-it,.lg-actions .primary,button.do-rest,.li
 /* B19: one selected-toggle token across Builder and Data Center toolbars */
 :root{--atlas-selected:#0b7a5a;--atlas-selected-ink:#fff}
 main.builder .dc-root button.on,main.builder .dc3-bar button.on,main.builder .dc-root button[aria-pressed=true],main.builder .dc3-bar button[aria-pressed=true]{background:var(--atlas-selected)!important;border-color:var(--atlas-selected)!important;color:var(--atlas-selected-ink)!important}
+/* v33 final (P0): the career panel's close button sits above its own sticky header and is always clickable */
+.career-host>.career-head{position:absolute!important;top:6px;right:8px;z-index:6!important;padding:2px!important;border:0!important;background:transparent}
+.career-host>.career-head button{min-width:32px;min-height:32px;border-radius:8px;background:#fff;border:1px solid #cfd9de}
+.career-host .career .career-head{z-index:auto!important}
+/* v33 final (P1 contrast): selected / active items always use the light-on-green selected token */
+.dock-stepper button:is([aria-pressed=true],[aria-current],.active,.on){background:var(--atlas-selected)!important;border-color:var(--atlas-selected)!important;color:#fff!important}
+.dock-stepper button:is([aria-pressed=true],[aria-current],.active,.on) b{color:#d9f3ea!important}
+.build-guide .bg-step.open,.build-guide .bg-step:focus-within{background:#fff!important;color:#14232b!important}
+.build-guide .bg-step.open .bg-title,.build-guide .bg-step:focus-within .bg-title{color:#14232b!important}
+.dock-stepper button:is(:focus,:focus-visible,:active):not([aria-current]){background:#eef5f2!important;color:#14232b!important;border-color:#9fdcc6!important}
+.dock-stepper button:is(:focus,:focus-visible,:active):not([aria-current]) b{color:#3e525b!important}

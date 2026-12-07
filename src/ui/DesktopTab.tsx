@@ -3,20 +3,46 @@ import type {Board,Device} from '../board';
 import type {NetConfig,NetRuntime,SimEvent} from '../net/types';
 import {okIp,okMask} from './ConfigTab';
 import {WebBrowser} from './WebBrowser';
-import {hostPrompt} from '../hostShell';
+import './wifi-app.css';
+import {hostPrompt,hasWifiNic,wifiScan,wifiConnect,wifiForget,wifiStatus} from '../hostShell';
 
-/** Packet Tracer-style Desktop tab for end devices: IP Configuration + Command Prompt / Terminal. */
+/** Packet Tracer-style Desktop tab for end devices: IP Configuration, Wi-Fi (wireless clients), Command Prompt / Terminal, Web Browser. */
 export function DesktopTab({board,device,rt,onNet,onBoard,run,onEvents}:{board:Board;device:Device;rt?:NetRuntime;onNet:(net:NetConfig,msg:string)=>void;onBoard:(b:Board,msg:string)=>void;run?:(line:string)=>{board:Board;output:string;events?:SimEvent[]};onEvents?:(e:SimEvent[],label:string)=>void}){
- const [app,setApp]=useState<'ip'|'cmd'|'web'>('ip');
+ const [app,setApp]=useState<'ip'|'wifi'|'cmd'|'web'>('ip');
+ const wifi=hasWifiNic(device);
  const linux=device.kind==='server';
  return <section className="desktop-tab" aria-label="Desktop">
   <div className="desk-apps" role="tablist">
    <button role="tab" aria-selected={app==='ip'} onClick={()=>setApp('ip')}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H4zM9 20h6M12 16v4" fill="none" stroke="currentColor" strokeWidth="1.7"/></svg>IP Configuration</button>
+   {wifi&&<button role="tab" aria-selected={app==='wifi'} onClick={()=>setApp('wifi')}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19h.01M8.5 15.5a5 5 0 0 1 7 0M5 12a10 10 0 0 1 14 0M2 8.5a15 15 0 0 1 20 0" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round"/></svg>Wi-Fi</button>}
    <button role="tab" aria-selected={app==='cmd'} onClick={()=>setApp('cmd')}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4zM7 10l3 2-3 2M12 15h5" fill="none" stroke="currentColor" strokeWidth="1.7"/></svg>{linux?'Terminal':'Command Prompt'}</button>
    <button role="tab" aria-selected={app==='web'} onClick={()=>setApp('web')}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18" fill="none" stroke="currentColor" strokeWidth="1.7"/></svg>Web Browser</button>
   </div>
-  {app==='web'&&rt?<WebBrowser board={board} device={device} rt={rt} onEvents={onEvents}/>:app==='ip'?<IpConfig board={board} device={device} rt={rt} onNet={onNet} onBoard={onBoard} onEvents={onEvents}/>:<Prompt key={device.id} device={device} run={run} onBoard={onBoard} onEvents={onEvents} linux={linux}/>}
+  {app==='wifi'&&wifi?<WifiApp board={board} device={device} rt={rt} onBoard={onBoard} onEvents={onEvents}/>:app==='web'&&rt?<WebBrowser board={board} device={device} rt={rt} onEvents={onEvents}/>:app==='ip'?<IpConfig board={board} device={device} rt={rt} onNet={onNet} onBoard={onBoard} onEvents={onEvents}/>:<Prompt key={device.id} device={device} run={run} onBoard={onBoard} onEvents={onEvents} linux={linux}/>}
  </section>;
+}
+
+/** Wi-Fi app: scan the SSIDs in range, connect with a passphrase (then DHCP), or forget the network — exactly how a laptop joins. */
+function WifiApp({board,device,rt,onBoard,onEvents}:{board:Board;device:Device;rt?:NetRuntime;onBoard:(b:Board,msg:string)=>void;onEvents?:(e:SimEvent[],label:string)=>void}){
+ const nets=wifiScan(board,device),[pick,setPick]=useState(''),[psk,setPsk]=useState(''),[msg,setMsg]=useState('');
+ const cur=device.net?.wifi;
+ const connect=(ssid:string,open:boolean)=>{if(!rt){setMsg('Simulator not ready.');return;}const r=wifiConnect(board,rt,device,ssid,open?undefined:psk);setMsg(r.message);if(r.ok){onBoard(r.board,`${device.name} joined Wi-Fi ${ssid}.`);if(r.events?.length)onEvents?.(r.events,`DHCP ${device.name}`);setPick('');setPsk('');}};
+ return <div className="wifi-app">
+  <h4>Wi-Fi</h4>
+  <p className="fine" aria-live="polite">{cur?wifiStatus(board,device):'Not connected.'}</p>
+  {cur&&<button onClick={()=>{onBoard(wifiForget(board,device),`${device.name} forgot Wi-Fi ${cur.ssid}.`);setMsg(`Forgot ${cur.ssid}.`);}}>Forget {cur.ssid}</button>}
+  <ul className="wifi-list" aria-label="Networks in range">
+   {nets.length?nets.map(n=><li key={n.ssid} className={n.inUse?'in-use':''}>
+    <button className="wifi-net" aria-expanded={pick===n.ssid} onClick={()=>{setPick(pick===n.ssid?'':n.ssid);setMsg('');}}>
+     <span className="wifi-bars" aria-label={`Signal ${n.signal}%`}>{n.signal>75?'▂▄▆█':n.signal>50?'▂▄▆':n.signal>25?'▂▄':'▂'}</span>
+     <strong>{n.ssid}</strong><small>{n.inUse?'Connected · ':''}{n.security==='open'?'Open':n.security==='wpa3'?'Secured (WPA3)':'Secured (WPA2)'}</small></button>
+    {pick===n.ssid&&!n.inUse&&<form className="wifi-join" onSubmit={e=>{e.preventDefault();connect(n.ssid,n.security==='open');}}>
+     {n.security!=='open'&&<label className="cfg-field"><span>Network security key</span><input type="password" value={psk} autoFocus onChange={e=>setPsk(e.target.value)} aria-label={`Passphrase for ${n.ssid}`}/></label>}
+     <button type="submit" className="primary">Connect</button></form>}
+   </li>):<li className="fine">No networks in range — no powered access point is broadcasting an SSID yet.</li>}
+  </ul>
+  {msg&&<p className="fine" role="status">{msg}</p>}
+ </div>;
 }
 
 function IpConfig({board,device,rt,onNet,onBoard,onEvents}:{board:Board;device:Device;rt?:NetRuntime;onNet:(n:NetConfig,msg:string)=>void;onBoard:(b:Board,msg:string)=>void;onEvents?:(e:SimEvent[],label:string)=>void}){

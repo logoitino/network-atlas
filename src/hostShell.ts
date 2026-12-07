@@ -10,7 +10,8 @@ import {isMask,ip2n,n2ip,serverIfName,cliName,hostLabel,mask2len,bcastOf,netOf,i
 import {neighbors} from './cli/show.ts';
 import {portTraffic} from './net/trafficStore.ts';
 import {cliTipsOn} from './cli/coach.ts';
-import {wifiAssociations} from './net/topology.ts';
+import {wifiAssociations,hasRadio} from './net/topology.ts';
+import {specFor} from './specs/index.ts';
 import {ethtoolModule} from './cli/phys-show.ts';
 
 export type HostOs='windows'|'linux'|'appliance';
@@ -75,6 +76,7 @@ function windows(b:Board,rt:NetRuntime,d:Device,raw:string,out:(o:string,b?:Boar
  if((m=raw.match(/^netsh\s+interface\s+ip(?:v4)?\s+set\s+dns(?:servers)?\s+(?:name=)?"?([^"]+?)"?\s+(?:source=)?static\s+(\S+)/i))){if(!isIp(m[2]))return out('The parameter is incorrect.');const h=extOf(d).host??{mode:'dhcp' as const};return out('',setHost(b,d,{...h,dns:m[2]}));}
  if((m=raw.trim().match(/^netsh\s+wlan\s+connect\s+(?:name|ssid)=("[^"]+"|\S+)(?:\s+key=(\S+))?/i)))return wifiJoin(b,rt,d,m[1].replace(/"/g,''),m[2],out,'Connection request was completed successfully.');
  if(/^netsh\s+wlan\s+disconnect/i.test(raw))return out('Disconnection request was completed successfully for interface "Wi-Fi".',setWifi(b,d,undefined));
+ if(/^netsh\s+wlan\s+show\s+networks?/i.test(raw)){const n=wifiScan(b,d);return out(n.length?`\nInterface name : Wi-Fi\nThere are ${n.length} networks currently visible.\n\n`+n.map((x,i)=>`SSID ${i+1} : ${x.ssid}\n    Network type            : Infrastructure\n    Authentication          : ${x.security==='open'?'Open':x.security==='wpa3'?'WPA3-Personal':'WPA2-Personal'}\n    Encryption              : ${x.security==='open'?'None':'CCMP'}\n    Signal                  : ${x.signal}%`).join('\n\n'):'\nInterface name : Wi-Fi\nThere are 0 networks currently visible.');}
  if(/^netsh\s+wlan\s+show\s+interfaces?/i.test(raw))return out(`\nThere is 1 interface on the system:\n\n    Name                   : Wi-Fi\n    ${wifiStatus(b,d)}`);
  if(/^netsh\s+interface\s+ip(?:v4)?\s+show\s+(config|addresses)/i.test(raw)){const a=addr(b,d,rt);return out(['','Configuration for interface "Ethernet"',`    DHCP enabled:                         ${a.mode==='static'?'No':'Yes'}`,...(a.ip?[`    IP Address:                           ${a.ip}`,`    Subnet Prefix:                        ${netOf(a.ip,a.mask??'255.255.255.0')}/${mask2len(a.mask??'255.255.255.0')} (mask ${a.mask})`]:[]),...(a.gateway?[`    Default Gateway:                      ${a.gateway}`,'    Gateway Metric:                       0']:[]),'    InterfaceMetric:                      25',`    ${a.mode==='static'?'Statically Configured DNS Servers:':'DNS servers configured through DHCP:'}    ${a.dns??'None'}`,'    Register with which suffix:           Primary only'].join('\n'));}
  if(low==='w32tm /query /status'){const ntp=b.devices.find(x=>x.net?.services?.ntp?.master);return out(`Leap Indicator: 0(no warning)\nStratum: ${ntp?(ntp.net!.services!.ntp!.stratum??8)+1:0} (${ntp?'secondary reference - syncd by (S)NTP':'unspecified'})\nPrecision: -23 (119.209ns per tick)\nLast Successful Sync Time: ${ntp?new Date().toLocaleString():'unspecified'}\nSource: ${ntp?ntpAddr(ntp):'Local CMOS Clock'}\nPoll Interval: 10 (1024s)`);}
@@ -215,6 +217,7 @@ function linux(b:Board,rt:NetRuntime,d:Device,raw:string,out:(o:string,b?:Board,
   else{const [opt,val]=args;if(!p)return out(`dnsmasq: dhcp-option for unknown tag ${tag} (define dhcp-range first)`);if(!isIp(val??''))return out('dnsmasq: bad dhcp-option value');if(opt==='3'||opt==='option:router')p.gateway=val;else if(opt==='6'||opt==='option:dns-server')p.dns=val;else return out(`dnsmasq: option ${opt} not modelled (use 3=router or 6=dns-server)`);}
   return out('',{...b,devices:b.devices.map(x=>x.id===d.id?{...x,net:{...x.net,dhcpPools:pools}}:x)});}
  if(low==='cat /etc/dnsmasq.conf')return out((d.net?.dhcpPools??[]).flatMap(p=>{const hosts=2**(32-mask2len(p.mask));const ex=new Set(p.excluded??[]);let st='',en='';for(let x=ip2n(p.network)+1;x<ip2n(p.network)+hosts-1;x++)if(!ex.has(n2ip(x))){if(!st)st=n2ip(x);en=n2ip(x);}return [`dhcp-range=${p.name},${st},${en},${p.mask}`,...(p.gateway?[`dhcp-option=${p.name},3,${p.gateway}`]:[]),...(p.dns?[`dhcp-option=${p.name},6,${p.dns}`]:[])];}).join('\n'));
+ if(/^(?:sudo\s+)?nmcli\s+(?:dev|device)\s+wifi(\s+list)?$/.test(low)){const n=wifiScan(b,d);return out(['IN-USE  SSID'.padEnd(30)+'MODE   CHAN  SIGNAL  SECURITY',...n.map(x=>`${x.inUse?'*':' '}       ${x.ssid.padEnd(22)}Infra  ${String(x.channel).padEnd(6)}${String(x.signal).padEnd(8)}${x.security==='open'?'--':x.security==='wpa3'?'WPA3':'WPA2'}`)].join('\n'));}
  if((m=raw.trim().match(/^(?:sudo\s+)?nmcli\s+(?:dev|device)\s+wifi\s+connect\s+("[^"]+"|\S+)(?:\s+password\s+(\S+))?$/)))return wifiJoin(b,rt,d,m[1].replace(/"/g,''),m[2],out,`Device 'wlan0' successfully activated.`);
  if(/^(?:sudo\s+)?nmcli\s+(?:dev|device)\s+disconnect\s+wlan0$/.test(low))return out(`Device 'wlan0' successfully disconnected.`,setWifi(b,d,undefined));
  if(/^iw\s+dev\s+wlan0\s+link$/.test(low)||low==='iwconfig')return out(wifiStatus(b,d));
@@ -236,7 +239,29 @@ function wifiJoin(b:Board,rt:NetRuntime,d:Device,ssid:string,psk:string|undefine
  if(!st?.ap)return out(`${d.kind==='workstation'&&!/linux/i.test(String(d.modelKey))?'There is no profile/network matching':'Error: Connection activation failed:'} ${st?.reason??'not associated'}`,nb);
  if(nb.devices.find(x=>x.id===d.id)!.net?.host?.mode==='static')return out(`${ok} (${st.reason})`,nb);
  const r=rt.dhcpRenew(nb,d.id);return out(`${ok} (${st.reason})${r.result.ok?'':'\nDHCP: no offer received on this SSID/VLAN.'}`,r.board,r.result.events);}
-function wifiStatus(b:Board,d:Device):string{const st=wifiAssociations(b).find(w=>w.client.id===d.id);if(!st)return 'Wi-Fi: not configured';return st.ap?`SSID ${st.ssid} · AP ${st.ap.name} · ${st.security?.toUpperCase()} · VLAN ${st.vlan} · state connected`:`SSID ${st.ssid} · state disconnected (${st.reason})`;}
+/** Wireless NIC on this host: a laptop/phone with Wi-Fi in its spec, or one already configured for an SSID. */
+export function hasWifiNic(d:Device):boolean{if(d.net?.wifi)return true;if(!['workstation','phone'].includes(d.kind))return false;try{return Boolean((specFor(d) as {endpoint?:{wifi?:string}}|undefined)?.endpoint?.wifi);}catch{return false;}}
+export type WifiNetwork={ssid:string;security:'open'|'wpa2'|'wpa3';signal:number;channel:number;ap:string;inUse:boolean};
+/** Networks the host's Wi-Fi card can see: every SSID broadcast by a powered radio (best AP per SSID). */
+export function wifiScan(b:Board,d:Device):WifiNetwork[]{
+ const cur=wifiAssociations(b).find(w=>w.client.id===d.id),seen=new Map<string,WifiNetwork>();
+ for(const ap of b.devices.filter(x=>hasRadio(x)&&deviceOnline(x)))(ap.net?.ssids??[]).forEach((s,i)=>{
+  const sameSite=!d.site||!ap.site||d.site===ap.site;if(!sameSite)return;
+  const signal=cur?.ap?.id===ap.id&&cur.rssi!==undefined?Math.max(5,Math.min(99,Math.round(2*(cur.rssi+100)))):88-((i*7)%20);
+  const sec=(s.security==='open'?'open':s.security==='wpa3'?'wpa3':'wpa2') as WifiNetwork['security'];
+  const prev=seen.get(s.name);if(!prev||prev.signal<signal)seen.set(s.name,{ssid:s.name,security:sec,signal,channel:[36,44,149,6,1,11][i%6],ap:ap.name,inUse:Boolean(cur?.ap&&cur.ssid===s.name)});});
+ return [...seen.values()].sort((x,y)=>Number(y.inUse)-Number(x.inUse)||y.signal-x.signal);
+}
+/** Join an SSID with a passphrase (the Desktop Wi-Fi app / netsh wlan connect / nmcli): associates, then leases an address by DHCP. */
+export function wifiConnect(b:Board,rt:NetRuntime,d:Device,ssid:string,psk?:string):{board:Board;ok:boolean;message:string;events?:SimEvent[]}{
+ const nb=setWifi(b,d,{ssid,...(psk?{psk}:{})}),st=wifiAssociations(nb).find(w=>w.client.id===d.id);
+ if(!st?.ap)return {board:b,ok:false,message:st?.reason??'Not associated'};
+ if(nb.devices.find(x=>x.id===d.id)!.net?.host?.mode==='static')return {board:nb,ok:true,message:`Connected to ${ssid} (${st.reason})`};
+ const r=rt.dhcpRenew(nb,d.id);return {board:r.board,ok:true,message:`Connected to ${ssid}${r.result.ok?' — got an address by DHCP':' — but no DHCP offer on this network'}`,events:r.result.events};
+}
+/** Forget the saved network (disconnect). */
+export const wifiForget=(b:Board,d:Device):Board=>setWifi(b,d,undefined);
+export function wifiStatus(b:Board,d:Device):string{const st=wifiAssociations(b).find(w=>w.client.id===d.id);if(!st)return 'Wi-Fi: not configured';return st.ap?`SSID ${st.ssid} · AP ${st.ap.name} · ${st.security?.toUpperCase()} · VLAN ${st.vlan} · state connected`:`SSID ${st.ssid} · state disconnected (${st.reason})`;}
 
 /** Host NIC MTU (ip link set … mtu N / netsh … mtu=N). */
 function setMtu(b:Board,d:Device,mtu:number):Board{const p=nic(b,d);return {...b,devices:b.devices.map(x=>x.id!==d.id?x:{...x,net:{...(x.net??{}),ifaces:{...(x.net?.ifaces??{}),[p]:{...(x.net?.ifaces?.[p]??{}),mtu}}}})};}

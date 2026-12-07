@@ -1,4 +1,4 @@
-import {useMemo,useRef,useState} from 'react';
+import {useEffect,useMemo,useRef,useState} from 'react';
 import type {Board} from '../board';
 import type {NetRuntime} from '../net/types';
 import {type BuildStep,type BuildPhase,type ApplyLog,phaseLabel,stepsDoneOnBoard,configurableByCli} from '../planner/guide';
@@ -17,13 +17,18 @@ const VERIFY_FAIL=/timed out|unreachable|prohibited|filtered|General failure|tra
 type Out={lines:{line:string;output:string;error:boolean}[];ok:boolean;kind:'run'|'verify'};
 
 /** Step-by-step build guide: physical work first, then each device's config typed into its own console or shell, verified as you go. */
-export function BuildGuidePanel({board,rt,steps,title,onBoard,onOpenCli,onFocus,onClose,onRest}:{board:Board;rt:NetRuntime;steps:BuildStep[];title:string;onBoard:(b:Board,msg:string)=>void;onOpenCli:(device:string,shell:'console'|'host'|'app')=>void;onFocus:(device:string)=>void;onClose:()=>void;
- /** after "Do the rest for me": how many steps it finished for the learner, of all steps (career scoring) */onRest?:(assisted:number,total:number,b:Board)=>void}){
+export function BuildGuidePanel({board,rt,steps,title,onBoard,onOpenCli,onFocus,onClose,onRest,onAssist}:{board:Board;rt:NetRuntime;steps:BuildStep[];title:string;onBoard:(b:Board,msg:string)=>void;onOpenCli:(device:string,shell:'console'|'host'|'app')=>void;onFocus:(device:string)=>void;onClose:()=>void;
+ /** after "Do the rest for me": how many steps it finished for the learner, of all steps (career scoring) */onRest?:(assisted:number,total:number,b:Board)=>void;
+ /** every change to the set of steps the app did for the learner (per-step "Do it for me" / "Type it" and "Do the rest") */onAssist?:(assisted:number,total:number)=>void}){
  // v33: the guide opens on the first real task — steps the loaded build already satisfies (rack, power, cabling) start ticked
  const [done,setDone]=useState<Set<number>>(()=>{let saved:number[]=[];try{saved=JSON.parse(sessionStorage.getItem(GUIDE_KEY+':'+title)||'[]');}catch{/* private mode */}let seed=new Set<number>();try{seed=stepsDoneOnBoard(board,steps);}catch{/* no checks */}return new Set([...saved,...seed]);});
  const glosses=useMemo(()=>{try{return guideGlosses(steps);}catch{return steps.map(()=>[]);}},[steps]),[extrasOpen,setExtrasOpen]=useState(false);
  const [open,setOpen]=useState<number>(()=>steps.findIndex((_,i)=>!done.has(i)));
  const [out,setOut]=useState<Record<number,Out>>({});
+ // v33: every step the app performs for the learner counts as assisted for the career badge, not only "Do the rest"
+ const [assisted,setAssisted]=useState<Set<number>>(()=>{try{return new Set(JSON.parse(sessionStorage.getItem(GUIDE_KEY+':assist:'+title)||'[]'));}catch{return new Set();}});
+ const assist=(ids:number[])=>setAssisted(a=>{const n=new Set([...a,...ids]);try{sessionStorage.setItem(GUIDE_KEY+':assist:'+title,JSON.stringify([...n]));}catch{/* private mode */}return n;});
+ useEffect(()=>{onAssist?.(assisted.size,steps.length);},[assisted,steps.length]);
  const mark=(i:number,v:boolean)=>setDone(s=>{const n=new Set(s);if(v)n.add(i);else n.delete(i);try{sessionStorage.setItem(GUIDE_KEY+':'+title,JSON.stringify([...n]));}catch{/* private mode */}return n;});
  const phases=useMemo(()=>{const m=new Map<BuildPhase,number[]>();steps.forEach((s,i)=>{if(s.extra)return;const a=m.get(s.phase)??[];a.push(i);m.set(s.phase,a);});return [...m.entries()];},[steps]);
  const extras=useMemo(()=>steps.map((s,i)=>s.extra?i:-1).filter(i=>i>=0),[steps]);
@@ -43,7 +48,7 @@ export function BuildGuidePanel({board,rt,steps,title,onBoard,onOpenCli,onFocus,
    setOut(o=>({...o,[i]:{kind:'verify',ok,lines:log.map(l=>({line:l.line,output:l.output,error:false}))}}));if(ok){mark(i,true);const n=next(i,new Set([...done,i]));if(n>=0)setOpen(n);}return;}
   setOut(o=>({...o,[i]:{kind:'run',ok,lines:log.map(l=>({line:l.line,output:l.output,error:l.error}))}}));
   if(b!==board)onBoard(b,`${ok?'Done':'Ran with errors'}: ${s.title}${s.device?` on ${name(s.device)}`:''}`);
-  if(ok){mark(i,true);const n=next(i,new Set([...done,i]));if(n>=0)setOpen(n);}
+  if(ok){assist([i]);mark(i,true);const n=next(i,new Set([...done,i]));if(n>=0)setOpen(n);}
  }
  function verify(i:number){
   const s=steps[i];if(!s.verify||!s.device)return;let output='';
@@ -53,9 +58,9 @@ export function BuildGuidePanel({board,rt,steps,title,onBoard,onOpenCli,onFocus,
  }
  function doRest(){
   if(steps.every((_,i)=>done.has(i)))return;
-  const before=done.size;
   const r=runRemainingSteps(board,steps,done,rt,sessions.current);
-  onRest?.(Math.max(0,r.done.size-before),steps.length,r.board);
+  const auto=[...r.done].filter(i=>!done.has(i));assist(auto);
+  onRest?.(new Set([...assisted,...auto]).size,steps.length,r.board);
   setDone(r.done);try{sessionStorage.setItem(GUIDE_KEY+':'+title,JSON.stringify([...r.done]));}catch{/* private mode */}
   setOut(o=>{const n={...o};for(const [k,log] of Object.entries(r.logs)){const i=Number(k),pr=r.problems.find(p=>p.i===i);n[i]={kind:steps[i].phase==='verify'||steps[i].phase==='acceptance'?'verify':'run',ok:!pr,lines:[...log.map(l=>({line:l.line,output:l.output,error:l.error})),...(pr?[{line:'(not done)',output:pr.reason,error:true}]:[])]};}return n;});
   onBoard(r.board,r.problems.length?`Built the rest: ${r.problems.length} step${r.problems.length===1?'':'s'} need${r.problems.length===1?'s':''} attention — ${r.problems.slice(0,2).map(p=>`${steps[p.i].title}: ${p.reason}`).join('; ')}`:`Built the rest of the network: all ${steps.length} steps done and checked.`);

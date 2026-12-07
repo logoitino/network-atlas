@@ -435,3 +435,12 @@ test('cable order: Auto names the stock length for the run and never mutates aft
  // path tool and card agree
  const r=pathReport(b,pc.id,'internet');assert.equal(r.hops[0].link!.length.premisesM,pd.runM);
 });
+
+import {fmtTime} from '../src/path/format.ts';
+test('Path cards use one time format: µs below 1 ms, never "0.0x ms"',()=>{
+ assert.equal(fmtTime(0.037),'37 µs');assert.equal(fmtTime(0.0042),'4.2 µs');assert.equal(fmtTime(0.0005),'500 ns');assert.equal(fmtTime(2.4),'2.4 ms');assert.equal(fmtTime(20.23),'20.2 ms');assert.equal(fmtTime(150),'150 ms');
+ for(const t of TIERS){const b=planNetwork(defaultRequest(t)).board,src=b.devices.find(d=>d.kind==='workstation')??b.devices.find(d=>d.kind==='server')!;
+  for(const to of ['internet',b.devices.find(d=>d.id!==src.id&&d.kind===src.kind)?.id??'internet']){
+   const r=pathReport(b,src.id,to),txt=JSON.stringify({p:r.performance,a:r.assumptions,s:r.suggestions});
+   assert.doesNotMatch(txt,/(?<![\d.])0\.\d+ ms\b/,`${t}: sub-millisecond time printed in ms`);}}
+});
