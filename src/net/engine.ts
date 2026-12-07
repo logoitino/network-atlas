@@ -347,7 +347,7 @@ export function createNetRuntime():NetRuntimeX{
    if(eg.mask!=='255.255.255.254'&&eg.mask!=='255.255.255.255'&&nh===broadcastOf(eg.ip!,eg.mask!))return drop('directed broadcast not forwarded');
    const ar=arpResolve(c,rec,eg,nh);
    if(!ar.mac){if(isHostDev(cur))return drop(`ARP timeout: ${nh} did not answer`,{hostArp:true});return inIf?icmpErr(3,1,`ARP incomplete for next hop ${nh}`):drop(`ARP incomplete for next hop ${nh}`);}
-   if(ar.fresh&&!isHostDev(cur)&&!warm&&['ios','nxos','ftd'].includes(flavorOf(cur) as string))return drop(`ARP for ${nh} was unresolved: packet dropped while ARP completes (IOS behaviour)`); /* Linux-based NOSes (EOS, Junos, Cumulus, SONiC, FBOSS, FortiOS, PAN-OS) queue the packet until ARP resolves */
+   if(ar.fresh&&!isHostDev(cur)&&!warm&&!/^Se/.test(eg.port??'')&&!eg.pppPeer&&['ios','nxos','ftd'].includes(flavorOf(cur) as string))return drop(`ARP for ${nh} was unresolved: packet dropped while ARP completes (IOS behaviour)`); /* Linux-based NOSes (EOS, Junos, Cumulus, SONiC, FBOSS, FortiOS, PAN-OS) queue the packet until ARP resolves */
    const f={src:eg.mac,dst:ar.mac,kind:pkt.kind,summary:`${icmpName(pkt)} ${pkt.src} → ${pkt.dst} TTL ${pkt.ttl}`,l3:ipLines(pkt),pdu:pduOf(pkt),size:pkt.df?pkt.size+28:Math.min(pkt.size+28,egMtu)};
    const nxt=deliver(c,macStore(c),rec,eg,f).find(i=>i.mac===ar.mac);
    if(!nxt)return {status:'dropped',pkt,dev:cur,reason:'frame lost in the Layer 2 path',hops};
@@ -582,6 +582,8 @@ export function createNetRuntime():NetRuntimeX{
   const k=o.dev.id+'|'+cfg.user.toLowerCase();const msgs=mailboxes.get(k)??[];mailboxes.delete(k);return {ok:true,summary:`+OK ${msgs.length} message${msgs.length===1?'':'s'}`,messages:msgs,events:rec.events};}
  /** `show pppoe session` */
  function pppoeSessions(b:Board,id:string){return ctxOf(b).pppoe?.get(id)??[];}
+ /** `show policy-map interface`: MQC counters from the traffic model (default flows unless given) */
+ function qosCounters(b:Board,id:string,flows?:Flow[]){const d=at(b,id);if(!d)return [];return (performanceReport(b,flows).qos??[]).filter(x=>x.device===id).map(x=>({iface:shortIf(ifName(d,x.iface)),dir:x.dir,cls:x.cls,pkts:x.pkts,bytes:x.bytes,drops:x.drops,rateBps:x.rateBps,...(x.queueMs!==undefined?{queueMs:x.queueMs}:{})}));}
  function arp(b:Board,id:string):ArpEntry[]{const d=at(b,id);if(!d)return [];const c=ctxOf(b),out:ArpEntry[]=[];
   if(!isHostDev(d)&&!['fboss','junos'].includes(flavorOf(d)))for(const i of ifsOf(c,d))if(i.ip&&i.up&&i.kind!=='loop')out.push({ip:i.ip,mac:i.mac,iface:shortIf(i.name),age:0,type:'self'});
   for(const [ip] of [...(arps.get(d.id)??new Map())]){const e=arpGet(c,d,ip);if(e)out.push({ip,mac:e.mac,iface:shortIf(e.iface),age:Math.floor((clock-e.t)/60000),type:'dynamic'});}
@@ -713,7 +715,7 @@ export function createNetRuntime():NetRuntimeX{
   return done(okF?{ok:true,summary:`FTP: logged in to ${dst} as ${req.user??'anonymous'}`,session:{device:sv.id,user:req.user??'anonymous'}}:{ok:false,summary:'530 Login incorrect.'});
  }
  return {
-  ping,traceroute,dhcpRenew,arp,macTable,ipBrief,ospfNeighbors,ospfHellos,pppoeSessions,aaaLogin,mailSend,mailReceive,trackState,serialInfo,vtpStatus,snoopBindings,routes6,nd6:nd6Table,ipv6Brief,hostAddress6,ospfv3Neighbors,ipv6Problems,ripDatabase,eigrpNeighbors,eigrpTopology,
+  ping,traceroute,dhcpRenew,arp,macTable,ipBrief,ospfNeighbors,ospfHellos,qosCounters,pppoeSessions,aaaLogin,mailSend,mailReceive,trackState,serialInfo,vtpStatus,snoopBindings,routes6,nd6:nd6Table,ipv6Brief,hostAddress6,ospfv3Neighbors,ipv6Problems,ripDatabase,eigrpNeighbors,eigrpTopology,
   clearArp(id?:string){if(id)arps.delete(id);else arps.clear();},
   routes:(b,id)=>{ctxOf(b);return routesFor(b,id).map(r=>{const k=`${id}|${r.code}|${r.prefix}|${r.mask}|${r.nextHop??''}`;let t=routeSeen.get(k);if(t===undefined){t=clock;routeSeen.set(k,t);}return {...r,age:Math.floor((clock-t)/1000)};});},
   clearErrDisable:(id:string,port:string)=>clearErr(id,port),

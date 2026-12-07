@@ -1,0 +1,112 @@
+/* Group 4 (v34): serial HDLC/PPP (clock on the DCE, encapsulation, PAP/CHAP), PPPoE dialer, object tracking (HSRP track,
+   IP SLA + tracked static), AAA with RADIUS/TACACS+ servers, e-mail (SMTP/POP3), QoS MQC (LLQ, policing, mls qos trust),
+   Complex-PDU ping TTL. */
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {blank,make,type Board,type Device} from '../src/board.ts';
+import {createNetRuntime} from '../src/net/engine.ts';
+import {buildCtx} from '../src/net/topology.ts';
+import {performanceReport} from '../src/net/perf.ts';
+import type {Flow} from '../src/net/traffic.ts';
+import type {NetConfig} from '../src/net/types.ts';
+
+const M='255.255.255.0',P='255.255.255.252';
+const R=(id:string,n:number,net:Partial<NetConfig>,hw?:unknown):Device=>({...make('router',n),id,name:id.toUpperCase(),modelKey:'c8300-2n2s-4t2x',net,...(hw?{hw}:{})} as Device);
+const PC=(id:string,n:number,ip:string,gw:string,extra:Partial<NetConfig>={}):Device=>({...make('workstation',n),id,name:id.toUpperCase(),net:{host:{mode:'static',ip,mask:M,gateway:gw},...extra}} as Device);
+const SRV=(id:string,n:number,ip:string,gw:string,extra:Partial<NetConfig>={}):Device=>({...make('server',n),id,name:id.toUpperCase(),net:{host:{mode:'static',ip,mask:M,gateway:gw},...extra}} as Device);
+const cab=(id:string,a:string,ap:string,z:string,zp:string,type='cat6-ethernet',x:Record<string,unknown>={})=>({id,a:{device:a,port:ap},b:{device:z,port:zp},media:'copper',type,...x} as never);
+const NIM={modules:[{slot:'NIM1',model:'NIM-2T',installed:true}]};
+
+/** R1 Se1 —serial— R2 Se1 (R2 = DCE by default) */
+function serial(s1:Record<string,unknown>,s2:Record<string,unknown>,n1:Partial<NetConfig>={},n2:Partial<NetConfig>={}):Board{const b=blank();
+ b.devices.push(R('r1',0,{...n1,ifaces:{Se1:{ip:'10.0.12.1',mask:P,...s1}}},NIM),R('r2',1,{...n2,ifaces:{Se1:{ip:'10.0.12.2',mask:P,...s2}}},NIM));b.cables.push(cab('s','r1','Se1','r2','Se1','serial-v35'));return b;}
+test('serial: no clock on the DCE → line protocol down; HDLC↔PPP mismatch → down; matching encapsulation + clock → up (show controllers: DCE/DTE)',()=>{
+ const rt=createNetRuntime();
+ const noclk=serial({},{});assert.ok(!rt.ping(noclk,'r1','10.0.12.2',{count:2}).ok);assert.match(rt.serialInfo!(noclk,'r2','Se1').reason??'',/no clock/);
+ const row=rt.ipBrief(noclk,'r1').find(x=>/Serial/.test(x.iface))!;assert.equal(row.status,'down','DTE without clock: no carrier');
+ const mis=serial({encapsulation:'ppp'},{clockRate:64000});assert.match(rt.serialInfo!(mis,'r1','Se1').reason??'',/encapsulation mismatch/);
+ const r2row=rt.ipBrief(mis,'r2').find(x=>/Serial/.test(x.iface))!;assert.deepEqual([r2row.status,r2row.protocol],['up','down'],'carrier up, line protocol down');
+ const ok=serial({},{clockRate:64000});assert.ok(rt.ping(ok,'r1','10.0.12.2',{count:3}).ok);const sc=rt.serialInfo!(ok,'r2','Se1');assert.equal(sc.dce,true);assert.equal(sc.clockRate,64000);assert.equal(rt.serialInfo!(ok,'r1','Se1').dce,false);});
+
+test('PPP CHAP: matching usernames/secrets → up; wrong secret → authentication failed; PAP checks the sent username',()=>{
+ const rt=createNetRuntime();const chap={encapsulation:'ppp',ppp:{auth:['chap']}};
+ const ok=serial(chap,{...chap,clockRate:64000},{users:[{name:'R2',privilege:1,secret:'cisco'}]},{users:[{name:'R1',privilege:1,secret:'cisco'}]});assert.ok(rt.ping(ok,'r1','10.0.12.2',{count:2}).ok);
+ const bad=serial(chap,{...chap,clockRate:64000},{users:[{name:'R2',privilege:1,secret:'cisco'}]},{users:[{name:'R1',privilege:1,secret:'WRONG'}]});assert.match(rt.serialInfo!(bad,'r1','Se1').reason??'',/CHAP authentication failed/);
+ const pap=serial({encapsulation:'ppp',ppp:{papSent:{user:'R1',password:'pw'}}},{encapsulation:'ppp',ppp:{auth:['pap']},clockRate:64000},{},{users:[{name:'R1',privilege:1,secret:'pw'}]});assert.ok(rt.ping(pap,'r2','10.0.12.1',{count:2}).ok);
+ const pap2=serial({encapsulation:'ppp'},{encapsulation:'ppp',ppp:{auth:['pap']},clockRate:64000},{},{users:[{name:'R1',privilege:1,secret:'pw'}]});assert.match(rt.serialInfo!(pap2,'r1','Se1').reason??'',/sends no PAP username/);});
+
+test('PPPoE: the dialer negotiates an address from the BRAS pool and reaches the ISP; wrong CHAP credentials → AUTH-FAIL',()=>{
+ const mk=(pw:string)=>{const b=blank();
+  b.devices.push(R('cpe',0,{ifaces:{Cu1:{pppoe:{client:{dialPool:1}}}},dialers:{'1':{pool:1,ip:'negotiated',ppp:{chapHostname:'home1',chapPassword:pw}}},routes:[{prefix:'0.0.0.0',mask:'0.0.0.0',nextHop:'',iface:'Dialer1'}]}),
+   R('bras',1,{pppoeServer:{pool:{start:'100.64.0.10',end:'100.64.0.50'},gateway:'100.64.0.1',auth:'chap',users:[{name:'home1',password:'s3cret'}]},loopbacks:{'0':{ip:'8.8.8.8',mask:'255.255.255.255'}}}));
+  b.cables.push(cab('w','cpe','Cu1','bras','Cu1'));return b;};
+ const rt=createNetRuntime();const ok=mk('s3cret');const s=rt.pppoeSessions!(ok,'cpe')[0];assert.equal(s.state,'UP');assert.equal(s.ip,'100.64.0.10');assert.equal(s.peer,'100.64.0.1');
+ assert.ok(rt.ping(ok,'cpe','8.8.8.8',{count:3}).ok,'traffic over Dialer1');
+ assert.equal(createNetRuntime().pppoeSessions!(mk('nope'),'cpe')[0].state,'AUTH-FAIL');});
+
+/** two gateways R1/R2 on a LAN (HSRP 10.0.0.1), each with an uplink to the core router C */
+function hsrp(track:boolean,uplinkUp=true):Board{const b=blank();
+ const sb=(prio:number)=>({standby:{'1':{ip:'10.0.0.1',priority:prio,preempt:true,...(track&&prio>100?{track:[{object:1,decrement:20}]}:{})}}});
+ b.devices.push(R('r1',0,{ifaces:{Cu1:{ip:'10.0.0.2',mask:M,...sb(110)},Cu2:{ip:'10.1.1.1',mask:P}},track:{'1':{type:'interface',iface:'Cu2',what:'line-protocol'}}}),
+  R('r2',1,{ifaces:{Cu1:{ip:'10.0.0.3',mask:M,...sb(100)},Cu2:{ip:'10.1.2.1',mask:P}}}),R('c',2,{ifaces:{Cu1:{ip:'10.1.1.2',mask:P},Cu2:{ip:'10.1.2.2',mask:P}}}),
+  {...make('switch',3),id:'sw',name:'SW'} as Device);
+ b.cables.push(cab('a','r1','Cu1','sw','Cu1'),cab('b','r2','Cu1','sw','Cu2'),cab('d','r2','Cu2','c','Cu2'));if(uplinkUp)b.cables.push(cab('u','r1','Cu2','c','Cu1'));return b;}
+const vipOwner=(b:Board)=>[...buildCtx(b).ifs.values()].flat().find(i=>i.vip&&i.ip==='10.0.0.1')?.dev.id;
+test('HSRP track: the uplink goes down → priority 110−20 = 90 → R2 takes over; without tracking R1 stays active; show track',()=>{
+ assert.equal(vipOwner(hsrp(true)),'r1');assert.equal(vipOwner(hsrp(true,false)),'r2','tracked uplink down');assert.equal(vipOwner(hsrp(false,false)),'r1','no tracking: R1 keeps the role');
+ const t=createNetRuntime().trackState!(hsrp(true,false),'r1')[0];assert.equal(t.up,false);assert.match(t.what,/line-protocol/);});
+
+test('IP SLA + tracked static: the primary default route is withdrawn when the probe target stops answering; the floating static takes over',()=>{
+ const mk=(ispUp:boolean)=>{const b=blank();
+  b.devices.push(R('r',0,{ifaces:{Cu1:{ip:'203.0.113.2',mask:P},Cu2:{ip:'198.51.100.2',mask:P}},routes:[{prefix:'0.0.0.0',mask:'0.0.0.0',nextHop:'203.0.113.1',track:1},{prefix:'0.0.0.0',mask:'0.0.0.0',nextHop:'198.51.100.1',ad:10}],
+   ipSla:{'1':{type:'icmp-echo',target:'203.0.113.1',scheduled:true}},track:{'1':{type:'ip-sla',sla:1,what:'reachability'}}}),
+   R('isp1',1,{ifaces:{Cu1:{ip:'203.0.113.1',mask:P}}}),R('isp2',2,{ifaces:{Cu1:{ip:'198.51.100.1',mask:P}}}));
+  b.cables.push(cab('b','r','Cu2','isp2','Cu1'));if(ispUp)b.cables.push(cab('a','r','Cu1','isp1','Cu1'));else b.devices[1].power=false;return b;};
+ const dflt=(b:Board)=>createNetRuntime().routes(b,'r').filter(x=>x.prefix==='0.0.0.0').map(x=>x.nextHop);
+ assert.deepEqual(dflt(mk(true)),['203.0.113.1']);
+ const down=mk(false);down.cables.push(cab('a','r','Cu1','isp1','Cu1')); /* the link stays up (ISP router behind a media converter dies) */
+ assert.deepEqual(dflt(down),['198.51.100.1'],'SLA timeout → tracked static withdrawn');assert.match(createNetRuntime().trackState!(down,'r')[0].detail,/Timeout/);});
+
+/** R (NAS) — SW — AAA server (RADIUS/TACACS+) */
+function aaa(n:Partial<NetConfig>,svc:Partial<NonNullable<NonNullable<NetConfig['services']>['aaa']>>={},srvUp=true):Board{const b=blank();
+ b.devices.push(R('r',0,{ifaces:{Cu1:{ip:'10.0.0.1',mask:M}},users:[{name:'admin',privilege:15,secret:'local1'}],...n}),{...make('switch',1),id:'sw',name:'SW'} as Device,
+  SRV('aaa',2,'10.0.0.10','10.0.0.1',{services:{aaa:{enabled:true,radius:true,tacacs:true,clients:[{name:'R',ip:'10.0.0.1',key:'K1'}],users:[{name:'alice',password:'pw'}],...svc}}}));
+ b.cables.push(cab('a','r','Cu1','sw','Cu1'));if(srvUp)b.cables.push(cab('b','aaa','Cu1','sw','Cu2'));return b;}
+test('AAA: RADIUS accept / reject, unreachable server falls back to local, key mismatch is silently discarded (ERROR → next method), TACACS+',()=>{
+ const n=(key='K1',methods:NonNullable<NonNullable<NetConfig['aaa']>['login']>['default']=['group radius','local']):Partial<NetConfig>=>({aaa:{newModel:true,login:{default:methods},radius:[{name:'R1',ip:'10.0.0.10',key}],tacacs:[{name:'T1',ip:'10.0.0.10',key}]}});
+ const rt=createNetRuntime();
+ const a=rt.aaaLogin!(aaa(n()),'r','alice','pw');assert.ok(a.ok);assert.equal(a.method,'group radius');assert.ok(a.events.some(e=>e.kind==='RADIUS'&&/Access-Request/.test(e.summary)));
+ const rj=rt.aaaLogin!(aaa(n()),'r','admin','local1');assert.equal(rj.ok,false,'RADIUS rejects: no fallback to local on REJECT');assert.match(rj.steps.join(),/Access-Reject/);
+ const down=rt.aaaLogin!(aaa(n(),{},false),'r','admin','local1');assert.ok(down.ok);assert.equal(down.method,'local');assert.match(down.steps.join(),/no response/);
+ const key=rt.aaaLogin!(aaa(n('WRONG')),'r','admin','local1');assert.ok(key.ok);assert.match(key.steps.join(),/shared key mismatch/);
+ const tac=rt.aaaLogin!(aaa(n('K1',['group tacacs+'])),'r','alice','pw');assert.ok(tac.ok);assert.equal(tac.method,'group tacacs+');});
+
+test('e-mail: SMTP delivers to a mailbox on the server (unknown user → 550), POP3 retrieves it with the right password',()=>{
+ const b=blank();const em={smtp:true,pop3:true,domain:'lab.local',users:[{name:'bob',password:'b1'},{name:'ann',password:'a1'}]};
+ b.devices.push({...make('switch',0),id:'sw',name:'SW'} as Device,SRV('mail',1,'10.0.0.25','10.0.0.1',{services:{email:em}}),
+  PC('ann',2,'10.0.0.11','10.0.0.1',{mail:{address:'ann@lab.local',user:'ann',password:'a1',smtp:'10.0.0.25',pop3:'10.0.0.25'}}),PC('bob',3,'10.0.0.12','10.0.0.1',{mail:{address:'bob@lab.local',user:'bob',password:'b1',smtp:'10.0.0.25',pop3:'10.0.0.25'}}));
+ b.cables.push(cab('a','mail','Cu1','sw','Cu1'),cab('b','ann','Cu1','sw','Cu2'),cab('c','bob','Cu1','sw','Cu3'));
+ const rt=createNetRuntime();assert.ok(rt.mailSend!(b,'ann',{to:'bob@lab.local',subject:'hi',body:'lunch?'}).ok);
+ assert.match(rt.mailSend!(b,'ann',{to:'carol@lab.local',subject:'x',body:''}).summary,/550/);
+ const got=rt.mailReceive!(b,'bob');assert.ok(got.ok);assert.equal(got.messages[0].subject,'hi');assert.equal(rt.mailReceive!(b,'bob').messages.length,0,'POP3 removed it');
+ b.devices.find(d=>d.id==='bob')!.net!.mail!.password='x';assert.match(createNetRuntime().mailReceive!(b,'bob').summary,/authentication failed/);});
+
+/** voice + bulk from two PCs through R1 → (10 Mb/s WAN) → R2 → server */
+function qos(policy:boolean,police=false):{b:Board;flows:Flow[]}{const b=blank();
+ const q:Partial<NetConfig>=policy?{qosMqc:{classMaps:{VOICE:{match:[{dscp:['ef']}]},BULK:{match:[{dscp:['af11']}]}},policyMaps:{WAN:{classes:[{name:'VOICE',actions:{priorityKbps:2000}},...(police?[{name:'BULK',actions:{police:{cirBps:3_000_000,exceed:'drop' as const}}}]:[]),{name:'class-default',actions:{fairQueue:true}}]}}}}:{};
+ b.devices.push(R('r1',0,{...q,ifaces:{Cu1:{ip:'10.0.12.1',mask:P,speed:'10',...(policy?{servicePolicy:{out:'WAN'}}:{})},Cu2:{ip:'10.0.1.1',mask:M}}}),R('r2',1,{ifaces:{Cu1:{ip:'10.0.12.2',mask:P,speed:'10'},Cu2:{ip:'10.0.2.1',mask:M}},routes:[{prefix:'10.0.1.0',mask:M,nextHop:'10.0.12.1'}]}),
+  {...make('switch',2),id:'sw',name:'SW'} as Device,PC('phone',3,'10.0.1.10','10.0.1.1'),PC('pc',4,'10.0.1.11','10.0.1.1'),SRV('srv',5,'10.0.2.10','10.0.2.1'));
+ b.devices[0].net!.routes=[{prefix:'10.0.2.0',mask:M,nextHop:'10.0.12.2'}];
+ b.cables.push(cab('w','r1','Cu1','r2','Cu1'),cab('l','r1','Cu2','sw','Cu1'),cab('p1','phone','Cu1','sw','Cu2'),cab('p2','pc','Cu1','sw','Cu3'),cab('s','srv','Cu1','r2','Cu2'));
+ return {b,flows:[{id:'voice',src:'phone',dst:'srv',proto:'udp',dport:20000,rateMbps:1,dscp:46,app:'voice'},{id:'bulk',src:'pc',dst:'srv',proto:'tcp',dport:445,rateMbps:20,dscp:10,app:'backup'}]};}
+test('QoS MQC: on a congested 10 Mb/s WAN the LLQ keeps voice at full rate with low latency (FIFO queues it); policing drops the excess; counters',()=>{
+ const f0=qos(false),fifo=performanceReport(f0.b,f0.flows).flows.find(x=>x.id==='voice')!;
+ const f1=qos(true),rep=performanceReport(f1.b,f1.flows),v=rep.flows.find(x=>x.id==='voice')!,bk=rep.flows.find(x=>x.id==='bulk')!;
+ assert.ok(fifo.latencyMs>v.latencyMs+20,`FIFO voice ${fifo.latencyMs} ms vs LLQ ${v.latencyMs} ms`);assert.equal(v.throughputMbps,1);assert.equal(v.lossPct,0);assert.ok(bk.throughputMbps<=9.1,`bulk ${bk.throughputMbps}`);
+ const c=createNetRuntime().qosCounters!(f1.b,'r1',f1.flows);assert.ok(c.some(x=>x.cls==='VOICE:queue'&&x.drops===0)&&c.some(x=>x.cls==='class-default:queue'&&x.drops>0),JSON.stringify(c));
+ const f2=qos(true,true),pb=performanceReport(f2.b,f2.flows).flows.find(x=>x.id==='bulk')!;assert.equal(pb.throughputMbps,3);assert.equal(pb.limit.factor,'QoS policing');assert.ok(pb.lossPct>50);});
+
+test('Complex PDU: ping with TTL 1 expires at the first router (time exceeded), the default TTL reaches the far host',()=>{
+ const {b}=qos(false);const rt=createNetRuntime();rt.ping(b,'phone','10.0.2.10',{count:2});
+ const r=rt.ping(b,'phone','10.0.2.10',{count:1,ttl:1});assert.equal(r.replies![0].type,'ttl-exceeded');assert.equal(r.replies![0].from,'10.0.1.1');
+ assert.ok(rt.ping(b,'phone','10.0.2.10',{count:2}).ok);});

@@ -12,11 +12,12 @@ import {SPECS} from '../specs/data.ts';
 import type {DeviceSpec} from '../specs/types.ts';
 import {faultOn,faultsOf,symptomOf} from './faults.ts';
 import {limitsOf} from './limits.ts';
+import {applyQos,type QosCounter} from './qos.ts';
 
 
-export type PerfFactor='under investigation'|'unreachable'|'link speed'|'oversubscription'|'buffer (microbursts)'|'Wi-Fi airtime'|'firewall throughput'|'NAT/firewall sessions'|'TCP window (bandwidth-delay product)'|'MTU / fragmentation'|'PMTUD black hole'|'link errors'|'none';
+export type PerfFactor='QoS policing'|'QoS queueing'|'under investigation'|'unreachable'|'link speed'|'oversubscription'|'buffer (microbursts)'|'Wi-Fi airtime'|'firewall throughput'|'NAT/firewall sessions'|'TCP window (bandwidth-delay product)'|'MTU / fragmentation'|'PMTUD black hole'|'link errors'|'none';
 export type PerfFlow={/** cold caches: ARP resolutions on the path and the extra time to the first delivered packet (IOS routers drop the packet that triggers ARP; a lost TCP SYN waits the 1 s initial RTO) */coldStart:{arps:number;droppedAtRouters:number;firstPacketMs:number};id:string;src:string;dst:string;app?:string;throughputMbps:number;offeredMbps:number;latencyMs:number;rttMs:number;jitterMs:number;lossPct:number;limit:{factor:PerfFactor;detail:string};suggestions:string[]};
-export type PerfReport={/** failover time of each redundancy mechanism (hello/hold, dead interval, heartbeat, reload-delay) */convergence:ConvItem[];flows:PerfFlow[];summary:{flows:number;limited:Record<string,number>;worst?:{id:string;factor:PerfFactor;throughputMbps:number}};notes:string[]};
+export type PerfReport={/** MQC counters per interface / direction / class (1-second rates) */qos?:QosCounter[];/** failover time of each redundancy mechanism (hello/hold, dead interval, heartbeat, reload-delay) */convergence:ConvItem[];flows:PerfFlow[];summary:{flows:number;limited:Record<string,number>;worst?:{id:string;factor:PerfFactor;throughputMbps:number}};notes:string[]};
 
 const specOf=(d:Device):DeviceSpec|undefined=>{try{return (SPECS as Record<string,DeviceSpec>)[String(d.reference??d.modelKey??'')];}catch{return undefined;}};
 const isInet=(d:Device)=>/\b(isp|internet)\b/i.test(d.name);
@@ -68,9 +69,14 @@ export function performanceReport(b:Board,flows0?:Flow[]):PerfReport{
    if(hf&&['buffer (microbursts)','PMTUD black hole','NAT/firewall sessions','Wi-Fi airtime','link errors'].includes(factor)){factor='under investigation';detail=symptomOf(b,hf);sugg.length=0;sugg.push('Gather evidence: interface counters, logs and a traceroute along this path.');}}
   const routers=r.hops,arps=routers+1,cold=routers>0?(f.proto==='tcp'?1000:0)+rtt*(f.proto==='tcp'?1.5:1):rtt*0.5+0.5;
   return {...base,coldStart:{arps,droppedAtRouters:routers,firstPacketMs:r3(cold)},throughputMbps:r3(Math.max(0,thr)),latencyMs:r3(lat),rttMs:r3(rtt),jitterMs:r3(jit),lossPct:r3(Math.min(100,loss)),limit:{factor,detail},suggestions:[...new Set(sugg)]};});
+ // QoS MQC: marking, policing and LLQ/CBWFQ scheduling on congested egress interfaces
+ const q=applyQos(b,flows,tr);
+ for(const f of out){const e=q.effects.get(f.id);if(!e||f.limit.factor==='unreachable')continue;
+  if(e.thr<f.throughputMbps-1e-6){f.throughputMbps=r3(e.thr);if(e.limitedBy){f.limit={factor:e.limitedBy,detail:e.detail??''};f.suggestions=[...new Set([...(f.suggestions??[]),e.limitedBy==='QoS policing'?'Raise the police rate for this class, or mark the traffic into a class with a higher rate.':'Give this class a larger bandwidth share, or move latency-sensitive traffic into the priority queue.'])];}}
+  f.latencyMs=r3(f.latencyMs+e.addLatency);f.rttMs=r3(f.rttMs+2*e.addLatency);f.jitterMs=r3(f.jitterMs+e.addJitter);f.lossPct=r3(Math.min(100,f.lossPct+e.loss*100));(f as {dscp?:number}).dscp=e.dscp;}
  const limited:Record<string,number>={};for(const f of out)limited[f.limit.factor]=(limited[f.limit.factor]??0)+1;
  const worst=[...out].filter(f=>f.offeredMbps>0).sort((x,y)=>x.throughputMbps/x.offeredMbps-y.throughputMbps/y.offeredMbps)[0];
  if(faultsOf(b).some(f=>f.cause==='ecmp-polarization'&&f.hidden)){const loads=Object.values(tr.links).map(l=>l.util).filter(u=>u>0);if(loads.length)notes.push(`Uneven utilisation across equal-cost links: busiest ${Math.round(Math.max(...loads)*100)} %, quietest ${Math.round(Math.min(...loads)*100)} %.`);}
  else if(faultsOf(b).some(f=>f.cause==='ecmp-polarization')){const loads=Object.values(tr.links).map(l=>l.util).filter(u=>u>0);if(loads.length)notes.push(`ECMP polarization: busiest link ${Math.round(Math.max(...loads)*100)} % vs quietest ${Math.round(Math.min(...loads)*100)} % — vary the hash seed per device.`);}
  const convergence=(()=>{try{return convergenceOf(b);}catch{return [];}})();for(const x of convergence)if(x.failoverMs>=10000&&(x.kind==='hsrp'||x.kind==='ospf'||x.kind==='bgp'))notes.push(`${x.scope}: a failure takes ${Math.round(x.failoverMs/1000)} s to converge (${x.detail}) — tune timers or add BFD.`);
- return {convergence,flows:out,summary:{flows:out.length,limited,...(worst?{worst:{id:worst.id,factor:worst.limit.factor,throughputMbps:worst.throughputMbps}}:{})},notes};}
+ return {...(q.counters.length?{qos:q.counters}:{}),convergence,flows:out,summary:{flows:out.length,limited,...(worst?{worst:{id:worst.id,factor:worst.limit.factor,throughputMbps:worst.throughputMbps}}:{})},notes};}

@@ -37,7 +37,7 @@ export function applyQos(b:Board,flows:Flow[],tr:TrafficResult):{effects:Map<str
  // per-flow state through the path: marking + policing; remember which egress queue/class each flow sits in
  type Seat={flow:string;key:string;cls:string;actions:QosAction;rate:number};const seats:Seat[]=[];
  const ipOf=(id:string)=>{const d=dev.get(id);return d?.net?.host?.ip??d?.net?.lease?.ip;};
- tr.flows.forEach((r:FlowResult,i)=>{const f=flows[i];if(!r.ok)return;let dscp=f.dscp??(f.app==='voice'?46:0),rate=r.deliveredMbps,loss=0;let lim:QosFlowEffect['limitedBy'],det:string|undefined;
+ tr.flows.forEach((r:FlowResult,i)=>{const f=flows[i];if(!r.ok)return;let dscp=f.dscp??(f.app==='voice'?46:0),rate=f.rateMbps,loss=0; /* offered load: the scheduler decides who gets the congested capacity */let lim:QosFlowEffect['limitedBy'],det:string|undefined;
   const pk=():Pk=>({dscp,proto:f.proto,dport:f.dport,src:ipOf(f.src),dst:ipOf(f.dst)});
   const police=(d:Device,port:string,dir:'in'|'out',a:QosAction,cls:string)=>{if(a.set?.dscp!==undefined)dscp=dscpOf(a.set.dscp);if(a.set?.precedence!==undefined)dscp=a.set.precedence<<3;
    if(a.police){const cir=a.police.cirBps/1e6;if(rate>cir){const ex=rate-cir;if(a.police.exceed==='drop'){loss+=ex/(rate+loss);cnt(d.id,port,dir,cls,cir,ex);rate=cir;lim='QoS policing';det=`policed to ${fmt(cir)} by ${d.name} ${port} (${cls})`;return;}if(a.police.exceed==='set-dscp-transmit'&&a.police.exceedDscp!==undefined)dscp=dscpOf(a.police.exceedDscp);}}
@@ -49,7 +49,7 @@ export function applyQos(b:Board,flows:Flow[],tr:TrafficResult):{effects:Map<str
    const pout=h.outPort?d.net?.ifaces?.[h.outPort]?.servicePolicy?.out:undefined;if(pout){const c=classifyQos(d,pout,pk());if(c){police(d,h.outPort!,'out',c.actions,c.cls);seats.push({flow:f.id,key:`${d.id}|${h.outPort}|${h.cable??''}`,cls:c.cls,actions:c.actions,rate});}}
    else if(h.outPort&&h.cable)seats.push({flow:f.id,key:`${d.id}|${h.outPort}|${h.cable}`,cls:'fifo',actions:{},rate});}
   effects.set(f.id,{thr:rate,addLatency:0,addJitter:0,loss:Math.min(1,loss),dscp,...(lim?{limitedBy:lim,detail:det}:{})});});
- if(!anyQos)return {effects:new Map(),counters:[]};
+ void anyQos; /* congestion queueing applies with or without a policy: FIFO makes every flow wait */
  // egress scheduling on congested interfaces: LLQ first, then CBWFQ guarantees, then a share of what is left
  const byQ=new Map<string,Seat[]>();for(const s of seats){const l=byQ.get(s.key)??[];l.push(s);byQ.set(s.key,l);}
  for(const [key,ss] of byQ){const [devId,port,cable]=key.split('|');const cap=tr.links[cable]?.capacityMbps;if(!cap)continue;const demand=ss.reduce((t,x)=>t+(effects.get(x.flow)?.thr??x.rate),0);

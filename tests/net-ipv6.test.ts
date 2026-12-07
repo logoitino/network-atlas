@@ -78,3 +78,9 @@ test('IPv6 ACL: traffic-filter deny ICMP → admin-prohibited; implicit ND permi
  const only=statics(lab({r2:{ipv6Routing:true,ipv6Acls:{STRICT:{rules:[{seq:10,action:'permit',proto:'icmp',src:'any',dst:'any',icmpType:'echo-request'},{seq:20,action:'permit',proto:'icmp',src:'any',dst:'any',icmpType:'echo-reply'}]}}},t2:{aclIn:'STRICT'}}));
  assert.ok(ok(only,'pc1',g(only,'pc2')[0].addr),'NS/NA pass the implicit permits');
  const ll=lab();ll.devices.find(d=>d.id==='r1')!.net!.ipv6Routes=[{prefix:'2001:db8:2::',len:64,nextHop:'fe80::1'}];assert.match(createNetRuntime().ipv6Problems!(ll,'r1').join(),/link-local next hop needs an exit interface/);});
+
+test('IPv6 source selection uses the egress interface (not a loopback); `eui-64` on a loopback expands the router MAC into the host part',()=>{
+ const b=statics(lab());b.devices.find(d=>d.id==='r1')!.net!.loopbacks={'0':{ip:'',mask:'',ipv6:{addresses:[{addr:'2001:db8:99::',len:64,eui64:true}]}} as never};
+ const rt=createNetRuntime();const lo=rt.ipv6Brief!(b,'r1').find(i=>i.iface==='Loopback0')!.addrs.find(a=>a.scope==='global')!;
+ assert.notEqual(lo.addr,'2001:db8:99::');assert.match(lo.addr,/^2001:db8:99:0:[0-9a-f]+:[0-9a-f]*ff:fe/);assert.equal(lo.origin,'eui64');
+ const r=rt.ping(b,'r1','2001:db8:12::2',{count:3});assert.ok(r.ok,r.output.join('\n'));assert.match(r.output[0],/from 2001:db8:12::1:/);});

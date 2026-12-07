@@ -47,6 +47,8 @@ const cfgOf=(i:L3If):Ip6If|undefined=>{const n=i.dev.net;if(!n)return;
 export const host6Of=(d:Device):Host6Cfg=>d.net?.host6??{mode:'auto'};
 const v6on=(i:L3If)=>{if(isHostDev(i.dev))return i.kind==='nic'&&host6Of(i.dev).mode!=='off';const c=cfgOf(i);return !!c&&!c.shutdown&&!!(c.enable||c.addresses?.length||c.autoconfig||c.dhcp);};
 const scopeOf=(a:string):V6Addr['scope']=>isLinkLocal(a)?'link-local':/^f[cd]/i.test(v6norm(a))?'unique-local':'global';
+/** any IPv6 configuration on the board (hosts alone only have link-locals) */
+export const v6Configured=(b:import('../board.ts').Board)=>b.devices.some(d=>!!d.net&&(d.net.ipv6Routing||d.net.host6?.mode==='static'||d.net.host6?.mode==='dhcpv6'||Object.values(d.net.ifaces??{}).some(f=>f.ipv6)||Object.values(d.net.svis??{}).some(f=>f.ipv6)||Object.values(d.net.loopbacks??{}).some(f=>f.ipv6)));
 const memo=new WeakMap<Ctx,V6Model>();
 export function v6Of(c:Ctx):V6Model{let m=memo.get(c);if(!m){m=build(c);memo.set(c,m);}return m;}
 

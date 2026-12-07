@@ -98,6 +98,7 @@ function ifNameRaw(d:Device,port:string):string{
  if(port==='WLAN')return d.kind==='workstation'?'Wi-Fi':'wlan0';
  if(d.kind==='phone')return port==='Cu2'?'GigabitEthernet1':'GigabitEthernet0';
  let n='';try{n=realPortName(d,port);}catch{n='';}
+ if(n&&n.includes(' · '))n=n.split(' · ')[0]; /* jack label: the CLI name is the part before ' · ' (Serial0/1/0 · Smart Serial …) */
  if(n&&!/[\s·()]/.test(n))return n;
  const i=Number(port.slice(2))||1;
  if(d.kind==='switch')return port.startsWith('Fo')?`TenGigabitEthernet1/1/${i}`:`GigabitEthernet1/0/${i}`;
@@ -738,7 +739,7 @@ export function deliver(c:Ctx,mac:MacStore|null,rec:Rec|null,from:L3If,f:Frame):
   if(!cand.length&&link.members){const mem=(i:L3If)=>link.members!.some(m=>(m.a===i.port&&(m.aDev??link.a.dev).id===d.id)||(m.b===i.port&&(m.bDev??link.b.dev).id===d.id));cand=ifs(d).filter(i=>i.kind!=='svi'&&i.kind!=='loop'&&mem(i));}
   const pickT=(xs:L3If[])=>xs.find(i=>i.mac===f.dst&&i.up)??xs[0]; /* the HSRP/VRRP virtual MAC owns its frames */
   const t=tag===null?pickT(cand.filter(i=>i.kind==='nic'||i.kind==='phys')):pickT(cand.filter(i=>i.kind==='sub'&&i.vlan===tag));
-  if(!t||(!t.ip&&t.kind!=='nic'&&!(V6KINDS.has(f.kind)&&ip6On(t)))){drop(d,ep.port,tag===null?(cand.some(i=>i.kind==='sub')?'untagged frame: no IP on the physical interface (only dot1Q subinterfaces)':'no IP address on the receiving interface'):isHostDev(d)?`host NIC discards 802.1Q-tagged frame (VLAN ${tag})`:`no subinterface with encapsulation dot1Q ${tag}`,tag,last);return;}
+  if(!t||(!t.ip&&t.kind!=='nic'&&f.kind!=='PPPoE'&&!(V6KINDS.has(f.kind)&&ip6On(t)))){drop(d,ep.port,tag===null?(cand.some(i=>i.kind==='sub')?'untagged frame: no IP on the physical interface (only dot1Q subinterfaces)':'no IP address on the receiving interface'):isHostDev(d)?`host NIC discards 802.1Q-tagged frame (VLAN ${tag})`:`no subinterface with encapsulation dot1Q ${tag}`,tag,last);return;}
   if(!accept(t)){rec?.emit({device:d.id,lastDevice:last,fromPort:ep.port,kind:f.kind,summary:f.summary,layers:{in:inL,out:[]},headers:H(tag),action:'drop',reason:'destination MAC does not match this interface (frame ignored)'});return;}
   rec?.emit({device:d.id,lastDevice:last,fromPort:ep.port,kind:f.kind,summary:f.summary,layers:{in:inL,out:[]},headers:H(tag),action:'receive'});
   push(t);
