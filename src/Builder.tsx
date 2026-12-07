@@ -967,6 +967,8 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  });
  const wheelCleanup=useRef<(()=>void)|null>(null);
  useEffect(()=>()=>{wheelCleanup.current?.();},[]);
+ // typing while a gesture is live (CLI open beside the map) counts as activity: the camera commits once both pause
+ useEffect(()=>{const k=()=>{if(camLive.current)markInput();};window.addEventListener('keydown',k,{capture:true,passive:true});return()=>window.removeEventListener('keydown',k,{capture:true});},[]); // eslint-disable-line react-hooks/exhaustive-deps
  // the whole map stage swallows ctrl+wheel (pinch), so a pinch that starts over a map overlay never page-zooms
  useEffect(()=>{const h=(e:WheelEvent)=>{if((e.ctrlKey||e.metaKey)&&(e.target as Element|null)?.closest?.('.map-stage'))e.preventDefault();};window.addEventListener('wheel',h,{passive:false});return()=>window.removeEventListener('wheel',h);},[]);
 
