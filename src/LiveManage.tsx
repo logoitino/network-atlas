@@ -1,3 +1,5 @@
+import {commandsFor} from './cli/intents';
+import {deviceIp} from './cli/remote';
 import {hasFacilityPanel} from './dc/devicePower';
 import {consoleSource} from './service';
 /** CLI header: a cabled console names its terminal server / laptop (service plane). */
@@ -252,7 +254,9 @@ export function LiveManageDrawer({
   <div className="live-cli-chips scroll-menu" role="group" aria-label="Quick diagnostic commands">
    {quickCommands(device,selectedPortValid?cliName(device,selectedPortValid):undefined).map(q=><button key={q.label} title={q.cmd} onClick={()=>exec(q.cmd,['ios','nxos','eos'].includes(flavorOf(device))?initialCli:session)}>{q.label}</button>)}
    {poeBudget(device)&&flavorOf(device)==='ios'&&<button title="show power inline" onClick={()=>exec('show power inline',initialCli)}>PoE</button>}
-   {peers[0]&&!['ap','unifi','meraki','webui','none'].includes(flavorOf(device))&&<button title={`ping ${peers[0].name}`} onClick={()=>exec(`ping ${peers[0].name}`,['ios','nxos','eos'].includes(flavorOf(device))?initialCli:session)}>Ping {peers[0].name}</button>}
+   {/* v41: ping a peer's address in this device's own syntax (execute ping, ping host, ping -c …) — no DNS in the lab */}
+   {(()=>{const pr=peers.find(x=>deviceIp(x)!=='0.0.0.0');if(!pr)return null;const r=commandsFor(device,'ping',{target:deviceIp(pr)});if(r.kind!=='cli'||!r.body.length)return null;const cmd=r.body[0];
+    return <button title={cmd} onClick={()=>exec(cmd,['ios','nxos','eos'].includes(flavorOf(device))?initialCli:session)}>Ping {pr.name}</button>;})()}
    <button type="button" className="cli-paste-btn" aria-expanded={pasteOpen} onClick={()=>setPasteOpen(v=>!v)}>Paste config…</button>
   </div>
   {pasteOpen&&<div className="cli-paste-area"><textarea aria-label="Paste commands, one per line" value={pasteText} onChange={e=>setPasteText(e.target.value)} placeholder={'configure terminal\nhostname R1\ninterface Gi0/0/1\n description uplink\nend'} rows={6} spellCheck={false}/>

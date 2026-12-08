@@ -93,3 +93,9 @@
  .guide2 .g2-head{padding:2px 8px 6px}
 }
 @media (max-width:860px){.lab-stage:has(aside.guide2) .teach-toast{display:none!important}}
+/* v41 QA: the step list and the step card are two separate scroll areas with a clear edge — a long step (the cable-label
+   list) never reads as if it ran under the step list */
+.guide2 .g2-phases{position:relative;z-index:1;background:#fff;border-bottom:1px solid #d6dfe4;box-shadow:0 6px 8px -8px rgba(15,30,38,.35);scroll-padding-bottom:8px}
+.guide2 .g2-card{position:relative;z-index:0;padding-top:12px;overscroll-behavior:contain}
+.guide2 .g2-card ol,.guide2 .g2-card ul{margin:0;padding-left:1.4em}
+.g2-why-fallback{border-left:4px solid #ea580c}

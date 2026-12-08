@@ -217,7 +217,7 @@ export function linkBudget(b:Board,c:Cable,len:CableLength=cableLength(b,c)):Lin
    optical.assumptions.push(`Provider access assumed point-to-point ${isp.standard} on OS2 (no ONT on the board); 4 connector pairs, a splice every 2 km + 2.`);assumptions.push(...optical.assumptions);}
  }
  let access:AccessBudget|undefined;
- if(len.wan){const w=len.wan,providerM=Math.max(0,len.meters-w.handoffM);
+ if(len.wan){const w=len.wan,providerM=Math.max(0,(w.ospM??0)+(w.dropM??0))||Math.max(0,len.meters-w.handoffM); /* provider plant from the WAN geometry (a copper hand-off's own length is only the cord) */
   if(w.access==='dsl'){const r=dslRateMbps(w.ospM+w.dropM),rate=r.vdsl2||r.adsl2;access={kind:'dsl',label:ACCESS_LABEL.dsl,providerM,rateMbps:rate,verdict:rate>=25?'pass':rate>=10?'warn':'fail',note:`${(providerM/1000).toFixed(2)} km loop: VDSL2 ≈ ${r.vdsl2} Mb/s, ADSL2+ ≈ ${r.adsl2} Mb/s downstream (typical; noise and bridged taps lower it).`};}
   else if(w.access==='coax')access={kind:'coax',label:ACCESS_LABEL.coax,providerM,verdict:'pass',note:'Amplified HFC plant: distance is not the limit; the provider tier and node sharing set the rate (DOCSIS 3.1 up to ~1–10 Gb/s shared).'};
   else{const ob=gpon??optical;access={kind:w.access,label:ACCESS_LABEL[w.access],providerM,verdict:ob?.verdict??'unknown',...(ob?{marginDb:ob.marginDb}:{}),note:ob?`${ob.standard}: ${ob.lossDb} dB loss of ${ob.budgetDb} dB, margin ${ob.marginDb} dB.`:'No optical budget.'};}}

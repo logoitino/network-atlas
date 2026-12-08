@@ -288,7 +288,7 @@ function qsfpEndProblem(d:Device,e:Endpoint,type:CableType):string{
  if(o.cable!==type&&!sameFibreFamily(o.cable,type)&&!(o as {alt?:readonly CableType[]}).alt?.includes(type))return `Optic/cable mismatch: ${title(d,e)} has ${o.short}, which takes ${CABLE_TYPES[o.cable].label}, not ${label}.`;
  return '';
 }
-const CAGE_TXT:Record<CageClass,string>={'QSFP+':'40G QSFP+',QSFP28:'100G QSFP28',QSFP56:'200G QSFP56','QSFP-DD':'400G QSFP-DD',OSFP:'800G OSFP',OSFP1600:'1.6T OSFP (twin-port 2 × 800G)'};
+const CAGE_TXT:Record<CageClass,string>={'QSFP+':'40G QSFP+',QSFP28:'100G QSFP28',QSFP56:'200G QSFP56',QSFP112:'400G QSFP112','QSFP-DD':'400G QSFP-DD','QSFP-DD800':'800G QSFP-DD800',OSFP:'800G OSFP','OSFP-RHS':'OSFP-RHS (flat-top, riding heat sink)',OSFP1600:'1.6T OSFP (twin-port 2 × 800G)'};
 /** A QSFP cage with a QSA/QSA28 adapter talks to an SFP port carrying the same SFP optic type at the adapter's rate. */
 function qsaPairOk(b:Board,ends:Endpoint[]):boolean{
  if(ends.length!==2)return false;const [p,q]=ends.map(e=>({d:at(b,e.device)!,e}));
@@ -297,12 +297,17 @@ function qsaPairOk(b:Board,ends:Endpoint[]):boolean{
  const rate=isQsfpOptic(portOptic(qs.d,qs.e.port))?QSFP_OPTICS[portOptic(qs.d,qs.e.port) as QsfpOptic].rate:0;
  return Boolean(inner&&so===inner&&!cageClass(sf.d,sf.e.port)&&((rates as number[]).includes(rate)||!rates.length));
 }
+/** PMDs that interoperate end to end (same lanes, wavelengths and modulation; the link reach is the shorter module's). */
+const INTEROP:readonly (readonly string[])[]=[['CWDM4','CWDM4-2K'],['DR1','FR1','LR1'],['DR4-400','DR4P-400','XDR4-400','DR4-BO'],['SR4','SR4-BO'],['ZR-400','ZRP-400']];
+export const interoperable=(a:string,b:string)=>a===b||INTEROP.some(g=>g.includes(a)&&g.includes(b));
 function qsfpPairProblem(x:Device,a:Endpoint,y:Device,z:Endpoint):string{
  if(x.kind==='patch'||y.kind==='patch')return ''; // structured MPO: optics are compared end to end by the engine (fiberPath)
  const ox=portOptic(x,a.port),oy=portOptic(y,z.port);
- if(ox===oy)return '';
+ if(ox===oy||interoperable(String(ox),String(oy)))return '';
  const r=(o:OpticKind)=>isQsfpOptic(o)?`${QSFP_OPTICS[o].short}, ${QSFP_OPTICS[o].rate} Gb/s`:o;
- return `Optic/speed mismatch: ${title(x,a)} (${r(ox)}) ↔ ${title(y,z)} (${r(oy)}). Both ends need the same optic type and line rate.`;
+ const sx=isQsfpOptic(ox)?QSFP_OPTICS[ox]:undefined,sy=isQsfpOptic(oy)?QSFP_OPTICS[oy]:undefined;
+ const why=sx&&sy?(sx.rate!==sy.rate?`line rates differ (${sx.rate}G vs ${sy.rate}G)`:`same ${sx.rate}G rate but different PMDs (${(sx as {standard?:string}).standard??sx.short}${sx.wavelength?` @ ${sx.wavelength} nm`:''} vs ${(sy as {standard?:string}).standard??sy.short}${sy.wavelength?` @ ${sy.wavelength} nm`:''}): wavelengths, lane count or modulation do not match, so neither receiver locks`):'the modules are different types';
+ return `Optic/speed mismatch: ${title(x,a)} (${r(ox)}) ↔ ${title(y,z)} (${r(oy)}): ${why}. Both ends need the same (or an interoperable) PMD.`;
 }
 
 function fiberEndpointProblem(d:Device,e:Endpoint,type:FiberType):string{

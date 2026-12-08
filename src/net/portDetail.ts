@@ -20,13 +20,17 @@ import {QSFP_OPTICS,SFP_OPTICS,isQsfpOptic,isSfpOptic,cableFibre} from '../optic
 import {isRouterDev,buildCtx,ifName,shortIf,isL2Port,nativeOf,voiceOf,vlanDatabase,stpStateOf,portfastOn,bpduGuardOn,isHostDev,hostAddressOf,portsWithLanes,type Ctx} from './topology.ts';
 import {limitsOf,poeBudgetNow} from './limits.ts';
 import {flavorOf} from '../cli/common.ts';
+import {OUI,vendorOf} from './vendor.ts';
+import {fecEffective,unsupportedOptic} from './optlink.ts';
+import {slotModule,OPTIC_TYPES} from '../opticsCatalog.ts';
+import {panelSpec} from '../panels.ts';
 import {v6Of,v6Configured} from './ipv6.ts';
 import {maskLen} from './ip.ts';
 import type {NetRuntime} from './types.ts';
 
 // ------------------------------------------------------------------ API
 export type Reading={value:number;unit:'C'|'V'|'mA'|'dBm';highAlarm:number;highWarn:number;lowWarn:number;lowAlarm:number;flag:'++'|'+'|''|'-'|'--'};
-export type ErrDisableCause='psecure-violation'|'bpduguard'|'link-flap'|'udld'|'storm-control'|'loopback'|'dhcp-rate-limit'|'arp-inspection';
+export type ErrDisableCause='gbic-invalid'|'xcvr-unsupported'|'unsupported-transceiver'|'psecure-violation'|'bpduguard'|'link-flap'|'udld'|'storm-control'|'loopback'|'dhcp-rate-limit'|'arp-inspection';
 export type PortDetail={
  device:string;port:string;name:string;shortName:string;description?:string;
  status:{admin:'up'|'down';oper:'up'|'down'|'notconnect'|'err-disabled'|'disabled'|'off';lineProtocol:'up'|'down';reason:string;
@@ -58,14 +62,6 @@ export type PortDetail={
  ipv4?:{ip:string;prefix:number}[];ipv6?:string[]};
 
 // ------------------------------------------------------------------ tables
-/** Vendor OUIs for burned-in addresses (public IEEE registry assignments). */
-const OUI:Record<string,string>={cisco:'00:2a:6a',arista:'28:99:3a',juniper:'3c:61:04',aruba:'88:3a:30',fortinet:'00:09:0f',paloalto:'00:1b:17',dell:'f8:bc:12',ubiquiti:'74:83:c2',meraki:'0c:8d:db',nvidia:'04:3f:72',meta:'b4:db:91',intel:'a4:bf:01',hp:'00:17:a4',apple:'f0:18:98',generic:'00:50:56'};
-function vendorOf(d:Device):keyof typeof OUI{const m=String(d.reference??d.modelKey??'').toLowerCase(),f=String(flavorOf(d));
- if(/^(c9|c8|c1|isr|asr|n9k|nexus|cw9|cp-|catalyst|ie-|fpr|ftd|asa|ncs)/.test(m)||f==='ios'||f==='nxos'||f==='ftd'||f==='asa')return 'cisco';
- if(f==='eos'||/arista|^dcs-|^7\d{3}/.test(m))return 'arista';if(f==='junos'||/^(ex|qfx|mx|srx)/.test(m))return 'juniper';if(f==='aoscx'||f==='aruba'||/^(cx|ap-|aruba)/.test(m))return 'aruba';
- if(/fortigate|^fg|^fs-|^fap/.test(m)||f==='fortios')return 'fortinet';if(/^pa-/.test(m)||f==='panos')return 'paloalto';if(/^ms\d|^mx\d|^mr\d|meraki/.test(m))return 'meraki';
- if(/^(u[67]|usw|udm|ucg|unifi)/.test(m)||f==='unifi')return 'ubiquiti';if(/^sn\d|spectrum|nvue|cumulus/.test(m)||f==='nvue'||f==='cumulus')return 'nvidia';if(/wedge|minipack|backpack/.test(m)||f==='fboss')return 'meta';
- if(/^r\d{3}|optiplex|precision|poweredge|latitude/.test(m))return 'dell';if(d.kind==='server'||d.kind==='workstation')return 'intel';return 'generic';}
 /** Burned-in address: the vendor OUI + the stable per-port low 24 bits the engine already uses. */
 export function burnedInMac(d:Device,port:string):string{const low=macFor(d.id,port).split(':').slice(3).join(':');return `${OUI[vendorOf(d)]}:${low}`;}
 setOuiResolver(d=>d.kind==='patch'||d.kind==='power'?undefined:OUI[vendorOf(d)]);
@@ -98,10 +94,14 @@ export function portDetail(b:Board,rt:NetRuntime|undefined,devId:string,port:str
  let ed:PortDetail['status']['errDisabled'];
  if(c.errDisabled.has(k))ed={cause:'bpduguard',since:'00:00:05'};else if(sec?.errDisabled)ed={cause:'psecure-violation',since:'00:00:03'};
  else if(issues.some(x=>x.kind==='flap'&&(d.net?.errdisable as {linkFlap?:boolean}|undefined)?.linkFlap))ed={cause:'link-flap',since:'00:00:30'};
+ else if(issues.some(x=>x.kind==='optic'&&x.errDisabled&&x.device===d.id&&x.port===port))ed={cause:(unsupportedOptic(d,port)?.cause??'gbic-invalid') as ErrDisableCause,since:'00:00:02'};
  if(ed){const rc=(d.net?.errdisable as {recovery?:{causes?:string[];interval?:number}}|undefined)?.recovery;const on=!!rc&&(!rc.causes||rc.causes.includes(ed.cause)||rc.causes.includes('all'));const iv=rc?.interval??300;
   ed={...ed,recovery:{enabled:on,intervalS:iv,...(on?{remainingS:iv-(hash(seed+'ed')%Math.max(1,iv))}:{})}};}
- const oper:PortDetail['status']['oper']=ed?'err-disabled':st.state==='disabled'?'disabled':st.state==='off'?'off':st.state==='notconnect'?'notconnect':st.state==='up'?'up':'down';
- const reason=ed?`err-disabled (${ed.cause})${ed.recovery?.enabled?`, recovery in ${ed.recovery.remainingS} s`:', no errdisable recovery configured'}`:st.reason;
+ /* the engine's link verdict is the truth (FEC, breakout, vendor coding, optical budget can hold a carrier-up cable down) */
+ const eng=c.peer.get(k)?.link;const engDown=!!eng&&!eng.up&&st.state==='up';
+ const oper:PortDetail['status']['oper']=ed?'err-disabled':st.state==='disabled'?'disabled':st.state==='off'?'off':st.state==='notconnect'?'notconnect':st.state==='up'?(engDown?'down':'up'):'down';
+ const reason=ed?`err-disabled (${ed.cause})${ed.recovery?.enabled?`, recovery in ${ed.recovery.remainingS} s`:', no errdisable recovery configured'}`:engDown?eng!.reason:st.reason;
+ const isUp=oper==='up';
  // --- negotiation
  const optic=portMedium(d,port)==='fiber'&&d.kind!=='patch'?(st.cable||d.optics?.[port]?portOptic(d,port):undefined):undefined;
  const fixed=(s?:string)=>s&&s!=='auto'?Number(s):undefined;const fcfg=(far&&fd?(fd.net?.ifaces?.[far.port]??{}):{}) as {speed?:string;duplex?:string;fec?:string};
@@ -109,13 +109,13 @@ export function portDetail(b:Board,rt:NetRuntime|undefined,devId:string,port:str
  const dupIssue=issues.find(x=>x.kind==='duplex');const halfHere=!!dupIssue&&dupIssue.device===d.id;
  let autoneg:'on'|'off'|'failed'=isCopper?(myFix&&cfg.duplex&&cfg.duplex!=='auto'?'off':'on'):(max<=1000?'on':'off');let ndetail='';
  /* a hard-set speed wins on its own end; the auto end parallel-detects the peer's fixed speed (copper) */
- const nspeed=st.state!=='up'?0:isCopper?Math.min(st.speed||max,myFix??peerFix??(st.speed||max)):st.speed;let ndup:'full'|'half'|'—'=st.state==='up'?(halfHere||(cfg.duplex==='half')?'half':'full'):'—';
- if(st.state==='up'&&isCopper){
+ const nspeed=!isUp?0:isCopper?Math.min(st.speed||max,myFix??peerFix??(st.speed||max)):st.speed;let ndup:'full'|'half'|'—'=isUp?(halfHere||(cfg.duplex==='half')?'half':'full'):'—';
+ if(isUp&&isCopper){
   if(autoneg==='on'&&peerFix&&fcfg.duplex&&fcfg.duplex!=='auto'){autoneg='failed';ndup='half';ndetail=`auto-negotiation failed: ${fd!.name} is hard-set to ${peerFix} Mb/s ${fcfg.duplex} duplex, so this port parallel-detected ${peerFix} Mb/s and must assume half duplex`;}
   else if(autoneg==='off')ndetail=`hard-set to ${myFix} Mb/s ${cfg.duplex} duplex (no negotiation)`;
   else if(nspeed<max)ndetail=`negotiated ${nspeed>=1000?nspeed/1000+' Gb/s':nspeed+' Mb/s'}: ${st.reason.replace(/^Link up\.?\s*/,'')||`${fd?.name??'the peer'} or the cable supports no more`}`;
   else ndetail=`auto-negotiated ${nspeed>=1000?nspeed/1000+' Gb/s':nspeed+' Mb/s'} full duplex`;}
- else if(st.state==='up')ndetail=optic?`${optic} optic: fixed ${nspeed>=1000?nspeed/1000+'G':nspeed+'M'} (optics do not negotiate speed)`:`${nspeed} Mb/s`;
+ else if(isUp)ndetail=optic?`${optic} optic: fixed ${nspeed>=1000?nspeed/1000+'G':nspeed+'M'} (optics do not negotiate speed)`:`${nspeed} Mb/s`;
  else ndetail=st.reason;
  if(halfHere&&!ndetail.includes('half'))ndetail+=' — duplex mismatch: this end runs half duplex';
  const capsOf=(dv:Device,p:string)=>{const m=portMaxRate(dv,p),o=portMedium(dv,p)==='fiber'?portOptic(dv,p):undefined;if(o){const sp=isSfpOptic(o)?(SFP_OPTICS[o] as {rates?:readonly number[]}).rates:undefined;return sp?[...sp].map(x=>x*1000).sort((a,b)=>b-a):[m];}const a=advertised(m);return m<=1000?[...a,10]:a;}; /* 1G copper PHYs still advertise 10BASE-T */
@@ -139,21 +139,20 @@ export function portDetail(b:Board,rt:NetRuntime|undefined,devId:string,port:str
    const ovend=vend==='cisco'?['CISCO-FINISAR','CISCO-AVAGO','CISCO-INNOLIGHT'][hash(seed)%3]:vend==='arista'?'Arista Networks':vend==='juniper'?'JUNIPER-FINISAR':vend==='nvidia'?'Mellanox':['FINISAR CORP.','AVAGO','INNOLIGHT'][hash(seed)%3];
    const pn=dac||aoc?media:OPTIC_PID?OPTIC_PID(deviceModelLabel(d),String(optic),rateG):fallbackPid(vend,String(optic),media); /* the module label's vendor PID (hardware layer: GLC-TE, SFP-10G-SR, QSFP-100G-CWDM4-S …) */
    const noDom=dac||aoc||optic==='T1G';const dom=st.dom;
-   transceiver={present:true,type:media,vendor:dac?'CISCO-AMPHENOL':ovend,pn,sn:(vend==='cisco'?'FNS':'XC')+hsn('sn'),rev:['A','B','01','02'][hash(seed+'rev')%4],...(spec?.wavelength?{wavelengthNm:spec.wavelength}:{}),
+   /* the module the hardware catalogue says is seated (Device.opticPn, else the host's own coded part) names vendor/PN and DOM thresholds */
+   let cat:{brand:string;pn:string;type:string}|undefined;try{cat=slotModule(d as never,port,String(optic),panelSpec(d).brand,rateG) as typeof cat;}catch{cat=undefined;}const ct=cat?OPTIC_TYPES[cat.type]:undefined;
+   transceiver={present:true,type:media,vendor:cat?cat.brand.toUpperCase():dac?'CISCO-AMPHENOL':ovend,pn:cat?.pn??pn,sn:(vend==='cisco'?'FNS':'XC')+hsn('sn'),rev:['A','B','01','02'][hash(seed+'rev')%4],...(spec?.wavelength?{wavelengthNm:spec.wavelength}:{}),
     ...(spec?.reachByFibre?{reachM:Math.max(...Object.values(spec.reachByFibre))}:{})};
    if(noDom)transceiver.dom={supported:false,temperature:reading(0,'C',{ha:75,hw:70,lw:0,la:-5}),voltage:reading(0,'V',{ha:3.63,hw:3.46,lw:3.13,la:2.97}),lanes:[]};
-   else if(dom){const sm=(spec?.wavelength??850)>1000;const txT={ha:Math.round(((spec?.txMax??0)+2)*10)/10,hw:spec?.txMax??0,lw:spec?.txMin??-8,la:Math.round(((spec?.txMin??-8)-2)*10)/10};
-    const rxT={ha:Math.round((dom.highWarn+2)*10)/10,hw:dom.highWarn,lw:dom.lowWarn,la:dom.lowAlarm};const biasT=sm?{ha:100,hw:90,lw:10,la:5}:{ha:13,hw:12,lw:3,la:2};
+   else if(dom){const sm=(spec?.wavelength??850)>1000;const T=(q:[number,number,number,number]|undefined)=>q?{la:q[0],lw:q[1],hw:q[2],ha:q[3]}:undefined;const cd=ct?.dom;
+    const txT=T(cd?.txDbm)??{ha:Math.round(((spec?.txMax??0)+2)*10)/10,hw:spec?.txMax??0,lw:spec?.txMin??-8,la:Math.round(((spec?.txMin??-8)-2)*10)/10};
+    const rxT=T(cd?.rxDbm)??{ha:Math.round((dom.highWarn+2)*10)/10,hw:dom.highWarn,lw:dom.lowWarn,la:dom.lowAlarm};const biasT=T(cd?.biasMa)??(sm?{ha:100,hw:90,lw:10,la:5}:{ha:13,hw:12,lw:3,la:2});
     const lanes=(dom.lanes??[{tx:dom.tx,rx:dom.rx,bias:dom.bias}]).map((x,i)=>({lane:i+1,txBiasMa:reading(x.bias,'mA',biasT),txPowerDbm:reading(x.tx,'dBm',txT),rxPowerDbm:reading(x.rx,'dBm',rxT)}));
-    transceiver.dom={supported:true,temperature:reading(dom.temp,'C',{ha:75,hw:70,lw:0,la:-5}),voltage:reading(dom.volt,'V',{ha:3.63,hw:3.46,lw:3.13,la:2.97}),lanes};}}}
+    transceiver.dom={supported:true,temperature:reading(dom.temp,'C',T(cd?.tempC)??{ha:75,hw:70,lw:0,la:-5}),voltage:reading(dom.volt,'V',T(cd?.vcc)??{ha:3.63,hw:3.46,lw:3.13,la:2.97}),lanes};}}}
  // --- FEC
- const fcf=(cfg.fec as string|undefined)??'auto';const cfgFec:PortDetail['phy']['fec']['configured']=fcf==='none'||fcf==='off'?'off':fcf==='rs'?'rs':fcf==='fc'?'fc':'auto';
- let fec:PortDetail['phy']['fec']['mode']='off',fecWhy='';
- if(cfgFec!=='auto'){fec=cfgFec;fecWhy=`configured fec ${cfgFec==='rs'?'cl91 (RS-FEC)':cfgFec==='fc'?'cl74 (FC-FEC)':'off'}`;}
- else if(rateG>=200&&!isCopper){fec='rs544';fecWhy=`${rateG}G PAM4 always runs RS(544,514) "KP4" FEC (IEEE 802.3 cl119)`;}
- else if(rateG>=25&&!isCopper){if(optic&&/LR4|ER4|ZR4/.test(String(optic))&&rateG===100){fec='off';fecWhy='100GBASE-LR4 needs no FEC (off by default)';}else if(dac&&lenM<=2&&rateG===25){fec='fc';fecWhy='short 25G DAC (CA-N): BASE-R / FC-FEC (cl74) is enough';}else{fec='rs';fecWhy=`${rateG}G ${optic??'link'}: RS(528,514) FEC (cl${rateG===25?108:91}) is mandatory for this PMD`;}}
- else fecWhy=rateG>=10?'10G and slower: no FEC':'no FEC on this media';
- const fecIssue=issues.find(x=>x.kind==='fec');const corr=st.state==='up'&&fec!=='off'?((st.dom?.status==='low'?50000:300)+hash(seed+'fec')%400)*Math.max(1,Math.round(rateG/25)):undefined;
+ const FE=fecEffective(d,port,(nspeed||max),cb,lenM);const cfgFec:PortDetail['phy']['fec']['configured']=FE.configured;const fec:PortDetail['phy']['fec']['mode']=isCopper?'off':FE.mode==='none'?'off':FE.mode;
+ const fecWhy=isCopper?'no FEC on twisted pair (BASE-T has its own LDPC coding)':FE.configured==='auto'?FE.why:`configured fec ${FE.configured} — ${FE.why}`;
+ const fecIssue=issues.find(x=>x.kind==='fec');const corr=isUp&&fec!=='off'?((st.dom?.status==='low'?50000:300)+hash(seed+'fec')%400)*Math.max(1,Math.round(rateG/25)):undefined;
  // --- cable
  const viaPanels:string[]=[];if(cb){let cur={device:d.id,port};for(let i=0;i<6;i++){const cc=cableAt(b,cur);if(!cc)break;const o=opposite(cc,cur),od=at(b,o.device);if(!od||od.kind!=='patch')break;viaPanels.push(od.name);const pp=patchPartner(o.port);if(!pp)break;cur={device:od.id,port:pp};}}
  const dirty=cb?[cb.a,cb.b].filter(e=>(at(b,e.device) as Device&{hw?:{dirty?:Record<string,boolean>}}|undefined)?.hw?.dirty?.[e.port]).length:0;
@@ -171,12 +170,12 @@ export function portDetail(b:Board,rt:NetRuntime|undefined,devId:string,port:str
   const rows=c.stpRes.ports.filter(x=>x.device===d.id&&x.port===port).sort((x,y)=>x.vlan-y.vlan);const pf=portfastOn(d,port);
   const ic=(d.net?.ifaces?.[port]??{}) as {rootguard?:boolean;loopguard?:boolean;bpdufilter?:boolean;guard?:string};
   stp={mode:(d.net?.stp as {mode?:string}|undefined)?.mode??(String(flavorOf(d))==='ios'?'rapid-pvst':'pvst'),portfast:pf,bpduguard:bpduGuardOn(d,port),bpdufilter:!!ic.bpdufilter,rootguard:!!ic.rootguard||ic.guard==='root',loopguard:!!ic.loopguard||ic.guard==='loop',
-   perVlan:rows.map(r=>({bpdu:(()=>{if(st.state!=='up')return {sent:0,received:0};const age=Math.max(2,cb?.createdAt?(Date.now()-cb.createdAt)/1000:3600);const n=Math.floor(age/2),toSw=!!fd&&fd.kind==='switch';
+   perVlan:rows.map(r=>({bpdu:(()=>{if(!isUp)return {sent:0,received:0};const age=Math.max(2,cb?.createdAt?(Date.now()-cb.createdAt)/1000:3600);const n=Math.floor(age/2),toSw=!!fd&&fd.kind==='switch';
     return r.role==='designated'?{sent:n,received:toSw?2:0}:r.role==='root'||r.role==='alternate'?{sent:2,received:n}:{sent:0,received:0};})(),vlan:r.vlan,role:r.role,state:r.state,cost:r.cost,priority:128,portId:r.portId??`128.${ports(d).indexOf(port)+1}`,type:(pf?(st.duplex==='half'?'Edge':'P2p Edge'):st.duplex==='half'?'Shr':'P2p') as 'P2p'|'Shr'|'Edge'|'P2p Edge'}))};}
  else if(c.ifs.get(d.id)?.some(i=>i.port===port&&i.ip))switching={mode:'routed'};
  // --- port security
  let portSecurity:PortDetail['portSecurity'];const psc=cfg.portSecurity;
- if(psc){const max0=psc.max??1;portSecurity={enabled:true,status:ed?.cause==='psecure-violation'?'Secure-shutdown':st.state==='up'?'Secure-up':'Secure-down',mode:(psc.violation==='restrict'||psc.violation==='protect'?psc.violation:'shutdown'),max:sec?.max??max0,current:sec?.current??Math.min(max0,st.macs.length||(st.state==='up'&&fd?1:0)),sticky:!!psc.sticky,violations:sec?.violations??0,...(sec?.lastMac?{lastSource:sec.lastMac}:{})};}
+ if(psc){const max0=psc.max??1;portSecurity={enabled:true,status:ed?.cause==='psecure-violation'?'Secure-shutdown':isUp?'Secure-up':'Secure-down',mode:(psc.violation==='restrict'||psc.violation==='protect'?psc.violation:'shutdown'),max:sec?.max??max0,current:sec?.current??Math.min(max0,st.macs.length||(isUp&&fd?1:0)),sticky:!!psc.sticky,violations:sec?.violations??0,...(sec?.lastMac?{lastSource:sec.lastMac}:{})};}
  // --- PoE
  let poe:PortDetail['poe'];const pbud=poeBudget(d);const pse=limitsOf(d).poe??(pbud?{standard:(/48hx|48uxm|uxm|48u\b|mgig|-bt|upoe/i.test(String(d.modelKey))?'bt':'at') as 'af'|'at'|'bt',budgetW:pbud}:undefined);
  if(pse&&poePort(d,port)){const grant=c.poe.find(g=>g.switch===d.id&&g.port===port);const pcfg=(cfg.poe??{}) as {mode?:string;max?:number}|string;const adminP=(typeof pcfg==='string'?pcfg:pcfg.mode)==='never'?'never':typeof pcfg==='object'&&pcfg.max?'static':'auto';
@@ -189,7 +188,7 @@ export function portDetail(b:Board,rt:NetRuntime|undefined,devId:string,port:str
    maxW:typeof pcfg==='object'&&pcfg.max?pcfg.max:pse.standard==='bt'?90:pse.standard==='at'?30:15.4,standard:std as NonNullable<PortDetail['poe']>['standard'],switchBudget:{totalW:total,usedW:used,remainingW:Math.round((total-used)*10)/10}};}
  // --- neighbor (CDP between Cisco boxes, else LLDP)
  let neighbor:PortDetail['neighbor'];
- if(st.neighbor&&fd&&far&&deviceOnline(fd)&&st.state==='up'&&!isHostDev(fd)||(st.neighbor&&fd&&(fd.kind==='phone'||fd.kind==='ap'))){const cdp=vendorOf(d)==='cisco'&&vendorOf(fd!)==='cisco';const F=fd!;const fp=far!.port;
+ if(st.neighbor&&fd&&far&&deviceOnline(fd)&&isUp&&!isHostDev(fd)||(st.neighbor&&fd&&(fd.kind==='phone'||fd.kind==='ap'))){const cdp=vendorOf(d)==='cisco'&&vendorOf(fd!)==='cisco';const F=fd!;const fp=far!.port;
   const caps=cdpCapabilities(F,cdp);
   /* the management address CDP/LLDP advertises: the address on the facing interface, else the box's first SVI / loopback */
   const fIfs=c.ifs.get(F.id)??[];const mg=fIfs.find(i=>i.port===fp&&i.ip&&!i.vip)?.ip??fIfs.find(i=>i.ip&&i.up&&!i.vip&&(i.kind==='svi'||i.kind==='phys'||i.kind==='nic'))?.ip??fIfs.find(i=>i.ip&&i.kind==='loop')?.ip??hostAddressOf(F).ip;
@@ -202,11 +201,11 @@ export function portDetail(b:Board,rt:NetRuntime|undefined,devId:string,port:str
  // --- counters
  const pps=(bps:number)=>bps>0?Math.max(1,Math.round(bps/8/512)):0;const cn={...st.counters};
  let runts=0,lateCol=0,coll=0,crc=cn.crc,giants=0;
- if(dupIssue&&st.state==='up'){const k2=1+hash(seed+'dx')%40;if(halfHere){lateCol=120*k2;coll=900*k2;}else{crc+=300*k2;runts=150*k2;}}
+ if(dupIssue&&isUp){const k2=1+hash(seed+'dx')%40;if(halfHere){lateCol=120*k2;coll=900*k2;}else{crc+=300*k2;runts=150*k2;}}
  for(const x of issues)if((x.kind==='copper'||x.kind==='optical')&&x.crcPerMin)crc+=x.crcPerMin*(3+hash(seed+x.kind)%20);
  if(fecIssue)crc+=5000+hash(seed+'fecx')%5000;
- const myMtu=defaultMtu(d,port);if(fd&&far){const peerMtu=defaultMtu(fd,far.port);if(peerMtu>myMtu&&st.state==='up')giants=hash(seed+'gi')%30;}
- const up=st.state==='up';const LC=LIVE?.(b,d,port);const clr=LC?.cleared;
+ const myMtu=defaultMtu(d,port);if(fd&&far){const peerMtu=defaultMtu(fd,far.port);if(peerMtu>myMtu&&isUp)giants=hash(seed+'gi')%30;}
+ const up=isUp;const LC=LIVE?.(b,d,port);const clr=LC?.cleared;
  if(LC){cn.inRate=LC.inBps;cn.outRate=LC.outBps;cn.inPkts=LC.inPkts;cn.outPkts=LC.outPkts;cn.inBytes=LC.inBytes;cn.outBytes=LC.outBytes;}
  const errScale=clr?Math.min(1,(Date.now()-clr)/3_600_000):1; /* `clear counters`: error counters restart too */if(errScale<1){crc=Math.round(crc*errScale);runts=Math.round(runts*errScale);lateCol=Math.round(lateCol*errScale);coll=Math.round(coll*errScale);giants=Math.round(giants*errScale);}
  const counters:PortDetail['counters']={inputRateBps:cn.inRate,inputPps:pps(cn.inRate),outputRateBps:cn.outRate,outputPps:pps(cn.outRate),load:{tx:Math.max(1,Math.round(cn.util*255/100)),rx:Math.max(1,Math.round((cn.inRate/((nspeed||1)*1e6))*255))},

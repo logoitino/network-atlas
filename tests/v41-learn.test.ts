@@ -68,3 +68,38 @@ test('re-check re-reads the expectations: an "I expect" goal added or removed be
  const skipped=JSON.stringify(expectations(b)[0].goal);const ws=startFixWalk(b,expectations(b).slice(1),undefined,[skipped]);assert.ok(!recheckFixWalk(ws,b).goals.some(g=>JSON.stringify(g.goal)===skipped),'unticked goal stays out');
  void z;
 });
+
+import {WHY,whyFor} from '../src/learn/why.ts';
+import {vendorize,IOS_ONLY,IOS_ONLY_ARUBA} from '../src/learn/vendorText.ts';
+import {actionPhrase} from '../src/cli/intents.ts';
+import {dev} from '../src/exercises/kit.ts';
+import {stepWhy} from '../src/learn/howto.ts';
+test('QA v41: Why and fault text quote commands in the device\'s own syntax (Cisco, Arista, Juniper, Aruba) and read neutrally without a device',()=>{
+ const D={cisco:dev('c','switch','C',0,0,{modelKey:'c9300-48p'}),arista:dev('a','switch','A',0,0,{modelKey:'arista-7050cx3-32s'}),juniper:dev('j','switch','J',0,0,{modelKey:'ex4300-48p'}),aruba:dev('h','switch','H',0,0,{modelKey:'cx6300m-48p'})};
+ for(const w of WHY)for(const l of ['beginner','intermediate','expert'] as const){
+  const plain=whyFor(w.topic,l)!;assert.doesNotMatch(plain.why+plain.whatIf,/\{\{|\}\}/,`${w.topic}/${l}: raw token`);assert.doesNotMatch(plain.why+plain.whatIf,IOS_ONLY,`${w.topic}/${l}: IOS syntax without a device`);
+  for(const v of ['juniper','aruba'] as const){const x=whyFor(w.topic,l,D[v])!;assert.doesNotMatch(x.why+x.whatIf,v==='aruba'?IOS_ONLY_ARUBA:IOS_ONLY,`${w.topic}/${l} on ${v}: ${x.why}`);}}
+ // the token renders the device's own command
+ for(const [v,d] of Object.entries(D)){const x=whyFor('save-config','intermediate',d)!.why,ph=actionPhrase(d,'save');if(ph&&!/nothing/i.test(ph))assert.ok(x.includes(ph),`${v}: ${x}`);}
+ assert.match(whyFor('dhcp-relay','intermediate',D.juniper)!.why,/forwarding-options dhcp-relay/);assert.match(whyFor('dhcp-relay','intermediate',D.cisco)!.why,/ip helper-address/);
+ // engine fault prose quoting IOS commands is rewritten for the device the fault is on
+ const t='Add ip helper-address 10.0.0.5 on the gateway, then switchport mode access / access vlan 10 and no channel-group.';
+ assert.equal(vendorize(t,D.cisco),t);
+ for(const v of ['juniper','aruba'] as const)assert.doesNotMatch(vendorize(t,D[v]),v==='aruba'?IOS_ONLY_ARUBA:IOS_ONLY,`${v}: ${vendorize(t,D[v])}`);
+ assert.match(vendorize(t,D.juniper),/dhcp-relay/);assert.match(vendorize(t,D.aruba),/vlan access 10/);
+ const b={version:1,devices:[D.juniper],racks:[],cables:[]} as unknown as Board;
+ const f={id:'x',layer:'service',severity:'error',title:'t',why:{beginner:'b',expert:t},evidence:[],targets:[{kind:'device',deviceId:'j'}],verify:{goal:{kind:'getDhcp',host:'j'},label:''}} as never;
+ assert.doesNotMatch(faultWhy(f,'expert',b),IOS_ONLY);assert.equal(faultWhy(f,'beginner',b),'b');
+ // a guide step on a Junos device gets Junos syntax in its Why chips
+ const st={id:'s',phase:'l3',title:'Relay DHCP to the server',why:'',do:{cli:{device:'j',lines:['set forwarding-options dhcp-relay server-group SRV 10.0.0.5']}}} as never;
+ assert.ok(stepWhy(st,'intermediate',2,b).every(w=>!IOS_ONLY.test(w.why+w.whatIf)));
+});
+
+test('QA v41: "Why it failed" always explains — non-network steps (labeling, physical) return the step\'s own detail, why and what to do',()=>{
+ const h=buildHowTo('small-office','expert'),b=h.start!();
+ for(const ph of ['label','rack','power','cable']){const s=h.steps.find(x=>x.phase===ph&&x.check&&!x.check(b).ok);if(!s)continue;const det=s.check!(b).detail;
+  const x=explainStepFailure(b,s,det,'beginner');assert.ok(x.why&&x.why.length>10,`${ph}: ${s.title}`);assert.ok(x.headline);assert.ok(x.source==='step'||x.fault,ph);
+  if(x.source==='step'){assert.ok(x.why!.includes(det)||!det);assert.ok((x.advice?.length??0)>0||x.target,`${ph}: something to do`);}}
+ const doc={id:'d',phase:'handover',title:'Hand over the as-built pack',why:'Operations needs the records.',do:{ui:['Export the design package','Send it to operations']}} as never;
+ const y=explainStepFailure(b,doc,'Not done yet','expert');assert.equal(y.source,'step');assert.match(y.why!,/Operations needs the records/);assert.deepEqual(y.advice,['Export the design package','Send it to operations']);
+});

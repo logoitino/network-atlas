@@ -16,7 +16,7 @@ const at=(b:Board,m:number)=>{const L=len(b,m);return linkDetail(L,L.cables[0]);
 
 test('every modelled optic carries public physical data and a pull-tab colour', ()=>{
  for(const [k,s] of [...Object.entries(SFP_OPTICS),...Object.entries(QSFP_OPTICS)]){
-  if(k.startsWith('DAC')||k.startsWith('AOC')||k.startsWith('AEC')||(s as {mode?:string}).mode==='copper')continue;
+  if(k.startsWith('DAC')||k.startsWith('AOC')||k.startsWith('AEC')||k.startsWith('ACC')||(s as {mode?:string}).mode==='copper')continue;
   assert.ok(s.wavelength>0&&s.reachM>0&&(s.powerW??0)>0&&s.connector&&s.fibre&&s.source,k);
   assert.ok(s.rxSens!==undefined&&s.txMin!==undefined&&s.txMax!==undefined&&s.rxSens<s.txMax!,`${k} Tx/Rx`);
   assert.match(OPTIC_TAB_COLOR[k],/^#[0-9a-f]{6}$/,k);assert.ok(OPTIC_INFO[k as keyof typeof OPTIC_INFO],`${k} explained`);

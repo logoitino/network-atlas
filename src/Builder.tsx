@@ -123,6 +123,7 @@ import {cableEndLabels} from './cabling';
 import {isShelf,placeOnShelf,shelfUnitsFor} from './board';
 import {Presence} from './motion/Presence';
 import {OpticsTray,OpticGlyph,type TrayOptic} from './ui/dnd/OpticsTray';
+import {modulesForKind,vendorCheck,type Brand as OpticBrand} from './opticsCatalog';
 import {isQsfpOptic,QSFP_OPTICS,opticSpec} from './optics';
 import {physicalPortForSlot} from './physicalPorts';
 import {moduleSwapSteps} from './anatomy';
@@ -292,7 +293,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  const setHover=((v:Parameters<typeof setHoverRaw>[0])=>{if(camLiveOn())return;setHoverRaw(v);}) as typeof setHoverRaw; // v36: no hover commits while the camera layer moves
  useBoardForRender(board);
  const [wireStart,setWireStart]=useState<Endpoint>(noEnd),[wireEnd,setWireEnd]=useState<Endpoint>(noEnd),[preferredCable,setPreferredCable]=useState<CableType>('cat6-ethernet'),[configPort,setConfigPort]=useState(''),[traceFrom,setTraceFrom]=useState(''),[traceTo,setTraceTo]=useState(''),[highlight,setHighlight]=useState<string[]>([]),[hops,setHops]=useState<Hop[]>([]),[traceMessage,setTraceMessage]=useState('');
- const [multi,setMulti]=useState<string[]>([]),[guides,setGuides]=useState<{x?:number;y?:number}[]>([]),[marquee,setMarquee]=useState<{x0:number;y0:number;x1:number;y1:number}|null>(null),[hoverDev,setHoverDevRaw]=useState(''),[layoutUndo,setLayoutUndo]=useState<Board|null>(null),[dragId,setDragId]=useState('');
+ const [multi,setMulti]=useState<string[]>([]),[guides,setGuides]=useState<{x?:number;y?:number}[]>([]),[marquee,setMarquee]=useState<{x0:number;y0:number;x1:number;y1:number;op?:'replace'|'add'|'sub'}|null>(null),[selCables,setSelCables]=useState<string[]>([]),[hoverDev,setHoverDevRaw]=useState(''),[layoutUndo,setLayoutUndo]=useState<Board|null>(null),[dragId,setDragId]=useState('');
  const setHoverDev=((v:Parameters<typeof setHoverDevRaw>[0])=>{if(camLiveOn())return;setHoverDevRaw(v);}) as typeof setHoverDevRaw; // v36: no hover commits while the camera layer moves
  const [pendingCable,setPendingCable]=useState<{type:CableType;from:Endpoint|null}|null>(null),[cablePt,setCablePt]=useState<{x:number;y:number}|null>(null),[cableGhost,setCableGhost]=useState<{type:CableType;x:number;y:number}|null>(null),[cliQueue,setCliQueue]=useState<{id:number;lines:string[]}|null>(null),[hover3d,setHover3d]=useState<HoverAnchor|null>(null);
  const cableDrag=useRef<{type:CableType;pid:number;sx:number;sy:number;moved:boolean}|null>(null);
@@ -448,11 +449,13 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  /** Optic verdict for a cage: fits and empty, or why not. */
  function opticFit(dv:Device,port:string,kind:string):{ok:boolean;why:string}{if(!isCagePort(dv,port))return {ok:false,why:`${endpointConnectorText(dv,port)}: not a transceiver cage — ${/stack/i.test(endpointConnectorText(dv,port))?'it takes a stacking cable':'plug a cable straight in'}.`};const kinds=opticsForPort(dv,port) as string[],cur=portOptic(dv,port);if(!kinds.includes(kind))return {ok:false,why:kinds.length?`${endpointConnectorText(dv,port)} takes ${kinds.filter(k=>k!=='empty').slice(0,4).join(', ')} — not ${kind}.`:'Not an optic cage (fixed copper or service port).'};if(cur&&cur!=='empty')return {ok:false,why:`A ${cur} optic is already seated — right-click → Remove it first.`};return {ok:true,why:`Empty ${endpointConnectorText(dv,port)}: ${kind} fits.`};}
  /** Optics that fit the cages on this board, one per kind, with a part number for the first cage that takes it. */
+ const [trayBrand,setTrayBrand]=useState<'host'|OpticBrand>('host'); // v42: brand of the modules the tray hands out (host = each switch's own coded part)
  const trayOptics=useMemo(()=>{if(!opticsTray)return [] as TrayOptic[];const seen=new Map<string,TrayOptic>();
   for(const d of board.devices)for(const p of ports(d)){if(!isCagePort(d,p))continue;const conn=String(physicalPortForSlot(d,p)?.connector??'');
    for(const k of opticsForPort(d,p) as string[]){if(k==='empty'||seen.has(k))continue;const sp=opticSpec(k),c=sp&&'color' in sp?(sp as {color:number}).color:0x9ca3af;
-    seen.set(k,{kind:k,label:sp?.label??k,part:trayPart(k,conn),color:'#'+c.toString(16).padStart(6,'0'),latch:/QSFP-DD|OSFP/.test(conn)?'pull-tab':'bail',wide:isQsfpOptic(k)});}}
-  return [...seen.values()];},[board,opticsTray]);
+    const bp=trayBrand==='host'?undefined:modulesForKind(k,panelSpec(d).brand).find(m=>m.brand===trayBrand)?.pn;
+    seen.set(k,{kind:k,label:sp?.label??k,part:bp??trayPart(k,conn),color:'#'+c.toString(16).padStart(6,'0'),latch:/QSFP-DD|OSFP/.test(conn)?'pull-tab':'bail',wide:isQsfpOptic(k)});}}
+  return [...seen.values()];},[board,opticsTray,trayBrand]);
  const portUnder=(x:number,y:number)=>{const id=document.elementFromPoint(x,y)?.closest('[data-port]')?.getAttribute('data-port');if(!id)return null;const i=id.lastIndexOf(':');return {device:id.slice(0,i),port:id.slice(i+1)};};
  const dirtyLeft=useRef(false);
  const [swapJob,setSwapJobRaw]=useState<(SwapJob&{commit:()=>void})|null>(null),swapRef=useRef<(SwapJob&{commit:()=>void})|null>(null);
@@ -475,6 +478,11 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  const [traceModeRaw,setTraceModeRaw]=useState<'l2'|'l3'|undefined>(undefined);
  const routedLab=useMemo(()=>board.devices.some(d=>isRouterDev(d)&&d.kind!=='firewall'||d.kind==='router'),[board.devices]);
  const traceMode:'l2'|'l3'=traceModeRaw??(routedLab?'l3':'l2');
+ const [spacePan,setSpacePan]=useState(false); /* v42: holding Space switches to Hand from any tool */
+ useEffect(()=>{const typing=(t:EventTarget|null)=>t instanceof Element&&!t.closest('.tool-rail,.map-stage,.scene')&&!!t.closest('input,textarea,select,button,[contenteditable],.terminal,.xterm,[role=menuitem],[role=tab],[role=switch]'); /* Space pans over the canvas and from the tool rail; elsewhere it still presses buttons */
+  const dn=(e:KeyboardEvent)=>{if(e.code!=='Space'||e.ctrlKey||e.metaKey||e.altKey||typing(e.target))return;e.preventDefault();if(!e.repeat)setSpacePan(true);};
+  const up=(e:KeyboardEvent)=>{if(e.code==='Space')setSpacePan(false);};const blur=()=>setSpacePan(false);
+  window.addEventListener('keydown',dn);window.addEventListener('keyup',up);window.addEventListener('blur',blur);return()=>{window.removeEventListener('keydown',dn);window.removeEventListener('keyup',up);window.removeEventListener('blur',blur);};},[]);
  const [toolMode,setToolMode]=useState<ToolMode>('select'),[trayOpen,setTrayOpen]=useState(true),[simMode,setSimMode]=useState<'realtime'|'simulation'>('realtime');
  const [pdus,setPdus]=useState<PduRecord[]>([]),[selPdu,setSelPdu]=useState<number|undefined>(),[simEvents,setSimEvents]=useState<SimEvent[]>([]),[simCursor,setSimCursor]=useState(-1),[simPlaying,setSimPlaying]=useState(false);
  const [pduFrom,setPduFrom]=useState(''),[inspectId,setInspectId]=useState(''),[inspTab,setInspTab]=useState<'physical'|'config'|'desktop'|'facility'>('physical');
@@ -591,7 +599,8 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
   engineJob(()=>engine.traffic(liveFlows),()=>latestBoard.current).then(r=>{if(alive&&r)whenSettled(()=>setTrafficRes(r.value));}).catch(()=>{if(alive)setTrafficRes(null);});
   return()=>{alive=false;};},[trafficOn,liveFlows,board,engine,engineJob]);
  useEffect(()=>{setTrafficSnapshot(traffic);},[traffic]);
- const tween=useRef(0),marqueeRef=useRef<{pid:number;x0:number;y0:number}|null>(null);
+ const selActsRef=useRef<{del:()=>boolean;all:()=>void;copy:()=>boolean;paste:()=>void;dup:()=>void}>({del:()=>false,all:()=>{},copy:()=>false,paste:()=>{},dup:()=>{}});
+ const tween=useRef(0),marqueeRef=useRef<{pid:number;x0:number;y0:number;op:'replace'|'add'|'sub'}|null>(null);
  const [dcDrag,setDcDrag]=useState<{id:string;x:number;y:number}|null>(null),[focus,setFocus]=useState<MapFocus|null>(null),[wireDrag,setWireDrag]=useState<{from:Endpoint;x:number;y:number}|null>(null),[ghost,setGhost]=useState<{item:LibraryItem;x:number;y:number;sx?:number;sy?:number;kb?:boolean}|null>(null),[libOpen,setLibOpen]=useState(()=>typeof window==='undefined'||window.innerWidth>860),[libQuery,setLibQuery]=useState(''),[mapSize,setMapSize]=useState({w:1100,h:520});
  const wireRef=useRef<{from:Endpoint;pid:number;sx:number;sy:number;moved:boolean;busy:boolean}|null>(null),paletteDrag=useRef<{item:LibraryItem;pid:number;sx:number;sy:number;moved:boolean}|null>(null),mapStage=useRef<HTMLDivElement>(null);
  const canvasRef=useRef<HTMLElement>(null),dockScroll=useRef<HTMLElement>(null),diagram=useRef<SVGSVGElement>(null),drag=useRef<{id:string;dev:string;pid:number;dx:number;dy:number;sx:number;sy:number;moved:boolean;group:{id:string;x:number;y:number}[];px:number;py:number;t0?:number;dense?:boolean}|null>(null),panDrag=useRef<{pid:number;sx:number;sy:number;cx:number;cy:number;moved:boolean;dx?:number;dy?:number;cam?:Cam;lx?:number;ly?:number}|null>(null),hoverTimer=useRef<number>(0),ticket=useRef(0);
@@ -748,9 +757,10 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
    setSwapJob({id:Date.now(),part:'fan',dir,deviceId:before.id,slot:f0.slot,deviceName:before.name,slotLabel:`fan tray ${f0.slot}`,plan:dir==='insert'?{...plan,warnings:[]}:plan,extra:[],commit});return true;}
   return false;
  }
- function opticSwap(dv:Device,port:string,to:string,skipDrag=false){
+ function opticSwap(dv:Device,port:string,to:string,skipDrag=false,pn?:string){
   const cur=portOptic(dv,port),dir=to==='empty'?'remove':'insert',plan=swapPlan(dv,'optic',port),conn=endpointConnectorText(dv,port);
-  const commit=()=>{const b=boardRef.current??board,dl=dirtyLeft.current;dirtyLeft.current=false;update({...b,devices:b.devices.map(x=>{if(x.id!==dv.id)return x;const hw=(x.hw??{}) as {dirty?:Record<string,boolean>};const dirty={...(hw.dirty??{})};if(dir==='insert'){if(dl)dirty[port]=true;else delete dirty[port];}return {...x,optics:{...x.optics,[port]:to as never},hw:{...x.hw,dirty} as Device['hw']};})},`${dv.name} ${realPortName(dv,port)}: ${dir==='remove'?`removed the ${cur} optic`:`seated a ${to} optic`}.`);};
+  const commit=()=>{const b=boardRef.current??board,dl=dirtyLeft.current;dirtyLeft.current=false;update({...b,devices:b.devices.map(x=>{if(x.id!==dv.id)return x;const hw=(x.hw??{}) as {dirty?:Record<string,boolean>};const dirty={...(hw.dirty??{})};if(dir==='insert'){if(dl)dirty[port]=true;else delete dirty[port];}const opn={...(x.opticPn??{})};if(pn&&dir==='insert')opn[port]=pn;else delete opn[port];const vc=pn&&dir==='insert'?vendorCheck(panelSpec(x).brand,modulesForKind(to,panelSpec(x).brand).find(m=>m.pn===pn)):undefined;
+   return {...x,optics:{...x.optics,[port]:to as never},opticPn:opn,hw:{...x.hw,dirty} as Device['hw'],...(vc?{}:{})};})},`${dv.name} ${realPortName(dv,port)}: ${dir==='remove'?`removed the ${cur} optic`:`seated ${pn?pn:`a ${to} optic`}`}.${(()=>{if(!pn||dir!=='insert')return '';const v=vendorCheck(panelSpec(dv).brand,modulesForKind(to,panelSpec(dv).brand).find(m=>m.pn===pn));return v.level==='ok'?'':` ${v.reason}`;})()}`);};
   if(dir==='insert'&&cur&&cur!=='empty'){note(`Remove the ${cur} optic first.`);return;}
   setSwapJob({id:Date.now(),part:'optic',dir,deviceId:dv.id,slot:port,deviceName:dv.name,slotLabel:`${dir==='remove'?cur:to} optic · ${realPortName(dv,port)}`,plan:dir==='insert'?{...plan,warnings:[]}:plan,extra:cableAt(board,{device:dv.id,port})&&dir==='remove'?['A cable is plugged into this optic: the link goes down.']:[],latch:/QSFP-DD|OSFP/i.test(conn)?'pull-tab':'bail',skipDrag,startsDirty:Boolean(((dv.hw??{}) as {dirty?:Record<string,boolean>}).dirty?.[port])||Boolean((board as {netFaults?:{cause:string;target?:{device?:string;port?:string}}[]}).netFaults?.some(f=>/dirty/i.test(f.cause)&&f.target?.device===dv.id))||(Date.now()%10)<6,commit});
  }
@@ -807,7 +817,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
     {const top=panelStack.current[panelStack.current.length-1];const tg=e.target instanceof Element?e.target:null;if(top&&!(tg?.closest('input,textarea,select')&&!tg.closest('.path-host,.planner,.traffic-panel,.fail-lab,.osi-panel,.history-panel,.dnd-proc-host'))){panelClose.current.get(top)?.();panelStack.current=panelStack.current.slice(0,-1);return;}}
     if(focus){setFocus(null);setLiveOpen(false);return;}
     if(chassisOpen){setChassisOpen(false);return;}
-    if(marquee||multi.length){setMarquee(null);setMulti([]);return;}
+    if(marquee||multi.length||selCables.length){setMarquee(null);setMulti([]);setSelCables([]);return;}
     if(hover){dismissHoverNow();return;}
     if(connecting&&(wireStart.device||wireEnd.device)){setWireStart(noEnd());setWireEnd(noEnd());return;}
     // Escape inside the tools panel closes it and returns focus to its toggle (keyboard users are not stranded)
@@ -815,6 +825,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
    }
    const tag=(document.activeElement?.tagName||'').toUpperCase();
    if(tag==='INPUT'||tag==='SELECT'||tag==='TEXTAREA'||e.target instanceof Element&&e.target.closest('[role="button"]'))return;
+   if((e.key==='Delete'||e.key==='Backspace')&&selActsRef.current.del()){e.preventDefault();return;} /* v42: a multi-selection deletes as one undoable change */
    if((e.key==='Delete'||e.key==='Backspace')&&pick){e.preventDefault();removeById(pick);}
   };
   window.addEventListener('keydown',onKey);
@@ -824,6 +835,9 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  useEffect(()=>{
   const onKey=(e:KeyboardEvent)=>{
    if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'){e.preventDefault();setPaletteOpen(o=>!o);return;}
+   {const tg=e.target as Element|null,typing=tg?.closest?.('input,textarea,select,[contenteditable],.terminal,.xterm');
+    if((e.ctrlKey||e.metaKey)&&!e.shiftKey&&!typing){const k=e.key.toLowerCase();
+     if(k==='a'){e.preventDefault();selActsRef.current.all();return;}if(k==='c'&&!window.getSelection()?.toString()){if(selActsRef.current.copy())e.preventDefault();return;}if(k==='v'){e.preventDefault();selActsRef.current.paste();return;}if(k==='d'){e.preventDefault();selActsRef.current.dup();return;}}}
    if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='o'){e.preventDefault();keysRef.current.open();return;}
    if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='s'){e.preventDefault();keysRef.current.save();return;}
    if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='e'){e.preventDefault();keysRef.current.exportPack();return;}
@@ -961,6 +975,43 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
   animateLayout(target,auto?`${notice.replace(/\s*Tidied by role.*$/,'')} Tidied by role — Undo layout to go back.`:'Tidied by role: edge, core/distribution, access, servers, then endpoints. Use Undo layout to go back.',auto);
   window.setTimeout(()=>fitRef.current(),reduceMotion?0:460);
  }
+ /** v42 box select (Visio / AutoCAD rule): dragged left→right = "window", only what lies fully inside; right→left =
+     "crossing", everything the box touches. Devices by their drawn panel, cables by their two plugged ends (window) or a
+     touch of the line between them (crossing). Stacked members follow their stack root. */
+ function boxSelect(ax:number,ay:number,bx:number,by:number):{devices:string[];cables:string[];fully:boolean}{
+  const fully=bx>=ax,x0=Math.min(ax,bx),x1=Math.max(ax,bx),y0=Math.min(ay,by),y1=Math.max(ay,by);
+  const inBox=(x:number,y:number)=>x>=x0&&x<=x1&&y>=y0&&y<=y1;
+  // the device's drawn extent in map units (its rendered element, so rotated / 0U gear counts as drawn), else its panel
+  const svgEl=diagram.current,inv=svgEl?.getScreenCTM()?.inverse();
+  const extent=(v:Device):[number,number,number,number]|undefined=>{const el=svgEl?.querySelector(`[data-device="${v.id}"]`);if(el&&inv){const r=el.getBoundingClientRect();if(r.width>0){const P=(x:number,y:number)=>{const q=svgEl!.createSVGPoint();q.x=x;q.y=y;const m=q.matrixTransform(inv);return [m.x,m.y];};const [ax0,ay0]=P(r.left,r.top),[ax1,ay1]=P(r.right,r.bottom);return [ax0,ay0,ax1,ay1];}}
+   let c:[number,number];try{c=nodeCoords(v);}catch{return undefined;}const ps=panelSpec(v);return [c[0]-ps.w/2,c[1]-ps.h/2,c[0]+ps.w/2,c[1]+ps.h/2];};
+  const devs=board.devices.filter(v=>{if(view==='network'&&v.stackOn)return false;const e=extent(v);if(!e)return false;
+   return fully?inBox(e[0],e[1])&&inBox(e[2],e[3]):!(e[2]<x0||e[0]>x1||e[3]<y0||e[1]>y1);}).map(v=>v.id);
+  const seg=(px:number,py:number,qx:number,qy:number)=>{if(inBox(px,py)||inBox(qx,qy))return true;for(let k=1;k<12;k++){const t=k/12;if(inBox(px+(qx-px)*t,py+(qy-py)*t))return true;}return false;};
+  const cabs=board.cables.filter(c=>{const da=at(board,c.a.device),db=at(board,c.b.device);if(!da||!db)return false;let pa:[number,number],pb:[number,number];try{pa=portCoords(da,c.a.port);pb=portCoords(db,c.b.port);}catch{return false;}
+   return fully?inBox(...pa)&&inBox(...pb):seg(pa[0],pa[1],pb[0],pb[1]);}).map(c=>c.id);
+  return {devices:devs,cables:cabs,fully};
+ }
+ /** Delete everything selected (devices with their cables, plus selected cables) as one undoable change. */
+ function removeSelection(ids:string[],cables:string[]=[]){
+  let b=board;const names:string[]=[];for(const id of ids){const r=deleteDevice(b,id);if(r.removed){b=r.board;names.push(at(board,id)?.name??id);}}
+  const cs=cables.filter(c=>b.cables.some(x=>x.id===c));if(cs.length)b={...b,cables:b.cables.filter(x=>!cs.includes(x.id))};
+  if(b===board)return;setUndoBoard(board);undoAfter.current=b;undoKind.current='delete';setBoard(b);
+  setMulti([]);setSelCables([]);setHighlight([]);setHops([]);setTraceMessage('');setHover(null);setFocus(null);setLiveOpen(false);if(ids.includes(pick))setPick('');
+  note(`Deleted ${names.length?`${names.length} device${names.length===1?'':'s'}`:''}${names.length&&cs.length?' and ':''}${cs.length?`${cs.length} cable${cs.length===1?'':'s'}`:''}. Undo (Ctrl+Z) restores ${names.length+cs.length===1?'it':'them'}.`);
+ }
+ /** Copy / paste / duplicate a selection: devices keep their configuration; cables between copied devices come along. */
+ const clip=useRef<{devices:Device[];cables:Board['cables']}|null>(null);
+ function copySelection(ids:string[]){const set=new Set(ids);const devices=board.devices.filter(d=>set.has(d.id));if(!devices.length)return false;clip.current={devices:JSON.parse(JSON.stringify(devices)),cables:JSON.parse(JSON.stringify(board.cables.filter(c=>set.has(c.a.device)&&set.has(c.b.device))))};note(`Copied ${devices.length} device${devices.length===1?'':'s'}${clip.current.cables.length?` and ${clip.current.cables.length} cable${clip.current.cables.length===1?'':'s'}`:''} — Ctrl+V pastes.`);return true;}
+ function pasteClip(){const c=clip.current;if(!c?.devices.length)return note('Nothing copied yet — select devices and press Ctrl+C (or Copy).');if(board.devices.length+c.devices.length>MAX_DEVICES)return note(`The lab supports up to ${MAX_DEVICES} devices.`);
+  const map=new Map(c.devices.map(d=>[d.id,key()]));const taken=new Set(board.devices.map(d=>d.name));const nm=(n:string)=>{let k=`${n} copy`,i=2;while(taken.has(k))k=`${n} copy ${i++}`;taken.add(k);return k;};
+  const devs=c.devices.map(d=>({...d,id:map.get(d.id)!,name:nm(d.name),x:d.x+48,y:d.y+48,rack:'',unit:1,stackOn:d.stackOn&&map.has(d.stackOn)?map.get(d.stackOn):undefined}) as Device);
+  const cabs=c.cables.map(x=>({...x,id:key(),a:{...x.a,device:map.get(x.a.device)!},b:{...x.b,device:map.get(x.b.device)!}}));
+  update({...board,devices:[...board.devices,...devs],cables:[...board.cables,...cabs]},`Pasted ${devs.length} device${devs.length===1?'':'s'}${cabs.length?` with ${cabs.length} cable${cabs.length===1?'':'s'}`:''}.`);
+  setMulti(devs.map(d=>d.id));setSelCables([]);clip.current={devices:c.devices.map(d=>({...d,x:d.x+48,y:d.y+48})),cables:c.cables};}
+ function duplicateSelection(ids:string[]){const keep=clip.current;if(copySelection(ids)){pasteClip();}clip.current=keep??clip.current;}
+ selActsRef.current={del:()=>{if(multi.length||selCables.length){removeSelection(multi,selCables);return true;}return false;},all:()=>{const ids=board.devices.filter(v=>view==='dc'?Boolean(v.rack||v.zeroU):!v.stackOn).map(v=>v.id);setMulti(ids);setSelCables(board.cables.map(c=>c.id));note(`Selected all ${ids.length} devices and ${board.cables.length} cables.`);},
+  copy:()=>copySelection(multi.length?multi:pick?[pick]:[]),paste:pasteClip,dup:()=>{const ids=multi.length?multi:pick?[pick]:[];if(ids.length)duplicateSelection(ids);}};
  function alignSelection(mode:'top'|'middle'|'left'|'distribute'){
   const sel=multi.map(id=>at(board,id)).filter((v):v is Device=>Boolean(v)&&!v!.stackOn);
   if(sel.length<2)return;
@@ -1518,7 +1569,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  const cabGK=JSON.stringify([view,dcSide,cableMode,logicV,reduceMotion,Math.min(mapSize.w/vw,mapSize.h/vh)>=.7,tool==='inspect'?chosenCable:'',hops.length,highlight.length,Boolean(traffic)]);
  const cabEl=(c:Cable,i:number,b:Board,make:()=>ReactNode)=>{const da=at(b,c.a.device),db=at(b,c.b.device);const ld=traffic?.links[c.id];
   /* v36: cached in every view and while traffic runs — the cable's own load is part of its key, so camera commits reuse every route */
-  const k=cabGK+'|'+i+'|'+(highlight.includes(c.id)?1:0)+(hops.some(h=>h.cable===c.id)?1:0)+(ld?`|${ld.util.toFixed(2)}:${Math.round(ld.aToBMbps)}:${Math.round(ld.bToAMbps)}:${Math.round(ld.dropsPps??0)}`:'');
+  const k=cabGK+'|'+i+'|'+(highlight.includes(c.id)?1:0)+(selCables.includes(c.id)?'s':'')+(hops.some(h=>h.cable===c.id)?1:0)+(ld?`|${ld.util.toFixed(2)}:${Math.round(ld.aToBMbps)}:${Math.round(ld.bToAMbps)}:${Math.round(ld.dropsPps??0)}`:'');
   const hit=cabCache.current.get(c.id);if(hit&&hit.c===c&&hit.a===da&&hit.b===db&&hit.lanes===cableLanes&&hit.obs===routeObstacles&&hit.k===k)return hit.el;const el=make();cabCache.current.set(c.id,{c,a:da,b:db,lanes:cableLanes,obs:routeObstacles,k,el});return el;};
  const cableLayer=(board=><>{board.cables.map((c,i)=>{
         if(cullRect){const da=at(board,c.a.device),db=at(board,c.b.device);if(da&&db){const [ax,ay]=nodeCoords(da),[bx,by]=nodeCoords(db);if(Math.max(ax,bx)<cullRect.x0||Math.min(ax,bx)>cullRect.x1||Math.max(ay,by)+200<cullRect.y0||Math.min(ay,by)>cullRect.y1)return null;}}
@@ -1547,7 +1598,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
          <title>{label}</title>
          <path d={route} className="cable-hit"/>
          {/* cable label drawn in the label layer above devices */}
-         <path d={route} style={(()=>{const k=cableColor(board,c,cableMode,cableMode==='speed'?portStatFn(board,at(board,c.a.device)!,c.a.port).speed/1000:undefined);return {stroke:down||verified?undefined:k.color,strokeDasharray:down?undefined:k.dash};})()} className={`cable-route cable-${cableLegend(c)}${down?' down-cable':verified?' verified-cable':''}${tool==='inspect'&&chosenCable===c.id?' cable-selected':''}${traceSet.has(c.id)?' trace-run':''}${walkCableId===c.id?' walk-cable':''}${[hoverDev,focusDevice?.id].some(id=>id&&(c.a.device===id||c.b.device===id))?' cable-related':''}`}/>
+         <path d={route} style={(()=>{const k=cableColor(board,c,cableMode,cableMode==='speed'?portStatFn(board,at(board,c.a.device)!,c.a.port).speed/1000:undefined);return {stroke:down||verified?undefined:k.color,strokeDasharray:down?undefined:k.dash};})()} className={`cable-route cable-${cableLegend(c)}${down?' down-cable':verified?' verified-cable':''}${tool==='inspect'&&chosenCable===c.id?' cable-selected':''}${selCables.includes(c.id)?' cable-multi':''}${traceSet.has(c.id)?' trace-run':''}${walkCableId===c.id?' walk-cable':''}${[hoverDev,focusDevice?.id].some(id=>id&&(c.a.device===id||c.b.device===id))?' cable-related':''}`}/>
          {view==='network'&&c.type&&Math.min(mapSize.w/vw,mapSize.h/vh)>=.7&&(()=>{const m=cableMech(c.type),w=Math.max(1.6,m.diameterMm*.42),bw=w*(m.medium==='fibre'||m.medium==='aoc'?1.9:1.5),L=m.medium==='dac'?9:m.medium==='copper'?11:13,col=cableColor(board,c,cableMode,cableMode==='speed'?portStatFn(board,at(board,c.a.device)!,c.a.port).speed/1000:undefined).color;
           /* the cable leaves each seated connector through its strain-relief boot, straight out of the jack, before it curves away */
           const chY=cableMid(c,x1,y1,x2,y2)[1],rp=routePts.get(c.id);return <g className="cable-boots" pointerEvents="none">{[[x1,y1],[x2,y2]].map(([bx,by],k)=>{const nb=rp&&rp.length>=3?(k===0?rp[1]:rp[rp.length-2])[1]:chY;const L2=(nb<by?-1:1)*L;return <g key={k}><path d={`M${bx} ${by} L${bx} ${by+L2}`} stroke="#0b0e10" strokeOpacity=".55" strokeWidth={bw+1.2} strokeLinecap="round"/><path d={`M${bx} ${by} L${bx} ${by+L2}`} stroke={col} strokeWidth={bw} strokeLinecap="round"/>{(m.connector==='lc-duplex'||m.connector==='mpo')&&<path d={`M${bx-bw*.22} ${by+L2*.35} L${bx-bw*.22} ${by+L2} M${bx+bw*.22} ${by+L2*.35} L${bx+bw*.22} ${by+L2}`} stroke="#fff" strokeOpacity=".45" strokeWidth=".6"/>}</g>;})}</g>;})()}
@@ -1942,7 +1993,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  let ctxItems:MenuItem[]=[],ctxTitle='';
  if(ctx){
   const dv=ctx.id?at(board,ctx.id):undefined;
-  const devMenu=(dv:Device):MenuItem[]=>{const others=board.devices.filter(v=>v.id!==dv.id&&ports(v).length);return [...(noNetCfg(dv)?(hasFacilityPanel(dv)||dv.kind==='patch'?[{label:dv.kind==='patch'?'Fiber map…':'Facility…',run:()=>openConfig(dv.id,'config')} as MenuItem]:[]):[{label:'Configure…',run:()=>openConfig(dv.id,'config')} as MenuItem]),...(!noNetCfg(dv)&&!isHostDev(dv)?[{label:'Open CLI',run:()=>openCLI(dv.id)} as MenuItem]:[]),...(isHostDev(dv)?[{label:'Desktop (IP config, command prompt)',run:()=>openConfig(dv.id,'desktop')} as MenuItem]:[]),{label:'Physical & health',run:()=>openConfig(dv.id,'physical')},{label:'360° view & teardown',run:()=>showChassis(dv.id)},{label:'Inspect tables',run:()=>setInspectId(dv.id)},{label:'Zoom to device',run:()=>zoomToDevice(dv.id)},{label:'Trace path & cable lengths…',run:()=>setPathFrom(dv.id)},...(ports(dv).length>2&&dv.kind!=='patch'?[{label:'Configure several ports…',run:()=>bulkSelect(dv.id,'free')} as MenuItem]:[]),...(dv.net&&board.devices.some(o=>o.id!==dv.id&&o.kind===dv.kind)?[{label:'Copy settings to…',children:board.devices.filter(o=>o.id!==dv.id&&o.kind===dv.kind).slice(0,20).map(o=>({label:o.name,run:()=>copySettings(dv.id,o.id)}))} as MenuItem]:[]),...(hasIp(dv.id)?[{label:'OSI layers from here…',run:()=>setOsiOpen({from:dv.id})} as MenuItem]:[]),'-',
+  const devMenu=(dv:Device):MenuItem[]=>{const others=board.devices.filter(v=>v.id!==dv.id&&ports(v).length);return [...(noNetCfg(dv)?(hasFacilityPanel(dv)||dv.kind==='patch'?[{label:dv.kind==='patch'?'Fiber map…':'Facility…',run:()=>openConfig(dv.id,'config')} as MenuItem]:[]):[{label:'Configure…',run:()=>openConfig(dv.id,'config')} as MenuItem]),...(!noNetCfg(dv)&&!isHostDev(dv)?[{label:'Open CLI',run:()=>openCLI(dv.id)} as MenuItem]:[]),...(isHostDev(dv)?[{label:'Desktop (IP config, command prompt)',run:()=>openConfig(dv.id,'desktop')} as MenuItem,{label:/windows|optiplex|win/i.test(`${dv.modelKey??''} ${dv.reference??''} ${dv.name}`)?'Open Command Prompt':'Open terminal (shell)',run:()=>{if(configurableByCli(dv))openCLI(dv.id);else openConfig(dv.id,'desktop');}} as MenuItem]:[]), /* v41 QA: hosts reach their shell from the map's right-click menu */{label:'Physical & health',run:()=>openConfig(dv.id,'physical')},{label:'360° view & teardown',run:()=>showChassis(dv.id)},{label:'Inspect tables',run:()=>setInspectId(dv.id)},{label:'Zoom to device',run:()=>zoomToDevice(dv.id)},{label:'Trace path & cable lengths…',run:()=>setPathFrom(dv.id)},...(ports(dv).length>2&&dv.kind!=='patch'?[{label:'Configure several ports…',run:()=>bulkSelect(dv.id,'free')} as MenuItem]:[]),...(dv.net&&board.devices.some(o=>o.id!==dv.id&&o.kind===dv.kind)?[{label:'Copy settings to…',children:board.devices.filter(o=>o.id!==dv.id&&o.kind===dv.kind).slice(0,20).map(o=>({label:o.name,run:()=>copySettings(dv.id,o.id)}))} as MenuItem]:[]),...(hasIp(dv.id)?[{label:'OSI layers from here…',run:()=>setOsiOpen({from:dv.id})} as MenuItem]:[]),'-',
     {label:'Connect automatically to',disabled:!others.length,children:others.slice(0,20).map(v=>({label:v.name,run:()=>autoConnect(dv.id,v.id)}))},
     ...(hasIp(dv.id)?[{label:'Ping from here to',children:board.devices.filter(v=>v.id!==dv.id&&hasIp(v.id)).slice(0,20).map(v=>({label:`${v.name} (${targetIp(v.id)})`,run:()=>runPdu(dv.id,v.id)}))} as MenuItem,{label:'Send traffic to',children:board.devices.filter(v=>v.id!==dv.id&&hasIp(v.id)).slice(0,20).map(v=>({label:v.name,run:()=>{setFlows(f=>[...f,{id:'f'+Date.now().toString(36),src:dv.id,dst:v.id,proto:'tcp',rateMbps:100,app:'web'}]);setTrafficOn(true);setTrafficOpen(true);}}))} as MenuItem]:[]),'-',
     ...(dv.kind!=='patch'?[{label:dv.power?'Power off':'Power on',run:()=>patch(dv.id,{power:!dv.power},`${dv.name}: power ${dv.power?'off':'on'}.`)} as MenuItem]:[]),{label:'Rotate',run:()=>rotateDevice(dv.id)},{label:'Duplicate',run:()=>duplicateDevice(dv.id)},...(dv.kind==='switch'?[{label:'Stack another switch on top',run:()=>addOnTopOf(dv.id)} as MenuItem]:[]),
@@ -2240,7 +2291,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
   for(const f of sc.querySelectorAll('.stage-fill'))t(f,'has-subbar',Boolean(f.querySelector(':scope > .scene-subbar')));
   for(const m of (ls??sc).querySelectorAll('.map-stage'))t(m,'has-swap',Boolean(m.querySelector(':scope > .dnd-swap')));
  });
- return <main className="builder full-lab" data-tier={ob.tier} data-first-run={ob.firstRun&&!ob.firstRun.done?'on':undefined}>
+ return <main className="builder full-lab" data-tool={spacePan?'pan':toolMode} data-tier={ob.tier} data-first-run={ob.firstRun&&!ob.firstRun.done?'on':undefined}>
   {!worldMode&&<WorldCrumb onBack={()=>onNavigate?.('world')}/>}
   <div className={`lab-stage workflow-stage${wideDock?' wide-dock':''}${mountTools?'':' tools-closed'}${chassisOpen?' is-chassis':''}${desk&&!chassisOpen?` ws-on ws-tray-${ws.tray.mode==='float'?'float':ws.tray.edge} ws-rail-${ws.rail.mode==='float'?'float':ws.rail.edge} ws-insp-${ws.inspector.maximized?'max':ws.inspector.mode==='float'?'float':ws.inspector.edge}${ws.inspector.collapsed?' ws-insp-collapsed':''}${trayOpen?'':' ws-tray-collapsed'}`:''}`} style={desk?{['--ws-tray' as string]:`${ws.tray.size}px`,['--ws-insp' as string]:`${ws.inspector.size}px`}:undefined}>
    {desk&&<div className="ws-layer" ref={wsLayer}><SnapOverlay/></div>}
@@ -2300,7 +2351,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
       health={sid=>{const ids=new Set(devicesIn(board,sid).map(d=>d.id));const bad=allAdvice.some(a=>ids.has(a.target.device)&&a.kind==='fix'&&a.priority>=85),warn=allAdvice.some(a=>ids.has(a.target.device)&&(a.kind==='fix'||a.kind==='setup')&&a.priority>=60);return bad?'bad':warn?'warn':'ok';}}
       healthDetail={(sid:string)=>{const ids=new Set(devicesIn(board,sid).map(d=>d.id));return allAdvice.filter(a=>ids.has(a.target.device)&&(a.kind==='fix'||a.kind==='setup')&&a.priority>=60).slice(0,3).map(a=>a.title).concat(siteWarnings(board,sid).slice(0,3));}}/></div>
     :view==='dc'&&dcFloor&&!chassisOpen?<div className="dc-floor-host"><DcFloor board={board} siteId={dcFloorId} {...(dcShow?{mode:dcShow.mode,view:dcShow.view,focus:dcShow.focus}:{})} insetLeft={0} onChange={(nb,m)=>update(nb,m)} {...({onMessage:(m:string)=>note(m)} as object)} onOpenRack={rid=>{setDcFloor(false);const r=board.racks.find(x=>x.id===rid);if(r){setPlacement(r.id);note(`Rack ${r.name}: drag gear into it, or open the 3D racks view.`);}}} onOpenDevice={id=>{setDcFloor(false);select(id);setFocus({kind:'device',id});}} render3D={hallId=><DcHall3D board={board} siteId={dcFloorId} hallId={hallId} onPortHover={onPortHover3d} {...({onOpenRack:(rid:string)=>{setDcFloor(false);setThree(false);const r=board.racks.find(x=>x.id===rid);if(r){setPlacement(r.id);note(`Rack ${r.name}: elevation open — drag gear into it, or switch to 3D racks.`);}}} as object)} heatMap onPickRack={rid=>note(`Rack ${board.racks.find(r=>r.id===rid)?.name??rid}`)}/>}/></div>
-    :chassisOpen&&d?<><StoreView store={poseStore}>{sp=><ChassisViewer board={board} device={d} onComponent={sceneComponent} onPatch={(delta,msg)=>patch(d.id,delta,msg)} initialDisassemble={initialDisassemble} swapPose={sp} onPartDrag={onPartDrag3d} onPortHover={onPortHover3d}/>}</StoreView>{benchEl&&<div className="dnd-swap-3d">{benchEl}</div>}{carry3d}</>:!show2D?(view==='network'?<>{benchEl&&<div className="dnd-swap-3d">{benchEl}</div>}{carry3d}<StoreView store={poseStore}>{sp=><NetworkScene swapPose={sp} onPartDrag={onPartDrag3d} onPortHover={onPortHover3d} checkPath={checkPath3d}
+    :chassisOpen&&d?<><StoreView store={poseStore}>{sp=><ChassisViewer board={board} device={d} onComponent={sceneComponent} onPatch={(delta,msg)=>patch(d.id,delta,msg)} initialDisassemble={initialDisassemble} swapPose={sp} onPartDrag={onPartDrag3d} onPortHover={onPortHover3d}/>}</StoreView>{benchEl&&<div className="dnd-swap-3d">{benchEl}</div>}{carry3d}</>:!show2D?(view==='network'?<>{benchEl&&<div className="dnd-swap-3d">{benchEl}</div>}{carry3d}<StoreView store={poseStore}>{sp=><NetworkScene swapPose={sp} onPartDrag={onPartDrag3d} onPortHover={onPortHover3d} checkPath={checkPath3d} handTool={toolMode==='pan'||spacePan}
       board={board}
       highlight={highlight}
       selected={pick}
@@ -2314,7 +2365,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
       onComponent={sceneComponent}
       selectedPort={focus?.kind==='port'?{device:focus.device,port:focus.port}:null}
       cableColorMode={cableMode} labels={labels3d} xray={xray} exerciseFocus={guideOpen&&exTask?.focus?{...exTask.focus,label:exTask.title,zoom:exZoom}:null} ghostCable={guideOpen?exTask?.ghost??null:null} heldCable={pendingCable?.from?{a:pendingCable.from,type:pendingCable.type}:null}
-     />}</StoreView></>:<><StoreView store={poseStore}>{sp=><RackScene swapPose={sp} onPartDrag={onPartDrag3d} onPortHover={onPortHover3d} checkPath={checkPath3d}
+     />}</StoreView></>:<><StoreView store={poseStore}>{sp=><RackScene swapPose={sp} onPartDrag={onPartDrag3d} onPortHover={onPortHover3d} checkPath={checkPath3d} handTool={toolMode==='pan'||spacePan}
       board={board}
       highlight={highlight}
       selected={pick}
@@ -2329,15 +2380,19 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
       cableColorMode={cableMode} labels={labels3d} xray={xray} exerciseFocus={guideOpen&&exTask?.focus?{...exTask.focus,label:exTask.title,zoom:exZoom}:null} ghostCable={guideOpen?exTask?.ghost??null:null} heldCable={pendingCable?.from?{a:pendingCable.from,type:pendingCable.type}:null}
      />}</StoreView>{benchEl&&<div className="dnd-swap-3d">{benchEl}</div>}{carry3d}</>):(
      <div className={`stage-fill map-stage${simMode==='simulation'?' sim-mode':''}${diagramShown?' diagram-on':''}`} ref={mapStage}>
-      {diagramShown&&<DiagramView board={board} rt={rt} title={board.project?.site||board.project?.company||'Network diagram'} selected={pick||undefined} lit={highlight.length?highlight:undefined} fail={hops.filter(h=>!h.ok).map(h=>h.cable)}
+      {diagramShown&&<DiagramView board={board} rt={rt} title={board.project?.site||board.project?.company||'Network diagram'} selected={pick||undefined} tool={toolMode==='pan'||spacePan?'pan':'select'} multi={multi} onMulti={ids=>{setMulti(ids);setSelCables([]);if(ids.length)note(`Selected ${ids.length} device${ids.length===1?'':'s'} — drag one to move them together, Delete removes them, Esc clears.`);}} lit={highlight.length?highlight:undefined} fail={hops.filter(h=>!h.ok).map(h=>h.cable)}
        packet={simMode==='simulation'&&simEvents[simCursor]?.cable?{cable:simEvents[simCursor].cable!,from:simEvents[simCursor].device,n:simCursor}:undefined}
        onSelect={id=>{const d=at(board,id);if(!d)return;if(noNetCfg(d)){select(id);setFocus({kind:'device',id});setLiveOpen(false);setInspTab('physical');}else openConfig(id,'config');}}
        onPort={(device,port)=>inspectPort({device,port})}
        onLayout={(next,msg)=>{const nb={...board};if(next&&Object.keys(next).length)nb.diagramLayout=next;else delete nb.diagramLayout;update(nb,msg);}} note={note}/>}
       {show2D&&<ModeRibbon mode={simMode} t={simEvents[simCursor]?.time} cursor={simCursor} total={simEvents.length} playing={simPlaying} start={simStart.current} onOpen={()=>openDock('sim')} onPlay={()=>setSimPlaying(p=>!p)} onStep={()=>{setSimPlaying(false);setSimCursor(c=>Math.min(simEvents.length-1,c+1));}}/>}
-      {multi.length>1&&view==='network'&&<div className="align-bar" role="toolbar" aria-label="Arrange selection">
-       <span>{multi.length} selected</span>
-       <button onClick={()=>alignSelection('top')}>Align tops</button><button onClick={()=>alignSelection('middle')}>Same row</button><button onClick={()=>alignSelection('left')}>Align left</button><button onClick={()=>alignSelection('distribute')}>Distribute</button><button onClick={()=>setMulti([])} aria-label="Clear selection">×</button>
+      {(multi.length>1||selCables.length>0)&&(view==='network'||view==='dc')&&<div className="align-bar sel-bar" role="toolbar" aria-label="Arrange selection">
+       <span className="sb-count"><b>{multi.length}</b> selected{selCables.length?<> <small>· {selCables.length} cable{selCables.length===1?'':'s'}</small></>:null}</span>
+       {multi.length>1&&<span className="sb-hint">Drag one to move all</span>}
+       {view==='network'&&!diagramShown&&multi.length>1&&<span className="sb-group" role="group" aria-label="Align"><button onClick={()=>alignSelection('top')} title="Align tops">Align tops</button><button onClick={()=>alignSelection('middle')} title="Put on one row">Same row</button><button onClick={()=>alignSelection('left')} title="Align left edges">Align left</button><button onClick={()=>alignSelection('distribute')} title="Even spacing left to right">Distribute</button></span>}
+       {view==='network'&&!diagramShown&&multi.length>0&&<span className="sb-group" role="group" aria-label="Edit"><button onClick={()=>duplicateSelection(multi)} title="Duplicate (Ctrl+D)">Duplicate</button><button onClick={()=>copySelection(multi)} title="Copy (Ctrl+C)">Copy</button><button onClick={pasteClip} disabled={!clip.current} title="Paste (Ctrl+V)">Paste</button></span>}
+       <button className="sb-del" onClick={()=>removeSelection(multi,selCables)} title="Delete (Del / Backspace) — Undo with Ctrl+Z">Delete</button>
+       <button onClick={()=>{setMulti([]);setSelCables([]);}} aria-label="Clear selection" title="Clear selection (Esc)">×</button>
       </div>}
       {(board=>(<svg
        className={`builder-diagram${lblCap>2.7?' phone-map':''}${panning?' is-panning':''}${pxPerUnit<2.76?' micro-off':''}${pxPerUnit<1.43?' brand-off':''}`}
@@ -2352,7 +2407,9 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
         if(t===diagram.current||t.getAttribute('data-bg')==='1'){
          dismissHoverNow();
          if(toolMode==='note'){const p=point(e);const n:MapNote={id:'n'+Date.now().toString(36),x:Math.round(p.x),y:Math.round(p.y),text:'Note',view};setNotes(v=>[...v,n]);note('Note added. Double-click it to edit; Delete tool removes it.');return;}
-         if(e.shiftKey&&view==='network'){const p=point(e);marqueeRef.current={pid:e.pointerId,x0:p.x,y0:p.y};setMarquee({x0:p.x,y0:p.y,x1:p.x,y1:p.y});diagram.current?.setPointerCapture(e.pointerId);return;}
+         /* v42 Select (V): a drag on empty canvas draws a selection box (Shift adds, Alt/Ctrl subtracts); Hand (H), Space held,
+            touch and the middle button pan instead */
+         if(toolMode!=='pan'&&!spacePan&&e.pointerType!=='touch'&&!connecting){const p=point(e),op=e.shiftKey?'add' as const:(e.altKey||e.ctrlKey||e.metaKey)?'sub' as const:'replace' as const;marqueeRef.current={pid:e.pointerId,x0:p.x,y0:p.y,op};setMarquee({x0:p.x,y0:p.y,x1:p.x,y1:p.y,op});diagram.current?.setPointerCapture(e.pointerId);return;}
          touchPts.current.set(e.pointerId,{x:e.clientX,y:e.clientY});
          if(touchPts.current.size===2){ // v36: two fingers on the map = pinch (zoom about the fingers' centre, pan with it)
           const [a,b2]=[...touchPts.current.values()],r=diagram.current!.getBoundingClientRect(),org=camLive.current?.org??{l:r.left,t:r.top};
@@ -2370,7 +2427,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
          return;
         }
         const mq=marqueeRef.current;
-        if(mq&&e.pointerId===mq.pid){const p=point(e);setMarquee({x0:mq.x0,y0:mq.y0,x1:p.x,y1:p.y});return;}
+        if(mq&&e.pointerId===mq.pid){const p=point(e);setMarquee({x0:mq.x0,y0:mq.y0,x1:p.x,y1:p.y,op:mq.op});return;}
         const g=drag.current;
         if(g&&e.pointerId===g.pid){
          if(!g.moved&&Math.hypot(e.clientX-g.sx,e.clientY-g.sy)<4)return;
@@ -2411,7 +2468,13 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
          return;
         }
         const mq=marqueeRef.current;marqueeRef.current=null;
-        if(mq&&e.pointerId===mq.pid){const p=point(e),x0=Math.min(mq.x0,p.x),x1=Math.max(mq.x0,p.x),y0=Math.min(mq.y0,p.y),y1=Math.max(mq.y0,p.y);const hit=board.devices.filter(v=>{const [cx,cy]=nodeCoords(v);return cx>=x0&&cx<=x1&&cy>=y0&&cy<=y1;}).map(v=>v.id);setMulti(hit);setMarquee(null);note(hit.length?`Selected ${hit.length} device${hit.length===1?'':'s'}. Drag any of them to move the group, or use the align buttons.`:'Nothing inside the box.');return;}
+        if(mq&&e.pointerId===mq.pid){setMarquee(null);const p=point(e);
+         if(Math.hypot(p.x-mq.x0,p.y-mq.y0)<4/Math.max(.1,pxPerUnit/2.76)){if(mq.op==='replace'){setFocus(null);setLiveOpen(false);setMulti([]);setSelCables([]);}return;} /* a click on empty canvas clears the selection */
+         const r=boxSelect(mq.x0,mq.y0,p.x,p.y);
+         const merge=(cur:string[],hit:string[])=>mq.op==='add'?[...new Set([...cur,...hit])]:mq.op==='sub'?cur.filter(x=>!hit.includes(x)):hit;
+         const base0=multi.length?multi:pick&&mq.op!=='replace'?[pick]:[];const nm=merge(base0,r.devices),nc=merge(selCables,r.cables).filter(c=>{const cb=board.cables.find(x=>x.id===c);return cb&&(mq.op!=='replace'||true);});
+         setMulti(nm);setSelCables(nc);if(nm.length===1){select(nm[0]);}
+         note(nm.length||nc.length?`Selected ${nm.length} device${nm.length===1?'':'s'}${nc.length?` and ${nc.length} cable${nc.length===1?'':'s'}`:''} — drag one to move them together, Delete removes them, Esc clears.`:(r.fully?'Nothing fully inside the box (drag right-to-left to pick everything it touches).':'Nothing touches the box.'));return;}
         const g=drag.current;if(g?.moved&&e.pointerId===g.pid&&view!=='dc'){dragPt.current={cx:e.clientX,cy:e.clientY};if(dragRaf.current){cancelAnimationFrame(dragRaf.current);dragRaf.current=0;}dragStep();}
         drag.current=null;setGuides([]);guideKey.current='[]';drawGuides([]);setDragId('');commitDrag();
         if(g&&e.pointerId===g.pid&&g.moved&&view==='dc'){const p=point(e);setDcDrag(null);dropInRack(g.dev,p.x-g.dx,p.y-g.dy);}
@@ -2473,8 +2536,8 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
            if(e.button!==0)return;e.stopPropagation();dismissHoverNow();
            {const sp=(e.target as Element).closest?.('[data-service-port]');if(sp&&!connecting){live.current.cordCarry(e,sp);return;}} /* a PSU inlet / PDU outlet starts a cord, never a device drag */
            if(e.shiftKey&&!connecting&&view==='network'){const r=stackRoot(board,x).id;setMulti(m=>m.includes(r)?m.filter(v=>v!==r):[...(m.length?m:pick&&at(board,pick)?[stackRoot(board,at(board,pick)!).id]:[]),r]);return;}
-           if(!connecting&&toolTap(x.id))return;
-           if(toolMode==='pan'&&!connecting){panDrag.current={pid:e.pointerId,sx:e.clientX,sy:e.clientY,cx:cam2d.x,cy:cam2d.y,moved:false};diagram.current?.setPointerCapture(e.pointerId);return;}
+           if(!connecting&&!spacePan&&toolTap(x.id))return;
+           if((toolMode==='pan'||spacePan)&&!connecting){panDrag.current={pid:e.pointerId,sx:e.clientX,sy:e.clientY,cx:cam2d.x,cy:cam2d.y,moved:false};diagram.current?.setPointerCapture(e.pointerId);return;} /* Hand never moves or selects devices */
            selectOnCanvas(x.id);
            if(connecting)return;
            const p=point(e),ref=view==='dc'?{x:nx,y:ny}:base,ids=multi.includes(base.id)?multi:[base.id];if(!multi.includes(base.id))setMulti([]);const group=ids.map(id=>at(board,id)).filter((v):v is Device=>Boolean(v)).map(v=>({id:v.id,x:v.x,y:v.y}));/* v37 UX-5: on dense maps (many devices, or a device drawn small) a quick drag pans the map; moving a device needs a short hold first */
@@ -2515,7 +2578,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
           const next=(!src&&practiceNext&&(sameEndpoint(practiceNext.a,e)||sameEndpoint(practiceNext.b,e)))||Boolean(recFar&&sameEndpoint(recFar,e));
           const title=`${x.name} · ${portDisplayName(x,p,'long')} — ${endpointConnectorText(x,p)} — ${installed?'linked':match?'compatible and free':'free'}`;
           return <g onContextMenu={e=>live.current.onCtx(e,{kind:'port',id:x.id,port:p})} key={p} data-port={`${x.id}:${p}`} role="button" tabIndex={pick===x.id||connecting||wireStart.device===x.id?0:-1} /* v37 UX-17: a device's ports join the Tab order once it is selected */ aria-label={title} aria-pressed={Boolean(source||dest||selected)} className={`diagram-port port-${portMedium(x,p)}${installed?' port-busy':''}${source||dest||selected?' port-source':''}${match?' port-match':''}${next?' port-next':''}${(src||held||heldOptic)&&!source&&!dest&&!match?' port-dim':''}`}
-           onPointerDown={ev=>{if(ev.button!==0)return;ev.stopPropagation();dismissHoverNow();setHoverPort(null);shiftRef.current=ev.shiftKey||ev.ctrlKey||ev.metaKey;wireRef.current={from:e,pid:ev.pointerId,sx:ev.clientX,sy:ev.clientY,moved:false,busy:Boolean(installed)};diagram.current?.setPointerCapture(ev.pointerId);}}
+           onPointerDown={ev=>{if(ev.button!==0)return;ev.stopPropagation();dismissHoverNow();setHoverPort(null);if((toolMode==='pan'||spacePan)&&!connecting){panDrag.current={pid:ev.pointerId,sx:ev.clientX,sy:ev.clientY,cx:cam2d.x,cy:cam2d.y,moved:false};diagram.current?.setPointerCapture(ev.pointerId);return;} /* v42 Hand: a port is just more canvas */shiftRef.current=ev.shiftKey||ev.ctrlKey||ev.metaKey;wireRef.current={from:e,pid:ev.pointerId,sx:ev.clientX,sy:ev.clientY,moved:false,busy:Boolean(installed)};diagram.current?.setPointerCapture(ev.pointerId);}}
            onFocus={()=>setHoverPort(e)} onBlur={()=>setHoverPort(h=>h&&sameEndpoint(h,e)?null:h)} /* v40: keyboard focus on a port shows its card too */
            onPointerEnter={()=>{if(drag.current?.moved||panDrag.current)return;window.clearTimeout(portIntent.current);portIntent.current=window.setTimeout(()=>setHoverPort(e),90);}} onPointerLeave={()=>{window.clearTimeout(portIntent.current);if(drag.current?.moved||panDrag.current)return;setHoverPort(h=>h&&sameEndpoint(h,e)?null:h);}}
            onKeyDown={ev=>{const {portTap}=live.current;if(ev.key==='Enter'||ev.key===' '){ev.preventDefault();portTap(e);}}}>
@@ -2560,7 +2623,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
         return <g key={ev.seq} className={`pdu-env act-${ev.action}`} pointerEvents="none"><animateMotion dur={`${dur}s`} fill="freeze" path={`M${a[0]} ${a[1]-14} L${b2[0]} ${b2[1]-14}`}/>
          <g transform={`scale(${Math.max(1,22/(18*kScale)).toFixed(2)})`}><rect x="-9" y="-6.5" width="18" height="13" rx="2" fill={col} stroke="#fff" strokeWidth="1.2"/><path d="M-9 -6 L0 1 L9 -6" fill="none" stroke="#fff" strokeWidth="1.2"/>{ev.action==='drop'&&<path d="M-7 -7 L7 7 M7 -7 L-7 7" stroke="#d23b3b" strokeWidth="2.6"/>}<text y="-9" textAnchor="middle" className="env-kind">{ev.kind}</text></g></g>;})()}
        {pduFrom&&at(board,pduFrom)&&(()=>{const [px,py]=nodeCoords(at(board,pduFrom)!);return <circle cx={px} cy={py} r="30" className="pdu-src-ring" pointerEvents="none"/>;})()}
-       {marquee&&<rect className="marquee" x={Math.min(marquee.x0,marquee.x1)} y={Math.min(marquee.y0,marquee.y1)} width={Math.abs(marquee.x1-marquee.x0)} height={Math.abs(marquee.y1-marquee.y0)}/>}
+       {marquee&&<rect className={`marquee ${marquee.x1>=marquee.x0?'mq-window':'mq-crossing'} mq-${marquee.op??'replace'}`} x={Math.min(marquee.x0,marquee.x1)} y={Math.min(marquee.y0,marquee.y1)} width={Math.abs(marquee.x1-marquee.x0)} height={Math.abs(marquee.y1-marquee.y0)}/>}
        {/* Service plane: console cables (dashed) and power cords between their service ports. */}
        {(()=>{svcLaneUse.clear();return null;})()}
        {view!=='network'&&svcCords()}
@@ -2598,7 +2661,8 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
       {opticsTray&&show2D&&<OpticsTray items={trayOptics} onClose={()=>setOpticsTray(false)} onCancel={()=>{setHeldOptic(null);setOptTarget('');}}
         onStart={(k)=>{setHeldOptic(k);setOptTarget('');showCoach('optic',COACH_TEXT.optic.title,COACH_TEXT.optic.body,{action:'seat-optic'});}}
         onMove={(cx,cy)=>{const r=mapStage.current?.getBoundingClientRect();if(r&&opticGhost.current){opticGhost.current.style.left=`${cx-r.left}px`;opticGhost.current.style.top=`${cy-r.top}px`;}const e=portUnder(cx,cy),k=e?`${e.device}:${e.port}`:'';if(k!==optTarget)setOptTarget(k);}}
-        onDrop={(cx,cy)=>{const kind=heldOptic;setHeldOptic(null);setOptTarget('');if(!kind)return;const e=portUnder(cx,cy);if(!e){note(`${kind} optic put back in the tray.`);return;}const dv=at(board,e.device);if(!dv)return;const f=opticFit(dv,e.port,kind);if(!f.ok){note(f.why);setPortFlash({e,why:f.why,n:Date.now()});return;}opticSwap(dv,e.port,kind,true);}}/>}
+        onDrop={(cx,cy)=>{const kind=heldOptic;setHeldOptic(null);setOptTarget('');if(!kind)return;const e=portUnder(cx,cy);if(!e){note(`${kind} optic put back in the tray.`);return;}const dv=at(board,e.device);if(!dv)return;const f=opticFit(dv,e.port,kind);if(!f.ok){note(f.why);setPortFlash({e,why:f.why,n:Date.now()});return;}opticSwap(dv,e.port,kind,true,trayBrand==='host'?undefined:modulesForKind(kind,panelSpec(dv).brand).find(m=>m.brand===trayBrand)?.pn);}}
+        brand={trayBrand} onBrand={setTrayBrand}/>}
       {heldOptic&&<div ref={opticGhost} className="dnd-optic-ghost" aria-hidden="true"><OpticGlyph o={trayOptics.find(o=>o.kind===heldOptic)??{kind:heldOptic,label:heldOptic,part:heldOptic,color:'#e5e7eb',latch:'bail',wide:false}} scale={Math.max(.8,Math.min(2,kScale*1.4))}/></div>}
       {heldOptic&&optTarget&&(()=>{const i=optTarget.lastIndexOf(':'),dv=at(board,optTarget.slice(0,i)),pt=optTarget.slice(i+1);if(!dv||!ports(dv).includes(pt))return null;const f=opticFit(dv,pt,heldOptic),[px,py]=toScreen(...portCoords(dv,pt));return <div className={`dnd-why${f.ok?' ok':' bad'}`} role="tooltip" style={{left:px,top:py+14}}>{f.why}</div>;})()}
       {show2D&&!chassisOpen&&benchEl}

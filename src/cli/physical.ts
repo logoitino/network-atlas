@@ -3,6 +3,7 @@
 import {at,ports,portMedium,type Board,type Cable,type Device} from '../board.ts';
 import {hwStatus} from '../anatomy.ts';
 import {portOptic,portTransceiverLabel,linkDetail} from '../hardware.ts';
+import {seatedOptic} from './opticinfo.ts';
 import {portStat,fmtMac,hash} from '../portTelemetry.ts';
 import {cableLength} from '../path/lengths.ts';
 import {linkBudget} from '../path/budget.ts';
@@ -73,7 +74,7 @@ export function domOf(b:Board,d:Device,p:string):DomRow|undefined{
  const tempV=r1(34+frac(seed+'t')*10+(st.state==='up'?4:0)),volt=r2(3.27+frac(seed+'v')*.05),bias=off||!present||dac?0:r1((meta.wl===850?6.8:38)+(frac(seed+'b')-.5)*3);
  const th={temp:[75,70,0,-5] as [number,number,number,number],volt:[3.63,3.46,3.13,2.97] as [number,number,number,number],bias:(meta.wl===850?[12,10,2,1]:[85,75,15,10]) as [number,number,number,number],
   tx:[r1(meta.tx+4),r1(meta.tx+3),r1(meta.tx-6),r1(meta.tx-8)] as [number,number,number,number],rx:[r1(meta.tx+4),r1(meta.tx+3),r1(meta.sens+1),r1(meta.sens-1)] as [number,number,number,number]};
- return {port:p,present,dac,optic:op,label,pid:meta.pid,vendor:meta.vendor,serial:serialOf({...d,id:seed+'sfp'},'FNS'),wavelength:meta.wl,lanes:meta.lanes,...(len?{lengthM:r1(len.meters)}:{}),temp:tempV,volt,bias,tx,rx,th,status};
+ return {port:p,present,dac,optic:op,label,...((so=>so?.module?{pid:so.pn,vendor:so.vendor,serial:so.serial}:{pid:meta.pid,vendor:meta.vendor,serial:serialOf({...d,id:seed+'sfp'},'FNS')})(seatedOptic(d,p))),wavelength:meta.wl,lanes:meta.lanes,...(len?{lengthM:r1(len.meters)}:{}),temp:tempV,volt,bias,tx,rx,th,status};
 }
 /** Flag like IOS: ++ high alarm, + high warning, - low warning, -- low alarm. */
 export const domFlag=(v:number,t:[number,number,number,number])=>v>=t[0]?'++':v>=t[1]?'+':v<=t[3]?'--':v<=t[2]?'-':'';

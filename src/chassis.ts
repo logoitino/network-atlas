@@ -16,6 +16,7 @@ import {portStat,poeBudget,type PortState} from './portTelemetry.ts';
 import type {Cable,CableType} from './board.ts';
 import type {OpticKind} from './hardware.ts';
 import {QSFP_OPTICS,isQsfpOptic,SFP_OPTICS,isSfpOptic,pullTabColour,opticVendor,type OpticVendor} from './optics.ts';
+import {opticLook,slotModule,type OpticLook} from './opticsCatalog.ts';
 import {cageClass,isRj45Cable,CABLE_STYLE} from './cabling.ts';
 
 export type PortLive={cabled:boolean;up:boolean;disabled:boolean;media:'copper'|'fiber';optic:OpticKind};
@@ -496,7 +497,7 @@ export function portRig(parent:T.Object3D,f:PortFrame,o:RigOptions):T.Group{
 }
 
 /** What a jack shows: link state, PoE delivery, the plugged cable type and the seated optic. */
-export type PortView={state:PortState;poe:boolean;cable?:CableType;optic:OpticKind|'none';/** Host vendor's pull-tab colour convention (optics.pullTabColour). */vendor?:OpticVendor;/** Activity blink rate (Hz) from the port counters; 0 = steady. */hz?:number;/** Link LED colour per vendor table. */linkColor?:LedColor};
+export type PortView={/** v42: the seated module's look (opticsCatalog: pull tab, fins, twin port, WDM bands) */look?:OpticLook;state:PortState;poe:boolean;cable?:CableType;optic:OpticKind|'none';/** Host vendor's pull-tab colour convention (optics.pullTabColour). */vendor?:OpticVendor;/** Activity blink rate (Hz) from the port counters; 0 = steady. */hz?:number;/** Link LED colour per vendor table. */linkColor?:LedColor};
 const ledFor=(role:'link'|'act'|'poe',v:PortView):LedColor=>role==='poe'?(v.poe?'amber':'off'):v.state==='up'?(v.linkColor??'green'):v.state==='down'&&role==='link'?'amber':v.state==='disabled'&&v.linkColor?v.linkColor:'off';
 
 function buildPlug(plug:T.Group,v:PortView){
@@ -535,8 +536,20 @@ function buildPlug(plug:T.Group,v:PortView){
  if(copperInCage&&(!v.cable||isRj45Cable(v.cable))){if(cab){part(0,0,s*.3,W*.86,H*.74,s*.7,sharedMat(0x8c9ca2,0,0,.5,.38),'copper SFP module');rj45(s*.65);}return;}
  if(q){
   // QSFP-family module: longer metal body, colour-coded pull tab, then LC pair or a single MPO boot (AOC: fixed jacket).
-  part(0,0,s*.35,W*.9,H*.8,s*.8,sharedMat(PLUG_COLORS.optic,0,0,.62,.28),`${q.short} module`);
-  part(0,-H*.32,s*.85,W*.7,H*.14,s*.5,sharedMat(parseInt(pullTabColour(v.optic,v.vendor).hex.slice(1),16),0,0,.2,.45),'QSFP pull tab');
+  const lk=v.look,hex=(c:string)=>parseInt(c.slice(1),16);
+  part(0,0,s*.35,W*.9,H*.8,s*.8,sharedMat(PLUG_COLORS.optic,0,0,.62,.28),`${q.short} module${lk?` ${lk.label}`:''}`);
+  part(0,-H*.32,s*.85,W*.7,H*.14,s*.5,sharedMat(lk?hex(lk.tab):parseInt(pullTabColour(v.optic,v.vendor).hex.slice(1),16),0,0,.2,.45),'QSFP pull tab');
+  // v42: OSFP finned top (riding heat-sink fins along the module top), WDM wavelength bands on the label, printed label plate
+  if(lk&&detail){
+   if(lk.fins)for(let k=0;k<7;k++)part(-W*.36+k*W*.12,H*.44,s*.3,W*.05,H*.1,s*.7,sharedMat(0xa9b2b8,0,0,.75,.3),'OSFP heat-sink fin');
+   lk.bands.forEach((b,k)=>part(-W*.3+k*W*.1,H*.36,s*.72,W*.07,H*.05,s*.04,sharedMat(hex(b),0,0,.1,.5),'WDM wavelength band'));
+   part(W*.2,H*.36,s*.72,W*.34,H*.05,s*.03,sharedMat(0xe8edf0,0,0,.05,.7),`label ${lk.label}`);
+  }
+  if(lk?.twinPort&&cab&&q.cable!=='qsfp28-aoc'){ // twin-port module: two MPO-12 or two duplex-LC connectors side by side
+   if(q.cable.startsWith('mpo'))for(const k of [-1,1])part(k*W*.22,H*.06,s*1.2,W*.36,H*.34,s,cab,'MPO-12 boot (twin port)',true);
+   else for(const k of [-1,1])part(k*W*.22,H*.06,s*1.2,W*.32,H*.32,s,cab,'LC duplex boot (twin port)',true);
+   return;
+  }
   if(q.cable==='qsfp28-aoc'){part(0,0,s*1.25,W*.5,H*.5,s*.9,sharedMat(PLUG_COLORS['qsfp28-aoc'],0,0,.15,.6),'AOC boot',true);return;}
   if(!cab)return;
   if(q.cable.startsWith('mpo'))part(0,H*.06,s*1.2,W*.62,H*.36,s,cab,q.cable==='mpo16-om4'?'MPO-16 boot':'MPO-12 boot',true);
@@ -574,7 +587,8 @@ const defaultCable=(c:Pick<Cable,'type'|'media'>):CableType=>c.type??(c.media===
 export function portViews(b:Board,d:Device):Map<string,PortView>{
  const pd=panelDevice(d),out=new Map<string,PortView>();
  const fam=ledFamily(d),vendor=opticVendor(panelSpec(pd).brand);
- for(const p of ports(d)){const st=portStat(b,pd,p),lc=st.state==='up'?linkColour(fam,st.speed||1000).colour:st.state==='disabled'?disabledPort(fam).colour:undefined;out.set(p,{vendor,state:st.state,hz:st.state==='up'?activityHz(st.counters?.util??0):0,...(lc&&lc in LED_COLORS?{linkColor:lc as LedColor}:{}),poe:st.poe?.status==='delivering',cable:st.cable?defaultCable(st.cable):undefined,optic:portMedium(d,p)==='fiber'&&d.kind!=='patch'?(!st.cable&&!d.optics?.[p]&&cageClass(d,p)?'empty':portOptic(d,p)):'none'});}
+ for(const p of ports(d)){const st=portStat(b,pd,p),lc=st.state==='up'?linkColour(fam,st.speed||1000).colour:st.state==='disabled'?disabledPort(fam).colour:undefined;const opk=portMedium(d,p)==='fiber'&&d.kind!=='patch'?portOptic(d,p):undefined,mod=opk&&opk!=='empty'?slotModule(d,p,opk,panelSpec(pd).brand):undefined;
+  out.set(p,{vendor,...(mod?{look:opticLook(mod.type,mod,vendor,opk)}:{}),state:st.state,hz:st.state==='up'?activityHz(st.counters?.util??0):0,...(lc&&lc in LED_COLORS?{linkColor:lc as LedColor}:{}),poe:st.poe?.status==='delivering',cable:st.cable?defaultCable(st.cable):undefined,optic:portMedium(d,p)==='fiber'&&d.kind!=='patch'?(!st.cable&&!d.optics?.[p]&&cageClass(d,p)?'empty':portOptic(d,p)):'none'});}
  return out;
 }
 /** Views for callers that only hold a ChassisLive snapshot (no board): no PoE, cable type inferred from the optic. */
@@ -592,7 +606,7 @@ export function applyPortLive(root:T.Object3D,b:Board,d:Device){applyPortViews(r
 /** A key that changes whenever anything a port LED or plug shows could change. */
 export function portLiveKey(b:Board,d:Device){
  const cab=b.cables.filter(c=>c.a.device===d.id||c.b.device===d.id).map(c=>{const o=c.a.device===d.id?c.b:c.a,od=b.devices.find(x=>x.id===o.device);return `${c.id}:${c.type??c.media}:${od?`${od.power}/${od.psus?.join()}/${od.disabled.join()}/${JSON.stringify(od.optics??{})}`:''}`;}).join('|');
- return `${d.power}/${d.psus?.join()}/${d.disabled.join()}/${JSON.stringify(d.optics??{})}/${JSON.stringify(d.portProfiles??{})}#${cab}`;
+ return `${d.power}/${d.psus?.join()}/${d.disabled.join()}/${JSON.stringify(d.optics??{})}/${JSON.stringify(d.opticPn??{})}/${JSON.stringify(d.portProfiles??{})}#${cab}`;
 }
 
 /** Phillips rack screw head, axis along the face normal. */

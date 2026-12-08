@@ -181,4 +181,4 @@ export function careerScore(h:Pick<HowTo,'steps'>,p:GuideProgress,b:Board):{assi
 }
 
 /** v40 Why layer for a guide step: up to `n` "Why / What if you didn't" cards at the learner's depth. */
-export const stepWhy=(s:GuideStep,level:LearnerLevel='beginner',n=2)=>whyForStep({...(s.topics?{topics:s.topics}:{}),title:s.title,phase:s.phase,do:s.do},level,n);
+export const stepWhy=(s:GuideStep,level:LearnerLevel='beginner',n=2,board?:Board)=>whyForStep({...(s.topics?{topics:s.topics}:{}),title:s.title,phase:s.phase,do:s.do,...(typeof s.target==='object'?{target:s.target}:{})},level,n,board);

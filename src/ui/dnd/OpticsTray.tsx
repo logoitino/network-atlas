@@ -15,11 +15,13 @@ export function OpticGlyph({o,scale=1}:{o:TrayOptic;scale?:number}){
  </svg>;
 }
 
-export function OpticsTray({items,onStart,onMove,onDrop,onCancel,onClose}:{items:TrayOptic[];onStart:(kind:string,x:number,y:number)=>void;onMove:(x:number,y:number)=>void;onDrop:(x:number,y:number)=>void;onCancel:()=>void;onClose:()=>void}){
+export const TRAY_BRANDS=['host','Cisco','Arista','Juniper','NVIDIA','HPE Aruba','Coherent (Finisar)','Innolight','Generic MSA'] as const;
+export function OpticsTray({items,onStart,onMove,onDrop,onCancel,onClose,brand='host',onBrand}:{brand?:string;onBrand?:(b:never)=>void;items:TrayOptic[];onStart:(kind:string,x:number,y:number)=>void;onMove:(x:number,y:number)=>void;onDrop:(x:number,y:number)=>void;onCancel:()=>void;onClose:()=>void}){
  const g=useRef<{pid:number;kind:string;moved:boolean;sx:number;sy:number}|null>(null),strip=useRef<HTMLDivElement>(null);
  const scroll=(d:number)=>strip.current?.scrollBy({left:d*(strip.current.clientWidth*.8),behavior:'smooth'});
  return <div className="dnd-optics-tray" role="toolbar" aria-label="Optics tray" onPointerDown={e=>e.stopPropagation()}>
   <b>Optics</b>
+  {onBrand&&<label className="brand" title="Brand of the modules you seat. A module not coded for the switch's vendor is err-disabled on Cisco, Arista and Aruba CX (warning on Juniper).">Brand<select aria-label="Optic brand" value={brand} onChange={e=>onBrand(e.target.value as never)}>{TRAY_BRANDS.map(b=><option key={b} value={b}>{b==='host'?'Switch vendor (coded)':b}</option>)}</select></label>}
   {items.length===0?<span className="empty">No transceiver cages on this board.</span>:<>
    <button type="button" className="arrow" aria-label="Scroll optics left" onClick={()=>scroll(-1)}>‹</button>
    <div className="strip" ref={strip}>

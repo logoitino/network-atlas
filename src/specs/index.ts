@@ -12,6 +12,7 @@ import {stackChain} from '../stacking.ts';
 import {wifiAssociations} from '../net/topology.ts';
 import type {NetRuntime} from '../net/types.ts';
 import {SPECS} from './data.ts';
+import {moduleByPn,opticType} from '../opticsCatalog.ts';
 import {runningImage,shortVer,uptimeText,fwState} from '../cli/firmware.ts';
 import {psuSpec} from '../psuSpec.ts';
 import {FEATURES,FEATURE_ALIASES} from './features.ts';
@@ -288,6 +289,8 @@ export function showPlatformLines(d:ShowDev):string[]{
 /** Orderable PID of the optic seated in a port (undefined for copper ports or empty cages). Cisco PIDs on Cisco gear, IEEE/MSA names elsewhere. */
 export function transceiverPid(d:Device,port:string):{pid:string;descr:string}|undefined{
  if(portMedium(d,port)!=='fiber')return;const o=portOptic(d,port);if(o==='empty')return;
+ /* v42: a specific part the learner seated (Device.opticPn → opticsCatalog) reports its own PID */
+ {const pn=d.opticPn?.[port];const m=pn?moduleByPn(pn):undefined;if(m)return {pid:m.pn,descr:`${opticType(m.type)?.standard??m.type} (${m.brand})`};}
  const conn=String(physicalPortForSlot(d,port)?.connector??''),cisco=/^Cisco/.test(specFor(d)?.vendor??''),meta=/OCP|Meta/.test(specFor(d)?.vendor??'');
  if(isQsfpOptic(o)){const q=QSFP_OPTICS[o];const ciscoPid:Record<string,string>={SR4:'QSFP-100G-SR4-S',CWDM4:'QSFP-100G-CWDM4-S',PSM4:'QSFP-100G-PSM4-S'};
   return {pid:cisco&&ciscoPid[o]?ciscoPid[o]:`${q.cls}-${q.rate}G-${o.replace(/-\d+$/,'')}${meta?' (OCP)':''}`,descr:q.label};}

@@ -1,6 +1,7 @@
 /* NVIDIA Cumulus Linux / NVUE (Spectrum-X SN5600 and other SN switches): `nv set …` builds a pending revision,
    `nv config apply` compiles it onto NetConfig (interfaces, bridge VLANs, BGP, static routes, services) plus
    RoCE lossless QoS (PFC priority, ECN thresholds). The Linux shell answers ip/ping/vtysh basics. */
+import {physicalPortForSlot} from '../physicalPorts.ts';
 import {nvueFw} from './fwvendors.ts';
 import {runningImage} from './firmware.ts';
 import {ports,type Board,type Device,type PortProfile} from '../board.ts';
@@ -22,7 +23,7 @@ const applied=(d:Device)=>(extOf(d) as NvX).nvue??nvueFromNet(d);
 const lenOf=(m:string)=>mask2len(m);
 export function nvueFromNet(d:Device):string[]{const n=extOf(d) as NvX;const L:string[]=[];if(!d.net)return L;
  const nm=(p:string)=>cliName(d,p);L.push(`system hostname ${hostLabel(d)}`);
- for(const [p,bo] of Object.entries(n.breakout??{}))L.push(`interface ${nm(p)} link breakout ${bo.legs}x`);
+ for(const [p,bo] of Object.entries(n.breakout??{}))L.push(`interface ${nm(p)} link breakout ${bo.legs}x${/^\d+g$/.test(bo.speed)?bo.speed.replace('g','G'):''}`);
  for(const [k,l] of Object.entries(n.loopbacks??{}))if(l.ip)L.push(`interface lo ip address ${l.ip}/${lenOf(l.mask)}`),void k;
  const bv=new Set<number>(Object.keys(n.vlans??{}).map(Number));
  for(const p of lanePorts(d).filter(x=>x!=='Mgmt0')){const c=n.ifaces?.[p] as (IfExt&{ip?:string;mask?:string;description?:string;speed?:string;nativeVlan?:number})|undefined;const pf=d.portProfiles?.[p];
@@ -54,13 +55,14 @@ export function compileNvue(d:Device,lines:string[]):{ok:true;net:NvX;name:strin
  let name=d.name;const pp:Record<string,PortProfile>={},disabled:string[]=[];const brVlans=new Set<number>();const bgp:{asn?:number;rid?:string;nb:{ip:string;ra:string}[];nets:{prefix:string;mask:string}[]}={nb:[],nets:[]};
  const access:Record<string,number>={},trunk:Record<string,number[]>={},untag:Record<string,number>={};const sv=(n.services??={});
  // breakout first: it creates the lane interfaces later lines refer to
- for(const l of lines){const m=l.match(/^interface (\S+) link breakout (4x|2x|8x|1x|loopback)(?:\S*)?$/);if(m)for(const nm of expandIfs(m[1])){const p=resolveIf(d,nm);if(!p)return {ok:false,err:`Error: interface ${nm} does not exist`};if(m[2]!=='1x')n.breakout![p]={legs:Number(m[2][0]),speed:'auto'};}}
+ for(const l of lines){const m=l.match(/^interface (\S+) link breakout (4x|2x|8x|1x|loopback)(?:\S*)?$/);if(m)for(const nm of expandIfs(m[1])){const p=resolveIf(d,nm);if(!p)return {ok:false,err:`Error: interface ${nm} does not exist`};if(m[2]!=='1x'){const legs=Number(m[2][0]);const sp=l.match(/breakout \dx(\d+)G/i)?.[1];const head=/OSFP|QSFP-DD/.test(String(physicalPortForSlot(d,p)?.connector??''))?800:/QSFP28/.test(String(physicalPortForSlot(d,p)?.connector??''))?100:400;n.breakout![p]={legs,speed:`${sp??Math.floor(head/legs)}g`};}}}
  const dd={...d,net:n} as Device;
  for(const l of lines){let m:RegExpMatchArray|null;
   if((m=l.match(/^system hostname (\S+)$/)))name=m[1];
   else if((m=l.match(/^interface (lo) ip address (\S+)$/))){const c=parseCidr(m[2]);if(!c)return {ok:false,err:`Error: invalid address ${m[2]}`};n.loopbacks!['0']={ip:c.ip,mask:c.mask};}
   else if((m=l.match(/^interface vlan(\d+) ip address (\S+)$/))){const c=parseCidr(m[2]);if(!c)return {ok:false,err:`Error: invalid address ${m[2]}`};n.svis![m[1]]={...n.svis![m[1]],ip:c.ip,mask:c.mask};n.vlans![m[1]]??=oldVlans[m[1]]??`vlan${m[1]}`;}
   else if((m=l.match(/^interface vlan(\d+) ip vrr (address (\S+)|mac-address \S+|state up)$/))){const sx=n.svis![m[1]]??={};void 0;if(m[3]){const c=parseCidr(m[3]);if(c)sx.standby={[m[1]]:{ip:c.ip,priority:100,preempt:true}};}}
+  else if(/^interface \S+ link breakout /.test(l))continue; /* applied in the first pass (the head becomes swpNs0…) */
   else if((m=l.match(/^interface (\S+) (.+)$/))&&!/^(lo|vlan\d+)$/.test(m[1])){const rest=m[2];
    for(const nm of expandIfs(m[1])){const p=slotOf(dd,nm);if(!p)return {ok:false,err:`Error: interface ${nm} does not exist on this platform`};const c=(n.ifaces![p]??={}) as IfExt&{speed?:string;ip?:string;mask?:string;routed?:boolean;description?:string};let r:RegExpMatchArray|null;
     if((r=rest.match(/^ip address (\S+)$/))){const x=parseCidr(r[1]);if(!x)return {ok:false,err:`Error: invalid address ${r[1]}`};c.ip=x.ip;c.mask=x.mask;c.routed=true;}
@@ -156,7 +158,7 @@ export function runNvue(b:Board,d:Device,session:CliSession,raw:string,rt?:NetRu
  if(/^(sudo )?vtysh -c ["']show (ip )?bgp summary["']$/.test(line)){const rows=bgpNeighbors(b,d.id);const bg=n.bgp;return out([`IPv4 Unicast Summary (VRF default):`,`BGP router identifier ${bg?.routerId??'0.0.0.0'}, local AS number ${bg?.asn??0} vrf-id 0`,'','Neighbor        V         AS   MsgRcvd   MsgSent   TblVer  InQ OutQ  Up/Down State/PfxRcd   PfxSnt',...rows.map(r=>`${r.peer.padEnd(15)} 4 ${String(r.remoteAs).padStart(10)}       120       118        0    0    0 00:${String(Math.floor(r.upDownS/60)%60).padStart(2,'0')}:${String(r.upDownS%60).padStart(2,'0')} ${(r.state==='Established'?String(r.pfxRcd):r.state).padStart(12)} ${String(r.pfxSent).padStart(8)}`)].join('\n'));}
  if(/^(ip a|ip addr|ip addr show)$/.test(line))return out([`1: lo: <LOOPBACK,UP,LOWER_UP> mtu 65536`,...Object.values(n.loopbacks??{}).filter(l=>l.ip).map(l=>`    inet ${l.ip}/${mask2len(l.mask)} scope global lo`),...orderedPorts(d).map((p,i)=>{const st=portStat(b,d,p);const c=n.ifaces?.[p] as (IfExt&{ip?:string;mask?:string})|undefined;return `${i+2}: ${cliName(d,p)}: <BROADCAST,MULTICAST${st.state==='up'?',UP,LOWER_UP':''}> mtu ${c?.mtu??9216} state ${st.state==='up'?'UP':'DOWN'}${c?.ip?`\n    inet ${c.ip}/${mask2len(c.mask!)} scope global ${cliName(d,p)}`:''}`;})].join('\n'));
  if(/^ip route( show)?$/.test(line)){const rs=rt?rt.routes(b,d.id):[];return out(rs.filter(r=>r.code!=='L').map(r=>r.code==='C'?`${r.prefix}/${mask2len(r.mask)} dev ${r.iface?cliName(d,resolveIf(d,r.iface)??r.iface):''} proto kernel scope link`:`${r.prefix==='0.0.0.0'?'default':`${r.prefix}/${mask2len(r.mask)}`} ${r.code==='B'?'proto bgp metric 20':'proto static'} via ${r.nextHop}`).join('\n'));}
- if((m=line.match(/^ping(?: -c ?(\d+))? (\S+)$/))){if(!rt)return out('ping: network engine not loaded');const c=+(m[1]??4);const r=rt.ping(b,d.id,m[2],{count:c});return out(r.output.join('\n'),b,{},{events:r.events});}
+ if((m=line.match(/^ping(?: -c ?(\d+))? (\S+)$/))){if(!rt)return out('ping: network engine not loaded');if(!/^[\d.:a-f]+$/i.test(m[2])&&!rt.resolve(b,m[2]))return out(`ping: ${m[2]}: Temporary failure in name resolution`);const c=+(m[1]??4);const r=rt.ping(b,d.id,m[2],{count:c});return out(r.output.join('\n'),b,{},{events:r.events});}
  if((m=line.match(/^traceroute (\S+)$/))){if(!rt)return out('traceroute: network engine not loaded');const r=rt.traceroute(b,d.id,m[1]);return out([`traceroute to ${m[1]} (${m[1]}), 30 hops max, 60 byte packets`,...hopsFrom(r.output,r.events,r).map((h,i)=>` ${i+1}  ${h?`${h} (${h})  0.${300+i*80} ms`:'* * *'}`)].join('\n'),b,{},{events:r.events});}
  if(/^(net show|net add)/.test(line))return out('NCLU (net) was removed in Cumulus Linux 5.x — use NVUE: nv show / nv set / nv config apply');
  if(line==='hostname')return out(hostLabel(d).toLowerCase());

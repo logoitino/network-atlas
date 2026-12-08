@@ -37,8 +37,9 @@ with sync_playwright() as p:
  page.mouse.move(wb['x']+wb['width']/2,wb['y']+wb['height']*.6);page.mouse.down();page.mouse.move(25,wb['y']+wb['height']*.6,steps=8);page.mouse.up()
  x0=L.dev('Ops Workstation')['x'];assert x0<60,f'expected unrestricted movement, got {x0}'
  vb0=page.locator('svg.builder-diagram').get_attribute('viewBox')
- page.mouse.move(700,680);page.mouse.down();page.mouse.move(520,560,steps=6);page.mouse.up();page.wait_for_timeout(200)
- assert page.locator('svg.builder-diagram').get_attribute('viewBox')!=vb0,'dragging empty grid pans the map'
+ # v42: Select draws a selection box on empty grid; Space held (or the Hand tool) pans
+ page.keyboard.down('Space');page.wait_for_timeout(80);page.mouse.move(700,680);page.mouse.down();page.mouse.move(520,560,steps=6);page.mouse.up();page.keyboard.up('Space');page.wait_for_timeout(500)
+ assert page.locator('svg.builder-diagram').get_attribute('viewBox')!=vb0,'Space + drag on empty grid pans the map'
  click('Fit map')
  # 4. 3D bench via the View menu: rig orbit (floor clamp), zoom to cursor, keys, F, view cube
  L.menu('View','3D bench');page.locator('.network-webgl canvas').wait_for();page.wait_for_timeout(1200)

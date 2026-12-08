@@ -91,6 +91,7 @@ function Body({v,board,device,compact}:{v:PortView;board:Board;device:Device;com
    {ph.breakout&&<Row k="Breakout" v={ph.breakout}/>}{ph.negotiated.detail&&<Row k="Negotiation" v={ph.negotiated.detail} warn/>}
    {ph.cable&&<Row k="Cable" v={`${ph.cable.type}${ph.cable.lengthM?` · ${ph.cable.lengthM} m`:''}`}/>}
   </dl></section>
+  {(v as {ha?:{role:string}}).ha&&<section className="pc-sec" data-k="ha"><h5>High availability</h5><dl><Row k="Role" v={(v as {ha?:{role:string}}).ha!.role}/></dl></section>}
   {sw&&!(v.ipv4?.length||(!sw.mode.includes('trunk')&&sw.accessVlan===undefined))&&<section className="pc-sec" data-k="sw"><h5>Switching</h5><dl>
    <Row k="Mode" v={sw.mode}/>{sw.accessVlan!==undefined&&<Row k="Access VLAN" v={sw.accessVlan}/>}{sw.voiceVlan!==undefined&&<Row k="Voice VLAN" v={sw.voiceVlan}/>}
    {sw.native!==undefined&&<Row k="Native VLAN" v={sw.native}/>}{sw.allowed&&<Row k="Allowed" v={sw.allowed}/>}{sw.channel&&<Row k="Channel" v={`Po${sw.channel.id} · ${sw.channel.protocol} · ${sw.channel.state}`}/>}
@@ -105,7 +106,10 @@ function Body({v,board,device,compact}:{v:PortView;board:Board;device:Device;com
    <Row k="Switch budget" v={<span className="pc-bud"><span className="util"><span style={{width:`${Math.min(100,poe.switchBudget.usedW/Math.max(1,poe.switchBudget.totalW)*100)}%`}}/></span>{poe.switchBudget.usedW} / {poe.switchBudget.totalW} W</span>}/>
   </dl></section>}
   {x&&<section className="pc-sec" data-k="optics"><h5>Transceiver</h5>{x.present?<><dl>
-   <Row k="Type" v={x.type}/><Row k="Vendor · PN" v={<span className="mono">{x.vendor} · {x.pn}</span>}/>{!compact&&<Row k="Serial · rev" v={<span className="mono">{x.sn} · {x.rev}</span>}/>}
+   <Row k="Type" v={x.type}/><Row k="Vendor · PN" v={<span className="mono">{x.vendor} · {x.pn}</span>}/>
+   {x.formFactor&&<Row k="Module" v={`${x.formFactor} · ${x.connector}${x.powerW!==undefined?` · ${x.powerW} W`:''}${x.fec&&x.fec!=='none'?` · FEC ${x.fec}`:''}`}/>}
+   {x.breakout&&!compact&&<Row k="Breakout" v={x.breakout}/>}
+   {x.coding&&x.coding.level!=='ok'&&<Row k="Vendor coding" v={<span>{x.coding.reason}{x.coding.override&&!compact?<><br/><span className="mono">{x.coding.override.split('\n')[0]}</span></>:null}</span>} warn/>}{!compact&&<Row k="Serial · rev" v={<span className="mono">{x.sn} · {x.rev}</span>}/>}
    <Row k="Wavelength · reach" v={`${x.wavelengthNm?`${x.wavelengthNm} nm`:'copper'}${x.reachM?` · ${x.reachM>=1000?`${x.reachM/1000} km`:`${x.reachM} m`}`:''}`}/>
   </dl>{dom?.supported&&<div className="pc-doms">
    {dom.rxPower&&<DomBar r={dom.rxPower} label="Rx"/>}{dom.txPower&&<DomBar r={dom.txPower} label="Tx"/>}
@@ -143,13 +147,15 @@ function TipBody({v,board,device}:{v:PortView;board:Board;device:Device}){
   <dl className="pc-tipgrid">
    <Row k="Link" v={up?`${humanSpeed(ph.negotiated.speed)} ${ph.negotiated.duplex}-duplex (${auto?'auto':'forced'})`:`${statusChip(v).text} · ${ph.configured.speed}/${ph.configured.duplex}`}/>
    {v.combo&&<Row k="Combo" v={`shared media: RJ-45 or SFP (active: ${v.phy.cable?(/fiber|om|os2|lc/i.test(v.phy.cable.type)?'SFP':'RJ-45'):'auto'})`}/>}
+   {(v as {ha?:{role:string}}).ha&&<Row k="HA" v={(v as {ha?:{role:string}}).ha!.role}/>}
    {sw&&!routed&&<Row k={sw.mode.includes('trunk')?'Trunk':'Access'} v={sw.mode.includes('trunk')?`native ${sw.native??1} · allowed ${sw.allowed??'all'}`:`VLAN ${sw.accessVlan}${sw.voiceVlan?` · voice ${sw.voiceVlan}`:''}`}/>}
    {stp&&!routed&&<Row k="STP" v={`${stp.role} · ${stp.state}${v.stp?.portfast?' · portfast':''}`} warn={stp.state==='blocking'}/>}
    {v.ipv4?.length?<Row k="IPv4" v={v.ipv4.map(a=>`${a.ip}/${a.prefix}`).join(', ')}/>:null}
    <Row k={v.maxRateMbps>=25000?'MTU · FEC':'MTU'} v={`${v.hw.mtu}${ph.fec&&v.maxRateMbps>=25000?` · ${ph.fec.mode}`:''}${ph.mdix&&ph.mdix!=='n/a'&&ph.mdix!=='off'?` · MDIX ${ph.mdixOper??ph.mdix}`:''}`}/>
    {ph.cable&&<Row k="Cable" v={`${ph.cable.type||'patch cord'}${ph.cable.lengthM?` · ${ph.cable.lengthM} m`:''}`}/>}
    {poe&&<Row k="PoE" v={`${poe.oper}${poe.cls!==undefined?` · class ${poe.cls}`:''} · ${poe.consumedW}/${poe.allocatedW} W · ${poe.standard}`} warn={poe.oper==='faulty'}/>}
-   {x&&<Row k="Optic" v={x.present?<span className="mono">{x.pn}{x.wavelengthNm?` · ${x.wavelengthNm} nm`:''}</span>:'empty cage'}/>}
+   {x&&<Row k="Optic" v={x.present?<span className="mono" title={x.line}>{x.line??`${x.pn}${x.wavelengthNm?` · ${x.wavelengthNm} nm`:''}`}</span>:'empty cage'}/>}
+   {x?.coding&&x.coding.level!=='ok'&&<Row k="Coding" v={x.coding.level==='errdisable'?'not supported — err-disabled':'third-party (warning)'} warn/>}
    {nb&&<Row k={nb.protocol} v={<><b>{nb.systemName}</b> <span className="mono">{nb.portId}</span></>}/>}
    {!nb&&<Row k="Neighbor" v={up?'none heard':'—'}/>}
   </dl>

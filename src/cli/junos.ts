@@ -1,5 +1,7 @@
 /* Juniper Junos CLI: operational `>` and configuration `#` with a candidate configuration of
    `set` statements. The candidate is applied to Device.net only on `commit`. */
+import {portMedium as __pm} from '../board.ts';
+import {physicalPortForSlot} from '../physicalPorts.ts';
 import {portShow} from './portshow.ts';
 import type {Ip6If} from '../net/types.ts';
 import {junosFw} from './fwvendors.ts';
@@ -28,6 +30,7 @@ export function junosSet(d:Device):string[]{
  if(n.enableSecret)L.push(`set system root-authentication encrypted-password "$6$${n.enableSecret.length}"`);
  const aes=new Map<number,{mode:string;ports:string[]}>();for(const p of ports(d)){const cg=n.ifaces?.[p]?.channelGroup;if(cg){const e=aes.get(cg.id)??{mode:cg.mode,ports:[]};e.ports.push(p);aes.set(cg.id,e);}}
  if(aes.size)L.push(`set chassis aggregated-devices ethernet device-count ${Math.max(...aes.keys())+1}`);
+ for(const [p,bo] of Object.entries((n as NetExt&{breakout?:Record<string,{legs:number;speed:string}>}).breakout??{})){const k=ifn(d,p).match(/^\w+-(\d+)\/(\d+)\/(\d+)/);if(k)L.push(`set chassis fpc ${k[1]} pic ${k[2]} port ${k[3]} channel-speed ${bo.speed}`);}
  for(const p of ports(d)){const c=n.ifaces?.[p]??{},I=ifn(d,p);
   if(c.channelGroup){L.push(`set interfaces ${I} ${/^ge-/.test(I)?'ether':'ether'}-options 802.3ad ae${c.channelGroup.id}`);continue;}
   if(c.description)L.push(`set interfaces ${I} description "${c.description}"`);
@@ -96,7 +99,7 @@ function v6Target(n:NetExt,d:Device,ifn:string,unit:string):{ipv6?:Ip6If}|undefi
  if(ifn==='lo0'){x.loopbacks??={};return x.loopbacks[unit]??={ip:'',mask:''};}if(ifn==='irb'){n.svis??={};return (n.svis[unit]??={}) as {ipv6?:Ip6If};}
  const p=resolveIf(d,ifn);if(!p)return undefined;n.ifaces??={};const c=(n.ifaces[p]??={}) as NonNullable<NetExt['ifaces']>[string]&{ipv6?:Ip6If};if(unit==='0'){if(d.kind==='switch')c.routed=true;return c;}c.sub??={};return (c.sub[unit]??={vlan:Number(unit),ip:'',mask:''}) as {ipv6?:Ip6If};}
 function parseSet(d:Device,lines:string[]):{ok:true;v:Applied}|{ok:false;err:string}{
- const n=cloneNet(d);n.ifaces={};n.svis={};n.vlans={};n.routes=[];n.loopbacks={};const keepOspf=n.ospf;delete n.ospf;delete n.nameServers;n.users=[] as NonNullable<NetExt["users"]>;if(n.services){delete n.services.ssh;delete n.services.telnet;delete n.services.ntp;delete n.services.snmp;delete n.services.syslog;delete n.services.http;}
+ const n=cloneNet(d);n.ifaces={};n.svis={};n.vlans={};n.routes=[];n.loopbacks={};delete (n as NetExt&{breakout?:unknown}).breakout;const keepOspf=n.ospf;delete n.ospf;delete n.nameServers;n.users=[] as NonNullable<NetExt["users"]>;if(n.services){delete n.services.ssh;delete n.services.telnet;delete n.services.ntp;delete n.services.snmp;delete n.services.syslog;delete n.services.http;}
  const v6ifs:{key:string;v:NonNullable<Ip6If>}[]=[];const ospf3:Record<string,{area:number;passive:boolean}>={};const raIfs=new Set<string>();delete (n as {ipv6Routes?:unknown}).ipv6Routes;delete (n as {ospfv3?:unknown}).ospfv3;delete (n as {ipv6Routing?:unknown}).ipv6Routing;
  let name=d.name;const disabled:string[]=[],pp:Record<string,PortProfile>={},members:Record<string,string[]>={},modes:Record<string,'access'|'trunk'>={};
  const aeRate:Record<string,string>={},aeMin:Record<string,number>={};const hashL:Record<string,boolean>={};let mgmtInst=false;const mgmtX:{ip?:string;mask?:string;gateway?:string}={};const vlanStorm:Record<string,number>={},vlanStormName:Record<string,string>={};const aeMode:Record<string,'active'|'passive'>={},aeOf:Record<string,string>={};let asn:number|undefined;const groups:Record<string,{type?:string;peerAs?:number;nbrs:Record<string,number|undefined>;exports:string[]}>={};const policies:Record<string,{prefix:string;mask:string}[]>={};let bgpRid:string|undefined;delete n.bgp;
@@ -118,6 +121,11 @@ function parseSet(d:Device,lines:string[]):{ok:true;v:Applied}|{ok:false;err:str
   else if((m=l.match(/^set interfaces (ae\d+) aggregated-ether-options lacp (active|passive)/)))aeMode[m[1]]=m[2] as 'active'|'passive';
   else if((m=l.match(/^set interfaces (ae\d+) unit 0 family ethernet-switching interface-mode (access|trunk)/)))modes[m[1]]=m[2] as 'access'|'trunk';
   else if((m=l.match(/^set interfaces (ae\d+) unit 0 family ethernet-switching vlan members (\S+)/)))(members[m[1]]??=[]).push(m[2]);
+  /* v42 breakout: `set chassis fpc F pic P port N channel-speed 10g|25g|50g|100g` → net.breakout[head] (same shape as EOS / NX-OS) */
+  else if((m=l.match(/^set chassis fpc (\d+) pic (\d+) port (\d+) channel-speed (10g|25g|50g|100g)$/))){const head=resolveIf(d,`et-${m[1]}/${m[2]}/${m[3]}`)??resolveIf(d,`xe-${m[1]}/${m[2]}/${m[3]}`);
+   if(!head||__pm(d,head)!=='fiber')return {ok:false,err:`[edit chassis fpc ${m[1]} pic ${m[2]} port ${m[3]}]\n  'channel-speed'\n    error: port ${m[3]} does not support channelization\nerror: configuration check-out failed`};
+   const rate=/QSFP28|100/.test(String(physicalPortForSlot(d,head)?.connector??''))?100:/QSFP-DD|400/.test(String(physicalPortForSlot(d,head)?.connector??''))?400:40;const leg=Number(m[4].replace('g',''));if(leg>=rate||rate%leg)return {ok:false,err:`[edit chassis fpc ${m[1]} pic ${m[2]} port ${m[3]}]\n  'channel-speed ${m[4]}'\n    error: invalid channel speed for a ${rate}G port\nerror: configuration check-out failed`};
+   const bx=n as NetExt&{breakout?:Record<string,{legs:number;speed:string}>};bx.breakout??={};bx.breakout[head]={legs:rate/leg,speed:m[4]};}
   else if(/^set interfaces ae\d+ /.test(l)||/^set chassis /.test(l))continue;
   else if((m=l.match(/^set interfaces (\S+) (?:ether|gigether)-options 802\.3ad (ae\d+)/))){const p=resolveIf(d,m[1]);if(!p)return {ok:false,err:`[edit interfaces]\n  '${m[1]}'\n    error: device ${m[1]} not found\nerror: configuration check-out failed`};aeOf[p]=m[2];}
   else if((m=l.match(/^set routing-options autonomous-system (\d+)/)))asn=Number(m[1]);

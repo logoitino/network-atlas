@@ -110,7 +110,8 @@ function rackIndex(b:Board,r:Rack){const rows=floorRows(b),ri=rows.findIndex(x=>
 
 /** Physical length of one cable, with basis, per-part breakdown and confidence. Pure; never throws. */
 export function cableLength(b:Board,c:Cable):CableLength{
- const L=cableLengthRaw(b,c);
+ /* a copper WAN hand-off is only its premises cord (the provider's plant is not this cable): never report map distance for Cat6 */
+ const L0=cableLengthRaw(b,c),cu=c.media==='copper'&&(!c.type||c.type.startsWith('cat'));const L=cu&&L0.basis==='wan'?{...L0,meters:L0.premisesM}:L0;
  const confidence:CableLength['confidence']=L.basis==='explicit'||(L.basis==='wan'&&explicitLength(c)!==undefined)?'measured':L.synthetic?'typical':L.basis==='wan'?(L.wan?.geometric?'geometry':'typical'):L.basis==='map'?(L.authoritative?'geometry':'typical'):'geometry';
  return {...L,confidence,estimated:confidence!=='measured'};
 }

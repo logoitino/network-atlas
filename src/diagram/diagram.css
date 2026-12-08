@@ -45,3 +45,11 @@
 /* v40: port card over the diagram */
 .dg-tip-layer{position:absolute;inset:0;pointer-events:none;z-index:5}
 .diagram-svg [data-pill]:focus{outline:none}.diagram-svg [data-pill]:focus-visible rect{stroke:#2563eb;stroke-width:2.6}
+/* v42 box select on the diagram */
+.dg-marquee{position:absolute;z-index:4;pointer-events:none;border:1px solid #1677ff;background:rgba(22,119,255,.08)}
+.dg-marquee.mq-crossing{border:1.5px dashed #16a34a;background:rgba(22,163,74,.08)}
+.dg-marquee.mq-sub{border-color:#dc2626;background:rgba(220,38,38,.06)}
+main.builder[data-tool=pan] .dg-host,main.builder[data-tool=pan] .dg-host *{cursor:grab!important}
+main.builder[data-tool=pan] .dg-host:active,main.builder[data-tool=pan] .dg-host:active *{cursor:grabbing!important}
+main.builder[data-tool=select] .dg-host{cursor:default}
+.map-stage.diagram-on > .sel-bar{z-index:9}

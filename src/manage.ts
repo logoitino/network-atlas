@@ -124,6 +124,11 @@ export function runLiveCli(b:Board,deviceId:string,session:CliSession,raw:string
   return {...r,session:{...session,remote:[...session.remote!.slice(0,-1),{...hop,name:hostLabel(nd),dev:nd,session:r.session}]}};
  }
  if(f==='opengear')return runOpengear(b,d,session,raw,rt,runLiveCli,consoleStartCli);
+ /* `?` context help on the regex-grammar consoles (AOS-CX, FortiOS, PAN-OS), from the vendor completion trees, in each vendor's layout */
+ if((f==='aruba'||f==='fortios'||f==='panos')&&/\?$/.test(raw.trimEnd())&&!(session as {confirm?:string}).confirm){const line=raw.trimEnd().slice(0,-1);const r=complete(completeFlavorOf(d),session.mode,line,d);
+  const words=[...new Set(r.candidates)].sort();const out=!words.length?(f==='fortios'?'command parse error before \''+(line.trim().split(/\s+/).pop()??'')+'\'':f==='panos'?'Invalid syntax.':'% Unrecognized command')
+   :f==='panos'?words.map(w=>`> ${w}`).join('\n'):f==='fortios'?words.join('\n'):words.map(w=>`  ${w}`).join('\n')+(/\s$/.test(line)||!line?'\n  <cr>':'');
+  return {board:b,session,output:out};}
  const inExec=f==='junos'||f==='fboss'||f==='nvue'||f==='fortios'||session.mode==='user'||session.mode==='exec';
  const rc=inExec?remoteCmd(raw):undefined;
  if(rc&&f==='ios'&&rc.proto==='ssh'&&!/-l\s/.test(raw)&&!rc.user)return {board:b,session,output:'% No user specified nor available for SSH client'};

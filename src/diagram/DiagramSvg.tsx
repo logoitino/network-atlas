@@ -121,7 +121,7 @@ export function geometry(m:RModel,pos:Map<string,Pt>,layers:DiagramLayers,vlan?:
  return {pos,lines,pills,mids,bounds:{x:x0,y:y0,w:x1-x0,h:y1-y0},detail};
 }
 
-export function DiagramSvg({fail,m,g,layers,vlan,selected,lit,packet,viewBox,width,height,title}:{fail?:string[];m:RModel;g:DiagramGeometry;layers:DiagramLayers;vlan?:number;selected?:string;
+export function DiagramSvg({multi,fail,m,g,layers,vlan,selected,lit,packet,viewBox,width,height,title}:{multi?:string[];fail?:string[];m:RModel;g:DiagramGeometry;layers:DiagramLayers;vlan?:number;selected?:string;
  /** cables on the traced path (drawn bold) */lit?:string[];/** simulation: the cable a packet is crossing now, and which end it left from */packet?:{cable:string;from:string;n:number};
  viewBox?:string;width?:number|string;height?:number|string;title?:string}){
  const {pos,lines,pills,bounds}=g,dev=new Map(m.devices.map(d=>[d.id,d])),cx=(()=>{const xs=[...pos.values()].map(p=>p.x);return xs.length?(Math.min(...xs)+Math.max(...xs))/2:0;})();
@@ -154,7 +154,7 @@ export function DiagramSvg({fail,m,g,layers,vlan,selected,lit,packet,viewBox,wid
    <rect x={p.x-p.w/2} y={p.y-p.h/2} width={p.w} height={p.h} rx={p.h/2} fill="#e9f6fa" stroke={p.color??'#2b6f8a'} strokeWidth={p.color?1.6:1.1}/>
    <text x={p.x} y={p.y+3.6} fontFamily={FONT} fontSize={11.5} fill={INK} textAnchor="middle">{p.text}</text></g>)}</g>}
   {/* devices */}
-  <g>{m.devices.map(d=>{const p=pos.get(d.id);if(!p)return null;const bx=SYMBOL_BOX[d.icon]??{w:22,h:22},right=p.x>=cx,side=right?1:-1,sel=selected===d.id,on=inVlan(d);
+  <g>{m.devices.map(d=>{const p=pos.get(d.id);if(!p)return null;const bx=SYMBOL_BOX[d.icon]??{w:22,h:22},right=p.x>=cx,side=right?1:-1,sel=selected===d.id||Boolean(multi?.includes(d.id)),on=inVlan(d);
    const lines2:ReactNode[]=[];let ly=p.y+bx.h+14;
    lines2.push(<Fragment key="n"><path d={`M${p.x-tw(d.name,12)/2-12} ${ly-8} l6 4 l-6 4z`} fill={INK}/>{label(p.x+3,ly,d.name,{size:13.5,weight:700})}</Fragment>);
    subLines(d,layers,id=>dev.get(id)?.name??id,g.detail).forEach((sl,i)=>{ly+=i===0?15:13.5;lines2.push(<Fragment key={'h'+i}>{label(p.x,ly,sl.t,{size:10.5,fill:sl.fill,weight:sl.w})}</Fragment>);});

@@ -11,6 +11,7 @@ import type {LearnerLevel} from './levels.ts';
 import {createNetRuntime,routesFor,ospfNeighborsFor} from '../net/engine.ts';
 import {diagnose as doctor} from '../net/doctor.ts';
 import {commandsFor} from '../cli/intents.ts';
+import {vendorize} from './vendorText.ts';
 
 // ------------------------------------------------------------------------------------------------ contract (engine)
 export type {Goal,Fault,Diagnosis,FixIntent,Layer} from '../net/diagnose.ts';
@@ -81,19 +82,32 @@ export function renderFix(b:Board,f:Fault|Fault['fix']):RenderedFix|undefined{
 /** One intent on one device in its own syntax (CLI lines, GUI steps, or why it is unsupported). */
 export function renderIntent(d:Device,intent:string,params:Record<string,unknown>={}){const r=commandsFor(d,intent,params as never);return r.kind==='cli'?{kind:'cli' as const,lines:r.lines,verify:r.verify,...(r.note?{note:r.note}:{})}:r.kind==='gui'?{kind:'gui' as const,lines:r.steps,verify:r.verify}:{kind:'unsupported' as const,lines:[] as string[],verify:[] as string[],note:r.reason};}
 /** Level-aware text for a fault (intermediate reads the expert text). */
-export const faultWhy=(f:Fault,level:LearnerLevel)=>level==='beginner'?f.why.beginner:f.why.expert;
+export function faultWhy(f:Fault,level:LearnerLevel,board?:Board):string{
+ const t=level==='beginner'?f.why.beginner:f.why.expert;if(!board)return t;
+ // commands quoted in the text are shown in the syntax of the device the fault is on
+ const id=f.hop?.device??f.targets.map(x=>(x as {deviceId?:string}).deviceId).find(Boolean);const d=id?board.devices.find(x=>x.id===id):undefined;return vendorize(t,d);
+}
 
 // ------------------------------------------------------------------------------------------------ "Why it failed" (guide step)
-export type StepFailure={headline:string;goal?:Goal;goalLabel?:string;fault?:Fault;why?:string;fix?:RenderedFix;more:number;diagnosis?:Diagnosis};
+export type StepFailure={headline:string;goal?:Goal;goalLabel?:string;fault?:Fault;why?:string;fix?:RenderedFix;more:number;diagnosis?:Diagnosis;
+ /** 'diagnosis' = the engine found the cause; 'step' = the step's own check explains it (labeling, physical, documentation steps) */source:'diagnosis'|'step';
+ /** what to do, from the step itself, when there is no engine fault */advice?:string[];target?:GuideTarget};
 /** When a step's Check fails: the step's own detail, plus the first fault of the goal the step implies (or of the step's
     device), with the level-aware why and the rendered fix. */
 export function explainStepFailure(b:Board,s:GuideStep,detail:string,level:LearnerLevel='beginner',rt:NetRuntime=createNetRuntime()):StepFailure{
  const goal=goalForStep(b,s);
- if(goal){const d=diagnoseGoal(b,rt,goal);const f=d.faults[0];return {headline:detail,goal,goalLabel:d.label,diagnosis:d,...(f?{fault:f,why:faultWhy(f,level),fix:renderFix(b,f)}:{}),more:Math.max(0,d.faults.length-1)};}
  const dev=s.do.cli?.device??(typeof s.target==='object'&&s.target&&'deviceId' in s.target?s.target.deviceId:undefined);
- const faults=dev?deviceFaults(b,dev,rt):[];const f=faults[0];
- return {headline:detail,...(f?{fault:f,why:faultWhy(f,level),fix:renderFix(b,f)}:{}),more:Math.max(0,faults.length-1)};
+ const target=typeof s.target==='function'?s.target(b):s.target;
+ // the step's own words: what its check reported, why the step matters, and what to do (never empty)
+ const own=():StepFailure=>{const advice=[...(s.hints?.[1]?[s.hints[1]]:[]),...(s.do.ui??[]),...(s.do.physical??[]),...(s.do.cli?[`On ${b.devices.find(x=>x.id===s.do.cli!.device)?.name??s.do.cli.device}: ${s.do.cli.lines.filter(l=>!/^(enable|configure( terminal)?|end|exit)$/.test(l.trim())).slice(0,3).join('; ')}`]:[])].filter(Boolean).slice(0,4);
+  return {headline:detail||'This step is not done yet.',why:s.why?`${detail?`${detail} `:''}${s.why}`.trim():detail||'This step is not done yet.',source:'step',more:0,...(advice.length?{advice}:{}),...(target?{target}:{})};};
+ if(goal){const d=diagnoseGoal(b,rt,goal);const f=d.faults[0];
+  if(f)return {headline:detail,goal,goalLabel:d.label,diagnosis:d,fault:f,why:faultWhy(f,level,b),fix:renderFix(b,f),source:'diagnosis',more:Math.max(0,d.faults.length-1)};
+  return {...own(),goal,goalLabel:d.label,diagnosis:d};}
+ const faults=dev&&!/^(rack|power|cable|label|inspect|certify|survey|receiving|handover|real-gear)$/.test(s.phase)?deviceFaults(b,dev,rt):[];const f=faults[0];
+ return f?{headline:detail,fault:f,why:faultWhy(f,level,b),fix:renderFix(b,f),source:'diagnosis',more:Math.max(0,faults.length-1)}:own();
 }
+
 
 // ------------------------------------------------------------------------------------------------ "Check my setup" walkthrough
 export type FixWalk={/** inferred goals the learner unticked (kept out when goals are re-inferred) */skip?:string[];goals:{goal:Goal;label:string;mine?:boolean;/** an inferred goal the learner said must work ("No, it should work") */promoted?:boolean}[];results:(Diagnosis&{blockedOnPurpose?:boolean})[];/** the goal and fault being worked on */current?:{goalIdx:number;fault:Fault};fixed:string[];done:boolean;rounds:number};

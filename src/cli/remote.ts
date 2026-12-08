@@ -15,6 +15,8 @@ export function deviceByIp(b:Board,ip:string):Device|undefined{
   if(Object.values(n.svis??{}).some(s=>s.ip===ip)||Object.values(n.loopbacks??{}).some(s=>s.ip===ip))return true;
   return Object.values(n.ifaces??{}).some(i=>i.ip===ip||Object.values(i.sub??{}).some(s=>s.ip===ip));});
 }
+/** A device's first configured IPv4 address ('0.0.0.0' when it has none) — the target for a quick ping. */
+export const deviceIp=(d:Device)=>ipOf(d);
 const ipOf=(d:Device)=>{const n=d.net;if(!n)return '0.0.0.0';return n.host?.ip??n.lease?.ip??Object.values(n.svis??{}).find(s=>s.ip)?.ip??Object.values(n.ifaces??{}).find(i=>i.ip)?.ip??Object.values(n.loopbacks??{}).find(l=>l.ip)?.ip??'0.0.0.0';};
 const vtyOf=(d:Device)=>{const n=extOf(d);return n.vty??{transport:['ssh','telnet'] as ('ssh'|'telnet')[],login:(n.lines?.vty?.login===false?'none':'line') as 'local'|'line'|'none'};};
 const userOk=(d:Device,user:string|undefined,pw:string)=>{const u=(extOf(d).users??[]).find(x=>x.name===user);return u&&secretOk(u as never,pw)?u:undefined;};

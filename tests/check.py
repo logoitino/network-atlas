@@ -70,6 +70,29 @@ def main():
         # "Do the rest for me" says which real-gear steps are left
         g2 = pg.locator('aside.guide2'); g2.get_by_role('button', name='Guide options').click(); g2.get_by_role('menuitem', name='Do the rest for me').click()
         expect(L.status).to_contain_text('On real gear', timeout=20000)
+        # v41 QA: a failed step the engine can't diagnose (Labeling) still explains why it failed; hosts have a shell entry
+        L.menu('Learn', 'How-to guides…'); pg.get_by_role('button', name=re.compile('^Start Small office')).first.click(); pg.wait_for_timeout(1500)
+        g2 = pg.locator('aside.guide2')
+        if not g2.locator('.g2-step').filter(has_text='Label racks').count(): g2.get_by_role('button', name=re.compile('Labeling')).first.click(); pg.wait_for_timeout(300)
+        g2.locator('.g2-step').filter(has_text='Label racks').first.click(); pg.wait_for_timeout(300)
+        g2.get_by_role('button', name='Check', exact=True).click(); pg.wait_for_timeout(600)
+        why = g2.get_by_role('region', name='Why it failed'); expect(why).to_be_visible(); expect(why).to_contain_text('label')
+        pb = g2.locator('.g2-phases').bounding_box(); cb = g2.locator('.g2-card').bounding_box(); assert cb['y'] >= pb['y'] + pb['height'] - 1, ('step list and card overlap', pb, cb)
+        g2.get_by_role('button', name='Guide options').click(); g2.get_by_role('menuitem', name='Close guide').click(); pg.wait_for_timeout(300)
+        host = next(d for d in L.board()['devices'] if d['kind'] in ('workstation', 'server'))
+        pg.locator(f'[data-device="{host["id"]}"]').first.click(button='right'); pg.wait_for_timeout(300)
+        expect(pg.locator('.context-menu').get_by_role('menuitem', name=re.compile('^Open (terminal|Command Prompt)'))).to_be_visible(); pg.keyboard.press('Escape')
+        # v41 QA: on a 390×844 phone, Check is a bottom sheet above the other chrome; peek shows the first cause; it expands and scrolls
+        ph = b.new_page(viewport={'width': 390, 'height': 844}); LP = Lab(ph); ph.set_default_timeout(8000)
+        ph.set_viewport_size({'width': 1200, 'height': 844}); LP.load('Inter-VLAN routing'); ph.wait_for_timeout(600); ph.evaluate(BREAK); ph.set_viewport_size({'width': 390, 'height': 844}); ph.reload(); ph.wait_for_timeout(1500)
+        ph.get_by_role('button', name=re.compile('Check my setup')).click(); sheet = ph.locator('.check-panel.sheet'); expect(sheet).to_be_visible()
+        expect(sheet).to_have_class(re.compile('peek')); expect(sheet.locator('.ck-peek')).to_contain_text('First cause', timeout=6000)
+        hb = sheet.locator('.ck-head').bounding_box(); top = ph.evaluate(f"document.elementFromPoint({hb['x']+hb['width']/2},{hb['y']+hb['height']/2})?.closest('.check-panel')!==null")
+        assert top, 'nothing covers the sheet header'
+        sheet.locator('.ck-peek').click(); ph.wait_for_timeout(300); expect(sheet).not_to_have_class(re.compile('peek'))
+        assert ph.evaluate("(()=>{const s=document.querySelector('.check-panel.sheet');return s.scrollHeight>=s.clientHeight&&getComputedStyle(s).overflowY==='auto'})()")
+        fb = sheet.locator('.ck-fault.first pre').first.bounding_box(); assert ph.evaluate(f"document.elementFromPoint({fb['x']+20},{fb['y']+8})?.closest('.check-panel')!==null"), 'fix commands not covered'
+        ph.screenshot(path=str(ART / 'atlas-v41-phone-check.png')); ph.close()
         assert not L.errors, L.errors
         b.close()
     print('Check my setup: toolbar/menu/C, success state, failing list + first cause + ring + red hop (2D + Diagram), vendor fix, Type it, Do it for me, Re-check, I expect… (board.goals), guide-panel placement, real-gear status: passed')

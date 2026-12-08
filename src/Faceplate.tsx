@@ -1,6 +1,7 @@
 import {psuSpec} from './psuSpec';
 import {serviceCables,servicePort,servicePorts,cordRetention,type ServiceConn} from './service';
 import {pullTabColour,opticVendor} from './optics';
+import {opticLook,slotModule,type OpticLook} from './opticsCatalog';
 import {frontPortNumber,jackRow} from './panels';
 import {cableConnectors,type ConnectorSpec} from './cableSpec';
 import {CABLE_STYLE,breakoutHead,isBreakout} from './cabling';
@@ -20,7 +21,7 @@ import {panelSpec,U_H,jackLegend,plugTagAnchor,poeStandardOf,type Jack,type Pane
 import {ledState} from './anatomy';
 export {panelSpec,jackFor,faceplatePort,RACK_FACE_W,U_H,type PanelSpec,type Jack} from './panels';
 
-type Plug={kind:'cable'|'optic'|'dac';color:string;bail?:string;lc?:boolean;tag?:string;/** Connector body seen in the cage/jack (cableSpec.cableConnectors). */conn?:ConnectorSpec};
+type Plug={/** v42: the seated module's look (opticsCatalog: shell, pull tab, connector face, fins, WDM bands, PN) */look?:OpticLook;kind:'cable'|'optic'|'dac';color:string;bail?:string;lc?:boolean;tag?:string;/** Connector body seen in the cage/jack (cableSpec.cableConnectors). */conn?:ConnectorSpec};
 const CABLE_COL:Record<string,string>={'cat6-ethernet':'#2f6fd6','cat6a-ethernet':'#5b4fd0','om4-lc-lc':'#12a5b8','os2-lc-lc':'#d9a400','sfp28-dac':'#3d434a','qsfp28-dac':'#3d434a','qsfp56-dac':'#3d434a','qsfpdd-dac':'#3d434a','mpo12-om4':'#12a5b8','mpo12-os2':'#e8c21a','qsfp28-aoc':'#22b8cf',copper:'#2f6fd6',fiber:'#12a5b8'};
 /* Which optics show a bail / pull tab (colour always from optics.pullTabColour via tab()). */
 const hasBail=(o:string)=>Boolean(o)&&o!=='empty'&&!/^(DAC|AEC|AOC|T1G|T10G)/.test(o);
@@ -130,17 +131,19 @@ function JackShape({j,stat,plug,lod,legendInk,spec,locate}:{j:Jack;stat?:PortSta
    <rect x={j.x+1} y={j.y+1} width={j.w-2} height={j.h-2} fill="#05070a"/>
    {plug&&/* what sticks out of the cage: DAC/AOC head with its pull tab, or the optic's LC/MPO boots, with the jacket leaving towards the outer edge */
     <path className="plug-tail" d={top?`M${j.x+j.w*.3} ${j.y} L${j.x+j.w*.36} ${j.y-3.2} L${j.x+j.w*.64} ${j.y-3.2} L${j.x+j.w*.7} ${j.y}z`:`M${j.x+j.w*.3} ${j.y+j.h} L${j.x+j.w*.36} ${j.y+j.h+3.2} L${j.x+j.w*.64} ${j.y+j.h+3.2} L${j.x+j.w*.7} ${j.y+j.h}z`} fill={plug.kind==='optic'?'#0b0e10':plug.color} stroke="#0b0e10" strokeWidth=".25"/>}
-   {plug?.kind==='dac'&&<g><rect x={j.x+.8} y={j.y+.8} width={j.w-1.6} height={j.h-1.6} fill="#d5dbe0" stroke="#89939a" strokeWidth=".3"/><rect x={j.x+j.w*.2} y={j.y+j.h*.25} width={j.w*.6} height={j.h*.5} rx=".8" fill="#2a2f34"/><rect x={j.x+j.w*.35} y={top?j.y-1.6:j.y+j.h+.2} width={j.w*.3} height="1.4" fill="#e04b4b"/></g>}
+   {plug?.kind==='dac'&&<g><rect x={j.x+.8} y={j.y+.8} width={j.w-1.6} height={j.h-1.6} fill="#d5dbe0" stroke="#89939a" strokeWidth=".3"/><rect x={j.x+j.w*.2} y={j.y+j.h*.25} width={j.w*.6} height={j.h*.5} rx=".8" fill="#2a2f34"/><rect x={j.x+j.w*.35} y={top?j.y-1.6:j.y+j.h+.2} width={j.w*.3} height="1.4" fill={plug.look?.dac||plug.tag==='AOC'?(plug.tag==='AOC'?'#f97316':plug.look?.tab??'#e04b4b'):'#e04b4b'}/></g>}
    {(plug?.kind==='optic'||plug?.kind==='cable')&&plug.bail&&<g>
     <rect x={j.x+.9} y={j.y+.9} width={j.w-1.8} height={j.h-1.8} fill="#3a4147"/>
     {plug.kind==='cable'&&plug.conn&&/^mpo/.test(plug.conn.kind)?<g>
      <rect x={j.x+j.w*.16} y={j.y+j.h*.3} width={j.w*.68} height={j.h*.4} rx=".4" fill={plug.conn.body} stroke="#0c2a30" strokeWidth=".25"/>
      <rect x={j.x+j.w*.44} y={top?j.y+j.h*.24:j.y+j.h*.66} width={j.w*.12} height={j.h*.08} fill={plug.conn.body}/>
      {lod>=2&&Array.from({length:12},(_,k)=><rect key={k} x={j.x+j.w*.2+k*j.w*.6/12} y={j.y+j.h*.47} width={j.w*.025} height={j.h*.06} fill="#e8f3f4"/>)}</g>
+    :plug.kind==='optic'&&plug.look?<OpticFace j={j} look={plug.look} lod={lod}/>
     :<><rect x={j.x+j.w*.18} y={j.y+j.h*.28} width={j.w*.27} height={j.h*.44} rx=".4" fill={plug.kind==='cable'?(plug.conn&&plug.conn.kind!=='lc-uniboot'?plug.conn.body:plug.color):'#0b0e10'}/>
     <rect x={j.x+j.w*.55} y={j.y+j.h*.28} width={j.w*.27} height={j.h*.44} rx=".4" fill={plug.kind==='cable'?(plug.conn&&plug.conn.kind!=='lc-uniboot'?plug.conn.body:plug.color):'#0b0e10'}/>
     {plug.kind==='cable'&&plug.conn?.kind==='lc-duplex'&&<rect x={j.x+j.w*.18} y={j.y+j.h*.46} width={j.w*.64} height={j.h*.08} fill="#d9dee2"/>}</>}
-    {lod>=1&&plug.kind==='optic'&&<><circle cx={j.x+j.w*.315} cy={j.y+j.h/2} r=".55" fill="#d9dee2"/><circle cx={j.x+j.w*.685} cy={j.y+j.h/2} r=".55" fill="#d9dee2"/></>}
+    {lod>=1&&plug.kind==='optic'&&!plug.look&&<><circle cx={j.x+j.w*.315} cy={j.y+j.h/2} r=".55" fill="#d9dee2"/><circle cx={j.x+j.w*.685} cy={j.y+j.h/2} r=".55" fill="#d9dee2"/></>}
+    {plug.look&&<OpticDecor j={j} look={plug.look} lod={lod} top={top}/>}
     <path d={top?`M${j.x+.6} ${j.y+.8} h${j.w-1.2}`:`M${j.x+.6} ${j.y+j.h-.8} h${j.w-1.2}`} stroke={plug.bail} strokeWidth="1.2"/>
    </g>}
    <rect x={j.x+j.w/2-.9} y={ledY} width="1.8" height="1.1" rx=".3" fill={link} className={blinkCls} style={blinkSt}/>
@@ -172,16 +175,47 @@ function JackShape({j,stat,plug,lod,legendInk,spec,locate}:{j:Jack;stat?:PortSta
  return <g><rect x={j.x} y={j.y} width={j.w} height={j.h} rx="1" fill="#1b2024" stroke="#6b737a" strokeWidth=".5"/>{lod>=2&&Array.from({length:3},(_,k)=><circle key={k} cx={j.x+2.5+k*(j.w-5)/2} cy={j.y+j.h/2} r=".45" fill="#8a9298"/>)}</g>;
 }
 
+/** v42: the face of a seated module with no cable: the receptacle(s) its connector needs — duplex LC, MPO-12/16 (one or two
+    for twin-port OSFP), 2 × duplex LC, CS / SN, SC, RJ-45 for copper SFPs — and its printed part number at close zoom. */
+function OpticFace({j,look,lod}:{j:Jack;look:OpticLook;lod:number}){
+ const c=look.connector,dark='#0b0e10',ring='#6b747b',ferr='#d9dee2',x=j.x,y=j.y,w=j.w,h=j.h;
+ const lcPair=(cx:number,cw:number)=><g key={cx}><rect x={cx} y={y+h*.3} width={cw*.42} height={h*.4} rx=".3" fill={dark} stroke={ring} strokeWidth=".15"/><rect x={cx+cw*.58} y={y+h*.3} width={cw*.42} height={h*.4} rx=".3" fill={dark} stroke={ring} strokeWidth=".15"/>
+  {lod>=1&&<><circle cx={cx+cw*.21} cy={y+h/2} r={Math.min(.5,cw*.09)} fill={ferr}/><circle cx={cx+cw*.79} cy={y+h/2} r={Math.min(.5,cw*.09)} fill={ferr}/></>}</g>;
+ const mpo=(mx:number,mw:number,apc:boolean,n:number)=><g key={mx}><rect x={mx} y={y+h*.34} width={mw} height={h*.32} rx=".35" fill={dark} stroke={apc?'#16a34a':ring} strokeWidth=".2"/>
+  {lod>=2&&Array.from({length:n},(_,k)=><rect key={k} x={mx+mw*.08+k*mw*.84/n} y={y+h*.47} width={mw*.84/n*.5} height={h*.06} fill={ferr}/>)}<rect x={mx+mw*.42} y={y+h*.28} width={mw*.16} height={h*.06} fill={dark}/></g>;
+ let face:React.ReactNode;
+ if(c==='RJ-45')face=<g><rect x={x+w*.2} y={y+h*.22} width={w*.6} height={h*.56} fill={dark} stroke={ring} strokeWidth=".2"/><rect x={x+w*.38} y={y+h*.7} width={w*.24} height={h*.1} fill={dark}/>{lod>=2&&Array.from({length:8},(_,k)=><rect key={k} x={x+w*.24+k*w*.065} y={y+h*.26} width={w*.03} height={h*.12} fill="#c9a34a"/>)}</g>;
+ else if(c==='2×MPO-12'||c==='2×MPO-12 APC')face=<>{mpo(x+w*.08,w*.38,c.endsWith('APC'),12)}{mpo(x+w*.54,w*.38,c.endsWith('APC'),12)}</>;
+ else if(/^MPO/.test(c))face=mpo(x+w*.14,w*.72,/APC/.test(c),/16/.test(c)?16:/24/.test(c)?12:12);
+ else if(c==='2×LC duplex')face=<>{lcPair(x+w*.08,w*.38)}{lcPair(x+w*.54,w*.38)}</>;
+ else if(c==='CS'||c==='SN')face=<>{lcPair(x+w*.16,w*.3)}{lcPair(x+w*.54,w*.3)}</>;
+ else if(c==='SC'||c==='LC simplex')face=<rect x={x+w*.36} y={y+h*.26} width={w*.28} height={h*.48} rx=".3" fill={c==='SC'?'#16a34a':dark} stroke={ring} strokeWidth=".15"/>;
+ else face=lcPair(x+w*.18,w*.64);
+ return <g className="optic-face">{face}</g>;
+}
+/** Pull-tab colour band, WDM wavelength bands, OSFP heat-sink fins and the printed part number. */
+function OpticDecor({j,look,lod,top}:{j:Jack;look:OpticLook;lod:number;top:boolean}){
+ const edge=top?j.y+j.h-.45:j.y+.45;
+ return <g className="optic-decor">
+  {look.bands.length>0&&lod>=1&&look.bands.map((b,i)=><rect key={i} x={j.x+j.w*.08+i*j.w*.07} y={top?j.y+1.85:j.y+j.h-2.35} width={j.w*.05} height=".5" fill={b}/>)}
+  {look.fins&&lod>=1&&/* OSFP finned top: the heat-sink fin ends run along the module's top edge (opposite its pull tab) */Array.from({length:Math.max(6,Math.round(j.w/1.2))},(_,k)=><rect key={k} x={j.x+1.1+k*(j.w-2.2)/Math.max(6,Math.round(j.w/1.2))} y={top?j.y+j.h-1.9:j.y+1.1} width=".32" height=".8" fill="#a9b2b8"/>)}
+  {lod>=2&&<text x={j.x+j.w/2} y={edge+(top?-.25:.6)} textAnchor="middle" className="fp-optpn" style={{fontSize:`${Math.max(.6,Math.min(1.1,j.w/14))}px`}}>{look.label}</text>}
+ </g>;
+}
 /** Bail / pull-tab colour by the switch vendor's optic convention (optics.PULL_TAB). */
 const tab=(d:Device,o:string)=>pullTabColour(o,opticVendor(panelSpec(d).brand)).hex;
 function plugFor(board:Board,device:Device,slot?:string):Plug|undefined{
  if(!slot)return;
  const c=cableAt(board,{device:device.id,port:slot}),opt=portMedium(device,slot)==='fiber'&&device.kind!=='patch'&&(c||device.optics?.[slot])?portOptic(device,slot):undefined;
+ const jc=String(panelSpec(device).jacks.find(x=>x.slot===slot)?.conn??''),rate=/SFP28/.test(jc)?25:/SFP56/.test(jc)?50:/SFP\+/.test(jc)?10:/^SFP$/.test(jc)?1:undefined;
+ const mod=opt&&opt!=='empty'?slotModule(device,slot,opt,panelSpec(device).brand,rate):undefined,look=mod?opticLook(mod.type,mod,opticVendor(panelSpec(device).brand),opt):undefined;
  if(c){const ct=c.type??'',col=c.jacket??CABLE_COL[c.type??c.media]??(c.type?CABLE_STYLE[c.type]?.color:undefined)??'#64748b';
   const ends=c.type?cableConnectors(c.type):undefined,conn=ends?(isBreakout(c.type)&&breakoutHead(board,c)?.device===device.id&&breakoutHead(board,c)?.port===slot?ends[0]:isBreakout(c.type)?ends[1]:ends[0]):undefined;
-  const r=((p:Plug|undefined)=>p&&conn?{...p,conn}:p);if(/dac|aec/.test(ct)||/DAC|AEC/.test(opt??''))return r({kind:'dac',color:col,tag:/aec/.test(ct)?'AEC':'DAC'});if(opt&&hasBail(opt))return r({kind:'cable',color:col,bail:tab(device,opt),tag:opt.replace(/-\d+$/,'')});return r({kind:'cable',color:col,tag:/cat6a/.test(ct)?'6A':/cat6/.test(ct)?'C6':/mpo/.test(ct)?'MPO':/aoc/.test(ct)?'AOC':undefined});}
- if(opt&&hasBail(opt))return {kind:'optic',color:'#0b0e10',bail:tab(device,opt),tag:opt.replace(/-\d+$/,'')};
- if(opt&&/DAC/.test(opt))return {kind:'dac',color:'#3d434a'};
+  const r=((p:Plug|undefined)=>p?{...p,...(conn?{conn}:{}),...(look?{look}:{})}:p);if(/dac|aec/.test(ct)||/DAC|AEC/.test(opt??''))return r({kind:'dac',color:col,tag:/aec/.test(ct)?'AEC':'DAC'});if(opt&&hasBail(opt))return r({kind:'cable',color:col,bail:tab(device,opt),tag:opt.replace(/-\d+$/,'')});return r({kind:'cable',color:col,tag:/cat6a/.test(ct)?'6A':/cat6/.test(ct)?'C6':/mpo/.test(ct)?'MPO':/aoc/.test(ct)?'AOC':undefined});}
+ if(opt&&hasBail(opt))return {kind:'optic',color:'#0b0e10',bail:look?.tab??tab(device,opt),tag:opt.replace(/-\d+$/,''),...(look?{look}:{})};
+ if(opt&&/DAC|AEC/.test(opt))return {kind:'dac',color:'#3d434a',...(look?{look}:{})};
+ if(opt&&/AOC/.test(opt))return {kind:'dac',color:'#3d434a',tag:'AOC',...(look?{look}:{})};
+ if(opt&&/^T1G|^T10G/.test(opt))return {kind:'optic',color:'#0b0e10',bail:'#111827',...(look?{look}:{})}; // copper SFP: RJ-45 face, black bail
 }
 
 /** Decorative chassis. Interactive port targets are layered on top by the caller. */

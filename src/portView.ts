@@ -27,7 +27,7 @@ export type PortDetail={
  phy:{media:string;connector:string;configured:{speed:string;duplex:string};negotiated:{speed:string;duplex:string;autoneg:'on'|'off'|'failed';detail?:string};
   capabilities?:{local:string[];peer?:string[]};mdix?:'on'|'off'|'auto'|'n/a';mdixOper?:'on'|'off';fec?:{mode:string;configured:string;reason?:string;correctedCw?:number;uncorrectedCw?:number};
   breakout?:string;cable?:{id:string;type:string;lengthM?:number;grade?:string;dirtyEnds?:number;damaged?:boolean;viaPanels?:number}};
- transceiver?:{present:boolean;type:string;vendor:string;pn:string;sn:string;rev?:string;wavelengthNm?:number;reachM?:number;
+ transceiver?:{/** v42: catalogue line "Cisco QDD-400G-DR4-S · 400GBASE-DR4 · 1310 nm · 500 m SMF · MPO-12 APC · 12 W" */line?:string;/** v42: host vendor-coding verdict */coding?:{level:'ok'|'warn'|'errdisable';reason:string;override?:string};formFactor?:string;connector?:string;powerW?:number;fec?:string;breakout?:string;present:boolean;type:string;vendor:string;pn:string;sn:string;rev?:string;wavelengthNm?:number;reachM?:number;
   dom?:{supported:boolean;temperature:Reading;voltage:Reading;lanes:{lane:number;txBiasMa:number;txPowerDbm:number;rxPowerDbm:number}[];txPower?:Reading;rxPower?:Reading;bias?:Reading}};
  switching?:{mode:string;accessVlan?:number;voiceVlan?:number;native?:number;allowed?:string;active?:string;pruned?:string;channel?:{id:number;protocol:string;state:string;partner?:string}};
  stp?:{mode:string;portfast:boolean;bpduguard:boolean;bpdufilter?:boolean;rootguard?:boolean;loopguard?:boolean;perVlan:{vlan:number;instance?:string;role:string;state:string;cost:number;priority:number;portId:string;type?:string}[]};
@@ -45,7 +45,7 @@ import {portDetailForView,registerOpticPid,type PortDetail as EnginePortDetail} 
 
 // ───────────────────────────── hardware-layer additions
 export type PortLed={name:string;pattern:LedPattern;hex:string};
-export type PortView=PortDetail&{
+export type PortView=PortDetail&{/** v41: firewall HA port role (no switching rows) */ha?:{role:string};
  stat:PortStat;
  /** front-panel LEDs of this port (link/activity, PoE), with colour and blink rate from the vendor LED table */leds:PortLed[];
  /** in/out bit-rate history (oldest first) for the sparkline */history:{t:number;inBps:number;outBps:number}[];
@@ -83,6 +83,7 @@ export function opticPid(brand:string,optic:string,rateG:number):string{
  if(rateG===1&&optic==='LR')pn=cisco?'GLC-LH-SMD':arista?'SFP-1G-LX':juniper?'EX-SFP-1GE-LX':'1000BASE-LX SFP';
  void row;row=undefined as never;return pn;
 }
+import {slotModule,vendorCheck,opticLine,OPTIC_TYPES} from './opticsCatalog';
 registerOpticPid(opticPid); /* the engine's port detail (and so the CLI) prints the same module PID as the card */
 const VENDOR_NAME=(brand:string)=>/cisco|meraki/i.test(brand)?'CISCO-FINISAR':/arista/i.test(brand)?'Arista Networks':/juniper/i.test(brand)?'JUNIPER-FINISAR':/nvidia|mellanox/i.test(brand)?'NVIDIA':/hpe|aruba/i.test(brand)?'HPE Aruba':/ubiquiti|unifi/i.test(brand)?'Ubiquiti':'OEM';
 
@@ -109,7 +110,9 @@ function transceiverOf(d:Device,p:string,stat:PortStat):PortDetail['transceiver'
  const rateG=spec?.rate??Math.round(portMaxRate(d,p)/1000);
  const sn=`${/cisco/i.test(brand)?'FNS':/arista/i.test(brand)?'XCS':/juniper/i.test(brand)?'1AC':'OEM'}${(hash(d.id+p)%1e8).toString().padStart(8,'0')}`;
  const reach=spec?.reachByFibre?Math.max(...Object.values(spec.reachByFibre)):undefined;
- const out:NonNullable<PortDetail['transceiver']>={present:true,type:spec?.standard?.split(' (')[0]??String(o),vendor:VENDOR_NAME(brand),pn:opticPid(brand,o,rateG),sn,rev:'A0',wavelengthNm:spec?.wavelength||undefined,reachM:reach};
+ const mod=slotModule(d,p,o,brand,rateG),ct=mod?OPTIC_TYPES[mod.type]:undefined,chk=vendorCheck(brand,mod,Boolean((d as {unsupportedXcvr?:boolean}).unsupportedXcvr));
+ const out:NonNullable<PortDetail['transceiver']>={present:true,type:ct?.standard.replace(/^IEEE 802\.3\w+ /,'')??spec?.standard?.split(' (')[0]??String(o),vendor:mod?(mod.brand==='Generic MSA'?'OEM':mod.brand==='NVIDIA'?'NVIDIA':`${mod.brand}`):VENDOR_NAME(brand),pn:mod?.pn??opticPid(brand,o,rateG),sn,rev:'A0',wavelengthNm:ct?.wavelengthsNm[0]??(spec?.wavelength||undefined),reachM:reach,
+  ...(mod?{line:opticLine(mod),coding:{level:chk.level,reason:chk.reason,...(chk.override?{override:chk.override}:{})}}:{}),...(ct?{formFactor:ct.ff.join(' / '),connector:ct.connector,powerW:ct.powerW,fec:ct.fec,...(ct.breakout?{breakout:ct.breakout}:{})}:{})};
  const dom=stat.dom;
  if(dom){const sr=(spec?.wavelength??dom.wavelength)===850,txMin=spec?.txMin??(sr?-7.3:-8.2),txMax=spec?.txMax??(sr?-1:.5);
   const lanes=(dom.lanes??[{tx:dom.tx,rx:dom.rx,bias:dom.bias}]).map((l,i)=>({lane:i+1,txBiasMa:l.bias,txPowerDbm:l.tx,rxPowerDbm:l.rx}));
@@ -184,7 +187,10 @@ export function portView(b:Board,rt:NetRuntime|undefined,d:Device,p:string):Port
  {const t=transceiverOf(d,p,stat);
   // the hardware layer owns the module label: vendor PN per brand/optic/rate (the engine supplies the live DOM)
   if(!det.transceiver){if(t)det={...det,transceiver:t};}
-  else if(det.transceiver.present&&t?.present)det={...det,transceiver:{...det.transceiver,pn:t.pn,type:det.transceiver.type||t.type,reachM:det.transceiver.reachM??t.reachM,wavelengthNm:det.transceiver.wavelengthNm??t.wavelengthNm}};}
+  else if(det.transceiver.present&&t?.present)det={...det,transceiver:{...det.transceiver,...(t.line?{line:t.line}:{}),...(t.coding?{coding:t.coding}:{}),...(t.connector?{connector:t.connector,formFactor:t.formFactor,powerW:t.powerW,fec:t.fec,...(t.breakout?{breakout:t.breakout}:{})}:{}),vendor:t.vendor,pn:t.pn,type:det.transceiver.type||t.type,reachM:det.transceiver.reachM??t.reachM,wavelengthNm:det.transceiver.wavelengthNm??t.wavelengthNm}};}
+ // v41: firewall HA ports (PA-3200 HSCI / HA1-x, FortiGate ha) are HA control/data links, not switchports: no VLAN / STP rows; show the HA role
+ {const sn=portDisplayName(d,p,'short');const ha=/^HSCI\b/.test(sn)?'HA2 / HA3 data link (HSCI, 10G SFP+ DAC to the HA peer)':/^HA1/.test(sn)?'HA1 control link (heartbeats + config sync to the HA peer)':/^ha\d?$/i.test(sn)&&d.kind==='firewall'?'HA heartbeat link':undefined;
+  if(ha){const {switching:_s,stp:_t,...rest}=det as PortDetail&{switching?:unknown;stp?:unknown};void _s;void _t;det={...rest,ha:{role:ha}} as PortDetail;}}
  const svc=/^(Pwr|Out|Con|Usb)\d/.test(p),data=ports(d).includes(p)&&!svc,cli=d.kind==='switch'||d.kind==='router'||d.kind==='firewall';
  const cop=portMedium(d,p)==='copper';
  return {...det,stat,leds:portLeds(d,p,stat),history:sample(`${d.id}|${p}`,det.counters.inputRateBps,det.counters.outputRateBps).slice(),

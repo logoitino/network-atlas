@@ -393,7 +393,7 @@ export function RackScene({
  onInspect360,
  onPort,
  selectedPort=null,
- cableColorMode,labels=true,exerciseFocus=null,ghostCable=null,xray=false,onComponent,swapPose=null,onPartDrag,onPortHover,heldCable=null,onCableHover,onCableClick,selectedCable=null,cableTrace=0,checkPath=null,
+ cableColorMode,labels=true,exerciseFocus=null,ghostCable=null,xray=false,onComponent,swapPose=null,onPartDrag,onPortHover,heldCable=null,onCableHover,onCableClick,selectedCable=null,cableTrace=0,checkPath=null,handTool,
 }:{
  board:Board;
  highlight?:string[];
@@ -435,6 +435,7 @@ export function RackScene({
  cableTrace?:number;
  /** v41: Check my setup — the diagnosed path (cable ids) glows green and its failing cable red, in every 3D cable mode */
  checkPath?:{cables:string[];fail?:string}|null;
+ /** v42: the Hand tool (or Space) is active — the left button pans the camera instead of orbiting */handTool?:boolean;
 }){
  // render-on-demand: any prop change (selection, highlight, board, pose) asks the loop for a fresh frame
  const demandRef=useRef({at:-1});useEffect(()=>{demandRef.current.at=-1;},[board,(highlight??[]).join(','),selected,selectedPort,cableColorMode,labels,exerciseFocus,ghostCable,xray,swapPose,heldCable]); /* QA39 A-10: only visual props mark the scene dirty (callbacks change identity every parent render) */
@@ -443,6 +444,7 @@ export function RackScene({
  const ref=useRef<HTMLDivElement>(null),presetRef=useRef<(p:'iso'|'front'|'left'|'right'|'rear'|'focus')=>void>(()=>{});
  const guideRef=useRef<Guide|null>(null),gp=useRef({cableColorMode,labels,exerciseFocus,ghostCable,xray,onComponent});gp.current={cableColorMode,labels,exerciseFocus,ghostCable,xray,onComponent};const prevBoard=useRef<Board|undefined>(undefined);
  const [fallback,setFallback]=useState(false),[spin,setSpin]=useState(false),[panMode,setPanMode]=useState(false);
+ useEffect(()=>{if(handTool!==undefined)setPanMode(Boolean(handTool));},[handTool]); // v42: the Hand tool pans in 3D
  // Swap pose changes without rebuilding the scene: pose the part on the live appliance mesh.
  useEffect(()=>{const apps=appRef.current;if(!apps)return;for(const [id,a] of apps){if(swapPose&&swapPose.deviceId===id)applySwapPose(a.mesh,swapPose);else resetSwapPoses(a.mesh);}},[swapPose]);
  const selFxRef=useRef<((id?:string)=>void)|null>(null);
@@ -885,7 +887,7 @@ export function NetworkScene({
  onInspect360,
  onPort,
  selectedPort=null,
- cableColorMode,labels=true,exerciseFocus=null,ghostCable=null,xray=false,onComponent,swapPose=null,onPartDrag,onPortHover,heldCable=null,onCableHover,onCableClick,selectedCable=null,cableTrace=0,checkPath=null,
+ cableColorMode,labels=true,exerciseFocus=null,ghostCable=null,xray=false,onComponent,swapPose=null,onPartDrag,onPortHover,heldCable=null,onCableHover,onCableClick,selectedCable=null,cableTrace=0,checkPath=null,handTool,
 }:{
  board:Board;
  highlight:string[];
@@ -928,6 +930,7 @@ export function NetworkScene({
  cableTrace?:number;
  /** v41: Check my setup — the diagnosed path (cable ids) glows green and its failing cable red, in every 3D cable mode */
  checkPath?:{cables:string[];fail?:string}|null;
+ /** v42: the Hand tool (or Space) is active — the left button pans the camera instead of orbiting */handTool?:boolean;
 }){
  // render-on-demand: any prop change (selection, highlight, board, pose) asks the loop for a fresh frame
  const demandRef=useRef({at:-1});useEffect(()=>{demandRef.current.at=-1;},[board,(highlight??[]).join(','),selected,selectedPort,cableColorMode,labels,exerciseFocus,ghostCable,xray,swapPose,heldCable]); /* QA39 A-10: only visual props mark the scene dirty (callbacks change identity every parent render) */
@@ -937,6 +940,7 @@ export function NetworkScene({
  const ref=useRef<HTMLDivElement>(null),presetRef=useRef<(p:'iso'|'top'|'front'|'left'|'right'|'rear'|'focus')=>void>(()=>{});
  const guideRef=useRef<Guide|null>(null),gp=useRef({cableColorMode,labels,exerciseFocus,ghostCable,xray,onComponent});gp.current={cableColorMode,labels,exerciseFocus,ghostCable,xray,onComponent};
  const [fallback,setFallback]=useState(false),[spin,setSpin]=useState(false),[panMode,setPanMode]=useState(false);
+ useEffect(()=>{if(handTool!==undefined)setPanMode(Boolean(handTool));},[handTool]); // v42: the Hand tool pans in 3D
  const cb=useRef({onSelect,onMove,onHover,onDismissHover,onInspect360,onPort,selected,spin,panMode});
  cb.current={onSelect,onMove,onHover,onDismissHover,onInspect360,onPort,selected,spin,panMode};
  const selPortRef=useRef<PortRef|null>(selectedPort);selPortRef.current=selectedPort;

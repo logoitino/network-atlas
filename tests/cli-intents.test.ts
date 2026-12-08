@@ -6,6 +6,7 @@ import {test} from 'node:test';
 import {make,type Device,type Kind} from '../src/board.ts';
 import {applianceModels,references,type ApplianceKind,type Reference} from '../src/references.ts';
 import {commandsFor,checkLines,isCommandValidFor,intentsFor,verifyFor,INTENTS} from '../src/manage.ts';
+import {familyOf} from '../src/cli/intents.ts';
 
 const all=():Device[]=>[...(Object.keys(applianceModels) as ApplianceKind[]).flatMap(kind=>applianceModels[kind].map(m=>({...make(kind as Kind,0),id:'dut',name:'DUT',modelKey:m.key}) as Device)),
  ...(Object.keys(references) as Reference[]).map(reference=>({...make('switch',0),id:'dut',name:'DUT',reference,modelKey:undefined}) as Device)];
@@ -26,7 +27,7 @@ test('brand-correct syntax: Cisco only on Cisco, Arista on Arista, Junos set+com
  const L=(k:Kind,m:string,i:string,p={})=>{const r=commandsFor(dev(k,m),i,p);return r.kind==='cli'?r.lines.join('\n'):r.kind==='gui'?`GUI:${r.steps.join(' | ')}`:`UNSUPPORTED:${r.reason}`;};
  assert.match(L('switch','c9300-48p','access-port',{port:'Cu5',vlan:30}),/^enable\nconfigure terminal\nvlan 30\nexit\ninterface Gi1\/0\/5\n switchport mode access\n switchport access vlan 30/);
  assert.match(L('switch','arista-720xp-48zc2','access-port',{port:'Cu5',vlan:30}),/^enable\nconfigure\nvlan 30\nexit\ninterface Ethernet5\n   switchport mode access/);
- assert.match(L('switch','ex4400-48p','access-port',{port:'Cu5',vlan:30}),/^configure\nset vlans v30 vlan-id 30\nset interfaces ge-0\/0\/4 unit 0 family ethernet-switching interface-mode access[\s\S]*commit and-quit$/);
+ assert.match(L('switch','ex4400-48p','access-port',{port:'Cu5',vlan:30}),/^configure\nset vlans v30 vlan-id 30\ndelete interfaces ge-0\/0\/4 unit 0 family ethernet-switching vlan\nset interfaces ge-0\/0\/4 unit 0 family ethernet-switching interface-mode access[\s\S]*commit and-quit$/);
  assert.match(L('switch','cx6300m-48p','access-port',{port:'Cu5',vlan:30}),/interface 1\/1\/5\n    no shutdown\n    no routing\n    vlan access 30/);
  assert.match(L('switch','nexus-93180yc-fx3','svi',{vlan:30,ip:'10.30.0.1',mask:'255.255.255.0'}),/feature interface-vlan\ninterface Vlan30\n ip address 10\.30\.0\.1\/24/);
  assert.match(L('switch','sn5600','access-port',{vlan:30}),/nv set interface swp1 bridge domain br_default access 30\nnv config apply$/);
@@ -63,4 +64,23 @@ test('actionPhrase / portAdminPhrase / vendorLabel: prose and toasts in the devi
  assert.equal(vendorLabel(D('switch','c9300-48p')),'IOS');assert.equal(vendorLabel(D('switch','ex4400-48p')),'Junos');
  assert.deepEqual(fromIosLines(D('switch','c9300-48p'),['vlan 30',' name VOICE']).lines,['vlan 30',' name VOICE']); // IOS passes through unchanged
  assert.ok(fromIosLines(D('switch','ex4400-48p'),['vlan 30',' name VOICE']).lines.some(l=>/^set vlans VOICE vlan-id 30$|^set vlans v30 vlan-id 30$/.test(l)));
+});
+
+test('v41 QA blockers: Junos access-port replaces the VLAN membership; dhcp-pool takes the diagnose network; ? help on AOS-CX/FortiOS/PAN-OS; vendor unresolved-host text',async()=>{
+ const {runLiveCli,consoleStartCli}=await import('../src/manage.ts');const {blank}=await import('../src/board.ts');
+ const typeAll=(d:Device,lines:string[])=>{let b={...blank(),devices:[d]} as never as import('../src/board.ts').Board;let s=consoleStartCli(d);const outs:string[]=[];for(const l of lines){const r=runLiveCli(b,d.id,s,l);b=r.board;s=r.session;outs.push(r.output);}return {b,outs};};
+ // P0-1: EX4300 port already an access port in VLAN 10 → access-port VLAN 20 commits (no "member of multiple VLANs")
+ const ex=dev('switch','ex4300-48p');const pre=typeAll(ex,['configure','set vlans v10 vlan-id 10','set interfaces ge-0/0/2 unit 0 family ethernet-switching interface-mode access','set interfaces ge-0/0/2 unit 0 family ethernet-switching vlan members v10','commit and-quit']).b.devices[0];
+ const r=commandsFor(pre,'access-port',{port:'ge-0/0/2',vlan:20});assert.equal(r.kind,'cli');const c=checkLines(undefined,pre,(r as {lines:string[]}).lines);assert.deepEqual(c.refusals,[]);
+ // P0-2: the diagnose passes {network, mask, gateway} — the pool is for THAT subnet
+ const dp=commandsFor(dev('router','c8300-2n2s-4t2x'),'dhcpPool',{name:'VLAN10',network:'10.0.10.0',mask:'255.255.255.0',gateway:'10.0.10.1',dns:'8.8.8.8'} as never);
+ assert.ok(dp.kind==='cli'&&dp.lines.includes(' network 10.0.10.0 255.255.255.0')&&dp.lines.includes('ip dhcp excluded-address 10.0.10.1 10.0.10.10')&&dp.lines.includes(' default-router 10.0.10.1'),JSON.stringify(dp));
+ // P1: ? help
+ assert.match(typeAll(dev('switch','cx6300m-48p'),['show ?']).outs[0],/^  interface$/m);assert.match(typeAll(dev('firewall','fortigate-100f'),['?']).outs[0],/^execute$/m);assert.match(typeAll(dev('firewall','pa-3220'),['show ?']).outs[0],/^> interface$/m);
+ // P1: an unresolvable name in each OS's words (no Cisco DNS text off IOS)
+ const rt=(await import('../src/net/engine.ts')).createNetRuntime();
+ const pingOut=(d:Device,cmd:string)=>{let b={...blank(),devices:[d]} as never as import('../src/board.ts').Board;let s=consoleStartCli(d);for(const l of (familyOf(d)==='eos'?['enable']:[]).concat([cmd])){const x=runLiveCli(b,d.id,s,l,rt);b=x.board;s=x.session;if(l===cmd)return x.output;}return '';};
+ assert.equal(pingOut(dev('switch','nexus-9336c-fx2'),'ping nosuch'),'% Invalid host/interface nosuch');
+ assert.equal(pingOut(dev('switch','arista-720xp-48zc2'),'ping nosuch'),'ping: nosuch: Name or service not known');
+ assert.equal(pingOut(dev('switch','sn5600'),'ping nosuch'),'ping: nosuch: Temporary failure in name resolution');
 });

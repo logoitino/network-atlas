@@ -19,7 +19,11 @@ function FixBlock({fix,onType,onApply}:{fix:RenderedFix;onType?:Hooks['onType'];
 export function WhyItFailed({board,step,detail,level='beginner',onRecheck,...h}:Hooks&{board:Board;step:GuideStep;detail:string;level?:LearnerLevel;onRecheck:()=>void}){
  const x=useMemo(()=>{try{return explainStepFailure(board,step,detail,level);}catch{return undefined;}},[board,step,detail,level]);
  useEffect(()=>{if(x?.diagnosis)h.onDiagnosis?.(x.diagnosis,x.fault);},[x]); // eslint-disable-line react-hooks/exhaustive-deps
- if(!x?.fault)return null;const f=x.fault;
+ if(!x)return null;
+ if(!x.fault)return <section className="gf-why" aria-label="Why it failed"><h4>Why it failed</h4><p>{x.why}</p>
+  {x.advice&&x.advice.length>0&&<><p className="gf-fix-label"><b>What to do:</b></p><ol className="gf-advice">{x.advice.map(a=><li key={a}>{a}</li>)}</ol></>}
+  <div className="gf-actions">{x.target&&h.onShow&&<button onClick={()=>h.onShow!(x.target!)}>Show me</button>}<button onClick={onRecheck}>Re-check</button></div></section>;
+ const f=x.fault;
  return <section className="gf-why" aria-label="Why it failed"><h4>Why it failed</h4>
   {x.goalLabel&&<p className="fine">Expected: {x.goalLabel}</p>}
   <p className="gf-title"><span className={`gf-layer l${layerNum(f.layer)}`}>L{layerNum(f.layer)}</span> {f.title}</p><p>{x.why}</p>
@@ -52,7 +56,7 @@ export function CheckMySetup({board,level='beginner',goals,onGoals,onClose,...h}
    <button className="primary" disabled={!chosen.length} onClick={()=>setWalk(startFixWalk(board,chosen,undefined,[...off]))}>Check {chosen.length} expectation{chosen.length===1?'':'s'}</button></>}
   {walk&&!done&&<>
    <ul className="gf-results">{walk.results.map((r,i)=><li key={i} className={r.ok?'ok':r.blockedOnPurpose?'info':i===walk.current?.goalIdx?'on':'bad'}>{r.ok?'✓':r.blockedOnPurpose?'?':'✕'} {r.label}{r.blockedOnPurpose&&<span className="gf-intended"> — {r.summary} <button onClick={()=>{const k=intendedBlock(r.goal);if(k&&onGoals){onGoals([...(goals??[]),{goal:k.goal,label:goalLabel(board,k.goal)}]);setWalk(w=>w?{...w,results:w.results.map((x,j)=>j===i?{...x,ok:true,blockedOnPurpose:false,summary:'Blocked on purpose (you said so)'}:x)}:w);}}}>Yes, intended</button> <button onClick={()=>setWalk(notIntended(walk,i,board))}>No, it should work</button></span>}</li>)}</ul>
-   {f&&<article className="gf-fault"><p className="gf-title"><span className={`gf-layer l${layerNum(f.layer)}`}>L{layerNum(f.layer)}</span> {f.title}</p><p>{faultWhy(f,level)}</p>
+   {f&&<article className="gf-fault"><p className="gf-title"><span className={`gf-layer l${layerNum(f.layer)}`}>L{layerNum(f.layer)}</span> {f.title}</p><p>{faultWhy(f,level,board)}</p>
     {level!=='beginner'&&f.evidence.length>0&&<ul className="gf-evidence">{f.evidence.slice(0,3).map(e=><li key={e}><code>{e}</code></li>)}</ul>}
     <div className="gf-actions">{f.targets[0]&&h.onShow&&<button onClick={()=>h.onShow!(f.targets[0])}>Show me</button>}<button onClick={()=>setWalk(recheckFixWalk(walk,board))}>I fixed it — re-check</button></div>
     {fix&&<FixBlock fix={fix} onType={h.onType} onApply={f.fix?.apply?()=>{const r=applyCurrentFix(walk,board);h.onBoard(r.board,`Fixed: ${f.title}`);setWalk(r.walk);}:undefined}/>}

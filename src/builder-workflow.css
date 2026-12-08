@@ -2012,3 +2012,31 @@ nav.workspaces{z-index:30}
 .lab-stage:has(.teach-toast:not(.docked)) .viewcube{right:388px!important;transition:right .2s ease}
 .lab-stage:has(> .dock-stepper):has(.teach-toast:not(.docked)) .viewcube{right:458px!important}
 @media (prefers-reduced-motion:reduce){.lab-stage .viewcube{transition:none}}
+.fp-optpn{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-weight:600;fill:#e8edf0;paint-order:stroke;stroke:#111;stroke-width:.25px;pointer-events:none}
+.builder-diagram.micro-off .fp-optpn{display:none}
+/* v42 Select vs Hand: two distinct modes with their own cursor, box styles (window = solid blue, crossing = dashed green,
+   add / subtract tinted) and a clear active state on the rail */
+main.builder[data-tool=select] svg.builder-diagram{cursor:default}
+main.builder[data-tool=pan] svg.builder-diagram,main.builder[data-tool=pan] svg.builder-diagram *{cursor:grab!important}
+main.builder[data-tool=pan] svg.builder-diagram.is-panning,main.builder[data-tool=pan] svg.builder-diagram.is-panning *{cursor:grabbing!important}
+.builder-diagram .marquee.mq-window{fill:rgba(22,119,255,.08);stroke:#1677ff;stroke-dasharray:none}
+.builder-diagram .marquee.mq-crossing{fill:rgba(22,163,74,.08);stroke:#16a34a;stroke-dasharray:6 4}
+.builder-diagram .marquee.mq-sub{fill:rgba(220,38,38,.06);stroke:#dc2626}
+.builder-diagram .cable-route.cable-multi{stroke:#1677ff!important;stroke-width:5px!important;filter:drop-shadow(0 0 2px rgba(22,119,255,.5))}
+.tool-rail button[aria-pressed=true]{background:#0b7a5a!important;color:#fff!important;border-color:#0b7a5a!important;box-shadow:0 0 0 3px rgba(11,122,90,.18)}
+.tool-rail button[aria-pressed=true] svg path{stroke:#fff}
+.tool-rail button[aria-pressed=false]:hover{background:#eef6f2!important}
+.sel-bar{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.sel-bar .sb-count{font-size:var(--fs-sm,12px)}.sel-bar .sb-hint{font-size:var(--fs-xs,11px);color:#5b6b73}
+.sel-bar .sb-group{display:inline-flex;gap:2px;padding-left:6px;border-left:1px solid #dbe3e7}
+.sel-bar .sb-del{background:#fee2e2!important;color:#991b1b!important;border-color:#fecaca!important}
+.tool-rail button{position:relative}
+.tool-rail .rail-key{position:absolute;right:2px;bottom:1px;font:600 var(--fs-xs,11px)/1 system-ui,sans-serif;transform:scale(.8);transform-origin:100% 100%;color:#7b8c94;background:none;border:0;padding:0;pointer-events:none}
+.tool-rail button[aria-pressed=true] .rail-key{color:#d1fae5}
+/* v42 module picker (brand + PN) on the port card */
+.map-card-module{display:grid;gap:3px;margin:4px 0}
+.map-card-optic{margin:0;font:11px/1.35 ui-monospace,SFMono-Regular,Menlo,monospace;color:#40545c}
+.map-card-warn{margin:0;font-size:11.5px;color:#8a5a00;background:#fff7e6;border:1px solid #f3d9a4;border-radius:6px;padding:4px 6px}
+.map-card-warn.err{color:#8f1d1d;background:#fdecec;border-color:#f3b4b4}
+.map-card-warn code{font-size:10.5px}
+.dnd-optics-tray .brand{display:flex;align-items:center;gap:4px;font-size:11px;color:#40545c;flex:0 0 auto}.dnd-optics-tray .brand select{font:11px system-ui;max-width:150px}

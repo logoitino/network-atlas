@@ -11,25 +11,22 @@ import {portMaxRate,boardCopperRate} from '../portTelemetry.ts';
 import type {DeviceSpec} from '../specs/types.ts';
 import * as budget from '../path/budget.ts';
 import * as dcim from '../dc/dcim.ts';
+import {opticLinkIssues} from './optlink.ts';
 
-export type PhysKind='fec'|'speed'|'duplex'|'optical'|'flap'|'copper'|'poe-cycle'|'thermal'|'airflow'|'power';
+export type PhysKind='optic'|'breakout'|'fec'|'speed'|'duplex'|'optical'|'flap'|'copper'|'poe-cycle'|'thermal'|'airflow'|'power';
 export type PhysIssue={kind:PhysKind;severity:'error'|'warning';device:string;port?:string;peer?:string;cable?:string;title:string;detail:string;log:string;
  /** link verdict */down?:boolean;errDisabled?:boolean;/** share of line rate that survives (CRC retransmits, collisions, throttling) */eff?:number;crcPerMin?:number};
 type End={dev:Device;port:string};
 const cfg=(d:Device,p:string)=>(d.net?.ifaces?.[p]??{}) as {fec?:'auto'|'rs'|'fc'|'none';speed?:string;duplex?:'auto'|'full'|'half';lldp?:boolean};
 const isOptic=(c:Cable)=>c.media==='fiber'||/dac|aoc|sfp|qsfp/i.test(String(c.type??''));
 
-/** IEEE default FEC per lane rate: 25G → RS (CL108) [FC CL74 optional], 50/100G-4 lanes → RS (CL91), 200/400G PAM4 → RS (KP4, mandatory). */
-function fecOf(e:End,mbps:number):'rs'|'fc'|'none'{const f=cfg(e.dev,e.port).fec as string|undefined;if(f==='off'||f==='none')return 'none';if(f==='rs'||f==='fc')return f;return mbps>=25000?'rs':'none';}
 /** Contaminated connector end face (fails IEC 61300-3-35 inspection): typical 0.5–1.0 dB extra insertion loss per mated pair. */
 export const DIRTY_DB=0.75;
 export const isDirty=(d:Device,p:string)=>!!(d as {hw?:{dirty?:Record<string,boolean>}}).hw?.dirty?.[p];
 export function linkPhys(b:Board,a:End,z:End,c:Cable,speedMbps:number,errFlapDetect:(d:Device)=>boolean,skipDirty=false):PhysIssue[]{
  const out:PhysIssue[]=[],nm=(e:End)=>`${e.dev.name} ${portDisplayName(e.dev,e.port,'cli')}`;
- // ---- FEC (25G and faster)
- if(speedMbps>=25000&&isOptic(c)){const fa=fecOf(a,speedMbps),fz=fecOf(z,speedMbps);
-  if(fa!==fz)out.push({kind:'fec',severity:'error',device:a.dev.id,port:a.port,peer:z.dev.id,cable:c.id,down:true,title:`FEC mismatch on ${nm(a)} ↔ ${nm(z)}`,detail:`${a.dev.name} uses ${FEC_NAME[fa]}, ${z.dev.name} uses ${FEC_NAME[fz]}: the PCS cannot lock, so the link stays down.`,log:`%ETHPORT-5-IF_DOWN_LINK_FAILURE: Interface ${a.port} is down (Link failure: FEC mismatch ${FEC_NAME[fa]} vs ${FEC_NAME[fz]})`});
-  else if(speedMbps>=200000&&fa==='none')out.push({kind:'fec',severity:'error',device:a.dev.id,port:a.port,peer:z.dev.id,cable:c.id,down:true,title:`${speedMbps/1000}G link without FEC on ${nm(a)}`,detail:'200/400G PAM4 lanes need RS-FEC (KP4); with FEC off the pre-FEC error rate makes the link unusable.',log:`%ETHPORT-5-IF_DOWN_LINK_FAILURE: Interface ${a.port} is down (PAM4 requires RS-FEC)`});}
+ // ---- optics/twinax realism: vendor coding, power class, breakout mode, FEC per PMD (optlink.ts)
+ out.push(...opticLinkIssues(b,a,z,c,speedMbps,(c as {lengthM?:number}).lengthM));
  // ---- speed / duplex
  const sa=cfg(a.dev,a.port),sz=cfg(z.dev,z.port),fixed=(s?:string)=>s&&s!=='auto'?Number(s):undefined;
  const fa=fixed(sa.speed),fz=fixed(sz.speed);
@@ -52,9 +49,8 @@ export function linkPhys(b:Board,a:End,z:End,c:Cable,speedMbps:number,errFlapDet
   if(margin!==undefined||extra){const m=(margin??3)-extra,why=(dmgDb?` (${dmg?.bend?'over-bent':'damaged'} fibre adds ${dmgDb.toFixed(1)} dB)`:'')+(dirtyDb?` (dirty connector on ${dirty.map(e=>`${e.dev.name} ${e.port}`).join(' and ')} — fails IEC 61300-3-35 end-face inspection, +${dirtyDb.toFixed(2)} dB)`:'');
    if(m<-3)out.push({kind:'optical',severity:'error',device:a.dev.id,port:a.port,peer:z.dev.id,cable:c.id,down:true,title:`Loss of signal on ${nm(a)} ↔ ${nm(z)}`,detail:`Rx power is ${(-m).toFixed(1)} dB below receiver sensitivity${why}.`,log:`%SFF8472-5-THRESHOLD_VIOLATION: ${a.port}: Rx power low alarm; %LINK-3-UPDOWN: Interface ${a.port}, changed state to down`});
    else if(m<0){const ed=errFlapDetect(a.dev)||errFlapDetect(z.dev);out.push({kind:'flap',severity:'error',device:a.dev.id,port:a.port,peer:z.dev.id,cable:c.id,eff:0.25,crcPerMin:5000,down:ed,errDisabled:ed,title:`Link flapping on ${nm(a)} ↔ ${nm(z)}${ed?' (err-disabled)':''}`,detail:`Optical margin is ${m.toFixed(1)} dB${why}: the receiver loses lock intermittently, so the link bounces and every bounce drops traffic.${ed?' errdisable detect cause link-flap shut the port.':''}`,log:ed?`%PM-4-ERR_DISABLE: link-flap error detected on ${a.port}, putting ${a.port} in err-disable state`:`%LINK-3-UPDOWN: Interface ${a.port}, changed state to down (flapping)`});}
-   else if(m<0.3)out.push({kind:'optical',severity:'warning',device:a.dev.id,port:a.port,peer:z.dev.id,cable:c.id,eff:0.97,crcPerMin:40,title:`Low optical margin on ${nm(a)} ↔ ${nm(z)}`,detail:`Only ${m.toFixed(1)} dB of margin${why}: bit errors show up as input CRC errors and retransmits.`,log:`%SFF8472-5-THRESHOLD_VIOLATION: ${a.port}: Rx power low warning`});}}
+   else if(m<0.3)out.push({kind:'optical',severity:'warning',device:a.dev.id,port:a.port,peer:z.dev.id,cable:c.id,...(extra?{eff:0.97,crcPerMin:40}:{}),title:`Low optical margin on ${nm(a)} ↔ ${nm(z)}`,detail:extra?`Only ${m.toFixed(1)} dB of margin${why}: bit errors show up as input CRC errors (or rising FEC-corrected codewords) and retransmits.`:`Only ${m.toFixed(1)} dB of worst-case margin: still inside the PMD's channel budget (no errors), but one dirty connector or an extra patch would push it over.`,log:`%SFF8472-5-THRESHOLD_VIOLATION: ${a.port}: Rx power low warning`});}}
  return out;}
-const FEC_NAME={rs:'RS-FEC (CL91/CL108)',fc:'FC-FEC (CL74)',none:'no FEC'} as const;
 
 /** Copper channel: within 100 m clean; 100–110 m marginal (CRC errors, the link stays up); beyond that no link. */
 export function copperLength(lengthM:number):{state:'ok'|'errors'|'down';reason?:string;eff?:number}{

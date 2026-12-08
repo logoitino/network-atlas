@@ -5,6 +5,9 @@
 import {WhyChips} from './LearnPath';
 import {restMessage} from './useGuide';
 import {WhyItFailed} from './GuidedFix';
+import {explainStepFailure} from '../learn/guidedFix';
+/** does learn's diagnosis find a cause for this failed step? (else the panel shows the step's own failure detail) */
+const hasDiagnosis=(b:Board,s:GuideStep,detail:string,level?:LearnerLevel)=>{try{return Boolean(explainStepFailure(b,s,detail,level??'beginner').fault);}catch{return false;}};
 import {stepWhy} from '../learn/howto';
 import {useEffect,useMemo,useRef,useState,type PointerEvent as RPointerEvent} from 'react';
 import type {Board} from '../board';
@@ -137,7 +140,7 @@ export function GuidePanel2({extra,completion,howTo,board,level,onBoard,onClose,
    {shown?<article className="g2-card" aria-label={`Step: ${shown.title}`}>
     <h3>{shown.title}{shown.realGear&&<em className="g2-real">On real gear</em>}</h3>
     {shown.why&&<p className="g2-why">{shown.why}</p>}
-    <WhyChips level={level} items={(()=>{try{return stepWhy(shown as never,level);}catch{return [];}})()}/>
+    <WhyChips level={level} items={(()=>{try{return stepWhy(shown as never,level,2,board);}catch{return [];}})()}/>
     {hint>=1&&shown.hints&&<p className="g2-hint"><b>Hint:</b> {shown.hints[0]}{hint>=2?` — ${shown.hints[1]}`:''}</p>}
     {(hint>=3||!shown.hints||g.mode==='expert')&&<div className="g2-do">
      {shown.do.cli&&<div className="g2-cli"><div className="g2-cli-head"><span>{shown.do.cli.shell==='host'?'Command prompt':'CLI'} · {board.devices.find(d=>d.id===shown.do.cli!.device)?.name??shown.do.cli.device}</span>
@@ -158,7 +161,13 @@ export function GuidePanel2({extra,completion,howTo,board,level,onBoard,onClose,
      {g.mode==='expert'&&!p?.done.has(shown.id)&&<button type="button" onClick={()=>g.mark(shown.id,true)}>Skip</button>}
     </div>
     {result&&result.id===shown.id&&<p className={`g2-result ${result.ok?'ok':'bad'}`} role="status">{result.ok?'✓ ':'✕ '}{result.detail}</p>}
-    {result&&result.id===shown.id&&!result.ok&&<WhyItFailed board={board} step={shown} detail={result.detail} level={level} onRecheck={()=>checkStep(shown)} onBoard={onBoard} onShow={t=>{void showTarget(t,{...hosts,avoid:()=>panel.current?.getBoundingClientRect()??null});}} onType={onTypeCli?(d,l)=>onTypeCli(d,l):undefined}/>}
+    {result&&result.id===shown.id&&!result.ok&&(hasDiagnosis(board,shown,result.detail,level)
+     ?<WhyItFailed board={board} step={shown} detail={result.detail} level={level} onRecheck={()=>checkStep(shown)} onBoard={onBoard} onShow={t=>{void showTarget(t,{...hosts,avoid:()=>panel.current?.getBoundingClientRect()??null});}} onType={onTypeCli?(d,l)=>onTypeCli(d,l):undefined}/>
+     /* v41 QA: a step the network engine can't diagnose (labeling, firmware, paperwork) still says why it failed and what to do */
+     :<section className="gf-why g2-why-fallback" aria-label="Why it failed"><h4>Why it failed</h4><p className="gf-title">{result.detail}</p>
+      {shown.why&&<p>{shown.why}</p>}
+      <p className="fine">Do what the step describes{shown.apply?', or press Do it for me':''}, then Check again.</p>
+      <div className="gf-actions"><button type="button" onClick={()=>void showMe(shown)}>Show me</button>{shown.apply&&!p?.done.has(shown.id)&&<button type="button" onClick={()=>g.doIt(shown.id)}>Do it for me</button>}<button type="button" onClick={()=>checkStep(shown)}>Re-check</button></div></section>)}
    </article>:<article className="g2-card g2-done"><h3>All steps done</h3><p>Everything in this guide checks out.</p></article>}
    {extra}
   </div>

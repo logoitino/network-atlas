@@ -9,6 +9,7 @@ import {autoLayout,placed,type Pt} from './layout';
 import {DiagramSvg,geometry,footprint,DEFAULT_LAYERS,type DiagramLayers} from './DiagramSvg';
 import {svgToPng,download,renderDiagramSvg} from './export';
 import {wheelIntent,zoomAt,panBy,type Cam,type Box} from '../motion/mapCamera';
+import {SYMBOL_BOX} from './symbols';
 import {PortCardTip} from '../ui/portview/PortCard';
 import {at,ports} from '../board';
 import './diagram.css';
@@ -16,7 +17,7 @@ import './diagram.css';
 const LAYERS_KEY='atlas.diagram.layers';
 const loadLayers=():DiagramLayers=>{try{return {...DEFAULT_LAYERS,...JSON.parse(localStorage.getItem(LAYERS_KEY)??'{}')};}catch{return DEFAULT_LAYERS;}};
 
-export function DiagramView({fail,board,rt,selected,lit,packet,onSelect,onPort,onLayout,note,title}:{/** v41: cables on a checked path that fail (drawn red) */fail?:string[];board:Board;rt?:NetRuntime;selected?:string;lit?:string[];packet?:{cable:string;from:string;n:number};
+export function DiagramView({tool='select',multi=[],onMulti,fail,board,rt,selected,lit,packet,onSelect,onPort,onLayout,note,title}:{/** v42: Select (box-select, group move) or Hand (pan only) */tool?:'select'|'pan';/** selected device ids (shared with the map) */multi?:string[];onMulti?:(ids:string[])=>void;/** v41: cables on a checked path that fail (drawn red) */fail?:string[];board:Board;rt?:NetRuntime;selected?:string;lit?:string[];packet?:{cable:string;from:string;n:number};
  onSelect:(id:string)=>void;onPort:(device:string,port:string)=>void;onLayout:(next:Record<string,Pt>|undefined,msg:string)=>void;note:(m:string)=>void;title?:string}){
  const m:RModel=useMemo(()=>{try{return buildModel(board,rt);}catch(e){note(`Diagram: ${(e as Error).message}`);return {devices:[],links:[],tiers:[],vlans:[]};}},[board]); // eslint-disable-line react-hooks/exhaustive-deps
  const [layers,setLayersRaw]=useState<DiagramLayers>(loadLayers),[vlan,setVlan]=useState<number|undefined>(undefined),[plan,setPlan]=useState(false),[panel,setPanel]=useState(()=>typeof window==='undefined'||window.innerWidth>600); /* phones: options start closed (a button opens them as a bottom sheet) */
@@ -25,8 +26,8 @@ export function DiagramView({fail,board,rt,selected,lit,packet,onSelect,onPort,o
  const [grouped,setGrouped]=useState<boolean|undefined>(undefined),big=m.devices.length>40,grp=grouped??big;
  const mv:RModel=useMemo(()=>grp?groupSimilar(m):m,[m,grp]);
  const auto=useMemo(()=>{const by=new Map(mv.devices.map(d=>[d.id,d])),nm=(id:string)=>by.get(id)?.name??id;return autoLayout({devices:mv.devices as never,links:mv.links as never,tiers:mv.tiers},id=>{const d=by.get(id);return d?footprint(d,layers,nm):0;});},[mv,layers]);
- const [drag,setDrag]=useState<{id:string;x:number;y:number}|null>(null);
- const pos=useMemo(()=>{const p=placed(auto,board.diagramLayout);if(drag)p.set(drag.id,{x:drag.x,y:drag.y});return p;},[auto,board.diagramLayout,drag]);
+ const [drag,setDrag]=useState<{ids:string[];dx:number;dy:number}|null>(null),[mq,setMq]=useState<{x0:number;y0:number;x1:number;y1:number;op:'replace'|'add'|'sub'}|null>(null);
+ const pos=useMemo(()=>{const p=placed(auto,board.diagramLayout);if(drag)for(const id of drag.ids){const q=p.get(id);if(q)p.set(id,{x:Math.round((q.x+drag.dx)/10)*10,y:Math.round((q.y+drag.dy)/10)*10});}return p;},[auto,board.diagramLayout,drag]);
  // level of detail: below ~0.5 screen px per diagram unit the port pills / trunk lists / host lines would be unreadable
  const [detail,setDetail]=useState(true);
  const g=useMemo(()=>geometry(mv,pos,layers,vlan,detail),[mv,pos,layers,vlan,detail]);
@@ -57,17 +58,32 @@ export function DiagramView({fail,board,rt,selected,lit,packet,onSelect,onPort,o
   const key=(e:KeyboardEvent)=>{const g=(e.target as Element).closest?.('[data-pill]');if(e.key==='Escape'){setTip(null);return;}if(!g||(e.key!=='Enter'&&e.key!==' '))return;e.preventDefault();const v=g.getAttribute('data-pill')!,i=v.indexOf(':');onPort(v.slice(0,i),v.slice(i+1));};
   h.addEventListener('pointerover',over);h.addEventListener('pointerout',out);h.addEventListener('focusin',fin);h.addEventListener('focusout',fout);h.addEventListener('keydown',key);
   return()=>{h.removeEventListener('pointerover',over);h.removeEventListener('pointerout',out);h.removeEventListener('focusin',fin);h.removeEventListener('focusout',fout);h.removeEventListener('keydown',key);};});
- const ptr=useRef<{kind:'pan'|'dev';id?:string;sx:number;sy:number;c0:Cam;d0?:Pt;off?:Pt;moved:boolean}|null>(null);
- const down=(e:RPointerEvent<HTMLDivElement>)=>{if(e.button!==0||(e.target as Element).closest('.dg-panel,.dg-plan,.dg-panel-pill'))return;const t=e.target as Element,dv=t.closest('[data-dev]')?.getAttribute('data-dev')??undefined;
-  const c0=live.current??cam;if(dv&&dv.startsWith('grp:')){ptr.current={kind:'pan',id:dv,sx:e.clientX,sy:e.clientY,c0,moved:false};}else if(dv){const p=pos.get(dv)!,q=toDiagram(e.clientX,e.clientY);ptr.current={kind:'dev',id:dv,sx:e.clientX,sy:e.clientY,c0,d0:p,off:{x:q.x-p.x,y:q.y-p.y},moved:false};}
-  else ptr.current={kind:'pan',sx:e.clientX,sy:e.clientY,c0,moved:false};(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);};
+ /* v42: Select = click selects, drag on empty space box-selects (→ fully inside, ← touching; Shift adds, Alt/Ctrl
+    removes), dragging a selected device moves the whole selection; Hand (or Space, or touch) = drag pans, nothing moves */
+ const ptr=useRef<{kind:'pan'|'dev'|'box';id?:string;ids?:string[];sx:number;sy:number;c0:Cam;q0?:Pt;moved:boolean;op?:'replace'|'add'|'sub'}|null>(null);
+ const expand=(ids:string[])=>ids.flatMap(id=>mv.devices.find(d=>d.id===id)?.members??[id]);
+ const selSet=new Set(multi);const visSel=mv.devices.filter(d=>(d.members??[d.id]).some(m=>selSet.has(m))).map(d=>d.id);
+ const down=(e:RPointerEvent<HTMLDivElement>)=>{if(e.button!==0||(e.target as Element).closest('.dg-panel,.dg-plan,.dg-panel-pill,.dg-selbar'))return;const t=e.target as Element,dv=t.closest('[data-dev]')?.getAttribute('data-dev')??undefined;
+  const c0=live.current??cam,panning=tool==='pan'||e.pointerType==='touch';
+  if(panning)ptr.current={kind:'pan',id:dv,sx:e.clientX,sy:e.clientY,c0,moved:false};
+  else if(dv){const q=toDiagram(e.clientX,e.clientY);const ids=visSel.includes(dv)?visSel:[dv];ptr.current={kind:'dev',id:dv,ids,sx:e.clientX,sy:e.clientY,c0,q0:q,moved:false};}
+  else{const q=toDiagram(e.clientX,e.clientY);const op=e.shiftKey?'add' as const:(e.altKey||e.ctrlKey||e.metaKey)?'sub' as const:'replace' as const;ptr.current={kind:'box',sx:e.clientX,sy:e.clientY,c0,q0:q,moved:false,op};}
+  (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);};
  const move=(e:RPointerEvent<HTMLDivElement>)=>{const s=ptr.current;if(!s)return;if(!s.moved&&Math.hypot(e.clientX-s.sx,e.clientY-s.sy)<4)return;s.moved=true;
   if(s.kind==='pan'){paint(panBy(s.c0,box(),-(e.clientX-s.sx),-(e.clientY-s.sy)));return;}
-  const q=toDiagram(e.clientX,e.clientY);setDrag({id:s.id!,x:Math.round((q.x-s.off!.x)/10)*10,y:Math.round((q.y-s.off!.y)/10)*10});};
+  const q=toDiagram(e.clientX,e.clientY);
+  if(s.kind==='box'){setMq({x0:s.q0!.x,y0:s.q0!.y,x1:q.x,y1:q.y,op:s.op!});return;}
+  setDrag({ids:s.ids!,dx:q.x-s.q0!.x,dy:q.y-s.q0!.y});};
  const up=(e:RPointerEvent<HTMLDivElement>)=>{const s=ptr.current;ptr.current=null;if(!s)return;
-  if(!s.moved){const t=e.target as Element,pill=t.closest('[data-pill]')?.getAttribute('data-pill');if(pill){const i=pill.indexOf(':'),dv0=pill.slice(0,i),pt=pill.slice(i+1);if(pt)onPort(dv0,pt);else{const gd=mv.devices.find(d=>d.id===dv0);onSelect(gd?.members?.[0]??dv0);}return;}
-   if(s.id?.startsWith('grp:')){const gd=mv.devices.find(d=>d.id===s.id);if(gd?.members?.[0])onSelect(gd.members[0]);return;}if(s.kind==='dev'&&s.id){onSelect(s.id);return;}return;}
-  if(s.kind==='dev'&&drag){const nx={...(board.diagramLayout??{}),[drag.id]:{x:drag.x,y:drag.y}};setDrag(null);onLayout(nx,`Moved ${mv.devices.find(d=>d.id===drag.id)?.name??'device'} on the diagram.`);}};
+  if(s.kind==='box'){setMq(null);if(!s.moved){if(s.op==='replace')onMulti?.([]);return;}const q=toDiagram(e.clientX,e.clientY),fully=q.x>=s.q0!.x,x0=Math.min(q.x,s.q0!.x),x1=Math.max(q.x,s.q0!.x),y0=Math.min(q.y,s.q0!.y),y1=Math.max(q.y,s.q0!.y);
+   const hit=mv.devices.filter(d=>{const p=pos.get(d.id);if(!p)return false;const bx=SYMBOL_BOX[d.icon]??{w:22,h:22};return fully?p.x-bx.w>=x0&&p.x+bx.w<=x1&&p.y-bx.h>=y0&&p.y+bx.h<=y1:!(p.x+bx.w<x0||p.x-bx.w>x1||p.y+bx.h<y0||p.y-bx.h>y1);}).map(d=>d.id);
+   const ids=expand(hit),next=s.op==='add'?[...new Set([...multi,...ids])]:s.op==='sub'?multi.filter(x=>!ids.includes(x)):ids;onMulti?.(next);return;}
+  if(!s.moved){const t=e.target as Element,pill=t.closest('[data-pill]')?.getAttribute('data-pill');if(pill&&s.kind!=='pan'){const i=pill.indexOf(':'),dv0=pill.slice(0,i),pt=pill.slice(i+1);if(pt)onPort(dv0,pt);else{const gd=mv.devices.find(d=>d.id===dv0);onSelect(gd?.members?.[0]??dv0);}return;}
+   if(s.kind==='pan')return; /* Hand never selects */
+   if(e.shiftKey&&s.id){const ids=expand([s.id]);onMulti?.(ids.every(x=>multi.includes(x))?multi.filter(x=>!ids.includes(x)):[...new Set([...multi,...ids])]);return;}
+   if(s.id?.startsWith('grp:')){const gd=mv.devices.find(d=>d.id===s.id);if(gd?.members?.[0])onSelect(gd.members[0]);return;}if(s.kind==='dev'&&s.id){onMulti?.([]);onSelect(s.id);return;}return;}
+  if(s.kind==='dev'&&drag){const nx={...(board.diagramLayout??{})};for(const id of drag.ids){const q=pos.get(id);if(q&&!id.startsWith('grp:'))nx[id]={x:q.x,y:q.y};}setDrag(null);
+   onLayout(nx,drag.ids.length>1?`Moved ${drag.ids.length} devices on the diagram.`:`Moved ${mv.devices.find(d=>d.id===drag.ids[0])?.name??'device'} on the diagram.`);}};
  // exports always draw the whole diagram at full detail (offscreen), whatever the current zoom / LOD shows
  const fullSvg=()=>renderDiagramSvg(board,{rt,layers,title,group:grp})??'';
  const slug=(title??'network-diagram').replace(/[^\w-]+/g,'-').toLowerCase();
@@ -77,7 +93,7 @@ export function DiagramView({fail,board,rt,selected,lit,packet,onSelect,onPort,o
  const toggles:[keyof DiagramLayers,string][]=[['ports','Port names'],['subnets','Subnets'],['vlans','VLANs'],['svis','SVIs & VIPs'],['hosts','Host addresses'],['loopbacks','Loopbacks'],['roles','Roles (NAT, HSRP, OSPF…)'],['legend','VLAN legend']];
  const name=(id:string)=>m.devices.find(d=>d.id===id)?.name??id;
  return <div ref={host} className={`dg-host${panel?' panel-open':''}`} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={()=>{ptr.current=null;setDrag(null);}}>
-  <DiagramSvg m={mv} g={g} layers={layers} vlan={vlan} selected={selected} lit={lit} fail={fail} packet={packet} viewBox={vbOf(cam)} width="100%" height="100%" title={title}/>
+  <DiagramSvg m={mv} g={g} layers={layers} vlan={vlan} selected={selected} multi={visSel} lit={lit} fail={fail} packet={packet} viewBox={vbOf(cam)} width="100%" height="100%" title={title}/>
   <div className="dg-svgref" ref={el=>{svgRef.current=el?.parentElement?.querySelector('svg.diagram-svg') as SVGSVGElement|null;}} hidden/>
   {panel?<aside className="dg-panel" aria-label="Diagram layers">
    <header><strong>Diagram</strong><button type="button" aria-label="Hide diagram options" onClick={()=>setPanel(false)}>×</button></header>
@@ -94,7 +110,7 @@ export function DiagramView({fail,board,rt,selected,lit,packet,onSelect,onPort,o
     <button type="button" aria-pressed={plan} onClick={()=>setPlan(p=>!p)}>IP plan</button>
     <button type="button" onClick={exportSvg}>Export SVG</button><button type="button" onClick={()=>void exportPng()}>Export PNG</button><button type="button" onClick={print}>Print</button>
    </div>
-   <p className="dg-hint">Drag devices to arrange · wheel / pinch to zoom · drag the background to pan · click a device or port to configure it.</p>
+   <p className="dg-hint">Select (V): drag on empty space to box-select, drag a device (or the selection) to arrange · Hand (H) or Space: drag to pan · wheel / pinch to zoom · click a device or port to configure it.</p>
   </aside>:<button type="button" className="dg-panel-pill" onClick={()=>setPanel(true)}>Diagram options</button>}
   {plan&&<section className="dg-plan" aria-label="IP plan">
    <header><strong>IP plan</strong><button type="button" aria-label="Close IP plan" onClick={()=>setPlan(false)}>×</button></header>
@@ -112,6 +128,8 @@ export function DiagramView({fail,board,rt,selected,lit,packet,onSelect,onPort,o
     {m.devices.filter(d=>d.host).map(d=><tr key={d.id}><td>{d.name}</td><td>{d.host!.mode==='dhcp'?'DHCP ':''}{d.host!.ip?`${d.host!.ip}/${d.host!.prefix??''}`:'—'}</td><td>{d.host!.gateway??''}</td><td>{d.host!.vlan??''}</td></tr>)}
    </tbody></table>
   </section>}
+  {mq&&(()=>{const s=svgRef.current,hr=host.current?.getBoundingClientRect();if(!s||!hr)return null;const m=s.getScreenCTM();if(!m)return null;const P=(x:number,y:number)=>{const q=s.createSVGPoint();q.x=x;q.y=y;const r=q.matrixTransform(m);return {x:r.x-hr.left,y:r.y-hr.top};};const a=P(mq.x0,mq.y0),b=P(mq.x1,mq.y1);
+   return <div className={`dg-marquee ${mq.x1>=mq.x0?'mq-window':'mq-crossing'} mq-${mq.op}`} style={{left:Math.min(a.x,b.x),top:Math.min(a.y,b.y),width:Math.abs(b.x-a.x),height:Math.abs(b.y-a.y)}}/>;})()}
   {tip&&!drag&&(()=>{const d=at(board,tip.device);if(!d||!ports(d).includes(tip.port))return null;const h=host.current;return <div className="dg-tip-layer"><PortCardTip board={board} device={d} port={tip.port} rt={rt} anchor={tip.rect} bounds={{w:h?.clientWidth??1000,h:h?.clientHeight??700}}/></div>;})()}
   {!m.devices.length&&<div className="dg-empty">Add devices and cables on the 2D map — the diagram draws itself from them.</div>}
  </div>;

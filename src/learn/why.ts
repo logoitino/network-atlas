@@ -6,6 +6,7 @@
 import type {Board,Device} from '../board.ts';
 import {ports} from '../board.ts';
 import type {LearnerLevel} from './levels.ts';
+import {vendorize} from './vendorText.ts';
 
 export type WhyTopic=
  |'cable-category'|'fiber-type'|'optic-reach'|'patch-panel'|'labels'|'ab-power'|'cable-management'|'airflow'|'grounding'|'console'|'poe'|'rack-placement'
@@ -117,7 +118,7 @@ export const WHY:WhyEntry[]=[
  W('nat','Why NAT','network',
   ['Your home has one public internet address; NAT lets every device share it.','Private addresses (192.168.x.x) can\'t travel on the internet — nothing would get out.'],
   ['PAT rewrites each inside address and port to the outside address and a unique port, and translates replies back.','No NAT = no internet for private hosts; wrong inside/outside marking = translations never happen.'],
-  ['Per-egress NAT (a route-map per outside interface) keeps return traffic on the provider that owns the address; NAT state also breaks protocols with embedded addresses without ALGs.','Bound to one circuit, NAT fails when that provider dies even if the route moved.'],'nat-pat'),
+  ['Per-egress NAT (one translation rule per outside interface) keeps return traffic on the provider that owns the address; NAT state also breaks protocols with embedded addresses without ALGs.','Bound to one circuit, NAT fails when that provider dies even if the route moved.'],'nat-pat'),
  W('acl','Why an ACL','network',
   ['An ACL is a list of allowed and blocked traffic, like a guest list at the door.','Everyone can reach everything — guests can open your file server.'],
   ['Rules are checked top-down and end with an implicit deny; place extended ACLs close to the source.','A rule in the wrong order (or the wrong direction) blocks good traffic or lets bad traffic through.'],
@@ -125,10 +126,10 @@ export const WHY:WhyEntry[]=[
  W('dhcp','Why DHCP','network',
   ['DHCP hands out addresses automatically, so nobody types them by hand.','Every device needs a person to set an address, and duplicates happen.'],
   ['A pool per VLAN with gateway and DNS options; exclude statically assigned addresses.','Overlapping pools or a missing exclusion create duplicate IPs.'],
-  ['Centralise with relay (ip helper-address) and protect with DHCP snooping; size leases to device churn.','A rogue DHCP server can redirect a whole VLAN.'],'dhcp-relay'),
+  ['Centralise with a relay on each gateway ({{dhcp-relay|a DHCP relay per gateway}}) and protect with DHCP snooping; size leases to device churn.','A rogue DHCP server can redirect a whole VLAN.'],'dhcp-relay'),
  W('dhcp-relay','Why a DHCP relay','network',
   ['The DHCP server lives in another network; the relay passes the requests along.','Clients shout for an address but nobody in their network answers.'],
-  ['DHCP discovers are broadcasts that don\'t cross routers; ip helper-address forwards them as unicast with the gateway address (giaddr) so the server picks the right pool.','A helper on the wrong SVI or no pool for that giaddr = no address.'],
+  ['DHCP discovers are broadcasts that don\'t cross routers; the relay on the gateway ({{dhcp-relay|a DHCP relay}}) forwards them as unicast with the gateway address (giaddr) so the server picks the right pool.','A helper on the wrong SVI or no pool for that giaddr = no address.'],
   ['Relay agent information (option 82) carries port/switch identity for policy; redundant helpers point at two servers.','Single helper = single point of failure for every new lease.'],'dhcp-relay'),
  W('dns','Why DNS','network',
   ['DNS turns names into addresses, like a phone book.','You would have to remember every server\'s numbers.'],
@@ -136,15 +137,15 @@ export const WHY:WhyEntry[]=[
   ['Split-horizon views, low TTLs before migrations, and redundant resolvers decide failover speed.','High TTLs pin clients to dead addresses after a failover.'],'name-things'),
  W('ssh','Why SSH instead of Telnet','network',
   ['SSH scrambles what you type, so nobody can read your password on the wire.','With Telnet, anyone capturing traffic sees your password.'],
-  ['SSH v2 needs a hostname, domain, RSA key and local users; restrict VTY lines to SSH.','Telnet left enabled is an open door; no login local = shared passwords.'],
+  ['SSH v2 needs a hostname, domain, RSA key and local users; restrict VTY lines to SSH.','Telnet left enabled is an open door; without per-user local accounts everyone shares one password.'],
   ['AAA with TACACS+/RADIUS, per-user authorization and accounting, management ACLs on the VTYs, management VRF.','Shared local admin accounts make audits and revocation impossible.'],'secure-ssh'),
  W('svi','Why an SVI (layer-3 switch)','network',
   ['The switch itself becomes the gateway for each VLAN.','Traffic between VLANs would have to go out to a separate router and back.'],
-  ['One interface Vlan per VLAN with ip routing enabled: inter-VLAN routing at switch speed.','Forgetting ip routing makes the SVIs reachable but nothing routes between them.'],
+  ['One VLAN interface per VLAN ({{svi|a VLAN interface with the gateway address|vlan=10}}) with routing enabled ({{ip-routing|IP routing on}}): inter-VLAN routing at switch speed.','Without routing enabled ({{ip-routing|IP routing}}) the VLAN interfaces answer pings but nothing routes between them.'],
   ['Routing at distribution keeps L2 domains small and lets you summarise upstream; pair with HSRP for redundancy.','Centralised router-on-a-stick becomes the bottleneck at campus scale.'],'l3-switch-svi'),
  W('router-on-a-stick','Why router-on-a-stick','network',
   ['One router port carries several VLANs, each to its own little "virtual port".','You would need one router port per VLAN.'],
-  ['Subinterfaces with encapsulation dot1Q per VLAN on a trunk; fine for small sites.','All inter-VLAN traffic crosses one link twice — it caps throughput.'],
+  ['One 802.1Q-tagged subinterface per VLAN on a trunk; fine for small sites.','All inter-VLAN traffic crosses one link twice — it caps throughput.'],
   ['OK for branches; at scale move routing to an L3 switch (SVIs) so east-west traffic stays local.','Hairpinning doubles utilisation on the trunk.'],'router-on-a-stick'),
  W('static-route','Why a static route','network',
   ['You tell the router the way to a network by hand.','The router doesn\'t know that network exists, so it drops the traffic.'],
@@ -153,11 +154,11 @@ export const WHY:WhyEntry[]=[
  W('default-route','Why a default route','network',
   ['"If you don\'t know where to send it, send it here" — usually toward the internet.','Any address the router doesn\'t know about gets dropped.'],
   ['0.0.0.0/0 matches everything; longer matches still win.','No default on the edge = no internet; a default pointing the wrong way creates loops.'],
-  ['Originate defaults from the edge into the IGP (default-information originate) conditionally, so a dead uplink withdraws it.','An unconditional default blackholes traffic when the ISP is down.'],'static-routes'),
+  ['Originate the default route from the edge into the IGP conditionally, so a dead uplink withdraws it.','An unconditional default blackholes traffic when the ISP is down.'],'static-routes'),
  W('floating-static','Why a floating static route','network',
   ['A backup route that waits quietly until the main one disappears.','When the main link dies, traffic has nowhere to go.'],
   ['Same prefix with a higher administrative distance (e.g. 10): installed only if the better route leaves the table.','Equal distances load-share instead of standing by; a route that never leaves (interface stays up) never fails over.'],
-  ['Pair with IP SLA tracking so failures beyond the next hop also remove the primary.','Without tracking, an upstream failure keeps the primary installed — a blackhole.'],'dual-isp-campus'),
+  ['Pair with probe-based tracking (IP SLA on Cisco, RPM on Junos) so failures beyond the next hop also remove the primary.','Without tracking, an upstream failure keeps the primary installed — a blackhole.'],'dual-isp-campus'),
  W('rip','Why RIP (and why not)','network',
   ['Routers tell their neighbours which networks they know, counting hops.','Without any routing, routers only know the networks plugged straight into them.'],
   ['Distance-vector, hop count ≤ 15, updates every 30 s; easy to configure, slow to converge.','On a bigger network, RIP takes minutes to recover from a failure and can\'t see link speed.'],
@@ -201,7 +202,7 @@ export const WHY:WhyEntry[]=[
  W('sdwan','Why SD-WAN','network',
   ['Use two internet links together and send each kind of traffic over whichever is better right now.','One link carries everything; when it gets bad, calls suffer until someone changes the config.'],
   ['Health checks measure latency/jitter/loss per path; rules steer classes (voice, SaaS) onto paths meeting their SLA.','Routing alone only reacts to a link being down, not to it being bad.'],
-  ['Per-application SLA steering with probes, FEC/duplication for voice, local breakout; PBR + IP SLA is the manual approximation.','PBR can\'t measure jitter or compare paths; it only flips on reachability.']),
+  ['Per-application SLA steering with probes, FEC/duplication for voice, local breakout; policy routing plus probe tracking is the manual approximation.','PBR can\'t measure jitter or compare paths; it only flips on reachability.']),
  W('firmware','Why upgrade firmware before go-live','network',
   ['New devices often ship with old software; updating first fixes known bugs and security holes.','You go live with bugs that were fixed long ago — and have to take an outage later to upgrade.'],
   ['Stage the approved release (verify the image hash), install, reload, then configure: one maintenance window instead of two.','Mixed versions behave differently (features, CLI, defaults) and complicate troubleshooting.'],
@@ -212,14 +213,14 @@ export const WHY:WhyEntry[]=[
   ['Acceptance tests (reachability matrix, failover with timings, burn-in) are the handover evidence; automate them so they can be re-run after every change.','Without a baseline you cannot tell a regression from normal behaviour.']),
  W('save-config','Why save the configuration','network',
   ['Changes live in memory until you save them.','A power cut erases everything you configured.'],
-  ['copy running-config startup-config (write memory) writes the config used at boot.','The device boots with yesterday\'s config after a reload.'],
+  ['Saving ({{save|saving the running configuration}}) writes the config used at boot.','The device boots with yesterday\'s config after a reload.'],
   ['Archive configs off-box (TFTP/SCP, Git) and use commit-confirm/rollback on platforms that support it.','No off-box backup = rebuild from memory after hardware replacement.']),
 ];
 const BY=new Map(WHY.map(w=>[w.topic,w]));
 export const whyEntry=(t:WhyTopic)=>BY.get(t);
 /** The why / what-if text for a topic at a learner level (expert falls back to intermediate, etc.). */
-export function whyFor(t:WhyTopic,level:LearnerLevel='beginner'):{topic:WhyTopic;title:string;why:string;whatIf:string;kind:WhyEntry['kind'];level:LearnerLevel;/** one-line, level-specific teaser for the collapsed chip */teaser:string;more?:string}|undefined{
- const w=BY.get(t);if(!w)return;const d=w[level]??w.intermediate;const whatIf=d.whatIf==='—'?w.intermediate.whatIf:d.whatIf;
+export function whyFor(t:WhyTopic,level:LearnerLevel='beginner',device?:Device):{topic:WhyTopic;title:string;why:string;whatIf:string;kind:WhyEntry['kind'];level:LearnerLevel;/** one-line, level-specific teaser for the collapsed chip */teaser:string;more?:string}|undefined{
+ const w=BY.get(t);if(!w)return;const d0=w[level]??w.intermediate;const d={why:vendorize(d0.why,device),whatIf:vendorize(d0.whatIf==='—'?w.intermediate.whatIf:d0.whatIf,device)};const whatIf=d.whatIf;
  const first=d.why.split(/(?<=[.:;])\s/)[0];const teaser=first.length>90?first.slice(0,87).replace(/\s+\S*$/,'')+'…':first;
  return {topic:t,title:w.title,why:d.why,whatIf,kind:w.kind,level,teaser,...(w.more?{more:w.more}:{})};
 }
@@ -242,10 +243,11 @@ const RULES:[RegExp,WhyTopic][]=[
 export function topicsIn(text:string):WhyTopic[]{const out:WhyTopic[]=[];for(const [re,t] of RULES)if(re.test(text)&&!out.includes(t))out.push(t);return out;}
 const PHASE_TOPICS:Record<string,WhyTopic[]>={firmware:['firmware'],verify:['verify'],acceptance:['verify'],failover:['verify'],burnin:['verify'],survey:['rack-placement'],receiving:['rack-placement'],handover:['labels'],base:['ssh'],l3:['static-route'],services:['dhcp'],rack:['rack-placement'],power:['ab-power'],cable:['cable-category'],label:['labels'],inspect:['fiber-type'],certify:['cable-category'],console:['console'],save:['save-config'],l2:['vlan'],endpoints:['ip-address']};
 /** Why chips for a guide step: the most specific topics from its title and lines (max `n`), then its phase's default. */
-export function whyForStep(step:{topics?:WhyTopic[];title:string;phase?:string;why?:string;cli?:string[];ui?:string[];do?:{cli?:{lines:string[]};ui?:string[];physical?:string[]}},level:LearnerLevel='beginner',n=2){
+export function whyForStep(step:{topics?:WhyTopic[];title:string;phase?:string;target?:unknown;why?:string;cli?:string[];ui?:string[];do?:{cli?:{lines:string[];device?:string};ui?:string[];physical?:string[]}},level:LearnerLevel='beginner',n=2,board?:Board){
+ const devId=step.do?.cli?.device??(step.target&&typeof step.target==='object'&&'deviceId' in (step.target as object)?(step.target as {deviceId?:string}).deviceId:undefined);const dev=devId?board?.devices.find(x=>x.id===devId):undefined;
  const text=[step.title,...(step.cli??[]),...(step.ui??[]),...(step.do?.cli?.lines??[]),...(step.do?.ui??[]),...(step.do?.physical??[])].join('\n');
  const t=[...(step.topics??[])];for(const x of topicsIn(text))if(!t.includes(x))t.push(x);for(const p of PHASE_TOPICS[step.phase??'']??[])if(!t.includes(p))t.push(p);
- return t.slice(0,n).map(x=>whyFor(x,level)!).filter(Boolean);
+ return t.slice(0,n).map(x=>whyFor(x,level,dev)!).filter(Boolean);
 }
 /** Why chips for a port (port card): trunk / access VLAN / EtherChannel member / routed / optic / PoE / console. */
 export function whyForPort(b:Board,deviceId:string,port:string,level:LearnerLevel='beginner'){
@@ -255,7 +257,7 @@ export function whyForPort(b:Board,deviceId:string,port:string,level:LearnerLeve
  const c=b.cables.find(x=>(x.a.device===deviceId&&x.a.port===port)||(x.b.device===deviceId&&x.b.port===port));
  if(c){const ty=String(c.type??'');if(/^(om|os)/.test(ty)||c.media==='fiber')t.push('fiber-type','optic-reach');else if(/dac|aoc/.test(ty))t.push('optic-reach');else if(/cat/.test(ty))t.push('cable-category');if(c.label===undefined)t.push('labels');}
  if(/^Con/i.test(port))t.push('console');if(/^Pwr/i.test(port))t.push('ab-power');
- return [...new Set(t)].slice(0,3).map(x=>whyFor(x,level)!).filter(Boolean);
+ return [...new Set(t)].slice(0,3).map(x=>whyFor(x,level,d)!).filter(Boolean);
 }
 /** Why chips for a device in the inspector (what its role demands physically and logically). */
 export function whyForDevice(b:Board,d:Device,level:LearnerLevel='beginner'){
@@ -264,5 +266,5 @@ export function whyForDevice(b:Board,d:Device,level:LearnerLevel='beginner'){
  if(n?.ospf)t.push('ospf');if(n?.bgp)t.push('bgp');if(n?.eigrp)t.push('eigrp');if(n?.rip)t.push('rip');if(n?.nat)t.push('nat');if((n?.routes??[]).length)t.push('static-route');
  if(Object.values(n?.svis??{}).some(s=>s.standby))t.push('hsrp');if(Object.keys(n?.vlans??{}).length)t.push('vlan');if(n?.stp)t.push('stp');
  if(d.kind==='patch')t.push('patch-panel','labels');if(d.kind==='workstation'||d.kind==='server')t.push('ip-address','gateway');void ports;
- return [...new Set(t)].slice(0,3).map(x=>whyFor(x,level)!).filter(Boolean);
+ return [...new Set(t)].slice(0,3).map(x=>whyFor(x,level,d)!).filter(Boolean);
 }

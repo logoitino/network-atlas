@@ -91,3 +91,13 @@ test('free build: inferGoals proposes gateway / inter-VLAN / internet / DHCP exp
  const b=dual();const g=inferGoals(b).map(x=>x.goal.kind);assert.ok(g.includes('reach')&&g.includes('internet'));
  const broken=mut(b,'A-SW1',d=>{d.portProfiles={...d.portProfiles,Cu3:{mode:'access',vlan:30}};});const r=checkSetup(broken);assert.equal(r[0].ok,false);assert.match(r[0].faults[0].title,/access VLAN 30/);
  const t=performance.now();checkSetup(dual());assert.ok(performance.now()-t<1500,'fast enough to run on a button click');});
+
+test('v41 QA: the DHCP fix leases the host and the whole walk reaches success; NAT ACL matches the real inside networks; no-IP hosts get a fix',()=>{
+ let b=LAB_PRESETS.find(l=>l.id==='routing')!.make();const pc1=b.devices.find(d=>d.name==='PC1')!;b=mut(b,'PC1',d=>{d.net!.host={mode:'dhcp'} as never;});
+ const d=diagnoseGoal(b,undefined,{kind:'getDhcp',host:pc1.id});const p=d.faults[0].fix!.intents[0].params as {network:string;net:string};assert.equal(p.network,'10.0.10.0');assert.equal(p.net,'10.0.10.0');
+ const fixed=d.faults[0].fix!.apply!(b);assert.ok(fixed.devices.find(x=>x.id===pc1.id)!.net!.lease?.ip,'host leased by the fix');assert.deepEqual(checkSetup(fixed).filter(r=>!r.ok).map(r=>r.summary),[]);
+ const st=mut(LAB_PRESETS.find(l=>l.id==='routing')!.make(),'PC1',x=>{x.net!.host={mode:'static'} as never;});const n=diagnoseGoal(st,undefined,{kind:'reach',from:pc1.id,to:{ip:'10.0.10.1'}});
+ assert.match(n.faults[0].title,/PC1 has no IP address/);assert.ok(n.faults[0].fix?.apply);assert.equal(diagnoseGoal(n.faults[0].fix!.apply!(st),undefined,{kind:'reach',from:pc1.id,to:{ip:'10.0.10.1'}}).ok,true);
+ let nb=dual();for(const nm of ['R1','R2'])nb=mut(nb,nm,x=>{delete (x.net as {nat?:unknown}).nat;delete (x.net as {natRules?:unknown}).natRules;for(const f of Object.values(x.net!.ifaces??{}))delete (f as {nat?:string}).nat;});
+ const nd=diagnoseGoal(nb,undefined,{kind:'internet',host:D(nb,'PC1').id});const np=nd.faults[0].fix!.intents[0].params as {networks:{network:string}[]};
+ assert.ok(np.networks.some(x=>x.network==='192.168.1.0'),'inside host subnet in the NAT ACL');assert.ok(!np.networks.some(x=>x.network==='10.0.0.0'),'no hard-coded 10/8');});

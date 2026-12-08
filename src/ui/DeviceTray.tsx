@@ -91,6 +91,9 @@ export function splitModel(label:string):[string,string]{
  if(i<=0)return ['',label];
  return [w.slice(0,i).join(' '),w.slice(i).join(' ')];
 }
+/** v42: what each mode does, in its tooltip */
+const TIPS:Partial<Record<ToolMode,string>>={select:'Select (V) — click to select · drag on empty space to box-select (→ fully inside, ← touching; Shift adds, Alt/Ctrl removes) · drag a selection to move it · Del deletes · Ctrl+A all',
+ pan:'Hand (H) — drag anywhere to pan; devices never move · wheel zooms · hold Space for a quick pan from any tool'};
 export function ToolRail({mode,setMode,actions,forceOpen}:{mode:ToolMode;setMode:(m:ToolMode)=>void;forceOpen?:boolean;actions:{id:string;label:string;key?:string;icon:string;run:()=>void;hidden?:boolean;badge?:number}[]}){
  const tools:[ToolMode,string,string,string][]=[
   ['select','Select / move','V','M5 3l13 8-6 1.5L9.5 19z'],['pan','Pan the view','H','M8 13V5.5a1.5 1.5 0 0 1 3 0V12M11 11V4.5a1.5 1.5 0 0 1 3 0V12M14 11.5V6a1.5 1.5 0 0 1 3 0v8a6 6 0 0 1-6 6h-1a6 6 0 0 1-5-3l-2-4a1.5 1.5 0 0 1 2.5-1.5L8 14'],
@@ -101,7 +104,7 @@ export function ToolRail({mode,setMode,actions,forceOpen}:{mode:ToolMode;setMode
  useEffect(()=>{try{localStorage.setItem('atlas.rail.more',more?'1':'0');}catch{/* private mode */}},[more]);
  const open=more||Boolean(forceOpen);
  return <nav className={`tool-rail${open?' rail-open':''}`} aria-label="Tools">
-  {tools.map(([m,label,k,d])=><button key={m} aria-pressed={mode===m} title={`${label} (${k})`} aria-label={label} onClick={()=>setMode(m)}>{I(d)}</button>)}
+  {tools.map(([m,label,k,d])=><button key={m} aria-pressed={mode===m} title={TIPS[m]??`${label} (${k})`} aria-label={label} aria-keyshortcuts={k} onClick={()=>setMode(m)}>{I(d)}<kbd className="rail-key" aria-hidden="true">{k}</kbd></button>)}
   <span className="rail-sep"/>
   {/* v31: map actions fold away so the rail stays a 6-tool cluster over the canvas; every action is also in the top menus and Ctrl+K */}
   <button className={`rail-more${more?' open':''}`} aria-expanded={open} aria-label="More map tools" title="More map tools (zoom, fit, tidy, assistant…)" onClick={()=>setMore(m=>!m)}>{I(open?'M6 15l6-6 6 6':'M6 9l6 6 6-6')}</button>

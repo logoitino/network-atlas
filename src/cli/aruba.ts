@@ -49,6 +49,11 @@ function runAruba1(b:Board,d:Device,session:CliSession,raw:string,rt?:NetRuntime
  const n0=extOf(d);const edit=(fn:(n:NetExt,pp:Record<string,PortProfile>,dis:Set<string>)=>string|void,next:Partial<CliSession>={},name?:string):CliResult=>{const n=cloneNet(d);const pp={...(d.portProfiles??{})};const dis=new Set(d.disabled);const msg=fn(n,pp,dis);if(typeof msg==='string'&&msg.startsWith('%'))return out(msg);
   {const vv=(n as NetExt&{voiceVlans?:number[]}).voiceVlans??[];if(vv.length)for(const [p,pf] of Object.entries(pp)){if(pf.mode!=='trunk')continue;const v=pf.allowed.find(x=>vv.includes(x)&&x!==(n.ifaces?.[p]?.nativeVlan??1));if(v){n.ifaces??={};(n.ifaces[p]??={}).voiceVlan=v;}}}
   if(Object.values(n.svis??{}).filter(x=>x.ip).length>1||Object.values(n.ifaces??{}).some(x=>x.routed&&x.ip)||n.ospf||n.bgp)n.ipRouting=true;else delete n.ipRouting;return out(msg??'',patchDevice(b,d.id,{net:n,portProfiles:pp,disabled:[...dis],...(name?{name}:{})}),next);};
+ /* v42: `allow-unsupported-transceiver` (global config) asks for confirmation; the flag lets third-party optics link (engine: net/optlink.ts) */
+ if(s.confirm==='allowxcvr'){if(!/^y(es)?$/i.test(line))return out('',b,{confirm:undefined});return edit(n=>{(n as NetExt&{allowUnsupportedTransceiver?:boolean}).allowUnsupportedTransceiver=true;},{confirm:undefined});}
+ if(line==='allow-unsupported-transceiver'&&s.mode==='config')return out('Warning: The use of unsupported transceivers, DACs, and AOCs is at your own risk\nand may void support and warranty. Please see HPE Warranty terms and Pluggable\nTransceiver Policy for more information.\n\nContinue (y/n)? ',b,{confirm:'allowxcvr'});
+ if(line==='no allow-unsupported-transceiver'&&s.mode==='config')return edit(n=>{delete (n as NetExt&{allowUnsupportedTransceiver?:boolean}).allowUnsupportedTransceiver;});
+ if(line==='show allow-unsupported-transceiver')return out(`Allow unsupported transceivers : ${(extOf(d) as NetExt&{allowUnsupportedTransceiver?:boolean}).allowUnsupportedTransceiver?'yes':'no'}`);
  const tgt=():string[]=>s.mode==='if-range'?(s.ports??[]):s.mode==='po'?ports(d).filter(p=>extOf(d).ifaces?.[p]?.channelGroup?.id===Number(String(s.port).replace(/\D/g,''))):s.port?[s.port]:[];
  let m:RegExpMatchArray|null;
  // ---- mode navigation
@@ -196,6 +201,7 @@ function runAruba1(b:Board,d:Device,session:CliSession,raw:string,rt?:NetRuntime
 }
 /** AOS-CX running-config. */
 export function arubaRunning(d:Device):string{const n=extOf(d);const L:string[]=['Current configuration:','!',`!Version ArubaOS-CX ${runningImage(d)?.version??'FL.10.13.1040'}`,'!export-password: default',`hostname ${hostLabel(d)}`];
+ if((n as {allowUnsupportedTransceiver?:boolean}).allowUnsupportedTransceiver)L.push('allow-unsupported-transceiver');
  if(n.banner)L.push(`banner motd !${n.banner}!`);
  for(const u of n.users??[])L.push(`user ${u.name} group ${u.privilege===15?'administrators':'operators'} password ciphertext AQBapW${(u.secret??'').length}xN8w==`);
  for(const x of n.services?.ntp?.servers??[])L.push(`ntp server ${x} iburst`);if(n.services?.ntp?.servers?.length)L.push('ntp enable');

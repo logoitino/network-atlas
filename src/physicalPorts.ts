@@ -2,7 +2,7 @@ import type {Device} from './board.ts';
 import {portDisplayName} from './portNames.ts';
 import {panelSpec,usesPanelPorts,modSig} from './panels.ts';
 
-export type PhysicalPort={/** mGig copper rate (Gb/s) when not 1G. */rate?:number;label:string;family:'SFP28'|'QSFP28'|'other';index:number;x:number;y:number;slot?:string;connector:'QSFP+'|'PON'|'OSFP1600'|'OSFP'|'STACK'|'SFP56'|'RJ45'|'SFP'|'SFP+'|'SFP28'|'QSFP'|'QSFP28'|'QSFP56'|'QSFP-DD'|'LC'|'MPO'|'USB'|'HDMI'|'SD'|'bay'|'SmartSerial'|'management';opticalRates?:readonly (1|10|25|50)[];simulated?:boolean};
+export type PhysicalPort={/** mGig copper rate (Gb/s) when not 1G. */rate?:number;label:string;family:'SFP28'|'QSFP28'|'other';index:number;x:number;y:number;slot?:string;connector:'QSFP112'|'QSFP-DD800'|'OSFP-RHS'|'QSFP+'|'PON'|'OSFP1600'|'OSFP'|'STACK'|'SFP56'|'RJ45'|'SFP'|'SFP+'|'SFP28'|'QSFP'|'QSFP28'|'QSFP56'|'QSFP-DD'|'LC'|'MPO'|'USB'|'HDMI'|'SD'|'bay'|'SmartSerial'|'management';opticalRates?:readonly (1|10|25|50)[];simulated?:boolean};
 type D=Pick<Device,'kind'|'reference'|'modelKey'>;
 
 /** Full long-form manufacturer-facing label; only verified host OS aliases are shown as such. */

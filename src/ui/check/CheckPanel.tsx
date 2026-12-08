@@ -14,6 +14,9 @@ type Own={goal:Goal;label:string};
 
 export function CheckPanel({board,rt,level,host,compact,onClose,runToken}:{board:Board;rt?:NetRuntime;level:Level;host:CheckHost;compact?:boolean;onClose?:()=>void;/** bump to re-run (keyboard / toolbar) */runToken?:number}){
  const lv=level==='intermediate'?'expert':level; // learn's explanations come in two depths
+ /* v41 QA: on a phone the panel is a bottom sheet that opens in "peek" — the score and the first cause — and expands on tap */
+ const phone=typeof window!=='undefined'&&window.matchMedia?.('(max-width: 600px)').matches&&!compact;
+ const [peek,setPeek]=useState(phone);
  const [walk,setWalk]=useState<FixWalk|null>(null),[open,setOpen]=useState<number|undefined>(undefined),[builder,setBuilder]=useState(false),[need,setNeed]=useState<false|'recheck'|'restart'>(false);
  const run=()=>{try{const w=startFixWalk(board,expectations(board).map(x=>({goal:x.goal,label:x.label,mine:x.mine})),rt);setWalk(w);setOpen(w.current?.goalIdx);}catch(e){console.error(e);}};
  useEffect(()=>{run();},[runToken]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -24,12 +27,15 @@ export function CheckPanel({board,rt,level,host,compact,onClose,runToken}:{board
  const own=(board.goals??[]) as unknown as Own[];
  const res=walk?.results??[],failing=res.filter(r=>!r.ok&&!r.blockedOnPurpose),held=res.map((r,i)=>({r,i})).filter(x=>x.r.blockedOnPurpose),done=walk?fixWalkSuccess(walk):undefined;
  const setGoals=(g:Own[]|undefined)=>{host.onGoals(g);setNeed('restart');}; /* the learner's expectations changed: start the walk over with them */
- return <section className={`check-panel${compact?' compact':''}`} aria-label="Check my setup">
+ const cur=walk?.current?walk.results[walk.current.goalIdx]:undefined;
+ return <section className={`check-panel${compact?' compact':''}${phone?' sheet':''}${phone&&peek?' peek':''}`} aria-label="Check my setup">
+  {phone&&<button type="button" className="ck-handle" aria-label={peek?'Expand Check my setup':'Shrink Check my setup'} aria-expanded={!peek} onClick={()=>setPeek(v=>!v)}><i/></button>}
   <header className="ck-head"><strong>Check my setup</strong>
    {walk&&<span className={`ck-score ${failing.length?'bad':'ok'}`}>{failing.length?`${failing.length} of ${res.length} failing`:`${res.length-held.length} of ${res.length} working`}</span>}
    <span className="ck-spacer"/>
    <button type="button" onClick={()=>{if(walk){const w=recheckFixWalk(walk,board,rt);setWalk(w);setOpen(w.current?.goalIdx);}else run();}} aria-label="Re-check everything">Re-check</button>
    {onClose&&<button type="button" className="ck-x" aria-label="Close Check" onClick={onClose}>×</button>}</header>
+  {phone&&peek&&<button type="button" className="ck-peek" onClick={()=>setPeek(false)}>{cur?<><span className="ck-first">First cause</span><b>{cur.faults[0]?.title??cur.label}</b><small>{cur.label} · tap for the fix</small></>:walk?<b>{failing.length?`${failing.length} failing`:'Everything you expect works'}</b>:<b>Checking…</b>}</button>}
   <p className="ck-sub">{own.length?`Checking your ${own.length} expectation${own.length===1?'':'s'}, then what this network is usually expected to do.`:'Checking what this network is usually expected to do.'} <button type="button" className="ck-link" aria-expanded={builder} onClick={()=>setBuilder(b=>!b)}>{builder?'Hide':'I expect…'}</button></p>
   {builder&&<GoalBuilder board={board} own={own} onAdd={g=>setGoals([...own,g])} onRemove={i=>{const gs=[...own];gs.splice(i,1);setGoals(gs.length?gs:undefined);}}/>}
   {!walk?<p className="ck-busy" role="status">Checking…</p>
