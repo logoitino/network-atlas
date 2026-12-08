@@ -6,6 +6,8 @@ import {vendorQuickCommands,completeFlavorOf} from '../manage.ts';
 /** Quick diagnostic commands in the device's own CLI dialect. */
 /** Quick chips come from the CLI engine's per-flavor list (vendorQuickCommands); a selected port adds its own detail chip. */
 export function quickCommands(d:Device,port?:string):{label:string;cmd:string}[]{
+ /* gear without a shell of its own (patch panels, PDUs, IP phones / cameras): no CLI chips */
+ if(d.kind==='patch'||d.kind==='power'||d.kind==='phone'||(d.kind==='workstation'&&/^g\d-|camera/i.test(String(d.modelKey??''))))return [];
  let q:{label:string;cmd:string}[]=[];try{q=vendorQuickCommands(completeFlavorOf(d),d);}catch{q=[];}
  if(!q.length)q=localQuickCommands(d);
  const f=flavorOf(d);const detail=port&&['ios','nxos','eos','junos','aruba'].includes(f)?[{label:`${port} detail`,cmd:f==='aruba'?`show interface ${port}`:`show interfaces ${port}`}]:[];

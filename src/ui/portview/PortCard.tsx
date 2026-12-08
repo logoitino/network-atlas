@@ -201,7 +201,7 @@ export function PortCardTip({board,device,port,rt,anchor,bounds,target}:{board:B
  useLayoutEffect(()=>{const el=ref.current;if(!el)return;const r=el.getBoundingClientRect(),sz={w:r.width,h:r.height};let p=placeCard(anchor,sz,bounds);
   // the device fills the view: stay clear of the port itself instead
   if(!p.fit&&target)p=placeCard({x:target.x-14,y:target.y-14,w:28,h:28},sz,bounds,14);setPos(p);},[anchor.x,anchor.y,anchor.w,anchor.h,bounds.w,bounds.h,port,device.id,target?.x,target?.y]);
- useEffect(()=>{const k=(e:KeyboardEvent)=>{if((e.key==='p'||e.key==='P')&&!(e.target as HTMLElement)?.closest?.('input,textarea,select,[contenteditable]')){pinPort(device.id,port);}};window.addEventListener('keydown',k);return()=>window.removeEventListener('keydown',k);},[device.id,port]);
+ useEffect(()=>{const k=(e:KeyboardEvent)=>{if((e.key==='p'||e.key==='P')&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!(e.target as HTMLElement)?.closest?.('input,textarea,select,[contenteditable]')){e.preventDefault();e.stopPropagation();pinPort(device.id,port);}};window.addEventListener('keydown',k,true);return()=>window.removeEventListener('keydown',k,true);},[device.id,port]); // capture: P over a port pins its card (it must not also arm the workspace's P tool)
  const size=ref.current?{w:ref.current.offsetWidth,h:ref.current.offsetHeight}:{w:0,h:0};
  return <>{pos&&target&&size.w>0&&<Leader pos={pos} size={size} target={target}/>}<div ref={ref} className={`port-card-wrap${pos?` side-${pos.side}`:' measuring'}`} style={pos?{left:pos.left,top:pos.top}:{left:-9999,top:0}}>
   <PortCard board={board} device={device} port={port} rt={rt} mode="tip"/>

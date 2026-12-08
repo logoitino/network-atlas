@@ -96,7 +96,7 @@ export function explainStepFailure(b:Board,s:GuideStep,detail:string,level:Learn
 }
 
 // ------------------------------------------------------------------------------------------------ "Check my setup" walkthrough
-export type FixWalk={goals:{goal:Goal;label:string;mine?:boolean}[];results:(Diagnosis&{blockedOnPurpose?:boolean})[];/** the goal and fault being worked on */current?:{goalIdx:number;fault:Fault};fixed:string[];done:boolean;rounds:number};
+export type FixWalk={/** inferred goals the learner unticked (kept out when goals are re-inferred) */skip?:string[];goals:{goal:Goal;label:string;mine?:boolean}[];results:(Diagnosis&{blockedOnPurpose?:boolean})[];/** the goal and fault being worked on */current?:{goalIdx:number;fault:Fault};fixed:string[];done:boolean;rounds:number};
 /** Expectations for free build: the user's own goals (board.goals) first, then what the engine infers from the topology. */
 export function expectations(b:Board):{goal:Goal;label:string;why:string;mine:boolean}[]{
  const mine=(b.goals??[]).map(x=>({goal:x.goal as unknown as Goal,label:x.label??goalLabel(b,x.goal as unknown as Goal),why:'You expect this.',mine:true}));
@@ -112,10 +112,15 @@ export function intendedBlock(g:Goal):{goal:Goal;label:string}|undefined{
  const r:Goal|undefined=g.kind==='reach'?{...g,expect:'block'}:g.kind==='internet'?{kind:'reach',from:g.host,to:{ip:'8.8.8.8'},expect:'block'}:undefined;return r?{goal:r,label:''}:undefined;
 }
 /** Start a walkthrough over a set of goals: diagnose all, focus the first failing goal's first fault. */
-export function startFixWalk(b:Board,goals:{goal:Goal;label:string;mine?:boolean}[],rt:NetRuntime=createNetRuntime()):FixWalk{return advance({goals,results:[],fixed:[],done:false,rounds:0},b,rt);}
+export function startFixWalk(b:Board,goals:{goal:Goal;label:string;mine?:boolean}[],rt:NetRuntime=createNetRuntime(),skip:string[]=[]):FixWalk{return advance({goals,results:[],fixed:[],done:false,rounds:0,skip},b,rt);}
+const gkey=(g:Goal)=>JSON.stringify(g);
 /** After the learner fixed something (or pressed Re-check): re-diagnose and move to the next fault — or finish. */
 export function recheckFixWalk(w:FixWalk,b:Board,rt:NetRuntime=createNetRuntime()):FixWalk{
- const was=w.current?.fault;const n=advance({...w,rounds:w.rounds+1},b,rt);
+ const was=w.current?.fault;
+ // inferred expectations follow the network (a fixed gateway changes "reaches its gateway"); the learner's own goals stay
+ const mine=w.goals.filter(g=>g.mine),skip=new Set(w.skip??[]);let inferred=w.goals.filter(g=>!g.mine);
+ try{inferred=expectations(b).filter(x=>!x.mine&&!skip.has(gkey(x.goal))&&!mine.some(m=>gkey(m.goal)===gkey(x.goal))).map(x=>({goal:x.goal,label:x.label}));}catch{/* keep */}
+ const n=advance({...w,goals:[...mine,...inferred],rounds:w.rounds+1},b,rt);
  return was&&(!n.current||n.current.fault.id!==was.id)?{...n,fixed:[...n.fixed,was.title]}:n;
 }
 /** "Fix it for me" on the current fault, then re-check. */

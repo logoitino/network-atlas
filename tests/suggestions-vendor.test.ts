@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {blank,make,ports,type Board,type Device,type Kind} from '../src/board.ts';
 import {applianceModels,references,type ApplianceKind,type Reference} from '../src/references.ts';
-import {checkLines,familyOf} from '../src/cli/intents.ts';
+import {checkLines,familyOf,combineIntents,bulkPortIntents,fromIosLines} from '../src/cli/intents.ts';
 import '../src/manage.ts';
 import {initialCli} from '../src/manage.ts';
 import {deviceCommands,liveSuggestion} from '../src/liveGuide.ts';
@@ -36,6 +36,8 @@ export function audit():{checked:number;bad:string[]}{const bad:string[]=[];let 
   try{for(const a of nextBestActions(b,{device:d.id,rt,limit:8})){for(const c of a.cli??[])if(c.device===d.id)add(`advisor:${a.id}`,c.lines);if(a.verify?.device===d.id)add(`advisor-verify:${a.id}`,[a.verify.command]);}}catch(e){bad.push(`${tag(d)} [advisor] threw ${e}`);}
   if(!GUI.has(fam)&&fam!=='win'&&fam!=='linux'&&fam!=='appliance'){try{for(const n of nextCommands(b,d.id,{...initialCli}))add('nextCommands',[n.cmd]);}catch(e){bad.push(`${tag(d)} [nextCommands] threw ${e}`);}}
   try{for(const q of quickCommands(d,p?cliName(d,p):undefined))add('quickCommands',[q.cmd]);}catch(e){bad.push(`${tag(d)} [quickCommands] threw ${e}`);}
+  try{const dp=ports(d).filter(x=>/^(Cu|Fo)\d/.test(x)).slice(0,3);if(dp.length){const sw=d.kind==='switch';const c=combineIntents(d,bulkPortIntents(dp,{description:'Floor 2',mode:sw?'access':undefined,vlan:20,edge:sw,admin:'up'}));if(c.kind==='cli')add('bulkPorts',c.lines);
+   const n=cliName(d,dp[0]);const t=fromIosLines(d,['hostname EDGE1',`interface ${n}`,' description uplink',' no shutdown',...(sw?[' switchport mode access',' switchport access vlan 20']:[]),'ip route 0.0.0.0 0.0.0.0 10.10.10.254']);if(familyOf(d)!=='ios-sw'&&familyOf(d)!=='ios-rt'&&t.lines.length&&!GUI.has(familyOf(d)))add('configTabEcho',t.lines);}}catch(e){bad.push(`${tag(d)} [bulk/configTab] threw ${e}`);}
   try{for(const t of templatesFor(d)){const r=renderTemplate(t,{},d);if(!r.errors.length)add(`template:${t.id}`,r.lines);}}catch(e){bad.push(`${tag(d)} [templates] threw ${e}`);}}
  return {checked,bad};}
 

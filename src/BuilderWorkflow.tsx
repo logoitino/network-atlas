@@ -1,5 +1,6 @@
 import {at,carrier,cableLabel,cableTypeProblem,cableTypesForPair,CABLE_TYPES,endpointConnectorText,medium,ports,type Board,type CableType,type Device,type Endpoint,type PortProfile} from './board';
 import {portMedium} from './board';
+import {commandsFor} from './cli/intents';
 import {deviceOnline,hardwareCoach,hasDualPsu,linkDetail,portOptic,psuPair,transceivers,type OpticKind,psuBays} from './hardware';
 import {opticsForPort} from './hardware';
 import {deviceModelLabel,realPortName} from './references';
@@ -63,13 +64,8 @@ export function ConfigurePanel({board,device,port,onDevice,onPort,onPatch,note,o
  const currentOptic=d&&p?portOptic(d,p):'empty';
  const opticChoices=d&&p?opticsForPort(d,p).filter(k=>k!=='DAC'||k===currentOptic||portSupportsSfp28Dac(d,p)).map(k=>[k,transceivers[k]] as const):[];
  const cliPort=d&&p?realPortName(d,p):'';
- const commands=rec&&p?[
-  'configure terminal',
-  `interface ${/^Gi\d/.test(cliPort)?cliPort:p}`,
-  rec.profile.mode==='access'?'switchport mode access':'switchport mode trunk',
-  rec.profile.mode==='access'?`switchport access vlan ${rec.profile.vlan}`:`switchport trunk allowed vlan ${rec.profile.allowed.join(',')}`,
-  'end',
- ]:[];
+ /* v41: in this switch's own syntax (src/cli/intents.ts); GUI-managed switches get their click path */
+ const commands=rec&&p&&d?(()=>{const r=commandsFor(d,rec.profile.mode==='access'?'access-port':'trunk-port',rec.profile.mode==='access'?{port:p,vlan:rec.profile.vlan}:{port:p,vlans:rec.profile.allowed});return r.kind==='cli'?r.lines:r.kind==='gui'?r.steps:[];})():[];
  function apply(profile:PortProfile){if(!d||!p)return;onPatch({portProfiles:{...d.portProfiles,[p]:profile}},`${d.name} ${realPortName(d,p)}: ${profile.mode==='access'?`access VLAN ${profile.vlan}`:`trunk allows ${profile.allowed.join(', ')}`}.`);}
  return <>
   <h2>Configure the selected port</h2>

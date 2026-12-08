@@ -1,3 +1,6 @@
+import {showCommandsFor,commandsFor,type Intent,type IntentParams} from './cli/intents.ts';
+/** the device's own lines for an intent (+ its verify commands); undefined for GUI-only / unsupported gear */
+function intentCommands(d:Device,i:Intent,p:IntentParams):GuideCommands|undefined{const r=commandsFor(d,i,p);return r.kind==='cli'&&r.lines.length?{device:d.id,lines:[...r.lines,...r.verify.slice(0,1)]}:undefined;}
 import {hasFacilityPanel} from './dc/devicePower.ts';
 import {portDisplayName,portTitle} from './portNames.ts';
 import {hasMgmtPort} from './panels.ts';
@@ -264,7 +267,7 @@ function linkFix(b:Board,e:Endpoint):{body:string;actions:GuideAction[];commands
   const d=at(b,end.device)!;if(d.kind==='patch')continue;
   if(!d.power){actions.push({kind:'power',device:d.id,label:`Power on ${d.name}`});break;}
   if(!deviceOnline(d)){actions.push({kind:'psu',device:d.id,label:`Reseat ${d.name} PSU`});break;}
-  if(d.disabled.includes(end.port)){actions.push({kind:'enable',device:d.id,port:end.port,label:`Enable ${portDisplayName(d,end.port)}`});if(prompt(d))commands={device:d.id,lines:['configure terminal',`interface ${cliPort(d,end.port)}`,'no shutdown','end','show interfaces status']};break;}
+  if(d.disabled.includes(end.port)){actions.push({kind:'enable',device:d.id,port:end.port,label:`Enable ${portDisplayName(d,end.port)}`});commands=intentCommands(d,'no-shutdown',{port:end.port});break;}
  }
  if(!actions.length&&portMedium(at(b,e.device)!,e.port)==='fiber'){
   const qx=c.type?ends.map(en=>{const dv=at(b,en.device)!;return dv.kind==='patch'?undefined:opticChoicesFor(dv,en.port,c.type!);}):[];
@@ -327,12 +330,10 @@ export function deviceChecklist(b:Board,d:Device,view?:GuideView):CheckItem[]{
 /** Commands worth trying on this device right now. */
 export function deviceCommands(b:Board,d:Device,port?:string):GuideCommands|undefined{
  if(d.kind==='patch')return;
- if(!prompt(d)){const peer=b.devices.find(v=>v.id!==d.id&&v.kind!=='patch');return {device:d.id,lines:['show interfaces status',...(peer?[`ping ${peer.name}`]:[])]};}
- const lines=['show interfaces status'];
- if(port&&portMedium(d,port)==='fiber')lines.push('show interfaces transceiver');
- lines.push('show lldp neighbors');
- if(d.kind==='switch')lines.push('show vlan brief','show interfaces trunk');
- return {device:d.id,lines};
+ /* vendor-correct look-around commands from the intent catalogue (src/cli/intents.ts): IOS on Catalyst, NX-OS, EOS, Junos,
+    AOS-CX, FortiOS, PAN-OS, NVUE … — never Cisco syntax on other brands; GUI-only gear gets none (its card shows click paths) */
+ const lines=showCommandsFor(d,port);if(!lines.length)return;
+ return {device:d.id,lines:lines.filter(l=>!/^show interfaces? \S+$/.test(l)||Boolean(port))};
 }
 
 /* ---------------- the live suggestion for the current context ---------------- */
@@ -343,7 +344,7 @@ export function liveSuggestion(b:Board,ctx:{device?:string;port?:string;view?:Gu
   const e={device:d.id,port:ctx.port},c=cableAt(b,e),pn=portDisplayName(d,ctx.port);
   if(!c){
    const fits=cablesForPort(b,e);
-   return {tone:'info',title:`${pn} is free`,body:fits.length?`This port takes ${fits.map(t=>CABLE_TYPES[t].label).join(', ')}. Drag one from the tray\'s Connections tab onto it, or drag from its dot to another port.`:'Nothing in the tray fits this port as modeled.',actions:fits.slice(0,2).map(t=>({kind:'cable',type:t,from:e,label:`Plug ${CABLE_TYPES[t].label} here`})),commands:prompt(d)?{device:d.id,lines:[`show interfaces status`]}:undefined};
+   return {tone:'info',title:`${pn} is free`,body:fits.length?`This port takes ${fits.map(t=>CABLE_TYPES[t].label).join(', ')}. Drag one from the tray\'s Connections tab onto it, or drag from its dot to another port.`:'Nothing in the tray fits this port as modeled.',actions:fits.slice(0,2).map(t=>({kind:'cable',type:t,from:e,label:`Plug ${CABLE_TYPES[t].label} here`})),commands:showCommandsFor(d).length?{device:d.id,lines:showCommandsFor(d).slice(0,1)}:undefined};
   }
   const fix=linkFix(b,e);
   if(fix)return {tone:'warn',title:`${pn}: no carrier`,body:fix.body,actions:fix.actions,commands:fix.commands??deviceCommands(b,d,ctx.port)};
@@ -351,7 +352,7 @@ export function liveSuggestion(b:Board,ctx:{device?:string;port?:string;view?:Gu
   if(want&&!profileMatches(portProfile(d,ctx.port),want.profile)){
    const cp=cliPort(d,ctx.port),pr=want.profile;
    return {tone:'warn',title:`${pn} needs ${pr.mode==='access'?`access VLAN ${pr.vlan}`:`a trunk allowing ${pr.allowed.join(',')}`}`,body:want.why,actions:[{kind:'profile',device:d.id,port:ctx.port,profile:pr,label:pr.mode==='access'?`Apply access VLAN ${pr.vlan}`:`Set trunk · allow ${pr.allowed.join(', ')}`}],
-    commands:{device:d.id,lines:['configure terminal',`interface ${cp}`,...(pr.mode==='access'?['switchport mode access',`switchport access vlan ${pr.vlan}`]:['switchport mode trunk',`switchport trunk allowed vlan ${pr.allowed.join(',')}`]),'end','show interfaces status']}};
+    commands:pr.mode==='access'?intentCommands(d,'access-port',{port:ctx.port,vlan:pr.vlan}):intentCommands(d,'trunk-port',{port:ctx.port,vlans:pr.allowed})};void cp;
   }
   const far=opposite(c,e),peer=at(b,far.device)!;
   return {tone:'ok',title:`${pn} is up`,body:`${cableLabel(c)} to ${peer.name} ${portDisplayName(peer,far.port)}. Check neighbours or trace traffic to confirm.`,actions:[],commands:deviceCommands(b,d,ctx.port)};

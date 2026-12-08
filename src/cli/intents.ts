@@ -5,10 +5,8 @@
    actions call this instead of hard-coding vendor syntax. isCommandValidFor / checkLines replay lines on the vendor's own parser. */
 import {blank,ports,type Board,type Device} from '../board.ts';
 import {flavorOf,resolveIf,orderedPorts} from './common.ts';
-import {cliAccess} from './appliance.ts';
 import {portDisplayName} from '../portNames.ts';
 import {featureSupport,licenceOf} from '../specs/index.ts';
-import {hostOs} from '../hostShell.ts';
 
 export type Intent=
  |'hostname'|'mgmt-ip'|'save'
@@ -41,7 +39,9 @@ export type IntentResult=
 
 // ------------------------------------------------------------------ helpers
 type Fam='ios-sw'|'ios-rt'|'nxos'|'eos'|'junos-sw'|'junos-rt'|'aoscx'|'fos-fw'|'fos-sw'|'panos'|'nvue'|'fboss'|'nvos'|'opengear'|'ap'|'unifi'|'meraki'|'webui'|'ftd'|'win'|'linux'|'appliance'|'none';
-export function familyOf(d:Device):Fam{const f=flavorOf(d);const acc=cliAccess(d);
+/* leaf module: no imports of appliance / hostShell / manage (they import the guide and UI layers) */
+const hostOs=(d:Device)=>d.kind==='workstation'?'windows':d.kind==='server'?'linux':'appliance';
+export function familyOf(d:Device):Fam{const f=flavorOf(d);const acc=f==='host'?(['workstation','server','phone'].includes(d.kind)?'shell':'none'):'cli';
  if(f==='ios')return d.kind==='router'?'ios-rt':'ios-sw';if(f==='nxos')return 'nxos';if(f==='eos')return 'eos';if(f==='junos')return d.kind==='router'?'junos-rt':'junos-sw';if(f==='aruba')return 'aoscx';
  if(f==='fortios')return d.kind==='switch'?'fos-sw':'fos-fw';if(f==='panos')return 'panos';if(f==='nvue')return 'nvue';if(f==='fboss')return 'fboss';if(f==='nvos')return 'nvos';if(f==='opengear')return 'opengear';
  if(f==='ap')return 'ap';if(f==='unifi')return 'unifi';if(f==='meraki')return 'meraki';if(f==='webui')return 'webui';if(f==='ftd')return 'ftd';
@@ -483,12 +483,12 @@ const VER:Partial<Record<Fam,Partial<Record<Intent|'*',(x:R)=>string[]>>>>={
   poe:x=>[`show power inline ${x.port}`],'port-security':x=>[`show port-security interface ${x.port}`],'errdisable-recover':()=>['show interfaces status err-disabled'],lldp:()=>['show lldp neighbors'],cdp:()=>['show cdp neighbors'],'*':x=>[`show interfaces ${x.port}`]},
  nxos:{vlan:()=>['show vlan brief'],'trunk-port':()=>['show interface trunk'],svi:()=>['show ip interface brief'],'interface-ip':()=>['show ip interface brief'],ospf:()=>['show ip ospf neighbors'],bgp:()=>['show ip bgp summary'],hsrp:()=>['show hsrp brief'],'port-channel':()=>['show port-channel summary'],'static-route':()=>['show ip route'],'default-route':()=>['show ip route'],'stp-mode':()=>['show spanning-tree summary'],lldp:()=>['show lldp neighbors'],cdp:()=>['show cdp neighbors'],'*':x=>[`show interface ${x.port}`]},
  eos:{vlan:()=>['show vlan'],'trunk-port':()=>['show interfaces trunk'],svi:()=>['show ip interface brief'],'interface-ip':()=>['show ip interface brief'],ospf:()=>['show ip ospf neighbor'],bgp:()=>['show ip bgp summary'],vrrp:()=>['show vrrp brief'],varp:()=>['show ip virtual-router'],mlag:()=>['show mlag'],'port-channel':()=>['show port-channel summary'],'static-route':()=>['show ip route'],'default-route':()=>['show ip route'],lldp:()=>['show lldp neighbors'],'*':x=>[`show interfaces ${x.port}`]},
- 'junos-sw':{vlan:()=>['show vlans'],'access-port':()=>['show ethernet-switching interface'],'trunk-port':()=>['show ethernet-switching interface'],svi:()=>['show interfaces terse irb'],'interface-ip':()=>['show interfaces terse'],ospf:()=>['show ospf neighbor'],bgp:()=>['show bgp summary'],vrrp:()=>['show vrrp summary'],'port-channel':()=>['show lacp interfaces'],'static-route':()=>['show route protocol static'],'default-route':()=>['show route 0.0.0.0/0'],lldp:()=>['show lldp neighbors'],poe:()=>['show poe interface'],'*':x=>[`show interfaces ${x.port} terse`]},
+ 'junos-sw':{vlan:()=>['show vlans'],'access-port':()=>['show ethernet-switching table'],'trunk-port':()=>['show ethernet-switching table'],svi:()=>['show interfaces terse irb'],'interface-ip':()=>['show interfaces terse'],ospf:()=>['show ospf neighbor'],bgp:()=>['show bgp summary'],vrrp:()=>['show vrrp summary'],'port-channel':()=>['show lacp interfaces'],'static-route':()=>['show route protocol static'],'default-route':()=>['show route 0.0.0.0/0'],lldp:()=>['show lldp neighbors'],poe:()=>['show poe interface'],'*':x=>[`show interfaces ${x.port} terse`]},
  aoscx:{vlan:()=>['show vlan'],'access-port':()=>['show vlan port all'],'trunk-port':()=>['show interface brief'],svi:()=>['show ip interface brief'],ospf:()=>['show ip ospf neighbors'],bgp:()=>['show bgp all summary'],vrrp:()=>['show vrrp brief'],'port-channel':()=>['show lacp aggregates'],'static-route':()=>['show ip route'],'*':x=>[`show interface ${x.port}`]},
  'fos-fw':{'interface-ip':()=>['get system interface physical'],'static-route':()=>['get router info routing-table all'],'default-route':()=>['get router info routing-table all'],'nat-pat':()=>['diagnose sys session list'],ospf:()=>['get router info ospf neighbor'],'*':()=>['get system interface physical']},
- 'fos-sw':{vlan:()=>['diagnose switch vlan list'],'*':()=>['diagnose switch physical-ports summary']},
+ 'fos-sw':{'*':()=>['show switch interface']},
  panos:{'interface-ip':()=>['show interface all'],'static-route':()=>['show routing route'],ospf:()=>['show routing protocol ospf neighbor'],bgp:()=>['show routing protocol bgp summary'],'nat-pat':()=>['show session all'],'*':()=>['show interface all']},
- nvue:{vlan:()=>['nv show bridge domain br_default vlan'],bgp:()=>['nv show vrf default router bgp neighbor'],'static-route':()=>['nv show vrf default router rib ipv4 route'],'*':x=>[`nv show interface ${x.port}`]},
+ nvue:{bgp:()=>['nv show vrf default router bgp neighbor'],'static-route':()=>['nv show vrf default router rib ipv4 route'],'*':x=>[`nv show interface ${x.port}`]},
  win:{'*':()=>['ipconfig /all']},linux:{'*':()=>['ip addr','ip route']}};
 VER['ios-rt']=VER['ios-sw'];VER['junos-rt']=VER['junos-sw'];
 
@@ -545,16 +545,66 @@ export function showCommandsFor(d:Device,port?:string):string[]{const fam=family
  switch(fam){
   case 'ios-sw':return ['show interfaces status',...(pn?[`show interfaces ${pn}`]:[]),'show cdp neighbors','show vlan brief','show interfaces trunk'];
   case 'ios-rt':return ['show ip interface brief',...(pn?[`show interfaces ${pn}`]:[]),'show cdp neighbors','show ip route'];
-  case 'nxos':return ['show interface status',...(pn?[`show interface ${pn}`]:[]),'show lldp neighbors','show vlan brief','show interface trunk'];
+  case 'nxos':return ['show interface brief',...(pn?[`show interface ${pn}`]:[]),'show lldp neighbors','show vlan brief','show interface trunk'];
   case 'eos':return ['show interfaces status',...(pn?[`show interfaces ${pn}`]:[]),'show lldp neighbors','show vlan','show interfaces trunk'];
-  case 'junos-sw':return ['show interfaces terse',...(pn?[`show interfaces ${pn}`]:[]),'show lldp neighbors','show vlans','show ethernet-switching interface'];
+  case 'junos-sw':return ['show interfaces terse',...(pn?[`show interfaces ${pn}`]:[]),'show lldp neighbors','show vlans','show ethernet-switching table'];
   case 'junos-rt':return ['show interfaces terse',...(pn?[`show interfaces ${pn}`]:[]),'show lldp neighbors','show route'];
   case 'aoscx':return ['show interface brief',...(pn?[`show interface ${pn}`]:[]),'show lldp neighbor-info','show vlan'];
-  case 'fos-fw':return ['get system interface physical','get router info routing-table all','get system arp'];
-  case 'fos-sw':return ['diagnose switch physical-ports summary','diagnose switch vlan list','get switch lldp neighbors-summary'];
+  case 'fos-fw':return ['get system interface physical','get router info routing-table all','get system status'];
+  case 'fos-sw':return ['get system interface physical','show switch interface','get system status'];
   case 'panos':return ['show interface all','show routing route','show arp all'];
-  case 'nvue':return ['nv show interface',...(pn?[`nv show interface ${pn}`]:[]),'nv show service lldp','nv show bridge domain br_default vlan'];
+  case 'nvue':return ['nv show interface',...(pn?[`nv show interface ${pn}`]:[]),'nv show system','nv show vrf default router rib ipv4 route'];
   case 'fboss':return ['fboss2 show port','fboss2 show lldp','fboss2 show route'];
   case 'opengear':return ['ogcli get ports','ogcli get physifs'];
   case 'win':return ['ipconfig /all','arp -a'];case 'linux':return ['ip -br addr','ip route','ip neigh'];
   default:return [];}}
+
+/** Several intents for one device merged into one typed block (bodies concatenated, wrapped once in the vendor's config mode).
+    GUI-only gear returns its click paths; intents the model lacks are listed with the reason. */
+export function combineIntents(d:Device,items:{intent:Intent|string;params?:IntentParams}[]):{kind:'cli'|'gui'|'none';lines:string[];steps:string[];unsupported:string[]}{
+ const fam=familyOf(d);const body:string[]=[],steps:string[]=[],unsupported:string[]=[];
+ for(const it of items){const r=commandsFor(d,it.intent,it.params??{});if(r.kind==='cli')body.push(...r.body);else if(r.kind==='gui')steps.push(...r.steps.filter(s=>!steps.includes(s)));else unsupported.push(`${it.intent}: ${r.reason}`);}
+ if(body.length)return {kind:'cli',lines:cfgWrap(fam,body),steps,unsupported};return {kind:steps.length?'gui':'none',lines:[],steps,unsupported};}
+/** Bulk port panel: the selected ports' changes in this device's own syntax. */
+export function bulkPortIntents(ports:string[],o:{description?:string;mode?:'access'|'trunk';vlan?:number;vlans?:number[];native?:number;edge?:boolean;speed?:string;admin?:'up'|'down'}):{intent:Intent;params:IntentParams}[]{
+ const out:{intent:Intent;params:IntentParams}[]=[];
+ for(const port of ports){if(o.description)out.push({intent:'description',params:{port,description:o.description}});
+  if(o.mode==='access')out.push({intent:'access-port',params:{port,vlan:o.vlan}});if(o.mode==='trunk')out.push({intent:'trunk-port',params:{port,vlans:o.vlans,...(o.native?{native:o.native}:{})}});
+  if(o.edge&&o.mode!=='trunk')out.push({intent:'portfast',params:{port}},{intent:'bpduguard',params:{port}});
+  if(o.speed)out.push({intent:'speed-duplex',params:{port,speed:o.speed==='auto'?'auto':Number(o.speed)}});
+  if(o.admin)out.push({intent:o.admin==='up'?'no-shutdown':'shutdown',params:{port}});}
+ return out;}
+
+/** The Config tab echoes what each form did as IOS lines (Packet Tracer style). On other platforms, re-express those lines through
+    the intents so the learner sees THIS device's syntax; lines with no catalogued equivalent are reported, never shown as IOS. */
+export function fromIosLines(d:Device,ios:string[]):{lines:string[];untranslated:string[]}{const fam=familyOf(d);
+ if(fam==='ios-sw'||fam==='ios-rt')return {lines:ios,untranslated:[]};
+ const items:{intent:Intent;params:IntentParams}[]=[];const untranslated:string[]=[];let ifn:string|undefined,vlanCtx:number|undefined,ospf=false;
+ const mask2len=(m:string)=>m.split('.').reduce((a,x)=>a+Number(x).toString(2).replace(/0/g,'').length,0);
+ for(const raw of ios){const l=raw.trim();let m:RegExpMatchArray|null;
+  if(!raw.startsWith(' ')){ifn=undefined;vlanCtx=undefined;ospf=false;}
+  if((m=l.match(/^interface (\S+)$/))){ifn=m[1];continue;}
+  if((m=l.match(/^vlan (\d+)$/))){vlanCtx=Number(m[1]);items.push({intent:'vlan',params:{vlan:vlanCtx}});continue;}
+  if((m=l.match(/^name (\S+)$/))&&vlanCtx){items.push({intent:'vlan',params:{vlan:vlanCtx,name:m[1]}});continue;}
+  if((m=l.match(/^hostname (\S+)$/))){items.push({intent:'hostname',params:{hostname:m[1]}});continue;}
+  if(l==='ip routing'){items.push({intent:'ip-routing',params:{}});continue;}
+  if((m=l.match(/^ip route (\S+) (\S+) (\S+)(?: (\d+))?$/))){items.push({intent:m[4]?'floating-route':'static-route',params:{prefix:`${m[1]}/${mask2len(m[2])}`,nextHop:m[3],...(m[4]?{distance:Number(m[4])}:{})}});continue;}
+  if(/^router ospf/.test(l)){ospf=true;continue;}
+  if((m=l.match(/^network (\S+) (\S+) area (\S+)$/))&&ospf){items.push({intent:'ospf',params:{networks:[{network:m[1],wildcard:m[2],area:m[3]}]}});continue;}
+  if(ifn){const vl=ifn.match(/^vlan\s*(\d+)$/i);
+   if(l==='shutdown'||l==='no shutdown'){items.push({intent:l==='shutdown'?'shutdown':'no-shutdown',params:{port:ifn}});continue;}
+   if((m=l.match(/^description (.+)$/))){items.push({intent:'description',params:{port:ifn,description:m[1]}});continue;}
+   if(l==='switchport mode access'||l==='switchport mode trunk')continue;
+   if((m=l.match(/^switchport access vlan (\d+)$/))){items.push({intent:'access-port',params:{port:ifn,vlan:Number(m[1])}});continue;}
+   if((m=l.match(/^switchport trunk allowed vlan ([\d,-]+)$/))){items.push({intent:'trunk-port',params:{port:ifn,vlans:m[1].split(',').map(Number).filter(Boolean)}});continue;}
+   if((m=l.match(/^switchport trunk native vlan (\d+)$/))){items.push({intent:'trunk-port',params:{port:ifn,native:Number(m[1])}});continue;}
+   if((m=l.match(/^switchport voice vlan (\d+)$/))){items.push({intent:'voice-vlan',params:{port:ifn,voiceVlan:Number(m[1])}});continue;}
+   if((m=l.match(/^ip address (\S+) (\S+)$/))){items.push(vl?{intent:'svi',params:{vlan:Number(vl[1]),ip:m[1],mask:m[2]}}:{intent:'interface-ip',params:{port:ifn,ip:m[1],mask:m[2]}});continue;}
+   if((m=l.match(/^ip helper-address (\S+)$/))){items.push({intent:'dhcp-relay',params:{...(vl?{vlan:Number(vl[1])}:{port:ifn}),server:m[1]}});continue;}
+   if(l==='spanning-tree portfast'){items.push({intent:'portfast',params:{port:ifn}});continue;}
+   if(l==='spanning-tree bpduguard enable'){items.push({intent:'bpduguard',params:{port:ifn}});continue;}
+   if((m=l.match(/^speed (\S+)$/))){items.push({intent:'speed-duplex',params:{port:ifn,speed:m[1]==='auto'?'auto':Number(m[1])}});continue;}
+   if((m=l.match(/^mtu (\d+)$/))){items.push({intent:'interface-mtu',params:{port:ifn,mtu:Number(m[1])}});continue;}
+   if(/^switchport port-security/.test(l)){if(!items.some(x=>x.intent==='port-security'&&x.params.port===ifn))items.push({intent:'port-security',params:{port:ifn}});continue;}}
+  untranslated.push(l);}
+ const c=combineIntents(d,items);return {lines:c.kind==='cli'?c.lines:c.steps,untranslated:[...untranslated,...c.unsupported]};}

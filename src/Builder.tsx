@@ -76,7 +76,7 @@ import type {LinkImpair} from './net/types';
 import {designPackage} from './dc/package';
 import {DiagramView} from './diagram/DiagramView';
 import {CheckPanel,type CheckHost} from './ui/check/CheckPanel';
-import {clearHighlight as clearRing,showTarget} from './ui/highlight';
+import {clearHighlight as clearRing,showTarget,ringElement} from './ui/highlight';
 import {withViewTransition} from './motion/viewTransition';
 import {useOnboarding,menuShown,trayAllowed,setTier,restartFirstRun,setLadderFolded,clearPending,syncTier,LEVEL_OF,type FirstRunCtx} from './ui/onboarding/onboarding';
 import {FirstRunCoach,NextStepPill} from './ui/onboarding/FirstRun';
@@ -2105,7 +2105,12 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
    if(!fail&&f)for(const t of f.targets){const tt=t as {kind:string;deviceId?:string;slot?:string};if(tt.kind==='port'&&tt.deviceId){fail=cableAtPort(tt.deviceId,tt.slot);if(fail)break;}}
    if(fail&&!cs.includes(fail))cs.push(fail);
    setHighlight(cs.filter(c=>c!==fail));setHops(cs.map(c=>{const cb=board.cables.find(x=>x.id===c)!;return {cable:c,from:cb.a.device,to:cb.b.device,frame:'',detail:c===fail?(f?.title??''):'',ok:c!==fail};}));
-   const t=f?.targets[0];if(t)void showTarget(t as never,guideHosts);},
+   // show the whole checked path (fit the map), then ring the first cause's device / port on whichever view is up
+   const t=f?.targets[0] as {kind?:string;deviceId?:string;slot?:string}|undefined;
+   if(show2D&&!diagramShown)fitRef.current();
+   window.setTimeout(()=>{const sel=t?.deviceId?(t.kind==='port'&&t.slot?`[data-port="${t.deviceId}:${t.slot}"]`:`[data-device="${t.deviceId}"]`):'';
+    const el=(sel&&document.querySelector(diagramShown?`svg.diagram-svg [data-dev="${t!.deviceId}"]`:sel))||(sel&&document.querySelector(`[data-device="${t!.deviceId}"]`));
+    if(el)ringElement(el,f?.title??'Here',7000);else if(t)void showTarget(t as never,guideHosts);},show2D&&!diagramShown?340:30);},
   onClearShow:()=>{setHighlight([]);setHops([]);clearRing();},
   onTypeIt:(device,lines)=>guideTypeCli(device,lines),
   onDoIt:(b,msg)=>update(b,msg),

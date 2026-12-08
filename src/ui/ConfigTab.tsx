@@ -1,3 +1,4 @@
+import {fromIosLines} from '../cli/intents';
 import {useEffect,useRef,useState} from 'react';
 import {ports,type Board,type Device,type PortProfile} from '../board';
 import {realPortName} from '../references';
@@ -27,7 +28,7 @@ export const isHost=(d:Device)=>(d.kind==='workstation'||d.kind==='server'||d.ki
 
 type Section={id:string;label:string;group:string};
 
-/** Packet Tracer-style Config tab: GUI forms that write the same config the CLI does, with the equivalent IOS commands echoed. */
+/** Packet Tracer-style Config tab: GUI forms that write the same config the CLI does, with the equivalent commands echoed in this device's own syntax (src/cli/intents.ts). */
 export function ConfigTab({board,device,onNet,onPatch,note,initialPort,onRunCli,rt}:{rt?:NetRuntime;board:Board;device:Device;onNet:(net:NetConfig,cmds:string[])=>void;onPatch:(delta:Partial<Device>,msg:string)=>void;note:(m:string)=>void;initialPort?:string;onRunCli?:(lines:string[])=>void}){
  const d=device,net=d.net??{},sw=d.kind==='switch',rl=isRouterLike(d)||d.kind==='switch';
  const [showAllPorts,setShowAllPorts]=useState(false);
@@ -68,7 +69,7 @@ export function ConfigTab({board,device,onNet,onPatch,note,initialPort,onRunCli,
    {cur.startsWith('if:')&&(d.kind==='router'||d.kind==='firewall')&&<ImpairControl d={d} port={cur.slice(3)} name={hostPortName(board,d,cur.slice(3))} apply={apply} note={note}/>}
    {cur.startsWith('svi:')&&<SviForm d={d} vlan={cur.slice(4)} apply={apply} note={note}/>}
   </div>
-  <details className="cfg-log" open={log.length>0}><summary>Equivalent CLI commands</summary><pre ref={logRef} aria-label="Equivalent IOS commands">{log.length?log.join('\n'):'Changes you make here appear as the CLI commands that do the same thing.'}</pre></details>
+  <details className="cfg-log" open={log.length>0}><summary>Equivalent CLI commands</summary><pre ref={logRef} aria-label="Equivalent CLI commands">{log.length?(()=>{const t=fromIosLines(d,log);return t.lines.join('\n')+(t.untranslated.length?`\n\n# set in the form (no catalogued CLI equivalent for this platform): ${t.untranslated.length} line(s)`:'');})():'Changes you make here appear as the CLI commands that do the same thing.'}</pre></details>
  </section>;
 }
 

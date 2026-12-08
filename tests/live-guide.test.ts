@@ -25,9 +25,10 @@ test('live suggestion walks from empty board to a working VLAN with commands',()
  const r=plugCable(b,{device:'ws',port:'Cu1'},{device:'sw',port:'Cu1'},'cat6-ethernet');assert.ok(r.board);
  const port=liveSuggestion(r.board!,{device:'sw',port:'Cu1'});
  assert.equal(port.tone,'warn');assert.equal(port.actions[0].kind,'profile');
- assert.deepEqual(port.commands?.lines,['configure terminal','interface Gi1/0/1','switchport mode access','switchport access vlan 20','end','show interfaces status']);
+ /* v41: lines come from the intent catalogue (src/cli/intents.ts) — typed from the user prompt, VLAN created, verify last */
+ assert.deepEqual(port.commands?.lines,['enable','configure terminal','vlan 20','exit','interface Gi1/0/1',' switchport mode access',' switchport access vlan 20',' no shutdown','exit','end','show interfaces Gi1/0/1 switchport']);
  const sw=r.board!.devices.find(d=>d.id==='sw')!;sw.disabled=['Cu1'];
- const down=liveSuggestion(r.board!,{device:'sw',port:'Cu1'});assert.match(down.title,/no carrier/);assert.equal(down.actions[0].kind,'enable');assert.ok(down.commands?.lines.includes('no shutdown'));
+ const down=liveSuggestion(r.board!,{device:'sw',port:'Cu1'});assert.match(down.title,/no carrier/);assert.equal(down.actions[0].kind,'enable');assert.ok(down.commands?.lines.some(l=>l.trim()==='no shutdown'));
  sw.disabled=[];sw.portProfiles={Cu1:{mode:'access',vlan:20}};
  assert.equal(liveSuggestion(r.board!,{device:'sw',port:'Cu1'}).tone,'ok');
  assert.ok(deviceChecklist(r.board!,sw).every(i=>i.done));

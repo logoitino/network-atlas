@@ -207,3 +207,12 @@ test('QA40 round 2: MX204 front order (HW guide Fig. 16), front service ports, r
  // C9200: the MODE button sits by the LEDs, clear of the model name (bottom-left)
  const b=panelSpec(mk('switch','c9200-48p')).extras.filter(e=>e.kind==='button'&&e.label==='MODE');assert.equal(b.length,1);assert.ok(b[0].y<8);
 });
+
+test('QA40f P1-4: PA-3220 HSCI takes only an SFP+ DAC; rear has PS1 left / PS2 right, SSD bay, fan tray, ground studs',async()=>{
+ const {cablesForPort}=await import('../src/liveGuide.ts');
+ const d:Device={...make('firewall',0),id:'fw',modelKey:'pa-3220' as never};const b:Board={...blank(),devices:[d]};
+ const t=cablesForPort(b,{device:'fw',port:'Fo9'});assert.ok(t.length&&t.every(x=>/dac/.test(x)),JSON.stringify(t));
+ const r=panelSpec(d,{side:'rear'});const psu=r.extras.filter(e=>e.kind==='psu');assert.equal(psu.length,2);
+ assert.ok(psu[0].text==='PS1'&&psu[0].x<0&&psu[1].text==='PS2'&&psu[1].x>0);
+ assert.ok(r.extras.some(e=>/SSD/.test(e.label??'')));assert.equal(r.extras.filter(e=>e.kind==='ground').length,2);assert.equal(r.extras.filter(e=>/^FAN/.test(e.text??'')).length,3);
+});

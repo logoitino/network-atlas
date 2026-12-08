@@ -1,9 +1,10 @@
 /* Configuration templates: practical baselines a learner fills in and applies through the real CLI. */
 import {at,type Board,type Device,type Kind} from './board.ts';
 import type {NetRuntime} from './net/types.ts';
-import {flavorOf,resolveIf,resolveRange,isIp,isMask,cliName,longIf,maskToWild,netOf} from './cli/common.ts';
+import {flavorOf,resolveIf,resolveRange,isIp,isMask,cliName,longIf,maskToWild,netOf,orderedPorts} from './cli/common.ts';
 import {vlanListOk} from './cli/parser.ts';
 import {runLiveCli,initialCli,cliPrompt} from './manage.ts';
+import {checkLines} from './cli/intents.ts';
 
 export type TemplateVar={key:string;label:string;default?:string;kind:'text'|'ip'|'mask'|'vlan'|'vlanList'|'port'|'portRange'|'secret';help:string};
 export type Template={id:string;title:string;description:string;appliesTo:Kind[];vendor:'ios'|'junos'|'nxos';vars:TemplateVar[];lines:(v:Record<string,string>)=>string[]};
@@ -67,13 +68,20 @@ export const TEMPLATES:Template[]=[
 
 export function templateById(id:string){return TEMPLATES.find(t=>t.id===id);}
 /** Templates that make sense for this device (kind and CLI flavour). */
-const NX_OK=['ospf-single','vlan-access','trunk-uplink','svi-routing','edge-stp','lacp','acl-vty','dhcp-relay'];
-export function templatesFor(d:Device):Template[]{const f=flavorOf(d);const vendor=f==='nxos'?'nxos':f==='junos'?'junos':f==='ios'||f==='eos'?'ios':undefined;if(!vendor)return [];return TEMPLATES.filter(t=>t.appliesTo.includes(d.kind)&&(t.vendor===vendor||vendor==='nxos'&&t.vendor==='ios'&&NX_OK.includes(t.id)));}
+const NX_OK=['ospf-single','vlan-access','trunk-uplink','svi-routing','edge-stp','lacp','acl-vty'];
+export function templatesFor(d:Device):Template[]{const f=flavorOf(d);const vendor=f==='nxos'?'nxos':f==='junos'?'junos':f==='ios'?'ios':f==='eos'?'eos':undefined;if(!vendor)return [];
+ /* IOS templates are Cisco IOS syntax: offered on IOS-XE, and on NX-OS / EOS only where the same lines are valid there (each is checked on the device's own parser) */
+ return TEMPLATES.filter(t=>t.appliesTo.includes(d.kind)&&(t.vendor===vendor||(vendor==='nxos'||vendor==='eos')&&t.vendor==='ios'&&(vendor==='eos'||NX_OK.includes(t.id))&&templateValid(t,d)));}
+const TV=new Map<string,boolean>();
+function templateValid(t:Template,d:Device):boolean{const k=`${t.id}|${String(d.modelKey??d.reference)}|${d.kind}`;let v=TV.get(k);if(v===undefined){const r=renderTemplate(t,{},d);v=!r.errors.length&&checkLines(undefined,d,[...(flavorOf(d)==='eos'?['enable']:[]),...r.lines]).ok;TV.set(k,v);}return v;}
 
 /** Fill defaults, validate every variable (against the device when given) and produce the CLI lines. */
 export function renderTemplate(t:Template,vars:Record<string,string>,d?:Device):{lines:string[];errors:string[]}{
  const v:Record<string,string>={},errors:string[]=[];
- for(const x of t.vars){const raw=(vars[x.key]??x.default??'').trim();v[x.key]=raw;
+ for(const x of t.vars){let dflt=x.default;
+  /* interface defaults follow the device: a port that exists on THIS model (Vlan on switches, a routed port on routers) */
+  if(d&&dflt&&x.key==='iface'&&!resolveIf(d,dflt)&&!(d.kind==='switch'&&/^vlan\d/i.test(dflt))){const p=orderedPorts(d).find(q=>/^(Cu|Fo)\d/.test(q));if(p)dflt=cliName(d,p);}
+  const raw=(vars[x.key]??dflt??'').trim();v[x.key]=raw;
   if(!raw){if(x.default===''||x.kind==='text'&&x.default==='')continue;errors.push(`${x.label}: required`);continue;}
   switch(x.kind){
    case 'ip':if(!isIp(raw))errors.push(`${x.label}: "${raw}" is not an IPv4 address`);break;

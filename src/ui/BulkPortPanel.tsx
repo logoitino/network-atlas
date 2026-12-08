@@ -1,30 +1,24 @@
 import {useState} from 'react';
 import type {Board,Device} from '../board';
 import {realPortName} from '../references';
+import {combineIntents,bulkPortIntents} from '../cli/intents';
 
-/** Configure several ports at once (Shift/Ctrl-click ports to select). Generates the IOS commands and runs them in the CLI so the learner sees them. */
+/** Configure several ports at once (Shift/Ctrl-click ports to select). Generates the device's own commands and runs them in the CLI so the learner sees them. */
 export function BulkPortPanel({board,device,ports,onRun,onClear,onSelect}:{board:Board;device:Device;ports:string[];onRun:(lines:string[])=>void;onClear:()=>void;onSelect?:(which:'free'|'copper'|'fiber'|'all')=>void}){
  const [mode,setMode]=useState<'keep'|'access'|'trunk'>('keep'),[vlan,setVlan]=useState('10'),[allowed,setAllowed]=useState('10,20'),[native,setNative]=useState(''),[desc,setDesc]=useState(''),[admin,setAdmin]=useState<'keep'|'up'|'down'>('keep'),[edge,setEdge]=useState(false),[speed,setSpeed]=useState('keep');
  const names=ports.map(p=>realPortName(device,p));
- const vendorIos=!/junos|fboss/i.test(String(device.modelKey??''))&&device.kind!=='workstation'&&device.kind!=='server';
  const routed=device.kind==='router'||device.kind==='firewall';
- const lines=(()=>{const out:string[]=[];const body:string[]=[];
-  if(desc.trim())body.push(` description ${desc.trim()}`);
-  if(!routed&&mode==='access'){body.push(' switchport mode access',` switchport access vlan ${vlan}`);}
-  if(!routed&&mode==='trunk'){body.push(' switchport mode trunk',` switchport trunk allowed vlan ${allowed.replace(/\s+/g,'')}`);if(native.trim())body.push(` switchport trunk native vlan ${native.trim()}`);}
-  if(!routed&&edge&&mode!=='trunk')body.push(' spanning-tree portfast',' spanning-tree bpduguard enable');
-  if(speed!=='keep')body.push(speed==='auto'?' speed auto':` speed ${speed}`);
-  if(admin==='up')body.push(' no shutdown');if(admin==='down')body.push(' shutdown');
-  if(!body.length)return out;
-  for(const n of names)out.push(`interface ${n}`,...body);
-  return ['configure terminal',...out,'end'];})();
+ /* v41: the commands come from the intent catalogue in this device's own syntax (IOS, NX-OS, EOS, Junos, AOS-CX, FortiOS, NVUE …) */
+ const csv=(v:string)=>v.replace(/\s+/g,'').split(',').flatMap(x=>{const m=x.match(/^(\d+)-(\d+)$/);return m?Array.from({length:Math.max(0,Math.min(64,+m[2]-+m[1]+1))},(_,k)=>+m[1]+k):x?[+x]:[];});
+ const plan=combineIntents(device,bulkPortIntents(ports,{description:desc.trim()||undefined,mode:routed||mode==='keep'?undefined:mode,vlan:Number(vlan),vlans:csv(allowed),native:native.trim()?Number(native):undefined,edge:!routed&&edge,speed:speed==='keep'?undefined:speed,admin:admin==='keep'?undefined:admin}));
+ const lines=plan.lines;const vendorIos=plan.kind!=='gui';
  const okVlan=(v:string)=>/^\d+$/.test(v)&&+v>=1&&+v<=4094;
  const err=mode==='access'&&!okVlan(vlan)?'VLAN must be 1–4094.':mode==='trunk'&&!/^\d+(-\d+)?(,\d+(-\d+)?)*$/.test(allowed.replace(/\s+/g,''))?'Allowed VLANs look like 10,20,30-40.':native&&!okVlan(native)?'Native VLAN must be 1–4094.':'';
  return <section className="bulk-ports" aria-label="Configure selected ports">
   <header><strong>{ports.length} ports selected</strong><span className="fine">{names.slice(0,4).join(', ')}{names.length>4?` +${names.length-4}`:''}</span><button onClick={onClear} aria-label="Clear port selection">Clear</button></header>
   {onSelect&&<div className="bulk-sel" role="group" aria-label="Quick select"><span>Select:</span><button onClick={()=>onSelect('free')}>Free ports</button><button onClick={()=>onSelect('copper')}>All copper</button><button onClick={()=>onSelect('fiber')}>All fiber/uplinks</button><button onClick={()=>onSelect('all')}>All</button></div>}
   <p className="fine">Shift- or Ctrl-click more ports on the faceplate to add or remove them. Changes run as real CLI commands so you can see exactly what they do.</p>
-  {!vendorIos&&<p className="lg-detail">This device doesn't use IOS syntax — use its CLI for bulk changes.</p>}
+  {!vendorIos&&<p className="lg-detail">This device is managed from its GUI: {plan.steps.join(' › ')}</p>}{plan.unsupported.length>0&&<p className="lg-detail">{plan.unsupported.join(' · ')}</p>}
   <div className="cfg-grid3">
    <label><span>Description</span><input value={desc} onChange={e=>setDesc(e.target.value)} placeholder="e.g. Floor 2 desks"/></label>
    <label><span>Admin state</span><select value={admin} onChange={e=>setAdmin(e.target.value as 'keep')}><option value="keep">Keep</option><option value="up">Enable (no shutdown)</option><option value="down">Disable (shutdown)</option></select></label>

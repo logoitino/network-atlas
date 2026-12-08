@@ -43,3 +43,11 @@
 .ck-held strong{color:#1e3a8a}.ck-held ul{margin:0;padding:0;list-style:none;display:grid;gap:4px}
 .ck-held li{display:flex;gap:8px;align-items:flex-start}.ck-held li span:nth-child(2){flex:1;display:grid}.ck-held small{color:#33454d}.ck-held li button{min-height:26px;padding:0 8px}
 .ck-dot.info{background:#dbeafe;color:#1d4ed8;font-style:italic}
+.ck-x{color:#33454d!important}.ck-x:hover{background:#eef3f5!important}
+.ck-nofix{margin:6px 0 0;color:#5b6b73}
+/* while Check is open, the live guide card steps aside */
+.scene:has(.check-panel:not(.compact)) .live-guide{display:none}
+.ck-fail.current{border-color:#f87171}
+.ck-held-act{display:flex;gap:4px;flex-wrap:wrap}
+.ck-not{display:inline-flex;align-items:center;gap:4px;color:#33454d}
+.ck-success details{margin-top:4px;text-align:left}

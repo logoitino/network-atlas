@@ -1,5 +1,6 @@
 /* CLI coaching: one-line "% Tip:" hints after errors, plain-English command explanations, and
    context-aware next-command suggestions. Pure functions over the board; never change config. */
+import {familyOf,showCommandsFor} from './intents.ts';
 import {isUnifi,unifiRole} from './unifi.ts';
 import {at,type Board,type Device} from '../board.ts';
 import {portProfile} from '../switching.ts';
@@ -281,6 +282,9 @@ export function nextCommands(board:Board,deviceId:string,session:CliSession):Nex
   else{add('show interfaces terse','check link state and addresses');add('show lldp neighbors','confirm cabling');add('show route','check routes');add('configure','start editing');}return out;}
  if(f==='fboss'){add('fboss2 show port','port and transceiver status');add('fboss2 show lldp','verify neighbours');add('fboss2 show route','check ECMP routes');if(n.bgp)add('fboss2 show bgp summary','BGP sessions');add('fboss2 show transceiver','optic DOM levels');return out;}
  if(f==='host')return out;
+ /* other network OSes: the vendor's own look-around commands (src/cli/intents.ts) and its way into configuration */
+ if(!['ios','nxos','eos'].includes(f)){const fam=familyOf(d);const enter:Record<string,[string,string]>={aoscx:['configure terminal','start configuring (AOS-CX)'],'fos-fw':['config system interface','edit interfaces (FortiOS config blocks)'],'fos-sw':['config switch interface','edit switch ports (FortiSwitchOS)'],panos:['configure','enter configuration mode (set … then commit)'],nvue:['nv config diff','review pending NVUE changes before nv config apply']};
+  for(const c of showCommandsFor(d).slice(0,4))add(c,'see interfaces, neighbours and state in this vendor\'s syntax');if(enter[fam])add(enter[fam][0],enter[fam][1]);return out;}
  const mode=session.mode,sw=d.kind==='switch';
  const hostPort=ports.find(p=>{const c=cableOn(board,d.id,p);if(!c)return false;const o=c.a.device===d.id?c.b:c.a;const od=at(board,o.device);return od&&['workstation','server','phone','ap'].includes(od.kind);});
  const swPort=ports.find(p=>{const c=cableOn(board,d.id,p);if(!c)return false;const o=c.a.device===d.id?c.b:c.a;const od=at(board,o.device);return od&&(od.kind==='switch'||od.kind==='router');});

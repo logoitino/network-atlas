@@ -2008,3 +2008,7 @@ nav.workspaces{z-index:30}
 .chassis-reference>.chassis-header .chassis-title-row>div{flex:1 1 auto;min-width:0}
 .chassis-reference>.chassis-header .chassis-title-row>button{flex:0 0 auto;white-space:nowrap;min-height:26px;padding:2px 8px;font-size:11.5px}
 .chassis-reference>.chassis-header .scroll-menu button,.chassis-reference>.chassis-header .scroll-menu b,.chassis-reference>.chassis-header .scroll-menu label{white-space:nowrap}
+/* v41 (QA P2-14): while a "what just happened" toast sits top-right, the 3D view cube steps left of it instead of under it */
+.lab-stage:has(.teach-toast:not(.docked)) .viewcube{right:388px!important;transition:right .2s ease}
+.lab-stage:has(> .dock-stepper):has(.teach-toast:not(.docked)) .viewcube{right:458px!important}
+@media (prefers-reduced-motion:reduce){.lab-stage .viewcube{transition:none}}

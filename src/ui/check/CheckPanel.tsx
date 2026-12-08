@@ -1,104 +1,100 @@
-/* v41 Check my setup: runs the engine's diagnosis on the learner's own goals ("I expect…") or the inferred ones, lists what
-   fails with the first cause highlighted, explains why (at the learner's level), and guides the fix — Show me (ring + the
-   path on the map, failing hop in red), Type it (into the device's console), Do it for me, Re-check — then celebrates. */
+/* v41 Check my setup (free builds): learn's guided-fix walk (src/learn/guidedFix.ts) over the engine's diagnosis, placed
+   as a docked panel (or inside the guide panel). Lists every expectation — the learner's own ("I expect…", board.goals)
+   first, then the inferred ones — failing first, with the first cause highlighted; Show me rings it and draws the path
+   (failing hop red); Type it / Do it for me / Re-check; "Blocked on purpose?" answers; and learn's success card. */
 import {useEffect,useMemo,useState} from 'react';
 import type {Board} from '../../board';
 import type {NetRuntime} from '../../net/types';
-import {commandsFor} from '../../cli/intents';
-import {checkSetup,diagnoseGoal,inferGoals,goalLabel,blockedOnPurpose,type Diagnosis,type Fault,type Goal} from './checkApi';
-import type {IntentParams} from '../../cli/intents';
+import {expectations,startFixWalk,recheckFixWalk,fixWalkSuccess,renderFix,faultWhy,layerNum,GOAL_KINDS,goalFromForm,goalLabel,intendedBlock,notIntended,type FixWalk,type Goal,type Fault,type Diagnosis} from '../../learn/guidedFix';
 import './check.css';
 
 type Level='beginner'|'intermediate'|'expert';
 export type CheckHost={onShow:(d:Diagnosis,f?:Fault)=>void;onClearShow:()=>void;onTypeIt:(device:string,lines:string[])=>void;onDoIt:(b:Board,msg:string)=>void;onGoals:(g:{goal:Goal;label:string}[]|undefined)=>void};
-
-/** The CLI lines of a fault's fix, vendor-correct for each device (commandsFor), grouped per device. */
-export function fixLines(b:Board,f:Fault):{device:string;name:string;lines:string[];gui?:string[]}[]{
- const out:{device:string;name:string;lines:string[];gui?:string[]}[]=[];
- for(const it of f.fix?.intents??[]){const d=b.devices.find(x=>x.id===it.device);if(!d)continue;const r=commandsFor(d,it.intent,it.params as IntentParams,{wrap:true});
-  let e=out.find(x=>x.device===d.id);if(!e){e={device:d.id,name:d.name,lines:[]};out.push(e);}
-  if(r.kind==='cli')e.lines.push(...r.lines);else if(r.kind==='gui')e.gui=[...(e.gui??[]),...r.steps];}
- return out;
-}
+type Own={goal:Goal;label:string};
 
 export function CheckPanel({board,rt,level,host,compact,onClose,runToken}:{board:Board;rt?:NetRuntime;level:Level;host:CheckHost;compact?:boolean;onClose?:()=>void;/** bump to re-run (keyboard / toolbar) */runToken?:number}){
- const [res,setRes]=useState<Diagnosis[]|null>(null),[open,setOpen]=useState(0),[builder,setBuilder]=useState(false),[busy,setBusy]=useState(false);
- const run=()=>{setBusy(true);window.setTimeout(()=>{try{setRes(checkSetup(board,rt));setOpen(0);}finally{setBusy(false);}},10);};
+ const lv=level==='intermediate'?'expert':level; // learn's explanations come in two depths
+ const [walk,setWalk]=useState<FixWalk|null>(null),[open,setOpen]=useState<number|undefined>(undefined),[builder,setBuilder]=useState(false),[need,setNeed]=useState<false|'recheck'|'restart'>(false);
+ const run=()=>{try{const w=startFixWalk(board,expectations(board).map(x=>({goal:x.goal,label:x.label,mine:x.mine})),rt);setWalk(w);setOpen(w.current?.goalIdx);}catch(e){console.error(e);}};
  useEffect(()=>{run();},[runToken]); // eslint-disable-line react-hooks/exhaustive-deps
+ // after a fix (or a goal change) the board changes: re-check against the new board
+ useEffect(()=>{if(!need||!walk)return;const how=need;setNeed(false);if(how==='restart'){run();return;}const w=recheckFixWalk(walk,board,rt);setWalk(w);setOpen(w.current?.goalIdx);},[board,need]); // eslint-disable-line react-hooks/exhaustive-deps
  useEffect(()=>()=>host.onClearShow(),[]); // eslint-disable-line react-hooks/exhaustive-deps
- const failing=res?.filter(r=>!r.ok)??[],passing=res?.filter(r=>r.ok&&!blockedOnPurpose(r))??[],held=res?.filter(blockedOnPurpose)??[],own=(board.goals??[]).length>0;
- const recheckOne=(i:number)=>{if(!res)return;const r=res[i];const nx=diagnoseGoal(board,rt,r.goal);const next=[...res];next[i]={...nx,label:r.label};setRes(next);if(nx.ok)host.onClearShow();};
- useEffect(()=>{const f=failing[0];if(f)host.onShow(f,f.faults[0]);else host.onClearShow();},[res]); // eslint-disable-line react-hooks/exhaustive-deps -- draw the first failing path as soon as results arrive
- const why=(f:Fault)=>level==='expert'?f.why.expert:f.why.beginner;
+ useEffect(()=>{const c=walk?.current;if(c)host.onShow(walk!.results[c.goalIdx],c.fault);else host.onClearShow();},[walk]); // eslint-disable-line react-hooks/exhaustive-deps -- draw the current failing path as results arrive
+ const own=(board.goals??[]) as unknown as Own[];
+ const res=walk?.results??[],failing=res.filter(r=>!r.ok&&!r.blockedOnPurpose),held=res.map((r,i)=>({r,i})).filter(x=>x.r.blockedOnPurpose),done=walk?fixWalkSuccess(walk):undefined;
+ const setGoals=(g:Own[]|undefined)=>{host.onGoals(g);setNeed('restart');}; /* the learner's expectations changed: start the walk over with them */
  return <section className={`check-panel${compact?' compact':''}`} aria-label="Check my setup">
   <header className="ck-head"><strong>Check my setup</strong>
-   {res&&<span className={`ck-score ${failing.length?'bad':'ok'}`}>{failing.length?`${failing.length} of ${res.length} failing`:`${res.length} of ${res.length} working`}</span>}
+   {walk&&<span className={`ck-score ${failing.length?'bad':'ok'}`}>{failing.length?`${failing.length} of ${res.length} failing`:`${res.length-held.length} of ${res.length} working`}</span>}
    <span className="ck-spacer"/>
-   <button type="button" onClick={run} disabled={busy} aria-label="Re-check everything">{busy?'Checking…':'Re-check'}</button>
+   <button type="button" onClick={()=>{if(walk){const w=recheckFixWalk(walk,board,rt);setWalk(w);setOpen(w.current?.goalIdx);}else run();}} aria-label="Re-check everything">Re-check</button>
    {onClose&&<button type="button" className="ck-x" aria-label="Close Check" onClick={onClose}>×</button>}</header>
-  <p className="ck-sub">{own?'Checking what you said you expect.':'Checking what this network is usually expected to do.'} <button type="button" className="ck-link" onClick={()=>setBuilder(b=>!b)}>{builder?'Hide':'I expect…'}</button></p>
-  {builder&&<GoalBuilder board={board} onAdd={g=>{host.onGoals([...(board.goals??[]) as {goal:Goal;label:string}[],g]);}} onClear={()=>host.onGoals(undefined)} own={(board.goals??[]) as {goal:Goal;label:string}[]} onRemove={i=>{const gs=[...(board.goals??[])] as {goal:Goal;label:string}[];gs.splice(i,1);host.onGoals(gs.length?gs:undefined);}}/>}
-  {!res?<p className="ck-busy" role="status">Checking…</p>
+  <p className="ck-sub">{own.length?`Checking your ${own.length} expectation${own.length===1?'':'s'}, then what this network is usually expected to do.`:'Checking what this network is usually expected to do.'} <button type="button" className="ck-link" aria-expanded={builder} onClick={()=>setBuilder(b=>!b)}>{builder?'Hide':'I expect…'}</button></p>
+  {builder&&<GoalBuilder board={board} own={own} onAdd={g=>setGoals([...own,g])} onRemove={i=>{const gs=[...own];gs.splice(i,1);setGoals(gs.length?gs:undefined);}}/>}
+  {!walk?<p className="ck-busy" role="status">Checking…</p>
    :!res.length?<p className="ck-empty">Nothing to check yet — add devices with addresses, or say what you expect (I expect…).</p>
-   :!failing.length?<div className="ck-success" role="status"><span className="ck-tick" aria-hidden="true">✓</span><strong>Everything checks out</strong><span>{passing.length} {passing.length===1?'expectation works':'expectations work'}: {passing.slice(0,3).map(r=>r.label).join(' · ')}{passing.length>3?' …':''}</span>{held.length>0&&<HeldList held={held} host={host}/>}</div>
-   :<><ol className="ck-list">{res.map((r,i)=>blockedOnPurpose(r)?null:r.ok?<li key={i} className="ck-ok"><span className="ck-dot" aria-hidden="true">✓</span>{r.label}</li>:
-    <li key={i} className={`ck-fail${open===i?' open':''}`}>
-     <button type="button" className="ck-goal" aria-expanded={open===i} onClick={()=>{setOpen(open===i?-1:i);host.onShow(r,r.faults[0]);}}><span className="ck-dot bad" aria-hidden="true">✕</span><span>{r.label}</span></button>
-     {open===i&&<div className="ck-detail">
-      <p className="ck-summary">{r.summary}</p>
-      {r.faults.map((f,k)=><article key={f.id} className={`ck-fault sev-${f.severity}${k===0?' first':''}`}>
-       {k===0&&<span className="ck-first">First cause</span>}<span className="ck-layer">{f.layer}</span>
-       <h4>{f.title}</h4><p>{why(f)}</p>
-       {f.evidence.length>0&&<details className="ck-ev"><summary>Evidence</summary><ul>{f.evidence.map((e,j)=><li key={j}><code>{e}</code></li>)}</ul></details>}
-       <FixBox board={board} f={f} host={host} onAfter={()=>window.setTimeout(()=>recheckOne(i),60)} onShow={()=>host.onShow(r,f)}/>
-      </article>)}
-      {!r.faults.length&&<p className="ck-none">No single cause was found — try Show me to follow the path.</p>}
-      <div className="ck-actions"><button type="button" onClick={()=>host.onShow(r,r.faults[0])}>Show me</button><button type="button" onClick={()=>recheckOne(i)}>Re-check</button></div>
-     </div>}
-    </li>)}</ol>{held.length>0&&<HeldList held={held} host={host}/>}</>}
+   :<>
+    {done&&<div className="ck-success" role="status"><span className="ck-tick" aria-hidden="true">✓</span><strong>{done.title}</strong><span>{done.body}</span>
+     {done.fixed.length>0&&<details><summary>What was fixed</summary><ul>{done.fixed.map(x=><li key={x}>{x}</li>)}</ul></details>}</div>}
+    <ol className="ck-list">{res.map((r,i)=>r.blockedOnPurpose?null:r.ok?<li key={i} className="ck-ok"><span className="ck-dot" aria-hidden="true">✓</span>{r.label}</li>:
+     <li key={i} className={`ck-fail${open===i?' open':''}${walk.current?.goalIdx===i?' current':''}`}>
+      <button type="button" className="ck-goal" aria-expanded={open===i} onClick={()=>{setOpen(open===i?undefined:i);host.onShow(r,r.faults[0]);}}><span className="ck-dot bad" aria-hidden="true">✕</span><span>{r.label}</span></button>
+      {open===i&&<div className="ck-detail">
+       <p className="ck-summary">{r.summary}</p>
+       {r.faults.map((f,k)=><article key={f.id} className={`ck-fault sev-${f.severity}${k===0?' first':''}`}>
+        {k===0&&<span className="ck-first">First cause</span>}<span className="ck-layer">L{layerNum(f.layer)} · {f.layer}</span>
+        <h4>{f.title}</h4><p>{faultWhy(f,lv)}</p>
+        {f.evidence.length>0&&<details className="ck-ev"><summary>Evidence</summary><ul>{f.evidence.map((e,j)=><li key={j}><code>{e}</code></li>)}</ul></details>}
+        <FixBox board={board} f={f} host={host} onShow={()=>host.onShow(r,f)} onAfter={()=>setNeed('recheck')}/>
+       </article>)}
+       {!r.faults.length&&<p className="ck-none">No single cause was found — Show me follows the path; Re-check after your next change.</p>}
+       <div className="ck-actions"><button type="button" onClick={()=>host.onShow(r,r.faults[0])}>Show me</button><button type="button" onClick={()=>{const w=recheckFixWalk(walk,board,rt);setWalk(w);}}>Re-check</button></div>
+      </div>}
+     </li>)}</ol>
+    {held.length>0&&<div className="ck-held" role="group" aria-label="Blocked on purpose?"><strong>Blocked on purpose?</strong>
+     <ul>{held.map(({r,i})=><li key={i}><span className="ck-dot info" aria-hidden="true">?</span><span><b>{r.label}</b><small>{r.summary}</small></span>
+      <span className="ck-held-act"><button type="button" onClick={()=>host.onShow(r,r.faults[0])}>Show me</button>
+       <button type="button" onClick={()=>{const k=intendedBlock(r.goal);if(k)setGoals([...own,{goal:k.goal,label:goalLabel(board,k.goal)}]);}}>Yes, intended</button>
+       <button type="button" onClick={()=>{const w=notIntended(walk,i,board,rt);setWalk(w);setOpen(w.current?.goalIdx);}}>No, it should work</button></span></li>)}</ul></div>}
+   </>}
  </section>;
 }
 
 function FixBox({board,f,host,onAfter,onShow}:{board:Board;f:Fault;host:CheckHost;onAfter:()=>void;onShow:()=>void}){
- const lines=useMemo(()=>fixLines(board,f),[board,f]);
- if(!f.fix)return <div className="ck-fix"><button type="button" onClick={onShow}>Show me</button></div>;
+ const fix=useMemo(()=>{try{return renderFix(board,f);}catch{return undefined;}},[board,f]);
+ if(!fix)return <p className="ck-nofix">No automatic fix for this one — Show me points at it; change it on the device, then Re-check.</p>;
+ const cli=fix.steps.filter(s=>s.kind==='cli'&&s.lines.length);
  return <div className="ck-fix">
-  <p className="ck-fixlabel"><b>Fix:</b> {f.fix.label}</p>
-  {lines.map(l=><div key={l.device} className="ck-cmds"><span className="ck-dev">{l.name}</span>{l.lines.length>0&&<pre>{l.lines.join('\n')}</pre>}{l.gui&&<ol>{l.gui.map((s,i)=><li key={i}>{s}</li>)}</ol>}</div>)}
-  {f.fix.gui&&!lines.some(l=>l.gui)&&<ol className="ck-gui">{f.fix.gui.map((s,i)=><li key={i}>{s}</li>)}</ol>}
+  <p className="ck-fixlabel"><b>Fix:</b> {fix.label}</p>
+  {fix.steps.map((s,i)=><div key={i} className="ck-cmds">{s.deviceName&&<span className="ck-dev">{s.deviceName}</span>}
+   {s.kind==='cli'?<pre>{s.lines.join('\n')}</pre>:s.kind==='gui'?<ol>{s.lines.map((l,j)=><li key={j}>{l}</li>)}</ol>:<p className="fine">{s.note}</p>}
+   {s.verify.length>0&&<span className="fine">Check with: <code>{s.verify[0]}</code></span>}</div>)}
   <div className="ck-actions">
    <button type="button" onClick={onShow}>Show me</button>
-   {lines.some(l=>l.lines.length)&&<button type="button" onClick={()=>{for(const l of lines)if(l.lines.length)host.onTypeIt(l.device,l.lines);}}>Type it</button>}
-   {(f.fix.apply||lines.some(l=>l.lines.length))&&<button type="button" className="primary" onClick={()=>{
-    if(f.fix!.apply){try{host.onDoIt(f.fix!.apply(board),`Fixed: ${f.fix!.label}`);}catch(e){host.onDoIt(board,`Could not apply the fix: ${(e as Error).message}`);}}
-    else for(const l of lines)if(l.lines.length)host.onTypeIt(l.device,l.lines);
+   {cli.length>0&&<button type="button" onClick={()=>{for(const s of cli)host.onTypeIt(s.device,s.lines);}}>Type it</button>}
+   {(fix.canApply||cli.length>0)&&<button type="button" className="primary" onClick={()=>{
+    if(fix.canApply&&f.fix?.apply){try{host.onDoIt(f.fix.apply(board),`Fixed: ${f.title}`);}catch(e){host.onDoIt(board,`Could not apply the fix: ${(e as Error).message}`);}}
+    else for(const s of cli)host.onTypeIt(s.device,s.lines);
     onAfter();}}>Do it for me</button>}
   </div>
  </div>;
 }
 
-/** Blocked on purpose? — an inferred expectation stopped only by an access list / zone policy: shown apart, not as a failure. */
-function HeldList({held,host}:{held:Diagnosis[];host:CheckHost}){
- return <div className="ck-held" role="group" aria-label="Blocked on purpose?"><strong>Blocked on purpose?</strong>
-  <ul>{held.map((r,i)=><li key={i}><span className="ck-dot info" aria-hidden="true">i</span><span><b>{r.label}</b><small>{r.summary}</small></span><button type="button" onClick={()=>host.onShow(r,r.faults[0])}>Show me</button></li>)}</ul>
-  <p className="fine">Keep the block if the isolation is intended (guests, cameras); otherwise open the access list or zone policy shown.</p></div>;
-}
-/** "I expect…": build a goal from plain choices (who, what, to whom). */
-function GoalBuilder({board,own,onAdd,onRemove,onClear}:{board:Board;own:{goal:Goal;label:string}[];onAdd:(g:{goal:Goal;label:string})=>void;onRemove:(i:number)=>void;onClear:()=>void}){
- const devs=board.devices.filter(d=>d.kind!=='patch'&&d.kind!=='power'),[kind,setKind]=useState<'reach'|'block'|'internet'|'getDhcp'|'vlanMember'|'linkUp'>('reach');
- const [from,setFrom]=useState(devs[0]?.id??''),[to,setTo]=useState(devs[1]?.id??''),[vlan,setVlan]=useState(10);
- const make=():Goal|null=>{if(!from)return null;switch(kind){case 'reach':case 'block':return to?{kind:'reach',from,to,...(kind==='block'?{expect:'block' as const}:{})}:null;case 'internet':return {kind:'internet',host:from};case 'getDhcp':return {kind:'getDhcp',host:from};
-  case 'vlanMember':return {kind:'vlanMember',host:from,vlan};case 'linkUp':return to?{kind:'linkUp',a:{device:from},b:{device:to}}:null;}};
- const needsTo=kind==='reach'||kind==='block'||kind==='linkUp';
- const inferred=useMemo(()=>inferGoals(board).slice(0,6),[board]);
+/** "I expect…": learn's goal kinds and form (GOAL_KINDS / goalFromForm); a reach goal can also say "should NOT work". */
+function GoalBuilder({board,own,onAdd,onRemove}:{board:Board;own:Own[];onAdd:(g:Own)=>void;onRemove:(i:number)=>void}){
+ const devs=board.devices.filter(d=>d.kind!=='patch'&&d.kind!=='power');
+ const pick=(k:string)=>k==='host'?devs.filter(d=>['workstation','server','phone','laptop','printer','camera'].includes(d.kind)||!['router','switch','firewall','ap'].includes(d.kind)):k==='router'?devs.filter(d=>['router','switch','firewall'].includes(d.kind)):devs;
+ const [kind,setKind]=useState<Goal['kind']>('reach'),[form,setForm]=useState<Record<string,string>>({}),[block,setBlock]=useState(false);
+ const spec=GOAL_KINDS.find(k=>k.kind===kind)!;
+ const add=()=>{let g=goalFromForm(kind,form);if(!g)return;if(g.kind==='reach'&&block)g={...g,expect:'block'};onAdd({goal:g,label:goalLabel(board,g)});setForm({});setBlock(false);};
  return <div className="ck-builder">
   <div className="ck-row"><span>I expect</span>
-   <select aria-label="Device" value={from} onChange={e=>setFrom(e.target.value)}>{devs.map(d=><option key={d.id} value={d.id}>{d.name}</option>)}</select>
-   <select aria-label="Expectation" value={kind} onChange={e=>setKind(e.target.value as typeof kind)}><option value="reach">to reach</option><option value="block">NOT to reach</option><option value="internet">to reach the internet</option><option value="getDhcp">to get an address by DHCP</option><option value="vlanMember">to be in VLAN</option><option value="linkUp">to have a working link to</option></select>
-   {needsTo&&<select aria-label="Target" value={to} onChange={e=>setTo(e.target.value)}>{devs.filter(d=>d.id!==from).map(d=><option key={d.id} value={d.id}>{d.name}</option>)}</select>}
-   {kind==='vlanMember'&&<input aria-label="VLAN" type="number" min={1} max={4094} value={vlan} onChange={e=>setVlan(Number(e.target.value)||1)}/>}
-   <button type="button" className="primary" onClick={()=>{const g=make();if(g)onAdd({goal:g,label:goalLabel(board,g)});}}>Add</button></div>
-  {own.length>0?<ul className="ck-own">{own.map((g,i)=><li key={i}>{g.label}<button type="button" aria-label={`Remove: ${g.label}`} onClick={()=>onRemove(i)}>×</button></li>)}<li className="ck-own-clear"><button type="button" onClick={onClear}>Use the inferred expectations instead</button></li></ul>
-   :inferred.length>0&&<div className="ck-inferred"><span>Suggested:</span>{inferred.map((x,i)=><button key={i} type="button" title={x.why} onClick={()=>onAdd({goal:x.goal,label:x.label})}>+ {x.label}</button>)}</div>}
+   <select aria-label="Expectation" value={kind} onChange={e=>{setKind(e.target.value as Goal['kind']);setForm({});}}>{GOAL_KINDS.map(k=><option key={k.kind} value={k.kind}>{k.label}</option>)}</select>
+   {spec.fields.map(fl=>fl.pick==='text'||fl.pick==='number'?<input key={fl.key} aria-label={fl.label} placeholder={fl.label} type={fl.pick==='number'?'number':'text'} value={form[fl.key]??''} onChange={e=>setForm({...form,[fl.key]:e.target.value})}/>
+    :<select key={fl.key} aria-label={fl.label} value={form[fl.key]??''} onChange={e=>setForm({...form,[fl.key]:e.target.value})}><option value="">{fl.label}…</option>{pick(fl.pick).map(d=><option key={d.id} value={d.id}>{d.name}</option>)}</select>)}
+   {kind==='reach'&&<label className="ck-not"><input type="checkbox" checked={block} onChange={e=>setBlock(e.target.checked)}/> should NOT work</label>}
+   <button type="button" className="primary" onClick={add} disabled={!goalFromForm(kind,form)}>Add</button></div>
+  {own.length>0&&<ul className="ck-own">{own.map((g,i)=><li key={i}>{g.label}<button type="button" aria-label={`Remove: ${g.label}`} onClick={()=>onRemove(i)}>×</button></li>)}</ul>}
  </div>;
 }
