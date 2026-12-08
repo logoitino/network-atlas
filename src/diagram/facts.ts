@@ -21,9 +21,9 @@ export type DiagramIcon='cloud'|'router'|'firewall'|'l3switch'|'switch'|'ap'|'se
 export type Addr={ip:string;prefix:number;net:string;host:string};
 /** One annotation, printed in the device's callout (red text in the reference style). */
 export type DiagramRole={kind:'isp'|'nat'|'hsrp'|'vrrp'|'dhcp'|'dhcp-relay'|'ospf'|'bgp'|'eigrp'|'rip'|'stp-root'|'ha'|'vpn'|'lb'|'sdwan';label:string;detail?:string};
-export type DiagramSvi={vlan:number;name?:string;addr:Addr;fhrp?:{proto:'hsrp'|'vrrp';group:number;vip:string;active:boolean;priority:number}};
+export type DiagramSvi={vlan:number;name?:string;addr:Addr;/** line protocol up (an SVI is up only while its VLAN exists and has an active port) */up:boolean;/** the VLAN is in the switch's VLAN database */vlanExists:boolean;/** short reason when down */why?:string;fhrp?:{proto:'hsrp'|'vrrp';group:number;vip:string;active:boolean;priority:number}};
 export type DiagramIface={name:string;portName:string;kind:'phys'|'sub'|'svi'|'loop'|'tun'|'nic'|'dialer';addr?:Addr;ipv6?:string[];vlan?:number;vrf?:string;up:boolean};
-export type DiagramVlan={vlan:number;name?:string;subnets:string[];svi?:string;access:string[];voice:string[];trunks:string[]};
+export type DiagramVlan={/** in the VLAN database (false: only referenced, e.g. by an SVI) */exists:boolean;vlan:number;name?:string;subnets:string[];svi?:string;access:string[];voice:string[];trunks:string[]};
 export type DiagramHost={addr?:Addr;gateway?:string;dns?:string;mode:'static'|'dhcp'|'unset';leased:boolean;ipv6?:string[];vlan?:number;via?:{device:string;portName:string}};
 export type DiagramDevice={id:string;name:string;tier:DiagramTier;icon:DiagramIcon;rank:number;depth?:number;site?:string;model?:string;
  roles:DiagramRole[];ifaces:DiagramIface[];svis:DiagramSvi[];loopbacks:Addr[];routerId?:string;vlans:DiagramVlan[];natPublic?:string[];host?:DiagramHost};
@@ -93,7 +93,9 @@ export function diagramFacts(b:Board,rt?:NetRuntime):DiagramFacts{
   const fhrpOf=(cfg:unknown,ifName:string):DiagramSvi['fhrp']|undefined=>{const sb=(cfg as {standby?:Record<string,{ip?:string;priority?:number;proto?:'hsrp'|'vrrp'}>}|undefined)?.standby;if(!sb)return;
    const [g,x]=Object.entries(sb).find(([,v])=>isIp(v.ip))??[];if(!g||!x)return;const active=ifs.some(i=>i.vip&&i.ip===x.ip&&i.name===ifName);return {proto:x.proto??'hsrp',group:Number(g),vip:x.ip!,active,priority:x.priority??100};};
   const db=d.kind==='switch'?dbOf(d):new Map<number,string>();
-  const svis:DiagramSvi[]=[];for(const i of ifs)if(i.kind==='svi'&&i.ip&&i.mask&&!i.vip&&i.vlan!==undefined){const f=fhrpOf(n?.svis?.[String(i.vlan)],i.name);const nm=db.get(i.vlan);svis.push({vlan:i.vlan,...(nm?{name:nm}:{}),addr:addrOf(i.ip,i.mask),...(f?{fhrp:f}:{})});
+  const svis:DiagramSvi[]=[];for(const i of ifs)if(i.kind==='svi'&&i.ip&&i.mask&&!i.vip&&i.vlan!==undefined){const f=fhrpOf(n?.svis?.[String(i.vlan)],i.name);const nm=db.get(i.vlan);const ex=db.has(i.vlan);
+   const why=i.up?undefined:!i.admin?'administratively down':!ex?`VLAN ${i.vlan} does not exist on ${d.name}`:`no active port in VLAN ${i.vlan}`;
+   svis.push({vlan:i.vlan,...(nm?{name:nm}:{}),addr:addrOf(i.ip,i.mask),up:i.up,vlanExists:ex,...(why?{why}:{}),...(f?{fhrp:f}:{})});if(!i.up)continue;
    addVlanSub(i.vlan,pfx(i.ip,i.mask),d.id,i.ip,false,nm);if(f)addVlanSub(i.vlan,pfx(i.ip,i.mask),d.id,f.vip,true,nm,f.active);}
   svis.sort((x,y)=>x.vlan-y.vlan);
   for(const i of ifs)if(i.kind==='sub'&&i.ip&&i.mask&&!i.vip&&i.vlan!==undefined){addVlanSub(i.vlan,pfx(i.ip,i.mask),d.id,i.ip);const f=i.port?fhrpOf(n?.ifaces?.[i.port]?.sub?.[String(i.vlan)],i.name):undefined;if(f)addVlanSub(i.vlan,pfx(i.ip,i.mask),d.id,f.vip,true,undefined,f.active);}
@@ -120,8 +122,8 @@ export function diagramFacts(b:Board,rt?:NetRuntime):DiagramFacts{
   if(d.kind==='switch'){const acc=new Map<number,string[]>(),voi=new Map<number,string[]>(),tr=new Map<number,string[]>();const add=(m:Map<number,string[]>,v:number,p:string)=>{const l=m.get(v)??[];l.push(p);m.set(v,l);};
    for(const p of ports(d)){if(!isL2Port(d,p))continue;const pe=c.peer.get(d.id+'|'+p);if(!pe&&!d.portProfiles?.[p])continue;const pr=portProfile(d,p),nm=PN(d,p);
     if(pr.mode==='access'){if(!pe)continue;add(acc,pr.vlan,nm);const vv=voiceOf(d,p);if(vv)add(voi,vv,nm);}else for(const v of pr.allowed)if(db.has(v))add(tr,v,nm);}
-   const ids=new Set<number>([...db.keys(),...acc.keys(),...voi.keys()].filter(v=>v<1002||v>1005));
-   for(const v of [...ids].sort(byVlan)){const sv=svis.find(x=>x.vlan===v);vlans.push({vlan:v,...(db.get(v)?{name:db.get(v)}:{}),subnets:sv?[sv.addr.net]:[],...(sv?{svi:`Vlan${v}`}:{}),access:acc.get(v)??[],voice:voi.get(v)??[],trunks:tr.get(v)??[]});}}
+   const ids=new Set<number>([...db.keys(),...acc.keys(),...voi.keys(),...svis.map(x=>x.vlan)].filter(v=>v<1002||v>1005));
+   for(const v of [...ids].sort(byVlan)){const sv=svis.find(x=>x.vlan===v);vlans.push({exists:db.has(v),vlan:v,...(db.get(v)?{name:db.get(v)}:{}),subnets:sv&&sv.up?[sv.addr.net]:[],...(sv?{svi:`Vlan${v}`}:{}),access:acc.get(v)??[],voice:voi.get(v)??[],trunks:tr.get(v)??[]});}}
   // host addressing (runtime leases when a runtime is given)
   let host:DiagramHost|undefined;
   if(isHostDev(d)&&t!=='internet'){const cfg=hostAddressOf(d);const live=rt&&cfg.mode==='dhcp'&&!cfg.ip?rt.hostAddress(b,d.id):undefined;const a=live?.ip?live:cfg;
@@ -174,5 +176,6 @@ export function diagramFacts(b:Board,rt?:NetRuntime):DiagramFacts{
  for(const x of tuns)for(const y of tuns){if(x.dev.id>=y.dev.id||!sameNet(y.ip!,x.ip!,x.mask!))continue;const k=x.key+'~'+y.key;if(seen.has(k))continue;seen.add(k);
   const te=(i:L3If):DiagramEnd=>({device:i.dev.id,port:i.name,portName:pill(i.name),addr:addrOf(i.ip!,i.mask!),mode:'routed'});
   links.push({id:`tun:${k}`,a:te(x),b:te(y),type:'tunnel',media:'virtual',up:x.up&&y.up,speedMbps:Math.min(x.speed,y.speed),subnet:pfx(x.ip!,x.mask!)});}
- const vlanSubnets=[...vlanSub.values()].sort((x,y)=>x.vlan-y.vlan||x.subnet.localeCompare(y.subnet));
+ /* the hosts' gateway first: the VIP (owned by the active router), then the active router's own address, then the rest */
+ const vlanSubnets=[...vlanSub.values()].sort((x,y)=>x.vlan-y.vlan||x.subnet.localeCompare(y.subnet)).map(v=>{const vip=v.gateways.find(g=>g.vip);const rank=(g:typeof v.gateways[number])=>g.vip?0:vip&&g.device===vip.device?1:2;return {...v,gateways:[...v.gateways].sort((a,z)=>rank(a)-rank(z))};});
  const out={devices,links,tiers,vlanSubnets};if(!rt)MEMO.set(c,out);return out;}

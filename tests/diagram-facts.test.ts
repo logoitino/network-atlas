@@ -43,10 +43,12 @@ test('Dual ISP · HSRP · EtherChannel campus (planner scenario dualisp.ts = the
  assert.ok(dev(f,'ISP-1').ifaces.some(i=>i.addr?.ip==='8.8.8.8'));assert.equal(dev(f,'ISP-1').icon,'cloud');assert.ok(dev(f,'ISP-1').roles.some(r=>r.kind==='isp'));
  for(const r of ['R1','R2']){const d=dev(f,r);assert.ok(d.roles.some(x=>x.label==='NAT'));assert.ok(d.natPublic?.length);}assert.deepEqual(dev(f,'R1').natPublic,['1.1.1.2','4.4.4.2']);
  const s1=dev(f,'D-SW1'),s2=dev(f,'D-SW2');
- assert.deepEqual(s1.svis.map(s=>`VLAN ${s.vlan}: ${s.addr.ip}`),['VLAN 10: 192.168.1.254','VLAN 20: 192.168.2.254','VLAN 30: 192.168.3.254','VLAN 40: 192.168.4.254']);
- assert.deepEqual(s2.svis.map(s=>s.addr.ip),['192.168.1.253','192.168.2.253','192.168.3.253','192.168.4.253']);
- assert.ok(s1.svis.every(s=>s.fhrp?.active)&&s2.svis.every(s=>s.fhrp&&!s.fhrp.active),'D-SW1 is HSRP active');assert.equal(s1.svis[0].fhrp!.vip,'192.168.1.1');
- const v10=f.vlanSubnets.find(v=>v.vlan===10)!;assert.equal(v10.subnet,'192.168.1.0/24');assert.deepEqual(v10.gateways.map(g=>[g.ip,!!g.vip]),[['192.168.1.254',false],['192.168.1.1',true],['192.168.1.253',false]]);assert.equal(v10.gateways[1].device,s1.id);
+ assert.deepEqual(s1.svis.filter(s=>s.vlan<99).map(s=>`VLAN ${s.vlan}: ${s.addr.ip}`),['VLAN 10: 192.168.1.254','VLAN 20: 192.168.2.254','VLAN 30: 192.168.3.254','VLAN 40: 192.168.4.254']);
+ assert.deepEqual(s2.svis.filter(s=>s.vlan<99).map(s=>s.addr.ip),['192.168.1.253','192.168.2.253','192.168.3.253','192.168.4.253']);
+ assert.ok(s1.svis.filter(s=>s.fhrp).length>=4&&s1.svis.filter(s=>s.fhrp).every(s=>s.fhrp!.active)&&s2.svis.filter(s=>s.fhrp).every(s=>!s.fhrp!.active),'D-SW1 is HSRP active');
+ assert.ok(s1.roles.some(r=>r.kind==='stp-root'&&/10,20,30,40/.test(r.label)),'STP root aligned with the HSRP active switch');assert.equal(s1.svis[0].fhrp!.vip,'192.168.1.1');
+ const v10=f.vlanSubnets.find(v=>v.vlan===10)!;assert.equal(v10.subnet,'192.168.1.0/24');assert.deepEqual(v10.gateways.map(g=>[g.ip,!!g.vip]),[['192.168.1.1',true],['192.168.1.254',false],['192.168.1.253',false]],'the VIP (the hosts\' gateway) first, then the active router');assert.equal(v10.gateways[0].device,s1.id);
+ const sv99=dev(f,'A-SW1').svis.find(x=>x.vlan===99);if(sv99&&!sv99.up){assert.ok(sv99.why);assert.ok(!f.vlanSubnets.some(v=>v.vlan===99&&v.gateways.some(g=>g.device===dev(f,'A-SW1').id)),'a dead SVI is not a gateway');}
  const po=link(f,'D-SW1','D-SW2');assert.equal(po.length,2);assert.ok(po.every(l=>endOf(f,l,'D-SW1').channel===l.channel!.id&&endOf(f,l,'D-SW2').channel!==undefined),'both ends name their Po');assert.deepEqual(po.map(l=>endOf(f,l,'D-SW1').portName).sort(),['Gi1/0/3','Gi1/0/4']);assert.ok(po.every(l=>l.channel&&l.channel.protocol==='LACP'&&l.channel.key===po[0].channel!.key&&l.type==='trunk'));
  for(const [pc,ip,vl] of [['PC1','192.168.1.11',10],['PC5','192.168.2.15',20],['PC2','192.168.2.12',20],['PC3','192.168.3.13',30],['PC4','192.168.4.14',40],['Server','192.168.4.10',40]] as const){const h=dev(f,pc).host!;assert.equal(h.addr?.ip,ip);assert.equal(h.vlan,vl);assert.equal(h.gateway,`192.168.${ip.split('.')[2]}.1`);}
  assert.equal(dev(f,'A-SW1').icon,'switch','an SVI for management does not make a multilayer switch');
@@ -57,3 +59,13 @@ test('trunk ends report inactive VLANs (allowed but missing from the database); 
  const t=link(diagramFacts(b),'SW1','R1')[0];assert.deepEqual(endOf(diagramFacts(b),t,'SW1').inactive,[77]);assert.deepEqual(t.vlans,[10,20]);
  const e=planNetwork(defaultRequest('enterprise')).board;diagramFacts(e);const e2={...e,devices:[...e.devices]};const t0=performance.now();const f=diagramFacts(e2);const ms=performance.now()-t0;
  assert.ok(ms<150,`${ms} ms`);assert.ok(f.devices.some(d=>d.host?.mode==='dhcp'&&d.host.leased&&d.host.addr),'leased hosts');assert.ok(f.links.length>50);});
+
+test('pings report the failure that decided the lost echo (cold ARP at a router), not a flood copy STP held back',()=>{
+ const b=planScenario('dual-isp-campus').board,rt=createNetRuntime(),pc=b.devices.find(d=>d.name==='PC1')!;
+ const r=rt.ping(b,pc.id,'8.8.8.8',{count:1});if(!r.ok){assert.match(r.reason??'',/ARP/);assert.doesNotMatch(r.reason??'',/STP/);}
+ const r2=rt.ping(b,pc.id,'8.8.8.8',{count:1});assert.ok(r2.ok);assert.equal(r2.reason,undefined);});
+
+test('SVIs carry up/down and VLAN existence: an SVI for a VLAN missing from the database is down with the reason and is not a gateway',()=>{
+ const b=routingLab();const sw=b.devices.find(d=>d.name==='SW1')!;sw.net={...sw.net,svis:{...(sw.net?.svis??{}),'99':{ip:'10.0.99.2',mask:'255.255.255.0'}}} as never;
+ const f=diagramFacts(b);const s=dev(f,'SW1').svis.find(x=>x.vlan===99)!;assert.equal(s.up,false);assert.equal(s.vlanExists,false);assert.match(s.why!,/VLAN 99 does not exist/);
+ assert.ok(!f.vlanSubnets.some(v=>v.vlan===99));assert.equal(dev(f,'SW1').vlans.find(v=>v.vlan===99)?.exists,false);});

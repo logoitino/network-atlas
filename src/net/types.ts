@@ -197,7 +197,7 @@ export type TraceHop={ttl:number;from?:string;rtts:(number|null)[]};
 export type SimResult={events:SimEvent[];ok:boolean;output:string[];
  replies?:PingReply[];                    // ping: one per echo sent (from = real ICMP sender, ttl = TTL as received)
  hops?:TraceHop[];                        // traceroute: one per TTL probed
- reason?:string;                          // whole-operation failure cause, e.g. broadcast storm
+ reason?:string;                          // ping: what decided the lost echo(es) (the echo/reply drop, not a flood copy) — or a whole-operation cause, e.g. broadcast storm
  /** plain-language explanation of an expected partial result (e.g. the first echo lost to ARP) for the result explainer */
  note?:string;
 };

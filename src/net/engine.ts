@@ -487,6 +487,7 @@ export function createNetRuntime():NetRuntimeX{
  function hostAddress6(b:Board,id:string){const m=v6Of(ctxOf(b));const h=m.hosts.get(id);const v=(m.ifs.get(id)??[])[0];return {mode:h?.mode??'off',addrs:(v?.addrs??[]).map(a=>({...a})),...(h?.gateway?{gateway:h.gateway}:{}),...(h?.dns?{dns:h.dns}:{}),...(h?.ra?{ra:{router:h.ra.router,managed:h.ra.managed,other:h.ra.other,prefixes:h.ra.prefixes}}:{}),...(h?.dhcp?{dhcp:h.dhcp}:{})};}
  function ospfv3Neighbors(b:Board,id:string){return v6Of(ctxOf(b)).ospf.get(id)??[];}
  function ipv6Problems(b:Board,id?:string){const p=v6Of(ctxOf(b)).problems;return id?p.filter(x=>x.dev===id).map(x=>x.msg):p.map(x=>x.msg);}
+ let lastWhy:string|undefined;
  function ping(b:Board,from:string,target:string,opts:{count?:number;size?:number;source?:string;df?:boolean;vrf?:string;ttl?:number}={}):SimResult{
   if(isV6(target))return ping6x(b,from,target,opts.count??(at(b,from)?.kind==='workstation'?4:5));
   clock+=1000;const d=at(b,from),rec=new Rec();
@@ -502,9 +503,11 @@ export function createNetRuntime():NetRuntimeX{
   const rtts:number[]=[],replies:PingReply[]=[];let marks='',received=0,errors=0;
   for(let s=1;s<=count;s++){
    if(s>1){const gap=st==='ios'?300:1000;clock+=gap;rec.t=Math.max(rec.t,(s-1)*gap);}
+   if(s===1)lastWhy=undefined;
    const ev0=rec.events.length;let p=probe(c,rec,d,ip,opts.ttl??initTtl(d),s,payload,src,!!opts.df);
    // failover in progress (rt.fail): until the backup's timer fires (hold time, dead interval, heartbeat) it does not forward for the failed unit
    {const w=outages.find(o=>clock>=o.start&&clock<o.end);if(w&&p.kind!=='timeout'){const via=rec.events.slice(ev0).find(e=>w.backups.has(e.device));if(via){rec.emit({device:via.device,kind:'ICMP',summary:`echo ${s} lost: failover in progress`,layers:{in:[],out:[]},action:'drop',reason:`${w.why} — ${Math.ceil((w.end-clock)/1000)} s until takeover`});p={kind:'timeout',rtt:0,reason:w.why} as typeof p;}}}
+   if(p.kind!=='reply'&&(p as {reason?:string}).reason)lastWhy=(p as {reason?:string}).reason;
    if(p.kind==='localDf'){replies.push({seq:s,from:'',type:'frag-needed'});marks+='M';if(st==='win')out.push('Packet needs to be fragmented but DF set.');else if(st==='linux')out.push(`ping: local error: message too long, mtu=${p.mtu}`);continue;}
    if(p.kind==='unreach'&&p.code===4){errors++;replies.push({seq:s,from:p.from!,type:'frag-needed',ttl:p.ttl});marks+='M';if(st==='win')out.push('Packet needs to be fragmented but DF set.');else if(st==='linux')out.push(`From ${p.from} icmp_seq=${s} Frag needed and DF set (mtu = ${p.mtu})`);continue;}
    replies.push(p.kind==='reply'?{seq:s,from:ip,type:'echo-reply',ttl:p.ttl,rtt:round3(p.rtt)}:p.kind==='ttl'?{seq:s,from:p.from!,type:'ttl-exceeded',ttl:p.ttl,rtt:round3(p.rtt)}:p.kind==='unreach'?{seq:s,from:p.from!,type:p.code===1?'unreachable-host':p.code===3?'unreachable-port':p.code===13?'admin-prohibited':'unreachable-net',ttl:p.ttl,rtt:round3(p.rtt)}:p.kind==='hostArp'?{seq:s,from:ifsOf(c,d)[0]?.ip??'',type:'unreachable-host'}:{seq:s,from:'',type:'timeout'});
@@ -527,7 +530,9 @@ export function createNetRuntime():NetRuntimeX{
   // result explainer: a timeout at the start of an otherwise good run is the ARP resolution, not a fault
   const arpLoss=n>0&&n<count&&rec.events.filter(e=>e.action==='drop'&&/while ARP completes/.test(e.reason??'')).map(e=>at(b,e.device)?.name??e.device);
   const note=arpLoss&&arpLoss.length?`${count-n===1?'The first echo was':`${count-n} echoes were`} lost while ${[...new Set(arpLoss)].join(' and ')} resolved the next hop's MAC address with ARP (a cold ARP cache drops the packet that triggers the request, as on real Cisco gear) — the rest got through, so the path works. Ping again: no loss now the cache is warm.`:undefined;
-  return {events:rec.events,ok:n>0,output:out,replies,...(note?{note}:{}),...(rec.storm?{reason:'broadcast storm: frames loop forever without STP'}:{})};
+  /* the failure that decided the last lost echo (not the flood copies a switch did not send out of blocked ports) */
+  const why=rec.storm?'broadcast storm: frames loop forever without STP':n<count?lastWhy:undefined;
+  return {events:rec.events,ok:n>0,output:out,replies,...(note?{note}:{}),...(why?{reason:why}:{})};
  }
 
  function traceroute(b:Board,from:string,target:string):SimResult{
