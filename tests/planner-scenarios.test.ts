@@ -13,7 +13,7 @@ import type {Board} from '../src/board.ts';
 const CATALOG=new Set([...Object.values(applianceModels).flat().map(m=>(m as {key:string}).key),...Object.keys(references)]);
 
 test('every scenario builds a verified network from catalog hardware',()=>{
- assert.equal(SCENARIOS.length,10);
+ assert.equal(SCENARIOS.length,11);
  for(const s of SCENARIOS){
   const plan=planScenario(s.id);
   const bad=plan.checks.filter(c=>!c.ok);
@@ -75,4 +75,48 @@ test('SD-WAN branch: the vendor variants the how-to teaches all build and verify
   // both overlays exist on every branch edge, whatever the vendor
   for(const e of edges)assert.equal((e.net?.vpn?.ipsec??[]).length,2,`${vendor}: ${e.name} tunnels`);
  }
+});
+
+test('dual-ISP campus: the reference topology, address for address (v39)',()=>{
+ const plan=planScenario('dual-isp-campus');const b=plan.board;
+ const dev=(n:string)=>b.devices.find(d=>d.name===n);
+ for(const n of ['ISP-1','ISP-2','R1','R2','D-SW1','D-SW2','A-SW1','A-SW2','A-SW3','A-SW4','PC1','PC2','PC3','PC4','PC5','Server'])assert.ok(dev(n),`missing ${n}`);
+ const ip=(d:string,pred:(x:{ip?:string})=>boolean)=>Object.values(dev(d)!.net?.ifaces??{}).some(pred);
+ // the provider circuits of the drawing
+ for(const [rtr,net] of [['R1','1.1.1.'],['R1','4.4.4.'],['R2','2.2.2.'],['R2','3.3.3.']] as const)
+  assert.ok(ip(rtr,x=>Boolean(x.ip?.startsWith(net))),`${rtr} has no ${net}0/24 uplink`);
+ // routed links to both distribution switches
+ for(const [rtr,net] of [['R1','10.1.1.'],['R1','10.1.3.'],['R2','10.1.2.'],['R2','10.1.4.']] as const)
+  assert.ok(ip(rtr,x=>Boolean(x.ip?.startsWith(net))),`${rtr} has no ${net}0/24 link`);
+ // SVIs and the shared gateway
+ for(const v of [10,20,30,40]){const n=v/10;
+  assert.equal(dev('D-SW1')!.net?.svis?.[String(v)]?.ip,`192.168.${n}.254`);
+  assert.equal(dev('D-SW2')!.net?.svis?.[String(v)]?.ip,`192.168.${n}.253`);
+  for(const [sw,prio] of [['D-SW1',110],['D-SW2',100]] as const){
+   const sb=dev(sw)!.net?.svis?.[String(v)]?.standby?.[String(v)];
+   assert.equal(sb?.ip,`192.168.${n}.1`,`${sw} VLAN ${v} HSRP address`);assert.equal(sb?.priority,prio);}
+ }
+ // a two-member EtherChannel between the distribution switches, and dual-homed access switches
+ const members=b.cables.filter(c=>[c.a.device,c.b.device].every(x=>[dev('D-SW1')!.id,dev('D-SW2')!.id].includes(x)));
+ assert.equal(members.length,2,'EtherChannel members');
+ for(const c of members)for(const e of [c.a,c.b])assert.equal(b.devices.find(d=>d.id===e.device)!.net?.ifaces?.[e.port]?.channelGroup?.id,1);
+ for(const a of ['A-SW1','A-SW2','A-SW3','A-SW4']){
+  const up=b.cables.filter(c=>[c.a.device,c.b.device].includes(dev(a)!.id)&&[c.a.device,c.b.device].some(x=>[dev('D-SW1')!.id,dev('D-SW2')!.id].includes(x)));
+  assert.equal(up.length,2,`${a} uplinks`);}
+ // the endpoints sit in the VLANs the drawing gives them, behind the HSRP gateway
+ for(const [pc,vlan] of [['PC1',10],['PC5',20],['PC2',20],['PC3',30],['PC4',40],['Server',40]] as const){
+  const h=dev(pc)!.net?.host;assert.equal(h?.gateway,`192.168.${vlan/10}.1`,`${pc} gateway`);
+  assert.ok(h?.ip?.startsWith(`192.168.${vlan/10}.`),`${pc} address`);}
+ assert.deepEqual(plan.checks.filter(c=>!c.ok).map(c=>c.label),[]);
+});
+
+test('dual-ISP campus: it survives a dead distribution switch, router or uplink',()=>{
+ const b=planScenario('dual-isp-campus').board;
+ const id=(n:string)=>b.devices.find(d=>d.name===n)!.id;
+ const off=(n:string)=>({...b,devices:b.devices.map(d=>d.name===n?{...d,power:false}:d)});
+ const cut=(a:string,z:string)=>({...b,cables:b.cables.filter(c=>!([c.a.device,c.b.device].includes(id(a))&&[c.a.device,c.b.device].includes(id(z))))});
+ const works=(board:Board,label:string)=>{const rt=createNetRuntime();
+  assert.ok(rt.ping(board,id('PC1'),'8.8.8.8',{count:4}).replies?.some(r=>r.type==='echo-reply'),`${label}: PC1 lost the internet`);
+  assert.ok(rt.ping(board,id('PC2'),'192.168.4.10',{count:4}).replies?.some(r=>r.type==='echo-reply'),`${label}: PC2 lost the server`);};
+ works(b,'healthy');works(off('D-SW1'),'D-SW1 down');works(off('R1'),'R1 down');works(cut('A-SW1','D-SW1'),'A-SW1 uplink cut');
 });

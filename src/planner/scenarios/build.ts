@@ -15,6 +15,7 @@ import {planAppHosting} from './apphosting.ts';
 import {planMultisiteVpn} from './multisite.ts';
 import {planColoMmr} from './colo.ts';
 import {planDrPair} from './dr.ts';
+import {planDualIspCampus} from './dualisp.ts';
 import {evpnOverlay,aiPod} from './dc-extras.ts';
 
 type Built=Draft|(Draft&{extra:(b:Board)=>Check[]});
@@ -29,6 +30,7 @@ const BUILDERS:Record<ScenarioId,Builder>={
  'multisite-vpn':planMultisiteVpn,
  'colo-mmr':planColoMmr,
  'dr-pair':planDrPair,
+ 'dual-isp-campus':planDualIspCampus,
  'dc-evpn':req=>evpnOverlay(planDataCenter(req),req),
  'ai-pod':req=>aiPod(planDataCenter(req),req),
 };

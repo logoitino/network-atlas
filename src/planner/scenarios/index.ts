@@ -27,7 +27,7 @@
 import type {Plan,PlanRequest,NetworkTier} from '../types.ts';
 import type {Draft} from '../campus.ts';
 
-export type ScenarioId='home'|'small-office'|'sdwan-branch'|'app-hosting'|'campus'|'multisite-vpn'|'dc-evpn'|'ai-pod'|'colo-mmr'|'dr-pair';
+export type ScenarioId='home'|'small-office'|'sdwan-branch'|'app-hosting'|'campus'|'multisite-vpn'|'dc-evpn'|'ai-pod'|'colo-mmr'|'dr-pair'|'dual-isp-campus';
 export type ScenarioInfo={
  id:ScenarioId;
  title:string;
@@ -74,6 +74,10 @@ export const SCENARIO_INFO:ScenarioInfo[]=[
   teaches:['A back-end fabric separate from the front end','Lossless Ethernet: PFC and ECN','ECMP across spines for all-reduce traffic','Busbar power and liquid cooling'],
   request:req('data-center',{users:0,servers:16,racks:2,serversPerRack:8,vendor:'meta-ocp',redundancy:'high',budget:'high',east_west_gbps:6400,scenario:'ai-pod'}),
   engineGaps:['In-network reduction (SHARP) is not simulated.','The InfiniBand subnet manager is modelled lightly.']},
+ {id:'dual-isp-campus',title:'Dual ISP · HSRP · EtherChannel campus',goal:'Two providers, two NAT routers, an HSRP distribution pair with an EtherChannel, and four dual-homed access switches.',
+  teaches:['One gateway address shared by two switches (HSRP)','Bundling two links with LACP into one EtherChannel','Routed links between the edge and the distribution layer','Dual-homed access switches and what spanning tree does with them','NAT to two providers with a backup default route'],
+  request:req('commercial',{users:50,wiredDevices:50,wifi:false,voip:false,guestWifi:false,servers:1,redundancy:'high',internetMbps:1000,scenario:'dual-isp-campus'}),
+  engineGaps:['HSRP interface tracking is configuration only in this lab: failover follows the switch, not its uplink.','The distribution pair is two independent switches (no stack or MLAG), so one access uplink is blocked by spanning tree, as in the drawing.']},
  {id:'colo-mmr',title:'Colocation cage and meet-me room',goal:'Your cage in a colo with two carriers, BGP to both, cross-connects through the meet-me room.',
   teaches:['Cross-connects and the demarcation point','eBGP to two carriers','Making one carrier primary','Single-mode optics and light budgets'],
   request:req('commercial',{users:0,wiredDevices:0,wifi:false,voip:false,guestWifi:false,servers:4,redundancy:'high',internetMbps:10000,scenario:'colo-mmr'}),
