@@ -17,7 +17,7 @@ export type ExerciseFocus={device:string;port?:string;label?:string;zoom?:boolea
 export type GhostCable={a:Endpoint;b:Endpoint;type:CableType}|null;
 /** A cable being carried: its first end is already seated in a port (drawn as a real plug + dangling lead in 3D). */
 export type HeldCable={a:Endpoint;type:CableType}|null;
-export type GuideContext={scene:T.Scene;cam:T.PerspectiveCamera;controls:GuideControls;appliances:Map<string,SceneAppliance>;centers:Map<string,{pos:T.Vector3;halfH:number}>;reduced:()=>boolean;racked:(id:string)=>boolean;/** Canvas height in CSS px (for constant screen-size labels). */viewportH?:()=>number;viewportW?:()=>number};
+export type GuideContext={scene:T.Scene;cam:T.PerspectiveCamera;controls:GuideControls;appliances:Map<string,SceneAppliance>;centers:Map<string,{pos:T.Vector3;halfH:number}>;reduced:()=>boolean;racked:(id:string)=>boolean;/** Canvas height in CSS px (for constant screen-size labels). */viewportH?:()=>number;viewportW?:()=>number;/** Selected / hovered device ids: their labels always show (QA39f P1-7). */selected?:()=>string|undefined;hovered?:()=>string|undefined};
 
 /** One shared label texture per (role, name). */
 export const labelTextureKey=(role:Role,name:string)=>`${role}|${name}`;
@@ -87,6 +87,8 @@ export function createGuide(ctx:GuideContext){
  const disposeLocal=(g:T.Group)=>{g.traverse(o=>{if(o instanceof T.Sprite){(o.material as T.SpriteMaterial).dispose();}else if(o instanceof T.Line&&o.userData.ownGeo){o.geometry.dispose();}else if(o instanceof T.Mesh&&o.userData.ownGeo){o.geometry.dispose();(o.material as T.Material).dispose();}});g.clear();};
 
  let headers:T.Sprite[]|null=null,labelSig='';
+ // QA hook: how many device labels exist / show (browser suites check that declutter never hides readable labels)
+ if(typeof window!=='undefined')(window as unknown as {__atlas3dLabels?:()=>object}).__atlas3dLabels=()=>({total:labels.children.length,visible:labels.children.filter(s=>s.visible).length,readable:labels.children.filter(s=>s.userData.want).length,shown:showLabels});
  function buildLabels(){
   // unchanged labels (same devices, names, roles, rack state and positions) are kept: rebuilding them on every board
   // refresh disposed their sprite materials, which released and re-linked the sprite shader mid-orbit
@@ -259,10 +261,30 @@ export function createGuide(ctx:GuideContext){
      // rack header plates (world-sized sprites) win over device tags: a tag never sits under or over a header
      if(!headers){headers=[];const hs=headers;ctx.scene.traverse(o=>{if((o as T.Sprite).isSprite&&o.userData.rackHeader)hs.push(o as T.Sprite);});}
      for(const h of headers)if(h.visible&&h.parent){const r=worldSpriteRect(h,vw,vh);if(r)taken.push(r);}
-     const list=(labels.children as T.Sprite[]).filter(s=>s.userData.want).map(s=>({s,d:ctx.cam.position.distanceTo(s.position)-(focus?.device===s.userData.label?100:0)})).sort((a,b)=>a.d-b.d);
+     // QA39f P1-7: every device keeps its label — an overlapping tag slides up/down to the nearest free slot (racked tags keep
+     // their leader line to the rack ear); only when no slot is free does it take the least-crowded one. Selected, hovered and
+     // focused devices place first. Labels too far away to read (opacity 0) still hide.
+     const sel=ctx.selected?.(),hov=ctx.hovered?.();
+     const pri=(s:T.Sprite)=>s.userData.label===sel||s.userData.label===hov||focus?.device===s.userData.label?-1e4:0;
+     const before=(labels.children as T.Sprite[]).map(s=>`${s.visible?1:0}${s.position.y.toFixed(3)}`).join();
+     for(const s of labels.children){if(!s.userData.anchor)s.userData.anchor=s.position.clone();s.position.copy(s.userData.anchor as T.Vector3);}
+     const list=(labels.children as T.Sprite[]).filter(s=>s.userData.want).map(s=>({s,d:ctx.cam.position.distanceTo(s.position)+pri(s)})).sort((a,b)=>a.d-b.d);
      for(const s of labels.children)s.visible=false;
-     for(const {s} of list){const r0=screenRect(s,vw,vh);if(!r0)continue;const r:[number,number,number,number]=[r0[0]-2,r0[1]-2,r0[2]+2,r0[3]+2];if(taken.some(t=>r[0]<t[2]&&t[0]<r[2]&&r[1]<t[3]&&t[1]<r[3]))continue;taken.push(r);s.visible=true;}
-     for(const a of accents.children)if(a.userData.leaderFor)a.visible=(labels.children as T.Sprite[]).some(s=>s.visible&&s.userData.label===a.userData.leaderFor);
+     ctx.cam.updateMatrixWorld();const camUp=new T.Vector3().setFromMatrixColumn(ctx.cam.matrixWorld,1),tanF=Math.tan(T.MathUtils.degToRad(ctx.cam.fov)/2);
+     const steps=list.length>120?[0,-1,1]:[0,-1,1,-2,2,-3,3,-4,4];
+     const ov=(r:[number,number,number,number])=>taken.reduce((a,t)=>a+Math.max(0,Math.min(r[2],t[2])-Math.max(r[0],t[0]))*Math.max(0,Math.min(r[3],t[3])-Math.max(r[1],t[1])),0);
+     for(const {s} of list){const anchor=s.userData.anchor as T.Vector3,r0=screenRect(s,vw,vh);if(!r0)continue;const hpx=r0[3]-r0[1]+3,wpp=2*ctx.cam.position.distanceTo(anchor)*tanF/vh;
+      let best:{k:number;r:[number,number,number,number];o:number}|null=null;
+      for(const k of steps){s.position.copy(anchor).addScaledVector(camUp,-k*hpx*wpp);const q=k===0?r0:screenRect(s,vw,vh);if(!q)continue;const r:[number,number,number,number]=[q[0]-2,q[1]-2,q[2]+2,q[3]+2];const o=ov(r);if(!best||o<best.o)best={k,r,o};if(o===0)break;}
+      if(!best){s.position.copy(anchor);continue;}
+      s.position.copy(anchor).addScaledVector(camUp,-best.k*hpx*wpp);taken.push(best.r);s.visible=true;s.userData.slid=best.k!==0;}
+     // a slid tag on floor gear gets a thin leader back to where it belongs (racked tags already have their ear leader)
+     for(const s of labels.children as T.Sprite[]){let ln=s.userData.slideLeader as T.Line|undefined;const need=s.visible&&s.userData.slid&&!ctx.racked(s.userData.label);
+      if(need&&!ln){ln=new T.Line(new T.BufferGeometry().setFromPoints([new T.Vector3(),new T.Vector3()]),LEADER_MAT);ln.userData.ownGeo=true;ln.renderOrder=29;ln.raycast=()=>{};accents.add(ln);s.userData.slideLeader=ln;}
+      if(ln){ln.visible=Boolean(need);if(need){const pa=ln.geometry.getAttribute('position') as T.BufferAttribute,a=s.userData.anchor as T.Vector3;pa.setXYZ(0,a.x,a.y,a.z);pa.setXYZ(1,s.position.x,s.position.y,s.position.z);pa.needsUpdate=true;ln.geometry.computeBoundingSphere();}}}
+     if((labels.children as T.Sprite[]).map(s=>`${s.visible?1:0}${s.position.y.toFixed(3)}`).join()!==before)hdrChanged=true;
+     for(const a of accents.children)if(a.userData.leaderFor){const sp=(labels.children as T.Sprite[]).find(s=>s.userData.label===a.userData.leaderFor);a.visible=Boolean(sp?.visible);
+      if(sp?.visible){const pos=((a as T.Line).geometry.getAttribute('position')) as T.BufferAttribute;if(pos&&pos.count>=2&&(Math.abs(pos.getX(1)-sp.position.x)+Math.abs(pos.getY(1)-sp.position.y)+Math.abs(pos.getZ(1)-sp.position.z))>1e-5){pos.setXYZ(1,sp.position.x,sp.position.y,sp.position.z);pos.needsUpdate=true;(a as T.Line).geometry.computeBoundingSphere();}}}
     }
    }
    return hdrChanged||Boolean(glide)||grows.length>0||pulses.length>0&&!still||[...fx.children].some(o=>o.userData.fadeT0!==undefined)||(!still&&(focusG.children.some(o=>o.userData.beacon||o.name==='focus arrow')||ghostG.children.length>0));

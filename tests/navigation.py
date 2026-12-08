@@ -51,8 +51,11 @@ with sync_playwright() as p:
  page.wait_for_timeout(900);r1=L.rig();assert r1['dist']<r0['dist'] and r1['tgt']!=r0['tgt'] and r1['cam'][1]>0,(r0,r1)
  page.evaluate("()=>{const r=(window.__atlasRigs||[]).filter(x=>x.dom.isConnected&&x.dom.offsetParent!==null).at(-1);r.dom.focus()}")
  t0=L.rig()['theta']
- for k in ['d','d','w','e','q']:page.keyboard.press(k);page.wait_for_timeout(120)
- page.wait_for_timeout(600);assert abs(L.rig()['theta']-t0)>1e-3,'WASD orbits'
+ for k in ['ArrowRight','ArrowRight','ArrowUp']:page.keyboard.press(k);page.wait_for_timeout(120)
+ page.wait_for_timeout(600);assert abs(L.rig()['theta']-t0)>1e-3,'arrows orbit'
+ g0=L.rig()['tgt']
+ for k in ['w','d','e']:page.keyboard.press(k);page.wait_for_timeout(120)
+ page.wait_for_timeout(600);assert L.rig()['tgt']!=g0,'WASD/QE walk the camera'
  r2=L.rig();page.keyboard.press('f');page.wait_for_timeout(900);assert L.rig()!=r2,'F frames'
  cube=page.locator('.viewcube');expect(cube).to_be_visible()
  cube.get_by_role('button',name='Rear view').evaluate('e=>e.click()');page.wait_for_timeout(900)

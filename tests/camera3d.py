@@ -72,3 +72,35 @@ with sync_playwright() as p:
  check_scene(page,L,'racks',out)
  assert page.evaluate('window.__draws')>0,'draw counter not hooked';print(json.dumps(out));assert not L.errors,L.errors[:3];b.close()
 print('3D camera: pan under cursor, wheel settles, F/Home fit, double-click focus only, idle render: passed')
+
+# ---- v39 final QA follow-ups: fly-to zooms in, click never moves the camera, Home is deterministic, WASD walks / arrows
+# orbit, every device labelled at fit (Dual ISP lab), zoom-to-cursor keeps the surface point under the cursor
+with sync_playwright() as p:
+ b=launch(p);page=b.new_page(viewport={'width':1440,'height':900});L=Lab(page);out={}
+ L.load('Dual ISP · HSRP · EtherChannel campus');page.wait_for_timeout(800);L.view('3d');page.wait_for_timeout(3000)
+ page.locator('canvas').last.focus();page.keyboard.press('Home');page.wait_for_timeout(1200);h1=L.rig()
+ page.keyboard.press('Home');page.wait_for_timeout(1200);h2=L.rig()
+ out['home_dist']=[round(h1['dist'],3),round(h2['dist'],3)];assert abs(h1['dist']-h2['dist'])<1e-3 and max(abs(a-c) for a,c in zip(h1['tgt'],h2['tgt']))<1e-3,f'Home not deterministic {h1} {h2}'
+ page.wait_for_timeout(600);lab=page.evaluate('window.__atlas3dLabels&&window.__atlas3dLabels()');out['labels_at_fit']=lab
+ if lab and lab['shown']:assert lab['visible']>=lab['readable'],f'labels hidden by declutter: {lab}'
+ box=L.rig_box();ex,ey=box[0]+box[2]*.08,box[1]+box[3]*.93;r0=L.rig();page.mouse.click(ex,ey);page.wait_for_timeout(900);r1=L.rig()
+ out['click_dist']=[round(r0['dist'],3),round(r1['dist'],3)];assert abs(r0['dist']-r1['dist'])<1e-3 and r0['tgt']==r1['tgt'],f'a click moved the camera {r0} {r1}'
+ pts=[q for q in page.evaluate('()=>(window.__atlas3dPorts&&window.__atlas3dPorts())||[]') if q.get('visible',True)]
+ assert pts,'no visible ports to double-click'
+ q=pts[len(pts)//2];d0=L.rig()['dist'];page.mouse.dblclick(q['x'],q['y']);page.wait_for_timeout(1200);d1=L.rig()['dist']
+ out['dblclick_dist']=[round(d0,2),round(d1,2)];assert d1<d0*.9,f'double-click did not fly in: {d0:.2f} → {d1:.2f}'
+ page.keyboard.press('Home');page.wait_for_timeout(1200);t0=L.rig()
+ for k in ['w','w','d']:page.keyboard.press(k);page.wait_for_timeout(100)
+ page.wait_for_timeout(800);t1=L.rig();moved=sum((a-c)**2 for a,c in zip(t0['tgt'],t1['tgt']))**.5
+ out['wasd_target_moved']=round(moved,3);assert moved>.1 and abs(t1['theta']-t0['theta'])<1e-3 and abs(t1['phi']-t0['phi'])<1e-3,f'WASD should walk (move target, keep angles) {t0} {t1}'
+ page.keyboard.press('ArrowRight');page.wait_for_timeout(700);t2=L.rig();assert abs(t2['theta']-t1['theta'])>1e-3,'arrows orbit'
+ # zoom to cursor: the surface point under the cursor stays under it
+ page.keyboard.press('Home');page.wait_for_timeout(1200);cx,cy=box[0]+box[2]*.45,box[1]+box[3]*.55
+ hit=page.evaluate(f"""([x,y])=>{{const r={RIG};const h=r.surfaceAt(x,y,r.camera.position.clone());return h?[h.point.x,h.point.y,h.point.z]:null;}}""",[cx,cy])
+ if hit:
+  page.mouse.move(cx,cy)
+  for _ in range(3):page.mouse.wheel(0,-100);page.wait_for_timeout(60)
+  page.wait_for_timeout(1500);s=project(page,hit);drift=((s[0]-cx)**2+(s[1]-cy)**2)**.5;out['zoom_anchor_drift_px']=round(drift,1)
+  assert drift<=12,f'zoom-to-cursor drifted {drift:.0f} px from the surface point under the cursor'
+ print(json.dumps(out));assert not L.errors,L.errors[:3];b.close()
+print('3D camera (final QA): fly-to zooms in, click is still, Home deterministic, WASD walk / arrows orbit, labels kept, zoom anchor: passed')

@@ -659,7 +659,7 @@ export function RackScene({
    const zs=[...byRow.values()].map(o=>o.z);if(zs.length>1)tray(Math.max(...zs)-Math.min(...zs)+.4,0,(Math.max(...zs)+Math.min(...zs))/2,true,'overhead spine tray');
    for(const r of board.racks){const P=placeOf(r.id);for(const z of [-.2,.2])box(.015,trayY-rackTop-.05,.015,P.x,rackTop+(trayY-rackTop)/2,P.z+z,0x6d777d,.5,.4,'tray hanger');}
   }
-  const guide=createGuide({scene,cam,controls,appliances,centers,reduced:()=>reduced.matches,racked:id=>rackSlots.has(id),viewportH:()=>renderer.domElement.clientHeight||host.clientHeight,viewportW:()=>renderer.domElement.clientWidth||host.clientWidth});guideRef.current=guide;
+  const guide=createGuide({scene,cam,controls,appliances,centers,selected:()=>cbRef.current.selected||undefined,hovered:()=>hovId,reduced:()=>reduced.matches,racked:id=>rackSlots.has(id),viewportH:()=>renderer.domElement.clientHeight||host.clientHeight,viewportW:()=>renderer.domElement.clientWidth||host.clientWidth});guideRef.current=guide;
   {const bb=new T.Box3();for(const m of pickables)bb.expandByObject(m);if(!bb.isEmpty())controls.setBounds(bb.expandByScalar(1));}
   addPhysicalCables(scene,board,appliances,highlight,curves,.011,{racks:rackSlots,trayY,managers:rackManagers,overhead:(ra,rb,ln)=>{const r=overheadRoute(board,ra,rb,ln);if(!r)return;const k=S3,ty=trayY;return r.points.map(([x,,z])=>new T.Vector3(x*k,ty,z*k));}},{mode:gp.current.cableColorMode,onDown:m=>guide.registerPulse(m)});
   guide.refresh(board);guide.setLabels(gp.current.labels!==false);guide.setXray(Boolean(gp.current.xray));guide.setGhost(gp.current.ghostCable??null);guide.setFocus(gp.current.exerciseFocus??null);
@@ -804,7 +804,7 @@ export function RackScene({
 
  return <div className="stage-fill">
   <div className="scene-subbar">
-   <SceneHint title="Click a port to configure it · Keys: WASD / arrows move, Q/E zoom, 1–6 views, F frames the selection, Home fits all · Double-click focuses; double-click again or Enter opens 360°" text="Drag orbit · Right-drag pan · Wheel zoom · F frame · Home fit"/>
+   <SceneHint title="Click a port to configure it · Keys: WASD walk, Q/E down/up, arrows orbit (Shift pans), +/− zoom, 1–6 views, F frames the selection, Home fits all · Double-click focuses; double-click again or Enter opens 360°" text="Drag orbit · Right-drag pan · Wheel zoom · WASD walk · F frame · Home fit"/>
    <div className="scroll-menu" role="group" aria-label="3D rack camera">
     <button aria-pressed={panMode} onClick={()=>setPanMode(v=>!v)} disabled={fallback}>{panMode?'Pan mode (on)':'Pan mode'}</button>
     {/* generic views (iso / sides / top) live on the shared ViewCube; the aisle views stay because they are rack-specific */}
@@ -951,7 +951,7 @@ export function NetworkScene({
   let ordered:T.Curve<T.Vector3>[]=[],renderedBoard:Board|undefined,renderedHighlight:string[]|undefined;
   const wireCache=new Map<string,{key:string;objs:T.Object3D[];curve?:T.Curve<T.Vector3>;fp?:Footprint}>(),lastPos=new Map<string,string>(),lastFp=new Map<string,Footprint>();let hwRebuilt=true;
   const overlay=portOverlay(appliances,reduced.matches);overlayRef.current=overlay;
-  const guide=createGuide({scene,cam,controls,appliances,centers,reduced:()=>reduced.matches,racked:()=>false,viewportH:()=>renderer.domElement.clientHeight||host.clientHeight,viewportW:()=>renderer.domElement.clientWidth||host.clientWidth});guideRef.current=guide;let renderedMode:CableColorMode|undefined,fitted=false;const blinkers:T.Object3D[]=[];
+  const guide=createGuide({scene,cam,controls,appliances,centers,selected:()=>cb.current.selected||undefined,hovered:()=>netHovId,reduced:()=>reduced.matches,racked:()=>false,viewportH:()=>renderer.domElement.clientHeight||host.clientHeight,viewportW:()=>renderer.domElement.clientWidth||host.clientWidth});guideRef.current=guide;let renderedMode:CableColorMode|undefined,fitted=false;const blinkers:T.Object3D[]=[];
   const focusProbe=()=>guide.probe();(window as unknown as {__atlas3dFocus?:()=>unknown}).__atlas3dFocus=focusProbe;
   // Keep the canvas, pointer capture, camera and controls alive across selection and drag updates.
   syncContent.current=(next,lit,pick)=>{
@@ -1245,7 +1245,7 @@ export function NetworkScene({
 
  return <div className="stage-fill">
   <div className="scene-subbar">
-   <SceneHint title="Drag a device to move it · WASD / arrows move, Q/E zoom, 1–6 views, F frames the selection, Home fits all · Double-click focuses; double-click again or Enter opens 360°" text="Drag orbit · Right-drag pan · Wheel zoom · F frame · Home fit"/>
+   <SceneHint title="Drag a device to move it · WASD walk, Q/E down/up, arrows orbit (Shift pans), +/− zoom, 1–6 views, F frames the selection, Home fits all · Double-click focuses; double-click again or Enter opens 360°" text="Drag orbit · Right-drag pan · Wheel zoom · WASD walk · F frame · Home fit"/>
    <div className="scroll-menu" role="group" aria-label="3D network camera">
     <button aria-pressed={panMode} onClick={()=>setPanMode(v=>!v)} disabled={fallback}>{panMode?'Pan mode (on)':'Pan mode'}</button>
     {/* the ViewCube covers iso / sides / top; this keeps the bench-framing presets (fit to the gear) in one small menu */}

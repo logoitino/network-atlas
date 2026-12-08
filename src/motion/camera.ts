@@ -7,7 +7,8 @@
      F                    frame the selection (nothing selected → fit all)        Home  fit all (keeps the direction)
      double-click         fly to the point / part under the cursor (focus only — scenes open the 360° view elsewhere)
      1 2 3 4 5 6 0        front · rear · left · right · top · bottom · isometric preset views
-     arrows / WASD        orbit (Shift = pan); Q / E dolly out / in
+     W A S D              walk: move forward / left / back / right over the floor (Shift = faster)
+     Q / E                move down / up            arrows  orbit (Shift = pan)      + / −  zoom in / out
    Motion: direct manipulation while the pointer is down (1:1, no accumulation); a gentle critically-damped coast
    (τ ≈ 120 ms) seeded from the last 60 ms of motion after release; presets and framing glide (log-radius, eased);
    prefers-reduced-motion snaps. Near/far follow the scene bounds; distance is clamped so the camera never enters the
@@ -73,7 +74,7 @@ export class CameraRig{
  private sph=new Spherical(10,Math.PI/3,Math.PI/4);/** coast velocities after release, per second */private vTheta=0;private vPhi=0;private vPan=new Vector3();private trail:{t:number;dTheta:number;dPhi:number;pan:Vector3}[]=[];private ctxGuard=0;private zoomGoal:{t:Vector3;r:number}|null=null;
  private o:Required<Omit<CameraRigOptions,'onChange'|'front'|'selection'|'pick'|'canDrag'|'surfaces'|'floorY'|'visibleRect'|'colliders'|'content'>>&{floorY?:number;content?:CameraRigOptions['content'];visibleRect?:CameraRigOptions['visibleRect'];colliders?:CameraRigOptions['colliders'];onChange?:()=>void;front:Vector3;selection?:CameraRigOptions['selection'];pick?:CameraRigOptions['pick'];canDrag?:CameraRigOptions['canDrag'];surfaces?:CameraRigOptions['surfaces']};
  private bounds=new Sphere(new Vector3(),5);private box:Box3|null=null;private minDist=0.05;private maxDist=200;
- private drag:{id:number;mode:'orbit'|'pan';x:number;y:number;moved:number}|null=null;private touches=new Map<number,{x:number;y:number}>();private pinch=0;
+ private drag:{id:number;mode:'orbit'|'pan';x:number;y:number;moved:number;x0?:number;y0?:number;pivoted?:boolean}|null=null;private touches=new Map<number,{x:number;y:number}>();private pinch=0;
  private glide:{t0:number;dur:number;fromT:Vector3;toT:Vector3;fromS:Spherical;toS:Spherical}|null=null;
  private off:(()=>void)[]=[];private dirty=true;
  constructor(camera:PerspectiveCamera,dom:HTMLElement,opts:CameraRigOptions={}){
@@ -151,6 +152,10 @@ export class CameraRig{
  subscribe(f:()=>void){this.subs.add(f);return()=>{this.subs.delete(f);};}
  /** F: frame the scene's selection (or the bounds when nothing is selected). */
  frameSelection(){const b=this.o.selection?.();if(b)this.frame(b,{padding:1.35});else this.fitAll();}
+ /** Double-click fly-to: frame the thing tightly and never back away from it (QA39f P1-4) — at most the current distance,
+  at least the minimum distance; keeps the viewing direction. */
+ flyTo(box:Box3|Sphere){const s=box instanceof Box3?box.getBoundingSphere(new Sphere()):box;const fit=framingDistance(Math.max(1e-3,s.radius),this.camera.fov,this.camera.aspect||1,1.3);
+  const d=MathUtils.clamp(Math.min(fit,this.sph.radius*.85),Math.max(this.minDist,s.radius*1.05),this.maxDist);this.frame(s,{distance:d});}
  /** Home: fit everything, keeping the current viewing direction (never zooms out oddly: padding 1.1). */
  fitAll(){const c=this.o.content?.();this.frame(c&&!c.isEmpty()?c:this.box??this.bounds,{padding:1.1});}
  /** Camera pose: orbit target, distance, yaw (= theta, radians around +Y from the front axis) and pitch (= phi, radians from +Y). */
@@ -212,7 +217,14 @@ export class CameraRig{
  /** Orbit, applied immediately (≈ 0.45° per px at a 800 px canvas, scaled by the canvas height as before). */
  private orbitBy(dx:number,dy:number,coast=true){const r=this.dom.getBoundingClientRect(),k=2*Math.PI/(r.height||1)*this.o.rotateSpeed*.6,dT=-dx*k,dP=-dy*k;
   this.sph.theta+=dT;this.sph.phi=MathUtils.clamp(this.sph.phi+dP,this.o.minPolar,this.o.maxPolar);this.glide=null;this.dirty=true;if(coast)this.record(dT,dP,new Vector3());else this.apply();}
- /** Keyboard steps glide a little instead of jumping (smooth WASD / arrows). */
+ /** Walk (WASD / QE): move the camera and its target together — forward/back along the view direction projected on the
+  floor, sideways along the camera's right, up/down along +Y. One key press glides ~8 % of the viewing distance. */
+ walk(forward:number,right:number,up:number,speed=1){const step=Math.max(this.minDist*.5,this.sph.radius*.08)*speed,per=1/.12;
+  this.camera.updateMatrixWorld();const f=this.camera.getWorldDirection(new Vector3()).setY(0);if(f.lengthSq()<1e-6)f.set(0,0,-1).applyQuaternion(this.camera.quaternion).setY(0);f.normalize();
+  const r=new Vector3().crossVectors(f,new Vector3(0,1,0)).normalize(),d=new Vector3().addScaledVector(f,forward*step).addScaledVector(r,right*step).addScaledVector(new Vector3(0,1,0),up*step);
+  this.frameOffset.set(0,0,0);this.zoomGoal=null;this.glide=null;
+  if(reducedMotion()){this.target.add(d);this.clampTarget(this.target);this.apply();}else this.vPan.addScaledVector(d,per);this.dirty=true;this.o.onChange?.();}
+ /** Keyboard steps glide a little instead of jumping (smooth arrows). */
  private nudge(kind:'orbit'|'pan',dx:number,dy:number){const per=1/.12; /* coast integral = v·τ: velocity that travels exactly the step */
   if(kind==='orbit'){const r=this.dom.getBoundingClientRect(),k=2*Math.PI/(r.height||1)*this.o.rotateSpeed*.6;this.vTheta+=-dx*k*per;this.vPhi+=-dy*k*per;}
   else{const r=this.dom.getBoundingClientRect(),h=r.height||1,world=2*this.sph.radius*Math.tan(MathUtils.degToRad(this.camera.fov)/2)/h;this.camera.updateMatrixWorld();
@@ -276,26 +288,32 @@ export class CameraRig{
   const centroid=()=>{const v=[...this.touches.values()];return {x:v.reduce((s,p)=>s+p.x,0)/v.length,y:v.reduce((s,p)=>s+p.y,0)/v.length};};let twoC:{x:number;y:number}|null=null;
   on('pointerdown',e=>{if(e.pointerType==='touch'){this.touches.set(e.pointerId,{x:e.clientX,y:e.clientY});if(this.touches.size===2){const [a,b]=[...this.touches.values()];this.pinch=Math.hypot(a.x-b.x,a.y-b.y);twoC=centroid();this.drag=null;return;}}
    if(this.o.canDrag&&!this.o.canDrag(e))return;
-   const mode=e.button===2||e.shiftKey||e.button===1?'pan':'orbit';this.drag={id:e.pointerId,mode,x:e.clientX,y:e.clientY,moved:0};this.glide=null;this.vTheta=this.vPhi=0;this.vPan.set(0,0,0);this.trail=[];
-   if(mode==='orbit')this.pivotAt(e.clientX,e.clientY); /* orbit around what is under the press (A-6) */
+   const mode=e.button===2||e.shiftKey||e.button===1?'pan':'orbit';this.drag={id:e.pointerId,mode,x:e.clientX,y:e.clientY,moved:0,x0:e.clientX,y0:e.clientY};this.vTheta=this.vPhi=0;this.vPan.set(0,0,0);this.trail=[];
    try{el.setPointerCapture?.(e.pointerId);}catch{/* no active pointer (synthetic) */}});
   on('pointermove',e=>{if(this.touches.has(e.pointerId)){this.touches.set(e.pointerId,{x:e.clientX,y:e.clientY});if(this.touches.size===2){const [a,b]=[...this.touches.values()],d=Math.hypot(a.x-b.x,a.y-b.y),c=centroid();
      if(twoC)this.panBy(c.x-twoC.x,c.y-twoC.y,false);twoC=c; /* two-finger drag pans (A-12) */if(this.pinch){this.zoomBy((this.pinch-d)*3,c.x,c.y);}this.pinch=d;return;}}
-   const g=this.drag;if(!g||g.id!==e.pointerId)return;const dx=e.clientX-g.x,dy=e.clientY-g.y;g.x=e.clientX;g.y=e.clientY;g.moved+=Math.abs(dx)+Math.abs(dy);if(g.mode==='orbit')this.orbitBy(dx,dy);else this.panBy(dx,dy);});
+   const g=this.drag;if(!g||g.id!==e.pointerId)return;
+   // a click is not a drag: nothing moves (no pivot re-pick, no glide cancel) until the pointer travels 3 px (QA39f P2-8)
+   if(g.moved<3){const tot=Math.abs(e.clientX-(g.x0??g.x))+Math.abs(e.clientY-(g.y0??g.y));if(tot<3)return;g.moved=tot;this.glide=null;this.zoomGoal=null;
+    if(g.mode==='orbit'&&!g.pivoted){g.pivoted=true;this.pivotAt(g.x0??g.x,g.y0??g.y);} /* orbit around what is under the press (A-6) */}
+   const dx=e.clientX-g.x,dy=e.clientY-g.y;g.x=e.clientX;g.y=e.clientY;g.moved+=Math.abs(dx)+Math.abs(dy);if(g.mode==='orbit')this.orbitBy(dx,dy);else this.panBy(dx,dy);});
   const end=(e:PointerEvent)=>{this.touches.delete(e.pointerId);if(this.touches.size<2){this.pinch=0;twoC=null;}
    // 2 → 1 finger: the remaining finger resumes orbit from where it is (no jump)
    if(e.pointerType==='touch'&&this.touches.size===1){const [[id,p]]=[...this.touches.entries()];this.drag={id,mode:'orbit',x:p.x,y:p.y,moved:0};return;}
    if(this.drag?.id===e.pointerId){if(this.drag.mode==='pan'&&this.drag.moved>3)this.ctxGuard=performance.now()+300;this.drag=null;this.release();}};
   on('pointerup',end);on('pointercancel',end);on('lostpointercapture',end); /* alt-tab / OS gesture: never stick to the pointer (A-14) */
-  on('dblclick',e=>{const b=this.o.pick?.(e.clientX,e.clientY);if(b)this.frame(b,{padding:1.6});else{const pt=this.cursorPoint(e.clientX,e.clientY);if(pt)this.glideTo(pt,this.sph.clone(),420);}});
+  on('dblclick',e=>{const b=this.o.pick?.(e.clientX,e.clientY);if(b)this.flyTo(b);else{const pt=this.cursorPoint(e.clientX,e.clientY);if(pt)this.glideTo(pt,this.sph.clone(),420);}});
   // wheel: zoom to cursor; a trackpad two-finger scroll (horizontal component or fractional pixel deltas without ctrl) pans
   // instead (Sketchfab / Figma convention); ctrl+wheel (= pinch on trackpads) zooms
   on('wheel',e=>{e.preventDefault();const px=e.deltaMode===1?16:1,d=e.deltaY*px,trackpad=!e.ctrlKey&&e.deltaMode===0&&(Math.abs(e.deltaX)>0||(d!==0&&Math.abs(d)<40&&!Number.isInteger(d)));
    if(trackpad){this.panBy(e.deltaX*px,e.deltaY*px,false);return;}this.zoomBy(e.ctrlKey?d*4:d,e.clientX,e.clientY);},{passive:false});
   if(this.o.keys){if(!el.hasAttribute('tabindex'))el.tabIndex=0;on('keydown',e=>{const k=e.key.toLowerCase(),s=e.shiftKey,step=24;
    const mv=(x:number,y:number)=>()=>this.nudge(s?'pan':'orbit',x,y);
-   const map:Record<string,()=>void>={arrowleft:mv(-step,0),a:mv(-step,0),arrowright:mv(step,0),d:mv(step,0),arrowup:mv(0,-step),w:mv(0,-step),arrowdown:mv(0,step),s:mv(0,step),
-    f:()=>this.frameSelection(),home:()=>this.fitAll(),q:()=>this.zoomBy(160),e:()=>this.zoomBy(-160),'1':()=>this.setView('front'),'2':()=>this.setView('rear'),'3':()=>this.setView('left'),'4':()=>this.setView('right'),'5':()=>this.setView('top'),'6':()=>this.setView('bottom'),'0':()=>this.setView('iso')};
+   // QA39f P2-9: one binding set in every 3D view — WASD walk, Q/E down/up, arrows orbit (Shift pans), +/− zoom
+   const walk=(fx:number,rx:number,uy:number)=>()=>this.walk(fx,rx,uy,s?2.5:1);
+   const map:Record<string,()=>void>={arrowleft:mv(-step,0),arrowright:mv(step,0),arrowup:mv(0,-step),arrowdown:mv(0,step),
+    w:walk(1,0,0),s:walk(-1,0,0),a:walk(0,-1,0),d:walk(0,1,0),q:walk(0,0,-1),e:walk(0,0,1),
+    f:()=>this.frameSelection(),home:()=>this.fitAll(),'+':()=>this.zoomBy(-160),'=':()=>this.zoomBy(-160),'-':()=>this.zoomBy(160),'_':()=>this.zoomBy(160),'1':()=>this.setView('front'),'2':()=>this.setView('rear'),'3':()=>this.setView('left'),'4':()=>this.setView('right'),'5':()=>this.setView('top'),'6':()=>this.setView('bottom'),'0':()=>this.setView('iso')};
    const f=map[k];if(f&&!e.ctrlKey&&!e.metaKey&&!e.altKey){e.preventDefault();f();}});}
  }
 }
