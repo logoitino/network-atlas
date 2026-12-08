@@ -293,7 +293,15 @@ const alnum=(s:string)=>s.replace(/[^A-Za-z0-9]/g,'').toUpperCase();
 export function labelPortToken(d:Device,port:string):string{
  const real=realPortName(d,port);
  if(d.kind==='patch'){const m=real.match(/(\d+)/);return m?m[1].padStart(2,'0'):port;}
- if(d.kind==='server'){const t=real.split(/[\s(·]/)[0];if(/^[a-z][a-z0-9]{1,14}$/i.test(t))return t;}
+ if(d.kind==='server'){
+  // the faceplate name before " · " (GB300 tray: "CX8 1"…"CX8 4", "DPU p0", "BMC"; servers: eno1/ens1f0); spaces → "-" so each port is
+  // distinct and the token stays one word; an internal slot id (Cu3/Fo2) falls back to the OS interface name
+  const face=real.split(' · ')[0].split(' (')[0].trim().replace(/\s+/g,'-');
+  if(face&&!/^(Cu|Fo|Se|Mgmt)\d+$/.test(face)&&/^[A-Za-z][\w./-]{0,15}$/.test(face))return face;
+  // never collide with another port's printed name on the same box (the catalog's OS names can overlap the faceplate's)
+  const faceOf=(p:string)=>realPortName(d,p).split(' · ')[0].split(' (')[0].trim().replace(/\s+/g,'-');
+  const os=cliName(d,port),taken=slotPorts(d).some(p=>p!==port&&faceOf(p)===os);
+  if(/^[A-Za-z][\w./-]{0,15}$/.test(os)&&!taken)return os;return `P${Math.max(1,slotPorts(d).indexOf(port)+1)}`;}
  if(d.kind==='workstation')return `NIC${Math.max(1,slotPorts(d).indexOf(port)+1)}`;
  const c=abbr(cliName(d,port));return /^[A-Za-z][\w/.:-]*$/.test(c)?c:`P${Math.max(1,slotPorts(d).indexOf(port)+1)}`;
 }

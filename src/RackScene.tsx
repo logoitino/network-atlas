@@ -37,7 +37,7 @@ import {floorPath,type Footprint} from './floorRoute.ts';
 import {adaptivePixelRatio} from './motion/camera';
 import {RigControls} from './rigControls';
 import {at,deviceUnits,floorRows,rackLabel,rackRow,rackStandard,usesOrv3Adapter,CABLE_TYPES,W,H,type Board,type Cable,type Device} from './board';
-import {rackLayout} from './dc/placement';
+import {rackLayout,overheadRoute} from './dc/placement';
 import {deviceRole} from './roles';
 import {powerProfile} from './power';
 import {cableColor,type CableColorMode} from './cableColors';
@@ -148,12 +148,18 @@ function registerPortProbe(kind:Atlas3dPort['scene'],appliances:Map<string,Scene
 
 /** Where a racked device sits, for structured cable routing (rack centre x, half rack width, rack id). */
 type RackSlot={rack:string;x:number;half:number;z:number};
-type Routing={racks:Map<string,RackSlot>;trayY:number;/** Cable managers per rack (world space): horizontal finger ducts and the side vertical channels. */managers?:Map<string,CableManager[]>};
+type Routing={/** inter-rack overhead path (scene coords) from the shared DC layout: src/dc/placement.ts overheadRoute */overhead?:(rackA:string,rackB:string,lane:number)=>T.Vector3[]|undefined;racks:Map<string,RackSlot>;trayY:number;/** Cable managers per rack (world space): horizontal finger ducts and the side vertical channels. */managers?:Map<string,CableManager[]>};
 /** Data-center routing: out of the port, sideways into the rack's vertical cable manager, then either along the
    manager to the far port (same rack and face) or up into the overhead ladder tray, across, and down the far
    rack's manager. Each cable gets its own small lane offset so bundles stay readable. */
-function managedCurve(a:SceneAnchor,b:SceneAnchor,ra:RackSlot,rb:RackSlot,trayY:number,lane:number):T.CurvePath<T.Vector3>{
+function managedCurve(a:SceneAnchor,b:SceneAnchor,ra:RackSlot,rb:RackSlot,trayY:number,lane:number,overhead?:Routing['overhead']):T.CurvePath<T.Vector3>{
  const off=((lane%9)-4)*.009;
+ // different racks: the same raceway / spine route the floor plan and elevation use (shared DC layout), via each rack's side channel
+ const ov=ra.rack!==rb.rack?overhead?.(ra.rack,rb.rack,lane%9):undefined;
+ if(ov&&ov.length>=2){const out=(s:SceneAnchor)=>s.point.clone().addScaledVector(s.normal,.05),p1=out(a),q1=out(b),xa=ra.x+(a.point.x>=ra.x?1:-1)*(ra.half+.045),xb=rb.x+(b.point.x>=rb.x?1:-1)*(rb.half+.045),ty=ov[1].y;
+  const mid=ov.slice(1,-1).map(v=>v.clone());if(mid.length){mid[0].x=xa;mid[mid.length-1].x=xb;}
+  const pts=[a.point.clone(),p1,new T.Vector3(xa,p1.y,p1.z),new T.Vector3(xa,ty,p1.z),...mid,new T.Vector3(xb,ty,q1.z),new T.Vector3(xb,q1.y,q1.z),q1,b.point.clone()];
+  const path=new T.CurvePath<T.Vector3>();for(let i=0;i<pts.length-1;i++)if(pts[i].distanceTo(pts[i+1])>1e-6)path.add(new T.LineCurve3(pts[i],pts[i+1]));return path;}
  const out=(s:SceneAnchor)=>s.point.clone().addScaledVector(s.normal,.05);
  const side=(s:SceneAnchor,r:RackSlot)=>r.x+(s.point.x>=r.x?1:-1)*(r.half+.045+Math.abs(off)*.5);
  const p1=out(a),q1=out(b),xa=side(a,ra),xb=side(b,rb);
@@ -229,7 +235,7 @@ function addPhysicalCables(layer:T.Object3D,board:Board,appliances:Map<string,Sc
     pts=[A.point.clone(),ao,...up(fa,ao,bo.x).reverse(),...run,...up(fb,bo,ao.x),bo,Bz.point.clone()];
     for(const [d,o] of [[da,ao],[db,bo]] as const)if(desk(d)&&k===0){const box=new T.Mesh(FLOOR_BOX_GEO,FLOOR_BOX_MAT);box.position.set(o.x,.006,o.z);box.raycast=()=>{};box.name=`floor box ${c.id}`;layer.add(box);}}
    route=pts.filter((p,i)=>i===0||p.distanceTo(pts[i-1])>1e-4);}
-  const curve=route?roundedPath(route,Math.max(c.type?minBendM(c.type):.02,.02)):ra&&rb&&routing?managedCurve(worldSocket(a),worldSocket(b),ra,rb,routing.trayY,lane++):sceneCableCurve(worldSocket(a),worldSocket(b),Boolean(c.type&&CABLE_TYPES[c.type].material==='copper'&&c.media==='fiber'),c.type?minBendM(c.type):0);
+  const curve=route?roundedPath(route,Math.max(c.type?minBendM(c.type):.02,.02)):ra&&rb&&routing?managedCurve(worldSocket(a),worldSocket(b),ra,rb,routing.trayY,lane++,routing.overhead):sceneCableCurve(worldSocket(a),worldSocket(b),Boolean(c.type&&CABLE_TYPES[c.type].material==='copper'&&c.media==='fiber'),c.type?minBendM(c.type):0);
   curves.set(c.id,curve);
   // Minimum bend radius: flag a direct route that kinks tighter than the cable allows (tray routes use managed corners).
   if(!(ra&&rb)&&c.type){const mb=minBendM(c.type),mr=curveMinRadius(curve),span=worldSocket(a).point.distanceTo(worldSocket(b).point);if(span>=5*mb&&mr.radius<mb*.9){BEND_WARNINGS.set(c.id,`${CABLE_TYPES[c.type].label}: drawn bend ${Math.round(mr.radius*1000)} mm is tighter than the ${Math.round(mb*1000)} mm minimum — reroute with a larger loop.`);const mk=new T.Mesh(BEND_GEO,BEND_MAT);mk.position.copy(mr.at);mk.name=`bend warning ${c.id}`;mk.userData.bendWarning=BEND_WARNINGS.get(c.id);mk.raycast=()=>{};layer.add(mk);}else BEND_WARNINGS.delete(c.id);}
@@ -639,7 +645,7 @@ export function RackScene({
   }
   const guide=createGuide({scene,cam,controls,appliances,centers,reduced:()=>reduced.matches,racked:id=>rackSlots.has(id),viewportH:()=>renderer.domElement.clientHeight||host.clientHeight,viewportW:()=>renderer.domElement.clientWidth||host.clientWidth});guideRef.current=guide;
   {const bb=new T.Box3();for(const m of pickables)bb.expandByObject(m);if(!bb.isEmpty())controls.setBounds(bb.expandByScalar(1));}
-  addPhysicalCables(scene,board,appliances,highlight,curves,.011,{racks:rackSlots,trayY,managers:rackManagers},{mode:gp.current.cableColorMode,onDown:m=>guide.registerPulse(m)});
+  addPhysicalCables(scene,board,appliances,highlight,curves,.011,{racks:rackSlots,trayY,managers:rackManagers,overhead:(ra,rb,ln)=>{const r=overheadRoute(board,ra,rb,ln);if(!r)return;const k=S3,ty=trayY;return r.points.map(([x,y,z],i,arr)=>new T.Vector3(x*k,void y,void i,void arr,ty,z*k));}},{mode:gp.current.cableColorMode,onDown:m=>guide.registerPulse(m)});
   guide.refresh(board);guide.setLabels(gp.current.labels!==false);guide.setXray(Boolean(gp.current.xray));guide.setGhost(gp.current.ghostCable??null);guide.setFocus(gp.current.exerciseFocus??null);
   {const fresh=newCableIds(prevBoard.current,board);guide.animateNew(scene,fresh);batchStaticCables(scene,new Set(fresh));}prevBoard.current=board;
   // Fit everything on first open (racks, bench, tray); later rebuilds keep the user's camera.

@@ -143,3 +143,10 @@ test('TIA-606-C grammar: FS.CAB-UU:PORT for every end, untruncated cabinet, real
  const twin={...camp,racks:[{id:'r1',name:'Rack · A',units:42},{id:'r2',name:'Rack · B',units:42}],devices:camp.devices.slice(0,2).map((d,i)=>({...d,rack:`r${i+1}`,unit:40}))};
  assert.notEqual(parseTia606(tia606Id(twin,twin.devices[0],'Cu1'))!.cab,parseTia606(tia606Id(twin,twin.devices[1],'Cu1'))!.cab,'same short names stay distinct');
 });
+
+test('labels: every port on a GB300 compute tray / server gets a distinct token (CX8-1…CX8-4, DPU-p0, BMC; eno1/ens3f1)',async()=>{
+ const {labelPortToken}=await import('../src/learn/procedures.ts');const {make,ports}=await import('../src/board.ts');
+ for(const m of ['gb300-compute-tray','r760','yosemite-v3']){const d={...make('server',0),modelKey:m as never};const t=ports(d).map(p=>labelPortToken(d,p));
+  assert.equal(new Set(t).size,t.length,`${m}: ${t.join(' ')}`);for(const x of t)assert.match(x,/^[A-Za-z][\w./-]*$/,`${m}: ${x}`);}
+ const tray={...make('server',0),modelKey:'gb300-compute-tray' as never};assert.deepEqual(['Fo1','Fo2','Fo3','Fo4','Fo5','Cu1'].map(p=>labelPortToken(tray,p)),['CX8-1','CX8-2','CX8-3','CX8-4','DPU-p0','BMC']);
+});
