@@ -1,4 +1,5 @@
 import {useEffect,useRef,useState} from 'react';
+import {emitCommand} from './commandBus';
 import type {Board,Device} from '../board';
 import type {NetConfig,NetRuntime,SimEvent} from '../net/types';
 import {okIp,okMask} from './ConfigTab';
@@ -112,7 +113,7 @@ function Prompt({device,run,onBoard,onEvents,linux}:{device:Device;run?:(line:st
  const [remotePs,setRemotePs]=useState<string|null>(null),ps=remotePs??ps0;
  const [log,setLog]=useState(linux?`Last login: lab console\n`:`Network Atlas PC Command Line 1.0\n`),[cmd,setCmd]=useState(''),[hist,setHist]=useState<string[]>([]),[hi,setHi]=useState(-1);
  const out=useRef<HTMLPreElement>(null);useEffect(()=>{if(out.current)out.current.scrollTop=out.current.scrollHeight;},[log]);
- const exec=()=>{const line=cmd.trim();setCmd('');setHi(-1);if(!line){setLog(l=>l+ps+'\n');return;}setHist(h=>[line,...h].slice(0,30));
+ const exec=()=>{const line=cmd.trim();emitCommand(device.id,line);setCmd('');setHi(-1);if(!line){setLog(l=>l+ps+'\n');return;}setHist(h=>[line,...h].slice(0,30));
   if(line==='cls'||line==='clear'){setLog('');return;}
   const r=run?run(line):{board:undefined as unknown as Board,output:'Command prompt is starting…'};
   const masked=/^(Password|password)/.test(ps.trim())||ps.trim()===''?'':line;

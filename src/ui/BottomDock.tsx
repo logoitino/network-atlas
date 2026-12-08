@@ -1,4 +1,5 @@
 import {useEffect,useRef,useState,type ReactNode} from 'react';
+import {emitCommand} from './commandBus';
 import type {Board} from '../board';
 import type {NetRuntime} from '../net/types';
 import {runLiveCli,consoleStartCli,cliPrompt} from '../manage';
@@ -111,7 +112,7 @@ export function DockConsole({board,deviceId,rt,names,onBoard}:{board:Board;devic
  const pager=pagers[d.id]??null;
  const add=(t:string)=>setLogs(l=>({...l,[d.id]:appendLog(l[d.id]??`Connected to ${d.name}. Type ? for help.\n`,t)}));
  /** run lines in order in this device's session; one board update for the batch */
- const runAll=(lines:string[],paged:boolean)=>{let b=board,ses=sessions.current.get(d.id)??consoleStartCli(d),out='',pg:Pager|null=null;
+ const runAll=(lines:string[],paged:boolean)=>{for(const l of lines)emitCommand(d.id,l);let b=board,ses=sessions.current.get(d.id)??consoleStartCli(d),out='',pg:Pager|null=null;
   for(const raw of lines){let p0=pr;try{p0=cliPrompt(b.devices.find(x=>x.id===d.id)??d,ses);}catch{/* keep */}
    if(!raw.trim()&&!ses.confirm&&!ses.setup&&!ses.pending){out+=`${p0}\n`;continue;} // blank Enter: a fresh prompt (or the answer to [confirm] / [default])
    const r=runLiveCli(b,d.id,ses,raw,rt);ses=r.session;b=r.board;const st=(r as {stream?:{lines:string[]}}).stream;let body=st?st.lines.join('\n'):r.output;

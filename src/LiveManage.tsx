@@ -1,4 +1,5 @@
 import {labEnableSecret} from './cli/intents';
+import {emitCommand} from './ui/commandBus';
 import {commandsFor} from './cli/intents';
 import {deviceIp} from './cli/remote';
 import {hasFacilityPanel} from './dc/devicePower';
@@ -185,6 +186,7 @@ export function LiveManageDrawer({
   if(b!==board)onUpdateBoard(b,`Live CLI on ${device.name}: pasted ${lines.length} line${lines.length===1?'':'s'}${errs?` (${errs} with errors)`:''}`,Boolean(trace));if(trace)onTraceResult(trace.links,trace.hops,trace.message);
   window.setTimeout(()=>inRef.current?.focus({preventScroll:true}),0);}
  function exec(raw:string,baseSession=session){
+  emitCommand(device.id,raw);
   if(!raw.trim()&&!baseSession.confirm&&!baseSession.setup&&!baseSession.pending){setLog(prev=>appendLog(prev,`\n${cliPrompt(device,baseSession)}`));return;} /* Enter on an empty line: a fresh prompt; at a [confirm]/[default] prompt it answers it */
   const prompt=cliPrompt(device,baseSession);tabSt.current=null;
   const secret=baseSession.confirm==='password'||baseSession.confirm==='conpass'||(baseSession.pending as {stage?:string}|undefined)?.stage==='pass'; /* passwords are not echoed on a console */
