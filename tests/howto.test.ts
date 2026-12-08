@@ -140,11 +140,16 @@ test('DC guide shows enterprise names next to TIA-942 ones (MDA = MDF, HDA = IDF
  const md=h.steps.find(s=>s.id==='dc:mda-hda')!;assert.match(md.check!(board).detail,/MDA \(MDF-1\)/);
 });
 
-test('dual-ISP campus how-to: three failover drills that pass on the built design and fail when the redundancy is gone; honest NAT limit',()=>{
+test('dual-ISP campus how-to: four failover drills (incl. losing ISP-1 with per-egress NAT) pass on the built design and fail when the redundancy is gone',()=>{
  const h=buildHowTo('dual-isp-campus','expert'),t=planScenario('dual-isp-campus').board;
- const drills=h.steps.filter(s=>s.id.startsWith('drill:'));assert.deepEqual(drills.map(s=>s.id),['drill:dsw1','drill:r1','drill:asw1']);
+ const drills=h.steps.filter(s=>s.id.startsWith('drill:'));assert.deepEqual(drills.map(s=>s.id),['drill:dsw1','drill:r1','drill:asw1','drill:isp1']);
  assert.ok(drills.every(s=>s.onDemand&&s.target&&s.check!(t).ok),'each drill survives on the configured design');
  const kill=(n:string)=>({...t,devices:t.devices.map(d=>d.name===n?{...d,power:false}:d)}) as Board;
  assert.equal(drills[1].check!(kill('R2')).ok,false,'R1 drill fails once R2 is gone too');assert.equal(drills[0].check!(kill('D-SW2')).ok,false,'D-SW1 drill fails without D-SW2');
- const m=HOWTO_META.find(x=>x.id==='dual-isp-campus')!;assert.ok(m.realGear.some(r=>/Per-egress NAT/.test(r.title)));assert.ok(m.faults.some(f=>/NAT/.test(f.title)));
+ const m=HOWTO_META.find(x=>x.id==='dual-isp-campus')!;assert.ok(!m.realGear.some(r=>/NAT/.test(r.title)),'per-egress NAT is a real step now');assert.ok(!m.faults.some(f=>/loses NAT/.test(f.title)));
+ const nat=h.steps.filter(s=>s.id.startsWith('nat:'));assert.equal(nat.length,2);assert.ok(nat.every(s=>s.apply&&!s.realGear&&s.do.cli!.lines.some(l=>/route-map NAT-BACKUP/.test(l))&&s.check!(t).ok));
+ const isp=h.steps.find(s=>s.id==='drill:isp1')!;const r=isp.check!(t);assert.ok(r.ok,r.detail);assert.match(r.detail,/4\.4\.4\.2/);
+ // without the backup rule R1 keeps translating to its ISP-1 address and the drill says so
+ let one=t,ses=initialCli;for(const l of ['configure terminal','no ip nat inside source route-map NAT-BACKUP interface GigabitEthernet0/0/1 overload','end']){const x=runLiveCli(one,'r1',ses,l,createNetRuntime());one=x.board;ses=x.session;}
+ assert.equal(nat[0].check!(one).ok,false,'one rule is not enough');assert.equal(isp.check!(one).ok,false,'drill fails without the backup rule');
 });

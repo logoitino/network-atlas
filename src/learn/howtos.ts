@@ -9,7 +9,7 @@ import {planScenario,scenarioInfo,SCENARIO_IDS,type ScenarioId} from '../planner
 import type {Plan} from '../planner/types.ts';
 import {deviceModelLabel} from '../references.ts';
 import {deviceRole} from '../roles.ts';
-import {reach} from '../exercises/kit.ts';
+import {reach,runCfg as runCfg0} from '../exercises/kit.ts';
 import {ports} from '../board.ts';
 import {portDisplayName} from '../portNames.ts';
 import {typeGuideStep,pingReached} from '../ui/guideRunner.ts';
@@ -96,14 +96,12 @@ export const HOWTO_META:HowToMeta[]=[
   verify:['Every GPU NIC link up at 800G','Two spine paths for every leaf','The AI job reaches its bandwidth target']},
  {id:'dual-isp-campus',level:'intermediate',category:'WAN & sites',vendors:['Cisco','Dell'],minutes:90,
   routing:'R1 and R2 each have a circuit to both providers and NAT the campus behind their primary circuit; four routed /24 links join them to D-SW1 and D-SW2, which default to their own router and fall back to the other; the user VLANs live on the distribution SVIs.',
-  security:'Only the edge routers face the internet (NAT overload, no inbound translations); the access layer is pure layer 2 with spanning tree blocking the redundant uplinks; management by SSH.',
+  security:'Only the edge routers face the internet (per-egress NAT overload: one rule per provider circuit, no inbound translations); the access layer is pure layer 2 with spanning tree blocking the redundant uplinks; management by SSH.',
   faults:[{title:'HSRP without preempt',symptom:'After D-SW1 comes back, D-SW2 keeps answering for the .1 gateway.',fix:'standby <vlan> preempt on D-SW1 (priority 110).',layer:3},
    {title:'EtherChannel member mismatch',symptom:'show etherchannel summary shows one port (I) individual or (s) suspended.',fix:'Same speed, mode trunk and allowed VLANs on both members; channel-group 1 mode active on both ends.',layer:2},
-   {title:'Spanning-tree root on an access switch',symptom:'Inter-VLAN traffic hairpins through an access switch; the EtherChannel sits idle.',fix:'spanning-tree vlan 10-40 root primary on D-SW1, secondary on D-SW2.',layer:2,drill:'stp-root-access'},
-   {title:'Failover to the backup provider loses NAT',symptom:'With R1’s primary circuit down, R1 still translates to 1.1.1.2, which the second provider cannot route back.',fix:'Per-egress NAT: a route-map per outside interface (ip nat inside source route-map ISP2 interface … overload), or let HSRP move users to R2.',layer:3}],
-  realGear:[{title:'HSRP interface tracking (standby track)',why:'In this lab HSRP fails over with the switch, not with its uplink: tracking an uplink is configuration only.',how:['track 1 interface GigabitEthernet1/0/48 line-protocol','interface Vlan10','standby 10 track 1 decrement 20']},
-   {title:'Per-egress NAT on each router',why:'NAT is bound to each router’s primary circuit; real designs translate per outside interface so the backup provider works too.',how:['route-map ISP1 permit 10','match ip address NAT','match interface GigabitEthernet0/0/0','ip nat inside source route-map ISP1 interface GigabitEthernet0/0/0 overload','(repeat with ISP2 for the second circuit)']}],
-  verify:['PC1 reaches 8.8.8.8 through NAT','PCs in VLANs 10–40 reach each other through the HSRP gateway .1','The EtherChannel is up with both members bundled','Power off D-SW1: hosts keep their gateway','Power off R1: the campus stays online','Cut A-SW1’s D-SW1 uplink: PC1 stays online through D-SW2']},
+   {title:'Spanning-tree root on an access switch',symptom:'Inter-VLAN traffic hairpins through an access switch; the EtherChannel sits idle.',fix:'spanning-tree vlan 10-40 root primary on D-SW1, secondary on D-SW2.',layer:2,drill:'stp-root-access'}],
+  realGear:[{title:'HSRP interface tracking (standby track)',why:'In this lab HSRP fails over with the switch, not with its uplink: tracking an uplink is configuration only.',how:['track 1 interface GigabitEthernet1/0/48 line-protocol','interface Vlan10','standby 10 track 1 decrement 20']}],
+  verify:['PC1 reaches 8.8.8.8 through NAT','Pull R1’s ISP-1 circuit: PC1 still reaches 8.8.8.8, translated to 4.4.4.2','PCs in VLANs 10–40 reach each other through the HSRP gateway .1','The EtherChannel is up with both members bundled','Power off D-SW1: hosts keep their gateway','Power off R1: the campus stays online','Cut A-SW1’s D-SW1 uplink: PC1 stays online through D-SW2']},
  {id:'colo-mmr',level:'expert',category:'Data center',vendors:['Juniper','Palo Alto Networks','Arista'],minutes:90,
   routing:'eBGP to two carriers through meet-me-room cross-connects; local preference makes Carrier 1 primary; your prefix is announced to both.',
   security:'Prefix filters in and out (no route leaks), firewall between the edge and the cage.',
@@ -159,7 +157,7 @@ export function buildHowTo(id:ScenarioId,mode:GuideMode='simple',o:{vendor?:HowT
  const steps:GuideStep[]=fromBuildSteps(bsteps,`${id}:`).map((s,i)=>typed({...enrich(s,target.board),source:'howto' as const,...(s.extra?{expertOnly:true}:{})},bsteps[i],i,sessions));
 
  // failover drills (dual-ISP campus): do it on the map, the check proves it on a copy of the board
- if(id==='dual-isp-campus')steps.push(...dualIspDrills(target.board));
+ if(id==='dual-isp-campus'){const at=steps.map(x=>x.phase).lastIndexOf('l3');const nat=perEgressNatSteps(target.board,bsteps,sessions);steps.splice(at<0?steps.length:at+1,0,...nat.filter(x=>x.phase!=='failover'));steps.push(...dualIspDrills(target.board),...nat.filter(x=>x.phase==='failover'));}
  // SD-WAN on the branch edges the variant actually built: a real, checked step (FortiOS CLI / Meraki dashboard)
  const sd=id==='sdwan-branch'?sdwanSteps(target.board):[];
  const done=new Set(sd.map(x=>x.covers));
@@ -250,4 +248,35 @@ export function dualIspDrills(target:Board):GuideStep[]{
   mk2('asw1','Drill: cut A-SW1’s uplink to D-SW1 — spanning tree unblocks the other uplink','A-SW1 is dual-homed: spanning tree blocks one uplink to stop a loop and opens it when the forwarding uplink fails.',
    [`Keep the ping from PC1 running`,`Unplug the cable between A-SW1 and D-SW1 (select it → Delete, or pull it on the faceplate)`,'Watch: show spanning-tree on A-SW1 moves the other uplink to forwarding','Plug the cable back in'],{kind:'device',deviceId:A1.id},cut(A1.id,D1.id),'A-SW1’s D-SW1 uplink cut'),
  ];
+}
+
+// ------------------------------------------------------------------------------------------------ per-egress NAT (dual-ISP campus)
+/** The NAT lines of a router's planned configuration: the per-circuit translation rules, the NAT ACL and the route-maps. */
+function natLines(cli:string[]):string[]{
+ const out:string[]=[];let keep=false;
+ for(const l of cli){const top=!/^\s/.test(l);if(top)keep=/^ip nat inside source route-map|^ip access-list standard NAT\b|^route-map NAT-/.test(l);if(keep)out.push(l);}
+ return out;
+}
+const natRule=(b:Board,id:string)=>{const t=runCfg0(b,id);const n=(t.match(/^ip nat inside source route-map \S+ interface \S+ overload/gm)??[]).length;return {n,maps:/^route-map NAT-PRIMARY/m.test(t)&&/^route-map NAT-BACKUP/m.test(t)};};
+/** One focused step per edge router: NAT on BOTH provider circuits (a route-map per outside interface), typed into its CLI. */
+export function perEgressNatSteps(target:Board,bsteps:BuildStep[],sessions:Map<string,CliSession>):GuideStep[]{
+ const out:GuideStep[]=[];
+ for(const name of ['R1','R2']){const d=named(target,name);if(!d)continue;const src=bsteps.find(s=>s.device===d.id&&(s.cli??[]).some(l=>/^ip nat inside source route-map/.test(l)));if(!src)continue;
+  const lines=natLines(src.cli!);if(!lines.length)continue;const pseudo:BuildStep={...src,title:`${name}: per-egress NAT`,cli:['configure terminal',...lines,'end']};
+  out.push(typed({id:`nat:${d.id}`,phase:'l3',source:'howto',title:`${name}: NAT on both provider circuits (one route-map per outside interface)`,
+   why:'A single overload rule translates to one circuit’s address; if that provider fails, replies to that address cannot come back. A route-map per outside interface picks the address of whichever circuit the packet actually leaves by.',
+   do:{cli:{device:d.id,lines:pseudo.cli!,shell:'console'}},target:{kind:'tab',deviceId:d.id,tab:'cli'},expect:'show ip nat translations: inside global 1.1.1.2 normally, 4.4.4.2 when ISP-1 is down (R1)',
+   hints:[`${name} needs two "ip nat inside source route-map … interface … overload" rules.`,'route-map NAT-PRIMARY matches the NAT ACL and interface Gi0/0/0; NAT-BACKUP matches Gi0/0/1.'],
+   check:(b:Board)=>{const r=natRule(b,d.id);return r.n>=2&&r.maps?{ok:true,detail:`${name}: ${r.n} per-circuit NAT rules`}:{ok:false,detail:r.n<2?`${name}: ${r.n} NAT rule(s) — one per provider circuit is needed`:`${name}: route-maps NAT-PRIMARY / NAT-BACKUP are missing`};}},pseudo,0,sessions));}
+ // the provider drill: pull R1's ISP-1 circuit, PC1 keeps the internet and R1 now translates to its ISP-2 address
+ const R1=named(target,'R1'),I1=named(target,'ISP-1'),PC1=named(target,'PC1');
+ if(R1&&I1&&PC1)out.push({id:'drill:isp1',phase:'failover',source:'howto',onDemand:true,title:'Drill: pull R1’s ISP-1 cable — PC1 still reaches 8.8.8.8, translated to 4.4.4.2',
+  why:'Per-egress NAT at work: R1’s default moves to ISP-2 and the NAT-BACKUP rule translates to 4.4.4.2, an address ISP-2 routes back.',
+  do:{ui:['Keep ping -t 8.8.8.8 running on PC1',`Unplug the cable between R1 and ISP-1`,'On R1: show ip nat translations — inside global is now 4.4.4.2','Plug the cable back in']},target:{kind:'device',deviceId:R1.id},
+  expect:'Replies continue; R1 translates 192.168.1.x → 4.4.4.2',
+  check:(b:Board)=>{const t={...b,cables:b.cables.filter(c=>!((c.a.device===R1.id&&c.b.device===I1.id)||(c.a.device===I1.id&&c.b.device===R1.id)))};
+   let r:{ok?:boolean;events?:{device:string;summary?:string}[]};try{r=createNetRuntime().ping(t,PC1.id,'8.8.8.8',{count:3}) as never;}catch(e){return {ok:false,detail:(e as Error).message};}
+   const g=/inside global (\S+)/.exec((r.events??[]).find(e=>e.device===R1.id&&/NAT: inside local/.test(e.summary??''))?.summary??'')?.[1];
+   return r.ok&&g?{ok:g==='4.4.4.2'||!g.startsWith('1.1.1.'),detail:g.startsWith('1.1.1.')?`R1 still translates to ${g} — ISP-2 cannot route that back: add the NAT-BACKUP rule`:`With ISP-1 down, PC1 reaches 8.8.8.8 translated to ${g}.`}:{ok:false,detail:'With ISP-1 down, PC1 cannot reach 8.8.8.8 — check R1’s backup default and the NAT-BACKUP rule'};}});
+ return out;
 }

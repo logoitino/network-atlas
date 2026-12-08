@@ -47,6 +47,6 @@ export const exercise:Exercise={
    hint:'Start ping -t 8.8.8.8 on PC1, power R1 off (select it → Physical → power), watch replies resume, power it back on.',
    solution:[{device:'pc1',mode:'host',lines:['ping 8.8.8.8']}],focus:{device:'r1'}},
  ],
- debrief:'One gateway address (.1) per VLAN, two switches behind it; two links behaving as one; two ways out. Note the honest limit: NAT is bound to each router\'s primary circuit, so router failover works, provider failover on the same router needs per-egress NAT.',
+ debrief:'One gateway address (.1) per VLAN, two switches behind it; two links behaving as one; two ways out. Each router also NATs per circuit (a route-map per outside interface), so losing one provider on a router keeps working too — try pulling R1\'s ISP-1 cable.',
 };
 export default {exercise} satisfies ExerciseModule;
