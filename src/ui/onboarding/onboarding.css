@@ -76,3 +76,11 @@ main.builder[data-tier=basic] .tool-rail :is([aria-label="Send a note"],[aria-la
 main.builder[data-first-run=on] :is(.live-guide,.next-step-card,.welcome-back){display:none!important}
 .first-run .fr-actions .primary,.ladder li .primary{background:#0b7a5a!important;color:#fff!important;border-color:#0b7a5a!important}
 .first-run .fr-actions .primary:hover,.ladder li .primary:hover{background:#09684d!important}
+.ladder-pill-wrap{position:absolute;z-index:6;left:76px;top:62px;display:flex;gap:4px}
+.ladder-pill-wrap .ladder-pill{position:static}
+.ladder-pill-more{min-width:30px;min-height:32px;border:1px solid #d3dee3;border-radius:999px!important;background:#fff;color:#14232b;box-shadow:0 4px 12px rgba(15,30,38,.12);cursor:pointer}
+.ladder .ld-next{display:grid;gap:6px;margin-top:6px}.ladder .ld-next p{margin:0}
+.ladder .ld-next .primary{justify-self:start;min-height:32px;padding:0 12px;background:#0b7a5a!important;color:#fff!important;border-color:#0b7a5a!important}
+.ladder .ld-foot{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;padding-top:8px;border-top:1px solid #e3eaee}
+.ladder .ld-foot button{min-height:28px}
+@media (max-width:600px){.ladder-pill-wrap{left:8px;top:100px}}

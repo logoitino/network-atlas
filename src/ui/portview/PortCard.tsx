@@ -13,7 +13,10 @@ const fmtMacC=(m:string)=>fmtMac(m,'cisco');
 /** Human speed from any engine form ('10G', '25000', '100M', '10 Gb/s', 'auto'). */
 export function humanSpeed(s:string):string{const t=String(s).trim();let m:RegExpMatchArray|null;if((m=/^(\d+(?:\.\d+)?)\s*G(?:b\/s|bps)?$/i.exec(t)))return `${m[1]} Gb/s`;if((m=/^(\d+(?:\.\d+)?)\s*M(?:b\/s|bps)?$/i.exec(t)))return `${m[1]} Mb/s`;if(/^\d+$/.test(t)){const n=+t;return n>=1000?`${n/1000} Gb/s`:`${n} Mb/s`;}return t;}
 import {runWiremap,certifyCopper} from '../../tools/instruments/copper';
-import {WhyChip} from '../WhyChip';
+import {WhyChips} from '../LearnPath';
+import {whyForPort} from '../../learn/why';
+/** the learner's level (Learn ▸ level / start screen) sets how deep the Why? explanations go */
+const learnerLevel=():'beginner'|'intermediate'|'expert'=>{try{const v=localStorage.getItem('network-atlas-level');return v==='intermediate'||v==='expert'?v:'beginner';}catch{return 'beginner';}};
 import './portcard.css';
 
 export type PortAction={kind:'shut'|'noshut'|'vlan'|'cabletest'|'locate'|'cli';device:string;port:string;vlan?:number};
@@ -68,7 +71,7 @@ function Header({v,device,mode,onPin,onClose,board}:{v:PortView;device:Device;mo
   <div className="pc-title"><strong className="mono">{v.longName.split(' · ')[0]}</strong>{v.longName.split(' · ')[0]!==v.shortName&&<span className="pc-long mono">{v.shortName}</span>}<span className={`pc-chip ${chip.tone}`}>{chip.text}</span></div>
   <div className="pc-sub">{device.name} · {v.modelLabel}{v.description?<> · <i>“{v.description}”</i></>:null}</div>
   {v.status.oper!=='up'&&v.status.oper!=='notconnect'&&<div className={`pc-reason ${chip.tone}`}>{v.status.errDisabled?`err-disabled (${v.status.errDisabled.cause}) — `:''}{v.status.reason}</div>}
-  {mode!=='tip'&&board&&<div className="pc-why"><WhyChip ctx={{board,device:device.id,port:v.port??'',topic:'port'}}/></div> /* v40: learn's Why layer explains this port */}
+  {mode!=='tip'&&board&&<div className="pc-why"><WhyChips items={whyForPort(board,device.id,v.port,learnerLevel())} level={learnerLevel()}/></div> /* v40: learn's Why layer explains this port */}
   {mode==='pinned'&&<button type="button" className="pc-x" onClick={onClose??onPin} aria-label="Close port card" title="Close (Esc)">✕</button>}
  </header>;
 }

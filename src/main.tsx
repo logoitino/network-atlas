@@ -124,7 +124,10 @@ function LearnMenu({page,go}:{page:LabPage;go:(p:LabPage)=>void}){
   {open&&<div className="learn-pop" role="menu" aria-label="Learn">
    <button role="menuitem" onClick={()=>{setOpen(false);go('career');}}>Career path</button>
    <button role="menuitem" onClick={()=>{setOpen(false);go('exercises');}}>Guided exercises</button>
+   <button role="menuitem" onClick={()=>{setOpen(false);go('network');window.setTimeout(()=>window.dispatchEvent(new CustomEvent('atlas:learn-open',{detail:'path'})),60);}}>Learning path (Day one → Expert)</button>
+   <button role="menuitem" onClick={()=>{setOpen(false);go('network');window.setTimeout(()=>window.dispatchEvent(new CustomEvent('atlas:learn-open',{detail:'protolab'})),60);}}>Protocol Lab — which protocol and why?</button>
    <button role="menuitem" onClick={()=>{setOpen(false);go('network');window.setTimeout(()=>window.dispatchEvent(new CustomEvent('atlas:open-procedures')),60);}}>Procedures library</button>
+   <button role="menuitem" onClick={()=>{setOpen(false);location.hash='start';}}>Start screen…</button>
   </div>}</div>;
 }
 function labPage():LabPage{const hash=location.hash.slice(1);if(hash==='guided'||hash==='exercises'||hash==='datacenter'||hash==='world'||hash==='career'||hash==='network')return hash;

@@ -2,11 +2,11 @@
 (rig inactive, full DPR back), F with nothing selected fits (never zooms out past the content), Home fits all, double-click
 only flies (no 360° switch), idle scenes render zero frames (no blinkers) / ≤ 4 Hz (blinking LEDs).
 Bench (Network Builder 3D) and 3D racks (Data Center). Run against a build: ATLAS_HTML=… python3 tests/camera3d.py"""
-import sys,json
+import sys,json,re
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 from _legacy import launch,Lab
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import sync_playwright,expect
 
 COUNT_DRAWS="""()=>{if(window.__draws)return;window.__draws=0;for(const C of [WebGL2RenderingContext,WebGLRenderingContext]){for(const k of ['drawElements','drawArrays','drawElementsInstanced','drawArraysInstanced']){const f=C.prototype[k];if(!f)continue;C.prototype[k]=function(...a){window.__draws++;return f.apply(this,a);};}}}"""
 RIG="(window.__atlasRigs||[]).filter(x=>x.dom.isConnected&&x.dom.offsetParent!==null).at(-1)"
@@ -70,6 +70,17 @@ with sync_playwright() as p:
   assert out['racks.no_rebuild_on_select'],'selecting a device rebuilt the 3D racks'
   page.keyboard.press('Escape')
  check_scene(page,L,'racks',out)
+ # v40: cables in the 3D racks — hover glows + card, click pins it, Esc closes
+ page.keyboard.press('Home');page.wait_for_timeout(1200);box=L.rig_box();hit=None
+ for cid in page.evaluate('()=>window.__atlas3dCables?.ids()||[]'):
+  pt=page.evaluate(f'()=>window.__atlas3dCables.point({json.dumps(cid)})')
+  if not pt or not(box[0]+60<pt['x']<box[0]+box[2]-360 and box[1]+150<pt['y']<box[1]+box[3]-60):continue
+  page.mouse.move(pt['x'],pt['y']);page.wait_for_timeout(350)
+  if page.evaluate('()=>window.__atlas3dCables.hovered()'):hit=pt;break
+ out['racks.cable_hover']=bool(hit)
+ if hit:
+  expect(page.locator('.cable-card.pc-tip')).to_be_visible();page.mouse.click(hit['x'],hit['y']);page.wait_for_timeout(500)
+  expect(page.locator('.cable-card.pc-pinned')).to_be_visible();page.keyboard.press('Escape');page.wait_for_timeout(300);expect(page.locator('.cable-card.pc-pinned')).to_have_count(0)
  assert page.evaluate('window.__draws')>0,'draw counter not hooked';print(json.dumps(out));assert not L.errors,L.errors[:3];b.close()
 print('3D camera: pan under cursor, wheel settles, F/Home fit, double-click focus only, idle render: passed')
 
@@ -104,3 +115,41 @@ with sync_playwright() as p:
   assert drift<=12,f'zoom-to-cursor drifted {drift:.0f} px from the surface point under the cursor'
  print(json.dumps(out));assert not L.errors,L.errors[:3];b.close()
 print('3D camera (final QA): fly-to zooms in, click is still, Home deterministic, WASD walk / arrows orbit, labels kept, zoom anchor: passed')
+
+# ---- v40: silhouette glow (no box outlines) + 3D cable interaction (hover glow + card, click pins with actions, C cycles,
+# trace / label / Esc), in the bench and the 3D racks; idle stays idle after the selection pulse
+with sync_playwright() as p:
+ b=launch(p);page=b.new_page(viewport={'width':1440,'height':900});L=Lab(page);out={}
+ L.load('Dual ISP · HSRP · EtherChannel campus');page.wait_for_timeout(600);L.select_device('R1');L.view('3d');page.wait_for_timeout(3000)
+ g=page.evaluate('()=>window.__atlas3dBenchGlow&&{sel:window.__atlas3dBenchGlow.selected(),kind:window.__atlas3dBenchGlow.kind}')
+ out['bench_glow']=g;assert g and g['sel'] and g['kind']=='silhouette',f'bench selection should glow along the silhouette {g}'
+ assert page.evaluate("()=>{let n=0;window.__atlas3dRig?.scene?.traverse?.(o=>{if(o.isLineSegments&&o.parent?.name==='device outline'&&o.parent.visible)n++;});return n}")==0,'box outlines are gone'
+ ids=page.evaluate('()=>window.__atlas3dCables.ids()');assert ids,'bench has cables';box=L.rig_box();hov=None
+ for cid in ids:
+  pt=page.evaluate(f'()=>window.__atlas3dCables.point({json.dumps(cid)})')
+  if not pt or not(box[0]+60<pt['x']<box[0]+box[2]-360 and box[1]+150<pt['y']<box[1]+box[3]-60):continue
+  page.mouse.move(pt['x'],pt['y']);page.wait_for_timeout(350);hov=page.evaluate('()=>window.__atlas3dCables.hovered()')
+  if hov:break
+ assert hov,'hovering a cable highlights it';assert page.evaluate('()=>window.__atlas3dCables.glowing()'),'hovered cable glows'
+ tip=page.locator('.cable-card.pc-tip');expect(tip).to_be_visible();txt=tip.inner_text();out['cable_tip']=txt[:120]
+ assert 'End A' in txt and 'End B' in txt and re.search(r'\d+(\.\d+)? m',txt),txt
+ assert not re.search(r'\b(Cu|Fo)\d+\b',txt),f'internal slot ids leak into the cable card: {txt}'
+ page.mouse.click(pt['x'],pt['y']);page.wait_for_timeout(500)
+ card=page.locator('.cable-card.pc-pinned');expect(card).to_be_visible();assert page.evaluate('()=>window.__atlas3dCables.selected()')==hov
+ for name in ['Trace path','Unplug A','Unplug B','Re-plug A…','Re-plug B…']:expect(card.get_by_role('button',name=name)).to_be_visible()
+ expect(card.get_by_label('Cable type')).to_be_visible()
+ card.get_by_label('Cable label').fill('QA-LBL-01');card.get_by_role('button',name='Save').click();page.wait_for_timeout(300)
+ assert any(c.get('label')=='QA-LBL-01' for c in L.board()['cables']),'label saved on the board'
+ card.get_by_role('button',name='Trace path').click();page.wait_for_timeout(200)
+ page.keyboard.press('Escape');page.wait_for_timeout(300);expect(page.locator('.cable-card.pc-pinned')).to_have_count(0)
+ # keyboard: C cycles cables from the canvas, Enter pins
+ page.locator('canvas').last.focus();page.keyboard.press('c');page.wait_for_timeout(300);k1=page.evaluate('()=>window.__atlas3dCables.hovered()')
+ page.keyboard.press('c');page.wait_for_timeout(300);k2=page.evaluate('()=>window.__atlas3dCables.hovered()')
+ assert k1 and k2 and k1!=k2,f'C should cycle cables {k1} {k2}';page.keyboard.press('Enter');page.wait_for_timeout(400);expect(page.locator('.cable-card.pc-pinned')).to_be_visible()
+ page.keyboard.press('Escape');page.wait_for_timeout(200)
+ # idle after the pulse: no frames while nothing changes
+ page.mouse.move(box[0]+5,box[1]+5);page.wait_for_timeout(3500)
+ fps=page.evaluate("()=>(window.__atlas3dInfo&&window.__atlas3dInfo.fps)||0");out['idle_fps_after_glow']=fps
+ assert fps<=5,f'scene keeps rendering when idle after the glow pulse ({fps} fps)'
+ print(json.dumps(out));assert not L.errors,L.errors[:3];b.close()
+print('3D glow + cables: silhouette glow, cable hover glow + card, pin + actions (label, trace), C/Enter keyboard, idle: passed')

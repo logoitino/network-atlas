@@ -1,13 +1,13 @@
 /* v40: 3D cable interaction — the view model behind the cable card and its actions (pure; the 3D scenes and the
    Builder share it). Hover a cable → cableView(); actions return a new board or a refusal reason, never throw. */
-import type {Board,Cable,Endpoint} from './board';
-import {at,carrier} from './board';
-import {linkDetail as linkDetailOf} from './hardware';
-import {CABLE_TYPES,type CableType,cableEndLabels} from './cabling';
-import {portDisplayName} from './portNames';
-import {cableLength} from './path/lengths';
-import {acceptsCable,plugCable} from './liveGuide';
-import {patchPartner} from './panels';
+import type {Board,Cable,Endpoint} from './board.ts';
+import {at,carrier} from './board.ts';
+import {linkDetail as linkDetailOf} from './hardware.ts';
+import {CABLE_TYPES,type CableType,cableEndLabels} from './cabling.ts';
+import {portDisplayName} from './portNames.ts';
+import {cableLength} from './path/lengths.ts';
+import {acceptsCable,plugCable} from './liveGuide.ts';
+import {patchPartner} from './panels.ts';
 
 export type CableEndView={end:'a'|'b';device:string;deviceName:string;port:string;name:string;short:string;panel:boolean};
 export type CableView={id:string;type?:CableType;typeLabel:string;media:Cable['media'];lengthM:number;lengthBasis:string;estimated:boolean;
@@ -36,7 +36,8 @@ export function cableView(b:Board,id:string):CableView|undefined{
  const left=walk(b,c.a,c).reverse(),right=walk(b,c.b,c);
  const path=[...left,`${A.deviceName}:${A.short}`,`${B.deviceName}:${B.short}`,...right];
  const all=Object.keys(CABLE_TYPES) as CableType[];
- const fits=all.filter(t=>t===c.type||(acceptsCable(b,c.a,t).ok&&acceptsCable(b,c.b,t).ok));
+ const rest={...b,cables:b.cables.filter(x=>x!==c)}; // the ports as if this cable were out (they are not 'occupied' by it)
+ const fits=all.filter(t=>t===c.type||(acceptsCable(rest,c.a,t).ok&&acceptsCable(rest,c.b,t).ok));
  const types=c.type?[c.type,...fits.filter(t=>t!==c.type)]:fits;
  return {id:c.id,type:c.type,typeLabel:c.type?CABLE_TYPES[c.type].label:c.media==='fiber'?'Fiber patch cord':'Copper patch cord',media:c.media,
   lengthM:Math.round(L.meters*10)/10,lengthBasis:L.basis,estimated:Boolean((L as {estimated?:boolean}).estimated),ends:[A,B],label:c.label??printed[0],labelSet:Boolean(c.label),printed,

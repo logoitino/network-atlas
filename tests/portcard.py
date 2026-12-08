@@ -32,6 +32,7 @@ def main():
         pid = port.get_attribute('data-port'); dev_id, pname = pid.split(':', 1)
         port.hover(); pg.wait_for_timeout(400); pg.keyboard.press('p'); pg.wait_for_timeout(300)
         pin = pg.locator('.pc-pins .port-card'); expect(pin).to_have_count(1)
+        expect(pin.locator('.pc-why')).to_have_count(1)  # v40: learn's Why? chips live in the pinned card header
         pin.get_by_role('button', name='Shut', exact=True).click(); pg.wait_for_timeout(300)
         d = next(x for x in L.board()['devices'] if x['id'] == dev_id); assert pname in d['disabled'], d['disabled']
         expect(L.status).to_contain_text('shut down')

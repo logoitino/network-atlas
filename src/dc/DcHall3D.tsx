@@ -8,7 +8,7 @@
    - "Watch it get built" in 3D: the same 9 steps as the 2D sequence, scrubbable, cabinets rolling in from the dock.
    Props: {board, siteId, hallId?, heatMap?, onPickRack?, onOpenRack?} (onOpenRack wins over onPickRack: open the elevation). */
 import {useEffect,useMemo,useRef,useState} from 'react';
-import {silhouetteGlow} from '../motion/glow';
+import {silhouetteGlow,renderGlows} from '../motion/glow';
 import * as T from 'three';
 import {CameraRig,type CameraPose} from '../motion/camera.ts';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
@@ -276,7 +276,7 @@ export function DcHall3D({board,siteId,hallId,heatMap:heat0=false,onPickRack,onO
    const movedCam=rig?rig.update(dt):false,leavesMoving=leaves.some(l=>Math.abs(((l.o.userData.off as number|undefined)??0)-(openAisles.has(l.aisle)?l.travel:0))>.002);
    if(selGlow.tick(now))needRender=true;
    if(!(needRender||movedCam||bt!==null||leavesMoving||walkMoved)){raf=requestAnimationFrame(draw);return;}needRender=false;
-   selGlow.sync();renderer.render(scene,cam);stats.calls=renderer.info.render.calls;stats.tris=renderer.info.render.triangles;
+   selGlow.sync();renderer.render(scene,cam);renderGlows(renderer,cam,[selGlow]);stats.calls=renderer.info.render.calls;stats.tris=renderer.info.render.triangles;
    ft.push(now-prevT);prevT=now;if(ft.length>=30&&fixedPixelRatio===undefined){const avg=ft.reduce((a,b)=>a+b,0)/ft.length;ft.length=0;const np=avg>20?Math.max(.5,pr-.25):avg<12?Math.min(maxPr,pr+.25):pr;if(np!==pr){pr=np;renderer.setPixelRatio(pr);resize();}stats.pr=pr;stats.avgMs=Math.round(avg);}
    raf=requestAnimationFrame(draw);};
   raf=requestAnimationFrame(draw);

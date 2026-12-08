@@ -2001,3 +2001,5 @@ main.builder button:not(:disabled):not(.dtray-tile):not(.palette-tile):active{tr
  ::view-transition-old(root),::view-transition-new(root){animation:none}
  main.builder *,main.builder *::before,main.builder *::after,.start-screen *{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}
 }
+/* v40: the top bar (and its Learn ▾ menu) stays above the map's floating cards, below modal dialogs (50+) */
+nav.workspaces{z-index:30}

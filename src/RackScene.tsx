@@ -13,7 +13,7 @@ import {CABLE_STYLE} from './cabling';
 import {applyPortLive,disposeGroup} from './chassis';
 import {ORV3_UNIT_3D} from './chassis';
 import {useEffect,useRef,useState} from 'react';
-import {silhouetteGlow} from './motion/glow';
+import {silhouetteGlow,renderGlows} from './motion/glow';
 import {cableFx,type CableFx} from './motion/cablePick';
 import * as T from 'three';
 import {SPRING,springAt,springDuration} from './motion/index.ts';
@@ -736,8 +736,9 @@ export function RackScene({
    hoverEv=e;if(hoverRaf)return;hoverRaf=requestAnimationFrame(()=>{hoverRaf=0;const ev=hoverEv;if(!ev||controls.active)return;
    const {device:hid,port}=pick(ev);
    overlay.hover(port);emitHover(port);if(port)cw.clear();else cw.hoverAt(ev.clientX,ev.clientY,hid?appliances.get(hid)?.mesh:undefined);
-   renderer.domElement.style.cursor=port||hid||cfx.hovered?'pointer':cbRef.current.panMode?'move':'grab';setHoverFx(hid||undefined);
-   if(hid&&centers.has(hid)){
+   const onCable=Boolean(cfx.hovered); // a cable in front of the device owns the hover (its card, not the device summary)
+   renderer.domElement.style.cursor=port||hid||onCable?'pointer':cbRef.current.panMode?'move':'grab';setHoverFx(onCable?undefined:hid||undefined);
+   if(onCable)cbRef.current.onDismissHover?.();else if(hid&&centers.has(hid)){
     const c=centers.get(hid)!;
     cbRef.current.onHover?.(projectAnchor(hid,c.pos,c.halfH,cam,host));
    }});
@@ -778,7 +779,7 @@ export function RackScene({
   selFxRef.current=(id?:string)=>{if(selFx.set(devMesh(id)))kick();if(id&&hovId===id&&hovFx.set(undefined))kick();};
   setHoverFx=(id?:string)=>{if(id===hovId)return;hovId=id;if(hovFx.set(id&&id!==cbRef.current.selected?devMesh(id):undefined))kick();};
   selFxRef.current(cbRef.current.selected);
-  if(typeof window!=='undefined')(window as unknown as {__atlas3dOutline?:object}).__atlas3dOutline={selected:()=>selFx.obj.visible,hovered:()=>hovFx.obj.visible,kind:'silhouette',shells:()=>selFx.obj.children.length+hovFx.obj.children.length}; // QA hook
+  if(typeof window!=='undefined')(window as unknown as {__atlas3dOutline?:object}).__atlas3dOutline={selected:()=>selFx.active,hovered:()=>hovFx.active,kind:'silhouette'}; // QA hook
   for(const ev of ['pointermove','pointerdown','pointerup','wheel','keydown'])renderer.domElement.addEventListener(ev,kick,{passive:true});
   let raf=0;const perf=perfProbe('rack',renderer,scene);
   const draw=(ts:number)=>{
@@ -808,7 +809,7 @@ export function RackScene({
    if(rackLod(lodRacks,cam))demand.at=ts;
    {const sm=devMesh(cbRef.current.selected);if(sm!==selFx.target&&selFx.set(sm))demand.at=-1;}if(selFx.tick(ts))demand.at=ts;if(cfx.tick(ts))demand.at=ts; // glow follows rebuilt meshes; pulse frames
    const animating=Boolean(move)||(ordered.length>0&&!reduced.matches)||controls.autoRotate||fxOn||Boolean(guideOn);
-   if(blinkChanged||animating||demand.at<0||ts-demand.at<350)/* v36.2 (UX): no idle heartbeat — renders only on camera / scene / blink / input changes */{if(demand.at<0)demand.at=ts;selFx.sync();hovFx.sync();cfx.sync();renderer.render(scene,cam);lastRender=ts;perf.tick(ts);}
+   if(blinkChanged||animating||demand.at<0||ts-demand.at<350)/* v36.2 (UX): no idle heartbeat — renders only on camera / scene / blink / input changes */{if(demand.at<0)demand.at=ts;selFx.sync();hovFx.sync();cfx.sync();renderer.render(scene,cam);renderGlows(renderer,cam,[hovFx,selFx,...cfx.glows]);lastRender=ts;perf.tick(ts);}
    raf=requestAnimationFrame(draw);
   };
   raf=requestAnimationFrame(draw);
@@ -852,7 +853,7 @@ function wireCableFx(cfx:CableFx,el:HTMLCanvasElement,cam:T.Camera,get:()=>Cable
   else if(e.key==='Enter'&&kb&&cfx.hovered){get().onCableClick?.(cfx.hovered,cfx.pointOf(cfx.hovered,cam,el));e.preventDefault();e.stopPropagation();}
   else if(e.key==='Escape'&&kb){kb=false;if(cfx.hover(undefined))kick();emit(undefined);}};
  el.addEventListener('keydown',key,true);
- if(typeof window!=='undefined')(window as unknown as {__atlas3dCables?:object}).__atlas3dCables={ids:()=>cfx.ids(),point:(id:string)=>cfx.pointOf(id,cam,el),hovered:()=>cfx.hovered,selected:()=>cfx.selected,glowing:()=>cfx.obj.children.some(o=>o.userData.glow&&o.visible&&o.children.length>0)}; // QA hook
+ if(typeof window!=='undefined')(window as unknown as {__atlas3dCables?:object}).__atlas3dCables={ids:()=>cfx.ids(),point:(id:string)=>cfx.pointOf(id,cam,el),hovered:()=>cfx.hovered,selected:()=>cfx.selected,glowing:()=>cfx.glows.some(g=>g.active)}; // QA hook
  return {
   hoverAt(x:number,y:number,over?:T.Object3D){kb=false;const p=cfx.pick(cam,el,x,y,7,depthOf(over,x,y));if(cfx.hover(p?.id))kick();emit(p?.id,p?{x:p.x,y:p.y}:undefined);return p;},
   clear(){if(kb)return;if(cfx.hover(undefined))kick();emit(undefined);},
@@ -1216,8 +1217,9 @@ export function NetworkScene({
    hoverEv=e;if(hoverRaf)return;hoverRaf=requestAnimationFrame(()=>{hoverRaf=0;const ev=hoverEv;if(!ev||controls.active)return;
    const {device:hid,port}=pick(ev);
    overlay.hover(port);emitHover(port);if(port)cw.clear();else cw.hoverAt(ev.clientX,ev.clientY,hid?appliances.get(hid)?.mesh:undefined);
-   renderer.domElement.style.cursor=port||cfx.hovered?'pointer':hid?'grab':cb.current.panMode?'move':'default';setNetHover(hid||undefined);
-   if(hid&&centers.has(hid)){
+   const onCable=Boolean(cfx.hovered); // a cable in front of the device owns the hover (its card, not the device summary)
+   renderer.domElement.style.cursor=port||onCable?'pointer':hid?'grab':cb.current.panMode?'move':'default';setNetHover(onCable?undefined:hid||undefined);
+   if(onCable)cb.current.onDismissHover?.();else if(hid&&centers.has(hid)){
     const c=centers.get(hid)!;
     cb.current.onHover?.(projectAnchor(hid,c.pos,c.halfH,cam,host));
    }});
@@ -1259,7 +1261,7 @@ export function NetworkScene({
   const lastCam=new Float32Array(16);let lastRender=-1e9,lastBlink=-1e9;const demand=demandRef.current;demand.at=-1;const kick=()=>{demand.at=-1;};
   const netHov=silhouetteGlow(DEVICE_HOVER,{strength:.5});scene.add(netHov.obj,benchSel.obj);let netHovId:string|undefined;
   setNetHover=(id?:string)=>{if(id===netHovId)return;netHovId=id;const a=id&&id!==cb.current.selected?appliances.get(id):undefined;if(netHov.set(a?.mesh))kick();};
-  if(typeof window!=='undefined')(window as unknown as {__atlas3dBenchGlow?:object}).__atlas3dBenchGlow={selected:()=>benchSel.obj.visible,hovered:()=>netHov.obj.visible,shells:()=>benchSel.obj.children.length}; // QA hook
+  if(typeof window!=='undefined')(window as unknown as {__atlas3dBenchGlow?:object}).__atlas3dBenchGlow={selected:()=>benchSel.active,hovered:()=>netHov.active,kind:'silhouette'}; // QA hook
   for(const ev of ['pointermove','pointerdown','pointerup','wheel','keydown'])renderer.domElement.addEventListener(ev,kick,{passive:true});
   let raf=0;const perf=perfProbe('network',renderer,scene);
   const draw=(ts:number)=>{
@@ -1290,7 +1292,7 @@ export function NetworkScene({
    if(deviceLod(appliances.values(),cam))demand.at=ts;
    {const sa=cb.current.selected?appliances.get(cb.current.selected)?.mesh:undefined;if(sa!==benchSel.target&&benchSel.set(sa))demand.at=-1;if(sa&&netHovId===cb.current.selected&&netHov.set(undefined))demand.at=-1;}if(benchSel.tick(ts))demand.at=ts;if(cfx.tick(ts))demand.at=ts;
    const animating=Boolean(move)||(ordered.length>0&&!reduced.matches)||controls.autoRotate||fxOn||Boolean(guideOn);
-   if(blinkChanged||animating||demand.at<0||ts-demand.at<350)/* v36.2 (UX): no idle heartbeat — renders only on camera / scene / blink / input changes */{if(demand.at<0)demand.at=ts;benchSel.sync();netHov.sync();cfx.sync();renderer.render(scene,cam);lastRender=ts;perf.tick(ts);}
+   if(blinkChanged||animating||demand.at<0||ts-demand.at<350)/* v36.2 (UX): no idle heartbeat — renders only on camera / scene / blink / input changes */{if(demand.at<0)demand.at=ts;benchSel.sync();netHov.sync();cfx.sync();renderer.render(scene,cam);renderGlows(renderer,cam,[netHov,benchSel,...cfx.glows]);lastRender=ts;perf.tick(ts);}
    raf=requestAnimationFrame(draw);
   };
   raf=requestAnimationFrame(draw);

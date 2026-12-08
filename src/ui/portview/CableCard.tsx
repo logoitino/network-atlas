@@ -19,7 +19,7 @@ export function CableCard({board,cableId,mode,point,bounds,onAction,onClose,repl
  const [label,setLabel]=useState(v?.labelSet?v.label:'');useEffect(()=>{setLabel(v?.labelSet?v.label:'');},[cableId,v?.labelSet,v?.label]);
  useLayoutEffect(()=>{const el=ref.current;if(!el||!point||!bounds){setPos(null);return;}const sz={w:el.offsetWidth,h:el.offsetHeight};
   const p=placeCard({x:point.x-16,y:point.y-16,w:32,h:32},sz,bounds,12);setPos({left:p.left,top:p.top});},[point?.x,point?.y,bounds?.w,bounds?.h,cableId,mode]);
- useEffect(()=>{if(mode!=='pinned')return;const k=(e:KeyboardEvent)=>{if(e.key==='Escape'&&!(e.target as HTMLElement)?.closest?.('input,select'))onClose?.();};window.addEventListener('keydown',k);return()=>window.removeEventListener('keydown',k);},[mode,onClose]);
+ useEffect(()=>{if(mode!=='pinned')return;const k=(e:KeyboardEvent)=>{if(e.key==='Escape'&&!(e.target as HTMLElement)?.closest?.('input,select'))onClose?.();};window.addEventListener('keydown',k,true);return()=>window.removeEventListener('keydown',k,true);},[mode,onClose]); // capture: the workspace's own Escape handling must not swallow it
  if(!v)return null;
  const act=(a:CableAction|{kind:'replug-start';end:'a'|'b'})=>onAction?onAction(v.id,a):window.dispatchEvent(new CustomEvent('atlas:cable-action',{detail:{id:v.id,...a}}));
  const [A,B]=v.ends,status=v.up?'Link up':'No link';

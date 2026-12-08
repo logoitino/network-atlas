@@ -12,7 +12,7 @@ export type CablePick={id:string;/** client px of the nearest point on the cable
 const MARK_GEO=new T.SphereGeometry(1,16,12);
 export function cableFx(root:T.Object3D,opts:{reduced:()=>boolean}){
  let list:Entry[]|null=null;
- const hov=silhouetteGlow(0x5aa9e6,{strength:.75,thick:[.004,.014],radial:0}),sel=silhouetteGlow(0x0e8f6a,{strength:1,thick:[.005,.018],radial:0});
+ const hov=silhouetteGlow(0x5aa9e6,{strength:.85,radius:8}),sel=silhouetteGlow(0x0e8f6a,{strength:1,radius:9});
  const fx=new T.Group();fx.name='cable fx';fx.userData.glow=true;fx.raycast=()=>{};
  const markMat=new T.MeshBasicMaterial({color:0x34d399,transparent:true,opacity:.9,depthTest:false,toneMapped:false});
  const marks=[new T.Mesh(MARK_GEO,markMat),new T.Mesh(MARK_GEO,markMat)],pulse=new T.Mesh(MARK_GEO,new T.MeshBasicMaterial({color:0xeafff6,transparent:true,opacity:.95,depthTest:false,toneMapped:false}));
@@ -28,7 +28,7 @@ export function cableFx(root:T.Object3D,opts:{reduced:()=>boolean}){
   const r=.011;marks[0].position.copy(e.pts[0]);marks[1].position.copy(e.pts[e.pts.length-1]);for(const m of marks){m.scale.setScalar(r);m.visible=true;}
   pulse.scale.setScalar(.009);pulse.visible=true;pulse.position.copy(e.pts[opts.reduced()?Math.floor(e.pts.length/2):0]);};
  const at=(e:Entry,u:number)=>{const f=u*(e.pts.length-1),i=Math.min(e.pts.length-2,Math.floor(f));return v.copy(e.pts[i]).lerp(e.pts[i+1],f-i);};
- return {obj:fx,
+ return {obj:fx,glows:[hov,sel],
   get hovered(){return hovered;},get selected(){return selected;},
   invalidate(){list=null;if(selected&&!entry(selected))selected=undefined;hov.set(entry(hovered)?.mesh,hovered);sel.set(entry(selected)?.mesh,selected);place();},
   ids(){if(!list)refresh();return list!.map(e=>e.id);},
