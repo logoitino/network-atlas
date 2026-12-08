@@ -1,0 +1,24 @@
+Ethernet1/49
+    transceiver is present
+    type is SFP-10GBase-SR
+    name is CISCO-FINISAR
+    part number is FTLX8574D3BCL-CS
+    revision is A
+    serial number is FNS21390ABC
+    nominal bitrate is 10000 MBit/sec
+    Link length supported for 300 m
+    cisco id is 17
+    cisco extended id number is 4
+
+           SFP Detail Diagnostics Information (internal calibration)
+  ----------------------------------------------------------------------------
+                Current              Alarms                  Warnings
+                Measurement     High        Low         High          Low
+  ----------------------------------------------------------------------------
+  Temperature       28.30 C      75.00 C      -5.00 C      70.00 C       0.00 C
+  Voltage            3.29 V       3.60 V       3.00 V       3.50 V       3.10 V
+  Current           6.40 mA     12.00 mA      1.50 mA     11.50 mA      2.00 mA
+  Tx Power        -2.40 dBm     1.70 dBm   -11.30 dBm    -1.30 dBm    -7.30 dBm
+  Rx Power       -12.10 dBm     2.00 dBm   -13.90 dBm    -1.00 dBm    -9.90 dBm  -
+  ----------------------------------------------------------------------------
+  Note: ++  high-alarm; +  high-warning; --  low-alarm; -  low-warning

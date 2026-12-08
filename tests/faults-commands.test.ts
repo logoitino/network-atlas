@@ -14,7 +14,7 @@ const b=board([dev('ios','switch','SW1',100,100,{modelKey:'c9300-48p',net:{setup
  host('pc','PC1',100,400,'10.0.0.11','255.255.255.0','10.0.0.1'),dev('srv','server','SRV1',300,400,{modelKey:'r760',net:{host:{mode:'static',ip:'10.0.0.21',mask:'255.255.255.0'}}})],[wire('c1','pc','Cu1','ios','Cu1','cat6-ethernet')]);
 const DEV:Record<string,string>={ios:'ios',nxos:'nx',junos:'jn',eos:'eos',aruba:'ar',fortios:'fg',panos:'pa',linux:'srv',windows:'pc'};
 const IF:Record<string,string>={ios:'GigabitEthernet1/0/1',nxos:'Ethernet1/1',junos:'ge-0/0/0',eos:'Ethernet1',aruba:'1/1/1',fortios:'port1',panos:'ethernet1/1',linux:'eno1',windows:'Ethernet'};
-const REJECT=/% ?(Invalid|Incomplete|Ambiguous|Unknown|Unrecognized)|not found|not recognized|unknown command|syntax error|command parse error|Unknown action|error:/i;
+const REJECT=/% ?(Invalid|Incomplete|Ambiguous|Unknown|Unrecognized)|not found|not recognized|unknown command|syntax error|command parse error|Unknown action|error:(?! None)/i; /* Junos `BPDU Error: None` is an interface field */
 const rt=createNetRuntime();
 const run=(v:string,c0:string)=>{const c=c0.replace(/\s*\([^)]*\)\s*$/,'').replace(/<if>|<nic>/g,IF[v]).replace(/<dst>|<ip>|<src>/g,'10.0.0.21').replace(/<[^>]+>/g,'1');const d=v==='ios'&&/^show (dot11|ap )/.test(c)?'ap':DEV[v];
  return v==='linux'||v==='windows'?runHostCommand(b,rt,d,c).output:runLiveCli(b,d,initialCli,c,rt).output;};

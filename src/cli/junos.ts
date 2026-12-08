@@ -1,5 +1,6 @@
 /* Juniper Junos CLI: operational `>` and configuration `#` with a candidate configuration of
    `set` statements. The candidate is applied to Device.net only on `commit`. */
+import {portShow} from './portshow.ts';
 import type {Ip6If} from '../net/types.ts';
 import {junosFw} from './fwvendors.ts';
 import {runningImage} from './firmware.ts';
@@ -312,6 +313,8 @@ export function runJunos(b:Board,d:Device,session:CliSession,raw:string,rt?:NetR
 
  {const fw=junosFw(b,d,s as never,line,rt);if(fw)return fw;}
  if(!line)return out('');
+ /* v40: per-port shows from the engine's PortDetail (operational mode, or `run` in configuration mode) */
+ {const ln=s.mode==='config'?line.replace(/^run /,''):line;if((s.mode!=='config'||/^run /.test(line))&&!/\|/.test(ln)){const ps=portShow(b,d,rt,ln);if(ps!==undefined)return out(ps);}}
  const pr=junosPrompt(d,s);
  const syntax=(tok:string,msg:string)=>`${' '.repeat(pr.length+1+Math.max(0,raw.indexOf(tok)))}^\n${msg}`;
  const pipe=line.match(/^(.*?)\s*\|\s*(match|except|count|display set|last|trim \d+)\s*(.*)$/);

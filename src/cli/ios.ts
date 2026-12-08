@@ -8,6 +8,7 @@ import {runningImage,shortVer,imagesFor,flashFiles,fwState,imageByFile,compatibl
 import {registerV34,v34Inject,xPrompt,isIp6,type V34Api} from './v34.ts';
 import {registerL2,l2Inject,l2Prompt,type L2Api} from './v34b.ts';
 import {registerPbr,pbrInject,pbrPrompt} from './pbr.ts';
+import {portShow} from './portshow.ts';
 import {keepBaseline,saveStartup,eraseStartup,bootFromStartup,snapOf} from './startup.ts';
 import {fortiosConfig,panosConfig} from './firewall.ts';
 import {ftdRunning} from './ftd.ts';
@@ -634,6 +635,8 @@ function runIos0(b:Board,d:Device,session:CliSession,raw:string,rt?:NetRuntime):
   else outL=[`Number of lines which match regexp = ${lines.filter(l=>re.test(l)).length}`];
   return {...base,output:outL.join('\n'),session:{...base.session,history:hist}};
  }
+ /* v40: per-port shows render the engine's PortDetail (src/cli/portshow.ts) — the same object as the port hover card */
+ if(!inConfig&&/^sh/i.test(trimmed)){const ps=portShow(b,d,rt,trimmed);if(ps!==undefined)return done({output:ps});}
  /* privilege-1 shows (everything except running/startup-config, archive, tech-support, debugging, crypto keys, aaa …) behave
     the same in user EXEC as in privileged EXEC: run them from the privileged grammar so the output is identical */
  const G=s.mode==='user'&&!trimmed.endsWith('?')&&userShowAsExec(trimmed)?execG:grammarFor[s.mode];

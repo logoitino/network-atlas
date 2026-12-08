@@ -1,0 +1,28 @@
+Physical interface: xe-0/1/0, Enabled, Physical link is Up
+  Interface index: 151, SNMP ifIndex: 501
+  Description: uplink-core
+  Link-level type: Ethernet, MTU: 9198, LAN-PHY mode, Speed: 10Gbps, BPDU Error: None, Loop Detect PDU Error: None, Ethernet-Switching Error: None, MAC-REWRITE Error: None, Loopback: Disabled,
+  Source filtering: Disabled, Flow control: Disabled, Auto-negotiation: Disabled, Remote fault: Online, Media type: Fiber
+  Device flags   : Present Running
+  Interface flags: SNMP-Traps Internal: 0x4000
+  Link flags     : None
+  CoS queues     : 12 supported, 12 maximum usable queues
+  Current address: 0c:11:67:89:0a:31, Hardware address: 0c:11:67:89:0a:31
+  Last flapped   : 2026-12-08 14:00:00 UTC (00:12:00 ago)
+  Input rate     : 1000 bps (1 pps)
+  Output rate    : 2000 bps (2 pps)
+  Traffic statistics:
+   Input  bytes  :                       1234567
+   Output bytes  :                       2345678
+   Input  packets:                         12345
+   Output packets:                         23456
+  Input errors:
+    Errors: 0, Drops: 0, Framing errors: 0, Runts: 0, Policed discards: 0, L3 incompletes: 0, L2 channel errors: 0, L2 mismatch timeouts: 0, FIFO errors: 0, Resource errors: 0
+  Output errors:
+    Carrier transitions: 1, Errors: 0, Drops: 0, Collisions: 0, Aged packets: 0, FIFO errors: 0, HS link CRC errors: 0, MTU errors: 0, Resource errors: 0
+  MAC statistics:                      Receive         Transmit
+    Total octets                         1234567          2345678
+    Total packets                          12345            23456
+    CRC/Align errors                           0                0
+    Oversized frames                           0
+    Fragment frames                            0

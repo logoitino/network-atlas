@@ -1,0 +1,40 @@
+Ethernet1/49 is up
+admin state is up, Dedicated Interface
+  Hardware: Ten Gigabit Ethernet, address: 0c11.6789.0a31 (bia 0c11.6789.0a31)
+  Description: uplink-core
+  MTU 9198 bytes, BW 10000000 Kbit , DLY 10 usec
+  reliability 255/255, txload 1/255, rxload 1/255
+  Encapsulation ARPA, medium is broadcast
+  Port mode is trunk
+  full-duplex, 10 Gb/s, media type is SFP-10GBase-SR
+  Beacon is turned off
+  Auto-Negotiation is turned off  FEC mode is Auto
+  Input flow-control is off, output flow-control is off
+  Auto-mdix is turned off
+  Rate mode is dedicated
+  Switchport monitor is off
+  EtherType is 0x8100
+  EEE (efficient-ethernet) : n/a
+  Last link flapped 00:12:00
+  Last clearing of "show interface" counters never
+  1 interface resets
+  30 seconds input rate 1000 bits/sec, 1 packets/sec
+  30 seconds output rate 2000 bits/sec, 2 packets/sec
+  Load-Interval #2: 5 minute (300 seconds)
+    input rate 1000 bps, 1 pps; output rate 2000 bps, 2 pps
+  RX
+    12122 unicast packets  100 multicast packets  123 broadcast packets
+    12345 input packets  1234567 bytes
+    0 jumbo packets  0 storm suppression packets
+    0 runts  0 giants  0 CRC  0 no buffer
+    0 input error  0 short frame  0 overrun   0 underrun  0 ignored
+    0 watchdog  0 bad etype drop  0 bad proto drop  0 if down drop
+    0 input with dribble  0 input discard
+    0 Rx pause
+  TX
+    23456 unicast packets  0 multicast packets  0 broadcast packets
+    23456 output packets  2345678 bytes
+    0 jumbo packets
+    0 output error  0 collision  0 deferred  0 late collision
+    0 lost carrier  0 no carrier  0 babble  0 output discard
+    0 Tx pause

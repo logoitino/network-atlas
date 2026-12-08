@@ -1,0 +1,21 @@
+Ethernet49/1 is up, line protocol is up (connected)
+  Hardware is Ethernet, address is 0c11.6789.0a31 (bia 0c11.6789.0a31)
+  Description: uplink-core
+  Ethernet MTU 9198 bytes, BW 10000000 kbit
+  Full-duplex, 10Gb/s, auto negotiation: off, uni-link: n/a
+  Up 00:12:00
+  Loopback Mode : None
+  1 link status changes since last clear
+  Last clearing of "show interface" counters never
+  5 minutes input rate 1000 bps (0.4% with framing overhead), 1 packets/sec
+  5 minutes output rate 2000 bps (0.4% with framing overhead), 2 packets/sec
+     12345 packets input, 1234567 bytes
+     Received 123 broadcasts, 100 multicast
+     0 runts, 0 giants
+     0 input errors, 0 CRC, 0 alignment, 0 symbol, 0 input discards
+     0 PAUSE input
+     23456 packets output, 2345678 bytes
+     Sent 0 broadcasts, 0 multicast
+     0 output errors, 0 collisions
+     0 late collision, 0 deferred, 0 output discards
+     0 PAUSE output

@@ -1,0 +1,25 @@
+ Interface: Gi1/0/1
+ Inline Power Mode: auto
+ Operational status: on
+ Device Detected: yes
+ Device Type: IP Phone 8841
+ IEEE Class: 2
+ Discovery mechanism used/configured: Ieee and Cisco
+ Police: off
+
+ Power Allocated 
+ Admin Value: 30.0
+ Power drawn from the source: 7.0
+ Power available to the device: 7.0
+
+ Actual consumption
+ Measured at the port: 5.2
+ Maximum Power drawn by the device since powered on: 5.2
+
+ Absent Counter: 0
+ Over Current Counter: 0
+ Short Current Counter: 0
+ Invalid Signature Counter: 0
+ Power Denied Counter: 0
+
+ Power Negotiation Used: IEEE 802.3at LLDP

@@ -1,0 +1,19 @@
+------------------------------------------------
+Local Intf: Te1/1/1
+Chassis id: 00d7.8f12.3400
+Port id: Te1/0/1
+Port Description: TenGigabitEthernet1/0/1
+System Name: CORE1
+
+System Description: 
+Cisco IOS Software [Dublin], Catalyst L3 Switch Software (CAT9K_IOSXE), Version 17.12.4
+
+Time remaining: 120 seconds
+System Capabilities: B,R
+Enabled Capabilities: B,R
+Management Addresses:
+    IP: 10.0.0.1
+Auto Negotiation - supported, enabled
+
+
+Total entries displayed: 1

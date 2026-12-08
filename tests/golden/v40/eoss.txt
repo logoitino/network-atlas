@@ -1,0 +1,2 @@
+Port       Name        Status       Vlan     Duplex Speed  Type            Flags Encapsulation
+Et49/1     uplink-core connected    trunk    full   10G    SFP-10GBase-SR

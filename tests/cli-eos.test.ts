@@ -53,9 +53,9 @@ test('EOS: modular 7804R4 Ethernet<slot>/<port>/1 naming and 800G 8×100G breako
 
 test('QA v28: interface status Type from the real cage/optic, Vxlan1 aliases, mlag config-sanity',()=>{
  const {rt,b:b0}=fabric();let b=b0;
- const st=show(b,'l1','show interfaces status',rt);assert.match(st,/Ethernet1\/1\s.*100GBASE-SRBD/);assert.match(st,/Ethernet9\/1\s.*Not Present/);assert.doesNotMatch(st,/SFP-10GBase-SR/);
+ const st=show(b,'l1','show interfaces status',rt);assert.match(st,/^Et1\/1\s.*100GBASE-SRBD/m);assert.match(st,/^Et9\/1\s.*Not Present/m); /* EOS status lists short names (Et1/1) */assert.doesNotMatch(st,/SFP-10GBase-SR/);
  const rt2=newRt();let b2=board([dev('switch','x','X','arista-7060x6-64pe'),dev('switch','y','Y','arista-7060x6-64pe'),dev('switch','m','M','arista-720xp-48zc2')]);b2=link(b2,'x','Ethernet1/1','y','Ethernet1/1');
- assert.match(show(b2,'x','show interfaces status',rt2),/Ethernet1\/1\s.*800GBASE-2x\w+/);assert.match(show(b2,'m','show interfaces status',rt2),/Ethernet1\s.*2\.5GBASE-T/);assert.match(show(b2,'m','show interfaces status',rt2),/Ethernet41\s.*5GBASE-T/);
+ assert.match(show(b2,'x','show interfaces status',rt2),/^Et1\/1\s.*800GBASE-2x\w+/m);assert.match(show(b2,'m','show interfaces status',rt2),/^Et1\s.*2\.5GBASE-T/m);assert.match(show(b2,'m','show interfaces status',rt2),/^Et41\s.*5GBASE-T/m);
  for(const c of ['show interfaces vxlan 1','show interface Vxlan1','show int vx1'])assert.match(show(b,'l1',c,rt),/^Vxlan1 is up/);
  assert.match(show(b,'l1','show mlag config-sanity',rt),/No global configuration inconsistencies found\.\n\nNo per interface configuration inconsistencies found\./);
  b=cli(b,'l2',['enable','configure terminal','vlan 99','end'],rt).b;assert.match(show(b,'l1','show mlag config-sanity',rt),/bridging\s+vlan\s+configured\s+10,4094\s+10,99,4094/);

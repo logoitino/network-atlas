@@ -1,0 +1,12 @@
+Module   Available     Used     Remaining
+          (Watts)     (Watts)    (Watts) 
+------   ---------   --------   ---------
+1            715.0        5.2       709.8
+Interface Admin  Oper       Power   Device              Class Max
+                           (Watts)                            
+--------- ------ ---------- ------- ------------------- ----- ----
+Gi1/0/1   auto   on             5.2 IP Phone 8841       2     30.0
+Gi1/0/2   auto   off            0.0 n/a                 n/a   30.0
+
+--------- ------ ---------- ------- ------------------- ----- ----
+Totals:             1    on      5.2

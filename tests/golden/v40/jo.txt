@@ -1,0 +1,18 @@
+Physical interface: xe-0/1/0
+    Module temperature                        :  28 degrees C / 83 degrees F
+    Module voltage                            :  3.2900 V
+    Laser bias current                        :  6.400 mA
+    Laser output power                        :  0.5754 mW / -2.40 dBm
+    Receiver signal average optical power     :  0.0617 mW / -12.10 dBm
+    Laser bias current high alarm             :  Off
+    Laser bias current low alarm              :  Off
+    Laser output power high alarm             :  Off
+    Laser output power low alarm              :  Off
+    Laser rx power high alarm                 :  Off
+    Laser rx power low alarm                  :  Off
+    Laser rx power high warning               :  Off
+    Laser rx power low warning                :  On
+    Module temperature high alarm threshold   :  75 degrees C
+    Module temperature low alarm threshold    :  -5 degrees C
+    Laser rx power high alarm threshold       :  1.5849 mW / 2.00 dBm
+    Laser rx power low alarm threshold        :  0.0407 mW / -13.90 dBm

@@ -105,3 +105,7 @@ export function uptimeText(d:Device):string{const bt=(d.net as {bootedAt?:number
  if(bt){const mins=Math.max(0,Math.floor((Date.now()-bt)/60000));days=Math.floor(mins/1440);h=Math.floor(mins%1440/60);m=mins%60;if(!days&&!h)return `${m} minute${m===1?'':'s'}`;if(!days)return `${h} hour${h===1?'':'s'}, ${m} minute${m===1?'':'s'}`;}
  else{const hh=(s:string)=>h32(d.id+s);days=hh('up')%40+1;h=hh('uph')%24;m=hh('upm')%60;}
  return `${days} day${days===1?'':'s'}, ${h} hour${h===1?'':'s'}, ${m} minute${m===1?'':'s'}`;}
+
+/* the engine's port detail (CDP/LLDP software version of a neighbor) reads the running image through this hook */
+import {registerFirmware} from '../net/portDetail.ts';
+registerFirmware({runningImage});

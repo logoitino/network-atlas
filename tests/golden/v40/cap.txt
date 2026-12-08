@@ -1,0 +1,23 @@
+GigabitEthernet1/0/1
+  Model:                 C9300-48P
+  Type:                  10/100/1000BaseTX
+  Speed:                 10,100,1000,auto
+  Duplex:                half,full,auto
+  Trunk encap. type:     802.1Q
+  Trunk mode:            on,off,desirable,nonegotiate
+  Channel:               yes
+  Broadcast suppression: percentage(0-100)
+  Flowcontrol:           rx-(off,on,desired),tx-(none)
+  Fast Start:            yes
+  QoS scheduling:        rx-(not configurable on per port basis),
+                         tx-(2p6q3t)
+  CoS rewrite:           yes
+  ToS rewrite:           yes
+  UDLD:                  yes
+  Inline power:          yes (802.3at)
+  SPAN:                  source/destination
+  PortSecure:            yes
+  Dot1x:                 yes
+  Multiple Media Types:  no
+  Mdix:                  yes
+  Fec:                   no

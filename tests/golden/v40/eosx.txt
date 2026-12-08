@@ -1,0 +1,33 @@
+If device is externally calibrated, only calibrated values are printed.
+N/A: not applicable, Tx: transmit, Rx: receive.
+mA: milliamperes, dBm: decibels (milliwatts).
+
+Temperature
+                         High Alarm  High Warn   Low Warn  Low Alarm
+Port        Value (Celsius) Threshold  Threshold  Threshold  Threshold  Indicator
+---------   ---------- ---------- ---------- ---------- ---------- ---------
+Et49/1           28.30      75.00      70.00       0.00      -5.00
+
+Voltage
+                         High Alarm  High Warn   Low Warn  Low Alarm
+Port        Value (Volts) Threshold  Threshold  Threshold  Threshold  Indicator
+---------   ---------- ---------- ---------- ---------- ---------- ---------
+Et49/1            3.29       3.60       3.50       3.10       3.00
+
+Current
+                         High Alarm  High Warn   Low Warn  Low Alarm
+Port        Value (mA) Threshold  Threshold  Threshold  Threshold  Indicator
+---------   ---------- ---------- ---------- ---------- ---------- ---------
+Et49/1            6.40      12.00      11.50       2.00       1.50
+
+Tx Power
+                         High Alarm  High Warn   Low Warn  Low Alarm
+Port        Value (dBm) Threshold  Threshold  Threshold  Threshold  Indicator
+---------   ---------- ---------- ---------- ---------- ---------- ---------
+Et49/1           -2.40       1.70      -1.30      -7.30     -11.30
+
+Rx Power
+                         High Alarm  High Warn   Low Warn  Low Alarm
+Port        Value (dBm) Threshold  Threshold  Threshold  Threshold  Indicator
+---------   ---------- ---------- ---------- ---------- ---------- ---------
+Et49/1          -12.10       2.00      -1.00      -9.90     -13.90  -

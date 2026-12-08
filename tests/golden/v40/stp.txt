@@ -1,0 +1,6 @@
+ Port 1 (GigabitEthernet1/0/1) of VLAN0010 is designated forwarding 
+   Port path cost 4, Port priority 128, Port Identifier 128.1.
+   Number of transitions to forwarding state: 1
+   Link type is point-to-point by default
+   The port is in the portfast edge mode
+   Bpdu guard is enabled
