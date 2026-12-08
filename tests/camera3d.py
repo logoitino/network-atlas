@@ -179,6 +179,10 @@ with sync_playwright() as p:
   if m=='indicators':assert st['runsVisible']==0 and st['stubs']>0 and st['dots']==2*st['stubs'],f'indicators: boots + link dots, no runs {st}'
   assert hover_any(),f'{m}: cable picking'
   if m=='indicators':assert page.evaluate('()=>window.__atlas3dCables.state().dashed')>=1,'indicators: dashed run on hover'
+  # Check my setup path: green path, red failing hop, in this mode too
+  ids=page.evaluate('()=>window.__atlas3dCables.ids()');page.evaluate(f'()=>window.__atlas3dCables.setCheck({{cables:{json.dumps(ids[:3])},fail:{json.dumps(ids[1])}}})');page.wait_for_timeout(400)
+  gl=page.evaluate('()=>window.__atlas3dCables.glows()');assert gl['path'] and gl['fail'],f'{m}: check path glows {gl}'
+  page.evaluate('()=>window.__atlas3dCables.setCheck(null)');page.wait_for_timeout(200);gl=page.evaluate('()=>window.__atlas3dCables.glows()');assert not gl['path'] and not gl['fail'],gl
   page.mouse.move(5,5);page.wait_for_timeout(200)
  # faceplate fade (Real): something in front of the focused faceplate fades, and its ports stay pickable
  sel.select_option('real');page.wait_for_timeout(1200);out['real_faded']=len(page.evaluate('()=>window.__atlas3dCables.state().faded'));assert out['real_faded']>0,'runs in front of the focused faceplate fade'

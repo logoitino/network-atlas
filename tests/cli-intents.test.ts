@@ -52,3 +52,15 @@ test('verifyFor / intentsFor / isCommandValidFor use the vendor parser',()=>{
  assert.equal(isCommandValidFor(dev('switch','arista-720xp-48zc2'),'standby 1 ip 10.0.0.1').ok,false);
  assert.equal(isCommandValidFor(dev('switch','ex4400-48p'),'set vlans v10 vlan-id 10').ok,true);assert.equal(isCommandValidFor(dev('switch','ex4400-48p'),'vlan 10').ok,false);
 });
+
+test('actionPhrase / portAdminPhrase / vendorLabel: prose and toasts in the device\'s own wording',async()=>{const {actionPhrase,portAdminPhrase,vendorLabel,fromIosLines}=await import('../src/cli/intents.ts');
+ const D=(k:Kind,m:string)=>dev(k,m);
+ assert.equal(portAdminPhrase(D('switch','c9300-48p'),'Cu2',true),'enabled (no shutdown)');
+ assert.equal(portAdminPhrase(D('switch','ex4400-48p'),'Cu2',true),'enabled (delete interfaces ge-0/0/1 disable)');
+ assert.equal(portAdminPhrase(D('firewall','fortigate-100f'),'Cu2',false),'disabled (set status down)');
+ assert.match(portAdminPhrase(D('switch','usw-pro-24-poe'),'Cu2',true),/^enabled \(.*Apply\)$/);
+ assert.equal(actionPhrase(D('switch','c9300-48p'),'save'),'write memory');assert.equal(actionPhrase(D('switch','sn5600'),'save'),'nv config save');
+ assert.equal(vendorLabel(D('switch','c9300-48p')),'IOS');assert.equal(vendorLabel(D('switch','ex4400-48p')),'Junos');
+ assert.deepEqual(fromIosLines(D('switch','c9300-48p'),['vlan 30',' name VOICE']).lines,['vlan 30',' name VOICE']); // IOS passes through unchanged
+ assert.ok(fromIosLines(D('switch','ex4400-48p'),['vlan 30',' name VOICE']).lines.some(l=>/^set vlans VOICE vlan-id 30$|^set vlans v30 vlan-id 30$/.test(l)));
+});

@@ -96,7 +96,7 @@ export function explainStepFailure(b:Board,s:GuideStep,detail:string,level:Learn
 }
 
 // ------------------------------------------------------------------------------------------------ "Check my setup" walkthrough
-export type FixWalk={/** inferred goals the learner unticked (kept out when goals are re-inferred) */skip?:string[];goals:{goal:Goal;label:string;mine?:boolean}[];results:(Diagnosis&{blockedOnPurpose?:boolean})[];/** the goal and fault being worked on */current?:{goalIdx:number;fault:Fault};fixed:string[];done:boolean;rounds:number};
+export type FixWalk={/** inferred goals the learner unticked (kept out when goals are re-inferred) */skip?:string[];goals:{goal:Goal;label:string;mine?:boolean;/** an inferred goal the learner said must work ("No, it should work") */promoted?:boolean}[];results:(Diagnosis&{blockedOnPurpose?:boolean})[];/** the goal and fault being worked on */current?:{goalIdx:number;fault:Fault};fixed:string[];done:boolean;rounds:number};
 /** Expectations for free build: the user's own goals (board.goals) first, then what the engine infers from the topology. */
 export function expectations(b:Board):{goal:Goal;label:string;why:string;mine:boolean}[]{
  const mine=(b.goals??[]).map(x=>({goal:x.goal as unknown as Goal,label:x.label??goalLabel(b,x.goal as unknown as Goal),why:'You expect this.',mine:true}));
@@ -118,9 +118,13 @@ const gkey=(g:Goal)=>JSON.stringify(g);
 export function recheckFixWalk(w:FixWalk,b:Board,rt:NetRuntime=createNetRuntime()):FixWalk{
  const was=w.current?.fault;
  // inferred expectations follow the network (a fixed gateway changes "reaches its gateway"); the learner's own goals stay
- const mine=w.goals.filter(g=>g.mine),skip=new Set(w.skip??[]);let inferred=w.goals.filter(g=>!g.mine);
- try{inferred=expectations(b).filter(x=>!x.mine&&!skip.has(gkey(x.goal))&&!mine.some(m=>gkey(m.goal)===gkey(x.goal))).map(x=>({goal:x.goal,label:x.label}));}catch{/* keep */}
- const n=advance({...w,goals:[...mine,...inferred],rounds:w.rounds+1},b,rt);
+ // re-read every time: the learner's saved goals (board.goals — added or removed since the last check), goals promoted
+ // with "No, it should work", and the inferred expectations of the network as it is now
+ const skip=new Set(w.skip??[]);let goals=w.goals;
+ try{const ex=expectations(b),promoted=w.goals.filter(g=>g.promoted);const seen=new Set<string>();
+  goals=[...ex.filter(x=>x.mine).map(x=>({goal:x.goal,label:x.label,mine:true})),...promoted,...ex.filter(x=>!x.mine&&!skip.has(gkey(x.goal))).map(x=>({goal:x.goal,label:x.label,...(promoted.some(p=>gkey(p.goal)===gkey(x.goal))?{mine:true,promoted:true}:{})}))]
+   .filter(g=>{const k=gkey(g.goal);if(seen.has(k))return false;seen.add(k);return true;});}catch{/* keep the previous set */}
+ const n=advance({...w,goals,rounds:w.rounds+1},b,rt);
  return was&&(!n.current||n.current.fault.id!==was.id)?{...n,fixed:[...n.fixed,was.title]}:n;
 }
 /** "Fix it for me" on the current fault, then re-check. */
@@ -140,7 +144,7 @@ function advance(w:FixWalk,b:Board,rt:NetRuntime):FixWalk{
 }
 /** "No, it should work": treat a "Blocked on purpose?" goal as a real expectation and focus its first fault. */
 export function notIntended(w:FixWalk,goalIdx:number,b:Board,rt:NetRuntime=createNetRuntime()):FixWalk{
- return advance({...w,goals:w.goals.map((g,i)=>i===goalIdx?{...g,mine:true}:g)},b,rt);
+ return advance({...w,goals:w.goals.map((g,i)=>i===goalIdx?{...g,mine:true,promoted:true}:g)},b,rt);
 }
 /** The success card at the end of a walkthrough. */
 export function fixWalkSuccess(w:FixWalk):{title:string;body:string;fixed:string[]}|undefined{

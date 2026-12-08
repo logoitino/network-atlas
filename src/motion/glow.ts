@@ -9,12 +9,12 @@
 import * as T from 'three';
 
 export type GlowOpts={/** 0..1 overall intensity (hover ≈ .5, selected 1) */strength?:number;/** pulse after set() */pulse?:boolean;/** reduced motion: never pulse */reduced?:()=>boolean;
- /** halo radius in CSS px (default 12; cables 8) */radius?:number;/** kept for API compatibility (ignored by the screen-space pass) */thick?:[number,number];radial?:number};
+ /** keep breathing while set (a failing hop), at ≤ 15 frames a second; otherwise the pulse stops after 2.4 s */loop?:boolean;/** halo radius in CSS px (default 12; cables 8) */radius?:number;/** kept for API compatibility (ignored by the screen-space pass) */thick?:[number,number];radial?:number};
 export type SilhouetteGlow={
  /** kept for API compatibility: an empty group callers may add to their scene */
  obj:T.Group;
  /** glow around this object (a device group / mesh / cable); undefined hides. Returns true when something changed. */
- set(target?:T.Object3D|null,key?:string):boolean;
+ set(target?:T.Object3D|T.Object3D[]|null,key?:string):boolean;
  /** advance the pulse; true while it still needs frames */
  tick(nowMs:number):boolean;
  /** re-sync proxy transforms after the target moved */
@@ -64,7 +64,7 @@ function sources(target:T.Object3D):T.Mesh[]{
  target.traverse(o=>{if(out.length>=900)return;
   if(!(o instanceof T.Mesh)||o instanceof T.InstancedMesh||(!o.visible&&!(o.userData?.cableBatched||o.userData?.batched||o.userData?.rackBatched))||o.userData?.outline||o.userData?.glow)return;
   for(let p:T.Object3D|null=o.parent;p&&p!==target.parent;p=p.parent)if(!p.visible&&p!==target)return;
-  const mat=(Array.isArray(o.material)?o.material[0]:o.material) as T.Material|undefined;if(!mat||mat.visible===false||(mat.transparent&&mat.opacity<.15))return;
+  const mat=(Array.isArray(o.material)?o.material[0]:o.material) as T.Material|undefined;if(!mat||mat.visible===false||(mat.transparent&&mat.opacity<.15&&!o.userData?.cableId))return; // a faded / ghost cable still glows when asked
   if(!o.geometry?.attributes?.position)return;out.push(o);});
  return out;
 }
@@ -73,20 +73,22 @@ export function silhouetteGlow(colorHex:number,opts:GlowOpts={}):SilhouetteGlow{
  const base=opts.strength??1,color=new T.Color(colorHex),radius=opts.radius??12;
  const obj=new T.Group();obj.name='silhouette glow';obj.userData.glow=true;obj.visible=false;obj.raycast=()=>{};
  const maskScene=new T.Scene();maskScene.matrixWorldAutoUpdate=false;
- let target:T.Object3D|undefined,key:string|undefined,proxies:{src:T.Mesh;m:T.Mesh}[]=[],pulseFrom=-1,pulsing=false,strength=base;
+ let target:T.Object3D|T.Object3D[]|undefined,key:string|undefined,lastLoop=-1e9,proxies:{src:T.Mesh;m:T.Mesh}[]=[],pulseFrom=-1,pulsing=false,strength=base;
  const clear=()=>{for(const p of proxies)maskScene.remove(p.m);proxies=[];};
- const build=(t:T.Object3D)=>{clear();for(const src of sources(t)){const m=new T.Mesh(src.geometry,WHITE);m.matrixAutoUpdate=false;m.matrixWorld.copy(src.matrixWorld);m.frustumCulled=false;maskScene.add(m);proxies.push({src,m});}};
+ const build=(t:T.Object3D|T.Object3D[])=>{clear();for(const src of (Array.isArray(t)?t:[t]).flatMap(sources)){const m=new T.Mesh(src.geometry,WHITE);m.matrixAutoUpdate=false;m.matrixWorld.copy(src.matrixWorld);m.frustumCulled=false;maskScene.add(m);proxies.push({src,m});}};
  const api:SilhouetteGlow={obj,
-  get target(){return target;},get active(){return proxies.length>0&&strength>0;},
+  get target(){return Array.isArray(target)?target[0]:target;},get active(){return proxies.length>0&&strength>0;},
   set(t,k){
-   const nk=t?(k??t.uuid):undefined;
+   if(Array.isArray(t)&&!t.length)t=undefined;
+   const nk=t?(k??(Array.isArray(t)?t.map(o=>o.uuid).join(','):t.uuid)):undefined;
    if(!t){if(!target)return false;target=undefined;key=undefined;clear();pulsing=false;return true;}
-   if(t===target&&nk===key)return false;
+   if(nk===key&&(t===target||Array.isArray(t)))return false;
    target=t;key=nk;build(t);obj.visible=proxies.length>0;strength=base;
    pulsing=Boolean(opts.pulse)&&!(opts.reduced?.()??false);pulseFrom=-1;return true;
   },
-  sync(){if(!target)return;target.updateMatrixWorld(true);for(const p of proxies)p.m.matrixWorld.copy(p.src.matrixWorld);},
+  sync(){if(!target)return;for(const o of Array.isArray(target)?target:[target])o.updateMatrixWorld(true);for(const p of proxies)p.m.matrixWorld.copy(p.src.matrixWorld);},
   tick(now){
+   if(opts.loop&&target&&!(opts.reduced?.()??false)){if(pulseFrom<0)pulseFrom=now;if(now-lastLoop<66)return false;lastLoop=now;strength=base*(.62+.38*Math.cos((now-pulseFrom)/1000*Math.PI*2/1.6));return true;}
    if(!pulsing||!target)return false;if(pulseFrom<0)pulseFrom=now;const t=(now-pulseFrom)/1000;
    if(t>2.4||(opts.reduced?.()??false)){pulsing=false;strength=base;return true;}
    strength=base*(.72+.28*Math.cos(t*Math.PI*2/1.2));return true; // two gentle 1.2 s breaths, then steady

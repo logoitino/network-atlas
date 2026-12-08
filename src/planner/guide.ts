@@ -3,6 +3,7 @@
    finished design so that typing it into factory-fresh gear rebuilds the same working network.
    Also: a factory-reset ("unconfigured") copy of a planned board, and a driver that applies a guide
    through the real consoles (runLiveCli / host shells) — used by tests and by a "do it for me" button. */
+import {showCommandsFor} from '../cli/intents.ts';
 import {consoleSource,isTerminalServer,servicePorts} from '../service.ts';
 import {at,ports,rackLabel,type Board,type Device} from '../board.ts';
 import {withBoardCache} from '../hardware.ts';
@@ -355,7 +356,7 @@ function buildGuideIn(target:Board,probes:{label:string;from:string;ip?:string;t
     ui:list.map(c=>`${c.id}: ISP fiber → ${c.to.device} ${pn(c.to.device,c.to.port)} · ${c.type} · ${c.length_m} m`),verify:'The ONT\'s PON light is solid green (signal from the ISP); its LAN light turns green once your router is plugged in.'});continue;}
   const peers=[...new Set(list.map(c=>shortName(c.to.device)))],sw=d0&&d0.kind==='switch';
   S.push({phase:'cable',apply:onMap,check,device:(cliEnd??mine)?.id,title:ont?`Connect the ONT to the router's WAN (Internet) port`:list.length===1?`Connect ${sd} to ${peers[0]}`:sw?`Patch ${list.length} devices into ${sd}`:`Cable ${sd}: ${list.length} links`,why:'Exact ports and cable types so every link comes up; label both ends with the cable ID.',ui:list.map(c=>`${c.id}: ${c.from.device} ${pn(c.from.device,c.from.port)} → ${c.to.device} ${pn(c.to.device,c.to.port)} · ${c.type} · ${c.length_m} m`),
-   verify:cliEnd?'Link LEDs green on both ends (show interfaces status / show lldp neighbors)':'Link lights green at both ends; the router\'s status page shows the internet (WAN) connected — then on a PC run ipconfig and ping 8.8.8.8.'});}
+   verify:cliEnd?`Link LEDs green on both ends (on ${cliEnd.name}: ${(sc=>[sc[0],sc.find(l=>/lldp|neighbor|cdp/.test(l))].filter(Boolean).join(' / '))(showCommandsFor(cliEnd))})`.replace(/ \(on [^:]+: \)/,''):'Link lights green at both ends; the router\'s status page shows the internet (WAN) connected — then on a PC run ipconfig and ping 8.8.8.8.'});}
  // console + config per device (network gear), phased
  const cfg=new Map<string,Phased>();
  for(const d of net){const c=configurableByCli(d)?deviceConfig(d):undefined;if(c)cfg.set(d.id,c);}

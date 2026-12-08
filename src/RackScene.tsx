@@ -393,7 +393,7 @@ export function RackScene({
  onInspect360,
  onPort,
  selectedPort=null,
- cableColorMode,labels=true,exerciseFocus=null,ghostCable=null,xray=false,onComponent,swapPose=null,onPartDrag,onPortHover,heldCable=null,onCableHover,onCableClick,selectedCable=null,cableTrace=0,
+ cableColorMode,labels=true,exerciseFocus=null,ghostCable=null,xray=false,onComponent,swapPose=null,onPartDrag,onPortHover,heldCable=null,onCableHover,onCableClick,selectedCable=null,cableTrace=0,checkPath=null,
 }:{
  board:Board;
  highlight?:string[];
@@ -433,11 +433,13 @@ export function RackScene({
  selectedCable?:string|null;
  /** v40: bump to replay the trace pulse along the selected cable */
  cableTrace?:number;
+ /** v41: Check my setup — the diagnosed path (cable ids) glows green and its failing cable red, in every 3D cable mode */
+ checkPath?:{cables:string[];fail?:string}|null;
 }){
  // render-on-demand: any prop change (selection, highlight, board, pose) asks the loop for a fresh frame
  const demandRef=useRef({at:-1});useEffect(()=>{demandRef.current.at=-1;},[board,(highlight??[]).join(','),selected,selectedPort,cableColorMode,labels,exerciseFocus,ghostCable,xray,swapPose,heldCable]); /* QA39 A-10: only visual props mark the scene dirty (callbacks change identity every parent render) */
  const cable3d=useCable3dMode(); // v41: 3D cable display (Real / Slim / Ghost / Indicators)
- const hovCb=useRef(onPortHover);hovCb.current=onPortHover;const cableCb=useRef<CableCbs>({});cableCb.current={onCableHover,onCableClick};const cfxRef=useRef<CableFx|null>(null),selCableRef=useRef(selectedCable);selCableRef.current=selectedCable; const swapRef=useRef(swapPose);swapRef.current=swapPose;const dragCb=useRef(onPartDrag);dragCb.current=onPartDrag;const appRef=useRef<Map<string,SceneAppliance>|null>(null);
+ const hovCb=useRef(onPortHover);hovCb.current=onPortHover;const cableCb=useRef<CableCbs>({});cableCb.current={onCableHover,onCableClick};const cfxRef=useRef<CableFx|null>(null),selCableRef=useRef(selectedCable);selCableRef.current=selectedCable;const checkRef=useRef(checkPath);checkRef.current=checkPath; const swapRef=useRef(swapPose);swapRef.current=swapPose;const dragCb=useRef(onPartDrag);dragCb.current=onPartDrag;const appRef=useRef<Map<string,SceneAppliance>|null>(null);
  const ref=useRef<HTMLDivElement>(null),presetRef=useRef<(p:'iso'|'front'|'left'|'right'|'rear'|'focus')=>void>(()=>{});
  const guideRef=useRef<Guide|null>(null),gp=useRef({cableColorMode,labels,exerciseFocus,ghostCable,xray,onComponent});gp.current={cableColorMode,labels,exerciseFocus,ghostCable,xray,onComponent};const prevBoard=useRef<Board|undefined>(undefined);
  const [fallback,setFallback]=useState(false),[spin,setSpin]=useState(false),[panMode,setPanMode]=useState(false);
@@ -683,7 +685,7 @@ export function RackScene({
   guide.refresh(board);guide.setLabels(gp.current.labels!==false);guide.setXray(Boolean(gp.current.xray));guide.setGhost(gp.current.ghostCable??null);guide.setFocus(gp.current.exerciseFocus??null);
   {const fresh=newCableIds(prevBoard.current,board);guide.animateNew(scene,fresh);batchStaticCables(scene,new Set(fresh));}prevBoard.current=board;
   // v40: cable hover / click / keyboard + selected-cable glow, end markers and trace pulse
-  const cfx=cableFx(scene,{reduced:()=>reduced.matches,mode:cable3dMode,ghostOpacity:GHOST_OPACITY,ends:id=>{const c=board.cables.find(x=>x.id===id);return c?[c.a.device,c.b.device]:undefined;},up:id=>{const c=board.cables.find(x=>x.id===id);return c?linkDetail(board,c).up:false;}});scene.add(cfx.obj);cfxRef.current=cfx;cfx.select(selCableRef.current||undefined);
+  const cfx=cableFx(scene,{reduced:()=>reduced.matches,mode:cable3dMode,ghostOpacity:GHOST_OPACITY,ends:id=>{const c=board.cables.find(x=>x.id===id);return c?[c.a.device,c.b.device]:undefined;},up:id=>{const c=board.cables.find(x=>x.id===id);return c?linkDetail(board,c).up:false;}});scene.add(cfx.obj);cfxRef.current=cfx;cfx.select(selCableRef.current||undefined);cfx.checkPath(checkRef.current??null);
   const cw=wireCableFx(cfx,renderer.domElement,cam,()=>cableCb.current,()=>{demandRef.current.at=-1;});
   // Fit everything on first open (racks, bench, tray); later rebuilds keep the user's camera.
   {const box=new T.Box3();scene.updateMatrixWorld(true);scene.traverse(o=>{if(o.name==='cabinet post'||o.name==='staging bench top'||/overhead (ladder|spine) tray.*rail/.test(o.name))box.expandByObject(o);});for(const a of appliances.values())box.expandByObject(a.mesh);fitBox=box.clone();
@@ -831,6 +833,7 @@ export function RackScene({
  useEffect(()=>{selFxRef.current?.(selected||undefined);},[selected]);
  useEffect(()=>{if(cfxRef.current?.select(selectedCable||undefined))demandRef.current.at=-1;},[selectedCable]);
  useEffect(()=>{if(cableTrace){cfxRef.current?.trace();demandRef.current.at=-1;}},[cableTrace]);
+ useEffect(()=>{if(cfxRef.current?.checkPath(checkPath??null))demandRef.current.at=-1;},[JSON.stringify(checkPath??null)]); // eslint-disable-line react-hooks/exhaustive-deps
  useEffect(()=>{overlayRef.current?.select(selPortRef.current);},[selectedPort?.device,selectedPort?.port]);
  useGuideProps(guideRef,labels,exerciseFocus,ghostCable,xray);useEffect(()=>{guideRef.current?.setHeld(heldCable??null);},[heldCable?.a.device,heldCable?.a.port,heldCable?.type]);
 
@@ -863,7 +866,7 @@ function wireCableFx(cfx:CableFx,el:HTMLCanvasElement,cam:T.Camera,get:()=>Cable
   else if(e.key==='Enter'&&kb&&cfx.hovered){get().onCableClick?.(cfx.hovered,cfx.pointOf(cfx.hovered,cam,el));e.preventDefault();e.stopPropagation();}
   else if(e.key==='Escape'&&kb){kb=false;if(cfx.hover(undefined))kick();emit(undefined);}};
  el.addEventListener('keydown',key,true);
- if(typeof window!=='undefined')(window as unknown as {__atlas3dCables?:object}).__atlas3dCables={ids:()=>cfx.ids(),point:(id:string)=>cfx.pointOf(id,cam,el),hovered:()=>cfx.hovered,selected:()=>cfx.selected,glowing:()=>cfx.glows.some(g=>g.active),state:()=>cfx.state()}; // QA hook
+ if(typeof window!=='undefined')(window as unknown as {__atlas3dCables?:object}).__atlas3dCables={ids:()=>cfx.ids(),point:(id:string)=>cfx.pointOf(id,cam,el),hovered:()=>cfx.hovered,selected:()=>cfx.selected,glowing:()=>cfx.glows.some(g=>g.active),state:()=>cfx.state(),glows:()=>cfx.glowState(),check:()=>cfx.check,setCheck:(c:{cables:string[];fail?:string}|null)=>{if(cfx.checkPath(c))kick();}}; // QA hook
  return {
   hoverAt(x:number,y:number,over?:T.Object3D){kb=false;const p=cfx.pick(cam,el,x,y,7,depthOf(over,x,y));if(cfx.hover(p?.id))kick();emit(p?.id,p?{x:p.x,y:p.y}:undefined);return p;},
   clear(){if(kb)return;if(cfx.hover(undefined))kick();emit(undefined);},
@@ -882,7 +885,7 @@ export function NetworkScene({
  onInspect360,
  onPort,
  selectedPort=null,
- cableColorMode,labels=true,exerciseFocus=null,ghostCable=null,xray=false,onComponent,swapPose=null,onPartDrag,onPortHover,heldCable=null,onCableHover,onCableClick,selectedCable=null,cableTrace=0,
+ cableColorMode,labels=true,exerciseFocus=null,ghostCable=null,xray=false,onComponent,swapPose=null,onPartDrag,onPortHover,heldCable=null,onCableHover,onCableClick,selectedCable=null,cableTrace=0,checkPath=null,
 }:{
  board:Board;
  highlight:string[];
@@ -923,11 +926,13 @@ export function NetworkScene({
  selectedCable?:string|null;
  /** v40: bump to replay the trace pulse along the selected cable */
  cableTrace?:number;
+ /** v41: Check my setup — the diagnosed path (cable ids) glows green and its failing cable red, in every 3D cable mode */
+ checkPath?:{cables:string[];fail?:string}|null;
 }){
  // render-on-demand: any prop change (selection, highlight, board, pose) asks the loop for a fresh frame
  const demandRef=useRef({at:-1});useEffect(()=>{demandRef.current.at=-1;},[board,(highlight??[]).join(','),selected,selectedPort,cableColorMode,labels,exerciseFocus,ghostCable,xray,swapPose,heldCable]); /* QA39 A-10: only visual props mark the scene dirty (callbacks change identity every parent render) */
  const cable3d=useCable3dMode(); // v41: 3D cable display (Real / Slim / Ghost / Indicators)
- const hovCb=useRef(onPortHover);hovCb.current=onPortHover;const cableCb=useRef<CableCbs>({});cableCb.current={onCableHover,onCableClick};const cfxRef=useRef<CableFx|null>(null),selCableRef=useRef(selectedCable);selCableRef.current=selectedCable; const swapRef=useRef(swapPose);swapRef.current=swapPose;const dragCb=useRef(onPartDrag);dragCb.current=onPartDrag;const appRef=useRef<Map<string,SceneAppliance>|null>(null);
+ const hovCb=useRef(onPortHover);hovCb.current=onPortHover;const cableCb=useRef<CableCbs>({});cableCb.current={onCableHover,onCableClick};const cfxRef=useRef<CableFx|null>(null),selCableRef=useRef(selectedCable);selCableRef.current=selectedCable;const checkRef=useRef(checkPath);checkRef.current=checkPath; const swapRef=useRef(swapPose);swapRef.current=swapPose;const dragCb=useRef(onPartDrag);dragCb.current=onPartDrag;const appRef=useRef<Map<string,SceneAppliance>|null>(null);
  useEffect(()=>{const apps=appRef.current;if(!apps)return;for(const [id,a] of apps){if(swapPose&&swapPose.deviceId===id)applySwapPose(a.mesh,swapPose);else resetSwapPoses(a.mesh);}},[swapPose]);
  const ref=useRef<HTMLDivElement>(null),presetRef=useRef<(p:'iso'|'top'|'front'|'left'|'right'|'rear'|'focus')=>void>(()=>{});
  const guideRef=useRef<Guide|null>(null),gp=useRef({cableColorMode,labels,exerciseFocus,ghostCable,xray,onComponent});gp.current={cableColorMode,labels,exerciseFocus,ghostCable,xray,onComponent};
@@ -1314,9 +1319,10 @@ export function NetworkScene({
    detachKeys();cancelAnimationFrame(raf);ro.disconnect();controls.dispose();disposeGroup(scene);renderer.dispose();renderer.domElement.remove();
   };
  },[]);
- useEffect(()=>{syncContent.current?.(board,highlight,selected);if(cfxRef.current){cfxRef.current.invalidate();cfxRef.current.select(selectedCable||undefined);demandRef.current.at=-1;}},[board,highlight,selected,cableColorMode,cable3d]);
+ useEffect(()=>{syncContent.current?.(board,highlight,selected);if(cfxRef.current){cfxRef.current.invalidate();cfxRef.current.select(selectedCable||undefined);cfxRef.current.checkPath(checkRef.current??null);demandRef.current.at=-1;}},[board,highlight,selected,cableColorMode,cable3d]);
  useEffect(()=>{if(cfxRef.current?.select(selectedCable||undefined))demandRef.current.at=-1;},[selectedCable]);
  useEffect(()=>{if(cableTrace){cfxRef.current?.trace();demandRef.current.at=-1;}},[cableTrace]);
+ useEffect(()=>{if(cfxRef.current?.checkPath(checkPath??null))demandRef.current.at=-1;},[JSON.stringify(checkPath??null)]); // eslint-disable-line react-hooks/exhaustive-deps
  useGuideProps(guideRef,labels,exerciseFocus,ghostCable,xray);useEffect(()=>{guideRef.current?.setHeld(heldCable??null);},[heldCable?.a.device,heldCable?.a.port,heldCable?.type]);
  useEffect(()=>{overlayRef.current?.select(selPortRef.current);},[selectedPort?.device,selectedPort?.port]);
 

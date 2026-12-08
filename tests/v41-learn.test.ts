@@ -57,3 +57,14 @@ test('blocked on purpose: an inferred goal stopped only by policy asks instead o
 });
 import {planScenario} from '../src/planner/index.ts';
 const planned=(id:'small-office')=>planScenario(id).board;
+
+test('re-check re-reads the expectations: an "I expect" goal added or removed between checks is picked up; skipped and promoted goals are kept',()=>{
+ const e=EXERCISES.find(x=>x.id==='ts-host-gateway')!;const b=e.setup();const [a,z]=b.devices.filter(d=>d.kind==='workstation');
+ const w=startFixWalk(b,expectations(b));const n0=w.goals.length;
+ const mine={kind:'reach' as const,from:a.id,to:{ip:'203.0.113.99'}};
+ const b2={...b,goals:[{goal:mine as never,label:'mine'}]} as Board;let w2=recheckFixWalk(w,b2);
+ assert.ok(w2.goals.some(g=>g.mine&&JSON.stringify(g.goal)===JSON.stringify(mine)),'new saved goal picked up');assert.equal(w2.goals.length,n0+1);
+ w2=recheckFixWalk(w2,b);assert.ok(!w2.goals.some(g=>JSON.stringify(g.goal)===JSON.stringify(mine)),'removed saved goal dropped');
+ const skipped=JSON.stringify(expectations(b)[0].goal);const ws=startFixWalk(b,expectations(b).slice(1),undefined,[skipped]);assert.ok(!recheckFixWalk(ws,b).goals.some(g=>JSON.stringify(g.goal)===skipped),'unticked goal stays out');
+ void z;
+});

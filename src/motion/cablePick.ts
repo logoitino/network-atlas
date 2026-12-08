@@ -22,13 +22,16 @@ export function cableFx(root:T.Object3D,opts:CableFxOpts){
  const mode=()=>opts.mode?.()??'slim',ghostA=opts.ghostOpacity??.25;
  let list:Entry[]|null=null;const batchOf=new Map<T.Mesh,T.Mesh>();
  const hov=silhouetteGlow(0x5aa9e6,{strength:.85,radius:8}),sel=silhouetteGlow(0x0e8f6a,{strength:1,radius:9});
+ // v41: Check my setup — the diagnosed path glows green, its failing hop red and breathing (both stay until cleared)
+ const pathG=silhouetteGlow(0x22c55e,{strength:.9,radius:8}),failG=silhouetteGlow(0xef4444,{strength:1,radius:10,loop:true,reduced:opts.reduced});
+ let check:{cables:string[];fail?:string}|null=null;
  const fx=new T.Group();fx.name='cable fx';fx.userData.glow=true;fx.raycast=()=>{};
  const stubs=new T.Group();stubs.name='cable indicators';stubs.raycast=()=>{};fx.add(stubs);
  const markMat=new T.MeshBasicMaterial({color:0x34d399,transparent:true,opacity:.9,depthTest:false,toneMapped:false});
  const marks=[new T.Mesh(MARK_GEO,markMat),new T.Mesh(MARK_GEO,markMat)],pulse=new T.Mesh(MARK_GEO,new T.MeshBasicMaterial({color:0xeafff6,transparent:true,opacity:.95,depthTest:false,toneMapped:false}));
  for(const m of [...marks,pulse]){m.renderOrder=33;m.visible=false;m.scale.setScalar(1e-4);m.raycast=()=>{};fx.add(m);}
  const dashes=new T.Group();dashes.name='cable dashed runs';fx.add(dashes);
- fx.add(hov.obj,sel.obj);
+ fx.add(hov.obj,sel.obj,pathG.obj,failG.obj);
  let hovered:string|undefined,selected:string|undefined,traceFrom=-1,tracing=false;
  // focus state: the hovered / selected device(s) — ghost emphasis and faceplate-occlusion fades
  let focusIds:string[]=[],focusKey='',faded=new Set<string>(),unbatched=new Set<T.Mesh>();
@@ -53,6 +56,9 @@ export function cableFx(root:T.Object3D,opts:CableFxOpts){
  const entry=(id?:string)=>{if(!id)return;if(!list)refresh();return list!.find(e=>e.id===id);};
  /** what glows for a cable: its run, or its port boots in Indicators mode */
  const glowTarget=(id?:string)=>{const e=entry(id);return e?(mode()==='indicators'?e.stub:e.mesh):undefined;};
+ const applyCheck=()=>{const ids=(check?.cables??[]).filter(id=>id!==check?.fail),ts=ids.map(glowTarget).filter(Boolean) as T.Object3D[];
+  pathG.set(ts.length?ts:undefined,`path|${mode()}|${ids.join(',')}|${ts.map(o=>o.uuid).join(',')}`);const f=glowTarget(check?.fail);failG.set(f,f?`fail|${mode()}|${check!.fail}|${f.uuid}`:undefined);};
+ const checkIds=()=>new Set([...(check?.cables??[]),...(check?.fail?[check.fail]:[])]);
  const v=new T.Vector3();
  const toClient=(p:T.Vector3,cam:T.Camera,r:DOMRect)=>{v.copy(p).project(cam);return {x:r.left+(v.x+1)/2*r.width,y:r.top+(1-v.y)/2*r.height,z:v.z};};
  const place=()=>{const e=entry(selected);if(!e){for(const m of [...marks,pulse]){m.visible=false;m.scale.setScalar(1e-4);}return;}
@@ -61,7 +67,7 @@ export function cableFx(root:T.Object3D,opts:CableFxOpts){
  const at=(e:Entry,u:number)=>{const f=u*(e.pts.length-1),i=Math.min(e.pts.length-2,Math.floor(f));return v.copy(e.pts[i]).lerp(e.pts[i+1],f-i);};
  /** dashed run for the hovered / selected cable in Indicators mode */
  const syncDashes=()=>{for(const c of [...dashes.children]){dashes.remove(c);const l=c as T.Line;l.geometry.dispose();(l.material as T.Material).dispose();}
-  if(mode()!=='indicators')return;for(const id of new Set([hovered,selected].filter(Boolean) as string[])){const e=entry(id);if(!e)continue;
+  if(mode()!=='indicators')return;for(const id of new Set([hovered,selected,...checkIds()].filter(Boolean) as string[])){const e=entry(id);if(!e)continue;
    const g=new T.BufferGeometry().setFromPoints(e.pts),col=(e.mesh.material as T.MeshStandardMaterial).color?.getHex()??0x5aa9e6;
    const span=e.pts[0].distanceTo(e.pts[e.pts.length-1])||1,l=new T.Line(g,new T.LineDashedMaterial({color:col,dashSize:Math.max(.012,span/60),gapSize:Math.max(.008,span/90),transparent:true,opacity:id===selected?1:.85,depthTest:false,toneMapped:false}));
    l.computeLineDistances();l.renderOrder=32;l.raycast=()=>{};l.userData.dashedRun=id;dashes.add(l);}};
@@ -70,9 +76,12 @@ export function cableFx(root:T.Object3D,opts:CableFxOpts){
   if(m.transparent!==tr)m.needsUpdate=true;m.transparent=tr;m.opacity=a;m.depthWrite=!tr;return true;};
  const unbatch=(e:Entry)=>{const b=batchOf.get(e.mesh);if(!b||unbatched.has(b))return;unbatched.add(b);b.visible=false;for(const s of b.userData.sources as T.Mesh[])s.visible=true;};
  const rebatch=()=>{for(const b of [...unbatched]){const srcs=b.userData.sources as T.Mesh[];if(srcs.some(s=>faded.has(s.userData.cableId)))continue;b.visible=true;for(const s of srcs)s.visible=false;unbatched.delete(b);}};
- return {obj:fx,glows:[hov,sel],
+ return {obj:fx,glows:[pathG,failG,hov,sel],
   get hovered(){return hovered;},get selected(){return selected;},
-  invalidate(){list=null;if(selected&&!entry(selected))selected=undefined;hov.set(glowTarget(hovered),hovered);sel.set(glowTarget(selected),selected);place();syncDashes();},
+  invalidate(){list=null;if(selected&&!entry(selected))selected=undefined;hov.set(glowTarget(hovered),hovered);sel.set(glowTarget(selected),selected);applyCheck();place();syncDashes();},
+  /** Check my setup: glow the diagnosed path green and its failing cable red (null clears). True when something changed. */
+  checkPath(c:{cables:string[];fail?:string}|null){const k=JSON.stringify(c??null);if(k===JSON.stringify(check))return false;check=c&&(c.cables.length||c.fail)?{cables:[...c.cables],...(c.fail?{fail:c.fail}:{})}:null;applyCheck();syncDashes();focusKey='';return true;},
+  get check(){return check;},
   ids(){if(!list)refresh();return list!.map(e=>e.id);},
   /** nearest cable to a client point within tol px (cables behind `maxDepth` — e.g. the device under the pointer — lose) */
   pick(cam:T.Camera,el:HTMLElement,x:number,y:number,tol=7,maxDepth=Infinity):CablePick|undefined{
@@ -93,8 +102,8 @@ export function cableFx(root:T.Object3D,opts:CableFxOpts){
   /** focus the hovered / selected device(s): Ghost makes their cables solid; Real / Slim fade runs in front of their
       faceplates. Call on render frames (camera moves change occlusion). Returns true when anything changed. */
   focus(ids:string[],objs:T.Object3D[],cam:T.Camera,camMoved:boolean){
-   if(!list)refresh();const m=mode(),key=`${m}|${ids.join(',')}|${hovered??''}|${selected??''}`;if(key===focusKey&&!(camMoved&&objs.length&&(m==='real'||m==='slim')))return false;focusKey=key;
-   let changed=false;const keepSolid=new Set([hovered,selected].filter(Boolean) as string[]);focusIds=ids;
+   if(!list)refresh();const m=mode(),key=`${m}|${ids.join(',')}|${hovered??''}|${selected??''}|${[...checkIds()].join(',')}`;if(key===focusKey&&!(camMoved&&objs.length&&(m==='real'||m==='slim')))return false;focusKey=key;
+   let changed=false;const keepSolid=new Set([hovered,selected,...checkIds()].filter(Boolean) as string[]);focusIds=ids;
    if(m==='ghost'){for(const e of list!){const ends=opts.ends?.(e.id),on=keepSolid.has(e.id)||Boolean(ends&&ids.some(d=>ends.includes(d)));changed=setAlpha(e,on?1:ghostA)||changed;}return changed;}
    if(m==='indicators')return false;
    // Real / Slim: runs that pass in front of a focused faceplate fade (the hovered / selected cable stays solid)
@@ -111,11 +120,13 @@ export function cableFx(root:T.Object3D,opts:CableFxOpts){
   /** QA: which cables are faded / translucent now */
   state(){if(!list)refresh();return {mode:mode(),faded:[...faded],ghost:list!.filter(e=>(e.mesh.material as T.Material).transparent&&!faded.has(e.id)).length,solid:list!.filter(e=>!(e.mesh.material as T.Material).transparent).length,
    stubs:stubs.children.length,dots:list!.reduce((n,e)=>n+(e.stub?e.stub.children.filter(o=>o.userData.linkDot).length:0),0),dashed:dashes.children.length,runsVisible:list!.filter(e=>e.mesh.visible||(e.mesh.userData.cableBatched&&batchOf.get(e.mesh)?.visible)).length,focus:focusIds};},
-  tick(now:number){const e=entry(selected);if(!tracing||!e)return false;if(traceFrom<0)traceFrom=now;const u=(now-traceFrom)/1400;
+  tick(now:number){const f=failG.tick(now);const e=entry(selected);if(!tracing||!e)return f;if(traceFrom<0)traceFrom=now;const u=(now-traceFrom)/1400;
    if(u>=3||opts.reduced()){tracing=false;pulse.position.copy(e.pts[e.pts.length-1]);return true;}
    pulse.position.copy(at(e,u%1));return true;},
-  sync(){hov.sync();sel.sync();},
-  dispose(){hov.dispose();sel.dispose();clearStubs();fx.parent?.remove(fx);markMat.dispose();},
+  /** QA: which glows are on */
+  glowState(){return {path:pathG.active,fail:failG.active,hover:hov.active,selected:sel.active};},
+  sync(){hov.sync();sel.sync();pathG.sync();failG.sync();},
+  dispose(){hov.dispose();sel.dispose();pathG.dispose();failG.dispose();clearStubs();fx.parent?.remove(fx);markMat.dispose();},
  };
 }
 export type CableFx=ReturnType<typeof cableFx>;
