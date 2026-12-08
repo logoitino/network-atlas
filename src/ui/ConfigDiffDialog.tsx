@@ -1,14 +1,21 @@
 import type {Device} from '../board';
 import {configDiff,currentConfig} from '../manage';
+import type {StartupSnap} from '../cli/startup';
 
 /** Lines that would change if saved (same comparison the dialog shows). */
-export function unsavedCount(device:Device):number{const st=String((device.net as {startup?:string}|undefined)?.startup??'');try{return configDiff(st||currentConfig({...device,net:{}} as Device),currentConfig(device)).filter(r=>r.op!==' ').length;}catch{return 0;}}
+/** The saved (startup) configuration as text: the stored startup text, else the startup snapshot the CLI keeps (src/cli/startup.ts), else factory. */
+export function startupConfigOf(device:Device):{text:string;saved:boolean}{const n=(device.net??{}) as {startup?:string;startupSnap?:StartupSnap};
+ if(n.startup)return {text:String(n.startup),saved:true};
+ const snap=n.startupSnap;
+ if(snap&&snap!=='factory')return {text:currentConfig({...device,name:snap.name??device.name,net:snap.net,portProfiles:snap.portProfiles??{},disabled:snap.disabled??[]} as Device),saved:true};
+ return {text:currentConfig({...device,net:{},...(snap==='factory'?{portProfiles:{},disabled:[]}:{})} as Device),saved:false};}
+export function unsavedCount(device:Device):number{try{return configDiff(startupConfigOf(device).text,currentConfig(device)).filter(r=>r.op!==' ').length;}catch{return 0;}}
 
 /** Running vs saved (startup) configuration, side by side as a unified diff. */
 export function ConfigDiffDialog({device,onSave,onClose}:{device:Device;onSave:()=>void;onClose:()=>void}){
- const startup=String((device.net as {startup?:string}|undefined)?.startup??'');
+ const sc=(()=>{try{return startupConfigOf(device);}catch{return {text:'',saved:false};}})(),startup=sc.saved?sc.text:'';
  // Never saved: compare with the factory configuration, so only what you changed shows up.
- let rows:{op:string;line:string}[]=[];try{const base=startup||currentConfig({...device,net:{}} as Device);rows=configDiff(base,currentConfig(device));}catch{rows=[];}
+ let rows:{op:string;line:string}[]=[];try{const base=sc.text||currentConfig({...device,net:{}} as Device);rows=configDiff(base,currentConfig(device));}catch{rows=[];}
  const adds=rows.filter(r=>r.op==='+').length,dels=rows.filter(r=>r.op==='-').length;
  return <div className="palette-backdrop" onPointerDown={e=>{if(e.target===e.currentTarget)onClose();}}>
   <div className="cmd-palette diff-dlg" role="dialog" aria-modal="true" aria-label="Unsaved configuration changes" onKeyDown={e=>{if(e.key==='Escape'){e.stopPropagation();onClose();}}}>

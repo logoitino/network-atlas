@@ -13,7 +13,7 @@ export type Conn='QSFP+'|'PON'|'OSFP1600'|'OSFP'|'STACK'|'SFP56'|'RJ45'|'SFP'|'S
 export type Jack={/** Field-replaceable module bay this jack belongs to. */module?:string;/** Copper line rate in Gb/s when it differs from 1G (mGig 2.5/5/10). */rate?:number;x:number;y:number;w:number;h:number;type:JackType;conn:Conn;label:string;slot?:string;simulated?:boolean;/** Silkscreen legend printed by the jack when it differs from the derived one (e.g. 'WAN1', 'SFP3'). */legend?:string};
 export type Extra={kind:'psu'|'module'|'vent'|'screen'|'led'|'text'|'button'|'ground';x:number;y:number;w:number;h:number;fill?:string;text?:string;/** Name of the part (not drawn on the faceplate; text is). */label?:string};
 export type Shape='rack'|'laptop'|'tower'|'ap'|'disk'|'phone';
-export type PanelSpec={w:number;h:number;u:number;shape:Shape;body:string;bezel:string;ink:string;brand:string;model:string;view:string;jacks:Jack[];extras:Extra[];note?:string;legend?:string[];poe?:boolean;/** Hot-swap fan trays drawn at the rear (defaults per kind). */fans?:number;/** Jacks already resized to real aperture proportions (trueScaleJacks). */trueScale?:boolean;/** rearJacks/rearExtras describe the COMPLETE rear face (vendor rear layout), not just extra ports. */rearFull?:boolean;/** Note shown for the rear face when rearFull. */rearNote?:string;/** Front-I/O gear: data or stack ports on the REAR face (rear-face coordinates; carry slots). */rearJacks?:Jack[];/** Extra rear-face drawing (coolant QDs, NVLink spine) for front-I/O gear. */rearExtras?:Extra[];/** Rack the gear is built for: 19-inch EIA (default) or 21-inch Open Rack V3. */rackStandard?:RackStandard};
+export type PanelSpec={/** server jack labels carry their OS interface name (hostNamed) */hostNamed?:boolean;w:number;h:number;u:number;shape:Shape;body:string;bezel:string;ink:string;brand:string;model:string;view:string;jacks:Jack[];extras:Extra[];note?:string;legend?:string[];poe?:boolean;/** Hot-swap fan trays drawn at the rear (defaults per kind). */fans?:number;/** Jacks already resized to real aperture proportions (trueScaleJacks). */trueScale?:boolean;/** rearJacks/rearExtras describe the COMPLETE rear face (vendor rear layout), not just extra ports. */rearFull?:boolean;/** Note shown for the rear face when rearFull. */rearNote?:string;/** Front-I/O gear: data or stack ports on the REAR face (rear-face coordinates; carry slots). */rearJacks?:Jack[];/** Extra rear-face drawing (coolant QDs, NVLink spine) for front-I/O gear. */rearExtras?:Extra[];/** Rack the gear is built for: 19-inch EIA (default) or 21-inch Open Rack V3. */rackStandard?:RackStandard};
 export type RackStandard='eia19'|'orv3';
 type D=Pick<Device,'kind'|'reference'|'modelKey'>;
 
@@ -194,7 +194,8 @@ function paintBeacon(extras:Extra[],legend?:string[]):Extra[]{
 /** Short legend printed beside a jack: CON / MGMT / USB / BMC for service jacks, else the port number. */
 export function jackLegend(j:Pick<Jack,'label'|'type'|'conn'>&{legend?:string}):string{
  if(j.legend!==undefined)return j.legend;
- const l=j.label,head=l.split(' · ')[0].replace(/\s*\([^)]*\)/g,'').trim();
+ // host NIC labels lead with the OS interface name ("eno1 · LOM port 1"): the printed legend comes from the text after it
+ const l=/^[a-z][a-z0-9]* · /.test(j.label)?j.label.replace(/^[a-z][a-z0-9]* · /,''):j.label,head=l.split(' · ')[0].replace(/\s*\([^)]*\)/g,'').trim();
  if(j.type==='usb')return 'USB';
  if(/console|debug/i.test(l))return 'CON';
  if(/\b(idrac|ilo|bmc)\b/i.test(l))return 'BMC';
@@ -284,9 +285,24 @@ function primarySpec(d:D):PanelSpec{
  const k=`${d.kind}|${d.reference??''}|${defaultPanelModel(d)??''}|${modSig(d)}`;
  let hit=specCache.get(k);
  if(!hit){const base=baseSpec(d),m=d.reference??defaultPanelModel(d)??(d.kind==='router'?'c8300-2n2s-4t2x':d.kind==='firewall'?'fpr-1140':d.kind==='switch'?'c9300-48p':'');const legend=LEGEND[m]??(base.extras.some(e=>e.kind==='led')?ledLegend(base.brand,base.model,d.kind):undefined);hit={...base,...withMgmt(d,{...base,jacks:assignSlots(base.jacks,d.kind)}),extras:paintBeacon([...base.extras,...serviceButtons(d,base)],legend),legend,poe:POE_MODELS.has(m)};specCache.set(k,hit);}
+ if(d.kind==='server'&&!hit.hostNamed){const nm=hostNamed(hit.jacks),rn=hit.rearJacks?hostNamed(hit.rearJacks,hit.jacks.filter(j=>j.slot).length):undefined;hit={...hit,hostNamed:true,jacks:nm,...(rn?{rearJacks:rn}:{})};specCache.set(k,hit);}
  if(hit.shape==='rack'&&!hit.trueScale){hit=spreadToVendorPitch(hit);hit={...hit,trueScale:true,jacks:trueScaleJacks(hit.jacks,hit.w,hit.h),...(hit.rearJacks?{rearJacks:trueScaleJacks(hit.rearJacks,hit.w,hit.h)}:{})};specCache.set(k,hit);}
  return hit;
 }
+/** Host NIC names (QA v37): every server jack label starts with the OS interface name the CLI prints ("idrac · iDRAC dedicated",
+    "eno1 · LOM port 1", "ens3f0 · OCP NIC port 1"), so the faceplate, port pickers and console all show one name.
+    Dell/HPE: dedicated BMC (idrac / ilo), LOM → eno<n>, OCP 3.0 → ens3f<n-1>, PCIe → ens1f<n-1>; NVIDIA tray / OCP sled
+    NICs and anything unnamed → eth<i> in faceplate order. Labels that already start with "name · " are kept. */
+export function hostIfNameOf(label:string,i:number):string{
+ let m:RegExpMatchArray|null;
+ if((m=label.match(/^([a-z][a-z0-9]*) · /)))return m[1];
+ if(/iDRAC/i.test(label))return 'idrac';if(/\biLO\b/.test(label))return 'ilo';if(/\bBMC\b/i.test(label))return 'bmc';
+ if((m=label.match(/^LOM(?: NIC)? port (\d+)/i))||(m=label.match(/BASE-T port (\d+)/i)))return `eno${m[1]}`;
+ if((m=label.match(/^OCP NIC port (\d+)/i)))return `ens3f${Number(m[1])-1}`;
+ if((m=label.match(/PCIe.*port (\d+)/i)))return `ens1f${Number(m[1])-1}`;
+ return `eth${i}`;
+}
+function hostNamed(jacks:Jack[],start=0):Jack[]{let i=start;return jacks.map(j=>{if(!j.slot)return j;const n=hostIfNameOf(j.label,i++);return /^([a-z][a-z0-9]*) · /.test(j.label)?j:{...j,label:`${n} · ${j.label}`};});}
 function baseSpec(d:D):PanelSpec{
  const modular=modularSpec(d);if(modular)return modular;
  const meta=metaSpec(defaultPanelModel(d))??newSpec(defaultPanelModel(d))??newSpec2(defaultPanelModel(d))??patchSpec2(defaultPanelModel(d))??aiSpec(defaultPanelModel(d))??v30Spec(defaultPanelModel(d));if(meta)return meta;

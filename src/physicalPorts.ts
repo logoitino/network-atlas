@@ -47,9 +47,9 @@ export function physicalPortPositions(d:D):PhysicalPort[]{
   return p;
  }
  if(d.kind==='server'){
-  add('iDRAC dedicated management RJ-45 (example configuration)','SFP28',1,-3.75,.16,'management','Cu1');
-  add('LOM NIC port 1 (configuration-specific)','SFP28',2,-3.15,.16,'RJ45','Cu2');
-  add('OCP NIC port 1 · 10/25 Gb/s SFP28 (example card)','SFP28',1,-1.2,.16,'SFP28','Fo1',{opticalRates:[10,25]});
+  add('idrac · iDRAC dedicated management RJ-45 (example configuration)','SFP28',1,-3.75,.16,'management','Cu1');
+  add('eno1 · LOM NIC port 1 (configuration-specific)','SFP28',2,-3.15,.16,'RJ45','Cu2');
+  add('ens3f0 · OCP NIC port 1 · 10/25 Gb/s SFP28 (example card)','SFP28',1,-1.2,.16,'SFP28','Fo1',{opticalRates:[10,25]});
   for(let i=1;i<=8;i++)add(`NVMe drive bay ${String(i).padStart(2,'0')} (example configuration)`,'SFP28',i,-3.5+((i-1)%4)*1.95,i<=4?.32:-.32,'bay');
   return p;
  }

@@ -59,6 +59,9 @@ export function compileZones(n:NetExt,m:ZoneModel){
   for(const x of info[A].nets)rules.push({action:m.zones[A].intra?'permit':'deny',src:'any',dst:x.net,dstWild:maskToWild(x.mask)});
   // 4) the zone that owns the default route (internet), then implicit deny
   if(dfltZone&&dfltZone!==A)pol(dfltZone);
+  // intrazone traffic is allowed by default on PAN-OS whatever its destination: when every routed interface sits in this one zone,
+  // anything leaving through it is intrazone — including networks learnt by BGP/OSPF that the static zone lists above cannot name
+  if(m.zones[A].intra&&Z.filter(z=>m.zones[z].members.length).length===1)rules.push({action:'permit',src:'any',dst:'any'});
   const name=`ZONE-${A}`;n.acls??={};n.acls[name]={type:'extended',stateful:true,rules:rules.map((r,i)=>({...r,seq:(i+1)*10} as AclRule))};
   for(const k of m.zones[A].members)setIf(k,o=>{o.aclIn=name;});
  }
@@ -333,6 +336,8 @@ function decompilePanos(d:Device):string[]{const n=extOf(d);if(!n.ifaces&&!n.rou
  for(const [p,c] of Object.entries(n.ifaces??{})){if(!ports(d).includes(p))continue;const nm=cliName(d,p);if(c.ip){L.push(`set network interface ethernet ${nm} layer3 ip ${c.ip}/${mask2len(c.mask!)}`,`set network virtual-router default interface ${nm}`);zone[nm]=p===outside?'untrust':c.nat==='inside'?'trust':`zone-${nm.replace(/\//g,'-')}`;}
   for(const [vid,sb] of Object.entries(c.sub??{}))if(sb.ip){L.push(`set network interface ethernet ${nm} layer3 units ${nm}.${vid} tag ${vid}`,`set network interface ethernet ${nm} layer3 units ${nm}.${vid} ip ${sb.ip}/${mask2len(sb.mask)}`);zone[`${nm}.${vid}`]=`vlan${vid}`;}}
  for(const [ifn,z] of Object.entries(zone))L.push(`set zone ${z} network layer3 ${ifn}`);
+ if(n.bgp){const B='set network virtual-router default protocol bgp';L.push(`${B} enable yes`,`${B} local-as ${n.bgp.asn}`,...(n.bgp.routerId?[`${B} router-id ${n.bgp.routerId}`]:[]),`${B} install-route yes`,`${B} peer-group FABRIC type ebgp`,
+  ...n.bgp.neighbors.flatMap((x,i)=>[`${B} peer-group FABRIC peer P${i+1} peer-address ip ${x.ip}`,`${B} peer-group FABRIC peer P${i+1} peer-as ${x.remoteAs}`]),...(n.bgp.networks??[]).map(x=>`${B} redist-rules ${x.prefix}/${mask2len(x.mask)} enable yes`));}
  (n.routes??[]).forEach((r,i)=>L.push(`set network virtual-router default routing-table ip static-route r${i+1} destination ${r.prefix}/${mask2len(r.mask)}`,`set network virtual-router default routing-table ip static-route r${i+1} nexthop ip-address ${r.nextHop}`));
  const zs=[...new Set(Object.values(zone))];const ins=zs.filter(z=>z!=='untrust');
  if(zs.includes('untrust')&&ins.length)L.push(`set rulebase security rules inside-out from [ ${ins.join(' ')} ] to untrust source any destination any application any service application-default action allow`);
@@ -409,6 +414,8 @@ function panosTree(lines0:string[]):string{type T={kids:Map<string,T>;leaves:str
  const out:string[]=[];const walk=(n:T,ind:string)=>{for(const [k,v] of n.kids){if(!v.kids.size&&v.leaves.length===1){out.push(`${ind}${k} ${v.leaves[0]};`);continue;}out.push(`${ind}${k} {`);for(const l of v.leaves)out.push(`${ind}  ${l};`);walk(v,ind+'  ');out.push(`${ind}}`);}};walk(root,'');return out.join('\n');}
 /** Parse committed PAN-OS set statements into NetConfig. */
 const ospfTmp:{rid?:string;on?:boolean;orig?:boolean;ifs:{area:string;ifn:string;passive:boolean}[]}={ifs:[]};
+/* PAN-OS BGP (virtual router): enable, router-id, local-as, peer-group/peer (peer-address, peer-as), redist-rules for the prefixes it advertises */
+const bgpTmp:{on?:boolean;rid?:string;as?:number;peers:Record<string,{ip?:string;as?:number;off?:boolean}>;nets:string[]}={peers:{},nets:[]};
 export function compilePanos(d:Device,lines:string[]):{ok:true;net:NetExt;hostname?:string}|{ok:false;err:string}{
  const n=cloneNet(d) as NetExt&{panos?:string[]};n.panos=[...lines];n.saved=true;n.startup='(PAN-OS running configuration)';
  for(const p of ports(d)){const c=n.ifaces?.[p];if(c){delete c.ip;delete c.mask;delete c.sub;}}
@@ -456,6 +463,11 @@ export function compilePanos(d:Device,lines:string[]):{ok:true;net:NetExt;hostna
   else if((m=j.match(/^network interface loopback units loopback\.(\d+) ip (.+)$/))){const c=parseCidr(listOf(m[2])[0]);if(!c){errs.push(` loopback.${m[1]} ip invalid`);continue;}n.loopbacks??={};n.loopbacks[m[1]]={ip:c.ip,mask:c.mask};}
   else if((m=j.match(/^network virtual-router \S+ protocol ospf (router-id (\S+)|enable (yes|no)|allow-redist-default-route (yes|no)|area (\S+) interface (\S+)(?: enable (yes|no)| passive (yes|no))?|area (\S+))$/))){
    if(m[2])ospfTmp.rid=m[2];if(m[3])ospfTmp.on=m[3]==='yes';if(m[4])ospfTmp.orig=m[4]==='yes';if(m[5]&&m[6]&&m[7]!=='no')ospfTmp.ifs.push({area:m[5],ifn:m[6],passive:m[8]==='yes'});}
+  else if((m=j.match(/^network virtual-router \S+ protocol bgp (enable (yes|no)|router-id (\S+)|local-as (\d+)|install-route (yes|no)|reject-default-route (yes|no)|allow-redist-default-route (yes|no)|peer-group (\S+) (type (ebgp|ibgp)|enable (yes|no)|peer (\S+) (peer-address ip (\S+)|peer-as (\d+)|enable (yes|no)|local-address interface (\S+)))|redist-rules (\S+) (enable (yes|no)|address-family-identifier ipv4))$/))){
+   if(m[2])bgpTmp.on=m[2]==='yes';if(m[3])bgpTmp.rid=m[3];if(m[4])bgpTmp.as=Number(m[4]);
+   if(m[12]){const pe=bgpTmp.peers[m[12]]??={};if(m[14])pe.ip=m[14];if(m[15])pe.as=Number(m[15]);if(m[16])pe.off=m[16]==='no';}
+   if(m[18]&&m[20]!=='no'){if(!parseCidr(m[18])){errs.push(` protocol -> bgp -> redist-rules '${m[18]}' is not a valid prefix`);continue;}if(!bgpTmp.nets.includes(m[18]))bgpTmp.nets.push(m[18]);}}
+  else if((m=j.match(/^network virtual-router \S+ ecmp (enable (yes|no)|max-path (\d+)|algorithm \S+)$/))){}
   else if((m=j.match(/^network interface ethernet (\S+) (link-speed (auto|10|100|1000|10000|25000|40000|100000)|link-duplex (auto|full|half))$/))){const k=resolveIf(d,m[1]);if(!k){errs.push(` network -> interface -> ethernet -> ${m[1]} is not a valid reference`);continue;}n.ifaces??={};const x=n.ifaces[k]??={};if(m[3]){if(m[3]==='auto')delete x.speed;else x.speed=m[3] as never;}if(m[4]){if(m[4]==='auto')delete x.duplex;else x.duplex=m[4] as never;}}
   else if((m=j.match(/^network interface ethernet (\S+) layer3 mtu (\d+)$/))){const k=resolveIf(d,m[1]);const v=+m[2];if(!k||v<576||v>9192){errs.push(` network -> interface -> ethernet -> ${m[1]} -> layer3 -> mtu '${m[2]}' is invalid (576-9192)`);continue;}n.ifaces??={};((n.ifaces[k]??={}) as {mtu?:number}).mtu=v;}
   else if((m=j.match(/^network interface ethernet (\S+) link-state (up|down|auto)$/))){const k=resolveIf(d,m[1]);if(k){if(m[2]==='down')disabled.add(k);else disabled.delete(k);}}
@@ -502,6 +514,10 @@ export function compilePanos(d:Device,lines:string[]):{ok:true;net:NetExt;hostna
   for(const x of ospfTmp.ifs){const k=keyFor(x.ifn);const ip=x.ifn.startsWith('loopback.')?n.loopbacks?.[x.ifn.split('.')[1]]?.ip:k?ifNets(n).find(i=>i.key===k)?.ip:undefined;if(!ip){errs.push(` protocol -> ospf -> area -> ${x.area} -> interface '${x.ifn}' is not a valid reference`);continue;}nets.push({net:ip,wildcard:'0.0.0.0',area:isIp(x.area)?ip2n(x.area):Number(x.area)});if(x.passive&&k)pas.push(k);}
   n.ospf={pid:1,...(ospfTmp.rid?{routerId:ospfTmp.rid}:{}),networks:nets,...(pas.length?{passive:pas}:{}),...(ospfTmp.orig?{defaultOriginate:true}:{})};}else delete n.ospf;
  ospfTmp.rid=undefined;ospfTmp.on=undefined;ospfTmp.orig=undefined;ospfTmp.ifs=[];
+ if(bgpTmp.as&&bgpTmp.on!==false){const nbrs=Object.entries(bgpTmp.peers).filter(([,p])=>!p.off);for(const [nm,p] of nbrs)if(!p.ip||!p.as)errs.push(` protocol -> bgp -> peer ${nm} needs peer-address and peer-as`);
+  n.bgp={asn:bgpTmp.as,...(bgpTmp.rid?{routerId:bgpTmp.rid}:{}),neighbors:nbrs.filter(([,p])=>p.ip&&p.as).map(([,p])=>({ip:p.ip!,remoteAs:p.as!})),networks:bgpTmp.nets.map(x=>{const c=parseCidr(x)!;return {prefix:c.ip,mask:c.mask};})} as never;}
+ else if(bgpTmp.on===false||bgpTmp.as===undefined&&Object.keys(bgpTmp.peers).length===0)delete n.bgp;
+ bgpTmp.on=undefined;bgpTmp.rid=undefined;bgpTmp.as=undefined;bgpTmp.peers={};bgpTmp.nets=[];
  for(const [nm,r] of Object.entries(routesTmp)){const c=parseCidr(r.dst??'');if(c&&!r.nh&&r.ifn&&/^tunnel\.\d+$/.test(r.ifn)){routes.push({prefix:netOf(c.ip,c.mask),mask:c.mask,nextHop:'0.0.0.0',iface:r.ifn} as never);continue;}if(!c||!isIp(r.nh??'')){errs.push(` network -> virtual-router -> default -> routing-table -> ip -> static-route -> ${nm} is incomplete (destination and nexthop ip-address required)`);continue;}routes.push({prefix:netOf(c.ip,c.mask),mask:c.mask,nextHop:r.nh!});}
  for(const k of Object.keys(routesTmp))delete routesTmp[k];
  const policies:FwPolicy[]=[];
