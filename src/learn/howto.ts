@@ -136,3 +136,12 @@ export const stepsFor=(h:HowTo,mode:GuideMode)=>h.steps.filter(s=>mode==='expert
 /** Serialisable progress (sessionStorage). */
 export const saveProgress=(p:GuideProgress)=>JSON.stringify({done:[...p.done],pre:[...p.pre],assisted:[...p.assisted],hint:p.hint,fails:p.fails});
 export function loadProgress(s:string|null):GuideProgress|undefined{if(!s)return;try{const j=JSON.parse(s);return {done:new Set(j.done),pre:new Set(j.pre),assisted:new Set(j.assisted),hint:j.hint??{},fails:j.fails??{}};}catch{return;}}
+
+/** Any guide as planner BuildSteps, so the current Build-guide panel can run it until the v38 panel shell lands
+    (targets → device; real-gear steps become manual "Mark done" steps with their how-to lines). */
+export function toBuildSteps(h:Pick<HowTo,'steps'>,b:Board,mode:GuideMode='simple'):BuildStep[]{
+ return h.steps.filter(s=>mode==='expert'||!s.expertOnly).map(s=>{const t=targetOf(s,b);const dev=t&&'deviceId' in t?t.deviceId:s.do.cli?.device;
+  return {phase:s.phase as BuildStep['phase'],...(dev?{device:dev}:{}),title:s.realGear?`${s.title} (on real gear)`:s.title,why:s.why,
+   ...(s.do.cli?{cli:s.do.cli.lines,...(s.do.cli.shell?{shell:s.do.cli.shell}:{})}:{}),...(s.do.ui||s.do.physical?{ui:[...(s.do.ui??[]),...(s.do.physical??[])]}:{}),
+   ...(s.check&&!s.realGear?{check:s.check}:{}),...(s.apply?{apply:s.apply}:{}),...(s.expect?{verify:s.expect}:{}),...(s.extra?{extra:true}:{}),...(s.plugIn?{plugIn:true}:{})};});
+}

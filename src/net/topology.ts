@@ -105,7 +105,7 @@ function ifNameRaw(d:Device,port:string):string{
  const i=Number(port.slice(2))||1;
  if(d.kind==='switch')return port.startsWith('Fo')?`TenGigabitEthernet1/1/${i}`:`GigabitEthernet1/0/${i}`;
  if(d.kind==='router')return port.startsWith('Fo')?`TenGigabitEthernet0/0/${i+3}`:`GigabitEthernet0/0/${i-1}`;
- return n||port;
+ return n||portDisplayName(d,port,'cli'); /* never an internal slot id in a message */
 }
 export const shortIf=(n:string)=>n.replace(/^GigabitEthernet/,'Gi').replace(/^TenGigabitEthernet/,'Te').replace(/^FastEthernet/,'Fa').replace(/^Ethernet/,'Eth').replace(/^Loopback/,'Lo').replace(/^Port-channel/,'Po');
 
@@ -341,7 +341,7 @@ function* buildLinksSteps(b:Board):Generator<string,Link[],void>{
  const cabById=new Map(b.cables.map(x=>[x.id,x] as [string,typeof x]));for(const l of links){if(l.cables.length!==1)continue;const cb=cabById.get(l.cables[0]);if(!cb||cb.media!=='copper')continue;const ea=at(b,cb.a.device),eb=at(b,cb.b.device);if(typeof (cb as {lengthM?:number}).lengthM!=='number'&&ea?.site&&eb?.site&&ea.site!==eb.site)continue; /* world map distance between sites is not a cable length (provider circuit) */
   const lenM=copperLength(LB??b,cb),cap=copperCap(cb.type,lenM),cl=physCopper(lenM);
   if(cap.mbps===0&&l.up){l.up=false;l.reason=cap.reason!;}else if(cap.mbps<l.speed){l.speed=cap.mbps;if(cap.reason)l.reason=`${l.reason} ${cap.reason}.`;}
-  if(cl.state==='errors'&&l.up){l.eff=(l.eff??1)*cl.eff!;l.reason=`${l.reason} ${cl.reason}.`;physOut.push({kind:'copper',severity:'warning',device:l.a.dev.id,port:l.a.port,peer:l.b.dev.id,cable:cb.id,eff:cl.eff,crcPerMin:300,title:`${lenM} m copper run ${l.a.dev.name}–${l.b.dev.name} beyond 100 m`,detail:`${cl.reason}. The link is up but marginal.`,log:`%ETH-4-CRC: ${l.a.port}: input CRC errors rising (channel ${lenM} m)`});}}
+  if(cl.state==='errors'&&l.up){l.eff=(l.eff??1)*cl.eff!;l.reason=`${l.reason} ${cl.reason}.`;physOut.push({kind:'copper',severity:'warning',device:l.a.dev.id,port:l.a.port,peer:l.b.dev.id,cable:cb.id,eff:cl.eff,crcPerMin:300,title:`${lenM} m copper run ${l.a.dev.name}–${l.b.dev.name} beyond 100 m`,detail:`${cl.reason}. The link is up but marginal.`,log:`%ETH-4-CRC: ${ifName(l.a.dev,l.a.port)}: input CRC errors rising (channel ${lenM} m)`});}}
  yield 'links: physical layer';
  // physical layer: FEC, speed/duplex negotiation, optical margin and damage, flaps
  for(const l of links){if(!l.up||l.stack||l.wifi||l.cables.length<1)continue;const cb=cabById.get(l.cables[0]);if(!cb)continue;

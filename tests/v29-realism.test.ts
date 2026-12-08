@@ -46,7 +46,7 @@ test('cables: connectors, jackets, SKU lengths, too-short DAC, duplex A-to-A, MP
  const aa={...f,cables:[{...f.cables[0],cordPolarity:'A-A' as const}]};assert.match(linkDetail(aa,aa.cables[0]).reason,/A-to-A/);
  const w=dev('w','switch','wedge100s-32x'),v=dev('v','switch','wedge100s-32x');let m={...blank(),devices:[{...w,optics:{Fo1:'SR4'}},{...v,optics:{Fo1:'SR4'}}]} as Board;m=plugCable(m,{device:'w',port:'Fo1'},{device:'v',port:'Fo1'},'mpo12-om4').board!;
  const mm={...m,cables:[{...m.cables[0],mpoGender:'MM' as const}]};assert.match(linkDetail(mm,mm.cables[0]).reason,/pinned/);
- assert.match(cableEndLabels(f,f.cables[0])[0],/^X:Fo1 \/ Y:Fo1$/);
+ assert.match(cableEndLabels(f,f.cables[0])[0],/^X:Twe1\/0\/47 \/ Y:Twe1\/0\/47$/);
 });
 
 test('optics DOM per lane; swap poses and hot-swap rules; power health (fans, PSU capacity, line-card power denial)', ()=>{

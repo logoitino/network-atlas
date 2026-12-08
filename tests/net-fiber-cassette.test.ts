@@ -85,4 +85,4 @@ test('QA #3: parseBoard keeps the fibre design grade and cassette type/kind (val
 test('dirty connector inside a cassette run adds 0.75 dB to the path loss and is named in the notes',()=>{
  const L=path();const base=fiberReports.get(link(L)!.id)!.lossDb;
  const p1=L.b.devices.find(d=>d.id==='p1')!;(p1 as {hw?:object}).hw={dirty:{Fo1:true}};const l=link(L)!;const r=fiberReports.get(l.id)!;
- assert.ok(Math.abs(r.lossDb-base-0.75)<0.02,`${base} → ${r.lossDb}`);assert.ok(r.notes.some(n=>/Dirty connector on .*Fo1.*IEC 61300-3-35/.test(n)));assert.ok(!l.up||(l.eff??1)<1,'margin gone: CRC or down');});
+ assert.ok(Math.abs(r.lossDb-base-0.75)<0.02,`${base} → ${r.lossDb}`);assert.ok(r.notes.some(n=>/Dirty connector on .*(C1-1|LC 01|Fo1).*IEC 61300-3-35/.test(n)));assert.ok(!l.up||(l.eff??1)<1,'margin gone: CRC or down');});

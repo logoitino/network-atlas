@@ -1,0 +1,18 @@
+.howto-lib{display:flex;flex-direction:column;gap:10px;padding:12px 14px;max-height:100%;overflow:auto;background:#fff;color:#14232b}
+.howto-lib header{position:relative;padding-right:28px}
+.howto-lib h3{margin:0 0 2px;font-size:17px}
+.howto-close{position:absolute;right:0;top:0;border:0;background:none;font-size:20px;cursor:pointer;color:#4a5a63}
+.howto-filters{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.howto-filters input[type=search]{flex:1 1 160px;min-height:30px;padding:3px 9px;border:1px solid #c8d3d8;border-radius:7px}
+.howto-filters select{min-height:30px;border:1px solid #c8d3d8;border-radius:7px;background:#fff;padding:2px 6px}
+.howto-mode{display:inline-flex;gap:4px;align-items:center;font-size:12px}
+.howto-cards{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:10px}
+.howto-card{display:flex;flex-direction:column;gap:6px;padding:10px 12px;border:1px solid #dbe3e7;border-radius:10px;background:#fbfcfd}
+.howto-card.is-dc{border-color:#9fc4d8;background:#f3f9fc}
+.howto-card p{margin:0;font-size:13px;line-height:1.4}
+.howto-card button{align-self:flex-start}
+.howto-top{display:flex;justify-content:space-between;gap:8px;align-items:baseline}
+.howto-level{font-size:11px;padding:1px 7px;border-radius:999px;background:#e8eef1;white-space:nowrap}
+.howto-level.lvl-beginner{background:#e3f4e8;color:#1d6b35}.howto-level.lvl-intermediate{background:#fff2d9;color:#7a5200}.howto-level.lvl-expert{background:#fde5e5;color:#8a1f1f}
+.howto-teaches{margin:0;padding-left:16px;font-size:12px;color:#33454f}
+.howto-empty{padding:12px;color:#4a5a63}

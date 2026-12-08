@@ -1,3 +1,4 @@
+import {portDisplayName} from '../portNames';
 import type {Board} from '../board';
 
 export const UI_KEY='network-atlas-ui-v1';
@@ -12,7 +13,7 @@ export function WelcomeBack({board,mem,exercise,next,onResume,onExercise,onNext,
  return <section className="welcome-back" role="dialog" aria-label="Welcome back" tabIndex={-1} ref={el=>el?.focus()} onKeyDown={e=>{if(e.key==='Escape'){e.stopPropagation();onDismiss();}}}>
   <header><strong>Welcome back</strong><span className="fine">last here {ago(mem.at)}</span><button onClick={onDismiss} aria-label="Dismiss welcome back">×</button></header>
   <div className="wb-actions">
-   {dev&&<button className="primary" onClick={onResume}><b>Continue on {dev.name}</b><small>{mem.tab==='cli'?'CLI':mem.tab==='config'?'Config tab':mem.tab==='desktop'?'Desktop':'Physical view'}{mem.port?` · ${mem.port}`:''}{mem.lastAction&&!/^(Undid|Redid|Went back)/.test(mem.lastAction)?` · last: ${mem.lastAction.length>60?mem.lastAction.slice(0,60).replace(/\s+\S*$/,'')+'…':mem.lastAction}`:''}</small></button>}
+   {dev&&<button className="primary" onClick={onResume}><b>Continue on {dev.name}</b><small>{mem.tab==='cli'?'CLI':mem.tab==='config'?'Config tab':mem.tab==='desktop'?'Desktop':'Physical view'}{mem.port?` · ${portDisplayName(dev,mem.port)}`:''}{mem.lastAction&&!/^(Undid|Redid|Went back)/.test(mem.lastAction)?` · last: ${mem.lastAction.length>60?mem.lastAction.slice(0,60).replace(/\s+\S*$/,'')+'…':mem.lastAction}`:''}</small></button>}
    {exercise&&<button onClick={onExercise}><b>Resume “{exercise.title}”</b><small>{exercise.done} of {exercise.total} steps done</small></button>}
    {next&&<button onClick={onNext}><b>Suggested next: {next.title}</b><small>{next.why}</small></button>}
   </div>

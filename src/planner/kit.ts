@@ -7,7 +7,7 @@ import {acceptsCable,plugCable} from '../liveGuide.ts';
 import {physicalPortForSlot} from '../physicalPorts.ts';
 import {deviceModelLabel,type ApplianceModel,type Reference} from '../references.ts';
 import {powerProfile} from '../power.ts';
-import {servicePorts,syncPowerFeeds} from '../service.ts';
+import {plugService,servicePorts,syncPowerFeeds} from '../service.ts';
 import {CABLE_TYPES} from '../cabling.ts';
 import {seatCabledOptics} from '../opticsSeat.ts';
 import type {NetConfig} from '../net/types.ts';
@@ -138,6 +138,18 @@ export class Kit{
   }
   if(cords.length)this.b={...this.b,serviceCables:[...(this.b.serviceCables??[]),...cords]};
   this.needPowerSync=true;
+ }
+ /** Patch a device's console port to the next free serial port on a console server (the site's out-of-band path).
+     Returns false when either end has no free port left. */
+ consoleTo(device:string,server:string):boolean{
+  const d=this.d(device),srv=this.d(server);
+  const con=servicePorts(d).find(p=>p.kind==='console'&&p.conn==='RJ45-console');
+  const used=new Set((this.b.serviceCables??[]).filter(c=>c.a.device===server||c.b.device===server).map(c=>c.a.device===server?c.a.port:c.b.port));
+  const ser=servicePorts(srv).find(p=>p.kind==='serial'&&!used.has(p.port));
+  if(!con||!ser)return false;
+  const r=plugService(this.b,{device:server,port:ser.port},{device,port:con.port},'console-rollover');
+  if(!r.board)return false;
+  this.b=r.board;return true;
  }
  /** Recompute which PSUs are fed, once, after every rack has its cords (syncing per cord is O(board) each time). */
  finishPower(){if(!this.needPowerSync)return;this.needPowerSync=false;this.b=syncPowerFeeds(this.b);}

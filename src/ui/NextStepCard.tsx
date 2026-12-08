@@ -1,3 +1,4 @@
+import {portDisplayName} from '../portNames';
 import {useState} from 'react';
 import type {Board} from '../board';
 import type {Advice} from '../net/advisor';
@@ -15,7 +16,7 @@ export function NextStepCard({board,advice,onApply,onCli,onVerify,onFocus,level,
  const name=(id:string)=>board.devices.find(d=>d.id===id)?.name??id;
  return <section className="next-step" aria-label="Suggested next step">
   {show.map((a,i)=><div key={a.id} className={`ns-item ${KIND[a.kind].cls}${i?' ns-more':''}`}>
-   <div className="ns-head"><span className="ns-kind">{KIND[a.kind].label}</span><button className="ns-title" onClick={()=>onFocus(a)} title={`Show ${name(a.target.device)}${a.target.port?` ${a.target.port}`:''}`}>{a.title}</button><button className="ns-x" aria-label="Not now" title="Not now" onClick={()=>onDismiss(a.id)}>×</button></div>
+   <div className="ns-head"><span className="ns-kind">{KIND[a.kind].label}</span><button className="ns-title" onClick={()=>onFocus(a)} title={`Show ${name(a.target.device)}${a.target.port?` ${(()=>{const d=board.devices.find(x=>x.id===a.target.device);return d?portDisplayName(d,a.target.port):a.target.port;})()}`:''}`}>{a.title}</button><button className="ns-x" aria-label="Not now" title="Not now" onClick={()=>onDismiss(a.id)}>×</button></div>
    {level!=='expert'&&<p className="ns-why">{a.why}</p>}
    <div className="ns-act">
     {a.cli&&a.cli.length>0&&<button className={level==='beginner'?'':'primary'} onClick={()=>onCli(a)} title={a.cli.map(c=>c.lines.join('\n')).join('\n')}>Do it in the CLI</button>}

@@ -101,7 +101,7 @@ test('incomplete typed LC runs can be installed but have no carrier; remote opti
  const x=make('switch',0),m=make('patch',1),n=make('patch',2),y=make('router',3),board=boardWith(x,m,n,y);
  assert.deepEqual(cableTypesForPair(board,end(m,'Fo2'),end(n,'Fo1')),['om4-lc-lc','os2-lc-lc','om3-lc-lc','om5-lc-lc','os2-armored-osp']);
  const first=wire('first',x,'Fo1',m,'Fo1','om4-lc-lc');board.cables=[first];
- assert.match(linkDetail(board,first).reason,/Passive LC run is open.*Fo2/);
+ assert.match(linkDetail(board,first).reason,/Passive LC run is open.*LC 02/);
  assert.deepEqual(cableTypesForPair(board,end(m,'Fo2'),end(n,'Fo1')),['om4-lc-lc','om3-lc-lc','om5-lc-lc']);
  const mid=wire('mid',m,'Fo2',n,'Fo1','om4-lc-lc');board.cables.push(mid);
  assert.deepEqual(cableTypesForPair(board,end(n,'Fo2'),end(y,'Fo1')),['om4-lc-lc','om3-lc-lc','om5-lc-lc']);

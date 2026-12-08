@@ -128,10 +128,12 @@ export function inletFeeds(b:Board,d:Device):Map<string,{pdu:Device;outlet:strin
 /** True when this device's power is decided by cords (its rack holds a PDU, or a cord reaches it). */
 export const cordManaged=(b:Board,d:Device)=>!isPdu(d)&&d.kind!=='patch'&&servicePorts(d).some(p=>p.kind==='inlet')&&(rackHasPdu(b,d)||inletFeeds(b,d).size>0);
 /** Per-PSU feed state for a cord-managed device (undefined when cords don't apply). */
-export function psuFeeds(b:Board,d:Device):{psu:number;port:string;fed:boolean;pdu?:string;outlet?:string;feed?:'A'|'B'}[]|undefined{
+export function psuFeeds(b:Board,d:Device):{psu:number;port:string;fed:boolean;pdu?:string;outlet?:string;/** v38: the outlet as printed ("Outlet 1"), for people; `outlet` stays the slot id */outletName?:string;feed?:'A'|'B'}[]|undefined{
  if(!cordManaged(b,d))return;const f=inletFeeds(b,d);
- return servicePorts(d).filter(p=>p.kind==='inlet').map(p=>{const x=f.get(p.port);return {psu:p.psu??1,port:p.port,fed:Boolean(x&&x.pdu.power),...(x?{pdu:x.pdu.name,outlet:x.outlet,feed:pduFeed(x.pdu)}:{})};});
+ return servicePorts(d).filter(p=>p.kind==='inlet').map(p=>{const x=f.get(p.port);return {psu:p.psu??1,port:p.port,fed:Boolean(x&&x.pdu.power),...(x?{pdu:x.pdu.name,outlet:x.outlet,outletName:outletLabel(x.pdu,x.outlet),feed:pduFeed(x.pdu)}:{})};});
 }
+/** A PDU outlet as printed on the strip ("Outlet 1", "C13 outlet 4"), never the slot id. */
+function outletLabel(pdu:Device,outlet:string):string{try{const l=servicePort(pdu,outlet)?.label;const h=l?.split(' · ')[0]?.replace(/\s*\([^)]*\)/g,'').trim();if(h&&!/^Out\d+$/.test(h))return h;}catch{/* no service plane */}const m=/^Out(\d+)$/.exec(outlet);return m?`Outlet ${m[1]}`:outlet;}
 /** Write hw.psus[].unfed from the cords (devices that are not cord-managed are cleared). Pure; returns a new board. */
 export function syncPowerFeeds(b:Board):Board{
  let changed=false;

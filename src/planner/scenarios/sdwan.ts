@@ -32,6 +32,11 @@ export function planSdwanBranch(req:PlanRequest):Draft{
  const ispA=k.add('router','ISP-A',900,60,{modelKey:'mx204',net:{loopbacks:{'0':{ip:'8.8.8.8',mask:'255.255.255.255',description:'Internet test host'}},ifaces:{}}});
  const ispB=k.add('router','ISP-B',1500,60,{modelKey:'mx204',net:{loopbacks:{'0':{ip:'9.9.9.9',mask:'255.255.255.255',description:'Second carrier test host'}},ifaces:{}}});
  k.net(ispA).ipRouting=true;k.net(ispB).ipRouting=true;
+ // the two carriers peer with each other: a branch on ISP-B has to be able to reach a hub circuit on ISP-A
+ {const px=routed(k,ispA,ispB,['os2-lc-lc'],{conA:['SFP+'],conZ:['SFP+'],base:'10.253',n:0});
+  addRoute(k,ispA,'198.51.100.0','255.255.255.0',px.zIp,{ad:20});addRoute(k,ispA,'203.0.113.0','255.255.255.0',px.zIp,{ad:20});
+  addRoute(k,ispB,'198.51.100.0','255.255.255.0',px.aIp,{ad:20});addRoute(k,ispB,'203.0.113.0','255.255.255.0',px.aIp,{ad:20});
+  k.run('ISP-A','ISP-B',px.type,'Carrier peering: the two providers exchange traffic, which is how a branch on one reaches a hub circuit on the other.');}
 
  // ---- HQ
  const rackHq=k.rack('HQ-MDF',{units:42});
@@ -44,7 +49,8 @@ export function planSdwanBranch(req:PlanRequest):Draft{
  addRoute(k,hqFw,'0.0.0.0','0.0.0.0',wanA.ispIp);
  addRoute(k,hqFw,'0.0.0.0','0.0.0.0',wanB.ispIp,{ad:10}); // second carrier: the backup default
  // HQ inside: firewall → core, core holds the user and server subnets
- const inside=routed(k,hqFw,core,['om4-lc-lc','os2-lc-lc'],{conA:['SFP+','SFP28'],conZ:['SFP28','SFP+']});
+ // both SFP+ cages carry a carrier circuit, so the inside link takes an SFP cage (1G fibre) or copper
+ const inside=routed(k,hqFw,core,['om4-lc-lc','cat6-ethernet'],{conA:['SFP','SFP+','RJ45'],conZ:['SFP28','SFP+','RJ45']});
  Object.assign(k.iface(hqFw,inside.pa),{nat:'inside'});
  const coreNet=k.net(core);coreNet.ipRouting=true;
  coreNet.vlans={'10':'HQ-USERS','20':'HQ-SERVERS'};

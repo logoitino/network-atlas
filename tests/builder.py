@@ -547,7 +547,7 @@ def deep_ports(page):
  # command palette jumps to any port
  page.keyboard.press('Control+k');pal=page.get_by_role('dialog',name='Command palette');expect(pal).to_be_visible()
  pal.get_by_label('Search commands').fill('server lom 1');page.keyboard.press('Enter')
- expect(page.get_by_role('dialog',name='Port settings')).to_contain_text('eno2')
+ expect(page.get_by_role('dialog',name='Port settings')).to_contain_text('eno1')  # v38: LOM port 1 = eno1 (faceplate = CLI)
  page.screenshot(path=str(ART/'atlas-v18-palette-result.png'))
  page.keyboard.press('Control+k');pal.get_by_label('Search commands').fill('tidy');expect(pal.get_by_role('option').first).to_contain_text('Tidy layout');page.keyboard.press('Escape');expect(pal).to_have_count(0)
  page.keyboard.press('?');expect(page.get_by_role('dialog',name='Keyboard shortcuts')).to_be_visible();page.keyboard.press('?')

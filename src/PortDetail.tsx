@@ -14,7 +14,7 @@ export const stateClass=(s:PortStat['state'])=>s==='up'?'st-up':s==='down'?'st-d
 export function PortTip({board,device,port,x,y,below}:{board:Board;device:Device;port:string;x:number;y:number;below?:boolean}){
  const s=portStat(board,device,port,portTraffic(device.id,port));
  return <div className={`port-tip${below?' below':''}`} style={{left:x,top:y}} role="tooltip">
-  <div className="pt-head"><span className={`pt-dot ${stateClass(s.state)}`}/><strong>{s.name}</strong><span className="pt-slot">{port}</span></div>
+  <div className="pt-head"><span className={`pt-dot ${stateClass(s.state)}`}/><strong>{s.name}</strong></div>
   <div className="pt-grid">
    <span>State</span><b>{STATE_TXT[s.state]}</b>
    <span>Speed</span><b>{s.speedLabel}{s.state==='up'?` · ${s.duplex}`:''}</b>

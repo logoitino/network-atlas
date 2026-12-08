@@ -1,4 +1,5 @@
 import {memo} from 'react';
+import {portDisplayName} from './portNames';
 import {hasFacilityPanel} from './dc/devicePower';
 import {at,blank,make,carrier,cableLabel,cableTypesForPair,CABLE_TYPES,endpointConnectorText,medium,ports,type Board,type CableType,type Device,type Endpoint,type Kind,type PortProfile} from './board';
 import {portMedium} from './board';
@@ -83,13 +84,13 @@ export function DeviceCard({board,device,onPatch,onPort,onClose,onChassis,onCLI,
   {(()=>{const all=ports(d),chip=(p:string)=>{
    const c=cableAt(board,{device:d.id,port:p}),far=c&&opposite(c,{device:d.id,port:p}),peer=far&&at(board,far.device);
    const state=!c?'free':carrier(board,c)?'up':'down';
-   return <button key={p} className={`map-port-chip chip-${state}`} onClick={()=>onPort(p)} title={realPortName(d,p)}>
-    <span className="chip-slot">{p}</span><span className="chip-name">{realPortName(d,p)}</span><small>{!c?'Free':`${state==='up'?'Up':'Down'} → ${peer?.name??'?'}`}</small>
+   return <button key={p} className={`map-port-chip chip-${state}`} onClick={()=>onPort(p)} title={portDisplayName(d,p,'long')}>
+    <span className="chip-name">{portDisplayName(d,p,'short')}</span><small>{!c?'Free':`${state==='up'?'Up':'Down'} → ${peer?.name??'?'}`}</small>
    </button>;};
    const used=all.filter(p=>cableAt(board,{device:d.id,port:p})),free=all.filter(p=>!used.includes(p));
    if(all.length<=12)return <div className="map-card-ports">{all.map(chip)}</div>;
    return <><div className="map-card-ports">{used.map(chip)}{free.slice(0,Math.max(0,6-used.length)).map(chip)}</div>
-    <details className="all-ports"><summary>All {all.length} ports · {used.length} cabled</summary><div className="port-mini-grid">{all.map(p=>{const c=cableAt(board,{device:d.id,port:p});return <button key={p} className={`mini-port ${!c?'free':carrier(board,c)?'up':'down'}`} onClick={()=>onPort(p)} title={`${realPortName(d,p)} (${p})`}>{realPortName(d,p).replace(/^TenGigabitEthernet/,'Te').replace(/^TwentyFiveGigE/,'Twe').replace(/^HundredGigE/,'Hu').replace(/^GigabitEthernet/,'Gi').replace(/^Ethernet/,'Eth')}</button>;})}</div></details></>;
+    <details className="all-ports"><summary>All {all.length} ports · {used.length} cabled</summary><div className="port-mini-grid">{all.map(p=>{const c=cableAt(board,{device:d.id,port:p});return <button key={p} className={`mini-port ${!c?'free':carrier(board,c)?'up':'down'}`} onClick={()=>onPort(p)} title={portDisplayName(d,p,'long')}>{portDisplayName(d,p,'short')}</button>;})}</div></details></>;
   })()}
   <div className="map-card-row">
    {d.kind!=='patch'&&<button onClick={()=>onPatch({power:!d.power},`${d.name}: power ${d.power?'off':'on'}.`)}>{d.power?'Power off':'Power on'}</button>}
@@ -111,7 +112,7 @@ export function PortCard({board,device,port,onPatch,onBoard,onBack,onClose,note,
  function apply(profile:PortProfile){onPatch({portProfiles:{...d.portProfiles,[p]:profile}},`${d.name} ${realPortName(d,p)}: ${profile.mode==='access'?`access VLAN ${profile.vlan}`:`trunk allows ${profile.allowed.join(', ')}`}.`);}
  return <>
   <header className="map-card-head">
-   <div><button className="map-card-back" onClick={onBack} aria-label={`Back to ${d.name}`}>‹ {d.name}</button><strong>{realPortName(d,p)} <span className="chip-slot">{p}</span></strong></div>
+   <div><button className="map-card-back" onClick={onBack} aria-label={`Back to ${d.name}`}>‹ {d.name}</button><strong>{portDisplayName(d,p,'long')}</strong></div>
    <button className="map-card-close" aria-label="Close" onClick={onClose}>×</button>
   </header>
   <p className="map-card-sub mono">{endpointConnectorText(d,p)}</p>

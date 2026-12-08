@@ -20,7 +20,7 @@ const card=(c:TeachingCard)=>c;
 function psuCard(b:Board,d:Device):TeachingCard|null{
  let f:ReturnType<typeof psuFeeds>;try{f=psuFeeds(b,d);}catch{f=undefined;}if(!f||!f.length)return null;
  const fed=f.filter(x=>x.fed),feeds=new Set(fed.map(x=>x.feed)),missing=f.filter(x=>!x.fed),name=d.name;
- const what=f.map(x=>`PSU ${x.psu}: ${x.fed?`${x.pdu} ${x.outlet} (feed ${x.feed})`:'no power — no cord to a powered PDU outlet'}`).join(' · ')+'.';
+ const what=f.map(x=>`PSU ${x.psu}: ${x.fed?`${x.pdu} ${x.outletName??x.outlet} (feed ${x.feed})`:'no power — no cord to a powered PDU outlet'}`).join(' · ')+'.';
  const want=(x:{psu:number})=>x.psu%2===1?'A':'B';
  if(!fed.length)return card({title:`${name} has no power yet`,what,why:'In a rack with a PDU, a device is powered only through its cords: PSU 1 → PDU A, PSU 2 → PDU B.',layer:1,concept:'Power before cables: nothing links up until the PSUs have power.',tryNext:`Cord PSU ${missing[0].psu} to PDU ${want(missing[0])}`,tryWhy:'Select the device → Physical → Anatomy → PSU → choose a PDU outlet → Plug (or View → Rear view of racks and drag the cord).',topics:['hardware']});
  if(missing.length)return card({title:`${name} is on one feed only`,what,why:'It runs, but losing that PDU or feed takes it down — there is no redundancy yet.',layer:1,concept:'Redundant (1+1) power needs both PSUs fed from different feeds.',tryNext:`Cord PSU ${missing[0].psu} to PDU ${[...feeds][0]==='A'?'B':'A'}`,topics:['hardware']});

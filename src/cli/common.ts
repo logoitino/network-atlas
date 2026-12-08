@@ -1,7 +1,7 @@
 /* Shared helpers for the device CLIs and host shells: vendor flavour, interface naming/resolution,
    IPv4 math and NetConfig cloning. Nothing here mutates a Board. */
 import {at,carrier,ports,type Board,type Device} from '../board.ts';
-import {faceLabel,genericPortName,portDisplayName} from '../portNames.ts';
+import {faceLabel,genericPortName,portDisplayName,registerCliNamer} from '../portNames.ts';
 import {realPortName as physicalPortName} from '../physicalPorts.ts';
 import {realPortName as cliPortAlias,deviceModelLabel} from '../references.ts';
 import {jackFor,mgmtCliName} from '../panels.ts';
@@ -231,3 +231,6 @@ const h32=(x:string)=>{let h=2166136261;for(const ch of x){h^=ch.charCodeAt(0);h
 export const secret9=(pw:string)=>`$9$${h32(pw).toString(36)}$${h32(pw+'s').toString(36)}${h32('x'+pw).toString(36)}`;
 /** does a typed password match a stored secret? (plain text, or a type 5/8/9 hash entered as `secret 9 $9$…`) */
 export function secretOk(stored:{secret?:string;secretType?:string|number}|undefined,pw:string):boolean{if(!stored||stored.secret===undefined)return false;return stored.secretType&&String(stored.secretType)!=='0'?secret9(pw)===stored.secret:stored.secret===pw;}
+
+// v38: src/portNames.ts reads CLI interface names through this registration (keeps portNames free of import cycles)
+registerCliNamer({cliName,flavorOf});

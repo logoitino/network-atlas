@@ -30,6 +30,10 @@ export function planColoMmr(req:PlanRequest):Draft{
  const c1=k.add('router','CARRIER-1',900,60,{modelKey:'mx204',net:{loopbacks:{'0':{ip:'8.8.8.8',mask:'255.255.255.255',description:'Internet test host (carrier 1)'}},ifaces:{}}});
  const c2=k.add('router','CARRIER-2',1600,60,{modelKey:'mx204',net:{loopbacks:{'0':{ip:'9.9.9.9',mask:'255.255.255.255',description:'Internet test host (carrier 2)'}},ifaces:{}}});
  for(const c of [c1,c2])k.net(c).ipRouting=true;
+ {const px=routed(k,c1,c2,['os2-lc-lc'],{conA:['SFP+'],conZ:['SFP+'],base:'10.253',n:0});
+  addRoute(k,c1,'9.9.9.9','255.255.255.255',px.zIp);addRoute(k,c2,'8.8.8.8','255.255.255.255',px.aIp);
+  addRoute(k,c2,SRV.network,SRV.mask,px.aIp,{ad:200}); // last resort: carrier 2 can still reach the cage through carrier 1
+  k.run('CARRIER-1','CARRIER-2','os2-lc-lc','The carriers peer with each other, as they do in the real meet-me room: a prefix announced to one is reachable from the other.');}
 
  // ---- your edge: one router per carrier, each reached through the cross-connect (carrier → MMR panel → cage panel → router)
  const edges=[1,2].map(n=>k.add('router',`EDGE-RTR-${n}`,1050+n*300,340,{...mk(RTR),rack:cage}));
@@ -45,7 +49,8 @@ export function planColoMmr(req:PlanRequest):Draft{
   wanIps.push(p2p.gw);
   const n=k.net(e);n.ipRouting=true;
   n.loopbacks={'0':{ip:`10.255.9.${i+1}`,mask:'255.255.255.255'}};
-  n.bgp={asn:OUR_AS,routerId:`10.255.9.${i+1}`,neighbors:[{ip:p2p.gw,remoteAs:asOf[i]}],networks:[{prefix:PI.network,mask:PI.mask}]};
+  // announce the half of the block the servers use — BGP only advertises a prefix the router actually has a route for
+  n.bgp={asn:OUR_AS,routerId:`10.255.9.${i+1}`,neighbors:[{ip:p2p.gw,remoteAs:asOf[i]}],networks:[{prefix:SRV.network,mask:SRV.mask}]};
   const cn=k.net(carrierOf[i]);cn.bgp={asn:asOf[i],routerId:`10.255.8.${i+1}`,neighbors:[{ip:p2p.gw2,remoteAs:OUR_AS}],networks:[{prefix:'0.0.0.0',mask:'0.0.0.0'}]};
   // carrier 1 is primary: the second edge keeps its default at a higher distance
   addRoute(k,e,'0.0.0.0','0.0.0.0',p2p.gw,{ad:i===0?1:10});

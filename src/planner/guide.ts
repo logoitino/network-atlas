@@ -382,8 +382,10 @@ export function simpleBuild(b:Board):boolean{
 export function phaseLabel(phase:BuildPhase,b?:Board):string{
  const L:Record<BuildPhase,string>={survey:'Site survey',receiving:'Receiving & inventory',rack:'Rack & mount',power:'Power',cable:'Cabling',label:'Labeling',inspect:'Fiber inspection',certify:'Cable certification',console:'Console in',firmware:'Firmware',base:'Base settings',l2:'Layer 2',l3:'Layer 3',services:'Services',endpoints:'Endpoints',verify:'Verify',save:'Save',burnin:'Burn-in',failover:'Failover tests',acceptance:'Acceptance',handover:'Handover'};
  if(phase==='console'&&b&&!b.devices.some(d=>isNet(d)&&!providerOwned(d)&&configurableByCli(d)))return 'Connect to manage it';
- return L[phase];
+ // v38: how-to / DC guides reuse this panel with their own phases (learn/howto.ts toBuildSteps)
+ return L[phase]??EXTRA_PHASES[phase as string]??String(phase);
 }
+const EXTRA_PHASES:Record<string,string>={size:'Requirements & site',spaces:'Building spaces',structure:'Structure',cooling:'Cooling',fire:'Fire & life safety',security:'Physical security',network:'Network & cabling',install:'Install sequence',bringup:'Bring-up',cx:'Commissioning L1–L5',handover:'Documentation & handover','real-gear':'On real gear (not simulated)'};
 /** Steps the board already satisfies (every hands-on step with a board check: rack, power, cabling, Wi-Fi, DHCP leases, verify pings):
     seed the guide with these at level start and re-run on every board change so steps tick when the learner does them anywhere
     (Desktop → Renew, the Wi-Fi app, the CLI). */

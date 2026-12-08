@@ -5,8 +5,8 @@
    Applied to the traffic engine's flows: markings follow each hop, policers drop the excess everywhere, and on a
    congested egress the scheduler serves the LLQ (priority) first, then CBWFQ guarantees, then shares the rest — so voice
    keeps low latency and no loss while bulk traffic queues and drops. Counters per interface / direction / class. */
-import type {Board,Device} from '../board.ts';
 import {portDisplayName} from '../portNames.ts';
+import type {Board,Device} from '../board.ts';
 import type {QosAction,QosClassMap} from './types.ts';
 import {evalAcl} from './features.ts';
 import type {Flow,FlowResult,TrafficResult} from './traffic.ts';
@@ -66,7 +66,7 @@ export function applyQos(b:Board,flows:Flow[],tr:TrafficResult):{effects:Map<str
   const weight=(c:{a:QosAction})=>c.a.bandwidthRemainingPct??(bw(c)??(cap*0.25));const W=rest.reduce((t,[,c])=>t+weight(c),0)||1;
   for(const [n,c] of rest){const extra=Math.min(c.d-(alloc.get(n)??0),left*weight(c)/W);alloc.set(n,(alloc.get(n)??0)+extra);}
   for(const [n,c] of cls){const g=alloc.get(n)??0,pri=c.a.priorityKbps!==undefined||c.a.priorityPct!==undefined;
-   for(const x of c.fl){const e=effects.get(x.flow)!;const share=c.d>0?e.thr/c.d*g:0;const drop=e.thr-share;if(drop>1e-6){e.loss=Math.min(1,e.loss+drop/Math.max(e.thr,1e-9)*(1-e.loss));e.thr=share;e.limitedBy='QoS queueing';e.detail=`${n} on ${dev.get(devId)?.name} ${port} gets ${fmt(g)} of ${fmt(cap)} under congestion`;}
+   for(const x of c.fl){const e=effects.get(x.flow)!;const share=c.d>0?e.thr/c.d*g:0;const drop=e.thr-share;if(drop>1e-6){e.loss=Math.min(1,e.loss+drop/Math.max(e.thr,1e-9)*(1-e.loss));e.thr=share;e.limitedBy='QoS queueing';e.detail=`${n} on ${dev.get(devId)?.name} ${dev.get(devId)?portDisplayName(dev.get(devId)!,port):port} gets ${fmt(g)} of ${fmt(cap)} under congestion`;}
     e.addLatency+=pri?0.1:qMs;e.addJitter+=pri?0.05:qMs/2;}
    cnt(devId,port,'out',n+':queue',g,Math.max(0,c.d-g),pri?0.1:qMs);}}
  return {effects,counters:[...counters.values()]};}
