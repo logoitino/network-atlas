@@ -1,6 +1,9 @@
 import {useEffect,useRef,useState} from 'react';
 import {ports,type Board,type Device,type PortProfile} from '../board';
 import {realPortName} from '../references';
+import {cliPortName} from '../cli/common';
+/** v37 N5: a host's ports by the name its OS / CLI prints (eno3, ens1f1), never the simulator slot id (Cu3, Fo2). */
+function hostPortName(b:Board,d:Device,p:string):string{const n=realPortName(d,p);if(!(d.kind==='server'||d.kind==='workstation'))return n;try{return cliPortName(b,d,p)||n;}catch{return n;}} /* hosts: the CLI name is the single source (faceplate = CLI) */
 import {portProfile} from '../switching';
 import type {NetRuntime} from '../net/types';
 import {ServicesForm} from './ServicesForm';
@@ -30,7 +33,7 @@ export function ConfigTab({board,device,onNet,onPatch,note,initialPort,onRunCli,
   ...(rl?[{id:'static',label:'Static',group:'Routing'},{id:'ospf',label:'OSPF',group:'Routing'},{id:'dhcp',label:'DHCP pools',group:'Services'},{id:'acl',label:'Access lists',group:'Security'},{id:'nat',label:'NAT',group:'Security'}]:[]),
   ...(sw?[{id:'vlans',label:'VLAN database',group:'Switching'}]:[]),
   ...(ports(d).length>1?[{id:'interfaces',label:`All interfaces (${ports(d).length})`,group:'Interface'}]:[]),
-  ...ports(d).filter(p=>showAllPorts||ports(d).length<=12||p===initialPort||Boolean(cableAt(board,{device:d.id,port:p}))||Boolean(net.ifaces?.[p]?.ip||net.ifaces?.[p]?.description||net.ifaces?.[p]?.sub)).map(p=>({id:'if:'+p,label:realPortName(d,p).replace(/^TenGigabitEthernet/,'Te').replace(/^TwentyFiveGigE/,'Twe').replace(/^HundredGigE/,'Hu').replace(/^GigabitEthernet/,'Gi').replace(/^Ethernet/,'Eth'),group:'Interface'})),
+  ...ports(d).filter(p=>showAllPorts||ports(d).length<=12||p===initialPort||Boolean(cableAt(board,{device:d.id,port:p}))||Boolean(net.ifaces?.[p]?.ip||net.ifaces?.[p]?.description||net.ifaces?.[p]?.sub)).map(p=>({id:'if:'+p,label:hostPortName(board,d,p).replace(/^TenGigabitEthernet/,'Te').replace(/^TwentyFiveGigE/,'Twe').replace(/^HundredGigE/,'Hu').replace(/^GigabitEthernet/,'Gi').replace(/^Ethernet/,'Eth'),group:'Interface'})),
   ...(sw?Object.keys(net.svis??{}).map(v=>({id:'svi:'+v,label:`Vlan${v}`,group:'Interface'})):[]),
  ];
  const [sec,setSec]=useState(initialPort?'if:'+initialPort:d.kind==='server'?'srv':'global');
@@ -131,7 +134,7 @@ function VlanForm({net,apply,note,onAddSvi}:{net:NetConfig;apply:(n:NetConfig,c:
 }
 
 function IfaceForm({d,port,apply,onPatch,note,logCmds}:{d:Device;port:string;apply:(n:NetConfig,c:string[])=>void;onPatch:(delta:Partial<Device>,msg:string)=>void;note:(m:string)=>void;logCmds:(c:string[])=>void}){
- const net=d.net??{},ic:IfaceCfg=net.ifaces?.[port]??{},name=realPortName(d,port),sw=d.kind==='switch',routed=!sw||Boolean(ic.routed),prof=sw?portProfile(d,port):undefined;
+ const net=d.net??{},ic:IfaceCfg=net.ifaces?.[port]??{},name=hostPortName({devices:[d],cables:[],racks:[]} as unknown as Board,d,port),sw=d.kind==='switch',routed=!sw||Boolean(ic.routed),prof=sw?portProfile(d,port):undefined;
  const setIf=(nic:IfaceCfg,cmds:string[])=>apply({...net,ifaces:{...net.ifaces,[port]:nic}},[`interface ${name}`,...cmds.map(c=>' '+c)]);
  const setProf=(p:PortProfile,cmds:string[])=>{onPatch({portProfiles:{...d.portProfiles,[port]:p}},`${name}: ${cmds.join('; ')}`);logCmds([`interface ${name}`,...cmds.map(c=>' '+c)]);};
  const down=d.disabled.includes(port);
@@ -177,7 +180,7 @@ function IfaceForm({d,port,apply,onPatch,note,logCmds}:{d:Device;port:string;app
 }
 
 function SubIfs({d,port,ic,setIf,note}:{d:Device;port:string;ic:IfaceCfg;setIf:(n:IfaceCfg,c:string[])=>void;note:(m:string)=>void}){
- const [s,setS]=useState({vlan:'',ip:'',mask:'255.255.255.0'});const subs=ic.sub??{},name=realPortName(d,port);
+ const [s,setS]=useState({vlan:'',ip:'',mask:'255.255.255.0'});const subs=ic.sub??{},name=hostPortName({devices:[d],cables:[],racks:[]} as unknown as Board,d,port);
  return <details className="cfg-sub" open><summary>Subinterfaces (router-on-a-stick) · {Object.keys(subs).length}</summary>
   <p className="svc-hint">One logical interface per VLAN on a trunk link: each gets the VLAN tag (dot1Q) and the default-gateway IP for that VLAN.</p>
   <div className="cfg-grid3"><label><span>VLAN ID</span><input aria-label="Subinterface VLAN ID" placeholder="10" value={s.vlan} onChange={e=>setS({...s,vlan:e.target.value})}/></label><label><span>Gateway IP</span><input aria-label="Subinterface IP" placeholder="10.0.10.1" value={s.ip} onChange={e=>setS({...s,ip:e.target.value})}/></label><label><span>Mask</span><input aria-label="Subinterface mask" value={s.mask} onChange={e=>setS({...s,mask:e.target.value})}/></label></div>

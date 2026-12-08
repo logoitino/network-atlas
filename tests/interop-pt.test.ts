@@ -286,3 +286,22 @@ test('router-on-a-stick: subinterfaces keep their .N tag through the round trip 
  const sw=report.config.find(c=>c.device==='SW1')!;assert.deepEqual(sw.notSimulated,[]);
  assert.match(runningConfig(board.devices.find(d=>d.kind==='switch')!),/switchport access vlan 10/);
 });
+
+test('export: the VLAN database is the switch\'s real one, and a round trip keeps device names (v37 QA)',()=>{
+ // a VLAN deleted with `no vlan 20` is not in the database, however its access ports are still set to it
+ const b=planNetwork(defaultRequest('commercial')).board;
+ const sw=b.devices.find(d=>d.kind==='switch'&&Object.keys(d.portProfiles??{}).length)!;
+ const some=Number(Object.entries(sw.portProfiles??{}).map(([,p])=>p.mode==='access'?p.vlan:0).find(v=>v&&v>1));
+ const gone={...b,devices:b.devices.map(d=>d.id!==sw.id?d:{...d,net:{...d.net,vlans:Object.fromEntries(Object.entries(d.net?.vlans??{}).filter(([k])=>Number(k)!==some)),vlansRemoved:[some]}})};
+ const lines=(board:Board)=>readPt(exportPtXml(board).xml).devices.find(d=>d.name===sw.name)!.running.filter(l=>/^vlan \d+$/.test(l));
+ assert.ok(lines(b).includes(`vlan ${some}`),'a VLAN in the database is exported');
+ assert.ok(!lines(gone).includes(`vlan ${some}`),`vlan ${some} was deleted, so Packet Tracer must not be told to create it`);
+ // a name IOS cannot hold ("ISP / Internet") is written as a legal hostname, but the device keeps the name it had
+ for(const tier of ['small-business','data-center'] as const){
+  const src=planNetwork(defaultRequest(tier)).board,back=importPtXml(exportPtXml(src).xml);
+  const names=new Set(back.board.devices.map(d=>d.name));
+  const lost=src.devices.filter(d=>!['power','patch'].includes(d.kind)&&!names.has(d.name)).map(d=>d.name);
+  assert.deepEqual(lost,[],`${tier}: the round trip renamed devices`);
+  assert.equal(back.report.notes.filter(n=>/renamed/.test(n)).length,0,`${tier}: nothing should need a rename note`);
+ }
+});

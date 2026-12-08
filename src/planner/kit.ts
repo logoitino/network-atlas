@@ -155,8 +155,11 @@ export class Kit{
   for(const [key,v] of [...n].sort((a,b)=>b[1].qty-a[1].qty)){
    const [conn,o]=key.split('|'),spares=Math.max(1,Math.ceil(v.qty*sparesPct/100));
    const copper=/^T\d+G$/.test(o),role=copper?`${conn} ${o.slice(1)} copper transceiver (RJ-45)`:`${conn} ${o} optic`;
-   // seated and spares are separate lines: the seated count is two per link, so it always comes out even
-   this.item(role,'optic',{},v.qty,`Both ends of ${v.qty/2} ${conn} ${copper?'copper-transceiver':'fibre'} link${v.qty===2?'':'s'} (2 × ${v.qty/2}).`,conn);
+   // seated and spares are separate lines. One per link END, so a link between two like cages needs two of these;
+   // a link whose ends differ (SFP28 one side, SFP+ the other) takes one of each.
+   const links=v.qty/2,even=Number.isInteger(links);
+   this.item(role,'optic',{},v.qty,even?`One per link end: both ends of ${links} ${conn} ${copper?'copper':'fibre'} link${links===1?'':'s'} (2 × ${links}).`
+    :`One per link end: ${v.qty} ${conn} ends (some links pair a ${conn} cage with another cage, so this count is not a multiple of two).`,conn);
    this.item(`${role} · cold spares`,'optic',{},spares,`${sparesPct}% of ${v.qty} seated, rounded up: a failed transceiver is the commonest swap.`,conn);
   }
   // direct-attach copper is a cable, not an optic: count the links themselves

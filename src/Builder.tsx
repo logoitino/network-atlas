@@ -1835,6 +1835,8 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  const guideRail=Boolean(focus)&&!guideExpanded&&typeof window!=='undefined'&&window.innerWidth<1600;
  // v33 (B13): on phones the guide / career panels are bottom sheets with three snap points (peek · half · full)
  const trayLevel=buildGuide?((progress as CareerProgress).career?.current as CareerLevelId|undefined):undefined,trayScope=useMemo(()=>levelTray(trayLevel),[trayLevel]); // v37: the tray shows the level's gear (Show all lifts it)
+ // v37 N6: the Front/Rear hint belongs to the elevation — switching to 3D racks or the floor plan replaces it
+ useEffect(()=>{if(/^(Rear view:|Front view\.)/.test(notice))note(three?'3D racks: drag to orbit, scroll to zoom.':dcFloor?'Data hall floor plan.':dcSide==='rear'?'Rear view: PSUs, fans and airflow. Data ports and cables are on the front.':'Front view.');},[three,dcFloor]); // eslint-disable-line react-hooks/exhaustive-deps
  const [sheetSnap,setSheetSnap]=useState<'peek'|'half'|'full'>('half');sheetSnapRef.current=sheetSnap;
  // v37 UX-14: on a phone a level / guide opens with the sheet peeking, so the map it describes is readable; refit on snap change
  const guideOn=Boolean(buildGuide);

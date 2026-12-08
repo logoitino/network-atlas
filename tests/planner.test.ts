@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import {planNetwork,defaultRequest,PLAN_QUESTIONS,suggestionsFor,overlaps,type NetworkTier,type PlanRequest} from '../src/planner/index.ts';
 import {MAX_DEVICES,MAX_X,MAX_Y,MIN_X,MIN_Y,parseBoard,serializeBoard,type Board} from '../src/board.ts';
 import {linkDetail} from '../src/hardware.ts';
+import {seatCabledOptics} from '../src/opticsSeat.ts';
+import {physicalPortForSlot} from '../src/physicalPorts.ts';
 import {createNetRuntime} from '../src/net/engine.ts';
 import {hostAddressOf} from '../src/net/topology.ts';
 import {board,dev,host,wire} from '../src/exercises/kit.ts';
@@ -226,4 +228,28 @@ test('DC power is A/B redundant and labels do not overlap at fit',()=>{
  const cisco=planNetwork({...defaultRequest('data-center'),vendor:'cisco',racks:8});
  if(inCat('nexus-9336c-fx2'))assert.ok(cisco.board.devices.some(d=>d.modelKey==='nexus-9336c-fx2'),'dedicated 100G spine');
  for(const t of ['home','enterprise','data-center'] as NetworkTier[]){const o=overlaps(planNetwork(defaultRequest(t)).board,0,{labels:true});assert.deepEqual(o,[],`${t}: ${o.slice(0,2).join('; ')}`);}
+});
+
+test('BOM optics: one per link end (even per type), spares on their own line (v37 QA)',()=>{
+ for(const tier of ['small-business','commercial','enterprise','data-center'] as const){
+  const plan=planNetwork(defaultRequest(tier));
+  const seated=plan.bom.filter(r=>/optic|copper transceiver/i.test(r.role)&&!/cold spares/.test(r.role));
+  const spares=plan.bom.filter(r=>/cold spares/.test(r.role));
+  assert.ok(seated.length>0,`${tier}: no optics counted`);
+  // every seated line comes from both ends of its links, so it is even and its "why" says so
+  for(const row of seated){
+   assert.equal(row.qty%2,0,`${tier}: ${row.role} has ${row.qty} ends — one end of a link is missing an optic`);
+   assert.match(row.why,/One per link end/);
+   assert.ok(spares.some(s=>s.role.startsWith(row.role)),`${tier}: ${row.role} has no spares line`);
+  }
+  // spares are never folded into the seated count
+  for(const s of spares)assert.ok(s.qty>=1&&s.qty<=Math.ceil((seated.find(r=>s.role.startsWith(r.role))?.qty??0)*0.1),`${tier}: ${s.role} = ${s.qty}`);
+  // and the optics actually on the board match the seated lines, type by type
+  const board=seatCabledOptics(plan.board),live=new Map<string,number>();
+  for(const d of board.devices)for(const [port,o] of Object.entries(d.optics??{})){
+   if(o==='empty'||/^DAC/.test(String(o)))continue;
+   const k=`${physicalPortForSlot(d,port)?.connector} ${o}`;live.set(k,(live.get(k)??0)+1);}
+  for(const [k,n] of live){const row=seated.find(r=>r.role.startsWith(k.split(' ')[0])&&r.role.includes(k.split(' ')[1].replace(/^T(\d+G)$/,'$1')));
+   assert.ok(row,`${tier}: ${k} (${n} seated) is missing from the BOM`);}
+ }
 });

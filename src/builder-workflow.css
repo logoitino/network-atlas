@@ -1885,3 +1885,5 @@ main.builder button:not(.dtray-tile):not(.port-chip),.wv-icon{min-width:24px;min
  .dock-inspector.is-cli .cli-wide-hint{display:none}
  .dock-inspector.is-cli .live-cli-form input{font-size:16px} /* no iOS zoom-on-focus */
 }
+.live-guide.at-bl{right:auto!important;left:12px}
+.live-guide.at-tr{bottom:auto!important;top:60px}
