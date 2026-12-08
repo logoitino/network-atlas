@@ -57,3 +57,15 @@ test('AOS-CX: an addressed interface vlan or a static route routes (ipRouting) w
   const r=applyGuide(sc.board,g);
   assert.deepEqual(r.log.filter(x=>x.error).slice(0,3).map(e=>`${e.device}: ${e.line}`),[],`${vendor} guide`);assert.deepEqual(checkSetup(r.board,createNetRuntime()).filter(x=>!x.ok).map(x=>x.label),[],`${vendor}: Check after the guide`);}
 });
+
+test('Junos VSTP: an undefined VLAN fails that commit with the clear message and stays in the candidate; delete or rollback recovers; VLAN 1 is `default`',()=>{
+ const ex={id:'d',name:'D',kind:'switch',modelKey:'ex4400-48p',x:0,y:0,disabled:[],power:true} as unknown as Device;let b:Board={version:1,devices:[ex],racks:[],cables:[]} as never;let s:CliSession=consoleStartCli(ex);
+ const T=(l:string)=>{const r=runLiveCli(b,'d',s,l);b=r.board;s=r.session;return r.output;};
+ T('configure');T('set vlans DATA vlan-id 10');T('set protocols vstp vlan vlan1 bridge-priority 24k');
+ assert.match(T('commit'),/\[edit protocols vstp\]\n  'vlan vlan1'\n    error: VLAN vlan1 is not defined\nerror: configuration check-out failed/);
+ T('set system host-name X');assert.match(T('commit'),/VLAN vlan1 is not defined/,'still in the candidate, as on real Junos');
+ T('delete protocols vstp vlan vlan1');assert.match(T('commit'),/commit complete/);T('set system host-name Y');assert.match(T('commit'),/commit complete/,'no poison after the delete');
+ T('set protocols vstp vlan vlan1 bridge-priority 24k');assert.match(T('commit'),/not defined/);T('rollback');assert.match(T('commit'),/commit complete/,'rollback recovers');
+ T('set protocols vstp vlan default bridge-priority 24k');T('set protocols vstp vlan DATA bridge-priority 28k');assert.match(T('commit'),/commit complete/);
+ assert.deepEqual((b.devices[0].net as N).stpVlan,{'1':24576,'10':28672});assert.match(runLiveCli(b,'d',consoleStartCli(b.devices[0]),'show configuration | display set').output,/set protocols vstp vlan default bridge-priority 24k/);
+});

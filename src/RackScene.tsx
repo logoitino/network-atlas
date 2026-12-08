@@ -1,5 +1,5 @@
 /** Port LEDs blink at their counter-driven activity rate (userData.blinkHz); status LEDs at 2 Hz; unlit LEDs stay hidden. */
-const ledVisible=(o:T.Object3D,ts:number,reduced:boolean):boolean=>{const u=o.userData;if(u.portLed){if(u.ledColor==='off')return false;const hz=u.blinkHz as number|undefined;return reduced||!hz||Math.floor(ts*hz*2/1000)%2===0;}const sh=(u.blinkHz as number|undefined)||2;return reduced||Math.floor(ts*sh*2/1000)%2===0;}; /* v43: status LEDs at their table rate (ledMeaning) */
+const ledVisible=(o:T.Object3D,ts:number,reduced:boolean):boolean=>{const u=o.userData;if(u.portLed){if(u.ledColor==='off')return false;const hz=u.blinkHz as number|undefined;return reduced||!hz||Math.floor(ts*hz*2/1000)%2===0;}const sh=(u.blinkHz as number|undefined)||(u.ledDev&&u.statusLed?(u.blinkHz=ledTableHz(u.ledDev,String(u.statusLed),String(u.ledLook??''))):0)||2;return reduced||Math.floor(ts*sh*2/1000)%2===0;}; /* v43: status LEDs at their table rate (ledMeaning) */
 import {SceneHint} from './ui/SceneHint';
 import {applyStudio,shadowCasting} from './studioLight';
 import {partDragGate} from './poses';
@@ -18,6 +18,7 @@ import {cableMech} from './motion/cable';
 import {cable3dMode,cable3dScale,useCable3dMode,setCable3dMode,CABLE3D_MODES,type Cable3dMode} from './cable3d';
 import {cableFx,type CableFx} from './motion/cablePick';
 import {attachBoxSelect,type BoxResult} from './motion/boxSelect';
+import {ledTableHz} from './ledMeaning';
 import * as T from 'three';
 import {SPRING,springAt,springDuration} from './motion/index.ts';
 const GLIDE_S=springDuration(SPRING.gentle);
