@@ -50,3 +50,11 @@ test('Opengear pmshell rejects non-numeric input by name; prompts carry no trail
  assert.match(imp,/Compatibility check is done:[\s\S]*Module\s+bootable\s+Impact\s+Install-type/);assert.match(imp,/non-disruptive|disruptive/);
  const ib=board([dev('switch','s','SW','c9300-48p')]);const o=cli(ib,'s',['enable','configure terminal','interface gi1/0/99'],rt).out;assert.match(o,/% Invalid input detected at '\^' marker\./);assert.doesNotMatch(o,/not found — still in/);
 });
+
+test('factory IOS-XE: boot banner waits at "Press RETURN to get started!"; RETURN opens the setup dialog; scripted yes/no still answers it',()=>{
+ const b=board([dev('switch','s','Switch','c9300-48p')]);const d={...b.devices[0],name:'Switch',net:undefined} as never;const bb={...b,devices:[d]};
+ const s0=consoleStartCli(d);assert.ok((s0 as {setup?:{wait?:boolean}}).setup?.wait);
+ let r=runLiveCli(bb,'s',s0,'',newRt());assert.match(r.output,/--- System Configuration Dialog ---\n\nWould you like to enter the initial configuration dialog\? \[yes\/no\]: $/);
+ r=runLiveCli(r.board,'s',r.session,'no',newRt());assert.match(r.output,/terminate autoinstall|Press RETURN to get started/);
+ const q=runLiveCli(bb,'s',consoleStartCli(d),'no',newRt());assert.doesNotMatch(q.output,/Please answer/);
+});

@@ -271,11 +271,12 @@ test('v23 coaching: % Tip lines, tips toggle, explainCommand, nextCommands',asyn
 test('v24: boot log, initial configuration dialog, services config + shows, ssh/telnet sessions, host nslookup/curl',async()=>{
  const m=await import('../src/manage.ts');
  const fresh={...make('switch',0),id:'sw',name:'Ethernet switch 1'};const b0={...blank(),devices:[fresh]};
- assert.match(m.bootLog(fresh).join('\n'),/Booting Cisco IOS-XE[\s\S]*%LINK-3-UPDOWN[\s\S]*System Configuration Dialog/);
+ assert.match(m.bootLog(fresh).join('\n'),/Booting Cisco IOS-XE[\s\S]*Press RETURN to get started![\s\S]*%LINK-3-UPDOWN/);assert.doesNotMatch(m.bootLog(fresh).join('\n'),/System Configuration Dialog/); /* the dialog follows RETURN */
+ assert.match(m.runLiveCli(b0,fresh.id,m.consoleStartCli(fresh),'').output,/--- System Configuration Dialog ---[\s\S]*\[yes\/no\]: $/);
  assert.match(m.bootLog({...make('switch',1),reference:'qfx5120-48y' as const}).join('\n'),/Amnesiac \(ttyu0\)/);
  assert.match(m.bootLog({...make('switch',1),reference:'nexus-93180yc-fx3' as const}).join('\n'),/Abort Power On Auto Provisioning/);
  assert.match(m.bootLog({...make('switch',1),modelKey:'minipack2' as never}).join('\n'),/Started wedge_agent/);
- assert.match(m.consoleBanner(fresh),/initial configuration dialog\? \[yes\/no\]/);
+ assert.match(m.consoleBanner(fresh),/Press RETURN to get started!/);
  let s=m.consoleStartCli(fresh);assert.equal(m.cliPrompt(fresh,s),'');
  let b:Board=b0,out='';for(const l of ['yes','yes','CORE1','class9','cisco1','vtypw','yes','Vlan1x','GigabitEthernet1/0/1','10.0.0.2','','2']){const r=m.runLiveCli(b,'sw',s,l);b=r.board;s=r.session;out+=r.output;}
  assert.match(out,/Invalid interface name[\s\S]*\[2\] Save this configuration to nvram and exit/);

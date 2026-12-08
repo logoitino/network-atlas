@@ -366,6 +366,7 @@ export function planSmall(req:PlanRequest):Draft{
  // rack power: A/B PDUs and a cord to every PSU in each rack this plan builds
  {let n=0;for(const rk of k.b.racks)n+=k.powerRack(rk.id).length;
   if(n)k.item('Rack PDU (A/B feed)','power',{modelKey:'pdu-0u-ap8868'},n,'Two per rack, one per feed: every dual-PSU device takes a cord from each, so losing a feed loses nothing.');}
+  k.finishPower();
  return dr;
 }
 

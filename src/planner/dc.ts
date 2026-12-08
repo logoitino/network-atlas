@@ -204,6 +204,7 @@ export function planDataCenter(req:PlanRequest):Draft&{extra:(b:import('../board
  const pduRacks=k.b.racks.filter(rk=>(rk as {standard?:string}).standard!=='orv3');
  let pduN=0;for(const rk of pduRacks)pduN+=k.powerRack(rk.id).length;
  if(pduN)k.item('Rack PDU (A/B feed)','power',{modelKey:'pdu-0u-ap8868'},pduN,'Two per 19-inch rack, one per feed: every dual-PSU device takes a cord from each, so losing a feed loses nothing.');
+ k.finishPower();
 
  // ---------------- BOM
  k.item(meta?'Rack switch (RSW / TOR)':'Leaf (TOR)','switch',mk(leaf),racksWanted,`One per rack: ${perRack} server downlinks + ${planes} fabric uplinks.`,meta?(leaf.modelKey==='wedge400'?'32×200G QSFP56 + 16×400G QSFP-DD':'32×100G QSFP28'):'48×25G SFP28 + 100G QSFP28 uplinks');

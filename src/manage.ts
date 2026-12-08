@@ -32,7 +32,7 @@ export type {CliSession,CliMode,CliResult} from './cli/ios.ts';
 /** Privileged EXEC (`Hostname#`) so UI command batches run without `enable`. */
 export const initialCli:CliSession={mode:'exec',port:''};
 /** Where an interactive console starts: IOS/EOS user EXEC (`Switch>`) like Packet Tracer; NX-OS, Junos and FBOSS log in privileged. */
-export const consoleStartCli=(d:Device):CliSession=>{const f=flavorOf(d);if(f==='ftd')return {mode:'exec',port:'',ftd:'clish'};if(needsSetup(d))return {mode:'user',port:'',setup:{step:0,vals:{}}};if(consoleAuthList(d))return {mode:'user',port:'',confirm:'conuser'};return f==='ios'||f==='eos'||f==='host'?{mode:'user',port:''}:f==='ap'&&/^cw|^c9\d|aironet/.test(String(d.modelKey??''))?{mode:'user',port:''}:initialCli;};
+export const consoleStartCli=(d:Device):CliSession=>{const f=flavorOf(d);if(f==='ftd')return {mode:'exec',port:'',ftd:'clish'};if(needsSetup(d))return {mode:'user',port:'',setup:{step:0,vals:{},wait:true}};if(consoleAuthList(d))return {mode:'user',port:'',confirm:'conuser'};return f==='ios'||f==='eos'||f==='host'?{mode:'user',port:''}:f==='ap'&&/^cw|^c9\d|aironet/.test(String(d.modelKey??''))?{mode:'user',port:''}:initialCli;};
 
 export function deleteDevice(b:Board,deviceId:string):{board:Board;removed?:Device;message:string}{
  const target=at(b,deviceId);
@@ -85,7 +85,7 @@ export function autocompleteCli(d:Device,s:CliSession,raw:string):string{
 }
 
 /** Text to print when a console is opened (the System Configuration Dialog on a factory-fresh IOS device). */
-export function consoleBanner(d:Device):string{return needsSetup(d)?'         --- System Configuration Dialog ---\n\nWould you like to enter the initial configuration dialog? [yes/no]: ':consoleAuthList(d)?`${(d.net as {banner?:string}|undefined)?.banner?`\n${(d.net as {banner?:string}|undefined)?.banner}\n`:''}\nUser Access Verification\n\nUsername: `:'';}
+export function consoleBanner(d:Device):string{return needsSetup(d)?'Press RETURN to get started!':consoleAuthList(d)?`${(d.net as {banner?:string}|undefined)?.banner?`\n${(d.net as {banner?:string}|undefined)?.banner}\n`:''}\nUser Access Verification\n\nUsername: `:'';}
 export {bootLog,needsSetup};
 
 const SSH_RE=[/^ssh\s+(?:-v\s+[12]\s+)?-l\s+(\S+)\s+(\S+)$/i,/^ssh\s+(?:(\S+)@)?(\S+)$/i];

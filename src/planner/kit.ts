@@ -2,12 +2,12 @@
    and bill-of-materials lines, and cables through plugCable so optics/DAC plugs are seated the way a real
    technician would seat them. Device objects are always re-read from the current board (plugCable copies
    devices whose optics change), so configuration helpers look the device up by id every time. */
-import {at,blank,catalog,deviceUnits,ports,type Board,type CableType,type Device,type Kind,type Rack} from '../board.ts';
+import {at,blank,catalog,deviceUnits,ports,type Board,type Cable,type CableType,type Device,type Kind,type Rack} from '../board.ts';
 import {acceptsCable,plugCable} from '../liveGuide.ts';
 import {physicalPortForSlot} from '../physicalPorts.ts';
 import {deviceModelLabel,type ApplianceModel,type Reference} from '../references.ts';
 import {powerProfile} from '../power.ts';
-import {plugService,servicePorts} from '../service.ts';
+import {servicePorts,syncPowerFeeds} from '../service.ts';
 import {CABLE_TYPES} from '../cabling.ts';
 import {seatCabledOptics} from '../opticsSeat.ts';
 import type {NetConfig} from '../net/types.ts';
@@ -23,6 +23,7 @@ export class Kit{
  b:Board=blank();
  private ids=new Set<string>();
  used=new Set<string>();
+ private needPowerSync=false;
  private top=new Map<string,number>();
  bom=new Map<string,BomLine>();
  cabling=new Map<string,CableRow>();
@@ -120,7 +121,7 @@ export class Kit{
  /** Cord each racked device's PSUs to the rack's PDUs: odd PSUs on feed A, even on feed B. */
  cordRack(rack:string,pdus:string[]){
   const [a,z]=pdus;if(!a||!z)return;
-  const used=new Map<string,number>();
+  const used=new Map<string,number>(),cords:Cable[]=[];
   for(const d of this.b.devices.filter(x=>x.rack===rack&&x.kind!=='power'&&!x.zeroU)){
    const inlets=servicePorts(d).filter(p=>p.kind==='inlet');
    inlets.forEach((inlet,i)=>{
@@ -129,13 +130,17 @@ export class Kit{
     for(const pdu of [this.d(i%2?z:a),this.d(i%2?a:z)]){ // the other feed when this one has no outlet of that kind left
      const outs=servicePorts(pdu).filter(p=>p.kind==='outlet'&&p.conn===want);
      const n=used.get(pdu.id+want)??0,out=outs[n];if(!out)continue;
-     const r=plugService(this.b,{device:pdu.id,port:out.port},{device:d.id,port:inlet.port},type);
-     if(!r.board)continue;
-     used.set(pdu.id+want,n+1);this.b=r.board;break;
+     // built straight onto the board (the pairs come from the ports themselves); feed state is synced once at the end
+     cords.push({id:this.uid(`cord-${d.id}-${inlet.port}`),a:{device:pdu.id,port:out.port},b:{device:d.id,port:inlet.port},media:'power',type,createdAt:Date.now()});
+     used.set(pdu.id+want,n+1);break;
     }
    });
   }
+  if(cords.length)this.b={...this.b,serviceCables:[...(this.b.serviceCables??[]),...cords]};
+  this.needPowerSync=true;
  }
+ /** Recompute which PSUs are fed, once, after every rack has its cords (syncing per cord is O(board) each time). */
+ finishPower(){if(!this.needPowerSync)return;this.needPowerSync=false;this.b=syncPowerFeeds(this.b);}
  /** BOM lines for the transceivers the built cabling actually needs: seat optics the way the app does
      (seatCabledOptics), then count both ends of every link, by optic type and cage. `sparesPct` adds cold spares
      (rounded up, at least one per type) because a dead optic is the commonest DC failure. */

@@ -150,7 +150,7 @@ test('reload replays startup-config: unsaved changes are lost (IOS, NX-OS, EOS, 
  // a deployed (never CLI-edited) device boots with the config it has
  {let p=board([dev('switch','p','DEPLOYED','c9300-48p')]);p={...p,devices:p.devices.map(x=>({...x,net:{vlans:{'70':'CAMERAS'}}}))} as typeof p;p=cli(p,'p',['reload',''],rt).b;assert.equal(N(p.devices[0]).vlans['70'],'CAMERAS');}
  // erase startup-config → factory defaults → setup dialog on the console
- r=cli(b,'c',['erase startup-config','','reload','no',''],rt);b=r.b;assert.match(r.out,/factory defaults/);assert.equal(N(b.devices[0]).vlans,undefined);assert.match(consoleBanner(b.devices[0]),/System Configuration Dialog/);
+ r=cli(b,'c',['erase startup-config','','reload','no',''],rt);b=r.b;assert.match(r.out,/factory defaults/);assert.equal(N(b.devices[0]).vlans,undefined);assert.match(consoleBanner(b.devices[0]),/Press RETURN to get started!/);
 });
 
 test('hostnames: prompt / running-config / CDP+LLDP use a valid hostname (net.hostname, else the sanitised display name)',async()=>{

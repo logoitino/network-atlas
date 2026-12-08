@@ -48,7 +48,8 @@ import {AiJobPanel} from './ui/AiJobPanel';
 import {FailureLab} from './ui/FailureLab';
 import {UnifiController} from './ui/UnifiController';
 import {isUnifi} from './cli/unifi';
-import {CareerPath} from './ui/CareerPath';
+import {CareerPath,LevelCompleteCard} from './ui/CareerPath';
+import {completionCard,levelTray,type CompletionCard} from './learn/career';
 import {CareerQuiz} from './ui/CareerQuiz';
 import {CAREER_LEVELS,levelStatus,recordLevel,startLevel,completionNotice,startDrill,levelQuiz,nextLevel as nextLevelOf,type CareerProgress,type CareerLevelId} from './learn/career';
 import {planNetwork,defaultRequest} from './planner/index';
@@ -458,6 +459,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  const [noticeStale,setNoticeStale]=useState(false),[noticeOpen,setNoticeOpen]=useState(false);
  // v33 (B15): a long status message is shown in full in a toast for 6 s; the status line keeps the short form
  const [noticeToast,setNoticeToast]=useState('');
+ const [levelCard,setLevelCard]=useState<CompletionCard|null>(null); // v37: the end-of-level moment (what you did + Next level ▸)
  const [moveUndo,setMoveUndo]=useState<{n:number;label:string}|null>(null);
  useEffect(()=>{if(!moveUndo)return;const t=window.setTimeout(()=>whenSettled(()=>setMoveUndo(null)),6000);return()=>window.clearTimeout(t);},[moveUndo]); // eslint-disable-line react-hooks/exhaustive-deps
  // v34: notification centre — the last 50 status messages, newest first (the status line keeps showing the newest)
@@ -492,7 +494,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  const quizQs=useMemo(()=>quizFor?levelQuiz(quizFor,quizSeed):[],[quizFor,quizSeed]);
  useEffect(()=>{if(career)setCareerOpenRaw(true);},[career]);
  // Career: when the active level's objectives all pass on the board, record it (badge + unlock next level).
- useEffect(()=>{const cp=progress as CareerProgress;const lv=nextLevelOf(cp);if(!lv||!cp.career?.levels?.[lv.id]?.startedAt)return;const h=window.setTimeout(()=>{try{const st=levelStatus(board,rt,lv.id);if(!st.complete)return;const ga=buildGuide?{...guideAssist.current,verified:(()=>{try{return guideVerified(board,buildGuide.steps).ok;}catch{return undefined;}})()}:undefined; /* assisted steps + the guide's verify checks decide badge vs guided / not yet complete */setProgressRaw(cur=>{const n=recordLevel(cur as CareerProgress,st,ga??{}) as Progress;saveProgress(n);return n;});note(completionNotice(recordLevel(cp,st,ga??{}) as CareerProgress,lv.id));}catch{/* ignore */}},900);return()=>window.clearTimeout(h);},[board]);
+ useEffect(()=>{const cp=progress as CareerProgress;const lv=nextLevelOf(cp);if(!lv||!cp.career?.levels?.[lv.id]?.startedAt)return;const h=window.setTimeout(()=>{try{const st=levelStatus(board,rt,lv.id);if(!st.complete)return;const ga=buildGuide?{...guideAssist.current,verified:(()=>{try{return guideVerified(board,buildGuide.steps).ok;}catch{return undefined;}})()}:undefined; /* assisted steps + the guide's verify checks decide badge vs guided / not yet complete */setProgressRaw(cur=>{const n=recordLevel(cur as CareerProgress,st,ga??{}) as Progress;saveProgress(n);return n;});{const done=recordLevel(cp,st,ga??{}) as CareerProgress;note(completionNotice(done,lv.id));setLevelCard(completionCard(done,lv.id));}}catch{/* ignore */}},900);return()=>window.clearTimeout(h);},[board]);
  const [buildGuide,setGuide]=useState<{title:string;steps:BuildStep[]}|null>(null),[lastGuide,setLastGuide]=useState<{title:string;steps:BuildStep[]}|null>(null);
  useEffect(()=>{if(buildGuide)setLastGuide(buildGuide);},[buildGuide]);
  const [dcFloor,setDcFloor]=useState(false),[pathFrom,setPathFrom]=useState<string|null>(null);
@@ -1815,6 +1817,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  },[dockOpen,dockTab,board,buildGuide,allAdvice]);
  const guideRail=Boolean(focus)&&!guideExpanded&&typeof window!=='undefined'&&window.innerWidth<1600;
  // v33 (B13): on phones the guide / career panels are bottom sheets with three snap points (peek · half · full)
+ const trayLevel=buildGuide?((progress as CareerProgress).career?.current as CareerLevelId|undefined):undefined,trayScope=useMemo(()=>levelTray(trayLevel),[trayLevel]); // v37: the tray shows the level's gear (Show all lifts it)
  const [sheetSnap,setSheetSnap]=useState<'peek'|'half'|'full'>('half');sheetSnapRef.current=sheetSnap;
  // v37 UX-14: on a phone a level / guide opens with the sheet peeking, so the map it describes is readable; refit on snap change
  const guideOn=Boolean(buildGuide);
@@ -1925,6 +1928,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  const statusBar=<>
     <div className="hud-status-bar v31-status">
      <div className={`notice hud-status${noticeStale?' stale':''}${noticeOpen?' open':''}${noticeToast?' fresh':''}${/^(Something just broke|Fault|Warning|No link|Doesn't fit|Can't|Cannot)/i.test(notice)?' warn':''}`} role="status" title={notice} onClick={()=>setNoticeOpen(o=>!o)}>{notice}</div>
+     {levelCard&&<div className="level-complete-host"><LevelCompleteCard card={levelCard} onClose={()=>setLevelCard(null)} onStartLevel={id=>{setLevelCard(null);startCareerLevel(id);}}/></div>}
      {moveUndo&&!(undoBoard&&board===undoAfter.current)&&<button className="undo-btn undo-move" title="Put the device back (Ctrl+Z)" onClick={()=>{setMoveUndo(null);undo();}}>Undo move</button>}
      {undoBoard&&board===undoAfter.current&&<button className="undo-btn" onClick={()=>{setUndoBoard(null);undo();}}>{undoKind.current==='delete'?'Undo delete':'Restore previous workspace'}</button>} {/* v33 (B10): the button belongs to that delete only — any later change or an undo hides it */}
     </div>
@@ -2356,7 +2360,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
     {historyOpen&&<HistoryPanel past={hist.current.past} future={hist.current.future} onJump={jumpHistory} onClose={()=>setHistoryOpen(false)}/>}
     <Presence show={Boolean(buildGuide&&!chassisOpen&&!careerOpen&&!failOpen&&!procOpen&&!walk)}>{buildGuide&&<div className={`guide-host sheet-${sheetSnap}${guideRail?' is-rail':''}`}>{sheetHandle}{guideRail&&<button type="button" className="guide-rail" onClick={()=>setGuideExpanded(true)} title="Show the build guide" aria-label={`Show build guide: ${buildGuide.title}`}><span>Build guide</span><b>›</b></button>}<BuildGuidePanel board={board} rt={rt} steps={buildGuide.steps} title={buildGuide.title} onBoard={(nb,m)=>update(nb,m)} onOpenCli={(dev,shell)=>{select(dev);setFocus({kind:'device',id:dev});if(shell==='host'){setLiveOpen(false);setInspTab('desktop');}else if(shell==='app'){setLiveOpen(false);setInspTab('config');}else setLiveOpen(true);}}
       onAssist={(a,t)=>{guideAssist.current={assistedSteps:a,totalSteps:t};}}
-      onRest={(assisted,total,nb)=>{const cp=progress as CareerProgress,lv=cp.career?.current as CareerLevelId|undefined;if(!lv)return;try{const st=levelStatus(nb,rt,lv);let vf:boolean|undefined;try{vf=buildGuide?guideVerified(nb,buildGuide.steps).ok:undefined;}catch{vf=undefined;}const n=recordLevel(cp,st,{assistedSteps:assisted,totalSteps:total,verified:vf}) as Progress;setProgressRaw(n);saveProgress(n);if(st.complete)window.setTimeout(()=>note(completionNotice(n as CareerProgress,lv)),60);}catch{/* not a career build */}}} onFocus={id=>{select(id);}} onClose={()=>setGuide(null)}/></div>}</Presence>
+      onRest={(assisted,total,nb)=>{const cp=progress as CareerProgress,lv=cp.career?.current as CareerLevelId|undefined;if(!lv)return;try{const st=levelStatus(nb,rt,lv);let vf:boolean|undefined;try{vf=buildGuide?guideVerified(nb,buildGuide.steps).ok:undefined;}catch{vf=undefined;}const n=recordLevel(cp,st,{assistedSteps:assisted,totalSteps:total,verified:vf}) as Progress;setProgressRaw(n);saveProgress(n);if(st.complete)window.setTimeout(()=>{note(completionNotice(n as CareerProgress,lv));setLevelCard(completionCard(n as CareerProgress,lv));},60);}catch{/* not a career build */}}} onFocus={id=>{select(id);}} onClose={()=>setGuide(null)}/></div>}</Presence>
     <Presence show={Boolean(careerOpen&&!chassisOpen)}><div className={`path-host career-host sheet-${sheetSnap}`}>{sheetHandle}<div className="career-head"><span className="lg-spacer"/><button onClick={()=>setCareerOpen(false)} aria-label="Close career path">×</button></div>
       {/* v33 (B26): a beginner's front door when no level has been started yet */}
       {!(progress as CareerProgress).career?.levels||!Object.values((progress as CareerProgress).career?.levels??{}).some(r=>r?.startedAt)?<div className="career-newbie"><strong>New to networking?</strong><span>Start with the Home network — one router, a switch and a few devices, explained step by step.</span><button className="primary" onClick={()=>startCareerLevel('home' as CareerLevelId)}>Start Home</button></div>:null}<CareerPath board={board} rt={rt} progress={progress as CareerProgress}
@@ -2406,7 +2410,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
       <button type="button" className="primary" onClick={()=>{const c=window.confirm;window.confirm=()=>true; /* the notice was shown and accepted here */let on=false;try{on=PT_FILES_SETTING.set(true);}finally{window.confirm=c;}setPtOn(on);setPtAsk(false);note(on?'Packet Tracer file support is on: File ▸ Import / Export now offer .pkt / .pka.':'Could not turn Packet Tracer file support on (storage unavailable).');}}>Accept and turn on</button></div></div>}
     </section></div>}
     {complexPdu&&<ComplexPduDialog board={board} init={complexPdu} onClose={()=>setComplexPdu(null)} onCreate={sp=>{setComplexPdu(null);fireSpec(sp,sp.edit);openDock('pdus');}}/>}
-    {!chassisOpen&&!floorMode&&<DeviceTray labs={LAB_PRESETS.map(l=>({id:l.id,label:l.label,sub:l.sub,run:()=>loadLab(l.id)}))} open={trayOpen} onToggle={()=>setTrayOpen(o=>!o)} kinds={libraryGroups.flatMap(g=>g.kinds)} itemProps={trayItemProps} cableProps={trayCableProps} armedCable={pendingCable?.type} autoArmed={autoCable!==undefined} onAuto={()=>{if(autoCable!==undefined){setAutoCable(undefined);note('Automatic connection off.');}else{setPendingCable(null);setAutoCable(null);note('Automatic connection: click any port, then the far-end port. The compatible cable and optics are picked for you.');}}} view={view} onRack={quickRack} onOpenRack={()=>quickRack('orv3')} onAutoRack={autoRack} racks={board.racks.length}
+    {!chassisOpen&&!floorMode&&<DeviceTray scope={trayScope} labs={LAB_PRESETS.map(l=>({id:l.id,label:l.label,sub:l.sub,run:()=>loadLab(l.id)}))} open={trayOpen} onToggle={()=>setTrayOpen(o=>!o)} kinds={libraryGroups.flatMap(g=>g.kinds)} itemProps={trayItemProps} cableProps={trayCableProps} armedCable={pendingCable?.type} autoArmed={autoCable!==undefined} onAuto={()=>{if(autoCable!==undefined){setAutoCable(undefined);note('Automatic connection off.');}else{setPendingCable(null);setAutoCable(null);note('Automatic connection: click any port, then the far-end port. The compatible cable and optics are picked for you.');}}} view={view} onRack={quickRack} onOpenRack={()=>quickRack('orv3')} onAutoRack={autoRack} racks={board.racks.length}
      right={<><PduList onOpen={()=>openDock('pdus')} pdus={pdus} selected={selPdu} onSelect={id=>{setSelPdu(id);const r=pdus.find(x=>x.id===id);if(r){showEvents(r.events);setHighlight([...new Set(r.events.filter(e=>e.cable&&e.action!=='drop').map(e=>e.cable!))]);}}} onDelete={id=>setPdus(p=>p.filter(x=>x.id!==id))} onClear={()=>{setPdus([]);setSimEvents([]);setSimCursor(-1);setHighlight([]);}}/><ModeSwitch mode={simMode} setMode={switchSim}/></>}/>}
    </section>
 

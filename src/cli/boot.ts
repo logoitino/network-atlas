@@ -31,7 +31,7 @@ export function bootLog(d:Device):string[]{
   'Press RETURN to get started!','',
   ...first.map(p=>`*${new Date().toISOString().slice(11,23)}: %LINK-3-UPDOWN: Interface ${longIf(d,p)}, changed state to down`),
   `*${new Date().toISOString().slice(11,23)}: %SYS-5-RESTART: System restarted --`,
-  ...(needsSetup(d)?['','         --- System Configuration Dialog ---','','Would you like to enter the initial configuration dialog? [yes/no]: ']:[]),
+  /* factory default: the console waits at "Press RETURN to get started!"; the System Configuration Dialog follows the RETURN (runSetup, wait) */
  ];
 }
 
@@ -44,7 +44,7 @@ export function needsSetup(d:Device):boolean{
  return stockName&&!hasNet&&!hasProfiles&&!d.disabled.length;
 }
 
-export type SetupState={step:number;vals:Record<string,string>;bad?:number};
+export type SetupState={step:number;vals:Record<string,string>;bad?:number;/** waiting for RETURN after the boot banner, before the dialog */wait?:boolean};
 const LOOKS_CMD=/^(en(a(b(le?)?)?)?|conf(igure)?( t(erminal)?)?|sh(ow?)?\s|int(erface)?\s|host(name)?\s|vlan\s|ip\s|no\s|router\s|line\s|username\s|end|exit|do\s|copy\s|wr(ite)?|banner\s|service\s|spanning-tree\s|access-list\s|crypto\s|ntp\s|logging\s|snmp-server\s|!)/i;
 const STEPS=['dialog','basic','hostname','secret','password','vty','mgmtYes','mgmtIf','mgmtIp','mgmtMask','choice'] as const;
 const Q=(d:Device):Record<(typeof STEPS)[number],string>=>({
@@ -65,7 +65,10 @@ export function setupPrompt(d:Device,st:SetupState):string{return Q(d)[STEPS[st.
 
 /** Advance the setup wizard with one answer. Returns the updated board/session and the console text. */
 export function runSetup(b:Board,d:Device,s:CliSession&{setup?:SetupState},raw:string):{board:Board;session:CliSession&{setup?:SetupState};output:string;replay?:boolean}{
- const st=s.setup??{step:0,vals:{}};const a=raw.trim();const step=STEPS[st.step];const v={...st.vals};
+ const st0=s.setup??{step:0,vals:{}};const a=raw.trim();
+ /* RETURN after "Press RETURN to get started!" opens the dialog; scripted flows that answer straight away (yes/no, a pasted config) still work */
+ if(st0.wait&&!a)return {board:b,session:{...s,setup:{step:0,vals:{}}},output:'\n         --- System Configuration Dialog ---\n\n'+Q(d).dialog};
+ const st={...st0,wait:undefined};const step=STEPS[st.step];const v={...st.vals};
  const next=(n:number,extra='')=>({board:b,session:{...s,setup:{step:n,vals:v}},output:extra+Q(d)[STEPS[n]]});
  const toPrompt=(board:Board,msg:string)=>({board,session:{mode:'user' as const,port:'',history:s.history},output:msg+'\nPress RETURN to get started!\n'});
  const markDone=(board:Board)=>{const dd=board.devices.find(x=>x.id===d.id)!;const n=cloneNet(dd);n.setupDone=true;return patchDevice(board,d.id,{net:n});};
