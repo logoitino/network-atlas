@@ -49,7 +49,7 @@ function DcSetup({board,siteId,onChange,insetLeft}:{board:Board;siteId:string;on
  const [o,setO]=useState({halls:1,rowsPerHall:4,racksPerRow:10,rackModel:'apc-ar3100',kWPerRack:8,containment:'hot' as const,redundancy:'2N' as Topology,coolingType:'crah-slab' as CoolingType});
  const set=(k:string,v:unknown)=>setO(x=>({...x,[k]:v}));
  const build=()=>{const b=site?ensureDc(board,siteId,o):addDcSite(board,'Data center',{...o,id:siteId}).board;onChange(b,`Built ${o.halls} hall(s), ${o.rowsPerHall*o.racksPerRow*o.halls} cabinet positions (${o.redundancy}).`);};
- return <div className="dc-setup-wrap" style={{paddingLeft:insetLeft}}><div className="dc-setup"><h2>Construct a data center{site?` · ${site.name}`:''}</h2>
+ return <div className="dc-setup-wrap" style={{paddingLeft:insetLeft}}><div className="dc-setup"><h2>Construct a data center{site&&!/^data ?cent(er|re)$/i.test(site.name.trim())?<small className="dc-setup-site"> · {site.name}</small>:null}</h2>
   {loose.length>0&&<div className="dc-adopt"><div><b>This board already has {loose.length} rack{loose.length>1?'s':''}</b><span>Rows {rowsOf.join(', ')} · {board.devices.filter(d=>loose.some(r=>r.id===d.rack)).length} devices. Put them on a data-hall floor (paired rows, containment, A/B power, cooling and trunks sized to the real gear).</span></div><button className="dc-primary" onClick={adopt}>Adopt the racks on this board</button></div>}
   <p>{loose.length?'Or generate':'Generate'} halls, cabinet rows, power chain, cooling and a fibre plant. Everything stays editable afterwards.</p>
   <div className="dc-form">

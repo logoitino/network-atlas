@@ -58,10 +58,20 @@ export function DcHall3D({board,siteId,hallId,heatMap:heat0=false,onPickRack,onO
  const rigRef=useRef<{frameSel:()=>void;frameHall:()=>void}|undefined>(undefined);
  const bref=useRef<number|null>(null);bref.current=buildT;const vref=useRef(view);vref.current=view;
  const m=readDc(dcSite(board,siteId)),hall=m?.halls.find(h=>h.id===hallId)??m?.halls[0],steps=useMemo(()=>hall?buildSteps(hall):[],[hall]);
+ // v39: the scene is built from a structural key, never from object identity — the parent re-renders every second
+ // (realtime clock) and hands new `board` / callback objects; those must not tear the WebGL scene down.
+ const cbRef=useRef({onPickRack,onOpenRack});cbRef.current={onPickRack,onOpenRack};
+ const boardRef=useRef(board);boardRef.current=board;
+ const buildKey=useMemo(()=>{if(!m||!hall)return '';const ids=new Set(hall.rows.flatMap(r=>r.racks.map(x=>x.rackId).filter(Boolean)));
+  const devs=board.devices.filter(d=>d.rack&&ids.has(d.rack)).map(d=>`${d.id}:${d.rack}:${d.unit}:${d.modelKey??d.kind}:${d.power===false?0:1}`).sort().join('|');
+  return `${siteId}#${JSON.stringify(hall)}#${JSON.stringify(m.facility??null)}#${JSON.stringify(m.setpoints??null)}#${m.electrical.topology}#${devs}`;},[board,siteId,m,hall]);
+ // camera / walk pose survive a rebuild (overlay toggles, real edits); reset only when the hall changes
+ const poseRef=useRef<{hall:string;walker?:{x:number;z:number;yaw:number;pitch:number};cam?:{pos:T.Vector3;target:T.Vector3}}>({hall:''});
  // build playback clock
  useEffect(()=>{if(!play||buildT===null)return;let raf=0,last=performance.now();const f=(now:number)=>{const dt=(now-last)/1000;last=now;setBuildT(t=>{const n=Math.min(9,(t??0)+dt*.3);if(n>=9)setPlay(false);return reduced?Math.ceil(n):n;});raf=requestAnimationFrame(f);};raf=requestAnimationFrame(f);return()=>cancelAnimationFrame(raf);},[play,buildT===null,reduced]); // eslint-disable-line react-hooks/exhaustive-deps
  useEffect(()=>{
-  const el=host.current;if(!el||!m||!hall)return;
+  const el=host.current;if(!el||!m||!hall)return;const board=boardRef.current;
+  if(poseRef.current.hall!==hall.id)poseRef.current={hall:hall.id};const pose=poseRef.current;
   const c=calc(board,siteId),rc=new Map(c?.racks.map(r=>[r.slotId,r])),tel=overlay==='ir'?dcimTelemetry(board,siteId,{t:14*3600}):undefined,ir=tel?irTemps(tel):undefined;
   let renderer:T.WebGLRenderer;try{renderer=new T.WebGLRenderer({antialias:view!=='walk'&&!isSoftwareGL(),powerPreference:'high-performance'});}catch{setFallback(true);return;}
   const maxPr=fixedPixelRatio??Math.min(view==='walk'?(isSoftwareGL()?.75:1.25):2,window.devicePixelRatio||1);let pr=maxPr;renderer.setPixelRatio(pr);el.appendChild(renderer.domElement);
@@ -160,7 +170,7 @@ export function DcHall3D({board,siteId,hallId,heatMap:heat0=false,onPickRack,onO
   const blockNow=()=>[...blockers,...doorRects.filter(d=>!openAisles.has(d.aisle)).map(d=>d.r)];
   // walk starts at the end of the first cold aisle, looking down it (+x)
   const r0=hall.rows.find(r=>r.facing==='south')??hall.rows[0],rr0=r0?rowRect(r0):undefined,startZ=rr0?(r0.facing==='south'?rr0.y+rr0.d+COLD_AISLE_M/2:rr0.y-COLD_AISLE_M/2):hall.y+hall.d-.6;
-  const walker={x:rr0?Math.max(hall.x+.5,rr0.x-1.2):hall.x+hall.w/2,z:startZ,yaw:rr0?-Math.PI/2:0,pitch:-.12},keys=new Set<string>();
+  const walker=pose.walker??(pose.walker={x:rr0?Math.max(hall.x+.5,rr0.x-1.2):hall.x+hall.w/2,z:startZ,yaw:rr0?-Math.PI/2:0,pitch:-.12}),keys=new Set<string>(),wv={f:0,s:0,turn:0};
   let needRender=true;const resize=()=>{const w=el.clientWidth||800,h=el.clientHeight||500;renderer.setSize(w,h);cam.aspect=w/h;cam.updateProjectionMatrix();needRender=true;};
   const ro=new ResizeObserver(resize);ro.observe(el);resize();
   // orbit: the shared camera rig (left orbit, right/shift pan, wheel dolly-to-cursor, F / double-click frame, 1–6 presets, 0 iso)
@@ -169,23 +179,26 @@ export function DcHall3D({board,siteId,hallId,heatMap:heat0=false,onPickRack,onO
   const hallBox=new T.Box3(new T.Vector3(hall.x-cx,0,hall.y-cz),new T.Vector3(hall.x+hall.w-cx,3,hall.y+hall.d-cz));
   const rig=view==='orbit'?new CameraRig(cam,renderer.domElement,{onChange:()=>{needRender=true;},front:new T.Vector3(0,0,1),maxPolar:Math.PI*.49,keys:true,
    selection:()=>sel.box??hallBox,pick:(x,y)=>{const o=pickXY(x,y),gq=slotGroupOf(o);return gq?new T.Box3().setFromObject(gq):undefined;}}):undefined;
-  if(rig){rig.setBounds(hallBox);cam.position.set(span*.62,span*.72,span*.95);rig.frame(hallBox,{view:'iso',animate:false,padding:.72});}
+  if(rig){rig.setBounds(hallBox);cam.position.set(span*.62,span*.72,span*.95);rig.frame(hallBox,{view:'iso',animate:false,padding:.72});
+   // restore the orbit the user had before this rebuild (glideTo with 0 ms = snap; CameraRig has no public setter yet)
+   if(pose.cam){const t=pose.cam.target.clone(),sp0=new T.Spherical().setFromVector3(pose.cam.pos.clone().sub(t));(rig as unknown as {glideTo(t:T.Vector3,s:T.Spherical,ms:number):void}).glideTo(t,sp0,0);}}
   rigRef.current=rig?{frameSel:()=>{if(sel.box)rig.follow(sel.box);},frameHall:()=>rig.frame(hallBox,{view:'iso',padding:.72})}:undefined;
   const ray=new T.Raycaster(),ndc=new T.Vector2();let down:{x:number;y:number;yaw:number;pitch:number}|undefined,moved=false;
   const pickXY=(x:number,y:number)=>{const r=renderer.domElement.getBoundingClientRect();ndc.set((x-r.left)/r.width*2-1,-(y-r.top)/r.height*2+1);ray.setFromCamera(ndc,cam);return ray.intersectObjects(pick,false)[0]?.object;},pickAt=(e:MouseEvent)=>pickXY(e.clientX,e.clientY);
   const act=(o:T.Object3D|undefined)=>{if(!o)return;if(o.userData.aisle){const a=o.userData.aisle as string;openAisles.has(a)?openAisles.delete(a):openAisles.add(a);setHint(openAisles.has(a)?'Containment doors open: cold/hot air now mixes at the aisle end — close them after you pass.':'Doors closed: containment sealed.');return;}
    const id=o.userData.rackId as string|null|undefined,gq=slotGroupOf(o);
-   if(vref.current==='walk'){if(id)(onOpenRack??onPickRack)?.(id);else if(o.userData.rackId===null)setHint('Planned position: no cabinet built yet.');return;}
+   if(vref.current==='walk'){if(id)(cbRef.current.onOpenRack??cbRef.current.onPickRack)?.(id);else if(o.userData.rackId===null)setHint('Planned position: no cabinet built yet.');return;}
    // orbit: single click selects (the camera follows); "Open elevation" on the card or Enter opens it
    if(gq){sel.box=new T.Box3().setFromObject(gq);if(sel.helper){scene.remove(sel.helper);sel.helper.dispose();}sel.helper=new T.Box3Helper(sel.box.clone().expandByScalar(.03),new T.Color(0x1f5fbf));scene.add(sel.helper);rig?.follow(sel.box);needRender=true;
-    const sl=gq.userData.slot as {rackId:string|null;label:string};setSelRack(sl);onPickRack?.(sl.rackId??'');}};
+    const sl=gq.userData.slot as {rackId:string|null;label:string};setSelRack(sl);cbRef.current.onPickRack?.(sl.rackId??'');}};
   const pdown=(e:PointerEvent)=>{down={x:e.clientX,y:e.clientY,yaw:walker.yaw,pitch:walker.pitch};moved=false;};
   const pmove=(e:PointerEvent)=>{if(!down)return;const dx=e.clientX-down.x,dy=e.clientY-down.y;if(Math.hypot(dx,dy)>4)moved=true;if(vref.current==='walk'&&moved){walker.yaw=down.yaw-dx*.005;walker.pitch=Math.max(-1.2,Math.min(1.2,down.pitch-dy*.005));}};
   const pup=(e:PointerEvent)=>{if(down&&!moved)act(pickAt(e));down=undefined;};
-  const kd=(e:KeyboardEvent)=>{if(vref.current!=='walk'){if(e.key==='Enter'&&selRef.current?.rackId&&document.activeElement===cv)(onOpenRack??onPickRack)?.(selRef.current.rackId);return;}const k=e.key.toLowerCase();if(!['w','a','s','d','q','e','arrowup','arrowdown','arrowleft','arrowright'].includes(k))return;e.preventDefault();
+  const kd=(e:KeyboardEvent)=>{if(vref.current!=='walk'){if(e.key==='Enter'&&selRef.current?.rackId&&document.activeElement===cv)(cbRef.current.onOpenRack??cbRef.current.onPickRack)?.(selRef.current.rackId);return;}const k=e.key.toLowerCase();if(k==='shift'){keys.add('shift');return;}if(!['w','a','s','d','q','e','arrowup','arrowdown','arrowleft','arrowright'].includes(k))return;e.preventDefault();
    if(reduced){const turn=k==='q'||k==='arrowleft'?1:k==='e'||k==='arrowright'?-1:0;if(turn){walker.yaw+=turn*Math.PI/12;return;}const f=k==='w'||k==='arrowup'?1:k==='s'||k==='arrowdown'?-1:0,s2=k==='d'?1:k==='a'?-1:0;const p=walkMove({x:walker.x,z:walker.z},walker.yaw,{f,s:s2},.6,blockNow(),bounds);walker.x=p.x;walker.z=p.z;return;}
    keys.add(k);};
   const ku=(e:KeyboardEvent)=>keys.delete(e.key.toLowerCase());
+  const blurK=()=>keys.clear();window.addEventListener('blur',blurK);
   // wheel: never zooms the page over the hall (pinch = ctrl+wheel); in walk mode it glides forward/back (eased over frames)
   let dolly=0;const wh=(e:WheelEvent)=>{const onCanvas=e.target===renderer.domElement;if(e.ctrlKey||e.metaKey||onCanvas)e.preventDefault();
    if(vref.current!=='walk'||!onCanvas)return;const d=(e.deltaMode===1?e.deltaY*16:e.deltaMode===2?e.deltaY*400:e.deltaY)*(e.ctrlKey?.012:.004);dolly=Math.max(-3,Math.min(3,dolly-d));};
@@ -200,7 +213,10 @@ export function DcHall3D({board,siteId,hallId,heatMap:heat0=false,onPickRack,onO
    if(bt!==null)for(const r of roll){const q=rollProgress(bt,r.i,r.n),p=alongPath(r.path,reduced?(q>=1?1:q>0?0:0):ease(q));r.o.visible=q>0;r.o.position.set(p[0],0,p[1]);}
    for(const l of leaves){const target=openAisles.has(l.aisle)?l.travel:0,cur=(l.o.userData.off as number|undefined)??0,nx=reduced?target:cur+(target-cur)*Math.min(1,dt*6);l.o.userData.off=nx;l.o.position.z=l.closedZ+l.dir*nx;}
    if(vref.current==='walk'&&Math.abs(dolly)>.002){const step=Math.sign(dolly)*Math.min(Math.abs(dolly),Math.max(.02,Math.abs(dolly)*Math.min(1,dt*10)));const p=walkMove({x:walker.x,z:walker.z},walker.yaw,{f:Math.sign(step),s:0},Math.abs(step),blockNow(),bounds);walker.x=p.x;walker.z=p.z;dolly-=step;}else if(vref.current!=='walk')dolly=0;
-   if(vref.current==='walk'){if(!reduced){const f=(keys.has('w')||keys.has('arrowup')?1:0)-(keys.has('s')||keys.has('arrowdown')?1:0),s2=(keys.has('d')?1:0)-(keys.has('a')?1:0),turn=(keys.has('q')||keys.has('arrowleft')?1:0)-(keys.has('e')||keys.has('arrowright')?1:0);walker.yaw+=turn*dt*1.6;if(f||s2){const p=walkMove({x:walker.x,z:walker.z},walker.yaw,{f,s:s2},1.4*dt,blockNow(),bounds);walker.x=p.x;walker.z=p.z;}}
+   if(vref.current==='walk'){if(!reduced){const f=(keys.has('w')||keys.has('arrowup')?1:0)-(keys.has('s')||keys.has('arrowdown')?1:0),s2=(keys.has('d')?1:0)-(keys.has('a')?1:0),turn=(keys.has('q')||keys.has('arrowleft')?1:0)-(keys.has('e')||keys.has('arrowright')?1:0);// eased velocity: ~0.25 s to walking pace (1.4 m/s, Shift 2.8), quicker stop; eased turn rate; blocked → velocity drops
+     {const run=keys.has('shift')?2.8:1.4,n=Math.hypot(f,s2)||1,tf=f/n*run,ts=s2/n*run,ka=1-Math.exp(-dt*(f||s2?7:10)),kt=1-Math.exp(-dt*8);
+      wv.f+=(tf-wv.f)*ka;wv.s+=(ts-wv.s)*ka;wv.turn+=(turn*1.6-wv.turn)*kt;walker.yaw+=wv.turn*dt;
+      const sp=Math.hypot(wv.f,wv.s);if(sp>.01){const p=walkMove({x:walker.x,z:walker.z},walker.yaw,{f:wv.f,s:wv.s},sp*dt,blockNow(),bounds);if(p.x===walker.x&&p.z===walker.z){wv.f*=.3;wv.s*=.3;}walker.x=p.x;walker.z=p.z;}else{wv.f=0;wv.s=0;}}}
     cam.position.set(walker.x-cx,1.65,walker.z-cz);cam.rotation.set(walker.pitch,walker.yaw,0,'YXZ');}
    if(lods.length){const cp=cam.position;let ch=false;for(const l of lods){const near=cp.distanceTo(l.c)<14;if(l.near.visible!==near){l.near.visible=near;l.far.visible=!near;ch=true;}}if(ch)needRender=true;}
    const pose=`${walker.x.toFixed(3)},${walker.z.toFixed(3)},${walker.yaw.toFixed(4)},${walker.pitch.toFixed(4)}`,walkMoved=vref.current==='walk'&&pose!==lastPose;lastPose=pose;
@@ -211,9 +227,9 @@ export function DcHall3D({board,siteId,hallId,heatMap:heat0=false,onPickRack,onO
    raf=requestAnimationFrame(draw);};
   raf=requestAnimationFrame(draw);
   (el as unknown as {__dc3d?:unknown}).__dc3d={walker,openAisles,staged:staged.length,stats,scene,kick:()=>{needRender=true;}};/* test/QA hook */
-  return()=>{el.removeEventListener('wheel',wh);shell?.removeEventListener('wheel',whShell);cancelAnimationFrame(raf);ro.disconnect();rig?.dispose();rigRef.current=undefined;window.removeEventListener('pointermove',pmove);window.removeEventListener('pointerup',pup);window.removeEventListener('keydown',kd);window.removeEventListener('keyup',ku);
+  return()=>{window.removeEventListener('blur',blurK);if(rig)pose.cam={pos:cam.position.clone(),target:rig.target.clone()};el.removeEventListener('wheel',wh);shell?.removeEventListener('wheel',whShell);cancelAnimationFrame(raf);ro.disconnect();rig?.dispose();rigRef.current=undefined;window.removeEventListener('pointermove',pmove);window.removeEventListener('pointerup',pup);window.removeEventListener('keydown',kd);window.removeEventListener('keyup',ku);
    scene.traverse(o=>{const mm=o as T.Mesh;mm.geometry?.dispose();const ms=mm.material;if(Array.isArray(ms))ms.forEach(x=>x.dispose());else (ms as T.Material|undefined)?.dispose();});renderer.dispose();cv.remove();};
- },[board,siteId,hallId,overlay,view,onPickRack,onOpenRack,reduced,buildT!==null]); // eslint-disable-line react-hooks/exhaustive-deps
+ },[buildKey,overlay,view,reduced,buildT!==null]); // eslint-disable-line react-hooks/exhaustive-deps
  useEffect(()=>{if(!hint)return;const t=setTimeout(()=>setHint(''),6000);return()=>clearTimeout(t);},[hint]);
  const cur=buildT===null?0:Math.min(8,Math.floor(buildT)),tileTxt=hall&&perfTilesOf(hall)?`${perfTilesOf(hall)!.perRack} × ${TILE_AIRFLOW[perfTilesOf(hall)!.openPct].label} per cabinet`:'';
  return <div className="dc3-root">

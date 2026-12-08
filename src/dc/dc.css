@@ -356,3 +356,8 @@ i.k.cold{background:#dbeafe}i.k.hot{background:#fee2e2}i.k.front{background:#1f2
 @keyframes dc-focus-march{to{stroke-dashoffset:-26}}
 @media (prefers-reduced-motion:reduce){.dc-focus rect{animation:none}}
 .dc-expert{display:flex;align-items:center;gap:6px;font-size:12px;color:#334155;margin:0 0 6px}
+/* v39: setup form fields never overflow the card (long cabinet / cooling names ellipsize) */
+.dc-form{grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}
+.dc-form label{min-width:0}
+.dc-form input,.dc-form select{width:100%;min-width:0;box-sizing:border-box;text-overflow:ellipsis}
+.dc-setup{box-sizing:border-box;overflow:hidden}.dc-setup-site{font-weight:500;color:#6b7785;font-size:15px}
