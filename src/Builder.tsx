@@ -36,6 +36,7 @@ import {cableAt,cableLegend,nextPracticeConfig,nextPracticeLink,noEnd,practiceEn
 import {GuidePanel,DeviceSummary,SetupChecklist,CableGlyph,trayItems,CommandBlock} from './LiveGuideUI';
 import {acceptsCable,plugCable,liveSuggestion,deviceCommands,type GuideAction,type GuideCommands} from './liveGuide';
 import {PortTip} from './PortDetail';
+import {PinnedPortCards,PortCardTip,type PortAction} from './ui/portview/PortCard';
 import {CommandPalette,ShortcutsHelp,type PaletteItem} from './CommandPalette';
 import {DeviceTray,ToolRail,TRAY_CATEGORIES,type ToolMode} from './ui/DeviceTray';
 import {MenuBar,ContextMenu,type Menu,type MenuItem} from './ui/Menus';
@@ -748,6 +749,16 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
    if(port)note(`Quick link from ${dv.name} ${realPortName(dv,port)}: click a highlighted port on the far device.`);}
   setStep('cables');setWireStart({device:id,port});setWireEnd(noEnd());}
  function openCLI(id:string){select(id);setFocus({kind:'device',id});setLiveOpen(true);dismissHoverNow();}
+ const portActionRef=useRef<(a:PortAction)=>void>(()=>{});
+ useEffect(()=>{const f=(e:Event)=>portActionRef.current((e as CustomEvent<PortAction>).detail);window.addEventListener('atlas:port-action',f);return()=>window.removeEventListener('atlas:port-action',f);},[]);
+ /** v40 port card quick actions (shut / no shut / set access VLAN / locate LED / CLI on the interface; cable test runs in the card). */
+ function portAction(a:PortAction){const dv=at(board,a.device);if(!dv)return;const nm=`${dv.name} ${portDisplayName(dv,a.port)}`;
+  if(a.kind==='shut'||a.kind==='noshut'){const dis=a.kind==='shut';update({...board,devices:board.devices.map(x=>x.id!==dv.id?x:{...x,disabled:dis?[...new Set([...x.disabled,a.port])]:x.disabled.filter(q=>q!==a.port)})},`${nm} ${dis?'shut down':'enabled (no shutdown)'}`);}
+  else if(a.kind==='vlan'&&a.vlan){update({...board,devices:board.devices.map(x=>x.id!==dv.id?x:{...x,portProfiles:{...(x.portProfiles??{}),[a.port]:{mode:'access',vlan:a.vlan!}}})},`${nm}: switchport access vlan ${a.vlan}`);}
+  else if(a.kind==='locate'){const hw=((dv as {hw?:Record<string,unknown>}).hw??{}) as Record<string,unknown>,on=hw.locatePort!==a.port;update({...board,devices:board.devices.map(x=>x.id!==dv.id?x:{...x,hw:{...hw,locatePort:on?a.port:undefined}} as Device)},on?`${nm}: locator LED blinking (blue) — find it on the faceplate`:`${nm}: locator LED off`);}
+  else if(a.kind==='cli'){openCLI(dv.id);setConfigPort(a.port);}
+ }
+ portActionRef.current=portAction; /* deep-dive cards (map card) dispatch atlas:port-action */
 
  const removeById=useCallback((id:string)=>{
   const res=deleteDevice(board,id);
@@ -1648,6 +1659,9 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
   const tk=exTask&&exTask.focus&&exTask.focus.device===f.device&&exTask.focus.port===f.port?exTask:undefined,sol=tk?.solution?.find(x=>x.device===f.device),open=f.open??(sol?.mode==='cli'?'cli':sol?.mode==='host'?'desktop':undefined);
   if(open==='cli')window.setTimeout(()=>openCLI(dv.id),0);else if(open==='desktop')window.setTimeout(()=>openConfig(dv.id,'desktop'),0);}
  // Hover pop-ups get out of the way: they fade after 2.5 s and come back when you hover something else.
+ /* v40: 3D port hover → the port card beside the projected socket (viewport rect → scene coordinates) */
+ const [port3d,setPort3d]=useState<{device:string;port:string;rect:{x:number;y:number;w:number;h:number}}|null>(null);
+ const onPortHover3d=useCallback((device:string,port:string|null,rect?:{x:number;y:number;w:number;h:number})=>{setPort3d(port&&rect?{device,port,rect}:null);},[]);
  const hoverKey=`${hoverDev}|${hoverPort?.device??''}:${hoverPort?.port??''}|${hover3d?.id??''}`;
  useEffect(()=>{setTipsHidden(false);if(hoverKey==='|:|')return;const tm=window.setTimeout(()=>whenSettled(()=>setTipsHidden(true)),2500);return()=>window.clearTimeout(tm);},[hoverKey]);
  function unplug(cid:string){const c=board.cables.find(x=>x.id===cid);if(!c)return;update({...board,cables:board.cables.filter(x=>x.id!==cid)},`Unplugged ${endpointLabel(board,c.a)} ↔ ${endpointLabel(board,c.b)}.`);}
@@ -1804,7 +1818,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  function walkShow(){const t=walkTarget;if(!t)return;if(t.deviceId&&at(board,t.deviceId)){select(t.deviceId);if(t.kind==='port')zoomToDevice(t.deviceId);if(t.kind==='psu'||t.kind==='fan'){setFocus({kind:'device',id:t.deviceId});window.setTimeout(()=>document.querySelectorAll('details').forEach(d=>{if(/Anatomy/.test(d.querySelector('summary')?.textContent??''))(d as HTMLDetailsElement).open=true;}),60);}}
   if(t.kind==='rack-u'&&view!=='dc')location.hash='datacenter';}
  let portTip=null;
- if(show2D&&hoverPort&&!quietTips&&!pendingCable&&!wireDrag&&!heldOptic&&!cableGhost){const hd=at(board,hoverPort.device);if(hd&&ports(hd).includes(hoverPort.port)){const [px,py]=toScreen(...portCoords(hd,hoverPort.port));const tbDev=focusDevice??(pick?at(board,pick):undefined),below=py<240||Boolean(tbDev&&tbDev.id===hd.id&&view==='network');portTip=<PortTip board={board} device={hd} port={hoverPort.port} below={below} x={Math.max(150,Math.min(mapSize.w-150,px))} y={below?py+16:py-14}/>;}}
+ if(show2D&&hoverPort&&!quietTips&&!pendingCable&&!wireDrag&&!heldOptic&&!cableGhost){const hd=at(board,hoverPort.device);if(hd&&ports(hd).includes(hoverPort.port)){const [px,py]=toScreen(...portCoords(hd,hoverPort.port));const tbDev=focusDevice??(pick?at(board,pick):undefined),below=py<240||Boolean(tbDev&&tbDev.id===hd.id&&view==='network');portTip=<PortTip board={board} device={hd} port={hoverPort.port} below={below} x={Math.max(150,Math.min(mapSize.w-150,px))} y={below?py+16:py-14} rt={rt} anchor={(()=>{const [hx,hy]=toScreen(...nodeCoords(hd)),k=Math.min(mapSize.w/vw,mapSize.h/vh),ps=panelSpec(hd),w=ps.w*k,h=ps.h*k;return {x:hx-w/2,y:hy-h/2-18,w,h:h+22};})()} target={{x:px,y:py}} bounds={{w:mapSize.w,h:mapSize.h}}/>; /* v40 PortCard: smart placement never covers the port */}}
  if(show2D&&hoverDev&&!hoverPort&&!quietTips&&!pendingCable&&!(focusDevice?.id===hoverDev)){const hd=at(board,hoverDev);if(hd){const [hx,hy]=toScreen(...nodeCoords(hd)),k=Math.min(mapSize.w/vw,mapSize.h/vh),top=hy-panelSpec(hd).h/2*k-22;hoverSummary2d=<DeviceSummary view={guideView} advice={allAdvice.find(a=>a.target.device===hd.id&&(a.kind==='fix'||a.kind==='setup')&&a.priority>=60)?.title} board={board} device={hd} x={hx} y={top<150?hy+panelSpec(hd).h/2*k+14:top} below={top<150}/>;}}
  if(!show2D&&hover3d&&!quietTips&&!(focusDevice?.id===hover3d.id)){const hd=at(board,hover3d.id);if(hd){const below=hover3d.topEdge<150;hoverSummary3d=<DeviceSummary view={guideView} board={board} device={hd} x={hover3d.x} y={below?hover3d.bottomEdge+12:hover3d.topEdge-10} below={below}/>;}}
  const paletteItems:PaletteItem[]=paletteOpen?[
@@ -2177,7 +2191,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
     </div>
    </header>
 
-   <section className="scene full-canvas" ref={canvasRef} aria-label="Build canvas" onContextMenu={e=>{if(!show2D&&!chassisOpen&&hover3d?.id&&(e.target as Element).tagName==="CANVAS")onCtx(e,{kind:"device",id:hover3d.id});}}>
+   <section className="scene full-canvas" ref={canvasRef} aria-label="Build canvas" onPointerDownCapture={()=>{if(port3d)setPort3d(null);}} onContextMenu={e=>{if(!show2D&&!chassisOpen&&hover3d?.id&&(e.target as Element).tagName==="CANVAS")onCtx(e,{kind:"device",id:hover3d.id});}}>
     {hover&&quickTools&&!connecting&&!chassisOpen&&<HoverTools
      board={board}
      anchor={hover}
@@ -2203,7 +2217,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
       health={sid=>{const ids=new Set(devicesIn(board,sid).map(d=>d.id));const bad=allAdvice.some(a=>ids.has(a.target.device)&&a.kind==='fix'&&a.priority>=85),warn=allAdvice.some(a=>ids.has(a.target.device)&&(a.kind==='fix'||a.kind==='setup')&&a.priority>=60);return bad?'bad':warn?'warn':'ok';}}
       healthDetail={(sid:string)=>{const ids=new Set(devicesIn(board,sid).map(d=>d.id));return allAdvice.filter(a=>ids.has(a.target.device)&&(a.kind==='fix'||a.kind==='setup')&&a.priority>=60).slice(0,3).map(a=>a.title).concat(siteWarnings(board,sid).slice(0,3));}}/></div>
     :view==='dc'&&dcFloor&&!chassisOpen?<div className="dc-floor-host"><DcFloor board={board} siteId={dcFloorId} {...(dcShow?{mode:dcShow.mode,view:dcShow.view,focus:dcShow.focus}:{})} insetLeft={0} onChange={(nb,m)=>update(nb,m)} {...({onMessage:(m:string)=>note(m)} as object)} onOpenRack={rid=>{setDcFloor(false);const r=board.racks.find(x=>x.id===rid);if(r){setPlacement(r.id);note(`Rack ${r.name}: drag gear into it, or open the 3D racks view.`);}}} onOpenDevice={id=>{setDcFloor(false);select(id);setFocus({kind:'device',id});}} render3D={hallId=><DcHall3D board={board} siteId={dcFloorId} hallId={hallId} {...({onOpenRack:(rid:string)=>{setDcFloor(false);setThree(false);const r=board.racks.find(x=>x.id===rid);if(r){setPlacement(r.id);note(`Rack ${r.name}: elevation open — drag gear into it, or switch to 3D racks.`);}}} as object)} heatMap onPickRack={rid=>note(`Rack ${board.racks.find(r=>r.id===rid)?.name??rid}`)}/>}/></div>
-    :chassisOpen&&d?<><StoreView store={poseStore}>{sp=><ChassisViewer board={board} device={d} onComponent={sceneComponent} onPatch={(delta,msg)=>patch(d.id,delta,msg)} initialDisassemble={initialDisassemble} swapPose={sp} onPartDrag={onPartDrag3d}/>}</StoreView>{benchEl&&<div className="dnd-swap-3d">{benchEl}</div>}{carry3d}</>:!show2D?(view==='network'?<>{benchEl&&<div className="dnd-swap-3d">{benchEl}</div>}{carry3d}<StoreView store={poseStore}>{sp=><NetworkScene swapPose={sp} onPartDrag={onPartDrag3d}
+    :chassisOpen&&d?<><StoreView store={poseStore}>{sp=><ChassisViewer board={board} device={d} onComponent={sceneComponent} onPatch={(delta,msg)=>patch(d.id,delta,msg)} initialDisassemble={initialDisassemble} swapPose={sp} onPartDrag={onPartDrag3d}/>}</StoreView>{benchEl&&<div className="dnd-swap-3d">{benchEl}</div>}{carry3d}</>:!show2D?(view==='network'?<>{benchEl&&<div className="dnd-swap-3d">{benchEl}</div>}{carry3d}<StoreView store={poseStore}>{sp=><NetworkScene swapPose={sp} onPartDrag={onPartDrag3d} onPortHover={onPortHover3d}
       board={board}
       highlight={highlight}
       selected={pick}
@@ -2216,7 +2230,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
       onComponent={sceneComponent}
       selectedPort={focus?.kind==='port'?{device:focus.device,port:focus.port}:null}
       cableColorMode={cableMode} labels={labels3d} xray={xray} exerciseFocus={guideOpen&&exTask?.focus?{...exTask.focus,label:exTask.title,zoom:exZoom}:null} ghostCable={guideOpen?exTask?.ghost??null:null} heldCable={pendingCable?.from?{a:pendingCable.from,type:pendingCable.type}:null}
-     />}</StoreView></>:<><StoreView store={poseStore}>{sp=><RackScene swapPose={sp} onPartDrag={onPartDrag3d}
+     />}</StoreView></>:<><StoreView store={poseStore}>{sp=><RackScene swapPose={sp} onPartDrag={onPartDrag3d} onPortHover={onPortHover3d}
       board={board}
       highlight={highlight}
       selected={pick}
@@ -2417,6 +2431,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
           const title=`${x.name} · ${portDisplayName(x,p,'long')} — ${endpointConnectorText(x,p)} — ${installed?'linked':match?'compatible and free':'free'}`;
           return <g onContextMenu={e=>live.current.onCtx(e,{kind:'port',id:x.id,port:p})} key={p} data-port={`${x.id}:${p}`} role="button" tabIndex={pick===x.id||connecting||wireStart.device===x.id?0:-1} /* v37 UX-17: a device's ports join the Tab order once it is selected */ aria-label={title} aria-pressed={Boolean(source||dest||selected)} className={`diagram-port port-${portMedium(x,p)}${installed?' port-busy':''}${source||dest||selected?' port-source':''}${match?' port-match':''}${next?' port-next':''}${(src||held||heldOptic)&&!source&&!dest&&!match?' port-dim':''}`}
            onPointerDown={ev=>{if(ev.button!==0)return;ev.stopPropagation();dismissHoverNow();setHoverPort(null);shiftRef.current=ev.shiftKey||ev.ctrlKey||ev.metaKey;wireRef.current={from:e,pid:ev.pointerId,sx:ev.clientX,sy:ev.clientY,moved:false,busy:Boolean(installed)};diagram.current?.setPointerCapture(ev.pointerId);}}
+           onFocus={()=>setHoverPort(e)} onBlur={()=>setHoverPort(h=>h&&sameEndpoint(h,e)?null:h)} /* v40: keyboard focus on a port shows its card too */
            onPointerEnter={()=>{if(drag.current?.moved||panDrag.current)return;window.clearTimeout(portIntent.current);portIntent.current=window.setTimeout(()=>setHoverPort(e),90);}} onPointerLeave={()=>{window.clearTimeout(portIntent.current);if(drag.current?.moved||panDrag.current)return;setHoverPort(h=>h&&sameEndpoint(h,e)?null:h);}}
            onKeyDown={ev=>{const {portTap}=live.current;if(ev.key==='Enter'||ev.key===' '){ev.preventDefault();portTap(e);}}}>
            <title>{title}</title><rect className="port-hit" x={cx-hw/2} y={cy-hh/2} width={hw} height={hh} rx="3"/><rect className="port-ring" x={j.x-.6} y={j.y-.6} width={j.w+1.2} height={j.h+1.2} rx=".9"/>
@@ -2486,7 +2501,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
        {pendingCable?.from&&cablePt&&(()=>{const f=at(board,pendingCable.from.device);if(!f)return null;const [fx,fy]=portCoords(f,pendingCable.from.port),h=heldCablePath(pendingCable.type,[fx,fy],[cablePt.x,cablePt.y]);return <path className={`wire-rubber held dnd-held cable-route cable-${pendingCable.type==='sfp28-dac'?'dac':pendingCable.type==='os2-lc-lc'?'os2':pendingCable.type.startsWith('cat')?'copper':'fiber'}`} data-held-sag={h.sag.toFixed(0)} d={h.d} style={{stroke:h.color,strokeWidth:`${h.width}px`}}/>;})()}
        {wireDrag&&(()=>{const f=at(board,wireDrag.from.device);if(!f)return null;const [fx,fy]=portCoords(f,wireDrag.from.port),h=heldCablePath(wireType(f,wireDrag.from.port),[fx,fy],[wireDrag.x,wireDrag.y]);return <path className="wire-rubber dnd-held" d={h.d} style={{strokeWidth:`${h.width}px`}}/>;})()}
       </svg>}
-      {hoverSummary2d}{portTip}{selToolbar}{welcomeCard}
+      {hoverSummary2d}{portTip}<span className={portTip?'tb-yield':undefined} style={{display:'contents'}}>{selToolbar}</span>{welcomeCard}<PinnedPortCards board={board} rt={rt} onAction={portAction}/> {/* v40: the device action bar yields while a port card is open (QA40 P0); P pins a card */}
       {teach&&!chassisOpen&&!focusCard&&!dndCoach&&!walk&&<TeachingToast key={teach.n} shift={guideOpen||plannerOpen||historyOpen||Boolean(osiOpen)} card={teach.card} level={level} autoQuiz={teach.quiz} seed={teach.n} onClose={()=>setTeach(null)} onTry={tryTeach}/>}
       {cableGhost&&(()=>{const m=cableMech(cableGhost.type),tail=heldCablePath(cableGhost.type,[2,18],[-70,135],.25);return <div className="dnd-carry-free cable-ghost" style={{left:cableGhost.x,top:cableGhost.y}} aria-hidden="true">
         <svg className="dnd-carry-tail" width="120" height="150" viewBox="-80 0 120 150"><path d={tail.d} style={{stroke:m.color,strokeWidth:`${Math.max(1.6,tail.width)}px`}}/></svg>
@@ -2533,7 +2548,8 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
     {guideOpen&&!chassisOpen&&<LabGuide board={board} rt={rt} state={exState} setState={s=>{setExState(s?{...s,open:true}:null);}} onStart={startExercise} onRunSolution={runSolution} onFocus={exerciseFocus} onApplyBoard={(nb,msg)=>update(nb,msg)} onTask={setExTask} onProgress={recordProgress} in3D={!show2D} onShow3D={tk=>{const again=!show2D&&exTask?.id===tk.id&&!exZoom;setExZoom(again);setExTask(tk);if(view==='network')setNet3d(true);else setThree(true);note(again?`3D close-up: ${tk.title} (click again to frame the whole device)`:`3D: ${tk.title} — click Focus in 3D again for a close-up`);}} onClose={()=>{setGuideOpen(false);if(exState)setExState({...exState,open:false});}}/>}
     {trafficOpen&&!chassisOpen&&<TrafficPanel board={board} flows={flows} setFlows={setFlows} running={trafficOn} setRunning={on=>{setTrafficOn(on);note(on?'Traffic running: cables show load (green → red) and every port counter reflects it.':'Traffic stopped.');}} result={traffic} onClose={()=>setTrafficOpen(false)} onShowPath={c=>setHighlight(c)}/>}
     {inspectId&&at(board,inspectId)&&<InspectPanel board={board} device={at(board,inspectId)!} rt={rt} onClose={()=>setInspectId('')}/>}
-    {hoverSummary3d}
+    {port3d&&(!show2D||chassisOpen)&&!quietTips?(()=>{const hd=at(board,port3d.device),sec=canvasRef.current?.getBoundingClientRect();if(!hd||!sec||!ports(hd).includes(port3d.port))return null;
+     return <div className="port3d-layer" aria-live="polite"><PortCardTip board={board} device={hd} port={port3d.port} rt={rt} anchor={{x:port3d.rect.x-sec.left,y:port3d.rect.y-sec.top,w:port3d.rect.w,h:port3d.rect.h}} bounds={{w:sec.width,h:sec.height}}/></div>;})():hoverSummary3d}
     {paletteOpen&&<CommandPalette items={paletteItems} onClose={()=>setPaletteOpen(false)}/>}
     {helpOpen&&<ShortcutsHelp context={diagramShown?'diagram':view==='dc'?(three||dcFloor?'3d':'dc'):net3d?'3d':'map'} onClose={()=>setHelpOpen(false)}/>}
     <Presence show={Boolean(plannerOpen&&!chassisOpen)}><PlannerPanel engine={engine} key={assistTab??'x'} initialTab={assistTab} board={board} rt={rt} progress={progress} onApply={(nb,m)=>update(nb,m)} onFocus={f=>exerciseFocus(f)} onRunCli={(dev,lines)=>runCommands({device:dev,lines})} onStartExercise={id=>{const ex=findEx(id);if(ex){setPlannerOpen(false);startExercise(ex);}}} onClose={()=>setPlannerOpen(false)} onAdd={(k,m)=>addDevice(k as Kind,undefined,m)} onAddSite={(plan,tier)=>{const kind=(tier==='data-center'||tier==='datacenter'?'datacenter':tier) as never;try{const r=importAsSiteDetailed(board,plan.board,kind);setPlannerOpen(false);update(r.board,`Added ${plan.title} to the world as a new site.${r.warnings?.length?' '+r.warnings.join(' '):''}`);onNavigate?.('world');}catch(e){note(`Could not add the site: ${(e as Error).message}`);}}} onBuild={plan=>{tidyNext.current=false;setPlannerOpen(false);setStep('test');replace(plan.board,`Built: ${plan.title}. ${plan.summary} Ctrl+Z (or File ▸ Restore previous workspace) brings back your previous workspace.`);if(plan.unconfigured&&plan.buildGuide?.length)setGuide({title:plan.title,steps:plan.buildGuide});setPdus([]);setSimEvents([]);setSimCursor(-1);rt.clearArp();window.setTimeout(()=>fitRef.current(),80);}}/></Presence>

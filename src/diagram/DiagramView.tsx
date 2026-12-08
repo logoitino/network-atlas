@@ -9,6 +9,8 @@ import {autoLayout,placed,type Pt} from './layout';
 import {DiagramSvg,geometry,footprint,DEFAULT_LAYERS,type DiagramLayers} from './DiagramSvg';
 import {svgToPng,download,renderDiagramSvg} from './export';
 import {wheelIntent,zoomAt,panBy,type Cam,type Box} from '../motion/mapCamera';
+import {PortCardTip} from '../ui/portview/PortCard';
+import {at,ports} from '../board';
 import './diagram.css';
 
 const LAYERS_KEY='atlas.diagram.layers';
@@ -47,6 +49,14 @@ export function DiagramView({board,rt,selected,lit,packet,onSelect,onPort,onLayo
  useEffect(()=>{const before=()=>{svgRef.current?.setAttribute('viewBox',`${g.bounds.x} ${g.bounds.y} ${g.bounds.w} ${g.bounds.h}`);},after=()=>{svgRef.current?.setAttribute('viewBox',vbOf(live.current??cam));};
   window.addEventListener('beforeprint',before);window.addEventListener('afterprint',after);return()=>{window.removeEventListener('beforeprint',before);window.removeEventListener('afterprint',after);};});
  const toDiagram=(cx:number,cy:number):Pt=>{const s=svgRef.current;if(!s)return {x:0,y:0};const p=s.createSVGPoint();p.x=cx;p.y=cy;const q=p.matrixTransform(s.getScreenCTM()!.inverse());return {x:q.x,y:q.y};};
+ /* v40: hovering (or keyboard-focusing) a port pill shows the port card beside it — never over it; P pins, Esc closes */
+ const [tip,setTip]=useState<{device:string;port:string;rect:{x:number;y:number;w:number;h:number}}|null>(null);
+ const tipFor=(el:Element|null)=>{const g=el?.closest('[data-pill]');const v=g?.getAttribute('data-pill');const h=host.current;if(!g||!v||!h)return null;const i=v.indexOf(':'),device=v.slice(0,i),port=v.slice(i+1);if(!port)return null;const r=g.getBoundingClientRect(),hr=h.getBoundingClientRect();return {device,port,rect:{x:r.left-hr.left,y:r.top-hr.top,w:r.width,h:r.height}};};
+ useEffect(()=>{const h=host.current;if(!h)return;const over=(e:Event)=>{if(ptr.current?.moved)return;const t=tipFor(e.target as Element);setTip(o=>t?(o&&o.device===t.device&&o.port===t.port?o:t):o&&!(e.target as Element).closest?.('[data-pill]')?null:o);};
+  const out=(e:PointerEvent)=>{if(!(e.relatedTarget as Element|null)?.closest?.('[data-pill]'))setTip(null);};const fin=(e:FocusEvent)=>{const t=tipFor(e.target as Element);if(t)setTip(t);};const fout=()=>setTip(null);
+  const key=(e:KeyboardEvent)=>{const g=(e.target as Element).closest?.('[data-pill]');if(e.key==='Escape'){setTip(null);return;}if(!g||(e.key!=='Enter'&&e.key!==' '))return;e.preventDefault();const v=g.getAttribute('data-pill')!,i=v.indexOf(':');onPort(v.slice(0,i),v.slice(i+1));};
+  h.addEventListener('pointerover',over);h.addEventListener('pointerout',out);h.addEventListener('focusin',fin);h.addEventListener('focusout',fout);h.addEventListener('keydown',key);
+  return()=>{h.removeEventListener('pointerover',over);h.removeEventListener('pointerout',out);h.removeEventListener('focusin',fin);h.removeEventListener('focusout',fout);h.removeEventListener('keydown',key);};});
  const ptr=useRef<{kind:'pan'|'dev';id?:string;sx:number;sy:number;c0:Cam;d0?:Pt;off?:Pt;moved:boolean}|null>(null);
  const down=(e:RPointerEvent<HTMLDivElement>)=>{if(e.button!==0||(e.target as Element).closest('.dg-panel,.dg-plan,.dg-panel-pill'))return;const t=e.target as Element,dv=t.closest('[data-dev]')?.getAttribute('data-dev')??undefined;
   const c0=live.current??cam;if(dv&&dv.startsWith('grp:')){ptr.current={kind:'pan',id:dv,sx:e.clientX,sy:e.clientY,c0,moved:false};}else if(dv){const p=pos.get(dv)!,q=toDiagram(e.clientX,e.clientY);ptr.current={kind:'dev',id:dv,sx:e.clientX,sy:e.clientY,c0,d0:p,off:{x:q.x-p.x,y:q.y-p.y},moved:false};}
@@ -102,6 +112,7 @@ export function DiagramView({board,rt,selected,lit,packet,onSelect,onPort,onLayo
     {m.devices.filter(d=>d.host).map(d=><tr key={d.id}><td>{d.name}</td><td>{d.host!.mode==='dhcp'?'DHCP ':''}{d.host!.ip?`${d.host!.ip}/${d.host!.prefix??''}`:'—'}</td><td>{d.host!.gateway??''}</td><td>{d.host!.vlan??''}</td></tr>)}
    </tbody></table>
   </section>}
+  {tip&&!drag&&(()=>{const d=at(board,tip.device);if(!d||!ports(d).includes(tip.port))return null;const h=host.current;return <div className="dg-tip-layer"><PortCardTip board={board} device={d} port={tip.port} rt={rt} anchor={tip.rect} bounds={{w:h?.clientWidth??1000,h:h?.clientHeight??700}}/></div>;})()}
   {!m.devices.length&&<div className="dg-empty">Add devices and cables on the 2D map — the diagram draws itself from them.</div>}
  </div>;
 }

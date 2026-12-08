@@ -124,7 +124,7 @@ test('datasheet fixes: EX4300 VC ports, PSU-dependent PoE, SFP56, AP-635 E1 + Cl
  const ap={...make('ap',0),modelKey:'ap-635'} as Device;assert.deepEqual([...ports(ap)],['Cu1','Cu2']);
  const sw={...make('switch',1),id:'sw',name:'SW'} as Device,apd={...ap,id:'ap',name:'AP'};let b={...blank(),devices:[sw,apd]};b=plugCable(b,{device:'sw',port:'Cu1'},{device:'ap',port:'Cu1'},'cat6a-ethernet').board!;assert.equal(portStat(b,sw,'Cu1').poe?.cls,5);
  const fs={...make('switch',0),modelKey:'fs-148f-poe'} as Device,fp=ports(fs).filter(p=>physicalPortForSlot(fs,p)?.connector==='RJ45');assert.equal(fp.filter(p=>poePort(fs,p)).length,24);
- const fg=panelSpec({...make('firewall',0),modelKey:'fortigate-100f'} as Device);assert.ok(fg.jacks.some(j=>j.label==='dmz')&&fg.jacks.some(j=>j.label==='ha2'));
+ const fg=panelSpec({...make('firewall',0),modelKey:'fortigate-100f'} as Device);assert.ok(fg.jacks.some(j=>j.label.split(' · ')[0]==='dmz')&&fg.jacks.some(j=>j.label==='ha2'));
 });
 
 test('QA: jack legends, BMC only on servers, PSU part numbers, fixed FPR-1140 PSU', async ()=>{
@@ -134,7 +134,7 @@ test('QA: jack legends, BMC only on servers, PSU part numbers, fixed FPR-1140 PS
  assert.ok(q.filter((_,i)=>i%2===0).every(j=>j.y<0)&&q.filter((_,i)=>i%2===1).every(j=>j.y>0),'odd top / even bottom');
  const leds=ar.extras.filter(e=>e.kind==='led');for(const j of ar.jacks)for(const e of leds)assert.ok(!(j.x<e.x+e.w&&e.x<j.x+j.w&&j.y<e.y+e.h&&e.y<j.y+j.h),`${j.label} overlaps an LED`);
  const fg=panelSpec({...make('firewall',0),modelKey:'fortigate-100f'} as Device).jacks.map(j=>jackLegend(j));
- for(const want of ['MGMT','HA1','HA2','DMZ','WAN1','WAN2','1','16','X1','X2','SFP1','SFP8'])assert.ok(fg.includes(want),`FortiGate 100F legend ${want}`);
+ for(const want of ['MGMT','HA1','HA2','DMZ','WAN1','WAN2','1','12','13','16','17','20','X1','X2'])assert.ok(fg.includes(want),`FortiGate 100F legend ${want}`);
  assert.equal(fg.filter(x=>x==='MGMT').length,1);
  const r760=panelSpec(make('server',0)).jacks.map(j=>jackLegend(j));assert.ok(!r760.includes('28'));assert.ok(r760.includes('OCP1')&&r760.includes('OCP2'));
  for(const d of catalogDevices())if(d.kind!=='server')assert.ok(!deviceComponents(d).some(c=>c.kind==='bmc'),`${tag(d)} has no BMC`);
@@ -162,4 +162,20 @@ test('hosts: the faceplate name (label before " · ") and the CLI interface name
   for(const slot of ports(d)){if(slot==='Mgmt0')continue;const lab=realPortName(d,slot),face=(lab.match(/^([a-z][a-z0-9]*) · /)??lab.match(/^[A-Z][^·]* · ([a-z][a-z0-9]*) · /))?.[1]??lab.split(' · ')[0],cli=cliName({...d,id:d.id??'x'} as Device,slot);if(face!==cli)bad.push(`${tag(d)} ${slot}: faceplate "${face}" vs CLI "${cli}"`);}}
  assert.deepEqual(bad,[]);
  const r760={...make('server',0),id:'s',modelKey:'r760'} as Device;assert.deepEqual(['Cu1','Cu2','Cu3','Fo1'].map(p=>cliName(r760,p)),['idrac','eno1','eno2','ens3f0']);
+});
+
+test('QA40 part A: FortiGate 100F 12 RJ-45 + 4 shared pairs + 4 SFP (no port21–24), PA-3220 HA1-B + HSCI + 8 LEDs, Nexus 93180 no MODE + BCN/STS/ENV + 4 fans, C9500 front service + RESET, C9200 front console/USB', async ()=>{
+ const {jackLegend}=await import('../src/panels.ts');const {deviceComponents}=await import('../src/anatomy.ts');
+ const fg=panelSpec({...make('firewall',0),modelKey:'fortigate-100f'} as Device).jacks;
+ assert.equal(fg.filter(j=>/^port\d+$/.test(j.label)).length,16,'port1–12 + port17–20');assert.ok(!fg.some(j=>/^port2[1-4]/.test(j.label)));
+ assert.equal(fg.filter(j=>/shared media/.test(j.label)).length,8);assert.ok(fg.some(j=>j.label==='x2'&&j.slot==='Fo10')&&fg.some(j=>j.label==='port17'&&j.slot==='Fo2'),'slot ids stable');
+ const pa=panelSpec({...make('firewall',0),modelKey:'pa-3220'} as Device);assert.ok(pa.jacks.some(j=>j.label==='HA1-B')&&pa.jacks.some(j=>/^HSCI/.test(j.label)));
+ assert.equal(pa.extras.filter(e=>e.kind==='led').length,8);assert.ok(!pa.extras.some(e=>e.kind==='screen'));
+ const nx={...make('switch',0),reference:'nexus-93180yc-fx3'} as Device,nxs=panelSpec(nx);
+ assert.ok(!deviceComponents(nx).some(c=>c.id==='button:MODE'),'no MODE on Nexus');assert.deepEqual(nxs.extras.filter(e=>e.kind==='led').map(e=>e.label),['BCN','STS','ENV']);
+ assert.equal(panelSpec(nx,{side:'rear'}).extras.filter(e=>/^FAN/.test(e.text??'')).length,4);
+ const c95=panelSpec({...make('switch',0),modelKey:'c9500-48y4c'} as Device);assert.ok(c95.jacks.some(j=>j.slot==='Mgmt0')&&c95.jacks.filter(j=>j.type==='usb').length===2);
+ assert.ok(c95.extras.some(e=>e.label==='RESET')&&!panelSpec({...make('switch',0),modelKey:'c9500-48y4c'} as Device,{side:'rear'}).jacks.some(j=>/console/i.test(j.label)),'service ports on the front, none on the rear');
+ for(const m of ['c9200-48p','c9200l-24p-4x']){const f=panelSpec({...make('switch',0),modelKey:m} as Device);assert.ok(f.jacks.some(j=>/mini-B console/.test(j.label))&&f.jacks.some(j=>/Type-A/.test(j.label)),m);}
+ void jackLegend;
 });

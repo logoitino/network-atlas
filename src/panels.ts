@@ -10,8 +10,8 @@ import {deviceUnits} from './board.ts';
    compressed so ports stay clickable. Only jacks with a `slot` are simulated lab interfaces. */
 export type JackType='rj45'|'sfp'|'qsfp'|'lc'|'mpo'|'usb'|'serial'|'blank';
 export type Conn='QSFP+'|'PON'|'OSFP1600'|'OSFP'|'STACK'|'SFP56'|'RJ45'|'SFP'|'SFP+'|'SFP28'|'QSFP'|'QSFP28'|'QSFP56'|'QSFP-DD'|'LC'|'MPO'|'USB'|'SmartSerial'|'management';
-export type Jack={/** Field-replaceable module bay this jack belongs to. */module?:string;/** Copper line rate in Gb/s when it differs from 1G (mGig 2.5/5/10). */rate?:number;x:number;y:number;w:number;h:number;type:JackType;conn:Conn;label:string;slot?:string;simulated?:boolean;/** Silkscreen legend printed by the jack when it differs from the derived one (e.g. 'WAN1', 'SFP3'). */legend?:string};
-export type Extra={kind:'psu'|'module'|'vent'|'screen'|'led'|'text'|'button'|'ground';x:number;y:number;w:number;h:number;fill?:string;text?:string;/** Name of the part (not drawn on the faceplate; text is). */label?:string};
+export type Jack={/** Combo (shared-media) connector: the second face of the interface in this slot — one interface, two connectors (FortiGate 13–16). */combo?:string;/** Field-replaceable module bay this jack belongs to. */module?:string;/** Copper line rate in Gb/s when it differs from 1G (mGig 2.5/5/10). */rate?:number;x:number;y:number;w:number;h:number;type:JackType;conn:Conn;label:string;slot?:string;simulated?:boolean;/** Silkscreen legend printed by the jack when it differs from the derived one (e.g. 'WAN1', 'SFP3'). */legend?:string};
+export type Extra={kind:'psu'|'module'|'vent'|'screen'|'led'|'text'|'button'|'ground';x:number;y:number;w:number;h:number;fill?:string;text?:string;/** Name of the part (not drawn on the faceplate; text is). */label?:string;/** Module handle / latch colour (airflow-coded on fans and PSUs). */handle?:string};
 export type Shape='rack'|'laptop'|'tower'|'ap'|'disk'|'phone';
 export type PanelSpec={/** server jack labels carry their OS interface name (hostNamed) */hostNamed?:boolean;w:number;h:number;u:number;shape:Shape;body:string;bezel:string;ink:string;brand:string;model:string;view:string;jacks:Jack[];extras:Extra[];note?:string;legend?:string[];poe?:boolean;/** Hot-swap fan trays drawn at the rear (defaults per kind). */fans?:number;/** Jacks already resized to real aperture proportions (trueScaleJacks). */trueScale?:boolean;/** rearJacks/rearExtras describe the COMPLETE rear face (vendor rear layout), not just extra ports. */rearFull?:boolean;/** Note shown for the rear face when rearFull. */rearNote?:string;/** Front-I/O gear: data or stack ports on the REAR face (rear-face coordinates; carry slots). */rearJacks?:Jack[];/** Extra rear-face drawing (coolant QDs, NVLink spine) for front-I/O gear. */rearExtras?:Extra[];/** Rack the gear is built for: 19-inch EIA (default) or 21-inch Open Rack V3. */rackStandard?:RackStandard};
 export type RackStandard='eia19'|'orv3';
@@ -47,6 +47,8 @@ function cages(count:number,o:{x0:number;y0:number;pitch:number;rowGap:number;w:
 const leds=(x:number,n=2):Extra[]=>Array.from({length:n},(_,i)=>({kind:'led',x,y:-8+i*6,w:3,h:3,fill:i===2?'#e0b23a':'#3fd27c'}));
 /** Blue beacon/locator LED under a three-LED column. */
 const beaconLed=(x:number):Extra=>({kind:'led',x,y:10,w:3,h:3,fill:'#3b82f6',label:'BEACON'});
+/** Catalyst 9200 mode LEDs (HIG): SYST, STAT, SPD in the first column, STCK and PoE beside them (MODE selects which the port LEDs show). */
+const C9200_MODE_LEDS:Extra[]=[{kind:'led',x:-158,y:-10,w:3,h:3,fill:'#3fd27c',label:'SYST'},{kind:'led',x:-158,y:-4,w:3,h:3,fill:'#3fd27c',label:'STAT'},{kind:'led',x:-158,y:2,w:3,h:3,fill:'#3a3f43',label:'SPD'},{kind:'led',x:-153,y:-10,w:3,h:3,fill:'#3a3f43',label:'STCK'},{kind:'led',x:-153,y:-4,w:3,h:3,fill:'#3a3f43',label:'PoE'}];
 const cu4=(n:number)=>n<=4?`Cu${n}`:undefined;
 const fo2=(i:number)=>i<=2?`Fo${i}`:undefined;
 const rack=(p:Omit<PanelSpec,'w'|'shape'|'h'>&{h?:number}):PanelSpec=>({w:RACK_FACE_W,shape:'rack',h:p.h??p.u*U_H,...p});
@@ -59,14 +61,14 @@ export const usesPanelPorts=(d:D)=>{const m=defaultPanelModel(d);return Boolean(
 /** Status-LED legends, one label per front LED in panel order (illustrative of each vendor's style). */
 const LEGEND:Record<string,string[]>={
  'arista-7060x6-64pe':['STATUS','FAN','PSU1','PSU2'],'arista-7050dx4-32s':['STATUS','FAN','PSU1','PSU2'],'arista-7050cx4-24d8':['STATUS','FAN','PSU1','PSU2'],'arista-7280cr3a-32d4':['STATUS','FAN','PSU1','PSU2'],'arista-720xp-48zc2':['STATUS','FAN','PSU'],'arista-722xpm-48zy8':['STATUS','FAN','PSU'],'arista-710p-16p':['STATUS','POE','LOCATOR'],'nexus-9508':['STS','FAN','PSU'],'arista-7804r4':['STATUS','FAN','PSU'],
- 'c9200-48p':['SYST','STAT','PoE','BEACON','STACK'],'ex4400-48p':['ALM','SYS','MST'],'c9407r':['SYS','FAN','PSU'],
+ 'c9200-48p':['SYST','STAT','SPD','STCK','PoE','BEACON'],'ex4400-48p':['ALM','SYS','MST'],'c9407r':['SYS','FAN','PSU'],
  'archer-ax55':['PWR','INTERNET','WIFI'],'c9300x-48hx':['UID','SYST','ACTV','STCK','SPED','PoE'],'cx6100-48g':['HEALTH','LOCATOR'],'ex2300-48p':['ALM','SYS','MST'],'fs-148f-poe':['STATUS','PWR'],
  'arista-7050cx3-32s':['STATUS','FAN','PSU1','PSU2'],'arista-7280sr3-48yc8':['STATUS','FAN','PSU1','PSU2'],'nexus-9336c-fx2':['STS','ENV','BCN'],
- 'nexus-93180yc-fx3':['STS','BCN'],'qfx5120-48y':['ALM','SYS'],'cx-8325-jl625a':['HLTH','LOC'],
- 'c9300-48p':['UID','SYST','ACTV','STCK','SPED','PoE'],'c9200l-24p-4x':['SYST','STAT','PoE','BEACON'],'c9500-48y4c':['SYST','BCN'],'ex4300-48p':['ALM','SYS'],'cx6300m-48p':['HLTH','LOC'],
+ 'nexus-93180yc-fx3':['BCN','STS','ENV'],'qfx5120-48y':['ALM','SYS'],'cx-8325-jl625a':['HLTH','LOC'],
+ 'c9300-48p':['UID','SYST','ACTV','STCK','SPED','PoE'],'c9200l-24p-4x':['SYST','STAT','SPD','STCK','PoE','BEACON'],'c9500-48y4c':['SYST','BCN'],'ex4300-48p':['ALM','SYS'],'cx6300m-48p':['HLTH','LOC'],
  'mx204':['ALM','SYS'],
  'wedge100s-32x':['SYS','FAN','PSU1','PSU2'],'wedge400':['SYS','FAN','PSU1','PSU2'],'minipack':['SYS','FAN','PSU','SCM'],'minipack2':['SYS','FAN','PSU','SCM'],'backpack':['SYS','FAN','PSU','FC'],'arista-7368x4':['STATUS','FAN','PSU1','PSU2'],
- 'yosemite-v3':['PWR','ID'],'tioga-pass':['PWR','ID'],'grand-teton':['PWR','GPU','NIC'],'bryce-canyon':['PWR','HDD'],'orv3-power-shelf':['AC','DC','ALM'],'orv3-bbu-shelf':['CHG','BKP','ALM'],'c8300-2n2s-4t2x':['SYS'],'fpr-1140':['PWR','STAT'],'pa-3220':['PWR','STS','HA'],'fortigate-100f':['PWR','STATUS','HA'],
+ 'yosemite-v3':['PWR','ID'],'tioga-pass':['PWR','ID'],'grand-teton':['PWR','GPU','NIC'],'bryce-canyon':['PWR','HDD'],'orv3-power-shelf':['AC','DC','ALM'],'orv3-bbu-shelf':['CHG','BKP','ALM'],'c8300-2n2s-4t2x':['SYS'],'fpr-1140':['PWR','STAT'],'pa-3220':['PWR','STS','HA','TMP','ALM','FANS','PWR1','PWR2'],'fortigate-100f':['PWR','STATUS','HA'],
 };
 /** Default status-LED legend per vendor family (used when a model has no explicit LEGEND entry). */
 export function ledLegend(brand:string,model:string,kind:string):string[]{
@@ -175,9 +177,12 @@ function otherFace(d:D,s:PanelSpec,side:PanelSide):PanelSpec{
  }
  // Fixed internal fans (no field-replaceable trays) show as grilles, not FRU modules (hardware.FIXED_FANS).
  const fixedFans=FIXED_FANS.has(d.modelKey??'');if(fixedFans&&s.fans!==0)extras.push({kind:'vent',x:-W/2+ear+4,y:-Math.min(H-8,40)/2,w:Math.min(120,W/2-ear-30),h:Math.min(H-8,40),label:'Fixed fan grille (fans not field-replaceable)'});
- const fans=fixedFans?0:s.fans??(d.kind==='switch'?3:d.kind==='server'||d.kind==='router'?4:2),fw=Math.min(40,(W/2-ear-28)/Math.max(1,fans)-3),fh=Math.min(H-8,40);
+ const fans=fixedFans?0:s.fans??psuSpec(d)?.fanTray?.count??(d.kind==='switch'?3:d.kind==='server'||d.kind==='router'?4:2),fw=Math.min(40,(W/2-ear-28)/Math.max(1,fans)-3),fh=Math.min(H-8,40);
  const fanLeft=!REAR_PSU_LEFT(s.brand)||prof.feed==='busbar';
- for(let i=0;i<fans;i++)extras.push({kind:'module',x:fanLeft?-W/2+ear+i*(fw+3):W/2-ear-(fans-i)*(fw+3),y:-fh/2,w:fw,h:fh,fill:'#2b3035',text:`FAN ${i+1} ${flow==='back-to-front'?'⊗':'⊙'}`});
+ // QA40: fan handle colour follows the configured airflow per vendor (Cisco Nexus burgundy = port-side intake, blue = exhaust;
+ // Arista red = forward, blue = reverse); fixed-colour or label-only conventions draw a neutral handle
+ const hand=handleHex(d,flow);
+ for(let i=0;i<fans;i++)extras.push({kind:'module',x:fanLeft?-W/2+ear+i*(fw+3):W/2-ear-(fans-i)*(fw+3),y:-fh/2,w:fw,h:fh,fill:'#2b3035',text:`FAN ${i+1} ${flow==='back-to-front'?'⊗':'⊙'}`,...(hand?{handle:hand}:{})});
  // Airflow legend in the free centre strip under the ground lug (clear of the brand line at the bottom-left).
  if(s.fans!==0)extras.push({kind:'text',x:-26,y:Math.min(H/2-8,sy+19),w:50,h:7,text:flow==='back-to-front'?'⊗ AIR B→F':'⊙ AIR F→B',label:flow==='back-to-front'?'Airflow: intake at the rear (back-to-front)':'Airflow: exhaust at the rear (front-to-back)'});
  if(!extras.length)extras.push({kind:'text',x:-W/4,y:-6,w:W/2,h:12,text:jacks.length?'Rear · power input only':'Rear · no ports'});
@@ -219,11 +224,24 @@ export function plugTagAnchor(spec:Pick<PanelSpec,'jacks'|'w'|'h'>,j:Pick<Jack,'
  if(!below)return {x,y:Math.min(spec.h/2-.6,j.y+j.h+8)};
  return {x:j.x+j.w+1.2,y:j.y+j.h/2+1};
 }
+/** Fan/PSU handle colour for the device's airflow from the model's PSU spec (undefined: no colour code). */
+export function handleHex(d:D,flow:string):string|undefined{
+ const sp=psuSpec(d);if(!sp)return undefined;const dir=flow==='back-to-front'?'port-side-exhaust':'port-side-intake';
+ const h=(sp.airflow.find(a=>a.dir===dir)??sp.airflow[0])?.handle??'';
+ return /burgundy/i.test(h)?'#7b2232':/\bred\b/i.test(h)?'#c0392b':/blue/i.test(h)?'#2f6fd6':/gold|orange/i.test(h)?'#d29a2a':undefined;
+}
+/** PoE standard printed by the PoE port field, per model (QA40: not every PoE switch is 802.3at). */
+export const POE_STD:Record<string,string>={'c9300-48p':'PoE+ · 802.3at · 30 W','c9300x-48hx':'UPOE+ · 802.3bt Type 4 · 90 W','c9200-48p':'PoE+ · 802.3at · 30 W','c9200l-24p-4x':'PoE+ · 802.3at · 30 W',
+ 'ex4300-48p':'PoE+ · 802.3at · 30 W','ex4400-48p':'PoE+ · 802.3at · 30 W','ex2300-48p':'PoE+ · 802.3at · 30 W','arista-720xp-48zc2':'802.3at 30 W · 802.3bt 60 W (41–48)','arista-722xpm-48zy8':'802.3bt Type 3 · 60 W','arista-710p-16p':'PoE+ · 802.3at · 30 W'};
+export const poeStandardOf=(d:D)=>POE_STD[d.reference??defaultPanelModel(d)??'']??'PoE+ · 802.3at';
 function serviceButtons(d:D,s:PanelSpec):Extra[]{
  if(s.shape!=='rack'||/^rear/i.test(s.view))return [];
  const leds=s.extras.filter(e=>e.kind==='led');if(!leds.length)return [];
  const minX=Math.min(...leds.map(e=>e.x)),maxY=Math.max(...leds.map(e=>e.y+e.h)),minY=Math.min(...leds.map(e=>e.y));
- const isCisco=/catalyst|c9/i.test(`${s.brand} ${s.model}`);
+ // QA40: by model family, not a substring — Nexus has no MODE button; the high-performance C9500 has RESET; Catalyst 9200/9300 MODE
+ const mdl=`${s.brand} ${s.model}`;if(/nexus|N9K-/i.test(mdl))return [];
+ const key=String(d.modelKey??d.reference??'');const isCisco=(/catalyst/i.test(mdl)||/^c9[23]00/.test(key))&&!/C9500-(48Y4C|24Y4C|32C|32QC)/i.test(mdl);
+ if(/C9500-(48Y4C|24Y4C|32C|32QC)/i.test(mdl))return [];
  const label=isCisco?'MODE':'RESET';if(!isCisco&&!(d.modelKey&&Object.hasOwn(META_SLOTS,d.modelKey))&&d.kind!=='firewall')return [];
  const rects=[...s.jacks,...s.extras];const free=(x:number,y:number,w:number,h:number)=>x>=-s.w/2&&x+w<=s.w/2&&y>=-s.h/2&&y+h<=s.h/2&&!rects.some(r=>x<r.x+r.w&&r.x<x+w&&y<r.y+r.h&&r.y<y+h);
  for(const [x,y] of [[minX,maxY+2],[minX,minY-6],[minX+6,maxY+2],[minX-6,maxY+2],[minX+6,minY]])if(free(x,y,4,4))return [{kind:'button',x,y,w:4,h:4,fill:'#c9d1d6',label}];
@@ -317,18 +335,28 @@ function baseSpec(d:D):PanelSpec{
   const r=REF[d.reference];
   const sfp=field(48,{x0:-147,y0:-9,pitch:10.15,rowGap:10,block:6,blockGap:1.6,w:9.9,h:6.1,type:'sfp',conn:'SFP28',name:n=>d.reference==='qfx5120-48y'?`xe-0/0/${n-1}`:d.reference==='cx-8325-jl625a'?`1/1/${n}`:`Ethernet1/${n}`,slot:cu4});
   const q=cages(r.qsfp,{x0:106,y0:-10,pitch:13.9,rowGap:11,w:13,h:6.1,type:'qsfp',conn:'QSFP28',name:i=>d.reference==='nexus-93180yc-fx3'?`Ethernet1/${48+i}`:d.reference==='qfx5120-48y'?`et-0/0/${47+i}`:`1/1/${48+i}`,slot:fo2});
+  if(d.reference==='nexus-93180yc-fx3'){
+   // Cisco Nexus 93180YC-FX3 HIG: port-side left — BCN (blue), STS, ENV LEDs and the timing I/O (1PPS and 10 MHz SMB, GNSS antenna SMA);
+   // rear: PSU 1 / PSU 2, four fan modules (NXA-FAN-35CFM-PI/-PE), console, mgmt0, USB and the ToD port (RJ-45, RS-422). No MODE button.
+   // timing I/O are coax (SMB/SMA) connectors, not Ethernet: drawn as gold barrels beside the LEDs (no lab slot)
+   const tim:Extra[]=[{kind:'module',x:-165,y:-11,w:3.4,h:3.4,fill:'#c9a34a',label:'1PPS · SMB timing input/output'},{kind:'module',x:-165,y:-4,w:3.4,h:3.4,fill:'#c9a34a',label:'10 MHz · SMB frequency reference'},{kind:'module',x:-165,y:3,w:3.6,h:3.6,fill:'#d4af37',label:'GNSS · SMA antenna input'}];
+   const lx=-159.5;
+   return rack({u:1,body:r.body,bezel:'#454c53',ink:'#e9eef0',brand:r.brand,model:r.model,view:'Front',jacks:[...sfp,...q],extras:[...tim,{kind:'led',x:lx,y:-11,w:3,h:3,fill:'#3b82f6',label:'BCN'},{kind:'led',x:lx,y:-5,w:3,h:3,fill:'#3fd27c',label:'STS'},{kind:'led',x:lx,y:1,w:3,h:3,fill:'#3fd27c',label:'ENV'}],fans:4,
+    rearJacks:[{x:-60,y:-4,w:10,h:8,type:'rj45',conn:'management',label:'ToD · RS-422 time-of-day (RJ-45)'}],note:'48 × 1/10/25G SFP28 + 6 × 40/100G QSFP28 (1 RU); timing: 1PPS/10 MHz SMB + GNSS SMA; rear: 2 PSUs + 4 fan modules (blue = port-side exhaust, burgundy = port-side intake).'});
+  }
   return rack({u:1,body:r.body,bezel:r.light?'#aeb5b1':'#454c53',ink:r.light?'#1f2a2f':'#e9eef0',brand:r.brand,model:r.model,view:'Front',jacks:[...sfp,...q],extras:leds(-158)});
  }
  switch(defaultPanelModel(d)){
   case 'c9200l-24p-4x':{
    const rj=field(24,{x0:-112,y0:-9,pitch:10.4,rowGap:10.5,block:6,blockGap:5,w:8.4,h:7.4,type:'rj45',conn:'RJ45',name:n=>`GigabitEthernet1/0/${n}`,slot:cu4});
    const up=cages(4,{x0:60,y0:-9,pitch:12,rowGap:10.5,w:10,h:6.6,type:'sfp',conn:'SFP+',name:i=>`TenGigabitEthernet1/1/${i}`,slot:fo2});
-   return rack({u:1,body:'#24292d',bezel:'#41474d',ink:'#e9eef0',brand:'Cisco',model:'Catalyst C9200L-24P-4X',view:'Front',jacks:[...rj,...up],extras:[...leds(-158,3),beaconLed(-158),{kind:'text',x:100,y:-6,w:50,h:12,text:'PoE+'}]});
+   return rack({u:1,body:'#24292d',bezel:'#41474d',ink:'#e9eef0',brand:'Cisco',model:'Catalyst C9200L-24P-4X',view:'Front',jacks:[...rj,...up,{x:-146,y:-9,w:5,h:3,type:'usb',conn:'USB',label:'USB mini-B console'},{x:-147,y:-3,w:7,h:3.5,type:'usb',conn:'USB',label:'USB Type-A (storage)'}],rearJacks:[{x:-18,y:-4,w:10,h:8,type:'rj45',conn:'management',label:'Console · RS-232 (RJ-45)'}],extras:[...C9200_MODE_LEDS,beaconLed(-158)],note:'C9200L HIG front: Blue Beacon (UID), MODE, mode LEDs, USB mini-B console, USB-A; rear: RJ-45 console, MGMT, fixed fans, 2 PSU slots, StackWise-80.'});
   }
   case 'c9500-48y4c':{
    const sfp=field(48,{x0:-147,y0:-9,pitch:10.15,rowGap:10,block:6,blockGap:1.6,w:9.9,h:6.1,type:'sfp',conn:'SFP28',name:n=>`TwentyFiveGigE1/0/${n}`,slot:n=>n<=4?`Cu${n}`:n===47?'Fo1':n===48?'Fo2':undefined});
    const q=cages(4,{x0:110,y0:-10,pitch:13.9,rowGap:11,w:13,h:6.1,type:'qsfp',conn:'QSFP28',name:i=>`HundredGigE1/0/${48+i}`,slot:()=>undefined});
-   return rack({u:1,body:'#1d2125',bezel:'#3d444a',ink:'#e9eef0',brand:'Cisco',model:'Catalyst C9500-48Y4C',view:'Front',jacks:[...sfp,...q],extras:leds(-158),note:'All data ports are SFP28/QSFP28 cages: use optics or DAC, not Cat6.'});
+   return rack({u:1,body:'#1d2125',bezel:'#3d444a',ink:'#e9eef0',brand:'Cisco',model:'Catalyst C9500-48Y4C',view:'Front',jacks:[...sfp,...q,{x:139,y:-11,w:10,h:8,type:'rj45',conn:'management',label:'GigabitEthernet0/0 · management (RJ-45)',slot:'Mgmt0'},{x:139,y:1,w:10,h:8,type:'rj45',conn:'management',label:'Console · RS-232 (RJ-45)'},{x:151,y:-10,w:5,h:3,type:'usb',conn:'USB',label:'USB mini-B console'},{x:150,y:-4,w:7,h:3.5,type:'usb',conn:'USB',label:'USB 3.0 Type-A'}],
+    extras:[...leds(-158),{kind:'button',x:152,y:3,w:3,h:3,fill:'#c9d1d6',label:'RESET'}],note:'All data ports are SFP28/QSFP28 cages: use optics or DAC, not Cat6. Front (C9500 HIG): management port, RJ-45 and USB mini-B console, USB 3.0, Reset.'});
   }
   case 'ex4300-48p':{
    const rj=field(48,{x0:-128,y0:-9,pitch:8.9,rowGap:10.5,block:6,blockGap:3.6,w:7.8,h:7.4,type:'rj45',conn:'RJ45',name:n=>`ge-0/0/${n-1}`,slot:cu4});
@@ -355,18 +383,26 @@ function baseSpec(d:D):PanelSpec{
    return rack({u:1,body:'#2a2d30',bezel:'#4a4f54',ink:'#e9eef0',brand:'Juniper',model:'MX204',view:'Front',jacks:[...q,...x,{x:-120,y:-11,w:10,h:8,type:'rj45',conn:'management',label:'fxp0 · management (RJ-45)'},{x:-120,y:1,w:10,h:8,type:'rj45',conn:'management',label:'CON · console RS-232 (RJ-45)'},{x:-104,y:-3,w:8,h:4,type:'usb',conn:'USB',label:'USB (front, port side)'}],extras:[{kind:'vent',x:-160,y:-12,w:30,h:24},...leds(110)],note:'No RJ-45 data ports: cable it with optics or DAC.'});
   }
   case 'pa-3220':{
-   const jacks:Jack[]=[{x:-150,y:-11,w:10,h:8,type:'rj45',conn:'management',label:'MGT'},{x:-150,y:1,w:10,h:8,type:'rj45',conn:'management',label:'HA1-A'},{x:-150,y:13,w:10,h:8,type:'rj45',conn:'management',label:'Console · RS-232 (RJ-45)'},{x:-163,y:13,w:5,h:3,type:'usb',conn:'USB',label:'Micro-USB console'},{x:-164,y:4,w:8,h:4,type:'usb',conn:'USB',label:'USB (front)'}];
-   jacks.push(...field(12,{x0:-118,y0:-11,pitch:12.5,rowGap:12,block:3,blockGap:4,w:10,h:8,type:'rj45',conn:'RJ45',name:n=>`ethernet1/${n}`,slot:n=>n<=2?`Cu${n}`:undefined}));
+   // PA-3200 hardware reference (front panel): MGT, HA1-A + HA1-B (RJ-45 HA control), HSCI (SFP+ HA2/HA3, direct attach), RJ-45 + micro-USB
+   // console, USB, eight status LEDs (PWR STS HA TMP ALM FANS PWR1 PWR2)
+   const jacks:Jack[]=[{x:-150,y:-11,w:10,h:8,type:'rj45',conn:'management',label:'MGT'},{x:-150,y:1,w:10,h:8,type:'rj45',conn:'management',label:'HA1-A'},{x:-138,y:1,w:10,h:8,type:'rj45',conn:'management',label:'HA1-B'},{x:-138,y:-10.5,w:10,h:7,type:'sfp',conn:'SFP+',label:'HSCI · SFP+ HA2/HA3 data link (direct attach)',legend:'HSCI',slot:'Fo9'},{x:-150,y:13,w:10,h:8,type:'rj45',conn:'management',label:'Console · RS-232 (RJ-45)'},{x:-163,y:13,w:5,h:3,type:'usb',conn:'USB',label:'Micro-USB console'},{x:-164,y:4,w:8,h:4,type:'usb',conn:'USB',label:'USB (front)'}];
+   jacks.push(...field(12,{x0:-114,y0:-11,pitch:12.5,rowGap:12,block:3,blockGap:4,w:10,h:8,type:'rj45',conn:'RJ45',name:n=>`ethernet1/${n}`,slot:n=>n<=2?`Cu${n}`:undefined}));
    jacks.push(...cages(4,{x0:-28,y0:-10.5,pitch:12.5,rowGap:12,w:10,h:7,type:'sfp',conn:'SFP',name:i=>`ethernet1/${12+i}`,slot:()=>undefined}));
    jacks.push(...cages(4,{x0:6,y0:-10.5,pitch:12.5,rowGap:12,w:10,h:7,type:'sfp',conn:'SFP+',name:i=>`ethernet1/${16+i}`,slot:i=>i===1?'Fo1':undefined}));
-   return rack({body:'#2b2e31',bezel:'#4b5055',ink:'#f2f5f6',brand:'Palo Alto Networks',model:'PA-3220',view:'Front',jacks,extras:[{kind:'screen',x:60,y:-12,w:0,h:0},...leds(120,3)],u:2,note:'2 RU (3.5 in) appliance (PA-3200 hardware reference).'});
+   return rack({body:'#2b2e31',bezel:'#4b5055',ink:'#f2f5f6',brand:'Palo Alto Networks',model:'PA-3220',view:'Front',jacks,extras:['PWR','STS','HA','TMP','ALM','FANS','PWR1','PWR2'].map((l,i):Extra=>({kind:'led',x:96+(i%4)*9,y:-10+Math.floor(i/4)*8,w:3,h:3,fill:l==='ALM'?'#3a3f43':'#3fd27c',label:l})),u:2,note:'2 RU (3.5 in) appliance (PA-3200 hardware reference).'});
   }
   case 'fortigate-100f':{
-   const jacks:Jack[]=[{x:-150,y:-11,w:10,h:8,type:'rj45',conn:'RJ45',label:'wan1',slot:'Cu1',legend:'WAN1'},{x:-150,y:1,w:10,h:8,type:'rj45',conn:'RJ45',label:'wan2',legend:'WAN2'},{x:-136,y:-11,w:10,h:8,type:'rj45',conn:'management',label:'mgmt'},{x:-136,y:1,w:10,h:8,type:'rj45',conn:'management',label:'ha1'}];
-   jacks.push({x:-124,y:-11,w:10,h:8,type:'rj45',conn:'management',label:'dmz'},{x:-124,y:1,w:10,h:8,type:'rj45',conn:'management',label:'ha2'},{x:-162,y:-11,w:9,h:8,type:'rj45',conn:'management',label:'Console · RS-232 (RJ-45)'},{x:-162,y:3,w:8,h:4,type:'usb',conn:'USB',label:'USB (front)'});
-   jacks.push(...field(16,{x0:-110,y0:-11,pitch:12,rowGap:12,block:4,blockGap:4,w:10,h:8,type:'rj45',conn:'RJ45',name:n=>`port${n}`,slot:n=>n===1?'Cu2':undefined}));
-   jacks.push(...cages(8,{x0:-6,y0:-10.5,pitch:12,rowGap:12,w:10,h:7,type:'sfp',conn:'SFP',name:i=>`port${16+i}`,slot:()=>undefined}).map((j,i):Jack=>({...j,legend:`SFP${i+1}`})));
-   jacks.push(...cages(2,{x0:52,y0:-10.5,pitch:12,rowGap:12,w:10,h:7,type:'sfp',conn:'SFP+',name:i=>`x${i}`,slot:i=>i===1?'Fo1':undefined}));
+   const jacks:Jack[]=[{x:-150,y:-11,w:10,h:8,type:'rj45',conn:'RJ45',label:'wan1',slot:'Cu1',legend:'WAN1'},{x:-150,y:1,w:10,h:8,type:'rj45',conn:'RJ45',label:'wan2',slot:'Cu3',legend:'WAN2'},{x:-136,y:-11,w:10,h:8,type:'rj45',conn:'management',label:'mgmt'},{x:-136,y:1,w:10,h:8,type:'rj45',conn:'management',label:'ha1'}];
+   jacks.push({x:-124,y:-11,w:10,h:8,type:'rj45',conn:'RJ45',label:'dmz · DMZ data interface (RJ-45)',slot:'Cu19',legend:'DMZ'},{x:-124,y:1,w:10,h:8,type:'rj45',conn:'management',label:'ha2'},{x:-162,y:-11,w:9,h:8,type:'rj45',conn:'management',label:'Console · RS-232 (RJ-45)'},{x:-162,y:3,w:8,h:4,type:'usb',conn:'USB',label:'USB (front)'});
+   // FortiGate 100F data sheet: 12 × GE RJ-45 (1–12), 4 × GE RJ-45/SFP shared-media pairs (13–16: one of each pair is active),
+   // 4 × GE SFP (17–20), 2 × 10GE SFP+ FortiLink (X1/X2). No port21–24.
+   jacks.push(...field(12,{x0:-110,y0:-11,pitch:12,rowGap:12,block:4,blockGap:4,w:10,h:8,type:'rj45',conn:'RJ45',name:n=>`port${n}`,slot:n=>n===1?'Cu2':`Cu${n+2}`}));
+   // slot ids kept from the 16+8 layout so saved cables stay put: shared RJ-45 13–16 = Cu15–18, SFP 17–20 = Fo2–5, X1/X2 = Fo1/Fo10;
+   // a shared-media pair is ONE interface (Cu15–18 = port13–16) with two connectors: the SFP face is a combo jack, not a second slot; DMZ is Cu19
+   jacks.push(...field(4,{x0:-30,y0:-11,pitch:12,rowGap:12,block:4,blockGap:0,w:10,h:8,type:'rj45',conn:'RJ45',name:n=>`port${12+n} · RJ-45/SFP shared media (one interface: RJ-45 or the SFP beside it)`,slot:n=>`Cu${14+n}`}).map((j,i):Jack=>({...j,legend:String(13+i)})));
+   jacks.push(...cages(4,{x0:-4,y0:-10.5,pitch:12,rowGap:12,w:10,h:7,type:'sfp',conn:'SFP',name:i=>`port${12+i} · SFP face of the shared-media interface (RJ-45 ${12+i} or this SFP, not both)`,slot:()=>undefined}).map((j,i):Jack=>({...j,legend:String(13+i),combo:`Cu${15+i}`})));
+   jacks.push(...cages(4,{x0:24,y0:-10.5,pitch:12,rowGap:12,w:10,h:7,type:'sfp',conn:'SFP',name:i=>`port${16+i}`,slot:i=>`Fo${1+i}`}).map((j,i):Jack=>({...j,legend:String(17+i)})));
+   jacks.push(...cages(2,{x0:54,y0:-10.5,pitch:12,rowGap:12,w:10,h:7,type:'sfp',conn:'SFP+',name:i=>`x${i}`,slot:i=>i===1?'Fo1':'Fo10'}));
    return rack({u:1,body:'#2f3236',bezel:'#50555a',ink:'#f2f5f6',brand:'Fortinet',model:'FortiGate 100F',view:'Front',jacks,extras:[...leds(90,3),{kind:'text',x:110,y:-6,w:50,h:12,text:'FORTINET'}],
     // Rear (FortiGate 100F data sheet: "dual built-in non-hot swappable power supplies"): two IEC C14 inlets, fixed fan
     // vents and the ground point — no PSU or fan modules.
@@ -461,7 +497,7 @@ const isDataJack=(j:Jack,kind:D['kind'])=>j.type==='sfp'||j.type==='qsfp'||j.typ
 function assignSlots(jacks:Jack[],kind:D['kind']):Jack[]{
  const max=(pre:string)=>Math.max(0,...jacks.map(j=>j.slot?.startsWith(pre)?Number(j.slot.slice(2)):0));
  let cu=max('Cu'),fo=max('Fo');
- return jacks.map(j=>j.slot||j.simulated||!isDataJack(j,kind)?j:{...j,slot:j.type==='rj45'?`Cu${++cu}`:`Fo${++fo}`});
+ return jacks.map(j=>j.slot||j.simulated||j.combo||!isDataJack(j,kind)?j:{...j,slot:j.type==='rj45'?`Cu${++cu}`:`Fo${++fo}`});
 }
 const slotCache=new Map<string,readonly string[]>();
 /** Every simulated slot of a model in faceplate order (slot ids stay stable; legacy-only slots not on the panel go last). */
@@ -784,7 +820,7 @@ function newSpec2(m:string|undefined):PanelSpec|undefined{
   case 'c9200-48p':{
    const rj=field(48,{x0:-126,y0:-9,pitch:8.9,rowGap:10.5,block:6,blockGap:3.6,w:7.8,h:7.4,type:'rj45',conn:'RJ45',name:n=>`GigabitEthernet1/0/${n}`,slot:()=>undefined});
    const up=cages(4,{x0:121,y0:-9,pitch:11,rowGap:10.5,w:9,h:6.4,type:'sfp',conn:'SFP+',name:i=>`TenGigabitEthernet1/1/${i}`,slot:()=>undefined});
-   return rack({u:1,body:'#1f2327',bezel:'#3a4047',ink:'#e9eef0',brand:'Cisco',model:'Catalyst C9200-48P · 48 × 1G PoE+, C9200-NM-4X',view:'Front',jacks:[...rj,...up],extras:[{kind:'module',x:118,y:-13,w:26,h:27,fill:'#2b3035'},...leds(-158,3),{kind:'led',x:-158,y:10,w:3,h:3,fill:'#3b82f6',label:'BEACON'},{kind:'led',x:-146,y:-8,w:3,h:3,fill:'#3fd27c',label:'STACK'}],rearJacks:stackRear(STACK_FAMILY['c9200-48p']),fans:2,
+   return rack({u:1,body:'#1f2327',bezel:'#3a4047',ink:'#e9eef0',brand:'Cisco',model:'Catalyst C9200-48P · 48 × 1G PoE+, C9200-NM-4X',view:'Front',jacks:[...rj,...up,{x:-146,y:-9,w:5,h:3,type:'usb',conn:'USB',label:'USB mini-B console'},{x:-147,y:-3,w:7,h:3.5,type:'usb',conn:'USB',label:'USB Type-A (storage)'}],extras:[{kind:'module',x:118,y:-13,w:26,h:27,fill:'#2b3035'},...C9200_MODE_LEDS,{kind:'led',x:-158,y:10,w:3,h:3,fill:'#3b82f6',label:'BEACON'}],rearJacks:[...stackRear(STACK_FAMILY['c9200-48p']),{x:-18,y:-4,w:10,h:8,type:'rj45',conn:'management',label:'Console · RS-232 (RJ-45)'}],fans:2,
     note:'48 × 1G PoE+ (740 W PoE budget with a 1000 W PSU), C9200-NM-4X uplink module (4 × 10G SFP+); StackWise-160 needs the C9200-STACK-KIT (assumed installed).'});
   }
   case 'ex4400-48p':{

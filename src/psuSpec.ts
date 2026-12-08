@@ -19,7 +19,7 @@ export const PSU_SPECS:Record<string,PsuSpec>={
  'c9200-48p':{pid:'PWR-C6-1KWAC',watts:1000,rating:'80 PLUS Platinum',input:AC,connector:'IEC C16 inlet (C15 cord, 15 A)',hotSwap:true,airflow:[{dir:'port-side-intake',pid:'PWR-C6-1KWAC',handle:'none'}],fanTray:{pid:'FAN-C5',count:2,hotSwap:true,note:'Field-replaceable fans on C9200 (non-L).'},approx:true},
  'c9500-48y4c':{pid:'C9K-PWR-650WAC-R',watts:650,rating:'80 PLUS Platinum',input:AC,connector:'IEC C14 inlet',hotSwap:true,airflow:[{dir:'port-side-intake',pid:'C9K-PWR-650WAC-R',handle:'none'}],fanTray:{pid:'C9K-T1-FANTRAY',count:5,hotSwap:true},source:'Cisco Catalyst 9500 data sheet',approx:true},
  'c9407r':{pid:'C9400-PWR-3200AC',watts:3200,rating:'80 PLUS Platinum',input:'200–240 VAC (1570 W at 100–120 VAC)',connector:'IEC C20 inlet',hotSwap:true,airflow:[{dir:'port-side-intake',pid:'C9400-PWR-3200AC',handle:'none (side-to-side chassis airflow)'}],fanTray:{pid:'C9407-FAN',count:1,hotSwap:true,note:'One hot-swap fan tray, right-to-left (side) airflow.'},source:'Cisco Catalyst 9400 data sheet',approx:true},
- 'nexus-93180yc-fx3':{pid:'NXA-PAC-650W-PI',watts:650,rating:'80 PLUS Platinum',input:AC,connector:'IEC C14 inlet',hotSwap:true,...nx(650,'NXA-PAC-650W-PI','NXA-PAC-650W-PE','NXA-FAN-30CFM-B (intake) / -F (exhaust)'),source:'Cisco Nexus 93180YC-FX3 data sheet'},
+ 'nexus-93180yc-fx3':{pid:'NXA-PAC-650W-PI',watts:650,rating:'80 PLUS Platinum',input:AC,connector:'IEC C14 inlet',hotSwap:true,...nx(650,'NXA-PAC-650W-PI','NXA-PAC-650W-PE','NXA-FAN-35CFM-PI (intake) / -PE (exhaust)'),source:'Cisco Nexus 93180YC-FX3 data sheet'},
  'nexus-9336c-fx2':{pid:'NXA-PAC-1100W-PI2',watts:1100,rating:'80 PLUS Platinum',input:AC,connector:'IEC C14 inlet',hotSwap:true,...nx(1100,'NXA-PAC-1100W-PI2','NXA-PAC-1100W-PE2','NXA-FAN-65CFM-PI / -PE'),source:'Cisco Nexus 9336C-FX2 data sheet'},
  'ex4300-48p':{pid:'JPSU-1100-AC-AFO',watts:1100,rating:'80 PLUS Silver (approx)',input:AC,connector:'IEC C16 inlet (C15 cord); 350 W / 715 W PSUs use C14 (C13 cord)',hotSwap:true,airflow:[{dir:'port-side-intake',pid:'JPSU-1100-AC-AFO',handle:'AFO label'},{dir:'port-side-exhaust',pid:'JPSU-1100-AC-AFI',handle:'AFI label'}],fanTray:{pid:'EX4300-FAN (AFO) / EX4300-FAN-AFI',count:2,hotSwap:true},approx:true},
  'ex4400-48p':{pid:'JPSU-1600W-AC-AFO',watts:1600,rating:'80 PLUS Platinum',input:AC,connector:'IEC C16 inlet (C15 cord); 550 W PSU uses C14 (C13 cord)',hotSwap:true,airflow:[{dir:'port-side-intake',pid:'JPSU-1600W-AC-AFO',handle:'AFO label'},{dir:'port-side-exhaust',pid:'JPSU-1600W-AC-AFI',handle:'AFI label'}],fanTray:{pid:'EX4400-FAN-AFO / -AFI',count:2,hotSwap:true},approx:true},
@@ -85,10 +85,10 @@ export function airflowProblems(d:Device):string[]{
 export function boardAirflowProblems(b:Board):{device:string;problem:string}[]{return b.devices.flatMap(d=>airflowProblems(d).map(problem=>({device:d.id,problem})));}
 
 /** Fan-module airflow options per model (part number + handle colour). Cisco Nexus (hardware installation guides):
-    NXA-FAN-30CFM-B = port-side intake (burgundy), NXA-FAN-30CFM-F = port-side exhaust (blue); PSU -PI burgundy / -PE blue.
+    NXA-FAN-35CFM-PI = port-side intake (burgundy), NXA-FAN-35CFM-PE = port-side exhaust (blue) (93180YC-FX3 HIG); PSU -PI burgundy / -PE blue.
     Arista: -F/RED = forward (port-side intake), -R/BLUE = reverse. Juniper: AFO = port-side intake, AFI = port-side exhaust. */
 export const FAN_AIRFLOW:Record<string,{dir:ModuleAirflow;pid:string;handle:string}[]>={
- 'nexus-93180yc-fx3':[{dir:'port-side-intake',pid:'NXA-FAN-30CFM-B',handle:'burgundy'},{dir:'port-side-exhaust',pid:'NXA-FAN-30CFM-F',handle:'blue'}],
+ 'nexus-93180yc-fx3':[{dir:'port-side-intake',pid:'NXA-FAN-35CFM-PI',handle:'burgundy'},{dir:'port-side-exhaust',pid:'NXA-FAN-35CFM-PE',handle:'blue'}],
  'nexus-9336c-fx2':[{dir:'port-side-intake',pid:'NXA-FAN-65CFM-PI',handle:'burgundy'},{dir:'port-side-exhaust',pid:'NXA-FAN-65CFM-PE',handle:'blue'}],
  'arista-7050cx3-32s':[{dir:'port-side-intake',pid:'FAN-7000-F',handle:'red'},{dir:'port-side-exhaust',pid:'FAN-7000-R',handle:'blue'}],
  'arista-7280sr3-48yc8':[{dir:'port-side-intake',pid:'FAN-7002H-RED',handle:'red'},{dir:'port-side-exhaust',pid:'FAN-7002H-BLUE',handle:'blue'}],

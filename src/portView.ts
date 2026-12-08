@@ -51,6 +51,7 @@ export type PortView=PortDetail&{
  /** in/out bit-rate history (oldest first) for the sparkline */history:{t:number;inBps:number;outBps:number}[];
  /** quick actions that apply to this port */actions:{shut:boolean;noShut:boolean;setVlan:boolean;cableTest:boolean;locate:boolean;cli:boolean};
  maxRateMbps:number;cliName:string;longName:string;modelLabel:string;
+ /** shared-media (combo) interface: an RJ-45 and an SFP connector serve this one interface */combo?:boolean;
 };
 
 const PREFIX=(n:number)=>[32,31,30,29,28,27,26,25,24,23,22,21,20,19,18,17,16,15,14,13,12,11,10,9,8].find(p=>((0xffffffff<<(32-p))>>>0)===n>>>0)??24;
@@ -188,7 +189,8 @@ export function portView(b:Board,rt:NetRuntime|undefined,d:Device,p:string):Port
  const cop=portMedium(d,p)==='copper';
  return {...det,stat,leds:portLeds(d,p,stat),history:sample(`${d.id}|${p}`,det.counters.inputRateBps,det.counters.outputRateBps).slice(),
   actions:{shut:data&&cli&&!d.disabled.includes(p),noShut:data&&cli&&d.disabled.includes(p),setVlan:d.kind==='switch'&&data,cableTest:data&&cop&&Boolean(cableAt(b,{device:d.id,port:p})),locate:data,cli:cli&&data},
-  maxRateMbps:portMaxRate(d,p),cliName:portDisplayName(d,p,'cli'),longName:portDisplayName(d,p,'long'),modelLabel:deviceModelLabel(d)};
+  maxRateMbps:portMaxRate(d,p),cliName:portDisplayName(d,p,'cli'),longName:portDisplayName(d,p,'long'),modelLabel:deviceModelLabel(d),
+  ...(panelSpec(d).jacks.some(j=>j.combo===p)?{combo:true}:{})};
 }
 /** Status chip text + tone, as the vendor CLI words it (`show interfaces status`). */
 export function statusChip(v:Pick<PortDetail,'status'>):{text:string;tone:'up'|'down'|'idle'|'off'|'err'}{

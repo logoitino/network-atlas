@@ -39,7 +39,7 @@ test('catalog names: StackPort, VC ports, BMC/LOM/OCP, PoE In, NIC1, SW/PC, WAN,
 test("'label' = the printed short name as one token (CX8-1, NIC1, Gi1/0/1, eno1); patch panels 01…; collision-free per device across the catalog",()=>{
  const tray={...make('server',0),id:'t',modelKey:'gb300-compute-tray'} as Device,pc={...make('workstation',0),id:'p',modelKey:'optiplex-7010t'} as Device;
  assert.deepEqual(['Fo1','Fo2','Fo5','Cu1'].map(p=>portDisplayName(tray,p,'label')),['CX8-1','CX8-2','DPU-p0','BMC']);assert.equal(portDisplayName(pc,'Cu1','label'),'NIC1');
- const col:string[]=[];for(const d of catalog()){if(d.kind==='patch')continue;const seen=new Map<string,string>();for(const p of new Set([...allPortIds(d),...servicePorts(d).map(s=>s.port)])){const t=portDisplayName(d,p,'label');if(seen.has(t))col.push(`${d.id}: ${seen.get(t)} and ${p} both "${t}"`);else seen.set(t,p);}}
+ const col:string[]=[];for(const d of catalog()){if(d.kind==='patch')continue;const seen=new Map<string,string>();for(const p of new Set([...allPortIds(d),...servicePorts(d).map(s=>s.port)])){if(/shared media/.test(portDisplayName(d,p,'long')))continue; /* RJ-45/SFP shared-media pairs are one interface */const t=portDisplayName(d,p,'label');if(seen.has(t))col.push(`${d.id}: ${seen.get(t)} and ${p} both "${t}"`);else seen.set(t,p);}}
  assert.deepEqual(col,[]);
 });
 
@@ -58,4 +58,11 @@ test('no raw slot id in the person-facing strings of the hardware/cabling files 
  const files=['src/cabling.ts','src/service.ts','src/hardware.ts','src/liveGuide.ts','src/explain.ts','src/tools/instruments/common.ts','src/tools/instruments/copper.ts','src/tools/instruments/fiber.ts','src/ui/instruments/index.tsx','src/ChassisViewer.tsx'];
  const raw=/\$\{[A-Za-z.!?]*name\}\s+\$\{(?:[a-z]+\.)?(?:port|slot|inPort|outPort)\}/;
  for(const f of files){const s=readFileSync(new URL(`../${f}`,import.meta.url),'utf8');const hit=s.split('\n').findIndex(l=>raw.test(l));assert.equal(hit,-1,`${f}:${hit+1} builds a person-facing string from a raw port id — use portDisplayName/portTitle`);}
+});
+
+test('no device has two data slots with the same CLI interface name (combo/shared-media ports are one interface)',()=>{
+ const bad:string[]=[];
+ for(const d of catalog()){if(d.kind==='patch'||d.kind==='power')continue;const seen=new Map<string,string>();
+  for(const p of new Set(allPortIds(d))){if(/^(Pwr|Out|Con|Usb)\d/.test(p))continue;const n=cliName(d,p);if(seen.has(n))bad.push(`${d.id}: ${seen.get(n)} and ${p} both "${n}"`);else seen.set(n,p);}}
+ assert.deepEqual(bad,[]);
 });

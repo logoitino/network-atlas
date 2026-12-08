@@ -4,7 +4,7 @@ import {pullTabColour,opticVendor} from './optics';
 import {frontPortNumber,jackRow} from './panels';
 import {cableConnectors,type ConnectorSpec} from './cableSpec';
 import {CABLE_STYLE,breakoutHead,isBreakout} from './cabling';
-import {activityHz,disabledPort,familyOfBrand,LED_HEX,linkColour} from './ledBehavior';
+import {familyOfBrand,LED_HEX,portLinkLed,singlePortLed} from './ledBehavior';
 import {deviceRole,ROLE_STYLE} from './roles';
 import {memo} from 'react';
 import type {Board,Device} from './board';
@@ -16,7 +16,7 @@ import {cableAt} from './builderGuide';
 import {medium} from './board';
 import {portOptic} from './hardware';
 import {portStat,type PortStat} from './portTelemetry';
-import {panelSpec,U_H,jackLegend,plugTagAnchor,type Jack,type PanelSpec} from './panels';
+import {panelSpec,U_H,jackLegend,plugTagAnchor,poeStandardOf,type Jack,type PanelSpec} from './panels';
 import {ledState} from './anatomy';
 export {panelSpec,jackFor,faceplatePort,RACK_FACE_W,U_H,type PanelSpec,type Jack} from './panels';
 
@@ -61,14 +61,14 @@ function IecInlet({cx,cy,kind,s=1}:{cx:number;cy:number;kind:'C14'|'C16'|'C20';s
  return <g className="iec-inlet">{body}{kind==='C16'&&<rect x={cx-w*.12} y={y-.6*s} width={w*.24} height={1*s} fill="#8a9298"/>}{pins}</g>;
 }
 /** A fan module face: grille (rings + spokes) with its slot number. */
-function FanGrille({x,y,w,h,n,on}:{x:number;y:number;w:number;h:number;n:string;on:boolean}){
+function FanGrille({x,y,w,h,n,on,handle}:{x:number;y:number;w:number;h:number;n:string;on:boolean;/** airflow-coded handle colour (panels.handleHex); neutral when the model has no colour code */handle?:string}){
  const r=Math.min(w,h)*.38,cx=x+w/2,cy=y+h/2-(h>w*1.1?h*.06:0);
  return <g className="fan-grille"><rect x={x} y={y} width={w} height={h} rx="1.2" fill="#1d2125" stroke="#555c63" strokeWidth=".6"/>
   {[1,.72,.44].map((k,i)=><circle key={i} cx={cx} cy={cy} r={r*k} fill="none" stroke="#4a5258" strokeWidth=".5"/>)}
   {[0,45,90,135].map(a=><line key={a} x1={cx-r*Math.cos(a*Math.PI/180)} y1={cy-r*Math.sin(a*Math.PI/180)} x2={cx+r*Math.cos(a*Math.PI/180)} y2={cy+r*Math.sin(a*Math.PI/180)} stroke="#4a5258" strokeWidth=".45"/>)}
   <circle cx={cx} cy={cy} r={r*.16} fill="#3a4147"/>
   <circle cx={x+2.4} cy={y+2.4} r="1" fill={on?'#3fd27c':'#3a3f43'}/>
-  <rect x={x+w-3} y={y+h*.3} width="1.6" height={h*.4} rx=".6" fill="#5c97db"/>
+  <rect x={x+w-3} y={y+h*.3} width="1.6" height={h*.4} rx=".6" fill={handle??"#6b7378"}/>
   {h>=14&&<text x={cx} y={y+h-1.6} textAnchor="middle" className="fp-legend" style={{fill:'#9aa3a9'}}>{n}</text>}</g>;
 }
 /** Seated console / power cords on this face: the moulded cord head inside the inlet (C13/C15/C19 bodies at true size)
@@ -87,12 +87,13 @@ function cordHeads(board:Board,device:Device,face:'front'|'rear'){
    <title>{`${sp.label} · cord seated${ret!=='none'?` · retained by ${ret.replace('-',' ')}`:''}`}</title></g>;})}</g>;
 }
 /** One jack, drawn like the real part: shield/cage, contacts or LC bores, latch, LEDs, and what's plugged in. */
-function JackShape({j,stat,plug,lod,legendInk,spec}:{j:Jack;stat?:PortStat;plug?:Plug;lod:number;legendInk:string;spec:PanelSpec}){
+function JackShape({j,stat,plug,lod,legendInk,spec,locate}:{j:Jack;stat?:PortStat;plug?:Plug;lod:number;legendInk:string;spec:PanelSpec;/** v40 locator LED (port card Locate): both port LEDs blink blue at 2 Hz */locate?:boolean}){
  const row=jackRow(spec.jacks,j),st=stat?.state,top=row==='top'||(row==='single'&&j.y+j.h/2<=0);
  // Vendor LED tables: link colour by speed (UniFi), disabled = yellow on Arista; activity blinks at a rate set by the port counters.
- const fam=familyOfBrand(spec.brand),hz=st==='up'?activityHz(stat?.counters?.util??0):0;
- const link=st==='up'?LED_HEX[linkColour(fam,stat?.speed??1000).colour]:st==='down'?'#f2a33a':st==='disabled'?LED_HEX[disabledPort(fam).colour]:'#141a1e';
- const act=st==='up'?link:'#141a1e',blinkCls=hz>0?'led-blink':'',blinkSt=hz>0?{animationDuration:`${(1/hz).toFixed(3)}s`}:undefined;
+ // v40: vendor LED tables (ledBehavior.portLinkLed) — cable-in-no-link is OFF, amber only for err-disabled/blocking/faults, Nexus amber when disabled
+ const fam=familyOfBrand(spec.brand),pl=portLinkLed(fam,spec.model,st??'notconnect',{speed:stat?.speed,util:stat?.counters?.util,reason:stat?.reason}),hz=locate?2:pl.hz;
+ const link=locate?LED_HEX.blue:LED_HEX[pl.colour];
+ const act=locate?LED_HEX.blue:st==='up'?link:'#141a1e',blinkCls=hz>0?'led-blink':'',blinkSt=hz>0?{animationDuration:`${(1/hz).toFixed(3)}s`}:undefined;
  const poe=stat?.poe?.status==='delivering';
  const ledY=top?j.y-2.2:j.y+j.h+0.8;
  const num=lod>=1&&jackLegend(j);
@@ -115,8 +116,9 @@ function JackShape({j,stat,plug,lod,legendInk,spec}:{j:Jack;stat?:PortStat;plug?
      <rect x={j.x+j.w*.28} y={top?j.y-.6:j.y+j.h-.5} width={j.w*.44} height="1.1" rx=".4" fill={plug.color} stroke="#0b0e10" strokeWidth=".2"/>
      <circle cx={j.x+j.w/2} cy={j.y+j.h*(top?.6:.4)} r={Math.min(j.w,j.h)*.27} fill={plug.color} stroke="#0b0e10" strokeWidth=".3"/>
      {lod>=2&&<circle cx={j.x+j.w/2-Math.min(j.w,j.h)*.09} cy={j.y+j.h*(top?.6:.4)-Math.min(j.w,j.h)*.09} r={Math.min(j.w,j.h)*.08} fill="#ffffff" opacity=".35"/>}</g>}
+   {singlePortLed(spec.model)?/* Catalyst: one bi-colour port LED (STAT mode: link colour, blinking with activity) */<rect x={j.x+j.w/2-.9} y={ledY} width="1.8" height="1.1" rx=".3" fill={link} className={blinkCls} style={blinkSt}/>:<>
    <rect x={j.x+.4} y={ledY} width="1.7" height="1.1" rx=".3" fill={link}/>
-   <rect x={j.x+j.w-2.1} y={ledY} width="1.7" height="1.1" rx=".3" fill={poe?'#f2c14a':act} className={!poe?blinkCls:''} style={!poe?blinkSt:undefined}/>
+   <rect x={j.x+j.w-2.1} y={ledY} width="1.7" height="1.1" rx=".3" fill={poe?'#f2c14a':act} className={!poe?blinkCls:''} style={!poe?blinkSt:undefined}/></>}
    {numEl}{tagEl}
   </g>;
  }
@@ -201,6 +203,22 @@ const liteIdx=new WeakMap<DevicePortStates,Map<string,PortStat>>();
 /** the worker's compact port state, shaped like the PortStat fields a jack reads (state, speed, util, PoE) */
 function liteStat(ps:DevicePortStates,slot:string):PortStat|undefined{let m=liteIdx.get(ps);if(!m){m=new Map();for(const x of ps.ports)m.set(x.port,{state:x.state,speed:x.speed,counters:{util:x.util},...(x.poe?{poe:{status:x.poe.status}}:{})} as unknown as PortStat);liteIdx.set(ps,m);}return m.get(slot);}
 function statOf(b:Board,d:Device,slot:string):PortStat{let m=statMemo.get(b);if(!m){m=new Map();statMemo.set(b,m);}const k=d.id+'\u0000'+slot;let v=m.get(k);if(!v){v=portStat(b,d,slot);m.set(k,v);}return v;}
+/** v40 port card: a close-up of one jack/cage on its real faceplate — the neighbouring jacks for context, the LEDs in their
+    live colours/blink rates and whatever is plugged in (boot, optic bail, DAC head), drawn by the same JackShape the chassis
+    uses so card and faceplate always agree. The target jack gets a thin focus ring. */
+export function JackZoom({board,device,port,width=220}:{board:Board;device:Device;port:string;width?:number}){
+ const front=panelSpec(device),rear=panelSpec(device,{side:'rear'});
+ const s=front.jacks.some(j=>j.slot===port)?front:rear.jacks.some(j=>j.slot===port)?rear:undefined;const j=s?.jacks.find(x=>x.slot===port);
+ if(!s||!j)return null;
+ const padX=Math.max(j.w*2.6,18),padY=Math.max(j.h*1.15,9),x0=j.x-padX,x1=j.x+j.w+padX,y0=j.y-padY,y1=j.y+j.h+padY;
+ const near=s.jacks.filter(k=>k.x<x1&&k.x+k.w>x0&&k.y<y1&&k.y+k.h>y0);
+ const ink=s.ink??'#e9eef0';
+ return <svg className="jack-zoom" viewBox={`${x0} ${y0} ${x1-x0} ${y1-y0}`} width={width} height={width*(y1-y0)/(x1-x0)} role="img" aria-label={`${j.label} close-up`}>
+  <rect x={x0} y={y0} width={x1-x0} height={y1-y0} fill={s.body} rx="1.5"/>
+  {near.map(k=><g key={k.label} opacity={k===j?1:.55}><JackShape j={k} spec={s} lod={3} legendInk={ink} locate={Boolean((device as {hw?:{locatePort?:string}}).hw?.locatePort)&&k.slot===(device as {hw?:{locatePort?:string}}).hw?.locatePort} stat={k.slot?statOf(board,device,k.slot):undefined} plug={plugFor(board,device,k.slot)}/></g>)}
+  <rect x={j.x-1.4} y={j.y-3.6} width={j.w+2.8} height={j.h+7.6} rx="1.6" fill="none" stroke="#38bdf8" strokeWidth=".6" vectorEffect="non-scaling-stroke"/>
+ </svg>;
+}
 function ledOf(b:Board,d:Device,id:string):{color:string;blink:boolean}|null{let m=ledMemo.get(b);if(!m){m=new Map();ledMemo.set(b,m);}const k=d.id+'\u0000'+id;if(m.has(k))return m.get(k)!;let v:{color:string;blink:boolean}|null=null;try{v=ledState(b,d,id) as {color:string;blink:boolean};}catch{v=null;}m.set(k,v);return v;}
 const sameFace=(p:FpProps,n:FpProps)=>p.ports===n.ports&&p.selected===n.selected&&p.lod===n.lod&&p.side===n.side&&sameDeviceIgnoringPlace(p.device,n.device)&&(p.board===n.board||topoSig(p.board)===topoSig(n.board));
 export const Faceplate=memo(FaceplateImpl,sameFace);
@@ -224,7 +242,8 @@ function FaceplateImpl({board,device,selected,lod=1,side,ports}:FpProps){
  const s=side?panelSpec(device,{side}):panelSpec(device),x0=-s.w/2,y0=-s.h/2,on=deviceOnline(device);
  const legendInk=s.ink===('#1f2a2f')?'#3a464c':'#aab4ba',role=ROLE_STYLE[deviceRole(device,board)];
  const roleDot=<circle className="fp-role" cx={x0+4} cy={y0+4} r="2.2" fill={role.color} stroke="#ffffff" strokeWidth=".5"><title>{role.label}</title></circle>;
- const jacks=s.jacks.map(j=><JackShape key={j.label} j={j} spec={s} lod={lod} legendInk={legendInk} stat={j.slot?(ports?liteStat(ports,j.slot)??statOf(board,device,j.slot):statOf(board,device,j.slot)):undefined} plug={plugFor(board,device,j.slot)}/>);
+ const locP=(device as {hw?:{locatePort?:string}}).hw?.locatePort;
+ const jacks=s.jacks.map(j=><JackShape key={j.label} j={j} spec={s} lod={lod} legendInk={legendInk} locate={Boolean(locP)&&j.slot===locP} stat={j.slot?(ports?liteStat(ports,j.slot)??statOf(board,device,j.slot):statOf(board,device,j.slot)):undefined} plug={plugFor(board,device,j.slot)}/>);
  let li=0;
  const sel=(pad=6)=>selected&&<rect x={x0-pad} y={y0-pad} width={s.w+pad*2} height={s.h+pad*2} rx="8" className="fp-selected"/>;
  if(s.shape==='laptop')return <g className="faceplate">{roleDot}
@@ -288,7 +307,7 @@ function FaceplateImpl({board,device,selected,lod=1,side,ports}:FpProps){
    :e.kind==='led'?(()=>{const lab=s.legend?.[li++];let ls:{color:string;blink:boolean}|null=null;if(lab){ls=ledOf(board,device,/^(BCN|LOC|ID|UID|BEACON)$/i.test(lab)?'led:BEACON':`led:${lab}`);}return <g key={i}><circle cx={e.x+e.w/2} cy={e.y+e.h/2} r={e.w/2} fill={ls?ls.color:on?(lab==='PoE'?'#f2c14a':e.fill):'#2a2f33'} className={ls?(ls.blink?'led-blink':''):on&&lab==='STAT'?'led-blink':''}/>{lab&&lod>=1&&(()=>{const p=ledLegendPlace(s,e,lab);return <text x={p.x} y={p.y} textAnchor={p.anchor} className="fp-legend" style={{fill:legendInk,...(p.size?{fontSize:`${p.size}px`}:{})}}>{lab}</text>;})()}</g>;})()
    :e.kind==='screen'?null
    :e.kind==='text'?<text key={i} x={e.x} y={e.y+e.h/2+2} className="fp-brand" style={{fill:s.ink,opacity:.75}}>{e.text}</text>
-   :e.kind==='module'&&/^FAN\b|^Fan module/i.test(`${e.text??''} ${e.label??''}`.trim())?<FanGrille key={i} x={e.x} y={e.y} w={e.w} h={e.h} n={(e.text??e.label??'').match(/\d+/)?.[0]??''} on={on}/>
+   :e.kind==='module'&&/^FAN\b|^Fan module/i.test(`${e.text??''} ${e.label??''}`.trim())?<FanGrille key={i} x={e.x} y={e.y} w={e.w} h={e.h} n={(e.text??e.label??'').match(/\d+/)?.[0]??''} on={on} handle={e.handle}/>
    :<g key={i}><rect x={e.x} y={e.y} width={e.w} height={e.h} rx="1.2" fill={e.fill} stroke={e.kind==='psu'?'#5d666c':'#555c63'} strokeWidth=".6"/>
      {e.kind==='psu'&&(()=>{const inl=psuInletKind(device),hasJack=s.jacks.some(j=>j.type==='blank'&&/inlet/i.test(j.label)&&j.x>=e.x-1&&j.x<=e.x+e.w),r=Math.min(e.h*.32,e.w*.16),gx=e.x+e.w*.38,gy=e.y+e.h/2;
       /* real PSU face: pull handle, fan grille, release latch, status LED, IEC inlet (with the vendor's cord retainer) */
@@ -306,7 +325,7 @@ function FaceplateImpl({board,device,selected,lod=1,side,ports}:FpProps){
    const busy=(x:number,y:number)=>s.jacks.some(r=>x<r.x+r.w+1&&x+w>r.x-1&&y-h<r.y+r.h+5&&y>r.y-5)||s.extras.some(r=>r.w>0&&x<r.x+r.w&&x+w>r.x&&y-h<r.y+r.h&&y>r.y);
    const c=[[x0+s.w-3-w,y0+s.h-1.6],[x0+s.w-3-w,y0+4],[x0+12,y0+4],[x0+12,y0+s.h-1.6]].find(([x,y])=>!busy(x,y));
    return c?<text x={c[0]} y={c[1]} className="fp-serial" style={{fill:legendInk}}>{sn}</text>:null;})()}
-  {lod>=1&&s.poe&&<text x={x0+s.w-3} y={y0+5.4} textAnchor="end" className="fp-legend" style={{fill:legendInk}}>PoE+ · 802.3at</text>}
+  {lod>=1&&s.poe&&<text x={x0+s.w-3} y={y0+5.4} textAnchor="end" className="fp-legend" style={{fill:legendInk}}>{poeStandardOf(device)}</text>}
   {jacks}
   {cordHeads(board,device,side??(/^rear/i.test(s.view)?'rear':'front'))}
   {serviceHits(device,side??(/^rear/i.test(s.view)?'rear':'front'))}

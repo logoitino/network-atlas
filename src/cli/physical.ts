@@ -128,3 +128,6 @@ export function liveCounters(b:Board,d:Device,p:string):{inBps:number;outBps:num
  return {inBps,outBps,inPkts:Math.floor(a.inP),outPkts:Math.floor(a.outP),inBytes:Math.floor(a.inB),outBytes:Math.floor(a.outB),bcast:Math.floor(a.bc),mcast:Math.floor(a.mc),lastInS:up&&inBps?Math.min(30,Math.round(8*96/Math.max(1,inBps))):undefined,cleared:a.cleared,measured:Boolean(tr)};}
 export function clearCounters(d:Device,p?:string){const now=Date.now();for(const k of [...ACC.keys()])if(k.startsWith(d.id+'|')&&(!p||k===d.id+'|'+p))ACC.set(k,{t:now,inB:0,outB:0,inP:0,outP:0,bc:0,mc:0,cleared:now});
  if(p&&!ACC.has(d.id+'|'+p))ACC.set(d.id+'|'+p,{t:now,inB:0,outB:0,inP:0,outP:0,bc:0,mc:0,cleared:now});}
+
+import {registerLiveCounters} from '../net/portDetail.ts';
+registerLiveCounters(liveCounters);

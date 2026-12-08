@@ -519,15 +519,15 @@ def deep_ports(page):
  page.screenshot(path=str(ART/'atlas-v18-zoom.png'))
  # hovering a port shows live telemetry
  port('practice-access','Fo1').hover()
- tip=page.get_by_role('tooltip');expect(tip).to_contain_text('TenGigabitEthernet1/1/1');expect(tip).to_contain_text('10 Gb/s');expect(tip).to_contain_text('Rx / Tx')
+ tip=page.locator('.port-card.pc-tip');expect(tip).to_contain_text('TenGigabitEthernet1/1/1');expect(tip).to_contain_text('10 Gb/s');expect(tip).to_contain_text('Rx')  # v40 PortCard: status line + DOM bars
  page.screenshot(path=str(ART/'atlas-v18-porttip.png'))
  # clicking it opens the deep dive: link, optics with DOM meters, traffic, neighbors
  port('practice-access','Fo1').click()
  deep=page.get_by_role('region',name='Port details');expect(deep).to_contain_text('10 Gb/s · full-duplex')
- deep.get_by_role('tab',name='Optics').click();expect(deep).to_contain_text('850 nm');expect(deep).to_contain_text('Within thresholds')
- deep.get_by_role('tab',name='Neighbors').click();expect(deep).to_contain_text('Distribution switch');expect(deep.locator('.pd-table tbody tr').first).to_be_visible()
+ deep.get_by_role('tab',name='Optics').click();expect(deep).to_contain_text('850 nm');expect(deep).to_contain_text('SFP-10G-SR')
+ deep.get_by_role('tab',name='Counters').click();expect(deep).to_contain_text('Distribution switch');expect(deep.locator('.pc-macs tbody tr').first).to_be_visible()
  page.screenshot(path=str(ART/'atlas-v18-deep.png'))
- deep.get_by_role('tab',name='Traffic').click();expect(deep).to_contain_text('Packets in')
+ expect(deep).to_contain_text('Packets')
  # unplugging the far optic turns DOM into loss of signal
  d=next(x for x in snap()['devices'] if x['id']=='practice-distribution')
  page.evaluate("""()=>{const k='network-atlas-builder-v1',b=JSON.parse(localStorage.getItem(k));b.devices.find(d=>d.id==='practice-distribution').optics={Fo1:'LR'};localStorage.setItem(k,JSON.stringify(b));}""")

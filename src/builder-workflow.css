@@ -1982,3 +1982,5 @@ main.builder canvas:focus-visible,main.builder [tabindex="0"].r3-wrap:focus-visi
 .scene-subbar > .scroll-menu,.scene-subbar > div{flex:0 1 auto;min-width:0}
 .scene-subbar > .scene-hint-fold{flex:0 0 auto}
 @media (min-width:901px) and (max-width:1300px){.stage-fill>.scene-subbar .scene-hint{display:-webkit-box!important;max-width:34vw;font-size:var(--fs-xs)}}
+/* v40: the 3D port card layer (the card places itself beside the projected socket) */
+.port3d-layer{position:absolute;inset:0;pointer-events:none;z-index:9}

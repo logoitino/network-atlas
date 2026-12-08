@@ -32,7 +32,15 @@ export type PortStat={
 export function hash(s:string){let h=2166136261;for(let i=0;i<s.length;i++){h^=s.charCodeAt(i);h=Math.imul(h,16777619);}return h>>>0;}
 const frac=(s:string)=>hash(s)/4294967296;
 /** Locally administered (02:…) MACs: realistic format, never a real vendor OUI. */
-export function macFor(id:string,port=''){const h=hash(id+'|'+port),g=hash(port+'|'+id);const b=[0x02,(h>>>24)&255,(h>>>16)&255,(h>>>8)&255,h&255,g&255];return b.map(x=>x.toString(16).padStart(2,'0')).join(':');}
+/* Burned-in addresses use the device vendor's OUI (registered per board by the topology build; the vendor resolver is
+   plugged in by src/net/portDetail.ts). Devices not yet seen fall back to a locally administered 02:… address. */
+const OUI_BY_ID=new Map<string,string>();let ouiOf:((d:Device)=>string|undefined)|undefined;
+export function setOuiResolver(f:(d:Device)=>string|undefined){ouiOf=f;}
+const NOTED=new WeakMap<Board,Board['devices']>(),OUI_OF_DEV=new WeakMap<Device,string>();
+export function noteDevices(b:Board){if(!ouiOf||NOTED.get(b)===b.devices)return;NOTED.set(b,b.devices);for(const d of b.devices){let o=OUI_OF_DEV.get(d);if(o===undefined){o=ouiOf(d)??'';OUI_OF_DEV.set(d,o);}if(o)OUI_BY_ID.set(d.id,o);else OUI_BY_ID.delete(d.id);}}
+export function macFor(id:string,port=''){const h=hash(id+'|'+port),g=hash(port+'|'+id);const o=OUI_BY_ID.get(id);
+ if(o)return `${o}:${[(h>>>8)&255,h&255,g&255].map(x=>x.toString(16).padStart(2,'0')).join(':')}`;
+ const b=[0x02,(h>>>24)&255,(h>>>16)&255,(h>>>8)&255,h&255,g&255];return b.map(x=>x.toString(16).padStart(2,'0')).join(':');}
 export const fmtMac=(m:string,style:'cisco'|'colon'='colon')=>style==='colon'?m:m.replace(/:/g,'').replace(/(.{4})(?=.)/g,'$1.');
 
 const POE_SWITCHES:Record<string,number>={'arista-720xp-48zc2':909,'arista-722xpm-48zy8':916,'arista-710p-16p':240,'usw-pro-max-24-poe':400,'usw-pro-max-48-poe':720,'usw-enterprise-24-poe':400,'usw-flex-25g-8-poe':76,'usw-lite-8-poe':52,'usw-lite-16-poe':45,'c9200-48p':740,'ex4400-48p':740,'ms120-48lp':370,'c9407r':4800,'usw-pro-24-poe':400,'c9300x-48hx':1440,'cx6100-48g':370,'ex2300-48p':740,'fs-148f-poe':370,'c9300-48p':437,'c9200l-24p-4x':370,'ex4300-48p':900,'cx6300m-48p':740};
@@ -121,6 +129,16 @@ export function copperRate(c:Cable,d:Device,p:string,fd:Device,fp:string,lengthM
 export function boardCopperRate(b:Board,c:Cable,d:Device,p:string,fd:Device,fp:string):CopperRate|undefined{
  if(!copperCategory(c.type,c.media))return;try{return copperRate(c,d,p,fd,fp,cableLength(b,c));}catch{return undefined;}
 }
+/** Default interface MTU as the platform shows it (QA40): IOS-XE / NX-OS / FortiOS / PAN-OS 1500; Arista EOS 9214 on switchports
+    (1500 routed); Junos 1514 (media MTU incl. header); Cumulus / NVUE 9216; an explicit `mtu` wins. */
+export function defaultMtu(d:Device,p:string):number{
+ const cfg=(d.net?.ifaces?.[p] as {mtu?:number;routed?:boolean;ip?:string}|undefined);if(cfg?.mtu)return cfg.mtu;
+ const brand=panelSpec(d).brand.toLowerCase();
+ if(/arista/.test(brand))return cfg?.routed||cfg?.ip?1500:9214;
+ if(/juniper/.test(brand))return 1514;
+ if(/nvidia|mellanox|cumulus/.test(brand))return 9216;
+ return 1500;
+}
 export function portStat(b:Board,d:Device,p:string,traffic?:PortTraffic):PortStat{
  const e={device:d.id,port:p},c=cableAt(b,e),ph=physicalPortForSlot(d,p),name=realPortName(d,p);
  const prof=d.kind==='switch'?portProfile(d,p):undefined,mode=prof?(prof.mode==='access'?`access · VLAN ${prof.vlan}`:`trunk · ${prof.allowed.join(',')}`):d.kind==='patch'?'passive':`host · VLAN ${d.vlan}`;
@@ -184,7 +202,7 @@ export function portStat(b:Board,d:Device,p:string,traffic?:PortTraffic):PortSta
   if(n){const rx=Math.round((dom.rx-n*0.75)*10)/10;dom={...dom,rx,status:rx<=-30?'los':rx<dom.lowWarn?'low':'ok',...(dom.lanes?{lanes:dom.lanes.map(x=>({...x,rx:Math.round((x.rx-n*0.75)*10)/10}))}:{})};}}
  if(dom&&c&&viaPanel){const f=fibrePathVerdict(b,c);if(f&&!f.up&&f.dark){dom={...dom,rx:-40,status:'los',...(dom.lanes?{lanes:dom.lanes.map(x=>({...x,rx:-40}))}:{})};}
   else if(f?.up&&f.lossDb!==undefined&&dom.rx>-30){const rx=Math.round((dom.tx-f.lossDb)*10)/10;dom={...dom,rx,status:rx<dom.lowWarn?'low':'ok'};}}
- return {device:d.id,port:p,name,state,reason,connector:ph?.connector??'—',speed:rate,speedLabel,duplex:up?'full':'—',mtu:prof?.mode==='trunk'?9216:1500,mode,media:c?(c.type??c.media):'none',cable:c,lengthM,poe,dom,counters,neighbor,
+ return {device:d.id,port:p,name,state,reason,connector:ph?.connector??'—',speed:rate,speedLabel,duplex:up?'full':'—',mtu:defaultMtu(d,p),mode,media:c?(c.type??c.media):'none',cable:c,lengthM,poe,dom,counters,neighbor,
   macs:d.kind==='switch'?macsBehind(b,d,p):[],mac:macFor(d.id,p),lastChange:c?.createdAt?ago(Date.now()-c.createdAt):'never',flaps};
 }
 

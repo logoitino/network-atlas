@@ -413,7 +413,7 @@ export function RackScene({
  /** Fired while dragging a swappable part (PSU, fan, optic, line card) along its insertion axis: deltaM > 0 = pulled out. */
  onPartDrag?:(deviceId:string,part:SwapPart,slot:string,deltaM:number)=>void;
  /** Pointer enters a port socket (port name) or leaves it (null) — for fit-reason tooltips and drag targets. */
- onPortHover?:(deviceId:string,port:string|null)=>void;
+ onPortHover?:(deviceId:string,port:string|null,/** v40: the port's projected screen rect (viewport px) for the port card */rect?:{x:number;y:number;w:number;h:number})=>void;
  /** Cable being carried with its first end seated (3D plug + lead at that port). */
  heldCable?:HeldCable;
 }){
@@ -709,7 +709,11 @@ export function RackScene({
   };
   pickBox=(x,y)=>{const r=pick({clientX:x,clientY:y} as MouseEvent);if(r.port){const sk=appliances.get(r.port.device)?.sockets.get(r.port.port);if(sk)return new T.Box3().setFromObject(sk.mesh).expandByScalar(.02);}const a=r.device?appliances.get(r.device):undefined;return a?new T.Box3().setFromObject(a.mesh):undefined;};
   const hitDevice=(e:MouseEvent|PointerEvent)=>pick(e).device;
-  let lastHov='';const emitHover=(p:PortRef|null)=>{const k=p?`${p.device}|${p.port}`:'';if(k===lastHov)return;const prev=lastHov;lastHov=k;if(p)hovCb.current?.(p.device,p.port);else if(prev)hovCb.current?.(prev.split('|')[0],null);};
+  let lastHov='';const emitHover=(p:PortRef|null)=>{const k=p?`${p.device}|${p.port}`:'';if(k===lastHov)return;const prev=lastHov;lastHov=k;if(p)hovCb.current?.(p.device,p.port,portRect(p));else if(prev)hovCb.current?.(prev.split('|')[0],null);};
+  /* v40: the hovered socket's projected rect (viewport px), so the port card is placed beside it, never over it */
+  const portRect=(p:PortRef)=>{const sk=appliances.get(p.device)?.sockets.get(p.port);if(!sk)return undefined;const bx=new T.Box3().setFromObject(sk.mesh),cr=renderer.domElement.getBoundingClientRect();let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity;
+   for(const cx of [bx.min.x,bx.max.x])for(const cy of [bx.min.y,bx.max.y])for(const cz of [bx.min.z,bx.max.z]){const q=toPx(new T.Vector3(cx,cy,cz));x0=Math.min(x0,q.x);y0=Math.min(y0,q.y);x1=Math.max(x1,q.x);y1=Math.max(y1,q.y);}
+   if(!Number.isFinite(x0))return undefined;const pad=4;return {x:cr.left+x0-pad,y:cr.top+y0-pad,w:Math.max(8,x1-x0)+pad*2,h:Math.max(8,y1-y0)+pad*2};};
   const pDown=(e:PointerEvent)=>{down=[e.clientX,e.clientY];if(startDrag(e)){portDown=null;return;}portDown=e.button===0?pick(e).port:null;};
   const pMove=(e:PointerEvent)=>{
    if(pend){const g=partDragGate(pend,performance.now(),e.clientX,e.clientY);if(g==='orbit')pend=null;else if(g==='drag'){drag=pend;pend=null;portDown=null;controls.enabled=false;}else return;}
@@ -859,7 +863,7 @@ export function NetworkScene({
  /** Fired while dragging a swappable part (PSU, fan, optic, line card) along its insertion axis: deltaM > 0 = pulled out. */
  onPartDrag?:(deviceId:string,part:SwapPart,slot:string,deltaM:number)=>void;
  /** Pointer enters a port socket (port name) or leaves it (null) — for fit-reason tooltips and drag targets. */
- onPortHover?:(deviceId:string,port:string|null)=>void;
+ onPortHover?:(deviceId:string,port:string|null,/** v40: the port's projected screen rect (viewport px) for the port card */rect?:{x:number;y:number;w:number;h:number})=>void;
  /** Cable being carried with its first end seated (3D plug + lead at that port). */
  heldCable?:HeldCable;
 }){
@@ -1117,7 +1121,11 @@ export function NetworkScene({
   };
   pickBox=(x,y)=>{const r=pick({clientX:x,clientY:y} as MouseEvent);if(r.port){const sk=appliances.get(r.port.device)?.sockets.get(r.port.port);if(sk)return new T.Box3().setFromObject(sk.mesh).expandByScalar(.02);}const a=r.device?appliances.get(r.device):undefined;return a?new T.Box3().setFromObject(a.mesh):undefined;};
   const hitNode=(e:MouseEvent|PointerEvent)=>pick(e).device;
-  let lastHov='';const emitHover=(p:PortRef|null)=>{const k=p?`${p.device}|${p.port}`:'';if(k===lastHov)return;const prev=lastHov;lastHov=k;if(p)hovCb.current?.(p.device,p.port);else if(prev)hovCb.current?.(prev.split('|')[0],null);};
+  let lastHov='';const emitHover=(p:PortRef|null)=>{const k=p?`${p.device}|${p.port}`:'';if(k===lastHov)return;const prev=lastHov;lastHov=k;if(p)hovCb.current?.(p.device,p.port,portRect(p));else if(prev)hovCb.current?.(prev.split('|')[0],null);};
+  /* v40: the hovered socket's projected rect (viewport px), so the port card is placed beside it, never over it */
+  const portRect=(p:PortRef)=>{const sk=appliances.get(p.device)?.sockets.get(p.port);if(!sk)return undefined;const bx=new T.Box3().setFromObject(sk.mesh),cr=renderer.domElement.getBoundingClientRect();let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity;
+   for(const cx of [bx.min.x,bx.max.x])for(const cy of [bx.min.y,bx.max.y])for(const cz of [bx.min.z,bx.max.z]){const q=toPx(new T.Vector3(cx,cy,cz));x0=Math.min(x0,q.x);y0=Math.min(y0,q.y);x1=Math.max(x1,q.x);y1=Math.max(y1,q.y);}
+   if(!Number.isFinite(x0))return undefined;const pad=4;return {x:cr.left+x0-pad,y:cr.top+y0-pad,w:Math.max(8,x1-x0)+pad*2,h:Math.max(8,y1-y0)+pad*2};};
   const onDown=(e:PointerEvent)=>{
    if(drag||partDrag)return;
    downPt=[e.clientX,e.clientY];portDown=null;

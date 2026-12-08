@@ -87,7 +87,7 @@ test('QA: busbar trays check "Busbar connected"; shelves report their share of o
  const items=deviceChecklist(b,tray).map(i=>i.label);assert.ok(items.includes('Busbar connected'));assert.ok(!items.includes('Redundant power'));
  const s=shelfLoad(b,shelf)!;assert.equal(s.shelves,8);assert.ok(s.outputW>12000&&s.outputW<18000,String(s.outputW));assert.ok(s.efficiencyPct>94&&s.efficiencyPct<98);assert.ok(s.inputW>s.outputW);
  const p=devicePower(shelf,{board:b});assert.equal(p.shelf?.outputW,s.outputW);assert.equal(p.actualW,s.lossW);
- const nx={...make('switch',0),reference:'nexus-93180yc-fx3'} as Device;assert.deepEqual(airflowOptions(nx,'fan').map(o=>o.pid),['NXA-FAN-30CFM-B','NXA-FAN-30CFM-F']);
+ const nx={...make('switch',0),reference:'nexus-93180yc-fx3'} as Device;assert.deepEqual(airflowOptions(nx,'fan').map(o=>o.pid),['NXA-FAN-35CFM-PI','NXA-FAN-35CFM-PE']);
  assert.deepEqual(airflowOptions(nx,'psu').map(o=>o.pid),['NXA-PAC-650W-PI','NXA-PAC-650W-PE']);
  assert.equal(airflowOptions({...nx,airflow:'back-to-front'} as Device,'psu')[0].pid,'NXA-PAC-650W-PE','reversed mounting prefers port-side exhaust');
 });

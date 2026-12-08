@@ -32,6 +32,24 @@ export function linkColour(f:LedFamily,speedMbps:number):{colour:LedColour;meani
  if(f==='juniper'&&speedMbps<1000)return {colour:'green',meaning:'10/100 Mb/s link (EX status LED in speed mode shows one blink per speed step)'};
  return {colour:'green',meaning:`Link up at ${speedMbps>=1000?`${speedMbps/1000} G`:`${speedMbps} M`}`};
 }
+/** The port's link LED for a state, per vendor LED table (QA40):
+    - up: link colour by speed, blinking with activity;
+    - cable in but no carrier: OFF on Catalyst / Juniper / Aruba / Arista / UniFi (amber is reserved for faults);
+    - err-disabled, STP blocking or a fault: amber;
+    - administratively down: Catalyst/Juniper off, Arista yellow, Nexus amber (also amber when the cage is empty);
+    - device unpowered: off. */
+export function portLinkLed(f:LedFamily,model:string,state:'up'|'down'|'disabled'|'notconnect'|'off',o:{speed?:number;util?:number;reason?:string;emptyCage?:boolean}={}):LedPattern{
+ const nexus=/nexus|N9K-/i.test(model);
+ if(state==='up')return {...linkColour(f,o.speed||1000),hz:activityHz(o.util??0)};
+ if(state==='off')return {colour:'off',hz:0,meaning:'Device unpowered'};
+ if(state==='disabled')return nexus?{colour:'amber',hz:0,meaning:'Port disabled (Nexus: amber)'}:disabledPort(f);
+ const why=o.reason??'';
+ if(/err-disabled|blocking|BPDU|violation|fault/i.test(why))return {colour:'amber',hz:0,meaning:/blocking/i.test(why)?'STP blocking (amber)':'Err-disabled / port fault (amber)'};
+ if(nexus&&o.emptyCage)return {colour:'amber',hz:0,meaning:'No transceiver in the cage (Nexus: amber)'};
+ return {colour:'off',hz:0,meaning:state==='down'?'Cable in, no link (LED off)':'No link'};
+}
+/** Catalyst access switches have ONE bi-colour LED per port whose meaning follows the MODE button (STAT by default). */
+export const singlePortLed=(model:string)=>/catalyst/i.test(model);
 /** Port LED when the port is administratively disabled. */
 export function disabledPort(f:LedFamily):LedPattern{
  // Cisco Catalyst: off = no link or administratively shut down (amber = STP blocking); Arista: yellow = disabled in software.

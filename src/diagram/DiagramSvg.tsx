@@ -150,7 +150,7 @@ export function DiagramSvg({m,g,layers,vlan,selected,lit,packet,viewBox,width,he
   {packet&&(()=>{const l=m.links.find(x=>x.id===packet.cable),ln=l&&lines.get(l.id);if(!l||!ln)return null;const rev=packet.from===l.b.device;const d=rev?`M${ln.x2} ${ln.y2} L${ln.x1} ${ln.y1}`:`M${ln.x1} ${ln.y1} L${ln.x2} ${ln.y2}`;
    return <g key={'pk'+packet.n}><rect x={-7} y={-5} width={14} height={10} rx={2} fill="#f59e0b" stroke="#92400e" strokeWidth="1"><animateMotion dur="0.9s" fill="freeze" path={d}/></rect></g>;})()}
   {/* port pills */}
-  {(layers.ports||layers.ips!=='off'||layers.vlans)&&<g>{pills.map(p=><g key={p.id} data-pill={`${p.end.device}:${p.end.port}`} opacity={p.dim?.2:1} style={{cursor:'pointer'}}>
+  {(layers.ports||layers.ips!=='off'||layers.vlans)&&<g>{pills.map(p=><g key={p.id} data-pill={`${p.end.device}:${p.end.port}`} opacity={p.dim?.2:1} style={{cursor:'pointer'}} {...(p.end.port?{tabIndex:0,role:'button','aria-label':`${dev.get(p.end.device)?.name??''} ${p.text}`}:{})}>
    <rect x={p.x-p.w/2} y={p.y-p.h/2} width={p.w} height={p.h} rx={p.h/2} fill="#e9f6fa" stroke={p.color??'#2b6f8a'} strokeWidth={p.color?1.6:1.1}/>
    <text x={p.x} y={p.y+3.6} fontFamily={FONT} fontSize={11.5} fill={INK} textAnchor="middle">{p.text}</text></g>)}</g>}
   {/* devices */}
