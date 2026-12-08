@@ -235,6 +235,8 @@ export interface NetRuntime{
  snoopBindings?(board:Board,device:string):{mac:string;ip:string;vlan:number;port:string;iface:string;leaseS:number;type:'dhcp-snooping'}[];
  trackState?(board:Board,device:string):{id:string;up:boolean;what:string;detail:string;changes:number;lastChangeS:number}[];
  snoopStats?(board:Board,device:string):{forwarded:number;untrustedServer:number;daiDropped:number};
+ /** everything about one interface: hover card and show interfaces / transceiver detail / power inline / spanning-tree / port-security / neighbors (src/net/portDetail.ts) */
+ portDetail?(board:Board,device:string,port:string):import('./portDetail.ts').PortDetail|undefined;
  /** `show route-map`: policy-match packets / bytes per route-map entry (packets the engine forwarded) */
  pbrCounters?(board:Board,device:string):{map:string;seq:number;packets:number;bytes:number}[];
  /** firewall virtual servers (server load balancing): real servers with health-monitor verdict and pinned sessions */

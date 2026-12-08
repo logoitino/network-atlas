@@ -1,6 +1,7 @@
 /* Network Atlas simulation engine: deterministic packet-level L2/L3 behaviour behind NetRuntime. */
 import type {Board,Device} from '../board.ts';
 import {classifyQos,dscpOf} from './qos.ts';
+import {portDetail} from './portDetail.ts';
 import {steer,sdwanHealth,sdwanSteer,pbrCounters} from './sdwan.ts';
 import {secretOk} from '../cli/common.ts';
 import {MGMT_PORT,mgmtVrfServices,slaReach} from './topology.ts';
@@ -855,8 +856,8 @@ export function createNetRuntime():NetRuntimeX{
   back('PSH, ACK',okF?'FTP 230 Login successful':'FTP 530 Login incorrect',{layer:'FTP',fields:[['Reply',okF?'230 Login successful.':'530 Login incorrect.']]},30);
   return done(okF?{ok:true,summary:`FTP: logged in to ${dst} as ${req.user??'anonymous'}`,session:{device:sv.id,user:req.user??'anonymous'}}:{ok:false,summary:'530 Login incorrect.'});
  }
- return {
-  ping,traceroute,dhcpRenew,arp,macTable,ipBrief,ospfNeighbors,ospfHellos,snoopStats,sdwanStatus,lbStatus,pbrCounters:(_b:Board,id:string)=>pbrCounters(id),qosCounters,pppoeSessions,aaaLogin,mailSend,mailReceive,trackState,serialInfo,vtpStatus,snoopBindings,routes6,nd6:nd6Table,ipv6Brief,hostAddress6,ospfv3Neighbors,ipv6Problems,ripDatabase,eigrpNeighbors,eigrpTopology,
+ const self:NetRuntimeX=({
+  ping,traceroute,dhcpRenew,arp,macTable,ipBrief,ospfNeighbors,ospfHellos,snoopStats,sdwanStatus,lbStatus,portDetail:(b:Board,id:string,p:string)=>portDetail(b,self,id,p),pbrCounters:(_b:Board,id:string)=>pbrCounters(id),qosCounters,pppoeSessions,aaaLogin,mailSend,mailReceive,trackState,serialInfo,vtpStatus,snoopBindings,routes6,nd6:nd6Table,ipv6Brief,hostAddress6,ospfv3Neighbors,ipv6Problems,ripDatabase,eigrpNeighbors,eigrpTopology,
   clearArp(id?:string){if(id)arps.delete(id);else arps.clear();},
   routes:(b,id)=>{ctxOf(b);return routesFor(b,id).map(r=>{const k=`${id}|${r.code}|${r.prefix}|${r.mask}|${r.nextHop??''}`;let t=routeSeen.get(k);if(t===undefined){t=clock;routeSeen.set(k,t);}return {...r,age:Math.floor((clock-t)/1000)};});},
   clearErrDisable:(id:string,port:string)=>clearErr(id,port),
@@ -920,7 +921,8 @@ export function createNetRuntime():NetRuntimeX{
   portSecurity:(b:Board,id:string)=>{const d=at(b,id);return Object.entries(d?.net?.ifaces??{}).filter(([,c])=>c.portSecurity).map(([p,c])=>({port:shortIf(ifName(d!,p)),max:c.portSecurity!.max,current:(c.portSecurity!.macs?.length??0)+(secMacs.get(id+'|'+p)?.size??0),violations:secViol.get(id+'|'+p)??0,action:c.portSecurity!.violation,errDisabled:secDown.has(id+'|'+p),...(secLast.has(id+'|'+p)?{lastMac:secLast.get(id+'|'+p)}:{}),status:secDown.has(id+'|'+p)?'Secure-shutdown':'Secure-up',static:c.portSecurity!.macs??[]}));},stp:b=>stpFor(b),resolve:(b,n)=>resolveIn(b,n),
   hostAddress:(b,id)=>{const d=at(b,id);return d?hostAddressOf(d):{mode:'unset'};},
   clock:()=>clock,
- };
+ }) as NetRuntimeX;
+ return self;
 }
 /* Stateless helpers (no runtime caches needed). */
 export const routesFor=(b:Board,id:string):RouteEntry[]=>buildCtx(b).rib.get(id)??[];

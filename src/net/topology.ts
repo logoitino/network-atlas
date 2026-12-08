@@ -35,7 +35,7 @@ export function portsWithLanes(b:Board,d:Device):readonly string[]{useLanes(b);r
 import {linkDetail,deviceOnline,withBoardCache,setFibrePathHook,boardScope,withScope} from '../hardware.ts';
 import {portProfile} from '../switching.ts';
 
-import {macFor,portMaxRate,boardCopperRate} from '../portTelemetry.ts';
+import {macFor,portMaxRate,boardCopperRate,noteDevices} from '../portTelemetry.ts';
 import {realPortName} from '../references.ts';
 import type {PduKind,RouteEntry,SimEvent,StpPortRole,StpResult} from './types.ts';
 import {isIp,ip2n,n2ip,netOf,sameNet,wildcardMatch,maskLen,defaultMask} from './ip.ts';
@@ -1348,7 +1348,7 @@ setFibrePathHook((b,cb)=>{if(BUILDING)return;const pa=devOf(b,cb.a.device),pb=de
 /** Ordered cables and terminal ends of the multi-hop run through a cable (trace card). */
 export function fibreRunOf(b:Board,cableId:string):{cables:string[];ends:[{device:string;port:string},{device:string;port:string}]}|undefined{const l=runsOf(buildCtx(b),cableId)?.[0];if(!l)return;
  const strip=(p:string)=>p.replace(/\/\d$/,'');return {cables:l.cables,ends:[{device:l.a.dev.id,port:strip(l.a.port)},{device:l.b.dev.id,port:strip(l.b.port)}]};}
-export function buildCtx(b:Board):Ctx{return withBoardCache(b,()=>scopeMemo(b,'net:ctx',()=>{const r=dtpResolve(b);return buildCtxRaw(r);}));} /* DTP: dynamic ports take their negotiated mode first */ /* one build per board per scope: the signature JSON is the expensive part */
+export function buildCtx(b:Board):Ctx{noteDevices(b);return withBoardCache(b,()=>scopeMemo(b,'net:ctx',()=>{const r=dtpResolve(b);return buildCtxRaw(r);}));} /* DTP: dynamic ports take their negotiated mode first */ /* one build per board per scope: the signature JSON is the expensive part */
 function buildCtxRaw(b:Board):Ctx{
  BUILDING++;try{return buildCtxInner(b);}finally{BUILDING--;}}
 function buildCtxInner(b:Board):Ctx{const g=buildCtxSteps(b);for(;;){const r=g.next();if(r.done)return r.value;}}
