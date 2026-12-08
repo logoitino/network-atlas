@@ -135,17 +135,22 @@ export function cordStatus(board:Board,m:DcModel):CordStatus{
  return {managed:devs.length,ok,problems:probs};
 }
 /** Cord every unfed PSU inlet to a free outlet of a PDU in the same rack, alternating feeds A/B per PSU. */
-function cordPsus(board:Board,m:DcModel):{board:Board;n:number}{
- let b=board,n=0;
+function cordPsus(board:Board,m:DcModel):{board:Board;n:number;why:string[]}{
+ let b=board,n=0;const why:string[]=[];
  for(const d0 of dcDevices(board,m)){if(isPdu(d0)||!cordManaged(b,d0))continue;
   const pdus=b.devices.filter(x=>x.rack===d0.rack&&isPdu(x));if(!pdus.length)continue;
   for(const f of psuFeeds(b,b.devices.find(x=>x.id===d0.id)!)??[]){if(f.fed)continue;
    const d=b.devices.find(x=>x.id===d0.id)!,used=new Set((psuFeeds(b,d)??[]).filter(x=>x.fed).map(x=>x.feed)),want:'A'|'B'=used.has('A')&&!used.has('B')?'B':used.has('B')&&!used.has('A')?'A':f.psu%2===0?'B':'A';
-   const inlet=servicePorts(d).find(p=>p.port===f.port),wantConn=inlet?.conn==='C20'?'C19':'C13',type=wantConn==='C19'?'pwr-c19-c20':'pwr-c13-c14';
-   for(const pdu of [...pdus].sort((a,z)=>(pduFeed(a)===want?0:1)-(pduFeed(z)===want?0:1))){
-    const free=pduLoad(b,pdu).find(o=>!o.device&&o.conn===wantConn);if(!free||!(type in CABLE_TYPES))continue;
-    const r=plugService(b,{device:d.id,port:f.port},{device:pdu.id,port:free.outlet},type as never);if(r.board){b=r.board;n++;break;}}}}
- return {board:b,n};
+   // the cord that mates this PSU's inlet: C14 ← C13 cord, C16 (e.g. 1100 W PoE PSUs) ← C15 cord, C20 ← C19 cord;
+   // preferred outlet first, then the other outlet type a real jumper can use (C13→C20, C15→C20)
+   const inlet=servicePorts(d).find(p=>p.port===f.port)?.conn,opts:[string,string][]=inlet==='C20'?[['C19','pwr-c19-c20']]:inlet==='C16'?[['C13','pwr-c15-c14'],['C19','pwr-c15-c20']]:inlet==='C14'?[['C13','pwr-c13-c14'],['C19','pwr-c13-c20']]:[];
+   let done=false;
+   for(const [wantConn,type] of opts){if(done||!(type in CABLE_TYPES))continue;
+    for(const pdu of [...pdus].sort((a,z)=>(pduFeed(a)===want?0:1)-(pduFeed(z)===want?0:1))){
+     const free=pduLoad(b,pdu).find(o=>!o.device&&o.conn===wantConn);if(!free)continue;
+     const r=plugService(b,{device:d.id,port:f.port},{device:pdu.id,port:free.outlet},type as never);if(r.board){b=r.board;n++;done=true;break;}}}
+   if(!done)why.push(`${d.name} PSU ${f.psu} (${inlet??'no'} inlet): ${opts.length?`no free ${[...new Set(opts.map(o=>o[0]))].join('/')} outlet in this rack`:'no matching cord type'}`);}}
+  return {board:b,n,why};
 }
 
 // ───────────────────────────── fixes
@@ -173,7 +178,7 @@ export function applyBringupFix(board:Board,siteId:string,fixId:string):{board:B
   case 'route-trunks':return {board:autoRouteTrunks(board,siteId),msg:'Trunks routed along the fibre raceway and recorded.'};
   case 'polarity-b':return {board:withDc(board,siteId,mm=>{mm.structuredCabling.polarity='B';}),msg:'MPO polarity set to Method B with A-to-B cords.'};
   case 'enable-oob':return {board:withDc(board,siteId,mm=>{mm.structuredCabling.oob=true;}),msg:'OOB management switch + console server per row added.'};
-  case 'cord-psus':{const r=cordPsus(board,m);return {board:r.board,msg:r.n?`Plugged ${r.n} power cord(s): every PSU to a free C13/C19 outlet, alternating PDU A / PDU B.`:'No free PDU outlets to cord to — add a PDU per feed in the rack.'};}
+  case 'cord-psus':{const r=cordPsus(board,m);return {board:r.board,msg:r.n?`Plugged ${r.n} power cord(s): every PSU to a free outlet with the cord its inlet takes (C13, C15 or C19), alternating PDU A / PDU B.`:r.why.length?`Could not cord: ${r.why.slice(0,3).join('; ')}${r.why.length>3?` (+${r.why.length-3} more)`:''} — add a PDU per feed or free outlets.`:'No free PDU outlets to cord to — add a PDU per feed in the rack.'};}
   case 'adopt-racks':return {board:adoptBoardRacks(board,siteId),msg:'Placed board racks on the floor.'};
   case 'planner-fabric':{const p=planNetwork(defaultRequest('data-center')).board,ids=new Set([...board.devices,...board.racks,...board.cables].map(x=>x.id));
    if(board.racks.length+p.racks.length>MAX_RACKS||board.devices.length+p.devices.length>250)return {board,msg:'Not enough room on the board for the planner fabric (${MAX_RACKS} racks / 250 devices).'};

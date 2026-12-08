@@ -56,3 +56,10 @@ test('DCIM failure causes & performance factors',()=>{
  const im=dcimTelemetry(b,s.siteId,{t:T,load:.8,faults:[{kind:'flow-imbalance',cdu,pct:35}]});assert.ok(im.factors!.flow.find(x=>x.cdu===cdu)!.imbalancePct>=30);assert.ok(im.alarms.some(a=>/flow imbalance/.test(a.message)));
  const starved=im.racks.filter(r=>r.liquid?.cdu===cdu).sort((a,b2)=>(a.liquid!.flowRatio??1)-(b2.liquid!.flowRatio??1))[0];assert.ok(starved.liquid!.returnC>base.racks.find(r=>r.slotId===starved.slotId)!.liquid!.returnC);
 });
+test('cord fix uses the cord each PSU inlet takes (C16 inlet ← C15 cord; C20 ← C19)',async()=>{
+ const {servicePorts,psuFeeds}=await import('../src/service.ts');
+ const s=addDcSite(blank(),'DC',{rowsPerHall:2,racksPerRow:4,kWPerRack:8,maxBoardRacks:8}),{board}=drive(s.board,s.siteId);
+ const c16=board.devices.filter(d=>d.rack&&servicePorts(d).some(p=>p.kind==='inlet'&&p.conn==='C16'));assert.ok(c16.length>0,'fabric has C16-inlet gear (e.g. C9300 1100 W PSUs)');
+ for(const d of c16){assert.ok((psuFeeds(board,d)??[]).every(f=>f.fed),d.name);
+  for(const c of (board.serviceCables??[]).filter(c=>(c.a.device===d.id||c.b.device===d.id)&&/^pwr-/.test(c.type??'')))assert.match(c.type!,/^pwr-c15-/,`${d.name} uses ${c.type}`);}
+});
