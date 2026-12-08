@@ -24,7 +24,8 @@ const VLANS=[
  {id:30,name:'VLAN30',sn:subnet('192.168.3.0',24)},
  {id:40,name:'VLAN40',sn:subnet('192.168.4.0',24)},
 ];
-const ALL=VLANS.map(v=>v.id);
+const MGMT_VLAN=99,MGMT=subnet('192.168.99.0',24);
+const ALL=[...VLANS.map(v=>v.id),MGMT_VLAN]; // every trunk carries the user VLANs and the management VLAN
 /** `.254` on D-SW1, `.253` on D-SW2, the HSRP virtual gateway on `.1` — as the diagram annotates it. */
 const SVI1=(n:number)=>`192.168.${n}.254`,SVI2=(n:number)=>`192.168.${n}.253`,VIP=(n:number)=>`192.168.${n}.1`;
 
@@ -89,10 +90,15 @@ export function planDualIspCampus(req:PlanRequest):Draft{
  const d2=k.add('switch','D-SW2',1500,470,{...mk(DIST),rack:mdf});
  const dn1=k.net(d1),dn2=k.net(d2);
  for(const [n,isFirst] of [[dn1,true],[dn2,false]] as const){
-  n.ipRouting=true;n.vlans=Object.fromEntries(VLANS.map(v=>[String(v.id),v.name]));
-  n.svis=Object.fromEntries(VLANS.map(v=>{const i=v.id/10;
+  n.ipRouting=true;n.vlans={...Object.fromEntries(VLANS.map(v=>[String(v.id),v.name])),[String(MGMT_VLAN)]:'MGMT'};
+  n.svis={...Object.fromEntries(VLANS.map(v=>{const i=v.id/10;
    return [String(v.id),{ip:isFirst?SVI1(i):SVI2(i),mask:M24,description:`${v.name} gateway`,
-    standby:{[String(v.id)]:{ip:VIP(i),priority:isFirst?110:100,preempt:isFirst}}}];}));
+    standby:{[String(v.id)]:{ip:VIP(i),priority:isFirst?110:100,preempt:isFirst}}}];})),
+   // the switches' own management network: the access switches' SVIs live here, so VLAN 99 is a real VLAN, not a hole
+   [String(MGMT_VLAN)]:{ip:isFirst?MGMT.host(254):MGMT.host(253),mask:M24,description:'switch management gateway',
+    standby:{[String(MGMT_VLAN)]:{ip:MGMT.gw,priority:isFirst?110:100,preempt:isFirst}}}};
+  // STP root follows the HSRP active gateway: the forwarding path and the default gateway are then the same switch
+  n.stpVlan=Object.fromEntries(ALL.map(v=>[String(v),isFirst?24576:28672]));
  }
  // routed /24s to the routers, exactly as drawn
  const routedLink=(rtr:string,sw:string,block:string)=>{
@@ -108,10 +114,9 @@ export function planDualIspCampus(req:PlanRequest):Draft{
  addRoute(k,d1,'0.0.0.0','0.0.0.0',l11.host(1));addRoute(k,d1,'0.0.0.0','0.0.0.0',l24.host(1),{ad:10});
  addRoute(k,d2,'0.0.0.0','0.0.0.0',l22.host(1));addRoute(k,d2,'0.0.0.0','0.0.0.0',l13.host(1),{ad:10});
  // the routers know where the user VLANs live (both ways round, so either router can deliver)
- for(const v of VLANS){const i=v.id/10;
-  addRoute(k,r1,v.sn.network,v.sn.mask,`10.1.1.2`);addRoute(k,r1,v.sn.network,v.sn.mask,'10.1.3.2',{ad:10});
-  addRoute(k,r2,v.sn.network,v.sn.mask,`10.1.2.2`);addRoute(k,r2,v.sn.network,v.sn.mask,'10.1.4.2',{ad:10});
-  void i;}
+ for(const sn of [...VLANS.map(v=>v.sn),MGMT]){
+  addRoute(k,r1,sn.network,sn.mask,'10.1.1.2');addRoute(k,r1,sn.network,sn.mask,'10.1.3.2',{ad:10});
+  addRoute(k,r2,sn.network,sn.mask,'10.1.2.2');addRoute(k,r2,sn.network,sn.mask,'10.1.4.2',{ad:10});}
 
  // the EtherChannel: two members, LACP, trunking every user VLAN
  for(const n of [0,1]){
@@ -126,8 +131,9 @@ export function planDualIspCampus(req:PlanRequest):Draft{
  // ── access layer: four switches, each dual-homed to both distribution switches
  const access=[1,2,3,4].map(n=>{
   const sw=k.add('switch',`A-SW${n}`,420+(n-1)*420,700,{...mk(ACC),rack:idf});
-  const an=k.net(sw);an.vlans=Object.fromEntries(VLANS.map(v=>[String(v.id),v.name]));
-  an.svis={'99':{ip:`192.168.99.${n}`,mask:M24,description:'switch management'}};
+  const an=k.net(sw);an.vlans={...Object.fromEntries(VLANS.map(v=>[String(v.id),v.name])),[String(MGMT_VLAN)]:'MGMT'};
+  an.svis={[String(MGMT_VLAN)]:{ip:MGMT.host(10+n),mask:M24,description:'switch management'}}; // .11–.14; .1 is the HSRP gateway
+  (an as {defaultGateway?:string}).defaultGateway=MGMT.gw;
   for(const d of [d1,d2]){
    const l=k.link(sw,d,['cat6-ethernet','om4-lc-lc'],{conA:['RJ45','SFP+'],conZ:['RJ45','SFP28','SFP+']});
    k.trunk(sw,l.pa,ALL);k.trunk(d,l.pz,ALL);
@@ -163,10 +169,11 @@ export function planDualIspCampus(req:PlanRequest):Draft{
  k.item('Server','server',mk(SRV),1,'VLAN 40, serving HTTP and DNS to the campus.');
 
  dr.title='Dual ISP · HSRP · EtherChannel campus';
- dr.summary='Two providers, two NAT routers and a distribution pair that shares one gateway address per VLAN with HSRP. The distribution switches are joined by a two-member EtherChannel, every access switch is dual-homed to both of them, and each router has a circuit to each provider — so a dead router, a dead uplink or a dead provider all leave the campus online.';
+ dr.summary='Two providers, two NAT routers and a distribution pair that shares one gateway address per VLAN with HSRP (and is the spanning-tree root, so the gateway and the forwarding path are the same switch). The distribution switches are joined by a two-member EtherChannel, every access switch is dual-homed to both of them, and each router has a circuit to each provider — so a dead router, a dead uplink or a dead provider all leave the campus online. Log in with enable secret Enable-2026! (local admin: admin / Admin-2026!).';
  dr.topology='ISP-1 / ISP-2 ⇄ R1 / R2 (NAT, four uplinks) ⇄ D-SW1 / D-SW2 (HSRP, EtherChannel) ⇄ A-SW1…A-SW4 ⇄ PCs and server';
- dr.vlans=VLANS.map(v=>({id:v.id,name:v.name,subnet:v.sn.cidr,gateway:VIP(v.id/10),
-  purpose:v.id===40?'Servers and PC4; the HSRP gateway is .1, held by D-SW1':`Users; the HSRP gateway is .1 (D-SW1 .254 active, D-SW2 .253 standby)`}));
+ dr.vlans=[...VLANS.map(v=>({id:v.id,name:v.name,subnet:v.sn.cidr,gateway:VIP(v.id/10),
+  purpose:v.id===40?'Servers and PC4; the HSRP gateway is .1, held by D-SW1':'Users; the HSRP gateway is .1 (D-SW1 .254 active, D-SW2 .253 standby)'})),
+  {id:MGMT_VLAN,name:'MGMT',subnet:MGMT.cidr,gateway:MGMT.gw,purpose:'The switches themselves: every access switch has its SVI here and reaches the rest of the network through the .1 gateway'}];
  dr.rationale.push(
   'Every VLAN has one gateway address (.1) that lives on whichever distribution switch is up: D-SW1 answers for it at priority 110, D-SW2 takes it over when D-SW1 stops sending hellos. A PC never learns that anything happened.',
   'The links between the routers and the distribution switches are routed /24s rather than trunks, so a spanning-tree problem in the campus cannot reach the edge, and each switch has two ways north.',
@@ -174,17 +181,20 @@ export function planDualIspCampus(req:PlanRequest):Draft{
   'Each router prefers its own provider and keeps a second default at a higher distance, and the providers peer with each other, so a single provider outage costs nothing.',
   'Each router NATs per exit interface: a route-map matches the campus ranges and the circuit the packet is leaving by, so traffic out of ISP-1 is translated to the ISP-1 address and traffic that fails over to ISP-2 is translated to the ISP-2 address. One global overload rule would stamp the first provider\'s address on packets going out of the second, and the replies would never come back.');
  dr.config.push(
-  'Distribution: VLANs 10–40 with an SVI each (.254 on D-SW1, .253 on D-SW2), `standby <vlan> ip 192.168.x.1` with priority 110 and preempt on D-SW1, `channel-group 1 mode active` on both members of the inter-switch bundle, trunks to every access switch, and two default routes (own router first, the other at distance 10).',
-  'Access: VLANs 10–40, trunk uplinks to both distribution switches, access ports for the PCs, and a management SVI.',
+  'Distribution: `spanning-tree vlan 10-40,99 root primary` on D-SW1 and `root secondary` on D-SW2; VLANs 10–40 and 99 with an SVI each (.254 on D-SW1, .253 on D-SW2), `standby <vlan> ip 192.168.x.1` with priority 110 and preempt on D-SW1, `channel-group 1 mode active` on both members of the inter-switch bundle, trunks to every access switch, and two default routes (own router first, the other at distance 10).',
+  'Access: VLANs 10–40 plus 99, trunk uplinks to both distribution switches carrying all of them, access ports for the PCs, a VLAN 99 management SVI and `ip default-gateway 192.168.99.1`.',
   'Routers: an address per provider circuit with `ip nat outside`, `ip nat inside` on the links to the distribution switches, an access list for the campus ranges, a route-map per circuit (`match ip address NAT` + `match interface <circuit>`), `ip nat inside source route-map NAT-PRIMARY interface <circuit> overload` for each, and routes for every campus VLAN over both distribution links.',
   'Providers: the public /24s routed back, a peering link between them, and a loopback standing in for a host on the internet.');
  dr.warnings.push(
   'Both access uplinks are trunks to a distribution pair that is not stacked, so spanning tree blocks one of the two: that is the design in the drawing. A stack or MLAG pair would let both forward.',
   'HSRP here tracks only the gateway itself. Tracking the uplink (so a switch that loses its path north hands the gateway over) is one line per SVI and a worthwhile exercise.',
-  'Each router prefers its own provider; losing that circuit moves traffic to the second one and the translation address moves with it.');
+  'Each router prefers its own provider; losing that circuit moves traffic to the second one and the translation address moves with it.',
+  'D-SW1 is the spanning-tree root for every VLAN and D-SW2 the backup, which puts the forwarding path and the HSRP gateway on the same switch: if they disagreed, traffic would cross the EtherChannel to reach its own gateway.',
+  'VLAN 99 is the switches\' own network: each access switch has an address on it and a default gateway, so you can SSH to them from anywhere in the campus. Every device takes the enable secret Enable-2026! and the local admin account admin / Admin-2026!.');
  dr.scale={maxUsers:200,uplinkGbps:1,oversubscription:'1 Gb/s access uplinks; two per switch, one forwarding'};
  dr.probes.push(
   {label:'PC1 reaches the internet through the campus (NAT)',from:pc1,to:'8.8.8.8',expect:'reach'},
+  {label:'PC1 reaches A-SW1 on the management VLAN',from:pc1,to:MGMT.host(11),expect:'reach'},
   {label:'PC2 reaches the server in VLAN 40',from:pc2,to:{dev:srv},expect:'reach'},
   {label:'PC3 reaches PC1 across VLANs',from:pc3,to:{dev:pc1},expect:'reach'},
   {label:'PC4 reaches the internet',from:pc4,to:'8.8.8.8',expect:'reach'},

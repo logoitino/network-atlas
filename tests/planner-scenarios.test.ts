@@ -107,6 +107,18 @@ test('dual-ISP campus: the reference topology, address for address (v39)',()=>{
  for(const [pc,vlan] of [['PC1',10],['PC5',20],['PC2',20],['PC3',30],['PC4',40],['Server',40]] as const){
   const h=dev(pc)!.net?.host;assert.equal(h?.gateway,`192.168.${vlan/10}.1`,`${pc} gateway`);
   assert.ok(h?.ip?.startsWith(`192.168.${vlan/10}.`),`${pc} address`);}
+ // the spanning-tree root follows the HSRP active gateway, and the management VLAN is a real VLAN on every switch
+ for(const v of [10,20,30,40,99]){
+  assert.equal(dev('D-SW1')!.net?.stpVlan?.[String(v)],24576,`D-SW1 should be root for VLAN ${v}`);
+  assert.equal(dev('D-SW2')!.net?.stpVlan?.[String(v)],28672,`D-SW2 should be backup root for VLAN ${v}`);}
+ assert.equal(dev('D-SW1')!.net?.svis?.['99']?.ip,'192.168.99.254');
+ assert.equal(dev('D-SW1')!.net?.svis?.['99']?.standby?.['99']?.ip,'192.168.99.1');
+ for(const [i,a] of ['A-SW1','A-SW2','A-SW3','A-SW4'].entries()){
+  assert.equal(dev(a)!.net?.vlans?.['99'],'MGMT',`${a} VLAN 99`);
+  assert.equal(dev(a)!.net?.svis?.['99']?.ip,`192.168.99.1${i+1}`,`${a} management address`);
+  assert.equal((dev(a)!.net as {defaultGateway?:string}).defaultGateway,'192.168.99.1',`${a} default gateway`);}
+ // the lab tells the user how to log in (the plan text carries the credentials)
+ assert.match(plan.summary+plan.rationale.join(' '),/Enable-2026!/);
  assert.deepEqual(plan.checks.filter(c=>!c.ok).map(c=>c.label),[]);
 });
 
