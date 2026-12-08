@@ -46,3 +46,19 @@ test('IOS-XE PBR: route-map with verify-availability + track, ip policy route-ma
  const run=show(r.b,'r1','show running-config',rt);assert.match(run,/route-map PBR permit 10\n match ip address 101\n set ip next-hop verify-availability 10\.3\.3\.2 1 track 1\n set ip next-hop 10\.1\.1\.2\n!/);assert.match(run,/interface GigabitEthernet0\/0\/0\n[^!]* ip policy route-map PBR/);
  assert.match(cli(r.b,'r1',['debug ip policy'],rt).out,/Policy routing debugging is on/);
 });
+
+test('FortiOS server load balancing: config firewall vip (server-load-balance + realservers) and ldb-monitor → net.nat.loadBalancers; realserver list from rt.lbStatus',async()=>{
+ const {host}=await import('./enterprise-kit.ts');const rt=newRt();let b=board([dev('firewall','f','FGT','fortigate-100f'),dev('switch','sw','SW','c9300-48p'),dev('server','s1','WEB1','r760'),dev('server','s2','WEB2','r760')]);
+ const P=ports(b.devices[0]).map(p=>cliName(b.devices[0],p));b=link(b,'f',P[2],'sw','Gi1/0/1');b=link(b,'s1','eno1','sw','Gi1/0/2');b=link(b,'s2','eno1','sw','Gi1/0/3');
+ b=host(b,'s1',['ip addr add 10.1.1.11/24 dev eno1','ip route add default via 10.1.1.1'],rt).b;b=host(b,'s2',['ip addr add 10.1.1.12/24 dev eno1','ip route add default via 10.1.1.1'],rt).b;
+ const r=cli(b,'f',['config system interface',`edit "${P[0]}"`,'set ip 203.0.113.1 255.255.255.0','next',`edit "${P[2]}"`,'set ip 10.1.1.1 255.255.255.0','set allowaccess ping','next','end',
+  'config firewall ldb-monitor','edit "HC"','set type http','set port 80','set http-get "/"','next','end',
+  'config firewall vip','edit "WEB"','set type server-load-balance','set extip 203.0.113.100',`set extintf "${P[0]}"`,'set server-type http','set extport 80','set ldb-method round-robin','set monitor "HC"','config realservers','edit 1','set ip 10.1.1.11','set port 80','next','edit 2','set ip 10.1.1.12','set port 80','set status standby','next','end','next','end'],rt);
+ assert.deepEqual(r.errors,[]);const lb=(r.b.devices[0].net as {nat?:{loadBalancers?:unknown[]}}).nat!.loadBalancers!;
+ assert.deepEqual(lb,[{name:'WEB',vip:'203.0.113.100',extIface:'Cu1',proto:'tcp',port:80,method:'round-robin',servers:[{ip:'10.1.1.11',port:80},{ip:'10.1.1.12',port:80,status:'standby'}],monitor:{name:'HC',type:'http',port:80,path:'/'}}]);
+ const rl=show(r.b,'f','diagnose firewall vip realserver list',rt);assert.match(rl,/name=WEB\/1 class=4 type=1 203\.0\.113\.100:\(80-80\), protocol=6/);assert.match(rl,/ip=10\.1\.1\.11-10\.1\.1\.11\/80[\s\S]*ip=10\.1\.1\.12-10\.1\.1\.12\/80/);
+ assert.match(show(r.b,'f','get firewall vip',rt),/name: WEB\s+type: server-load-balance\s+extip: 203\.0\.113\.100\s+extintf: wan1[\s\S]*ldb-method: round-robin\s+monitor: "HC"/);
+ assert.match(show(r.b,'f','show firewall vip',rt),/set type server-load-balance[\s\S]*set extintf "wan1"[\s\S]*set monitor "HC"\n        config realservers\n            edit 1\n                set ip 10\.1\.1\.11/);
+ const bad=cli(r.b,'f',['config firewall vip','edit "X"','set ldb-method fastest','set monitor "NOPE"','config realservers','edit 1','set status maybe','end','end'],rt).out;
+ assert.match(bad,/value parse error before 'fastest'/);assert.match(bad,/entry not found in datasource\nvalue parse error before 'NOPE'/);assert.match(bad,/value parse error before 'maybe'/);
+});

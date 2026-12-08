@@ -4,6 +4,7 @@
    the assessment items are generated from what differs from the initial network, and the learner starts from the initial.
    Stored as Atlas JSON (format 'network-atlas-activity'); the interop agent maps it to/from PT .pka (instructions, initial and
    answer networks, assessment tree with points, variables). Pure functions — no UI. */
+import {portDisplayName} from '../portNames.ts';
 import {parseBoard,ports,type Board,type CableType,type Device} from '../board.ts';
 import {createNetRuntime,hostAddressOf} from '../net/engine.ts';
 import {linkDetail} from '../hardware.ts';
@@ -61,10 +62,10 @@ export function evalCheck(b:Board,c:ActivityCheck):{ok:boolean;detail:string}{
  try{switch(c.kind){
   case 'config':{const d=at(b,c.device);if(!d)return {ok:false,detail:`${c.device} is missing`};const v=getPath(d,c.path);const ok=norm(v)===norm(c.expect);
    return {ok,detail:ok?`${d.name} ${c.path} = ${norm(v)}`:`${d.name} ${c.path} is ${norm(v)||'(not set)'}`};}
-  case 'port':{const d=at(b,c.device);if(!d)return {ok:false,detail:`${c.device} is missing`};const up=!d.disabled.includes(c.port);const pn=realPortName(d,c.port);
+  case 'port':{const d=at(b,c.device);if(!d)return {ok:false,detail:`${c.device} is missing`};const up=!d.disabled.includes(c.port);const pn=portDisplayName(d,c.port);
    return up===c.up?{ok:true,detail:`${d.name} ${pn} is ${up?'enabled':'shut down'}`}:{ok:false,detail:`${d.name} ${pn} is ${up?'enabled':'shut down'}`};}
   case 'link':{const cb=b.cables.find(x=>(x.a.device===c.a.device&&x.a.port===c.a.port&&x.b.device===c.b.device&&x.b.port===c.b.port)||(x.b.device===c.a.device&&x.b.port===c.a.port&&x.a.device===c.b.device&&x.a.port===c.b.port));
-   const A=at(b,c.a.device),B=at(b,c.b.device),lbl=`${A?.name??c.a.device} ${A?realPortName(A,c.a.port):c.a.port} ↔ ${B?.name??c.b.device} ${B?realPortName(B,c.b.port):c.b.port}`;
+   const A=at(b,c.a.device),B=at(b,c.b.device),lbl=`${A?.name??c.a.device} ${A?portDisplayName(A,c.a.port):c.a.port} ↔ ${B?.name??c.b.device} ${B?portDisplayName(B,c.b.port):c.b.port}`;
    if(!cb)return {ok:false,detail:`No cable ${lbl}`};if(c.cable&&cb.type!==c.cable)return {ok:false,detail:`${lbl} uses ${cb.type??'an untyped cable'}`};
    if(c.up){const l=linkDetail(b,cb);if(!l.up)return {ok:false,detail:`${lbl}: ${l.reason}`};}return {ok:true,detail:`${lbl}${c.up?' up':''}`};}
   case 'reach':{const B=leased(b),ip=addrOf(B,c.to);if(!ip)return {ok:false,detail:`${nameOf(b,c.to)} has no address`};const n=pingOk(B,c.from,ip);
@@ -102,7 +103,7 @@ const LABEL:Record<string,string>={ip:'address',mask:'mask',gateway:'gateway',vl
 function pathLabel(d:Device,path:string):string{
  const p=path.split('.');if(p[0]==='name')return 'hostname';
  const port=p.find(x=>/^(Cu|Fo|Mgmt)\d/.test(x));const last=p[p.length-1];
- return `${port?`${realPortName(d,port)} `:''}${LABEL[last]??(p[1]&&LABEL[p[1]]&&!port?LABEL[p[1]]:last)}`;
+ return `${port?`${portDisplayName(d,port)} `:''}${LABEL[last]??(p[1]&&LABEL[p[1]]&&!port?LABEL[p[1]]:last)}`;
 }
 export type AuthorOptions={title?:string;author?:string;
  /** What the learner starts from: 'config' clears configuration (factory defaults, cables kept); 'all' also removes cables;
@@ -124,10 +125,10 @@ export function authorActivity(answer:Board,o:AuthorOptions={}):Activity{
    const top=path.split('.')[1]==='ifaces'||path.startsWith('portProfiles')?'Ports':path.split('.')[1]==='host'?'IP configuration':'Settings';
    const shown=typeof v==='object'?'(as designed)':String(v);
    add({group:`${d.name}/${top}`,label:`${d.name}: ${pathLabel(d,path)} ${shown}`.slice(0,120),points:1,check:{kind:'config',device:d.id,path,expect:structuredClone(v)}});}
-  for(const p of ports(d)){const upA=!d.disabled.includes(p),upI=i0?!i0.disabled.includes(p):true;if(upA!==upI)add({group:`${d.name}/Ports`,label:`${d.name}: ${realPortName(d,p)} ${upA?'enabled':'shut down'}`,points:1,check:{kind:'port',device:d.id,port:p,up:upA}});}
+  for(const p of ports(d)){const upA=!d.disabled.includes(p),upI=i0?!i0.disabled.includes(p):true;if(upA!==upI)add({group:`${d.name}/Ports`,label:`${d.name}: ${portDisplayName(d,p)} ${upA?'enabled':'shut down'}`,points:1,check:{kind:'port',device:d.id,port:p,up:upA}});}
  }
  for(const c of answer.cables){const had=initial.cables.some(x=>(x.a.device===c.a.device&&x.a.port===c.a.port&&x.b.device===c.b.device&&x.b.port===c.b.port)||(x.b.device===c.a.device&&x.b.port===c.a.port&&x.a.device===c.b.device&&x.a.port===c.b.port));
-  if(!had){const A=at(answer,c.a.device)!,B=at(answer,c.b.device)!;add({group:'Cabling',label:`${A.name} ${realPortName(A,c.a.port)} ↔ ${B.name} ${realPortName(B,c.b.port)}${c.type?` (${c.type})`:''}`,points:1,check:{kind:'link',a:c.a,b:c.b,...(c.type?{cable:c.type}:{}),up:true}});}}
+  if(!had){const A=at(answer,c.a.device)!,B=at(answer,c.b.device)!;add({group:'Cabling',label:`${A.name} ${portDisplayName(A,c.a.port)} ↔ ${B.name} ${portDisplayName(B,c.b.port)}${c.type?` (${c.type})`:''}`,points:1,check:{kind:'link',a:c.a,b:c.b,...(c.type?{cable:c.type}:{}),up:true}});}}
  if(o.reach!==false){const B=leased(answer),hosts=B.devices.filter(d=>HOSTS.has(d.kind)&&hostAddressOf(d)?.ip);let k=0;
   for(let i=0;i<hosts.length&&k<6;i++)for(let j=i+1;j<hosts.length&&k<6;j++){const ip=hostAddressOf(hosts[j])!.ip!;if(pingOk(B,hosts[i].id,ip)){k++;add({group:'Connectivity',label:`${hosts[i].name} reaches ${hosts[j].name}`,points:2,check:{kind:'reach',from:hosts[i].id,to:hosts[j].id,expect:'reach'}});}}}
  const max=o.maxItems??80;

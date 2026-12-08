@@ -95,7 +95,8 @@ const FOS:Record<string,{keys:string[];table:boolean;subs?:Record<string,string[
  'router static':{table:true,keys:['dst','gateway','device','distance','status','comment','sdwan-zone','priority']},
  'firewall address':{table:true,keys:['subnet','type','comment','associated-interface']},
  'firewall policy':{table:true,keys:['name','srcintf','dstintf','srcaddr','dstaddr','action','schedule','service','nat','logtraffic','comments','status','utm-status','ips-sensor','inspection-mode']},
- 'firewall vip':{table:true,keys:['extip','mappedip','extintf','portforward','protocol','extport','mappedport','nat-source-vip','comment']},
+ 'firewall vip':{table:true,keys:['extip','mappedip','extintf','portforward','protocol','extport','mappedport','nat-source-vip','comment','type','server-type','ldb-method','monitor','http-host','persistence'],subs:{realservers:['ip','port','weight','status','max-connections','holddown-interval','healthcheck']}},
+ 'firewall ldb-monitor':{table:true,keys:['type','port','http-get','http-match','interval','timeout','retry']},
  'ips sensor':{table:true,keys:['comment','block-malicious-url'],subs:{entries:['rule','status','action','severity']}},
  'system dhcp server':{table:true,keys:['default-gateway','netmask','interface','dns-service','dns-server1','dns-server2','lease-time','status','domain'],subs:{'ip-range':['start-ip','end-ip']}},
  'system admin':{table:true,keys:['password','accprofile','trusthost1','vdom']},
@@ -180,8 +181,9 @@ export function runFortios(b:Board,d:Device,session:CliSession,raw:string,rt?:Ne
   if(/^get router info routing-table( all| details)?$/.test(line)){const rs=rt?rt.routes(b,d.id):[];const nm=(k?:string)=>k?(fosIfName(d,k)):'';
    return out(['Codes: K - kernel, C - connected, S - static, R - RIP, B - BGP','       O - OSPF, IA - OSPF inter area','       N1 - OSPF NSSA external type 1, N2 - OSPF NSSA external type 2','       E1 - OSPF external type 1, E2 - OSPF external type 2','       i - IS-IS, L1 - IS-IS level-1, L2 - IS-IS level-2, ia - IS-IS inter area','       * - candidate default','','Routing table for VRF=0',...rs.filter(r=>r.code!=='L').map(r=>r.code==='C'?`C       ${r.prefix}/${mask2len(r.mask)} is directly connected, ${nm(r.iface)}`:`${(r.code==='S*'?'S*':r.code).padEnd(8)}${r.prefix}/${mask2len(r.mask)} [${r.ad===1?10:r.ad}/${r.metric}] via ${r.nextHop}, ${nm(r.iface)}, [1/0]`)].join('\n'));}
   if(line==='get system interface physical'||line==='get system interface')return out(['== [onboard]',...ports(d).map(p=>{const c=extOf(d).ifaces?.[p];const st=portStat(b,d,p);return `        ==[${cliName(d,p)}]\n                mode: static\n                ip: ${c?.ip??'0.0.0.0'} ${c?.mask??'0.0.0.0'}\n                ipv6: ::/0\n                status: ${st.state==='up'?'up':'down'}\n                speed: ${st.state==='up'?st.speed+'Mbps (Duplex: full)':'n/a'}`;})].join('\n'));
-  if(line==='get firewall vip'||line==='diagnose firewall vip list'){const f2=extOf(d).nat?.forwards??[];return out(f2.map(f=>`== [ ${f.name??'vip'} ]
-name: ${f.name??'vip'}   extip: ${f.outside&&isIp(f.outside)?f.outside:'0.0.0.0'}   mappedip: ${f.inside}   portforward: enable   protocol: ${f.proto}   extport: ${f.outsidePort}${f.outsidePortEnd?'-'+f.outsidePortEnd:''}   mappedport: ${f.insidePort??f.outsidePort}`).join('\n')||'');}
+  {const lr=fortiLbShow(b,d,line,rt);if(lr!==undefined)return out(lr);}
+  if(line==='get firewall vip'||line==='diagnose firewall vip list'){const f2=extOf(d).nat?.forwards??[];const lb2=(extOf(d).nat?.loadBalancers??[]).map(l=>`== [ ${l.name} ]\nname: ${l.name}   type: server-load-balance   extip: ${l.vip}   extintf: ${l.extIface?cliName(d,l.extIface):'any'}   server-type: ${l.port===443?'https':l.proto==='udp'?'udp':l.port===80?'http':'tcp'}   extport: ${l.port}   ldb-method: ${l.method}   monitor: ${l.monitor?.name?`"${l.monitor.name}"`:''}   realservers: ${l.servers.map((x,i)=>`${i+1}(${x.ip}:${x.port??l.port})`).join(' ')}`);return out([...lb2,...f2.map(f=>`== [ ${f.name??'vip'} ]
+name: ${f.name??'vip'}   extip: ${f.outside&&isIp(f.outside)?f.outside:'0.0.0.0'}   mappedip: ${f.inside}   portforward: enable   protocol: ${f.proto}   extport: ${f.outsidePort}${f.outsidePortEnd?'-'+f.outsidePortEnd:''}   mappedport: ${f.insidePort??f.outsidePort}`)].join('\n')||'');}
   if(line==='diagnose vpn tunnel list')return out(V.fosTunnelList(b,d,rt));
   if(line==='get vpn ipsec tunnel summary'){const r=V.sas(b,d,rt);return out(r.map(s=>`'${s.name}' ${s.peer}:0  selectors(total,up): 1/${s.state==='up'?1:0}  rx(pkt,err): ${s.pktsDec}/0  tx(pkt,err): ${s.pktsEnc}/0`).join('\n'));}
   if(line==='diagnose vpn ike gateway list'){const r=V.sas(b,d,rt);return out(r.map(s=>`vd: root/0\nname: ${s.name}\nversion: ${s.cfg.ike.version}\ninterface: ${cliName(d,s.cfg.local)}\naddr: ${s.cfg.local.startsWith('ip:')?s.cfg.local.slice(3):extOf(d).ifaces?.[s.cfg.local]?.ip??''}:500 -> ${s.peer}:500\ncreated: ${s.upSince?Math.floor((Date.now()-s.upSince)/1000):0}s ago\n${s.state==='up'?`IKE SA: created 1/1  established 1/1\nIPsec SA: created 1/1  established 1/1`:`IKE SA: created 0/1  established 0/0 (${s.reason??'negotiating'})`}`).join('\n\n'));}
@@ -231,6 +233,16 @@ name: ${f.name??'vip'}   extip: ${f.outside&&isIp(f.outside)?f.outside:'0.0.0.0'
 function validateFos(d:Device,path:{sec:string;edit?:string}[],k:string,v:string[],root:FosNode):string{
  const top=path[0].sec;const ifaceNames=()=>[...ports(d).map(p=>cliName(d,p)),...Object.keys(root.sections['system interface']?.edits??{}),...Object.keys(root.sections['system zone']?.edits??{}),...Object.keys(root.sections['vpn ipsec phase1-interface']?.edits??{}),'any',...(top==='system sdwan'||k==='srcintf'||k==='dstintf'?['virtual-wan-link']:[])];
  const sd=root.sections['system sdwan']?.edits['']?.sections??{};const bad651=(x:string)=>`value parse error before '${x}'\nCommand fail. Return code -651`;const nf=(x:string)=>`entry not found in datasource\nvalue parse error before '${x}'\nCommand fail. Return code -3`;
+ if(top==='firewall vip'){const sub=path[1]?.sec;
+  if(k==='type'&&!['static-nat','load-balance','server-load-balance','dns-translation','fqdn','access-proxy'].includes(v[0]))return bad651(v[0]);
+  if(k==='server-type'&&!['http','https','tcp','udp','ip','ssl','imaps','pop3s','smtps'].includes(v[0]))return bad651(v[0]);
+  if(k==='ldb-method'&&!['static','round-robin','weighted','least-session','least-rtt','first-alive','http-host'].includes(v[0]))return bad651(v[0]);
+  if(k==='monitor'){const ms=Object.keys(root.sections['firewall ldb-monitor']?.edits??{});const b0=v.find(x=>!ms.includes(x));if(b0)return nf(b0);}
+  if(k==='ip'&&sub==='realservers'&&!isIp(v[0]))return bad651(v[0]);
+  if(k==='status'&&sub==='realservers'){if(!['active','standby','disable'].includes(v[0]))return bad651(v[0]);return '';}
+  if((k==='port'||k==='weight'||k==='max-connections')&&!/^\d+$/.test(v[0]))return bad651(v[0]);
+  if(k==='extip'&&!isIp(v[0].split('-')[0]))return bad651(v[0]);}
+ if(top==='firewall ldb-monitor'){if(k==='type'&&!['ping','tcp','http','https','dns'].includes(v[0]))return bad651(v[0]);if((k==='port'||k==='interval'||k==='timeout'||k==='retry')&&!/^\d+$/.test(v[0]))return bad651(v[0]);}
  if(top==='system sdwan'){const sub=path[1]?.sec,sub2=path[2]?.sec;
   if(k==='members'||k==='priority-members'){const ids=Object.keys(sd.members?.edits??{});const b0=v.find(x=>!ids.includes(x));if(b0)return nf(b0);}
   if(k==='mode'&&sub==='service'&&!['manual','priority','sla','load-balance'].includes(v[0]))return bad651(v[0]);
@@ -325,11 +337,21 @@ export function compileFortios(d:Device,root:FosNode):NetExt&{fosHostname?:strin
  for(const [zn,e] of Object.entries(S('system zone')?.edits??{})){const ms=(e.settings.interface??[]).map(x=>keyOf[x]).filter(Boolean);for(const x of e.settings.interface??[])delete zones[x];zones[zn]={members:ms,intra:e.settings.intrazone?.[0]==='allow'};}
  // VIPs (port forwarding): destination NAT per protocol/port; policies reference the VIP name as their destination
  const vipAddr:Record<string,string>={};n.nat??={};n.nat.forwards=[];
- for(const [vn,e] of Object.entries(S('firewall vip')?.edits??{})){const st=e.settings;const mapped=(st.mappedip?.[0]??'').split('-')[0];if(!isIp(mapped))continue;vipAddr[vn]=`${mapped}/32`;const ext=st.extip?.[0];const pf=st.portforward?.[0]==='enable';
+ const lbs:NonNullable<NonNullable<NetExt['nat']>['loadBalancers']>=[];
+ for(const [vn,e] of Object.entries(S('firewall vip')?.edits??{})){const st=e.settings;
+  /* server load balancing: VIP:port spread over real servers with an ldb-monitor health check */
+  if(st.type?.[0]==='server-load-balance'){const ext=(st.extip?.[0]??'').split('-')[0];if(!isIp(ext))continue;const stype=st['server-type']?.[0]??'http';const proto:'tcp'|'udp'=stype==='udp'?'udp':'tcp';const port=Number(st.extport?.[0]??(stype==='https'||stype==='ssl'?443:stype==='http'?80:0))||80;
+   const extIf=st.extintf?.[0]&&st.extintf[0]!=='any'?keyOf[st.extintf[0]]??resolveIf(d,st.extintf[0]):undefined;const mon=st.monitor?.[0]?S('firewall ldb-monitor')?.edits[st.monitor[0]]:undefined;
+   const servers=(e.sections.realservers?.order??[]).map(id=>e.sections.realservers!.edits[id]).filter(Boolean).map(x=>({ip:x.settings.ip?.[0]??'',...(x.settings.port?{port:Number(x.settings.port[0])}:{}),...(x.settings.weight?{weight:Number(x.settings.weight[0])}:{}),...(x.settings.status?{status:x.settings.status[0] as 'active'|'standby'|'disable'}:{})})).filter(x=>isIp(x.ip));
+   const meth=st['ldb-method']?.[0]??'static';
+   lbs.push({name:vn,vip:ext,...(extIf?{extIface:extIf}:{}),proto,port,method:(['round-robin','weighted','least-session','first-alive','source-ip','static'].includes(meth)?meth:'static') as 'static',servers,...(mon?{monitor:{name:st.monitor![0],type:(mon.settings.type?.[0]??'ping') as 'ping'|'tcp'|'http',...(mon.settings.port?{port:Number(mon.settings.port[0])}:{}),...(mon.settings['http-get']?{path:mon.settings['http-get'][0]}:{})}}:{})});
+   if(servers.length){/* policies that name the VIP match the real servers after DNAT */const ips=servers.map(x=>ip2n(x.ip));let len=32;while(len>0&&new Set(ips.map(x=>len===0?0:(x>>>(32-len)))).size>1)len--;vipAddr[vn]=`${netOf(servers[0].ip,len2mask(len))}/${len}`;}
+   continue;}
+  const mapped=(st.mappedip?.[0]??'').split('-')[0];if(!isIp(mapped))continue;vipAddr[vn]=`${mapped}/32`;const ext=st.extip?.[0];const pf=st.portforward?.[0]==='enable';
   const extIf=st.extintf?.[0]&&st.extintf[0]!=='any'?keyOf[st.extintf[0]]??resolveIf(d,st.extintf[0]):undefined;const proto=(st.protocol?.[0]??'tcp') as 'tcp'|'udp';
   if(pf){const [ep,epe]=(st.extport?.[0]??'').split('-').map(Number);const mp=Number((st.mappedport?.[0]??'').split('-')[0])||undefined;if(ep)n.nat.forwards.push({name:vn,proto,outsidePort:ep,...(epe?{outsidePortEnd:epe}:{}),inside:mapped,...(mp?{insidePort:mp}:{}),...(ext&&isIp(ext)&&ext!=='0.0.0.0'?{outside:ext}:extIf?{outside:extIf}:{})});}
   else if(ext&&isIp(ext))n.nat.static=[...(n.nat.static??[]).filter(x=>x.inside!==mapped),{inside:mapped,outside:ext}];}
- if(!n.nat.forwards.length)delete n.nat.forwards;
+ if(!n.nat.forwards.length)delete n.nat.forwards;if(lbs.length)n.nat.loadBalancers=lbs;else delete n.nat.loadBalancers;
  n.nat.hairpin=Object.values(S('firewall policy')?.edits??{}).some(e=>e.settings.status?.[0]!=='disable'&&e.settings.action?.[0]==='accept'&&(e.settings.dstaddr??[]).some(a2=>vipAddr[a2])&&(e.settings.srcintf??[]).some(x=>(e.settings.dstintf??[]).includes(x)));
  // IPS: a UTM policy with an IPS sensor turns signature inspection on (block unless every sensor entry passes)
  {const pols=Object.values(S('firewall policy')?.edits??{}).filter(e=>e.settings['ips-sensor']&&e.settings.status?.[0]!=='disable');
@@ -368,7 +390,7 @@ export function compileFortios(d:Device,root:FosNode):NetExt&{fosHostname?:strin
  compileZones(n,{vendor:'fortios',zones,policies,addresses,mgmt,natRules});
  return n;
 }
-const QUOTE=new Set(['srcintf','dstintf','srcaddr','dstaddr','service','schedule','name','alias','interface','device','hostname','server','comments','description','location','contact-info','accprofile','associated-interface','health-check','zone','sdwan-zone','http-get']);
+const QUOTE=new Set(['srcintf','dstintf','srcaddr','dstaddr','service','schedule','name','alias','interface','device','hostname','server','comments','description','location','contact-info','accprofile','associated-interface','extintf','monitor','health-check','zone','sdwan-zone','http-get']);
 function renderFos(root:FosNode,ind:string,spec:typeof FOS):string{const L:string[]=[];
  const val=(k:string,v:string[])=>QUOTE.has(k)||((k==='dst'||k==='src')&&v.every(x=>!isIp(x)))?v.map(x=>`"${x}"`).join(' '):k==='password'?`ENC SH2${btoa(v.join('')).slice(0,24)}`:v.join(' ');
  const sec=(name:string,s:FosSection,i:string)=>{L.push(`${i}config ${name}`);for(const [k,v] of Object.entries(s.settings))L.push(`${i}    set ${k} ${val(k,v)}`);
@@ -643,4 +665,14 @@ function fortiSdwanShow(b:Board,d:Device,line:string,rt?:NetRuntime):string|unde
  if(/^diag(?:nose)? sys sdwan member$/.test(line))return st.members.map(x=>`Member(${x.id}): interface: ${nm(x.iface)}, flags=0x0 , gateway: ${x.gateway??'0.0.0.0'}, priority: ${x.cost} 1024, weight: 0${x.alive?'':' (dead)'}`).join('\n');
  if(/^diag(?:nose)? sys sdwan intf-sla-log/.test(line))return st.healthChecks.flatMap(h=>h.members.map(x=>`Timestamp: ${new Date().toUTCString()}, latency: ${x.latencyMs.toFixed(2)}, jitter: ${x.jitterMs.toFixed(2)}, packet-loss: ${x.lossPct.toFixed(2)}%. (${nm(x.iface)})`)).join('\n');
  return `command parse error before '${line.split(' ').slice(-1)[0]}'\nCommand fail. Return code -61`;
+}
+
+/** FortiOS server load balancing from the engine (rt.lbStatus): real-server health, sessions, which server takes new sessions. */
+function fortiLbShow(b:Board,d:Device,line:string,rt?:NetRuntime):string|undefined{
+ if(!/^diag(?:nose)? firewall vip realserver (list|healthcheck)/.test(line))return undefined;
+ const st=((rt as unknown as {lbStatus?:(b:Board,id:string)=>{name:string;vip:string;port:number;proto:string;method:string;servers:{ip:string;port:number;weight:number;status:string;up:boolean;why:string;sessions:number}[]}[]})?.lbStatus?.(b,d.id))??[];
+ if(!st.length)return '';const pn=(p:string)=>p==='udp'?17:6;
+ if(/healthcheck/.test(line))return st.flatMap(v=>v.servers.map(x=>`vip=${v.name} server=${x.ip}:${x.port} status=${x.up?'up':'down'}${x.up?'':` (${x.why})`}`)).join('\n');
+ return [`alloc=${st.length}`,...st.flatMap((v,vi)=>{const alive=v.servers.filter(x=>x.up).length;return ['------------------------------',`vf=0 name=${v.name}/${vi+1} class=4 type=1 ${v.vip}:(${v.port}-${v.port}), protocol=${pn(v.proto)} method=${v.method}`,`total=${v.servers.length} alive=${alive} power=${alive}`,
+  ...v.servers.flatMap((x,i)=>[`ip=${x.ip}-${x.ip}/${x.port} adm_status=${x.status==='disable'?1:0} holddown_interval=300 max_connections=0 weight=${x.weight} option=01`,`  alive=${x.up?1:0} total=1 enable=00000001 alive=0000000${x.up?1:0} power=${x.up&&x.status!=='standby'?1:0}`,`  id=${i} status=${x.up?'up':'down'} sessions=${x.sessions}${x.up?'':`  (${x.why})`}`])];})].join('\n');
 }

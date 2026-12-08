@@ -31,7 +31,7 @@ test('voice VLAN: phone tags voice VLAN 20, the PC behind its PC port stays in d
  assert.match(cli(L,'sw',['show vlan brief']),/20\s+VOICE\s+active\s+Gi1\/0\/2/);
  const tagged=L.rt.ping(L.b,'phone','10.0.20.1').events.some(e=>e.headers?.some(h=>h.layer==='Ethernet 802.1Q'&&h.fields.some(f=>f[0]==='VID'&&f[1]==='20')));assert.ok(tagged,'phone frames carry 802.1Q VID 20');
  // phone port names are distinct; the PC port is a working passthrough
- assert.equal(cliName(dev(L,'phone'),'Cu1'),'GigabitEthernet0');assert.equal(cliName(dev(L,'phone'),'Cu2'),'GigabitEthernet1');
+ assert.equal(cliName(dev(L,'phone'),'Cu1'),'SW');assert.equal(cliName(dev(L,'phone'),'Cu2'),'PC'); /* the phone's printed port names (src/portNames.ts) */
  const adv=nextBestActions((()=>{const b=structuredClone(L.b);delete b.devices.find(x=>x.id==='sw')!.net!.ifaces!.Cu2.voiceVlan;return b;})(),{device:'sw',port:'Cu2'});assert.match(adv[0].title,/^Add voice VLAN 20 on Gi1\/0\/2/);
 });
 

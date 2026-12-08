@@ -1,6 +1,7 @@
 /* Shared building blocks for guided exercises: deterministic topology builders, small read-only check
    helpers and the registry type for programmatic 'ui' solutions (used by tests and "Show me" buttons).
    Nothing here mutates a Board passed in; builders return parseBoard-validated boards. */
+import {portDisplayName} from '../portNames.ts';
 import {parseBoard,CABLE_TYPES,at,ports,type Board,type Cable,type CableType,type Device,type Rack} from '../board.ts';
 import {linkDetail} from '../hardware.ts';
 import {portProfile} from '../switching.ts';
@@ -39,12 +40,12 @@ export function all(...rs:(()=>CheckResult)[]):CheckResult{for(const r of rs){co
 export function problems(list:(string|false|undefined|null|'')[]):CheckResult{const p=list.filter(Boolean) as string[];return p.length?fail(p.join(' ')):pass();}
 export const D=(b:Board,id:string):Device|undefined=>at(b,id);
 export const net=(b:Board,id:string):NetConfig=>at(b,id)?.net??{};
-export const pname=(b:Board,id:string,port:string)=>{const d=at(b,id);return d?`${d.name} ${realPortName(d,port)}`:port;};
+export const pname=(b:Board,id:string,port:string)=>{const d=at(b,id);return d?`${d.name} ${portDisplayName(d,port)}`:port;};
 export const cableOn=(b:Board,id:string,port:string)=>b.cables.find(c=>(c.a.device===id&&c.a.port===port)||(c.b.device===id&&c.b.port===port));
 export const cableBetween=(b:Board,a:string,z:string)=>b.cables.filter(c=>(c.a.device===a&&c.b.device===z)||(c.a.device===z&&c.b.device===a));
 /** Engine reasons name simulator slots ("ASW1 Fo1"); show the real port names instead. */
 function friendly(b:Board,c:Cable,text:string):string{
- for(const e of [c.a,c.b]){const d=at(b,e.device);if(d)text=text.split(`${d.name} ${e.port}`).join(`${d.name} ${realPortName(d,e.port)}`);}
+ for(const e of [c.a,c.b]){const d=at(b,e.device);if(d)text=text.split(`${d.name} ${e.port}`).join(`${d.name} ${portDisplayName(d,e.port)}`);}
  return text;
 }
 /** Why this port has no working link ('' when the link is up and not shut). */

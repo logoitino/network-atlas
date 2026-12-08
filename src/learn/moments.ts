@@ -14,7 +14,7 @@ export type TeachingCard={title:string;what:string;why:string;layer:Layer;concep
 export const TRY_NEXT_MAX=42;
 
 const eq=(a:unknown,b:unknown)=>JSON.stringify(a??null)===JSON.stringify(b??null);
-const pn=(d:Device,p:string)=>{try{return realPortName(d,p);}catch{return p;}};
+const pn=(d:Device,p:string)=>{try{return portDisplayName(d,p);}catch{return p;}};
 const card=(c:TeachingCard)=>c;
 /** Power-supply card from the real feed state (cords to PDUs) when the device is cord-managed; null otherwise. */
 function psuCard(b:Board,d:Device):TeachingCard|null{

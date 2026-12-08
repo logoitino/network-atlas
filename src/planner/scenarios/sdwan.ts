@@ -93,7 +93,9 @@ export function planSdwanBranch(req:PlanRequest):Draft{
   n.vpn={ipsec:[spokeA,spokeB]};
   tunnels[hqFw].push({...hubA,name:`Tunnel1${i+1}`,tunnelIp:{ip:TUN_A.host(1),mask:M24}},{...hubB,name:`Tunnel2${i+1}`,tunnelIp:{ip:TUN_B.host(1),mask:M24}});
   // HQ over the primary overlay, failing to the second: IP SLA watches the hub loopback through Tunnel1
-  n.ipSla={'1':{type:'icmp-echo',target:'10.255.0.1',source:'Tunnel1',frequencyS:5,scheduled:true}};
+  // the probe follows its own untracked route down Tunnel1 — tracking the route you are testing would latch it down
+  addRoute(k,edge,'10.255.0.1','255.255.255.255',TUN_A.host(1),{iface:'Tunnel1'});
+  n.ipSla={'1':{type:'icmp-echo',target:'10.255.0.1',frequencyS:5,scheduled:true}};
   n.track={'1':{type:'ip-sla',sla:1,what:'reachability'}};
   addRoute(k,edge,'10.40.0.0','255.255.0.0',TUN_A.host(1),{iface:'Tunnel1',track:1});
   addRoute(k,edge,'10.40.0.0','255.255.0.0',TUN_B.host(1),{iface:'Tunnel2',ad:10});

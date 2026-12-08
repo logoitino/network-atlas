@@ -9,7 +9,7 @@ import {runLiveCli,consoleStartCli} from '../manage.ts';
 import {runHostCommand} from '../hostShell.ts';
 import {runningConfig} from '../cli/ios.ts';
 import {junosSet} from '../cli/junos.ts';
-import {cliName,flavorOf,ip2n,mask2len,n2ip,serverIfName} from '../cli/common.ts';
+import {cliName,flavorOf,ip2n,longIf,mask2len,n2ip,serverIfName} from '../cli/common.ts';
 import {needsSetup} from '../cli/boot.ts';
 import {ifName,wifiAssociations} from '../net/topology.ts';
 import {hostAddressOf} from '../net/topology.ts';
@@ -150,6 +150,39 @@ function iosLike(d:Device):Record<'base'|'l2'|'l3'|'services',string[]>{
  for(const k of Object.keys(out) as (keyof typeof out)[])out[k]=out[k].filter(l=>!/^license boot level /.test(l.trim()));
  // exclusions are copied into pools that already exist, so they follow the pools
  const ex=out.services.filter(l=>/^ip dhcp excluded-address/.test(l));out.services=[...out.services.filter(l=>!/^ip dhcp excluded-address/.test(l)),...ex];
+ // IPsec VTIs: the running-config does not render crypto today, so type them from the tunnel definitions. Without
+ // this a VPN design builds with no tunnels and every remote check fails.
+ // Order matters on a real console, so the step types in the order a device accepts: interfaces, then the tunnels
+ // (the SLA probe is sourced from one), then the SLA/track objects, then the routes that depend on them.
+ if(f==='ios'){
+  const isSla=(l:string)=>/^(ip sla|track )/.test(l.trim())||/^ (icmp-echo|frequency|timeout|threshold)/.test(l);
+  const isRoute=(l:string)=>/^ip route /.test(l.trim());
+  const bare=(ls:string[])=>ls.filter(l=>l.trim()!=='exit');            // re-nested below, so old exits would double up
+  const src=bare(out.l3);
+  const sla=src.filter(isSla),routes=src.filter(isRoute),rest=src.filter(l=>!isSla(l)&&!isRoute(l));
+  out.l3=nest([...rest,...iosCryptoLines(d),...sla,...routes]);
+ }
+ return out;
+}
+/** `crypto` and `interface Tunnel` lines for every IPsec VTI on an IOS device, in the order the CLI accepts them. */
+function iosCryptoLines(d:Device):string[]{
+ const tun=(d.net?.vpn?.ipsec??[]).filter(t=>t.kind==='vti'&&t.tunnelIp);
+ if(!tun.length)return [];
+ const out:string[]=[];let n=10;
+ const ike=tun[0].ike,esp=tun[0].esp;
+ out.push(`crypto isakmp policy ${n}`,` encryption ${ike.enc.replace('aes-','aes ')}`,` hash ${ike.hash}`,` authentication pre-share`,` group ${ike.dh}`);
+ for(const t of tun)out.push(`crypto isakmp key ${t.psk} address ${t.peer}`);
+ out.push(`crypto ipsec transform-set TS esp-${esp.enc.replace('aes-','aes ')} esp-${esp.hash}-hmac`,' mode tunnel');
+ out.push('crypto ipsec profile PROF',' set transform-set TS');
+ for(const t of tun){
+  const src=t.local.startsWith('ip:')?t.local.slice(3):t.local;
+  const srcPort=Object.entries(d.net?.ifaces??{}).find(([,x])=>x.ip===src)?.[0];
+  out.push(`interface ${t.name}`,` ip address ${t.tunnelIp!.ip} ${t.tunnelIp!.mask}`,
+   ...(srcPort?[` tunnel source ${longIf(d,srcPort)}`]:[` tunnel source ${src}`]),
+   ` tunnel destination ${t.peer}`,' tunnel mode ipsec ipv4',' tunnel protection ipsec profile PROF',
+   ...(t.mss?[` ip tcp adjust-mss ${t.mss}`]:[]),' no shutdown');
+  n++;
+ }
  return out;
 }
 /** Cisco FTD (Firepower) from the console the way the product works: the `>` Threat Defense CLI sets the management
@@ -286,6 +319,17 @@ export function buildGuide(target:Board,probes:{label:string;from:string;ip?:str
    if((d.kind==='router'||d.kind==='firewall')&&(d.net?.users??[]).length)S.push({phase:'base',device:d.id,title:`${d.name}: change the admin password`,why:'Default or blank admin passwords are the most common way home and small-office routers are taken over; set a long unique password (and keep remote management off).',
     ui:[`${site?'UniFi OS → Admins & Users':'Web UI → System / Administration'}: set the ${d.net!.users![0].name} password to a strong passphrase (lab: ${d.net!.users![0].secret})`,'Disable remote (WAN-side) management and WPS; enable automatic firmware updates.'],
     verify:'Log out and back in with the new password',apply:(b)=>({...b,devices:b.devices.map(x=>x.id===d.id?{...x,net:{...(x.net??{}),users:structuredClone(d.net!.users!)}}:x)})});}
+ }
+ // Site-to-site VPN on a device whose CLI this lab does not type (FortiOS, PAN-OS, Junos, web UI): the tunnels are
+ // set up in the manager, so the step is an apply with the settings written out for the person to copy.
+ for(const d of net){
+  const tun=(d.net?.vpn?.ipsec??[]);if(!tun.length||flavorOf(d)==='ios')continue;
+  S.push({phase:'services',device:d.id,title:`${shortName(d.name)}: bring up ${tun.length} IPsec tunnel${tun.length===1?'':'s'}`,
+   why:'Each tunnel is a routed VTI to one peer: the same proposals at both ends, a tunnel address, and the routes that use it. Both ends must match exactly or IKE never completes.',
+   ui:tun.map(t=>`${t.name}: peer ${t.peer}, IKEv${t.ike.version} ${t.ike.enc}/${t.ike.hash}/DH ${t.ike.dh}, ESP ${t.esp.enc}/${t.esp.hash}, PSK ${t.psk}${t.tunnelIp?`, tunnel address ${t.tunnelIp.ip}/${mask2len(t.tunnelIp.mask)}`:''}${t.mss?`, TCP MSS ${t.mss}`:''}`),
+   verify:'The tunnel shows up / established, and a ping to the far tunnel address answers',
+   apply:(b)=>({...b,devices:b.devices.map(x=>x.id===d.id?{...x,net:{...(x.net??{}),vpn:structuredClone(d.net!.vpn!),routes:structuredClone(d.net?.routes??x.net?.routes??[])}}:x)}),
+   check:(b:Board)=>{const x=at(b,d.id);const have=(x?.net?.vpn?.ipsec??[]).length;return have>=tun.length?{ok:true,detail:`${have} tunnel${have===1?'':'s'} configured`}:{ok:false,detail:`${tun.length-have} tunnel${tun.length-have===1?'':'s'} still to set up`};}});
  }
  // UniFi: set up the gateway's UniFi Network site first, then adopt the switches and APs into it
  {const site=S.findIndex(x=>x.phase==='console'&&/^In UniFi Network: set up /.test(x.title)),first=S.findIndex(x=>x.phase==='console'&&/^In UniFi Network: adopt /.test(x.title));

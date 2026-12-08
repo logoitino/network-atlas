@@ -60,6 +60,10 @@ import {CareerQuiz} from './ui/CareerQuiz';
 import {CAREER_LEVELS,levelStatus,recordLevel,startLevel,completionNotice,startDrill,levelQuiz,nextLevel as nextLevelOf,type CareerProgress,type CareerLevelId} from './learn/career';
 import {planNetwork,defaultRequest,planScenario,scenarioInfo,type ScenarioId} from './planner/index';
 import {HowToLibrary} from './ui/HowToLibrary';
+import {buildHowTo} from './learn/howtos';
+import {dcHowTo} from './learn/dcGuide';
+import {toBuildSteps} from './learn/howto';
+import {addDcSite} from './dc/model';
 import {levelStartSummary,guideVerified,type BuildStep} from './planner/guide';
 import {learnerWifi} from './net/wifiClient';
 import './path/path.css';
@@ -1536,11 +1540,17 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
    setProgressRaw(cur=>{const n=startLevel(cur as CareerProgress,id) as Progress;saveProgress(n);return n;});}catch(e){note(`Could not start the level: ${(e as Error).message}`);}
  }
  /** v38: start a how-to scenario as an unconfigured build with its step-by-step guide (learn/howtos.ts, planner scenarios). */
- function startHowTo(id:ScenarioId){
+ function startHowTo(id:ScenarioId,mode:'simple'|'expert'='simple'){
   setHowtoOpen(false);
-  try{const p=planScenario(id,{},{unconfigured:true}),steps=p.buildGuide??[],info=scenarioInfo(id);tidyNext.current=false;let lb=p.board;try{lb=learnerWifi(p.board);}catch{/* keep planner board */}
+  try{const h=buildHowTo(id,mode),start=h.start!(),steps=toBuildSteps(h,start,mode),info=scenarioInfo(id),p={board:start,title:h.title};tidyNext.current=false;let lb=p.board;try{lb=learnerWifi(p.board);}catch{/* keep planner board */}
    let summary='Follow the guide step by step.';try{summary=levelStartSummary(p.board,steps);}catch{/* keep default */}
    replace(lb,`How-to: ${info?.title??id}. ${summary}`);if(steps.length)setGuide({title:info?.title??p.title,steps});window.setTimeout(()=>fitRef.current(),160);}catch(e){note(`Could not start the how-to: ${(e as Error).message}`);}
+ }
+ /** v38: the data-center build guide on the board's DC site (a new site when there is none), in the Data Center view. */
+ function startDcGuide(mode:'simple'|'expert'){
+  setHowtoOpen(false);
+  try{let b=board,sid=board.sites?.find(s=>s.kind==='datacenter')?.id;if(!sid){const r=addDcSite(board,'Data center');b=r.board;sid=r.siteId;}
+   const h=dcHowTo(b,sid,mode);if(b!==board)update(b,'Added a data-center site for the build guide.');setGuide({title:h.title,steps:toBuildSteps(h,b,mode)});location.hash='datacenter';}catch(e){note(`Could not start the data-center guide: ${(e as Error).message}`);}
  }
  function loadLab(id:string){const l=LAB_PRESETS.find(x=>x.id===id);if(!l)return;window.setTimeout(()=>{stockLab.current=true;},0); /* v37 UX-21: a built-in lab can always be reloaded — edits are "modified", not "not exported" */const msg=view==='dc'?l.message.replace(/\s*The racks are in Data Center → Rack elevation\./,''):l.message; /* already there */tidyNext.current=view==='network'&&!l.keepLayout;if((l.keepLayout&&view==='network')||view==='dc')window.setTimeout(()=>fitRef.current(),120); /* DC elevation: fit every rack on load */replace(l.make(),msg+(board.devices.length?' Ctrl+Z (or File ▸ Restore previous workspace) brings back your previous workspace.':''));setPdus([]);setSimEvents([]);setSimCursor(-1);rt.clearArp();}
  boardRef.current=board;
@@ -2455,7 +2465,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
     <Presence show={Boolean(buildGuide&&!chassisOpen&&!careerOpen&&!failOpen&&!procOpen&&!walk)}>{buildGuide&&<div className={`guide-host sheet-${sheetSnap}${guideRail?' is-rail':''}`}>{sheetHandle}{guideRail&&<button type="button" className="guide-rail" onClick={()=>setGuideExpanded(true)} title="Show the build guide" aria-label={`Show build guide: ${buildGuide.title}`}><span>Build guide</span><b>›</b></button>}<BuildGuidePanel board={board} rt={rt} steps={buildGuide.steps} title={buildGuide.title} onBoard={(nb,m)=>update(nb,m)} onOpenCli={(dev,shell)=>{select(dev);setFocus({kind:'device',id:dev});if(shell==='host'){setLiveOpen(false);setInspTab('desktop');}else if(shell==='app'){setLiveOpen(false);setInspTab('config');}else setLiveOpen(true);}}
       onAssist={(a,t)=>{guideAssist.current={assistedSteps:a,totalSteps:t};}}
       onRest={(assisted,total,nb)=>{const cp=progress as CareerProgress,lv=cp.career?.current as CareerLevelId|undefined;if(!lv)return;try{const st=levelStatus(nb,rt,lv);let vf:boolean|undefined;try{vf=buildGuide?guideVerified(nb,buildGuide.steps).ok:undefined;}catch{vf=undefined;}const n=recordLevel(cp,st,{assistedSteps:assisted,totalSteps:total,verified:vf}) as Progress;setProgressRaw(n);saveProgress(n);if(st.complete)window.setTimeout(()=>{const card=completionCard(n as CareerProgress,lv);note(card.title);setLevelCard(card);},60);}catch{/* not a career build */}}} onFocus={id=>{select(id);}} onClose={()=>setGuide(null)}/></div>}</Presence>
-    <Presence show={Boolean(howtoOpen&&!chassisOpen)}><div className={`path-host career-host sheet-${sheetSnap}`}>{sheetHandle}<HowToLibrary onStart={id=>startHowTo(id)} onClose={()=>setHowtoOpen(false)}/></div></Presence>
+    <Presence show={Boolean(howtoOpen&&!chassisOpen)}><div className={`path-host career-host sheet-${sheetSnap}`}>{sheetHandle}<HowToLibrary onStart={(id,mode)=>startHowTo(id,mode)} onStartDc={mode=>startDcGuide(mode)} onClose={()=>setHowtoOpen(false)}/></div></Presence>
     <Presence show={Boolean(careerOpen&&!chassisOpen)}><div className={`path-host career-host sheet-${sheetSnap}`}>{sheetHandle}<div className="career-head"><span className="lg-spacer"/><button onClick={()=>setCareerOpen(false)} aria-label="Close career path">×</button></div>
       {/* v33 (B26): a beginner's front door when no level has been started yet */}
       {!(progress as CareerProgress).career?.levels||!Object.values((progress as CareerProgress).career?.levels??{}).some(r=>r?.startedAt)?<div className="career-newbie"><strong>New to networking?</strong><span>Start with the Home network — one router, a switch and a few devices, explained step by step.</span><button className="primary" onClick={()=>startCareerLevel('home' as CareerLevelId)}>Start Home</button></div>:null}<CareerPath board={board} rt={rt} progress={progress as CareerProgress}

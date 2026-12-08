@@ -114,10 +114,13 @@ export function topologyOf(b:Board):TopologyRow[]{
 export function howToFacts(plan:Plan){return {topology:topologyOf(plan.board),vlans:plan.vlans,cabling:plan.cabling,config:plan.config,checks:plan.checks,warnings:plan.warnings,bom:plan.bom};}
 
 // ------------------------------------------------------------------------------------------------ the guide
+const escRe=(t:string)=>t.replace(/[.*+?^$(){}|[\]\\]/g,'\\$&');
 /** Richer "Show me" targets for planner steps: a rack step points at the rack U, a cable step at the first cable end. */
 function enrich(s:GuideStep,target:Board):GuideStep{
  const devId=typeof s.target==='object'&&s.target.kind==='device'?s.target.deviceId:undefined;
- if(s.phase==='rack'){const d=target.devices.find(x=>x.id===devId)??target.devices.find(x=>s.title.includes(x.name)&&x.rack);if(d?.rack)return {...s,target:{kind:'rack-u',rack:d.rack,...(d.unit?{u:d.unit}:{}),deviceId:d.id}};}
+ if(s.phase==='rack'){const txt=`${s.title} ${(s.do.ui??[]).join(' ')}`;const named=target.devices.filter(x=>new RegExp('(^|[\\s:(])'+escRe(x.name)+'([\\s(]|$)').test(txt));
+  const d=target.devices.find(x=>x.id===devId)??named.find(x=>x.rack)??named[0];
+  if(d?.rack)return {...s,target:{kind:'rack-u',rack:d.rack,...(d.unit?{u:d.unit}:{}),deviceId:d.id}};if(d)return {...s,target:{kind:'device',deviceId:d.id}};}
  if(s.phase==='cable'||s.phase==='power'){const id=/\bC-\d{4}\b/.exec((s.do.ui??[]).join(' '))?.[0];
   if(id)return {...s,target:(b:Board):GuideTarget|undefined=>b.cables.some(c=>c.id===id)?{kind:'cable',cableId:id}:devId?{kind:'device',deviceId:devId}:undefined};}
  if(s.do.cli&&devId)return {...s,target:{kind:'tab',deviceId:devId,tab:s.do.cli.shell==='host'?'desktop':'cli'}};
