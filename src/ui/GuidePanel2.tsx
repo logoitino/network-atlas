@@ -11,6 +11,7 @@ import {showTarget,clearHighlight,type HighlightHosts} from './highlight';
 import './guide-panel.css';
 
 type Place={mode:'dock'|'float';x:number;y:number;collapsed:boolean};
+const RESET=new WeakSet<object>();
 const POS_KEY='atlas-guide-pos';
 const loadPlace=():Place=>{try{const j=JSON.parse(localStorage.getItem(POS_KEY)??'null');if(j&&(j.mode==='dock'||j.mode==='float'))return {mode:j.mode,x:Number(j.x)||0,y:Number(j.y)||0,collapsed:Boolean(j.collapsed)};}catch{/* default */}return {mode:'dock',x:0,y:0,collapsed:false};};
 
@@ -21,13 +22,17 @@ function Ring({done,total,size=34}:{done:number;total:number;size?:number}){
   <text x="50%" y="54%" textAnchor="middle" dominantBaseline="middle">{done}</text></svg>;
 }
 
-export function GuidePanel2({howTo,board,level,onBoard,onClose,onProgress,hosts,onTypeCli,onComplete,runCheck,openCli,label='Guide'}:{howTo:HowTo;board:Board;level?:LearnerLevel;
+export function GuidePanel2({howTo,board,level,onBoard,onClose,onProgress,hosts,onTypeCli,onComplete,runCheck,openCli,label='Guide',onScore,resetToken}:{howTo:HowTo;
+ /** career scoring (recordLevel shape) on every progress change */onScore?:(s:{assistedSteps:number;totalSteps:number;verified:boolean;mine:number})=>void;
+ /** a new build: progress from an earlier run of the same guide is dropped once per token */resetToken?:object;board:Board;level?:LearnerLevel;
  /** on-demand check for steps without a board check (planner verify / acceptance probes) */runCheck?:(s:GuideStep)=>GuideCheck|undefined;
  /** open the device's CLI or Desktop (the step's shell) */openCli?:(device:string,shell?:'console'|'host')=>void;
  /** kicker shown above the title ('Build guide', 'How-to', 'Career level') */label?:string;
  onBoard:(b:Board,msg:string)=>void;onClose:()=>void;onProgress?:(c:{mine:number;assisted:number;total:number;done:number;all:number})=>void;
  hosts:HighlightHosts;/** type a CLI step into the device's console so the learner sees it */onTypeCli?:(device:string,lines:string[])=>void;onComplete?:()=>void}){
  const g=useGuide(howTo,board,{onBoard,level,onProgress});
+ useEffect(()=>{if(resetToken&&!RESET.has(resetToken)){RESET.add(resetToken);g.reset();}},[resetToken]); // eslint-disable-line react-hooks/exhaustive-deps
+ useEffect(()=>{if(!onScore)return;const sc=g.careerScore?.();if(sc)onScore(sc);},[g.progress]); // eslint-disable-line react-hooks/exhaustive-deps
  const [place,setPlaceRaw]=useState<Place>(loadPlace),[menu,setMenu]=useState(false),[result,setResult]=useState<{id:string;ok:boolean;detail:string}|null>(null);
  const [openPhase,setOpenPhase]=useState<string|null>(null),[viewId,setViewId]=useState<string|null>(null),[copied,setCopied]=useState(false);
  const panel=useRef<HTMLElement>(null);
@@ -114,6 +119,7 @@ export function GuidePanel2({howTo,board,level,onBoard,onClose,onProgress,hosts,
      {shown.check||(runCheck&&shown.do.cli&&!shown.apply)?<button type="button" className="primary" onClick={()=>checkStep(shown)}>{shown.check?'Check':'Run the check'}</button>
       :<button type="button" className="primary" onClick={()=>g.mark(shown.id,!p?.done.has(shown.id))}>{p?.done.has(shown.id)?'Mark not done':shown.plugIn?"Done — it's plugged in":'Mark done'}</button>}
      {shown.hints&&hint<3&&<button type="button" onClick={()=>g.moreHint(shown.id)}>{hint===0?'Hint':hint===1?'More hint':'Show the answer'}</button>}
+     {(shown.check||runCheck&&shown.do.cli&&!shown.apply)&&!p?.done.has(shown.id)&&<button type="button" className="g2-manual" title="Tick it yourself — e.g. you did it a different way" onClick={()=>g.mark(shown.id,true)}>Mark done</button>}
      {g.mode==='expert'&&!p?.done.has(shown.id)&&<button type="button" onClick={()=>g.mark(shown.id,true)}>Skip</button>}
     </div>
     {result&&result.id===shown.id&&<p className={`g2-result ${result.ok?'ok':'bad'}`} role="status">{result.ok?'✓ ':'✕ '}{result.detail}</p>}

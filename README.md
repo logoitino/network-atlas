@@ -1,6 +1,29 @@
-# Network Atlas v37 · Whole-app polish: consistent VLANs, real labels, readable guides and views
+# Network Atlas v38 · Real port names, a flexible workspace, and deep how-to guides from home to data center
 
 Offline TypeScript / React / Three.js networking practice. The Network Builder and Data Center share a locally saved lab; the separate Guided Exercises still teach uplink and VLAN fault repair. No real device, vendor OS, or production network is contacted.
+
+## v38 — real port names, flexible workspace, how-to guides
+
+- **Real port names everywhere:**
+  - One helper (`src/portNames.ts` `portDisplayName`) is the single source for faceplate, CLI, cable label and message names; internal ids (Cu1/Fo1/Sk1…) never reach the UI, guarded by tests/port-names.test.ts and tests/portnames.py.
+  - Catalog names filled in: StackPort, Juniper VC ports, idrac/eno, PoE In, NIC1, WAN/LAN, Outlet n, PSU n, the phone's SW/PC.
+- **Flexible workspace:**
+  - The device tray, tool rail and Configure window dock left/right/top/bottom or float, with snap zones while dragging; resize from any border; maximize/restore.
+  - The layout persists; View ▸ Workspace and keyboard move/resize; phones keep bottom sheets.
+- **One guide panel everywhere** (career levels, planner builds, how-to guides, DC guide):
+  - Docks or floats; per step: goal/why, hint ladder, commands with Copy/Type-it, Show me (highlights devices, ports, rack units, menus, tabs and DC views), Do it for me, checks that tick from the board.
+  - Honest "done by you".
+- **How-to library** (Learn ▸ How-to guides): home, small office, SD-WAN branch, app hosting, campus, multi-site VPN, DC leaf-spine EVPN/VXLAN, AI pod, colo/MMR, DR pair. Every device is placed, cabled, powered and configured per vendor; all 10 rebuild from factory through their own guide.
+- **Data-center guide:**
+  - Simple (23 steps) and Expert (76 steps).
+  - Covers TIA-942 spaces (ER, MMR, MDA/MDF, HDA/IDF), structural, power chain, cooling, fire/EPO, network, cross-connects, commissioning L1–L5, and expert checks.
+  - Exportable design package (File ▸ Export).
+- **Engine and CLI:**
+  - SD-WAN steering: health checks and SLA rules for FortiOS, IOS-XE PBR with IP SLA, and the Meraki page.
+  - WAN impairment control.
+  - FortiGate server load balancing with stateful VIP return and ARP for VIP addresses.
+  - EOS/NX-OS replay fixes.
+- **Tests:** 18 browser suites (adds layout.py, portnames.py, guide.py, wan.py).
 
 ## v37 — whole-app polish (74-item audit as beginner, student and DC engineer)
 

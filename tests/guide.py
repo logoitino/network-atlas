@@ -53,6 +53,19 @@ def main():
         rail = pg.locator('aside.guide2.g2-collapsed'); expect(rail).to_have_count(1); assert rail.bounding_box()['width'] <= 44
         pg.locator('.g2-rail').click(); pg.wait_for_timeout(200); expect(pg.locator('aside.guide2.g2-collapsed')).to_have_count(0)
 
+        # career levels and planner builds run in the same panel: Start Home → "Career level" guide; a typed step lands in the
+        # device CLI; "Do the rest for me" completes the level as guided (assisted credit) with the end-of-level card
+        pg.locator('.g2-head .g2-icon[aria-label="Guide options"]').click(); pg.get_by_role('menuitem', name='Close guide').click(); pg.wait_for_timeout(300)
+        pg.goto(pg.url.split('#')[0] + '#career'); pg.wait_for_timeout(1200)
+        pg.get_by_role('button', name='Start Home').click(); pg.wait_for_timeout(2200)
+        expect(pg.locator('aside.guide2 .g2-kicker')).to_have_text('Career level')
+        expect(pg.locator('.build-guide')).to_have_count(0)  # the old Build-guide panel is gone
+        pg.locator('aside.guide2').get_by_role('button', name='Do the rest for me').click(); pg.wait_for_timeout(3500)
+        expect(pg.locator('.level-complete-host')).to_contain_text('guided')
+        lv = pg.evaluate("Object.values(localStorage).map(v=>{try{return JSON.parse(v)}catch{return null}}).find(v=>v&&v.career&&v.career.levels&&v.career.levels.home)?.career.levels.home")
+        assert lv and lv.get('guided') and lv.get('assistedSteps') == lv.get('totalSteps') > 0, lv
+        pg.locator('.level-complete-host .career-complete header button').click(); pg.wait_for_timeout(300)
+
         # phone: a bottom sheet; Show me's target stays above it
         pg.set_viewport_size({'width': 390, 'height': 844}); pg.wait_for_timeout(500)
         sheet = g.bounding_box(); assert sheet['y'] > 844 * .45 and sheet['width'] >= 388, sheet
