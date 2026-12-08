@@ -37,7 +37,7 @@ def main():
         line.hover(); pg.wait_for_timeout(200); pg.keyboard.press('Alt+e'); expect(pg.get_by_role('dialog', name='Explain this')).to_be_visible(); pg.keyboard.press('Escape')
         # Events view: the engine's events with severity chips, filters, click → map, Explain per line
         L.menu('View', 'Event log') if False else None
-        pg.get_by_role('menubar', name='Builder menu').get_by_role('menuitem', name='View', exact=True).click()
+        pg.get_by_role('menubar', name='Builder menu').get_by_role('menuitem', name='Simulate', exact=True).click()
         pg.locator('.menu-list').last.get_by_role('menuitem', name=re.compile('^Event log')).click(); pg.wait_for_timeout(600)
         rows = pg.locator('.ev-list tbody tr'); expect(rows.first).to_be_visible(timeout=6000)
         expect(pg.locator('.ev-list .ev-sev').first).to_be_visible()

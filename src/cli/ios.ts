@@ -1231,7 +1231,7 @@ function consoleLog(d:Device,out:string):string{if(!out||!/%[A-Z0-9_]+-\d-/.test
 /** Running-config lines for settings stored by the commands above, inserted into their IOS sections. */
 function xInject(d:Device,L:string[]){const n=extOf(d) as NetExt&{errRec?:{causes:string[];interval?:number};logging?:{buffered?:number;console?:boolean;ts?:string;tsDebug?:string};aclRemarks?:Record<string,{before:number;text:string}[]>};const f=flavorOf(d);
  const blockEnd=(i:number)=>{let j=i+1;while(j<L.length&&L[j]!=='!'&&!/^\S/.test(L[j]))j++;return j;};
- const hdr=(p:string)=>L.findIndex(l=>l===`interface ${f==='ios'?longIf(d,p):cliName(d,p)}`);
+ const hdr=(p:string)=>{const want=`interface ${f==='ios'?longIf(d,p):cliName(d,p)}`;return L.indexOf(want);}; /* name computed once, not per config line */
  for(const [p,c] of Object.entries(n.ifaces??{})){const x=c as IfExt&{nonegotiate?:boolean};const i=hdr(p);if(i<0)continue;const add:string[]=[];if(x.nonegotiate)add.push(' switchport nonegotiate');
   for(const [g,sb] of Object.entries((c.standby??{}) as Record<string,SBX>))add.push(...sbExtra(f,g,sb));if(add.length){const j=blockEnd(i);L.splice(j,0,...add);}}
  for(const [v,sv] of Object.entries(n.svis??{})){const i=L.findIndex(l=>l===`interface ${f==='nxos'?'vlan':'Vlan'}${v}`);if(i<0)continue;const add:string[]=[];for(const [g,sb] of Object.entries((sv.standby??{}) as Record<string,SBX>))add.push(...sbExtra(f,g,sb));
@@ -1347,7 +1347,7 @@ function cryptoInject(d:Device,L:string[]){const x=(extOf(d) as NetExt&{iosCrypt
  const ii=L.findIndex(l=>/^interface /.test(l));L.splice(ii<0?L.length-1:ii,0,...g);
  const tl:string[]=[];for(const [k,t] of Object.entries(x.tunnels).sort((a,b)=>+a[0]-+b[0])){tl.push(`interface Tunnel${k}`);if(t.desc)tl.push(` description ${t.desc}`);tl.push(t.ip?` ip address ${t.ip} ${t.mask}`:' no ip address');if(t.mtu)tl.push(` ip mtu ${t.mtu}`);if(t.mss)tl.push(` ip tcp adjust-mss ${t.mss}`);if(t.src)tl.push(` tunnel source ${t.src}`);if(t.mode==='ipsec')tl.push(' tunnel mode ipsec ipv4');if(t.dst)tl.push(` tunnel destination ${t.dst}`);if(t.profile)tl.push(` tunnel protection ipsec profile ${t.profile}`);if(t.shutdown)tl.push(' shutdown');tl.push('!');}
  const li=L.findIndex(l=>/^interface (Loopback|Vlan)/.test(l)||/^router |^ip route|^ip forward/.test(l));L.splice(li<0?L.length-1:li,0,...tl);
- for(const [p,m] of Object.entries(x.mapIf)){const i=L.findIndex(l=>l===`interface ${longIf(d,p)}`);if(i<0)continue;let j=i+1;while(j<L.length&&L[j]!=='!'&&/^ /.test(L[j]))j++;L.splice(j,0,` crypto map ${m}`);}
+ for(const [p,m] of Object.entries(x.mapIf)){const i=L.indexOf(`interface ${longIf(d,p)}`);if(i<0)continue;let j=i+1;while(j<L.length&&L[j]!=='!'&&/^ /.test(L[j]))j++;L.splice(j,0,` crypto map ${m}`);}
  for(let i=0;i<L.length;i++){const m=L[i].match(/^ip route (\S+) (\S+) 0\.0\.0\.0$/);if(m){const r=(extOf(d).routes??[]).find(z=>z.prefix===m[1]&&z.mask===m[2]&&z.iface);if(r)L[i]=`ip route ${m[1]} ${m[2]} ${r.iface}`;}}}
 
 // ------------------------------------------------------------------ out-of-band management port (net.mgmt) in the management VRF

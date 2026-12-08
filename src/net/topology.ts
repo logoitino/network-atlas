@@ -1476,7 +1476,9 @@ function* buildCtxSteps(b:Board):Generator<string,Ctx,void>{
  useLanes(b);STACK_MASTER=new Map();STACK_NO=stackNumbers(b);
  const sig=specVersion()+'|'+topoKey(b)+(haLast.size?'|ha:'+JSON.stringify([...haLast]):'')+(svlLatch.size?'|svl:'+[...svlLatch.keys()].join(','):''); /* HA election without preempt depends on who was active before */yield 'signature';let hit=ISOLATED||NOMEMO||!INCR?undefined:memo.get(sig);if(hit&&hit.b===b)return hit;
  // same content on a different board object: reuse only if the cached board's own objects still have that content (an earlier board edited in place must not leak into this one)
- if(hit&&!sig.endsWith(topoKeyRaw(hit.b))&&!sig.includes(topoKeyRaw(hit.b)+'|'))hit=undefined;if(hit){rebind(hit,b);return hit;}
+ /* fast path: the cached board holds the very same device/cable objects, whose content is what `sig` was just computed from */
+ const same=(x:readonly unknown[],y:readonly unknown[])=>x===y||(x.length===y.length&&x.every((v,i)=>v===y[i]));
+ if(hit&&!(same(hit.b.devices,b.devices)&&same(hit.b.cables,b.cables)&&same(hit.b.serviceCables??[],b.serviceCables??[]))){const hk=topoKeyRaw(hit.b);if(!sig.endsWith(hk)&&!sig.includes(hk+'|'))hit=undefined;}if(hit){rebind(hit,b);return hit;}
  {const m=yield* buildByComponents(b,sig);if(m){if(memo.size>24)memo.delete(memo.keys().next().value!);memo.set(sig,m);return m;}}
  const links=yield* buildLinksSteps(b);const peer=new Map<string,{link:Link;peer:Ep}>(),stackPorts=new Map<string,string[]>(),errDisabled=new Set<string>();
  yield 'links';const {channels,memberUp,mlag}=bundleChannels(links);

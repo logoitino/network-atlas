@@ -6,13 +6,13 @@
 import {useEffect,useLayoutEffect,useRef,useState} from 'react';
 import type {Board,Device} from '../board';
 import {explainLine,type Explained} from '../cli/messages';
-import {explainAny} from '../learn/explain';
+import {explainAny,explainLed} from '../learn/explain';
 import type {LearnerLevel} from '../learn/levels';
 import './explain.css';
 
 /** What can be explained (closest match wins). Consoles split into lines; tables into rows. */
 const TARGETS=['.cli-log-wrap .hl-line','pre[role=log]','.ev-list tbody tr','.srv-syslog tbody tr','.hud-status','.notice','.teach-toast','.toast','.pc-chip','.pc-reason',
- '.map-card-status','.g2-result','.ck-fault h4','.ck-summary','.port-chip','.status-chip','.live-status','[data-explain]'].join(',');
+ '[data-led]','.map-card-status','.g2-result','.ck-fault h4','.ck-summary','.port-chip','.status-chip','.live-status','[data-explain]'].join(',');
 const SEV_NAME=['emergency','alert','critical','error','warning','notice','informational','debug'];
 type Card={text:string;device?:Device;x:number;y:number;w:number;h:number;ex?:Explained;any?:ReturnType<typeof explainAny>};
 
@@ -36,7 +36,10 @@ export function ExplainLayer({board,level,deviceOf,onType,onFix,onWhy}:{board:Bo
  onType:(device:string,lines:string[])=>void;onFix?:(device:string,lines:string[])=>void;onWhy?:(topic:string)=>void}){
  const [hot,setHot]=useState<{el:Element;r:DOMRect;x:number;y:number}|null>(null),[card,setCard]=useState<Card|null>(null),btn=useRef<HTMLButtonElement>(null),cardRef=useRef<HTMLDivElement>(null);
  const devFor=(el:Element)=>{const id=el.closest('[data-explain-device]')?.getAttribute('data-explain-device')??deviceOf(el);return id?board.devices.find(d=>d.id===id):undefined;};
- const open=(el:Element,x:number,y:number,textOverride?:string)=>{const text=textOverride??textOf(el,x,y);if(!text)return;const d=devFor(el);const r=el.getBoundingClientRect();setCard({text,device:d,x:r.left,y:r.top,w:r.width,h:r.height,...explain(text,d,level)});};
+ const open=(el:Element,x:number,y:number,textOverride?:string)=>{
+  /* LEDs (hardware marks them data-led=<id> data-led-look=<steady green|blinking amber|…>): "This light means…" */
+  const led=el.closest('[data-led]');if(led&&!textOverride){const id=led.getAttribute('data-led')!,look=led.getAttribute('data-led-look')??'';let any;try{any=explainLed(id,look,level);}catch{any=undefined;}const r=led.getBoundingClientRect();setCard({text:`${id.replace(/^led:/,'')} LED · ${look||'see the faceplate'}`,device:devFor(led),x:r.left,y:r.top,w:r.width,h:r.height,...(any?{any}:{})});return;}
+  const text=textOverride??textOf(el,x,y);if(!text)return;const d=devFor(el);const r=el.getBoundingClientRect();setCard({text,device:d,x:r.left,y:r.top,w:r.width,h:r.height,...explain(text,d,level)});};
  useEffect(()=>{
   const over=(e:PointerEvent)=>{const t=e.target as Element|null;if(!t||t.closest('.explain-card,.explain-hot'))return;const el=t.closest(TARGETS);if(!el){setHot(h=>h&&!btn.current?.matches(':hover')?null:h);return;}
    const r=el.matches('pre[role=log]')?(()=>{const ln=lineAt(el,e.clientX,e.clientY);if(!ln)return undefined;const pr=el.getBoundingClientRect();return new DOMRect(pr.left,e.clientY-9,pr.width,18);})():el.getBoundingClientRect();

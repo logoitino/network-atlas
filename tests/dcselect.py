@@ -38,8 +38,8 @@ def main():
         # 3. Shift adds, Alt removes (box)
         # (use the last row: the selected cabinet's callout sits beside the first row)
         yl = max(r[2] for r in c); row = sorted([r for r in c if abs(r[2] - yl) < 2], key=lambda r: r[1])
-        drag(row[1][1] - 2, row[1][4] + 8, row[2][3] + 2, row[2][2] - 8, 'Shift'); assert sel_n() == 3, sel_n()
-        drag(row[2][1] - 2, row[2][4] + 8, row[2][3] + 2, row[2][2] - 8, 'Alt'); assert sel_n() == 2, sel_n()
+        drag(row[1][1] - 7, row[1][4] + 8, row[2][3] + 7, row[2][2] - 8, 'Shift'); assert sel_n() == 3, sel_n()
+        drag(row[2][1] - 7, row[2][4] + 8, row[2][3] + 7, row[2][2] - 8, 'Alt'); assert sel_n() == 2, sel_n()
         # 4. Ctrl+A, then drag one selected cabinet: every row moves by the same whole number of tiles
         pg.keyboard.press('Control+a'); pg.wait_for_timeout(250); assert count() == n_all
         xs0 = [r['x'] for h in model()['halls'] for r in h['rows']]
@@ -51,13 +51,13 @@ def main():
         pg.keyboard.press('Control+z'); pg.wait_for_timeout(500); assert [r['x'] for h in model()['halls'] for r in h['rows']] == xs0, 'undo restores the move'
         # 5. Delete key removes a selection; Ctrl+Z restores it
         pg.keyboard.press('Escape'); c = cabs(); row = sorted([r for r in c if abs(r[2] - r0[2]) < 2], key=lambda r: r[1])
-        drag(row[0][1] - 4, row[0][2] - 6, row[1][3] + 4, row[1][4] + 6); assert count() == 2
+        drag(row[0][1] - 7, row[0][4] + 8, row[1][3] + 7, row[0][2] - 8); assert count() == 2, sel_n()
         n0 = sum(len(r['racks']) for h in model()['halls'] for r in h['rows'])
         pg.keyboard.press('Delete'); pg.wait_for_timeout(500); assert sum(len(r['racks']) for h in model()['halls'] for r in h['rows']) == n0 - 2
         expect(L.status).to_contain_text('Deleted 2 cabinet positions')
         pg.keyboard.press('Control+z'); pg.wait_for_timeout(500); assert sum(len(r['racks']) for h in model()['halls'] for r in h['rows']) == n0
         # 6. the bar's Delete does the same
-        drag(row[0][1] - 4, row[0][2] - 6, row[1][3] + 4, row[1][4] + 6); pg.locator('.dc-selbar .sb-del').click(); pg.wait_for_timeout(400)
+        drag(row[0][1] - 7, row[0][4] + 8, row[1][3] + 7, row[0][2] - 8); pg.locator('.dc-selbar .sb-del').click(); pg.wait_for_timeout(400)
         assert sum(len(r['racks']) for h in model()['halls'] for r in h['rows']) == n0 - 2; pg.keyboard.press('Control+z'); pg.wait_for_timeout(500)
         # 7. Hand (H): dragging a cabinet pans the plan, never moves or selects
         pg.keyboard.press('Escape'); pg.locator('svg.dc-svg').hover(); pg.keyboard.press('h'); pg.wait_for_timeout(200)

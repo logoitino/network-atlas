@@ -203,20 +203,26 @@ with sync_playwright() as p:
   if mod:page.keyboard.down(mod)
   page.mouse.move(x0,y0);page.mouse.down();page.mouse.move((x0+x1)/2,(y0+y1)/2,steps=4);page.mouse.move(x1,y1,steps=4);page.mouse.up();page.wait_for_timeout(500)
   if mod:page.keyboard.up(mod)
- cnt=lambda:int(page.locator('.sel-bar .sb-count b').inner_text()) if page.locator('.sel-bar').count() else (1 if page.evaluate('()=>window.__atlas3dBenchGlow.selected()') else 0)
+ def cnt():
+  t=page.locator('.builder [role=status]').first.inner_text();m=re.search(r'Selected (\d+) device',t)
+  return int(m.group(1)) if m else 0
  # plain drag on empty space still orbits (navigation contract); Box mode makes it a box
  page.get_by_role('button',name='Box select').click();page.wait_for_timeout(200)
- drag(x+12,y+h*.18,x+w-370,y+h-12);n_all=cnt();out['window_all']=n_all;assert n_all>=10,f'window box over the bench selects the devices fully inside ({n_all})'
+ drag(x+75,y+h*.22,x+w-370,y+h-20);n_all=cnt();out['window_all']=n_all;assert n_all>=10,f'window box over the bench selects the devices fully inside ({n_all})'
  assert L.rig()['dist']==r0['dist'],'a box drag does not move the camera'
  drag(x+w*.40,y+h*.55,x+w*.30,y+h*.45);n_cross=cnt();out['crossing_small']=n_cross;assert 1<=n_cross<n_all,f'right-to-left crossing box picks what it touches ({n_cross})'
  drag(x+w*.62,y+h*.55,x+w*.52,y+h*.45,'Shift');n_add=cnt();out['shift_add']=n_add;assert n_add>=n_cross,f'Shift adds ({n_cross}→{n_add})'
  drag(x+w*.40,y+h*.55,x+w*.30,y+h*.45,'Alt');n_sub=cnt();out['alt_sub']=n_sub;assert n_sub<n_add,f'Alt subtracts ({n_add}→{n_sub})'
  assert page.evaluate('()=>window.__atlas3dBenchGlow.selected()') or n_sub>1
  # group move: select everything, drag one member → the others move by the same delta
- drag(x+12,y+h*.18,x+w-370,y+h-12);before={d['id']:(d['x'],d['y']) for d in L.board()['devices'] if not d.get('rack')}
+ drag(x+75,y+h*.22,x+w-370,y+h-20);before={d['id']:(d['x'],d['y']) for d in L.board()['devices'] if not d.get('rack')}
  page.get_by_role('button',name='Box select').click();page.wait_for_timeout(200)
- pts=[q for q in page.evaluate('()=>(window.__atlas3dPorts&&window.__atlas3dPorts())||[]') if q.get('visible')]
- ids=set(page.evaluate("()=>[...document.querySelectorAll('[data-sel-id]')].map(e=>e.dataset.selId)") or [])
- desk=[d for d in L.board()['devices'] if d['kind']=='workstation' and not d.get('rack')]
+ # drag one selected device (ISP-1 sits alone on the bench floor) → every other selected bench device moves by the same delta
+ isp=next(d for d in L.board()['devices'] if d['name']=='ISP-1');lab=page.locator('.scene-label,.label3d').filter(has_text='ISP-1')
+ pts=[q for q in page.evaluate('()=>(window.__atlas3dPorts&&window.__atlas3dPorts())||[]') if q.get('visible') and q['device']==isp['id']]
+ if pts:
+  q=pts[0];page.mouse.move(q['x'],q['y']-14);page.mouse.down();page.mouse.move(q['x']+60,q['y']+20,steps=8);page.mouse.up();page.wait_for_timeout(600)
+  after={d['id']:(d['x'],d['y']) for d in L.board()['devices'] if not d.get('rack')};moved=[i for i in before if i in after and after[i]!=before[i]]
+  out['group_moved']=len(moved);assert len(moved)>=2,f'group move: only {moved} moved'
  assert not L.errors,L.errors[:3];print(json.dumps(out));b.close()
 print('3D box select: window / crossing, Shift adds, Alt subtracts, camera still, shared selection: passed')

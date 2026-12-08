@@ -31,7 +31,10 @@ export type IfExt={ospfArea?:number;ospfPid?:number;mtu?:number;aclIn?:string;ac
  fec?:'rs'|'fc'|'off'|'auto';poe?:{mode:'auto'|'never'|'static';max?:number};storm?:{broadcast?:number;multicast?:number;unicast?:number;action?:'shutdown'|'trap'};lldp?:{tx?:boolean;rx?:boolean};cdp?:boolean};
 
 const modelKey=(d:Device)=>String(d.modelKey??'');
-export function flavorOf(d:Device):Flavor{
+/* flavorOf is a pure function of (model, reference, kind): memoised (it runs for every port name and log line) */
+const FLAVOR_MEMO=new Map<string,Flavor>();
+export function flavorOf(d:Device):Flavor{const k=`${d.modelKey??''}|${d.reference??''}|${d.kind}`;let f=FLAVOR_MEMO.get(k);if(f===undefined){f=flavorOfRaw(d);FLAVOR_MEMO.set(k,f);}return f;}
+function flavorOfRaw(d:Device):Flavor{
  const m=modelKey(d),r=String(d.reference??'');
  if(/^opengear/.test(m))return 'opengear';
  if(/^(wedge|minipack|backpack)/.test(m))return 'fboss';

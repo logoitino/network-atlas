@@ -107,6 +107,8 @@ function DcEditor({board,siteId,model,onChange,onOpenRack,onOpenDevice,render3D,
  const hall=model.halls.find(h=>h.id===hallId)??model.halls[0];
  const toggle=(l:Layer)=>setLayers(s=>{const n=new Set(s);if(n.has(l))n.delete(l);else n.add(l);return n;});
  const X=(m:number)=>view.x+m*view.s,Y=(m:number)=>view.y+m*view.s,S=(m:number)=>m*view.s;
+ /** unsnapped floor metres under the pointer (box select, group move) */
+ const rawM=(e:{clientX:number;clientY:number}):Pt=>{const r=svgRef.current!.getBoundingClientRect();return [(e.clientX-r.left-view.x)/view.s,(e.clientY-r.top-view.y)/view.s];};
  const toM=(e:{clientX:number;clientY:number}):Pt=>{const r=svgRef.current!.getBoundingClientRect();return [Math.round(((e.clientX-r.left-view.x)/view.s)/.6)*.6,Math.round(((e.clientY-r.top-view.y)/view.s)/.6)*.6];};
  const rackCalc=new Map(c.racks.map(r=>[r.slotId,r])),selRack=sel?rackCalc.get(sel):undefined;
  const issueSlots=new Set(iss.filter(i=>i.severity==='error').map(i=>i.target?.slotId).filter(Boolean));
@@ -115,12 +117,12 @@ function DcEditor({board,siteId,model,onChange,onOpenRack,onOpenDevice,render3D,
 
  const down=(e:RPE<SVGSVGElement>)=>{const p=toM(e);(e.target as Element).setPointerCapture?.(e.pointerId);
   if(tool==='select'){if(nav==='pan'||mode!=='design'){setDrag({start:p,cur:p,pan:{x:view.x,y:view.y,cx:e.clientX,cy:e.clientY}});return;}
-   setDrag({start:p,cur:p,box:{mod:e.shiftKey?'add':e.altKey||e.ctrlKey||e.metaKey?'sub':'replace'}});return;}
+   {const q=rawM(e);setDrag({start:q,cur:q,box:{mod:e.shiftKey?'add':e.altKey||e.ctrlKey||e.metaKey?'sub':'replace'}});}return;}
   if(tool==='hall'||tool==='cage')setDrag({start:p,cur:p});
   if(tool==='crah'||tool==='rpp'){const h=hallAt(p);if(!h){setNotice('Click inside a hall.');return;}const r=placeUnit(board,siteId,h.id,tool,p);if(r.ok){change(r.board,r.msg);setNotice(r.msg);}else setNotice(r.msg);}
   if(tool==='tray')setTrayPts(t=>[...t,p]);
  };
- const move=(e:RPE<SVGSVGElement>)=>{if(!drag&&!dragCab){const id=(e.target as Element).closest?.('.dc-cab')?.getAttribute('data-slot')??undefined,h=hover.get();if((h?.id)!==id)hover.set(id?{id,press:false}:undefined);}if(!drag)return;if(hover.get())hover.set(undefined);if(drag.pan){const dx=e.clientX-drag.pan.cx,dy=e.clientY-drag.pan.cy;if(!gest.current){if(Math.hypot(dx,dy)<3)return;gest.current={base:view,cur:view};}gest.current.cur={s:view.s,x:drag.pan.x+dx,y:drag.pan.y+dy};paintGesture();return;}if(drag.move){const mv=drag.move.moved||Math.hypot(e.clientX-drag.move.cx,e.clientY-drag.move.cy)>4;setDrag({...drag,cur:toM(e),move:{...drag.move,moved:mv}});return;}setDrag({...drag,cur:toM(e)});};
+ const move=(e:RPE<SVGSVGElement>)=>{if(!drag&&!dragCab){const id=(e.target as Element).closest?.('.dc-cab')?.getAttribute('data-slot')??undefined,h=hover.get();if((h?.id)!==id)hover.set(id?{id,press:false}:undefined);}if(!drag)return;if(hover.get())hover.set(undefined);if(drag.pan){const dx=e.clientX-drag.pan.cx,dy=e.clientY-drag.pan.cy;if(!gest.current){if(Math.hypot(dx,dy)<3)return;gest.current={base:view,cur:view};}gest.current.cur={s:view.s,x:drag.pan.x+dx,y:drag.pan.y+dy};paintGesture();return;}if(drag.move){const mv=drag.move.moved||Math.hypot(e.clientX-drag.move.cx,e.clientY-drag.move.cy)>4;setDrag({...drag,cur:rawM(e),move:{...drag.move,moved:mv}});return;}if(drag.box){setDrag({...drag,cur:rawM(e)});return;}setDrag({...drag,cur:toM(e)});};
  const up=()=>{if(!drag)return;const d=drag;setDrag(undefined);if(d.pan){commitGesture();return;}
   if(d.move){if(!d.move.moved)return;const r=moveRows(board,siteId,d.move.ids,d.cur[0]-d.start[0],d.cur[1]-d.start[1]);if(r.ok)change(r.board,r.msg);setNotice(r.msg);return;}
   if(d.box){const crossing=d.cur[0]<d.start[0],bx={x:Math.min(d.start[0],d.cur[0]),y:Math.min(d.start[1],d.cur[1]),w:Math.abs(d.cur[0]-d.start[0]),d:Math.abs(d.cur[1]-d.start[1])};
@@ -230,7 +232,7 @@ function DcEditor({board,siteId,model,onChange,onOpenRack,onOpenDevice,render3D,
         return <g key={s.id} data-slot={s.id} className={`dc-cab${sel===s.id?' sel':''}${msel.has(s.id)?' msel':''}${!isLive&&issueSlots.has(s.id)?' bad':''}${s.rackId?'':' planned'}`} onPointerDown={e=>{if(tool!=='select'||nav==='pan'||mode!=='design')return;e.stopPropagation();hover.set({id:s.id,press:true});
           if(e.shiftKey){setMsel(m0=>{const n=new Set(m0);n.add(s.id);return n;});return;}if(e.altKey||e.ctrlKey||e.metaKey){setMsel(m0=>{const n=new Set(m0);n.delete(s.id);return n;});return;}
           const group=msel.has(s.id)&&msel.size>1?[...msel]:[s.id];if(!(msel.has(s.id)&&msel.size>1)){setMsel(new Set([s.id]));setSel(s.id);}
-          svgRef.current?.setPointerCapture?.(e.pointerId);const p0=toM(e as unknown as RPE<SVGSVGElement>);setDrag({start:p0,cur:p0,move:{ids:group,moved:false,cx:e.clientX,cy:e.clientY}});}} onPointerUp={()=>hover.set({id:s.id,press:false})} onDoubleClick={()=>s.rackId&&onOpenRack(s.rackId)}>
+          svgRef.current?.setPointerCapture?.(e.pointerId);const p0=rawM(e);setDrag({start:p0,cur:p0,move:{ids:group,moved:false,cx:e.clientX,cy:e.clientY}});}} onPointerUp={()=>hover.set({id:s.id,press:false})} onDoubleClick={()=>s.rackId&&onOpenRack(s.rackId)}>
          <rect x={X(r.x)+.5} y={Y(r.y)+.5} width={Math.max(1,S(r.w)-1)} height={Math.max(1,S(r.d)-1)} fill={fill}/>
          <rect x={X(r.x)+.5} y={Y(flip?(row.facing==='south'?r.y:r.y+r.d-.08):(row.facing==='south'?fy-.08:fy))} width={Math.max(1,S(r.w)-1)} height={Math.max(1.5,S(.08))} className="dc-front"/>
          {s.cooling&&s.cooling!=='air'&&<circle cx={X(r.x+r.w/2)} cy={Y(r.y+r.d/2)} r={Math.max(2,S(.12))} className={`dc-liq ${s.cooling}`}/>}

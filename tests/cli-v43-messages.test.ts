@@ -42,6 +42,8 @@ const SAMPLES:[Exclude<Group,'any'>,string,string][]=[
  ['win',"'show' is not recognized as an internal or external command,",'host-cmd-unknown'],['linux','connect: Network is unreachable','host-unreach'],['linux','bash: show: command not found','host-cmd-unknown'],
  ['ios','%OSPF-5-ADJCHG: Process 1, Nbr 2.2.2.2 on Gi0/0/1 from FULL to DOWN, Neighbor Down: Dead timer expired','ospf-adj'],['ios','%PM-4-ERR_DISABLE: bpduguard error detected on Gi1/0/5, putting Gi1/0/5 in err-disable state','err-disable'],
  ['eos','%XCVR-4-UNSUPPORTED: Transceiver for interface Et1 is not an Arista-qualified module','xcvr-arista'],
+ ['nxos','2026 Dec  8 14:00:01 D-SW2 %HSRP_ENGINE-5-STATECHANGE: Vlan10 Grp 10 state Standby -> Active','hsrp'],['nxos','2026 Dec  8 14:00:01 D-SW2 %VRRP_ENG-5-STATECHANGE: Vlan10 Grp 10 state Backup -> Master','vrrp'],
+ ['eos','Dec  8 14:00:01 D-SW2 Vrrp: %VRRP-6-STATECHANGE: Vlan10 Grp 10 state Backup -> Master','vrrp'],['ios','%VRRP-6-STATECHANGE: Vl10 Grp 10 state Backup -> Master','vrrp'],['ios','%HSRP-5-STATECHANGE: Vlan10 Grp 10 state Standby -> Active','hsrp'],
 ];
 test('vendor error lines get their vendor-specific entry (PAN-OS, FortiOS, Junos, NVUE, NX-OS, EOS, hosts)',()=>{
  for(const [g,line,id] of SAMPLES){const e=explainLine(REP[g],line);assert.equal(e?.id,id,`${g}: ${line}`);assert.ok(e!.beginner&&e!.expert&&e!.causes.length,`${id} has meaning + causes`);}
