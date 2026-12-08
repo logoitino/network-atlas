@@ -16,6 +16,7 @@
 import type {PlanRequest} from '../types.ts';
 import {Kit} from '../kit.ts';
 import {draft,mk,addRoute,natAcl,subnet,resetP2p,M24,type Draft,type M} from './common.ts';
+import {portDisplayName} from '../../portNames.ts';
 
 const VLANS=[
  {id:10,name:'VLAN10',sn:subnet('192.168.1.0',24)},
@@ -66,8 +67,15 @@ export function planDualIspCampus(req:PlanRequest):Draft{
  // each router prefers its "own" provider and keeps the other as a backup default
  addRoute(k,r1,'0.0.0.0','0.0.0.0',r1a.ispIp);addRoute(k,r1,'0.0.0.0','0.0.0.0',r1b.ispIp,{ad:10});
  addRoute(k,r2,'0.0.0.0','0.0.0.0',r2a.ispIp);addRoute(k,r2,'0.0.0.0','0.0.0.0',r2b.ispIp,{ad:10});
- for(const [rtr,out] of [[r1,r1a.port],[r2,r2a.port]] as const){
-  const n=k.net(rtr);n.ipRouting=true;n.acls={NAT:natAcl('192.168.0.0',16)};n.nat={overload:{acl:'NAT',iface:out}};
+ // Per-egress NAT: one route-map per circuit, each matching the campus ranges AND that circuit's exit interface, so a
+ // packet is translated to the address of the provider it actually leaves by. One global overload would keep stamping
+ // the first provider's address on traffic that took the second circuit, and the far side would have nowhere to reply.
+ for(const [rtr,primary,backup] of [[r1,r1a,r1b],[r2,r2a,r2b]] as const){
+  const n=k.net(rtr);n.ipRouting=true;n.acls={NAT:natAcl('192.168.0.0',16)};
+  n.routeMaps={
+   'NAT-PRIMARY':[{seq:10,action:'permit',matchAcl:['NAT'],matchInterface:[portDisplayName(k.d(rtr),primary.port,'cli')]}],
+   'NAT-BACKUP':[{seq:10,action:'permit',matchAcl:['NAT'],matchInterface:[portDisplayName(k.d(rtr),backup.port,'cli')]}]};
+  n.natRules=[{routeMap:'NAT-PRIMARY',iface:primary.port,overload:true},{routeMap:'NAT-BACKUP',iface:backup.port,overload:true}];
  }
  // the providers route the campus's public ranges back, and know each other's
  for(const [isp,mine,theirs] of [[isp1,['1.1.1.0','3.3.3.0'],['2.2.2.0','4.4.4.0']],[isp2,['2.2.2.0','4.4.4.0'],['1.1.1.0','3.3.3.0']]] as const){
@@ -164,16 +172,16 @@ export function planDualIspCampus(req:PlanRequest):Draft{
   'The links between the routers and the distribution switches are routed /24s rather than trunks, so a spanning-tree problem in the campus cannot reach the edge, and each switch has two ways north.',
   'The two cables between the distribution switches are bundled with LACP. As one logical link, spanning tree leaves both forwarding — two separate trunks would leave one blocked and idle.',
   'Each router prefers its own provider and keeps a second default at a higher distance, and the providers peer with each other, so a single provider outage costs nothing.',
-  'Both routers NAT the whole 192.168.0.0/16 campus behind their own public address: an inside machine keeps one address whichever way out it takes.');
+  'Each router NATs per exit interface: a route-map matches the campus ranges and the circuit the packet is leaving by, so traffic out of ISP-1 is translated to the ISP-1 address and traffic that fails over to ISP-2 is translated to the ISP-2 address. One global overload rule would stamp the first provider\'s address on packets going out of the second, and the replies would never come back.');
  dr.config.push(
   'Distribution: VLANs 10–40 with an SVI each (.254 on D-SW1, .253 on D-SW2), `standby <vlan> ip 192.168.x.1` with priority 110 and preempt on D-SW1, `channel-group 1 mode active` on both members of the inter-switch bundle, trunks to every access switch, and two default routes (own router first, the other at distance 10).',
   'Access: VLANs 10–40, trunk uplinks to both distribution switches, access ports for the PCs, and a management SVI.',
-  'Routers: an address per provider circuit with `ip nat outside`, `ip nat inside` on the links to the distribution switches, `ip nat inside source list NAT interface … overload`, and routes for every campus VLAN over both distribution links.',
+  'Routers: an address per provider circuit with `ip nat outside`, `ip nat inside` on the links to the distribution switches, an access list for the campus ranges, a route-map per circuit (`match ip address NAT` + `match interface <circuit>`), `ip nat inside source route-map NAT-PRIMARY interface <circuit> overload` for each, and routes for every campus VLAN over both distribution links.',
   'Providers: the public /24s routed back, a peering link between them, and a loopback standing in for a host on the internet.');
  dr.warnings.push(
   'Both access uplinks are trunks to a distribution pair that is not stacked, so spanning tree blocks one of the two: that is the design in the drawing. A stack or MLAG pair would let both forward.',
   'HSRP here tracks only the gateway itself. Tracking the uplink (so a switch that loses its path north hands the gateway over) is one line per SVI and a worthwhile exercise.',
-  'NAT is bound to each router\'s primary circuit, so if that provider disappears the router keeps translating to an address the surviving provider cannot reach: the failover that works here is at the router (HSRP plus the second default on each distribution switch). Per-egress NAT — a route-map that picks the translation by exit interface — is not simulated.');
+  'Each router prefers its own provider; losing that circuit moves traffic to the second one and the translation address moves with it.');
  dr.scale={maxUsers:200,uplinkGbps:1,oversubscription:'1 Gb/s access uplinks; two per switch, one forwarding'};
  dr.probes.push(
   {label:'PC1 reaches the internet through the campus (NAT)',from:pc1,to:'8.8.8.8',expect:'reach'},

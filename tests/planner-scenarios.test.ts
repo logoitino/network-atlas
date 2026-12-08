@@ -119,4 +119,15 @@ test('dual-ISP campus: it survives a dead distribution switch, router or uplink'
   assert.ok(rt.ping(board,id('PC1'),'8.8.8.8',{count:4}).replies?.some(r=>r.type==='echo-reply'),`${label}: PC1 lost the internet`);
   assert.ok(rt.ping(board,id('PC2'),'192.168.4.10',{count:4}).replies?.some(r=>r.type==='echo-reply'),`${label}: PC2 lost the server`);};
  works(b,'healthy');works(off('D-SW1'),'D-SW1 down');works(off('R1'),'R1 down');works(cut('A-SW1','D-SW1'),'A-SW1 uplink cut');
+ // losing a provider circuit moves the traffic AND its translation to the other circuit of the same router
+ for(const [label,board] of [['ISP-1 cable pulled',cut('R1','ISP-1')],['R1 circuit to ISP-1 shut',{...b,devices:b.devices.map(d=>d.name==='R1'?{...d,disabled:['Cu1']}:d)}]] as const){
+  const rt=createNetRuntime(),r=rt.ping(board,id('PC1'),'8.8.8.8',{count:4});
+  assert.ok(r.replies?.some(x=>x.type==='echo-reply'),`${label}: PC1 lost the internet`);
+  const nat=(r.events??[]).map(e=>e.summary??'').find(x=>/NAT: inside local 192\.168\.1\.11/.test(x));
+  assert.match(nat??'',/inside global 4\.4\.4\.2/,`${label}: should translate to R1's ISP-2 address, not its dead ISP-1 one`);
+ }
+ // and while both are up, the primary circuit's address is the one that goes out
+ {const rt=createNetRuntime(),r=rt.ping(b,id('PC1'),'8.8.8.8',{count:3});
+  const nat=(r.events??[]).map(e=>e.summary??'').find(x=>/NAT: inside local 192\.168\.1\.11/.test(x));
+  assert.match(nat??'',/inside global 1\.1\.1\.2/,'healthy: PC1 leaves by ISP-1');}
 });
