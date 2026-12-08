@@ -1960,8 +1960,18 @@ main.builder :is(.anatomy-wrap summary,.an-bay b){font-size:var(--fs-md)}
 .cmd-palette.shortcuts{max-height:min(86vh,760px);overflow:auto}
 .cmd-palette.shortcuts header{display:flex;align-items:center;gap:10px}.cmd-palette.shortcuts header strong{flex:1}
 .cmd-palette.shortcuts .sc-ctx{color:#5b6b73;font-size:var(--fs-sm)}
-.cmd-palette.shortcuts .sc-sec{padding:8px 0;border-top:1px solid #e3eaee}
+.cmd-palette.shortcuts .sc-sec{padding:10px 16px;border-top:1px solid #e3eaee}
 .cmd-palette.shortcuts .sc-sec h3{margin:0;font-size:var(--fs-md);display:flex;align-items:center;gap:8px}
 .cmd-palette.shortcuts .sc-sec p.fine{margin:2px 0 6px}
 .cmd-palette.shortcuts .sc-badge{font-size:var(--fs-xs);font-weight:650;color:#14532d;background:#dcfce7;border-radius:var(--radius-pill);padding:1px 8px}
-.cmd-palette.shortcuts .sc-live{background:#f6fbf8;margin:0 -12px;padding:8px 12px}
+.cmd-palette.shortcuts .sc-live{background:#f6fbf8}
+/* v39 (B-13/B-15): the status pill is one line (click to expand, full text on hover); the selection chip truncates with a tooltip */
+.v31-hud .v31-status .hud-status:not(.open){white-space:nowrap!important;max-height:30px!important;min-height:0!important;overflow:hidden!important;text-overflow:ellipsis}
+.sel-chip{max-width:min(440px,40vw);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* v39 (B-19): a visible focus ring on canvases (3D views take WASD only while focused) */
+main.builder canvas:focus-visible,main.builder [tabindex="0"].r3-wrap:focus-visible,main.builder .scene3d:focus-visible{outline:3px solid #2563eb;outline-offset:-3px}
+.scene-hint .scene-hint-x{margin-left:8px;min-width:22px;min-height:22px;border:0;border-radius:var(--radius-pill);background:rgba(255,255,255,.14);color:#E6EEF2;cursor:pointer;line-height:1}
+.scene-hint-fold{min-width:28px;min-height:28px;border:1px solid rgba(255,255,255,.3);border-radius:var(--radius-pill)!important;background:rgba(20,35,43,.85);color:#E6EEF2;font-weight:700;cursor:pointer}
+/* v39 (B-16): the DC empty-state steps read as a left-aligned list (numbers line up with their text) */
+.map-stage>.empty-workbench-html.dc-start-html ol{text-align:left;align-self:center;margin:4px 0 0;padding-left:1.6em}
+.map-stage>.empty-workbench-html.dc-start-html li{margin:2px 0}

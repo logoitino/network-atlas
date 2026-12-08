@@ -94,3 +94,30 @@ test('v39 grab-pan is 1:1 while dragging (no accumulation) and coasts gently onl
  assert.ok(Math.abs(p2.radius-pose.radius)<1e-6&&Math.abs(p2.yaw-pose.yaw)<1e-6&&Math.abs(p2.pitch-pose.pitch)<1e-6,'setPose restores getPose');
  assert.ok(rig.orientation.phi<=Math.PI*.46+1e-9,'pitch clamped above the floor');
 });
+
+test('v39 framing fits into the visible region left by overlays and centres the content there; colliders pull the camera in smoothly', async ()=>{
+ const {Mesh,BoxGeometry,MeshBasicMaterial,Group}=await import('three');
+ const cam=new PerspectiveCamera(50,800/600,.1,200);cam.position.set(0,2,10);const dom=fakeDom();
+ // a docked panel covers the left 300 px of the 800 px canvas
+ const rig=new CameraRig(cam,dom.el,{visibleRect:()=>({left:300,top:0,width:500,height:600})});
+ rig.setBounds(new Box3(new Vector3(-6,0,-6),new Vector3(6,3,6)));const box=new Box3(new Vector3(-1,0,-1),new Vector3(1,2,1));rig.frame(box,{view:'front',animate:false});rig.update(1/60);cam.updateMatrixWorld();
+ const c=box.getCenter(new Vector3()).project(cam),sx=(c.x+1)/2*800;assert.ok(Math.abs(sx-550)<8,`content centred in the free region (550 px): ${sx}`);
+ for(const x of [-1,1])for(const y of [0,2]){const p=new Vector3(x,y,1).project(cam),px=(p.x+1)/2*800;assert.ok(px>=300-1&&px<=800+1,`corner inside the visible region: ${px}`);}
+ // collider between camera and target
+ const wall=new Mesh(new BoxGeometry(4,4,.2),new MeshBasicMaterial());const g=new Group();g.add(wall);g.position.set(0,1,4);g.updateMatrixWorld(true);
+ const cam2=new PerspectiveCamera(50,800/600,.1,200);const rig2=new CameraRig(cam2,fakeDom().el,{colliders:()=>[g]});rig2.setBounds(new Sphere(new Vector3(),20));
+ rig2.frame(new Sphere(new Vector3(0,1,0),2),{view:'front',animate:false});rig2.update(1/60);
+ const far=rig2.orientation.radius;assert.ok(far>4,'orbit radius is beyond the wall');run(rig2,600);
+ const d=cam2.position.distanceTo(new Vector3(0,1,0));assert.ok(d<3.95&&d>=.1,`camera pulled in front of the wall: ${d}`);assert.equal(rig2.orientation.radius,far,'the orbit radius itself is kept (camera eases back out when the wall clears)');
+ g.position.set(0,1,-20);g.updateMatrixWorld(true);rig2.setPose(rig2.getPose());run(rig2,1500);assert.ok(Math.abs(cam2.position.distanceTo(new Vector3(0,1,0))-far)<.05,'eases back out');
+});
+
+test('v39 snapped frames/presets with an overlay offset write the camera at once (adapters never resync to the old pose) and never drift', ()=>{
+ const cam=new PerspectiveCamera(50,800/600,.1,200);cam.position.set(0,3,10);const rig=new CameraRig(cam,fakeDom().el,{visibleRect:()=>({left:0,top:0,width:560,height:600})});
+ rig.setBounds(new Box3(new Vector3(-5,0,-5),new Vector3(5,3,5)));rig.update(1/60);
+ const box=new Box3(new Vector3(-1,0,-1),new Vector3(1,2,1));
+ rig.frame(box,{view:'rear',animate:false});
+ assert.ok(cam.position.z-rig.target.z<0,`camera already behind (no update() yet): cam ${cam.position.toArray()} tgt ${rig.target.toArray()}`);
+ rig.setView('rear');run(rig,700);const t1=rig.target.clone();rig.setView('front');run(rig,700);rig.setView('rear');run(rig,700);rig.setView('front');run(rig,700);rig.setView('rear');run(rig,700);
+ assert.ok(rig.target.distanceTo(t1)<1e-3,`presets re-centre on the content (no cumulative overlay drift): ${rig.target.toArray()} vs ${t1.toArray()}`);
+});

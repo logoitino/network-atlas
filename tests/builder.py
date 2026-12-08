@@ -633,7 +633,7 @@ def menus_and_context(page):
  bar=page.get_by_role('menubar',name='Builder menu')
  for m in ['File','Edit','View','Insert','Simulate','Analyze','Labs','Learn']: expect(bar.get_by_role('menuitem',name=m,exact=True)).to_be_visible()
  # every rail tool is also in the top menu (v34 IA: pointer modes in Edit, note in Insert, ping in Simulate, analysis in Analyze)
- for menu,items in [('Edit',['Select / move','Pan','Delete tool','Command palette']),('Insert',['Place note']),('Simulate',['Send test ping','Complex PDU…']),('Analyze',['Inspect tables','Traffic generator','Assistant (health, suggestions, planner, skills)'])]:
+ for menu,items in [('Edit',['Select / move','Pan','Delete tool','Command palette']),('Insert',['Place note']),('Simulate',['Send test ping','Complex PDU…']),('Analyze',['Inspect tables','Traffic generator','Assistant: health, suggestions & skills…'])]:
   bar.get_by_role('menuitem',name=menu,exact=True).click()
   for t in items: expect(page.get_by_role('menuitem',name=t)).to_be_visible()
   page.keyboard.press('Escape')

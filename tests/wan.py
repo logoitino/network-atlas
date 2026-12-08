@@ -58,7 +58,7 @@ def main():
         expect(pg.locator('svg.builder-diagram .impair-tag')).to_have_count(0)
 
         # 3. Data-center design package (ZIP)
-        pg.keyboard.press('Escape'); L.menu('Labs', 'Plan a network (Assistant)…'); pg.wait_for_timeout(800)
+        pg.keyboard.press('Escape'); L.menu('Labs', 'Assistant: plan a network…'); pg.wait_for_timeout(800)
         pg.get_by_text('Data center', exact=True).first.click(); pg.wait_for_timeout(500)
         dlg = pg.locator('.planner').last
         dlg.get_by_role('button', name='Design my network').click(); pg.wait_for_timeout(1000)

@@ -38,7 +38,15 @@ def check_scene(page,L,name,out):
  page.keyboard.press('Home');page.wait_for_timeout(900);r_home=state(page)['radius']
  page.keyboard.press('f');page.wait_for_timeout(900);r_f=state(page)['radius']
  out[f'{name}.radius_zoomed']=round(r_before,2);out[f'{name}.radius_home']=round(r_home,2);out[f'{name}.radius_F']=round(r_f,2)
- assert abs(r_f-r_home)<=r_home*.05,f'{name}: F with nothing selected ({r_f:.2f}) differs from Home fit ({r_home:.2f})'
+ sel=page.evaluate('()=>Boolean(window.__atlas3dOutline&&window.__atlas3dOutline.selected())') if name=='racks' else False
+ if sel:assert r_f<r_home,f'{name}: F should frame the selected device ({r_f:.2f}) closer than the fit ({r_home:.2f})'
+ else:assert abs(r_f-r_home)<=r_home*.05,f'{name}: F with nothing selected ({r_f:.2f}) differs from Home fit ({r_home:.2f})'
+ # ---- overlay-aware framing: after Home the content centre sits in the middle of the canvas area no panel covers
+ vis=page.evaluate(f"()=>{{const r={RIG};const v=r.visibleRegion();const b=r.dom.getBoundingClientRect();return v?[v.left,v.top,v.width,v.height]:[b.left,b.top,b.width,b.height];}}")
+ page.keyboard.press('Home');page.wait_for_timeout(900)
+ ctr=page.evaluate(f"()=>{{const r={RIG};const b=(r.o.content&&r.o.content())||r.box||null;return b?[(b.min.x+b.max.x)/2,(b.min.y+b.max.y)/2,(b.min.z+b.max.z)/2]:[r.target.x,r.target.y,r.target.z];}}");sc=project(page,ctr)
+ off=abs(sc[0]-(vis[0]+vis[2]/2))/vis[2];out[f'{name}.fit_offcentre_pct']=round(off*100,1)
+ assert off<=.12,f'{name}: fitted content is {off*100:.0f}% off the visible centre'
  # ---- idle: no draws while nothing moves (allow LED blinks at ≤ 4 Hz)
  page.wait_for_timeout(1200);d0=page.evaluate('window.__draws');page.wait_for_timeout(3000);d1=page.evaluate('window.__draws')
  calls=d1-d0;out[f'{name}.idle_draw_calls_3s']=calls
@@ -54,6 +62,13 @@ with sync_playwright() as p:
  assert page.locator('.chassis-viewer, [aria-label="360° chassis view"]').count()==0,'double-click opened the 360° viewer'
  L.view('2d');page.get_by_role('button',name='Data Center',exact=True).first.click();page.wait_for_timeout(1200);before=json.dumps(L.board(),sort_keys=True);L.view('3d');page.wait_for_timeout(3500)
  assert json.dumps(L.board(),sort_keys=True)==before,'opening the 3D racks view wrote the board'
+ # selecting a device in 3D draws the outline without rebuilding the scene (same camera rig)
+ page.evaluate(f'()=>{{window.__rig0={RIG};}}');pts=page.evaluate('()=>(window.__atlas3dPorts&&window.__atlas3dPorts())||[]');vis_pts=[q for q in pts if q.get('visible',True)]
+ if vis_pts:
+  q=vis_pts[len(vis_pts)//2];page.mouse.click(q['x'],q['y']-6);page.wait_for_timeout(900)
+  out['racks.select_outline']=page.evaluate('()=>window.__atlas3dOutline?.selected()');out['racks.no_rebuild_on_select']=page.evaluate(f'()=>window.__rig0==={RIG}')
+  assert out['racks.no_rebuild_on_select'],'selecting a device rebuilt the 3D racks'
+  page.keyboard.press('Escape')
  check_scene(page,L,'racks',out)
  assert page.evaluate('window.__draws')>0,'draw counter not hooked';print(json.dumps(out));assert not L.errors,L.errors[:3];b.close()
 print('3D camera: pan under cursor, wheel settles, F/Home fit, double-click focus only, idle render: passed')

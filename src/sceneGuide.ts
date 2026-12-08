@@ -77,7 +77,7 @@ export function createGuide(ctx:GuideContext){
  let board:Board|undefined,showLabels=true,focus:ExerciseFocus=null,ghost:GhostCable=null,xray=false,held:HeldCable=null;
  let glide:{t0:number;from:T.Vector3;to:T.Vector3;tf:T.Vector3;tt:T.Vector3}|null=null,target:T.Vector3|null=null,normal=new T.Vector3(0,1,0);
  let dimmed:{light:T.Light;i:number}[]=[];let spot:T.PointLight|null=null,keyL:T.DirectionalLight|null=null;
- const grows:Grow[]=[];const pulses:T.Mesh[]=[];let frame=0,placedOnce=false;
+ const grows:Grow[]=[];const pulses:T.Mesh[]=[];let frame=0,hFrame=0,placedOnce=false;
  const _c=new T.Vector3(),_r=new T.Vector3(),_u=new T.Vector3();
  /** Screen rect of a world-sized sprite (size attenuation on): project its centre and its half extents along the camera axes. */
  const worldSpriteRect=(sp:T.Sprite,vw:number,vh:number):[number,number,number,number]|undefined=>{sp.getWorldPosition(_c);const p=_c.clone().project(ctx.cam);if(p.z>1)return;
@@ -244,6 +244,13 @@ export function createGuide(ctx:GuideContext){
    const vh=ctx.viewportH?.()??800,k=screenScale(1,vh,ctx.cam.fov);
    const sizeSprite=(sp:T.Sprite)=>{const px=sp.userData.px??26,img=(sp.material as T.SpriteMaterial).map?.image as {width:number;height:number}|undefined,ar=img?img.width/img.height:4.5;sp.scale.set(px*k*ar,px*k,1);};
    for(const s of focusG.children)if((s as T.Sprite).isSprite)sizeSprite(s as T.Sprite);
+   // QA39 label LOD: rack header plates fade out when too small to read (< 12 px tall, gone under 7 px) and declutter by
+   // screen density — nearer headers win, a header overlapping a nearer one hides (re-evaluated every few frames)
+   let hdrChanged=false;if(++hFrame%6===0){if(!headers){headers=[];const hs=headers;ctx.scene.traverse(o=>{if((o as T.Sprite).isSprite&&o.userData.rackHeader)hs.push(o as T.Sprite);});}
+    const vw0=ctx.viewportW?.()??1200,placed:[number,number,number,number][]=[];
+    const hl=headers.filter(h=>h.parent).map(h=>({h,d:ctx.cam.position.distanceTo(h.getWorldPosition(new T.Vector3()))})).sort((a,b)=>a.d-b.d);
+    for(const {h} of hl){const r=worldSpriteRect(h,vw0,vh);const m=h.material as T.SpriteMaterial;if(!r){h.visible=true;continue;}const ht=r[3]-r[1],o=ht<7?0:ht<12?(ht-7)/5:1;
+     if(m.opacity!==o){m.transparent=true;m.opacity=o;hdrChanged=true;}const hit=o===0||placed.some(t=>r[0]<t[2]&&t[0]<r[2]&&r[1]<t[3]&&t[1]<r[3]);if(h.visible===hit){h.visible=!hit;hdrChanged=true;}if(!hit)placed.push(r);}}
    if(showLabels){
     for(const s of labels.children){const sp=s as T.Sprite;const o=labelOpacity(ctx.cam.position.distanceTo(sp.position));sp.userData.want=o>0&&!(focus&&sp.userData.label===focus.device&&focus.label);(sp.material as T.SpriteMaterial).opacity=o;sizeSprite(sp);}
     // Screen-space declutter every few frames: nearer (and focused) labels win; overlapping ones hide; nothing over the caption.
@@ -258,7 +265,7 @@ export function createGuide(ctx:GuideContext){
      for(const a of accents.children)if(a.userData.leaderFor)a.visible=(labels.children as T.Sprite[]).some(s=>s.visible&&s.userData.label===a.userData.leaderFor);
     }
    }
-   return Boolean(glide)||grows.length>0||pulses.length>0&&!still||[...fx.children].some(o=>o.userData.fadeT0!==undefined)||(!still&&(focusG.children.some(o=>o.userData.beacon||o.name==='focus arrow')||ghostG.children.length>0));
+   return hdrChanged||Boolean(glide)||grows.length>0||pulses.length>0&&!still||[...fx.children].some(o=>o.userData.fadeT0!==undefined)||(!still&&(focusG.children.some(o=>o.userData.beacon||o.name==='focus arrow')||ghostG.children.length>0));
   },
   /** For tests: what is focused and whether it is on screen. */
   probe():{device:string;port:string;visible:boolean}{

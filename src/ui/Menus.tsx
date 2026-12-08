@@ -23,7 +23,7 @@ function Items({items,close,level=0,focus,nav}:{items:MenuItem[];close:()=>void;
    case 'ArrowLeft':e.preventDefault();e.stopPropagation();if(level>0)nav.onEscape();else nav.onPrev?.();break;
    case 'Escape':e.preventDefault();e.stopPropagation();nav.onEscape();break;
    case 'Tab':close();break;
-   default:{const j=typeahead(bs,e.key,i);if(j>=0){e.preventDefault();e.stopPropagation();bs[j].focus();}}}};
+   default:{if(!e.ctrlKey&&!e.metaKey&&e.key.length===1)e.stopPropagation();const j=typeahead(bs,e.key,i);if(j>=0){e.preventDefault();bs[j].focus();}}}};
  let n=0;
  return <ul ref={ul} className={`menu-list${level?' sub':''}`} role="menu" onKeyDown={onKey}>{items.map((it,i)=>it==='-'?<li key={i} className="menu-sep" role="separator"/>:!it.label?null:
   <li key={i} role="none" title={it.title} className={it.children?'has-sub':''} onPointerEnter={()=>{setSub(it.children?i:-1);setSubFocus(undefined);}}>
@@ -44,6 +44,8 @@ export function MenuBar({menus}:{menus:Menu[]}){
  const closeAll=(refocus=true)=>{const was=open;setOpen(-1);setFocusIn(undefined);setBurger(false);if(refocus&&was>=0)requestAnimationFrame(()=>tops()[was]?.focus());};
  const openAt=(i:number,f:'first'|'last'|undefined)=>{const k=focusTop(i);setOpen(k);setFocusIn(f);};
  const onTopKey=(e:React.KeyboardEvent<HTMLButtonElement>,i:number)=>{
+  /* keys typed on the menu bar belong to it — never to the app's single-letter shortcuts */
+  if(!e.ctrlKey&&!e.metaKey&&!e.altKey&&(e.key.length===1||/^Arrow|^(Home|End|Enter|Escape)$/.test(e.key)))e.stopPropagation();
   switch(e.key){
    case 'ArrowRight':e.preventDefault();if(open>=0)openAt(i+1,'first');else focusTop(i+1);break;
    case 'ArrowLeft':e.preventDefault();if(open>=0)openAt(i-1,'first');else focusTop(i-1);break;

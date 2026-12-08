@@ -1,5 +1,6 @@
 /** Port LEDs blink at their counter-driven activity rate (userData.blinkHz); status LEDs at 2 Hz; unlit LEDs stay hidden. */
 const ledVisible=(o:T.Object3D,ts:number,reduced:boolean):boolean=>{const u=o.userData;if(u.portLed){if(u.ledColor==='off')return false;const hz=u.blinkHz as number|undefined;return reduced||!hz||Math.floor(ts*hz*2/1000)%2===0;}return reduced||Math.floor(ts/250)%2===0;};
+import {SceneHint} from './ui/SceneHint';
 import {applyStudio,shadowCasting} from './studioLight';
 import {partDragGate} from './poses';
 import {serviceCables,cordRetention} from './service';
@@ -49,7 +50,7 @@ import type {HoverAnchor} from './LiveManage';
 
 type CableCurves=Map<string,T.Curve<T.Vector3>>;
 
-const BACKGROUND=0xe6ecef,PORT_HOVER=0xf59e0b,PORT_SELECTED=0x12b76a,DEVICE_SELECTED=0x1677ff,PULSE=0xff9f1a,STACK_CABLE=0x26324a;
+const BACKGROUND=0xe6ecef,PORT_HOVER=0xf59e0b,PORT_SELECTED=0x12b76a,/* same green as the 2D selection (.fp-selected #0e8f6a) */DEVICE_SELECTED=0x0e8f6a,DEVICE_HOVER=0x5aa9e6,PULSE=0xff9f1a,STACK_CABLE=0x26324a;
 
 /** Light studio: pale backdrop and floor with a subtle grid, soft sky light, one shadow-casting key light. */
 function lightStage(scene:T.Scene,renderer:T.WebGLRenderer,span:number){
@@ -280,6 +281,24 @@ function labelSprite(text:string):T.Sprite|undefined{
  g.fillStyle='rgba(20,24,28,.9)';g.beginPath();g.roundRect(0,0,640,112,14);g.fill();g.fillStyle='#f2f5f6';g.font='700 58px Arial, Helvetica, sans-serif';g.textAlign='center';g.textBaseline='middle';let t=text;while(g.measureText(t).width>600&&t.length>4)t=t.slice(0,-1);g.fillText(t,320,58);
  const tex=new T.CanvasTexture(c);tex.colorSpace=T.SRGBColorSpace;const sp=new T.Sprite(new T.SpriteMaterial({map:tex,depthWrite:false,depthTest:false,toneMapped:false}));sp.renderOrder=28;sp.scale.set(1.12,.2,1);sp.name=`label ${text}`;sp.raycast=()=>{};return sp;
 }
+/** QA39: thin glowing device outline (selection / hover) — crisp box edges drawn over the scene plus a faint additive
+    halo; no post-processing pass. Unit box; place it with placeOutline(). */
+const UNIT_EDGES=new T.EdgesGeometry(new T.BoxGeometry(1,1,1)),UNIT_BOX=new T.BoxGeometry(1,1,1);
+export function outlineBox(color:number,opacity=.95):T.Group{
+ const g=new T.Group();g.name='device outline';
+ const edges=new T.LineSegments(UNIT_EDGES,new T.LineBasicMaterial({color,transparent:true,opacity,depthTest:false,toneMapped:false}));edges.renderOrder=31;
+ const halo=new T.Mesh(UNIT_BOX,new T.MeshBasicMaterial({color,transparent:true,opacity:opacity*.16,depthWrite:false,side:T.BackSide,toneMapped:false,blending:T.AdditiveBlending}));halo.scale.setScalar(1.035);halo.renderOrder=30;
+ for(const o of [g,edges,halo])o.raycast=()=>{};g.add(edges,halo);g.visible=false;g.userData.outline=true;return g;
+}
+/** Fit an outline around a world box (slightly padded); hides it for no box. Returns true when it changed. */
+export function placeOutline(g:T.Object3D,box?:T.Box3):boolean{
+ if(!box||box.isEmpty()){const was=g.visible;g.visible=false;return was;}
+ const c=box.getCenter(new T.Vector3()),s=box.getSize(new T.Vector3()).addScalar(.02);
+ if(g.visible&&g.position.distanceToSquared(c)<1e-8&&g.scale.distanceToSquared(s)<1e-8)return false;
+ g.position.copy(c);g.scale.copy(s);g.visible=true;g.updateMatrixWorld(true);return true;
+}
+/** Outline sized like the old wireframe selection box (NetworkScene per-device selection). */
+const outlineSized=(w:number,h:number,d:number)=>{const g=outlineBox(DEVICE_SELECTED);g.scale.set(w,h,d);return g;};
 function verifiedCurves(highlight:readonly string[],curves:CableCurves){
  return highlight.map(id=>curves.get(id)).filter((curve):curve is T.Curve<T.Vector3>=>Boolean(curve));
 }
@@ -406,6 +425,7 @@ export function RackScene({
  const [fallback,setFallback]=useState(false),[spin,setSpin]=useState(false),[panMode,setPanMode]=useState(false);
  // Swap pose changes without rebuilding the scene: pose the part on the live appliance mesh.
  useEffect(()=>{const apps=appRef.current;if(!apps)return;for(const [id,a] of apps){if(swapPose&&swapPose.deviceId===id)applySwapPose(a.mesh,swapPose);else resetSwapPoses(a.mesh);}},[swapPose]);
+ const selFxRef=useRef<((id?:string)=>void)|null>(null);
  const cbRef=useRef({onSelect,onHover,onDismissHover,onInspect360,onPort,selected,spin,panMode});
  cbRef.current={onSelect,onHover,onDismissHover,onInspect360,onPort,selected,spin,panMode};
  const selPortRef=useRef<PortRef|null>(selectedPort);selPortRef.current=selectedPort;
@@ -432,7 +452,7 @@ export function RackScene({
   renderer.domElement.setAttribute('aria-label','Orbitable rack preview');
 
   const cb3={current:()=>cbRef.current.selected};let pickBox=(_x:number,_y:number):T.Box3|undefined=>undefined;
-  const controls=new RigControls(cam,renderer.domElement,{surfaces:()=>scene,front:new T.Vector3(0,0,1),selection:()=>{const id=cb3.current();const a=id?appliances.get(id):undefined;return a?new T.Box3().setFromObject(a.mesh):undefined;},pick:(x,y)=>pickBox(x,y)});
+  const controls:RigControls=new RigControls(cam,renderer.domElement,{surfaces:()=>scene,/* QA39: racks between camera and target pull the camera in (never the rack the target sits in) */colliders:():T.Object3D[]=>lodRacks.filter(g=>{const bb=(g.userData.bb as T.Box3|undefined)??(g.userData.bb=new T.Box3().setFromObject(g));return !bb.containsPoint(controls.target);}),front:new T.Vector3(0,0,1),content:()=>{const b=new T.Box3();for(const g of lodRacks)b.union((g.userData.bb as T.Box3|undefined)??(g.userData.bb=new T.Box3().setFromObject(g)));for(const a of appliances.values())b.union(new T.Box3().setFromObject(a.mesh));return b.isEmpty()?undefined:b;},selection:()=>{const id=cb3.current();const a=id?appliances.get(id):undefined;return a?new T.Box3().setFromObject(a.mesh):undefined;},pick:(x,y)=>pickBox(x,y)});
   const offDpr=adaptivePixelRatio(renderer,controls.rig,()=>{demandRef.current.at=-1;}); void offDpr; // v36 (UX): lower DPR while the camera moves
   controls.target.copy(savedView?.target??defaultTarget);
   controls.maxDistance=160;controls.minDistance=.75;
@@ -565,10 +585,6 @@ export function RackScene({
     centers.set(d.id,{pos:new T.Vector3(x,y,0),halfH:(u*hU)/2+.06});
     rackSlots.set(d.id,{rack:r.id,x,half:.6*wS,z:rz});
     rearCenters.set(d.id,new T.Vector3(x,y,-.52));
-    if(selected===d.id){
-     const sel=new T.Mesh(new T.BoxGeometry(1.18*wS,u*hU+.02,1.08),new T.MeshBasicMaterial({color:DEVICE_SELECTED,wireframe:true}));
-     sel.position.set(x,y,0);sel.raycast=()=>{};scene.add(sel);
-    }
    }
    // Move this rack into its row: translate to the row line and turn odd rows to face the shared cold aisle.
    const grp=new T.Group();grp.name=`rack ${r.name}`;grp.position.set(0,0,rz);if(flip)grp.rotation.y=Math.PI;
@@ -703,13 +719,13 @@ export function RackScene({
    hoverEv=e;if(hoverRaf)return;hoverRaf=requestAnimationFrame(()=>{hoverRaf=0;const ev=hoverEv;if(!ev||controls.active)return;
    const {device:hid,port}=pick(ev);
    overlay.hover(port);emitHover(port);
-   renderer.domElement.style.cursor=port||hid?'pointer':cbRef.current.panMode?'move':'grab';
+   renderer.domElement.style.cursor=port||hid?'pointer':cbRef.current.panMode?'move':'grab';setHoverFx(hid||undefined);
    if(hid&&centers.has(hid)){
     const c=centers.get(hid)!;
     cbRef.current.onHover?.(projectAnchor(hid,c.pos,c.halfH,cam,host));
    }});
   };
-  let hoverEv:PointerEvent|null=null,hoverRaf=0;
+  let hoverEv:PointerEvent|null=null,hoverRaf=0;let hovId:string|undefined;let setHoverFx:(id?:string)=>void=()=>{};
   const pLeave=()=>{overlay.hover(null);emitHover(null);};
   const pUp=(e:PointerEvent)=>{pend=null;
    if(drag){drag=null;controls.enabled=true;down=null;return;}
@@ -737,6 +753,13 @@ export function RackScene({
   renderer.domElement.addEventListener('dblclick',pDbl);
 
   const lastCam=new Float32Array(16);let lastRender=-1e9,lastBlink=-1e9;const demand=demandRef.current;demand.at=-1;const kick=()=>{demand.at=-1;};
+  // QA39: selection + hover outlines live outside the rebuild (selecting a device no longer rebuilds the racks)
+  const selFx=outlineBox(DEVICE_SELECTED),hovFx=outlineBox(DEVICE_HOVER,.7);scene.add(selFx,hovFx);
+  const devBox=(id?:string)=>{const a=id?appliances.get(id):undefined;return a?new T.Box3().setFromObject(a.mesh):undefined;};
+  selFxRef.current=(id?:string)=>{if(placeOutline(selFx,devBox(id)))kick();if(id&&hovFx.visible&&hovId===id){hovFx.visible=false;kick();}};
+  setHoverFx=(id?:string)=>{if(id===hovId)return;hovId=id;if(placeOutline(hovFx,id&&id!==cbRef.current.selected?devBox(id):undefined))kick();};
+  selFxRef.current(cbRef.current.selected);
+  if(typeof window!=='undefined')(window as unknown as {__atlas3dOutline?:object}).__atlas3dOutline={selected:()=>selFx.visible,hovered:()=>hovFx.visible}; // QA hook
   for(const ev of ['pointermove','pointerdown','pointerup','wheel','keydown'])renderer.domElement.addEventListener(ev,kick,{passive:true});
   let raf=0;const perf=perfProbe('rack',renderer,scene);
   const draw=(ts:number)=>{
@@ -774,13 +797,14 @@ export function RackScene({
    overlayRef.current=null;unprobe();holeGeo.dispose();holeMat.dispose();guide.dispose();guideRef.current=null;{const w=window as unknown as {__atlas3dFocus?:()=>unknown};if(w.__atlas3dFocus===focusProbe)delete w.__atlas3dFocus;}
    detachKeys();cancelAnimationFrame(raf);ro.disconnect();controls.dispose();disposeGroup(scene);renderer.dispose();renderer.domElement.remove();
   };
- },[board,highlight,selected,cableColorMode]);
+ },[board,highlight,cableColorMode]); /* selection is an outline (selFxRef), not a rebuild */
+ useEffect(()=>{selFxRef.current?.(selected||undefined);},[selected]);
  useEffect(()=>{overlayRef.current?.select(selPortRef.current);},[selectedPort?.device,selectedPort?.port]);
  useGuideProps(guideRef,labels,exerciseFocus,ghostCable,xray);useEffect(()=>{guideRef.current?.setHeld(heldCable??null);},[heldCable?.a.device,heldCable?.a.port,heldCable?.type]);
 
  return <div className="stage-fill">
   <div className="scene-subbar">
-   <span className="fine scene-hint" style={{color:"#E6EEF2",whiteSpace:"nowrap",opacity:1}} title="Click a port to configure it · Keys: WASD / arrows move, Q/E zoom, 1–6 views, F frames the selection, Home fits all · Double-click focuses; double-click again or Enter opens 360°">Drag: orbit · Right-drag: pan · Wheel: zoom · Double-click: focus · Enter: 360°</span>
+   <SceneHint title="Click a port to configure it · Keys: WASD / arrows move, Q/E zoom, 1–6 views, F frames the selection, Home fits all · Double-click focuses; double-click again or Enter opens 360°" text="Drag orbit · Right-drag pan · Wheel zoom · F frame · Home fit"/>
    <div className="scroll-menu" role="group" aria-label="3D rack camera">
     <button aria-pressed={panMode} onClick={()=>setPanMode(v=>!v)} disabled={fallback}>{panMode?'Pan mode (on)':'Pan mode'}</button>
     {/* generic views (iso / sides / top) live on the shared ViewCube; the aisle views stay because they are rack-specific */}
@@ -868,7 +892,7 @@ export function NetworkScene({
   host.appendChild(renderer.domElement);
 
   const cb3={current:()=>cb.current.selected};let pickBox=(_x:number,_y:number):T.Box3|undefined=>undefined;
-  const controls=new RigControls(cam,renderer.domElement,{surfaces:()=>scene,front:new T.Vector3(0,0,1),selection:()=>{const id=cb3.current();const a=id?appliances.get(id):undefined;return a?new T.Box3().setFromObject(a.mesh):undefined;},pick:(x,y)=>pickBox(x,y)});
+  const controls=new RigControls(cam,renderer.domElement,{surfaces:()=>scene,front:new T.Vector3(0,0,1),content:()=>{const b=new T.Box3();for(const a of appliances.values())b.union(new T.Box3().setFromObject(a.mesh));return b.isEmpty()?undefined:b;},selection:()=>{const id=cb3.current();const a=id?appliances.get(id):undefined;return a?new T.Box3().setFromObject(a.mesh):undefined;},pick:(x,y)=>pickBox(x,y)});
   const offDpr=adaptivePixelRatio(renderer,controls.rig,()=>{demandRef.current.at=-1;}); void offDpr; // v36 (UX): lower DPR while the camera moves
   controls.target.copy(defaultTarget);
   controls.maxDistance=160;controls.minDistance=.75;
@@ -919,7 +943,7 @@ export function NetworkScene({
   let fittedIds='';
 
   const nodes:T.Group[]=[],appliances=new Map<string,SceneAppliance>();
-  const poses:{id:string;rootId:string;grp:T.Group;centerY:number;selBox:T.Mesh}[]=[];
+  const poses:{id:string;rootId:string;grp:T.Group;centerY:number;selBox:T.Object3D}[]=[];
   const rackFrames:{grp:T.Group;rootId:string}[]=[];
   const equipment=new T.Group(),wires=new T.Group();scene.add(equipment,wires);
   const pulse=new T.Mesh(new T.SphereGeometry(.075,14,14),new T.MeshBasicMaterial({color:PULSE}));
@@ -958,12 +982,12 @@ export function NetworkScene({
      frame.add(blobShadow(1.7,1.4,0,0));equipment.add(frame);rackFrames.push({grp:frame,rootId:anchor.id});
      for(const z of zeroIn.get(rid)??[]){const appliance=sceneAppliance(z,next),{mesh}=appliance;mesh.updateMatrixWorld(true);const sz=new T.Box3().setFromObject(mesh).getSize(new T.Vector3()),sd=z.zeroU?.side==='right'?1:-1,vcm=z.modelKey?.startsWith('vcm-');
       const H=top*(vcm?1:.92),W=vcm?(z.modelKey==='vcm-10in'?.254:.152)*2:.056*2;mesh.scale.set(sz.x?W/sz.x:1,sz.y?H/sz.y:1,vcm?(sz.z?1/sz.z:1):1);mesh.position.set(sd*(.62+W/2+.01),top/2,vcm?0:-.42);if(!vcm)mesh.rotation.y=Math.PI;
-      const grp=new T.Group();grp.add(mesh);castShadows(grp);addPortHitTargets(appliance,z.id);const selBox=new T.Mesh(new T.BoxGeometry(W+.04,H+.02,.12),new T.MeshBasicMaterial({color:DEVICE_SELECTED,wireframe:true}));selBox.position.copy(mesh.position);selBox.raycast=()=>{};grp.add(selBox);
+      const grp=new T.Group();grp.add(mesh);castShadows(grp);addPortHitTargets(appliance,z.id);const selBox=outlineSized(W+.04,H+.02,.12);selBox.position.copy(mesh.position);selBox.raycast=()=>{};grp.add(selBox);
       grp.userData.deviceId=z.id;equipment.add(grp);nodes.push(grp);appliances.set(z.id,appliance);poses.push({id:z.id,rootId:anchor.id,grp,centerY:0,selBox});centers.set(z.id,{pos:mesh.position.clone(),halfH:H/2});}
      for(const {d,appliance,mesh} of built){
       const grp=new T.Group(),u=Math.max(1,deviceUnits(d)),centerY=(d.unit-1)*U3+u*U3/2,th=u*U3;
       mesh.position.y=centerY;grp.add(mesh);castShadows(grp);addPortHitTargets(appliance,d.id);
-      const selBox=new T.Mesh(new T.BoxGeometry(1.36,th+.01,1.12),new T.MeshBasicMaterial({color:DEVICE_SELECTED,wireframe:true}));selBox.position.y=centerY;selBox.raycast=()=>{};grp.add(selBox);
+      const selBox=outlineSized(1.36,th+.01,1.12);selBox.position.y=centerY;selBox.raycast=()=>{};grp.add(selBox);
       grp.userData.deviceId=d.id;equipment.add(grp);nodes.push(grp);appliances.set(d.id,appliance);
       poses.push({id:d.id,rootId:anchor.id,grp,centerY,selBox});centers.set(d.id,{pos:new T.Vector3(0,centerY,0),halfH:th/2+.05});
      }
@@ -991,7 +1015,7 @@ export function NetworkScene({
       }
       const midY=d.kind==='workstation'?yCursor+.22:centerY;
       castShadows(grp);addPortHitTargets(appliance,d.id);
-      const selBox=new T.Mesh(new T.BoxGeometry(1.36,th+.03,1.12),new T.MeshBasicMaterial({color:DEVICE_SELECTED,wireframe:true}));
+      const selBox=outlineSized(1.36,th+.03,1.12);
       selBox.position.y=midY;selBox.raycast=()=>{};grp.add(selBox);
       grp.rotation.y=yawRad;grp.userData.deviceId=d.id;
       equipment.add(grp);nodes.push(grp);appliances.set(d.id,appliance);
@@ -1065,7 +1089,9 @@ export function NetworkScene({
    guide.refresh(next);guide.animateNew(wires,newCableIds(prevB,next));
    // First content: fit the whole bench in view (later edits keep the user's camera).
    if(!fitted&&poses.length){fitted=true;const box=new T.Box3();for(const {grp} of poses)box.expandByObject(grp);const c=box.getCenter(new T.Vector3()),sz=box.getSize(new T.Vector3()),tn=Math.tan(T.MathUtils.degToRad(cam.fov)/2),dist=Math.max(3,Math.max(sz.x/2/(tn*Math.max(.5,cam.aspect)),(sz.z/2+sz.y)/tn)*1.12);
-    cam.near=Math.max(.03,dist/400);cam.far=Math.max(80,dist*8);cam.updateProjectionMatrix();controls.maxDistance=Math.max(60,dist*3);const tc=c.clone().add(new T.Vector3(dist*Math.tan(T.MathUtils.degToRad(cam.fov)/2)*cam.aspect*.2,0,0));cam.position.copy(tc).add(new T.Vector3(0,.62,.78).normalize().multiplyScalar(dist*1.08));controls.target.copy(tc);controls.update();}
+    cam.near=Math.max(.03,dist/400);cam.far=Math.max(80,dist*8);cam.updateProjectionMatrix();controls.maxDistance=Math.max(60,dist*3);cam.position.copy(c).add(new T.Vector3(0,.62,.78).normalize().multiplyScalar(dist*1.08));controls.target.copy(c);controls.update(); /* QA39 A-9: fit the gear into the canvas area no panel covers, centred there */controls.rig.frame(box,{padding:1.08,animate:false});controls.update();
+    // re-fit once the overlays (guide card, rails) have laid out — their size decides the visible region
+    const refit=()=>{if(!controls.rig.active){controls.rig.frame(box,{padding:1.08,animate:false});demandRef.current.at=-1;}};requestAnimationFrame(()=>requestAnimationFrame(refit));setTimeout(refit,700);}
   };
 
   const ray=new T.Raycaster(),plane=new T.Plane(new T.Vector3(0,1,0),0),hitPt=new T.Vector3();
@@ -1134,13 +1160,13 @@ export function NetworkScene({
    hoverEv=e;if(hoverRaf)return;hoverRaf=requestAnimationFrame(()=>{hoverRaf=0;const ev=hoverEv;if(!ev||controls.active)return;
    const {device:hid,port}=pick(ev);
    overlay.hover(port);emitHover(port);
-   renderer.domElement.style.cursor=port?'pointer':hid?'grab':cb.current.panMode?'move':'default';
+   renderer.domElement.style.cursor=port?'pointer':hid?'grab':cb.current.panMode?'move':'default';setNetHover(hid||undefined);
    if(hid&&centers.has(hid)){
     const c=centers.get(hid)!;
     cb.current.onHover?.(projectAnchor(hid,c.pos,c.halfH,cam,host));
    }});
   };
-  let hoverEv:PointerEvent|null=null,hoverRaf=0;
+  let setNetHover:(id?:string)=>void=()=>{};let hoverEv:PointerEvent|null=null,hoverRaf=0;
   const endDrag=(e:PointerEvent)=>{
    netPend=null;
    if(partDrag){if(partDrag.pid!==e.pointerId)return;partDrag=null;controls.enabled=true;downPt=null;return;}
@@ -1173,6 +1199,8 @@ export function NetworkScene({
   renderer.domElement.addEventListener('dblclick',onDbl);
 
   const lastCam=new Float32Array(16);let lastRender=-1e9,lastBlink=-1e9;const demand=demandRef.current;demand.at=-1;const kick=()=>{demand.at=-1;};
+  const netHov=outlineBox(DEVICE_HOVER,.7);scene.add(netHov);let netHovId:string|undefined;
+  setNetHover=(id?:string)=>{if(id===netHovId)return;netHovId=id;const a=id&&id!==cb.current.selected?appliances.get(id):undefined;if(placeOutline(netHov,a?new T.Box3().setFromObject(a.mesh):undefined))kick();};
   for(const ev of ['pointermove','pointerdown','pointerup','wheel','keydown'])renderer.domElement.addEventListener(ev,kick,{passive:true});
   let raf=0;const perf=perfProbe('network',renderer,scene);
   const draw=(ts:number)=>{
@@ -1217,7 +1245,7 @@ export function NetworkScene({
 
  return <div className="stage-fill">
   <div className="scene-subbar">
-   <span className="fine scene-hint" style={{color:"#E6EEF2",whiteSpace:"nowrap",opacity:1}} title="Drag a device to move it · WASD / arrows move, Q/E zoom, 1–6 views, F frames the selection, Home fits all · Double-click focuses; double-click again or Enter opens 360°">Drag: orbit · Right-drag: pan · Wheel: zoom · Double-click: focus · Enter: 360°</span>
+   <SceneHint title="Drag a device to move it · WASD / arrows move, Q/E zoom, 1–6 views, F frames the selection, Home fits all · Double-click focuses; double-click again or Enter opens 360°" text="Drag orbit · Right-drag pan · Wheel zoom · F frame · Home fit"/>
    <div className="scroll-menu" role="group" aria-label="3D network camera">
     <button aria-pressed={panMode} onClick={()=>setPanMode(v=>!v)} disabled={fallback}>{panMode?'Pan mode (on)':'Pan mode'}</button>
     {/* the ViewCube covers iso / sides / top; this keeps the bench-framing presets (fit to the gear) in one small menu */}

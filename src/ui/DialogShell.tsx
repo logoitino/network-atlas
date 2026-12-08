@@ -10,7 +10,7 @@ export function DialogShell({label,onClose,className='',children,initialFocus}:{
  useEffect(()=>{opener.current=document.activeElement;const el=box.current;if(!el)return;
   const pick=(initialFocus&&el.querySelector<HTMLElement>(initialFocus))||[...el.querySelectorAll<HTMLElement>(FOCUSABLE)].find(x=>!x.closest('.dlg-head'))||el;
   pick.focus();
-  return()=>{const o=opener.current as HTMLElement|null;requestAnimationFrame(()=>{if(o&&o.isConnected&&typeof o.focus==='function')o.focus();else document.querySelector<HTMLElement>('[role=menubar] [role=menuitem][tabindex="0"]')?.focus(); /* the opening menu item is gone: back to the menu bar */});};},[]); // eslint-disable-line react-hooks/exhaustive-deps
+  return()=>{const o=opener.current as HTMLElement|null;requestAnimationFrame(()=>{if(o&&o!==document.body&&o.isConnected&&typeof o.focus==='function')o.focus();else document.querySelector<HTMLElement>('[role=menubar] [role=menuitem][tabindex="0"]')?.focus(); /* the opening menu item is gone: back to the menu bar */});};},[]); // eslint-disable-line react-hooks/exhaustive-deps
  const onKey=(e:React.KeyboardEvent)=>{if(e.key==='Escape'){e.preventDefault();e.stopPropagation();onClose();return;}
   if(e.key!=='Tab')return;const el=box.current;if(!el)return;const fs=[...el.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(x=>x.offsetParent!==null);if(!fs.length)return;
   const first=fs[0],last=fs[fs.length-1];if(e.shiftKey&&document.activeElement===first){e.preventDefault();last.focus();}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus();}};

@@ -39,6 +39,9 @@ export interface CameraRigOptions{
  /** F frames this (the scene's current selection). */selection?:()=>Box3|Sphere|undefined;
  /** Floor height (y) the wheel never dollies through; default: see floorY(). */floorY?:number;
  /** Solid scene geometry for zoom-to-surface (racks, benches, floors): the wheel never dollies into these meshes. */surfaces?:()=>Object3D|Object3D[]|undefined;
+ /** The part of the canvas not covered by docked panels / toolbars (client px). Default: sampled with elementsFromPoint. */visibleRect?:()=>{left:number;top:number;width:number;height:number}|undefined;
+ /** Home / F-with-no-selection fit this (the gear), else the scene bounds. */content?:()=>Box3|undefined;
+ /** Solid objects the camera must not orbit or dolly behind (racks): the camera pulls in smoothly when one sits between it and the target. */colliders?:()=>Object3D[]|undefined;
  /** Double-click: what is under the cursor (part, device or ground point) — framed with an animated glide. */pick?:(clientX:number,clientY:number)=>Box3|Sphere|undefined;
 }
 const PRESET_DIR:Record<ViewPreset,[number,number,number]>={front:[0,0,1],rear:[0,0,-1],left:[-1,0,0],right:[1,0,0],top:[0,1,0.0001],bottom:[0,-1,0.0001],iso:[.62,.48,.62]};
@@ -68,7 +71,7 @@ export function rigIn(host?:Element|null):CameraRig|undefined{for(let i=live.len
 export class CameraRig{
  readonly camera:PerspectiveCamera;readonly dom:HTMLElement;readonly target=new Vector3();
  private sph=new Spherical(10,Math.PI/3,Math.PI/4);/** coast velocities after release, per second */private vTheta=0;private vPhi=0;private vPan=new Vector3();private trail:{t:number;dTheta:number;dPhi:number;pan:Vector3}[]=[];private ctxGuard=0;private zoomGoal:{t:Vector3;r:number}|null=null;
- private o:Required<Omit<CameraRigOptions,'onChange'|'front'|'selection'|'pick'|'canDrag'|'surfaces'|'floorY'>>&{floorY?:number;onChange?:()=>void;front:Vector3;selection?:CameraRigOptions['selection'];pick?:CameraRigOptions['pick'];canDrag?:CameraRigOptions['canDrag'];surfaces?:CameraRigOptions['surfaces']};
+ private o:Required<Omit<CameraRigOptions,'onChange'|'front'|'selection'|'pick'|'canDrag'|'surfaces'|'floorY'|'visibleRect'|'colliders'|'content'>>&{floorY?:number;content?:CameraRigOptions['content'];visibleRect?:CameraRigOptions['visibleRect'];colliders?:CameraRigOptions['colliders'];onChange?:()=>void;front:Vector3;selection?:CameraRigOptions['selection'];pick?:CameraRigOptions['pick'];canDrag?:CameraRigOptions['canDrag'];surfaces?:CameraRigOptions['surfaces']};
  private bounds=new Sphere(new Vector3(),5);private box:Box3|null=null;private minDist=0.05;private maxDist=200;
  private drag:{id:number;mode:'orbit'|'pan';x:number;y:number;moved:number}|null=null;private touches=new Map<number,{x:number;y:number}>();private pinch=0;
  private glide:{t0:number;dur:number;fromT:Vector3;toT:Vector3;fromS:Spherical;toS:Spherical}|null=null;
@@ -83,18 +86,40 @@ export class CameraRig{
  /** Scene bounds: drives auto near/far and the max distance. */
  setBounds(box:Box3|Sphere){const s=box instanceof Box3?box.getBoundingSphere(new Sphere()):box.clone();this.bounds=s;this.box=box instanceof Box3?box.clone():null;this.maxDist=Math.max(this.minDist*4,s.radius*this.o.maxFactor);this.dirty=true;}
  /** Frame a box/sphere from a preset (or the current direction), animated unless reduced motion. */
- frame(box:Box3|Sphere,opts:{view?:ViewPreset;padding?:number;animate?:boolean;duration?:number}={}){
+ frame(box:Box3|Sphere,opts:{view?:ViewPreset;padding?:number;animate?:boolean;duration?:number;/** keep this camera distance (presets) */distance?:number}={}){
   const s=box instanceof Box3?box.getBoundingSphere(new Sphere()):box;
-  const r=Math.max(1e-3,s.radius),dist=framingDistance(r,this.camera.fov,this.camera.aspect||1,opts.padding??1.15);
-  this.minDist=Math.max(1e-3,r*this.o.minFactor*.4);
-  const to=new Spherical().setFromVector3(opts.view?this.presetDir(opts.view).multiplyScalar(dist):this.camera.position.clone().sub(this.target).setLength(dist));
-  this.glideTo(s.center.clone(),to,opts.animate!==false?(opts.duration??520):0);
+  // QA39: fit into the region left visible by docked panels / toolbars and centre the content there (not under them)
+  const full=this.dom.getBoundingClientRect(),vis=this.visibleRegion(),W=full.width||1,H=full.height||1;
+  const fy=vis?vis.height/H:1,fx=vis?vis.width/W:1,fovV=MathUtils.radToDeg(2*Math.atan(Math.tan(MathUtils.degToRad(this.camera.fov)/2)*fy));
+  const r=Math.max(1e-3,s.radius);let dist=framingDistance(r,fovV,(this.camera.aspect||1)*fx/fy,opts.padding??1.15);
+  if(opts.distance===undefined)this.minDist=Math.max(1e-3,r*this.o.minFactor*.4);else dist=opts.distance;
+  const dir=opts.view?this.presetDir(opts.view):this.camera.position.clone().sub(this.target).normalize();
+  // a box frames tighter than its bounding sphere: the distance at which all 8 corners fit the visible frustum (QA39 A-9)
+  if(opts.distance===undefined&&box instanceof Box3&&!box.isEmpty()){const rt=new Vector3().crossVectors(new Vector3(0,1,0),dir);if(rt.lengthSq()>1e-6){rt.normalize();const up=new Vector3().crossVectors(dir,rt).normalize(),pad=opts.padding??1.15;
+   const tv=Math.tan(MathUtils.degToRad(fovV)/2)/pad,th=tv*(this.camera.aspect||1)*fx/fy;let need=0;
+   for(let i=0;i<8;i++){const p=new Vector3(i&1?box.max.x:box.min.x,i&2?box.max.y:box.min.y,i&4?box.max.z:box.min.z).sub(s.center);const z=p.dot(dir);need=Math.max(need,z+Math.abs(p.dot(rt))/th,z+Math.abs(p.dot(up))/tv);}
+   if(need>0)dist=Math.max(this.minDist*1.05,Math.min(dist,need));}}
+  const tFor=(d:number)=>{const t=s.center.clone();if(vis){const dx=vis.left+vis.width/2-(full.left+W/2),dy=vis.top+vis.height/2-(full.top+H/2),wpp=2*d*Math.tan(MathUtils.degToRad(this.camera.fov)/2)/H;
+   const right=new Vector3().crossVectors(new Vector3(0,1,0),dir);if(right.lengthSq()>1e-6){right.normalize();const up=new Vector3().crossVectors(dir,right).normalize();t.addScaledVector(right,-dx*wpp).addScaledVector(up,dy*wpp);}}return t;};
+  // off-axis check: with the content shifted into the visible region, nearer corners spread more — grow the distance until
+  // every corner sits inside the region (with the padding margin)
+  if(opts.distance===undefined&&box instanceof Box3&&!box.isEmpty()&&vis){const rt=new Vector3().crossVectors(new Vector3(0,1,0),dir);if(rt.lengthSq()>1e-6){rt.normalize();const up=new Vector3().crossVectors(dir,rt).normalize(),pad=opts.padding??1.15;
+   const tvF=Math.tan(MathUtils.degToRad(this.camera.fov)/2),thF=tvF*(this.camera.aspect||1);
+   const cx=((vis.left+vis.width/2-full.left)/W)*2-1,cy=1-((vis.top+vis.height/2-full.top)/H)*2,hx=vis.width/W/pad,hy=vis.height/H/pad;
+   for(let k=0;k<10;k++){const C=tFor(dist).addScaledVector(dir,dist);let worst=0;
+    for(let i=0;i<8;i++){const q=new Vector3(i&1?box.max.x:box.min.x,i&2?box.max.y:box.min.y,i&4?box.max.z:box.min.z).sub(C),depth=-q.dot(dir);if(depth<=1e-6){worst=2;break;}
+     const nx=q.dot(rt)/(depth*thF),ny=q.dot(up)/(depth*tvF);worst=Math.max(worst,Math.abs(nx-cx)/hx,Math.abs(ny-cy)/hy);}
+    if(worst<=1.001)break;dist*=Math.min(1.6,Math.max(1.02,worst));}}}
+  const to=new Spherical().setFromVector3(dir.clone().multiplyScalar(dist));
+  const tt=tFor(dist);this.frameOffset.copy(tt).sub(s.center);this.glideTo(tt,to,opts.animate!==false?(opts.duration??520):0);
  }
  /** Orbit target follows a new selection (keeps the current viewing direction). */
  follow(box:Box3|Sphere){this.frame(box,{padding:1.6});}
  /** Zoom to a small part (port, PSU, latch): tighter padding, min distance from the part's own size. */
  focusPart(box:Box3|Sphere,view?:ViewPreset){const s=box instanceof Box3?box.getBoundingSphere(new Sphere()):box;this.frame(new Sphere(s.center,Math.max(s.radius,.02)),{padding:2.4,view});this.minDist=Math.max(.005,s.radius*.8);}
- setView(v:ViewPreset){this.frame(new Sphere(this.target.clone(),this.radiusInView()),{view:v});}
+ /** Offset between the orbit target and the framed content centre (overlay-aware framing); presets re-centre on the content. */
+ private frameOffset=new Vector3();
+ setView(v:ViewPreset){this.frame(new Sphere(this.target.clone().sub(this.frameOffset),this.radiusInView()),{view:v,distance:this.sph.radius});}
  /** Advance damping/inertia/glides; returns true when the camera moved (render this frame). */
  update(dt:number):boolean{
   dt=Math.min(.1,Math.max(0,dt));let moved=this.dirty;this.dirty=false;
@@ -109,15 +134,17 @@ export class CameraRig{
    this.target.lerp(g.t,k);this.sph.radius=MathUtils.lerp(this.sph.radius,g.r,k);
    if(this.target.distanceToSquared(g.t)<1e-8*Math.max(1,g.r*g.r)&&Math.abs(this.sph.radius-g.r)<1e-4*Math.max(1,g.r)){this.target.copy(g.t);this.sph.radius=g.r;this.zoomGoal=null;}
    moved=true;}
+  if(this.o.colliders&&(moved||(this.effR>=0&&!this.collSettled))){const ch=this.collide(dt);this.collSettled=!ch&&!moved;if(ch)moved=true;}
   if(!moved)return false;
   this.sph.phi=MathUtils.clamp(this.sph.phi,this.o.minPolar,this.o.maxPolar);this.sph.radius=MathUtils.clamp(this.sph.radius,this.minDist,this.maxDist);
-  this.camera.position.setFromSpherical(this.sph).add(this.target);this.camera.lookAt(this.target);
+  const view=this.effR>=0?new Spherical(this.effR,this.sph.phi,this.sph.theta):this.sph;
+  this.camera.position.setFromSpherical(view).add(this.target);this.camera.lookAt(this.target);
   const d=this.camera.position.distanceTo(this.bounds.center),{near,far}=clipPlanes(this.sph.radius,Math.max(this.bounds.radius,d-this.sph.radius+this.bounds.radius));
   if(Math.abs(this.camera.near-near)>near*.05||Math.abs(this.camera.far-far)>far*.05){this.camera.near=near;this.camera.far=far;this.camera.updateProjectionMatrix();}
   this.o.onChange?.();for(const f of this.subs)f();return true;
  }
  /** True while orbiting/panning/zooming/gliding (scenes can pause hover picking). */
- get active(){return Boolean(this.drag||this.glide||Math.abs(this.vTheta)+Math.abs(this.vPhi)>2e-3||this.zoomGoal||this.vPan.lengthSq()>1e-8);}
+ get active(){return Boolean((this.effR>=0&&this.collCap>=this.sph.radius)||this.drag||this.glide||Math.abs(this.vTheta)+Math.abs(this.vPhi)>2e-3||this.zoomGoal||this.vPan.lengthSq()>1e-8);}
  dispose(){for(const f of this.off)f();this.off=[];const i=live.indexOf(this);if(i>=0){live.splice(i,1);for(const f of liveSubs)f();}}
  /** Current orbit angles (radians): theta around +Y from the front axis, phi from +Y. */
  get orientation(){return {theta:this.sph.theta,phi:this.sph.phi,radius:this.sph.radius};}
@@ -125,7 +152,7 @@ export class CameraRig{
  /** F: frame the scene's selection (or the bounds when nothing is selected). */
  frameSelection(){const b=this.o.selection?.();if(b)this.frame(b,{padding:1.35});else this.fitAll();}
  /** Home: fit everything, keeping the current viewing direction (never zooms out oddly: padding 1.1). */
- fitAll(){this.frame(this.box??this.bounds,{padding:1.1});}
+ fitAll(){const c=this.o.content?.();this.frame(c&&!c.isEmpty()?c:this.box??this.bounds,{padding:1.1});}
  /** Camera pose: orbit target, distance, yaw (= theta, radians around +Y from the front axis) and pitch (= phi, radians from +Y). */
  getPose():CameraPose{return {target:[this.target.x,this.target.y,this.target.z],radius:this.sph.radius,yaw:this.sph.theta,pitch:this.sph.phi};}
  /** Restore a pose (e.g. after a scene rebuild): snaps by default, glides with {animate:true}; clamped to the rig's limits. */
@@ -135,16 +162,52 @@ export class CameraRig{
  // ───────── internals ─────────
  private radiusInView(){return Math.max(this.minDist,this.sph.radius*Math.sin(MathUtils.degToRad(this.camera.fov)/2)/1.15);}
  private presetDir(v:ViewPreset){const [x,y,z]=PRESET_DIR[v];const f=this.o.front.clone().setY(0).normalize(),r=new Vector3().crossVectors(new Vector3(0,1,0),f).normalize();return new Vector3().addScaledVector(r,x).addScaledVector(new Vector3(0,1,0),y).addScaledVector(f,z).normalize();}
- private glideTo(t:Vector3,s:Spherical,dur:number){this.vTheta=this.vPhi=0;this.zoomGoal=null;this.vPan.set(0,0,0);if(reducedMotion()||dur<=0){this.target.copy(t);this.sph.copy(s);this.glide=null;this.dirty=true;return;}this.glide={t0:performance.now(),dur,fromT:this.target.clone(),toT:t,fromS:this.sph.clone(),toS:s};}
+ private glideTo(t:Vector3,s:Spherical,dur:number){this.vTheta=this.vPhi=0;this.zoomGoal=null;this.vPan.set(0,0,0);if(reducedMotion()||dur<=0){this.target.copy(t);this.sph.copy(s);this.sph.phi=MathUtils.clamp(this.sph.phi,this.o.minPolar,this.o.maxPolar);this.glide=null;this.dirty=true;this.apply();return;}this.glide={t0:performance.now(),dur,fromT:this.target.clone(),toT:t,fromS:this.sph.clone(),toS:s};}
+ /** Largest rectangle of the canvas that no overlay covers: a 12×8 grid of elementsFromPoint samples (only elements that
+  take pointer events count — pass-through hint text does not hide content). Undefined when nothing covers the canvas. */
+ visibleRegion():{left:number;top:number;width:number;height:number}|undefined{
+  if(this.o.visibleRect)return this.o.visibleRect();
+  if(typeof document==='undefined'||typeof document.elementFromPoint!=='function')return undefined;
+  const r=this.dom.getBoundingClientRect();if(r.width<40||r.height<40)return undefined;
+  // 24×16 samples; an overlay only counts when its positioned box covers ≥ 4 % of the canvas (a rail, a docked card), so
+  // small floating controls (view cube, buttons) don't push the content around
+  const C=24,R=16,free:boolean[][]=[];let any=false;const area=r.width*r.height,big=new Map<Element,boolean>();
+  const rootOf=(el:Element)=>{let e:Element|null=el;while(e&&e!==document.body){const pos=getComputedStyle(e).position;if(pos==='absolute'||pos==='fixed'||pos==='sticky')return e;e=e.parentElement;}return el;};
+  for(let j=0;j<R;j++){free.push([]);for(let i=0;i<C;i++){const x=r.left+(i+.5)*r.width/C,y=r.top+(j+.5)*r.height/R;const el=document.elementFromPoint(x,y);let ok=!el||el===this.dom||this.dom.contains(el);
+    if(!ok&&el){const root=rootOf(el);let b=big.get(root);if(b===undefined){const q=root.getBoundingClientRect(),ix=Math.max(0,Math.min(q.right,r.right)-Math.max(q.left,r.left)),iy=Math.max(0,Math.min(q.bottom,r.bottom)-Math.max(q.top,r.top));b=ix*iy>=area*.04;big.set(root,b);}ok=!b;}
+    free[j].push(ok);if(!ok)any=true;}}
+  if(!any)return undefined;
+  // maximal all-free rectangle (histogram method)
+  const h=new Array(C).fill(0);let best={a:0,i0:0,i1:C,j0:0,j1:R};
+  for(let j=0;j<R;j++){for(let i=0;i<C;i++)h[i]=free[j][i]?h[i]+1:0;
+   for(let i=0;i<C;i++){let mn=Infinity;for(let k=i;k<C;k++){mn=Math.min(mn,h[k]);if(!mn)break;const a=mn*(k-i+1);if(a>best.a)best={a,i0:i,i1:k+1,j0:j-mn+1,j1:j+1};}}}
+  if(best.a<C*R*.25)return undefined; // mostly covered: framing against the full canvas is the better guess
+  return {left:r.left+best.i0*r.width/C,top:r.top+best.j0*r.height/R,width:(best.i1-best.i0)*r.width/C,height:(best.j1-best.j0)*r.height/R};
+ }
+ /** Camera distance actually used: the orbit radius, pulled in smoothly while a collider sits between camera and target. */
+ private effR=-1;private collSettled=true;private collRay=new Raycaster();private lastColl=0;private collCap=Infinity;
+ private collide(dt:number):boolean{
+  const cs=this.o.colliders?.();if(!cs?.length||this.drag?.mode==='pan'){const was=this.effR>=0&&Math.abs(this.effR-this.sph.radius)>1e-4;this.effR=-1;return was;}
+  const now=performance.now();
+  if(now-this.lastColl>50){this.lastColl=now;const dir=new Vector3().setFromSpherical(this.sph).normalize();this.collRay.set(this.target,dir);this.collRay.far=this.sph.radius;
+   // colliders that carry a bounding box (userData.bb: a rack enclosure) are tested as that box — cheap and solid; others by mesh
+   let best=Infinity;const p=new Vector3();
+   for(const o of cs){const bb=o.userData?.bb as Box3|undefined;if(bb){if(this.collRay.ray.intersectBox(bb,p)){const d=p.distanceTo(this.target);if(d>this.minDist*.5&&d<best)best=d;}continue;}
+    const h=this.collRay.intersectObject(o,true).find(x=>x.object.visible&&(x.object as {isMesh?:boolean}).isMesh&&x.distance>this.minDist*.5);if(h&&h.distance<best)best=h.distance;}
+   this.collCap=best<this.sph.radius?Math.max(this.minDist,best-Math.max(.08,this.bounds.radius*.01)):Infinity;}
+  const want=Math.min(this.sph.radius,this.collCap),cur=this.effR<0?this.sph.radius:this.effR;
+  const k=reducedMotion()?1:1-Math.exp(-dt/(want<cur?.06:.25)); /* pull in quickly, ease back out */
+  const next=cur+(want-cur)*k;const changed=Math.abs(next-cur)>1e-4;this.effR=Math.abs(next-this.sph.radius)<1e-4?-1:next;return changed;
+ }
  private cursorPoint(cx:number,cy:number):Vector3|null{
   const r=this.dom.getBoundingClientRect(),ndc=new Vector2(((cx-r.left)/r.width)*2-1,-((cy-r.top)/r.height)*2+1),ray=new Raycaster();ray.setFromCamera(ndc,this.camera);
   const n=this.camera.getWorldDirection(new Vector3()),plane=new Plane().setFromNormalAndCoplanarPoint(n,this.target),hit=new Vector3();return ray.ray.intersectPlane(plane,hit)?hit:null;
  }
  /** Grab-pan, applied immediately: the target (and with it the grabbed point at the target's depth) moves exactly with the
   cursor — 1 px of cursor = 1 px on screen. `coast` records it for the release inertia. */
- private panBy(dx:number,dy:number,coast=true){const r=this.dom.getBoundingClientRect(),h=r.height||1,dist=this.sph.radius,world=2*dist*Math.tan(MathUtils.degToRad(this.camera.fov)/2)/h*this.o.panSpeed;
+ private panBy(dx:number,dy:number,coast=true){const r=this.dom.getBoundingClientRect(),h=r.height||1,dist=this.effR>=0?this.effR:this.sph.radius,world=2*dist*Math.tan(MathUtils.degToRad(this.camera.fov)/2)/h*this.o.panSpeed;
   this.camera.updateMatrixWorld();const right=new Vector3().setFromMatrixColumn(this.camera.matrixWorld,0),up=new Vector3().setFromMatrixColumn(this.camera.matrixWorld,1);
-  const d=new Vector3().addScaledVector(right,-dx*world).addScaledVector(up,dy*world);this.target.add(d);this.zoomGoal=null;this.glide=null;this.dirty=true;
+  const d=new Vector3().addScaledVector(right,-dx*world).addScaledVector(up,dy*world);this.target.add(d);this.frameOffset.set(0,0,0);this.zoomGoal=null;this.glide=null;this.dirty=true;
   if(coast)this.record(0,0,d);else this.apply();}
  /** Orbit, applied immediately (≈ 0.45° per px at a 800 px canvas, scaled by the canvas height as before). */
  private orbitBy(dx:number,dy:number,coast=true){const r=this.dom.getBoundingClientRect(),k=2*Math.PI/(r.height||1)*this.o.rotateSpeed*.6,dT=-dx*k,dP=-dy*k;
@@ -154,10 +217,10 @@ export class CameraRig{
   if(kind==='orbit'){const r=this.dom.getBoundingClientRect(),k=2*Math.PI/(r.height||1)*this.o.rotateSpeed*.6;this.vTheta+=-dx*k*per;this.vPhi+=-dy*k*per;}
   else{const r=this.dom.getBoundingClientRect(),h=r.height||1,world=2*this.sph.radius*Math.tan(MathUtils.degToRad(this.camera.fov)/2)/h;this.camera.updateMatrixWorld();
    this.vPan.addScaledVector(new Vector3().setFromMatrixColumn(this.camera.matrixWorld,0),-dx*world*per).addScaledVector(new Vector3().setFromMatrixColumn(this.camera.matrixWorld,1),dy*world*per);}
-  if(reducedMotion()){this.sph.theta+=this.vTheta*.12;this.sph.phi+=this.vPhi*.12;this.target.addScaledVector(this.vPan,.12);this.vTheta=this.vPhi=0;this.vPan.set(0,0,0);}this.dirty=true;this.o.onChange?.();}
+  if(reducedMotion()){this.sph.theta+=this.vTheta*.12;this.sph.phi=MathUtils.clamp(this.sph.phi+this.vPhi*.12,this.o.minPolar,this.o.maxPolar);this.target.addScaledVector(this.vPan,.12);this.vTheta=this.vPhi=0;this.vPan.set(0,0,0);this.apply();}this.dirty=true;this.o.onChange?.();}
  private record(dT:number,dP:number,pan:Vector3){const t=performance.now();this.trail.push({t,dTheta:dT,dPhi:dP,pan});while(this.trail.length&&t-this.trail[0].t>60)this.trail.shift();this.apply();}
  /** Push the current pose to the camera now (direct manipulation must not wait a frame). */
- private apply(){this.sph.radius=MathUtils.clamp(this.sph.radius,this.minDist,this.maxDist);this.camera.position.setFromSpherical(this.sph).add(this.target);this.camera.lookAt(this.target);this.camera.updateMatrixWorld();this.o.onChange?.();for(const f of this.subs)f();}
+ private apply(){this.sph.radius=MathUtils.clamp(this.sph.radius,this.minDist,this.maxDist);this.camera.position.setFromSpherical(this.effR>=0?new Spherical(this.effR,this.sph.phi,this.sph.theta):this.sph).add(this.target);this.collSettled=false;this.camera.lookAt(this.target);this.camera.updateMatrixWorld();this.o.onChange?.();for(const f of this.subs)f();}
  /** Release: seed the coast from the last 60 ms of motion (nothing if the pointer was still at release). */
  private release(){const t=performance.now(),tr=this.trail.filter(x=>t-x.t<=60);this.trail=[];if(reducedMotion()||tr.length<2){this.vTheta=this.vPhi=0;this.vPan.set(0,0,0);return;}
   // gentle: 60 % of the release speed over ≥ 50 ms, and the coast never travels more than half of the last 60 ms of motion
@@ -167,7 +230,7 @@ export class CameraRig{
  private pivotAt(cx:number,cy:number){const cam=this.camera.position.clone(),hit=this.surfaceAt(cx,cy,cam);if(!hit)return;
   // keep the view exactly as it is (no jump on press): the new pivot is on the view axis at the depth of the surface under the press
   const dir=this.camera.getWorldDirection(new Vector3()),depth=hit.point.clone().sub(cam).dot(dir);if(depth<=this.minDist*1.01)return;
-  const p=cam.clone().addScaledVector(dir,depth);if(p.distanceTo(this.target)<1e-6)return;this.target.copy(p);this.sph.setFromVector3(cam.clone().sub(p));this.sph.makeSafe();}
+  const p=cam.clone().addScaledVector(dir,depth);if(p.distanceTo(this.target)<1e-6)return;this.target.copy(p);this.frameOffset.set(0,0,0);this.sph.setFromVector3(cam.clone().sub(p));this.sph.makeSafe();}
  /** Wheel / pinch / Q·E dolly. Each notch (deltaY 100) moves ~12 % of the way to the SURFACE under the cursor
   (the picked part/device, else the floor), never closer than a margin set by the hit object's size and never past
   the floor; zooming out backs off from the cursor point. Without a cursor it dollies toward the orbit target. */
@@ -183,7 +246,7 @@ export class CameraRig{
   if(frac<=1e-6)return;
   // move the camera along the cursor ray toward the hit point: the orbit target slides toward it by the same fraction
   const t=base.t.clone().lerp(hit.point,frac),r=MathUtils.clamp(base.r*(1-frac),this.minDist,this.maxDist); /* a reachable goal: it always settles (A-4) */
-  this.zoomGoal={t:this.clampTarget(t),r};
+  this.zoomGoal={t:this.clampTarget(t),r};this.frameOffset.set(0,0,0);
  }
  /** True when the last zoom-in was stopped by a surface margin / floor (tests and UI hints read it). */
  atLimit=false;

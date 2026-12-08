@@ -1,6 +1,27 @@
-# Network Atlas v38 · Real port names, a flexible workspace, and deep how-to guides from home to data center
+# Network Atlas v39 · Diagram view with IPs and VLANs, pro-grade 3D movement, polished UI
 
 Offline TypeScript / React / Three.js networking practice. The Network Builder and Data Center share a locally saved lab; the separate Guided Exercises still teach uplink and VLAN fault repair. No real device, vendor OS, or production network is contacted.
+
+## v39 — diagram view, smooth 3D, polished UI
+
+- **Diagram view** (View ▸ Diagram):
+  - Drawing: Cisco-style logical diagram with port pills at both ends and routed subnets at link midpoints; interface IPs (.1 or full); SVI callouts with HSRP/VRRP VIP and active/standby; host IP, gateway and DHCP; NAT outside and ISP addresses.
+  - VLANs: per interface (access/voice VLAN, trunk VLANs and native), host "VLAN via switch port", VLAN colours, legend, highlight filter and IP plan table; EtherChannel rings; role tags.
+  - Layout and use: tiered auto-layout with saved drag positions; click to configure; Simulation paths; SVG/PNG/print export, also in the design packs.
+  - Data from `src/diagram/facts.ts` (diagramFacts).
+- **New lab "Dual ISP · HSRP · EtherChannel campus"** (the owner's reference topology):
+  - Dual ISP and per-egress NAT on both circuits (route-map NAT); routed distribution; SVIs .254/.253 with HSRP VIP .1; LACP trunk; dual-uplinked access; VLAN 10–40.
+  - A how-to guide with failover drills, plus a guided exercise.
+- **Per-egress NAT** in engine and CLI: `ip nat inside source route-map … interface … overload`, `match interface`, show ip nat.
+- **3D:**
+  - Pan and orbit stay under the cursor with a gentle coast; orbit pivots on what's under the cursor; zoom settles.
+  - F/Home fit the visible area beside panels; double-click flies to a device (Enter or a second double-click opens 360°); trackpad pan and pinch.
+  - Camera collision with racks; render on demand; label fading; selection and hover outlines; public camera get/setPose.
+  - DC hall: no idle rebuilds, camera and walk position kept, eased walking with sliding collision.
+- **UI:**
+  - Accessible Settings dialog (DialogShell); full keyboard menubar (WAI-ARIA); context-aware shortcuts sheet.
+  - Overlay and overlap fixes; type-scale tokens; 390 px tray fixes; view changes no longer mark the board modified.
+- **Tests:** 21 browser suites (adds diagram.py, uiaudit.py, camera3d.py).
 
 ## v38 — real port names, flexible workspace, how-to guides
 
