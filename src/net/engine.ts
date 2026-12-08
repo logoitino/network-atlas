@@ -190,6 +190,7 @@ export function createNetRuntime():NetRuntimeX{
   const reqRecv=deliver(c,macStore(c),rec,eg,req);if(rec.storm){rec.emit({device:eg.dev.id,kind:'ARP',summary:`ARP for ${ip} lost in broadcast storm`,layers:{in:[],out:req.l3},headers:headers(req.pdu),action:'drop',reason:'broadcast storm: frames loop forever without STP'});return {fresh:true};}
   const got=reqRecv.find(i=>i.ip===ip&&i.up&&i.dev.id!==eg.dev.id)??reqRecv.find(i=>i.up&&i.dev.id!==eg.dev.id&&ifExtra(i).nat==='outside'&&natPoolsOf(i.dev).some(p=>ip2n(ip)>=ip2n(p.start)&&ip2n(ip)<=ip2n(p.end)))
    ??reqRecv.find(i=>i.up&&i.dev.id!==eg.dev.id&&(i.dev.net?.nat?.loadBalancers??[]).some(l=>l.vip===ip&&(!l.extIface||[i.name,i.port,shortIf(i.name)].includes(l.extIface)))) /* FortiGate answers ARP for a VIP's external IP (arp-reply enable) */
+   ??reqRecv.find(i=>i.up&&i.dev.id!==eg.dev.id&&!isHostDev(i.dev)&&i.ip&&i.mask&&sameNet(ip,i.ip,i.mask)&&(((i.dev.net?.nat?.forwards??[]).some(f=>f.outside===ip))||(i.dev.net?.nat?.static??[]).some(x=>x.outside===ip))) /* VIP / static-NAT external addresses on the external interface's subnet (FortiGate arp-reply, IOS static NAT alias) */
    /* proxy ARP (IOS default `ip proxy-arp`): a router answers for an address it routes out of another interface */
    ??reqRecv.find(i=>i.up&&i.ip&&i.dev.id!==eg.dev.id&&isRouterDev(i.dev)&&(i.dev.net?.ifaces?.[i.port??''] as {proxyArp?:boolean}|undefined)?.proxyArp!==false&&(()=>{const r=lookupRoute(c,i.dev,ip);return !!r&&r.iface!==i.name;})()); /* IOS answers ARP for NAT pool addresses in the outside subnet */
   if(!got){rec.emit({device:eg.dev.id,kind:'ARP',summary:`ARP request for ${ip} unanswered`,layers:{in:[],out:req.l3},action:'drop',reason:`ARP timeout: no reply from ${ip} on ${eg.name}`});return {fresh:true};}
@@ -310,6 +311,9 @@ export function createNetRuntime():NetRuntimeX{
       const isReply=!!rv&&(pkt.proto==='icmp'?pkt.type===0:pkt.proto==='tcp'?pkt.tcp?.flags!=='SYN'&&(rv.sport===undefined||pkt.dport===rv.sport):(rv.sport===undefined||pkt.dport===rv.sport)&&(rv.dport===undefined||pkt.sport===rv.dport));
       if(!((isReply&&(rv!.fp===''||rv!.fp===JSON.stringify(cur.net?.acls?.[rv!.acl]?.rules)))||rel))return icmpErr(3,13,a.reason!);}}
     else if(!a.permit)return icmpErr(3,13,a.reason!);
+    /* permitted on an interface without a stateful zone ACL, on a firewall that has them: the connection still opens a session,
+       so its return traffic (e.g. a VIP / load-balanced server's SYN-ACK entering a stateful DMZ zone) is matched to it */
+    else if(!faultOn(c.b,'asymmetric-routing',cur.id)&&!(pkt.proto==='tcp'&&pkt.tcp?.flags&&pkt.tcp.flags!=='SYN'&&fwSess.has(`${nk(cur)}|${pkt.proto}|${pkt.dst}|${pkt.src}`))&&Object.values(cur.net?.acls??{}).some(x=>x.stateful))fwSess.set(`${nk(cur)}|${pkt.proto}|${pkt.src}|${pkt.dst}`,{dev:cur.id,proto:pkt.proto,src:pkt.src,dst:pkt.dst,sport:pkt.sport,dport:pkt.dport,ingress:inIf.name,t:clock,fp:'',acl:''});
    }
    // NAT loopback (hairpin): an inside host uses the public address of a forwarded service
    if(inIf&&!isHostDev(cur)&&cur.net?.nat?.hairpin&&ifExtra(inIf).nat==='inside'&&pkt.proto!=='icmp'){const outIf=own.find(i=>i.ip===pkt.dst&&ifExtra(i).nat==='outside');const fw=outIf?fwdMatch(cur,outIf,pkt):undefined;

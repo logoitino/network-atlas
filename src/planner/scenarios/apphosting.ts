@@ -38,7 +38,9 @@ export function planAppHosting(req:PlanRequest):Draft{
   // A load-balancer would publish one address to a pool — there is no such appliance in the catalog, and this lab
   // says so rather than pretending a VIP balances.
   net.acls={NAT:natAcl('10.20.0.0',16)};net.nat={overload:{acl:'NAT',iface:w.pz},
-   static:WEB_IPS.map((ip,j)=>({inside:ip,outside:PUBLIC[j]}))};
+   static:WEB_IPS.map((ip,j)=>({inside:ip,outside:PUBLIC[j]})),
+   // destination NAT per published address: PAN-OS renders these as rulebase NAT rules with a matching security rule
+   forwards:WEB_IPS.map((ip,j)=>({name:`WEB${j+1}-HTTPS`,proto:'tcp' as const,outsidePort:443,inside:ip,insidePort:443,outside:PUBLIC[j]}))};
   (net as {ha?:{mode:'active-passive';group:string;priority:number;preempt?:boolean;hbPorts:string[];peerDevice?:string;sessionPickup?:boolean}}).ha={mode:'active-passive',group:'1',priority:n===1?150:100,preempt:n===1,hbPorts:[],peerDevice:`EDGE-FW-${n===1?2:1}`,sessionPickup:true};
   addRoute(k,id,'0.0.0.0','0.0.0.0',w.ispIp);
   return id;});

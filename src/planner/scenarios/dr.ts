@@ -38,7 +38,8 @@ export function planDrPair(req:PlanRequest):Draft{
   // router and the firewall would give the ISP a private source address to answer
   rn.acls={NAT:natAcl('10.0.0.0',8)};rn.nat={overload:{acl:'NAT',iface:wan.pz}};
   addRoute(k,rtr,'0.0.0.0','0.0.0.0',wan.ispIp);
-  const edge=routed(k,rtr,fw,['om4-lc-lc'],{conA:['SFP+'],conZ:['SFP+','SFP28']});
+  // the router's two fibre cages carry the internet circuit and the inter-site link, so the firewall hangs off copper
+  const edge=routed(k,rtr,fw,['cat6-ethernet'],{conA:['RJ45'],conZ:['RJ45']});
   Object.assign(k.iface(rtr,edge.pa),{nat:'inside'}); // NAT needs an inside and an outside interface
   addRoute(k,fw,'0.0.0.0','0.0.0.0',edge.aIp);
   const inside=routed(k,fw,sw,['om4-lc-lc','cat6-ethernet'],{conA:['SFP+','SFP28','RJ45'],conZ:['SFP28','SFP+','RJ45']});
