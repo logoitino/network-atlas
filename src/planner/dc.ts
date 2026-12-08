@@ -124,26 +124,53 @@ export function planDataCenter(req:PlanRequest):Draft&{extra:(b:import('../board
   try{
   // Internet edge: a border leaf peers with every spine (eBGP) and originates the default route; an edge router behind
   // it NATs the fabric to the ISP circuit. Servers reach the internet through leaf → spine → border leaf → edge.
+  // High redundancy builds the whole edge twice — two border leaves, a firewall HA pair and two edge routers, each on
+  // its own ISP circuit — so losing any one box leaves a path out.
   // Arista: 7280CR3A border leaf when modelled with SFP28 + QSFP28 ports; otherwise the leaf model doubles as border leaf
   const bm=(()=>{if(req.vendor!=='arista')return leaf;const b=aristaKit().border,sp=modelSpec(String(b.reference??b.modelKey),'switch');return sp.sfp28>0&&sp.qsfp>0?b:leaf;})();
-  const BL_AS=65199,bl=k.add('switch','border-leaf-1',1850,340,{...mk(bm),rack:netRacks[0]});const bn=k.net(bl);bn.ipRouting=true;bn.ifaces={};
-  bn.loopbacks={'0':{ip:'10.254.2.1',mask:'255.255.255.255'}};bn.bgp={asn:BL_AS,routerId:'10.254.2.1',neighbors:[],networks:[{prefix:'0.0.0.0',mask:'0.0.0.0'},{prefix:'10.254.2.1',mask:'255.255.255.255'}]};mgmtBase(bn,k.d(bl));
-  spines.forEach((sp,pi)=>{const l=k.link(bl,sp,['os2-lc-lc','mpo12-os2','om4-lc-lc'],{conA:upConnLeaf,conZ:upConnSpine}),b2=2*pi;
-   Object.assign(k.iface(bl,l.pa),{ip:`10.200.250.${b2+1}`,mask:P2P,routed:true,description:`to ${k.d(sp).name}`});Object.assign(k.iface(sp,l.pz),{ip:`10.200.250.${b2}`,mask:P2P,routed:true,description:'to border-leaf-1'});
-   bn.bgp!.neighbors.push({ip:`10.200.250.${b2}`,remoteAs:SPINE_AS});k.net(sp).bgp!.neighbors.push({ip:`10.200.250.${b2+1}`,remoteAs:BL_AS});});
-  const er=k.add('router','EDGE-RTR-1',2050,200,{modelKey:'c8300-2n2s-4t2x',rack:netRacks[0]}),en=k.net(er);
-  const le=k.link(bl,er,['os2-lc-lc','om4-lc-lc'],{conA:['SFP28'],conZ:['SFP+']});
-  Object.assign(k.iface(bl,le.pa),{ip:'10.201.0.0',mask:P2P,routed:true,description:'to EDGE-RTR-1'});Object.assign(k.iface(er,le.pz),{ip:'10.201.0.1',mask:P2P,nat:'inside',description:'to border-leaf-1'});
-  bn.routes=[{prefix:'0.0.0.0',mask:'0.0.0.0',nextHop:'10.201.0.1'}];en.routes=[{prefix:'10.0.0.0',mask:'255.0.0.0',nextHop:'10.201.0.0'}];
-  const ispId=isp(k,2150),wp=wan(k,ispId,er,0,req.internetMbps??10000);
-  en.acls={NAT:{type:'standard',rules:[{seq:10,action:'permit',src:'10.0.0.0',srcWild:'0.255.255.255'}]}};en.nat={overload:{acl:'NAT',iface:wp}};
-  k.run('border-leaf-1','EDGE-RTR-1',le.type,'Routed /31: the border leaf points its default route at the edge router and advertises 0.0.0.0/0 into the fabric with BGP.');
-  k.item('Border leaf','switch',mk(bm),1,'Connects the fabric to the outside world: peers with every spine and originates the default route.');
-  k.item('Edge router','router',{modelKey:'c8300-2n2s-4t2x'},1,'Internet edge: NAT for the fabric and the ISP hand-off (add a firewall pair for production).');
+  const BL_AS=65199,edgeN=req.redundancy==='high'?2:1;
+  const fwM:M=req.redundancy==='high'?cat('firewall','pa-3220',cat('firewall','fortigate-100f')):cat('firewall','fortigate-100f');
+  const ispId=isp(k,2150+(edgeN>1?60:0));
+  const borders:string[]=[],edgeRtrs:string[]=[],fwIds:string[]=[];
+  for(let e=0;e<edgeN;e++){
+   const yOff=e*150,bl=k.add('switch',`border-leaf-${e+1}`,1850,340+yOff,{...mk(bm),rack:netRacks[0]});borders.push(bl);
+   const bn=k.net(bl);bn.ipRouting=true;bn.ifaces={};
+   bn.loopbacks={'0':{ip:`10.254.2.${e+1}`,mask:'255.255.255.255'}};
+   bn.bgp={asn:BL_AS,routerId:`10.254.2.${e+1}`,neighbors:[],networks:[{prefix:'0.0.0.0',mask:'0.0.0.0'},{prefix:`10.254.2.${e+1}`,mask:'255.255.255.255'}]};mgmtBase(bn,k.d(bl));
+   spines.forEach((sp,pi)=>{const l=k.link(bl,sp,['os2-lc-lc','mpo12-os2','om4-lc-lc'],{conA:upConnLeaf,conZ:upConnSpine}),b2=2*pi;
+    Object.assign(k.iface(bl,l.pa),{ip:`10.200.${250+e}.${b2+1}`,mask:P2P,routed:true,description:`to ${k.d(sp).name}`});
+    Object.assign(k.iface(sp,l.pz),{ip:`10.200.${250+e}.${b2}`,mask:P2P,routed:true,description:`to border-leaf-${e+1}`});
+    bn.bgp!.neighbors.push({ip:`10.200.${250+e}.${b2}`,remoteAs:SPINE_AS});k.net(sp).bgp!.neighbors.push({ip:`10.200.${250+e}.${b2+1}`,remoteAs:BL_AS});});
+   const er=k.add('router',`EDGE-RTR-${e+1}`,2050,200+yOff,{modelKey:'c8300-2n2s-4t2x',rack:netRacks[0]}),en=k.net(er);edgeRtrs.push(er);
+   // high redundancy: an active/standby firewall pair sits between each border leaf and its edge router
+   let inside=bl,insideDesc=`border-leaf-${e+1}`;
+   if(edgeN>1){
+    const fw=k.add(fwM.kind,`FW-${e+1}`,1950,270+yOff,{...mk(fwM),rack:netRacks[0]});fwIds.push(fw);
+    const fn=k.net(fw),lf=k.link(bl,fw,['os2-lc-lc','om4-lc-lc'],{conA:['SFP28','SFP+'],conZ:['SFP+','SFP28']});
+    Object.assign(k.iface(bl,lf.pa),{ip:`10.201.${e}.0`,mask:P2P,routed:true,description:`to FW-${e+1}`});
+    Object.assign(k.iface(fw,lf.pz),{ip:`10.201.${e}.1`,mask:P2P,description:`to border-leaf-${e+1}`});
+    fn.routes=[{prefix:'10.0.0.0',mask:'255.0.0.0',nextHop:`10.201.${e}.0`}];
+    (fn as {ha?:{group:number;priority:number;preempt?:boolean;peer?:string}}).ha={group:1,priority:e===0?150:100,preempt:e===0,peer:`FW-${e===0?2:1}`};
+    inside=fw;insideDesc=`FW-${e+1}`;
+    if(e===0)k.run('Border leaf',`Firewall pair (${fwM.label})`,lf.type,'Every flow in and out of the fabric crosses the firewall pair; the standby keeps the sessions and takes over if the active fails.');
+   }
+   const le=k.link(inside,er,['os2-lc-lc','om4-lc-lc'],{conA:['SFP28','SFP+'],conZ:['SFP+']});
+   Object.assign(k.iface(inside,le.pa),{ip:`10.201.${100+e}.0`,mask:P2P,...(inside===bl?{routed:true}:{}),description:`to EDGE-RTR-${e+1}`});
+   Object.assign(k.iface(er,le.pz),{ip:`10.201.${100+e}.1`,mask:P2P,nat:'inside',description:`to ${insideDesc}`});
+   if(inside===bl)bn.routes=[{prefix:'0.0.0.0',mask:'0.0.0.0',nextHop:`10.201.${100+e}.1`}];
+   else{bn.routes=[{prefix:'0.0.0.0',mask:'0.0.0.0',nextHop:`10.201.${e}.1`}];
+    (k.net(inside).routes??=[]).push({prefix:'0.0.0.0',mask:'0.0.0.0',nextHop:`10.201.${100+e}.1`});}
+   en.routes=[{prefix:'10.0.0.0',mask:'255.0.0.0',nextHop:`10.201.${100+e}.0`}];
+   const wp=wan(k,ispId,er,e,Math.round((req.internetMbps??10000)/edgeN));
+   en.acls={NAT:{type:'standard',rules:[{seq:10,action:'permit',src:'10.0.0.0',srcWild:'0.255.255.255'}]}};en.nat={overload:{acl:'NAT',iface:wp}};
+   if(e===0)k.run(`border-leaf-1`,insideDesc==='border-leaf-1'?'EDGE-RTR-1':`FW-1 → EDGE-RTR-1`,le.type,'Routed /31: the border leaf points its default route out of the fabric and advertises 0.0.0.0/0 to every spine with BGP.');
+  }
+  k.item('Border leaf','switch',mk(bm),edgeN,edgeN>1?'A pair: each peers with every spine and advertises the default route, so the fabric keeps two equal-cost ways out.':'Connects the fabric to the outside world: peers with every spine and originates the default route.');
+  if(fwIds.length)k.item('Edge firewall (HA pair)',fwM.kind,mk(fwM),fwIds.length,'Active/standby pair in front of the edge routers: one policy, session pickup on failover.');
+  k.item('Edge router','router',{modelKey:'c8300-2n2s-4t2x'},edgeN,edgeN>1?'One per edge: NAT and its own ISP circuit, so a circuit or a router can fail without taking the fabric offline.':'Internet edge: NAT for the fabric and the ISP hand-off (add a firewall pair for production).');
   probesExtra.push({label:'Server reaches the internet through the border leaf and edge router',from:servers[0][0],to:'8.8.8.8',expect:'reach'});
+  if(edgeN>1)rationale.push('High redundancy: two border leaves, an active/standby firewall pair and two edge routers on separate ISP circuits. Servers keep one 25G link to their own rack switch — dual-homing them needs two switches per rack (MLAG), which doubles the TOR count.');
   }catch(e){warnings.push(`No internet edge: ${(e as Error).message.replace(/^planner: /,'')} — free a spine port for a border leaf.`);}
-
-  // Out-of-band management: MGMT-SW-1 (VLAN 999) cabled to every fabric switch's dedicated Mgmt0 port (management VRF);
   // the OOB gateway is the edge router (10.99.0.1), which also routes the NMS to the fabric loopbacks for in-band checks.
   const er=k.b.devices.find(d=>d.name==='EDGE-RTR-1')?.id;
   const ms=k.add('switch','MGMT-SW-1',2000,110,{modelKey:'c9300-48p',rack:netRacks[0]}),nms=k.add('server','NMS-1',2150,300,{modelKey:'r660',rack:netRacks[0],vlan:999,net:{host:{mode:'static',ip:MGMT.host(10),mask:MGMT.mask,gateway:MGMT.gw}}});
@@ -152,7 +179,7 @@ export function planDataCenter(req:PlanRequest):Draft&{extra:(b:import('../board
   const oobNote:string[]=[];
   if(er){const g=k.link(er,ms,['cat6-ethernet'],{conA:['RJ45'],conZ:['RJ45']});k.access(ms,g.pz,999);Object.assign(k.iface(er,g.pa),{ip:MGMT.gw,mask:MGMT.mask,description:'OOB management gateway'});
    k.run('EDGE-RTR-1','MGMT-SW-1',g.type,'OOB gateway: the management network\'s default gateway (10.99.0.1); keep it behind a firewall / ACL in production.');
-   const fab=[...spines,...leaves,...k.b.devices.filter(d=>d.name==='border-leaf-1').map(d=>d.id)];
+   const fab=[...spines,...leaves,...k.b.devices.filter(d=>/^border-leaf-/.test(d.name)).map(d=>d.id)];
    fab.forEach((id,i)=>{const port=k.freePort(ms,'cat6-ethernet',['RJ45']);if(!port)return;const c=mgmtCable(k,id,ms,port);if(!c)return;k.access(ms,port,999);
     (k.net(id) as {mgmt?:{ip:string;mask:string;gateway:string}}).mgmt={ip:MGMT.host(20+i),mask:MGMT.mask,gateway:MGMT.gw};});
    k.run('Every fabric switch Mgmt0','MGMT-SW-1','cat6-ethernet','Dedicated out-of-band management port (mgmt0 / Management1) in the management VRF: SSH, SNMP and console servers stay reachable even when the fabric is down.');

@@ -58,6 +58,10 @@ MODULES.sort((a,b)=>rank(a.exercise.id)-rank(b.exercise.id));
 /** Catalog in learning-path order (Foundations → … → Data center). */
 export const EXERCISES:Exercise[]=MODULES.map(m=>m.exercise);
 export const PENDING_EXERCISES:Exercise[]=PENDING.map(m=>m.exercise);
+/* v37 (LRN-8): "Go to device" opens the view the task is done in — the console when its first step is CLI on that device,
+   the Desktop when it is a host command — unless the task already says. */
+for(const e of [...EXERCISES,...PENDING_EXERCISES])for(const t of e.tasks){const f=t.focus,st=t.solution?.[0];if(!f||f.open||!st||st.device!==f.device)continue;
+ if(st.mode==='cli')f.open='cli';else if(st.mode==='host')f.open='desktop';}
 /** Programmatic equivalents of 'ui' solution steps: UI_SOLVERS[exerciseId][taskId](board) → board ("Show me" / tests). */
 export const UI_SOLVERS:Record<string,Record<string,UiSolver>>=Object.fromEntries([...MODULES,...PENDING].map(m=>[m.exercise.id,m.ui??{}]));
 export const exerciseById=(id:string)=>EXERCISES.find(e=>e.id===id);

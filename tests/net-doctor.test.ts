@@ -36,7 +36,7 @@ test('L3: mask mismatch across a routed link; overlapping interfaces; unreachabl
  r1.net!.ifaces!.Cu2={ip:'10.0.0.130',mask:'255.255.255.128'};assert.ok(has(b,'l3:overlap'));
  r2.net!.routes=[{prefix:'172.16.0.0',mask:M,nextHop:'192.0.2.1'}];assert.ok(has(b,'l3:static-nh'));});
 test('L2: VLAN missing from VLAN database; trunk allowed list on the path; native mismatch; trunk/access mismatch',()=>{
- let {b,sw}=lan();sw.net={vlans:{'20':'x'}};fixes(b,'l2:vlan-db');
+ let {b,sw}=lan();sw.net={vlans:{'20':'x'},vlansRemoved:[10]} as never;fixes(b,'l2:vlan-db'); /* access VLAN 10 deleted with `no vlan 10` (assignment alone auto-creates it) */
  const mk=()=>{const b=blank(),s1=dev(b,'switch','S1',{portProfiles:{Cu1:acc(10),Cu4:tr(10,20)}}),s2=dev(b,'switch','S2',{portProfiles:{Cu1:acc(10),Cu4:tr(10,20)}});wire(b,s1,'Cu4',s2,'Cu4');const a=pc(b,'A','10.0.10.11'),z=pc(b,'Z','10.0.10.12');wire(b,a,'Cu1',s1,'Cu1');wire(b,z,'Cu1',s2,'Cu1');return {b,s1,s2};};
  let m=mk();m.s2.portProfiles!.Cu4=tr(20);fixes(m.b,'l2:trunk-allowed');
  m=mk();m.s2.net={ifaces:{Cu4:{nativeVlan:99}}};fixes(m.b,'l2:native');

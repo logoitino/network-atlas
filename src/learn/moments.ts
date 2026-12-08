@@ -49,6 +49,12 @@ function brief(c:TeachingCard,name:string,port?:string):string{
  return /^[A-Z][a-z]+[\s-]/.test(t)?t[0].toLowerCase()+t.slice(1):t;
 }
 /** Several changes on one device → one summary card led by the most important change (L3 > L4 > L2 > L7 > L1). */
+/** v37 (LRN-7): web-UI / controller gear has no CLI — never suggest "Run show …" there; point at its status page instead. */
+function noCliNext(z:Device,c:TeachingCard):TeachingCard{
+ if(!consumer(z)||!/^(Run show|Open the console)/.test(c.tryNext??''))return c;
+ const app=(()=>{try{return flavorOf(z)==='unifi'?'UniFi Network':flavorOf(z)==='meraki'?'the Meraki dashboard':'the router app';}catch{return 'the router app';}})();
+ return {...c,tryNext:`Check the status in ${app}`.slice(0,42),tryWhy:`${z.name} has no command line: open ${app} (Config tab) and read its status page.`};
+}
 /** Consumer / controller-managed gear (web UI, UniFi, Meraki): no interface or subinterface jargon in its cards. */
 const consumer=(z:Device)=>{try{return ['webui','unifi','meraki'].includes(flavorOf(z));}catch{return false;}};
 const plain=(z:Device,t:string)=>consumer(z)?t.replace(/[Ss]ubinterface (.+?)\.(\d+) for VLAN (\d+)/g,'network for VLAN $3').replace(/ \((\d+ ?[GM]bE|SFP\+?|PON[^)]*)\)/g,''):t;
@@ -202,6 +208,6 @@ export function explainChange(before:Board,after:Board,deviceId?:string):Teachin
  const sAdd=sa.find(c=>touches(c)&&!sb.some(x=>x.id===c.id)),sDel=sAdd?undefined:sb.find(c=>touches(c)&&!sa.some(x=>x.id===c.id));
  const sc=sAdd?serviceCard(after,sAdd,true):sDel?serviceCard(before,sDel,false):null;if(sc)return sc;
  const ids=deviceId?[deviceId]:[...new Set([...before.devices.map(d=>d.id),...after.devices.map(d=>d.id)])];
- for(const id of ids){const a=before.devices.find(d=>d.id===id),z=after.devices.find(d=>d.id===id);if(eq(a,z))continue;const c=deviceCard(before,after,a,z);if(c)return c;}
+ for(const id of ids){const a=before.devices.find(d=>d.id===id),z=after.devices.find(d=>d.id===id);if(eq(a,z))continue;const c=deviceCard(before,after,a,z);if(c)return z?noCliNext(z,c):c;}
  return null;
 }

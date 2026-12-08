@@ -24,8 +24,8 @@ test('A2/A3/A5/A6: home guide — honest start state, ISP edge, hands-on first, 
  for(const ph of ['rack','power','cable'])assert.ok(steps.every((s,i)=>s.phase!==ph||!s.check||done.has(i)),`${ph} steps already true on the pre-cabled build are detected`);
  const msg=levelStartSummary(board,steps);assert.match(msg,/Already placed, powered, cabled \(6 links\)/);assert.match(msg,/First task: /);assert.doesNotMatch(msg,/Every device is placed and cabled/);
  const drop=steps.find(s=>/ISP fiber drop/.test(s.title))!;assert.ok(drop,'ISP drop step');assert.match(drop.ui!.join(' '),/ISP fiber → ISP ONT \(carrier\) PON · SC\/APC/);assert.doesNotMatch(drop.ui!.join(' '),/Ethernet0|Te0\/0\/4/);
- assert.match(drop.title,/installed by your ISP/);assert.equal(drop.device,undefined,'no "Open CLI" on the carrier side');
- const ont=steps.find(s=>/Connect ISP ONT .* internet port/.test(s.title))!;assert.ok(ont);assert.match(ont.ui!.join(' '),/LAN 1 → Wi-Fi router Internet · Cat6/);
+ assert.match(drop.title,/^ISP fiber drop to the ONT \(your ISP installs it\)$/);assert.equal(drop.device,undefined,'no "Open CLI" on the carrier side');
+ const ont=steps.find(s=>s.title==="Connect the ONT to the router's WAN (Internet) port")!;assert.ok(ont);assert.match(ont.ui!.join(' '),/LAN 1 → Wi-Fi router Internet · Cat6/);
  for(const s of steps.filter(x=>x.phase==='cable'))assert.doesNotMatch(s.verify??'',/lldp|show interfaces/,`home verify is consumer-level: ${s.title}`);
  assert.ok(simpleBuild(board));const firstExtra=steps.findIndex(s=>s.extra);assert.ok(firstExtra>0&&steps.slice(firstExtra).every(s=>s.extra),'pro-install extras come last');
  assert.ok(steps.filter(s=>s.extra).some(s=>/BOM|TIA-606|Burn-in/.test(s.title)));assert.ok(!steps.filter(s=>!s.extra).some(s=>/BOM|Burn-in|handover/i.test(s.title)));
@@ -99,4 +99,12 @@ test('QA33f: guide steps tick from real board state; laptops join Wi-Fi only by 
  // glossary partials
  const {glossTerms}=await import('../src/learn/glossary.ts');
  for(const [txt,term] of [['NAT on the router','NAT'],['LAPTOP-1: get an address by DHCP (over Wi-Fi)','DHCP over Wi-Fi'],["Verify it's blocked: Guest → PC 1",'blocked check']] as const)assert.ok(glossTerms(txt).some(g=>g.term===term),term);
+});
+
+test('POLISH37 LRN-3/5/6: plain step titles, consumer router menu names, plug-in step for the unmanaged switch',()=>{
+ const {steps}=home();const t=steps.map(s=>s.title).join(' | ');
+ assert.doesNotMatch(t,/\(\d+\)|\(carrier\)|\(unmanaged\)/,'no "(3)" counts or descriptive suffixes in titles');
+ assert.ok(steps.some(s=>/^Patch \d+ devices into Home switch$/.test(s.title)));
+ const sw=steps.find(s=>s.plugIn)!;assert.ok(sw,'plug-in step');assert.doesNotMatch(sw.why,/VLAN|adopt/i,'no jargon for a beginner');
+ const r=steps.find(s=>/Set up Wi-Fi router/.test(s.title))!;const ui=r.ui!.join(' ; ');assert.match(ui,/^Internet \(WAN\): static/);assert.match(ui,/Guest network/);assert.doesNotMatch(ui,/Interface Ethernet|VLAN 30/);
 });

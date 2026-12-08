@@ -33,9 +33,10 @@ function vlanLines(d:Device,running:string[]):string[]{
  if(d.kind!=='switch')return [];
  const have=new Set(running.filter(l=>/^vlan \d+$/.test(l)).map(l=>Number(l.slice(5))));
  const named=(d.net?.vlans??{}) as Record<string,string>,want=new Map<number,string>();
- for(const [id,name] of Object.entries(named)){const n=Number(id);if(n>1&&!have.has(n))want.set(n,name);}
+ const usable=(n:number)=>n>1&&n<1002; // 1002-1005 are the reserved default VLANs; IOS refuses them
+ for(const [id,name] of Object.entries(named)){const n=Number(id);if(usable(n)&&!have.has(n))want.set(n,name);}
  for(const p of Object.values(d.portProfiles??{})){const vs=p.mode==='access'?[p.vlan??1]:[...(p.allowed??[])];
-  for(const v of vs)if(v>1&&!have.has(v)&&!want.has(v))want.set(v,named[String(v)]??`VLAN${String(v).padStart(4,'0')}`);}
+  for(const v of vs)if(usable(v)&&!have.has(v)&&!want.has(v))want.set(v,named[String(v)]??`VLAN${String(v).padStart(4,'0')}`);}
  return [...want].sort((a,z)=>a[0]-z[0]).flatMap(([n,name])=>[`vlan ${n}`,` name ${name}`]);
 }
 

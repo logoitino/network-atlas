@@ -148,7 +148,9 @@ export function LiveManageDrawer({
   setLog(`${consoleHead(board,device)} (${deviceModelLabel(device)}). Type ? for live commands.`+(consoleBanner(device)?`\n\n${consoleBanner(device)}`:''));
  },[device.id]);
 
- useEffect(()=>{if(outRef.current)outRef.current.scrollTop=outRef.current.scrollHeight;},[log]);
+ /* scrolling: CliLog sticks to the newest output unless the user scrolled up */
+ /** leaving --More-- without paging to the end: the transcript keeps a marker that the output was cut */
+ const quitPager=()=>{setPager(null);setLog(prev=>appendLog(prev,'\n --More-- (output truncated)'));};
  useEffect(()=>{const h=window.setTimeout(()=>inRef.current?.focus({preventScroll:true}),0);return()=>window.clearTimeout(h);},[device.id]); /* keyboard focus in the command box when the console opens */
  // Like a console session with logging on: new syslog lines appear as the network changes.
  const seenLogs=useRef<{dev:string;last:string}>({dev:'',last:''});
@@ -265,12 +267,12 @@ export function LiveManageDrawer({
     ref={inRef}
     id="live-cli-input"
     value={cmd}
-    onChange={e=>{if(pager)setPager(null); /* typing at --More-- quits the pager and starts the next command */setCmd(e.target.value);setSugOpen(true);setSugIdx(0);tabSt.current=null;}}
+    onChange={e=>{if(pager)quitPager(); /* typing at --More-- quits the pager and starts the next command */setCmd(e.target.value);setSugOpen(true);setSugIdx(0);tabSt.current=null;}}
     onBlur={()=>window.setTimeout(()=>setSugOpen(false),150)}
     onPaste={e=>{const sp=splitPaste(cmd,e.clipboardData.getData('text'));if(!sp)return;e.preventDefault();setSugOpen(false);execLines(sp.lines);setCmd(sp.rest);}}
     onKeyDown={e=>{
      if(play.current){e.preventDefault();finishPlay();return;}
-     if(pager&&(e.key==='Escape'||e.key.length===1&&e.key!==' '&&e.key.toLowerCase()!=='q')){setPager(null);/* Esc still closes the console; a typed key goes into the box */}
+     if(pager&&(e.key==='Escape'||e.key.length===1&&e.key!==' '&&e.key.toLowerCase()!=='q')){quitPager();/* Esc still closes the console; a typed key goes into the box */}
      else if(pager){e.preventDefault();const k=e.key===' '||e.key==='Enter'?e.key:'q';const r=pagerKey(pager,k,session);if(r.add)setLog(prev=>appendLog(prev,r.add));setPager(r.pager);return;}
      const open=sugOpen&&sugs.length>0&&cmd.length>0;
      if(open&&(e.key==='ArrowDown'||e.key==='ArrowUp')){e.preventDefault();setSugIdx(i=>(i+(e.key==='ArrowDown'?1:-1)+sugs.length)%sugs.length);return;}

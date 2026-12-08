@@ -16,7 +16,7 @@ export type ExerciseTask={
  hint?:string;
  solution?:{device:string;mode:'cli'|'host'|'ui';lines:string[]}[]; // device = device id in the exercise board
  points?:number;               // default 1
- focus?:{device:string;port?:string}; // what to highlight / open when the task is selected
+ focus?:{device:string;port?:string;/** v37: also open this view (the console for a CLI task, the Desktop for a host task) */open?:'cli'|'desktop'}; // what to highlight / open when the task is selected
  ghost?:{a:{device:string;port:string};b:{device:string;port:string};type:CableType}; // the correct cable, drawn as a ghost in 2D/3D
 };
 export type Exercise={

@@ -63,7 +63,7 @@ export function cliPrompt(d:Device,s:CliSession):string{
  if(s.setup||s.pending||s.confirm==='password'||s.confirm==='conuser'||s.confirm==='conpass'||s.confirm==='conret')return '';
  const hop=s.remote?.at(-1);if(hop)return hop.dev.kind==='server'||hop.dev.kind==='workstation'?hostPrompt(hop.dev):cliPrompt(hop.dev,hop.session);
  const f=flavorOf(d);
- if(f==='opengear'){const og=(s as {og?:{target:string;session:CliSession;menu?:boolean}}).og;const cb=curBoard();const t=og&&!og.menu&&og.target&&cb?at(cb,og.target):undefined;return og?.menu?'Connect to port > ':t?cliPrompt(t,og!.session):og?'':`root@${hostLabel(d).toLowerCase()}:~# `;}
+ if(f==='opengear'){const og=(s as {og?:{target:string;session:CliSession;menu?:boolean}}).og;const cb=curBoard();const t=og&&!og.menu&&og.target&&cb?at(cb,og.target):undefined;return og?.menu?'Connect to port >':t?cliPrompt(t,og!.session):og?'':`root@${hostLabel(d).toLowerCase()}:~#`;} /* the console adds the space after the prompt */
  if(f==='junos')return junosPrompt(d,s);
  if(f==='fboss')return fbossPrompt(d,s);
  if(f==='ftd'&&s.ftd==='clish')return '>';

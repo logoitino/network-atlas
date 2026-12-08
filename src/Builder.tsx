@@ -438,7 +438,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  const notes=board.notes??[];
  const setNotes=(f:(v:MapNote[])=>MapNote[])=>setBoard(old=>{const n=f(old.notes??[]);return {...old,notes:n.length?n:undefined};});
  useEffect(()=>{const old=loadNotes();if(!old.length)return;setBoard(b=>({...b,notes:[...(b.notes??[]),...old.filter(o=>!(b.notes??[]).some(x=>x.id===o.id))]}));try{localStorage.removeItem(NOTES_KEY);}catch{/* private mode */}},[]);
- const pduSeq=useRef(1),tidyNext=useRef(false);
+ const pduSeq=useRef(1),tidyNext=useRef(false),tidyLabels=useRef(false);
  // ── v34: bottom dock (Events · Simulation · PDUs/Scenarios · Console · Check results), network event log, scenarios ──
  const [dockOpen,setDockOpen]=useState(false),[dockTab,setDockTab]=useState<DockTab>('events'),[dockH,setDockH]=useState(()=>{try{return Number(localStorage.getItem('atlas.dock.h'))||300;}catch{return 300;}});
  useEffect(()=>{try{localStorage.setItem('atlas.dock.h',String(Math.round(dockH)));}catch{/* private mode */}},[dockH]);
@@ -854,7 +854,9 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  /** Tidy: layered by role (edge → core/distribution → access → servers → endpoints), ordered to reduce crossings. */
  function tidyLayout(auto=false){
   // after a lab load: a lab that arrives with a designed layout (no chassis overlapping another) is left exactly as designed
-  if(auto){const bx=board.devices.filter(v=>!v.stackOn).map(v=>{const ps=panelSpec(v);return [v.x-ps.w/2,v.y-ps.h/2,v.x+ps.w/2,v.y+ps.h/2];});
+  // a career level also counts a name label (above-left of the chassis) running into another device or label
+  const withLabels=tidyLabels.current;tidyLabels.current=false;
+  if(auto){const bx=board.devices.filter(v=>!v.stackOn).map(v=>{const ps=panelSpec(v);return withLabels?[v.x-ps.w/2,v.y-ps.h/2-20,Math.max(v.x+ps.w/2,v.x-ps.w/2+(v.name.length+4)*6.6),v.y+ps.h/2]:[v.x-ps.w/2,v.y-ps.h/2,v.x+ps.w/2,v.y+ps.h/2];});
    if(!bx.some((a,i)=>bx.some((c,j)=>j>i&&a[0]<c[2]&&a[2]>c[0]&&a[1]<c[3]&&a[3]>c[1])))return;}
   const roots=board.devices.filter(v=>!v.stackOn);
   const neigh=(id:string)=>board.cables.flatMap(c=>c.a.device===id?[c.b.device]:c.b.device===id?[c.a.device]:[]).map(n=>stackRoot(board,at(board,n)!).id);
@@ -1486,7 +1488,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
    const steps=p.buildGuide??[];let summary='Follow the build guide to bring it alive.';try{summary=levelStartSummary(p.board,steps);}catch{/* keep default */}
    // laptops / phones join Wi-Fi by hand in a level (Desktop → Wi-Fi), as a learner would on site
    let lb=p.board;try{lb=learnerWifi(p.board);}catch{/* keep planner board */}
-   tidyNext.current=view==='network'; /* QA37 HW-5: tidy the level's layout on start so labels, cables and badges do not collide */
+   tidyNext.current=view==='network';tidyLabels.current=true; /* QA37 HW-5: tidy the level's layout on start when labels, cables and badges collide */
    replace(lb,`Level started: ${CAREER_LEVELS.find(l=>l.id===id)?.title}. ${summary}`);if(steps.length)setGuide({title:p.title,steps});window.setTimeout(()=>fitRef.current(),160);
    setProgressRaw(cur=>{const n=startLevel(cur as CareerProgress,id) as Progress;saveProgress(n);return n;});}catch(e){note(`Could not start the level: ${(e as Error).message}`);}
  }
@@ -1542,7 +1544,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
   if(sol.mode==='cli'){runCommands({device:dv.id,lines:sol.lines});return;}
   if(sol.mode==='host'){let b=board,out:string[]=[];for(const line of sol.lines){const r=hostCommand(b,rt,dv.id,line);b=r.board;out.push(r.output.split('\n')[0]);}update(b,`${dv.name}: ran ${sol.lines.join('; ')}`);select(dv.id);setFocus({kind:'device',id:dv.id});setLiveOpen(false);setInspTab('desktop');}
  }
- function exerciseFocus(f:NonNullable<ExerciseTask['focus']>){const dv=at(board,f.device);if(!dv)return;if(f.port&&ports(dv).includes(f.port))inspectPort({device:dv.id,port:f.port});else{select(dv.id);setFocus({kind:'device',id:dv.id});setLiveOpen(false);}zoomToDevice(dv.id);}
+ function exerciseFocus(f:NonNullable<ExerciseTask['focus']>){const dv=at(board,f.device);if(!dv)return;if(f.port&&ports(dv).includes(f.port))inspectPort({device:dv.id,port:f.port});else{select(dv.id);setFocus({kind:'device',id:dv.id});setLiveOpen(false);}zoomToDevice(dv.id);if(f.open==='cli')openCLI(dv.id);else if(f.open==='desktop')openConfig(dv.id,'desktop');}
  // Hover pop-ups get out of the way: they fade after 2.5 s and come back when you hover something else.
  const hoverKey=`${hoverDev}|${hoverPort?.device??''}:${hoverPort?.port??''}|${hover3d?.id??''}`;
  useEffect(()=>{setTipsHidden(false);if(hoverKey==='|:|')return;const tm=window.setTimeout(()=>whenSettled(()=>setTipsHidden(true)),2500);return()=>window.clearTimeout(tm);},[hoverKey]);
@@ -1914,7 +1916,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  const statusBar=<>
     <div className="hud-status-bar v31-status">
      <div className={`notice hud-status${noticeStale?' stale':''}${noticeOpen?' open':''}${noticeToast?' fresh':''}${/^(Something just broke|Fault|Warning|No link|Doesn't fit|Can't|Cannot)/i.test(notice)?' warn':''}`} role="status" title={notice} onClick={()=>setNoticeOpen(o=>!o)}>{notice}</div>
-     {moveUndo&&!undoBoard&&<button className="undo-btn undo-move" title="Put the device back (Ctrl+Z)" onClick={()=>{setMoveUndo(null);undo();}}>Undo move</button>}
+     {moveUndo&&!(undoBoard&&board===undoAfter.current)&&<button className="undo-btn undo-move" title="Put the device back (Ctrl+Z)" onClick={()=>{setMoveUndo(null);undo();}}>Undo move</button>}
      {undoBoard&&board===undoAfter.current&&<button className="undo-btn" onClick={()=>{setUndoBoard(null);undo();}}>{undoKind.current==='delete'?'Undo delete':'Restore previous workspace'}</button>} {/* v33 (B10): the button belongs to that delete only — any later change or an undo hides it */}
     </div>
  </>;
@@ -2200,7 +2202,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
            else if((e.key==='Delete'||e.key==='Backspace')&&e.target===e.currentTarget){e.preventDefault();removeById(x.id);} /* keyboard delete on a focused device (Undo delete restores) */
           }}>
           {/* v37 UX-4: the whole device box is its hit area (laptop / desktop art leaves gaps that used to fall through to the map) */}
-          {(()=>{const ps=panelSpec(x);return <rect className="dev-hit" x={-ps.w/2} y={-ps.h/2} width={ps.w} height={ps.h} fill="transparent" aria-hidden="true"/>;})()}
+          {(()=>{const ps=panelSpec(x);return <rect className="dev-hit" x={-ps.w/2-8} y={-ps.h/2-8} width={ps.w+16} height={ps.h+16} fill="transparent" aria-hidden="true"/>;})()}
           {(()=>{const rs=roleStyle(x,board),ps=panelSpec(x);return roleTint&&!inRack?<rect className="role-accent" x={-ps.w/2-4} y={-ps.h/2-4} width={ps.w+8} height={ps.h+8} rx="6" style={{stroke:rs.color}}/>:null;})()}
           {farLod?<FarFace device={x} linked={linkedSig.get(x.id)??''} side={view==='dc'&&inRack?(dcSide==='rear'?'rear':'front'):undefined}/>:<MapFace ports={portStates[x.id]} logic={logicV} board={committedBoard} device={committedBoard===board?x:at(committedBoard,x.id)??x} lod={lod} side={view==='dc'&&inRack?(dcSide==='rear'?'rear':'front'):undefined} selected={pick===x.id||focus?.kind==='device'&&focus.id===x.id}/>}
           {!(inRack&&dcGrouped.has(x.id))&&!(view==='dc'&&x.zeroU)/* 0U strips are drawn non-uniformly scaled: no stretched role badge */&&(()=>{const rs=roleStyle(x,board),ps=panelSpec(x),bx=inRack?ps.w/2+RAIL+10:-ps.w/2,by=inRack?0:-ps.h/2-12,sc=kq>1.5?1.5/kq:kq<.95?Math.min(2.7,1/kq):1;

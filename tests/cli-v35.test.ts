@@ -45,7 +45,7 @@ test('Opengear CM8148: ogcli ports, baud mismatch garbles, pmshell bridges a cab
  const rt=newRt();let b:Board=board([dev('switch','o','OG','opengear-cm8148'),dev('switch','s','CORE1','c9300-48p'),dev('switch','x','CX1','cx6300m-48p')]);
  const og=b.devices[0];for(const [port,to] of [['Ser1','s'],['Ser2','x']] as const){const q=plugService(b,{device:og.id,port},{device:to,port:'Con1'},'console-rollover');assert.ok(q.board,q.reason);b=q.board!;}
  assert.equal((b.serviceCables??[]).length,2,'two console cables');
- assert.match(cliPrompt(og,{mode:'exec',port:''}),/^root@og:~# $/);
+ assert.match(cliPrompt(og,{mode:'exec',port:''}),/^root@og:~#$/);
  let r=runLiveCli(b,og.id,{mode:'exec',port:''},'ogcli get ports',rt);assert.match(r.output,/ports\[0\]\.connected_device="CORE1 \(RJ-45 console\)"/);
  r=runLiveCli(b,og.id,{mode:'exec',port:''},'pmshell -l port01',rt);assert.match(r.output,/Connected to port 1: 9600 8N1/);let s=r.session;
  assert.equal(cliPrompt(og,s),'CORE1>');r=runLiveCli(b,og.id,s,'enable',rt);s=r.session;r=runLiveCli(b,og.id,s,'show version | include IOS XE',rt);assert.match(r.output,/Cisco IOS XE Software/);s=r.session;
