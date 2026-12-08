@@ -55,7 +55,7 @@ test('optics DOM per lane; swap poses and hot-swap rules; power health (fans, PS
  assert.equal(opticPose('unlatched').latch.open,true);assert.ok(opticPose('out').out>opticPose('sliding').out);assert.equal(psuPose('unlatched',{latch:'lever'}).latch.deg,75);assert.equal(fanPose('seated').led,'green');assert.equal(modulePose('ejectors-open').latch.part,'ejector');
  assert.equal(swapPlan(dev('f','firewall','fpr-1140'),'psu',1).allowed,false);assert.equal(swapPlan(dev('n','switch','nexus-93180yc-fx3'),'psu',1).hotSwap,true);assert.equal(swapPlan(dev('u','switch','usw-pro-max-24-poe'),'fan').allowed,false);
  const n=dev('n','switch','nexus-93180yc-fx3');const noFans={...n,hw:{fans:[1,2,3,4].map(slot=>({slot,installed:false}))}} as Device;assert.equal(thermalShutdown(noFans),true);assert.equal(deviceOnline(noFans),false);
- const k=dev('k','switch','nexus-9508');const onePsu={...k,hw:{psus:[1,2,3,4,5,6,7,8].map(slot=>({slot,installed:slot===1}))}} as Device;assert.ok(poweredDownModules(onePsu).length>0||!deviceOnline(onePsu));
+ const k=dev('k','switch','nexus-9508');const onePsu={...k,hw:{psus:[1,2,3,4,5,6,7,8].map(slot=>({slot,installed:slot===1})),modules:['LC5','LC6','LC7','LC8'].map(slot=>({slot,installed:true,model:'N9K-X9736C-FX'}))}} as Device; /* full chassis on one 3 kW PSU */assert.ok(poweredDownModules(onePsu).length>0||!deviceOnline(onePsu));
  assert.ok(hwStatus(onePsu).alarms.some(a=>/power/i.test(a)));
 });
 

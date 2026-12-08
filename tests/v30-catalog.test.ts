@@ -49,8 +49,8 @@ test('modules: swap Catalyst NMs and C9400/Nexus/7800R4 line cards; ports follow
  const k2={...k,hw:{modules:[{slot:'LC2',installed:true,model:'C9400-LC-48HX'}]}},p2=dataPorts(k2);
  assert.ok(p2.includes('Cu97')&&p2.includes('Cu1201')&&!p2.includes('Cu49'));assert.equal(portMaxRate(k2,'Cu1201'),10000);assert.equal(moduleOfPort(k2,'Cu1201'),'LC2');
  assert.ok(moduleSlots(k).some(m=>/C9400-LC-BLANK.*empty/.test(m.model)));
- const nx=dev('n','switch','nexus-9508');assert.equal(dataPorts(nx).length,36+36+52+16);assert.equal(panelSpec(nx).jacks.find(j=>j.slot==='Fo401')?.label,'Ethernet4/1');
- const nx2={...nx,hw:{modules:[{slot:'LC5',installed:true,model:'N9K-X9716D-GX'}]}};assert.equal(dataPorts(nx2).length,140+16);assert.equal(physicalPortForSlot(nx2,'Fo501')?.connector,'QSFP-DD');
+ const nx=dev('n','switch','nexus-9508');assert.equal(dataPorts(nx).length,36+36+52+36);assert.equal(panelSpec(nx).jacks.find(j=>j.slot==='Fo401')?.label,'Ethernet4/1');
+ const nx2={...nx,hw:{modules:[{slot:'LC5',installed:true,model:'N9K-X9716D-GX'}]}};assert.equal(dataPorts(nx2).length,160+16);assert.equal(physicalPortForSlot(nx2,'Fo501')?.connector,'QSFP-DD');
  const r4=dev('r','switch','arista-7804r4');assert.equal(dataPorts(r4).length,72);assert.equal(physicalPortForSlot(r4,'Fo301')?.connector,'OSFP');
  assert.ok(deviceComponents(r4).some(x=>x.id==='module:LC3'));
  for(const [mk,bays] of Object.entries(MODULE_BAYS))for(const bay of bays)for(const p of bay.options)assert.ok(MODULE_CARDS[p],`${mk} ${bay.bay} ${p}`);

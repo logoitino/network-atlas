@@ -11,14 +11,15 @@ import {useEffect,useMemo,useRef,useState} from 'react';
 import * as T from 'three';
 import {CameraRig,type CameraPose} from '../motion/camera.ts';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
-import type {Board} from '../board.ts';
+import {deviceUnits,type Board} from '../board.ts';
+import {addPortHitTargets,portFromHits,sceneAppliance,type SceneAppliance} from '../sceneCableAnchors.ts';
 import {CABINETS,CDUS,COOLING_UNITS,TILE_AIRFLOW} from './catalog.ts';
 import {allSlots,calc,crahRect,fibreY,labelOf,dcSite,perfTilesOf,readDc,rowRect,serviceZone,COLD_AISLE_M,HOT_AISLE_M,TRAY_HEIGHT_M,type Rect} from './model.ts';
 import {dcimTelemetry} from './dcim.ts';
 import {alongPath,buildSteps,rollInPath,rollProgress} from './buildseq.ts';
 import {ironbow,irTemps,trayFillColor,walkMove} from './hall3d.ts';
 
-export type DcHall3DProps={board:Board;siteId:string;hallId?:string;heatMap?:boolean;onPickRack?:(rackId:string)=>void;onOpenRack?:(rackId:string)=>void;/** Fix the pixel ratio (disables adaptive resolution). */fixedPixelRatio?:number};
+export type DcHall3DProps={board:Board;siteId:string;hallId?:string;heatMap?:boolean;onPickRack?:(rackId:string)=>void;onOpenRack?:(rackId:string)=>void;/** v40 port card: pointer over a port socket of the detailed (selected / nearest) rack, with its projected screen rect; port null = left it. */onPortHover?:(deviceId:string,port:string|null,rect?:{x:number;y:number;w:number;h:number})=>void;/** Fix the pixel ratio (disables adaptive resolution). */fixedPixelRatio?:number};
 type Overlay='none'|'heat'|'ir'|'tray';
 const heatColor=(c:number)=>{const t=Math.max(0,Math.min(1,(c-18)/17));return new T.Color().setHSL((1-t)*.62,.75,.55);};
 const ease=(x:number)=>x<=0?0:x>=1?1:x*x*(3-2*x);
@@ -50,7 +51,7 @@ function mergeStatic(scene:T.Scene,root:T.Object3D,exclude:Set<T.Object3D>,chunk
    const am=b.mat as T.MeshLambertMaterial;if(am.alphaMap){let twin=farTwin.get(am);if(!twin){twin=new T.MeshLambertMaterial({color:am.color.clone().multiplyScalar(.92),side:am.side});farTwin.set(am,twin);}const far=new T.Mesh(mg,twin);far.visible=false;scene.add(far);mg.computeBoundingSphere();lods.push({near:mesh,far,c:mg.boundingSphere!.center.clone()});}}}
  return merged;
 }
-export function DcHall3D({board,siteId,hallId,heatMap:heat0=false,onPickRack,onOpenRack,fixedPixelRatio}:DcHall3DProps){
+export function DcHall3D({board,siteId,hallId,heatMap:heat0=false,onPickRack,onOpenRack,onPortHover,fixedPixelRatio}:DcHall3DProps){
  const host=useRef<HTMLDivElement>(null),[overlay,setOverlay]=useState<Overlay>(heat0?'heat':'none'),[fallback,setFallback]=useState(false);
  const [view,setView]=useState<'orbit'|'walk'>('orbit'),[buildT,setBuildT]=useState<number|null>(null),[play,setPlay]=useState(false),[hint,setHint]=useState('');
  const reduced=useMemo(()=>typeof matchMedia!=='undefined'&&matchMedia('(prefers-reduced-motion: reduce)').matches,[]);
@@ -60,7 +61,7 @@ export function DcHall3D({board,siteId,hallId,heatMap:heat0=false,onPickRack,onO
  const m=readDc(dcSite(board,siteId)),hall=m?.halls.find(h=>h.id===hallId)??m?.halls[0],steps=useMemo(()=>hall?buildSteps(hall):[],[hall]);
  // v39: the scene is built from a structural key, never from object identity — the parent re-renders every second
  // (realtime clock) and hands new `board` / callback objects; those must not tear the WebGL scene down.
- const cbRef=useRef({onPickRack,onOpenRack});cbRef.current={onPickRack,onOpenRack};
+ const cbRef=useRef({onPickRack,onOpenRack,onPortHover});cbRef.current={onPickRack,onOpenRack,onPortHover};
  const boardRef=useRef(board);boardRef.current=board;
  const buildKey=useMemo(()=>{if(!m||!hall)return '';const ids=new Set(hall.rows.flatMap(r=>r.racks.map(x=>x.rackId).filter(Boolean)));
   const devs=board.devices.filter(d=>d.rack&&ids.has(d.rack)).map(d=>`${d.id}:${d.rack}:${d.unit}:${d.modelKey??d.kind}:${d.power===false?0:1}`).sort().join('|');
@@ -114,6 +115,7 @@ export function DcHall3D({board,siteId,hallId,heatMap:heat0=false,onPickRack,onO
   for(const cd of hall.cdus??[]){const sp=CDUS[cd.model],w=(sp?.widthMm??600)/1000,d=(sp?.depthMm??1200)/1000;stage(box(w,2,d,cd.x,0,cd.y,mat(0x67e8f9)),2);const zc=serviceZone(hall,'cdu',{x:cd.x,y:cd.y,w,d});zone(zc);if(!IR)panel({x:cd.x,y:cd.y,w,d},zc,1.5,false,2);label(`CDU ${cd.row??''}`.trim(),cd.x+w/2,2.3,cd.y+d/2,2);}
   for(const p of hall.pdus){stage(box(.8,1.9,1.2,p.x,0,p.y,mat(p.side==='A'?0x93b4f5:0xf8b98a)),2);{const zc=serviceZone(hall,p.kind==='rpp'?'rpp':'pdu',{x:p.x,y:p.y,w:.8,d:1.2});zone(zc);if(!IR)panel({x:p.x,y:p.y,w:.8,d:1.2},zc,1.5,false,2);label(labelOf(m,p.id).split(' · ')[0],p.x+.4,2.2,p.y+.6,2);}}
   // ── 3 cabinets roll in (groups: body, side panels, perforated doors, top brush, feet; 8 equipment + LEDs) ──
+  const heatPlane=new Map<string,T.Mesh>(),doorMesh=new Map<string,T.Mesh>(),doorInst=new Map<string,{im:T.InstancedMesh;i:number;m:T.Matrix4}>();
   const pick:T.Object3D[]=[],slots=allSlots(m).filter(p=>p.hall.id===hall.id),body=mat(0x2b3138,{metalness:.3,roughness:.5}),side=mat(0x353d46,{metalness:.35,roughness:.5}),planned=mat(0xcbd5e1,{transparent:true,opacity:.45}),brush=mat(0x0b0f14),feetM=mat(0x111827),equip=mat(0x1f2937),led=new T.MeshBasicMaterial({color:0x22c55e});
   const doorMats=new Map<number,T.Material>(),doorMat=(pct:number)=>{let d=doorMats.get(pct);if(!d){d=new T.MeshLambertMaterial({color:IR?0x101624:0x3b434c,alphaMap:(()=>{const tx=perfTexture(pct||1);tx?.repeat.set(3,8);return tx;})(),alphaTest:.5,side:T.FrontSide});doorMats.set(pct,d);}return d;};
   const irFront=(t:[number,number,number],w:number,h:number)=>{const geo=new T.PlaneGeometry(w,h,1,2),cols:number[]=[];const pos=geo.attributes.position;for(let i=0;i<pos.count;i++){const yy=pos.getY(i)/h+.5,c2=yy<.25?t[0]:yy<.75?t[1]:t[2];cols.push(...ironbow(c2));}geo.setAttribute('color',new T.Float32BufferAttribute(cols,3));return new T.Mesh(geo,irVc);};
@@ -127,8 +129,8 @@ export function DcHall3D({board,siteId,hallId,heatMap:heat0=false,onPickRack,onO
     const fzD=south?d-.005:.005,rzD=south?.005:d-.005;
     if(IR&&ir?.get(s.id)){const t=ir.get(s.id)!,f=irFront(t.front,w-.06,h-.1);f.position.set(w/2,.04+(h-.1)/2,fzD+(south?.004:-.004));grp.add(f);const rr2=irFront([t.rear,t.rear,t.rear+1],w-.06,h-.1);rr2.position.set(w/2,.04+(h-.1)/2,rzD+(south?-.004:.004));grp.add(rr2);}
     // Inlet heat: tint the front (cold-aisle) door by the rack's inlet temperature, so the colour shows from the aisle
-    if(overlay==='heat'&&r){const hp=new T.Mesh(new T.PlaneGeometry(w-.06,h-.1),new T.MeshBasicMaterial({color:heatColor(r.inletC),transparent:true,opacity:.8}));hp.position.set(w/2,.04+(h-.1)/2,fzD+(south?.004:-.004));if(!south)hp.rotation.y=Math.PI;hp.name='inlet heat';grp.add(hp);}
-    for(const [zz,pct,out] of [[fzD,cab.perforationPct,south?1:-1],[rzD,cab.perforationPct,south?-1:1]] as const){const dp=new T.Mesh(new T.PlaneGeometry(w-.06,h-.1),doorMat(pct));dp.position.set(w/2,.04+(h-.1)/2,zz);if(out<0)dp.rotation.y=Math.PI;dp.userData.rackId=s.rackId;grp.add(dp);pick.push(dp);}
+    if(overlay==='heat'&&r){const hp=new T.Mesh(new T.PlaneGeometry(w-.06,h-.1),new T.MeshBasicMaterial({color:heatColor(r.inletC),transparent:true,opacity:.8}));hp.position.set(w/2,.04+(h-.1)/2,fzD+(south?.004:-.004));if(!south)hp.rotation.y=Math.PI;hp.name='inlet heat';if(s.rackId)heatPlane.set(s.rackId,hp);grp.add(hp);}
+    for(const [zz,pct,out] of [[fzD,cab.perforationPct,south?1:-1],[rzD,cab.perforationPct,south?-1:1]] as const){const dp=new T.Mesh(new T.PlaneGeometry(w-.06,h-.1),doorMat(pct));dp.position.set(w/2,.04+(h-.1)/2,zz);if(out<0)dp.rotation.y=Math.PI;dp.userData.rackId=s.rackId;if(zz===fzD&&s.rackId){dp.userData.frontDoor=s.rackId;doorMesh.set(s.rackId,dp);}grp.add(dp);pick.push(dp);}
     const eq=box(w-.12,(h-.3)*Math.min(1,Math.max(.2,(r?.uUsed??10)/Math.max(1,r?.uTotal??42))),d-.3,.06,.15,.15,equip,grp);stage(eq,8,i/Math.max(1,slots.length));
     for(let k=0;k<4;k++){const l=new T.Mesh(new T.BoxGeometry(.02,.02,.005),led);l.position.set(w-.12,.3+k*.25,south?d-.02:.02);grp.add(l);stage(l,8,i/Math.max(1,slots.length));}}
   });
@@ -163,7 +165,10 @@ export function DcHall3D({board,siteId,hallId,heatMap:heat0=false,onPickRack,onO
    const rr=rowRect(row),trunk=box(rr.w,.025,.06,rr.x,ty+.012,z-.03,mat(0x8e44ad));trunk.userData.trunk=true;stage(trunk,7);}
   // ── merge static geometry (not while the build timeline animates objects individually) ──
   // orbit sees the whole hall: big chunks (few draw calls); walk sees a slice: small chunks (frustum culling works)
-  const lods:Lod[]=[],merged=bref.current===null?mergeStatic(scene,g,new Set(leaves.map(l=>l.o)),view==='walk'?[4,8]:[12,24],lods):0;
+  // v40: front doors are instanced (one draw call per door type) instead of merged, so one door can swing open for the detailed rack
+  if(bref.current===null&&doorMesh.size){g.updateMatrixWorld(true);const groups=new Map<string,T.Mesh[]>();for(const dm of doorMesh.values()){const pg=dm.geometry as T.PlaneGeometry,k=`${pg.parameters.width}|${pg.parameters.height}|${(dm.material as T.Material).uuid}`;const a=groups.get(k);if(a)a.push(dm);else groups.set(k,[dm]);}
+   for(const list of groups.values()){const im=new T.InstancedMesh(list[0].geometry,list[0].material as T.Material,list.length);list.forEach((dm,i)=>{const mm=dm.matrixWorld.clone();im.setMatrixAt(i,mm);doorInst.set(String(dm.userData.frontDoor),{im,i,m:mm});dm.visible=false;});im.instanceMatrix.needsUpdate=true;im.computeBoundingSphere();im.raycast=()=>{};scene.add(im);}}
+  const lods:Lod[]=[],merged=bref.current===null?mergeStatic(scene,g,new Set([...leaves.map(l=>l.o),...heatPlane.values()]),view==='walk'?[4,8]:[12,24],lods):0;
   // ── camera, controls, walk ──
   const span=Math.max(hall.w,hall.d),cam=new T.PerspectiveCamera(view==='walk'?70:42,1,.05,view==='walk'?Math.max(30,span*1.2):span*20);
   const blockers:Rect[]=[...slots.map(p=>p.rect),...hall.crah.map(crahRect),...hall.pdus.map(p=>({x:p.x,y:p.y,w:.8,d:1.2})),...(hall.cdus??[]).map(cd=>({x:cd.x,y:cd.y,w:.6,d:1.2}))],bounds={x:hall.x,y:hall.y,w:hall.w,d:hall.d};
@@ -191,7 +196,40 @@ export function DcHall3D({board,siteId,hallId,heatMap:heat0=false,onPickRack,onO
    // orbit: single click selects (the camera follows); "Open elevation" on the card or Enter opens it
    if(gq){sel.box=new T.Box3().setFromObject(gq);if(sel.helper){scene.remove(sel.helper);sel.helper.dispose();}sel.helper=new T.Box3Helper(sel.box.clone().expandByScalar(.03),new T.Color(0x1f5fbf));scene.add(sel.helper);rig?.follow(sel.box);needRender=true;
     const sl=gq.userData.slot as {rackId:string|null;label:string};setSelRack(sl);cbRef.current.onPickRack?.(sl.rackId??'');}};
-  const pdown=(e:PointerEvent)=>{down={x:e.clientX,y:e.clientY,yaw:walker.yaw,pitch:walker.pitch};moved=false;};
+  // ── v40 detailed rack: the selected (orbit) or nearest-in-front (walk) cabinet opens its front door and shows its real
+  //    devices with port sockets, so the shared port card works in the hall too. One rack at a time keeps the hall light.
+  const U=.04445,detail:{rack:string;grp:T.Group|null;hits:T.Object3D[];apps:Map<string,SceneAppliance>}={rack:'',grp:null,hits:[],apps:new Map()};
+  let lastHov='';const emitHover=(pr:{device:string;port:string}|null,rect?:{x:number;y:number;w:number;h:number})=>{const k=pr?`${pr.device}|${pr.port}`:'';if(k===lastHov)return;const prev=lastHov;lastHov=k;if(pr)cbRef.current.onPortHover?.(pr.device,pr.port,rect);else if(prev)cbRef.current.onPortHover?.(prev.split('|')[0],null);};
+  const setDetail=(rackId:string|null)=>{const want=rackId??'';if(want===detail.rack)return;emitHover(null);
+   if(detail.grp){scene.remove(detail.grp);detail.grp=null;}const prevI=doorInst.get(detail.rack);if(prevI){prevI.im.setMatrixAt(prevI.i,prevI.m);prevI.im.instanceMatrix.needsUpdate=true;}const prevD=doorMesh.get(detail.rack);if(prevD&&!doorInst.has(detail.rack))prevD.visible=true;const prevH=heatPlane.get(detail.rack);if(prevH)prevH.visible=true;
+   detail.rack=want;detail.hits=[];detail.apps=new Map();needRender=true;if(!want)return;
+   const p=slots.find(q=>q.slot.rackId===want);if(!p)return;const cab=CABINETS[p.slot.cabinet],w=cab.widthMm/1000,d=cab.depthMm/1000,h=Math.min(2.3,cab.heightMm/1000),south=p.row.facing==='south';
+   const grpD=new T.Group();grpD.position.set(p.rect.x-cx,0,p.rect.y-cz);scene.add(grpD);detail.grp=grpD;
+   // swing the front door open ~100° on its left hinge
+   const hpW=heatPlane.get(want);if(hpW)hpW.visible=false;const di=doorInst.get(want),dm=doorMesh.get(want);if(di){di.im.setMatrixAt(di.i,new T.Matrix4().makeScale(0,0,0));di.im.instanceMatrix.needsUpdate=true;}else if(dm)dm.visible=false;
+   if(dm){const fz=south?d-.005:.005,hinge=new T.Group();hinge.position.set(south?.03:w-.03,0,fz);const leaf=new T.Mesh(dm.geometry,dm.material);leaf.position.set(south?(w-.06)/2:-(w-.06)/2,.04+(h-.1)/2,0);if(!south)leaf.rotation.y=Math.PI;hinge.add(leaf);hinge.rotation.y=south?-1.75:1.75;grpD.add(hinge);}
+   const base=.04+Math.max(0,(h-.04-cab.units*U)/2);
+   for(const dv of board.devices){if(dv.rack!==want)continue;const u=deviceUnits(dv);if(!u)continue;let app:SceneAppliance;try{app=sceneAppliance(dv,board);}catch{continue;}
+    const mesh=app.mesh;mesh.updateMatrixWorld(true);const sz=new T.Box3().setFromObject(mesh).getSize(new T.Vector3());if(!sz.x||!sz.y)continue;
+    mesh.scale.multiplyScalar(Math.min(.482/sz.x,u*U*.98/sz.y));if(!south)mesh.rotation.y=Math.PI;mesh.updateMatrixWorld(true);
+    const bb=new T.Box3().setFromObject(mesh),fz=south?d-.011:.011;/* just proud of the cabinet body face, behind the (open) door */mesh.position.add(new T.Vector3(w/2-(bb.min.x+bb.max.x)/2,base+(dv.unit-1)*U-bb.min.y,south?fz-bb.max.z:fz-bb.min.z));
+    mesh.userData.deviceId=dv.id;grpD.add(mesh);grpD.updateMatrixWorld(true);addPortHitTargets(app,dv.id);detail.hits.push(mesh);detail.apps.set(dv.id,app);}
+  };
+  let nfT=0,nfId:string|null=null;
+  /** Walk mode: the built cabinet whose front you face within 2.2 m (re-evaluated ~5×/s). */
+  const nearestFront=():string|null=>{const now=performance.now();if(now-nfT<200)return nfId;nfT=now;let best:{id:string;d:number}|null=null;const fx=-Math.sin(walker.yaw),fz=-Math.cos(walker.yaw);
+   for(const q of slots){if(!q.slot.rackId)continue;const south=q.row.facing==='south',px=q.rect.x+q.rect.w/2,pz=south?q.rect.y+q.rect.d:q.rect.y,dx=px-walker.x,dz=pz-walker.z,dd=Math.hypot(dx,dz);
+    if(dd>2.2||(south?walker.z<pz:walker.z>pz))continue;if((dx*fx+dz*fz)/Math.max(1e-6,dd)<.5)continue;if(!best||dd<best.d)best={id:q.slot.rackId,d:dd};}
+   nfId=best?.id??null;return nfId;};
+  const portRect=(pr:{device:string;port:string})=>{const sk=detail.apps.get(pr.device)?.sockets.get(pr.port);if(!sk)return undefined;const bx=new T.Box3().setFromObject(sk.mesh),cr=renderer.domElement.getBoundingClientRect();let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity;
+   for(const xx of [bx.min.x,bx.max.x])for(const yy of [bx.min.y,bx.max.y])for(const zz of [bx.min.z,bx.max.z]){const q=new T.Vector3(xx,yy,zz).project(cam);const px=(q.x+1)/2*cr.width,py=(1-q.y)/2*cr.height;x0=Math.min(x0,px);y0=Math.min(y0,py);x1=Math.max(x1,px);y1=Math.max(y1,py);}
+   if(!Number.isFinite(x0))return undefined;const pad=4;return {x:cr.left+x0-pad,y:cr.top+y0-pad,w:Math.max(8,x1-x0)+pad*2,h:Math.max(8,y1-y0)+pad*2};};
+  let hovRaf=0,hovPt:{x:number;y:number}|null=null;
+  const hover=(e:PointerEvent)=>{if(down||e.buttons){emitHover(null);return;}if(!detail.hits.length||!cbRef.current.onPortHover)return;hovPt={x:e.clientX,y:e.clientY};if(hovRaf)return;
+   hovRaf=requestAnimationFrame(()=>{hovRaf=0;const pt=hovPt;if(!pt||rig?.active){emitHover(null);return;}const r=renderer.domElement.getBoundingClientRect();ndc.set((pt.x-r.left)/r.width*2-1,-(pt.y-r.top)/r.height*2+1);ray.setFromCamera(ndc,cam);
+    const pr=portFromHits(ray.intersectObjects(detail.hits,true));emitHover(pr,pr?portRect(pr):undefined);});};
+  const leave=()=>emitHover(null);
+  const pdown=(e:PointerEvent)=>{emitHover(null);down={x:e.clientX,y:e.clientY,yaw:walker.yaw,pitch:walker.pitch};moved=false;};
   const pmove=(e:PointerEvent)=>{if(!down)return;const dx=e.clientX-down.x,dy=e.clientY-down.y;if(Math.hypot(dx,dy)>4)moved=true;if(vref.current==='walk'&&moved){walker.yaw=down.yaw-dx*.005;walker.pitch=Math.max(-1.2,Math.min(1.2,down.pitch-dy*.005));}};
   const pup=(e:PointerEvent)=>{if(down&&!moved)act(pickAt(e));down=undefined;};
   const kd=(e:KeyboardEvent)=>{if(vref.current!=='walk'){if(e.key==='Enter'&&selRef.current?.rackId&&document.activeElement===cv)(cbRef.current.onOpenRack??cbRef.current.onPickRack)?.(selRef.current.rackId);return;}const k=e.key.toLowerCase();if(k==='shift'){keys.add('shift');return;}if(!['w','a','s','d','q','e','arrowup','arrowdown','arrowleft','arrowright'].includes(k))return;e.preventDefault();
@@ -205,7 +243,7 @@ export function DcHall3D({board,siteId,hallId,heatMap:heat0=false,onPickRack,onO
   el.addEventListener('wheel',wh,{passive:false});
   // pinch over the 3D toolbar / legends / cards (siblings of the canvas host) must not zoom the page either
   const shell=el.parentElement,whShell=(e:WheelEvent)=>{if((e.ctrlKey||e.metaKey)&&!el.contains(e.target as Node))e.preventDefault();};shell?.addEventListener('wheel',whShell,{passive:false});
-  const cv=renderer.domElement;cv.tabIndex=0;cv.style.touchAction='none';cv.addEventListener('pointerdown',pdown);window.addEventListener('pointermove',pmove);window.addEventListener('pointerup',pup);window.addEventListener('keydown',kd);window.addEventListener('keyup',ku);
+  const cv=renderer.domElement;cv.tabIndex=0;cv.style.touchAction='none';cv.addEventListener('pointerdown',pdown);cv.addEventListener('pointermove',hover);cv.addEventListener('pointerleave',leave);window.addEventListener('pointermove',pmove);window.addEventListener('pointerup',pup);window.addEventListener('keydown',kd);window.addEventListener('keyup',ku);
   const ft:number[]=[],stats={calls:0,tris:0,pr,avgMs:0,merged};let prevT=performance.now();
   let raf=0,last=performance.now(),lastPose='';
   const draw=(now:number)=>{const dt=Math.min(.1,(now-last)/1000);last=now;const bt=bref.current;
@@ -219,15 +257,23 @@ export function DcHall3D({board,siteId,hallId,heatMap:heat0=false,onPickRack,onO
       const sp=Math.hypot(wv.f,wv.s);if(sp>.01){const p=walkMove({x:walker.x,z:walker.z},walker.yaw,{f:wv.f,s:wv.s},sp*dt,blockNow(),bounds);if(p.x===walker.x&&p.z===walker.z){wv.f*=.3;wv.s*=.3;}walker.x=p.x;walker.z=p.z;}else{wv.f=0;wv.s=0;}}}
     cam.position.set(walker.x-cx,1.65,walker.z-cz);cam.rotation.set(walker.pitch,walker.yaw,0,'YXZ');}
    if(lods.length){const cp=cam.position;let ch=false;for(const l of lods){const near=cp.distanceTo(l.c)<14;if(l.near.visible!==near){l.near.visible=near;l.far.visible=!near;ch=true;}}if(ch)needRender=true;}
-   const pose=`${walker.x.toFixed(3)},${walker.z.toFixed(3)},${walker.yaw.toFixed(4)},${walker.pitch.toFixed(4)}`,walkMoved=vref.current==='walk'&&pose!==lastPose;lastPose=pose;
+   const pose=`${walker.x.toFixed(3)},${walker.z.toFixed(3)},${walker.yaw.toFixed(4)},${walker.pitch.toFixed(4)}`,walkMoved=vref.current==='walk'&&pose!==lastPose;lastPose=pose;if(walkMoved||rig?.active)emitHover(null);
+   {const want=vref.current==='walk'?nearestFront():(selRef.current?.rackId??null);if(bref.current===null&&(want??'')!==detail.rack)setDetail(want);}
    const movedCam=rig?rig.update(dt):false,leavesMoving=leaves.some(l=>Math.abs(((l.o.userData.off as number|undefined)??0)-(openAisles.has(l.aisle)?l.travel:0))>.002);
    if(!(needRender||movedCam||bt!==null||leavesMoving||walkMoved)){raf=requestAnimationFrame(draw);return;}needRender=false;
    renderer.render(scene,cam);stats.calls=renderer.info.render.calls;stats.tris=renderer.info.render.triangles;
    ft.push(now-prevT);prevT=now;if(ft.length>=30&&fixedPixelRatio===undefined){const avg=ft.reduce((a,b)=>a+b,0)/ft.length;ft.length=0;const np=avg>20?Math.max(.5,pr-.25):avg<12?Math.min(maxPr,pr+.25):pr;if(np!==pr){pr=np;renderer.setPixelRatio(pr);resize();}stats.pr=pr;stats.avgMs=Math.round(avg);}
    raf=requestAnimationFrame(draw);};
   raf=requestAnimationFrame(draw);
-  (el as unknown as {__dc3d?:unknown}).__dc3d={walker,openAisles,staged:staged.length,stats,scene,kick:()=>{needRender=true;}};/* test/QA hook */
-  return()=>{window.removeEventListener('blur',blurK);if(rig)pose.cam=rig.getPose();el.removeEventListener('wheel',wh);shell?.removeEventListener('wheel',whShell);cancelAnimationFrame(raf);ro.disconnect();rig?.dispose();rigRef.current=undefined;window.removeEventListener('pointermove',pmove);window.removeEventListener('pointerup',pup);window.removeEventListener('keydown',kd);window.removeEventListener('keyup',ku);
+  /* test/QA hooks: select a rack like a click; list the detailed rack's sockets (client px) and whether a ray there hits them */
+  const selectRack=(rackId:string)=>{let found:T.Object3D|undefined;g.traverse(o=>{if(!found&&(o.userData.slot as {rackId?:string}|undefined)?.rackId===rackId)found=o;});const body=found?.children.find(c=>c.userData.rackId===rackId);act(body??found);};
+  const hallPorts=()=>{const r=renderer.domElement.getBoundingClientRect(),out:{scene:'hall';device:string;port:string;x:number;y:number;visible:boolean}[]=[];cam.updateMatrixWorld();detail.grp?.updateMatrixWorld(true);
+   for(const [device,a] of detail.apps)for(const [port,sk] of a.sockets){const c=new T.Box3().setFromObject(sk.mesh).getCenter(new T.Vector3()).project(cam),x=r.left+(c.x*.5+.5)*r.width,y=r.top+(1-(c.y*.5+.5))*r.height;let visible=false;
+    if(Math.abs(c.x)<=1&&Math.abs(c.y)<=1&&c.z<1){ray.setFromCamera(new T.Vector2(c.x,c.y),cam);const hp=portFromHits(ray.intersectObjects(detail.hits,true));visible=hp?.device===device&&hp.port===port;}
+    out.push({scene:'hall',device,port,x:Math.round(x),y:Math.round(y),visible});}return out;};
+  (window as unknown as {__atlasHallPorts?:()=>unknown}).__atlasHallPorts=hallPorts;
+  (el as unknown as {__dc3d?:unknown}).__dc3d={walker,openAisles,staged:staged.length,stats,scene,kick:()=>{needRender=true;},selectRack,detailRack:()=>detail.rack};
+  return()=>{if((window as unknown as {__atlasHallPorts?:unknown}).__atlasHallPorts===hallPorts)delete (window as unknown as {__atlasHallPorts?:unknown}).__atlasHallPorts;emitHover(null);cancelAnimationFrame(hovRaf);cv.removeEventListener('pointermove',hover);cv.removeEventListener('pointerleave',leave);window.removeEventListener('blur',blurK);if(rig)pose.cam=rig.getPose();el.removeEventListener('wheel',wh);shell?.removeEventListener('wheel',whShell);cancelAnimationFrame(raf);ro.disconnect();rig?.dispose();rigRef.current=undefined;window.removeEventListener('pointermove',pmove);window.removeEventListener('pointerup',pup);window.removeEventListener('keydown',kd);window.removeEventListener('keyup',ku);
    scene.traverse(o=>{const mm=o as T.Mesh;mm.geometry?.dispose();const ms=mm.material;if(Array.isArray(ms))ms.forEach(x=>x.dispose());else (ms as T.Material|undefined)?.dispose();});renderer.dispose();cv.remove();};
  },[buildKey,overlay,view,reduced,buildT!==null]); // eslint-disable-line react-hooks/exhaustive-deps
  useEffect(()=>{if(!hint)return;const t=setTimeout(()=>setHint(''),6000);return()=>clearTimeout(t);},[hint]);

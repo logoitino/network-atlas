@@ -63,7 +63,7 @@ export const NETWORK_SPECS:Record<string,DeviceSpec>={
   powerW:{typical:250,max:360},ports:[...DC_SFP28,g(8,'QSFP28',[40,100],{role:'uplink'})],switchingCapacityGbps:4000,macEntries:288000,jumboMtu:9216,bufferMB:32,vlansMax:4093,vlanIdRange:[1,4094],
   features:{...FS_JUNOS_EX,vxlan:Y_('VXLAN with EVPN'),evpn:Y_(),stacking:{s:'yes',note:'Virtual Chassis (2 members) / Virtual Chassis Fabric',approx:true},mlag:{s:'yes',note:'MC-LAG or EVPN-VXLAN ESI-LAG multihoming',approx:true}},
   source:{title:'QFX5120 Switch Datasheet (Juniper)',url:'https://www.juniper.net/us/en/products/switches/qfx-series/qfx5120-ethernet-switch-datasheet.html'},confidence:'approx',notes:['Datasheet page did not load during research; values are published class figures and should be re-verified.']},
- 'cx-8325-jl625a':{vendor:'HPE Aruba',model:'CX 8325-48Y8C (JL625A)',sku:['JL625A','JL626A'],family:'CX 8325',osFamily:'AOS-CX',rackUnits:1,weightKg:10,airflow:['port-to-power (JL625A)','power-to-port (JL626A)'],
+ 'cx-8325-jl625a':{vendor:'HPE Aruba',model:'CX 8325-48Y8C (JL625A)',sku:['JL624A','JL625A'],family:'CX 8325',osFamily:'AOS-CX',rackUnits:1,weightKg:10,airflow:['port-to-power (JL625A)','power-to-port (JL626A)'],
   psu:{slots:2,options:[{watts:800,type:'AC'}],redundancy:'1+1'},fans:{trays:6,hotSwap:true},ports:[...DC_SFP28,g(8,'QSFP28',[40,100],{role:'uplink'})],
   switchingCapacityGbps:6400,forwardingMpps:2000,bufferMB:32,dramGB:16,macEntries:98304,ipv4Routes:131072,arpEntries:120000,vlansMax:4040,jumboMtu:9198,features:FS_AOSCX_8325,
   source:{title:'HPE Aruba Networking CX 8325 Switch Series data sheet',url:'https://www.hpe.com/psnow/doc/a00056519enw'},confidence:'datasheet',approx:['macEntries','ipv4Routes','arpEntries','vlansMax','jumboMtu','psu']},

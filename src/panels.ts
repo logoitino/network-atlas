@@ -211,7 +211,7 @@ function paintBeacon(extras:Extra[],legend?:string[]):Extra[]{
  return extras.map(e=>blue.has(e)?{...e,fill:'#3b82f6'}:e);
 }
 /** Short legend printed beside a jack: CON / MGMT / USB / BMC for service jacks, else the port number. */
-export function jackLegend(j:Pick<Jack,'label'|'type'|'conn'>&{legend?:string}):string{
+export function jackLegend(j:Pick<Jack,'label'|'type'|'conn'>&{legend?:string;module?:string}):string{
  if(j.legend!==undefined)return j.legend;
  // host NIC labels lead with the OS interface name ("eno1 · LOM port 1"): the printed legend comes from the text after it
  const l=/^[a-z][a-z0-9]* · /.test(j.label)?j.label.replace(/^[a-z][a-z0-9]* · /,''):j.label,head=l.split(' · ')[0].replace(/\s*\([^)]*\)/g,'').trim();
@@ -226,7 +226,8 @@ export function jackLegend(j:Pick<Jack,'label'|'type'|'conn'>&{legend?:string}):
  const m=head.match(/^(LOM|OCP NIC) port (\d+)/i);if(m)return `${/^lom/i.test(m[1])?'LOM':'OCP'}${m[2]}`;
  // Lane-suffixed names (EOS Ethernet29/1, FBOSS eth1/29/1): the port number is the one before the lane.
  const nums=head.match(/\d+/g)??[];
- if(j.type==='qsfp'&&nums.length>=2&&/\/1$/.test(head))return nums[nums.length-2];
+ // a line-card jack (module bay) names slot/port (NX-OS Ethernet2/1): the lane form needs three numbers there (EOS Ethernet3/5/1) — QA40b P0
+ if(j.type==='qsfp'&&nums.length>=(j.module?3:2)&&/\/1$/.test(head))return nums[nums.length-2];
  return nums[nums.length-1]??'';
 }
 /** Where to print a plug tag (e.g. 'C6', 'DAC') so it never covers a jack: outside the port field, beyond the port number. */
@@ -477,8 +478,9 @@ function baseSpec(d:D):PanelSpec{
  }
  if(d.kind==='router'){
   // Catalyst 8300-2N2S-4T2X (2RU): two NIM + two SM bays, 4 × 1G RJ-45, 2 × 10G SFP+.
-  const jacks:Jack[]=[0,1,2,3].map(i=>({x:30+i*13,y:20,w:10,h:8,type:'rj45' as const,conn:'RJ45' as const,label:`GigabitEthernet0/0/${i}`,slot:i<2?`Cu${i+1}`:undefined}));
-  [4,5].forEach((n,i)=>jacks.push({x:90+i*14,y:20.5,w:11,h:7,type:'sfp',conn:'SFP+',label:`TenGigabitEthernet0/0/${n}`,slot:`Fo${i+1}`}));
+  // C8300 HIG Table 3: stacked pairs, even on top — 0/0/0 + 0/0/2 on the upper row, 0/0/1 + 0/0/3 below; 10G 0/0/4 over 0/0/5
+  const jacks:Jack[]=[0,1,2,3].map(i=>({x:30+Math.floor(i/2)*13,y:i%2?22:11,w:10,h:8,type:'rj45' as const,conn:'RJ45' as const,label:`GigabitEthernet0/0/${i}`,slot:i<2?`Cu${i+1}`:undefined}));
+  [4,5].forEach((n,i)=>jacks.push({x:62,y:i?23:12,w:11,h:7,type:'sfp',conn:'SFP+',label:`TenGigabitEthernet0/0/${n}`,slot:`Fo${i+1}`}));
   // I/O side service ports (C8300 hardware installation guide, Figure 3 / Table 3): USB-A 3.0 (USB 0), RJ-45 console,
   // micro-USB console and USB-C 3.0 (USB 1).
   jacks.push({x:-62,y:23,w:8,h:4,type:'usb',conn:'USB',label:'USB 0 · Type-A 3.0'},{x:-50,y:20,w:10,h:8,type:'rj45',conn:'management',label:'CON · RJ-45 console'},{x:-36,y:23,w:5,h:3,type:'usb',conn:'USB',label:'Micro-USB console'},{x:-27,y:23,w:6,h:3,type:'usb',conn:'USB',label:'USB 1 · Type-C 3.0'});
@@ -1128,7 +1130,7 @@ export const MODULE_BAYS:Record<string,ModuleBay[]>={
  'c9300-48p':BAYS([['NM',1,'nm','C9300-NM-8X',['C9300-NM-8X','C9300-NM-4G','C9300-NM-4M','C9300-NM-2Q','C9300-NM-2Y','C9300-NM-BLANK']]]),
  'c9300x-48hx':BAYS([['NM',1,'nm','C9300X-NM-8Y',['C9300X-NM-8Y','C9300X-NM-2C','C9300X-NM-8M','C9300-NM-BLANK']]]),
  'c9407r':BAYS([['LC1',1,'lc','C9400-LC-48U',C9400_LC],['LC2',2,'lc','C9400-LC-48U',C9400_LC],['SUP3',3,'sup','C9400-SUP-1',C9400_SUP],['SUP4',4,'sup','C9400-SUP-BLANK',C9400_SUP],['LC5',5,'lc','C9400-LC-24XS',C9400_LC],['LC6',6,'lc','C9400-LC-48T',C9400_LC],['LC7',7,'lc','C9400-LC-BLANK',C9400_LC]]),
- 'nexus-9508':BAYS([['LC1',1,'lc','N9K-X9736C-FX',N9K_LC],['LC2',2,'lc','N9K-X9736C-FX',N9K_LC],['LC3',3,'lc','N9K-X97160YC-EX',N9K_LC],['LC4',4,'lc','N9K-X9716D-GX',N9K_LC],['LC5',5,'lc','N9K-C9508-LC-BLANK',N9K_LC],['LC6',6,'lc','N9K-C9508-LC-BLANK',N9K_LC],['LC7',7,'lc','N9K-C9508-LC-BLANK',N9K_LC],['LC8',8,'lc','N9K-C9508-LC-BLANK',N9K_LC],['SUP27',27,'sup','N9K-SUP-B+',N9K_SUP],['SUP28',28,'sup','N9K-SUP-BLANK',N9K_SUP]]),
+ 'nexus-9508':BAYS([['LC1',1,'lc','N9K-X9736C-FX',N9K_LC],['LC2',2,'lc','N9K-X9736C-FX',N9K_LC],['LC3',3,'lc','N9K-X97160YC-EX',N9K_LC],['LC4',4,'lc','N9K-X9736C-FX',N9K_LC],['LC5',5,'lc','N9K-C9508-LC-BLANK',N9K_LC],['LC6',6,'lc','N9K-C9508-LC-BLANK',N9K_LC],['LC7',7,'lc','N9K-C9508-LC-BLANK',N9K_LC],['LC8',8,'lc','N9K-C9508-LC-BLANK',N9K_LC],['SUP27',27,'sup','N9K-SUP-B+',N9K_SUP],['SUP28',28,'sup','N9K-SUP-BLANK',N9K_SUP]]),
  'c8300-2n2s-4t2x':BAYS([['NIM1',1,'nim','NIM-BLANK',['NIM-BLANK','NIM-2T','NIM-4T']],['NIM2',2,'nim','NIM-BLANK',['NIM-BLANK','NIM-2T','NIM-4T']]]),
  'arista-7804r4':BAYS([['SUP1',1,'sup','7800R4-SUP',R4_SUP],['SUP2',2,'sup','7800-SUP-BLANK',R4_SUP],['LC3',3,'lc','7800R4C-36PE-LC',R4_LC],['LC4',4,'lc','7800R4C-36PE-LC',R4_LC],['LC5',5,'lc','7800-LC-BLANK',R4_LC],['LC6',6,'lc','7800-LC-BLANK',R4_LC]]),
 };
@@ -1166,16 +1168,20 @@ function cardJacks(card:ModuleCard,bay:ModuleBay,r:{x:number;y:number;w:number;h
  return out;
 }
 /** Generic modular chassis: slots stacked top to bottom, PSUs in a row at the bottom. */
-function chassisSpec(model:string,d:D|undefined,o:{rear?:Extra[];u:number;brand:string;title:string;body:string;bezel:string;ink:string;order:string[];psus:number;psuLabel?:string;note:string;slotName:(bay:ModuleBay,card:ModuleCard,conn:Conn,i:number)=>string|undefined;fans?:number}):PanelSpec{
+function chassisSpec(model:string,d:D|undefined,o:{rear?:Extra[];u:number;brand:string;title:string;body:string;bezel:string;ink:string;/** one row per entry; an array puts bays side by side (left to right) */order:(string|string[])[];/** non-bay modules drawn as one extra row below the slots (e.g. system controllers) */extraRow?:{text:string;label:string}[];psus:number;psuLabel?:string;note:string;slotName:(bay:ModuleBay,card:ModuleCard,conn:Conn,i:number)=>string|undefined;fans?:number}):PanelSpec{
  const bays=MODULE_BAYS[model],H=o.u*U_H,top=-H/2+8,psuH=Math.min(56,H*.14),slotArea=H-16-psuH-8,slotH=slotArea/o.order.length,x0=-158,w=316;
  const jacks:Jack[]=[],extras:Extra[]=[];
- o.order.forEach((bayId,k)=>{const bay=bays.find(b=>b.bay===bayId)!,card=d?bayCard(d,bayId)!:MODULE_CARDS[bay.def],y=top+k*slotH;
-  extras.push({kind:'module',x:x0,y,w,h:slotH-3,fill:card.kind==='blank'?'#3a4046':card.kind==='sup'?'#2f3a44':'#2a3036',text:card.kind==='blank'?`Slot ${bay.num} · blank`:card.kind==='sup'?`${bayId} · ${card.pid}`:'',label:`${bayId}: ${card.pid} — ${card.label}`});
-  jacks.push(...cardJacks(card,bay,{x:x0,y,w,h:slotH-3},(conn,i)=>o.slotName(bay,card,conn,i)));
+ const rows=o.order.length+(o.extraRow?.length?1:0),rowH=slotArea/rows;void slotH;
+ o.order.forEach((row,k)=>{const ids=Array.isArray(row)?row:[row],cw=w/ids.length,y=top+k*rowH;
+  ids.forEach((bayId,c)=>{const bay=bays.find(b=>b.bay===bayId)!,card=d?bayCard(d,bayId)!:MODULE_CARDS[bay.def],x=x0+c*cw,cw2=cw-(ids.length>1?3:0);
+   extras.push({kind:'module',x,y,w:cw2,h:rowH-3,fill:card.kind==='blank'?'#3a4046':card.kind==='sup'?'#2f3a44':'#2a3036',text:card.kind==='blank'?`Slot ${bay.num} · blank`:card.kind==='sup'?`${bayId} · ${card.pid}`:'',label:`${bayId}: ${card.pid} — ${card.label}`});
+   jacks.push(...cardJacks(card,bay,{x,y,w:cw2,h:rowH-3},(conn,i)=>o.slotName(bay,card,conn,i)));});
  });
+ if(o.extraRow?.length){const n=o.extraRow.length,cw=w/n,y=top+o.order.length*rowH;o.extraRow.forEach((m,c)=>extras.push({kind:'module',x:x0+c*cw,y,w:cw-3,h:rowH-3,fill:'#2b343c',text:m.text,label:m.label}));}
  const pw=w/o.psus;for(let i=0;i<o.psus;i++)extras.push({kind:'psu',x:x0+i*pw+1,y:H/2-psuH-6,w:pw-3,h:psuH,fill:'#9aa4ab',text:`PSU ${i+1}`});
  extras.push(...ledCol(-166,top+4,3,7));
- return rack({u:o.u,body:o.body,bezel:o.bezel,ink:o.ink,brand:o.brand,model:o.title,view:'Front',jacks,extras,fans:o.fans??1,note:o.note,...(o.rear?{rearExtras:o.rear}:{})});
+ // a chassis with its own rear module column (fabric modules + fan trays) draws no generic rear fans on top of it (QA40b)
+ return rack({u:o.u,body:o.body,bezel:o.bezel,ink:o.ink,brand:o.brand,model:o.title,view:'Front',jacks,extras,fans:o.rear?0:o.fans??1,note:o.note,...(o.rear?{rearExtras:o.rear}:{})});
 }
 /** Rear module column of a chassis: n fabric modules side by side above a row of fan trays. */
 const chassisRear=(u:number,fm:number,fans:number,fmPid:string,fanPid:string):Extra[]=>{const H=u*U_H,fw=300/fm,fh=H*.45,top=-H/2+10,out:Extra[]=[];for(let i=0;i<fm;i++)out.push({kind:'module',x:-150+i*fw,y:top,w:fw-4,h:fh,fill:'#30363c',text:`FM${i+1}`,label:`Fabric module ${i+1} · ${fmPid}`});const tw=300/fans;for(let i=0;i<fans;i++)out.push({kind:'module',x:-150+i*tw,y:top+fh+8,w:tw-4,h:H*.38,fill:'#25292d',text:`FAN ${i+1}`,label:`Fan tray ${i+1} · ${fanPid}`});return out;};
@@ -1198,11 +1204,12 @@ function c9407rSpec(d?:D):PanelSpec{
   const bay=MODULE_BAYS.c9407r.find(b=>b.bay===j.module)!,card=bayCard(d,bay.bay)!,k=(counters.get(j.module)??0)+1;counters.set(j.module,k);
   const same=card.pid===bay.def;return {...j,slot:same?def.get(j.module)?.[k-1]:`${j.type==='rj45'?'Cu':'Fo'}${1000+bay.num*100+k}`};})};
 }
-const N9508_ORDER=['LC1','LC2','LC3','LC4','SUP27','SUP28','LC5','LC6','LC7','LC8'];
+// Nexus 9508 HIG: line cards 1–8 top to bottom, then the two supervisors (slots 27/28) side by side, then the system controllers (29/30)
+const N9508_ORDER:(string|string[])[]=['LC1','LC2','LC3','LC4','LC5','LC6','LC7','LC8',['SUP27','SUP28']];
 function n9508Spec(d?:D):PanelSpec{
- return chassisSpec('nexus-9508',d,{u:13,brand:'Cisco',title:'Nexus 9508 · 8-slot modular chassis',body:'#25292d',bezel:'#454c53',ink:'#e9eef0',order:N9508_ORDER,psus:8,fans:3,
+ return chassisSpec('nexus-9508',d,{u:13,brand:'Cisco',title:'Nexus 9508 · 8-slot modular chassis',body:'#25292d',bezel:'#454c53',ink:'#e9eef0',order:N9508_ORDER,extraRow:[{text:'SC1 · N9K-SC-A',label:'System controller 1 (slot 29) · N9K-SC-A'},{text:'SC2 · N9K-SC-A',label:'System controller 2 (slot 30) · N9K-SC-A'}],psus:8,fans:3,
   rear:chassisRear(13,6,3,'N9K-C9508-FM-E2','N9K-C9508-FAN'),
-  note:'Front: 8 line-card slots (1–8) with the two supervisors (slots 27/28) in the middle, up to 8 × 3 kW PSUs at the bottom. Rear: 6 fabric modules (slots 21–26) and 3 fan trays. Slot placement approximated from Cisco photos.',
+  note:'Front (Nexus 9508 HIG): line cards 1–8 top to bottom, supervisors 27/28 side by side, system controllers 29/30, up to 8 × 3 kW PSUs at the bottom. Rear: 6 fabric modules (slots 21–26, N9K-C9508-FM-E2 for the -FX/-EX cards) and 3 fan trays. Default: 3 × X9736C-FX + X97160YC-EX.',
   slotName:(bay,_c,conn,i)=>`${conn==='RJ45'?'Cu':'Fo'}${bay.num*100+i}`});
 }
 const R4_ORDER=['LC3','LC4','SUP1','SUP2','LC5','LC6'];
@@ -1287,7 +1294,7 @@ function v30Spec(m:string|undefined):PanelSpec|undefined{
   case 'arista-7280cr3a-32d4':{
    const a=grid(32,{x0:-152,y0:-15,pitch:16.4,rowGap:16,w:14.5,h:12,conn:'QSFP28',name:p=>`Ethernet${p}/1`});
    const b=grid(4,{x0:118,y0:-15,pitch:19,rowGap:16,w:16,h:12,conn:'QSFP-DD',name:p=>`Ethernet${32+p}/1`});
-   return rack({u:1,...AR,model:'7280CR3A-32D4 · 32 × 100G QSFP + 4 × 400G QSFP-DD',view:'Front',jacks:[...a,...b],extras:ledCol(-164,-15,4,7),fans:5,
+   return rack({u:1,...AR,model:'7280CR3-32D4 · 32 × 100G QSFP + 4 × 400G QSFP-DD',view:'Front',jacks:[...a,...b],extras:ledCol(-164,-15,4,7),fans:3,
     note:'1RU Jericho2C deep-buffer router: 32 × 100G QSFP and 4 × 400G QSFP-DD (Arista 7280R3 datasheet).'});
   }
   // ── Arista campus ──
@@ -1309,7 +1316,7 @@ function v30Spec(m:string|undefined):PanelSpec|undefined{
    const a=rj(12,{x0:-74,pitch:9.6,name:n=>`Ethernet${n} · 1G PoE 30 W`});
    const b=rj(2,{x0:-14,pitch:9.6,first:12,name:n=>`Ethernet${n} · 5G PoE 60 W`,rate:()=>5});
    const c:Jack[]=[{x:-2,y:-9,w:7.8,h:7.4,type:'rj45',conn:'RJ45',label:'Ethernet15 · 5G · PoE PD in, up to 90 W',legend:'15',rate:5},{x:-2,y:1.5,w:7.8,h:7.4,type:'rj45',conn:'RJ45',label:'Ethernet16 · 5G',legend:'16',rate:5}];
-   const s=[...sfps(2,{x0:12,conn:'SFP+',name:i=>`Ethernet${16+i}`}),{x:30,y:-11,w:9,h:7,type:'rj45' as const,conn:'management' as const,label:'Management1 · RJ-45'},{x:30,y:1,w:9,h:7,type:'rj45' as const,conn:'management' as const,label:'Console (RJ-45)'},{x:44,y:-5,w:9,h:8,type:'blank' as const,conn:'management' as const,label:'DC power input (external PSU; or PoE PD on Ethernet15)'}];
+   const s=[...sfps(2,{x0:12,conn:'SFP+',name:i=>`Ethernet${16+i}`}),/* 710P QSG fig 8-2: no management port — in-band only; USB + console */{x:31,y:-10,w:7,h:3.5,type:'usb' as const,conn:'USB' as const,label:'USB Type-A'},{x:30,y:1,w:9,h:7,type:'rj45' as const,conn:'management' as const,label:'Console (RJ-45)'},{x:44,y:-5,w:9,h:8,type:'blank' as const,conn:'management' as const,label:'DC power input (external PSU; or PoE PD on Ethernet15)'}];
    return {...rack({u:1,...AR,model:'710P-16P · half-width fanless PoE',view:'Front',jacks:[...a,...b,...c,...s],extras:[...ledCol(-84,-10,3,6),{kind:'button',x:-84,y:10,w:4,h:4,fill:'#c9d1d6',label:'MODE'}],fans:0,
     note:'Half-width 1U fanless switch (two per 1U tray): 12 × 1G PoE (30 W), 2 × 5G PoE (60 W), one 5G PD port that can power the switch from 802.3bt (90 W), one 5G and 2 × 10G SFP+ (Arista 710P datasheet).'}),w:180};
   }
@@ -1413,9 +1420,9 @@ function v30Spec(m:string|undefined):PanelSpec|undefined{
   }
   case 'opengear-cm8148':{
    const ser:Jack[]=[];for(let i=0;i<48;i++)ser.push({x:-130+Math.floor(i/2)*9.4,y:i%2?1.5:-9,w:7.8,h:7.4,type:'rj45',conn:'management',label:`ports-${i+1} · Serial ${i+1} (RS-232 console, Cisco rolled)`,legend:String(i+1)});
-   const net:Jack[]=[{x:100,y:-9,w:7.8,h:7.4,type:'rj45',conn:'RJ45',label:'net1 · GbE'},{x:100,y:1.5,w:7.8,h:7.4,type:'rj45',conn:'RJ45',label:'net2 · GbE'},{x:112,y:-8,w:9,h:6.6,type:'sfp',conn:'SFP',label:'net3 · SFP (1G)'},{x:112,y:2,w:9,h:6.6,type:'sfp',conn:'SFP',label:'net4 · SFP (1G)'},{x:126,y:-9,w:7.8,h:7.4,type:'rj45',conn:'management',label:'Console (local RJ-45)'},{x:126,y:2,w:8,h:5,type:'usb',conn:'USB',label:'USB'}];
+   const net:Jack[]=[{x:100,y:-9,w:7.8,h:7.4,type:'rj45',conn:'RJ45',label:'net1 · GbE'},{x:100,y:1.5,w:7.8,h:7.4,type:'rj45',conn:'RJ45',label:'net2 · GbE'},{x:112,y:-8,w:9,h:6.6,type:'sfp',conn:'SFP+',label:'net3 · SFP+ (10G)'},{x:112,y:2,w:9,h:6.6,type:'sfp',conn:'SFP+',label:'net4 · SFP+ (10G)'},{x:126,y:-9,w:7.8,h:7.4,type:'rj45',conn:'management',label:'Console (local RJ-45)'},{x:126,y:2,w:8,h:5,type:'usb',conn:'USB',label:'USB'}];
    return rack({u:1,body:'#1f2a33',bezel:'#3b4a56',ink:'#e9eef0',brand:'Opengear',model:'CM8148 console server · 48 × serial',view:'Front',jacks:[...ser,...net],extras:ledCol(-160,-10,3,7),legend:['POWER','STATUS','ALARM'],fans:1,
-    note:'Out-of-band console server: 48 RJ-45 serial ports (Cisco rolled pinout, straight Cat6 or rollover to device consoles), 2 × GbE + 2 × SFP management uplinks (Opengear CM8100 family; port mix approximated).'});
+    note:'Out-of-band console server: 48 RJ-45 serial ports (Cisco rolled pinout, straight Cat6 or rollover to device consoles), 2 × 1000BASE-T + 2 × 10G SFP+ uplinks (CM8148-10G); dual internal PSUs (2 × C14), fixed fans.'});
   }
  }
  return undefined;

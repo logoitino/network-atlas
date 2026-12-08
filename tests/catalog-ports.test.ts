@@ -168,7 +168,7 @@ test('QA40 part A: FortiGate 100F 12 RJ-45 + 4 shared pairs + 4 SFP (no port21�
  const {jackLegend}=await import('../src/panels.ts');const {deviceComponents}=await import('../src/anatomy.ts');
  const fg=panelSpec({...make('firewall',0),modelKey:'fortigate-100f'} as Device).jacks;
  assert.equal(fg.filter(j=>/^port\d+$/.test(j.label)).length,16,'port1–12 + port17–20');assert.ok(!fg.some(j=>/^port2[1-4]/.test(j.label)));
- assert.equal(fg.filter(j=>/shared media/.test(j.label)).length,8);assert.ok(fg.some(j=>j.label==='x2'&&j.slot==='Fo10')&&fg.some(j=>j.label==='port17'&&j.slot==='Fo2'),'slot ids stable');
+ assert.equal(fg.filter(j=>/shared.media/.test(j.label)).length,8);assert.equal(fg.filter(j=>j.combo).length,4,'SFP faces are combo jacks of Cu15–18, not slots');assert.ok(fg.some(j=>j.label==='x2'&&j.slot==='Fo10')&&fg.some(j=>j.label==='port17'&&j.slot==='Fo2'),'slot ids stable');
  const pa=panelSpec({...make('firewall',0),modelKey:'pa-3220'} as Device);assert.ok(pa.jacks.some(j=>j.label==='HA1-B')&&pa.jacks.some(j=>/^HSCI/.test(j.label)));
  assert.equal(pa.extras.filter(e=>e.kind==='led').length,8);assert.ok(!pa.extras.some(e=>e.kind==='screen'));
  const nx={...make('switch',0),reference:'nexus-93180yc-fx3'} as Device,nxs=panelSpec(nx);

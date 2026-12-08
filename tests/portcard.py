@@ -47,6 +47,19 @@ def main():
         if ps:
             q = ps[len(ps) // 2]; pg.mouse.move(q['x'], q['y']); pg.wait_for_timeout(500); clear_of(pg, [q['x'] - 3, q['y'] - 3, q['x'] + 3, q['y'] + 3])
         rack3d = len(ps)
+        # DC hall 3D: the selected cabinet opens its front door and shows its devices; hovering a socket shows the card
+        L.view('floor'); pg.wait_for_timeout(1200)
+        if pg.get_by_role('button', name='Adopt the racks on this board').count():
+            pg.get_by_role('button', name='Adopt the racks on this board').click(); pg.wait_for_timeout(1200)
+        pg.locator('.dc-seg.dc-dim button', has_text='3D').first.click(); pg.wait_for_timeout(3500)
+        rid = next(d['rack'] for d in L.board()['devices'] if d.get('rack') and d['kind'] in ('switch', 'router'))
+        pg.evaluate("id=>document.querySelector('.dc3-host').__dc3d.selectRack(id)", rid); pg.wait_for_timeout(2500)
+        assert pg.evaluate("document.querySelector('.dc3-host').__dc3d.detailRack()") == rid, 'selected cabinet is detailed'
+        pg.keyboard.press('Escape'); pg.mouse.move(5, 520); pg.wait_for_timeout(200)
+        hp = pg.evaluate("(window.__atlasHallPorts?.()||[]).filter(p=>p.visible)"); assert hp, 'visible sockets in the DC hall'
+        q = hp[len(hp) // 2]; pg.mouse.move(q['x'] - 20, q['y']); pg.wait_for_timeout(150); pg.mouse.move(q['x'], q['y']); pg.wait_for_timeout(600); clear_of(pg, [q['x'] - 3, q['y'] - 3, q['x'] + 3, q['y'] + 3])
+        pg.mouse.down(); pg.wait_for_timeout(150); expect(pg.locator('.port3d-layer')).to_have_count(0); pg.mouse.up(); pg.wait_for_timeout(200)
+        hall3d = len(hp)
         # 3D bench: hovering a socket shows the card beside its projected rect
         pg.goto(pg.url.split('#')[0] + '#network'); pg.wait_for_timeout(1200); L.view('3d'); pg.wait_for_timeout(2500)
         ps = pg.evaluate("(window.__atlas3dPorts?.()||[]).filter(p=>p.visible&&p.scene==='network')"); assert ps, 'visible 3D sockets'
@@ -62,7 +75,7 @@ def main():
         assert pg.locator('.dock-inspector, [aria-label="Port settings"], .builder-dock').count() > 0
         assert not L.errors, L.errors
         b.close()
-    print(f'Port card ({rack3d} rack sockets visible): 2D hover/focus, pin + Shut/No shut + Esc, DC rack elevation + 3D racks, 3D bench, Diagram pills hover/focus/Esc/Enter — never over the port: passed')
+    print(f'Port card ({rack3d} rack / {hall3d} DC-hall sockets visible): 2D hover/focus, pin + Shut/No shut + Esc, DC rack elevation + 3D racks + DC hall 3D, 3D bench, Diagram pills hover/focus/Esc/Enter — never over the port: passed')
 
 if __name__ == '__main__':
     main()
