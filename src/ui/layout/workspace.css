@@ -151,3 +151,20 @@ body.ws-resizing,body.ws-resizing *{user-select:none!important}
 /* overlays that sat above a bottom tray drop to the canvas bottom when the tray lives elsewhere */
 .lab-stage.ws-on:is(.ws-tray-left,.ws-tray-right,.ws-tray-top,.ws-tray-float) .scene.full-canvas{--tray-h:0px}
 }
+@media (min-width:601px){
+/* v38 QA P1-3: the rail's edge rules carry the same specificity as its base rule (they lost to it before) */
+.lab-stage.ws-on .scene.full-canvas > .ws-rail.ws-dock.edge-left{left:10px;right:auto;top:10px;bottom:auto;transform:none}
+.lab-stage.ws-on .scene.full-canvas > .ws-rail.ws-dock.edge-right{left:auto;right:10px;top:10px;bottom:auto;transform:none}
+.lab-stage.ws-on .scene.full-canvas > .ws-rail.ws-dock.edge-top{left:50%;right:auto;top:8px;bottom:auto;transform:translateX(-50%);flex-direction:row;height:auto}
+.lab-stage.ws-on .scene.full-canvas > .ws-rail.ws-dock.edge-bottom{left:50%;right:auto;top:auto;bottom:12px;transform:translateX(-50%);flex-direction:row;height:auto}
+.lab-stage.ws-on.ws-tray-bottom:not(.ws-tray-collapsed) .scene.full-canvas > .ws-rail.ws-dock.edge-bottom{bottom:calc(var(--ws-tray) + 12px)}
+.lab-stage.ws-on.ws-tray-bottom.ws-tray-collapsed .scene.full-canvas > .ws-rail.ws-dock.edge-bottom{bottom:50px}
+.lab-stage.ws-on.ws-tray-top .scene.full-canvas > .ws-rail.ws-dock.edge-top{top:calc(var(--ws-tray) + 8px)}
+.lab-stage.ws-on.ws-tray-left .scene.full-canvas > .ws-rail.ws-dock.edge-left{left:calc(var(--ws-tray) + 10px)}
+.lab-stage.ws-on.ws-tray-right .scene.full-canvas > .ws-rail.ws-dock.edge-right{right:calc(var(--ws-tray) + 10px)}
+.lab-stage.ws-on.ws-tray-top .scene.full-canvas > .ws-rail.ws-dock:is(.edge-left,.edge-right){top:calc(var(--ws-tray) + 10px)}
+.scene.full-canvas:has(> .guide2.g2-dock:not(.g2-collapsed)) > .ws-rail.ws-dock.edge-right{right:calc(min(360px,46%) + 10px)}
+.ws-rail.ws-dock:is(.edge-top,.edge-bottom) .tool-rail{flex-direction:row!important;max-height:none!important;height:auto!important;flex-wrap:nowrap}
+.ws-rail.ws-dock:is(.edge-top,.edge-bottom) .tool-rail .rail-sep{width:1px;height:24px;margin:0 3px}
+.ws-rail.ws-dock:is(.edge-left,.edge-right){width:auto}
+}

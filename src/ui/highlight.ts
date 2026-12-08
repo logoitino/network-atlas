@@ -36,7 +36,15 @@ export function targetElement(t:GuideTarget):Element|undefined{
   case 'cable':return q(`svg.builder-diagram [data-cable="${esc(t.cableId)}"]`);
   case 'menu':{const items=[...document.querySelectorAll('.menu-list [role=menuitem], [role=menubar] [role=menuitem]')];const last=t.path[t.path.length-1];return items.reverse().find(e=>(e.textContent??'').trim().startsWith(last));}
   case 'tab':{const name=t.tab==='cli'?'CLI':t.tab[0].toUpperCase()+t.tab.slice(1);return [...document.querySelectorAll('.inspector-bar [role=tab]')].find(e=>(e.textContent??'').trim()===name||(t.tab==='facility'&&/Facility|Fiber map/.test(e.textContent??'')));}
-  case 'zone':case 'dc':return q('.dc-focus-ring,.dc-floor-host [data-focus=true],.dc-floor-host .focus')??q('.dc-floor-host')??q('.map-stage');
+  case 'zone':case 'dc':{
+   // the floor plan's own focus highlight (DcFloor draws .dc-focus for the focused space / rack / tray)
+   const f=q('.dc-floor-host .dc-focus rect,.dc-floor-host .dc-focus');if(f)return f;
+   // else the control that opens the asked view (Design / Monitor / Bring-up / Facility tab), never the whole canvas
+   const view=t.kind==='dc'?t.view:'floor',want=view==='bringup'?/bring.?up/i:view==='monitor'?/monitor/i:view==='facility'?/facility/i:view==='hall3d'?/3d/i:/design|floor/i;
+   const tab=[...document.querySelectorAll<HTMLElement>('.dc-floor-host [role=tab], .dc-floor-host button')].find(e=>want.test(e.textContent??'')&&e.getBoundingClientRect().width>0);
+   if(tab)return tab;
+   if(t.kind==='dc'&&t.focus){const fx=t.focus.replace(/^\w+:/,'');const hit=[...document.querySelectorAll<HTMLElement>('.dc-floor-host label, .dc-floor-host h3, .dc-floor-host h4, .dc-floor-host summary')].find(e=>(e.textContent??'').toLowerCase().includes(fx.toLowerCase())&&e.getBoundingClientRect().width>0);if(hit)return hit;}
+   return undefined;}
  }
 }
 
@@ -86,5 +94,7 @@ export async function showTarget(t:GuideTarget,h:HighlightHosts):Promise<boolean
   // the target sits under the guide panel: pan the map so it lands in the free area beside the panel
   if(av&&h.panBy&&r.right>av.left&&r.left<av.right&&r.bottom>av.top&&r.top<av.bottom&&el.closest('svg.builder-diagram')){const free=av.left>innerWidth/2?av.left/2:(av.right+innerWidth)/2;const dx=r.width<av.left-16?free-(r.left+r.width/2):(av.left-16)-r.right;h.panBy(dx,0);await new Promise(res=>setTimeout(res,520));}
   ringElement(el,label);return true;}
+ // the asked tab / part is not there (an AP has no Desktop tab): point at the device instead
+ const dev=('deviceId' in t&&t.deviceId)||undefined;if(dev&&t.kind!=='device'){const el=targetElement({kind:'device',deviceId:dev});if(el){ringElement(el,'This device');return true;}}
  return false;
 }

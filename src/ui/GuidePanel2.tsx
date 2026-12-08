@@ -4,7 +4,7 @@
    State and checks come from useGuide (learn agent); "Show me" goes through ui/highlight.ts. */
 import {useEffect,useMemo,useRef,useState,type PointerEvent as RPointerEvent} from 'react';
 import type {Board} from '../board';
-import type {HowTo,GuideStep,GuideCheck} from '../learn/howto';
+import type {HowTo,GuideStep,GuideCheck,GuideTarget} from '../learn/howto';
 import type {LearnerLevel} from '../learn/levels';
 import {useGuide} from './useGuide';
 import {assistStep,tickProgress} from '../learn/howto';
@@ -73,31 +73,47 @@ export function GuidePanel2({howTo,board,level,onBoard,onClose,onProgress,hosts,
   const up=()=>{window.removeEventListener('pointermove',mv);window.removeEventListener('pointerup',up);el.classList.remove('g2-dragging');el.style.cssText='';if(!moved)return;
    // near the right edge → dock; else snap to the nearest corner
    if(hr.width-(x+r0.width)<40&&x>hr.width/2){setPlace(q=>({...q,mode:'dock'}));return;}
-   const cx=x+r0.width/2<hr.width/2?12:hr.width-r0.width-12,cy=y+Math.min(r0.height,420)/2<hr.height/2?12:Math.max(12,hr.height-Math.min(r0.height,hr.height-24)-12);setPlace(q=>({...q,mode:'float',x:cx,y:cy}));};
+   const c=cornerFor(host,r0.width,r0.height,x+r0.width/2<hr.width/2?'l':'r',y+Math.min(r0.height,420)/2<hr.height/2?'t':'b');setPlace(q=>({...q,mode:'float',x:c.x,y:c.y}));};
   window.addEventListener('pointermove',mv);window.addEventListener('pointerup',up);};
 
  const avoid=()=>panel.current?.getBoundingClientRect()??null;
- const showMe=async(s:GuideStep)=>{const t=g.target(s);if(!t){setResult({id:s.id,ok:false,detail:'This step has nothing on screen to point at — follow the instructions below.'});return;}
+ /** A corner of the workspace clear of the docked tool rail, device tray and configure window (QA P1-9). */
+ function cornerFor(host:HTMLElement,w:number,h:number,hx:'l'|'r',vy:'t'|'b'){const hr=host.getBoundingClientRect();let l=12,r=hr.width-12,t=12,bt=hr.height-12;
+  for(const el of host.querySelectorAll<HTMLElement>(':scope > .ws-panel.ws-dock, :scope > .ws-rail')){const e=el.getBoundingClientRect();if(!e.width)continue;const rx=e.left-hr.left,ry=e.top-hr.top;
+   if(e.height>hr.height*.5){if(rx<hr.width/2)l=Math.max(l,rx+e.width+12);else r=Math.min(r,rx-12);}else if(e.width>hr.width*.5){if(ry>hr.height/2)bt=Math.min(bt,ry-12);else t=Math.max(t,ry+e.height+12);}
+   else if(rx<hr.width/2&&ry<hr.height/2)l=Math.max(l,rx+e.width+12);}
+  const hh=Math.min(h,bt-t);return {x:hx==='l'?l:Math.max(l,r-w),y:vy==='t'?t:Math.max(t,bt-hh)};}
+ const floatIt=()=>{const host=panel.current?.offsetParent as HTMLElement|null;if(!host){setPlace(q=>({...q,mode:'float'}));return;}const w=Math.min(360,host.clientWidth-24),c=cornerFor(host,w,Math.min(560,host.clientHeight-24),'r','t');setPlace(q=>({...q,mode:'float',x:c.x,y:c.y}));};
+ /** v38 QA P1-6: a step without its own target points at the device it types into, else a device it names, else the
+     guide's topology (the first racked device, else the first device). */
+ const defaultTarget=(st:GuideStep):GuideTarget|undefined=>{if(st.do.cli?.device&&board.devices.some(d=>d.id===st.do.cli!.device))return {kind:'device',deviceId:st.do.cli.device};
+  const text=`${st.title} ${st.why}`.toLowerCase(),named=[...board.devices].sort((a,b)=>b.name.length-a.name.length).find(d=>d.name.length>2&&new RegExp(`(^|[^a-z0-9-])${d.name.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g,'\\$&')}([^a-z0-9-]|$)`).test(text));
+  if(named)return {kind:'device',deviceId:named.id};const d=board.devices.find(x=>x.rack&&x.kind!=='power')??board.devices.find(x=>x.kind!=='power');return d?{kind:'device',deviceId:d.id}:undefined;};
+ const showMe=async(s:GuideStep)=>{const t=g.target(s)??defaultTarget(s);if(!t){setResult({id:s.id,ok:false,detail:'This step has nothing on screen to point at — follow the instructions below.'});return;}
   const ok=await showTarget(t,{...hosts,avoid});
+  if(!ok)setResult({id:s.id,ok:true,detail:t.kind==='dc'||t.kind==='zone'?'Opened the data-center view for this step — the instructions below say where to look.':'Brought the right view up — follow the instructions below.'});
   // a floating card that covers the target moves to the opposite corner
   if(ok&&place.mode==='float'){const ring=document.querySelector('.hl-ring')?.getBoundingClientRect(),me=panel.current?.getBoundingClientRect();
    if(ring&&me&&ring.right>me.left&&ring.left<me.right&&ring.bottom>me.top&&ring.top<me.bottom){const host=(panel.current?.offsetParent as HTMLElement|null)?.getBoundingClientRect();if(host)setPlace(q=>({...q,x:q.x>host.width/2-me.width/2?12:host.width-me.width-12}));}}};
 
- const cls=`guide2 ${place.mode==='float'?'g2-float':'g2-dock'}${place.collapsed?' g2-collapsed':''}`;
+ // phone (≤ 860 px): a bottom sheet that opens peeking (current step title + actions); tap the handle for the full card
+ const [sheet,setSheet]=useState<'peek'|'open'>('peek');
+ const cls=`guide2 ${place.mode==='float'?'g2-float':'g2-dock'}${place.collapsed?' g2-collapsed':''} sheet-${sheet}`;
  const style=place.mode==='float'?{left:place.x,top:place.y}:undefined;
  if(place.collapsed)return <aside ref={panel} className={cls} style={style} aria-label={`${howTo.title} guide`}>
   <button type="button" className="g2-rail" onClick={()=>setPlace(q=>({...q,collapsed:false}))} aria-label={`Expand guide: ${current?.title??'all steps done'}`} title="Expand the guide">
    <Ring done={done} total={total} size={30}/><span className="g2-rail-title">{current?.title??'All done'}</span></button></aside>;
 
  return <aside ref={panel} className={cls} style={style} aria-label={`${howTo.title} guide`}>
-  <header className="g2-head" onPointerDown={onHeadDown} onDoubleClick={()=>setPlace(q=>({...q,mode:q.mode==='dock'?'float':'dock'}))} title="Drag to move · double-click to dock / float">
+  <button type="button" className="g2-sheet-handle" aria-label={sheet==='peek'?'Expand the guide':'Shrink the guide'} aria-expanded={sheet==='open'} onClick={()=>setSheet(x=>x==='peek'?'open':'peek')}><i/></button>
+  <header className="g2-head" onPointerDown={onHeadDown} onDoubleClick={()=>{if(place.mode==='dock')floatIt();else setPlace(q=>({...q,mode:'dock'}));}} title="Drag to move · double-click to dock / float">
    <Ring done={done} total={total}/>
    <div className="g2-title"><span className="g2-kicker">{label}</span><strong>{howTo.title}</strong><small>{done} of {total} done{g.credit?` · ${g.credit.mine} by you`:''}</small></div>
    {hasExpert&&<div className="g2-mode" role="radiogroup" aria-label="Guide detail">{(['simple','expert'] as const).map(m=><button key={m} type="button" role="radio" aria-checked={g.mode===m} onClick={()=>g.setMode(m)}>{m==='simple'?'Simple':'Expert'}</button>)}</div>}
    <button type="button" className="g2-icon" aria-label="Collapse guide" title="Collapse to a slim rail" onClick={()=>setPlace(q=>({...q,collapsed:true}))}>▸</button>
    <button type="button" className="g2-icon" aria-haspopup="menu" aria-expanded={menu} aria-label="Guide options" onClick={()=>setMenu(m=>!m)}>⋯</button>
    {menu&&<div className="g2-menu" role="menu" onMouseLeave={()=>setMenu(false)}>
-    <button role="menuitem" type="button" onClick={()=>{setMenu(false);setPlace(q=>({...q,mode:q.mode==='dock'?'float':'dock'}));}}>{place.mode==='dock'?'Float the guide':'Dock on the right'}</button>
+    <button role="menuitem" type="button" onClick={()=>{setMenu(false);if(place.mode==='dock')floatIt();else setPlace(q=>({...q,mode:'dock'}));}}>{place.mode==='dock'?'Float the guide':'Dock on the right'}</button>
     <button role="menuitem" type="button" onClick={()=>{setMenu(false);doRest();}}>Do the rest for me</button>
     <button role="menuitem" type="button" onClick={()=>{setMenu(false);const txt=[howTo.title,'',...steps.map(s=>`${p?.done.has(s.id)?'[x]':'[ ]'} ${s.title}`)].join('\n');void navigator.clipboard?.writeText(txt);}}>Copy checklist</button>
     <button role="menuitem" type="button" onClick={()=>{setMenu(false);g.reset();}}>Start over</button>

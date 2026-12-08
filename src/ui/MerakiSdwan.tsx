@@ -7,6 +7,7 @@ import {ports,type Board,type Device} from '../board';
 import type {NetConfig,Sdwan,SdwanRule,SdwanSla} from '../net/types';
 import type {NetRuntime} from '../net/types';
 import {portDisplayName} from '../portNames';
+import {flavorOf as cliFlavorOf} from '../cli/common';
 
 const CLASSES:{id:string;label:string;app?:string;dst?:string}[]=[
  {id:'voice',label:'VoIP & video conferencing',app:'voice'},{id:'video',label:'Video streaming',app:'video'},{id:'saas',label:'SaaS (Microsoft 365, Google Workspace)',app:'saas'},
@@ -20,7 +21,13 @@ export function merakiWans(d:Device):[string,string]{
  const ps=ports(d),named=ps.filter(p=>/internet|wan/i.test(portDisplayName(d,p,'long')));const two=(named.length>=2?named:ps).slice(0,2);
  return [two[0]??'Cu1',two[1]??two[0]??'Cu2'];
 }
-export const isMerakiMx=(d:Device)=>(d.kind==='firewall'||d.kind==='router')&&/^mx\d/i.test(d.modelKey??'');
+/** Meraki MX security appliances only (MX64 / MX68 / MX85 / MX105 …) — never Juniper's MX routers (MX204, MX480): the
+    model family / vendor decides, not the model number. */
+export function isMerakiMx(d:Device):boolean{
+ if(!(d.kind==='firewall'||d.kind==='router'))return false;const k=(d.modelKey??'').toLowerCase();
+ try{const f=String(cliFlavorOf(d));if(f==='meraki')return true;if(f&&f!=='webui'&&f!=='none')return false;}catch{/* fall through */}
+ return /^mx(6[47]|68|7[5]|8[45]|95|10[05]|250|450)\b/.test(k)||/meraki/.test(k);
+}
 
 function fromSdwan(sw:Sdwan|undefined):{prefs:Pref[];classes:(SdwanSla&{name:string})[]}{
  const names=((sw as unknown as {classNames?:Record<number,string>})?.classNames)??{};
@@ -35,7 +42,7 @@ export function MerakiSdwan({board,device:d,rt,apply,note}:{board:Board;device:D
  const [enabled,setEnabled]=useState(sw?.enabled??false),[primary,setPrimary]=useState<1|2>(((sw?.members??[]).find(m=>(m.cost??0)===0)?.id as 1|2)??1),[lb,setLb]=useState(sw?.implicit==='load-balance');
  const [target,setTarget]=useState(sw?.healthChecks?.[0]?.server?.[0]??'8.8.8.8'),[prefs,setPrefs]=useState<Pref[]>(init.prefs),[classes,setClasses]=useState(init.classes);
  const st=(()=>{try{return rt?.sdwanStatus?.(board,d.id);}catch{return undefined;}})();
- const wanName=(n:1|2)=>`WAN ${n} · ${portDisplayName(d,n===1?w1:w2)}`;
+ const wanName=(n:1|2)=>{const l=portDisplayName(d,n===1?w1:w2,'long').replace(/\s*\([^)]*\)/g,'').trim();return /^wan\s*\d/i.test(l)?l:`WAN ${n} · ${l}`;}; /* "WAN 1 · Internet 1", never "WAN 1 · WAN 1" */
  function save(){
   if(!/^[\w.:-]+$/.test(target.trim()))return note('Enter a health-check target: an IP address or hostname (8.8.8.8, or the HQ VPN peer).');
   for(const c of classes)if([c.latencyMs,c.jitterMs,c.lossPct].some(v=>v!==undefined&&(!Number.isFinite(v)||v<0)))return note(`Performance class "${c.name}": thresholds must be 0 or more.`);

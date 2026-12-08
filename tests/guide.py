@@ -39,6 +39,16 @@ def main():
             assert done() > d0, 'the step ticks'
         assert ringed, 'Show me highlighted a device or port'
 
+        # QA P0-1/P0-2: "Do the rest for me" finishes a how-to guide — every step but the "On real gear" ones (host steps typed into
+        # the host shell, so DHCP / static addresses and the Verify pings pass)
+        pg.get_by_role('button', name='Do the rest for me').click(); pg.wait_for_timeout(1200)
+        pg.wait_for_function("()=>!document.querySelector('.g2-resting')", timeout=120000); pg.wait_for_timeout(2500)
+        for ph in g.locator('.g2-phase:not(.done) .g2-phase-head').all():
+            if ph.get_attribute('aria-expanded') != 'true': ph.click()
+        left = [e.inner_text() for e in g.locator('.g2-step:not(.done)').all()]
+        assert left and all('On real gear' in x for x in left), left
+        expect(pg.locator('section.live-guide')).to_have_count(0)  # one guide at a time
+
         # drag the header into the map: floats, snaps to a corner, remembered; double-click docks it again
         h = pg.locator('.g2-head').bounding_box(); pg.mouse.move(h['x'] + 60, h['y'] + 20); pg.mouse.down()
         for i in range(1, 11): pg.mouse.move(h['x'] + 60 - 70 * i, h['y'] + 20 + 30 * i); pg.wait_for_timeout(16)

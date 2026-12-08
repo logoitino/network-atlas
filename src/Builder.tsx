@@ -12,7 +12,7 @@ import {createPortal} from 'react-dom';
 import {defaultLayout,dockPanel,floatPanel,layoutSig,loadLayout,saveLayout,type PanelId,type WorkspaceLayout} from './ui/layout/workspaceLayout';
 import {PanelGrip,ResizeHandles,SnapOverlay,type LayoutApi} from './ui/layout/PanelChrome';
 import './ui/layout/workspace.css';
-import {liveTransform,panBy,sameCam,wheelIntent,zoomAt,tierOf as zoomTier,scaleBucket,setGestureActive,gestureActive,type Cam,type Box} from './motion/mapCamera';
+import {letterbox,liveTransform,panBy,sameCam,wheelIntent,zoomAt,tierOf as zoomTier,scaleBucket,setGestureActive,gestureActive,type Cam,type Box} from './motion/mapCamera';
 import type {ReactNode} from 'react';
 import './builder.css';
 import './physical-hardware.css';
@@ -63,13 +63,14 @@ import {CareerQuiz} from './ui/CareerQuiz';
 import {CAREER_LEVELS,levelStatus,recordLevel,startLevel,completionNotice,startDrill,levelQuiz,nextLevel as nextLevelOf,type CareerProgress,type CareerLevelId} from './learn/career';
 import {planNetwork,defaultRequest,planScenario,scenarioInfo,type ScenarioId} from './planner/index';
 import {HowToLibrary} from './ui/HowToLibrary';
-import {buildHowTo} from './learn/howtos';
+import {buildHowTo,type HowToVendor} from './learn/howtos';
 import {dcHowTo} from './learn/dcGuide';
 import {toBuildSteps,type HowTo} from './learn/howto';
 import {GuidePanel2} from './ui/GuidePanel2';
 import {impairActive,impairLabel} from './ui/ImpairControl';
 import type {LinkImpair} from './net/types';
 import {designPackage} from './dc/package';
+import {serializeBoardForHumans} from './export';
 import {zip as zipFiles} from './export/files';
 import type {HighlightHosts} from './ui/highlight';
 import type {DcFocus} from './dc/placement';
@@ -994,7 +995,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
   const padX=rightInset&&mapSize.w>rightInset+300?(maxX0-left)*rightInset/(mapSize.w-rightInset):0;
   // Data Center: fit the rack elevation to the height (legend/tray margins are not needed there), so U labels stay readable.
   // (DC: keep the rack bottoms above the model tray / toast strip at the bottom of the canvas)
-  const maxY1=view==='dc'?maxY0+12+(maxY0-minY)*.12:maxY0+(maxY0-minY)*.16+50,botFrac=sheetUp?(buildGuide||howto?.5:sheetSnapRef.current==='peek'?.2:.55):0;
+  const maxY1=view==='dc'?maxY0+12+(maxY0-minY)*.12:maxY0+(maxY0-minY)*.16+50,botFrac=sheetUp?(buildGuide||howto?.3:sheetSnapRef.current==='peek'?.2:.55):0;
   const maxX=maxX0+padX+40,maxY=botFrac?maxY1+(maxY1-minYf)*botFrac/(1-botFrac):maxY1;
   const spanW=Math.max(view==='dc'?320:phone?260:520,maxX-left),spanH=Math.max(280,maxY-minYf);
   // the viewBox is letterboxed into the stage: fit against the base area actually visible (a portrait phone shows far more height than BASE_H)
@@ -1282,7 +1283,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
   if(!acc.ok){note(acc.reason);setPortFlash({e,why:acc.reason,n:Date.now()});return;}
   setPendingCable({type,from:e});note(`${CABLE_TYPES[type].label} plugged into ${endpointLabel(board,e)}${acc.optic?` (seats ${seatedPhrase(acc.optic)})`:''}. Now click the far-end port.`);
  }
- function exportBoard(){exportedBoard.current=board;const url=URL.createObjectURL(new Blob([serializeBoard(board,2)],{type:'application/json'}));const link=document.createElement('a');link.href=url;link.download='network-atlas-layout.json';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
+ function exportBoard(){exportedBoard.current=board;const url=URL.createObjectURL(new Blob([serializeBoardForHumans(board,2)],{type:'application/json'}));const link=document.createElement('a');link.href=url;link.download='network-atlas-layout.json';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
 
  const dcPos=new Map<string,[number,number]>();
  let stagingBottom=RACK_TOP+220;
@@ -1556,9 +1557,9 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
    setProgressRaw(cur=>{const n=startLevel(cur as CareerProgress,id) as Progress;saveProgress(n);return n;});}catch(e){note(`Could not start the level: ${(e as Error).message}`);}
  }
  /** v38: start a how-to scenario as an unconfigured build with its step-by-step guide (learn/howtos.ts, planner scenarios). */
- function startHowTo(id:ScenarioId,mode:'simple'|'expert'='simple'){
+ function startHowTo(id:ScenarioId,mode:'simple'|'expert'='simple',vendor?:HowToVendor){
   setHowtoOpen(false);
-  try{const h=buildHowTo(id,mode),start=h.start!(),steps=toBuildSteps(h,start,mode),info=scenarioInfo(id),p={board:start,title:h.title};tidyNext.current=false;let lb=p.board;try{lb=learnerWifi(p.board);}catch{/* keep planner board */}
+  try{const h=buildHowTo(id,mode,vendor?{vendor}:{}),start=h.start!(),steps=toBuildSteps(h,start,mode),info=scenarioInfo(id),p={board:start,title:h.title};tidyNext.current=false;let lb=p.board;try{lb=learnerWifi(p.board);}catch{/* keep planner board */}
    let summary='Follow the guide step by step.';try{summary=levelStartSummary(p.board,steps);}catch{/* keep default */}
    replace(lb,`How-to: ${info?.title??id}. ${summary}`);setGuide(null);setHowto(h);window.setTimeout(()=>fitRef.current(),160);}catch(e){note(`Could not start the how-to: ${(e as Error).message}`);}
  }
@@ -1923,7 +1924,14 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  const guideOpenCli=(dev:string,shell?:'console'|'host')=>{const d=at(board,dev);if(!d)return;select(dev);setFocus({kind:'device',id:dev});
   if(shell==='host'||(['workstation','server','phone','ap'].includes(d.kind)&&!configurableByCli(d))){setLiveOpen(false);setInspTab('desktop');}else if(!configurableByCli(d)){setLiveOpen(false);setInspTab('config');}else setLiveOpen(true);};
  /** v38: the navigation "Show me" uses (ui/highlight.ts): map, inspector tabs, rack elevation, menus, data-center views */
- const guideHosts:HighlightHosts={zoomToDevice:id=>{if(location.hash==='#datacenter'&&!at(board,id)?.rack)location.hash='network';zoomToDevice(id);},select:id=>select(id),inspectPort:e=>inspectPort(e),
+ /** v38 QA P1-5: "Show me" frames a device with context — moderate zoom (the device ≈ a third of the free width, never
+     closer than 2.2×), centred in the map area left of the guide panel and right of the tool rail. */
+ function guideFrame(id:string){const dv=at(board,id);if(!dv)return;if(!show2D){if(view==='network')setNet3d(false);else setThree(false);}
+  const [cx,cy]=nodeCoords(dv),ps=panelSpec(dv),b=camBox(),g=document.querySelector('.scene.full-canvas > aside.guide2:not(.g2-collapsed)')?.getBoundingClientRect(),m=diagram.current?.getBoundingClientRect();
+  const left=64,right=g&&m&&g.left<m.right?Math.max(0,m.right-g.left+12):12,freeW=Math.max(200,b.W-left-right),base=Math.min(b.W/BASE_W,b.H/BASE_H);
+  const zz=Math.max(.16,Math.min(2.2,.34*freeW/(ps.w*base),.4*b.H/(ps.h*base)));
+  const L0=letterbox({x:0,y:0,zoom:zz},b),sx=left+freeW/2,sy=b.H*.45;glideCamera({zoom:Number(zz.toFixed(3)),x:Math.round(cx-(sx-L0.ox)/L0.k),y:Math.round(cy-(sy-L0.oy)/L0.k)});}
+ const guideHosts:HighlightHosts={zoomToDevice:id=>{if(location.hash==='#datacenter'&&!at(board,id)?.rack)location.hash='network';guideFrame(id);},select:id=>select(id),inspectPort:e=>inspectPort(e),
   openTab:(id,tab)=>{const dv=id??pick;if(!dv)return;if(tab==='cli')openCLI(dv);else if(tab==='facility'){select(dv);setFocus({kind:'device',id:dv});setLiveOpen(false);setInspTab('facility');}else openConfig(dv,tab);},
   openDc:(siteId,v,focus)=>{if(location.hash!=='#datacenter')location.hash='datacenter';const floorish=v==='floor'||v==='design'||v==='monitor'||v==='bringup'||v==='hall3d'||v==='facility';setThree(false);setDcFloor(floorish);
    setDcShow(d=>({mode:v==='monitor'?'monitor':v==='bringup'?'bringup':v==='design'||v==='floor'?'design':d?.mode,view:v==='hall3d'?'3d':'2d',focus,n:(d?.n??0)+1}));void siteId;},
@@ -2503,7 +2511,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
     {!howto&&buildHow&&buildGuide&&!chassisOpen&&!careerOpen&&!failOpen&&!procOpen&&!walk&&<GuidePanel2 key={buildHow.id} label={(progress as CareerProgress).career?.current?'Career level':'Build guide'} howTo={buildHow} board={board} level={level} onBoard={(nb,m)=>update(nb,m)} onClose={()=>setGuide(null)} hosts={guideHosts} openCli={guideOpenCli}
       runCheck={st=>{const i=Number(st.id.slice(1)),bs=buildGuide.steps[i];return bs&&isVerifyStep(bs)?runVerify(board,bs,i,rt):undefined;}}
       resetToken={buildGuide} onScore={sc=>{guideAssist.current={assistedSteps:sc.assistedSteps,totalSteps:sc.totalSteps,verified:sc.verified};}}/>}
-    {(guideOpen&&exState||guideHidden)?null:guide}
+    {(guideOpen&&exState||guideHidden||howto||buildGuide)?null:guide /* v38 QA P1-8: one guide at a time — the live card yields to an open guide panel */}
     {guideOpen&&!chassisOpen&&<LabGuide board={board} rt={rt} state={exState} setState={s=>{setExState(s?{...s,open:true}:null);}} onStart={startExercise} onRunSolution={runSolution} onFocus={exerciseFocus} onApplyBoard={(nb,msg)=>update(nb,msg)} onTask={setExTask} onProgress={recordProgress} in3D={!show2D} onShow3D={tk=>{const again=!show2D&&exTask?.id===tk.id&&!exZoom;setExZoom(again);setExTask(tk);if(view==='network')setNet3d(true);else setThree(true);note(again?`3D close-up: ${tk.title} (click again to frame the whole device)`:`3D: ${tk.title} — click Focus in 3D again for a close-up`);}} onClose={()=>{setGuideOpen(false);if(exState)setExState({...exState,open:false});}}/>}
     {trafficOpen&&!chassisOpen&&<TrafficPanel board={board} flows={flows} setFlows={setFlows} running={trafficOn} setRunning={on=>{setTrafficOn(on);note(on?'Traffic running: cables show load (green → red) and every port counter reflects it.':'Traffic stopped.');}} result={traffic} onClose={()=>setTrafficOpen(false)} onShowPath={c=>setHighlight(c)}/>}
     {inspectId&&at(board,inspectId)&&<InspectPanel board={board} device={at(board,inspectId)!} rt={rt} onClose={()=>setInspectId('')}/>}
@@ -2514,7 +2522,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
     {diffFor&&at(board,diffFor)&&<ConfigDiffDialog device={at(board,diffFor)!} onClose={()=>setDiffFor('')} onSave={()=>{runCommands({device:diffFor,lines:['end','write memory']});setDiffFor('');}}/>}
     {tourOpen&&<Tour onClose={closeTour}/>}
     {historyOpen&&<HistoryPanel past={hist.current.past} future={hist.current.future} onJump={jumpHistory} onClose={()=>setHistoryOpen(false)}/>}
-    <Presence show={Boolean(howtoOpen&&!chassisOpen)}><div className={`path-host career-host sheet-${sheetSnap}`}>{sheetHandle}<HowToLibrary onStart={(id,mode)=>startHowTo(id,mode)} onStartDc={mode=>startDcGuide(mode)} onClose={()=>setHowtoOpen(false)}/></div></Presence>
+    <Presence show={Boolean(howtoOpen&&!chassisOpen)}><div className={`path-host career-host sheet-${sheetSnap}`}>{sheetHandle}<HowToLibrary onStart={(id,mode,vendor)=>startHowTo(id,mode,vendor)} onStartDc={mode=>startDcGuide(mode)} onClose={()=>setHowtoOpen(false)}/></div></Presence>
     <Presence show={Boolean(careerOpen&&!chassisOpen)}><div className={`path-host career-host sheet-${sheetSnap}`}>{sheetHandle}<div className="career-head"><span className="lg-spacer"/><button onClick={()=>setCareerOpen(false)} aria-label="Close career path">×</button></div>
       {/* v33 (B26): a beginner's front door when no level has been started yet */}
       {!(progress as CareerProgress).career?.levels||!Object.values((progress as CareerProgress).career?.levels??{}).some(r=>r?.startedAt)?<div className="career-newbie"><strong>New to networking?</strong><span>Start with the Home network — one router, a switch and a few devices, explained step by step.</span><button className="primary" onClick={()=>startCareerLevel('home' as CareerLevelId)}>Start Home</button></div>:null}<CareerPath board={board} rt={rt} progress={progress as CareerProgress}

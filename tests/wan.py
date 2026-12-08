@@ -35,6 +35,12 @@ def main():
         expect(form).to_contain_text('Uplink status')
         pg.screenshot(path=str(ART / 'atlas-v38-meraki-sdwan.png'))
 
+        # Juniper MX204 is not a Meraki MX: no Meraki SD-WAN page (QA P1-4)
+        pg.keyboard.press('Escape'); pg.get_by_label('Search equipment').fill('MX204'); pg.wait_for_timeout(300); pg.locator('.dtray-tile').first.click(); pg.wait_for_timeout(600)
+        jx = next(d for d in L.board()['devices'] if d.get('modelKey') == 'mx204'); L.select_device(jx['name']); pg.wait_for_timeout(300)
+        pg.get_by_role('tab', name='Config', exact=True).first.click(); pg.wait_for_timeout(300)
+        expect(pg.locator('.cfg-tab').get_by_text('SD-WAN & traffic shaping', exact=True)).to_have_count(0)
+
         # 2. WAN emulation on a router port: preset → ifaces[p].impair, badge on the cable
         L.load('Inter-VLAN routing'); pg.wait_for_timeout(800)
         r1 = L.dev('R1'); cab = next(c for c in L.board()['cables'] if r1['id'] in (c['a']['device'], c['b']['device']))

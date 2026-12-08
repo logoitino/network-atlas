@@ -82,3 +82,14 @@
 .guide2 .g2-actions button.primary{background:#0e7a5b;color:#fff;border:1px solid #0e7a5b}
 .guide2 .g2-actions button:not(.primary):hover{background:#eef4f6}
 .g2-resting{flex:0 0 auto;font:600 12px system-ui,sans-serif;color:#1d4fa8;display:flex;gap:6px;align-items:center}.g2-resting button{min-height:24px;padding:0 8px}
+.g2-sheet-handle{display:none}
+@media (max-width:860px){
+ .g2-sheet-handle{display:grid;place-items:center;height:16px;border:0;background:none;padding:0}
+ .g2-sheet-handle i{width:40px;height:4px;border-radius:2px;background:#b6c4cb}
+ .guide2.sheet-peek{max-height:30vh}
+ .guide2.sheet-peek .g2-why,.guide2.sheet-peek .g2-do,.guide2.sheet-peek .g2-expect,.guide2.sheet-peek .g2-hint,.guide2.sheet-peek .g2-foot span{display:none}
+ .guide2.sheet-peek .g2-mode{display:none}
+ .guide2.sheet-open{max-height:62vh}
+ .guide2 .g2-head{padding:2px 8px 6px}
+}
+@media (max-width:860px){.lab-stage:has(aside.guide2) .teach-toast{display:none!important}}

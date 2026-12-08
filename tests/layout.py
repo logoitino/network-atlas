@@ -97,6 +97,9 @@ def main():
         L.menu('View', 'Workspace', 'Dock tray right'); pg.wait_for_timeout(300)
         L.menu('View', 'Workspace', 'Tools along the top'); pg.wait_for_timeout(300)
         r = box(pg, '.ws-rail'); assert r['w'] > r['h'], r
+        for e in ['on the right', 'along the bottom', 'on the left']:  # QA P1-3: a compact rail on every edge, fully on screen
+            L.menu('View', 'Workspace', f'Tools {e}'); pg.wait_for_timeout(300); r = box(pg, '.ws-rail')
+            assert r['x'] >= 0 and r['r'] <= 1440 and r['y'] >= 0 and r['b'] <= 900 and max(r['w'], r['h']) < 400, (e, r)
         L.menu('View', 'Workspace', 'Reset layout'); pg.wait_for_timeout(400)
         assert box(pg, '.ws-tray.ws-dock.edge-bottom') and box(pg, '.ws-rail.ws-dock.edge-left')
 

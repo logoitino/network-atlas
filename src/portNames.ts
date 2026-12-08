@@ -52,7 +52,19 @@ function shortName(d:Device,port:string):string{
  return genericPortName(port);
 }
 /** The name a person reads for this port (never an internal slot id). */
+// Naming a port reads the faceplate spec, so the same question costs the same work every time it is asked — and the
+// guide, the labels and the cabling list ask about the same ports over and over. Devices are immutable while a view
+// is rendered, so memoise per device object.
+const nameCache=new WeakMap<Device,Map<string,string>>();
 export function portDisplayName(d:Device,port:string,ctx:PortCtx='short'):string{
+ if(!d)return genericPortName(port);
+ const key=`${ctx}|${port}`;let byPort=nameCache.get(d);
+ const hit=byPort?.get(key);if(hit!==undefined)return hit;
+ const out=portDisplayNameRaw(d,port,ctx);
+ if(!byPort){byPort=new Map();nameCache.set(d,byPort);}
+ byPort.set(key,out);return out;
+}
+function portDisplayNameRaw(d:Device,port:string,ctx:PortCtx):string{
  if(!d)return genericPortName(port);
  switch(ctx){
   case 'aria':return `${d.name} ${shortName(d,port)}`;
