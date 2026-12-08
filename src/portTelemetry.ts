@@ -7,6 +7,7 @@ import {portProfile} from './switching.ts';
 import {cableAt,opposite} from './builderGuide.ts';
 import {patchPartner,frontPortNumber,panelSpec} from './panels.ts';
 import {cableLength as sharedCableLength} from './path/lengths.ts';
+import {traceRun} from './tools/instruments/common.ts';
 import {copperCategory,negotiateCopper,type CopperRate} from './linkRate.ts';
 import {CAGE_RATE,QSFP_OPTICS,isCageClass,isQsfpOptic,opticFitsCage,SFP_OPTICS,isSfpOptic,qsaInner} from './optics.ts';
 
@@ -102,6 +103,11 @@ function farActive(b:Board,e:Endpoint):{end:Endpoint;via?:string;hops:number}|un
 /** Physical cable length in metres from the shared model (src/path/lengths.ts): measured `lengthM`, rack/tray, zone or WAN geometry.
     A copper WAN hand-off is only its premises cord; a fibre to the ISP includes the outside plant (drives DOM Rx loss). */
 function cableLength(b:Board,c:Cable){const L=sharedCableLength(b,c);return c.media==='copper'&&(!c.type||c.type.startsWith('cat'))?L.premisesM:L.meters;}
+/** THE length of a port's run (v41 single truth): for twisted pair, the whole channel from this port through passive patch
+    panels to the far active jack (what a TDR measures and what the 100 m limit applies to); otherwise this cable. The card,
+    the card's cable test, the CLI TDR and copper negotiation all read this. */
+export function channelLengthM(b:Board,c:Cable):number{const own=cableLength(b,c);if(!(c.media==='copper'&&(!c.type||c.type.startsWith('cat'))))return own;
+ const r=traceRun(b,c.id);return r?r.lengthM:Math.round(own*10)/10;}
 
 const ENDPOINTS=new Set(['workstation','server','ap','phone','router','firewall']);
 /** Endpoints reachable out of this port without passing back through this device (L2 view). */
@@ -149,7 +155,7 @@ export function portStat(b:Board,d:Device,p:string,traffic?:PortTraffic):PortSta
  else if(c){const ld=linkDetail(b,c);state=ld.up?'up':'down';reason=ld.up?'Link up':ld.reason;}
  const far=c?farActive(b,e):undefined,fd=far?at(b,far.end.device):undefined;
  let rate=state==='up'&&fd?Math.min(portMaxRate(d,p),portMaxRate(fd,far!.end.port)):0;
- const lengthM=c?cableLength(b,c):undefined;
+ const lengthM=c?channelLengthM(b,c):undefined;
  // Twisted pair: mGig / NBASE-T trains at the highest rate the category carries over this length (IEEE 802.3bz).
  const cr=rate&&c&&fd?copperRate(c,d,p,fd,far!.end.port,lengthM):undefined;
  if(cr){rate=cr.mbps;if(cr.downshifted)reason=`Link up at ${cr.standard}. ${cr.reason}`;}

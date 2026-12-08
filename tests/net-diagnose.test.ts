@@ -1,0 +1,93 @@
+/* v41 goal diagnosis: each fault class on a broken variant of a real lab — the right first cause, a fix that makes the goal pass. */
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import type {Board,Device} from '../src/board.ts';
+import {diagnoseGoal,inferGoals,checkSetup,type Goal,type Diagnosis} from '../src/net/diagnose.ts';
+import {planScenario} from '../src/planner/index.ts';
+import {LAB_PRESETS} from '../src/labs.ts';
+import {dev,board,link,cli,newRt} from './enterprise-kit.ts';
+
+const dual=()=>planScenario('dual-isp-campus').board;
+const D=(b:Board,name:string)=>b.devices.find(d=>d.name===name)!;
+const mut=(b:Board,name:string,f:(d:Device)=>void)=>{const x=structuredClone(b);f(x.devices.find(d=>d.name===name)!);return x;};
+/** diagnose, expect failure whose first fault matches; apply that fix; the goal passes */
+function brokenThenFixed(b:Board,goal:Goal,first:RegExp,layer?:string):Diagnosis{
+ const d=diagnoseGoal(b,undefined,goal);assert.equal(d.ok,false,`expected failure: ${d.label}`);assert.ok(d.faults.length,'has faults');
+ assert.match(d.faults[0].title,first,`first cause: ${d.faults.map(f=>f.title).join(' | ')}`);if(layer)assert.equal(d.faults[0].layer,layer);
+ const f=d.faults[0];assert.ok(f.why.beginner&&f.why.expert&&f.targets.length,'why + targets');assert.ok(f.fix?.apply,`fix with apply: ${f.title}`);
+ const after=diagnoseGoal(f.fix!.apply!(b),undefined,goal);assert.equal(after.ok,true,`after fix: ${after.summary}`);return d;}
+
+test('intact labs: inferred goals all pass (no false alarms) — dual ISP, routing, campus',()=>{
+ for(const b of [dual(),LAB_PRESETS.find(l=>l.id==='routing')!.make(),planScenario('campus').board]){const r=checkSetup(b);assert.ok(r.length>=3);assert.deepEqual(r.filter(d=>!d.ok).map(d=>d.summary),[]);}});
+
+test('VLAN mismatch: host on the wrong access VLAN — the gateway is in another VLAN; fix = access-port intent',()=>{
+ const b=mut(dual(),'A-SW1',d=>{d.portProfiles={...d.portProfiles,Cu3:{mode:'access',vlan:20}};});const pc1=D(b,'PC1');
+ const d=brokenThenFixed(b,{kind:'reach',from:pc1.id,to:{ip:'192.168.1.1'}},/access VLAN 20, but PC1's gateway 192\.168\.1\.1 is in VLAN 10/,'datalink');
+ assert.deepEqual(d.faults[0].fix!.intents,[{device:D(b,'A-SW1').id,intent:'access-port',params:{port:'Cu3',vlan:10}}]);assert.equal(d.faults[0].targets[0].kind,'port');});
+
+test('trunk does not allow the VLAN (both uplinks) → trunk-port intent with the full allowed list',()=>{
+ const b=mut(dual(),'A-SW3',d=>{d.portProfiles={...d.portProfiles,Cu1:{mode:'trunk',allowed:[10,20,40,99]},Cu2:{mode:'trunk',allowed:[10,20,40,99]}};});
+ const d=diagnoseGoal(b,undefined,{kind:'reach',from:D(b,'PC3').id,to:{ip:'192.168.3.1'}});assert.equal(d.ok,false);assert.match(d.faults[0].title,/Trunk A-SW3 .* does not allow VLAN 30/);
+ assert.equal(d.faults[0].fix!.intents[0].intent,'trunk-port');assert.deepEqual(d.faults[0].fix!.intents[0].params.vlans,[10,20,30,40,99]);
+ // apply every trunk fix offered for the chain (both uplinks)
+ let fixed=b;for(let i=0;i<4;i++){const r=diagnoseGoal(fixed,undefined,{kind:'reach',from:D(b,'PC3').id,to:{ip:'192.168.3.1'}});if(r.ok)break;fixed=r.faults[0].fix!.apply!(fixed);}
+ assert.equal(diagnoseGoal(fixed,undefined,{kind:'reach',from:D(b,'PC3').id,to:{ip:'192.168.3.1'}}).ok,true);});
+
+test('host setup: no gateway / gateway outside its subnet → host-ip intent with the right gateway (the HSRP VIP)',()=>{
+ const b=mut(dual(),'PC1',d=>{d.net!.host={...d.net!.host!,gateway:undefined} as never;});
+ const d=brokenThenFixed(b,{kind:'reach',from:D(b,'PC1').id,to:D(b,'PC3').id},/PC1 has no default gateway/,'network');assert.equal(d.faults[0].fix!.intents[0].params.gateway,'192.168.1.1');
+ const b2=mut(dual(),'PC1',d=>{d.net!.host={...d.net!.host!,gateway:'192.168.2.1'} as never;});brokenThenFixed(b2,{kind:'reach',from:D(b2,'PC1').id,to:D(b2,'PC3').id},/gateway 192\.168\.2\.1 is not on its own network/);});
+
+test('Layer 1: shutdown port → no-shutdown; powered-off switch → power on; unplugged host → no cable (Show me the port)',()=>{
+ const b=mut(dual(),'A-SW1',d=>{d.disabled=[...d.disabled,'Cu3'];});const d=brokenThenFixed(b,{kind:'reach',from:D(b,'PC1').id,to:{ip:'192.168.1.1'}},/A-SW1 Gi1\/0\/3 is administratively down/,'physical');
+ assert.deepEqual(d.faults[0].fix!.intents,[{device:D(b,'A-SW1').id,intent:'no-shutdown',params:{port:'Cu3'}}]);
+ const p=mut(dual(),'A-SW1',d=>{d.power=false;});brokenThenFixed(p,{kind:'reach',from:D(p,'PC1').id,to:{ip:'192.168.1.1'}},/A-SW1 is powered off/,'power');
+ const u=structuredClone(dual());const pc=D(u,'PC1');u.cables=u.cables.filter(c=>c.a.device!==pc.id&&c.b.device!==pc.id);const n=diagnoseGoal(u,undefined,{kind:'reach',from:pc.id,to:{ip:'192.168.1.1'}});
+ assert.match(n.faults[0].title,/PC1 .*no cable/);assert.equal(n.faults[0].targets[0].kind,'port');});
+
+test('routing: a missing static route on the core → "R1 has no route to …" with the next hop; ACL deny → acl-remove',()=>{
+ const b=mut(dual(),'D-SW1',d=>{d.net!.routes=[];});const b2=mut(b,'D-SW2',d=>{d.net!.routes=[];});
+ const d=diagnoseGoal(b2,undefined,{kind:'internet',host:D(b2,'PC1').id});assert.equal(d.ok,false);assert.match(d.faults[0].title,/D-SW\d has no route to 8\.8\.8\.8/);assert.equal(d.faults[0].fix?.intents[0].intent,'static-route');
+ const a=mut(dual(),'R1',d=>{d.net!.acls={...(d.net!.acls??{}),BLOCK:{type:'extended',rules:[{seq:10,action:'deny',proto:'icmp',src:'any',dst:'any'},{seq:20,action:'permit',proto:'ip',src:'any',dst:'any'}]}};const p=Object.keys(d.net!.ifaces!).find(k=>(d.net!.ifaces![k] as {nat?:string}).nat==='outside')!;(d.net!.ifaces![p] as {aclOut?:string}).aclOut='BLOCK';});
+ const a2=mut(a,'R2',d=>{d.disabled=[...d.disabled,...Object.keys(d.net!.ifaces!)];});
+ const r=brokenThenFixed(a2,{kind:'internet',host:D(a2,'PC1').id},/R1: access list BLOCK blocks this traffic/,'policy');assert.equal(r.faults[0].fix!.intents[0].intent,'acl-remove');});
+
+test('NAT missing at the edge: private source reaches the ISP untranslated → nat-pat intent; applying it restores internet',()=>{
+ let b=dual();for(const n of ['R1','R2'])b=mut(b,n,d=>{delete (d.net as {nat?:unknown}).nat;delete (d.net as {natRules?:unknown}).natRules;for(const f of Object.values(d.net!.ifaces??{}))delete (f as {nat?:string}).nat;});
+ b=mut(b,'R2',d=>{d.power=false;});
+ const d=brokenThenFixed(b,{kind:'internet',host:D(b,'PC1').id},/No NAT on R1/,'policy');assert.equal(d.faults[0].fix!.intents[0].intent,'nat-pat');});
+
+test('DHCP: no pool for the host\'s network → dhcp-pool intent on its gateway; Inter-VLAN routing lab',()=>{
+ let b=LAB_PRESETS.find(l=>l.id==='routing')!.make();const pc1=b.devices.find(d=>d.name==='PC1')!;
+ b=mut(b,'PC1',d=>{d.net!.host={mode:'dhcp'} as never;});const d=diagnoseGoal(b,undefined,{kind:'getDhcp',host:pc1.id});assert.equal(d.ok,false);assert.match(d.faults[0].title,/No DHCP pool for 10\.0\.10\.0\/24/);assert.equal(d.faults[0].fix!.intents[0].intent,'dhcp-pool');
+ assert.equal(diagnoseGoal(d.faults[0].fix!.apply!(b),undefined,{kind:'getDhcp',host:pc1.id}).ok,true);});
+
+test('OSPF: MTU mismatch keeps the neighbors in EXSTART → no route; area mismatch; passive; interface-mtu / ospf intents fix it',()=>{
+ const mk=(mut2:(b:Board)=>void)=>{let b=board([dev('router','r1','R1','c8300-2n2s-4t2x'),dev('router','r2','R2','c8300-2n2s-4t2x'),dev('workstation','h1','H1'),dev('workstation','h2','H2')]);
+  b=link(b,'r1','Cu1','r2','Cu1');b=link(b,'r1','Cu2','h1','Cu1');b=link(b,'r2','Cu2','h2','Cu1');const rt=newRt();
+  b=cli(b,'r1',['enable','conf t','interface g0/0/0','ip address 10.0.12.1 255.255.255.252','no shutdown','interface g0/0/1','ip address 10.1.1.1 255.255.255.0','no shutdown','router ospf 1','network 10.0.12.0 0.0.0.3 area 0','network 10.1.1.0 0.0.0.255 area 0','end'],rt).b;
+  b=cli(b,'r2',['enable','conf t','interface g0/0/0','ip address 10.0.12.2 255.255.255.252','no shutdown','interface g0/0/1','ip address 10.2.2.1 255.255.255.0','no shutdown','router ospf 1','network 10.0.12.0 0.0.0.3 area 0','network 10.2.2.0 0.0.0.255 area 0','end'],rt).b;
+  for(const [id,ip,gw] of [['h1','10.1.1.10','10.1.1.1'],['h2','10.2.2.10','10.2.2.1']]){const d=b.devices.find(x=>x.id===id)!;d.net={...(d.net??{}),host:{mode:'static',ip,mask:'255.255.255.0',gateway:gw}} as never;}
+  const out=structuredClone(b);mut2(out);return out;};
+ const goal:Goal={kind:'reach',from:'h1',to:'h2'};assert.equal(diagnoseGoal(mk(()=>{}),undefined,goal).ok,true,'baseline works');
+ const mtu=brokenThenFixed(mk(b=>{const f=b.devices.find(d=>d.id==='r2')!.net!.ifaces!.Cu1 as {mtu?:number};f.mtu=9000;}),goal,/R1 has no route to 10\.2\.2\.10: OSPF neighbor R1 ↔ R2 stuck in EXSTART\/EXCHANGE: MTU mismatch 1500 vs 9000/,'network');
+ assert.equal(mtu.faults[0].fix!.intents[0].intent,'interface-mtu');
+ brokenThenFixed(mk(b=>{const o=b.devices.find(d=>d.id==='r2')!.net!.ospf!;o.networks=o.networks!.map(n=>n.net==='10.0.12.0'?{...n,area:1}:n);}),goal,/area mismatch/);
+ brokenThenFixed(mk(b=>{const o=b.devices.find(d=>d.id==='r2')!.net!.ospf!;o.passive=['GigabitEthernet0/0/0'];}),goal,/OSPF passive/);
+ brokenThenFixed(mk(b=>{const o=b.devices.find(d=>d.id==='r2')!.net!.ospf!;o.networks=o.networks!.filter(n=>n.net!=='10.2.2.0');}),goal,/R2 does not advertise 10\.2\.2\.0\/24 into OSPF/);
+ const nu=diagnoseGoal(mk(b=>{const f=b.devices.find(d=>d.id==='r2')!.net!.ifaces!.Cu1 as {mtu?:number};f.mtu=9000;}),undefined,{kind:'neighborUp',device:'r1',protocol:'ospf'});assert.equal(nu.ok,false);assert.match(nu.faults[0].title,/MTU mismatch/);
+ const rl=diagnoseGoal(mk(()=>{}),undefined,{kind:'routeLearned',device:'r1',prefix:'10.2.2.0/24',protocol:'ospf'});assert.equal(rl.ok,true);});
+
+test('VLAN deleted on the switch, vlanMember, linkUp, redundancy (survives one distribution switch), Wi-Fi wrong passphrase',()=>{
+ const b=mut(dual(),'A-SW1',d=>{(d.net as {vlansRemoved?:number[]}).vlansRemoved=[10];delete d.net!.vlans!['10'];});
+ const v=diagnoseGoal(b,undefined,{kind:'reach',from:D(b,'PC1').id,to:{ip:'192.168.1.1'}});assert.equal(v.ok,false);assert.match(v.faults.map(f=>f.title).join('|'),/VLAN 10 does not exist/);
+ const vm=diagnoseGoal(dual(),undefined,{kind:'vlanMember',host:D(dual(),'PC1').id,vlan:20});assert.equal(vm.ok,false);assert.equal(vm.faults[0].fix!.intents[0].intent,'access-port');
+ const lk=diagnoseGoal(mut(dual(),'D-SW1',d=>{d.disabled=[...d.disabled,'Cu3'];}),undefined,{kind:'linkUp',a:{device:'d-sw1',port:'Cu3'},b:{device:'d-sw2'}});assert.equal(lk.ok,false);assert.match(lk.faults[0].title,/administratively down/);
+ const red=diagnoseGoal(dual(),undefined,{kind:'redundancy',from:D(dual(),'PC1').id,to:D(dual(),'Server').id,fail:{device:'d-sw1'}});assert.equal(red.ok,true,red.summary);
+ const home=planScenario('home').board;const lap=home.devices.find(d=>d.net?.wifi)!;const wb=mut(home,lap.name,d=>{d.net!.wifi={...d.net!.wifi!,psk:'wrong-pass'};});
+ const w=diagnoseGoal(wb,undefined,{kind:'wifiJoin',client:lap.id});assert.equal(w.ok,false);if(w.faults[0].fix?.apply)assert.equal(diagnoseGoal(w.faults[0].fix.apply(wb),undefined,{kind:'wifiJoin',client:lap.id}).ok,true);});
+
+test('free build: inferGoals proposes gateway / inter-VLAN / internet / DHCP expectations; checkSetup lists failures first',()=>{
+ const b=dual();const g=inferGoals(b).map(x=>x.goal.kind);assert.ok(g.includes('reach')&&g.includes('internet'));
+ const broken=mut(b,'A-SW1',d=>{d.portProfiles={...d.portProfiles,Cu3:{mode:'access',vlan:30}};});const r=checkSetup(broken);assert.equal(r[0].ok,false);assert.match(r[0].faults[0].title,/access VLAN 30/);
+ const t=performance.now();checkSetup(dual());assert.ok(performance.now()-t<1500,'fast enough to run on a button click');});

@@ -1,0 +1,348 @@
+/* Goal diagnosis (v41): "why doesn't this work?" for any build — exercise or free-form. A goal is a typed expectation
+   (reach, DHCP, internet, VLAN membership, redundancy, routes, neighbors, Wi-Fi, links). diagnoseGoal walks it with the
+   real engine (packet walk, ARP, routing, ACL/NAT, DHCP, OSPF) and returns an ordered fault chain from layer 1 up — the
+   first entry is the thing to fix first — each with evidence, Show-me targets, a plain-language why (beginner and expert),
+   a fix as CLI-agent intents ({device, intent, params} → vendor-correct commands via commandsFor) and GUI/physical steps,
+   a pure `apply` ("fix it for me", also the test oracle) and a verify step. inferGoals proposes the expectations a free
+   build most likely has, so "Check my setup" needs no typing. */
+import type {Board,Device,Cable} from '../board.ts';
+import {at,ports} from '../board.ts';
+import type {GuideTarget} from '../learn/howto.ts';
+import {buildCtx,deliver,hostAddressOf,isHostDev,isRouterDev,isL2Port,ospfArea,isPassive,wifiAssociations,ifName,shortIf,BCAST,Rec,voiceOf,type Ctx,type L3If} from './topology.ts';
+import {portProfile} from '../switching.ts';
+import {createNetRuntime,isInternetNode} from './engine.ts';
+import {isIp,sameNet,netOf,maskLen,ip2n,n2ip} from './ip.ts';
+import {portDisplayName} from '../portNames.ts';
+import type {NetRuntime,SimResult} from './types.ts';
+
+// ------------------------------------------------------------------ API
+export type Goal=
+ |{kind:'reach';from:string;to:string|{ip:string};proto?:'icmp'|'tcp'|'udp';port?:number;expect?:'reach'|'block'}
+ |{kind:'getDhcp';host:string}
+ |{kind:'internet';host:string}
+ |{kind:'vlanMember';host:string;vlan:number}
+ |{kind:'redundancy';from:string;to:string|{ip:string};fail:{device?:string;cable?:string;port?:{device:string;port:string}}}
+ |{kind:'routeLearned';device:string;prefix:string;protocol?:'ospf'|'bgp'|'eigrp'|'rip'|'static'|'connected'}
+ |{kind:'neighborUp';device:string;protocol:'ospf'|'bgp'|'eigrp'|'lacp'|'hsrp'|'stp'|'cdp'|'lldp';peer?:string}
+ |{kind:'wifiJoin';client:string;ssid?:string}
+ |{kind:'linkUp';a:{device:string;port?:string};b:{device:string;port?:string}};
+export type Layer='power'|'physical'|'datalink'|'network'|'transport'|'service'|'policy';
+export type FixIntent={device:string;intent:string;params:Record<string,unknown>};
+export type Fault={id:string;layer:Layer;severity:'error'|'warning'|'info';title:string;why:{beginner:string;expert:string};evidence:string[];targets:GuideTarget[];
+ hop?:{device:string;inPort?:string;outPort?:string};fix?:{label:string;intents:FixIntent[];gui?:string[];apply?:(b:Board)=>Board};verify:{goal:Goal;label:string}};
+export type Diagnosis={goal:Goal;label:string;ok:boolean;faults:Fault[];path?:{device:string;inPort?:string;outPort?:string;note?:string}[];summary:string};
+
+const LAYER_RANK:Record<Layer,number>={power:0,physical:1,datalink:2,network:3,transport:4,policy:5,service:6};
+
+// ------------------------------------------------------------------ helpers
+const clone=(b:Board):Board=>structuredClone(b);
+const edit=(id:string,f:(d:Device)=>void)=>(b:Board):Board=>{const x=clone(b);const d=x.devices.find(y=>y.id===id);if(d)f(d);return x;};
+const net=(d:Device)=>(d.net??=({} as NonNullable<Device['net']>));
+const cableAtP=(b:Board,dev:string,p:string):Cable|undefined=>b.cables.find(c=>(c.a.device===dev&&c.a.port===p)||(c.b.device===dev&&c.b.port===p));
+const cablesOf=(b:Board,dev:string)=>b.cables.filter(c=>c.a.device===dev||c.b.device===dev);
+const farOf=(c:Cable,dev:string,p?:string)=>c.a.device===dev&&(!p||c.a.port===p)?c.b:c.a;
+const pn=(d:Device,p:string)=>{try{return shortIf(ifName(d,p));}catch{return portDisplayName(d,p);}};
+const wild=(m:string)=>m.split('.').map(x=>255-Number(x)).join('.');
+const isPriv=(ip:string)=>/^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(ip);
+
+/** the address a device answers on (host address / lease, else its first up interface) */
+function ipOf(c:Ctx,d:Device):string|undefined{if(isHostDev(d)){const a=hostAddressOf(d);if(a.ip)return a.ip;}return (c.ifs.get(d.id)??[]).find(i=>i.ip&&i.up&&!i.vip&&i.kind!=='loop')?.ip??(c.ifs.get(d.id)??[]).find(i=>i.ip)?.ip;}
+function maskOf(d:Device):string|undefined{return hostAddressOf(d).mask;}
+/** the L3 interface owning an address anywhere on the board */
+const owner=(c:Ctx,ip:string):L3If|undefined=>{for(const l of c.ifs.values())for(const i of l)if(i.ip===ip)return i;};
+/** host NIC as an L3If */
+const nicOf=(c:Ctx,d:Device)=>(c.ifs.get(d.id)??[]).find(i=>i.kind==='nic'||i.kind==='phys');
+/** the switch port a host hangs off (first cable to a switch) */
+function accessOf(b:Board,d:Device):{sw:Device;port:string;hostPort:string}|undefined{for(const cb of cablesOf(b,d.id)){const me=cb.a.device===d.id?cb.a:cb.b,o=farOf(cb,d.id,me.port);const sw=at(b,o.device);if(sw?.kind==='switch')return {sw,port:o.port,hostPort:me.port};
+  if(sw?.kind==='patch'){/* follow one panel hop */for(const c2 of cablesOf(b,sw.id)){if(c2===cb)continue;const o2=farOf(c2,sw.id);const s2=at(b,o2.device);if(s2?.kind==='switch')return {sw:s2,port:o2.port,hostPort:me.port};}}}return undefined;}
+/** VLAN an L3 interface lives in (SVI / subinterface VLAN, or the access VLAN of the switch port a routed port plugs into) */
+function vlanOfIf(c:Ctx,i:L3If):number|undefined{if(i.kind==='svi'||i.kind==='sub')return i.vlan;if(isHostDev(i.dev)){const a=accessOf(c.b,i.dev);if(a&&isL2Port(a.sw,a.port)){const pr=portProfile(a.sw,a.port);return pr.mode==='access'?pr.vlan:undefined;}return;}
+ if(i.port){const cb=cableAtP(c.b,i.dev.id,i.port);if(cb){const o=farOf(cb,i.dev.id,i.port);const sw=at(c.b,o.device);if(sw?.kind==='switch'&&isL2Port(sw,o.port)){const pr=portProfile(sw,o.port);return pr.mode==='access'?pr.vlan:undefined;}}}return;}
+/** first link on the (hop-shortest) switched path from `from` to `to` that does not carry VLAN v; parallel links count only if all lack it */
+function vlanPathGap(b:Board,from:Device,to:Device,v:number):{a:Device;ap:string;z:Device;zp:string}|undefined{if(from.id===to.id)return;
+ const carries=(d:Device,p:string)=>{if(d.kind!=='switch'||!isL2Port(d,p))return true;const pr=portProfile(d,p);return pr.mode==='trunk'?pr.allowed.includes(v):pr.vlan===v;};
+ const nb=(d:Device)=>cablesOf(b,d.id).map(cb=>{const me=cb.a.device===d.id?cb.a:cb.b,o=cb.a.device===d.id?cb.b:cb.a;return {me,o,od:at(b,o.device)};}).filter(e=>e.od&&(e.od.kind==='switch'||e.od.id===to.id)&&!d.disabled.includes(e.me.port));
+ const prev=new Map<string,string>([[from.id,'']]);const q=[from];while(q.length){const d=q.shift()!;if(d.id===to.id)break;for(const e of nb(d)){if(prev.has(e.od!.id))continue;prev.set(e.od!.id,d.id);q.push(e.od!);}}
+ if(!prev.has(to.id))return;const chain:Device[]=[];for(let id=to.id;id;id=prev.get(id)!)chain.unshift(at(b,id)!);
+ for(let i=0;i+1<chain.length;i++){const a=chain[i],z=chain[i+1];const links=nb(a).filter(e=>e.od!.id===z.id);if(links.length&&links.every(e=>!carries(a,e.me.port)||!carries(z,e.o.port))){const e=links[0];return {a,ap:e.me.port,z,zp:e.o.port};}}
+ return;}
+/** what one broadcast from an interface reaches (L3 interfaces) and the Layer 2 drop reasons on the way */
+function l2From(c:Ctx,from:L3If){const rec=new Rec();const got=deliver(c,null,rec,from,{src:from.mac,dst:BCAST,kind:'ARP',summary:'diagnose',l3:[]});
+ const drops=rec.events.filter(e=>e.action==='drop'&&e.reason&&!/^not flooded out|does not match this interface|has no cable connected/.test(e.reason)).map(e=>({device:e.device,port:e.fromPort,reason:e.reason!}));return {got,drops};}
+/** the decisive failure of a simulated operation: its own reason, else the last drop that is not a flood copy / ARP noise */
+function decisive(r:SimResult):{device?:string;port?:string;reason:string}|undefined{const ev=r.events.filter(e=>e.action==='drop'&&e.reason&&!/^not flooded out /.test(e.reason));
+ const last=[...ev].reverse().find(e=>e.kind!=='ARP')??ev.at(-1);if(r.reason)return {device:last?.device,port:last?.fromPort,reason:r.reason};return last?{device:last.device,port:last.fromPort,reason:last.reason!}:undefined;}
+
+// ------------------------------------------------------------------ fault builders
+type Ctx2={b:Board;c:Ctx;goal:Goal;verify:{goal:Goal;label:string};out:Fault[]};
+function add(x:Ctx2,f:Omit<Fault,'verify'|'id'>&{id?:string}){const id=f.id??`${f.layer}:${f.hop?.device??''}:${f.title.slice(0,40)}`;if(x.out.some(o=>o.id===id))return;x.out.push({...f,id,verify:x.verify});}
+const tDev=(id:string):GuideTarget=>({kind:'device',deviceId:id});
+const tPort=(id:string,p:string):GuideTarget=>({kind:'port',deviceId:id,slot:p});
+
+/** Layer 1 of one cable / port: power, cable, carrier (admin down, err-disabled, optics, speed/duplex), as faults. */
+function linkFaults(x:Ctx2,d:Device,port:string):boolean{const {b,c}=x;
+ if(!d.power){add(x,{layer:'power',severity:'error',title:`${d.name} is powered off`,why:{beginner:`${d.name} has no power, so nothing passes through it.`,expert:`${d.name}: power off — all interfaces down.`},evidence:[`${d.name}: power off`],targets:[tDev(d.id)],hop:{device:d.id},fix:{label:`Power on ${d.name}`,intents:[],gui:[`Select ${d.name} → Physical → power switch On`],apply:edit(d.id,y=>{y.power=true;})}});return true;}
+ if(d.psus&&d.psus.length&&d.psus.every(p=>!p)){add(x,{layer:'power',severity:'error',title:`${d.name}: both PSUs are unseated`,why:{beginner:`${d.name}'s power supplies are pulled out, so it is off.`,expert:`${d.name}: no PSU seated.`},evidence:[`${d.name}: PSUs ${d.psus.map((p,i)=>`PSU${i+1} ${p?'ok':'out'}`).join(', ')}`],targets:[{kind:'psu',deviceId:d.id,slot:'psu:1'}],hop:{device:d.id},fix:{label:`Seat ${d.name}'s PSUs`,intents:[],gui:[`Select ${d.name} → Physical → rear → seat PSU1 and PSU2`],apply:edit(d.id,y=>{y.psus=y.psus!.map(()=>true) as never;})}});return true;}
+ const cb=cableAtP(b,d.id,port);
+ if(!cb){add(x,{layer:'physical',severity:'error',title:`${d.name} ${pn(d,port)}: no cable`,why:{beginner:`Nothing is plugged into ${d.name} ${pn(d,port)}.`,expert:`${d.name} ${pn(d,port)} notconnect.`},evidence:[`${pn(d,port)} is notconnect`],targets:[tPort(d.id,port)],hop:{device:d.id,outPort:port}});return true;}
+ const l=c.peer.get(d.id+'|'+port)?.link;if(!l||l.up)return false;
+ const o=farOf(cb,d.id,port),fd=at(b,o.device)!;const why=l.reason||'no carrier';
+ if(fd.kind!=='patch'&&(!fd.power||(fd.psus?.length&&fd.psus.every(q=>!q))))return linkFaults(x,fd,o.port);
+ if(d.disabled.includes(port)||fd.disabled.includes(o.port)){const [sd,sp]=d.disabled.includes(port)?[d,port]:[fd,o.port];
+  add(x,{layer:'physical',severity:'error',title:`${sd.name} ${pn(sd,sp)} is administratively down (shutdown)`,why:{beginner:`The port on ${sd.name} has been switched off in its configuration.`,expert:`${sd.name} ${pn(sd,sp)}: administratively down — needs no shutdown.`},evidence:[`${pn(sd,sp)} is administratively down, line protocol is down`],targets:[tPort(sd.id,sp)],hop:{device:sd.id,outPort:sp},
+   fix:{label:`no shutdown on ${sd.name} ${pn(sd,sp)}`,intents:[{device:sd.id,intent:'no-shutdown',params:{port:sp}}],apply:edit(sd.id,y=>{y.disabled=y.disabled.filter(q=>q!==sp);})}});return true;}
+ if(/err-disabled|BPDU ?Guard|bpduguard/i.test(why)){const guarded=/on port (\S+)/.exec(why)?.[1];const [gd,gp]=c.errDisabled.has(d.id+'|'+port)?[d,port]:[fd,o.port];void guarded;
+  add(x,{layer:'datalink',severity:'error',title:`${gd.name} ${pn(gd,gp)} is err-disabled by BPDU guard`,why:{beginner:`${gd.name} shut this port because another switch is plugged into a port meant only for end devices.`,expert:`BPDU received on a BPDU-guard (PortFast) port → err-disabled.`},evidence:[why],targets:[tPort(gd.id,gp)],hop:{device:gd.id,outPort:gp},
+   fix:{label:`Remove PortFast / BPDU guard from the inter-switch port, then recover it`,intents:[{device:gd.id,intent:'bpduguard',params:{port:gp,enable:false}},{device:gd.id,intent:'portfast',params:{port:gp,enable:false}},{device:gd.id,intent:'errdisable-recover',params:{port:gp}}],
+    apply:edit(gd.id,y=>{const f=(net(y).ifaces??={})[gp]??={};(f as {portfast?:boolean;bpduguard?:boolean}).portfast=false;(f as {bpduguard?:boolean}).bpduguard=false;})}});return true;}
+ const optic=/optic|fib(re|er)|wavelength|SR |LR |single-mode|multimode|no light|LOS|reach/i.test(why);
+ const speed=/speed mismatch|duplex/i.test(why);
+ add(x,{layer:'physical',severity:'error',title:`${d.name} ${pn(d,port)} ↔ ${fd.name} ${pn(fd,o.port)}: link down — ${why.replace(/\.$/,'')}`,why:{beginner:optic?`The optics or the fibre on this link do not match, so no light gets through.`:speed?`The two ends are set to different speeds, so the link never comes up.`:`The link has no carrier: ${why}`,expert:why},evidence:[why],targets:[{kind:'cable',cableId:cb.id},tPort(d.id,port),tPort(fd.id,o.port)],hop:{device:d.id,outPort:port},
+  ...(speed?{fix:{label:'Set both ends to auto speed/duplex',intents:[{device:d.id,intent:'speed-duplex',params:{port,speed:'auto',duplex:'auto'}},{device:fd.id,intent:'speed-duplex',params:{port:o.port,speed:'auto',duplex:'auto'}}],
+   apply:(bb:Board)=>{const y=clone(bb);for(const [id,p] of [[d.id,port],[fd.id,o.port]] as const){const dv=y.devices.find(q=>q.id===id);const f=(dv?.net?.ifaces?.[p]) as {speed?:string;duplex?:string}|undefined;if(f){delete f.speed;delete f.duplex;}}return y;}}}:
+   optic?{fix:{label:'Match the optics to the fibre (SR ↔ multimode, LR ↔ single-mode)',intents:[],gui:[`Select the cable or ${d.name} ${pn(d,port)} → swap the optic for one that matches the fibre type`]}}:{})});return true;}
+
+/** a host's own setup: address, mask, gateway, cable — returns its NIC when usable */
+function hostFaults(x:Ctx2,h:Device,dst?:string):L3If|undefined{const {b,c}=x;
+ if(h.net?.wifi&&!accessOf(b,h)){if(wifiFault(x,h,h.net.wifi.ssid))return;}
+ else if(linkFaults(x,h,(accessOf(b,h)?.hostPort)??ports(h)[0]))return;
+ const a=hostAddressOf(h);
+ if(!a.ip){add(x,{layer:'network',severity:'error',title:`${h.name} has no IP address`,why:{beginner:`${h.name} needs an address before it can talk to anything (static, or DHCP from a server).`,expert:`${h.name}: no IPv4 address (${a.mode==='dhcp'?'DHCP, no lease':'unset'}).`},evidence:[`${h.name}: IPv4 address — none`],targets:[{kind:'tab',deviceId:h.id,tab:'desktop'}],hop:{device:h.id}});return;}
+ if(dst&&!(a.mask&&sameNet(dst,a.ip,a.mask))){
+  if(!a.gateway){add(x,{layer:'network',severity:'error',title:`${h.name} has no default gateway`,why:{beginner:`${dst} is on another network, so ${h.name} must send it to its gateway (the router) — and it has none.`,expert:`${h.name}: ${dst} off-link, no default gateway.`},evidence:[`${h.name}: ${a.ip}/${a.mask?maskLen(a.mask):'?'}, gateway none`],targets:[{kind:'tab',deviceId:h.id,tab:'desktop'}],hop:{device:h.id},...gatewayFix(c,h)});return;}
+  if(a.mask&&!sameNet(a.gateway,a.ip,a.mask)){add(x,{layer:'network',severity:'error',title:`${h.name}'s gateway ${a.gateway} is not on its own network (${netOf(a.ip,a.mask)}/${maskLen(a.mask)})`,why:{beginner:`A gateway must be on the same network as the computer. ${a.gateway} is not, so ${h.name} cannot reach it.`,expert:`${h.name}: gateway ${a.gateway} outside ${netOf(a.ip,a.mask)}/${maskLen(a.mask)}.`},evidence:[`${h.name}: ${a.ip}/${maskLen(a.mask)} gw ${a.gateway}`],targets:[{kind:'tab',deviceId:h.id,tab:'desktop'}],hop:{device:h.id},...gatewayFix(c,h)});return;}}
+ return nicOf(c,h);}
+/** a gateway fix: the router/SVI address in the host's own subnet (prefer the one in its L2 domain) */
+function gatewayFix(c:Ctx,h:Device):Pick<Fault,'fix'>{const a=hostAddressOf(h);if(!a.ip||!a.mask)return {};const nic=nicOf(c,h);const reach=nic?l2From(c,nic).got:[];
+ const cand=reach.find(i=>!isHostDev(i.dev)&&i.ip&&sameNet(i.ip,a.ip!,a.mask!))??[...c.ifs.values()].flat().find(i=>!isHostDev(i.dev)&&i.ip&&i.mask&&sameNet(i.ip,a.ip!,a.mask!)&&(i.vip||true));
+ const vip=reach.find(i=>i.vip&&i.ip&&sameNet(i.ip,a.ip!,a.mask!));const gw=(vip??cand)?.ip;if(!gw)return {};
+ return {fix:{label:`Set ${h.name}'s default gateway to ${gw}`,intents:[{device:h.id,intent:'host-ip',params:{ip:a.ip,mask:a.mask,gateway:gw}}],gui:[`${h.name} → Desktop → IP Configuration → Default Gateway ${gw}`],
+  apply:edit(h.id,y=>{const n=net(y);if(n.host&&n.host.mode==='static'){n.host={...n.host,gateway:gw};}else if(n.lease){n.lease={...n.lease,gateway:gw};}else n.host={mode:'static',ip:a.ip,mask:a.mask,gateway:gw};})}};}
+
+/** why a host cannot reach its gateway at Layer 2 (VLAN mismatch, trunk, missing VLAN, no gateway at all) */
+function gatewayL2(x:Ctx2,h:Device,nic:L3If,gw:string):boolean{const {b,c}=x;const {got,drops}=l2From(c,nic);if(got.some(i=>i.ip===gw))return false;
+ const g=owner(c,gw);const acc=accessOf(b,h);const hv=acc&&isL2Port(acc.sw,acc.port)?portProfile(acc.sw,acc.port):undefined;const hvlan=hv?.mode==='access'?hv.vlan:undefined;
+ if(!g){const a=hostAddressOf(h);const l3=b.devices.find(d=>isRouterDev(d)&&d.kind==='switch'&&(c.ifs.get(d.id)??[]).length)??b.devices.find(d=>d.kind==='switch'&&got.some(i=>i.dev.id===d.id));
+  add(x,{layer:'network',severity:'error',title:`Nothing answers ${h.name}'s gateway address ${gw}`,why:{beginner:`${h.name} sends off-network traffic to ${gw}, but no router or switch has that address.`,expert:`No interface owns ${gw} (expected an SVI / router interface in ${hvlan!==undefined?`VLAN ${hvlan}`:'this subnet'}).`},evidence:[`no ARP reply for ${gw}`],targets:[tDev(h.id)],hop:{device:h.id},
+   ...(l3&&hvlan!==undefined&&a.mask?{fix:{label:`Create interface Vlan${hvlan} ${gw} on ${l3.name}`,intents:[{device:l3.id,intent:'svi',params:{vlan:hvlan,ip:gw,mask:a.mask}},{device:l3.id,intent:'ip-routing',params:{}}],apply:edit(l3.id,y=>{const n=net(y);n.svis={...(n.svis??{}),[String(hvlan)]:{ip:gw,mask:a.mask!}} as never;n.ipRouting=true;})}}:{})});return true;}
+ // VLAN mismatch: the gateway exists, in another VLAN
+ const gv=vlanOfIf(c,g);
+ if(acc&&hvlan!==undefined&&gv!==undefined&&gv!==hvlan){const a=hostAddressOf(h);
+  add(x,{layer:'datalink',severity:'error',title:`${h.name} → ${acc.sw.name} ${pn(acc.sw,acc.port)}: access VLAN ${hvlan}, but ${h.name}'s gateway ${gw} is in VLAN ${gv}`,why:{beginner:`${h.name} is plugged into a port in VLAN ${hvlan}, but its network (${a.ip}/${a.mask?maskLen(a.mask):''}) and gateway live in VLAN ${gv}. Put the port in VLAN ${gv}.`,expert:`${acc.sw.name} ${pn(acc.sw,acc.port)} switchport access vlan ${hvlan}; ${gw} is on ${g.dev.name} ${g.name} (VLAN ${gv}).`},
+   evidence:[`${acc.sw.name} ${pn(acc.sw,acc.port)}: access VLAN ${hvlan}`,`${gw} is ${g.dev.name} ${g.name} in VLAN ${gv}`],targets:[tPort(acc.sw.id,acc.port),tDev(g.dev.id)],hop:{device:acc.sw.id,inPort:acc.port},
+   fix:{label:`Put ${acc.sw.name} ${pn(acc.sw,acc.port)} in VLAN ${gv}`,intents:[{device:acc.sw.id,intent:'access-port',params:{port:acc.port,vlan:gv}}],apply:edit(acc.sw.id,y=>{y.portProfiles={...y.portProfiles,[acc.port]:{mode:'access',vlan:gv}};})}});return true;}
+
+ // the VLAN must be carried on every switch-to-switch link between the host's switch and the gateway: find the first that does not
+ if(acc&&hvlan!==undefined){const miss=vlanPathGap(b,acc.sw,g.dev,hvlan);if(miss){const {a,ap,z,zp}=miss;const fixes:FixIntent[]=[];const applies:((bb:Board)=>Board)[]=[];
+   for(const [sd,sp] of [[a,ap],[z,zp]] as const){if(sd.kind!=='switch'||!isL2Port(sd,sp))continue;const pr=portProfile(sd,sp);if(pr.mode!=='trunk'||pr.allowed.includes(hvlan))continue;const vlans=[...new Set([...pr.allowed,hvlan])].sort((p,q)=>p-q);
+    fixes.push({device:sd.id,intent:'trunk-port',params:{port:sp,vlans}});applies.push(edit(sd.id,y=>{y.portProfiles={...y.portProfiles,[sp]:{mode:'trunk',allowed:vlans}};}));}
+   const [bd,bp]=a.kind==='switch'&&isL2Port(a,ap)&&portProfile(a,ap).mode==='trunk'&&!(portProfile(a,ap) as {allowed:number[]}).allowed.includes(hvlan)?[a,ap]:[z,zp];
+   add(x,{layer:'datalink',severity:'error',title:`Trunk ${bd.name} ${pn(bd,bp)} does not allow VLAN ${hvlan}`,why:{beginner:`The link between ${a.name} and ${z.name} carries a list of VLANs, and VLAN ${hvlan} (${h.name}'s) is not on it — so ${h.name}'s traffic never reaches its gateway on ${g.dev.name}.`,expert:`${a.name} ${pn(a,ap)} ↔ ${z.name} ${pn(z,zp)}: VLAN ${hvlan} not in switchport trunk allowed vlan.`},evidence:[`${bd.name} ${pn(bd,bp)} allowed VLANs: ${(portProfile(bd,bp) as {allowed?:number[]}).allowed?.join(',')??'—'}`],targets:[tPort(a.id,ap),tPort(z.id,zp)],hop:{device:bd.id,outPort:bp},
+    ...(fixes.length?{fix:{label:`Allow VLAN ${hvlan} on ${a.name} ${pn(a,ap)} ↔ ${z.name} ${pn(z,zp)}`,intents:fixes,apply:(bb:Board)=>applies.reduce((q,f)=>f(q),bb)}}:{})});return true;}}
+ // a Layer 2 obstacle on the way (trunk, VLAN database, STP-blocked isolation)
+ const tr=drops.find(d=>/trunk does not allow VLAN (\d+)/.test(d.reason));
+ if(tr){const v=Number(/VLAN (\d+)/.exec(tr.reason)![1]);const sd=at(b,tr.device)!;const port=tr.port!;const pr=portProfile(sd,port);const vlans=[...new Set([...(pr.mode==='trunk'?pr.allowed:[]),v])].sort((p,q)=>p-q);
+  add(x,{layer:'datalink',severity:'error',title:`Trunk ${sd.name} ${pn(sd,port)} does not allow VLAN ${v}`,why:{beginner:`The link between the switches carries a list of VLANs, and VLAN ${v} is not on it — so ${h.name}'s frames stop here.`,expert:`${sd.name} ${pn(sd,port)}: switchport trunk allowed vlan lacks ${v}.`},evidence:[tr.reason],targets:[tPort(sd.id,port)],hop:{device:sd.id,inPort:port},
+   fix:{label:`Allow VLAN ${v} on ${sd.name} ${pn(sd,port)}`,intents:[{device:sd.id,intent:'trunk-port',params:{port,vlans,native:pr.mode==='trunk'?(sd.net?.ifaces?.[port]?.nativeVlan??1):1}}],apply:edit(sd.id,y=>{y.portProfiles={...y.portProfiles,[port]:{mode:'trunk',allowed:vlans}};})}});
+  // the far end of that trunk must allow it too
+  const cb=cableAtP(b,sd.id,port);if(cb){const o=farOf(cb,sd.id,port);const od=at(b,o.device);if(od?.kind==='switch'&&isL2Port(od,o.port)){const op=portProfile(od,o.port);if(op.mode==='trunk'&&!op.allowed.includes(v)){const ov=[...new Set([...op.allowed,v])].sort((p,q)=>p-q);
+   add(x,{layer:'datalink',severity:'error',title:`Trunk ${od.name} ${pn(od,o.port)} does not allow VLAN ${v} either`,why:{beginner:`Both ends of a trunk must carry the VLAN.`,expert:`${od.name} ${pn(od,o.port)} allowed list lacks ${v}.`},evidence:[`allowed ${op.allowed.join(',')}`],targets:[tPort(od.id,o.port)],hop:{device:od.id,inPort:o.port},fix:{label:`Allow VLAN ${v} on ${od.name} ${pn(od,o.port)}`,intents:[{device:od.id,intent:'trunk-port',params:{port:o.port,vlans:ov}}],apply:edit(od.id,y=>{y.portProfiles={...y.portProfiles,[o.port]:{mode:'trunk',allowed:ov}};})}});}}}
+  return true;}
+ const db=drops.find(d=>/is not in .*VLAN database/.test(d.reason));
+ if(db){const v=Number(/VLAN (\d+)/.exec(db.reason)![1]);const sd=at(b,db.device)!;
+  add(x,{layer:'datalink',severity:'error',title:`${sd.name}: VLAN ${v} does not exist (deleted or never created)`,why:{beginner:`${sd.name} has no VLAN ${v}, so its ports in that VLAN stay inactive.`,expert:db.reason},evidence:[db.reason],targets:[tDev(sd.id)],hop:{device:sd.id},
+   fix:{label:`Create VLAN ${v} on ${sd.name}`,intents:[{device:sd.id,intent:'vlan',params:{vlan:v,name:`VLAN${String(v).padStart(4,'0')}`}}],apply:edit(sd.id,y=>{const n=net(y);n.vlans={...(n.vlans??{}),[String(v)]:`VLAN${String(v).padStart(4,'0')}`};const r=(n as {vlansRemoved?:number[]}).vlansRemoved;if(r)(n as {vlansRemoved?:number[]}).vlansRemoved=r.filter(q=>q!==v);})}});return true;}
+ if(drops.length){const d0=drops[0];const sd=at(b,d0.device);add(x,{layer:'datalink',severity:'error',title:`${h.name} cannot reach its gateway ${gw} at Layer 2: ${d0.reason}`,why:{beginner:`Frames from ${h.name} stop at ${sd?.name??'a switch'} before reaching the gateway.`,expert:d0.reason},evidence:drops.slice(0,3).map(d=>d.reason),targets:sd?[d0.port?tPort(sd.id,d0.port):tDev(sd.id)]:[],hop:{device:d0.device,inPort:d0.port}});return true;}
+ add(x,{layer:'datalink',severity:'error',title:`${h.name} is not in the same Layer 2 network as its gateway ${gw} (${g.dev.name} ${g.name})`,why:{beginner:`There is no switched path from ${h.name} to ${g.dev.name}.`,expert:`ARP for ${gw} from ${h.name} reaches no interface owning it.`},evidence:[`broadcast from ${h.name} reaches: ${got.map(i=>`${i.dev.name} ${i.name}`).slice(0,5).join(', ')||'nothing'}`],targets:[tDev(h.id),tDev(g.dev.id)],hop:{device:h.id}});return true;}
+
+// ------------------------------------------------------------------ routing / OSPF
+/** OSPF neighbors that should form on a device's segments but do not, with the cause */
+export function ospfIssues(c:Ctx,d:Device):{me:L3If;peer:L3If;cause:string;fix?:Fault['fix'];title:string}[]{const out:ReturnType<typeof ospfIssues>=[];if(!d.net?.ospf)return out;
+ const mtuOf=(i:L3If)=>{const v=/^Vlan(\d+)$/i.exec(i.name)?.[1];return (v?(i.dev.net?.svis?.[v] as {mtu?:number}|undefined)?.mtu:i.port?(i.dev.net?.ifaces?.[i.port] as {mtu?:number}|undefined)?.mtu:undefined)??1500;};
+ for(const i of c.ifs.get(d.id)??[]){if(!i.ip||!i.mask||!i.up||i.vip||i.kind==='loop')continue;const aMe=ospfArea(d,i);
+  const heard=l2From(c,i).got.filter(o=>o.dev.id!==d.id&&isRouterDev(o.dev)&&o.ip&&!o.vip&&sameNet(o.ip,i.ip!,i.mask!));
+  for(const o of heard){const has=(c.adj.get(d.id)??[]).some(a=>a.me.key===i.key&&a.nbr.key===o.key);if(has)continue;const aO=o.dev.net?.ospf?ospfArea(o.dev,o):undefined;
+   if(aMe===undefined&&aO===undefined)continue;
+   if(aMe===undefined||aO===undefined){const [nd,ni]=aMe===undefined?[d,i]:[o.dev,o];const m=ni.mask!;const a0=aMe??aO!;
+    out.push({me:i,peer:o,title:`OSPF is not enabled on ${nd.name} ${ni.name}`,cause:`${nd.name} ${ni.name} (${ni.ip}) is not covered by an OSPF network statement`,fix:{label:`Add ${netOf(ni.ip!,m)} ${wild(m)} area ${a0} to OSPF on ${nd.name}`,intents:[{device:nd.id,intent:'ospf',params:{area:a0,networks:[{network:netOf(ni.ip!,m),wildcard:wild(m),area:a0}]}}],apply:edit(nd.id,y=>{const os=y.net!.ospf!;os.networks=[...(os.networks??[]),{net:netOf(ni.ip!,m),wildcard:wild(m),area:a0}];})}});continue;}
+   if(isPassive(o.dev,o)||isPassive(d,i)){const [pd,pi]=isPassive(d,i)?[d,i]:[o.dev,o];out.push({me:i,peer:o,title:`${pd.name} ${pi.name} is OSPF passive`,cause:`passive-interface ${pi.name}: no hellos sent`,fix:{label:`no passive-interface ${pi.name} on ${pd.name}`,intents:[{device:pd.id,intent:'ospf-passive-off',params:{port:pi.port??pi.name}}],apply:edit(pd.id,y=>{const os=y.net!.ospf!;os.passive=(os.passive??[]).filter(p=>![pi.name,shortIf(pi.name),pi.port].map(q=>String(q).toLowerCase()).includes(p.toLowerCase()));})}});continue;}
+   if(aMe!==aO){out.push({me:i,peer:o,title:`OSPF area mismatch on ${d.name} ${i.name} (area ${aMe}) ↔ ${o.dev.name} ${o.name} (area ${aO})`,cause:`hellos carry different area IDs (${aMe} vs ${aO})`,fix:{label:`Put ${o.dev.name} ${o.name} in area ${aMe}`,intents:[{device:o.dev.id,intent:'ospf',params:{area:aMe,networks:[{network:netOf(o.ip!,o.mask!),wildcard:wild(o.mask!),area:aMe}]}}],apply:edit(o.dev.id,y=>{const os=y.net!.ospf!;os.networks=(os.networks??[]).map(n=>sameNet(o.ip!,n.net,n.wildcard.split('.').map(q=>String(255-Number(q))).join('.'))?{...n,area:aMe!}:n);})}});continue;}
+   const m1=mtuOf(i),m2=mtuOf(o);if(m1!==m2){const [hd,hi,lo]=m1>m2?[d,i,m2]:[o.dev,o,m1];out.push({me:i,peer:o,title:`OSPF neighbor ${d.name} ↔ ${o.dev.name} stuck in EXSTART/EXCHANGE: MTU mismatch ${m1} vs ${m2}`,cause:`interface MTU ${m1} on ${d.name} ${i.name} vs ${m2} on ${o.dev.name} ${o.name}: database description packets are rejected`,
+     fix:{label:`Set MTU ${lo} on ${hd.name} ${hi.name} (or ip ospf mtu-ignore on both)`,intents:[{device:hd.id,intent:'interface-mtu',params:{port:hi.port??hi.name,mtu:lo}}],apply:edit(hd.id,y=>{const f=(net(y).ifaces??={})[hi.port!]??={};(f as {mtu?:number}).mtu=lo;})}});continue;}
+   if(o.mask!==i.mask){out.push({me:i,peer:o,title:`OSPF subnet mask mismatch ${d.name} ${i.name} /${maskLen(i.mask!)} ↔ ${o.dev.name} ${o.name} /${maskLen(o.mask!)}`,cause:'hello network mask differs'});continue;}}}
+ return out;}
+/** next hop from `d` toward the subnet owning `ip`: BFS over routers sharing connected subnets */
+function nextHopToward(c:Ctx,d:Device,ip:string):{nh:string;via:Device}|undefined{const R=c.b.devices.filter(x=>isRouterDev(x)||x.kind==='router'||x.kind==='firewall');
+ const ownsNet=(x:Device)=>(c.ifs.get(x.id)??[]).some(i=>i.ip&&i.mask&&i.up&&sameNet(ip,i.ip,i.mask));
+ const nb=(x:Device)=>{const out:{dev:Device;ip:string}[]=[];for(const i of c.ifs.get(x.id)??[]){if(!i.ip||!i.mask||!i.up||i.kind==='loop')continue;for(const y of R){if(y.id===x.id)continue;const o=(c.ifs.get(y.id)??[]).find(k=>k.ip&&k.up&&!k.vip&&k.mask&&sameNet(k.ip,i.ip!,i.mask!));if(o)out.push({dev:y,ip:o.ip!});}}return out;};
+ const prev=new Map<string,{from:string;ip:string}>();const q=[d.id];const seen=new Set([d.id]);
+ while(q.length){const id=q.shift()!;const x=at(c.b,id)!;if(id!==d.id&&ownsNet(x)){let cur=id,step=prev.get(cur)!;while(step.from!==d.id){cur=step.from;step=prev.get(cur)!;}return {nh:step.ip,via:at(c.b,cur)!};}
+  for(const n of nb(x))if(!seen.has(n.dev.id)){seen.add(n.dev.id);prev.set(n.dev.id,{from:id,ip:n.ip});q.push(n.dev.id);}}
+ return undefined;}
+function routeFaults(x:Ctx2,d:Device,dst:string,hop?:Fault['hop']):void{const {c}=x;
+ for(const iss of ospfIssues(c,d))add(x,{layer:'network',severity:'error',title:`${d.name} has no route to ${dst}: ${iss.title}`,why:{beginner:`${d.name} would learn the way to ${dst} from its neighbor ${iss.peer.dev.name}, but they never become OSPF neighbors: ${iss.cause}.`,expert:iss.cause},evidence:[`${d.name}: no route to ${dst}`,`OSPF ${d.name} ${iss.me.name} ↔ ${iss.peer.dev.name} ${iss.peer.name}: not FULL`],targets:[tDev(d.id),tDev(iss.peer.dev.id)],hop:hop??{device:d.id},...(iss.fix?{fix:iss.fix}:{})});
+ if(x.out.length)return;
+ // the remote router does not advertise the destination network
+ const ow=[...c.ifs.values()].flat().find(i=>!isHostDev(i.dev)&&i.ip&&i.mask&&!i.vip&&i.kind!=='loop'&&sameNet(dst,i.ip,i.mask))??owner(c,dst); /* the router that owns the destination network */
+ if(ow&&d.net?.ospf&&ow.dev.net?.ospf&&ospfArea(ow.dev,ow)===undefined&&ow.dev.id!==d.id){const m=ow.mask!;const a0=ow.dev.net.ospf.networks?.[0]?.area??0;
+  add(x,{layer:'network',severity:'error',title:`${ow.dev.name} does not advertise ${netOf(ow.ip!,m)}/${maskLen(m)} into OSPF`,why:{beginner:`${ow.dev.name} knows the network ${dst} is on, but never tells the other routers about it.`,expert:`${ow.dev.name} ${ow.name} not matched by any OSPF network statement.`},evidence:[`${d.name}: no route to ${dst}`,`${ow.dev.name}: network ${netOf(ow.ip!,m)} not in OSPF`],targets:[tDev(ow.dev.id)],hop:hop??{device:d.id},
+   fix:{label:`Advertise ${netOf(ow.ip!,m)} ${wild(m)} area ${a0} on ${ow.dev.name}`,intents:[{device:ow.dev.id,intent:'ospf',params:{area:a0,networks:[{network:netOf(ow.ip!,m),wildcard:wild(m),area:a0}]}}],apply:edit(ow.dev.id,y=>{const os=y.net!.ospf!;os.networks=[...(os.networks??[]),{net:netOf(ow.ip!,m),wildcard:wild(m),area:a0}];})}});return;}
+ const nh=nextHopToward(c,d,dst);const om=ow?.mask??'255.255.255.0';const pfx=netOf(dst,om);
+ add(x,{layer:'network',severity:'error',title:`${d.name} has no route to ${dst}`,why:{beginner:`${d.name} does not know where the network ${pfx}/${maskLen(om)} is${nh?` — it is reached through ${nh.via.name} (${nh.nh})`:''}. Add a route or run a routing protocol.`,expert:`${d.name}: no RIB entry for ${dst}${nh?`; next hop ${nh.nh} (${nh.via.name})`:''}.`},evidence:[`${d.name}: % Network not in table (${dst})`],targets:[tDev(d.id)],hop:hop??{device:d.id},
+  ...(nh?{fix:{label:`ip route ${pfx} ${om} ${nh.nh} on ${d.name}`,intents:[{device:d.id,intent:'static-route',params:{prefix:pfx,mask:om,nextHop:nh.nh}}],apply:edit(d.id,y=>{const n=net(y);n.routes=[...(n.routes??[]),{prefix:pfx,mask:om,nextHop:nh.nh}];})}}:{})});}
+
+// ------------------------------------------------------------------ classify an engine failure
+function classify(x:Ctx2,r:SimResult,src:Device,dst:string){const {b,c}=x;const why=decisive(r);if(!why)return;const d=why.device?at(b,why.device):undefined;const hop={device:why.device??src.id,...(why.port?{inPort:why.port}:{})};const R=why.reason;
+ let m:RegExpExecArray|null;
+ if((m=/no route to (\S+) in the routing table/.exec(R))&&d){
+  // a provider/internet router dropping a private source: NAT missing at the edge
+  if(isInternetNode(c,d)&&isPriv(hostAddressOf(src).ip??'')&&!isPriv(dst)){natFault(x,src,d,R);return;}
+  if(isInternetNode(c,d)&&isPriv(m[1])){const path=pathOf(r)??[];const cand=[...path].reverse().map(p=>at(b,p.device)).filter((dv):dv is Device=>!!dv&&!isInternetNode(c,dv)&&!isHostDev(dv));const edgeId=(cand.find(dv=>dv.kind==='router'||dv.kind==='firewall')??cand[0])?.id;const edge=edgeId?at(b,edgeId):undefined;
+   add(x,{layer:'network',severity:'error',title:`${edge?.name??'The edge'} sends traffic for the private network ${m[1]} to the internet (${d.name}) instead of a VPN / private route`,why:{beginner:`${m[1]} is a private address at another site. The internet cannot deliver it — ${edge?.name??'the edge'} needs a route for that site through the VPN tunnel (or SD-WAN overlay).`,expert:`${d.name}: ${R}. ${edge?.name??'edge'} matches its default route for ${m[1]}; add a route via the tunnel / hub.`},evidence:[R],targets:edge?[tDev(edge.id)]:[tDev(d.id)],hop:{device:edge?.id??d.id}});return;}
+  routeFaults(x,d,m[1],hop);return;}
+ if((m=/denied by ACL (\S+)(?:.* on (\S+) (in|out))?/.exec(R))&&d){const acl=m[1];const ifn=m[2];const dir=(m[3]??'in') as 'in'|'out';
+  const port=Object.entries(d.net?.ifaces??{}).find(([p,f])=>(f as {aclIn?:string;aclOut?:string})[dir==='in'?'aclIn':'aclOut']===acl&&(!ifn||[pn(d,p),ifName(d,p),p].some(q=>q.toLowerCase()===ifn.toLowerCase())))?.[0];
+  const svi=!port?Object.entries(d.net?.svis??{}).find(([,s])=>(s as {aclIn?:string;aclOut?:string})[dir==='in'?'aclIn':'aclOut']===acl)?.[0]:undefined;
+  add(x,{layer:'policy',severity:'error',title:`${d.name}: access list ${acl} blocks this traffic${ifn?` (${ifn} ${dir})`:''}`,why:{beginner:`${d.name} has a filter (access list ${acl}) that throws this traffic away. Change the list to permit it, or remove it from the interface.`,expert:R},evidence:[R],targets:[port?tPort(d.id,port):tDev(d.id)],hop,
+   fix:{label:`Remove access list ${acl} from ${port?pn(d,port):svi?`Vlan${svi}`:'the interface'} (${dir}) — or add a permit line before the deny`,intents:[{device:d.id,intent:'acl-remove',params:{port:port??(svi?`Vlan${svi}`:ifn),dir,aclName:acl}}],
+    apply:edit(d.id,y=>{if(port){const f=y.net!.ifaces![port] as {aclIn?:string;aclOut?:string};delete f[dir==='in'?'aclIn':'aclOut'];}else if(svi){const s=y.net!.svis![svi] as {aclIn?:string;aclOut?:string};delete s[dir==='in'?'aclIn':'aclOut'];}})}});return;}
+ if((m=/egress interface (\S+) is down/.exec(R))&&d){const i=(c.ifs.get(d.id)??[]).find(k=>k.name===m![1]);if(i?.port&&linkFaults(x,d,i.port))return;}
+ if(/powered off/.test(R)&&d){linkFaults(x,d,ports(d)[0]);return;}
+ if(/PORT_SECURITY|port-security/i.test(R)&&d){const port=why.port??'';add(x,{layer:'datalink',severity:'error',title:`${d.name} ${pn(d,port)}: port security violation`,why:{beginner:`${d.name} only allows a set number of devices on this port, and a new one appeared.`,expert:R},evidence:[R],targets:[tPort(d.id,port)],hop,fix:{label:`Raise the maximum MAC addresses on ${pn(d,port)} and recover the port`,intents:[{device:d.id,intent:'port-security',params:{port,maxMac:4}},{device:d.id,intent:'errdisable-recover',params:{port}}],apply:edit(d.id,y=>{const f=y.net?.ifaces?.[port] as {portSecurity?:{max?:number}}|undefined;if(f?.portSecurity)f.portSecurity.max=Math.max(4,(f.portSecurity.max??1)+2);})}});return;}
+ if(/DHCP snooping/i.test(R)&&d){const port=why.port??'';add(x,{layer:'datalink',severity:'error',title:`${d.name}: DHCP snooping drops the server's reply on ${pn(d,port)} (untrusted)`,why:{beginner:`${d.name} protects against fake DHCP servers and does not trust the port the real server is on.`,expert:R},evidence:[R],targets:[tPort(d.id,port)],hop,fix:{label:`ip dhcp snooping trust on ${d.name} ${pn(d,port)}`,intents:[{device:d.id,intent:'dhcp-snooping-trust',params:{port}}],apply:edit(d.id,y=>{const f=(net(y).ifaces??={})[port]??={};(f as {dhcpTrust?:boolean}).dhcpTrust=true;})}});return;}
+ if(/TTL exceeded/.test(R)){add(x,{layer:'network',severity:'error',title:`Routing loop toward ${dst}`,why:{beginner:`Two routers keep sending the packet back and forth until it expires.`,expert:R},evidence:[R],targets:d?[tDev(d.id)]:[],hop});return;}
+ if((m=/next hop (\S+) .*unreachable|ARP for (\S+) was unresolved|Destination host unreachable|no ARP reply/i.exec(R))&&d){const tgt=m[1]??m[2];const eg=(c.ifs.get(d.id)??[]).find(i=>i.ip&&i.mask&&tgt&&sameNet(tgt,i.ip,i.mask));
+  if(eg?.port&&linkFaults(x,d,eg.port))return;
+  if(eg&&tgt){const o=owner(c,tgt);if(!o){add(x,{layer:'network',severity:'error',title:`${d.name}: nothing answers ${tgt}`,why:{beginner:`${d.name} sends the traffic to ${tgt}, but no device has that address.`,expert:R},evidence:[R],targets:[tDev(d.id)],hop});return;}
+   const {drops}=l2From(c,eg);if(drops.length){const tr=drops[0];add(x,{layer:'datalink',severity:'error',title:`${d.name} cannot reach ${tgt} at Layer 2: ${tr.reason}`,why:{beginner:`The switches between ${d.name} and ${o.dev.name} do not pass this traffic.`,expert:tr.reason},evidence:drops.slice(0,3).map(z=>z.reason),targets:[tDev(tr.device)],hop:{device:tr.device,inPort:tr.port}});return;}}}
+ add(x,{layer:/ACL|NAT|policy|zone/i.test(R)?'policy':/VLAN|trunk|STP|802\.1Q|native/i.test(R)?'datalink':/carrier|cable|optic|link/i.test(R)?'physical':'network',severity:'error',title:`${d?.name??'Path'}: ${R}`,why:{beginner:`The packet is dropped at ${d?.name??'a device'}: ${R}`,expert:R},evidence:[R],targets:d?[why.port?tPort(d.id,why.port):tDev(d.id)]:[],hop});}
+function natFault(x:Ctx2,src:Device,isp:Device,R:string){const {b,c}=x;
+ // the edge = the router cabled to the provider on the way
+ const edge=b.devices.find(d=>(d.kind==='router'||d.kind==='firewall')&&!isInternetNode(c,d)&&cablesOf(b,d.id).some(cb=>farOf(cb,d.id).device===isp.id));
+ const out=edge?cablesOf(b,edge.id).find(cb=>farOf(cb,edge.id).device===isp.id):undefined;const outP=out?(out.a.device===edge!.id?out.a.port:out.b.port):undefined;
+ const inP=edge?Object.keys(edge.net?.ifaces??{}).find(p=>p!==outP&&edge.net!.ifaces![p].ip):undefined;const sip=hostAddressOf(src).ip!;
+ add(x,{layer:'policy',severity:'error',title:`No NAT on ${edge?.name??'the edge router'}: ${src.name}'s private address ${sip} goes to the internet untranslated`,why:{beginner:`Private addresses (10.x, 192.168.x) cannot travel the internet. The edge router must translate them to its public address (NAT/PAT); the internet has no way back to ${sip}.`,expert:`${isp.name}: ${R} — source ${sip} is RFC 1918; configure ip nat inside/outside + overload on ${edge?.name}.`},evidence:[R],targets:edge?[tDev(edge.id)]:[tDev(isp.id)],hop:{device:edge?.id??isp.id},
+  ...(edge&&outP&&inP?{fix:{label:`Configure NAT overload on ${edge.name} (inside ${pn(edge,inP)}, outside ${pn(edge,outP)})`,intents:[{device:edge.id,intent:'nat-pat',params:{insideIf:inP,outsideIf:outP,aclName:'NAT',network:'10.0.0.0',mask:'255.0.0.0'}}],
+   apply:edit(edge.id,y=>{const n=net(y);n.acls={...(n.acls??{}),NAT:{type:'standard',rules:[{seq:10,action:'permit',src:'10.0.0.0',srcWild:'0.255.255.255'},{seq:20,action:'permit',src:'172.16.0.0',srcWild:'0.15.255.255'},{seq:30,action:'permit',src:'192.168.0.0',srcWild:'0.0.255.255'}]}} as never;
+    for(const p of Object.keys(n.ifaces??{})){const f=n.ifaces![p] as {nat?:string;ip?:string};if(!f.ip)continue;f.nat=p===outP?'outside':'inside';}n.nat={...(n.nat??{}),overload:{acl:'NAT',iface:outP}};})}}:{})});}
+
+// ------------------------------------------------------------------ goals
+function labelOf(b:Board,g:Goal):string{const N=(id:string)=>at(b,id)?.name??id;const T=(t:string|{ip:string})=>typeof t==='string'?N(t):t.ip;
+ switch(g.kind){case 'reach':return `${N(g.from)} ${g.expect==='block'?'cannot reach':'reaches'} ${T(g.to)}${g.port?` (${g.proto??'tcp'}/${g.port})`:''}`;case 'getDhcp':return `${N(g.host)} gets an address by DHCP`;case 'internet':return `${N(g.host)} reaches the internet`;
+  case 'vlanMember':return `${N(g.host)} is in VLAN ${g.vlan}`;case 'redundancy':return `${N(g.from)} still reaches ${T(g.to)} when ${g.fail.device?N(g.fail.device):g.fail.cable?'that cable':`${N(g.fail.port!.device)} ${g.fail.port!.port}`} fails`;
+  case 'routeLearned':return `${N(g.device)} learns ${g.prefix}${g.protocol?` by ${g.protocol.toUpperCase()}`:''}`;case 'neighborUp':return `${N(g.device)} has a ${g.protocol.toUpperCase()} neighbor${g.peer?` ${N(g.peer)}`:''}`;case 'wifiJoin':return `${N(g.client)} joins Wi-Fi${g.ssid?` ${g.ssid}`:''}`;
+  case 'linkUp':return `${N(g.a.device)} ↔ ${N(g.b.device)} link is up`;}}
+
+function pathOf(r:SimResult):Diagnosis['path']{const out:NonNullable<Diagnosis['path']>=[];for(const e of r.events){if(e.action!=='forward'&&e.action!=='send'&&e.action!=='receive')continue;if(e.kind==='ARP')continue;if(out.at(-1)?.device===e.device)continue;out.push({device:e.device,...(e.fromPort?{inPort:e.fromPort}:{}),...(e.toPort?{outPort:e.toPort}:{})});if(out.length>24)break;}return out;}
+
+/** Leased board for a DHCP host with no address yet (a host renews before it can talk) */
+function withLease(b:Board,rt:NetRuntime,h:Device):{board:Board;ok:boolean;result?:SimResult}{const a=hostAddressOf(h);if(a.ip||a.mode!=='dhcp')return {board:b,ok:true};const r=(rt as unknown as {dhcpRenew?:(b:Board,id:string)=>{board:Board;result:SimResult}}).dhcpRenew?.(b,h.id);if(!r)return {board:b,ok:false};return {board:r.result.ok?r.board:b,ok:r.result.ok,result:r.result};}
+
+export function diagnoseGoal(b0:Board,rt0:NetRuntime|undefined,goal:Goal):Diagnosis{
+ const rt=createNetRuntime();void rt0; /* a fresh runtime: the verdict never depends on warm caches from earlier clicks */
+ const label=labelOf(b0,goal);const verify={goal,label};
+ const done=(b:Board,faults:Fault[],ok:boolean,summary:string,path?:Diagnosis['path']):Diagnosis=>{faults.sort((p,q)=>LAYER_RANK[p.layer]-LAYER_RANK[q.layer]);return {goal,label,ok,faults,...(path?.length?{path}:{}),summary:ok?summary:faults[0]?`Fails: ${faults[0].title}`:summary};};
+ const mk=(b:Board):Ctx2=>({b,c:buildCtx(b),goal,verify,out:[]});
+ switch(goal.kind){
+  case 'reach':case 'internet':case 'redundancy':{
+   let b=b0;
+   if(goal.kind==='redundancy'){const f=goal.fail;b=clone(b0);if(f.device){const d=b.devices.find(x=>x.id===f.device);if(d)d.power=false;}if(f.cable)b.cables=b.cables.filter(cb=>cb.id!==f.cable);if(f.port){const d=b.devices.find(x=>x.id===f.port!.device);if(d)d.disabled=[...d.disabled,f.port.port];}}
+   const from=goal.kind==='internet'?goal.host:goal.from;const to=goal.kind==='internet'?undefined:goal.to;const gport=goal.kind==='reach'?goal.port:undefined;const src=at(b,from);if(!src)return done(b,[],false,`unknown device ${from}`);
+   const L=withLease(b,rt,src);b=L.board;let x=mk(b);
+   let dst:string|undefined;
+   if(goal.kind==='internet'){const inet=b.devices.find(d=>isInternetNode(x.c,d));if(!inet){add(x,{layer:'network',severity:'error',title:'This network has no internet connection (no ISP / internet device)',why:{beginner:'Add an ISP router or "Internet" cloud and cable your edge router to it.',expert:'No internet node on the board.'},evidence:[],targets:[{kind:'menu',path:['Device tray','WAN']}]});return done(b,x.out,false,'');}
+    dst=(x.c.ifs.get(inet.id)??[]).find(i=>i.ip==='8.8.8.8')?.ip??'8.8.8.8';}
+   else dst=typeof to==='string'?(()=>{const t=at(b,to);return t?ipOf(x.c,t):undefined;})():to!.ip;
+   if(!dst){add(x,{layer:'network',severity:'error',title:`${typeof to==='string'?at(b,to)?.name??to:''} has no IP address to reach`,why:{beginner:'The destination needs an address first.',expert:'Destination has no IPv4 address.'},evidence:[],targets:typeof to==='string'?[tDev(to)]:[]});return done(b,x.out,false,'');}
+   if(!L.ok&&L.result){diagDhcp(x,src,L.result);return done(b,x.out,false,'');}
+   // source host checks (L1 → L3) before sending anything
+   let pre=false;if(isHostDev(src)){const nic=hostFaults(x,src,dst);if(!nic)pre=true;else{const a=hostAddressOf(src);if(a.gateway&&a.mask&&!sameNet(dst,a.ip!,a.mask)&&gatewayL2(x,src,nic,a.gateway))pre=true;
+     else if(a.mask&&sameNet(dst,a.ip!,a.mask)){const {got}=l2From(x.c,nic);if(!got.some(i=>i.ip===dst)){const t=owner(x.c,dst);if(t&&isHostDev(t.dev)){const tn=nicOf(x.c,t.dev);if(tn&&hostFaults(x,t.dev,undefined)===undefined)pre=true;}if(!pre&&gatewayL2(x,src,nic,dst))pre=true;}}}}
+   if(pre)return done(b,x.out,false,'');
+   const r=gport?(rt as unknown as {request:(b:Board,from:string,req:{app:string;target:string})=>SimResult&{app:{ok:boolean;summary:string}}}).request(b,src.id,{app:gport===80?'http':gport===443?'https':gport===22?'ssh':gport===53?'dns':gport===23?'telnet':'http',target:dst}):rt.ping(b,src.id,dst,{count:4});
+   const ok=gport?(r as {app?:{ok:boolean}}).app?.ok===true:r.ok;const path=pathOf(r);
+   if(goal.kind==='reach'&&goal.expect==='block'){if(!ok)return done(b,[],true,`Blocked as expected: ${label}`,path);
+    add(x,{layer:'policy',severity:'error',title:`${src.name} reaches ${dst} but should be blocked`,why:{beginner:'Nothing filters this traffic yet. Add an access list (or firewall policy) on the router between them.',expert:'No ACL/zone policy denies the flow.'},evidence:[`reply from ${dst}`],targets:[tDev(src.id)]});return done(b,x.out,false,'',path);}
+   if(ok)return done(b,[],true,`Works: ${label}`,path);
+   classify(x,r,src,dst);
+   if(!x.out.length)add(x,{layer:'network',severity:'error',title:`${src.name} cannot reach ${dst}`,why:{beginner:'The traffic does not come back. Use Simulation to follow the packet.',expert:r.output.slice(-2).join(' ')},evidence:r.output.slice(-3),targets:[tDev(src.id)]});
+   if(goal.kind==='redundancy')for(const f of x.out)f.title=`After ${goal.fail.device?at(b0,goal.fail.device)?.name:goal.fail.cable?'the cable':'the port'} fails: ${f.title}`;
+   return done(b,x.out,false,'',path);}
+  case 'getDhcp':{const h=at(b0,goal.host);if(!h)return done(b0,[],false,'unknown host');const x=mk(b0);
+   if(hostFaults(x,h,undefined)===undefined&&x.out.some(f=>f.layer==='power'||f.layer==='physical'))return done(b0,x.out,false,'');x.out.length=0;
+   if(h.net?.wifi&&!accessOf(b0,h)?wifiFault(x,h,h.net.wifi.ssid):linkFaults(x,h,(accessOf(b0,h)?.hostPort)??ports(h)[0]))return done(b0,x.out,false,'');
+   const r=(rt as unknown as {dhcpRenew:(b:Board,id:string)=>{board:Board;result:SimResult}}).dhcpRenew(b0,h.id);
+   if(r.result.ok){const l=r.board.devices.find(d=>d.id===h.id)?.net?.lease;return done(b0,[],true,`Works: ${h.name} leased ${l?.ip??'an address'}`);}
+   diagDhcp(x,h,r.result);return done(b0,x.out,false,'');}
+  case 'vlanMember':{const h=at(b0,goal.host);const x=mk(b0);if(!h)return done(b0,[],false,'unknown host');const acc=accessOf(b0,h);
+   if(!acc){linkFaults(x,h,ports(h)[0]);return done(b0,x.out,false,'');}const pr=portProfile(acc.sw,acc.port);const v=pr.mode==='access'?(h.kind==='phone'?voiceOf(acc.sw,acc.port)??pr.vlan:pr.vlan):undefined;
+   if(v===goal.vlan)return done(b0,[],true,`Works: ${h.name} is in VLAN ${v} via ${acc.sw.name} ${pn(acc.sw,acc.port)}`);
+   add(x,{layer:'datalink',severity:'error',title:`${h.name} → ${acc.sw.name} ${pn(acc.sw,acc.port)}: ${pr.mode==='access'?`access VLAN ${pr.vlan}`:'trunk port'}, expected VLAN ${goal.vlan}`,why:{beginner:`The switch port decides the VLAN. Set ${acc.sw.name} ${pn(acc.sw,acc.port)} to access VLAN ${goal.vlan}.`,expert:`switchport mode access / access vlan ${goal.vlan}`},evidence:[`${pn(acc.sw,acc.port)}: ${pr.mode} ${pr.mode==='access'?pr.vlan:''}`],targets:[tPort(acc.sw.id,acc.port)],hop:{device:acc.sw.id,inPort:acc.port},
+    fix:{label:`Access VLAN ${goal.vlan} on ${acc.sw.name} ${pn(acc.sw,acc.port)}`,intents:[{device:acc.sw.id,intent:'access-port',params:{port:acc.port,vlan:goal.vlan}}],apply:edit(acc.sw.id,y=>{y.portProfiles={...y.portProfiles,[acc.port]:{mode:'access',vlan:goal.vlan}};})}});return done(b0,x.out,false,'');}
+  case 'linkUp':{const x=mk(b0);const a=at(b0,goal.a.device),z=at(b0,goal.b.device);if(!a||!z)return done(b0,[],false,'unknown device');
+   const cb=b0.cables.find(c=>(c.a.device===a.id&&c.b.device===z.id&&(!goal.a.port||c.a.port===goal.a.port))||(c.b.device===a.id&&c.a.device===z.id&&(!goal.a.port||c.b.port===goal.a.port)));
+   if(!cb){add(x,{layer:'physical',severity:'error',title:`No cable between ${a.name} and ${z.name}`,why:{beginner:`Connect ${a.name} to ${z.name} with a cable.`,expert:'no cable'},evidence:[],targets:[tDev(a.id),tDev(z.id)]});return done(b0,x.out,false,'');}
+   const p=cb.a.device===a.id?cb.a.port:cb.b.port;if(linkFaults(x,a,p))return done(b0,x.out,false,'');return done(b0,[],true,`Works: ${a.name} ${pn(a,p)} ↔ ${z.name} is up`);}
+  case 'routeLearned':{const d=at(b0,goal.device);const x=mk(b0);if(!d)return done(b0,[],false,'unknown device');const [pfx,len]=goal.prefix.split('/');
+   const rib=x.c.rib.get(d.id)??[];const code=goal.protocol==='ospf'?/^O/:goal.protocol==='bgp'?/^B/:goal.protocol==='eigrp'?/^D/:goal.protocol==='rip'?/^R/:goal.protocol==='static'?/^S/:goal.protocol==='connected'?/^C/:/./;
+   const hit=rib.find(r=>r.prefix===pfx&&(len===undefined||maskLen(r.mask)===Number(len))&&code.test(r.code));if(hit)return done(b0,[],true,`Works: ${d.name} has ${hit.code} ${pfx}/${maskLen(hit.mask)}`);
+   routeFaults(x,d,pfx);return done(b0,x.out,false,'');}
+  case 'neighborUp':{const d=at(b0,goal.device);const x=mk(b0);if(!d)return done(b0,[],false,'unknown device');
+   if(goal.protocol==='ospf'){const adj=(x.c.adj.get(d.id)??[]).filter(a=>a.state==='FULL'&&(!goal.peer||a.nbr.dev.id===goal.peer));if(adj.length)return done(b0,[],true,`Works: ${d.name} has ${adj.length} FULL OSPF neighbor(s)`);
+    for(const iss of ospfIssues(x.c,d))if(!goal.peer||iss.peer.dev.id===goal.peer)add(x,{layer:'network',severity:'error',title:iss.title,why:{beginner:`${d.name} and ${iss.peer.dev.name} hear each other but do not become OSPF neighbors: ${iss.cause}.`,expert:iss.cause},evidence:[iss.cause],targets:[tDev(d.id),tDev(iss.peer.dev.id)],hop:{device:d.id},...(iss.fix?{fix:iss.fix}:{})});
+    if(!x.out.length){if(!d.net?.ospf)add(x,{layer:'network',severity:'error',title:`OSPF is not configured on ${d.name}`,why:{beginner:`Start OSPF on ${d.name} and add its networks.`,expert:'router ospf missing'},evidence:[],targets:[tDev(d.id)]});
+     else add(x,{layer:'network',severity:'error',title:`${d.name} hears no OSPF router on any interface`,why:{beginner:'No other OSPF router is on the same network as any of its interfaces.',expert:'no hellos received'},evidence:[],targets:[tDev(d.id)]});}
+    return done(b0,x.out,false,'');}
+   if(goal.protocol==='lacp'){const ch=x.c.channels.filter(c0=>c0.dev===d.id);const bad=ch.flatMap(c0=>c0.members.filter(m=>m.state!=='P').map(m=>({c0,m})));if(ch.length&&!bad.length)return done(b0,[],true,`Works: ${ch.map(c0=>`Po${c0.id}`).join(', ')} bundled`);
+    for(const {c0,m} of bad)add(x,{layer:'datalink',severity:'error',title:`${d.name} Po${c0.id}: ${pn(d,m.port)} is not bundled (${m.state==='I'?'stand-alone':m.state==='s'?'suspended':m.state==='H'?'hot-standby':'down'})`,why:{beginner:`This member did not join the bundle${m.why?`: ${m.why}`:''}.`,expert:m.why??m.state},evidence:[m.why??''],targets:[tPort(d.id,m.port)],hop:{device:d.id,outPort:m.port}});
+    if(!ch.length)add(x,{layer:'datalink',severity:'error',title:`${d.name} has no port-channel`,why:{beginner:'Group the parallel links into a port-channel (LACP active on both ends).',expert:'no channel-group'},evidence:[],targets:[tDev(d.id)]});return done(b0,x.out,false,'');}
+   if(goal.protocol==='bgp'){const s=x.c.bgpInfo.get(d.id)??[];const est=s.filter(p=>p.state==='Established');if(est.length&&(!goal.peer||est.some(p=>at(b0,goal.peer!)&&ipOf(x.c,at(b0,goal.peer!)!)===p.peer)))return done(b0,[],true,`Works: ${est.length} BGP session(s) Established`);
+    for(const p of s.filter(q=>q.state!=='Established'))add(x,{layer:'network',severity:'error',title:`${d.name}: BGP neighbor ${p.peer} is ${p.state}`,why:{beginner:'The BGP session is not up: check the neighbor address, remote AS on both sides, and that the routers can reach each other.',expert:`neighbor ${p.peer} remote-as ${p.remoteAs}: ${p.state}`},evidence:[`${p.peer} ${p.state}`],targets:[tDev(d.id)]});
+    if(!x.out.length)add(x,{layer:'network',severity:'error',title:`${d.name} has no BGP neighbors configured`,why:{beginner:'Add BGP neighbors.',expert:'no neighbors'},evidence:[],targets:[tDev(d.id)]});return done(b0,x.out,false,'');}
+   return done(b0,[],true,`${goal.protocol.toUpperCase()} check not modelled in detail`);}
+  case 'wifiJoin':{const x=mk(b0);const cl=at(b0,goal.client);if(!cl)return done(b0,[],false,'unknown client');const a=wifiAssociations(b0).find(w=>w.client.id===cl.id);
+   if(a?.ap&&(!goal.ssid||a.ssid===goal.ssid))return done(b0,[],true,`Works: ${cl.name} joined ${a.ssid} on ${a.ap.name}`);
+   wifiFault(x,cl,goal.ssid);return done(b0,x.out,false,'');}}}
+function wifiFault(x:Ctx2,cl:Device,ssid0?:string):boolean{const b0=x.b;const a=wifiAssociations(b0).find(w=>w.client.id===cl.id);if(a?.ap&&(!ssid0||a.ssid===ssid0))return false;const goal={ssid:ssid0};
+   const why=a?.reason??`${cl.name} has no Wi-Fi settings`;const psk=/passphrase|password|psk|key/i.test(why);const aps=b0.devices.filter(d=>(d.net?.ssids??[]).some(s=>s.name===(goal.ssid??cl.net?.wifi?.ssid)));const ss=aps[0]?.net?.ssids?.find(s=>s.name===(goal.ssid??cl.net?.wifi?.ssid));
+   add(x,{layer:psk?'policy':'physical',severity:'error',title:`${cl.name} cannot join Wi-Fi${goal.ssid?` ${goal.ssid}`:''}: ${why}`,why:{beginner:psk?`The Wi-Fi password on ${cl.name} does not match the network's.`:/range|signal/i.test(why)?`${cl.name} is too far from an access point broadcasting the network.`:`${why}`,expert:why},evidence:[why],targets:[tDev(cl.id),...(aps[0]?[tDev(aps[0].id)]:[])],hop:{device:cl.id},
+    ...(psk&&ss?.psk?{fix:{label:`Set ${cl.name}'s Wi-Fi passphrase to the network's`,intents:[{device:cl.id,intent:'ssid-psk',params:{ssid:ss.name,psk:ss.psk}}],gui:[`${cl.name} → Desktop → Wi-Fi → ${ss.name} → passphrase`],apply:edit(cl.id,y=>{const w=y.net!.wifi!;w.psk=ss.psk;})}}:{})});return true;}
+
+function diagDhcp(x:Ctx2,h:Device,r:SimResult){const {b,c}=x;const R=decisive(r)?.reason??r.output.join(' ');
+ if(/DHCP snooping/i.test(R)){classify(x,r,h,'');return;}
+ const nic=nicOf(c,h);const reach=nic?l2From(c,nic).got:[];
+ const gwIf=reach.find(i=>!isHostDev(i.dev)&&i.ip&&i.mask&&!i.vip&&(i.kind==='svi'||i.kind==='sub'||i.kind==='phys'))??reach.find(i=>i.ip&&!isHostDev(i.dev));
+ const pools=b.devices.flatMap(d=>(d.net?.dhcpPools??[]).map(p=>({d,p})));
+ if(!gwIf){if(nic){const acc=accessOf(b,h);add(x,{layer:'datalink',severity:'error',title:`${h.name}'s DHCP request reaches no router or server in its VLAN${acc?` (${acc.sw.name} ${pn(acc.sw,acc.port)})`:''}`,why:{beginner:`${h.name} broadcasts "I need an address", but nothing that can answer is in its VLAN.`,expert:R},evidence:[R],targets:acc?[tPort(acc.sw.id,acc.port)]:[tDev(h.id)],hop:{device:h.id}});}return;}
+ const subnet=gwIf.mask?netOf(gwIf.ip!,gwIf.mask):'';const mine=pools.find(q=>q.p.network===subnet||(gwIf.mask&&isIp(q.p.network)&&sameNet(gwIf.ip!,q.p.network,q.p.mask)));
+ if(!mine){const d=gwIf.dev;const m=gwIf.mask!;const name=`POOL-${subnet.split('.').slice(0,3).join('-')}`;
+  add(x,{layer:'service',severity:'error',title:`No DHCP pool for ${subnet}/${maskLen(m)} (${h.name}'s network)`,why:{beginner:`Nobody hands out addresses on ${h.name}'s network. Create a DHCP pool on ${d.name} (or a server).`,expert:`No pool covers ${subnet}/${maskLen(m)}; gateway ${gwIf.ip} on ${d.name} ${gwIf.name}.`},evidence:[R],targets:[tDev(d.id)],hop:{device:d.id},
+   fix:{label:`Create DHCP pool ${name} on ${d.name}: ${subnet}/${maskLen(m)}, gateway ${gwIf.ip}`,intents:[{device:d.id,intent:'dhcp-pool',params:{poolName:name,network:subnet,mask:m,gateway:gwIf.ip,dns:'8.8.8.8'}}],apply:edit(d.id,y=>{const n=net(y);n.dhcpPools=[...(n.dhcpPools??[]),{name,network:subnet,mask:m,gateway:gwIf.ip,dns:'8.8.8.8'}];})}});return;}
+ const inDomain=reach.some(i=>i.dev.id===mine.d.id);
+ if(!inDomain){const helpers=gwIf.helper??[];const srv=ipOf(c,mine.d);
+  if(!srv||!helpers.includes(srv)){const port=gwIf.kind==='svi'?`Vlan${gwIf.vlan}`:gwIf.kind==='sub'?`${gwIf.port}.${gwIf.vlan}`:gwIf.port!;
+   add(x,{layer:'service',severity:'error',title:`${gwIf.dev.name} ${gwIf.name} does not relay DHCP to ${mine.d.name}${srv?` (${srv})`:''}`,why:{beginner:`The DHCP server ${mine.d.name} is on another network. ${gwIf.dev.name} must forward ${h.name}'s request to it (ip helper-address).`,expert:`ip helper-address ${srv} missing on ${gwIf.name}`},evidence:[R],targets:[tDev(gwIf.dev.id)],hop:{device:gwIf.dev.id},
+    ...(srv?{fix:{label:`ip helper-address ${srv} on ${gwIf.dev.name} ${gwIf.name}`,intents:[{device:gwIf.dev.id,intent:'dhcp-relay',params:{port,helper:srv}}],apply:edit(gwIf.dev.id,y=>{const n=net(y);if(gwIf.kind==='svi'){const s=n.svis![String(gwIf.vlan)] as {helper?:string[]};s.helper=[...(s.helper??[]),srv];}else if(gwIf.kind==='sub'){const s=n.ifaces![gwIf.port!].sub![String(gwIf.vlan)] as {helper?:string[]};s.helper=[...(s.helper??[]),srv];}else{const f=n.ifaces![gwIf.port!] as {helper?:string[]};f.helper=[...(f.helper??[]),srv];}})}}:{})});return;}}
+ add(x,{layer:'service',severity:'error',title:`${h.name} gets no DHCP lease: ${R}`,why:{beginner:`The DHCP exchange fails: ${R}`,expert:R},evidence:r.output.slice(-3),targets:[tDev(mine.d.id)],hop:{device:mine.d.id}});}
+
+// ------------------------------------------------------------------ inferred goals / Check my setup
+export function inferGoals(b:Board):{goal:Goal;label:string;why:string}[]{const c=buildCtx(b);const out:{goal:Goal;label:string;why:string}[]=[];
+ const hosts=b.devices.filter(d=>isHostDev(d)&&!isInternetNode(c,d)&&d.kind!=='ap'&&d.kind!=='patch'&&(d.net?.host||d.net?.lease||d.net?.wifi));
+ const pools=b.devices.some(d=>d.net?.dhcpPools?.length);const routing=b.devices.some(d=>isRouterDev(d));const inet=b.devices.find(d=>isInternetNode(c,d));
+ const push=(goal:Goal,why:string)=>out.push({goal,label:labelOf(b,goal),why});
+ for(const h of hosts){if(h.net?.wifi)push({kind:'wifiJoin',client:h.id,ssid:h.net.wifi.ssid},'a Wi-Fi client should associate');
+  const a=hostAddressOf(h);if(a.mode==='dhcp'&&pools)push({kind:'getDhcp',host:h.id},'the host is set to DHCP and a pool exists');
+  if(a.gateway)push({kind:'reach',from:h.id,to:{ip:a.gateway}},'every host reaches its default gateway');}
+ // one representative host per subnet
+ const rep=new Map<string,Device>();for(const h of hosts){const a=hostAddressOf(h);const ip=a.ip,m=a.mask;if(ip&&m){const k=netOf(ip,m);if(!rep.has(k))rep.set(k,h);}else if(a.mode==='dhcp'){const acc=accessOf(b,h);const k=acc?`${acc.sw.id}|${portProfile(acc.sw,acc.port).mode==='access'?(portProfile(acc.sw,acc.port) as {vlan:number}).vlan:0}`:h.id;if(!rep.has(k))rep.set(k,h);}}
+ const reps=[...rep.values()];
+ if(routing)for(let i=0;i+1<reps.length;i++)push({kind:'reach',from:reps[i].id,to:reps[i+1].id},'hosts in different networks reach each other when a router / Layer 3 switch exists');
+ if(inet)for(const h of reps)push({kind:'internet',host:h.id},'an internet connection exists');
+ // same-subnet neighbors (switching only)
+ if(!routing)for(const h of hosts)for(const o of hosts){if(h.id>=o.id)continue;const a=hostAddressOf(h),z=hostAddressOf(o);if(a.ip&&z.ip&&a.mask&&sameNet(z.ip,a.ip,a.mask)){push({kind:'reach',from:h.id,to:o.id},'hosts on the same network reach each other');break;}}
+ const seen=new Set<string>();return out.filter(g=>{const k=JSON.stringify(g.goal);if(seen.has(k))return false;seen.add(k);return true;}).slice(0,24);}
+export function checkSetup(b:Board,rt?:NetRuntime):Diagnosis[]{const r=inferGoals(b).map(g=>{const d=diagnoseGoal(b,rt,g.goal);
+  /* an inferred host-to-host goal that fails only on an access list / zone policy is most likely deliberate isolation (guest, cameras): report it, not as a failure */
+  if(!d.ok&&((g.goal.kind==='reach'&&typeof g.goal.to==='string')||g.goal.kind==='internet')&&d.faults[0]?.layer==='policy'&&/access list|policy|zone/.test(d.faults[0].title)){return {...d,ok:true,faults:d.faults.map(f=>({...f,severity:'info' as const})),summary:`Blocked on purpose? ${d.faults[0].title} — keep it if this isolation is intended`};}
+  return d;});return [...r.filter(d=>!d.ok),...r.filter(d=>d.ok)];}
+void ip2n;void n2ip;

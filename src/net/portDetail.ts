@@ -6,7 +6,8 @@
    Teaching-grade values, modelled on vendor datasheets / SFF-8472 / IEEE 802.3 — not certified thresholds. */
 import type {Board,Device,Cable} from '../board.ts';
 import {at,ports,portMedium} from '../board.ts';
-import {portStat,portMaxRate,poePort,poeBudget,macFor,hash,setOuiResolver,defaultMtu} from '../portTelemetry.ts';
+import {portStat,portMaxRate,poePort,poeBudget,macFor,hash,setOuiResolver,defaultMtu,channelLengthM} from '../portTelemetry.ts';
+import {traceRun} from '../tools/instruments/common.ts';
 import {portDisplayName} from '../portNames.ts';
 import {portProfile} from '../switching.ts';
 import {portOptic,deviceOnline} from '../hardware.ts';
@@ -16,7 +17,7 @@ import {patchPartner} from '../panels.ts';
 import {deviceModelLabel} from '../references.ts';
 import {copperCategory,advertised} from '../linkRate.ts';
 import {QSFP_OPTICS,SFP_OPTICS,isQsfpOptic,isSfpOptic,cableFibre} from '../optics.ts';
-import {buildCtx,ifName,shortIf,isL2Port,nativeOf,voiceOf,vlanDatabase,stpStateOf,portfastOn,bpduGuardOn,isHostDev,hostAddressOf,portsWithLanes,type Ctx} from './topology.ts';
+import {isRouterDev,buildCtx,ifName,shortIf,isL2Port,nativeOf,voiceOf,vlanDatabase,stpStateOf,portfastOn,bpduGuardOn,isHostDev,hostAddressOf,portsWithLanes,type Ctx} from './topology.ts';
 import {limitsOf,poeBudgetNow} from './limits.ts';
 import {flavorOf} from '../cli/common.ts';
 import {v6Of,v6Configured} from './ipv6.ts';
@@ -36,7 +37,8 @@ export type PortDetail={
   capabilities:{local:number[];peer?:number[];/** IOS `show interfaces capabilities`: Type, Speed list, Duplex list */labels:{type:string;speed:string;duplex:string}};mdix:'on'|'off'|'auto';mdixOper?:'on'|'off';
   fec:{mode:'off'|'rs'|'fc'|'rs544';configured:'auto'|'off'|'rs'|'fc';reason:string;correctedCw?:number;uncorrectedCw?:number};
   breakout?:{mode:string;lanes:number;thisLane?:number;parent?:string};
-  cable?:{id:string;type:string;lengthM:number;grade?:string;dirtyEnds:number;damaged?:boolean;viaPanels:string[]}};
+  /** lengthM = the run's single truth (channelLengthM: through patch panels to the far active jack); segmentsM per cable; permanentLinkM = the fixed panel-to-panel/outlet cable when the run crosses panels */
+  cable?:{id:string;type:string;lengthM:number;segmentsM?:number[];permanentLinkM?:number;grade?:string;dirtyEnds:number;damaged?:boolean;viaPanels:string[]}};
  transceiver?:{present:boolean;type:string;vendor:string;pn:string;sn:string;rev:string;wavelengthNm?:number;reachM?:number;
   dom?:{supported:boolean;temperature:Reading;voltage:Reading;lanes:{lane:number;txBiasMa:Reading;txPowerDbm:Reading;rxPowerDbm:Reading}[]}};
  switching?:{mode:'access'|'trunk'|'routed'|'dynamic'|'private';accessVlan?:number;voiceVlan?:number;native?:number;allowed?:number[];active?:number[];pruned?:number[];channel?:{id:number;protocol:'LACP'|'PAgP'|'on';state:string;partner?:string}};
@@ -188,7 +190,7 @@ export function portDetail(b:Board,rt:NetRuntime|undefined,devId:string,port:str
  // --- neighbor (CDP between Cisco boxes, else LLDP)
  let neighbor:PortDetail['neighbor'];
  if(st.neighbor&&fd&&far&&deviceOnline(fd)&&st.state==='up'&&!isHostDev(fd)||(st.neighbor&&fd&&(fd.kind==='phone'||fd.kind==='ap'))){const cdp=vendorOf(d)==='cisco'&&vendorOf(fd!)==='cisco';const F=fd!;const fp=far!.port;
-  const caps=F.kind==='router'?(cdp?['Router','Switch','IGMP']:['R','B']):F.kind==='switch'?(cdp?['Switch','IGMP']:['B','R'].slice(0,(F.net as {ipRouting?:boolean}|undefined)?.ipRouting?2:1)):F.kind==='phone'?(cdp?['Host','Phone','Two-port Mac Relay']:['T','B']):F.kind==='ap'?(cdp?['Trans-Bridge','Source-Route-Bridge','IGMP']:['W','B']):F.kind==='firewall'?(cdp?['Router']:['R']):['S'];
+  const caps=cdpCapabilities(F,cdp);
   /* the management address CDP/LLDP advertises: the address on the facing interface, else the box's first SVI / loopback */
   const fIfs=c.ifs.get(F.id)??[];const mg=fIfs.find(i=>i.port===fp&&i.ip&&!i.vip)?.ip??fIfs.find(i=>i.ip&&i.up&&!i.vip&&(i.kind==='svi'||i.kind==='phys'||i.kind==='nic'))?.ip??fIfs.find(i=>i.ip&&i.kind==='loop')?.ip??hostAddressOf(F).ip;
   let ver:string|undefined;try{const {runningImage}=await0();const im=runningImage(F) as {version?:string;train?:string}|undefined;ver=im?.version?`${cdp?'Cisco IOS XE Software, ':''}Version ${im.version}`:undefined;}catch{ver=undefined;}
@@ -230,7 +232,7 @@ export function portDetail(b:Board,rt:NetRuntime|undefined,devId:string,port:str
    capabilities:{local:capsOf(d,port),...(fd&&far?{peer:capsOf(fd,far.port)}:{}),labels:(()=>{const l=capsOf(d,port).sort((a,z)=>a-z);const sx=(n:number)=>n>=1000&&n%1000===0&&n>1000?`${n/1000}000`:String(n);
     return {type:media,speed:l.map(n=>n>=10000?`${n/1000}G`:n===2500?'2500':n===5000?'5000':String(n)).join(',')+(isCopper?',auto':''),duplex:isCopper&&l.some(n=>n<1000)?'half,full,auto':'full'};void sx;})()},mdix:isCopper?((cfg.mdix==='off'||cfg.mdix==='on')?cfg.mdix:'auto'):'off',...(isCopper&&up?{mdixOper:hash(seed+'mdix')%2?'on':'off'}:{}),
    fec:{mode:fec,configured:cfgFec,reason:fecIssue?`${fecWhy} — FEC mismatch with ${fd?.name}: ${fecIssue.detail}`:fecWhy,...(corr!==undefined?{correctedCw:corr,uncorrectedCw:fecIssue?2000+hash(seed+'unc')%3000:st.dom?.status==='low'?hash(seed+'unc')%40:0}:{})},
-   ...(breakout?{breakout}:{}),...(cb?{cable:{id:cb.id,type:ctype||(cb.media==='fiber'?'fiber patch cord':cb.media==='copper'?'copper patch cord':String(cb.media??'cable')),lengthM:Math.round(lenM*10)/10,...(grade?{grade:String(grade)}:{}),dirtyEnds:dirty,...((cb as {damage?:unknown}).damage?{damaged:true}:{}),viaPanels}}:{})},
+   ...(breakout?{breakout}:{}),...(cb?{cable:{id:cb.id,...(()=>{const r=traceRun(b,cb.id);return r&&r.segLengthM.length>1?{segmentsM:r.segLengthM.map(v=>Math.round(v*10)/10),permanentLinkM:Math.round(Math.max(...r.segLengthM)*10)/10}:{};})(),type:ctype||(cb.media==='fiber'?'fiber patch cord':cb.media==='copper'?'copper patch cord':String(cb.media??'cable')),lengthM:Math.round(lenM*10)/10,...(grade?{grade:String(grade)}:{}),dirtyEnds:dirty,...((cb as {damage?:unknown}).damage?{damaged:true}:{}),viaPanels}}:{})},
   ...(transceiver?{transceiver}:{}),...(switching?{switching}:{}),...(stp?{stp}:{}),...(portSecurity?{portSecurity}:{}),...(poe?{poe}:{}),...(neighbor?{neighbor}:{}),
   counters,flaps,macs,...(v4.length?{ipv4:v4}:{}),...(v6.length?{ipv6:v6}:{})};}
 /* firmware lives in the CLI layer: loaded lazily so the engine does not import the CLI at module load */
@@ -263,3 +265,23 @@ function fallbackPid(v:string,o:string,media:string):string{if(v!=='cisco')retur
 /* `clear counters` lives in the CLI layer (src/cli/physical.ts liveCounters): it registers here so the card and the CLI agree */
 type Live=(b:Board,d:Device,p:string)=>{inBps:number;outBps:number;inPkts:number;outPkts:number;inBytes:number;outBytes:number;bcast:number;mcast:number;lastInS?:number;cleared?:number};
 let LIVE:Live|undefined;export function registerLiveCounters(f:Live){LIVE=f;}
+
+/** TDR (cable diagnostics) reading of a copper port, derived from the run's single length truth with realistic ±1 m pair
+    accuracy (deterministic per cable/pair). Both the card's Cable test and `show cable-diagnostics tdr` use it. */
+export type TdrReading={status:'ok'|'open'|'short'|'not-connected'|'fiber'|'dac'|'unknown';lengthM:number;pairs:{pair:'A'|'B'|'C'|'D';pins:string;lengthM:number;status:'Normal'|'Open'|'Short'|'Not Completed'|'Impedance Mis'}[];note?:string};
+export function tdrReading(b:Board,devId:string,port:string):TdrReading{const d=at(b,devId);const P:[TdrReading['pairs'][number]['pair'],string][]=[['A','1-2'],['B','3-6'],['C','4-5'],['D','7-8']];
+ const cb=d?b.cables.find(c=>(c.a.device===devId&&c.a.port===port)||(c.b.device===devId&&c.b.port===port)):undefined;
+ if(!d||!cb)return {status:'not-connected',lengthM:0,pairs:P.map(([pair,pins])=>({pair,pins,lengthM:0,status:'Open'}))};
+ const L=channelLengthM(b,cb);if(!(cb.media==='copper'&&(!cb.type||cb.type.startsWith('cat'))))return {status:/dac|aec|twinax/i.test(String(cb.type))?'dac':'fiber',lengthM:Math.round(L*10)/10,pairs:[],note:'TDR is only supported on copper (RJ-45) ports'};
+ const len=Math.max(1,Math.round(L));const acc=(i:number)=>Math.max(1,len+((hash(cb.id+'|tdr|'+i)%3)-1)); /* ±1 m */
+ const fault=(cb as {fault?:'open'|'short'}).fault;
+ if(fault==='short')return {status:'short',lengthM:len,pairs:P.map(([pair,pins],i)=>({pair,pins,lengthM:i===1?Math.max(1,Math.round(len*.4)):acc(i),status:i===1?'Short':'Normal'}))};
+ if(fault==='open')return {status:'open',lengthM:len,pairs:P.map(([pair,pins])=>({pair,pins,lengthM:Math.max(1,Math.round(len*.6)),status:'Open'}))};
+ if(len>100)return {status:'unknown',lengthM:len,pairs:P.map(([pair,pins],i)=>({pair,pins,lengthM:acc(i),status:'Impedance Mis'})),note:`channel ${len} m exceeds the 100 m limit`};
+ return {status:'ok',lengthM:len,pairs:P.map(([pair,pins],i)=>({pair,pins,lengthM:acc(i),status:'Normal'}))};}
+
+/** CDP / LLDP system capabilities a device advertises (CDP words; LLDP letters when cdp=false). The CLI's `show cdp neighbors`
+    letters come from the same list (cdpCapabilityLetters), so the card and the CLI never disagree. */
+export function cdpCapabilities(F:Device,cdp=true):string[]{return F.kind==='router'?(cdp?['Router','Switch','IGMP']:['R','B']):F.kind==='switch'?(isRouterDev(F)?(cdp?['Router','Switch','IGMP']:['B','R']):(cdp?['Switch','IGMP']:['B'])) /* a routing (L3) switch advertises Router too: CDP "R S I" */:F.kind==='phone'?(cdp?['Host','Phone','Two-port Mac Relay']:['T','B']):F.kind==='ap'?(cdp?['Trans-Bridge','Source-Route-Bridge','IGMP']:['W','B']):F.kind==='firewall'?(cdp?['Router']:['R']):(cdp?['Host']:['S']);}
+const CAP_LETTER:Record<string,string>={Router:'R','Trans-Bridge':'T','Source-Route-Bridge':'B',Switch:'S',Host:'H',IGMP:'I',Repeater:'r',Phone:'P','Two-port Mac Relay':'M'};
+export const cdpCapabilityLetters=(F:Device)=>cdpCapabilities(F,true).map(w=>CAP_LETTER[w]??w[0]).join(' ');
