@@ -8,7 +8,7 @@ import {allSlots,calc,dcSite,defaultTier,readDc,resizePlant,setRedundancy,unitsF
 const r1=(n:number)=>Math.round(n*10)/10;
 /** Facility defaults for a site: entrances A/B on opposite sides of the site, TMGB in the electrical room, one TGB per hall. */
 export function defaultFacility(site:Site,m:DcModel):DcFacility{
- const el=site.zones?.find(z=>z.kind==='power'),mmr=m.mmr.rect;
+ const el=site.zones?.find(z=>z.id==='electrical')??site.zones?.find(z=>z.kind==='power'),mmr=m.mmr.rect;
  return {tier:defaultTier(m.electrical.topology),grounding:{tmgb:el?{x:r1(el.x+1),y:r1(el.y+el.h-1)}:{x:1,y:1},tgbs:m.halls.map(h=>({hallId:h.id,x:r1(h.x+.5),y:r1(h.y+h.d-1)})),rackBonding:true},
   fire:{system:'pre-action',vesda:true,zones:m.halls.length+2},security:{mantrap:true,cageAccess:'badge+pin',zones:['Perimeter','Lobby / mantrap','Data halls','MMR','Cages'],cctv:true},
   seismic:{zone:'2A',bracing:true},lighting:{lux:500,occupancySensors:true},bms:true,epms:true,leakDetection:m.halls.some(h=>(h.cdus??[]).length>0),

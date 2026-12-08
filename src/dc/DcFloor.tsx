@@ -155,7 +155,7 @@ function DcEditor({board,siteId,model,onChange,onOpenRack,onOpenDevice,render3D,
  useEffect(()=>{if(layersProp?.length)setLayers(s0=>{const n=new Set(s0);for(const l of layersProp)n.add(l);return n;});},[layersKey]); // eslint-disable-line react-hooks/exhaustive-deps
  const focusKey=focus?JSON.stringify(focus):'';
  useEffect(()=>{if(!focus){setFocusHL([]);return;}const rs=focusRects(board,siteId,focus);setFocusHL(rs);if(!rs.length)return;
-  const x0=Math.min(...rs.map(r=>r.x)),y0=Math.min(...rs.map(r=>r.y)),x1=Math.max(...rs.map(r=>r.x+r.w)),y1=Math.max(...rs.map(r=>r.y+r.d)),cx=(x0+x1)/2,cy=(y0+y1)/2,w=Math.max(8,x1-x0+3),d=Math.max(6,y1-y0+3);
+  const x0=Math.min(...rs.map(r=>r.x)),y0=Math.min(...rs.map(r=>r.y)),x1=Math.max(...rs.map(r=>r.x+r.w)),y1=Math.max(...rs.map(r=>r.y+r.d)),cx=(x0+x1)/2,cy=(y0+y1)/2,w=Math.max(16,(x1-x0)*2.2),d=Math.max(11,(y1-y0)*1.8);
   const h=model.halls.find(hh=>cx>=hh.x&&cx<=hh.x+hh.w&&cy>=hh.y&&cy<=hh.y+hh.d);if(h)setHallId(h.id);
   if(focus.kind!=='hall')setShow3D(false);
   const t=window.setTimeout(()=>fitTo({x:cx-w/2,y:cy-d/2,w,d}),30);return()=>window.clearTimeout(t);
@@ -316,7 +316,7 @@ function Containment({h,X,Y,S}:{h:DcHall;X:(m:number)=>number;Y:(m:number)=>numb
 
 function Plant({model,c,site,X,Y,S}:{model:DcModel;c:DcCalc;site:import('../board.ts').Site;X:(m:number)=>number;Y:(m:number)=>number;S:(m:number)=>number}){
  const fit=(t:string,zw:number)=>{const n=Math.max(4,Math.floor((S(zw)-14)/6.2));return t.length>n?t.slice(0,n-1)+'…':t;};
- const z=(k:string)=>site.zones?.find(x=>x.kind===k);const mmr=z('mmr'),el=z('power'),me=z('cooling'),yard=z('yard');
+ const z=(k:string)=>site.zones?.find(x=>x.kind===k);const mmr=site.zones?.find(x=>x.id==='mmr')??z('mmr'),el=site.zones?.find(x=>x.id==='electrical')??z('power'),me=z('cooling'),yard=z('yard');
  return <g className="dc-plant" pointerEvents="none">
   {mmr&&model.mmr.carriers.map((cr,i)=><text key={cr.name} x={X(mmr.x)+8} y={Y(mmr.y)+34+i*15}>{fit(`◆ ${cr.name} · ${cr.demarc} · ${cr.crossConnects} XC`,mmr.w)}</text>)}
   {el&&<><text x={X(el.x)+8} y={Y(el.y)+34}>{fit(`UPS ${c.ups.installed} × ${c.ups.model} (${c.ups.battery})`,el.w)}</text><text x={X(el.x)+8} y={Y(el.y)+49}>{fit(`${model.electrical.transformers} transformers · ${c.topology} · ${c.feeds.length} floor PDUs`,el.w)}</text></>}

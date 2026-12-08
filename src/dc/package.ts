@@ -26,7 +26,7 @@ export function designPackage(board:Board,siteId:string):DesignPackage|undefined
   ...[...new Set(sp.racks.filter(s=>s.kind!=='ER').map(s=>`${s.kind}|${s.row}`))].map(k=>{const [kind,row]=k.split('|'),n=sp.racks.filter(s=>s.kind===kind&&s.row===row).length;return [kind,SPACE_ROLES[kind as 'MDA'].title,`Row ${row}`,SPACE_ROLES[kind as 'MDA'].enterprise,`${n} cabinet(s)`,SPACE_ROLES[kind as 'MDA'].holds];})];
  // racks
  const racksRows=slots.map(p=>{const rc=rackCalc.get(p.slot.id),s=rackSpace.get(p.slot.id),cab=CABINETS[p.slot.cabinet],rk=board.racks.find(r=>r.id===p.slot.rackId);
-  return [p.hall.name,p.slot.label??`${p.row.name}${String(p.slot.position+1).padStart(2,'0')}`,rk?.name??'(planned)',s?.kind??'EDA',cab?`${cab.vendor} ${cab.model} ${cab.widthMm}×${cab.depthMm}`:p.slot.cabinet,rc?r1(rc.kW):'',rc?r1(rc.designKW):p.slot.kWDesign,rc?`${rc.uUsed}/${rc.uTotal}`:'',rc?Math.round(rc.weightKg):'',rc?Math.round(rc.floorKgM2):'',p.slot.powerFeedA,p.slot.powerFeedB??'',p.slot.rackPdu??''];});
+  return [p.hall.name,p.slot.label??`${p.row.name}${String(p.slot.position+1).padStart(2,'0')}`,rk?.name??'(planned)',s?.kind??'EDA',cab?`${cab.vendor} ${cab.model}`:p.slot.cabinet,rc?r1(rc.kW):'',rc?r1(rc.designKW):p.slot.kWDesign,rc?`${rc.uUsed}/${rc.uTotal}`:'',rc?Math.round(rc.weightKg):'',rc?Math.round(rc.floorKgM2):'',p.slot.powerFeedA,p.slot.powerFeedB??'',p.slot.rackPdu??''];});
  // power one-line
  const ups=UPS_UNITS.find(u=>u.key===m.electrical.ups.model),topo=TOPOLOGIES[m.electrical.topology];
  const oneLine=[`POWER ONE-LINE — ${site.name} (${m.electrical.topology}, ${ts.label})`,'',

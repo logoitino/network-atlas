@@ -37,7 +37,7 @@ export type CheckItem={label:string;done:boolean;detail:string;action?:GuideActi
 const endpointKinds=new Set(['workstation','server','ap','phone']);
 /** CLI-safe interface name: the vendor name when it is a single token, else the lab slot. */
 const hostIp=(d:Device)=>d.net?.lease?.ip??d.net?.host?.ip;
-export const cliPort=(d:Device,p:string)=>{const j=jackFor(d,p)?.label;const n=j&&!/\s/.test(j)?j:realPortName(d,p);return /\s/.test(n)?p:n;};
+export const cliPort=(d:Device,p:string)=>portDisplayName(d,p,'cli'); /* src/portNames.ts */
 const prompt=(d:Device)=>d.kind==='switch'||d.kind==='router'||d.kind==='firewall';
 
 
@@ -131,7 +131,7 @@ export function acceptsCable(b:Board,e:Endpoint,type:CableType):Accept{
  const d=at(b,e.device);
  if(d&&isServiceCable(type)&&servicePort(d,e.port))return serviceTypesFor(d,e.port).includes(type)?(busyService(b,e)?{ok:false,reason:`${portTitle(d,e.port)} already has a cord.`}:{ok:true,reason:''}):{ok:false,reason:`${CABLE_TYPES[type].label} does not fit ${d.name} ${servicePort(d,e.port)!.label}.`};
  if(!d||!(ports(d).includes(e.port)||(e.port==='Mgmt0'&&hasMgmtPort(d))))return {ok:false,reason:isServicePort(e.port)?`${d?portDisplayName(d,e.port):e.port} is not a service socket of this device.`:'Unknown port.'};
- const name=`${d.name} ${realPortName(d,e.port)}`;
+ const name=`${d.name} ${portDisplayName(d,e.port)}`;
  const p=physicalPortForSlot(d,e.port),conn=p?.connector,cls0=cageClass(d,e.port),bo=BREAKOUT[type];
  // Breakout: a head port takes one cable per leg; a leg port takes one cable.
  if(bo){
@@ -223,7 +223,7 @@ export function plugCable(b:Board,a:Endpoint,z:Endpoint,type:CableType):{board?:
   if(!acc.optic)continue;const d=at(next,e.device)!;
   next={...next,devices:next.devices.map(v=>v.id===d.id?{...v,optics:{...v.optics,[e.port]:acc.optic!}}:v)};
   const q=(QSFP_OPTICS as Record<string,{short:string;dom:boolean}>)[acc.optic];
-  seated.push(`${acc.optic==='DAC'?'DAC plug':q?`${q.short} ${q.dom&&!acc.optic.startsWith('DAC')?'module':'plug'}`:seatedPhrase(acc.optic).replace(/^(a|an|the) /,'')} in ${d.name} ${realPortName(d,e.port)}`);
+  seated.push(`${acc.optic==='DAC'?'DAC plug':q?`${q.short} ${q.dom&&!acc.optic.startsWith('DAC')?'module':'plug'}`:seatedPhrase(acc.optic).replace(/^(a|an|the) /,'')} in ${d.name} ${portDisplayName(d,e.port)}`);
  }
  const why=cableTypeProblem(next,a,z,type);
  if(why)return {reason:why,seated:[]};
@@ -262,7 +262,7 @@ function linkFix(b:Board,e:Endpoint):{body:string;actions:GuideAction[];commands
   const d=at(b,end.device)!;if(d.kind==='patch')continue;
   if(!d.power){actions.push({kind:'power',device:d.id,label:`Power on ${d.name}`});break;}
   if(!deviceOnline(d)){actions.push({kind:'psu',device:d.id,label:`Reseat ${d.name} PSU`});break;}
-  if(d.disabled.includes(end.port)){actions.push({kind:'enable',device:d.id,port:end.port,label:`Enable ${realPortName(d,end.port)}`});if(prompt(d))commands={device:d.id,lines:['configure terminal',`interface ${cliPort(d,end.port)}`,'no shutdown','end','show interfaces status']};break;}
+  if(d.disabled.includes(end.port)){actions.push({kind:'enable',device:d.id,port:end.port,label:`Enable ${portDisplayName(d,end.port)}`});if(prompt(d))commands={device:d.id,lines:['configure terminal',`interface ${cliPort(d,end.port)}`,'no shutdown','end','show interfaces status']};break;}
  }
  if(!actions.length&&portMedium(at(b,e.device)!,e.port)==='fiber'){
   const qx=c.type?ends.map(en=>{const dv=at(b,en.device)!;return dv.kind==='patch'?undefined:opticChoicesFor(dv,en.port,c.type!);}):[];
@@ -270,9 +270,9 @@ function linkFix(b:Board,e:Endpoint):{body:string;actions:GuideAction[];commands
   const want:OpticKind|undefined=qcommon??(c.type==='om3-lc-lc'||c.type==='om4-lc-lc'||c.type==='om5-lc-lc'?'SR':c.type==='os2-lc-lc'?'LR':c.type==='sfp28-dac'?'DAC':undefined);
   for(const end of ends){
    const d=at(b,end.device)!;if(d.kind==='patch')continue;
-   if(c.type&&cageClass(d,end.port)&&!qcommon){const ch=opticChoicesFor(d,end.port,c.type);if(ch[0]&&portOptic(d,end.port)!==ch[0]){actions.push({kind:'optic',device:d.id,port:end.port,optic:ch[0],label:`Seat ${ch[0]} in ${realPortName(d,end.port)}`});break;}continue;}
+   if(c.type&&cageClass(d,end.port)&&!qcommon){const ch=opticChoicesFor(d,end.port,c.type);if(ch[0]&&portOptic(d,end.port)!==ch[0]){actions.push({kind:'optic',device:d.id,port:end.port,optic:ch[0],label:`Seat ${ch[0]} in ${portDisplayName(d,end.port)}`});break;}continue;}
    const cur=portOptic(d,end.port),target=want??portOptic(at(b,opposite(c,end).device)!,opposite(c,end).port);
-   if(cur!==target&&target!=='empty'&&(target!=='DAC'||portSupportsSfp28Dac(d,end.port))){actions.push({kind:'optic',device:d.id,port:end.port,optic:target,label:`Seat ${target} in ${realPortName(d,end.port)}`});if(prompt(d))commands={device:d.id,lines:['configure terminal',`interface ${cliPort(d,end.port)}`,`transceiver ${target.toLowerCase()}`,'end','show interfaces transceiver']};break;}
+   if(cur!==target&&target!=='empty'&&(target!=='DAC'||portSupportsSfp28Dac(d,end.port))){actions.push({kind:'optic',device:d.id,port:end.port,optic:target,label:`Seat ${target} in ${portDisplayName(d,end.port)}`});if(prompt(d))commands={device:d.id,lines:['configure terminal',`interface ${cliPort(d,end.port)}`,`transceiver ${target.toLowerCase()}`,'end','show interfaces transceiver']};break;}
   }
  }
  return {body:reason,actions,commands};
@@ -303,7 +303,7 @@ export function deviceChecklist(b:Board,d:Device,view?:GuideView):CheckItem[]{
  }
  const free=ports(d).find(p=>!cableAt(b,{device:d.id,port:p})),freeTypes=free?cablesForPort(b,{device:d.id,port:free}):[];
  if(isWifiClient(d,b)){const ws=wifiStep(b,d);items.push({label:ws?`Join Wi-Fi${d.net?.wifi?` ${d.net.wifi.ssid}`:''}`:`On Wi-Fi ${d.net!.wifi!.ssid}`,done:!ws,detail:ws?ws.body:'Associated — wireless clients need no cable'});}
- else items.push({label:attached.length?'Cabled':'Cable it',done:attached.length>0,detail:attached.length?`${attached.length} link${attached.length===1?'':'s'}`:`No links yet${freeTypes[0]?` — ${realPortName(d,free!)} takes ${CABLE_TYPES[freeTypes[0]].label}`:''}`,action:!attached.length&&free&&freeTypes[0]?{kind:'cable',type:freeTypes[0],from:{device:d.id,port:free},label:`Cable ${realPortName(d,free)} with ${CABLE_TYPES[freeTypes[0]].label}`}:undefined});
+ else items.push({label:attached.length?'Cabled':'Cable it',done:attached.length>0,detail:attached.length?`${attached.length} link${attached.length===1?'':'s'}`:`No links yet${freeTypes[0]?` — ${portDisplayName(d,free!)} takes ${CABLE_TYPES[freeTypes[0]].label}`:''}`,action:!attached.length&&free&&freeTypes[0]?{kind:'cable',type:freeTypes[0],from:{device:d.id,port:free},label:`Cable ${portDisplayName(d,free)} with ${CABLE_TYPES[freeTypes[0]].label}`}:undefined});
  if(attached.length){
   const down=attached.find(c=>!carrier(b,c));
   const endHere=down?(down.a.device===d.id?down.a:down.b):undefined,fix=endHere?linkFix(b,endHere):undefined;
@@ -311,7 +311,7 @@ export function deviceChecklist(b:Board,d:Device,view?:GuideView):CheckItem[]{
  }
  if(d.kind==='switch'&&attached.length){
   const wrong=ports(d).map(p=>({p,w:wantedProfile(b,d,p)})).find(x=>x.w&&!profileMatches(portProfile(d,x.p),x.w.profile));
-  items.push({label:'Ports configured',done:!wrong,detail:wrong?`${realPortName(d,wrong.p)}: ${wrong.w!.why}`:'Access and trunk ports match their links',action:wrong?{kind:'profile',device:d.id,port:wrong.p,profile:wrong.w!.profile,label:wrong.w!.profile.mode==='access'?`Set ${cliPort(d,wrong.p)} access VLAN ${wrong.w!.profile.vlan}`:`Set ${cliPort(d,wrong.p)} trunk ${wrong.w!.profile.allowed.join(',')}`}:undefined});
+  items.push({label:'Ports configured',done:!wrong,detail:wrong?`${portDisplayName(d,wrong.p)}: ${wrong.w!.why}`:'Access and trunk ports match their links',action:wrong?{kind:'profile',device:d.id,port:wrong.p,profile:wrong.w!.profile,label:wrong.w!.profile.mode==='access'?`Set ${cliPort(d,wrong.p)} access VLAN ${wrong.w!.profile.vlan}`:`Set ${cliPort(d,wrong.p)} trunk ${wrong.w!.profile.allowed.join(',')}`}:undefined});
  }
  if(endpointKinds.has(d.kind)&&attached.length){
   const peer=b.devices.find(v=>v.id!==d.id&&endpointKinds.has(v.kind)&&v.vlan===d.vlan&&(v.site??'')===(d.site??'')); // another site's host is reached by routing (internet/NAT), not Layer 2
@@ -338,7 +338,7 @@ export function deviceCommands(b:Board,d:Device,port?:string):GuideCommands|unde
 export function liveSuggestion(b:Board,ctx:{device?:string;port?:string;view?:GuideView;exercise?:boolean}):Suggestion{
  const d=ctx.device?at(b,ctx.device):undefined;
  if(d&&ctx.port&&ports(d).includes(ctx.port)){
-  const e={device:d.id,port:ctx.port},c=cableAt(b,e),pn=realPortName(d,ctx.port);
+  const e={device:d.id,port:ctx.port},c=cableAt(b,e),pn=portDisplayName(d,ctx.port);
   if(!c){
    const fits=cablesForPort(b,e);
    return {tone:'info',title:`${pn} is free`,body:fits.length?`This port takes ${fits.map(t=>CABLE_TYPES[t].label).join(', ')}. Drag one from the tray\'s Connections tab onto it, or drag from its dot to another port.`:'Nothing in the tray fits this port as modeled.',actions:fits.slice(0,2).map(t=>({kind:'cable',type:t,from:e,label:`Plug ${CABLE_TYPES[t].label} here`})),commands:prompt(d)?{device:d.id,lines:[`show interfaces status`]}:undefined};
@@ -352,7 +352,7 @@ export function liveSuggestion(b:Board,ctx:{device?:string;port?:string;view?:Gu
     commands:{device:d.id,lines:['configure terminal',`interface ${cp}`,...(pr.mode==='access'?['switchport mode access',`switchport access vlan ${pr.vlan}`]:['switchport mode trunk',`switchport trunk allowed vlan ${pr.allowed.join(',')}`]),'end','show interfaces status']}};
   }
   const far=opposite(c,e),peer=at(b,far.device)!;
-  return {tone:'ok',title:`${pn} is up`,body:`${cableLabel(c)} to ${peer.name} ${realPortName(peer,far.port)}. Check neighbours or trace traffic to confirm.`,actions:[],commands:deviceCommands(b,d,ctx.port)};
+  return {tone:'ok',title:`${pn} is up`,body:`${cableLabel(c)} to ${peer.name} ${portDisplayName(peer,far.port)}. Check neighbours or trace traffic to confirm.`,actions:[],commands:deviceCommands(b,d,ctx.port)};
  }
  if(d&&passiveRole(d)){const list=passiveChecklist(b,d),next=list.find(i=>!i.done),role=passiveRole(d)!;
   const what={blanking:'Blanking panel — covers empty U so hot exhaust cannot recirculate to the inlets.','horizontal-manager':'Horizontal cable manager — patch cords from the switch/panel beside it run through its fingers.','vertical-manager':'Vertical cable manager — carries patch cords up and down the rack side.',shelf:'Rack shelf — holds desktop / wall-mount units.'}[role];
@@ -374,12 +374,12 @@ export function liveSuggestion(b:Board,ctx:{device?:string;port?:string;view?:Gu
  if(!b.devices.length)return {tone:'info',title:'Start building',body:'Drag a switch and an endpoint from the device tray onto the map. Cables are in the tray\'s Connections tab: drag one between two ports.',actions:[]};
  const wc=b.devices.find(v=>wifiStep(b,v));if(wc){const st=wifiStep(b,wc)!;return {tone:'info',title:st.title,body:st.body,actions:st.action?[st.action]:[]};}
  const lonely=b.devices.find(v=>ports(v).length>0&&!passiveRole(v)&&!isWifiClient(v,b)&&!isPdu(v)&&v.kind!=='power'&&!b.cables.some(c=>c.a.device===v.id||c.b.device===v.id));
- if(lonely){const free=ports(lonely).find(p=>!cableAt(b,{device:lonely.id,port:p}));const t=free?cablesForPort(b,{device:lonely.id,port:free})[0]:undefined;return {tone:'info',title:`${lonely.name} isn't connected`,body:t?`Its ${realPortName(lonely,free!)} takes ${CABLE_TYPES[t].label}. Drag that cable from the tray\'s Connections tab onto it.`:'Click it to see its ports.',actions:[...(t?[{kind:'cable',type:t,from:{device:lonely.id,port:free!},label:`Plug ${CABLE_TYPES[t].label} into ${lonely.name}`} as GuideAction]:[]),{kind:'focus',device:lonely.id,label:`Open ${lonely.name}`}]};}
+ if(lonely){const free=ports(lonely).find(p=>!cableAt(b,{device:lonely.id,port:p}));const t=free?cablesForPort(b,{device:lonely.id,port:free})[0]:undefined;return {tone:'info',title:`${lonely.name} isn't connected`,body:t?`Its ${portDisplayName(lonely,free!)} takes ${CABLE_TYPES[t].label}. Drag that cable from the tray\'s Connections tab onto it.`:'Click it to see its ports.',actions:[...(t?[{kind:'cable',type:t,from:{device:lonely.id,port:free!},label:`Plug ${CABLE_TYPES[t].label} into ${lonely.name}`} as GuideAction]:[]),{kind:'focus',device:lonely.id,label:`Open ${lonely.name}`}]};}
  const down=b.cables.find(c=>!carrier(b,c));
- if(down){const dv=at(b,down.a.device)!;const fix=linkFix(b,down.a);return {tone:'warn',title:'A link is down',body:`${dv.name} ${realPortName(dv,down.a.port)}: ${fix?.body??'no carrier'}`,actions:[...(fix?.actions??[]),{kind:'focus',device:dv.id,port:down.a.port,label:'Open port'}],commands:fix?.commands};}
+ if(down){const dv=at(b,down.a.device)!;const fix=linkFix(b,down.a);return {tone:'warn',title:'A link is down',body:`${dv.name} ${portDisplayName(dv,down.a.port)}: ${fix?.body??'no carrier'}`,actions:[...(fix?.actions??[]),{kind:'focus',device:dv.id,port:down.a.port,label:'Open port'}],commands:fix?.commands};}
  for(const sw of b.devices.filter(v=>v.kind==='switch')){
   const wrong=ports(sw).map(p=>({p,w:wantedProfile(b,sw,p)})).find(x=>x.w&&!profileMatches(portProfile(sw,x.p),x.w.profile));
-  if(wrong)return {tone:'warn',title:`${sw.name} ${realPortName(sw,wrong.p)} needs configuring`,body:wrong.w!.why,actions:[{kind:'profile',device:sw.id,port:wrong.p,profile:wrong.w!.profile,label:wrong.w!.profile.mode==='access'?`Apply access VLAN ${wrong.w!.profile.vlan}`:`Set trunk · allow ${wrong.w!.profile.allowed.join(', ')}`},{kind:'focus',device:sw.id,port:wrong.p,label:'Open port'}]};
+  if(wrong)return {tone:'warn',title:`${sw.name} ${portDisplayName(sw,wrong.p)} needs configuring`,body:wrong.w!.why,actions:[{kind:'profile',device:sw.id,port:wrong.p,profile:wrong.w!.profile,label:wrong.w!.profile.mode==='access'?`Apply access VLAN ${wrong.w!.profile.vlan}`:`Set trunk · allow ${wrong.w!.profile.allowed.join(', ')}`},{kind:'focus',device:sw.id,port:wrong.p,label:'Open port'}]};
  }
  const eps=b.devices.filter(v=>endpointKinds.has(v.kind));
  if(eps.length>=2){const x=eps[0],y=eps.find(v=>v!==x&&(v.site??'')===(x.site??''))??eps[1];const ipx=hostIp(x),ipy=hostIp(y);

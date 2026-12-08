@@ -2,6 +2,7 @@
    commissioning): steps, tools, safety notes, common mistakes and — where the simulator can see it — a live check
    against the board. `procedureFor(context)` picks the right one when the learner drags or does something. */
 import type {Board,Device} from '../board.ts';
+import {portTitle} from '../portNames.ts';
 import {at,mountIssue,deviceUnits} from '../board.ts';
 import {linkDetail,deviceOnline} from '../hardware.ts';
 import {hwStatus} from '../anatomy.ts';
@@ -292,6 +293,8 @@ const abbr=(n:string)=>{for(const [re,a] of ABBR)if(re.test(n))return n.replace(
 const alnum=(s:string)=>s.replace(/[^A-Za-z0-9]/g,'').toUpperCase();
 /** The port token of a TIA-606 identifier (see the grammar above) — the shared one-word label name (src/portNames.ts 'label'),
     made unique on the device if two ports would print the same token. */
+/** Display name of a port on a board device (src/portNames.ts). */
+const pdn=(b:Board,id:string,p:string)=>{const d=at(b,id);return d?portDisplayName(d,p):p;};
 export function labelPortToken(d:Device,port:string):string{
  const t=portDisplayName(d,port,'label');
  const dup=slotPorts(d).some(p=>p!==port&&portDisplayName(d,p,'label')===t);
@@ -476,13 +479,13 @@ export function resolveStepTarget(board:Board,procedureId:string,stepIndex:numbe
   case 'rack-u':{const r=rackOf(board,d);if(!r)return null;let u=d?.rack===r.id?d.unit:undefined;
    if(u===undefined){const used=new Set<number>();for(const x of board.devices)if(x.rack===r.id)for(let k=0;k<Math.max(1,deviceUnits(x));k++)used.add(x.unit+k);for(let k=r.units;k>=1;k--)if(!used.has(k)){u=k;break;}}
    return {kind:'rack-u',rack:r.id,...(u!==undefined?{u}:{}),...(d?{deviceId:d.id}:{}),label:`${r.name}${u!==undefined?` U${u}`:''}`};}
-  case 'cable':{const c=cableFor(board,procedureId,d);if(!c)return null;return {kind:'cable',cableId:c.id,deviceId:c.a.device,slot:c.a.port,label:c.label??`${nm(board,c.a.device)} ${c.a.port} ↔ ${nm(board,c.b.device)} ${c.b.port}`};}
+  case 'cable':{const c=cableFor(board,procedureId,d);if(!c)return null;return {kind:'cable',cableId:c.id,deviceId:c.a.device,slot:c.a.port,label:c.label??`${nm(board,c.a.device)} ${pdn(board,c.a.device,c.a.port)} ↔ ${nm(board,c.b.device)} ${pdn(board,c.b.device,c.b.port)}`};}
   case 'port':case 'optic':{
    const c=cableFor(board,procedureId,d);const dev=d??(c?at(board,c.a.device):undefined);if(!dev)return null;
    let slot=c&&(c.a.device===dev.id?c.a.port:c.b.device===dev.id?c.b.port:undefined);
    if(!slot){const ps=slotPorts(dev);slot=spec.kind==='optic'?ps.find(x=>x.startsWith('Fo')&&!cables(board).some(y=>(y.a.device===dev.id&&y.a.port===x)||(y.b.device===dev.id&&y.b.port===x))):ps.find(x=>!cables(board).some(y=>(y.a.device===dev.id&&y.a.port===x)||(y.b.device===dev.id&&y.b.port===x)));}
    if(procedureId==='console'){const con=svcCablesOf(board).find(x=>x.media==='console'&&(x.a.device===dev.id||x.b.device===dev.id));slot=con?(con.a.device===dev.id?con.a.port:con.b.port):'Con1';}
-   return slot?{kind:spec.kind,deviceId:dev.id,slot,label:`${dev.name} ${slot}`}:{kind:spec.kind,deviceId:dev.id,label:dev.name};}
+   return slot?{kind:spec.kind,deviceId:dev.id,slot,label:portTitle(dev,slot)}:{kind:spec.kind,deviceId:dev.id,label:dev.name};}
  }
 }
 

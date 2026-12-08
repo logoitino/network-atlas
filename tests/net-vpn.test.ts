@@ -89,3 +89,12 @@ test('traffic + performance through a tunnel: the flow rides the underlay; tunne
  const p=performanceReport(L.b,fl).flows[0];assert.equal(p.limit.factor,'MTU / fragmentation');assert.match(p.limit.detail,/VPN encapsulation/);assert.match(p.suggestions.join(' '),/adjust-mss|tcp-mss/);
  const C=twoSites();ipsecBoth(C,{mss:1360},{mss:1360});const pc=performanceReport(C.b,fl).flows[0];assert.ok(pc.throughputMbps>p.throughputMbps,'MSS clamp avoids fragmentation');
  const D=twoSites();ipsecBoth(D,{psk:'x'});const f=diagnose(D.b).findings.find(x=>x.id.startsWith('vpn:down:'));assert.ok(f&&/pre-shared key mismatch/.test(f.detail),f?.title);});
+
+test('SD-WAN over an IPsec overlay: the tunnel member is alive only while its underlay reaches the peer (health check across the VTI)',()=>{
+ const L=twoSites();const vti=(local:string,peer:string,tip:string):IpsecTunnel=>({name:'Tunnel0',kind:'vti',local:`ip:${local}`,peer,psk:'K3y',ike,esp,localNets:[],remoteNets:[],tunnelIp:{ip:tip,mask:M30}});
+ setNet(L,'ra',{vpn:{ipsec:[vti('203.0.113.1','198.51.100.1','172.31.0.1')]},routes:[{prefix:'0.0.0.0',mask:'0.0.0.0',nextHop:'203.0.113.2'},{prefix:'10.2.0.0',mask:M24,nextHop:'172.31.0.2',iface:'Tunnel0'}],
+  sdwan:{enabled:true,members:[{id:1,iface:'Tunnel0'}],healthChecks:[{name:'SITE-B',server:['10.2.0.1'],members:[1],sla:[{id:1,latencyMs:150}]}],rules:[]}});
+ setNet(L,'rb',{vpn:{ipsec:[vti('198.51.100.1','203.0.113.1','172.31.0.2')]},routes:[{prefix:'0.0.0.0',mask:'0.0.0.0',nextHop:'198.51.100.2'},{prefix:'10.1.0.0',mask:M24,nextHop:'172.31.0.1',iface:'Tunnel0'}]});
+ let st=createNetRuntime().sdwanStatus!(L.b,'ra');assert.equal(st.members[0].alive,true,JSON.stringify(st.members));assert.equal(st.healthChecks[0].members[0].sla[0].pass,true);
+ const isp=dev(L,'isp');isp.disabled=[...isp.disabled,'Cu2'];st=createNetRuntime().sdwanStatus!(L.b,'ra');
+ assert.equal(st.members[0].alive,false);assert.match(st.members[0].detail!,/underlay|tunnel|down/i,st.members[0].detail);});

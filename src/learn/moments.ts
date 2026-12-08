@@ -1,6 +1,7 @@
 /* Teaching moments: turn a board change into a short, beginner-friendly card (what happened, why it matters,
    OSI layer, one concept and something to try next). Pure: compares two boards, touches no runtime. */
 import {CABLE_TYPES,type Board,type Cable,type Device} from '../board.ts';
+import {portDisplayName} from '../portNames.ts';
 import {realPortName} from '../references.ts';
 import type {NetConfig} from '../net/types.ts';
 import {psuFeeds,isPdu,pduFeed,servicePort} from '../service.ts';
@@ -31,7 +32,7 @@ function serviceCard(b:Board,c:Cable,added:boolean):TeachingCard|null{
  const a=b.devices.find(d=>d.id===c.a.device),z=b.devices.find(d=>d.id===c.b.device);if(!a||!z)return null;
  if(c.media==='power'){const [pdu,pe,dev,de]=isPdu(a)?[a,c.a,z,c.b]:[z,c.b,a,c.a];const psu=servicePort(dev,de.port)?.psu??1,feed=isPdu(pdu)?pduFeed(pdu):'?';
   let rest:{psu:number}[]=[];try{rest=psuFeeds(b,dev)?.filter(x=>!x.fed&&x.psu!==psu)??[];}catch{rest=[];}
-  return card({title:added?`Power cord: ${dev.name} PSU ${psu} → ${pdu.name}`:`Power cord removed from ${dev.name} PSU ${psu}`,what:`${dev.name} PSU ${psu} ${added?'now draws from':'no longer draws from'} ${pdu.name} ${pe.port} (feed ${feed}).`,
+  return card({title:added?`Power cord: ${dev.name} PSU ${psu} → ${pdu.name}`:`Power cord removed from ${dev.name} PSU ${psu}`,what:`${dev.name} PSU ${psu} ${added?'now draws from':'no longer draws from'} ${pdu.name} ${portDisplayName(pdu,pe.port)} (feed ${feed}).`,
    why:added?'Each PSU on its own feed (PSU 1 → A, PSU 2 → B) keeps the device up if one PDU or feed fails.':'With its cord gone the PSU has no input; if no other PSU is fed the device powers off.',layer:1,concept:'Power cords are the first cables in a rack — before any network cable.',
    tryNext:added?(rest.length?`Cord PSU ${rest[0].psu} to PDU ${feed==='A'?'B':'A'}`:'Run show environment'):'Check the PSU LED went amber',topics:['hardware']});}
  if(c.media==='console'){const isTerm=(d:Device)=>d.modelKey==='opengear-cm8148'||d.kind==='workstation';const dev=[a,z].find(d=>d.kind==='switch'||d.kind==='router'||d.kind==='firewall')??[a,z].find(d=>!isTerm(d))??z;return card({title:added?`Console cable to ${dev.name}`:`Console cable removed from ${dev.name}`,what:added?`${a.name} ${c.a.port} ↔ ${z.name} ${c.b.port}.`:'Out-of-band access to this device is gone.',why:'The console port reaches the CLI even with no network configuration (9600 8N1).',layer:1,tryNext:added?'Open the console':undefined,topics:['interfaces']});}

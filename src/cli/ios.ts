@@ -7,6 +7,7 @@ import {registerFw,fwConfirm,type FwApi} from './fwcli.ts';
 import {runningImage,shortVer,imagesFor,flashFiles,fwState,imageByFile,compatible,serverFiles,bootSelect,fsName,type FwState} from './firmware.ts';
 import {registerV34,v34Inject,xPrompt,isIp6,type V34Api} from './v34.ts';
 import {registerL2,l2Inject,l2Prompt,type L2Api} from './v34b.ts';
+import {registerPbr,pbrInject,pbrPrompt} from './pbr.ts';
 import {keepBaseline,saveStartup,eraseStartup,bootFromStartup,snapOf} from './startup.ts';
 import {fortiosConfig,panosConfig} from './firewall.ts';
 import {ftdRunning} from './ftd.ts';
@@ -102,7 +103,7 @@ export function prompt(d:Device,s:CliSession):string{
  const h=flavorOf(d)==='nxos'&&!d.name?'switch':hostLabel(d);
  const sub:Record<CliMode,string>={user:'>',exec:'#',config:'(config)#',if:'(config-if)#','if-range':'(config-if-range)#',subif:'(config-subif)#',svi:'(config-if)#',loop:'(config-if)#',po:'(config-if)#',bgp:'(config-router)#',bgpnbr:'(config-router-neighbor)#',mlag:'(config-mlag)#',isakmp:'(config-isakmp)#',x:'(config)#',mgmt:'(config-if)#',vrfctx:'(config-vrf)#',classmap:'(config-cmap)#',policymap:'(config-pmap)#',pmclass:'(config-pmap-c)#',copp:'(config-cp)#',tset:'(cfg-crypto-trans)#',ipsecprof:'(ipsec-profile)#',cmap:'(config-crypto-map)#',tunnel:'(config-if)#',vxlan:'(config-if-Vx1)#',macvrf:'(config-macvrf)#',hsrp:'(config-if-hsrp)#',acl:s.aclKind==='extended'?'(config-ext-nacl)#':'(config-std-nacl)#',vlan:'(config-vlan)#',router:'(config-router)#',dhcp:'(dhcp-config)#',line:'(config-line)#'};
  if(flavorOf(d)==='eos'&&s.mode==='if')return `${h}(config-if-${cliName(d,s.port).replace('Ethernet','Et')})#`;
- if(s.mode==='x')return h+(l2Prompt(s.cobj)??xPrompt(s.cobj));
+ if(s.mode==='x')return h+(pbrPrompt(s.cobj)??l2Prompt(s.cobj)??xPrompt(s.cobj));
  if(s.mode==='mgmt')return `${h}(config-if${flavorOf(d)==='eos'?'-Ma1':''})#`;
  if(s.mode==='vrfctx'&&s.cobj==='svl')return `${h}(config-stackwise-virtual)#`;
  if(flavorOf(d)==='eos'&&s.mode==='bgp')return `${h}(config-router-bgp${s.af?'-af':''})#`;
@@ -185,7 +186,7 @@ export function runningConfig(d:Device):string{
  if(n.banner)L.push(`banner motd ^C${n.banner}^C`,'!');
  if(f==='ios'){const con=n.lines?.con,vty=n.lines?.vty;const v2=n.vty;const tin=v2?(v2.transport.length===0?'none':v2.transport.length===2?'ssh telnet':v2.transport[0]):vty?.transport;const vtyBlock=()=>[...(v2?.acl?[` access-class ${v2.acl} in`]:[]),...(vty?.password?[` password ${enc(vty.password)}`]:[]),v2?.login==='local'?' login local':v2?.login==='none'||vty?.login===false?' no login':' login',...(tin?[` transport input ${tin}`]:[])];const lcx=(n.lines?.con??{}) as {sync?:boolean;timeout?:string};L.push('line con 0',...(lcx.timeout?[` exec-timeout ${lcx.timeout}`]:[]),...(con?.password?[` password ${enc(con.password)}`]:[]),...(lcx.sync?[' logging synchronous']:[]),...(con?.login?[' login']:[]),' stopbits 1','line vty 0 4',...vtyBlock(),'line vty 5 15',...vtyBlock(),'!');}
  L.push('end');
- if(f==='eos'||f==='ios'||f==='nxos'){eosInject(d,L);xInject(d,L);cryptoInject(d,L);mgmtInject(d,L);phys2Inject(d,L);coppInject(d,L);v34Inject(V34A,d,L);l2Inject(L2A,d,L);{const v=svlCfgOf(d);if(v){const i=L.findIndex(l=>/^interface /.test(l));L.splice(i<0?L.length-1:i,0,'stackwise-virtual',` domain ${v.domain}`,...(v.pagp?[' dual-active detection pagp',...v.pagp.trust.map(g=>` dual-active detection pagp trust channel-group ${g}`)]:[]),...(v.recoveryReloadDisable?[' dual-active recovery-reload-disable']:[]),...(v.recoveryExclude??[]).map(p=>` dual-active exclude interface ${longIf(d,p)}`),'!');
+ if(f==='eos'||f==='ios'||f==='nxos'){eosInject(d,L);xInject(d,L);cryptoInject(d,L);mgmtInject(d,L);phys2Inject(d,L);coppInject(d,L);v34Inject(V34A,d,L);l2Inject(L2A,d,L);pbrInject(L2A,d,L);{const v=svlCfgOf(d);if(v){const i=L.findIndex(l=>/^interface /.test(l));L.splice(i<0?L.length-1:i,0,'stackwise-virtual',` domain ${v.domain}`,...(v.pagp?[' dual-active detection pagp',...v.pagp.trust.map(g=>` dual-active detection pagp trust channel-group ${g}`)]:[]),...(v.recoveryReloadDisable?[' dual-active recovery-reload-disable']:[]),...(v.recoveryExclude??[]).map(p=>` dual-active exclude interface ${longIf(d,p)}`),'!');
   for(const p of v.links){const j=L.findIndex(x=>x===`interface ${longIf(d,p)}`);if(j>=0)L.splice(j+1,0,' stackwise-virtual link 1');}for(const p of v.dad??[]){const j=L.findIndex(x=>x===`interface ${longIf(d,p)}`);if(j>=0)L.splice(j+1,0,' stackwise-virtual dual-active-detection');}
   if(v.priority||v.switchNumber){/* switch number/priority live in rommon variables, not running-config (show switch) */}}}}
  const text=L.join('\n');return text.replace('####',`${text.length} bytes`);
@@ -1626,7 +1627,7 @@ confG.add('cdp run',c=>edit(c,n=>{delete (n as NetExt&{cdpRun?:boolean}).cdpRun;
 const V34A:V34Api={confG,ifG,execG,xG,rtrG,edit,ok,caretFor,targets,ifc,sviKey,goto,cfgI,extOf,cliName,longIf,resolveIf,ports,linkUp,classful:(ip:string)=>{const o=Number(ip.split('.')[0]);const l=o<128?8:o<192?16:24;return netOf(ip,len2mask(l));},isIp,netOf,maskToWild:(m:string)=>m.split('.').map(x=>255-Number(x)).join('.')} as V34Api;
 registerV34(V34A);
 const L2A:L2Api={resolveRange:(d:Device,t:string)=>resolveRange(d,t).ports,confG,ifG,execG,xG,vlanG,edit,ok,caretFor,targets,ifc,sviKey,goto,cfgI,extOf,cliName,longIf,resolveIf,ports,linkUp,isIp,expandVlans:S.expandVlans,compress:S.compressVlans,fmtMac} as L2Api;
-registerL2(L2A);
+registerL2(L2A);registerPbr(L2A);
 /** Real IOS features Network Atlas does not model: refused honestly instead of a misleading "did you mean". */
 const NOT_SIM:[RegExp,string][]=[[/^glbp\b/,'GLBP (use HSRP or VRRP)'],[/^router isis\b|^isis\b|^ip router isis\b/,'IS-IS'],[/^(ip flow|flow (exporter|monitor|record)|ip nbar)\b/,'NetFlow / NBAR'],[/^(ip multicast-routing|ip pim|ip igmp|ipv6 multicast-routing)\b/,'IP multicast (PIM/IGMP)'],
  [/^(mpls|ip vrf|vrf definition .* rd)\b/,'MPLS / L3VPN'],[/^(zone security|zone-pair|zone-member|ip inspect)\b/,'IOS zone-based firewall / CBAC (use a firewall device or ACLs)'],[/^(dot1x|aaa authentication dot1x|authentication port-control|mab)\b/,'802.1X / MAB port authentication'],

@@ -3,7 +3,8 @@ import type {Board,Device} from '../board.ts';
 import {classifyQos,dscpOf} from './qos.ts';
 import {steer,sdwanHealth,sdwanSteer} from './sdwan.ts';
 import {secretOk} from '../cli/common.ts';
-import {MGMT_PORT,mgmtVrfServices} from './topology.ts';
+import {MGMT_PORT,mgmtVrfServices,slaReach} from './topology.ts';
+import type {LoadBalancer} from './types.ts';
 import {vtpOf,serialDown,serialState} from './topology.ts';
 import {isSerialCable,serialDce} from '../cabling.ts';
 import {ping6,traceroute6,v6Of,isV6,v6norm,type Nd6Cache} from './ipv6.ts';
@@ -188,6 +189,7 @@ export function createNetRuntime():NetRuntimeX{
   const req={src:eg.mac,dst:BCAST,kind:'ARP' as const,summary:`ARP request: who has ${ip}? tell ${eg.ip}`,l3:[`Layer 3: ARP Request Sender ${eg.ip} (${eg.mac}) Target ${ip}`],pdu:{arp:{op:1 as const,smac:eg.mac,sip:eg.ip!,tmac:'00:00:00:00:00:00',tip:ip}}};
   const reqRecv=deliver(c,macStore(c),rec,eg,req);if(rec.storm){rec.emit({device:eg.dev.id,kind:'ARP',summary:`ARP for ${ip} lost in broadcast storm`,layers:{in:[],out:req.l3},headers:headers(req.pdu),action:'drop',reason:'broadcast storm: frames loop forever without STP'});return {fresh:true};}
   const got=reqRecv.find(i=>i.ip===ip&&i.up&&i.dev.id!==eg.dev.id)??reqRecv.find(i=>i.up&&i.dev.id!==eg.dev.id&&ifExtra(i).nat==='outside'&&natPoolsOf(i.dev).some(p=>ip2n(ip)>=ip2n(p.start)&&ip2n(ip)<=ip2n(p.end)))
+   ??reqRecv.find(i=>i.up&&i.dev.id!==eg.dev.id&&(i.dev.net?.nat?.loadBalancers??[]).some(l=>l.vip===ip&&(!l.extIface||[i.name,i.port,shortIf(i.name)].includes(l.extIface)))) /* FortiGate answers ARP for a VIP's external IP (arp-reply enable) */
    /* proxy ARP (IOS default `ip proxy-arp`): a router answers for an address it routes out of another interface */
    ??reqRecv.find(i=>i.up&&i.ip&&i.dev.id!==eg.dev.id&&isRouterDev(i.dev)&&(i.dev.net?.ifaces?.[i.port??''] as {proxyArp?:boolean}|undefined)?.proxyArp!==false&&(()=>{const r=lookupRoute(c,i.dev,ip);return !!r&&r.iface!==i.name;})()); /* IOS answers ARP for NAT pool addresses in the outside subnet */
   if(!got){rec.emit({device:eg.dev.id,kind:'ARP',summary:`ARP request for ${ip} unanswered`,layers:{in:[],out:req.l3},action:'drop',reason:`ARP timeout: no reply from ${ip} on ${eg.name}`});return {fresh:true};}
@@ -242,6 +244,36 @@ export function createNetRuntime():NetRuntimeX{
  const natDynamicOf=(d:Device):NatDyn[]=>((d.net as {natDynamic?:NatDyn[]}|undefined)?.natDynamic)??[];
  /** Port forward (destination NAT) matching a packet that arrived on an outside interface. */
  const fwdMatch=(d:Device,inIf:L3If,pkt:Pkt)=>(d.net?.nat?.forwards??[]).find(f=>(f.proto==='both'||f.proto===pkt.proto)&&pkt.dport!==undefined&&pkt.dport>=f.outsidePort&&pkt.dport<=(f.outsidePortEnd??f.outsidePort)&&(f.outside?(f.outside===pkt.dst||f.outside===inIf.name||f.outside===inIf.port||shortIf(inIf.name)===f.outside):pkt.dst===inIf.ip));
+ // ---------------------------------------------------------------- server load balancing (FortiGate VIP type server-load-balance)
+ // a new connection to VIP:port is given a real server by the method; the session pins it (replies are translated back to
+ // the VIP); servers failing the health monitor (reachability, and the service listening for tcp/http) are skipped
+ const lbSess=new Map<string,{dev:string;lb:string;client:string;cport:number;server:string;sport:number;vip:string;vport:number;proto:string}>();
+ const lbRR=new Map<string,number>();
+ const lbOf=(d:Device):LoadBalancer[]=>d.net?.nat?.loadBalancers??[];
+ const portApp=(p:number):AppName|undefined=>(Object.entries(PORT) as [AppName,[string,number]][]).find(([,v])=>v[1]===p)?.[0];
+ const lbHealthMemo=new WeakMap<Ctx,Map<string,{up:boolean;why:string}>>();
+ function lbHealth(c:Ctx,d:Device,lb:LoadBalancer,s:LoadBalancer['servers'][number]):{up:boolean;why:string}{let m=lbHealthMemo.get(c);if(!m){m=new Map();lbHealthMemo.set(c,m);}const k=`${d.id}|${lb.name}|${s.ip}|${s.port??''}`;const hit=m.get(k);if(hit)return hit;
+  let r:{up:boolean;why:string};
+  if(s.status==='disable')r={up:false,why:'disabled'};
+  else{const reach=slaReach(c,d,s.ip);const mon=lb.monitor;
+   if(!reach.ok)r={up:false,why:`${mon?`monitor ${mon.name??mon.type}`:'unreachable'}: ${reach.detail}`};
+   else if(mon&&mon.type!=='ping'){const sv=[...c.ifs.values()].flat().find(i=>i.ip===s.ip&&i.up)?.dev;const port=mon.port??s.port??lb.port;const app=portApp(port);
+    r=sv&&app&&!listening(sv,app)?{up:false,why:`monitor ${mon.name??mon.type}: ${s.ip}:${port} refuses the connection (no ${app.toUpperCase()} service)`}:{up:true,why:`monitor ${mon.name??mon.type} OK`};}
+   else r={up:true,why:mon?`monitor ${mon.name??'ping'} OK`:'reachable'};}
+  m.set(k,r);return r;}
+ function lbPick(c:Ctx,d:Device,lb:LoadBalancer,client:string,cport:number):{server?:LoadBalancer['servers'][number];why:string}{
+  const st=lb.servers.map(s=>({s,h:lbHealth(c,d,lb,s)}));let pool=st.filter(x=>x.h.up&&(x.s.status??'active')==='active');let standby=false;
+  if(!pool.length){pool=st.filter(x=>x.h.up&&x.s.status==='standby');standby=true;}
+  if(!pool.length)return {why:`no healthy real server (${st.map(x=>`${x.s.ip}: ${x.h.why}`).join('; ')})`};
+  const down=st.filter(x=>!x.h.up).map(x=>x.s.ip);const note=(down.length?`; ${down.join(', ')} failed the health check`:'')+(standby?'; active servers down — standby in use':'');
+  const key=`${d.id}|${lb.name}`;let pick=pool[0];
+  if(lb.method==='round-robin'){const n=lbRR.get(key)??0;pick=pool[n%pool.length];lbRR.set(key,n+1);}
+  else if(lb.method==='weighted'){const tot=pool.reduce((a,x)=>a+(x.s.weight??1),0);const n=(lbRR.get(key)??0)%tot;lbRR.set(key,(lbRR.get(key)??0)+1);let acc=0;for(const x of pool){acc+=x.s.weight??1;if(n<acc){pick=x;break;}}}
+  else if(lb.method==='least-session'){const cnt=(ip:string)=>[...lbSess.values()].filter(x=>x.dev===d.id&&x.lb===lb.name&&x.server===ip).length;pick=[...pool].sort((a,b)=>cnt(a.s.ip)-cnt(b.s.ip))[0];}
+  else if(lb.method==='source-ip'||lb.method==='static'){pick=pool[hash(client)%pool.length];}
+  void cport;return {server:pick.s,why:`${pick.h.why}${note}`};}
+ /** `diagnose firewall vip realserver list` / `get firewall vip`: real servers with health and the sessions each holds */
+ function lbStatus(b:Board,id:string){const d=at(b,id);if(!d)return [];const c=ctxOf(b);return lbOf(d).map(lb=>({name:lb.name,vip:lb.vip,port:lb.port,proto:lb.proto,method:lb.method,servers:lb.servers.map(s=>{const h=lbHealth(c,d,lb,s);return {ip:s.ip,port:s.port??lb.port,weight:s.weight??1,status:s.status??'active',up:h.up,why:h.why,sessions:[...lbSess.values()].filter(x=>x.dev===d.id&&x.lb===lb.name&&x.server===s.ip).length};})}));}
  /** Route one IP packet hop by hop from `dev` until it is delivered, dropped, or provokes an ICMP error. */
  function sendIp(c:Ctx,rec:Rec,dev:Device,pkt0:Pkt,warm=false):Out{
   let cur=dev,inIf:L3If|undefined,pkt={...pkt0},hops=0;
@@ -255,6 +287,11 @@ export function createNetRuntime():NetRuntimeX{
    const own=ifsOf(c,cur);
    // asymmetric routing: the outbound packet took another path, so a stateful firewall sees replies with no session
    if(inIf&&cur.kind==='firewall'&&faultOn(c.b,'asymmetric-routing',cur.id)&&((pkt.proto==='icmp'&&pkt.type===0)||(pkt.proto==='tcp'&&(pkt as {flags?:string}).flags!=='SYN'&&ifExtra(inIf).nat==='outside')))return drop(`${cur.name}: no session for this reply (asymmetric routing — the request left by another path); TCP/ICMP out of state, denied`);
+   if(inIf&&!isHostDev(cur)&&pkt.proto!=='icmp'&&pkt.dport!==undefined){const lb=lbOf(cur).find(l=>l.vip===pkt.dst&&l.proto===pkt.proto&&l.port===pkt.dport&&(!l.extIface||[inIf!.name,inIf!.port,shortIf(inIf!.name)].includes(l.extIface)));
+    if(lb){const k=`${cur.id}|${pkt.proto}|${pkt.src}|${pkt.sport}|${lb.vip}|${lb.port}`;let ss=lbSess.get(k);
+     if(!ss){const pk0=lbPick(c,cur,lb,pkt.src,pkt.sport??0);if(!pk0.server)return drop(`virtual server ${lb.name} (${lb.vip}:${lb.port}): ${pk0.why}`);ss={dev:cur.id,lb:lb.name,client:pkt.src,cport:pkt.sport??0,server:pk0.server.ip,sport:pk0.server.port??lb.port,vip:lb.vip,vport:lb.port,proto:pkt.proto};lbSess.set(k,ss);
+      rec.emit({device:cur.id,kind:pkt.kind,summary:`virtual server ${lb.name}: ${lb.method} → ${ss.server}:${ss.sport} (${pk0.why})`,layers:{in:ipLines(pkt),out:ipLines(pkt)},headers:headers(pduOf(pkt)),action:'forward'});}
+     natEvent(rec,cur,pkt,'dst',`${pkt.dst}:${pkt.dport}`,`${ss.server}:${ss.sport}`);pkt={...pkt,dst:ss.server,dport:ss.sport};}}
    if(inIf&&!isHostDev(cur)){
     const nat=cur.net?.nat;
     // ICMP errors (TTL exceeded / unreachable) carry the original header: NAT matches and rewrites it via the embedded packet
@@ -340,6 +377,8 @@ export function createNetRuntime():NetRuntimeX{
      if(!t.has(key)&&t.size>=lim){if(connFullLogged.get(cur.id)!==clock){connFullLogged.set(cur.id,clock);log(cur.id,`%ASA-3-201011: Connection limit exceeded ${t.size}/${lim} for input packet from ${pkt.src} to ${pkt.dst} on interface ${inIf.name}`);}return drop(`connection limit exceeded (${t.size}/${lim} sessions on ${cur.name})`);}
      t.set(key,clock);}}
    if(!inIf&&!faultOn(c.b,'asymmetric-routing',cur.id)&&Object.values(cur.net?.acls??{}).some(x=>x.stateful))fwSess.set(`${nk(cur)}|${pkt.proto}|${pkt.src}|${pkt.dst}`,{dev:cur.id,proto:pkt.proto,src:pkt.src,dst:pkt.dst,sport:pkt.sport,dport:pkt.dport,ingress:'local',t:clock,fp:'',acl:''});
+   if(!isHostDev(cur)&&pkt.proto!=='icmp'&&lbOf(cur).length){const ss=[...lbSess.values()].find(x=>x.dev===cur.id&&x.server===pkt.src&&x.sport===pkt.sport&&x.client===pkt.dst&&x.cport===pkt.dport&&x.proto===pkt.proto);
+    if(ss){natEvent(rec,cur,pkt,'src',`${pkt.src}:${pkt.sport}`,`${ss.vip}:${ss.vport}`);pkt={...pkt,src:ss.vip,sport:ss.vport};}}
    if(!isHostDev(cur)){
     const nat=cur.net?.nat;
     if(nat&&inIf&&ifExtra(inIf).nat==='inside'&&ifExtra(eg).nat==='outside'){
@@ -683,11 +722,13 @@ export function createNetRuntime():NetRuntimeX{
    case 'ssh':return s?.ssh?s.ssh.enabled:server||(!isHostDev(d)&&(!!d.net?.vty?.transport?.includes('ssh')||(!!d.net?.domain&&(d.net?.rsaKeyBits??0)>=360)));
    case 'telnet':return s?.telnet?s.telnet.enabled:!isHostDev(d)&&!!(d.net?.vty||d.net?.lines?.vty);
    case 'ntp':return !!s?.ntp?.master;case 'snmp':return !!s?.snmp?.communities?.length;case 'syslog':return !!s?.syslog?.server;case 'tftp':return !!s?.tftp?.enabled;case 'ftp':return !!s?.ftp?.enabled;}}
+ let sportNow=0;const sportOf=()=>sportNow;
  function request(b:Board,from:string,req:AppReq):SimResult&{app:AppOut}{
   clock+=1000;const d=at(b,from),rec=new Rec();const out:string[]=[];
-  const done=(app:AppOut,extra:string[]=[]):SimResult&{app:AppOut}=>({events:rec.events,ok:app.ok,output:[...out,...extra,app.summary],app});
+  const done=(app:AppOut,extra:string[]=[]):SimResult&{app:AppOut}=>{if(d)for(const [k,x] of lbSess)if(x.cport===sportOf()&&ifsOf(ctxOf(b),d).some(i=>i.ip===x.client))lbSess.delete(k); /* the connection closes: its load-balancer session goes */return {events:rec.events,ok:app.ok,output:[...out,...extra,app.summary],app};};
   if(!d)return done({ok:false,summary:'% Unknown device'});if(!deviceOnline(d))return done({ok:false,summary:`${d.name} is powered off.`});
   const K=req.app.toUpperCase() as PduKind,c=ctxOf(b),[proto,dport]=PORT[req.app],sport=49152+hash(from+req.app+req.target)%16384;
+  sportNow=sport;
   // one IP packet each way through the real forwarding path (ARP, routing, ACL with ports, NAT)
   // clients retransmit when a reply is dropped while a router on the return path completes ARP
   // each hop that has to ARP drops one attempt (IOS); a multi-hop path can need one retransmission per cold hop
@@ -779,7 +820,7 @@ export function createNetRuntime():NetRuntimeX{
   return done(okF?{ok:true,summary:`FTP: logged in to ${dst} as ${req.user??'anonymous'}`,session:{device:sv.id,user:req.user??'anonymous'}}:{ok:false,summary:'530 Login incorrect.'});
  }
  return {
-  ping,traceroute,dhcpRenew,arp,macTable,ipBrief,ospfNeighbors,ospfHellos,snoopStats,sdwanStatus,qosCounters,pppoeSessions,aaaLogin,mailSend,mailReceive,trackState,serialInfo,vtpStatus,snoopBindings,routes6,nd6:nd6Table,ipv6Brief,hostAddress6,ospfv3Neighbors,ipv6Problems,ripDatabase,eigrpNeighbors,eigrpTopology,
+  ping,traceroute,dhcpRenew,arp,macTable,ipBrief,ospfNeighbors,ospfHellos,snoopStats,sdwanStatus,lbStatus,qosCounters,pppoeSessions,aaaLogin,mailSend,mailReceive,trackState,serialInfo,vtpStatus,snoopBindings,routes6,nd6:nd6Table,ipv6Brief,hostAddress6,ospfv3Neighbors,ipv6Problems,ripDatabase,eigrpNeighbors,eigrpTopology,
   clearArp(id?:string){if(id)arps.delete(id);else arps.clear();},
   routes:(b,id)=>{ctxOf(b);return routesFor(b,id).map(r=>{const k=`${id}|${r.code}|${r.prefix}|${r.mask}|${r.nextHop??''}`;let t=routeSeen.get(k);if(t===undefined){t=clock;routeSeen.set(k,t);}return {...r,age:Math.floor((clock-t)/1000)};});},
   clearErrDisable:(id:string,port:string)=>clearErr(id,port),

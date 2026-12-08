@@ -2,6 +2,7 @@
    Facts are public (IEEE 802.3 clauses, MSAs, TIA-568/TIA-598, OCP specs); typical figures are marked
    as such and simplified for teaching. */
 import {at,ports,type Board,type Cable,type CableType,type Device,type Endpoint} from './board.ts';
+import {portDisplayName,portTitle} from './portNames.ts';
 import {CABLE_TYPES,cableCompatibilityProblem,cageClass,portOptic} from './cabling.ts';
 import {deviceOnline,linkDetail,transceivers,type OpticKind} from './hardware.ts';
 import {QSFP_OPTICS,isQsfpOptic,CAGE_RATE,OPTIC_TAB_COLOR,opticReachOn,opticSpec,qsaInner,type FibreKind} from './optics.ts';
@@ -265,7 +266,7 @@ export function explainEndpoint(board:Board,e:Endpoint):Explain{
    why:['A shared DC busbar removes per-server AC power supplies, cutting conversion losses and cords (OCP Open Rack).'],alternatives:[{option:'19-inch rack with A/B PDUs',tradeoff:'Each device has its own AC PSUs and two cords.'}],install:['Seat shelves fully so the rear clip engages the busbar; never hot-plug a shelf by its handles while energised without following the vendor procedure.'],warnings:d.power?[]:['Shelf is switched off: the busbar loses this shelf\'s capacity.']};
  }
  const p=physicalPortForSlot(d,e.port),jack:Jack|undefined=p?undefined:panelSpec(d).jacks.find(j=>j.label===e.port);
- const conn=p?.connector??jack?.conn,name=p?realPortName(d,e.port):jack?.label??e.port;
+ const conn=p?.connector??jack?.conn,name=portDisplayName(d,e.port);void p;
  const base=CONN[conn??'']??{name:'Port',family:'RJ45' as const,img:'rj45' as const};
  const warnings:string[]=[],why=role(board,d,e.port,p),specs:[string,string][]=[['Port',name],['Connector',base.name]];
  if(jack&&!p){
@@ -284,7 +285,7 @@ export function explainEndpoint(board:Board,e:Endpoint):Explain{
  const far=farOf(board,e);
  if(far){
   const ld=linkDetail(board,far.c);
-  why.push(`Connected to ${far.fd.name} ${realPortName(far.fd,far.f.port)} with ${CABLE_TYPES[far.c.type??(far.c.media==='fiber'?'om4-lc-lc':'cat6-ethernet')].label}.`);
+  why.push(`Connected to ${far.fd.name} ${portDisplayName(far.fd,far.f.port)} with ${CABLE_TYPES[far.c.type??(far.c.media==='fiber'?'om4-lc-lc':'cat6-ethernet')].label}.`);
   if(!ld.up)warnings.push(ld.reason);
   if(st?.dom&&st.dom.status!=='ok')warnings.push(`Optical receive level ${st.dom.rx} dBm is ${st.dom.status==='los'?'loss of signal':st.dom.status==='low'?'below the warning threshold':'above the warning threshold'}.`);
   if(st?.poe?.status==='delivering')specs.push(['PoE delivered',`${st.poe.watts} W (class ${st.poe.cls})`]);
@@ -306,7 +307,7 @@ export function explainCable(board:Board,cableId:string):Explain{
  if(st){specs.unshift(['Negotiated speed',st.state==='up'?st.speedLabel:'link down']);if(st.lengthM!==undefined)specs.unshift(['Length (modelled)',`${st.lengthM} m`]);}
  const ends=[[x,c.a],[y,c.b]] as const;
  const optics=ends.map(([d,e])=>d&&d.kind!=='patch'&&!['RJ45','management'].includes(physicalPortForSlot(d,e.port)?.connector??'')?portOptic(d,e.port):undefined);
- const why=[`${x?.name??'?'} ${x?realPortName(x,c.a.port):c.a.port} ↔ ${y?.name??'?'} ${y?realPortName(y,c.b.port):c.b.port}.`,...info.why];
+ const why=[`${x?.name??'?'} ${x?portDisplayName(x,c.a.port):c.a.port} ↔ ${y?.name??'?'} ${y?portDisplayName(y,c.b.port):c.b.port}.`,...info.why];
  const sameRack=Boolean(x?.rack&&x.rack===y?.rack);
  if(info.family==='DAC')why.push(sameRack?'Both ends are in the same rack — exactly where a DAC is the right choice.':'The ends are in different racks: a DAC this long is unusual — fibre with optics is the normal choice.');
  else if(info.family==='LC'||info.family==='MPO')why.push(sameRack?'Both ends are in one rack; a DAC would also work if both cages support it.':'The ends are in different racks/rows, so fibre is the right medium.');
@@ -332,10 +333,10 @@ export function explainModule(board:Board,e:Endpoint):Explain|undefined{
  const cls=cageClass(d,e.port);
  if(o==='empty')warnings.push('Empty cage: no link is possible until a module is seated.');
  if(cls&&!isQsfpOptic(o)&&o!=='empty')warnings.push(`${transceivers[o].short} is an SFP-class setting in a ${cls} cage (legacy lab default) — real QSFP cages take QSFP modules or QSA adapters.`);
- if(!cls&&isQsfpOptic(o))warnings.push(`${transceivers[o].short} is a QSFP module but ${realPortName(d,e.port)} is an ${p.connector} cage.`);
+ if(!cls&&isQsfpOptic(o))warnings.push(`${transceivers[o].short} is a QSFP module but ${portDisplayName(d,e.port)} is an ${p.connector} cage.`);
  const far=farOf(board,e);
  if(far&&far.fd.kind!=='patch'){const fo=portOptic(far.fd,far.f.port);if(fo!==o)warnings.push(`Far end ${far.fd.name} has ${transceivers[fo].short}: both ends need the same module type.`);}
  const st=ports(d).includes(e.port)?portStat(board,d,e.port):undefined;
  const specs:[string,string][]=[...info.specs];if(st?.dom)specs.push(['DOM now',`Tx ${st.dom.tx} dBm · Rx ${st.dom.rx} dBm · ${st.dom.temp} °C (simulated)`]);
- return {title:`${info.name} in ${d.name} ${realPortName(d,e.port)}`,summary:info.summary,connector:{name:info.name,family:info.family,img:info.img},medium:isQsfpOptic(o)?CABLE_INFO[QSFP_OPTICS[o].cable].medium:o==='SR'?CABLE_INFO['om4-lc-lc'].medium:o==='LR'?CABLE_INFO['os2-lc-lc'].medium:undefined,specs,why:[...info.why,`It sits in ${realPortName(d,e.port)} (${p.connector}), which ${cls?`runs natively at ${CAGE_RATE[cls]} Gb/s`:`runs at up to ${rateLabel(portMaxRate(d,e.port))}`}.`],alternatives:info.alternatives,install:info.install,warnings};
+ return {title:`${info.name} in ${portTitle(d,e.port)}`,summary:info.summary,connector:{name:info.name,family:info.family,img:info.img},medium:isQsfpOptic(o)?CABLE_INFO[QSFP_OPTICS[o].cable].medium:o==='SR'?CABLE_INFO['om4-lc-lc'].medium:o==='LR'?CABLE_INFO['os2-lc-lc'].medium:undefined,specs,why:[...info.why,`It sits in ${realPortName(d,e.port)} (${p.connector}), which ${cls?`runs natively at ${CAGE_RATE[cls]} Gb/s`:`runs at up to ${rateLabel(portMaxRate(d,e.port))}`}.`],alternatives:info.alternatives,install:info.install,warnings};
 }

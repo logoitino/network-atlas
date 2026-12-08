@@ -18,7 +18,7 @@ const stdLen=(m:number,list=PATCH_LENGTHS)=>list.find(x=>x>=m)??Math.ceil(m);
 export const TRAY_FILL={recommended:40,max:TRAY_FILL_MAX_PCT};
 const hallCode=(m:DcModel,hallId:string)=>`DH${m.halls.findIndex(h=>h.id===hallId)+1}`;
 /** TIA-606-C identifier: hall.row-rack.U.port, e.g. DH1.A03.U42.P05. */
-export const tia606=(hall:string,rack:string,u?:number,port?:string|number)=>`${hall}.${rack}${u!==undefined?`.U${String(u).padStart(2,'0')}`:''}${port!==undefined?(typeof port==='number'||/^\d+$/.test(String(port))?`.P${String(port).padStart(2,'0')}`:/\d/.test(String(port))?`:${port}`:`.${String(port).toUpperCase()}`):''}`;
+export const tia606=(hall:string,rack:string,u?:number,port?:string|number)=>`${hall}.${rack}${u!==undefined?`.U${String(u).padStart(2,'0')}`:''}${port!==undefined?(typeof port==='number'||/^\d+$/.test(String(port))?`.P${String(port).padStart(2,'0')}`:/^(Fo|Cu|P|Port|Out)\d+$/i.test(String(port))?`.P${String(port).replace(/^\D+/,'').padStart(2,'0')}`/* generic panel / PDU positions print as numbered ports (TIA-606-C) */:/\d/.test(String(port))?`:${port}`:`.${String(port).toUpperCase()}`):''}`;
 
 // ───────────────────────────── spaces
 export type Space={kind:'MDA'|'HDA'|'ZDA'|'EDA'|'ER';slotId:string;rackId:string|null;label:string;row:string;note:string};

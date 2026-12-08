@@ -1,4 +1,5 @@
 import {at,portMedium,carrier,deviceUnits,medium,ports,type Board,type Cable,type Device,type Endpoint} from './board.ts';
+import {portDisplayName} from './portNames.ts';
 import {deviceOnline,linkDetail,portOptic,psuBays,psuPair,hasDualPsu,fibrePathVerdict} from './hardware.ts';
 import {physicalPortForSlot} from './physicalPorts.ts';
 import {realPortName,deviceModelLabel} from './references.ts';
@@ -175,7 +176,7 @@ export function portStat(b:Board,d:Device,p:string,traffic?:PortTraffic):PortSta
  const inPkts=up?Math.round(age*inBps/8/180)+hash(seed+'i')%40:0,outPkts=up?Math.round(age*outBps/8/180)+hash(seed+'o')%40:0;
  const flaps=0;
  const counters={inPkts,outPkts,inBytes:inPkts*180,outBytes:outPkts*180,inErr:0,crc:dom?.status==='low'?hash(seed+'c')%90+5:0,drops:0,inRate:Math.round(inBps),outRate:Math.round(outBps),util:rate?Math.round(Math.max(inBps,outBps)/(rate*1e6)*1e5)/1000:0};
- const neighbor=fd&&far&&up?{device:fd.id,name:fd.name,port:far.end.port,portName:realPortName(fd,far.end.port),model:deviceModelLabel(fd),via:far.via}:undefined;
+ const neighbor=fd&&far&&up?{device:fd.id,name:fd.name,port:far.end.port,portName:portDisplayName(fd,far.end.port),model:deviceModelLabel(fd),via:far.via}:undefined;
  const speedLabel=state!=='up'?(state==='notconnect'?'auto':'—'):rateLabel(rate);
  // multi-hop fibre runs (cassettes/MPO trunks): no light at the receiver → LOS; lit runs show the engine's path loss
  const viaPanel=!!c&&[c.a.device,c.b.device].some(id=>at(b,id)?.kind==='patch');

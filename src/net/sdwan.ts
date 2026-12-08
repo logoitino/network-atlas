@@ -20,6 +20,8 @@ export type CheckResult={name:string;server:string;members:(MemberHealth&{sla:{i
 export type Steer={route:RouteEntry;why:string;rule?:string;member?:number};
 
 const r1=(x:number)=>Math.round(x*10)/10;
+/** FNV's low bits barely change between similar keys: finalise before taking a modulus */
+const mix=(h:number)=>{h^=h>>>16;h=Math.imul(h,0x45d9f3b);h^=h>>>16;return h>>>0;};
 const WAN_ONE_WAY_MS=8; /* a probe that crosses a provider (ISP/internet) router: metro + transit, one way */
 const HOP_MS=0.05;
 
@@ -31,7 +33,7 @@ const isProvider=(d:Device)=>/\b(isp|internet|carrier|provider)\b/i.test(d.name)
 /** One probe toward `target` leaving `d` through `first` (an interface, optionally with a next hop). Walks the routed path —
     tunnels included: an overlay member only works while its underlay reaches the peer — adding the delay and impairment of
     every interface crossed. Latency/jitter are round-trip (both directions see the same path). */
-export function probeVia(c:Ctx,d:Device,first:L3If,target:string,gateway?:string,depth=0):{ok:boolean;latencyMs:number;jitterMs:number;lossPct:number;detail:string}{
+export function probeVia(c:Ctx,d:Device,first:L3If|undefined,target:string,gateway?:string,depth=0):{ok:boolean;latencyMs:number;jitterMs:number;lossPct:number;detail:string}{
  let lat=0,jit2=0,keep=1;const add=(i?:L3If)=>{const x=impairOf(i);if(!x)return;lat+=x.latencyMs??0;jit2+=(x.jitterMs??0)**2;keep*=1-Math.min(100,x.lossPct??0)/100;};
  const done=(ok:boolean,detail:string)=>({ok:ok&&keep>0,latencyMs:r1(2*lat),jitterMs:r1(Math.sqrt(2*jit2)),lossPct:r1((1-keep*keep)*100),detail:ok&&keep<=0?`100 % loss on the path (${detail})`:detail});
  if(depth>3)return done(false,'tunnel nesting too deep');
@@ -41,7 +43,7 @@ export function probeVia(c:Ctx,d:Device,first:L3If,target:string,gateway?:string
    const r=lookupRoute(c,cur,target);if(!r)return done(false,`${cur.name}: no route to ${target}`);eg=(c.ifs.get(cur.id)??[]).find(i=>i.name===r.iface);nh=r.nextHop;}
   if(!eg||!eg.up)return done(false,`${cur.name}: ${eg?.name??'exit interface'} is down`);
   if(eg.kind==='tun'){const tv=tunnelFor(c,cur,eg.ip??'',target,eg.name);if(!tv)return done(false,`${cur.name}: ${eg.name} has no tunnel peer`);if(tv.reason)return done(false,`${tv.label} down: ${tv.reason}`);
-   const src=(c.ifs.get(cur.id)??[]).find(i=>i.ip===tv.outerSrc);const u=src?probeVia(c,cur,src,tv.outerDst,undefined,depth+1):probeVia(c,cur,{...eg,kind:'phys'} as L3If,tv.outerDst,undefined,depth+1);
+   const u=probeVia(c,cur,undefined,tv.outerDst,undefined,depth+1); /* the outer packet follows the routing table */
    if(!u.ok)return done(false,`${tv.label}: underlay to ${tv.outerDst} fails — ${u.detail}`);
    lat+=u.latencyMs/2;jit2+=(u.jitterMs**2)/2;keep*=Math.sqrt(1-u.lossPct/100);lat+=0.1; /* encryption */
    cur=tv.peer;eg=undefined;nh=undefined;continue;}
@@ -107,7 +109,7 @@ export function sdwanSteer(c:Ctx,d:Device,p:SteerPkt):Steer|undefined{const sw=d
  else if(rule.mode==='sla'){const order=[...ms].sort((a,b)=>cost(a)-cost(b)||ms.indexOf(a)-ms.indexOf(b));pick=order.find(meets);
   if(pick!==undefined)why=`lowest-cost SLA: ${nm(pick)} meets the SLA (${fmt(healthOf(pick,hc))})${pick!==order[0]?`; ${nm(order[0])} misses it (${fmt(healthOf(order[0],hc))})`:''}`;
   else{pick=order.find(id=>live(id,hc));if(pick!==undefined)why=`no member meets the SLA — using the highest-priority live member ${nm(pick)} (${fmt(healthOf(pick,hc))})`;}}
- else{const ok=ms.filter(meets);const pool=ok.length?ok:ms.filter(id=>live(id,hc));if(pool.length){pick=pool[flowHash(`${p.src}:${p.sport??0}`,`${p.dst}:${p.dport??0}`,d.id)%pool.length];why=`load-balance over ${pool.map(nm).join(' + ')} → ${nm(pick)}`;}}
+ else{const ok=ms.filter(meets);const pool=ok.length?ok:ms.filter(id=>live(id,hc));if(pool.length){pick=pool[mix(flowHash(`${p.src}:${p.sport??0}`,`${p.dst}:${p.dport??0}`,d.id))%pool.length];why=`load-balance over ${pool.map(nm).join(' + ')} → ${nm(pick)}`;}}
  if(pick===undefined)return; /* every member of the rule is dead: FortiOS skips the rule and the routing table decides */
  return routeFor(pick,`SD-WAN ${rn}: ${why}`,rn);}
 
@@ -130,3 +132,14 @@ export function pbrSteer(c:Ctx,d:Device,inIf:L3If|undefined,p:SteerPkt,trackUp:(
 export function steer(c:Ctx,d:Device,inIf:L3If|undefined,p:SteerPkt,trackUp:(dev:string,obj:number)=>boolean):Steer|undefined{
  if(!inIf)return undefined; /* forwarded traffic only (locally originated packets follow the routing table) */
  return pbrSteer(c,d,inIf,p,trackUp)??sdwanSteer(c,d,p);}
+
+/** Traffic-model choice of a virtual server's real server (the packet engine keeps per-connection state; flows use a stable
+    hash per flow, weights respected): healthy = reachable from the firewall and, for a tcp/http monitor, the service on. */
+export function lbChoose(c:Ctx,d:Device,lb:import('./types.ts').LoadBalancer,key:string):{ip:string;port:number}|undefined{
+ const svcOn=(ip:string,port:number)=>{const sv=[...c.ifs.values()].flat().find(i=>i.ip===ip&&i.up)?.dev;const h=(sv?.net?.services as {http?:{enabled?:boolean;https?:boolean}}|undefined)?.http;
+  if(!sv)return false;if(port===80||port===443)return h?(!!h.enabled&&(port===80||!!h.https)):sv.kind==='server';return true;};
+ const ok=lb.servers.filter(s=>s.status!=='disable').filter(s=>{const r=slaReachLite(c,d,s.ip);return r&&(!lb.monitor||lb.monitor.type==='ping'||svcOn(s.ip,lb.monitor.port??s.port??lb.port));});
+ let pool=ok.filter(s=>(s.status??'active')==='active');if(!pool.length)pool=ok.filter(s=>s.status==='standby');if(!pool.length)return;
+ const ws=lb.method==='weighted'?pool.flatMap(s=>Array(Math.max(1,s.weight??1)).fill(s)):pool;const s=lb.method==='first-alive'?pool[0]:ws[mix(flowHash(key,lb.vip,d.id))%ws.length];return {ip:s.ip,port:s.port??lb.port};}
+function slaReachLite(c:Ctx,d:Device,ip:string):boolean{const own=c.ifs.get(d.id)??[];const i=own.find(x=>x.up&&x.ip&&x.mask&&sameNet(ip,x.ip,x.mask));if(i){const o=ownerNear(c,ip,i);return !!o?.up;}
+ const r=lookupRoute(c,d,ip);if(!r)return false;const eg=own.find(x=>x.name===r.iface&&x.up);return !!eg;}

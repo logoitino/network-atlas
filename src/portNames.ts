@@ -9,7 +9,13 @@
    - 'aria':  `${device name} ${short}` */
 import {ports,type Device} from './board.ts';
 import {panelSpec,mgmtCliName} from './panels.ts';
-import {cliName,flavorOf} from './cli/common.ts';
+/* The CLI namer registers itself (src/cli/common.ts) so this module stays at the bottom of the import graph — it is used by
+   cabling/hardware during module initialisation, before the CLI modules exist. */
+type CliNamer={cliName:(d:Device,p:string)=>string;flavorOf:(d:Device)=>unknown};
+let CLI:CliNamer|undefined;
+export function registerCliNamer(c:CliNamer):void{CLI=c;}
+const cliName=(d:Device,p:string):string=>{if(!CLI)throw new Error('no cli');return CLI.cliName(d,p);};
+const flavorOf=(d:Device):unknown=>{if(!CLI)throw new Error('no cli');return CLI.flavorOf(d);};
 import {servicePort} from './service.ts';
 
 export type PortCtx='short'|'long'|'cli'|'label'|'aria';

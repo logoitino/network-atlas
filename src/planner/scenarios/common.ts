@@ -42,9 +42,13 @@ export function vtiPair(o:{name:string;aPublic:string;zPublic:string;aTunnel:str
 /** A public /30 hand-off from the ISP router to a site edge, returning the edge's WAN port and addresses. */
 export function circuit(k:Kit,ispId:string,edge:string,block:string,mbps:number,label:string):{pz:string;ispIp:string;edgeIp:string;type:CableType}{
  const sn=subnet(block,30);
- let l:{pa:string;pz:string;type:CableType};
- try{l=mbps>1000?k.link(ispId,edge,['os2-lc-lc'],{conA:['SFP+','SFP28'],conZ:['SFP+','SFP28']}):k.link(ispId,edge,['cat6-ethernet'],{conA:['RJ45'],conZ:['RJ45']});}
- catch{l=k.link(ispId,edge,['cat6-ethernet'],{conA:['RJ45'],conZ:['RJ45']});}
+ // a hand-off is fibre above a gig, copper below — but take whichever the two devices can actually terminate
+ const fibre=()=>k.link(ispId,edge,['os2-lc-lc','om4-lc-lc'],{conA:['SFP+','SFP28'],conZ:['SFP+','SFP28']});
+ const copper=()=>k.link(ispId,edge,['cat6-ethernet'],{conA:['RJ45'],conZ:['RJ45']});
+ const order=mbps>1000?[fibre,copper]:[copper,fibre];
+ let l:{pa:string;pz:string;type:CableType}|undefined,why='';
+ for(const attempt of order){try{l=attempt();break;}catch(e){why=(e as Error).message;}}
+ if(!l)throw new Error(why||`planner: no ${label} hand-off port`);
  Object.assign(k.iface(ispId,l.pa),{ip:sn.gw,mask:sn.mask,description:`${label} hand-off`});
  Object.assign(k.iface(edge,l.pz),{ip:sn.gw2,mask:sn.mask,nat:'outside',description:`${label} (${mbps>=1000?`${mbps/1000} Gb/s`:`${mbps} Mb/s`})`});
  return {pz:l.pz,ispIp:sn.gw,edgeIp:sn.gw2,type:l.type};

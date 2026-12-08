@@ -3,7 +3,7 @@
    routing/ECMP rules as ping. Capacity sharing: UDP/ICMP are greedy (excess dropped proportionally),
    TCP backs off to a max-min fair share of what is left. */
 import type {Board,Device} from '../board.ts';
-import {steer} from './sdwan.ts';
+import {steer,lbChoose} from './sdwan.ts';
 import {cableLength as cableLenModel} from '../path/lengths.ts';
 import {at} from '../board.ts';
 import {deviceOnline,withBoardCache} from '../hardware.ts';
@@ -57,7 +57,7 @@ function trace(c:Ctx,f:Flow,resOf:(l:Link,fromDev:string,member?:number)=>Res,me
  const srcDev=at(c.b,f.src)??[...c.ifs.values()].flat().find(i=>i.ip===f.src)?.dev;
  const fail=(reason:string,path:FlowHop[]=[],res:Res[]=[],routed=0):Traced=>({ok:false,reason,path,res,routed,srcName:srcDev?.name??f.src,dstName:f.dst});
  if(!srcDev)return fail(`unknown source ${f.src}`);
- const dd=at(c.b,f.dst),dst=dd?primaryIp(c,dd):isIp(f.dst)?f.dst:undefined;
+ const dd=at(c.b,f.dst);let dst=dd?primaryIp(c,dd):isIp(f.dst)?f.dst:undefined;
  if(!dst)return fail(dd?`${dd.name} has no IP address`:`cannot resolve ${f.dst}`);
  if(!deviceOnline(srcDev))return fail(`${srcDev.name} is powered off`);
  const own=c.ifs.get(srcDev.id)??[],srcIp=isHostDev(srcDev)?own[0]?.ip:own.find(i=>i.ip&&i.up)?.ip;
@@ -68,6 +68,9 @@ function trace(c:Ctx,f:Flow,resOf:(l:Link,fromDev:string,member?:number)=>Res,me
  for(let step=0;step<40;step++){
   if(!deviceOnline(cur))return {...fail(`${cur.name} is powered off`,path,res,routed),dstName};
   const mine=c.ifs.get(cur.id)??[];
+  // firewall virtual server (server load balancing): the VIP is translated to a healthy real server
+  if(inIf&&!isHostDev(cur)&&f.proto!=='icmp'){const lb=(cur.net?.nat?.loadBalancers??[]).find(l=>l.vip===dst&&l.proto===f.proto&&l.port===(f.dport??-1));
+   if(lb){const s=lbChoose(c,cur,lb,f.id+'|'+srcIp);if(!s)return {...fail(`virtual server ${lb.name} (${lb.vip}:${lb.port}): no healthy real server`,path,res,routed),dstName};const was=dst;dst=s.ip;path[path.length-1]={...path[path.length-1],steer:`virtual server ${lb.name}: ${was}:${lb.port} → ${s.ip}:${s.port}`};}}
   if(mine.some(i=>i.ip===dst&&(i.up||!inIf))){for(const h of path){const d=at(c.b,h.device);if(d?.kind!=='switch')continue;const p=[h.inPort,h.outPort].find(x=>x&&isL2Port(d,x));if(!p)continue;const pr=portProfile(d,p);if(pr.mode==='access')h.vlan=pr.vlan;}return {ok:true,path,res,routed,srcName:srcDev.name,dstName};}
   if(inIf&&!isHostDev(cur)){const a=aclCheck(inIf,'in',{src:srcIp,dst,proto:f.proto,dport:f.dport});if(!a.permit)return {...fail(a.reason!,path,res,routed),dstName};}
   if(inIf){if(!isRouterDev(cur))return {...fail(`${cur.name} does not route (packet not addressed to it)`,path,res,routed),dstName};routed++;}
@@ -89,7 +92,7 @@ function trace(c:Ctx,f:Flow,resOf:(l:Link,fromDev:string,member?:number)=>Res,me
    if(!r)return {...fail(`no route to ${dst} on ${cur.name}`,path,res,routed),dstName};eg=mine.find(i=>i.name===r.iface);
    if(!eg||!eg.up||eg.kind==='loop')return {...fail(`egress ${r.iface} on ${cur.name} is down`,path,res,routed),dstName};nh=r.via??r.nextHop??dst;}
   if(!isHostDev(cur)){const a=aclCheck(eg,'out',{src:srcIp,dst,proto:f.proto,dport:f.dport});if(!a.permit)return {...fail(a.reason!,path,res,routed),dstName};}
-  const tgt=ownerNear(c,nh,eg);if(!tgt||!tgt.up)return {...fail(`next hop ${nh} from ${cur.name} is unreachable (no ARP reply)`,path,res,routed),dstName};
+  const tgt=ownerNear(c,nh,eg)??(eg.ip&&eg.mask?[...c.ifs.values()].flat().find(i=>i.up&&i.dev.id!==cur.id&&i.ip&&i.mask&&sameNet(nh,i.ip,i.mask)&&sameNet(i.ip,eg!.ip!,eg!.mask!)&&(i.dev.net?.nat?.loadBalancers??[]).some(l=>l.vip===nh)):undefined); /* a firewall answers ARP for its VIPs */if(!tgt||!tgt.up)return {...fail(`next hop ${nh} from ${cur.name} is unreachable (no ARP reply)`,path,res,routed),dstName};
   const l2=l2Path(c,eg,tgt,memo as never);
   if(typeof l2==='string')return {...fail(`${cur.name} → ${nh}: ${l2}`,path,res,routed),dstName};
   for(const h of l2.hops){const last=path[path.length-1];if(last.device===h.dev){last.outPort=h.out;last.cable=h.cable.startsWith('stack:')?undefined:h.cable;if(h.vlan!==undefined)last.vlan=h.vlan;}else path.push({device:h.dev,outPort:h.out,cable:h.cable.startsWith('stack:')?undefined:h.cable,vlan:h.vlan});

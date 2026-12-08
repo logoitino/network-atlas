@@ -60,7 +60,7 @@ export const SCENARIO_INFO:ScenarioInfo[]=[
   engineGaps:['No load-balancer appliance in the catalog: the lab publishes the site with ECMP anycast (two web servers announcing one address).','TLS certificate validation is not simulated — HTTPS is a service flag.','A database is reachability on its port, not a database protocol.']},
  {id:'campus',title:'Campus: core, distribution, access',goal:'Three buildings and 600 users on a routed campus with Wi-Fi, voice, guest and a firewall pair.',
   teaches:['Three-tier design and where layer 3 starts','HSRP gateways with tracking','OSPF between core and distribution','Voice VLAN, DHCP snooping and dynamic ARP inspection','Per-SSID VLANs'],
-  request:req('enterprise',{users:600,wiredDevices:600,cameras:12,servers:4,sites:3,redundancy:'high',internetMbps:5000,scenario:'campus'}),
+  request:req('enterprise',{users:600,wiredDevices:600,cameras:12,servers:4,sites:1,redundancy:'high',internetMbps:1000,scenario:'campus'}),
   engineGaps:['802.1X / MAB with dynamic VLANs and a NAC appliance are not simulated — the guide shows them as real-gear steps.','No wireless LAN controller in the catalog: access points are standalone.','Multicast (paging, IPTV) is not simulated.']},
  {id:'multisite-vpn',title:'Multi-site VPN',goal:'A head office and three sites joined over the internet, with central services at HQ.',
   teaches:['IPsec VTI between sites','Routing over tunnels','Hub-and-spoke reachability','What overlapping subnets break'],

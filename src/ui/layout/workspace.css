@@ -138,3 +138,16 @@ body.ws-resizing,body.ws-resizing *{user-select:none!important}
 @container (max-width:380px){.ws-inspector .cfg-grid3,.ws-inspector .cfg-grid2{grid-template-columns:1fr!important}}
 }
 @media (prefers-reduced-motion:reduce){.ws-snap-zone{transition:none}}
+@media (min-width:601px){
+/* map overlays positioned against the canvas (guide card, coach, legend, explain panels…) move off a tray docked on
+   their side: left-anchored ones shift right of a left tray, right-anchored left of a right tray, top-anchored below a top tray */
+.lab-stage.ws-on.ws-tray-left .scene.full-canvas > :not(.ws-tray):not(.map-stage):not(.ws-rail){margin-left:var(--ws-tray)}
+.lab-stage.ws-on.ws-tray-right .scene.full-canvas > :not(.ws-tray):not(.map-stage):not(.ws-rail){margin-right:var(--ws-tray)}
+.lab-stage.ws-on.ws-tray-top .scene.full-canvas > :not(.ws-tray):not(.map-stage):not(.ws-rail){margin-top:var(--ws-tray)}
+.lab-stage.ws-on.ws-tray-left.ws-tray-collapsed .scene.full-canvas > :not(.ws-tray):not(.map-stage):not(.ws-rail){margin-left:44px}
+.lab-stage.ws-on.ws-tray-right.ws-tray-collapsed .scene.full-canvas > :not(.ws-tray):not(.map-stage):not(.ws-rail){margin-right:44px}
+.lab-stage.ws-on.ws-tray-left.ws-tray-collapsed .ws-rail.ws-dock.edge-left{left:54px}
+.lab-stage.ws-on.ws-tray-right.ws-tray-collapsed .ws-rail.ws-dock.edge-right{right:54px}
+/* overlays that sat above a bottom tray drop to the canvas bottom when the tray lives elsewhere */
+.lab-stage.ws-on:is(.ws-tray-left,.ws-tray-right,.ws-tray-top,.ws-tray-float) .scene.full-canvas{--tray-h:0px}
+}

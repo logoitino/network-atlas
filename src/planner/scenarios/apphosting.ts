@@ -26,7 +26,7 @@ export function planAppHosting(req:PlanRequest):Draft{
  const CON:M={kind:'server',modelKey:'opengear-cm8148',label:'Opengear CM8148 console server'};
 
  const rack1=k.rack('MDA · RK01',{units:42}),rack2=k.rack('MDA · RK02',{units:42});
- const isp=k.add('router','ISP / Internet',1200,60,{modelKey:'c8300-2n2s-4t2x',net:{loopbacks:{'0':{ip:'8.8.8.8',mask:'255.255.255.255',description:'Internet test host'}},ifaces:{}}});
+ const isp=k.add('router','ISP / Internet',1200,60,{modelKey:'mx204',net:{loopbacks:{'0':{ip:'8.8.8.8',mask:'255.255.255.255',description:'Internet test host'}},ifaces:{}}});
  k.net(isp).ipRouting=true;
 
  // ---- edge firewall pair (active/passive): one published address, destination-NAT to the web service address

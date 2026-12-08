@@ -85,6 +85,11 @@ export type IpsecTunnel={name:string;kind:'vti'|'policy';/** port slot or 'ip:<a
  esp:{enc:string;hash:string;pfs?:number|string;lifetime?:number};localNets:NetPrefix[];remoteNets:NetPrefix[];tunnelIp?:{ip:string;mask:string};vendor?:string;shutdown?:boolean;/** tunnel MTU (default 1438) */mtu?:number;/** ip tcp adjust-mss */mss?:number};
 export type WgIface={iface:string;listenPort:number;privateKey:string;publicKey:string;address:{ip:string;mask:string};peers:{name?:string;publicKey:string;endpoint?:string;allowedIps:string[];keepalive?:number}[];/** default 1420 */mtu?:number};
 export type HaCfg={mode:'active-passive'|'active-active';group:string;priority:number;preempt?:boolean;hbPorts:string[];monitorPorts?:string[];peerDevice?:string;password?:string;vendor?:string;/** session table sync to the peer (FortiGate session-pickup, PAN-OS HA2) */sessionPickup?:boolean};
+/** Server load balancing on a firewall (FortiGate `config firewall vip` `set type server-load-balance`; PAN-OS / FTD have no
+    LB — a NAT pool is the nearest equivalent): a virtual IP:port spread over real servers with a health monitor. */
+export type LoadBalancer={name:string;vip:string;/** interface the VIP is published on (any when unset) */extIface?:string;proto:'tcp'|'udp';port:number;
+ method:'round-robin'|'weighted'|'least-session'|'first-alive'|'source-ip'|'static';servers:{ip:string;port?:number;weight?:number;status?:'active'|'standby'|'disable'}[];
+ monitor?:{name?:string;type:'ping'|'tcp'|'http';port?:number;path?:string}};
 export type PortForward={name?:string;proto:'tcp'|'udp'|'both';outsidePort:number;outsidePortEnd?:number;inside:string;insidePort?:number;/** outside address or interface; default: the outside interface */outside?:string};
 export type IpsCfg={mode:'ids'|'ips';/** signature ids switched off */disabled?:string[]};
 export type DhcpPool={name:string;network:string;mask:string;gateway?:string;dns?:string;excluded?:string[]};
@@ -169,7 +174,7 @@ export type NetConfig={
  /** PPPoE server (ISP BRAS) */pppoeServer?:{pool:{start:string;end:string};gateway:string;auth?:'pap'|'chap';users?:{name:string;password:string}[]};
  /** MQC */qosMqc?:{classMaps?:Record<string,QosClassMap>;policyMaps?:Record<string,{classes:{name:string;actions:QosAction}[]}>;mlsQos?:boolean};
  /** mail client (desktop app) */mail?:{address:string;user:string;password:string;smtp:string;pop3:string};
- nat?:{overload?:{acl:string;iface:string};static?:{inside:string;outside:string}[];/** per-protocol/port destination NAT (port forwarding) */forwards?:PortForward[];/** NAT loopback for inside hosts using the public address */hairpin?:boolean};
+ nat?:{loadBalancers?:LoadBalancer[];overload?:{acl:string;iface:string};static?:{inside:string;outside:string}[];/** per-protocol/port destination NAT (port forwarding) */forwards?:PortForward[];/** NAT loopback for inside hosts using the public address */hairpin?:boolean};
 };
 
 export type PduKind='ICMPv6'|'NDP'|'DHCPv6'|'RIP'|'EIGRP'|'OSPFv3'|'SMTP'|'POP3'|'RADIUS'|'TACACS'|'PPP'|'PPPoE'|'VTP'|'ARP'|'ICMP'|'DHCP'|'OSPF'|'BGP'|'STP'|'LLDP'|'DNS'|'TCP'|'UDP'|'HTTP'|'HTTPS'|'SSH'|'TELNET'|'NTP'|'SNMP'|'SYSLOG'|'TFTP'|'FTP'|'IKE'|'ESP'|'WireGuard'|'HSRP'|'VRRP'|'LACP'|'HA';
@@ -228,6 +233,8 @@ export interface NetRuntime{
  snoopBindings?(board:Board,device:string):{mac:string;ip:string;vlan:number;port:string;iface:string;leaseS:number;type:'dhcp-snooping'}[];
  trackState?(board:Board,device:string):{id:string;up:boolean;what:string;detail:string;changes:number;lastChangeS:number}[];
  snoopStats?(board:Board,device:string):{forwarded:number;untrustedServer:number;daiDropped:number};
+ /** firewall virtual servers (server load balancing): real servers with health-monitor verdict and pinned sessions */
+ lbStatus?(board:Board,device:string):{name:string;vip:string;port:number;proto:string;method:string;servers:{ip:string;port:number;weight:number;status:string;up:boolean;why:string;sessions:number}[]}[];
  /** SD-WAN members with measured latency/jitter/loss, health checks with SLA verdicts, and the member each rule picks now */
  sdwanStatus?(board:Board,device:string):{enabled:boolean;members:{id:number;iface:string;gateway?:string;cost:number;alive:boolean;latencyMs?:number;jitterMs?:number;lossPct?:number;detail?:string}[];healthChecks:{name:string;server:string;members:{member:number;iface:string;alive:boolean;latencyMs:number;jitterMs:number;lossPct:number;detail:string;sla:{id:number;pass:boolean}[]}[]}[];rules:{id:number;name:string;mode:string;members:number[];selected?:string;why:string}[]};
  qosCounters?(board:Board,device:string):{iface:string;dir:'in'|'out';cls:string;pkts:number;bytes:number;drops:number;rateBps:number;queueMs?:number}[];

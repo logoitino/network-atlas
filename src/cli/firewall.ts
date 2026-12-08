@@ -81,12 +81,18 @@ type Reply={type?:string;ttl?:number;rtt?:number;from?:string};
 // ================================================================== FortiOS
 type FosSection={settings:Record<string,string[]>;edits:Record<string,FosNode>;order:string[]};
 type FosNode={settings:Record<string,string[]>;sections:Record<string,FosSection>};
+/* second-level sub-tables (config health-check → config sla) */
 const nodeNew=():FosNode=>({settings:{},sections:{}});const secNew=():FosSection=>({settings:{},edits:{},order:[]});
-const FOS:Record<string,{keys:string[];table:boolean;subs?:Record<string,string[]>}>={
+const FOS:Record<string,{keys:string[];table:boolean;subs?:Record<string,string[]>;subs2?:Record<string,Record<string,string[]>>}>={
+ 'system sdwan':{table:false,keys:['status','load-balance-mode','speedtest-bypass-routing','duplication-max-num','neighbor-hold-down'],
+  subs:{zone:['service-sla-tie-break'],members:['interface','zone','gateway','source','cost','priority','weight','status','comment','volume-ratio'],
+   'health-check':['server','protocol','port','http-get','members','interval','probe-timeout','failtime','recoverytime','update-static-route','sla-fail-log-period','threshold-warning-latency'],
+   service:['name','mode','dst','src','protocol','start-port','end-port','tos','tos-mask','health-check','priority-members','link-cost-factor','status','internet-service','internet-service-app-ctrl','hold-down-time','sla-compare-method','input-device']},
+  subs2:{'health-check':{sla:['latency-threshold','jitter-threshold','packetloss-threshold','link-cost-factor']},service:{sla:['health-check','id']}}},
  'system global':{table:false,keys:['hostname','admintimeout','timezone','admin-sport','admin-ssh-port','alias']},
  'system interface':{table:true,keys:['remote-ip','member','lacp-mode','lacp-speed','min-links','ip','allowaccess','alias','role','mode','status','description','vdom','type','interface','vlanid','device-identification','mtu-override','mtu','speed','lldp-transmission','lldp-reception','forward-error-correction']},
  'system zone':{table:true,keys:['interface','intrazone','description']},
- 'router static':{table:true,keys:['dst','gateway','device','distance','status','comment']},
+ 'router static':{table:true,keys:['dst','gateway','device','distance','status','comment','sdwan-zone','priority']},
  'firewall address':{table:true,keys:['subnet','type','comment','associated-interface']},
  'firewall policy':{table:true,keys:['name','srcintf','dstintf','srcaddr','dstaddr','action','schedule','service','nat','logtraffic','comments','status','utm-status','ips-sensor','inspection-mode']},
  'firewall vip':{table:true,keys:['extip','mappedip','extintf','portforward','protocol','extport','mappedport','nat-source-vip','comment']},
@@ -144,7 +150,7 @@ const tok=(line:string)=>[...line.matchAll(/"([^"]*)"|(\S+)/g)].map(m=>m[1]??m[2
 export const fosPrompt=(d:Device,s:CliSession)=>{const st=s.fos??[];const last=st[st.length-1];const tag=!last?'':last.edit?last.edit:last.sec.split(' ').at(-1)!;return `${hostLabel(d)}${tag?` (${tag})`:''} #`;};
 function fosCtx(root:FosNode,path:{sec:string;edit?:string}[]):{node:FosNode;sec?:FosSection;secName?:string}{let node=root;let sec:FosSection|undefined,secName:string|undefined;
  for(const p of path){sec=node.sections[p.sec]??=secNew();secName=p.sec;if(p.edit!==undefined){node=sec.edits[p.edit]??=nodeNew();sec=undefined;}}return {node,sec,secName};}
-const specOf=(path:{sec:string;edit?:string}[]):string[]|undefined=>{const top=FOS[path[0]?.sec];if(!top)return;if(path.length===1)return top.keys;return top.subs?.[path[1].sec];};
+const specOf=(path:{sec:string;edit?:string}[]):string[]|undefined=>{const top=FOS[path[0]?.sec];if(!top)return;if(path.length===1)return top.keys;if(path.length===3)return top.subs2?.[path[1].sec]?.[path[2].sec];return top.subs?.[path[1].sec];};
 
 export function runFortios(b:Board,d:Device,session:CliSession,raw:string,rt?:NetRuntime):CliResult{
  const line=raw.trim();const s:CliSession={...session,fos:session.fos??[],history:line?[...(session.history??[]),line].slice(-50):session.history};
@@ -182,6 +188,7 @@ name: ${f.name??'vip'}   extip: ${f.outside&&isIp(f.outside)?f.outside:'0.0.0.0'
   {const nm2=line.match(/^diagnose hardware deviceinfo nic(?: (\S+))?$/);if(nm2){if(!nm2[1])return out(ports(d).map(p=>cliName(d,p)).join('\n'));const p=resolveIf(d,nm2[1]);if(!p)return out(`Invalid NIC name: ${nm2[1]}`);return out(P.fosNic(b,d,cliName(d,p),p));}}
   if(line==='diagnose sys logdisk usage'||line==='execute log display')return out(P.envSyslog(b,d).map((l,i)=>`${i+1}: date=${new Date().toISOString().slice(0,10)} logid="0100022${i}" type="event" subtype="system" level="critical" msg="${l.replace(/^%[^:]+: /,'')}"`).join('\n')||'0 logs found.');
   if(line==='get hardware status')return out([`Model name: FortiGate-${String(specFor(d)?.model??d.modelKey).replace(/^FortiGate[- ]?/,'')}`,'ASIC version: SOC4','ASIC SRAM: 64M','CPU: ARMv8',`Number of CPUs: 8`,`RAM: ${(specFor(d)?.dramGB??8)*1024} MB`,'Compact Flash: 15331 MB /dev/mmcblk0','Hard disk: not available','USB Flash: not available','Network Card chipset: FortiASIC NP6XLITE Adapter (rev.)'].join('\n'));
+  {const sdr=fortiSdwanShow(b,d,line,rt);if(sdr!==undefined)return out(sdr);}
   if(line==='get system performance status'){const ss=sessionsOf(rt,d.id).length;const u=uptimeOf(d);const h=hwOf(d);return out([`CPU states: 0% user 1% system 0% nice 99% idle 0% iowait 0% irq 0% softirq`,...Array.from({length:4},(_,i)=>`CPU${i} states: 0% user ${i===0?2:0}% system 0% nice ${i===0?98:100}% idle 0% iowait 0% irq 0% softirq`),`Memory: ${(specFor(d)?.dramGB??8)*1048576}k total, ${Math.round((specFor(d)?.dramGB??8)*1048576*0.38)}k used (38.0%), ${Math.round((specFor(d)?.dramGB??8)*1048576*0.62)}k free (62.0%)`,`Average network usage: ${ss*12} / ${ss*9} kbps in 1 minute`,`Average sessions: ${ss} sessions in 1 minute`,`Average session setup rate: ${ss?1:0} sessions per second in last 1 minute`,`Virus caught: 0 total in 1 minute`,`IPS attacks blocked: 0 total in 1 minute`,`Uptime: ${u.days} days,  ${u.h} hours,  ${u.m} minutes`,`(lab) inlet ${h.temps.inlet}°C, CPU ${h.temps.cpu}°C`].join('\n'));}
   if(line==='get system license'||line==='get license status'||line==='diagnose autoupdate versions')return out(showLicenseLines({...d}).join('\n'));
   if(/^(exit|quit)$/.test(line))return out('');
@@ -200,7 +207,9 @@ name: ${f.name??'vip'}   extip: ${f.outside&&isIp(f.outside)?f.outside:'0.0.0.0'
   const sec=ctx.sec!;if(!sec.edits[nm]){sec.edits[nm]=nodeNew();sec.order.push(nm);}s.fos=path.slice(0,-1).concat([{sec:path[path.length-1].sec,edit:nm}]);
   return out(top==='system interface'&&!resolveIf(d,nm)&&Object.keys(sec.edits[nm].settings).length===0?`new entry '${nm}' added`:'',patchDevice(b,d.id,{net:{...cloneNet(d),fos:root} as NetExt}));}
  if(t[0]==='delete'){if(path[path.length-1].edit!==undefined||!ctx.sec)return err('delete');delete ctx.sec.edits[t[1]];ctx.sec.order=ctx.sec.order.filter(x=>x!==t[1]);return save(root);}
- if(t[0]==='config'){const sub=t.slice(1).join(' ');const top=FOS[path[0].sec];if(!top?.subs?.[sub]||path.length>1||path[0].edit===undefined)return err(t[1]);s.fos=[...path,{sec:sub}];fosCtx(root,s.fos);return out('');}
+ if(t[0]==='config'){const sub=t.slice(1).join(' ');const top=FOS[path[0].sec];
+  if(path.length===2&&path[1].edit!==undefined&&top?.subs2?.[path[1].sec]?.[sub]){s.fos=[...path,{sec:sub}];fosCtx(root,s.fos);return out('');} /* e.g. health-check "HQ" → config sla */
+  if(!top?.subs?.[sub]||path.length>1||path[0].edit===undefined)return err(t[1]);s.fos=[...path,{sec:sub}];fosCtx(root,s.fos);return out('');}
  if(t[0]==='set'||t[0]==='unset'){const k=t[1];if(!k||!keys.includes(k))return err(k??'set');const target=path[path.length-1].edit===undefined&&ctx.sec?ctx.sec.settings:ctx.node.settings;
   if(t[0]==='unset'){delete target[k];return out('');}
   const v=t.slice(2);if(!v.length)return err(k);
@@ -209,7 +218,21 @@ name: ${f.name??'vip'}   extip: ${f.outside&&isIp(f.outside)?f.outside:'0.0.0.0'
  return err(t[0]);
 }
 function validateFos(d:Device,path:{sec:string;edit?:string}[],k:string,v:string[],root:FosNode):string{
- const top=path[0].sec;const ifaceNames=()=>[...ports(d).map(p=>cliName(d,p)),...Object.keys(root.sections['system interface']?.edits??{}),...Object.keys(root.sections['system zone']?.edits??{}),'any'];
+ const top=path[0].sec;const ifaceNames=()=>[...ports(d).map(p=>cliName(d,p)),...Object.keys(root.sections['system interface']?.edits??{}),...Object.keys(root.sections['system zone']?.edits??{}),...Object.keys(root.sections['vpn ipsec phase1-interface']?.edits??{}),'any',...(top==='system sdwan'||k==='srcintf'||k==='dstintf'?['virtual-wan-link']:[])];
+ const sd=root.sections['system sdwan']?.edits['']?.sections??{};const bad651=(x:string)=>`value parse error before '${x}'\nCommand fail. Return code -651`;const nf=(x:string)=>`entry not found in datasource\nvalue parse error before '${x}'\nCommand fail. Return code -3`;
+ if(top==='system sdwan'){const sub=path[1]?.sec,sub2=path[2]?.sec;
+  if(k==='members'||k==='priority-members'){const ids=Object.keys(sd.members?.edits??{});const b0=v.find(x=>!ids.includes(x));if(b0)return nf(b0);}
+  if(k==='mode'&&sub==='service'&&!['manual','priority','sla','load-balance'].includes(v[0]))return bad651(v[0]);
+  if(k==='protocol'&&sub==='health-check'&&!['ping','http','dns','tcp-echo','udp-echo','twamp','tcp-connect'].includes(v[0]))return bad651(v[0]);
+  if(k==='protocol'&&sub==='service'&&!(+v[0]>=0&&+v[0]<=255))return bad651(v[0]);
+  if(k==='health-check'&&!Object.keys(sd['health-check']?.edits??{}).includes(v[0]))return nf(v[0]);
+  if((k==='dst'||k==='src')&&sub==='service'){const names=['all',...Object.keys(root.sections['firewall address']?.edits??{})];const b1=v.find(x=>!names.includes(x));if(b1)return nf(b1);}
+  if(k==='link-cost-factor'&&!['latency','jitter','packet-loss','inbandwidth','outbandwidth','bibandwidth','custom-profile-1'].includes(v[0]))return bad651(v[0]);
+  if(['latency-threshold','jitter-threshold','packetloss-threshold','cost','priority','interval','failtime','recoverytime','start-port','end-port','id','weight'].includes(k)&&!/^\d+$/.test(v[0]))return bad651(v[0]);
+  if((k==='tos'||k==='tos-mask')&&!/^0x[0-9a-f]{1,2}$/i.test(v[0]))return bad651(v[0]);
+  if(k==='id'&&sub2==='sla'&&sub==='service'){const hc=path[2]?.edit;const ids=Object.keys(sd['health-check']?.edits[hc??'']?.sections.sla?.edits??{});if(!ids.includes(v[0]))return nf(v[0]);}
+  if(k==='status'&&!['enable','disable'].includes(v[0]))return bad651(v[0]);}
+ if(k==='sdwan-zone'&&!['virtual-wan-link',...Object.keys(sd.zone?.edits??{})].includes(v[0]))return nf(v[0]);
  const ipMask=(x:string[])=>x.length>=2?isIp(x[0])&&isMask(x[1]):Boolean(parseCidr(x[0]??''));
  if((k==='ip'&&top==='system interface')||k==='subnet'||(k==='dst'&&top==='router static'))if(!ipMask(v))return `invalid ip address ${v.join(' ')}\nvalue parse error before '${v[0]}'\nCommand fail. Return code -651`;
  if(['gateway','default-gateway','dns-server1','dns-server2','start-ip','end-ip','server','primary','secondary','netmask'].includes(k)&&!(k==='netmask'?isMask(v[0]):isIp(v[0])||(k==='server'&&/^[\w.-]+$/.test(v[0]))))return `value parse error before '${v[0]}'\nCommand fail. Return code -651`;
@@ -312,11 +335,29 @@ export function compileFortios(d:Device,root:FosNode):NetExt&{fosHostname?:strin
  const policies:FwPolicy[]=[];const natRules:ZoneModel['natRules']=[];for(const [vn,a2] of Object.entries(vipAddr))addresses[vn]??=a2;
  for(const id of S('firewall policy')?.order??[]){const e=S('firewall policy')!.edits[id];if(!e)continue;const st=e.settings;const p:FwPolicy={name:st.name?.[0]??id,from:st.srcintf??[],to:st.dstintf??[],src:st.srcaddr??['all'],dst:st.dstaddr??['all'],svc:st.service??['ALL'],action:st.action?.[0]==='accept'?'allow':'deny',nat:st.nat?.[0]==='enable',disabled:st.status?.[0]==='disable'};policies.push(p);
   if(p.nat&&p.action==='allow'&&!p.disabled&&p.to[0]&&keyOf[p.to[0]])natRules.push({name:p.name,from:p.from,to:p.to,src:p.src,iface:keyOf[p.to[0]]});}
+ /* SD-WAN (config system sdwan) → net.sdwan; static routes into the SD-WAN zone → one route per member gateway (ECMP) */
+ {const sw=S('system sdwan');const g=sw?.edits['']?.settings??sw?.settings??{};const sub=sw?.edits['']?.sections??{};
+  if(sw&&(g.status||Object.keys(sub.members?.edits??{}).length)){const num=(x?:string[])=>x?.[0]!==undefined&&x[0]!==''?Number(x[0]):undefined;
+   const members=Object.entries(sub.members?.edits??{}).map(([id,e])=>({id:Number(id),iface:resolveIf(d,e.settings.interface?.[0]??'')??e.settings.interface?.[0]??'',...(e.settings.gateway?{gateway:e.settings.gateway[0]}:{}),cost:num(e.settings.cost)??num(e.settings.priority)??0,...(e.settings.status?{status:e.settings.status[0] as 'enable'|'disable'}:{})})).filter(m=>m.iface);
+   const healthChecks=Object.entries(sub['health-check']?.edits??{}).map(([name,e])=>({name,server:e.settings.server??[],...(e.settings.protocol?{protocol:e.settings.protocol[0] as 'ping'|'http'|'dns'}:{}),members:(e.settings.members??[]).map(Number),
+    sla:Object.entries(e.sections.sla?.edits??{}).map(([id,x])=>({id:Number(id),...(x.settings['latency-threshold']?{latencyMs:Number(x.settings['latency-threshold'][0])}:{}),...(x.settings['jitter-threshold']?{jitterMs:Number(x.settings['jitter-threshold'][0])}:{}),...(x.settings['packetloss-threshold']?{lossPct:Number(x.settings['packetloss-threshold'][0])}:{})})),
+    ...(e.settings.interval?{intervalMs:Number(e.settings.interval[0])}:{}),...(e.settings.failtime?{failtime:Number(e.settings.failtime[0])}:{}),...(e.settings.recoverytime?{recoverytime:Number(e.settings.recoverytime[0])}:{})}));
+   const pfx=(names?:string[])=>names?.flatMap(x=>x==='all'?['all']:addresses[x]?[addresses[x]]:[]);const PROTO:Record<string,'tcp'|'udp'|'icmp'>={'6':'tcp','17':'udp','1':'icmp'};
+   const rules=(sub.service?.order??[]).map(id=>[id,sub.service!.edits[id]] as const).filter(([,e])=>e).map(([id,e])=>{const st=e.settings;const sp=num(st['start-port']),ep=num(st['end-port']);const tos=st.tos?parseInt(st.tos[0],16):undefined,tm=st['tos-mask']?parseInt(st['tos-mask'][0],16):0xff;
+    const lcf=st['link-cost-factor']?.[0];return {id:Number(id),...(st.name?{name:st.name[0]}:{}),mode:(st.mode?.[0]??'manual') as 'manual'|'priority'|'sla'|'load-balance',members:(st['priority-members']??[]).map(Number),
+     ...(st.dst?{dst:pfx(st.dst)}:{}),...(st.src?{src:pfx(st.src)}:{}),...(st.protocol&&PROTO[st.protocol[0]]?{proto:PROTO[st.protocol[0]]}:{}),...(sp!==undefined?{dport:[[sp,ep??sp]] as [number,number][]}:{}),
+     ...(tos!==undefined?{dscp:[(tos&tm)>>2]}:{}),...(st['health-check']?{healthCheck:st['health-check'][0]}:{}),
+     ...(Object.keys(e.sections.sla?.edits??{}).length?{healthCheck:Object.values(e.sections.sla!.edits)[0].settings['health-check']?.[0]??Object.keys(e.sections.sla!.edits)[0],slaIds:Object.values(e.sections.sla!.edits).map(x=>Number(x.settings.id?.[0]??1))}:{}),
+     ...(lcf==='latency'||lcf==='jitter'?{metric:lcf as 'latency'|'jitter'}:lcf==='packet-loss'?{metric:'loss' as const}:{}),...(st.status?{status:st.status[0] as 'enable'|'disable'}:{})};});
+   (n as NetExt&{sdwan?:unknown}).sdwan={enabled:g.status?.[0]==='enable',vendor:'fortios',members,healthChecks,rules,implicit:'load-balance'};
+   for(const e of Object.values(S('router static')?.edits??{})){if(!e.settings['sdwan-zone']||e.settings.status?.[0]==='disable')continue;const dst=e.settings.dst;const x=dst?(dst.length>=2?{ip:dst[0],mask:dst[1]}:parseCidr(dst[0])):{ip:'0.0.0.0',mask:'0.0.0.0'};if(!x)continue;
+    for(const m of members)if(m.gateway&&m.status!=='disable'&&!n.routes.some(r=>r.prefix===netOf(x.ip,x.mask)&&r.mask===x.mask&&r.nextHop===m.gateway))n.routes.push({prefix:netOf(x.ip,x.mask),mask:x.mask,nextHop:m.gateway});}
+  }else delete (n as NetExt&{sdwan?:unknown}).sdwan;}
  if(d.kind==='switch'){const dg=n.routes.find(r=>r.mask==='0.0.0.0');if(dg)n.defaultGateway=dg.nextHop;else delete n.defaultGateway;n.services.ssh={enabled:anyAccess('ssh')||Object.keys(mgmt).length===0,version:2};return n;}
  compileZones(n,{vendor:'fortios',zones,policies,addresses,mgmt,natRules});
  return n;
 }
-const QUOTE=new Set(['srcintf','dstintf','srcaddr','dstaddr','service','schedule','name','alias','interface','device','hostname','server','comments','description','location','contact-info','accprofile','associated-interface']);
+const QUOTE=new Set(['srcintf','dstintf','srcaddr','dstaddr','service','schedule','name','alias','interface','device','hostname','server','comments','description','location','contact-info','accprofile','associated-interface','health-check','zone','sdwan-zone','http-get']);
 function renderFos(root:FosNode,ind:string,spec:typeof FOS):string{const L:string[]=[];
  const val=(k:string,v:string[])=>QUOTE.has(k)?v.map(x=>`"${x}"`).join(' '):k==='password'?`ENC SH2${btoa(v.join('')).slice(0,24)}`:v.join(' ');
  const sec=(name:string,s:FosSection,i:string)=>{L.push(`${i}config ${name}`);for(const [k,v] of Object.entries(s.settings))L.push(`${i}    set ${k} ${val(k,v)}`);
@@ -565,3 +606,29 @@ function applyFosPhys(c:Record<string,unknown>,st:Record<string,string[]>){const
  const fec=st['forward-error-correction']?.[0];if(fec)x.fec=fec==='rs-fec'||fec==='cl91-rs-fec'?'rs':fec==='base-r'||fec==='cl74-fc-fec'?'fc':fec==='disable'?'off':'auto';else delete x.fec;
  const tx=st['lldp-transmission']?.[0],rx=st['lldp-reception']?.[0],ls=st['lldp-status']?.[0];if(tx==='disable'||rx==='disable'||ls==='disable')x.lldp={tx:!(tx==='disable'||ls==='disable'||ls==='rx-only'),rx:!(rx==='disable'||ls==='disable'||ls==='tx-only')};else delete x.lldp;
  if(st['poe-status']?.[0]==='disable')x.poe={mode:'never'};else delete x.poe;}
+
+/** FortiOS SD-WAN shows from the engine (rt.sdwanStatus): health-check probes, rule (service) member selection, members. */
+type SdStatus={enabled:boolean;members:{id:number;iface:string;gateway?:string;cost:number;alive:boolean;latencyMs?:number;jitterMs?:number;lossPct?:number;detail?:string}[];healthChecks:{name:string;server:string;members:{member:number;iface:string;alive:boolean;latencyMs:number;jitterMs:number;lossPct:number;detail:string;sla:{id:number;pass:boolean}[]}[]}[];rules:{id:number;name:string;mode:string;members:number[];selected?:string;why:string}[]};
+function fortiSdwanShow(b:Board,d:Device,line:string,rt?:NetRuntime):string|undefined{
+ let m:RegExpMatchArray|null;if(!/^(diagnose sys sdwan|diag sys sdwan|get system sdwan)/.test(line))return undefined;
+ const sw=(d.net as {sdwan?:{enabled:boolean;members:{id:number;iface:string;gateway?:string;cost?:number;status?:string}[];rules:{id:number;name?:string;mode:string;members:number[];dst?:string[];src?:string[];proto?:string;dport?:[number,number][];dscp?:number[];healthCheck?:string;slaIds?:number[]}[];healthChecks:{name:string;server:string[];protocol?:string;members:number[];sla:{id:number;latencyMs?:number;jitterMs?:number;lossPct?:number}[]}[]}}|undefined)?.sdwan;
+ const st=((rt as unknown as {sdwanStatus?:(b:Board,id:string)=>SdStatus})?.sdwanStatus?.(b,d.id));
+ const nm=(iface:string)=>ports(d).includes(iface)?cliName(d,iface):iface;
+ if(!sw)return line.startsWith('get')?'status             : disable':'SD-WAN is not configured (config system sdwan → set status enable).';
+ if(line==='get system sdwan'){const L=[`status             : ${sw.enabled?'enable':'disable'}`,'load-balance-mode  : source-ip-based','speedtest-bypass-routing: disable','duplication-max-num: 2','neighbor-hold-down : disable','fail-detect        : disable',
+   'zone:','    == [ virtual-wan-link ]','    name: virtual-wan-link','members:',...sw.members.flatMap(x=>[`    == [ ${x.id} ]`,`    seq-num: ${x.id}   interface: ${nm(x.iface)}   zone: virtual-wan-link   gateway: ${x.gateway??'0.0.0.0'}   cost: ${x.cost??0}   status: ${x.status??'enable'}`]),
+   'health-check:',...sw.healthChecks.flatMap(h=>[`    == [ ${h.name} ]`,`    name: ${h.name}   server: ${h.server.map(x=>`"${x}"`).join(' ')}   protocol: ${h.protocol??'ping'}   members: ${h.members.join(' ')}`]),
+   'service:',...sw.rules.flatMap(r=>[`    == [ ${r.id} ]`,`    id: ${r.id}   name: ${r.name??''}   mode: ${r.mode}   priority-members: ${r.members.join(' ')}`])];return L.join('\n');}
+ if(!st)return '';
+ if((m=line.match(/^diag(?:nose)? sys sdwan health-check(?: (?:status )?"?([^"]+)"?)?$/))){const hs=st.healthChecks.filter(h=>!m![1]||h.name===m![1]);if(m[1]&&!hs.length)return `Health Check(${m[1]}): not found`;
+  return hs.map(h=>[`Health Check(${h.name}):`,...h.members.map(x=>{const map=x.sla.reduce((a,s)=>a|(s.pass?1<<(s.id-1):0),0);const mos=x.alive?Math.max(1,4.4-x.latencyMs/200-x.lossPct/10).toFixed(3):'0.000';
+   return x.alive?`Seq(${x.member} ${nm(x.iface)}): state(alive), packet-loss(${x.lossPct.toFixed(3)}%) latency(${x.latencyMs.toFixed(3)}), jitter(${x.jitterMs.toFixed(3)}), mos(${mos}), bandwidth-up(999999), bandwidth-dw(999999), bandwidth-bi(1999998) sla_map=0x${map.toString(16)}`:`Seq(${x.member} ${nm(x.iface)}): state(dead), packet-loss(100.000%) sla_map=0x0${x.detail?`   (${x.detail})`:''}`;})].join('\n')).join('\n');}
+ if((m=line.match(/^diag(?:nose)? sys sdwan service(?:4)?(?: (\d+))?$/))){const rs=st.rules.filter(r=>!m![1]||String(r.id)===m![1]);const live=new Map(st.members.map(x=>[x.id,x]));
+  return rs.map(r=>{const cfg=sw.rules.find(x=>x.id===r.id);const tos=cfg?.dscp?.length?`0x${(cfg.dscp[0]<<2).toString(16)}/0xfc`:'0x0/0x0';const pr=cfg?.proto==='tcp'?6:cfg?.proto==='udp'?17:cfg?.proto==='icmp'?1:0;const pp=cfg?.dport?.[0]??[1,65535];
+   const mem=r.members.map((id,i)=>{const x=live.get(id);const sel=x&&r.selected&&(r.selected===x.iface||r.selected===nm(x.iface)||r.selected===String(id));return `    ${i+1}: Seq_num(${id} ${x?nm(x.iface):'?'}), ${x?.alive?'alive':'dead'}, ${r.mode==='sla'?`sla(0x${(x?.alive?1:0).toString(16)}), `:''}gid(0), cfg_order(${i}), local cost(${x?.cost??0}), ${sel?'selected':'selected(no)'}`;});
+   return [`Service(${r.id}): Address Mode(IPV4) flags=0x200 use-shortcut-sla use-shortcut`,`  Gen(1), TOS(${tos}), Protocol(${pr}: ${pp[0]}->${pp[1]}), Mode(${r.mode})${r.mode==='sla'?', sla-compare-order':''}`,`  Members(${r.members.length}):`,...mem,
+    ...(cfg?.dst?.length?[`  Dst address(${cfg.dst.length}):`,...cfg.dst.map(x=>`        ${x==='all'?'0.0.0.0-255.255.255.255':x}`)]:[]),...(cfg?.src?.length?[`  Src address(${cfg.src.length}):`,...cfg.src.map(x=>`        ${x==='all'?'0.0.0.0-255.255.255.255':x}`)]:[]),`  Why: ${r.why}`,''].join('\n');}).join('\n');}
+ if(/^diag(?:nose)? sys sdwan member$/.test(line))return st.members.map(x=>`Member(${x.id}): interface: ${nm(x.iface)}, flags=0x0 , gateway: ${x.gateway??'0.0.0.0'}, priority: ${x.cost} 1024, weight: 0${x.alive?'':' (dead)'}`).join('\n');
+ if(/^diag(?:nose)? sys sdwan intf-sla-log/.test(line))return st.healthChecks.flatMap(h=>h.members.map(x=>`Timestamp: ${new Date().toUTCString()}, used inbandwidth: 0bps, used outbandwidth: 0bps, tx bytes: 0bytes, rx bytes: 0bytes, latency: ${x.latencyMs.toFixed(2)}, jitter: ${x.jitterMs.toFixed(2)}, packet-loss: ${x.lossPct.toFixed(2)}%. (${nm(x.iface)})`)).join('\n');
+ return `command parse error before '${line.split(' ').slice(-1)[0]}'\nCommand fail. Return code -61`;
+}

@@ -4,6 +4,7 @@
    check it, carries a `check(board)` the UI runs ("Run check") — e.g. rack power within capacity, every link within
    its reach/optical budget, pings still pass with a PSU pulled, an uplink shut or a core powered off. */
 import {at,ports,rackLabel,type Board,type Device} from '../board.ts';
+import {portDisplayName} from '../portNames.ts';
 import {flavorOf} from '../cli/common.ts';
 import {createNetRuntime} from '../net/engine.ts';
 import {hostAddressOf} from '../net/topology.ts';
@@ -108,7 +109,7 @@ export function commissioningSteps(target:Board,probes:Probe[],cabIn?:ReturnType
  const upl=net.filter(d=>d.kind==='switch'&&/ACC|leaf/i.test(d.name)).map(d=>({d,ups:target.cables.filter(c=>c.a.device===d.id||c.b.device===d.id).filter(c=>l3(far(c,d.id)))})).find(x=>x.ups.length>=2);
  if(upl){const c=upl.ups[0],port=c.a.device===upl.d.id?c.a.port:c.b.port;
   late.push({phase:'failover',device:upl.d.id,title:`Failover: shut one uplink on ${upl.d.name}`,why:'Dual uplinks protect against a cable, optic or line-card failure; shutting one proves the redundant path (STP, LACP or ECMP) takes over.',
-   ui:[`${upl.d.name}: interface ${port} → shutdown; ping across the network; then no shutdown`],verify:'All pings still succeed with the uplink down',apply:noop,
+   ui:[`${upl.d.name}: interface ${portDisplayName(upl.d,port,'cli')} → shutdown; ping across the network; then no shutdown`],verify:'All pings still succeed with the uplink down',apply:noop,
    check:b=>{const t={...b,devices:b.devices.map(d=>d.id===upl.d.id?{...d,disabled:[...new Set([...(d.disabled??[]),port])]}:d)};return res(probeFailures(t,reach),`${reach.length} reach tests pass with ${upl.d.name} ${port} down.`);}});}
  const cores=net.filter(d=>/^(CORE|spine)-?\d/i.test(d.name)&&(d.net?.ipRouting||d.net?.bgp)).sort((a,z)=>a.name.localeCompare(z.name,'en',{numeric:true}));
  if(cores.length>=2){const c=cores[0];

@@ -37,7 +37,7 @@ export function floatLimits(id:PanelId):[number,number,number,number]{
 
 export function defaultLayout():WorkspaceLayout{
  return {v:1,
-  tray:{mode:'dock',edge:'bottom',size:92,float:{x:80,y:120,w:560,h:300},collapsed:false},
+  tray:{mode:'dock',edge:'bottom',size:78,float:{x:80,y:120,w:560,h:300},collapsed:false},
   rail:{mode:'dock',edge:'left',size:44,float:{x:24,y:80,w:44,h:260},collapsed:false},
   inspector:{mode:'dock',edge:'right',size:360,float:{x:640,y:60,w:420,h:560},collapsed:false,maximized:false}};
 }
@@ -78,7 +78,7 @@ export function sizeForEdge(id:PanelId,p:PanelState,edge:Edge):number{
  const sameAxis=(edge==='left'||edge==='right')===(p.edge==='left'||p.edge==='right');
  const [lo,hi]=sizeLimits(id,edge);
  if(sameAxis)return clamp(p.size,lo,hi);
- return id==='tray'?(edge==='left'||edge==='right'?300:92):clamp(p.size,lo,hi);
+ return id==='tray'?(edge==='left'||edge==='right'?300:78):clamp(p.size,lo,hi);
 }
 export function dockPanel(l:WorkspaceLayout,id:PanelId,edge:Edge):WorkspaceLayout{
  const p=l[id];if(!PANEL_EDGES[id].includes(edge))return l;

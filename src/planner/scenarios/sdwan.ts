@@ -29,8 +29,8 @@ export function planSdwanBranch(req:PlanRequest):Draft{
  const PC:M={kind:'workstation',modelKey:'optiplex-7010t',label:'Dell OptiPlex 7010 Tower'};
 
  // ---- two carriers, drawn as two ISP routers so a branch really has two independent paths
- const ispA=k.add('router','ISP-A',900,60,{modelKey:'c8300-2n2s-4t2x',net:{loopbacks:{'0':{ip:'8.8.8.8',mask:'255.255.255.255',description:'Internet test host'}},ifaces:{}}});
- const ispB=k.add('router','ISP-B',1500,60,{modelKey:'c8300-2n2s-4t2x',net:{loopbacks:{'0':{ip:'9.9.9.9',mask:'255.255.255.255',description:'Second carrier test host'}},ifaces:{}}});
+ const ispA=k.add('router','ISP-A',900,60,{modelKey:'mx204',net:{loopbacks:{'0':{ip:'8.8.8.8',mask:'255.255.255.255',description:'Internet test host'}},ifaces:{}}});
+ const ispB=k.add('router','ISP-B',1500,60,{modelKey:'mx204',net:{loopbacks:{'0':{ip:'9.9.9.9',mask:'255.255.255.255',description:'Second carrier test host'}},ifaces:{}}});
  k.net(ispA).ipRouting=true;k.net(ispB).ipRouting=true;
 
  // ---- HQ
