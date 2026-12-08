@@ -41,6 +41,9 @@ const BOILER=/^(no )?(password \d |stopbits|service timestamps|service password-
 /** Serial links need the NIM-2T (2 × smart-serial) in a C8300: installed on import when a PT serial link lands on it. */
 function ensureNim(d:Device){if(d.kind!=='router'||d.modelKey!=='c8300-2n2s-4t2x')return;const hw=(d.hw??={}) as {modules?:{slot:string;model:string;installed:boolean}[]};hw.modules??=[];if(!hw.modules.some(m=>m.model==='NIM-2T'&&m.installed))hw.modules.push({slot:'NIM1',model:'NIM-2T',installed:true});}
 
+/** The hostname an IOS device takes for a display name (letters, digits and hyphens). Mirrors the CLI's own rule. */
+const hostnameOf=(name:string)=>name.trim().replace(/[^A-Za-z0-9-]+/g,'-').replace(/-+/g,'-').replace(/^-|-$/g,'');
+
 export function importPtXml(text:string):{board:Board;report:ImportReport}{return importPt(readPt(text));}
 
 export function importPt(f:PtFile):{board:Board;report:ImportReport}{
@@ -145,8 +148,9 @@ function replay(b0:Board,d0:Device,cfg:string[],pm:Map<string,string>):{board:Bo
   return [new RegExp(`${pt.replace(/[.*+?^${}()|[\]\\/]/g,'\\$&')}(?![\\w.])`,'gi'),to] as const;});
  for(const raw of cfg){
   let line=raw;for(const [re,to] of ren)line=line.replace(re,to);
-  // `hostname X` where X is the display name with spaces made legal: keep the display name
-  if(/^hostname /.test(line)&&line.slice(9).trim()===dev().name.replace(/\s+/g,'-')){applied++;continue;}
+  // `hostname X` where X is only the display name made legal for IOS ("ISP / Internet" → "ISP-Internet"):
+  // apply nothing and keep the name the file drew, so a round trip does not quietly rename the device
+  if(/^hostname /.test(line)&&hostnameOf(dev().name)===line.slice(9).trim()){applied++;continue;}
   if(!/^\s/.test(line)&&String(ss.mode)!=='config'){for(let i=0;i<3&&String(ss.mode)!=='config';i++)send('exit');}
   // lines inside a refused block (the sub-commands of `interface Serial0/0/0`, `router eigrp 10` …) share its reason
   if(/^\s/.test(line)&&blocked){if(blocked.reason==='BOILERPLATE'){skipped++;continue;}bad.push({line:raw,reason:`inside "${blocked.line.trim()}" — ${blocked.reason}`});continue;}

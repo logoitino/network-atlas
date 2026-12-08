@@ -155,7 +155,9 @@ export class Kit{
   for(const [key,v] of [...n].sort((a,b)=>b[1].qty-a[1].qty)){
    const [conn,o]=key.split('|'),spares=Math.max(1,Math.ceil(v.qty*sparesPct/100));
    const copper=/^T\d+G$/.test(o),role=copper?`${conn} ${o.slice(1)} copper transceiver (RJ-45)`:`${conn} ${o} optic`;
-   this.item(role,'optic',{},v.qty+spares,`${v.qty} seated (both ends of every ${conn} ${copper?'copper-transceiver':'fibre'} link) + ${spares} cold spare${spares===1?'':'s'}.`,conn);
+   // seated and spares are separate lines: the seated count is two per link, so it always comes out even
+   this.item(role,'optic',{},v.qty,`Both ends of ${v.qty/2} ${conn} ${copper?'copper-transceiver':'fibre'} link${v.qty===2?'':'s'} (2 × ${v.qty/2}).`,conn);
+   this.item(`${role} · cold spares`,'optic',{},spares,`${sparesPct}% of ${v.qty} seated, rounded up: a failed transceiver is the commonest swap.`,conn);
   }
   // direct-attach copper is a cable, not an optic: count the links themselves
   const dac=new Map<string,number>();

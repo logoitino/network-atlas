@@ -11,17 +11,17 @@ test('Inter-VLAN lab: show vlan brief, running-config, trunk and STP agree with 
  const b=LAB_PRESETS.find(x=>x.id==='routing')!.make();const sw=b.devices.find(d=>d.kind==='switch')!;const rt=createNetRuntime();
  assert.ok(sw.net?.vlans?.['10']&&sw.net.vlans['20'],'preset carries its VLANs');
  const run=(l:string)=>runLiveCli(b,sw.id,{mode:'exec',port:''},l,rt).output;
- assert.match(run('show vlan brief'),/^10\s+VLAN0010\s+active\s+Gi1\/0\/1/m);assert.match(run('show vlan brief'),/^20\s+VLAN0020\s+active\s+Gi1\/0\/2/m);
+ assert.match(run('show vlan brief'),/^10\s+VLAN0010\s+active\s+Gi1\/0\/1\s*$/m);assert.match(run('show vlan brief'),/^1\s+default\s+active\s+Gi1\/0\/3, Gi1\/0\/5/m); /* unconfigured ports stay in VLAN 1 */assert.match(run('show vlan brief'),/^20\s+VLAN0020\s+active\s+Gi1\/0\/2/m);
  assert.match(run('show running-config'),/\nvlan 10\n!\nvlan 20\n/);
  const tr=run('show interfaces trunk');assert.match(tr,/allowed and active in management domain\nGi1\/0\/4\s+10,20/);assert.match(tr,/forwarding state and not pruned\nGi1\/0\/4\s+10,20/);
- assert.match(run('show spanning-tree vlan 20'),/VLAN0020[\s\S]*Gi1\/0\/2\s+Desg FWD/);assert.match(run('show spanning-tree summary'),/rapid-pvst[\s\S]*Root bridge for: VLAN0010, VLAN0020/);
+ assert.match(run('show spanning-tree vlan 20'),/VLAN0020[\s\S]*Gi1\/0\/2\s+Desg FWD/);assert.match(run('show spanning-tree summary'),/rapid-pvst[\s\S]*Root bridge for: VLAN0001, VLAN0010, VLAN0020/);
 });
 
 test('VLAN database edits: access vlan auto-creates, no vlan N → vlansRemoved (inactive), vlan 1002–1005 accepted, default VLANs not deletable',()=>{
  const rt=newRt();let b=board([dev('switch','s','SW','c9300-48p')]);
  let r=cli(b,'s',['enable','configure terminal','interface GigabitEthernet1/0/5','switchport access vlan 77','exit','vlan 1002','exit','no vlan 1003'],rt);
  assert.match(r.out,/% Access VLAN does not exist\. Creating vlan 77/);assert.match(r.out,/%Default VLAN 1003 may not be deleted\./);assert.ok(!/Invalid input/.test(r.out));assert.equal(r.b.devices[0].net!.vlans!['77'],'VLAN0077');
- r=cli(r.b,'s',['enable','configure terminal','no vlan 77','end'],rt);assert.deepEqual((r.b.devices[0].net as {vlansRemoved?:number[]}).vlansRemoved,[77]);assert.doesNotMatch(show(r.b,'s','show vlan brief',rt),/^77 /m);
+ r=cli(r.b,'s',['enable','configure terminal','no vlan 77','end'],rt);assert.match(show(r.b,'s','show interfaces GigabitEthernet1/0/5 switchport',rt),/Access Mode VLAN: 77 \(Inactive\)/);assert.doesNotMatch(show(r.b,'s','show vlan brief',rt),/Gi1\/0\/5\b/);assert.deepEqual((r.b.devices[0].net as {vlansRemoved?:number[]}).vlansRemoved,[77]);assert.doesNotMatch(show(r.b,'s','show vlan brief',rt),/^77 /m);
  r=cli(r.b,'s',['enable','configure terminal','vlan 77','end'],rt);assert.equal((r.b.devices[0].net as {vlansRemoved?:number[]}).vlansRemoved,undefined);assert.match(show(r.b,'s','show vlan brief',rt),/^77\s+VLAN0077\s+active\s+Gi1\/0\/5/m);
 });
 

@@ -3,7 +3,7 @@
 import {at,ports,type Board,type Device} from '../../board.ts';
 import {flavorOf,longIf} from '../../cli/common.ts';
 import {runningConfig} from '../../cli/ios.ts';
-import {hostAddressOf} from '../../net/topology.ts';
+import {hostAddressOf,vlanDatabase} from '../../net/topology.ts';
 import {FEATURES} from '../../features.ts';
 import {writePt,type PtDevice,type PtFile,type PtLink} from './schema.ts';
 import {ptModelFor,ptPortName,hostPort,GENERIC} from './models.ts';
@@ -32,12 +32,9 @@ function changedConfig(d:Device):string[]{
 function vlanLines(d:Device,running:string[]):string[]{
  if(d.kind!=='switch')return [];
  const have=new Set(running.filter(l=>/^vlan \d+$/.test(l)).map(l=>Number(l.slice(5))));
- const named=(d.net?.vlans??{}) as Record<string,string>,want=new Map<number,string>();
- const usable=(n:number)=>n>1&&n<1002; // 1002-1005 are the reserved default VLANs; IOS refuses them
- for(const [id,name] of Object.entries(named)){const n=Number(id);if(usable(n)&&!have.has(n))want.set(n,name);}
- for(const p of Object.values(d.portProfiles??{})){const vs=p.mode==='access'?[p.vlan??1]:[...(p.allowed??[])];
-  for(const v of vs)if(usable(v)&&!have.has(v)&&!want.has(v))want.set(v,named[String(v)]??`VLAN${String(v).padStart(4,'0')}`);}
- return [...want].sort((a,z)=>a[0]-z[0]).flatMap(([n,name])=>[`vlan ${n}`,` name ${name}`]);
+ // the switch's real VLAN database — a VLAN deleted with `no vlan N` is not in it, however its ports are still set
+ const want=[...vlanDatabase(d)].filter(([n])=>n>1&&n<1002&&!have.has(n));
+ return want.flatMap(([n,v])=>[`vlan ${n}`,` name ${v.name}`]);
 }
 
 /** Does this board use the feature? Keeps the dropped list to what the person would actually miss. */

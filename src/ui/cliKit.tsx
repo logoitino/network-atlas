@@ -61,6 +61,9 @@ export function CliLog({text,className,label,renderLine,preRef}:{text:string;cla
  const own=useRef<HTMLPreElement>(null),ref=preRef??own;const lines=text.split('\n');const [win,setWin]=useState(400);
  const shown=lines.slice(-win),hidden=lines.length-shown.length;const keep=useRef<number|null>(null);const stick=useRef(true);
  useLayoutEffect(()=>{const el=ref.current;if(!el)return;if(keep.current!==null){el.scrollTop=el.scrollHeight-keep.current;keep.current=null;}else if(stick.current)el.scrollTop=el.scrollHeight;},[text,win,ref]);
+ // v37 N12: submitting a command (Enter in this console's input) re-pins the log to the newest line, even after scrolling up
+ useEffect(()=>{const host=ref.current?.closest('.live-drawer,.dock-console,.dock-inspector')??ref.current?.parentElement?.parentElement;if(!host)return;
+  const k=(e:Event)=>{const ke=e as KeyboardEvent;if(ke.key==='Enter'&&(ke.target as HTMLElement)?.tagName==='INPUT')stick.current=true;};host.addEventListener('keydown',k,true);return()=>host.removeEventListener('keydown',k,true);},[ref]);
  // wide output (80-column IOS tables in a narrow panel): scroll sideways, with a hint while anything is cut off
  const [wide,setWide]=useState(false);
  useLayoutEffect(()=>{const el=ref.current;if(!el)return;const w=el.scrollWidth>el.clientWidth+4;if(w!==wide)setWide(w);});
