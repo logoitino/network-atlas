@@ -709,15 +709,20 @@ const l2line=(f:Frame,tag:number|null)=>`Layer 2: Ethernet II ${f.src} → ${f.d
 export const hopDelay=(l:Link,size=64)=>0.05+8/Math.max(10,l.speed)+(size*8)/(l.speed*1000);
 export const STORM_CAP=300;
 export const stpOff=(d:Device,v:number)=>!!d.net?.stp?.disabledVlans?.includes(v);
-const portLabel=(d:Device,p:string)=>p.startsWith('Stack:')?'StackPort':p==='CPU'?'CPU':ifName(d,p);
+const portLabel0=(d:Device,p:string)=>p.startsWith('Stack:')?'StackPort':p==='CPU'?'CPU':ifName(d,p);
 
 /** Deliver one frame from an L3 interface through the Layer 2 domain; returns the L3 interfaces that accept it. */
+/* per-context memo of the port names frame events print (a context is one board content: names cannot change under it) */
+const PORT_LABELS=new WeakMap<Ctx,Map<string,string>>();
 export function deliver(c:Ctx,mac:MacStore|null,rec:Rec|null,from:L3If,f:Frame):L3If[]{
  useLanes(c.b);
+ let PL=PORT_LABELS.get(c);if(!PL){PL=new Map();PORT_LABELS.set(c,PL);}const plm=PL;
+ const portLabel=(d:Device,p:string)=>{const k=d.id+'|'+p;let v=plm.get(k);if(v===undefined){v=portLabel0(d,p);plm.set(k,v);}return v;};
+ const hm=new Map<number|null,ReturnType<typeof headers>>();
  const recv:L3If[]=[],visited=new Set<string>(),bcast=f.dst===BCAST||f.dst.startsWith('01:')||f.dst.startsWith('33:33:');let budget=4000; /* IPv6 multicast (33:33:…) floods like IPv4 multicast */
  const ifs=(d:Device)=>c.ifs.get(d.id)??[];
  const accept=(i:L3If)=>i.up&&(bcast||i.mac===f.dst);
- const H=(tag:number|null)=>headers(f.pdu,{src:f.src,dst:f.dst,tag});
+ const H=(tag:number|null)=>{let h=hm.get(tag);if(!h){h=headers(f.pdu,{src:f.src,dst:f.dst,tag});hm.set(tag,h);}return h.map(x=>({...x,fields:x.fields.map(y=>[...y] as typeof y)}));}; /* built once per tag; each event gets its own copy */
  const inLayers=(d:Device,port:string,tag:number|null)=>[...f.l3,l2line(f,tag),`Layer 1: Port ${portLabel(d,port)}`];
  const drop=(d:Device,port:string,reason:string,tag:number|null,last?:string)=>rec?.emit({device:d.id,fromPort:port,...(last?{lastDevice:last}:{}),kind:f.kind,summary:f.summary,layers:{in:inLayers(d,port,tag),out:[]},headers:H(tag),action:'drop',reason});
  const push=(i:L3If)=>{if(!recv.some(x=>x.key===i.key))recv.push(i);};
@@ -1111,8 +1116,13 @@ export function vrfRib(c:Ctx,d:Device,vrf:string):RouteEntry[]{const out:RouteEn
  for(const i of c.ifs.get(d.id)??[]){if(i.vrf!==vrf||!i.up||!i.ip||!i.mask)continue;out.push({code:'C',prefix:netOf(i.ip,i.mask),mask:i.mask,iface:i.name,ad:0,metric:0},{code:'L',prefix:i.ip,mask:'255.255.255.255',iface:i.name,ad:0,metric:0});
   if(isIp(m?.gateway)&&sameNet(m!.gateway!,i.ip,i.mask))out.push({code:'S*',prefix:'0.0.0.0',mask:'0.0.0.0',nextHop:m!.gateway,iface:i.name,ad:1,metric:0});}
  return out;}
+/* numeric form of a RIB (prefix, mask, length), kept per RIB array and refreshed when the array or an entry changes */
+const RIBN=new WeakMap<RouteEntry[],{n:number;keys:RouteEntry[];p:Uint32Array;m:Uint32Array;l:Uint8Array}>();
+function ribNum(rib:RouteEntry[]){let e=RIBN.get(rib);if(e&&e.n===rib.length&&e.keys.every((r,i)=>r===rib[i]))return e;const n=rib.length,p=new Uint32Array(n),m=new Uint32Array(n),l=new Uint8Array(n);
+ for(let i=0;i<n;i++){const r=rib[i];m[i]=ip2n(r.mask);p[i]=(ip2n(r.prefix)&m[i])>>>0;l[i]=maskLen(r.mask);}e={n,keys:[...rib],p,m,l};RIBN.set(rib,e);return e;}
 export function lookupRoute(c:Ctx,d:Device,ip:string,src='',vrf?:string):RouteEntry|undefined{let best:RouteEntry[]=[];
- for(const r of vrf?vrfRib(c,d,vrf):c.rib.get(d.id)??[])if(sameNet(ip,r.prefix,r.mask)){const l=maskLen(r.mask),bl=best.length?maskLen(best[0].mask):-1;if(l>bl)best=[r];else if(l===bl&&r.code!=='L'&&best[0].code!=='L')best.push(r);}
+ const rib=vrf?vrfRib(c,d,vrf):c.rib.get(d.id)??[];const nr=ribNum(rib),x=ip2n(ip);let bl=-1;
+ for(let i=0;i<rib.length;i++){if(((x&nr.m[i])>>>0)!==nr.p[i])continue;const r=rib[i],l=nr.l[i];if(l>bl){best=[r];bl=l;}else if(l===bl&&r.code!=='L'&&best[0].code!=='L')best.push(r);}
  return best.length<=1?best[0]:best[flowHash(src,ip,faultsOf(c.b).some(f=>f.cause==='ecmp-polarization')?'':c.rid.get(d.id)??d.name)%best.length];}
 /** All equal-cost routes a device holds toward `ip` (the ECMP set). */
 export function ecmpRoutes(c:Ctx,d:Device,ip:string):RouteEntry[]{let best:RouteEntry[]=[];
@@ -1248,7 +1258,9 @@ export function revFps(b:Board):RevFps{return scopeMemo(b,'net:fps',()=>{const d
 const devHash=(f:RevFps,id:string)=>{const m=f.dh??=new Map();let h=m.get(id);if(h===undefined){h=bigHash(f.dev.get(id)??'');m.set(id,h);}return h;};
 function topoKeyRaw(b:Board):string{ /* one JSON pass (map x/y zeroed except where RF needs it) + deliberate over-length runs */
  const far:string[]=[];for(const c of b.cables){const a=devOf(b,c.a.device),z=devOf(b,c.b.device);if(!a||!z||(a.site&&a.site===z.site))continue;const m=Math.round(Math.hypot(a.x-z.x,a.y-z.y)/40);if(m>90)far.push(c.id+':'+m);}
- return JSON.stringify({...b,devices:b.devices.map(d=>rfPositioned(d)?d:{...d,x:0,y:0})})+(far.length?'|far:'+far.join(','):'');}
+ /* the saved startup-config (text + saved flag) never changes forwarding: a `write memory` keeps the topology cache */
+ const strip=(d:Device):Device=>{const x=rfPositioned(d)?d:{...d,x:0,y:0};const n=d.net as {startup?:unknown;saved?:unknown}|undefined;if(n&&('startup' in n||'saved' in n)){const {startup:_s,saved:_v,...rest}=n;void _s;void _v;return {...x,net:rest} as Device;}return x;};
+ return JSON.stringify({...b,devices:b.devices.map(strip)})+(far.length?'|far:'+far.join(','):'');}
 /* per cables-array index of the passive-panel components (run sub-boards), rebuilt when the array changes */
 const compIdx=new WeakMap<readonly unknown[],{n:number;devices:readonly unknown[];byEnd:Map<string,Board['cables']>}>();
 /** The cables of one physical run (the cable plus everything reachable through passive panels) and the devices they touch. */

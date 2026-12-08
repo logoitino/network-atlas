@@ -45,6 +45,8 @@ const hex16=(n:number)=>'0x'+(n&0xffff).toString(16).padStart(4,'0');
 /* The internet: a node named ISP/Internet (or owning 8.8.8.8 / 1.1.1.1) is a public DNS resolver and answers
    ICMP/HTTP(S) for every public name, at a deterministic address in a virtual 151.101.0.0/16 "web" block. */
 const PUB_NET='151.101.0.0',PUB_MASK='255.255.0.0',INTERNAL_TLD=/\.(lan|local|corp|home|internal|arpa|localdomain|intranet)$/i;
+/** syslog-diff snapshots per topology context (shared by runtimes; see snapOf) */
+const SNAP_MEMO=new WeakMap<Ctx,Map<string,{links:Map<string,boolean>;adj:Set<string>;cfg:string;chans:Map<number,boolean>;cond:Set<string>}>>();
 export const isInternetNode=(c:Ctx,d:Device)=>(d.kind==='router'||d.kind==='firewall'||d.kind==='server')&&(/\b(internet|isp)\b/i.test(d.name)||(c.ifs.get(d.id)??[]).some(i=>i.ip==='8.8.8.8'||i.ip==='1.1.1.1'));
 export const publicIpFor=(name:string)=>{const h=hash(name.toLowerCase().replace(/\.$/,''));return `151.101.${1+h%254}.${1+(h>>>8)%254}`;};
 const isPublicName=(n:string)=>/^[a-z0-9-]+(\.[a-z0-9-]+)+\.?$/i.test(n)&&!INTERNAL_TLD.test(n.replace(/\.$/,''));
@@ -100,8 +102,11 @@ export function createNetRuntime():NetRuntimeX{
   for(const d of b.devices)for(const p of d.disabled)if(secDown.has(d.id+'|'+p)||bpduDown.has(d.id+'|'+p)||secMacs.has(d.id+'|'+p))clearErr(d.id,p); // shutdown → no shutdown recovers
   for(const k of c.errDisabled)bpduDown.add(k);if(c.topo!==topo){topo=c.topo;macs.clear();}seedProtocolArp(c);diffLogs(c);return c;};
  /** Syslog from board-version diffs: link/protocol, OSPF adjacency, EtherChannel, config, CDP/STP conditions. */
- const diffLogs=(c:Ctx)=>{const sig=c.sig;if(sig===lastSig)return;lastSig=sig;
-  const snap=new Map<string,{links:Map<string,boolean>;adj:Set<string>;cfg:string;chans:Map<number,boolean>;cond:Set<string>}>();
+ type LogSnap=Map<string,{links:Map<string,boolean>;adj:Set<string>;cfg:string;chans:Map<number,boolean>;cond:Set<string>}>;
+ /** The state the syslog diff compares, per device. Pure for a context while no port is err-disabled by this runtime, so
+     fresh runtimes on the same board revision (planner verification) share one snapshot. */
+ const snapOf=(c:Ctx):LogSnap=>{const pure=!secDown.size&&!bpduDown.size;if(pure){const h=SNAP_MEMO.get(c);if(h)return h;}
+  const snap:LogSnap=new Map();
   for(const d of c.b.devices){if(d.kind==='patch'||isHostDev(d))continue;
    const links=new Map<string,boolean>();for(const p of catalogPorts(d)){const pe=c.peer.get(d.id+'|'+p);links.set(p,(c.memberUp.get(d.id+'|'+p)??(!!pe?.link.up&&!c.errDisabled.has(d.id+'|'+p)))&&!secDown.has(d.id+'|'+p)&&!bpduDown.has(d.id+'|'+p));}
    const adj=new Set((c.adj.get(d.id)??[]).filter(a=>a.state==='FULL'||a.state==='2WAY').map(a=>`${c.rid.get(a.nbr.dev.id)}|${a.nbr.ip}|${a.me.name}`));
@@ -120,14 +125,19 @@ export function createNetRuntime():NetRuntimeX{
    const ro=c.ribOverflow.get(d.id);if(ro)cond.add(`%IPRT-3-RIB_LIMIT: IPv4 routing table limit of ${ro.limit} routes reached; ${ro.dropped.length} route(s) not installed (e.g. ${ro.dropped[0].prefix}/${maskLen(ro.dropped[0].mask)})`);
    const so=c.stpOverflow.get(d.id);if(so)cond.add(`%SPANTREE-2-INSTANCE_LIMIT: Spanning-tree instance limit reached; VLAN ${so.join(',')} run without spanning tree`);
    for(const ch of c.channels)if(ch.dev===d.id)for(const m of ch.members)if(m.state==='H')cond.add(`%EC-5-STANDBY: Interface ${shortIf(ifName(d,m.port))} is in hot-standby: Port-channel${ch.id} already has its maximum active members`);
-   snap.set(d.id,{links,adj,cfg:JSON.stringify(d.net??{}),chans,cond});
+   snap.set(d.id,{links,adj,cfg:JSON.stringify(d.net??{},(k,v)=>k==='startup'||k==='saved'?undefined:v),chans,cond}); /* saving (startup-config) is not a configuration change */
+  }
+  if(pure)SNAP_MEMO.set(c,snap);return snap;};
+ const diffLogs=(c:Ctx)=>{const sig=c.sig;if(sig===lastSig)return;lastSig=sig;const snap=snapOf(c);
+  for(const d of c.b.devices){const cur=snap.get(d.id);if(!cur)continue;const {links,adj,chans,cond}=cur;
+
    const prev=lastSnap?.get(d.id);
    for(const [p,up] of links){const was=prev?.links.get(p);if(prev&&was!==undefined&&was!==up){const n=ifName(d,p);log(d.id,`%LINK-3-UPDOWN: Interface ${n}, changed state to ${up?'up':d.disabled.includes(p)?'administratively down':'down'}`);log(d.id,`%LINEPROTO-5-UPDOWN: Line protocol on Interface ${n}, changed state to ${up?'up':'down'}`);}}
    const pid=d.net?.ospf?.pid??1;
    for(const a of adj)if(!prev?.adj.has(a)&&prev){const [rid,ip,ifn]=a.split('|');log(d.id,`%OSPF-5-ADJCHG: Process ${pid}, Nbr ${rid} on ${ifn} from LOADING to FULL, Loading Done`);void ip;}
    for(const a of prev?.adj??[])if(!adj.has(a)){const [rid,,ifn]=a.split('|');const me=(c.ifs.get(d.id)??[]).find(i=>i.name===ifn);log(d.id,`%OSPF-5-ADJCHG: Process ${pid}, Nbr ${rid} on ${ifn} from FULL to DOWN, Neighbor Down: ${me&&!me.up?'Interface down or detached':'Dead timer expired'}`);}
    for(const [id,up] of chans){const was=prev?.chans.get(id);if(prev&&was!==up)log(d.id,up?`%EC-5-BUNDLE: Interface Po${id} bundled (members active)`:`%EC-5-UNBUNDLE: Interface Po${id} left the port-channel`);}
-   if(prev&&prev.cfg!==JSON.stringify(d.net??{}))log(d.id,'%SYS-5-CONFIG_I: Configured from console by console');
+   if(prev&&prev.cfg!==cur.cfg)log(d.id,'%SYS-5-CONFIG_I: Configured from console by console');
    for(const m of cond)if(!prev?.cond.has(m))log(d.id,m);
   }
   lastSnap=snap;};
