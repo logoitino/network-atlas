@@ -5,6 +5,7 @@
    through the real consoles (runLiveCli / host shells) — used by tests and by a "do it for me" button. */
 import {consoleSource,isTerminalServer} from '../service.ts';
 import {at,ports,rackLabel,type Board,type Device} from '../board.ts';
+import {withBoardCache} from '../hardware.ts';
 import {runLiveCli,consoleStartCli} from '../manage.ts';
 import {runHostCommand} from '../hostShell.ts';
 import {runningConfig} from '../cli/ios.ts';
@@ -41,7 +42,8 @@ export type BuildStep={phase:BuildPhase;device?:string;title:string;why:string;
  /** Optional pro-install commissioning step (survey, BOM, labels, certification, burn-in, handover): home and small-business
      guides show these in a collapsed "Pro install extras (optional)" group after the hands-on steps. */
  extra?:boolean;
- /** Plug-and-play gear (unmanaged switch): the only action is to confirm it is plugged in. */plugIn?:boolean};
+ /** Plug-and-play gear (unmanaged switch): the only action is to confirm it is plugged in. */plugIn?:boolean;
+ /** Not simulated in the lab (how-to guides): a manual tick, never counted as lab-verified or as the learner's score. */realGear?:boolean};
 
 const NET=new Set(['switch','router','firewall']);
 const HOST=new Set(['workstation','server','ap','phone']);
@@ -294,7 +296,11 @@ function licenceNeed(d:Device):string|undefined{if(flavorOf(d)!=='ios')return;
  const lv=Math.max(rankLic(want||'essentials'),...LIC_GATES.filter(([,f])=>fs.includes(f==='bgp'?'BGP':f.toUpperCase())).map(([,f])=>rankLic(featureSupport(d,f).licence??'')));
  return lv>=3?'network-premier':lv===2?'network-advantage':undefined;}
 /** A saved planner device's running-config is its startup-config (markSaved rendered it): reuse it instead of re-rendering. */
-const cfgText=(d:Device):string=>{const n=d.net as {saved?:boolean;startup?:string}|undefined;return n?.saved&&n.startup?n.startup:runningConfig(d);};
+// Rendering a config costs about a millisecond a device and the guide asks for the same one several times
+// (phases, licence check, rebuild check). Devices are immutable while a guide is built, so memoise per object.
+const cfgCache=new WeakMap<Device,string>();
+const cfgText=(d:Device):string=>{const hit=cfgCache.get(d);if(hit!==undefined)return hit;
+ const n=d.net as {saved?:boolean;startup?:string}|undefined;const t=n?.saved&&n.startup?n.startup:runningConfig(d);cfgCache.set(d,t);return t;};
 const factoryDevice=(d:Device):Device=>{const {portProfiles:_p,net:_n,...rest}=d;void _p;void _n;return {...rest,name:factoryName(d),disabled:[]} as Device;};
 
 /* ======================================================================== hosts */
@@ -319,7 +325,12 @@ function hostLines(b:Board,d:Device):{cli:string[];verify:string}{
 /** Physical steps are already done on a planner board (devices placed, racked and cabled): their apply is a no-op. */
 const onMap=(b:Board)=>b;
 export function buildGuide(target:Board,probes:{label:string;from:string;ip?:string;target?:string;expect:'reach'|'block'}[]=[]):BuildStep[]{
- const S:BuildStep[]=[],byName=(x:Device,y:Device)=>x.name.localeCompare(y.name,'en',{numeric:true});
+ // one analysis scope for the whole build: anything that asks the engine about this board (link state, reachability,
+ // commissioning checks) shares one topology instead of re-keying and rebuilding it per question
+ return withBoardCache(target,()=>buildGuideIn(target,probes));
+}
+function buildGuideIn(target:Board,probes:{label:string;from:string;ip?:string;target?:string;expect:'reach'|'block'}[]=[]):BuildStep[]{
+ const S:BuildStep[]=[],coll=new Intl.Collator('en',{numeric:true}),byName=(x:Device,y:Device)=>coll.compare(x.name,y.name);
  const devs=[...target.devices].sort(byName),net=devs.filter(isNet);
  // rack & mount
  for(const r of target.racks){const list=target.devices.filter(d=>d.rack===r.id&&deviceUnits(d)>0).sort((a,z)=>z.unit-a.unit);if(!list.length)continue;

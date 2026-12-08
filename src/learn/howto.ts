@@ -64,7 +64,7 @@ export function fromBuildSteps(steps:BuildStep[],prefix='b'):GuideStep[]{
   do:{...(s.cli?.length&&s.device?{cli:{device:s.device,lines:s.cli,...(s.shell?{shell:s.shell}:{})}}:{}),...(s.ui?.length?{ui:s.ui}:{})},
   ...(s.device?{target:{kind:'device' as const,deviceId:s.device}}:{}),
   ...(s.check?{check:s.check}:{}),...(s.apply?{apply:s.apply}:{}),...(s.verify?{expect:s.verify}:{}),
-  ...(s.extra?{extra:true}:{}),...(s.plugIn?{plugIn:true}:{})}));
+  ...(s.extra?{extra:true}:{}),...(s.plugIn?{plugIn:true}:{}),...(s.realGear?{realGear:true}:{})}));
 }
 /** Guided exercise → guide steps (task check with a fresh runtime; focus → target; UI solver → "Do it for me"). */
 export function fromExercise(e:Exercise,uiSolvers:Record<string,(b:Board)=>Board>={}):HowTo{
@@ -155,15 +155,17 @@ export function loadProgress(s:string|null):GuideProgress|undefined{if(!s)return
 /** Any guide as planner BuildSteps, so the current Build-guide panel can run it until the v38 panel shell lands
     (targets → device; real-gear steps become manual "Mark done" steps with their how-to lines). */
 export function toBuildSteps(h:Pick<HowTo,'steps'>,b:Board,mode:GuideMode='simple'):BuildStep[]{
- return h.steps.filter(s=>mode==='expert'||!s.expertOnly).map(s=>{const t=targetOf(s,b);const dev=t&&'deviceId' in t?t.deviceId:s.do.cli?.device;
+ return h.steps.filter(s=>mode==='expert'||!s.expertOnly).map(s=>{const t=targetOf(s,b);const dev=s.do.cli?.device??(t&&'deviceId' in t?t.deviceId:undefined);
   return {phase:s.phase as BuildStep['phase'],...(dev?{device:dev}:{}),title:s.realGear?`${s.title} (on real gear)`:s.title,why:s.why,
    ...(s.do.cli?{cli:s.do.cli.lines,...(s.do.cli.shell?{shell:s.do.cli.shell}:{})}:{}),...(s.do.ui||s.do.physical?{ui:[...(s.do.ui??[]),...(s.do.physical??[])]}:{}),
-   ...(s.check&&!s.realGear?{check:s.check}:{}),...(s.apply?{apply:s.apply}:{}),...(s.expect?{verify:s.expect}:{}),...(s.extra?{extra:true}:{}),...(s.plugIn?{plugIn:true}:{})};});
+   ...(s.check&&!s.realGear?{check:s.check}:{}),...(s.apply?{apply:s.apply}:{}),...(s.expect?{verify:s.expect}:{}),...(s.extra?{extra:true}:{}),...(s.plugIn?{plugIn:true}:{}),...(s.realGear?{realGear:true}:{})};});
 }
 
 /** Run every remaining "Do it for me" step (the app's work: all newly satisfied steps are assisted). */
 export function assistRest(h:Pick<HowTo,'steps'>,p:GuideProgress,b:Board):{board:Board;progress:GuideProgress}{
- let board=b,pr=p;for(const s of h.steps){if(pr.done.has(s.id)||!s.apply||s.extra||s.realGear)continue;const r=assistStep(h,pr,board,s.id);board=r.board;pr=r.progress;}
+ // apply in order (no per-step side-effect scan: one scan at the end attributes everything newly satisfied to the app)
+ let board=b,pr=p;const did:string[]=[];for(const s of h.steps){if(pr.done.has(s.id)||!s.apply||s.extra||s.realGear)continue;board=s.apply(board);did.push(s.id);}
+ pr={...pr,done:new Set([...pr.done,...did]),assisted:new Set([...pr.assisted,...did])};
  const side=h.steps.filter(x=>!pr.done.has(x.id)&&!x.realGear&&safe(x,board)?.ok).map(x=>x.id);
  return {board,progress:{...pr,done:new Set([...pr.done,...side]),assisted:new Set([...pr.assisted,...side])}};
 }

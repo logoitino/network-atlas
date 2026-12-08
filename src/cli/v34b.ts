@@ -13,6 +13,16 @@ export type L2Api={resolveRange:Any;confG:Any;ifG:Any;execG:Any;xG:Any;vlanG:Any
 const vlist=(A:L2Api,s:string):number[]|null=>{try{const v=A.expandVlans(s) as number[];return v.length&&v.every(x=>x>=1&&x<=4094)?v:null;}catch{return null;}};
 const normMac=(m:string)=>{const h=m.toLowerCase().replace(/[^0-9a-f]/g,'');return h.length===12?h.replace(/(..)(?=.)/g,'$1:'):null;};
 
+/** One IP SLA icmp-echo operation, measured through the engine (rt.ping from the SLA's source); counts are derived from the
+    schedule time, the frequency and the engine's track transitions (an operation run while the state was the current one). */
+function slaProbeOf(A:L2Api,c:Any,k:string,s:Any):{ok:boolean;rtt:number;code:string;agoS:number;succ:number;fail:number;startedAt:Date}|undefined{
+ if(!s?.scheduled||!c.rt)return undefined;const src=s.source?(A.extOf(c.d).ifaces?.[s.source]?.ip??undefined):undefined;
+ const r=(c.rt as Any).ping?.(c.b,c.d.id,s.target,{count:2,...(src?{source:src}:{})}) as {replies?:{type:string;rtt?:number}[]}|undefined;const rep=r?.replies?.[r.replies.length-1]; /* the operation after ARP has resolved */const ok=rep?.type==='echo-reply';
+ const thr=s.thresholdMs??s.timeoutMs??5000;const rtt=Math.max(1,Math.round(rep?.rtt??0));const code=!ok?(rep&&rep.type!=='timeout'?'No connection':'Timeout'):rtt>thr?'Over threshold':'OK';
+ const freq=Math.max(1,s.frequencyS??60);const t0=s.scheduledAt??Date.now();const ops=Math.max(1,Math.floor((Date.now()-t0)/1000/freq)+1);
+ const tr=(((c.rt as Any).trackState?.(c.b,c.d.id)??[]) as {id:string;up:boolean;lastChangeS?:number;what:string}[]).find(x=>new RegExp(`^ip sla ${k} `).test(x.what));
+ const since=tr?.lastChangeS!==undefined?Math.min(ops,Math.max(1,Math.floor(tr.lastChangeS/freq)+1)):ops;const succ=ok?since:ops-since,fail=ok?ops-since:since;
+ const agoS=Math.floor(((Date.now()-t0)/1000)%freq);return {ok,rtt,code,agoS,succ,fail,startedAt:new Date(Date.now()-agoS*1000)};}
 export function registerL2(A:L2Api){const {confG,ifG,execG,xG,edit,ok,caretFor}=A;const net=(c:Any)=>A.extOf(c.d);
  const ifs=(c:Any,fn:(o:Any,p:string)=>string|void)=>edit(c,(n:Any)=>{for(const p of A.targets(c)){const r=fn(A.ifc(n,p),p);if(r)return r;}});
  const isSw=(c:Any)=>c.d.kind==='switch';const swOnly=(c:Any)=>isSw(c)?undefined:ok(caretFor(c,0));
@@ -101,7 +111,7 @@ export function registerL2(A:L2Api){const {confG,ifG,execG,xG,edit,ok,caretFor}=
  execG.add('show lacp sys-id',(c:Any)=>ok(`${net(c).lacpSystemPriority??32768}, ${A.fmtMac(macOfDev(c.d),'cisco')}`));
  // ---------------- IP SLA + track
  confG.add('ip sla <N>',(c:Any,a:string[])=>({session:{...c.s,mode:'x',cobj:`sla:${a[0]}`},output:''}))
-  .add('ip sla schedule <N> <LINE>',(c:Any,a:string[])=>{if(!net(c).ipSla?.[a[0]])return ok(`% Probe ${a[0]} is not configured`);const t=a[1];if(!/life (forever|\d+)/.test(t)&&!/start-time now/.test(t))return ok('% Use: ip sla schedule N life forever start-time now');return edit(c,(n:Any)=>{n.ipSla[a[0]].scheduled=/start-time (now|after)/.test(t);});})
+  .add('ip sla schedule <N> <LINE>',(c:Any,a:string[])=>{if(!net(c).ipSla?.[a[0]])return ok(`% Probe ${a[0]} is not configured`);const t=a[1];if(!/life (forever|\d+)/.test(t)&&!/start-time now/.test(t))return ok('% Use: ip sla schedule N life forever start-time now');return edit(c,(n:Any)=>{n.ipSla[a[0]].scheduled=/start-time (now|after)/.test(t);if(n.ipSla[a[0]].scheduled)n.ipSla[a[0]].scheduledAt=Date.now();});})
   .add('no ip sla <N>',(c:Any,a:string[])=>edit(c,(n:Any)=>{delete n.ipSla?.[a[0]];}))
   .add('track <N> interface <IF> line-protocol',(c:Any,a:string[])=>trackSet(c,a[0],{type:'interface',iface:A.resolveIf(c.d,a[1])??a[1],what:'line-protocol'}))
   .add('track <N> interface <IF> ip routing',(c:Any,a:string[])=>trackSet(c,a[0],{type:'interface',iface:A.resolveIf(c.d,a[1])??a[1],what:'ip-routing'}))
@@ -109,6 +119,12 @@ export function registerL2(A:L2Api){const {confG,ifG,execG,xG,edit,ok,caretFor}=
   .add('track <N> ip sla <N> state',(c:Any,a:string[])=>trackSet(c,a[0],{type:'ip-sla',sla:+a[1],what:'state'}))
   .add('track <N> ip route <A.B.C.D> <A.B.C.D> reachability',(c:Any,a:string[])=>trackSet(c,a[0],{type:'route',prefix:a[1],mask:a[2]}))
   .add('no track <N>',(c:Any,a:string[])=>edit(c,(n:Any)=>{delete n.track?.[a[0]];}));
+ const slaProbe=(c:Any,k:string,s0:Any)=>slaProbeOf(A,c,k,s0);
+ const slaStats=(c:Any,only?:string)=>{const L=['IPSLAs Latest Operation Statistics',''];const fmt=(d:Date)=>`${d.toISOString().slice(11,19)} UTC ${d.toUTCString().slice(0,3)} ${d.toUTCString().slice(8,11)} ${d.getUTCDate()} ${d.getUTCFullYear()}`;
+  for(const [k,s0] of Object.entries(net(c).ipSla??{}) as [string,Any][]){if(only&&k!==only)continue;const r=slaProbe(c,k,s0);L.push(`IPSLA operation id: ${k}`);
+   if(!r){L.push('        Latest RTT: NoConnection/Busy/Timeout','Latest operation start time: Unknown','Latest operation return code: Unknown','Number of successes: 0','Number of failures: 0',`Operation time to live: ${s0.scheduled?'Forever':'0'}`,s0.scheduled?'':'(operation not scheduled: ip sla schedule '+k+' life forever start-time now)','');continue;}
+   L.push(`        Latest RTT: ${r.ok?`${r.rtt} milliseconds`:'NoConnection/Busy/Timeout'}`,`Latest operation start time: ${fmt(r.startedAt)}`,`Latest operation return code: ${r.code}`,`Number of successes: ${r.succ}`,`Number of failures: ${r.fail}`,'Operation time to live: Forever','');}
+  return L.join('\n');};
  const trackSet=(c:Any,id:string,t:TrackObj)=>{if(t.type==='interface'&&!A.resolveIf(c.d,t.iface)&&!/^(Vlan|Loopback|Tunnel)/.test(t.iface))return ok(caretFor(c,c.raw.indexOf('interface')+10));if(t.type==='ip-sla'&&!net(c).ipSla?.[t.sla])return {...edit(c,(n:Any)=>{n.track={...n.track,[id]:t};}),output:`% Note: IP SLA ${t.sla} is not configured yet; the object stays Down until it is`};return edit(c,(n:Any)=>{n.track={...n.track,[id]:t};});};
  xG.add('icmp-echo <A.B.C.D>',(c:Any,a:string[])=>inSla(c)?edit(c,(n:Any)=>{n.ipSla={...n.ipSla,[slaId(c)]:{...n.ipSla?.[slaId(c)],type:'icmp-echo',target:a[0]}};}):ok(caretFor(c,0)))
   .add('icmp-echo <A.B.C.D> source-interface <IF>',(c:Any,a:string[])=>inSla(c)?edit(c,(n:Any)=>{n.ipSla={...n.ipSla,[slaId(c)]:{...n.ipSla?.[slaId(c)],type:'icmp-echo',target:a[0],source:A.resolveIf(c.d,a[1])??a[1]}};}):ok(caretFor(c,0)))
@@ -126,7 +142,12 @@ export function registerL2(A:L2Api){const {confG,ifG,execG,xG,edit,ok,caretFor}=
    return ok(Object.entries(T).map(([k,t]:[string,Any])=>{const x=st.find(z=>String(z.id)===k);const head=t.type==='interface'?`Interface ${A.longIf(c.d,t.iface)} ${t.what==='ip-routing'?'ip routing':'line-protocol'}`:t.type==='ip-sla'?`IP SLA ${t.sla} ${t.what}`:`IP route ${t.prefix} ${A.compress?t.mask:t.mask} reachability`;
     const label=t.type==='interface'&&t.what==='line-protocol'?'Line protocol':t.type==='ip-sla'&&t.what==='state'?'State':'Reachability';
     return [`Track ${k}`,`  ${head}`,x?`  ${label} is ${x.up?'Up':'Down'}${x.detail?` (${x.detail})`:''}`:`  ${label} is Down (no tracking result yet)`,(()=>{const ch=trackChanges(c,k,x?.up,x?.changes);return `    ${ch} change${ch===1?'':'s'}, last change ${ch?'00:00:'+String(10+(ch*7)%50).padStart(2,'0'):'never'}`;})(),...trackedBy(c,+k)].join('\n');}).join('\n'));})
-  .add('show ip sla summary',(c:Any)=>ok(['IPSLAs Latest Operation Summary','Codes: * active, ^ inactive, ~ pending','','ID           Type        Destination       Stats       Return      Last','                                           (ms)        Code        Run','-----------------------------------------------------------------------',...Object.entries(net(c).ipSla??{}).map(([k,s]:[string,Any])=>`${s.scheduled?'*':'~'}${k.padEnd(12)}icmp-echo   ${s.target.padEnd(18)}-           ${s.scheduled?'-':'-'}           -`)].join('\n')))
+  .add('show ip sla summary',(c:Any)=>{const L=['IPSLAs Latest Operation Summary','Codes: * active, ^ inactive, ~ pending','','ID           Type        Destination       Stats       Return      Last','                                           (ms)        Code        Run','-----------------------------------------------------------------------'];
+    for(const [k,s0] of Object.entries(net(c).ipSla??{}) as [string,Any][]){const r=slaProbe(c,k,s0);L.push(`${s0.scheduled?'*':'~'}${k.padEnd(12)}icmp-echo   ${s0.target.padEnd(18)}${(r?(r.ok?`RTT=${r.rtt}`:'-'):'-').padEnd(12)}${(r?r.code:'-').padEnd(12)}${r?`${r.agoS} seconds ago`:'-'}`);}
+    return ok(L.join('\n'));})
+  .add('show ip sla statistics',(c:Any)=>ok(slaStats(c)))
+  .add('show ip sla statistics <N>',(c:Any,a:string[])=>net(c).ipSla?.[a[0]]?ok(slaStats(c,a[0])):ok(`\nIPSLAs Latest Operation Statistics\n\n% No entries found for operation ${a[0]}`))
+  .add('show ip sla statistics details',(c:Any)=>ok(slaStats(c)))
   .add('show ip sla configuration',(c:Any)=>ok(Object.entries(net(c).ipSla??{}).map(([k,s]:[string,Any])=>[`IP SLAs Infrastructure Engine-III`,`Entry number: ${k}`,`Type of operation to perform: icmp-echo`,`Target address/Source interface: ${s.target}/${s.source?A.longIf(c.d,s.source):''}`,`Operation timeout (milliseconds): ${s.timeoutMs??5000}`,`Schedule:`,`   Operation frequency (seconds): ${s.frequencyS??60}`,`   Status of entry (SNMP RowStatus): ${s.scheduled?'Active':'Not in service (schedule it: ip sla schedule '+k+' life forever start-time now)'}`,`Threshold (milliseconds): ${s.thresholdMs??5000}`].join('\n')).join('\n\n')));
  // ---------------- AAA
  const aaa=(c:Any,fn:(x:Any)=>string|void)=>edit(c,(n:Any)=>{if(!n.aaa?.newModel)return '% AAA is not enabled: configure `aaa new-model` first';return fn(n.aaa);});

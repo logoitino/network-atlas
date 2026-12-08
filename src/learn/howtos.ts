@@ -9,6 +9,8 @@ import {planScenario,scenarioInfo,SCENARIO_IDS,type ScenarioId} from '../planner
 import type {Plan} from '../planner/types.ts';
 import {deviceModelLabel} from '../references.ts';
 import {deviceRole} from '../roles.ts';
+import {ports} from '../board.ts';
+import {portDisplayName} from '../portNames.ts';
 import {fromBuildSteps,phaseTitle,type GuideStep,type HowTo,type GuideMode,type GuideTarget} from './howto.ts';
 
 export type HowToLevel='beginner'|'intermediate'|'expert';
@@ -17,7 +19,7 @@ export type HowToFault={title:string;symptom:string;fix:string;layer:1|2|3|4|7;/
 export type HowToMeta={id:ScenarioId;level:HowToLevel;category:HowToCategory;vendors:string[];minutes:number;
  /** One-line routing story and security story (the derived tables carry the numbers). */routing:string;security:string;
  faults:HowToFault[];
- /** Real-world steps the lab cannot verify (features.ts not-simulated); shown as "On real gear", manual tick. */realGear:{title:string;why:string;how:string[]}[];
+ /** Real-world steps the lab cannot verify (features.ts not-simulated); shown as "On real gear", manual tick. */realGear:{title:string;why:string;how:string[];/** only for this vendor variant */vendor?:'cisco'|'fortinet'|'meraki'}[];
  /** Verification the guide adds after the build (each must be checkable on the board via the planner probes). */verify:string[]};
 
 export const HOWTO_META:HowToMeta[]=[
@@ -43,8 +45,9 @@ export const HOWTO_META:HowToMeta[]=[
   faults:[{title:'Tunnel MTU black hole',symptom:'Ping works, web pages hang.',fix:'Lower the tunnel MTU to 1400 and clamp TCP MSS to 1360.',layer:3,drill:'mtu-blackhole'},
    {title:'Asymmetric return path',symptom:'Sessions start then die after failover.',fix:'Prefer the same tunnel both ways (route costs / local preference).',layer:3,drill:'asymmetric-routing'},
    {title:'IKE proposal mismatch',symptom:'Tunnel stays down; logs show NO_PROPOSAL_CHOSEN.',fix:'Match encryption, hash and DH group on both ends.',layer:3}],
-  realGear:[{title:'SD-WAN member rules and SLA steering (FortiOS)',why:'Real SD-WAN picks the best link per application from live latency/jitter/loss; the lab fails over with IP SLA and tracked routes.',how:['config system sdwan','set status enable','config members','edit 1 set interface "HUB-A" next','edit 2 set interface "HUB-B" next end','config health-check','edit "HQ" set server "10.255.0.1" set members 1 2 next end','config service','edit 1 set name "voice" set dst "HQ-LAN" set mode sla set priority-members 1 2 next end','end']},
-   {title:'Meraki Auto VPN uplink selection',why:'Dashboard-only feature.',how:['Security & SD-WAN → SD-WAN & traffic shaping → Uplink selection: VoIP prefers WAN 1 with SLA']}],
+  realGear:[{title:'SD-WAN member rules and SLA steering (FortiOS)',why:'Real SD-WAN picks the best link per application from live latency/jitter/loss; the lab fails over with IP SLA and tracked routes.',vendor:'fortinet',how:['config system sdwan','set status enable','config members','edit 1 set interface "HUB-A" next','edit 2 set interface "HUB-B" next end','config health-check','edit "HQ" set server "10.255.0.1" set members 1 2 next end','config service','edit 1 set name "voice" set dst "HQ-LAN" set mode sla set priority-members 1 2 next end','end']},
+   {title:'Meraki Auto VPN uplink selection',vendor:'meraki',why:'Dashboard-only feature.',how:['Security & SD-WAN → SD-WAN & traffic shaping → Uplink selection: VoIP prefers WAN 1 with SLA']},
+   {title:'Application-aware routing with a Catalyst SD-WAN controller',vendor:'cisco',why:'Controller-mode SD-WAN (vManage/vSmart) is not in the catalog; the lab steers with IP SLA, tracked routes and PBR in autonomous IOS-XE.',how:['Onboard the C8300 to SD-WAN Manager (controller mode)','Policies → Application-aware routing: VoIP SLA class 150 ms / 30 ms / 2 %, preferred color biz-internet']}],
   verify:['Both tunnels up at every branch','Branch reaches the HQ server','Shut ISP-A: traffic moves to the backup tunnel','Guest breaks out locally and cannot reach HQ']},
  {id:'app-hosting',level:'intermediate',category:'Applications',vendors:['Palo Alto Networks','Fortinet','Arista','Dell','Opengear'],minutes:90,
   routing:'The edge firewall publishes the site with destination NAT; the two web servers announce the same address with BGP so the leaves load-share (ECMP); app and database tiers route through the internal firewall.',
@@ -128,13 +131,25 @@ function enrich(s:GuideStep,target:Board):GuideStep{
 }
 /** Build a scenario how-to: the unconfigured start board, the planner's ordered steps (with Show-me targets), then the
     real-gear steps for what the lab cannot verify. `mode:'simple'` hides the pro-install extras and real-gear details. */
-export function buildHowTo(id:ScenarioId,mode:GuideMode='simple'):HowTo&{facts:ReturnType<typeof howToFacts>;meta:HowToMeta}{
+export type HowToVendor='cisco'|'fortinet'|'meraki';
+/** Vendor variants a scenario offers (the library's vendor filter picks one). */
+export const HOWTO_VARIANTS:Partial<Record<ScenarioId,{vendor:HowToVendor;label:string}[]>>={'sdwan-branch':[{vendor:'cisco',label:'Cisco C8300 (IP SLA + tracked routes, PBR)'},{vendor:'fortinet',label:'FortiGate SD-WAN (config system sdwan)'},{vendor:'meraki',label:'Meraki MX (SD-WAN & traffic shaping)'}]};
+/** Library vendor name → variant. */
+export const variantFor=(id:ScenarioId,vendor?:string):HowToVendor|undefined=>{const v=HOWTO_VARIANTS[id];if(!v||!vendor)return;const k=vendor.toLowerCase();return v.find(x=>k.includes(x.vendor)||(x.vendor==='fortinet'&&/forti/.test(k)))?.vendor;};
+export function buildHowTo(id:ScenarioId,mode:GuideMode='simple',o:{vendor?:HowToVendor}={}):HowTo&{facts:ReturnType<typeof howToFacts>;meta:HowToMeta;vendor?:HowToVendor}{
  const info=scenarioInfo(id),meta=howToMeta(id);if(!info||!meta)throw new Error(`Unknown how-to ${id}`);
- const target=planScenario(id),start=planScenario(id,{},{unconfigured:true});
+ const ov=o.vendor?{vendor:o.vendor} as never:{};
+ const target=planScenario(id,ov),start=planScenario(id,ov,{unconfigured:true});
  const steps:GuideStep[]=fromBuildSteps(start.buildGuide??[],`${id}:`).map(s=>({...enrich(s,target.board),source:'howto' as const,...(s.extra?{expertOnly:true}:{})}));
- const real:GuideStep[]=meta.realGear.map((r,i)=>({id:`${id}:real${i}`,phase:'real-gear',title:r.title,why:r.why,do:{cli:undefined,ui:r.how},realGear:true,expertOnly:mode==='simple'?false:undefined,source:'howto' as const}));
+
+ // SD-WAN on the branch edges the variant actually built: a real, checked step (FortiOS CLI / Meraki dashboard)
+ const sd=id==='sdwan-branch'?sdwanSteps(target.board):[];
+ const done=new Set(sd.map(x=>x.covers));
+ if(sd.length){const at=steps.map(x=>x.phase).lastIndexOf('l3');steps.splice(at<0?steps.length:at+1,0,...sd.map(x=>x.step));}
+ const variant=o.vendor??(HOWTO_VARIANTS[id]?'cisco':undefined);
+ const real:GuideStep[]=meta.realGear.filter(r=>!done.has(r.title)&&(!r.vendor||r.vendor===variant)).map((r,i)=>({id:`${id}:real${i}`,phase:'real-gear',title:r.title,why:r.why,do:{cli:undefined,ui:r.how},realGear:true,expertOnly:mode==='simple'?false:undefined,source:'howto' as const}));
  const all=[...steps,...real];const phases:{id:string;title:string}[]=[];for(const s of all)if(!phases.some(p=>p.id===s.phase))phases.push({id:s.phase,title:phaseTitle(s.phase)});
- return {id:`howto-${id}`,title:info.title,scenario:id,level:meta.level,mode,summary:info.goal,phases,steps:all,start:()=>structuredClone(start.board),facts:howToFacts(target),meta};
+ return {...(o.vendor?{vendor:o.vendor}:{}),id:`howto-${id}${o.vendor?`-${o.vendor}`:''}`,title:o.vendor?`${info.title} — ${HOWTO_VARIANTS[id]?.find(v=>v.vendor===o.vendor)?.label??o.vendor}`:info.title,scenario:id,level:meta.level,mode,summary:info.goal,phases,steps:all,start:()=>structuredClone(start.board),facts:howToFacts(target),meta};
 }
 
 /** Library cards (cheap: no planning). */
@@ -146,4 +161,39 @@ export const HOWTO_VENDORS=[...new Set(HOWTO_META.flatMap(m=>m.vendors))].sort()
 export function filterCards(cards:HowToCard[],f:{level?:HowToLevel|'';vendor?:string;category?:HowToCategory|'';q?:string}):HowToCard[]{
  const q=(f.q??'').trim().toLowerCase();
  return cards.filter(c=>(!f.level||c.level===f.level)&&(!f.vendor||c.vendors.includes(f.vendor))&&(!f.category||c.category===f.category)&&(!q||`${c.title} ${c.goal} ${c.teaches.join(' ')} ${c.vendors.join(' ')}`.toLowerCase().includes(q)));
+}
+
+// ------------------------------------------------------------------------------------------------ SD-WAN variant steps
+const FORTI_REAL='SD-WAN member rules and SLA steering (FortiOS)',MERAKI_REAL='Meraki Auto VPN uplink selection';
+const tunnelsOf=(d:Device)=>((d.net as {vpn?:{ipsec?:{name:string}[]}}|undefined)?.vpn?.ipsec??[]).map(t=>t.name);
+const sdwanOk=(id:string)=>(b:Board)=>{const d=b.devices.find(x=>x.id===id);const sw=d?.net?.sdwan;
+ if(!sw?.enabled)return {ok:false,detail:`${d?.name??id}: SD-WAN is not enabled yet`};
+ if(sw.members.length<2)return {ok:false,detail:`${d!.name}: ${sw.members.length} SD-WAN member — add both paths`};
+ if(!sw.healthChecks.length)return {ok:false,detail:`${d!.name}: no performance SLA / health check`};
+ if(!sw.rules.length)return {ok:false,detail:`${d!.name}: no rule steers voice yet`};
+ return {ok:true,detail:`${d!.name}: ${sw.members.length} members, health check "${sw.healthChecks[0].name}", ${sw.rules.length} rule(s)`};};
+/** The two WAN ports of a Meraki MX (printed Internet 1/2), else its first two ports — as the dashboard page picks them. */
+function mxWans(d:Device):[string,string]{const ps=ports(d),named=ps.filter(p=>/internet|wan/i.test(portDisplayName(d,p,'long')));const two=(named.length>=2?named:ps).slice(0,2);return [two[0]??'Cu1',two[1]??two[0]??'Cu2'];}
+/** Real SD-WAN steps for FortiGate and Meraki MX branch edges (Cisco branches already steer with IP SLA + tracked routes). */
+export function sdwanSteps(b:Board):{covers:string;step:GuideStep}[]{
+ const out:{covers:string;step:GuideStep}[]=[],HQ='10.255.0.1';
+ for(const d of b.devices){const mk=String(d.modelKey??'');if(!/^BR\d/i.test(d.name))continue;
+  if(/^fortigate/.test(mk)){const tun=tunnelsOf(d);if(tun.length<2)continue;
+   const lines=['config system sdwan','set status enable','config members',...tun.flatMap((t,i)=>[`edit ${i+1}`,`set interface "${t}"`,...(i?['set cost 10']:[]),'next']),'end',
+    'config health-check','edit "HQ"',`set server "${HQ}"`,'set protocol ping',`set members ${tun.map((_,i)=>i+1).join(' ')}`,'config sla','edit 1','set latency-threshold 150','set jitter-threshold 30','set packetloss-threshold 2','next','end','next','end',
+    'config service','edit 1','set name "voice"','set mode sla','set dst "all"','set protocol 17','set start-port 5060','set end-port 5061','config sla','edit "HQ"','set id 1','next','end',`set priority-members ${tun.map((_,i)=>i+1).join(' ')}`,'next','end','end'];
+   out.push({covers:FORTI_REAL,step:{id:`sdwan:${d.id}`,phase:'l3',title:`${d.name}: SD-WAN — both overlays as members, an SLA to HQ, voice on the path that meets it`,source:'howto',
+    why:'SD-WAN measures latency, jitter and loss on every path to HQ and moves each traffic class to a path that meets its SLA — no routing change, no user action.',
+    do:{cli:{device:d.id,lines,shell:'console'}},target:{kind:'tab',deviceId:d.id,tab:'cli'},check:sdwanOk(d.id),expect:'diagnose sys sdwan health-check shows both members alive',
+    hints:[`Open ${d.name}'s CLI: config system sdwan.`,'Members are the two IPsec phase1-interfaces; the health check pings the HQ loopback; the voice service uses mode sla.']}});}
+  else if(/^mx\d/.test(mk)){const [w1,w2]=mxWans(d);const n1=portDisplayName(d,w1),n2=portDisplayName(d,w2);
+   out.push({covers:MERAKI_REAL,step:{id:`sdwan:${d.id}`,phase:'l3',title:`${d.name}: SD-WAN & traffic shaping — VoIP prefers WAN 1 while it meets the SLA`,source:'howto',
+    why:'The MX probes both uplinks and moves a flow class to the other uplink when its performance class (latency/jitter/loss) is missed.',
+    do:{ui:[`Select ${d.name} → Config → Security & SD-WAN → SD-WAN & traffic shaping`,'SD-WAN: Enabled · Primary uplink: WAN 1 · Load balancing: off',`Health-check target: ${HQ} (the HQ loopback over the VPN)`,'Flow preferences: VoIP → WAN 1, fail over if poor performance (class VoIP: 150 ms / 30 ms / 5 %)','Save']},
+    target:{kind:'tab',deviceId:d.id,tab:'config'},check:sdwanOk(d.id),
+    apply:(bb:Board)=>({...bb,devices:bb.devices.map(x=>x.id!==d.id?x:{...x,net:{...(x.net??{}),sdwan:{enabled:true,vendor:'meraki',implicit:'route',
+     members:[{id:1,iface:w1,cost:0},{id:2,iface:w2,cost:10}],healthChecks:[{name:'meraki-uplink',server:[HQ],protocol:'ping',members:[1,2],sla:[{id:1,latencyMs:150,jitterMs:30,lossPct:5}],intervalMs:1000,failtime:5,recoverytime:5}],
+     rules:[{id:1,name:'VoIP',app:['voice'],mode:'sla',members:[1,2],healthCheck:'meraki-uplink',slaIds:[1]}]} as never}})}),
+    hints:[`${d.name} has no CLI: Config tab → Security & SD-WAN.`,`Uplinks: WAN 1 = ${n1}, WAN 2 = ${n2}; add a VoIP flow preference with failover on poor performance.`]}});}}
+ return out;
 }

@@ -29,6 +29,7 @@ export function useGuide(howTo:HowTo|undefined,board:Board,o:{onBoard:(b:Board,m
   doIt,check,mark:(sid:string,on=true)=>p&&setP(markStep(p,sid,on)),
   doRest:()=>{if(!howTo||!p)return;const r=assistRest(howTo,p,board);setP(r.progress);if(r.board!==board)o.onBoard(r.board,'Built the rest for you.');},
   /** Career scoring for recordLevel (hands-on = total − assisted; pre-done steps excluded; verified = verify checks pass). */careerScore:()=>howTo&&p?careerScore(howTo,p,board):undefined,
+  /** v38 (UX): replace progress after the panel applied steps itself (chunked "Do the rest" on big guides). */setProgress:(pr:GuideProgress)=>setP(pr),
   hintLevel:(sid:string)=>p?.hint[sid]??0,
   /** Ask for the next hint level manually (nudge → hint → answer). */moreHint:(sid:string)=>p&&setP({...p,hint:{...p.hint,[sid]:Math.min(3,(p.hint[sid]??0)+1) as 0|1|2|3}}),
   credit:howTo&&p?credit(howTo,p):undefined,

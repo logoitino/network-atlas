@@ -16,6 +16,7 @@ export {buildGuide,factoryReset,factoryName,applyGuide,applyRemaining,stepFor,ru
 import {recommendEquipment,requestToRequirements} from './advisor.ts';
 export {recommendEquipment,requestToRequirements,planRequirementsQuestions,modelSpec,type RecRequest,type RecItem,type Recommendation,type ModelSpec} from './advisor.ts';
 export {layoutBoard,overlaps} from './layout.ts';
+import {withBoardCache} from '../hardware.ts';
 import {scenarioBuilder} from './scenarios/build.ts';
 import {defaultRequest,PLAN_QUESTIONS,TIERS,type NetworkTier,type Plan,type PlanItem,type PlanQuestion,type PlanRequest} from './types.ts';
 import type {Board} from '../board.ts';
@@ -72,7 +73,8 @@ export function planNetwork(input:PlanRequest,opts:{unconfigured?:boolean}={}):P
   if(!v){const a=attachUnifi(dr.k.b,req,dr.vlans,false);dr.k.b=a.board;}
  }
  if(!v)v=verify(layoutBoard(dr.k.b),dr.dhcp,dr.probes,extra);
- let board=markSaved(req.redundancy==='none'?v.board:installPsus(v.board));
+ // one render scope for the hardware questions that follow (PSU bays, faceplates): they all ask about the same board
+ let board=withBoardCache(v.board,()=>markSaved(req.redundancy==='none'?v!.board:installPsus(v!.board)));
  if(req.tier==='data-center')board=dcFloor(board);
  const probeIps=dr.probes.map(p=>({label:p.label,from:p.from,expect:p.expect,ip:typeof p.to==='string'?p.to:addrOf(board,p.to.dev),...(typeof p.to!=='string'&&board.devices.find(d=>d.id===(p.to as {dev:string}).dev)?.net?.host?.mode==='dhcp'?{target:board.devices.find(d=>d.id===(p.to as {dev:string}).dev)!.name}:{})}));
  const guide=buildGuide(board,probeIps);

@@ -1,6 +1,6 @@
 /* Board verification for generated plans: DHCP leases, physical carrier, save/load round trip and
    reachability on fresh runtimes (so nothing is warmed by an earlier probe). */
-import {MAX_DEVICES,at,parseBoard,serializeBoard,type Board} from '../board.ts';
+import {MAX_DEVICES,at,parseBoard,serializeBoard,type Board,type Device} from '../board.ts';
 import {linkDetail,withBoardCache} from '../hardware.ts';
 import type {NetRuntime} from '../net/types.ts';
 import {createNetRuntime} from '../net/engine.ts';
@@ -24,9 +24,22 @@ export function leaseAll(b:Board,ids:string[]):{board:Board;ok:number;failed:str
  const rt=createNetRuntime(),failed:string[]=[],first=new Map<string,NonNullable<NonNullable<Board['devices'][number]['net']>['lease']>>();
  // hosts on the same switch and VLAN (or the same AP and SSID) share a pool and a path beyond their own port: one real
  // DHCP exchange per attachment group proves it; the others take the same pool (their own port is checked by the cable checks)
+ // Which pool a host is offered depends on the VLAN and on the device that routes it (the SVI owner, or whatever the
+ // access switch uplinks to), not on which access switch the host happens to hang off: hosts that share both share a
+ // pool, so one real exchange proves it for the group. Their own ports are covered by the carrier checks.
+ const upCache=new Map<string,string>();
+ const upOf=(sw:Device):string=>{const hit=upCache.get(sw.id);if(hit)return hit;
+  let r=sw.id;
+  for(const c of b.cables){const mine=c.a.device===sw.id?c.a:c.b.device===sw.id?c.b:undefined;if(!mine)continue;
+   const peer=at(b,c.a.device===sw.id?c.b.device:c.a.device);
+   if(peer&&(peer.kind==='switch'||peer.kind==='router'||peer.kind==='firewall')&&peer.id!==sw.id&&(peer.net?.svis||peer.net?.ipRouting)){r=peer.id;break;}}
+  upCache.set(sw.id,r);return r;};
  const grp=(id:string):string|undefined=>{const d=at(b,id);if(!d)return;const w=d.net?.wifi;if(w)return `wifi|${w.ap??''}|${w.ssid}`;
   const c=b.cables.find(x=>x.a.device===id||x.b.device===id);if(!c)return;const o=c.a.device===id?c.b:c.a,sw=at(b,o.device);if(!sw||sw.kind!=='switch')return;
-  const pp=sw.portProfiles?.[o.port];return pp?.mode==='access'?`${sw.id}|a${pp.vlan}`:pp?.mode==='trunk'?`${sw.id}|n${sw.net?.ifaces?.[o.port]?.nativeVlan??1}`:`${sw.id}|a1`;};
+  const pp=sw.portProfiles?.[o.port];
+  const vlan=pp?.mode==='access'?`a${pp.vlan}`:pp?.mode==='trunk'?`n${sw.net?.ifaces?.[o.port]?.nativeVlan??1}`:'a1';
+  const anchor=sw.net?.svis?.[vlan.slice(1)]?.ip?sw.id:upOf(sw);
+  return `${anchor}|${vlan}`;};
  const rep=new Map<string,NonNullable<NonNullable<Board['devices'][number]['net']>['lease']>|null>();
  withBoardCache(b,()=>{for(const id of ids){const g=grp(id);const known=g?rep.get(g):undefined; /* one analysis scope: the unchanged board's topology is built (and signed) once for every exchange */
   if(known){first.set(id,known);continue;}if(known===null){failed.push(at(b,id)?.name??id);continue;}
@@ -55,12 +68,12 @@ export function verify(b:Board,dhcp:string[],probes:Probe[],extra:(b:Board)=>Che
  let round=false;try{const p=parseBoard(serializeBoard(b));round=p.devices.length===b.devices.length&&p.cables.length===b.cables.length&&p.racks.length===b.racks.length;}catch{round=false;}
  checks.push({label:'Layout saves and reloads (parseBoard round trip)',ok:round});
  checks.push({label:`${b.devices.length} devices on the map (limit ${MAX_DEVICES})`,ok:b.devices.length<=MAX_DEVICES});
- const fin=b;withBoardCache(fin,()=>{
+ const fin=b,rt=createNetRuntime();withBoardCache(fin,()=>{ // one runtime for every probe: a fresh one rebuilds the engine's caches per ping
  const down=fin.cables.filter(c=>!linkDetail(fin,c).up);
  checks.push({label:down.length?`${down.length} of ${b.cables.length} cables have no carrier`:`All ${b.cables.length} cables have carrier`,ok:down.length===0});
  for(const p of probes){
   const ip=typeof p.to==='string'?p.to:addrOf(b,p.to.dev);
-  const got=ip?reachable(b,p.from,ip):false;
+  const got=ip?reachable(b,p.from,ip,rt):false;
   checks.push({label:`${p.label}${ip?` (${ip})`:''}${p.expect==='block'?' is blocked':''}`,ok:ip?(p.expect==='reach'?got:!got):false});
  }});
  checks.push(...extra(b));

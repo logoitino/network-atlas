@@ -1,7 +1,8 @@
 /* Company design export pack: a self-contained print-friendly HTML report, CSV tables, SVG drawings,
    per-device configs and the layout file, bundled as a STORE zip. Pure and deterministic. */
 import {coverageRows} from '../features.ts';
-import {serializeBoard,type Board,type Device} from '../board.ts';
+import {serializeBoard,ports,type Board,type Device} from '../board.ts';
+import {portDisplayName} from '../portNames.ts';
 import {portMaxRate} from '../portTelemetry.ts';
 import {rackPower,rackThermal} from '../power.ts';
 import {ROLE_STYLE,deviceRole,type Role} from '../roles.ts';
@@ -104,8 +105,13 @@ export function designPack(b:Board,opts:ReportOpts={}):{name:string;data:string|
   {name:'topology.svg',data:topologySVG(b,opts)},
   ...(b.racks.length?[{name:'racks.svg',data:rackElevationsSVG(b,opts)}]:[]),
   ...cfg.map(c=>({name:`configs/${c.filename}`,data:c.text})),
-  {name:'layout.json',data:serializeBoard(b,1)},
+  {name:'layout.json',data:serializeBoardForHumans(b,1)},
  ];
 }
+/** Board JSON for people: identical to serializeBoard (internal slot ids stay the keys, so it re-imports unchanged — parseBoard
+    ignores the extra field) plus a per-device `portNames` map: slot id → the name printed on the device / its CLI name. */
+export function serializeBoardForHumans(b:Board,space?:number):string{const j=JSON.parse(serializeBoard(b)) as {devices:Record<string,unknown>[]};
+ j.devices=j.devices.map((dj,i)=>{const d=b.devices[i];const names:Record<string,string>={};for(const p of ports(d)){try{names[p]=portDisplayName(d,p,'cli');}catch{/* no name */}}return {...dj,portNames:names};});
+ return JSON.stringify(j,null,space);}
 /** designPack bundled as one zip. */
 export const designPackZip=(b:Board,opts:ReportOpts={})=>zip(designPack(b,opts));

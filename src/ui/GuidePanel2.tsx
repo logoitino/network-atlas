@@ -7,6 +7,7 @@ import type {Board} from '../board';
 import type {HowTo,GuideStep,GuideCheck} from '../learn/howto';
 import type {LearnerLevel} from '../learn/levels';
 import {useGuide} from './useGuide';
+import {assistStep,tickProgress} from '../learn/howto';
 import {showTarget,clearHighlight,type HighlightHosts} from './highlight';
 import './guide-panel.css';
 
@@ -29,7 +30,7 @@ export function GuidePanel2({howTo,board,level,onBoard,onClose,onProgress,hosts,
  /** open the device's CLI or Desktop (the step's shell) */openCli?:(device:string,shell?:'console'|'host')=>void;
  /** kicker shown above the title ('Build guide', 'How-to', 'Career level') */label?:string;
  onBoard:(b:Board,msg:string)=>void;onClose:()=>void;onProgress?:(c:{mine:number;assisted:number;total:number;done:number;all:number})=>void;
- hosts:HighlightHosts;/** type a CLI step into the device's console so the learner sees it */onTypeCli?:(device:string,lines:string[])=>void;onComplete?:()=>void}){
+ hosts:HighlightHosts;/** type a CLI step into the device's console (or the host's shell) so the learner sees it */onTypeCli?:(device:string,lines:string[],shell?:'console'|'host')=>void;onComplete?:()=>void}){
  const g=useGuide(howTo,board,{onBoard,level,onProgress});
  useEffect(()=>{if(resetToken&&!RESET.has(resetToken)){RESET.add(resetToken);g.reset();}},[resetToken]); // eslint-disable-line react-hooks/exhaustive-deps
  useEffect(()=>{if(!onScore)return;const sc=g.careerScore?.();if(sc)onScore(sc);},[g.progress]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -49,7 +50,18 @@ export function GuidePanel2({howTo,board,level,onBoard,onClose,onProgress,hosts,
  const hint=shown?g.hintLevel(shown.id):0,hasExpert=howTo.steps.some(s=>s.expertOnly);
  // "Do the rest for me": apply every remaining step, then (once the new board arrives) run the on-demand verify probes
  const [verifyAfter,setVerifyAfter]=useState(0);
- const doRest=()=>{g.doRest();if(runCheck)setVerifyAfter(n=>n+1);};
+ // chunked so a 200-step campus build never freezes the page: a few steps per frame, a live count, one board update at the end
+ const [resting,setResting]=useState<{done:number;total:number}|null>(null),restAbort=useRef(false);
+ const doRest=()=>{if(!p||resting)return;const todo=howTo.steps.filter(s=>!p.done.has(s.id)&&s.apply&&!s.extra&&!s.realGear);
+  if(todo.length<=8){g.doRest();if(runCheck)setVerifyAfter(n=>n+1);return;}
+  let b=board,pr=p,k=0;restAbort.current=false;setResting({done:0,total:todo.length});
+  const step=()=>{if(restAbort.current){setResting(null);return;}const t0=performance.now();
+   while(k<todo.length&&performance.now()-t0<40){const r=assistStep(howTo,pr,b,todo[k].id);b=r.board;pr=r.progress;k++;}
+   setResting({done:k,total:todo.length});
+   if(k<todo.length){window.setTimeout(step,0);return;}
+   const side=tickProgress(howTo,pr,b),extra=[...side.done].filter(id=>!pr.done.has(id));
+   g.setProgress({...side,assisted:new Set([...side.assisted,...extra])});onBoard(b,`Built the rest for you: ${todo.length} steps.`);setResting(null);if(runCheck)setVerifyAfter(n=>n+1);};
+  window.setTimeout(step,0);};
  useEffect(()=>{if(!verifyAfter||!runCheck||!p)return;const t=window.setTimeout(()=>{for(const s of steps)if(!p.done.has(s.id)&&!s.check&&!s.apply&&s.do.cli){const r=runCheck(s);if(r?.ok)g.mark(s.id,true);}setVerifyAfter(0);},450);return()=>window.clearTimeout(t);},[verifyAfter,board]); // eslint-disable-line react-hooks/exhaustive-deps
  const checkStep=(s:GuideStep)=>{if(s.check){const r=g.check(s.id);if(r)setResult({id:s.id,...r});return;}const r=runCheck?.(s);if(!r)return;setResult({id:s.id,...r});if(r.ok)g.mark(s.id,true);};
 
@@ -107,7 +119,7 @@ export function GuidePanel2({howTo,board,level,onBoard,onClose,onProgress,hosts,
     {(hint>=3||!shown.hints||g.mode==='expert')&&<div className="g2-do">
      {shown.do.cli&&<div className="g2-cli"><div className="g2-cli-head"><span>{shown.do.cli.shell==='host'?'Command prompt':'CLI'} · {board.devices.find(d=>d.id===shown.do.cli!.device)?.name??shown.do.cli.device}</span>
       <button type="button" onClick={()=>{void navigator.clipboard?.writeText(shown.do.cli!.lines.join('\n'));setCopied(true);}}>{copied?'Copied':'Copy'}</button>
-      {(onTypeCli||shown.apply)&&!p?.done.has(shown.id)&&!(runCheck&&!shown.check&&!shown.apply)&&<button type="button" onClick={()=>{const c=shown.do.cli!;if(shown.apply){openCli?.(c.device,c.shell==='host'?'host':'console');g.doIt(shown.id);}else onTypeCli?.(c.device,c.lines);}}>Type it in the {shown.do.cli.shell==='host'?'shell':'CLI'}</button>}
+      {(onTypeCli||shown.apply)&&!p?.done.has(shown.id)&&!(runCheck&&!shown.check&&!shown.apply)&&<button type="button" onClick={()=>{const c=shown.do.cli!;if(shown.apply){openCli?.(c.device,c.shell==='host'?'host':'console');g.doIt(shown.id);}else onTypeCli?.(c.device,c.lines,c.shell==='host'?'host':'console');}}>Type it in the {shown.do.cli.shell==='host'?'shell':'CLI'}</button>}
       {openCli&&<button type="button" onClick={()=>openCli(shown.do.cli!.device,shown.do.cli!.shell==='host'?'host':'console')}>Open {shown.do.cli.shell==='host'?'Desktop':'CLI'}</button>}</div><pre>{shown.do.cli.lines.join('\n')}</pre></div>}
      {shown.do.ui&&shown.do.ui.length>0&&<ol className="g2-ui">{shown.do.ui.map((u,i)=><li key={i}>{u}</li>)}</ol>}
      {shown.do.physical&&shown.do.physical.length>0&&<ul className="g2-phys">{shown.do.physical.map((u,i)=><li key={i}>{u}</li>)}</ul>}
@@ -126,6 +138,6 @@ export function GuidePanel2({howTo,board,level,onBoard,onClose,onProgress,hosts,
    </article>:<article className="g2-card g2-done"><h3>All steps done</h3><p>Everything in this guide checks out.</p></article>}
   </div>
   {current&&viewId&&viewId!==current.id&&<footer className="g2-foot"><button type="button" onClick={()=>setViewId(null)}>Back to the current step: {current.title} ▸</button></footer>}
-  {current&&!viewId&&(()=>{const i=steps.findIndex(s=>s.id===current.id),nx=steps.slice(i+1).find(s=>!p?.done.has(s.id)&&!s.extra);return <footer className="g2-foot">{nx?<span>Next: {nx.title}</span>:<span>Last step</span>}<button type="button" className="g2-rest" onClick={doRest} title="Do every remaining step for me (counts as assisted)">Do the rest for me</button></footer>;})()}
+  {current&&!viewId&&(()=>{const i=steps.findIndex(s=>s.id===current.id),nx=steps.slice(i+1).find(s=>!p?.done.has(s.id)&&!s.extra);return <footer className="g2-foot">{nx?<span>Next: {nx.title}</span>:<span>Last step</span>}{resting?<span className="g2-resting" role="status">Building… {resting.done}/{resting.total} <button type="button" onClick={()=>{restAbort.current=true;}}>Stop</button></span>:<button type="button" className="g2-rest" onClick={doRest} title="Do every remaining step for me (counts as assisted)">Do the rest for me</button>}</footer>;})()}
  </aside>;
 }

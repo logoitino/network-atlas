@@ -122,13 +122,16 @@ export class Kit{
  cordRack(rack:string,pdus:string[]){
   const [a,z]=pdus;if(!a||!z)return;
   const used=new Map<string,number>(),cords:Cable[]=[];
+  // servicePorts() builds a faceplate spec: ask once per device, not once per inlet
+  const outlets=new Map<string,ReturnType<typeof servicePorts>>();
+  const outletsOf=(id:string)=>{const hit=outlets.get(id);if(hit)return hit;const v=servicePorts(this.d(id)).filter(p=>p.kind==='outlet');outlets.set(id,v);return v;};
   for(const d of this.b.devices.filter(x=>x.rack===rack&&x.kind!=='power'&&!x.zeroU)){
    const inlets=servicePorts(d).filter(p=>p.kind==='inlet');
    inlets.forEach((inlet,i)=>{
     // the cord a given inlet takes: C13→C14, notched C15→C16, C19→C20, and a NEMA adapter for wall-wart gear
     const [want,type]:[string,CableType]=inlet.conn==='C20'?['C19','pwr-c19-c20']:inlet.conn==='C16'?['C13','pwr-c15-c14']:inlet.conn==='adapter'?['5-15R','pwr-nema515-c13']:['C13','pwr-c13-c14'];
     for(const pdu of [this.d(i%2?z:a),this.d(i%2?a:z)]){ // the other feed when this one has no outlet of that kind left
-     const outs=servicePorts(pdu).filter(p=>p.kind==='outlet'&&p.conn===want);
+     const outs=outletsOf(pdu.id).filter(p=>p.conn===want);
      const n=used.get(pdu.id+want)??0,out=outs[n];if(!out)continue;
      // built straight onto the board (the pairs come from the ports themselves); feed state is synced once at the end
      cords.push({id:this.uid(`cord-${d.id}-${inlet.port}`),a:{device:pdu.id,port:out.port},b:{device:d.id,port:inlet.port},media:'power',type,createdAt:Date.now()});

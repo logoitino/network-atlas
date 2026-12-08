@@ -49,7 +49,8 @@ import {useBoardForRender} from './hardware';
 import {DatasheetPanel} from './ui/DatasheetPanel';
 import {DcFloor} from './dc/DcFloor';
 import PathInspector from './path/PathInspector';
-import {buildGuideHowTo,isVerifyStep,runVerify} from './ui/buildGuideHowTo';
+import {buildGuideHowTo,isVerifyStep,runVerify,withTyping,runGuideCheck} from './ui/buildGuideHowTo';
+import {runHostCommand} from './hostShell';
 import {configurableByCli} from './planner/guide';
 import type {CliSession} from './cli/ios';
 import {AiJobPanel} from './ui/AiJobPanel';
@@ -1911,6 +1912,13 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  function writeMemAll(){let b=board;const done:string[]=[];for(const u of unsavedDevs){const d=at(b,u.id);if(!d)continue;try{const r=runLiveCli(b,u.id,consoleStartCli(d),'write memory',rt);b=r.board??b;done.push(d.name);}catch{/* skip */}}
   update(b,`write memory on ${done.length} device${done.length===1?'':'s'}: ${done.join(', ')} — startup configs now match running.`);setUnsavedOpen(false);}
  const guideSessions=useRef(new Map<string,CliSession>()),rtRef=useRef(rt);rtRef.current=rt;
+ // v38 QA P0-1: how-to / DC guides type their steps like build guides (console or host shell), so Do it for me / Do the rest work for every step
+ const howSessions=useRef(new Map<string,CliSession>());
+ const typedHow=useMemo(()=>{if(!howto)return null;howSessions.current=new Map();try{return withTyping(howto,()=>rtRef.current,howSessions.current);}catch{return howto;}},[howto]);
+ /** "Type it in the CLI / shell" for a step without its own apply: host steps go to the host's shell (Desktop), never the device CLI (QA P0-2) */
+ const guideTypeCli=(device:string,lines:string[],shell?:'console'|'host')=>{const d=at(board,device);if(!d)return;
+  if(shell==='host'||(isHost(d)&&!configurableByCli(d))){guideOpenCli(device,'host');let b=board;const out:string[]=[];for(const ln of lines){const r=runHostCommand(b,rt,device,ln);b=r.board;out.push(r.output.split('\n')[0]??'');}if(b!==board)update(b,`${d.name}: ${lines.join('; ')}`);else note(`${d.name}: ${out.filter(Boolean).slice(-1)[0]??'done'}`);return;}
+  openCLI(device);runCommands({device,lines} as GuideCommands);};
  const buildHow=useMemo(()=>{if(!buildGuide)return null;guideSessions.current=new Map();try{return buildGuideHowTo(buildGuide.title,buildGuide.steps,()=>rtRef.current,guideSessions.current);}catch{return null;}},[buildGuide]);
  const guideOpenCli=(dev:string,shell?:'console'|'host')=>{const d=at(board,dev);if(!d)return;select(dev);setFocus({kind:'device',id:dev});
   if(shell==='host'||(['workstation','server','phone','ap'].includes(d.kind)&&!configurableByCli(d))){setLiveOpen(false);setInspTab('desktop');}else if(!configurableByCli(d)){setLiveOpen(false);setInspTab('config');}else setLiveOpen(true);};
@@ -2490,7 +2498,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
      {id:'exercises',label:'Guided exercises',key:'G',icon:'M2 9l10-5 10 5-10 5zM6 11v5c3 2 9 2 12 0v-5M22 9v6',run:()=>setGuideOpen(o=>!o)},
      {id:'help',label:'Keyboard shortcuts',key:'?',icon:'M12 18h.01M9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.7v.5',run:()=>setHelpOpen(true)},
     ]}/>)}
-    {howto&&!chassisOpen&&<GuidePanel2 key={howto.id} label="How-to" howTo={howto} board={board} level={level} onBoard={(nb,m)=>update(nb,m)} onClose={()=>{setHowto(null);setDcShow(null);}} hosts={guideHosts} openCli={guideOpenCli} onTypeCli={(device,lines)=>{openCLI(device);runCommands({device,lines} as GuideCommands);}} onComplete={()=>note(`${howto.title}: every step checks out.`)}/>}
+    {typedHow&&!chassisOpen&&<GuidePanel2 key={typedHow.id} label="How-to" howTo={typedHow} board={board} level={level} onBoard={(nb,m)=>update(nb,m)} onClose={()=>{setHowto(null);setDcShow(null);}} hosts={guideHosts} openCli={guideOpenCli} runCheck={st=>runGuideCheck(board,st,rt)} onTypeCli={guideTypeCli} resetToken={howto??undefined} onComplete={()=>note(`${typedHow.title}: every step checks out.`)}/>}
     {/* v38: planner builds and career levels run in the same panel; "Do it for me" types into the device's own CLI, career credit follows the guide's progress */}
     {!howto&&buildHow&&buildGuide&&!chassisOpen&&!careerOpen&&!failOpen&&!procOpen&&!walk&&<GuidePanel2 key={buildHow.id} label={(progress as CareerProgress).career?.current?'Career level':'Build guide'} howTo={buildHow} board={board} level={level} onBoard={(nb,m)=>update(nb,m)} onClose={()=>setGuide(null)} hosts={guideHosts} openCli={guideOpenCli}
       runCheck={st=>{const i=Number(st.id.slice(1)),bs=buildGuide.steps[i];return bs&&isVerifyStep(bs)?runVerify(board,bs,i,rt):undefined;}}
