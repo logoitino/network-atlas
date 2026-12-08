@@ -196,7 +196,7 @@ export function orderedPorts(d:Device):string[]{
  *  "PCIe … port N" → ens1f(N-1), dedicated iDRAC/iLO/BMC → idrac/ilo/bmc, Meta OCP hosts → ethN, unlabeled → eno1/eno2/ens1f0/ens1f1. */
 export function serverIfName(d:Device,p:string):string{
  const j=jackFor(d,p)?.label??'';let m:RegExpMatchArray|null;const idx=Math.max(0,ports(d).indexOf(p));
- if((m=j.match(/^([a-z][a-z0-9]*) · /)))return m[1]; /* the faceplate label's interface name (panels hostIfNameOf) is the one source */
+ if((m=j.match(/^([a-z][a-z0-9]*) · /))||(m=j.match(/^[A-Z][^·]* · ([a-z][a-z0-9]*) · /)))return m[1]; /* the faceplate label's interface name (panels hostIfNameOf) is the one source */
  if(/iDRAC/i.test(j))return 'idrac';if(/\biLO\b/.test(j))return 'ilo';if(/\bBMC\b/i.test(j))return 'bmc';
  if((m=j.match(/^LOM port (\d+)/i))||(m=j.match(/BASE-T port (\d+)/i)))return `eno${m[1]}`;
  if((m=j.match(/^OCP NIC port (\d+)/i)))return `ens3f${Number(m[1])-1}`;

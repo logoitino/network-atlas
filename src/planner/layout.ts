@@ -44,6 +44,12 @@ export function layoutBoard(b:Board):Board{
   const up=peers(d.id).find(p=>row.get(p.id)==='access');
   if((ENDPOINT.has(d.kind)||(!campus&&d.kind==='server'))&&up){child.set(d.id,up.id);continue;}
   if(d.kind==='power'){const tor=b.devices.find(x=>row.get(x.id)==='access'&&x.rack&&x.rack===d.rack);if(tor){child.set(d.id,tor.id);continue;}}
+  // a Wi-Fi client has no cable: draw it in the block of an AP that serves its SSID (same building first), so it sits within
+  // radio range of that AP — sited boards associate over RF from these positions
+  {const ssid=(d.net as {wifi?:{ssid?:string}}|undefined)?.wifi?.ssid;if(ssid&&!up&&d.kind!=='ap'){const pre=d.name.split('-')[0];const aps=b.devices.filter(x=>x.kind==='ap');
+   const serves=(x:Device)=>((x.net as {ssids?:{name?:string;ssid?:string}[]}|undefined)?.ssids??[]).some(s=>(s.name??s.ssid)===ssid);
+   const ap=aps.find(x=>serves(x)&&x.name.split('-')[0]===pre)??aps.find(x=>x.name.split('-')[0]===pre)??aps.find(serves)??aps[0];
+   const sw=ap?peers(ap.id).find(p=>row.get(p.id)==='access'):undefined;if(sw){child.set(d.id,sw.id);continue;}}}
   if(d.kind==='server')row.set(d.id,'server');else if(up)child.set(d.id,up.id);else row.set(d.id,'server');
  }
  const pos=new Map<string,[number,number]>();

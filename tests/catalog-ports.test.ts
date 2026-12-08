@@ -159,7 +159,7 @@ test('CLI devices: the part of every port label before " · " is a clean interfa
 test('hosts: the faceplate name (label before " · ") and the CLI interface name agree for every server port (idrac, eno1, ens3f0, eth0…)', async ()=>{
  const {cliName}=await import('../src/cli/common.ts');const {realPortName}=await import('../src/physicalPorts.ts');const bad:string[]=[];
  for(const d of catalogDevices()){if(d.kind!=='server')continue;
-  for(const slot of ports(d)){if(slot==='Mgmt0')continue;const face=realPortName(d,slot).split(' · ')[0],cli=cliName({...d,id:d.id??'x'} as Device,slot);if(face!==cli)bad.push(`${tag(d)} ${slot}: faceplate "${face}" vs CLI "${cli}"`);}}
+  for(const slot of ports(d)){if(slot==='Mgmt0')continue;const lab=realPortName(d,slot),face=(lab.match(/^([a-z][a-z0-9]*) · /)??lab.match(/^[A-Z][^·]* · ([a-z][a-z0-9]*) · /))?.[1]??lab.split(' · ')[0],cli=cliName({...d,id:d.id??'x'} as Device,slot);if(face!==cli)bad.push(`${tag(d)} ${slot}: faceplate "${face}" vs CLI "${cli}"`);}}
  assert.deepEqual(bad,[]);
  const r760={...make('server',0),id:'s',modelKey:'r760'} as Device;assert.deepEqual(['Cu1','Cu2','Cu3','Fo1'].map(p=>cliName(r760,p)),['idrac','eno1','eno2','ens3f0']);
 });

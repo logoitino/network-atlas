@@ -295,14 +295,21 @@ function primarySpec(d:D):PanelSpec{
     NICs and anything unnamed → eth<i> in faceplate order. Labels that already start with "name · " are kept. */
 export function hostIfNameOf(label:string,i:number):string{
  let m:RegExpMatchArray|null;
- if((m=label.match(/^([a-z][a-z0-9]*) · /)))return m[1];
+ if((m=label.match(/^([a-z][a-z0-9]*) · /))||(m=label.match(/^[A-Z][^·]* · ([a-z][a-z0-9]*) · /)))return m[1];
+ // NVIDIA GB300 tray: each ConnectX-8 is its own PCIe NIC (ens1f0…ens4f0), the BlueField-3 DPU's two ports ens5f0/ens5f1
+ if((m=label.match(/^CX8 (\d+)/)))return `ens${m[1]}f0`;if((m=label.match(/^DPU p(\d)/)))return `ens5f${m[1]}`;
  if(/iDRAC/i.test(label))return 'idrac';if(/\biLO\b/.test(label))return 'ilo';if(/\bBMC\b/i.test(label))return 'bmc';
  if((m=label.match(/^LOM(?: NIC)? port (\d+)/i))||(m=label.match(/BASE-T port (\d+)/i)))return `eno${m[1]}`;
  if((m=label.match(/^OCP NIC port (\d+)/i)))return `ens3f${Number(m[1])-1}`;
  if((m=label.match(/PCIe.*port (\d+)/i)))return `ens1f${Number(m[1])-1}`;
  return `eth${i}`;
 }
-function hostNamed(jacks:Jack[],start=0):Jack[]{let i=start;return jacks.map(j=>{if(!j.slot)return j;const n=hostIfNameOf(j.label,i++);return /^([a-z][a-z0-9]*) · /.test(j.label)?j:{...j,label:`${n} · ${j.label}`};});}
+/** OS interface name shown in a host jack label: the leading name, or the one after a vendor port tag ("CX8 1 · ens1f0 · …"). */
+export const hostLabelIf=(label:string):string|undefined=>(label.match(/^([a-z][a-z0-9]*) · /)??label.match(/^[A-Z][^·]* · ([a-z][a-z0-9]*) · /))?.[1];
+const VENDOR_TAG=/^(CX8 \d+|DPU p\d|BMC|Compute slot \d+|Port \d+) · /;
+function hostNamed(jacks:Jack[],start=0):Jack[]{let i=start;return jacks.map(j=>{if(!j.slot)return j;const n=hostIfNameOf(j.label,i++);if(hostLabelIf(j.label))return j;
+ // a vendor port tag stays first (it is printed on the tray); the OS name follows it
+ const v=j.label.match(VENDOR_TAG);return {...j,label:v?`${v[1]} · ${n} · ${j.label.slice(v[0].length)}`:`${n} · ${j.label}`};});}
 function baseSpec(d:D):PanelSpec{
  const modular=modularSpec(d);if(modular)return modular;
  const meta=metaSpec(defaultPanelModel(d))??newSpec(defaultPanelModel(d))??newSpec2(defaultPanelModel(d))??patchSpec2(defaultPanelModel(d))??aiSpec(defaultPanelModel(d))??v30Spec(defaultPanelModel(d));if(meta)return meta;
