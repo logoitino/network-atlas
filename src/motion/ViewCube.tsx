@@ -26,12 +26,13 @@ export function ViewCube({host,rig:given,label='3D view'}:{host?:Element|null;ri
  return <div className="viewcube" role="group" aria-label={`${label} camera`}>
   <div className="viewcube-stage" aria-hidden="false">
    <div ref={cube} className="viewcube-cube" style={{transform:cubeTf(rig)}}>
-    {FACES.map(([v,l,t])=><button key={v} type="button" className={`viewcube-face f-${v}`} style={{transform:t}} onClick={()=>go(v)} title={`${l} view (${'123456'[FACES.findIndex(f=>f[0]===v)]})`} aria-label={`${l} view`}>{l}</button>)}
+    {FACES.map(([v,l,t])=><button key={v} type="button" className={`viewcube-face f-${v}`} style={{transform:t}} onClick={()=>go(v)} title={`${l} view (${({front:1,rear:2,left:3,right:4,top:5,bottom:6} as Record<string,number>)[v]})`} aria-label={`${l} view`}>{l}</button>)}
    </div>
   </div>
   <div className="viewcube-row">
    <button type="button" onClick={()=>go('iso')} title="Isometric view (0)" aria-label="Isometric view">Iso</button>
-   <button type="button" onClick={()=>rig.frameSelection()} title="Frame the selection (F) — double-click a part to focus it" aria-label="Frame selection">Frame</button>
+   <button type="button" onClick={()=>rig.frameSelection()} title="Frame the selection (F); nothing selected = fit all · double-click a part to fly to it" aria-label="Frame selection">Frame</button>
+   <button type="button" onClick={()=>{rig.fitAll();(rig.dom as HTMLElement).focus?.({preventScroll:true});}} title="Fit everything (Home)" aria-label="Fit all">Fit</button>
   </div>
  </div>;
 }

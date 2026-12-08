@@ -1,7 +1,7 @@
 /* v39 Diagram view: a stable render model over diagramFacts (engine). Reads both the first and the extended facts API
    (Addr objects, end modes, host blocks, vlanSubnets), so the view keeps working while the engine side evolves. */
 import type {Board} from '../board';
-import {diagramFacts} from './facts';
+import {diagramFacts,pill} from './facts';
 import type {DiagramIcon,DiagramTier} from './facts';
 import type {NetRuntime} from '../net/types';
 
@@ -30,7 +30,7 @@ export function buildModel(b:Board,rt?:NetRuntime):RModel{
    loopbacks:(d.loopbacks??[]).map((l:any)=>({name:l.name??'Lo',...(addr(l)??{ip:''})})).filter((l:any)=>l.ip),
    roles:(d.roles??[]).map((r:any)=>({kind:r.kind,label:r.label,detail:r.detail})),
    natPublic:(d.natPublic??[]).map(String),cloud:(d.cloud??d.addresses??[]).map(String),...(host&&(host.ip||host.mode==='dhcp')?{host}:{})};});
- const end=(e:any):REnd=>{const a=addr(e.addr)??(e.ip?{ip:e.ip,prefix:e.prefix}:undefined);return {device:e.device,port:e.port,portName:shortIf(String(e.portName??e.port)),...(a?{ip:a.ip,prefix:a.prefix}:{}),mode:e.mode,accessVlan:e.accessVlan,voiceVlan:e.voiceVlan,allowed:e.allowed,native:e.native};};
+ const end=(e:any):REnd=>{const a=addr(e.addr)??(e.ip?{ip:e.ip,prefix:e.prefix}:undefined);return {device:e.device,port:e.port,portName:pill(String(e.portName??e.port)),...(a?{ip:a.ip,prefix:a.prefix}:{}),mode:e.mode,accessVlan:e.accessVlan,voiceVlan:e.voiceVlan,allowed:e.allowed,native:e.native};};
  const links:RLink[]=(f.links??[]).map((l:any)=>({id:l.id,a:end(l.a),b:end(l.b),type:l.type,up:l.up!==false,subnet:l.subnet,subnets:l.subnets,vlan:l.vlan,vlans:l.vlans,native:l.native,
   ...(l.channel?{channel:{key:String(l.channel.key),label:`Po${l.channel.id}`}}:{})}));
  // VLAN plan: the engine's vlanSubnets, else derived from SVIs

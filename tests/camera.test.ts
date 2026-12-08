@@ -80,3 +80,17 @@ test('five wheel notches are a gentle approach, not a jump to the minimum', ()=>
  run(rig,500);const d1=cam.position.distanceTo(rig.target);
  assert.ok(d1<d0*.8&&d1>d0*.4,`5 notches: ${d0.toFixed(2)} → ${d1.toFixed(2)}`);
 });
+
+test('v39 grab-pan is 1:1 while dragging (no accumulation) and coasts gently only after release; zoom goal always settles; Home/F fit; get/setPose', ()=>{
+ const cam=new PerspectiveCamera(50,800/600,.1,100);cam.position.set(0,2,10);const dom=fakeDom();const rig=new CameraRig(cam,dom.el,{maxPolar:Math.PI*.46});
+ rig.setBounds(new Box3(new Vector3(-5,0,-5),new Vector3(5,3,5)));rig.frame(new Box3(new Vector3(-1,0,-1),new Vector3(1,2,1)),{view:'front',animate:false});rig.update(1/60);
+ const t0=rig.target.clone(),proj=(p:Vector3)=>{cam.updateMatrixWorld();const v=p.clone().project(cam);return [(v.x+1)/2*800,(1-v.y)/2*600];},s0=proj(t0);
+ dom.fire('pointerdown',{button:2,clientX:s0[0],clientY:s0[1]});for(let i=1;i<=10;i++)dom.fire('pointermove',{button:2,clientX:s0[0]+i*10,clientY:s0[1]});
+ const s1=proj(t0);assert.ok(Math.abs(s1[0]-(s0[0]+100))<2&&Math.abs(s1[1]-s0[1])<2,`grabbed point under the cursor: ${s1} vs ${s0[0]+100}`);
+ dom.fire('pointerup',{button:2});run(rig,900);const s2=proj(t0);assert.ok(s2[0]-s1[0]<60,`gentle coast, no 7× overshoot: ${s2[0]-s1[0]}`);assert.equal(rig.active,false,'coast settles');
+ for(let i=0;i<40;i++)dom.fire('wheel',{deltaY:-150,clientX:400,clientY:300});run(rig,2500);assert.equal(rig.active,false,'wheel zoom settles (goal clamped to the min distance)');
+ rig.fitAll();run(rig,700);const rHome=rig.orientation.radius;rig.frameSelection();run(rig,700);assert.ok(Math.abs(rig.orientation.radius-rHome)<rHome*.02,'F with nothing selected = fit all');
+ const pose=rig.getPose();rig.setView('top');run(rig,700);rig.setPose(pose);rig.update(1/60);const p2=rig.getPose();
+ assert.ok(Math.abs(p2.radius-pose.radius)<1e-6&&Math.abs(p2.yaw-pose.yaw)<1e-6&&Math.abs(p2.pitch-pose.pitch)<1e-6,'setPose restores getPose');
+ assert.ok(rig.orientation.phi<=Math.PI*.46+1e-9,'pitch clamped above the floor');
+});

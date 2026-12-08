@@ -1903,3 +1903,6 @@ main.builder button:not(.dtray-tile):not(.port-chip),.wv-icon{min-width:24px;min
 .meraki-sdwan .ok{color:#0e7a5b;font-weight:650}.meraki-sdwan .bad{color:#b42318;font-weight:650}
 .meraki-sdwan .mk-steer{margin:6px 0;padding-left:18px}.meraki-sdwan .mk-steer small{color:#5b6b73}
 .meraki-sdwan table input{width:100%;min-width:0}
+/* v39: the Diagram view covers the map; the map's own chrome steps aside */
+.map-stage.diagram-on > svg.builder-diagram,.map-stage.diagram-on > .mode-ribbon,.map-stage.diagram-on > .cable-legend,.map-stage.diagram-on > .legend-pill,.map-stage.diagram-on > .sel-toolbar{visibility:hidden}
+.scene.full-canvas:has(.map-stage.diagram-on) > .live-guide{display:none}

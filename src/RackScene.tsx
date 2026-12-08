@@ -399,7 +399,7 @@ export function RackScene({
  heldCable?:HeldCable;
 }){
  // render-on-demand: any prop change (selection, highlight, board, pose) asks the loop for a fresh frame
- const demandRef=useRef({at:-1});useEffect(()=>{demandRef.current.at=-1;});
+ const demandRef=useRef({at:-1});useEffect(()=>{demandRef.current.at=-1;},[board,(highlight??[]).join(','),selected,selectedPort,cableColorMode,labels,exerciseFocus,ghostCable,xray,swapPose,heldCable]); /* QA39 A-10: only visual props mark the scene dirty (callbacks change identity every parent render) */
  const hovCb=useRef(onPortHover);hovCb.current=onPortHover; const swapRef=useRef(swapPose);swapRef.current=swapPose;const dragCb=useRef(onPartDrag);dragCb.current=onPartDrag;const appRef=useRef<Map<string,SceneAppliance>|null>(null);
  const ref=useRef<HTMLDivElement>(null),presetRef=useRef<(p:'iso'|'front'|'left'|'right'|'rear'|'focus')=>void>(()=>{});
  const guideRef=useRef<Guide|null>(null),gp=useRef({cableColorMode,labels,exerciseFocus,ghostCable,xray,onComponent});gp.current={cableColorMode,labels,exerciseFocus,ghostCable,xray,onComponent};const prevBoard=useRef<Board|undefined>(undefined);
@@ -536,7 +536,7 @@ export function RackScene({
     if(pts.length){const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(pts,3));const cords=new T.LineSegments(g,CORD_MAT);cords.name='power cords';cords.raycast=()=>{};scene.add(cords);}
    }
    // Row/rack label above the cabinet front.
-   const lbl=labelSprite(PL.label||rackLabel(board,r.id));if(lbl){lbl.position.set(x,top+.12,.5);lbl.userData.rackHeader=true;scene.add(lbl);}
+   const lbl=labelSprite(String(PL.label||rackLabel(board,r.id)).replace(/\s*·\s*$/,'')); /* QA39 A-18: no stray trailing " ·" */if(lbl){lbl.position.set(x,top+.12,.5);lbl.userData.rackHeader=true;scene.add(lbl);}
 
    const localMgrs:{m:CableManager;dev?:string}[]=[-1,1].map(sd=>({m:{kind:'vertical' as const,rack:r.id,x:x+sd*(.6*wS+.05),y:base+r.units*hU/2,w:.05,h:r.units*hU,id:`${r.id}-v${sd}`}}));
    for(const d of board.devices.filter(v=>v.rack===r.id)){
@@ -721,10 +721,15 @@ export function RackScene({
    if(hid)cbRef.current.onSelect?.(hid);
    else cbRef.current.onDismissHover?.();
   };
+  // QA39 A-8: double-click = fly-to focus (the camera rig does it); a second double-click on the already-focused device, or
+  // Enter with a device selected, opens the 360° viewer
+  let focusedDev='';
   const pDbl=(e:MouseEvent)=>{
    const hid=hitDevice(e);
-   if(hid)cbRef.current.onInspect360?.(hid);
+   if(hid&&hid===focusedDev)cbRef.current.onInspect360?.(hid);focusedDev=hid??'';
   };
+  const pKey=(e:KeyboardEvent)=>{if(e.key==='Enter'&&cbRef.current.selected){e.preventDefault();cbRef.current.onInspect360?.(cbRef.current.selected);}};
+  renderer.domElement.addEventListener('keydown',pKey);
   renderer.domElement.addEventListener('pointerdown',pDown);
   renderer.domElement.addEventListener('pointermove',pMove);
   renderer.domElement.addEventListener('pointerup',pUp);
@@ -775,7 +780,7 @@ export function RackScene({
 
  return <div className="stage-fill">
   <div className="scene-subbar">
-   <span className="fine scene-hint" style={{color:"#E6EEF2",whiteSpace:"nowrap",opacity:1}} title="Click a port to configure it · Keys: WASD / arrows move, Q/E zoom, 1–6 views, F frames the selection">Drag: orbit · Right-drag: pan · Wheel: zoom · Double-click: 360°</span>
+   <span className="fine scene-hint" style={{color:"#E6EEF2",whiteSpace:"nowrap",opacity:1}} title="Click a port to configure it · Keys: WASD / arrows move, Q/E zoom, 1–6 views, F frames the selection, Home fits all · Double-click focuses; double-click again or Enter opens 360°">Drag: orbit · Right-drag: pan · Wheel: zoom · Double-click: focus · Enter: 360°</span>
    <div className="scroll-menu" role="group" aria-label="3D rack camera">
     <button aria-pressed={panMode} onClick={()=>setPanMode(v=>!v)} disabled={fallback}>{panMode?'Pan mode (on)':'Pan mode'}</button>
     {/* generic views (iso / sides / top) live on the shared ViewCube; the aisle views stay because they are rack-specific */}
@@ -835,7 +840,7 @@ export function NetworkScene({
  heldCable?:HeldCable;
 }){
  // render-on-demand: any prop change (selection, highlight, board, pose) asks the loop for a fresh frame
- const demandRef=useRef({at:-1});useEffect(()=>{demandRef.current.at=-1;});
+ const demandRef=useRef({at:-1});useEffect(()=>{demandRef.current.at=-1;},[board,(highlight??[]).join(','),selected,selectedPort,cableColorMode,labels,exerciseFocus,ghostCable,xray,swapPose,heldCable]); /* QA39 A-10: only visual props mark the scene dirty (callbacks change identity every parent render) */
  const hovCb=useRef(onPortHover);hovCb.current=onPortHover; const swapRef=useRef(swapPose);swapRef.current=swapPose;const dragCb=useRef(onPartDrag);dragCb.current=onPartDrag;const appRef=useRef<Map<string,SceneAppliance>|null>(null);
  useEffect(()=>{const apps=appRef.current;if(!apps)return;for(const [id,a] of apps){if(swapPose&&swapPose.deviceId===id)applySwapPose(a.mesh,swapPose);else resetSwapPoses(a.mesh);}},[swapPose]);
  const ref=useRef<HTMLDivElement>(null),presetRef=useRef<(p:'iso'|'top'|'front'|'left'|'right'|'rear'|'focus')=>void>(()=>{});
@@ -1152,10 +1157,13 @@ export function NetworkScene({
    downPt=null;
   };
   const onLeave=()=>{if(!drag){overlay.hover(null);emitHover(null);}};
+  let focusedNode='';
   const onDbl=(e:MouseEvent)=>{
    const hid=hitNode(e);
-   if(hid)cb.current.onInspect360?.(hid);
+   if(hid&&hid===focusedNode)cb.current.onInspect360?.(hid);focusedNode=hid??'';
   };
+  const onKey360=(e:KeyboardEvent)=>{if(e.key==='Enter'&&cb.current.selected){e.preventDefault();cb.current.onInspect360?.(cb.current.selected);}};
+  renderer.domElement.addEventListener('keydown',onKey360);
   renderer.domElement.addEventListener('pointerdown',onDown);
   renderer.domElement.addEventListener('pointermove',onMovePtr);
   renderer.domElement.addEventListener('pointerup',endDrag);
@@ -1209,7 +1217,7 @@ export function NetworkScene({
 
  return <div className="stage-fill">
   <div className="scene-subbar">
-   <span className="fine scene-hint" style={{color:"#E6EEF2",whiteSpace:"nowrap",opacity:1}} title="Drag a device to move it · WASD / arrows move, Q/E zoom, 1–6 views, F frames the selection">Drag: orbit · Right-drag: pan · Wheel: zoom · Double-click: 360°</span>
+   <span className="fine scene-hint" style={{color:"#E6EEF2",whiteSpace:"nowrap",opacity:1}} title="Drag a device to move it · WASD / arrows move, Q/E zoom, 1–6 views, F frames the selection, Home fits all · Double-click focuses; double-click again or Enter opens 360°">Drag: orbit · Right-drag: pan · Wheel: zoom · Double-click: focus · Enter: 360°</span>
    <div className="scroll-menu" role="group" aria-label="3D network camera">
     <button aria-pressed={panMode} onClick={()=>setPanMode(v=>!v)} disabled={fallback}>{panMode?'Pan mode (on)':'Pan mode'}</button>
     {/* the ViewCube covers iso / sides / top; this keeps the bench-framing presets (fit to the gear) in one small menu */}

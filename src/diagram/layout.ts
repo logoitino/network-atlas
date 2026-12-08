@@ -34,7 +34,7 @@ export function autoLayout(f:Pick<DiagramFacts,'devices'|'links'|'tiers'>):Map<s
  for(const r of ranks){const row=order.get(r)!,leaf=row.every(id=>isLeaf(tierOf.get(id)!));widths.push((row.length-1)*(leaf?HOST_GAP:COL_GAP));}
  const maxW=Math.max(0,...widths);
  for(const r of ranks){const row=order.get(r)!,y=rowIdx.get(r)!*ROW_GAP,leaf=row.length>0&&row.every(id=>isLeaf(tierOf.get(id)!));
-  if(!leaf){const gap=Math.max(COL_GAP,row.length>1?Math.min(COL_GAP*1.8,maxW/(row.length-1)):COL_GAP),w=(row.length-1)*gap;row.forEach((id,k)=>out.set(id,{x:Math.round(-w/2+k*gap),y}));continue;}
+  if(!leaf){const gap=Math.max(COL_GAP,row.length>1?Math.min(COL_GAP*4,maxW*.92/(row.length-1)):COL_GAP),w=(row.length-1)*gap; /* small rows spread toward the widest row (redundant pairs sit wide apart, like a printed diagram) */row.forEach((id,k)=>out.set(id,{x:Math.round(-w/2+k*gap),y}));continue;}
   // leaves: under the mean x of their placed parents, then spread to HOST_GAP without overlap
   const want=row.map(id=>{const ps=[...adj.get(id)!].map(n=>out.get(n)).filter((p):p is Pt=>Boolean(p));return {id,x:ps.length?ps.reduce((a,p)=>a+p.x,0)/ps.length:0};}).sort((a,b)=>a.x-b.x);
   for(let k=1;k<want.length;k++)if(want[k].x<want[k-1].x+HOST_GAP)want[k].x=want[k-1].x+HOST_GAP;

@@ -18,7 +18,7 @@ export function pillText(e:REnd,l:RLink,layers:DiagramLayers):{text:string;color
  const parts:string[]=[];if(layers.ports)parts.push(e.portName);
  if(layers.vlans){const mode=e.mode??(l.type==='trunk'?'trunk':l.type==='access'?'access':undefined);
   if(mode==='access'&&(e.accessVlan??l.vlan)!==undefined)parts.push(`VLAN ${e.accessVlan??l.vlan}${e.voiceVlan?` +voice ${e.voiceVlan}`:''}`);
-  else if(mode==='trunk'){const al=e.allowed??l.vlans;const nat=e.native??l.native;parts.push(`trunk ${al&&al.length?compact(al):'all'}${nat&&nat!==1?` (native ${nat})`:''}`);}}
+  else if(mode==='trunk')parts.push('trunk');}
  if(layers.ips!=='off'&&e.ip)parts.push(layers.ips==='full'?`${e.ip}${e.prefix!==undefined?'/'+e.prefix:''}`:hostPart(e.ip,e.prefix));
  const v=e.mode==='access'||l.type==='access'?(e.accessVlan??l.vlan):undefined;
  return {text:parts.join(' · '),...(v!==undefined&&layers.vlans?{color:vlanColor(v)}:{})};
@@ -28,6 +28,16 @@ function compact(v:number[]):string{const s=[...new Set(v)].sort((a,b)=>a-b),out
 function edge(icon:RDevice['icon'],dx:number,dy:number){const b=SYMBOL_BOX[icon]??{w:22,h:22},ax=Math.abs(dx)||1e-6,ay=Math.abs(dy)||1e-6;return Math.min(b.w/ax,b.h/ay);}
 const overlap=(a:{x:number;y:number;w:number;h:number},b:{x:number;y:number;w:number;h:number},pad=2)=>Math.abs(a.x-b.x)*2<a.w+b.w+pad*2&&Math.abs(a.y-b.y)*2<a.h+b.h+pad*2;
 
+/** Role tags, shortened for print: per-VLAN FHRP tags fold into one ("HSRP 10,20,30,40 active") — the SVI list already
+    names each VIP — and the cloud's own "ISP" tag is dropped (the cloud says it). NAT outside addresses follow "NAT". */
+function mergeRoles(d:RDevice):string[]{
+ const out:string[]=[],fh=new Map<string,string[]>();
+ for(const r of d.roles){if(d.icon==='cloud'&&r.kind==='isp')continue;const m=/^(HSRP|VRRP)\s+(\d+)\s+(active|standby|master|backup)/i.exec(r.label);if(m){const k=`${m[1].toUpperCase()} ${m[3].toLowerCase()}`;(fh.get(k)??fh.set(k,[]).get(k)!).push(m[2]);continue;}
+  const st=/^STP root VLAN (.*)$/i.exec(r.label);out.push(st?`STP root VLAN ${st[1]}`:r.label);}
+ for(const [k,gs] of fh){const [p,role]=k.split(' ');out.unshift(`${p} ${gs.join(',')} ${role}`);}
+ if(d.natPublic.length){const i=out.findIndex(t=>t==='NAT');const t=`NAT ${d.natPublic.join(', ')}`;if(i>=0)out[i]=t;else out.push(t);}
+ return out;
+}
 export type DiagramGeometry={pos:Map<string,Pt>;lines:Map<string,{x1:number;y1:number;x2:number;y2:number}>;pills:Pill[];bounds:{x:number;y:number;w:number;h:number}};
 
 export function geometry(m:RModel,pos:Map<string,Pt>,layers:DiagramLayers,vlan?:number):DiagramGeometry{
@@ -38,11 +48,11 @@ export function geometry(m:RModel,pos:Map<string,Pt>,layers:DiagramLayers,vlan?:
   lines.set(l.id,{x1:a.x+nx*off,y1:a.y+ny*off,x2:b.x+nx*off,y2:b.y+ny*off});});
  const pills:Pill[]=[],placedR:{x:number;y:number;w:number;h:number}[]=[];
  // device bodies and labels are obstacles too
- for(const d of m.devices){const p=pos.get(d.id);if(!p)continue;const bx=SYMBOL_BOX[d.icon]??{w:22,h:22};placedR.push({x:p.x,y:p.y,w:bx.w*2,h:bx.h*2});placedR.push({x:p.x,y:p.y+bx.h+13,w:tw(d.name,12)+18,h:14});}
+ for(const d of m.devices){const p=pos.get(d.id);if(!p)continue;const bx=SYMBOL_BOX[d.icon]??{w:22,h:22};placedR.push({x:p.x,y:p.y,w:bx.w*2,h:bx.h*2});placedR.push({x:p.x,y:p.y+bx.h+13,w:tw(d.name,13.5)+18,h:16});}
  const ends:{l:RLink;e:REnd;from:Pt;to:Pt;len:number}[]=[];
  for(const l of m.links){const g=lines.get(l.id);if(!g)continue;const len=Math.hypot(g.x2-g.x1,g.y2-g.y1);ends.push({l,e:l.a,from:{x:g.x1,y:g.y1},to:{x:g.x2,y:g.y2},len},{l,e:l.b,from:{x:g.x2,y:g.y2},to:{x:g.x1,y:g.y1},len});}
  for(const {l,e,from,to,len} of ends){const t=pillText(e,l,layers);if(!t.text)continue;const d=dev.get(e.device);if(!d)continue;
-  const ux=(to.x-from.x)/(len||1),uy=(to.y-from.y)/(len||1),w=tw(t.text,10.5)+12,h=15,r0=edge(d.icon,ux,uy);
+  const ux=(to.x-from.x)/(len||1),uy=(to.y-from.y)/(len||1),w=tw(t.text,11.5)+12,h=16,r0=edge(d.icon,ux,uy);
   let dist=r0+Math.max(w,h)*.5*Math.abs(ux)+h*.5*Math.abs(uy)+6;const maxD=Math.max(dist,len*.46);let p={x:from.x+ux*dist,y:from.y+uy*dist,w,h};
   for(let i=0;i<14&&placedR.some(o=>overlap(p,o));i++){dist=Math.min(maxD,dist+9);p={x:from.x+ux*dist,y:from.y+uy*dist,w,h};if(dist>=maxD)break;}
   placedR.push(p);const carries=vlan===undefined||l.vlan===vlan||(l.vlans??[]).includes(vlan)||e.accessVlan===vlan;
@@ -75,34 +85,37 @@ export function DiagramSvg({m,g,layers,vlan,selected,lit,packet,viewBox,width,he
     <g transform={`rotate(${-ang})`}>{label(0,-spread-8,ls[0].channel!.label,{size:10,fill:'#d62828',weight:700})}</g></g>;})}</g>
   {/* subnet labels at link midpoints */}
   {layers.subnets&&<g>{m.links.map(l=>{const ln=lines.get(l.id);const s=l.subnet??(l.subnets?.length?l.subnets.join(', '):undefined);if(!ln||!s)return null;const mx=(ln.x1+ln.x2)/2,my=(ln.y1+ln.y2)/2;
-   return <g key={'s'+l.id} opacity={linkOn(l)?1:.18}>{label(mx,my+4,s,{size:12.5,fill:INK})}</g>;})}</g>}
+   return <g key={'s'+l.id} opacity={linkOn(l)?1:.18}>{label(mx,my+4.5,s,{size:14,fill:INK})}</g>;})}</g>}
+  {/* trunks: the VLANs they carry (and a non-default native VLAN) at the link midpoint */}
+  {layers.vlans&&<g>{m.links.filter((l,i,all)=>l.type==='trunk'&&!l.subnet&&!(l.channel&&all.findIndex(x=>x.channel?.key===l.channel!.key)!==i)).map(l=>{const ln=lines.get(l.id);if(!ln)return null;const al=l.vlans??l.a.allowed??l.b.allowed,nat=l.native??l.a.native;const t=`${al&&al.length?compact(al):'all VLANs'}${nat&&nat!==1?` · native ${nat}`:''}`;
+   const mx=(ln.x1+ln.x2)/2,my=(ln.y1+ln.y2)/2;return <g key={'t'+l.id} opacity={linkOn(l)?1:.18}>{label(mx,my+3.5,t,{size:10,fill:'#5b6b73'})}</g>;})}</g>}
   {/* simulation packet */}
   {packet&&(()=>{const l=m.links.find(x=>x.id===packet.cable),ln=l&&lines.get(l.id);if(!l||!ln)return null;const rev=packet.from===l.b.device;const d=rev?`M${ln.x2} ${ln.y2} L${ln.x1} ${ln.y1}`:`M${ln.x1} ${ln.y1} L${ln.x2} ${ln.y2}`;
    return <g key={'pk'+packet.n}><rect x={-7} y={-5} width={14} height={10} rx={2} fill="#f59e0b" stroke="#92400e" strokeWidth="1"><animateMotion dur="0.9s" fill="freeze" path={d}/></rect></g>;})()}
   {/* port pills */}
   {(layers.ports||layers.ips!=='off'||layers.vlans)&&<g>{pills.map(p=><g key={p.id} data-pill={`${p.end.device}:${p.end.port}`} opacity={p.dim?.2:1} style={{cursor:'pointer'}}>
    <rect x={p.x-p.w/2} y={p.y-p.h/2} width={p.w} height={p.h} rx={p.h/2} fill="#e9f6fa" stroke={p.color??'#2b6f8a'} strokeWidth={p.color?1.6:1.1}/>
-   <text x={p.x} y={p.y+3.6} fontFamily={FONT} fontSize={10.5} fill={INK} textAnchor="middle">{p.text}</text></g>)}</g>}
+   <text x={p.x} y={p.y+3.6} fontFamily={FONT} fontSize={11.5} fill={INK} textAnchor="middle">{p.text}</text></g>)}</g>}
   {/* devices */}
   <g>{m.devices.map(d=>{const p=pos.get(d.id);if(!p)return null;const bx=SYMBOL_BOX[d.icon]??{w:22,h:22},right=p.x>=cx,side=right?1:-1,sel=selected===d.id,on=inVlan(d);
    const lines2:ReactNode[]=[];let ly=p.y+bx.h+14;
-   lines2.push(<Fragment key="n"><path d={`M${p.x-tw(d.name,12)/2-12} ${ly-8} l6 4 l-6 4z`} fill={INK}/>{label(p.x+3,ly,d.name,{size:12,weight:700})}</Fragment>);
+   lines2.push(<Fragment key="n"><path d={`M${p.x-tw(d.name,12)/2-12} ${ly-8} l6 4 l-6 4z`} fill={INK}/>{label(p.x+3,ly,d.name,{size:13.5,weight:700})}</Fragment>);
    if(layers.hosts&&d.host){const h=d.host;const a=h.ip?`${h.ip}${h.prefix!==undefined?'/'+h.prefix:''}`:'no address';ly+=14;lines2.push(<Fragment key="h">{label(p.x,ly,`${h.mode==='dhcp'?'DHCP ':''}${a}`,{size:10.5,fill:h.ip?'#1d4f63':RED,weight:600})}</Fragment>);
     if(h.gateway){ly+=13;lines2.push(<Fragment key="g">{label(p.x,ly,`gw ${h.gateway}`,{size:10.5,fill:'#1d4f63'})}</Fragment>);}
     if(h.vlan!==undefined&&layers.vlans){ly+=13;lines2.push(<Fragment key="v">{label(p.x,ly,`VLAN ${h.vlan}${h.via?` · ${dev.get(h.via.device)?.name??h.via.device} ${h.via.portName}`:''}`,{size:10.5,fill:vlanColor(h.vlan),weight:700})}</Fragment>);}}
    // red callouts: SVIs + loopbacks beside L3 devices, roles opposite
-   const call:string[]=[];if(layers.svis&&d.svis.length){call.push('======= SVI =======');for(const s of d.svis)call.push(`VLAN ${s.vlan}: ${s.ip}${s.vip?` · ${s.proto==='vrrp'?'VRRP':'HSRP'} VIP ${s.vip}${s.active===undefined?'':s.active?' (active)':' (standby)'}`:''}`);}
-   if(layers.loopbacks)for(const l of d.loopbacks)call.push(`${l.name}: ${l.ip}${l.prefix!==undefined?'/'+l.prefix:''}`);
-   const roles=layers.roles?[...d.roles.map(r=>r.label),...d.natPublic.map(a=>`NAT outside ${a}`)]:[];
-   const cw=Math.max(0,...call.map(t=>tw(t,12.5))),ox=p.x+side*(bx.w+16),oy=p.y-((call.length-1)*17)/2;
+   const call:string[]=[];if(layers.svis&&d.svis.length){call.push('======= SVI =======');for(const s of d.svis)call.push(`VLAN ${s.vlan}: ${s.ip}${s.vip?` (VIP ${hostPart(s.vip,s.prefix)}${s.active===undefined?'':s.active?' active':' standby'})`:''}`);}
+   if(layers.loopbacks&&d.icon!=='cloud')for(const l of d.loopbacks)call.push(`${l.name}: ${l.ip}${l.prefix!==undefined?'/'+l.prefix:''}`);
+   const roles=layers.roles?mergeRoles(d):[];
+   const cw=0,ox=p.x+side*(bx.w+14);
    return <g key={d.id} data-dev={d.id} opacity={on?1:.25} style={{cursor:'pointer'}}>
     {sel&&<rect x={p.x-bx.w-8} y={p.y-bx.h-8} width={bx.w*2+16} height={bx.h*2+16} rx={8} fill="none" stroke="#f59e0b" strokeWidth="2.4" strokeDasharray="5 3"/>}
     <rect x={p.x-bx.w} y={p.y-bx.h} width={bx.w*2} height={bx.h*2} fill="#ffffff" fillOpacity={0.01}/>
     <use href={`#dg-${d.icon}`} x={p.x-bx.w-4} y={p.y-bx.h-4} width={bx.w*2+8} height={bx.h*2+8}/>
-    {d.icon==='cloud'&&d.cloud.length>0&&label(p.x,p.y-bx.h-8,d.cloud.slice(0,2).join(' · '),{size:15,weight:700})}
+    {d.icon==='cloud'&&(d.cloud.length>0||d.loopbacks.length>0)&&label(p.x,p.y-bx.h-8,(d.cloud.length?d.cloud:d.loopbacks.map(l=>l.ip)).slice(0,2).join(' · '),{size:16,weight:700})}
     {lines2}
-    {call.length>0&&<g>{call.map((t,i)=><Fragment key={i}>{label(right?ox:ox,oy+i*17,t,{size:12.5,fill:RED,anchor:right?'start':'end'})}</Fragment>)}</g>}
-    {roles.length>0&&<g>{roles.map((t,i)=><Fragment key={'r'+i}>{label(p.x-side*(bx.w+12),p.y-((roles.length-1)*15)/2+i*15+4,t,{size:12,fill:RED,weight:700,anchor:right?'end':'start'})}</Fragment>)}</g>}
+    {/* callout on the outer side (away from the diagram's centre, like the reference): bold role tags, then the SVI list */}
+    {(roles.length>0||call.length>0)&&<g>{[...roles.map(t=>({t,b:true})),...call.map(t=>({t,b:false}))].map((x,i,all)=><Fragment key={i}>{label(ox,p.y-((all.length-1)*17)/2+i*17+4,x.t,{size:13,fill:RED,weight:x.b?700:400,anchor:right?'start':'end'})}</Fragment>)}</g>}
     {void cw}
    </g>;})}</g>
   {/* VLAN legend */}
